@@ -1,76 +1,76 @@
-# Quản lý quyền truy cập, danh tính dịch vụ và thông tin khởi tạo
+# Managing Access Permissions, Service Identities, and Bootstrap Data
 
-## Mục tiêu
+## Objectives
 
-Một máy ảo hoặc workload cần danh tính để gọi API cloud, đọc secret, ghi log, truy cập object storage hoặc kết nối dịch vụ nội bộ. Đồng thời, khi máy được tạo, nó thường cần một số bước khởi tạo như cài agent, tạo thư mục, cấu hình service và đăng ký health check. Nếu dùng access key dài hạn, mật khẩu hoặc private key nhúng trực tiếp vào Terraform hay user data, những thông tin này có thể xuất hiện trong state, plan, metadata, log hoặc bản sao lưu.
+A virtual machine or workload needs an identity to call cloud APIs, read secrets, write logs, access object storage, or connect to internal services. At the same time, when a machine is created, it typically requires initialization steps such as installing agents, creating directories, configuring services, and registering health checks. If long-lived access keys, passwords, or private keys are embedded directly into Terraform or user data, that information can appear in state, plans, metadata, logs, or backups.
 
-Terraform có thể tạo service identity, gán policy và liên kết danh tính đó với compute resource. Hạ tầng nên cấp danh tính cho workload để workload lấy credential tạm thời từ metadata service hoặc cơ chế federation của nền tảng. Thông tin khởi tạo nên mô tả cách cài đặt và cấu hình không bí mật; secret được lấy lúc runtime từ secret manager bằng quyền tối thiểu.
+Terraform can create service identities, attach policies, and bind those identities to compute resources. Infrastructure should assign an identity to the workload so the workload obtains temporary credentials from the metadata service or platform federation mechanism. Initialization data should describe non-secret installation and configuration; secrets should be fetched at runtime from a secret manager using least-privilege permissions.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Máy chủ và lưu trữ`, bài này tập trung quản lý quyền truy cập, danh tính dịch vụ và dữ liệu bootstrap để compute resource có thể khởi động an toàn và chỉ được phép truy cập đúng tài nguyên cần thiết.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph, while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. Within the `Compute and Storage` chapter, this lesson focuses on managing access permissions, service identities, and bootstrap data so compute resources start safely and are only permitted to access the exact resources required.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt danh tính con người, danh tính pipeline và danh tính workload.
-- Giải thích vai trò, policy, service account, managed identity và instance profile.
-- Cấp quyền theo nguyên tắc least privilege và giới hạn theo resource/action.
-- Gắn danh tính dịch vụ vào máy ảo hoặc workload bằng Terraform.
-- Để ứng dụng lấy credential ngắn hạn thay vì lưu access key dài hạn.
-- Thiết kế user data/cloud-init để khởi tạo máy mà không nhúng secret.
-- Tách cấu hình bootstrap khỏi secret và dữ liệu nhạy cảm.
-- Hiểu rủi ro của SSH key, provisioner, metadata và log khởi tạo.
-- Quản lý rotation, revoke và thay đổi quyền của service identity.
-- Kiểm tra quyền truy cập, bootstrap status và state trước khi apply production.
+- Distinguish human identities, pipeline identities, and workload identities.
+- Explain roles, policies, service accounts, managed identities, and instance profiles.
+- Grant permissions following least privilege and scope by resource/action.
+- Attach a service identity to a virtual machine or workload using Terraform.
+- Allow applications to obtain short-lived credentials instead of storing long-lived access keys.
+- Design user data/cloud-init to initialize machines without embedding secrets.
+- Separate bootstrap configuration from secrets and sensitive data.
+- Understand risks of SSH keys, provisioners, metadata, and initialization logs.
+- Manage rotation, revocation, and permission changes for service identities.
+- Verify access permissions, bootstrap status, and state before production apply.
 
-## Ba loại danh tính trong quy trình hạ tầng
+## Three Identity Types in Infrastructure Workflows
 
-Một hệ thống thường có nhiều identity khác nhau. Không nên dùng chung một credential cho người vận hành, CI pipeline và ứng dụng đang chạy.
+A system typically involves multiple distinct identities. Do not share a single credential among operators, CI pipelines, and running applications.
 
-| Danh tính | Ai hoặc thành phần sử dụng? | Ví dụ | Quyền điển hình |
+| Identity | Who or What Uses It? | Example | Typical Permissions |
 |---|---|---|---|
-| Human identity | Developer, operator, administrator | SSO user, federated role | Đăng nhập, review, vận hành theo vai trò |
-| CI/CD identity | Pipeline tạo plan/apply hoặc triển khai image | OIDC federated role, service principal | Đọc state, gọi API Terraform hoặc triển khai theo môi trường |
-| Workload identity | Ứng dụng chạy trên VM/container/function | Instance role, managed identity, service account | Đọc một secret, ghi log hoặc truy cập một bucket |
+| Human identity | Developer, operator, administrator | SSO user, federated role | Login, review, role-based operations |
+| CI/CD identity | Pipeline running plan/apply or deploying images | OIDC federated role, service principal | Read state, call Terraform APIs, or deploy per environment |
+| Workload identity | Application running on VM/container/function | Instance role, managed identity, service account | Read a secret, write logs, or access a bucket |
 
-Workload identity là danh tính mà ứng dụng sử dụng khi chạy. Terraform tạo và gắn danh tính đó vào compute resource, còn nền tảng cloud cấp credential tạm thời cho workload khi nó cần gọi API. Ứng dụng không cần biết hoặc lưu access key dài hạn.
+A workload identity is the identity an application uses at runtime. Terraform creates and attaches that identity to the compute resource, and the cloud platform issues temporary credentials to the workload when it calls APIs. The application does not need to know or store long-lived access keys.
 
-### Tách quyền theo vai trò
+### Separating Permissions by Role
 
-- Developer cần quyền đọc cấu hình và xem plan; không mặc định cần quyền đọc secret production.
-- CI plan identity cần quyền đọc state và đọc tài nguyên theo phạm vi workspace; không nhất thiết có quyền ghi hạ tầng.
-- CI apply identity cần quyền ghi đúng account/project và state đã được phê duyệt.
-- Workload identity chỉ cần quyền runtime của ứng dụng, ví dụ đọc một secret hoặc ghi vào một log group.
-- Security/platform administrator quản lý policy, trust relationship, key và audit.
+- Developers need permissions to read configurations and view plans; they do not automatically need permission to read production secrets.
+- CI plan identity needs read access to state and resources within workspace scope; it does not necessarily need write access to infrastructure.
+- CI apply identity needs write access to the right approved account/project and state.
+- Workload identity needs only runtime permissions required by the app, such as reading one secret or writing to one log group.
+- Security/platform administrators manage policies, trust relationships, keys, and audits.
 
-Nếu một ứng dụng bị xâm nhập, phạm vi thiệt hại phụ thuộc quyền của workload identity. Một role có quyền quản trị toàn account biến sự cố ứng dụng thành sự cố toàn môi trường. Vì vậy, hãy giới hạn từng identity theo service, môi trường và resource cụ thể.
+If an application is compromised, the blast radius depends on the workload identity's permissions. A role with account-wide admin permissions turns an application incident into an environment-wide incident. Therefore, scope every identity to specific services, environments, and resources.
 
-## Service identity, role và policy
+## Service Identities, Roles, and Policies
 
-Tên gọi khác nhau giữa các cloud, nhưng các thành phần thường có ý nghĩa tương tự:
+Naming differs across clouds, though components generally map to similar concepts:
 
-| Khái niệm | AWS | Azure | Google Cloud |
+| Concept | AWS | Azure | Google Cloud |
 |---|---|---|---|
-| Danh tính workload | IAM role gắn với compute | Managed identity | Service account hoặc Workload Identity |
-| Quyền truy cập | IAM policy | Azure RBAC role assignment | IAM role binding |
-| Credential runtime | Temporary STS credentials qua instance metadata | Token từ managed identity endpoint | Credential ngắn hạn qua metadata server hoặc federation |
-| Gắn với compute | Instance profile | System-assigned/user-assigned identity | Service account gắn vào VM/workload |
+| Workload identity | IAM role attached to compute | Managed identity | Service account or Workload Identity |
+| Access permissions | IAM policy | Azure RBAC role assignment | IAM role binding |
+| Runtime credentials | Temporary STS credentials via instance metadata | Token from managed identity endpoint | Short-lived credentials via metadata server or federation |
+| Attachment to compute | Instance profile | System-assigned/user-assigned identity | Service account attached to VM/workload |
 
-Một service identity thường có hai phần cần phân biệt:
+A service identity typically has two parts to distinguish:
 
-1. **Trust relationship:** xác định ai hoặc dịch vụ nào được phép nhận/đóng vai danh tính.
-2. **Permission policy:** xác định danh tính đó được làm gì trên tài nguyên nào.
+1. **Trust relationship:** defines who or which service is allowed to assume/impersonate the identity.
+2. **Permission policy:** defines what that identity is allowed to do on which resources.
 
-Trust policy đúng không có nghĩa permission policy đã an toàn. Ngược lại, policy giới hạn tốt cũng vô ích nếu trust relationship cho phép một principal không mong muốn nhận role.
+A tight trust policy does not make an overly broad permission policy safe. Conversely, a well-scoped permission policy is ineffective if the trust relationship lets an unintended principal assume the role.
 
-## Nguyên tắc least privilege
+## Least Privilege Principle
 
-Least privilege có nghĩa chỉ cấp đúng quyền, trên đúng tài nguyên, trong đúng thời gian cần thiết. Khi thiết kế policy, kiểm tra ít nhất bốn chiều:
+Least privilege means granting only the exact permissions needed, on the exact resources needed, for the duration needed. When designing policies, inspect at least four dimensions:
 
-- **Principal:** identity nào được dùng?
-- **Action:** API action nào được phép?
-- **Resource:** quyền áp dụng cho resource ARN/ID nào?
-- **Condition:** có thể giới hạn theo account, region, tag, network, encryption context hoặc thời gian không?
+- **Principal:** which identity is used?
+- **Action:** which API actions are allowed?
+- **Resource:** which resource ARNs/IDs do permissions apply to?
+- **Condition:** can access be constrained by account, region, tags, network, encryption context, or time?
 
-Ví dụ một ứng dụng chỉ cần đọc một secret:
+Example of an application needing only to read a single secret:
 
 ```hcl
 resource "aws_iam_role_policy" "read_database_secret" {
@@ -88,25 +88,25 @@ resource "aws_iam_role_policy" "read_database_secret" {
 }
 ```
 
-Policy chỉ cho phép đọc secret có ARN được truyền vào. Nếu secret được mã hóa bằng customer-managed KMS key, workload có thể cần quyền `kms:Decrypt` trên đúng key và key policy phải cho phép principal đó. Không cấp `secretsmanager:*`, `kms:*` hoặc `Resource = "*"` nếu ứng dụng chỉ cần một secret cụ thể.
+The policy allows reading only the secret whose ARN is passed in. If the secret is encrypted with a customer-managed KMS key, the workload may also need `kms:Decrypt` on that specific key, and the key policy must allow that principal. Do not grant `secretsmanager:*`, `kms:*`, or `Resource = "*"` if the application only needs a specific secret.
 
-### Quyền đọc và quyền ghi
+### Read vs. Write Permissions
 
-Tách quyền read/write khi có thể. Một ứng dụng chỉ đọc cấu hình không cần quyền xóa secret; một agent chỉ ghi log không cần quyền đọc database. Với CI/CD, tách plan role và apply role để job tạo plan không thể tự ý thay đổi hạ tầng.
+Separate read and write permissions whenever possible. An app that only reads configuration does not need permission to delete secrets; an agent that only writes logs does not need permission to read databases. In CI/CD, separate plan roles and apply roles so plan jobs cannot alter infrastructure.
 
-### Phân tách môi trường
+### Environment Isolation
 
-Không dùng chung một service identity production cho development và staging. Tách account/project, role, secret và resource scope giúp tránh việc workload ở môi trường thấp truy cập dữ liệu production.
+Never share a production service identity with development or staging. Separating accounts/projects, roles, secrets, and resource scopes prevents workloads in lower environments from accessing production data.
 
-### Không dùng wildcard theo thói quen
+### Avoid Habitual Wildcards
 
-Wildcard trong `Action` hoặc `Resource` làm tăng phạm vi quyền. Nếu cần wildcard do số lượng resource động, giới hạn bằng path, prefix, tag condition hoặc account boundary. Review policy sau mỗi lần thêm quyền và loại bỏ quyền không còn sử dụng.
+Wildcards in `Action` or `Resource` broaden permission scope. If wildcards are needed due to dynamic resource counts, constrain them by path, prefix, tag condition, or account boundary. Review policies whenever permissions are added and remove unused permissions.
 
-## Gắn IAM role vào EC2 bằng Terraform
+## Attaching an IAM Role to EC2 with Terraform
 
-Với AWS, EC2 instance thường nhận IAM role thông qua instance profile. Ứng dụng trong instance sử dụng AWS SDK credential provider chain để lấy temporary credentials từ instance metadata service (IMDS), thay vì đọc access key từ file cấu hình.
+On AWS, an EC2 instance typically receives an IAM role via an instance profile. Applications inside the instance use the AWS SDK credential provider chain to obtain temporary credentials from the instance metadata service (IMDS), rather than reading access keys from config files.
 
-### Tạo trust policy cho EC2
+### Creating a Trust Policy for EC2
 
 ```hcl
 data "aws_iam_policy_document" "ec2_assume_role" {
@@ -132,9 +132,9 @@ resource "aws_iam_instance_profile" "application" {
 }
 ```
 
-Trust policy cho phép EC2 service assume role. Instance profile là cơ chế gắn role vào EC2 instance. Không đặt access key trong `aws_instance`, user data hoặc file cấu hình ứng dụng.
+The trust policy allows the EC2 service to assume the role. The instance profile is the mechanism attaching the role to the EC2 instance. Do not place access keys in `aws_instance`, user data, or application config files.
 
-### Gắn role cho compute resource
+### Attaching the Role to a Compute Resource
 
 ```hcl
 resource "aws_instance" "application" {
@@ -157,30 +157,30 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ yêu cầu IMDSv2 bằng token và giới hạn hop limit cho metadata endpoint. Giá trị hop limit cần được kiểm tra theo kiến trúc mạng/container của workload; không tăng tùy tiện. `user_data` chỉ truyền cấu hình không bí mật.
+The example requires token-based IMDSv2 and restricts the hop limit for the metadata endpoint. The hop limit value should be verified against the workload's network/container architecture; do not increase it arbitrarily. `user_data` passes only non-secret configuration.
 
-### Ứng dụng lấy credential lúc runtime
+### Application Credential Retrieval at Runtime
 
-Ứng dụng nên sử dụng AWS SDK mặc định hoặc credential provider chain. SDK tự lấy temporary credentials từ instance profile và làm mới theo vòng đời credential. Không tự đọc token metadata rồi ghi vào log, không lưu credential vào file `.env`, và không copy temporary credentials sang máy khác.
+Applications should use default AWS SDKs or credential provider chains. The SDK fetches temporary credentials from the instance profile and refreshes them according to the credential lifecycle. Do not manually read metadata tokens and log them, store credentials in `.env` files, or copy temporary credentials to other machines.
 
-Nếu workload cần đọc secret:
+If a workload needs to read a secret:
 
-1. Terraform tạo role và policy cho phép đọc đúng secret ARN.
-2. EC2 nhận role qua instance profile.
-3. Ứng dụng dùng SDK gọi Secrets Manager khi khởi động hoặc khi cần.
-4. Secret được giữ trong memory theo thời gian tối thiểu và không ghi ra log.
-5. Secret manager/credential rotation cập nhật giá trị; ứng dụng có cơ chế refresh hoặc restart phù hợp.
+1. Terraform creates the role and policy allowing reads on the exact secret ARN.
+2. EC2 receives the role via the instance profile.
+3. The application uses the SDK to call Secrets Manager at startup or when needed.
+4. The secret is kept in memory for the minimum necessary time and never logged.
+5. Secret manager/credential rotation updates the value; the application implements appropriate refresh or restart behavior.
 
-Terraform quản lý quyền và tham chiếu secret; ứng dụng lấy giá trị secret khi chạy. Cách này tránh đưa secret value vào Terraform variable, data source hoặc state nếu không cần thiết.
+Terraform manages permissions and secret references; the application retrieves the secret value at runtime. This avoids placing secret values into Terraform variables, data sources, or state unnecessarily.
 
-## Managed identity trên Azure
+## Managed Identities on Azure
 
-Azure Managed Identity cho phép workload nhận token từ nền tảng mà không phải lưu client secret trong cấu hình. Có hai loại phổ biến:
+Azure Managed Identity lets workloads receive tokens from the platform without storing client secrets in configuration. Two common types exist:
 
-- **System-assigned:** vòng đời identity gắn với resource; xóa resource thì identity cũng bị xóa.
-- **User-assigned:** identity tồn tại độc lập và có thể gắn vào nhiều resource theo thiết kế.
+- **System-assigned:** identity lifecycle is tied to the resource; deleting the resource deletes the identity.
+- **User-assigned:** identity exists independently and can be assigned to multiple resources per design.
 
-Ví dụ tạo Linux VM với system-assigned identity và cấp quyền đọc một secret trong Key Vault:
+Example creating a Linux VM with a system-assigned identity and granting read access to a secret in Key Vault:
 
 ```hcl
 resource "azurerm_linux_virtual_machine" "application" {
@@ -221,15 +221,15 @@ resource "azurerm_role_assignment" "read_secret" {
 }
 ```
 
-Đây là ví dụ minh họa; cần khóa phiên bản AzureRM provider và xác minh role phù hợp với mô hình permission của Key Vault đang dùng. Scope nên là secret hoặc vault cần thiết, không mặc định gán role ở subscription nếu workload chỉ cần một secret.
+This is an illustrative example; lock the AzureRM provider version and verify the appropriate role for the Key Vault permission model in use. The scope should be the required secret or vault, not the subscription by default if the workload only needs one secret.
 
-Ứng dụng trong VM dùng Azure Identity SDK/Managed Identity credential để lấy token. Không tạo client secret cho ứng dụng nếu managed identity đáp ứng được yêu cầu.
+Applications inside the VM use the Azure Identity SDK/Managed Identity credential to obtain tokens. Do not create client secrets for an application if managed identity meets the requirement.
 
-## Service account trên Google Cloud
+## Service Accounts on Google Cloud
 
-Google Cloud cho phép gắn service account vào Compute Engine VM hoặc workload. VM dùng metadata server để lấy access token ngắn hạn cho service account được gắn.
+Google Cloud lets you attach a service account to a Compute Engine VM or workload. The VM uses the metadata server to obtain short-lived access tokens for the attached service account.
 
-Ví dụ tạo service account và cấp quyền đọc secret:
+Example creating a service account and granting read access to a secret:
 
 ```hcl
 resource "google_service_account" "application" {
@@ -245,7 +245,7 @@ resource "google_secret_manager_secret_iam_member" "read_database_secret" {
 }
 ```
 
-Gắn service account vào Compute Engine VM:
+Attaching the service account to a Compute Engine VM:
 
 ```hcl
 resource "google_compute_instance" "application" {
@@ -270,26 +270,26 @@ resource "google_compute_instance" "application" {
 }
 ```
 
-OAuth scope `cloud-platform` cho phép VM gọi các API thuộc scope này, nhưng quyền thực tế vẫn bị giới hạn bởi IAM roles gắn với service account. Hãy cấp IAM role hẹp như `roles/secretmanager.secretAccessor` trên đúng secret thay vì cấp quyền project-wide không cần thiết. Không tải service account key JSON xuống máy ảo nếu workload có thể sử dụng attached service account hoặc Workload Identity Federation.
+The `cloud-platform` OAuth scope allows the VM to call APIs within that scope, while actual permissions remain constrained by IAM roles attached to the service account. Grant narrow IAM roles such as `roles/secretmanager.secretAccessor` on the exact secret instead of unnecessary project-wide roles. Do not download service account JSON keys onto the VM if the workload can use the attached service account or Workload Identity Federation.
 
-Với GKE, ưu tiên Workload Identity Federation for GKE để gắn Kubernetes ServiceAccount với Google Cloud IAM principal theo mapping được quản lý. Điều này giúp mỗi workload có identity riêng mà không cần mount key JSON vào Pod.
+With GKE, prefer Workload Identity Federation for GKE to bind Kubernetes ServiceAccounts to Google Cloud IAM principals via managed mappings. This gives each workload its own identity without mounting JSON keys into Pods.
 
-## Thông tin khởi tạo: user data và cloud-init
+## Initialization Data: User Data and Cloud-Init
 
-Khi compute instance khởi động lần đầu, nền tảng có thể cung cấp dữ liệu bootstrap như script, cloud-config, hostname, package list hoặc cấu hình service. Trên nhiều cloud, dữ liệu này được gọi là user data, custom data hoặc startup script.
+When a compute instance boots for the first time, the platform can supply bootstrap data such as scripts, cloud-config, hostname, package lists, or service configuration. Across clouds, this is called user data, custom data, or startup scripts.
 
-Bootstrap nên thực hiện các tác vụ có thể lặp lại an toàn:
+Bootstrap should perform tasks that are safe to repeat:
 
-- Cài package và agent từ repository đã được phê duyệt.
-- Tạo thư mục và file cấu hình không bí mật.
-- Cấu hình quyền file, systemd unit và service.
-- Đăng ký monitoring/logging agent.
-- Cấu hình ứng dụng lấy secret qua workload identity.
-- Ghi nhận trạng thái bootstrap và báo health check.
+- Install packages and agents from approved repositories.
+- Create directories and non-secret configuration files.
+- Configure file permissions, systemd units, and services.
+- Register monitoring/logging agents.
+- Configure the application to fetch secrets via workload identity.
+- Record bootstrap status and report health checks.
 
-Bootstrap không nên chứa password, token, private key hoặc access key. User data thường có thể được đọc qua API/console/metadata theo quyền của nền tảng và có thể được lưu trong Terraform state hoặc log. Đánh dấu một biến là `sensitive` không tự mã hóa user data.
+Bootstrap should never contain passwords, tokens, private keys, or access keys. User data can often be read via API/console/metadata per platform permissions and can be stored in Terraform state or logs. Marking a variable as `sensitive` does not encrypt user data automatically.
 
-### Ví dụ cloud-init không chứa secret
+### Non-Secret Cloud-Init Example
 
 File `cloud-init.yaml.tftpl`:
 
@@ -314,27 +314,27 @@ runcmd:
   - [systemctl, start, orders-api]
 ```
 
-File này chỉ chứa tên ứng dụng và mức log. Ứng dụng lấy database password hoặc API token từ secret manager khi chạy bằng identity được gắn vào VM. Trong ví dụ thực tế, cần cài đặt service unit và application package trước khi enable/start; bootstrap phải xử lý lỗi và retry phù hợp.
+This file contains only the application name and log level. The application fetches the database password or API token from the secret manager at runtime using the identity attached to the VM. In actual deployments, the service unit and application package must be installed before enabling/starting; bootstrap must handle errors and retries appropriately.
 
-### Bootstrap phải idempotent
+### Bootstrap Must Be Idempotent
 
-Idempotent có nghĩa chạy lại bước cấu hình không làm hệ thống rơi vào trạng thái sai hoặc tạo tác dụng phụ lặp lại. Ví dụ:
+Idempotent means re-running configuration steps does not leave the system in an invalid state or produce repeated side effects. Examples:
 
-- Tạo thư mục bằng lệnh tương đương `mkdir -p`.
-- Kiểm tra package đã cài trước khi cài lại nếu package manager không bảo đảm idempotence.
-- Dùng configuration management để quản lý file/service state.
-- Không tạo user, credential hoặc resource trùng mỗi lần script chạy.
-- Ghi trạng thái hoàn tất sau khi từng bước đã thành công.
-- Dùng retry có giới hạn cho thao tác phụ thuộc network.
+- Create directories using the equivalent of `mkdir -p`.
+- Check whether packages are installed before reinstalling if the package manager does not guarantee idempotence.
+- Use configuration management to manage file/service state.
+- Avoid creating duplicate users, credentials, or resources on each script run.
+- Record completion state after each step succeeds.
+- Use bounded retries for network-dependent operations.
 
-Terraform không tự bảo đảm user data chỉ chạy một lần theo mọi nền tảng. Hành vi khi instance reboot, thay user data hoặc thay resource phụ thuộc provider và cloud. Hãy thiết kế script dựa trên semantics thực tế và kiểm tra log bootstrap trên máy.
+Terraform does not guarantee user data runs only once across all platforms. Behavior on reboot, user data changes, or resource replacement depends on the provider and cloud. Design scripts around actual semantics and verify bootstrap logs on the machine.
 
-## Tách bootstrap khỏi secret
+## Separating Bootstrap from Secrets
 
-Một anti-pattern là nội suy secret vào user data:
+Interpolating secrets into user data is an anti-pattern:
 
 ```hcl
-# Không nên: secret có thể được lưu trong state, plan và metadata.
+# Avoid: secrets can be stored in state, plans, and metadata.
 resource "aws_instance" "unsafe" {
   ami           = var.ami_id
   instance_type = var.instance_type
@@ -347,187 +347,187 @@ resource "aws_instance" "unsafe" {
 }
 ```
 
-Ngay cả khi `var.database_password` có `sensitive = true`, giá trị vẫn có thể đi vào thuộc tính `user_data`, Terraform state, plan hoặc API metadata. Sensitive chủ yếu che output hiển thị; nó không biến user data thành secret store.
+Even if `var.database_password` has `sensitive = true`, the value still enters the `user_data` attribute, Terraform state, plans, or metadata APIs. `sensitive` primarily masks CLI display output; it does not turn user data into a secret store.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-1. Terraform tạo service identity và quyền đọc đúng secret.
-2. Terraform truyền secret ARN/ID hoặc tên tham chiếu không bí mật vào bootstrap.
-3. Instance khởi động và lấy credential ngắn hạn từ metadata identity.
-4. Ứng dụng gọi secret manager để lấy secret khi runtime.
-5. Secret không được ghi vào stdout, file world-readable hoặc crash report.
+1. Terraform creates the service identity and permission to read the exact secret.
+2. Terraform passes the secret ARN/ID or non-secret reference name to bootstrap.
+3. The instance boots and obtains short-lived credentials from the identity metadata.
+4. The application calls the secret manager to retrieve the secret at runtime.
+5. Secrets are never written to stdout, world-readable files, or crash reports.
 
-Nếu nền tảng hỗ trợ ephemeral credential hoặc secret injection qua hệ thống runtime, ưu tiên cơ chế đó. Nếu một secret buộc phải được provision ở bước Terraform, kiểm tra provider có write-only argument phù hợp và bảo vệ state/plan theo yêu cầu.
+If the platform supports ephemeral credentials or runtime secret injection, prefer that mechanism. If a secret must be provisioned during Terraform, check whether the provider offers appropriate write-only arguments and protect state/plans per policy.
 
-## Truy cập metadata service an toàn
+## Securing Access to the Metadata Service
 
-Metadata service có thể cung cấp instance identity, network metadata và temporary credentials. Vì credential metadata có thể cấp quyền cho workload, phải hạn chế đường truy cập:
+The metadata service can provide instance identity, network metadata, and temporary credentials. Because metadata credentials grant permissions to the workload, access paths must be restricted:
 
-- Bật phiên bản metadata yêu cầu token nếu nền tảng hỗ trợ (ví dụ AWS IMDSv2).
-- Giới hạn hop limit và network path phù hợp với kiến trúc container.
-- Không expose metadata endpoint qua proxy hoặc application endpoint công khai.
-- Chặn truy cập metadata từ workload không được phép nếu nền tảng hỗ trợ.
-- Không ghi token metadata hoặc credential trả về vào log.
-- Không chuyển credential sang process/host khác ngoài phạm vi workload.
-- Dùng SDK chính thức để tự xử lý credential refresh và endpoint.
+- Enable token-requiring metadata versions when supported by the platform (e.g., AWS IMDSv2).
+- Restrict hop limits and network paths to match container architecture.
+- Do not expose metadata endpoints through proxies or public application endpoints.
+- Block metadata access from unauthorized workloads if supported by the platform.
+- Do not log metadata tokens or returned credentials.
+- Do not forward credentials to other processes/hosts outside the workload's scope.
+- Use official SDKs to handle credential refresh and endpoints automatically.
 
-Nếu chạy nhiều container trên cùng VM, cần đánh giá liệu một container bị xâm nhập có thể lấy role credential dùng chung hay không. Khi cần ranh giới identity riêng cho từng workload, dùng platform hỗ trợ workload identity cấp Pod/container thay vì một role chung cho cả host.
+When running multiple containers on the same VM, evaluate whether a compromised container could obtain shared host role credentials. When per-workload identity boundaries are required, use a platform supporting Pod/container-level workload identities instead of one shared host role.
 
-## Truy cập máy chủ: SSH key và phương án không cần key dài hạn
+## Server Access: SSH Keys and Keyless Alternatives
 
-Một số hệ thống vẫn cần SSH để debug hoặc bootstrap. Không đặt private key trong HCL, `.tfvars`, repository hoặc user data. Terraform có thể quản lý public key hoặc tham chiếu identity, còn private key phải được cấp và lưu trong hệ thống credential được bảo vệ.
+Some systems still require SSH for debugging or bootstrapping. Never place private keys in HCL, `.tfvars`, repositories, or user data. Terraform can manage public keys or identity references, while private keys must be issued and stored in protected credential systems.
 
-Ưu tiên:
+Prefer:
 
-- AWS Systems Manager Session Manager thay cho SSH inbound khi phù hợp.
-- Azure Bastion hoặc cơ chế truy cập có kiểm soát của tổ chức.
-- Google Cloud OS Login hoặc IAP TCP forwarding.
-- SSH certificate/key ngắn hạn được cấp theo danh tính người dùng.
-- Just-in-time access với approval và audit.
+- AWS Systems Manager Session Manager instead of inbound SSH where appropriate.
+- Azure Bastion or organizationally controlled access mechanisms.
+- Google Cloud OS Login or IAP TCP forwarding.
+- Short-lived SSH certificates/keys issued per user identity.
+- Just-in-time access with approvals and auditing.
 
-Nếu phải dùng SSH key:
+If SSH keys must be used:
 
-- Mỗi người hoặc workload có key riêng.
-- Public key được gắn vào đúng user/host cần thiết.
-- Private key không xuất hiện trong state hoặc log.
-- Thu hồi key khi người dùng/workload không còn cần quyền.
-- Không chia sẻ một private key tĩnh giữa nhiều môi trường.
-- Giới hạn network source, user, command và thời hạn nếu có thể.
+- Each person or workload has its own key.
+- Public keys are placed only on required users/hosts.
+- Private keys never appear in state or logs.
+- Keys are revoked when users/workloads no longer require access.
+- Never share a static private key across environments.
+- Restrict network source, user, commands, and validity duration where possible.
 
-## Provisioner và bootstrap script
+## Provisioners and Bootstrap Scripts
 
-Terraform provisioner như `local-exec`, `remote-exec` hoặc `file` có thể thực thi lệnh hoặc sao chép file trong quá trình resource lifecycle. Provisioner làm tăng phụ thuộc vào runner, kết nối SSH/WinRM và xử lý lỗi. Ưu tiên cloud-init, image baking, configuration management hoặc cơ chế native của cloud trước khi dùng provisioner.
+Terraform provisioners like `local-exec`, `remote-exec`, or `file` can execute commands or copy files during the resource lifecycle. Provisioners increase dependence on the runner, SSH/WinRM connectivity, and error handling. Prefer cloud-init, image baking, configuration management, or cloud-native mechanisms before using provisioners.
 
-Nếu phải dùng provisioner:
+If a provisioner must be used:
 
-- Không nội suy password/token vào command line.
-- Không bật shell tracing (`set -x`) ở đoạn xử lý secret.
-- Truyền thông tin không bí mật qua environment hoặc file cấu hình được bảo vệ.
-- Giữ stdout/stderr tối giản và không in environment.
-- Dùng credential ngắn hạn, giới hạn quyền và thu hồi sau tác vụ.
-- Hiểu rằng việc cancel provisioner không bảo đảm rollback những thao tác đã hoàn tất.
+- Never interpolate passwords/tokens into command lines.
+- Never enable shell tracing (`set -x`) around secret handling.
+- Pass non-secret data via environment variables or protected config files.
+- Keep stdout/stderr minimal and avoid printing the environment.
+- Use short-lived, least-privilege credentials and revoke them after the task.
+- Understand that cancelling a provisioner does not guarantee rollback of completed actions.
 
-Provisioner không nên là nơi cấp credential lâu dài cho ứng dụng. Hãy dùng workload identity và secret manager ở runtime.
+Provisioners should not be used to provision long-lived credentials for applications. Use workload identities and secret managers at runtime.
 
-## Terraform state, plan và thông tin khởi tạo
+## Terraform State, Plans, and Initialization Data
 
-Các thuộc tính sau có thể xuất hiện trong Terraform state/plan hoặc API metadata tùy resource/provider:
+The following attributes may appear in Terraform state/plans or API metadata depending on resource/provider:
 
-- User data/custom data và cloud-init payload.
-- Tên service account, role ARN, principal ID và policy document.
-- SSH public key và một số thông tin kết nối.
-- Secret value nếu được truyền vào thuộc tính thông thường hoặc data source.
-- Environment variable, startup script hoặc template đã render.
+- User data/custom data and cloud-init payloads.
+- Service account names, role ARNs, principal IDs, and policy documents.
+- SSH public keys and some connection details.
+- Secret values if passed to ordinary arguments or data sources.
+- Environment variables, startup scripts, or rendered templates.
 
-Public key, role ID và secret reference thường không phải secret như private key/password, nhưng vẫn có thể là metadata nội bộ. Phân loại theo chính sách tổ chức.
+Public keys, role IDs, and secret references are usually not secrets like private keys/passwords, yet they may still be internal metadata. Classify them according to organizational policy.
 
-Biện pháp bảo vệ:
+Protections:
 
-1. Mã hóa backend state và plan artifact.
-2. Giới hạn quyền đọc state theo workspace/môi trường.
-3. Không output secret hoặc toàn bộ user data nếu không cần.
-4. Bảo vệ log bootstrap và serial console output.
-5. Đặt retention cho plan, artifact, cloud-init log và backup.
-6. Review thay đổi IAM policy như thay đổi bảo mật trọng yếu.
-7. Audit thao tác assume role, đọc secret và thay đổi permission.
+1. Encrypt backend state and plan artifacts.
+2. Restrict state read permissions per workspace/environment.
+3. Do not output secrets or full user data unnecessarily.
+4. Protect bootstrap logs and serial console output.
+5. Set retention on plans, artifacts, cloud-init logs, and backups.
+6. Review IAM policy changes as critical security changes.
+7. Audit role assumptions, secret reads, and permission changes.
 
-## Rotation và thu hồi danh tính
+## Identity Rotation and Revocation
 
-Danh tính và quyền truy cập cũng có vòng đời. Khi workload đổi chủ, bị xâm nhập hoặc ngừng hoạt động, cần thu hồi quyền phù hợp:
+Identities and permissions also have lifecycles. When a workload changes ownership, is compromised, or is retired, revoke permissions appropriately:
 
-- Gỡ role/managed identity/service account khỏi compute resource nếu không còn cần.
-- Xóa role assignment hoặc IAM binding không còn dùng.
-- Rotate/revoke access key tĩnh nếu từng được sử dụng; ưu tiên loại bỏ hẳn key tĩnh.
-- Rotate secret trong secret manager và cập nhật ứng dụng để refresh.
-- Thu hồi SSH key/certificate và session.
-- Kiểm tra audit log để xác định identity đã truy cập tài nguyên nào.
-- Xóa service identity cũ sau khi xác nhận không còn dependency.
+- Detach roles/managed identities/service accounts from compute resources when no longer needed.
+- Remove unused role assignments or IAM bindings.
+- Rotate/revoke static access keys if ever used; prefer eliminating static keys entirely.
+- Rotate secrets in the secret manager and update applications to refresh.
+- Revoke SSH keys/certificates and active sessions.
+- Inspect audit logs to determine which resources the identity accessed.
+- Delete old service identities only after confirming no dependencies remain.
 
-Không xóa role chỉ vì một instance bị thay thế nếu identity đó còn được workload khác sử dụng. Với user-assigned identity hoặc service account dùng chung, kiểm tra consumer trước khi thay đổi.
+Do not delete a role just because one instance was replaced if that identity is still used by other workloads. For shared user-assigned identities or service accounts, check consumers before making changes.
 
-### Thay đổi quyền có kiểm soát
+### Controlled Permission Changes
 
-Khi mở rộng permission:
+When expanding permissions:
 
-1. Xác định API action và resource scope chính xác.
-2. Cập nhật policy bằng Terraform.
-3. Review plan và policy diff.
-4. Apply theo approval phù hợp.
-5. Kiểm tra workload thực sự cần và chỉ dùng quyền mới đó.
-6. Theo dõi audit log và loại bỏ quyền thừa.
+1. Identify exact API actions and resource scopes.
+2. Update policies with Terraform.
+3. Review the plan and policy diff.
+4. Apply with appropriate approvals.
+5. Verify the workload genuinely needs and uses only those new permissions.
+6. Monitor audit logs and remove excess permissions.
 
-Khi thu hẹp permission, kiểm tra dependency và log sử dụng trước khi xóa để tránh gián đoạn. Không giữ quyền rộng vô thời hạn chỉ vì lo một tác vụ cũ có thể cần.
+When narrowing permissions, check dependencies and usage logs before removing permissions to avoid disruption. Do not leave broad permissions in place indefinitely just in case an old task might need them.
 
-## Kiểm tra sau khi khởi tạo
+## Post-Initialization Verification
 
-Một VM ở trạng thái `running` chưa chắc bootstrap thành công hoặc identity hoạt động đúng. Cần kiểm tra theo nhiều lớp:
+A VM in `running` state does not guarantee bootstrap succeeded or the identity works properly. Verify across multiple layers:
 
-| Lớp | Điều cần xác minh | Ví dụ bằng chứng |
+| Layer | What to Verify | Example Evidence |
 |---|---|---|
-| Compute | Instance đã tạo và gắn đúng network/profile | Resource attributes và cloud inventory |
-| Identity | Role/service account/managed identity đúng principal | Instance profile, principal ID, attached identity |
-| Permission | Chỉ có action/resource cần thiết | IAM policy review, role assignment và policy simulation |
-| Metadata | Endpoint/token requirement đúng | IMDS settings hoặc workload identity configuration |
-| Bootstrap | Script/cloud-init chạy hết và không có lỗi | Cloud-init status, startup logs, systemd status |
-| Secret access | Workload đọc đúng secret bằng identity của nó | Audit log secret manager và application health |
-| Logging | Không có secret trong output | Log review và masking/retention settings |
-| Network | Chỉ endpoint cần thiết có thể truy cập | Security group, firewall, route và egress policy |
+| Compute | Instance created and attached to correct network/profile | Resource attributes and cloud inventory |
+| Identity | Role/service account/managed identity matches expected principal | Instance profile, principal ID, attached identity |
+| Permissions | Only required actions/resources allowed | IAM policy review, role assignments, and policy simulation |
+| Metadata | Correct endpoint/token requirements | IMDS settings or workload identity configuration |
+| Bootstrap | Scripts/cloud-init completed with no errors | Cloud-init status, startup logs, systemd status |
+| Secret access | Workload reads the exact secret using its identity | Secret manager audit logs and application health |
+| Logging | No secrets present in output | Log review and masking/retention settings |
+| Network | Only necessary endpoints reachable | Security groups, firewalls, routes, and egress policies |
 
-Không in credential để chứng minh identity hoạt động. Dùng API identity introspection an toàn, audit log hoặc kiểm tra một thao tác read-only có kết quả không nhạy cảm.
+Never print credentials to prove an identity works. Use safe identity introspection APIs, audit logs, or a read-only check yielding non-sensitive results.
 
-## Lỗi thường gặp và cách xử lý
+## Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ứng dụng không lấy được credential | Role chưa gắn, instance profile sai hoặc metadata endpoint bị chặn | Kiểm tra attachment, trust relationship và metadata configuration |
-| `AccessDenied` khi đọc secret | Policy thiếu action/resource hoặc KMS key policy chưa cho phép | Xác minh ARN, action và quyền decrypt trên đúng key |
-| Workload đọc được quá nhiều secret | Policy dùng wildcard hoặc role chia sẻ quá rộng | Thu hẹp resource scope, tách identity theo service/environment |
-| Managed identity chưa có quyền ngay sau tạo | Role assignment chưa hoàn tất hoặc propagation delay | Kiểm tra dependency, retry có giới hạn và xác minh principal ID |
-| Cloud-init thất bại | Package repository/network unavailable, script không idempotent hoặc sai format | Kiểm tra cloud-init logs, dependency network và chạy lại an toàn |
-| Thay user data nhưng instance không cập nhật như mong đợi | Provider/cloud có semantics replace hoặc update riêng | Kiểm tra provider docs và plan; chọn lifecycle phù hợp |
-| Secret xuất hiện trong state | Secret được nội suy vào user data/resource argument hoặc data source | Rotate secret, loại bỏ khỏi cấu hình và bảo vệ/đánh giá state history |
-| SSH không truy cập được | Network rule, key/user hoặc access path sai | Kiểm tra firewall, public key, Bastion/Session Manager và audit |
-| Container lấy được host credential ngoài ý muốn | Metadata endpoint dùng chung hoặc hop limit quá rộng | Cô lập workload, giới hạn metadata access và dùng identity riêng |
-| Policy update làm ứng dụng lỗi | Permission bị thu hẹp trước khi kiểm tra dependency | Đọc audit usage, rollout theo giai đoạn và có rollback plan |
-| Instance chạy nhưng service không healthy | Bootstrap chỉ tạo VM, chưa bảo đảm service khởi động | Kiểm tra systemd/application logs, health check và readiness |
+| App fails to obtain credentials | Role not attached, wrong instance profile, or metadata endpoint blocked | Check attachment, trust relationship, and metadata configuration |
+| `AccessDenied` reading secret | Policy missing action/resource or KMS key policy denies access | Verify ARN, actions, and decrypt permission on the specific key |
+| Workload can read too many secrets | Policy uses wildcards or overly broad shared role | Narrow resource scope, separate identities per service/environment |
+| Managed identity lacks permissions right after creation | Role assignment incomplete or propagation delay | Check dependencies, bounded retries, and verify principal ID |
+| Cloud-init fails | Package repo/network unreachable, non-idempotent script, or format error | Inspect cloud-init logs, network dependencies, and re-run safely |
+| User data changes do not update instance as expected | Provider/cloud has specific replace or update semantics | Check provider docs and plan; select appropriate lifecycle |
+| Secret appears in state | Secret interpolated into user data/resource argument or data source | Rotate secret, remove from configuration, and protect/evaluate state history |
+| SSH fails to connect | Network rules, wrong key/user, or access path issue | Check firewall, public key, Bastion/Session Manager, and audits |
+| Container grabs host credentials unexpectedly | Shared metadata endpoint or overly broad hop limit | Isolate workloads, restrict metadata access, and use per-workload identity |
+| Policy update breaks application | Permissions narrowed before checking dependencies | Review audit usage, phase rollouts, and keep a rollback plan |
+| Instance runs but service is unhealthy | Bootstrap only created VM without ensuring service started | Inspect systemd/application logs, health checks, and readiness |
 
-## Checklist review identity và bootstrap
+## Identity and Bootstrap Review Checklist
 
-- [ ] Human, CI/CD và workload identities được tách riêng.
-- [ ] Mỗi workload có role/service account/managed identity theo nhu cầu riêng.
-- [ ] Trust relationship chỉ cho principal/service cần thiết assume identity.
-- [ ] IAM policy giới hạn action, resource và condition.
-- [ ] Không dùng access key dài hạn trong HCL, tfvars, user data hoặc repository.
-- [ ] Compute resource được gắn identity bằng instance profile/managed identity/service account.
-- [ ] Metadata service được bảo vệ; token/hop limit được cấu hình theo kiến trúc.
-- [ ] Ứng dụng dùng SDK hoặc identity library để lấy credential tạm thời.
-- [ ] Secret được đọc từ secret manager ở runtime và không ghi vào log.
-- [ ] User data/cloud-init chỉ chứa cấu hình không bí mật.
-- [ ] Bootstrap script idempotent, có kiểm tra lỗi và health signal.
-- [ ] Không dùng provisioner nếu có cơ chế native phù hợp hơn.
-- [ ] SSH/private key được cấp ngắn hạn và có quy trình thu hồi.
-- [ ] State, plan, user data và bootstrap logs được bảo vệ.
-- [ ] Có rotation/revoke và audit cho identity, policy và secret.
-- [ ] Đã kiểm tra quyền thực tế và bootstrap status sau khi tạo compute resource.
+- [ ] Human, CI/CD, and workload identities are separated.
+- [ ] Each workload has a role/service account/managed identity tailored to its needs.
+- [ ] Trust relationships allow only required principals/services to assume the identity.
+- [ ] IAM policies restrict actions, resources, and conditions.
+- [ ] No long-lived access keys exist in HCL, tfvars, user data, or repositories.
+- [ ] Compute resources have identities attached via instance profile/managed identity/service account.
+- [ ] Metadata service is protected; token/hop limits match architecture.
+- [ ] Applications use SDKs or identity libraries to obtain temporary credentials.
+- [ ] Secrets are read from a secret manager at runtime and never logged.
+- [ ] User data/cloud-init contains only non-secret configuration.
+- [ ] Bootstrap scripts are idempotent with error checking and health signals.
+- [ ] Provisioners are avoided when native mechanisms fit better.
+- [ ] SSH/private keys are short-lived and covered by a revocation workflow.
+- [ ] State, plans, user data, and bootstrap logs are protected.
+- [ ] Rotation/revocation and auditing exist for identities, policies, and secrets.
+- [ ] Actual permissions and bootstrap status are verified after creating compute resources.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Human identity, CI identity và workload identity khác nhau ở mục đích nào?
-2. Trust policy khác permission policy như thế nào?
-3. Vì sao EC2 nên dùng instance profile thay vì access key trong user data?
-4. Managed identity trên Azure và service account trên Google Cloud giải quyết vấn đề gì?
-5. Least privilege cần giới hạn những chiều nào của policy?
-6. Vì sao user data có thể làm lộ secret dù variable được đánh dấu `sensitive`?
-7. Bootstrap script cần idempotent để xử lý tình huống nào?
-8. Metadata service có thể tạo rủi ro gì khi nhiều container dùng chung VM?
-9. Khi nào nên dùng Session Manager/Bastion/OS Login thay cho SSH key tĩnh?
-10. Khi thu hồi một service identity, cần kiểm tra gì để tránh gián đoạn workload khác?
+1. How do human identities, CI identities, and workload identities differ in purpose?
+2. How does a trust policy differ from a permission policy?
+3. Why should EC2 use an instance profile instead of access keys in user data?
+4. What problem do Azure Managed Identities and Google Cloud service accounts solve?
+5. Which dimensions of a policy must least privilege constrain?
+6. Why can user data expose secrets even when the variable is marked `sensitive`?
+7. In what scenarios does a bootstrap script need to be idempotent?
+8. What risks can the metadata service pose when multiple containers share a VM?
+9. When should Session Manager/Bastion/OS Login be used instead of static SSH keys?
+10. When revoking a service identity, what must be checked to avoid disrupting other workloads?
 
-Bạn hoàn thành bài khi có thể dùng Terraform tạo một compute resource với service identity quyền tối thiểu, thiết kế bootstrap không chứa secret, để ứng dụng lấy credential tạm thời và secret từ nền tảng, rồi xác minh identity, quyền, bootstrap status và log sau triển khai.
+You have completed this lesson when you can use Terraform to create a compute resource with a least-privilege service identity, design secret-free bootstrap configuration, enable applications to fetch temporary credentials and secrets from the platform, and verify identity, permissions, bootstrap status, and logs post-deployment.
 
-Trong Terraform, hãy để Terraform quản lý identity, policy và liên kết với compute resource; để cloud platform cấp credential tạm thời cho workload; và để user data/cloud-init chỉ thực hiện khởi tạo không bí mật. Không nhúng access key hoặc secret vào HCL, state, plan hay bootstrap payload. Tách quyền theo service và môi trường, giới hạn metadata access, kiểm tra bootstrap thực tế và duy trì quy trình rotation/revoke có audit.
+In Terraform, let Terraform manage identities, policies, and associations with compute resources; let the cloud platform issue temporary credentials to workloads; and let user data/cloud-init perform only non-secret initialization. Never embed access keys or secrets in HCL, state, plans, or bootstrap payloads. Separate permissions by service and environment, restrict metadata access, verify actual bootstrap execution, and maintain audited rotation/revocation procedures.
 
-## Tài liệu tham khảo
+## References
 
 - [AWS: IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
 - [AWS: Configure instance metadata options](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html)

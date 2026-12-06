@@ -1,162 +1,162 @@
-# DUPS_OK_ACKNOWLEDGE và đánh đổi giữa chi phí xác nhận với gửi lặp
+# DUPS_OK_ACKNOWLEDGE and the Trade-off Between Acknowledgment Overhead and Redelivery Duplicates
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** Chế độ xác nhận `Session.DUPS_OK_ACKNOWLEDGE` của JMS khi consumer Java đọc thông điệp từ Apache ActiveMQ Classic hoặc Artemis. Trọng tâm là **lazy acknowledgment**, tác động tới chi phí xác nhận, khả năng giao lại message khi gặp lỗi và cách lựa chọn chế độ phù hợp. Ví dụ dùng ActiveMQ Classic 5.x và API `javax.jms`; các lưu ý Artemis được nêu riêng.
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** The JMS `Session.DUPS_OK_ACKNOWLEDGE` acknowledgment mode when a Java consumer reads messages from Apache ActiveMQ Classic or Artemis. Focuses on **lazy acknowledgment**, its impact on acknowledgment overhead, message redelivery under failure, and how to choose the right mode. Examples use ActiveMQ Classic 5.x and the `javax.jms` API; Artemis notes are provided separately.
 
-## 1. Bài toán: xác nhận từng message có chi phí, xác nhận muộn có rủi ro
+## 1. The Problem: Per-Message Acknowledgment Has Overhead, Delayed Acknowledgment Carries Risk
 
-Một worker đọc 10.000 sự kiện telemetries/giây từ queue `metrics.raw`. Mỗi sự kiện chỉ phục vụ cập nhật bảng thống kê gần thời gian thực. Đội vận hành muốn giảm overhead của acknowledgment (ACK) để dành tài nguyên cho việc nhận và xử lý message.
+A worker reads 10,000 telemetry events/second from the `metrics.raw` queue. Each event only updates a near-real-time statistics table. The operations team wants to reduce acknowledgment (ACK) overhead to free resources for receiving and processing messages.
 
-JMS cho phép tạo session như sau:
+JMS allows creating a session as follows:
 
 ~~~java
 Session session = connection.createSession(
         false, Session.DUPS_OK_ACKNOWLEDGE);
 ~~~
 
-Tên `DUPS_OK_ACKNOWLEDGE` thể hiện một hợp đồng: **ứng dụng chấp nhận khả năng nhận message trùng**, đổi lấy việc provider **được phép xác nhận delivery theo cách trì hoãn (lazy)**.
+The name `DUPS_OK_ACKNOWLEDGE` expresses a contract: **the application accepts the possibility of receiving duplicate messages**, in exchange for allowing the provider **to acknowledge deliveries lazily**.
 
-Điểm phải hiểu ngay:
+Points to understand immediately:
 
-- Đây là **chế độ acknowledgment của consumer session**, không phải tùy chọn retry của producer.
-- JMS cho phép provider trì hoãn ACK; **không quy định** cứ đúng N message mới ACK một lần, khoảng bao lâu phải flush, hay luôn giảm được bao nhiêu gói tin.
-- Khi kết nối/broker thất bại trước khi ACK đã có hiệu lực, một số message đã giao trước đó **có thể được giao lại**.
-- Tình huống thử nghiệm có thể **không xuất hiện duplicate**: provider vẫn được quyền ACK nhanh và việc crash có thể xảy ra sau khi ACK đã hoàn tất.
-- Việc có thể nhận trùng **không tự tạo bảo đảm xử lý nghiệp vụ at-least-once**. Trong chế độ này, ứng dụng không kiểm soát mốc ACK sao cho chắc chắn nằm sau khi database commit.
+- This is a **consumer session acknowledgment mode**, not a producer retry option.
+- JMS allows the provider to delay ACKs; it **does not specify** acknowledging every exact N messages, flushing at a fixed interval, or guaranteeing how many packets are saved.
+- When a connection/broker fails before an ACK takes effect, some previously delivered messages **may be redelivered**.
+- Test runs might **not produce duplicates**: the provider is still permitted to ACK promptly, and crashes may happen after ACKs have completed.
+- Potential duplicate delivery **does not automatically provide at-least-once business processing guarantees**. In this mode, the application does not control the ACK point to ensure it occurs after a database commit.
 
-Bài học hướng tới quyết định có cơ sở: **khi nào giảm chi phí ACK đáng để chấp nhận duplicate, và khi nào phải dùng chế độ xác nhận chặt hơn?**
+This lesson leads to an informed decision: **when is reducing ACK overhead worth accepting duplicates, and when must a stricter acknowledgment mode be used?**
 
-## 2. Hợp đồng JMS của DUPS_OK_ACKNOWLEDGE
+## 2. The JMS Contract of DUPS_OK_ACKNOWLEDGE
 
-JMS định nghĩa `DUPS_OK_ACKNOWLEDGE` là chế độ mà session **được phép xác nhận message một cách lười (lazily acknowledge delivery)**. Đổi lại, nếu JMS provider bị lỗi, ứng dụng có khả năng nhận lại những message đã được giao.
+JMS defines `DUPS_OK_ACKNOWLEDGE` as a mode in which the session **is permitted to lazily acknowledge message delivery**. In return, if the JMS provider fails, the application may receive previously delivered messages again.
 
-Cụm từ quan trọng là **được phép**:
+The key phrase is **is permitted**:
 
-- JMS không yêu cầu mỗi provider phải dùng cùng một thuật toán ACK batching.
-- Provider có thể gửi ACK ngay, trì hoãn hoặc gom nhiều lần nhận, tùy triển khai và điều kiện tải.
-- Không có API JMS chuẩn kiểu `flushDupsOkAcknowledgements()` để ứng dụng chủ động đẩy ACK đang chờ.
-- Ứng dụng **không gọi `message.acknowledge()` để quyết định mốc ACK** như khi dùng `CLIENT_ACKNOWLEDGE`; trách nhiệm thuộc provider.
+- JMS does not require every provider to use the same ACK batching algorithm.
+- A provider may send ACKs immediately, delay them, or batch multiple deliveries depending on implementation and load conditions.
+- There is no standard JMS API like `flushDupsOkAcknowledgements()` for an application to explicitly push pending ACKs.
+- The application **does not call `message.acknowledge()` to control the ACK point** as with `CLIENT_ACKNOWLEDGE`; responsibility rests with the provider.
 
-### 2.1. ACK đang xác nhận điều gì?
+### 2.1. What Does an ACK Confirm?
 
-ACK báo cho broker rằng **delivery tới consumer/session đã được xác nhận theo hợp đồng JMS**. Đối với queue, message đã được ACK sẽ không còn pending để giao cho consumer khác theo đường xử lý thông thường. Đối với topic subscription, ACK hoàn tất trách nhiệm delivery đối với subscription tương ứng.
+An ACK informs the broker that **delivery to the consumer/session has been confirmed per the JMS contract**. For a queue, an ACKed message is no longer pending for delivery to another consumer along the normal path. For a topic subscription, the ACK completes delivery responsibility for that subscription.
 
-ACK **không có nghĩa**:
+An ACK **does not mean**:
 
-- Consumer đã ghi thành công mọi thay đổi vào database.
-- Một lời gọi HTTP hoặc thanh toán bên ngoài đã hoàn tất.
-- Message sẽ không bao giờ xuất hiện lần nữa dưới dạng một lần gửi nghiệp vụ mới.
-- Producer không thể gửi trùng một `eventId`.
+- The consumer successfully wrote all changes to the database.
+- An external HTTP call or payment has completed.
+- The message can never appear again as a new business publish.
+- The producer cannot send a duplicate `eventId`.
 
-Nói cách khác, **ACK là trạng thái messaging**; việc hoàn thành nghiệp vụ thuộc về ứng dụng và hệ thống dữ liệu bên ngoài.
+In other words, **ACK is a messaging state**; business completion belongs to the application and external data systems.
 
-### 2.2. Một luồng nhận có ACK trì hoãn
+### 2.2. A Receive Flow with Lazy ACK
 
 ~~~mermaid
 sequenceDiagram
     participant B as Broker
     participant C as JMS Consumer/Provider
-    participant A as Logic ứng dụng
+    participant A as Application Logic
     B->>C: Deliver M1
-    C->>A: receive() trả về M1
-    A->>A: Xử lý M1
-    Note over C,B: ACK có thể chưa được gửi
+    C->>A: receive() returns M1
+    A->>A: Process M1
+    Note over C,B: ACK may not be sent yet
     B->>C: Deliver M2
-    C->>A: receive() trả về M2
-    A->>A: Xử lý M2
-    Note over C,B: Provider có thể trì hoãn/gom ACK
-    C-->>B: ACK cho một nhóm delivery
-    Note over B: M1, M2 đã được xác nhận theo phạm vi ACK
+    C->>A: receive() returns M2
+    A->>A: Process M2
+    Note over C,B: Provider may delay/batch ACKs
+    C-->>B: ACK for a batch of deliveries
+    Note over B: M1, M2 confirmed within ACK scope
 ~~~
 
-Sơ đồ trên là **minh họa hành vi được phép**, không phải lịch ACK mà mọi phiên bản ActiveMQ bắt buộc tuân theo. Một provider có thể chọn gửi ACK trước đó.
+This diagram **illustrates permitted behavior**, not an ACK schedule every ActiveMQ version is forced to follow. A provider may choose to send an ACK earlier.
 
-## 3. Vì sao ACK ít hơn có thể tăng throughput?
+## 3. Why Fewer ACKs Can Increase Throughput
 
-Một acknowledgment có chi phí nhất định: giao tiếp client–broker, xử lý trạng thái delivery, cập nhật bộ đếm, đồng bộ luồng và đôi khi tương tác với các cơ chế lưu trữ. Trong một workload rất nhiều message nhỏ, chi phí này có thể đáng kể.
+Each acknowledgment carries overhead: client–broker communication, delivery state handling, counter updates, thread synchronization, and sometimes storage interactions. In a workload with very many small messages, this overhead can be significant.
 
-Giả sử **chỉ để mô hình hóa** một implementation gửi trung bình một ACK cho `B` message, với tốc độ nhận `R` message/giây:
+Suppose **solely for modeling** an implementation sends on average one ACK per `B` messages, at a receive rate of `R` messages/second:
 
 \[
 \text{ACK requests/s} \approx \frac{R}{B}
 \]
 
-Ví dụ `R = 20.000 message/s`:
+For example, `R = 20,000 message/s`:
 
-| Kích thước nhóm giả định `B` | ACK requests/giây theo mô hình | Số message có thể còn trong nhóm chưa ACK tại một thời điểm |
+| Assumed Batch Size `B` | Modeled ACK requests/s | Messages Potentially Unacked in the Batch at One Time |
 |---:|---:|---|
-| 1 | 20.000 | Gần 0–1 |
-| 20 | 1.000 | Tới khoảng 20 |
-| 100 | 200 | Tới khoảng 100 |
-| 500 | 40 | Tới khoảng 500 |
+| 1 | 20,000 | Roughly 0–1 |
+| 20 | 1,000 | Up to ~20 |
+| 100 | 200 | Up to ~100 |
+| 500 | 40 | Up to ~500 |
 
-Bảng **không mô tả tham số `B` chuẩn của JMS**, cũng không phải giới hạn duplicate của Classic hay Artemis. Provider có thể dùng thời gian, prefetch, byte size, điều kiện tải hoặc cách ACK khác; một ACK ở protocol cũng có thể bao phủ nhiều delivery. Số message thực tế có nguy cơ giao lại còn phụ thuộc đường truyền, trạng thái ACK, recovery và broker.
+This table **does not describe a standard JMS parameter `B`**, nor is it a duplicate bound for Classic or Artemis. A provider may use time, prefetch, byte size, load conditions, or other ACK schemes; a single protocol ACK can also cover multiple deliveries. The actual number of messages at risk of redelivery also depends on the network, ACK state, recovery, and the broker.
 
-Điểm rút ra có thể kiểm chứng là: **giảm số lượt ACK có thể giảm overhead, nhưng kéo dài thời gian một delivery ở trạng thái chưa được broker xác nhận**. Khi có lỗi, broker có thể phải phát lại nhiều message hơn.
+The verifiable takeaway is: **fewer ACK round-trips can reduce overhead, but they lengthen the time a delivery remains unconfirmed by the broker**. When a failure happens, the broker may have to redeliver more messages.
 
-### 3.1. ACK batching có làm giảm độ trễ end-to-end?
+### 3.1. Does ACK Batching Reduce End-to-End Latency?
 
-Không nhất thiết. Khi ACK ít thường xuyên hơn:
+Not necessarily. When ACKing less frequently:
 
-- Client/broker có thể bớt một phần xử lý ACK.
-- Thông lượng (messages/second) **có thể** cải thiện trong tình huống ACK là bottleneck.
-- Broker có thể giữ nhiều message ở trạng thái delivering/unacknowledged lâu hơn.
-- Khi consumer crash, backlog phát lại có thể lớn hơn.
-- Với message lớn, business logic chậm hoặc disk/network đã là bottleneck, mức cải thiện có thể không đáng kể.
+- Client/broker may save some ACK processing.
+- Throughput (messages/second) **may** improve when ACK is the bottleneck.
+- The broker may keep more messages in delivering/unacknowledged state longer.
+- When a consumer crashes, the redelivery backlog may be larger.
+- With large messages, slow business logic, or disk/network already saturated, the improvement may be negligible.
 
-Đừng suy ra “DUPS_OK luôn nhanh hơn AUTO_ACKNOWLEDGE” từ tên mode. **Benchmark có kiểm soát** trên cùng workload, phiên bản broker/client, prefetch và phần cứng mới cho ra câu trả lời hữu ích.
+Do not conclude “DUPS_OK is always faster than AUTO_ACKNOWLEDGE” from the mode name. Only a **controlled benchmark** on the same workload, broker/client versions, prefetch, and hardware yields a useful answer.
 
-## 4. Cửa sổ lỗi: message nào có thể được giao lại?
+## 4. Failure Window: Which Messages Can Be Redelivered?
 
-Giả sử consumer đã nhận ba message `M1`, `M2`, `M3`. Do ACK trì hoãn, broker chưa biết cả ba đã được xác nhận.
+Suppose a consumer has received three messages `M1`, `M2`, `M3`. Because of delayed ACKs, the broker does not yet know all three have been acknowledged.
 
 ~~~text
-Thời gian  Broker                              Consumer
+Time       Broker                              Consumer
 ---------  ----------------------------------  -------------------------------
-t0         Deliver M1 --------------------->   receive M1; tính toán xong
-t1         Deliver M2 --------------------->   receive M2; tính toán xong
-t2         Deliver M3 --------------------->   receive M3; đang tính toán
-t3         ACK nhóm chưa tới broker          crash/mất connection
-t4         Recovery, các delivery chưa ACK
-t5         M1/M2/M3 có thể được redeliver -> consumer mới
+t0         Deliver M1 --------------------->   receive M1; computation done
+t1         Deliver M2 --------------------->   receive M2; computation done
+t2         Deliver M3 --------------------->   receive M3; computing
+t3         Batch ACK hasn't reached broker     crash/connection lost
+t4         Recovery, unacked deliveries
+t5         M1/M2/M3 may be redelivered -------> new consumer
 ~~~
 
-Trong kịch bản này, **M1 và M2 có thể được giao lại dù application code đã xử lý xong**, vì broker chưa nhận ACK có hiệu lực.
+In this scenario, **M1 and M2 may be redelivered even though application code finished processing them**, because the broker had not received an effective ACK.
 
-Ngược lại, nếu provider đã ACK M1/M2 trước `t3`, broker không cần redeliver chúng. Nếu ACK của M3 cũng có hiệu lực trước khi business logic của M3 hoàn thành, ứng dụng có thể **mất cơ hội xử lý lại M3** sau crash.
+Conversely, if the provider already ACKed M1/M2 before `t3`, the broker does not need to redeliver them. If M3's ACK also took effect before M3's business logic finished, the application could **lose the chance to reprocess M3** after a crash.
 
-Vì vậy cần phân biệt hai khoảng lỗi:
+Therefore, distinguish two failure intervals:
 
-| Khoảng lỗi | Trạng thái có thể xảy ra | Hệ quả |
+| Failure Interval | Possible State | Consequence |
 |---|---|---|
-| Business xử lý xong, broker **chưa nhận ACK** | Message vẫn được coi chưa hoàn tất | Có thể **xử lý trùng** sau recovery |
-| Broker **đã chấp nhận ACK**, business chưa lưu bền kết quả | Message không còn để giao lại | Có thể **mất tác động nghiệp vụ** sau crash |
-| Business và ACK đều hoàn tất | Không cần giao lại theo luồng bình thường | Trạng thái mong muốn |
-| Consumer chưa được deliver message | Message có thể còn chờ trong queue | Không liên quan việc đã xử lý trùng |
+| Business work finished, broker **has not received ACK** | Message is still considered incomplete | May cause **duplicate processing** after recovery |
+| Broker **accepted ACK**, business result not durably saved | Message is no longer available for redelivery | May **lose business effect** after crash |
+| Both business work and ACK completed | No redelivery needed on normal path | Desired state |
+| Message not yet delivered to consumer | Message may still wait in queue | Unrelated to duplicate processing |
 
-**Không có ràng buộc portable nào trong `DUPS_OK_ACKNOWLEDGE` bắt ACK phải đến sau database commit của ứng dụng.** Nếu nghiệp vụ yêu cầu chắc chắn xử lý mỗi yêu cầu thanh toán, đây thường **không phải chế độ nên chọn**.
+**There is no portable guarantee in `DUPS_OK_ACKNOWLEDGE` forcing the ACK to happen after the application's database commit.** If the business flow requires guaranteed processing of every payment request, this is usually **not the mode to choose**.
 
-### 4.1. Gửi lặp ở đây là *redelivery*, không phải producer gửi lại
+### 4.1. Duplicates Here Are *Redelivery*, Not Producer Resends
 
-Cần tách hai hiện tượng:
+Separate two phenomena:
 
-1. **Broker redelivery**: cùng một message được phát lại vì delivery trước chưa được xác nhận.
-2. **Producer duplicate publish**: producer tạo/gửi thêm một message mới chứa cùng sự kiện nghiệp vụ khi không biết lần gửi trước thành công hay chưa.
+1. **Broker redelivery**: the same message is redelivered because the previous delivery was not acknowledged.
+2. **Producer duplicate publish**: the producer creates/sends another new message containing the same business event when unsure whether the previous send succeeded.
 
-DUPS_OK chủ yếu ảnh hưởng **(1)**. Nó **không ngăn được (2)**, dù provider luôn ACK sớm. Một `eventId` ổn định và idempotency ở consumer cần xử lý cả hai đường.
+DUPS_OK primarily affects **(1)**. It **does not prevent (2)**, even if the provider always ACKs early. A stable `eventId` and consumer idempotency must handle both paths.
 
-## 5. So sánh với AUTO, CLIENT và transacted session
+## 5. Comparison with AUTO, CLIENT, and Transacted Sessions
 
-| Chế độ JMS | Ai quyết định lúc xác nhận? | Mức kiểm soát sau xử lý nghiệp vụ | Khả năng duplicate/redelivery |
+| JMS Mode | Who Decides When to Acknowledge? | Control After Business Processing | Duplicate/Redelivery Possibility |
 |---|---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider theo quy tắc tự động của JMS | Thấp; với `receive()` đồng bộ, việc ACK không đợi DB commit sau khi method trả về | Có thể phát lại trong các lỗi tùy thời điểm; không phải exactly-once |
-| `DUPS_OK_ACKNOWLEDGE` | Provider, được phép trì hoãn/lazy ACK | Thấp; không có mốc ACK do ứng dụng kiểm soát | **Cho phép** nhận trùng nhiều hơn khi provider bị lỗi |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `Message.acknowledge()` | Có thể ACK sau xử lý, với lưu ý ACK theo **toàn session** | Nếu crash sau xử lý trước ACK thì có thể redelivery |
-| `SESSION_TRANSACTED` | Ứng dụng gọi `Session.commit()`/`rollback()` | Kiểm soát transaction JMS cho send/receive | Rollback hoặc chưa commit có thể redelivery; vẫn phải chống trùng qua DB |
+| `AUTO_ACKNOWLEDGE` | Provider per JMS automatic rules | Low; with synchronous `receive()`, ACK does not wait for DB commit after method returns | May redeliver on timing-dependent failures; not exactly-once |
+| `DUPS_OK_ACKNOWLEDGE` | Provider, allowed to delay/lazy ACK | Low; no application-controlled ACK point | **Permits** more duplicates on provider failure |
+| `CLIENT_ACKNOWLEDGE` | Application calls `Message.acknowledge()` | Can ACK after processing, noting **session-wide** ACK scope | Crash after processing and before ACK may trigger redelivery |
+| `SESSION_TRANSACTED` | Application calls `Session.commit()`/`rollback()` | Controls JMS transaction for send/receive | Rollback or uncommitted work can redeliver; still need DB deduplication |
 
-Ở session có `transacted=true`, mode ACK truyền cho `createSession(...)` **không có hiệu lực như một lựa chọn độc lập**. Local JMS transaction có semantics của commit/rollback.
+In a session with `transacted=true`, the ACK mode passed to `createSession(...)` **has no effect as an independent choice**. A local JMS transaction has commit/rollback semantics.
 
-Ví dụ chọn một trong bốn mode:
+Example creating each of the four modes:
 
 ~~~java
 // JMS 1.1 / javax.jms:
@@ -173,40 +173,40 @@ Session tx = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ~~~
 
-### 5.1. CLIENT_ACKNOWLEDGE cũng có thể giảm số lần ACK
+### 5.1. CLIENT_ACKNOWLEDGE Can Also Reduce ACK Count
 
-Với `CLIENT_ACKNOWLEDGE`, gọi `message.acknowledge()` xác nhận **các message đã consume trong session tính từ lần xác nhận trước**, chứ không chỉ message đang cầm trong tay. Vì thế ứng dụng có thể xử lý một nhóm rồi ACK sau khi toàn bộ nhóm hoàn tất.
+With `CLIENT_ACKNOWLEDGE`, calling `message.acknowledge()` acknowledges **messages consumed in the session since the previous acknowledgment**, not just the single message in hand. Thus, an application can process a batch and ACK after the entire batch succeeds.
 
-Tuy nhiên, điều đó đặt trách nhiệm lên ứng dụng:
+However, that places responsibility on the application:
 
-- Không dùng cùng một session đồng thời từ nhiều worker.
-- Không ACK nếu trong nhóm có message chưa xử lý thành công.
-- Nếu xử lý thất bại, cân nhắc `Session.recover()` hoặc đóng session theo hợp đồng provider.
-- Nếu cần rollback nguyên tử các receive/send trong broker, dùng transacted session.
+- Do not use the same session concurrently from multiple workers.
+- Do not ACK if any message in the batch failed to process successfully.
+- If processing fails, consider `Session.recover()` or closing the session per provider contract.
+- If atomic rollback of receives/sends in the broker is needed, use a transacted session.
 
-Điểm khác với DUPS_OK là **ứng dụng chủ động chọn lúc ACK**, nên có thể đặt ACK **sau** transaction xử lý. Đổi lại, code phải quản lý trạng thái batch, lỗi và timeout cẩn thận.
+The difference from DUPS_OK is that **the application actively chooses when to ACK**, so it can place the ACK **after** the processing transaction. In return, code must carefully manage batch state, errors, and timeouts.
 
-### 5.2. Khi nào nên chọn mode nào?
+### 5.2. When to Choose Which Mode?
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 |---|---|
-| Đọc stream telemetry mà việc phát lại vài bản không gây hại, một ít message mất do ứng dụng lỗi cũng nằm trong rủi ro chấp nhận được | Có thể benchmark `DUPS_OK_ACKNOWLEDGE` |
-| Xử lý lệnh tạo hóa đơn, thanh toán, cập nhật tồn kho | Ưu tiên `CLIENT_ACKNOWLEDGE` sau xử lý hoặc session transacted, có idempotency |
-| Muốn xác nhận từng nhóm message sau khi đã xử lý hết | `CLIENT_ACKNOWLEDGE` theo session hoặc transaction JMS theo batch |
-| Muốn nhận và phát message khác như một đơn vị nguyên tử trong broker | Session transacted; kiểm tra giới hạn transaction bên ngoài broker |
-| Muốn giảm duplicate end-to-end qua producer retry và consumer crash | Dùng event ID, inbox/unique key và ranh giới commit rõ; riêng ACK mode chưa đủ |
+| Reading a telemetry stream where replaying a few records is harmless and losing a few messages on app failure is an acceptable risk | Benchmark `DUPS_OK_ACKNOWLEDGE` |
+| Processing invoice creation, payment, or inventory update commands | Prefer post-processing `CLIENT_ACKNOWLEDGE` or transacted session, with idempotency |
+| Wanting to acknowledge batches after all messages in the batch are processed | Session-level `CLIENT_ACKNOWLEDGE` or batched JMS transaction |
+| Wanting to receive one message and send another as an atomic unit in the broker | Transacted session; note transaction limits outside the broker |
+| Wanting to reduce end-to-end duplicates across producer retries and consumer crashes | Use event ID, inbox/unique key, and clear commit boundaries; ACK mode alone is insufficient |
 
-Đối với các luồng quan trọng, **DUPS_OK không phải lựa chọn mặc định chỉ vì throughput có vẻ cao**. Cần có dữ liệu benchmark và chấp nhận rõ ràng về khả năng xử lý trùng/lỡ xử lý.
+For critical flows, **DUPS_OK is not the default choice simply because throughput appears high**. You need benchmark data and explicit acceptance of duplicate/missed processing risks.
 
-## 6. Ví dụ Classic JMS 1.1: tạo workload có thể đo
+## 6. Classic JMS 1.1 Example: Generating a Measurable Workload
 
-Các chương trình sau dùng **ActiveMQ Classic 5.x** và client `org.apache.activemq:activemq-client` thuộc nhánh sử dụng `javax.jms`. Chọn phiên bản phù hợp broker/JDK. Chạy broker lab ở `tcp://localhost:61616`; ví dụ dùng user `app`, password `lab-secret` và queue `lab.dupsok.jobs`. Điều chỉnh credential theo broker lab thực tế.
+The following programs use **ActiveMQ Classic 5.x** and the `org.apache.activemq:activemq-client` library on the `javax.jms` branch. Choose a version matching your broker/JDK. Run the lab broker at `tcp://localhost:61616`; examples use user `app`, password `lab-secret`, and queue `lab.dupsok.jobs`. Adjust credentials to match your actual lab broker.
 
-Chúng ta cố ý dùng JMS 1.1 với `try/finally` vì `javax.jms.Connection` và `javax.jms.Session` trong API này không triển khai `AutoCloseable`.
+We intentionally use JMS 1.1 with `try/finally` because `javax.jms.Connection` and `javax.jms.Session` in this API do not implement `AutoCloseable`.
 
-### 6.1. Producer gửi 200 message PERSISTENT với event ID rõ
+### 6.1. Producer Sending 200 PERSISTENT Messages with Explicit Event IDs
 
-Tệp Java minh họa `DupsOkSeed.java`:
+Illustrative Java file `DupsOkSeed.java`:
 
 ~~~java
 import javax.jms.Connection;
@@ -244,7 +244,7 @@ public final class DupsOkSeed {
                         producer.send(message);
                     }
 
-                    // Producer transacted: commit mới hoàn tất việc gửi.
+                    // Transacted producer: commit finalizes sending.
                     session.commit();
                     System.out.println("Sent 200 persistent messages");
                 } catch (JMSException | RuntimeException error) {
@@ -267,13 +267,13 @@ public final class DupsOkSeed {
 }
 ~~~
 
-Chương trình tạo **một nhóm có ID `dupsok-lab-1` tới `dupsok-lab-200`**. Chạy trên queue lab rỗng; không chạy nhiều lượt seed mà không dọn/dùng prefix mới, vì như vậy sẽ cố ý gửi trùng event IDs từ producer và làm sai kết quả đo redelivery.
+The program creates **a batch with IDs `dupsok-lab-1` through `dupsok-lab-200`**. Run on an empty lab queue; do not run multiple seed passes without cleaning up or using a new prefix, as that would intentionally send duplicate event IDs from the producer and skew redelivery measurements.
 
-Producer này **không sử dụng DUPS_OK_ACKNOWLEDGE**; nó là nguồn message để consumer bên dưới thử nghiệm. Chế độ ACK chỉ có ý nghĩa với session nhận.
+This producer **does not use DUPS_OK_ACKNOWLEDGE**; it supplies messages for the consumer below to test. ACK mode only applies to a receiving session.
 
-### 6.2. Consumer DUPS_OK có tùy chọn crash đột ngột
+### 6.2. DUPS_OK Consumer with Abrupt Crash Option
 
-Tệp `DupsOkConsumer.java`:
+File `DupsOkConsumer.java`:
 
 ~~~java
 import javax.jms.Connection;
@@ -288,7 +288,7 @@ public final class DupsOkConsumer {
     private static final String URL = "tcp://localhost:61616";
 
     public static void main(String[] args) throws Exception {
-        // Chỉ chạy "crash" trong môi trường lab.
+        // Only run "crash" in a lab environment.
         boolean crash = args.length > 0 && "crash".equals(args[0]);
 
         ActiveMQConnectionFactory factory =
@@ -328,13 +328,13 @@ public final class DupsOkConsumer {
                                 m.getJMSRedelivered(),
                                 deliveryCount);
 
-                        // Giả lập một ít công việc; không gọi acknowledge().
+                        // Simulate a bit of work; do not call acknowledge().
                         Thread.sleep(40L);
 
                         if (crash && received == 20) {
                             System.err.println(
                                     "SIMULATED ABRUPT CRASH after 20 receives");
-                            // Bỏ qua finally: mô phỏng process bị kill.
+                            // Skip finally: simulate process being killed.
                             Runtime.getRuntime().halt(71);
                         }
                     }
@@ -353,47 +353,47 @@ public final class DupsOkConsumer {
 }
 ~~~
 
-**Điểm cần quan sát:**
+**Points to Observe:**
 
-1. `Session.DUPS_OK_ACKNOWLEDGE` được chọn khi tạo session không transacted.
-2. Consumer **không gọi `message.acknowledge()`**; provider tự quyết định cách ACK lazy.
-3. `connection.start()` bắt đầu delivery trước `receive()`.
-4. `JMSRedelivered` và property `JMSXDeliveryCount` là tín hiệu quan sát, **không phải bằng chứng duy nhất** của duplicate nghiệp vụ.
-5. Tùy chọn `crash` gọi `Runtime.halt(71)` để dừng **chính tiến trình Java consumer**, không tắt broker. Chỉ sử dụng trong lab; chương trình bỏ qua cleanup để mô phỏng sự cố bất ngờ.
-6. Không dựa vào số `20` làm ngưỡng chưa ACK: provider có thể đã ACK một phần hoặc toàn bộ trước khi tiến trình dừng.
+1. `Session.DUPS_OK_ACKNOWLEDGE` is selected when creating the non-transacted session.
+2. The consumer **does not call `message.acknowledge()`**; the provider decides how to ACK lazily.
+3. `connection.start()` begins delivery before `receive()`.
+4. `JMSRedelivered` and the `JMSXDeliveryCount` property are observational signals, **not the sole proof** of business duplicates.
+5. The `crash` option calls `Runtime.getRuntime().halt(71)` to terminate **the consumer Java process itself**, without shutting down the broker. Use only in the lab; it skips cleanup to simulate an abrupt failure.
+6. Do not rely on `20` as an unacked threshold: the provider may have already ACKed some or all messages before the process halts.
 
-**Tại sao không gọi `consumer.close()` để mô phỏng crash?** Đóng consumer/session một cách bình thường cho provider cơ hội flush/hoàn tất trạng thái; hành vi đó khác process bị kill đột ngột. `halt()` phù hợp hơn cho phép thử cửa sổ ACK chưa hoàn tất, dù duplicate vẫn không được bảo đảm sẽ xảy ra.
+**Why not call `consumer.close()` to simulate a crash?** Closing the consumer/session normally gives the provider a chance to flush/finalize state; that behavior differs from an abruptly killed process. `halt()` is better suited for testing an incomplete ACK window, even though duplicates are still not guaranteed to occur.
 
-### 6.3. Thứ tự chạy lab
+### 6.3. Lab Execution Order
 
-1. Đảm bảo queue `lab.dupsok.jobs` trống và broker có persistence. Khởi động producer `DupsOkSeed` **một lần**.
-2. Chạy `DupsOkConsumer crash`, lưu lại các dòng `eventId` đã in ở 20 lần nhận.
-3. Chạy `DupsOkConsumer` không có đối số để consumer mới đọc phần còn lại.
-4. So sánh `eventId` ở hai lượt. Những event ID có trong **cả hai lượt** là bằng chứng đã quan sát redelivery.
-5. Nếu không trùng, ghi nhận kết quả; **không kết luận DUPS_OK không bao giờ gây duplicate**. Provider có thể đã xác nhận đủ sớm hoặc tình huống chưa chạm đúng cửa sổ lỗi.
-6. Lặp lại trên queue mới với `AUTO_ACKNOWLEDGE` và `CLIENT_ACKNOWLEDGE` để đánh giá khác biệt. Với CLIENT mode, thêm logic ACK theo nhóm sau xử lý nếu muốn kiểm soát điểm xác nhận.
+1. Ensure `lab.dupsok.jobs` is empty and the broker has persistence enabled. Run producer `DupsOkSeed` **once**.
+2. Run `DupsOkConsumer crash` and save the `eventId` lines printed across the 20 receives.
+3. Run `DupsOkConsumer` without arguments so a new consumer reads the remainder.
+4. Compare `eventId` across both runs. Event IDs present in **both runs** are evidence of observed redelivery.
+5. If there are no duplicates, record the result; **do not conclude DUPS_OK never causes duplicates**. The provider may have acknowledged early enough, or the run missed the failure window.
+6. Repeat on a fresh queue with `AUTO_ACKNOWLEDGE` and `CLIENT_ACKNOWLEDGE` to evaluate differences. For CLIENT mode, add post-processing batch ACK logic if you want to control the acknowledgment point.
 
-Khi quan sát chính xác, nhớ rằng `JMSMessageID` có thể được giữ giữa các lần **broker redelivery** cùng message, nhưng hai lần producer publish cùng event thường có thể có JMSMessageID khác nhau. **So sánh `eventId`** là bước quan trọng nhất để đánh giá duplicate ở tầng nghiệp vụ.
+When observing accurately, remember that `JMSMessageID` can be preserved across **broker redeliveries** of the same message, whereas two producer publishes of the same event can often have different JMSMessageIDs. **Comparing `eventId`** is the most important step for evaluating business-layer duplicates.
 
-### 6.4. Không có duplicate trong một lần thử là kết quả hợp lệ
+### 6.4. Observing Zero Duplicates in One Run Is a Valid Result
 
-JMS cho phép DUPS_OK lazy ACK, nhưng **không hứa rằng provider nhất định phải trì hoãn ACK tới mốc kill**. Để thu được dữ liệu đáng tin:
+JMS permits DUPS_OK lazy ACK, but **does not promise that the provider must delay ACKing until the kill point**. To gather reliable data:
 
-- Lặp lại một số lượt với queue/test run ID khác nhau.
-- Thử các kích thước tải và tốc độ consumer khác nhau.
-- Ghi đúng phiên bản broker, thư viện ActiveMQ, chế độ persistence, prefetch, topology và thời điểm crash.
-- Không thay nhiều biến cùng lúc; ghi số message **đã receive**, **đã process**, **đã redeliver** và **còn ở queue**.
-- Tránh dùng một message duy nhất làm bằng chứng định lượng cho ACK batching.
+- Repeat across several runs with different queues/test run IDs.
+- Test different load sizes and consumer speeds.
+- Record the exact broker version, ActiveMQ library, persistence mode, prefetch, topology, and crash timing.
+- Do not change multiple variables at once; record counts of messages **received**, **processed**, **redelivered**, and **remaining in queue**.
+- Avoid using a single message as quantitative evidence of ACK batching.
 
-## 7. ACK lazy, prefetch và broker metrics: ba tầng khác nhau
+## 7. Lazy ACK, Prefetch, and Broker Metrics: Three Separate Layers
 
-Trong ActiveMQ Classic, consumer có thể được prefetch nhiều message. Artemis có các cơ chế flow control/buffering riêng. Cần tách ba việc:
+In ActiveMQ Classic, a consumer may prefetch multiple messages. Artemis has its own flow control/buffering mechanisms. Separate three things:
 
-1. **Dispatch/prefetch:** broker/client đã đưa message tới bộ đệm consumer.
-2. **Application receive:** mã Java thật sự nhận message từ `receive()` hoặc listener.
-3. **Acknowledgment:** broker đã nhận ACK có hiệu lực đối với delivery.
+1. **Dispatch/prefetch:** broker/client has moved the message into the consumer buffer.
+2. **Application receive:** Java code actually receives the message from `receive()` or a listener.
+3. **Acknowledgment:** broker has received a valid ACK for the delivery.
 
-Do vậy:
+Consequently:
 
 ~~~text
 Broker queue:    ready       delivering / unacknowledged
@@ -401,29 +401,29 @@ Consumer client: prefetched  delivered to application
 Business DB:     processed   not yet processed
 ~~~
 
-Không thể chỉ nhìn `queue depth = 0` để kết luận mọi message đã được ACK hoặc DB đã commit. Broker console và JMX có thể hiển thị riêng các chỉ số pending, dequeued, dispatched, in-flight hoặc delivering, tùy phiên bản.
+You cannot look solely at `queue depth = 0` to conclude all messages are ACKed or the DB has committed. Broker consoles and JMX may separately display pending, dequeued, dispatched, in-flight, or delivering metrics, depending on version.
 
-Khi đo ảnh hưởng của DUPS_OK, nên quan sát:
+When measuring the impact of DUPS_OK, observe:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Message throughput (msg/s) | Hiệu năng tổng thể khi thay ACK mode |
-| Consumer receive latency | Thời gian ứng dụng nhận message |
-| Broker in-flight/delivering | Số message đã dispatch nhưng chưa hoàn tất theo broker |
-| ACK/dequeue rate | Tần suất broker xác nhận/loại message khỏi backlog |
-| Redelivery count | Message đã được giao lại; cần xem theo từng test ID |
-| CPU client/broker | Có thực sự giảm overhead hay không |
-| Network bytes/packets | Có giảm lưu lượng ACK hay không, đặc biệt khi nhiều message nhỏ |
-| Disk/store load | ACK và transaction có tạo áp lực I/O không |
-| Duplicate business events | Một `eventId` được xử lý mấy lần; đo bằng inbox/unique key |
+| Message throughput (msg/s) | Overall performance when changing ACK mode |
+| Consumer receive latency | Time for application to receive messages |
+| Broker in-flight/delivering | Messages dispatched but not yet completed per broker |
+| ACK/dequeue rate | Rate at which broker acknowledges/removes messages from backlog |
+| Redelivery count | Messages redelivered; inspect per test ID |
+| Client/broker CPU | Whether overhead actually decreased |
+| Network bytes/packets | Whether ACK traffic decreased, especially for many small messages |
+| Disk/store load | Whether ACKs and transactions create I/O pressure |
+| Duplicate business events | How many times an `eventId` is processed; measured via inbox/unique key |
 
-Trong một số provider, `optimizeAcknowledge`/ack batching hoặc các tối ưu client là **cấu hình riêng**, không đồng nghĩa với bản thân mode DUPS_OK. Phải ghi rõ chúng có bật không để so sánh công bằng.
+In some providers, `optimizeAcknowledge`/ack batching or client optimizations are **separate settings**, not synonymous with DUPS_OK mode itself. Explicitly record whether they are enabled for a fair comparison.
 
-## 8. Chống xử lý trùng: event ID ổn định và inbox transaction
+## 8. Preventing Duplicate Processing: Stable Event ID and Transactional Inbox
 
-Nếu một message đã được ứng dụng xử lý nhưng broker chưa ghi nhận ACK, nó có thể được phát lại. Consumer cần nhận diện cùng một sự kiện nghiệp vụ qua các lần giao.
+If a message was processed by the application but the broker has not recorded the ACK, it may be redelivered. The consumer needs to recognize the same business event across deliveries.
 
-Ví dụ producer đặt một ID ổn định:
+For example, the producer sets a stable ID:
 
 ~~~java
 TextMessage message = session.createTextMessage(payload);
@@ -431,11 +431,11 @@ message.setStringProperty("eventId", "EVT-1001");
 producer.send(message);
 ~~~
 
-Ở phía consumer, **không dùng riêng `JMSRedelivered`** để quyết định skip. Một producer có thể gửi hai message mới chứa cùng `eventId` và cả hai đều có `JMSRedelivered=false`.
+On the consumer side, **do not rely solely on `JMSRedelivered`** to decide whether to skip. A producer might send two new messages containing the same `eventId`, both having `JMSRedelivered=false`.
 
-### 8.1. SQL inbox để chống duplicate
+### 8.1. SQL Inbox for Deduplication
 
-Ví dụ dùng PostgreSQL:
+Example using PostgreSQL:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -446,7 +446,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Pseudo-code cho consumer:
+Consumer pseudocode:
 
 ~~~text
 Receive message(eventId)
@@ -454,34 +454,34 @@ Receive message(eventId)
     INSERT INTO processed_events(consumer_name, eventId)
       ON CONFLICT DO NOTHING
 
-    Nếu INSERT mới thành công:
-      Áp dụng thay đổi nghiệp vụ trong CÙNG DB TRANSACTION
-    Nếu eventId đã có:
-      Không làm lại side effect
+    If new INSERT succeeded:
+      Apply business changes in the SAME DB TRANSACTION
+    If eventId already existed:
+      Do not repeat side effects
   COMMIT DB TRANSACTION
-  ACK JMS theo mode đã chọn
+  ACK JMS per chosen mode
 ~~~
 
-**Điều kiện quan trọng:** ghi inbox và side effect trong cùng một transaction database hoặc cơ chế nguyên tử tương đương. Chỉ ghi một `HashSet` trong RAM không đủ, vì crash sẽ xóa lịch sử và các worker khác không cùng chia trạng thái.
+**Critical condition:** record the inbox entry and side effects in the same database transaction or an equivalent atomic mechanism. Maintaining only an in-memory `HashSet` is insufficient, because a crash erases history and other workers do not share that state.
 
-### 8.2. Idempotency không vá được khoảng mất message do ACK quá sớm
+### 8.2. Idempotency Cannot Patch Message Loss from Premature ACK
 
-Inbox ngăn **làm lại side effect**, nhưng không sửa được trường hợp:
+An inbox prevents **repeating side effects**, but cannot fix the scenario:
 
 ~~~text
-DUPS_OK provider ACK message
--> application chưa commit DB
--> process crash
--> broker không còn message để giao lại
+DUPS_OK provider ACKs message
+-> application has not committed DB yet
+-> process crashes
+-> broker no longer has the message to redeliver
 ~~~
 
-Với dữ liệu quan trọng, nên chuyển sang `CLIENT_ACKNOWLEDGE` và **chỉ gọi ACK sau DB commit**, hoặc dùng transacted JMS receive/commit thích hợp. Vẫn cần inbox để xử lý trường hợp DB commit đã xong nhưng JMS ACK/commit chưa tới broker.
+For critical data, switch to `CLIENT_ACKNOWLEDGE` and **call ACK only after DB commit**, or use an appropriate transacted JMS receive/commit. An inbox is still needed for the case where the DB commit succeeded but the JMS ACK/commit never reached the broker.
 
-Đây là tiêu chí chọn DUPS_OK thiết thực nhất: **ứng dụng có thực sự chấp nhận rủi ro gắn với thời điểm ACK không do mình kiểm soát?**
+This is the most practical criterion for choosing DUPS_OK: **can the application truly accept the risk tied to ACK timing outside its control?**
 
-## 9. Đổi sang CLIENT_ACKNOWLEDGE cho nghiệp vụ quan trọng
+## 9. Switching to CLIENT_ACKNOWLEDGE for Critical Business Flows
 
-Ví dụ thay đoạn nhận trong consumer bằng session có ACK chủ động:
+Example replacing the consumer receive section with an explicitly ACKed session:
 
 ~~~java
 Session session = connection.createSession(
@@ -495,11 +495,11 @@ try {
     Message message = consumer.receive(5_000L);
 
     if (message != null) {
-        // Phải commit nghiệp vụ + ghi inbox idempotent trước khi ACK.
+        // Must commit business work + idempotent inbox before ACK.
         processAndCommitDatabaseTransaction(message);
 
-        // Trong CLIENT_ACKNOWLEDGE, ACK bao phủ các message đã nhận
-        // trong session kể từ lần ACK trước.
+        // In CLIENT_ACKNOWLEDGE, ACK covers messages received
+        // in the session since the previous ACK.
         message.acknowledge();
     }
 } finally {
@@ -508,138 +508,138 @@ try {
 }
 ~~~
 
-Đoạn code giả định đã có `Connection connection` và hàm `processAndCommitDatabaseTransaction(Message)` do ứng dụng triển khai. Với JMS 1.1, cần đóng `Connection` ở nơi sở hữu nó bằng `finally`.
+This snippet assumes an existing `Connection connection` and an application-implemented `processAndCommitDatabaseTransaction(Message)`. In JMS 1.1, close `Connection` in a `finally` block where it is owned.
 
-Trong chương trình thực:
+In a real program:
 
-- Nếu DB xử lý thất bại: không gọi ACK, xử lý `session.recover()` hoặc đóng session để provider khôi phục delivery theo hợp đồng.
-- Nếu DB đã commit mà consumer chết trước ACK: có thể nhận lại; inbox bảo vệ khỏi side effect trùng.
-- Nếu một session đã nhận nhiều message, gọi ACK sẽ xác nhận cả phạm vi session. Khi cần ACK riêng từng công việc, dùng **mỗi worker một session** và thiết kế thứ tự nhận/ACK hợp lý.
-- Nếu cần atomicity cho nhiều thao tác JMS, `SESSION_TRANSACTED` có `commit/rollback`; **không tự động nguyên tử với database transaction**.
+- If DB processing fails: do not call ACK; handle `session.recover()` or close the session so the provider restores delivery per contract.
+- If the DB committed and the consumer dies before ACK: redelivery can occur; the inbox protects against duplicate side effects.
+- If a session received multiple messages, calling ACK confirms the entire session scope. When per-task independent ACK is needed, use **one session per worker** and design a sensible receive/ACK order.
+- If atomicity across multiple JMS operations is needed, `SESSION_TRANSACTED` provides `commit/rollback`; it is **not automatically atomic with a database transaction**.
 
-Đổi mode là thay đổi hành vi delivery thực tế, vì vậy cần kiểm thử dưới crash/reconnect, không chỉ kiểm tra luồng thành công.
+Changing modes changes actual delivery behavior, so test under crash/reconnect rather than checking only the happy path.
 
-## 10. Classic và Artemis: hợp đồng JMS chung, chi tiết vận hành khác
+## 10. Classic and Artemis: Shared JMS Contract, Different Operational Details
 
-Cả ActiveMQ Classic lẫn Artemis hỗ trợ ý nghĩa JMS của `DUPS_OK_ACKNOWLEDGE`, nhưng cách client/broker tối ưu xác nhận có thể khác nhau theo version và giao thức.
+Both ActiveMQ Classic and Artemis support the JMS semantics of `DUPS_OK_ACKNOWLEDGE`, though how the client/broker optimizes acknowledgments can vary by version and protocol.
 
-| Khía cạnh | ActiveMQ Classic | ActiveMQ Artemis |
+| Aspect | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| API Java truyền thống | JMS 1.1 `javax.jms.Session.DUPS_OK_ACKNOWLEDGE` ở client Classic tương thích | JMS provider tương thích namespace/version client đang dùng |
-| Cách tạo session | `connection.createSession(false, Session.DUPS_OK_ACKNOWLEDGE)` | Tương đương trong API JMS, hoặc `JMSContext.DUPS_OK_ACKNOWLEDGE` với API hỗ trợ |
-| Chi tiết ACK batching | Phụ thuộc cấu hình transport/client, prefetch và phiên bản | Phụ thuộc Artemis client/protocol/flow control và phiên bản |
-| Duplicate do broker redelivery | Có thể quan sát `JMSRedelivered` và thuộc tính delivery count nếu provider hỗ trợ | Tương tự theo contract JMS, kiểm thử mapping của client |
-| DLQ/redelivery policy | Chính sách Classic/ActiveMQ client và broker | Address settings của Artemis |
-| Kiểm chứng | JMX/Web Console, client logs, fault injection | Management API/console, metric, fault injection |
+| Traditional Java API | JMS 1.1 `javax.jms.Session.DUPS_OK_ACKNOWLEDGE` in compatible Classic client | JMS provider matching the client namespace/version in use |
+| Creating a session | `connection.createSession(false, Session.DUPS_OK_ACKNOWLEDGE)` | Equivalent in JMS API, or `JMSContext.DUPS_OK_ACKNOWLEDGE` where supported |
+| ACK batching details | Depends on transport/client config, prefetch, and version | Depends on Artemis client/protocol/flow control and version |
+| Duplicates from broker redelivery | Can observe `JMSRedelivered` and delivery count property if supported by provider | Same per JMS contract; test client mapping |
+| DLQ/redelivery policy | Classic/ActiveMQ client and broker policies | Artemis address settings |
+| Verification | JMX/Web Console, client logs, fault injection | Management API/console, metrics, fault injection |
 
-Với Jakarta Messaging/JMS 2.0 API, cú pháp rút gọn có thể là:
+With the Jakarta Messaging/JMS 2.0 API, a concise syntax can be:
 
 ~~~java
-// Ví dụ API theo client Jakarta JMS hỗ trợ JMSContext.
+// API example with a Jakarta JMS client supporting JMSContext.
 try (jakarta.jms.JMSContext context =
              factory.createContext(
                      jakarta.jms.JMSContext.DUPS_OK_ACKNOWLEDGE)) {
     jakarta.jms.Queue queue = context.createQueue("metrics.raw");
     jakarta.jms.JMSConsumer consumer = context.createConsumer(queue);
     jakarta.jms.Message message = consumer.receive(3_000L);
-    // Provider tự xử lý ACK lazy; ứng dụng cần chấp nhận duplicate.
+    // Provider handles lazy ACK; application must tolerate duplicates.
 }
 ~~~
 
-`factory` trong ví dụ này phải là `jakarta.jms.ConnectionFactory` của provider tương thích, chẳng hạn Artemis Jakarta client phù hợp broker/JDK. Không trộn `javax.jms` của Classic 5.x với `jakarta.jms` trong cùng source. `JMSContext` thuộc API hiện đại hỗ trợ `AutoCloseable`; `Connection`/`Session` của JMS 1.1 ở ví dụ trước thì không.
+`factory` in this example must be a `jakarta.jms.ConnectionFactory` from a compatible provider, such as an Artemis Jakarta client matching the broker/JDK. Do not mix `javax.jms` from Classic 5.x with `jakarta.jms` in the same source. `JMSContext` belongs to the modern API and supports `AutoCloseable`; JMS 1.1 `Connection`/`Session` in the earlier example do not.
 
-**Đừng coi việc hai broker đều có mode DUPS_OK là lời hứa có cùng số message chưa ACK.** Sự khác nhau của prefetch, buffering, journal, transaction, topology và client library có thể làm kết quả crash/benchmark khác nhau.
+**Do not treat both brokers having DUPS_OK mode as a promise of the same unacked message count.** Differences in prefetch, buffering, journal, transactions, topology, and client libraries can yield different crash/benchmark results.
 
-## 11. Kịch bản kiểm chứng và cách diễn giải kết quả
+## 11. Verification Scenarios and Interpreting Results
 
-### 11.1. So sánh chế độ ACK trên cùng workload
+### 11.1. Comparing ACK Modes on the Same Workload
 
-Lập ba lượt test độc lập, mỗi lượt queue riêng hoặc dọn dữ liệu giữa các lượt:
+Set up three independent test runs, each with a separate queue or cleaned state between runs:
 
 1. `AUTO_ACKNOWLEDGE`.
 2. `DUPS_OK_ACKNOWLEDGE`.
-3. `CLIENT_ACKNOWLEDGE` với ACK sau mỗi N message **đã xử lý thành công**, ví dụ N=50.
+3. `CLIENT_ACKNOWLEDGE` ACKing after every N **successfully processed** messages, e.g. N=50.
 
-Giữ nguyên số producer, loại message, delivery mode, số consumer, payload, prefetch, broker persistence, network và thời gian đo. Không thay N và prefetch cùng lúc khi muốn rút kết luận từ một biến.
+Keep producer count, message type, delivery mode, consumer count, payload, prefetch, broker persistence, network, and measurement duration constant. Do not change N and prefetch simultaneously when isolating a single variable.
 
-Ghi kết quả bằng bảng:
+Record results in a table:
 
-| Chỉ số | AUTO | DUPS_OK | CLIENT ACK theo nhóm |
+| Metric | AUTO | DUPS_OK | Batched CLIENT ACK |
 |---|---:|---:|---:|
-| Throughput (msg/s) | Đo | Đo | Đo |
-| p95 latency nhận (ms) | Đo | Đo | Đo |
-| CPU broker (%) | Đo | Đo | Đo |
-| ACK/dequeue rate | Đo | Đo | Đo |
-| Delivery trùng sau crash | Đếm | Đếm | Đếm |
-| Business side effect trùng sau inbox | Đếm | Đếm | Đếm |
+| Throughput (msg/s) | Measure | Measure | Measure |
+| p95 receive latency (ms) | Measure | Measure | Measure |
+| Broker CPU (%) | Measure | Measure | Measure |
+| ACK/dequeue rate | Measure | Measure | Measure |
+| Duplicate deliveries after crash | Count | Count | Count |
+| Duplicate business side effects after inbox | Count | Count | Count |
 
-**Không điền sẵn con số tăng tốc** nếu chưa đo. Nếu throughput cải thiện nhỏ mà rủi ro khi crash lớn, cấu hình nhanh hơn trên giấy chưa chắc có giá trị vận hành.
+**Do not pre-fill speedup numbers** without measuring. If throughput improves slightly while crash risk is high, a faster config on paper may not be operationally worthwhile.
 
-### 11.2. Các kết luận phải tránh
+### 11.2. Conclusions to Avoid
 
-- **“Không thấy duplicate trong lab nên mode bảo đảm không duplicate.”** Sai: chưa gặp đúng failure window.
-- **“DUPS_OK giảm ACK nên chắc chắn không mất message.”** Sai: thời điểm ACK không gắn với commit nghiệp vụ.
-- **“Cờ `JMSRedelivered=false` chứng minh event chưa xử lý lần nào.”** Sai: producer có thể publish trùng với JMS message mới.
-- **“Queue trống nghĩa là consumer xử lý xong.”** Sai: prefetch/in-flight và ACK logic khác DB transaction.
-- **“Producer bật `PERSISTENT` thì consumer DUPS_OK có exactly-once.”** Sai: persistence và acknowledgment giải quyết các rủi ro khác nhau.
-- **“Có DLQ thì duplicate được giải quyết.”** Sai: DLQ dành cho lỗi theo policy, không tự khử side effect trùng.
+- **“No duplicates appeared in the lab, so this mode guarantees zero duplicates.”** Wrong: you simply did not hit the right failure window.
+- **“DUPS_OK reduces ACKs so it definitely won't lose messages.”** Wrong: ACK timing is not tied to business commit.
+- **“The flag `JMSRedelivered=false` proves the event has never been processed.”** Wrong: the producer can publish a duplicate with a brand-new JMS message.
+- **“Empty queue means the consumer finished processing.”** Wrong: prefetch/in-flight and logical ACK differ from DB transactions.
+- **“Producer sets `PERSISTENT`, so a DUPS_OK consumer gets exactly-once.”** Wrong: persistence and acknowledgment solve different failure modes.
+- **“Having a DLQ solves duplicates.”** Wrong: DLQ handles policy-based failures, not deduplicating side effects.
 
-### 11.3. Tiêu chí chấp nhận cho bài lab
+### 11.3. Lab Acceptance Criteria
 
-Bài thực hành đạt khi:
+The lab succeeds when:
 
-1. Producer gửi được đúng 200 message có 200 `eventId` khác nhau trong một test run.
-2. Consumer nhận từ queue với session `DUPS_OK_ACKNOWLEDGE` và không gọi ACK thủ công.
-3. Có log đủ `eventId`, `JMSMessageID`, `JMSRedelivered` và `JMSXDeliveryCount` (nếu có).
-4. Người học giải thích được vì sao crash mode **có thể** dẫn tới trùng và vì sao **không trùng** cũng hợp lệ.
-5. Người học không suy từ một lần thử ra “tỷ lệ duplicate cố định của DUPS_OK”.
-6. Có phương án chống trùng bằng inbox, và chỉ rõ rủi ro business chưa commit trước khi ACK.
-7. Chọn được ACK mode phù hợp cho một luồng telemetry và một luồng thanh toán, kèm lý do.
+1. The producer sends exactly 200 messages with 200 distinct `eventId` values in one test run.
+2. The consumer reads from the queue with a `DUPS_OK_ACKNOWLEDGE` session and makes no manual ACK calls.
+3. Logs include `eventId`, `JMSMessageID`, `JMSRedelivered`, and `JMSXDeliveryCount` (if available).
+4. The learner can explain why crash mode **can** produce duplicates and why **zero duplicates** is also valid.
+5. The learner does not extrapolate a “fixed DUPS_OK duplicate rate” from a single run.
+6. An inbox deduplication plan is in place, clearly noting the risk of uncommitted business work before ACK.
+7. An appropriate ACK mode is chosen for a telemetry stream and a payment stream, with justifications.
 
-## 12. Bài tập tình huống và lời giải
+## 12. Scenario Exercises and Solutions
 
-**Tình huống A — Metrics cập nhật lặp.** Một event có ID `metric-2026-11-17-001` chỉ ghi giá trị đo cuối cùng của thiết bị bằng phép upsert, nhận lại cùng giá trị không đổi kết quả. Đường dữ liệu cho phép mất một số mẫu vì còn cơ chế đồng bộ định kỳ.
+**Scenario A — Repeated Metrics Updates.** An event with ID `metric-2026-11-17-001` only upserts the latest reading of a device, so receiving the same value again does not alter the outcome. The pipeline tolerates losing a few samples because a periodic sync mechanism exists.
 
-**Hỏi:** DUPS_OK có thể dùng không?  
-**Trả lời:** Có thể cân nhắc sau benchmark, vì duplicate được chấp nhận và thiếu một mẫu trong một số failure window không phá vỡ nghiệp vụ. Vẫn nên có event ID và giám sát lag.
+**Question:** Can DUPS_OK be used?  
+**Answer:** It can be considered after benchmarking, because duplicates are tolerated and missing a sample in some failure windows does not break the business logic. Still keep an event ID and monitor lag.
 
-**Tình huống B — Tính phí thẻ.** Consumer nhận lệnh `ChargeCard(orderId=O-1001)` rồi gọi API thanh toán không có idempotency key. Đội phát triển muốn chuyển AUTO sang DUPS_OK để tăng throughput.
+**Scenario B — Charging Credit Cards.** A consumer receives `ChargeCard(orderId=O-1001)` and calls a payment API lacking an idempotency key. The dev team wants to switch from AUTO to DUPS_OK to boost throughput.
 
-**Hỏi:** Rủi ro chính?  
-**Trả lời:** Nếu broker giao lại cùng lệnh, API có thể trừ tiền hai lần; nếu ACK xảy ra trước khi side effect được lưu bền, lệnh có thể không được thực hiện sau crash. Không chọn DUPS_OK cho luồng này khi chưa có idempotency/transaction và ranh giới ACK sau xử lý.
+**Question:** Primary risk?  
+**Answer:** If the broker redelivers the command, the API may charge twice; if ACK happens before the side effect is durably stored, the command may be dropped after a crash. Do not choose DUPS_OK for this flow without idempotency/transactions and a post-processing ACK boundary.
 
-**Tình huống C — Một consumer nhận 50 message rồi mới ACK.** Một nhóm dùng `CLIENT_ACKNOWLEDGE`, gọi `acknowledge()` trên message thứ 50 sau khi xử lý hết 50 message.
+**Scenario C — A Consumer Receives 50 Messages Before ACKing.** A team uses `CLIENT_ACKNOWLEDGE` and calls `acknowledge()` on the 50th message after processing all 50.
 
-**Hỏi:** Đó có phải ACK riêng message 50 không?  
-**Trả lời:** Không. Theo JMS, đó là ACK cho **các message đã consume trong session** từ lần xác nhận trước. Nếu một message trong nhóm thất bại, không được ACK nhóm như đã hoàn tất. DUPS_OK không cho ứng dụng quyền chủ động chọn mốc ACK kiểu này.
+**Question:** Is that ACKing only message 50?  
+**Answer:** No. Under JMS, that ACKs **all messages consumed in the session** since the previous acknowledgment. If one message in the batch fails, do not ACK the group as completed. DUPS_OK does not give the application this kind of explicit ACK-point control.
 
-**Tình huống D — Đóng consumer nhẹ nhàng rồi mở lại.** Test DUPS_OK nhận 10 message, `consumer.close()` và `connection.close()` bình thường, mở lại không thấy redelivery.
+**Scenario D — Graceful Consumer Close and Reopen.** A DUPS_OK test receives 10 messages, calls `consumer.close()` and `connection.close()` normally, reopens, and sees no redeliveries.
 
-**Hỏi:** Có chứng minh mode không lazy ACK?  
-**Trả lời:** Không. Provider có thể flush trạng thái lúc close, hoặc ACK đã có hiệu lực trước đó. Muốn thử failure window phải đưa vào crash/connection loss có kiểm soát và quan sát qua nhiều lượt.
+**Question:** Does this prove the mode does not lazy ACK?  
+**Answer:** No. The provider may flush state on close, or ACKs may have taken effect earlier. To test failure windows, inject controlled crashes/connection losses across multiple runs.
 
-**Tình huống E — Cùng `eventId` nhưng khác `JMSMessageID`.** Consumer thấy hai message có `eventId=EVT-99`, đều `JMSRedelivered=false`.
+**Scenario E — Same `eventId` but Different `JMSMessageID`.** A consumer observes two messages with `eventId=EVT-99`, both with `JMSRedelivered=false`.
 
-**Hỏi:** Có thể là duplicate không?  
-**Trả lời:** Có. Đây có thể là hai lần producer gửi mới cùng một event. Cần deduplicate theo event ID nghiệp vụ; DUPS_OK chỉ liên quan cách ACK delivery, không ngăn producer gửi lặp.
+**Question:** Could this be a duplicate?  
+**Answer:** Yes. These may be two fresh producer publishes of the same event. Deduplicate by business event ID; DUPS_OK only governs delivery acknowledgment and does not stop duplicate producer publishes.
 
-## 13. Checklist áp dụng vào production
+## 13. Production Readiness Checklist
 
-- [ ] Luồng này thực sự chấp nhận được duplicate và failure window với ACK do provider quyết định?
-- [ ] Đã đo DUPS_OK so với AUTO/CLIENT/transacted trên **cùng** throughput và payload?
-- [ ] Đã xác minh phiên bản broker/client, prefetch và các tối ưu ACK đang bật?
-- [ ] Có event ID ổn định khi producer retry, cùng idempotent inbox/unique key tại consumer?
-- [ ] Nếu DB side effect quan trọng, đã dùng mốc ACK/commit phù hợp **sau** DB commit?
-- [ ] Có log `JMSMessageID`, `eventId`, redelivery count và quan sát queue in-flight?
-- [ ] Đã thử kill consumer khi đang xử lý, reconnect và rollback ở chế độ đối chứng?
-- [ ] Không dùng duplicate count từ một lần thử làm tỷ lệ lỗi mặc định của toàn hệ thống?
-- [ ] Có cảnh báo về duplicate business events, backlog, latency và disk/store pressure?
-- [ ] Hệ thống có quy trình replay/điều tra sự cố mà vẫn giữ event ID/idempotency?
+- [ ] Does this flow genuinely tolerate duplicates and failure windows with provider-decided ACK timing?
+- [ ] Has DUPS_OK been benchmarked against AUTO/CLIENT/transacted under the **same** throughput and payload?
+- [ ] Have broker/client versions, prefetch, and active ACK optimizations been verified?
+- [ ] Is there a stable event ID across producer retries, plus an idempotent inbox/unique key at the consumer?
+- [ ] If DB side effects are critical, is an ACK/commit boundary placed **after** the DB commit?
+- [ ] Are `JMSMessageID`, `eventId`, redelivery count, and in-flight queue depth logged/monitored?
+- [ ] Have consumer kill mid-processing, reconnect, and control-mode rollback been tested?
+- [ ] Are single-run duplicate counts avoided as a baseline system error rate?
+- [ ] Are alerts configured for duplicate business events, backlog, latency, and disk/store pressure?
+- [ ] Does the system have a replay/incident-investigation runbook that preserves event ID/idempotency?
 
-## 14. Kết luận kỹ thuật
+## 14. Technical Summary
 
-`Session.DUPS_OK_ACKNOWLEDGE` cho phép JMS provider **trì hoãn xác nhận delivery**, từ đó **có thể** giảm chi phí ACK và cải thiện throughput trong một số workload. Đổi lại, khi lỗi xảy ra trong lúc ACK chưa có hiệu lực, broker **có thể giao lại** những message ứng dụng đã thấy hoặc đã xử lý.
+`Session.DUPS_OK_ACKNOWLEDGE` allows the JMS provider to **delay delivery acknowledgments**, which **can** lower ACK overhead and improve throughput on some workloads. In return, when failures occur while ACKs have not yet taken effect, the broker **may redeliver** messages the application already saw or processed.
 
-Chế độ này phù hợp nhất với consumer **thực sự chịu được việc nhận trùng** và không đòi hỏi một điểm ACK chính xác sau business commit. Với lệnh tài chính, hóa đơn hoặc cập nhật dữ liệu quan trọng, cần **CLIENT_ACKNOWLEDGE** hoặc **transacted session** có kiểm soát, kết hợp **event ID và idempotent consumer**.
+This mode fits consumers that **genuinely tolerate duplicate deliveries** and do not require an exact ACK point after business commits. For financial commands, invoices, or critical data updates, use controlled **CLIENT_ACKNOWLEDGE** or **transacted sessions**, paired with **event IDs and idempotent consumers**.
 
-Điều quyết định không nằm ở việc tên mode chứa “DUPS_OK”, mà ở hợp đồng thực tế: **ai chọn mốc ACK, những delivery nào có thể bị phát lại khi sự cố xảy ra, và việc xử lý trùng hoặc mất tác động nghiệp vụ có được chấp nhận hay không**.
+What decides the choice is not the word “DUPS_OK” in the mode name, but the actual contract: **who picks the ACK point, which deliveries can be redelivered upon failure, and whether duplicate processing or lost business effects are acceptable**.

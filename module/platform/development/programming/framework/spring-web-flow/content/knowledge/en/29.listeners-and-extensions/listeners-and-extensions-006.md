@@ -1,47 +1,47 @@
-# Thứ tự listener bảo mật, dữ liệu và listener tùy chỉnh
+# Ordering Security, Persistence, and Custom Listeners
 
-## 1. Vì sao thứ tự listener quan trọng?
+## 1. Why Does Listener Order Matter?
 
-Trong **Spring Web Flow**, một flow execution đi qua nhiều giai đoạn: khởi tạo flow session, kiểm tra quyền, xử lý event và transition, mở hoặc phục hồi persistence context, render view, rồi tạm dừng hoặc kết thúc. Các phần việc dùng chung như bảo mật, quản lý dữ liệu và audit có thể được gắn vào vòng đời đó bằng **FlowExecutionListener**.
+In **Spring Web Flow**, a flow execution goes through many stages: creating a flow session, checking authorization, handling events and transitions, opening or reattaching a persistence context, rendering a view, and pausing or ending. Cross-cutting concerns such as security, persistence management, and auditing can be hooked into that lifecycle via **`FlowExecutionListener`**.
 
-Một ứng dụng thường có ba nhóm listener:
+An application commonly has three groups of listeners:
 
-- **Listener bảo mật:** kiểm tra người dùng có quyền khởi chạy flow, đi vào state hoặc thực hiện transition hay không.
-- **Listener dữ liệu/persistence:** mở, gắn, tháo và đóng JPA EntityManager hoặc Hibernate Session theo vòng đời flow.
-- **Listener tùy chỉnh:** ghi audit, đo metrics, lưu lịch sử điều hướng, bổ sung correlation ID hoặc quan sát kết quả.
+- **Security listener:** checks whether the user is authorized to launch a flow, enter a state, or execute a transition.
+- **Persistence/data listener:** opens, binds, unbinds, and closes the JPA `EntityManager` or Hibernate `Session` along the flow lifecycle.
+- **Custom listeners:** record audits, emit metrics, track navigation history, attach correlation IDs, or observe outcomes.
 
-Các listener có thể cùng nhận một callback. Vì vậy thứ tự đăng ký ảnh hưởng đến việc listener nào chạy trước khi listener khác thay đổi trạng thái, commit dữ liệu hoặc ném exception. Ví dụ:
+Listeners can receive the same callback. Therefore, registration order determines which listener runs before another changes state, commits data, or throws an exception. For example:
 
-- Listener audit chạy trước kiểm tra quyền có thể ghi nhận một transition mà người dùng không được phép thực hiện.
-- Listener tùy chỉnh đọc persistence context sau khi listener JPA đã đóng EntityManager có thể gặp lỗi.
-- Listener gửi thông báo thành công trước khi commit hoàn tất có thể thông báo một kết quả chưa được lưu.
+- An audit listener running before authorization checks might record a transition the user is not allowed to perform.
+- A custom listener reading the persistence context after the JPA listener has closed the `EntityManager` can fail.
+- A listener sending a success notification before commit completes might announce a result that was never saved.
 
-Bài này tập trung vào **thứ tự đăng ký và phối hợp** giữa `SecurityFlowExecutionListener`, `JpaFlowExecutionListener`/`HibernateFlowExecutionListener` và listener do ứng dụng viết.
+This lesson focuses on **registration order and coordination** among `SecurityFlowExecutionListener`, `JpaFlowExecutionListener`/`HibernateFlowExecutionListener`, and application-written custom listeners.
 
-## 2. Listener được gọi ở đâu trong vòng đời flow?
+## 2. Where Are Listeners Called in the Flow Lifecycle?
 
-`FlowExecutionListener` là điểm mở rộng quan sát vòng đời một flow execution. Listener được gắn vào execution khi execution được tạo hoặc phục hồi từ repository. Những listener được đăng ký cho executor sẽ được áp dụng theo flow definition phù hợp với criteria.
+`FlowExecutionListener` is an extension point observing a flow execution's lifecycle. Listeners are attached to an execution when it is created or restored from the repository. Listeners registered on the executor are applied to flow definitions matching their criteria.
 
-Các callback thường cần biết:
+Commonly needed callbacks:
 
-| Callback | Thời điểm | Công việc phù hợp |
+| Callback | Timing | Suitable Work |
 | --- | --- | --- |
-| `requestSubmitted` | Request bắt đầu thao tác với execution | Tạo ngữ cảnh quan sát cho request |
-| `sessionCreating` | Trước khi tạo flow session | Kiểm tra quyền khởi chạy flow |
-| `sessionStarting` | Session đã tạo, trước khi flow chạy | Khởi tạo dữ liệu gắn với session |
-| `resuming` | Execution được phục hồi, trước khi xử lý event | Gắn lại tài nguyên cần dùng trong request |
-| `eventSignaled` | Event được phát ra trước khi transition chạy | Ghi nhận event đã nhận |
-| `transitionExecuting` | Transition đã khớp, trước khi thực thi | Kiểm tra quyền trên transition, audit ý định |
-| `stateEntering` | Trước khi vào state đích | Kiểm tra quyền vào state |
-| `stateEntered` | Sau khi đã vào state | Ghi nhận state đã tới |
-| `viewRendering` / `viewRendered` | Trước/sau khi Web Flow render view | Đo thời gian render |
-| `paused` | Execution tạm dừng để chờ tương tác tiếp | Tháo tài nguyên gắn với thread |
-| `sessionEnding` | Session sắp kết thúc, trước khi kết thúc | Xử lý dữ liệu trước commit/đóng tài nguyên |
-| `sessionEnded` | Sau khi session đã kết thúc | Ghi nhận outcome cuối |
-| `exceptionThrown` | Khi exception phát sinh, trước flow exception handler | Ghi nhận lỗi, tháo tài nguyên phù hợp |
-| `requestProcessed` | Request xử lý xong | Kết thúc đo lường request |
+| `requestSubmitted` | Request starts interacting with the execution | Create observation context for the request |
+| `sessionCreating` | Before creating a flow session | Check permission to launch the flow |
+| `sessionStarting` | Session created, before the flow runs | Initialize session-bound data |
+| `resuming` | Execution restored, before processing events | Rebind resources needed for the request |
+| `eventSignaled` | Event signaled before transition runs | Record received event |
+| `transitionExecuting` | Transition matched, before execution | Check permission on transition, audit intent |
+| `stateEntering` | Before entering the target state | Check permission to enter the state |
+| `stateEntered` | After entering the state | Record entered state |
+| `viewRendering` / `viewRendered` | Before/after Web Flow renders a view | Measure render duration |
+| `paused` | Execution pauses to wait for next interaction | Unbind thread-bound resources |
+| `sessionEnding` | Session about to end, before termination | Process data prior to commit/resource close |
+| `sessionEnded` | After session has ended | Record final outcome |
+| `exceptionThrown` | When an exception occurs, before flow exception handlers | Record failure, unbind resources appropriately |
+| `requestProcessed` | Request processing completed | Finish request-level measurement |
 
-Không phải mọi listener đều triển khai mọi callback. Ví dụ, `SecurityFlowExecutionListener` tập trung vào `sessionCreating`, `transitionExecuting` và `stateEntering`; listener JPA tập trung vào `sessionStarting`, `resuming`, `paused`, `sessionEnding`, `sessionEnded` và `exceptionThrown`.
+Not every listener implements every callback. For example, `SecurityFlowExecutionListener` focuses on `sessionCreating`, `transitionExecuting`, and `stateEntering`; the JPA listener focuses on `sessionStarting`, `resuming`, `paused`, `sessionEnding`, `sessionEnded`, and `exceptionThrown`.
 
 ```mermaid
 sequenceDiagram
@@ -50,25 +50,25 @@ sequenceDiagram
     participant SEC as Security listener
     participant DATA as Persistence listener
     participant CUSTOM as Custom listener
-    MVC->>WF: Launch hoặc resume execution
+    MVC->>WF: Launch or resume execution
     WF->>SEC: sessionCreating / transitionExecuting / stateEntering
-    WF->>DATA: sessionStarting hoặc resuming
-    WF->>CUSTOM: Callback quan sát
-    WF->>WF: Chạy action, state và transition
-    WF->>DATA: paused hoặc sessionEnding
+    WF->>DATA: sessionStarting or resuming
+    WF->>CUSTOM: Observation callbacks
+    WF->>WF: Execute actions, states, and transitions
+    WF->>DATA: paused or sessionEnding
     WF->>CUSTOM: sessionEnded / requestProcessed
-    WF-->>MVC: Kết quả xử lý flow
+    WF-->>MVC: Flow execution result
 ```
 
-Sơ đồ khái quát các nhóm trách nhiệm; callback thực tế được phát theo từng giai đoạn và chỉ gọi listener có triển khai callback tương ứng. Ví dụ, listener bảo mật không nhất thiết nhận callback `sessionEnding`, còn listener JPA không thực hiện kiểm tra quyền state.
+This diagram summarizes the responsibility groups; actual callbacks fire stage by stage and only invoke listeners that implement the corresponding callback. For example, the security listener does not necessarily handle `sessionEnding`, and the JPA listener does not perform state authorization checks.
 
-## 3. Quy tắc thứ tự đăng ký
+## 3. Registration Ordering Rules
 
-### 3.1. Thứ tự trong cấu hình trở thành thứ tự dispatch
+### 3.1. Configuration Order Becomes Dispatch Order
 
-Khi cấu hình bằng Java, các lời gọi `addFlowExecutionListener(...)` thêm listener vào danh sách của executor. Khi một callback được phát, Web Flow duyệt danh sách listener theo **thứ tự đăng ký**. Với XML namespace, thứ tự các phần tử `<webflow:listener>` trong `<webflow:flow-execution-listeners>` thể hiện thứ tự danh sách tương ứng.
+When configuring with Java, `addFlowExecutionListener(...)` calls append listeners to the executor's list. When a callback fires, Web Flow iterates through the listener list in **registration order**. In the XML namespace, the order of `<webflow:listener>` elements inside `<webflow:flow-execution-listeners>` defines the corresponding list order.
 
-Ví dụ:
+Example:
 
 ```java
 return getFlowExecutorBuilder(flowRegistry)
@@ -78,24 +78,24 @@ return getFlowExecutorBuilder(flowRegistry)
         .build();
 ```
 
-Với cấu hình này, callback chung được gửi lần lượt đến `securityListener`, `persistenceListener`, rồi `auditListener`. Nếu một callback ném exception và exception thoát khỏi listener dispatcher, các listener phía sau có thể không nhận callback đó.
+With this configuration, a shared callback is dispatched to `securityListener`, then `persistenceListener`, then `auditListener`. If a callback throws an exception that escapes the listener dispatcher, subsequent listeners may not receive that callback.
 
-**Đừng nhầm với `@Order` của Spring.** Khi gọi builder tường minh theo thứ tự như trên, hãy xem chính thứ tự các lời gọi builder là nguồn cấu hình. `@Order` trên class listener không tự sắp xếp lại các lời gọi `addFlowExecutionListener` đã viết. Tương tự, không giả định callback kết thúc tự động chạy theo thứ tự ngược.
+**Do not confuse this with Spring's `@Order`.** When you invoke the builder explicitly in order as shown above, treat the builder call order itself as the source of truth. Putting `@Order` on a listener class will not automatically reorder explicit `addFlowExecutionListener` calls. Likewise, do not assume teardown callbacks automatically run in reverse order.
 
-### 3.2. Thứ tự áp dụng cho từng callback
+### 3.2. Ordering Applies Per Callback
 
-Thứ tự đăng ký không có nghĩa listener đầu tiên luôn chạy trước mọi công việc của listener khác trong toàn bộ flow. Mỗi callback là một lần dispatch riêng:
+Registration order does not mean the first listener always runs before all work of other listeners across the entire flow. Each callback is dispatched separately:
 
-- `sessionCreating` được phát khi flow session mới chuẩn bị được tạo.
-- `sessionStarting` được phát sau đó, khi session đã tồn tại nhưng chưa chạy.
-- `sessionEnding` được phát trước khi session kết thúc.
-- `sessionEnded` được phát sau khi session đã kết thúc.
+- `sessionCreating` fires when a new flow session is about to be created.
+- `sessionStarting` fires afterward, when the session exists but has not yet started.
+- `sessionEnding` fires before the session ends.
+- `sessionEnded` fires after the session has ended.
 
-Một listener có thể chỉ triển khai một trong các callback này. Vì vậy cần đọc **callback cụ thể** mà từng listener sử dụng trước khi quyết định thứ tự.
+A listener may implement only one of these callbacks. Always check **which specific callbacks** each listener uses before deciding on ordering.
 
-### 3.3. Criteria giới hạn listener theo flow
+### 3.3. Criteria Scope Listeners by Flow
 
-Không phải listener nào cũng cần chạy cho mọi flow. `FlowExecutorBuilder` hỗ trợ đăng ký listener cùng criteria là danh sách flow ID phân tách bằng dấu phẩy; XML namespace có thuộc tính `criteria`.
+Not every listener needs to run for every flow. `FlowExecutorBuilder` supports registering a listener with criteria as a comma-separated list of flow IDs; the XML namespace provides the `criteria` attribute.
 
 ```java
 return getFlowExecutorBuilder(flowRegistry)
@@ -107,25 +107,25 @@ return getFlowExecutorBuilder(flowRegistry)
         .build();
 ```
 
-Ở ví dụ này:
+In this example:
 
-- Listener bảo mật được gắn cho mọi flow trong executor.
-- Listener audit chỉ quan sát `checkout` và `applicationReview`.
-- Listener JPA chỉ được gắn với `checkout`, là flow được cấu hình dùng flow-managed persistence context.
+- The security listener is attached to every flow in the executor.
+- The audit listener observes only `checkout` and `applicationReview`.
+- The JPA listener is attached only to `checkout`, which is configured to use a flow-managed persistence context.
 
-Criteria là **flow definition ID**, không phải state ID, event ID hay URL trình duyệt. Giá trị `*` có thể dùng để chỉ tất cả flow theo API criteria của phiên bản tương ứng.
+Criteria match **flow definition IDs**, not state IDs, event IDs, or browser URLs. The value `*` can be used to match all flows per the corresponding version's criteria API.
 
-## 4. Listener bảo mật: kiểm tra trước khi cho phép flow tiến lên
+## 4. Security Listener: Checking Before Letting the Flow Proceed
 
-### 4.1. SecurityFlowExecutionListener làm gì?
+### 4.1. What Does `SecurityFlowExecutionListener` Do?
 
-`SecurityFlowExecutionListener` tích hợp các quy tắc bảo mật khai báo trong flow với Spring Security. Listener có thể kiểm tra:
+`SecurityFlowExecutionListener` integrates security rules declared in flows with Spring Security. The listener can check:
 
-- **Flow:** người dùng có được phép khởi chạy flow hay không (`sessionCreating`).
-- **Transition:** người dùng có được phép thực hiện đường chuyển đã chọn hay không (`transitionExecuting`).
-- **State:** người dùng có được phép đi vào state đích hay không (`stateEntering`).
+- **Flow:** whether the user is permitted to launch the flow (`sessionCreating`).
+- **Transition:** whether the user is permitted to execute the chosen transition (`transitionExecuting`).
+- **State:** whether the user is permitted to enter the target state (`stateEntering`).
 
-Ví dụ khai báo rule:
+Example rule declarations:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -143,9 +143,9 @@ Ví dụ khai báo rule:
 </flow>
 ```
 
-`<secured>` trong flow definition chỉ mô tả rule. **Phải đăng ký `SecurityFlowExecutionListener` vào FlowExecutor thì các rule này mới được thực thi.** Chỉ viết XML `<secured>` mà không có listener sẽ không tạo ra cơ chế bảo vệ runtime.
+`<secured>` in a flow definition only declares the rule. **You must register `SecurityFlowExecutionListener` on `FlowExecutor` for those rules to be enforced.** Writing `<secured>` in XML without registering the listener provides no runtime protection.
 
-### 4.2. Đăng ký listener bảo mật
+### 4.2. Registering the Security Listener
 
 ```java
 @Bean
@@ -168,31 +168,31 @@ public FlowExecutor flowExecutor(
 }
 ```
 
-Đặt listener bảo mật ở đầu danh sách là lựa chọn hợp lý khi các listener tùy chỉnh cùng callback có thể ghi audit hoặc tạo side effect. Kiểm tra quyền nên xảy ra trước khi các quan sát tùy chỉnh xử lý transition/state bị từ chối.
+Placing the security listener first in the list is sensible when custom listeners sharing the same callback might log audit records or trigger side effects. Authorization checks should run before custom observers process a rejected transition or state.
 
-Trong Spring Web Flow 3.0.1, `SecurityFlowExecutionListener` có thể dùng `AuthorizationManager` thông qua `setAuthorizationManagerInitializer(...)`. Các API `AccessDecisionManager` cũ được đánh dấu deprecated trong dòng API này; khi nâng cấp, hãy dùng cơ chế authorization phù hợp với phiên bản Spring Security và Web Flow đang chạy.
+In Spring Web Flow 3.0.1, `SecurityFlowExecutionListener` can use `AuthorizationManager` via `setAuthorizationManagerInitializer(...)`. Older `AccessDecisionManager` APIs are deprecated in this line; when upgrading, use the authorization mechanism matching your running Spring Security and Web Flow versions.
 
-### 4.3. Không nuốt AccessDeniedException
+### 4.3. Do Not Swallow `AccessDeniedException`
 
-Khi quyền bị từ chối, listener bảo mật có thể ném `AccessDeniedException` hoặc exception liên quan. Exception cần được truyền lên tầng Spring Security để ứng dụng xử lý xác thực/ủy quyền theo cấu hình.
+When access is denied, the security listener can throw `AccessDeniedException` or a related exception. That exception must propagate up to Spring Security so the application handles authentication/authorization as configured.
 
-Listener audit hoặc listener xử lý exception tùy chỉnh không nên bắt mọi exception rồi biến chúng thành kết quả thành công, redirect bình thường hoặc end-state hủy. Làm vậy có thể khiến ứng dụng bỏ qua quyết định bảo mật. Nếu cần ghi nhận truy cập bị từ chối, hãy ghi nhận rồi **để exception tiếp tục truyền đi**.
+Custom audit listeners or exception listeners must never catch all exceptions and convert them into success outcomes, ordinary redirects, or cancellation end-states. Doing so can bypass security decisions. If you need to log denied access, log it and **let the exception continue propagating**.
 
-Listener bảo mật của Web Flow cũng không thay thế Spring Security filter chain, method security hoặc kiểm tra quyền trong service. Các endpoint và dữ liệu nghiệp vụ vẫn cần được bảo vệ ở những lớp tương ứng.
+Web Flow's security listener also does not replace the Spring Security filter chain, method security, or service-layer authorization checks. Endpoints and business data still need protection at their respective layers.
 
-## 5. Listener dữ liệu: JPA và Hibernate
+## 5. Persistence Listeners: JPA and Hibernate
 
-### 5.1. Vai trò của JpaFlowExecutionListener
+### 5.1. Role of `JpaFlowExecutionListener`
 
-`JpaFlowExecutionListener` triển khai mô hình **Flow Managed Persistence Context (FMPC)**. Với flow được cấu hình dùng persistence context, listener quản lý vòng đời `EntityManager` theo flow:
+`JpaFlowExecutionListener` implements the **Flow Managed Persistence Context (FMPC)** model. For flows configured to use a persistence context, the listener manages the `EntityManager` lifecycle along the flow:
 
-1. Khi flow session bắt đầu, tạo persistence context và gắn vào flow scope.
-2. Trước khi xử lý request resume, gắn context của flow vào thread hiện tại.
-3. Khi execution tạm dừng, tháo context khỏi thread.
-4. Khi flow kết thúc, nếu end-state là commit state (`commit="true"`), commit thay đổi trong transaction; sau đó tháo và đóng context.
-5. Khi exception phát sinh, tháo context khỏi thread trong quá trình xử lý phù hợp.
+1. When the flow session starts, create a persistence context and bind it to flow scope.
+2. Before processing a resumed request, bind the flow's context to the current thread.
+3. When the execution pauses, unbind the context from the thread.
+4. When the flow ends, if the end-state is a commit state (`commit="true"`), commit changes in a transaction; then unbind and close the context.
+5. When an exception occurs, unbind the context from the thread during appropriate error handling.
 
-Ví dụ flow dùng persistence context:
+Example flow using a persistence context:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -208,54 +208,54 @@ Ví dụ flow dùng persistence context:
 </flow>
 ```
 
-Đây là trích đoạn minh họa: end-state `completed` yêu cầu commit; `cancelled` kết thúc mà không commit persistence context theo cơ chế flow-managed persistence. Service transaction riêng vẫn phải tuân thủ transaction boundary của nó.
+This is an illustrative excerpt: the `completed` end-state requests a commit; `cancelled` terminates without committing the persistence context under flow-managed persistence. Separate service transactions must still obey their own transaction boundaries.
 
-### 5.2. Listener JPA không phải listener audit
+### 5.2. The JPA Listener Is Not an Audit Listener
 
-`JpaFlowExecutionListener` quản lý tài nguyên và transaction. Nó không chịu trách nhiệm:
+`JpaFlowExecutionListener` manages resources and transactions. It is not responsible for:
 
-- Xác thực hoặc phân quyền người dùng.
-- Ghi lịch sử nghiệp vụ theo yêu cầu sản phẩm.
-- Gửi email, phát message hoặc gọi dịch vụ ngoài.
-- Chọn state tiếp theo hoặc quyết định outcome nghiệp vụ.
+- Authenticating or authorizing users.
+- Recording business audit history per product requirements.
+- Sending emails, publishing messages, or calling external services.
+- Choosing the next state or deciding business outcomes.
 
-Không sửa hoặc subclass listener JPA chỉ để thêm log nghiệp vụ. Hãy dùng listener tùy chỉnh riêng để quan sát lifecycle, còn thao tác dữ liệu vẫn đặt trong service/action có transaction rõ ràng.
+Do not modify or subclass the JPA listener just to add business logging. Use a separate custom listener to observe the lifecycle, and keep data mutations inside services/actions with explicit transactions.
 
-Nếu dự án dùng Hibernate trực tiếp, có `HibernateFlowExecutionListener` tương ứng. **Chọn listener phù hợp với cách truy cập persistence của ứng dụng**; không đăng ký đồng thời cả Hibernate và JPA listener cho cùng một persistence context chỉ để “chắc chắn”, vì có thể tạo hai cơ chế quản lý session/context chồng lấn.
+If the project uses Hibernate directly, there is a corresponding `HibernateFlowExecutionListener`. **Pick the listener matching how the application accesses persistence**; never register both Hibernate and JPA listeners for the same persistence context "just to be safe," as that can create two overlapping session/context managers.
 
-### 5.3. Vì sao vị trí của listener JPA quan trọng?
+### 5.3. Why Does the JPA Listener's Position Matter?
 
-Trong callback `sessionEnding`, listener JPA có thể:
+In the `sessionEnding` callback, the JPA listener can:
 
-- Kiểm tra end-state có `commit="true"` hay không.
-- Thực hiện commit cuối trong transaction.
-- Unbind và đóng `EntityManager`.
+- Check whether the `end-state` has `commit="true"`.
+- Perform the final commit in the transaction.
+- Unbind and close the `EntityManager`.
 
-Các listener được gọi theo thứ tự đăng ký. Vì vậy, listener tùy chỉnh chạy trong **cùng callback `sessionEnding`** sau listener JPA có thể thấy persistence context đã đóng. Nếu listener tùy chỉnh cần quan sát dữ liệu đang được quản lý ngay trước commit, nó phải chạy trước JPA listener và không được tự ý làm thay đổi transaction.
+Listeners are invoked in registration order. Therefore, a custom listener running in **the same `sessionEnding` callback** after the JPA listener may find the persistence context already closed. If a custom listener needs to inspect managed data right before commit, it must run before the JPA listener and must not mutate transactions arbitrarily.
 
-Ngược lại, nếu listener tùy chỉnh chỉ cần biết session đã kết thúc và outcome cuối, hãy dùng `sessionEnded`. Callback này xảy ra sau `sessionEnding`; listener JPA đã thực hiện công việc commit/đóng context trước đó. Không truy cập `EntityManager` đã đóng từ `sessionEnded`.
+Conversely, if the custom listener only needs to know the session has ended and what the final outcome was, use `sessionEnded`. This callback runs after `sessionEnding`; the JPA listener has already performed commit/close work beforehand. Never access a closed `EntityManager` from `sessionEnded`.
 
-## 6. Chọn thứ tự giữa security, persistence và custom listener
+## 6. Choosing the Order Among Security, Persistence, and Custom Listeners
 
-Không có một thứ tự duy nhất phù hợp cho mọi listener tùy chỉnh. Hãy quyết định theo callback mà custom listener cần tham gia.
+There is no single order that fits every custom listener. Decide based on which callbacks your custom listener participates in.
 
-### 6.1. Cấu hình mặc định cho audit sau khi session kết thúc
+### 6.1. Default Setup for Auditing After the Session Ends
 
-Nếu listener tùy chỉnh chỉ ghi nhận state/outcome và không cần truy cập persistence context, có thể đăng ký:
+If the custom listener only records states/outcomes and does not need to access the persistence context, you can register:
 
 ```text
 1. SecurityFlowExecutionListener
-2. JpaFlowExecutionListener hoặc HibernateFlowExecutionListener
+2. JpaFlowExecutionListener or HibernateFlowExecutionListener
 3. Custom audit/metrics listener
 ```
 
-Ý nghĩa:
+Rationale:
 
-- Security kiểm tra trước các listener tùy chỉnh có thể tạo side effect ở callback tương ứng.
-- Persistence listener quản lý context và xử lý commit/close.
-- Custom listener ghi nhận outcome ở `sessionEnded`, hoặc metrics ở các callback quan sát khác.
+- Security checks run before custom listeners that might produce side effects in the same callback.
+- The persistence listener manages context binding and handles commit/close.
+- The custom listener records the outcome in `sessionEnded`, or metrics in other observation callbacks.
 
-Ví dụ XML:
+XML example:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -268,7 +268,7 @@ Ví dụ XML:
 </webflow:flow-executor>
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 @Bean
@@ -286,9 +286,9 @@ public FlowExecutor flowExecutor(
 }
 ```
 
-### 6.2. Custom listener cần quan sát trước commit
+### 6.2. When a Custom Listener Needs to Observe Before Commit
 
-Nếu custom listener có callback `sessionEnding` và cần đọc trạng thái persistence context trước khi JPA commit/đóng, đặt nó **trước** listener JPA:
+If a custom listener implements `sessionEnding` and needs to read persistence context state before JPA commits/closes, place it **before** the JPA listener:
 
 ```java
 return getFlowExecutorBuilder(flowRegistry)
@@ -298,36 +298,36 @@ return getFlowExecutorBuilder(flowRegistry)
         .build();
 ```
 
-Ở callback `sessionEnding`, `preCommitAuditListener` chạy trước `jpaListener`. Nó có thể thu thập thông tin cần thiết trong khi context còn hoạt động, nhưng nên tránh:
+In the `sessionEnding` callback, `preCommitAuditListener` runs before `jpaListener`. It can gather needed details while the context is still active, but should avoid:
 
-- Tự gọi `commit()` hoặc `flush()` ngoài chính sách flow.
-- Ghi các thay đổi nghiệp vụ không được kiểm soát vào entity đang managed.
-- Gửi email/message như thể commit đã chắc chắn thành công.
-- Giữ `EntityManager` hoặc entity proxy sau khi callback kết thúc.
+- Calling `commit()` or `flush()` manually outside the flow policy.
+- Writing uncontrolled business mutations to managed entities.
+- Sending emails/messages as though the commit were already guaranteed to succeed.
+- Retaining the `EntityManager` or entity proxies after the callback returns.
 
-Nếu cần lưu audit bền vững cùng transaction nghiệp vụ, ưu tiên ghi audit/outbox trong service transaction. Listener chỉ nên điều phối hoặc quan sát; nó không thay thế transaction nghiệp vụ.
+If you need to persist durable audits in the same business transaction, prefer writing the audit/outbox record inside the service transaction. Listeners should only coordinate or observe; they do not replace business transactions.
 
-### 6.3. Custom listener cần context cha sau khi subflow kết thúc
+### 6.3. When a Custom Listener Needs the Parent Context After a Subflow Ends
 
-Một tình huống cụ thể khác xuất hiện khi flow cha dùng persistence context nhưng subflow không dùng. Listener JPA tháo context của cha khi bắt đầu subflow không dùng persistence context, rồi gắn lại context của cha trong callback `sessionEnded` khi subflow kết thúc.
+Another specific scenario arises when a parent flow uses a persistence context but a subflow does not. The JPA listener unbinds the parent's context when starting a non-persistence-context subflow, then rebinds the parent's context in `sessionEnded` when the subflow finishes.
 
-Nếu custom listener cần truy cập context cha ngay trong callback `sessionEnded`, hãy đăng ký nó **sau** JPA listener để listener JPA có cơ hội gắn lại context trước. Cách này chỉ áp dụng khi custom listener thực sự phụ thuộc context cha; nếu không, tránh truy cập persistence context trong listener.
+If a custom listener needs access to the parent context inside `sessionEnded`, register it **after** the JPA listener so the JPA listener has a chance to rebind the context first. Use this approach only when the custom listener genuinely depends on the parent context; otherwise, avoid accessing the persistence context from listeners.
 
-### 6.4. Bảng chọn thứ tự theo nhu cầu
+### 6.4. Ordering Selection Table by Need
 
-| Nhu cầu của custom listener | Callback phù hợp | Vị trí đăng ký so với JPA listener |
+| Custom Listener Need | Appropriate Callback | Position Relative to JPA Listener |
 | --- | --- | --- |
-| Ghi state/transition đã được security cho phép | `stateEntered` hoặc callback quan sát tương ứng | Sau security; vị trí so với JPA thường không quan trọng |
-| Kiểm tra ý định kết thúc trước commit | `sessionEnding` | Trước JPA |
-| Đọc outcome sau khi session kết thúc | `sessionEnded` | Sau JPA nếu cần thấy trạng thái context cha đã được phục hồi |
-| Đo request/view | `requestSubmitted`, `requestProcessed`, `viewRendering`, `viewRendered` | Thường không phụ thuộc thứ tự JPA |
-| Gửi thông báo chỉ khi dữ liệu đã commit | Ưu tiên outbox/transactional event trong service; có thể quan sát `sessionEnded` | Không dựa duy nhất vào listener nếu cần bảo đảm giao nhận |
+| Record states/transitions permitted by security | `stateEntered` or corresponding observation callback | After security; position relative to JPA usually does not matter |
+| Inspect ending intent before commit | `sessionEnding` | Before JPA |
+| Read outcome after session ends | `sessionEnded` | After JPA if needing the restored parent context |
+| Measure request/view timing | `requestSubmitted`, `requestProcessed`, `viewRendering`, `viewRendered` | Usually independent of JPA order |
+| Send notification only when data committed | Prefer outbox/transactional events in service; can observe `sessionEnded` | Do not rely solely on a listener when delivery guarantees matter |
 
-## 7. Viết custom FlowExecutionListener
+## 7. Writing a Custom `FlowExecutionListener`
 
-### 7.1. Chọn callback đúng với trách nhiệm
+### 7.1. Choosing Callbacks Matching Responsibilities
 
-Ví dụ listener audit chỉ ghi nhận flow và outcome, không truy cập entity hoặc dữ liệu nhạy cảm:
+Example audit listener recording only flow and outcome, without touching entities or sensitive data:
 
 ```java
 package com.example.webflow.audit;
@@ -371,31 +371,31 @@ public final class AuditFlowExecutionListener
 }
 ```
 
-`AuditService` là service do ứng dụng định nghĩa. Ví dụ cố ý không ghi toàn bộ `output`, `flowScope`, request parameter hoặc execution key; các giá trị đó có thể chứa dữ liệu cá nhân, token hoặc thông tin nghiệp vụ nhạy cảm.
+`AuditService` is an application-defined service. The example deliberately avoids logging the entire `output`, `flowScope`, request parameters, or execution keys; those values may contain personal data, tokens, or sensitive business details.
 
-Trong API Spring Web Flow 3.x, `FlowExecutionListener` có các default method nên có thể implement trực tiếp những callback cần dùng. Một số ví dụ cũ dùng `FlowExecutionListenerAdapter`; khi làm việc với phiên bản mới, hãy kiểm tra trạng thái deprecated trong Javadoc của dependency dự án.
+In the Spring Web Flow 3.x API, `FlowExecutionListener` has default methods, so you can implement only the callbacks you need directly. Some older examples use `FlowExecutionListenerAdapter`; when working with newer versions, check the deprecation status in your project dependency's Javadoc.
 
-### 7.2. Listener thường là bean dùng chung
+### 7.2. Listeners Are Usually Shared Beans
 
-Listener được đăng ký trong executor thường được tái sử dụng cho nhiều flow execution đồng thời. Vì vậy:
+A listener registered on the executor is typically reused across many concurrent flow executions. Therefore:
 
-- Giữ listener stateless hoặc chỉ chứa dependency thread-safe.
-- Không lưu `RequestContext`, `FlowSession`, entity mutable hoặc user-specific state trong field.
-- Không dùng một biến `currentFlowId` hoặc `currentEntityManager` toàn cục để nối callback.
-- Nếu cần dữ liệu giữa các callback, lưu đúng scope của flow/request hoặc dùng cơ chế correlation có kiểm soát.
-- Không gọi dịch vụ mạng đồng bộ trong callback chỉ để ghi metrics.
+- Keep the listener stateless or hold only thread-safe dependencies.
+- Never store `RequestContext`, `FlowSession`, mutable entities, or user-specific state in fields.
+- Never use a shared `currentFlowId` or `currentEntityManager` field to pass data between callbacks.
+- If data must be shared across callbacks, store it in the proper flow/request scope or use a controlled correlation mechanism.
+- Never make synchronous network service calls inside callbacks just to emit metrics.
 
-Một listener tùy chỉnh có thể nhận nhiều callback đồng thời từ các request khác nhau. Dữ liệu trạng thái cục bộ nên nằm trong biến của callback; dữ liệu dài hạn nên được quản lý bởi service/repository phù hợp.
+A custom listener can receive multiple concurrent callbacks from different requests. Local transient data belongs in callback local variables; long-lived data belongs in the appropriate service/repository.
 
-## 8. Ví dụ cấu hình đầy đủ theo ba nhóm listener
+## 8. Complete Configuration Example Across All Three Listener Groups
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- Flow `checkout` sử dụng `<persistence-context/>`.
-- Flow `applicationReview` có rule bảo mật nhưng không dùng flow-managed JPA context.
-- Audit listener theo dõi cả hai flow.
+- Flow `checkout` using `<persistence-context/>`.
+- Flow `applicationReview` with security rules, without a flow-managed JPA context.
+- An audit listener observing both flows.
 
-### 8.1. Khai báo bean
+### 8.1. Bean Declarations
 
 ```java
 @Configuration
@@ -438,11 +438,11 @@ public class WebFlowListenerConfiguration
 }
 ```
 
-Các import persistence trong ví dụ tương ứng Spring Web Flow 3.x/Jakarta Persistence. Dự án dùng phiên bản Servlet/JPA cũ cần điều chỉnh package `javax.*`/`jakarta.*` theo dependency thực tế. Không khai báo một `FlowExecutor` thứ hai nếu ứng dụng đã có executor; hãy thêm listener vào builder của executor hiện hữu.
+The persistence imports in this example correspond to Spring Web Flow 3.x/Jakarta Persistence. Projects using older Servlet/JPA versions must adjust `javax.*`/`jakarta.*` packages according to actual dependencies. Do not declare a second `FlowExecutor` if the application already has one; add listeners to the existing executor's builder.
 
-### 8.2. Định nghĩa flow
+### 8.2. Flow Definitions
 
-Flow `checkout` bật persistence context:
+The `checkout` flow enables a persistence context:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -458,7 +458,7 @@ Flow `checkout` bật persistence context:
 </flow>
 ```
 
-Flow `applicationReview` có thể khai báo security rule riêng:
+The `applicationReview` flow can declare its own security rules:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -474,13 +474,13 @@ Flow `applicationReview` có thể khai báo security rule riêng:
 </flow>
 ```
 
-Rule bảo mật chỉ được thực thi khi `securityListener` được gắn vào FlowExecutor. `jpaListener` chỉ được áp dụng cho flow ID `checkout`; audit listener áp dụng cho hai flow được nêu trong criteria.
+Security rules are only enforced when `securityListener` is attached to `FlowExecutor`. `jpaListener` applies only to flow ID `checkout`; the audit listener applies to the two flows listed in its criteria.
 
-## 9. Kiểm thử thứ tự listener
+## 9. Testing Listener Ordering
 
-Không nên chỉ nhìn thứ tự bean trong file cấu hình rồi giả định ứng dụng đang chạy đúng. Hãy viết một listener ghi nhận thứ tự callback trong integration test.
+Do not merely look at bean order in a configuration file and assume the application behaves properly. Write a listener that records callback order in an integration test.
 
-### 9.1. Recorder đơn giản
+### 9.1. Simple Recorder
 
 ```java
 import java.util.ArrayList;
@@ -530,7 +530,7 @@ public final class RecordingFlowListener
 }
 ```
 
-Trong test, tạo hai recorder và đăng ký theo thứ tự:
+In the test, create two recorders and register them in order:
 
 ```java
 import java.util.ArrayList;
@@ -551,7 +551,7 @@ FlowExecutor executor = getFlowExecutorBuilder(flowRegistry)
         .build();
 ```
 
-Khởi chạy flow test, gửi event để đi vào state tiếp theo rồi kết thúc flow. Với mỗi callback chung, assertion cần xác nhận `first` được ghi trước `second`, ví dụ:
+Launch the test flow, send events to enter the next state, and end the flow. For each shared callback, assert that `first` is recorded before `second`, for example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -565,93 +565,93 @@ assertThat(calls).containsSubsequence(
         "second.sessionEnding");
 ```
 
-Đây là kiểm thử thứ tự dispatcher bằng listener quan sát. Với listener thật, cần thêm integration test kiểm tra các điều kiện quan trọng:
+This tests dispatcher ordering using observing listeners. For real listeners, add integration tests verifying critical conditions:
 
-- Người không đủ quyền bị chặn trước khi custom listener tạo side effect.
-- `JpaFlowExecutionListener` mở context khi flow bắt đầu và tháo context khi pause.
-- End-state `commit="true"` commit được dữ liệu; end-state hủy không commit flow-managed changes.
-- Custom listener không truy cập `EntityManager` sau khi JPA listener đã đóng.
-- Subflow không dùng persistence context trả quyền truy cập context cha theo đúng thời điểm.
-- Exception trong listener bảo mật vẫn truyền tới Spring Security; audit listener không nuốt exception.
+- Unauthorized users are blocked before custom listeners cause side effects.
+- `JpaFlowExecutionListener` opens the context on flow start and unbinds it on pause.
+- A `commit="true"` end-state commits data; a cancellation end-state does not commit flow-managed changes.
+- Custom listeners do not access `EntityManager` after the JPA listener closes it.
+- A subflow without a persistence context restores access to the parent context at the right time.
+- Exceptions in the security listener still propagate to Spring Security; audit listeners never swallow exceptions.
 
-### 9.2. Kiểm thử criteria
+### 9.2. Testing Criteria
 
-Nếu listener được đăng ký với criteria `checkout,applicationReview`, hãy khởi chạy thêm một flow khác, ví dụ `signup`, rồi xác nhận listener đó không nhận callback. Điều này tránh vô tình ghi audit hoặc mở persistence context cho flow không cần.
+If a listener is registered with criteria `checkout,applicationReview`, launch another flow as well, such as `signup`, and verify that the listener receives no callbacks. This prevents accidentally writing audits or opening persistence contexts for unrelated flows.
 
-### 9.3. Kiểm thử lỗi ở listener
+### 9.3. Testing Listener Errors
 
-Một listener có thể ném exception trong callback. Hãy kiểm thử ít nhất:
+A listener can throw an exception in a callback. Test at least:
 
-- Security listener từ chối quyền: execution không tiếp tục state/transition bị bảo vệ.
-- Persistence listener thất bại khi commit: outcome thành công không được giả lập nếu transaction chưa commit.
-- Listener audit/metrics gặp lỗi phụ trợ: xác định chính sách rõ ràng; thường không nên để lỗi ghi metrics làm hỏng flow nghiệp vụ.
+- Security listener denies access: the execution does not proceed into the protected state/transition.
+- Persistence listener fails on commit: a success outcome is not faked if the transaction did not commit.
+- Audit/metrics listener hits an auxiliary failure: define a clear policy; normally a metrics recording failure should not break the business flow.
 
-Không dùng `try/catch (Exception)` bao quanh toàn bộ listener để nuốt mọi lỗi. Với security và persistence, exception có thể là một phần thiết yếu của hợp đồng.
+Never wrap an entire listener in `try/catch (Exception)` to swallow all errors. For security and persistence, exceptions can be an essential part of the contract.
 
-## 10. Những lỗi thường gặp khi sắp xếp listener
+## 10. Common Mistakes When Ordering Listeners
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Flow có `<secured>` nhưng vẫn cho vào state | Chưa đăng ký `SecurityFlowExecutionListener` | Thêm listener vào executor đang phục vụ flow |
-| Audit ghi transition dù người dùng bị từ chối | Custom listener được đăng ký trước security và ghi ở callback cùng pha | Đặt security trước listener tạo side effect; chỉ audit outcome đã xác nhận nếu phù hợp |
-| `EntityManager` đã đóng khi custom listener đọc dữ liệu | Custom `sessionEnding` chạy sau JPA listener | Đặt custom pre-commit listener trước JPA hoặc chuyển xử lý sang `sessionEnded`/service |
-| Subflow kết thúc nhưng parent không có persistence context | Custom `sessionEnded` chạy trước JPA listener tái gắn context cha | Nếu thật sự cần context cha, đặt custom callback sau JPA và kiểm thử |
-| Listener chạy trên flow không liên quan | Criteria không giới hạn hoặc flow ID nhập sai | Dùng criteria theo flow ID và test cả flow được/không được chọn |
-| Metrics/logging làm flow thất bại | Listener ném exception do hệ thống phụ trợ lỗi | Không để telemetry lỗi chặn nghiệp vụ; ghi lỗi phụ trợ theo chính sách riêng |
-| Audit bị ghi hai lần | Cùng một nghiệp vụ được ghi ở transition, sessionEnded và service | Chọn một nguồn sự thật, dùng idempotency/correlation |
-| Dữ liệu request của hai execution bị lẫn | Listener singleton lưu trạng thái execution vào field mutable | Stateless listener; lưu dữ liệu đúng flow/request scope |
-| AccessDeniedException biến thành trang lỗi chung | Exception handler tùy chỉnh bắt và nuốt lỗi bảo mật | Cho exception truyền tới Spring Security |
-| Commit xảy ra dù người dùng hủy | End-state hủy cấu hình commit hoặc service đã commit transaction riêng | Kiểm tra commit và transaction boundary của service |
+| Flow has `<secured>` yet still allows entering state | `SecurityFlowExecutionListener` is not registered | Add the listener to the executor serving the flow |
+| Audit records a transition even though user was denied | Custom listener registered before security and writes in the same-phase callback | Put security before side-effecting listeners; audit confirmed outcomes where appropriate |
+| `EntityManager` is already closed when custom listener reads data | Custom `sessionEnding` runs after JPA listener | Place pre-commit custom listener before JPA, or move processing to `sessionEnded`/service |
+| Subflow ends yet parent lacks persistence context | Custom `sessionEnded` runs before JPA listener rebinds parent context | If parent context is truly needed, place custom callback after JPA and test |
+| Listener runs on unrelated flows | Missing criteria or misspelled flow ID | Set criteria by flow ID and test both included and excluded flows |
+| Metrics/logging breaks the flow | Listener throws exception when auxiliary backend fails | Prevent telemetry failures from blocking business flows; handle auxiliary errors per policy |
+| Audit recorded twice | Same action recorded in transition, `sessionEnded`, and service | Pick one source of truth; use idempotency/correlation |
+| Request data from two executions mixes | Singleton listener stores execution state in a mutable field | Keep listeners stateless; store data in proper flow/request scope |
+| `AccessDeniedException` turns into generic error page | Custom exception handler catches and swallows security exception | Let the exception propagate to Spring Security |
+| Commit happens even when user cancels | Cancellation end-state configured to commit, or a service committed its own transaction | Check commit flags and service transaction boundaries |
 
-## 11. Nguyên tắc vận hành
+## 11. Operational Principles
 
-- **Bảo mật trước side effect:** đăng ký `SecurityFlowExecutionListener` sớm; bảo vệ flow, state và transition cần thiết.
-- **Một cơ chế persistence cho một persistence context:** chọn JPA hoặc Hibernate listener phù hợp, giới hạn vào flow cần dùng.
-- **Đặt custom listener theo callback:** pre-commit cần chạy trước persistence listener; quan sát outcome sau khi session kết thúc dùng `sessionEnded`.
-- **Không phụ thuộc vào thứ tự ngoài callback:** nếu một công việc phải xảy ra sau commit, ưu tiên transaction event/outbox thay vì giả định callback bất kỳ là post-commit.
-- **Không giữ tài nguyên qua pause:** để persistence listener tháo context khỏi thread; custom listener không giữ `EntityManager`, connection hoặc request context trong field.
-- **Giữ listener nhẹ và an toàn đồng thời:** không dùng callback để gọi API từ xa đồng bộ, xử lý tác vụ nặng hoặc lưu payload nhạy cảm.
-- **Kiểm thử cấu hình thật:** kiểm tra cả thứ tự, criteria, exception và vòng đời subflow; thứ tự đăng ký cần được xác minh lại sau khi nâng cấp Spring Web Flow.
+- **Security before side effects:** register `SecurityFlowExecutionListener` early; protect flows, states, and transitions as needed.
+- **One persistence mechanism per persistence context:** choose the appropriate JPA or Hibernate listener and scope it to the flows that need it.
+- **Place custom listeners by callback:** pre-commit work must run before the persistence listener; observing outcomes after session termination uses `sessionEnded`.
+- **Do not rely on ordering beyond callback semantics:** if work must happen strictly after commit, prefer transactional events/outboxes rather than assuming any callback is post-commit.
+- **Do not hold resources across pauses:** let the persistence listener unbind contexts from threads; custom listeners must never store `EntityManager`, connections, or request contexts in fields.
+- **Keep listeners lightweight and thread-safe:** never use callbacks for synchronous remote API calls, heavy work, or storing sensitive payloads.
+- **Test real configurations:** verify ordering, criteria, exceptions, and subflow lifecycles; re-verify registration order after upgrading Spring Web Flow.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Ứng dụng có hai flow `checkout` và `loanReview`:
+An application has two flows, `checkout` and `loanReview`:
 
-- `checkout` dùng JPA flow-managed persistence context.
-- `loanReview` yêu cầu `ROLE_LOAN_REVIEWER` để vào state `decision`.
-- Cả hai flow đều cần audit outcome và đo số lần state được truy cập.
+- `checkout` uses a JPA flow-managed persistence context.
+- `loanReview` requires `ROLE_LOAN_REVIEWER` to enter the `decision` state.
+- Both flows need outcome auditing and state-visit counting.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Khai báo `SecurityFlowExecutionListener`, `JpaFlowExecutionListener` và `AuditFlowExecutionListener`.
-2. Đăng ký security listener trước listener tùy chỉnh có side effect.
-3. Giới hạn JPA listener chỉ cho `checkout`.
-4. Viết custom `sessionEnded` để ghi outcome mà không log output nhạy cảm.
-5. Viết một custom `sessionEnding` thử nghiệm để quan sát trạng thái trước commit; đăng ký nó trước JPA listener và giải thích lý do.
-6. Tạo subflow không dùng persistence context bên trong `checkout`; kiểm tra callback nào tháo và gắn lại context cha.
-7. Viết integration test xác nhận user không có quyền bị chặn, checkout commit đúng end-state, hủy không commit và listener criteria không áp dụng nhầm sang `loanReview`.
-8. Thay đổi thứ tự custom listener và JPA listener, quan sát khác biệt tại `sessionEnding` và `sessionEnded`.
+1. Declare `SecurityFlowExecutionListener`, `JpaFlowExecutionListener`, and `AuditFlowExecutionListener`.
+2. Register the security listener before custom listeners with side effects.
+3. Restrict the JPA listener to `checkout` only.
+4. Write a custom `sessionEnded` to record outcomes without logging sensitive outputs.
+5. Write an experimental custom `sessionEnding` to observe state before commit; register it before the JPA listener and explain why.
+6. Create a subflow without a persistence context inside `checkout`; verify which callback unbinds and rebinds the parent context.
+7. Write integration tests confirming unauthorized users are blocked, checkout commits on the right end-state, cancellation does not commit, and listener criteria do not accidentally apply to `loanReview`.
+8. Swap the order of the custom listener and JPA listener, and observe the difference in `sessionEnding` and `sessionEnded`.
 
-**Tiêu chí đạt:** giải thích được thứ tự dispatch theo thứ tự đăng ký, phân biệt `sessionEnding` với `sessionEnded`, biết khi nào custom listener cần đứng trước/sau persistence listener, và không để listener tùy chỉnh làm suy yếu kiểm tra quyền hoặc transaction.
+**Success criteria:** able to explain dispatch order based on registration order, distinguish `sessionEnding` from `sessionEnded`, know when a custom listener belongs before vs. after the persistence listener, and prevent custom listeners from weakening authorization checks or transactions.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- `FlowExecutionListener` quan sát lifecycle của flow; listener được đăng ký vào `FlowExecutor` và có thể giới hạn theo flow ID.
-- Các callback được dispatch theo **thứ tự listener đã đăng ký**; thứ tự gọi `addFlowExecutionListener(...)` trong Java hoặc thứ tự phần tử listener trong XML cần được chủ động quản lý.
-- `SecurityFlowExecutionListener` thực thi rule `<secured>` ở flow, state và transition; chỉ khai báo `<secured>` mà không đăng ký listener là chưa đủ.
-- `JpaFlowExecutionListener`/`HibernateFlowExecutionListener` quản lý persistence context; chọn đúng một cơ chế phù hợp và giới hạn vào flow cần dùng.
-- `sessionEnding` xảy ra trước khi session kết thúc; JPA listener có thể commit và đóng context ở giai đoạn này. `sessionEnded` xảy ra sau đó.
-- Custom listener cần xem dữ liệu trước commit phải chạy trước JPA listener ở callback `sessionEnding`; listener chỉ cần outcome có thể dùng `sessionEnded`.
-- Với subflow không dùng persistence context trong flow cha có JPA context, thứ tự callback `sessionEnded` có thể quyết định custom listener có thấy context cha đã được gắn lại hay chưa.
-- Listener thường được dùng chung đồng thời; không lưu trạng thái request/execution vào field mutable và không để lỗi telemetry làm hỏng flow.
-- Luôn kiểm thử thứ tự, criteria, exception, commit/cancel và hành vi subflow trên phiên bản Web Flow thực tế.
+- `FlowExecutionListener` observes the flow lifecycle; listeners are registered on `FlowExecutor` and can be scoped by flow ID.
+- Callbacks are dispatched in **the order listeners were registered**; the order of `addFlowExecutionListener(...)` calls in Java or `<webflow:listener>` elements in XML must be managed intentionally.
+- `SecurityFlowExecutionListener` enforces `<secured>` rules on flows, states, and transitions; declaring `<secured>` without registering the listener is insufficient.
+- `JpaFlowExecutionListener`/`HibernateFlowExecutionListener` manages the persistence context; choose exactly one matching mechanism and scope it to flows that use it.
+- `sessionEnding` happens before the session ends; the JPA listener may commit and close the context at this stage. `sessionEnded` happens afterward.
+- A custom listener needing to inspect data before commit must run before the JPA listener in `sessionEnding`; a listener needing only the outcome can use `sessionEnded`.
+- With a non-persistence-context subflow inside a parent flow that has a JPA context, `sessionEnded` callback order can determine whether a custom listener sees the parent context already rebound.
+- Listeners are typically shared concurrently; never store request/execution state in mutable fields and never let telemetry errors break the flow.
+- Always test ordering, criteria, exceptions, commit/cancel behavior, and subflow behavior on your actual Web Flow version.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0 Reference Guide – Attaching Flow Execution Listeners](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-execution-listeners): cấu hình listener bằng XML, Java và criteria theo flow.
-- [FlowExecutorBuilder Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowExecutorBuilder.html): `addFlowExecutionListener` và criteria.
-- [FlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionListener.html): callback lifecycle và thời điểm gọi.
-- [SecurityFlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/security/SecurityFlowExecutionListener.html): kiểm tra quyền ở flow, transition và state.
-- [Spring Web Flow Security Reference](https://docs.spring.io/spring-webflow/docs/3.0.1/reference/#security): yêu cầu đăng ký listener để thực thi rule bảo mật.
-- [JpaFlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html): vòng đời persistence context, pause/resume và commit state.
-- [FlowExecutionListenerLoader Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/factory/FlowExecutionListenerLoader.html): tải listener phù hợp với từng flow definition.
+- [Spring Web Flow 3.0 Reference Guide – Attaching Flow Execution Listeners](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-execution-listeners): configuring listeners with XML, Java, and per-flow criteria.
+- [FlowExecutorBuilder Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowExecutorBuilder.html): `addFlowExecutionListener` and criteria.
+- [FlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/FlowExecutionListener.html): lifecycle callbacks and invocation timing.
+- [SecurityFlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/security/SecurityFlowExecutionListener.html): authorization checks on flows, transitions, and states.
+- [Spring Web Flow Security Reference](https://docs.spring.io/spring-webflow/docs/3.0.1/reference/#security): requirement to register the listener to enforce security rules.
+- [JpaFlowExecutionListener Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html): persistence context lifecycle, pause/resume, and commit states.
+- [FlowExecutionListenerLoader Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/factory/FlowExecutionListenerLoader.html): loading listeners appropriate for each flow definition.

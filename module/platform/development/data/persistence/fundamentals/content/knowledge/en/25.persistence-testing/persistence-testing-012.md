@@ -1,35 +1,35 @@
-# Mô phỏng gián đoạn kết nối, ghi dở dang và kết quả commit chưa rõ
+# Simulating Connection Interruptions, Partial Writes, and Unknown Commit Outcomes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Chỉ ra các điểm sự cố trên đường **mượn connection → thực thi SQL → COMMIT → gửi phản hồi** và phân biệt kết quả đã biết với kết quả chưa xác định.
-2. Giải thích vì sao mất kết nối **trước khi gửi COMMIT** khác với mất phản hồi **sau khi COMMIT có thể đã tới database**, và vì sao gọi `rollback()` không chứng minh dữ liệu chưa được commit.
-3. Thiết kế fault injection ở mức JDBC, mạng, tiến trình và API để tái hiện lỗi một cách **có kiểm soát, xác định và có thể lặp lại**.
-4. Kiểm thử tính nguyên tử của transaction khi một phần SQL đã chạy, connection bị đóng và database rollback các thay đổi chưa commit.
-5. Xây dựng nghiệp vụ ghi idempotent bằng khóa yêu cầu duy nhất, conditional UPDATE, transaction và quy trình đối soát trên kết nối mới.
-6. Viết integration test Java 17/PostgreSQL với JUnit 5 và Testcontainers, phân biệt lỗi tổng hợp trong test với sự cố thực ở giao thức mạng.
-7. Kiểm tra bất biến dữ liệu, side effect ngoài DB, retry budget, tài nguyên JDBC, metrics và các giới hạn mà một bài test không thể chứng minh.
+1. Pinpoint failure points along **acquire connection → execute SQL → COMMIT → send response** and distinguish known outcomes from unknown outcomes.
+2. Explain why losing a connection **before sending COMMIT** differs from losing a response **after COMMIT may have reached the database**, and why calling `rollback()` does not prove data was never committed.
+3. Design fault injection across JDBC, network, process, and API layers to reproduce failures in a **controlled, deterministic, and repeatable** manner.
+4. Test transaction atomicity when partial SQL has run, the connection drops, and the database rolls back uncommitted changes.
+5. Build idempotent write operations using unique request keys, conditional UPDATEs, transactions, and reconciliation on fresh connections.
+6. Write Java 17/PostgreSQL integration tests with JUnit 5 and Testcontainers, distinguishing synthetic test faults from real wire-protocol failures.
+7. Verify data invariants, external side effects, retry budgets, JDBC resources, metrics, and the limits of what any single test can prove.
 
-Bài thuộc chương **Kiểm thử lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module tập trung vào dữ liệu bền vững trong Java: từ mô hình, schema, truy vấn và chỉ mục đến transaction, isolation, concurrency, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Đích của bài không phải “làm cho test ném exception”, mà là chứng minh **hệ thống xử lý chính xác khi người gọi không thể quan sát chắc kết quả ghi**.
+This lesson belongs to the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module focuses on durable data in Java: from modeling, schemas, queries, and indexes to transactions, isolation, concurrency, connection errors, schema evolution, security, backups, and performance tuning. The goal here is not “making tests throw exceptions”, but proving **the system handles writes accurately when callers cannot observe the commit result with certainty**.
 
-## 1. Bốn kết quả cần phân biệt
+## 1. Four Outcomes That Must Be Distinguished
 
-Giả sử API Java nhận yêu cầu đặt trước một sản phẩm. Nó cần trừ số lượng tồn kho và ghi nhận một yêu cầu duy nhất.
+Suppose a Java API receives a request to reserve a product. It needs to deduct stock and record a unique request.
 
-| Tình huống | Bên Java quan sát | Có thể kết luận điều gì? |
+| Situation | What Java Observes | What Can Be Concluded? |
 | --- | --- | --- |
-| SQL được DB từ chối rõ ràng; chưa COMMIT | SQLSTATE ràng buộc, serialization hoặc deadlock | Transaction cần rollback; nguyên nhân lỗi phải được phân loại |
-| Connection bị đóng khi transaction còn các UPDATE nhưng **chưa gửi COMMIT** | Lỗi kết nối/đóng session | Những thay đổi chưa commit không được trở thành dữ liệu đã commit; cần kiểm tra DB thực |
-| Client đã gửi COMMIT nhưng không nhận được kết quả | Timeout, socket reset, SQL exception | **Không biết chắc** commit thành công hay thất bại |
-| DB commit thành công nhưng HTTP response không đến caller | Client HTTP timeout | DB có thể đã có dữ liệu; request tiếp theo phải dùng idempotency |
+| SQL explicitly rejected by DB; no COMMIT yet | Constraint, serialization, or deadlock SQLSTATE | Transaction must roll back; error cause must be classified |
+| Connection closed while transaction has UPDATEs yet **no COMMIT sent** | Connection error/session closed | Uncommitted changes must not become committed data; verify real DB |
+| Client sent COMMIT yet received no response | Timeout, socket reset, SQL exception | **Uncertain** whether commit succeeded or failed |
+| DB commit succeeded yet HTTP response failed to reach caller | Client HTTP timeout | DB may already hold the data; next request must use idempotency |
 
-Hai mục cuối là bẫy phổ biến: **một lỗi giao tiếp không đồng nghĩa với một thao tác nghiệp vụ đã thất bại**.
+The last two rows are common traps: **a communication error does not equate to a failed business operation**.
 
-### 1.1. Không phải mọi ngoại lệ giống nhau
+### 1.1. Not all exceptions mean the same thing
 
-Với JDBC, `SQLException` có thể xuất hiện ở nhiều bước:
+With JDBC, `SQLException` can appear at multiple stages:
 
 ~~~text
 HTTP client
@@ -45,59 +45,59 @@ Java service
     |
     +-- D: COMMIT
     |
-    +-- E: dựng kết quả, trả HTTP response
+    +-- E: build result, return HTTP response
     |
     v
-Client nhận xác nhận
+Client receives confirmation
 ~~~
 
-Vị trí lỗi ảnh hưởng trực tiếp đến quyết định có retry hay không.
+Where the error happens directly governs whether retrying is safe:
 
-- **A:** chưa lấy được connection ở nhánh này, nên chưa gửi SQL qua connection đó. Có thể chờ rồi thử lại nếu còn deadline.
-- **B/C trước COMMIT:** nếu dùng một transaction thực sự, có thể rollback; cần biết SQL bị từ chối, socket đứt hay transaction đang chờ khóa.
-- **D:** nếu COMMIT được gửi mà kết quả trả về bị mất, không thể suy ra rollback chỉ từ exception.
-- **E:** kết quả DB có thể đã chắc chắn commit ở server, nhưng caller không nhận được xác nhận và có thể gọi lại.
+- **A:** failed before acquiring a connection on this branch, so no SQL went over it. Safe to wait and retry if deadline permits.
+- **B/C before COMMIT:** within a real transaction, rollback applies; inspect whether SQL was rejected, socket dropped, or transaction waited on locks.
+- **D:** if COMMIT was sent and the response was lost, rollback cannot be inferred from the exception alone.
+- **E:** DB outcome may be definitively committed on the server, yet the caller missed confirmation and may retry.
 
-Ngoài ra, với chế độ **autocommit**, một statement ghi có thể tự kết thúc transaction. Nếu socket đứt sau khi gửi statement, trạng thái commit cũng có thể **chưa rõ** dù Java không gọi `connection.commit()` riêng.
+Also, in **autocommit** mode, a write statement ends its own transaction automatically. If the socket drops after sending the statement, the commit outcome can also be **unknown** even though Java never called `connection.commit()` separately.
 
-## 2. Ba timeline cần thuộc
+## 2. Three Timelines to Know by Heart
 
-### 2.1. Ghi dở dang rồi session thật sự kết thúc
+### 2.1. Partial write followed by actual session termination
 
 ~~~text
 Java                         PostgreSQL
   |                              |
   |---------- BEGIN ------------>|
-  |---------- UPDATE ----------->|  thay đổi trong transaction
-  |---------- INSERT ----------->|  vẫn chưa commit
+  |---------- UPDATE ----------->|  changes inside transaction
+  |---------- INSERT ----------->|  still uncommitted
   |                              |
-  X  session bị đóng / rollback   |
-  |                              |  hủy transaction chưa commit
+  X  session closed / rolled back|
+  |                              |  discards uncommitted tx
   |                              |
-  |-- kết nối mới: SELECT ------->|  thấy trạng thái cũ
+  |-- new connection: SELECT --->|  observes old state
 ~~~
 
-Với PostgreSQL và transaction thông thường, các thay đổi chưa commit sẽ không hiển thị như dữ liệu đã commit sau khi session bị kết thúc và transaction rollback. Test phải **đọc bằng connection mới**, chứ không kết luận chỉ vì test gọi `close()`.
+In PostgreSQL under normal transactions, uncommitted changes never appear as committed data once the session ends and rolls back. Tests must **read via a fresh connection**, rather than concluding just from calling `close()`.
 
-Nếu connection chỉ bị mất liên lạc nhưng DB chưa phát hiện session chết, session hoặc transaction có thể còn tồn tại tạm thời. Test phải xác định được điều kiện kết thúc thật, không coi “client bị timeout” là bằng chứng rollback tức thì.
+If the connection only lost contact and the DB has not yet noticed the dead peer, the session or transaction can linger briefly. Tests must establish real session termination rather than treating “client timed out” as proof of instant rollback.
 
-### 2.2. COMMIT đã xảy ra, phản hồi bị mất
+### 2.2. COMMIT succeeded, response lost
 
 ~~~text
 Java                         PostgreSQL
   |                              |
   |---------- UPDATE ----------->|
   |---------- COMMIT ----------->|
-  |                              |  commit thành công
-  |                  phản hồi X   |
+  |                              |  commit succeeds
+  |                   response X |
   X  SQLException / timeout      |
   |                              |
-  |-- connection mới: SELECT --->|  dữ liệu đã tồn tại
+  |-- new connection: SELECT --->|  data already exists
 ~~~
 
-Không có cách suy ra từ lỗi socket rằng lịch thực thi này **chắc chắn không xảy ra**. Nếu Java catch lỗi rồi gọi `rollback()` trên một connection không còn tin cậy, rollback đó **không đảo ngược một commit đã hoàn tất**.
+There is no way to deduce from a socket error that this execution schedule **definitely did not happen**. If Java catches the failure and calls `rollback()` on an untrusted connection, that rollback **does not undo a completed commit**.
 
-### 2.3. Mất kết quả HTTP sau commit
+### 2.3. Lost HTTP result after commit
 
 ~~~text
 Client A                  Java service                 DB
@@ -108,57 +108,57 @@ Client A                  Java service                 DB
    |                  HTTP 201 X                       |
    |<------------------------- X                       |
    |                                                   |
-   |---- POST lại với cùng request_key --------------->|
-   |                   Service đối soát, không ghi trùng |
+   |---- retry POST with same request_key ------------>|
+   |                   Service reconciles, no double write
 ~~~
 
-Ở timeline này, chính service **biết** COMMIT đã thành công; chỉ HTTP caller không biết. Test ở tầng API phải bảo đảm request lặp **không tạo thêm side effect**.
+In this timeline, the service **knows** COMMIT succeeded; only the HTTP caller does not. API-layer tests must ensure repeated requests **produce zero extra side effects**.
 
-Ba timeline có thể tạo ra triệu chứng gần giống nhau ở người dùng (“timeout”), nhưng assertion và cách phục hồi khác nhau.
+All three timelines look nearly identical to end users (“timeout”), yet require different assertions and recovery logic.
 
-## 3. Ma trận fault injection theo giai đoạn
+## 3. Phase-by-Phase Fault Injection Matrix
 
-| Điểm chèn lỗi | Cách mô phỏng phù hợp | Bất biến cần kiểm |
+| Injection Point | Appropriate Simulation Method | Invariant to Check |
 | --- | --- | --- |
-| Trước khi lấy connection | Datasource/proxy từ chối kết nối, pool timeout | Không có write mới do request này |
-| Ngay sau `BEGIN` | Đóng connection vật lý hoặc rollback | Không có thay đổi commit |
-| Sau UPDATE thứ nhất, trước INSERT thứ hai | Transaction hook + đóng connection/rollback | Hai bảng không bị commit một nửa |
-| Statement đang chờ khóa | Một connection khác giữ khóa; đặt timeout | Lỗi được phân loại, transaction được rollback |
-| SQL bị DB từ chối | Vi phạm CHECK/UNIQUE/FK có chủ đích | Không ghi dữ liệu không hợp lệ; SQLSTATE đúng |
-| Ngay trước gửi COMMIT | Hook dừng/đóng kết nối trước COMMIT | Không được công bố “thành công” |
-| COMMIT gửi rồi mất ACK | Proxy/hook kiểm soát phản hồi | Client báo **unknown**, DB có thể đã commit |
-| Sau khi service nhận COMMIT OK | Chặn phản hồi HTTP | Retry cùng key trả cùng kết quả nghiệp vụ |
-| Sau DB commit, trước phát event | Dừng tiến trình; dùng transactional outbox | Event không mất âm thầm hoặc có reconciliation |
-| Khi replica chưa nhận WAL | Failover lab có kiểm soát | Mục tiêu RPO và lịch sử commit được kiểm chứng |
+| Before acquiring connection | Datasource/proxy refuses connections, pool timeout | Zero new writes from this request |
+| Right after `BEGIN` | Close physical connection or roll back | Zero committed changes |
+| After first UPDATE, before second INSERT | Transaction hook + close connection/rollback | Two tables never half-commit |
+| Statement waiting on lock | Another connection holds lock; set timeout | Error classified, transaction rolled back |
+| SQL rejected by DB | Intentional CHECK/UNIQUE/FK violation | Invalid data not saved; right SQLSTATE |
+| Right before sending COMMIT | Hook halts/closes connection before COMMIT | Never announce “success” |
+| COMMIT sent then ACK lost | Proxy/hook controls response | Client reports **unknown**, DB may have committed |
+| After service receives COMMIT OK | Block HTTP response | Retry with same key returns same business outcome |
+| After DB commit, before event publish | Stop process; use transactional outbox | Event never silently lost or reconciled |
+| When replica lacks WAL | Controlled failover lab | RPO targets and commit history verified |
 
-Các phép mô phỏng ở bảng không tương đương nhau. Ví dụ **ném exception sau khi hàm `commit()` đã trả thành công** mô phỏng *sự quan sát của caller mất kết quả*, nhưng không chứng minh driver xử lý packet loss và commit protocol như thế nào. Cần ghi rõ phạm vi mỗi test.
+These simulations are not interchangeable. For instance, **throwing an exception after `commit()` returns** simulates *the caller losing visibility*, yet does not prove how the driver handles packet loss during the commit wire protocol. Always state each test's exact scope.
 
-### 3.1. Test seam, proxy mạng và fault thực tế
+### 3.1. Test seams, network proxies, and real faults
 
-Có ba mức thử nghiệm:
+There are three testing tiers:
 
-1. **Mức application:** tiêm hook tại vị trí cụ thể, ví dụ “đã COMMIT thật nhưng báo lỗi cho phía gọi”. Nhanh, ổn định và dễ assert, nhưng không chứng minh hành vi socket/driver.
-2. **Mức connection/network:** đặt proxy giữa JDBC driver và PostgreSQL (ví dụ môi trường có Toxiproxy), cắt kết nối hoặc làm chậm truyền/nhận đúng giai đoạn. Kiểm tra đường đi của exception, timeout và reconnect.
-3. **Mức database/process/failover:** crash hoặc cô lập PostgreSQL trong lab, promote standby, đo WAL và đối soát dữ liệu. Kiểm tra khả năng phục hồi thực và failure domain.
+1. **Application tier:** inject hooks at concrete spots, e.g. “actually COMMIT then throw to caller”. Fast, deterministic, and easy to assert, yet skips socket/driver behavior.
+2. **Connection/network tier:** place a proxy between the JDBC driver and PostgreSQL (e.g. Toxiproxy environments) to sever or delay traffic at targeted stages. Verifies exception paths, timeouts, and reconnects.
+3. **Database/process/failover tier:** crash or isolate PostgreSQL in a lab, promote standbys, inspect WAL, and reconcile data. Verifies real recovery and failure domains.
 
-Nên có test ở cả ba mức nếu đây là luồng nghiệp vụ quan trọng. Không chạy fault injection phá hoại trên production khi chưa có quy trình được phê duyệt.
+Critical flows benefit from tests across all three tiers. Never run destructive fault injection in production without formal approval.
 
-## 4. Chuẩn bị bất biến nghiệp vụ trước khi “phá” kết nối
+## 4. Define Business Invariants Before “Breaking” Connections
 
-Không nên chỉ assert “exception đã ném”. Với nghiệp vụ giữ hàng:
+Never assert only “exception was thrown”. For inventory reservations:
 
-- Stock không được âm.
-- Một `(tenant_id, request_key)` chỉ được tạo **một** kết quả nghiệp vụ.
-- Nếu outcome `RESERVED`, đúng một lượng hàng tương ứng đã bị giữ.
-- Nếu outcome `REJECTED` vì hết hàng, stock không bị giảm.
-- Đơn/yêu cầu và thay đổi stock phải **commit hoặc rollback cùng nhau**.
-- Hai request khác payload nhưng cùng key không được coi là cùng một yêu cầu.
-- Một lời gọi HTTP lặp không được nhân đôi thanh toán, gửi hàng hoặc event ngoài DB.
-- Sau sự cố, hệ thống có thể đối soát với nguồn có thẩm quyền mà không tin vào cache/replica trễ.
+- Stock must never go negative.
+- One `(tenant_id, request_key)` may produce **at most one** business outcome.
+- If outcome is `RESERVED`, exact matching quantity was deducted.
+- If outcome is `REJECTED` for insufficient stock, stock remains untouched.
+- Request record and stock change must **commit or roll back together**.
+- Two requests with differing payloads sharing a key must never be treated as the same request.
+- Repeated HTTP calls must never duplicate payments, shipments, or external events.
+- After an incident, the system can reconcile against an authoritative source without trusting caches/lagging replicas.
 
-### 4.1. Schema PostgreSQL cho phòng lab
+### 4.1. PostgreSQL lab schema
 
-Lược đồ sau giữ tập trung vào **một transaction ghi**:
+The schema focuses on **one write transaction**:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -182,13 +182,13 @@ CREATE TABLE reservation_requests (
 );
 ~~~
 
-Lưu ý:
+Notes:
 
-- `PRIMARY KEY (tenant_id, request_key)` là rào chắn idempotency quan trọng nhất.
-- `CHECK (available >= 0)` là lớp phòng thủ cuối; SQL cập nhật có điều kiện vẫn phải kiểm soát số hàng bị ảnh hưởng.
-- `PENDING` được dùng **bên trong transaction đang xử lý**; đường ghi mẫu sẽ cập nhật thành `RESERVED` hoặc `REJECTED` trước khi commit. Nếu đọc được hàng `PENDING` đã commit, phải điều tra hoặc có một giao thức xử lý trạng thái riêng; không tự động trừ hàng lần nữa.
-- Foreign key mang tenant để một request không trỏ tới sản phẩm thuộc tenant khác.
-- Lược đồ là ví dụ thử nghiệm; production còn cần phân quyền, RLS khi phù hợp, retention, event outbox và audit.
+- `PRIMARY KEY (tenant_id, request_key)` is the primary idempotency barrier.
+- `CHECK (available >= 0)` is the final defense; conditional UPDATE SQL still controls affected row counts.
+- `PENDING` is used **within the active transaction**; the sample write path updates it to `RESERVED` or `REJECTED` before committing. If a committed `PENDING` row is ever observed, investigate or run a dedicated state protocol; never deduct inventory a second time automatically.
+- Composite foreign keys keep tenant scope so requests cannot point to another tenant's product.
+- This schema is a test example; production also needs privileges, RLS where appropriate, retention, event outboxes, and auditing.
 
 Fixture:
 
@@ -197,11 +197,11 @@ INSERT INTO inventory (tenant_id, product_id, available)
 VALUES (42, 101, 5), (77, 101, 10);
 ~~~
 
-Tenant 42 và 77 cùng có product ID 101, nhưng stock phải độc lập.
+Tenants 42 and 77 both have product ID 101, yet stock must stay independent.
 
-## 5. Ghi nguyên tử: một transaction bao gồm tất cả thay đổi
+## 5. Atomic Writes: One Transaction Covering All Mutations
 
-Quy trình tạo yêu cầu lần đầu:
+Initial request creation flow:
 
 ~~~text
 BEGIN
@@ -209,32 +209,32 @@ BEGIN
    +-- INSERT reservation_requests(key, payload, PENDING)
    |       ON CONFLICT DO NOTHING
    |
-   +-- Nếu key mới:
+   +-- If new key:
    |      UPDATE inventory
    |      SET available = available - quantity
    |      WHERE available >= quantity
    |
    |      UPDATE reservation_requests
-   |      SET status = RESERVED hoặc REJECTED
+   |      SET status = RESERVED or REJECTED
    |
-   +-- Nếu key đã có:
-   |      SELECT trạng thái cũ và so khớp payload
+   +-- If existing key:
+   |      SELECT old state and match payload
    |
 COMMIT
    |
-   +-- Chỉ sau COMMIT OK mới trả kết quả chắc chắn
+   +-- Only after COMMIT OK return definitive outcome
 ~~~
 
-Mọi thay đổi dùng **cùng connection và cùng transaction**. Không viết:
+All mutations share **the same connection and transaction**. Never write:
 
 ~~~text
-Connection A: trừ stock, autocommit
-Connection B: tạo reservation, autocommit
+Connection A: deduct stock, autocommit
+Connection B: create reservation, autocommit
 ~~~
 
-vì nếu bước thứ hai lỗi, stock đã bị trừ nhưng không có yêu cầu tương ứng.
+because if the second step fails, stock was deducted without a corresponding reservation.
 
-### 5.1. SQL atomic conditional UPDATE
+### 5.1. Conditional atomic SQL UPDATE
 
 ~~~sql
 UPDATE inventory
@@ -244,9 +244,9 @@ WHERE tenant_id = ?
   AND available >= ?;
 ~~~
 
-Nếu số hàng được cập nhật là 1, DB đã thực hiện bước giữ hàng **trong transaction đang chạy**. Nếu 0, stock không đủ hoặc sản phẩm không tồn tại; cần business rule phân biệt hai lý do nếu API yêu cầu. Không được chỉ dựa vào một SELECT stock trước đó rồi tính giảm trong Java mà không có bảo vệ concurrency.
+If affected rows equals 1, the DB executed the reservation **within the active transaction**. If 0, stock is insufficient or the product is missing; distinguish the two via business rules if the API requires. Never rely solely on a prior SELECT followed by Java subtraction without concurrency protection.
 
-### 5.2. Xử lý trùng request key an toàn
+### 5.2. Handling duplicate request keys safely
 
 ~~~sql
 INSERT INTO reservation_requests (
@@ -257,15 +257,15 @@ ON CONFLICT (tenant_id, request_key) DO NOTHING
 RETURNING request_key;
 ~~~
 
-Khi `RETURNING` có hàng, transaction hiện tại vừa tạo bản ghi mới **chưa commit**. Khi không có hàng, khóa đã tồn tại; service phải đọc hàng đó, kiểm tra `product_id` và `quantity` rồi trả outcome cũ nếu đúng nội dung.
+When `RETURNING` yields a row, the current transaction created a new **uncommitted** record. When it yields nothing, the key already exists; the service must read that row, verify `product_id` and `quantity`, and return the prior outcome if inputs match.
 
-Trong PostgreSQL READ COMMITTED, một INSERT cạnh tranh cùng unique key có thể phải **chờ transaction đang giữ key kết thúc**. Sau `ON CONFLICT DO NOTHING`, một SELECT **ở statement kế tiếp** có thể thấy hàng vừa được transaction khác commit. Tuy vậy, timeout, xóa cùng key, thay đổi isolation hoặc sự cố kết nối vẫn cần được xử lý như những nhánh lỗi riêng.
+Under PostgreSQL READ COMMITTED, a competing INSERT with the same unique key may **wait for the key-holding transaction to finish**. After `ON CONFLICT DO NOTHING`, a SELECT **in the following statement** can see the row just committed by the other transaction. Still, timeouts, deleted keys, isolation changes, or connection failures require dedicated error paths.
 
-Nếu key trùng nhưng payload khác, trả lỗi conflict **không thực hiện trừ stock**. Unique key không tự bảo đảm hai request có cùng ý nghĩa nghiệp vụ nếu không đối chiếu payload.
+If the key repeats with a different payload, return a conflict error **without deducting stock**. A unique key cannot guarantee two requests carry the same business intent without checking payloads.
 
-## 6. Java 17/JDBC: service có điểm tiêm sự cố tại COMMIT
+## 6. Java 17/JDBC: Service with Fault Injection Seam at COMMIT
 
-Ví dụ sau sử dụng `ConnectionFactory` để test có thể dùng kết nối thật từ Testcontainers mà không cần khởi tạo toàn bộ framework. Ứng dụng thực có thể truyền `dataSource::getConnection`.
+The example below uses `ConnectionFactory` so tests can obtain real Testcontainers connections without bootstrapping an entire framework. Real apps can pass `dataSource::getConnection`.
 
 ~~~java
 import java.sql.Connection;
@@ -309,7 +309,7 @@ public final class ReservationService {
         this(connections, Connection::commit);
     }
 
-    // Hook này chỉ nhằm tạo test có thể tái hiện điểm lỗi.
+    // This seam exists solely to make failure points reproducible in tests.
     public ReservationService(
             ConnectionFactory connections,
             CommitAction commitAction) {
@@ -347,13 +347,13 @@ public final class ReservationService {
                     result = findExisting(connection, request);
                 }
 
-                // Từ đây, lỗi JDBC có thể để lại outcome chưa rõ.
+                // From here, JDBC errors can leave the outcome unknown.
                 commitAttempted = true;
                 commitAction.commit(connection);
                 return result;
             } catch (SQLException | RuntimeException failure) {
-                // Rollback chỉ là cố gắng dọn transaction/connection.
-                // Nó KHÔNG chứng minh COMMIT trước đó chưa thành công.
+                // Rollback is only a best-effort cleanup of transaction/connection.
+                // It does NOT prove a preceding COMMIT failed.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
@@ -477,22 +477,22 @@ public final class ReservationService {
 }
 ~~~
 
-### 6.1. Những điều ví dụ cố ý không tự hứa
+### 6.1. What the example deliberately does not promise
 
-- Service giả định `tenantId` đã được xác thực và người gọi được phép đặt hàng trong tenant đó. Trong production cần kiểm tra authorization và/hoặc RLS.
-- `CommitAction` là test seam; production dùng `Connection::commit`. Không làm mất ACK trong production bằng một hook test.
-- `CommitOutcomeUnknownException` là **phân loại phía ứng dụng**, không phải mã SQLSTATE do PostgreSQL trả.
-- Sau khi đã gửi hoặc định gửi COMMIT, nếu gặp SQLException thì xử lý thận trọng là **unknown** cho tới khi đối soát; mọi lỗi không nhất thiết có nghĩa COMMIT thành công.
-- Nếu `connection.rollback()` được gọi sau khi COMMIT đã hoàn tất, nó không đảo ngược commit cũ.
-- Trong READ COMMITTED, request trùng key thường có thể tra cứu hàng vừa commit sau statement phát hiện conflict. Trường hợp timeout/trạng thái không ổn định vẫn phải theo quy trình retry có deadline.
-- Code chỉ bảo vệ hai bảng trong một PostgreSQL transaction. HTTP gọi cổng thanh toán, gửi email hoặc phát event ra ngoài không tự rollback.
-- Khi failover làm **mất một commit đã được ACK** vì replica/backup thiếu WAL, chỉ unique constraint trên primary mới không đủ để phục hồi lịch sử đã mất; cần cơ chế đối soát độc lập theo RPO.
+- The service assumes `tenantId` is already authenticated and authorized for that tenant. Production needs authorization checks and/or RLS.
+- `CommitAction` is a test seam; production uses `Connection::commit`. Never drop ACKs in production with a test hook.
+- `CommitOutcomeUnknownException` is an **application-side classification**, not a PostgreSQL SQLSTATE code.
+- Once COMMIT is sent or attempted, an SQLException is cautiously treated as **unknown** until reconciled; not every error guarantees COMMIT succeeded.
+- Calling `connection.rollback()` after COMMIT completed does not undo the commit.
+- Under READ COMMITTED, duplicate-key requests can normally read the committed row after the conflict statement. Timeouts or unstable states still require bounded retry procedures.
+- This code protects only two tables inside one PostgreSQL transaction. External payment gateways, emails, or events do not roll back automatically.
+- When failover **loses an ACKed commit** due to missing WAL on replicas/backups, a primary unique constraint alone cannot recover lost history; independent RPO reconciliation is required.
 
-## 7. Java integration test: rollback khi connection đóng trước COMMIT
+## 7. Java Integration Test: Rollback When Connection Closes Before COMMIT
 
-Để chứng minh “ghi dở dang không bền”, cần transaction với **ít nhất một UPDATE** đã thực thi, sau đó đóng session mà không commit và kiểm tra bằng connection khác.
+To prove “partial writes are not durable”, run a transaction executing **at least one UPDATE**, close the session without committing, and inspect via another connection.
 
-Một lớp JUnit 5/Testcontainers mẫu:
+Sample JUnit 5/Testcontainers class:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -615,8 +615,8 @@ class PersistenceFailureIntegrationTest {
                 assertEquals(1, p.executeUpdate());
             }
 
-            // Không gọi commit(): đóng physical JDBC connection.
-            // Với PostgreSQL, transaction chưa commit bị rollback.
+            // Do not call commit(): close physical JDBC connection.
+            // On PostgreSQL, the uncommitted transaction rolls back.
         }
 
         assertEquals(5, stock(42));
@@ -637,7 +637,7 @@ class PersistenceFailureIntegrationTest {
                     """));
             }
 
-            // Mô phỏng statement tiếp theo bị DB từ chối.
+            // Simulate next statement rejected by DB.
             try (Statement s = c.createStatement()) {
                 SQLException error = assertThrows(
                     SQLException.class,
@@ -663,7 +663,7 @@ class PersistenceFailureIntegrationTest {
         ReservationService.ConnectionFactory connections =
                 PersistenceFailureIntegrationTest::open;
 
-        // Chỉ trong test: COMMIT thật, sau đó tạo cảm giác ACK bị mất.
+        // Test-only: real COMMIT, then simulate a lost ACK.
         ReservationService withLostAck =
                 new ReservationService(connections, connection -> {
                     connection.commit();
@@ -678,11 +678,11 @@ class PersistenceFailureIntegrationTest {
                 ReservationService.CommitOutcomeUnknownException.class,
                 () -> withLostAck.reserve(request));
 
-        // COMMIT đã thật sự thành công: không được coi lỗi là rollback.
+        // COMMIT truly succeeded: never assume error equals rollback.
         assertEquals(3, stock(42));
         assertEquals(1, countRequests(42));
 
-        // Client gửi lại CÙNG key: phải trả kết quả cũ, không trừ nữa.
+        // Client resends SAME key: must return old result, no extra deduction.
         var recovered = service().reserve(request);
         assertEquals("RESERVED", recovered.status());
         assertEquals(3, stock(42));
@@ -721,150 +721,150 @@ class PersistenceFailureIntegrationTest {
 }
 ~~~
 
-**Yêu cầu triển khai:** project phải có JUnit Jupiter, Testcontainers PostgreSQL/JUnit integration và PostgreSQL JDBC driver tương thích. Ví dụ dành cho PostgreSQL Testcontainers chuyên dụng, không chạy với datasource production. Tránh test chạy song song trên cùng fixture dùng `TRUNCATE` nếu chưa thiết kế isolation giữa test.
+**Implementation requirements:** the project must include compatible JUnit Jupiter, Testcontainers PostgreSQL/JUnit integration, and PostgreSQL JDBC driver. The example targets a dedicated PostgreSQL Testcontainers instance, never a production datasource. Avoid running tests in parallel on the same `TRUNCATE` fixture without test isolation.
 
-### 7.1. Test mất ACK trên là mô phỏng gì?
+### 7.1. What is the lost-ACK test above actually simulating?
 
-Ở `lostCommitResponseMayHideSuccessfulCommit`, `connection.commit()` **đã trả thành công trong JVM**, rồi hook mới ném lỗi tổng hợp. Nó chứng minh quy tắc ứng dụng:
+In `lostCommitResponseMayHideSuccessfulCommit`, `connection.commit()` **returned normally in the JVM** before the hook threw a synthetic exception. It proves the application rule:
 
-> Nếu caller quan sát một lỗi được phân loại là commit outcome chưa rõ, ứng dụng không được mặc định rollback và retry bằng một request key khác.
+> If a caller observes an error classified as an unknown commit outcome, the application must not assume rollback and retry with a different request key.
 
-Nó **không** chứng minh driver gửi/nhận packet như thế nào khi cắt TCP thật giữa các byte của COMMIT. Muốn kiểm chứng driver/network, cần thêm thử nghiệm ở proxy và/hoặc PostgreSQL process thật với điều kiện sự cố được ghi nhận rõ.
+It **does not** prove how the driver handles TCP packets being severed mid-COMMIT. Verifying driver/network handling requires proxy tests and/or real PostgreSQL process tests with clearly logged failure conditions.
 
-## 8. Tái hiện bằng network proxy: phải chọn đúng điểm lỗi
+## 8. Reproducing with a Network Proxy: Picking the Exact Failure Point
 
-Nếu cần thử stack JDBC thực, có thể đặt **một proxy TCP có điều khiển** giữa PostgreSQL JDBC driver và database trong môi trường lab. Các công cụ fault injection có thể tạo:
+To exercise the real JDBC stack, place a **controllable TCP proxy** between the PostgreSQL JDBC driver and the database in a lab environment. Fault-injection tools can create:
 
-- Mất kết nối trước khi gửi SQL.
-- Latency hoặc timeout khi đang đọc dữ liệu trả về.
-- Kết nối bị reset trong lúc chờ COMMIT.
-- Cắt toàn bộ traffic giữa service instance và DB.
-- Mạng phục hồi rồi client phải tạo connection mới.
+- Disconnection before sending SQL.
+- Latency or timeout while reading return data.
+- Connection reset while waiting for COMMIT.
+- Severing all traffic between service instance and DB.
+- Network recovery forcing the client to establish new connections.
 
-Tuy nhiên, **chỉ thao tác “cắt proxy sau 500 ms” không xác định chắc COMMIT đã xảy ra hay chưa**. Do đó phải thiết kế đồng bộ sự kiện:
+However, **merely “cutting the proxy after 500 ms” does not deterministically hit COMMIT**. Coordinate events explicitly:
 
-1. Gắn request key duy nhất cho mỗi kịch bản.
-2. Dùng query/marker/hook để xác định request đã tới bước cần thử.
-3. Điều khiển proxy theo mốc càng sát giao thức càng tốt; lưu timeline và log.
-4. Cho Java nhận lỗi, nhưng **không suy diễn kết quả DB**.
-5. Khôi phục đường kết nối hoặc dùng đường quản trị riêng đã được cho phép.
-6. Mở connection mới, đọc authoritative DB theo request key.
-7. Thử lại cùng key và xác minh bất biến cuối.
-8. Lặp nhiều lần để ghi nhận cả nhánh “commit có” và “commit không”, nếu fault thật có thể tạo cả hai.
+1. Attach a unique request key per scenario.
+2. Use query markers/hooks to confirm the request reached the target phase.
+3. Trigger the proxy as close to the protocol boundary as possible; capture timelines and logs.
+4. Let Java receive the failure, yet **do not infer the DB outcome**.
+5. Restore connectivity or use an authorized administrative path.
+6. Open a fresh connection and query the authoritative DB by request key.
+7. Retry with the same key and verify final invariants.
+8. Repeat multiple times to observe both “committed” and “uncommitted” outcomes when real faults produce both.
 
-Để phân biệt **DB xử lý xong COMMIT nhưng ACK mất** khỏi **COMMIT không tới DB**, một proxy có khả năng quan sát/chặn phản hồi có thể hữu ích; song PostgreSQL wire protocol, TLS và driver làm việc đặt fault đúng byte khó hơn so với một test seam. Đừng khẳng định đã mô phỏng “ACK sau COMMIT bị mất” chỉ dựa vào một lỗi `08006`.
+To distinguish **DB finished COMMIT yet ACK lost** from **COMMIT never reached DB**, a proxy able to inspect/block responses helps; nonetheless, PostgreSQL wire protocol, TLS, and driver buffering make byte-exact faults harder than a test seam. Never claim you simulated “lost ACK after COMMIT” solely from seeing an `08006` error.
 
-### 8.1. Timeout không phải một nút tắt transaction
+### 8.1. Timeouts are not a transaction off-switch
 
-Các timeout khác nhau có ý nghĩa khác nhau:
+Different timeouts have distinct meanings:
 
-| Giới hạn | Vị trí | Có thể quan sát |
+| Limit | Location | What Can Be Observed |
 | --- | --- | --- |
-| Pool acquisition timeout | Chờ connection ở Java | SQL chưa được gửi qua connection chưa mượn |
-| TCP connect timeout | Thiết lập kết nối | Chưa có session JDBC dùng được |
-| Socket read timeout | Chờ dữ liệu từ DB | DB có thể đang xử lý hoặc đã xử lý xong |
-| JDBC statement timeout | Chờ một statement | DB/driver có thể hủy statement; cần xem trạng thái transaction |
-| PostgreSQL `statement_timeout` | Phía DB | Thường hủy statement, có thể dẫn tới transaction aborted |
-| PostgreSQL `lock_timeout` | Chờ khóa trong DB | Không lấy được khóa đúng hạn; cần rollback hoặc xử lý theo nghiệp vụ |
-| HTTP request timeout | Client/gateway | Service có thể vẫn đang xử lý hoặc đã commit |
-| Transaction timeout | Transaction manager | Có thể đánh dấu rollback-only hoặc hủy, tùy framework |
+| Pool acquisition timeout | Waiting for connection in Java | No SQL sent over unacquired connection |
+| TCP connect timeout | Establishing connection | No usable JDBC session yet |
+| Socket read timeout | Waiting for DB response | DB may still be processing or already finished |
+| JDBC statement timeout | Waiting on one statement | DB/driver may cancel statement; check tx state |
+| PostgreSQL `statement_timeout` | DB side | Usually cancels statement, can abort transaction |
+| PostgreSQL `lock_timeout` | Waiting on DB lock | Lock not acquired in time; roll back or handle per logic |
+| HTTP request timeout | Client/gateway | Service may still be processing or already committed |
+| Transaction timeout | Transaction manager | May mark rollback-only or cancel depending on framework |
 
-Một client HTTP ngắt kết nối không nhất thiết khiến PostgreSQL dừng công việc ngay. Khi tổ chức các timeout cần xác định **deadline tổng** thay vì cho phép mỗi lớp thử lại nhiều lượt không phối hợp.
+An HTTP client disconnecting does not immediately halt PostgreSQL's work. When configuring timeouts, define an **overall deadline** rather than letting every layer retry independently without coordination.
 
-## 9. Gián đoạn kết nối trong transaction và vòng đời JDBC
+## 9. Connection Interruptions Mid-Transaction and the JDBC Lifecycle
 
-### 9.1. Connection đóng không đồng nghĩa SQL chưa chạy
+### 9.1. Closing a connection does not mean SQL never ran
 
-Một UPDATE có thể đã được server thực thi và giữ khóa/hàng đã đổi trong transaction. Nhưng trước COMMIT, thay đổi đó vẫn chưa trở thành **committed state**. Khi session thật sự kết thúc và transaction được rollback, thay đổi không còn.
+An UPDATE may already have executed on the server, locking and modifying rows within the transaction. Before COMMIT, however, those changes are not **committed state**. Once the session actually ends and rolls back, the changes vanish.
 
-Nếu test chỉ gọi `connection.close()` trên connection được lấy từ một **pool**, cần kiểm tra pool xử lý thế nào: `close()` thường trả handle về pool, không hẳn cắt TCP vật lý ngay. Trong ví dụ JUnit phía trên, `DriverManager.getConnection()` tạo connection trực tiếp nên việc đóng dễ chứng minh nhánh kết thúc session hơn.
+If a test merely calls `connection.close()` on a **pooled** connection, verify what the pool does: `close()` usually returns the handle to the pool rather than tearing down TCP immediately. In the JUnit example above, `DriverManager.getConnection()` opens a direct connection, making session termination easier to verify.
 
-Trong lab dùng pool, có thể thử:
+In a pooled lab, test:
 
-- Transaction bị exception và rollback rõ ràng.
-- Handle được trả pool, kiểm tra pool có rollback/reset transaction state không.
-- Physical connection bị cắt từ proxy hoặc network.
-- Kết nối mới từ pool không thừa hưởng uncommitted transaction hay tenant session state.
-- Pool loại bỏ connection hỏng, không tiếp tục giao nó cho request khác.
+- Transaction fails and rolls back explicitly.
+- Handle returns to pool; verify the pool resets/rolls back transaction state.
+- Physical connection is severed via proxy or network.
+- New borrows from the pool do not inherit uncommitted transactions or tenant session state.
+- Pool evicts broken connections instead of handing them to subsequent requests.
 
-### 9.2. PostgreSQL transaction aborted
+### 9.2. Aborted PostgreSQL transactions
 
-Nếu statement trong transaction gây lỗi SQL, PostgreSQL thường chuyển transaction sang trạng thái **aborted**. Những statement tiếp theo có thể báo SQLSTATE `25P02` cho đến khi rollback hoặc rollback tới savepoint thích hợp.
+When a statement inside a transaction triggers an SQL error, PostgreSQL puts the transaction in an **aborted** state. Later statements fail with SQLSTATE `25P02` until rollback or rollback to an appropriate savepoint.
 
-Vì vậy, retry một statement trên cùng transaction sau lỗi `23505`, `40001` hoặc `40P01` thường không phải giải pháp. Nếu lỗi retryable, ứng dụng nên tạo **transaction mới** và tính lại quyết định nghiệp vụ.
+Therefore, retrying a statement in the same transaction after `23505`, `40001`, or `40P01` is rarely the answer. For retryable errors, open a **fresh transaction** and recompute business decisions.
 
-### 9.3. Lỗi SQLSTATE tham khảo
+### 9.3. Reference SQLSTATE errors
 
-| SQLSTATE | Ý nghĩa | Hướng test |
+| SQLSTATE | Meaning | Testing Approach |
 | --- | --- | --- |
-| `08xxx` | Connection exception | Xác định lỗi ở giai đoạn nào; với ghi phải xét unknown outcome |
-| `08006` | Connection failure | Mất kết nối, không suy ra commit thất bại |
-| `08007` | Transaction resolution unknown | Nếu driver/DB trả, cần đối soát; không giả định tất cả driver dùng mã này |
-| `40001` | Serialization failure | Có thể retry **toàn transaction** khi idempotent |
-| `40P01` | Deadlock detected | Rollback và thử lại toàn transaction có budget |
-| `55P03` | Lock not available | Kiểm tra chính sách khóa, lock timeout và retry phù hợp |
-| `57014` | Query canceled | Không tự retry nếu request đã bị hủy có chủ ý |
-| `25P02` | In failed SQL transaction | Rollback và xử lý nguyên nhân trước đó |
-| `23505` | Unique violation | Kiểm tra request key/payload hoặc báo conflict |
-| `23514` | Check violation | Dữ liệu không hợp lệ, sửa đầu vào thay vì retry |
+| `08xxx` | Connection exception | Identify phase; for writes, consider unknown outcome |
+| `08006` | Connection failure | Connection lost; do not assume commit failed |
+| `08007` | Transaction resolution unknown | If returned by driver/DB, reconcile; do not assume all drivers emit it |
+| `40001` | Serialization failure | Can retry **entire transaction** when idempotent |
+| `40P01` | Deadlock detected | Roll back and retry entire transaction with budget |
+| `55P03` | Lock not available | Check locking policy, lock timeout, and retry rules |
+| `57014` | Query canceled | Do not auto-retry if intentionally canceled |
+| `25P02` | In failed SQL transaction | Roll back and address root cause |
+| `23505` | Unique violation | Check request key/payload or report conflict |
+| `23514` | Check violation | Invalid data; fix input rather than retrying |
 
-Không assert thông báo tiếng Anh của driver làm tiêu chí duy nhất. Thông báo và exception wrapper có thể thay đổi; giữ SQLSTATE và **giai đoạn thao tác** trong log kiểm thử.
+Never rely solely on English driver error strings as your assertion criterion. Messages and exception wrappers change; preserve SQLSTATE and **operation phase** in test logs.
 
-## 10. Đối soát commit chưa rõ bằng key duy nhất
+## 10. Reconciling Unknown Commits Using Unique Keys
 
-Một protocol tối thiểu:
+A minimal protocol:
 
 ~~~text
-Client gọi reserve với requestKey = "checkout-001"
+Client calls reserve with requestKey = "checkout-001"
                    |
                    v
-          DB transaction bắt đầu
+          DB transaction starts
                    |
-              ... ghi ...
+              ... writes ...
                    |
                    v
-            COMMIT thử gửi
+           Attempt to send COMMIT
               /          \
-          Có ACK       Mất ACK/lỗi
+          ACK OK       Lost ACK/error
              |              |
              v              v
-       Trả kết quả     Đánh dấu UNKNOWN
+       Return result    Mark UNKNOWN
                             |
                             v
-                 Mở kết nối mới tới nguồn
-                 có thẩm quyền (thường primary)
+                 Open new connection to
+                 authoritative source (usually primary)
                             |
                +------------+-------------+
                |            |             |
-          Có row cùng    Có row key    Chưa thấy row
-          key/payload    khác payload       |
+          Row matches   Row key has   Row not found
+          key/payload   diff payload      |
                |            |             |
-          Trả outcome   Báo conflict   Không kết luận
-          đã lưu                       chắc là rollback
-                                            |
-                                            v
-                             Retry đúng CÙNG key với
-                             UNIQUE + transaction,
-                             deadline và đối soát
+         Return saved  Report conflict Do not assume
+          outcome                       rollback
+                                          |
+                                          v
+                           Retry with SAME key +
+                           UNIQUE + transaction,
+                           deadline & reconciliation
 ~~~
 
-**Không thay request key khi retry.** Nếu dùng key mới, database không còn khả năng nhận diện đây là cùng một yêu cầu, nên có thể trừ tồn kho hoặc thu tiền lần nữa.
+**Never change the request key on retry.** Using a new key prevents the database from recognizing it as the same request, causing double stock deduction or double charges.
 
-### 10.1. Vì sao “chưa thấy row” chưa chắc là chưa commit?
+### 10.1. Why does “row not found” not guarantee uncommitted?
 
-Một số khả năng:
+Several possibilities exist:
 
-- Transaction cũ vẫn đang chạy và chưa commit/rollback.
-- Reader đang dùng replica trễ nên chưa thấy commit trên primary.
-- Một lỗi connection/failover khiến nguồn đang đọc chưa phản ánh lịch sử vừa được ACK.
-- Quy tắc phân vùng tenant, RLS hoặc read path sai khiến row bị che đi.
-- Transaction thực sự rollback và row chưa từng tồn tại.
+- The old transaction is still running and has not yet committed/rolled back.
+- The reader hit a lagging replica that has not yet replayed the primary commit.
+- A connection/failover glitch caused the queried node to miss recently ACKed history.
+- Tenant partitioning, RLS, or buggy read paths hid the row.
+- The transaction truly rolled back and the row never persisted.
 
-Vì thế phải chọn **nguồn đọc authoritative** và có giao thức giải quyết xung đột. Nếu một writer cũ vẫn có thể commit, việc chạy lại cùng key kèm UNIQUE trên **cùng authority** giúp ngăn hai request cùng commit. Nếu đã failover mà lịch sử commit trước đó bị mất, cần đối soát với hệ ngoài theo RPO; một constraint trên primary mới không thể tái tạo bằng chứng đã biến mất.
+Therefore, select an **authoritative read source** and a conflict-resolution protocol. If an old writer might still commit, retrying with the same key under UNIQUE against **the same authority** prevents two writes from both committing. If failover dropped prior commit history, reconcile with external systems per RPO; a constraint on the new primary cannot recreate vanished evidence.
 
-### 10.2. Outbox cho side effect ngoài DB
+### 10.2. Outbox for external side effects
 
-Nếu sau khi giữ hàng phải phát sự kiện, nên lưu outbox trong cùng transaction với request/stock:
+If reserving stock must emit an event, write to an outbox inside the same transaction as the request/stock:
 
 ~~~sql
 CREATE TABLE reservation_outbox (
@@ -877,7 +877,7 @@ CREATE TABLE reservation_outbox (
 );
 ~~~
 
-Trong nhánh đặt thành công:
+On the successful reservation branch:
 
 ~~~sql
 INSERT INTO reservation_outbox (
@@ -887,240 +887,240 @@ VALUES (?, ?, 'StockReserved')
 ON CONFLICT (tenant_id, request_key, event_type) DO NOTHING;
 ~~~
 
-Điều kiện: lệnh tạo outbox phải chạy **trong cùng transaction** với đổi stock và trạng thái request. Nếu transaction rollback, không có event đã commit từ transaction đó. Nếu worker phát event rồi chết trước khi đánh dấu hoàn tất, nó có thể phát lại; consumer cần idempotency theo event ID hoặc business key.
+Condition: outbox insertion must run **in the same transaction** as stock and request status updates. On rollback, zero events commit from that transaction. If a worker publishes and crashes before marking completion, it may redeliver; consumers need idempotency by event ID or business key.
 
-Không gọi cổng thanh toán hoặc gửi email trực tiếp giữa hai UPDATE trong một transaction rồi giả định rollback DB sẽ thu hồi tác dụng phụ đã xảy ra.
+Never call payment gateways or send emails directly between two UPDATEs in a transaction assuming DB rollback reverses external side effects.
 
-## 11. Bài test đồng thời: lỗi kết nối kết hợp retry
+## 11. Concurrency Tests: Connection Failures Combined with Retries
 
-Một lỗi kết nối hiếm gặp thường xuất hiện **khi nhiều request cùng tranh chấp**, vì vậy cần test có barrier và nhiều connection độc lập.
+Rare connection errors often appear **while multiple requests contend**, requiring barriers and independent connections.
 
-### 11.1. Hai caller dùng cùng key
-
-~~~text
-A: BEGIN -> INSERT key=K -> UPDATE stock -> chưa COMMIT
-B: BEGIN -> INSERT key=K (có thể chờ UNIQUE)
-A: COMMIT nhưng A không nhận ACK
-B: ON CONFLICT xử lý key đã có
-B: SELECT kết quả đã commit của K -> trả lại
-~~~
-
-Assertion:
-
-- Có **chính xác một hàng** `reservation_requests` cho `(tenant_id, K)`.
-- Stock chỉ giảm một lần.
-- Nếu payload khác, request B nhận conflict, không được trả kết quả của A.
-- Không có outbox/event/thanh toán trùng.
-- Không có connection hoặc transaction bị bỏ quên.
-- Có giới hạn thời gian chờ; test không treo mãi ở unique lock.
-
-### 11.2. Một caller khác dùng key khác
-
-Nếu hai request khác key nhưng cùng tranh chấp tồn kho, SQL conditional UPDATE phải bảo vệ `available >= 0`. Ví dụ còn một sản phẩm, hai request khác key cùng mua một đơn vị: chỉ một outcome `RESERVED`, outcome còn lại `REJECTED`.
-
-Đây là bài toán concurrency khác với idempotency. **Khóa yêu cầu bảo vệ việc lặp một yêu cầu; conditional UPDATE bảo vệ bất biến tồn kho giữa những yêu cầu khác nhau.** Cần kiểm thử cả hai.
-
-### 11.3. Lịch kiểm thử xác định
-
-Dùng `CountDownLatch` hoặc một điểm chặn trong repository/proxy:
-
-1. A ghi hàng `PENDING` và chuẩn bị COMMIT.
-2. Giữ A tại điểm đã biết bằng hook hoặc cơ chế điều phối phù hợp.
-3. B bắt đầu với cùng key.
-4. Thả A để nó COMMIT; làm mất tín hiệu xác nhận với A.
-5. Cho B hoàn thành sau khi DB xử lý xung đột.
-6. Đọc trạng thái nguồn và kiểm tra số hàng/stock.
-7. Lặp lại với nhánh A rollback trước COMMIT.
-8. Bảo đảm cả hai nhánh đều có kết quả hợp lệ và không có ghi trùng.
-
-Không chỉ dùng `Thread.sleep(20)` và hy vọng scheduler tạo lịch mong muốn. **Một test concurrency không ép được các bước quan trọng thì chưa chứng minh tình huống race**.
-
-## 12. Lỗi phía database: crash, WAL và failover
-
-### 12.1. Crash một PostgreSQL process khác với mất cả storage
-
-Giả sử transaction đã COMMIT và WAL được flush theo chính sách durability cục bộ. Nếu PostgreSQL process crash rồi restart trên storage còn nguyên, cơ chế WAL recovery hướng tới việc giữ commit đã được bảo vệ.
-
-Nhưng nếu client không nhận ACK do crash đúng giai đoạn commit, client không thể kết luận status chỉ từ `SQLException`. Test phải đọc lại sau khi DB phục hồi.
-
-### 12.2. Failover sang standby có thể mất lịch sử đã ACK
-
-Với asynchronous replication:
+### 11.1. Two callers using the same key
 
 ~~~text
-Primary: COMMIT OK được gửi cho client
-         |
-         +-- WAL chưa tới standby
-         |
-         X primary hoặc cả vùng bị mất
-
-Standby được promote có thể không chứa commit đã ACK
+A: BEGIN -> INSERT key=K -> UPDATE stock -> uncommitted
+B: BEGIN -> INSERT key=K (may wait on UNIQUE)
+A: COMMITs yet A loses ACK
+B: ON CONFLICT handles existing key
+B: SELECTs committed outcome of K -> returns it
 ~~~
 
-Đây là rủi ro **RPO/failover**, không phải lỗi idempotency riêng lẻ. Nếu primary mới không chứa request key cũ, retry trên primary mới có thể tạo một nghiệp vụ mới trong khi hệ ngoài đã xử lý side effect của giao dịch cũ.
+Assertions:
 
-Để kiểm thử:
+- **Exactly one** `reservation_requests` row for `(tenant_id, K)`.
+- Stock deducted only once.
+- If payloads differ, B receives a conflict and never gets A's outcome.
+- Zero duplicate outbox/events/charges.
+- Zero leaked connections or dangling transactions.
+- Wait timeouts bounded; test never hangs forever on unique locks.
 
-- Xác định chính sách `synchronous_commit` và standby acknowledgement.
-- Tạo probe/key có ACK độc lập.
-- Tái hiện failover trong phòng lab với nguồn WAL/replica đã định.
-- So sánh các request được ACK với trạng thái sau promotion.
-- Kiểm tra outbox và đối tác ngoài.
-- Không tự hứa “zero data loss” chỉ vì có standby.
+### 11.2. Another caller using a different key
 
-### 12.3. Tránh đưa fault test thành test phá dữ liệu
+When two requests with distinct keys contend for stock, conditional UPDATE SQL must protect `available >= 0`. For example, with 1 item remaining, two distinct-key requests each ordering 1 unit yield one `RESERVED` and one `REJECTED`.
 
-- Không kill production database hoặc chặn production network chỉ để kiểm thử.
-- Test failover trong môi trường cô lập, có backup và quyền phê duyệt.
-- Không dùng credential production trong test.
-- Không coi container stop là tương đương mọi kiểu power loss hoặc hỏng thiết bị lưu trữ.
-- Giữ log timeline, DB version, replication mode, image và cấu hình cho mỗi kịch bản.
-- Sau test, cleanup proxy/container/temp data; xác nhận không có service/queue thật nhận side effect.
+This concurrency problem differs from idempotency. **Request keys protect against repeating one request; conditional UPDATEs protect stock invariants across distinct requests.** Test both.
 
-## 13. Retry policy không được che mất nguyên nhân
+### 11.3. Deterministic test schedule
 
-Một cơ chế retry nên có:
+Use `CountDownLatch` or repository/proxy hooks:
 
-| Thành phần | Quy tắc gợi ý |
+1. A writes `PENDING` and prepares to COMMIT.
+2. Hold A at a known checkpoint via hook/coordination.
+3. B starts with the same key.
+4. Release A to COMMIT; drop A's confirmation signal.
+5. Let B complete after the DB resolves contention.
+6. Read authoritative state and verify row counts/stock.
+7. Repeat with the branch where A rolls back before COMMIT.
+8. Ensure both paths yield valid outcomes and zero duplicate writes.
+
+Never rely solely on `Thread.sleep(20)` hoping the scheduler hits the right timing. **A concurrency test that fails to force critical interleavings does not prove the race case.**
+
+## 12. Database-Side Failures: Crashes, WAL, and Failover
+
+### 12.1. A PostgreSQL process crash differs from total storage loss
+
+Suppose a transaction COMMITs and WAL flushes per local durability settings. If the PostgreSQL process crashes and restarts on intact storage, WAL recovery preserves acknowledged commits.
+
+Yet if the client missed the ACK due to a crash right at commit, it cannot conclude status from `SQLException` alone. Tests must re-read after DB recovery.
+
+### 12.2. Failover to standby can lose ACKed history
+
+With asynchronous replication:
+
+~~~text
+Primary: COMMIT OK sent to client
+         |
+         +-- WAL not yet on standby
+         |
+         X primary or entire zone lost
+
+Promoted standby may lack the ACKed commit
+~~~
+
+This is an **RPO/failover** risk, not an isolated idempotency bug. If the new primary lacks the old request key, retrying on the new primary can trigger a second business operation while external systems already processed the first.
+
+To test:
+
+- Check `synchronous_commit` and standby acknowledgement policies.
+- Generate probes/keys with independently recorded ACKs.
+- Induce failover in a lab with defined WAL/replica states.
+- Compare ACKed requests against post-promotion state.
+- Inspect outbox and external partners.
+- Never promise “zero data loss” simply because a standby exists.
+
+### 12.3. Avoid turning fault tests into destructive tests
+
+- Never kill production databases or sever production networks to test.
+- Run failover tests in isolated environments with backups and formal approval.
+- Never use production credentials in tests.
+- Never equate container stop with every kind of power loss or storage corruption.
+- Record timelines, DB versions, replication modes, images, and configs per scenario.
+- Post-test, clean up proxies/containers/temp data; verify no live service/queue received side effects.
+
+## 13. Retry Policies Must Not Mask Root Causes
+
+A retry mechanism should define:
+
+| Component | Recommended Rule |
 | --- | --- |
-| Phân loại lỗi | SQLSTATE, giai đoạn COMMIT và tính an toàn của operation |
-| Phạm vi | Retry toàn transaction nếu `40001`/`40P01`, không chỉ UPDATE cuối |
-| Số lượt | Giới hạn tổng attempts, bao gồm lần đầu |
-| Deadline | Dừng nếu không còn thời gian cho retry + đối soát |
-| Backoff | Exponential backoff kèm jitter để tránh retry storm |
-| Cancellation | Tôn trọng thread interrupt, HTTP cancellation và job shutdown |
-| Idempotency | Giữ nguyên tenant, request key và payload |
-| Quan sát | Ghi số attempts và trạng thái `UNKNOWN`/`RESOLVED` |
-| Khi không chắc | Trả trạng thái có thể tra cứu, không bịa thành công/thất bại |
+| Error classification | SQLSTATE, COMMIT phase, and operation safety |
+| Scope | Retry whole transaction on `40001`/`40P01`, not just last UPDATE |
+| Attempt cap | Bound total attempts including initial attempt |
+| Deadline | Halt when remaining time cannot cover retry + reconciliation |
+| Backoff | Exponential backoff with jitter to avoid retry storms |
+| Cancellation | Honor thread interrupts, HTTP cancellation, and job shutdowns |
+| Idempotency | Keep tenant, request key, and payload unchanged |
+| Observability | Log attempt counts and `UNKNOWN`/`RESOLVED` states |
+| When uncertain | Return lookup-capable status, never fabricate success/failure |
 
-Ví dụ retry ngay ba lần khi database thiếu connection có thể làm tải nặng hơn. Với connection pool, cần đo pool pending/active, thời gian chờ, transaction đang mở và số lần cấp lại connection.
+For instance, immediately retrying three times when the DB is out of connections worsens overload. With connection pools, track pending/active slots, wait times, open transactions, and connection re-issuance.
 
-### 13.1. Không tự retry mọi `SQLException`
+### 13.1. Do not blindly retry every `SQLException`
 
-- `23514` hoặc `23502`: dữ liệu sai, lặp lại không sửa được.
-- `23505`: có thể là idempotency conflict; cần so khớp payload.
-- `40001` hoặc `40P01`: thường retry **toàn transaction** sau rollback, nếu nghiệp vụ an toàn.
-- `08xxx`: có thể phục hồi kết nối, nhưng ghi có thể chưa rõ trạng thái.
-- `57014`: query bị hủy có thể do client chủ động cancel; không tự bật retry.
-- Mất phản hồi COMMIT: **đối soát trước**, retry chỉ khi dùng cùng key và giao thức chống trùng.
+- `23514` or `23502`: invalid data; retrying will not fix it.
+- `23505`: possible idempotency conflict; match payloads.
+- `40001` or `40P01`: usually retry **entire transaction** after rollback, when safe.
+- `08xxx`: connection may recover, yet write state may be unknown.
+- `57014`: query canceled possibly by intentional client cancel; do not auto-retry.
+- Lost COMMIT response: **reconcile first**, retry only with same key and deduplication protocol.
 
-Một test retry tốt khẳng định **số lần thực thi DB** và **số kết quả nghiệp vụ đã commit**, không chỉ tỷ lệ HTTP thành công.
+Good retry tests assert **DB execution counts** and **committed business outcomes**, not merely HTTP success rates.
 
-## 14. Giám sát và bằng chứng sau sự cố
+## 14. Post-Incident Monitoring and Evidence
 
-Khi điều tra một lỗi ghi, cần tái dựng timeline từ nhiều nguồn:
+When investigating a write failure, reconstruct timelines across sources:
 
-| Trường/thông tin | Mục đích |
+| Field / Info | Purpose |
 | --- | --- |
-| `request_key` / correlation ID | Ghép các lần thử cùng nghiệp vụ |
-| Tenant và operation | Chặn đối soát nhầm dữ liệu |
-| Giai đoạn lỗi: acquire/execute/commit/respond | Phân loại kết quả đã biết và unknown |
-| SQLSTATE, exception chain | Tìm nguyên nhân kỹ thuật |
-| Connection pool stats | Phát hiện hết slot, leak hoặc connection hỏng |
-| Transaction start/commit attempt | Biết vị trí lỗi trong vòng đời |
-| Database request row/status | Đối soát kết quả được commit |
-| Inventory/ledger state | Xác nhận bất biến |
-| Outbox/event delivery ID | Phát hiện side effect trùng hoặc mất |
-| Replication lag/WAL position | Đánh giá rủi ro ở failover |
-| Retry count, deadline, backoff | Phát hiện retry storm và bỏ qua deadline |
-| Thời gian xử lý unknown | Đo chất lượng phục hồi nghiệp vụ |
+| `request_key` / correlation ID | Correlate attempts for the same operation |
+| Tenant and operation | Prevent cross-tenant reconciliation mistakes |
+| Failure phase: acquire/execute/commit/respond | Separate known outcomes from unknown |
+| SQLSTATE, exception chain | Pinpoint technical root cause |
+| Connection pool stats | Catch saturation, leaks, or broken connections |
+| Transaction start/commit attempt | Locate lifecycle failure point |
+| Database request row/status | Reconcile committed outcomes |
+| Inventory/ledger state | Verify invariants |
+| Outbox/event delivery ID | Detect duplicate or missing side effects |
+| Replication lag/WAL position | Assess failover risk |
+| Retry count, deadline, backoff | Detect retry storms and ignored deadlines |
+| Unknown resolution latency | Measure business recovery quality |
 
-**Không dùng log “executed SQL UPDATE” làm bằng chứng transaction đã commit.** Statement có thể chạy thành công rồi transaction rollback. Ngược lại, log “SQLException khi commit” không chứng minh commit chưa xảy ra.
+**Never treat “executed SQL UPDATE” logs as proof a transaction committed.** Statements can succeed before the transaction rolls back. Conversely, “SQLException on commit” logs do not prove commit failed.
 
-Hạn chế log tham số nhạy cảm, mật khẩu, token, dữ liệu thanh toán hoặc dữ liệu tenant khác. Request key cần có quy tắc xử lý/retention phù hợp, không mặc nhiên coi mọi key có thể công khai.
+Restrict logging of sensitive parameters, passwords, tokens, payment details, or other tenants' data. Request keys need retention/handling policies rather than assuming all keys are public.
 
-### 14.1. Các trạng thái hữu ích cho API
+### 14.1. Useful states for write APIs
 
-Một API ghi có thể phân biệt:
+A write API can distinguish:
 
-- `CONFIRMED`: trạng thái nghiệp vụ đã được xác nhận theo hợp đồng.
-- `REJECTED`: nghiệp vụ được xử lý, kết quả từ chối đã commit.
-- `PENDING`: yêu cầu đã được tiếp nhận nhưng chưa có kết quả cuối.
-- `UNKNOWN`: chưa đủ bằng chứng kết luận transaction đã commit hay chưa.
-- `CONFLICT`: cùng key nhưng payload khác.
+- `CONFIRMED`: business state confirmed per contract.
+- `REJECTED`: operation processed, rejection committed.
+- `PENDING`: request accepted, final outcome not yet ready.
+- `UNKNOWN`: insufficient evidence whether transaction committed or not.
+- `CONFLICT`: same key with differing payload.
 
-`HTTP 202 Accepted` thường phù hợp với “đã nhận để xử lý” hơn là “đã commit thành công”. Nếu trả lỗi kỹ thuật cho `UNKNOWN`, có thể kèm đường tra cứu kết quả; không bắt client tự tạo request key mới vì timeout.
+`HTTP 202 Accepted` generally fits “accepted for processing” better than “committed successfully”. When returning technical errors for `UNKNOWN`, include a status-lookup path; never tell clients to generate a new request key on timeout.
 
-## 15. Ma trận kiểm thử tổng hợp
+## 15. Consolidated Test Matrix
 
-| Kịch bản | Chèn lỗi | Kỳ vọng quan sát | Bất biến sau đối soát |
+| Scenario | Fault Injected | Observed Expectation | Post-Reconciliation Invariant |
 | --- | --- | --- | --- |
-| Không lỗi | Không chèn | `RESERVED` hoặc `REJECTED` | Một request key, stock đúng |
-| Connection acquisition lỗi | Datasource từ chối | Không mở transaction | Không có row mới |
-| Lỗi sau UPDATE trước COMMIT | DB báo constraint error | Rollback | Stock và request không bị commit một nửa |
-| Physical session đóng trước COMMIT | Đóng/cắt kết nối có xác nhận session kết thúc | SQL exception/rollback | Không có committed write mới |
-| COMMIT thành công nhưng ACK bị giả lập mất | Hook commit thật rồi throw | `UNKNOWN` ở Java | Có row đã commit; retry cùng key không trừ nữa |
-| HTTP response mất | Proxy HTTP chặn reply | Client timeout | DB có đúng một kết quả |
-| Trùng key cùng payload | Retry sau timeout | Trả kết quả cũ | Không tăng số hàng/số lần trừ |
-| Trùng key khác payload | Request bất hợp lệ | Conflict | Không sửa stock thêm |
-| Hai key khác nhau tranh chấp một item | Hai transaction chạy song song | Một RESERVED, một REJECTED | Stock không âm |
-| Cache/replica trễ | Đối soát trên replica chưa bắt kịp | Có thể không thấy row | Không kết luận sai là rollback |
-| Deadlock/serialization | Hai transaction cùng tranh chấp | SQLSTATE phù hợp | Retry toàn transaction an toàn |
-| Pool trả lại connection lỗi | Mất TCP và mượn lại | Pool thay/loại connection hỏng | Tenant/transaction state không rò |
-| Post-commit crash trước event | Dừng sau COMMIT | Event worker có thể chưa phát | Outbox còn bản ghi hoặc có reconciliation |
-| Async failover thiếu commit | Promote standby trễ trong lab | Có thể thiếu ACKed row | Đối soát RPO, external side effect |
-| Retry storm | Nhiều caller mất kết nối | Backoff/deadline được áp | DB không bị tăng tải vô hạn |
+| No faults | None | `RESERVED` or `REJECTED` | One request key, accurate stock |
+| Connection acquisition failure | Datasource rejects | No transaction opened | Zero new rows |
+| Error after UPDATE before COMMIT | DB reports constraint error | Rollback | Stock and request never half-commit |
+| Physical session closed pre-COMMIT | Close/cut connection with confirmed termination | SQL exception/rollback | Zero new committed writes |
+| COMMIT succeeded yet ACK simulated lost | Hook commits then throws | `UNKNOWN` in Java | Row committed; retry same key does not re-deduct |
+| HTTP response lost | HTTP proxy drops reply | Client timeout | DB holds exact single outcome |
+| Same key, same payload | Retry post-timeout | Returns prior outcome | Row count/deductions unchanged |
+| Same key, different payload | Invalid request | Conflict | Stock untouched |
+| Two distinct keys racing on one item | Two concurrent transactions | One RESERVED, one REJECTED | Non-negative stock |
+| Stale cache/replica | Reconcile on lagging replica | Row may appear missing | Never falsely conclude rollback |
+| Deadlock/serialization | Two contending transactions | Right SQLSTATE | Safe full-transaction retry |
+| Pool receives broken connection back | TCP lost then re-borrowed | Pool replaces/evicts bad conn | Tenant/transaction state never leaks |
+| Post-commit crash pre-event | Stop after COMMIT | Worker may not have published | Outbox retains record or reconciled |
+| Async failover missing commit | Promote lagging standby in lab | ACKed row may be missing | RPO and external side effects reconciled |
+| Retry storm | Many callers lose connection | Backoff/deadlines enforced | DB load bounded |
 
-Đối với mọi test, cần ghi cả **đường thành công** và **đường thất bại**, vì một service luôn từ chối tất cả yêu cầu có thể “không ghi sai dữ liệu” nhưng không đạt chức năng.
+Every test suite must cover both **success paths** and **failure paths**, because a service rejecting every request “writes zero bad data” yet fails functionality.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — phân loại lỗi theo thời điểm.** Với A–E trong sơ đồ phần 1, hãy nêu mỗi lỗi có thể khiến Java biết transaction thất bại, biết thành công hay **chưa thể kết luận**. Trình bày vì sao timeout tại `COMMIT` khác pool acquisition timeout.
+**Exercise 1 — classifying failures by phase.** Using A–E from section 1, identify which errors tell Java the transaction failed, succeeded, or **cannot be concluded**. Explain why a timeout at `COMMIT` differs from a pool acquisition timeout.
 
-**Bài 2 — ghi dở dang.** Với bảng `inventory`, mở transaction, trừ stock rồi đóng physical connection trước commit. Dùng connection mới kiểm tra giá trị cũ. Lặp lại bằng một pooled connection và đánh giá sự khác nhau giữa đóng handle và cắt TCP.
+**Exercise 2 — partial writes.** Using `inventory`, open a transaction, deduct stock, and close the physical connection before commit. Use a fresh connection to check the old value. Repeat with a pooled connection and compare closing handles vs. cutting TCP.
 
-**Bài 3 — lost COMMIT ACK.** Dùng `CommitAction` tiêm lỗi: COMMIT thật, sau đó ném `SQLTransientConnectionException`. Kiểm tra service báo `UNKNOWN`, database có hàng và retry cùng key không trừ stock lần hai.
+**Exercise 3 — lost COMMIT ACK.** Use `CommitAction` injection: real COMMIT, then throw `SQLTransientConnectionException`. Verify the service reports `UNKNOWN`, the database holds the row, and retrying the same key does not deduct stock twice.
 
-**Bài 4 — phân biệt HTTP response loss.** Để service commit thành công nhưng chặn HTTP reply trước client. Client gọi lại cùng key. Vì sao service không nên chờ biết “client đã nhận response” rồi mới commit?
+**Exercise 4 — distinguishing HTTP response loss.** Let the service commit successfully yet block the HTTP reply before the client. Client retries with the same key. Why shouldn't the service wait to confirm “client received response” before committing?
 
-**Bài 5 — trùng key khác payload.** Lần đầu dùng `quantity=2`, lần sau cùng key dùng `quantity=3`. Chứng minh UNIQUE không đủ nếu không so khớp payload, và xác định response conflict hợp lệ.
+**Exercise 5 — duplicate key with different payload.** First call uses `quantity=2`; second call with the same key uses `quantity=3`. Prove UNIQUE alone is insufficient without payload matching, and define a valid conflict response.
 
-**Bài 6 — cạnh tranh tồn kho.** Stock ban đầu bằng 1, hai request key khác nhau cùng đặt 1. Dùng latch và hai connection; kiểm tra chỉ một `RESERVED` và stock cuối bằng 0.
+**Exercise 6 — stock contention.** Initial stock is 1; two distinct request keys each request 1. Use a latch and two connections; verify only one `RESERVED` and final stock equals 0.
 
-**Bài 7 — lỗi ở COMMIT do deferred constraint.** Tạo foreign key `DEFERRABLE INITIALLY DEFERRED`, cho INSERT tạm thời hợp lệ trong transaction nhưng thiếu parent tới COMMIT. Phân biệt lỗi DB từ chối COMMIT với lỗi không nhận được phản hồi COMMIT.
+**Exercise 7 — commit-time errors from deferred constraints.** Create a `DEFERRABLE INITIALLY DEFERRED` foreign key, allow a temporarily valid mid-transaction INSERT missing its parent until COMMIT. Distinguish DB-rejected COMMITs from lost COMMIT responses.
 
-**Bài 8 — proxy mạng.** Thiết kế một thí nghiệm đặt proxy giữa JDBC và PostgreSQL, cắt traffic trước statement, trong lúc statement và khi chờ commit. Nêu bằng chứng cần thu để không nhầm mất ACK với transaction rollback.
+**Exercise 8 — network proxy.** Design an experiment placing a proxy between JDBC and PostgreSQL, severing traffic before statements, mid-statement, and while waiting for commit. List evidence needed to avoid confusing lost ACKs with transaction rollbacks.
 
-**Bài 9 — outbox và thanh toán.** Trong transaction tạo order và outbox, sau COMMIT worker gọi cổng thanh toán rồi chết trước khi đánh dấu event đã xử lý. Thiết kế idempotency tại consumer/cổng thanh toán; kiểm tra phát lại không thu tiền hai lần.
+**Exercise 9 — outbox and payments.** In one transaction create order and outbox; post-COMMIT a worker calls a payment gateway then dies before marking the event processed. Design consumer/gateway idempotency; verify replay never double-charges.
 
-**Bài 10 — failover và RPO.** Primary đã ACK một request nhưng standby async chưa nhận WAL. Khi standby được promote, request row có thể không tồn tại. Vì sao retry cùng key trên primary mới chưa đủ để chứng minh không có side effect cũ? Đề xuất kế hoạch đối soát với bản ghi độc lập.
+**Exercise 10 — failover and RPO.** Primary ACKed a request yet async standby missed the WAL. After standby promotion, the request row may be absent. Why is retrying the same key on the new primary insufficient to prove no earlier external side effect happened? Propose an independent-record reconciliation plan.
 
-**Bài 11 — deadlock và transaction state.** Tạo hai transaction khóa hai hàng theo thứ tự ngược nhau; quan sát `40P01`. Vì sao phải rollback và retry từ đầu? Test rằng một transaction không bị commit một nửa.
+**Exercise 11 — deadlock and transaction state.** Have two transactions lock two rows in opposite orders; observe `40P01`. Why roll back and retry from scratch? Test that a transaction never half-commits.
 
-**Bài 12 — runbook kiểm thử.** Lập bảng gồm điểm chèn lỗi, công cụ, DB version, cấu hình timeout, evidence, assertion, cleanup và quyền môi trường. Định nghĩa tiêu chí pass cho safety, liveness và dữ liệu được phục hồi.
+**Exercise 12 — test runbook.** Create a table listing injection point, tool, DB version, timeout config, evidence, assertions, cleanup, and environment privileges. Define pass criteria for safety, liveness, and recovered data.
 
-## 17. Những ngộ nhận cần tránh
+## 17. Misconceptions to Avoid
 
-**“Nếu Java thấy `SQLException` thì transaction chắc chắn rollback.”** Không đúng khi COMMIT có thể đã tới DB và phản hồi bị mất.
+**“If Java catches an `SQLException`, the transaction definitely rolled back.”** False when COMMIT may have reached the DB and the response was lost.
 
-**“Gọi `rollback()` sau lỗi COMMIT sẽ thu hồi commit.”** Một commit đã hoàn tất không bị undo bởi rollback sau đó.
+**“Calling `rollback()` after a COMMIT error undoes the commit.”** A completed commit cannot be undone by a subsequent rollback.
 
-**“Mất socket sau UPDATE chứng minh UPDATE chưa chạy.”** UPDATE có thể đã thực thi trong transaction; cần phân biệt chạy SQL và commit.
+**“Losing the socket after UPDATE proves UPDATE never ran.”** UPDATE may have executed inside the transaction; separate SQL execution from commit.
 
-**“Đóng pooled connection luôn giống cắt kết nối vật lý.”** Pool thường chỉ thu hồi handle; phải kiểm chứng semantics và cleanup của pool.
+**“Closing a pooled connection always matches severing the physical connection.”** Pools normally just reclaim handles; verify pool cleanup semantics.
 
-**“Tăng retry là đủ để khắc phục gián đoạn.”** Với ghi không idempotent, retry có thể nhân đôi tác dụng và gây thêm tải.
+**“Increasing retries solves interruptions.”** For non-idempotent writes, retries duplicate effects and amplify load.
 
-**“Unique request key là đủ cho mọi tình huống.”** Cần so khớp payload, transaction, authority, external side effect và chính sách failover.
+**“A unique request key covers every scenario.”** Payload matching, transactions, authority, external side effects, and failover policies are also needed.
 
-**“Không thấy row trên replica nghĩa là commit thất bại.”** Replica có thể trễ, không phải nguồn đối soát mạnh nhất.
+**“Not seeing the row on a replica means commit failed.”** Replicas lag and are not the strongest reconciliation authority.
 
-**“Test ném exception sau COMMIT chứng minh packet TCP bị mất.”** Nó chứng minh hành vi ở ranh giới ứng dụng; cần network proxy test riêng.
+**“Throwing an exception after COMMIT in a test proves TCP packets were lost.”** It proves application-boundary logic; dedicated proxy tests are needed for network behavior.
 
-**“Test rollback là đủ cho lỗi COMMIT.”** Một test đóng trước COMMIT không tạo nhánh “DB commit thành công nhưng ACK mất”.
+**“Rollback tests are enough for COMMIT errors.”** Closing pre-COMMIT never exercises the “DB committed yet ACK lost” path.
 
-**“Synchronous replication tự giải quyết mọi lỗi RPO.”** Còn phụ thuộc mode ACK, failure domain, promotion và fencing.
+**“Synchronous replication eliminates all RPO risks.”** Still depends on ACK modes, failure domains, promotion, and fencing.
 
-**“Ghi outbox nghĩa là event phát đúng một lần.”** Worker/consumer có thể chạy lại; cần idempotent delivery.
+**“Writing an outbox means events deliver exactly once.”** Workers/consumers can re-run; idempotent delivery is still needed.
 
-**“Một SQL cập nhật stock có điều kiện thay thế idempotency.”** SQL bảo vệ stock không âm trước tranh chấp giữa các yêu cầu, nhưng không loại trừ cùng yêu cầu bị trừ hai lần ở hai thời điểm khác nhau nếu không có key.
+**“A conditional stock UPDATE SQL replaces idempotency.”** Conditional SQL protects non-negative stock across distinct requests, yet cannot stop the same request from deducting twice at different times without a key.
 
-**“Kiểm thử bằng một luồng là đủ.”** Race giữa request, backoff, pool và transaction cần kiểm thử song song có điều phối.
+**“Single-threaded tests are enough.”** Races across requests, backoffs, pools, and transactions need coordinated parallel tests.
 
-**“HTTP timeout là chứng minh server đã dừng.”** Service có thể vẫn xử lý sau khi client hết hạn.
+**“HTTP timeout proves the server stopped.”** Services can finish processing after clients time out.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trong persistence, lỗi kết nối là một vấn đề quan sát, không phải luôn là một kết luận về dữ liệu.** Một transaction chưa commit phải rollback khi session kết thúc; nhưng mất phản hồi ở giai đoạn COMMIT khiến client có thể không biết database đã commit hay chưa. Mất HTTP response lại là một trường hợp khác: DB có thể đã hoàn tất dù người dùng không thấy xác nhận.
+**In persistence, connection errors are an observation problem, not always a conclusion about data state.** Uncommitted transactions must roll back when sessions end; yet losing responses at COMMIT leaves clients unsure whether the database committed. HTTP response loss is another case: the DB may have finished even though users saw no confirmation.
 
-Để kiểm thử đáng tin, cần **chèn lỗi theo từng giai đoạn**, đo SQLSTATE và timeline, xác minh dữ liệu cuối trên kết nối mới, giữ bất biến bằng transaction và conditional UPDATE, sử dụng `(tenant_id, request_key)` duy nhất cùng payload-check, và đối soát mọi kết quả `UNKNOWN`. Kết hợp test hook ổn định, PostgreSQL Testcontainers, proxy mạng và failover lab ở mức rủi ro phù hợp. Với ứng dụng Java, câu hỏi quan trọng không chỉ là “có retry được không?” mà là **“lặp yêu cầu này có giữ nguyên đúng một kết quả nghiệp vụ trong mọi lịch thực thi đã xét không?”**
+For reliable testing, **inject faults stage-by-stage**, capture SQLSTATEs and timelines, verify final data on fresh connections, protect invariants with transactions and conditional UPDATEs, enforce unique `(tenant_id, request_key)` with payload checks, and reconcile all `UNKNOWN` outcomes. Combine deterministic test hooks, PostgreSQL Testcontainers, network proxies, and failover labs matched to risk. In Java applications, the key question is not only “can we retry?” but **“does repeating this request preserve exactly one business outcome across every examined schedule?”**

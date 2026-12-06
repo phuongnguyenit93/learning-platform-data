@@ -1,45 +1,45 @@
-# Biến môi trường container
+# Container Environment Variables
 
-## Truyền biến qua env_file và phân biệt với .env dùng cho nội suy
+## Passing Variables via `env_file` and Distinguishing It from `.env` Used for Interpolation
 
-Một ứng dụng nhiều container thường cần cấu hình khác nhau theo môi trường: cổng truy cập trên máy host, địa chỉ database/cache, tên ứng dụng, chế độ log và các feature flag. Docker Compose hỗ trợ nhiều cách cung cấp giá trị cấu hình, trong đó hai tên rất dễ gây nhầm là **.env** và **env_file**.
+A multi-container application typically requires environment-specific configuration: host access ports, database/cache addresses, application names, log modes, and feature flags. Docker Compose supports several ways to supply configuration values, among which two names are very easily confused: **.env** and **env_file**.
 
-**Điểm cốt lõi:** Tệp **.env** mà Docker Compose CLI tự nạp trong ngữ cảnh dự án chủ yếu cung cấp giá trị để **nội suy biểu thức ${VAR} trong cấu hình Compose**. Ngược lại, trường **env_file** bên dưới một service đọc các cặp **KEY=VALUE** từ một tệp và **truyền chúng thành biến môi trường cho container của service đó**. Chúng có thể cùng sử dụng một tệp vật lý nếu được khai báo, nhưng thực hiện hai nhiệm vụ khác nhau.
+**Core point:** The **.env** file automatically loaded by the Docker Compose CLI in the project context primarily supplies values for **interpolating `${VAR}` expressions in the Compose configuration**. By contrast, the **env_file** field under a service reads **KEY=VALUE** pairs from a file and **passes them as environment variables to that service's container**. They can reference the same physical file if declared to do so, but they perform two distinct jobs.
 
-Bài này thuộc chương **Biến môi trường container** của module **DEVOPS_DOCKER_COMPOSE**. Trong module, người học xây dựng stack có service, network, volume, healthcheck và quan hệ phụ thuộc, rồi nâng dần tới cấu hình secrets, dữ liệu bền vững, khả năng tái tạo môi trường phát triển/kiểm thử tích hợp và xử lý lỗi vận hành.
+This lesson belongs to the **Container Environment Variables** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Throughout the module, learners build stacks with services, networks, volumes, healthchecks, and dependencies, gradually advancing to secrets configuration, persistent data, reproducible development/integration-testing environments, and operational troubleshooting.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nội suy biến trong Compose** và **biến môi trường thực có trong container**.
-2. Khai báo **services.<tên-service>.env_file** để nạp cấu hình runtime từ một hoặc nhiều tệp.
-3. Hiểu vai trò mặc định của **.env** và cách tùy chọn CLI **--env-file** thay đổi nguồn dùng để nội suy.
-4. Nêu quy tắc ưu tiên giữa **environment** và **env_file** trong cùng service, cũng như thứ tự nhiều tệp **env_file**.
-5. Xác nhận giá trị bằng **docker compose config**, **docker compose exec** và kết quả ứng dụng.
-6. Xử lý những lỗi thường gặp: thiếu tệp, sai đường dẫn, tên biến không khớp, giá trị bị override, nội suy ra rỗng, thay tệp nhưng container chưa cập nhật.
-7. Biết vì sao **env_file không phải kho secrets** và khi nào cần cơ chế secrets riêng.
+1. Distinguish between **variable interpolation in Compose** and **actual environment variables present inside the container**.
+2. Declare **services.<service-name>.env_file** to load runtime configuration from one or more files.
+3. Understand the default role of **.env** and how the **--env-file** CLI option changes the interpolation source.
+4. State the precedence rules between **environment** and **env_file** within the same service, as well as the ordering of multiple **env_file** entries.
+5. Verify values using **docker compose config**, **docker compose exec**, and application results.
+6. Troubleshoot common errors: missing files, wrong paths, mismatched variable names, overridden values, empty interpolation results, and updating a file without the container picking up the changes.
+7. Understand why **env_file is not a secrets store** and when a dedicated secrets mechanism is required.
 
-### 2. Hai giai đoạn khác nhau: Compose tạo cấu hình, container nhận môi trường
+### 2. Two Separate Stages: Compose Builds the Config, the Container Receives Its Environment
 
-Có thể chia quá trình thành hai giai đoạn:
+The process can be divided into two stages:
 
 ~~~mermaid
 flowchart TB
-    Shell["Biến của shell chạy docker compose"] --> Interpolation
-    DotEnv[".env / --env-file của CLI"] --> Interpolation["Compose nội suy ${VAR}"]
+    Shell["Shell variables running docker compose"] --> Interpolation
+    DotEnv["CLI .env / --env-file"] --> Interpolation["Compose interpolates ${VAR}"]
     Compose["compose.yaml"] --> Interpolation
-    Interpolation --> Effective["Cấu hình Compose hiệu lực"]
-    ServiceFile["services.api.env_file: config/app.env"] --> Runtime["Môi trường của container api"]
+    Interpolation --> Effective["Effective Compose configuration"]
+    ServiceFile["services.api.env_file: config/app.env"] --> Runtime["api container environment"]
     Effective --> Runtime
-    Runtime --> App["Tiến trình ứng dụng đọc os.environ"]
+    Runtime --> App["Application process reads os.environ"]
 ~~~
 
-Ở giai đoạn **nội suy**, Compose thay biểu thức như **${HOST_PORT:-8080}** bằng giá trị tìm được từ môi trường dùng để chạy Compose (với thứ tự ưu tiên tương ứng). Giá trị sau nội suy có thể nằm trong **ports**, **image**, **environment** hoặc một thuộc tính khác. Điều này diễn ra trước khi Docker tạo container.
+In the **interpolation** stage, Compose replaces expressions such as **${HOST_PORT:-8080}** with values found in the environment running Compose (following the corresponding precedence order). Interpolated values can appear in **ports**, **image**, **environment**, or another attribute. This happens before Docker creates the container.
 
-Ở giai đoạn **tạo container**, Compose gom các biến được khai báo cho từng service, như **environment** và **env_file**, để truyền vào tiến trình trong container. Một biến chỉ tồn tại trong tệp **.env** không tự động xuất hiện trong container nếu không được khai báo để truyền vào.
+In the **container creation** stage, Compose collects variables declared for each service, such as **environment** and **env_file**, to pass to the process inside the container. A variable that exists only in the **.env** file does not automatically appear inside the container unless declared to be passed in.
 
-Ví dụ rất ngắn:
+A very short example:
 
 ~~~dotenv
 # .env
@@ -57,18 +57,18 @@ services:
       APP_LABEL: "${PROJECT_LABEL:-unknown}"
 ~~~
 
-Trong ví dụ giả định này, Compose dùng **HOST_PORT** để tạo cấu hình publish cổng **8088:8000**, và **APP_LABEL** được truyền vào container với giá trị **from-project-env**. Bản thân biến **HOST_PORT** không được truyền cho container nếu bạn không khai báo **HOST_PORT** trong **environment** hoặc **env_file**.
+In this hypothetical example, Compose uses **HOST_PORT** to generate the published port configuration **8088:8000**, and **APP_LABEL** is passed into the container with the value **from-project-env**. The **HOST_PORT** variable itself is not passed to the container unless you declare **HOST_PORT** in **environment** or **env_file**.
 
-### 3. So sánh bốn cơ chế hay gặp
+### 3. Comparing Four Common Mechanisms
 
-| Cơ chế | Vị trí khai báo | Mục đích chính | Tự truyền mọi biến vào container? |
+| Mechanism | Where Declared | Primary Purpose | Automatically Passes All Variables to Container? |
 |---|---|---|---|
-| **.env** mặc định của Compose CLI | Tệp thường nằm cạnh project/được CLI tìm theo ngữ cảnh thực thi | Cung cấp biến cho **${VAR}** khi Compose nội suy | **Không** |
-| **docker compose --env-file file.env ...** | Tùy chọn của **lệnh Compose CLI** | Chỉ định nguồn biến dùng khi nội suy Compose thay cho cách tìm tệp mặc định | **Không** |
-| **services.api.env_file** | Thuộc tính của một service trong **compose.yaml** | Đọc các cặp **KEY=VALUE** và nạp vào **môi trường của service** | **Có, với service đã khai báo** |
-| **services.api.environment** | Thuộc tính của một service trong **compose.yaml** | Chỉ định trực tiếp hoặc nội suy biến runtime của service | **Có, với các khóa được khai báo** |
+| Default **.env** of Compose CLI | File usually next to the project / located by CLI per execution context | Supplies variables for **${VAR}** during Compose interpolation | **No** |
+| **docker compose --env-file file.env ...** | Option on the **Compose CLI command** | Specifies the variable source used for Compose interpolation instead of default file lookup | **No** |
+| **services.api.env_file** | Property of a service in **compose.yaml** | Reads **KEY=VALUE** pairs and loads them into **the service's environment** | **Yes, for the declared service** |
+| **services.api.environment** | Property of a service in **compose.yaml** | Directly specifies or interpolates runtime variables for the service | **Yes, for the declared keys** |
 
-Khi nói **.env**, cần phân biệt **tên tệp** và **vai trò**. Bạn hoàn toàn có thể khai báo:
+When referring to **.env**, distinguish between the **filename** and its **role**. You can certainly declare:
 
 ~~~yaml
 services:
@@ -78,11 +78,11 @@ services:
       - ./.env
 ~~~
 
-Lúc đó tệp có tên **.env** vừa có thể được Compose CLI dùng để nội suy, vừa được trường **env_file** của service đọc để truyền biến vào container. Đây là kết quả của **hai cơ chế độc lập**, không phải hành vi tự động “mọi .env đều được đưa vào container”.
+In that case, the file named **.env** can be used by the Compose CLI for interpolation and also read by the service's **env_file** field to pass variables into the container. This is the result of **two independent mechanisms**, not an automatic rule that "every `.env` file gets injected into the container."
 
-### 4. Định dạng và đường dẫn của env_file
+### 4. Format and Paths of `env_file`
 
-Cấu hình một tệp:
+Single-file configuration:
 
 ~~~yaml
 services:
@@ -91,7 +91,7 @@ services:
     env_file: ./config/api.env
 ~~~
 
-Hoặc nhiều tệp:
+Or multiple files:
 
 ~~~yaml
 services:
@@ -102,9 +102,9 @@ services:
       - ./config/local.env
 ~~~
 
-Trong dạng danh sách, các tệp được đọc theo thứ tự từ trên xuống; **giá trị được định nghĩa trong tệp sau ghi đè giá trị cùng tên từ tệp trước**. Nếu service còn khai báo **environment** với cùng tên biến thì **environment** có độ ưu tiên cao hơn **env_file**, kể cả khi giá trị được đặt là chuỗi rỗng.
+In list form, files are read from top to bottom; **a value defined in a later file overrides the value with the same name from an earlier file**. If the service also declares **environment** with the same variable name, **environment** takes higher precedence than **env_file**, even when the value is set to an empty string.
 
-Ví dụ nội dung tệp **config/api.env**:
+Example contents of **config/api.env**:
 
 ~~~dotenv
 APP_NAME=demo-api
@@ -115,21 +115,21 @@ FEATURE_ENABLED=false
 EMPTY_VALUE=
 ~~~
 
-Các biến môi trường mà tiến trình container nhận được có **giá trị dạng chuỗi**. Ví dụ **FEATURE_ENABLED=false** là chuỗi **"false"**; ứng dụng phải tự phân tích thành boolean nếu cần. Dấu **=** trong **EMPTY_VALUE=** thể hiện một biến có giá trị chuỗi rỗng.
+The environment variables received by the container process have **string values**. For example, **FEATURE_ENABLED=false** is the string **"false"**; the application must parse it into a boolean itself if needed. The **=** in **EMPTY_VALUE=** represents a variable with an empty-string value.
 
-Với đường dẫn tương đối như **./config/api.env**, Compose giải quyết đường dẫn service-level **env_file** theo vị trí tệp Compose liên quan (trong thực hành một tệp, là thư mục chứa **compose.yaml**). Đừng nhầm với **--env-file** được truyền trên dòng lệnh: đường dẫn của tùy chọn CLI thường được giải quyết từ **thư mục làm việc nơi chạy lệnh**. Trong bài lab, mọi lệnh đều chạy từ thư mục gốc nên hai cách đều xác định được rõ ràng.
+For relative paths such as **./config/api.env**, Compose resolves service-level **env_file** paths relative to the associated Compose file's location (in single-file practice, the directory containing **compose.yaml**). Do not confuse this with **--env-file** passed on the command line: the CLI option's path is generally resolved from **the working directory where the command is run**. In the lab, all commands are run from the root directory so both resolve unambiguously.
 
-Tệp env thường sử dụng các dòng **KEY=VALUE**, có thể có comment và dòng trống. Các quy tắc về dấu nháy, khoảng trắng, dấu **#** và nội suy trong nội dung env file chịu cách phân tích của Compose; không nên giả định hoàn toàn giống shell **source**. Nếu giá trị có ký tự đặc biệt hoặc muốn giữ ký tự **$** theo nghĩa đen, cần kiểm tra cách Compose phiên bản đang dùng xử lý các giá trị được quote hoặc cơ chế **format: raw** khi được hỗ trợ. Với cấu hình thường, ưu tiên các giá trị rõ ràng, đơn giản và kiểm tra kết quả runtime.
+Env files typically use **KEY=VALUE** lines and may contain comments and blank lines. Rules for quotes, whitespace, **#**, and interpolation inside env file contents follow Compose's parser; do not assume identical behavior to shell **source**. If a value contains special characters or you want to keep literal **$** characters, check how your Compose version handles quoted values or the **format: raw** feature when supported. For regular configuration, prefer clear, simple values and verify the runtime result.
 
-### 5. Quy tắc ưu tiên thực tế
+### 5. Practical Precedence Rules
 
-Có **hai loại ưu tiên** cần phân biệt.
+There are **two types of precedence** to distinguish.
 
-**Ưu tiên cho nội suy Compose**: biến từ môi trường shell chạy lệnh thường có độ ưu tiên cao hơn giá trị cùng tên trong tệp **.env**. Tùy cách gọi **--env-file**, vị trí thư mục và các tệp được nạp, nguồn giá trị bên dưới có thể khác. Vì vậy, khi một **${HOST_PORT}** nhận giá trị bất ngờ, cần kiểm tra cả biến shell và các tệp đầu vào mà CLI thực sự dùng.
+**Precedence for Compose interpolation:** variables from the shell environment running the command generally take higher precedence than values with the same name in the **.env** file. Depending on how **--env-file** is invoked, directory locations, and loaded files, the underlying value source may vary. Therefore, when a **${HOST_PORT}** receives an unexpected value, inspect both shell variables and the actual input files used by the CLI.
 
-**Ưu tiên cho biến môi trường trong container**: trong cùng một service, **environment** ghi đè giá trị của **env_file** cùng tên. Với nhiều tệp **env_file**, giá trị từ tệp được liệt kê sau ghi đè tệp trước. Trong một số thao tác **docker compose run -e**, giá trị từ **-e** có độ ưu tiên hơn cấu hình service cho container chạy một lần.
+**Precedence for environment variables inside the container:** within the same service, **environment** overrides values of the same name from **env_file**. With multiple **env_file** entries, values from files listed later override earlier ones. In **docker compose run -e** operations, values from **-e** take precedence over the service configuration for that one-off container.
 
-Ví dụ:
+Example:
 
 ~~~dotenv
 # config/common.env
@@ -153,23 +153,23 @@ services:
       APP_MODE: "compose-environment"
 ~~~
 
-Kết quả cuối cùng trong container: **APP_NAME=demo** và **APP_MODE=compose-environment**. Nếu xóa khóa **APP_MODE** khỏi **environment**, giá trị từ tệp cuối sẽ là **local-file**.
+Final result inside the container: **APP_NAME=demo** and **APP_MODE=compose-environment**. If you remove the **APP_MODE** key from **environment**, the value from the last file will be **local-file**.
 
-Không dùng thứ tự này để suy ra rằng biến trong **env_file** tự động cấp giá trị cho biểu thức **${APP_MODE}** xuất hiện ở chỗ khác trong **compose.yaml**. Nội suy Compose sử dụng nguồn của CLI; **env_file cấp biến runtime cho service**. Muốn dùng chung một giá trị cho cả hai mục đích, cần cấp nó rõ ràng ở nguồn nội suy và nguồn runtime phù hợp, hoặc nội suy thành một khóa **environment**.
+Do not use this ordering to infer that variables in **env_file** automatically supply values for **${APP_MODE}** expressions appearing elsewhere in **compose.yaml**. Compose interpolation uses CLI sources; **env_file supplies runtime variables for the service**. To share one value for both purposes, provide it explicitly in the appropriate interpolation source and runtime source, or interpolate it into an **environment** key.
 
-### 6. Bài lab: API nhận env_file, Compose đọc .env và Redis làm phụ thuộc
+### 6. Lab: API Receiving `env_file`, Compose Reading `.env`, and Redis as a Dependency
 
-Ta xây dựng một stack gồm hai service:
+We will build a two-service stack:
 
-- **api:** Python HTTP API tự build từ Dockerfile. Service này đọc **config/api.env** qua **env_file**, và nhận thêm những biến được khai báo bằng **environment**.
-- **cache:** Redis dùng image có sẵn, cùng network mặc định với API, có healthcheck và named volume.
-- **.env:** cung cấp **HOST_PORT** và **PROJECT_LABEL** cho các biểu thức nội suy của Compose.
+- **api:** Python HTTP API built from a Dockerfile. This service reads **config/api.env** via **env_file**, and receives additional variables declared with **environment**.
+- **cache:** Redis using a prebuilt image, sharing the default network with API, with a healthcheck and a named volume.
+- **.env:** provides **HOST_PORT** and **PROJECT_LABEL** for Compose interpolation expressions.
 
-Bài lab được thiết kế để quan sát **đường đi của từng biến**, không để một biến đi qua nhiều cơ chế một cách mơ hồ.
+The lab is designed to trace **each variable's path**, without letting a variable pass ambiguously through multiple mechanisms.
 
-#### 6.1. Yêu cầu và cấu trúc
+#### 6.1. Requirements and Structure
 
-Cần Docker Engine hoạt động, Docker Compose v2, trình soạn thảo, terminal, kết nối mạng để tải image/base image lần đầu và cổng TCP **8088** trên máy host còn trống.
+You need a running Docker Engine, Docker Compose v2, an editor, a terminal, network access to pull images/base images on the first run, and TCP port **8088** free on the host machine.
 
 ~~~bash
 docker version
@@ -177,7 +177,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục **compose-env-lab**:
+Create the **compose-env-lab** directory:
 
 ~~~text
 compose-env-lab/
@@ -191,11 +191,11 @@ compose-env-lab/
     └── app.py
 ~~~
 
-Chạy tất cả lệnh Compose ở dưới **trong thư mục compose-env-lab**, nơi chứa **compose.yaml** và **.env**.
+Run all Compose commands below **inside the `compose-env-lab` directory**, where **compose.yaml** and **.env** reside.
 
-#### 6.2. Tạo .env cho nội suy của Compose
+#### 6.2. Create `.env` for Compose Interpolation
 
-Nội dung **.env**:
+Contents of **.env**:
 
 ~~~dotenv
 HOST_PORT=8088
@@ -203,15 +203,15 @@ PROJECT_LABEL=from-dotenv
 PROJECT_ONLY=not-sent-to-container
 ~~~
 
-Mục đích:
+Purpose:
 
-- **HOST_PORT** sẽ thay thế biểu thức trong **ports**.
-- **PROJECT_LABEL** sẽ được nội suy thành một biến runtime vì ta **chủ động** tham chiếu nó trong **environment**.
-- **PROJECT_ONLY** được đặt trong **.env** nhưng không có chỗ nào truyền nó vào service. Trong lab, ứng dụng sẽ chứng minh biến đó **không tồn tại trong container API**.
+- **HOST_PORT** will substitute the expression in **ports**.
+- **PROJECT_LABEL** will be interpolated into a runtime variable because we **explicitly** reference it in **environment**.
+- **PROJECT_ONLY** is placed in **.env** without being passed into any service. In the lab, the application will prove that this variable **does not exist inside the API container**.
 
-#### 6.3. Tạo env_file riêng cho API
+#### 6.3. Create a Dedicated `env_file` for the API
 
-Nội dung **config/api.env**:
+Contents of **config/api.env**:
 
 ~~~dotenv
 APP_NAME=from-service-env-file
@@ -223,20 +223,20 @@ CACHE_HOST=cache
 CACHE_PORT=6379
 ~~~
 
-Đây là các giá trị dành cho **tiến trình trong container API**. Redis được truy cập bằng tên service **cache** trong network Compose; ứng dụng không dùng **localhost:6379** vì **localhost** bên trong API trỏ về chính container API.
+These are values intended for **the process inside the API container**. Redis is accessed by its service name **cache** on the Compose network; the application does not use **localhost:6379** because **localhost** inside API points to the API container itself.
 
-Để tránh vô tình đưa cấu hình local hoặc bí mật vào Git, có thể dùng **.gitignore** sau:
+To avoid accidentally committing local config or secrets to Git, you can use the following **.gitignore**:
 
 ~~~gitignore
 .env
 config/*.env
 ~~~
 
-Trong dự án nhóm, có thể commit tệp mẫu như **.env.example** và **config/api.env.example** chỉ chứa tên biến và giá trị minh họa; mỗi môi trường tạo tệp cấu hình thực của mình. **env_file không phải kho secret**: nếu tệp có credential thật, cần phân quyền và bảo vệ vòng đời tệp theo chính sách dự án.
+In team projects, you can commit template files such as **.env.example** and **config/api.env.example** containing only variable names and sample values; each environment creates its own real config files. **env_file is not a secret store**: if a file contains real credentials, set proper permissions and protect its lifecycle per project policy.
 
-#### 6.4. Viết API quan sát môi trường và kiểm tra kết nối Redis
+#### 6.4. Write an API to Inspect the Environment and Check Redis Connectivity
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import json
@@ -308,9 +308,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API chỉ hiển thị một danh sách khóa được kiểm soát, **không xuất toàn bộ os.environ**. Đó là nguyên tắc cần giữ trong mã sản xuất để tránh làm lộ credential. Endpoint **/** ở đây chỉ phục vụ lab. Hàm **ping_cache** gửi lệnh **PING** theo giao thức Redis cơ bản nhằm kiểm tra network mà không cần cài thư viện Python ngoài.
+The API displays only a controlled list of keys and **does not dump all of `os.environ`**. That is a principle to preserve in production code to prevent credential leaks. The **/** endpoint here is strictly for the lab. The **ping_cache** function sends a **PING** command using the basic Redis protocol to verify networking without needing external Python libraries.
 
-Nội dung **api/Dockerfile**:
+Contents of **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -322,9 +322,9 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Dockerfile đóng gói code vào image. Giá trị từ **config/api.env** không được dùng khi build; nó được cung cấp khi **container chạy**. Vì vậy sửa tệp này không đòi hỏi build lại image nếu không thay mã nguồn/Dockerfile.
+The Dockerfile packages the code into the image. Values from **config/api.env** are not used during build; they are supplied when **the container runs**. Therefore, editing this file does not require rebuilding the image if source code and the Dockerfile remain unchanged.
 
-#### 6.5. Khai báo compose.yaml
+#### 6.5. Declare `compose.yaml`
 
 ~~~yaml
 name: compose-env-lab
@@ -370,27 +370,27 @@ volumes:
   cache_data:
 ~~~
 
-Phân tích từng đường đi:
+Tracing each path:
 
-| Biến | Nguồn | Có trong container API? | Giá trị dự kiến |
+| Variable | Source | Present in API Container? | Expected Value |
 |---|---|---|---|
-| **HOST_PORT** | **.env** dùng để nội suy trường **ports** | Không được tự truyền | Cổng host được publish là **8088** |
-| **PROJECT_LABEL** | **.env**, được tham chiếu qua **environment** | Có | **from-dotenv** |
-| **PROJECT_ONLY** | **.env**, không tham chiếu trong service | Không | API trả **project_only_in_container: false** |
-| **APP_NAME** | **config/api.env** qua **env_file** | Có | **from-service-env-file** |
-| **APP_MODE** | Có ở cả **env_file** và **environment** | Có | **from-compose-environment** vì **environment** ưu tiên |
-| **FILE_ONLY** | **env_file** của API | Có | **visible-in-api** |
-| **APP_FLAG** | **env_file** của API | Có | Chuỗi **"false"** |
-| **EMPTY_VALUE** | **env_file** của API | Có | Chuỗi rỗng **""** |
-| **CACHE_HOST**, **CACHE_PORT** | **env_file** của API | Có | **cache**, **"6379"** |
+| **HOST_PORT** | **.env** used to interpolate the **ports** field | Not automatically passed | Host port published as **8088** |
+| **PROJECT_LABEL** | **.env**, referenced via **environment** | Yes | **from-dotenv** |
+| **PROJECT_ONLY** | **.env**, not referenced in service | No | API returns **project_only_in_container: false** |
+| **APP_NAME** | **config/api.env** via **env_file** | Yes | **from-service-env-file** |
+| **APP_MODE** | Present in both **env_file** and **environment** | Yes | **from-compose-environment** because **environment** takes precedence |
+| **FILE_ONLY** | API's **env_file** | Yes | **visible-in-api** |
+| **APP_FLAG** | API's **env_file** | Yes | String **"false"** |
+| **EMPTY_VALUE** | API's **env_file** | Yes | Empty string **""** |
+| **CACHE_HOST**, **CACHE_PORT** | API's **env_file** | Yes | **cache**, **"6379"** |
 
-Service **cache** không khai báo **env_file** nên không tự nhận các biến **APP_NAME**, **APP_MODE** hay **PROJECT_LABEL** từ cấu hình API. Điều này thể hiện **phạm vi theo từng service**.
+The **cache** service does not declare **env_file**, so it does not automatically receive **APP_NAME**, **APP_MODE**, or **PROJECT_LABEL** from the API configuration. This demonstrates **per-service scoping**.
 
-**Dữ liệu Redis:** named volume **cache_data** gắn vào **/data** và Redis bật AOF. Volume được dùng để minh họa dữ liệu bền vững tách khỏi cấu hình môi trường; thay tệp env hoặc tạo lại API không cần xóa dữ liệu Redis.
+**Redis data:** the named volume **cache_data** is mounted at **/data** and Redis has AOF enabled. The volume illustrates persistent data separated from environment configuration; changing env files or recreating API does not require wiping Redis data.
 
-### 7. Kiểm tra trước khi chạy và quan sát runtime
+### 7. Pre-Run Checks and Runtime Observation
 
-Trước tiên:
+First:
 
 ~~~bash
 docker compose config --quiet
@@ -398,11 +398,11 @@ docker compose config --services
 docker compose config
 ~~~
 
-Lệnh **config --quiet** kiểm tra cách Compose đọc và kiểm tra cấu hình. Lệnh **config** cho thấy cấu hình hiệu lực sau nội suy và xử lý **env_file**. Trong lab, bạn nên thấy mapping cổng host **8088** và các giá trị runtime của API.
+**config --quiet** verifies how Compose parses and validates the configuration. **config** displays the effective configuration after interpolation and **env_file** processing. In the lab, you should see host port mapping **8088** and the API runtime values.
 
-**Cẩn trọng:** **docker compose config** có thể hiển thị giá trị biến môi trường, trong đó có thể có thông tin nhạy cảm. Không đính kèm nguyên văn đầu ra thực tế vào log CI hay issue công khai nếu trong đó có credential.
+**Caution:** **docker compose config** can display environment variable values, which may include sensitive information. Do not attach verbatim real output to CI logs or public issues if it contains credentials.
 
-Khởi động:
+Start up:
 
 ~~~bash
 docker compose up -d --build
@@ -410,14 +410,14 @@ docker compose ps
 docker compose logs --tail=50 api cache
 ~~~
 
-Sau khi healthcheck sẵn sàng, gọi từ máy host:
+Once healthchecks are ready, call from the host machine:
 
 ~~~bash
 curl http://127.0.0.1:8088/
 curl http://127.0.0.1:8088/health
 ~~~
 
-Trên Windows PowerShell, có thể dùng **curl.exe** thay cho **curl** nếu có alias. Phản hồi **/** dự kiến chứa nội dung tương tự:
+On Windows PowerShell, you can use **curl.exe** instead of **curl** if it is aliased. The **/** response is expected to contain content similar to:
 
 ~~~json
 {
@@ -436,46 +436,46 @@ Trên Windows PowerShell, có thể dùng **curl.exe** thay cho **curl** nếu c
 }
 ~~~
 
-Endpoint **/health** trả **{"status": "ok"}** khi API kết nối được Redis. Nếu API tạm thời trả 503, kiểm tra **docker compose ps** và log của hai service trước khi thay cấu hình biến môi trường.
+The **/health** endpoint returns **{"status": "ok"}** when the API can connect to Redis. If the API temporarily returns 503, inspect **docker compose ps** and the logs of both services before changing environment variable settings.
 
-Có thể xác minh trực tiếp bên trong container:
+You can verify directly inside the container:
 
 ~~~bash
 docker compose exec api python -c "import os; print(os.environ['APP_NAME']); print(os.environ['APP_MODE']); print(os.environ.get('PROJECT_LABEL')); print('PROJECT_ONLY' in os.environ)"
 ~~~
 
-Kết quả mong đợi theo từng dòng: **from-service-env-file**, **from-compose-environment**, **from-dotenv**, rồi **False**. Lệnh này kiểm tra chính **môi trường của tiến trình chạy trong container**, không chỉ cấu hình ở máy host.
+Expected output line by line: **from-service-env-file**, **from-compose-environment**, **from-dotenv**, then **False**. This command checks the actual **environment of the process running inside the container**, not just host configuration.
 
-### 8. Thí nghiệm A: sửa env_file, giữ nguyên image
+### 8. Experiment A: Edit `env_file`, Keep the Image Unchanged
 
-Trong **config/api.env**, đổi:
+In **config/api.env**, change:
 
 ~~~dotenv
 APP_NAME=from-service-env-file
 ~~~
 
-thành:
+to:
 
 ~~~dotenv
 APP_NAME=from-env-file-v2
 ~~~
 
-Vì thay đổi nằm ở **env_file**, không cần build lại image. Để chủ động bảo đảm container mới nhận file env hiện tại mà không tác động tới Redis đang healthy:
+Since the change is in **env_file**, there is no need to rebuild the image. To explicitly ensure the new container receives the current env file without disturbing the healthy Redis container:
 
 ~~~bash
 docker compose up -d --no-deps --force-recreate api
 curl http://127.0.0.1:8088/
 ~~~
 
-Kỳ vọng **APP_NAME** thành **from-env-file-v2**, còn **APP_MODE** vẫn là **from-compose-environment**. Trong trường hợp Compose nhận diện thay đổi cấu hình hiệu lực, **docker compose up -d api** cũng có thể tạo lại container khi cần. Ở thí nghiệm này, **--force-recreate** được dùng để chắc chắn đọc lại giá trị **env_file** khi tạo container.
+Expect **APP_NAME** to become **from-env-file-v2**, while **APP_MODE** remains **from-compose-environment**. When Compose detects an effective configuration change, **docker compose up -d api** can also recreate the container as needed. In this experiment, **--force-recreate** is used to guarantee re-reading the **env_file** values upon container creation.
 
-**Tại sao không dùng docker compose restart api?** Restart chạy lại **container hiện có** với tập biến môi trường được gắn tại thời điểm container đó được tạo. Nó **không tự nạp lại các biến** từ tệp **env_file** mới sửa vào cấu hình container.
+**Why not use `docker compose restart api`?** Restart restarts the **existing container** with the set of environment variables attached at the time that container was created. It **does not automatically reload variables** from the modified **env_file** into the container configuration.
 
-Trước khi dùng **--no-deps** trên project khác, kiểm tra dependency có sẵn sàng hay không; ở đây Redis đã được chạy trong bước trước. Nếu Redis đang dừng, đừng dùng **--no-deps** cho tình huống cần Compose khởi động dependency.
+Before using **--no-deps** on other projects, check whether dependencies are ready; here Redis was already started in the previous step. If Redis is stopped, do not use **--no-deps** when Compose needs to start dependencies.
 
-### 9. Thí nghiệm B: sửa .env, tác động đến nội suy Compose
+### 9. Experiment B: Edit `.env`, Affecting Compose Interpolation
 
-Trong tệp **.env**, đổi:
+In the **.env** file, change:
 
 ~~~dotenv
 HOST_PORT=8088
@@ -483,7 +483,7 @@ PROJECT_LABEL=from-dotenv
 PROJECT_ONLY=not-sent-to-container
 ~~~
 
-thành:
+to:
 
 ~~~dotenv
 HOST_PORT=8089
@@ -491,9 +491,9 @@ PROJECT_LABEL=from-dotenv-v2
 PROJECT_ONLY=still-not-sent
 ~~~
 
-**Bảo đảm** môi trường shell đang chạy Compose không định nghĩa các biến **HOST_PORT** hoặc **PROJECT_LABEL** khác; giá trị biến shell có thể được ưu tiên hơn tệp .env. Cũng cần bảo đảm cổng **8089** còn trống.
+**Ensure** the shell environment running Compose does not define different **HOST_PORT** or **PROJECT_LABEL** variables; shell variable values can take precedence over `.env`. Also ensure port **8089** is free.
 
-Kiểm tra cấu hình rồi áp dụng:
+Validate the configuration, then apply it:
 
 ~~~bash
 docker compose config --quiet
@@ -502,19 +502,19 @@ docker compose ps
 curl http://127.0.0.1:8089/
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Host publish cổng **8089** thay cho **8088**.
-- **PROJECT_LABEL** bên trong API thành **from-dotenv-v2** vì nó được đưa vào **environment** bằng biểu thức nội suy.
-- **PROJECT_ONLY** vẫn không tồn tại trong container API.
-- **APP_NAME** vẫn từ **config/api.env** của thí nghiệm trước.
-- **APP_MODE** vẫn từ **environment** trong Compose.
+- Host publishes port **8089** instead of **8088**.
+- **PROJECT_LABEL** inside API becomes **from-dotenv-v2** because it is placed into **environment** via an interpolation expression.
+- **PROJECT_ONLY** still does not exist inside the API container.
+- **APP_NAME** still comes from **config/api.env** from the previous experiment.
+- **APP_MODE** still comes from **environment** in Compose.
 
-**Phân biệt rõ:** thay **.env** có thể làm cấu hình hiệu lực thay đổi và dẫn tới việc Compose tạo lại container để áp dụng cổng/biến mới. Điều đó không có nghĩa toàn bộ biến trong .env tự được copy vào container.
+**Clear distinction:** modifying **.env** can change the effective configuration and cause Compose to recreate the container to apply the new port/variable. That does not mean all variables in `.env` are automatically copied into the container.
 
-### 10. Thí nghiệm C: chỉ định tệp nội suy bằng --env-file của CLI
+### 10. Experiment C: Specify an Interpolation File via CLI `--env-file`
 
-Tạo thêm tệp **stage.env** trong thư mục gốc lab:
+Create an additional **stage.env** file in the lab root directory:
 
 ~~~dotenv
 HOST_PORT=8090
@@ -522,46 +522,46 @@ PROJECT_LABEL=from-stage-env
 PROJECT_ONLY=only-in-stage-interpolation
 ~~~
 
-Bạn không cần sửa **services.api.env_file** trong **compose.yaml**. Hãy kiểm tra cấu hình hiệu lực khi CLI đọc tệp này:
+You do not need to edit **services.api.env_file** in **compose.yaml**. Inspect the effective configuration when the CLI reads this file:
 
 ~~~bash
 docker compose --env-file ./stage.env config --quiet
 docker compose --env-file ./stage.env config
 ~~~
 
-Kỳ vọng Compose nội suy cổng host thành **8090** và **PROJECT_LABEL** thành **from-stage-env**, trong khi **APP_NAME**, **CACHE_HOST** và **CACHE_PORT** vẫn được lấy từ **config/api.env** theo khai báo của service.
+Expect Compose to interpolate the host port as **8090** and **PROJECT_LABEL** as **from-stage-env**, while **APP_NAME**, **CACHE_HOST**, and **CACHE_PORT** are still loaded from **config/api.env** as declared on the service.
 
-Nếu cổng 8090 trống và bạn muốn chạy cấu hình stage tại chính project lab, có thể dùng:
+If port 8090 is free and you want to run the stage configuration on the lab project:
 
 ~~~bash
 docker compose --env-file ./stage.env up -d
 curl http://127.0.0.1:8090/
 ~~~
 
-**Quan trọng:** Hãy dùng cùng tùy chọn **--env-file ./stage.env** cho những lệnh tiếp theo nếu muốn Compose tiếp tục quản lý project dựa trên cấu hình nội suy stage. Nếu lại gọi **docker compose up -d** không có tùy chọn này, Compose sẽ quay về nguồn nội suy mặc định của ngữ cảnh và có thể áp dụng lại cổng/biến từ **.env**.
+**Important:** Use the same **--env-file ./stage.env** option for subsequent commands if you want Compose to keep managing the project based on the stage interpolation configuration. If you invoke **docker compose up -d** again without this option, Compose falls back to the context's default interpolation source and may reapply ports/variables from **.env**.
 
-Tùy chọn **--env-file** ở đây là tham số của **lệnh docker compose**, còn **env_file** dưới **services.api** là cấu hình runtime của container. Cùng một tên gọi gần giống nhau nhưng có **điểm tác động khác nhau**.
+The **--env-file** option here is a parameter of the **docker compose command**, whereas **env_file** under **services.api** is container runtime configuration. Very similar names, but **different points of effect**.
 
-### 11. Một số lỗi thực tế và cách chẩn đoán
+### 11. Real-World Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| **Couldn't find env file** hoặc lỗi không đọc được tệp env | Đường dẫn **services.api.env_file** sai hoặc tệp chưa có | Kiểm tra đường dẫn tương đối với tệp Compose, tên tệp và quyền đọc |
-| **The HOST_PORT variable is not set** | CLI không thấy biến để nội suy khi cấu hình dùng **${HOST_PORT}** | Kiểm tra biến shell, **.env**, tùy chọn CLI **--env-file** và thư mục chạy |
-| Biến có trong **.env** nhưng API không thấy | Không được khai báo trong **environment** hoặc service **env_file** | Truyền biến có chủ đích; không kỳ vọng .env tự được inject |
-| **APP_MODE** trong **api.env** thay đổi nhưng container vẫn giữ giá trị cũ | **environment.APP_MODE** ghi đè **env_file.APP_MODE** | Sửa/xóa khóa override trong **environment** nếu muốn dùng giá trị từ file |
-| Nội dung **api.env** đổi nhưng **restart** không cập nhật | Restart container cũ không thay đổi môi trường runtime | Dùng **docker compose up -d** hoặc recreate service khi cần |
-| Lệnh **config** in cổng khác mong đợi | Biến shell được ưu tiên hoặc đang dùng tệp --env-file khác | Kiểm tra nguồn biến và dùng cấu hình đầu vào nhất quán |
-| Biến của service A xuất hiện ở service B? | B được cấp qua **environment**, **env_file** hoặc Dockerfile ENV ở nơi khác | Kiểm tra khai báo của B; env_file không mặc định dùng chung mọi service |
-| **port is already allocated** khi đổi HOST_PORT | Cổng host đã bị một process/container khác sử dụng | Chọn cổng trống hoặc xử lý tiến trình đang chiếm cổng |
-| API trả HTTP 503 dù env đã đúng | Redis chưa healthy, sai **CACHE_HOST** hoặc network lỗi | **docker compose ps**, **logs**, kiểm tra DNS service **cache** |
-| Lỗi khi dùng ký tự **$**, dấu **#** trong env file | Nội dung env file bị diễn giải/quote theo quy tắc Compose | Kiểm tra cú pháp quote, phiên bản Compose và giá trị thực trong container; với secrets dùng cơ chế riêng |
+| **Couldn't find env file** or unreadable env file error | Wrong **services.api.env_file** path or missing file | Check path relative to the Compose file, filename, and read permissions |
+| **The HOST_PORT variable is not set** | CLI cannot find the variable to interpolate when config uses **${HOST_PORT}** | Check shell variables, **.env**, CLI **--env-file** option, and working directory |
+| Variable exists in **.env** but API doesn't see it | Not declared in **environment** or service **env_file** | Pass the variable intentionally; do not expect `.env` to inject automatically |
+| **APP_MODE** in **api.env** changed but container keeps old value | **environment.APP_MODE** overrides **env_file.APP_MODE** | Edit/remove the override key in **environment** if you want the value from the file |
+| **api.env** content changed but **restart** didn't update | Restarting an old container does not alter its runtime environment | Use **docker compose up -d** or recreate the service when needed |
+| **config** prints a different port than expected | Shell variable takes precedence or a different `--env-file` is being used | Check variable sources and use consistent input configuration |
+| Variable of service A appears in service B? | B receives it via **environment**, **env_file**, or Dockerfile `ENV` elsewhere | Check B's declarations; `env_file` is not shared across all services by default |
+| **port is already allocated** when changing `HOST_PORT` | Host port is already used by another process/container | Choose a free port or handle the process occupying the port |
+| API returns HTTP 503 even though env is right | Redis is not healthy yet, wrong **CACHE_HOST**, or network issue | **docker compose ps**, **logs**, verify **cache** service DNS |
+| Error when using **$** or **#** characters in env file | Env file content is parsed/quoted per Compose rules | Check quoting syntax, Compose version, and actual container value; use dedicated mechanisms for secrets |
 
-**Quy trình xử lý:** bắt đầu bằng **docker compose config --quiet**, tiếp theo xem cấu hình hiệu lực (cẩn thận với secrets), sau đó **docker compose exec** để xem biến đã tới container hay chưa; nếu ứng dụng vẫn lỗi, dùng **ps**, **logs** và kiểm tra network/healthcheck. Phân biệt “Compose chọn sai giá trị” với “container chưa được recreate” và “ứng dụng không dùng được giá trị đã nhận”.
+**Troubleshooting workflow:** start with **docker compose config --quiet**, then check the effective configuration (careful with secrets), next **docker compose exec** to see whether the variable reached the container; if the app still fails, use **ps**, **logs**, and check networks/healthchecks. Distinguish "Compose picked the wrong value" from "the container wasn't recreated" and "the app failed to use the received value."
 
-### 12. Tình huống có nhiều tệp env_file và ghi đè có chủ đích
+### 12. Multiple `env_file` Entries and Intentional Overrides
 
-Với dự án có cấu hình chung cho nhóm và cấu hình riêng cho môi trường local:
+For a project with shared team configuration and local environment configuration:
 
 ~~~yaml
 services:
@@ -574,7 +574,7 @@ services:
       LOG_FORMAT: "json"
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~dotenv
 # config/common.env
@@ -588,34 +588,34 @@ CACHE_HOST=cache
 APP_MODE=development
 ~~~
 
-Tập giá trị cuối cùng của container gồm:
+The final variable set in the container consists of:
 
-| Biến | Giá trị cuối | Lý do |
+| Variable | Final Value | Reason |
 |---|---|---|
-| **APP_MODE** | **development** | Tệp sau ghi đè tệp trước |
-| **LOG_FORMAT** | **json** | **environment** ghi đè **env_file** |
-| **CACHE_HOST** | **cache** | Có ở common.env, không bị ghi đè |
+| **APP_MODE** | **development** | Later file overrides earlier file |
+| **LOG_FORMAT** | **json** | **environment** overrides **env_file** |
+| **CACHE_HOST** | **cache** | Present in `common.env`, not overridden |
 
-Đây là một cách phân lớp cấu hình runtime. Tuy nhiên, nếu cần giữ bí mật, không đưa secret thật vào các tệp được commit hoặc trả về qua endpoint gỡ lỗi. Nếu cần bắt buộc mọi môi trường có tệp riêng, hãy kiểm tra lỗi khi tệp không tồn tại; mặc định một **env_file** cần có và Compose sẽ báo lỗi nếu không tìm thấy, trừ khi phiên bản và cấu hình sử dụng tính năng **required: false** trong cú pháp long form.
+This is one way to layer runtime configuration. However, if secrets are needed, do not put real secrets into committed files or return them via a debug endpoint. If every environment must have its own file, test what happens when the file is missing; by default an **env_file** must exist and Compose errors out if not found, unless the version and configuration use **required: false** in long-form syntax.
 
-### 13. Nội suy trước khi ghép nhiều Compose file
+### 13. Interpolation Before Merging Multiple Compose Files
 
-Trong dự án thực tế, có thể có **compose.yaml** chung và một tệp bổ sung như **compose.test.yaml** để thay cổng hoặc tham số test. Khi dùng nhiều tệp với **-f**, Compose xử lý nội suy và hợp nhất theo quy tắc của CLI; giá trị từ tệp bổ sung có thể thay đổi cấu hình cuối cùng.
+In real projects, there may be a base **compose.yaml** and an additional file such as **compose.test.yaml** to change ports or test parameters. When using multiple files with **-f**, Compose handles interpolation and merging per CLI rules; values from the additional file can change the final configuration.
 
-Ví dụ lệnh kiểm tra khi hai tệp này **thực sự tồn tại**:
+Example inspection commands when both files **actually exist**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.test.yaml config --quiet
 docker compose -f compose.yaml -f compose.test.yaml config
 ~~~
 
-Không nên giả định mỗi tệp có một **.env** riêng được tự động nạp và tách biệt. Hãy kiểm tra ngữ cảnh làm việc, biến shell, tùy chọn **--env-file**, vị trí tệp Compose cơ sở và cấu hình hiệu lực khi ghép tệp. Việc đặt đường dẫn **env_file** của service cũng cần nhất quán với quy tắc phân giải đường dẫn của Compose trong cấu hình nhiều tệp.
+Do not assume each file gets its own separate **.env** automatically loaded and isolated. Check the working context, shell variables, **--env-file** option, base Compose file location, and effective configuration when merging files. Service **env_file** path placement must also stay consistent with Compose's path-resolution rules across multi-file setups.
 
-### 14. Ranh giới bảo mật: env_file không phải secret manager
+### 14. Security Boundary: `env_file` Is Not a Secret Manager
 
-**env_file** thuận tiện cho cấu hình runtime, nhưng biến môi trường có thể xuất hiện trong metadata container, đầu ra **docker inspect**, cấu hình đã render, crash dump hoặc log do ứng dụng in ra. Không vì thấy **.gitignore** mà coi một tệp chứa mật khẩu là đã được quản lý an toàn.
+**env_file** is convenient for runtime configuration, but environment variables can appear in container metadata, **docker inspect** output, rendered configs, crash dumps, or application-printed logs. Do not treat a file containing passwords as securely managed just because it appears in **.gitignore**.
 
-Đối với dữ liệu nhạy cảm, cân nhắc **Compose secrets** để cấp dữ liệu dạng tệp cho đúng service cần sử dụng. Ví dụ cấu trúc:
+For sensitive data, consider **Compose secrets** to supply file-based data strictly to the services that need it. Structural example:
 
 ~~~yaml
 services:
@@ -631,21 +631,21 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Ví dụ chỉ minh họa cú pháp; muốn chạy cần có image phù hợp và tệp secret nguồn hợp lệ. Ứng dụng phải chủ động đọc tệp **/run/secrets/api_token**; trường **API_TOKEN_FILE** chỉ truyền **đường dẫn**, không tự chuyển nội dung secret thành biến môi trường. Secret dạng tệp trong Compose local vẫn phải được bảo vệ ở nguồn và có quy trình phân phối/xoay vòng phù hợp; nó không mặc nhiên tạo một hệ thống quản lý secret tập trung.
+This example only illustrates syntax; running it requires an appropriate image and a valid source secret file. The application must actively read **/run/secrets/api_token**; the **API_TOKEN_FILE** field only passes the **path** and does not automatically turn the secret's content into an environment variable. File-based secrets in local Compose must still be protected at the source and have proper distribution/rotation procedures; they do not inherently create a centralized secrets management system.
 
-Trong môi trường production, cần áp dụng phân quyền, backup và kiểm soát truy cập registry/hệ thống lưu trữ secret theo chính sách tổ chức. **Không triển khai endpoint hiển thị cấu hình** giống bài lab lên hệ thống công khai.
+In production environments, enforce permissions, backups, and access controls on registries/secret storage per organizational policy. **Do not deploy a config-inspection endpoint** like the lab's onto public systems.
 
-### 15. Tổng kết khác biệt bằng ba tình huống ngắn
+### 15. Summary of Differences in Three Short Scenarios
 
-**Tình huống 1: Muốn đổi cổng host**. Đặt **HOST_PORT=8090** trong tệp dành cho nội suy của Compose và tham chiếu **${HOST_PORT}** ở **ports**. Biến đó không cần được truyền vào API nếu ứng dụng luôn nghe cổng **8000** bên trong container.
+**Scenario 1: Want to change the host port.** Set **HOST_PORT=8090** in the file used for Compose interpolation and reference **${HOST_PORT}** in **ports**. That variable does not need to be passed to the API if the application always listens on port **8000** inside the container.
 
-**Tình huống 2: Muốn API biết địa chỉ Redis**. Đặt **CACHE_HOST=cache** và **CACHE_PORT=6379** trong tệp được khai báo qua **services.api.env_file**, hoặc khai báo trực tiếp ở **services.api.environment**. Không cần publish cổng Redis cho host vì hai service dùng network Compose.
+**Scenario 2: Want the API to know the Redis address.** Set **CACHE_HOST=cache** and **CACHE_PORT=6379** in a file declared via **services.api.env_file**, or declare them directly in **services.api.environment**. No need to publish Redis's port to the host because both services share the Compose network.
 
-**Tình huống 3: Muốn mọi service có biến chung nhưng vẫn khác từng môi trường**. Cân nhắc các tệp service-level **env_file** dùng chung và tệp override cho từng môi trường, kết hợp **environment** cho các giá trị cần ghi đè rõ ràng. Theo dõi thứ tự tệp và kiểm tra tập biến thật trong container.
+**Scenario 3: Want all services to have shared variables while differing per environment.** Consider shared service-level **env_file** files and per-environment override files, combined with **environment** for explicit overrides. Track file ordering and verify the actual variable set inside the container.
 
-### 16. Bài tập và tiêu chí tự đánh giá
+### 16. Exercises and Self-Assessment Criteria
 
-**Bài 1 — Dự đoán giá trị runtime.** Cho:
+**Exercise 1 — Predict runtime values.** Given:
 
 ~~~dotenv
 # .env
@@ -671,27 +671,27 @@ services:
       - "127.0.0.1:${HOST_PORT}:8000"
 ~~~
 
-Hỏi: APP_MODE và APP_NAME bên trong container là gì? Cổng host là bao nhiêu? Đáp án: **APP_MODE=explicit-compose**, **APP_NAME=orders-api**, cổng host **8088**. Giá trị **APP_MODE=project-default** trong .env không tự được truyền vào container hoặc ghi đè **environment**.
+Question: What are `APP_MODE` and `APP_NAME` inside the container? What is the host port? Answer: **APP_MODE=explicit-compose**, **APP_NAME=orders-api**, host port **8088**. **APP_MODE=project-default** in `.env` is not automatically passed into the container or allowed to override **environment**.
 
-**Bài 2 — Phân biệt CLI và service.** Nếu chuyển **HOST_PORT** sang tệp **stage.env**, hãy chọn câu lệnh giúp Compose dùng tệp đó để nội suy. Đáp án: **docker compose --env-file ./stage.env config**. Câu lệnh này không làm **stage.env** tự trở thành **env_file** của service.
+**Exercise 2 — Distinguish CLI from service.** If **HOST_PORT** is moved to **stage.env**, choose the command that makes Compose use that file for interpolation. Answer: **docker compose --env-file ./stage.env config**. This command does not turn **stage.env** into a service **env_file**.
 
-**Bài 3 — Gỡ lỗi biến không xuất hiện.** Trong **.env** có **FEATURE_X=true** nhưng **docker compose exec api** không thấy **FEATURE_X**. Hãy nêu hai cách truyền có chủ đích: khai báo **environment: FEATURE_X: "${FEATURE_X}"** hoặc đưa giá trị vào một tệp được service khai báo bằng **env_file**.
+**Exercise 3 — Debug a missing variable.** **.env** has **FEATURE_X=true**, yet **docker compose exec api** does not see **FEATURE_X**. State two intentional ways to pass it: declare **environment: FEATURE_X: "${FEATURE_X}"** or put the value in a file declared by the service via **env_file**.
 
-**Bài 4 — Kiểm chứng thứ tự ưu tiên.** Đặt **APP_MODE** trong **config/api.env** thành **from-file-v2**, nhưng giữ nguyên **environment.APP_MODE**. Dự đoán giá trị cuối cùng và xác minh bằng **docker compose exec api** sau khi recreate. Giải thích tại sao sửa env_file không ghi đè được environment.
+**Exercise 4 — Verify precedence order.** Set **APP_MODE** in **config/api.env** to **from-file-v2**, while keeping **environment.APP_MODE** unchanged. Predict the final value and verify with **docker compose exec api** after recreating. Explain why editing `env_file` cannot override `environment`.
 
-**Bài 5 — Chọn thao tác sau khi đổi tệp.** Khi chỉ sửa **config/api.env** mà source và Dockerfile không đổi, cần chạy build lại hay recreate container? Đáp án: cần cập nhật/recreate container để nhận môi trường mới; **docker compose up -d** thường đủ khi cấu hình hiệu lực đổi, còn **--force-recreate** giúp bắt buộc tạo container mới. Không cần build image chỉ vì thay tệp runtime.
+**Exercise 5 — Choose the action after editing a file.** When only **config/api.env** changes while source code and Dockerfile stay untouched, should you rebuild the image or recreate the container? Answer: update/recreate the container to receive the new environment; **docker compose up -d** is usually sufficient when the effective configuration changes, while **--force-recreate** forces creating a new container. No image rebuild is needed just for changing a runtime file.
 
-**Bài 6 — Đánh giá an toàn.** Tại sao không nên lưu password thật trong một **env_file** rồi in tất cả **os.environ** ra HTTP response? Hãy đề xuất cách cấp dữ liệu nhạy cảm theo file secrets, bảo vệ tệp nguồn và không để secret xuất hiện trong log.
+**Exercise 6 — Security review.** Why shouldn't real passwords be stored in an **env_file** and all of **os.environ** printed in an HTTP response? Propose supplying sensitive data via secret files, protecting source files, and keeping secrets out of logs.
 
-**Checklist hoàn thành:**
+**Completion Checklist:**
 
-- [ ] Tôi giải thích được sự khác nhau giữa tệp **.env** dùng nội suy và **env_file** dưới một service.
-- [ ] Tôi biết **--env-file** của CLI dùng làm gì và khác **services.api.env_file** thế nào.
-- [ ] Tôi hiểu biến trong **.env** không tự động xuất hiện trong container.
-- [ ] Tôi dự đoán đúng thứ tự ưu tiên của nhiều tệp **env_file** và **environment**.
-- [ ] Tôi kiểm tra được **ports**, biến runtime và kết nối Redis trong lab.
-- [ ] Tôi biết thay env file có thể cần recreate container và **restart** không nạp lại environment.
-- [ ] Tôi biết biến môi trường là chuỗi và có cách xử lý giá trị rỗng/boolean.
-- [ ] Tôi biết không dùng tệp env thông thường thay thế cho cơ chế quản lý secrets.
+- [ ] I can explain the difference between a **.env** file used for interpolation and **env_file** under a service.
+- [ ] I know what the CLI's **--env-file** does and how it differs from **services.api.env_file**.
+- [ ] I understand that variables in **.env** do not automatically appear inside containers.
+- [ ] I can accurately predict the precedence order of multiple **env_file** entries and **environment**.
+- [ ] I can verify **ports**, runtime variables, and Redis connectivity in the lab.
+- [ ] I know that changing an env file may require recreating the container and that **restart** does not reload the environment.
+- [ ] I know environment variables are strings and how to handle empty/boolean values.
+- [ ] I know not to use regular env files as a replacement for a secrets management mechanism.
 
-**Kết quả mong đợi:** Bạn có thể chọn đúng nguồn cấu hình cho từng mục đích: **.env/--env-file CLI** để nội suy Compose và **env_file/environment** để truyền biến vào container. Khi stack được mở rộng thêm service, network, volume, healthcheck và secrets, bạn vẫn theo dõi được biến bắt nguồn từ đâu, được ghi đè tại bước nào và cần kiểm tra gì để môi trường phát triển hoặc kiểm thử tích hợp tái tạo đúng.
+**Expected Outcome:** You can choose the right configuration source for each purpose: **.env/--env-file CLI** for Compose interpolation and **env_file/environment** to pass variables into containers. As the stack grows with additional services, networks, volumes, healthchecks, and secrets, you can still trace where every variable originates, at which step it gets overridden, and what to inspect so development or integration-testing environments remain reproducible.

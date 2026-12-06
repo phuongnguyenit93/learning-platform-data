@@ -1,97 +1,97 @@
-# Khôi phục dữ liệu từ bản sao lưu trong môi trường cô lập
+# Restoring Data from Backup in an Isolated Environment
 
-Trong chương **Thực hành tổng hợp** của module **DATA_PERSISTENCE_FUNDAMENTALS**, việc tạo backup mới chỉ là một nửa công việc. Một bản sao lưu chỉ thực sự có giá trị khi có thể **đọc, giải mã, khôi phục và kiểm chứng dữ liệu** trong tình huống mà hệ thống gốc gặp sự cố. Một dashboard hiển thị “Backup succeeded” không chứng minh rằng database sau restore chứa đúng khóa ngoại, số dư, đơn hàng, outbox event hay trạng thái cần thiết để Java service tiếp tục phục vụ.
+In the **Integrated Persistence Practice** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, taking a backup is only half the job. A backup has real value only when it can be **read, decrypted, restored, and verified** when the primary system fails. A dashboard showing “Backup succeeded” does not prove the restored database holds intact foreign keys, balances, orders, outbox events, or valid state for a Java service to resume safely.
 
-Bài thực hành này tích hợp kiến thức về **schema, transaction, constraints, ranh giới persistence của Java, durability, bảo mật, quan sát vận hành và kiểm thử sự cố**. Ta sẽ dùng PostgreSQL để tạo một dữ liệu nghiệp vụ nhỏ, xuất bản sao lưu logic dạng custom archive, khôi phục vào **một PostgreSQL đích độc lập**, rồi kiểm chứng không chỉ số lượng bản ghi mà cả bất biến tồn kho, khóa ngoại, idempotency và event intent. Sau đó ta khảo sát các lỗi khôi phục, phương pháp đối soát, RPO/RTO, giới hạn của logical dump và quy trình dành riêng cho physical backup/PITR.
+This practice integrates **schemas, transactions, constraints, Java persistence boundaries, durability, security, operational observability, and failure testing**. We use PostgreSQL to create a small business dataset, export a custom-format logical archive, restore it into an **independent target PostgreSQL instance**, and verify not just row counts but inventory invariants, foreign keys, idempotency keys, and event intents. We then examine restore failures, reconciliation methods, RPO/RTO, limits of logical dumps, and procedures specific to physical backups and PITR.
 
-> **Mục tiêu quan trọng nhất:** Hoàn thành bài không phải là nhìn thấy dòng `pg_restore` trả mã thoát `0`, mà là **chứng minh trong phạm vi bài thử rằng bản sao khôi phục có thể phục vụ đúng những dữ liệu và ràng buộc đã cam kết**, mà không tác động đến nguồn hoặc môi trường đang phục vụ.
+> **Primary objective:** Completing this lab does not mean seeing `pg_restore` return exit code `0`, but **proving within test scope that the restored copy accurately serves committed data and constraints**, without affecting the source or live environments.
 
-## 1. Kết quả học tập và tiêu chí hoàn thành
+## 1. Learning Outcomes and Completion Criteria
 
-Sau bài thực hành, người học cần có khả năng:
+After this lab, learners should be able to:
 
-1. Phân biệt **logical backup** (ví dụ `pg_dump -Fc`) với **physical backup/WAL/PITR**, và chọn đúng công cụ phục hồi.
-2. Tạo môi trường restore **tách khỏi production**, có database, tài khoản, storage, network và quyền truy cập riêng.
-3. Ghi lại manifest gồm source, thời điểm, phiên bản, phạm vi, checksum và những thành phần không nằm trong backup.
-4. Thực hiện một restore từ custom archive vào database đích trống; kiểm tra cả exit code và log, không bỏ qua lỗi.
-5. Chứng minh schema, constraint, khóa ngoại và **trạng thái nghiệp vụ sau commit** được khôi phục đúng.
-6. Phân biệt lỗi **thiếu dữ liệu trong backup** với lỗi dữ liệu đã mất **sau mốc backup** nhưng trước sự cố.
-7. Đánh giá các dependency ngoài DB: file/object, secret/key, cache, search, broker, outbox, read replica, công việc bất đồng bộ.
-8. Xây dựng báo cáo restore drill với **RPO, RTO quan sát được**, phép kiểm tra dữ liệu, lỗi còn tồn và điều kiện không được phép mở traffic.
+1. Distinguish **logical backups** (e.g., `pg_dump -Fc`) from **physical backups/WAL/PITR**, picking the right restore tool.
+2. Provision a restore environment **isolated from production**, with separate database, accounts, storage, network, and access controls.
+3. Record a manifest capturing source, timestamp, version, scope, checksum, and excluded external components.
+4. Restore a custom archive into an empty target database while checking both exit codes and logs, never ignoring errors.
+5. Prove schemas, constraints, foreign keys, and **committed business state** restored intact.
+6. Distinguish **data missing inside a backup** from data lost **after the backup point** before failure.
+7. Assess external dependencies outside the DB: object storage, secrets/keys, caches, search, brokers, outboxes, read replicas, and async jobs.
+8. Write a restore drill report with **observed RPO, RTO**, data checks, remaining gaps, and traffic-opening gates.
 
-### 1.1. Đầu ra phải nộp
+### 1.1. Required Deliverables
 
-| Đầu ra | Nội dung | Dấu hiệu đạt |
+| Deliverable | Contents | Acceptance Signal |
 | --- | --- | --- |
-| Backup artifact | File archive PostgreSQL dạng custom | File tồn tại, checksum được ghi nhận, `pg_restore -l` đọc được |
-| Restore target | Database độc lập, chỉ chứa dữ liệu test | Không dùng DSN/volume của source hoặc production |
-| Verification results | SQL kiểm tra dữ liệu + invariant | Đúng bản ghi, inventory và orders khớp, FK/unique/check còn |
-| Recovery record | Source, version, checksum, restore command, thời gian, lỗi | Có thể giải thích ai/ở đâu/khi nào đã thử |
-| Failure case | Ít nhất một lỗi restore được phát hiện rồi xử lý trong môi trường test | Không coi lỗi giữa chừng là success |
-| Nhận xét giới hạn | RPO/RTO, logical vs physical, hệ thống ngoài DB | Không tuyên bố đã thử PITR hoặc DR vùng nếu chưa thực hiện |
+| Backup artifact | PostgreSQL custom archive file | File exists, checksum recorded, `pg_restore -l` reads TOC |
+| Restore target | Independent database with test data only | Shares neither DSN nor volume with source or production |
+| Verification results | SQL checks for data + invariants | Correct records; inventory and orders match; FK/unique/check intact |
+| Recovery record | Source, version, checksum, restore command, timings, errors | Auditable who/where/when execution trail |
+| Failure case | At least one restore failure triggered and handled in test | Mid-process errors never treated as success |
+| Limitation notes | RPO/RTO, logical vs. physical, external systems | Never claims PITR or regional DR unless actually tested |
 
-### 1.2. Phạm vi bài thực hành
+### 1.2. Lab Scope
 
-Lab chính dùng **PostgreSQL 16 trong Docker** với **dữ liệu hoàn toàn giả**, không mở cổng PostgreSQL ra host, không dùng backup người dùng thật và không đụng tới hệ thống hiện có. Các câu lệnh minh họa cần có Docker Engine/CLI chạy được và quyền tạo container, network, volume. Với Docker Desktop trên Windows, có thể nhập lệnh `docker` trong PowerShell; các ví dụ SQL được chạy qua `psql` trong container, nên không yêu cầu cài `psql` trên host.
+The core lab uses **PostgreSQL 16 in Docker** with **entirely synthetic data**, exposes no PostgreSQL ports to the host, uses no real user backups, and leaves existing systems untouched. Illustrative commands assume a working Docker Engine/CLI with permission to create containers, networks, and volumes. With Docker Desktop on Windows, run `docker` commands in PowerShell; SQL runs via `psql` inside containers so host `psql` installation is unnecessary.
 
-**Không chạy lệnh reset, `DROP`, `pg_restore --clean`, `docker rm` hoặc `docker volume rm` với tên database/container/volume chưa kiểm tra.** Dù dùng tên có tiền tố `restorelab-`, người học vẫn phải xác nhận không trùng tài nguyên đang sử dụng. Câu lệnh `docker rm` ở cuối là tùy chọn và chỉ dành cho container **do chính bài lab tạo ra**.
+**Never run resets, `DROP`, `pg_restore --clean`, `docker rm`, or `docker volume rm` on unverified database/container/volume names.** Even with the `restorelab-` prefix, confirm no name collides with active resources. The `docker rm` cleanup commands at the end are optional and apply strictly to containers **created by this lab**.
 
-## 2. Những dạng backup không được đánh đồng
+## 2. Backup Types That Must Never Be Conflated
 
-Trong PostgreSQL, các phương thức sao lưu thường gặp có cơ chế khác nhau:
+Different PostgreSQL backup formats serve distinct mechanisms:
 
-| Loại | Ví dụ công cụ/đầu ra | Khôi phục bằng | Điều cần lưu ý |
+| Type | Tool/Output Example | Restored With | Key Considerations |
 | --- | --- | --- | --- |
-| **Logical SQL dump** | `pg_dump` xuất SQL thuần | `psql` vào database thích hợp | Dễ đọc, không phải physical recovery; phải xem quyền/extension/schema |
-| **Logical custom archive** | `pg_dump -Fc` | `pg_restore` | Hỗ trợ liệt kê nội dung/chọn đối tượng; không phải WAL/PITR |
-| **Logical directory/tar** | `pg_dump -Fd` / `-Ft` | `pg_restore` | Khác định dạng và khả năng song song, cần tool tương thích |
-| **Cluster globals** | `pg_dumpall --globals-only` | Thực thi SQL với quyền phù hợp | Roles/tablespaces và đối tượng toàn cluster không nằm trọn trong dump từng DB |
-| **Physical base backup** | `pg_basebackup` hoặc giải pháp backup vật lý đã được hỗ trợ | Quy trình phục hồi **data directory** và cấu hình server | Không dùng `pg_restore` để nạp dữ liệu vật lý |
-| **PITR** | Base backup + chuỗi WAL cần thiết | PostgreSQL recovery theo restore target/timeline | Cần đủ WAL, quyền, key, cấu hình và kiểm thử mốc khôi phục |
-| **Storage snapshot** | Snapshot volume/cloud của dữ liệu | Quy trình snapshot/restore được provider hỗ trợ | Tính nhất quán phụ thuộc cách snapshot nhiều volume và trạng thái database |
+| **Logical SQL dump** | `pg_dump` plain SQL output | `psql` into target DB | Human-readable; not physical recovery; verify roles/extensions/schemas |
+| **Logical custom archive** | `pg_dump -Fc` | `pg_restore` | Supports TOC inspection and selective restore; not WAL/PITR |
+| **Logical directory/tar** | `pg_dump -Fd` / `-Ft` | `pg_restore` | Different packaging and parallelism; needs matching tools |
+| **Cluster globals** | `pg_dumpall --globals-only` | Execute SQL with proper privileges | Cluster-wide roles/tablespaces are excluded from single-DB dumps |
+| **Physical base backup** | `pg_basebackup` or supported physical tool | **Data directory** restore & server config | Never feed physical backups to `pg_restore` |
+| **PITR** | Base backup + continuous WAL segments | PostgreSQL recovery to target/timeline | Needs intact WAL, privileges, keys, config, and target verification |
+| **Storage snapshot** | Volume/cloud snapshot | Provider snapshot/restore workflow | Consistency depends on multi-volume snapshotting and DB state |
 
-**Lab này chỉ thực hiện restore logic dạng custom archive.** Nó giúp kiểm tra schema và dữ liệu được export tại snapshot nhất quán của `pg_dump`, nhưng **không chứng minh rằng tổ chức có thể failover trong vài giây hoặc phục hồi PostgreSQL đến một LSN tùy ý**. Phần physical/PITR ở cuối là một kịch bản diễn tập riêng, với yêu cầu bổ sung.
+**This lab performs only custom-archive logical restores.** It verifies schemas and data exported at `pg_dump`'s consistent snapshot, yet **does not prove an organization can fail over in seconds or recover PostgreSQL to an arbitrary LSN**. The physical/PITR section at the end outlines a separate drill with additional prerequisites.
 
-### 2.1. Đúng phiên bản công cụ
+### 2.1. Matching Tool Versions
 
-`pg_dump` có giới hạn về tương thích phiên bản server; công cụ cũ có thể không dump được server mới. Trong bài ta dùng **cùng major PostgreSQL 16** cho source, target và công cụ chạy bên trong container. Khi phục hồi sang phiên bản khác, phải xem tài liệu tương thích và thử đầy đủ extension, collation, encoding, kiểu dữ liệu, functions, triggers và application migrations.
+`pg_dump` has server-version compatibility limits; older clients may fail to dump newer servers. This lab uses **matching PostgreSQL 16 major versions** across source, target, and container tools. When restoring across major versions, consult compatibility docs and thoroughly test extensions, collations, encodings, data types, functions, triggers, and application migrations.
 
-Không xem “cùng tên PostgreSQL” là đủ: một bản dump logic có thể restore thành công về cú pháp nhưng ứng dụng vẫn lỗi do khác extension, role, ICU/collation version hoặc cấu hình authentication.
+“Both are PostgreSQL” is never enough: a logical dump can restore syntactically while breaking the app due to mismatched extensions, roles, ICU/collation versions, or authentication config.
 
-## 3. Thiết kế ranh giới cô lập trước khi chạm dữ liệu
+## 3. Designing Isolation Boundaries Before Touching Data
 
-Mô hình lab:
+Lab topology:
 
 ```mermaid
 flowchart LR
-    subgraph LAB["Restore lab: Docker network internal, không publish DB port"]
+    subgraph LAB["Restore lab: internal Docker network, no DB ports published"]
         S["restorelab-source\nPostgreSQL / lab_source"]
         T["restorelab-target\nPostgreSQL / lab_target"]
     end
-    S -->|"pg_dump -Fc"| A["Archive trên host\nrestorelab_source.dump"]
+    S -->|"pg_dump -Fc"| A["Archive on host\nrestorelab_source.dump"]
     A -->|"docker cp + pg_restore"| T
-    T --> V["SQL verification / test Java"]
-    P["Production thật"] -. "KHÔNG KẾT NỐI" .-> LAB
+    T --> V["SQL verification / Java test"]
+    P["Live Production"] -. "DO NOT CONNECT" .-> LAB
 ```
 
-Source và target có **container và Docker volume khác nhau**; target không nhận traffic từ ứng dụng thật. Docker network `--internal` hạn chế khả năng đi ra ngoài mạng Docker; việc không khai báo `-p 5432:5432` tránh publish cổng DB ra host. Đây là **biện pháp cô lập dành cho lab**, không phải một bằng chứng security-hardening toàn diện đối với Docker daemon, host hoặc người dùng có quyền quản trị container.
+Source and target have **separate containers and Docker volumes**; target receives no live application traffic. The `--internal` Docker network restricts outbound traffic; omitting `-p 5432:5432` avoids exposing DB ports to the host. These are **lab isolation measures**, not comprehensive security hardening against Docker daemon, host, or container-admin privileges.
 
-### 3.1. Quy tắc an toàn
+### 3.1. Safety Rules
 
-1. Dùng **tên container, database, volume và network riêng cho lab**; không sử dụng tên hoặc biến môi trường kết nối production.
-2. Dùng dữ liệu giả (`example.invalid`, ID không nhạy cảm); không sao chép file backup chứa PII production vào máy cá nhân.
-3. Không cho target kết nối tới **payment, email, shipping, webhook, broker production**, kể cả khi đã restore được cấu hình ứng dụng.
-4. Không chạy application worker hoặc scheduler tự động trên DB vừa restore trước khi kiểm tra nguy cơ phát side effect từ outbox/event cũ.
-5. Giới hạn quyền đọc archive và xóa/giữ artifact theo chính sách thử nghiệm; dump có thể chứa **toàn bộ dữ liệu gốc ở dạng có thể đọc được**.
-6. Ghi rõ source và target trong mọi lệnh; không dùng `DROP DATABASE` chỉ vì một biến môi trường có tên đúng nhưng trỏ nhầm nơi.
+1. Use **lab-specific container, database, volume, and network names**; never use production names or connection environment variables.
+2. Use synthetic data (`example.invalid`, non-sensitive IDs); never copy backups containing production PII onto personal machines.
+3. Never connect the target to **production payment, email, shipping, webhook, or broker sinks**, even after restoring app config.
+4. Never start application workers or schedulers against a restored DB without checking for side effects from restored pending outbox/event rows.
+5. Restrict read permissions on archives and dispose of artifacts per test policy; dumps typically contain **all source data in readable form**.
+6. Explicitly specify source and target in every command; never run `DROP DATABASE` trusting an unverified environment variable.
 
-### 3.2. Khi phải phục hồi backup thật
+### 3.2. When Restoring Real Production Backups
 
-Một bản sao production chỉ được dùng nếu có **ủy quyền, môi trường kiểm soát, encryption/key management, audit và chính sách xử lý dữ liệu nhạy cảm**. Nếu mục tiêu là diễn tập thao tác, dữ liệu giả và backup lab đủ cho quy trình cơ bản; nếu mục tiêu là xác nhận khả năng restore **của backup production**, cần thực hiện trong hạ tầng cách ly được tổ chức phê duyệt, với chính sách truy cập và xóa dữ liệu sau test. Không gợi ý tải backup production về máy cá nhân làm cách nhanh nhất.
+A production copy may only be used with **proper authorization, controlled environments, encryption/key management, auditing, and sensitive-data handling policies**. For procedural drills, synthetic data and lab backups suffice; to validate recoverability **of real production backups**, execute inside an organization-approved isolated infrastructure with strict access and post-test erasure controls. Never suggest downloading production backups to personal laptops as a shortcut.
 
-## 4. Chuẩn bị hai PostgreSQL độc lập bằng Docker
+## 4. Provisioning Two Independent PostgreSQL Instances in Docker
 
-Các lệnh bên dưới được chạy trên host có Docker CLI, trong một thư mục làm việc **do người học tự chọn**; file dump sẽ xuất hiện tại thư mục hiện tại. Mỗi lệnh được thực hiện một lần khi các tài nguyên `restorelab-*` chưa tồn tại.
+Run the commands below on a host with Docker CLI inside a working directory **you choose**; the dump file will appear there. Run each once when no `restorelab-*` resources exist yet.
 
 ```powershell
 docker network create --internal restorelab-net
@@ -116,38 +116,38 @@ docker run -d --name restorelab-target `
   postgres:16
 ```
 
-Các dấu backtick ở cuối dòng là **ký tự nối dòng của PowerShell**, không dùng nguyên cú pháp này trong Bash. Nếu chạy Bash/macOS shell, có thể viết mỗi lệnh `docker run ...` trên một dòng hoặc dùng dấu `\` để nối dòng. Mật khẩu `lab-only-not-secret` chỉ dùng với **dữ liệu giả trong lab cô lập**, không phải ví dụ thực hành quản lý secret cho production.
+Trailing backticks are **PowerShell line-continuation characters**—do not copy them verbatim into Bash. In Bash/macOS shells, put each `docker run ...` on one line or use `\`. Password `lab-only-not-secret` is strictly for **synthetic data in an isolated lab**, not a production secret management example.
 
-### 4.1. Chờ PostgreSQL sẵn sàng
+### 4.1. Waiting for PostgreSQL Readiness
 
 ```powershell
 docker exec restorelab-source pg_isready -U labuser -d lab_source
 docker exec restorelab-target pg_isready -U labuser -d lab_target
 ```
 
-Nếu container mới khởi động, lệnh `pg_isready` có thể tạm trả chưa sẵn sàng; chỉ tiếp tục khi cả hai đã phản hồi chấp nhận kết nối. Xem log đúng container khi cần:
+Freshly started containers may briefly report not ready; proceed only after both accept connections. Inspect container logs if needed:
 
 ```powershell
 docker logs --tail 50 restorelab-source
 docker logs --tail 50 restorelab-target
 ```
 
-Không thêm `-p` vì bài lab thao tác bằng `docker exec`. Tránh đưa database dump ra mạng chỉ để Java test kết nối: có thể dùng một **test runner container** được gắn cùng mạng lab, hoặc mở một cổng chỉ trong một môi trường được kiểm soát và xác minh riêng; không cần làm điều đó ở các bước SQL cơ bản.
+Do not add `-p` since the lab uses `docker exec`. Avoid exposing the database over the network just for Java verification: attach a **test runner container** to the same lab network, or expose ports only under controlled, verified isolation—none of which is needed for the core SQL steps.
 
-## 5. Tạo schema nghiệp vụ và dữ liệu gốc nhất quán
+## 5. Creating the Business Schema and Consistent Seed Data
 
-Ví dụ xuyên suốt gồm bốn bảng:
+This four-table example models:
 
-- `customers`: một khách hàng có email duy nhất trong mỗi tenant.
-- `inventory`: hàng tồn kho phải không âm.
-- `orders`: một yêu cầu đặt hàng có `request_id` ổn định, không được trùng trong tenant.
-- `outbox_events`: event intent phải liên kết với một order đã tồn tại.
+- `customers`: each customer has a unique email within their tenant.
+- `inventory`: stock counts must remain non-negative.
+- `orders`: order requests use a stable `request_id`, unique within each tenant.
+- `outbox_events`: event intents must reference an existing order.
 
 ```mermaid
 erDiagram
-    CUSTOMERS ||--o{ ORDERS : "đặt hàng"
-    INVENTORY ||--o{ ORDERS : "dành tồn kho"
-    ORDERS ||--o{ OUTBOX_EVENTS : "phát sự kiện"
+    CUSTOMERS ||--o{ ORDERS : "places order"
+    INVENTORY ||--o{ ORDERS : "reserves stock"
+    ORDERS ||--o{ OUTBOX_EVENTS : "emits event"
     CUSTOMERS {
         bigint tenant_id PK
         bigint customer_id PK
@@ -173,13 +173,13 @@ erDiagram
     }
 ```
 
-### 5.1. Mở `psql` chỉ tại source
+### 5.1. Open `psql` Only Against the Source
 
 ```powershell
 docker exec -it restorelab-source psql -U labuser -d lab_source
 ```
 
-Trong phiên `psql` trên, chạy toàn bộ SQL bên dưới. Lệnh `\set ON_ERROR_STOP on` khiến `psql` dừng thay vì tiếp tục một file/script khi gặp SQL error; trong phiên tương tác, hãy **dừng thực hành và điều tra** nếu có lỗi, không bỏ qua để tạo bản backup không nhất quán.
+Inside `psql`, run all SQL below. `\set ON_ERROR_STOP on` halts scripts on SQL errors; interactively, **stop and investigate** any error rather than leaving an inconsistent backup state.
 
 ```sql
 \set ON_ERROR_STOP on
@@ -236,7 +236,7 @@ VALUES (7, 21, 'restore-lab-customer@example.invalid', 'Restore Lab');
 INSERT INTO inventory(tenant_id, product_id, available)
 VALUES (7, 101, 10);
 
--- Mô phỏng một đơn hợp lệ trong cùng transaction.
+-- Simulate one valid order in the same transaction.
 UPDATE inventory
 SET available = available - 2
 WHERE tenant_id = 7 AND product_id = 101 AND available >= 2;
@@ -258,11 +258,11 @@ VALUES
 COMMIT;
 ```
 
-Ở bước ví dụ, câu `UPDATE` trừ tồn kho từ 10 xuống 8 nên dự kiến cập nhật đúng một hàng. Trong code Java thực tế phải kiểm tra **affected rows = 1** và rollback nếu không đạt; SQL seed ở đây dùng giá trị đã biết để minh họa. Nếu `CREATE TABLE` hoặc `INSERT` báo lỗi, không tiếp tục backup cho tới khi đã xác nhận toàn transaction thành công và các bảng có trạng thái mong đợi.
+In this step, the `UPDATE` deducts stock from 10 to 8, expected to update one row. In real Java code, check **affected rows = 1** and roll back otherwise; this seed script uses known fixture values for demonstration. If `CREATE TABLE` or `INSERT` fails, do not take a backup until the full transaction succeeds and tables match expectations.
 
-### 5.2. Kiểm tra dữ liệu ngay tại source
+### 5.2. Verify Data Directly on the Source
 
-Trong `psql` source:
+In source `psql`:
 
 ```sql
 SELECT tenant_id, customer_id, email FROM customers;
@@ -277,23 +277,23 @@ SELECT event_id, event_type, published_at
 FROM outbox_events;
 ```
 
-Kỳ vọng:
+Expected state:
 
-| Đối tượng | Giá trị dự kiến |
+| Object | Expected Value |
 | --- | --- |
-| Customer | Tenant `7`, customer `21`, email giả |
+| Customer | Tenant `7`, customer `21`, synthetic email |
 | Inventory | Product `101`, `available=8` |
 | Order | Order `5001`, `quantity=2`, `unit_price=125.50` |
 | Request ID | `11111111-1111-4111-8111-111111111111` |
-| Outbox | Một `OrderCreated`, `published_at IS NULL` |
+| Outbox | One `OrderCreated`, `published_at IS NULL` |
 
-`published_at IS NULL` có ý nghĩa: event intent đã được ghi nhưng chưa có worker nào gửi event. Khi restore, **không được tự chạy worker production và phát lại email/charge từ event thử nghiệm**; ở môi trường phục hồi thực tế phải xác định rõ mức độ replay và idempotency.
+`published_at IS NULL` means the event intent was saved yet no worker has dispatched it. Upon restore, **never start production workers that might replay emails or charges from old/test events**; real recoveries require explicit replay and idempotency rules.
 
-Thoát phiên `psql` bằng `\q` sau khi kiểm tra.
+Exit `psql` with `\q` after checking.
 
-## 6. Tạo custom-format backup tại source
+## 6. Creating a Custom-Format Backup on the Source
 
-### 6.1. Dump bằng client PostgreSQL 16 ngay trong container
+### 6.1. Dump Using the PostgreSQL 16 Client Inside the Container
 
 ```powershell
 docker exec restorelab-source pg_dump `
@@ -303,31 +303,31 @@ docker exec restorelab-source pg_dump `
   --file=/tmp/restorelab_source.dump
 ```
 
-`-Fc` chọn **custom archive**. Với phương thức này, `pg_dump` lấy snapshot nhất quán của database theo khả năng của PostgreSQL khi export, nhưng không đóng băng thời gian hoặc ngăn mọi transaction khác ở production. Dữ liệu commit **sau snapshot được dùng cho dump** sẽ không tự xuất hiện trong archive. Bài lab không ghi thêm trong lúc dump nên tập dữ liệu có thể kiểm chứng đơn giản.
+`-Fc` selects **custom archive** format. `pg_dump` captures a consistent database snapshot as PostgreSQL supports during export, without freezing time or blocking production writes. Changes committed **after `pg_dump`'s snapshot** are absent from the archive. Because no concurrent writes occur during this lab step, the dataset stays easy to verify.
 
-Nếu command trả exit code khác `0`, **không dùng file dump như một bản backup thành công**. Cần xem stderr, nguồn kết nối, dung lượng lưu và quyền ghi file. Một file tồn tại nhưng bị ghi dở vẫn có thể trông hợp lệ khi chỉ nhìn tên.
+If the command exits non-zero, **never treat the dump file as a valid backup**. Inspect stderr, connection targets, disk space, and write permissions. A truncated file still has a plausible filename.
 
-### 6.2. Copy backup ra host
+### 6.2. Copy the Backup to the Host
 
 ```powershell
 docker cp restorelab-source:/tmp/restorelab_source.dump .\restorelab_source.dump
 ```
 
-File này chỉ là **backup dữ liệu giả của bài lab**. Trong thực tế, thao tác copy backup có dữ liệu nhạy cảm phải thực hiện vào repository lưu trữ được kiểm soát, có mã hóa, phân quyền, checksum và retention. Không để backup production trong thư mục download chia sẻ hoặc máy không được quản lý.
+This file contains only **synthetic lab data**. In practice, backups carrying sensitive data must copy solely into controlled storage with encryption, access controls, checksums, and retention—never into shared downloads or unmanaged laptops.
 
-### 6.3. Ghi SHA-256 checksum
+### 6.3. Record the SHA-256 Checksum
 
-Trong PowerShell tại thư mục chứa file:
+In PowerShell inside the directory containing the file:
 
 ```powershell
 Get-FileHash -Path .\restorelab_source.dump -Algorithm SHA256
 ```
 
-Ghi lại hash trong manifest. **Checksum xác nhận bytes trùng nhau khi so sánh**, không chứng minh backup chứa mọi dữ liệu cần thiết và cũng không tự bảo đảm authenticity nếu attacker có thể thay đổi **cả file lẫn hash**. Trong hệ thống thật, cần bảo vệ integrity của manifest bằng quyền riêng/chữ ký hoặc cơ chế kiểm toán phù hợp.
+Record the hash in your manifest. **Checksums verify byte-level equality**, not that the backup holds every required record, nor authenticity if an attacker can alter **both file and hash**. Real systems protect manifest integrity with separate permissions, signatures, or audit controls.
 
-### 6.4. Lưu manifest phục hồi
+### 6.4. Store a Recovery Manifest
 
-Ví dụ nội dung mà người học cần ghi trong nhật ký thực hành:
+Example manifest to record in your lab notes:
 
 ```yaml
 backup_kind: postgres-logical-custom
@@ -335,8 +335,8 @@ source_environment: restorelab-source
 source_database: lab_source
 postgres_major: 16
 backup_file: restorelab_source.dump
-sha256: "<giá trị thật của Get-FileHash>"
-captured_at_utc: "<thời điểm thật>"
+sha256: "<actual output from Get-FileHash>"
+captured_at_utc: "<actual timestamp>"
 scope: single-database
 expected_tables:
   - customers
@@ -353,29 +353,29 @@ expected_business_state:
 restore_target: restorelab-target/lab_target
 ```
 
-Đây là **mẫu thông tin**, không phải một file bổ sung cần sinh trong repository module. Có thể ghi các trường vào hệ thống theo dõi bài lab hoặc biểu mẫu vận hành. Không điền hash, timestamp giả rồi tuyên bố đã đo. Một manifest production còn cần backup chain/WAL range, encryption/key reference, migration version, roles/extensions, retention/owner và kết quả verification.
+This is an **informational template**, not an extra file required in the module repository. Log these fields in your lab tracker or ops form—never fabricate hashes or timestamps. Production manifests also track backup chains/WAL ranges, encryption keys, migration versions, roles/extensions, retention/owners, and verification outcomes.
 
-### 6.5. Giới hạn của phạm vi dump
+### 6.5. Scope Limits of a Dump
 
-`pg_dump -d lab_source` chủ yếu export **đối tượng và dữ liệu trong một database**, không tương đương snapshot toàn cluster. Các global objects như **roles và một số thông tin tablespace** có thể cần được sao lưu riêng qua công cụ/quy trình phù hợp. Bản dump cũng không tự bao gồm:
+`pg_dump -d lab_source` exports **objects and data inside one database**, not a full cluster snapshot. Global objects such as **roles and tablespaces** require separate tooling/procedures. Nor does a dump include:
 
-- File/object trong bucket, email, payment hoặc storage ngoài PostgreSQL.
-- Runtime secrets, key mã hóa, credential, DNS/SSL config hoặc service discovery.
-- Tất cả cài đặt của server/cluster, replication slots, WAL archive và thông tin HA.
-- Dữ liệu commit sau snapshot được dump.
-- Nội dung các hệ thống downstream không nằm trong cùng DB.
+- Files/objects in buckets, emails, payments, or external storage.
+- Runtime secrets, encryption keys, credentials, DNS/SSL configs, or service discovery.
+- Full server/cluster settings, replication slots, WAL archives, and HA metadata.
+- Writes committed after the dump snapshot.
+- Downstream systems outside this DB.
 
-Nếu ứng dụng cần các thành phần ấy để phục vụ, phải có **dependency manifest** và quy trình phục hồi riêng. Một restore logic thành công chưa có nghĩa service có thể bật lên và tiếp tục đúng ngay lập tức.
+If the application needs those components to serve traffic, maintain a **dependency manifest** and separate recovery steps. A clean logical restore does not automatically mean the service can start and resume immediately.
 
-## 7. Kiểm tra archive trước khi restore
+## 7. Inspecting the Archive Before Restoring
 
-Không nên chờ restore xong mới kiểm tra file có tồn tại hay không. Đầu tiên hãy chuyển file sang container đích:
+Never wait until after restore to verify the artifact. First copy the archive to the target container:
 
 ```powershell
 docker cp .\restorelab_source.dump restorelab-target:/tmp/restorelab_source.dump
 ```
 
-### 7.1. So sánh checksum nguồn và đích
+### 7.1. Compare Source and Target Checksums
 
 ```powershell
 Get-FileHash -Path .\restorelab_source.dump -Algorithm SHA256
@@ -383,25 +383,25 @@ Get-FileHash -Path .\restorelab_source.dump -Algorithm SHA256
 docker exec restorelab-target sha256sum /tmp/restorelab_source.dump
 ```
 
-So sánh 64 ký tự hexadecimal, không phân biệt chữ hoa/chữ thường. Nếu checksum khác nhau, **dừng và xác định tại sao**; không khôi phục từ một artifact chưa rõ tính nguyên vẹn.
+Compare all 64 hex characters case-insensitively. If checksums differ, **stop and investigate**; never restore from an artifact of uncertain integrity.
 
-### 7.2. Liệt kê Table of Contents của custom archive
+### 7.2. List the Custom Archive Table of Contents
 
 ```powershell
 docker exec restorelab-target pg_restore -l /tmp/restorelab_source.dump
 ```
 
-Danh sách mục lục thường bao gồm schema definitions, tables, data, constraints, indexes và các mục phù hợp với nội dung dump. Có thể kiểm tra rằng những đối tượng quan trọng xuất hiện, nhưng **đọc được TOC không chứng minh mọi data block đều giải nén/khôi phục được**. Để xác nhận end-to-end, phải restore rồi đọc và đối chiếu dữ liệu.
+The TOC lists schema definitions, tables, data, constraints, indexes, and related dump items. Confirm expected objects appear, yet note that **a readable TOC does not prove every data block decompresses and restores cleanly**. End-to-end confidence requires restoring and querying data.
 
-### 7.3. Kiểm tra target thật sự trống
+### 7.3. Confirm the Target Is Truly Empty
 
-Trước khi restore, kết nối đến **target**, không phải source:
+Before restoring, connect to the **target**, never the source:
 
 ```powershell
 docker exec -it restorelab-target psql -U labuser -d lab_target
 ```
 
-Trong `psql` target:
+In target `psql`:
 
 ```sql
 SELECT current_database(), current_user,
@@ -413,13 +413,13 @@ WHERE table_schema = 'public'
 ORDER BY table_name;
 ```
 
-Với target mới, không nên có bốn bảng nghiệp vụ. `inet_server_addr()` có thể là `NULL` nếu kết nối dùng Unix socket **bên trong container**, nên nó không phải bằng chứng duy nhất để phân biệt hai server. Dùng thêm **tên container đang `docker exec`**, database và metadata đã kiểm tra ở host. Sau đó dùng `\q` thoát.
+On a fresh target, none of the four business tables should exist. `inet_server_addr()` may return `NULL` over container Unix sockets, so never rely on it alone to tell servers apart—verify the **container name in `docker exec`**, database name, and host metadata. Exit with `\q`.
 
-**Không restore đè vào database có dữ liệu thật.** Nếu target đã có bảng/ứng dụng đang sử dụng, dừng bài lab và xác minh tài nguyên; không tự chạy `DROP SCHEMA public CASCADE` để “dọn cho nhanh”.
+**Never restore over a database holding real data.** If the target already contains active tables, stop and check your resources; never casually run `DROP SCHEMA public CASCADE` to “clear it quickly.”
 
-## 8. Thực hiện restore một cách có kiểm soát
+## 8. Executing a Controlled Restore
 
-Với target **mới tạo, chưa chứa bảng nghiệp vụ**, chạy:
+Against the **fresh, empty target**, run:
 
 ```powershell
 docker exec restorelab-target pg_restore `
@@ -432,47 +432,47 @@ docker exec restorelab-target pg_restore `
   /tmp/restorelab_source.dump
 ```
 
-Giải thích các lựa chọn:
+Flag breakdown:
 
-| Cờ | Ý nghĩa | Ghi chú |
+| Flag | Meaning | Notes |
 | --- | --- | --- |
-| `-d lab_target` | Kết nối tới database đích có sẵn | Không tự `CREATE DATABASE` trong ví dụ |
-| `--no-owner` | Không cố áp dụng ownership gốc của object | Phù hợp khi source/target dùng role khác, nhưng phải kiểm tra quyền thật sau restore |
-| `--no-privileges` | Bỏ qua GRANT/REVOKE từ archive | Không xem đây là cơ chế phân quyền production; phải cấp quyền có chủ đích |
-| `--single-transaction` | Restore trong một transaction lớn phù hợp với dạng lệnh và tool | Khi lỗi, tránh trạng thái nửa restore đối với các object transaction được hỗ trợ |
-| `--exit-on-error` | Dừng khi gặp lỗi | Không chấp nhận restore “có lỗi nhưng vẫn đi tiếp” |
+| `-d lab_target` | Connects to existing target database | Does not run `CREATE DATABASE` here |
+| `--no-owner` | Skips restoring original object ownership | Helpful when source/target roles differ, yet verify real privileges afterward |
+| `--no-privileges` | Skips `GRANT`/`REVOKE` statements | Not a production access-control substitute; grant privileges deliberately |
+| `--single-transaction` | Runs restore in one transaction per tool/command behavior | Avoids half-restored state on failure for transactional objects |
+| `--exit-on-error` | Halts on first error | Refuses to ignore mid-restore failures |
 
-Lựa chọn một transaction thuận tiện cho **lab nhỏ**, nhưng có thể không phù hợp backup rất lớn do thời gian, lock, WAL, bloat và hạn chế song song; phải thiết kế chiến lược riêng khi phục hồi production. Không dùng `--clean` ở đây: tùy chọn đó có thể phát lệnh `DROP` đối tượng, không an toàn nếu trỏ nhầm database.
+Single-transaction mode is convenient for **small labs**, yet unsuitable for huge production restores due to lock duration, WAL spikes, bloat, and lack of parallelism; plan dedicated multi-phase strategies for production. Avoid `--clean` here: it emits `DROP` statements that are dangerous if pointed at the wrong database.
 
-### 8.1. Kiểm tra lệnh có thực sự thành công
+### 8.1. Verify Command Success
 
-Sau lệnh `docker exec ... pg_restore`, kiểm tra exit code ở shell. Trong PowerShell:
+Right after `docker exec ... pg_restore`, check the shell exit code. In PowerShell:
 
 ```powershell
 $LASTEXITCODE
 ```
 
-Kỳ vọng `0`. Nếu khác `0`, xem stderr và trạng thái DB target; **không đánh dấu bước PASS**. Exit code `0` là điều kiện cần, nhưng **không đủ** để kết luận dữ liệu nghiệp vụ, quyền và external dependencies đã phục hồi đúng.
+Expect `0`. If non-zero, inspect stderr and target DB state; **never mark the step PASS**. Exit code `0` is necessary, yet **insufficient** to prove business data, permissions, and external dependencies are intact.
 
-### 8.2. Vì sao phải tránh restore vào cùng instance nguồn?
+### 8.2. Why Avoid Restoring into the Source Instance?
 
-Ngay cả khi hai database khác tên trong cùng một PostgreSQL instance, một lệnh cấu hình sai hoặc `--clean --create` có thể gây tác động ngoài ý muốn. Việc dùng **container, volume và DB khác nhau** giúp giới hạn blast radius của bài lab. Trong môi trường khôi phục thật, target còn cần được tách về tài khoản cloud, project/namespace và network theo yêu cầu bảo mật.
+Even into a differently named database on the same PostgreSQL instance, a misconfigured command or `--clean --create` can affect live objects. Using **separate containers, volumes, and DBs** limits the blast radius. In real recoveries, targets also require isolation across cloud accounts, projects/namespaces, and networks per security rules.
 
-### 8.3. Đọc lại target, không chỉ nhìn log
+### 8.3. Read Back the Target—Don't Rely Only on Logs
 
 ```powershell
 docker exec -it restorelab-target psql -U labuser -d lab_target
 ```
 
-Nếu `pg_restore` không lỗi, bước tiếp theo vẫn bắt buộc là **kiểm chứng schema, dữ liệu và bất biến** qua chính database đích. Không chuyển sang dọn lab hoặc mở application ngay sau khi nhìn thấy mã thoát `0`.
+Even when `pg_restore` exits cleanly, you must **verify schemas, data, and invariants** on the target DB itself. Never clean up the lab or start applications right after seeing exit code `0`.
 
-## 9. Xác minh dữ liệu sau restore bằng SQL có tiêu chí rõ ràng
+## 9. Verifying Restored Data with Explicit SQL Criteria
 
-Các truy vấn trong mục này được chạy **chỉ trên `restorelab-target/lab_target`** sau bước restore. Không mở `psql` vào source để làm assertion, vì source vẫn có dữ liệu đúng ngay cả khi restore target thất bại.
+Run all queries in this section **solely against `restorelab-target/lab_target`**. Never query the source to assert restore success—the source still holds valid data even if the target restore failed.
 
-### 9.1. Xác minh đúng database và đối tượng
+### 9.1. Confirm Database and Objects
 
-Trong `psql` target:
+In target `psql`:
 
 ```sql
 \set ON_ERROR_STOP on
@@ -487,9 +487,9 @@ WHERE table_schema = 'public'
 ORDER BY table_name;
 ```
 
-Phải thấy `lab_target` và bốn bảng dự kiến. Nếu thiếu bất kỳ bảng nào, kết quả restore **không đạt**; không sửa tay một bảng rồi ghi “bản backup đầy đủ” mà chưa điều tra vì sao nó thiếu.
+You must see `lab_target` and all four tables. If any table is missing, the restore **failed**; never manually patch a missing table and report “backup complete” without investigating why it vanished.
 
-### 9.2. Kiểm tra số bản ghi và trạng thái nghiệp vụ
+### 9.2. Verify Row Counts and Business State
 
 ```sql
 SELECT
@@ -499,9 +499,9 @@ SELECT
     (SELECT COUNT(*) FROM outbox_events) AS outbox_count;
 ```
 
-Kỳ vọng mỗi count bằng `1`. Tuy nhiên **số hàng bằng nhau không chứng minh nội dung giống nhau**: hai database có thể có cùng một order nhưng khác tenant, quantity, unit price hoặc request ID.
+Each count should equal `1`. Yet **matching row counts do not prove identical data**: two databases can each hold one order with different tenants, quantities, unit prices, or request IDs.
 
-Truy vấn đối chiếu cụ thể:
+Detailed cross-table verification query:
 
 ```sql
 SELECT
@@ -532,9 +532,9 @@ WHERE o.tenant_id = 7
   AND o.order_id = 5001;
 ```
 
-Kỳ vọng **một hàng** có `request_id` như dữ liệu seed, `quantity=2`, `unit_price=125.50`, `line_total=251.00`, `available=8`, event `OrderCreated` và `published_at IS NULL`. Nếu JOIN không trả hàng, không kết luận chỉ từ `COUNT(orders)=1` rằng tất cả mối liên hệ đã được phục hồi.
+Expect **one row** matching the seeded `request_id`, `quantity=2`, `unit_price=125.50`, `line_total=251.00`, `available=8`, event `OrderCreated`, and `published_at IS NULL`. If the `JOIN` returns empty, never infer from `COUNT(orders)=1` that relationships restored cleanly.
 
-### 9.3. Assertion trả kết quả pass/fail dễ đọc
+### 9.3. Readable Pass/Fail Assertions
 
 ```sql
 SELECT
@@ -562,9 +562,9 @@ SELECT
          AS outbox_ok;
 ```
 
-Cả bốn cột phải trả `t`. Đây là phép kiểm tra **một tập dữ liệu đã biết của lab**, không phải công cụ so sánh tự động cho hàng tỷ bản ghi production. Khi có dữ liệu lớn, nên xây **manifest dữ liệu quan trọng, kiểm tra constraint/aggregate/hash hoặc đối chiếu theo business key** với quy trình có thể mở rộng.
+All four columns must return `t`. This checks a **known lab dataset**, not an automated verifier for billions of production rows. At scale, verify **critical data manifests, constraints, aggregates/hashes, and business-key reconciliations** with scalable workflows.
 
-### 9.4. Kiểm tra bất biến giữa đơn hàng và tồn kho
+### 9.4. Verifying Inventory–Order Invariants
 
 ```sql
 SELECT
@@ -582,9 +582,9 @@ WHERE i.tenant_id = 7 AND i.product_id = 101
 GROUP BY i.tenant_id, i.product_id, i.available;
 ```
 
-Kỳ vọng `available=8`, `ordered_quantity=2`, `reconstructed_initial_stock=10`. **Chỉ trong mô hình lab** mọi order đều tương ứng một lần trừ stock từ lượng ban đầu 10; hệ thống thật có nhập hàng, hủy đơn, trả hàng, reservation và nhiều trạng thái khác, nên không được áp dụng công thức này vô điều kiện cho production.
+Expect `available=8`, `ordered_quantity=2`, `reconstructed_initial_stock=10`. **Only in this lab model** does every order correspond to one deduction from initial stock 10; production systems include restocks, cancellations, returns, reservations, and multiple states, so never apply this formula blindly to production.
 
-### 9.5. Kiểm tra các ràng buộc đã được khôi phục
+### 9.5. Verifying Restored Constraints
 
 ```sql
 SELECT
@@ -602,17 +602,17 @@ WHERE conrelid IN (
 ORDER BY table_name, conname;
 ```
 
-`contype` có các mã đại diện cho primary key, unique, foreign key và check constraint; `convalidated` cho biết tình trạng validation của những loại constraint tương ứng. Khi đọc kết quả, phải kiểm tra đủ những constraint cần bảo vệ nghiệp vụ, không chỉ “có một vài dòng trong `pg_constraint`”.
+`contype` identifies primary key, unique, foreign key, and check constraints; `convalidated` reports validation state where applicable. Confirm every required business constraint is present rather than merely seeing “some rows in `pg_constraint`.”
 
-Nếu production phụ thuộc trigger, partial index, expression index, row-level security, extension hoặc role riêng, cần kiểm tra các đối tượng ấy **bằng catalog/query và phép thử đúng chức năng**, không mặc định dump của lab đơn giản đã đại diện đầy đủ.
+If production depends on triggers, partial indexes, expression indexes, Row-Level Security, extensions, or custom roles, verify those explicitly **via catalog queries and behavioral checks** rather than assuming this simple lab dump covers them.
 
-## 10. Kiểm tra constraint bằng hành vi, không làm bẩn target
+## 10. Behavioral Constraint Testing Without Polluting the Target
 
-Một database có bốn bảng và dữ liệu đúng vẫn chưa chứng minh rằng **schema bảo vệ các ghi mới**. Có thể dùng những phép thử negative case trong **target test** để buộc DB thực thi constraint.
+Having four tables and valid rows still does not prove the **schema rejects invalid new writes**. Run negative tests inside **the test target** forcing the DB to enforce constraints.
 
-### 10.1. Thử unique constraint với một subtransaction
+### 10.1. Testing Unique Constraint Inside a Subtransaction
 
-Trong `psql` target:
+In target `psql`:
 
 ```sql
 DO $$
@@ -634,9 +634,9 @@ END
 $$;
 ```
 
-Nếu unique constraint đúng, insert trùng `(tenant_id, request_id)` bị từ chối, nhánh `unique_violation` in `PASS`. Nếu DB bất ngờ chấp nhận, lệnh `RAISE EXCEPTION` làm cả `DO` thất bại và rollback statement, tránh để lại đơn giả. **Không chạy bài test ghi có chủ đích này trên production**.
+If the unique constraint holds, the duplicate `(tenant_id, request_id)` raises `unique_violation` and prints `PASS`. If accepted unexpectedly, `RAISE EXCEPTION` fails the `DO` block and rolls back the statement so no dummy order lingers. **Never run intentional write tests like this against production.**
 
-### 10.2. Thử FK không cho tham chiếu khách hàng không tồn tại
+### 10.2. Testing FK Rejects Nonexistent Customer
 
 ```sql
 DO $$
@@ -658,7 +658,7 @@ END
 $$;
 ```
 
-### 10.3. Thử CHECK không cho tồn kho âm
+### 10.3. Testing CHECK Rejects Negative Stock
 
 ```sql
 DO $$
@@ -677,7 +677,7 @@ END
 $$;
 ```
 
-Cơ chế `BEGIN ... EXCEPTION` trong PL/pgSQL sử dụng phạm vi subtransaction cho những thay đổi đã thực hiện khi xảy ra lỗi. Sau ba phép thử, chạy:
+PL/pgSQL `BEGIN ... EXCEPTION` wraps the inner block in a subtransaction that rolls back on error. Afterward, verify:
 
 ```sql
 SELECT COUNT(*) FROM orders;
@@ -685,25 +685,25 @@ SELECT available FROM inventory
 WHERE tenant_id = 7 AND product_id = 101;
 ```
 
-Kỳ vọng vẫn là **một order và inventory bằng 8**. Cách kiểm tra này có phạm vi tại lab; trong ứng dụng thật, test cần thực hiện bằng repository/JDBC adapter để xác minh cả **SQL được tạo và exception mapping**, không chỉ constraint tại DB.
+Expect **one order and inventory still 8**. This is a lab-scoped check; in real applications, test via repository/JDBC adapters to verify both **generated SQL and exception mapping**, not just DB constraints.
 
-## 11. Kiểm chứng phục hồi ở ranh giới Java/JDBC
+## 11. Verifying Recovery at the Java/JDBC Boundary
 
-Đối với Java service, dữ liệu có trong database không bảo đảm rằng repository có thể đọc nó: có thể sai schema search path, vai trò DB, enum mapping, timezone, migration version hoặc cấu hình kết nối.
+For a Java service, data existing in the database does not guarantee the repository can read it: schema search paths, DB roles, enum mappings, timezones, migration versions, or connection config may break.
 
-### 11.1. Kiểm tra DSN trỏ đúng restore target
+### 11.1. Confirm DSN Points Strictly to the Restore Target
 
-Vì container không mở port ra host, một test runner được gắn cùng Docker network `restorelab-net` có thể kết nối bằng hostname `restorelab-target`:
+Because the container publishes no host ports, a test runner container attached to `restorelab-net` connects using hostname `restorelab-target`:
 
 ```text
 jdbc:postgresql://restorelab-target:5432/lab_target
 ```
 
-Đây là **DSN chỉ có hiệu lực từ container trên cùng mạng Docker**, không phải địa chỉ truy cập từ mọi JVM chạy trên host. Nếu muốn chạy Java trên host, phải có phương án network an toàn riêng; **không dùng JDBC URL của production** rồi đổi mỗi tên database.
+This **DSN works only from containers on that Docker network**, not directly from JVMs on the host. To run Java on the host, configure secure isolated networking; **never take a production JDBC URL** and merely swap the database name.
 
-### 11.2. Kiểm tra dữ liệu bằng JDBC
+### 11.2. Reading Back Data via JDBC
 
-Ví dụ Java tối giản:
+Minimal Java example:
 
 ```java
 public final class RestoreVerification {
@@ -740,67 +740,67 @@ public final class RestoreVerification {
 }
 ```
 
-`Connection` được cung cấp từ một `DataSource` **chỉ kết nối target lab**; imports và runner được lược bỏ để tập trung vào contract. `BigDecimal.compareTo()` được dùng thay cho so sánh string để kiểm tra giá trị số mà không phụ thuộc khác biệt biểu diễn scale ngoài phạm vi mong đợi.
+`Connection` comes from a `DataSource` **pointing exclusively to the lab target**; imports and runner boilerplate are omitted to focus on the contract. `BigDecimal.compareTo()` checks numeric equality without tripping on scale formatting differences outside expected bounds.
 
-### 11.3. Tách test đọc và test ghi
+### 11.3. Separating Read Tests from Write Tests
 
-Nên chạy theo thứ tự:
+Run in sequence:
 
-1. **Read-only verification:** đọc bảng, constraints, dữ liệu mẫu và invariants.
-2. **Controlled-write verification:** dùng một tenant/test ID riêng trong target, thử unique/FK/check hoặc một transaction Java và rollback.
-3. **Post-write verification:** đọc lại bằng transaction mới để xác minh không có partial write.
-4. **Application smoke test:** chạy service trong cấu hình **vô hiệu hóa email, payment, webhook, consumer và scheduler có side effect**, đồng thời chặn egress tới production.
+1. **Read-only verification:** inspect tables, constraints, sample rows, and invariants.
+2. **Controlled-write verification:** use a dedicated test tenant/ID in target, exercise unique/FK/check or a Java transaction, and roll back.
+3. **Post-write verification:** read back from a fresh transaction confirming no partial writes remain.
+4. **Application smoke test:** launch the service with **email, payment, webhook, consumers, and side-effecting schedulers disabled**, and egress to production blocked.
 
-**Không chạy trực tiếp application production config trên database restore chỉ để “thử xem API hoạt động”.** Một outbox event chưa publish trong backup có thể kích hoạt lại notification, charge hoặc đồng bộ sang hệ thống thật khi worker khởi động.
+**Never start a production-configured app against a restored database just to “see if the API works.”** Restored unpublished outbox events can trigger real notifications, charges, or downstream syncs once workers start.
 
-## 12. Đo thời gian phục hồi và phân biệt RTO với thời gian restore
+## 12. Measuring Recovery Time and Distinguishing RTO from Restore Time
 
-Mục tiêu vận hành không chỉ là chạy `pg_restore`. Để đánh giá **Recovery Time Objective (RTO)**, cần đo khoảng thời gian từ lúc sự cố được xác định theo failure model đến khi dịch vụ đạt **tiêu chí phục vụ có thể chấp nhận**.
+Operational success is more than running `pg_restore`. To measure **Recovery Time Objective (RTO)**, measure elapsed time from incident declaration under the failure model until the service satisfies **acceptable serving criteria**.
 
-Ví dụ các mốc thời gian cần ghi:
+Milestones to record:
 
-| Mốc | Sự kiện |
+| Milestone | Event |
 | --- | --- |
-| T0 | Bắt đầu sự cố/diễn tập được công bố |
-| T1 | Xác định và xác thực artifact backup/key/manifest |
-| T2 | Target cô lập đã sẵn sàng |
-| T3 | `pg_restore` hoàn thành không lỗi |
-| T4 | SQL/JDBC correctness checks đều đạt |
-| T5 | Dependencies, migration, quyền, outbox/cache đã được xác minh theo scope |
-| T6 | Dịch vụ đạt acceptance criteria, có thể phục vụ ở chế độ cam kết |
+| T0 | Incident/drill start declared |
+| T1 | Backup artifact, keys, and manifest located and verified |
+| T2 | Isolated target provisioned and ready |
+| T3 | `pg_restore` finishes error-free |
+| T4 | SQL/JDBC correctness checks pass |
+| T5 | Dependencies, migrations, roles, outbox/caches verified per scope |
+| T6 | Service meets acceptance criteria and can serve safely |
 
-**Thời gian chạy `pg_restore`** là `T3-T2`, còn **RTO quan sát** trong kịch bản tương ứng có thể là `T6-T0`. Không nói RTO bằng 30 giây chỉ vì lệnh restore mất 30 giây trong khi validation, khởi động ứng dụng hoặc khôi phục object storage mất thêm 30 phút.
+**`pg_restore` duration** is `T3 - T2`, whereas **observed RTO** in this drill is `T6 - T0`. Never claim a 30-second RTO just because `pg_restore` took 30 seconds while validation, app startup, or object-storage recovery took another 30 minutes.
 
-### 12.1. RPO: bản dump phản ánh tới thời điểm nào?
+### 12.1. RPO: What Point in Time Does the Dump Capture?
 
-**Recovery Point Objective (RPO)** mô tả lượng/mốc dữ liệu được phép mất do một sự cố theo hợp đồng. Một logical dump là ảnh chụp ở thời điểm snapshot của dump; các write đã commit **sau snapshot** không nằm trong archive đó.
+**Recovery Point Objective (RPO)** defines the maximum acceptable data loss measured in time for a failure class. A logical dump captures one snapshot point; writes committed **after the snapshot** do not exist in that archive.
 
-Giả sử:
+Suppose:
 
 ```text
-09:00  pg_dump lấy snapshot S.
-09:05  User đặt đơn B, nhận xác nhận COMMIT.
-09:10  Primary bị mất.
-09:20  Restore chỉ từ dump S.
+09:00  pg_dump captures snapshot S.
+09:05  User places order B and receives COMMIT confirmation.
+09:10  Primary fails.
+09:20  Restore solely from dump S.
 ```
 
-Database phục hồi từ dump S có thể **không chứa đơn B**, dù mọi lệnh restore và consistency check của dữ liệu tại S đều PASS. Đây là **data loss theo mốc khôi phục**, không phải lỗi `pg_restore`. Muốn RPO thấp hơn phải có phương án backup/WAL/replication và recovery phù hợp, không tăng số lần gọi `pg_restore`.
+The database restored from S **will not contain order B**, even though every restore and consistency check for S passes. That is **point-in-time data loss**, not a `pg_restore` bug. Lowering RPO requires WAL/PITR, synchronous/managed replication, and reconciliation against operational ledgers.
 
-### 12.2. Bài lab đã chứng minh được RPO/RTO nào?
+### 12.2. What RPO/RTO Did This Lab Actually Prove?
 
-Lab này có thể đo **thời gian từ lúc bắt đầu restore custom archive đến khi xác minh dữ liệu giả đạt điều kiện**. Nó chưa kiểm tra mất node đang phục vụ, automation failover, archive WAL, remote region, key recovery của production hoặc những write commit **sau dump**. Vì thế báo cáo đúng phải nêu:
+This lab measures **how long it takes to restore a custom archive and verify synthetic data criteria**. It did not test live primary node loss, automated failover, WAL archiving, remote regions, production key recovery, or commits occurring **after the dump**. Reports must state accurately:
 
-> “Custom logical archive đã restore và qua kiểm tra trong lab PostgreSQL 16 cô lập. Thời gian được đo cho quy trình lab. Không có kết luận RPO/RTO production hoặc PITR nếu chưa thử các hệ thống và mốc sự cố đó.”
+> “Custom logical archive restored and passed verification in an isolated PostgreSQL 16 lab. Elapsed time was measured for the lab workflow. No production RPO/RTO or PITR claims apply without testing those specific systems and failure modes.”
 
-Không tạo ra số RPO/RTO giả trong báo cáo. Mọi con số cần đến từ timestamp thực khi diễn tập, kèm định nghĩa rõ thời điểm bắt đầu/kết thúc.
+Never fabricate RPO/RTO numbers in reports. Every figure must trace to real drill timestamps with clear start and end definitions.
 
-## 13. Thử lỗi có kiểm soát: khi restore không thể hoàn tất
+## 13. Controlled Fault Testing: When Restores Cannot Complete
 
-Một bài lab chỉ chạy restore trong điều kiện tốt vẫn chưa đủ. Cần biết **lỗi được phát hiện tại đâu**, **target có bị ảnh hưởng thế nào** và **cách làm lại mà không hủy dữ liệu ngoài phạm vi**.
+Testing only happy-path restores is insufficient. You need to know **where failures surface**, **how the target is affected**, and **how to retry without damaging unrelated data**.
 
-### 13.1. Thử restore lần hai trên cùng target test
+### 13.1. Attempting a Second Restore on the Same Test Target
 
-Sau khi restore lần đầu đã thành công, **không nên chạy lại** lệnh `pg_restore` lên cùng database có các bảng. Trong lab, có thể chủ động kiểm tra khả năng phát hiện sai thao tác bằng cách lặp lệnh restore với `--single-transaction --exit-on-error` **chỉ trên target thử nghiệm**:
+Once the first restore succeeds, **you must not blindly rerun** `pg_restore` against the same populated database. In the lab, you can deliberately test detection of operator error by repeating the command with `--single-transaction --exit-on-error` **on the test target only**:
 
 ```powershell
 docker exec restorelab-target pg_restore `
@@ -813,66 +813,66 @@ docker exec restorelab-target pg_restore `
   /tmp/restorelab_source.dump
 ```
 
-Kỳ vọng PostgreSQL/`pg_restore` báo lỗi vì bảng hoặc đối tượng đã tồn tại; exit code **khác `0`** và transaction restore bị rollback theo semantics tương ứng. Sau đó vẫn phải kiểm tra lại bốn bảng và dữ liệu gốc. **Không “sửa” lỗi bằng `--clean` ngay**, vì `--clean` yêu cầu xóa đối tượng hiện có; trong production, phải chứng minh target được phép phá bỏ và có đường khôi phục nếu nhầm.
+PostgreSQL/`pg_restore` should fail because tables/objects already exist, returning a **non-zero** exit code and rolling back the restore transaction per semantics. Verify afterward that the four tables and original data remain untouched. **Do not reflexively “fix” this with `--clean`**, because `--clean` drops existing objects; in production, you must confirm the target is disposable and backed up first.
 
-Thử nghiệm này phát hiện một sai sót vận hành đơn giản: restore script không có **preflight target trống/đúng môi trường** và có thể bị chạy hai lần. Bài lab nhỏ không tái hiện mọi rủi ro restore trên database thật có hàng trăm object hoặc extension.
+This test catches a common operational gap: restore scripts lacking a **preflight empty-target/environment check** that get invoked twice. Note that this tiny lab does not capture all risks of large production databases with hundreds of objects and extensions.
 
-### 13.2. Khi archive thiếu, hỏng hoặc có checksum sai
+### 13.2. Missing, Corrupted, or Checksum-Mismatched Archives
 
-Những trường hợp cần thử trong môi trường tách biệt:
+Faults to test in isolated environments:
 
-| Fault | Tín hiệu cần kiểm tra | Phản ứng đúng |
+| Fault | Signal to Check | Correct Response |
 | --- | --- | --- |
-| File không tồn tại | `docker cp`, `pg_restore` không đọc được path | Dừng, kiểm tra artifact/đường dẫn, không tự chọn file gần tên |
-| Checksum khác manifest | SHA-256 không khớp | Cách ly artifact, tìm nguồn checksum đúng, không restore tiếp |
-| File bị truncate/corrupt | `pg_restore -l` hoặc restore báo lỗi | Đánh dấu backup không dùng được, tìm artifact tốt khác |
-| Dump không chứa bảng bắt buộc | TOC/verification thiếu object | Xác định dump scope/filter; không ghi backup verified |
-| Quyền/role không phù hợp | Lỗi permission/owner/extension | Phục hồi globals và quyền có kế hoạch, không mở superuser tùy tiện |
-| Database target không trống | `relation already exists` | Kiểm tra target; tạo target mới nếu cần, không xóa nhầm |
-| Target hết dung lượng | Restore fail khi ghi dữ liệu/WAL/index | Điều tra capacity, không tự xem restore đã hoàn tất |
-| Phiên bản/extension khác | Lỗi DDL/type/function/collation | Phục hồi stack tương thích hoặc có kế hoạch migration rõ |
+| Missing file | `docker cp`/`pg_restore` cannot open path | Stop, verify artifact/path; never guess similarly named files |
+| Manifest checksum mismatch | SHA-256 differs | Quarantine artifact, locate valid source; do not restore |
+| Truncated/corrupted file | `pg_restore -l` or restore fails | Mark artifact unusable; pull another verified backup |
+| Dump missing required table | TOC/verification lacks object | Audit dump scope/filters; never mark backup verified |
+| Role/privilege mismatch | Permission/owner/extension errors | Restore globals and grants intentionally; never grant superuser blindly |
+| Non-empty target DB | `relation already exists` | Inspect target; provision a fresh target instead of wiping blindly |
+| Target out of disk space | Restore fails writing data/WAL/indexes | Resolve capacity; never treat partial restore as done |
+| Version/extension mismatch | DDL/type/function/collation errors | Provision compatible stack or execute tested migration plan |
 
-**Không phá hỏng file backup duy nhất để thử lỗi**. Nếu muốn thử corruption, tạo một **bản sao dữ liệu lab** riêng và một restore target mới, thay đổi bản sao ấy có kiểm soát rồi xác minh hệ thống phát hiện lỗi; giữ nguyên artifact chuẩn để kiểm tra rollback. Những thử nghiệm ở đây phải tách khỏi production và không được làm mất backup thật.
+**Never corrupt your only valid backup artifact to test failures.** To test corruption, copy the lab file to a separate test artifact and fresh target, alter the copy in a controlled way, and verify failure detection while keeping the clean artifact intact. Keep all such tests completely separate from production and real backups.
 
-### 13.3. Restore lỗi giữa chừng: vì sao mã thoát quan trọng?
+### 13.3. Mid-Restore Failures: Why Exit Codes Matter
 
-Nếu chạy `pg_restore` mà **không dừng khi lỗi**, tool có thể tiếp tục nạp các object khác rồi thông báo một số lỗi ở cuối. Database đích có thể có **schema/data một phần** mà người vận hành nhầm là hoàn tất.
+If `pg_restore` runs **without stopping on errors**, it can continue loading later objects and print errors at the end. The target database ends up with **partial schema/data** that an operator might mistake for complete.
 
-Trong lab này, `--exit-on-error` cùng `--single-transaction` làm quy trình nhỏ dễ diễn giải hơn. Với restore production rất lớn, có thể phải dùng phương thức nhiều pha, restore song song và checkpoint; khi đó phải quản lý rõ:
+In this lab, `--exit-on-error` with `--single-transaction` makes small restores clean to reason about. Large production restores often use multi-phase, parallel restores with checkpoints; there you must explicitly track:
 
-1. Mỗi pha đã hoàn tất hay chưa.
-2. Object nào có thể được phục hồi lại an toàn.
-3. Có dữ liệu nào bị nạp hai lần không.
-4. Có cần xóa target thất bại và tạo lại từ đầu không.
-5. Bao giờ đạt acceptance criteria mới mở traffic.
+1. Whether each phase completed cleanly.
+2. Which objects can be safely re-run.
+3. Whether any data risked double-loading.
+4. Whether to discard the failed target and rebuild from scratch.
+5. When acceptance criteria pass before opening traffic.
 
-**Khôi phục một phần không đồng nghĩa một hệ thống có thể phục vụ một phần an toàn**. Nếu ranh giới transaction/domain liên quan nhiều bảng, trả dữ liệu trong trạng thái chưa kiểm chứng có thể làm hỏng nghiệp vụ.
+**A partially restored database does not mean a partially safe service.** Cross-table transaction/domain boundaries served from unverified partial state corrupt business integrity.
 
-### 13.4. Khả năng phục hồi phụ thuộc quyền và khóa
+### 13.4. Recoverability Depends on Privileges and Keys
 
-Một archive được mã hóa ở tầng backup repository có thể không thể giải mã khi disaster xảy ra, dù file còn nguyên. Cần kiểm tra:
+An encrypted archive in backup storage can become unreadable during a disaster even if every byte survives. Verify:
 
-- Kho khóa (KMS/HSM) và quyền sử dụng khóa khi primary account/region không hoạt động.
-- Credentials và IAM role cho **restore target**, không phải copy secrets production vào script lab.
-- Phụ thuộc extension, schema owner, role và GRANT sau restore.
-- Chứng chỉ TLS, cấu hình networking và DNS cho ứng dụng sau khôi phục.
-- Quy trình xoay khóa hoặc thu hồi credential khi môi trường phục hồi kết thúc.
+- Key stores (KMS/HSM) and decryption access when the primary account or region is down.
+- Credentials and IAM roles tailored for the **restore target**, never copying production secrets into lab scripts.
+- Extensions, schema owners, roles, and `GRANT`s post-restore.
+- TLS certificates, networking, and DNS for restored applications.
+- Key rotation or credential revocation once drills conclude.
 
-Backup cần **bảo mật như dữ liệu gốc**. Sao lưu vào một bucket công khai hoặc tạo bản copy không mã hóa ở máy cá nhân để “tiện kiểm thử” là một lỗi an toàn dữ liệu.
+Backups need **the same security classification as source data**. Dropping dumps into public buckets or unencrypted laptops for “convenience” is a serious data-security violation.
 
-## 14. Bài mở rộng: kiểm tra mốc snapshot và dữ liệu sau backup
+## 14. Extended Lab: Verifying Snapshot Points and Post-Backup Writes
 
-Phần này nhằm chứng minh **logical backup không bao trùm các write xảy ra sau snapshot**. Thực hiện **chỉ với dữ liệu giả**, sau khi đã có archive chuẩn từ bước 6.
+This exercise proves **logical backups omit writes occurring after the snapshot**. Run **only with synthetic data**, after creating the clean archive in step 6.
 
-### 14.1. Thêm một giao dịch sau khi tạo backup
+### 14.1. Executing a Transaction After Taking the Backup
 
-Trên **source lab**, mở `psql`:
+On **lab source**, open `psql`:
 
 ```powershell
 docker exec -it restorelab-source psql -U labuser -d lab_source
 ```
 
-Sau đó thực hiện:
+Run:
 
 ```sql
 BEGIN;
@@ -900,11 +900,11 @@ VALUES
 COMMIT;
 ```
 
-Nếu source seed và transaction trên thành công, **source mới** có hai orders, tồn kho `7` và hai outbox events. Nhưng archive **đã tạo trước đó** vẫn chứa một order, tồn kho `8` và một outbox event.
+With the original seed and this transaction committed, the **source** now has two orders, inventory `7`, and two outbox events. Yet the **earlier archive** still holds one order, inventory `8`, and one outbox event.
 
-### 14.2. So sánh lại source và target
+### 14.2. Comparing Source and Target Again
 
-Chạy ở cả hai database:
+Run on both databases:
 
 ```sql
 SELECT COUNT(*) AS orders FROM orders;
@@ -914,231 +914,231 @@ FROM inventory
 WHERE tenant_id = 7 AND product_id = 101;
 ```
 
-| Nguồn | Orders | Outbox | Inventory |
+| Source | Orders | Outbox | Inventory |
 | --- | ---: | ---: | ---: |
-| Source **sau** giao dịch bổ sung | 2 | 2 | 7 |
-| Target restore từ dump **trước** giao dịch bổ sung | 1 | 1 | 8 |
+| Source **after** extra transaction | 2 | 2 | 7 |
+| Target restored from dump **before** extra transaction | 1 | 1 | 8 |
 
-Sự khác biệt này là **đúng theo phạm vi snapshot**. Không được “sửa” bằng cách copy vài dòng sau này sang target rồi tuyên bố logical dump tự có RPO bằng không. Trong production, nếu bản ghi sau snapshot đã được xác nhận với người dùng, chúng cần cơ chế phục hồi/đối chiếu phù hợp với RPO: WAL/PITR, replication protocol, operation ledger hoặc phương án đã được phê duyệt.
+This divergence is **expected for the snapshot boundary**. Never “fix” it by copying a few trailing rows to the target and claiming logical dumps give zero RPO. In production, acknowledged post-snapshot writes require RPO-aligned recovery/reconciliation: WAL/PITR, replication protocols, operation ledgers, or approved repair workflows.
 
-### 14.3. Vì sao dump mới không thay thế bản cũ một cách vô thức?
+### 14.3. Why Shouldn't a New Dump Silently Overwrite the Old One?
 
-Nếu sau giao dịch bổ sung ta tạo một archive mới, nó có mốc dữ liệu khác. Để so sánh có ý nghĩa, phải ghi manifest riêng cho từng artifact. **Không overwrite file dump chuẩn đang dùng cho bài test snapshot cũ** nếu muốn chứng minh dữ liệu có thể mất giữa các điểm sao lưu.
+If you take a new archive after the extra transaction, it represents a different point in time. Keep separate manifests per artifact for valid comparisons. **Never overwrite the baseline dump file used for the snapshot test** when demonstrating potential data loss between backup points.
 
-## 15. Khi cần physical restore hoặc PITR: quy trình khác hoàn toàn
+## 15. When Physical Restore or PITR Is Required: A Completely Different Workflow
 
-Nếu yêu cầu phục hồi tới **một thời điểm trước khi xóa nhầm dữ liệu**, custom-format `pg_dump` không phải công cụ phù hợp cho việc replay WAL tới một mốc cụ thể. PostgreSQL physical recovery sử dụng **base backup và các WAL segment cần thiết**; mục tiêu khôi phục, timeline và cấu hình server đều quan trọng.
+To recover to **a moment right before an accidental deletion**, custom-format `pg_dump` cannot replay WAL to a target timestamp. PostgreSQL physical recovery uses a **physical base backup and continuous WAL segments**; recovery targets, timelines, and server configuration are all critical.
 
-### 15.1. Mô hình một bài diễn tập PITR
+### 15.1. Model of a PITR Drill
 
 ```mermaid
 flowchart LR
-    A["Primary PostgreSQL\nđang ghi WAL"] --> B["Physical base backup"]
-    A --> C["WAL archive liên tục"]
-    B --> D["Restore target cô lập"]
+    A["Primary PostgreSQL\nwriting WAL"] --> B["Physical base backup"]
+    A --> C["Continuous WAL archive"]
+    B --> D["Isolated restore target"]
     C --> D
-    D --> E["Replay WAL tới restore target"]
+    D --> E["Replay WAL to restore target"]
     E --> F["Verification + timeline + SQL assertions"]
     F --> G["Acceptance / report"]
 ```
 
-Một test PITR có thể dùng các mốc:
+A PITR test timeline:
 
 ```text
-T0  Physical base backup bắt đầu/hoàn tất theo công cụ.
-T1  Commit một bản ghi canary giả.
-T2  Thực hiện một DELETE sai trong môi trường test.
-T3  Stop nguồn/giả lập mất database.
-T4  Restore base backup + WAL tới mốc ngay trước DELETE.
+T0  Physical base backup starts/completes per backup tool.
+T1  Commit a synthetic canary record.
+T2  Execute an erroneous DELETE in test environment.
+T3  Stop source / simulate database loss.
+T4  Restore base backup + WAL to moment immediately before DELETE.
 T5  Query target:
-      - Canary đã commit ở T1 có mặt nếu mốc WAL bao gồm nó.
-      - DELETE tại T2 chưa được áp dụng nếu target ở trước nó.
-      - Schema/constraints và ứng dụng đủ điều kiện phục vụ.
+      - Canary committed at T1 is present if covered by WAL target.
+      - DELETE at T2 is absent if target precedes it.
+      - Schema/constraints and app pass readiness checks.
 ```
 
-**Một bản dump `-Fc` không mang theo lịch sử WAL đủ để thực hiện quy trình này.** Không chạy `pg_restore` trên thư mục `PGDATA` của physical backup; và không copy live `PGDATA` bằng thao tác file không có protocol/snapshot nhất quán rồi coi đó là base backup hợp lệ.
+**A `-Fc` dump carries no WAL history for this process.** Never run `pg_restore` against a physical `PGDATA` directory, and never copy a live `PGDATA` via plain file copy without a consistent backup protocol/snapshot and call it a valid base backup.
 
-### 15.2. Những phần phải cấu hình trước khi chạy PITR thật
+### 15.2. Prerequisites Before Running Real PITR
 
-Một môi trường PITR riêng cần:
+A dedicated PITR setup needs:
 
-1. Backup vật lý được tạo bằng phương pháp PostgreSQL/backup tool hỗ trợ, có manifest/checksum và khả năng đọc lại.
-2. Cấu hình **WAL archiving** và kiểm tra chuỗi segment không có lỗ hổng cần thiết.
-3. Chọn **recovery target** theo time/transaction ID/LSN hoặc cách phù hợp với phiên bản, cùng timeline.
-4. Quy trình tạo/khởi động **data directory target riêng**, không làm hỏng source.
-5. Cấu hình recovery hiện đại theo phiên bản PostgreSQL, ví dụ signal file và các tham số recovery liên quan thay vì hướng dẫn lỗi thời.
-6. Khóa/mã hóa, credentials, file permissions, tablespace mapping và extension cần thiết.
-7. Kiểm tra dữ liệu sau replay và hướng xử lý khi recovery target không đạt.
+1. Physical backups taken via PostgreSQL/supported backup tooling with manifests, checksums, and readability verified.
+2. **WAL archiving** configured and verified to have no gaps.
+3. Explicit **recovery target** (timestamp, transaction ID, or LSN per version) and timeline handling.
+4. Procedures to provision/start an **isolated target data directory** without touching the source.
+5. Modern recovery settings matching your PostgreSQL version (e.g., signal files and recovery parameters rather than obsolete `recovery.conf` guides).
+6. Encryption keys, credentials, file permissions, tablespace mappings, and required extensions.
+7. Post-replay data validation and fallback handling if the recovery target isn't reached.
 
-Trong PostgreSQL hiện đại, cấu hình recovery đã thay đổi so với các phiên bản cũ: không nên sao chép máy móc hướng dẫn `recovery.conf` của PostgreSQL đời trước. Việc chọn thời điểm khôi phục cũng phải tính timezone, đồng hồ giữa các nút, transaction commit boundary và khả năng **mốc thời gian không định danh chính xác một business event**.
+Modern PostgreSQL changed recovery configuration relative to legacy releases: never blindly copy outdated `recovery.conf` snippets. Choosing a timestamp target also requires accounting for timezones, clock skew across nodes, transaction commit boundaries, and the fact that **a wall-clock timestamp does not cleanly pinpoint a single business event**.
 
-### 15.3. Một sự cố xóa nhầm cần chọn recovery strategy
+### 15.3. Choosing a Recovery Strategy for Accidental Deletions
 
-Nếu primary vẫn đang phục vụ nhiều giao dịch mới sau khi có một DELETE sai, restore cả database về trước DELETE có thể làm **mất những thay đổi hợp lệ sau đó**. Các hướng xử lý có thể bao gồm:
+If the primary kept serving valid transactions after a bad `DELETE`, restoring the entire primary to before the `DELETE` **discards all valid writes afterward**. Alternatives include:
 
-- Restore PITR vào **database cô lập** để trích xuất và đối chiếu tập bản ghi bị xóa, rồi thực hiện repair có kiểm soát lên hệ thống đang phục vụ.
-- Nếu cần rollback toàn bộ hệ thống, công bố RPO và phạm vi dữ liệu bị mất rồi thực hiện cutover theo runbook.
-- Giữ hệ thống ở chế độ read-only/degraded khi chưa thể bảo đảm consistency.
+- Restore PITR into an **isolated database** to extract and reconcile the deleted rows, then apply a controlled repair to the live system.
+- If full rollback is necessary, announce the RPO and data-loss scope and execute cutover per runbook.
+- Keep the system in read-only or degraded mode until consistency is verified.
 
-**Không restore trực tiếp đè primary đang nhận ghi** chỉ vì một lệnh DELETE nhầm. Restore cô lập cho phép điều tra nguồn dữ liệu quá khứ mà không tự động xóa những ghi mới hợp lệ.
+**Never overwrite a live write-accepting primary** just because of one bad `DELETE`. Isolated restores let you investigate historical state without wiping newer valid writes.
 
-### 15.4. RPO bằng không cần contract riêng
+### 15.4. Zero RPO Requires Its Own Contract
 
-Synchronous replication, WAL durability và failover orchestration có thể làm giảm cửa sổ mất dữ liệu, nhưng **RPO=0** chỉ đúng cho những loại sự cố, chính sách ACK và topology cụ thể. Một physical base backup thành công không tự đồng nghĩa mất primary rồi vẫn giữ tất cả write đã ACK tới thời điểm mới nhất.
+Synchronous replication, WAL durability, and failover orchestration shrink data-loss windows, yet **RPO=0** holds only under specific failure classes, ACK policies, and topologies. Having a physical base backup never automatically guarantees surviving primary loss with every ACKed write intact.
 
-## 16. Khôi phục database xong: còn những thành phần nào cần đối chiếu?
+## 16. After Database Restore: What Else Must Be Reconciled?
 
-Lab chỉ có bốn bảng, nhưng một ứng dụng Java thật thường có nhiều bản sao và thành phần bên ngoài. Sau restore, mỗi thành phần có thể ở **một mốc thời gian khác nhau**:
+This lab uses only four tables, while real Java applications span many stores and external systems. Post-restore, each component may sit at a **different point in time**:
 
 ```text
-PostgreSQL primary restored:   snapshot S
-PostgreSQL replica:            không tự khớp với instance mới
-Outbox events:                 trạng thái trong snapshot S
-Message broker:                có thể đã xử lý sự kiện sau S
-Search index:                  có thể chứa dữ liệu mới hơn S
-Redis cache:                   có thể giữ key/version trước hoặc sau S
-Object storage:                có thể chứa file tạo sau S
-Payment provider:              giao dịch ngoài DB vẫn đã xảy ra
-Application config/secrets:    có thể khác tại thời điểm S
+Restored PostgreSQL primary:   snapshot S
+PostgreSQL replica:            does not automatically match new primary
+Outbox events:                 state as of snapshot S
+Message broker:                may have already processed events after S
+Search index:                  may contain data newer than S
+Redis cache:                   may hold keys/versions from before or after S
+Object storage:                may contain files uploaded after S
+Payment provider:              external transactions still occurred
+Application config/secrets:    may differ from snapshot S time
 ```
 
-**Không được dùng “DB restore thành công” làm tín hiệu tự động mở lại mọi consumer, scheduler hoặc API ghi.** Một outbox event được restore về `published_at IS NULL` có thể đã **được publish thật** trước sự cố nhưng trạng thái mark-sent nằm sau snapshot S; khi worker chạy lại, broker có thể nhận một event trùng. Consumer phải idempotent, hoặc phải đối chiếu với hệ thống đích trước khi kích hoạt lại.
+**Never treat “DB restore succeeded” as a green light to blindly turn on every consumer, scheduler, and write API.** An outbox row restored with `published_at IS NULL` may have **already been published** before the outage while its mark-sent update happened after snapshot S; restarting the worker sends a duplicate event. Consumers must be idempotent, or reconciled against downstream systems before re-enabling.
 
-### 16.1. Ma trận phục hồi theo thành phần
+### 16.1. Component-by-Component Recovery Matrix
 
-| Thành phần | Câu hỏi sau restore | Phương án kiểm tra/repair |
+| Component | Post-Restore Question | Verification / Repair Plan |
 | --- | --- | --- |
-| Database primary | Bảng/index/constraint, write đã ACK và transaction cuối có đúng RPO? | Schema validation, SQL/JDBC queries, log/ledger đối chiếu |
-| Read replicas | Có đi theo primary mới, đúng timeline/LSN không? | Rebuild/reattach theo quy trình HA, đo replay lag |
-| Redis/cache | Có key cũ hơn DB hoặc cache entry từ đời dữ liệu khác không? | Invalidate/rebuild, version barrier, TTL/freshness contract |
-| Search/read model | Có event sau S bị bỏ sót hoặc bản cũ được replay? | Rebuild từ authoritative source + CDC/offset đối chiếu |
-| Message broker | Những event nào đã ACK và consumer đã áp dụng? | Event ID, inbox/outbox, lag/offset và reconciliation |
-| Payment/email/đối tác | Những side effect nào xảy ra sau S mà DB không còn lưu? | Tra cứu theo operation ID ở provider, không retry mù |
-| Object storage | File nào tồn tại nhưng DB không tham chiếu, hoặc DB tham chiếu file mất? | Manifest object IDs, checksums, version/generation |
-| Dữ liệu đã yêu cầu xóa | Restore từ snapshot cũ có hồi sinh thông tin? | Deletion ledger ngoài restore point + replay trước go-live |
-| Schema/code | Binary đang deploy có hiểu restored schema không? | Migration compatibility, smoke tests với side effects bị chặn |
-| Security | Role, GRANT, RLS, keys và tenant boundaries còn đúng? | Test bằng principal có quyền tương đương production |
+| Database primary | Are tables/indexes/constraints, ACKed writes, and last tx within RPO? | Schema checks, SQL/JDBC queries, ledger reconciliation |
+| Read replicas | Are they following the new primary on the right timeline/LSN? | Rebuild/reattach per HA runbook; measure replay lag |
+| Redis/cache | Are keys older than DB or left from a different timeline? | Invalidate/rebuild, version barriers, TTL/freshness policy |
+| Search/read models | Were post-S events missed or stale events replayed? | Rebuild from authoritative source + reconcile CDC/offsets |
+| Message broker | Which events were ACKed and applied by consumers? | Event IDs, inbox/outbox, lag/offsets, reconciliation |
+| Payments/emails/partners | Which external side effects occurred after S that DB forgot? | Query provider by operation ID; never retry blindly |
+| Object storage | Which files exist unreferenced by DB, or vice versa? | Manifest object IDs, checksums, versions/generations |
+| Erasure requests | Did restoring an older snapshot resurrect deleted user data? | External deletion ledger + replay before go-live |
+| Schema/code | Does the deployed binary match the restored schema? | Migration compatibility and side-effect-disabled smoke tests |
+| Security | Are roles, `GRANT`s, RLS, keys, and tenant boundaries intact? | Test using production-equivalent principals |
 
-### 16.2. Event và payment không thể “rollback theo backup”
+### 16.2. Events and Payments Never “Roll Back with Backup”
 
-Giả sử ở T1 người dùng đã thanh toán thành công, còn snapshot S ở T0 chỉ chứa order `PENDING`. Restore DB về S **không hoàn tác khoản charge ở payment provider**. Nếu application nhìn `PENDING` rồi tự charge lại với operation ID mới, người dùng có thể bị tính hai lần.
+Suppose a user paid successfully at T1, while snapshot S from T0 still shows the order `PENDING`. Restoring the DB to S **does not refund the charge at the payment provider**. If the app sees `PENDING` and re-charges with a new operation ID, the customer gets double-charged.
 
-Vì thế cần:
+Therefore you need:
 
-1. Một mã operation/payment ổn định và cơ chế tra cứu trạng thái provider.
-2. Reconciliation giữa DB phục hồi, payment provider và các bản ghi giao dịch được giữ độc lập.
-3. Bước repair có audit, phân biệt `CHARGED`, `UNKNOWN`, `REFUND_PENDING` và các trạng thái thật.
-4. Không gửi email hoặc webhook từ outbox phục hồi nếu chưa xác định nó có được gửi trước S hay không; nếu gửi lại thì consumer/recipient phải có semantics chấp nhận trùng.
+1. Stable operation/payment IDs and provider status lookup mechanisms.
+2. Reconciliation across the restored DB, payment provider, and independent transaction logs.
+3. Audited repair steps distinguishing `CHARGED`, `UNKNOWN`, `REFUND_PENDING`, and real states.
+4. No sending emails or webhooks from restored outboxes without confirming prior dispatch or ensuring downstream duplicate tolerance.
 
-Restore là quá trình **khôi phục một trạng thái nguồn** chứ không làm thời gian của mọi external system quay về cùng lúc.
+Restoring **recovers one source's state**—it does not rewind clocks across external systems.
 
-### 16.3. Restore cũ và yêu cầu xóa dữ liệu
+### 16.3. Old Restores and Data-Deletion Obligations
 
-Một customer đã được xóa khỏi production sau snapshot S có thể xuất hiện lại ở database phục hồi từ S. Với hệ thống có nghĩa vụ xóa, cần **deletion ledger hoặc workflow điều phối độc lập với restore point**, để:
+A customer deleted from production after snapshot S can reappear when restoring S. Systems with deletion obligations need a **deletion ledger or workflow independent of restore points** to:
 
-- Lấy các yêu cầu xóa được chấp nhận sau S.
-- Tái áp dụng xóa/ẩn danh theo scope và retention/legal hold đúng.
-- Làm sạch hoặc rebuild cache/search/analytics có bản cũ.
-- Kiểm tra không còn phục vụ dữ liệu đã xóa trước khi mở traffic.
+- Fetch erasure requests accepted after S.
+- Re-apply deletions/anonymization per scope and legal-hold rules.
+- Purge or rebuild caches/search/analytics holding old copies.
+- Verify no erased data is served before opening traffic.
 
-Một câu `SELECT COUNT(*)` khớp với backup S chưa đủ để xác nhận môi trường được phép phục vụ ở thời điểm hiện tại.
+`SELECT COUNT(*)` matching backup S does not make the restored environment legally or operationally ready to serve traffic.
 
-## 17. Security gate trước khi cho ứng dụng truy cập target
+## 17. Security Gate Before Giving Applications Target Access
 
-Một restore target là **bản sao dữ liệu**, vì vậy phải được bảo vệ ít nhất theo mức phù hợp với dữ liệu gốc. Trong lab dùng dữ liệu giả, nhưng mô hình vận hành nên có các lớp kiểm tra:
+A restore target is a **copy of data**, requiring protection at least commensurate with the source. This lab uses synthetic data, yet real operations enforce layered controls:
 
-### 17.1. Cô lập nguồn side effect
+### 17.1. Isolating Side-Effect Sinks
 
 ```text
 Restore target
-   ├── SQL/JDBC read-only verifier     → được phép
-   ├── Controlled write tests          → chỉ với dữ liệu giả / tenant test
-   ├── Web API smoke test              → side effects disabled
-   ├── Outbox publisher                → không được tự gửi production
-   ├── Email/payment/notification      → network policy chặn production
-   ├── Scheduler, batch, migration     → không tự khởi động
-   └── Admin/debug endpoints           → chỉ người có thẩm quyền
+   ├── Read-only SQL/JDBC verifier     → allowed
+   ├── Controlled write tests          → synthetic data / test tenants only
+   ├── Web API smoke tests             → side effects disabled
+   ├── Outbox publisher                → blocked from production sinks
+   ├── Email/payment/notifications     → network policy blocks production
+   ├── Schedulers, batches, migrations → do not auto-start
+   └── Admin/debug endpoints           → authorized operators only
 ```
 
-Không chỉ dựa vào một biến cấu hình `SEND_EMAIL=false` để bảo vệ production nếu container vẫn có credentials và network egress tới provider. Với dữ liệu nhạy cảm, cần thêm **network isolation, IAM separation và test credential riêng**. Sau khi restore, **không khởi động service đầy đủ** cho tới khi đã xác minh cấu hình không trỏ ngược về các sink thật.
+Never rely solely on a flag like `SEND_EMAIL=false` to protect production if containers still hold live credentials and network egress to providers. For sensitive data, enforce **network isolation, IAM separation, and distinct test credentials**. Never start full services post-restore until verifying config cannot reach live sinks.
 
-### 17.2. Phân quyền và RLS
+### 17.2. Authorization and RLS
 
-Trong lab, `--no-owner --no-privileges` giúp restore với một role riêng; đây là thao tác tiện cho thử nghiệm, không có nghĩa quyền production đã được khôi phục. Một application có Row-Level Security, nhiều role và tenant boundary cần:
+In this lab, `--no-owner --no-privileges` simplifies restoring under one role; that does not mean production permissions were restored. Applications using Row-Level Security, multiple roles, and tenant isolation must:
 
-- Tạo/restore roles và GRANT theo kịch bản được phép.
-- Xác minh `ALTER ROLE`, `search_path`, default privileges và các extension cần thiết.
-- Chạy SQL/integration test dưới **role ứng dụng bình thường**, không chỉ superuser.
-- Kiểm tra tenant A không đọc/sửa/xóa dữ liệu tenant B khi trùng local ID.
-- Bảo đảm một principal dùng cho verification có đủ quyền phân biệt **“không tồn tại”** với **“không nhìn thấy vì quyền”**.
+- Recreate/restore roles and `GRANT`s per approved design.
+- Verify `ALTER ROLE`, `search_path`, default privileges, and extensions.
+- Run SQL/integration tests under the **normal application role**, not just superuser.
+- Verify tenant A cannot read/edit/delete tenant B rows even with matching local IDs.
+- Ensure verification principals can distinguish **“does not exist”** from **“hidden by privileges.”**
 
-Không dùng một role toàn quyền duy nhất cho mọi service chỉ vì restore test pass với superuser.
+Never deploy a single all-powerful role across services just because restore checks passed as superuser.
 
-### 17.3. Backup secret và file system
+### 17.3. Backup Secrets and Filesystem Hygiene
 
-Một logical dump thường chứa dữ liệu ở dạng có thể khôi phục lại nguyên gốc. Nếu archive không được mã hóa ở tầng file hoặc repository, người có quyền đọc file có thể truy xuất nội dung. Vì thế trong production:
+Logical dumps normally hold data in recoverable plaintext form. Without encryption at the file or repository level, anyone with file read access sees everything. In production:
 
-- Bảo vệ encryption at rest/in transit, key references và quyền giải mã.
-- Giới hạn quyền tạo/copy/download backup, ghi audit và expiration.
-- Không gắn backup thật vào ticket, chat hoặc repository source code.
-- Quản lý backup copy trong CI, workspace tạm, shell history và log.
-- Dọn môi trường sau diễn tập theo retention, **không xóa nhầm backup đang dùng cho phục hồi thật**.
+- Enforce encryption at rest and in transit, key references, and decryption controls.
+- Restrict who can create, copy, or download backups, with auditing and expirations.
+- Never attach real backups to tickets, chats, or source repositories.
+- Control copies across CI workspaces, temp folders, shell history, and logs.
+- Clean up drill environments per retention policies—**never accidentally delete live recovery backups**.
 
-Checksum không thay thế encryption; mã hóa không thay thế tính nhất quán; và thành công về mặt kỹ thuật không thay thế quyền sử dụng dữ liệu trong môi trường thử nghiệm.
+Checksums do not replace encryption; encryption does not replace consistency; and technical restore success does not grant permission to inspect sensitive data in lower environments.
 
-## 18. Runbook ngắn: từ nhận backup đến xác nhận phục hồi
+## 18. Short Runbook: From Receiving Backup to Verified Recovery
 
-Một quy trình có thể dùng cho những lần diễn tập sau:
+A repeatable drill workflow:
 
-**Pha A — Preflight**
+**Phase A — Preflight**
 
-1. Xác nhận yêu cầu khôi phục, failure model, RPO/RTO, owner và thời điểm.
-2. Xác định **chính xác** backup artifact, source, snapshot point, checksum và phạm vi dữ liệu.
-3. Kiểm tra quyền truy cập, key, credentials, storage capacity và tool/DB versions.
-4. Tạo target độc lập có khả năng ghi, nhưng **không kết nối hệ thống production**.
-5. Tắt worker, scheduler, webhook, email/payment và mọi side effect không phục vụ verification.
+1. Confirm recovery scope, failure model, RPO/RTO, owner, and timeline.
+2. Identify **exact** backup artifact, source, snapshot point, checksum, and coverage.
+3. Verify access rights, keys, credentials, disk capacity, and tool/DB versions.
+4. Provision an isolated writable target **disconnected from production**.
+5. Disable workers, schedulers, webhooks, email/payment integrations, and non-verification side effects.
 
-**Pha B — Restore**
+**Phase B — Restore**
 
-1. Xác minh checksum/cấu trúc archive và trạng thái target trống.
-2. Thực hiện restore bằng đúng công cụ cho định dạng backup (logic hoặc vật lý).
-3. Kiểm tra exit code; khi lỗi, giữ log và phân tích, không ghi nhận success.
-4. Kiểm tra schema, tables, constraints, ownership/GRANT và những object phụ thuộc.
-5. Đọc các business records bằng nguồn authoritative, chạy invariant và ứng dụng verifier.
+1. Verify artifact checksum/structure and confirm target is empty.
+2. Execute restore using the proper tool for the format (logical or physical).
+3. Check exit code; on any error, preserve logs and investigate rather than logging success.
+4. Verify schemas, tables, constraints, ownership/`GRANT`s, and dependent objects.
+5. Query business records authoritatively, checking invariants and running verification adapters.
 
-**Pha C — Reconcile & accept**
+**Phase C — Reconcile & Accept**
 
-1. Đối chiếu những write đã được ACK quanh mốc backup/restore, tính mất dữ liệu theo RPO.
-2. Kiểm tra outbox, broker, cache, search, object storage, payment và deletion ledger.
-3. Thực hiện application smoke tests **chỉ ở chế độ vô hiệu hóa side effect thật**.
-4. Ghi RTO quan sát đến lúc đạt acceptance criteria, không chỉ thời gian chạy `pg_restore`.
-5. Nếu chưa đạt: giữ target cô lập/degraded, mở incident/repair với owner; **không tuyên bố đã phục hồi hoàn toàn**.
+1. Reconcile writes ACKed around backup/restore time; measure loss against RPO.
+2. Inspect outbox, broker, cache, search, object storage, payments, and deletion ledgers.
+3. Run application smoke tests **with live side effects disabled**.
+4. Record observed RTO until acceptance criteria pass, not just `pg_restore` runtime.
+5. If criteria fail: keep target isolated/degraded and escalate repair with owners; **never declare full recovery**.
 
-### 18.1. Ai có quyền đánh dấu hoàn tất?
+### 18.1. Who Approves Completion?
 
-Ở bài lab, người học có thể tự ghi PASS khi tất cả assertion đúng. Trong tổ chức, quyết định **mở traffic sau disaster recovery** thường cần owner của hệ thống, người phụ trách database/điều phối sự cố và người có thẩm quyền liên quan dữ liệu nhạy cảm tùy quy trình. Cần phân biệt “DBA xác nhận restore” với “business owner xác nhận nghiệp vụ đủ điều kiện phục vụ”.
+In the lab, learners mark PASS once all assertions pass. In organizations, **re-opening traffic after disaster recovery** typically requires system owners, DB/incident leads, and data-governance stakeholders per policy. Distinguish “DBA confirmed restore” from “business owner confirmed operational readiness.”
 
-### 18.2. Lệnh dọn tài nguyên lab — tùy chọn, chỉ sau khi lưu bằng chứng
+### 18.2. Optional Lab Cleanup — Only After Saving Evidence
 
-Nếu đã xác minh tên tất cả container/volume/network đúng là do **chính bài lab tạo ra**, và muốn giải phóng tài nguyên:
+Once you confirm every container, volume, and network name belongs **solely to this lab** and want to reclaim space:
 
 ```powershell
-# Chỉ chạy khi đã xác minh các tên bên dưới thuộc bài lab.
+# Run ONLY after verifying these names belong exclusively to this lab.
 docker rm -f restorelab-source restorelab-target
 
-# Xóa dữ liệu của hai container lab; không thể hoàn tác bằng Docker.
+# Deletes both lab containers' data; irreversible via Docker.
 docker volume rm restorelab-source-data restorelab-target-data
 
 docker network rm restorelab-net
 ```
 
-**Cảnh báo:** `docker volume rm` làm mất dữ liệu trong volume được chỉ định. Không dùng wildcard, không dùng `docker system prune --volumes`, không áp dụng lệnh này cho volume ngoài lab hoặc cho backup production. Đặc biệt **đừng dọn source lab trước khi đã lưu đủ bằng chứng cần thiết**.
+**Warning:** `docker volume rm` permanently erases data in those volumes. Never use wildcards, `docker system prune --volumes`, or apply these commands to non-lab volumes or production backups. Above all, **never tear down the lab source before saving required evidence**.
 
-File `restorelab_source.dump` ở thư mục host **không bị xóa bởi các lệnh Docker trên**. Hãy quản lý nó theo mục đích bài học và chính sách lưu trữ; nếu chọn xóa, kiểm tra đúng đường dẫn file thử nghiệm, không dùng lệnh xóa đệ quy trên thư mục chưa xác minh.
+`restorelab_source.dump` on your host **is not removed by these Docker commands**. Manage it per study needs and storage policy; if deleting, double-check the exact test file path and avoid recursive deletes on unverified directories.
 
-## 19. Mẫu báo cáo và tiêu chí chấm bài thực hành
+## 19. Drill Report Template and Grading Rubric
 
-Sau khi thực hiện lab, hãy điền **giá trị quan sát thật** thay vì dùng con số hoặc trạng thái giả. Báo cáo có thể theo cấu trúc:
+Fill in **actual observed values**, never fabricated numbers or statuses. Report structure:
 
 ```text
 RESTORE DRILL REPORT
@@ -1197,116 +1197,111 @@ Conclusion:
   reviewer:
 ```
 
-### 19.1. Khi nào ghi PASS?
+### 19.1. When to Mark PASS
 
-**PASS cho lab chính** khi đồng thời đạt:
+**PASS for the core lab** requires all of:
 
-1. Source/target là các database độc lập, không mở kết nối tới production và dùng dữ liệu giả.
-2. File dump được tạo thành công; checksum được ghi lại và khớp sau copy.
-3. `pg_restore -l` đọc được TOC và `pg_restore` vào **target trống** trả exit code `0`.
-4. Các truy vấn xác minh tại target trả đúng customer, inventory, order, request ID, total và outbox event.
-5. Constraints quan trọng vẫn được khôi phục; các thử nghiệm cố tình vi phạm constraint bị DB từ chối trong target.
-6. Người học mô tả đúng giới hạn của backup snapshot, RPO/RTO, role/extension và hệ thống phụ trợ.
-7. Không có thao tác ghi/xóa nào ngoài phạm vi lab được thực hiện.
+1. Source and target are independent databases using synthetic data with zero production connections.
+2. Dump file created cleanly; checksum recorded and matched after copy.
+3. `pg_restore -l` reads TOC and `pg_restore` into an **empty target** exits with `0`.
+4. Verification queries on target match customer, inventory, order, request ID, total, and outbox event.
+5. Core constraints restored intact; negative constraint tests are rejected inside the target.
+6. Learner accurately documents limits of backup snapshots, RPO/RTO, roles/extensions, and external systems.
+7. Zero out-of-scope writes or deletions occurred.
 
-Nếu bỏ qua một phần, ghi **PARTIAL** hoặc `NOT_RUN` với giới hạn tương ứng. Nếu target dùng nhầm DSN production, checksum sai, constraint bị mất hoặc có dữ liệu không khớp, phải ghi **FAIL/BLOCKER** thay vì sửa kết quả báo cáo.
+If any step was skipped, mark **PARTIAL** or `NOT_RUN` noting the gap. If target pointed at a production DSN, checksums mismatched, constraints vanished, or data diverged, mark **FAIL/BLOCKER** rather than altering report results.
 
-### 19.2. Thang tự đánh giá theo năng lực
+### 19.2. Competency Self-Assessment Scale
 
-| Mức | Điều có thể chứng minh |
+| Level | Demonstrated Capability |
 | --- | --- |
-| **Cơ bản** | Tạo, copy và restore archive vào database mới; kiểm tra bảng và dữ liệu cụ thể |
-| **Khá** | Có checksum/manifest, kiểm tra constraints và giải thích lỗi restore, snapshot/RPO |
-| **Tốt** | Dùng JDBC/adapters để xác minh, kiểm thử negative cases, giữ target cô lập và tính thời gian |
-| **Nâng cao** | Có drill backup/PITR/failover riêng, reconciliation giữa DB và external systems, đo RPO/RTO theo failure model, có runbook và bằng chứng vận hành |
+| **Basic** | Creates, copies, and restores archive into a new database; verifies tables and specific records |
+| **Proficient** | Tracks checksums/manifests, verifies constraints, and explains restore failures and snapshot/RPO limits |
+| **Strong** | Verifies via JDBC/adapters, tests negative cases, enforces target isolation, and measures timings |
+| **Advanced** | Conducts dedicated backup/PITR/failover drills, reconciles DB with external systems, measures failure-mode RPO/RTO, with runbooks and operational evidence |
 
-Điểm cao không có nghĩa người học đã được phép thao tác trên production. Năng lực vận hành còn phụ thuộc quyền, change management, hệ thống giám sát, đánh giá rủi ro và quy trình của tổ chức.
+High lab scores do not authorize operating on production. Production readiness also requires access governance, change management, monitoring, risk assessment, and organizational sign-off.
 
-## 20. Câu hỏi tự kiểm tra và tổng kết
+## 20. Self-Check Questions and Summary
 
-**Câu 1.** Vì sao một file backup tồn tại trên disk chưa đủ chứng minh khả năng phục hồi?
+**Q1.** Why isn't seeing a backup file on disk enough to prove recoverability?
 
-**Gợi ý:** File có thể hỏng, thiếu data/WAL/key, sai định dạng/phiên bản hoặc không restore được. Cần restore thử và xác minh nội dung ở target.
+**Hint:** Files can be corrupted, incomplete, missing WAL/keys, incompatible in format/version, or unrestorable. Test restoring and verifying target contents.
 
-**Câu 2.** Tại sao phải restore vào một database **khác nguồn**?
+**Q2.** Why must you restore into a database **separate from the source**?
 
-**Gợi ý:** Giảm nguy cơ ghi đè, xóa nhầm hoặc làm gián đoạn hệ thống gốc; tạo điều kiện quan sát và đối chiếu hai trạng thái độc lập.
+**Hint:** Reduces risk of overwriting, deleting, or disrupting the source; enables independent observation and comparison of both states.
 
-**Câu 3.** `pg_dump -Fc` khác physical base backup ở điểm nào?
+**Q3.** How does `pg_dump -Fc` differ from a physical base backup?
 
-**Gợi ý:** Custom dump chứa biểu diễn logic của đối tượng và data để `pg_restore`; physical backup chứa dữ liệu phục vụ khôi phục data directory, kết hợp WAL khi cần PITR. Không tráo công cụ.
+**Hint:** Custom dumps store logical representations of objects and data for `pg_restore`; physical backups copy data directories for cluster recovery and WAL-based PITR. Never swap tools.
 
-**Câu 4.** SHA-256 khớp giữa host và target có chứng minh backup đủ bốn bảng không?
+**Q4.** Does a matching SHA-256 checksum between host and target prove the backup contains all four tables?
 
-**Gợi ý:** Không. Nó chỉ so sánh bytes của artifact. Còn phải kiểm tra TOC, restore và dữ liệu/schema thực tế.
+**Hint:** No. It verifies only identical file bytes. Inspect TOC, execute restore, and verify actual schemas/data.
 
-**Câu 5.** Vì sao cần `--exit-on-error` và kiểm tra exit code?
+**Q5.** Why are `--exit-on-error` and exit-code checks necessary?
 
-**Gợi ý:** Một restore có lỗi có thể tiếp tục nếu không được cấu hình dừng, khiến target nạp dở. Exit code khác `0` cần xử lý như lỗi, không công bố thành công.
+**Hint:** Restores may keep running past errors unless told to halt, leaving a half-loaded target. Non-zero exit codes must be treated as failures.
 
-**Câu 6.** Có nên thêm `--clean` khi target báo “relation already exists” không?
+**Q6.** Should you add `--clean` whenever the target reports “relation already exists”?
 
-**Gợi ý:** Không theo phản xạ. Trước tiên phải xác minh đúng target và quyết định có được phép phá hủy các object hiện có hay không; trong lab nên tạo target trống riêng.
+**Hint:** Not reflexively. First verify the target identity and whether destroying existing objects is authorized; in labs, use a dedicated empty target.
 
-**Câu 7.** Restore target có bốn bảng và mỗi bảng một hàng. Có đủ kết luận dữ liệu đúng không?
+**Q7.** The target has all four tables with one row each. Is that sufficient proof the data is right?
 
-**Gợi ý:** Chưa. Phải kiểm tra tenant, business IDs, quantity, price, inventory, request ID, outbox và những invariant/constraint liên quan.
+**Hint:** No. Check tenants, business IDs, quantities, prices, inventory, request IDs, outboxes, and related invariants/constraints.
 
-**Câu 8.** Bài lab khôi phục inventory bằng 8, order quantity bằng 2. Vì sao phép kiểm tra tổng bằng 10 chỉ đúng trong giả định lab?
+**Q8.** The lab restores inventory=8 and order quantity=2. Why does the sum=10 check hold only under lab assumptions?
 
-**Gợi ý:** Production còn nhập kho, trả hàng, hủy đơn, reservation, điều chỉnh thủ công và nhiều trạng thái; một công thức tổng đơn giản không đại diện mọi nghiệp vụ.
+**Hint:** Production adds restocks, returns, cancellations, reservations, manual adjustments, and multiple statuses; simple sum checks do not generalize universally.
 
-**Câu 9.** Vì sao một câu `SELECT` chạy thành công bằng superuser chưa chứng minh Java service có thể truy cập dữ liệu?
+**Q9.** Why doesn't a `SELECT` succeeding as superuser prove the Java service can read restored data?
 
-**Gợi ý:** Ứng dụng có quyền/role, schema search path, RLS, driver, migration và mapping riêng. Cần smoke test với principal/DSN thực tế của môi trường phục hồi được kiểm soát.
+**Hint:** Applications have distinct roles, `search_path`, RLS, drivers, migrations, and mappings. Smoke-test using realistic principals/DSNs in controlled isolation.
 
-**Câu 10.** Khi `pg_restore` hoàn tất, có được khởi động outbox publisher ngay không?
+**Q10.** Once `pg_restore` finishes, can you immediately start the outbox publisher?
 
-**Gợi ý:** Không mặc định. Event trong snapshot có thể đã được publish trước sự cố nhưng mark-sent chưa được lưu tại mốc restore; cần idempotency/reconciliation và chặn side effect production trong lab.
+**Hint:** Not safely by default. Snapshotted events may have already been published prior to the outage before mark-sent committed; require idempotency/reconciliation and block production sinks in labs.
 
-**Câu 11.** Một order được commit sau thời điểm `pg_dump` lấy snapshot, rồi source bị mất. Restore dump cũ có order đó không?
+**Q11.** An order committed after `pg_dump` took its snapshot, and then the source failed. Will restoring the old dump include that order?
 
-**Gợi ý:** Không, vì logical dump phản ánh snapshot của backup. Muốn phục hồi write sau mốc ấy phải có chiến lược phù hợp như WAL/PITR/replication và đối chiếu theo RPO.
+**Hint:** No, because logical dumps reflect only the snapshot. Recovering post-snapshot writes requires WAL/PITR/replication and RPO-based reconciliation.
 
-**Câu 12.** RTO có bằng thời gian chạy `pg_restore` không?
+**Q12.** Is RTO equal to `pg_restore` execution time?
 
-**Gợi ý:** Thường không. Nó bao gồm các pha cần thiết để dịch vụ đạt acceptance criteria, chẳng hạn cấp hạ tầng, restore, kiểm chứng, dependencies và mở phục vụ.
+**Hint:** Rarely. RTO includes provisioning infrastructure, restoring, verifying data, reconciling dependencies, and safely resuming service.
 
-**Câu 13.** Một snapshot T1 khôi phục thành công, nhưng payment provider đã charge ở T2. Có thể coi thanh toán đã rollback theo database không?
+**Q13.** Snapshot T1 restores cleanly, yet the payment provider already charged at T2. Can we assume the payment rolled back with the database?
 
-**Gợi ý:** Không. Tác dụng phụ ngoài DB vẫn tồn tại; phải đối chiếu theo payment operation ID và quyết định repair/compensation đúng.
+**Hint:** No. External side effects persist; reconcile by payment operation ID and apply proper repair or compensation.
 
-**Câu 14.** Vì sao read replica không tự thay thế backup/PITR?
+**Q14.** Why don't read replicas replace backups and PITR?
 
-**Gợi ý:** Replica có thể nhận những thao tác xóa nhầm hoặc thay đổi logic sai từ primary. Backup/PITR giúp khôi phục từ mốc lịch sử trong điều kiện được hỗ trợ.
+**Hint:** Replicas replay accidental deletes and logical bugs from the primary. Backups/PITR allow restoring historical points within supported policies.
 
-**Câu 15.** Một file dump logic có thể được replay bằng WAL để đi đến một giây tùy ý không?
+**Q15.** Can a logical dump file replay WAL up to an arbitrary second?
 
-**Gợi ý:** Không. PITR yêu cầu physical base backup, chuỗi WAL và cấu hình recovery phù hợp; `pg_restore -Fc` không phải công cụ phục hồi WAL.
+**Hint:** No. PITR requires a physical base backup, continuous WAL, and recovery configuration; `pg_restore -Fc` does not replay WAL.
 
-**Câu 16.** Vì sao phải kiểm tra encryption key và IAM trước khi đánh giá một backup là recoverable?
+**Q16.** Why must encryption keys and IAM permissions be tested when evaluating recoverability?
 
-**Gợi ý:** Backup bytes có thể còn nhưng không giải mã hoặc truy xuất được khi tài khoản/vùng nguồn gặp sự cố. Recovery test phải kiểm tra đủ quyền, key và dependencies.
+**Hint:** Backup bytes may survive while becoming unreadable/unaccessible if the primary account or region fails. Drills must test full keys, permissions, and dependencies.
 
-**Câu 17.** Khi restore từ trước thời điểm đã xóa một khách hàng, rủi ro gì xuất hiện?
+**Q17.** What risk arises when restoring from before a user deletion request?
 
-**Gợi ý:** Dữ liệu cũ có thể được phục hồi và phục vụ lại; cần deletion ledger/replay và verification trước khi mở API.
+**Hint:** Erased data can resurface and be served again; maintain a deletion ledger/replay before opening APIs.
 
-**Câu 18.** Vì sao `pg_restore -l` đọc được TOC vẫn chưa đủ?
+**Q18.** Why isn't `pg_restore -l` reading the TOC sufficient?
 
-**Gợi ý:** TOC không chứng minh mọi data block/DDL/constraint restore được hoặc dữ liệu nghiệp vụ sau restore đúng. Phải thực thi restore và verification.
+**Hint:** TOC does not verify every data block, DDL, constraint, or business record restores accurately. Run the actual restore and verification.
 
-**Câu 19.** Test cố tình insert trùng `request_id` trên target giúp đánh giá thuộc tính gì?
+**Q19.** What property does intentionally inserting a duplicate `request_id` on the target test?
 
-**Gợi ý:** Nó kiểm tra unique constraint thực sự được DB thực thi, bảo vệ chống trùng trong phạm vi `(tenant_id, request_id)`; không chứng minh toàn bộ idempotency xuyên API/payment.
+**Hint:** It tests that the DB enforces the unique constraint within `(tenant_id, request_id)`; it does not prove full API/payment idempotency by itself.
 
-**Câu 20.** Khi nào người học được ghi “restore drill PASS” một cách trung thực?
+**Q20.** When may a learner honestly record “restore drill PASS”?
 
-**Gợi ý:** Khi target đã cô lập, artifact và restore thành công, dữ liệu/constraint được xác minh, phạm vi RPO/RTO được nêu đúng, các dependency ngoài DB được kiểm soát, và có báo cáo kết quả quan sát cùng những giới hạn chưa thử.
+**Hint:** When the target was isolated, artifact and restore succeeded, data/constraints verified, RPO/RTO scope was stated accurately, external dependencies were controlled, and observed results plus untested limits were documented.
 
-**Điểm cần ghi nhớ:** **Khôi phục dữ liệu an toàn là một quy trình kiểm chứng, không phải một lệnh restore.** Hãy xác minh backup artifact, tạo target cô lập, restore bằng công cụ phù hợp, kiểm tra schema/constraints và trạng thái nghiệp vụ bằng SQL/JDBC, xác định rõ mốc snapshot và dữ liệu chưa được bao phủ, đối chiếu các hệ thống ngoài DB, rồi ghi kết quả RPO/RTO và những giới hạn dựa trên bằng chứng thật. **Chỉ mở dịch vụ sau khi toàn bộ acceptance criteria của phạm vi phục hồi được đáp ứng.**
-
-
-
-
-
+**Key takeaway:** **Safe data recovery is a verification workflow, not a single restore command.** Verify backup artifacts, isolate the target, restore with the right tool, inspect schemas/constraints and business state via SQL/JDBC, clarify snapshot points and uncovered gaps, reconcile external systems, and report evidence-based RPO/RTO and limits. **Open service traffic only after every acceptance criterion for the recovery scope is satisfied.**

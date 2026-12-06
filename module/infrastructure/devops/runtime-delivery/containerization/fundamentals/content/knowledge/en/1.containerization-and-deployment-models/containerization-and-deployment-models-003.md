@@ -1,29 +1,29 @@
-# Phân biệt image, container và registry trong vòng đời ứng dụng
+# Distinguishing Image, Container, and Registry in the Application Lifecycle
 
-Trong chương **Nền tảng container hóa và lựa chọn mô hình triển khai**, ba khái niệm image, container và registry tạo thành nền tảng để đóng gói, phân phối và chạy ứng dụng. Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, các lớp dữ liệu, runtime, namespaces và cgroups; đồng thời biết cách xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung làm rõ vai trò của image, container và registry trong toàn bộ quy trình đó.
+In the **Containerization Fundamentals and Choosing Deployment Models** chapter, the three concepts of image, container, and registry form the foundation for packaging, distributing, and running applications. For the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, data layers, runtimes, namespaces, and cgroups, as well as how to build, distribute, and run images, and manage networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on clarifying the roles of image, container, and registry throughout that entire workflow.
 
-Điểm mấu chốt là: **image là gói phần mềm dùng để tạo môi trường chạy; container là một thực thể được tạo từ image và đang được quản lý bởi runtime; registry là nơi lưu trữ và phân phối image**. Ba thành phần liên quan chặt chẽ nhưng đảm nhiệm ba công việc khác nhau.
+The key takeaway is: **an image is the software package used to create a runtime environment; a container is an instance created from an image and managed by a runtime; and a registry is the place that stores and distributes images**. The three components are closely related but handle three distinct jobs.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích được image, container và registry là gì, mỗi thành phần lưu giữ hoặc quản lý những gì.
-- Mô tả được mối quan hệ giữa Dockerfile, image, container và registry.
-- Phân biệt dữ liệu nằm trong image, lớp ghi của container và dữ liệu lưu trên volume.
-- Thực hiện quy trình cơ bản: build image, chạy container, gắn tag, push lên registry và pull về môi trường khác.
-- Chọn cách tham chiếu image phù hợp cho phát triển, kiểm thử và triển khai.
+- Explain what an image, a container, and a registry are, and what each stores or manages.
+- Describe the relationship between Dockerfile, image, container, and registry.
+- Distinguish between data stored in an image, a container's writable layer, and data stored on a volume.
+- Perform the basic workflow: build an image, run a container, tag it, push to a registry, and pull it to another environment.
+- Choose appropriate image references for development, testing, and deployment.
 
-## 1. Image: gói đóng gói ứng dụng để có thể phân phối
+## 1. Image: the distributable application package
 
-**Container image** là một gói bất biến về mặt nội dung, chứa filesystem cần thiết để khởi chạy ứng dụng cùng metadata mô tả cách chạy ứng dụng đó. Image thường bao gồm:
+A **container image** is a content-immutable package containing the filesystem needed to launch an application along with metadata describing how to run it. An image typically includes:
 
-- Mã ứng dụng và các tài nguyên cần thiết.
-- Thư viện, dependency và một phần user space của hệ điều hành, chẳng hạn các tiện ích hoặc thư viện hệ thống.
-- Cấu hình mặc định như working directory, biến môi trường mặc định, user chạy tiến trình, entrypoint và command.
-- Thông tin nhận diện và cấu trúc các lớp filesystem.
+- Application code and required assets.
+- Libraries, dependencies, and part of an operating system's user space, such as utilities or system libraries.
+- Default settings such as working directory, default environment variables, process user, entrypoint, and command.
+- Identification metadata and filesystem layer structure.
 
-Image không chứa kernel riêng của hệ điều hành host. Container Linux thường dùng kernel Linux của máy host và dựa vào cơ chế cô lập của kernel để chạy các tiến trình. Đây là một khác biệt quan trọng giữa container và máy ảo.
+An image does not contain the host operating system's kernel. Linux containers typically use the host machine's Linux kernel and rely on kernel isolation mechanisms to run processes. This is an important difference between containers and virtual machines.
 
-Image được tạo ra từ một nguồn mô tả quá trình đóng gói, thường là Dockerfile hoặc một cấu hình build tương đương. Ví dụ:
+An image is produced from a source describing the packaging process, usually a Dockerfile or an equivalent build configuration. For example:
 
 ~~~dockerfile
 FROM nginx:1.27-alpine
@@ -31,13 +31,13 @@ COPY ./site/ /usr/share/nginx/html/
 EXPOSE 80
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **FROM** chọn image nền có sẵn.
-- **COPY** đưa nội dung website vào filesystem của image mới.
-- **EXPOSE** ghi nhận cổng mà ứng dụng dự kiến lắng nghe. Lệnh này là metadata tài liệu hóa cổng, tự nó không mở cổng trên máy host.
+- **FROM** selects an existing base image.
+- **COPY** copies the website content into the new image's filesystem.
+- **EXPOSE** records the port the application is expected to listen on. This instruction is metadata documenting the port; by itself, it does not open a port on the host machine.
 
-Khi build, builder đọc Dockerfile và build context (thư mục hoặc tập tin được cung cấp cho quá trình build), tạo ra image có tên và tag do người xây dựng chọn. Có thể xem image cục bộ bằng:
+During a build, the builder reads the Dockerfile and build context (the directory or files provided to the build process) and creates an image with a name and tag chosen by the builder. Local images can be viewed with:
 
 ~~~bash
 docker build -t web-demo:1.0.0 .
@@ -45,153 +45,153 @@ docker image ls
 docker image inspect web-demo:1.0.0
 ~~~
 
-Dấu chấm cuối lệnh build chỉ thư mục hiện tại làm build context. Những tập tin không cần thiết nên được loại khỏi context bằng **.dockerignore**; việc này giúp giảm dữ liệu gửi cho builder, tránh đưa nhầm tệp nhạy cảm vào quá trình build và cải thiện khả năng tận dụng cache.
+The dot at the end of the build command specifies the current directory as the build context. Unnecessary files should be excluded from the context using **.dockerignore**; this reduces the data sent to the builder, prevents accidentally including sensitive files in the build process, and improves cache utilization.
 
-### Image được tạo thành từ các layer
+### Images are made up of layers
 
-Một image thường được tổ chức thành nhiều **layer** filesystem. Những thao tác build làm thay đổi filesystem, chẳng hạn cài package hoặc sao chép tập tin, có thể tạo ra các layer. Các layer được ghép theo thứ tự để hình thành filesystem cuối cùng của image.
+An image is typically organized into multiple filesystem **layers**. Build operations that modify the filesystem, such as installing packages or copying files, can create layers. Layers are stacked in order to form the image's final filesystem.
 
-Ví dụ đơn giản:
+A simple example:
 
-1. Image nền cung cấp user space và các thư viện cơ bản.
-2. Layer tiếp theo bổ sung dependency của ứng dụng.
-3. Layer khác đưa mã nguồn đã build hoặc artifact của ứng dụng vào image.
+1. The base image provides user space and foundational libraries.
+2. The next layer adds application dependencies.
+3. Another layer places built source code or application artifacts into the image.
 
-Các layer có thể được dùng chung giữa nhiều image nếu nội dung tương ứng giống nhau. Nhờ đó, builder và máy chạy có thể tái sử dụng dữ liệu đã có thay vì tải hoặc tạo lại toàn bộ image. Cơ chế cache cũng giúp rút ngắn thời gian build khi những phần đầu vào không thay đổi.
+Layers can be shared across multiple images if their contents are identical. As a result, builders and target machines can reuse existing data instead of downloading or recreating the entire image. Caching also shortens build times when inputs for earlier steps have not changed.
 
-Image manifest mô tả cấu trúc image, tham chiếu đến cấu hình và các layer. Trong hệ sinh thái OCI, các thành phần thường được nhận diện bằng digest dựa trên nội dung. Cách tổ chức theo nội dung giúp kiểm tra tính toàn vẹn và tái sử dụng layer.
+An image manifest describes the image structure and references the configuration and layers. In the OCI ecosystem, components are typically identified by content-based digests. Content-addressable organization enables integrity verification and layer reuse.
 
-Image được xem là bất biến trong quy trình triển khai: khi cần phiên bản ứng dụng mới, thông thường ta build một image mới thay vì sửa nội dung image đang được dùng. Tag có thể được thay đổi để trỏ đến image khác, nhưng bản thân nội dung được nhận diện bằng digest.
+Images are treated as immutable in deployment workflows: when a new version of an application is needed, you normally build a new image rather than modifying the contents of an image currently in use. A tag can be updated to point to a different image, whereas the content itself is identified by its digest.
 
-## 2. Container: thực thể chạy được tạo từ image
+## 2. Container: a runnable instance created from an image
 
-**Container** là một thực thể được runtime tạo ra từ image, kèm cấu hình chạy cụ thể và trạng thái vòng đời của nó. Khi khởi chạy container, runtime chuẩn bị filesystem, cấu hình tiến trình, mạng, mount và các cơ chế cô lập cần thiết, sau đó khởi chạy tiến trình bên trong container.
+A **container** is an instance created by a runtime from an image, accompanied by specific runtime configuration and its own lifecycle state. When launching a container, the runtime prepares the filesystem, process configuration, networking, mounts, and required isolation mechanisms, then starts the process inside the container.
 
-Một container thường có:
+A container typically has:
 
-- Tham chiếu đến image được dùng để tạo nó.
-- Cấu hình runtime như biến môi trường, cổng, mạng, giới hạn tài nguyên và chính sách restart.
-- Một hoặc nhiều tiến trình, thường được tổ chức quanh tiến trình chính của ứng dụng.
-- Một lớp ghi riêng để lưu thay đổi filesystem phát sinh trong thời gian chạy.
-- Trạng thái như created, running, paused hoặc stopped, tùy runtime.
+- A reference to the image used to create it.
+- Runtime configuration such as environment variables, ports, networking, resource limits, and restart policy.
+- One or more processes, usually organized around the main application process.
+- Its own writable layer to store filesystem changes occurring at runtime.
+- A state such as created, running, paused, or stopped, depending on the runtime.
 
-Image cung cấp filesystem và cấu hình mặc định. Khi tạo container, người vận hành có thể ghi đè một số mặc định, chẳng hạn truyền biến môi trường, chọn command khác, gắn volume hoặc đặt giới hạn CPU và bộ nhớ. Vì vậy, hai container tạo từ cùng một image vẫn có thể chạy với cấu hình khác nhau.
+The image provides the filesystem and default configuration. When creating a container, an operator can override certain defaults—for example, passing environment variables, choosing a different command, attaching volumes, or setting CPU and memory limits. Thus, two containers created from the same image can still run with different configurations.
 
-### Container có lớp ghi riêng
+### Containers have their own writable layer
 
-Các layer của image thường được dùng ở chế độ chỉ đọc. Runtime bổ sung một lớp ghi cho từng container. Khi tiến trình tạo, sửa hoặc xóa tập tin trong filesystem của container, thay đổi đó được ghi nhận ở lớp ghi này theo cơ chế lưu trữ mà runtime sử dụng.
+Image layers are normally used in read-only mode. The runtime adds a writable layer for each container. When a process creates, modifies, or deletes files in the container's filesystem, those changes are recorded in this writable layer according to the storage driver used by the runtime.
 
-Điều này dẫn đến ba hệ quả:
+This leads to three consequences:
 
-1. Nhiều container có thể dùng chung các layer chỉ đọc của cùng một image.
-2. Thay đổi trong lớp ghi của một container không tự động làm thay đổi image gốc hoặc lớp ghi của container khác.
-3. Khi xóa container, lớp ghi riêng của container đó thường bị xóa theo. Dữ liệu cần tồn tại qua lần tạo container tiếp theo phải được lưu trên volume hoặc một hệ thống lưu trữ phù hợp.
+1. Multiple containers can share the read-only layers of the same image.
+2. Changes in one container's writable layer do not automatically alter the original image or another container's writable layer.
+3. When a container is deleted, its private writable layer is typically deleted with it. Data that needs to survive across container recreations must be stored on a volume or an appropriate storage system.
 
-Vì vậy, không nên xem lớp ghi của container là nơi lưu dữ liệu bền vững của ứng dụng. Database, tệp người dùng tải lên hoặc dữ liệu cần giữ sau khi thay container nên được đặt trên volume, bind mount hoặc dịch vụ lưu trữ bên ngoài. Image nên chứa ứng dụng và dependency; dữ liệu vận hành nên có vòng đời riêng.
+Therefore, a container's writable layer should not be treated as persistent storage for application data. Databases, user-uploaded files, or data that must survive container replacement should be placed on volumes, bind mounts, or external storage services. Images should contain the application and dependencies; operational data should have its own lifecycle.
 
-### Container được cô lập như thế nào?
+### How are containers isolated?
 
-Container không phải là một máy ảo thu nhỏ có kernel riêng. Trên Linux, container là các tiến trình chạy trên kernel của host, được cô lập và giới hạn bằng những cơ chế của kernel, nổi bật gồm:
+A container is not a miniature virtual machine with its own kernel. On Linux, containers are processes running on the host kernel, isolated and constrained by kernel mechanisms, most notably:
 
-- **Namespaces** tạo các góc nhìn được cô lập đối với tài nguyên như process ID, network, mount, hostname và user ID. Nhờ đó, tiến trình trong container có thể nhìn thấy một không gian tiến trình hoặc mạng riêng theo cấu hình.
-- **Cgroups** nhóm tiến trình và áp dụng việc theo dõi, phân bổ hoặc giới hạn tài nguyên như CPU và bộ nhớ.
-- **Capabilities, seccomp và cơ chế bảo mật của hệ điều hành** có thể giới hạn quyền mà tiến trình được phép sử dụng.
+- **Namespaces** create isolated views for resources such as process IDs, networking, mounts, hostname, and user IDs. As a result, processes in a container can see an isolated process space or network according to configuration.
+- **Cgroups** group processes and enforce monitoring, allocation, or limits on resources such as CPU and memory.
+- **Capabilities, seccomp, and OS security mechanisms** can restrict the privileges a process is allowed to use.
 
-Runtime thiết lập các cơ chế này theo cấu hình container. Chúng giúp ứng dụng được cô lập ở mức tiến trình và tài nguyên, nhưng không tạo ra ranh giới kernel độc lập như máy ảo. Vì vậy, bảo mật container vẫn phụ thuộc vào việc cập nhật kernel, cấu hình runtime, quyền của tiến trình và cách giới hạn quyền truy cập.
+The runtime sets up these mechanisms according to the container configuration. They isolate the application at the process and resource level, but do not create an independent kernel boundary like a virtual machine. Hence, container security still depends on kernel patching, runtime configuration, process privileges, and access restrictions.
 
-Trong một kiến trúc Docker phổ biến, Docker CLI gửi yêu cầu đến Docker Engine; Engine phối hợp với containerd để quản lý vòng đời container và image; một OCI runtime như **runc** thực hiện việc tạo môi trường tiến trình container ở mức thấp. Đây là cách triển khai thường gặp, không phải định nghĩa bắt buộc cho mọi nền tảng container.
+In a common Docker architecture, the Docker CLI sends requests to Docker Engine; Engine coordinates with containerd to manage container and image lifecycles; and an OCI runtime such as **runc** handles creating the low-level container process environment. This is a common implementation, not a mandatory definition for every container platform.
 
-## 3. Registry: nơi lưu trữ và phân phối image
+## 3. Registry: where images are stored and distributed
 
-**Container registry** là dịch vụ lưu trữ và phân phối image. Registry giúp đội phát triển, hệ thống CI/CD và các máy chủ triển khai trao đổi cùng một artifact đã được đóng gói.
+A **container registry** is a service that stores and distributes images. Registries enable development teams, CI/CD systems, and deployment servers to exchange the same packaged artifacts.
 
-Registry thường tổ chức dữ liệu theo:
+A registry typically organizes data by:
 
-- **Registry host**: địa chỉ dịch vụ, có thể kèm port, ví dụ **registry.example.com**.
-- **Namespace hoặc organization**: nhóm sở hữu repository, ví dụ **team**.
-- **Repository**: nhóm image liên quan đến một ứng dụng, ví dụ **catalog-api**.
-- **Tag**: tên dễ đọc để tham chiếu một phiên bản hoặc một luồng phát hành, ví dụ **1.4.2**, **staging** hoặc **latest**.
-- **Digest**: định danh dựa trên nội dung, thường có dạng **sha256:...**, dùng để tham chiếu chính xác nội dung manifest.
+- **Registry host**: service address, optionally with a port, e.g. **registry.example.com**.
+- **Namespace or organization**: the group owning the repository, e.g. **team**.
+- **Repository**: a group of images related to one application, e.g. **catalog-api**.
+- **Tag**: a human-readable name referencing a version or release stream, e.g. **1.4.2**, **staging**, or **latest**.
+- **Digest**: a content-based identifier, typically formatted as **sha256:...**, used to reference exact manifest content.
 
-Một image reference đầy đủ có thể có dạng:
+A full image reference may look like:
 
 ~~~text
 registry.example.com/team/catalog-api:1.4.2
 ~~~
 
-Trong đó, **registry.example.com** là registry, **team** là namespace, **catalog-api** là repository và **1.4.2** là tag.
+Here, **registry.example.com** is the registry, **team** is the namespace, **catalog-api** is the repository, and **1.4.2** is the tag.
 
-Registry không chạy ứng dụng và không quản lý trạng thái container đang hoạt động. Registry lưu các thành phần image để client có thể push hoặc pull. Việc tạo và chạy container diễn ra trên máy hoặc nền tảng có container runtime.
+A registry does not run applications and does not manage the state of running containers. A registry stores image components so clients can push or pull them. Creating and running containers happens on a machine or platform equipped with a container runtime.
 
-Registry có thể là dịch vụ công cộng hoặc riêng tư. Registry riêng tư thường tích hợp xác thực, phân quyền theo repository, chính sách lưu giữ artifact, quét lỗ hổng hoặc kiểm soát nguồn image. Người dùng cần quyền phù hợp mới có thể pull hoặc push các repository được bảo vệ.
+Registries can be public or private services. Private registries often integrate authentication, per-repository authorization, artifact retention policies, vulnerability scanning, or image provenance controls. Users need appropriate permissions to pull from or push to protected repositories.
 
-### Tag và digest có ý nghĩa khác nhau
+### Tags and digests have different meanings
 
-Tag giúp con người dễ đọc và thuận tiện khi phát hành. Tuy nhiên, tag có thể được cập nhật để trỏ đến nội dung image khác. Ví dụ, **web-demo:stable** hôm nay có thể trỏ đến một digest và sau lần push tiếp theo có thể trỏ đến digest khác.
+Tags are human-readable and convenient for releases. However, a tag can be updated to point to different image content. For example, **web-demo:stable** might point to one digest today and to a different digest after the next push.
 
-Tag **latest** cũng chỉ là một tag thông thường. Nó không tự bảo đảm rằng image được tham chiếu là bản mới nhất theo thời gian, mức độ ổn định hay chất lượng. Khi lệnh Docker không chỉ rõ tag, client thường mặc định dùng tag **latest**; điều đó không có nghĩa registry tự chọn phiên bản tốt nhất.
+The **latest** tag is also just an ordinary tag. It does not automatically guarantee that the referenced image is the newest in time, stability, or quality. When a Docker command omits a tag, the client usually defaults to the **latest** tag; that does not mean the registry automatically selects the best version.
 
-Digest nhận diện nội dung cụ thể. Khi cần triển khai lặp lại và xác định chính xác artifact đã được kiểm thử, có thể tham chiếu image bằng digest:
+A digest identifies specific content. When reproducible deployments are needed and you want to pinpoint the exact artifact that was tested, you can reference an image by digest:
 
 ~~~text
 registry.example.com/team/catalog-api@sha256:<digest>
 ~~~
 
-Trong quy trình phát hành, tag phiên bản rõ ràng giúp con người theo dõi release, còn digest giúp xác định chính xác nội dung được triển khai. Cần lưu lại digest của artifact đã kiểm thử để có thể đối chiếu hoặc triển khai lại cùng một nội dung.
+In release workflows, clear version tags help humans track releases, while digests identify the exact content deployed. You should record the digest of the tested artifact so you can cross-check or redeploy the exact same content.
 
-## 4. So sánh image, container và registry
+## 4. Comparing image, container, and registry
 
-| Tiêu chí | Image | Container | Registry |
+| Criterion | Image | Container | Registry |
 |---|---|---|---|
-| Vai trò | Đóng gói ứng dụng và môi trường filesystem | Tạo và quản lý môi trường chạy của ứng dụng | Lưu trữ, phân phối image |
-| Nội dung chính | Các layer, cấu hình và metadata | Cấu hình runtime, tiến trình, trạng thái và lớp ghi riêng | Repository, manifest, layer và thông tin tham chiếu |
-| Nơi tồn tại | Có thể nằm trong cache cục bộ hoặc registry | Trên host/nền tảng có runtime | Dịch vụ registry |
-| Có trực tiếp chạy ứng dụng không? | Không | Có, thông qua runtime | Không |
-| Vòng đời | Build, tag, push, pull, xóa bản cục bộ | Create, start, stop, restart, remove | Tạo repository, push/pull, quản lý tag và chính sách lưu giữ |
-| Cách nhận diện | Tên repository, tag hoặc digest | Tên hoặc ID container | Host và repository |
-| Dữ liệu thay đổi khi chạy | Nội dung image được giữ nguyên theo digest | Lớp ghi của container có thể thay đổi | Tag có thể được cập nhật; nội dung image được nhận diện bằng digest |
+| Role | Packages the application and filesystem environment | Creates and manages the application's runtime environment | Stores and distributes images |
+| Primary contents | Layers, configuration, and metadata | Runtime config, process(es), state, and private writable layer | Repositories, manifests, layers, and reference metadata |
+| Where it exists | Can reside in local cache or a registry | On a host/platform with a runtime | Registry service |
+| Directly runs the application? | No | Yes, via the runtime | No |
+| Lifecycle | Build, tag, push, pull, remove local copy | Create, start, stop, restart, remove | Create repository, push/pull, manage tags and retention policies |
+| How it is identified | Repository name, tag, or digest | Container name or ID | Host and repository |
+| Data changes at runtime | Image content remains unchanged per digest | Container's writable layer can change | Tags can be updated; image content is identified by digest |
 
-Có thể ghi nhớ bằng ba câu hỏi:
+You can remember this with three questions:
 
-- **Image** trả lời: cần những tập tin và cấu hình mặc định nào để tạo môi trường chạy?
-- **Container** trả lời: ứng dụng nào đang chạy, với cấu hình và trạng thái nào?
-- **Registry** trả lời: image được lưu ở đâu để các máy hoặc pipeline có thể lấy về?
+- **Image** answers: what files and default settings are needed to create the runtime environment?
+- **Container** answers: what application is running, with what configuration and state?
+- **Registry** answers: where are images stored so machines or pipelines can fetch them?
 
-## 5. Mối quan hệ trong vòng đời ứng dụng
+## 5. Relationships in the application lifecycle
 
-Một quy trình triển khai container thường đi qua các bước sau:
+A container deployment workflow typically goes through the following steps:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn và dependency"] --> B["Dockerfile và build context"]
+    A["Source code and dependencies"] --> B["Dockerfile and build context"]
     B --> C["Build image"]
-    C --> D["Kiểm tra image"]
-    D --> E["Gắn tag phiên bản"]
-    E --> F["Push image lên registry"]
-    F --> G["Máy triển khai pull image"]
-    G --> H["Runtime tạo container"]
-    H --> I["Ứng dụng chạy và được giám sát"]
-    I --> J["Dừng, thay thế hoặc cập nhật container"]
+    C --> D["Test and scan image"]
+    D --> E["Tag version"]
+    E --> F["Push image to registry"]
+    F --> G["Deployment host pulls image"]
+    G --> H["Runtime creates container"]
+    H --> I["Application runs and is monitored"]
+    I --> J["Stop, replace, or update container"]
 ~~~
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. **Phát triển ứng dụng**: mã nguồn và dependency được quản lý trong hệ thống phiên bản.
-2. **Mô tả cách đóng gói**: Dockerfile chỉ ra image nền, tập tin cần sao chép và lệnh khởi chạy mặc định.
-3. **Build image**: builder tạo image từ Dockerfile và build context. Cache có thể được sử dụng lại nếu đầu vào của các bước không đổi.
-4. **Kiểm tra image**: nhóm phát triển chạy thử, kiểm tra cấu hình, quét lỗ hổng và xác minh ứng dụng khởi động đúng.
-5. **Gắn tag**: image được đặt tên theo phiên bản phát hành hoặc mã commit.
-6. **Push**: client gửi manifest và các layer cần thiết lên registry. Những layer registry đã có có thể được tái sử dụng.
-7. **Pull**: máy triển khai tải image từ registry. Nếu image hoặc layer đã có trong cache cục bộ, client có thể tránh tải lại phần dữ liệu đó.
-8. **Tạo container**: runtime dùng image đã tải cùng cấu hình môi trường để tạo và khởi chạy container.
-9. **Vận hành**: hệ thống theo dõi log, health, tài nguyên, mạng và dữ liệu được mount.
-10. **Cập nhật hoặc kết thúc**: triển khai phiên bản mới bằng container mới, chuyển lưu lượng theo chiến lược phù hợp, sau đó dừng và xóa container cũ khi an toàn.
+1. **Application development**: source code and dependencies are managed in version control.
+2. **Packaging definition**: Dockerfile specifies the base image, files to copy, and default startup command.
+3. **Build image**: the builder creates the image from the Dockerfile and build context. Cache can be reused if step inputs are unchanged.
+4. **Verify image**: the development team tests runs, checks configuration, scans for vulnerabilities, and verifies the application starts properly.
+5. **Tagging**: the image is named after a release version or commit hash.
+6. **Push**: the client sends the manifest and required layers to the registry. Layers already present in the registry can be reused.
+7. **Pull**: the deployment host downloads the image from the registry. If the image or layers are already in the local cache, the client can avoid re-downloading that data.
+8. **Create container**: the runtime uses the pulled image along with environment configuration to create and start the container.
+9. **Operation**: the system monitors logs, health, resources, networking, and mounted data.
+10. **Update or terminate**: deploy a new version with a new container, shift traffic using an appropriate strategy, then stop and remove the old container when safe.
 
-Registry là điểm trao đổi artifact giữa môi trường build và môi trường chạy. Một image có thể được dùng để tạo nhiều container trên các host khác nhau. Một container có thể bị xóa và tạo lại từ cùng image, miễn là cấu hình và dữ liệu bền vững của ứng dụng được quản lý phù hợp.
+The registry serves as the artifact exchange point between build environments and runtime environments. One image can be used to create multiple containers across different hosts. A container can be deleted and recreated from the same image, provided the application's configuration and persistent data are properly managed.
 
-## 6. Thực hành: build, chạy, push và pull một image
+## 6. Hands-on: build, run, push, and pull an image
 
-Ví dụ dưới đây đóng gói một website tĩnh bằng Nginx. Giả sử thư mục làm việc có cấu trúc:
+The example below packages a static website with Nginx. Suppose the working directory has the structure:
 
 ~~~text
 web-demo/
@@ -200,7 +200,7 @@ web-demo/
     └── index.html
 ~~~
 
-Nội dung Dockerfile:
+Dockerfile contents:
 
 ~~~dockerfile
 FROM nginx:1.27-alpine
@@ -208,37 +208,37 @@ COPY ./site/ /usr/share/nginx/html/
 EXPOSE 80
 ~~~
 
-### Bước 1: Build image
+### Step 1: Build the image
 
-Chạy lệnh tại thư mục **web-demo**:
+Run the command inside the **web-demo** directory:
 
 ~~~bash
 docker build -t web-demo:1.0.0 .
 ~~~
 
-Lệnh này yêu cầu builder tạo image và gắn tên cục bộ **web-demo** cùng tag **1.0.0**. Kiểm tra image:
+This command instructs the builder to create an image and assign the local name **web-demo** with tag **1.0.0**. Inspect the image:
 
 ~~~bash
 docker image ls
 docker image inspect web-demo:1.0.0
 ~~~
 
-Image hiện có trong kho image cục bộ của Docker trên máy build. Chưa cần registry nếu chỉ chạy image trên chính máy này.
+The image is now in Docker's local image store on the build machine. A registry is not needed yet if you only run the image on this same machine.
 
-### Bước 2: Tạo và chạy container
+### Step 2: Create and run the container
 
 ~~~bash
 docker run -d --name web-demo -p 8080:80 web-demo:1.0.0
 ~~~
 
-Các tham số có ý nghĩa:
+Meaning of the flags:
 
-- **-d** chạy container ở chế độ nền.
-- **--name web-demo** đặt tên dễ nhớ cho container.
-- **-p 8080:80** ánh xạ cổng 8080 trên host đến cổng 80 trong container.
-- **web-demo:1.0.0** là image được dùng để tạo container.
+- **-d** runs the container in detached (background) mode.
+- **--name web-demo** gives the container an easily recognizable name.
+- **-p 8080:80** maps port 8080 on the host to port 80 inside the container.
+- **web-demo:1.0.0** is the image used to create the container.
 
-Sau đó:
+Then:
 
 ~~~bash
 docker ps
@@ -246,13 +246,13 @@ docker logs web-demo
 docker inspect web-demo
 ~~~
 
-Nếu website phục vụ đúng nội dung, có thể truy cập **http://localhost:8080** từ máy host. Cần phân biệt **EXPOSE 80** trong Dockerfile với **-p 8080:80** khi chạy: **EXPOSE** mô tả cổng ứng dụng dự kiến sử dụng, còn **-p** mới cấu hình ánh xạ cổng từ host vào container.
+If the website serves the expected content, it can be accessed at **http://localhost:8080** from the host machine. Distinguish between **EXPOSE 80** in the Dockerfile and **-p 8080:80** at runtime: **EXPOSE** documents the port the application expects to use, while **-p** actually configures port mapping from the host into the container.
 
-Lệnh **docker run** tạo container mới rồi khởi chạy nó. Nếu container đã tồn tại nhưng đang dừng, dùng **docker start web-demo** để chạy lại container đó. Lệnh **docker stop web-demo** dừng container nhưng vẫn giữ đối tượng container và lớp ghi của nó; **docker rm web-demo** xóa đối tượng container.
+The **docker run** command creates a new container and starts it. If a container already exists in a stopped state, use **docker start web-demo** to start that container again. **docker stop web-demo** stops the container while preserving the container object and its writable layer; **docker rm web-demo** deletes the container object.
 
-### Bước 3: Gắn tag theo địa chỉ registry và push
+### Step 3: Tag with the registry address and push
 
-Giả sử nhóm có quyền push vào registry tại **registry.example.com**, repository **team/web-demo**:
+Suppose the team has push access to the registry at **registry.example.com**, repository **team/web-demo**:
 
 ~~~bash
 docker tag web-demo:1.0.0 registry.example.com/team/web-demo:1.0.0
@@ -260,13 +260,13 @@ docker login registry.example.com
 docker push registry.example.com/team/web-demo:1.0.0
 ~~~
 
-**docker tag** tạo thêm một tham chiếu tên cho image hiện có. Lệnh này không build lại image. **docker login** xác thực với registry; thông tin xác thực nên được quản lý qua cơ chế bảo mật của môi trường, không ghi vào Dockerfile hoặc mã nguồn. **docker push** gửi image lên repository được chỉ định.
+**docker tag** creates an additional name reference for an existing image. It does not rebuild the image. **docker login** authenticates with the registry; credentials should be managed through the environment's security mechanism and not written into Dockerfiles or source code. **docker push** uploads the image to the specified repository.
 
-Sau khi push thành công, máy khác có quyền truy cập repository có thể tải image. Registry là nơi phân phối image, còn container chỉ được tạo khi runtime trên máy đích thực hiện lệnh chạy.
+After a successful push, other machines with repository access can download the image. The registry distributes the image, while containers are only created when a runtime on a target machine executes a run command.
 
-### Bước 4: Pull và chạy trên máy khác
+### Step 4: Pull and run on another machine
 
-Trên máy triển khai:
+On the deployment machine:
 
 ~~~bash
 docker login registry.example.com
@@ -274,86 +274,86 @@ docker pull registry.example.com/team/web-demo:1.0.0
 docker run -d --name web-demo -p 8080:80 registry.example.com/team/web-demo:1.0.0
 ~~~
 
-Máy đích không cần mã nguồn hoặc Dockerfile để chạy image đã được push. Nó cần runtime tương thích, quyền truy cập registry, cấu hình chạy phù hợp và những tài nguyên ngoài image mà ứng dụng yêu cầu.
+The target machine does not need the source code or Dockerfile to run the pushed image. It needs a compatible runtime, registry access permissions, appropriate runtime configuration, and any external resources outside the image required by the application.
 
-### Bước 5: Dừng và dọn dẹp môi trường thử nghiệm
+### Step 5: Stop and clean up the test environment
 
 ~~~bash
 docker stop web-demo
 docker rm web-demo
 ~~~
 
-Hai lệnh trên dừng và xóa container. Image vẫn có thể còn trong kho image cục bộ. Nếu không cần image thử nghiệm nữa, có thể xóa riêng bằng:
+These two commands stop and remove the container. The image may still remain in the local image store. If the test image is no longer needed, it can be removed separately with:
 
 ~~~bash
 docker image rm web-demo:1.0.0
 ~~~
 
-Việc xóa container và xóa image là hai thao tác khác nhau. Trước khi dọn dẹp môi trường thật, cần xác nhận container không còn phục vụ lưu lượng và dữ liệu cần giữ đã được lưu ở nơi bền vững.
+Removing a container and removing an image are two distinct operations. Before cleaning up a live environment, confirm that the container is no longer serving traffic and that data to be retained has been stored in a persistent location.
 
-## 7. Áp dụng trong pipeline CI/CD và môi trường triển khai
+## 7. Application in CI/CD pipelines and deployment environments
 
-Trong một pipeline CI/CD, quy trình thường được tự động hóa như sau:
+In a CI/CD pipeline, the workflow is typically automated as follows:
 
-1. Lấy mã nguồn tại một commit cụ thể.
-2. Chạy kiểm thử và kiểm tra chất lượng cần thiết.
-3. Build image từ Dockerfile.
-4. Quét image và kiểm tra chính sách bảo mật.
-5. Gắn tag có thể truy vết, chẳng hạn phiên bản phát hành hoặc mã commit.
-6. Push image lên registry.
-7. Triển khai image đã được kiểm thử lên môi trường đích.
-8. Kiểm tra health và khả năng phục vụ; nếu có sự cố, triển khai lại artifact đã được xác nhận trước đó.
+1. Check out source code at a specific commit.
+2. Run required tests and quality checks.
+3. Build the image from the Dockerfile.
+4. Scan the image and check security policies.
+5. Apply a traceable tag, such as a release version or commit SHA.
+6. Push the image to the registry.
+7. Deploy the tested image to the target environment.
+8. Verify health and readiness; if an incident occurs, redeploy a previously verified artifact.
 
-Một nguyên tắc hữu ích là **build một lần, triển khai cùng artifact qua các môi trường**. Ví dụ, image được build và kiểm thử ở môi trường tích hợp có thể được đưa lên staging rồi production bằng cùng digest. Mỗi môi trường truyền cấu hình riêng lúc chạy như URL dịch vụ, biến môi trường, secret và volume. Cách làm này giảm rủi ro do mỗi môi trường vô tình chạy một image được build từ đầu vào khác nhau.
+A useful principle is **build once, deploy the same artifact across environments**. For example, an image built and tested in an integration environment can be promoted to staging and then production using the same digest. Each environment injects its own runtime configuration such as service URLs, environment variables, secrets, and volumes. This approach reduces the risk of each environment accidentally running an image built from different inputs.
 
-Một số thực hành nên áp dụng:
+Recommended practices to apply:
 
-- Dùng tag có ý nghĩa và có thể truy vết, ví dụ số phiên bản hoặc mã commit. Tránh phụ thuộc duy nhất vào tag có thể thay đổi như **latest**.
-- Ghi nhận digest của image đã được kiểm thử và triển khai. Với yêu cầu tái lập nghiêm ngặt, tham chiếu image bằng digest.
-- Dùng registry riêng tư và phân quyền tối thiểu cho pipeline, người phát triển và máy triển khai.
-- Không đưa mật khẩu, token, private key hoặc secret môi trường vào layer image. Tập tin đã bị xóa ở layer sau vẫn có thể tồn tại trong layer trước.
-- Ưu tiên image nền nhỏ, được cập nhật và có nguồn gốc rõ ràng; quét lỗ hổng theo chính sách của tổ chức.
-- Chạy tiến trình bằng user không đặc quyền khi có thể; chỉ cấp capabilities và quyền filesystem thật sự cần thiết.
-- Đặt dữ liệu bền vững trên volume hoặc dịch vụ lưu trữ riêng. Không dựa vào lớp ghi tạm của container.
-- Dùng **.dockerignore** để loại dữ liệu không cần thiết và tránh đưa secret hoặc tệp build cục bộ vào build context.
-- Thiết lập giới hạn CPU, bộ nhớ và chính sách restart phù hợp với tải và yêu cầu vận hành.
-- Có quy trình lưu giữ, xóa tag cũ và thu hồi quyền truy cập registry để kiểm soát chi phí cũng như bề mặt rủi ro.
+- Use meaningful, traceable tags such as version numbers or commit SHAs. Avoid relying solely on mutable tags like **latest**.
+- Record the digest of tested and deployed images. For strict reproducibility requirements, reference images by digest.
+- Use private registries and grant least-privilege permissions to pipelines, developers, and deployment hosts.
+- Never place passwords, tokens, private keys, or environment secrets into image layers. Files deleted in a later layer can still exist in an earlier layer.
+- Prefer small, maintained base images from clear sources; scan for vulnerabilities per organizational policy.
+- Run processes as an unprivileged user whenever possible; grant only the capabilities and filesystem permissions actually needed.
+- Store persistent data on volumes or separate storage services. Do not rely on the container's ephemeral writable layer.
+- Use **.dockerignore** to exclude unnecessary files and prevent secrets or local build artifacts from entering the build context.
+- Set CPU and memory limits and restart policies appropriate for load and operational requirements.
+- Maintain retention, old-tag cleanup, and registry access revocation procedures to control costs and attack surface.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common confusions
 
-**“Image và container là một.”** Image là artifact dùng để tạo môi trường chạy. Container là thực thể được tạo từ image, có cấu hình, trạng thái và lớp ghi riêng. Một image có thể tạo ra nhiều container.
+**"Image and container are the same thing."** An image is an artifact used to create an execution environment. A container is an entity created from an image with its own configuration, state, and writable layer. One image can produce multiple containers.
 
-**“Container dừng thì đã bị xóa.”** Dừng chỉ kết thúc tiến trình hoặc chuyển trạng thái container. Đối tượng container vẫn có thể tồn tại và được khởi chạy lại. Muốn xóa đối tượng cần thao tác remove.
+**"A stopped container has been deleted."** Stopping only terminates the process or transitions the container state. The container object can still exist and be started again. Deleting the object requires a remove operation.
 
-**“Xóa container sẽ xóa luôn image.”** Hai loại tài nguyên có vòng đời riêng. Xóa container thường xóa lớp ghi của container đó, nhưng không đồng nghĩa xóa image khỏi kho image cục bộ hoặc registry.
+**"Removing a container also removes the image."** The two resource types have separate lifecycles. Removing a container usually removes that container's writable layer, but does not remove the image from the local image store or the registry.
 
-**“Dữ liệu ghi trong container luôn được giữ.”** Dữ liệu ở lớp ghi của container gắn với vòng đời container. Khi xóa container, lớp ghi đó thường mất. Dữ liệu cần giữ phải được mount từ volume hoặc lưu ở hệ thống bên ngoài.
+**"Data written inside a container is always preserved."** Data in a container's writable layer is tied to the container lifecycle. When the container is removed, that writable layer is usually lost. Data that must be kept has to be mounted from a volume or stored in an external system.
 
-**“Registry là nơi chạy container.”** Registry phân phối image. Runtime trên host hoặc nền tảng triển khai mới tạo và chạy container.
+**"A registry is where containers run."** A registry distributes images. The runtime on a host or deployment platform is what creates and runs containers.
 
-**“Tag latest luôn là bản mới nhất.”** **latest** là tên tag có thể được cập nhật hoặc không. Muốn biết chính xác image nào đang được chạy, cần kiểm tra digest hoặc metadata triển khai.
+**"The latest tag is always the newest version."** **latest** is just a tag name that may or may not be updated. To know exactly which image is running, inspect the digest or deployment metadata.
 
-**“EXPOSE tự mở cổng trên host.”** **EXPOSE** chỉ ghi nhận cổng dự kiến của ứng dụng trong metadata image. Muốn publish cổng trên Docker host, cần cấu hình ánh xạ cổng khi tạo container hoặc cấu hình mạng tương ứng trên nền tảng triển khai.
+**"EXPOSE automatically opens a port on the host."** **EXPOSE** only records the application's expected port in image metadata. To publish a port on a Docker host, you must configure port mapping when creating the container or configure corresponding networking on the deployment platform.
 
-**“Container có kernel riêng giống máy ảo.”** Container Linux thông thường chia sẻ kernel của host và dùng namespaces, cgroups cùng các cơ chế bảo mật để cô lập tiến trình. Máy ảo cung cấp kernel của hệ điều hành khách trong một máy ảo được hypervisor quản lý.
+**"Containers have their own kernel like virtual machines."** Typical Linux containers share the host's kernel and use namespaces, cgroups, and security mechanisms to isolate processes. Virtual machines provide a guest OS kernel inside a hypervisor-managed virtual machine.
 
-## 9. Kiểm tra mức độ hiểu bài
+## 9. Knowledge check
 
-Hãy thử giải thích hoặc thực hiện các tình huống sau:
+Try explaining or working through the following scenarios:
 
-1. Một image **catalog-api:2.3.0** được dùng để tạo ba container. Nếu một container ghi thêm tập tin vào filesystem của nó, hai container còn lại và image gốc có tự nhận được tập tin đó không? Giải thích dựa trên lớp ghi của container.
-2. Một máy triển khai đã pull image từ registry. Registry tạm thời không truy cập được, container đang chạy có tự dừng ngay không? Phân biệt vai trò của registry và runtime trong câu trả lời.
-3. Nhóm phát triển push một image mới lên cùng tag **stable**. Vì sao chỉ nhìn tag chưa đủ để chứng minh hai lần triển khai dùng cùng một artifact?
-4. Ứng dụng cần giữ tệp người dùng tải lên qua nhiều lần cập nhật container. Nên lưu tệp ở đâu và vì sao lớp ghi container không phù hợp?
-5. Với lệnh **docker run -d --name api -p 9000:8080 registry.example.com/team/api:2.3.0**, hãy xác định image, container name, cổng host và cổng container.
-6. Vì sao registry không thay thế được container runtime? Hãy nêu nhiệm vụ riêng của mỗi thành phần trong quy trình build và triển khai.
+1. An image **catalog-api:2.3.0** is used to create three containers. If one container writes a new file into its filesystem, do the other two containers and the original image automatically receive that file? Explain based on the container's writable layer.
+2. A deployment machine has pulled an image from a registry. If the registry becomes temporarily unreachable, does the running container automatically stop immediately? Distinguish the roles of the registry and the runtime in your answer.
+3. A development team pushes a new image to the same **stable** tag. Why is looking only at the tag insufficient to prove that two deployments use the exact same artifact?
+4. An application needs to retain user-uploaded files across multiple container updates. Where should the files be stored, and why is the container's writable layer unsuitable?
+5. Given the command **docker run -d --name api -p 9000:8080 registry.example.com/team/api:2.3.0**, identify the image, container name, host port, and container port.
+6. Why cannot a registry replace a container runtime? State the distinct responsibilities of each component in the build and deployment workflow.
 
-Một câu trả lời tốt cần chỉ ra đúng đối tượng đang được nói đến: artifact đóng gói, thực thể chạy hay dịch vụ phân phối. Khi phân tích sự cố, hãy lần lượt kiểm tra image reference và digest, quyền truy cập registry, cấu hình tạo container, log tiến trình, mạng, volume và giới hạn tài nguyên.
+A good answer identifies the exact object being discussed: packaging artifact, running entity, or distribution service. When troubleshooting issues, check the image reference and digest, registry access permissions, container creation configuration, process logs, networking, volumes, and resource limits in turn.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **Image** đóng gói filesystem, dependency và metadata cần thiết để tạo môi trường chạy. Image được tổ chức theo layer và có thể được nhận diện bằng tag hoặc digest.
-- **Container** là thực thể được runtime tạo từ image, với cấu hình, tiến trình, trạng thái và lớp ghi riêng. Container Linux thường chia sẻ kernel host và dùng namespaces, cgroups để cô lập, giới hạn tài nguyên.
-- **Registry** lưu trữ và phân phối image giữa máy phát triển, pipeline và môi trường triển khai. Registry không trực tiếp chạy ứng dụng.
-- Trong vòng đời ứng dụng, nhóm build image, kiểm tra, tag, push lên registry; máy triển khai pull image rồi runtime tạo container.
-- Cấu hình môi trường và dữ liệu bền vững cần được quản lý tách khỏi image để có thể triển khai lại, cập nhật và khôi phục một cách nhất quán.
+- An **image** packages the filesystem, dependencies, and metadata needed to create an execution environment. Images are organized into layers and can be identified by tag or digest.
+- A **container** is an entity created by a runtime from an image, with its own configuration, processes, state, and writable layer. Linux containers typically share the host kernel and use namespaces and cgroups for isolation and resource limiting.
+- A **registry** stores and distributes images across development machines, pipelines, and deployment environments. A registry does not directly run applications.
+- In the application lifecycle, teams build images, verify, tag, and push them to a registry; deployment hosts pull images and the runtime creates containers.
+- Environment configuration and persistent data must be managed separately from images so applications can be redeployed, updated, and recovered consistently.

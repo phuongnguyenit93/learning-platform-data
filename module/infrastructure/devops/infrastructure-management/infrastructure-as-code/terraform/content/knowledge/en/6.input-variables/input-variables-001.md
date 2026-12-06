@@ -1,12 +1,12 @@
-# Khai báo variable với type, description và default
+# Declaring Variables with type, description, and default
 
-Input variable giúp một cấu hình Terraform nhận giá trị từ bên ngoài module. Nhờ đó, cùng một bộ mã có thể triển khai ở nhiều môi trường với region, kích thước máy, số lượng instance hoặc tên tài nguyên khác nhau mà không phải sửa trực tiếp các resource. Khi khai báo variable, ba thuộc tính thường dùng là `type`, `description` và `default`: chúng xác định kiểu dữ liệu được chấp nhận, giải thích mục đích của đầu vào và quyết định biến có bắt buộc người gọi cung cấp hay không.
+Input variables allow a Terraform configuration to accept values from outside the module. As a result, the same codebase can be deployed across multiple environments with different regions, machine sizes, instance counts, or resource names without editing resources directly. When declaring a variable, three commonly used attributes are `type`, `description`, and `default`: they define the accepted data type, explain the purpose of the input, and determine whether the caller is required to provide it.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, input variable là một phần của cách đóng gói cấu hình thành module có thể tái sử dụng. Một khai báo rõ ràng giúp người dùng module hiểu cần truyền dữ liệu gì, giảm lỗi kiểu dữ liệu và tạo điều kiện cho quy trình `plan/apply` được kiểm soát giữa các môi trường.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, input variables are part of how configurations are packaged into reusable modules. Clear declarations help module users understand what data to pass, reduce data type errors, and enable a controlled `plan/apply` workflow across environments.
 
-## 1. Cấu trúc cơ bản của một variable block
+## 1. Basic Structure of a Variable Block
 
-Input variable được khai báo bằng block `variable` trong tệp `.tf`. Ví dụ:
+An input variable is declared using a `variable` block in a `.tf` file. For example:
 
 ```hcl
 variable "region" {
@@ -16,32 +16,32 @@ variable "region" {
 }
 ```
 
-Block này có bốn phần cần nhận biết:
+This block has four parts to recognize:
 
-- `variable "region"` khai báo một input variable có tên `region`. Tên biến được dùng khi tham chiếu trong cấu hình và khi truyền giá trị từ bên ngoài.
-- `type` xác định kiểu dữ liệu hoặc type constraint mà giá trị đầu vào phải đáp ứng.
-- `description` mô tả ý nghĩa, đơn vị, phạm vi hoặc cách sử dụng biến. Đây là thông tin tài liệu cho người dùng module.
-- `default` cung cấp giá trị mặc định khi người gọi không truyền giá trị khác. Nếu bỏ thuộc tính này, biến là bắt buộc phải có giá trị khi Terraform cần đánh giá cấu hình.
+- `variable "region"` declares an input variable named `region`. The variable name is used when referencing it in the configuration and when passing values from outside.
+- `type` specifies the data type or type constraint that the input value must satisfy.
+- `description` describes the meaning, unit, scope, or usage of the variable. This serves as documentation for module users.
+- `default` provides a default value when the caller does not pass another value. If this attribute is omitted, the variable is required to have a value when Terraform needs to evaluate the configuration.
 
-Các thuộc tính `type`, `description` và `default` không có vai trò giống nhau. `type` giúp Terraform kiểm tra và chuyển đổi kiểu khi có thể; `description` giúp con người hiểu hợp đồng đầu vào; `default` quyết định hành vi khi không có giá trị được truyền vào.
+The `type`, `description`, and `default` attributes do not play the same role. `type` helps Terraform validate and convert types when possible; `description` helps humans understand the input contract; `default` determines the behavior when no value is passed in.
 
-Tên biến nên mô tả đúng nội dung, dùng chữ thường và dấu gạch dưới để dễ đọc, ví dụ `instance_count`, `environment`, `subnet_ids`. Tránh những tên chung chung như `value`, `input1` hoặc `setting` nếu không có ngữ cảnh giải thích.
+Variable names should accurately describe their content, using lowercase letters and underscores for readability, such as `instance_count`, `environment`, `subnet_ids`. Avoid generic names like `value`, `input1`, or `setting` unless there is explanatory context.
 
-## 2. Khai báo type để kiểm soát dữ liệu đầu vào
+## 2. Declaring type to Control Input Data
 
-Type constraint cho biết Terraform mong đợi kiểu dữ liệu nào. Khai báo kiểu rõ ràng giúp phát hiện lỗi sớm và làm rõ cách người gọi module phải cung cấp dữ liệu.
+A type constraint indicates what data type Terraform expects. Explicitly declaring the type helps catch errors early and clarifies how module callers must provide data.
 
-### 2.1. Các kiểu dữ liệu nguyên thủy
+### 2.1. Primitive Types
 
-Terraform có ba kiểu nguyên thủy thường dùng:
+Terraform has three commonly used primitive types:
 
-| Kiểu | Dữ liệu | Ví dụ |
+| Type | Data | Example |
 |---|---|---|
-| `string` | Chuỗi ký tự | `"production"`, `"ap-southeast-1"` |
-| `number` | Số nguyên hoặc số thập phân | `2`, `0.75`, `1024` |
-| `bool` | Giá trị logic | `true`, `false` |
+| `string` | Character string | `"production"`, `"ap-southeast-1"` |
+| `number` | Integer or decimal number | `2`, `0.75`, `1024` |
+| `bool` | Boolean value | `true`, `false` |
 
-Ví dụ khai báo:
+Declaration examples:
 
 ```hcl
 variable "environment" {
@@ -63,29 +63,29 @@ variable "enable_monitoring" {
 }
 ```
 
-Khi tham chiếu trong cấu hình, dùng tiền tố `var.` theo sau là tên biến:
+When referencing a variable in a configuration, use the `var.` prefix followed by the variable name:
 
 ```hcl
 resource "example_instance" "app" {
   count = var.instance_count
 
-  # Các thuộc tính khác phụ thuộc provider cụ thể.
+  # Other attributes depend on the specific provider.
 }
 ```
 
-Trong ví dụ, `var.instance_count` là giá trị đầu vào của module. Terraform dùng nó để xác định số instance cần quản lý. `example_instance` chỉ là tên minh họa, không phải resource type của một provider cụ thể.
+In this example, `var.instance_count` is an input value of the module. Terraform uses it to determine the number of instances to manage. `example_instance` is only an illustrative name, not a resource type of a specific provider.
 
-### 2.2. Kiểu collection: list, set và map
+### 2.2. Collection Types: list, set, and map
 
-Collection chứa nhiều phần tử. Kiểu phần tử được đặt trong ngoặc của type constraint.
+Collections hold multiple elements. The element type is placed inside the parentheses of the type constraint.
 
-| Kiểu | Đặc điểm | Ví dụ |
+| Type | Characteristics | Example |
 |---|---|---|
-| `list(string)` | Danh sách có thứ tự, phần tử cùng kiểu | `["web", "api"]` |
-| `set(string)` | Tập hợp các phần tử duy nhất, không dựa vào thứ tự | `["web", "api"]` |
-| `map(string)` | Tập hợp cặp khóa và giá trị, mọi giá trị cùng kiểu | `{ owner = "platform", env = "dev" }` |
+| `list(string)` | Ordered list, elements of the same type | `["web", "api"]` |
+| `set(string)` | Set of unique elements, order-independent | `["web", "api"]` |
+| `map(string)` | Collection of key-value pairs, all values of the same type | `{ owner = "platform", env = "dev" }` |
 
-Ví dụ:
+Examples:
 
 ```hcl
 variable "availability_zones" {
@@ -110,13 +110,13 @@ variable "common_tags" {
 }
 ```
 
-Dùng `list` khi thứ tự phần tử có ý nghĩa hoặc cần truy cập theo chỉ số. Dùng `set` khi chỉ quan tâm tập giá trị duy nhất. Dùng `map` khi cần tra cứu theo khóa, chẳng hạn nhóm tag hoặc cấu hình theo tên môi trường.
+Use `list` when element order matters or access by index is needed. Use `set` when only a set of unique values is needed. Use `map` when looking up by key is needed, such as tag groups or per-environment configurations.
 
-### 2.3. Kiểu cấu trúc: object và tuple
+### 2.3. Structural Types: object and tuple
 
-`object` mô tả một giá trị gồm nhiều thuộc tính có tên, mỗi thuộc tính có kiểu riêng. `tuple` mô tả một dãy phần tử theo vị trí, trong đó mỗi vị trí có thể có kiểu khác nhau.
+`object` describes a value consisting of multiple named attributes, each with its own type. `tuple` describes a positional sequence of elements, where each position can have a different type.
 
-Ví dụ object:
+Object example:
 
 ```hcl
 variable "network" {
@@ -136,9 +136,9 @@ variable "network" {
 }
 ```
 
-Giá trị truyền vào `network` phải có các thuộc tính được khai báo trong object type với kiểu tương ứng. Khi sử dụng, có thể truy cập từng thuộc tính bằng biểu thức như `var.network.cidr_block`.
+The value passed to `network` must have the attributes declared in the object type with corresponding types. When used, individual attributes can be accessed using expressions such as `var.network.cidr_block`.
 
-Ví dụ tuple:
+Tuple example:
 
 ```hcl
 variable "service_ports" {
@@ -148,11 +148,11 @@ variable "service_ports" {
 }
 ```
 
-Tuple phù hợp với cấu trúc có số phần tử và kiểu tại từng vị trí cố định. Trong cấu hình hạ tầng thông thường, `object` thường dễ đọc hơn khi các giá trị có ý nghĩa riêng và cần được truy cập theo tên thuộc tính.
+A tuple is suitable for a structure with a fixed number of elements and fixed types at each position. In typical infrastructure configurations, `object` is usually more readable when values have distinct meanings and need to be accessed by attribute name.
 
-### 2.4. Kiểu any
+### 2.4. The any Type
 
-`any` là một placeholder trong type constraint, cho phép Terraform suy luận kiểu phù hợp từ giá trị thực tế. Nó hữu ích khi module thực sự cần nhận dữ liệu có cấu trúc chưa biết trước, chẳng hạn một module trung gian chuyển tiếp giá trị tới một module khác.
+`any` is a placeholder in a type constraint, allowing Terraform to infer a suitable type from the actual value. It is useful when a module genuinely needs to accept data whose structure is unknown in advance, such as an intermediary module forwarding values to another module.
 
 ```hcl
 variable "custom_settings" {
@@ -161,13 +161,13 @@ variable "custom_settings" {
 }
 ```
 
-Không nên dùng `any` chỉ để tránh suy nghĩ về kiểu dữ liệu. Nếu cấu trúc đầu vào đã biết, hãy khai báo `object`, `map`, `list` hoặc kiểu cụ thể. Type constraint rõ ràng giúp người dùng hiểu hợp đồng đầu vào và Terraform phát hiện lỗi sớm hơn.
+Do not use `any` just to avoid thinking about data types. If the input structure is known, declare `object`, `map`, `list`, or a specific type. Clear type constraints help users understand the input contract and allow Terraform to catch errors earlier.
 
-## 3. Viết description có ích cho người dùng module
+## 3. Writing Helpful descriptions for Module Users
 
-`description` là chuỗi văn bản giải thích ý nghĩa của biến. Terraform có thể hiển thị mô tả này trong tài liệu sinh tự động hoặc giao diện quản lý module. Một mô tả tốt giúp người dùng hiểu cả nội dung lẫn kỳ vọng đối với giá trị đầu vào.
+`description` is a text string explaining the meaning of a variable. Terraform can display this description in auto-generated documentation or module management interfaces. A good description helps users understand both the content and the expectations for the input value.
 
-Ví dụ mô tả chưa rõ:
+Example of an unclear description:
 
 ```hcl
 variable "size" {
@@ -176,7 +176,7 @@ variable "size" {
 }
 ```
 
-Mô tả tốt hơn:
+A better description:
 
 ```hcl
 variable "instance_size" {
@@ -185,21 +185,21 @@ variable "instance_size" {
 }
 ```
 
-Khi viết description, nên trả lời những câu hỏi phù hợp:
+When writing a description, answer the relevant questions:
 
-- Biến đại diện cho thành phần hoặc quyết định nào?
-- Giá trị dùng tên, ID, CIDR, số lượng hay đơn vị đo nào?
-- Giá trị có giới hạn hoặc quy ước đặt tên nào?
-- Biến áp dụng cho môi trường, region hoặc nhóm tài nguyên nào?
-- Có giá trị nào được khuyến nghị cho môi trường phát triển hoặc production không?
+- Which component or decision does the variable represent?
+- Does the value use a name, ID, CIDR, count, or what unit of measurement?
+- Are there any limits or naming conventions for the value?
+- Which environment, region, or resource group does the variable apply to?
+- Are there recommended values for development or production environments?
 
-Tránh đưa bí mật, token hoặc dữ liệu môi trường thật vào description. Đây là tài liệu có thể xuất hiện trong tài liệu module, log hoặc giao diện chia sẻ.
+Avoid putting secrets, tokens, or real environment data into `description`. This is documentation that may appear in module docs, logs, or shared interfaces.
 
-## 4. Dùng default để xác định biến bắt buộc hay tùy chọn
+## 4. Using default to Determine Required vs. Optional Variables
 
-`default` xác định giá trị Terraform sử dụng khi người gọi không cung cấp giá trị cho biến.
+`default` specifies the value Terraform uses when the caller does not provide a value for the variable.
 
-### 4.1. Biến không có default là biến bắt buộc
+### 4.1. Variables Without default Are Required
 
 ```hcl
 variable "project_id" {
@@ -208,11 +208,11 @@ variable "project_id" {
 }
 ```
 
-Vì không có `default`, người gọi module cần truyền `project_id`. Nếu thiếu giá trị, Terraform sẽ yêu cầu nhập tương tác trong một số ngữ cảnh hoặc báo lỗi khi chạy không tương tác, chẳng hạn trong pipeline.
+Because there is no `default`, the module caller must pass `project_id`. If the value is missing, Terraform will prompt for interactive input in certain contexts or report an error when running non-interactively, such as in a pipeline.
 
-Biến bắt buộc phù hợp với thông tin mà module không thể tự quyết định an toàn, ví dụ ID tài khoản hoặc project đích, CIDR mạng đã được phê duyệt hoặc tên môi trường triển khai.
+Required variables are suitable for information that the module cannot safely decide on its own, such as a target account or project ID, an approved network CIDR, or a deployment environment name.
 
-### 4.2. Biến có default là biến tùy chọn
+### 4.2. Variables With default Are Optional
 
 ```hcl
 variable "instance_count" {
@@ -222,13 +222,13 @@ variable "instance_count" {
 }
 ```
 
-Nếu người gọi không truyền `instance_count`, Terraform sử dụng giá trị `2`. Người gọi vẫn có thể truyền một giá trị khác để điều chỉnh số instance theo môi trường.
+If the caller does not pass `instance_count`, Terraform uses the value `2`. The caller can still pass a different value to adjust the instance count per environment.
 
-Giá trị mặc định nên hợp lý, dễ hiểu và an toàn cho trường hợp sử dụng phổ biến. Không nên đặt mặc định có thể tạo ra chi phí lớn, mở rộng quyền truy cập hoặc làm thay đổi hạ tầng ngoài dự kiến.
+Default values should be reasonable, easy to understand, and safe for common use cases. Do not set defaults that could incur high costs, widen access permissions, or cause unexpected infrastructure changes.
 
-### 4.3. Kiểu dữ liệu của default phải phù hợp với type
+### 4.3. The Data Type of default Must Match type
 
-Giá trị mặc định phải đáp ứng type constraint. Ví dụ sau không hợp lệ vì `default` là chuỗi trong khi biến yêu cầu số:
+The default value must satisfy the type constraint. The following example is invalid because `default` is a string while the variable expects a number:
 
 ```hcl
 variable "instance_count" {
@@ -238,7 +238,7 @@ variable "instance_count" {
 }
 ```
 
-Sửa bằng giá trị số:
+Fix it with a numeric value:
 
 ```hcl
 variable "instance_count" {
@@ -248,13 +248,13 @@ variable "instance_count" {
 }
 ```
 
-Terraform có thể tự chuyển đổi một số giá trị tương thích, nhưng không nên dựa vào chuyển đổi ngầm để thiết kế giao diện module. Hãy truyền đúng kiểu dữ liệu và dùng giá trị có ý nghĩa rõ ràng.
+Terraform can automatically convert some compatible values, but you should not rely on implicit conversion when designing a module interface. Pass the exact data type and use meaningful values.
 
-Giá trị `default` cần là biểu thức hằng có thể xác định khi khai báo biến. Không dùng giá trị của resource, data source hoặc input variable khác làm default. Nếu giá trị cần được tính từ dữ liệu khác, hãy xử lý bằng local value hoặc biểu thức tại nơi sử dụng.
+The `default` value must be a constant expression that can be determined when declaring the variable. Do not use values from resources, data sources, or other input variables as defaults. If a value needs to be computed from other data, handle it using a local value or an expression at the point of use.
 
-### 4.4. Dùng null khi muốn biểu diễn giá trị chưa có
+### 4.4. Using null to Represent an Absent Value
 
-Terraform cho phép `null` làm giá trị biểu diễn sự vắng mặt của một giá trị. Ví dụ:
+Terraform allows `null` as a value representing the absence of a value. For example:
 
 ```hcl
 variable "description" {
@@ -264,13 +264,13 @@ variable "description" {
 }
 ```
 
-Khi biến có giá trị `null`, thuộc tính được gán từ biến có thể được Terraform xem như chưa được cấu hình, tùy thuộc vào nơi sử dụng. Chỉ dùng cách này khi resource hoặc module nhận giá trị đó có hành vi phù hợp với `null`. Nếu không cần phân biệt giữa chuỗi rỗng và giá trị chưa cung cấp, một default rõ ràng như `""` có thể dễ hiểu hơn.
+When a variable has the value `null`, an attribute assigned from the variable may be treated by Terraform as unset, depending on where it is used. Only use this approach when the resource or module receiving that value behaves appropriately with `null`. If there is no need to distinguish between an empty string and an unprovided value, an explicit default like `""` can be easier to understand.
 
-## 5. Kết hợp type, description và default trong variables.tf
+## 5. Combining type, description, and default in variables.tf
 
-Một dự án có thể gom các khai báo input variable vào tệp `variables.tf`. Terraform đọc tất cả tệp `.tf` trong cùng một module như một cấu hình thống nhất; tên tệp chỉ là quy ước tổ chức, không quyết định thứ tự thực thi.
+A project can group input variable declarations into a `variables.tf` file. Terraform reads all `.tf` files in the same module as a unified configuration; filenames are only an organizational convention and do not determine execution order.
 
-Ví dụ một module triển khai ứng dụng:
+Example of an application deployment module:
 
 ```hcl
 variable "project_name" {
@@ -312,15 +312,15 @@ variable "tags" {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `project_name` là bắt buộc vì mỗi lần triển khai phải xác định dự án cụ thể.
-- `environment` và `region` có default để người học có thể chạy thử trong môi trường mẫu.
-- `instance_count` có kiểu `number`, giúp thể hiện rõ đây là số lượng.
-- `enable_monitoring` dùng `bool` để điều khiển một lựa chọn bật/tắt.
-- `tags` dùng `map(string)` để truyền các cặp khóa và giá trị dạng chuỗi.
+- `project_name` is required because each deployment must identify a specific project.
+- `environment` and `region` have defaults so learners can test in a sample environment.
+- `instance_count` has type `number`, clearly indicating that it is a quantity.
+- `enable_monitoring` uses `bool` to control an on/off toggle.
+- `tags` uses `map(string)` to pass string key-value pairs.
 
-Khi sử dụng, các biến được tham chiếu qua `var.<tên_biến>`. Ví dụ:
+When used, variables are referenced via `var.<variable_name>`. For example:
 
 ```hcl
 locals {
@@ -329,13 +329,13 @@ locals {
 }
 ```
 
-`locals` ở đây chỉ minh họa cách kết hợp các input variable trong biểu thức cấu hình. Các giá trị `project_name`, `environment` và `tags` được cung cấp ở thời điểm chạy module.
+`locals` here only illustrates how to combine input variables in configuration expressions. The values of `project_name`, `environment`, and `tags` are supplied when the module runs.
 
-## 6. Truyền giá trị cho input variable
+## 6. Passing Values to Input Variables
 
-Khai báo variable xác định module có thể nhận gì; người gọi module hoặc người chạy Terraform cung cấp giá trị cụ thể. Một số cách truyền phổ biến:
+Variable declarations define what a module can accept; the module caller or Terraform operator provides specific values. Some common ways to pass them:
 
-**Dùng tệp biến `.tfvars`:**
+**Using a `.tfvars` variable file:**
 
 ```hcl
 project_name      = "sample-app"
@@ -349,27 +349,27 @@ tags = {
 }
 ```
 
-Lưu các giá trị theo môi trường trong tệp như `staging.tfvars`, sau đó gọi:
+Save environment-specific values in a file such as `staging.tfvars`, then invoke:
 
 ```shell
 terraform plan -var-file="staging.tfvars"
 ```
 
-**Truyền trực tiếp trên dòng lệnh:**
+**Passing directly on the command line:**
 
 ```shell
 terraform plan -var="project_name=sample-app" -var="instance_count=3"
 ```
 
-**Dùng biến môi trường:**
+**Using environment variables:**
 
 ```shell
 TF_VAR_project_name="sample-app" terraform plan
 ```
 
-Cần bảo vệ tệp `.tfvars` nếu nó chứa giá trị nhạy cảm. Không commit giá trị thật vào Git; hãy dùng tệp mẫu với dữ liệu giả hoặc secret manager phù hợp với môi trường.
+Protect `.tfvars` files if they contain sensitive values. Do not commit real values to Git; use template files with dummy data or a secret manager appropriate for the environment.
 
-Khi một module con được gọi từ module cha, giá trị được truyền qua các đối số trong block `module`:
+When a child module is called from a parent module, values are passed via arguments inside the `module` block:
 
 ```hcl
 module "application" {
@@ -381,21 +381,21 @@ module "application" {
 }
 ```
 
-Các đối số bên trong block module phải khớp với tên input variable mà module con khai báo. Nếu tên sai hoặc kiểu dữ liệu không tương thích, Terraform sẽ báo lỗi trong quá trình kiểm tra hoặc lập kế hoạch.
+The arguments inside the module block must match the input variable names declared by the child module. If a name is wrong or the data type is incompatible, Terraform will report an error during validation or planning.
 
-## 7. Lỗi thường gặp khi khai báo variable
+## 7. Common Errors When Declaring Variables
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Terraform yêu cầu nhập biến khi chạy | Biến không có `default` và chưa được truyền giá trị | Truyền qua `-var`, `-var-file`, biến môi trường hoặc module cha |
-| Giá trị không đúng kiểu | Giá trị đầu vào không đáp ứng type constraint | Kiểm tra kiểu khai báo và kiểu giá trị được truyền |
-| Default không hợp lệ | Giá trị mặc định không tương thích với type | Sửa default để phù hợp với type constraint |
-| Không tìm thấy biến khi tham chiếu | Sai tên hoặc dùng thiếu tiền tố `var.` | Đối chiếu tên khai báo và tham chiếu |
-| Module con thiếu đầu vào | Module cha chưa truyền một biến bắt buộc | Bổ sung đối số trong block `module` hoặc khai báo default nếu có giá trị mặc định hợp lý |
-| Object thiếu thuộc tính | Giá trị truyền vào không đáp ứng cấu trúc object type | Bổ sung thuộc tính bắt buộc và kiểm tra kiểu từng thuộc tính |
-| Default làm thay đổi hạ tầng ngoài dự kiến | Chọn giá trị mặc định không an toàn hoặc không phù hợp môi trường | Dùng default bảo thủ hoặc biến bắt buộc để người triển khai quyết định rõ ràng |
+| Terraform prompts for variable input when running | Variable has no `default` and no value was passed | Pass via `-var`, `-var-file`, environment variable, or parent module |
+| Value has incorrect type | Input value does not satisfy the type constraint | Check the declared type and the type of the passed value |
+| Invalid default | Default value is incompatible with `type` | Fix `default` to match the type constraint |
+| Variable not found when referenced | Typo in name or missing `var.` prefix | Cross-check the declared name and the reference |
+| Child module missing input | Parent module has not passed a required variable | Add the argument in the `module` block or declare a `default` if a reasonable default exists |
+| Object missing attribute | Passed value does not match the object type structure | Add the required attributes and check the type of each attribute |
+| Default causes unexpected infrastructure changes | Unsafe or environment-inappropriate default value chosen | Use a conservative default or a required variable so the deployer makes an explicit decision |
 
-Có thể kiểm tra định dạng và tính hợp lệ của khai báo bằng các lệnh:
+You can check the formatting and validity of declarations with the commands:
 
 ```shell
 terraform fmt -recursive
@@ -403,33 +403,33 @@ terraform init
 terraform validate
 ```
 
-`terraform validate` giúp phát hiện lỗi cấu trúc và kiểu trong cấu hình sau khi thư mục làm việc đã được khởi tạo. Lệnh này không thay thế `terraform plan`, vì plan còn cần đánh giá giá trị đầu vào, state và thông tin từ provider.
+`terraform validate` helps detect structural and type errors in the configuration after the working directory has been initialized. This command does not replace `terraform plan`, because planning also evaluates input values, state, and information from providers.
 
-## 8. Nguyên tắc thiết kế input variable dễ dùng và dễ bảo trì
+## 8. Design Principles for Usable and Maintainable Input Variables
 
-- Khai báo `type` rõ ràng cho hầu hết biến để tạo hợp đồng dữ liệu ổn định.
-- Viết `description` có ngữ cảnh, đơn vị và kỳ vọng về giá trị; tránh mô tả chung chung.
-- Chỉ đặt `default` khi module có một lựa chọn mặc định hợp lý. Để biến bắt buộc nếu người gọi cần quyết định rõ.
-- Không dùng default chứa credential, token hoặc thông tin môi trường thật.
-- Dùng collection và object type để nhóm dữ liệu có quan hệ, thay vì tạo quá nhiều biến rời rạc.
-- Chọn tên biến thể hiện ý nghĩa và thống nhất cách đặt tên trong toàn module.
-- Truyền giá trị nhạy cảm qua secret manager hoặc cơ chế xác thực phù hợp; bảo vệ state và tệp kế hoạch.
-- Kiểm tra cấu hình bằng `terraform fmt` và `terraform validate`, sau đó xem `terraform plan` trước khi áp dụng thay đổi.
+- Declare explicit `type` constraints for most variables to create a stable data contract.
+- Write `description` with context, units, and value expectations; avoid generic descriptions.
+- Only set `default` when the module has a reasonable default choice. Leave a variable required if the caller needs to decide explicitly.
+- Do not put credentials, tokens, or real environment details in defaults.
+- Use collection and object types to group related data instead of creating too many separate variables.
+- Choose meaningful variable names and maintain consistent naming conventions across the module.
+- Pass sensitive values through a secret manager or appropriate authentication mechanism; protect state and plan files.
+- Check the configuration with `terraform fmt` and `terraform validate`, then inspect `terraform plan` before applying changes.
 
 ## Checklist
 
-- [ ] Mỗi input variable có tên mô tả đúng mục đích.
-- [ ] `type` phản ánh đúng kiểu dữ liệu mà module mong đợi.
-- [ ] `description` giải thích rõ ý nghĩa và yêu cầu đầu vào.
-- [ ] `default` chỉ được đặt khi có lựa chọn mặc định an toàn và hợp lý.
-- [ ] Biến không có default đã được truyền giá trị từ người gọi.
-- [ ] Giá trị mặc định và giá trị được truyền đáp ứng type constraint.
-- [ ] Biến được tham chiếu bằng `var.<tên_biến>`.
-- [ ] Module cha truyền đúng tên và kiểu đầu vào cho module con.
-- [ ] Không đưa bí mật vào default, ví dụ hoặc tệp biến được commit.
-- [ ] Cấu hình vượt qua `terraform fmt` và `terraform validate`.
+- [ ] Each input variable has a name that accurately describes its purpose.
+- [ ] `type` reflects the exact data type the module expects.
+- [ ] `description` clearly explains the meaning and input requirements.
+- [ ] `default` is only set when there is a safe and reasonable default choice.
+- [ ] Variables without a default are passed values by the caller.
+- [ ] Default values and passed values satisfy the type constraint.
+- [ ] Variables are referenced using `var.<variable_name>`.
+- [ ] Parent modules pass the correct input names and types to child modules.
+- [ ] No secrets are included in defaults, examples, or committed variable files.
+- [ ] Configuration passes `terraform fmt` and `terraform validate`.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Language: Input Variables](https://developer.hashicorp.com/terraform/language/values/variables)
 - [Terraform Language: Type Constraints](https://developer.hashicorp.com/terraform/language/expressions/type-constraints)

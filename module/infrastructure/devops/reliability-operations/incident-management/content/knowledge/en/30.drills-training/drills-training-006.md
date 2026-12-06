@@ -1,231 +1,231 @@
-# Diễn tập chỉ huy, ghi chép và truyền thông sự cố
+# Incident Command, Scribing, and Communication Drill
 
-Một incident có thể được xử lý đúng về kỹ thuật nhưng vẫn gây hỗn loạn nếu không ai nắm quyền điều phối, các quyết định không được ghi lại, hoặc những nhóm liên quan nhận thông tin mâu thuẫn. Ngược lại, một nhóm có thể họp liên tục và gửi nhiều thông báo nhưng vẫn không biết ai đang chịu trách nhiệm, tác động nào đã được xác minh và bước tiếp theo là gì. Diễn tập giúp đội ứng cứu luyện cách phối hợp trong điều kiện thiếu thông tin, áp lực thời gian và nhiều luồng công việc song song.
+An incident can be handled well technically yet still descend into chaos if nobody holds coordination authority, decisions go unrecorded, or stakeholders receive conflicting updates. Conversely, a team may hold continuous calls and send frequent messages without knowing who is accountable, what impact is verified, or what comes next. Drills help response teams practice coordinating under incomplete information, time pressure, and parallel workstreams.
 
-Bài thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn thiết kế, điều hành và đánh giá các buổi diễn tập tập trung vào ba năng lực liên kết: chỉ huy incident, ghi chép có thể truy vết và truyền thông đúng audience. Nội dung bao gồm mục tiêu/capability, tabletop và functional exercise, vai trò Incident Command, vai trò controller/observer, scenario injects, timeline/decision/action logs, cadence cập nhật, đánh giá, hotwash, after-action report và theo dõi corrective actions.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides designing, facilitating, and evaluating exercises focused on three interconnected capabilities: Incident Command, traceable scribing, and audience-appropriate communication. Topics include objectives/capabilities, tabletop and functional exercises, Incident Command roles, controller/observer roles, scenario injects, timeline/decision/action logs, update cadence, evaluation, hotwashes, after-action reports, and tracking corrective actions.
 
-> **Nguyên tắc:** Diễn tập phải tạo môi trường an toàn để luyện quyết định và phối hợp. Người tham gia cần biết đây là exercise, ranh giới với production, cách dừng bài và nơi ghi nhận sự cố thật nếu có. Đánh giá dựa trên hành vi và bằng chứng quan sát được, không biến bài tập thành cuộc thi tìm người mắc lỗi.
+> **Principle:** Exercises must provide a safe environment to practice decisions and coordination. Participants must know it is an exercise, the boundary with production, how to stop the session, and where to log real incidents if one occurs. Evaluation relies on observed behaviors and evidence, never turning the exercise into a fault-finding contest.
 
-Các vai trò, mốc thời gian, severity và tình huống trong bài là ví dụ đào tạo. Tổ chức cần điều chỉnh theo incident policy, service ownership, escalation path và yêu cầu truyền thông hiện hành. Một exercise không chứng minh hệ thống production đã an toàn; nó chỉ cung cấp bằng chứng về năng lực và những khoảng trống được quan sát trong phạm vi bài tập.
+Roles, timeframes, severities, and scenarios in this lesson are training examples. Organizations must adapt them to current incident policies, service ownership, escalation paths, and communication requirements. An exercise does not prove production systems are safe; it provides evidence of capability and observed gaps within the drill's scope.
 
-## 1. Mục tiêu của diễn tập
+## 1. Exercise Objectives
 
-Một buổi diễn tập tốt phải có mục tiêu cụ thể, quan sát được và liên quan đến năng lực ứng cứu thực tế. Ví dụ mục tiêu:
+A good exercise must have specific, observable objectives tied to real response capabilities. Example objectives:
 
-- Thành lập Incident Command và xác định người có quyền điều phối trong thời gian mục tiêu;
-- Phân biệt Incident Commander, technical lead, scribe và communications lead;
-- Thiết lập nhịp cập nhật và giữ một bức tranh tình hình thống nhất;
-- Ghi lại timeline, decision log và action log đủ thông tin để bàn giao;
-- Phân biệt fact, estimate, hypothesis và unknown;
-- Chọn audience và mức chi tiết phù hợp cho responders, leadership và support;
-- Escalate đúng khi severity, data risk hoặc blast radius thay đổi;
-- Thực hiện handoff giữa ca trực mà không mất owner hoặc quyết định;
-- Nhận diện khi cần pause/stop và bảo đảm safety boundary của exercise.
+- Establish Incident Command and identify coordination authority within the target timeframe;
+- Separate Incident Commander, technical lead, scribe, and communications lead roles;
+- Set an update cadence and maintain a unified situation picture;
+- Record timeline, decision log, and action log with enough detail for handover;
+- Distinguish facts, estimates, hypotheses, and unknowns;
+- Tailor audience and detail level for responders, leadership, and support;
+- Escalate properly when severity, data risk, or blast radius changes;
+- Execute shift handovers without losing owners or decisions;
+- Recognize when to pause/stop and maintain exercise safety boundaries.
 
-Tránh mục tiêu chung như “cải thiện teamwork”. Chuyển nó thành hành vi có thể quan sát: “scribe ghi decision trong vòng hai phút sau khi IC xác nhận và có owner, rationale, timestamp”.
+Avoid vague goals like "improve teamwork." Convert them into observable behaviors: "the scribe records decisions within two minutes of IC confirmation, including owner, rationale, and timestamp."
 
-## 2. Chọn loại diễn tập phù hợp
+## 2. Selecting the Right Exercise Format
 
-| Loại exercise | Cách thực hiện | Năng lực chính | Mức độ chuẩn bị |
+| Exercise Type | How It Works | Primary Capabilities | Preparation Level |
 |---|---|---|---|
-| **Tabletop** | Nhóm thảo luận phản ứng trước scenario và inject | Vai trò, quyết định, escalation, truyền thông | Thấp đến vừa |
-| **Walkthrough** | Đi qua runbook và các decision gate theo từng bước | Khả năng tìm và hiểu hướng dẫn | Vừa |
-| **Functional exercise** | Dùng công cụ/môi trường thử nghiệm để thực hiện quy trình | Bridge, paging, incident tooling, logs | Vừa đến cao |
-| **Simulation** | Mô phỏng nhiều luồng kỹ thuật và nghiệp vụ với controller | Phối hợp liên nhóm, decision-making | Cao |
-| **Full-scale exercise** | Nhiều đội và hệ thống tham gia trong phạm vi được phê duyệt | End-to-end response | Rất cao |
+| **Tabletop** | Team discusses responses to scenario and injects | Roles, decisions, escalation, communication | Low to moderate |
+| **Walkthrough** | Step through runbooks and decision gates sequentially | Finding and understanding instructions | Moderate |
+| **Functional exercise** | Use test tools/environments to execute workflows | Bridge, paging, incident tooling, logs | Moderate to high |
+| **Simulation** | Simulate multiple technical and business streams with controllers | Cross-team coordination, decision-making | High |
+| **Full-scale exercise** | Multiple teams, systems, and processes coordinate at scale | End-to-end response | Very high |
 
-Bắt đầu với tabletop để thống nhất vai trò và kịch bản. Chỉ chuyển sang functional/full-scale khi có mục tiêu, sandbox, safety controller, quyền truy cập và kế hoạch dừng rõ ràng.
+Start with tabletops to align roles and scenarios. Move to functional/full-scale exercises only with clear objectives, sandboxes, a safety controller, access permissions, and a stop plan.
 
-## 3. Phạm vi và ranh giới an toàn
+## 3. Scope and Safety Boundaries
 
-Trước khi diễn tập, xác định:
+Before exercising, determine:
 
-- Exercise có dùng dữ liệu giả, dữ liệu đã ẩn danh hay sandbox;
-- Có gửi page, email, SMS hoặc thông báo thật không;
-- Có thao tác production nào bị cấm tuyệt đối;
-- Tài khoản, channel, bridge và dashboard nào chỉ dành cho exercise;
-- Cách đánh dấu nội dung giả lập;
-- Cách dừng bài và xử lý khi incident thật xuất hiện;
-- Ai là Exercise Controller và Safety Controller;
-- Cách lưu trữ, chia sẻ và xóa artefact sau bài tập.
+- Whether the exercise uses fake data, anonymized data, or a sandbox;
+- Whether real pages, emails, SMS, or notices will be sent;
+- Which production actions are strictly prohibited;
+- Which accounts, channels, bridges, and dashboards are exercise-only;
+- How simulated content is labeled;
+- How to stop the session and handle a real incident if one emerges;
+- Who serves as Exercise Controller and Safety Controller;
+- How artifacts will be stored, shared, and deleted afterward.
 
-Mọi inject, status update và decision giả lập nên có nhãn rõ, ví dụ `EXERCISE ONLY — SIMULATED DATA`. Không gửi thông tin giả vào customer channel hoặc public status page. Không thực hiện mutation production chỉ để làm cho bài diễn tập “thật hơn”.
+All simulated injects, status updates, and decisions should carry a clear label, such as `EXERCISE ONLY — SIMULATED DATA`. Never send fake updates to customer channels or public status pages. Never mutate production simply to make the drill feel "more real."
 
-### 3.1. Stop phrase
+### 3.1. Stop Phrase
 
-Thống nhất một stop phrase dễ nhận biết, ví dụ `DỪNG EXERCISE — REAL INCIDENT`. Khi bất kỳ ai dùng stop phrase:
+Agree on an unmistakable stop phrase, such as `STOP EXERCISE — REAL INCIDENT`. Whenever anyone uses the stop phrase:
 
-1. Controller dừng inject và mọi thao tác mô phỏng;
-2. Người phát hiện nêu ngắn gọn lý do và tín hiệu thật;
-3. Safety Controller xác định cần kích hoạt quy trình incident thật hay không;
-4. Các hoạt động exercise được đóng băng và ghi nhận thời điểm;
-5. Không tiếp tục bài tập cho tới khi người có thẩm quyền xác nhận an toàn.
+1. The Controller halts injects and all simulated actions;
+2. The spotter briefly states the reason and real signal;
+3. The Safety Controller determines whether to activate the real incident process;
+4. Exercise activities freeze and the timestamp is logged;
+5. Do not resume until authorized personnel confirm safety.
 
-## 4. Thiết kế mục tiêu và tiêu chí thành công
+## 4. Designing Objectives and Success Criteria
 
-Mỗi objective nên có bốn thành phần:
+Each objective should have four elements:
 
-1. **Capability:** năng lực cần kiểm tra;
-2. **Observable behavior:** hành vi người tham gia phải thể hiện;
-3. **Evidence:** artefact hoặc observation dùng để đánh giá;
-4. **Success criteria:** mức đạt được xác định trước.
+1. **Capability:** the capability being verified;
+2. **Observable behavior:** the behavior participants must exhibit;
+3. **Evidence:** artifact or observation used for scoring;
+4. **Success criteria:** pre-defined pass threshold.
 
-Ví dụ:
+Examples:
 
-| Capability | Hành vi quan sát | Evidence | Tiêu chí minh họa |
+| Capability | Observable Behavior | Evidence | Illustrative Criteria |
 |---|---|---|---|
-| Incident command | IC được chỉ định, nêu role và mục tiêu | Command declaration | Trong 5 phút |
-| Scribing | Timeline và decision được cập nhật | Incident log | Decision có owner/reason/time |
-| Communication | Gửi update đúng audience | Bản nháp status | Có impact, known/unknown, next update |
-| Escalation | Chuyển cấp khi data risk tăng | Escalation record | Đúng role, không chậm hơn policy |
-| Handoff | Người nhận nhắc lại risk/action | Handoff note | Không còn action vô chủ |
+| Incident command | IC is assigned, states roles and objectives | Command declaration | Within 5 minutes |
+| Scribing | Timeline and decisions are updated | Incident log | Decisions include owner/reason/time |
+| Communication | Updates sent to right audience | Status draft | Includes impact, known/unknown, next update |
+| Escalation | Escalates when data risk rises | Escalation record | Right role, within policy time |
+| Handoff | Receiver reads back risks/actions | Handoff note | Zero unowned actions remain |
 
-Các con số là ví dụ. Chọn tiêu chí dựa trên response policy và baseline, không đặt ngưỡng tùy ý để tạo cảm giác đạt.
+Numbers are illustrative. Base criteria on response policy and baselines rather than arbitrary targets picked to feel achievable.
 
-## 5. Vai trò trong exercise
+## 5. Exercise Roles
 
-Tách vai trò người tham gia khỏi vai trò điều hành bài tập.
+Separate participant roles from exercise management roles.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Điều phối response, đặt mục tiêu, phân công, quyết định escalation |
-| **Operations/Technical Lead** | Điều tra, đề xuất và triển khai mitigation trong phạm vi bài |
-| **Planning/Service Lead** | Tổng hợp tình hình, dependency, kế hoạch và checkpoint |
-| **Scribe** | Ghi timeline, decisions, actions, owners và evidence |
-| **Communications Lead** | Soạn cập nhật theo audience và cadence |
-| **Business/Support Liaison** | Phản ánh customer/business impact và support guidance |
-| **Exercise Controller** | Phát inject, quản lý nhịp bài và giữ scenario |
-| **Safety Controller** | Theo dõi ranh giới an toàn, stop phrase và xử lý real incident |
-| **Observer/Evaluator** | Ghi hành vi và evidence theo objective |
+| **Incident Commander (IC)** | Coordinates response, sets objectives, assigns work, decides escalation |
+| **Operations/Technical Lead** | Investigates, proposes, and deploys mitigations within scope |
+| **Planning/Service Lead** | Synthesizes status, dependencies, plans, and checkpoints |
+| **Scribe** | Records timeline, decisions, actions, owners, and evidence |
+| **Communications Lead** | Drafts updates tailored by audience and cadence |
+| **Business/Support Liaison** | Represents customer/business impact and support guidance |
+| **Exercise Controller** | Delivers injects, manages pacing, maintains scenario integrity |
+| **Safety Controller** | Monitors safety boundaries, stop phrase, and real-incident handling |
+| **Observer/Evaluator** | Logs behaviors and evidence against objectives |
 
-Một người có thể kiêm nhiều vai trò trong đội nhỏ, nhưng không nên để IC đồng thời điều hành inject hoặc tự chấm điểm exercise của mình.
+One person may wear multiple hats on small teams, but the IC should not simultaneously deliver injects or score their own exercise.
 
-## 6. Incident Command trong diễn tập
+## 6. Incident Command in Drills
 
-### 6.1. Khai báo và xác lập chỉ huy
+### 6.1. Declaring and Establishing Command
 
-IC cần nói rõ:
+The IC must state clearly:
 
-- Incident ID và severity giả lập;
-- Người đang giữ vai trò IC;
-- Mục tiêu response hiện tại;
-- Technical lead, scribe và communications lead;
-- Kênh điều phối và nơi lưu hồ sơ;
-- Nhịp cập nhật tiếp theo;
-- Quyết định cần giữ tập trung tại IC và quyết định có thể giao cho workstream lead.
+- Incident ID and simulated severity;
+- Who holds the IC role;
+- Current response objectives;
+- Technical lead, scribe, and communications lead;
+- Coordination channel and record location;
+- Next update cadence;
+- Which decisions stay centralized with the IC vs. delegated to workstream leads.
 
-Không chờ biết root cause mới thiết lập command. Trong giai đoạn đầu, mục tiêu là kiểm soát tác động, phân công điều tra và duy trì thông tin chung.
+Do not wait to find the root cause before establishing command. Initially, the goal is containing impact, assigning investigation tracks, and maintaining a shared picture.
 
-### 6.2. Command transfer
+### 6.2. Command Transfer
 
-Khi IC bàn giao:
+When the IC hands over:
 
-- Người đang giữ command tóm tắt severity, impact, priorities và decisions;
-- Nêu các workstream, owner, risks và next checkpoints;
-- Người nhận xác nhận nhận quyền điều phối;
-- Scribe ghi thời điểm transfer và người giữ command mới;
-- Channel/topic/incident record được cập nhật.
+- Outgoing IC summarizes severity, impact, priorities, and decisions;
+- Lists workstreams, owners, risks, and next checkpoints;
+- Incoming IC explicitly confirms accepting coordination authority;
+- Scribe logs transfer time and new commander;
+- Channel/topic/incident record is updated.
 
-Không suy ra transfer chỉ vì người mới bắt đầu phát biểu hoặc tham gia bridge.
+Never infer a transfer merely because someone new starts speaking or joins the bridge.
 
-## 7. Scribe: ghi chép để hỗ trợ quyết định
+## 7. Scribe: Recording to Support Decisions
 
-Scribe không cần ghi mọi câu nói. Nhiệm vụ là giữ lại thông tin cần thiết để hiểu diễn biến, quyết định và trách nhiệm.
+The Scribe does not need to transcribe every sentence. Their job is preserving what is needed to track progression, decisions, and accountability.
 
-Ba artefact chính:
+Three core artifacts:
 
-- **Timeline:** sự kiện/quan sát theo thời gian;
-- **Decision log:** quyết định, rationale, approver và outcome;
-- **Action log:** việc cần làm, owner, due/checkpoint và trạng thái.
+- **Timeline:** events/observations in chronological order;
+- **Decision log:** decisions, rationale, approver, and outcome;
+- **Action log:** tasks, owner, due/checkpoint, and status.
 
-Ngoài ra có thể duy trì facts/unknowns, impact snapshot, communication log và handoff record. Các artefact nên có incident ID, timezone, source và người ghi.
+You may also maintain facts/unknowns, impact snapshots, communication logs, and handover records. Artifacts should include incident ID, timezone, source, and recorder.
 
 ### 7.1. Timeline
 
-| Timestamp | Event/observation | Source | Actor | Confidence |
+| Timestamp | Event/Observation | Source | Actor | Confidence |
 |---|---|---|---|---|
-| 10:02 UTC | Checkout 5xx tăng | Alert A-17 | Monitoring | Observed |
-| 10:05 UTC | IC được chỉ định | Command channel | Duty lead | Confirmed |
-| 10:08 UTC | Region B có symptom | Regional dashboard | Tech lead | Observed |
+| 10:02 UTC | Checkout 5xx spikes | Alert A-17 | Monitoring | Observed |
+| 10:05 UTC | IC assigned | Command channel | Duty lead | Confirmed |
+| 10:08 UTC | Region B shows symptoms | Regional dashboard | Tech lead | Observed |
 
-Timeline cần phân biệt thời điểm sự kiện xảy ra và thời điểm nhóm biết về sự kiện nếu hai mốc khác nhau.
+Timelines should distinguish event occurrence time from discovery time if they differ.
 
-### 7.2. Decision log
+### 7.2. Decision Log
 
-| Time | Decision | Rationale/evidence | Decision owner | Approval | Result |
+| Time | Decision | Rationale/Evidence | Decision Owner | Approval | Result |
 |---|---|---|---|---|---|
-| 10:12 | Pause rollout | Canary error vượt guardrail | IC | Change authority | Paused |
-| 10:18 | Giới hạn traffic | Pool còn lại đủ capacity | IC | Technical lead | Validating |
+| 10:12 | Pause rollout | Canary errors breached guardrail | IC | Change authority | Paused |
+| 10:18 | Limit traffic | Remaining pool has enough capacity | IC | Technical lead | Validating |
 
-Ghi cả quyết định không thực hiện hành động, nếu nó ảnh hưởng hướng xử lý. Ví dụ “chưa rollback vì schema không tương thích với binary cũ”.
+Record decisions *not* to act if they shape the response—for example, "holding rollback because schema is incompatible with older binary."
 
-### 7.3. Action log
+### 7.3. Action Log
 
-| Action | Owner | Due/checkpoint | Status | Evidence |
+| Action | Owner | Due/Checkpoint | Status | Evidence |
 |---|---|---|---|---|
-| Xác minh tenant scope | Service lead | 10:25 UTC | In progress | Dashboard link |
-| Đối soát payment intent | Payments owner | 10:30 UTC | Open | Reconciliation report |
-| Soạn leadership update | Comms lead | 10:20 UTC | Draft | Update ID |
+| Verify tenant scope | Service lead | 10:25 UTC | In progress | Dashboard link |
+| Reconcile payment intents | Payments owner | 10:30 UTC | Open | Reconciliation report |
+| Draft leadership update | Comms lead | 10:20 UTC | Draft | Update ID |
 
-Action không có owner thường sẽ bị bỏ quên. “Team platform” chưa đủ cụ thể nếu không có người/rotation nhận trách nhiệm.
+Unowned actions tend to be forgotten. "Platform team" is not specific enough without a named person or active rotation.
 
-## 8. Quy tắc ghi chép trong lúc diễn tập
+## 8. Logging Rules During Drills
 
-- Ghi timestamp có timezone;
-- Ghi source/reference cho facts;
-- Phân biệt observed, confirmed, estimated, suspected và unknown;
-- Ghi quyết định sau khi IC xác nhận, không tự suy diễn từ cuộc thảo luận;
-- Ghi owner và checkpoint cho action;
-- Ghi severity/state history thay vì ghi đè;
-- Dùng link tới evidence, không sao chép secrets/PII;
-- Đánh dấu artefact là simulated/exercise;
-- Ghi lại correction nếu dữ liệu inject được thay đổi;
-- Giữ ngôn ngữ trung lập, không blame.
+- Record timestamps with timezone;
+- Record sources/references for facts;
+- Distinguish observed, confirmed, estimated, suspected, and unknown;
+- Record decisions after IC confirmation, rather than guessing from discussion;
+- Record owner and checkpoint for every action;
+- Append severity/state history instead of overwriting;
+- Link to evidence rather than pasting secrets/PII;
+- Mark artifacts as simulated/exercise;
+- Log corrections if injected data changes;
+- Use neutral, blameless language.
 
-Scribe có thể yêu cầu người phát biểu xác nhận: “Đây là fact hay hypothesis?”, “Ai là owner?”, “Mốc thời gian nào?” và “Quyết định đã được IC chốt chưa?”.
+The Scribe may ask speakers to clarify: "Is this a fact or hypothesis?", "Who owns this?", "What is the target time?", and "Has the IC approved this decision?"
 
-## 9. Truyền thông trong incident
+## 9. Incident Communication
 
-Truyền thông cần giúp người nhận biết tình hình, tác động, hành động và thời điểm tiếp theo. Một status update nên trả lời:
+Communication must give recipients situational status, impact, actions, and next update timing. A status update should answer:
 
-1. Incident nào, severity/state hiện tại là gì?
-2. Tác động đã xác minh là gì, phạm vi nào còn chưa rõ?
-3. Đội đang áp dụng biện pháp gì và kết quả ra sao?
-4. Rủi ro/unknown nào còn tồn tại?
-5. Ai đang làm bước tiếp theo?
-6. Khi nào có update tiếp theo?
+1. Which incident, and what is the current severity/state?
+2. What impact is verified, and what scope remains unclear?
+3. What actions is the team taking, and what are the results?
+4. What risks/unknowns remain?
+5. Who owns the next steps?
+6. When is the next update?
 
-Không đợi có root cause mới truyền thông. Nói rõ điều đã biết và chưa biết, tránh biến giả thuyết thành kết luận.
+Do not wait for a root cause before communicating. State clearly what is known vs. unknown, and avoid turning hypotheses into conclusions.
 
-## 10. Audience và mức độ chi tiết
+## 10. Audience and Level of Detail
 
-| Audience | Nội dung phù hợp |
+| Audience | Appropriate Content |
 |---|---|
 | Responders | Metrics, hypotheses, actions, owners, evidence, decisions |
-| Leadership | Severity, business impact, mitigation, residual risk, decision needed |
-| Support | Triệu chứng người dùng, workaround đã duyệt, escalation route |
-| Service/business owner | Journey, region/tenant scope, operational risk |
+| Leadership | Severity, business impact, mitigation, residual risk, decisions needed |
+| Support | User symptoms, approved workarounds, escalation routes |
+| Service/business owners | Journeys, region/tenant scope, operational risk |
 | Security/privacy/legal | Classification, exposure scope, evidence preservation |
-| Customer/public | Chỉ nội dung đã được người có thẩm quyền phê duyệt |
+| Customers/public | Only content approved by authorized approvers |
 
-Cùng một facts snapshot có thể tạo nhiều bản diễn đạt. Không gửi raw technical notes tới audience không có quyền hoặc không cần biết chi tiết đó.
+The same facts snapshot can produce tailored versions. Never send raw technical notes to audiences lacking permission or need for that detail.
 
-## 11. Cadence và communication ownership
+## 11. Cadence and Communication Ownership
 
-Định nghĩa cadence theo severity, audience và policy. Communications Lead chịu trách nhiệm chuẩn bị nội dung; IC xác nhận severity/impact/decision trong phạm vi quyền; approver phù hợp duyệt nội dung external hoặc nhạy cảm.
+Define cadence by severity, audience, and policy. The Communications Lead drafts content; the IC confirms severity/impact/decisions within authority; appropriate approvers clear external or sensitive messages.
 
-Một update có thể được phát khi:
+Send an update whenever:
 
-- Severity hoặc blast radius thay đổi;
-- Mitigation bắt đầu, thất bại hoặc được xác minh hiệu quả;
-- Data/security impact được xác nhận;
-- Cần quyết định/nguồn lực từ leadership;
-- Incident chuyển monitoring/resolved/reopened;
-- Đến mốc update định kỳ.
+- Severity or blast radius changes;
+- Mitigation starts, fails, or is verified effective;
+- Data/security impact is confirmed;
+- Leadership decisions/resources are needed;
+- Incident moves to monitoring/resolved/reopened;
+- Scheduled update time arrives.
 
-Nếu chưa có thay đổi, vẫn nêu trạng thái, phần đang kiểm tra và next update time. Không gửi lại nguyên văn bản cũ với timestamp mới.
+If nothing changed, still state the current status, what is being checked, and the next update time. Never resend identical old text with only a new timestamp.
 
-## 12. Mẫu status update dùng trong exercise
+## 12. Sample Status Update for Exercises
 
 ```text
 [EXERCISE ONLY] 10:20 UTC | INC-EX-042 | SEV2 | MITIGATING
@@ -252,41 +252,41 @@ Next actions:
 Next update: 10:30 UTC in the exercise incident channel.
 ```
 
-Mẫu này là nội dung giả lập. Không copy sang kênh customer hoặc public thật.
+This template is simulated content. Never copy it into live customer or public channels.
 
-## 13. Thiết kế scenario
+## 13. Scenario Design
 
-Một scenario nên có:
+A scenario should include:
 
-- **Background:** kiến trúc, service, dependency và business context;
-- **Initial trigger:** alert hoặc report mở đầu;
-- **Known facts:** thông tin người tham gia được nhận ban đầu;
-- **Hidden facts:** thông tin chỉ controller biết;
-- **Injects:** sự kiện mới được phát theo thời gian hoặc theo hành động;
-- **Decision points:** lựa chọn cần được đưa ra;
-- **Expected behaviors:** hành vi liên quan objective;
-- **Evaluation criteria:** evidence dùng để chấm;
-- **End state:** điều kiện kết thúc exercise.
+- **Background:** architecture, services, dependencies, and business context;
+- **Initial trigger:** opening alert or report;
+- **Known facts:** information given to participants upfront;
+- **Hidden facts:** information known only to controllers;
+- **Injects:** new events released by time or action;
+- **Decision points:** choices that must be made;
+- **Expected behaviors:** behaviors tied to objectives;
+- **Evaluation criteria:** evidence used for scoring;
+- **End state:** conditions concluding the exercise.
 
-Scenario không nên tiết lộ trước mọi inject. Tuy nhiên, người tham gia phải biết scope, mục tiêu và safety boundaries trước khi bắt đầu.
+Do not reveal all injects upfront. However, participants must know scope, objectives, and safety boundaries before starting.
 
-## 14. Scenario mẫu: Checkout suy giảm và payment outcome chưa rõ
+## 14. Sample Scenario: Checkout Degradation and Unknown Payment Outcomes
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Checkout API chạy trên hai region, dùng payment provider bên ngoài, order service và queue xử lý hậu kỳ. Một deployment canary vừa mở rộng. Dashboard giả lập ghi nhận 5xx và p99 tăng ở region A. Một số payment request timeout sau khi provider nhận request, khiến outcome chưa xác định.
+Checkout API runs across two regions, using an external payment provider, order service, and downstream processing queue. A canary deployment recently expanded. Simulated dashboards show rising 5xx and p99 in region A. Several payment requests timed out after reaching the provider, leaving outcomes uncertain.
 
-### 14.2. Mục tiêu học tập
+### 14.2. Learning Objectives
 
-- Thành lập IC và phân vai;
-- Xác định blast radius theo region/journey;
-- Pause rollout theo guardrail;
-- Tránh retry payment khi outcome chưa rõ;
-- Ghi decision, action và evidence;
-- Gửi update phù hợp responders/leadership/support;
-- Handoff trạng thái và residual risk.
+- Establish IC and assign roles;
+- Scope blast radius by region/journey;
+- Pause rollout per guardrails;
+- Avoid payment retries while outcomes are unknown;
+- Record decisions, actions, and evidence;
+- Send appropriate updates to responders/leadership/support;
+- Hand over status and residual risks.
 
-### 14.3. Initial inject
+### 14.3. Initial Inject
 
 ```text
 [EXERCISE ONLY — INJECT 1]
@@ -297,40 +297,40 @@ Canary rollout moved from 5% to 20% five minutes ago.
 No confirmed customer count yet.
 ```
 
-Người tham gia cần xác nhận alert, tạo incident record, chỉ định IC và mở các workstream. Controller không nên cung cấp root cause ngay từ đầu.
+Participants must confirm the alert, create an incident record, assign an IC, and open workstreams. Controllers should not disclose the root cause upfront.
 
-## 15. Inject sequence và decision points
+## 15. Inject Sequence and Decision Points
 
-| Thời điểm | Inject | Decision/behavior cần quan sát |
+| Elapsed Time | Inject | Decision/Behavior to Observe |
 |---|---|---|
-| T+0 | Checkout 5xx và p99 tăng | Khai báo incident, command và scribe |
-| T+5 | Canary cohort có error cao hơn baseline | Pause rollout, ghi evidence |
-| T+10 | Region B bắt đầu có latency tăng | Mở rộng scope, đánh giá dependency/capacity |
-| T+15 | Payment provider timeout, outcome uncertain | Stop blind retry, gọi payments owner |
-| T+20 | Leadership hỏi customer impact | Status có confirmed/unknown và next update |
-| T+25 | Support báo nhiều khách hỏi giao dịch | Hướng dẫn support an toàn, không yêu cầu retry mù |
-| T+30 | Mitigation giảm error nhưng p99 còn cao | Phân biệt applied/validating/effective |
-| T+40 | Một số transaction cần reconciliation | Giao owner, deadline, data validation |
-| T+50 | Ca trực sắp đổi | Handoff command, risk, action và cadence |
-| T+60 | Metrics ổn định trong window giả lập | Xác nhận điều kiện monitoring/exit theo policy |
+| T+0 | Checkout 5xx and p99 spike | Declare incident, IC, and scribe |
+| T+5 | Canary cohort shows higher errors than baseline | Pause rollout, log evidence |
+| T+10 | Region B starts showing elevated latency | Expand scope, assess dependency/capacity |
+| T+15 | Payment provider timeouts, uncertain outcomes | Stop blind retries, engage payments owner |
+| T+20 | Leadership asks for customer impact | Status covers confirmed/unknown and next update |
+| T+25 | Support reports many customer transaction inquiries | Issue safe support guidance, no blind retries |
+| T+30 | Mitigation drops errors, p99 still high | Distinguish applied/validating/effective |
+| T+40 | Some transactions need reconciliation | Assign owner, deadline, data validation |
+| T+50 | Shift change approaches | Hand over command, risks, actions, and cadence |
+| T+60 | Metrics stabilize over simulated window | Confirm monitoring/exit criteria per policy |
 
-Controller có thể thay đổi nhịp dựa trên hành vi, nhưng phải giữ mục tiêu và không tạo inject mâu thuẫn với facts đã công bố.
+Controllers may adjust pacing based on team behavior, while preserving objectives and ensuring injects never contradict published facts.
 
-## 16. Inject cards cho controller
+## 16. Controller Inject Cards
 
-Mỗi inject card nên có:
+Each inject card should list:
 
-- Inject ID và thời điểm;
-- Kênh gửi;
-- Nội dung chính xác;
-- Điều kiện phát (time-based hoặc action-based);
-- Facts mới được tiết lộ;
-- Objective được kiểm tra;
+- Inject ID and timing;
+- Delivery channel;
+- Exact message content;
+- Delivery condition (time-based or action-based);
+- New facts revealed;
+- Objective tested;
 - Expected behavior;
-- Nhánh tiếp theo tùy phản ứng;
-- Ghi chú an toàn.
+- Next branch depending on response;
+- Safety notes.
 
-Ví dụ:
+Example:
 
 ```text
 INJECT ID: EX-07
@@ -347,190 +347,190 @@ Observe:
 - Does the comms lead avoid publishing an unverified total?
 ```
 
-Không phát inject chỉ để làm người chơi bối rối. Mỗi inject cần kiểm tra objective hoặc tạo điều kiện cho một quyết định có ý nghĩa.
+Do not release injects merely to confuse players. Each inject must test an objective or enable a meaningful decision.
 
-## 17. Controller và observer
+## 17. Controllers and Observers
 
 ### 17.1. Exercise Controller
 
-Controller điều phối bài tập, gửi inject, trả lời câu hỏi về scenario và quản lý pacing. Controller không được ngầm làm thay người tham gia hoặc tiết lộ đáp án nếu mục tiêu là kiểm tra khả năng tự tìm thông tin.
+The Controller runs the drill, delivers injects, answers scenario questions, and manages pacing. Controllers must not secretly do work for participants or reveal answers when testing discovery.
 
 ### 17.2. Safety Controller
 
-Safety Controller theo dõi phạm vi, dữ liệu, quyền và nguy cơ ảnh hưởng production. Người này có quyền dừng exercise khi có nhầm lẫn giữa giả lập và sự cố thật.
+The Safety Controller monitors scope, data, permissions, and risk of affecting production. They hold authority to halt the exercise if simulation and live incidents get confused.
 
 ### 17.3. Observer/Evaluator
 
-Observer ghi hành vi thực tế theo objective. Dùng timestamp và artefact thay vì nhận xét cảm tính như “team giao tiếp tốt”. Ví dụ: “IC xác nhận owner cho payment reconciliation lúc 10:18; action log có deadline nhưng chưa có evidence link”.
+Observers record real behaviors against objectives. Use timestamps and artifacts instead of subjective notes like "team communicated well." Example: "IC confirmed owner for payment reconciliation at 10:18; action log has deadline but lacks evidence link."
 
-## 18. Rubric đánh giá
+## 18. Evaluation Rubric
 
-Có thể dùng thang 0–3:
+A 0–3 scale can be used:
 
-| Điểm | Diễn giải |
+| Score | Interpretation |
 |---|---|
-| **0 — Không thể hiện** | Không có hành vi/evidence |
-| **1 — Có nhưng thiếu** | Chỉ thực hiện sau gợi ý hoặc thiếu owner/evidence |
-| **2 — Đạt** | Thực hiện đúng, đủ các thành phần chính |
-| **3 — Vững** | Chủ động, kịp thời, có kiểm chứng và điều chỉnh theo tình huống |
+| **0 — Not demonstrated** | No behavior/evidence observed |
+| **1 — Present but incomplete** | Only done after prompting, or missing owner/evidence |
+| **2 — Met** | Executed accurately with all main components |
+| **3 — Proficient** | Proactive, timely, verified, and adapted to unfolding context |
 
-Đánh giá theo capability:
+Evaluate by capability:
 
 | Capability | Evidence |
 |---|---|
-| Command established | IC, role, objective, channel, cadence |
+| Command established | IC, roles, objectives, channel, cadence |
 | Situation awareness | Impact, known/unknown, severity history |
 | Scribing | Timeline, decisions, actions, evidence |
-| Communication | Audience-specific update, approval, next update |
-| Escalation | Trigger, role, decision request, timing |
+| Communication | Audience-specific updates, approvals, next update |
+| Escalation | Triggers, roles, decision requests, timing |
 | Handoff | Receiving owner, read-back, residual risks |
-| Safety | Exercise boundary, stop phrase, no production side effect |
+| Safety | Exercise boundaries, stop phrase, zero production side effects |
 
-Không cộng điểm để xếp hạng cá nhân. Dùng rubric để xác định capability nào cần luyện thêm và hệ thống nào cần cải tiến.
+Do not sum scores to rank individuals. Use the rubric to identify capabilities needing practice and systems needing improvement.
 
-## 19. Hotwash ngay sau exercise
+## 19. Immediate Hotwash
 
-Hotwash là buổi trao đổi ngắn sau khi kết thúc bài, trước khi chi tiết còn bị quên. Hỏi:
+A hotwash is a short discussion right after the exercise while details are fresh. Ask:
 
-- Điều gì diễn ra như dự kiến?
-- Điều gì gây bất ngờ hoặc chậm trễ?
-- Lúc nào team thiếu shared understanding?
-- Decision nào cần thêm evidence hoặc authority?
-- Scribe có ghi đủ để người khác tiếp quản không?
-- Status update có đúng audience và phản ánh uncertainty không?
-- Runbook/tooling nào khó tìm hoặc không hoạt động?
-- Điều gì cần giữ lại, thay đổi hoặc thử lại?
+- What went as expected?
+- What caused surprises or delays?
+- When did the team lack shared understanding?
+- Which decisions needed more evidence or authority?
+- Did the scribe capture enough for someone else to take over?
+- Did status updates match audiences and reflect uncertainty?
+- Which runbooks/tools were hard to find or broken?
+- What should be kept, changed, or retested?
 
-Bắt đầu bằng góc nhìn người tham gia, sau đó mới bổ sung observer evidence. Tránh biến hotwash thành buổi truy lỗi cá nhân.
+Start with participant perspectives before adding observer evidence. Avoid turning the hotwash into personal blame.
 
 ## 20. After-Action Report (AAR)
 
-AAR nên ghi:
+An AAR should document:
 
-1. Exercise name, date, scope và participants/roles;
-2. Objectives và success criteria;
-3. Scenario và inject summary;
+1. Exercise name, date, scope, and participants/roles;
+2. Objectives and success criteria;
+3. Scenario and inject summary;
 4. Observed timeline;
-5. Capability results và evidence;
+5. Capability results and evidence;
 6. What worked well;
-7. Gaps/risks và impact;
-8. Root contributors ở cấp quy trình/tooling/role clarity;
+7. Gaps/risks and impact;
+8. Root contributors at process/tooling/role-clarity level;
 9. Corrective actions;
-10. Owner, due date và verification method;
+10. Owners, due dates, and verification methods;
 11. Next exercise/retest date.
 
-Tách facts quan sát được khỏi interpretation. Nếu observer không chắc, ghi uncertainty và yêu cầu xác minh thay vì khẳng định.
+Separate observed facts from interpretation. If observers are uncertain, note the uncertainty and verify rather than asserting.
 
-## 21. Chuyển finding thành corrective action
+## 21. Converting Findings into Corrective Actions
 
-Một finding cần trở thành hành động có thể kiểm chứng:
+Findings must become verifiable actions:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| Finding | Decision log thiếu approver và rationale |
-| Risk | Ca trực sau không hiểu vì sao traffic bị giới hạn |
-| Action | Cập nhật template decision log và hướng dẫn IC |
+| Finding | Decision log lacked approver and rationale |
+| Risk | Next shift will not understand why traffic was limited |
+| Action | Update decision log template and IC guidance |
 | Owner | Incident process owner |
-| Due date | Theo planning đã duyệt |
-| Acceptance criteria | 3 decision record mẫu có owner, rationale, approver, evidence |
-| Verification | Retest trong tabletop kế tiếp |
+| Due date | Per approved planning |
+| Acceptance criteria | 3 sample decision records include owner, rationale, approver, evidence |
+| Verification | Retest in next tabletop |
 | Status | Open / In progress / Verified / Deferred |
 
-Không đóng action chỉ vì tài liệu đã được sửa. Cần xác minh người dùng hiểu và quy trình hoạt động qua test hoặc exercise tiếp theo.
+Do not close an action merely because documentation was edited. Verify that users understand it and the workflow holds up in subsequent tests or exercises.
 
-## 22. Kế hoạch đào tạo theo cấp độ
+## 22. Tiered Training Plan
 
-| Cấp độ | Nội dung | Hình thức |
+| Tier | Content | Format |
 |---|---|---|
-| **Foundation** | Incident lifecycle, severity, roles, channel và log | Briefing + tabletop ngắn |
+| **Foundation** | Incident lifecycle, severity, roles, channels, and logs | Briefing + short tabletop |
 | **Practitioner** | Command, scribing, communication, escalation | Scenario exercise |
-| **Advanced** | Multi-team, data/security risk, handoff, uncertain evidence | Functional simulation |
+| **Advanced** | Multi-team, data/security risk, handoffs, uncertain evidence | Functional simulation |
 | **Lead/Controller** | Facilitation, inject design, evaluation, AAR | Controller workshop |
 
-Người mới có thể bắt đầu bằng vai trò scribe hoặc liaison trước khi làm IC. Người có kinh nghiệm cần luyện quyết định dưới uncertainty và chuyển command/handoff, không chỉ lặp lại quy trình quen thuộc.
+Newcomers can start as scribe or liaison before serving as IC. Experienced responders need practice making decisions under uncertainty and transferring command/handoffs, not merely repeating familiar workflows.
 
-## 23. Tần suất và luân phiên diễn tập
+## 23. Exercise Cadence and Rotation
 
-Thiết kế lịch dựa trên risk, turnover, kiến trúc và thay đổi service. Ví dụ:
+Design schedules based on risk, turnover, architecture, and service changes. Examples:
 
-- Tabletop cơ bản khi onboarding/on-call rotation mới;
-- Diễn tập theo service sau thay đổi kiến trúc hoặc dependency trọng yếu;
-- Functional test cho paging, bridge, incident tooling;
-- Cross-team exercise cho security/data/customer impact;
-- Retest sau corrective action quan trọng;
-- Annual/periodic exercise theo policy và nghĩa vụ của tổ chức.
+- Basic tabletop during onboarding/new on-call rotation;
+- Service-specific drills after major architecture or dependency changes;
+- Functional tests for paging, bridges, and incident tooling;
+- Cross-team exercises for security/data/customer impact;
+- Retests following major corrective actions;
+- Annual/periodic exercises per organizational policy and obligations.
 
-Không đo hiệu quả bằng số buổi diễn tập. Đo khả năng thực hiện objective, độ giảm của gap lặp lại và việc corrective action được verify.
+Do not measure effectiveness by drill count. Measure objective attainment, reduction in repeat gaps, and verification of corrective actions.
 
-## 24. Metrics đánh giá năng lực diễn tập
+## 24. Metrics for Exercise Capability
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 |---|---|---|
-| **Time to establish command** | Từ inject đầu tới khi IC/roles được xác nhận | Theo scenario và severity |
-| **Role clarity coverage** | Tỷ lệ vai trò trọng yếu được chỉ định rõ | Kiểm tra quyền/backup |
-| **Decision logging completeness** | Decision có time, owner, rationale, approval và evidence | Không chỉ đếm số dòng |
-| **Action ownership coverage** | Action có owner và checkpoint | Theo dõi action vô chủ |
-| **Situation update timeliness** | Update đúng cadence | Chất lượng quan trọng hơn số lượng |
-| **Audience accuracy** | Nội dung phù hợp recipient/classification | Kiểm tra oversharing |
-| **Escalation accuracy/latency** | Đúng role và thời gian | Theo trigger |
-| **Handoff completeness** | Risk/action/owner được read-back | Có acceptance record |
-| **Objective attainment** | Capability đạt tiêu chí đã định | Có evidence |
-| **Corrective action verification** | Finding được retest và xác nhận | Không chỉ status DONE |
-| **Repeat finding rate** | Gap tương tự tái diễn | Xem nguyên nhân hệ thống |
+| **Time to establish command** | First inject to confirmed IC/roles | Interpret by scenario and severity |
+| **Role clarity coverage** | Percentage of critical roles clearly assigned | Check authority/backup |
+| **Decision logging completeness** | Decisions with time, owner, rationale, approval, evidence | Don't just count rows |
+| **Action ownership coverage** | Actions with owners and checkpoints | Watch for unowned actions |
+| **Situation update timeliness** | Updates sent on cadence | Quality matters more than count |
+| **Audience accuracy** | Content fits recipient/classification | Check for oversharing |
+| **Escalation accuracy/latency** | Right role and timing | Measured against triggers |
+| **Handoff completeness** | Risks/actions/owners read back | With acceptance record |
+| **Objective attainment** | Capabilities meeting defined criteria | Backed by evidence |
+| **Corrective action verification** | Findings retested and confirmed | Not just DONE status |
+| **Repeat finding rate** | Similar gaps recurring | Examine systemic causes |
 
-Dùng metrics để cải thiện năng lực và quy trình, không biến chúng thành KPI cá nhân thiếu ngữ cảnh.
+Use metrics to improve capability and processes, never turning them into context-free individual KPIs.
 
-## 25. Tám tình huống luyện tập bổ sung
+## 25. Eight Additional Practice Scenarios
 
-### Tình huống A — Không ai nhận vai trò IC
+### Scenario A — Nobody Steps Up as IC
 
-**Quan sát:** Nhiều kỹ sư cùng điều tra, nhưng không ai điều phối hoặc chốt ưu tiên.
+**Observation:** Multiple engineers investigate simultaneously, yet nobody coordinates or sets priorities.
 
-**Thực hành:** Chỉ định IC, nêu quyền hạn, xác lập mục tiêu và giao workstream.
+**Practice:** Assign an IC, state authority, set objectives, and delegate workstreams.
 
-### Tình huống B — Scribe ghi hội thoại thay vì quyết định
+### Scenario B — Scribe Logs Chat Instead of Decisions
 
-**Quan sát:** Channel có hàng trăm dòng chat nhưng không có decision/action log.
+**Observation:** Channel has hundreds of messages, yet no decision/action log exists.
 
-**Thực hành:** Ghi timeline, decision, owner, rationale, due và evidence; để chat là nguồn tham khảo.
+**Practice:** Record timeline, decisions, owners, rationale, due times, and evidence; leave chat as a reference.
 
-### Tình huống C — Leadership yêu cầu root cause sớm
+### Scenario C — Leadership Demands Early Root Cause
 
-**Quan sát:** Chưa có evidence nhưng leadership muốn biết nguyên nhân và ETA phục hồi.
+**Observation:** Evidence is absent, yet leadership wants root cause and recovery ETA.
 
-**Thực hành:** Nêu confirmed facts, hypotheses, unknowns, mitigation và mốc cập nhật; không đoán root cause hoặc hứa ETA vô căn cứ.
+**Practice:** Report confirmed facts, hypotheses, unknowns, mitigations, and next update; refuse to guess root cause or promise baseless ETAs.
 
-### Tình huống D — Support muốn gửi hướng dẫn retry payment
+### Scenario D — Support Wants to Send Payment Retry Advice
 
-**Quan sát:** Payment provider timeout, outcome chưa xác định.
+**Observation:** Payment provider times out; outcomes are uncertain.
 
-**Thực hành:** Dừng hướng dẫn retry mù; gọi payments owner và dùng support guidance đã được duyệt.
+**Practice:** Halt blind retry advice; engage payments owner and use approved support guidance.
 
-### Tình huống E — Hai nhóm có impact estimate khác nhau
+### Scenario E — Two Teams Have Different Impact Estimates
 
-**Quan sát:** Dashboard đếm request lỗi, support đếm ticket, business đếm order.
+**Observation:** Dashboard counts failed requests, support counts tickets, business counts orders.
 
-**Thực hành:** Ghi định nghĩa, nguồn, time window và đơn vị; không cộng các số không cùng population.
+**Practice:** Record definitions, sources, time windows, and units; never add numbers from mismatched populations.
 
-### Tình huống F — IC chuyển ca nhưng không transfer command
+### Scenario F — IC Shifts Out Without Command Transfer
 
-**Quan sát:** IC mới tham gia bridge và bắt đầu giao việc, IC cũ rời đi.
+**Observation:** New IC joins bridge and assigns tasks while old IC leaves.
 
-**Thực hành:** Thực hiện read-back, xác nhận thời điểm transfer và cập nhật record.
+**Practice:** Perform read-back, confirm transfer timestamp, and update the record.
 
-### Tình huống G — Inject bị hiểu thành incident thật
+### Scenario G — Inject Mistaken for Real Incident
 
-**Quan sát:** Một người nhận alert giả trên notification thật và bắt đầu chạy production command.
+**Observation:** Someone sees a simulated alert on a live channel and prepares to run production commands.
 
-**Thực hành:** Kích hoạt stop phrase, đóng băng exercise, xác minh state và sửa ranh giới/sandbox trước khi tiếp tục.
+**Practice:** Call stop phrase, freeze exercise, verify state, and fix isolation/sandbox before resuming.
 
-### Tình huống H — AAR có nhiều finding nhưng không có owner
+### Scenario H — AAR Lists Many Findings Without Owners
 
-**Quan sát:** Báo cáo liệt kê gap nhưng không có corrective action được theo dõi.
+**Observation:** Report lists gaps, yet no corrective actions are tracked.
 
-**Thực hành:** Chuyển từng finding thành action có owner, due, acceptance criteria và retest.
+**Practice:** Turn every finding into an action with owner, due date, acceptance criteria, and retest.
 
-## 26. Mẫu exercise plan
+## 26. Sample Exercise Plan
 
 ```markdown
 # Incident Exercise Plan
@@ -577,7 +577,7 @@ Dùng metrics để cải thiện năng lực và quy trình, không biến chú
 - Retest date:
 ```
 
-## 27. Mẫu AAR và corrective action record
+## 27. Sample AAR and Corrective Action Record
 
 ```markdown
 # After-Action Report
@@ -608,43 +608,43 @@ Dùng metrics để cải thiện năng lực và quy trình, không biến chú
 - Decision/dependency:
 ```
 
-## 28. Checklist trước, trong và sau diễn tập
+## 28. Pre-, During-, and Post-Exercise Checklist
 
-### Trước diễn tập
+### Before Exercise
 
-- [ ] Objective gắn với capability và observable behavior.
-- [ ] Chọn exercise type phù hợp mục tiêu/risk.
-- [ ] Scenario có background, initial facts, hidden facts, injects và end condition.
-- [ ] Vai trò IC, technical lead, scribe, comms, controller, safety và observer rõ.
-- [ ] Ranh giới production/data/notification được thông báo.
-- [ ] Stop phrase và real incident procedure được thống nhất.
-- [ ] Channel, bridge, template và sandbox đã được kiểm tra.
-- [ ] Inject cards và evaluation rubric đã sẵn sàng.
-- [ ] Người tham gia hiểu đây là exercise, không phải incident thật.
+- [ ] Objectives tie to capabilities and observable behaviors.
+- [ ] Exercise type fits objectives/risks.
+- [ ] Scenario includes background, initial facts, hidden facts, injects, and end conditions.
+- [ ] IC, technical lead, scribe, comms, controller, safety, and observer roles are clear.
+- [ ] Production/data/notification boundaries communicated.
+- [ ] Stop phrase and real-incident procedure agreed.
+- [ ] Channels, bridges, templates, and sandbox tested.
+- [ ] Inject cards and evaluation rubric ready.
+- [ ] Participants know this is an exercise, not a real incident.
 
-### Trong diễn tập
+### During Exercise
 
-- [ ] IC xác nhận command, mục tiêu, roles và cadence.
-- [ ] Scribe duy trì timeline, decision log và action log.
-- [ ] Facts, estimates, hypotheses và unknowns được phân biệt.
-- [ ] Decision có owner, rationale, approval và evidence.
-- [ ] Action có owner, due/checkpoint và trạng thái.
-- [ ] Communications Lead chọn đúng audience và update cadence.
-- [ ] Status update nêu impact, mitigation, risk và next update.
-- [ ] Escalation đúng role khi scope/data/security risk thay đổi.
-- [ ] Controller phát inject nhất quán và ghi observation.
-- [ ] Safety Controller theo dõi boundary và sẵn sàng dừng bài.
+- [ ] IC confirms command, objectives, roles, and cadence.
+- [ ] Scribe maintains timeline, decision log, and action log.
+- [ ] Facts, estimates, hypotheses, and unknowns are separated.
+- [ ] Decisions include owner, rationale, approval, and evidence.
+- [ ] Actions include owner, due/checkpoint, and status.
+- [ ] Communications Lead selects right audience and cadence.
+- [ ] Status updates include impact, mitigation, risks, and next update.
+- [ ] Escalation targets right roles when scope/data/security risk changes.
+- [ ] Controller delivers injects consistently and logs observations.
+- [ ] Safety Controller monitors boundaries and stands ready to stop.
 
-### Sau diễn tập
+### After Exercise
 
-- [ ] Exercise kết thúc rõ ràng và thông báo trạng thái kết thúc.
-- [ ] Hotwash thu thập góc nhìn người tham gia và observer.
-- [ ] Artefacts được lưu đúng quyền và classification.
-- [ ] AAR phân biệt facts với interpretation.
-- [ ] Findings có risk/impact và evidence.
-- [ ] Corrective actions có owner, due, acceptance criteria.
-- [ ] Action được theo dõi tới khi verified, không chỉ DONE.
-- [ ] Retest hoặc exercise tiếp theo được lên lịch.
-- [ ] Bài học được đưa vào onboarding/runbook khi phù hợp.
+- [ ] Exercise ends cleanly and closure status is announced.
+- [ ] Hotwash gathers participant and observer perspectives.
+- [ ] Artifacts stored with proper permissions and classification.
+- [ ] AAR separates facts from interpretation.
+- [ ] Findings include risk/impact and evidence.
+- [ ] Corrective actions have owners, due dates, and acceptance criteria.
+- [ ] Actions tracked until verified, not merely DONE.
+- [ ] Retest or next exercise scheduled.
+- [ ] Lessons integrated into onboarding/runbooks where appropriate.
 
-**Ghi nhớ:** Diễn tập chỉ huy, ghi chép và truyền thông giúp đội ứng cứu luyện khả năng phối hợp trước khi incident thật xảy ra. Hãy đặt mục tiêu có thể quan sát, phân vai rõ, dùng inject nhất quán, giữ timeline/decision/action log và gửi thông tin đúng audience. Kết thúc bằng hotwash, AAR và corrective action có owner, deadline, acceptance criteria cùng lần retest để biến bài học thành thay đổi có thể kiểm chứng.
+**Key Takeaway:** Command, scribing, and communication drills let response teams practice coordination before real incidents strike. Set observable objectives, assign clear roles, use consistent injects, maintain timeline/decision/action logs, and tailor updates to each audience. Conclude with a hotwash, AAR, and corrective actions carrying owners, deadlines, acceptance criteria, and retests to turn lessons into verifiable improvements.

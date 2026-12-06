@@ -1,8 +1,8 @@
-# Phân biệt kiểm tra tại biên API với bảo vệ bất biến trong nghiệp vụ
+# Distinguishing API Boundary Validation from Business Invariant Enforcement
 
-## 1. Một request hợp lệ vẫn có thể gây trạng thái nghiệp vụ sai
+## 1. A Valid Request Can Still Produce an Invalid Business State
 
-Giả sử kho có **10 sản phẩm có thể bán**. Hai khách hàng cùng gửi yêu cầu giữ **7 sản phẩm**:
+Suppose a warehouse has **10 sellable units** in stock. Two customers simultaneously send requests to reserve **7 units**:
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -16,115 +16,115 @@ Idempotency-Key: reserve-customer-a-001
 }
 ~~~
 
-Cả hai request đều có thể vượt qua những kiểm tra rất hợp lý ở biên API:
+Both requests can pass very reasonable checks at the API boundary:
 
-- Header **Content-Type** là **application/json** được hỗ trợ.
-- Body có JSON đúng cú pháp.
-- **sku** là chuỗi không rỗng.
-- **quantity** là số nguyên lớn hơn 0 và không vượt giới hạn một request.
-- Caller đã xác thực và có quyền yêu cầu giữ tồn kho của kho tương ứng.
+- The **Content-Type** header is the supported **application/json**.
+- The body contains syntactically valid JSON.
+- **sku** is a non-empty string.
+- **quantity** is an integer greater than 0 and does not exceed the per-request limit.
+- The caller is authenticated and authorized to request inventory reservations for that warehouse.
 
-Nếu mỗi request đọc tồn kho **10**, kiểm tra **10 >= 7** rồi ghi trừ **7** mà không có cơ chế đồng bộ, cả hai đều có thể tưởng mình thành công. Kết quả có thể là **14 sản phẩm được hứa giữ trong khi chỉ có 10**. Một hệ thống cũng có thể bị **lost update** khi hai giao dịch cùng ghi đè số lượng còn lại từ 10 xuống 3, khiến dữ liệu tồn kho trông không âm nhưng các phiếu giữ hàng vẫn vượt 10.
+If each request reads stock **10**, checks **10 >= 7**, and writes a subtraction of **7** without synchronization, both may believe they succeeded. The result can be **14 units promised for reservation when only 10 exist**. A system can also suffer a **lost update** when two transactions both overwrite the remaining count from 10 down to 3, leaving stock looking non-negative while active reservations exceed 10.
 
-**Vấn đề không nằm ở cú pháp hay kiểu dữ liệu của request.** Vấn đề là điều kiện nghiệp vụ **không được phép giữ vượt lượng có thể bán** phải được bảo vệ ở **thời điểm thay đổi trạng thái thật**, kể cả khi nhiều request đồng thời, có retry hoặc một hệ thống nội bộ gọi trực tiếp nghiệp vụ.
+**The problem does not lie in the request's syntax or data types.** The issue is that the business condition **must not reserve more than the sellable quantity** must be enforced at **the moment state actually changes**, even under concurrent requests, retries, or an internal system invoking the business logic directly.
 
-Đây là sự khác biệt cốt lõi:
+This is the core distinction:
 
-- **Kiểm tra tại biên API (API boundary validation):** xác định yêu cầu đi vào có đúng định dạng, cấu trúc, ràng buộc đầu vào, điều kiện truy cập và các quy ước của hợp đồng hay không.
-- **Bảo vệ bất biến nghiệp vụ (business invariant enforcement):** bảo đảm **mọi thay đổi trạng thái được chấp nhận** đều giữ được những điều kiện luôn phải đúng của miền nghiệp vụ, tại ranh giới ghi dữ liệu/commit phù hợp.
+- **API boundary validation:** determines whether an incoming request conforms to the format, structure, input constraints, access conditions, and conventions of the contract.
+- **Business invariant enforcement:** ensures that **every accepted state change** preserves the conditions that must always hold in the business domain, at the appropriate write/commit boundary.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API là hợp đồng giao tiếp giữa các hệ thống. Kiểm tra đầu vào và bất biến phải được thiết kế cùng nhau để request-response có ngữ nghĩa rõ, lỗi hữu ích, dữ liệu đúng dưới tải, thao tác cập nhật an toàn, xử lý retry đáng tin cậy và giữ tương thích giữa các phiên bản.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a communication contract between systems. Input validation and invariants must be designed together so that request–response has clear semantics, errors are helpful, data stays correct under load, update operations are safe, retries are handled reliably, and compatibility is maintained across versions.
 
-**Sau bài học, người học sẽ có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt kiểm tra cú pháp, schema, authorization, quy tắc ứng dụng và bất biến nghiệp vụ.
-2. Chỉ ra nơi phải thực thi một quy tắc: biên API, domain service, database, hoặc cơ chế phối hợp nhiều dịch vụ.
-3. Giải thích vì sao kiểm tra rồi mới ghi (**check-then-act**) có thể thất bại khi có cạnh tranh đồng thời.
-4. Dùng transaction, atomic conditional update, uniqueness, optimistic concurrency và idempotency để giữ trạng thái đúng.
-5. Thiết kế HTTP error contract để client phân biệt **đầu vào sai**, **xung đột hiện trạng**, **mất quyền** và **kết quả chưa xác định**.
-6. Kiểm thử tính đúng đắn của bất biến qua request đồng thời, retry, sự cố downstream và nhiều kênh ghi dữ liệu.
+1. Distinguish syntax, schema, authorization, application rule, and business invariant checks.
+2. Identify where a rule must be enforced: API boundary, domain service, database, or multi-service coordination mechanism.
+3. Explain why check-then-write (**check-then-act**) can fail under concurrency.
+4. Use transactions, atomic conditional updates, uniqueness, optimistic concurrency, and idempotency to keep state correct.
+5. Design HTTP error contracts so clients distinguish **invalid input**, **current-state conflict**, **lack of permission**, and **uncertain outcome**.
+6. Test invariant correctness across concurrent requests, retries, downstream failures, and multiple write channels.
 
-## 2. Định nghĩa “hợp lệ” theo các lớp khác nhau
+## 2. Defining “Valid” Across Different Layers
 
-Câu “request này có hợp lệ không?” có thể mang ít nhất năm ý nghĩa.
+The question “is this request valid?” can carry at least five meanings.
 
-| Lớp | Câu hỏi | Ví dụ | Nơi kiểm tra điển hình |
+| Layer | Question | Example | Typical check location |
 | --- | --- | --- | --- |
-| **Giao thức và media type** | Có hiểu được thông điệp HTTP/content không? | Content-Type không hỗ trợ, JSON hỏng | Gateway, HTTP parser, body parser |
-| **Cấu trúc/schema** | Có đúng kiểu, required, giới hạn tĩnh không? | quantity là string, sku thiếu, số âm | API boundary, validator/schema |
-| **Xác thực và phân quyền** | Ai gọi; người đó có quyền trên tài nguyên này không? | Client thuộc tenant khác | Gateway và service kiểm tra quyền |
-| **Quy tắc ứng dụng/domain** | Dữ liệu có ý nghĩa và thao tác được phép ở trạng thái hiện tại không? | Không thể hủy đơn đã giao | Application/domain layer |
-| **Bất biến khi commit** | Sau các thay đổi đồng thời, trạng thái được lưu có còn đúng không? | Tồn kho không âm; externalOrderId duy nhất | Transaction/aggregate/database/protocol phân tán |
+| **Protocol and media type** | Can the HTTP message/content be understood? | Unsupported Content-Type, malformed JSON | Gateway, HTTP parser, body parser |
+| **Structure/schema** | Are types, required fields, and static bounds met? | quantity is a string, sku missing, negative number | API boundary, validator/schema |
+| **Authentication and authorization** | Who is calling; do they have permission on this resource? | Client belongs to another tenant | Gateway and service enforcing permissions |
+| **Application/domain rules** | Is the data meaningful and the operation allowed in the current state? | Cannot cancel a delivered order | Application/domain layer |
+| **Commit-time invariants** | After concurrent changes, is the persisted state still valid? | Non-negative stock; unique externalOrderId | Transaction/aggregate/database/distributed protocol |
 
-Bảng mô tả **trách nhiệm**, không phải năm tầng hoàn toàn độc lập. Ví dụ **quantity > 0** vừa có thể thể hiện bằng JSON Schema để báo lỗi sớm, vừa là điều kiện đầu vào của domain command. Nếu domain được gọi qua queue hoặc batch mà bỏ qua HTTP, nó vẫn phải không cho phép **Reserve(quantity = -1)** làm tăng tồn kho.
+The table describes **responsibilities**, not five completely independent tiers. For example, **quantity > 0** can be expressed in JSON Schema for early error reporting while also serving as a precondition on a domain command. If the domain is invoked via a queue or batch job bypassing HTTP, it still must not allow **Reserve(quantity = -1)** to inflate stock.
 
-### 2.1. Kiểm tra tại biên API bảo vệ hợp đồng đầu vào
+### 2.1. API Boundary Validation Protects the Input Contract
 
-Biên API biết được những điều liên quan tới request:
+The API boundary knows request-level facts:
 
-- HTTP method, URI, query, header và **Content-Type**.
-- Body có parse được không và có đúng **JSON Schema/OpenAPI** không.
-- Field có hiện diện không, đúng kiểu không, giá trị có nằm trong một miền tĩnh không.
-- Client có credential/tenant context hợp lệ và có quyền thực hiện thao tác hay không.
-- Request quá lớn, quá sâu hoặc vượt quota hay không.
+- HTTP method, URI, query, headers, and **Content-Type**.
+- Whether the body can be parsed and matches **JSON Schema/OpenAPI**.
+- Whether fields are present, properly typed, and within static bounds.
+- Whether the client has valid credentials/tenant context and permission to perform the operation.
+- Whether the request is too large, too deeply nested, or exceeds quota.
 
-Những kiểm tra này cho **phản hồi sớm, rõ ràng và hiệu quả**. Nhưng chúng không thể bảo đảm kết quả cuối chỉ từ một bản dữ liệu đọc trước đó.
+These checks provide **early, clear, and efficient feedback**. Yet they cannot guarantee the final outcome based solely on an earlier read.
 
-### 2.2. Bất biến là điều kiện phải luôn đúng của trạng thái hợp lệ
+### 2.2. Invariants Are Conditions That Must Always Hold for Valid State
 
-Ví dụ bất biến trong hệ thống đơn hàng:
+Example invariants in an order system:
 
-- **Không có phiếu giữ tồn kho hoạt động vượt số lượng thực sự có thể bán**, theo mô hình tồn kho được công bố.
-- **Mỗi (tenantId, externalOrderId) ánh xạ tối đa một đơn logic** nếu hợp đồng tuyên bố tính duy nhất đó.
-- **Không chuyển đơn đã giao thành chưa thanh toán** qua một lệnh cập nhật không hợp lệ.
-- **Tổng số tiền được tính từ các dòng hàng, thuế và giảm giá theo công thức nghiệp vụ**, không lấy số tiền do client tùy ý tự khai.
-- **Số dư khả dụng không nhỏ hơn ngưỡng cho phép** trong các thao tác ghi sổ.
-- **Phiếu hoàn tiền không vượt số tiền còn được phép hoàn**, kể cả có nhiều yêu cầu hoàn đồng thời.
+- **No active inventory reservations exceed the quantity actually available to sell**, under the published inventory model.
+- **Each (tenantId, externalOrderId) maps to at most one logical order** if the contract declares that uniqueness.
+- **A delivered order cannot transition back to unpaid** via an invalid update command.
+- **Total amount is computed from line items, taxes, and discounts per business formulas**, rather than accepting an arbitrary total declared by the client.
+- **Available balance never drops below the allowed threshold** during ledger postings.
+- **Refund records never exceed the remaining refundable amount**, even with concurrent refund requests.
 
-Bất biến phụ thuộc **trạng thái hiện tại và thao tác thay đổi trạng thái**. Chúng phải được giữ đúng ngay cả khi dữ liệu đến qua REST API, worker, webhook, message queue, công cụ quản trị hoặc tác vụ định kỳ.
+Invariants depend on **current state and state-changing operations**. They must hold even when data arrives through REST APIs, workers, webhooks, message queues, admin tools, or scheduled jobs.
 
-### 2.3. Không đồng nghĩa “business rule” nào cũng là bất biến
+### 2.3. Not Every “Business Rule” Is an Invariant
 
-Một quy tắc như “không nhận coupon sau 23:59” có thể quyết định một command được phép hay không. Một quy tắc như “tổng số giữ hàng không vượt số lượng có thể bán” là điều kiện phải giữ cho trạng thái hợp lệ. Cả hai thuộc logic nghiệp vụ, nhưng **bất biến** đặc biệt nhấn mạnh tính đúng đắn **sau các chuyển trạng thái**, bao gồm đồng thời và khôi phục.
+A rule like “do not accept coupons after 23:59” may govern whether a command is permitted. A rule like “total reserved quantity never exceeds sellable quantity” is a condition that must hold for valid state. Both belong to business logic, yet **invariants** specifically emphasize correctness **across state transitions**, including concurrency and recovery.
 
-Trong thực tế, ranh giới không nhất thiết cứng nhắc. Điều quan trọng là mỗi quy tắc có **nơi bảo vệ có thẩm quyền**, không chỉ tồn tại như một lời nhắc trong controller.
+In practice, boundaries do not have to be rigid. What matters is that each rule has an **authoritative place of enforcement**, rather than existing merely as a reminder inside a controller.
 
-## 3. Phân biệt kiểm tra sớm với nơi bảo đảm cuối cùng
+## 3. Distinguishing Early Checks from the Final Guarantee
 
-Một kiến trúc nhiều lớp thường đi theo luồng:
+A multi-layered architecture typically follows this flow:
 
 ~~~mermaid
 flowchart TD
-    C["Caller / SDK"] --> G["Gateway: framing, rate limit, auth sơ bộ"]
-    G --> P["API: parse, schema, quyền theo resource"]
-    P --> A["Application service: điều phối use case"]
-    A --> D["Domain: điều kiện chuyển trạng thái / invariant"]
-    D --> T["Transaction và dữ liệu có thẩm quyền"]
-    T --> E["Outbox / downstream theo hợp đồng"]
-    E --> R["Response hoặc operation status"]
+    C["Caller / SDK"] --> G["Gateway: framing, rate limit, initial auth"]
+    G --> P["API: parse, schema, per-resource permissions"]
+    P --> A["Application service: orchestrate use case"]
+    A --> D["Domain: state transition guards / invariant"]
+    D --> T["Transaction and authoritative data store"]
+    T --> E["Outbox / downstream per contract"]
+    E --> R["Response or operation status"]
 ~~~
 
-| Thành phần | Kiểm tra/phòng vệ chính | Điều không thể bảo đảm một mình |
+| Component | Primary check/defense | What it cannot guarantee alone |
 | --- | --- | --- |
-| **Client** | Validation giao diện, hướng dẫn sửa input sớm | Dữ liệu server hiện tại hoặc quyền cuối cùng |
-| **Gateway** | Giới hạn byte, TLS, auth, quota, routing | Bất biến về tồn kho, trạng thái đơn |
-| **HTTP controller** | Parse, Content-Type, schema, map lỗi | Đồng thời/atomicity hoặc consistency xuyên dịch vụ |
-| **Application service** | Xác định use case, orchestration, tenant scope | Kết quả commit nếu không có transaction/coordination |
-| **Domain layer** | Quy tắc và chuyển trạng thái hợp lệ | Chống race khi nhiều tiến trình cùng đọc/ghi nếu persistence không bảo vệ |
-| **Database/transaction** | Constraint, locking, atomic update, commit | Mọi bất biến xuyên nhiều DB độc lập |
-| **Worker/downstream** | Dedup, local invariant, state machine, retry | Chứng minh client ngoài cùng đã nhận response |
+| **Client** | UI validation, early guidance to fix input | Current server data or final permissions |
+| **Gateway** | Byte limits, TLS, auth, quota, routing | Inventory or order-state invariants |
+| **HTTP controller** | Parsing, Content-Type, schema, error mapping | Concurrency/atomicity or cross-service consistency |
+| **Application service** | Use-case selection, orchestration, tenant scope | Commit outcome without transactions/coordination |
+| **Domain layer** | Business rules and valid state transitions | Race protection across concurrent readers/writers without persistence guards |
+| **Database/transaction** | Constraints, locking, atomic updates, commit | Every invariant spanning multiple independent DBs |
+| **Worker/downstream** | Dedup, local invariants, state machine, retry | Proving the outermost client received the response |
 
-**Kiểm tra cùng một quy tắc ở nhiều lớp có thể hợp lý**, miễn có mục đích khác nhau:
+**Checking the same rule at multiple layers can be reasonable**, provided each serves a distinct purpose:
 
-- API kiểm tra **quantity >= 1** để trả lỗi trường ngay.
-- Domain không thực hiện lệnh Reserve với quantity <= 0 từ bất kỳ kênh nào.
-- Persistence dùng constraint thích hợp để dữ liệu bị ghi sai bởi một luồng khác cũng không phá hỏng trạng thái.
+- The API checks **quantity >= 1** to return field errors immediately.
+- The domain refuses a Reserve command with quantity <= 0 from any entry channel.
+- Persistence uses appropriate constraints so even writes from another path cannot corrupt state.
 
-Đây không phải lặp lại code một cách máy móc; đó là **phòng vệ theo ranh giới tin cậy và ranh giới giao dịch**.
+This is not mechanical code duplication; it is **defense along trust boundaries and transaction boundaries**.
 
-## 4. Một hợp đồng giữ tồn kho xuyên suốt bài học
+## 4. An Inventory Reservation Contract Used Throughout This Lesson
 
-Giả sử dịch vụ có tài nguyên **Inventory Reservation**:
+Suppose a service exposes an **Inventory Reservation** resource:
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -141,19 +141,19 @@ Idempotency-Key: reserve-tenant-a-20261127-001
 }
 ~~~
 
-Hợp đồng đầu vào minh họa:
+Illustrative input contract:
 
-| Field | Kiểu | Quy tắc input | Liên hệ nghiệp vụ |
+| Field | Type | Input rule | Business relation |
 | --- | --- | --- | --- |
-| **sku** | string | Bắt buộc, không rỗng, giới hạn độ dài | SKU phải thuộc catalog và có thể được giữ |
-| **quantity** | integer | Bắt buộc, từ 1 đến 100 mỗi request | Không được giữ quá lượng có thể bán |
-| **externalOrderId** | string | Bắt buộc, không rỗng, phạm vi tenant | Một intent tạo reservation có thể cần duy nhất theo khóa này |
-| **Idempotency-Key** | HTTP header string | Theo chính sách API; cùng intent dùng cùng key | Chống xử lý trùng khi retry |
-| **Tenant** | Từ ngữ cảnh xác thực đáng tin cậy | Không chỉ tin tenantId từ body | Xác định quyền và phạm vi dữ liệu |
+| **sku** | string | Required, non-empty, length limit | SKU must belong to the catalog and be reservable |
+| **quantity** | integer | Required, 1 to 100 per request | Must not reserve beyond sellable quantity |
+| **externalOrderId** | string | Required, non-empty, tenant-scoped | One reservation creation intent may need to be unique by this key |
+| **Idempotency-Key** | HTTP header string | Per API policy; same intent uses same key | Prevents duplicate processing on retries |
+| **Tenant** | From trusted auth context | Never trust tenantId solely from body | Determines permissions and data scope |
 
-**Quantity từ 1 đến 100** có thể được kiểm tra ngay tại biên. Nhưng **availableQuantity >= quantity** phải được xác minh **đúng thời điểm cập nhật nguồn dữ liệu có thẩm quyền**.
+**Quantity from 1 to 100** can be validated right at the boundary. However, **availableQuantity >= quantity** must be verified **at the exact moment the authoritative data source is updated**.
 
-### 4.1. Response khi reservation được tạo
+### 4.1. Response When a Reservation Is Created
 
 ~~~http
 HTTP/1.1 201 Created
@@ -169,9 +169,9 @@ Content-Type: application/json
 }
 ~~~
 
-201 chỉ có ý nghĩa khi tài nguyên reservation đã được tạo theo cam kết hợp đồng. Nếu API mới **xếp hàng cho worker xử lý**, thường cần trả **202 Accepted** kèm **operationId/statusUrl**, hoặc trả 201 cho một **job resource** thực sự được tạo và nói rõ chưa tạo reservation.
+201 is only meaningful when the reservation resource has been created per contract commitments. If the API merely **queued work for a worker**, it usually needs to return **202 Accepted** with **operationId/statusUrl**, or 201 for an actually created **job resource** while making clear the reservation is not yet created.
 
-### 4.2. Response khi không đủ tồn kho
+### 4.2. Response When Stock Is Insufficient
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -179,24 +179,24 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/insufficient-stock",
-  "title": "Không thể giữ số lượng yêu cầu",
+  "title": "Cannot reserve requested quantity",
   "status": 409,
   "code": "INSUFFICIENT_STOCK",
   "requestId": "req-42"
 }
 ~~~
 
-**409** là một lựa chọn khi request hợp lệ về cú pháp/kiểu nhưng xung đột với **trạng thái tồn kho hiện tại**. Một số hệ thống có thể dùng mã khác theo semantics nghiệp vụ; quan trọng là error contract nhất quán và client không hiểu nhầm thành lỗi JSON cần sửa format.
+**409** is one option when the request is valid in syntax/types but conflicts with **current inventory state**. Some systems may use another code per business semantics; what matters is a consistent error contract so clients do not mistake it for a JSON formatting error.
 
-Không mặc định gửi chính xác số hàng của tenant/kho khác trong error body; thông tin tồn kho có thể nhạy cảm.
+Do not expose exact stock counts of another tenant or warehouse in error bodies by default; inventory levels can be sensitive.
 
-## 5. Kiểm tra ở biên: kiểu dữ liệu, ràng buộc tĩnh và lỗi sớm
+## 5. Boundary Checks: Data Types, Static Constraints, and Fail-Fast Errors
 
-### 5.1. Parse được không, đúng schema không?
+### 5.1. Can It Be Parsed, and Does It Match the Schema?
 
-Ba request sau có vấn đề khác nhau.
+The three requests below have different issues.
 
-**JSON sai cú pháp:**
+**Malformed JSON syntax:**
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -205,9 +205,9 @@ Content-Type: application/json
 {"sku":"SKU-42","quantity":7,}
 ~~~
 
-Một lựa chọn tự nhiên: **400 Bad Request**, vì không parse được JSON.
+A natural choice: **400 Bad Request**, because JSON cannot be parsed.
 
-**Media type không được hỗ trợ:**
+**Unsupported media type:**
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -216,9 +216,9 @@ Content-Type: text/plain
 {"sku":"SKU-42","quantity":7}
 ~~~
 
-Nếu endpoint chỉ nhận **application/json**, có thể trả **415 Unsupported Media Type**. Body trông như JSON không làm kiểu nội dung khai báo trở thành JSON.
+If the endpoint only accepts **application/json**, return **415 Unsupported Media Type**. A body that looks like JSON does not make the declared content type JSON.
 
-**JSON hợp lệ nhưng sai schema:**
+**Valid JSON that violates the schema:**
 
 ~~~json
 {
@@ -227,36 +227,36 @@ Nếu endpoint chỉ nhận **application/json**, có thể trả **415 Unsuppor
 }
 ~~~
 
-Parser JSON đọc được object, nhưng **quantity** sai kiểu. Theo chính sách ví dụ, API dùng **422 Unprocessable Content**. Một API khác có thể chọn 400 cho schema validation; hai lựa chọn cần được công bố, không đổi tùy hứng giữa các endpoint.
+The JSON parser reads the object, yet **quantity** has the wrong type. Under the example policy, the API uses **422 Unprocessable Content**. Another API might pick 400 for schema validation; either choice must be published and not changed arbitrarily across endpoints.
 
-### 5.2. Thường nên kiểm tra những gì trước khi vào domain?
+### 5.2. What Should Typically Be Checked Before Entering the Domain?
 
-- Bắt buộc/có mặt: **sku**, **quantity**, **externalOrderId**.
-- Kiểu: quantity là integer thực sự, không phải chuỗi **"7"** hoặc **7.5** nếu hợp đồng không cho phép.
-- Ranh giới tĩnh: 1 <= quantity <= 100.
-- String: độ dài, tập ký tự, định dạng định danh khi cần.
-- Object: field không được phép, cấu trúc array/nested, số phần tử tối đa.
-- Nội dung: loại media type, content coding, kích thước byte, mức lồng.
-- Header/query: tên/tham số được hỗ trợ, giá trị có thể parse, giới hạn thời gian.
-- Tenant context: xác thực caller, quyền truy cập cơ bản, không nhận quyền từ body tự khai.
+- Required/present: **sku**, **quantity**, **externalOrderId**.
+- Types: quantity is a true integer, not string **"7"** or **7.5** unless allowed by contract.
+- Static bounds: 1 <= quantity <= 100.
+- Strings: length, character set, identifier format when needed.
+- Objects: disallowed fields, array/nested structure, max element counts.
+- Content: media type, content coding, byte size, nesting depth.
+- Headers/query: supported parameter names, parseable values, time limits.
+- Tenant context: caller authentication, basic access rights, never accepting self-declared permissions from the body.
 
-Các kiểm tra sớm này giảm tải cho domain/database và giúp client biết nên sửa gì. Tuy nhiên, **không đưa toàn bộ dữ liệu nghiệp vụ hiện tại vào một bộ validation chạy trước transaction rồi cho rằng đã bảo vệ bất biến**.
+These early checks reduce load on the domain/database and tell the client what to fix. However, **never load all current business data into a pre-transaction validator and assume invariants are now protected**.
 
-### 5.3. Không tự ép kiểu gây đổi ý nghĩa
+### 5.3. Do Not Coerce Types in Ways That Alter Meaning
 
-Nếu schema yêu cầu integer, server không nên tùy tiện biến:
+If the schema requires an integer, the server should not arbitrarily convert:
 
 ~~~json
 {"quantity": "7"}
 ~~~
 
-thành integer **7** trừ khi hợp đồng tuyên bố rõ chấp nhận kiểu chuỗi. Lỗi tự ép kiểu có thể nguy hiểm hơn với **"0"**, **null**, **true** hoặc số cực lớn.
+into integer **7** unless the contract explicitly accepts string representations. Implicit coercion bugs are even riskier with **"0"**, **null**, **true**, or very large numbers.
 
-Với ID, **"00042"** và **42** có thể khác nhau; ID dạng string phải được giữ nguyên. Với tiền, tránh Number nhị phân khi cần decimal chính xác. Một validator “thuận tiện” nhưng âm thầm sửa input có thể làm client không nhận ra mình đang vi phạm hợp đồng.
+For IDs, **"00042"** and **42** can differ; string IDs must be preserved verbatim. For money, avoid binary floats when exact decimals are required. A “convenient” validator that silently alters inputs can hide contract violations from clients.
 
-## 6. Domain invariant: chuyển trạng thái phải được bảo vệ tại nguồn sự thật
+## 6. Domain Invariants: State Transitions Must Be Protected at the Source of Truth
 
-Đặt mô hình tồn kho đơn giản:
+Consider a simple inventory model:
 
 ~~~text
 availableQuantity >= 0
@@ -270,13 +270,13 @@ Reserve(q):
     reservedQuantity := reservedQuantity + q
 ~~~
 
-Các phương trình trên là **mô hình minh họa**, chưa mô tả đủ mọi trạng thái như hàng hỏng, tồn kho an toàn, backorder hoặc tồn kho theo nhiều kho. Nhưng nó làm rõ bất biến: **không thể làm availableQuantity âm bằng một reservation được chấp nhận**.
+These equations are an **illustrative model**, not covering all real states such as damaged goods, safety stock, backorders, or multi-warehouse stock. Yet they clarify the invariant: **availableQuantity cannot become negative from an accepted reservation**.
 
-Nếu controller kiểm tra **quantity >= 1**, nhưng domain service nhận **quantity = -5** từ message queue rồi trừ số âm, hệ thống có thể tăng tồn kho sai. Domain cần bảo vệ tiền điều kiện của command **ở tất cả entry point**.
+If the controller checks **quantity >= 1**, yet the domain service receives **quantity = -5** from a message queue and subtracts a negative number, the system can falsely increase inventory. The domain must protect command preconditions **across all entry points**.
 
-Nếu controller kiểm tra **availableQuantity >= q** trước, nhưng có hai request cạnh tranh, **điều kiện có thể không còn đúng khi ghi**. Domain và persistence cần bảo vệ được ranh giới này.
+If the controller checks **availableQuantity >= q** upfront, yet two requests race, **the condition may no longer hold at write time**. The domain and persistence layers must guard this boundary.
 
-### 6.1. “Lúc đọc đúng” không đảm bảo “lúc ghi vẫn đúng”
+### 6.1. “True at Read Time” Does Not Guarantee “True at Write Time”
 
 ~~~mermaid
 sequenceDiagram
@@ -286,23 +286,23 @@ sequenceDiagram
     participant DB as Inventory DB
     A->>DB: SELECT available = 10
     B->>DB: SELECT available = 10
-    Note over A,B: Cả hai cùng thấy đủ 7
-    A->>DB: Ghi giữ 7
-    B->>DB: Ghi giữ 7
-    Note over DB: Có nguy cơ oversell hoặc lost update
+    Note over A,B: Both see enough for 7
+    A->>DB: Write reserve 7
+    B->>DB: Write reserve 7
+    Note over DB: Risk of oversell or lost update
 ~~~
 
-Đây là kiểu lỗi **TOCTOU (time-of-check to time-of-use)**: thông tin hợp lệ tại thời điểm kiểm tra không bảo đảm vẫn hợp lệ ở thời điểm dùng.
+This is a **TOCTOU (time-of-check to time-of-use)** bug: a condition valid at check time is not guaranteed to remain valid at use time.
 
-### 6.2. Thẩm quyền của rule phải được xác định
+### 6.2. Rule Authority Must Be Defined
 
-Nếu **Inventory Service** là nguồn sự thật của lượng có thể bán, **Order API** có thể hỏi tồn kho để **hiển thị gợi ý** trước khi tạo đơn, nhưng không thể biến kết quả đọc đó thành cam kết giữ hàng. Chỉ thao tác reserve được Inventory Service thực thi nguyên tử theo hợp đồng mới có thể đưa ra xác nhận có thẩm quyền.
+If **Inventory Service** is the source of truth for sellable stock, **Order API** can query stock to **display an estimate** before creating an order, yet cannot turn that read into a reservation commitment. Only an atomic reserve operation executed by Inventory Service per contract can grant authoritative confirmation.
 
-Tương tự, việc kiểm tra giá ở client để hiển thị không cho phép client tự tuyên bố tổng tiền có hiệu lực. **Pricing/Order domain** phải tái tính và bảo vệ quy tắc tính giá tại thời điểm nghiệp vụ thích hợp.
+Likewise, client-side price checks for display do not allow the client to assert an authoritative order total. **Pricing/Order domain** must recompute and protect pricing rules at the appropriate business step.
 
-## 7. Phương pháp bảo vệ bất biến trong một database
+## 7. Methods for Enforcing Invariants Within One Database
 
-Khi dữ liệu có thể thay đổi đồng thời, không nên viết logic kiểu:
+When data can change concurrently, do not write logic like:
 
 ~~~text
 available = SELECT available_quantity FROM inventory WHERE sku = ?
@@ -311,14 +311,14 @@ if available >= requested:
     INSERT reservation
 ~~~
 
-Nếu nhiều transaction cùng đọc rồi ghi, kiểm tra trong code có thể bị vượt qua. Cần chọn một cơ chế đồng bộ phù hợp với database và miền dữ liệu.
+If multiple transactions read and then write concurrently, the application-level check can be bypassed. Choose a synchronization mechanism suited to the database and data domain.
 
-### 7.1. Cập nhật có điều kiện nguyên tử
+### 7.1. Atomic Conditional Updates
 
-Với database quan hệ hỗ trợ tính nguyên tử của câu lệnh và transaction phù hợp, có thể cập nhật có điều kiện:
+With a relational database supporting statement atomicity and appropriate transactions, perform a conditional update:
 
 ~~~sql
--- PostgreSQL-style SQL, chạy bên trong transaction.
+-- PostgreSQL-style SQL, executed inside a transaction.
 UPDATE inventory
 SET available_quantity = available_quantity - :requested,
     reserved_quantity = reserved_quantity + :requested
@@ -328,40 +328,40 @@ WHERE tenant_id = :tenant_id
 RETURNING sku, available_quantity, reserved_quantity;
 ~~~
 
-**Ý nghĩa:** chỉ trừ số lượng khi điều kiện còn đúng tại thời điểm thực thi cập nhật. Nếu không có row được trả về, có thể SKU không tồn tại, không thuộc tenant hoặc không đủ tồn kho; service cần phân biệt với quyền và trạng thái nghiệp vụ theo cách không làm rò rỉ dữ liệu.
+**Meaning:** only deduct stock if the condition still holds when executing the update. If zero rows are returned, the SKU may not exist, may not belong to the tenant, or may lack sufficient stock; the service must distinguish permissions from business state without leaking data.
 
-Điểm quan trọng là **check và mutation diễn ra trong cùng thao tác có bảo vệ concurrency**, không phải hai bước đọc/ghi độc lập trên dữ liệu cũ. Cơ chế khóa hàng và mức cô lập của database ảnh hưởng chi tiết triển khai; cần kiểm chứng theo hệ quản trị cụ thể.
+The key is that **check and mutation execute within the same concurrency-protected operation**, not two independent read/write steps over stale data. Row-locking mechanics and database isolation levels affect implementation details; verify against your specific DBMS.
 
-### 7.2. Giữ các ghi liên quan trong cùng transaction
+### 7.2. Keep Related Writes Inside the Same Transaction
 
-Một reservation gồm cả **giảm tồn kho** và **ghi bản ghi reservation**. Không thể gọi là hoàn tất nếu một việc đã commit còn việc kia chưa, trừ khi hợp đồng chủ động cho phép trạng thái trung gian và có phục hồi.
+A reservation involves both **decrementing stock** and **inserting the reservation record**. It cannot be called complete if one has committed while the other has not, unless the contract deliberately allows intermediate states with recovery.
 
-Ví dụ mức khái niệm:
+Conceptual example:
 
 ~~~text
 BEGIN TRANSACTION
 
-1. Nhận diện idempotency key / operation key, xử lý cạnh tranh cùng key.
+1. Identify idempotency key / operation key; handle contention on the same key.
 2. Atomic conditional UPDATE inventory.
-3. Nếu không cập nhật được: ROLLBACK, phân loại thiếu tồn kho hoặc lý do khác.
+3. If no row updated: ROLLBACK; classify insufficient stock or other reason.
 4. INSERT inventory_reservation(status=ACTIVE).
-5. INSERT outbox_event nếu cần thông báo downstream.
-6. Ghi kết quả của operation để các lần retry đối soát.
+5. INSERT outbox_event if downstream notification is needed.
+6. Persist operation outcome so retries can reconcile.
 7. COMMIT.
 
-Trả 201 sau khi commit thành công theo contract.
+Return 201 after successful commit per contract.
 ~~~
 
-Các bước phải được cài bằng **transaction, unique constraints và cơ chế đồng bộ đúng với database**. Việc “đọc key trước” rồi tự tin rằng key chưa tồn tại vẫn có thể race; xem phần idempotency bên dưới.
+These steps must be implemented with **transactions, unique constraints, and proper database synchronization**. “Reading the key first” and assuming it does not exist can still race; see the idempotency section below.
 
-Nếu transaction thất bại giữa chừng, rollback phải trả các thay đổi cục bộ về trạng thái nhất quán. **Không bao gồm tác dụng phụ ở dịch vụ độc lập khác** vào một transaction cục bộ trừ khi đã triển khai cơ chế phối hợp giao dịch phù hợp.
+If the transaction fails mid-way, rollback must restore local changes to a consistent state. **Do not include side effects on other independent services** inside a local transaction unless an appropriate distributed coordination mechanism is implemented.
 
-### 7.3. Database constraints là lớp bảo vệ cuối cho những rule phù hợp
+### 7.3. Database Constraints as the Last Line of Defense for Suitable Rules
 
-Ví dụ DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
--- Cú pháp minh họa theo PostgreSQL.
+-- Illustrative PostgreSQL-style syntax.
 CREATE TABLE inventory (
   tenant_id text NOT NULL,
   sku text NOT NULL,
@@ -384,22 +384,22 @@ CREATE TABLE inventory_reservation (
 );
 ~~~
 
-Các **CHECK** và **UNIQUE** giúp bảo vệ những điều kiện cục bộ ngay cả khi một luồng ghi khác đi qua ORM/controller. Nhưng:
+**CHECK** and **UNIQUE** protect local conditions even when another write path bypasses the ORM/controller. However:
 
-- **CHECK (available_quantity >= 0)** không tự chứng minh tổng reservation, số đã bán và tồn kho vật lý khớp nhau.
-- **UNIQUE** chỉ bảo vệ tính duy nhất theo những cột và semantics đã khai báo. Nếu một externalOrderId được phép có nhiều lần giữ hàng thì constraint phải thiết kế khác.
-- **FOREIGN KEY**, nếu phù hợp, giúp bảo vệ quan hệ tham chiếu nhưng không thay phân quyền tenant.
-- Database constraints không thể tự áp đầy đủ những bất biến trải qua nhiều dịch vụ/broker riêng biệt.
+- **CHECK (available_quantity >= 0)** does not by itself prove total reservations, sold units, and physical stock balance out.
+- **UNIQUE** only enforces uniqueness on the declared columns and semantics. If one externalOrderId may have multiple reservations, the constraint must be designed differently.
+- **FOREIGN KEY**, where suitable, protects referential integrity but does not replace tenant authorization.
+- Database constraints alone cannot enforce invariants spanning multiple separate services/brokers.
 
-**Domain rule diễn đạt ngữ nghĩa; transaction và constraint bảo vệ tính đúng đắn trước race và đường ghi khác.** Cả hai cần được thiết kế phù hợp nhau.
+**Domain rules express semantics; transactions and constraints protect correctness against races and alternate write paths.** Both must be designed to align.
 
-## 8. Optimistic concurrency: version, ETag và cập nhật có điều kiện
+## 8. Optimistic Concurrency: Versions, ETags, and Conditional Updates
 
-Không phải mọi cập nhật đều là giữ tồn kho. Với đơn hàng hoặc cấu hình, vấn đề thường gặp là **lost update**: hai người đọc cùng phiên bản, rồi người sau vô tình ghi đè thay đổi của người trước.
+Not every update is an inventory reservation. For orders or configurations, the common problem is a **lost update**: two readers read the same version, and the later writer inadvertently overwrites the earlier one's changes.
 
-### 8.1. Ví dụ đọc và cập nhật một đơn hàng
+### 8.1. Example of Reading and Updating an Order
 
-Client A đọc:
+Client A reads:
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
@@ -408,7 +408,7 @@ Accept: application/json
 
 ~~~
 
-Server trả:
+Server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -422,7 +422,7 @@ Content-Type: application/json
 }
 ~~~
 
-A cập nhật bằng một request có điều kiện:
+A updates with a conditional request:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -433,11 +433,11 @@ If-Match: "order-v7"
 {"note":"Giao buổi sáng"}
 ~~~
 
-Nếu phiên bản tài nguyên đã đổi trước khi A cập nhật, **If-Match** không còn khớp và server có thể trả **412 Precondition Failed**.
+If the resource version changed before A's update, **If-Match** no longer matches and the server can return **412 Precondition Failed**.
 
-### 8.2. Điều kiện phải được áp dụng trong cùng ranh giới cập nhật
+### 8.2. Preconditions Must Be Applied Within the Same Update Boundary
 
-Một phương án persistence có version:
+One versioned persistence approach:
 
 ~~~sql
 UPDATE orders
@@ -449,31 +449,31 @@ WHERE tenant_id = :tenant_id
 RETURNING id, version;
 ~~~
 
-Nếu **0 row được cập nhật**, phải phân biệt tài nguyên không tồn tại/không có quyền với version đã đổi theo chính sách bảo mật; không tự kết luận một lý do duy nhất từ số row.
+If **0 rows are updated**, distinguish missing/unauthorized resource from version mismatch according to security policy; do not infer a single cause solely from row count.
 
-Việc controller **GET version rồi UPDATE không có điều kiện** vẫn có thể lost update. **Version check phải gắn với mutation có bảo vệ concurrency**. ETag ở tầng HTTP cần được ánh xạ chính xác sang điều kiện cập nhật của representation tương ứng; nó không nhất thiết phải là chuỗi **order-v7** như trong ví dụ.
+Having the controller **GET version then run an unconditional UPDATE** can still lose updates. **The version check must be coupled to a concurrency-safe mutation.** HTTP-level ETags must map accurately to the update condition of the corresponding representation; they do not have to be literal strings like **order-v7** as in the example.
 
-### 8.3. Phân biệt 412, 409 và 422
+### 8.3. Distinguishing 412, 409, and 422
 
-| Tình huống | Lỗi phù hợp thường gặp |
+| Situation | Typical appropriate error |
 | --- | --- |
-| **If-Match** được gửi nhưng không khớp validator hiện tại | **412 Precondition Failed** |
-| Service yêu cầu mọi cập nhật phải có điều kiện nhưng request thiếu | Có thể **428 Precondition Required** |
-| Chuyển trạng thái **SHIPPED → DRAFT** bị cấm | Cân nhắc **409 Conflict** hoặc lỗi domain theo hợp đồng |
-| Body cập nhật có **quantity = -3** | **422** hoặc **400** theo chính sách validation |
-| Content-Type của PATCH không được hỗ trợ | **415 Unsupported Media Type** |
+| **If-Match** supplied but does not match current validator | **412 Precondition Failed** |
+| Service requires all updates to be conditional but request omits it | Possibly **428 Precondition Required** |
+| State transition **SHIPPED → DRAFT** is forbidden | Consider **409 Conflict** or domain error per contract |
+| Update body has **quantity = -3** | **422** or **400** per validation policy |
+| PATCH Content-Type is unsupported | **415 Unsupported Media Type** |
 
-**Đừng biến mọi xung đột thành 422**. Một payload có thể hoàn toàn hợp lệ nhưng không còn áp dụng được vì trạng thái tài nguyên đã thay đổi.
+**Do not turn every conflict into 422.** A payload can be completely valid yet no longer applicable because the resource's state changed.
 
-### 8.4. Version của một tài nguyên không bảo vệ mọi bất biến
+### 8.4. A Single Resource's Version Does Not Protect All Invariants
 
-If-Match trên **Order** có thể bảo vệ việc ghi đè trường của đơn, nhưng không tự bảo vệ tồn kho dùng chung bởi nhiều đơn. Nếu invariant liên quan **Inventory** hoặc một tập nhiều row, cần concurrency control ở đúng nguồn dữ liệu/aggregate, không chỉ ETag của một Order.
+If-Match on an **Order** prevents overwriting fields of that order, but does not automatically protect inventory shared across multiple orders. When an invariant spans **Inventory** or multiple rows, concurrency control is needed at the right data source/aggregate, not just an Order's ETag.
 
-## 9. Bất biến là quy tắc chuyển trạng thái, không chỉ kiểm tra trường
+## 9. Invariants Are State-Transition Rules, Not Just Field Checks
 
-Một command hợp lệ về schema vẫn có thể không được phép trong trạng thái hiện tại.
+A schema-valid command may still be forbidden in the current state.
 
-Ví dụ trạng thái đơn hàng:
+Example order state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -481,14 +481,14 @@ stateDiagram-v2
     DRAFT --> CONFIRMED: confirm
     DRAFT --> CANCELLED: cancel
     CONFIRMED --> PAID: recordPayment
-    CONFIRMED --> CANCELLED: cancel nếu được phép
+    CONFIRMED --> CANCELLED: cancel if allowed
     PAID --> SHIPPED: ship
     PAID --> REFUND_PENDING: requestRefund
     REFUND_PENDING --> REFUNDED: refundSucceeded
     SHIPPED --> DELIVERED: markDelivered
 ~~~
 
-Sơ đồ là **một mô hình nghiệp vụ ví dụ**, không phải state machine bắt buộc của mọi hệ thống. Một đơn đã **DELIVERED** có thể không được phép quay về **DRAFT** chỉ qua PATCH:
+This diagram is **an example business model**, not a mandatory state machine for every system. A **DELIVERED** order may not be allowed to revert to **DRAFT** merely via PATCH:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -497,18 +497,18 @@ Content-Type: application/json
 {"status":"DRAFT"}
 ~~~
 
-Dù JSON đúng và **DRAFT** nằm trong enum, **chuyển trạng thái có thể bị cấm**.
+Even though the JSON is valid and **DRAFT** is in the enum, **the state transition may be forbidden**.
 
-### 9.1. Controller không nên cho cập nhật tự do state machine
+### 9.1. Controllers Should Not Allow Free-Form State Machine Updates
 
-Cách xử lý rủi ro:
+Risky approach:
 
 ~~~text
 order.status = request.status
 repository.save(order)
 ~~~
 
-Cách tổ chức tốt hơn ở mức ý tưởng:
+Better conceptual organization:
 
 ~~~text
 command = ConfirmOrder(orderId, actor, expectedVersion)
@@ -522,11 +522,11 @@ order.confirm(actor):
 repository.saveAtomically(order, expectedVersion)
 ~~~
 
-Domain là nơi diễn đạt quy tắc và thông điệp nghiệp vụ. Persistence chịu trách nhiệm đảm bảo command không bị cạnh tranh đồng thời làm vô hiệu điều kiện đã kiểm tra. Nếu một action cần cập nhật nhiều aggregate, phải xác định transaction boundary và cơ chế phối hợp đúng.
+The domain expresses rules and business messages. Persistence ensures concurrent commands cannot invalidate checked conditions. If an action updates multiple aggregates, transaction boundaries and coordination mechanisms must be defined.
 
-### 9.2. Trường hợp tự mâu thuẫn giữa các field
+### 9.2. Self-Contradictory Combinations Across Fields
 
-Một đơn có thể có các cờ/field:
+An order might have flags/fields:
 
 ~~~json
 {
@@ -536,15 +536,15 @@ Một đơn có thể có các cờ/field:
 }
 ~~~
 
-Mỗi field có thể đúng kiểu riêng, nhưng tổ hợp này có thể vi phạm nghiệp vụ theo policy. Kiểm tra schema không đủ nếu các field tương tác.
+Each field might match its individual type, yet the combination may violate business policy. Schema checks alone are insufficient when fields interact.
 
-Không phải tổ hợp trên luôn sai: một đơn có thể đã gửi hàng rồi bị hoàn trả và chuyển trạng thái khác. **Domain phải định nghĩa chính xác** điều kiện hợp lệ, không chỉ dựa vào trực giác từ tên trường.
+Nor is that combination always invalid: an order could have shipped, been returned, and moved to another state. **The domain must define exact validity conditions**, not rely on intuition from field names.
 
-## 10. Kiểm tra input tại thời điểm cập nhật: missing, null, rỗng và giá trị 0
+## 10. Input Checks at Update Time: Missing, Null, Empty, and Zero
 
-Với cập nhật một phần, việc “trường có hợp lệ không?” còn phụ thuộc **ý nghĩa sự hiện diện của trường**.
+For partial updates, “is this field valid?” also depends on **the meaning of field presence**.
 
-Giả sử Order có **note**:
+Suppose Order has **note**:
 
 ~~~json
 {}
@@ -558,11 +558,11 @@ Giả sử Order có **note**:
 {"note": ""}
 ~~~
 
-Ba body này đều là JSON đúng cú pháp, nhưng có thể diễn đạt ba ý định khác nhau.
+All three bodies are syntactically valid JSON, yet can express three different intents.
 
-### 10.1. JSON Merge Patch và JSON Patch có quy tắc khác nhau
+### 10.1. JSON Merge Patch and JSON Patch Have Different Rules
 
-Với **application/merge-patch+json** theo RFC 7396, một member **null** là chỉ thị loại bỏ member trong đối tượng đích. Do đó:
+With **application/merge-patch+json** per RFC 7396, a **null** member is an instruction to remove that member from the target object. Therefore:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -571,9 +571,9 @@ Content-Type: application/merge-patch+json
 {"note":null}
 ~~~
 
-thường có nghĩa **xóa member note** trong biểu diễn được merge, không đơn thuần “đặt giá trị note thành null” theo một kiểu domain tùy ý.
+normally means **delete the `note` member** in the merged representation, rather than simply “setting `note` to null” in an arbitrary domain sense.
 
-Với **application/json-patch+json** theo RFC 6902, hành động được diễn đạt rõ:
+With **application/json-patch+json** per RFC 6902, the action is stated explicitly:
 
 ~~~json
 [
@@ -581,7 +581,7 @@ Với **application/json-patch+json** theo RFC 6902, hành động được di�
 ]
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 [
@@ -589,27 +589,27 @@ hoặc:
 ]
 ~~~
 
-Ý nghĩa của **null** trong thao tác replace có thể khác remove nếu schema/domain cho phép giá trị null.
+The meaning of **null** in a replace operation can differ from remove if the schema/domain allows null values.
 
-**Do đó, bộ validation phải biết media type của PATCH**, không chỉ validate DTO giống POST. Một API tự định nghĩa PATCH dạng JSON khác hai media type này phải công bố semantics rõ, không mượn tên JSON Merge Patch rồi xử lý sai chuẩn.
+**Therefore, the validator must know the PATCH media type**, rather than validating the same DTO as POST. An API defining a custom JSON PATCH other than these two media types must publish clear semantics rather than borrowing the name JSON Merge Patch while violating the standard.
 
-### 10.2. Giá trị không đồng nghĩa với ý định
+### 10.2. Values Do Not Equal Intent
 
 ~~~json
 {"quantity": 0}
 ~~~
 
-Có thể sai đối với **Reserve(quantity)** vì lệnh giữ 0 sản phẩm vô nghĩa; nhưng 0 có thể hợp lệ khi đặt **newStockThreshold = 0** trong một thao tác cấu hình. Không dùng quy tắc validation toàn cục kiểu “mọi số phải > 0” cho tất cả field cùng tên/hình dạng.
+This may be invalid for **Reserve(quantity)** because reserving 0 units is meaningless; yet 0 can be valid when setting **newStockThreshold = 0** in a configuration operation. Do not apply a global validation rule like “all numbers must be > 0” to every similarly named field.
 
 ~~~json
 {"isEnabled": false}
 ~~~
 
-Giá trị false là boolean hợp lệ, không phải thiếu input. Validator sử dụng kiểm tra “falsy → missing” có thể loại nhầm false và 0, gây lỗi dữ liệu.
+`false` is a valid boolean value, not missing input. A validator using “falsy → missing” checks can mistakenly drop `false` and `0`, corrupting data.
 
-## 11. Ranh giới tin cậy: xác thực, phân quyền và nguồn dữ liệu đáng tin cậy
+## 11. Trust Boundaries: Authentication, Authorization, and Trusted Sources
 
-Một request có schema đúng vẫn có thể đến từ chủ thể không có quyền.
+A schema-valid request can still come from an unauthorized principal.
 
 ~~~json
 {
@@ -620,67 +620,67 @@ Một request có schema đúng vẫn có thể đến từ chủ thể không c
 }
 ~~~
 
-Nếu server lấy **tenantId** hoặc **isAdmin** trực tiếp từ body rồi tin tưởng, validation schema không thể bảo vệ dữ liệu cross-tenant. Cần xác định **tenant từ thông tin xác thực và nguồn tin cậy**, sau đó kiểm tra quyền đối với SKU, kho, đơn và reservation.
+If the server takes **tenantId** or **isAdmin** directly from the body and trusts it, schema validation cannot protect cross-tenant data. **Tenant must be derived from trusted authentication/sources**, followed by authorization checks on the SKU, warehouse, order, and reservation.
 
-### 11.1. Bảo vệ khỏi mass assignment
+### 11.1. Protecting Against Mass Assignment
 
-Không nên bind JSON request trực tiếp vào entity chứa các trường server-managed như **availableQuantity**, **reservedQuantity**, **status**, **createdBy** rồi lưu toàn bộ.
+Do not bind JSON requests directly onto entities containing server-managed fields such as **availableQuantity**, **reservedQuantity**, **status**, or **createdBy** and save everything.
 
-Thay vào đó:
+Instead:
 
-- DTO request chỉ công bố những field caller được phép đặt.
-- Dữ liệu do server quản lý được tạo ở application/domain.
-- Domain chịu trách nhiệm quyết định state transition.
-- Persistence chỉ commit trạng thái đã được kiểm soát.
-- Phân quyền theo đối tượng vẫn được kiểm tra ở nguồn dữ liệu có thẩm quyền.
+- Request DTOs expose only fields the caller is permitted to set.
+- Server-managed data is produced in the application/domain layer.
+- The domain governs state transitions.
+- Persistence commits only controlled state.
+- Object-level authorization is still checked against the authoritative data source.
 
-### 11.2. Khi trả lỗi, không tiết lộ trạng thái bị cấm truy cập
+### 11.2. Do Not Reveal Forbidden State in Errors
 
-Nếu caller không có quyền với **SKU-SECRET** thuộc tenant khác, server không nên trả chi tiết “còn đúng 3 sản phẩm” trước khi xác thực quyền. Có thể trả **403**, hoặc **404** nếu có chính sách che giấu tồn tại tài nguyên.
+If a caller has no access to **SKU-SECRET** belonging to another tenant, the server must not reveal “only 3 units left” before verifying authorization. It can return **403**, or **404** under a policy that hides resource existence.
 
-Không lấy việc trả 409/422 sớm là lý do bỏ qua kiểm tra quyền. Việc ưu tiên auth, parse, quota, media type và validation phụ thuộc kiến trúc, nhưng cần không làm lộ thông tin nhạy cảm.
+Do not use early 409/422 responses as an excuse to skip permission checks. Exact ordering of auth, parsing, quota, media type, and validation depends on architecture, yet must never leak sensitive data.
 
-## 12. Quy tắc liên nhiều row: transaction và isolation phải phù hợp invariant
+## 12. Multi-Row Rules: Transactions and Isolation Must Match the Invariant
 
-Một số bất biến có thể bảo vệ bằng **CHECK/UNIQUE** trên một row hoặc một index. Những bất biến khác liên quan **nhiều row** hoặc nhiều thao tác.
+Some invariants can be enforced with **CHECK/UNIQUE** on a single row or index. Others span **multiple rows** or operations.
 
-Ví dụ một quy tắc: “Tổng reservation hoạt động của SKU không vượt tổng tồn kho được cấp phát”.
+For example: “Total active reservations for a SKU never exceed allocated stock.”
 
 ~~~text
 SUM(active_reservation.quantity) <= allocated_quantity
 ~~~
 
-Một transaction chỉ chạy **SELECT SUM(...)**, thấy còn chỗ rồi **INSERT reservation** có thể bị **write skew** nếu hai transaction cùng thấy cùng kết quả và ghi hai row khác nhau.
+A transaction that merely runs **SELECT SUM(...)**, sees headroom, and runs **INSERT reservation** can suffer **write skew** if two transactions see the same sum and insert two separate rows.
 
-### 12.1. Cần chọn chiến lược concurrency cho tập dữ liệu
+### 12.1. Choosing a Concurrency Strategy for the Data Set
 
-Tùy database, các lựa chọn có thể gồm:
+Depending on the database, options may include:
 
-- **Khóa một row tổng hợp có thẩm quyền** và cập nhật bộ đếm trong cùng transaction.
-- **Atomic conditional update** trên row Inventory như phần 7.
-- **Pessimistic locking** của những row cần bảo vệ bằng transaction.
-- **Optimistic locking** qua version và retry giới hạn khi conflict.
-- **Serializable isolation** khi phù hợp, kèm retry transaction bị abort đúng cách.
-- **Unique/exclusion constraints** hoặc cơ chế constraint phù hợp cho rule về tính duy nhất/không trùng khoảng.
+- **Locking an authoritative aggregate row** and updating a counter within the same transaction.
+- **Atomic conditional update** on the Inventory row as in Section 7.
+- **Pessimistic locking** of the protected rows within a transaction.
+- **Optimistic locking** via version and bounded retries on conflict.
+- **Serializable isolation** where appropriate, with proper transaction abort retries.
+- **Unique/exclusion constraints** or suitable constraint mechanisms for uniqueness/non-overlapping range rules.
 
-Không có giải pháp chung nào đúng cho mọi database và tải. Ví dụ, dùng isolation mạnh có thể tăng contention; khóa rộng có thể giảm throughput; optimistic retry khi xung đột cao có thể làm tăng tải. **Tính đúng đắn phải được chứng minh trước, sau đó mới tối ưu hiệu năng bằng đo đạc.**
+No single solution fits every database and workload. For example, strong isolation can increase contention; broad locks reduce throughput; optimistic retries under high conflict amplify load. **Prove correctness first, then optimize performance through measurement.**
 
-### 12.2. Transaction cần bọc đúng tập thao tác
+### 12.2. Transactions Must Wrap the Right Set of Operations
 
-Nếu giảm tồn kho rồi commit, sau đó mới insert reservation trong transaction khác, một crash có thể khiến hệ thống giảm tồn kho nhưng không có reservation để tra cứu. Nếu quy tắc đòi hai dữ liệu luôn nhất quán, chúng cần nằm **trong một transaction cục bộ** hoặc có thiết kế trạng thái trung gian/đối soát rõ.
+If you decrement inventory and commit, and only later insert the reservation in another transaction, a crash can leave inventory decremented with no reservation to trace. If the rule requires both pieces of data to stay consistent, they must live **within one local transaction** or have a clear intermediate-state and reconciliation design.
 
-Không mở transaction dài rồi gọi HTTP downstream đồng bộ mà không hiểu nguy cơ giữ lock và timeout. Với giao dịch trải qua nhiều hệ thống, thường cần mô hình khác thay vì cố kéo một transaction DB qua mạng.
+Do not hold a long-running database transaction open while making synchronous HTTP calls downstream without understanding lock-holding and timeout risks. For operations spanning multiple systems, a different pattern is usually needed instead of stretching a DB transaction over the network.
 
-## 13. Nhiều dịch vụ: không thể bảo vệ bất biến toàn cục chỉ bằng validation ở gateway
+## 13. Multiple Services: Global Invariants Cannot Be Protected by Gateway Validation Alone
 
-Giả sử Order API cần:
+Suppose Order API needs to:
 
-1. Tạo Order.
-2. Gọi Inventory để giữ hàng.
-3. Gọi Payment để ủy quyền thanh toán.
-4. Phát event để Fulfillment thực hiện giao hàng.
+1. Create an Order.
+2. Call Inventory to reserve stock.
+3. Call Payment to authorize payment.
+4. Emit an event for Fulfillment to ship.
 
-Các hệ thống này có database và transaction riêng.
+These systems have separate databases and transactions.
 
 ~~~mermaid
 sequenceDiagram
@@ -693,48 +693,48 @@ sequenceDiagram
     O->>O: Validate request
     O->>I: Reserve(sku, quantity, operationId)
     I->>I: Commit reservation
-    I--xO: Response bị mất
-    Note over O: Không chắc đã reserve thành công chưa
-    O->>P: Không nên thực hiện tùy tiện
-    O-->>C: Kết quả tạm thời / pending theo contract
+    I--xO: Response lost
+    Note over O: Unsure whether reservation succeeded
+    O->>P: Should not proceed blindly
+    O-->>C: Pending / provisional result per contract
 ~~~
 
-Order API không thể coi **Inventory đã không giữ hàng** chỉ vì timeout. Nếu retry Reserve bằng operationId mới, có thể giữ trùng. Tương tự, Payment có thể đã ủy quyền thanh toán dù Order API không nhận response.
+Order API cannot assume **Inventory did not reserve stock** merely because of a timeout. Retrying Reserve with a new operationId could double-reserve. Likewise, Payment may have authorized funds even if Order API missed the response.
 
-### 13.1. Bất biến cục bộ và cam kết xuyên dịch vụ
+### 13.1. Local Invariants and Cross-Service Commitments
 
-- **Inventory** bảo vệ không oversell theo nguồn tồn kho có thẩm quyền.
-- **Payment** bảo vệ không ghi nhận thanh toán/hoàn tiền ngoài trạng thái và số tiền cho phép của nó.
-- **Order** bảo vệ state machine đơn và quan hệ kết quả theo hợp đồng.
-- **Application orchestration** quản lý trạng thái tổng thể như **PENDING_RESERVATION**, **CONFIRMED**, **FAILED**, **RECONCILING**.
-- **Saga/compensation** có thể hủy/hoàn tác ở mức nghiệp vụ khi một bước sau thất bại.
-- **Outbox** có thể giúp phối hợp thay đổi DB cục bộ với việc phát sự kiện một cách phục hồi được; consumer vẫn cần chống trùng.
+- **Inventory** prevents overselling against the authoritative stock source.
+- **Payment** prevents recording payments/refunds outside allowed state and amounts.
+- **Order** protects the order state machine and contract-defined outcome relationships.
+- **Application orchestration** manages overall states such as **PENDING_RESERVATION**, **CONFIRMED**, **FAILED**, **RECONCILING**.
+- **Saga/compensation** can cancel/undo at the business level when a later step fails.
+- **Outbox** can coordinate local DB changes with recoverable event publishing; consumers still need deduplication.
 
-Bất biến “mọi Order CONFIRMED phải có inventory reservation và payment authorization tương ứng” có thể đòi một **protocol xác nhận trước khi chuyển CONFIRMED**. Nếu các hệ thống có eventual consistency, hợp đồng phải phân biệt rõ **chưa hoàn tất**, **đã xác nhận**, **đang bù** và **cần đối soát**.
+An invariant like “every CONFIRMED Order has a matching inventory reservation and payment authorization” may require a **confirmation protocol before transitioning to CONFIRMED**. If systems are eventually consistent, the contract must clearly distinguish **in-progress**, **confirmed**, **compensating**, and **needs reconciliation**.
 
-### 13.2. Compensation cũng cần kiểm tra bất biến
+### 13.2. Compensation Also Needs Invariant Checks
 
-Nếu Order gửi lệnh hủy reservation mà nhận timeout, không được kết luận chắc chắn Inventory đã giải phóng hàng. Lệnh bù là một command nghiệp vụ với trạng thái, lỗi và idempotency riêng. Một hệ thống đáng tin cậy cần đối soát sau sự cố, không chỉ log “đã gọi hàm cancel”.
+If Order sends a cancel-reservation command and times out, it cannot safely assume Inventory released the stock. A compensating command is a business command with its own state, errors, and idempotency. Reliable systems reconcile after failures rather than merely logging “called cancel”.
 
-## 14. Idempotency: bảo vệ kết quả của một ý định qua nhiều request
+## 14. Idempotency: Protecting One Intent's Outcome Across Multiple Requests
 
-Ngay cả khi database chống âm tồn kho, retry có thể tạo **hai reservation khác nhau** nếu mỗi attempt có ID riêng. Invariant tồn kho không âm sẽ khiến một attempt có thể bị từ chối khi hết hàng, nhưng điều đó **không thay thế yêu cầu mỗi đơn chỉ giữ một lần**.
+Even if the database prevents negative stock, retries can create **two distinct reservations** if each attempt gets its own ID. The non-negative stock invariant might reject one attempt if stock runs out, yet that **does not satisfy “reserve at most once per order”**.
 
-### 14.1. Phân biệt request ID, intent ID và khóa nghiệp vụ
+### 14.1. Distinguishing Request ID, Intent ID, and Business Keys
 
-| Định danh | Dùng để làm gì? |
+| Identifier | What is it for? |
 | --- | --- |
-| **requestId** | Truy vết một HTTP attempt; retry có thể dùng requestId mới |
-| **Idempotency-Key** | Nối nhiều attempt với cùng một ý định nghiệp vụ |
-| **externalOrderId** | Mã đơn do đối tác cấp, có uniqueness theo phạm vi đã công bố |
-| **reservationId** | Tài nguyên reservation do API cấp |
-| **downstreamOperationId** | ID ổn định để Inventory/Payment nhận diện lệnh nội bộ khi retry |
+| **requestId** | Traces a single HTTP attempt; retries may use a new requestId |
+| **Idempotency-Key** | Links multiple attempts to the same business intent |
+| **externalOrderId** | Partner-supplied order ID with published uniqueness scope |
+| **reservationId** | API-issued reservation resource ID |
+| **downstreamOperationId** | Stable ID for Inventory/Payment to recognize internal commands on retry |
 
-Nếu caller timeout sau khi server đã commit reservation, caller nên **tra cứu bằng externalOrderId/operationId** hoặc retry **cùng Idempotency-Key** khi hợp đồng hỗ trợ. Gửi key mới cho cùng intent có thể tạo thêm side effect.
+If a caller times out after the server committed the reservation, the caller should **query by externalOrderId/operationId** or retry with the **same Idempotency-Key** when supported by the contract. Sending a new key for the same intent can create extra side effects.
 
-### 14.2. Tranh chấp hai request cùng idempotency key
+### 14.2. Contention Between Two Requests Sharing an Idempotency Key
 
-Bộ xử lý đơn giản kiểu:
+Naive handler logic:
 
 ~~~text
 if idempotencyKey not found:
@@ -742,51 +742,51 @@ if idempotencyKey not found:
     saveIdempotencyKey()
 ~~~
 
-là **không an toàn dưới concurrency**. Hai request có thể cùng thấy key chưa tồn tại, cùng thực hiện command rồi cùng cố ghi key.
+is **unsafe under concurrency**. Two requests can both observe the key absent, execute the command, and race to insert the key.
 
-Một thiết kế phù hợp cần:
+A proper design requires:
 
-- **Unique constraint/claim nguyên tử** cho key trong phạm vi tenant/operation.
-- Ràng buộc key với một **fingerprint của intent/payload** theo chính sách.
-- Xử lý request thứ hai khi lần đầu **đang chạy** mà không tạo intent mới.
-- Lưu trạng thái **IN_PROGRESS/COMPLETED/FAILED hoặc RECONCILING** với quy tắc timeout phục hồi.
-- Ghi kết quả đủ bền vững để retry có thể tra cứu/trả lại cùng outcome.
-- Thời hạn key và đường đối soát khi retry quá muộn.
+- **Unique constraint / atomic claim** on the key within tenant/operation scope.
+- Binding the key to an **intent/payload fingerprint** per policy.
+- Handling a second request while the first is **in progress** without spawning a new intent.
+- Storing status **IN_PROGRESS/COMPLETED/FAILED or RECONCILING** with timeout recovery rules.
+- Persisting outcomes durably enough for retries to look up/replay the same outcome.
+- Key retention TTL and a reconciliation path when retries arrive too late.
 
-Nếu hai request cùng key nhưng payload khác, thường trả **409 Conflict** hoặc lỗi cụ thể theo hợp đồng. Không dùng logic “cùng key thì luôn bỏ qua thay đổi” khi điều đó che giấu lỗi client.
+If two requests share a key with different payloads, typically return **409 Conflict** or a contract-specified error. Never “silently ignore changes on matching key” when that masks client bugs.
 
-### 14.3. Idempotency không thay invariant và ngược lại
+### 14.3. Idempotency Does Not Replace Invariants, and Vice Versa
 
-**Invariant** “availableQuantity không âm” ngăn oversell.
+**Invariant** “non-negative availableQuantity” prevents overselling.
 
-**Idempotency** “cùng intent không tạo hai reservation” ngăn lặp tác dụng phụ.
+**Idempotency** “same intent does not create two reservations” prevents duplicate side effects.
 
-**Authorization** “chỉ tenant có quyền mới giữ được SKU” bảo vệ phạm vi truy cập.
+**Authorization** “only permitted tenants may reserve SKU” protects access boundaries.
 
-Cần cả ba nếu nghiệp vụ yêu cầu. Không có một header hay một constraint đơn lẻ thay thế mọi lớp.
+All three are needed when required by business rules. No single header or constraint replaces every layer.
 
-## 15. Thiết kế error contract giúp caller sửa đúng vấn đề
+## 15. Designing Error Contracts So Callers Fix the Right Problem
 
-Các status cần phản ánh **loại nguyên nhân** chứ không chỉ “xử lý thất bại”.
+Status codes should reflect **error category**, not just “processing failed”.
 
-| Tình huống | Status thường phù hợp | Điều client cần hiểu |
+| Situation | Typically appropriate status | What the client should understand |
 | --- | --- | --- |
-| HTTP request/JSON sai cú pháp | **400 Bad Request** | Sửa cú pháp hoặc tham số, không retry y nguyên |
-| Request Content-Type không được hỗ trợ | **415 Unsupported Media Type** | Sửa media type/content coding |
-| quantity là string hoặc <= 0 | **422 Unprocessable Content** hoặc **400** theo contract | Sửa schema/giá trị |
-| Thiếu/sai chứng thực | **401 Unauthorized** | Chứng thực lại hợp lệ |
-| Không có quyền với tenant/SKU | **403 Forbidden** hoặc **404** theo bảo mật | Không suy luận dữ liệu tenant khác |
-| Reservation cho order đã tồn tại với intent khác | **409 Conflict** | Đối soát/giải quyết xung đột |
-| Tồn kho không đủ tại thời điểm reserve | **409 Conflict** là một lựa chọn | Không retry liên tục cùng số lượng khi hiện trạng chưa đổi |
-| If-Match không khớp | **412 Precondition Failed** | Đọc lại tài nguyên/version |
-| Thiếu precondition bắt buộc | Có thể **428 Precondition Required** | Bổ sung điều kiện như If-Match |
-| Request body vượt byte limit | **413 Content Too Large** | Giảm body hoặc dùng luồng phù hợp |
-| Vượt quota | **429 Too Many Requests** | Giảm tốc, xem Retry-After |
-| Downstream/gateway timeout | **504 Gateway Timeout** hoặc mã theo ngữ cảnh | Outcome của lệnh ghi có thể chưa rõ |
-| Tạm thời quá tải | **503 Service Unavailable** | Retry có giới hạn nếu an toàn |
-| Bị lỗi sau khi side effect đã commit | Có thể **5xx/mất response** | Tra cứu kết quả và idempotency, không khẳng định chưa commit |
+| Malformed HTTP request/JSON syntax | **400 Bad Request** | Fix syntax or parameters; do not retry verbatim |
+| Unsupported request Content-Type | **415 Unsupported Media Type** | Fix media type/content coding |
+| quantity is a string or <= 0 | **422 Unprocessable Content** or **400** per contract | Fix schema/value |
+| Missing/invalid credentials | **401 Unauthorized** | Re-authenticate properly |
+| Unauthorized for tenant/SKU | **403 Forbidden** or **404** per security policy | Do not infer other tenants' data |
+| Reservation for order already exists with different intent | **409 Conflict** | Reconcile/resolve conflict |
+| Insufficient stock at reserve time | **409 Conflict** is an option | Do not rapidly retry the same quantity while state is unchanged |
+| If-Match mismatch | **412 Precondition Failed** | Re-read resource/version |
+| Missing required precondition | Possibly **428 Precondition Required** | Supply precondition such as If-Match |
+| Request body exceeds byte limit | **413 Content Too Large** | Reduce body or use an appropriate flow |
+| Quota exceeded | **429 Too Many Requests** | Back off, check Retry-After |
+| Downstream/gateway timeout | **504 Gateway Timeout** or contextual code | Outcome of write command may be unknown |
+| Temporarily overloaded | **503 Service Unavailable** | Bounded retry if safe |
+| Error after side effect committed | Possibly **5xx/lost response** | Query outcome and use idempotency; do not assume uncommitted |
 
-### 15.1. Problem Details cho lỗi validation tại biên
+### 15.1. Problem Details for Boundary Validation Errors
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -809,9 +809,9 @@ X-Request-Id: req-004
 }
 ~~~
 
-**code/requestId/errors** là các extension theo hợp đồng ví dụ; chuẩn Problem Details không bắt buộc mọi API dùng các tên này. **path** có thể theo JSON Pointer để chỉ field trong body.
+**code/requestId/errors** are extensions under the example contract; Problem Details does not require every API to use these exact names. **path** can follow JSON Pointer to pinpoint fields in the body.
 
-### 15.2. Problem Details cho conflict của domain
+### 15.2. Problem Details for Domain Conflicts
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -826,17 +826,17 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client không nên parse nội dung tiếng Việt của **title** để quyết định xử lý. Dựa vào **HTTP status**, **type/code** ổn định và trạng thái operation nếu có.
+Clients should not parse the prose text of **title** to branch logic. Rely on **HTTP status**, stable **type/code**, and operation status if provided.
 
-**409 không có nghĩa request sai schema.** Nó có thể hoàn toàn hợp lệ khi được tạo nhưng không còn áp dụng được ở thời điểm commit.
+**409 does not mean the request violated the schema.** It may have been completely valid when constructed yet no longer applicable at commit time.
 
-### 15.3. Không để lỗi rò rỉ thông tin nội bộ
+### 15.3. Prevent Errors from Leaking Internal Details
 
-Nếu thiếu tồn kho, không trả stack trace hay câu lệnh SQL. Nếu không có quyền, không tiết lộ số lượng của tenant khác. Nếu gặp unique violation ở DB, map thành lỗi nghiệp vụ ổn định, không đưa tên unique index nội bộ ra public response.
+On insufficient stock, do not return stack traces or SQL queries. When unauthorized, do not reveal another tenant's stock counts. When hitting a DB unique violation, map it to a stable business error without exposing internal index names in public responses.
 
-## 16. OpenAPI 3.1 ghi điều kiện ở biên; domain giữ nguồn sự thật
+## 16. OpenAPI 3.1 Documents Boundary Conditions; the Domain Holds the Source of Truth
 
-Ví dụ rút gọn về **POST /v1/inventory-reservations**:
+Abbreviated example for **POST /v1/inventory-reservations**:
 
 ~~~yaml
 openapi: 3.1.0
@@ -846,11 +846,11 @@ info:
 paths:
   /v1/inventory-reservations:
     post:
-      summary: Giữ tồn kho theo một ý định nghiệp vụ
+      summary: Reserve inventory for a business intent
       description: >
-        Kiểm tra schema của request và quyền sử dụng SKU.
-        Reservation chỉ được tạo nếu Inventory bảo vệ thành công
-        các điều kiện tồn kho tại thời điểm commit.
+        Validates request schema and permission to use the SKU.
+        A reservation is only created if Inventory successfully guards
+        inventory conditions at commit time.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -860,8 +860,8 @@ paths:
             minLength: 1
             maxLength: 128
           description: >
-            Khóa ổn định cho cùng ý định reserve; quy tắc TTL và
-            xung đột payload được công bố trong tài liệu API.
+            Stable key for the same reserve intent; TTL and payload-conflict
+            rules are published in the API documentation.
       requestBody:
         required: true
         content:
@@ -870,10 +870,10 @@ paths:
               $ref: '#/components/schemas/CreateReservationRequest'
       responses:
         '201':
-          description: Reservation đã được tạo theo hợp đồng.
+          description: Reservation was created per contract.
           headers:
             Location:
-              description: URI của reservation đã tạo.
+              description: URI of the created reservation.
               schema:
                 type: string
           content:
@@ -881,33 +881,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '400':
-          description: Request sai cú pháp HTTP/JSON.
+          description: Malformed HTTP/JSON request syntax.
         '401':
-          description: Thiếu hoặc sai chứng thực.
+          description: Missing or invalid authentication.
         '403':
-          description: Không được phép truy cập SKU.
+          description: Not authorized to access SKU.
         '409':
-          description: Thiếu tồn kho hoặc xung đột intent hiện tại.
+          description: Insufficient stock or conflict with current intent.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '412':
-          description: Precondition không đạt nếu endpoint yêu cầu.
+          description: Precondition not satisfied if required by endpoint.
         '413':
-          description: Request content vượt giới hạn.
+          description: Request content exceeds limit.
         '415':
-          description: Media type không được hỗ trợ.
+          description: Unsupported media type.
         '422':
-          description: Request content đúng cú pháp nhưng sai schema/domain input.
+          description: Request content is syntactically valid but violates schema/domain input.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '429':
-          description: Vượt hạn mức request.
+          description: Request rate limit exceeded.
         '503':
-          description: Dịch vụ tạm thời không thể tiếp nhận.
+          description: Service temporarily unable to accept requests.
 components:
   schemas:
     CreateReservationRequest:
@@ -971,59 +971,59 @@ components:
                 type: string
 ~~~
 
-### 16.1. Điều OpenAPI/JSON Schema biểu diễn được
+### 16.1. What OpenAPI/JSON Schema Can Express
 
-- **Content-Type request** và cấu trúc object.
+- **Request Content-Type** and object structure.
 - **required**, **type**, **minimum**, **maximum**, **maxLength**.
-- Header **Idempotency-Key** và response statuses.
-- Response body schemas, enum và tài nguyên vừa tạo.
-- Ví dụ lỗi cho client và SDK khi được bổ sung.
+- **Idempotency-Key** header and response status codes.
+- Response body schemas, enums, and newly created resources.
+- Error examples for clients and SDKs when provided.
 
-### 16.2. Điều OpenAPI đơn lẻ không thể bảo vệ
+### 16.2. What OpenAPI Alone Cannot Protect
 
-- availableQuantity không âm trước nhiều request đồng thời.
-- Một externalOrderId chỉ tạo một reservation dưới transaction isolation thực tế.
-- Phân quyền theo SKU/tenant và nguồn identity đáng tin cậy.
-- Chuyển trạng thái reservation hợp lệ khi lệnh release/consume cạnh tranh.
-- Outbox/queue và side effect ở dịch vụ khác không bị thất lạc/trùng.
-- Điều gì xảy ra khi response mất sau commit.
-- Quy tắc TTL idempotency, lưu trạng thái và đối soát.
+- Non-negative availableQuantity across concurrent requests.
+- One externalOrderId creating only one reservation under actual transaction isolation.
+- SKU/tenant authorization and trusted identity sourcing.
+- Valid reservation state transitions when release/consume commands race.
+- Outbox/queues and cross-service side effects not being lost/duplicated.
+- What happens when the response is lost after commit.
+- Idempotency TTL rules, state persistence, and reconciliation.
 
-Dùng OpenAPI như **mô tả hợp đồng**, không xem code generator/JSON Schema là bộ bảo đảm transaction. Domain và data layer phải thực thi phần còn lại.
+Use OpenAPI as a **contract specification**, never treating code generators or JSON Schema as transaction guarantees. The domain and data layers must enforce the rest.
 
-## 17. Lộ trình thực thi trong application service
+## 17. Execution Flow in the Application Service
 
-Pseudo-code sau tập trung vào **phân chia trách nhiệm**, không khóa chặt vào ngôn ngữ hoặc framework nào.
+The following pseudocode focuses on **separation of responsibilities**, without locking into any language or framework.
 
 ~~~text
 reserveInventory(httpRequest):
     1. Parse, media type, byte limit, JSON Schema.
-       Nếu sai: trả 400/415/413/422 theo chính sách.
+       If invalid: return 400/415/413/422 per policy.
 
-    2. Xác thực actor và tenant context.
-       Kiểm tra quyền truy cập SKU.
-       Nếu sai: 401/403/404 theo chính sách bảo mật.
+    2. Authenticate actor and tenant context.
+       Check SKU access permission.
+       If invalid: return 401/403/404 per security policy.
 
     3. Map request DTO -> ReserveInventoryCommand.
-       Không map trực tiếp client JSON lên Inventory entity.
+       Do not map client JSON directly onto the Inventory entity.
 
-    4. Application service thực hiện command qua domain/repository.
-       - Kiểm tra quantity > 0, SKU có thể reserve.
-       - Xác định operation key/idempotency.
-       - Bảo vệ invariant trong transaction phù hợp.
-       - Ghi Inventory + Reservation + Outbox nếu áp dụng.
+    4. Application service executes command via domain/repository.
+       - Verify quantity > 0, SKU is reservable.
+       - Determine operation key/idempotency.
+       - Enforce invariant in an appropriate transaction.
+       - Persist Inventory + Reservation + Outbox if applicable.
 
-    5. Nếu commit thành công: trả 201 + Location hoặc outcome đã lưu.
-       Nếu conflict dữ liệu hiện tại: trả lỗi domain, ví dụ 409.
-       Nếu thất bại mà outcome chưa rõ: giữ khả năng đối soát,
-       không tự tuyên bố chắc chắn chưa xử lý.
+    5. If commit succeeds: return 201 + Location or saved outcome.
+       If current-data conflict: return domain error, e.g. 409.
+       If failed with uncertain outcome: preserve reconciliation capability;
+       do not assert definitively that nothing was processed.
 
-    6. Log request/operation/commit events an toàn; theo dõi metrics.
+    6. Log request/operation/commit events safely; track metrics.
 ~~~
 
-### 17.1. Đừng phụ thuộc vào controller để giữ domain đúng
+### 17.1. Do Not Rely on Controllers to Keep the Domain Correct
 
-Một hệ thống còn có thể có:
+A system may also have:
 
 ~~~text
 HTTP REST -> InventoryApplicationService
@@ -1032,75 +1032,75 @@ Scheduled reconciliation -> InventoryApplicationService
 Admin tool -> InventoryApplicationService
 ~~~
 
-Nếu chỉ HTTP controller chạy validation, ba luồng sau có thể bỏ qua guard. Domain service phải kiểm soát các tiền điều kiện liên quan bất biến cho mọi command. Đồng thời, mỗi adapter (HTTP/queue/admin) vẫn phải bảo vệ **hợp đồng và ranh giới tin cậy riêng**.
+If only the HTTP controller runs validation, the other three channels can bypass the guard. The domain service must enforce invariant preconditions for every command. Meanwhile, each adapter (HTTP/queue/admin) must still protect **its own contract and trust boundary**.
 
-### 17.2. Kiểm tra trước để tăng UX, kiểm tra lại tại commit để đảm bảo
+### 17.2. Pre-Check for UX, Re-Check at Commit for Correctness
 
-Một client có thể gọi **GET /v1/inventory/SKU-42** để hiển thị “còn 10”. Giá trị này phù hợp cho UX nhưng có thể stale. Lúc user nhấn **Reserve 7**, domain phải đánh giá ở nguồn trạng thái mới nhất và thực thi nguyên tử.
+A client may call **GET /v1/inventory/SKU-42** to show “10 in stock”. That value is useful for UX yet can be stale. When the user clicks **Reserve 7**, the domain must evaluate against the latest authoritative state and execute atomically.
 
-Không hứa “còn hàng” là cam kết cuối nếu chưa có reservation thực sự. API có thể phân biệt **availability estimate** với **reservation confirmed** ngay trong tên field/response schema.
+Do not promise “in stock” as a final commitment before an actual reservation exists. The API can distinguish **availability estimate** from **reservation confirmed** directly in field names and response schemas.
 
-## 18. Hiệu năng và mức cô lập: bảo vệ invariant mà vẫn phục vụ được tải
+## 18. Performance and Isolation Levels: Protecting Invariants Under Load
 
-Kiểm tra sớm giúp loại request lỗi trước khi tốn DB/network. Nhưng lạm dụng đọc nhiều lần để “chắc chắn” có thể tạo tải lớn mà vẫn không giải quyết race.
+Early checks reject malformed requests before spending DB/network work. However, overusing repeated reads to “be sure” can create heavy load without solving races.
 
-### 18.1. Chi phí kiểm tra tại biên
+### 18.1. Cost of Boundary Checks
 
-- Parse JSON có giới hạn kích thước/depth.
-- Validation schema kiểu, required, enum, miền giá trị.
-- Rate limiting trước khi xử lý tốn CPU.
-- Authorization có cache/lookup phù hợp nhưng không dựa vào dữ liệu đã hết hiệu lực.
-- Không log nguyên body nhạy cảm để debug mọi request.
+- JSON parsing with size/depth limits.
+- Schema validation for types, required fields, enums, and ranges.
+- Rate limiting before CPU-intensive processing.
+- Authorization with suitable cache/lookup without relying on expired data.
+- Never logging full sensitive bodies to debug every request.
 
-Một validation nặng như truy vấn nhiều service để xác định “request hợp lệ” trước khi vào domain có thể tăng latency và vẫn dễ stale. Hãy xác định **kiểm tra nào được làm sớm để UX**, kiểm tra nào phải bảo vệ **ngay lúc commit**.
+Heavy validation such as querying multiple services just to declare a “valid request” before entering the domain can raise latency while still reading stale state. Decide **which checks run early for UX** and which must be enforced **at commit time**.
 
-### 18.2. Cạnh tranh đồng thời và throughput
+### 18.2. Concurrency and Throughput
 
-| Cơ chế | Lợi ích | Chi phí/rủi ro |
+| Mechanism | Benefit | Cost/risk |
 | --- | --- | --- |
-| **Atomic conditional update** | Giữ điều kiện và mutation trong một thao tác | Contention trên SKU nóng; cần xử lý 0 affected rows |
-| **Row lock trong transaction** | Diễn đạt logic phức tạp trên dữ liệu được khóa | Lock wait, deadlock, transaction dài |
-| **Optimistic version** | Hợp với cạnh tranh thấp, ít giữ lock dài | Nhiều retry khi xung đột cao |
-| **Serializable isolation** | Bảo vệ mạnh hơn một số anomaly | Aborts, overhead; cần retry transaction đúng cách |
-| **Unique/Check constraint** | Bảo vệ dữ liệu ở DB, đơn giản cho rule phù hợp | Không đủ cho bất biến xuyên nhiều bảng/hệ thống |
-| **Queue tuần tự theo key** | Có thể giảm contention cho một aggregate/SKU | Cần bảo đảm ordering/dedup và xử lý worker crash |
+| **Atomic conditional update** | Combines condition and mutation in one operation | Contention on hot SKUs; must handle 0 affected rows |
+| **Row lock in transaction** | Expresses complex logic over locked data | Lock waits, deadlocks, long transactions |
+| **Optimistic version** | Good for low contention, avoids holding long locks | High retry rate under heavy conflicts |
+| **Serializable isolation** | Stronger protection against certain anomalies | Aborts, overhead; requires proper transaction retries |
+| **Unique/Check constraint** | Enforces data rules at DB level; simple for fitting rules | Insufficient for multi-table/cross-system invariants |
+| **Per-key serialized queue** | Can reduce contention for an aggregate/SKU | Needs ordering/dedup guarantees and worker crash handling |
 
-Cơ chế nào đúng phụ thuộc mô hình dữ liệu, database và tải. Không nên khẳng định row lock hoặc serializable tự động giải quyết **mọi vấn đề phân tán**; thử trên các interleaving thực tế của ứng dụng.
+Which mechanism fits depends on the data model, database, and workload. Never claim row locks or serializable isolation automatically solve **every distributed problem**; test against actual application interleavings.
 
-### 18.3. Hot key và backpressure
+### 18.3. Hot Keys and Backpressure
 
-Nếu hàng nghìn request cùng giữ một SKU rất hot, row của SKU có thể trở thành bottleneck. Vẫn không được bỏ điều kiện tồn kho để tăng throughput. Có thể cân nhắc:
+If thousands of requests simultaneously reserve a very hot SKU, that SKU's row can become a bottleneck. Even then, never drop the stock guard to boost throughput. Consider:
 
-- Giới hạn concurrency theo SKU/tenant.
-- Queue/partition theo SKU nếu kiến trúc phù hợp và vẫn có guard khi commit.
-- Retry transaction với backoff có giới hạn khi gặp serialization conflict.
-- Tối ưu transaction ngắn và index.
-- Kiểm soát quota, body size, lịch sử idempotency và TTL.
+- Concurrency limits per SKU/tenant.
+- Queueing/partitioning by SKU when architecturally appropriate, still enforcing guards at commit.
+- Transaction retries with bounded backoff on serialization conflicts.
+- Keeping transactions short and indexed.
+- Controlling quotas, body size, idempotency history, and TTL.
 
-**Tính đúng đắn là ràng buộc, hiệu năng là bài toán tối ưu trong ràng buộc đó.**
+**Correctness is a constraint; performance is an optimization problem within that constraint.**
 
-## 19. Quan sát: log đúng nơi bất biến được kiểm tra
+## 19. Observability: Log Where Invariants Are Checked
 
-Nếu dashboard chỉ đếm HTTP 400/422, bạn có thể không phát hiện hàng nghìn conflict do tồn kho thay đổi cạnh tranh. Nên quan sát cả input validation và kết quả domain.
+If dashboards only count HTTP 400/422 responses, you may miss thousands of conflicts caused by concurrently changing stock. Observe both input validation and domain outcomes.
 
-### 19.1. Những chỉ số hữu ích
+### 19.1. Useful Metrics
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 | --- | --- |
-| **http_requests_total** theo status/route | Phân bố lỗi ở biên và response |
-| **schema_validation_failures** theo lỗi cấu trúc | Client nào gửi input sai hợp đồng |
-| **authorization_denied** theo phạm vi an toàn | Lỗi quyền |
-| **inventory_reservation_conflicts** | Số lần guard tồn kho từ chối |
-| **optimistic_lock_conflicts** | Có cạnh tranh cập nhật cùng version |
-| **idempotency_replays / conflicts** | Retry trùng intent và key dùng sai |
-| **transaction_rollbacks / serialization_failures** | Tình trạng contention hoặc bất thường |
-| **reconciling_operations_age** | Công việc có kết quả downstream chưa rõ |
-| **compensation_failures** | Tác dụng phụ chưa được bù xong |
-| **invariant_violation_alerts** | Kiểm tra hậu kiểm phát hiện trạng thái bất thường |
+| **http_requests_total** by status/route | Distribution of boundary errors and responses |
+| **schema_validation_failures** by structural error | Which clients send non-compliant input |
+| **authorization_denied** within safe scope | Permission errors |
+| **inventory_reservation_conflicts** | How often stock guards reject requests |
+| **optimistic_lock_conflicts** | Concurrent updates competing on the same version |
+| **idempotency_replays / conflicts** | Retried matching intents vs. misused keys |
+| **transaction_rollbacks / serialization_failures** | Contention or anomalies |
+| **reconciling_operations_age** | Operations with uncertain downstream outcomes |
+| **compensation_failures** | Side effects not yet fully compensated |
+| **invariant_violation_alerts** | Post-hoc checks detecting anomalous state |
 
-### 19.2. Log mốc thật, không chỉ ghi “đã xử lý”
+### 19.2. Log Real Milestones, Not Just “Processed”
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1116,168 +1116,168 @@ Ví dụ:
 }
 ~~~
 
-Ví dụ là dữ liệu giả. Trong sản phẩm thật, SKU/tenant có thể là thông tin nhạy cảm; cần xem xét chính sách log và quyền truy cập. Không log access token, thông tin cá nhân, dữ liệu thanh toán hoặc body đầy đủ theo mặc định.
+This example uses synthetic data. In real products, SKU/tenant may be sensitive; review logging policies and access control. Never log access tokens, personal information, payment data, or full request bodies by default.
 
-Một sự kiện **transactionOutcome: committed** nên chỉ được ghi sau khi có bằng chứng commit thành công. Log “started reservation” không đủ để khẳng định đã tạo reservation. Và server biết đã commit không có nghĩa client đã nhận 201; cần giữ requestId/operationId để đối soát.
+An event with **transactionOutcome: committed** should only be emitted after proof of a successful commit. Logging “started reservation” does not confirm a reservation was created. And the server knowing a commit succeeded does not mean the client received 201; keep requestId/operationId for reconciliation.
 
-## 20. Kiểm thử phải chứng minh invariant dưới lỗi và concurrency
+## 20. Testing Must Prove Invariants Under Failures and Concurrency
 
-Chạy unit test cho **quantity >= 1** là cần, nhưng **chưa đủ** để chứng minh không oversell. Cần kiểm thử nhiều entry point, nhiều transaction, retry và hệ thống phụ thuộc.
+Running unit tests for **quantity >= 1** is necessary, yet **not sufficient** to prove no overselling occurs. Test across multiple entry points, concurrent transactions, retries, and dependent systems.
 
-### 20.1. Ma trận kiểm thử 30 tình huống
+### 20.1. 30-Scenario Test Matrix
 
-| # | Tình huống | Điều phải xác minh |
+| # | Scenario | What must be verified |
 | --- | --- | --- |
-| 1 | Request JSON sai cú pháp | Trả lỗi parse theo hợp đồng, không tạo reservation |
-| 2 | Content-Type text/plain trên endpoint chỉ nhận JSON | 415, không chạy logic giữ tồn |
-| 3 | Thiếu sku | 400/422 theo policy, không commit |
-| 4 | quantity là string **"7"** | Không tự ép kiểu nếu contract yêu cầu integer |
-| 5 | quantity = 0 | Bị từ chối ở input và domain command |
-| 6 | quantity = -1 từ worker không đi qua HTTP | Domain vẫn từ chối |
-| 7 | quantity vượt giới hạn request 100 | Bị từ chối trước truy vấn DB tốn kém |
-| 8 | SKU không tồn tại | Lỗi ổn định và không lộ tenant khác |
-| 9 | Tenant A cố reserve SKU riêng của tenant B | Bị từ chối, không sửa dữ liệu B |
-| 10 | Client tự gửi **tenantId** khác trong body | Không ghi đè tenant context đáng tin cậy |
-| 11 | Client gửi field **availableQuantity** | Không mass-assign số tồn kho |
-| 12 | Có 10 hàng, một request reserve 7 | Tạo một reservation và còn 3 |
-| 13 | Có 10 hàng, hai request đồng thời reserve 7 | Không có hai reservation active 7; tổng không vượt 10 |
-| 14 | 50 request đồng thời trên cùng SKU | Bất biến vẫn đúng, không lost update |
-| 15 | Cạnh tranh 7 và 3 trên tồn kho 10 | Hai lệnh có thể thành công nếu concurrency được bảo vệ đúng |
-| 16 | Crash trước commit transaction | Không tồn kho bị trừ mà thiếu reservation |
-| 17 | Crash sau commit trước khi gửi 201 | Retry/đối soát không tạo intent mới |
-| 18 | Hai POST cùng Idempotency-Key đồng thời | Không tạo hai reservation cho cùng intent |
-| 19 | Cùng key nhưng payload khác | Lỗi conflict theo hợp đồng |
-| 20 | Một reservation được release hai lần | Không hoàn hàng hai lần |
-| 21 | Release và consume tranh chấp cùng reservation | Chỉ một transition hợp lệ thắng |
-| 22 | Cập nhật Order với If-Match hợp lệ | Thay đổi đúng version, ETag mới |
-| 23 | Hai PATCH cùng ETag cũ | Chỉ một update thắng nếu điều kiện xung đột |
-| 24 | PATCH thiếu If-Match khi bắt buộc | 428 hoặc lỗi theo contract |
-| 25 | PATCH note = null bằng Merge Patch | Đúng semantics của RFC 7396, không lẫn thiếu field |
-| 26 | Nội dung status hợp schema nhưng chuyển trạng thái bị cấm | Domain từ chối; trạng thái không đổi |
-| 27 | Event/queue message bị giao lại sau worker crash | Consumer không thực hiện side effect trùng |
-| 28 | Inventory commit nhưng response downstream mất | Orchestrator đối soát cùng operation ID |
-| 29 | Compensation bị timeout | Theo dõi trạng thái chưa rõ, không tự coi đã hoàn tất |
-| 30 | Tải lớn, SKU nóng, retry transaction | Đúng invariant và đáp ứng SLO phù hợp hoặc trả lỗi kiểm soát |
+| 1 | Malformed JSON request | Returns parse error per contract; creates no reservation |
+| 2 | Content-Type text/plain on JSON-only endpoint | 415; reservation logic does not run |
+| 3 | Missing sku | 400/422 per policy; no commit |
+| 4 | quantity is string **"7"** | No implicit coercion if contract requires integer |
+| 5 | quantity = 0 | Rejected at input and domain command |
+| 6 | quantity = -1 from worker bypassing HTTP | Domain still rejects |
+| 7 | quantity exceeds per-request limit 100 | Rejected before expensive DB queries |
+| 8 | Non-existent SKU | Stable error without leaking other tenants |
+| 9 | Tenant A tries to reserve Tenant B's private SKU | Rejected; B's data untouched |
+| 10 | Client supplies another **tenantId** in body | Does not override trusted tenant context |
+| 11 | Client supplies **availableQuantity** field | Does not mass-assign inventory counts |
+| 12 | 10 in stock, one request reserves 7 | Creates one reservation and leaves 3 |
+| 13 | 10 in stock, two concurrent requests reserve 7 | Never two active reservations of 7; total never exceeds 10 |
+| 14 | 50 concurrent requests on same SKU | Invariants hold; no lost updates |
+| 15 | Concurrent 7 and 3 on stock of 10 | Both can succeed if concurrency is properly protected |
+| 16 | Crash before transaction commit | Stock not decremented without a reservation |
+| 17 | Crash after commit before sending 201 | Retry/reconciliation does not create a new intent |
+| 18 | Two concurrent POSTs with same Idempotency-Key | Does not create two reservations for the same intent |
+| 19 | Same key with different payload | Conflict error per contract |
+| 20 | One reservation released twice | Stock not restored twice |
+| 21 | Concurrent release and consume on same reservation | Only one valid transition wins |
+| 22 | Update Order with valid If-Match | Updates right version; new ETag |
+| 23 | Two PATCHes with same stale ETag | At most one wins if condition conflicts |
+| 24 | PATCH missing If-Match when required | 428 or error per contract |
+| 25 | PATCH note = null via Merge Patch | Matches RFC 7396 semantics, not confused with missing field |
+| 26 | Schema-valid status with forbidden transition | Domain rejects; state unchanged |
+| 27 | Event/queue message redelivered after worker crash | Consumer does not duplicate side effects |
+| 28 | Inventory commits but downstream response lost | Orchestrator reconciles using operation ID |
+| 29 | Compensation times out | Track uncertain state; do not assume completion |
+| 30 | High load, hot SKU, transaction retries | Invariants hold and SLO met or controlled errors returned |
 
-### 20.2. Tách ba tầng test để không bỏ sót lỗi
+### 20.2. Separate Three Test Tiers So Bugs Do Not Slip Through
 
-**Boundary tests** kiểm tra HTTP status, Content-Type, required, nullability, field validation, auth và schema.
+**Boundary tests** verify HTTP status, Content-Type, requiredness, nullability, field validation, auth, and schema.
 
-**Domain tests** kiểm tra quy tắc và state machine bằng nhiều tổ hợp command, không cần HTTP. Ví dụ: Reserve với quantity âm, Consume sau Release, hoàn tiền vượt mức.
+**Domain tests** verify rules and state machines across command combinations without HTTP—for example, Reserve with negative quantity, Consume after Release, excessive refunds.
 
-**Integration/concurrency tests** kiểm tra transaction/constraint/unique under real database, interleaving song song, failpoints giữa các bước, retry, crash, duplicate delivery và đối soát. Các bug race nhiều khi **không xuất hiện trong unit test đơn luồng dùng mock repository**.
+**Integration/concurrency tests** verify transactions/constraints/uniqueness against a real database, parallel interleavings, failpoints between steps, retries, crashes, duplicate deliveries, and reconciliation. Race bugs often **do not appear in single-threaded unit tests using mock repositories**.
 
-### 20.3. Kiểm thử property-based và bất biến hậu kiểm
+### 20.3. Property-Based Testing and Post-Hoc Invariants
 
-Với mô hình tồn kho minh họa, một bộ test có thể sinh ngẫu nhiên các chuỗi **Reserve/Release/Consume** và sau mỗi bước xác minh:
+With the illustrative inventory model, a test suite can generate random sequences of **Reserve/Release/Consume** and verify after every step:
 
 ~~~text
 availableQuantity >= 0
 reservedQuantity >= 0
-Không có reservation nào bị consume/release hai lần trái hợp đồng.
-Tổng thay đổi số lượng khớp các sự kiện nghiệp vụ đã commit.
-Mỗi (tenant, externalOrderId) có tối đa một reservation theo policy.
+No reservation is consumed/released twice in violation of the contract.
+Total quantity changes match committed business events.
+Each (tenant, externalOrderId) has at most one reservation per policy.
 ~~~
 
-Đây là những **thuộc tính cần diễn đạt dựa trên mô hình nghiệp vụ thực tế**, không phải công thức chung cho mọi hệ thống tồn kho. Nếu tồn kho có xuất nhập, hủy hàng, backorder hoặc nhiều kho, công thức bảo toàn phải tính cả những giao dịch đó.
+These are **properties expressed around the actual business model**, not a universal formula for every inventory system. If inventory includes receipts, write-offs, backorders, or multiple warehouses, conservation equations must account for those transactions.
 
-Khi phát hiện bất biến bị vi phạm, cần có alert và quy trình sửa/đối soát có kiểm soát; không im lặng chỉnh số trong DB mà bỏ qua audit và nguyên nhân.
+When an invariant violation is detected, raise alerts and run a controlled repair/reconciliation procedure; never silently patch numbers in the DB while skipping audit trails and root-cause analysis.
 
-## 21. Bài tập tình huống: validation đã qua nhưng đơn vẫn bị hủy
+## 21. Case Study: Validation Passed Yet the Order Was Still Canceled
 
-Một nhóm triển khai POST tạo đơn với quy trình:
+A team implements order-creation POST with this flow:
 
 ~~~text
-A. Controller kiểm tra quantity > 0, sku tồn tại.
-B. Controller GET inventory thấy available = 5.
-C. Controller gọi OrderService.createOrder().
-D. OrderService INSERT Order và trả 201.
-E. Worker sau đó gọi Inventory.reserve(quantity = 5).
-F. Inventory báo không đủ hàng vì một Order khác đã giữ trước.
-G. Order được chuyển thành CANCELLED.
+A. Controller checks quantity > 0, sku exists.
+B. Controller GETs inventory and sees available = 5.
+C. Controller calls OrderService.createOrder().
+D. OrderService INSERTs Order and returns 201.
+E. Worker later calls Inventory.reserve(quantity = 5).
+F. Inventory reports insufficient stock because another Order reserved first.
+G. Order is transitioned to CANCELLED.
 ~~~
 
-Client báo: “Tại sao API trả **201 Created** nhưng đơn sau đó bị hủy? Validation không chạy đúng sao?”
+Client reports: “Why did the API return **201 Created** if the order was later canceled? Did validation fail to run?”
 
-### 21.1. Phân tích nguyên nhân
+### 21.1. Root-Cause Analysis
 
-- Kiểm tra **sku tồn tại** và **quantity > 0** ở A là đúng nhưng chỉ bảo vệ input tĩnh.
-- Đọc **available = 5** ở B là ảnh chụp trạng thái nhất thời; không phải reservation.
-- D ở bước D đã tạo **Order resource**; nếu hợp đồng 201 chỉ cam kết tài nguyên Order tồn tại, response không nhất thiết sai. Nhưng nếu hợp đồng nói **“201 nghĩa là đã giữ hàng và xác nhận đơn”**, đây là vi phạm semantics.
-- E/F cho thấy **invariant tồn kho** phải được bảo vệ ở Inventory khi commit. Inventory từ chối không nhất thiết là bug; đó có thể là guard hoạt động chính xác.
-- G đòi **state machine** và thông tin trạng thái cho client: Order có thể chuyển **PENDING_STOCK → CONFIRMED/CANCELLED**.
+- Checking **sku exists** and **quantity > 0** at A is right, yet only guards static inputs.
+- Reading **available = 5** at B is a transient snapshot, not a reservation.
+- Step D created the **Order resource**; if the 201 contract only promises the Order resource exists, the response is not necessarily wrong. Yet if the contract states **“201 means stock is reserved and the order is confirmed”**, this violates semantics.
+- E/F shows the **inventory invariant** must be protected by Inventory at commit time. Inventory rejecting is not necessarily a bug; it is the guard working properly.
+- G requires a **state machine** and status visibility for the client: Order can move **PENDING_STOCK → CONFIRMED/CANCELLED**.
 
-### 21.2. Một thiết kế có thể rõ hơn
+### 21.2. Clearer Design Options
 
-Lựa chọn 1 — **Tạo và xác nhận đồng bộ**:
+Option 1 — **Synchronous creation and confirmation**:
 
-- Order API gọi Inventory.reserve với operationId ổn định, nhận kết quả rõ.
-- Chỉ trả **201** với trạng thái đã xác nhận theo hợp đồng khi các điều kiện cần đã hoàn tất.
-- Nếu timeout downstream, không đoán kết quả; lưu trạng thái cần đối soát và có đường tra cứu.
+- Order API calls Inventory.reserve with a stable operationId and receives a clear outcome.
+- Only return **201** with a confirmed status per contract once required conditions complete.
+- If downstream times out, do not guess; persist a state needing reconciliation and expose a lookup path.
 
-Lựa chọn 2 — **Tạo Order ở trạng thái pending, xử lý hậu kỳ**:
+Option 2 — **Create Order in pending state, fulfill asynchronously**:
 
-- POST tạo Order resource **201 Created** với **status: PENDING_STOCK**, nếu đây đúng là cam kết hợp đồng.
-- Client được hướng dẫn GET Order để biết **CONFIRMED** hay **CANCELLED**, hoặc nhận event/webhook.
-- Không hiển thị “đơn đã xác nhận” chỉ vì resource Order đã được tạo.
+- POST creates the Order resource **201 Created** with **status: PENDING_STOCK**, if that matches the contract promise.
+- Client is instructed to GET Order to learn **CONFIRMED** vs. **CANCELLED**, or receive events/webhooks.
+- Do not display “order confirmed” merely because the Order resource was created.
 
-Lựa chọn 3 — **Khởi tạo job tạo đơn**:
+Option 3 — **Initiate an order-creation job**:
 
-- POST tạo operation/job bền vững và trả **202 Accepted + operationId/statusUrl** theo chính sách.
-- Job tiến qua các bước, trạng thái cuối cung cấp orderId hoặc lỗi.
-- Client phân biệt **accepted** với **completed**.
+- POST creates a durable operation/job and returns **202 Accepted + operationId/statusUrl** per policy.
+- The job progresses through steps; final state supplies orderId or error.
+- Client distinguishes **accepted** from **completed**.
 
-Không có một lựa chọn đúng cho mọi doanh nghiệp. Điều bắt buộc là **validation, invariant, mốc commit và phản hồi HTTP cùng nói một ngôn ngữ hợp đồng**.
+No single choice fits every business. What is mandatory is that **validation, invariants, commit points, and HTTP responses speak the same contract language**.
 
-### 21.3. Câu hỏi tự đánh giá
+### 21.3. Self-Assessment Questions
 
-1. Vì sao kiểm tra **available = 5** trước khi tạo Order không bảo đảm Inventory sẽ giữ được 5 lúc worker chạy?
-2. Nếu hai request Reserve cùng đọc 10, cần cơ chế gì để không chấp nhận hai lần 7?
-3. JSON Schema quantity >= 1 bảo vệ được điều kiện tồn kho nào?
-4. Khi controller không nhận response Inventory sau timeout, có được coi là chưa giữ hàng không?
-5. Vì sao unique constraint của **(tenantId, externalOrderId)** khác với invariant tồn kho không âm?
-6. Nếu Order đã chuyển **SHIPPED**, request PATCH muốn đưa lại **DRAFT** là lỗi validation kiểu nào?
-7. Khi client PATCH với If-Match cũ, mã 412 mang ý nghĩa gì?
-8. Với queue worker, vì sao domain invariant vẫn phải được kiểm tra dù REST controller đã validate?
-9. Một response 201 cần mô tả mức hoàn tất nào để client không hiểu nhầm?
-10. Khi một saga compensation thất bại, tại sao không thể chỉ ghi “đã rollback”?
+1. Why does checking **available = 5** before creating an Order fail to guarantee Inventory can reserve 5 when the worker runs?
+2. If two Reserve requests both read 10, what mechanism prevents accepting two 7s?
+3. Which inventory conditions can JSON Schema `quantity >= 1` protect?
+4. When the controller receives no Inventory response after a timeout, may it assume stock was not reserved?
+5. Why does a unique constraint on **(tenantId, externalOrderId)** differ from the non-negative stock invariant?
+6. If an Order is already **SHIPPED**, what kind of validation error is a PATCH attempting to set it back to **DRAFT**?
+7. When a client PATCHes with a stale If-Match, what does status 412 signify?
+8. For queue workers, why must domain invariants still be checked even when the REST controller validated inputs?
+9. What level of completion must a 201 response clarify so clients do not misunderstand?
+10. When a saga compensation fails, why is simply logging “rolled back” unacceptable?
 
-**Gợi ý:** (1) Dữ liệu có thể đổi giữa check và commit. (2) Conditional update/transaction/isolation/locking phù hợp. (3) Chỉ tiền điều kiện tĩnh của request, không bảo đảm tồn kho. (4) Không. (5) Chống trùng ý định khác với kiểm soát tổng số lượng. (6) Rule chuyển trạng thái nghiệp vụ. (7) Tiền điều kiện version không còn đúng. (8) Queue là entry point khác, có thể bypass HTTP. (9) Tài nguyên mới, trạng thái domain và downstream đã hoàn tất tới đâu. (10) Compensation là thao tác mới cũng có thể lỗi/chưa rõ kết quả.
+**Hints:** (1) Data can change between check and commit. (2) Conditional update/transaction/isolation/appropriate locking. (3) Only static request preconditions, not stock availability. (4) No. (5) Preventing duplicate intent differs from controlling aggregate quantity. (6) Business state-transition rule. (7) Version precondition no longer holds. (8) Queues are another entry point that can bypass HTTP. (9) New resource, domain state, and how far downstream completed. (10) Compensation is a new operation that can also fail or have uncertain outcome.
 
-## 22. Checklist thiết kế và review
+## 22. Design and Review Checklist
 
-Khi bổ sung một endpoint cập nhật hoặc tạo tài nguyên có tác dụng phụ, hãy kiểm tra:
+When adding an update or resource-creation endpoint with side effects, check:
 
-1. **Ranh giới request:** HTTP/media type/body size, schema/required/type/min/max, null/empty/missing đã rõ chưa?
-2. **Nguồn quyền:** actor/tenant lấy từ đâu; có bị client giả mạo qua body không?
-3. **Danh sách field được ghi:** có tách request DTO khỏi entity server-managed để chống mass assignment không?
-4. **Quy tắc nghiệp vụ:** các tiền điều kiện command và chuyển trạng thái nào cần domain bảo vệ?
-5. **Bất biến thật:** điều gì phải luôn đúng sau mọi commit, kể cả từ worker/admin/event?
-6. **Nguồn sự thật:** hệ thống/bảng/aggregate nào có quyền quyết định trạng thái?
-7. **Concurrency:** check-then-act có race không; đã dùng transaction, lock, version hoặc atomic update chưa?
-8. **Database constraints:** UNIQUE/CHECK/FK có bảo vệ đúng các rule phù hợp không?
-9. **Phạm vi transaction:** các ghi liên quan có được commit nhất quán không?
-10. **Đa dịch vụ:** có operationId, idempotency, outbox, compensation, reconciliation khi một bước timeout không?
-11. **Semantics HTTP:** 201/202, 400/415/422, 409/412/428, 401/403, 429/5xx phản ánh đúng nguyên nhân và mức hoàn tất không?
-12. **Update semantics:** PATCH media type, If-Match, missing/null/empty và version của tài nguyên có rõ không?
-13. **Retry:** khi response mất sau commit, client có thể tra cứu hoặc retry cùng intent an toàn không?
-14. **Khả năng quan sát:** log được mốc transaction thật, metrics conflict/retry/reconciling và traceId an toàn không?
-15. **Hiệu năng:** hot SKU/row, lock contention, transaction aborts và body limits có được đo dưới tải không?
-16. **Bảo mật:** lỗi có lộ tồn kho tenant khác hoặc dữ liệu nhạy cảm không; parser có chống DoS không?
-17. **Khả năng tương thích:** đổi status/error code/rule validation có làm client cũ xử lý sai không?
-18. **Kiểm thử:** có test race, crash, retry, queue redelivery và side effect downstream, không chỉ happy path không?
+1. **Request boundary:** HTTP/media type/body size, schema/required/type/min/max, null/empty/missing clarified?
+2. **Permission source:** where do actor/tenant come from; can the client spoof them via the body?
+3. **Writable field list:** are request DTOs separated from server-managed entities to prevent mass assignment?
+4. **Business rules:** which command preconditions and state transitions must the domain guard?
+5. **True invariants:** what must always remain true after every commit, including from workers/admin/events?
+6. **Source of truth:** which system/table/aggregate has authority over state?
+7. **Concurrency:** can check-then-act race; are transactions, locks, versions, or atomic updates used?
+8. **Database constraints:** do UNIQUE/CHECK/FK guard the appropriate rules?
+9. **Transaction scope:** are related writes committed consistently?
+10. **Multi-service:** are operationId, idempotency, outbox, compensation, and reconciliation handled on timeouts?
+11. **HTTP semantics:** do 201/202, 400/415/422, 409/412/428, 401/403, 429/5xx accurately reflect cause and completion level?
+12. **Update semantics:** are PATCH media type, If-Match, missing/null/empty, and resource version clear?
+13. **Retries:** when a response is lost after commit, can the client query or retry the same intent safely?
+14. **Observability:** are real transaction milestones, conflict/retry/reconciling metrics, and safe traceIds logged?
+15. **Performance:** have hot SKUs/rows, lock contention, transaction aborts, and body limits been measured under load?
+16. **Security:** do errors leak another tenant's stock or sensitive data; is the parser DoS-resistant?
+17. **Compatibility:** could changing status/error codes/validation rules break older clients?
+18. **Testing:** are races, crashes, retries, queue redeliveries, and downstream side effects tested, not just the happy path?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Validation tại biên API** làm rõ hợp đồng request: định dạng, media type, schema, quyền và các giới hạn đầu vào. Nó giúp từ chối lỗi sớm nhưng **không đủ để bảo đảm trạng thái nghiệp vụ đúng**.
-- **Bất biến nghiệp vụ** là điều kiện phải giữ được qua **mọi chuyển trạng thái được chấp nhận**, kể cả request đồng thời, worker và event. Domain diễn đạt rule, persistence/transaction bảo vệ nó ở ranh giới ghi.
-- **Check-then-act có thể race**. Cần atomic conditional update, transaction, lock/version/isolation và constraints phù hợp để tránh oversell, lost update hoặc ghi trùng.
-- **Unique constraint, idempotency và invariant trạng thái là các cơ chế khác nhau**; không có một cơ chế tự thay thế tất cả.
-- **PATCH và cập nhật có điều kiện** đòi phân biệt missing/null/rỗng và kiểm tra If-Match ở cùng ranh giới mutation, nếu không dễ ghi đè dữ liệu.
-- **Qua nhiều dịch vụ**, không thể xem transaction cục bộ là rollback toàn bộ. Cần hợp đồng trạng thái, operation ID, outbox, compensation, reconciliation và idempotent downstream khi phù hợp.
-- **HTTP status và error body phải diễn đạt đúng lớp lỗi**: input không parse được, media type sai, giá trị không hợp lệ, xung đột hiện trạng, tiền điều kiện thất bại hoặc kết quả chưa xác định sau timeout.
-- **Kiểm thử concurrency và sự cố là thiết yếu**. Một validator và một bộ unit test đơn luồng có thể đều “PASS” trong khi dữ liệu vẫn hỏng dưới tải thật.
+- **API boundary validation** clarifies the request contract: format, media type, schema, permissions, and input bounds. It rejects bad inputs early yet **is not enough to guarantee valid business state**.
+- **Business invariants** are conditions that must hold across **all accepted state transitions**, including concurrent requests, workers, and events. The domain expresses rules; persistence/transactions enforce them at the write boundary.
+- **Check-then-act can race.** Atomic conditional updates, transactions, locks/versions/isolation, and constraints are needed to prevent overselling, lost updates, or duplicate writes.
+- **Unique constraints, idempotency, and state invariants are distinct mechanisms**; no single mechanism replaces all of them.
+- **PATCH and conditional updates** require distinguishing missing/null/empty and checking If-Match at the same mutation boundary; otherwise data is easily overwritten.
+- **Across multiple services**, a local transaction cannot roll back everything. State contracts, operation IDs, outbox, compensation, reconciliation, and idempotent downstreams are needed where appropriate.
+- **HTTP status codes and error bodies must express the right error class**: unparseable input, wrong media type, invalid values, current-state conflict, failed precondition, or uncertain outcome after timeout.
+- **Concurrency and failure testing are essential.** A validator and single-threaded unit tests can all “PASS” while production data corrupts under real load.
 
-**Tài liệu chuẩn tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789), [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) và [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0).
+**Reference standards:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789), [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457), and [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0).
 
-Một API đáng tin cậy không chỉ nói **“tôi hiểu request này”** mà còn phải giữ được lời hứa **“kết quả nghiệp vụ của request này không phá vỡ những điều hệ thống luôn phải bảo đảm”**. Hai trách nhiệm đó bổ sung cho nhau nhưng cần được thực thi ở **đúng ranh giới**.
+A reliable API does not just say **“I understand this request”**; it must keep the promise **“the business outcome of this request does not break what the system must always guarantee”**. Those two responsibilities complement each other, yet must be enforced at **the right boundaries**.

@@ -1,54 +1,54 @@
-# Kiểm tra yêu cầu đang chạy, phiên người dùng và kết nối dài khi thay phiên bản
+# Testing In-Flight Requests, User Sessions, and Long-Lived Connections During Version Changes
 
-Khi thay phiên bản ứng dụng, traffic router có thể đã chuyển request mới sang bản phát hành mới trong khi request cũ vẫn đang xử lý trên instance phiên bản trước. Một số request kéo dài nhiều phút, upload/download chưa hoàn tất, giao dịch đang chờ commit, WebSocket hoặc gRPC stream có thể duy trì kết nối lâu sau khi cutover. Nếu terminate instance quá sớm, người dùng có thể mất phiên, request bị ngắt giữa chừng, message bị xử lý lại hoặc side effect đã thực hiện nhưng client không nhận được kết quả.
+When switching application versions, the traffic router may have already shifted new requests to the new release while older requests are still executing on instances of the previous version. Multi-minute requests, incomplete uploads/downloads, pending transactions, WebSockets, or gRPC streams can keep connections open long after cutover. Terminating instances too early can drop user sessions, sever requests mid-flight, trigger duplicate message processing, or commit side effects without returning results to clients.
 
-Bài học này thuộc chương **Kiểm thử chiến lược** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ kiểm tra in-flight request, session continuity và long-lived connection khi thay phiên bản; thiết kế readiness/drain/graceful shutdown; phối hợp load balancer, proxy và application; xác minh retry/idempotency; và thực hiện cutover/rollback mà không làm mất trạng thái nghiệp vụ.
+This lesson belongs to the **Strategy Testing** chapter of DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. Learners test in-flight requests, session continuity, and long-lived connections during version transitions; design readiness/draining/graceful shutdown; coordinate load balancers, proxies, and applications; verify retries/idempotency; and execute cutover/rollback without losing business state.
 
-## 1. Vì sao request đang chạy cần được kiểm tra khi deploy?
+## 1. Why Must In-Flight Requests Be Tested During Deployments?
 
-Một lần deploy không chỉ thay đổi nơi request mới được gửi tới. Nó còn tác động tới các request và connection đã được thiết lập trước đó:
+A deployment does more than redirect where new requests land. It also affects already-established requests and connections:
 
-- Request HTTP đang chờ database hoặc downstream API.
-- Upload/download lớn đang truyền dữ liệu.
-- Request tạo đơn, thanh toán hoặc cập nhật trạng thái đang ở giữa transaction.
-- Long polling đang chờ event.
-- HTTP/2 hoặc gRPC connection đang mang nhiều stream.
-- WebSocket đang giữ phiên tương tác hai chiều.
-- TCP connection của client hoặc service-to-service tồn tại lâu.
-- Session được lưu trong memory của instance cũ.
-- Worker đang xử lý một job nhưng chưa ghi checkpoint/acknowledgement.
+- HTTP requests waiting on databases or downstream APIs.
+- Large uploads/downloads actively transferring data.
+- Order-creation, payment, or state-update requests mid-transaction.
+- Long polling waiting for events.
+- HTTP/2 or gRPC connections multiplexing multiple streams.
+- WebSockets maintaining bidirectional interactive sessions.
+- Long-lived client or service-to-service TCP connections.
+- Sessions stored in the memory of old instances.
+- Workers processing jobs prior to writing checkpoints or acknowledgements.
 
-Nếu instance bị dừng ngay khi traffic router đổi backend, request đang chạy có thể nhận connection reset, timeout hoặc response không đầy đủ. Client có thể retry; nếu server đã thực hiện side effect nhưng response chưa tới client, retry có thể tạo giao dịch trùng.
+If an instance stops immediately when the router switches backends, in-flight requests suffer connection resets, timeouts, or truncated responses. Clients may retry; if the server already committed a side effect before the response reached the client, retries can produce duplicate transactions.
 
-Một chiến lược triển khai an toàn phải phân biệt **ngừng nhận request mới** với **hoàn tất request đã nhận**. Hai việc này có thời điểm khác nhau và cần được kiểm thử riêng.
+A safe deployment strategy must separate **stopping new requests** from **finishing already-accepted requests**. These happen at different times and require separate testing.
 
-## 2. Phân biệt request, session và connection
+## 2. Distinguishing Requests, Sessions, and Connections
 
-Ba khái niệm thường bị nhầm lẫn:
+Three commonly confused concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Request | Một thao tác hoặc đơn vị công việc được gửi tới service | POST /orders |
-| Session | Trạng thái tương tác của người dùng qua nhiều request | Giỏ hàng, đăng nhập, workflow đang mở |
-| Connection | Kênh truyền thông giữa client và server | TCP, TLS, HTTP keep-alive, WebSocket |
+| Request | A single operation or unit of work sent to a service | `POST /orders` |
+| Session | User interaction state spanning multiple requests | Shopping cart, login, active multi-step workflow |
+| Connection | Communication channel between client and server | TCP, TLS, HTTP keep-alive, WebSocket |
 
-Một session có thể tồn tại qua nhiều connection. Một HTTP/2 connection có thể mang nhiều request/stream đồng thời. Một request có thể tồn tại lâu hơn thời gian cutover. Vì vậy, chỉ chuyển traffic của connection mới chưa đủ để bảo đảm session và request cũ được xử lý an toàn.
+One session can span multiple connections. One HTTP/2 connection can carry many concurrent requests/streams. One request can outlive the cutover window. Consequently, switching traffic for new connections alone does not guarantee old sessions and in-flight requests are handled safely.
 
-### Trạng thái cần quan sát
+### States to Observe
 
-- **New:** request/connection mới được chấp nhận.
-- **Active:** request đang xử lý hoặc connection đang có hoạt động.
-- **Draining:** instance không nhận thêm công việc mới nhưng đang hoàn tất công việc hiện tại.
-- **Idle:** connection còn mở nhưng không có request đang chạy.
-- **Completed:** request đã hoàn tất và kết quả được ghi nhận.
-- **Cancelled/Timed out:** request bị hủy hoặc vượt deadline.
-- **Terminated:** process/connection đã kết thúc.
+- **New:** incoming requests/connections being accepted.
+- **Active:** requests currently processing or active connections.
+- **Draining:** instance refuses new work while finishing current work.
+- **Idle:** connection open with no active requests running.
+- **Completed:** request finished and outcome recorded.
+- **Cancelled/Timed out:** request aborted or exceeded deadline.
+- **Terminated:** process/connection closed.
 
-Một server có thể có rất nhiều connection Idle nhưng ít request Active; hoặc có ít connection nhưng mỗi connection mang nhiều stream. Đo cả số connection lẫn số request/stream đang chạy.
+A server may hold many Idle connections with few Active requests; or few connections each carrying dozens of active streams. Measure both connection counts and active requests/streams.
 
-## 3. Vòng đời cutover và in-flight request
+## 3. Cutover Lifecycle and In-Flight Requests
 
-Một trình tự chuyển phiên bản có kiểm soát:
+A controlled version transition sequence:
 
 ~~~text
                  Production traffic
@@ -85,55 +85,55 @@ Một trình tự chuyển phiên bản có kiểm soát:
                      Version B serves traffic
 ~~~
 
-Trong thực tế, một số bước có thể diễn ra song song. Ví dụ, version B có thể đã Ready và nhận request mới trong khi version A drain request cũ. Điều quan trọng là version A không bị terminate trước khi đạt drain condition hoặc hết deadline đã định nghĩa.
+In practice, some steps run concurrently. For example, version B may already be Ready and serving new requests while version A drains older requests. What matters is that version A is not terminated before draining completes or its defined deadline expires.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-1. Router ngừng gửi request mới tới instance cũ ở thời điểm nào?
-2. Instance cũ nhận tín hiệu drain bằng cách nào?
-3. Readiness/health check thay đổi khi nào?
-4. Connection hiện tại được giữ, đóng mềm hay reset?
-5. Request đang chạy có deadline tối đa bao lâu?
-6. Khi hết grace period, request chưa xong được xử lý thế nào?
-7. Client có retry không và retry có idempotent không?
-8. Session có thể được instance mới tiếp tục không?
-9. Có side effect nào đã commit nhưng response chưa trả về không?
+1. Exactly when does the router stop sending new requests to old instances?
+2. How does an old instance receive the drain signal?
+3. When does readiness/health status change?
+4. Are existing connections kept, gracefully closed, or reset?
+5. What is the maximum allowed deadline for in-flight requests?
+6. When the grace period expires, how are unfinished requests handled?
+7. Do clients retry, and are retries idempotent?
+8. Can new instances continue existing sessions seamlessly?
+9. Could any side effect commit without the response reaching the client?
 
-## 4. Graceful shutdown: dừng nhận việc mới và hoàn tất việc đang làm
+## 4. Graceful Shutdown: Stop Taking New Work and Finish Current Work
 
-Graceful shutdown là quy trình ứng dụng chủ động rời khỏi traffic, cho phép request/job đang chạy hoàn tất trong một khoảng thời gian giới hạn, sau đó đóng tài nguyên.
+Graceful shutdown is the application process of actively stepping out of traffic, letting in-flight requests/jobs finish within a bounded window, and then closing resources.
 
-Một quy trình thường gồm:
+A typical sequence:
 
-1. Chuyển trạng thái nội bộ từ Serving sang Draining.
-2. Đánh dấu readiness không đạt để router ngừng chọn instance.
-3. Chờ thay đổi endpoint/backend health lan tới router.
-4. Ngừng accept connection mới hoặc từ chối request mới theo contract.
-5. Gửi tín hiệu graceful close cho protocol hỗ trợ.
-6. Chờ request/stream/job đang chạy hoàn tất.
-7. Commit/rollback transaction và ghi trạng thái nghiệp vụ.
-8. Đóng connection pool, listener, client và background worker.
-9. Thoát process trước deadline termination.
+1. Transition internal state from Serving to Draining.
+2. Mark readiness failed so routers stop selecting the instance.
+3. Wait for endpoint/backend health changes to propagate to routers.
+4. Stop accepting new connections or reject new requests per contract.
+5. Send graceful-close signals for protocols that support them.
+6. Wait for active requests/streams/jobs to finish.
+7. Commit/roll back transactions and persist business state.
+8. Close connection pools, listeners, clients, and background workers.
+9. Exit the process before the termination deadline.
 
-Không phải mọi ứng dụng đều có cùng hook. Server cần triển khai drain state và shutdown handler theo runtime/ngôn ngữ đang dùng.
+Not all applications expose identical hooks. Servers must implement drain state and shutdown handlers suited to their runtime/language.
 
-### Readiness phải phản ánh khả năng nhận request mới
+### Readiness Must Reflect Ability to Accept New Requests
 
-Khi bắt đầu drain, readiness nên chuyển sang NotReady để Pod/instance không được chọn cho request mới theo cơ chế routing. Readiness không nên tiếp tục trả thành công chỉ vì process vẫn sống.
+Once draining starts, readiness should flip to NotReady so Pods/instances are removed from routing for new requests. Readiness must not keep returning success merely because the process is still alive.
 
-Tuy nhiên, việc cập nhật EndpointSlice hoặc health state của load balancer có độ trễ. Ứng dụng nên có thêm cơ chế từ chối accept công việc mới khi đã ở trạng thái Draining, và router phải có connection draining phù hợp.
+However, EndpointSlice or load-balancer health updates have propagation lag. Applications should also refuse new work once in Draining state, and routers must enforce appropriate connection draining.
 
-### Không dùng liveness để drain
+### Do Not Use Liveness for Draining
 
-Liveness dùng để phát hiện process bị lỗi và cần restart. Đổi liveness thành fail trong lúc drain có thể khiến kubelet restart process trước khi request cũ hoàn tất. Dùng readiness/serving state cho drain; liveness tiếp tục kiểm tra process có tự phục hồi được hay không.
+Liveness detects wedged processes needing restart. Failing liveness during draining can cause kubelet to restart the process before in-flight requests finish. Use readiness/serving state for draining; leave liveness checking whether the process remains recoverable.
 
-## 5. Kubernetes: preStop, SIGTERM và terminationGracePeriodSeconds
+## 5. Kubernetes: preStop, SIGTERM, and terminationGracePeriodSeconds
 
-Khi Kubernetes terminate Pod, container runtime gửi tín hiệu dừng process, thường là SIGTERM trên Linux, rồi gửi SIGKILL nếu process chưa thoát khi hết thời gian grace. terminationGracePeriodSeconds xác định thời gian grace cho quá trình kết thúc Pod.
+When Kubernetes terminates a Pod, the container runtime sends a stop signal—typically `SIGTERM` on Linux—followed by `SIGKILL` if the process has not exited before the grace period expires. `terminationGracePeriodSeconds` sets the grace budget for Pod termination.
 
-Lifecycle hook preStop được thực thi trong quá trình termination và thời gian chạy hook được tính trong termination grace period. Vì vậy, không cộng thời gian preStop ngoài grace period khi lập kế hoạch.
+The `preStop` lifecycle hook executes during termination, and its execution time counts inside `terminationGracePeriodSeconds`. Therefore, do not add `preStop` duration on top of the grace period when budgeting.
 
-### Ví dụ cấu hình
+### Configuration Example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -170,142 +170,142 @@ spec:
                 port: 8080
 ~~~
 
-Ví dụ giả định ứng dụng cung cấp /drain để chuyển trạng thái sang Draining. Cần xác minh hook này không chỉ trả HTTP 200 rồi thoát ngay; nó phải kích hoạt logic drain đúng cách. Ứng dụng cũng phải xử lý SIGTERM vì không phải mọi tình huống kết thúc đều đi qua cùng một đường gọi hook.
+This example assumes the application exposes `/drain` to transition state to Draining. Verify this hook does not simply return HTTP 200 and exit immediately; it must trigger genuine draining logic. The application must also handle `SIGTERM`, as not every termination path triggers hooks identically.
 
-### Tính ngân sách shutdown
+### Calculating the Shutdown Budget
 
-Giả sử:
+Suppose:
 
-- PreStop/trigger drain cần tối đa 5 giây.
-- Router cần khoảng 10 giây để ngừng gửi request mới.
-- Request dài nhất được phép hoàn tất trong 60 giây.
-- Cleanup connection/resource cần 5 giây.
+- `preStop`/drain trigger takes up to 5 seconds.
+- Router propagation to stop sending new requests takes ~10 seconds.
+- Longest permitted request finishes within 60 seconds.
+- Connection/resource cleanup takes 5 seconds.
 
-Ngân sách tham khảo:
+Reference budget:
 
 \[
-T_{grace} \geq 5 + 10 + 60 + 5 = 80 \text{ giây}
+T_{grace} \geq 5 + 10 + 60 + 5 = 80 \text{ seconds}
 \]
 
-Có thể đặt 90 giây để có margin. Các thời gian phải đo trong môi trường thật. Nếu request không có deadline tối đa, không thể chọn grace period hữu hạn để bảo đảm tất cả request luôn hoàn tất.
+Setting 90 seconds provides safety margin. Measure exact timings in realistic environments. If requests have no maximum deadline, no finite grace period can guarantee every request finishes.
 
-### Lưu ý với Pod termination
+### Notes on Pod Termination
 
-- Pod bị đánh dấu terminating; endpoint/routing cập nhật theo cơ chế Kubernetes và controller liên quan.
-- EndpointSlice có condition thể hiện endpoint terminating và readiness; hệ thống routing cần xử lý đúng.
-- Kubelet thực thi lifecycle hook và gửi signal theo vòng đời container.
-- Hết grace period, process có thể bị SIGKILL và không có cơ hội cleanup.
-- Nếu node mất đột ngột hoặc bị force delete, graceful shutdown có thể không chạy như dự kiến.
+- Pod is marked Terminating; endpoints/routing update according to Kubernetes and controller behavior.
+- EndpointSlices expose conditions showing terminating and readiness states; routing systems must honor them.
+- Kubelet runs lifecycle hooks and sends container termination signals.
+- Once the grace period expires, processes may receive `SIGKILL` with no chance for cleanup.
+- Sudden node loss or force deletion skips graceful shutdown entirely.
 
-Vì vậy, graceful shutdown cần kết hợp với request timeout, idempotency, durable state và retry an toàn.
+Thus, graceful shutdown must pair with request timeouts, idempotency, durable state, and safe retries.
 
-## 6. Load balancer và connection draining
+## 6. Load Balancers and Connection Draining
 
-Khi deregister một VM/target hoặc chuyển backend pool, load balancer có thể ngừng gửi connection mới tới instance cũ nhưng giữ connection hiện có trong một khoảng drain delay.
+When deregistering a VM/target or switching backend pools, load balancers can stop sending new connections to old instances while keeping existing connections open for a drain delay.
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- Deregistration delay hoặc connection draining timeout.
-- Health check chuyển target sang draining/unhealthy.
-- Proxy ngừng chọn backend cho request mới.
-- HTTP keep-alive timeout.
-- Graceful reload của reverse proxy.
-- Target group/backend pool thay đổi.
+- Deregistration delay or connection draining timeout.
+- Health checks marking targets draining/unhealthy.
+- Proxies ceasing to select the backend for new requests.
+- HTTP keep-alive timeouts.
+- Reverse proxy graceful reloads.
+- Target group/backend pool updates.
 
-Thời gian draining phải tương thích với request timeout và protocol. Nếu load balancer đóng connection sau 30 giây nhưng upload có thể mất 2 phút, upload có nguy cơ bị ngắt.
+Draining durations must align with request timeouts and protocols. If a load balancer closes connections after 30 seconds while uploads can take 2 minutes, uploads risk mid-transfer termination.
 
-### Một ngân sách timeout tổng thể
+### End-to-End Timeout Budget
 
-Xác định các timeout liên quan:
+Align all related timeouts:
 
-| Timeout | Mục đích |
+| Timeout | Purpose |
 | --- | --- |
-| Client timeout | Thời gian client chờ response |
-| Edge/LB idle timeout | Thời gian load balancer chờ hoạt động trên connection |
-| Proxy upstream timeout | Thời gian proxy chờ backend |
-| Application request deadline | Thời gian app cho phép xử lý request |
-| Dependency timeout | Thời gian gọi DB/API downstream |
-| Drain timeout | Thời gian giữ connection/request hiện tại |
-| Process shutdown grace | Thời gian process có để kết thúc |
+| Client timeout | Time the client waits for a response |
+| Edge/LB idle timeout | Time the load balancer waits for activity on a connection |
+| Proxy upstream timeout | Time the proxy waits on the backend |
+| Application request deadline | Time the app permits for processing a request |
+| Dependency timeout | Time allocated to downstream DB/API calls |
+| Drain timeout | Time existing connections/requests are retained |
+| Process shutdown grace | Time allotted for the process to exit |
 
-Các timeout cần được thiết kế nhất quán. Thông thường, deadline xử lý nội bộ phải ngắn hơn deadline của caller để app có thời gian trả lỗi có kiểm soát. Drain deadline phải phù hợp với loại request dài nhất được hỗ trợ và grace period của runtime.
+Timeouts must be nested consistently. Typically, internal processing deadlines must be shorter than caller deadlines so the app can return controlled errors. Drain deadlines must accommodate the longest supported request class and runtime grace period.
 
-Không đặt mọi timeout bằng nhau. Nếu downstream timeout bằng client timeout, app có thể không còn thời gian trả response hoặc ghi trạng thái sau khi dependency lỗi.
+Do not set all timeouts equal. If downstream timeout equals client timeout, the app has no margin left to return a response or persist state after a dependency fails.
 
-## 7. HTTP keep-alive và HTTP/1.1
+## 7. HTTP Keep-Alive and HTTP/1.1
 
-HTTP keep-alive cho phép nhiều request tuần tự dùng lại một TCP connection. Khi deploy, connection đã mở tới instance cũ có thể vẫn được tái sử dụng ngay cả khi router không gửi connection mới tới instance đó.
+HTTP keep-alive reuses a single TCP connection across sequential requests. During a deployment, already-open connections to an old instance may continue receiving requests even after the router stops sending new connections there.
 
-Các điểm cần kiểm tra:
+Check:
 
-- Server có ngừng nhận request mới trên connection đang drain không?
-- Keep-alive timeout có giới hạn thời gian giữ connection không?
-- Client có retry request khi connection đóng không?
-- Proxy có đóng idle connection khi deregister backend không?
-- Request đang chạy có được hoàn tất trước khi close không?
+- Does the server reject or stop accepting new requests on draining connections?
+- Does keep-alive timeout bound connection lifetime?
+- Do clients retry requests when a connection closes?
+- Do proxies close idle connections upon backend deregistration?
+- Do in-flight requests finish before connection closure?
 
-Một server có thể gửi Connection: close cho response cuối cùng để báo client không tiếp tục dùng connection đó. Tuy nhiên, không được cắt connection trước khi response hiện tại hoàn tất.
+A server can send `Connection: close` on the final response to instruct clients not to reuse that connection. Never sever the connection before the active response completes.
 
-### Kiểm thử keep-alive
+### Testing Keep-Alive
 
-1. Mở một client giữ connection và gửi request định kỳ.
-2. Bắt đầu drain instance cũ.
-3. Xác minh request mới được route sang version mới.
-4. Xác minh request đang chạy trên version cũ hoàn tất.
-5. Xác minh connection cũ được đóng theo policy.
-6. Kiểm tra client reconnect và không lặp side effect.
+1. Open a client holding a persistent connection and sending periodic requests.
+2. Start draining the old instance.
+3. Confirm new requests route to the new version.
+4. Confirm in-flight requests on the old version finish.
+5. Confirm the old connection closes per policy.
+6. Verify client reconnection does not repeat side effects.
 
-## 8. HTTP/2 và gRPC: connection có nhiều stream
+## 8. HTTP/2 and gRPC: Multiplexed Streams per Connection
 
-HTTP/2 dùng một connection TCP để multiplex nhiều stream. Đếm connection không đủ để biết còn bao nhiêu request đang chạy. gRPC thường sử dụng HTTP/2 và có thể giữ channel lâu dài.
+HTTP/2 multiplexes many streams over one TCP connection. Counting connections does not tell you how many requests are in flight. gRPC typically runs over HTTP/2 and maintains long-lived channels.
 
-Khi drain:
+When draining:
 
-- Không nhận stream mới trên connection cũ.
-- Cho stream đang chạy hoàn tất trong grace window.
-- Gửi tín hiệu protocol phù hợp để client tạo connection mới.
-- Không làm mất metadata/trailer/status của RPC đang xử lý.
-- Xử lý deadline và cancellation propagation.
+- Accept no new streams on old connections.
+- Allow active streams to finish within the grace window.
+- Send protocol signals prompting clients to open new connections.
+- Preserve metadata/trailers/statuses of active RPCs.
+- Handle deadline and cancellation propagation.
 
-### GOAWAY trong HTTP/2
+### HTTP/2 GOAWAY
 
-Server có thể gửi frame GOAWAY để thông báo sẽ không nhận thêm stream mới trên connection. Client có thể thiết lập connection mới tới backend hiện hành. Stream đã được chấp nhận cần được xử lý theo semantics của protocol và trạng thái xử lý.
+Servers send a `GOAWAY` frame announcing no further streams will be accepted on that connection. Clients open new connections to active backends. Already-accepted streams continue processing per protocol semantics and execution state.
 
-GOAWAY không tự bảo đảm request có side effect sẽ không được gửi lại. Nếu client không biết server đã xử lý tới đâu, retry vẫn cần idempotency.
+`GOAWAY` alone does not guarantee side-effecting requests won't be retried. If a client cannot tell how far the server processed an aborted stream, retries still require idempotency.
 
-### gRPC graceful shutdown
+### gRPC Graceful Shutdown
 
-Server gRPC thường có API graceful stop/shutdown theo runtime. Mục tiêu là ngừng nhận RPC mới và cho RPC đang chạy kết thúc trong giới hạn. Khi hết grace deadline, server có thể force stop và các RPC còn lại bị hủy.
+gRPC servers typically expose a graceful stop/shutdown API per runtime. The goal is rejecting new RPCs while letting active RPCs finish within limits. When the grace deadline expires, servers force-stop and cancel remaining RPCs.
 
-Kiểm thử cả:
+Test all RPC types:
 
-- Unary RPC ngắn.
-- Unary RPC kéo dài.
+- Short unary RPCs.
+- Long-running unary RPCs.
 - Client-streaming.
 - Server-streaming.
 - Bidirectional streaming.
-- Deadline/cancellation.
-- Reconnect và name resolution sau cutover.
+- Deadlines/cancellations.
+- Reconnect and name resolution after cutover.
 
-Không giả định mọi gRPC client tự reconnect theo cách phù hợp với nghiệp vụ. Kiểm tra retry policy, wait-for-ready, backoff và idempotency của từng RPC.
+Never assume every gRPC client reconnects in a business-safe way. Inspect retry policies, wait-for-ready flags, backoff, and idempotency for every RPC.
 
-## 9. WebSocket và kết nối hai chiều lâu dài
+## 9. WebSockets and Long-Lived Bidirectional Connections
 
-WebSocket duy trì kết nối hai chiều sau handshake HTTP. Khi chuyển phiên bản, một WebSocket có thể tồn tại hàng giờ và không tự chuyển backend chỉ vì load balancer đổi target.
+WebSockets maintain persistent bidirectional connections after the HTTP upgrade handshake. During version switches, a WebSocket can remain open for hours and will not automatically migrate backends when load-balancer targets change.
 
-Các lựa chọn:
+Options:
 
-- Cho kết nối hiện tại tiếp tục tới khi người dùng đóng, trong rollback/drain window.
-- Chủ động gửi thông báo server đang bảo trì và yêu cầu reconnect.
-- Đóng kết nối bằng close frame với mã/lý do phù hợp.
-- Dùng reconnect token/cursor để client tiếp tục từ vị trí đã nhận.
-- Lưu session/subscription state bên ngoài process.
+- Let existing connections stay open until user disconnect within a drain/rollback window.
+- Actively send a maintenance notice asking clients to reconnect.
+- Close connections via a close frame with an appropriate status code and reason.
+- Use reconnect tokens/cursors so clients resume from their last received position.
+- Store session/subscription state outside the process.
 
-### Reconnect không được làm mất event
+### Reconnecting Without Losing Events
 
-Nếu server gửi event nhưng client mất kết nối trước khi xác nhận nhận, client có thể không biết event đã được xử lý hay chưa. Dùng sequence number, cursor hoặc acknowledgement để client tiếp tục từ vị trí xác định.
+If a server emits an event right before disconnect without client acknowledgement, the client may not know what was processed. Use sequence numbers, cursors, or acknowledgements so clients resume deterministically.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -318,63 +318,63 @@ Ví dụ:
 }
 ~~~
 
-Client lưu cursor đã xử lý và deduplicate theo event_id/sequence. Khi reconnect sang version mới, server có thể replay event sau cursor theo retention policy.
+Clients persist the last processed cursor and deduplicate by `event_id`/`sequence`. Upon reconnecting to the new version, the server replays events after the cursor per retention policy.
 
-### Kiểm tra phiên WebSocket
+### Verifying WebSocket Sessions
 
-- Handshake mới đi tới backend mới sau cutover.
-- Connection cũ nhận tín hiệu drain theo thời hạn.
-- Close frame được gửi và client xử lý đúng.
-- Client reconnect với token/cursor hợp lệ.
-- Không gửi duplicate notification hoặc bỏ sót sequence.
-- Authentication/session key vẫn tương thích giữa hai phiên bản.
+- New handshakes route to the new backend after cutover.
+- Old connections receive drain notices on schedule.
+- Close frames are sent and handled properly by clients.
+- Clients reconnect with valid tokens/cursors.
+- No duplicate notifications or sequence gaps occur.
+- Auth/session keys remain compatible across both versions.
 
-## 10. TCP, SSH tunnel và protocol tùy chỉnh
+## 10. TCP, SSH Tunnels, and Custom Protocols
 
-Một số hệ thống dùng TCP connection dài cho database proxy, game server, message gateway, file transfer hoặc giao thức riêng. Load balancer có thể không hiểu request-level semantics, chỉ biết connection.
+Some systems use long-lived TCP connections for database proxies, game servers, message gateways, file transfers, or custom protocols. Load balancers may operate solely at the connection layer without understanding request semantics.
 
-Khi drain TCP:
+When draining TCP:
 
-- Ngừng nhận connection mới tới backend cũ.
-- Cho connection hiện tại hoàn tất nếu protocol hỗ trợ.
-- Có cơ chế heartbeat và timeout cho client.
-- Có tín hiệu reconnect/redirect hoặc retry endpoint.
-- Dùng sequence/ack để xác định dữ liệu đã được nhận.
-- Có resume offset cho file transfer hoặc stream nếu cần.
+- Stop accepting new connections on old backends.
+- Let existing connections finish if the protocol allows.
+- Implement heartbeats and timeouts for clients.
+- Provide reconnect/redirect signals or retry endpoints.
+- Use sequences/acks to track delivered data.
+- Support resume offsets for file transfers or streams if needed.
 
-Với protocol không hỗ trợ graceful close hoặc resume, việc terminate có thể làm mất phiên. Cần thiết kế client reconnect và application-level recovery trước khi chọn cutover nhanh.
+For protocols lacking graceful close or resume, forced termination drops sessions. Design client reconnection and application-level recovery before choosing rapid cutovers.
 
-## 11. Session continuity giữa các phiên bản
+## 11. Cross-Version Session Continuity
 
-Session continuity là khả năng người dùng tiếp tục workflow sau khi request được chuyển sang phiên bản mới hoặc backend khác.
+Session continuity is the ability for users to continue workflows seamlessly after requests route to a new version or backend.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Session lưu trong memory của instance cũ.
-- Cookie chứa format mà version mới không đọc được.
-- Token ký bằng key đã bị thay hoặc thu hồi.
-- Session serialization thay đổi giữa v1/v2.
-- Sticky session giữ người dùng ở backend cũ đã drain.
-- Cache local chưa được warm trên version mới.
-- User đang có workflow nhiều bước nhưng state chỉ nằm trong process.
+- Sessions stored in local memory of old instances.
+- Cookies encoded in a format the new version cannot parse.
+- Tokens signed with rotated or revoked keys.
+- Session serialization changes between v1 and v2.
+- Sticky sessions pinning users to draining backends.
+- Local caches cold on the new version.
+- Multi-step user workflows holding state only in process memory.
 
-### Externalize session state
+### Externalizing Session State
 
-Với service cần khả năng chuyển backend, lưu session ở nơi dùng chung như Redis/database hoặc dùng token stateless có chữ ký. Cần cân nhắc latency, availability, consistency, encryption và TTL.
+For services requiring seamless backend migration, store sessions in shared stores like Redis/databases or use signed stateless tokens. Weigh latency, availability, consistency, encryption, and TTLs.
 
-Không đưa dữ liệu nhạy cảm trực tiếp vào token nếu không có mã hóa phù hợp. Signed token chỉ bảo vệ tính toàn vẹn, không che giấu nội dung.
+Never store sensitive plaintext data inside unencrypted tokens. Signed tokens guarantee integrity, not confidentiality.
 
-### Session schema compatibility
+### Session Schema Compatibility
 
-Nếu session object thay đổi:
+When session objects evolve:
 
-1. Định nghĩa schema version.
-2. Phiên bản mới đọc được format cũ trong rollback window.
-3. Ghi format mới theo chiến lược tương thích hoặc migration có kiểm soát.
-4. Tránh xóa field cũ trước khi không còn session cần đọc.
-5. Có fallback/expiry cho session không thể migrate.
+1. Define a schema version.
+2. Ensure new versions read old formats throughout the rollback window.
+3. Write new formats using compatible strategies or controlled migrations.
+4. Keep old fields until no active sessions rely on them.
+5. Provide fallbacks/expiration for un-migratable sessions.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -388,92 +388,92 @@ Ví dụ:
 }
 ~~~
 
-Phiên bản ứng dụng cần parse schema_version và quyết định cách đọc. Không dựa vào thứ tự field hoặc giả định session luôn được tạo bởi code mới.
+Application code must inspect `schema_version` and parse accordingly. Never rely on field ordering or assume sessions were always written by the newest code.
 
-## 12. Sticky session: khi nào hữu ích và khi nào gây cản trở?
+## 12. Sticky Sessions: Helpful or Harmful?
 
-Sticky session/affinity cố gắng gửi request tiếp theo của cùng client tới cùng backend, thường dựa vào cookie hoặc source IP.
+Sticky sessions (affinity) attempt to route subsequent requests from the same client to the same backend, typically via cookies or source IP.
 
-Có thể hữu ích khi:
+Helpful when:
 
-- Ứng dụng cũ lưu state local và chưa thể externalize ngay.
-- Cần duy trì một kết nối hoặc workflow trong thời gian ngắn.
-- Hệ thống có session affinity được thiết kế và kiểm thử.
+- Legacy applications hold local state that cannot yet be externalized.
+- Short-lived connections or workflows benefit from locality.
+- Affinity is explicitly designed and tested.
 
-Có thể gây vấn đề khi:
+Problematic when:
 
-- Backend cũ đã bắt đầu drain nhưng client vẫn bị sticky route về đó.
-- Cookie affinity không được cập nhật sau cutover.
-- Một backend lỗi nhưng sticky session giữ traffic ở backend đó.
-- Blue và Green dùng session format khác nhau.
-- Traffic phân bố lệch, làm một số instance quá tải.
+- An old backend begins draining yet sticky clients keep routing to it.
+- Affinity cookies are not updated after cutover.
+- A backend degrades while sticky sessions trap traffic there.
+- Blue and Green use incompatible session formats.
+- Uneven distribution overloads specific instances.
 
-Sticky session không thay thế shared session state. Nếu cần giữ affinity trong drain window, phải có giới hạn thời gian, cơ chế hết hạn và fallback khi backend cũ không còn healthy.
+Sticky sessions do not replace shared session state. If affinity must be preserved during a drain window, enforce time limits, expiration, and fallback when old backends become unhealthy.
 
-## 13. Upload, download và request dài
+## 13. Uploads, Downloads, and Long-Running Requests
 
-Request dài có thể gồm upload file lớn, export report, video streaming, bulk import hoặc truy vấn phức tạp.
+Long requests include large file uploads, report exports, video streaming, bulk imports, and complex queries.
 
-### Upload
+### Uploads
 
-Rủi ro:
+Risks:
 
-- Client đã gửi một phần body khi backend bị terminate.
-- Proxy buffering có thể giữ body ở proxy nhưng backend đổi giữa chừng.
-- Retry toàn bộ upload có thể tạo object trùng hoặc tốn băng thông.
-- Upload đã ghi file tạm nhưng chưa finalize.
+- Clients finish sending partial bodies when the backend terminates.
+- Proxy buffering holds request bodies while backends switch mid-flight.
+- Retrying entire uploads duplicates objects or wastes bandwidth.
+- Temporary files are written without finalization.
 
-Kiểm soát:
+Controls:
 
-- Đặt upload deadline và giới hạn kích thước.
-- Dùng resumable upload với offset/chunk ID.
-- Ghi file vào object storage với key ổn định và trạng thái finalize.
-- Dùng idempotency key cho thao tác tạo tài nguyên.
-- Chỉ công bố object khi upload hoàn tất và checksum hợp lệ.
+- Enforce upload deadlines and size caps.
+- Support resumable uploads with offsets/chunk IDs.
+- Write directly to object storage with stable keys and a finalize step.
+- Use idempotency keys for resource creation.
+- Publish objects only after completion and checksum verification.
 
-### Download/export
+### Downloads/Exports
 
-Rủi ro:
+Risks:
 
-- Stream response bị ngắt.
-- Export job đang tạo file dở.
-- Client tải lại tạo thêm job hoặc snapshot.
+- Response streams break mid-transfer.
+- Export jobs terminate halfway through file generation.
+- Client retries spawn duplicate export jobs or snapshots.
 
-Kiểm soát:
+Controls:
 
-- Tách tạo export job khỏi tải file.
-- Lưu artifact hoàn chỉnh ở object storage.
-- Dùng URL có thời hạn hoặc download token tương thích.
-- Hỗ trợ Range request/resume nếu phù hợp.
-- Không để một connection HTTP giữ process trong thời gian quá dài khi có mô hình job async tốt hơn.
+- Decouple export job execution from file download.
+- Store completed artifacts in object storage.
+- Issue time-bounded URLs or compatible download tokens.
+- Support HTTP Range requests/resume where applicable.
+- Avoid tying up HTTP connections indefinitely when async jobs fit better.
 
-### Long-running request
+### Long-Running Requests
 
-Với request có thể kéo dài nhiều phút, cân nhắc chuyển thành asynchronous job:
+For operations lasting minutes, consider converting to asynchronous jobs:
 
-1. Client gửi yêu cầu tạo job.
-2. API lưu job ID và trả trạng thái accepted.
-3. Worker xử lý độc lập với vòng đời request HTTP.
-4. Client poll hoặc nhận notification khi hoàn tất.
-5. Deploy API không làm mất job đã lưu bền vững.
+1. Client submits a job creation request.
+2. API persists a job ID and returns `202 Accepted`.
+3. Workers execute independently of the HTTP request lifecycle.
+4. Client polls or receives notifications upon completion.
+5. API deployments never abort durably persisted jobs.
 
-Đây thường là thiết kế bền vững hơn việc kéo dài connection không giới hạn.
+This is usually far more resilient than extending HTTP timeouts indefinitely.
 
-## 14. Retry, timeout và idempotency khi connection bị ngắt
+## 14. Retries, Timeouts, and Idempotency on Broken Connections
 
-Connection reset không cho client biết chắc server đã xử lý tới đâu. Ví dụ server commit đơn hàng rồi connection đứt trước response; client retry có thể tạo đơn thứ hai.
+A connection reset leaves the client uncertain how far the server progressed. For example, the server commits an order and the connection drops before the response arrives; client retries can create a second order.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng idempotency key ổn định cho operation có side effect.
-- Lưu operation state bền vững.
-- Đặt deadline xuyên suốt client → gateway → service → dependency.
-- Retry chỉ khi có policy an toàn và có backoff/jitter.
-- Không retry POST/operation không idempotent một cách mù quáng.
-- Phân biệt timeout trước khi server nhận request và timeout sau khi server đã xử lý.
-- Trả operation ID để client có thể query trạng thái.
+- Use stable idempotency keys for side-effecting operations.
+- Persist operation state durably.
+- Propagate deadlines end-to-end: client → gateway → service → dependencies.
+- Retry only under safe policies with backoff and jitter.
+- Never blindly retry non-idempotent POSTs/operations.
+- Distinguish pre-receipt timeouts from post-processing timeouts.
+- Return an operation ID so clients can query status.
 
-### Ví dụ idempotency header
+### Idempotency Header Example
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -482,70 +482,70 @@ Idempotency-Key: order-create-tenant7-req902
 Content-Type: application/json
 ~~~
 
-Server cần lưu key cùng kết quả hoặc trạng thái operation. Khi client retry cùng key, server trả lại kết quả đã biết hoặc trạng thái đang xử lý, không tạo operation mới.
+Servers store the key alongside the outcome or status. When a client retries with the same key, the server returns the stored result or in-progress status rather than executing a new operation.
 
-### Timeout budget
+### Timeout Budgets
 
-Một deadline tổng thể nên được truyền xuống các dependency. Ví dụ:
+Propagate an overall deadline down to dependencies. Example:
 
-| Lớp | Timeout ví dụ |
+| Layer | Example Timeout |
 | --- | ---: |
-| Client | 15 giây |
-| Gateway | 13 giây |
-| Application deadline | 11 giây |
-| Pricing dependency | 3 giây |
-| Database query | 2 giây |
+| Client | 15 seconds |
+| Gateway | 13 seconds |
+| Application deadline | 11 seconds |
+| Pricing dependency | 3 seconds |
+| Database query | 2 seconds |
 
-Đây chỉ là ví dụ minh họa. Thời gian thực tế phụ thuộc SLO và route. Tổng thời gian các bước phải nằm trong deadline của caller, đồng thời để lại thời gian trả response và cleanup. Request dài cần policy riêng thay vì kéo mọi timeout của API lên rất lớn.
+These values are illustrative. Actual values depend on SLOs and routes. Combined step times must fit within the caller deadline while leaving margin to return responses and clean up. Long requests need separate policies rather than inflating all API timeouts.
 
-## 15. Kiểm tra request và connection theo từng deployment strategy
+## 15. Testing Requests and Connections by Deployment Strategy
 
-| Strategy | Request/connection cũ | Session | Rủi ro nổi bật |
+| Strategy | Old Requests/Connections | Sessions | Key Risks |
 | --- | --- | --- | --- |
-| Recreate | Các instance cũ bị dừng; phải drain trong grace window hoặc request bị ngắt | Cần session store dùng chung hoặc chấp nhận mất phiên | Khoảng không có backend và interruption đồng loạt |
-| Rolling Update | Pod/instance cũ được thay từng batch; request cũ cần drain trước terminate | Session phải đọc được bởi cả version cũ/mới trong overlap | Một phần request tới version cũ, phần mới tới version mới |
-| Blue-Green | Connection hiện tại có thể vẫn ở Blue sau khi route mới sang Green | Session/token/cache phải tương thích hai nhóm | Cutover không chuyển connection đang tồn tại; rollback state có thể không tương thích |
-| Canary | Connection mới có thể được chia giữa stable/candidate; long-lived connection có thể làm traffic weight lệch | Session cohort cần nhất quán theo policy | Candidate nhận tỷ lệ connection khác tỷ lệ request/stream thực tế |
+| Recreate | Old instances stop; must drain within grace window or sever requests | Requires shared session store or accepts session loss | Zero-backend gap and simultaneous interruption |
+| Rolling Update | Old Pods/instances replaced in batches; in-flight must drain before termination | Sessions must be readable by both old and new versions during overlap | Some requests hit old version while new requests hit new version |
+| Blue-Green | Existing connections may stay on Blue after new routes switch to Green | Sessions/tokens/caches must remain compatible across pools | Cutover does not migrate live connections; rollback state may diverge |
+| Canary | New connections split across stable/candidate; long-lived connections skew traffic weight | Session cohorts must remain consistent per policy | Candidate receives connection ratio differing from request/stream ratio |
 
 ### Recreate
 
-Trước khi dừng toàn bộ nhóm cũ:
+Before stopping the old pool:
 
-- Ngừng nhận request mới.
-- Drain request và connection trong giới hạn.
-- Chờ job/transaction đang chạy hoặc lưu checkpoint.
-- Xác nhận session được lưu bền vững.
-- Đặt maintenance/retry behavior cho client nếu có khoảng downtime.
+- Stop accepting new requests.
+- Drain requests and connections within limits.
+- Wait for active jobs/transactions or write checkpoints.
+- Confirm sessions are persisted durably.
+- Configure maintenance responses or client retry behavior for any downtime gap.
 
-Nếu không thể drain toàn bộ trong thời gian bảo trì, cần đánh giá chuyển workload dài sang async job hoặc dùng strategy khác.
+If draining cannot complete within maintenance windows, consider moving long workloads to async jobs or choosing another strategy.
 
 ### Rolling Update
 
-- Drain từng Pod trước khi giảm replica.
-- Đặt maxUnavailable và maxSurge phù hợp.
-- Đảm bảo Pod mới Ready trước khi giảm Pod cũ.
-- Theo dõi request đang chạy trên Pod terminating.
-- Bảo đảm session schema và API tương thích giữa v1/v2.
+- Drain each Pod before scaling down replicas.
+- Tune `maxUnavailable` and `maxSurge`.
+- Ensure new Pods are Ready before terminating old Pods.
+- Monitor in-flight requests on Terminating Pods.
+- Ensure session schemas and APIs remain compatible across v1/v2.
 
 ### Blue-Green
 
-- Route request mới sang Green.
-- Cho connection hiện tại ở Blue hoàn tất hoặc đóng mềm.
-- Duy trì Blue trong rollback window.
-- Không terminate Blue khi còn session/stream quan trọng.
-- Xác nhận Green và Blue dùng state tương thích.
+- Route new requests to Green.
+- Allow existing connections on Blue to finish or close gracefully.
+- Keep Blue alive throughout the rollback window.
+- Do not terminate Blue while critical sessions/streams remain active.
+- Verify Green and Blue share compatible state.
 
 ### Canary
 
-- Phân biệt traffic weight ở request-level, connection-level hay session-level.
-- Không chia một session nhất quán qua hai version nếu workflow không hỗ trợ.
-- Theo dõi long-lived connection cohort riêng.
-- Tăng weight theo request/operation sau khi capacity và health gate đạt.
-- Có policy chuyển session cũ khi candidate được promote.
+- Distinguish traffic weights at request, connection, or session granularity.
+- Do not split one stateful session across two versions if workflows cannot handle it.
+- Track long-lived connection cohorts separately.
+- Increase request/operation weights only after capacity and health gates pass.
+- Define a policy for migrating old sessions when the candidate promotes.
 
-## 16. Thiết kế drain state trong ứng dụng
+## 16. Designing Drain State Inside the Application
 
-Ứng dụng nên có state machine nội bộ để quản lý vòng đời:
+Applications should maintain an internal lifecycle state machine:
 
 ~~~text
 STARTING
@@ -566,15 +566,15 @@ QUIESCENT
 STOPPED
 ~~~
 
-### Ý nghĩa từng trạng thái
+### State Meanings
 
-- **STARTING:** khởi tạo config, secret, client và dependency.
-- **SERVING:** nhận request/connection mới.
-- **DRAINING:** không nhận công việc mới; xử lý phần đang chạy.
-- **QUIESCENT:** không còn request/job cần giữ process.
-- **STOPPED:** đã đóng listener và resource.
+- **STARTING:** initializing configs, secrets, clients, and dependencies.
+- **SERVING:** accepting new requests/connections.
+- **DRAINING:** rejecting new work; finishing in-flight work.
+- **QUIESCENT:** zero active requests/jobs keeping the process alive.
+- **STOPPED:** listeners and resources closed.
 
-Health endpoint có thể trả:
+Health endpoints may return:
 
 ~~~json
 {
@@ -588,218 +588,218 @@ Health endpoint có thể trả:
 }
 ~~~
 
-Chỉ công bố metadata vận hành an toàn; không đưa session, token hoặc payload người dùng vào endpoint. Endpoint cần được bảo vệ và có thể chỉ truy cập từ hệ thống health/operations.
+Expose only safe operational metadata; never expose sessions, tokens, or user payloads in health endpoints. Protect operational endpoints so only health/operations systems can query them.
 
-### Deadline và force close
+### Deadlines and Force Close
 
-Khi hết drain deadline:
+When the drain deadline expires:
 
-1. Ghi số request/stream còn lại.
-2. Hủy các operation có thể cancel an toàn.
-3. Ghi durable state hoặc checkpoint nếu có.
-4. Đóng connection theo protocol.
-5. Kết thúc process trước SIGKILL.
+1. Log remaining request/stream counts.
+2. Cancel operations that can safely abort.
+3. Persist durable state or checkpoints if applicable.
+4. Close connections per protocol.
+5. Exit the process before `SIGKILL`.
 
-Không kéo dài shutdown vô hạn. Nếu request không thể hoàn tất, trả lỗi có kiểm soát hoặc cho client resume bằng operation ID/cursor.
+Never extend shutdown indefinitely. If a request cannot finish, return a controlled error or allow clients to resume via operation IDs/cursors.
 
-## 17. Kiểm thử in-flight request trước release
+## 17. Pre-Release In-Flight Request Testing
 
-Kiểm thử cần tạo request đủ dài để chạy xuyên qua thời điểm cutover. Chỉ chạy smoke test ngắn không phát hiện lỗi drain.
+Tests must generate requests long enough to span cutover. Short smoke tests alone will not uncover draining defects.
 
-### Bộ tình huống tối thiểu
+### Minimum Test Suite
 
-| Test | Cách thực hiện | Kết quả mong đợi |
+| Test | Execution | Expected Result |
 | --- | --- | --- |
-| Request ngắn | Gửi request trong lúc rolling update | Request thành công trên version cũ hoặc mới |
-| Request dài | Giữ request xử lý lâu hơn thời gian cutover | Request hoàn tất hoặc bị hủy theo contract rõ |
-| Request ghi dữ liệu | Tạo order khi instance bắt đầu drain | Không mất hoặc tạo duplicate order |
-| Upload lớn | Upload file qua thời điểm chuyển backend | Hoàn tất hoặc resume được từ checkpoint |
-| HTTP keep-alive | Giữ connection và gửi request liên tục | Request mới không bị gửi vào instance đã drain |
-| HTTP/2/gRPC | Duy trì nhiều stream qua cutover | Stream hiện tại hoàn tất, stream mới reconnect đúng |
-| WebSocket | Giữ session và nhận event qua deploy | Reconnect/resume không mất hoặc duplicate event |
-| Session | Đăng nhập và thực hiện workflow nhiều bước | Session được tiếp tục trên version mới |
-| Timeout | Ép request vượt drain deadline | Cleanup và retry không tạo side effect lặp |
-| Rollback | Chuyển traffic trở lại version cũ | Session/data/connection state vẫn tương thích |
+| Short requests | Send requests throughout rolling update | Succeed on either old or new version |
+| Long requests | Keep requests running longer than cutover duration | Finish cleanly or cancel per clear contract |
+| Write requests | Create orders as instances enter drain | Zero lost or duplicate orders |
+| Large uploads | Upload files across backend switch | Complete or resume from checkpoint |
+| HTTP keep-alive | Hold persistent connections sending continuous requests | New requests do not hit draining instances |
+| HTTP/2/gRPC | Maintain multiplexed streams across cutover | Active streams finish; new streams reconnect properly |
+| WebSockets | Keep sessions and receive events across deploy | Reconnect/resume without lost or duplicate events |
+| Sessions | Log in and execute multi-step workflows | Sessions continue seamlessly on new version |
+| Timeouts | Force requests past drain deadline | Cleanups and retries produce zero duplicate side effects |
+| Rollback | Route traffic back to old version | Sessions/data/connection states stay compatible |
 
-### Test với synthetic identity
+### Testing with Synthetic Identities
 
-Dùng test user/tenant riêng, test payment provider hoặc sandbox. Không tạo giao dịch thật khi mô phỏng timeout/duplicate. Gắn correlation ID và idempotency key để truy vết toàn bộ flow.
+Use dedicated test users/tenants and sandbox payment providers. Never generate real transactions when simulating timeouts/duplicates. Attach correlation IDs and idempotency keys to trace full flows.
 
-### Kiểm thử tải đồng thời
+### Concurrent Mixed-Load Testing
 
-Trong lúc deploy, tạo hỗn hợp:
+During deployment, generate a mix of:
 
-- Request ngắn với RPS cao.
-- Request dài và upload.
-- WebSocket/gRPC stream.
-- Request phụ thuộc database/cache.
-- Session nhiều bước.
-- Retry có kiểm soát.
+- High-RPS short requests.
+- Long requests and uploads.
+- WebSocket/gRPC streams.
+- Database/cache-dependent requests.
+- Multi-step sessions.
+- Controlled retries.
 
-Quan sát error, latency, connection reset, active request count, drain duration và business result. Không chỉ kiểm tra CPU.
+Monitor errors, latency, connection resets, active request counts, drain durations, and business outcomes—not merely CPU.
 
-## 18. Quan sát drain và session continuity
+## 18. Observing Draining and Session Continuity
 
-Dashboard cho deployment nên hiển thị:
+Deployment dashboards should display:
 
-- Active request count theo instance/version.
-- Active stream count theo protocol.
-- Open/idle connection count.
-- Connection age và longest active request.
-- Draining instance count và drain duration.
-- Requests completed/cancelled/forced at shutdown.
-- Client reconnect rate và connection reset.
-- Session lookup failure, invalid token và auth failure.
-- Retry count, duplicate idempotency hit và timeout.
-- In-flight transaction/job và checkpoint status.
+- Active request counts by instance/version.
+- Active stream counts by protocol.
+- Open/idle connection counts.
+- Connection age and longest active request.
+- Draining instance counts and drain duration.
+- Requests completed/cancelled/forced closed at shutdown.
+- Client reconnect rates and connection resets.
+- Session lookup failures, invalid tokens, and auth failures.
+- Retry counts, duplicate idempotency hits, and timeouts.
+- In-flight transactions/jobs and checkpoint statuses.
 
-### Metric gợi ý
+### Suggested Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| http_server_active_requests | Số HTTP request đang xử lý |
-| server_open_connections | Số connection mở theo protocol |
-| server_active_streams | Số stream đang chạy |
-| server_drain_duration_seconds | Thời gian từ bắt đầu drain tới quiescent |
-| server_drain_forced_total | Số request/stream bị force close |
-| client_reconnect_total | Số lần client reconnect |
-| session_lookup_failures_total | Số lỗi đọc session |
-| request_retry_total | Số request retry |
-| idempotency_duplicate_total | Số lần phát hiện operation trùng |
+| `http_server_active_requests` | HTTP requests currently processing |
+| `server_open_connections` | Open connections by protocol |
+| `server_active_streams` | Active multiplexed streams |
+| `server_drain_duration_seconds` | Time from drain start to quiescent |
+| `server_drain_forced_total` | Requests/streams force-closed |
+| `client_reconnect_total` | Client reconnection count |
+| `session_lookup_failures_total` | Failed session lookups |
+| `request_retry_total` | Retried requests |
+| `idempotency_duplicate_total` | Detected duplicate operations |
 
-Tên metric là gợi ý; chọn instrumentation theo framework và protocol. Tránh gắn user ID, session ID hoặc request ID làm label vì cardinality và privacy.
+Metric names are suggestions; select instrumentation matching your framework and protocol. Avoid using user IDs, session IDs, or request IDs as metric labels due to cardinality and privacy.
 
-### Alert có thể hành động
+### Actionable Alerts
 
-- Drain duration vượt termination grace budget.
-- Pod/VM bị terminate khi active request vẫn cao.
-- Connection reset tăng đột ngột sau cutover.
-- Session lookup/auth failure tăng theo version.
-- Client reconnect storm sau khi promote.
-- Request retry và duplicate operation tăng.
-- Longest active request thường xuyên vượt deadline.
-- Số instance Draining không giảm hoặc bị kẹt.
+- Drain duration exceeds termination grace budget.
+- Pods/VMs terminate while active requests remain high.
+- Sudden spike in connection resets post-cutover.
+- Session lookup/auth failures increase by version.
+- Client reconnect storms following promotion.
+- Request retries and duplicate operations climb.
+- Longest active request routinely exceeds deadline.
+- Draining instance counts stall without decreasing.
 
-## 19. Thực hành: kiểm tra Checkout API có request và session đang chạy
+## 19. Lab: Testing Checkout API with In-Flight Requests and Sessions
 
-**Bối cảnh:** Checkout API v4 chạy trên bốn instance. Nhóm chuẩn bị v5 và dùng Rolling Update hoặc Blue-Green. Người dùng có thể gửi request tạo đơn mất 20–40 giây do Pricing/Inventory dependency; client dùng HTTP keep-alive và session lưu trong Redis. Một số WebSocket nhận thông báo trạng thái đơn hàng.
+**Context:** Checkout API v4 runs on four instances. The team is preparing v5 using Rolling Update or Blue-Green. Order-creation requests can take 20–40 seconds due to Pricing/Inventory dependencies; clients use HTTP keep-alive and store sessions in Redis. WebSockets deliver order status notifications.
 
-### Phần A — Lập baseline
+### Part A — Establish Baseline
 
-1. Đo RPS, p95/p99, active requests và open connections.
-2. Xác định request dài nhất và timeout ở client, gateway, app, dependency.
-3. Đo thời gian drain và termination hiện tại.
-4. Kiểm tra session schema, token signing key và Redis availability.
-5. Xác định WebSocket reconnect, cursor và event retention behavior.
+1. Measure RPS, p95/p99, active requests, and open connections.
+2. Identify the longest request and timeouts across client, gateway, app, and dependencies.
+3. Measure current drain and termination durations.
+4. Inspect session schemas, token signing keys, and Redis availability.
+5. Document WebSocket reconnect, cursor, and event retention behaviors.
 
-### Phần B — Chuẩn bị v5
+### Part B — Prepare v5
 
-1. Xác minh v5 đọc được session schema hiện tại.
-2. Giữ API response và database schema tương thích với v4.
-3. Cấu hình readiness chuyển NotReady khi drain.
-4. Triển khai /drain hoặc shutdown handler.
-5. Đặt termination grace và LB drain timeout dựa trên request duration đo được.
-6. Gắn version và instance ID vào logs/metrics.
+1. Confirm v5 reads the existing session schema.
+2. Keep API responses and database schemas compatible with v4.
+3. Configure readiness to flip to NotReady when draining.
+4. Implement `/drain` or shutdown handlers.
+5. Set termination grace and LB drain timeouts based on measured request durations.
+6. Emit version and instance IDs in logs and metrics.
 
-### Phần C — Thực hiện cutover
+### Part C — Execute Cutover
 
-1. Chạy request tạo đơn dài có idempotency key.
-2. Bắt đầu Rolling Update hoặc chuyển traffic sang Green.
-3. Xác minh request đang chạy trên v4 hoàn tất.
-4. Xác minh request mới được route tới v5.
-5. Giữ HTTP keep-alive/WebSocket để quan sát drain/reconnect.
-6. Kiểm tra session tiếp tục được đọc sau khi request chuyển version.
-7. Theo dõi connection reset, retries, duplicate order và notification sequence.
+1. Send long order-creation requests carrying idempotency keys.
+2. Start Rolling Update or switch traffic to Green.
+3. Verify in-flight requests on v4 finish cleanly.
+4. Verify new requests route to v5.
+5. Keep HTTP keep-alive/WebSockets open to observe draining/reconnection.
+6. Confirm sessions remain readable after requests shift versions.
+7. Watch connection resets, retries, duplicate orders, and notification sequences.
 
-### Phần D — Kiểm tra force timeout và rollback
+### Part D — Test Forced Timeouts and Rollback
 
-1. Mô phỏng request vượt drain deadline bằng test handler có kiểm soát.
-2. Xác minh app ghi trạng thái và trả lỗi/resume contract đúng.
-3. Chuyển traffic về v4 trong môi trường thực hành.
-4. Kiểm tra session v5 tạo ra có được v4 đọc an toàn không.
-5. Đối soát order, inventory reservation, payment sandbox và WebSocket event.
-6. Ghi rõ request nào hoàn tất, bị cancel, retry hoặc cần reconciliation.
+1. Simulate a request exceeding the drain deadline using a controlled test handler.
+2. Confirm the app persists state and returns the proper error/resume contract.
+3. Switch traffic back to v4 in the lab environment.
+4. Verify sessions written by v5 are safely readable by v4.
+5. Reconcile orders, inventory reservations, sandbox payments, and WebSocket events.
+6. Record which requests finished, cancelled, retried, or required reconciliation.
 
-### Phiếu ghi kết quả
+### Evidence Log Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Archive |
 | --- | --- |
-| Version routing | Traffic route, release ID và backend version |
-| In-flight | Request active, duration, outcome và correlation ID |
-| Drain | Readiness transition, drain start/end và forced close |
-| Connection | Keep-alive, HTTP/2/gRPC/WebSocket/TCP reconnect behavior |
-| Session | Session store, schema version, token key và continuity result |
-| Timeout | Client/LB/proxy/app/dependency/grace timeout budget |
-| Retry | Retry count, idempotency key và duplicate detection |
+| Version routing | Traffic routes, release IDs, and backend versions |
+| In-flight | Active requests, durations, outcomes, and correlation IDs |
+| Drain | Readiness transitions, drain start/end, and forced closures |
+| Connections | Keep-alive, HTTP/2/gRPC/WebSocket/TCP reconnect behavior |
+| Sessions | Session store, schema version, token keys, and continuity results |
+| Timeouts | Client/LB/proxy/app/dependency/grace timeout budgets |
+| Retries | Retry counts, idempotency keys, and duplicate detection |
 | Business state | Order/payment/inventory/event reconciliation |
-| Health | Error, latency, connection reset và reconnect rate |
-| Rollback | Version đích, session/data compatibility và kết quả |
+| Health | Errors, latency, connection resets, and reconnect rates |
+| Rollback | Target version, session/data compatibility, and results |
 
-## 20. Runbook thay phiên bản có request dài hoặc connection lâu
+## 20. Runbook for Version Transitions with Long Requests or Persistent Connections
 
-### Trước cutover
+### Before Cutover
 
-1. Xác định protocol và loại request/connection dài đang hỗ trợ.
-2. Đo request duration, connection age, session TTL và drain time.
-3. Xác định timeout budget giữa client, gateway, proxy, app và dependency.
-4. Kiểm tra session/data compatibility giữa version cũ và mới.
-5. Kiểm tra idempotency, retry và operation state.
-6. Xác nhận readiness/drain hook và termination grace.
-7. Kiểm tra load balancer deregistration delay và proxy behavior.
-8. Chuẩn bị dashboard và synthetic test.
+1. Identify all supported protocols and long-lived request/connection types.
+2. Measure request durations, connection ages, session TTLs, and drain times.
+3. Align timeout budgets across client, gateway, proxy, app, and dependencies.
+4. Verify session/data compatibility between old and new versions.
+5. Check idempotency, retries, and operation state persistence.
+6. Confirm readiness/drain hooks and termination grace periods.
+7. Verify load-balancer deregistration delays and proxy behavior.
+8. Prepare dashboards and synthetic tests.
 
-### Trong cutover
+### During Cutover
 
-1. Đảm bảo version mới Ready và đủ capacity.
-2. Chuyển traffic mới theo strategy.
-3. Đánh dấu instance cũ Draining.
-4. Theo dõi active requests/streams/connections.
-5. Cho request hiện tại hoàn tất trong grace budget.
-6. Xử lý request quá deadline theo cancellation/resume contract.
-7. Chỉ terminate khi quiescent hoặc hết deadline đã định nghĩa.
+1. Confirm the new version is Ready with sufficient capacity.
+2. Shift new traffic per strategy.
+3. Mark old instances as Draining.
+4. Monitor active requests/streams/connections.
+5. Let in-flight requests finish within the grace budget.
+6. Handle overdue requests per cancellation/resume contracts.
+7. Terminate only once quiescent or at the defined deadline.
 
-### Sau cutover
+### After Cutover
 
-1. Xác nhận request mới đi tới version mới.
-2. Kiểm tra session continuity và auth.
-3. Kiểm tra reconnect/stream resume và event sequence.
-4. Đối soát operation timeout, retry và duplicate.
-5. Giữ version cũ trong rollback window theo yêu cầu.
-6. Ghi lại drain result và các request bị force close.
+1. Confirm new requests reach the new version.
+2. Verify session continuity and authentication.
+3. Verify reconnects/stream resumes and event sequences.
+4. Reconcile operation timeouts, retries, and duplicates.
+5. Retain old versions throughout the required rollback window.
+6. Document drain outcomes and any force-closed requests.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Terminate ngay sau khi đổi route | Request cũ bị reset | Drain và chờ active work |
-| Grace period ngắn hơn request tối đa | Process bị SIGKILL khi còn xử lý | Đặt deadline hữu hạn và grace budget phù hợp |
-| Chỉ kiểm tra số connection | Bỏ sót nhiều stream trên HTTP/2 | Theo dõi request/stream và connection |
-| Readiness vẫn thành công khi drain | Router tiếp tục gửi request mới | Chuyển readiness sang NotReady |
-| Dùng liveness để báo drain | Kubelet có thể restart process | Dùng readiness/lifecycle state |
-| Session chỉ lưu trong memory | User mất phiên khi đổi backend | Externalize session hoặc token stateless |
-| Session schema không tương thích | Version mới/rollback không đọc được session | Version hóa và giữ reader tương thích |
-| Sticky session vô thời hạn | Client bị giữ ở backend cũ/lỗi | Giới hạn affinity và có fallback |
-| Retry sau connection reset không idempotent | Tạo order/payment duplicate | Idempotency key và operation state |
-| LB drain timeout quá ngắn | Upload/gRPC/WebSocket bị ngắt | Cấu hình theo protocol và workload |
-| WebSocket reconnect không có cursor | Mất hoặc lặp event | Sequence, acknowledgement và resume |
-| Worker bị terminate khi đang xử lý | Message redelivery hoặc mất checkpoint | Graceful stop, durable checkpoint và idempotency |
-| Chỉ test smoke request ngắn | Không phát hiện lỗi long-lived connection | Kiểm thử request kéo dài xuyên qua cutover |
+| Terminating immediately after route switch | In-flight requests reset | Drain and wait for active work |
+| Grace period shorter than max request | Process gets `SIGKILL` mid-work | Enforce bounded deadlines and proper grace budgets |
+| Counting only connection numbers | Misses multiplexed HTTP/2 streams | Track active requests/streams alongside connections |
+| Readiness stays healthy while draining | Routers keep sending new requests | Flip readiness to NotReady |
+| Using liveness to signal drain | Kubelet may restart process | Use readiness/lifecycle state |
+| Storing sessions only in memory | Users lose sessions on backend switch | Externalize sessions or use stateless tokens |
+| Incompatible session schemas | New version or rollback fails to parse sessions | Version schemas and keep readers compatible |
+| Indefinite sticky sessions | Clients stay trapped on old/failing backends | Cap affinity and configure fallback |
+| Non-idempotent retries on reset | Duplicate orders/payments | Use idempotency keys and operation states |
+| LB drain timeout too short | Uploads/gRPC/WebSockets severed | Tune per protocol and workload |
+| WebSocket reconnect without cursors | Lost or duplicated events | Use sequences, acks, and resume |
+| Terminating workers mid-job | Message redelivery or lost checkpoints | Graceful stop, durable checkpoints, and idempotency |
+| Running only short smoke tests | Long-lived connection bugs go undetected | Test long requests spanning cutover |
 
-## 22. Tiêu chí hoàn thành bài thực hành
+## 22. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt request, session, connection và stream.
-2. Giải thích tại sao request cũ có thể tiếp tục sau khi route đã đổi.
-3. Thiết kế drain state và graceful shutdown có deadline.
-4. Cấu hình readiness, preStop, SIGTERM và terminationGracePeriodSeconds phù hợp.
-5. Phối hợp load balancer/proxy draining với application shutdown.
-6. Kiểm tra HTTP keep-alive, HTTP/2, gRPC, WebSocket và TCP connection.
-7. Bảo đảm session continuity và schema compatibility giữa các phiên bản.
-8. Xử lý upload/download/request dài bằng resume hoặc async job khi phù hợp.
-9. Thiết kế retry/idempotency cho connection reset và timeout không rõ kết quả.
-10. So sánh tác động của Recreate, Rolling Update, Blue-Green và Canary tới in-flight work.
-11. Quan sát drain duration, active streams, reconnect và duplicate operation.
-12. Thực hiện cutover/rollback có kiểm thử và bằng chứng nghiệp vụ.
+1. Distinguish requests, sessions, connections, and streams.
+2. Explain why old requests can keep running after routes change.
+3. Design bounded drain state machines and graceful shutdowns.
+4. Configure readiness, `preStop`, `SIGTERM`, and `terminationGracePeriodSeconds` properly.
+5. Coordinate load balancer/proxy draining with application shutdown.
+6. Test HTTP keep-alive, HTTP/2, gRPC, WebSockets, and TCP connections.
+7. Maintain session continuity and schema compatibility across versions.
+8. Handle uploads/downloads/long requests with resume or async jobs where appropriate.
+9. Design retries/idempotency for connection resets and ambiguous timeouts.
+10. Compare the impact of Recreate, Rolling Update, Blue-Green, and Canary on in-flight work.
+11. Observe drain duration, active streams, reconnects, and duplicate operations.
+12. Execute tested cutovers/rollbacks backed by business evidence.
 
-Thay phiên bản an toàn đòi hỏi xử lý riêng request mới, request đang chạy, session và connection đã mở. Traffic router có thể đổi backend cho request mới nhưng không tự di chuyển stream hoặc session đang tồn tại. Khi ứng dụng có drain state, timeout budget, session tương thích, reconnect/resume và idempotency, nhóm triển khai có thể thay phiên bản mà vẫn giữ được tính liên tục của workflow và trạng thái nghiệp vụ.
+Safe version transitions require handling new requests, in-flight requests, sessions, and already-open connections separately. Traffic routers can redirect new requests without automatically migrating live streams or active sessions. When applications implement drain states, timeout budgets, compatible sessions, reconnect/resume, and idempotency, deployment teams can upgrade versions while preserving workflow continuity and business integrity.

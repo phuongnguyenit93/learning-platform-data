@@ -1,146 +1,146 @@
-# Sao lưu, phục hồi thử và đối chiếu dữ liệu cùng cấu hình
+# Backing Up, Test-Restoring, and Reconciling Data and Configuration
 
-Trong Kubernetes, một Deployment có thể được tạo lại từ manifest và một Pod mới có thể nhận cùng tên Service, nhưng **dữ liệu mà ứng dụng từng ghi** không nhất thiết tồn tại trong những bản khai báo đó. Ngược lại, một bản snapshot PVC có thể chứa đầy đủ dữ liệu nhị phân nhưng không mang theo Secret, ConfigMap, RBAC, StorageClass, cấu hình CSI, phiên bản image hoặc thông tin cần thiết để ứng dụng đọc được dữ liệu. Vì vậy, kiểm chứng backup không dừng ở câu hỏi “đã có file backup chưa?”, mà phải trả lời: **có thể phục hồi một dịch vụ hoạt động và đối chiếu được dữ liệu lẫn cấu hình hay không?**
+In Kubernetes, a Deployment can be recreated from manifests and a new Pod can inherit the same Service name, yet **data previously written by the application** does not automatically live inside those declarative files. Conversely, a PVC snapshot may hold every binary byte while lacking the Secrets, ConfigMaps, RBAC, StorageClass, CSI configuration, image version, or context required for the app to read that data. Therefore, backup verification cannot stop at "did the backup file get created?"—it must answer: **can we restore a functioning service and reconcile both its data and configuration?**
 
-Bài **thực hành tổng hợp** này xây dựng một kịch bản sao lưu và phục hồi thử trên Kubernetes, kết nối kiến thức về Namespace, Deployment, Service, PVC/PV, scheduling, RBAC, mạng, storage và các controller đối chiếu trạng thái mong muốn. Người học sẽ tạo workload lab có ConfigMap và PVC, ghi dữ liệu mẫu, lưu bản sao cấu hình và dữ liệu, khôi phục vào **namespace độc lập**, rồi kiểm tra checksum, cấu hình, availability và đường truy cập. Những phần mở rộng sẽ giải thích cách đưa phương pháp đó lên mức production với database, CSI VolumeSnapshot, công cụ backup Kubernetes và kế hoạch khôi phục khi cả cluster bị mất.
+This **hands-on lab** builds a backup and test-restore scenario on Kubernetes, tying together Namespaces, Deployments, Services, PVC/PVs, scheduling, RBAC, networking, storage, and desired-state reconciliation controllers. You will deploy a lab workload with a ConfigMap and PVC, write sample data, back up configuration and data, restore into an **isolated namespace**, and verify checksums, config, availability, and request routing. Later sections explain scaling this approach to production databases, CSI VolumeSnapshots, Kubernetes backup tools, and full-cluster disaster recovery plans.
 
-**Nguyên tắc xuyên suốt:** chỉ gọi một bản sao lưu là *đáng tin* khi đã diễn tập phục hồi trong môi trường phù hợp, xác minh dữ liệu đúng và đo thời gian thực tế. Backup có thể tạo thành công nhưng restore thất bại vì khóa mã hóa bị mất, volume không tương thích vùng, CRD chưa sẵn sàng hoặc credential của ứng dụng không còn hợp lệ.
+**Guiding principle:** a backup is *trustworthy* only after a test restore in a suitable environment verifies data correctness and measures real recovery time. A backup may succeed while restore fails because encryption keys were lost, volumes are zone-locked, CRDs are absent, or application credentials expired.
 
-> **An toàn:** toàn bộ thao tác thay đổi trong bài chỉ dành cho cluster/namespace lab được cấp phép. Không thử bằng cách xóa PVC, PV, Namespace, Secret, StorageClass, VolumeAttachment hoặc database production. File `orders.csv` trong lab chứa dữ liệu giả, tuyệt đối không dùng file thật có thông tin khách hàng. Các lệnh Linux shell mẫu giả định Bash, `kubectl` và tiện ích `sha256sum`/`mkdir` có sẵn trên máy thực hành; điều chỉnh tương ứng cho hệ điều hành khác.
+> **Safety:** all mutating commands in this lab target authorized lab clusters/namespaces only. Never test by deleting production PVCs, PVs, Namespaces, Secrets, StorageClasses, VolumeAttachments, or databases. The `orders.csv` file contains dummy data—never use real customer data. Example Linux commands assume Bash, `kubectl`, and `sha256sum`/`mkdir` on your workstation; adapt for other operating systems.
 
-## 1. Kết quả học tập và tiêu chí hoàn thành
+## 1. Learning Outcomes and Completion Criteria
 
-Sau bài lab, người học cần làm được các việc sau:
+After this lab, you should be able to:
 
-1. Phân loại tài nguyên cần khôi phục: **cấu hình khai báo**, **dữ liệu ứng dụng**, **Secret/khóa**, **trạng thái API** và **phụ thuộc ngoài cluster**.
-2. Xác định RPO, RTO, phạm vi backup, consistency và khả năng restore vào một failure domain độc lập.
-3. Sao lưu manifest/ConfigMap dưới dạng **source of truth có phiên bản** và dữ liệu PVC bằng một cơ chế phù hợp với tính chất lab.
-4. Tạo namespace đích riêng, chuẩn bị tài nguyên qua manifest rồi **đưa dữ liệu vào PVC mới** mà không đụng vào namespace nguồn.
-5. So sánh **nội dung dữ liệu**, **file cấu hình**, **phiên bản image**, **PVC/StorageClass** và **khả năng phục vụ request**.
-6. Phân biệt các trạng thái `Running`, `Ready`, PVC `Bound`, Deployment `Available` và **business check**.
-7. Tạo một sai khác có kiểm soát trong **bản restore**, phát hiện bằng checksum/diff và sửa mà không phá bản nguồn.
-8. Lưu bằng chứng, chỉ rõ phạm vi bài đã kiểm tra và những vấn đề cần giải quyết trước khi áp dụng production.
+1. Classify assets needed for recovery: **declarative configuration**, **application data**, **Secrets/keys**, **API state**, and **external dependencies**.
+2. Define RPO, RTO, backup scope, consistency, and restore capability into an isolated failure domain.
+3. Back up manifests/ConfigMaps as a **versioned source of truth** and PVC data using a lab-appropriate mechanism.
+4. Create a separate target namespace, provision resources from manifests, and **restore data into a new PVC** without touching the source namespace.
+5. Reconcile **data content**, **config files**, **image versions**, **PVC/StorageClass**, and **request serving**.
+6. Distinguish `Running`, `Ready`, PVC `Bound`, Deployment `Available`, and **business checks**.
+7. Inject a controlled discrepancy into the **restored target**, detect it via checksum/diff, and fix it without harming the source.
+8. Document evidence, clearly state tested scope, and list gaps that must be closed before production adoption.
 
-### 1.1. Điều kiện đạt của bài lab
+### 1.1. Lab Pass Criteria
 
-| Hạng mục | Điều kiện đạt | Bằng chứng |
+| Item | Pass condition | Evidence |
 | --- | --- | --- |
-| Cô lập | Nguồn và bản restore ở hai namespace khác nhau, PVC khác nhau | `kubectl get pvc -A`, Pod/PVC UID |
-| Backup dữ liệu | File backup tồn tại, hash khớp dữ liệu nguồn tại checkpoint | `sha256sum` tại nguồn và trên bản backup |
-| Backup cấu hình | Có manifest gốc đã review và bản ghi cấu hình live | File manifest, lệnh `kubectl get ... -o json` |
-| Restore dữ liệu | File trong volume đích có hash đúng bằng checkpoint | `sha256sum` bên trong Pod đích |
-| Restore cấu hình | ConfigMap, image, mount, Service, tài nguyên khai báo có giá trị dự kiến | So sánh `kubectl get`/`exec`/manifest |
-| Khả dụng | Deployment Ready và Service phục vụ file đã phục hồi | `rollout status`, HTTP GET có kiểm soát |
-| Kiểm thử sai khác | Thay đổi dữ liệu ở **đích** làm checksum sai; restore lại khôi phục đúng | Hash trước/sau, log bước sửa |
-| Giới hạn | Báo cáo không tuyên bố đã thử DR production, database hoặc multi-zone nếu chưa làm | Danh mục “chưa kiểm chứng” |
+| Isolation | Source and restore live in different namespaces with distinct PVCs | `kubectl get pvc -A`, Pod/PVC UIDs |
+| Data backup | Backup file exists and its hash matches source at checkpoint | `sha256sum` at source and on backup file |
+| Config backup | Reviewed source manifests and live state records captured | Manifest files, `kubectl get ... -o json` |
+| Data restore | File inside target volume matches checkpoint hash | `sha256sum` inside target Pod |
+| Config restore | ConfigMap, image, mounts, Service, and declared specs match expectations | `kubectl get`/`exec`/manifest comparisons |
+| Availability | Deployment Ready and Service serves the restored file | `rollout status`, controlled HTTP GET |
+| Drift/corruption check | Altering **target** data breaks checksum; re-restoring repairs it | Before/after hashes, repair logs |
+| Scope honesty | Report does not claim production DR, real DB, or multi-zone tests if unexecuted | Explicit "not tested" list |
 
-Một lần `kubectl apply` thành công chỉ xác nhận desired state đã được gửi vào API. **Không** đủ để đánh dấu khôi phục xong nếu Pod chưa Ready, volume chưa mount hoặc dữ liệu không được đối chiếu.
+A successful `kubectl apply` only confirms desired state reached the API. It is **not** enough to declare recovery complete if Pods are unready, volumes unmounted, or data unverified.
 
-## 2. Bản đồ những thứ cần sao lưu trong Kubernetes
+## 2. Map of What Needs Backing Up in Kubernetes
 
-### 2.1. Năm lớp trạng thái khác nhau
+### 2.1. Five Distinct State Layers
 
 ```mermaid
 flowchart TD
-    G["Git / Helm / Kustomize / IaC: cấu hình mong muốn"] --> API["Kubernetes API objects"]
+    G["Git / Helm / Kustomize / IaC: desired config"] --> API["Kubernetes API objects"]
     API --> D["Deployment / Service / ConfigMap / RBAC"]
     API --> C["CRD / CR / Operators"]
     API --> P["PVC -> PV -> CSI backend volume"]
     P --> DATA[("File / Database / Queue data")]
-    EXT["IAM, Registry, DNS, LB, KMS / CA ngoài cluster"] --> D
+    EXT["External IAM, Registry, DNS, LB, KMS / CA"] --> D
     EXT --> P
-    BK["Kế hoạch backup nhiều lớp"] -.-> G
+    BK["Layered backup plan"] -.-> G
     BK -.-> API
     BK -.-> DATA
     BK -.-> EXT
-    RS["Restore vào môi trường cô lập"] --> CHECK["Đối chiếu cấu hình + dữ liệu + chức năng"]
+    RS["Restore to isolated environment"] --> CHECK["Verify config + data + functionality"]
 ```
 
-| Lớp | Ví dụ | Lưu ở đâu và nên phục hồi thế nào? |
+| Layer | Examples | Where stored and how to restore? |
 | --- | --- | --- |
-| **Cấu hình nguồn** | Deployment, Service, ConfigMap, NetworkPolicy, HPA, RBAC, Helm values | Git/OCI artifact/IaC có revision; áp lại theo thứ tự dependency |
-| **Object/API state** | CRD, custom resources, status điều khiển, Helm release metadata | Backup resource phù hợp; lưu CRD/CR và cân nhắc hệ thống sở hữu |
-| **Dữ liệu ứng dụng** | PostgreSQL, file upload, hàng đợi, dữ liệu trên PVC | Backup ứng dụng nhất quán, snapshot/replication hoặc file-level backup đã được kiểm chứng |
-| **Secret/khóa** | DB credential, Redis password, TLS private key, encryption key | Secret store/KMS và backup mã hóa, RBAC, rotation, kiểm soát truy cập |
-| **Phụ thuộc bên ngoài** | IAM, cloud load balancer, DNS, object storage, registry, volume backend | IaC/provider recovery runbook, cấu hình và quyền phù hợp |
+| **Source configuration** | Deployment, Service, ConfigMap, NetworkPolicy, HPA, RBAC, Helm values | Versioned Git/OCI artifact/IaC; reapply in dependency order |
+| **API / object state** | CRDs, custom resources, controller status, Helm release metadata | Appropriate resource backup; retain CRDs/CRs and mind ownership |
+| **Application data** | PostgreSQL, uploaded files, queues, PVC data | App-consistent backups, snapshots/replication, or verified file backups |
+| **Secrets / keys** | DB credentials, Redis passwords, TLS private keys, encryption keys | Secret store/KMS and encrypted backups, RBAC, rotation, access control |
+| **External dependencies** | IAM, cloud load balancers, DNS, object storage, registries, storage backends | IaC/provider recovery runbooks, configurations, and permissions |
 
-**Không nên “backup nguyên Pod” rồi mong Pod cũ chạy tiếp.** Pod là process có thể bị thay; phần quan trọng nằm ở desired manifest, dữ liệu bền vững và hệ thống ngoài. Những field như `status`, `resourceVersion`, `uid` và `managedFields` thường do API server/controllers quản lý; export `kubectl get ... -o yaml` là bằng chứng hữu ích nhưng **không mặc nhiên là file restore có thể apply nguyên vẹn**.
+**Do not "back up a Pod" expecting the old Pod to resume running.** Pods are replaceable processes; what matters are desired manifests, durable data, and external systems. Fields like `status`, `resourceVersion`, `uid`, and `managedFields` are API/controller-managed; exporting `kubectl get ... -o yaml` is great evidence, yet **is not automatically a clean restore file to re-apply verbatim**.
 
-### 2.2. Những gì không được tự động bảo vệ
+### 2.2. What Is Not Automatically Protected
 
-- `emptyDir` bị mất khi Pod biến mất; writable layer container không phải storage bền vững.
-- Backup `Deployment` không chứa nội dung file trong PVC.
-- Backup PV/PVC **object** không đồng nghĩa backup bytes của backend volume.
-- Snapshot etcd chủ yếu bảo vệ trạng thái Kubernetes API của cluster tự quản lý; **không tự chứa PV data, database ngoài, cloud IAM hay LoadBalancer**.
-- Snapshot volume có thể là crash-consistent, không tự đảm bảo transaction nhất quán của database.
-- Một file `pg_dump` có thể lưu schema và dữ liệu của một DB nhưng không bao trọn quyền hệ thống/role, kết nối ứng dụng hay dữ liệu ở database khác.
-- Sao lưu Secret dạng rõ chữ mà không bảo vệ quyền/khóa có thể trở thành **sự cố an ninh**.
+- `emptyDir` disappears when a Pod vanishes; container writable layers are not durable storage.
+- Backing up a `Deployment` does not capture files inside a PVC.
+- Backing up PV/PVC **API objects** does not back up bytes on the backend volume.
+- etcd snapshots mainly protect Kubernetes API state on self-managed clusters; **they do not include PV data, external databases, cloud IAM, or LoadBalancers**.
+- Volume snapshots may be crash-consistent without guaranteeing database transactional consistency.
+- A `pg_dump` file captures a single DB's schema and data, but misses instance-wide roles, app connections, or other databases.
+- Backing up plaintext Secrets without key/permission controls creates a **security incident**.
 
-Bài lab sẽ mô phỏng hai lớp căn bản: **manifest/config** và **nội dung file trong PVC**. Phần production mở rộng sẽ thêm các lớp còn lại.
+This lab simulates two core layers: **manifests/config** and **files inside a PVC**. Production extensions cover the remaining layers.
 
-## 3. Lập kế hoạch: RPO, RTO, consistency và failure domain
+## 3. Planning: RPO, RTO, Consistency, and Failure Domains
 
-### 3.1. Hai mục tiêu đo được
+### 3.1. Two Measurable Objectives
 
-- **RPO — Recovery Point Objective:** mức dữ liệu mới nhất được phép mất tính theo thời gian. Ví dụ backup mỗi giờ và RPO một giờ *không* chứng minh mọi dữ liệu trong một giờ đó luôn có thể khôi phục; cần xét đồng bộ ghi, backup job và lag replication.
-- **RTO — Recovery Time Objective:** thời gian cho phép để **dịch vụ nghiệp vụ phục hồi đúng mức**, không phải thời gian một CLI báo “restore completed”.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss measured in time. For example, hourly backups do *not* guarantee an hour's RPO is always achievable—account for write flushing, backup job durations, and replication lag.
+- **RTO — Recovery Time Objective:** allowed elapsed time to **restore the business service to proper operation**, not merely when a CLI prints "restore completed."
 
-Một kế hoạch còn cần xác định:
+A plan must also answer:
 
-| Câu hỏi | Tại sao cần trả lời? |
+| Question | Why it matters |
 | --- | --- |
-| Backup lấy tại thời điểm nào? | Để gắn dữ liệu với revision cấu hình, không phục hồi schema mới bằng code quá cũ |
-| Mức consistency là gì? | File tĩnh có thể copy an toàn khi không có writer; database cần snapshot/backup nhất quán |
-| Có mã hóa không? | Đảm bảo backup/Secret không trở thành điểm rò dữ liệu |
-| Backup nằm cùng cluster/zone không? | Nếu cluster/zone mất, backup cùng failure domain có thể cũng mất |
-| Ai có quyền đọc/restore? | Restore có thể truy cập dữ liệu nhạy cảm và tạo external resource |
-| Chiến lược khôi phục nào? | Cùng namespace, namespace mới, cluster mới hay môi trường khác vùng |
-| Phụ thuộc có tồn tại ở đích? | StorageClass, CSI, CRD/operator, image registry, NetworkPolicy, DNS, IAM |
-| Cách đo hoàn tất là gì? | Hash/row counts/transaction, HTTP smoke test, health, logs và SLO |
+| When was the backup taken? | Aligns data with config revision so old code doesn't hit incompatible new schemas |
+| What consistency level applies? | Static files copy safely with no writers; databases need consistent snapshots/dumps |
+| Is it encrypted? | Prevents backups/Secrets from becoming data leaks |
+| Is backup in the same cluster/zone? | If a cluster/zone fails, co-located backups can be lost too |
+| Who can read/restore? | Restores access sensitive data and provision external resources |
+| What is the restore target? | Same namespace, new namespace, new cluster, or another region |
+| Do dependencies exist at target? | StorageClass, CSI, CRD/operators, image registries, NetworkPolicy, DNS, IAM |
+| How is completion verified? | Hashes/row counts/transactions, HTTP smoke tests, health, logs, and SLOs |
 
-### 3.2. Định nghĩa điểm phục hồi
+### 3.2. Defining a Recovery Point
 
-Một **recovery point** phải có mô tả đủ để lặp lại, ví dụ:
+A **recovery point** needs enough metadata to be repeatable, e.g.:
 
 ```text
 recovery-point: rp-lab-001
-captured-at-utc: <ISO-8601 timestamp ghi khi chạy lab>
+captured-at-utc: <ISO-8601 timestamp recorded during lab>
 source-namespace: backup-lab-src
-config-revision: <Git commit hoặc checksum manifest>
+config-revision: <Git commit or manifest checksum>
 data-artifact: dr-evidence/orders.csv
-data-sha256: <hash ghi từ nguồn tại checkpoint>
+data-sha256: <hash recorded from source at checkpoint>
 image-reference: busybox:1.36
-storage-class: <tên StorageClass thực tế>
+storage-class: <actual StorageClass name>
 source-pvc: lab-data
 source-pvc-uid: <UID>
 restore-target: backup-lab-dr
-consistency: file tĩnh, đã ngừng ghi trước khi copy
-operator: <người thực hiện>
+consistency: static file, writes stopped prior to copy
+operator: <operator>
 ```
 
-Các phần trong dấu `<...>` phải được điền bằng **kết quả quan sát thực tế**. Recovery point không nên chỉ là tên tệp backup không gắn với trạng thái cấu hình và timestamp.
+Fill `<...>` fields with **real observed outputs**. A recovery point should never be just a bare backup filename detached from configuration state and timestamps.
 
-### 3.3. Cửa sổ nhất quán và thứ tự hợp lệ
+### 3.3. Consistency Windows and Proper Ordering
 
-Đối với lab, ta chỉ ghi file một lần rồi **không tiếp tục ghi** trong lúc sao lưu. Vì file không có writer trong cửa sổ copy, checksum trước/sau có thể dùng làm bằng chứng tốt.
+In this lab, we write the file once and **stop all writes** during backup. With zero active writers during the copy window, before/after checksums provide reliable proof.
 
-Trong ứng dụng thực, có thể cần:
+Real applications may require:
 
-- Backup logic/physical do database hỗ trợ (WAL/binlog/checkpoint, transaction-consistent dump).
-- Quiesce/flush hoặc cơ chế snapshot phù hợp với storage driver và ứng dụng.
-- Phối hợp dữ liệu từ nhiều volume/DB; snapshot từng volume riêng không tự tạo một transaction chung.
-- Transactional outbox/checkpoint để đảm bảo message/side effect không mất hoặc không bị xử lý lặp sau restore.
-- Xác định rõ **thời điểm phục hồi dữ liệu** và cách ứng dụng mới hòa giải những giao dịch đã xảy ra sau đó.
+- Engine-native logical/physical backups (WAL/binlog/checkpoint, transaction-consistent dumps).
+- Quiescing/flushing or snapshot hooks coordinated between the storage driver and app.
+- Multi-volume/DB coordination; snapping individual volumes independently does not create cross-volume transactional consistency.
+- Transactional outboxes/checkpoints so messages or side effects are neither lost nor duplicated after restore.
+- Clear definition of **data recovery point time** and reconciliation of subsequent transactions.
 
-Không dùng `kubectl cp` trên volume đang được database ghi liên tục rồi tuyên bố đã tạo backup application-consistent.
+Never run `kubectl cp` against a volume actively written to by a database and claim an application-consistent backup.
 
-## 4. Kiến trúc bài lab: hai namespace, hai PVC, một nguồn dữ liệu
+## 4. Lab Architecture: Two Namespaces, Two PVCs, One Data Source
 
-### 4.1. Thành phần
+### 4.1. Components
 
 ```mermaid
 flowchart LR
-    subgraph SRC["backup-lab-src: nguồn"]
+    subgraph SRC["backup-lab-src: source"]
       SC["ConfigMap lab-config"]
       SP["Deployment/Pod lab-store"]
       SV["Service lab-store"]
@@ -149,16 +149,16 @@ flowchart LR
       SP --> SD
       SV --> SP
     end
-    subgraph LOCAL["Bản backup kiểm soát"]
+    subgraph LOCAL["Controlled backup"]
       MAN["app.yaml + revision"]
       FILE["dr-evidence/orders.csv"]
-      EVID["Hash và snapshot JSON chỉ để đối chiếu"]
+      EVID["Hashes and JSON snapshots for verification only"]
     end
     subgraph DST["backup-lab-dr: restore"]
       DC["ConfigMap lab-config"]
       DP["Deployment/Pod lab-store"]
       DV["Service lab-store"]
-      DD[("PVC lab-data mới")]
+      DD[("New PVC lab-data")]
       DC --> DP
       DP --> DD
       DV --> DP
@@ -171,20 +171,20 @@ flowchart LR
     FILE --> DD
 ```
 
-Hai PVC có **cùng tên** `lab-data` nhưng ở **hai namespace** khác nhau, do đó là hai object độc lập. Với StorageClass dynamic provisioning thông thường, mỗi PVC nhận volume riêng. Tuy vậy, cần **xác minh `spec.volumeName`/PV UID/CSI volume handle thực tế** trước khi cho phép ghi đích để tránh một cấu hình PV tĩnh hoặc storage đặc biệt vô tình trỏ cùng backend.
+Both PVCs share the **name** `lab-data` across **two distinct namespaces**, making them independent objects. Under normal dynamic provisioning, each PVC receives its own volume. Still, always **verify actual `spec.volumeName` / PV UID / CSI volume handle** before writing to the target so static PV bindings or special storage configurations never point to the same backend volume accidentally.
 
-### 4.2. Điều kiện tiền đề
+### 4.2. Prerequisites
 
-- Có cluster **lab** với `kubectl` hoạt động; kiểm tra đúng context trước mọi lệnh thay đổi.
-- Tài khoản có quyền tạo Namespace, ConfigMap, PVC, Deployment, Service và đọc Pod/Event trong phạm vi cho phép.
-- Cluster có StorageClass mặc định hoặc bạn được cung cấp StorageClass hỗ trợ provision PVC cho lab; backend có thể dùng `ReadWriteOnce`.
-- Node có thể kéo một image BusyBox được tổ chức cho phép và image có các công cụ `sh`, `cat`, `sha256sum`, `tar`, `httpd`.
-- Máy chạy lệnh có đủ dung lượng để lưu bản sao tệp, có công cụ `sha256sum` và có nơi lưu artifact được bảo vệ.
-- Không có dữ liệu thật, Secret thật hoặc Pod nào khác cùng sử dụng PVC lab.
+- Working **lab** cluster and `kubectl`; confirm context before any mutating command.
+- Permissions to create Namespaces, ConfigMaps, PVCs, Deployments, Services, and read Pods/Events within allowed scope.
+- Cluster has a default StorageClass or an assigned StorageClass supporting dynamic PVC provisioning (`ReadWriteOnce`).
+- Nodes can pull an org-approved BusyBox image containing `sh`, `cat`, `sha256sum`, `tar`, and `httpd`.
+- Workstation has disk space for file copies, `sha256sum`, and protected artifact storage.
+- No real data, real Secrets, or other Pods sharing the lab PVC.
 
-Image `busybox:1.36` trong bài chỉ là ví dụ; với môi trường không có Internet hoặc yêu cầu supply-chain, thay bằng image đã được mirror/kiểm duyệt, ghim digest và kiểm tra applet `httpd`. **Không** thay image rồi mặc định kết quả vẫn như nhau; ghi version vào recovery point.
+`busybox:1.36` is illustrative; in air-gapped or supply-chain-controlled environments, substitute an approved mirrored image, pin its digest, and verify the `httpd` applet. **Do not** swap images while assuming identical behavior—record the exact image version in the recovery point.
 
-### 4.3. Kiểm tra context và quyền
+### 4.3. Verify Context and Permissions
 
 ```bash
 kubectl config current-context
@@ -196,13 +196,13 @@ kubectl auth can-i create persistentvolumeclaims -n backup-lab-src
 kubectl auth can-i get pods -n backup-lab-src
 ```
 
-Kiểm tra quyền namespace chưa tồn tại chỉ có ý nghĩa khi RBAC/scope cho phép đánh giá; câu trả lời có thể phụ thuộc danh tính và quy tắc tổ chức. Nếu thiếu quyền tạo Namespace, nhờ người quản trị cấp **hai namespace lab** theo chính sách, không dùng cluster-admin một cách tùy tiện.
+Checking permissions on a non-existent namespace is only meaningful where RBAC evaluates pre-creation scope; results vary by identity and cluster rules. If you lack namespace creation permission, ask an admin for **two lab namespaces** per policy instead of requesting `cluster-admin`.
 
-## 5. Bước 1 — Tạo manifest có thể tái tạo và source-of-truth
+## 5. Step 1 — Creating Reusable Manifests and Source of Truth
 
-### 5.1. Manifest `app.yaml` dùng được trong cả hai namespace
+### 5.1. Manifest `app.yaml` Usable Across Both Namespaces
 
-Tạo file `app.yaml` ở thư mục lab với **các resource namespace-scoped không ghi `metadata.namespace`**. Khi apply, truyền namespace đích bằng `-n`. Không áp manifest trong namespace mặc định nếu chưa chủ đích.
+Create `app.yaml` in your lab directory with **namespaced resources omitting `metadata.namespace`**. Pass target namespaces with `-n` during apply. Never apply manifests into `default` unintentionally.
 
 ```yaml
 apiVersion: v1
@@ -297,19 +297,19 @@ spec:
       targetPort: http
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- ConfigMap là nguồn cấu hình ứng dụng demo, có thể tái tạo từ manifest.
-- PVC chứa `orders.csv`, không nằm trong Git và cần sao lưu bytes riêng.
-- `Recreate` và một replica làm giảm nguy cơ hai Pod lab cùng ghi file trên một PVC RWO trong rollout. `ReadWriteOnce` không nên được hiểu là cơ chế khóa giao dịch toàn ứng dụng.
-- Readiness kiểm tra HTTP GET `/orders.csv`; trước khi ghi/restore dữ liệu, Pod có thể `Running` nhưng chưa `Ready`. Đây là tình huống **có chủ đích** để minh họa sự khác nhau giữa process và dữ liệu sẵn sàng.
-- Liveness chỉ kiểm tra TCP, không cố restart Pod mỗi khi file dữ liệu chưa tồn tại. Tín hiệu liveness/ready này đơn giản cho lab, không thay thế probe production.
-- BusyBox `httpd` phục vụ nội dung dưới `/data` qua Service nội bộ; không tạo Ingress công khai.
-- Không đưa Secret vào manifest lab để tránh dạy cách commit credential trong Git. Production phải có phương án Secret/ExternalSecret và khóa riêng.
+- ConfigMap stores demo app config, recreatable directly from manifest.
+- PVC holds `orders.csv`, which lives outside Git and requires separate byte-level backup.
+- `Recreate` with one replica minimizes risk of two lab Pods concurrently writing to one RWO PVC during rollouts. `ReadWriteOnce` is not an application-wide transaction lock.
+- Readiness probes `GET /orders.csv`; before writing/restoring data, the Pod will be `Running` yet `NotReady`. This is **intentional**, illustrating the difference between a live process and ready data.
+- Liveness checks only TCP so Kubernetes doesn't endlessly restart the Pod while the data file doesn't exist yet. These probes are simplified for the lab and do not replace production probes.
+- BusyBox `httpd` serves `/data` over an internal Service without public Ingress.
+- Secrets are omitted from the lab manifest to avoid modeling plaintext credentials in Git. Production must use Secrets/ExternalSecrets and proper keys.
 
-### 5.2. Điều kiện về StorageClass
+### 5.2. StorageClass Considerations
 
-Manifest bỏ trống `storageClassName` để dùng default StorageClass nếu cluster có. Nếu PVC Pending, kiểm tra:
+The manifest omits `storageClassName` to use the cluster's default StorageClass if available. If the PVC stays Pending, inspect:
 
 ```bash
 kubectl get storageclasses
@@ -317,15 +317,15 @@ kubectl -n backup-lab-src get pvc lab-data
 kubectl -n backup-lab-src describe pvc lab-data
 ```
 
-Với `volumeBindingMode: WaitForFirstConsumer`, PVC Pending trước khi Deployment tạo Pod **có thể đúng thiết kế**; scheduler cần consumer Pod để quyết định topology. Không tạo gate “PVC phải Bound trước khi tạo Deployment” trong trường hợp đó.
+With `volumeBindingMode: WaitForFirstConsumer`, seeing the PVC Pending before the Deployment spawns a Pod **can be normal by design**; the scheduler needs the consumer Pod to pick topology. Never enforce a "PVC must be Bound before Deployment creation" gate in that case.
 
-Nếu cluster không có default StorageClass, cần chọn một StorageClass test có thật theo hướng dẫn của platform rồi cập nhật file manifest **trước khi tạo PVC**, không sửa ngẫu nhiên PVC đã Bound. Không dùng `hostPath` trên production hoặc xóa PV/CSI object để “ép” test chạy.
+If the cluster lacks a default StorageClass, pick an approved test StorageClass per platform guidance and update the manifest **before creating the PVC** rather than hacking an already-Bound PVC. Never use `hostPath` in production or delete PV/CSI objects to force tests through.
 
-## 6. Bước 2 — Triển khai nguồn và tạo dữ liệu kiểm chứng
+## 6. Step 2 — Deploying Source and Generating Verification Data
 
-### 6.1. Tạo namespace, apply manifest
+### 6.1. Create Namespaces, Apply Manifest
 
-**Các lệnh dưới đây thay đổi cluster; chỉ chạy trong lab đã được cấp phép.**
+**The commands below mutate the cluster; run only in an approved lab.**
 
 ```bash
 kubectl create namespace backup-lab-src
@@ -338,22 +338,22 @@ kubectl -n backup-lab-src get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Namespace đích được tạo nhưng **chưa apply app** ở bước này. Nếu Pod nguồn chưa Running, chẩn đoán `Pending`, `ImagePullBackOff`, `FailedCreatePodSandBox`, `FailedMount` và Event tương ứng. Vì file chưa có, `kubectl rollout status` **có thể chưa thành công** do readiness thất bại; không xóa Deployment để sửa một điều kiện đã được thiết kế.
+The target namespace is created, yet **the app is not applied there yet**. If the source Pod isn't Running, diagnose `Pending`, `ImagePullBackOff`, `FailedCreatePodSandBox`, `FailedMount`, and Events. Because the file doesn't exist yet, `kubectl rollout status` **will not pass yet** due to readiness failing; do not delete the Deployment to bypass a designed state.
 
-### 6.2. Ghi dữ liệu mẫu một lần
+### 6.2. Write Sample Data Once
 
-Đợi Pod đủ điều kiện thực thi lệnh `exec`: container phải đang chạy và PVC đã mount. Sau đó ghi hai dòng giao dịch giả **không chứa dữ liệu nhạy cảm**:
+Wait until the Pod can accept `exec`: container running and PVC mounted. Then write two dummy transaction rows **containing zero sensitive data**:
 
 ```bash
-# Dữ liệu sinh trong lab; không ghi vào PVC production.
+# Synthetic lab data; never write into production PVCs.
 printf 'order_id,amount\nORD-001,100\nORD-002,200\n' |
   kubectl -n backup-lab-src exec -i deployment/lab-store \
     -- sh -c 'cat > /data/orders.csv'
 ```
 
-Đầu vào stdin được pipe qua `kubectl exec -i`, không cần TTY `-t`. Khi lệnh kết thúc, **ngừng mọi thao tác ghi lên file** để thiết lập một điểm backup ổn định. Nếu app lab hoặc Pod của bạn khác ví dụ, không ghi vào một volume đang được ứng dụng khác sử dụng.
+Stdin is piped through `kubectl exec -i` without needing TTY `-t`. Once done, **stop all writes to the file** to establish a stable backup point. If your lab Pod differs from the example, never write into a volume used by another app.
 
-Đọc và tính checksum:
+Read back and compute checksums:
 
 ```bash
 kubectl -n backup-lab-src exec deployment/lab-store \
@@ -366,9 +366,9 @@ kubectl -n backup-lab-src exec deployment/lab-store \
   -- sha256sum /etc/demo/app.properties
 ```
 
-Kỳ vọng file có header và **hai bản ghi** đúng như dữ liệu vừa tạo. `sha256sum` cho hash theo bytes; nó không tự chứng minh nghiệp vụ database nhất quán trong hệ thống phức tạp, nhưng đủ để so sánh file tĩnh ở lab.
+Expect a header plus **two rows** matching what you wrote. `sha256sum` computes byte hashes; it doesn't prove complex DB transactional consistency, yet suffices for comparing static lab files.
 
-### 6.3. Xác nhận workload nguồn phục vụ
+### 6.3. Verify Source Workload Serves Requests
 
 ```bash
 kubectl -n backup-lab-src rollout status \
@@ -380,29 +380,29 @@ kubectl -n backup-lab-src get endpointslices \
   -l kubernetes.io/service-name=lab-store -o yaml
 ```
 
-Từ container BusyBox đang chạy, thử đường đi Service:
+From the running BusyBox container, test the Service path:
 
 ```bash
 kubectl -n backup-lab-src exec deployment/lab-store -- \
   wget -qO- http://lab-store.backup-lab-src.svc.cluster.local/orders.csv
 ```
 
-Lệnh giả định cluster DNS domain là `cluster.local`; một số cụm dùng domain khác. Nếu `wget` applet không tồn tại hoặc NetworkPolicy chặn, dùng công cụ/Pod debug **đã được phép** và kiểm tra cùng đường HTTP. Thử từ cùng Pod giúp xác nhận ít nhất đường request tới ClusterIP Service ở namespace đó, nhưng không chứng minh cross-node hoặc ingress.
+This assumes cluster DNS domain `cluster.local`; some clusters use another domain. If `wget` is unavailable or NetworkPolicy blocks it, use an **approved** debug pod/tool along the same HTTP path. Calling from inside the same Pod checks the ClusterIP Service path within that namespace, without proving cross-node or ingress routing.
 
-## 7. Bước 3 — Tạo backup và ghi dấu cấu hình
+## 7. Step 3 — Creating the Backup and Recording Config Fingerprints
 
-### 7.1. Thiết lập thư mục bằng chứng trên máy thực hành
+### 7.1. Set Up Evidence Directory on Workstation
 
-Từ thư mục chứa `app.yaml` trên máy chạy `kubectl`:
+From the directory containing `app.yaml` on your `kubectl` host:
 
 ```bash
 OUT=./dr-evidence
 mkdir -p "$OUT"
 
-# Lưu checksum manifest đã dùng; trong thực tế nên gắn Git revision.
+# Save manifest checksum; in real setups attach Git revision.
 sha256sum app.yaml > "$OUT/manifest.sha256"
 
-# Lưu bản chụp live state chỉ để đối chiếu / điều tra.
+# Save live state snapshots solely for comparison / investigation.
 kubectl -n backup-lab-src get configmap lab-config -o json \
   > "$OUT/configmap-source.json"
 
@@ -416,13 +416,13 @@ kubectl -n backup-lab-src get service lab-store -o json \
   > "$OUT/service-source.json"
 ```
 
-**Quan trọng:** các tệp JSON lấy từ `kubectl get` bao gồm metadata/status do server sinh, phù hợp để đối chiếu nhưng **không nên apply nguyên xi để restore**. Bản cấu hình có khả năng tái tạo ở lab là `app.yaml` đã review và lưu revision. Trong production, Helm/Kustomize/GitOps/IaC có thể là nguồn cấu hình chính thức; phải dùng đúng công cụ sở hữu để khôi phục thay vì áp manifest trích xuất từ live state gây drift.
+**Important:** JSON exports from `kubectl get` include server-generated metadata/status useful for comparison, yet **should not be re-applied verbatim for restores**. The reproducible configuration in this lab is the reviewed, versioned `app.yaml`. In production, Helm/Kustomize/GitOps/IaC may own configuration; restore using the owning tool rather than applying raw live-state dumps that cause drift.
 
-Tài nguyên `Secret` không được export vào thư mục lab này. Với dữ liệu thật, backup và log phải lưu ở vị trí mã hóa, phân quyền và có retention; một thư mục trên máy cá nhân không phải chiến lược DR production.
+`Secret` resources are not exported to this lab folder. For real data, store backups and logs in encrypted, access-controlled, retention-managed locations—a folder on a laptop is not production DR.
 
-### 7.2. Sao lưu bytes từ PVC bằng `kubectl cp`
+### 7.2. Back Up Bytes from PVC Using `kubectl cp`
 
-Lấy Pod đang chạy, copy file ra máy thực hành:
+Locate the running Pod and copy the file to your workstation:
 
 ```bash
 SRC_POD=$(kubectl -n backup-lab-src get pod \
@@ -438,62 +438,62 @@ kubectl cp \
 sha256sum "$OUT/orders.csv" > "$OUT/orders.sha256"
 ```
 
-`kubectl cp` thường cần `tar` bên trong container, vì vậy image phải có công cụ phù hợp. Nó không phải giải pháp backup production cho database đang ghi, cũng không tự bảo vệ permission/extended attributes/symlink của toàn bộ filesystem theo mọi cách bạn cần. Ở lab, ta sao chép **một file tĩnh** có checkpoint rõ.
+`kubectl cp` typically requires `tar` inside the container, so the image must include it. It is not a production backup solution for live databases, nor does it preserve all permissions, xattrs, or symlinks across arbitrary filesystems. Here we copy **a single static file** at a clean checkpoint.
 
-Nếu việc copy lỗi, **không tiếp tục bước restore** rồi đánh dấu thành công. Kiểm tra Pod name, quyền `pods/exec`, đường dẫn, `tar`, mạng tới API server và dung lượng local.
+If copying fails, **do not proceed to restore** and mark success. Check Pod name, `pods/exec` permissions, file path, `tar`, API server connectivity, and local disk space.
 
-### 7.3. Đối chiếu backup tại thời điểm nguồn không đổi
+### 7.3. Verify Backup Against Unchanged Source
 
-So sánh hash ở hai nơi:
+Compare hashes in both places:
 
 ```bash
-# Hash tính bên trong PVC nguồn:
+# Hash computed inside source PVC:
 kubectl -n backup-lab-src exec deployment/lab-store \
   -- sha256sum /data/orders.csv
 
-# Hash file backup ở máy thực hành:
+# Hash of backup file on workstation:
 sha256sum "$OUT/orders.csv"
 
-# Hash ConfigMap đã mount:
+# Hash of mounted ConfigMap:
 kubectl -n backup-lab-src exec deployment/lab-store \
   -- sha256sum /etc/demo/app.properties
 ```
 
-Hai hash của `orders.csv` phải **trùng nhau**. Nếu khác, xem file có bị ghi lại trong lúc copy, lệnh copy có đủ bytes, hoặc có nhầm Pod/namespace không. Hãy tạo recovery point mới sau khi đảm bảo dữ liệu nhất quán; đừng “sửa” backup bằng tay để hash khớp.
+Both `orders.csv` hashes must **match identically**. If they differ, check whether the file was modified mid-copy, truncated during transfer, or copied from the wrong Pod/namespace. Capture a fresh consistent recovery point rather than hand-editing backups to match hashes.
 
-Cần lưu:
+Record:
 
-- Thời điểm lấy backup và thời điểm so sánh.
-- Hash manifest `app.yaml`.
-- Hash file dữ liệu nguồn và backup.
-- Hash file ConfigMap trong Pod, tên image/StorageClass/PV.
-- UID PVC/Pod và Node để phân biệt tài nguyên khi Pod được thay.
-- Điều kiện nhất quán: **không có writer** trong khoảng đo.
+- Backup timestamp and verification timestamp.
+- Hash of `app.yaml`.
+- Hashes of source and backed-up data files.
+- Hash of ConfigMap inside Pod, image name, StorageClass, and PV.
+- PVC/Pod UIDs and Node to distinguish recreated resources.
+- Consistency condition: **zero writers** during the measurement window.
 
-### 7.4. Kiểm tra không sao chép nhầm dữ liệu hoặc cấu hình nhạy cảm
+### 7.4. Ensure No Sensitive Data or Config Was Copied Accidentally
 
-Trước khi lưu ra kho backup thật, phải loại/mã hóa credential, access token, private key, session cookie và dữ liệu người dùng. Ngay cả file `kubectl get deployment -o json` có thể chứa environment variable rõ chữ hoặc cấu hình nhạy cảm nếu ứng dụng triển khai sai. Không tải toàn bộ `Secret` lên ticket hoặc repo công khai để “đủ backup”.
+Before storing into real backup repositories, scrub or encrypt credentials, access tokens, private keys, session cookies, and user data. Even `kubectl get deployment -o json` can expose plaintext env vars or sensitive configs if an app was misconfigured. Never upload entire `Secrets` into tickets or public repos just to "keep a complete backup."
 
-Nếu dữ liệu production có yêu cầu tuân thủ, cần bảo mật ở cả **in transit**, **at rest**, khóa KMS, phân quyền backup/restore, retention và audit trail.
+Where compliance applies, protect data **in transit** and **at rest**, enforce KMS keys, restrict backup/restore RBAC, enforce retention, and keep audit trails.
 
-## 8. Bước 4 — Phục hồi vào namespace khác, không làm hỏng nguồn
+## 8. Step 4 — Restoring to Another Namespace Without Harming Source
 
-### 8.1. Vì sao chọn namespace mới?
+### 8.1. Why Restore to a New Namespace?
 
-Bản restore độc lập giúp kiểm chứng:
+An isolated restore proves:
 
-- Manifest có thể tạo object từ đầu.
-- PVC mới nhận volume hợp lệ mà không ghi đè volume nguồn.
-- ConfigMap, Service, Deployment và image được tái tạo.
-- File backup có thể đưa trở lại một filesystem mới.
-- Lỗi ở môi trường restore có thể điều tra mà không ảnh hưởng dịch vụ nguồn.
+- Manifests can provision objects from scratch.
+- The new PVC binds a valid volume without overwriting the source volume.
+- ConfigMap, Service, Deployment, and image recreate cleanly.
+- Backed-up files can be loaded into a fresh filesystem.
+- Errors in the restore environment can be debugged without impacting the source service.
 
-Namespace khác **không phải failure domain đầy đủ**: cả hai vẫn chia sẻ control plane, Node, CSI backend và có thể cùng zone. Đây là bước đầu của diễn tập; DR thực tế thường cần cluster/region hoặc tài khoản backup độc lập theo mục tiêu.
+A different namespace **is not a full failure domain**: both namespaces share the control plane, Nodes, CSI backend, and likely the same zone. This is the first step of DR drills; real DR typically requires separate clusters, regions, or backup accounts depending on objectives.
 
-### 8.2. Tạo tài nguyên đích từ cấu hình gốc
+### 8.2. Provision Target Resources from Original Config
 
 ```bash
-# Chỉ áp manifest đã review và xác minh không chứa metadata.namespace cố định.
+# Apply only the reviewed manifest verified to omit hardcoded metadata.namespace.
 kubectl apply -n backup-lab-dr -f app.yaml
 
 kubectl -n backup-lab-dr get configmap,pvc,deployment,service
@@ -502,13 +502,13 @@ kubectl -n backup-lab-dr get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Bản đích có thể hiện `Running` nhưng `Ready=False` vì `orders.csv` chưa tồn tại. Đây là tín hiệu đúng với thiết kế readiness. Đừng đặt gate “Deployment Available trước khi restore dữ liệu” vì sẽ tạo **vòng phụ thuộc**: readiness đợi file; file chỉ được copy sau khi Deployment Ready.
+The target Pod should show `Running` yet `Ready=False` because `orders.csv` does not exist yet. That matches the readiness design. Never set a pipeline gate requiring "Deployment Available before restoring data," which creates a **deadlock**: readiness waits for the file, while the file waits for Deployment Ready.
 
-Đợi **container Running/mount hoạt động** để copy, còn gate Ready đặt **sau khi** dữ liệu được phục hồi.
+Wait for **container Running and volume mounted** to copy data, and enforce the Ready gate **after** restoration.
 
-### 8.3. Đối chiếu hai volume không dùng chung backend
+### 8.3. Verify the Two Volumes Do Not Share a Backend
 
-Trước khi ghi dữ liệu vào đích:
+Before writing into the target:
 
 ```bash
 kubectl -n backup-lab-src get pvc lab-data \
@@ -520,13 +520,13 @@ kubectl -n backup-lab-dr get pvc lab-data \
 kubectl get pv
 ```
 
-Thông thường UID PVC và tên PV của hai nguồn là **khác nhau**. Nếu chưa Bound vì `WaitForFirstConsumer`, xem Pod/scheduler/CSI trước. Với storage đặc biệt hoặc PV tĩnh, cần xác minh backend volume handle không trùng; không dựa duy nhất vào hai tên PVC khác namespace.
+Normally the PVC UIDs and PV names across the two namespaces are **distinct**. If unbound due to `WaitForFirstConsumer`, check Pod/scheduler/CSI first. With custom storage or static PVs, confirm backend volume handles are distinct rather than relying solely on namespace-separated PVC names.
 
-**Nếu cả hai PVC trỏ tới cùng backend dữ liệu ngoài ý muốn, dừng thử ngay.** Không copy file hoặc thay quyền trên đích cho tới khi xác định được tính độc lập.
+**If both PVCs unexpectedly point to the same underlying volume, halt immediately.** Do not copy files or alter permissions on the target until independence is verified.
 
-### 8.4. Phục hồi file vào PVC đích
+### 8.4. Restore the File into the Target PVC
 
-Tìm Pod của Deployment đích:
+Identify the target Deployment's Pod:
 
 ```bash
 DST_POD=$(kubectl -n backup-lab-dr get pod \
@@ -537,10 +537,10 @@ echo "Restore Pod: $DST_POD"
 kubectl -n backup-lab-dr get pod "$DST_POD" -o wide
 ```
 
-Chỉ thực hiện khi container đã chạy và volume đã mount:
+Proceed only once the container is running and the volume is mounted:
 
 ```bash
-# Thao tác GHI DUY NHẤT trên PVC lab ở namespace restore.
+# THE ONLY WRITE operation on the lab PVC in the restore namespace.
 kubectl cp \
   "$OUT/orders.csv" \
   "backup-lab-dr/$DST_POD:/data/orders.csv"
@@ -552,9 +552,9 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
   -- cat /data/orders.csv
 ```
 
-**Lưu ý consistency:** mục tiêu ở đây là khôi phục file đơn giản vào PVC không có writer khác, không phải restore database đang chạy. Trong production, có thể phải dừng ứng dụng ghi, restore vào volume/database mới rồi mới mở traffic; thứ tự và khóa cần theo công cụ backup/app.
+**Consistency note:** here we restore a simple file into a PVC with no other writers, not a live running database. In production, you may need to halt app writes, restore into a fresh volume/database, and only then open traffic; ordering and locking must follow the backup tool and application requirements.
 
-### 8.5. Chờ trạng thái đúng sau restore
+### 8.5. Wait for Healthy Post-Restore State
 
 ```bash
 kubectl -n backup-lab-dr rollout status \
@@ -569,13 +569,13 @@ kubectl -n backup-lab-dr exec deployment/lab-store -- \
   wget -qO- http://lab-store.backup-lab-dr.svc.cluster.local/orders.csv
 ```
 
-Sau restore, readiness HTTP `/orders.csv` kỳ vọng thành công, Deployment có một replica Available và Service route tới endpoint Ready. Bản restore vẫn ở phạm vi lab; không tự tạo Ingress công khai hoặc trỏ DNS khách hàng sang namespace này.
+After restore, HTTP readiness `/orders.csv` should succeed, Deployment reaches 1 Available replica, and the Service routes to the Ready endpoint. Keep the restore inside lab bounds; never create a public Ingress or point customer DNS at this namespace.
 
-Nếu `rollout status` lỗi, đọc Event và kiểm tra readiness, permissions, file content, CNI/Service hoặc HTTP server trước khi thay đổi manifest.
+If `rollout status` fails, inspect Events and check readiness, permissions, file contents, CNI/Service, or HTTP server before modifying the manifest.
 
-## 9. Bước 5 — Đối chiếu dữ liệu, cấu hình và hành vi
+## 9. Step 5 — Reconciling Data, Configuration, and Behavior
 
-### 9.1. Đối chiếu dữ liệu bằng checksum và số bản ghi
+### 9.1. Reconcile Data via Checksum and Row Count
 
 ```bash
 echo "SOURCE"
@@ -590,9 +590,9 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
   -- sha256sum /data/orders.csv
 ```
 
-Kết quả đạt khi **ba hash SHA-256 giống nhau** và file chứa hai dòng dữ liệu như kỳ vọng. Đừng chỉ dựa vào kích thước file: hai file cùng bytes count nhưng nội dung khác vẫn có thể làm ứng dụng sai.
+Success requires **all three SHA-256 hashes matching** and the file containing the expected two data rows. Never rely on file size alone: two files with identical byte counts can still differ in content and break applications.
 
-Đọc cả dữ liệu theo ngữ nghĩa:
+Inspect semantic contents as well:
 
 ```bash
 kubectl -n backup-lab-src exec deployment/lab-store \
@@ -602,9 +602,9 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
   -- cat /data/orders.csv
 ```
 
-Ở môi trường có database, cần thêm **row count theo bảng, constraint, sequence, schema version, sample query và giao dịch thử trong môi trường cô lập**. Hash file dump đúng chưa chứng minh DB đã restore được hoặc chức năng ứng dụng đúng.
+For databases, also check **per-table row counts, constraints, sequences, schema versions, sample queries, and test transactions in an isolated environment**. A matching dump file hash does not prove the DB restored cleanly or app logic works.
 
-### 9.2. Đối chiếu ConfigMap đã mount
+### 9.2. Reconcile Mounted ConfigMap
 
 ```bash
 echo "SOURCE CONFIG"
@@ -624,9 +624,9 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
   -- sha256sum /etc/demo/app.properties
 ```
 
-Hash phải khớp. Tên namespace khác nhau là **khác biệt có chủ đích**; không ép mọi field metadata của hai object phải giống nhau. Với ConfigMap mounted dạng volume, cập nhật có thể lan truyền bất đồng bộ; nếu cấu hình được nạp qua environment variable, app thường cần restart để nhận giá trị mới.
+Hashes must match. Different namespace names are **intentional environment differences**; never require every metadata field across two objects to match. With volume-mounted ConfigMaps, updates propagate asynchronously; for env-injected configs, apps usually require restarts to pick up new values.
 
-### 9.3. Đối chiếu hình dạng workload
+### 9.3. Reconcile Workload Shape
 
 ```bash
 kubectl -n backup-lab-src get deployment lab-store \
@@ -642,50 +642,50 @@ kubectl -n backup-lab-dr get service lab-store \
   -o jsonpath='{.spec.ports[0].port}{" "}{.spec.ports[0].targetPort}{"\n"}'
 ```
 
-Kiểm tra thêm:
+Also verify:
 
-- Namespace, owner, labels, selectors, resource requests/limits, image, port và volume mount.
-- PVC `accessModes`, `resources.requests.storage`, `storageClassName` (có thể được defaulting), tình trạng PV.
-- Pod `Ready`, Deployment observedGeneration/availableReplicas, Service EndpointSlice.
-- RBAC, NetworkPolicy, ServiceAccount và ConfigMap/Secret cần thiết của một ứng dụng thực.
-- Backend và cấu hình bên ngoài: URL database, issuer, IAM role, CA trust, DNS và LoadBalancer.
+- Namespace, owner, labels, selectors, resource requests/limits, image, ports, and volume mounts.
+- PVC `accessModes`, `resources.requests.storage`, `storageClassName` (possibly defaulted), and PV status.
+- Pod `Ready`, Deployment `observedGeneration`/`availableReplicas`, Service EndpointSlice.
+- RBAC, NetworkPolicy, ServiceAccount, and ConfigMaps/Secrets needed by real apps.
+- External backends and config: DB URLs, issuers, IAM roles, CA trust, DNS, and LoadBalancers.
 
-Không dùng UID, `resourceVersion`, IP Pod, ClusterIP hoặc PV name **bắt buộc bằng nhau** như tiêu chí cấu hình: các định danh này có thể hợp lệ khi khác giữa hai môi trường.
+Do not force UIDs, `resourceVersion`, Pod IPs, ClusterIPs, or PV names **to be identical** as pass criteria—those identifiers legitimately differ across environments.
 
-### 9.4. Kiểm tra desired state và live state
+### 9.4. Check Desired State vs. Live State
 
-Một hướng an toàn là so sánh live resources với **manifest đã review**:
+A safe check compares live resources against the **reviewed manifest**:
 
 ```bash
-# Không thay đổi cluster; exit code có thể khác 0 khi phát hiện diff.
+# Non-mutating; exit code may be non-zero when diffs exist.
 kubectl diff -n backup-lab-dr -f app.yaml
 ```
 
-`kubectl diff` có thể chịu ảnh hưởng bởi defaulting, server-side apply, mutating webhook và field ownership; không thay thế việc đối chiếu những field nghiệp vụ cụ thể. Một kết quả diff khác nhau cần **phân loại**, không mặc định lỗi. Nếu manifest được Helm/GitOps sở hữu, dùng công cụ diff/sync status của hệ thống đó; không apply tay chỉ để làm diff bằng 0.
+`kubectl diff` can be affected by defaulting, server-side apply, mutating webhooks, and field ownership; it does not replace checking specific business fields. Any diff must be **classified**, not automatically treated as an error. If Helm/GitOps owns the manifests, use that tool's diff/sync status instead of manual applies just to zero out `kubectl diff`.
 
-### 9.5. Ma trận chấp nhận phục hồi
+### 9.5. Restore Acceptance Matrix
 
-| Loại bằng chứng | Giá trị nguồn | Giá trị phục hồi | Tiêu chí |
+| Evidence category | Source value | Restored value | Criterion |
 | --- | --- | --- | --- |
-| File dữ liệu hash | SHA-256 nguồn | SHA-256 đích | **Bằng nhau** tại recovery point |
-| Dữ liệu nghiệp vụ | Hai đơn giả và giá trị amount | Hai đơn giả giống nguồn | Không thiếu/trùng/sai |
-| ConfigMap hash | SHA-256 cấu hình | SHA-256 cấu hình đích | Bằng nhau, trừ khác biệt môi trường có chủ đích |
-| Image/replicas | Manifest/generation | Deployment thực tế | Đúng cấu hình |
-| PVC | Volume của namespace nguồn | Volume riêng ở namespace đích | Không dùng chung backend ngoài ý muốn |
-| Application readiness | HTTP health và Pod Ready | HTTP health và Pod Ready | Đạt condition mới |
-| Service | HTTP GET ở nguồn | HTTP GET ở đích | Trả nội dung đúng |
-| Security | Quyền source | Quyền restore theo nguyên tắc tối thiểu | Không mở rộng quyền vô cớ |
-| RTO thực đo | Thời điểm bắt đầu restore | Thời điểm smoke test cuối đạt | Trong ngưỡng kế hoạch |
-| RPO | Thời điểm recovery point | Dữ liệu được phục hồi | Đáp ứng yêu cầu đã xác định |
+| Data file hash | Source SHA-256 | Target SHA-256 | **Equal** at recovery point |
+| Business data | Two dummy orders and amounts | Two dummy orders matching source | No missing/duplicate/corrupt rows |
+| ConfigMap hash | Config SHA-256 | Target config SHA-256 | Equal, aside from intentional env differences |
+| Image/replicas | Manifest/generation | Live Deployment | Matches configuration |
+| PVC | Source namespace volume | Dedicated target namespace volume | No unintended shared backend |
+| Application readiness | HTTP health and Pod Ready | HTTP health and Pod Ready | Meets conditions |
+| Service | HTTP GET on source | HTTP GET on target | Serves accurate content |
+| Security | Source permissions | Least-privilege restore permissions | No unjustified privilege escalation |
+| Measured RTO | Restore start time | Final smoke test pass time | Within target window |
+| RPO | Recovery point timestamp | Restored data state | Meets defined requirements |
 
-## 10. Bước 6 — Cố tình tạo sai khác chỉ trong bản restore
+## 10. Step 6 — Intentionally Injecting a Discrepancy Only in the Target
 
-Một backup tốt không chỉ phục hồi “trông có vẻ đúng”, mà còn phải **phát hiện được nội dung sai**. Thực hành với dữ liệu đích giả và có thể phục hồi lại ngay.
+A good backup strategy doesn't just restore something that "looks right"—it **detects corrupted content**. Practice with dummy target data that can be immediately repaired.
 
-### 10.1. Thay đổi file ở namespace đích
+### 10.1. Modify the File in the Target Namespace
 
 ```bash
-# CHỈ trong namespace backup-lab-dr; không sửa bản nguồn.
+# ONLY inside backup-lab-dr; never touch the source.
 kubectl -n backup-lab-dr exec deployment/lab-store \
   -- sh -c 'printf "ORD-999,999\n" >> /data/orders.csv'
 
@@ -695,12 +695,12 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
 sha256sum "$OUT/orders.csv"
 ```
 
-Kết quả kỳ vọng: hash của file đích đã thay đổi, **không còn trùng** với backup. Readiness có thể vẫn `True` vì `/orders.csv` tồn tại và HTTP 200; điều này nhấn mạnh rằng **health probe không phải kiểm chứng tính nguyên vẹn dữ liệu**.
+Expected: the target file hash changed and **no longer matches** the backup. Readiness likely remains `True` because `/orders.csv` still exists and returns HTTP 200—highlighting that **health probes do not verify data integrity**.
 
-### 10.2. Phục hồi lại từ recovery point
+### 10.2. Re-Restore from the Recovery Point
 
 ```bash
-# Chỉ ghi lại file của bản restore trong lab.
+# Overwrite only the restored file in the lab.
 kubectl cp \
   "$OUT/orders.csv" \
   "backup-lab-dr/$DST_POD:/data/orders.csv"
@@ -711,32 +711,32 @@ kubectl -n backup-lab-dr exec deployment/lab-store \
 sha256sum "$OUT/orders.csv"
 ```
 
-Hash phải trùng trở lại. Ở lab file tĩnh, thao tác replace đơn giản là đủ. Với database production, **không ghi đè file dữ liệu bên dưới một DB đang chạy**; phải restore bằng công cụ/database protocol phù hợp vào hệ thống cô lập và chạy consistency validation.
+Hashes must match again. For a static lab file, a simple replacement suffices. For production databases, **never overwrite underlying data files of a live running DB**; restore via proper database tools/protocols into an isolated instance and run consistency validation.
 
-### 10.3. Diễn tập drift cấu hình bằng quan sát
+### 10.3. Observing Config Drift Conceptually
 
-Có thể so sánh ConfigMap live với `app.yaml` hoặc dùng `kubectl diff` như mục 9.4, rồi mô tả hậu quả nếu người khác đổi `data.format` từ `csv-v1` sang phiên bản không được ứng dụng hỗ trợ. Không cần phá ConfigMap thật để đạt mục tiêu học: chỉ cần hiểu rằng **dữ liệu phục hồi có thể đúng bytes nhưng ứng dụng mới không đọc được vì schema/config thay đổi**.
+You can compare the live ConfigMap against `app.yaml` or run `kubectl diff` as in Section 9.4, and note what happens if someone alters `data.format` from `csv-v1` to an unsupported version. You do not need to break the real ConfigMap to grasp the lesson: **restored data can match byte-for-byte yet remain unreadable by the new app due to schema/config drift**.
 
-Bài nâng cao trong sandbox có thể cố tình sửa ConfigMap **ở namespace đích** qua một thay đổi được review, chạy smoke test và khôi phục từ source-of-truth. Với hệ thống GitOps, sửa ở Git/Helm values thay vì giữ live edit có thể bị controller đảo ngược.
+An advanced sandbox exercise could update the ConfigMap **in the target namespace** via a reviewed change, run smoke tests, and restore from the source of truth. Under GitOps, edit Git/Helm values rather than leaving live edits that controllers will revert.
 
-## 11. Nâng cấp lab thành chiến lược backup production
+## 11. Upgrading the Lab to a Production Backup Strategy
 
-### 11.1. Dữ liệu database cần backup theo đúng engine
+### 11.1. Database Data Must Be Backed Up Using Engine-Aware Tools
 
-Nếu ứng dụng dùng PostgreSQL, một bản backup logic thường có thể dùng `pg_dump` với quyền và version hỗ trợ:
+For PostgreSQL, logical backups commonly use `pg_dump` with supported permissions and versions:
 
 ```bash
-# CHỈ LÀ HÌNH DẠNG LỆNH: chạy từ host/Job được cấp quyền,
-# không ghi mật khẩu hoặc URL nhạy cảm vào CLI/ticket.
+# COMMAND SHAPE ONLY: run from an authorized host/Job;
+# never put passwords or sensitive URLs into CLI args or tickets.
 pg_dump \
   --format=custom \
   --file=orders.dump \
   --dbname=<source-database-connection>
 
-# Kiểm tra cấu trúc archive:
+# Inspect archive structure:
 pg_restore --list orders.dump
 
-# Phục hồi vào DATABASE RIÊNG, không ghi đè DB nguồn:
+# Restore into an ISOLATED DATABASE; never overwrite source DB:
 pg_restore \
   --dbname=<isolated-restore-database> \
   --no-owner \
@@ -744,16 +744,16 @@ pg_restore \
   orders.dump
 ```
 
-Các placeholder không phải tham số kết nối thật; xác thực qua môi trường/secret manager được phê duyệt. Tùy phiên bản PostgreSQL, extension, ownership, tablespace và objects ngoài database cần backup riêng. `pg_dump` thường tạo snapshot nhất quán cho dữ liệu trong phạm vi database được dump, nhưng không bảo vệ **mọi database trên instance, global roles, WAL/PITR configuration hay trạng thái ngoài DB**. Với yêu cầu point-in-time recovery, dùng base backup + WAL/archive/replication đúng chuẩn thay vì chỉ dump định kỳ.
+Placeholders are not real connection parameters; authenticate via approved environment/secret managers. Depending on PostgreSQL version, extensions, ownership, tablespaces, and cluster-wide objects need separate backups. `pg_dump` provides a consistent snapshot for the dumped database, yet omits **other databases on the instance, global roles, WAL/PITR settings, and external state**. For point-in-time recovery, use proper base backups + WAL archiving/replication rather than periodic dumps alone.
 
-**Bài kiểm chứng cho DB:** restore thành công chưa đủ. Phải chạy SQL đọc các bảng đại diện, row counts, unique constraints, indexes, sequences, schema migration version, quyền và kết nối ứng dụng. Trên DB lớn, đối chiếu checksum/row counts chọn lọc, tính nhất quán giao dịch và dữ liệu nhạy cảm phải theo chính sách. Không chạy query kiểm chứng gây khóa hoặc tải nặng trên production.
+**DB verification tests:** restore succeeding is not enough. Query representative tables, row counts, unique constraints, indexes, sequences, schema migration versions, permissions, and app connectivity. On large DBs, apply selective checksums/row counts, transaction consistency checks, and policy-compliant handling of sensitive data—avoid heavy locking queries against production.
 
-### 11.2. Khi nào dùng CSI VolumeSnapshot?
+### 11.2. When to Use CSI VolumeSnapshots?
 
-Kubernetes có API `VolumeSnapshot`, `VolumeSnapshotClass` và `VolumeSnapshotContent` nếu snapshot controller, CRD và CSI driver hỗ trợ được cài. Ví dụ tạo snapshot **từ PVC lab**:
+Kubernetes provides `VolumeSnapshot`, `VolumeSnapshotClass`, and `VolumeSnapshotContent` APIs when the snapshot controller, CRDs, and supporting CSI driver are installed. Example creating a snapshot **from the lab PVC**:
 
 ```yaml
-# Chỉ dùng nếu cluster có VolumeSnapshot CRD/controller và class thật.
+# Use only if the cluster has VolumeSnapshot CRDs/controller and a real class.
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshot
 metadata:
@@ -765,7 +765,7 @@ spec:
     persistentVolumeClaimName: lab-data
 ```
 
-Trước khi tạo, đọc:
+Before creating, inspect:
 
 ```bash
 kubectl get volumesnapshotclasses.snapshot.storage.k8s.io
@@ -773,243 +773,243 @@ kubectl get crd volumesnapshots.snapshot.storage.k8s.io
 kubectl -n backup-lab-src get pvc lab-data -o yaml
 ```
 
-Sau khi tạo trong lab được phép, có thể quan sát `VolumeSnapshot.status.readyToUse` và tình trạng controller. **`readyToUse=true` không phải bằng chứng restore dữ liệu chính xác.** Cần tạo PVC thử từ snapshot qua `dataSource` phù hợp, mount vào Pod khác, so sánh checksum và kiểm tra ứng dụng.
+After creating in an authorized lab, check `VolumeSnapshot.status.readyToUse` and controller status. **`readyToUse=true` does not prove data restores accurately.** Provision a test PVC from the snapshot via `dataSource`, mount it to another Pod, compare checksums, and test the application.
 
-Những giới hạn quan trọng:
+Important caveats:
 
-- Snapshot thường phụ thuộc driver/backend/zone; không tự là bản backup độc lập ngoài failure domain.
-- Không phải mọi driver hỗ trợ snapshot hoặc clone giữa cluster/namespace. VolumeSnapshot namespaced không thể được PVC ở namespace khác tham chiếu trực tiếp một cách mặc định; di chuyển backup cần quy trình phù hợp.
-- Snapshot tại block level có thể crash-consistent nhưng chưa transaction-consistent của database.
-- Snapshot retention/delete policy và `VolumeSnapshotContent` là tài nguyên quan trọng; xóa nhầm có thể làm mất điểm phục hồi.
-- Khả năng restore trên Node/zone mới phụ thuộc StorageClass, driver và backend.
+- Snapshots often depend on driver/backend/zone and are not automatically standalone off-domain backups.
+- Not all drivers support cross-cluster or cross-namespace clones; namespaced VolumeSnapshots cannot be directly referenced by PVCs in other namespaces by default without appropriate workflows.
+- Block-level snapshots may be crash-consistent rather than transaction-consistent for databases.
+- Snapshot retention/deletion policies and `VolumeSnapshotContent` are critical resources; accidental deletion destroys recovery points.
+- Restorability across Nodes/zones depends on StorageClass, driver, and backend.
 
-Không tự sửa `VolumeSnapshotContent`, PV hoặc VolumeAttachment để “ép” việc restore; yêu cầu đội storage làm theo runbook.
+Never manually edit `VolumeSnapshotContent`, PV, or `VolumeAttachment` to force a restore; engage the storage team per runbook.
 
-### 11.3. Công cụ backup Kubernetes như Velero
+### 11.3. Kubernetes Backup Tools Like Velero
 
-Với cluster có Velero hoặc giải pháp tương đương, có thể backup object và dữ liệu PV theo các plugin/cơ chế được cấu hình: CSI snapshots, filesystem backup hoặc backend snapshot. **Không được mặc định Velero đã backup bytes PVC** chỉ vì backup CR và Deployment báo hoàn tất.
+On clusters running Velero or similar tools, objects and PV data can be backed up via configured plugins/mechanisms: CSI snapshots, filesystem backups, or backend snapshots. **Never assume Velero backed up PVC bytes** just because the backup CR and Deployment succeeded.
 
-Ví dụ lệnh **chỉ khi Velero đã được cài và cấu hình đúng**:
+Example commands **only when Velero is properly installed and configured**:
 
 ```bash
-# Tạo backup namespace lab theo policy và location đã phê duyệt.
+# Create backup of lab namespace per approved policy and location.
 velero backup create lab-backup-001 \
   --include-namespaces backup-lab-src \
   --wait
 
-# Đọc trạng thái, lỗi và warning của backup.
+# Inspect backup status, errors, and warnings.
 velero backup describe lab-backup-001 --details
 velero backup logs lab-backup-001
 ```
 
-Trước khi restore thử, kiểm tra phiên bản Velero, BackupStorageLocation, VolumeSnapshotLocation/cơ chế CSI/FSB đang dùng, backup object/plugin, quyền đích, chính sách volume và xử lý resource cluster-scoped. Khi có nguồn và đích cùng cluster, cần kế hoạch namespace mapping, PVC/PV identity và collision thật cụ thể; không restore đè lên namespace production chỉ để kiểm tra.
+Before test-restoring, check Velero version, `BackupStorageLocation`, `VolumeSnapshotLocation` / CSI/FSB mechanism, included plugins, target permissions, volume policies, and cluster-scoped resource handling. When source and target share a cluster, plan namespace mapping, PVC/PV identities, and naming collisions carefully—never overwrite a production namespace just to test.
 
-**Phục hồi độc lập là bài kiểm chứng cần thiết**: tạo môi trường lab khác, restore theo tài liệu công cụ và đối chiếu dữ liệu, cấu hình, application health. Bộ đếm “backup completed” và “restore completed” phải được bổ sung bằng kiểm tra checksum/DB và smoke test.
+**Independent restore drills are essential:** build a separate lab environment, restore per tool docs, and reconcile data, config, and application health. Supplement "backup completed" / "restore completed" counters with checksum/DB checks and smoke tests.
 
-### 11.4. GitOps/IaC, Helm và cấu hình có thể tái tạo
+### 11.4. GitOps/IaC, Helm, and Reproducible Configuration
 
-Nguồn sự thật nên bao gồm:
+Your source of truth should include:
 
-- Helm chart/app version, `values.yaml` và release commit/revision.
-- Kustomize base/overlay, resource transforms, Namespace và NetworkPolicy.
-- CRD/CR và phiên bản operator; conversion webhook/certificate cần hoạt động trước restore CR.
-- StorageClass/CSI driver, namespace-scoped resource, ServiceAccount/RBAC và image provenance.
-- Secret references, external secret store và KMS key backup/rotation.
-- Cloud IAM, DNS, load balancer, object storage, subnet/IP và registry connectivity.
+- Helm chart/app versions, `values.yaml`, and release commits/revisions.
+- Kustomize bases/overlays, resource transforms, Namespaces, and NetworkPolicies.
+- CRDs/CRs and operator versions; conversion webhooks/certificates must be healthy before restoring CRs.
+- StorageClasses/CSI drivers, namespaced resources, ServiceAccounts/RBAC, and image provenance.
+- Secret references, external secret stores, and KMS key backups/rotation.
+- Cloud IAM, DNS, load balancers, object storage, subnets/IPs, and registry connectivity.
 
-Một bản export raw của resource Kubernetes có thể bị kẹt vì UID, `resourceVersion` hoặc field owner. **Thực hành restore chuẩn là dựng lại desired state qua nguồn khai báo đã được review**, để các controller reconcile, rồi đưa dữ liệu bền vững vào nơi đúng.
+Raw Kubernetes resource exports can fail to apply due to UIDs, `resourceVersion`, or field ownership. **Standard restore practice rebuilds desired state from reviewed declarative sources**, lets controllers reconcile, and restores durable data into the right locations.
 
-### 11.5. etcd snapshot có vai trò nào?
+### 11.5. What Role Do etcd Snapshots Play?
 
-Trên cụm **tự quản lý**, snapshot etcd có thể là thành phần của kế hoạch phục hồi control plane và trạng thái API. Nhưng restore etcd ảnh hưởng toàn cluster, certificate, API object UIDs và các controller; phải dùng runbook tương ứng topology/quorum/version. Không dùng `etcdctl snapshot restore` để “khôi phục một ConfigMap” trong lab nhỏ.
+On **self-managed** clusters, etcd snapshots form part of control-plane and API-state recovery. However, etcd restores affect the entire cluster, certificates, API object UIDs, and controllers—requiring runbooks matching topology, quorum, and version. Never run `etcdctl snapshot restore` just to "recover one ConfigMap" in a small lab.
 
-Trong cluster **managed**, người dùng thường không được truy cập trực tiếp etcd. Cần dùng API/backup capability của nhà cung cấp, GitOps/IaC, resource backup và storage backup. Dù có snapshot etcd, **PV data và cloud backend nằm ngoài snapshot**.
+On **managed** clusters, users typically lack direct etcd access. Rely on provider API/backup capabilities, GitOps/IaC, resource backups, and storage backups. Even with an etcd snapshot, **PV data and cloud backends live outside the snapshot**.
 
-## 12. Khôi phục ứng dụng có phụ thuộc theo đúng trình tự
+## 12. Restoring Applications with Dependencies in the Right Order
 
-Một lỗi restore thường gặp: Deployment app được tạo trước khi Secret, CRD/operator, database hoặc volume đã sẵn sàng. Kubernetes không tự dựng một transaction nguyên tử cho tất cả các manifest. Lập **đồ thị phụ thuộc** và chờ điều kiện đúng.
+A frequent restore failure: the app Deployment is created before Secrets, CRDs/operators, databases, or volumes are ready. Kubernetes does not wrap all manifests in an atomic transaction. Build a **dependency graph** and wait on the right conditions.
 
 ```mermaid
 flowchart TD
-    START["Chuẩn bị cluster/namespace đích"] --> INFRA["CSI/CNI/DNS/IAM/Secret store có thể hoạt động"]
-    INFRA --> API["Apply Namespace, CRD, RBAC, ConfigMap, Secret references"]
-    API --> CTRL["Đợi operator/webhook/API discovery"]
-    CTRL --> DATA["Provision PVC / restore dữ liệu nhất quán"]
-    DATA --> CHECKSUM["So sánh hash / DB consistency"]
-    CHECKSUM --> APP["Triển khai ứng dụng và Service"]
-    APP --> READY["Đợi Ready/Available và EndpointSlice"]
-    READY --> TEST["Smoke test HTTP, auth, DB/queue, nghiệp vụ"]
-    TEST --> DEC{"Dữ liệu + cấu hình + SLO đạt?"}
-    DEC -->|Không| STOP["Giữ môi trường cô lập, điều tra, không cắt traffic"]
-    DEC -->|Có| DONE["Ghi recovery evidence, RTO/RPO"]
+    START["Prepare target cluster/namespace"] --> INFRA["CSI/CNI/DNS/IAM/Secret store ready"]
+    INFRA --> API["Apply Namespace, CRD, RBAC, ConfigMap, Secret refs"]
+    API --> CTRL["Wait for operators/webhooks/API discovery"]
+    CTRL --> DATA["Provision PVC / restore consistent data"]
+    DATA --> CHECKSUM["Compare hashes / DB consistency"]
+    CHECKSUM --> APP["Deploy application and Service"]
+    APP --> READY["Wait for Ready/Available and EndpointSlice"]
+    READY --> TEST["Smoke test HTTP, auth, DB/queue, business flows"]
+    TEST --> DEC{"Data + config + SLOs pass?"}
+    DEC -->|No| STOP["Keep isolated, investigate, do not cut over traffic"]
+    DEC -->|Yes| DONE["Record recovery evidence, RTO/RPO"]
 ```
 
-### 12.1. Không tạo gate gây deadlock
+### 12.1. Avoid Deadlocking Gates
 
-Với StorageClass `WaitForFirstConsumer`, PVC có thể không Bound cho tới khi có Pod tiêu thụ để scheduler quyết định topology. Đừng chờ `PVC Bound` **trước khi tạo Pod** nếu điều đó khiến cả hai không thể tiến. Có thể deploy một Pod restore chuyên dụng được phép mount PVC, chờ scheduling, sau đó restore dữ liệu và đưa app trở lại.
+With `WaitForFirstConsumer` StorageClasses, PVCs do not bind until a consuming Pod lets the scheduler pick topology. Never block Pod creation waiting for `PVC Bound` if doing so deadlocks both. Deploy a dedicated restore Pod allowed to mount the PVC, wait for scheduling, restore data, and then start the app.
 
-Tương tự, nếu readiness ứng dụng chỉ đạt khi dữ liệu đã có, **không** chờ Deployment Available trước bước restore. Bài lab đã chủ động để Pod Running nhưng NotReady cho tới khi file `orders.csv` được copy.
+Similarly, if app readiness requires data to be present first, **do not** wait for Deployment Available before restoring. This lab intentionally left the Pod Running yet NotReady until `orders.csv` was copied.
 
-### 12.2. Điều kiện chờ phải cụ thể
+### 12.2. Wait Conditions Must Be Specific
 
-| Tài nguyên | Điều kiện nên kiểm chứng |
+| Resource | Condition to verify |
 | --- | --- |
-| CRD | `Established=True` và API discovery hợp lệ |
-| Operator | Deployment Ready, cache sync/CR reconcile, webhook nếu có |
-| PVC | Bound vào PV/StorageClass đúng **khi giai đoạn thích hợp** |
-| Job restore/migration | `Complete=True` và kết quả dữ liệu hợp lệ |
-| Deployment | `observedGeneration` phù hợp, Ready/available replicas |
-| StatefulSet | Readiness/quorum/leader, PVC và bản dữ liệu chính xác |
-| Service | Selector/port/EndpointSlice Ready và request thật qua đường mạng |
-| Ingress/Gateway | Route/certificate/LB/DNS, kiểm thử từ client thích hợp |
-| Backup tool | Job/snapshot status, artifacts tồn tại và restore test đạt |
-| Ứng dụng | Health/latency, transaction và kiểm chứng dữ liệu nghiệp vụ |
+| CRD | `Established=True` and valid API discovery |
+| Operator | Deployment Ready, cache sync/CR reconcile, webhooks active |
+| PVC | Bound to expected PV/StorageClass **at the appropriate stage** |
+| Restore/migration Job | `Complete=True` and valid data output |
+| Deployment | Matching `observedGeneration`, Ready/available replicas |
+| StatefulSet | Readiness/quorum/leader, PVCs, and accurate data |
+| Service | Selector/port/EndpointSlice Ready and live network requests pass |
+| Ingress/Gateway | Routes/certificates/LB/DNS tested from an appropriate client |
+| Backup tool | Job/snapshot status, artifacts present, and restore tests passing |
+| Application | Health/latency, transactions, and business data validation |
 
-Không dùng một `kubectl wait --for=condition=Ready` chung cho mọi resource; không phải kind nào cũng có condition Ready. Và **không dùng việc resource đã Ready để thay cho dữ liệu đúng**.
+Never apply a blanket `kubectl wait --for=condition=Ready` to every kind—not all resources have a Ready condition. And **never equate resource Ready status with accurate data**.
 
-## 13. Chẩn đoán lỗi thường gặp trong diễn tập
+## 13. Troubleshooting Common Failures During Restore Drills
 
-### Tình huống A: PVC đích Pending mãi
+### Scenario A: Target PVC Stuck Pending
 
-**Quan sát:** Đã apply manifest sang namespace mới, PVC Pending, Pod chưa Running.
+**Observation:** Applied manifests to new namespace; PVC Pending, Pod not Running.
 
-**Nguyên nhân có thể:** thiếu default StorageClass; quota/CSI provisioner lỗi; `WaitForFirstConsumer` đang chờ consumer; PV topology/zone không thỏa; thiếu capacity/IP ở Node.
+**Possible causes:** no default StorageClass; quota/CSI provisioner error; `WaitForFirstConsumer` waiting for consumer; unsatisfied PV topology/zone; insufficient Node capacity/IPs.
 
-**Bằng chứng:** `kubectl describe pvc`, Pod Events, StorageClass `volumeBindingMode`, CSI/controller logs theo quyền.
+**Evidence:** `kubectl describe pvc`, Pod Events, StorageClass `volumeBindingMode`, authorized CSI/controller logs.
 
-**Xử lý:** sửa điều kiện môi trường, không xóa PV/PVC production hoặc ép snapshot. Với delayed binding, cần consumer Pod đúng cách trước khi kết luận backup thất bại.
+**Action:** fix environment conditions—never delete production PV/PVCs or force snapshots. With delayed binding, ensure a consumer Pod exists before concluding backup failure.
 
-### Tình huống B: Restore chạy nhưng file hash không trùng
+### Scenario B: Restore Completes Yet File Hash Mismatches
 
-**Quan sát:** File nguồn/backup và file đích đều tồn tại, khác SHA-256.
+**Observation:** Source/backup file and target file both exist, yet SHA-256 differs.
 
-**Nguyên nhân:** nguồn thay đổi lúc copy; backup bị thiếu bytes; sai file/recovery point; encoding/line ending bị sửa trong quá trình thao tác; restore nhầm Pod/PVC.
+**Possible causes:** source modified mid-copy; truncated backup transfer; wrong file/recovery point; encoding/line endings altered in transit; restored to wrong Pod/PVC.
 
-**Bằng chứng:** timestamp, source hash trước/sau copy, backup hash, Pod/PVC UID, file size và dữ liệu mẫu.
+**Evidence:** timestamps, pre/post-copy source hashes, backup hash, Pod/PVC UIDs, file sizes, and sample contents.
 
-**Xử lý:** dừng mở traffic, lập checkpoint mới an toàn, copy lại vào môi trường cô lập rồi đối chiếu. Không chỉnh tay dữ liệu để “đạt checksum”.
+**Action:** block traffic cutover, capture a safe new checkpoint, re-copy into an isolated environment, and reconcile. Never hand-edit data to "make checksums match."
 
-### Tình huống C: File đúng nhưng ứng dụng không Ready
+### Scenario C: File Matches Yet Application Not Ready
 
-**Quan sát:** `sha256sum` trùng, Pod Running nhưng readiness fail, Service không có endpoint Ready.
+**Observation:** `sha256sum` matches, Pod Running, yet readiness fails and Service lacks Ready endpoints.
 
-**Nguyên nhân:** image không khớp, config format khác, HTTP port/health path sai, file permission, thiếu Secret, CNI/network policy hoặc dependency chưa sẵn sàng.
+**Possible causes:** mismatched image, altered config format, wrong HTTP port/health path, file permissions, missing Secret, CNI/network policy, or unready dependency.
 
-**Bằng chứng:** `describe pod`, readiness probe Events, logs, ConfigMap hash, file mode, Service/EndpointSlice.
+**Evidence:** `describe pod`, readiness probe Events, logs, ConfigMap hash, file modes, Service/EndpointSlice.
 
-**Xử lý:** sửa cấu hình/dependency theo source-of-truth, không tắt readiness chỉ để công bố “restore thành công”.
+**Action:** align config/dependencies with source of truth—never disable readiness just to claim "restore succeeded."
 
-### Tình huống D: Đã restore DB nhưng schema/role không tương thích
+### Scenario D: DB Restored Yet Schema/Roles Incompatible
 
-**Quan sát:** Dữ liệu có nhưng ứng dụng báo lỗi SQL table/extension/permission.
+**Observation:** Data exists, yet app throws SQL table/extension/permission errors.
 
-**Nguyên nhân:** app version khác schema backup; global roles/grants/extension không có; DB restore chạy thiếu bước; migration chưa được áp hoặc áp sai thứ tự.
+**Possible causes:** app version mismatches backed-up schema; missing global roles/grants/extensions; incomplete DB restore step; missing or misordered migrations.
 
-**Bằng chứng:** schema migration history, DB roles/extensions, restored tables, app startup logs, query mẫu trong sandbox.
+**Evidence:** schema migration history, DB roles/extensions, restored tables, app startup logs, sample sandbox queries.
 
-**Xử lý:** dựng bản app tương thích recovery point hoặc chạy migration an toàn có kế hoạch; bổ sung backup globals/IaC/roles. Không tự sửa DB production trong khi còn chưa biết điểm khôi phục.
+**Action:** deploy the app version matching the recovery point or run planned safe migrations; include globals/IaC/roles in backups. Never hot-patch production DBs before verifying the recovery point.
 
-### Tình huống E: Restore ConfigMap đúng nhưng Secret cũ không sử dụng được
+### Scenario E: ConfigMap Restored Yet Old Secrets Fail
 
-**Quan sát:** Pod không connect DB/Redis sau restore vào cluster/region khác, dù Deployment và ConfigMap đúng.
+**Observation:** Pods fail connecting to DB/Redis after restoring into another cluster/region despite matching Deployment and ConfigMap.
 
-**Nguyên nhân:** Secret không được backup theo chính sách, KMS key không mở được, workload identity/IAM khác, certificate/CA trust đổi hoặc credential đã rotate.
+**Possible causes:** Secrets excluded from backup per policy, inaccessible KMS key, different workload identity/IAM, changed CA/certificates, or rotated credentials.
 
-**Bằng chứng:** Pod Events như `CreateContainerConfigError`, secret reference, credential lifecycle, audit log, IAM/KMS errors đã che thông tin nhạy cảm.
+**Evidence:** Pod Events like `CreateContainerConfigError`, secret references, credential lifecycles, audit logs, redacted IAM/KMS errors.
 
-**Xử lý:** khôi phục/rotate credential qua secret manager hợp lệ, cập nhật tham chiếu và quyền, thử kết nối. Không xuất private key rõ chữ vào repo hay trao quyền admin rộng để bypass.
+**Action:** restore/rotate credentials via an approved secret manager, update references and permissions, and re-test connectivity. Never put plaintext private keys in repos or grant broad admin access to bypass.
 
-### Tình huống F: Backup tool báo thành công nhưng không có bytes PV
+### Scenario F: Backup Tool Reports Success Yet No PV Bytes Exist
 
-**Quan sát:** Velero hoặc công cụ tương đương báo backup Completed, restore được Deployment/PVC object nhưng Pod đọc file bị rỗng hoặc volume mới khác dữ liệu.
+**Observation:** Velero or similar tool reports Completed and restores Deployment/PVC objects, yet Pods find empty files or mismatched data.
 
-**Nguyên nhân:** backup loại resource nhưng không cấu hình CSI snapshot/FSB, storage provider không hỗ trợ, skip volumes hoặc snapshot data không được chuyển sang môi trường đích.
+**Possible causes:** backup captured API resources without CSI snapshots/FSB enabled, unsupported storage provider, skipped volumes, or snapshot data not transferred to target environment.
 
-**Bằng chứng:** Backup details/logs, volume backup objects/artifacts, backup location, PV/CSI mapping, restore log.
+**Evidence:** Backup details/logs, volume backup objects/artifacts, backup location, PV/CSI mapping, restore logs.
 
-**Xử lý:** xác định cơ chế bảo vệ volume phù hợp, thực hiện restore test lại trong sandbox. Không đánh đồng “resource metadata backed up” với “application data backed up”.
+**Action:** configure proper volume protection and re-run restore tests in a sandbox. Never equate "API metadata backed up" with "application data backed up."
 
-### Tình huống G: Hai PVC trỏ cùng volume hoặc writer cũ chưa dừng
+### Scenario G: Two PVCs Point to Same Volume or Old Writer Still Active
 
-**Quan sát:** Khi khôi phục StatefulSet, Node cũ `Unknown`, volume chưa detach, Pod mới báo `Multi-Attach` hoặc có dấu hiệu hai nơi cùng ghi.
+**Observation:** While restoring a StatefulSet, old Node turns `Unknown`, volume fails to detach, and new Pod reports `Multi-Attach` or split-brain writes appear.
 
-**Nguyên nhân:** process cũ vẫn hoạt động, storage topology/attach state chưa giải quyết, thao tác force deletion đã bỏ qua xác nhận thực tế.
+**Possible causes:** old process still running, unresolved storage attach state, or force deletion bypassed confirmation.
 
-**Bằng chứng:** Node/PVC/PV/VolumeAttachment, backend storage, Pod deletion timestamp, fencing/quorum và nhật ký ứng dụng.
+**Evidence:** Node/PVC/PV/VolumeAttachment, storage backend state, Pod deletion timestamps, fencing/quorum, and app logs.
 
-**Xử lý:** **dừng thao tác ghi**, bảo vệ dữ liệu và thực hiện fencing/restore theo runbook stateful. Không force detach, xóa VolumeAttachment hay format filesystem để vượt lỗi.
+**Action:** **halt writes**, protect data, and follow stateful fencing/restore runbooks. Never force-detach, delete `VolumeAttachment`, or format filesystems to clear errors.
 
-### Tình huống H: GitOps liên tục đảo thay đổi khôi phục
+### Scenario H: GitOps Continuously Reverts Restore Edits
 
-**Quan sát:** Đã sửa ConfigMap trực tiếp cho app đọc được dữ liệu nhưng Argo CD/Flux ghi đè lại, hoặc Helm nâng cấp lần sau đưa version cũ về.
+**Observation:** Direct ConfigMap edits fixed app reads until Argo CD/Flux overwrote them, or the next Helm upgrade restored old values.
 
-**Nguyên nhân:** live edit không khớp source-of-truth; pipeline/chính sách prune/reconcile đang quản lý tài nguyên.
+**Possible causes:** live edits diverged from source of truth; pipeline/reconcile/prune policies govern the resources.
 
-**Bằng chứng:** Application/Kustomization/HelmRelease status, Git revision, drift/diff và ownership annotation/label.
+**Evidence:** Application/Kustomization/HelmRelease status, Git revision, drift/diff, and ownership annotations/labels.
 
-**Xử lý:** chỉnh cấu hình ở nguồn có thẩm quyền, phê duyệt apply/roll-forward theo quy trình. Không tắt GitOps tùy tiện hoặc liên tục `kubectl edit` để giành quyền với controller.
+**Action:** update configuration in the authoritative source and roll forward through approved pipelines. Never disable GitOps arbitrarily or fight controllers with repeated `kubectl edit`.
 
-### Tình huống I: Snapshot có ReadyToUse nhưng restore DB thất bại
+### Scenario I: Snapshot `readyToUse=true` Yet DB Restore Fails
 
-**Quan sát:** VolumeSnapshot `readyToUse=true`; Pod đích mount được nhưng DB cần WAL recovery, table inconsistent hoặc checksum không hợp lệ.
+**Observation:** VolumeSnapshot `readyToUse=true`; target Pod mounts it, yet DB requires WAL recovery, reports inconsistent tables, or fails checksums.
 
-**Nguyên nhân:** block snapshot crash-consistent nhưng workload đang ghi nhiều volume hoặc thiếu log cần phục hồi transaction.
+**Possible causes:** crash-consistent block snapshots taken while workload wrote across multiple volumes or lacked WAL logs needed for transactional recovery.
 
-**Bằng chứng:** snapshot time, DB WAL/redo logs, DB consistency check, bản backup đa-volume, dữ liệu mẫu sau restore.
+**Evidence:** snapshot timestamps, DB WAL/redo logs, DB consistency checks, multi-volume backups, post-restore sample data.
 
-**Xử lý:** dùng database-aware backup, checkpoint, snapshot coordination hoặc PITR phù hợp; test trên môi trường độc lập. Không tuyên bố RPO/RTO đạt chỉ nhờ status snapshot.
+**Action:** use database-aware backups, checkpoints, coordinated snapshots, or PITR; test in isolated environments. Never claim RPO/RTO compliance solely from snapshot status.
 
-## 14. RTO/RPO, bảo mật, tự động hóa và ghi nhận bằng chứng
+## 14. RTO/RPO, Security, Automation, and Evidence Recording
 
-### 14.1. Đo RTO thật qua mốc có thể đối chiếu
+### 14.1. Measuring Real RTO Through Verifiable Milestones
 
 ```text
-T0 = bắt đầu thủ tục restore/được quyết định khôi phục
-T1 = nền tảng/namespace/CSI/Secret sẵn sàng
-T2 = dữ liệu được restore và checksum/DB consistency đạt
-T3 = ứng dụng Ready và Service có endpoint
-T4 = smoke test nghiệp vụ từ client đại diện thành công
-RTO measured = T4 - T0
+T0 = restore procedure begins / decision to recover made
+T1 = platform/namespace/CSI/Secrets ready
+T2 = data restored and checksum/DB consistency verified
+T3 = application Ready and Service has endpoints
+T4 = representative client business smoke test passes
+Measured RTO = T4 - T0
 ```
 
-**Không** lấy `T2 - T0` làm RTO của toàn dịch vụ nếu dữ liệu đã restore nhưng ứng dụng chưa thể phục vụ. RTO có thể phải cộng thời gian phê duyệt/chuyển tuyến, DNS TTL, warm cache, replication catch-up hoặc dữ liệu từ các hệ thống khác theo SLO thực tế.
+**Never** report `T2 - T0` as full service RTO when data is restored yet the app cannot serve. Real RTO may also include approval/cutover time, DNS TTLs, cache warming, replication catch-up, or syncing external systems per real SLOs.
 
-### 14.2. RPO phải tính cả những gì mất sau checkpoint
+### 14.2. RPO Must Account for Changes Lost After Checkpoint
 
-Nếu recovery point được chụp lúc `09:00` và sự cố xảy ra lúc `09:45`, việc khôi phục đúng dữ liệu `09:00` cho thấy có thể mất các thay đổi trong 45 phút, **nếu không có WAL/replication/log hoặc nguồn đồng bộ bổ sung**. Với hệ thống thanh toán hoặc queue, cần kiểm tra:
+If a recovery point was taken at `09:00` and an incident occurs at `09:45`, restoring `09:00` data loses up to 45 minutes of changes **unless WAL/replication/logs or replay sources exist**. For payment or queue systems, check:
 
-- Transaction nào đã commit trước/sau checkpoint.
-- Sự kiện/message đã được publish/ack nhưng dữ liệu phục hồi chưa có.
-- Idempotency key và outbox có được restore đồng bộ với business state không.
-- Cần reconciliation với hệ thống ngoài để tránh gửi lại thanh toán/email hoặc mất tác vụ.
-- Có thể dùng PITR đến mốc cụ thể hoặc cần giải pháp RPO thấp hơn không.
+- Which transactions committed before vs. after the checkpoint.
+- Events/messages published/acked yet missing from restored state.
+- Whether idempotency keys and outboxes restored consistently with business state.
+- Whether external reconciliation is required to avoid duplicate payments/emails or dropped tasks.
+- Whether PITR to a specific timestamp is possible or tighter RPO solutions are required.
 
-RPO không chỉ là chu kỳ CronJob backup; phải đo **điểm dữ liệu cuối thực sự có thể phục hồi** và sai khác nghiệp vụ sau khôi phục.
+RPO is not simply the CronJob backup period; measure the **actual latest recoverable data point** and post-restore business discrepancy.
 
-### 14.3. Bảo vệ kho backup
+### 14.3. Protecting Backup Repositories
 
-- Mã hóa dữ liệu backup, key và credential; tách quyền người tạo backup và người có thể restore vào production.
-- Dùng kho backup có retention/immutability khi chính sách yêu cầu để giảm rủi ro bị xóa/mã hóa bởi ransomware.
-- Không dựa vào duy nhất PVC cùng cluster hoặc snapshot cùng zone nếu mục tiêu là chịu mất cả vùng.
-- Định kỳ kiểm tra backup artifact, thời hạn lưu, khả năng giải mã và trạng thái KMS/secret store.
-- Ghi audit ai đã đọc/restore, vào môi trường nào và data classification của bản sao.
-- Với restore vào sandbox, giới hạn egress, email/webhook/payment để ứng dụng không phát **side effect thật** từ dữ liệu được khôi phục.
+- Encrypt backup data, keys, and credentials; separate permissions between backup creators and production restore operators.
+- Use immutable/retention-locked backup storage where required by policy to reduce ransomware deletion/encryption risks.
+- Never rely solely on PVCs in the same cluster or snapshots in the same zone if resilience against zone/cluster loss is required.
+- Periodically audit backup artifacts, retention windows, decryption, and KMS/secret store health.
+- Audit who read/restored backups, into which environment, and under what data classification.
+- When restoring real data into sandboxes, isolate egress, email/webhooks/payments so restored apps cannot emit **real external side effects**.
 
-Một bản restore database thật ở staging có thể chứa thông tin cá nhân/production secrets; phải có chính sách masking, phân quyền và mạng cô lập. Bài lab sử dụng dữ liệu giả để tránh nguy cơ đó.
+Restoring a real database into staging can expose PII and production secrets; enforce masking, RBAC, and network isolation. This lab uses dummy data to avoid those risks.
 
-### 14.4. Automation nên tách backup success và restore verification
+### 14.4. Automation Should Separate Backup Success from Restore Verification
 
-Một pipeline vận hành trưởng thành cần hai loại tín hiệu:
+A mature operational pipeline needs two independent signals:
 
-1. **Backup job succeeded:** lịch, artifact, dung lượng, lỗi/warning, encryption và retention.
-2. **Restore test passed:** có thể dựng môi trường mới, dữ liệu/config đúng, app Ready, smoke test đạt, thời gian trong ngưỡng.
+1. **Backup job succeeded:** schedule, artifacts, sizes, errors/warnings, encryption, and retention.
+2. **Restore test passed:** new environment provisioned, data/config accurate, app Ready, smoke tests passing, and duration within threshold.
 
-Nếu không có bài restore test gần đây, không nên đánh dấu hệ thống “DR validated” dù mọi backup job đều xanh. Lịch thử nghiệm cần phù hợp mức độ quan trọng của dịch vụ và thay đổi schema/provider/CSI/CRD.
+Without recent restore verification, never mark a system "DR validated" even if every backup job is green. Schedule restore drills commensurate with service criticality and schema/provider/CSI/CRD changes.
 
-### 14.5. Mẫu báo cáo thực hành
+### 14.5. Lab Report Template
 
 ```text
-LAB NAME: Sao lưu, phục hồi thử và đối chiếu dữ liệu cùng cấu hình
+LAB NAME: Backing Up, Test-Restoring, and Reconciling Data and Configuration
 CLUSTER CONTEXT: <context>
 SOURCE NS: backup-lab-src
 RESTORE NS: backup-lab-dr
@@ -1037,13 +1037,13 @@ OWNER / APPROVER: <person or team>
 FINAL: PASS | FAIL | INCOMPLETE
 ```
 
-**PASS** chỉ dùng khi tất cả tiêu chí **thuộc phạm vi lab đã công bố** đạt. Không tự biến kết quả lab file-level thành bằng chứng “production multi-region DR đạt RPO bằng 0”.
+Mark **PASS** only when every criterion **within the stated lab scope** succeeds. Never stretch a single-cluster file-level lab result into "production multi-region DR with zero RPO verified."
 
-## 15. Dọn lab mà không vô tình xóa dữ liệu cần giữ
+## 15. Cleaning Up Without Accidentally Deleting Needed Data
 
-Trước khi cleanup, lưu report và artifact backup theo quy định; nếu cần giữ lab để phân tích, không xóa. Vì manifest dùng PVC có thể có StorageClass reclaim policy `Delete`, **xóa Namespace/PVC có thể xóa cả backend volume**. Chỉ dọn đúng namespace lab sau khi chắc chắn không có workload dùng dữ liệu thật.
+Before cleaning up, save reports and backup artifacts per policy; if keeping the lab for further analysis, do not delete. Because manifests create PVCs whose StorageClass may enforce reclaim policy `Delete`, **deleting Namespaces/PVCs can erase backend volumes**. Clean up the two lab namespaces only after confirming no real workload data exists.
 
-### 15.1. Preflight cleanup
+### 15.1. Cleanup Preflight
 
 ```bash
 kubectl config current-context
@@ -1057,57 +1057,57 @@ kubectl -n backup-lab-dr get pvc lab-data \
   -o jsonpath='{.metadata.uid}{" "}{.spec.volumeName}{"\n"}'
 ```
 
-Nếu có VolumeSnapshot, backup tool, external DNS/IAM hoặc tài nguyên cluster-scoped do lab tạo, phải có danh sách riêng và quy tắc cleanup tương ứng; **đừng** nghĩ xóa Namespace luôn dọn toàn bộ tài nguyên bên ngoài hoặc bản snapshot còn giữ ở backend.
+If VolumeSnapshots, backup tool objects, external DNS/IAM, or cluster-scoped lab resources exist, maintain a separate list and cleanup rules; **never** assume deleting a Namespace removes external resources or backend snapshots.
 
-### 15.2. Cleanup có điều kiện
+### 15.2. Conditional Cleanup
 
-Lệnh sau **xóa toàn bộ tài nguyên namespaced trong hai namespace lab**, bao gồm PVC và có khả năng backend volume. Chỉ chạy sau khi kiểm tra hai namespace này được tạo riêng cho bài lab và không chứa dữ liệu quan trọng:
+The commands below **delete all namespaced resources in both lab namespaces**, including PVCs and potentially backend volumes. Run only after verifying both namespaces were created exclusively for this lab and hold no important data:
 
 ```bash
-# DESTRUCTIVE: chỉ thực hiện sau khi xác minh tên/context
-# và đã lưu report/artifact cần giữ.
+# DESTRUCTIVE: run only after verifying names/context
+# and saving any reports/artifacts to keep.
 kubectl delete namespace backup-lab-dr
 kubectl delete namespace backup-lab-src
 ```
 
-Không đưa lệnh cleanup này vào CI tự chạy trên cluster chia sẻ mà không có guardrail và approval. Nếu namespace có finalizer/PVC Terminating, điều tra owner/CSI/backend; không gỡ finalizer hoặc force delete chỉ để “dọn cho sạch”.
+Never put this cleanup blindly into automated CI on shared clusters without guardrails and approvals. If a namespace sticks in `Terminating` with finalizers/PVCs, investigate owner/CSI/backend—never strip finalizers or force-delete just to "make it clean."
 
-## 16. Tổng kết và câu hỏi tự kiểm tra
+## 16. Summary and Self-Check Questions
 
-### 16.1. Những điều không được quên
+### 16.1. Things Never to Forget
 
-| Khẳng định | Sự thật cần xác minh |
+| Claim | Reality to verify |
 | --- | --- |
-| “Tôi đã backup Deployment.” | Bạn có manifest, nhưng chưa chắc có dữ liệu PVC/DB |
-| “PVC đã Bound trong bản restore.” | Volume đã được gắn logic, nhưng chưa chắc chứa đúng bytes |
-| “Snapshot readyToUse=true.” | Snapshot được tạo, nhưng cần thử mount/restore và kiểm tra dữ liệu |
-| “Helm/GitOps đã Synced.” | Desired state khớp, chưa chứng minh app/business state hoạt động |
-| “Pod Ready và Service có ClusterIP.” | Cần test request theo đường sử dụng thực tế |
-| “File backup và file nguồn có cùng kích thước.” | Cần checksum/semantic validation |
-| “Tôi restore được sang namespace khác.” | Tốt cho lab, nhưng chưa chứng minh chịu mất cluster/zone/region |
-| “Backup mỗi giờ nghĩa là RPO 1 giờ luôn đạt.” | Phải tính artifact hoàn tất, transaction/log/replication và điểm có thể restore |
-| “etcd backup bảo vệ cả database và cloud LB.” | etcd không thay thế backup backend storage và hạ tầng ngoài |
-| “Có file restore là không cần Secret/CA/IAM.” | Ứng dụng có thể không đọc được dữ liệu hoặc không khởi động được |
-| “Có checksum đúng là dữ liệu nghiệp vụ đúng.” | Cần schema, transaction, row counts/quorum và smoke test phù hợp |
-| “Dọn namespace lab không ảnh hưởng gì.” | PVC reclaim policy có thể xóa volume; phải xác minh đúng scope |
+| "I backed up the Deployment." | You have the manifest, not necessarily PVC/DB data |
+| "PVC is Bound in the restore environment." | A volume is logically attached, not guaranteed to hold the right bytes |
+| "Snapshot `readyToUse=true`." | Snapshot was created, yet mount/restore and data checks are still needed |
+| "Helm/GitOps shows Synced." | Desired state matches, not proof app/business state works |
+| "Pod Ready and Service has ClusterIP." | Live requests must still be tested along the real path |
+| "Backup and source files have identical size." | Checksums and semantic validation are still needed |
+| "I restored into another namespace." | Good for a lab, yet proves nothing about cluster/zone/region loss |
+| "Hourly backups guarantee a 1-hour RPO." | Must account for artifact completion, logs/replication, and actual restorable points |
+| "etcd backup protects databases and cloud LBs." | etcd does not replace storage backend or external infra backups |
+| "With restored files, Secrets/CA/IAM don't matter." | Apps may fail to start or decrypt/read data without them |
+| "Matching checksums mean business data is valid." | Schema, transactions, row counts/quorum, and smoke tests still apply |
+| "Deleting a lab namespace hurts nothing." | PVC reclaim policies can destroy volumes; verify exact scope first |
 
-### 16.2. Câu hỏi tự kiểm tra
+### 16.2. Self-Check Questions
 
-1. Phân biệt backup **manifest ConfigMap/Deployment** với backup **bytes trên PVC**. Vì sao phải có cả hai?
-2. Bản export `kubectl get deployment -o yaml` có những field nào không nên áp nguyên xi khi restore vào cluster khác?
-3. Trong lab, vì sao Pod đích có thể `Running` nhưng `Ready=False` trước khi copy `orders.csv`? Đó có phải lỗi không?
-4. Tại sao dùng `ReadWriteOnce` và cùng tên PVC ở hai namespace **chưa đủ** để chứng minh backend volume chắc chắn khác nhau?
-5. Hash SHA-256 của nguồn, backup và restore giống nhau chứng minh điều gì? Điều gì còn phải kiểm tra với database?
-6. Nếu StorageClass sử dụng `WaitForFirstConsumer`, gate “PVC Bound trước khi tạo Pod” có thể gây vòng chờ như thế nào?
-7. Khi dùng CSI VolumeSnapshot, `readyToUse=true` có tương đương backup application-consistent hoặc DR multi-region không? Vì sao?
-8. Một công cụ backup Kubernetes báo “Completed”, nhưng dữ liệu volume không xuất hiện ở bản restore. Bạn sẽ kiểm tra thành phần nào?
-9. Tại sao RTO phải đo tới khi smoke test nghiệp vụ thành công, không chỉ tới lúc restore job hoàn tất?
-10. Đối với PostgreSQL, backup logic cần đi kèm những cấu hình/role/extension hoặc WAL/PITR nào tùy mục tiêu?
-11. Vì sao restore database production sang staging cần cách ly egress để tránh gửi thanh toán/email thật?
-12. Nếu session/token/Secret không tương thích khi restore, những triệu chứng nào có thể xuất hiện dù file dữ liệu đúng?
-13. Khi người dùng sửa ConfigMap trực tiếp trong bản restore nhưng GitOps tiếp tục ghi đè, bạn nên sửa ở tầng nào?
-14. Lý do không nên xóa VolumeAttachment/finalizer hoặc force delete Pod StatefulSet để “giải quyết nhanh” lỗi restore là gì?
-15. Bạn sẽ ghi **chưa kiểm chứng** ở những mục nào nếu chỉ làm lab file-level trên cùng cluster mà chưa thử restore CSI, database hay cross-region?
-16. Hãy trình bày một recovery point gồm manifest revision, thời điểm, image, PVC ID, data hash, encryption context và người phụ trách để người khác có thể diễn tập lại.
+1. Distinguish backing up **ConfigMap/Deployment manifests** from backing up **PVC bytes**. Why are both required?
+2. Which fields in `kubectl get deployment -o yaml` should not be applied verbatim when restoring to another cluster?
+3. In this lab, why is the target Pod `Running` yet `Ready=False` prior to copying `orders.csv`? Is that a bug?
+4. Why are `ReadWriteOnce` and identical PVC names in two namespaces **insufficient** to prove backend volumes are distinct?
+5. What do matching SHA-256 hashes across source, backup, and restore prove? What additional checks apply to databases?
+6. Under a `WaitForFirstConsumer` StorageClass, how can gating on "PVC Bound before Pod creation" cause a deadlock?
+7. With CSI VolumeSnapshots, is `readyToUse=true` equivalent to an application-consistent backup or multi-region DR? Why?
+8. A Kubernetes backup tool reports "Completed," yet restored Pods see empty volumes. Which components do you inspect?
+9. Why must RTO be measured until business smoke tests succeed rather than when the restore job finishes?
+10. For PostgreSQL, what configurations/roles/extensions or WAL/PITR settings must accompany logical backups depending on goals?
+11. Why must restoring a production database into staging isolate egress to prevent real payments or emails?
+12. If sessions/tokens/Secrets are incompatible after restore, what symptoms appear even when data files match?
+13. When a user hot-edits a ConfigMap in the restore namespace and GitOps keeps reverting it, at which layer should the fix be made?
+14. Why is deleting `VolumeAttachment`/finalizers or force-deleting StatefulSet Pods a dangerous "quick fix" for restore errors?
+15. Which items must be marked **not tested** if you only ran a file-level same-cluster lab without CSI snapshots, real DBs, or cross-region restore?
+16. Draft a recovery point record containing manifest revision, timestamp, image, PVC ID, data hash, encryption context, and owner so someone else could repeat the drill.
 
-**Kết quả cần đạt:** người học không đồng nhất việc có bản backup với khả năng phục hồi. Một quy trình đúng phải bảo vệ **cấu hình có phiên bản, dữ liệu nhất quán, Secret/khóa và phụ thuộc ngoài cluster**; khôi phục vào môi trường cô lập; so sánh bằng checksum lẫn kiểm tra nghiệp vụ; chờ đúng điều kiện của controller/CSI và đo RPO/RTO thật. Kubernetes có thể dựng lại Pod từ trạng thái mong muốn, nhưng **chỉ bài phục hồi thử với bằng chứng dữ liệu và cấu hình đúng mới cho phép tin cậy vào kế hoạch khôi phục của dịch vụ**.
+**Target takeaway:** learners must never equate having a backup file with having recoverability. A proper workflow protects **versioned configuration, consistent data, Secrets/keys, and external dependencies**; restores into an isolated environment; verifies via checksums and business checks; waits on exact controller/CSI conditions; and measures real RPO/RTO. Kubernetes can rebuild Pods from desired state, yet **only a verified test restore proving accurate data and configuration earns trust in a service's recovery plan**.

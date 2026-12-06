@@ -1,114 +1,114 @@
-# Chuyển tác động nghiệp vụ thành yêu cầu phát hiện
+# Translating Business Impact into Detection Requirements
 
-Một cảnh báo vận hành có giá trị khi nó cho đội trực biết một hành trình quan trọng của người dùng đang bị ảnh hưởng và cần hành động vào lúc nào. Vì vậy, thiết kế cảnh báo nên bắt đầu từ hậu quả nghiệp vụ, sau đó mới chọn chỉ số, ngưỡng và cách thông báo. Nếu bắt đầu bằng một biểu đồ CPU hoặc một dòng log bất thường, đội vận hành có thể nhận được nhiều tín hiệu kỹ thuật nhưng vẫn bỏ lỡ sự cố mà người dùng đang gặp.
+An operational alert is valuable when it tells the on-call team that a critical user journey is impacted and when action is needed. Therefore, alert design should start from business consequences, then select metrics, thresholds, and notification methods. Starting with a CPU graph or an unusual log line can flood the operations team with technical signals while still missing incidents affecting users.
 
-Trong chiến lược cảnh báo vận hành, yêu cầu phát hiện là mô tả có thể kiểm chứng về tình huống cần được nhận biết: điều gì đang hỏng hoặc suy giảm, ai bị ảnh hưởng, mức độ ảnh hưởng nào cần chú ý, trong khoảng thời gian bao lâu và đội nào phải phản ứng. Yêu cầu này nối mục tiêu nghiệp vụ với tín hiệu sức khỏe dịch vụ, SLO, định tuyến và runbook.
+In an operational alerting strategy, a detection requirement is a verifiable description of the condition that needs to be recognized: what is broken or degraded, who is affected, what level of impact requires attention, over what timeframe, and which team must respond. This requirement connects business goals to service health signals, SLOs, routing, and runbooks.
 
-## 1. Bắt đầu từ hành trình và hậu quả đối với người dùng
+## 1. Start from the Journey and User Consequences
 
-Hãy chọn một hành trình người dùng hoặc một năng lực nghiệp vụ mà dịch vụ đang cung cấp, chẳng hạn đăng nhập, tìm kiếm, thanh toán, tạo đơn hàng, đồng bộ dữ liệu hay xử lý một lô công việc. Mô tả hành trình bằng ngôn ngữ người dùng trước khi gọi tên thành phần kỹ thuật.
+Choose a user journey or business capability provided by the service—such as login, search, payment, order creation, data synchronization, or batch processing. Describe the journey in user language before naming technical components.
 
-Với mỗi hành trình, trả lời các câu hỏi sau:
+For each journey, answer the following questions:
 
-- Người dùng đang cố hoàn thành việc gì?
-- Điều gì được xem là hoàn thành thành công, đúng và đủ nhanh?
-- Biểu hiện thất bại mà người dùng có thể nhận thấy là gì: không dùng được, bị từ chối, kết quả sai, dữ liệu cũ hay phải chờ quá lâu?
-- Những người dùng, giao dịch, khu vực hoặc kênh nào có thể bị ảnh hưởng?
-- Hậu quả tăng lên như thế nào nếu tình trạng kéo dài: giao dịch bị bỏ dở, công việc bị tồn đọng, dữ liệu mất tính kịp thời hay một quy trình quan trọng bị dừng?
-- Có cách khắc phục tạm thời nào cho người dùng hoặc đội vận hành không?
+- What is the user trying to accomplish?
+- What counts as completing successfully, accurately, and fast enough?
+- What failure symptoms can users observe: unavailability, rejections, incorrect results, stale data, or excessive waiting?
+- Which users, transactions, regions, or channels might be affected?
+- How do consequences escalate if the condition persists: abandoned transactions, backlogged work, stale data, or a halted critical process?
+- Is there any temporary workaround for users or the operations team?
 
-Không nên đồng nhất tác động với nguyên nhân. “Người dùng không thể hoàn tất thanh toán” là mô tả tác động. “Một pod dùng CPU cao” là một quan sát kỹ thuật có thể liên quan đến nguyên nhân. CPU cao có thể chưa gây ảnh hưởng; ngược lại, thanh toán có thể thất bại vì một nhà cung cấp bên ngoài dù CPU của dịch vụ vẫn bình thường. Cảnh báo chính cần phát hiện triệu chứng có ý nghĩa với người dùng. Tín hiệu nguyên nhân giúp chẩn đoán và có thể được đưa vào cùng thông báo dưới dạng ngữ cảnh.
+Do not conflate impact with cause. "Users cannot complete payment" describes impact. "A pod is using high CPU" is a technical observation that may relate to a cause. High CPU may not yet cause impact; conversely, payments can fail due to an external provider even while service CPU remains normal. Primary alerts should detect symptoms meaningful to users. Cause signals aid diagnosis and can be included in the same notification as context.
 
-Một mô tả tác động đủ tốt thường nêu được ba yếu tố: hành trình bị ảnh hưởng, biểu hiện suy giảm và phạm vi hoặc quy mô ảnh hưởng. Ví dụ: “Trong khu vực A, một tỷ lệ đáng kể yêu cầu thanh toán không thể hoàn tất trong nhiều phút” có thể được chuyển thành yêu cầu đo tỷ lệ thanh toán thành công theo khu vực và theo cửa sổ thời gian.
+A solid impact statement typically specifies three elements: the affected journey, the degradation symptom, and the scope or scale of impact. For example, "In region A, a significant share of payment requests fail to complete for several minutes" can be translated into a requirement measuring the payment success rate by region and time window.
 
-## 2. Chuyển tác động thành chỉ số có thể quan sát
+## 2. Translate Impact into Observable Indicators
 
-Sau khi xác định tác động, chọn một hoặc nhiều chỉ số mức dịch vụ (SLI) phản ánh trực tiếp kết quả mà người dùng nhận được. Mỗi SLI phải có định nghĩa rõ ràng về sự kiện được tính, tập yêu cầu đủ điều kiện và cách tính kết quả.
+After defining the impact, select one or more Service Level Indicators (SLIs) that directly reflect the outcome users experience. Each SLI must clearly define what events are counted, the eligible request set, and how the outcome is calculated.
 
-Các dạng SLI thường gặp:
+Common SLI types:
 
-| Loại trải nghiệm | Cách đo phù hợp | Điểm cần làm rõ |
+| Experience Type | Suitable Measurement | Points to Clarify |
 |---|---|---|
-| Khả dụng hoặc thành công | Số yêu cầu thành công chia cho tổng số yêu cầu đủ điều kiện | Định nghĩa thế nào là thành công; có tính lỗi do đầu vào không hợp lệ hay không |
-| Độ trễ | Phân vị độ trễ, ví dụ p95 hoặc p99 | Điểm bắt đầu và kết thúc phép đo; phân vị được tính trên cửa sổ nào |
-| Tính kịp thời | Tuổi của dữ liệu hoặc độ trễ từ lúc nhận đến lúc xử lý xong | Mốc thời gian nguồn, múi giờ và giới hạn chấp nhận được |
-| Tính đúng đắn | Tỷ lệ kết quả hợp lệ hoặc tỷ lệ đối soát thành công | Quy tắc xác định kết quả sai và thời điểm có thể xác nhận sai lệch |
-| Khả năng xử lý công việc | Tuổi của phần tử cũ nhất trong hàng đợi, độ trễ xử lý hoặc số công việc tồn | Tốc độ phát sinh, tốc độ xử lý và mức tồn đọng có thể chấp nhận |
+| Availability or success | Successful requests divided by total eligible requests | Definition of success; whether invalid-input errors are included |
+| Latency | Latency percentiles, such as p95 or p99 | Measurement start and end points; window over which the percentile is computed |
+| Timeliness / Freshness | Age of data or delay from receipt to completion | Source timestamp, time zone, and acceptable limit |
+| Correctness | Ratio of valid results or successful reconciliations | Rules defining incorrect results and when discrepancies can be confirmed |
+| Work processing capacity | Age of oldest item in queue, processing delay, or backlog size | Arrival rate, processing rate, and acceptable backlog level |
 
-Ví dụ với hành trình thanh toán, “dịch vụ trả HTTP 200” chưa đủ chứng minh giao dịch thành công. Một yêu cầu có thể được tiếp nhận nhưng giao dịch vẫn bị từ chối ở bước xác nhận với nhà cung cấp thanh toán. SLI nên đo kết quả cuối cùng mà nghiệp vụ coi là thành công, đồng thời có các SLI phụ cho từng bước để chẩn đoán.
+For a payment journey, "the service returns HTTP 200" is not enough to prove a transaction succeeded. A request may be accepted while the transaction is still rejected during confirmation with the payment provider. The SLI should measure the final outcome that the business considers successful, alongside sub-SLIs for individual steps to support diagnosis.
 
-Khi định nghĩa tỷ lệ, cần thống nhất tử số và mẫu số. Nếu đếm số lần gọi thay vì số giao dịch logic, retry có thể làm một giao dịch bị tính nhiều lần. Nếu loại bỏ một nhóm lỗi khỏi mẫu số, phải có lý do nghiệp vụ rõ ràng và áp dụng nhất quán. Không đưa mã người dùng, mã đơn hàng hoặc dữ liệu có độ phân biệt cao thành nhãn metric; dùng các chiều có giới hạn như khu vực, kênh hoặc loại kết quả để phân tích mà không làm bùng nổ số chuỗi thời gian.
+When defining ratios, agree on both numerator and denominator. Counting individual calls instead of logical transactions can cause retries to count a single transaction multiple times. Excluding a category of errors from the denominator requires a clear business justification applied consistently. Do not put user IDs, order IDs, or high-cardinality data into metric labels; use bounded dimensions such as region, channel, or outcome type to slice data without exploding time-series counts.
 
-Không phải chỉ số kỹ thuật nào cũng là SLI. CPU, bộ nhớ, số kết nối và độ dài hàng đợi thường là tín hiệu sức khỏe hoặc tín hiệu sớm. Chúng rất hữu ích khi có ngưỡng vận hành rõ ràng, nhưng chỉ nên đại diện cho tác động người dùng khi đã xác minh mối liên hệ đó. Một hệ thống có thể dùng CPU cao trong thời gian ngắn mà vẫn phục vụ tốt; một hệ thống khác có thể trả lỗi dù CPU thấp vì phụ thuộc bên ngoài bị gián đoạn.
+Not every technical metric is an SLI. CPU, memory, connection counts, and queue length are typically health signals or early indicators. They are very useful when paired with clear operational thresholds, but they should only represent user impact once that correlation is verified. A system may run at high CPU briefly while still serving well; another may return errors despite low CPU because an external dependency is disrupted.
 
-## 3. Đặt mức tác động và điều kiện cần phát hiện
+## 3. Set Impact Levels and Detection Conditions
 
-Một SLI chỉ trở thành yêu cầu phát hiện khi có điều kiện xác định lúc nào tình trạng đủ nghiêm trọng để cần chú ý. Hãy dùng SLO hiện có làm chuẩn nếu dịch vụ đã có SLO được thống nhất. SLO xác định mục tiêu trải nghiệm trong một khoảng thời gian; ngân sách lỗi cho biết mức suy giảm có thể chấp nhận trong khoảng đó.
+An SLI only becomes a detection requirement when paired with conditions specifying when the situation is severe enough to warrant attention. Use existing SLOs as a baseline if the service has agreed-upon SLOs. An SLO defines the experience target over a period; the error budget indicates how much degradation is acceptable within that period.
 
-Với SLO về tỷ lệ thành công, tỷ lệ yêu cầu lỗi cho phép bằng `1 - SLO`. Tốc độ tiêu thụ ngân sách lỗi (error budget burn rate) là tỷ lệ lỗi quan sát được chia cho tỷ lệ lỗi cho phép. Chẳng hạn, với SLO 99,9%, tỷ lệ lỗi cho phép là 0,1%. Nếu tỷ lệ lỗi quan sát được là 1,44%, burn rate là 14,4 lần. Burn rate cao kéo dài cho thấy dịch vụ đang tiêu thụ ngân sách lỗi nhanh và có thể cần phản ứng ngay cả khi tỷ lệ lỗi tuyệt đối thoạt nhìn có vẻ nhỏ.
+For a success-rate SLO, the allowed error ratio equals `1 - SLO`. The error budget burn rate is the observed error ratio divided by the allowed error ratio. For example, with a 99.9% SLO, the allowed error ratio is 0.1%. If the observed error ratio is 1.44%, the burn rate is 14.4x. A sustained high burn rate indicates the service is consuming its error budget rapidly and may require immediate response even if the absolute error rate looks small at first glance.
 
-Không nên đặt một ngưỡng duy nhất chỉ vì nó dễ cấu hình. Điều kiện phát hiện cần xét đồng thời:
+Do not pick a single threshold merely because it is easy to configure. Detection conditions should consider multiple factors simultaneously:
 
-- **Mức suy giảm:** tỷ lệ lỗi, độ trễ hoặc độ trễ xử lý đã vượt mức nào.
-- **Thời gian:** tình trạng kéo dài bao lâu; một đỉnh ngắn có cần gọi người trực hay chỉ cần ghi nhận.
-- **Phạm vi:** toàn dịch vụ, một khu vực, một nhóm khách hàng hay một luồng giao dịch.
-- **Lưu lượng:** có đủ mẫu để kết luận tỷ lệ đang xấu đi hay không.
-- **Mức khẩn cấp:** tốc độ tiêu thụ ngân sách lỗi và hậu quả nếu chậm phản ứng.
+- **Degradation level:** how far error rate, latency, or processing delay has exceeded acceptable bounds.
+- **Duration:** how long the condition persists; whether a brief spike needs to page the on-call engineer or merely be logged.
+- **Scope:** the entire service, a region, a customer segment, or a specific transaction flow.
+- **Traffic volume:** whether there are enough samples to conclude the rate is deteriorating.
+- **Urgency:** error budget burn rate and the consequences of delayed response.
 
-Với cảnh báo dựa trên SLO, có thể kết hợp cửa sổ ngắn và dài. Cửa sổ ngắn giúp xác nhận tình trạng vẫn đang diễn ra; cửa sổ dài giúp tránh phản ứng quá mức với một dao động tức thời. Ví dụ minh họa cho SLO có cửa sổ 30 ngày: burn rate 14,4 lần duy trì trong khoảng một giờ tương đương tiêu thụ xấp xỉ 2% ngân sách lỗi tháng; burn rate 6 lần trong sáu giờ tương đương khoảng 5%. Các cặp cửa sổ và ngưỡng thực tế phải được chọn theo SLO, mức độ quan trọng của hành trình và thời gian đội trực cần để xử lý.
+For SLO-based alerting, short and long windows can be combined. The short window confirms the condition is still active; the long window avoids overreacting to transient fluctuations. As an illustrative example for a 30-day SLO window: a 14.4x burn rate sustained over roughly one hour consumes about 2% of the monthly error budget; a 6x burn rate over six hours consumes about 5%. Actual window pairs and thresholds must be selected based on the SLO, journey criticality, and the time the on-call team needs to act.
 
-Nếu chưa có SLO, đừng tự tạo ra một con số rồi coi đó là cam kết. Hãy thống nhất ngưỡng tạm thời với chủ sở hữu nghiệp vụ và dịch vụ dựa trên hợp đồng, kỳ vọng người dùng, dữ liệu nền và hậu quả đã xác định. Ghi rõ đây là ngưỡng tạm thời, ai phê duyệt và khi nào cần xem xét lại để sau này có thể thay bằng SLO chính thức.
+If no SLO exists yet, do not invent a number and treat it as a commitment. Agree on a temporary threshold with the business and service owners based on contracts, user expectations, baseline data, and identified consequences. Document that it is a temporary threshold, who approved it, and when it should be reviewed so it can later be replaced by a formal SLO.
 
-Đối với dịch vụ ít lưu lượng, một lỗi đơn lẻ có thể làm tỷ lệ lỗi tăng đột biến. Có thể bổ sung điều kiện số lượng mẫu tối thiểu, theo dõi số lỗi tuyệt đối hoặc dùng tín hiệu tổng hợp trong khoảng thời gian dài hơn. Tuy nhiên, điều kiện mẫu tối thiểu không được che khuất một giao dịch rất quan trọng: nếu một giao dịch duy nhất có hậu quả lớn, hãy thiết kế cảnh báo riêng cho sự kiện đó.
+For low-traffic services, a single error can cause the error rate to spike sharply. You can add a minimum sample count condition, track absolute error counts, or use synthetic signals over longer periods. However, a minimum sample condition must never mask a critically important transaction: if a single transaction carries major consequences, design a dedicated alert for that event.
 
-## 4. Viết yêu cầu phát hiện đủ cụ thể để triển khai và kiểm thử
+## 4. Write Detection Requirements Specific Enough to Implement and Test
 
-Một yêu cầu phát hiện tốt có thể được một người khác triển khai mà không phải đoán ý người viết. Hãy ghi tối thiểu các thông tin sau:
+A good detection requirement can be implemented by someone else without guessing the author's intent. Document at least the following fields:
 
-| Thành phần | Nội dung cần xác định |
+| Element | Details to Define |
 |---|---|
-| Hành trình và tác động | Người dùng đang làm gì, biểu hiện suy giảm và hậu quả nghiệp vụ |
-| SLI và nguồn dữ liệu | Tên hoặc định nghĩa chỉ số, nguồn telemetry, tử số, mẫu số và bộ lọc |
-| Phạm vi đánh giá | Dịch vụ, khu vực, kênh hoặc phân đoạn được theo dõi |
-| Điều kiện kích hoạt | Ngưỡng, cửa sổ đánh giá, thời gian duy trì và điều kiện số lượng mẫu nếu cần |
-| Mức độ nghiêm trọng | Tác động và tốc độ cần phản ứng; tiêu chí phân biệt cảnh báo gọi người trực với cảnh báo cần xử lý trong giờ làm việc |
-| Chủ sở hữu và định tuyến | Đội chịu trách nhiệm, kênh nhận và đường chuyển cấp khi không có phản hồi |
-| Hành động mong đợi | Việc người nhận cần kiểm tra hoặc thực hiện đầu tiên |
-| Bằng chứng chẩn đoán | Dashboard, truy vấn, log, trace, liên kết triển khai hoặc phụ thuộc liên quan |
-| Điều kiện phục hồi | Khi nào cảnh báo được coi là đã giải quyết và cách tránh đóng/mở liên tục |
-| Kiểm thử | Cách tạo hoặc phát lại tình huống để xác nhận điều kiện và đường truyền cảnh báo |
+| Journey and impact | What users are doing, degradation symptoms, and business consequences |
+| SLI and data source | Metric name or definition, telemetry source, numerator, denominator, and filters |
+| Evaluation scope | Service, region, channel, or segment being monitored |
+| Trigger condition | Threshold, evaluation window, sustain duration, and sample-size condition if needed |
+| Severity | Impact and required response speed; criteria distinguishing paging alerts from business-hours alerts |
+| Owner and routing | Accountable team, receiving channel, and escalation path if unacknowledged |
+| Expected action | What the recipient should check or do first |
+| Diagnostic evidence | Relevant dashboards, queries, logs, traces, deployment links, or dependencies |
+| Recovery condition | When the alert is considered resolved and how to avoid flapping |
+| Testing | How to simulate or replay the scenario to verify the condition and alerting pipeline |
 
-Phân biệt rõ ba trạng thái: cảnh báo đang hoạt động, cảnh báo đã phục hồi và dữ liệu không đủ để đánh giá. Nếu hệ thống giám sát ngừng thu thập metric, biểu thức cảnh báo có thể không có dữ liệu và bị hiểu nhầm là bình thường. Hãy xác định cách xử lý trạng thái thiếu dữ liệu, đồng thời có tín hiệu giám sát chính đường truyền telemetry.
+Clearly distinguish three states: alert firing, alert recovered, and insufficient data to evaluate. If the monitoring system stops collecting metrics, an alert expression may lack data and be mistaken for normal. Define how missing-data states are handled, alongside signals monitoring the telemetry pipeline itself.
 
-Ngưỡng tĩnh phù hợp khi có giới hạn kỹ thuật hoặc nghiệp vụ ổn định. Ngưỡng theo đường cơ sở có thể hữu ích với lưu lượng biến động theo giờ hoặc ngày, nhưng cần kiểm soát mùa vụ và tránh để một giai đoạn bất thường kéo đường cơ sở đi theo. Trong cả hai trường hợp, nên kiểm tra ngưỡng bằng dữ liệu lịch sử và tình huống thực tế trước khi bật gửi thông báo đến người trực.
+Static thresholds work well when technical or business limits are stable. Baseline-based thresholds can help when traffic varies by hour or day, but seasonality must be controlled to prevent an abnormal period from dragging the baseline with it. In either case, validate thresholds against historical data and realistic scenarios before enabling notifications to on-call engineers.
 
-## 5. Xác định mức độ và người cần phản ứng
+## 5. Define Severity and Who Needs to Respond
 
-Mức độ cảnh báo nên phản ánh tác động và thời gian phản ứng cần thiết. Đội dự án có thể dùng tên như Critical, High, Warning hoặc các mức P1/P2, nhưng ý nghĩa phải được định nghĩa thống nhất trong tổ chức. Không gán mức nghiêm trọng chỉ dựa vào tên thành phần hoặc độ lớn của một chỉ số kỹ thuật.
+Alert severity should reflect impact and required response time. Teams may use names such as Critical, High, Warning, or P1/P2 levels, but their meaning must be consistently defined across the organization. Do not assign severity based solely on component names or the magnitude of a technical metric.
 
-Một cách phân loại thực tế là xem xét phạm vi người dùng bị ảnh hưởng, độ quan trọng của hành trình, mức suy giảm, thời gian kéo dài, tốc độ tiêu thụ ngân sách lỗi và khả năng có giải pháp tạm thời. Sự cố chặn toàn bộ hành trình thanh toán thường cần phản ứng nhanh hơn một mức tăng độ trễ nhỏ ở một chức năng phụ, dù cả hai đều có thể tạo ra metric bất thường.
+A practical classification considers affected user scope, journey criticality, degree of degradation, duration, error budget burn rate, and availability of workarounds. An incident blocking the entire payment journey generally requires faster action than a minor latency increase in a secondary feature, even though both produce abnormal metrics.
 
-Mỗi cảnh báo cần có một đội sở hữu rõ ràng. Định tuyến nên dựa trên trách nhiệm vận hành của dịch vụ hoặc hành trình, có quy tắc chuyển cấp nếu người nhận không phản hồi. Nếu nhiều tín hiệu xuất phát từ cùng một sự cố, grouping giúp gộp thông báo có liên quan. Inhibition có thể tạm ngăn cảnh báo phụ khi cảnh báo nguyên nhân hoặc sự cố cấp cao hơn đã hoạt động. Các quy tắc này cần được kiểm thử để tránh che mất một tác động độc lập.
+Every alert needs a clear owning team. Routing should follow operational responsibility for the service or journey, with escalation rules if recipients do not respond. When multiple signals stem from the same incident, grouping consolidates related notifications. Inhibition can suppress secondary alerts when a root-cause alert or higher-level incident is already firing. These rules must be tested to ensure they do not hide an independent impact.
 
-Chỉ gửi page khi cần một người can thiệp ngay. Tình trạng cần theo dõi hoặc xử lý trong giờ làm việc có thể được gửi thành ticket hay thông báo không đánh thức người trực. Một cảnh báo page phải trả lời được: người nhận cần làm gì ngay bây giờ? Nếu không có hành động cụ thể, hãy xem lại ngưỡng, mức độ hoặc loại thông báo.
+Only send a page when immediate human intervention is required. Issues that need monitoring or business-hours handling can be sent as tickets or non-waking notifications. A paging alert must answer: what does the recipient need to do right now? If there is no concrete action, revisit the threshold, severity, or notification type.
 
-Runbook cần bắt đầu từ triệu chứng mà cảnh báo mô tả. Nội dung tối thiểu gồm cách xác nhận tác động, dashboard và truy vấn cần mở, các phụ thuộc cần kiểm tra, bước giảm thiểu an toàn, điều kiện chuyển cấp và tiêu chí xác nhận phục hồi. Không nên chỉ đưa một danh sách lệnh mà không giải thích khi nào dùng hoặc kết quả nào cần tìm.
+A runbook should start from the symptom described by the alert. At minimum, it should include how to confirm impact, which dashboards and queries to open, which dependencies to check, safe mitigation steps, escalation criteria, and recovery verification criteria. Avoid providing just a list of commands without explaining when to use them or what results to look for.
 
-## 6. Ví dụ: phát hiện suy giảm hành trình thanh toán
+## 6. Example: Detecting Payment Journey Degradation
 
-Giả sử một nền tảng có hành trình thanh toán trực tuyến. Người dùng cần gửi yêu cầu thanh toán và nhận được xác nhận cuối cùng. Chủ sở hữu nghiệp vụ xác định rằng lỗi thanh toán kéo dài làm người dùng bỏ dở giao dịch và có thể tạo yêu cầu hỗ trợ. Dịch vụ đã thống nhất SLO tỷ lệ thanh toán thành công là 99,9% trong cửa sổ 30 ngày.
+Suppose a platform has an online payment journey. Users must submit a payment request and receive final confirmation. Business owners determine that prolonged payment failures cause users to abandon transactions and generate support tickets. The service has an agreed 99.9% payment success SLO over a 30-day window.
 
-**Bước 1 — Mô tả tác động.** Người dùng không hoàn tất được thanh toán. Yêu cầu phát hiện tập trung vào tỷ lệ giao dịch logic hoàn tất thành công, có thể phân tích theo khu vực hoặc kênh nếu các chiều này có ý nghĩa vận hành.
+**Step 1 — Describe the impact.** Users cannot complete payments. The detection requirement focuses on the ratio of logical transactions completing successfully, sliced by region or channel where those dimensions have operational meaning.
 
-**Bước 2 — Định nghĩa SLI.** Tử số là số lượt thanh toán đủ điều kiện đã nhận xác nhận thành công cuối cùng; mẫu số là tổng số lượt thanh toán đủ điều kiện đã bắt đầu. Quy tắc xử lý giao dịch bị hủy bởi người dùng, yêu cầu thử lại và phản hồi không xác định phải được thống nhất trước. Metric chỉ dùng nhãn có số lượng giá trị hữu hạn, chẳng hạn `outcome`, `region` và `channel`.
+**Step 2 — Define the SLI.** The numerator is eligible payment attempts that receive final success confirmation; the denominator is total eligible payment attempts initiated. Rules for handling user-canceled transactions, retries, and indeterminate responses must be agreed upon beforehand. Metrics only use bounded-cardinality labels such as `outcome`, `region`, and `channel`.
 
-**Bước 3 — Đặt điều kiện.** Tỷ lệ lỗi được tính từ tỷ lệ giao dịch không thành công. Burn rate được tính bằng tỷ lệ lỗi chia cho 0,1% ngân sách lỗi cho phép. Một ví dụ cảnh báo nhanh có thể yêu cầu burn rate vượt 14,4 lần trên cả cửa sổ 1 giờ và 5 phút. Với cửa sổ SLO 30 ngày, điều kiện này cho thấy ngân sách lỗi đang bị tiêu thụ rất nhanh. Đội dịch vụ cần xác nhận cặp ngưỡng và cửa sổ phù hợp với thời gian phản ứng thực tế trước khi đưa vào production.
+**Step 3 — Set conditions.** Error rate is derived from the failed transaction ratio. Burn rate equals error rate divided by the 0.1% allowed error budget. An example fast-burn alert might require the burn rate to exceed 14.4x across both 1-hour and 5-minute windows. With a 30-day SLO window, this indicates the error budget is being consumed very rapidly. The service team must verify the threshold and window pair against actual response times before deploying to production.
 
-**Bước 4 — Định tuyến và hành động.** Cảnh báo mức khẩn cấp cao được gửi đến đội sở hữu dịch vụ thanh toán và người trực hiện tại. Thông báo nêu tỷ lệ thành công, burn rate, khu vực hoặc kênh bị ảnh hưởng, lưu lượng mẫu, thời điểm bắt đầu và liên kết dashboard. Runbook hướng dẫn kiểm tra bước xác nhận cuối cùng, trạng thái nhà cung cấp thanh toán, thay đổi triển khai gần đây và cách giảm thiểu đã được phê duyệt.
+**Step 4 — Routing and action.** A high-urgency alert is sent to the payment service owning team and the active on-call responder. The notification states the success rate, burn rate, affected region or channel, sample traffic volume, start time, and dashboard link. The runbook guides checking the final confirmation step, payment provider status, recent deployment changes, and approved mitigations.
 
-**Bước 5 — Kiểm tra phục hồi.** Cảnh báo chỉ đóng khi điều kiện phục hồi được thỏa mãn theo cửa sổ đã định nghĩa và dữ liệu tiếp tục được thu thập. Đội trực xác nhận giao dịch thử nghiệm hoàn tất, tỷ lệ thành công trở lại mức chấp nhận được và không còn tồn đọng cần xử lý. Nếu metric biến mất, trạng thái đó phải được xử lý như vấn đề telemetry thay vì mặc định coi dịch vụ đã khỏe.
+**Step 5 — Verify recovery.** The alert closes only when recovery conditions are met over the defined window and data continues to arrive. The on-call responder confirms test transactions succeed, success rates return to acceptable levels, and no backlog remains to process. If metrics disappear, that state must be treated as a telemetry issue rather than assuming the service is healthy.
 
-Một biểu thức tỷ lệ thành công minh họa trong Prometheus có thể trông như sau; tên metric và nhãn cần thay bằng quy ước thực tế của dịch vụ:
+An illustrative success-rate expression in Prometheus might look like this; replace metric and label names with your service's conventions:
 
 ```promql
 sum(rate(checkout_attempts_total{outcome="success"}[5m]))
@@ -116,42 +116,42 @@ sum(rate(checkout_attempts_total{outcome="success"}[5m]))
 sum(rate(checkout_attempts_total[5m]))
 ```
 
-Biểu thức này chỉ có ý nghĩa nếu mỗi lần tăng counter tương ứng với một lượt thanh toán logic theo định nghĩa SLI. Nếu counter ghi nhận từng lần gọi hoặc retry, cần điều chỉnh instrumentation hoặc phép tính để tránh đếm trùng. Cũng cần có xử lý riêng cho trường hợp mẫu số bằng không và cảnh báo khi telemetry không được cập nhật.
+This expression is meaningful only if each counter increment corresponds to one logical payment attempt as defined by the SLI. If the counter records individual calls or retries, adjust instrumentation or the calculation to avoid double counting. Also handle zero-denominator cases and alert when telemetry stops updating.
 
-## 7. Kiểm thử yêu cầu trước khi bật cảnh báo
+## 7. Testing Requirements Before Enabling Alerts
 
-Đừng xem việc biểu thức truy vấn chạy được là bằng chứng cảnh báo đã sẵn sàng. Kiểm thử toàn bộ chuỗi từ dữ liệu đến người nhận:
+Do not treat a runnable query expression as proof that an alert is ready. Test the entire chain from data to recipient:
 
-1. **Kiểm tra định nghĩa:** đối chiếu tử số, mẫu số, bộ lọc và cách tính với nghiệp vụ; xác nhận retry, hủy và lỗi phụ thuộc được xử lý đúng.
-2. **Phát lại dữ liệu:** dùng dữ liệu lịch sử hoặc dữ liệu kiểm thử để xác nhận cảnh báo kích hoạt ở tình huống cần phát hiện và không kích hoạt ở dao động bình thường.
-3. **Thử tình huống biên:** lưu lượng thấp, không có lưu lượng, metric bị mất, một khu vực lỗi riêng, lỗi ngắn rồi tự phục hồi và lỗi kéo dài.
-4. **Kiểm tra thông báo:** xác nhận mức độ, nhãn, liên kết dashboard, đội nhận, grouping, inhibition và đường chuyển cấp.
-5. **Diễn tập runbook:** để một người trực có thể dùng thông tin trong cảnh báo để xác nhận tác động, chọn bước xử lý và biết lúc nào cần chuyển cấp.
-6. **Kiểm tra đóng cảnh báo:** xác nhận điều kiện phục hồi không quá nhạy gây chập chờn và không giữ cảnh báo mở sau khi sự cố đã kết thúc.
+1. **Verify definitions:** cross-check numerator, denominator, filters, and math against business logic; confirm retries, cancellations, and dependency errors are handled properly.
+2. **Replay data:** use historical or test data to verify the alert triggers on target incidents and stays silent during normal fluctuations.
+3. **Test edge cases:** low traffic, zero traffic, missing metrics, single-region failures, brief self-recovering errors, and sustained errors.
+4. **Verify notifications:** check severity, labels, dashboard links, receiving team, grouping, inhibition, and escalation paths.
+5. **Rehearse the runbook:** ensure an on-call responder can use the alert's information to verify impact, pick mitigation steps, and know when to escalate.
+6. **Test alert resolution:** verify recovery conditions are not overly sensitive (causing flapping) and do not leave alerts open after an incident ends.
 
-Sau khi triển khai, theo dõi chất lượng cảnh báo qua số lần page, tỷ lệ cảnh báo không cần hành động, cảnh báo bị bỏ qua, thời gian từ khi tác động bắt đầu đến khi được phát hiện và thời gian từ khi phát hiện đến khi có người phản ứng. Khi một cảnh báo thường xuyên không dẫn đến hành động, hãy xem lại định nghĩa tác động, chất lượng dữ liệu, ngưỡng và runbook. Khi một sự cố người dùng đã xảy ra nhưng không có cảnh báo, hãy tìm khoảng trống giữa hành trình, SLI và điều kiện kích hoạt.
+After deployment, track alert quality via page volume, non-actionable alert ratio, ignored alerts, time from impact start to detection, and time from detection to response. When an alert repeatedly leads to no action, review the impact definition, data quality, thresholds, and runbook. When a user-facing incident occurs without an alert, look for gaps between the journey, SLI, and trigger conditions.
 
-## 8. Mẫu mô tả yêu cầu phát hiện
+## 8. Detection Requirement Template
 
-Có thể dùng mẫu sau trong quá trình trao đổi giữa chủ sở hữu nghiệp vụ, đội phát triển và đội vận hành:
+The template below can be used during discussions among business owners, development teams, and operations teams:
 
 ```text
-Tên yêu cầu phát hiện:
-Hành trình nghiệp vụ:
-Tác động người dùng cần nhận biết:
-Phạm vi người dùng/giao dịch bị ảnh hưởng:
-SLI và định nghĩa phép đo:
-Nguồn telemetry và các chiều phân tích:
-SLO hoặc ngưỡng tạm thời đã được thống nhất:
-Điều kiện kích hoạt, cửa sổ và thời gian duy trì:
-Điều kiện lưu lượng tối thiểu và xử lý thiếu dữ liệu:
-Mức độ nghiêm trọng và thời gian phản ứng:
-Đội sở hữu, kênh định tuyến và đường chuyển cấp:
-Hành động đầu tiên và runbook:
-Dashboard/truy vấn/bằng chứng chẩn đoán:
-Điều kiện phục hồi:
-Kịch bản và kết quả kiểm thử:
-Người phê duyệt và ngày xem xét lại:
+Detection requirement name:
+Business journey:
+User impact to detect:
+Scope of affected users/transactions:
+SLI and measurement definition:
+Telemetry source and breakdown dimensions:
+Agreed SLO or temporary threshold:
+Trigger condition, window, and sustain duration:
+Minimum traffic condition and missing-data handling:
+Severity and response time:
+Owning team, routing channel, and escalation path:
+First action and runbook:
+Dashboards/queries/diagnostic evidence:
+Recovery condition:
+Test scenarios and results:
+Approver and review date:
 ```
 
-Trước khi chấp nhận một yêu cầu phát hiện, hãy kiểm tra rằng tác động được mô tả bằng ngôn ngữ nghiệp vụ; SLI đo đúng kết quả người dùng nhận được; ngưỡng và cửa sổ có căn cứ; người nhận có quyền và khả năng hành động; runbook có bước xử lý; và đường truyền cảnh báo đã được kiểm thử. Khi các yếu tố này rõ ràng, cảnh báo trở thành một cơ chế phát hiện sự cố có thể hành động, gắn với sức khỏe dịch vụ và mục tiêu trải nghiệm người dùng.
+Before accepting a detection requirement, verify that impact is described in business language; the SLI measures the actual outcome users receive; thresholds and windows are justified; recipients have authority and capability to act; the runbook provides actionable steps; and the alerting pipeline has been tested. When these elements are clear, alerts become an actionable incident detection mechanism tied to service health and user experience goals.

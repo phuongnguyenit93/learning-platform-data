@@ -1,49 +1,49 @@
-# Lập kế hoạch chuyển endpoint mà không làm gián đoạn công cụ build
+# Planning Endpoint Transitions Without Disrupting Build Tools
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một tổ chức đang dùng Sonatype Nexus Repository để phục vụ Maven, npm, Docker, NuGet, PyPI và các artifact nội bộ. Qua thời gian, nhiều pipeline và máy developer đã lưu URL repository trực tiếp, ví dụ hostname cũ, port riêng hoặc path của từng repository. Khi chuyển Nexus sang instance mới, thay đổi DNS, reverse proxy, domain hoặc repository layout, các client có thể đồng loạt lỗi resolve dependency hoặc publish artifact.
+An organization uses Sonatype Nexus Repository to serve Maven, npm, Docker, NuGet, PyPI, and internal artifacts. Over time, many pipelines and developer workstations have saved direct repository URLs—such as legacy hostnames, custom ports, or per-repository paths. When migrating Nexus to a new instance or changing DNS, reverse proxies, domains, or repository layouts, clients can simultaneously fail dependency resolution or artifact publishing.
 
-Bài toán không chỉ là đổi một URL. Nhóm vận hành phải chuyển toàn bộ đường đi từ consumer/producer tới repository mới, đồng thời giữ được:
-- Dependency resolution trong lúc hai hệ thống cùng tồn tại.
-- Publish vào đúng hosted repository.
-- Authentication, TLS và quyền truy cập.
-- Docker registry host/port hoặc subdomain routing.
-- Các endpoint Maven/npm/NuGet/PyPI/Raw đang được công cụ build sử dụng.
-- Cache và metadata của client.
-- Khả năng quay lại endpoint cũ nếu cutover gặp lỗi.
+The problem is not merely swapping one URL. Operations must transition the entire path from consumers/producers to the new repositories while preserving:
+- Dependency resolution while both systems coexist.
+- Publishing to the exact intended hosted repository.
+- Authentication, TLS, and access controls.
+- Docker registry host/port or subdomain routing.
+- Maven/npm/NuGet/PyPI/Raw endpoints used by build tools.
+- Client caches and metadata.
+- Ability to revert to the old endpoint if cutover fails.
 
-Bài học này hướng dẫn lập kế hoạch endpoint migration theo giai đoạn: kiểm kê client, thiết kế URL đích, chuẩn bị tương thích, chạy song song, chuyển traffic, giám sát và rollback. Mục tiêu là giữ endpoint công khai ổn định trong khi thay backend hoặc repository implementation phía sau.
+This lesson guides phased endpoint migration planning: inventorying clients, designing target URLs, preparing compatibility, running in parallel, shifting traffic, monitoring, and rolling back. The objective is keeping public endpoints stable while swapping the backend or repository implementation underneath.
 
-Bài thuộc chương **Nâng cấp và di chuyển** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **lập kế hoạch chuyển endpoint mà không làm gián đoạn công cụ build**.
+This lesson belongs to the **Upgrades and Migration** chapter in the module on operating Sonatype Nexus Repository for managing, distributing, and controlling artifacts in build/release pipelines. The direct focus is **planning endpoint transitions without disrupting build tools**.
 
-Sau bài này, bạn có thể:
-1. Phân biệt repository name/path, public endpoint, reverse proxy và backend URL.
-2. Kiểm kê endpoint trong Maven, Gradle, npm, Docker, NuGet, pip, CI và deploy manifests.
-3. Chọn stable hostname/path để giảm số client phải sửa khi backend thay đổi.
-4. Dùng group repository làm endpoint đọc thống nhất.
-5. Thiết kế coexistence giữa Nexus cũ và mới.
-6. Đánh giá các phương án migrate Nexus 2 sang Nexus 3, bao gồm proxy-on-demand.
-7. Kiểm tra DNS, TLS, authentication, network, path và repository format trước cutover.
-8. Chuyển từng nhóm consumer/producer bằng canary và rollout theo đợt.
-9. Xác minh download, publish, metadata, checksum và Docker registry behavior.
-10. Chuẩn bị rollback có điều kiện và tránh split-brain khi ghi vào hai hệ thống.
-11. Dùng Configuration API/Migrator đúng version và privilege.
-12. Hoàn tất decommission endpoint cũ chỉ sau khi có bằng chứng không còn consumer.
+After this lesson, you will be able to:
+1. Distinguish repository name/path, public endpoint, reverse proxy, and backend URL.
+2. Inventory endpoints across Maven, Gradle, npm, Docker, NuGet, pip, CI, and deployment manifests.
+3. Choose stable hostnames/paths to minimize client file edits when backends change.
+4. Use group repositories as unified read endpoints.
+5. Design coexistence between the old and new Nexus instances.
+6. Evaluate Nexus 2 to Nexus 3 migration options, including proxy-on-demand.
+7. Verify DNS, TLS, authentication, networking, paths, and repository formats prior to cutover.
+8. Transition consumer/producer groups via canary and wave rollouts.
+9. Verify downloads, publishing, metadata, checksums, and Docker registry behavior.
+10. Prepare conditional rollback and avoid split-brain writes across two systems.
+11. Use the Configuration API/Migrator with appropriate versions and privileges.
+12. Decommission old endpoints only after proving no consumers remain.
 
-> Đây là quy trình migration cho deployment tự quản lý. Tên miền, repository, port, DNS TTL và thời gian cutover là ví dụ. Cấu hình thực tế phụ thuộc Nexus version/edition, database, reverse proxy, client version và kiến trúc mạng. Không giả định mọi client đều theo redirect HTTP; phải kiểm tra từng package manager và Docker client.
+> This is a migration procedure for self-managed deployments. Domain names, repositories, ports, DNS TTLs, and cutover timelines are examples. Actual configurations depend on Nexus version/edition, database, reverse proxy, client versions, and network architecture. Never assume all clients follow HTTP redirects; test every package manager and Docker client.
 
-## 2. Xác định endpoint nào đang được sử dụng
+## 2. Identifying Which Endpoints Are Actively Used
 
-### 2.1. Phân biệt các lớp URL
+### 2.1. Distinguishing URL Layers
 
-Một client thường truy cập URL công khai như:
+A client typically accesses a public URL like:
 
 ~~~text
 https://repo.example.internal/repository/maven-public/
 ~~~
 
-Đường đi có thể gồm:
+The path may traverse:
 
 ~~~text
 Maven / npm / Docker / CI
@@ -61,23 +61,23 @@ Nexus backend
 repository name and format
 ~~~
 
-Các lớp cần kiểm kê:
+Layers to inventory:
 
-| Lớp | Ví dụ | Chủ sở hữu |
+| Layer | Example | Owner |
 | --- | --- | --- |
 | Client config | Maven mirror URL, npm registry | Dev/build team |
-| Public hostname | repo.example.internal | Platform/Network |
-| TLS certificate | SAN cho hostname | Security/PKI |
-| Reverse proxy path | /repository/ | Platform |
-| Nexus base URL | host:port/context path | Nexus operator |
-| Repository endpoint | maven-public, npm-all, docker-proxy | Nexus operator |
-| Backend instance | old Nexus/new Nexus | Platform |
+| Public hostname | `repo.example.internal` | Platform/Network |
+| TLS certificate | SAN for hostname | Security/PKI |
+| Reverse proxy path | `/repository/` | Platform |
+| Nexus base URL | `host:port/context path` | Nexus operator |
+| Repository endpoint | `maven-public`, `npm-all`, `docker-proxy` | Nexus operator |
+| Backend instance | old Nexus / new Nexus | Platform |
 
-Nếu client trỏ trực tiếp tới backend hostname:port, việc đổi server sẽ buộc sửa nhiều file. Một hostname ổn định qua reverse proxy hoặc load balancer giúp chuyển backend mà consumer không phải đổi URL.
+If clients point directly to `backend hostname:port`, changing servers forces edits across many files. A stable hostname fronted by a reverse proxy or load balancer lets you swap backends without changing consumer URLs.
 
-### 2.2. Repository name là một phần của endpoint
+### 2.2. Repository Name Is Part of the Endpoint
 
-Nexus dùng repository name trong URL công khai. Ví dụ:
+Nexus embeds the repository name in public URLs. For example:
 
 ~~~text
 /repository/maven-public
@@ -85,85 +85,85 @@ Nexus dùng repository name trong URL công khai. Ví dụ:
 /repository/docker-proxy
 ~~~
 
-Đổi tên repository có thể làm path thay đổi. Nếu client dùng repository URL trực tiếp, đổi tên là thay đổi API đối với client.
+Renaming a repository alters its path. If clients reference repository URLs directly, a rename is a breaking API change for clients.
 
-Tài liệu Sonatype mô tả Name là identifier dùng trong URL; URL là địa chỉ mà Maven và công cụ khác có thể truy cập. Vì vậy, khi migration cần quyết định rõ:
-- Giữ nguyên repository name và path.
-- Tạo group endpoint mới rồi migrate client.
-- Duy trì alias/route cũ ở reverse proxy trong giai đoạn chuyển.
-- Không để cùng path trỏ tới nội dung khác mà client không được thông báo.
+Sonatype documentation describes Name as the identifier used in URLs, where URL is the address accessible by Maven and other tools. During migration, decide explicitly to:
+- Preserve exact repository names and paths.
+- Create new group endpoints and migrate clients to them.
+- Maintain legacy aliases/routes at the reverse proxy during transition.
+- Never point the same path at different content without notifying clients.
 
-Nguồn: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
+Source: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
 
-### 2.3. Kiểm kê repository và endpoint
+### 2.3. Inventorying Repositories and Endpoints
 
-Lập bảng từ:
+Compile a table from:
 - Nexus repository catalog.
-- Maven settings.xml và pom.xml.
-- Gradle init scripts/build.gradle(.kts)/gradle.properties.
-- npm .npmrc/project config.
-- NuGet.Config.
-- pip.conf/requirements/index configuration.
-- Docker daemon/credential helper/compose/Helm values.
-- CI variables và reusable workflows.
-- Deployment manifests, Dockerfiles và automation scripts.
-- Developer bootstrap scripts, IDE settings và local cache config.
+- Maven `settings.xml` and `pom.xml`.
+- Gradle init scripts/`build.gradle(.kts)`/`gradle.properties`.
+- npm `.npmrc`/project configs.
+- `NuGet.Config`.
+- `pip.conf`/requirements/index configs.
+- Docker daemon/credential helpers/compose/Helm values.
+- CI variables and reusable workflows.
+- Deployment manifests, Dockerfiles, and automation scripts.
+- Developer bootstrap scripts, IDE settings, and local cache configs.
 
-Ghi cả endpoint trong source repo lẫn endpoint injected từ CI secret/variable group. Không đọc hoặc xuất giá trị secret vào inventory.
+Record endpoints in source repos as well as those injected from CI secret/variable groups. Never read or export raw secret values into the inventory.
 
-Mẫu inventory:
+Sample inventory:
 
-| Team/system | Format | Current URL | Intended URL | Auth | Owner | Status |
+| Team/System | Format | Current URL | Intended URL | Auth | Owner | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| billing-api CI | Maven | old URL | stable Maven group | Service token | Billing | Not tested |
-| web-ui CI | npm | old URL | stable npm group | Service token | Web | Not tested |
+| `billing-api` CI | Maven | old URL | stable Maven group | Service token | Billing | Not tested |
+| `web-ui` CI | npm | old URL | stable npm group | Service token | Web | Not tested |
 | platform deploy | Docker | old registry | stable registry host | Robot identity | Platform | Not tested |
 
-### 2.4. Tìm endpoint hard-coded và endpoint được sinh động
+### 2.4. Finding Hard-Coded and Dynamically Generated Endpoints
 
-Một số client cấu hình URL từ environment variable; số khác hard-code trong file. Tìm kiếm cả:
-- Hostname và IP cũ.
-- Port cũ.
-- Context path.
-- Repository name.
-- Docker registry host.
-- HTTP URL còn tồn tại.
-- URL trong shell script, pipeline template và build plugin.
+Some clients read URLs from environment variables; others hard-code them in files. Search for:
+- Legacy hostnames and IP addresses.
+- Legacy ports.
+- Context paths.
+- Repository names.
+- Docker registry hosts.
+- Any lingering plain HTTP URLs.
+- URLs inside shell scripts, pipeline templates, and build plugins.
 
-Không dựa riêng một lần search source code; các endpoint có thể tồn tại trong CI settings, secret stores, agent image, cache hoặc máy local không nằm trong Git.
+Do not rely on a single source-code search; endpoints may reside in CI settings, secret stores, agent images, caches, or local machines outside Git.
 
-## 3. Chọn kiến trúc endpoint đích
+## 3. Choosing Target Endpoint Architecture
 
-### 3.1. Giữ hostname ổn định
+### 3.1. Maintaining a Stable Hostname
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
   repo.example.internal -> nexus-old.internal:8081
 
-Sau:
+After:
   repo.example.internal -> load balancer -> nexus-new.internal
 ~~~
 
-Client vẫn truy cập cùng HTTPS hostname/path. DNS hoặc reverse proxy điều khiển backend. Đây là chiến lược giảm blast radius vì chỉ cần đổi routing ở một lớp tập trung, miễn là path/repository behavior tương thích.
+Clients continue accessing the same HTTPS hostname/path. DNS or the reverse proxy steers traffic to the backend. This reduces blast radius because routing changes occur at one centralized layer, provided paths and repository behaviors match.
 
-Điều kiện:
-- Public hostname không đổi.
-- Certificate hợp lệ cho hostname.
-- Reverse proxy giữ đúng Host header và forwarded headers.
-- Context path khớp.
-- Upload size, request timeout và streaming đủ cho artifact lớn.
-- Docker routing được hỗ trợ nếu có.
-- Nexus base URL/URL generation phù hợp với public endpoint.
+Prerequisites:
+- Public hostname remains unchanged.
+- Valid certificate covering the hostname.
+- Reverse proxy preserves `Host` and forwarded headers accurately.
+- Context paths match.
+- Upload sizes, request timeouts, and streaming accommodate large artifacts.
+- Docker routing is supported if used.
+- Nexus base URL/URL generation aligns with the public endpoint.
 
-Tài liệu: [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html).
+Reference: [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html).
 
-### 3.2. Group repository làm endpoint ổn định cho consumer
+### 3.2. Group Repositories as Stable Consumer Endpoints
 
-Sonatype khuyến nghị build server dùng group repository làm component registry. Group cung cấp một URL cho consumer; operator có thể thêm hoặc bỏ member mà không cần thay cấu hình client.
+Sonatype recommends build servers use group repositories as component registries. A group provides a single URL to consumers; operators can add or remove members without modifying client configs.
 
-Ví dụ:
+Example:
 
 ~~~text
 maven-public
@@ -172,31 +172,31 @@ maven-public
   - maven-central
 ~~~
 
-Consumer dùng:
+Consumers use:
 
 ~~~text
 https://repo.example.internal/repository/maven-public/
 ~~~
 
-Khi thêm hosted/proxy member vào group, consumer vẫn dùng URL cũ. Tuy nhiên:
-- Group member order quan trọng.
-- Nexus tìm component theo thứ tự member.
-- Hosted thường nên đứng trước proxy phù hợp để tránh request remote không cần thiết.
-- Group privilege chỉ áp dụng khi request đi qua group URL; direct member URL cần quyền riêng.
-- Group không hỗ trợ cho tất cả format; kiểm tra format support.
-- Không đưa repository candidate chưa duyệt vào production group.
+When adding hosted/proxy members to the group, consumers retain the same URL. However:
+- Group member ordering matters.
+- Nexus searches members in listed order.
+- Hosted repos should generally precede proxies as appropriate to avoid unnecessary remote requests.
+- Group privileges apply only to requests through the group URL; direct member URLs require their own privileges.
+- Groups are not supported for all formats; check format support.
+- Do not add unapproved candidate repositories to production groups.
 
-Nguồn: [Repository Types](https://help.sonatype.com/en/repository-types.html), [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html).
+Sources: [Repository Types](https://help.sonatype.com/en/repository-types.html), [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html).
 
-### 3.3. Tách read endpoint và publish endpoint
+### 3.3. Separating Read and Publish Endpoints
 
-Consumer và producer có nhu cầu khác:
-- Read endpoint thường là group.
-- Publish endpoint thường là hosted repository cụ thể.
-- Docker pull và push có thể dùng routing riêng.
-- Release và snapshot nên tách policy/version.
+Consumers and producers have different requirements:
+- Read endpoints are typically groups.
+- Publish endpoints are typically specific hosted repositories.
+- Docker pulls and pushes may use separate routing.
+- Releases and snapshots should separate policies/versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Read:
@@ -209,202 +209,202 @@ Publish snapshot:
   /repository/maven-snapshots/
 ~~~
 
-Không cấu hình publish vào group chỉ vì consumer đã dùng group URL. Kiểm tra writable repository setting nếu dùng Docker/npm group với khả năng route upload; không mặc định mọi group hỗ trợ publish.
+Do not configure publishing against a group merely because consumers read from the group URL. Verify writable repository settings if using Docker/npm groups with upload routing; never assume every group supports publishing.
 
-### 3.4. Reverse proxy và base path
+### 3.4. Reverse Proxy and Base Path
 
-Reverse proxy có thể:
+A reverse proxy can:
 - Terminate TLS.
-- Expose Nexus trên HTTPS 443.
-- Giữ hostname public.
-- Route vào Nexus backend port nội bộ.
-- Áp dụng allowlist, rate limit và access log.
-- Hỗ trợ HA/load balancing theo kiến trúc.
+- Expose Nexus on HTTPS 443.
+- Preserve the public hostname.
+- Route to an internal Nexus backend port.
+- Enforce allowlists, rate limits, and access logs.
+- Support HA/load balancing per architecture.
 
-Nếu Nexus được expose dưới base path khác, cấu hình base URL/context path phải tương ứng. Rewrite path sai có thể tạo redirect, absolute link hoặc download URL trỏ vào hostname/path nội bộ.
+If Nexus is exposed under a different base path, configure base URL/context path to match. Incorrect path rewrites can generate redirects, absolute links, or download URLs pointing to internal hostnames/paths.
 
-Không để reverse proxy remove các path segment repository hoặc REST API. Kiểm tra cả:
+Prevent the reverse proxy from stripping repository or REST API path segments. Test all of:
 - UI.
-- /repository/...
-- /service/rest/...
-- Blob download URL.
+- `/repository/...`
+- `/service/rest/...`
+- Blob download URLs.
 - Docker registry v2 endpoints.
-- Upload PUT/POST lớn.
+- Large PUT/POST uploads.
 
-### 3.5. DNS cutover hay proxy cutover?
+### 3.5. DNS Cutover vs. Proxy Cutover
 
-| Phương án | Ưu điểm | Rủi ro |
+| Approach | Advantages | Risks |
 | --- | --- | --- |
-| DNS alias đổi target | Đơn giản, ít hop | DNS cache/TTL và resolver propagation không đồng nhất |
-| Load balancer backend switch | Điều khiển tập trung, rollback nhanh | Cần health checks và connection draining |
-| Reverse proxy path routing | Có thể route endpoint cũ/mới song song | Rule phức tạp, cần kiểm soát Host/path |
-| Client config migration | Rõ ràng theo nhóm và dễ quan sát | Tốn effort sửa nhiều consumer |
-| HTTP redirect | Có thể hỗ trợ một số URL GET | Không bảo đảm với PUT/publish, Docker và mọi client |
+| DNS alias target switch | Simple, fewer hops | Inconsistent DNS caching/TTL and resolver propagation |
+| Load balancer backend switch | Centralized control, fast rollback | Requires health checks and connection draining |
+| Reverse proxy path routing | Can route old/new endpoints concurrently | Complex rules; requires tight Host/path control |
+| Client config migration | Explicit per group and observable | High effort editing many consumers |
+| HTTP redirects | May work for some GET URLs | Unreliable for PUT/publish, Docker, and many clients |
 
-Ưu tiên dùng DNS/LB/proxy cho endpoint ổn định khi kiến trúc cho phép. Không coi HTTP redirect là cơ chế migration chung cho mọi package manager.
+Prefer DNS/LB/proxy for stable endpoints when architecture allows. Do not treat HTTP redirects as a universal migration mechanism for all package managers.
 
-## 4. Chuẩn bị repository trên Nexus đích
+## 4. Preparing Repositories on the Target Nexus
 
-### 4.1. Repository name và format
+### 4.1. Repository Names and Formats
 
-Tạo repository đích với:
-- Cùng format hoặc format mapping đã được thiết kế.
-- Name/path tương thích nếu giữ nguyên client endpoint.
-- Type phù hợp (hosted/proxy/group).
-- Version policy phù hợp snapshot/release.
-- Deployment policy phù hợp publish.
-- Remote storage đúng cho proxy.
-- Cleanup policy và routing rules đúng.
-- Blob store đã sizing/backup.
-- Group member order đã review.
+Create target repositories with:
+- Matching formats or designed format mappings.
+- Compatible names/paths if preserving client endpoints.
+- Proper types (hosted/proxy/group).
+- Matching snapshot/release version policies.
+- Matching publish deployment policies.
+- Correct remote storage URLs for proxies.
+- Accurate cleanup policies and routing rules.
+- Sized and backed-up blob stores.
+- Reviewed group member ordering.
 
-Một repository có tên giống nhau chưa có nghĩa behavior giống nhau. Cần so cả policy, metadata, group members, cache age, remote URL, authentication và deployment policy.
+Two repositories sharing a name do not automatically share behavior. Compare policies, metadata, group members, cache ages, remote URLs, authentication, and deployment policies.
 
-### 4.2. Repository settings cần so sánh
+### 4.2. Repository Settings to Compare
 
-| Cấu hình | Điều cần xác minh |
+| Setting | What to Verify |
 | --- | --- |
-| Format/type | Client protocol có tương thích không? |
-| Name/path | Endpoint có giữ nguyên không? |
-| Group members/order | Có lấy cùng metadata/artifact không? |
-| Remote URL | Upstream có đúng host/namespace không? |
-| Version policy | Release/snapshot có tương thích không? |
-| Deployment policy | Upload và redeploy behavior có giống không? |
-| Authentication | Realm, service account/token và role |
-| Content selectors | Có chặn/cho phép cùng phạm vi không? |
-| Routing rules | Có giới hạn remote path không? |
-| Cleanup policy | Không xóa nhầm nội dung vừa import |
-| Blob store | Capacity, latency, backup và retention |
-| Docker connector/routing | Port/subdomain/HTTPS có đúng không? |
+| Format/type | Is the client protocol compatible? |
+| Name/path | Is the endpoint preserved? |
+| Group members/order | Does it serve identical metadata/artifacts? |
+| Remote URL | Does upstream use the right host/namespace? |
+| Version policy | Are release/snapshot rules compatible? |
+| Deployment policy | Do upload and redeploy behaviors match? |
+| Authentication | Realms, service accounts/tokens, and roles |
+| Content selectors | Do they block/permit the same scope? |
+| Routing rules | Are remote paths restricted identically? |
+| Cleanup policy | Does not prematurely purge freshly imported content |
+| Blob store | Capacity, latency, backups, and retention |
+| Docker connector/routing | Are ports/subdomains/HTTPS accurate? |
 
-Tài liệu: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
+Reference: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html).
 
-### 4.3. Cẩn trọng khi thay Remote Storage của npm proxy
+### 4.3. Caution When Changing npm Proxy Remote Storage
 
-Sonatype cảnh báo sau khi tạo npm proxy repository, không nên đổi remote server URL trên repository hiện có; việc đổi có thể dẫn tới 404 khi Nexus cố phục vụ dữ liệu đã cache. Nếu phải chuyển upstream, tạo proxy repository mới và điều chỉnh group member/client theo kế hoạch.
+Sonatype warns that after creating an npm proxy repository, you should not change the remote server URL on the existing repository; doing so can result in 404 errors when Nexus attempts to serve cached data. If changing upstream is necessary, create a new proxy repository and update group members/clients per plan.
 
-Trong migration endpoint, không gộp hai thay đổi rủi ro (đổi hostname public và đổi remote upstream) trong cùng một bước nếu không cần thiết. Tách thay đổi giúp xác định nguyên nhân khi request lỗi.
+During endpoint migration, avoid combining two risky changes (changing public hostname and changing remote upstream) in a single step unless necessary. Separating changes helps isolate root causes when requests fail.
 
-### 4.4. Cấu hình authentication và authorization
+### 4.4. Configuring Authentication and Authorization
 
-Trước cutover:
-- Tạo identity riêng cho consumer và publisher.
-- Cấp quyền read trên group consumer.
-- Cấp add/deploy trên hosted endpoint cho pipeline publish.
-- Kiểm tra quyền delete/edit/admin không bị cấp rộng.
-- Kiểm tra token/password mới trong secret manager.
-- Xác minh client auth scheme.
-- Kiểm tra anonymous policy nếu dùng.
+Before cutover:
+- Provision distinct identities for consumers and publishers.
+- Grant read privileges on the consumer group.
+- Grant add/deploy privileges on hosted endpoints for publishing pipelines.
+- Verify delete/edit/admin privileges are not over-provisioned.
+- Store new tokens/passwords in the secret manager.
+- Verify client auth schemes.
+- Check anonymous access policy if enabled.
 
-Không copy administrator password hoặc user token từ Nexus cũ sang client production chỉ để rút ngắn thời gian chuyển.
+Never copy administrator passwords or personal user tokens from the old Nexus into production clients just to speed up migration.
 
-## 5. Coexistence: chạy hai Nexus song song
+## 5. Coexistence: Running Two Nexus Instances in Parallel
 
-### 5.1. Vì sao cần giai đoạn song song?
+### 5.1. Why a Parallel Phase Is Needed
 
-Hai hệ thống chạy cùng lúc giúp:
-- Test repository đích với workload thật có kiểm soát.
-- Di chuyển client từng nhóm.
-- So sánh artifact, checksum, response và latency.
-- Giữ endpoint cũ làm phương án fallback.
-- Tránh chuyển toàn tổ chức trong một lần.
+Running both systems concurrently allows:
+- Testing target repositories under controlled real workloads.
+- Migrating clients in waves.
+- Comparing artifacts, checksums, responses, and latencies.
+- Retaining the old endpoint as a fallback.
+- Avoiding a big-bang cutover across the entire organization.
 
-Song song không có nghĩa mọi writer được tự do publish vào cả hai hệ thống. Nếu hai Nexus nhận writes độc lập, package cùng tọa độ có thể khác binary hoặc metadata. Cần chọn một source of truth cho mỗi repository/path.
+Running in parallel does not mean writers may freely publish to both systems. If two Nexus instances accept independent writes, packages at identical coordinates can diverge in binaries or metadata. Designate a single source of truth for every repository/path.
 
-### 5.2. Quy tắc single writer
+### 5.2. The Single-Writer Rule
 
-Trong giai đoạn migration:
-- Chỉ một Nexus nhận publish cho mỗi namespace/repository release.
-- Consumer có thể đọc cả source và target nếu group/proxy được thiết kế cẩn thận.
-- Nếu target proxy source, read có thể lazy-fetch từ source.
-- Nếu mirror dữ liệu, ghi rõ cutover freeze và delta sync.
-- Không dual-publish cùng tọa độ vào hai hosted repositories nếu không có quy trình xác minh digest.
+During migration:
+- Only one Nexus accepts publishes for any given release namespace/repository.
+- Consumers can read from both source and target if groups/proxies are carefully designed.
+- If target proxies source, reads can lazy-fetch from source.
+- If mirroring data, document the cutover freeze and delta sync.
+- Never dual-publish the same coordinates to two hosted repositories without digest verification procedures.
 
-Một release coordinate phải có một artifact binary được xác nhận. Nếu rebuild cùng version ở hai hệ thống, có thể tạo khác biệt không thể nhìn thấy từ version string.
+A single release coordinate must correspond to one verified artifact binary. Rebuilding the same version across two systems can introduce binary differences invisible from the version string.
 
-### 5.3. Chia nhóm canary
+### 5.3. Selecting Canary Groups
 
-Chọn nhóm:
-1. Một developer workstation.
-2. Một CI project ít quan trọng.
-3. Một pipeline của format khác.
-4. Một team/namespace.
-5. Nhóm consumer production có phê duyệt.
+Select cohorts:
+1. A developer workstation.
+2. A low-risk CI project.
+3. One pipeline of a different format.
+4. One team/namespace.
+5. Approved production consumer groups.
 
-Mỗi nhóm chỉ chuyển sau khi nhóm trước hoàn thành smoke test và không có regression.
+Advance to the next group only after the prior group passes smoke tests with no regressions.
 
-### 5.4. Đường đọc và đường ghi có thể chuyển khác thời điểm
+### 5.4. Read and Write Paths Can Shift at Different Times
 
-Ví dụ:
-- Read group chuyển trước, nhưng publisher tiếp tục upload vào Nexus cũ.
-- Sau khi xác minh target có artifact và permission, publisher được chuyển.
-- Sau đó freeze write trên source và đồng bộ delta.
-- Cuối cùng chuyển production consumers.
+Example:
+- Read groups move first while publishers still upload to the old Nexus.
+- Once target artifact presence and permissions are verified, publishers move.
+- Next, freeze writes on the source and run delta sync.
+- Finally, cut over production consumers.
 
-Mô hình này cho phép test read path trước khi đổi write ownership. Tuy nhiên, cần đảm bảo target có toàn bộ artifact private mà client yêu cầu; nếu không, build sẽ miss khi source không còn được proxy hoặc có artifact không được migrate.
+This pattern lets you test the read path before changing write ownership. However, ensure the target has all required private artifacts; otherwise builds will miss dependencies if the source is no longer proxied or artifacts weren't migrated.
 
-## 6. Các phương pháp chuyển dữ liệu và endpoint
+## 6. Methods for Moving Data and Endpoints
 
-### 6.1. Copy/import đầy đủ
+### 6.1. Full Copy/Import
 
-Dùng quy trình backup/restore hoặc migration tool phù hợp để chuyển database, blob store và configuration theo version/architecture hỗ trợ.
+Use backup/restore or a matching migration tool to transfer the database, blob stores, and configuration per supported versions/architectures.
 
-Ưu điểm:
-- Có thể chuyển nội dung hiện có đầy đủ hơn.
-- Consumer không phụ thuộc request lazy import.
-- Dễ định nghĩa cutover completeness nếu migration tool cung cấp báo cáo.
+Advantages:
+- Transfers existing content more completely.
+- Consumers do not depend on lazy import requests.
+- Easier to define cutover completeness when the migration tool outputs reports.
 
-Cần đánh giá:
-- Tương thích database/edition/version.
-- Data size, downtime và delta changes.
-- Blob store backend và credentials.
-- Node ID, base URL, certificates và secrets.
-- Repository configuration, roles, users, realms, tasks.
-- Backup consistency và restore rehearsal.
+Evaluate:
+- Database/edition/version compatibility.
+- Data size, downtime, and delta changes.
+- Blob store backends and credentials.
+- Node ID, base URL, certificates, and secrets.
+- Repository configs, roles, users, realms, and tasks.
+- Backup consistency and restore rehearsals.
 
-Không copy riêng thư mục blob store và kỳ vọng database tự nhận biết mọi nội dung. Dùng procedure được hỗ trợ cho deployment.
+Do not simply copy a blob store directory and expect the database to automatically recognize its contents. Follow deployment-supported procedures.
 
-### 6.2. Proxy-on-demand từ Nexus 2 sang Nexus 3
+### 6.2. Proxy-on-Demand from Nexus 2 to Nexus 3
 
-Sonatype mô tả cách dùng proxy repository trên Nexus Repository 3 để truy cập hosted repository của Nexus Repository 2 trong giai đoạn chuyển:
-- Tạo proxy trên Nexus 3, remote URL trỏ đến hosted repository trên Nexus 2.
-- Thêm các proxy đó vào group trên Nexus 3.
-- Consumer dùng group endpoint của Nexus 3.
-- Khi component được request nhưng chưa có trong Nexus 3, proxy fetch từ Nexus 2 và cache vào Nexus 3.
-- Chỉ content được request mới được nhập theo cách này.
-- Nexus 2 phải tiếp tục chạy và truy cập được đủ lâu để các nội dung đang dùng được fetch.
-- HTTP(S) proxy fetch có thể chậm.
-- Proxy repository trên Nexus 3 không thể chuyển thành hosted repository sau khi migration hoàn tất.
+Sonatype describes using proxy repositories in Nexus Repository 3 pointing to hosted repositories in Nexus Repository 2 during transition:
+- Create a proxy in Nexus 3 whose remote URL points to the hosted repository in Nexus 2.
+- Add those proxies to a group in Nexus 3.
+- Consumers use the Nexus 3 group endpoint.
+- When a requested component is not yet in Nexus 3, the proxy fetches it from Nexus 2 and caches it in Nexus 3.
+- Only requested content is imported this way.
+- Nexus 2 must stay running and reachable long enough for active content to be fetched.
+- HTTP(S) proxy fetches can be slow.
+- A proxy repository in Nexus 3 cannot be converted into a hosted repository after migration completes.
 
-Phương án này phù hợp với lazy migration của nội dung đang dùng. Nó không bảo đảm toàn bộ nội dung đã được migrate. Tạo proxy cho từng repository cần chuyển và group chúng thành endpoint consumer thống nhất.
+This suits lazy migration of actively used content. It does not guarantee all content has been migrated. Create a proxy for each repository to transfer and group them into a unified consumer endpoint.
 
-Nguồn: [Upgrade from Nexus Repository 2](https://help.sonatype.com/en/upgrade-from-nexus-repository-2.html).
+Source: [Upgrade from Nexus Repository 2](https://help.sonatype.com/en/upgrade-from-nexus-repository-2.html).
 
-### 6.3. Giới hạn của proxy-on-demand
+### 6.3. Limitations of Proxy-on-Demand
 
-Trước khi chọn phương án:
-- Xác định repository type/format có proxy tương ứng.
-- Kiểm tra Nexus 2 vẫn sẵn sàng trong migration window.
-- Kiểm tra credentials và network giữa hai Nexus.
-- Kiểm tra metadata/format behavior.
-- Xác định nội dung ít được request có thể chưa bao giờ được import.
-- Lập kế hoạch chuyển nội dung cần giữ đầy đủ sang hosted repository đích.
-- Không tắt Nexus 2 trước khi audit usage và hoàn tất import.
+Before choosing this option:
+- Verify each repository type/format has a corresponding proxy type.
+- Ensure Nexus 2 remains available throughout the migration window.
+- Verify credentials and networking between both Nexus instances.
+- Check format/metadata behavior.
+- Recognize infrequently requested content may never be imported.
+- Plan how required full archives will be moved into target hosted repositories.
+- Do not shut down Nexus 2 before auditing usage and finishing imports.
 
-Không thể chuyển proxy target thành hosted repository chỉ bằng cách đổi Type. Phải có quy trình tạo hosted destination và chuyển nội dung theo công cụ/method được hỗ trợ.
+You cannot turn a target proxy into a hosted repository by changing its Type. You must provision a hosted destination and move content via supported tools/methods.
 
-### 6.4. Configuration API và Migrator
+### 6.4. Configuration API and Migrator
 
-Nexus Repository từ 3.87.0 có Configuration API cho export/import cấu hình:
-- GET /service/rest/v1/configuration để export configuration.
-- PUT /service/rest/v1/configuration để upload/import repository configuration.
-- Export yêu cầu nexus:settings:read.
-- Import yêu cầu nexus:settings:write.
-- Request cần header X-Nexus-Migration-Protocol-Version: 1 theo tài liệu API.
+Nexus Repository 3.87.0+ includes a Configuration API for configuration export/import:
+- `GET /service/rest/v1/configuration` to export configuration.
+- `PUT /service/rest/v1/configuration` to upload/import repository configuration.
+- Export requires `nexus:settings:read`.
+- Import requires `nexus:settings:write`.
+- Requests require the `X-Nexus-Migration-Protocol-Version: 1` header per API docs.
 
-Configuration API không phải backup/restore binary repository content. Phân biệt cấu hình repository với artifact data. Tài liệu cũng nêu các entity trả về có thể khác theo version và edition.
+The Configuration API does not back up/restore binary repository content. Distinguish repository configuration from artifact data. Documentation also notes returned entities may differ by version and edition.
 
-Ví dụ export:
+Export example:
 
 ~~~bash
 curl --fail --show-error \
@@ -414,17 +414,17 @@ curl --fail --show-error \
   --output nexus-configuration.json
 ~~~
 
-Ví dụ này cần quyền settings read và credential được lấy từ secret store. Không commit file export nếu chứa hostname, configuration hoặc thông tin nhạy cảm.
+This example requires settings read privileges and credentials sourced from a secret store. Do not commit exported files if they contain hostnames, configurations, or sensitive details.
 
-Nexus Migrator CLI/Instance Migrator có khả năng và giới hạn riêng theo version, database và edition. Đọc release notes hiện hành, đặc biệt các thay đổi về nguồn/đích H2 và target support, trước khi chọn công cụ.
+Nexus Migrator CLI/Instance Migrator has its own capabilities and limitations by version, database, and edition. Read current release notes—especially notes regarding H2 source/target changes and target support—before selecting the tool.
 
-Nguồn: [Configuration API](https://help.sonatype.com/en/configuration-api.html), [2026 Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html).
+Sources: [Configuration API](https://help.sonatype.com/en/configuration-api.html), [2026 Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html).
 
-## 7. Client migration theo format
+## 7. Client Migration by Format
 
 ### 7.1. Maven
 
-Maven thường có mirror trong settings.xml và server credentials theo server ID.
+Maven typically configures mirrors in `settings.xml` and server credentials matched by server ID.
 
 ~~~xml
 <settings>
@@ -445,184 +445,184 @@ Maven thường có mirror trong settings.xml và server credentials theo server
 </settings>
 ~~~
 
-Kiểm tra:
-- Mirror ID trùng server ID.
-- mirrorOf có scope phù hợp, không vô tình chặn repository cần thiết.
-- Snapshot/release behavior giữ đúng.
-- Maven metadata và checksums resolve.
-- Deploy plugin dùng hosted release/snapshot URL riêng.
-- Credentials không được lưu trong Git.
+Verify:
+- Mirror ID matches server ID.
+- `mirrorOf` scope is appropriate and does not accidentally block needed repositories.
+- Snapshot/release behavior remains intact.
+- Maven metadata and checksums resolve.
+- Deploy plugins target dedicated hosted release/snapshot URLs.
+- Credentials are not stored in Git.
 
-Chạy bằng local repository trống hoặc cache riêng để tránh artifact đã cache che lỗi endpoint.
+Run with an empty local repository or isolated cache so cached artifacts do not mask endpoint failures.
 
 ### 7.2. Gradle
 
-Gradle repository có thể được khai báo trong:
-- settings.gradle/settings.gradle.kts.
-- build.gradle/build.gradle.kts.
-- init scripts.
-- convention plugins.
-- pluginManagement repositories.
-- dependencyResolutionManagement repositories.
-- gradle.properties và environment variables.
+Gradle repositories may be declared in:
+- `settings.gradle`/`settings.gradle.kts`.
+- `build.gradle`/`build.gradle.kts`.
+- Init scripts.
+- Convention plugins.
+- `pluginManagement` repositories.
+- `dependencyResolutionManagement` repositories.
+- `gradle.properties` and environment variables.
 
-Đừng chỉ thay một URL trong build.gradle. Kiểm tra plugin portal, buildscript dependencies và dependency repositories riêng. Với credentials, dùng environment/secret provider của CI.
+Do not change just one URL in `build.gradle`. Check plugin portals, buildscript dependencies, and dependency repositories separately. For credentials, use CI environment/secret providers.
 
 ### 7.3. npm
 
-Cấu hình .npmrc:
+`.npmrc` configuration:
 
 ~~~ini
 registry=https://repo.example.internal/repository/npm-all/
 always-auth=true
 ~~~
 
-Nếu private, auth config cần gắn đúng hostname/path scope và được inject runtime. Không đưa token vào repository.
+For private registries, auth config must align with hostname/path scope and be injected at runtime. Never commit tokens to repositories.
 
-Kiểm tra:
+Verify:
 - npm registry URL.
-- Scope-specific registry.
-- Lockfile resolved URLs nếu có absolute registry host.
-- npm install và package metadata.
-- npm publish trỏ vào hosted endpoint phù hợp, không phải read group.
-- Lifecycle scripts không làm lộ credential trong migration job.
+- Scope-specific registries.
+- Lockfile `resolved` URLs if they contain absolute registry hosts.
+- `npm install` and package metadata.
+- `npm publish` pointing to the proper hosted endpoint, not the read group.
+- Lifecycle scripts not leaking credentials in migration jobs.
 
-Một số lockfile có thể giữ tarball URL của endpoint cũ. Cần kiểm tra và quyết định regenerate/update lockfile theo quy trình review, không sửa máy móc.
+Lockfiles may pin tarball URLs pointing to the old endpoint. Inspect and decide whether to regenerate/update lockfiles under review rather than editing them blindly.
 
 ### 7.4. Docker/OCI
 
-Docker endpoint có thể khác repository path thông thường. Nexus hỗ trợ routing qua reverse proxy bằng subdomain hoặc port strategy tùy cấu hình.
+Docker endpoints often differ from standard repository paths. Nexus supports reverse proxy routing via subdomain or port strategies depending on configuration.
 
-Ví dụ subdomain:
+Subdomain example:
 
 ~~~text
 docker.repo.example.internal
 ~~~
 
-Cần kiểm tra:
-- DNS wildcard/subdomain nếu dùng.
-- TLS certificate SAN.
-- Reverse proxy route cho Registry API v2.
-- Docker connector/port mapping.
-- Registry authentication/token flow.
-- Blob upload streaming và request size.
-- Docker login, pull và push.
-- Image digest sau pull.
-- Client daemon trust store và credential helper.
+Verify:
+- DNS wildcards/subdomains if used.
+- TLS certificate SANs.
+- Reverse proxy routes for Registry API v2.
+- Docker connector/port mappings.
+- Registry authentication/token flows.
+- Blob upload streaming and request size limits.
+- `docker login`, `pull`, and `push`.
+- Image digests after pull.
+- Client daemon trust stores and credential helpers.
 
-Không giả định reverse proxy path rewrite đơn giản hoạt động với mọi Docker client. Sonatype khuyến nghị Docker subdomain routing thay cho legacy ports trong best practices hiện hành.
+Do not assume simple reverse proxy path rewrites work with every Docker client. Sonatype recommends Docker subdomain routing over legacy ports in current best practices.
 
-Nguồn: [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html), [Best Practices for Nexus Repository](https://www.sonatype.com/resources/guides/best-practices-for-nexus-repository).
+Sources: [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html), [Best Practices for Nexus Repository](https://www.sonatype.com/resources/guides/best-practices-for-nexus-repository).
 
 ### 7.5. NuGet
 
-NuGet.Config có thể chứa source URL và credentials. Kiểm tra solution-level và user-level config, source mapping, API key và push endpoint. Restore và push có thể dùng endpoint/quyền khác nhau.
+`NuGet.Config` may hold source URLs and credentials. Inspect solution-level and user-level configs, source mappings, API keys, and push endpoints. Restore and push may use distinct endpoints and permissions.
 
-Không export file NuGet.Config chứa password clear vào migration artifact.
+Do not export `NuGet.Config` files containing cleartext passwords into migration artifacts.
 
-### 7.6. pip/PyPI và Raw
+### 7.6. pip/PyPI and Raw
 
-Kiểm tra index-url/extra-index-url, trusted host (nếu có) và credentials của pip. Không giữ HTTP hoặc tắt TLS validation để tạm thời thông đường.
+Verify `index-url`/`extra-index-url`, trusted hosts (if any), and pip credentials. Never retain plain HTTP or disable TLS validation as a temporary shortcut.
 
-Raw client thường lưu URL/path tùy chỉnh trong deployment scripts. Tìm mọi link download/upload, webhook và documentation dùng path cũ.
+Raw clients often embed custom URLs/paths inside deployment scripts. Locate all download/upload links, webhooks, and documentation referencing legacy paths.
 
-## 8. Cutover theo giai đoạn
+## 8. Phased Cutover
 
-### 8.1. Giai đoạn 0 — Discover
+### 8.1. Phase 0 — Discover
 
-- Tập hợp endpoint inventory.
-- Phân loại consumer, publisher và automation.
-- Xác định owner.
-- Thu thập request logs để tìm client còn hoạt động.
-- Xác định endpoint hard-coded và secret references.
-- Lập danh sách artifact critical và test coordinates.
+- Compile endpoint inventory.
+- Classify consumers, publishers, and automation.
+- Identify owners.
+- Collect request logs to find active clients.
+- Identify hard-coded endpoints and secret references.
+- List critical artifacts and test coordinates.
 
-### 8.2. Giai đoạn 1 — Prepare target
+### 8.2. Phase 1 — Prepare Target
 
-- Tạo Nexus đích và repository/group layout.
-- Kiểm tra repository policies và permissions.
-- Đồng bộ/nhập nội dung theo chiến lược.
-- Cấu hình reverse proxy, DNS và TLS.
-- Test direct backend URL trong network nội bộ.
-- Thiết lập monitoring/logging và backup.
-- Tạo client smoke tests.
+- Provision target Nexus and repository/group layout.
+- Verify repository policies and permissions.
+- Sync/import content per strategy.
+- Configure reverse proxy, DNS, and TLS.
+- Test direct backend URLs on internal networks.
+- Set up monitoring/logging and backups.
+- Build client smoke tests.
 
-### 8.3. Giai đoạn 2 — Shadow/canary
+### 8.3. Phase 2 — Shadow/Canary
 
-Chọn một số consumer ít rủi ro:
-1. Chỉ read trước.
-2. Dùng cache mới/trống để test thực sự.
-3. Resolve một artifact public và private.
-4. Resolve metadata/version listing.
-5. Download một artifact lớn.
-6. Kiểm tra checksum.
-7. Đo latency và error rate.
-8. Chạy build lặp lại.
-9. Canary publish trong hosted lab/repository test riêng.
+Pick low-risk consumers:
+1. Read-only first.
+2. Use a fresh/empty cache to genuinely test routing.
+3. Resolve a public and a private artifact.
+4. Resolve metadata/version listings.
+5. Download a large artifact.
+6. Verify checksums.
+7. Measure latency and error rates.
+8. Run repeated builds.
+9. Canary publish to a dedicated test hosted repository.
 
-Không publish cùng tọa độ production đồng thời vào cả hai Nexus để so sánh.
+Do not publish identical production coordinates simultaneously to both Nexus instances for comparison.
 
-### 8.4. Giai đoạn 3 — Client rollout
+### 8.4. Phase 3 — Client Rollout
 
-Chuyển theo team/format:
-- Dev workstation và local configuration.
-- CI service/reusable runner images.
-- Build agents và containerized runners.
+Migrate by team/format:
+- Dev workstations and local configs.
+- CI services/reusable runner images.
+- Build agents and containerized runners.
 - Deployment automation.
 - Release pipelines.
 - Production consumers.
 
-Mỗi đợt cần có:
+Each wave needs:
 - Change ID.
 - Owner.
-- Client inventory hoàn thành.
-- Credential update.
-- Test result.
+- Completed client inventory.
+- Credential updates.
+- Test results.
 - Rollback owner.
 - Monitoring window.
 
-### 8.5. Giai đoạn 4 — Traffic cutover
+### 8.5. Phase 4 — Traffic Cutover
 
-Nếu giữ public hostname:
-1. Đảm bảo backend mới healthy.
-2. Xác nhận TLS và URL generation.
-3. Chốt source of truth cho writes.
-4. Cập nhật LB/proxy backend.
-5. Drain connections/cache nếu cần theo khả năng platform.
-6. Theo dõi requests và status.
-7. Kiểm tra download/publish.
-8. Duy trì fallback route có kiểm soát trong rollback window.
+If keeping the public hostname:
+1. Confirm new backend is healthy.
+2. Confirm TLS and URL generation.
+3. Lock down write source of truth.
+4. Update LB/proxy backend.
+5. Drain connections/caches as supported by platform.
+6. Monitor requests and status codes.
+7. Verify downloads/publishing.
+8. Maintain a controlled fallback route during the rollback window.
 
-Nếu đổi hostname, cần rollout client config trước hoặc dùng alias/redirect có test tương thích. DNS TTL thấp chỉ giúp resolver cập nhật nhanh hơn ở lần lookup tiếp theo; nó không xóa cache DNS của mọi JVM, daemon, container hoặc corporate resolver.
+If changing hostnames, roll out client configs beforehand or use compatibility-tested aliases/redirects. Low DNS TTL only speeds up subsequent lookups; it does not flush cached DNS inside every JVM, daemon, container, or corporate resolver.
 
-### 8.6. Giai đoạn 5 — Freeze, delta sync và final switch
+### 8.6. Phase 5 — Freeze, Delta Sync, and Final Switch
 
-Nếu dữ liệu được copy song song:
-- Đặt thời điểm freeze publisher.
-- Chờ các upload đang chạy hoàn tất.
-- Đồng bộ delta cuối.
-- Đối chiếu component/asset inventory.
-- Kiểm tra checksum.
-- Chuyển writer sang target.
-- Bật read/write policy theo role.
-- Chỉ sau đó mới cho production consumer chuyển hoàn toàn.
+If data was copied in parallel:
+- Set a publisher freeze timestamp.
+- Wait for in-flight uploads to finish.
+- Run final delta sync.
+- Reconcile component/asset inventories.
+- Verify checksums.
+- Shift writers to target.
+- Enforce role-based read/write policies.
+- Only then shift remaining production consumers.
 
-Không mở lại writer ở source sau cutover nếu target đã trở thành source of truth, trừ khi có quy trình reverse synchronization được thiết kế và kiểm thử.
+Do not re-open writers on the source post-cutover once the target becomes source of truth, unless a reverse synchronization workflow has been designed and tested.
 
-## 9. Kiểm thử tương thích endpoint
+## 9. Endpoint Compatibility Testing
 
-### 9.1. Connectivity và TLS
+### 9.1. Connectivity and TLS
 
-Kiểm tra từ đúng network context của client:
-- DNS resolve.
-- TCP/TLS connect.
+Test from the client's actual network context:
+- DNS resolution.
+- TCP/TLS connection.
 - Certificate chain/hostname.
 - HTTP status.
-- Proxy/LB response.
+- Proxy/LB responses.
 - Redirect behavior.
-- Response headers và timeout.
+- Response headers and timeouts.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -630,185 +630,185 @@ curl --fail --silent --show-error \
   "https://repo.example.internal/repository/maven-public/"
 ~~~
 
-HEAD có thể không được format/repository hỗ trợ giống GET. Dùng request GET tới artifact test đã biết để xác minh end-to-end.
+`HEAD` may not be supported identically to `GET` across all formats/repositories. Issue `GET` requests for known test artifacts to verify end-to-end.
 
-Không dùng curl -k hoặc --insecure như giải pháp migration. Sửa CA chain và hostname.
+Never use `curl -k` or `--insecure` as a migration workaround. Fix the CA chain and hostname.
 
-### 9.2. Download test
+### 9.2. Download Tests
 
-Với mỗi format:
-- Chọn artifact đã biết.
-- Tải qua endpoint public.
-- So checksum với manifest nguồn.
-- Kiểm tra metadata/index.
-- Kiểm tra response status và content type.
-- Kiểm tra artifact private bằng identity tương ứng.
+For each format:
+- Pick a known artifact.
+- Download via the public endpoint.
+- Compare checksums against the source manifest.
+- Check metadata/indexes.
+- Check response status and content type.
+- Test private artifacts with the matching identity.
 
-Dùng cache directory trống hoặc cache key mới để test routing thật.
+Use an empty cache directory or fresh cache key to verify real routing.
 
-### 9.3. Publish test
+### 9.3. Publish Tests
 
-Dùng repository test hoặc namespace lab:
+Use test repositories or lab namespaces:
 - Maven deploy.
 - npm publish.
-- Docker push/pull theo digest.
+- Docker push/pull by digest.
 - NuGet push.
 - Raw upload.
-- PyPI upload theo client được hỗ trợ.
+- PyPI upload via supported client.
 
-Xác minh file được lưu đúng hosted repository, không bị định tuyến vào proxy/group hoặc backend cũ.
+Verify files land in the intended hosted repository rather than routing to proxies/groups or the old backend.
 
-### 9.4. Kiểm thử negative authorization
+### 9.4. Negative Authorization Tests
 
-Đảm bảo:
-- Consumer read identity không thể publish.
-- Publisher chỉ ghi đúng hosted repository.
-- Direct member URL không vô tình cấp quyền rộng qua group role.
-- Admin endpoint không public.
-- Anonymous read chỉ áp dụng nội dung được duyệt.
-- Credential cũ bị revoke sau khi chốt migration.
+Ensure:
+- Read-only consumer identities cannot publish.
+- Publishers can write only to assigned hosted repositories.
+- Direct member URLs do not inadvertently grant broader permissions via group roles.
+- Admin endpoints are not publicly exposed.
+- Anonymous reads apply only to approved content.
+- Old credentials are revoked after migration closes.
 
-### 9.5. Client-specific cache
+### 9.5. Client-Specific Caches
 
-| Client | Cache có thể che lỗi |
+| Client | Cache That Can Mask Failures |
 | --- | --- |
-| Maven | Local repository ~/.m2 |
+| Maven | Local repository `~/.m2` |
 | Gradle | Gradle dependency cache |
 | npm | npm cache |
 | Docker | Local image/layer store |
 | NuGet | Global packages cache |
 | pip | pip cache |
-| CI | Shared workspace/artifact cache |
+| CI | Shared workspace/artifact caches |
 
-Smoke test phải dùng cache riêng hoặc artifact chưa được cache. Build pass bằng cache cũ không chứng minh Nexus endpoint mới hoạt động.
+Smoke tests must use an isolated cache or uncached artifacts. A build passing from stale local cache does not prove the new Nexus endpoint works.
 
-## 10. Rollback plan
+## 10. Rollback Plan
 
-### 10.1. Rollback trigger
+### 10.1. Rollback Triggers
 
-Xác định trigger trước cutover:
-- Download error rate vượt ngưỡng SLO.
-- Build success rate giảm.
-- Publish failed hoặc artifact đi nhầm repository.
-- Checksum mismatch.
-- Docker push/pull failure.
-- Authentication/authorization failure diện rộng.
-- p95/p99 latency tăng kéo dài.
-- Nexus target health hoặc backend storage không ổn định.
+Define triggers prior to cutover:
+- Download error rate exceeds SLO threshold.
+- Build success rate drops.
+- Publish failures or artifacts routed to wrong repositories.
+- Checksum mismatches.
+- Docker push/pull failures.
+- Widespread authentication/authorization failures.
+- Sustained spike in p95/p99 latency.
+- Unstable target Nexus health or backend storage.
 
-Ngưỡng lấy từ baseline và change plan, không dùng số cố định cho mọi tổ chức.
+Thresholds come from baselines and the change plan, not fixed numbers across all organizations.
 
-### 10.2. Rollback khi chỉ đổi routing
+### 10.2. Rollback When Only Routing Changed
 
-Nếu public hostname giữ nguyên và backend target được đổi:
-1. Dừng rollout client mới nếu có.
-2. Đổi LB/proxy backend về Nexus cũ.
-3. Giữ DNS/hostname/certificate ổn định.
-4. Kiểm tra source Nexus còn healthy.
-5. Xác nhận read path.
-6. Nếu publisher đã ghi vào target, xác định artifact mới đã publish và cách đồng bộ ngược.
-7. Không mở write ở cả hai nơi mà chưa có single-writer rule.
-8. Ghi lại request window, affected pipeline và artifact.
+If the public hostname stayed constant and only the backend target changed:
+1. Pause any ongoing client config rollout.
+2. Switch the LB/proxy backend back to the old Nexus.
+3. Keep DNS/hostname/certificates stable.
+4. Confirm source Nexus is still healthy.
+5. Verify the read path.
+6. If publishers already wrote to target, identify newly published artifacts and plan reverse sync.
+7. Never allow writes on both sides without a single-writer rule.
+8. Log the request window, affected pipelines, and artifacts.
 
-### 10.3. Rollback khi đổi client URL
+### 10.3. Rollback When Client URLs Changed
 
-- Revert config/variable/secret theo batch đã ghi.
-- Khôi phục URL cũ.
-- Clear hoặc isolate client caches chỉ khi cần và có quy trình.
-- Kiểm tra TLS và credentials cũ còn hợp lệ.
-- Dừng publisher ở target nếu source được khôi phục.
-- Đồng bộ artifact phát sinh ở target trước khi tiếp tục release.
+- Revert configs/variables/secrets by recorded batch.
+- Restore old URLs.
+- Clear or isolate client caches only as needed and per procedure.
+- Verify TLS and old credentials remain valid.
+- Stop publishers on the target if the source is restored.
+- Sync artifacts created on the target before resuming releases.
 
-### 10.4. Không rollback mù quáng sau khi target nhận writes
+### 10.4. Never Roll Back Blindly After Target Receives Writes
 
-Nếu target đã nhận package mới, rollback traffic về source cũ có thể làm mất visibility của artifact mới hoặc tạo hai version khác nhau cùng tọa độ.
+If the target accepted new packages, reverting traffic to the old source can hide new artifacts or produce divergent binaries at identical coordinates.
 
-Trước rollback:
-- Lập danh sách artifact chỉ có ở target.
-- Lưu checksum.
-- Xác định pipeline đã publish.
-- Quyết định delta sync ngược hay giữ target làm writer.
-- Xác nhận release owners.
+Before rolling back:
+- List artifacts present only on the target.
+- Record their checksums.
+- Identify which pipelines published them.
+- Decide whether to reverse-sync deltas or keep the target as writer.
+- Confirm with release owners.
 
-Rollback endpoint không tự động rollback dữ liệu.
+Rolling back an endpoint does not automatically roll back data.
 
-## 11. Theo dõi sau cutover
+## 11. Post-Cutover Monitoring
 
-### 11.1. Metrics và logs
+### 11.1. Metrics and Logs
 
-Theo dõi:
+Monitor:
 - Request rate.
-- 4xx/5xx.
+- 4xx/5xx counts.
 - p95/p99 latency.
 - Upload/download bytes.
 - Repository hit/miss/cache warm-up.
 - Upstream proxy errors.
 - Auth failures.
 - Blob store capacity.
-- Task queue.
-- Client build success rate.
+- Task queues.
+- Client build success rates.
 - Docker registry push/pull failures.
 
-So sánh trước/sau cùng workload, không chỉ nhìn một thời điểm thấp tải.
+Compare under equivalent workloads rather than looking only at off-peak intervals.
 
-### 11.2. Request log và consumer inventory
+### 11.2. Request Logs and Consumer Inventory
 
-request.log có thể giúp xác định IP, user, User-Agent, status, bytes và response duration theo cấu hình/log format. Dùng log để nhận diện endpoint cũ còn được gọi.
+`request.log` helps identify IP, user, User-Agent, status, bytes, and response duration per configured log format. Use logs to spot consumers still hitting legacy endpoints.
 
-Không coi không có traffic trong vài phút là bằng chứng endpoint cũ không còn consumer. Tính cả nightly build, release job, backup, scheduled scan và consumer theo mùa.
+Do not treat a few quiet minutes as proof that no consumers remain on the old endpoint. Account for nightly builds, release jobs, backups, scheduled scans, and seasonal consumers.
 
-### 11.3. Xác minh endpoint cũ không còn được dùng
+### 11.3. Confirming Old Endpoints Are No Longer Used
 
-Trước decommission:
-- Quan sát ít nhất một chu kỳ workload đầy đủ.
-- Tìm request cũ trong reverse proxy/Nexus logs.
-- Hỏi owner của pipeline ít chạy.
-- Kiểm tra CI templates và golden runner images.
-- Kiểm tra developer docs/bootstrap scripts.
-- Kiểm tra external integrations và partner clients.
-- Xác minh DNS cache/alias không còn phụ thuộc.
+Before decommissioning:
+- Observe at least one full workload cycle.
+- Search reverse proxy/Nexus logs for legacy requests.
+- Check with owners of infrequent pipelines.
+- Inspect CI templates and golden runner images.
+- Inspect developer docs/bootstrap scripts.
+- Check external integrations and partner clients.
+- Confirm DNS caches/aliases have no remaining dependencies.
 
-Giữ endpoint cũ ở read-only/maintenance landing page hoặc tắt theo change plan sau khi đã xác minh không còn consumer. Không xóa bản cũ chỉ vì dashboard hôm nay ít request.
+Put the old endpoint into read-only/maintenance landing mode or shut it down per change plan only after proving zero remaining consumers. Never decommission early just because today's dashboard looks quiet.
 
-## 12. Những lỗi migration thường gặp
+## 12. Common Migration Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 | --- | --- | --- |
-| Maven 401/403 sau cutover | Token/realm/role khác | Kiểm tra identity và read privilege |
-| Maven 404 | Path/repository name sai | Kiểm tra URL và group endpoint |
-| Maven build pass nhưng artifact cũ | Local cache che route | Cache riêng, request log và checksum |
-| npm 404 sau đổi upstream | npm proxy remote URL đã đổi hoặc cache metadata | Tạo proxy mới, kiểm tra cache và group |
-| npm lockfile gọi host cũ | Resolved URL ghi trong lockfile | Review/regenerate lockfile có kiểm soát |
-| Docker login thành công nhưng pull fail | Registry route/manifest/token scope | Kiểm tra Registry API v2, subdomain và token realm |
-| Docker push timeout | Reverse proxy body size/streaming/timeout | Kiểm tra proxy buffering và upload path |
-| NuGet restore được nhưng push lỗi | Source và publish endpoint khác quyền | Cấu hình NuGet push endpoint/credential |
-| pip tải từ Internet trực tiếp | index-url/extra-index-url chưa thay | Kiểm tra pip config ở mọi scope |
-| Một số client còn về IP cũ | DNS cache, hard-coded URL hoặc hosts file | Inventory và rollout config |
-| HTTP redirect loop | Base URL/forwarded headers/context path | Kiểm tra reverse proxy và Nexus base URL |
-| Download URL trả hostname nội bộ | Proxy forwarded headers/base URL sai | Sửa public URL/header config |
-| Publish vào source cũ sau cutover | Runner/secret template chưa cập nhật | Freeze writes, identify publisher, delta sync |
-| Artifact khác digest giữa hai hệ thống | Dual-write/rebuild hoặc copy sai | Chọn source of truth, compare checksum |
-| Upstream Nexus 2 bị tắt quá sớm | Proxy-on-demand chưa fetch đủ content | Khôi phục source hoặc hoàn tất data migration |
-| Target proxy không thể thành hosted | Đặc tính proxy-on-demand | Tạo hosted destination và chuyển nội dung theo supported process |
-| Config API import 400 | Header/protocol version/schema/version mismatch | Kiểm tra API docs và required migration header |
-| Migrator không hỗ trợ target | Database/version/edition không tương thích | Đọc compatibility matrix/release notes trước transfer |
+| Maven 401/403 after cutover | Different token/realm/role | Verify identity and read privileges |
+| Maven 404 | Wrong path/repository name | Verify URL and group endpoint |
+| Maven build passes with stale artifact | Local cache masked routing | Use clean cache, inspect request logs and checksums |
+| npm 404 after changing upstream | npm proxy remote URL altered or stale metadata cache | Create a new proxy, verify cache and group |
+| npm lockfile hits old host | `resolved` URL recorded in lockfile | Review/regenerate lockfile cleanly |
+| Docker login works but pull fails | Registry route/manifest/token scope | Check Registry API v2, subdomain, and token realm |
+| Docker push times out | Reverse proxy body size/streaming/timeouts | Check proxy buffering and upload path |
+| NuGet restore works, push fails | Source and publish endpoints have different permissions | Configure NuGet push endpoint/credentials |
+| pip fetches straight from Internet | `index-url`/`extra-index-url` unupdated | Check pip config at all scopes |
+| Some clients still hit old IP | DNS cache, hard-coded URLs, or hosts files | Inventory and roll out config fixes |
+| HTTP redirect loop | Base URL/forwarded headers/context path | Check reverse proxy and Nexus base URL |
+| Download URL returns internal hostname | Wrong proxy forwarded headers/base URL | Fix public URL/header configuration |
+| Publishes hit old source post-cutover | Unupdated runner/secret templates | Freeze writes, identify publisher, delta sync |
+| Artifact digests differ across systems | Dual-write/rebuild or bad copy | Pick source of truth, compare checksums |
+| Upstream Nexus 2 stopped too early | Proxy-on-demand hadn't fetched all content | Restore source or complete data migration |
+| Target proxy cannot become hosted | Characteristic of proxy-on-demand | Create hosted destination and move content via supported process |
+| Config API import returns 400 | Header/protocol version/schema/version mismatch | Check API docs and required migration header |
+| Migrator rejects target | Incompatible database/version/edition | Check compatibility matrix/release notes before transfer |
 
-## 13. Kế hoạch migration mẫu
+## 13. Sample Migration Plan
 
-### 13.1. Bảng workstream
+### 13.1. Workstream Table
 
 | Workstream | Owner | Deliverable | Gate |
 | --- | --- | --- | --- |
-| Endpoint inventory | Build/platform | Client URL inventory | Không còn unknown critical consumers |
-| Target design | Nexus/network | Repository mapping, DNS/LB, TLS | Architecture review |
+| Endpoint inventory | Build/platform | Client URL inventory | Zero unknown critical consumers |
+| Target design | Nexus/network | Repository mappings, DNS/LB, TLS | Architecture review |
 | Data/config migration | Nexus team | Artifacts, settings, roles, policies | Count/checksum validation |
-| Client config | Build teams | Maven/npm/Docker/NuGet/pip config | Canary build pass |
+| Client config | Build teams | Maven/npm/Docker/NuGet/pip configs | Canary builds pass |
 | AuthN/AuthZ | Security/Nexus | Service identities and scopes | Positive/negative auth tests |
 | Cutover | Platform | Routing or client rollout | SLO and health checks pass |
 | Rollback readiness | Operations | Backout runbook and data delta plan | Rehearsal complete |
-| Decommission | Service owners | Old endpoint shutdown evidence | No traffic across full workload cycle |
+| Decommission | Service owners | Old endpoint shutdown evidence | Zero traffic over full workload cycle |
 
-### 13.2. Timeline minh họa
+### 13.2. Illustrative Timeline
 
 ~~~text
 T-21 days  Inventory and architecture
@@ -822,94 +822,94 @@ T+7 days   Review old endpoint traffic and stragglers
 T+30 days  Decommission old endpoint after approval
 ~~~
 
-Mốc thời gian phải theo dung lượng data, số client, release calendar và yêu cầu business. Không phải migration nào cũng cần 21 hoặc 30 ngày.
+Timelines must adapt to data volume, client count, release calendars, and business requirements. Not every migration requires 21 or 30 days.
 
-### 13.3. Go/no-go checklist
+### 13.3. Go/No-Go Checklist
 
-**Go** khi:
-- Target Nexus healthy và backup verified.
-- Repository mapping, group order và permissions đã review.
-- TLS/base URL/Docker routes hợp lệ.
-- Data sync/import có báo cáo.
-- Canary test tất cả format critical pass.
-- Download checksum đúng.
-- Publish test vào hosted target pass.
-- Single-writer plan đã kích hoạt.
-- Monitoring/alert/owner có mặt.
-- Rollback route và data recovery đã rehearsal.
+**Go** when:
+- Target Nexus is healthy and backups are verified.
+- Repository mappings, group ordering, and permissions are reviewed.
+- TLS/base URL/Docker routes are valid.
+- Data sync/import has completion reports.
+- Canary tests pass across all critical formats.
+- Download checksums match.
+- Canary publishes to hosted targets pass.
+- Single-writer plan is active.
+- Monitoring/alerts/owners are on hand.
+- Rollback routes and data recovery have been rehearsed.
 
-**No-go** nếu:
-- Chưa biết endpoint nào còn dùng.
-- Database/blob backup không nhất quán.
-- Còn publisher có thể ghi đồng thời vào hai hệ thống.
-- Docker push/pull chưa được test qua proxy.
-- Target thiếu artifact private critical.
-- Authentication/authorization chưa test.
-- Không có owner/on-call ở cutover.
+**No-go** if:
+- Active endpoints remain unknown.
+- Database/blob backups are inconsistent.
+- Publishers can still write simultaneously to both systems.
+- Docker push/pull has not been tested through the proxy.
+- Target lacks critical private artifacts.
+- Authentication/authorization is untested.
+- No owner/on-call is present for cutover.
 
-## 14. Bài thực hành: chuyển endpoint bằng stable alias
+## 14. Hands-On Exercise: Transitioning Endpoints Using a Stable Alias
 
-### 14.1. Bối cảnh lab
+### 14.1. Lab Context
 
-Có:
-- Nexus-old tại nexus-old.internal.
-- Nexus-new tại nexus-new.internal.
-- Public alias repo.lab.example.internal.
-- Một Maven group, npm group và Docker endpoint.
-- Reverse proxy/load balancer có thể đổi backend.
-- Một CI project test và một developer workstation.
+Available:
+- Nexus-old at `nexus-old.internal`.
+- Nexus-new at `nexus-new.internal`.
+- Public alias `repo.lab.example.internal`.
+- One Maven group, one npm group, and one Docker endpoint.
+- Reverse proxy/load balancer capable of switching backends.
+- One test CI project and one developer workstation.
 
-### 14.2. Phần A — Inventory
+### 14.2. Part A — Inventory
 
-1. Liệt kê repository name, format, type, URL.
-2. Tìm URL trong Maven, Gradle, npm, Docker và CI.
-3. Xác định read/publish endpoint.
-4. Ghi owner và frequency của client.
-5. Xác định hard-coded URL và secret references.
+1. List repository names, formats, types, and URLs.
+2. Locate URLs across Maven, Gradle, npm, Docker, and CI.
+3. Identify read vs. publish endpoints.
+4. Record client owners and call frequencies.
+5. Identify hard-coded URLs and secret references.
 
-### 14.3. Phần B — Chuẩn bị target
+### 14.3. Part B — Prepare Target
 
-1. Tạo repository/group tương ứng trên Nexus-new.
-2. So sánh group member order và policies.
-3. Cấu hình user/service identity.
-4. Cấu hình TLS certificate cho alias.
-5. Cấu hình reverse proxy path/headers.
-6. Kiểm tra /repository và /service/rest paths.
-7. Đồng bộ/import artifact hoặc thiết lập proxy-on-demand nếu use case phù hợp.
-8. Lưu backup/rollback reference.
+1. Create matching repositories/groups on Nexus-new.
+2. Compare group member ordering and policies.
+3. Configure users/service identities.
+4. Configure TLS certificates for the alias.
+5. Configure reverse proxy paths/headers.
+6. Verify `/repository` and `/service/rest` paths.
+7. Sync/import artifacts or configure proxy-on-demand if appropriate for the use case.
+8. Record backup/rollback references.
 
-### 14.4. Phần C — Canary
+### 14.4. Part C — Canary
 
-1. Đưa alias tới Nexus-new trong lab hoặc route riêng.
-2. Test Maven dependency resolve bằng cache trống.
-3. Test npm install và lockfile.
-4. Test Docker login/pull/push bằng image test.
-5. Test artifact private và public.
-6. Test publisher vào hosted test repository.
-7. So checksum, digest, latency và log.
+1. Route the alias to Nexus-new in the lab or via a dedicated test route.
+2. Test Maven dependency resolution with an empty cache.
+3. Test npm install and lockfiles.
+4. Test Docker login/pull/push with a test image.
+5. Test private and public artifacts.
+6. Test publishing to a test hosted repository.
+7. Compare checksums, digests, latencies, and logs.
 
-### 14.5. Phần D — Cutover rehearsal
+### 14.5. Part D — Cutover Rehearsal
 
-1. Freeze publisher.
-2. Chụp backup/manifest trạng thái source.
-3. Đồng bộ delta cuối.
-4. Xác minh component counts/checksums.
-5. Chuyển alias backend.
-6. Chạy smoke tests.
-7. Kiểm tra logs và SLO.
-8. Thực hành rollback backend về old.
-9. Xác định artifact được publish sau cutover và cách reconcile nếu rollback.
+1. Freeze publishers.
+2. Capture source state backups/manifests.
+3. Run final delta sync.
+4. Verify component counts/checksums.
+5. Switch the alias backend.
+6. Run smoke tests.
+7. Inspect logs and SLOs.
+8. Practice rolling the backend back to old.
+9. Identify post-cutover published artifacts and reconciliation steps if rolling back.
 
-### 14.6. Phần E — Decommission decision
+### 14.6. Part E — Decommission Decision
 
-1. Kiểm tra request log endpoint cũ qua một chu kỳ build.
-2. Hỏi owner của scheduled jobs.
-3. Kiểm tra lockfile, docs, runner images.
-4. Ghi consumer còn sót.
-5. Quyết định giữ, disable read-only hay decommission old endpoint.
-6. Chỉ đóng source sau approval và data completeness evidence.
+1. Inspect old endpoint request logs across one full build cycle.
+2. Check with owners of scheduled jobs.
+3. Inspect lockfiles, docs, and runner images.
+4. Record any remaining straggler consumers.
+5. Decide whether to keep, set read-only, or decommission the old endpoint.
+6. Close the source only after approval and data completeness evidence.
 
-### 14.7. Phiếu bằng chứng
+### 14.7. Evidence Sheet
 
 ~~~text
 Source Nexus version/edition:
@@ -946,42 +946,42 @@ Decommission approval:
 Owner/reviewer:
 ~~~
 
-### 14.8. Checklist nghiệm thu
+### 14.8. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Endpoint inventory | Có URL, format, client, owner |
-| Stable endpoint | Hostname/path được giữ hoặc rollout rõ |
-| Repository mapping | Name/type/format/policy được đối chiếu |
-| Group endpoint | Member order và RBAC đúng |
-| Reverse proxy | Host/path/forwarded headers đúng |
-| TLS | Certificate hợp lệ, không bypass verify |
-| Data/config | Backup/import/copy có evidence |
-| Single writer | Không dual-write ngoài kiểm soát |
-| Canary | Mọi format critical test pass |
-| Client cache | Test bằng cache sạch/riêng |
-| Docker | Registry v2, subdomain/port, pull/push đều pass |
-| Cutover | Có freeze, delta sync, switch và monitoring |
-| Rollback | Route và data plan đã rehearsal |
-| Old endpoint | Có bằng chứng consumer còn/không còn |
-| Decommission | Approval, retention và audit đầy đủ |
+| Endpoint inventory | URLs, formats, clients, and owners recorded |
+| Stable endpoint | Hostname/paths preserved or rollout mapped |
+| Repository mapping | Names/types/formats/policies cross-checked |
+| Group endpoints | Member ordering and RBAC accurate |
+| Reverse proxy | Host/path/forwarded headers accurate |
+| TLS | Valid certificates, no verification bypass |
+| Data/config | Backups/imports/copies backed by evidence |
+| Single writer | No uncontrolled dual-writes |
+| Canary | All critical formats pass tests |
+| Client cache | Tested with clean/isolated caches |
+| Docker | Registry v2, subdomain/port, pull/push all pass |
+| Cutover | Freeze, delta sync, switch, and monitoring executed |
+| Rollback | Route and data plan rehearsed |
+| Old endpoint | Evidence of remaining or zero consumers |
+| Decommission | Full approvals, retention, and audit trail |
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Endpoint public khác backend Nexus URL thế nào?
-2. Vì sao giữ hostname ổn định qua reverse proxy có thể giảm thay đổi phía client?
-3. Repository name ảnh hưởng URL ra sao?
-4. Group repository giúp giảm số endpoint client phải cấu hình thế nào?
-5. Vì sao group member order ảnh hưởng kết quả và latency?
-6. Vì sao read group endpoint và publish hosted endpoint cần tách?
-7. DNS TTL thấp có bảo đảm mọi client chuyển ngay không?
-8. Vì sao HTTP redirect không phải giải pháp migration phù hợp cho mọi format?
-9. Proxy-on-demand từ Nexus 2 sang Nexus 3 chỉ migrate nội dung nào?
-10. Vì sao phải giữ Nexus 2 hoạt động trong quá trình proxy migration?
-11. Proxy repository trên Nexus 3 có thể đổi thành hosted sau migration không?
-12. Configuration API từ Nexus 3.87 hỗ trợ phần nào và không thay thế phần nào?
-13. Vì sao không dual-publish cùng tọa độ vào hai hosted repositories?
-14. Cache Maven/npm/Docker có thể che lỗi endpoint mới thế nào?
-15. Bằng chứng nào đủ để decommission endpoint cũ?
+1. How does a public endpoint differ from a backend Nexus URL?
+2. Why does keeping a stable hostname via a reverse proxy reduce client-side changes?
+3. How do repository names affect URLs?
+4. How do group repositories reduce the number of endpoints clients must configure?
+5. Why does group member order impact results and latency?
+6. Why should read group endpoints and publish hosted endpoints be separated?
+7. Does a low DNS TTL guarantee every client switches immediately?
+8. Why aren't HTTP redirects a viable migration solution for all formats?
+9. Which content does proxy-on-demand from Nexus 2 to Nexus 3 migrate?
+10. Why must Nexus 2 stay online during proxy migration?
+11. Can a proxy repository in Nexus 3 be converted to hosted after migration?
+12. What does the Configuration API from Nexus 3.87 support, and what does it not replace?
+13. Why shouldn't you dual-publish identical coordinates to two hosted repositories?
+14. How can Maven/npm/Docker caches hide failures on a new endpoint?
+15. What evidence is sufficient to decommission an old endpoint?
 
-**Tiêu chí hoàn thành:** người học kiểm kê được endpoint và client, chọn kiến trúc stable alias/group phù hợp, chuẩn bị repository/auth/TLS, chọn chiến lược data migration có hiểu giới hạn, chuyển từng nhóm client qua canary, kiểm tra download/publish/checksum, cutover có single-writer và rollback plan, rồi chỉ decommission endpoint cũ khi chứng minh không còn consumer.
+**Completion Criteria:** learners can inventory endpoints and clients, select an appropriate stable alias/group architecture, prepare repositories/auth/TLS, choose a data migration strategy while respecting its limits, migrate client groups via canary, verify downloads/publishing/checksums, cut over with single-writer enforcement and a rollback plan, and decommission the old endpoint only after proving zero remaining consumers.

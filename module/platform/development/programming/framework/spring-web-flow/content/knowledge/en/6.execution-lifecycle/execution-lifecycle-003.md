@@ -1,53 +1,53 @@
-# `on-entry` và hành động khi vào state trong Spring Web Flow
+# `on-entry` and State Entry Actions in Spring Web Flow
 
-Trong một quy trình web nhiều bước, có những công việc cần thực hiện **mỗi khi người dùng đi vào một bước cụ thể**: nạp danh sách tùy chọn mới, tính lại bản xem trước, kiểm tra điều kiện để hiển thị màn hình, hoặc cập nhật tiến độ. Spring Web Flow cung cấp phần tử `<on-entry>` để khai báo các action đó ngay trong state thay vì dàn trải logic điều hướng qua các Spring MVC controller.
+In a multi-step web process, certain tasks need to run **every time the user enters a specific step**: loading a fresh list of options, recalculating a preview, checking conditions to display a screen, or updating progress. Spring Web Flow provides the `<on-entry>` element to declare those actions directly inside the state rather than scattering navigation logic across Spring MVC controllers.
 
-Bài học nằm trong chương **Vòng đời thực thi** của module `SPRING_WEB_FLOW`. Chúng ta tìm hiểu thời điểm action khi vào state được kích hoạt, cách lưu kết quả vào scope phù hợp, ảnh hưởng của việc quay lại state, quan hệ với form binding/validation và cách thiết kế những action an toàn khi một state được vào nhiều lần.
+This lesson is part of the **Execution Lifecycle** chapter of the `SPRING_WEB_FLOW` module. We examine when state entry actions are triggered, how to store results in the right scope, the impact of returning to a state, the relationship with form binding/validation, and how to design actions that remain safe when a state is entered multiple times.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích `<on-entry>` chạy **khi nào**, đặc biệt khi luồng đi tiếp, quay lại hoặc hiển thị lại form lỗi.
-- Sử dụng `<evaluate>` và `<set>` trong `<on-entry>` để chuẩn bị dữ liệu trước lúc render view.
-- Phân biệt `<on-entry>` với `<on-start>`, `<on-render>`, `<on-exit>`, `action-state` và `transition`.
-- Chọn `viewScope` hoặc `flowScope` đúng theo vòng đời dữ liệu.
-- Kiểm soát việc gọi lại service, ngoại lệ, dữ liệu cũ, side effect và tình huống người dùng thao tác ở nhiều tab.
-- Viết các ca kiểm thử xác nhận số lần chạy và kết quả khởi tạo của state.
+- Explain **when** `<on-entry>` runs, especially when the flow advances, navigates back, or re-displays a form with errors.
+- Use `<evaluate>` and `<set>` inside `<on-entry>` to prepare data before rendering a view.
+- Distinguish `<on-entry>` from `<on-start>`, `<on-render>`, `<on-exit>`, `action-state`, and `transition`.
+- Choose `viewScope` or `flowScope` accurately based on data lifetime.
+- Control repeated service calls, exceptions, stale data, side effects, and multi-tab user interactions.
+- Write test cases verifying execution counts and state initialization results.
 
-## 1. Entry action là gì?
+## 1. What Is an Entry Action?
 
-Một **state** là điểm người dùng hoặc hệ thống đang ở trong một flow execution. Với `view-state`, Web Flow thường hiển thị giao diện rồi tạm dừng để chờ sự kiện tiếp theo. Khi một flow thực sự **đi vào** state, các action trong `<on-entry>` được gọi như một phần của quá trình vào state.
+A **state** is the point where the user or system currently stands inside a flow execution. For a `view-state`, Web Flow usually renders a UI and pauses to wait for the next event. When a flow actually **enters** a state, the actions inside `<on-entry>` are invoked as part of entering that state.
 
-Ví dụ, quy trình đặt hàng có các state `shipping`, `review`, `completed`. Khi đến bước `shipping`, giao diện cần một danh sách phương thức giao hàng; khi đến `review`, hệ thống cần tính bản tổng hợp chi phí. Hai nhiệm vụ này gắn với thời điểm **vào từng state**.
+For example, an order workflow has states `shipping`, `review`, and `completed`. Upon reaching `shipping`, the UI needs a list of shipping methods; upon reaching `review`, the system needs to compute a cost summary. Both tasks belong to the moment of **entering each state**.
 
 ```mermaid
 flowchart LR
-    A["Launch checkout"] --> B["on-start: tải đơn nháp"]
-    B --> C["Vào state shipping"]
-    C --> D["on-entry: tải phương thức giao hàng"]
+    A["Launch checkout"] --> B["on-start: load draft order"]
+    B --> C["Enter state shipping"]
+    C --> D["on-entry: load shipping methods"]
     D --> E["Render shipping view"]
-    E -->|next| F["Vào state review"]
-    F --> G["on-entry: tính giá dự kiến"]
+    E -->|next| F["Enter state review"]
+    F --> G["on-entry: calculate estimated price"]
     G --> H["Render review view"]
     H -->|back| C
-    H -->|confirm| I["Xác nhận trong service"]
+    H -->|confirm| I["Confirm in service"]
     I --> J["End-state completed"]
 ```
 
-Điều quan trọng là **đi vào state** khác với **HTTP request đến server**. Một state có thể được render lại vì lỗi nhập liệu mà không có transition thực sự rời rồi quay vào state. Ngược lại, một request có thể gây ra nhiều lần chuyển state bên trong flow, đặc biệt khi đi qua các state xử lý tự động. Vì vậy, không nên suy ra số lần chạy `<on-entry>` chỉ từ số lượng request hay số lần người dùng nhìn thấy màn hình.
+Crucially, **entering a state** is different from **an HTTP request arriving at the server**. A state can be re-rendered due to input validation errors without an actual transition leaving and re-entering the state. Conversely, a single request can cause multiple internal state transitions within the flow, especially when passing through automated states. Therefore, do not infer how many times `<on-entry>` runs solely from the number of requests or the number of times a user sees a screen.
 
-### Nguyên tắc thời điểm
+### Timing Rules
 
-1. **Launch mới:** Web Flow bắt đầu flow, xử lý khởi tạo, rồi đi vào start state; `<on-entry>` của start state được gọi.
-2. **Chuyển sang state khác:** Nếu event làm flow đi từ `shipping` sang `review`, Web Flow thực hiện các action vào `review`.
-3. **Quay lại state trước:** Nếu event `back` từ `review` trở lại `shipping`, state `shipping` được vào lại nên action `<on-entry>` của nó chạy lại.
-4. **Vẫn ở cùng view-state:** Một lỗi binding/validation có thể làm view được hiển thị lại trong cùng state mà không thực hiện một lần vào state mới; không nên dựa vào `<on-entry>` để chạy lại trong trường hợp này.
-5. **Mở URL khởi chạy lần nữa:** Khi tạo flow execution mới, start state của execution mới thực hiện entry action mới, độc lập với execution trước.
+1. **Fresh launch:** Web Flow starts the flow, performs initialization, and enters the start state; `<on-entry>` of the start state is called.
+2. **Moving to another state:** If an event moves the flow from `shipping` to `review`, Web Flow executes the entry actions of `review`.
+3. **Returning to a previous state:** If a `back` event from `review` returns to `shipping`, `shipping` is entered again, so its `<on-entry>` actions run again.
+4. **Staying in the same view-state:** A binding/validation error may re-render the view within the same state without performing a new state entry; do not rely on `<on-entry>` re-running in this case.
+5. **Opening the launch URL again:** Creating a new flow execution triggers fresh entry actions for the new execution's start state, independent of previous executions.
 
-Với các transition trỏ về chính state đang đứng, cần phân biệt việc framework thực hiện **re-entry** thực sự với việc giữ nguyên state rồi render lại. Cách định nghĩa transition và cơ chế xử lý sự kiện quyết định điều đó; hãy kiểm chứng bằng test nếu nghiệp vụ phụ thuộc vào số lần gọi action.
+For transitions pointing back to the current state itself, distinguish between the framework performing a true **re-entry** versus staying in the same state and re-rendering. How the transition is defined and how events are handled determine this behavior; verify with tests if business logic depends on action invocation counts.
 
-## 2. Ví dụ hoàn chỉnh: bước chọn phương thức giao hàng
+## 2. Complete Example: Shipping Method Selection Step
 
-Giả sử người dùng mở `/checkout?orderId=42`, chọn cách giao hàng, xem tổng tiền rồi xác nhận. Flow cần nạp đơn nháp một lần khi bắt đầu và làm mới dữ liệu hiển thị ở từng bước.
+Suppose a user opens `/checkout?orderId=42`, selects a shipping method, reviews the total amount, and confirms. The flow should load the draft order once at the start and refresh display data at each step.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,10 +56,10 @@ Giả sử người dùng mở `/checkout?orderId=42`, chọn cách giao hàng, 
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Nhận input khi khởi chạy flow -->
+    <!-- Receive input when launching the flow -->
     <input name="orderId" type="java.lang.Long" required="true" />
 
-    <!-- Model giữ dữ liệu người dùng chọn qua các bước -->
+    <!-- Model holding user selections across steps -->
     <var name="shippingForm" class="com.example.checkout.ShippingForm" />
 
     <on-start>
@@ -98,33 +98,33 @@ Giả sử người dùng mở `/checkout?orderId=42`, chọn cách giao hàng, 
 </flow>
 ```
 
-Các lớp `ShippingForm` và phương thức `requireEditableOrder`, `findAvailableMethods`, `previewTotal`, `confirm` là **API minh họa do ứng dụng tự xây dựng**, không phải API có sẵn của Spring Web Flow. Để triển khai thực tế, cần cài đặt các bean đó, cấu hình quyền truy cập, validation, xử lý lỗi và bảo vệ thao tác xác nhận chống thực thi trùng.
+`ShippingForm` and the methods `requireEditableOrder`, `findAvailableMethods`, `previewTotal`, and `confirm` are **illustrative application-defined APIs**, not built-in Spring Web Flow APIs. For real implementation, you must implement those beans and configure authorization, validation, error handling, and duplicate-execution protection on confirmation.
 
-### Vai trò của từng đoạn
+### Role of Each Section
 
-| Khai báo | Khi nào chạy | Dữ liệu tạo ra |
+| Declaration | When it runs | Data produced |
 | --- | --- | --- |
-| `<input name="orderId" ... />` | Khi launch flow | `orderId` đầu vào, kiểu `Long` |
-| `<var name="shippingForm" ... />` | Khi tạo phiên flow | Form model dùng xuyên nhiều state |
-| `<on-start>` | Khi flow bắt đầu | `flowScope.order` |
-| `shipping/<on-entry>` | Mỗi lần vào state `shipping` | Bước hiện tại, `viewScope.shippingMethods` |
-| `review/<on-entry>` | Mỗi lần vào state `review` | Bước hiện tại, `viewScope.pricePreview` |
-| `<transition on="next" ... />` | Khi event `next` được xử lý | Chuyển state `shipping → review` |
-| `<transition on="confirm" ... />` | Khi event `confirm` được xử lý | Thực hiện nghiệp vụ và kết thúc flow |
+| `<input name="orderId" ... />` | When the flow launches | Input `orderId` of type `Long` |
+| `<var name="shippingForm" ... />` | When the flow session is created | Form model used across multiple states |
+| `<on-start>` | When the flow starts | `flowScope.order` |
+| `shipping/<on-entry>` | Each time `shipping` is entered | Current step, `viewScope.shippingMethods` |
+| `review/<on-entry>` | Each time `review` is entered | Current step, `viewScope.pricePreview` |
+| `<transition on="next" ... />` | When the `next` event is processed | State transition `shipping → review` |
+| `<transition on="confirm" ... />` | When the `confirm` event is processed | Executes business logic and ends the flow |
 
-Tình huống cụ thể: người dùng vào `shipping`, chọn giao hàng nhanh và bấm `next`; Web Flow bind `shippingForm.methodId`, sau đó sang `review`, nơi `<on-entry>` gọi `pricingService.previewTotal` dựa trên lựa chọn vừa nhập. Nếu người dùng bấm `back`, flow quay về `shipping` và gọi lại `findAvailableMethods`; model `shippingForm` vẫn có thể giữ lựa chọn cũ nhờ phạm vi flow.
+Concrete walkthrough: the user enters `shipping`, selects express shipping, and clicks `next`; Web Flow binds `shippingForm.methodId`, then transitions to `review`, where `<on-entry>` invokes `pricingService.previewTotal` using the newly submitted choice. If the user clicks `back`, the flow returns to `shipping` and calls `findAvailableMethods` again; the `shippingForm` model can still retain the previous selection thanks to flow scope.
 
-### Vì sao không đặt tất cả vào `<on-start>`?
+### Why Not Put Everything Into `<on-start>`?
 
-Danh sách phương thức giao hàng có thể phụ thuộc vào tình trạng đơn hàng, địa chỉ hoặc quy tắc vận chuyển thay đổi trong hành trình. Bản xem trước chi phí lại phụ thuộc trực tiếp vào phương thức người dùng mới chọn. Nếu tính cả hai ngay lúc launch, dữ liệu có thể thiếu hoặc cũ. `<on-entry>` cho phép nạp dữ liệu **đúng thời điểm cần dùng**.
+The list of shipping methods may depend on order status, address, or shipping rules that change during the journey. The cost preview depends directly on the method the user just chose. Computing both at launch time would yield missing or stale data. `<on-entry>` allows loading data **at the exact moment it is needed**.
 
-Ngược lại, nếu một dữ liệu là context dùng xuyên toàn bộ hành trình và không phụ thuộc state cụ thể, `<on-start>` thường hợp lý hơn để tránh gọi lại service khi người dùng tiến/lùi.
+Conversely, if a piece of data is a shared journey-wide context that does not depend on a specific state, `<on-start>` is usually a better fit to avoid repeated service calls as the user moves forward and backward.
 
-## 3. Viết action bên trong `<on-entry>`
+## 3. Writing Actions Inside `<on-entry>`
 
-Các action có thể được viết bằng các phần tử Web Flow như `<evaluate>` hoặc `<set>`.
+Actions can be written using Web Flow elements such as `<evaluate>` or `<set>`.
 
-### `<evaluate>`: gọi bean nghiệp vụ và nhận kết quả
+### `<evaluate>`: Calling a Business Bean and Capturing the Result
 
 ```xml
 <on-entry>
@@ -133,9 +133,9 @@ Các action có thể được viết bằng các phần tử Web Flow như `<ev
 </on-entry>
 ```
 
-Biểu thức gọi một method của bean ứng dụng và đưa kết quả vào view scope. Service nên trả về dữ liệu phù hợp để render, ví dụ các lựa chọn có ID và tên hiển thị, thay vì đưa đối tượng database session hoặc kết nối hạ tầng trực tiếp vào flow.
+The expression invokes a method on an application bean and puts the result into view scope. Services should return data suitable for rendering, such as options with IDs and display names, rather than placing database sessions or infrastructure connections directly into the flow.
 
-Nếu kết quả cần giữ lại qua nhiều state, có thể chọn `flowScope`:
+If the result must persist across multiple states, you can choose `flowScope`:
 
 ```xml
 <on-entry>
@@ -144,9 +144,9 @@ Nếu kết quả cần giữ lại qua nhiều state, có thể chọn `flowSco
 </on-entry>
 ```
 
-Tuy nhiên, việc chọn `flowScope` chỉ để tiện truy cập có thể kéo dài đời sống dữ liệu quá mức. Hãy cân nhắc thời gian sử dụng thật sự.
+However, picking `flowScope` merely for convenience can unnecessarily extend data lifetimes. Weigh the actual usage duration.
 
-### `<set>`: cập nhật giá trị đơn giản
+### `<set>`: Updating a Simple Value
 
 ```xml
 <on-entry>
@@ -154,9 +154,9 @@ Tuy nhiên, việc chọn `flowScope` chỉ để tiện truy cập có thể k�
 </on-entry>
 ```
 
-Đây là cách dễ đọc để đặt chỉ số bước hoặc cờ trạng thái. Biểu thức `value="2"` được đánh giá trong expression language đã cấu hình. Khi cần quy tắc phức tạp, nên gọi method của service thay vì nhồi nhiều điều kiện vào thuộc tính `value`.
+This is a readable way to set a step index or status flag. The `value="2"` expression is evaluated using the configured expression language. When rules become complex, call a service method rather than cramming long conditionals into the `value` attribute.
 
-### Nhiều action và dữ liệu phụ thuộc
+### Multiple Actions and Dependent Data
 
 ```xml
 <on-entry>
@@ -167,33 +167,33 @@ Tuy nhiên, việc chọn `flowScope` chỉ để tiện truy cập có thể k�
 </on-entry>
 ```
 
-Các action trong block được thực hiện theo thứ tự khai báo, nên action sau có thể sử dụng kết quả do action trước tạo ra. `suggestDefaultMethod` là method ví dụ của ứng dụng. Khi một bước gặp lỗi không được xử lý, không nên giả định những bước tiếp theo vẫn hoàn thành; logic xử lý lỗi của flow cần nêu rõ cách phục hồi.
+Actions within the block run in declaration order, so a later action can use results produced by an earlier one. `suggestDefaultMethod` is an example application method. If an earlier step fails with an unhandled error, do not assume subsequent steps completed; flow error-handling logic should define recovery clearly.
 
-## 4. `on-entry` liên hệ thế nào với các lifecycle hook khác?
+## 4. How Does `on-entry` Relate to Other Lifecycle Hooks?
 
-Một luồng có nhiều điểm đặt action. Chọn đúng hook giúp tránh lẫn lộn trách nhiệm:
+A flow has multiple places to attach actions. Picking the right hook prevents mixing responsibilities:
 
-| Điểm thực thi | Điều kiện kích hoạt | Công việc phù hợp |
+| Execution point | Trigger condition | Suitable work |
 | --- | --- | --- |
-| `<on-start>` của flow | Khi flow session mới bắt đầu | Nạp context toàn luồng, cấp model, kiểm tra input khởi chạy |
-| `<on-entry>` của state | Khi flow đi vào state | Nạp dữ liệu màn hình, tính bản xem trước, cập nhật chỉ số bước |
-| `<on-render>` của view-state | Khi view được render theo lifecycle của Web Flow | Chuẩn bị dữ liệu phải được làm mới lúc render |
-| `<on-exit>` của state | Khi flow rời state | Dọn trạng thái tạm, thực hiện công việc cần có trước khi rời state |
-| Action trong `<transition>` | Khi transition tương ứng được chọn | Xử lý hành động do event kích hoạt, ví dụ lưu một thay đổi |
-| `<on-end>` của flow | Khi flow session kết thúc | Hoàn tất dọn dẹp cấp flow |
+| Flow `<on-start>` | When a new flow session starts | Loading flow-wide context, allocating models, validating launch inputs |
+| State `<on-entry>` | When the flow enters the state | Loading screen data, computing previews, updating step indices |
+| View-state `<on-render>` | When the view is rendered per Web Flow's lifecycle | Preparing data that must be refreshed on render |
+| State `<on-exit>` | When the flow leaves the state | Cleaning up temporary state, work required before leaving the state |
+| Action in `<transition>` | When that transition is selected | Handling event-triggered actions, such as saving changes |
+| Flow `<on-end>` | When the flow session ends | Completing flow-level cleanup |
 
-Ví dụ, một form chọn địa chỉ có thể có:
+For example, an address selection form might use:
 
-- `<on-entry>` nạp danh sách tỉnh/thành khi vào state.
-- `<on-render>` chuẩn bị thông báo và dữ liệu hiển thị khi form cần render lại.
-- `<transition on="save">` gọi service lưu dữ liệu sau khi binding/validation thành công.
-- `<on-exit>` xóa một dữ liệu tạm khi state thực sự kết thúc.
+- `<on-entry>` to load the list of provinces/cities upon entering the state.
+- `<on-render>` to prepare messages and display data whenever the form needs re-rendering.
+- `<transition on="save">` to call a save service after binding/validation succeeds.
+- `<on-exit>` to remove temporary data when the state actually exits.
 
-Không nên chỉ vì event được gửi trong state mà thực hiện lưu dữ liệu ở `<on-entry>`: việc vào lại state sau nút `back` có thể lặp lại thao tác đó. Cũng không nên đặt mọi logic vào `<on-render>` vì render có thể xảy ra nhiều lần, kể cả khi không hề đổi state.
+Do not perform data persistence in `<on-entry>` just because an event was submitted in a state: re-entering the state via a `back` button could repeat that operation. Likewise, do not put all logic in `<on-render>`, as rendering can occur multiple times even without a state change.
 
-### `<on-entry>` và `action-state`
+### `<on-entry>` and `action-state`
 
-`view-state` có thể tạm dừng để chờ người dùng. `action-state` thường chạy các action rồi dựa vào kết quả để tự chọn transition, không cần một event do người dùng submit ở chính action-state đó.
+A `view-state` can pause to wait for the user. An `action-state` typically executes actions and selects a transition based on the result, without requiring a user-submitted event at that `action-state`.
 
 ```xml
 <action-state id="checkEligibility">
@@ -203,112 +203,112 @@ Không nên chỉ vì event được gửi trong state mà thực hiện lưu d�
 </action-state>
 ```
 
-Nếu mục tiêu là **kiểm tra điều kiện rồi rẽ nhánh**, một `action-state` hoặc `decision-state` có thể rõ nghĩa hơn một `view-state` với `<on-entry>` tự cố điều hướng. Dùng `<on-entry>` chủ yếu để **chuẩn bị state sắp được sử dụng**; dùng transition và state điều phối để thể hiện đường đi của flow.
+If the goal is **checking a condition and branching**, an `action-state` or `decision-state` can be clearer than a `view-state` whose `<on-entry>` tries to redirect on its own. Use `<on-entry>` primarily to **prepare the state about to be used**; use transitions and routing states to express the flow's paths.
 
-## 5. Scope quyết định tuổi thọ dữ liệu được khởi tạo
+## 5. Scope Determines the Lifetime of Initialized Data
 
-Trong Spring Web Flow, dữ liệu của mỗi lần vào state không nhất thiết cần giữ đến cuối luồng.
+In Spring Web Flow, data initialized on state entry does not necessarily need to survive until the end of the flow.
 
-| Scope | Tuổi thọ / đặc điểm | Dùng trong ví dụ |
+| Scope | Lifetime / characteristics | Used in the example |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu cho request đang xử lý | Thông tin chỉ phục vụ một lần xử lý |
-| `flashScope` | Dữ liệu ngắn hạn qua các điểm tương tác/render được framework quản lý | Thông báo tác vụ thành công |
-| `viewScope` | Gắn với một view-state hiện tại; không dùng để giữ dữ liệu sau khi đã rời view-state | `shippingMethods`, `pricePreview` |
-| `flowScope` | Tồn tại trong flow session qua nhiều state | `order`, `shippingForm`, `currentStep` |
-| `conversationScope` | Chia sẻ trong conversation chứa các flow session liên quan | Ngữ cảnh dùng chung nếu có flow cha/con |
+| `requestScope` | Data for the single request being processed | Info needed only for one processing pass |
+| `flashScope` | Short-lived data across framework-managed interaction/render points | Task success notifications |
+| `viewScope` | Tied to the current view-state; not used to retain data after leaving the view-state | `shippingMethods`, `pricePreview` |
+| `flowScope` | Persists across multiple states within a flow session | `order`, `shippingForm`, `currentStep` |
+| `conversationScope` | Shared across the conversation containing related flow sessions | Shared context when parent/child flows exist |
 
-`viewScope.shippingMethods` trong `shipping` chỉ cần dùng ở màn hình đó. Khi rời `shipping` sang `review`, dữ liệu view scope của `shipping` không còn là nguồn lưu bền của hành trình. Nếu sau đó quay lại `shipping`, Web Flow thiết lập ngữ cảnh của lần vào view-state mới và `<on-entry>` có thể tải lại danh sách.
+`viewScope.shippingMethods` in `shipping` is only needed on that screen. Upon leaving `shipping` for `review`, `shipping`'s view scope is no longer the durable store for the journey. If the user later returns to `shipping`, Web Flow establishes the context for the new view-state entry and `<on-entry>` can reload the list.
 
-`shippingForm` được khai báo bằng `<var>` ở cấp flow để giữ lựa chọn người dùng qua các state. Điều này giúp màn `review` biết lựa chọn `methodId` ngay cả khi người dùng đã rời view-state nhập liệu.
+`shippingForm` is declared with `<var>` at flow level to retain user selections across states. This lets the `review` screen read `methodId` even after the user has left the input view-state.
 
-**Quy tắc thực hành:** đặt ở `viewScope` dữ liệu hiển thị có thể nạp lại, đặt ở `flowScope` dữ liệu thực sự phải tồn tại qua nhiều bước. Đừng lưu nguyên object graph lớn, credential hoặc các tài nguyên như database connection vào flow scope vì execution có thể cần lưu/khôi phục trạng thái trong repository.
+**Practical rule:** put reloadable display data in `viewScope`, and put data that genuinely must survive across steps in `flowScope`. Do not store large object graphs, credentials, or resources like database connections in flow scope because executions may need to save/restore state in a repository.
 
-## 6. Kết hợp form binding và validation
+## 6. Combining Form Binding and Validation
 
-`<on-entry>` được chạy khi flow **đi vào** view-state. Form binding và validation lại liên quan tới giai đoạn người dùng gửi dữ liệu/event từ một view-state đang hoạt động.
+`<on-entry>` runs when the flow **enters** a view-state. Form binding and validation relate to the phase when the user submits data/events from an active view-state.
 
-Ví dụ một form JSP đơn giản:
+Example of a simple JSP form:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <label>
-        Phương thức giao hàng:
+        Shipping method:
         <select name="methodId">
-            <!-- Render các option từ shippingMethods -->
+            <!-- Render options from shippingMethods -->
         </select>
     </label>
     <button type="submit" name="_eventId_next" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-`shippingForm` phải là bean cho phép bind thuộc tính `methodId`. `shippingMethods` là tập tùy chọn đã nạp trong state hiện tại. `flowExecutionUrl` chứa thông tin điều hướng để request tiếp tục **đúng execution**; `_eventId_next` biểu thị event chuyển bước. Trong ứng dụng tích hợp Spring Security, form POST phải gửi CSRF token theo cấu hình bảo mật thực tế.
+`shippingForm` must be a bean allowing binding to the `methodId` property. `shippingMethods` is the option collection loaded in the current state. `flowExecutionUrl` contains the routing information so the request resumes **the right execution**; `_eventId_next` signals the advance event. In Spring Security-integrated applications, the POST form must include a CSRF token matching the active security configuration.
 
-Luồng xử lý thường là:
+The typical processing flow is:
 
-1. Vào `shipping` → chạy `<on-entry>` → render form.
-2. Người dùng chọn `methodId` và gửi event `next`.
-3. Web Flow xử lý request tiếp tục, binding dữ liệu và validation của view-state theo cấu hình.
-4. Nếu dữ liệu hợp lệ và transition được chọn, luồng rời `shipping`, vào `review` và thực thi entry action của `review`.
-5. Nếu dữ liệu không hợp lệ, view có thể được render lại trong state hiện tại; trường hợp này **không nhất thiết làm `<on-entry>` chạy lại**.
+1. Enter `shipping` → run `<on-entry>` → render form.
+2. User chooses `methodId` and submits event `next`.
+3. Web Flow processes the resume request, performing binding and validation as configured on the view-state.
+4. If the data is valid and a transition is selected, the flow leaves `shipping`, enters `review`, and executes `review`'s entry actions.
+5. If the data is invalid, the view may re-render within the current state; this case **does not necessarily cause `<on-entry>` to run again**.
 
-Vì vậy, nếu dữ liệu hỗ trợ render cần được làm mới cả lúc hiển thị lại form lỗi, nên xem xét `<on-render>` hoặc cơ chế phù hợp cho việc chuẩn bị dữ liệu hiển thị. Không đặt logic có side effect trong `<on-render>` vì có thể bị gọi nhiều lần. Nếu chọn dữ liệu hiển thị trong `<on-entry>`, hãy kiểm thử đặc biệt tình huống form lỗi để chắc chắn view còn đủ tập tùy chọn cần thiết.
+Therefore, if rendering support data must also be refreshed when re-displaying an invalid form, consider `<on-render>` or an appropriate mechanism for preparing display data. Do not put side-effecting logic inside `<on-render>` because it may be invoked multiple times. If you choose to load display data in `<on-entry>`, specifically test the validation error case to ensure the view still has the required option lists.
 
-### Tránh làm mất dữ liệu người dùng khi quay lại
+### Avoid Losing User Data When Navigating Back
 
-Một lỗi thiết kế dễ gặp là reset form ngay trong `<on-entry>`:
+A common design mistake is resetting the form inside `<on-entry>`:
 
 ```xml
-<!-- Ví dụ CẦN TRÁNH nếu người dùng được phép quay lại chỉnh lựa chọn -->
+<!-- Example TO AVOID if the user is allowed to go back and edit choices -->
 <on-entry>
     <evaluate expression="shippingForm.reset()" />
 </on-entry>
 ```
 
-Khi người dùng từ `review` bấm `back`, `shipping` được vào lại và `reset()` xóa lựa chọn đã nhập. Thay vào đó, chỉ khởi tạo form mặc định **khi chưa có lựa chọn**, hoặc khởi tạo một lần ở `<on-start>`/`<var>`. Các danh sách lựa chọn và bản xem trước có thể nạp lại, còn dữ liệu người dùng cần được bảo toàn theo yêu cầu nghiệp vụ.
+When the user clicks `back` from `review`, `shipping` is re-entered and `reset()` wipes out their previously entered choice. Instead, initialize default form values **only when no choice exists yet**, or initialize once in `<on-start>`/`<var>`. Option lists and previews can be reloaded, while user input should be preserved according to business requirements.
 
-## 7. Entry action được chạy lại: an toàn và hiệu năng
+## 7. Re-running Entry Actions: Safety and Performance
 
-Người dùng không luôn đi theo một đường thẳng từ bước 1 đến bước cuối. Họ có thể quay lại, đổi lựa chọn, mở tab khác hoặc gặp lỗi. Mỗi lần flow thực sự đi vào state, `<on-entry>` có thể thực thi lại.
+Users do not always walk a straight line from step 1 to the final step. They can go back, change selections, open another tab, or encounter errors. Every time the flow genuinely enters a state, `<on-entry>` can execute again.
 
-Với các action **đọc** như `findAvailableMethods`, việc chạy lại thường chấp nhận được và đôi khi còn giúp dữ liệu mới hơn. Với action **ghi** như `chargePayment()`, việc chạy lại có thể tạo hậu quả nghiêm trọng.
+For **read** actions like `findAvailableMethods`, re-running is usually acceptable and sometimes keeps data fresher. For **write** actions like `chargePayment()`, re-running can cause severe consequences.
 
-| Action dự định đặt ở entry | Đánh giá | Hướng triển khai |
+| Action considered for entry | Assessment | Implementation guidance |
 | --- | --- | --- |
-| Tải danh mục tỉnh/thành | Thường phù hợp | Nạp vào `viewScope`; cân nhắc cache nếu ít thay đổi |
-| Tính chi phí dự kiến | Phù hợp nếu không gây side effect | Tính lại theo lựa chọn hiện tại, xác thực lại ở bước chốt |
-| Cập nhật chỉ số bước | Thường phù hợp | Dùng `<set>` vào `flowScope` |
-| Tạo bản nháp mới mỗi lần vào state | Dễ sinh trùng | Khởi tạo có điều kiện và có khóa định danh nghiệp vụ |
-| Gửi email xác nhận | Không phù hợp | Gọi sau thao tác xác nhận có kiểm soát |
-| Trừ tiền hoặc chốt đơn | Không phù hợp | Đặt trong service của hành động xác nhận, có chống lặp |
+| Load province/city list | Usually appropriate | Load into `viewScope`; consider caching if rarely changed |
+| Calculate estimated cost | Appropriate if side-effect free | Recalculate from current choice, re-verify at checkout confirmation |
+| Update step index | Usually appropriate | Use `<set>` into `flowScope` |
+| Create a new draft every time the state is entered | Prone to duplicates | Initialize conditionally using a business identifier |
+| Send confirmation email | Inappropriate | Invoke after controlled confirmation |
+| Charge payment or finalize order | Inappropriate | Place in confirmation action's service with duplicate protection |
 
-**Idempotency** nghĩa là thực hiện cùng một lệnh nhiều lần không tạo thêm hiệu ứng ngoài ý muốn so với một lần. Với các action có side effect không tránh được, tầng service cần cơ chế giao dịch và khóa idempotency/định danh nghiệp vụ; đừng dựa vào giả định người dùng chỉ vào state đúng một lần.
+**Idempotency** means executing the same command multiple times produces no unintended extra effects beyond a single execution. For actions with unavoidable side effects, the service layer needs transaction management and idempotency/business keys; do not rely on assuming a user will enter a state only once.
 
-Về hiệu năng, nếu mỗi lần quay lại state đều thực hiện truy vấn lớn, cân nhắc:
+For performance, if returning to a state repeatedly runs a heavy query, consider:
 
-- Chỉ tải dữ liệu thật sự cần cho màn hình.
-- Cache có thời hạn ở service đối với danh mục ít thay đổi.
-- Sử dụng kết quả đã có trong flow scope khi tính hợp lệ còn được bảo đảm.
-- Đo thời gian action ở state có độ trễ cao để xác định truy vấn cần tối ưu.
+- Loading only the data genuinely needed for the screen.
+- Time-bounded caching in the service for slowly changing catalogs.
+- Reusing results already present in flow scope when validity is still guaranteed.
+- Measuring action latency in slow states to identify queries needing optimization.
 
-Không cache các dữ liệu ảnh hưởng tới quyết định cuối cùng mà bỏ qua bước kiểm tra lại quyền, giá hoặc tồn kho tại thời điểm xác nhận.
+Never cache data affecting final decisions while skipping re-checks of permissions, pricing, or inventory at confirmation time.
 
-## 8. Xử lý lỗi xảy ra khi vào state
+## 8. Handling Errors That Occur Upon Entering a State
 
-Lỗi trong `<on-entry>` xảy ra **trước khi state hoàn tất bước chuẩn bị để render**. Cần phân biệt lỗi dự kiến của nghiệp vụ với lỗi kỹ thuật bất thường.
+Errors in `<on-entry>` occur **before the state finishes preparing to render**. Distinguish expected business errors from unexpected technical failures.
 
-| Lỗi | Ví dụ | Cách xử lý mong muốn |
+| Error | Example | Desired handling |
 | --- | --- | --- |
-| Không đủ quyền | Người dùng không còn được phép xem đơn | Service từ chối và ứng dụng xử lý theo chính sách bảo mật |
-| Dữ liệu không còn hợp lệ | Phương thức giao hàng đã ngừng hỗ trợ | Điều hướng về bước lựa chọn hợp lý hoặc hiển thị thông báo rõ ràng |
-| Service tạm thời không sẵn sàng | Lỗi mạng khi tải giá vận chuyển | Thông báo lỗi có thể thử lại; không tiếp tục với dữ liệu giả |
-| Dữ liệu tính toán không nhất quán | ID phương thức không thuộc danh sách hợp lệ | Yêu cầu chọn lại; kiểm tra cả ở service trước khi xác nhận |
-| Execution không còn tồn tại | Khóa cũ/hết hạn | Xử lý lỗi resume, hướng người dùng khởi chạy lượt mới |
+| Insufficient permissions | User is no longer allowed to view the order | Service denies access and application handles per security policy |
+| Data no longer valid | Shipping method was discontinued | Route to a sensible selection step or display a clear message |
+| Service temporarily unavailable | Network error fetching shipping rates | Show a retryable error message; do not continue with dummy data |
+| Inconsistent computed data | Method ID does not belong to valid options | Ask user to re-select; also validate in service before confirming |
+| Execution no longer exists | Old/expired key | Handle resume error, guide user to launch a new run |
 
-**Không mặc định rằng exception trong `<on-entry>` sẽ biến thành event để transition `on="error"` tự chạy.** Action ném ngoại lệ có thể làm gián đoạn việc vào state và cần cơ chế xử lý exception của Web Flow/MVC hoặc một thiết kế phân nhánh chủ động. Để có đường đi cụ thể cho lỗi nghiệp vụ dự kiến, có thể đặt bước kiểm tra trong `action-state` trả outcome như `available`/`unavailable`, sau đó chuyển tới view-state phù hợp.
+**Do not assume an exception in `<on-entry>` automatically turns into an event handled by `on="error"` transitions.** An action throwing an exception can interrupt entering the state and requires Web Flow/MVC exception handling or an explicit branching design. To provide a concrete path for expected business errors, place the check in an `action-state` returning outcomes like `available`/`unavailable`, then transition to the appropriate view-state.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="checkShippingOptions">
@@ -318,16 +318,16 @@ Ví dụ:
 </action-state>
 ```
 
-Action `checkAvailability` ở đây là API ví dụ do ứng dụng cung cấp, trả kết quả sự kiện tương thích với các transition. Cách làm này thể hiện điều kiện rẽ nhánh như một phần của state machine, còn `<on-entry>` của `shipping` chỉ chuẩn bị dữ liệu cho màn hình khi người dùng thực sự được đi vào.
+Here, `checkAvailability` is an example application-provided API returning an event result matching the transitions. This expresses branching conditions as part of the state machine, while `shipping`'s `<on-entry>` only prepares screen data when the user actually enters it.
 
-Nếu cần phục hồi từ lỗi tạm thời, hãy xác định liệu state hiện tại đã được vào thành công, execution có thể được resume và dữ liệu scope còn nhất quán hay chưa. Không dùng lại execution key một cách mù quáng nếu quá trình lưu hoặc khôi phục execution đã thất bại.
+If recovery from a transient error is needed, verify whether the current state was successfully entered, whether the execution can still be resumed, and whether scoped data remains consistent. Never blindly reuse an execution key if saving or restoring the execution failed.
 
-## 9. `on-entry` trong subflow và nhiều tab
+## 9. `on-entry` in Subflows and Multiple Tabs
 
-Một flow cha có thể gọi subflow để xác nhận địa chỉ hoặc lấy thêm thông tin. Khi một subflow session mới bắt đầu, nó có các state riêng; mỗi khi đi vào một state của subflow, các entry action của state đó hoạt động trong **ngữ cảnh flow con**.
+A parent flow can invoke a subflow to verify an address or gather extra details. When a new subflow session starts, it has its own states; whenever entering a subflow state, its entry actions operate within the **child flow context**.
 
 ```xml
-<!-- Trích đoạn view-state trong flow con addressVerification -->
+<!-- view-state snippet inside child flow addressVerification -->
 <view-state id="verifyAddress" view="address/verify">
     <on-entry>
         <evaluate expression="addressService.getSuggestions(addressId)"
@@ -337,50 +337,50 @@ Một flow cha có thể gọi subflow để xác nhận địa chỉ hoặc l�
 </view-state>
 ```
 
-`addressId` cần được cung cấp trong flow con theo input contract hoặc context phù hợp. `viewScope.suggestions` thuộc view-state của flow con; nó không tự xuất hiện trong `flowScope` của flow cha. Muốn trả dữ liệu đã xác nhận về flow cha, cần xác định output của subflow và mapping ở phía flow gọi.
+`addressId` must be supplied to the child flow per its input contract or appropriate context. `viewScope.suggestions` belongs to the child flow's view-state; it does not automatically appear in the parent flow's `flowScope`. To return confirmed data to the parent flow, define subflow outputs and mappings on the caller side.
 
-Tương tự, nếu người dùng mở **hai execution độc lập** của cùng một flow trong hai tab, `<on-entry>` của mỗi execution phải xử lý ngữ cảnh riêng; form cần gửi về `flowExecutionUrl` tương ứng. Không nên dùng một biến trong HTTP session chung để lưu `currentStep` hoặc form của tất cả execution vì các tab có thể ghi đè lẫn nhau. Nếu người dùng sao chép một URL chứa cùng execution key sang tab khác, tình huống lại là **cùng execution được truy cập từ nhiều tab** và cần cân nhắc chính sách concurrency, snapshot/repository và cách xử lý back/refresh.
+Similarly, if a user opens **two independent executions** of the same flow in two tabs, each execution's `<on-entry>` must operate on its own context; forms must submit to their respective `flowExecutionUrl`. Do not store `currentStep` or form data in a shared HTTP session variable for all executions, as tabs can overwrite one another. If the user copies a URL containing the same execution key to another tab, the situation becomes **the same execution accessed from multiple tabs**, requiring consideration of concurrency policies, snapshots/repositories, and back/refresh handling.
 
-## 10. Kiểm thử hành vi vào state
+## 10. Testing State Entry Behavior
 
-Cần xác nhận không chỉ dữ liệu được tạo đúng mà cả **số lần action thực sự chạy**. Trong kiểm thử Web Flow, dùng mock bean cho service và công cụ kiểm thử execution/flow để khởi chạy, phát event và quan sát state/scope. Ở kiểm thử tích hợp Spring MVC, đồng thời xác minh URL, event, form binding và bảo mật request.
+Tests must verify not only that the right data is created, but also **how many times the action actually runs**. In Web Flow tests, use mock beans for services and flow/execution test utilities to launch, fire events, and inspect states/scopes. In Spring MVC integration tests, also verify URLs, events, form binding, and request security.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test case | Action | Expected outcome |
 | --- | --- | --- |
-| Vào start state | Launch `checkout` với `orderId=42` | `shipping` được vào; `findAvailableMethods` chạy; `viewScope.shippingMethods` có giá trị |
-| Chuyển state | Từ `shipping` gửi `next` với form hợp lệ | Vào `review`; chạy `previewTotal`; cập nhật `currentStep=2` |
-| Quay lại state | Từ `review` gửi `back` | Vào lại `shipping`; entry action của `shipping` chạy lại |
-| Giữ dữ liệu form | Chọn phương thức, sang review rồi quay lại | `shippingForm.methodId` không mất nếu flow thiết kế giữ model |
-| Form không hợp lệ | Gửi `next` với methodId sai | Binding/validation lỗi; không xác nhận đơn và không coi view render lại là một lần vào state mới |
-| Exception khi tải danh sách | Mock service ném lỗi | Hiển thị/điều hướng theo cơ chế lỗi đã thiết kế; không dùng danh sách giả |
-| Nhiều execution | Launch hai lượt với hai orderId | State và dữ liệu không lẫn nhau |
-| Gửi event với key hết hạn | Resume execution không còn hợp lệ | Có thông báo/đường khởi chạy mới, không chốt đơn |
-| Gọi lại cùng state có chủ đích | Transition thực sự đưa execution vào lại state | Đếm và xác nhận entry action chạy theo lần vào mới |
+| Enter start state | Launch `checkout` with `orderId=42` | `shipping` is entered; `findAvailableMethods` runs; `viewScope.shippingMethods` is populated |
+| Transition state | From `shipping` send `next` with valid form | Enters `review`; runs `previewTotal`; updates `currentStep=2` |
+| Return to state | From `review` send `back` | Re-enters `shipping`; `shipping` entry actions run again |
+| Preserve form data | Choose method, go to review, then go back | `shippingForm.methodId` is preserved if flow is designed to keep the model |
+| Invalid form | Send `next` with invalid methodId | Binding/validation fails; order is not confirmed and re-rendering the view is not treated as a new state entry |
+| Exception loading list | Mock service throws error | Displays/routes per designed error mechanism; does not use dummy list |
+| Multiple executions | Launch two runs with two orderIds | States and data do not mix |
+| Send event with expired key | Resume invalid execution | Shows message/new launch link, does not finalize order |
+| Intentional state re-entry | Transition genuinely re-enters the state | Count and confirm entry action runs for the new entry |
 
-Một cách debug dễ áp dụng: ghi log với **flow ID, state ID, action ID và correlation ID**; đặt breakpoint trong `findAvailableMethods`. Từ trình duyệt, launch → next → back → gửi form sai. So sánh số lần method được gọi với số lần thực sự đi vào `shipping`, không so trực tiếp với tổng số HTTP request.
+An easy debugging technique: log **flow ID, state ID, action ID, and correlation ID**; place a breakpoint inside `findAvailableMethods`. From the browser, launch → next → back → submit invalid form. Compare the method call count against the number of actual entries into `shipping`, rather than directly against the total HTTP request count.
 
-Tránh ghi execution key còn hiệu lực, mật khẩu, token, dữ liệu cá nhân hoặc toàn bộ form vào log ở môi trường thực tế.
+Avoid logging live execution keys, passwords, tokens, personal data, or full form contents in production environments.
 
-## 11. Bài tập: wizard đặt lịch hẹn
+## 11. Exercise: Appointment Booking Wizard
 
-Hãy thiết kế flow `appointment` có các state `chooseTime`, `enterContact`, `review`, `completed`.
+Design an `appointment` flow with states `chooseTime`, `enterContact`, `review`, and `completed`.
 
-1. Tạo input bắt buộc `serviceId` và dùng `<on-start>` để tải dịch vụ được phép đặt.
-2. Ở `chooseTime/<on-entry>`, gọi service đọc danh sách khung giờ đang mở và lưu vào `viewScope.availableSlots`.
-3. Ở `enterContact/<on-entry>`, cập nhật `flowScope.currentStep` nhưng không reset dữ liệu đã nhập nếu người dùng quay lại.
-4. Ở `review/<on-entry>`, tính bản xem trước dựa trên khung giờ và thông tin liên hệ trong flow model.
-5. Dùng binding và validation cho form, giữ execution URL đúng khi gửi event.
-6. Chỉ khi người dùng phát event xác nhận mới gọi service đặt lịch; service phải kiểm tra slot vẫn còn trống và bảo vệ khỏi yêu cầu trùng.
-7. Kiểm thử quay lại hai bước, submit form sai, một execution hết hạn, hai execution song song và lỗi tạm thời của service.
+1. Create a required input `serviceId` and use `<on-start>` to load a bookable service.
+2. In `chooseTime/<on-entry>`, call a service to read available time slots and store them in `viewScope.availableSlots`.
+3. In `enterContact/<on-entry>`, update `flowScope.currentStep` without resetting previously entered data if the user goes back.
+4. In `review/<on-entry>`, compute a preview based on the time slot and contact info in the flow model.
+5. Use form binding and validation, preserving the right execution URL when firing events.
+6. Only when the user fires the confirmation event should you call the booking service; the service must verify the slot is still open and guard against duplicate requests.
+7. Test going back two steps, submitting an invalid form, an expired execution, two parallel executions, and a temporary service failure.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-- Khi từ `review` quay về `chooseTime`, `<on-entry>` có chạy lại không? Vì sao?
-- Tại sao việc render lại form lỗi không đủ để kết luận đã có một lần vào state mới?
-- Danh sách slot và lựa chọn slot của người dùng nên lưu ở scope nào?
-- Nếu muốn lưu bản ghi đặt lịch, vì sao không gọi service trong `<on-entry>` của `review`?
-- Khi gặp ngoại lệ trong entry action, có thể mặc định Web Flow tự phát event `error` không?
+- When going back from `review` to `chooseTime`, does `<on-entry>` run again? Why?
+- Why is re-rendering an invalid form not sufficient to conclude a new state entry occurred?
+- Which scopes should hold the slot list versus the user's selected slot?
+- To persist a booking record, why should you not invoke the service inside `review`'s `<on-entry>`?
+- When an exception occurs in an entry action, can you assume Web Flow automatically emits an `error` event?
 
-## Ghi nhớ
+## Key Takeaways
 
-`<on-entry>` mô tả **hành động khi một flow đi vào state**. Nó phù hợp để nạp dữ liệu cho màn hình, tính bản xem trước và cập nhật tiến độ của wizard. Khi người dùng rời state rồi quay lại, entry action có thể được thực hiện lại; khi chỉ render lại view hiện tại do lỗi form, không nên giả định nó sẽ chạy lại. Phối hợp đúng `<on-start>`, `<on-entry>`, `<on-render>`, event/transition và scope giúp Spring Web Flow quản lý hành trình nhiều bước rõ ràng, dễ kiểm thử và an toàn trước lỗi hoặc thao tác lặp.
+`<on-entry>` describes **actions when a flow enters a state**. It is well suited for loading screen data, computing previews, and updating wizard progress. When a user leaves a state and returns, entry actions can run again; when only re-rendering the current view due to form errors, do not assume they will re-run. Properly coordinating `<on-start>`, `<on-entry>`, `<on-render>`, events/transitions, and scopes keeps multi-step Spring Web Flow journeys clear, testable, and resilient to errors or repeated actions.

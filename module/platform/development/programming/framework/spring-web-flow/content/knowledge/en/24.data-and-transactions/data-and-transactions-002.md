@@ -1,80 +1,80 @@
-# Lưu qua tầng service và làm việc với đối tượng tách rời trong Spring Web Flow
+# Persisting via the Service Layer and Working with Detached Objects in Spring Web Flow
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Spring Web Flow mô hình hóa một hành trình web nhiều bước bằng **state**, **event**, **transition** và **subflow**. Người dùng có thể nhập dữ liệu, xem lại rồi mới xác nhận lưu. Giữa những bước đó, mỗi lần trình duyệt gửi yêu cầu thường là **một HTTP request khác nhau**. Vì vậy, một câu hỏi quan trọng khi làm việc với dữ liệu và giao dịch là:
+Spring Web Flow models a multi-step web journey using **state**s, **event**s, **transition**s, and **subflow**s. Users can enter data, review it, and only then confirm saving. Between those steps, each browser submission is typically **a separate HTTP request**. Therefore, a critical question when working with data and transactions is:
 
-> Khi flow giữ dữ liệu qua nhiều màn hình, liệu entity JPA còn được quản lý bởi `EntityManager` ở request tiếp theo? Khi nào nên ghi dữ liệu vào database, và ghi bằng cách nào cho an toàn?
+> When a flow holds data across multiple screens, is a JPA entity still managed by the `EntityManager` on the next request? When should data be written to the database, and how can it be written safely?
 
-Bài này tập trung vào **lưu dữ liệu qua tầng service** và **xử lý entity đã tách khỏi persistence context** (*detached entity*). Sau bài học, bạn sẽ:
+This lesson focuses on **persisting data through the service layer** and **handling entities separated from the persistence context** (*detached entities*). After this lesson, you will be able to:
 
-- Phân biệt vòng đời **flow execution** với vòng đời **JPA persistence context** và **database transaction**.
-- Hiểu vì sao một entity được giữ trong `flowScope` có thể trở thành **detached** sau khi service kết thúc.
-- Thiết kế giải pháp ưu tiên **form/command DTO → service giao dịch → nạp lại entity → cập nhật và commit**.
-- Biết cách dùng `EntityManager.merge(...)` khi thật sự cần xử lý detached entity, cũng như giới hạn và rủi ro của nó.
-- Phòng tránh các vấn đề **lazy loading**, **lost update**, **mass assignment**, **double submit**, **session/snapshot serialization** và **giao dịch kéo dài qua nhiều màn hình**.
-- Kiểm thử ranh giới giữa binding/validation của flow và transaction tại tầng service.
+- Distinguish the lifecycle of a **flow execution** from the lifecycle of a **JPA persistence context** and a **database transaction**.
+- Understand why an entity kept in `flowScope` can become **detached** after a service call finishes.
+- Design a solution preferring **form/command DTO → transactional service → reload entity → update and commit**.
+- Know how to use `EntityManager.merge(...)` when handling a detached entity is truly necessary, as well as its limitations and risks.
+- Prevent issues with **lazy loading**, **lost updates**, **mass assignment**, **double submits**, **session/snapshot serialization**, and **transactions spanning multiple screens**.
+- Test the boundary between flow binding/validation and service-layer transactions.
 
-## 1. Flow sống qua nhiều request; transaction nên ngắn
+## 1. Flows span multiple requests; transactions should be short
 
-Giả sử người dùng sửa thông tin hồ sơ theo ba bước:
+Suppose a user edits profile information in three steps:
 
-1. **Nhập thông tin**: sửa tên hiển thị, email.
-2. **Xem lại**: kiểm tra dữ liệu trước khi xác nhận.
-3. **Lưu**: ghi thay đổi vào database rồi hiển thị kết quả.
+1. **Enter information**: edit display name and email.
+2. **Review**: check the data before confirming.
+3. **Save**: write changes to the database and display the result.
 
-Ở bước 1 và 2, Web Flow hiển thị `view-state` rồi **chờ người dùng**. Request trả trang đã kết thúc, nhưng flow execution vẫn có thể được repository lưu lại để tiếp tục bằng event ở request sau.
+In steps 1 and 2, Web Flow renders a `view-state` and **waits for the user**. The HTTP request returning the page has ended, while the flow execution can still be stored by the repository to resume upon an event in a subsequent request.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant W as Spring Web Flow
     participant S as ProfileService
     participant DB as Database
-    U->>W: Mở màn hình chỉnh sửa
+    U->>W: Open edit screen
     W->>S: loadDraft(profileId)
     activate S
-    S->>DB: SELECT hồ sơ trong transaction đọc
-    DB-->>S: Entity đang managed
+    S->>DB: SELECT profile in read transaction
+    DB-->>S: Managed entity
     S-->>W: ProfileDraft (DTO)
     deactivate S
-    W-->>U: Render form rồi kết thúc HTTP request
-    Note over U,W: Người dùng nhập dữ liệu; không giữ transaction mở
-    U->>W: Event next + form hợp lệ
-    W-->>U: Render màn hình xem lại
-    Note over U,W: Flow chờ event confirm; vẫn không giữ transaction mở
+    W-->>U: Render form and end HTTP request
+    Note over U,W: User enters data; no transaction kept open
+    U->>W: Event next + valid form
+    W-->>U: Render review screen
+    Note over U,W: Flow waits for confirm event; still no open transaction
     U->>W: Event confirm
     W->>S: saveDraft(ProfileDraft)
     activate S
-    S->>DB: SELECT entity + kiểm tra version/quyền
-    S->>DB: UPDATE và COMMIT transaction
-    S-->>W: ID hồ sơ đã lưu
+    S->>DB: SELECT entity + check version/permissions
+    S->>DB: UPDATE and COMMIT transaction
+    S-->>W: Saved profile ID
     deactivate S
-    W-->>U: Hoàn thành flow
+    W-->>U: Complete flow
 ```
 
-Ba vòng đời cần phân biệt:
+Three lifecycles to distinguish:
 
-| Đối tượng/vòng đời | Được quản lý bởi | Kéo dài đến khi nào? |
+| Object/lifecycle | Managed by | How long does it last? |
 | --- | --- | --- |
-| **Flow execution** | Spring Web Flow và `FlowExecutionRepository` | Qua các request khi flow còn hoạt động, cho tới khi kết thúc/hết hạn/bị loại bỏ |
-| **`flowScope`/`conversationScope`** | Các scope của Web Flow | Theo vòng đời flow hoặc conversation tương ứng |
-| **Transaction và transaction-scoped `EntityManager`** | Spring transaction manager và JPA | Thường chỉ trong một lời gọi service giao dịch |
+| **Flow execution** | Spring Web Flow and `FlowExecutionRepository` | Across requests while the flow is active, until it ends/expires/is evicted |
+| **`flowScope`/`conversationScope`** | Web Flow scopes | Follows the corresponding flow or conversation lifecycle |
+| **Transaction and transaction-scoped `EntityManager`** | Spring transaction manager and JPA | Typically only within a single transactional service call |
 
-**Điểm mấu chốt:** việc Web Flow lưu đối tượng trong `flowScope` **không** kéo dài transaction JPA hay giữ nguyên đối tượng ở trạng thái managed giữa các HTTP request. Repository lưu trạng thái điều hướng của flow; nó không thay thế repository dữ liệu nghiệp vụ.
+**Key takeaway:** Storing an object in `flowScope` via Web Flow **does not** extend a JPA transaction or keep the object in a managed state across HTTP requests. The repository stores flow navigation state; it does not replace a business data repository.
 
-## 2. Vòng đời JPA entity: managed khác detached ở đâu?
+## 2. JPA entity lifecycle: how does managed differ from detached?
 
-Trong JPA, một entity thường đi qua các trạng thái:
+In JPA, an entity typically passes through these states:
 
-| Trạng thái | Diễn giải | Hành vi ghi điển hình |
+| State | Explanation | Typical write behavior |
 | --- | --- | --- |
-| **New/transient** | Object mới tạo, chưa gắn với persistence context | Dùng `persist` để bắt đầu quản lý và đưa vào database |
-| **Managed** | Entity thuộc persistence context hiện hành, thay đổi được JPA theo dõi (*dirty checking*) | Sửa thuộc tính trong transaction; JPA đồng bộ khi flush/commit |
-| **Detached** | Entity từng được quản lý nhưng không còn thuộc persistence context đang hoạt động | Sửa thuộc tính Java không tự làm database được cập nhật |
-| **Removed** | Entity được đánh dấu xóa trong persistence context | JPA thực hiện DELETE theo quy trình flush/commit |
+| **New/transient** | Newly created object, not associated with a persistence context | Use `persist` to start managing it and insert into the database |
+| **Managed** | Entity belongs to the current persistence context; changes are tracked by JPA (*dirty checking*) | Modify properties inside a transaction; JPA synchronizes on flush/commit |
+| **Detached** | Entity was previously managed but no longer belongs to an active persistence context | Modifying Java properties does not automatically update the database |
+| **Removed** | Entity is marked for deletion in the persistence context | JPA executes DELETE during flush/commit |
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
@@ -83,67 +83,67 @@ public CustomerProfile loadProfile(Long id) {
 }
 ```
 
-Trong method giao dịch, object trả về từ `find` thường là **managed**. Sau khi method hoàn tất và transaction-scoped persistence context kết thúc, cùng object Java đó thường **không còn managed**. Nếu code giữ nó trong `flowScope` và gửi sang request sau, nó là một **detached entity** trong ngữ cảnh điển hình.
+Inside the transactional method, the object returned by `find` is normally **managed**. Once the method finishes and the transaction-scoped persistence context closes, that same Java object is normally **no longer managed**. If code stores it in `flowScope` and passes it to a subsequent request, it is a **detached entity** in typical usage.
 
 ```text
 Request A                              Request B
 ────────────────────────────         ────────────────────────────
 Service @Transactional                Service @Transactional
    │                                     │
-   ├─ JPA load entity: managed           ├─ Nhận object từ flowScope
-   │                                     │    (có thể đã detached)
-   └─ Hết transaction                    ├─ Nạp/reconcile trong
-         ↓                               │    persistence context mới
-     Entity không còn managed            └─ Commit
+   ├─ JPA load entity: managed           ├─ Receive object from flowScope
+   │                                     │    (may already be detached)
+   └─ Transaction ends                   ├─ Reload/reconcile in
+         ↓                               │    new persistence context
+     Entity is no longer managed         └─ Commit
 ```
 
-Có thể có cấu hình persistence context đặc biệt hoặc cơ chế *Open EntityManager in View* làm thay đổi một phần chi tiết này. Nhưng **không nên thiết kế flow dựa trên giả định entity được quản lý liên tục trong lúc người dùng suy nghĩ, nhập form hoặc chuyển qua nhiều màn hình**.
+Special persistence context configurations or *Open EntityManager in View* may alter parts of these details. However, **you should never design a flow assuming an entity stays continuously managed while the user thinks, fills out a form, or navigates across screens**.
 
-### Vì sao không giữ transaction mở suốt flow?
+### Why not keep a transaction open for the whole flow?
 
-Một flow có thể kéo dài hàng phút hoặc lâu hơn. Nếu giữ database transaction mở qua thời gian chờ tương tác, ứng dụng dễ:
+A flow can last minutes or longer. Keeping a database transaction open across user wait times tends to cause the application to:
 
-- Giữ connection và lock lâu, gây cạn connection pool hoặc chặn request khác.
-- Tăng nguy cơ timeout, deadlock và tranh chấp dữ liệu.
-- Gặp vấn đề khi người dùng đóng tab hoặc session hết hạn mà không hoàn tất flow.
-- Khó bảo đảm dữ liệu đang xem không bị người khác sửa trong thời gian chờ.
+- Hold connections and locks too long, exhausting the connection pool or blocking other requests.
+- Increase the risk of timeouts, deadlocks, and data contention.
+- Run into issues when users close tabs or sessions expire without completing the flow.
+- Struggle to ensure the viewed data has not been modified by someone else during the wait.
 
-Thiết kế phù hợp hơn là **một hoặc vài transaction ngắn tại các lời gọi service cần đọc/ghi**, kết thúc trước khi trả view chờ người dùng.
+A better design is **one or a few short transactions on service calls that need reads/writes**, ending before returning a view to wait for the user.
 
-## 3. Nguyên tắc ưu tiên: lưu qua tầng service
+## 3. Preferred principle: persist through the service layer
 
-Đường đi dữ liệu nên rõ ràng:
+The data path should be explicit:
 
 ```mermaid
 flowchart LR
-    A["Form trong view-state"] --> B["Binding + validation"]
-    B --> C["DTO trong flowScope"]
+    A["Form in view-state"] --> B["Binding + validation"]
+    B --> C["DTO in flowScope"]
     C --> D["Event confirm"]
     D --> E["Service @Transactional"]
-    E --> F["Load entity + check quyền/version"]
-    F --> G["Áp dụng trường được phép sửa"]
+    E --> F["Load entity + check permissions/version"]
+    F --> G["Apply editable fields"]
     G --> H["Flush/COMMIT"]
-    H --> I["Kết quả và end-state"]
+    H --> I["Result and end-state"]
 ```
 
-**Tầng Web Flow** chịu trách nhiệm hiển thị, nhận event, chuyển state, quản lý bản nháp tạm và hiển thị lỗi. **Tầng service** chịu trách nhiệm điều kiện nghiệp vụ, phân quyền, quản lý transaction và ghi dữ liệu. **Tầng repository/JPA** chịu trách nhiệm truy xuất và đồng bộ entity với database.
+**The Web Flow layer** is responsible for rendering, receiving events, transitioning states, managing temporary drafts, and displaying errors. **The service layer** is responsible for business rules, authorization, transaction management, and persisting data. **The repository/JPA layer** is responsible for querying and synchronizing entities with the database.
 
-Tránh đặt logic `entityManager.persist(...)`, `entityManager.merge(...)`, lệnh SQL hoặc cập nhật trực tiếp nhiều bảng vào từng `view-state`/controller. Nếu logic lưu nằm trong service, bạn có thể dùng lại và kiểm thử nó độc lập với Web Flow.
+Avoid placing `entityManager.persist(...)`, `entityManager.merge(...)`, SQL statements, or direct multi-table updates inside individual `view-state`s/controllers. When persistence logic lives in the service, you can reuse and test it independently of Web Flow.
 
-### Hai cách làm phổ biến
+### Two common approaches
 
-| Cách làm | Lưu trong flow | Cách ghi cuối cùng | Đánh giá |
+| Approach | Stored in flow | Final write mechanism | Assessment |
 | --- | --- | --- | --- |
-| **Form/command DTO** | Object đơn giản chứa ID, version, các trường nhập | Service nạp lại managed entity, kiểm tra và áp dụng thay đổi | **Ưu tiên** cho flow nhiều request |
-| **Detached JPA entity** | Entity JPA được tải từ request trước | Service dùng `merge` hoặc nạp lại rồi sao chép trường được phép | Có thể dùng, nhưng cần quản lý chặt chẽ dữ liệu, lazy loading và update đồng thời |
+| **Form/command DTO** | Simple object containing ID, version, and input fields | Service reloads managed entity, validates, and applies changes | **Preferred** for multi-request flows |
+| **Detached JPA entity** | JPA entity loaded in a previous request | Service uses `merge` or reloads and copies allowed fields | Usable, but requires strict control over data, lazy loading, and concurrent updates |
 
-DTO tách rõ dữ liệu giao diện với entity persistence. Nó cũng giúp tránh việc binder vô tình sửa các trường nội bộ như `ownerId`, `approved`, `price` hoặc `role`.
+DTOs cleanly separate UI data from persistence entities. They also prevent the binder from accidentally modifying internal fields such as `ownerId`, `approved`, `price`, or `role`.
 
-## 4. Ví dụ thực tế: sửa hồ sơ bằng DTO trong `flowScope`
+## 4. Practical example: editing a profile with a DTO in `flowScope`
 
-Giả sử ứng dụng có `CustomerProfile` lưu trong database. Người dùng được phép sửa **tên hiển thị** và **email** qua form, nhưng không được sửa ID, chủ sở hữu hoặc quyền.
+Suppose the application stores `CustomerProfile` in the database. Users are allowed to edit **display name** and **email** via a form, but cannot edit the ID, owner, or permissions.
 
-### 4.1. Entity dùng JPA và khóa phiên bản
+### 4.1. Entity using JPA and version locking
 
 ```java
 import jakarta.persistence.Column;
@@ -180,9 +180,9 @@ public class CustomerProfile {
 }
 ```
 
-`@Version` là cơ chế **optimistic locking** của JPA: khi cập nhật entity, provider dùng giá trị version để phát hiện một số trường hợp dữ liệu đã bị transaction khác sửa. Giá trị version cần được đưa vào bản nháp để biết người dùng đang sửa dựa trên phiên bản nào.
+`@Version` is JPA's **optimistic locking** mechanism: when updating the entity, the provider uses the version value to detect cases where the data was modified by another transaction. The version value needs to be carried in the draft so you know which version the user edited against.
 
-### 4.2. DTO chỉ chứa dữ liệu phục vụ form
+### 4.2. DTO containing only data needed for the form
 
 ```java
 import java.io.Serializable;
@@ -193,7 +193,7 @@ import jakarta.validation.constraints.Size;
 public class ProfileDraft implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    // Metadata do service tạo; tuyệt đối không cho form tự sửa.
+    // Metadata set by the service; never allow the form to edit it.
     private Long profileId;
     private Long expectedVersion;
 
@@ -225,13 +225,13 @@ public class ProfileDraft implements Serializable {
 }
 ```
 
-Ở đây, `profileId` và `expectedVersion` được gán khi service tạo DTO; form **chỉ được bind** hai trường `displayName` và `email`. Trong ứng dụng thật, hãy xác thực người dùng và kiểm tra quyền với ID ở server, vì mọi giá trị từ URL hoặc client đều có thể bị giả mạo.
+Here, `profileId` and `expectedVersion` are assigned when the service creates the DTO; the form **may only bind** the two fields `displayName` and `email`. In a real application, authenticate the user and verify ownership against the ID on the server, since any value from the URL or client can be forged.
 
-DTO `Serializable` là lựa chọn thực tế khi flow execution có snapshot dựa trên Java serialization hoặc được lưu/replicate qua session. Nó không chứa `EntityManager`, Hibernate proxy, connection hay stream đang mở. Những đối tượng tài nguyên sống như vậy không thích hợp để giữ trong flow scope.
+A `Serializable` DTO is a practical choice when flow executions use Java serialization-based snapshots or are stored/replicated across sessions. It contains no `EntityManager`, Hibernate proxies, open connections, or streams. Live resource objects like those are unsuitable to store in flow scope.
 
-### 4.3. Repository dữ liệu
+### 4.3. Data repository
 
-Ví dụ dùng Spring Data JPA:
+Example using Spring Data JPA:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -241,9 +241,9 @@ public interface CustomerProfileRepository
 }
 ```
 
-Đây là repository **dữ liệu nghiệp vụ**. Nó hoàn toàn khác `FlowExecutionRepository`, vốn chỉ lưu trạng thái thực thi flow giữa các request.
+This is a **business data** repository. It is completely distinct from `FlowExecutionRepository`, which only stores flow execution state across requests.
 
-### 4.4. Service mở transaction cho từng thao tác
+### 4.4. Service opening a transaction per operation
 
 ```java
 import java.util.Objects;
@@ -283,10 +283,10 @@ public class ProfileFlowService {
                 .findById(draft.getProfileId())
                 .orElseThrow(ProfileNotFoundException::new);
 
-        // Kiểm tra lại quyền ngay tại thời điểm ghi.
+        // Re-check permission at write time.
         accessPolicy.requireEditPermission(managed);
 
-        // Phát hiện dữ liệu đã thay đổi trong lúc người dùng nhập form.
+        // Detect if data changed while the user was filling out the form.
         if (!Objects.equals(managed.getVersion(),
                             draft.getExpectedVersion())) {
             throw new StaleProfileException();
@@ -294,12 +294,12 @@ public class ProfileFlowService {
 
         validateBusinessRules(draft);
 
-        // Chỉ áp dụng các trường được phép chỉnh sửa.
+        // Apply only editable fields.
         managed.setDisplayName(draft.getDisplayName());
         managed.setEmail(draft.getEmail());
 
-        // Entity đang managed: JPA dirty checking đồng bộ khi flush/commit.
-        // Không cần merge một detached entity từ flowScope.
+        // Entity is managed: JPA dirty checking syncs on flush/commit.
+        // No need to merge a detached entity from flowScope.
         return managed.getId();
     }
 
@@ -314,25 +314,25 @@ public class ProfileFlowService {
     }
 
     private void validateBusinessRules(ProfileDraft draft) {
-        // Quy tắc nghiệp vụ phía server, ví dụ email có được phép dùng hay không.
-        // Dùng Bean Validation bổ sung nếu ứng dụng cần.
+        // Server-side business rules, e.g. whether the email is allowed.
+        // Use Bean Validation in addition if the application requires it.
     }
 }
 ```
 
-`ProfileAccessPolicy`, `ProfileNotFoundException` và `StaleProfileException` là **thành phần minh họa do ứng dụng định nghĩa**. Trong hệ thống thật, access policy phải gắn với người dùng đã xác thực; đừng coi ID trong URL là bằng chứng quyền sở hữu.
+`ProfileAccessPolicy`, `ProfileNotFoundException`, and `StaleProfileException` are **illustrative application-defined components**. In a real system, the access policy must be tied to the authenticated user; never treat an ID in the URL as proof of ownership.
 
-Những điểm cần đọc kỹ:
+Points to examine closely:
 
-1. `loadDraft` tạo DTO trong một **transaction chỉ đọc** và trả về các giá trị đơn giản; không để entity managed thoát ra rồi trông chờ dùng nó ở request sau.
-2. `saveDraft` mở **transaction ghi mới**, lấy entity managed từ repository, rồi kiểm tra quyền và version.
-3. Service áp dụng **danh sách trường được phép cập nhật**. `ownerId` không có setter ở luồng này, không bị bind từ form.
-4. Sau khi setter thay đổi entity managed, JPA theo dõi thay đổi và flush/commit theo transaction. Không cần gọi `repository.save(managed)` chỉ để kích hoạt dirty checking trong ví dụ này.
-5. Nếu transaction thất bại ở flush/commit do optimistic lock, constraint hoặc lỗi database, hãy xử lý ở lớp điều phối lỗi của flow theo chính sách ứng dụng; **không báo lưu thành công trước khi transaction commit thành công**.
+1. `loadDraft` creates the DTO inside a **read-only transaction** and returns simple values; do not let a managed entity escape and expect to use it in a subsequent request.
+2. `saveDraft` opens a **new write transaction**, fetches the managed entity from the repository, and then checks permissions and version.
+3. The service enforces an **updatable field allowlist**. `ownerId` has no setter in this flow and is not bound from the form.
+4. After setters update the managed entity, JPA tracks changes and flushes/commits with the transaction. Calling `repository.save(managed)` merely to trigger dirty checking is unnecessary in this example.
+5. If the transaction fails at flush/commit due to an optimistic lock, constraint, or database error, handle it in the flow's error orchestration layer according to application policy; **do not report save success before the transaction commits successfully**.
 
-Ví dụ tách các đoạn code để tập trung vào trách nhiệm service. Nó giả định đã cấu hình Spring Data JPA, transaction manager, Bean Validation (nếu cần), security và các exception/app collaborator tương ứng.
+The example separates code snippets to focus on service responsibilities. It assumes Spring Data JPA, a transaction manager, Bean Validation (if needed), security, and the corresponding exceptions/app collaborators are already configured.
 
-### 4.5. Flow XML chỉ điều phối các bước
+### 4.5. Flow XML only orchestrating steps
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -373,17 +373,17 @@ Ví dụ tách các đoạn code để tập trung vào trách nhiệm service. 
 </flow>
 ```
 
-Để chạy ví dụ, ứng dụng phải có `profileFlowService`, cấu hình view resolution cho `profile/edit` và `profile/review`, đồng thời khai báo/khởi tạo flow. `requestParameters.profileId` là input từ request nên được service kiểm tra. `on-start` chỉ chạy khi khởi động flow và lấy bản nháp ban đầu; các transition điều khiển hành trình sau đó.
+To run this example, the application must have `profileFlowService`, view resolution configured for `profile/edit` and `profile/review`, and the flow declared/initialized. `requestParameters.profileId` is request input and should be validated by the service. `on-start` runs only when the flow launches and retrieves the initial draft; transitions drive the journey afterward.
 
-Khi người dùng nhấn **Next**, Web Flow bind các trường được phép và thực hiện validation theo cơ chế đã cấu hình. Nếu hợp lệ, flow đi tới `reviewProfile`; nếu không, form được render lại cùng lỗi. `back` quay lại form với DTO vẫn trong `flowScope`. `confirm` gọi service ghi trong transaction ngắn.
+When the user clicks **Next**, Web Flow binds the allowed fields and performs validation according to the configured mechanism. If valid, the flow advances to `reviewProfile`; otherwise, the form is re-rendered with errors. `back` returns to the form with the DTO still in `flowScope`. `confirm` invokes the write service in a short transaction.
 
-`@NotBlank`, `@Email` trong DTO có hiệu lực ở bước validation khi Bean Validation/validator tương ứng đã được tích hợp; các annotation này **không thay thế** kiểm tra nghiệp vụ trong service.
+`@NotBlank` and `@Email` on the DTO take effect at the validation step when Bean Validation / a matching validator is integrated; these annotations **do not replace** business checks in the service.
 
-**Xử lý lỗi lưu:** XML trên minh họa đường thành công. Nếu `saveDraft` ném `StaleProfileException`, lỗi phân quyền, database constraint hoặc optimistic-lock exception, phải có chính sách xử lý exception của flow/MVC để đưa người dùng tới màn hình giải quyết xung đột hoặc lỗi. Không ngầm coi những ngoại lệ này là transition `success`.
+**Handling save failures:** The XML above illustrates the happy path. If `saveDraft` throws `StaleProfileException`, an authorization error, a database constraint, or an optimistic-lock exception, there must be a flow/MVC exception-handling policy to guide the user to a conflict-resolution or error screen. Do not implicitly treat such exceptions as a `success` transition.
 
-## 5. Đối tượng tách rời (detached entity) là gì và xử lý ra sao?
+## 5. What is a detached entity and how is it handled?
 
-Không phải dự án nào cũng dùng DTO ngay từ đầu. Một ứng dụng có thể tải entity rồi giữ trong `flowScope`:
+Not every project starts with DTOs. An application might load an entity and hold it in `flowScope`:
 
 ```xml
 <on-start>
@@ -396,19 +396,19 @@ Không phải dự án nào cũng dùng DTO ngay từ đầu. Một ứng dụng
 </view-state>
 ```
 
-Giả sử `findProfile(...)` chạy trong transaction đọc rồi trả entity ra khỏi service. Khi request tiếp theo xử lý `confirm`, object `flowScope.profile` thường là **detached** đối với persistence context hiện tại.
+Suppose `findProfile(...)` runs in a read transaction and returns the entity from the service. When the next request processes `confirm`, `flowScope.profile` is normally **detached** from the current persistence context.
 
-Các thao tác sau **không đủ** để bảo đảm database được cập nhật:
+The following operations are **insufficient** to ensure the database is updated:
 
 ```java
-CustomerProfile detached = ...;  // lấy từ một flow request trước
-detached.setDisplayName("Tên mới");
-// Không có managed persistence context theo dõi thay đổi này.
+CustomerProfile detached = ...;  // retrieved from an earlier flow request
+detached.setDisplayName("New name");
+// No managed persistence context is tracking this change.
 ```
 
-### Cách A: nạp lại entity rồi áp dụng những trường được phép
+### Option A: reload the entity and apply permitted fields
 
-Trong transaction service mới:
+Inside a new service transaction:
 
 ```java
 @Transactional
@@ -424,11 +424,11 @@ public void updateFromDetached(CustomerProfile detached) {
 }
 ```
 
-`requireSameVersion(...)` là hàm minh họa để từ chối bản chỉnh sửa dựa trên phiên bản cũ. Cách này tương tự chiến lược DTO: ta **không đưa nguyên trạng thái entity từ client/flow vào persistence context**, mà chọn rõ những trường cập nhật. Cần kết hợp với kiểm tra hợp lệ của dữ liệu trước khi gán.
+`requireSameVersion(...)` is an illustrative helper to reject edits based on a stale version. This approach resembles the DTO strategy: we **do not push the entire entity state from the client/flow into the persistence context**, and instead explicitly select which fields to update. Combine this with data validity checks before assigning values.
 
-### Cách B: dùng `EntityManager.merge(...)`
+### Option B: use `EntityManager.merge(...)`
 
-JPA cung cấp thao tác `merge` để **sao chép trạng thái** của entity detached vào một managed instance:
+JPA provides the `merge` operation to **copy the state** of a detached entity onto a managed instance:
 
 ```java
 @Transactional
@@ -438,57 +438,57 @@ public Long mergeProfile(CustomerProfile detached) {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `merge(detached)` **trả về đối tượng managed** trong persistence context hiện tại.
-- **Đối tượng `detached` được truyền vào vẫn detached**; đừng sửa object cũ rồi kỳ vọng JPA theo dõi thay đổi.
-- `merge` có thể sao chép nhiều thuộc tính hơn dự định, tùy mapping và trạng thái object. Nếu một form không cung cấp đủ trường, các giá trị cũ/null có thể gây ghi đè ngoài ý muốn.
-- JPA sẽ kiểm tra cơ chế `@Version` trong quá trình merge/flush/commit theo quy tắc optimistic locking, nhưng chỉ khi mapping và chiến lược version được thiết kế đúng.
-- Không dùng `persist` như một cách thay thế cho `merge` trên entity vốn đã tồn tại; `persist` dành cho entity mới và có thể gây lỗi nếu đối tượng detached.
+- `merge(detached)` **returns the managed object** in the current persistence context.
+- **The passed-in `detached` object remains detached**; do not modify the old object expecting JPA to track changes.
+- `merge` may copy more properties than intended, depending on mappings and object state. If a form omits fields, old/null values can cause unintended overwrites.
+- JPA checks `@Version` during merge/flush/commit according to optimistic locking rules, but only if the mapping and version strategy are properly designed.
+- Do not use `persist` as a substitute for `merge` on an already-existing entity; `persist` is meant for new entities and can fail on a detached object.
 
-Vì các nguy cơ trên, **DTO + nạp lại entity managed rồi gán trường cho phép** là cách mặc định dễ kiểm soát hơn trong hành trình Web Flow nhiều bước.
+Because of these hazards, **DTO + reload managed entity + assign permitted fields** is the easier-to-control default in multi-step Web Flow journeys.
 
-### Bảng quyết định
+### Decision table
 
-| Tình huống | Cách xử lý nên ưu tiên | Vì sao? |
+| Scenario | Preferred approach | Why? |
 | --- | --- | --- |
-| Chỉnh sửa vài field từ form | DTO → service nạp lại entity → cập nhật whitelist | Tránh mass assignment và ghi đè field không liên quan |
-| Form qua nhiều `view-state` | DTO `Serializable` trong `flowScope` | Tránh giữ entity/proxy lớn qua snapshot |
-| Có detached entity được tạo từ service cũ | Reload + copy field rõ ràng | Dễ kiểm soát quyền và version |
-| Cần `merge` vì lý do kỹ thuật rõ ràng | `entityManager.merge(detached)` trong transaction, dùng instance trả về | Tuân theo vòng đời JPA và quản lý version |
-| Dùng đối tượng mới chưa từng được persist | `persist` hoặc `save` theo nghiệp vụ | Không nhầm entity mới với entity detached |
-| Ghi đơn hàng hoặc thanh toán | Service giao dịch + ràng buộc/idempotency | Bảo vệ side effect trước retry và double submit |
+| Editing a few fields from a form | DTO → service reloads entity → allowlist update | Prevents mass assignment and overwriting unrelated fields |
+| Form spanning multiple `view-state`s | `Serializable` DTO in `flowScope` | Avoids holding large entities/proxies across snapshots |
+| Detached entity produced by a legacy service | Reload + explicitly copy fields | Easier to enforce permissions and version checks |
+| `merge` needed for a clear technical reason | `entityManager.merge(detached)` inside a transaction, use returned instance | Follows JPA lifecycle and manages versions |
+| Brand-new object never persisted before | `persist` or `save` per business logic | Avoids confusing new entities with detached entities |
+| Writing orders or payments | Transactional service + constraints/idempotency | Protects side effects against retries and double submits |
 
-## 6. `@Transactional` đặt ở đâu, và rollback hoạt động thế nào?
+## 6. Where does `@Transactional` go, and how does rollback work?
 
-Trong mô hình Spring, `@Transactional` nên bao quanh **một thao tác nghiệp vụ hoàn chỉnh**, ví dụ `saveDraft`, `confirmOrder`, `reserveInventory`, thay vì bao quanh toàn bộ flow gồm nhiều màn hình.
+In the Spring model, `@Transactional` should wrap **a complete business operation**, such as `saveDraft`, `confirmOrder`, or `reserveInventory`, rather than wrapping an entire multi-screen flow.
 
 ```java
 @Service
 public class OrderService {
     @Transactional
     public Long confirmOrder(CheckoutDraft draft) {
-        // Kiểm tra quyền/giá/tồn kho từ dữ liệu hiện tại.
-        // Tạo đơn, cập nhật các bảng cần thiết trong một transaction.
-        // Trả ID đơn sau khi lời gọi được transaction interceptor xử lý.
+        // Verify permissions/pricing/inventory against current data.
+        // Create order and update necessary tables in a single transaction.
+        // Return order ID after the call is handled by the transaction interceptor.
         return orderId;
     }
 }
 ```
 
-Trong ví dụ này, `CheckoutDraft` là command DTO do ứng dụng định nghĩa; `orderId` được tạo từ logic nghiệp vụ đã triển khai. Transaction kết thúc khi lời gọi service qua Spring proxy hoàn tất và transaction manager commit hoặc rollback.
+In this example, `CheckoutDraft` is an application-defined command DTO; `orderId` is produced by implemented business logic. The transaction ends when the service call through the Spring proxy finishes and the transaction manager commits or rolls back.
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. **Bean do Spring quản lý:** lời gọi phải đi qua cơ chế transaction của Spring. Với Spring AOP proxy thông thường, một method tự gọi method `@Transactional` khác trên chính object đó (*self-invocation*) có thể không kích hoạt interception như mong muốn.
-2. **Rollback mặc định:** với declarative transaction, Spring thường rollback trên `RuntimeException` và `Error`; checked exception không tự động buộc rollback trừ khi được cấu hình (chẳng hạn `rollbackFor`).
-3. **Thất bại tại commit:** optimistic lock, unique constraint hoặc lỗi database có thể xuất hiện tại flush/commit; đường giao diện “thành công” chỉ hợp lệ khi thao tác lưu đã commit thành công.
-4. **Không giữ transaction qua view:** nếu user bỏ dở, transaction đọc/ghi trước đó đã đóng; khi user nhấn Confirm, service có transaction mới.
-5. **Không nuốt ngoại lệ rồi tiếp tục commit:** nếu business logic tự catch một exception cần rollback, phải quyết định rõ có ném lại, đánh dấu rollback-only hay xử lý bằng cơ chế transaction thích hợp.
+1. **Spring-managed bean:** the call must pass through Spring's transaction mechanism. With standard Spring AOP proxies, a method calling another `@Transactional` method on the same object (*self-invocation*) may not trigger interception as expected.
+2. **Default rollback:** with declarative transactions, Spring normally rolls back on `RuntimeException` and `Error`; checked exceptions do not automatically trigger rollback unless configured (for example, `rollbackFor`).
+3. **Commit-time failure:** optimistic lock, unique constraint, or database errors may surface at flush/commit; the "success" UI path is valid only after the write operation commits cleanly.
+4. **No transactions across views:** if a user abandons the flow, earlier read/write transactions have already closed; when the user clicks Confirm, the service starts a fresh transaction.
+5. **Do not swallow exceptions and keep committing:** if business logic catches an exception that requires rollback, you must explicitly decide whether to rethrow, mark rollback-only, or handle via an appropriate transaction mechanism.
 
-### Vì sao `repository.save(entity)` không luôn là bước bắt buộc?
+### Why is `repository.save(entity)` not always required?
 
-Khi entity đã **managed** trong transaction, JPA dirty checking theo dõi thay đổi:
+When an entity is already **managed** inside a transaction, JPA dirty checking tracks changes:
 
 ```java
 @Transactional
@@ -496,25 +496,25 @@ public void changeEmail(Long id, String newEmail) {
     CustomerProfile managed = repository.findById(id)
             .orElseThrow(ProfileNotFoundException::new);
     managed.setEmail(newEmail);
-    // JPA đồng bộ thay đổi khi flush/commit.
+    // JPA synchronizes changes at flush/commit.
 }
 ```
 
-Với Spring Data JPA, `save` vẫn là API hữu ích cho tạo mới hoặc xử lý entity theo contract của repository, nhưng nó **không phải lệnh bắt buộc để flush mọi thay đổi của một managed entity**. Ngược lại, `save` cũng không làm transaction nghiệp vụ tự tồn tại xuyên nhiều request hoặc bảo đảm chống ghi trùng.
+With Spring Data JPA, `save` remains a useful API for creating new entities or handling entities according to the repository contract, but it is **not a mandatory command to flush every change on a managed entity**. Conversely, `save` neither makes a business transaction survive across multiple requests nor prevents duplicate writes.
 
-## 7. Chống ghi đè khi người khác sửa trong lúc flow đang mở
+## 7. Preventing overwrites when someone else edits while the flow is open
 
-Giả sử:
+Suppose:
 
 ```text
-T0: Người A mở form, draft.expectedVersion = 7.
-T1: Người B cập nhật hồ sơ, version trong database thành 8.
-T2: Người A nhấn Confirm với dữ liệu từ version 7.
+T0: User A opens the form, draft.expectedVersion = 7.
+T1: User B updates the profile, database version becomes 8.
+T2: User A clicks Confirm with data from version 7.
 ```
 
-Nếu application ghi đè vô điều kiện, dữ liệu mới của B có thể bị mất (*lost update*). Đây là tình huống tự nhiên của flow nhiều bước vì có khoảng thời gian chờ người dùng.
+If the application overwrites unconditionally, B's newer data can be lost (*lost update*). This is a natural scenario in multi-step flows because of the wait time for user input.
 
-Với DTO chứa `expectedVersion`, service có thể kiểm tra:
+With a DTO containing `expectedVersion`, the service can check:
 
 ```java
 if (!Objects.equals(managed.getVersion(),
@@ -523,32 +523,32 @@ if (!Objects.equals(managed.getVersion(),
 }
 ```
 
-Và `@Version` trên entity giúp JPA phát hiện thay đổi đồng thời ngay cả khi hai transaction bắt đầu gần như cùng lúc.
+And `@Version` on the entity helps JPA detect concurrent changes even when two transactions start almost simultaneously.
 
 ```mermaid
 sequenceDiagram
-    participant A as Người A
-    participant B as Người B
+    participant A as User A
+    participant B as User B
     participant DB as Database
-    A->>DB: Đọc version 7
-    B->>DB: Đọc version 7
-    B->>DB: Ghi thành công → version 8
-    A->>DB: Cố ghi dựa trên version 7
+    A->>DB: Read version 7
+    B->>DB: Read version 7
+    B->>DB: Write succeeds → version 8
+    A->>DB: Attempt write based on version 7
     DB-->>A: Conflict / optimistic locking failure
-    Note over A: Yêu cầu tải lại, so sánh hoặc nhập lại có kiểm soát
+    Note over A: Prompt to reload, compare, or re-enter in a controlled manner
 ```
 
-Khi có xung đột, không tự động “thử lại” bằng cách ghi đè phiên bản mới nhất nếu thao tác có thể làm mất thay đổi của người khác. Những lựa chọn phù hợp gồm:
+When a conflict occurs, do not automatically "retry" by overwriting the latest version if the operation could lose someone else's changes. Appropriate options include:
 
-- Hiển thị thông báo rằng dữ liệu đã được cập nhật bởi một phiên khác.
-- Nạp phiên bản mới, cho người dùng so sánh và áp dụng lại phần thay đổi được phép.
-- Với nghiệp vụ có hỗ trợ gộp thay đổi, triển khai merge **ở mức business field**, có audit và test cụ thể.
+- Displaying a notice that the data was updated by another session.
+- Loading the latest version so the user can compare and re-apply permitted changes.
+- For domains that support change merging, implementing merges **at the business-field level**, with auditing and explicit tests.
 
-**Lưu ý:** `@Version` bảo vệ theo cơ chế cập nhật JPA có dùng version. Nó không thay thế ràng buộc database, phân quyền, và có thể bị bỏ qua bởi thao tác ghi trực tiếp ngoài JPA nếu không được thiết kế nhất quán.
+**Note:** `@Version` protects JPA versioned update paths. It does not replace database constraints or authorization, and can be bypassed by direct writes outside JPA if not designed consistently.
 
-## 8. Lazy loading và object graph trong flow scope
+## 8. Lazy loading and object graphs in flow scope
 
-Một entity JPA có thể tham chiếu quan hệ `LAZY`, ví dụ:
+A JPA entity can reference `LAZY` associations, for example:
 
 ```java
 @Entity
@@ -558,11 +558,11 @@ class Order {
 }
 ```
 
-Nếu service trả entity rồi transaction/persistence context đã đóng, một view ở request khác cố truy cập `order.getLines()` có thể gặp lỗi lazy initialization. Một đối tượng detached không có đủ ngữ cảnh để tự tải quan hệ còn chưa được khởi tạo.
+If a service returns the entity and the transaction/persistence context closes, a view on a subsequent request trying to access `order.getLines()` can encounter a lazy initialization error. A detached object lacks the context needed to automatically load uninitialized associations.
 
-Không nên xử lý bằng cách **mở transaction từ lúc hiển thị form đến lúc user nhấn Confirm**, hoặc giữ `EntityManager` trong session/flow scope.
+Do not solve this by **keeping a transaction open from form display until the user clicks Confirm**, or keeping an `EntityManager` in session/flow scope.
 
-Cách phù hợp hơn:
+A better approach:
 
 ```java
 @Transactional(readOnly = true)
@@ -570,37 +570,37 @@ public OrderReviewDto loadReview(Long orderId) {
     Order order = repository.findById(orderId)
             .orElseThrow(OrderNotFoundException::new);
 
-    // Lấy đúng dữ liệu màn hình cần trong transaction:
+    // Fetch exactly the data the screen needs within the transaction:
     return reviewMapper.toDto(order);
 }
 ```
 
-Khi cần collection, service có thể dùng projection, fetch join hoặc `@EntityGraph` phù hợp để lấy dữ liệu cần hiển thị. Tránh tải cả object graph chỉ vì muốn “đề phòng” lazy loading; vừa tốn bộ nhớ snapshot vừa làm chậm request.
+When collections are needed, the service can use projections, fetch joins, or `@EntityGraph` appropriately to load the required display data. Avoid loading the entire object graph just "in case" of lazy loading; doing so bloats snapshots and slows requests.
 
-Một flow có `subflow-state` cũng không làm entity tự duy trì managed state. Flow con có thể nhận **DTO hoặc ID** từ flow cha, nhưng các lời gọi service trong flow con vẫn nên tự quản lý ranh giới transaction tương ứng.
+A flow with `subflow-state` also does not keep entities managed automatically. The subflow can receive **DTOs or IDs** from the parent flow, and service calls within the subflow should manage their own transaction boundaries accordingly.
 
-## 9. Lưu bản nháp tạm và lưu nghiệp vụ bền vững là hai việc khác nhau
+## 9. Saving temporary drafts and persisting durable business data are two different tasks
 
-`flowScope` phù hợp với **trạng thái thao tác đang diễn ra**. Nhưng nó không phải kho lưu trữ lâu dài:
+`flowScope` is suited for **in-progress interaction state**. However, it is not durable storage:
 
-| Nhu cầu | Nơi lưu phù hợp | Ghi chú |
+| Need | Suitable storage | Notes |
 | --- | --- | --- |
-| Chuyển dữ liệu form từ nhập sang xem lại | DTO trong `flowScope` | Tồn tại khi flow còn sống |
-| Chia sẻ dữ liệu giữa flow cha và subflow | DTO/ID qua input-output, scope thích hợp | Tránh entity/proxy lớn |
-| Khôi phục bản nháp sau khi HTTP session hết hạn | Database/cache nghiệp vụ với draft ID | Có chính sách hết hạn và phân quyền riêng |
-| Ghi hồ sơ chính thức sau Confirm | Service `@Transactional` + database | Validation, phân quyền, concurrency |
-| Ghi trạng thái flow để resume request | `FlowExecutionRepository` | Không đồng nghĩa lưu bản nháp bền vững |
-| Lưu file upload dung lượng lớn | Kho file/object storage ngoài flow | Giữ metadata/file ID trong flow |
+| Passing form data from entry to review | DTO in `flowScope` | Exists while the flow is alive |
+| Sharing data between parent flow and subflow | DTO/ID via input-output, appropriate scope | Avoid large entities/proxies |
+| Restoring a draft after HTTP session expires | Business database/cache with draft ID | Has its own expiration policy and authorization |
+| Saving official record after Confirm | `@Transactional` service + database | Validation, authorization, concurrency |
+| Saving flow state to resume requests | `FlowExecutionRepository` | Does not equal durable draft persistence |
+| Storing large uploaded files | File/object storage outside the flow | Keep metadata/file ID in the flow |
 
-Với checkout dài, đôi khi cần ghi **bản nháp bền vững** ở từng bước. Khi đó hãy thiết kế rõ bản ghi trạng thái `DRAFT` ở database và gọi service để cập nhật bản nháp bằng transaction ngắn. Đến bước Confirm, service chuyển bản ghi sang `CONFIRMED` theo quy tắc nghiệp vụ. Mỗi bước vẫn có transaction riêng; nếu một bước lỗi, hãy thiết kế retry/compensation hoặc quy trình phục hồi phù hợp.
+For long checkouts, it is sometimes necessary to save a **durable draft** at each step. In that case, explicitly model a `DRAFT` status record in the database and invoke a service to update the draft in a short transaction. At the Confirm step, the service transitions the record to `CONFIRMED` according to business rules. Each step still has its own transaction; if a step fails, design retries/compensation or an appropriate recovery process.
 
-Không thể dùng rollback của một transaction đã commit ở bước trước để “hủy” những thay đổi sau hàng phút. Nếu quy trình liên quan nhiều hệ thống, cần tư duy **workflow nghiệp vụ có các bước bù trừ**, thay vì giả định một database transaction trải dài qua toàn bộ màn hình.
+You cannot use the rollback of a transaction committed in an earlier step to "undo" changes minutes later. When a process spans multiple systems, think in terms of a **business workflow with compensating steps**, rather than assuming a single database transaction spans every screen.
 
-## 10. Binding, validation và bảo mật khi lưu
+## 10. Binding, validation, and security when persisting
 
-Vì form gửi dữ liệu từ client, không nên bind trực tiếp mọi field của JPA entity rồi `merge` nguyên object.
+Because forms submit data from the client, you should not bind every field of a JPA entity directly and `merge` the whole object.
 
-Ví dụ một HTTP request giả mạo có thể thêm:
+For example, a forged HTTP request might include:
 
 ```text
 displayName=Lan
@@ -609,9 +609,9 @@ ownerId=123
 approved=true
 ```
 
-Nếu binder cho phép chỉnh mọi field và service merge entity không kiểm tra, dữ liệu server sở hữu có thể bị thay đổi trái phép.
+If the binder allows modifying all fields and the service merges the entity without checks, server-owned data can be altered without authorization.
 
-Giải pháp trong ví dụ:
+Solution in the example:
 
 ```xml
 <binder>
@@ -620,154 +620,154 @@ Giải pháp trong ví dụ:
 </binder>
 ```
 
-Kết hợp với:
+Combined with:
 
-- DTO chỉ cung cấp những setter phục vụ màn hình.
-- Bean Validation cho cú pháp và những ràng buộc đơn giản.
-- Kiểm tra nghiệp vụ phía server trong transaction `saveDraft`.
-- Kiểm tra quyền trên entity **được load lại từ database** khi lưu.
-- Quy tắc chống CSRF, xác thực phiên và phân quyền do ứng dụng cấu hình.
+- The DTO providing setters only for screen-editable fields.
+- Bean Validation for syntax and simple constraints.
+- Server-side business checks inside the `saveDraft` transaction.
+- Permission checks on the entity **reloaded from the database** upon save.
+- Application-configured CSRF protection, session authentication, and authorization rules.
 
-Đừng chỉ kiểm tra quyền ở `loadDraft`: trong lúc người dùng mở form, tài khoản hoặc quyền sở hữu bản ghi có thể thay đổi. Service cần kiểm tra lại trước khi commit.
+Do not check permissions only in `loadDraft`: while the user has the form open, account status or record ownership may change. The service must re-verify before committing.
 
-## 11. Gửi trùng event Confirm và tính idempotent
+## 11. Duplicate Confirm events and idempotency
 
-Một người dùng có thể nhấn nút hai lần, trình duyệt retry request hoặc mạng khiến client không biết lần lưu trước đã thành công. Mặc dù Spring Web Flow có cơ chế khóa và quản lý flow execution, **không nên dùng flow execution key làm bảo đảm exactly-once** cho nghiệp vụ như tạo đơn hoặc thu tiền.
+A user may click a button twice, a browser may retry a request, or network issues may leave the client unaware that the first save succeeded. Although Spring Web Flow has locking and flow execution management mechanisms, **do not rely on the flow execution key as an exactly-once guarantee** for business operations such as creating orders or charging payments.
 
-Ví dụ với tạo đơn hàng:
+Example with order creation:
 
 ```text
-Request confirm #1 → tạo Order 847 → commit
-Response bị mất
-Request confirm #2 → người dùng retry
+Confirm request #1 → create Order 847 → commit
+Response is lost
+Confirm request #2 → user retries
 ```
 
-Nếu service tạo một Order mới mỗi lần mà không có điều kiện chống trùng, hệ thống có thể phát sinh Order 848.
+If the service creates a new Order on every call without duplicate protection, the system can generate Order 848.
 
-Giải pháp nên nằm ở tầng nghiệp vụ:
+The solution belongs at the business layer:
 
-1. Dùng một **business operation key** hoặc `draftId` ổn định cho thao tác xác nhận.
-2. Đặt unique constraint thích hợp trên database.
-3. Trong transaction service, kiểm tra trạng thái xác nhận và chỉ tạo side effect một lần theo key nghiệp vụ.
-4. Nếu nhận lại cùng key đã hoàn tất, trả về kết quả đã có thay vì tạo thêm.
+1. Use a stable **business operation key** or `draftId` for the confirmation action.
+2. Place an appropriate unique constraint in the database.
+3. Inside the service transaction, check confirmation state and produce side effects only once per business key.
+4. If the same already-completed key arrives again, return the existing result instead of creating another record.
 
-Khi tích hợp thanh toán hoặc hệ thống bên ngoài, cần áp dụng cơ chế idempotency/compensation phù hợp với nhà cung cấp và thiết kế nghiệp vụ. Transaction JPA cục bộ không bao trùm một dịch vụ ngoài database theo cách tự động.
+When integrating payments or external systems, apply idempotency/compensation mechanisms suited to the provider and business design. A local JPA transaction does not automatically cover an external non-database service.
 
-## 12. Xử lý lỗi và phục hồi flow sau khi service thất bại
+## 12. Error handling and flow recovery after service failure
 
-Một số lỗi thường gặp ở bước lưu:
+Common failures during the save step:
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common cause | Handling approach |
 | --- | --- | --- |
-| **Validation failed** | Email sai định dạng hoặc thiếu trường bắt buộc | Render lại form; giữ DTO và thông báo field |
-| **Business rule rejected** | Email không được phép dùng, trạng thái hồ sơ không còn hợp lệ | Giải thích lỗi, cho chỉnh hoặc hủy |
-| **Access denied** | User không có quyền ghi bản ghi | Từ chối; không lấy input từ form làm căn cứ quyền |
-| **Optimistic lock conflict** | Bản ghi thay đổi kể từ khi form được mở | Nạp bản mới, so sánh và xử lý xung đột |
-| **Unique constraint** | Email trùng hoặc vi phạm ràng buộc | Báo lỗi nghiệp vụ sau khi transaction rollback |
-| **Database unavailable** | Mất kết nối/timeout | Rollback, cho retry có kiểm soát và tránh trùng side effect |
-| **Flow/session expired** | Execution không còn trong repository | Bắt đầu flow mới hoặc phục hồi draft bền vững |
-| **Lazy initialization** | View truy cập quan hệ chưa load của detached entity | Chuyển sang DTO/projection do service chuẩn bị |
+| **Validation failed** | Malformed email or missing required field | Re-render the form; preserve DTO and field errors |
+| **Business rule rejected** | Email disallowed, profile status no longer valid | Explain the error, allow editing or cancelling |
+| **Access denied** | User lacks write permission for the record | Reject; never trust form input as proof of permission |
+| **Optimistic lock conflict** | Record changed since the form was opened | Load new version, compare, and resolve conflict |
+| **Unique constraint** | Duplicate email or constraint violation | Report business error after transaction rollback |
+| **Database unavailable** | Connection drop/timeout | Roll back, allow controlled retry without duplicate side effects |
+| **Flow/session expired** | Execution no longer in repository | Start a new flow or restore a durable draft |
+| **Lazy initialization** | View accesses uninitialized relation on detached entity | Switch to a service-prepared DTO/projection |
 
-Đặc biệt, **lỗi khi commit transaction không đồng nghĩa flow nên đi thẳng tới `end-state` thành công**. Đường phục hồi có thể là một error view-state cho phép tải lại hoặc một exception handler ở tầng tích hợp. Không nên retry vô hạn một transaction bị optimistic-lock conflict mà không có quyết định của người dùng.
+In particular, **a transaction commit failure does not mean the flow should proceed straight to a successful `end-state`**. The recovery path can be an error view-state allowing reload or an integration-layer exception handler. Never infinitely retry a transaction that failed due to an optimistic-lock conflict without user input.
 
-Khi lỗi xảy ra sau khi một side effect ngoài database đã thành công (ví dụ gọi API gửi hàng), hãy lưu trạng thái nghiệp vụ và áp dụng retry idempotent hoặc compensation; rollback JPA không tự đảo ngược side effect ngoài hệ thống.
+When an error occurs after an external non-database side effect has succeeded (such as calling a shipping API), persist the business state and apply idempotent retry or compensation; a JPA rollback does not automatically reverse external side effects.
 
-## 13. Kiểm thử đúng ranh giới dữ liệu và transaction
+## 13. Testing the right data and transaction boundaries
 
-Chỉ kiểm thử state chuyển từ `editProfile` sang `reviewProfile` chưa đủ để chứng minh ghi dữ liệu đúng. Nên có các nhóm kiểm thử sau:
+Testing only that the state transitions from `editProfile` to `reviewProfile` is not enough to prove data persistence works properly. Include these test groups:
 
-| Tầng kiểm thử | Tình huống | Kỳ vọng |
+| Test layer | Scenario | Expectation |
 | --- | --- | --- |
-| **Flow-state** | `next` với form hợp lệ | Đi tới `reviewProfile`; `ProfileDraft` còn trong `flowScope` |
-| **Binding** | Client gửi thêm `ownerId`/`profileId` | Các field ngoài danh sách binder không được cập nhật |
-| **Validation** | Email trống hoặc sai định dạng | Không lưu; form hiển thị lỗi |
-| **Service + JPA** | `saveDraft` với version hiện hành | Chỉ hai trường được phép thay đổi; version được tăng khi cập nhật |
-| **Service + JPA** | `saveDraft` với version cũ | Từ chối; dữ liệu mới hơn không bị ghi đè |
-| **Security** | User đổi ID hoặc mất quyền giữa hai bước | Service từ chối tại lúc save |
-| **Transaction** | Ràng buộc database hoặc exception khi ghi | Transaction rollback theo contract; không trả thành công |
-| **Detached entity** | Tải entity ở transaction A, sửa sau khi tách rời | Không tự lưu được nếu chưa merge/reload trong transaction B |
-| **Session/snapshot** | Flow resume sau nhiều request | DTO còn dữ liệu, không phụ thuộc EntityManager cũ |
-| **Idempotency** | Gửi Confirm trùng | Không tạo hai bản ghi/thanh toán cho một operation key |
+| **Flow-state** | `next` with valid form | Transitions to `reviewProfile`; `ProfileDraft` remains in `flowScope` |
+| **Binding** | Client sends extra `ownerId`/`profileId` | Fields outside the binder list are not updated |
+| **Validation** | Empty or malformed email | Not saved; form displays errors |
+| **Service + JPA** | `saveDraft` with current version | Only the two allowed fields change; version increments on update |
+| **Service + JPA** | `saveDraft` with stale version | Rejected; newer data is not overwritten |
+| **Security** | User alters ID or loses permission between steps | Service rejects at save time |
+| **Transaction** | Database constraint or write exception | Transaction rolls back per contract; does not return success |
+| **Detached entity** | Load entity in transaction A, edit after detaching | Not automatically persisted without merge/reload in transaction B |
+| **Session/snapshot** | Flow resumes across multiple requests | DTO retains data without depending on the old EntityManager |
+| **Idempotency** | Duplicate Confirm submission | Does not create two records/payments for one operation key |
 
-Ví dụ phác thảo kiểm thử service với Spring Boot/Spring Data JPA:
+Sketch of a service test with Spring Boot/Spring Data JPA:
 
 ```java
 @Test
 void staleDraftMustNotOverwriteNewerProfile() {
     ProfileDraft oldDraft = service.loadDraft("42");
 
-    // Giả lập một transaction khác thay đổi cùng entity.
-    anotherService.changeDisplayName(42L, "Tên được cập nhật");
+    // Simulate another transaction modifying the same entity.
+    anotherService.changeDisplayName(42L, "Updated name");
 
-    oldDraft.setDisplayName("Tên từ form cũ");
+    oldDraft.setDisplayName("Name from stale form");
 
     assertThrows(StaleProfileException.class,
             () -> service.saveDraft(oldDraft));
 }
 ```
 
-Đây là **pseudocode kiểm thử**: `anotherService`, fixture ID `42` và bộ exception do dự án cung cấp. Khi triển khai test thật, phải bảo đảm thay đổi ở `anotherService` **đã commit trong transaction riêng** trước khi chạy `saveDraft`, nếu không test có thể không mô phỏng được xung đột. Không đánh dấu toàn bộ test bằng một transaction bao trùm cả hai nhánh rồi mặc định đó là hai phiên độc lập.
+This is **test pseudocode**: `anotherService`, fixture ID `42`, and the exception types are supplied by your project. When implementing real tests, ensure the change in `anotherService` **has committed in a separate transaction** before running `saveDraft`; otherwise the test may fail to simulate a conflict. Do not annotate the entire test with a single transaction wrapping both branches and assume they behave like two independent sessions.
 
-Ngoài ra, kiểm thử tại flush/commit giúp quan sát xung đột `@Version` do JPA phát hiện trong hai transaction đồng thời, bởi một phép so sánh version thủ công chỉ bao phủ trường hợp version đã thay đổi **trước khi** service nạp entity.
+Additionally, testing at flush/commit lets you observe `@Version` conflicts detected by JPA across two concurrent transactions, because a manual version comparison only covers cases where the version changed **before** the service loaded the entity.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to avoid
 
-**“Đặt entity trong `flowScope` thì entity vẫn managed.”** Sai trong cách dùng transaction-scoped persistence context thông thường: flow scope giữ object qua request, còn persistence context đã đóng khi transaction kết thúc.
+**"Putting an entity in `flowScope` keeps it managed."** False under standard transaction-scoped persistence contexts: flow scope holds objects across requests, whereas the persistence context closes when the transaction ends.
 
-**“Để JPA transaction mở suốt flow sẽ bảo đảm không mất dữ liệu.”** Điều này thường gây giữ connection/lock quá lâu và giảm khả năng mở rộng; kiểm soát xung đột bằng version/transaction ngắn phù hợp hơn.
+**"Keeping the JPA transaction open across the whole flow guarantees no lost data."** This usually holds connections/locks for too long and hurts scalability; controlling conflicts with versions and short transactions is more suitable.
 
-**“Chỉ cần gọi `merge` là mọi form đều an toàn.”** `merge` sao chép state của detached entity; nó không tự thay thế whitelist field, authorization, validation hoặc quy tắc nghiệp vụ.
+**"Simply calling `merge` makes every form safe."** `merge` copies detached entity state; it does not automatically replace field allowlists, authorization, validation, or business rules.
 
-**“Đã `merge` thì object đầu vào lập tức managed.”** Sai: JPA trả về **instance managed**; object được truyền vào vẫn detached.
+**"Once `merge` is called, the input object immediately becomes managed."** False: JPA returns the **managed instance**; the object passed in remains detached.
 
-**“Đã có `@Version` thì không cần kiểm tra quyền hay xử lý submit trùng.”** `@Version` hỗ trợ optimistic locking; phân quyền và idempotency là các vấn đề riêng.
+**"Having `@Version` means no permission checks or duplicate-submit handling are needed."** `@Version` supports optimistic locking; authorization and idempotency are separate concerns.
 
-**“Transaction đã rollback thì mọi side effect bên ngoài cũng rollback.”** Transaction JPA chỉ kiểm soát những tài nguyên tham gia transaction; gọi API ngoài cần chính sách nhất quán riêng.
+**"If the transaction rolls back, all external side effects roll back too."** A JPA transaction controls only resources enlisted in that transaction; external API calls require their own consistency policy.
 
-**“FlowExecutionRepository chính là Spring Data repository.”** Hai loại repository có vai trò khác nhau: một bên giữ flow execution, bên kia truy xuất dữ liệu nghiệp vụ.
+**"`FlowExecutionRepository` is a Spring Data repository."** The two repository types serve different roles: one stores flow executions, while the other accesses business data.
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercise
 
-Bạn đang triển khai flow đổi địa chỉ giao hàng:
+You are implementing a shipping address update flow:
 
 ```text
 editAddress → reviewAddress → confirmChange → completed
 ```
 
-Trong database, entity `ShippingAddress` có `id`, `version`, `recipient`, `phone`, `street`, `customerId`, `verified`. Người dùng được sửa `recipient`, `phone`, `street`, nhưng không được sửa `customerId` hoặc `verified`.
+In the database, the `ShippingAddress` entity has `id`, `version`, `recipient`, `phone`, `street`, `customerId`, and `verified`. Users may edit `recipient`, `phone`, and `street`, but may not edit `customerId` or `verified`.
 
-Hãy thiết kế:
+Design:
 
-1. Một `AddressDraft` chứa ID, version và ba field người dùng được sửa; bảo đảm phù hợp để lưu trong flow scope.
-2. Một service `loadDraft(id)` đọc entity trong transaction chỉ đọc, kiểm tra quyền và trả DTO.
-3. Một service `confirmChange(draft)` chạy trong transaction ghi, nạp lại entity managed, kiểm tra quyền/version và chỉ gán ba field hợp lệ.
-4. Một `view-state` bind đúng ba field; `reviewAddress` chỉ hiển thị; `action-state` gọi service khi nhận event `confirm`.
-5. Cách trả lỗi khi người khác sửa địa chỉ giữa `editAddress` và `confirmChange`.
-6. Kiểm thử xác nhận trường `verified` không thể bị sửa bởi request giả mạo và một draft version cũ không ghi đè bản mới.
+1. An `AddressDraft` containing ID, version, and the three user-editable fields; ensure it is suitable for storage in flow scope.
+2. A `loadDraft(id)` service method reading the entity in a read-only transaction, checking permissions, and returning the DTO.
+3. A `confirmChange(draft)` service method running in a write transaction, reloading the managed entity, checking permissions/version, and assigning only the three valid fields.
+4. A `view-state` binding strictly those three fields; `reviewAddress` read-only display; and an `action-state` calling the service on the `confirm` event.
+5. Error handling when someone else edits the address between `editAddress` and `confirmChange`.
+6. Tests verifying that the `verified` field cannot be modified by a forged request and that a stale draft version does not overwrite a newer record.
 
-**Hướng dẫn tự đối chiếu:** DTO được tạo ở service, `customerId` và `verified` chỉ có trên entity do server kiểm soát, `@Version` nằm ở entity, quyền được kiểm tra lại trong transaction ghi, và không có transaction nào mở trong lúc người dùng đang xem form.
+**Self-check guide:** The DTO is created in the service, `customerId` and `verified` exist only on the server-controlled entity, `@Version` resides on the entity, permissions are re-checked inside the write transaction, and no transaction stays open while the user views the form.
 
-## 16. Tổng kết
+## 16. Summary
 
-Trong Spring Web Flow, **flow execution có thể tồn tại qua nhiều request**, còn **transaction JPA nên gói gọn trong từng thao tác service**. Vì vậy, entity lấy ở bước đầu có thể đã detached khi đến bước cuối; chỉnh sửa trực tiếp nó sẽ không tự cập nhật database. Thiết kế dễ kiểm soát nhất cho phần lớn form nhiều bước là:
+In Spring Web Flow, **a flow execution can span multiple requests**, whereas **a JPA transaction should be scoped tightly to each service operation**. Consequently, an entity retrieved in the first step may already be detached by the final step; modifying it directly will not automatically update the database. The most controllable design for most multi-step forms is:
 
 ```text
-view-state nhập form
-    → DTO trong flowScope
-    → view-state xem lại
+view-state form entry
+    → DTO in flowScope
+    → view-state review
     → event confirm
     → service @Transactional
-    → nạp entity managed + kiểm tra quyền/version
-    → chỉ cập nhật field được phép
+    → load managed entity + check permissions/version
+    → update only permitted fields
     → commit
     → end-state
 ```
 
-Khi buộc phải làm việc với detached entity, hãy nắm rõ `merge` trả về một instance managed mới, kiểm soát field được phép sao chép và bảo vệ dữ liệu đồng thời bằng optimistic locking. Dữ liệu cần tồn tại qua session hoặc tồn tại lâu dài phải được lưu riêng trong tầng nghiệp vụ; `flowScope` và `FlowExecutionRepository` chỉ phục vụ quản lý hành trình web.
+When you must work with detached entities, remember that `merge` returns a new managed instance, restrict which fields may be copied, and protect concurrent data using optimistic locking. Data that must outlive a session or persist long-term must be stored separately in the business layer; `flowScope` and `FlowExecutionRepository` exist solely to manage web journey navigation.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow execution, state, scope, data binding và tích hợp tầng ứng dụng.
-- [Spring Framework Reference — Declarative Annotation-based Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) — `@Transactional`, transaction proxy và rollback.
-- [Spring Data JPA Reference — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html) — phân biệt `persist` và `merge` trong cơ chế lưu entity.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, entity lifecycle, `merge` và optimistic locking.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow execution, states, scopes, data binding, and application-layer integration.
+- [Spring Framework Reference — Declarative Annotation-based Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) — `@Transactional`, transaction proxies, and rollback.
+- [Spring Data JPA Reference — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html) — distinguishing `persist` and `merge` in entity persistence.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, entity lifecycle, `merge`, and optimistic locking.

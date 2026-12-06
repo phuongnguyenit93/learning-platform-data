@@ -1,65 +1,65 @@
-# Lựa chọn luồng làm việc qua VCS, CLI hoặc API
+# Choosing Workflows via VCS, CLI, or API
 
-HCP Terraform và Terraform Enterprise cung cấp workspace, remote state, run orchestration, policy controls và khả năng kết nối với hệ thống phát triển. Khi đưa Terraform vào quy trình nhóm, cần chọn cách một thay đổi được đưa vào run: thông qua Version Control System (VCS), qua Terraform CLI hay qua API. Mỗi luồng phù hợp với một cách tổ chức source, mức độ tự động hóa và trách nhiệm vận hành khác nhau.
+HCP Terraform and Terraform Enterprise provide workspaces, remote state, run orchestration, policy controls, and integration with development systems. When introducing Terraform into a team workflow, you must choose how a change enters a run: through a Version Control System (VCS), via Terraform CLI, or via the API. Each workflow suits a different source-management pattern, automation level, and operational responsibility.
 
-VCS-driven workflow phù hợp khi Git repository là nguồn sự thật và mỗi commit hoặc pull request cần được kiểm tra, review trước khi apply. CLI-driven workflow phù hợp khi kỹ sư hoặc pipeline muốn khởi chạy run bằng các lệnh Terraform quen thuộc nhưng vẫn dùng workspace, state và remote execution của HCP Terraform/Enterprise. API-driven workflow phù hợp khi một hệ thống điều phối khác cần tạo configuration version, khởi chạy run, theo dõi trạng thái và xử lý approval theo quy trình riêng.
+A VCS-driven workflow fits when a Git repository is the source of truth and every commit or pull request needs validation and review before apply. A CLI-driven workflow fits when engineers or pipelines want to trigger runs with familiar Terraform commands while still using the workspaces, state, and remote execution of HCP Terraform/Enterprise. An API-driven workflow fits when another orchestration system needs to create configuration versions, trigger runs, monitor status, and handle approvals under a custom flow.
 
-Ba cách khởi chạy này là một trục lựa chọn. Execution mode là một trục khác: run có thể thực thi trên remote worker, local CLI hoặc agent trong mạng riêng tùy cấu hình workspace và khả năng triển khai. Không nên đồng nhất VCS/CLI/API với remote/local/agent.
+These three trigger methods form one axis of choice. Execution mode is a separate axis: a run can execute on a remote worker, a local CLI, or an agent inside a private network depending on workspace settings and deployment capabilities. Do not conflate VCS/CLI/API with remote/local/agent.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt VCS-driven, CLI-driven và API-driven workflow.
-- Chọn workflow theo nguồn sự thật, quy trình review và mức độ tự động hóa.
-- Kết nối workspace với repository, branch và working directory.
-- Cấu hình Terraform CLI để làm việc với workspace HCP Terraform/Enterprise.
-- Hiểu cách API tạo configuration version, run và theo dõi trạng thái.
-- Phân biệt workflow trigger với execution mode remote, local và agent.
-- Quản lý API token, VCS connection và provider credentials đúng mục đích.
-- Tổ chức approval, policy checks, concurrency và audit.
-- Thiết kế quy trình chuyển đổi workflow mà không làm mất state hoặc thay đổi quyền sở hữu resource.
+- Distinguish VCS-driven, CLI-driven, and API-driven workflows.
+- Select a workflow based on source of truth, review process, and automation level.
+- Connect a workspace to a repository, branch, and working directory.
+- Configure Terraform CLI to work with an HCP Terraform/Enterprise workspace.
+- Understand how the API creates configuration versions, runs, and tracks status.
+- Distinguish workflow triggers from remote, local, and agent execution modes.
+- Manage API tokens, VCS connections, and provider credentials for their intended purposes.
+- Organize approvals, policy checks, concurrency, and auditing.
+- Design workflow transitions without losing state or altering resource ownership.
 
-## 1. Ba luồng làm việc giải quyết cùng một bài toán
+## 1. Three workflows solving the same problem
 
-Một Terraform run cần source configuration, input variables, provider credentials, backend state và một quyết định có thực hiện apply hay không. HCP Terraform/Enterprise có thể tiếp nhận các thành phần này qua nhiều cách.
+A Terraform run needs source configuration, input variables, provider credentials, backend state, and a decision on whether to apply. HCP Terraform/Enterprise can receive these elements in multiple ways.
 
-| Luồng | Cách khởi chạy | Nguồn cấu hình thường gặp | Phù hợp khi |
+| Workflow | How it triggers | Typical configuration source | Suitable when |
 | --- | --- | --- | --- |
-| VCS-driven | Push/merge commit hoặc pull request trong VCS kích hoạt run. | Git repository được kết nối với workspace. | Git là nguồn sự thật, cần speculative plan và review theo pull request. |
-| CLI-driven | Người dùng hoặc pipeline chạy `terraform plan`/`apply`. | Working directory trên máy hoặc CI runner. | Muốn giữ trải nghiệm CLI, script hiện có và điều khiển run từ pipeline. |
-| API-driven | Hệ thống gọi Terraform Cloud/Enterprise API. | Configuration version được upload hoặc nguồn cấu hình được API tham chiếu. | Cần orchestration từ portal, release system hoặc platform automation. |
+| VCS-driven | Push/merge commit or pull request in VCS triggers a run. | Git repository connected to the workspace. | Git is the source of truth, needing speculative plans and pull request reviews. |
+| CLI-driven | User or pipeline runs `terraform plan`/`apply`. | Working directory on a machine or CI runner. | Want to keep CLI experience, existing scripts, and control runs from pipelines. |
+| API-driven | System calls the Terraform Cloud/Enterprise API. | Uploaded configuration version or API-referenced configuration source. | Orchestration is needed from a portal, release system, or platform automation. |
 
-Các luồng có thể cùng tồn tại trong một tổ chức nhưng mỗi workspace nên có workflow owner và quy tắc kích hoạt rõ ràng. Tránh để VCS webhook, pipeline CLI và một service API cùng khởi chạy thay đổi trên một state mà không có concurrency và ownership policy.
+Workflows can coexist within an organization, but each workspace should have a clear workflow owner and trigger rules. Avoid letting VCS webhooks, CLI pipelines, and an API service all trigger changes on one state without concurrency and ownership policies.
 
-## 2. Workspace là đơn vị vận hành chính
+## 2. Workspace is the primary operational unit
 
-Trong HCP Terraform/Enterprise, workspace thường gắn với một root module và state riêng. Workspace chứa hoặc tham chiếu các cấu hình như:
+In HCP Terraform/Enterprise, a workspace is usually tied to a single root module and separate state. A workspace holds or references settings such as:
 
-- Terraform version và provider requirements.
-- Execution mode và agent pool nếu sử dụng agent.
-- VCS repository, branch, working directory và trigger patterns nếu VCS-driven.
-- Variables và variable sets.
-- Run settings như auto-apply, speculative plan và apply requirements.
-- Policy sets, run tasks và notifications nếu được cấu hình.
-- Permissions, team access và project membership.
-- State history, run history và audit information.
+- Terraform version and provider requirements.
+- Execution mode and agent pool if using an agent.
+- VCS repository, branch, working directory, and trigger patterns if VCS-driven.
+- Variables and variable sets.
+- Run settings such as auto-apply, speculative plans, and apply requirements.
+- Policy sets, run tasks, and notifications if configured.
+- Permissions, team access, and project membership.
+- State history, run history, and audit information.
 
-Workspace không chỉ là một thư mục Git. Nó là ranh giới vận hành gắn với state, quyền truy cập và run history. Trước khi chọn workflow, cần xác định ai sở hữu workspace, state nào được quản lý và cách thay đổi được đưa vào đó.
+A workspace is not just a Git directory. It is an operational boundary tied to state, access permissions, and run history. Before choosing a workflow, determine who owns the workspace, which state it manages, and how changes enter it.
 
-### Không nhầm workspace với execution mode
+### Do not confuse workspace with execution mode
 
-Workflow xác định cách cấu hình mới được gửi tới workspace. Execution mode xác định nơi Terraform thực thi:
+The workflow determines how new configurations are delivered to the workspace. The execution mode determines where Terraform executes:
 
-| Execution mode | Nơi chạy Terraform | Trường hợp thường dùng |
+| Execution mode | Where Terraform runs | Common use case |
 | --- | --- | --- |
-| Remote | Worker do HCP Terraform/Enterprise quản lý. | Muốn chạy tập trung, lưu log/run history và quản lý execution trong nền tảng. |
-| Local | Máy kỹ sư hoặc CI runner chạy Terraform CLI. | Cần thực thi tại runner nhưng vẫn dùng workspace/state từ nền tảng. |
-| Agent | Agent do tổ chức vận hành trong mạng riêng. | Runner cần truy cập private network, endpoint nội bộ hoặc môi trường hạn chế outbound. |
+| Remote | Worker managed by HCP Terraform/Enterprise. | Want centralized runs, stored logs/run history, and platform-managed execution. |
+| Local | Engineer's machine or CI runner running Terraform CLI. | Need execution on the runner while still using platform workspace/state. |
+| Agent | Organization-operated agent inside a private network. | Runner needs access to private networks, internal endpoints, or outbound-restricted environments. |
 
-Một workspace CLI-driven có thể chạy remote execution; VCS-driven cũng thường chạy trên remote worker hoặc agent; API-driven có thể tạo run dùng execution mode đã cấu hình cho workspace. Hãy quyết định hai trục riêng biệt.
+A CLI-driven workspace can use remote execution; VCS-driven workspaces also commonly run on remote workers or agents; API-driven workflows create runs using the execution mode configured on the workspace. Decide these two axes independently.
 
-## 3. VCS-driven workflow hoạt động như thế nào?
+## 3. How does a VCS-driven workflow work?
 
-VCS-driven workflow kết nối workspace với repository. Khi có commit hoặc pull request phù hợp, HCP Terraform/Enterprise nhận thay đổi, tạo run và cung cấp kết quả plan cho nhóm review.
+A VCS-driven workflow connects a workspace to a repository. On matching commits or pull requests, HCP Terraform/Enterprise receives the change, creates a run, and surfaces plan results for team review.
 
 ```mermaid
 flowchart TD
@@ -75,48 +75,48 @@ flowchart TD
     J --> K[State and run history updated]
 ```
 
-Quy trình điển hình:
+Typical flow:
 
-1. Kỹ sư tạo branch và thay đổi HCL.
-2. Pull request được mở.
-3. VCS gửi event tới HCP Terraform/Enterprise.
-4. Workspace tạo speculative plan để dự đoán thay đổi.
-5. Reviewer xem plan, policy checks và run tasks.
-6. Pull request được merge theo branch protection.
-7. Workspace tạo confirmed run từ commit đã merge.
-8. Apply được thực hiện tự động hoặc sau approval tùy cấu hình.
-9. State và run history được cập nhật.
+1. An engineer creates a branch and edits HCL.
+2. A pull request is opened.
+3. VCS sends an event to HCP Terraform/Enterprise.
+4. The workspace creates a speculative plan to preview changes.
+5. Reviewers inspect the plan, policy checks, and run tasks.
+6. The pull request is merged under branch protection.
+7. The workspace creates a confirmed run from the merged commit.
+8. Apply runs automatically or after approval depending on configuration.
+9. State and run history are updated.
 
-### Ưu điểm
+### Advantages
 
-- Git commit và pull request tạo audit trail rõ ràng.
-- Review code và plan trong cùng quy trình.
-- Có thể yêu cầu branch protection và required status checks.
-- Workspace tự nhận biết thay đổi trong repository.
-- Dễ chuẩn hóa module, naming, review và release.
+- Git commits and pull requests provide a clear audit trail.
+- Code and plan are reviewed in the same process.
+- Branch protection and required status checks can be enforced.
+- Workspaces automatically detect changes in the repository.
+- Easy to standardize modules, naming, reviews, and releases.
 
-### Hạn chế và điểm cần quản lý
+### Limitations and things to manage
 
-- Cần duy trì VCS integration, OAuth/app authorization và webhook.
-- Repository layout, working directory và branch phải khớp workspace.
-- Monorepo cần trigger patterns hoặc workspace mapping để tránh chạy thừa.
-- Pull request từ fork và branch không tin cậy cần được giới hạn quyền.
-- Thay đổi cấu hình ngoài Git, ví dụ workspace variables, vẫn cần audit riêng.
+- Must maintain VCS integration, OAuth/app authorization, and webhooks.
+- Repository layout, working directory, and branch must match the workspace.
+- Monorepos need trigger patterns or workspace mapping to avoid redundant runs.
+- Pull requests from forks and untrusted branches must have restricted permissions.
+- Configuration changes outside Git, such as workspace variables, still require separate auditing.
 
-## 4. Kết nối workspace với VCS
+## 4. Connecting a workspace to VCS
 
-VCS-driven workspace thường cần cấu hình:
+A VCS-driven workspace typically needs configuration for:
 
-- VCS provider và repository.
-- Branch được theo dõi.
-- Working directory chứa root module.
+- VCS provider and repository.
+- Tracked branch.
+- Working directory containing the root module.
 - Terraform version.
-- Trigger patterns hoặc path filters nếu repository có nhiều module.
-- Pull request speculative plan.
-- Auto-apply hoặc yêu cầu approval.
-- VCS connection permissions và webhook status.
+- Trigger patterns or path filters if the repository holds multiple modules.
+- Pull request speculative plans.
+- Auto-apply or approval requirements.
+- VCS connection permissions and webhook status.
 
-Ví dụ repository:
+Repository example:
 
 ```text
 infrastructure/
@@ -131,13 +131,13 @@ infrastructure/
     └── production/network/
 ```
 
-Workspace `network-production` có thể theo dõi branch `main` và working directory `infrastructure/environments/production/network`. Nếu working directory sai, Terraform có thể không tìm thấy root module hoặc workspace có thể lập plan từ cấu hình khác dự kiến.
+The `network-production` workspace can track branch `main` and working directory `infrastructure/environments/production/network`. If the working directory is wrong, Terraform may fail to find the root module or the workspace may plan from an unintended configuration.
 
-### Monorepo và trigger patterns
+### Monorepos and trigger patterns
 
-Trong monorepo, một commit có thể thay đổi nhiều root module. Có thể tạo workspace riêng cho từng environment/component và cấu hình trigger patterns để chỉ chạy workspace liên quan.
+In a monorepo, one commit can modify multiple root modules. You can create separate workspaces per environment/component and configure trigger patterns so only affected workspaces run.
 
-Ví dụ:
+Example:
 
 | Workspace | Working directory | Trigger path |
 | --- | --- | --- |
@@ -145,49 +145,49 @@ Ví dụ:
 | `network-prod` | `infrastructure/environments/production/network` | `infrastructure/modules/network/**`, `infrastructure/environments/production/network/**` |
 | `app-prod` | `infrastructure/environments/production/application` | `infrastructure/modules/application/**`, `infrastructure/environments/production/application/**` |
 
-Trigger patterns cần phản ánh dependency của module. Nếu một shared module thay đổi, mọi workspace tiêu thụ nó có thể cần plan. Nếu filter thiếu đường dẫn, một thay đổi quan trọng có thể không kích hoạt workspace cần thiết.
+Trigger patterns must reflect module dependencies. If a shared module changes, every workspace consuming it may need a plan. If filters omit paths, an important change may fail to trigger a necessary workspace.
 
-### VCS connection khác API token
+### VCS connection vs. API token
 
-VCS connection dùng cơ chế OAuth hoặc Git app integration để HCP Terraform/Enterprise đọc repository và nhận event. API token dùng để xác thực client gọi Terraform platform API hoặc Terraform CLI. Hai loại credential có mục đích khác nhau và không nên thay thế lẫn nhau.
+A VCS connection uses OAuth or a Git app integration so HCP Terraform/Enterprise can read repositories and receive events. An API token authenticates clients calling the Terraform platform API or Terraform CLI. These two credentials serve different purposes and should not substitute for each other.
 
-## 5. Speculative plan và review pull request
+## 5. Speculative plans and pull request reviews
 
-Speculative plan là plan phục vụ review, thường được tạo từ pull request hoặc thay đổi chưa được xác nhận để apply. Nó giúp reviewer thấy resource nào có thể được tạo, cập nhật, thay thế hoặc hủy trước khi merge.
+A speculative plan is a review-oriented plan, typically created from a pull request or an unconfirmed change. It lets reviewers see which resources would be created, updated, replaced, or destroyed before merging.
 
-Một quy trình review nên kiểm tra:
+A review process should verify:
 
-- Workspace và environment có đúng không?
-- Plan có đọc đúng state không?
-- Có resource nào bị destroy hoặc replace ngoài dự kiến không?
-- Thay đổi IAM, network, database và encryption có được review kỹ không?
-- Policy checks có pass không?
-- Run tasks hoặc cost estimation có cảnh báo không?
-- Các input variables có đúng môi trường không?
+- Are the workspace and environment correct?
+- Is the plan reading the right state?
+- Are any resources unexpectedly destroyed or replaced?
+- Are IAM, network, database, and encryption changes carefully reviewed?
+- Do policy checks pass?
+- Do run tasks or cost estimation raise warnings?
+- Are input variables set correctly for the environment?
 
-Speculative plan không tự thay đổi state và không tương đương một confirmed apply. Sau khi merge, workspace cần tạo confirmed run từ source revision được chọn theo workflow.
+A speculative plan does not modify state and is not equivalent to a confirmed apply. After merging, the workspace must create a confirmed run from the selected source revision per the workflow.
 
-### Không dùng plan cũ sau khi source hoặc state thay đổi
+### Do not use an old plan after source or state changes
 
-Plan gắn với cấu hình, state và ngữ cảnh tại thời điểm tạo. Nếu commit, variables, state hoặc dependency thay đổi, kết quả cũ có thể không còn phù hợp. Tạo plan mới và review lại trước khi apply.
+A plan is bound to the configuration, state, and context at the time it was generated. If commits, variables, state, or dependencies change, the old result may no longer apply. Generate a new plan and review it again before applying.
 
-## 6. Auto-apply và approval trong VCS workflow
+## 6. Auto-apply and approval in a VCS workflow
 
-Workspace có thể được cấu hình tự động apply khi run đủ điều kiện, hoặc yêu cầu người có quyền xác nhận apply. Lựa chọn phụ thuộc rủi ro và quy trình change management.
+Workspaces can be configured to auto-apply when a run meets criteria, or require an authorized person to confirm the apply. The choice depends on risk and change management processes.
 
-| Cách apply | Phù hợp | Kiểm soát cần có |
+| Apply mode | Suitable for | Required controls |
 | --- | --- | --- |
-| Auto-apply | Dev hoặc thay đổi rủi ro thấp có kiểm thử tốt. | Branch protection, policy checks, quyền workspace và concurrency. |
-| Manual apply | Production hoặc thay đổi có ảnh hưởng lớn. | Reviewer, approval, run visibility và quy trình change record. |
-| Policy-gated | Tổ chức có quy tắc bắt buộc về security/cost/compliance. | Policy set, exception process và audit. |
+| Auto-apply | Dev or low-risk changes with strong testing. | Branch protection, policy checks, workspace permissions, and concurrency. |
+| Manual apply | Production or high-impact changes. | Reviewers, approvals, run visibility, and change record process. |
+| Policy-gated | Organizations with mandatory security/cost/compliance rules. | Policy sets, exception process, and auditing. |
 
-Auto-apply không có nghĩa bỏ review code. Manual apply cũng không đảm bảo an toàn nếu reviewer không kiểm tra plan hoặc người approve có quyền quá rộng. Cần kết hợp quyền, policy và quy trình thay đổi.
+Auto-apply does not mean skipping code review. Manual apply also does not guarantee safety if reviewers do not inspect the plan or approvers hold overly broad permissions. Combine permissions, policies, and change processes.
 
-## 7. CLI-driven workflow là gì?
+## 7. What is a CLI-driven workflow?
 
-CLI-driven workflow cho phép kỹ sư hoặc pipeline dùng Terraform CLI để khởi chạy run cho workspace HCP Terraform/Enterprise. Thay vì workspace tự khởi chạy từ commit VCS, lệnh CLI gửi cấu hình và yêu cầu plan/apply tới workspace.
+A CLI-driven workflow allows engineers or pipelines to use Terraform CLI to trigger runs on an HCP Terraform/Enterprise workspace. Instead of the workspace triggering automatically from VCS commits, CLI commands upload the configuration and request plan/apply in the workspace.
 
-Một cấu hình cloud block điển hình:
+A typical `cloud` block configuration:
 
 ```hcl
 terraform {
@@ -201,7 +201,7 @@ terraform {
 }
 ```
 
-Hoặc có thể chọn workspace theo tags nếu tổ chức dùng quy tắc mapping phù hợp:
+Alternatively, workspaces can be selected by tags if the organization uses an appropriate mapping convention:
 
 ```hcl
 terraform {
@@ -215,9 +215,9 @@ terraform {
 }
 ```
 
-Không cấu hình đồng thời `name` và `tags` trong cùng một workspace selection. Dùng một cách chọn phù hợp và đảm bảo kết quả là workspace dự kiến.
+Do not configure both `name` and `tags` inside the same workspace selection. Use one selection method and ensure it resolves to the intended workspace.
 
-Khởi tạo và chạy:
+Initialize and run:
 
 ```bash
 terraform init
@@ -226,41 +226,41 @@ terraform plan
 terraform apply
 ```
 
-Với remote execution, CLI gửi yêu cầu tới workspace; plan và apply được thực hiện trên worker của nền tảng. Kỹ sư vẫn dùng các lệnh quen thuộc nhưng state và run history được quản lý tập trung.
+With remote execution, the CLI sends the request to the workspace; plan and apply run on the platform's workers. Engineers still run familiar commands while state and run history are managed centrally.
 
-### CLI-driven không có nghĩa state local
+### CLI-driven does not mean local state
 
-Khi cấu hình Terraform cloud block hoặc remote backend phù hợp, workspace HCP Terraform/Enterprise quản lý state. CLI là phương thức kích hoạt run; execution mode quyết định Terraform thực sự chạy ở local, remote worker hay agent.
+When configuring a Terraform `cloud` block or suitable remote backend, the HCP Terraform/Enterprise workspace manages state. CLI is the run trigger method; execution mode decides whether Terraform actually runs locally, on a remote worker, or on an agent.
 
-### Chọn workspace rõ ràng
+### Selecting workspaces unambiguously
 
-Nếu dùng workspace tags, phải đảm bảo chỉ có một workspace phù hợp với tag selection. Nếu có nhiều workspace cùng khớp, việc chọn workspace có thể không rõ ràng hoặc không đạt kết quả mong muốn. Với production, tên workspace cố định thường giúp dễ review và audit hơn.
+If using workspace tags, ensure only one workspace matches the tag selection. If multiple workspaces match, selection may become ambiguous or produce unintended results. For production, an explicit workspace name generally makes review and auditing clearer.
 
-## 8. Xác thực Terraform CLI với HCP Terraform/Enterprise
+## 8. Authenticating Terraform CLI with HCP Terraform/Enterprise
 
-Terraform CLI cần API token để tương tác với HCP Terraform/Enterprise. Trên máy cá nhân, `terraform login` có thể mở luồng xác thực để lưu credential vào CLI credentials file.
+Terraform CLI needs an API token to interact with HCP Terraform/Enterprise. On a personal machine, `terraform login` can open an authentication flow to save credentials into the CLI credentials file.
 
 ```bash
 terraform login
 ```
 
-Trên CI, tránh tương tác browser. Cấp token qua secret manager hoặc cơ chế CI secret được bảo vệ và truyền vào môi trường theo cách CLI hỗ trợ. Với HCP Terraform, có thể dùng biến môi trường `TF_TOKEN_app_terraform_io`; Terraform Enterprise dùng hostname tương ứng theo quy tắc token environment variable của CLI.
+In CI, avoid interactive browser prompts. Provide tokens through a secret manager or protected CI secret mechanism and pass them into the environment in a CLI-supported way. For HCP Terraform, the `TF_TOKEN_app_terraform_io` environment variable can be used; Terraform Enterprise uses the corresponding hostname following the CLI's token environment variable convention.
 
-Token cần được:
+Tokens should be:
 
-- Giới hạn theo user/team và quyền workspace cần thiết.
-- Lưu trong secret store, không commit vào Git.
-- Không in ra log hoặc đưa vào artifact.
-- Xoay vòng và thu hồi khi workflow/user không còn cần.
-- Tách token cho automation khỏi token cá nhân khi có thể.
+- Scoped to the user/team and required workspace permissions.
+- Stored in a secret store, never committed to Git.
+- Never printed to logs or placed in artifacts.
+- Rotated and revoked when workflows or users no longer need them.
+- Separated into automation tokens distinct from personal tokens whenever possible.
 
-API token xác thực CLI với nền tảng Terraform. Nó không thay thế provider credential dùng để gọi AWS/Azure/GCP API. Provider credentials có thể được cấu hình riêng hoặc được nền tảng cấp qua dynamic credentials/OIDC nếu workspace và provider hỗ trợ.
+An API token authenticates the CLI to the Terraform platform. It does not replace provider credentials used to call AWS/Azure/GCP APIs. Provider credentials can be configured separately or issued by the platform via dynamic credentials/OIDC if supported by the workspace and provider.
 
-## 9. CLI workflow trong CI/CD
+## 9. CLI workflows in CI/CD
 
-CLI-driven workflow phù hợp khi tổ chức đã có pipeline chuẩn hóa các bước format, validate, test, plan, approval và apply.
+A CLI-driven workflow fits when an organization already has pipelines standardizing formatting, validation, testing, planning, approval, and applying.
 
-Ví dụ pipeline khái niệm:
+Conceptual pipeline example:
 
 ```yaml
 steps:
@@ -286,39 +286,39 @@ steps:
     run: terraform apply -input=false -auto-approve
 ```
 
-Đây chỉ là skeleton. Với HCP Terraform/Enterprise, approval và apply có thể được thực hiện qua run UI/API hoặc CLI tùy workspace settings và quy trình. Không thêm `-auto-approve` nếu quy trình yêu cầu người review xác nhận apply. CI cần dừng và chờ approval thật, không dùng lệnh placeholder thay thế.
+This is only a skeleton. With HCP Terraform/Enterprise, approvals and applies can occur via the run UI/API or CLI depending on workspace settings and procedures. Do not add `-auto-approve` if the process requires a reviewer to confirm the apply. CI must pause and wait for real approval rather than substituting a placeholder command.
 
-### Khi nào CLI-driven phù hợp?
+### When is CLI-driven suitable?
 
-- Pipeline hiện có đã quản lý release và approval.
-- Muốn dùng cùng một bộ script cho nhiều môi trường.
-- Cần chạy Terraform từ runner nội bộ hoặc agent.
-- Cần khởi chạy run theo lịch hoặc theo một hệ thống build khác.
-- Muốn chuyển dần từ local state sang remote workspace mà vẫn giữ CLI workflow.
+- Existing pipelines already manage releases and approvals.
+- You want the same scripts across multiple environments.
+- Terraform needs to run from an internal runner or agent.
+- Runs need to trigger on a schedule or from another build system.
+- You want to transition incrementally from local state to remote workspaces while keeping the CLI workflow.
 
-### Điểm cần tránh
+### What to avoid
 
-- Dùng API token cá nhân không giới hạn trong CI.
-- Vô tình chạy local execution khi kỳ vọng remote execution.
-- Chạy `apply -auto-approve` bỏ qua policy/approval cần thiết.
-- Chạy đồng thời nhiều pipeline trên cùng workspace mà không có concurrency control.
-- Dùng workspace selection mơ hồ.
-- Lưu plan/state hoặc CLI credentials trong artifact công khai.
+- Using unrestricted personal API tokens in CI.
+- Accidentally running local execution when remote execution was expected.
+- Running `apply -auto-approve` bypassing required policies/approvals.
+- Running multiple pipelines concurrently against the same workspace without concurrency control.
+- Using ambiguous workspace selection.
+- Saving plans/state or CLI credentials in public artifacts.
 
-## 10. API-driven workflow là gì?
+## 10. What is an API-driven workflow?
 
-API-driven workflow để một hệ thống khác điều khiển vòng đời run bằng Terraform platform API. Ví dụ portal nội bộ nhận yêu cầu tạo môi trường, release orchestrator triển khai nhiều workspace theo thứ tự hoặc một service tự động khởi chạy run sau khi artifact được phê duyệt.
+An API-driven workflow lets another system drive the run lifecycle through the Terraform platform API. For example, an internal portal receives environment creation requests, a release orchestrator deploys multiple workspaces in order, or a service automatically triggers a run after artifact approval.
 
-Một API-driven workflow thường gồm:
+An API-driven workflow typically includes:
 
-1. Xác định workspace đích.
-2. Tạo hoặc chọn configuration version.
-3. Upload source configuration nếu cần.
-4. Tạo run gắn với configuration version và workspace.
-5. Theo dõi trạng thái plan, policy checks và run tasks.
-6. Chờ approval nếu run cần xác nhận.
-7. Apply hoặc discard run theo quy trình.
-8. Lưu run ID, commit, actor và kết quả vào hệ thống gọi API.
+1. Identifying the target workspace.
+2. Creating or selecting a configuration version.
+3. Uploading the source configuration if needed.
+4. Creating a run linked to the configuration version and workspace.
+5. Polling/tracking the status of plan, policy checks, and run tasks.
+6. Waiting for approval if the run requires confirmation.
+7. Applying or discarding the run per process.
+8. Recording the run ID, commit, actor, and result in the calling system.
 
 ```mermaid
 sequenceDiagram
@@ -340,29 +340,29 @@ sequenceDiagram
     API-->>P: Completion result
 ```
 
-API-driven không nhất thiết phải upload source mỗi lần. Hệ thống có thể dùng configuration version được tạo từ VCS hoặc một quy trình upload đã có. Điều quan trọng là run được tạo, theo dõi và điều phối qua API thay vì dựa vào tương tác CLI trực tiếp.
+API-driven does not always require uploading source every time. Systems can use configuration versions created from VCS or an existing upload flow. What matters is that runs are created, monitored, and orchestrated via the API rather than relying on direct CLI interaction.
 
-## 11. Các đối tượng API cần hiểu
+## 11. API objects to understand
 
-Tên resource API cụ thể có thể thay đổi theo API version, nhưng các khái niệm chính thường gồm:
+Exact API resource names can vary by API version, but core concepts typically include:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| Organization | Ranh giới quản trị và tài nguyên của tổ chức. |
-| Project | Nhóm workspace theo ứng dụng hoặc đơn vị vận hành nếu được sử dụng. |
-| Workspace | State, variables, settings, permissions và run history của một root module. |
-| Configuration version | Phiên bản source configuration được gắn với run. |
-| Run | Một chu kỳ plan/policy/apply cho workspace. |
-| Plan | Kết quả đánh giá thay đổi dự kiến. |
-| Apply | Giai đoạn thực hiện thay đổi sau khi đủ điều kiện. |
-| Variable / variable set | Input cho workspace hoặc nhóm workspace. |
-| Policy check / run task | Kiểm tra bổ sung trong run lifecycle. |
+| Organization | Administrative and resource boundary for the organization. |
+| Project | Group of workspaces by application or operational unit if used. |
+| Workspace | State, variables, settings, permissions, and run history of a root module. |
+| Configuration version | Source configuration version attached to a run. |
+| Run | One plan/policy/apply cycle for a workspace. |
+| Plan | Evaluation output of proposed changes. |
+| Apply | Execution phase applying changes after criteria are met. |
+| Variable / variable set | Inputs for a workspace or group of workspaces. |
+| Policy check / run task | Additional checks during the run lifecycle. |
 
-API client nên lưu các ID trả về thay vì suy đoán ID từ tên. Workspace name và workspace ID là hai khái niệm khác nhau; API endpoint thường cần ID.
+API clients should store returned IDs rather than guessing IDs from names. Workspace name and workspace ID are two distinct concepts; API endpoints typically require the ID.
 
-## 12. Xác thực API và bảo vệ token
+## 12. API authentication and token protection
 
-API client thường xác thực bằng bearer token trong header. Ví dụ cấu trúc request:
+API clients typically authenticate with a bearer token in the header. Example request structure:
 
 ```bash
 curl \
@@ -371,27 +371,27 @@ curl \
   https://app.terraform.io/api/v2/organizations/example-platform/workspaces
 ```
 
-`TFC_TOKEN` là placeholder được cấp qua secret manager hoặc môi trường bảo mật. Không đặt token literal trong script, command history, repository hoặc log.
+`TFC_TOKEN` is a placeholder supplied via a secret manager or secure environment. Do not put literal tokens in scripts, command history, repositories, or logs.
 
-### Chọn loại token
+### Choosing a token type
 
-Nền tảng có thể cung cấp user token, team token hoặc token dành cho automation tùy edition/cấu hình. Nên chọn token theo actor và scope:
+The platform may provide user tokens, team tokens, or automation tokens depending on edition/configuration. Choose a token by actor and scope:
 
-- User token phù hợp thao tác cá nhân có audit theo user.
-- Team token phù hợp automation đại diện cho team nếu quyền được cấp đúng phạm vi.
-- Token automation/service account nếu nền tảng và chính sách tổ chức hỗ trợ.
+- User tokens fit individual actions audited by user.
+- Team tokens fit automation acting on behalf of a team if permissions are properly scoped.
+- Automation/service account tokens if supported by the platform and organizational policy.
 
-Không dùng token cá nhân của quản trị viên cho mọi service. Token nên có thời hạn/chính sách xoay vòng, quyền tối thiểu và owner rõ ràng.
+Do not use an administrator's personal token for every service. Tokens should have expiration/rotation policies, least-privilege permissions, and a clear owner.
 
-### Không nhầm API token với provider credentials
+### Do not confuse API tokens with provider credentials
 
-API token cho phép gọi Terraform platform API hoặc CLI. Nó không nhất thiết cho phép provider tạo resource trong cloud. HCP Terraform/Enterprise có thể dùng workspace credentials, dynamic provider credentials hoặc agent identity để cấp quyền provider riêng.
+An API token lets you call the Terraform platform API or CLI. It does not necessarily grant providers permission to create cloud resources. HCP Terraform/Enterprise can use workspace credentials, dynamic provider credentials, or agent identities to grant separate provider permissions.
 
-## 13. Tạo configuration version và run
+## 13. Creating configuration versions and runs
 
-Với API-driven workflow, client có thể tạo configuration version cho workspace, nhận thông tin upload, gửi source archive và tạo run tham chiếu configuration version đó.
+With an API-driven workflow, a client can create a configuration version for a workspace, receive upload details, send the source archive, and create a run referencing that configuration version.
 
-Quy trình khái niệm:
+Conceptual sequence:
 
 ```text
 1. POST /workspaces/{workspace_id}/configuration-versions
@@ -401,330 +401,330 @@ Quy trình khái niệm:
 5. Confirm apply or discard according to approval policy
 ```
 
-Các endpoint trên là dạng minh họa để mô tả chu trình, không phải script hoàn chỉnh. Client cần tuân theo JSON:API schema, upload URL, content type và trạng thái trả về của API version đang dùng.
+These endpoints are illustrative to describe the lifecycle, not a complete script. Clients must follow the JSON:API schema, upload URL, content type, and return statuses of the API version in use.
 
-### Source archive cần chứa gì?
+### What should the source archive contain?
 
-Archive nên chứa root module và các local module/file cần thiết, nhưng không chứa:
+The archive should contain the root module and required local modules/files, while excluding:
 
 - `.terraform/` cache.
-- State file hoặc backup state.
-- Saved plan.
-- API token, provider secret hoặc private key.
-- File local không thuộc source configuration.
+- State files or backup state.
+- Saved plans.
+- API tokens, provider secrets, or private keys.
+- Local files unrelated to the source configuration.
 
-Nếu module source nằm trong repository khác hoặc dùng registry, cấu hình cần tham chiếu đúng version và credential cần thiết. Không đóng gói secret vào archive.
+If module sources live in another repository or use a registry, the configuration must reference the right version and required credentials. Never bundle secrets into the archive.
 
-### Idempotency và retry
+### Idempotency and retries
 
-API client có thể gặp timeout sau khi server đã nhận yêu cầu. Nếu gửi lại request tạo run một cách mù quáng, có thể tạo hai run cho cùng một thay đổi. Client nên lưu request/run identifiers, kiểm tra trạng thái trước khi retry và dùng cơ chế idempotency nếu API endpoint hỗ trợ.
+An API client may hit a timeout after the server has already accepted a request. Blindly resending the run-creation request can create two runs for the same change. Clients should record request/run identifiers, check status before retrying, and use idempotency mechanisms if supported by the API endpoint.
 
-Không retry tự động các thao tác apply hoặc approval khi chưa biết trạng thái run hiện tại. Trước hết truy vấn run và xác định nó đang queued, planning, policy checking, awaiting confirmation, applying hay đã kết thúc.
+Do not automatically retry apply or approval calls without knowing the current run state. Query the run first and determine whether it is queued, planning, policy checking, awaiting confirmation, applying, or finished.
 
-## 14. Theo dõi run và điều phối approval qua API
+## 14. Monitoring runs and orchestrating approvals via API
 
-Hệ thống gọi API nên xử lý run như một state machine, không chỉ chờ một HTTP response thành công.
+Calling systems should treat a run as a state machine rather than simply waiting on one successful HTTP response.
 
-Các trạng thái tổng quát có thể gồm:
+General states may include:
 
-- Run được tạo hoặc đang chờ queue.
-- Plan đang thực hiện.
-- Policy checks hoặc run tasks đang chạy.
-- Run chờ xác nhận apply.
-- Apply đang thực hiện.
-- Run hoàn tất hoặc bị hủy.
-- Run thất bại hoặc bị discard.
+- Run created or queued.
+- Plan in progress.
+- Policy checks or run tasks running.
+- Run awaiting apply confirmation.
+- Apply in progress.
+- Run completed or canceled.
+- Run errored or discarded.
 
-Tên trạng thái chính xác phụ thuộc API và phiên bản nền tảng. Client nên đọc trạng thái thực tế, plan/apply status và diagnostics liên quan thay vì hard-code một danh sách thiếu.
+Exact state names depend on the API and platform version. Clients should read the actual status, plan/apply status, and associated diagnostics rather than hard-coding an incomplete list.
 
-### Approval phải gắn với run cụ thể
+### Approvals must bind to a specific run
 
-Approval record nên bao gồm:
+An approval record should include:
 
-- Workspace ID và environment.
+- Workspace ID and environment.
 - Run ID.
 - Commit/configuration version.
-- Plan summary hoặc artifact reference.
-- Người approve và thời điểm.
+- Plan summary or artifact reference.
+- Approver and timestamp.
 - Change request/ticket.
-- Quyết định confirm hoặc discard.
+- Confirm or discard decision.
 
-Nếu một run mới được tạo sau approval, không tái sử dụng approval cũ. Plan mới có thể chứa thay đổi khác.
+If a new run is created after approval, do not reuse the old approval. The new plan may contain different changes.
 
-## 15. Chọn workflow theo nhu cầu
+## 15. Choosing a workflow by need
 
-| Tiêu chí | VCS-driven | CLI-driven | API-driven |
+| Criterion | VCS-driven | CLI-driven | API-driven |
 | --- | --- | --- | --- |
-| Nguồn kích hoạt | Commit/PR event | Lệnh CLI | Hệ thống điều phối |
-| Source of truth | Git repository | Working directory/CI artifact hoặc repo | Configuration version được API quản lý |
-| Review chính | Pull request và run UI | CI job, CLI output và run UI | Portal/orchestrator và run API |
-| Tự động hóa | Tích hợp sẵn với VCS | Script/pipeline | Tùy biến cao |
-| Phù hợp monorepo | Có, cần mapping/trigger patterns | Có, pipeline chọn root module | Có, orchestrator chọn workspace/config version |
-| Phức tạp vận hành | Thấp đến trung bình sau khi tích hợp | Trung bình | Cao hơn, cần quản lý API lifecycle và retry |
-| Audit | Commit, PR và run history | CI run, actor và workspace run | API caller, run ID và hệ thống điều phối |
-| Trường hợp điển hình | Infrastructure as code review qua Git | Pipeline hiện có muốn dùng Terraform CLI | Self-service portal hoặc multi-workspace orchestration |
+| Trigger source | Commit/PR event | CLI command | Orchestration system |
+| Source of truth | Git repository | Working directory/CI artifact or repo | API-managed configuration version |
+| Primary review | Pull request and run UI | CI job, CLI output, and run UI | Portal/orchestrator and run API |
+| Automation | Built-in with VCS | Scripts/pipelines | Highly customizable |
+| Monorepo fit | Yes, needs mapping/trigger patterns | Yes, pipeline selects root module | Yes, orchestrator selects workspace/config version |
+| Operational complexity | Low to medium once integrated | Medium | Higher, requires managing API lifecycle and retries |
+| Audit | Commits, PRs, and run history | CI run, actor, and workspace run | API caller, run ID, and orchestration system |
+| Typical use case | Infrastructure as code reviewed via Git | Existing pipelines wanting Terraform CLI | Self-service portal or multi-workspace orchestration |
 
-### Chọn VCS-driven khi
+### Choose VCS-driven when
 
-- Git là nguồn sự thật của Terraform configuration.
-- Mỗi thay đổi cần pull request và review.
-- Muốn speculative plan gắn với commit.
-- Muốn HCP Terraform/Enterprise theo dõi branch và tự kích hoạt run.
-- Đội ngũ có thể quản lý VCS app/OAuth connection và branch protections.
+- Git is the source of truth for Terraform configuration.
+- Every change needs a pull request and review.
+- You want speculative plans tied to commits.
+- You want HCP Terraform/Enterprise to watch branches and trigger runs automatically.
+- The team can manage VCS app/OAuth connections and branch protections.
 
-### Chọn CLI-driven khi
+### Choose CLI-driven when
 
-- Đội ngũ đã có pipeline chuẩn và muốn giữ orchestration bên ngoài.
-- Có script tạo nhiều cấu hình hoặc chọn workspace theo logic riêng.
-- Kỹ sư cần chạy lệnh Terraform trực tiếp nhưng muốn remote state/run management.
-- Cần dùng runner hoặc agent trong mạng nội bộ.
-- Muốn chuyển đổi từng bước từ quy trình local sang workspace quản lý tập trung.
+- The team already has standard pipelines and wants to keep external orchestration.
+- Scripts generate configurations or select workspaces using custom logic.
+- Engineers need to run Terraform commands directly while wanting remote state/run management.
+- Runners or agents inside an internal network are needed.
+- You want an incremental migration from local workflows to centrally managed workspaces.
 
-### Chọn API-driven khi
+### Choose API-driven when
 
-- Portal nội bộ tạo workspace hoặc yêu cầu hạ tầng theo form.
-- Một release orchestrator cần triển khai nhiều workspace theo dependency order.
-- Hệ thống cần cập nhật run status vào ticket hoặc service catalog.
-- Cần điều khiển configuration version và approval bằng logic riêng.
-- Số lượng run lớn cần tích hợp với platform automation.
+- An internal portal provisions workspaces or infrastructure requests from forms.
+- A release orchestrator must deploy multiple workspaces in dependency order.
+- Systems must update run status in tickets or a service catalog.
+- Configuration versions and approvals require custom control logic.
+- High run volume requires integration with platform automation.
 
-Không chọn API chỉ vì muốn gọi `terraform plan` từ script. Nếu CLI đáp ứng đủ nhu cầu, CLI-driven thường ít thành phần phải tự duy trì hơn.
+Do not choose the API merely to invoke `terraform plan` from a script. If the CLI meets the need, CLI-driven usually leaves fewer components to maintain yourself.
 
-## 16. Kết hợp nhiều workflow mà không mất ownership
+## 16. Combining multiple workflows without losing ownership
 
-Một tổ chức có thể dùng VCS-driven cho module sản phẩm, CLI-driven cho các pipeline legacy và API-driven cho self-service. Tuy nhiên, mỗi workspace cần xác định rõ workflow chính để tránh nhiều nguồn cùng thay đổi state.
+An organization can use VCS-driven for product modules, CLI-driven for legacy pipelines, and API-driven for self-service. However, each workspace must designate a clear primary workflow to avoid multiple sources changing the same state.
 
-Ví dụ:
+Example:
 
-| Workspace | Workflow chính | Actor | Quyền apply |
+| Workspace | Primary workflow | Actor | Apply permission |
 | --- | --- | --- | --- |
-| `network-dev` | VCS-driven | GitHub Actions integration | Auto-apply sau checks. |
+| `network-dev` | VCS-driven | GitHub Actions integration | Auto-apply after checks. |
 | `network-prod` | VCS-driven | GitHub Actions integration | Manual approval. |
-| `sandbox-request` | API-driven | Internal platform service | Approval trong portal. |
+| `sandbox-request` | API-driven | Internal platform service | Approval in portal. |
 | `legacy-database` | CLI-driven | Release pipeline | Protected deployment job. |
 
-Nếu cần chuyển một workspace từ CLI-driven sang VCS-driven:
+If a workspace needs to move from CLI-driven to VCS-driven:
 
-1. Xác nhận root module hiện tại và commit tương ứng.
-2. Xác nhận state/backend và resource ownership.
-3. Kết nối repository, branch và working directory.
-4. Tắt hoặc ngăn pipeline CLI cũ khởi chạy run trong giai đoạn chuyển đổi.
-5. Tạo speculative plan từ VCS và so sánh với trạng thái mong đợi.
-6. Xác nhận không có state migration hoặc resource replacement ngoài ý muốn.
-7. Chuyển quyền kích hoạt run sang VCS workflow.
-8. Ghi lại owner và quy trình rollback.
+1. Confirm the current root module and corresponding commit.
+2. Confirm state/backend and resource ownership.
+3. Connect the repository, branch, and working directory.
+4. Disable or block the old CLI pipeline from triggering runs during transition.
+5. Create a speculative plan from VCS and compare against expected state.
+6. Confirm there is no unintended state migration or resource replacement.
+7. Shift run trigger responsibility to the VCS workflow.
+8. Document the owner and rollback procedure.
 
-Không tạo workspace mới rồi import lại toàn bộ resource chỉ để đổi workflow nếu workspace/state hiện tại có thể được giữ nguyên. Workflow là cách khởi chạy run; thay đổi workflow không tự yêu cầu chuyển state.
+Do not create a new workspace and re-import every resource just to change workflows if the existing workspace/state can be kept. Workflow is how runs are triggered; changing workflows does not itself require moving state.
 
-## 17. Execution mode: remote, local và agent
+## 17. Execution modes: remote, local, and agent
 
-Sau khi chọn workflow, cần chọn nơi Terraform chạy.
+After choosing the workflow, choose where Terraform executes.
 
 ### Remote execution
 
-HCP Terraform/Enterprise worker thực hiện init, plan và apply. Ưu điểm:
+HCP Terraform/Enterprise workers perform init, plan, and apply. Advantages:
 
-- Môi trường chạy tập trung và được quản lý.
-- Run logs, state và policy checks liên kết với workspace.
-- Không cần mỗi kỹ sư cài cùng một bộ công cụ để apply.
-- Dễ áp dụng version, variables, team permissions và run controls.
+- Centralized, managed runtime environment.
+- Run logs, state, and policy checks tied to the workspace.
+- Not every engineer needs the same toolset installed to apply.
+- Easy to enforce versions, variables, team permissions, and run controls.
 
-Hạn chế:
+Limitations:
 
-- Worker cần truy cập provider APIs và module sources.
-- Kết nối tới private endpoint có thể cần agent hoặc network integration.
-- Cần quản lý provider credentials trong workspace/dynamic credentials.
+- Workers need access to provider APIs and module sources.
+- Connecting to private endpoints may require agents or network integration.
+- Provider credentials must be managed via workspace/dynamic credentials.
 
 ### Local execution
 
-Terraform CLI chạy trên máy người dùng hoặc CI runner, trong khi workspace vẫn có thể quản lý remote state. Cần đảm bảo runner có đúng Terraform/provider version, credential và network access. Local execution không có cùng isolation như remote worker do tổ chức quản lý.
+Terraform CLI runs on a user's machine or CI runner while the workspace can still manage remote state. Ensure the runner has the right Terraform/provider versions, credentials, and network access. Local execution does not have the same isolation as organization-controlled remote workers.
 
 ### Agent execution
 
-Agent chạy trong hạ tầng do tổ chức kiểm soát, có thể truy cập private network hoặc dịch vụ nội bộ. HCP Terraform/Enterprise điều phối run tới agent pool theo cấu hình workspace.
+Agents run inside infrastructure controlled by the organization with access to private networks or internal services. HCP Terraform/Enterprise dispatches runs to an agent pool per workspace configuration.
 
-Agent cần:
+Agents need:
 
-- Được cài đặt và đăng ký đúng organization/agent pool.
-- Có network access tối thiểu tới platform và API cần thiết.
-- Có credential theo workload identity/secret management.
-- Được vá, giám sát và cô lập khỏi workload không tin cậy.
-- Có capacity/concurrency phù hợp số run.
+- Installation and registration to the correct organization/agent pool.
+- Minimal network access to the platform and required APIs.
+- Credentials via workload identity/secret management.
+- Patching, monitoring, and isolation from untrusted workloads.
+- Capacity/concurrency suited to run volume.
 
-Agent không phải một workflow trigger riêng. Workspace vẫn có thể được khởi chạy từ VCS, CLI hoặc API rồi thực thi trên agent.
+An agent is not a separate workflow trigger. Workspaces can still be triggered via VCS, CLI, or API and then executed on an agent.
 
-## 18. Variables và secrets trong mỗi workflow
+## 18. Variables and secrets across workflows
 
-Variables có thể được truyền từ VCS/CLI/API hoặc quản lý trực tiếp trong workspace/variable sets. Cần xác định nguồn nào là authoritative để tránh cùng một biến có nhiều giá trị cạnh tranh.
+Variables can be passed from VCS/CLI/API or managed directly in workspaces/variable sets. Define which source is authoritative so the same variable does not have competing values.
 
-Ví dụ phân loại:
+Classification example:
 
-| Loại biến | Ví dụ | Cách quản lý |
+| Variable type | Examples | Management approach |
 | --- | --- | --- |
-| Terraform input | `environment`, `region`, `instance_type` | Workspace variables hoặc variable sets. |
-| Environment-specific value | `vpc_cidr`, `account_id` | Variable set theo project/environment. |
-| Provider credential | Cloud role federation, workload identity | Dynamic credentials/OIDC hoặc secret manager. |
-| Terraform platform token | CLI/API token | CI secret store hoặc token credentials helper. |
-| Sensitive application value | Database password, API key | Secret manager; hạn chế đưa vào Terraform state. |
+| Terraform input | `environment`, `region`, `instance_type` | Workspace variables or variable sets. |
+| Environment-specific value | `vpc_cidr`, `account_id` | Variable set by project/environment. |
+| Provider credential | Cloud role federation, workload identity | Dynamic credentials/OIDC or secret manager. |
+| Terraform platform token | CLI/API token | CI secret store or token credentials helper. |
+| Sensitive application value | Database password, API key | Secret manager; avoid placing in Terraform state. |
 
-Đánh dấu biến `sensitive` giúp che một số hiển thị nhưng không loại bỏ giá trị khỏi state hoặc plan. Tránh đưa secret vào VCS, source archive, command line hoặc API request log.
+Marking a variable `sensitive` masks some UI output but does not remove the value from state or plans. Avoid placing secrets in VCS, source archives, command lines, or API request logs.
 
-### VCS, CLI và API không thay đổi yêu cầu bảo vệ secrets
+### VCS, CLI, and API do not remove secret-protection requirements
 
-VCS-driven workspace vẫn cần provider credentials. CLI-driven workspace vẫn cần API token và provider identity. API-driven workflow cần platform API token và provider identity cho run. Hãy tách các credential này theo mục đích và quyền.
+VCS-driven workspaces still need provider credentials. CLI-driven workspaces still need API tokens and provider identities. API-driven workflows need platform API tokens and provider identities for runs. Separate these credentials by purpose and permission.
 
-## 19. Policy, run tasks và approval
+## 19. Policies, run tasks, and approvals
 
-HCP Terraform/Enterprise có thể tích hợp các kiểm soát trước khi apply như policy enforcement, run tasks, cost estimation hoặc approval workflow tùy edition/cấu hình.
+HCP Terraform/Enterprise can integrate pre-apply controls such as policy enforcement, run tasks, cost estimation, or approval workflows depending on edition/configuration.
 
-Các kiểm soát nên được đặt ở vị trí phù hợp:
+Controls should be placed at appropriate points:
 
-- **Pull request review:** kiểm tra thay đổi HCL và speculative plan.
-- **Policy checks:** kiểm tra yêu cầu security/compliance như encryption, public exposure hoặc resource type.
-- **Run tasks:** gọi hệ thống ngoài để kiểm tra hoặc ghi nhận thông tin.
-- **Cost estimation:** đánh giá tác động chi phí nếu tính năng được bật.
-- **Manual confirmation:** yêu cầu người có quyền phê duyệt trước apply.
-- **Post-apply checks:** xác minh dịch vụ sau khi thay đổi hoàn tất.
+- **Pull request review:** inspect HCL changes and speculative plans.
+- **Policy checks:** verify security/compliance requirements like encryption, public exposure, or resource types.
+- **Run tasks:** call external systems to check or record information.
+- **Cost estimation:** assess cost impact when enabled.
+- **Manual confirmation:** require authorized approval before apply.
+- **Post-apply checks:** verify services after changes complete.
 
-Không nên coi một policy pass là bảo đảm tuyệt đối. Policy chỉ kiểm tra những quy tắc đã định nghĩa và những dữ liệu có sẵn trong run context. Cần có exception process, test policy và audit.
+Never treat a passing policy as an absolute guarantee. Policies only evaluate defined rules against data available in the run context. Maintain an exception process, policy tests, and audits.
 
-## 20. Concurrency và run queue
+## 20. Concurrency and the run queue
 
-Một workspace thường gắn với một state. Nhiều run có thể được tạo gần nhau từ commit, CLI và API. Nền tảng quản lý run queue và state locking, nhưng hệ thống gọi API/CI vẫn cần xử lý trạng thái và tránh tạo run trùng.
+A workspace is typically tied to one state. Multiple runs can be created close together from commits, CLI, and API. The platform manages the run queue and state locking, yet calling API/CI systems still need to handle status and avoid duplicate runs.
 
-Nguyên tắc:
+Principles:
 
-- Gắn concurrency group trong CI với workspace/state identity.
-- Không khởi chạy apply thứ hai khi run trước chưa kết thúc.
-- API client kiểm tra run hiện tại trước khi retry tạo run.
-- Không discard run của team khác nếu không có quyền và lý do rõ ràng.
-- Không dùng `-lock=false` để vượt qua state contention.
-- Xác minh source revision của run đang chờ trước khi approve.
-- Xử lý stale plan bằng cách tạo run mới.
+- Bind CI concurrency groups to workspace/state identity.
+- Do not start a second apply while a prior run is still unfinished.
+- API clients check current run status before retrying run creation.
+- Do not discard another team's run without permission and a clear reason.
+- Never use `-lock=false` to bypass state contention.
+- Verify the source revision of a pending run before approving.
+- Handle stale plans by creating a new run.
 
-Run queue bảo vệ state consistency nhưng không tự giải quyết xung đột logic giữa hai thay đổi. Nhóm vẫn cần review thứ tự release và dependency giữa workspace.
+The run queue protects state consistency but does not resolve logical conflicts between two changes. Teams still need to review release ordering and cross-workspace dependencies.
 
-## 21. Bảo mật và phân quyền theo workflow
+## 21. Security and access control by workflow
 
-Mỗi workflow cần credential phù hợp:
+Each workflow requires appropriate credentials:
 
-| Workflow | Credential nền tảng | Provider credential | Rủi ro cần giới hạn |
+| Workflow | Platform credential | Provider credential | Risks to restrict |
 | --- | --- | --- | --- |
-| VCS-driven | VCS connection của workspace; token API nếu automation bổ sung | Workspace/dynamic credentials | Repository/branch được trust, quyền sửa workflow và VCS app. |
-| CLI-driven | Terraform CLI API token | Credential từ runner hoặc dynamic credentials | Token trong CI, workspace selection và local runner. |
-| API-driven | Team/service automation token | Credential được workspace cấp cho run | Token scope, API orchestration và retry/idempotency. |
+| VCS-driven | Workspace VCS connection; API token if extra automation | Workspace/dynamic credentials | Trusted repositories/branches, workflow edit rights, and VCS app scope. |
+| CLI-driven | Terraform CLI API token | Runner credentials or dynamic credentials | Tokens in CI, workspace selection, and local runners. |
+| API-driven | Team/service automation token | Credentials provisioned by workspace for the run | Token scope, API orchestration, and retries/idempotency. |
 
-Không cấp quyền organization admin cho pipeline chỉ để tạo run nếu team token hoặc quyền workspace đủ dùng. VCS connection cũng không nên cấp quyền ghi repository nếu chỉ cần đọc source và nhận event.
+Do not grant organization admin rights to a pipeline just to create runs if a team token or workspace permissions suffice. Similarly, a VCS connection should not be given repository write access if it only needs to read source and receive events.
 
 ### Audit trail
 
-Ghi nhận:
+Record:
 
-- Ai hoặc hệ thống nào khởi chạy run.
-- Workflow trigger (VCS, CLI hay API).
-- Workspace, project và environment.
+- Who or which system triggered the run.
+- Workflow trigger (VCS, CLI, or API).
+- Workspace, project, and environment.
 - Commit/configuration version.
-- Run ID, plan summary, policy results và apply status.
-- Người review/approve.
-- API caller/service identity nếu có.
-- Thời điểm và change request liên quan.
+- Run ID, plan summary, policy results, and apply status.
+- Who reviewed/approved.
+- API caller/service identity if applicable.
+- Timestamp and related change request.
 
-## 22. Chuyển đổi giữa các workflow
+## 22. Transitioning between workflows
 
-Việc đổi workflow thường không yêu cầu thay đổi resource address hoặc state, nhưng có thể làm thay đổi source configuration, run trigger và quyền truy cập.
+Changing workflows usually does not require changing resource addresses or state, though it can alter configuration sources, run triggers, and access permissions.
 
-### Từ CLI sang VCS
+### From CLI to VCS
 
-- Xác định commit đại diện cho cấu hình đang được áp dụng.
-- Kết nối repository và đúng working directory.
-- Chọn branch và trigger patterns.
-- Kiểm tra variables, provider credentials và Terraform version.
-- Tạo speculative plan và so sánh với trạng thái mong đợi.
-- Ngừng pipeline CLI cũ trước khi bật auto-trigger mới.
-- Giữ nguyên workspace/state nếu ownership không đổi.
+- Identify the commit representing the currently applied configuration.
+- Connect the repository and exact working directory.
+- Select branch and trigger patterns.
+- Verify variables, provider credentials, and Terraform version.
+- Create a speculative plan and compare with expected state.
+- Disable the old CLI pipeline before enabling new auto-triggers.
+- Keep the existing workspace/state if ownership has not changed.
 
-### Từ VCS sang API
+### From VCS to API
 
-- Xác định hệ thống API sẽ quản lý configuration version.
-- Xác định source archive hoặc VCS configuration version được dùng.
-- Tạo API token riêng cho orchestrator.
-- Thiết kế retry, run polling, approval và audit.
-- Đảm bảo VCS webhook và API orchestrator không tạo run trùng.
-- Kiểm thử trên workspace staging trước production.
+- Identify the API system that will manage configuration versions.
+- Determine whether source archives or VCS configuration versions will be used.
+- Create a dedicated API token for the orchestrator.
+- Design retries, run polling, approvals, and auditing.
+- Ensure VCS webhooks and the API orchestrator do not create duplicate runs.
+- Test on a staging workspace before production.
 
-### Từ API sang CLI
+### From API to CLI
 
-- Xác định CLI runner có thể truy cập đúng workspace và state.
-- Cấp API token CLI theo quyền tối thiểu.
-- Chuyển logic approval và status tracking sang pipeline nếu cần.
-- Xác minh CLI không trỏ vào local state hoặc workspace khác.
-- Chỉ tắt API orchestrator khi pipeline mới đã được kiểm thử.
+- Confirm the CLI runner can reach the right workspace and state.
+- Issue a least-privilege CLI API token.
+- Move approval logic and status tracking into the pipeline if needed.
+- Verify the CLI does not point to local state or a different workspace.
+- Turn off the API orchestrator only after the new pipeline is tested.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| VCS commit không tạo run | Sai branch, working directory, webhook hoặc trigger patterns. | Kiểm tra VCS connection, branch và workspace trigger settings. |
-| Pull request không có speculative plan | Workspace chưa bật VCS integration/PR runs hoặc quyền VCS thiếu. | Kiểm tra integration và quyền repository/app. |
-| Run dùng nhầm root module | Working directory hoặc archive root sai. | Đối chiếu cấu trúc source với workspace configuration. |
-| CLI không tìm thấy workspace | Cloud block/organization/name/tags sai hoặc token không có quyền. | Xác minh workspace selection và CLI credentials. |
-| CLI chạy local thay vì remote | Workspace execution mode hoặc cấu hình backend không như kỳ vọng. | Kiểm tra execution mode; phân biệt trigger với nơi thực thi. |
-| `terraform init` báo lỗi token | API token hết hạn, thiếu quyền hoặc hostname sai. | Xoay token và kiểm tra credential helper/environment. |
-| API tạo run trùng | Client retry sau timeout mà không truy vấn run cũ. | Lưu request/run ID và kiểm tra trạng thái trước retry. |
-| API upload configuration thất bại | Archive sai cấu trúc, upload URL hết hạn hoặc content type không phù hợp. | Tạo configuration version mới và upload đúng archive/schema. |
-| Run chờ confirmation quá lâu | Approval chưa được thực hiện hoặc actor không có quyền. | Kiểm tra run status và quyền apply. |
-| Run bị policy deny | Policy set hoặc run task không đạt. | Đọc diagnostics; sửa cấu hình hoặc dùng exception process được duyệt. |
-| Hai workflow cùng tạo run | Không có ownership/concurrency rule giữa VCS, CLI và API. | Chọn workflow chính hoặc điều phối run theo workspace. |
-| Agent không nhận run | Agent pool offline, capacity hoặc workspace mapping sai. | Kiểm tra agent health, pool và network connectivity. |
+| VCS commit does not create a run | Wrong branch, working directory, webhook, or trigger patterns. | Check VCS connection, branch, and workspace trigger settings. |
+| Pull request lacks speculative plan | Workspace has not enabled VCS integration/PR runs or lacks VCS permissions. | Check integration and repository/app permissions. |
+| Run uses wrong root module | Wrong working directory or archive root. | Cross-check source layout with workspace configuration. |
+| CLI cannot find workspace | Wrong `cloud` block/organization/name/tags or token lacks permission. | Verify workspace selection and CLI credentials. |
+| CLI runs locally instead of remotely | Workspace execution mode or backend config differs from expectation. | Check execution mode; separate trigger from execution site. |
+| `terraform init` reports token error | Expired API token, missing permissions, or wrong hostname. | Rotate token and inspect credential helper/environment. |
+| API creates duplicate runs | Client retried after timeout without querying the previous run. | Store request/run IDs and inspect status before retrying. |
+| API configuration upload fails | Bad archive structure, expired upload URL, or wrong content type. | Create a new configuration version and upload valid archive/schema. |
+| Run waits too long for confirmation | Approval not completed or actor lacks permission. | Check run status and apply permissions. |
+| Run denied by policy | Policy set or run task failed. | Read diagnostics; fix configuration or follow approved exception process. |
+| Two workflows both create runs | Missing ownership/concurrency rules across VCS, CLI, and API. | Choose a primary workflow or coordinate runs per workspace. |
+| Agent does not pick up runs | Agent pool offline, capacity issue, or wrong workspace mapping. | Check agent health, pool, and network connectivity. |
 
-## 24. Quy trình lựa chọn và triển khai workflow
+## 24. Workflow selection and rollout process
 
-1. **Xác định source of truth:** Git repository, CI workspace hoặc configuration service.
-2. **Xác định actor:** developer, CI pipeline, portal hoặc release orchestrator.
-3. **Chọn trigger:** VCS, CLI hay API theo cách thay đổi được khởi chạy.
-4. **Chọn execution mode:** remote, local hoặc agent theo network và vận hành.
-5. **Tạo workspace:** xác định project, state owner, Terraform version và permissions.
-6. **Cấu hình source:** repository/branch/working directory, CLI cloud block hoặc API configuration version.
-7. **Cấu hình variables:** chọn workspace variables/variable sets và nguồn secrets.
-8. **Cấu hình credentials:** VCS connection, Terraform platform token và provider identity riêng.
-9. **Cấu hình review:** speculative plan, policy, run tasks và approval.
-10. **Cấu hình concurrency:** tránh nhiều nguồn khởi chạy run cạnh tranh trên cùng state.
-11. **Kiểm thử staging:** xác nhận run trigger, plan, policy và apply flow.
-12. **Ghi audit:** commit, actor, workspace, run ID, approval và kết quả.
-13. **Chuyển production:** bật workflow theo kế hoạch và ngừng trigger cũ có kiểm soát.
-14. **Rà soát định kỳ:** quyền token, VCS app, agent pool, policy và workflow ownership.
+1. **Define source of truth:** Git repository, CI workspace, or configuration service.
+2. **Identify actors:** developer, CI pipeline, portal, or release orchestrator.
+3. **Select trigger:** VCS, CLI, or API based on how changes are initiated.
+4. **Select execution mode:** remote, local, or agent based on networking and operations.
+5. **Create workspace:** define project, state owner, Terraform version, and permissions.
+6. **Configure source:** repository/branch/working directory, CLI `cloud` block, or API configuration version.
+7. **Configure variables:** choose workspace variables/variable sets and secret sources.
+8. **Configure credentials:** separate VCS connection, Terraform platform token, and provider identity.
+9. **Configure review:** speculative plans, policies, run tasks, and approvals.
+10. **Configure concurrency:** prevent multiple sources from launching competing runs on the same state.
+11. **Test in staging:** verify run triggers, plan, policy, and apply flow.
+12. **Record audit:** commit, actor, workspace, run ID, approval, and outcome.
+13. **Cut over to production:** enable the planned workflow and retire old triggers under control.
+14. **Review periodically:** token permissions, VCS app, agent pool, policies, and workflow ownership.
 
-## 25. Checklist review
+## 25. Review checklist
 
 **Workflow trigger**
 
-- Workspace có một workflow owner rõ ràng không?
-- VCS, CLI hay API là nguồn khởi chạy chính?
-- Có workflow khác có thể tạo run trùng không?
-- Source configuration và commit/version có thể truy vết không?
+- Does the workspace have one clear workflow owner?
+- Is VCS, CLI, or API the primary trigger source?
+- Could another workflow create duplicate runs?
+- Are source configuration and commit/version traceable?
 
 **Execution**
 
-- Remote, local hay agent có phù hợp network và security không?
-- Terraform version và provider lock file có được kiểm soát không?
-- Agent pool có health, capacity và access scope phù hợp không?
+- Does remote, local, or agent match network and security requirements?
+- Are Terraform version and provider lock file controlled?
+- Does the agent pool have appropriate health, capacity, and access scope?
 
 **Security**
 
-- VCS connection có quyền tối thiểu không?
-- CLI/API token có scope và owner rõ ràng không?
-- Provider credentials có tách khỏi platform token không?
-- Pull request/fork không tin cậy có bị ngăn nhận production credentials không?
-- State, plan và logs có được bảo vệ không?
+- Does the VCS connection have least-privilege permissions?
+- Do CLI/API tokens have clear scope and ownership?
+- Are provider credentials separated from platform tokens?
+- Are untrusted pull requests/forks blocked from receiving production credentials?
+- Are state, plans, and logs protected?
 
 **Run lifecycle**
 
-- Speculative plan và confirmed run có được phân biệt không?
-- Policy checks và approval có đặt đúng chỗ không?
-- API retry có chống tạo run trùng không?
-- Concurrency được gắn với workspace/state identity không?
-- Có audit run ID, source revision và approver không?
+- Are speculative plans distinguished from confirmed runs?
+- Are policy checks and approvals placed appropriately?
+- Do API retries prevent duplicate run creation?
+- Is concurrency tied to workspace/state identity?
+- Are run IDs, source revisions, and approvers audited?
 
-## Kết luận
+## Conclusion
 
-VCS-driven, CLI-driven và API-driven là ba cách đưa cấu hình vào run của HCP Terraform/Enterprise. VCS-driven gắn thay đổi với commit và pull request; CLI-driven giữ trải nghiệm Terraform CLI trong khi workspace quản lý state và run; API-driven cho phép hệ thống khác điều phối configuration version, run và approval. Sau khi chọn trigger, cần quyết định execution mode remote, local hoặc agent riêng biệt. Workflow chỉ vận hành an toàn khi workspace ownership, credential, policy, approval, concurrency và audit được thiết kế đồng bộ. Chọn cách đơn giản nhất đáp ứng được source of truth và quy trình review sẽ giúp giảm thành phần tự vận hành mà vẫn giữ run có thể truy vết và kiểm soát.
+VCS-driven, CLI-driven, and API-driven are three ways of feeding configurations into HCP Terraform/Enterprise runs. VCS-driven ties changes to commits and pull requests; CLI-driven preserves the Terraform CLI experience while the workspace manages state and runs; API-driven lets external systems orchestrate configuration versions, runs, and approvals. After choosing the trigger, decide remote, local, or agent execution mode separately. A workflow operates safely only when workspace ownership, credentials, policies, approvals, concurrency, and auditing are designed together. Choosing the simplest approach that satisfies the source of truth and review process reduces self-operated components while keeping runs traceable and controlled.

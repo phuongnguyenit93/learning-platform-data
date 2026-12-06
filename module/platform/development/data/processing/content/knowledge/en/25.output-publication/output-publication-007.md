@@ -1,34 +1,34 @@
-# Xử lý kết quả cũ khi chạy lại hoặc thay đổi thuật toán
+# Handling Old Results on Reruns or Algorithm Changes
 
-> **Chương:** Công bố đầu ra  
+> **Chapter:** Output Publication  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Phân biệt chạy lại dữ liệu với thay đổi thuật toán; quyết định khi nào giữ, thay thế, rút lại hoặc hiệu chỉnh kết quả đã công bố; quản lý snapshot, phiên bản, staging, kiểm chứng, công bố nguyên tử, rollback và lưu vết để batch, streaming và hệ phân tán không trộn kết quả cũ với kết quả mới.
+> **Goal:** Distinguish data reruns from algorithm changes; decide when to retain, replace, retract, or amend published results; manage snapshots, versions, staging, validation, atomic publication, rollbacks, and audit trails so batch, streaming, and distributed systems never mix old and new results.
 
-Một hệ thống xuất báo cáo doanh thu mỗi ngày. Lần chạy đầu, thuật toán **v1** tính tất cả giao dịch PAID, bao gồm giao dịch trên môi trường TEST theo chính sách đã định. Sau đó sản phẩm đổi yêu cầu: thuật toán **v2** chỉ tính giao dịch PAID trên kênh LIVE. Cùng một bộ dữ liệu nguồn, v1 và v2 sẽ cho hai tổng khác nhau.
+A system generates daily revenue reports. Initially, algorithm **v1** counts all `PAID` transactions, including `TEST` environment transactions per existing policy. Later, product requirements change: algorithm **v2** counts only `PAID` transactions on the `LIVE` channel. Given the same input dataset, v1 and v2 produce two different totals.
 
-Nếu pipeline chỉ **append** thêm kết quả v2 vào nơi đã chứa v1, một truy vấn SUM có thể cộng cả hai phiên bản, làm doanh thu phình lên. Nếu ghi đè từng nhóm trực tiếp, người đọc có thể thấy một phần đã là v2 trong khi phần khác vẫn là v1. Nếu xóa kết quả cũ trước khi job mới hoàn tất, lỗi giữa chừng có thể khiến dashboard không còn dữ liệu đúng để phục vụ.
+If the pipeline merely **appends** v2 results where v1 already sits, a `SUM` query can add both versions together, inflating revenue. If it overwrites group by group in place, readers can see part v2 alongside part v1. If it deletes old results before the new job completes, a mid-flight failure leaves the dashboard with no valid data to serve.
 
-Bài này giải quyết câu hỏi cốt lõi: **Khi chạy lại hoặc đổi thuật toán, kết quả đã công bố cần được xử lý thế nào để người dùng nhìn thấy một phiên bản nhất quán, có thể giải thích và phục hồi?**
+This lesson solves the core question: **When rerunning or changing algorithms, how should already-published results be handled so users observe one consistent, explainable, and recoverable version?**
 
-## 1. Hiểu đúng “kết quả cũ” và phạm vi cần thay thế
+## 1. Understanding "Old Results" and the Scope to Replace
 
-Một kết quả được công bố không chỉ là bảng số liệu. Nó là sản phẩm của những đầu vào và quy tắc cụ thể:
+A published result is not merely a table of numbers. It is a product of specific inputs and rules:
 
 \[
 O = F(I,V,D,C),
 \]
 
-trong đó:
+where:
 
-- **I:** Input snapshot, phạm vi nguồn, source offsets/file checksum và quy tắc nhận diện sự kiện.
-- **V:** Version của code, thuật toán, normalize/filter/dedup/group/aggregation.
-- **D:** Reference data, catalog, tỷ giá hoặc dimension snapshot dùng khi JOIN.
-- **C:** Cấu hình nghiệp vụ, timezone, đơn vị, decimal/rounding, window/cutoff.
-- **O:** Kết quả đã tính cho một **dataset scope** rõ ràng.
+- **I:** Input snapshot, source scope, source offsets/file checksums, and event-identity rules.
+- **V:** Version of code, algorithm, normalization, filtering, dedup, grouping, and aggregation.
+- **D:** Reference data, catalogs, exchange rates, or dimension snapshots used during JOINs.
+- **C:** Business configuration, timezone, units, decimal/rounding, and window/cutoff rules.
+- **O:** Computed output for a clearly defined **dataset scope**.
 
-Hai bản O cũ/mới chỉ nên được so sánh trực tiếp nếu xác định được **chúng phục vụ cùng phạm vi nghiệp vụ hay không**.
+Two old/new outputs O should be compared directly only after verifying **whether they serve the same business scope**.
 
-Ví dụ một dataset scope:
+Example of a dataset scope:
 
 ~~~text
 dataset           = daily-revenue-usd
@@ -39,62 +39,62 @@ outputGrain       = (businessDate, productId)
 referenceVersion  = catalog-C17
 ~~~
 
-Những bản kết quả cùng scope có thể cạnh tranh để trở thành **phiên bản đang phục vụ (active revision)**; còn kết quả thuộc ngày khác, tenant khác hoặc tiền tệ khác có thể tồn tại song song.
+Outputs sharing the same scope compete to become the **active revision**; outputs belonging to other dates, tenants, or currencies can coexist side by side.
 
-### Bốn khái niệm không được đánh đồng
+### Four Concepts Not to Conflate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Run/attempt** | Một lần thực thi công việc | job-879, attempt 2 |
-| **Algorithm version** | Quy tắc tính toán được áp dụng | revenue-v1 hoặc revenue-v2 |
-| **Output revision** | Bản kết quả bất biến có thể kiểm chứng | R101, R102 |
-| **Active publication** | Con trỏ/manifest chỉ ra bản consumer hiện nên đọc | active = R102 |
+| **Run/attempt** | One execution of a job | job-879, attempt 2 |
+| **Algorithm version** | Computation rules applied | revenue-v1 or revenue-v2 |
+| **Output revision** | Immutable, verifiable result snapshot | R101, R102 |
+| **Active publication** | Pointer/manifest indicating which version consumers should read | active = R102 |
 
-Một run có thể thất bại mà không tạo revision hợp lệ. Một thuật toán có thể được chạy lại nhiều lần trên cùng snapshot; kết quả tương đương không nhất thiết phải công bố thêm một phiên bản mới. Một revision đã được tạo chưa chắc đã được **publish**.
+A run can fail without producing a valid revision. An algorithm can be rerun multiple times over the same snapshot; equivalent results do not necessarily require publishing a brand-new version. A created revision is not necessarily **published**.
 
-## 2. Chạy lại cùng thuật toán khác đổi thuật toán
+## 2. Rerunning the Same Algorithm vs. Changing the Algorithm
 
-Có ít nhất năm tình huống:
+There are at least five scenarios:
 
-| Tình huống | Đầu vào | Thuật toán | Cách xử lý kết quả cũ |
+| Scenario | Inputs | Algorithm | How to Handle Old Results |
 | --- | --- | --- | --- |
-| **Retry cùng attempt** | Không đổi | Không đổi | Không tạo thêm business effect; kiểm tra idempotency |
-| **Rerun toàn bộ job** | Cùng snapshot | Cùng version | So kết quả; nếu giống thì thường không cần đổi active |
-| **Backfill nguồn mới** | Snapshot/range khác hoặc thêm dữ liệu cũ | Có thể giữ | Tạo revision hoặc correction có provenance |
-| **Algorithm migration** | Cùng snapshot | v1 → v2 | Tính đầy đủ v2, so diff và thay bản cũ theo policy |
-| **Reference/rule correction** | Cùng facts, dimension hoặc quy tắc sửa | Thay dependency | Tạo revision mới, xét các nhóm bị ảnh hưởng |
-| **Schema/output-grain migration** | Có thể cùng dữ liệu | Key/format đổi | Phải thay cả phạm vi dữ liệu, xử lý khóa cũ và compatibility |
+| **Same-attempt retry** | Unchanged | Unchanged | Create no extra business effect; check idempotency |
+| **Full job rerun** | Same snapshot | Same version | Compare results; if identical, usually no need to switch active |
+| **New-source backfill** | Different snapshot/range or late historical data | May stay same | Create a new revision or correction with provenance |
+| **Algorithm migration** | Same snapshot | v1 → v2 | Compute full v2, diff, and replace old per policy |
+| **Reference/rule correction** | Same facts, amended dimension or rule | Dependency changed | Create new revision, review affected groups |
+| **Schema/output-grain migration** | Possibly same data | Keys/format changed | Replace whole data scope, handle legacy keys and compatibility |
 
-**Rerun** nghĩa là tính lại, không mặc nhiên đồng nghĩa **republish**. Một job chạy lại với cùng input/rule có thể dùng để kiểm chứng hệ thống hoặc khôi phục staging sau crash mà không thay kết quả người dùng đang thấy.
+**Rerun** means recomputing, not automatically **republishing**. Rerunning with the same inputs/rules can verify the system or recover staging after a crash without changing what users currently see.
 
-**Algorithm change** có thể khiến chênh lệch có chủ đích; không gọi mọi số khác v1 là lỗi. Cần giải thích những điểm khác nhau theo ruleVersion, cùng phạm vi so sánh và các tiêu chí QA được duyệt.
+**Algorithm changes** can cause intentional differences; never treat every number differing from v1 as a bug. Explain differences via `ruleVersion`, identical comparison scopes, and approved QA criteria.
 
-### Vì sao “ghi thêm bản mới” dễ sai?
+### Why "Just Append the New Version" Fails Easily
 
-Giả sử dữ liệu cũ có doanh thu 250 USD, dữ liệu tính lại có 220 USD. Nếu một consumer truy vấn tổng từ hai snapshot mà không lọc revision:
+Suppose old data has 250 USD revenue and recomputed data has 220 USD. If a consumer sums across both snapshots without filtering by revision:
 
 \[
 250+220=470\ \mathrm{USD}.
 \]
 
-Đây không phải doanh thu mới. Nó là **cùng tập giao dịch được biểu diễn dưới hai thuật toán**. Vì vậy output phải mang revision và cần có cơ chế chọn đúng một bản active hoặc áp delta/retraction có định danh.
+This is not new revenue. It is the **same set of transactions expressed under two algorithms**. Hence outputs must carry revisions, with a mechanism to select strictly one active version or apply identified deltas/retractions.
 
-## 3. Đặt hợp đồng công bố trước khi viết sink
+## 3. Define the Publication Contract Before Writing to the Sink
 
-Một hợp đồng output tối thiểu nên nêu:
+A minimal output contract should state:
 
-- **Dataset ID và grain:** Một dòng đại diện cho cái gì? Ngày + sản phẩm + currency hay một sự kiện?
-- **Input scope:** SnapshotId, offsets/cutoff, rule cho deleted/late data và completeness.
-- **Algorithm/rule version:** Normalize, filter, join, dedup, aggregate, rounding.
-- **Reference version:** Catalog, tỷ giá, lịch sử hiệu lực hoặc dữ liệu enrichment.
-- **Output revision:** Bản dữ liệu bất biến, có id và fingerprint.
-- **State:** STAGED, VALIDATED, PUBLISHED, SUPERSEDED, REJECTED, ROLLED_BACK hoặc RETAINED theo semantics công bố.
-- **Publish policy:** Snapshot replacement, keyed upsert, delta/retraction hoặc correction append-log.
-- **Consumer contract:** Reader chọn bản mới nhất bằng cách nào? Có hỗ trợ xóa khóa, rollback, schema cũ?
-- **Retention và rollback:** Giữ bản cũ bao lâu, được phép quay lại hay không?
-- **Validation:** Những bất biến bắt buộc trước khi đổi con trỏ active.
+- **Dataset ID and grain:** What does one row represent? Day + product + currency, or one event?
+- **Input scope:** SnapshotId, offsets/cutoff, rules for deleted/late data, and completeness.
+- **Algorithm/rule version:** Normalization, filtering, joining, dedup, aggregation, rounding.
+- **Reference version:** Catalog, FX rates, effective-date history, or enrichment data.
+- **Output revision:** Immutable data snapshot with ID and fingerprint.
+- **State:** `STAGED`, `VALIDATED`, `PUBLISHED`, `SUPERSEDED`, `REJECTED`, `ROLLED_BACK`, or `RETAINED` per publication semantics.
+- **Publish policy:** Snapshot replacement, keyed upsert, delta/retraction, or append-log correction.
+- **Consumer contract:** How do readers select the latest version? Are key deletions, rollbacks, and legacy schemas supported?
+- **Retention and rollback:** How long are old versions kept, and is reverting permitted?
+- **Validation:** Mandatory invariants before flipping the active pointer.
 
-### Trạng thái kết quả và tính khả kiến
+### Result States and Visibility
 
 ~~~mermaid
 stateDiagram-v2
@@ -110,96 +110,96 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-**PUBLISHED** trong sơ đồ có nghĩa revision đã từng được kích hoạt; sau đó nó có thể là SUPERSEDED. Một snapshot **STAGED** không được coi là phiên bản chính thức chỉ vì tệp hoặc bảng staging đã tồn tại.
+**PUBLISHED** in the diagram means the revision became active at some point; later it may become `SUPERSEDED`. A **STAGED** snapshot must never be treated as official simply because staging files or tables exist.
 
-### Publication domain và atomicity
+### Publication Domain and Atomicity
 
-Một lần đổi active có thể áp cho:
+Switching the active pointer can apply to:
 
-- Toàn dataset theo ngày.
-- Một tenant.
-- Một tập partitions được quy định độc lập.
-- Một window/event-time key.
+- An entire dataset for a day.
+- One tenant.
+- An independently scoped set of partitions.
+- One window/event-time key.
 
-Cần nêu **phạm vi nguyên tử**. Nếu hệ chỉ thay từng partition, reader có thể thấy hỗn hợp phiên bản trong một truy vấn nhiều partitions. Nếu yêu cầu báo cáo ngày phải nhất quán toàn ngày, cần publication transaction/manifest cho cả ngày thay vì 100 lệnh upsert độc lập không có isolation thích hợp.
+State the **atomic scope**. If the system swaps partition by partition, readers can see mixed versions within a multi-partition query. If a daily report requires whole-day consistency, use a whole-day publication transaction/manifest rather than 100 uncoordinated upserts lacking proper isolation.
 
-## 4. Chọn một trong bốn chiến lược xử lý kết quả cũ
+## 4. Choosing Among Four Strategies for Handling Old Results
 
-| Chiến lược | Cách làm | Khi phù hợp | Bẫy lớn |
+| Strategy | Mechanism | When Appropriate | Major Trap |
 | --- | --- | --- | --- |
-| **Snapshot replacement + atomic pointer** | Ghi revision mới riêng, validate, chuyển con trỏ active | Batch report, dataset read nhiều dòng | Pointer và dữ liệu phải khả kiến nhất quán |
-| **Keyed full-state upsert** | Ghi giá trị mới theo (scope,key,revision) | Materialized view hỗ trợ replace theo khóa | Khóa không còn ở v2 phải được xóa/tombstone |
-| **Delta/retraction changelog** | Phát phần chênh new-old theo khóa | Streaming aggregate, hệ downstream hiểu updates | Duplicate delta hoặc áp sai thứ tự làm sai tổng |
-| **Append immutable revisions** | Giữ mọi bản, consumer chọn active/latest hợp lệ | Audit, data lake, event-sourced/report snapshots | SUM mọi revisions sẽ nhân doanh thu |
+| **Snapshot replacement + atomic pointer** | Write new revision separately, validate, flip active pointer | Batch reports, multi-row dataset reads | Pointer and data must become visible consistently |
+| **Keyed full-state upsert** | Write new values by `(scope,key,revision)` | Materialized views supporting keyed replace | Keys absent in v2 must be deleted/tombstoned |
+| **Delta/retraction changelog** | Emit `new - old` diffs per key | Streaming aggregates, update-aware downstream | Duplicate deltas or out-of-order applies corrupt sums |
+| **Append immutable revisions** | Keep all versions; consumers pick valid active/latest | Audits, data lakes, event-sourced/report snapshots | `SUM` across revisions multiplies revenue |
 
-Một hệ có thể **kết hợp** append immutable history với active pointer: lưu mọi revision để audit nhưng chỉ expose một bản đã validate cho truy vấn chính.
+A system can **combine** immutable history appends with an active pointer: retain every revision for audit while exposing only one validated version to primary queries.
 
-### Phương án nguy hiểm: Xóa trước, ghi sau
+### Dangerous Approach: Delete First, Write Later
 
 ~~~text
 DELETE old published rows
 WRITE new rows, one partition at a time
 ~~~
 
-Nếu job dừng giữa chừng, người dùng thấy thiếu dữ liệu hoặc hỗn hợp. Với transaction đủ phạm vi, thao tác xóa+ghi có thể atomic; nhưng với file store/partitions rộng thường khó bao trùm toàn bộ. An toàn hơn là ghi candidate riêng và đổi manifest/con trỏ **sau** khi dữ liệu đã đầy đủ.
+If the job stops halfway, users see missing or mixed data. Within a wide-enough transaction, delete+insert can be atomic; across broad file stores/partitions, transactions rarely span everything. Writing candidates separately and switching the manifest/pointer **after** completeness is far safer.
 
-### Phương án nguy hiểm: Chỉ upsert những khóa có trong v2
+### Dangerous Approach: Upserting Only Keys Present in v2
 
-Giả sử thuật toán v1 tạo nhóm X, Y, Z. Thuật toán v2 bỏ hẳn nhóm Y. Nếu upsert chỉ X và Z, bản ghi Y cũ **vẫn tồn tại** và bị tính trong báo cáo mới.
+Suppose algorithm v1 produced groups X, Y, Z. Algorithm v2 eliminates group Y entirely. If you upsert only X and Z, the old Y record **remains** and gets counted in the new report.
 
-Phải xử lý **tập khóa bị mất**:
+You must handle the **removed key set**:
 
 \[
 K_{\mathrm{removed}}=K_{\mathrm{old}}\setminus K_{\mathrm{new}}.
 \]
 
-Với keyed view, các khóa này cần tombstone/delete theo version đúng. Với full snapshot replacement, reader chuyển hoàn toàn sang tập khóa mới nên Y không còn xuất hiện trong view active.
+In keyed views, these keys need properly versioned tombstones/deletes. With full snapshot replacement, readers switch cleanly to the new keyset so Y disappears from the active view.
 
-## 5. Bộ dữ liệu mẫu: Cùng facts, hai quy tắc doanh thu
+## 5. Sample Dataset: Same Facts, Two Revenue Rules
 
-Ta dùng ngày 2026-11-28 UTC, currency USD, và hai thuật toán:
+We use 2026-11-28 UTC, currency USD, and two algorithms:
 
-- **v1:** Tính tổng các giao dịch có status **PAID** (bao gồm kênh LIVE và TEST).
-- **v2:** Tính tổng các giao dịch **PAID và LIVE**; không cộng TEST theo quy tắc mới.
+- **v1:** Sum transactions with status **PAID** (both `LIVE` and `TEST` channels).
+- **v2:** Sum transactions that are **PAID and LIVE**; exclude `TEST` per the new rule.
 
-Hai quy tắc đều tường minh; thay đổi từ v1 sang v2 là **thay hợp đồng**, không mặc nhiên kết luận v1 từng triển khai sai.
+Both rules are explicit; moving from v1 to v2 is a **contract change**, not an automatic conclusion that v1 was buggy.
 
-### 5.1. Input snapshot S42
+### 5.1. Input Snapshot S42
 
-| Row | eventId | productId | status | channel | Amount USD | Ghi chú |
+| Row | eventId | productId | status | channel | Amount USD | Notes |
 | ---: | --- | --- | --- | --- | ---: | --- |
 | 1 | E01 | A | PAID | LIVE | 100.00 | Unique |
 | 2 | E02 | A | PAID | LIVE | 40.00 | Unique |
 | 3 | E03 | B | PAID | LIVE | 50.00 | Unique |
-| 4 | E04 | B | PAID | TEST | 30.00 | v1 nhận, v2 loại |
+| 4 | E04 | B | PAID | TEST | 30.00 | v1 includes, v2 excludes |
 | 5 | E05 | C | PAID | LIVE | 20.00 | Unique |
 | 6 | E06 | A | PAID | LIVE | 10.00 | Unique |
-| 7 | E07 | C | PENDING | LIVE | 25.00 | Cả hai loại |
+| 7 | E07 | C | PENDING | LIVE | 25.00 | Both exclude |
 | 8 | E03 | B | PAID | LIVE | 50.00 | Replay E03 |
 | 9 | E06 | A | PAID | LIVE | 10.00 | Replay E06 |
 
-Có **9 raw messages, 7 eventIds duy nhất, 2 replays**. Cùng ID nhưng canonical payload khác phải gây conflict hoặc đi theo quy tắc version đã định; không tự chọn bản đến trước.
+There are **9 raw messages, 7 unique eventIds, 2 replays**. Same ID with a differing canonical payload must raise a conflict or follow an explicit version rule—never pick first-arrival arbitrarily.
 
-### 5.2. So sánh kết quả
+### 5.2. Comparing Results
 
 | productId | v1 SUM USD | v1 COUNT | v2 SUM USD | v2 COUNT | Delta SUM (v2−v1) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | A | 150.00 | 3 | 150.00 | 3 | 0.00 |
 | B | 80.00 | 2 | 50.00 | 1 | -30.00 |
 | C | 20.00 | 1 | 20.00 | 1 | 0.00 |
-| **Tổng** | **250.00** | **6** | **220.00** | **5** | **-30.00** |
+| **Total** | **250.00** | **6** | **220.00** | **5** | **-30.00** |
 
-- **R101:** Snapshot kết quả thuật toán v1, tổng 250.00 USD.
-- **R102:** Snapshot kết quả thuật toán v2, tổng 220.00 USD.
-- Chênh lệch -30.00 USD đúng bằng E04=30.00 thuộc kênh TEST.
+- **R101:** Result snapshot for algorithm v1, total 250.00 USD.
+- **R102:** Result snapshot for algorithm v2, total 220.00 USD.
+- The -30.00 USD diff equals E04=30.00 on channel TEST.
 
-**Delta của báo cáo không phải giao dịch thanh toán mới.** Nếu downstream là bảng fact/ledger, không tạo một payment -30 USD. Nếu downstream là materialized aggregate hỗ trợ delta, hãy phát điều chỉnh có key, version và operationId, chỉ áp một lần.
+**A report delta is not a new payment transaction.** If downstream is a fact/ledger table, never insert a synthetic -30 USD payment. If downstream is a delta-aware materialized aggregate, emit an adjustment carrying key, version, and `operationId`, applied once.
 
-### 5.3. Rerun giống hệt có thể là no-op
+### 5.3. An Identical Rerun Can Be a No-Op
 
-Chạy lại v1 trên S42 cùng schema, normalization, reference và ruleVersion phải tạo cùng Map A/B/C và tổng 250.00. Nếu hai kết quả canonical tương đương, không cần tạo business publication effect mới. Nếu khác, phải điều tra việc input/reference không được pin, xử lý floating-point, clock/random hoặc race điều phối; không ghi đè mù bản đang phục vụ.
+Rerunning v1 on S42 with identical schema, normalization, reference data, and `ruleVersion` must yield the same Map A/B/C and total 250.00. If canonical results match, no new business publication effect is needed. If they differ, investigate unpinned inputs/references, floating-point drift, wall-clock/randomness, or orchestration races—never blindly overwrite serving data.
 
-## 6. Staging trước, validation rồi công bố nguyên tử
+## 6. Stage First, Validate, Then Publish Atomically
 
 ~~~mermaid
 flowchart TD
@@ -214,26 +214,26 @@ flowchart TD
     F --> Q["Repair / rerun with versioned evidence"]
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. **Staging isolation:** Không lộ candidate chưa hoàn tất cho consumer.
-2. **Completion barrier:** Tất cả required shards/partitions đã xong, không thiếu phần dữ liệu bắt buộc.
-3. **Quality gate:** Đối soát raw, unique, filtered, per-group sum/count, currency và reference snapshot.
-4. **Manifest:** Danh sách toàn bộ partitions/files và checksum của revision mới.
-5. **Visibility:** Manifest và dữ liệu đều bền vững/khả kiến trước khi đổi active.
-6. **Atomic publication:** Chỉ đổi con trỏ khi expected generation và revision khớp.
-7. **Retention:** Giữ bản cũ cho audit và rollback; không xóa dữ liệu còn reader đang dùng.
-8. **Failure isolation:** Job tính R102 lỗi không được khiến R101 biến mất.
+1. **Staging isolation:** Never expose unfinished candidates to consumers.
+2. **Completion barrier:** All required shards/partitions completed; no mandatory data missing.
+3. **Quality gate:** Reconcile raw, unique, filtered, per-group sum/count, currency, and reference snapshot.
+4. **Manifest:** Complete list of partitions/files and checksums for the new revision.
+5. **Visibility:** Both manifest and data are durable/readable before switching active.
+6. **Atomic publication:** Flip pointer only when expected generation and revision match.
+7. **Retention:** Retain old version for audit and rollback; never delete data still read by active readers.
+8. **Failure isolation:** A failing R102 job must never make R101 vanish.
 
-### Atomicity phụ thuộc hệ lưu trữ
+### Atomicity Depends on the Storage System
 
-Một filesystem có thể có rename nguyên tử trong phạm vi nhất định. Object storage có semantics khác; database có thể dùng transaction/CAS; một table format có transaction log/manifest để thay snapshot. Không được suy rằng upload xong file cuối cùng là cả dataset đã được công bố nguyên tử.
+A filesystem may offer atomic renames within constraints. Object storage has different semantics; databases offer transactions/CAS; table formats use transaction logs/manifests to swap snapshots. Never assume uploading the last file automatically publishes the whole dataset atomically.
 
-**Hợp đồng consumer** cần bảo đảm mỗi truy vấn đọc **một revision hoàn chỉnh**. Nếu cần atomicity trên cả ngày, không chỉ atomic từng productId mà để các khóa thuộc nhiều version cùng tồn tại trong một truy vấn.
+**Consumer contracts** must ensure each query reads **one complete revision**. If whole-day atomicity is needed, do not settle for per-`productId` atomicity that lets multiple versions coexist in one query.
 
-## 7. Reader phải ghim active revision cho một phiên đọc
+## 7. Readers Must Pin the Active Revision for an Entire Read Session
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 revision_store/
@@ -246,41 +246,41 @@ publication_pointer:
   active       = R102
 ~~~
 
-Reader lấy pointer **một lần**, mở manifest và đọc toàn bộ nhóm/partitions thuộc revision đó. Nếu pointer đổi giữa lúc truy vấn, reader có thể hoàn thành truy vấn trên bản cũ đã pin hoặc restart cả truy vấn theo policy, **không kết hợp nửa R101 và nửa R102**.
+Readers fetch the pointer **once**, open the manifest, and read all groups/partitions belonging to that revision. If the pointer changes mid-query, the reader finishes on its pinned version or restarts the entire query per policy—**never combining half R101 and half R102**.
 
-### Generation khác revision ID
+### Generation Differs from Revision ID
 
-Khi rollback có phê duyệt, con trỏ có thể quay về dữ liệu R101, nhưng **generation không được giảm**:
+On an approved rollback, the pointer can revert to R101's data, yet **generation must never decrease**:
 
 ~~~text
 generation=1 active=R101
 generation=2 active=R102
-generation=3 active=R101  (rollback được ghi nhận)
+generation=3 active=R101  (recorded rollback)
 ~~~
 
-Revision ID định danh dữ liệu bất biến; generation định danh **thứ tự các quyết định publish**. Điều đó giúp chặn writer cũ dùng compare-and-swap và giải thích rõ một lần rollback là một hành động mới, không phải hệ thống quay ngược thời gian.
+Revision ID identifies immutable data; generation identifies the **sequence of publish decisions**. This blocks stale writers via compare-and-swap and documents rollback as a new action rather than turning back time.
 
-### Consumer cache và TTL
+### Consumer Caching and TTLs
 
-Một số dashboard cache bản active 30 giây. Sau khi pointer đổi, có thể có người thấy R101 và người thấy R102 trong khoảng ngắn. Cần hợp đồng rõ về cache invalidation, propagation delay, UI display version và tính nhất quán theo phiên đọc.
+Some dashboards cache the active version for 30 seconds. Right after pointer switch, one user may see R101 and another R102 briefly. Define clear contracts for cache invalidation, propagation lag, displayed UI version, and session consistency.
 
-Không gọi “mọi consumer đã nhìn thấy R102” ngay khi commit pointer nếu kiến trúc dùng caches/replication hoặc materialized views bất đồng bộ. Phân biệt **publication committed** với **consumer convergence confirmed**.
+Never claim "all consumers see R102" at pointer commit time if caches, replicas, or async materialized views sit in front. Distinguish **publication committed** from **consumer convergence confirmed**.
 
-## 8. Java 17: Tính hai revision, kiểm tra diff và chuyển active an toàn
+## 8. Java 17: Computing Two Revisions, Checking Diffs, and Safely Switching Active
 
-Ví dụ Java 17 dưới đây dùng **Collections, Stream API và các record bất biến** để minh họa:
+The Java 17 example below uses **Collections, Stream API, and immutable records** to demonstrate:
 
-- Đọc snapshot hữu hạn S42 và chuẩn hóa từng event.
-- Dedup theo eventId sau khi canonicalization; duplicate khác payload gây conflict.
-- Tính v1 và v2 độc lập, **không sửa trạng thái của R101 khi tính R102**.
-- Aggregate theo (businessDate, productId) bằng BigDecimal và (sum,count).
-- Tính delta từng nhóm, đối soát total/count trước publication.
-- Stage hai revisions và chỉ đổi **active pointer** bằng compare-and-swap trên generation.
-- Thử writer cũ dùng expected generation sai, phải bị từ chối.
-- Rollback về R101 với **generation mới**, sau đó kích hoạt lại R102.
-- Recompute cùng S42/v1 phải bằng kết quả R101, không tạo thêm logical effect.
+- Reading finite snapshot S42 and normalizing every event.
+- Deduplicating by `eventId` post-canonicalization; duplicate IDs with differing payloads conflict.
+- Computing v1 and v2 independently, **never mutating R101 while building R102**.
+- Aggregating by `(businessDate, productId)` with `BigDecimal` and `(sum,count)`.
+- Computing per-group deltas and reconciling totals/counts before publication.
+- Staging both revisions and switching the **active pointer** solely via generation-checked compare-and-swap.
+- Testing a stale writer with an outdated expected generation, which must be rejected.
+- Rolling back to R101 with a **new generation**, then reactivating R102.
+- Recomputing the same S42/v1 must match R101 without creating extra logical effects.
 
-Chương trình không sử dụng thư viện ngoài; đây là **mô phỏng trong RAM**, không phải giao thức transactional publication đầy đủ cho object store hay database production.
+The program uses zero external libraries; this is an **in-RAM simulation**, not a full transactional publication protocol for production object stores or databases.
 
 ~~~java
 import java.math.BigDecimal;
@@ -451,7 +451,7 @@ public class VersionedOutputPublicationDemo {
             );
         }
 
-        // Dedup toàn input snapshot trước khi aggregate.
+        // Dedup entire input snapshot before aggregating.
         Map<String, Payment> unique =
             source.stream()
                 .map(VersionedOutputPublicationDemo::normalize)
@@ -463,7 +463,7 @@ public class VersionedOutputPublicationDemo {
                     TreeMap::new
                 ));
 
-        // Hai version chỉ khác predicate, không sửa facts.
+        // The two versions differ only by predicate, without mutating facts.
         SortedMap<GroupKey, Stats> grouped =
             unique.values().stream()
                 .filter(p -> p.status().equals("PAID"))
@@ -488,7 +488,7 @@ public class VersionedOutputPublicationDemo {
         );
     }
 
-    // Demo mô phỏng atomic pointer; chưa hỗ trợ nhiều JVM.
+    // Demo simulates atomic pointer; does not span multiple JVMs.
     static final class Repository {
         private final Map<String, ReportRevision> staged =
             new HashMap<>();
@@ -524,10 +524,10 @@ public class VersionedOutputPublicationDemo {
 
             if (Objects.equals(
                     activeRevisionId, revisionId)) {
-                return false; // Đã active, không ghi lại.
+                return false; // Already active, skip write.
             }
 
-            // Trong production phải validate trước bước này.
+            // In production, validation must pass prior to this step.
             activeRevisionId = revisionId;
             generation = Math.addExact(generation, 1L);
             return true;
@@ -621,13 +621,13 @@ public class VersionedOutputPublicationDemo {
         repository.stage(newRevision);
         repository.stage(sameRerun); // Idempotent staging.
 
-        // Lần đầu công bố.
+        // First publication.
         repository.publish("R101", 0L);
 
-        // Migration chỉ đổi pointer sau khi đã validate.
+        // Migration switches pointer only after validation.
         repository.publish("R102", 1L);
 
-        // Worker cũ không thể ghi đè revision mới.
+        // Old worker cannot overwrite newer revision.
         boolean staleRejected = false;
         try {
             repository.publish("R101", 1L);
@@ -635,9 +635,9 @@ public class VersionedOutputPublicationDemo {
             staleRejected = true;
         }
 
-        // Rollback tạo generation mới, không xóa lịch sử.
+        // Rollback mints a new generation without deleting history.
         repository.publish("R101", 2L);
-        // Sau kiểm tra, có thể kích hoạt lại R102.
+        // After verification, R102 can be reactivated.
         repository.publish("R102", 3L);
 
         if (!staleRejected
@@ -673,7 +673,7 @@ public class VersionedOutputPublicationDemo {
 }
 ~~~
 
-Đầu ra trọng tâm:
+Key output:
 
 ~~~text
 raw=9 unique=7 replay=2
@@ -686,33 +686,33 @@ staleWriterRejected=true
 active=R102 generation=4
 ~~~
 
-### Những điểm mã minh họa
+### Points Demonstrated by the Code
 
-1. **Normalized facts không đổi:** Hai thuật toán đều bắt đầu từ cùng tập eventId unique. Không sửa raw source khi tính v2.
-2. **Rule version quyết định filter:** v1 nhận PAID; v2 nhận PAID+LIVE.
-3. **BigDecimal giữ tiền chính xác:** setScale(2, UNNECESSARY) phát hiện giá trị vượt precision contract thay vì làm tròn ngầm.
-4. **Immutable revision:** Bản ghi và SortedMap kết quả không bị worker khác cập nhật sau stage.
-5. **Revision ID tái sử dụng có guard:** Cùng R101 mà dữ liệu khác sẽ bị từ chối thay vì ghi đè.
-6. **Pointer CAS:** Publication thế hệ 1 không được thực hiện sau khi active đã chuyển sang thế hệ 2.
-7. **Rollback:** Kích hoạt lại R101 không xóa R102; generation tăng tiếp.
-8. **Diff theo union keys:** Nếu một nhóm mất hoàn toàn ở v2, giá trị v2 mặc định là zero để phát hiện cần delete/tombstone.
-9. **Stream API chỉ dùng trên collection hữu hạn:** Không có connector thật, durable state, distributed checkpoint hoặc transactional sink.
+1. **Unchanged normalized facts:** Both algorithms start from the exact same unique `eventId` set. Never modify raw source data while computing v2.
+2. **Rule version governs filtering:** v1 accepts PAID; v2 accepts PAID+LIVE.
+3. **BigDecimal preserves exact currency:** `setScale(2, UNNECESSARY)` catches values exceeding contract precision rather than rounding silently.
+4. **Immutable revisions:** Records and the result `SortedMap` cannot be mutated by other workers after staging.
+5. **Guarded revision ID reuse:** Reusing R101 with differing data fails instead of overwriting.
+6. **Pointer CAS:** Publishing generation 1 is blocked once active moves to generation 2.
+7. **Rollback:** Reactivating R101 does not delete R102; generation keeps advancing.
+8. **Diff over key union:** If a group vanishes in v2, v2 defaults to zero so deletions/tombstones are spotted.
+9. **Stream API used only over finite collections:** No real connectors, durable state, distributed checkpoints, or transactional sinks.
 
-### Giới hạn của lớp Repository
+### Limitations of the `Repository` Class
 
-Repository giữ staging và publication pointer trong RAM; nó dùng synchronized cho đường publish, **không chứng minh atomicity giữa nhiều máy** hoặc giữa dữ liệu phân tán và pointer trên object storage. Production phải có atomic CAS/transaction/lease/fencing từ hệ quản lý metadata thích hợp, và đảm bảo manifest/data đã bền vững trước publication.
+`Repository` holds staging and the publication pointer in RAM; it uses `synchronized` on the publish path and **does not prove multi-machine atomicity** or atomicity between distributed data and an object-storage pointer. Production needs real atomic CAS/transactions/leases/fencing from a proper metadata manager, plus verified durable manifests/data prior to publication.
 
-Chương trình gọi stage mà chưa có trạng thái QA lưu bền vững; ở production, chỉ revision có validation record PASS và đầy đủ shard manifests mới được phép publish.
+The program calls `stage` without durable QA status; in production, only revisions carrying `PASS` validation records and complete shard manifests may publish.
 
-## 9. So sánh hai revisions: full-state, delta và tombstone
+## 9. Comparing Two Revisions: Full-State, Delta, and Tombstone
 
-Chênh lệch giữa bản cũ và bản mới có thể được biểu diễn theo khóa output:
+Differences between old and new versions can be expressed per output key:
 
 \[
 \Delta(k)=O_{\mathrm{new}}(k)-O_{\mathrm{old}}(k).
 \]
 
-Với fixture:
+On our fixture:
 
 \[
 \Delta(A)=0,\quad
@@ -720,9 +720,9 @@ Với fixture:
 \Delta(C)=0.
 \]
 
-Nếu lưu **full-state** trong một materialized view, giá trị B của R102 phải là **50.00**, không phải cộng thêm -30 theo kiểu một bản thanh toán. Nếu lưu **delta**, phải ghi \(-30\) có định danh thao tác và bảo đảm chỉ được áp đúng một lần.
+When storing **full-state** in a materialized view, R102's value for B must be **50.00**, not adding -30 as if it were a payment. When storing **deltas**, write \(-30\) with an operation ID and guarantee it applies strictly once.
 
-### Full-state update và change delta là hai hợp đồng khác
+### Full-State Updates vs. Change Deltas Are Distinct Contracts
 
 ~~~text
 FULL_STATE_UPSERT:
@@ -740,25 +740,25 @@ AGGREGATE_DELTA:
   deltaCount      = -1
 ~~~
 
-Consumer của full-state phải **replace**; consumer của delta phải **apply once** trên đúng trạng thái cha. Không được vừa upsert 50 rồi trừ thêm 30, vì như vậy kết quả B thành 20 sai.
+Full-state consumers must **replace**; delta consumers must **apply once** on the right parent state. Never upsert 50 and also subtract 30, which leaves B wrongly at 20.
 
-### Delta cần điều kiện tiền đề
+### Deltas Require Preconditions
 
-Nếu consumer đang ở R100 thay vì R101, áp delta R101→R102 có thể sai vì delta được tính so với một baseline khác. Nên ghi:
+If a consumer sits at R100 instead of R101, applying an R101 -> R102 delta can corrupt state because the delta assumes a different baseline. Include:
 
-- Source revision và target revision.
-- Operation ID để dedup.
-- Before/after fingerprint hoặc expected current revision.
-- Logical group key và metric schema.
-- Policy khi bản out-of-order đến.
+- Source revision and target revision.
+- Operation ID for dedup.
+- Before/after fingerprint or expected current revision.
+- Logical group key and metric schema.
+- Policy for out-of-order arrivals.
 
-Một giao thức có thể dùng **compare-and-swap** trên key/revision, hoặc consumer tái dựng từ một full snapshot R102 khi thiếu chuỗi delta.
+A protocol can enforce **compare-and-swap** on key/revision, or let consumers rebuild from full snapshot R102 when delta chains have gaps.
 
-### Tombstone khi một nhóm không còn tồn tại
+### Tombstones When a Group No Longer Exists
 
-Ví dụ trong một biến thể v3, product B bị chuyển hoàn toàn sang bucket sản phẩm mới hoặc chỉ gồm các event bị loại. Khi đó \(K_{\mathrm{new}}\) không chứa khóa B.
+Suppose in a v3 variant, product B moves entirely into a new product bucket or has only excluded events. Then \(K_{\mathrm{new}}\) no longer contains key B.
 
-Với một view cập nhật trực tiếp:
+For an updated-in-place view:
 
 ~~~text
 UPSERT new revision rows
@@ -767,28 +767,28 @@ VALIDATE materialized view has exactly expected keys
 ACTIVATE revision
 ~~~
 
-Các thao tác phải có ranh giới publication nhất quán. Nếu reader có thể nhìn thấy UPSERT nhưng chưa thấy TOMBSTONE, nó có thể cộng thêm B cũ. Full snapshot replacement xử lý naturally bằng việc con trỏ mới không chứa B.
+Operations need a consistent publication boundary. If readers see UPSERT before TOMBSTONE, they can still add old B. Full snapshot replacement handles this naturally because the new pointer excludes B.
 
-### Khi có nhiều metric cùng một key
+### Multiple Metrics Under One Key
 
-Nếu một nhóm chứa sum, count, average và uniqueCustomers, chúng phải được cập nhật đồng nhất theo revision. Chỉ sửa sum mà giữ count cũ khiến average suy ra sai. Với average, nên lưu **sum+count** để tính lại sau khi thay dữ liệu; không cộng/chỉnh average theo delta mà không có trạng thái merge đúng.
+If a group stores sum, count, average, and uniqueCustomers, update them together per revision. Updating only sum while leaving old count breaks averages. For averages, persist **sum+count** and derive average after updating—never adjust averages via deltas without proper merge state.
 
-## 10. Khi thuật toán đổi cả khóa, schema hoặc đơn vị đầu ra
+## 10. When Algorithm Changes Alter Keys, Schemas, or Output Units
 
-Thay một predicate như v1→v2 tương đối đơn giản vì grain vẫn là (ngày, productId). Thay thuật toán có thể còn đổi:
+Changing a predicate like v1 -> v2 is fairly simple because the grain remains `(day, productId)`. Algorithm migrations can also change:
 
-- Product alias/canonicalization: từ SKU-OLD thành SKU-NEW.
-- Grouping: từ theo product sang theo category.
-- Window: từ giờ UTC sang ngày theo Asia/Ho_Chi_Minh.
-- Currency: từ amount gốc sang số tiền đã quy đổi.
-- Rounding: từ per-event rounding sang round sau aggregate.
-- JOIN: từ catalog hiện tại sang as-of catalog theo eventTime.
-- Top-K threshold, approximate sketches, dedup identity.
-- Output fields, nullability, numeric scale và format.
+- Product aliases/canonicalization: `SKU-OLD` to `SKU-NEW`.
+- Grouping: from by-product to by-category.
+- Windows: from UTC hours to `Asia/Ho_Chi_Minh` days.
+- Currency: from original currency to converted currency.
+- Rounding: from per-event rounding to post-aggregate rounding.
+- JOINs: from current catalog to event-time as-of catalog.
+- Top-K thresholds, approximate sketches, dedup identities.
+- Output fields, nullability, numeric scale, and format.
 
-Trong các trường hợp ấy, **không thể dùng một lệnh UPDATE amount cho các khóa cũ** nếu keyspace/schema đã khác. Phải xác định rõ migration plan cho dataset cũ và consumer.
+In these cases, **you cannot run an `UPDATE amount` over old keys** when the keyspace or schema changed. Define a clear migration plan for historical datasets and consumers.
 
-### Ví dụ thay đổi grain
+### Example of a Grain Change
 
 ~~~text
 v1:
@@ -800,37 +800,37 @@ v2:
   CATEGORY_1=230, CATEGORY_2=20
 ~~~
 
-Các con số này chỉ minh họa phép gộp A+B/C theo giả định mapping cố định. Không được cho hai keyspaces xuất hiện đồng thời như thể chúng là cùng một bảng facts. Phải có namespace/schema version hoặc dataset ID riêng, rồi công bố materialized view mới qua manifest.
+These numbers merely illustrate folding A+B/C under a fixed mapping. Never let both keyspaces appear simultaneously as if belonging to one fact table. Use distinct namespaces, schema versions, or dataset IDs, and publish the new materialized view via a manifest.
 
-### Compatibility với consumer
+### Consumer Compatibility
 
-| Thay đổi | Nguy cơ | Lựa chọn |
+| Change | Risk | Options |
 | --- | --- | --- |
-| Thêm trường optional | Reader cũ bỏ qua hoặc bị parse fail | Schema compatibility test |
-| Xóa/đổi tên field bắt buộc | Reader cũ hỏng | Versioned endpoint/table hoặc dual read |
-| Đổi đơn vị USD sang cents | Tất cả giá trị khác hệ số 100 | Đổi field/type và semantic version |
-| Đổi key product→category | Consumer dùng key cũ không tìm ra dữ liệu | Migration adapter hoặc dataset mới |
-| Đổi timezone/cutoff | Một event đổi ngày/window | Rebuild toàn affected range |
-| Đổi NULL semantics | COUNT/SUM khác | Golden dataset và quality gate |
-| Đổi metric thành estimate | Các phép so chính xác không còn đúng | Nêu tolerance/algorithm version |
+| Add optional field | Old readers ignore or fail strict parsing | Schema compatibility tests |
+| Remove/rename required field | Old readers break | Versioned endpoints/tables or dual reads |
+| Switch USD to cents | All values differ by factor of 100 | Change field/type and semantic version |
+| Change key product -> category | Consumers querying old keys find nothing | Migration adapter or new dataset |
+| Change timezone/cutoff | Events shift across days/windows | Rebuild entire affected range |
+| Change NULL semantics | `COUNT/SUM` changes | Golden datasets and quality gates |
+| Change metric to estimate | Exact equality assertions fail | Declare tolerance and algorithm version |
 
-**Schema-compatible không đồng nghĩa semantic-compatible.** Hai bản cùng field totalAmount có thể tính theo hai quy tắc khác nhau. Do vậy luôn pin cả data schema và **business metric definition**.
+**Schema-compatible does not mean semantic-compatible.** Two releases sharing the field `totalAmount` can compute under different rules. Always pin both the data schema and the **business metric definition**.
 
-### Dual-publish khi chuyển người dùng dần
+### Dual-Publishing During Gradual Consumer Migration
 
-Có thể xuất song song **hai dataset namespaces độc lập** (ví dụ daily-revenue-v1 và daily-revenue-v2) để consumers chuyển dần. Đây không phải công bố hai revisions của cùng metric rồi SUM chung.
+You can publish **two independent dataset namespaces** in parallel (e.g., `daily-revenue-v1` and `daily-revenue-v2`) as consumers migrate. This is not publishing two revisions of one metric and summing them.
 
-Cần:
+Steps:
 
-1. Định nghĩa rõ endpoint/dataset và phạm vi của từng bản.
-2. Bảo đảm mỗi consumer chọn một semantic version nhất quán.
-3. Ghi số consumer đã chuyển, test compatibility và cutoff.
-4. Ngừng hỗ trợ bản cũ theo kế hoạch retention/migration.
-5. Không xóa bản cũ khi còn consumers cần hoặc rollback chưa hết hạn.
+1. Clearly define each version's endpoints/datasets and scope.
+2. Ensure every consumer selects one consistent semantic version.
+3. Track migrated consumers, compatibility tests, and cutoff dates.
+4. Deprecate the old version per retention/migration schedule.
+5. Never delete the old version while consumers still depend on it or rollback windows remain open.
 
-## 11. Streaming: Provisional, final và correction lịch sử
+## 11. Streaming: Provisional, Final, and Historical Corrections
 
-Streaming aggregate thường công bố **nhiều revisions của cùng cửa sổ**:
+Streaming aggregates commonly publish **multiple revisions of the same window**:
 
 ~~~text
 windowKey = (2026-11-28T09:00Z, 5m, productId=B)
@@ -840,92 +840,92 @@ rev2 CORRECTION  sum=80.00 count=2
 rev3 FINAL       sum=80.00 count=2
 ~~~
 
-Đây là ba phiên bản trạng thái của **một** key, không phải ba giao dịch để cộng thành 210.
+These are three state versions of **one** key, not three transactions to sum to 210.
 
-### Algorithm migration trên streaming window
+### Algorithm Migration on Streaming Windows
 
-Giả sử rev3 FINAL tính theo v1 và có TEST payment 30.00. Sau khi thay thuật toán sang v2, backfill window trên cùng source snapshot cho B=50.00.
+Suppose `rev3 FINAL` was computed under v1 and included `TEST` payment 30.00. After migrating to v2, backfilling the window over the same source snapshot yields B=50.00.
 
-Cần phân biệt:
+Distinguish:
 
-- **Cập nhật do late event trong cùng thuật toán:** Tăng/giảm sum theo event-time allowed lateness và revision contract.
-- **Cập nhật do đổi thuật toán:** Recompute theo v2, tạo algorithmVersion mới và output revision/correction có lineage.
-- **Thay input do correction nghiệp vụ:** Có source event update/delete đã được phê duyệt, cần retraction hoặc rebuild.
-- **Thay reference snapshot:** JOIN/lookup mới làm fact chuyển nhóm; có thể phải sửa nhiều keys.
+- **Late-event update under same algorithm:** Raises/lowers sums per event-time allowed lateness and revision contract.
+- **Algorithm-change update:** Recomputed under v2, creating a new `algorithmVersion` and lineage-tracked output revision/correction.
+- **Input change from business correction:** Approved source update/delete requiring retraction or rebuild.
+- **Reference snapshot change:** New JOIN/lookup shifts facts across groups; may affect multiple keys.
 
-Không nên “mở lại” mọi window đã final chỉ vì deploy code mới nếu không có migration plan và state lineage. Một streaming engine có thể cần backfill riêng rồi chuyển serving view sang revision mới.
+Do not blindly "reopen" every finalized window solely upon deploying new code without a migration plan and state lineage. Streaming engines often need a dedicated backfill followed by switching serving views to the new revision.
 
-### Watermark không phải bằng chứng chính xác vĩnh viễn
+### Watermarks Are Not Eternal Correctness Proof
 
-Window finality nghĩa là “đóng theo chính sách hiện hành”, không nhất thiết không thể có backfill/correction nhiều ngày sau. Nếu một sự kiện trễ không được cộng vào v1 vì nằm ngoài allowed lateness, khi chuyển v2 cũng phải quyết định **có bao gồm sự kiện ấy không**.
+Window finality means "closed under current policy", not necessarily immune to backfills/corrections days later. If a late event was excluded from v1 because it fell outside allowed lateness, when migrating to v2 decide **whether that event should now be included**.
 
-Hai lần tính muốn đối chiếu cùng input phải pin:
+Two runs reconciling the same input must pin:
 
-- Input event IDs và source offsets/range.
-- EventTime/window spec và timezone.
-- Watermark trace/cutoff nếu accepted set phụ thuộc nó.
-- Allowed lateness, dedup horizon và late side decisions.
+- Input event IDs and source offsets/ranges.
+- EventTime/window spec and timezone.
+- Watermark trace/cutoff if acceptance depended on it.
+- Allowed lateness, dedup horizon, and late-event side decisions.
 - Rule/algorithm/reference versions.
 
-Không so batch full reprocess trên mọi event với streaming final đã cố ý loại events quá hạn rồi gọi chênh lệch là “lỗi migration” nếu input scope khác.
+Never compare a full batch reprocess of every event against a streaming final that intentionally dropped late events and label the difference a "migration bug" when the input scopes differ.
 
-### Changelog và thứ tự update
+### Changelogs and Update Ordering
 
-Khi sink nhận rev4 trước rev3 do mạng, không được để rev3 ghi đè rev4. Có thể dùng (windowKey, algorithmVersion, revision, writerEpoch) và một thứ tự được định nghĩa để chỉ chấp nhận output hợp lệ.
+If the sink receives rev4 before rev3 due to network reordering, rev3 must not overwrite rev4. Use `(windowKey, algorithmVersion, revision, writerEpoch)` with a defined ordering to accept only valid updates.
 
-**AlgorithmVersion v2 không nên được so sánh bằng thứ tự chữ cái tùy tiện với v1.** Phải có migration plan, publication generation hoặc metadata cho biết version nào có quyền trở thành active trong scope ấy.
+**`algorithmVersion` v2 must not be compared lexicographically against v1.** Use a migration plan, publication generation, or metadata defining which version is authorized to become active in that scope.
 
-## 12. Batch rerun, incremental backfill và phạm vi thay thế
+## 12. Batch Reruns, Incremental Backfills, and Replacement Scope
 
-Một batch report ngày 28/11 có thể được chia theo product, tenant hoặc source chunk. Khi chạy lại, không nhất thiết phải tính lại mọi ngày, nhưng cần biết **phạm vi output bị ảnh hưởng**.
+A daily batch report for November 28 may be partitioned by product, tenant, or source chunk. Reruns do not always recompute every day, yet you must know the **impacted output scope**.
 
-### Các chiến lược phổ biến
+### Common Strategies
 
-| Tình huống | Phạm vi recompute | Ranh giới publication |
+| Scenario | Recompute Scope | Publication Boundary |
 | --- | --- | --- |
-| Retry cùng chunk bị timeout | Chunk đó, trên cùng input/rule | Giữ staging idempotent; không publish partial |
-| Backfill một ngày | Ngày bị ảnh hưởng | Replace toàn ngày nếu report cần nhất quán |
-| Sửa product dimension một nhóm | Những ngày/nhóm có fact phụ thuộc | Rebuild affected scopes và các key bị rút |
-| Thay filter v1→v2 | Tất cả dates/scope bị chi phối bởi filter | Versioned migration/canary rồi publish |
-| Thay business timezone | Các window gần biên ngày/timezone | Repartition theo ngày mới; kiểm chứng source coverage |
-| Thay dedup identity | Có thể toàn lịch sử trong replay horizon | Rebuild canonical facts; không chỉ trừ chênh cục bộ |
-| Thay tỷ giá | Những facts sử dụng rate version cũ | Pin reference version rồi recompute |
+| Timeout retry of one chunk | That chunk, same inputs/rules | Keep staging idempotent; never publish partials |
+| Single-day backfill | Affected day | Replace whole day if report requires consistency |
+| Fix product dimension for one group | Days/groups with dependent facts | Rebuild affected scopes and retracted keys |
+| Filter change v1 -> v2 | All dates/scopes governed by the filter | Versioned migration/canary then publish |
+| Business timezone change | Windows near day/timezone boundaries | Repartition by new day; verify source coverage |
+| Dedup identity change | Potentially entire history within replay horizon | Rebuild canonical facts; do not just patch locally |
+| FX rate change | Facts using old rate version | Pin reference version then recompute |
 
-### Chunk đã commit không đồng nghĩa toàn dataset đã publish
+### Committed Chunks Do Not Mean the Dataset Is Published
 
-Giả sử có bốn chunks:
+Suppose there are four chunks:
 
-| Chunk | Trạng thái R102 | Có thể làm gì? |
+| Chunk | R102 Status | Allowed Action |
 | --- | --- | --- |
-| C0 | STAGED_VALID | Reuse nếu cùng snapshot/rule/checksum |
-| C1 | FAILED | Retry theo logical chunk key |
-| C2 | STAGED_VALID | Reuse có validation |
-| C3 | PENDING | Chưa đủ điều kiện |
+| C0 | STAGED_VALID | Reuse if same snapshot/rules/checksum |
+| C1 | FAILED | Retry by logical chunk key |
+| C2 | STAGED_VALID | Reuse after validation |
+| C3 | PENDING | Not yet eligible |
 
-Không công bố R102 như bản hoàn chỉnh khi C1 và C3 chưa xong. Nếu R101 vẫn hợp lệ theo chính sách phục vụ, giữ nó active cho đến khi job R102 vượt quality gate.
+Never publish R102 as complete while C1 and C3 remain unfinished. If R101 is still valid per serving policy, keep it active until R102 clears the quality gate.
 
-### Source cursor và output revision là hai tiến độ khác nhau
+### Source Cursor and Output Revision Are Separate Progressions
 
-Một batch có thể đã đọc hết file nhưng chưa ghi staging; hoặc staging hoàn tất nhưng chưa publish. Tách:
+A batch can finish reading files before writing staging, or finish staging before publishing. Separate:
 
 1. Fetched/processed source ranges.
 2. Durable validated chunk outputs.
 3. Complete candidate manifest.
 4. Published active generation.
 
-**Không đánh dấu toàn bộ source range là đã công bố** chỉ vì cursor đã tới cuối. Khi phục hồi, metadata phải chỉ ra bước nào đã commit để không bỏ dữ liệu hoặc chạy lại tạo duplicate.
+**Never mark the entire source range as published** just because the cursor reached EOF. On recovery, metadata must show which step committed so nothing is dropped or double-counted on rerun.
 
-### Backfill cần bảo vệ phiên bản đang phục vụ
+### Backfills Must Protect the Serving Version
 
-Một backfill R102 có thể kéo dài hàng giờ, trong lúc R101 vẫn phục vụ. Mỗi chunk staging của R102 nên nằm trong namespace riêng; khi hoàn tất, kiểm tra số lượng và chỉ kích hoạt sau quyết định publication.
+A backfill R102 can take hours while R101 continues serving. Stage R102 chunks in an isolated namespace; once complete, verify counts and activate only after the publication decision.
 
-Nếu backfill tính lại chỉ một ngày, cần biết data snapshot ngày ấy có liên quan tới các metric tích lũy tuần/tháng không. Có thể phải cập nhật thêm những scopes dẫn xuất theo dependency graph hoặc đánh dấu chúng stale chờ rebuild.
+When backfilling a single day, check whether that day feeds weekly/monthly cumulative metrics. You may need to rebuild derived scopes along the dependency graph or mark them stale pending rebuild.
 
-## 13. JOIN/reference snapshot đổi: Kết quả cũ cần sửa ở cả nhóm đi và nhóm đến
+## 13. When JOIN/Reference Snapshots Change: Update Both Old and New Groups
 
-Thuật toán có thể không đổi, nhưng bảng tham chiếu dùng để enrichment/JOIN đã đổi. Cùng payment E100 có thể chuyển category từ A sang B do reference correction, khiến hai nhóm cùng bị ảnh hưởng.
+The algorithm may stay identical while enrichment/JOIN reference tables change. The same payment E100 can shift from category A to B due to a reference fix, affecting two groups at once.
 
-Ví dụ:
+Example:
 
 ~~~text
 Fact: E100 amount=40.00 USD, product=SKU-7
@@ -935,30 +935,30 @@ R102 reference snapshot C18:
   SKU-7 -> CATEGORY_B
 ~~~
 
-Khi làm materialized daily revenue theo category, cần:
+For materialized daily revenue by category, you must:
 
-- Rút 40.00 khỏi CATEGORY_A.
-- Thêm 40.00 vào CATEGORY_B.
-- Ghi referenceVersion mới cho cả hai nhóm.
-- Kiểm tra tổng toàn currency/ngày vẫn như cũ nếu chỉ đổi category.
-- Ghi lineage từ E100 và source reference correction.
+- Retract 40.00 from CATEGORY_A.
+- Add 40.00 to CATEGORY_B.
+- Record the new `referenceVersion` for both groups.
+- Verify the day/currency grand total stays unchanged if only category moved.
+- Record lineage from E100 and the reference correction source.
 
-**Chỉ upsert CATEGORY_B mà không rút khỏi CATEGORY_A sẽ nhân đôi tác động ở báo cáo.**
+**Upserting CATEGORY_B without retracting from CATEGORY_A doubles the impact in reports.**
 
-### Snapshot của reference và thời gian hiệu lực
+### Reference Snapshots and Effective Time
 
-Một temporal/as-of JOIN có thể dùng:
+A temporal/as-of JOIN can use:
 
 \[
 \mathrm{match}(product,t)=
 \{d\mid d.product=product,\ d.validFrom\leq t<d.validTo\}.
 \]
 
-Cần xác định liệu dùng dimension theo **event time**, theo ngày công bố hay theo phiên bản snapshot của catalog. Một transaction/source snapshot không kiểm soát reference có thể cho hai kết quả khác nhau giữa các worker chỉ vì chúng gọi API vào hai thời điểm.
+Specify whether dimensions match by **event time**, publication date, or catalog snapshot version. Unpinned live reference lookups can cause two workers to produce different outputs solely because they queried an API at different times.
 
-Với dimension có valid-time intervals overlapping, một fact có thể JOIN thành hai rows. Không được gọi số mới là “đúng thuật toán mới” trước khi đối soát cardinality; có thể là lỗi dữ liệu tham chiếu.
+If dimensions have overlapping valid-time intervals, one fact can JOIN into two rows. Never label the new number "expected under the new algorithm" before checking join cardinality; it may be dirty reference data.
 
-### Materialized view phụ thuộc nhau
+### Dependent Materialized Views
 
 ~~~mermaid
 flowchart TD
@@ -969,19 +969,19 @@ flowchart TD
     W --> M["Monthly report"]
 ~~~
 
-Nếu daily revenue được sửa theo v2 nhưng weekly report vẫn lấy v1, giao diện nhiều cấp có thể tự mâu thuẫn. Một publication plan cần nêu:
+If daily revenue updates to v2 while the weekly report still reads v1, multi-tier dashboards contradict themselves. A publication plan must specify:
 
-- Derived datasets nào được rebuild.
-- Có cho phép reader nhìn thấy version khác nhau giữa dashboard và report không?
-- Cần atomic activation theo một **release manifest** chứa nhiều datasets hay chấp nhận eventual consistency có nhãn STALE?
-- Có giới hạn thời gian để các downstream materialized views bắt kịp?
-- Consumer nào cần read-after-publish hay chỉ cần eventual convergence?
+- Which derived datasets are rebuilt.
+- Whether readers may see differing versions across dashboards and reports.
+- Whether atomic activation via a multi-dataset **release manifest** is required, or eventual consistency with `STALE` labels suffices.
+- SLAs for downstream materialized views to catch up.
+- Which consumers need read-after-publish vs. eventual convergence.
 
-Với báo cáo tài chính liên kết nhiều bảng, có thể cần **release boundary chung**; không suy rằng CAS riêng từng bảng đủ cho toàn bộ trang báo cáo.
+For multi-table financial reporting, you may need a **shared release boundary**; never assume per-table CAS suffices for an entire report page.
 
-## 14. Công bố phân tán: Giữ một thế hệ duy nhất khi nhiều worker cạnh tranh
+## 14. Distributed Publication: Keeping One Generation When Workers Compete
 
-Trong hệ nhiều worker, một job có thể mất heartbeat và được chạy lại bởi một attempt mới. Worker cũ vẫn có thể hoàn thành staging hoặc gửi publish request sau đó.
+In multi-worker systems, a job may lose its heartbeat and be restarted as a new attempt. The old worker can still finish staging or fire a late publish request.
 
 ~~~mermaid
 sequenceDiagram
@@ -1002,16 +1002,16 @@ sequenceDiagram
     R->>S: Read only R103 manifest
 ~~~
 
-Hai bảo vệ bổ trợ nhau:
+Two complementary safeguards:
 
-- **Generation CAS:** Nếu active đã thay đổi, một writer với expectedGeneration cũ không được ghi đè.
-- **Lease/epoch/fencing:** Chỉ owner hiện hành có quyền xuất bản, kể cả khi writer cũ kịp gọi trước khi một pointer khác được commit.
+- **Generation CAS:** Once active changes, a writer carrying a stale `expectedGeneration` cannot overwrite.
+- **Lease/epoch/fencing:** Only the current owner may publish, even if a stale writer calls before another pointer commits.
 
-Nếu chỉ dùng CAS mà không có quy tắc owner, một writer cũ có thể thắng CAS trước khi worker mới kịp công bố, dù coordinator đã hủy nó. Vì vậy publication coordinator phải xét **job validity/lease và validation**, không chỉ expectedGeneration.
+Using CAS without owner fencing lets an old worker win CAS before the new worker publishes even after the coordinator canceled the old worker. The publication coordinator must check **job validity/lease and validation**, not merely `expectedGeneration`.
 
-### Manifest per-shard và barrier trước commit
+### Per-Shard Manifests and Pre-Commit Barriers
 
-Một revision R102 tính bởi ba shard:
+Revision R102 computed across three shards:
 
 ~~~text
 R102:
@@ -1020,61 +1020,61 @@ R102:
   shard-C -> FAILED or missing
 ~~~
 
-Khi shard C thiếu, không được publish R102 dưới tên “FULL” cho toàn dataset. Nếu business cho phép PARTIAL, phải dùng một scope/quality label khác và báo coverage; không tự thay bản full R101 bằng bản partial mà reader không biết.
+When shard C is missing, never publish R102 labeled "FULL" for the dataset. If business permits `PARTIAL`, use a separate scope/quality label reporting coverage; never silently swap full R101 for an unlabeled partial.
 
-Barrier công bố kiểm tra:
+Publication barrier checks:
 
-1. Danh sách required shardIds từ task plan đã pin.
-2. Đúng một output hợp lệ cho mỗi logical shard, bất kể attempts.
-3. Tổng số raw/accepted/filter/replay và sum theo invariants.
-4. Output schema, checksum, encryption/accessibility và manifest.
-5. Version và reference snapshot đồng nhất giữa shards.
-6. Không còn pending retry/quarantine có thể thay đổi dữ liệu theo strict contract.
-7. Thao tác publication vẫn thuộc epoch/generation được cho phép.
+1. List of required `shardIds` from the pinned task plan.
+2. Exactly one valid output per logical shard, regardless of attempt count.
+3. Totals of raw/accepted/filtered/replayed records and sums matching invariants.
+4. Output schema, checksums, encryption/accessibility, and manifest.
+5. Consistent versions and reference snapshots across shards.
+6. No pending retries/quarantine capable of altering data under strict contracts.
+7. Publication still operating under an authorized epoch/generation.
 
-### File store và orphan staging
+### File Stores and Orphan Staging
 
-Worker cũ có thể ghi tệp staging sau khi bị fence. Không được để reader khám phá tệp đó qua directory listing rồi tự ghép. Reader cần lấy **danh sách chính thức từ manifest của active revision**, không list mọi file có cùng prefix.
+Old workers can still write staging files after being fenced. Never let readers discover files via directory listing and stitch them together. Readers must follow the **official file list from the active revision's manifest**, not list prefixes blindly.
 
-Orphan staging có thể được dọn sau retention và khi chắc chắn không còn reader/recovery tham chiếu. Xóa theo wildcard ngay khi hủy có thể xóa nhầm output của attempt đang hợp lệ nếu key chưa tách runId/attemptId.
+Orphan staging can be purged after retention once guaranteed no readers or recovery reference it. Wildcard deletion immediately upon cancellation can wipe valid attempt outputs if keys do not isolate `runId/attemptId`.
 
-## 15. Các khoảng lỗi khi ghi bản mới và đổi active pointer
+## 15. Failure Windows When Writing New Versions and Switching Active Pointers
 
-Một publication flow có nhiều khoảng giữa thao tác, mỗi khoảng cần chiến lược phục hồi.
+Every gap in a publication flow needs a recovery plan.
 
-| Điểm thất bại | Trạng thái có thể còn lại | Cách khôi phục |
-| --- | --- | --- |
-| Trước khi ghi staging | R101 vẫn active | Tính lại R102 từ S42 |
-| Trong khi ghi một shard | Staging không đầy đủ | Retry shard idempotent; không publish |
-| Sau ghi staging, trước validation | Candidate tồn tại nhưng chưa PASS | Chạy validation từ manifest; không expose |
-| Sau validation, trước pointer CAS | R102 VALIDATED, R101 active | Kiểm tra generation/lease rồi thử publish |
-| Sau CAS thành công, trước ACK | R102 có thể đã active | Đọc pointer để biết outcome; không publish mù |
-| Sau CAS, trước notify/cache invalidation | Reader/caches có thể còn R101 | Retry notification idempotent, monitor convergence |
-| Sau R102 active, trước cleanup R101 | Cả hai revisions tồn tại | Điều này **hợp lệ**; retain history |
-| Trong lúc rollback | Cần quyết định publication mới | CAS với generation mới, không ghi đè lịch sử |
-| Worker cũ tiếp tục stage/publish | Có candidate của stale attempt | Fencing, không cho active |
-| Manifest R102 có file mất/không đọc được | R102 có nguy cơ không phục vụ được | Ngăn publish trước; nếu đã publish, incident + rollback có kiểm soát |
+| Failure Point | Possible Remaining State | Recovery Mechanism |
+|---|---|---|
+| Before staging writes | R101 stays active | Recompute R102 from S42 |
+| Mid-write of one shard | Incomplete staging | Idempotent shard retry; do not publish |
+| After staging, before validation | Candidate exists, not yet PASS | Run validation from manifest; do not expose |
+| After validation, before pointer CAS | R102 VALIDATED, R101 active | Verify generation/lease then attempt publish |
+| After CAS success, before ACK | R102 may already be active | Read pointer to check outcome; never blind publish |
+| After CAS, before notify/cache invalidation | Readers/caches may still hold R101 | Idempotent notification retry, monitor convergence |
+| After R102 active, before R101 cleanup | Both revisions exist | **Valid**; retain history |
+| Mid-rollback | Need new publication decision | CAS with new generation; never overwrite history |
+| Stale worker continues staging/publishing | Stale attempt candidate exists | Fencing blocks activation |
+| R102 manifest has missing/unreadable file | R102 risks failing reads | Block publish beforehand; if already live, incident + controlled rollback |
 
-### CAS thành công nhưng client không nhận ACK
+### CAS Succeeded Yet Client Lost the ACK
 
-Giả sử coordinator gửi CAS từ generation 1/R101 sang generation 2/R102. DB đã commit nhưng kết nối rớt trước ACK.
+Suppose the coordinator issues CAS from generation 1/R101 to generation 2/R102. The DB commits, then the connection drops before ACK. The client sees only **UNKNOWN_COMMIT**.
 
-Không được lập tức chạy CAS generation 2 sang generation 3 như thể thất bại cũ không xảy ra. Phải đọc pointer authoritative:
+Do not immediately issue CAS from generation 2 to generation 3 pretending the prior attempt never happened. Read the authoritative pointer:
 
-- Nếu active=R102, generation=2 và metadata đúng, coi publication đã thành công.
-- Nếu vẫn R101/generation=1, có thể retry CAS theo policy.
-- Nếu active=R103 của một job khác, phải báo conflict/obsolete candidate, không ghi đè.
-- Nếu metadata store không sẵn sàng, giữ UNKNOWN_OUTCOME và điều tra hoặc retry idempotent với operationId.
+- If `active=R102`, `generation=2`, and metadata matches, treat publication as succeeded.
+- If still `R101/generation=1`, retry CAS per policy.
+- If `active=R103` from another job, report conflict/obsolete candidate without overwriting.
+- If metadata store is unavailable, hold `UNKNOWN_OUTCOME` and investigate or perform an idempotent retry with `operationId`.
 
-**Timeout không đồng nghĩa commit chưa xảy ra.** Đây là nguyên tắc giống khi ghi payment sink, nhưng áp vào publication decision.
+**A timeout does not mean the commit failed.** This is the same rule as writing to a payment sink, applied to publication decisions.
 
-### Không dùng “best effort replace” cho nhiều file
+### Never Use "Best-Effort Replace" Across Multiple Files
 
-Một job có thể upload 50/100 data parts xong rồi worker chết. Việc đưa prefix đó thành active sẽ để reader thiếu 50 phần. Publication phải chờ **completeness evidence**: required shard list, data part checksums, row counts và manifest validation.
+A job can upload 50/100 data parts before the worker dies. Promoting that prefix to active leaves readers missing 50 parts. Publication must wait for **completeness evidence**: required shard list, data part checksums, row counts, and manifest validation.
 
-### Phục hồi sau crash không được nhân hiệu ứng
+### Crash Recovery Must Not Multiply Effects
 
-Mỗi publish attempt có thể mang:
+Each publish attempt can carry:
 
 ~~~text
 publicationOperationId
@@ -1088,11 +1088,11 @@ runId
 attemptId
 ~~~
 
-Khi retry, giữ **operation ID và target revision** ổn định nếu đó vẫn là cùng quyết định logic. Không sinh một revision hoàn toàn mới sau mỗi timeout nếu không có kế hoạch lineage; điều đó tăng history và khiến consumer khó hiểu đâu là bản được chấp thuận.
+On retry, keep **`operationId` and `targetRevision`** stable for the same logical decision. Never mint a brand-new revision on every timeout without a lineage plan; that bloats history and confuses consumers about which version was approved.
 
-## 16. Rollback: Kích hoạt lại bản cũ khác hoàn tác tất cả side effects
+## 16. Rollback: Reactivating an Old Version Differs from Undoing All Side Effects
 
-Một rollback thường là một **quyết định serving mới** trỏ lại revision đã từng được công bố:
+A rollback is normally a **new serving decision** pointing back to a previously published revision:
 
 ~~~text
 R101 v1 -> generation 1
@@ -1100,69 +1100,69 @@ R102 v2 -> generation 2
 rollback R101 -> generation 3 (active R101, keep R102 history)
 ~~~
 
-Điều này chỉ đảo việc **chọn output phục vụ**, không tự hoàn tác:
+This switches only **which output is served**; it does not automatically undo:
 
-- Các emails/notifications đã gửi khi R102 active.
-- Một batch export đã được tải hoặc gửi qua FTP.
-- Một báo cáo in giấy đã dùng số v2.
-- Downstream database đã materialize delta mà không hỗ trợ quay lui.
-- Một API consumer đã dùng R102 để ra quyết định nghiệp vụ.
+- Emails/notifications already sent while R102 was active.
+- Batch exports already downloaded or delivered via FTP.
+- Paper reports printed using v2 figures.
+- Downstream databases that materialized deltas without rewind support.
+- API consumers that made business decisions off R102.
 
-Cần đánh giá **reversibility của từng sink** và quy trình correction/bù trừ riêng cho tác động đã ra ngoài.
+Evaluate **reversibility per sink** and handle external effects via separate correction/compensation workflows.
 
-### Điều kiện rollback an toàn
+### Conditions for Safe Rollback
 
-1. R101 còn khả dụng, manifest/data và checksum hợp lệ.
-2. Schema của R101 còn được consumers hiện tại hỗ trợ.
-3. Có người/quy trình được quyền xác nhận việc quay về metric v1.
-4. CAS trên current generation để chặn writer chạy muộn.
-5. Audit log lưu reason, actor, thời điểm, lineage và bản before/after.
-6. Không tái sử dụng generation cũ.
-7. Đánh dấu các exports/downstream artifacts phụ thuộc R102 có thể cần correction.
-8. Theo dõi cache invalidation và read consistency.
-9. Đối soát after rollback (giá trị kỳ vọng của bản đang active).
-10. Có kế hoạch đưa bản sửa mới trở lại production nếu rollback chỉ là tạm thời.
+1. R101 remains available with intact manifest/data and valid checksums.
+2. R101's schema is still supported by current consumers.
+3. Authorized person/process approves reverting to v1 metrics.
+4. CAS on current generation blocks late writers.
+5. Audit log records reason, actor, timestamp, lineage, and before/after versions.
+6. Never reuse old generation numbers.
+7. Flag exports/downstream artifacts derived from R102 that may need corrections.
+8. Monitor cache invalidation and read consistency.
+9. Reconcile post-rollback against expected active values.
+10. Plan how to promote a fixed version forward if rollback is only temporary.
 
-### Rollback algorithm có thể không còn tương thích với data mới
+### Rollback Algorithm May Be Incompatible with Newer Consumers
 
-Nếu v2 tạo thêm field bắt buộc hoặc đổi keyspace, reader đã nâng cấp có thể không hiểu v1. Khi đó rollback pointer sang R101 không đủ; có thể cần adapter/schema compatibility hoặc tạo **R104 hotfix** trên giao diện mới nhưng với business logic đã được duyệt.
+If v2 added required fields or changed the keyspace, upgraded readers may no longer parse v1. Simply flipping the pointer to R101 is insufficient; you may need an adapter/schema compatibility layer or a **hotfix R104** matching the new interface with approved business logic.
 
-**Không luôn có “nút rollback trong một giây”.** Nên tập dượt kịch bản thật trước khi phụ thuộc nó để bảo vệ SLA.
+**There is not always a "one-second rollback button".** Rehearse real scenarios before relying on rollback for SLAs.
 
-### Giữ lịch sử chứ không phá chứng cứ
+### Preserve History Rather Than Destroying Evidence
 
-Không overwrite byte của R102 bằng R101 sau rollback. Cần giữ audit để giải thích vì sao báo cáo từng hiển thị 220.00 rồi quay về 250.00. Một bản revision bị supersede vẫn có thể cần cho kiểm toán, so sánh và sửa các consumers đã xử lý nó.
+Never overwrite R102's bytes with R101 during a rollback. Retain audit history explaining why reports showed 220.00 before reverting to 250.00. Superseded revisions remain essential for audits, comparisons, and remediating consumers that already processed them.
 
-## 17. Metrics, audit và quan sát quá trình thay kết quả
+## 17. Metrics, Audits, and Observing Version Transitions
 
-Khi một revision mới được tạo, không chỉ cần biết job có báo SUCCESS hay không. Cần biết nó đã **tính xong**, **qua kiểm chứng**, **được publish**, **consumer đã bắt kịp**, hay **bị rollback**.
+When a new revision is created, tracking only whether a job reported `SUCCESS` is insufficient. You need visibility into **computed**, **validated**, **published**, **consumer caught up**, or **rolled back**.
 
-| Metric/trường | Đo gì? | Lưu ý |
+| Metric/Field | What It Measures | Notes |
 | --- | --- | --- |
-| output_candidate_created_total | Số candidate revisions được tạo | Không phải số revisions đang phục vụ |
-| output_candidate_validation_failures_total | Số bản không qua quality gate | Nhóm reasonCode có giới hạn |
-| output_revision_published_total | Số lần active thay đổi thành công | Retry CAS không được tính như publish mới |
-| output_revision_superseded_total | Bản bị thay active | Không tự xóa ngay history |
-| output_rollback_total | Số quyết định quay về nội dung bản cũ | Ghi người duyệt và phạm vi |
-| active_publication_generation | Generation của scope hiện hành | Giúp phát hiện stale writer |
-| publication_cas_conflicts_total | Lần CAS không đạt expected state | Cần phân biệt concurrent update hợp lệ |
-| publication_unknown_outcome_total | ACK mất, chưa xác định commit | Theo dõi reconciliation |
-| candidate_incomplete_shards | Số required shards chưa có output | Chặn publish full |
-| candidate_row_count / key_count | Số rows và groups của candidate | So với manifest và baseline |
-| candidate_input_coverage | Phạm vi nguồn đã đối soát | Không gọi 90% là 100% |
-| old_vs_new_sum_delta | Chênh metric giữa revisions | Theo scope/currency, không trộn tiền |
-| old_vs_new_count_delta | Chênh số logical events | Giải thích filter/duplicate |
-| removed_output_keys_total | Số khóa có ở old nhưng thiếu ở new | Cảnh báo missing tombstone |
-| added_output_keys_total | Số khóa mới | Có thể do grouping/join thay đổi |
-| manifest_checksum_mismatch_total | Lỗi đọc/đối soát data parts | Không publish |
-| publish_latency_seconds | Thời gian từ validated đến active | Không đồng nghĩa consumer đã nhìn thấy |
-| consumer_convergence_lag_seconds | Thời gian tới khi consumer/caches theo kịp | Nếu kiến trúc đo được |
-| stale_snapshot_reads_total | Truy vấn vẫn dùng revision cũ theo chính sách | Không mặc nhiên sai nếu reader đã pin |
-| orphan_staging_bytes | Dung lượng candidate thất bại hoặc bỏ dở | Cleanup không ảnh hưởng active |
-| revision_retention_age_days | Thời gian giữ history | Hỗ trợ rollback và audit |
-| idempotent_publish_retries_total | Attempts được nhận diện đã hoàn tất | Không tạo publication effect mới |
+| `output_candidate_created_total` | Candidate revisions built | Not the count of serving revisions |
+| `output_candidate_validation_failures_total` | Candidates failing quality gate | Bounded `reasonCode` labels |
+| `output_revision_published_total` | Successful active swaps | CAS retries must not count as new publishes |
+| `output_revision_superseded_total` | Versions replaced from active | Do not immediately delete history |
+| `output_rollback_total` | Decisions reverting to older content | Log approver and scope |
+| `active_publication_generation` | Current generation of scope | Detects stale writers |
+| `publication_cas_conflicts_total` | CAS mismatches against expected state | Distinguish valid concurrent updates |
+| `publication_unknown_outcome_total` | Lost ACKs with uncertain commit | Track reconciliation |
+| `candidate_incomplete_shards` | Required shards missing output | Blocks full publish |
+| `candidate_row_count / key_count` | Candidate rows and groups | Compare against manifest and baseline |
+| `candidate_input_coverage` | Reconciled source scope | Never call 90% equal to 100% |
+| `old_vs_new_sum_delta` | Metric diff across revisions | Per scope/currency; never mix currencies |
+| `old_vs_new_count_delta` | Logical event count diff | Explain filters/duplicates |
+| `removed_output_keys_total` | Keys in old absent from new | Alerts on missing tombstones |
+| `added_output_keys_total` | Newly added keys | May reflect grouping/join changes |
+| `manifest_checksum_mismatch_total` | Read/verification failures on parts | Do not publish |
+| `publish_latency_seconds` | Validated to active time | Does not mean consumers saw it |
+| `consumer_convergence_lag_seconds` | Time until consumers/caches catch up | Where architecturally measurable |
+| `stale_snapshot_reads_total` | Queries reading older pinned revisions | Not inherently wrong when pinned |
+| `orphan_staging_bytes` | Bytes of failed/abandoned candidates | Clean up without touching active |
+| `revision_retention_age_days` | History retention duration | Supports rollback and audit |
+| `idempotent_publish_retries_total` | Retries recognized as already done | Creates no extra publication effect |
 
-### Audit record tối thiểu
+### Minimal Audit Record
 
 ~~~text
 publicationOperationId
@@ -1187,11 +1187,11 @@ publishedAt
 rollbackOfPublicationId (optional)
 ~~~
 
-Không dùng full payment payload hoặc customer identity làm nhãn metrics. Khi cần trace từng event gây chênh lệch, ghi lineage/audit riêng có phân quyền và retention.
+Never put full payment payloads or customer identities into metric labels. When event-level diffs need tracing, write separate access-controlled and retention-managed lineage/audit logs.
 
-### Nhận diện chênh lệch bất thường
+### Detecting Abnormal Differences
 
-Trong fixture, v1→v2 làm:
+In our fixture, v1 -> v2 yields:
 
 \[
 \mathrm{sumDelta}=-30,\quad
@@ -1199,17 +1199,17 @@ Trong fixture, v1→v2 làm:
 \mathrm{removedKeys}=0.
 \]
 
-Cả ba groups A/B/C vẫn tồn tại. Nếu một migration thực tế dự kiến loại đúng kênh TEST nhưng báo tổng tăng 4.000%, đó là một tín hiệu cần dừng publish và điều tra, không chỉ ghi "validation PASS" vì schema parse được.
+All three groups A/B/C remain. If a real migration meant to drop only TEST traffic instead jumps total revenue by 4,000%, stop publication and investigate—never rubber-stamp "validation PASS" merely because schemas parse.
 
-Nếu điều kiện nghiệp vụ thay đổi đáng kể, delta lớn có thể là hợp lệ; cần so với **dự kiến của policy và tập sự kiện gây delta**, không dùng một ngưỡng phần trăm duy nhất cho mọi thuật toán.
+When business rules change substantially, large deltas can be legitimate; compare against **policy expectations and the exact events causing the delta**, rather than applying a single percentage threshold across every algorithm.
 
-## 18. Bộ kiểm thử: Một bản cũ, một bản mới, không trộn và không tính lặp
+## 18. Test Suite: One Old Version, One New Version, Neither Mixed Nor Double-Counted
 
-Một hệ thống chỉ test compute() trả đúng 220.00 là chưa đủ. Cần test các trường hợp reader, version, staging, CAS, rollback và failure giữa các bước.
+Testing only that `compute()` returns 220.00 is not enough. Test readers, versioning, staging, CAS, rollbacks, and mid-step failures.
 
-### 18.1. Golden fixture và bất biến
+### 18.1. Golden Fixture and Invariants
 
-Với 9 raw messages của snapshot S42:
+With 9 raw messages from snapshot S42:
 
 \[
 N_{\mathrm{raw}}=N_{\mathrm{unique}}+N_{\mathrm{replay}}
@@ -1236,193 +1236,182 @@ Diff:
 T_{v2}-T_{v1}=-30.00,\quad C_{v2}-C_{v1}=-1.
 \]
 
-Với trường hợp này, mọi chênh lệch được giải thích bởi đúng **E04=30.00 USD ở TEST**. Nếu E04 được xử lý hai lần do replay, diff có thể sai; cần dedup trước khi tính cả hai thuật toán.
+Here, the entire diff is explained by **E04=30.00 USD on TEST**. If E04 were processed twice due to replay, the diff would break; deduplicate before running either algorithm.
 
-### 18.2. Ma trận kiểm thử chức năng
+### 18.2. Functional Test Matrix
 
-| Tình huống | Điều kiện / thao tác | Kết quả kỳ vọng |
+| Scenario | Condition / Action | Expected Outcome |
 | --- | --- | --- |
 | Compute v1 | S42, v1 | A=150,B=80,C=20, total=250 |
 | Compute v2 | S42, v2 | A=150,B=50,C=20, total=220 |
-| Recompute v1 | Cùng source/rule | Canonical result bằng R101 |
-| Rerun cùng revision ID | Cùng payload | Idempotent staging |
-| Trùng revision ID nhưng khác payload | R101 bị tái sử dụng sai | Conflict, không overwrite |
-| Raw duplicate event | E03/E06 xuất hiện hai lần | Chỉ một business effect mỗi eventId |
-| EventId conflict | E03=50 và E03=60 | Dừng/route conflict theo policy |
-| v1/v2 cùng key | Nhóm B thay đổi | Delta -30, count -1 |
-| Key chỉ có ở old | Nhóm bị loại hoàn toàn | Tombstone hoặc snapshot replacement |
-| Key chỉ có ở new | Nhóm được thêm | Upsert mới đúng scope |
-| Currency khác | Có EUR trong cùng nguồn | Không SUM chung USD |
-| Algorithm version thiếu | Không rõ filter | Không publish |
-| Reference version khác | C17 vs C18 | Nhận diện dependency change |
-| Shard C chưa xong | Required partition missing | R102 không được publish FULL |
-| Staging file thiếu | Manifest trỏ tới file không có | Validation FAIL |
-| Checksum sai | Data part bị lỗi | Không đổi active |
-| R102 validate FAIL | R101 đang active | Giữ R101 |
-| R102 validate PASS | Expected gen=1 | CAS đưa active sang R102/gen2 |
-| Stale writer | expected gen=1 sau gen2 | Reject |
-| Publish R102 lần nữa | Đã active, same op | No-op/idempotent theo contract |
-| CAS ACK mất | Pointer đã là R102 | Đọc lại authoritative state, không publish mù |
-| Hai jobs cùng scope | R102 vs R103 cùng đua | Một commit hợp lệ theo policy |
-| Reader đang đọc R101 | Pointer đổi sang R102 giữa truy vấn | Reader hoàn tất cùng R101 hoặc restart toàn bộ |
-| Reader mới | Sau activation | Chọn R102 và manifest đầy đủ |
-| Cache chưa hội tụ | Consumer còn R101 | Theo dõi lag/label; không trộn trong một query |
-| Rollback có phê duyệt | Gen2/R102 → R101 | Gen3/R101, giữ history |
-| Rollback không tương thích schema | Reader chỉ hiểu v2 | Dừng/adapter/hotfix, không quay con trỏ mù |
-| Keyspace thay đổi | product→category | Không để hai grains bị SUM chung |
-| Late window correction | rev3 FINAL, backfill v2 | Revision/correction có lineage |
-| Output update tới sai thứ tự | rev4 tới trước rev3 | Không ghi đè bằng rev3 |
-| Crash khi stage | Chưa đủ data parts | Active R101 không đổi |
-| Crash sau CAS trước ACK | Outcome mơ hồ | Reconcile, không tăng generation sai |
-| Worker cũ gửi publish sau revoke | Stale epoch | Reject |
-| Retry job đã commit | Same publicationOpId | Không có hai effects |
-| History cleanup | Reader còn pin R101 | Không xóa R101 trước retention |
-| Multi-dataset release | Daily và weekly không cùng version | Ghi STALE hoặc atomic release boundary |
-| Incremental backfill | Chỉ một ngày bị sửa | Recompute đúng affected scopes, không bỏ monthly dependency |
+| Recompute v1 | Same source/rules | Canonical result matches R101 |
+| Rerun same revision ID | Same payload | Idempotent staging |
+| Duplicate revision ID with different payload | R101 improperly reused | Conflict, no overwrite |
+| Raw duplicate events | E03/E06 appear twice | Single business effect per eventId |
+| EventId conflict | E03=50 and E03=60 | Halt/route conflict per policy |
+| Same key in v1/v2 | Group B changes | Delta -30, count -1 |
+| Key only in old | Group completely removed | Tombstone or snapshot replacement |
+| Key only in new | Group added | Upserted in proper scope |
+| Different currency | EUR present in same source | Never summed with USD |
+| Missing algorithm version | Unclear filter | Do not publish |
+| Different reference version | C17 vs C18 | Dependency change recognized |
+| Shard C unfinished | Missing required partition | R102 not published FULL |
+| Missing staging file | Manifest references nonexistent file | Validation FAIL |
+| Checksum mismatch | Corrupted data part | Active unchanged |
+| R102 validation FAILS | R101 active | Keep R101 |
+| R102 validation PASSES | Expected gen=1 | CAS moves active to R102/gen2 |
+| Stale writer | expected gen=1 after gen2 | Rejected |
+| Republish R102 | Already active, same op | No-op/idempotent per contract |
+| Lost CAS ACK | Pointer already R102 | Re-read authoritative state, no blind publish |
+| Two jobs same scope | R102 vs R103 racing | Single valid commit per policy |
+| Reader reading R101 | Pointer switches to R102 mid-query | Reader finishes on R101 or restarts completely |
+| New reader | Post-activation | Selects R102 and full manifest |
+| Unconverged cache | Consumer still sees R101 | Track lag/label; never mix in one query |
+| Approved rollback | Gen2/R102 -> R101 | Gen3/R101, history preserved |
+| Schema-incompatible rollback | Reader supports v2 only | Halt/adapter/hotfix, no blind pointer revert |
+| Keyspace change | product -> category | Two grains never summed together |
+| Late window correction | rev3 FINAL, backfill v2 | Revision/correction with lineage |
+| Out-of-order output update | rev4 arrives before rev3 | Do not overwrite with rev3 |
+| Crash during staging | Incomplete data parts | Active R101 unchanged |
+| Crash after CAS before ACK | Ambiguous outcome | Reconcile, do not wrongly bump generation |
+| Stale worker publishes after revoke | Stale epoch | Rejected |
+| Retry committed job | Same publicationOpId | No duplicate effects |
+| History cleanup | Reader pinning R101 | Do not delete R101 before retention |
+| Multi-dataset release | Daily and weekly out of sync | Mark STALE or atomic release boundary |
+| Incremental backfill | Single day fixed | Recompute affected scopes including monthly dependencies |
 
-### 18.3. Fault injection theo thứ tự thời gian
+### 18.3. Chronological Fault Injection
 
-1. **Trước khi staging:** Job lỗi ở normalize hoặc parse; R101 vẫn active.
-2. **Sau một data part:** Crash khi đã ghi một trong ba shards; manifest R102 không được VALIDATED.
-3. **Sau mọi data parts, trước manifest:** Có orphan files nhưng reader không được tự list để sử dụng.
-4. **Sau manifest, trước validation:** Candidate tồn tại, chưa được phép active.
-5. **Sau validation, trước CAS:** Cơ hội cho job khác publish; CAS cần kiểm tra expected generation/epoch.
-6. **CAS thành công rồi mất ACK:** Worker đọc pointer, nhận diện đã commit.
-7. **Sau CAS, trước cache notification:** Data đúng ở authoritative store nhưng consumer có thể stale; cần theo dõi convergence.
-8. **Reader đang đọc khi pointer đổi:** Không được lấy A từ R101 và B từ R102.
-9. **Stale worker hoàn thành muộn:** Không được ghi đè revision mới.
-10. **Rollback khi một export đã gửi:** Serving view quay lại nhưng export cũ không tự mất.
-11. **Dọn staging khi retry đồng thời:** Không xóa nhầm data parts của run hợp lệ.
-12. **Phát lại source records:** Không nhân payment hoặc aggregate khi cùng eventId được tính lại.
+1. **Before staging:** Job fails in normalization or parsing; R101 stays active.
+2. **After one data part:** Crash after writing one of three shards; manifest R102 is never `VALIDATED`.
+3. **After all data parts, before manifest:** Orphan files exist, yet readers must not list and use them.
+4. **After manifest, before validation:** Candidate exists, not yet eligible for activation.
+5. **After validation, before CAS:** Window where another job can publish; CAS checks expected generation/epoch.
+6. **CAS succeeds, then ACK lost:** Worker reads pointer and recognizes commit succeeded.
+7. **After CAS, before cache invalidation:** Data is right in authoritative store while consumers lag; monitor convergence.
+8. **Reader reading during pointer switch:** Must not pull A from R101 and B from R102.
+9. **Stale worker finishes late:** Must not overwrite newer revision.
+10. **Rollback after an export was sent:** Serving view reverts, yet external exports do not vanish automatically.
+11. **Staging cleanup during concurrent retry:** Must not delete data parts of a valid run.
+12. **Source record replay:** Never duplicate payments or aggregates when the same `eventId` recomputes.
 
-### 18.4. Kiểm thử tính xác định giữa các topologies
+### 18.4. Determinism Tests Across Topologies
 
-Cùng S42/v2, chia event theo 1, 2, 3, 5 partitions; đảo thứ tự nhận và thứ tự merge partials. Dùng **BigDecimal chính xác**, dedup theo eventId và merge (sum,count). Kết quả canonical phải luôn có 5 events và tổng 220.00 USD.
+With the same S42/v2, split events across 1, 2, 3, and 5 partitions; permute arrival and partial merge orders. Using **exact `BigDecimal`**, deduplicate by `eventId` and merge `(sum,count)`. Canonical output must always have 5 events and 220.00 USD.
 
-Nếu dùng double, thứ tự gộp có thể thay đổi bit kết quả. Cần nêu tolerance hoặc deterministic reduction strategy, đặc biệt với báo cáo yêu cầu khớp từng cent.
+With `double`, merge order changes bit-level results. Specify tolerances or deterministic reduction strategies, especially when cent-exact accounting is required.
 
-### 18.5. Không chỉ so tổng toàn cục
+### 18.5. Do Not Compare Only Global Totals
 
-Hai reports có thể có cùng total 220.00 nhưng phân nhóm sai: A bị tăng 10, B bị giảm 10. Vì vậy so:
+Two reports can share total 220.00 yet misclassify groups: A inflated by 10, B deflated by 10. Therefore compare:
 
-- Raw count, distinct eventIds, replay/conflict count.
-- Accepted/filter/quarantine/deferred counts.
-- Tập keys old/new và nhóm bị delete.
-- Sum/count theo **từng** day/product/currency.
-- Grand total, group total và schema/units.
-- InputSnapshot, ruleVersion, referenceVersion, outputRevision.
-- Publication pointer/generation và consumer read path.
+- Raw counts, distinct eventIds, replay/conflict counts.
+- Accepted/filtered/quarantined/deferred counts.
+- Old/new key sets and deleted groups.
+- Sums/counts per **each** day/product/currency.
+- Grand totals, group totals, and schemas/units.
+- `InputSnapshot`, `ruleVersion`, `referenceVersion`, `outputRevision`.
+- Publication pointer/generation and consumer read paths.
 
-Một quality gate chỉ kiểm tra tổng tiền có thể không phát hiện JOIN gây dịch chuyển tiền giữa các nhóm hoặc nhóm cũ còn nằm trong sink.
+A quality gate checking only monetary totals misses JOINs shifting revenue across groups or stale groups lingering in the sink.
 
-## 19. Bài thực hành từ rerun tới triển khai publication
+## 19. Practice Exercises from Rerun to Publication Deployment
 
-### Bài 1 — Rerun cùng thuật toán
+### Exercise 1 — Rerun Same Algorithm
 
-Chạy Java 17 demo trên S42/v1 hai lần, giữ cùng snapshot và normalized facts. So ReportRevision và kiểm tra stage cùng R101 không nhân số dòng.
+Run the Java 17 demo twice on S42/v1 using the same snapshot and normalized facts. Compare `ReportRevision` and verify staging R101 again does not multiply rows.
 
-**Đạt khi:** Kết quả canonical vẫn 250.00 USD; không gọi run thứ hai là payment mới hoặc append thêm 250 USD.
+**Pass when:** Canonical result remains 250.00 USD; the second run is not treated as a new payment or appended for another 250 USD.
 
-### Bài 2 — Chuyển thuật toán v1 sang v2
+### Exercise 2 — Migrate Algorithm v1 to v2
 
-Dùng fixture, tính per-product sum/count, diff và giải thích E04=30.00. Thiết kế một trang release note cho consumer về metric definition.
+Using the fixture, compute per-product sums/counts, diffs, and explain E04=30.00. Draft a one-page consumer release note covering the metric definition.
 
-**Đạt khi:** v1 250, v2 220; B giảm 30; không phát một payment âm giả.
+**Pass when:** v1=250, v2=220; B drops by 30; no synthetic negative payment is emitted.
 
-### Bài 3 — Thêm nhóm bị xóa hoàn toàn
+### Exercise 3 — Handle a Completely Removed Group
 
-Chuyển E05 là giao dịch TEST duy nhất của product C; với v2, nhóm C không còn hợp lệ. Thiết kế tombstone hoặc full snapshot replacement để C không sót lại trong view active.
+Make E05 the only TEST transaction for product C; under v2, group C has zero valid events. Design tombstones or full snapshot replacement so old C does not linger in the active view.
 
-**Đạt khi:** Không chỉ upsert A/B rồi để lại C cũ; reader nhìn đúng keyset v2.
+**Pass when:** You do not merely upsert A/B leaving old C behind; readers see strictly the v2 keyset.
 
-### Bài 4 — Đổi grain từ product sang category
+### Exercise 4 — Change Grain from Product to Category
 
-Dùng reference snapshot C17, gom A+B thành CATEGORY_1 và C thành CATEGORY_2. Lập manifest schema v3, versioned endpoint hoặc adapter.
+Using reference snapshot C17, merge A+B into `CATEGORY_1` and C into `CATEGORY_2`. Produce a schema v3 manifest, versioned endpoint, or adapter.
 
-**Đạt khi:** Không SUM kết quả theo product lẫn theo category như cùng grain; có test tương thích consumer.
+**Pass when:** Product-level and category-level results are never summed together as the same grain; consumer compatibility tests exist.
 
-### Bài 5 — Hai workers tranh publish
+### Exercise 5 — Two Workers Racing to Publish
 
-Worker A stage R102, mất lease; worker B stage R103 và trở thành owner mới. Cho A publish muộn với generation cũ.
+Worker A stages R102 then loses its lease; worker B stages R103 and becomes the new owner. Have A attempt a late publish with its old generation.
 
-**Đạt khi:** R103 không bị ghi đè; guard gồm CAS, lease/epoch và validation trạng thái job.
+**Pass when:** R103 is not overwritten; guards include CAS, lease/epoch, and job-state validation.
 
-### Bài 6 — Crash sau CAS trước ACK
+### Exercise 6 — Crash After CAS Before ACK
 
-Giả lập pointer đã active R102 nhưng coordinator không nhận xác nhận. Viết thuật toán reconciliation bằng đọc pointer authoritative và publicationOperationId.
+Simulate the pointer switching to R102 while the coordinator loses confirmation. Write the recovery algorithm reading the authoritative pointer and `publicationOperationId`.
 
-**Đạt khi:** Không tạo generation/thay đổi dữ liệu thêm một lần nếu commit đã thành công.
+**Pass when:** No duplicate generation/data mutation occurs when the commit had already succeeded.
 
-### Bài 7 — Batch backfill bị thiếu một shard
+### Exercise 7 — Batch Backfill Missing One Shard
 
-R102 có ba shards A/B/C, trong đó C lỗi. Thiết kế staging manifest và quality gate để R101 tiếp tục active.
+R102 has three shards A/B/C where C fails. Design the staging manifest and quality gate so R101 stays active.
 
-**Đạt khi:** Không publish partial như FULL và có retry plan theo chunk identity.
+**Pass when:** Partial output is never published as FULL, and a chunk-identity retry plan exists.
 
-### Bài 8 — Streaming window và algorithm correction
+### Exercise 8 — Streaming Windows and Algorithm Corrections
 
-Window B đã FINAL=80.00 theo v1. Sau migration v2, B=50.00. Thiết kế correction/upsert hoặc snapshot replacement với revision + cutoff + ruleVersion.
+Window B is already FINAL=80.00 under v1. After migrating to v2, B=50.00. Design a correction/upsert or snapshot replacement carrying revision, cutoff, and `ruleVersion`.
 
-**Đạt khi:** Không SUM 80 và 50; không nhầm delta -30 với giao dịch payment.
+**Pass when:** 80 and 50 are never summed; delta -30 is never mistaken for a payment transaction.
 
-### Bài 9 — Quay lại phiên bản cũ
+### Exercise 9 — Reverting to an Old Version
 
-Sau khi R102 active ở generation 2, mô phỏng rollback sang R101 rồi re-activate R102 như Java demo. Mô tả tác động đến cache và một export đã được gửi khi R102 active.
+After R102 becomes active at generation 2, simulate rolling back to R101 and re-activating R102 as in the Java demo. Describe impacts on caches and an export already sent while R102 was active.
 
-**Đạt khi:** Generation tăng 1→2→3→4; nội dung revisions bất biến; hiểu rằng export bên ngoài cần correction riêng.
+**Pass when:** Generations advance `1 -> 2 -> 3 -> 4`; revisions remain immutable; external exports require separate correction notices.
 
-### Bài 10 — Thiết kế runbook migration production
+### Exercise 10 — Design a Production Migration Runbook
 
-Lập kế hoạch cho một lần đổi rule ảnh hưởng 365 ngày báo cáo: xác định data snapshots, affected scopes, staging capacity, validation, canary/dual-publish, atomic activation, monitors, rollback và retention.
+Plan a rule change affecting 365 days of reports: specify data snapshots, affected scopes, staging capacity, validation, canary/dual-publish, atomic activation, monitors, rollback, and retention.
 
-**Đạt khi:** Không trộn version theo ngày/tenant ngoài phạm vi được cho phép; có quy trình rõ khi consumer chưa tương thích và khi job thất bại giữa các bước.
+**Pass when:** Versions never mix across unintended days/tenants; clear handling exists for incompatible consumers and mid-flight job failures.
 
-## 20. Checklist xử lý kết quả cũ khi chạy lại hoặc thay đổi thuật toán
+## 20. Checklist for Handling Old Results on Reruns or Algorithm Changes
 
-- [ ] Phân biệt run/attempt, algorithm version, output revision và publication generation.
-- [ ] Xác định dataset scope và grain để biết bản nào thay thế bản nào.
-- [ ] Pin input snapshot/source cutoff và reference data version khi recompute.
-- [ ] Pin schema, normalization, dedup, currency, rounding, timezone và window rules.
-- [ ] Rerun cùng scope/rule phải đối chiếu canonical result trước khi republish.
-- [ ] Cùng output revision ID nhưng payload khác phải báo conflict.
-- [ ] Không cộng kết quả của nhiều revisions như những payment events độc lập.
-- [ ] Chọn rõ full snapshot replacement, keyed upsert, delta hay changelog.
-- [ ] Với delta, có operationId và expected from/to revision để áp đúng một lần.
-- [ ] Với keyed upsert, xử lý tombstone cho keys biến mất ở version mới.
-- [ ] Khi đổi grain/keyspace, có schema/endpoint migration cho consumer.
-- [ ] Không xóa kết quả cũ trước khi candidate mới có manifest đầy đủ và validation PASS.
-- [ ] Ghi staging vào namespace riêng theo run/revision/attempt khi cần.
-- [ ] Manifest liệt kê đủ required shards, data parts, row counts và checksums.
-- [ ] Chỉ kích hoạt revision sau khi mọi required shard/side decision đạt tiêu chí.
-- [ ] Công bố bằng CAS/transaction phù hợp, nêu rõ atomic scope.
-- [ ] Reader pin một active revision và chỉ đọc manifest của revision đó.
-- [ ] Ghi publication generation tăng đơn điệu, kể cả khi rollback nội dung về bản cũ.
-- [ ] Có lease/epoch/fencing để worker cũ không late-publish.
-- [ ] Kiểm tra current state khi CAS mất ACK, không tạo publication mới mù.
-- [ ] Không suy rằng pointer commit nghĩa mọi cache/consumer đã hội tụ.
-- [ ] Theo dõi cache invalidation và consumer convergence lag.
-- [ ] Giữ lịch sử revisions có lineage, validation record, actor/reason và timestamps.
-- [ ] Không xóa data parts còn reader, rollback hoặc kiểm toán tham chiếu.
-- [ ] Rollback phải kiểm tra schema compatibility và các side effects đã ra ngoài.
-- [ ] Thay reference version có kế hoạch sửa cả nhóm cũ lẫn nhóm mới.
-- [ ] Batch backfill phải xác định affected scopes và derived datasets phụ thuộc.
-- [ ] Streaming correction phải phân biệt late event với algorithm/reference migration.
-- [ ] Sink ghi output bằng idempotent key/revision, không nhân effect khi replay.
-- [ ] Đối soát raw, unique, accepted/filter, groups, sums/counts và keysets.
-- [ ] So canonical semantic values; nếu cần byte-for-byte, có canonical serialization.
-- [ ] Test crash trước/sau staging, manifest, validation, CAS, ACK và rollback.
-- [ ] Test stale worker, concurrency, partial shard, missing tombstone và mixed-revision read.
-- [ ] Có runbook canary, dual-publish, approval, rollback, monitoring và retention.
+- [ ] Distinguish run/attempt, algorithm version, output revision, and publication generation.
+- [ ] Define dataset scope and grain so replacement boundaries are unambiguous.
+- [ ] Pin input snapshot/source cutoff and reference data versions on recomputes.
+- [ ] Pin schema, normalization, dedup, currency, rounding, timezone, and window rules.
+- [ ] Reruns over identical scope/rules reconcile canonical results before republishing.
+- [ ] Same output revision ID with different payloads raises a conflict.
+- [ ] Never sum results from multiple revisions as independent payment events.
+- [ ] Explicitly choose full snapshot replacement, keyed upsert, delta, or changelog.
+- [ ] For deltas, include `operationId` and expected from/to revisions for single application.
+- [ ] For keyed upserts, emit tombstones for keys eliminated in the new version.
+- [ ] When grain/keyspace changes, provide schema/endpoint migration for consumers.
+- [ ] Never delete old results before the new candidate has a complete manifest and PASS validation.
+- [ ] Write staging to isolated namespaces by run/revision/attempt when needed.
+- [ ] Manifests list all required shards, data parts, row counts, and checksums.
+- [ ] Activate revisions only after all required shards and side decisions pass criteria.
+- [ ] Publish via appropriate CAS/transactions, explicitly defining the atomic scope.
+- [ ] Readers pin one active revision and read only that revision's manifest.
+- [ ] Record monotonically increasing publication generations, even when reverting content to an old version.
+- [ ] Enforce leases/epochs/fencing so stale workers cannot late-publish.
+- [ ] Inspect current state when CAS loses an ACK; never blindly publish a new version.
+- [ ] Never assume pointer commit means every cache/consumer has converged.
+- [ ] Monitor cache invalidation and consumer convergence lag.
+- [ ] Retain revision history with lineage, validation records, actor/reason, and timestamps.
+- [ ] Never delete data parts still referenced by readers, rollbacks, or audits.
+- [ ] Rollback checks schema compatibility and external side effects.
+- [ ] Reference-version changes plan updates for both old and new groups.
+- [ ] Batch backfills identify affected scopes and dependent derived datasets.
+- [ ] Streaming corrections distinguish late events from algorithm/reference migrations.
+- [ ] Sinks write outputs via idempotent keys/revisions, avoiding duplicate effects on replay.
+- [ ] Reconcile raw, unique, accepted/filtered, groups, sums/counts, and keysets.
+- [ ] Compare canonical semantic values; if byte-for-byte equality is needed, use canonical serialization.
+- [ ] Test crashes before/after staging, manifests, validation, CAS, ACK, and rollbacks.
+- [ ] Test stale workers, concurrency, partial shards, missing tombstones, and mixed-revision reads.
+- [ ] Maintain runbooks for canarying, dual-publish, approvals, rollbacks, monitoring, and retention.
 
-**Điểm cốt lõi:** Kết quả của một lần chạy lại không được tự động **cộng thêm** vào dữ liệu đã công bố. Đổi thuật toán có thể tạo ra một phiên bản hợp lệ mới cho cùng facts; việc lựa chọn phiên bản nào là active phải là **một quyết định publication có scope, lineage, validation và tính nguyên tử rõ ràng**. Trong DATA_PROCESSING, kết hợp **immutable snapshots, staging, manifest, diff/tombstone, idempotent revisions, CAS/fencing, checkpoint, rollback và đối soát** giúp các pipeline batch, streaming và phân tán thay kết quả cũ một cách có kiểm soát, không mất dữ liệu, không nhân số liệu và có thể giải thích mọi thay đổi cho consumer.
-
-
-
-
-
-
-
-
-
-
-
+**Core takeaway:** Results from a rerun must never simply **add onto** already-published data. Algorithm changes can validly produce new figures for the exact same facts; choosing which version is active must be an **explicit publication decision with clear scope, lineage, validation, and atomicity**. In DATA_PROCESSING, combining **immutable snapshots, staging, manifests, diffs/tombstones, idempotent revisions, CAS/fencing, checkpoints, rollbacks, and reconciliation** enables batch, streaming, and distributed pipelines to replace old results cleanly without losing data, inflating figures, or confusing consumers.

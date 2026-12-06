@@ -1,31 +1,31 @@
-# Chia state theo ranh giới sở hữu, vòng đời và phạm vi ảnh hưởng
+# Splitting State by Ownership Boundaries, Lifecycle, and Blast Radius
 
-Terraform state là bản ghi liên kết resource address trong cấu hình với đối tượng thật trên nền tảng. Khi toàn bộ hạ tầng của một tổ chức nằm trong một state lớn, nhiều nhóm có thể phải chờ nhau khi plan/apply, một thay đổi nhỏ có thể ảnh hưởng đến nhiều hệ thống và quyền truy cập state khó được giới hạn theo trách nhiệm.
+Terraform state is the record mapping resource addresses in configuration to real objects on the platform. When an organization's entire infrastructure sits in one large state, multiple teams may have to wait on one another during plan/apply, a minor change can affect many systems, and state access permissions are difficult to scope by responsibility.
 
-Chia state giúp tách các đơn vị triển khai độc lập. Ranh giới tốt thường phản ánh ba yếu tố: ai chịu trách nhiệm sở hữu tài nguyên, tài nguyên có vòng đời và nhịp thay đổi như thế nào, và một thao tác sai có thể ảnh hưởng đến phạm vi nào. Chia quá ít làm state trở thành điểm nghẽn; chia quá nhiều làm tăng phụ thuộc liên state và gánh nặng điều phối.
+Splitting state separates independent deployment units. Good boundaries generally reflect three factors: who owns the resources, what lifecycle and change cadence the resources follow, and how wide the impact would be if an operation went wrong. Splitting too little turns state into a bottleneck; splitting too much increases cross-state dependencies and coordination overhead.
 
-Bài học này hướng dẫn xác định ranh giới state, thiết kế phụ thuộc giữa các state, lựa chọn workspace hay root module riêng và thực hiện tách state có kiểm soát.
+This lesson guides you through defining state boundaries, designing cross-state dependencies, choosing between workspaces and separate root modules, and performing controlled state splits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của state và lý do cần chia state theo ranh giới vận hành.
-- Phân tích ownership, lifecycle, blast radius, quyền truy cập và tần suất thay đổi để xác định state boundary.
-- Phân biệt root module, backend, workspace và state.
-- Nhận biết dấu hiệu một state đang quá lớn hoặc bị chia quá nhỏ.
-- Thiết kế cách chia state cho mạng dùng chung, nền tảng và ứng dụng.
-- Chia sẻ thông tin giữa các state mà không tạo hai chủ sở hữu cho cùng một đối tượng.
-- Hiểu giới hạn của `terraform_remote_state` và dependency graph liên state.
-- Lập kế hoạch tách state với backup, freeze, remove binding và import.
-- Phân biệt refactor địa chỉ trong cùng state với chuyển đối tượng sang state khác.
-- Xác minh state mới và cũ sau khi tách.
+- Explain the role of state and why state should be split along operational boundaries.
+- Analyze ownership, lifecycle, blast radius, access permissions, and change frequency to determine state boundaries.
+- Distinguish root module, backend, workspace, and state.
+- Recognize signs that a state is too large or overly fragmented.
+- Design state splits for shared networking, platform foundations, and applications.
+- Share information between states without creating dual ownership of the same object.
+- Understand the limitations of `terraform_remote_state` and cross-state dependency graphs.
+- Plan a state split with backups, freezes, binding removal, and imports.
+- Distinguish refactoring addresses within the same state from moving objects to another state.
+- Verify both old and new states after a split.
 
-## 2. State là ranh giới quản lý tài nguyên
+## 2. State Is the Resource Management Boundary
 
-### 2.1. State lưu binding
+### 2.1. State stores bindings
 
-Terraform dùng state để ghi nhận resource address nào tương ứng với đối tượng nào trên nền tảng. Ví dụ:
+Terraform uses state to record which resource address corresponds to which object on the platform. For example:
 
 ```text
 State: platform-network
@@ -36,120 +36,120 @@ aws_subnet.private["az-b"]     -> subnet-0abcdef1234567890
 aws_route_table.private       -> rtb-0123456789abcdef0
 ```
 
-State còn lưu metadata và các thuộc tính cần thiết để Terraform so sánh cấu hình với trạng thái provider đọc được. Đây là dữ liệu vận hành quan trọng, có thể chứa giá trị nhạy cảm và cần được bảo vệ.
+State also stores metadata and attributes required for Terraform to compare configuration against the state read by providers. This is critical operational data that can contain sensitive values and must be protected.
 
-### 2.2. Một state là một đơn vị plan/apply
+### 2.2. One state is one plan/apply unit
 
-Khi chạy `terraform plan` hoặc `terraform apply`, Terraform đánh giá cấu hình của root module hiện tại cùng state tương ứng và dependency graph bên trong cấu hình đó. State lock thường bảo vệ thao tác ghi trên state này.
+When running `terraform plan` or `terraform apply`, Terraform evaluates the current root module configuration alongside its corresponding state and the dependency graph inside that configuration. A state lock typically protects write operations on that state.
 
-Các resource trong cùng state có thể được lên kế hoạch như một thay đổi thống nhất. Nếu một state chứa mạng, database, cluster và nhiều ứng dụng, một plan có thể chạm tới tất cả các phần đó, dù người thay đổi chỉ định sửa một phần.
+Resources in the same state can be planned as a single unified change. If one state contains networking, databases, clusters, and multiple applications, a single plan touches all of those parts even when the author only intended to modify one area.
 
-### 2.3. Một đối tượng chỉ có một state sở hữu
+### 2.3. Each object has only one owning state
 
-Với mỗi đối tượng API được Terraform quản lý, duy trì một binding sở hữu có thẩm quyền: một resource address trong một state xác định. Không import cùng một VPC, database hoặc bucket vào nhiều state độc lập để các nhóm cùng quản lý.
+For every API object managed by Terraform, maintain one authoritative ownership binding: one resource address in one specific state. Never import the same VPC, database, or bucket into multiple independent states so different teams can co-manage it.
 
-Các state khác có thể tham chiếu đối tượng đó qua output, data source hoặc một giao diện chia sẻ được công bố. Việc đọc thông tin không đồng nghĩa với sở hữu vòng đời.
+Other states can reference that object through outputs, data sources, or a published shared interface. Reading information does not mean owning its lifecycle.
 
-### 2.4. State boundary không phải chỉ là ranh giới file
+### 2.4. State boundaries are not just file boundaries
 
-Tạo thêm một thư mục hoặc chia file `.tf` không tạo state mới. Một root module thường tương ứng với một state context tại backend/workspace đang được chọn. Muốn tách state, cần tách root module/backend/workspace phù hợp và chuyển binding sang state đích.
+Creating an extra directory or splitting `.tf` files does not create a new state. One root module typically corresponds to one state context in the selected backend/workspace. To split state, separate root modules/backends/workspaces appropriately and transfer bindings to the target state.
 
-## 3. Ba nguyên tắc xác định ranh giới state
+## 3. Three Principles for Determining State Boundaries
 
-### 3.1. Ownership: ai chịu trách nhiệm?
+### 3.1. Ownership: who is responsible?
 
-Nhóm sở hữu nên chịu trách nhiệm cho cấu hình, thay đổi, sự cố và quyền truy cập của các resource trong state. Khi nhiều nhóm cùng sửa một state, cần một cơ chế ownership rõ ràng để tránh các thay đổi xung đột.
+The owning team should be responsible for configuration, changes, incidents, and access permissions for the resources in a state. When multiple teams edit the same state, clear ownership mechanisms are needed to avoid conflicting changes.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Nhóm nào chịu trách nhiệm vận hành tài nguyên khi có sự cố?
-- Ai review plan và phê duyệt thay đổi?
-- Ai quản lý credential và quyền ghi state?
-- Có một nhóm khác cần quyền apply độc lập không?
-- Tài nguyên có được chia sẻ cho nhiều consumer không?
+- Which team is responsible for operating the resource during an incident?
+- Who reviews plans and approves changes?
+- Who manages credentials and state write permissions?
+- Does another team require independent apply permissions?
+- Is the resource shared across multiple consumers?
 
-Nếu hai nhóm cần quyền triển khai và phê duyệt độc lập, nên xem xét tách state theo ownership, đồng thời công bố output hoặc contract cho nhóm tiêu thụ.
+If two teams need independent deployment and approval permissions, consider splitting state by ownership while publishing outputs or contracts for consuming teams.
 
-### 3.2. Lifecycle: tài nguyên thay đổi cùng nhau không?
+### 3.2. Lifecycle: do resources change together?
 
-Các resource có vòng đời tương tự thường phù hợp ở cùng state. Ví dụ, một cụm ứng dụng và các resource phụ trợ riêng của cụm có thể được tạo, nâng cấp và hủy cùng nhau.
+Resources with similar lifecycles generally belong in the same state. For example, an application cluster and its dedicated supporting resources can be created, upgraded, and destroyed together.
 
-Ngược lại, một VPC dùng chung có vòng đời dài hơn nhiều ứng dụng chạy bên trong. Nếu mỗi lần triển khai ứng dụng đều phải plan/apply cùng VPC, state có thể tạo coupling không cần thiết.
+Conversely, a shared VPC has a much longer lifecycle than the many applications running inside it. If every application deployment has to plan/apply alongside the VPC, the state introduces unnecessary coupling.
 
-Đánh giá:
+Evaluate:
 
-- Resource được tạo và hủy cùng một đợt hay độc lập?
-- Tần suất thay đổi có tương tự nhau không?
-- Resource có cửa sổ bảo trì hoặc approval khác nhau không?
-- Có cần giữ resource lâu hơn ứng dụng tiêu thụ không?
-- Có một thành phần được dùng chung bởi nhiều hệ thống có vòng đời riêng không?
+- Are resources created and destroyed in the same batch or independently?
+- Are change frequencies similar?
+- Do resources have different maintenance windows or approvals?
+- Does a resource need to outlive the consuming applications?
+- Is a component shared by multiple systems with independent lifecycles?
 
-### 3.3. Blast radius: một thay đổi có thể ảnh hưởng đến đâu?
+### 3.3. Blast radius: how far can a change reach?
 
-Blast radius là phạm vi hệ thống hoặc tài nguyên có thể bị ảnh hưởng nếu thay đổi sai, plan bị hiểu nhầm hoặc thao tác destroy xảy ra ngoài dự kiến.
+Blast radius is the scope of systems or resources that could be impacted by a bad change, a misunderstood plan, or an unintended destroy operation.
 
-Một state gom production network, identity và mọi ứng dụng có thể tạo phạm vi ảnh hưởng lớn. Tách theo domain và ownership giúp giới hạn quyền apply cũng như phạm vi review.
+A single state combining production networking, identity, and all applications creates a huge blast radius. Splitting by domain and ownership limits both apply permissions and review scope.
 
-Đánh giá:
+Evaluate:
 
-- Một lỗi cấu hình có thể làm gián đoạn bao nhiêu dịch vụ?
-- Có tài nguyên nền tảng nào được nhiều hệ thống phụ thuộc không?
-- Một thao tác destroy có thể xóa dữ liệu hoặc kết nối của nhóm khác không?
-- Có thể giới hạn quyền backend và provider theo state không?
-- Có thể yêu cầu approval khác nhau cho các vùng rủi ro cao không?
+- How many services can a single configuration mistake disrupt?
+- Are there foundational resources depended upon by many systems?
+- Could a destroy action wipe out another team's data or connectivity?
+- Can backend and provider permissions be scoped per state?
+- Can different approval levels be required for high-risk areas?
 
-## 4. Các yếu tố bổ sung khi chia state
+## 4. Additional Factors When Splitting State
 
-Ngoài ba nguyên tắc chính, cần xem xét thêm:
+Beyond the three core principles, consider:
 
-| Yếu tố | Dấu hiệu nên tách | Dấu hiệu có thể giữ chung |
+| Factor | Signs to split | Signs to keep together |
 |---|---|---|
-| Quyền truy cập | Nhóm hoặc môi trường cần quyền backend/apply khác nhau | Cùng nhóm, cùng chính sách quyền |
-| Tần suất thay đổi | Một phần thay đổi rất thường xuyên, phần khác ổn định | Các phần thường thay đổi cùng đợt |
-| Vòng đời dữ liệu | Database hoặc storage cần tồn tại độc lập với ứng dụng | Resource có thể tái tạo cùng ứng dụng |
-| Dependency | Consumer có thể dùng contract/output ổn định | Các resource phụ thuộc chặt và cần apply nguyên tử trong một root module |
-| Quy mô state | Plan/refresh chậm, review quá rộng | State vẫn dễ hiểu và thao tác nhanh |
-| Audit/compliance | Cần lịch sử phê duyệt hoặc quyền riêng | Cùng yêu cầu kiểm soát |
-| Nhóm vận hành | Có owner và lịch triển khai riêng | Cùng nhóm chịu trách nhiệm end-to-end |
+| Access permissions | Teams or environments need different backend/apply permissions | Same team, same permission policy |
+| Change frequency | One part changes very frequently while another stays stable | Parts typically change in the same batch |
+| Data lifecycle | Databases or storage must persist independently of applications | Resources can be recreated with the application |
+| Dependencies | Consumers can rely on stable contracts/outputs | Resources are tightly coupled and need atomic apply in one root module |
+| State size | Slow plan/refresh, overly broad reviews | State remains easy to understand and fast to operate |
+| Audit/compliance | Separate approval history or permissions required | Same control requirements |
+| Operations team | Separate owners and deployment schedules | Same team holds end-to-end responsibility |
 
-Không nên tách chỉ vì state có nhiều resource hoặc file HCL. Một state lớn nhưng có ownership rõ và các resource luôn thay đổi cùng nhau có thể vẫn phù hợp. Ngược lại, một state nhỏ nhưng chứa tài nguyên của hai nhóm có quyền apply độc lập có thể cần tách.
+Do not split merely because a state has many resources or HCL files. A large state with clear ownership where resources always change together can still be appropriate. Conversely, a small state containing resources belonging to two teams with independent apply rights may need to be split.
 
-## 5. Dấu hiệu state quá lớn hoặc quá nhỏ
+## 5. Signs That State Is Too Large or Too Small
 
-### 5.1. State quá lớn
+### 5.1. State is too large
 
-Các dấu hiệu:
+Symptoms:
 
-- Plan đọc và refresh quá nhiều resource cho một thay đổi nhỏ.
-- Nhiều nhóm phải phối hợp lịch apply dù thay đổi không liên quan.
-- Một state lock làm các pipeline độc lập phải chờ nhau.
-- Reviewer phải đọc một plan rất rộng và khó tập trung vào thay đổi quan trọng.
-- Quyền ghi state quá rộng so với trách nhiệm của từng nhóm.
-- Resource có vòng đời khác nhau bị triển khai hoặc xóa cùng nhau.
+- Plans read and refresh far too many resources for a minor change.
+- Multiple teams must coordinate apply schedules even for unrelated changes.
+- A single state lock forces independent pipelines to wait on each other.
+- Reviewers must inspect a sprawling plan and struggle to focus on critical changes.
+- State write permissions are overly broad relative to each team's responsibilities.
+- Resources with different lifecycles are deployed or deleted together.
 
-Khi gặp các dấu hiệu này, phân tích domain và dependency để tìm nhóm resource có thể tách độc lập.
+When encountering these signs, analyze domains and dependencies to identify resource groups that can be separated cleanly.
 
-### 5.2. State quá nhỏ hoặc bị chia quá mức
+### 5.2. State is too small or over-fragmented
 
-Các dấu hiệu:
+Symptoms:
 
-- Nhiều state phải được apply theo một chuỗi cố định cho thay đổi nhỏ.
-- Consumer phải đọc nhiều state khác nhau để lấy một cấu hình đơn giản.
-- Các output liên state thay đổi thường xuyên và gây cập nhật dây chuyền.
-- Nhóm phải duy trì quá nhiều backend key, pipeline, quyền và tài liệu.
-- Một thay đổi logic cần đồng bộ nhiều pull request hoặc nhiều repo.
+- Multiple states must be applied in a fixed sequence for a minor change.
+- Consumers must read many different states just to obtain a simple configuration.
+- Cross-state outputs change frequently, triggering cascading updates.
+- Teams must maintain too many backend keys, pipelines, permissions, and docs.
+- A single logical change requires coordinating multiple pull requests or repositories.
 
-Chia state quá mức có thể làm giảm khả năng quản lý dependency và tăng độ phức tạp điều phối. Hãy gom lại khi các resource có cùng owner, lifecycle và cần thay đổi nhất quán.
+Over-fragmenting state can weaken dependency management and increase coordination complexity. Re-consolidate when resources share an owner and lifecycle and must change atomically.
 
-### 5.3. Mục tiêu là độc lập vận hành
+### 5.3. The goal is operational independence
 
-Một state boundary tốt cho phép nhóm sở hữu tạo plan, review, apply và xử lý sự cố trong phạm vi rõ ràng. Các state khác chỉ phụ thuộc vào thông tin được công bố, không cần truy cập hoặc sửa trực tiếp binding nội bộ.
+A good state boundary lets the owning team plan, review, apply, and respond to incidents within a clear scope. Other states depend only on published information without needing direct access to or edits on internal bindings.
 
-## 6. Ví dụ thiết kế state boundary
+## 6. Examples of State Boundary Design
 
-### 6.1. Chia theo domain nền tảng và ứng dụng
+### 6.1. Splitting by platform and application domains
 
-Giả sử một tổ chức vận hành VPC dùng chung, database đơn hàng và nhiều ứng dụng:
+Suppose an organization operates a shared VPC, an orders database, and multiple applications:
 
 ```text
 Terraform root modules / states
@@ -175,11 +175,11 @@ orders-application
   - Application security group
 ```
 
-`platform-network` sở hữu VPC và subnet. `orders-application` không khai báo lại resource để quản lý VPC; nó nhận VPC/subnet IDs từ contract do platform công bố. Database có thể ở state riêng nếu nhóm dữ liệu cần lifecycle, backup và quyền truy cập độc lập.
+`platform-network` owns the VPC and subnets. `orders-application` does not redeclare resources to manage the VPC; it receives VPC/subnet IDs from the contract published by platform. The database can sit in its own state if the data team needs an independent lifecycle, backups, and access controls.
 
-### 6.2. Chia theo môi trường và quyền
+### 6.2. Splitting by environment and permissions
 
-Với dev và prod, có thể tổ chức:
+For dev and prod, you can organize:
 
 ```text
 environments/
@@ -191,27 +191,27 @@ environments/
     root module -> state prod
 ```
 
-Nếu production cần credential, backend access và approval riêng, root module và pipeline riêng thường dễ kiểm soát hơn việc chỉ dùng workspace khác trong cùng một root module.
+If production requires separate credentials, backend access, and approvals, separate root modules and pipelines are usually easier to govern than just using different workspaces in the same root module.
 
-### 6.3. Không tách resource có dependency chặt chỉ vì tên khác
+### 6.3. Do not split tightly coupled resources just because their types differ
 
-Một application service và security group của chính nó có thể cùng lifecycle và cùng owner. Tách chúng ra hai state chỉ vì thuộc hai loại resource khác nhau có thể tạo dependency liên state không cần thiết.
+An application service and its own security group can share the same lifecycle and owner. Splitting them into two states purely because they are different resource types introduces unnecessary cross-state dependencies.
 
-Ngược lại, shared network được nhiều ứng dụng dùng và có lifecycle riêng thường nên là state nền tảng độc lập.
+Conversely, a shared network used by multiple applications with its own lifecycle usually belongs in an independent foundational state.
 
-## 7. Phân biệt root module, backend và workspace
+## 7. Distinguishing Root Module, Backend, and Workspace
 
 ### 7.1. Root module
 
-Root module là thư mục cấu hình mà Terraform chạy lệnh. Nó xác định module graph, provider requirements, backend configuration và variables cho một lần triển khai.
+A root module is the configuration directory where Terraform commands execute. It defines the module graph, provider requirements, backend configuration, and variables for a deployment.
 
-Các thư mục root module khác nhau có thể dùng chung reusable modules nhưng có backend/state riêng.
+Different root module directories can share reusable modules while maintaining separate backends/states.
 
 ### 7.2. Backend
 
-Backend xác định nơi và cách Terraform lưu state, có thể cung cấp locking và cơ chế xác thực riêng. Dùng backend key hoặc storage boundary khác nhau để tách state của các root module.
+A backend determines where and how Terraform stores state and may provide locking and its own authentication mechanism. Use distinct backend keys or storage boundaries to separate root module states.
 
-Ví dụ S3 backend:
+Example S3 backend:
 
 ```hcl
 terraform {
@@ -224,49 +224,49 @@ terraform {
 }
 ```
 
-Root module ứng dụng có thể dùng key khác như `applications/orders/terraform.tfstate`. Cần bảo đảm mỗi state có key hoặc workspace mapping riêng và quyền truy cập đúng owner.
+An application root module can use another key such as `applications/orders/terraform.tfstate`. Ensure each state has a unique key or workspace mapping and access permissions matching its owner.
 
-Backend configuration có quy tắc riêng về interpolation; không giả định có thể dùng `terraform.workspace` trực tiếp trong mọi backend argument. Nếu cần giá trị khác nhau, dùng backend config theo môi trường hoặc root module riêng.
+Backend configuration has specific rules around interpolation; do not assume `terraform.workspace` can be used directly in every backend argument. When distinct values are needed, use per-environment backend configs or separate root modules.
 
 ### 7.3. CLI workspace
 
-CLI workspace tạo nhiều state từ cùng một root module và backend. Các workspace dùng chung source HCL và provider configuration; chọn workspace không tự tách credentials hoặc quyền truy cập.
+CLI workspaces create multiple states from the same root module and backend. Workspaces share HCL source and provider configuration; selecting a workspace does not automatically separate credentials or access permissions.
 
-Workspace phù hợp với nhiều bản sao tương tự có cùng mô hình vận hành. Nếu các môi trường cần ownership, credential, backend permissions hoặc lifecycle khác nhau, cân nhắc root module/backend riêng.
+Workspaces suit similar replicas sharing the same operational model. If environments require different ownership, credentials, backend permissions, or lifecycles, consider separate root modules/backends.
 
-### 7.4. Bảng so sánh
+### 7.4. Comparison table
 
-| Khái niệm | Vai trò | Tạo ranh giới gì? |
+| Concept | Role | What boundary does it create? |
 |---|---|---|
-| Root module | Đơn vị cấu hình và triển khai | Module graph và phạm vi cấu hình |
-| Backend key/state | Lưu trữ state | State snapshot và quyền backend tùy policy |
-| CLI workspace | Nhiều state trong cùng root module | State instance riêng, dùng chung cấu hình |
-| Cloud account/project | Phạm vi quản trị nền tảng | Identity, policy và tài nguyên theo nền tảng |
+| Root module | Configuration and deployment unit | Module graph and configuration scope |
+| Backend key/state | State storage | State snapshot and backend permissions per policy |
+| CLI workspace | Multiple states in the same root module | Separate state instances sharing configuration |
+| Cloud account/project | Platform governance scope | Identity, policies, and resources on the platform |
 
-Không dùng workspace như thay thế cho backend hoặc IAM boundary khi cần cách ly bảo mật.
+Do not use workspaces as a substitute for backend or IAM boundaries when security isolation is required.
 
-## 8. Thiết kế dependency giữa các state
+## 8. Designing Dependencies Between States
 
-### 8.1. Dependency graph không trải qua state boundary
+### 8.1. Dependency graphs do not cross state boundaries
 
-Terraform xây dựng dependency graph trong một lần chạy root module. Nó không tự tạo một graph thống nhất qua nhiều backend state độc lập.
+Terraform builds a dependency graph within a single root module run. It does not automatically construct a unified graph across multiple independent backend states.
 
-Ví dụ `orders-application` phụ thuộc VPC do `platform-network` quản lý. Terraform không tự biết cần apply `platform-network` trước mỗi lần apply `orders-application` chỉ vì hai state có quan hệ logic.
+For example, `orders-application` depends on the VPC managed by `platform-network`. Terraform does not automatically know to apply `platform-network` before every apply of `orders-application` merely because the two states have a logical relationship.
 
-Nhóm cần định nghĩa contract, thứ tự triển khai và cơ chế điều phối giữa các state.
+Teams must define contracts, deployment order, and orchestration across states.
 
-### 8.2. Chia sẻ qua output
+### 8.2. Sharing via outputs
 
-Root module có thể công bố các giá trị cần thiết:
+A root module can publish necessary values:
 
 ```hcl
 output "vpc_id" {
-  description = "ID VPC dùng chung"
+  description = "Shared VPC ID"
   value       = aws_vpc.shared.id
 }
 
 output "private_subnet_ids" {
-  description = "Map subnet ID theo tên logic"
+  description = "Map of subnet IDs by logical name"
   value = {
     for name, subnet in aws_subnet.private :
     name => subnet.id
@@ -274,11 +274,11 @@ output "private_subnet_ids" {
 }
 ```
 
-Output nên là contract nhỏ, ổn định và có mô tả. Tránh buộc consumer phụ thuộc vào toàn bộ resource object hoặc chi tiết triển khai nội bộ.
+Outputs should be small, stable, well-documented contracts. Avoid forcing consumers to depend on entire resource objects or internal implementation details.
 
-### 8.3. Dùng `terraform_remote_state` có cân nhắc
+### 8.3. Using `terraform_remote_state` thoughtfully
 
-Consumer có thể đọc root outputs của state khác bằng data source `terraform_remote_state`:
+A consumer can read root outputs of another state using the `terraform_remote_state` data source:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -297,17 +297,17 @@ resource "aws_security_group" "application" {
 }
 ```
 
-`terraform_remote_state` chỉ đưa root outputs vào biểu thức Terraform, nhưng quyền truy cập backend có thể cho phép đọc toàn bộ state snapshot. State có thể chứa thuộc tính nhạy cảm; không coi việc chỉ truy cập output là một ranh giới bảo mật đầy đủ.
+`terraform_remote_state` only exposes root outputs in Terraform expressions, yet backend permissions may grant read access to the entire state snapshot. State can contain sensitive attributes; do not treat output-only consumption as a complete security boundary.
 
-Nếu consumer chỉ cần vài giá trị công khai, cân nhắc xuất chúng vào Parameter Store, service registry, DNS, hệ thống cấu hình hoặc một API contract có quyền truy cập giới hạn.
+If consumers only need a few public values, consider publishing them to Parameter Store, a service registry, DNS, a configuration system, or an API contract with restricted access.
 
-### 8.4. Data source đọc tài nguyên nền tảng
+### 8.4. Data sources reading platform resources
 
-Khi provider có data source phù hợp, consumer có thể tra cứu đối tượng theo ID hoặc thuộc tính ổn định:
+When a provider offers a suitable data source, consumers can look up objects by ID or stable attributes:
 
 ```hcl
 variable "vpc_id" {
-  description = "VPC ID do platform team công bố"
+  description = "VPC ID published by the platform team"
   type        = string
 }
 
@@ -322,58 +322,58 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Data source đọc đối tượng nhưng không sở hữu vòng đời của nó. Consumer vẫn cần một nguồn đáng tin cậy để nhận ID và cần provider permission để đọc đối tượng.
+Data sources read objects without owning their lifecycle. Consumers still need a trusted source for the ID and provider permissions to read the object.
 
-### 8.5. Tránh dependency vòng
+### 8.5. Avoiding circular dependencies
 
-Không để state A cần output của state B trong khi state B lại cần output của state A. Dependency vòng khiến không thể xác định thứ tự triển khai và thường chỉ ra ranh giới domain chưa hợp lý.
+Never let state A require outputs from state B while state B requires outputs from state A. Circular dependencies make linear deployment ordering impossible and usually indicate poorly placed domain boundaries.
 
-Có thể giải quyết bằng cách:
+This can be resolved by:
 
-- Tách một contract nền tảng độc lập làm nguồn dữ liệu chung.
-- Chuyển một nhóm resource phụ thuộc chặt về cùng root module/state.
-- Định nghĩa input/output theo một hướng rõ ràng.
-- Dùng một registry hoặc service discovery độc lập để công bố thông tin cần thiết.
+- Extracting an independent foundational contract as a shared source of truth.
+- Moving tightly coupled resources back into the same root module/state.
+- Defining inputs/outputs in one clear direction.
+- Using an independent registry or service discovery to publish required information.
 
-## 9. Điều phối thay đổi qua nhiều state
+## 9. Coordinating Changes Across Multiple States
 
-### 9.1. Thứ tự triển khai
+### 9.1. Deployment ordering
 
-Khi một thay đổi cần cập nhật nhiều state, pipeline hoặc quy trình vận hành phải xác định thứ tự. Ví dụ:
+When a change requires updating multiple states, pipelines or operational procedures must specify the order. For example:
 
-1. Triển khai thay đổi network và công bố output mới.
-2. Xác minh contract network đã sẵn sàng.
-3. Cập nhật ứng dụng để sử dụng output mới.
-4. Xác minh traffic và health checks.
-5. Chỉ sau khi consumer chuyển đổi, mới loại bỏ cấu hình network cũ.
+1. Deploy the network change and publish new outputs.
+2. Verify the network contract is ready.
+3. Update the application to use the new outputs.
+4. Verify traffic and health checks.
+5. Only after consumers have switched over, remove the old network configuration.
 
-Đây là quy trình nhiều bước; Terraform không cung cấp một transaction atomic xuyên nhiều state độc lập.
+This is a multi-step workflow; Terraform does not provide an atomic transaction across independent states.
 
-### 9.2. State lock chỉ bảo vệ một state
+### 9.2. State locks protect only one state
 
-Backend locking ngăn các thao tác ghi đồng thời lên cùng state nếu backend hỗ trợ. Lock của state network không khóa state application. Vì vậy, hai pipeline vẫn có thể chạy song song và nhìn thấy các phiên bản contract khác nhau.
+Backend locking prevents concurrent writes to the same state when supported by the backend. A lock on the network state does not lock the application state. Thus, two pipelines can still run in parallel and observe different contract versions.
 
-Với thay đổi liên state, dùng CI concurrency group, deployment orchestration hoặc change window để điều phối. Ghi nhận phiên bản output/contract mà mỗi consumer sử dụng.
+For cross-state changes, use CI concurrency groups, deployment orchestration, or change windows to coordinate. Track which output/contract version each consumer uses.
 
-### 9.3. Version hóa contract
+### 9.3. Versioning contracts
 
-Khi output là interface giữa các state, thay đổi hoặc xóa output có thể phá vỡ consumer. Trước khi thay đổi:
+When outputs act as interfaces between states, renaming or removing an output can break consumers. Before changing:
 
-- Tìm tất cả consumer đang dùng output.
-- Công bố output mới trong khi vẫn giữ output cũ trong giai đoạn chuyển tiếp nếu cần.
-- Cập nhật consumer theo thứ tự.
-- Xác nhận không còn consumer dùng contract cũ.
-- Sau đó mới loại bỏ output cũ theo quy trình versioning.
+- Identify all consumers using the output.
+- Publish the new output while keeping the old output during a transition period if needed.
+- Update consumers in order.
+- Confirm no consumers remain on the old contract.
+- Only then remove the old output following a versioning process.
 
-Không thay đổi output dùng chung mà không biết nhóm consumer nào sẽ bị ảnh hưởng.
+Never alter a shared output without knowing which consuming teams will be impacted.
 
-## 10. Quy trình tách state hiện có
+## 10. Procedure for Splitting an Existing State
 
-Tách state là một migration có tác động tới binding. Không chỉ di chuyển file HCL rồi chạy plan; nếu binding không được chuyển đúng, Terraform có thể đề xuất tạo resource mới hoặc destroy đối tượng đang chạy.
+Splitting state is a migration that affects bindings. Do not simply move HCL files and run plan; if bindings are not transferred properly, Terraform may propose creating new resources or destroying live objects.
 
-### 10.1. Lập bản đồ state hiện tại
+### 10.1. Map the current state
 
-Trước tiên, liệt kê resource address và nhóm chúng theo owner, lifecycle, dependency và blast radius:
+First, list resource addresses and group them by owner, lifecycle, dependencies, and blast radius:
 
 ```bash
 terraform workspace show
@@ -381,35 +381,35 @@ terraform state list
 terraform state show aws_vpc.shared
 ```
 
-Ghi nhận remote ID, provider/account/region, module address và các resource phụ thuộc. Xác định resource nào chuyển sang state mới, resource nào tiếp tục ở state cũ và những output nào cần công bố.
+Record remote IDs, provider/account/region, module addresses, and dependent resources. Determine which resources move to the new state, which stay in the old state, and which outputs must be published.
 
-### 10.2. Thiết kế state đích trước
+### 10.2. Design the target state first
 
-Chuẩn bị root module mới với:
+Prepare the new root module with:
 
-- Backend và workspace/key riêng.
-- Provider requirements và identity phù hợp.
-- Resource blocks mô tả các đối tượng sẽ nhận ownership.
-- Input variables và outputs cần thiết.
-- Tài liệu về owner, quyền và thứ tự triển khai.
+- Separate backend and workspace/key.
+- Appropriate provider requirements and identity.
+- Resource blocks describing the objects whose ownership is transferring.
+- Necessary input variables and outputs.
+- Documentation of owner, permissions, and deployment order.
 
-Chạy `terraform init` cho state đích và validate cấu hình. Chưa apply tạo mới tài nguyên trong giai đoạn chuẩn bị import.
+Run `terraform init` for the target state and validate the configuration. Do not apply to create new resources while preparing for import.
 
-### 10.3. Đóng băng thay đổi
+### 10.3. Freeze changes
 
-Trước khi chuyển binding:
+Before moving bindings:
 
-1. Thông báo cửa sổ migration cho các nhóm liên quan.
-2. Tạm dừng CI plan/apply và thao tác state ở cả nguồn lẫn đích.
-3. Xác nhận không có apply đang chạy.
-4. Xác nhận backend, workspace, provider identity và remote IDs.
-5. Backup state nguồn và state đích theo cơ chế an toàn.
+1. Announce the migration window to relevant teams.
+2. Pause CI plan/apply and state operations on both source and target.
+3. Confirm no apply is currently running.
+4. Confirm backend, workspace, provider identity, and remote IDs.
+5. Back up both source and target states safely.
 
-Không dựa vào việc state lock tồn tại để thay thế cửa sổ migration; lock của hai state độc lập không phải một transaction chung.
+Do not rely on state locks as a substitute for a migration window; locks on two independent states do not form a shared transaction.
 
-### 10.4. Loại binding khỏi state nguồn mà không destroy
+### 10.4. Remove bindings from the source state without destroying
 
-Có thể dùng `removed` block với `lifecycle { destroy = false }` để Terraform bỏ quản lý resource khỏi state mà giữ đối tượng thật. `removed` block hỗ trợ từ Terraform 1.7 trở lên.
+You can use a `removed` block with `lifecycle { destroy = false }` so Terraform stops managing a resource from state while keeping the real object. `removed` blocks are supported starting in Terraform 1.7.
 
 ```hcl
 removed {
@@ -421,17 +421,17 @@ removed {
 }
 ```
 
-Review plan ở state nguồn và xác nhận hành động là quên binding, không destroy VPC. Apply thay đổi nguồn trong cửa sổ migration đã đóng băng.
+Review the plan in the source state and confirm the action is forgetting the binding rather than destroying the VPC. Apply the source change during the frozen migration window.
 
-Với quy trình hoặc phiên bản Terraform không dùng `removed` block, có thể dùng `terraform state rm` sau khi xác minh địa chỉ và backup. Lệnh này xóa binding khỏi state hiện tại nhưng không xóa đối tượng trên nền tảng.
+For workflows or Terraform versions without `removed` blocks, `terraform state rm` can be used after verifying addresses and taking backups. This command removes the binding from the current state without deleting the object on the platform.
 
-Không chỉ xóa resource block rồi apply: nếu không có `removed` block hoặc state operation phù hợp, Terraform thường đề xuất destroy.
+Never simply delete a resource block and run apply: without a `removed` block or appropriate state operation, Terraform normally proposes destroying it.
 
-### 10.5. Import vào state đích
+### 10.5. Import into the target state
 
-Khai báo resource block tương ứng trong root module mới và import đối tượng vào địa chỉ đích.
+Declare the corresponding resource block in the new root module and import the object into the target address.
 
-Có thể dùng import block:
+You can use an import block:
 
 ```hcl
 import {
@@ -440,26 +440,26 @@ import {
 }
 ```
 
-Hoặc dùng CLI:
+Or use the CLI:
 
 ```bash
 terraform import aws_vpc.shared vpc-0123456789abcdef0
 ```
 
-Định dạng ID phụ thuộc resource/provider. Kiểm tra tài liệu import của resource cụ thể. Sau import, chạy plan để so sánh cấu hình với đối tượng thật; điều chỉnh HCL nếu plan đề xuất update hoặc replacement ngoài dự kiến.
+ID formats depend on the resource and provider. Check the import documentation for the specific resource. After importing, run plan to compare configuration against the real object; adjust HCL if the plan proposes unexpected updates or replacements.
 
-### 10.6. Xác minh cả hai state
+### 10.6. Verify both states
 
-Ở state nguồn:
+In the source state:
 
 ```bash
 terraform state list
 terraform plan
 ```
 
-Xác nhận resource đã chuyển không còn binding và plan không đề xuất tạo lại hoặc destroy đối tượng đó.
+Confirm the moved resource no longer has a binding and the plan does not propose recreating or destroying it.
 
-Ở state đích:
+In the target state:
 
 ```bash
 terraform state list
@@ -467,19 +467,19 @@ terraform state show aws_vpc.shared
 terraform plan
 ```
 
-Xác nhận remote ID chính xác và plan không đề xuất create/replacement ngoài dự kiến. Sau khi hai bên đạt, cập nhật output/contract, mở lại pipeline và thông báo ownership mới.
+Confirm the remote ID is exact and the plan does not propose unexpected creations or replacements. Once both sides pass, update outputs/contracts, re-enable pipelines, and announce the new ownership.
 
-### 10.7. Xử lý khi migration thất bại
+### 10.7. Handling migration failures
 
-Nếu state nguồn đã bỏ binding nhưng import đích thất bại, giữ nguyên cửa sổ đóng băng. Xác nhận state đích chưa có binding trùng, rồi import lại vào state nguồn hoặc thực hiện kế hoạch phục hồi đã được phê duyệt.
+If the source state has dropped the binding but target import fails, keep the freeze window active. Verify the target state has no duplicate binding, then either re-import into the source state or execute an approved recovery plan.
 
-Không ghi đè state JSON thủ công và không khôi phục toàn bộ snapshot cũ nếu state có thể đã nhận thay đổi khác. Mọi thao tác phục hồi phải xác định chính xác backend/workspace và remote ID.
+Never manually overwrite state JSON or blindly restore an old full snapshot if the state may have received other changes. Every recovery step must verify the exact backend/workspace and remote IDs.
 
-## 11. Chọn đúng công cụ migration
+## 11. Choosing the Right Migration Tool
 
 ### 11.1. `moved` block
 
-`moved` block dùng khi địa chỉ resource thay đổi trong cùng state, ví dụ đổi tên resource hoặc chuyển resource vào child module. Nó giúp Terraform nhận ra binding cũ và địa chỉ mới trong cùng state.
+The `moved` block is used when a resource address changes within the same state, such as renaming a resource or moving it into a child module. It helps Terraform map the old binding to the new address in the same state.
 
 ```hcl
 moved {
@@ -488,11 +488,11 @@ moved {
 }
 ```
 
-Không dùng `moved` block như cơ chế chuyển binding giữa hai backend/state độc lập.
+Do not use `moved` blocks as a mechanism to transfer bindings between two independent backends/states.
 
 ### 11.2. `terraform state mv`
 
-`terraform state mv` chuyển binding từ địa chỉ cũ sang địa chỉ mới trong state context mà lệnh đang thao tác. Nó phù hợp cho refactor địa chỉ trong cùng state.
+`terraform state mv` moves a binding from an old address to a new address within the active state context. It is suited for address refactoring within the same state.
 
 ```bash
 terraform state mv \
@@ -500,116 +500,116 @@ terraform state mv \
   aws_instance.application
 ```
 
-Khi cần chuyển resource giữa các state/backend độc lập, không giả định lệnh này tự phối hợp hai remote state như một transaction. Dùng quy trình bàn giao source/target có backup, bỏ binding nguồn và import đích theo thứ tự.
+When moving resources between independent states/backends, do not assume this command coordinates two remote states as a single transaction. Use a source/target handoff workflow with backups, removing source bindings and importing into target in order.
 
 ### 11.3. `terraform init -migrate-state`
 
-`terraform init -migrate-state` hỗ trợ di chuyển state khi thay đổi backend configuration, ví dụ chuyển nơi lưu state của một root module. Nó không tự phân một state chứa nhiều resource thành nhiều state theo ownership.
+`terraform init -migrate-state` helps move state when changing backend configuration—for instance, relocating where a root module's state is stored. It does not automatically split a multi-resource state into multiple states by ownership.
 
 ```bash
 terraform init -migrate-state
 ```
 
-Khi mục tiêu là tách resource groups thành các state độc lập, cần xác định root module đích và chuyển binding của từng nhóm theo quy trình migration riêng.
+When the goal is splitting resource groups into independent states, identify target root modules and transfer each group's bindings through a separate migration procedure.
 
-### 11.4. Bảng chọn công cụ
+### 11.4. Tool selection table
 
-| Mục tiêu | Cách làm thường phù hợp |
+| Goal | Typical appropriate approach |
 |---|---|
-| Đổi resource address trong cùng state | `moved` block hoặc `terraform state mv` |
-| Chuyển một đối tượng chưa được quản lý vào state | Import block hoặc `terraform import` |
-| Bỏ quản lý mà giữ đối tượng thật | `removed` block với `destroy = false` hoặc `terraform state rm` |
-| Chuyển một nhóm resource sang root module/state khác | Bàn giao state nguồn/đích: remove binding nguồn rồi import đích |
-| Chuyển nơi lưu state của cùng root module | `terraform init -migrate-state` theo backend migration |
+| Change resource address within the same state | `moved` block or `terraform state mv` |
+| Bring an unmanaged object into state | Import block or `terraform import` |
+| Stop managing while keeping the real object | `removed` block with `destroy = false` or `terraform state rm` |
+| Move a group of resources to another root module/state | Source/target state handoff: remove source binding then import into target |
+| Relocate state storage for the same root module | `terraform init -migrate-state` per backend migration |
 
-## 12. Những rủi ro khi chia state
+## 12. Risks When Splitting State
 
-| Rủi ro | Vì sao xảy ra | Cách giảm thiểu |
+| Risk | Why it happens | Mitigation |
 |---|---|---|
-| Hai state cùng sở hữu một resource | Import đích trước khi bỏ binding nguồn | Freeze apply, remove nguồn rồi import đích theo trình tự |
-| Resource bị destroy ngoài ý muốn | Xóa block khỏi source mà không remove binding an toàn | Dùng removed block hoặc state rm sau backup |
-| Consumer đọc output không còn tồn tại | Contract thay đổi trước khi consumer migration | Giữ output cũ trong giai đoạn chuyển tiếp |
-| Apply sai thứ tự | Dependency graph không trải qua state boundary | Điều phối pipeline và công bố contract rõ ràng |
-| State lock không ngăn được thay đổi chéo | Lock chỉ bảo vệ từng state | CI concurrency và change window cho migration |
-| State quá nhỏ | Chia resource có lifecycle và owner giống nhau | Đánh giá lại dependency và gộp khi hợp lý |
-| State quá rộng | Nhiều owner và blast radius lớn | Tách theo domain, quyền và vòng đời |
-| Lộ dữ liệu qua remote state | Quyền đọc backend có thể mở toàn bộ state | Công bố dữ liệu tối thiểu qua interface khác |
-| Drift trong giai đoạn migration | Có thao tác ngoài Terraform trong lúc chuyển | Freeze thay đổi và xác minh remote IDs trước/sau |
+| Two states own the same resource | Importing into target before removing source binding | Freeze applies, remove source then import target sequentially |
+| Resource unintentionally destroyed | Deleting block from source without safely removing binding | Use `removed` block or `state rm` after backup |
+| Consumers read a removed output | Contract changed before consumer migration | Keep old output during transition period |
+| Applying out of order | Dependency graph does not cross state boundaries | Coordinate pipelines and publish clear contracts |
+| State lock does not block cross-state edits | Locks protect only individual states | CI concurrency and change windows for migrations |
+| State too small | Splitting resources sharing the same lifecycle and owner | Re-evaluate dependencies and merge where sensible |
+| State too broad | Multiple owners and large blast radius | Split by domain, permissions, and lifecycle |
+| Data exposure via remote state | Backend read access may expose the entire state | Publish minimal data through another interface |
+| Drift during migration | Out-of-band changes during transfer | Freeze changes and verify remote IDs before/after |
 
-## 13. Quản trị state sau khi chia
+## 13. Governing State After Splitting
 
-Mỗi state nên có tài liệu tối thiểu:
+Each state should have minimum documentation:
 
-- Tên root module và backend key/workspace.
-- Nhóm owner và người phê duyệt.
-- Phạm vi tài nguyên được quản lý.
-- Provider identity và quyền backend cần thiết.
-- Input/output contract được công bố cho consumer.
-- Các state phụ thuộc và thứ tự triển khai.
-- Quy trình backup, locking, migration và khôi phục.
-- Quy trình decommission state và bàn giao ownership.
+- Root module name and backend key/workspace.
+- Owning team and approvers.
+- Scope of managed resources.
+- Required provider identity and backend permissions.
+- Input/output contracts published for consumers.
+- Dependent states and deployment ordering.
+- Backup, locking, migration, and recovery procedures.
+- State decommissioning and ownership handoff procedures.
 
-Có thể duy trì một catalog state ở cấp tổ chức để nhóm tìm owner, backend và dependency. Catalog cần được cập nhật cùng pull request khi thêm hoặc tách state.
+An organization-level state catalog can help teams look up owners, backends, and dependencies. Update the catalog in the same pull request whenever states are added or split.
 
-Không ghi credential, secret hoặc nội dung state vào tài liệu catalog.
+Never record credentials, secrets, or raw state contents in catalog documentation.
 
-## 14. Ví dụ quyết định: có nên tách shared network?
+## 14. Decision Example: Should the Shared Network Be Split?
 
-Giả sử một state hiện quản lý VPC, subnet, route table, security groups của ba ứng dụng và các load balancer. Network team muốn triển khai thay đổi route độc lập; application teams thường xuyên cập nhật service và security rules.
+Suppose a single state currently manages a VPC, subnets, route tables, security groups for three applications, and load balancers. The network team wants to deploy routing changes independently; application teams frequently update services and security rules.
 
-Phân tích:
+Analysis:
 
-- VPC, subnet và route table có owner là network team.
-- Network có lifecycle dài và tần suất thay đổi thấp hơn ứng dụng.
-- Thay đổi route có blast radius ảnh hưởng nhiều consumer.
-- Application resources có lifecycle và nhịp release riêng.
-- Security group có thể thuộc application nếu rule chỉ phục vụ ứng dụng đó; shared security policy có thể thuộc platform/security team.
+- The VPC, subnets, and route tables are owned by the network team.
+- Networking has a long lifecycle and lower change cadence than applications.
+- Routing changes have a blast radius affecting many consumers.
+- Application resources have their own lifecycles and release cadences.
+- Security groups can belong to an application if rules serve only that application; shared security policies can belong to the platform/security team.
 
-Một thiết kế có thể tách thành `platform-network` và từng `application` state. Network state công bố VPC/subnet IDs. Application state nhận các ID đó làm input hoặc đọc từ một contract được kiểm soát.
+A design can split into `platform-network` and individual `application` states. The network state publishes VPC/subnet IDs. Application states accept those IDs as inputs or read them from a controlled contract.
 
-Khi network team thay đổi subnet, pipeline cần xác minh consumer compatibility và triển khai theo thứ tự. Nếu một subnet chỉ được tạo để phục vụ một ứng dụng và có cùng owner/lifecycle, có thể giữ subnet đó trong application state thay vì đưa mọi network resource vào state dùng chung.
+When the network team modifies subnets, pipelines must verify consumer compatibility and deploy in order. If a subnet is created solely for a single application with the same owner and lifecycle, it can stay in that application's state rather than putting every network resource into a shared state.
 
-## 15. Quy trình review state boundary
+## 15. State Boundary Review Process
 
-1. Liệt kê resource và remote ID đang được state quản lý.
-2. Gắn owner, lifecycle, change cadence, dependency và blast radius cho từng nhóm.
-3. Xác định ai cần quyền đọc/ghi backend và quyền provider.
-4. Nhóm các resource có cùng owner, lifecycle và đơn vị triển khai.
-5. Chọn root module/backend/workspace phù hợp với ranh giới đã xác định.
-6. Xác định output/data contract giữa các state và tránh dependency vòng.
-7. Ước lượng chi phí vận hành: pipeline, lock, approval, catalog và consumer coordination.
-8. Nếu tách state hiện có, lập migration plan với backup, freeze, remove và import.
-9. Chạy plan ở cả source và target, xác nhận không có create/destroy ngoài dự kiến.
-10. Cập nhật ownership catalog và mở lại pipeline sau khi hai bên xác nhận.
+1. List resources and remote IDs currently managed by the state.
+2. Assign owner, lifecycle, change cadence, dependencies, and blast radius to each group.
+3. Identify who needs backend read/write permissions and provider permissions.
+4. Group resources that share owner, lifecycle, and deployment unit.
+5. Select root modules/backends/workspaces matching the identified boundaries.
+6. Define output/data contracts between states and avoid circular dependencies.
+7. Estimate operational cost: pipelines, locks, approvals, catalog, and consumer coordination.
+8. If splitting existing state, draft a migration plan with backups, freeze, removal, and import.
+9. Run plans on both source and target, confirming no unexpected creates or destroys.
+10. Update the ownership catalog and re-enable pipelines after both sides confirm.
 
-## 16. Checklist trước khi chấp thuận state split
+## 16. Pre-Approval Checklist for State Splits
 
-- [ ] Mỗi resource có owner và state sở hữu có thẩm quyền.
-- [ ] Ranh giới phản ánh lifecycle và tần suất thay đổi.
-- [ ] Blast radius và quyền apply được giới hạn phù hợp.
-- [ ] State không bị chia nhỏ đến mức tạo quá nhiều dependency liên state.
-- [ ] Root module, backend key và workspace được phân biệt rõ.
-- [ ] Các consumer dùng output/data contract thay vì khai báo lại resource owner.
-- [ ] Không có dependency vòng giữa các state.
-- [ ] `terraform_remote_state` chỉ được dùng khi quyền truy cập state phù hợp.
-- [ ] Thứ tự triển khai và CI concurrency được xác định.
-- [ ] State source/target được backup và các apply liên quan được đóng băng.
-- [ ] Resource được bỏ khỏi source mà không destroy.
-- [ ] Resource được import vào target đúng remote ID.
-- [ ] Plan ở source và target không có create/destroy ngoài dự kiến.
-- [ ] Ownership, backend và contract được cập nhật trong tài liệu.
+- [ ] Every resource has a single authoritative owner and owning state.
+- [ ] Boundaries reflect lifecycle and change frequency.
+- [ ] Blast radius and apply permissions are appropriately scoped.
+- [ ] State is not fragmented to the point of excessive cross-state dependencies.
+- [ ] Root modules, backend keys, and workspaces are clearly distinguished.
+- [ ] Consumers rely on output/data contracts instead of redeclaring owned resources.
+- [ ] No circular dependencies exist across states.
+- [ ] `terraform_remote_state` is used only when state read permissions are appropriate.
+- [ ] Deployment order and CI concurrency are defined.
+- [ ] Source/target states are backed up and related applies are frozen.
+- [ ] Resources are removed from source without destroying them.
+- [ ] Resources are imported into target with exact remote IDs.
+- [ ] Plans on source and target show no unexpected creates or destroys.
+- [ ] Ownership, backends, and contracts are updated in documentation.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Vì sao state vừa là nơi lưu binding vừa là đơn vị plan/apply?
-2. Ba yếu tố ownership, lifecycle và blast radius giúp xác định state boundary như thế nào?
-3. Dấu hiệu nào cho thấy một state đang quá lớn?
-4. Vì sao chia state quá nhỏ cũng gây khó khăn vận hành?
-5. Khác biệt giữa root module, backend và CLI workspace là gì?
-6. Dependency graph có tự nối qua hai state độc lập không?
-7. `terraform_remote_state` có rủi ro bảo mật nào?
-8. Vì sao state lock không thay thế change window khi migration giữa hai state?
-9. Khi nào dùng `moved` block, import, `removed` block hoặc `terraform init -migrate-state`?
-10. Cần xác minh điều gì ở source và target sau khi tách state?
+1. Why is state both where bindings are stored and the unit of plan/apply?
+2. How do ownership, lifecycle, and blast radius help determine state boundaries?
+3. What signs indicate a state is too large?
+4. Why does splitting state too small also cause operational difficulty?
+5. What is the difference between a root module, a backend, and a CLI workspace?
+6. Does the dependency graph automatically bridge across two independent states?
+7. What security risk does `terraform_remote_state` carry?
+8. Why does state locking not replace a change window when migrating between two states?
+9. When do you use a `moved` block, import, a `removed` block, or `terraform init -migrate-state`?
+10. What must be verified on both source and target after splitting state?
 
-Người học sẵn sàng thiết kế state boundary khi có thể giải thích rõ ai sở hữu từng nhóm tài nguyên, nhóm đó có vòng đời và phạm vi ảnh hưởng ra sao, các state trao đổi dữ liệu bằng contract nào và cách chuyển binding mà không tạo resource trùng hoặc destroy ngoài dự kiến.
+Learners are ready to design state boundaries when they can clearly explain who owns each resource group, what lifecycle and blast radius that group has, what contracts states use to exchange data, and how to transfer bindings without creating duplicate resources or unintended destroys.

@@ -1,74 +1,74 @@
-# Xử lý theo lô, vi lô và luồng sự kiện
+# Batch, micro-batch, and event streaming processing
 
-> **Chương:** Định hướng  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Orientation  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation, using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while addressing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **xử lý theo lô (batch)**, **xử lý vi lô (micro-batch)** và **xử lý luồng sự kiện liên tục (event streaming)** theo dữ liệu đầu vào, cách kích hoạt, độ trễ và cách khôi phục.
-2. Nhận diện các công đoạn chung của một pipeline: đọc dữ liệu, chuẩn hóa, kiểm tra hợp lệ, lọc, loại trùng, biến đổi, join, gom nhóm, tổng hợp và ghi kết quả.
-3. Hiểu tại sao **event time**, **processing time**, cửa sổ thời gian, trạng thái, checkpoint và backpressure ảnh hưởng trực tiếp đến tính đúng đắn.
-4. Chọn mô hình phù hợp với yêu cầu nghiệp vụ; thiết kế các phép kiểm tra khi có bản ghi trùng, đến muộn, lỗi hoặc cần chạy lại.
+1. Explain the differences between **batch processing**, **micro-batch processing**, and **continuous event streaming** in terms of input data, triggering, latency, and recovery.
+2. Identify the common stages of a pipeline: ingestion, normalization, validation, filtering, deduplication, transformation, joining, grouping, aggregation, and writing results.
+3. Understand why **event time**, **processing time**, time windows, state, checkpoints, and backpressure directly affect correctness.
+4. Select a model suited to business requirements; design checks for duplicate, late-arriving, erroneous, or reprocessed records.
 
-## 2. Cùng một bài toán, ba cách xử lý
+## 2. One Problem, Three Processing Approaches
 
-Giả sử hệ thống thanh toán phát sinh sự kiện `PaymentSucceeded`. Báo cáo cần tính **tổng tiền thanh toán thành công của mỗi tài khoản theo từng phút**, dựa trên thời điểm giao dịch thực sự xảy ra.
+Suppose a payment system emits `PaymentSucceeded` events. A report must compute **total successful payment amount per account for each minute**, based on when the transaction actually occurred.
 
-Một chuỗi sự kiện minh họa (thời gian theo UTC):
+An illustrative event sequence (times in UTC):
 
-| Sự kiện | Thời điểm xảy ra (`eventTime`) | Thời điểm hệ thống nhận | Tài khoản | Giá trị (nghìn đồng) | Ghi chú |
+| Event | Occurrence time (`eventTime`) | System ingestion time | Account | Amount (thousands VND) | Notes |
 | --- | --- | --- | --- | ---: | --- |
-| E01 | 10:00:05 | 10:00:06 | A | 100 | Hợp lệ |
-| E02 | 10:00:40 | 10:00:42 | A | 200 | Hợp lệ |
-| E03 | 10:01:10 | 10:01:11 | A | 50 | Hợp lệ |
-| E02 | 10:00:40 | 10:01:13 | A | 200 | Bản gửi lại của E02 |
-| E04 | 10:00:55 | 10:02:15 | A | 80 | Đến muộn |
+| E01 | 10:00:05 | 10:00:06 | A | 100 | Valid |
+| E02 | 10:00:40 | 10:00:42 | A | 200 | Valid |
+| E03 | 10:01:10 | 10:01:11 | A | 50 | Valid |
+| E02 | 10:00:40 | 10:01:13 | A | 200 | Redelivery of E02 |
+| E04 | 10:00:55 | 10:02:15 | A | 80 | Late arrival |
 
-Nếu mỗi `eventId` xác định duy nhất một giao dịch và tất cả bản ghi hợp lệ được tính theo **event time**, kết quả cuối cùng là:
+If each `eventId` uniquely identifies one transaction and all valid records are counted by **event time**, the final result is:
 
-- Tài khoản A, cửa sổ **[10:00, 10:01)**: `100 + 200 + 80 = 380` nghìn đồng.
-- Tài khoản A, cửa sổ **[10:01, 10:02)**: `50` nghìn đồng.
-- Bản gửi lại E02 **không được cộng hai lần**.
+- Account A, window **[10:00, 10:01)**: `100 + 200 + 80 = 380` thousand VND.
+- Account A, window **[10:01, 10:02)**: `50` thousand VND.
+- The resent E02 **is not counted twice**.
 
-Cả ba mô hình đều có thể tạo ra kết quả đó. Khác biệt nằm ở **khi nào** hệ thống có dữ liệu để tính, **khi nào** kết quả được công bố, và **làm thế nào** giữ kết quả đúng khi dữ liệu không đến theo thứ tự.
+All three models can produce this result. The difference lies in **when** the system has data to compute, **when** results are published, and **how** correctness is preserved when data arrives out of order.
 
-Một pipeline nghiệp vụ có thể hình dung như sau:
+A business pipeline can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    S["Dữ liệu đầu vào"] --> N["Đọc và chuẩn hóa"]
-    N --> V["Kiểm tra và lọc"]
-    V --> D["Loại trùng"]
-    D --> J["Join dữ liệu tham chiếu"]
-    J --> A["Gom nhóm và tổng hợp"]
-    A --> O["Ghi kết quả"]
+    S["Input data"] --> N["Read and normalize"]
+    N --> V["Validate and filter"]
+    V --> D["Deduplicate"]
+    D --> J["Join reference data"]
+    J --> A["Group and aggregate"]
+    A --> O["Write results"]
 ~~~
 
-Trình tự trên là **logic** nghiệp vụ. Trên thực tế, một số phép lọc hoặc join có thể được hoán đổi để tối ưu, miễn không làm thay đổi ý nghĩa dữ liệu. Cả batch, micro-batch và streaming đều có thể sử dụng các bước này.
+The order above represents **business logic**. In practice, some filter or join operations may be reordered for optimization, provided data semantics do not change. Batch, micro-batch, and streaming can all use these steps.
 
-## 3. Xử lý theo lô (batch processing)
+## 3. Batch Processing
 
-### 3.1. Nguyên lý
+### 3.1. Principles
 
-Batch xử lý **một tập dữ liệu đã xác định ranh giới**: một tệp CSV, một bảng dữ liệu tại thời điểm chốt sổ, hoặc các giao dịch trong ngày trước một mốc giờ. Job được kích hoạt theo lịch, theo yêu cầu, hoặc khi một bộ dữ liệu đã sẵn sàng.
+Batch processes **a dataset with defined boundaries**: a CSV file, a database table at a cutoff timestamp, or transactions within a day before a cutoff hour. Jobs are triggered on a schedule, on demand, or once a dataset is ready.
 
-Quy trình thường là:
+The typical workflow is:
 
-1. Xác định phạm vi đầu vào: ví dụ giao dịch từ 00:00 đến trước 24:00 ngày D.
-2. Đọc tất cả phân vùng/tệp cần thiết; chuẩn hóa và loại bản ghi lỗi.
-3. Loại trùng theo khóa nghiệp vụ, join dữ liệu tham chiếu nếu cần, sau đó tổng hợp.
-4. Ghi ra bảng/tệp kết quả; ghi nhận phiên bản job, phạm vi và trạng thái hoàn tất.
-5. Nếu phát hiện lỗi hoặc dữ liệu bổ sung, chạy lại phạm vi bị ảnh hưởng (`backfill`).
+1. Define input scope: e.g., transactions from 00:00 to before 24:00 on day D.
+2. Read all required partitions/files; normalize and remove invalid records.
+3. Deduplicate by business key, join reference data if needed, then aggregate.
+4. Write to output tables/files; record job version, scope, and completion status.
+5. If errors or supplemental data are found, rerun the affected scope (`backfill`).
 
-**Ưu điểm:** dễ đối soát với tập đầu vào cố định; thuận tiện chạy lại và tính toán khối lượng lớn theo lịch; thường tận dụng tài nguyên hiệu quả khi không cần kết quả tức thời.
+**Strengths:** easy reconciliation against a fixed input set; convenient to rerun and compute large volumes on schedule; often uses resources efficiently when instant results are unnecessary.
 
-**Giới hạn:** dữ liệu mới có thể phải đợi đến lô tiếp theo; các lô lớn cần đủ bộ nhớ, đĩa và thời gian xử lý; thay đổi dữ liệu sau khi chốt lô đòi hỏi chính sách tính lại.
+**Limitations:** new data may have to wait until the next batch; large batches require sufficient memory, disk, and processing time; data changes after batch cutoff require a recomputation policy.
 
-### 3.2. Ví dụ Java Collections và Stream API
+### 3.2. Java Collections and Stream API Example
 
-Đoạn Java 17 dưới đây mô phỏng một batch gồm năm bản ghi từ bảng trên. Chương trình loại trùng theo `eventId` rồi tính tổng theo tài khoản và phút xảy ra sự kiện.
+The Java 17 snippet below simulates a batch of five records from the table above. The program deduplicates by `eventId` and sums by account and event-occurrence minute.
 
 ~~~java
 import java.time.Instant;
@@ -95,7 +95,7 @@ public class BatchProcessingExample {
             new Payment("E04", "A", Instant.parse("2026-11-29T10:00:55Z"), 80)
         );
 
-        // Ví dụ giả định: cùng eventId nghĩa là cùng một giao dịch.
+        // Example assumption: same eventId means the exact same transaction.
         Map<String, Payment> unique = input.stream()
             .filter(p -> p.amountThousands() > 0)
             .collect(Collectors.toMap(
@@ -126,45 +126,45 @@ public class BatchProcessingExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 A | 2026-11-29T10:00:00Z | 380
 A | 2026-11-29T10:01:00Z | 50
 ~~~
 
-**Các chi tiết cần chú ý:**
+**Important details:**
 
-- `filter` loại giao dịch không thỏa điều kiện; `toMap` dùng khóa `eventId` để loại trùng; `groupingBy` và `summingLong` thực hiện tổng hợp.
-- `Instant.truncatedTo(ChronoUnit.MINUTES)` tạo **cửa sổ cố định một phút theo UTC** cho ví dụ này. Trong thực tế phải quy định rõ múi giờ, ranh giới cửa sổ và kiểu thời gian nghiệp vụ.
-- Mã chỉ dùng bộ nhớ của **một tiến trình Java**, phù hợp để học các thao tác tập hợp. `java.util.stream.Stream` duyệt và biến đổi dữ liệu trong chương trình; tên **Stream API** không đồng nghĩa với một hệ thống event streaming liên tục hoặc phân tán.
-- Khi có hai bản ghi cùng `eventId` nhưng **nội dung khác nhau**, không nên âm thầm giữ bản đầu như ví dụ: phải xác định luật xung đột, kiểm tra hoặc chuyển dữ liệu đi điều tra.
-- Tập đầu vào lớn có thể cần đọc theo phân vùng, thực hiện tổng hợp cục bộ và hợp nhất kết quả bằng công cụ xử lý phân tán hoặc truy vấn dữ liệu phù hợp, thay vì nạp toàn bộ vào `List`.
+- `filter` excludes ineligible transactions; `toMap` uses `eventId` as key to deduplicate; `groupingBy` and `summingLong` perform aggregation.
+- `Instant.truncatedTo(ChronoUnit.MINUTES)` creates **fixed one-minute UTC windows** for this example. In practice, specify the time zone, window boundaries, and business time type clearly.
+- The code uses only **one Java process's memory**, suitable for learning collection operations. `java.util.stream.Stream` iterates over and transforms data within the program; the name **Stream API** does not imply a continuous or distributed event streaming system.
+- When two records have the same `eventId` but **different payloads**, do not silently keep the first one as in the example: define conflict rules, validate, or route the data for investigation.
+- Large input sets may require partitioned reads, local pre-aggregation, and result merging via distributed processing tools or suitable data queries instead of loading everything into a `List`.
 
-## 4. Xử lý vi lô (micro-batch processing)
+## 4. Micro-Batch Processing
 
-### 4.1. Nguyên lý
+### 4.1. Principles
 
-Micro-batch chia dữ liệu đang tiếp tục đến thành **nhiều lô nhỏ liên tiếp**. Mỗi lô có ranh giới rõ ràng, chẳng hạn “tối đa 500 sự kiện hoặc chờ tối đa 2 giây”, rồi được thực thi như một lượt xử lý ngắn.
+Micro-batch splits continuously arriving data into **a series of small consecutive batches**. Each batch has clear bounds, such as "at most 500 events or wait at most 2 seconds", and executes as a short processing pass.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dòng sự kiện đến:
-[E01, E02] ---- [E03, E02 gửi lại] ---- [E04] ---- ...
+Incoming event stream:
+[E01, E02] ---- [E03, E02 resent] ---- [E04] ---- ...
 
-Lô #1         Lô #2                   Lô #3
-đọc -> xử lý  đọc -> xử lý            đọc -> xử lý
-ghi/checkpoint rồi chuyển sang lô tiếp theo
+Batch #1       Batch #2                Batch #3
+read -> proc   read -> proc            read -> proc
+write/checkpoint then move to next batch
 ~~~
 
-Khác với batch định kỳ theo ngày, micro-batch có thể chạy liên tục suốt thời gian dịch vụ hoạt động. Khác với xử lý từng sự kiện, nó **gom nhiều sự kiện thành một đơn vị thực thi** để giảm chi phí lập lịch, trao đổi dữ liệu hoặc ghi xuống hệ thống đích.
+Unlike daily scheduled batch jobs, micro-batch can run continuously while the service is active. Unlike event-by-event processing, it **batches multiple events into a single execution unit** to reduce scheduling overhead, network exchange, or sink write costs.
 
-Độ trễ quan sát được thường gồm: **thời gian chờ gom lô + thời gian xử lý + thời gian ghi**. Mốc 2 giây chỉ là cấu hình gom lô, **không phải cam kết mọi kết quả sẽ có sau đúng 2 giây**: tải lớn, lỗi hoặc backlog vẫn có thể khiến kết quả đến chậm.
+Observed latency typically comprises: **batch collection wait time + processing time + write time**. A 2-second interval is only a batching configuration, **not a guarantee that every result is ready in exactly 2 seconds**: heavy load, errors, or backlog can still delay results.
 
-### 4.2. Checkpoint, offset và tính lặp lại an toàn
+### 4.2. Checkpoints, Offsets, and Safe Idempotency
 
-Một micro-batch thường cần nhớ **đã đọc tới đâu** trong nguồn và **trạng thái tổng hợp tới thời điểm nào**. Sơ đồ mã giả:
+A micro-batch typically needs to remember **how far it has read** in the source and **aggregation state up to that point**. Pseudocode outline:
 
 ~~~text
 while (serviceIsRunning) {
@@ -179,63 +179,63 @@ while (serviceIsRunning) {
 }
 ~~~
 
-Đây là **mã giả mô tả quy trình**, không phải cú pháp Java hoặc API của một framework cụ thể. Thứ tự ghi/commit thực tế phải thiết kế theo khả năng giao dịch của nguồn, nơi lưu trạng thái và đích.
+This is **illustrative pseudocode**, not Java syntax or any specific framework's API. Actual write/commit ordering must be designed around the transactional capabilities of the source, state store, and sink.
 
-Tình huống: hệ thống **ghi kết quả xong nhưng chết trước khi lưu checkpoint**. Khi khởi động lại, lô có thể bị đọc lại. Nếu đích cộng dồn lần nữa một cách mù quáng, tổng tiền sẽ sai. Một thiết kế an toàn có thể dùng **upsert theo khóa ổn định và phiên bản**, cùng checkpoint trạng thái/offset nhất quán; hoặc giao dịch bao trùm các bước nếu hạ tầng hỗ trợ. Chỉ commit offset trước khi ghi thành công cũng nguy hiểm: lỗi sau commit có thể làm mất kết quả.
+Scenario: the system **finishes writing results but crashes before saving the checkpoint**. On restart, the batch may be re-read. If the sink blindly adds again, totals will be wrong. A safe design can use **upserts by stable key and version**, combined with consistent state/offset checkpoints; or a transaction spanning steps if the infrastructure supports it. Committing offsets before a successful write is also risky: a crash after commit can lose results.
 
-**Đừng nhầm hai loại cửa sổ:**
+**Do not confuse two types of windows:**
 
-- **Lô thực thi:** nhóm bản ghi được xử lý trong một lần chạy, ví dụ các bản ghi nhận trong 2 giây.
-- **Cửa sổ nghiệp vụ:** nhóm giao dịch có `eventTime` thuộc [10:00, 10:01), bất kể chúng nằm ở lô thực thi số mấy.
+- **Execution batch:** the group of records processed in one run, e.g., records received within 2 seconds.
+- **Business window:** the group of transactions with `eventTime` in `[10:00, 10:01)`, regardless of which execution batch they arrived in.
 
-Cửa sổ nghiệp vụ có thể **trải qua nhiều micro-batch**. Vì vậy trạng thái tổng hợp thường phải tồn tại qua các lô, cùng cơ chế chờ dữ liệu muộn.
+A business window can **span multiple micro-batches**. Hence aggregation state typically must persist across batches, alongside mechanisms to wait for late data.
 
-### 4.3. Khi nào micro-batch phù hợp?
+### 4.3. When Is Micro-Batch Appropriate?
 
-Micro-batch hữu ích khi hệ thống cần báo cáo được cập nhật vài giây hoặc vài phút một lần, dữ liệu đến liên tục nhưng xử lý theo nhóm thuận tiện hơn, và đích ghi hiệu quả hơn khi ghi nhiều bản ghi cùng lúc. Tuy nhiên, khi một lô luôn xử lý chậm hơn tốc độ dữ liệu mới đến, backlog sẽ tăng; cần điều tiết tải và theo dõi thời gian hoàn thành từng lô.
+Micro-batch is useful when a system needs reports updated every few seconds or minutes, data arrives continuously yet group processing is convenient, and the sink writes batches more efficiently than single records. However, if a batch consistently takes longer to process than the arrival rate of new data, backlog will grow; backpressure and monitoring batch completion times are necessary.
 
-## 5. Xử lý luồng sự kiện liên tục (event streaming)
+## 5. Continuous Event Streaming
 
-### 5.1. Nguyên lý
+### 5.1. Principles
 
-Event streaming tiếp nhận một **dòng dữ liệu có thể không có điểm kết thúc**. Các bộ xử lý duy trì hoạt động và phản ứng với từng sự kiện khi chúng xuất hiện. Chúng có thể lọc, biến đổi, định tuyến, join hoặc cập nhật phép tổng hợp có trạng thái mà không cần đợi chốt một lô theo lịch.
+Event streaming consumes a **potentially unbounded data stream**. Processors stay running and react to each event as it appears. They can filter, transform, route, join, or update stateful aggregations without waiting for a scheduled batch cutoff.
 
-Ví dụ: khi E01 được xử lý, tổng tạm thời của A trong phút 10:00 là 100; nhận E02 thì thành 300; bản E02 gửi lại bị bỏ qua; nhận E04 (dù đến muộn) có thể nâng tổng thành 380, **nếu chính sách thời gian cho phép cập nhật cửa sổ**.
+For example: when E01 is processed, A's provisional total for minute 10:00 is 100; receiving E02 makes it 300; resent E02 is ignored; receiving E04 (even late) can raise the total to 380, **if time policy allows window updates**.
 
-Xử lý liên tục thường phù hợp với cảnh báo gian lận, giám sát hành vi, theo dõi thiết bị và màn hình vận hành gần thời gian thực. Dù xử lý theo sự kiện, độ trễ thực tế còn phụ thuộc mạng, hàng đợi, trạng thái, checkpoint và đích ghi; **event streaming không tự động đảm bảo độ trễ mili giây**.
+Continuous processing often fits fraud alerts, behavioral monitoring, device telemetry, and near-real-time operational dashboards. Despite per-event processing, actual latency still depends on networks, queues, state, checkpoints, and sinks; **event streaming does not automatically guarantee millisecond latency**.
 
-### 5.2. Thời gian sự kiện, thời gian xử lý và watermark
+### 5.2. Event Time, Processing Time, and Watermarks
 
-Ba khái niệm rất dễ bị nhầm:
+Three easily confused concepts:
 
-| Khái niệm | Ý nghĩa | Trong ví dụ E04 |
+| Concept | Meaning | In the E04 example |
 | --- | --- | --- |
-| **Event time** | Thời điểm sự kiện thực sự xảy ra, thường lấy từ dữ liệu nguồn | 10:00:55 |
-| **Processing time** | Thời điểm bộ xử lý nhận/xử lý sự kiện | Khoảng 10:02:15 hoặc muộn hơn |
-| **Watermark** | Mốc thời gian do hệ thống dùng để ước lượng rằng phần lớn sự kiện sớm hơn mốc đó đã đến | Giúp quyết định thời điểm công bố/đóng cửa sổ theo quy tắc |
+| **Event time** | When the event actually occurred, usually from source payload | 10:00:55 |
+| **Processing time** | When the processor receives/processes the event | Around 10:02:15 or later |
+| **Watermark** | Timestamp used by the system to estimate that most events earlier than it have arrived | Helps decide when to publish/close windows per rules |
 
-Nếu nhóm theo processing time, E04 có thể bị tính vào phút 10:02 thay vì 10:00. Điều này không phù hợp với yêu cầu “doanh thu theo phút giao dịch thực sự xảy ra”.
+If grouped by processing time, E04 would be counted in minute 10:02 instead of 10:00. That violates the requirement for "revenue by the minute the transaction actually occurred".
 
-Một **tumbling window** một phút chia thời gian thành các khoảng không chồng lấn:
+A one-minute **tumbling window** partitions time into non-overlapping intervals:
 
 ~~~text
 [10:00:00, 10:01:00) -> E01, E02, E04
 [10:01:00, 10:02:00) -> E03
 ~~~
 
-Dấu `[` nghĩa là lấy đầu khoảng, `)` nghĩa là **không** lấy cuối khoảng. Ngoài cửa sổ cố định, còn có **sliding window** (các cửa sổ chồng lấn) và **session window** (nhóm theo khoảng hoạt động, tách nhau bởi thời gian không có sự kiện).
+The bracket `[` means inclusive start, `)` means **exclusive** end. Besides tumbling windows, there are **sliding windows** (overlapping windows) and **session windows** (grouping activity periods separated by inactivity gaps).
 
-Watermark **không chứng minh chắc chắn** rằng mọi sự kiện cũ đã đến. Nó thể hiện chính sách tiến triển thời gian của hệ thống. Với dữ liệu đến muộn sau thời điểm công bố, cần chọn rõ một trong các cách:
+Watermarks **do not guarantee with certainty** that all older events have arrived. They reflect the system's time-progression policy. For late data arriving after publication, pick one clear approach:
 
-- **Chấp nhận cập nhật/chỉnh sửa kết quả** trong thời gian cho phép đến muộn; nơi nhận phải chấp nhận bản sửa hoặc upsert.
-- **Chốt kết quả và đưa sự kiện quá muộn sang luồng xử lý riêng** để đối soát/backfill.
-- **Bỏ sự kiện quá muộn** nếu được yêu cầu nghiệp vụ cho phép và đã đo được mức ảnh hưởng.
+- **Allow result updates/revisions** within an allowed-lateness window; the sink must accept revisions or upserts.
+- **Finalize results and route overly late events to a separate stream** for reconciliation/backfill.
+- **Drop overly late events** if permitted by business requirements and the impact has been measured.
 
-“Cho phép đến muộn 2 phút” phải được định nghĩa theo cơ chế watermark/retention thực tế; không nên suy ra đơn giản rằng mọi sự kiện có thời gian nhận trễ dưới 2 phút chắc chắn được tính.
+"Allow 2 minutes lateness" must be defined against actual watermark/retention mechanics; do not naively assume every event received within 2 minutes is guaranteed to be counted.
 
-### 5.3. Trạng thái và vòng đời cửa sổ
+### 5.3. State and Window Lifecycle
 
-Tính tổng theo tài khoản mỗi phút đòi hỏi lưu trạng thái tương tự:
+Summing per account per minute requires maintaining state like:
 
 ~~~text
 (accountId = A, windowStart = 10:00) -> sum = 300
@@ -243,7 +243,7 @@ Tính tổng theo tài khoản mỗi phút đòi hỏi lưu trạng thái tươn
 seenEventIds -> {E01, E02, E03, ...}
 ~~~
 
-Bộ xử lý thường thực hiện chu trình logic sau (mã giả):
+A processor typically executes this logical cycle (pseudocode):
 
 ~~~text
 onEvent(raw):
@@ -265,110 +265,110 @@ onWatermarkAdvance(watermark):
     evictStateOnlyWhenLateEventPolicyAllows()
 ~~~
 
-**Điểm quan trọng:** thao tác đánh dấu đã xử lý và cập nhật tổng cần **nhất quán khi lỗi và khôi phục**. Đánh dấu E02 đã xử lý trước rồi gặp lỗi khi cộng tiền có thể gây mất số liệu; cộng tiền xong nhưng quên dấu loại trùng có thể gây cộng đôi.
+**Crucial point:** marking an event as processed and updating the sum must be **consistent under failures and recovery**. Marking E02 processed first and then crashing before adding the amount causes data loss; adding the amount but failing to record deduplication causes double-counting.
 
-Trạng thái phải có giới hạn vòng đời: cửa sổ đã hoàn tất, khóa loại trùng cũ và dữ liệu join tham chiếu phải được dọn theo quy tắc. Nếu giữ mọi `eventId` mãi mãi trong bộ nhớ, hệ thống có thể cạn tài nguyên. Thời gian lưu khóa loại trùng phải phù hợp với thời gian có khả năng phát lại sự kiện.
+State must have bounded lifecycles: completed windows, old deduplication keys, and lookup reference data must be evicted by rule. Keeping every `eventId` in memory forever will exhaust resources. Deduplication key retention must align with how far back events can be replayed.
 
-### 5.4. Phân vùng và xử lý phân tán
+### 5.4. Partitioning and Distributed Processing
 
-Khi có nhiều bộ xử lý song song, hệ thống thường **phân vùng theo khóa** (`accountId`, hoặc khóa phù hợp với phép tổng hợp) để các sự kiện của cùng một tài khoản gặp cùng nơi quản lý trạng thái. Điều này giảm nhu cầu đồng bộ các bộ cộng dồn, nhưng một tài khoản quá “nóng” vẫn có thể trở thành nút nghẽn.
+When running multiple parallel processors, systems typically **partition by key** (`accountId`, or a key matching the aggregation) so events for the same account meet where that account's state is managed. This reduces synchronization overhead between accumulators, though a very "hot" account can still become a bottleneck.
 
-Không nên giả định thứ tự toàn cục của mọi sự kiện. Nguồn dữ liệu có thể duy trì thứ tự **trong một phân vùng** nhưng không đảm bảo thứ tự giữa các phân vùng. Với join dữ liệu thay đổi theo thời gian, phải quyết định dùng **giá trị hiện tại**, **snapshot tại thời điểm xử lý** hay **phiên bản có hiệu lực tại event time**; ba cách có thể cho kết quả khác nhau.
+Do not assume global ordering across all events. A data source may preserve order **within a partition** without guaranteeing order across partitions. When joining time-varying data, decide whether to use **current value**, **processing-time snapshot**, or **version effective at event time**; the three approaches can yield different results.
 
-## 6. So sánh ba mô hình
+## 6. Comparing the Three Models
 
-| Tiêu chí | Batch | Micro-batch | Event streaming liên tục |
+| Criterion | Batch | Micro-batch | Continuous event streaming |
 | --- | --- | --- | --- |
-| **Đầu vào** | Tập dữ liệu có ranh giới | Dòng dữ liệu chia thành lô thực thi nhỏ | Dòng sự kiện có thể vô hạn |
-| **Kích hoạt** | Theo lịch, thủ công, hoặc khi có dữ liệu đủ | Theo chu kỳ ngắn, kích thước hoặc điều kiện gom lô | Theo sự kiện/tiến triển của luồng |
-| **Độ trễ thường gặp** | Theo chu kỳ job: phút đến giờ hoặc lâu hơn | Thời gian chờ gom lô cộng thời gian xử lý | Có thể thấp, nhưng phụ thuộc kiến trúc và tải |
-| **Đơn vị thực thi** | Job xử lý phạm vi lớn | Một lượt xử lý cho nhóm sự kiện | Sự kiện và các phép xử lý có trạng thái |
-| **Lưu trạng thái** | Kết quả trung gian của job; lưu ngoài để chạy lại | Trạng thái qua nhiều lô, checkpoint/offset | Trạng thái liên tục, checkpoint, watermark |
-| **Dữ liệu muộn** | Chạy lại hoặc hiệu chỉnh batch đã chốt | Áp dụng cửa sổ event time và cập nhật qua lô | Chính sách late event và bản cập nhật kết quả |
-| **Khôi phục** | Chạy lại phân vùng/job một cách xác định | Phát lại lô từ checkpoint | Phát lại nguồn và phục hồi trạng thái/checkpoint |
-| **Ví dụ** | Đối soát cuối ngày, báo cáo lịch sử | Dashboard cập nhật vài giây/phút | Cảnh báo giao dịch bất thường tức thời |
+| **Input** | Bounded dataset | Stream divided into small execution batches | Potentially unbounded event stream |
+| **Trigger** | Scheduled, manual, or when data is ready | Short intervals, size, or batching criteria | Per event / stream progression |
+| **Typical latency** | Job cadence: minutes to hours or longer | Batch wait time plus processing time | Can be low, depending on architecture and load |
+| **Execution unit** | Job over a large scope | One processing pass for a group of events | Events and stateful operators |
+| **State storage** | Intermediate job results; external storage for reruns | Multi-batch state, checkpoints/offsets | Continuous state, checkpoints, watermarks |
+| **Late data** | Rerun or amend finalized batch | Apply event-time windows and update across batches | Late-event policies and result updates |
+| **Recovery** | Deterministically rerun partitions/job | Replay batches from checkpoint | Replay source and restore state/checkpoints |
+| **Example** | End-of-day reconciliation, historical reports | Dashboards updated every few seconds/minutes | Instant alerts on anomalous transactions |
 
-Đây là **các mô hình thực thi**, không phải ba hệ thống hoàn toàn tách biệt. Một nền tảng có thể hỗ trợ nhiều mô hình; một kiến trúc thực tế cũng có thể dùng streaming cho cảnh báo và batch cho đối soát cuối ngày.
+These are **execution models**, not three completely separate systems. One platform can support multiple models; a practical architecture can also use streaming for alerts and batch for end-of-day reconciliation.
 
-## 7. Những vấn đề chung quyết định tính đúng đắn
+## 7. Common Factors Determining Correctness
 
-### 7.1. Chất lượng dữ liệu và phép biến đổi
+### 7.1. Data Quality and Transformations
 
-Dù dùng mô hình nào, nên xác định rõ hợp đồng dữ liệu đầu vào và cách xử lý lỗi:
+Regardless of model, clearly define the input data contract and error handling:
 
-- **Chuẩn hóa:** kiểu thời gian, mã tiền tệ, đơn vị tiền, chữ hoa/thường của khóa, định dạng `accountId`.
-- **Xác thực:** `eventId` không rỗng; số tiền có kiểu, miền giá trị và quy tắc làm tròn hợp lệ; sự kiện đúng phiên bản schema.
-- **Lọc:** chỉ tính trạng thái đã thành công; loại hoặc chuyển riêng bản ghi hủy/hoàn tiền theo quy tắc nghiệp vụ.
-- **Loại trùng:** cần khóa nhận diện giao dịch có độ ổn định qua retry, restart và phân vùng.
-- **Join:** kiểm tra bản ghi không tìm thấy dữ liệu tham chiếu và cách xử lý thay đổi phiên bản.
-- **Tổng hợp:** định nghĩa khóa nhóm, cửa sổ, đơn vị tiền và khả năng cập nhật lại kết quả đã công bố.
+- **Normalization:** timestamp types, currency codes, monetary units, key casing, `accountId` format.
+- **Validation:** non-empty `eventId`; amounts with valid types, value ranges, and rounding rules; events conforming to schema version.
+- **Filtering:** count only succeeded statuses; exclude or route cancelled/refund records per business rules.
+- **Deduplication:** transaction identifying keys stable across retries, restarts, and partitions.
+- **Joining:** check records missing reference data and how version changes are handled.
+- **Aggregation:** define grouping keys, windows, currency units, and whether published results can be updated.
 
-Ví dụ, `amount = 100` không đủ ý nghĩa nếu thiếu đơn vị; việc cộng trực tiếp VND với USD tạo ra một con số sai dù code không báo lỗi.
+For instance, `amount = 100` is meaningless without a unit; adding VND directly to USD produces wrong numbers even though code throws no error.
 
-### 7.2. Lỗi, phát lại và “exactly once”
+### 7.2. Errors, Replays, and "Exactly Once"
 
-Trong các hệ thống truyền dữ liệu, sự kiện có thể được gửi hoặc đọc lại khi timeout, restart hay mạng gián đoạn. Cần phân biệt:
+In data transport systems, events may be resent or re-read on timeouts, restarts, or network interruptions. Distinguish:
 
-- **At-most-once:** có thể mất sự kiện, ít nguy cơ xử lý trùng do phát lại.
-- **At-least-once:** ưu tiên không mất dữ liệu nhờ phát lại, nhưng có thể gặp trùng.
-- **Exactly-once:** muốn hiệu ứng nghiệp vụ quan sát được đúng một lần thì phải phối hợp được **nguồn, trạng thái và đích ghi**, hoặc thiết kế thao tác idempotent. Việc một framework hỗ trợ exactly-once cho phần trạng thái nội bộ **chưa đủ để mặc nhiên bảo đảm** mọi API và hệ thống ngoài cũng đúng một lần.
+- **At-most-once:** events may be lost, minimal risk of duplicate processing from replays.
+- **At-least-once:** prioritizes no data loss via replay, but duplicates can occur.
+- **Exactly-once:** achieving an observed business effect exactly once requires coordinating **source, state, and sink**, or designing idempotent operations. A framework supporting exactly-once for internal state **is not enough on its own to guarantee** every external API and system is also once-only.
 
-Trong phép tổng hợp thanh toán, một `upsert` với khóa `(accountId, windowStart)` và phiên bản kết quả có thể an toàn hơn thao tác “cộng thêm 200” mỗi khi nhận lại thông điệp. Khả năng chạy lại cùng đầu vào và cho cùng kết quả (**determinism/idempotency**) cần được thiết kế từ đầu.
+In payment aggregation, an `upsert` keyed by `(accountId, windowStart)` and result version can be safer than "add 200" every time a message is redelivered. Rerunnability on the same inputs yielding the same outputs (**determinism/idempotency**) must be designed from the start.
 
-Đối với lỗi bản ghi (sai schema, thiếu trường), có thể chuyển sang **dead-letter queue** hoặc kho cách ly kèm nguyên nhân. Đối với lỗi tạm thời (mạng, đích quá tải), có thể **retry với giới hạn và backoff**. Retry vô hạn một bản ghi lỗi cố định có thể khiến cả pipeline ngừng tiến triển.
+For record errors (bad schema, missing fields), route to a **dead-letter queue** or quarantine store with the reason. For transient errors (network, overloaded sink), use **bounded retries with backoff**. Infinite retries on a permanently malformed record can stall the entire pipeline.
 
-### 7.3. Backpressure và năng lực xử lý
+### 7.3. Backpressure and Processing Capacity
 
-Giả sử đầu vào có 10.000 sự kiện/giây nhưng toàn bộ pipeline chỉ xử lý ổn định 7.000 sự kiện/giây. Backlog sẽ tăng khoảng **3.000 sự kiện/giây** nếu tốc độ không đổi. Việc chia thành micro-batch không làm mất chênh lệch năng lực này.
+Suppose input arrives at 10,000 events/second while the pipeline only sustains 7,000 events/second. Backlog grows at roughly **3,000 events/second** if rates stay constant. Splitting into micro-batches does not eliminate this capacity gap.
 
-Cách ứng phó tùy hạ tầng gồm: tăng số bộ xử lý hoặc phân vùng, giảm phép tính/tối ưu join, giới hạn tốc độ nguồn, dùng bộ đệm có giới hạn, phân phối lại khóa nóng hoặc áp dụng chính sách từ chối/rơi dữ liệu **khi nghiệp vụ cho phép**. Cần theo dõi **input rate, processing rate, consumer lag, thời gian hoàn thành batch, độ trễ end-to-end, kích thước trạng thái, lỗi và số sự kiện quá muộn**.
+Depending on infrastructure, responses include: scaling processors or partitions, reducing work/optimizing joins, rate-limiting the source, using bounded buffers, redistributing hot keys, or applying drop/shed policies **when business rules permit**. Monitor **input rate, processing rate, consumer lag, batch duration, end-to-end latency, state size, errors, and overly late events**.
 
-### 7.4. Kiểm chứng kết quả
+### 7.4. Result Verification
 
-Một pipeline “chạy không lỗi” vẫn có thể tính sai. Hãy kiểm tra cả số liệu lẫn khả năng phục hồi.
+A pipeline that "runs without errors" can still compute wrong numbers. Test both metrics and recovery:
 
-| Tình huống kiểm thử | Kỳ vọng |
+| Test scenario | Expectation |
 | --- | --- |
-| Đầu vào đúng gồm E01, E02, E03, E04 | Phút 10:00 = 380; phút 10:01 = 50 |
-| E02 bị gửi lại | Tổng không tăng thành 580 |
-| E04 đến muộn trước khi cửa sổ bị chốt | Được tính vào phút 10:00 theo event time |
-| E04 đến sau chính sách late event | Được cập nhật, cách ly hoặc loại theo hợp đồng đã định nghĩa; có số liệu giám sát |
-| Restart sau khi ghi đích nhưng trước checkpoint | Chạy lại không cộng đôi hoặc làm mất dữ liệu |
-| Bản ghi sai schema, số âm bất hợp lệ, thiếu khóa | Không âm thầm làm sai tổng; có nhật ký/luồng lỗi |
-| Tốc độ đầu vào vượt năng lực xử lý | Backlog/độ trễ được đo, cơ chế điều tiết hoạt động như thiết kế |
-| Chạy lại batch trên cùng snapshot | Kết quả cuối cùng tương đương lần chạy trước |
+| Valid inputs E01, E02, E03, E04 | Minute 10:00 = 380; minute 10:01 = 50 |
+| E02 is resent | Total does not rise to 580 |
+| E04 arrives late before window closes | Counted in minute 10:00 by event time |
+| E04 arrives past late-event policy | Updated, quarantined, or dropped per defined contract; tracked in metrics |
+| Restart after sink write but before checkpoint | Rerun neither double-counts nor loses data |
+| Bad schema, invalid negative amount, missing key | Does not silently corrupt totals; logged/routed to error stream |
+| Input rate exceeds processing capacity | Backlog/latency measured, backpressure works as designed |
+| Rerun batch on the same snapshot | Final result matches the previous run |
 
-Các bất biến (invariant) hữu ích: **tổng đầu vào hợp lệ sau loại trùng = tổng các nhóm đầu ra** nếu không có phép lọc giá trị khác; **mỗi khóa cửa sổ có kết quả nhất quán qua retry**; và **số bản ghi lỗi/loại trùng/đến muộn được thống kê riêng**. Khi dùng số thực cho tiền, nên chọn kiểu dữ liệu và quy tắc làm tròn phù hợp thay vì cộng tùy tiện kiểu `double`.
+Useful invariants: **sum of valid deduplicated inputs = sum of output groups** when no other value filtering applies; **each window key yields consistent results across retries**; and **error/duplicate/late record counts are tracked separately**. When handling money, choose appropriate data types and rounding rules rather than arbitrarily summing `double`.
 
-## 8. Chọn cách xử lý từ yêu cầu nghiệp vụ
+## 8. Choosing a Processing Approach from Business Requirements
 
-Hãy trả lời bốn câu hỏi trước khi chọn công cụ:
+Answer four questions before choosing tools:
 
-1. **Cần biết kết quả khi nào?** Đối soát mỗi ngày có thể dùng batch; báo cáo vài giây có thể dùng micro-batch; phát hiện gian lận ngay khi sự kiện đến thường đòi hỏi streaming liên tục.
-2. **Dữ liệu có đến muộn, gửi lại hoặc đổi trạng thái không?** Nếu có, phải thiết kế dedup, event time, cách sửa kết quả và backfill, bất kể mô hình.
-3. **Cần xử lý bao nhiêu dữ liệu và trạng thái?** Một tập nhỏ có thể dùng Java Collections/Stream API; luồng lớn hoặc vô hạn cần cơ chế lưu trạng thái bền vững, phân vùng và khôi phục.
-4. **Đầu ra có chịu được việc ghi lại không?** Cần xác định khóa idempotency, commit/checkpoint, version và cách hợp nhất khi chạy lại.
+1. **When are results needed?** Daily reconciliation can use batch; multi-second reports can use micro-batch; immediate fraud detection typically requires continuous streaming.
+2. **Can data arrive late, be resent, or change state?** If yes, design deduplication, event time, result amendments, and backfill regardless of model.
+3. **How much data and state must be handled?** A small set can use Java Collections/Stream API; large or unbounded streams require durable state storage, partitioning, and recovery.
+4. **Can the output tolerate rewrites?** Define idempotency keys, commits/checkpoints, versions, and merge rules for reruns.
 
-Một giải pháp thực tế cho bài toán thanh toán có thể kết hợp **streaming** để phát hiện giao dịch đáng ngờ, **micro-batch** để cập nhật dashboard, và **batch** để đối soát số liệu đã chốt. Các kết quả phải dùng cùng định nghĩa “giao dịch hợp lệ”, “sự kiện duy nhất”, múi giờ và chính sách điều chỉnh để có thể so sánh.
+A practical payment architecture may combine **streaming** to detect suspicious transactions, **micro-batch** to update dashboards, and **batch** to reconcile finalized numbers. All results must share the same definitions of "valid transaction", "unique event", time zone, and adjustment policies so they can be compared.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Micro-batch gom bản ghi mỗi 5 giây. Báo cáo theo cửa sổ event time dài 1 phút có nhất thiết cần đúng 12 lô rồi đóng cửa sổ không?
+**Question 1.** A micro-batch collects records every 5 seconds. Must a 1-minute event-time window report wait for exactly 12 batches before closing the window?
 
-**Đáp án:** Không. Sự kiện đến muộn có thể thuộc cửa sổ cũ, và thời điểm đóng cửa sổ phụ thuộc watermark/chính sách late event, không chỉ số lô hay thời gian đồng hồ.
+**Answer:** No. Late events can belong to an earlier window, and window closing time depends on watermarks/late-event policies, not simply batch count or wall-clock time.
 
-**Câu 2.** Một consumer xử lý E02, ghi tổng lên cơ sở dữ liệu rồi mất kết nối trước khi xác nhận offset. Sau khi restart, E02 được đọc lại. Cần tính chất gì ở thao tác đích?
+**Question 2.** A consumer processes E02, writes the total to the database, and then loses connection before committing the offset. Upon restart, E02 is re-read. What property must the sink operation have?
 
-**Đáp án:** Cần thao tác ghi **idempotent** hoặc cơ chế giao dịch/checkpoint nhất quán để việc đọc lại không làm tăng tổng lần thứ hai. Chỉ dựa vào việc nguồn có thứ tự chưa giải quyết được.
+**Answer:** It needs **idempotent** writes or consistent transactional/checkpoint coordination so re-reading does not increment the total a second time. Relying solely on an ordered source does not solve this.
 
-**Câu 3.** Vì sao `List<Payment>.stream()` trong Java không tự biến chương trình thành event streaming?
+**Question 3.** Why does `List<Payment>.stream()` in Java not automatically turn a program into event streaming?
 
-**Đáp án:** Đó là API thao tác trên một tập dữ liệu hữu hạn trong tiến trình đang chạy. Bản thân nó không cung cấp nguồn sự kiện vô hạn, lưu offset, checkpoint bền vững, watermark hay khôi phục phân tán.
+**Answer:** It is an API operating on a finite dataset within a running process. By itself it provides no unbounded event source, offset tracking, durable checkpoints, watermarks, or distributed recovery.
 
-**Câu 4.** Hai hệ thống đều báo “tổng giao dịch phút 10:00”, nhưng hệ thống A dùng thời gian nhận, hệ thống B dùng thời gian xảy ra. Với E04, điều gì xảy ra?
+**Question 4.** Two systems both report "total transactions for minute 10:00", but system A uses ingestion time and system B uses event time. What happens with E04?
 
-**Đáp án:** A có thể đưa E04 vào phút 10:02; B đưa E04 vào phút 10:00 nếu chính sách nhận sự kiện muộn cho phép. Trước khi so sánh báo cáo phải thống nhất **ngữ nghĩa thời gian**.
+**Answer:** A may place E04 in minute 10:02; B places E04 in minute 10:00 if its late-event policy permits. Before comparing reports, align on **time semantics**.
 
 ---
 
-**Ghi nhớ:** Batch, micro-batch và event streaming khác nhau chủ yếu ở **cách chia và kích hoạt công việc**, **độ trễ kết quả** và **cách duy trì/khôi phục trạng thái**. Tính đúng đắn của pipeline vẫn phải được bảo vệ xuyên suốt: chuẩn hóa → kiểm tra → loại trùng → join → tổng hợp → ghi và kiểm chứng kết quả.
+**Key takeaways:** Batch, micro-batch, and event streaming differ primarily in **how work is partitioned and triggered**, **result latency**, and **how state is maintained/recovered**. Pipeline correctness must still be safeguarded end-to-end: normalize → validate → deduplicate → join → aggregate → write and verify results.

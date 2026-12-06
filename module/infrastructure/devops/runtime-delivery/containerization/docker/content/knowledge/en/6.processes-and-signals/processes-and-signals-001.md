@@ -1,14 +1,14 @@
-# PID 1 trong container và trách nhiệm thu gom tiến trình con
+# PID 1 in Containers and Child Process Reaping Responsibilities
 
-Trong Docker, container thường được xem là một “ứng dụng đóng gói sẵn”. Nhưng ở góc nhìn Linux, container chủ yếu là **nhóm tiến trình được cô lập bằng namespace và được quản lý tài nguyên qua cgroups**. Khi một ứng dụng trong container tạo tiến trình con, nhận tín hiệu dừng hoặc bị lỗi, hành vi của **PID 1** quyết định container có thể kết thúc gọn gàng và có để lại tiến trình *zombie* hay không.
+In Docker, a container is often viewed as a "pre-packaged application." From a Linux perspective, however, a container is primarily a **group of processes isolated by namespaces and resource-managed through cgroups**. When an application inside a container spawns child processes, receives a stop signal, or crashes, the behavior of **PID 1** determines whether the container can terminate cleanly and whether *zombie* processes are left behind.
 
-Bài học thuộc chương **Tiến trình và tín hiệu** của module Docker về triển khai và vận hành. Hiểu PID 1 giúp bạn viết Dockerfile và entrypoint đúng, chọn cơ chế chạy nhiều tiến trình khi thật sự cần, sử dụng `docker stop`/`docker kill` có chủ đích, cấu hình Compose, giới hạn PID và xử lý lỗi khi hệ thống không dừng, mất dữ liệu hoặc tích lũy zombie. Những nguyên tắc này hỗ trợ vận hành ổn định, kiểm soát tài nguyên và giảm rủi ro khi sử dụng image từ chuỗi cung ứng phần mềm.
+This lesson belongs to the **Processes and Signals** chapter of the Docker module on deployment and operations. Understanding PID 1 helps you write Dockerfiles and entrypoints correctly, choose multi-process mechanisms only when truly necessary, use `docker stop`/`docker kill` intentionally, configure Compose, set PID limits, and troubleshoot failures when systems fail to stop, lose data, or accumulate zombies. These principles support reliable operations, resource control, and risk reduction when using images from the software supply chain.
 
-## 1. PID 1 trong container thực chất là gì?
+## 1. What Is PID 1 in a Container, Really?
 
-Linux gán **Process ID (PID)** để quản lý tiến trình. Với **PID namespace**, cùng một tiến trình có thể mang PID khác nhau tùy namespace được quan sát. Một container Linux được Docker chạy với PID namespace riêng theo mặc định; tiến trình đầu tiên trong namespace đó thường có **PID 1** khi nhìn từ bên trong container.
+Linux assigns a **Process ID (PID)** to manage each process. With **PID namespaces**, the same process can have different PIDs depending on the namespace from which it is observed. By default, Docker runs a Linux container in its own PID namespace; the first process in that namespace usually has **PID 1** when viewed from inside the container.
 
-Ví dụ, với một container Nginx:
+For example, with an Nginx container:
 
 ~~~bash
 docker run -d --name pid1-nginx nginx:alpine
@@ -16,193 +16,193 @@ docker exec pid1-nginx ps
 docker inspect pid1-nginx --format 'host-pid={{.State.Pid}}'
 ~~~
 
-Trong output `docker exec ... ps`, tiến trình chính Nginx hoặc trình bao/entrypoint trung gian sẽ xuất hiện tại PID 1, tùy image thực tế. Trong output `docker inspect`, `.State.Pid` là PID của tiến trình chính từ góc nhìn **Linux host của Docker Engine**. Nếu dùng Docker Desktop, “host” của Engine có thể là Linux VM; số PID này không nhất thiết là một tiến trình Windows/macOS có cùng số.
+In the `docker exec ... ps` output, the main Nginx process or an intermediate shell/entrypoint will appear at PID 1, depending on the actual image. In the `docker inspect` output, `.State.Pid` is the PID of the main process from the perspective of the **Docker Engine Linux host**. If you use Docker Desktop, the Engine's "host" may be a Linux VM; this PID number does not necessarily correspond to a Windows/macOS process with the same number.
 
-Dọn container thử nghiệm:
+Clean up the test container:
 
 ~~~bash
 docker rm -f pid1-nginx
 ~~~
 
-### 1.1. Vì sao PID 1 đặc biệt?
+### 1.1. Why Is PID 1 Special?
 
-PID 1 trong mỗi PID namespace được kernel coi là tiến trình **init** của namespace ấy. Nó có các đặc tính cần lưu ý:
+PID 1 in each PID namespace is treated by the kernel as the **init** process of that namespace. It has notable characteristics:
 
-- **Vòng đời:** khi tiến trình init của PID namespace kết thúc, Linux kết thúc các tiến trình còn lại trong namespace đó. Vì thế, không thể coi các tiến trình con là độc lập với vòng đời container sau khi PID 1 thoát.
-- **Tín hiệu:** PID 1 có quy tắc đặc biệt với những tín hiệu mà hành động mặc định vốn sẽ kết thúc tiến trình; nếu ứng dụng PID 1 chưa cài đặt signal handler phù hợp, nó có thể không chấm dứt trước một `SIGTERM` như một tiến trình thông thường.
-- **Thu gom tiến trình con:** khi tiến trình cha chết, những tiến trình con còn sống có thể được gán cha mới là init của PID namespace hoặc một **child subreaper** được đăng ký. Tiến trình được nhận làm cha phải xử lý việc thu gom những con đã thoát.
-- **Kết thúc có trật tự:** trong container thường có một tiến trình chính chịu trách nhiệm điều phối shutdown, dừng nhận yêu cầu mới, đóng kết nối và giải phóng tài nguyên.
+- **Lifecycle:** When the init process of a PID namespace terminates, Linux terminates the remaining processes in that namespace. Therefore, child processes cannot be treated as independent of the container lifecycle after PID 1 exits.
+- **Signals:** PID 1 has special rules for signals whose default action would normally terminate a process; if the PID 1 application has not installed an appropriate signal handler, it may not terminate on a `SIGTERM` the way a normal process would.
+- **Reaping child processes:** When a parent process dies, surviving child processes can be reparented to the PID namespace's init or a registered **child subreaper**. The process that adopts them must handle reaping those exited children.
+- **Orderly shutdown:** Inside a container, there is typically one main process responsible for coordinating shutdown, stopping acceptance of new requests, closing connections, and releasing resources.
 
-“PID 1” ở đây là **vai trò trong PID namespace**, không nhất thiết là chương trình `systemd` hay một hệ thống init đầy đủ. Một tiến trình ứng dụng như Node.js, Java, Python hoặc Nginx hoàn toàn có thể là PID 1. Một init nhỏ như **Tini** cũng có thể làm PID 1 rồi khởi động ứng dụng bên dưới.
+"PID 1" here refers to a **role within the PID namespace**, not necessarily the `systemd` program or a full init system. An application process such as Node.js, Java, Python, or Nginx can serve directly as PID 1. A tiny init such as **Tini** can also serve as PID 1 and launch the application underneath it.
 
-### 1.2. PID namespace khác container và VM như thế nào?
+### 1.2. How Does a PID Namespace Differ Between Containers and VMs?
 
-Docker Engine chạy Linux container bằng các cơ chế của Linux kernel. Container có thể có PID namespace riêng, còn máy ảo Linux có kernel của hệ điều hành khách. Nếu Docker chạy trong WSL 2 hoặc VM trên Windows/macOS, tiến trình PID 1 của container vẫn thuộc **PID namespace trong kernel Linux phía Docker Engine**, không phải PID 1 của toàn bộ Windows/macOS host.
+Docker Engine runs Linux containers using Linux kernel mechanisms. A container can have its own PID namespace, whereas a Linux virtual machine has a guest operating system kernel. If Docker runs inside WSL 2 or a VM on Windows/macOS, the container's PID 1 process still belongs to the **PID namespace inside the Docker Engine Linux kernel**, not PID 1 of the entire Windows/macOS host.
 
-Có thể thay đổi kiểu chia sẻ PID namespace bằng các tùy chọn như `--pid=host` hoặc `pid: "host"`, nhưng khi ấy mức cô lập PID khác mặc định. **Không sử dụng chia sẻ PID với host chỉ để sửa lỗi zombie hoặc xem tiến trình**; hãy chẩn đoán và sửa cách quản lý vòng đời của ứng dụng trước.
+You can change PID namespace sharing with options such as `--pid=host` or `pid: "host"`, though doing so alters the default PID isolation level. **Do not enable host PID sharing merely to work around zombie bugs or inspect processes**; diagnose and fix the application's lifecycle management first.
 
-## 2. Vòng đời một tiến trình con: fork, exec, exit và wait
+## 2. Lifecycle of a Child Process: fork, exec, exit, and wait
 
-Khi chương trình tạo tiến trình con, Linux duy trì quan hệ **cha–con**. Trên Linux, quy trình thường liên quan đến `fork()`/`clone()` để tạo tiến trình mới và `execve()` để nạp chương trình khác vào một tiến trình. Khi tiến trình con kết thúc bằng `exit` hoặc do tín hiệu, kernel vẫn phải giữ một phần thông tin trạng thái để cha nhận kết quả kết thúc.
+When a program creates a child process, Linux maintains a **parent–child** relationship. On Linux, the workflow typically involves `fork()`/`clone()` to create a new process and `execve()` to load another program into a process. When a child process terminates via `exit` or a signal, the kernel must still retain part of its status information so the parent can retrieve the termination result.
 
-Tiến trình cha thường gọi `wait()`/`waitpid()` hoặc API tương ứng để nhận exit status và **thu gom (reap)** tiến trình con đã thoát. `SIGCHLD` thường được kernel gửi để báo một tiến trình con đã thay đổi trạng thái, nhưng **nhận tín hiệu thôi chưa đồng nghĩa đã thu gom**: chương trình vẫn cần xử lý trạng thái con đúng cách, trừ những cơ chế đặc biệt được cấu hình có chủ đích.
+The parent process typically calls `wait()`/`waitpid()` or an equivalent API to collect the exit status and **reap** the exited child process. `SIGCHLD` is normally sent by the kernel to notify that a child process has changed state, but **receiving the signal alone does not mean the child has been reaped**: the program must still process the child's status properly, except under special intentionally configured mechanisms.
 
 ~~~mermaid
 flowchart TD
-    P["Tiến trình cha"] -->|"fork / spawn"| C["Tiến trình con đang chạy"]
-    C -->|"exit / bị tín hiệu kết thúc"| Z["Con đã thoát<br/>còn trạng thái zombie"]
-    Z -->|"cha gọi wait / waitpid"| R["Được reap<br/>PID/trạng thái được giải phóng"]
-    P -->|"cha chết trước khi con kết thúc"| O["Con trở thành orphan"]
-    O -->|"reparent tới subreaper<br/>hoặc init của PID namespace"| I["Cha mới"]
-    I -->|"con thoát, cha mới wait"| R
+    P["Parent process"] -->|"fork / spawn"| C["Running child process"]
+    C -->|"exit / terminated by signal"| Z["Exited child<br/>in zombie state"]
+    Z -->|"parent calls wait / waitpid"| R["Reaped<br/>PID/status released"]
+    P -->|"parent dies before child finishes"| O["Child becomes orphan"]
+    O -->|"reparented to subreaper<br/>or PID namespace init"| I["New parent"]
+    I -->|"child exits, new parent waits"| R
 ~~~
 
-Sơ đồ giản lược: trong một số trường hợp Linux có thể tránh để lại zombie nếu `SIGCHLD` được đặt thành `SIG_IGN` một cách tường minh hoặc sử dụng `SA_NOCLDWAIT`. Tuy nhiên, với ứng dụng thông thường, **gọi wait đúng cách** vẫn là hành vi nền tảng cần hiểu và kiểm chứng.
+Simplified diagram: in some cases Linux can avoid leaving zombies if `SIGCHLD` is explicitly set to `SIG_IGN` or if `SA_NOCLDWAIT` is used. However, for ordinary applications, **calling wait properly** remains the foundational behavior to understand and verify.
 
-### 2.1. Zombie là gì?
+### 2.1. What Is a Zombie?
 
-**Zombie** là tiến trình **đã kết thúc thực thi**, nhưng cha chưa thu thập exit status. Zombie không tiếp tục chạy CPU và cũng không còn là ứng dụng sống, nhưng vẫn chiếm một mục quản lý tiến trình/PID cho tới khi được reap.
+A **zombie** is a process that **has finished executing**, yet its parent has not collected its exit status. A zombie no longer consumes CPU execution time and is no longer a live application, but it still occupies a process/PID table entry until it is reaped.
 
-Nếu cha liên tục sinh tiến trình con mà không reap, số zombie có thể tăng, làm cạn hạn mức PID hoặc gây lỗi tạo tiến trình (`fork`/`spawn` thất bại). Tình trạng này có thể xuất hiện khi script tạo background job, ứng dụng chạy tác vụ ngoài bằng `subprocess`, worker process chết bất thường hoặc chương trình làm cha không xử lý `SIGCHLD`/`wait`.
+If a parent repeatedly spawns child processes without reaping them, the zombie count can grow, exhausting PID limits or causing process creation errors (`fork`/`spawn` failures). This situation can occur when a script launches background jobs, an application runs external tasks via `subprocess`, worker processes die unexpectedly, or the parent program fails to handle `SIGCHLD`/`wait`.
 
-### 2.2. Orphan khác zombie như thế nào?
+### 2.2. How Does an Orphan Differ from a Zombie?
 
-**Orphan (tiến trình mồ côi)** là tiến trình **vẫn có thể đang chạy** nhưng tiến trình cha ban đầu đã chết. Kernel sẽ gán nó về một cha khác: **subreaper** phù hợp nếu có, hoặc init trong PID namespace. Khi orphan đó sau này kết thúc, cha mới có trách nhiệm reap.
+An **orphan** is a process that **may still be running** while its original parent process has already died. The kernel reassigns it to another parent: a suitable **subreaper** if one exists, or the init process in the PID namespace. When that orphan later terminates, the new parent is responsible for reaping it.
 
-Một zombie có thể tồn tại dù cha **vẫn đang sống**. Đây là khác biệt rất quan trọng:
+A zombie can exist even while its parent **is still alive**. This is a critical distinction:
 
-| Trường hợp | Tiến trình con còn chạy? | Cha ban đầu còn sống? | Ai có thể reap? |
+| Case | Is child still running? | Is original parent still alive? | Who can reap it? |
 |---|---|---|---|
-| Con đang chạy bình thường | Có | Có | Cha sẽ wait khi con kết thúc |
-| **Zombie** vì cha quên wait | Không | Có | **Cha đang sống** phải xử lý; init bên ngoài không thể tự wait thay cho con của cha đó |
-| **Orphan** vì cha chết | Có hoặc đã thoát | Không | Cha mới nhận nuôi: init hoặc subreaper |
-| Orphan đã thoát, được init/subreaper thu gom | Không | Không | Init/subreaper gọi wait để hoàn tất |
+| Normally running child | Yes | Yes | The parent will wait when the child finishes |
+| **Zombie** because parent forgot to wait | No | Yes | **The living parent** must handle it; an external init cannot wait on behalf of that parent's child |
+| **Orphan** because parent died | Running or exited | No | Adopting parent: init or subreaper |
+| Exited orphan, reaped by init/subreaper | No | No | Init/subreaper calls wait to complete cleanup |
 
-Vì vậy, khi nói **“PID 1 phải thu gom tiến trình con”**, cần hiểu đúng: PID 1 cần reap **những tiến trình nó trực tiếp làm cha** và **những tiến trình mồ côi được nhận nuôi**. Nó **không thể tùy ý wait** một child vẫn thuộc quyền quản lý của một tiến trình cha khác còn sống.
+Therefore, when people say **"PID 1 must reap child processes,"** it must be understood accurately: PID 1 must reap **processes it directly parents** and **orphaned processes it adopts**. It **cannot arbitrarily wait** for a child still owned by another living parent process.
 
-### 2.3. Subreaper giải quyết vấn đề gì?
+### 2.3. What Problem Does a Subreaper Solve?
 
-Linux hỗ trợ cơ chế **child subreaper**: một tiến trình có thể đăng ký bằng `prctl(PR_SET_CHILD_SUBREAPER, ...)` để nhận nuôi các tiến trình cháu/chắt bị mồ côi trong cây tiến trình. Khi đó, trách nhiệm reap có thể nằm ở subreaper gần nhất, không nhất thiết chuyển thẳng tới PID 1.
+Linux supports the **child subreaper** mechanism: a process can register via `prctl(PR_SET_CHILD_SUBREAPER, ...)` to adopt orphaned grandchild/descendant processes within its process tree. When this is used, reaping responsibility can sit at the nearest subreaper rather than passing all the way up to PID 1.
 
-Các trình quản lý tiến trình và init nhỏ có thể dùng cơ chế này khi cần. Tuy nhiên, trong mô hình Docker phổ biến với **Tini làm PID 1**, bản thân PID 1 đã có vai trò nhận nuôi và thu gom orphan trong namespace; không cần tự triển khai một init đầy đủ chỉ để có hành vi này.
+Process managers and tiny inits can use this mechanism when needed. However, in the common Docker model with **Tini as PID 1**, PID 1 itself already performs orphan adoption and reaping within the namespace; there is no need to implement a full init just to get this behavior.
 
-## 3. PID 1, tín hiệu Linux và quy trình dừng Docker
+## 3. PID 1, Linux Signals, and the Docker Stop Sequence
 
-**Signal** là thông báo do kernel hoặc tiến trình khác gửi tới một tiến trình. Các tín hiệu quan trọng khi chạy container gồm:
+A **signal** is a notification sent by the kernel or another process to a process. Key signals when running containers include:
 
-| Tín hiệu | Ý nghĩa điển hình | Ứng xử mong muốn |
+| Signal | Typical meaning | Desired behavior |
 |---|---|---|
-| `SIGTERM` | Yêu cầu tiến trình kết thúc có trật tự | Ứng dụng ngừng nhận việc mới, hoàn tất/dừng công việc dở, đóng tài nguyên |
-| `SIGINT` | Thường phát sinh khi người dùng nhấn Ctrl+C trong terminal tương tác | Dừng theo logic mà ứng dụng đã cài đặt |
-| `SIGQUIT` | Thường dùng cho yêu cầu quit hoặc lấy thông tin debug tùy ứng dụng | Phụ thuộc chương trình; có thể tạo core dump hoặc được xử lý riêng |
-| `SIGHUP` | Tín hiệu thường được nhiều daemon dùng cho reload cấu hình, nhưng không bắt buộc | Chỉ reload nếu ứng dụng có hỗ trợ |
-| `SIGCHLD` | Thông báo trạng thái tiến trình con thay đổi | Cha cần kiểm tra/reap child thích hợp |
-| `SIGKILL` | Yêu cầu kernel chấm dứt ngay tiến trình | Không thể catch, block hoặc xử lý cleanup trong tiến trình bị kill |
+| `SIGTERM` | Request for orderly process termination | Application stops accepting new work, finishes/stops in-progress work, closes resources |
+| `SIGINT` | Typically generated when a user presses Ctrl+C in an interactive terminal | Stop according to logic implemented by the application |
+| `SIGQUIT` | Often used for quit requests or gathering debug info depending on the application | Program-dependent; may produce a core dump or custom handling |
+| `SIGHUP` | Signal commonly used by many daemons to reload configuration, though not mandatory | Only reload if the application supports it |
+| `SIGCHLD` | Notification that a child process's state changed | Parent must check/reap the appropriate child |
+| `SIGKILL` | Instruct kernel to terminate the process immediately | Cannot be caught, blocked, or handled for cleanup inside the killed process |
 
-Không nên mặc định mọi ứng dụng đều hỗ trợ reload qua `SIGHUP` hoặc graceful shutdown trong cùng một khoảng thời gian. Phải kiểm tra tài liệu và hành vi thực tế của tiến trình được đóng gói.
+Do not assume every application supports reloading via `SIGHUP` or graceful shutdown within the same timeframe. You must check the documentation and actual behavior of the packaged process.
 
-### 3.1. `docker stop` làm gì?
+### 3.1. What Does `docker stop` Do?
 
-Khi bạn chạy:
+When you run:
 
 ~~~bash
 docker stop my-container
 ~~~
 
-Docker yêu cầu tiến trình chính của container dừng bằng **stop signal** được cấu hình (mặc định thường là `SIGTERM`, có thể được image đặt qua `STOPSIGNAL` hoặc cấu hình tạo container). Docker chờ một **grace period**; nếu tiến trình không kết thúc, Docker buộc kết thúc bằng `SIGKILL`.
+Docker asks the container's main process to stop using the configured **stop signal** (by default usually `SIGTERM`, which can be set by the image via `STOPSIGNAL` or container creation config). Docker waits for a **grace period**; if the process does not exit, Docker forces termination with `SIGKILL`.
 
-Trong môi trường Linux container, thời gian chờ mặc định thường là **10 giây** khi không có cấu hình khác; có thể chủ động đặt thời gian chờ cho một lần stop:
+In Linux container environments, the default wait time is usually **10 seconds** when no other configuration is specified; you can explicitly set the timeout for a single stop:
 
 ~~~bash
 docker stop -t 20 my-container
 ~~~
 
-Lệnh yêu cầu chờ tối đa 20 giây. Khoảng chờ cần đủ cho ứng dụng kết thúc kết nối, flush buffer hoặc hoàn tất công việc an toàn. Docker Engine gửi stop signal đến **tiến trình chính/PID 1 của container**; không có bảo đảm rằng tín hiệu này tự truyền tới tất cả tiến trình con/cháu theo cách ứng dụng mong đợi.
+This command requests waiting up to 20 seconds. The wait window should be long enough for the application to finish connections, flush buffers, or safely complete work. Docker Engine sends the stop signal to the **container's main process / PID 1**; there is no guarantee that this signal automatically propagates to all child/grandchild processes the way the application expects.
 
 ~~~mermaid
 sequenceDiagram
     participant CLI as docker CLI
     participant E as Docker Engine
     participant P1 as PID 1 / init
-    participant APP as Ứng dụng
+    participant APP as Application
     CLI->>E: docker stop -t 20
-    E->>P1: Stop signal (thường SIGTERM)
-    P1->>APP: Chuyển tiếp nếu có cơ chế phù hợp
-    APP-->>P1: Đóng kết nối, flush, thoát
-    P1-->>E: PID 1 kết thúc
-    Note over E,P1: Nếu hết grace period mà chưa thoát
-    E->>P1: SIGKILL (ép dừng)
+    E->>P1: Stop signal (usually SIGTERM)
+    P1->>APP: Forward if a suitable mechanism exists
+    APP-->>P1: Close connections, flush, exit
+    P1-->>E: PID 1 terminates
+    Note over E,P1: If grace period expires without exit
+    E->>P1: SIGKILL (force stop)
 ~~~
 
-Cần phân biệt:
+Be careful to distinguish:
 
-- `docker stop`: **thử dừng mềm**, sau đó ép dừng nếu hết thời gian chờ.
-- `docker kill <container>`: mặc định gửi **SIGKILL**, không cho ứng dụng cơ hội dọn dẹp trong tiến trình.
-- `docker kill --signal=SIGTERM <container>`: gửi tín hiệu chỉ định nhưng **không tự thực hiện toàn bộ quy trình chờ rồi SIGKILL của `docker stop`**.
-- `docker restart`: áp dụng quy trình dừng rồi khởi động lại **cùng container**, không cập nhật image hay cấu hình đã tạo.
+- `docker stop`: **attempts a graceful stop**, then forces termination if the timeout expires.
+- `docker kill <container>`: sends **SIGKILL** by default, giving the application no opportunity for in-process cleanup.
+- `docker kill --signal=SIGTERM <container>`: sends the specified signal, but **does not automatically run `docker stop`'s full wait-then-SIGKILL sequence**.
+- `docker restart`: runs the stop sequence and then starts **the same container** again without updating the image or creation-time configuration.
 
-**Hệ quả vận hành:** dùng `docker kill` mặc định để “cho nhanh” có thể khiến ứng dụng chưa ghi xong dữ liệu, chưa đóng kết nối hay chưa hoàn tất transaction. Khi không cần ép dừng khẩn cấp, ưu tiên quy trình dừng có thời gian chờ được đo và cấu hình hợp lý.
+**Operational consequence:** using default `docker kill` "for speed" can leave the application with unflushed data, unclosed connections, or incomplete transactions. Unless an emergency forced stop is necessary, prefer a stop workflow with a measured and appropriately configured timeout.
 
-### 3.2. Vì sao một ứng dụng làm PID 1 đôi khi không phản ứng với SIGTERM?
+### 3.2. Why Does an Application Running as PID 1 Sometimes Ignore SIGTERM?
 
-Trên Linux, PID 1 có **xử lý tín hiệu đặc biệt**: nhiều tín hiệu vốn có hành động mặc định là kết thúc sẽ bị bỏ qua nếu PID 1 chưa thiết lập handler tương ứng. Do đó, tiến trình chạy tốt ở PID khác có thể dừng khác đi khi đặt trực tiếp ở PID 1.
+On Linux, PID 1 has **special signal handling**: many signals whose default action is termination are ignored if PID 1 has not installed a corresponding handler. As a result, a process that behaves fine at another PID may stop differently when placed directly at PID 1.
 
-Ngoài ra, nếu PID 1 là **shell wrapper** còn ứng dụng thật chạy phía sau, tín hiệu gửi đến shell **không đương nhiên được forward** tới ứng dụng. Kết quả có thể là:
+In addition, if PID 1 is a **shell wrapper** while the real application runs behind it, signals sent to the shell **are not automatically forwarded** to the application. This can lead to:
 
-1. Docker gửi `SIGTERM` đến shell PID 1.
-2. Shell không forward tín hiệu cho tiến trình con đang chạy, hoặc không xử lý signal theo mong đợi.
-3. Ứng dụng không được yêu cầu shutdown mềm, tiếp tục chạy hoặc bị kết thúc khi container bị ép dừng.
-4. Docker hết grace period và gửi `SIGKILL`.
+1. Docker sends `SIGTERM` to the shell at PID 1.
+2. The shell does not forward the signal to the running child process, or does not handle the signal as expected.
+3. The application is never asked to shut down gracefully and keeps running, or is terminated when the container is forcibly stopped.
+4. Docker's grace period expires and Docker sends `SIGKILL`.
 
-Ngay cả khi thêm một init nhỏ, nếu phần tử ngay sau init là shell wrapper không forward tín hiệu xuống ứng dụng thì **chưa chắc** vấn đề graceful shutdown đã được giải quyết. Cần kiểm tra **toàn bộ cây tiến trình**, không chỉ xem có bật `--init` hay không.
+Even if you add a tiny init, if the process immediately beneath the init is a shell wrapper that does not forward signals down to the application, graceful shutdown is **not necessarily** solved. You must inspect the **entire process tree**, not just check whether `--init` is enabled.
 
-## 4. Dockerfile, ENTRYPOINT, CMD và lựa chọn PID 1
+## 4. Dockerfile, ENTRYPOINT, CMD, and Choosing PID 1
 
-Hai dạng thường gặp của `CMD`/`ENTRYPOINT` trong Dockerfile:
+Two common forms of `CMD`/`ENTRYPOINT` in a Dockerfile:
 
 ~~~dockerfile
-# Exec form: truyền argv trực tiếp, không tự bọc bằng shell
+# Exec form: passes argv directly without wrapping in a shell
 CMD ["python", "-u", "/app/server.py"]
 
-# Shell form: về bản chất chạy thông qua shell mặc định
+# Shell form: essentially runs through the default shell
 CMD python -u /app/server.py
 ~~~
 
-**Exec form** giúp tránh lớp `/bin/sh -c` không cần thiết. Nếu không có init/wrapper khác, tiến trình ứng dụng có thể trực tiếp làm PID 1 và nhận tín hiệu Docker gửi tới container.
+**Exec form** avoids an unnecessary `/bin/sh -c` layer. Without another init or wrapper, the application process can directly become PID 1 and receive signals sent by Docker to the container.
 
-**Shell form** được thực thi qua shell (thường `/bin/sh -c` trên Linux). Tùy shell và dạng lệnh, shell có thể tối ưu bằng `exec` cho lệnh cuối, nhưng **không nên dựa vào tối ưu ngầm** để bảo đảm hành vi signal. Những script có pipeline, lệnh phụ hoặc chạy background thường giữ shell trong cây tiến trình.
+**Shell form** is executed via a shell (typically `/bin/sh -c` on Linux). Depending on the shell and command syntax, the shell may optimize the final command using `exec`, but **you should not rely on implicit optimizations** to guarantee signal behavior. Scripts containing pipelines, subcommands, or backgrounded jobs commonly keep the shell in the process tree.
 
-Nếu thật sự cần script entrypoint để chuẩn bị môi trường, có thể dùng:
+If you genuinely need an entrypoint script to prepare the environment, you can use:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Công việc chuẩn bị cần thiết, ví dụ tạo thư mục tạm
+# Required preparation work, e.g., creating a temporary directory
 mkdir -p /tmp/app-runtime
 
-# Thay tiến trình shell bằng ứng dụng; giữ PID hiện tại
+# Replace the shell process with the application; keep the current PID
 exec "$@"
 ~~~
 
-Với Dockerfile:
+With the Dockerfile:
 
 ~~~dockerfile
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-Dòng `exec "$@"` thay chính tiến trình shell bằng lệnh ứng dụng nhận được từ `CMD` hoặc tham số lúc chạy container. Vì không còn một shell wrapper thừa, tín hiệu gửi tới PID 1 sẽ đến ứng dụng trực tiếp (nếu không có init đứng trước). **Ứng dụng vẫn phải có khả năng xử lý tín hiệu đúng**; dùng `exec` không tự viết thay signal handler.
+The line `exec "$@"` replaces the shell process itself with the application command received from `CMD` or container runtime arguments. Because no extra shell wrapper remains, signals sent to PID 1 reach the application directly (if no init sits in front). **The application must still be capable of handling signals properly**; using `exec` does not write a signal handler for you.
 
-Không nên dùng `&` để đưa server chính chạy nền rồi để shell thoát ngay. Nếu tiến trình PID 1 kết thúc, container sẽ kết thúc, bất kể người viết script nghĩ server con “đã chạy nền”.
+Do not use `&` to background the main server and let the shell exit immediately. If the PID 1 process terminates, the container terminates, regardless of whether the script author thinks the child server is "running in the background."
 
-## 5. Thực hành A — Chứng minh tác động của shell wrapper tới SIGTERM
+## 5. Lab A — Demonstrating How a Shell Wrapper Affects SIGTERM
 
-Thí nghiệm này dùng Python chuẩn, hai script entrypoint và một Dockerfile nhỏ. Bạn sẽ so sánh một shell PID 1 **không forward SIGTERM** với một entrypoint dùng **exec** để ứng dụng nhận SIGTERM.
+This experiment uses standard Python, two entrypoint scripts, and a small Dockerfile. You will compare a PID 1 shell **that does not forward SIGTERM** against an entrypoint that uses **exec** so the application receives SIGTERM.
 
-Điều kiện: Docker Engine đang chạy ở chế độ Linux container. Tạo một thư mục lab, ví dụ `pid1-lab`, với các file sau. Trên Windows, lưu script `.sh` với **LF** để tránh lỗi `/bin/sh^M`.
+Prerequisites: Docker Engine running in Linux container mode. Create a lab directory, e.g. `pid1-lab`, with the following files. On Windows, save `.sh` scripts with **LF** line endings to avoid `/bin/sh^M` errors.
 
-### 5.1. Tạo file `signal_demo.py`
+### 5.1. Create `signal_demo.py`
 
 ~~~python
 import os
@@ -225,9 +225,9 @@ while not stopping:
 print("graceful-cleanup-complete", flush=True)
 ~~~
 
-Ứng dụng log PID và PPID, cài handler cho SIGTERM, rồi kết thúc gọn khi nhận tín hiệu.
+The application logs its PID and PPID, installs a SIGTERM handler, and exits cleanly when it receives the signal.
 
-### 5.2. Tạo file `bad-entrypoint.sh`
+### 5.2. Create `bad-entrypoint.sh`
 
 ~~~sh
 #!/bin/sh
@@ -236,9 +236,9 @@ child=$!
 wait "$child"
 ~~~
 
-Script cố tình chạy Python nền rồi chờ bằng `wait`. Shell là tiến trình bao ngoài; ví dụ này **không cài handler hoặc forward SIGTERM** tới Python. Cần xem nó như lỗi thiết kế để học, không dùng cho production.
+The script intentionally runs Python in the background and waits with `wait`. The shell is the outer wrapper process; this example **does not install a handler or forward SIGTERM** to Python. Treat it as a design flaw for learning purposes, not for production use.
 
-### 5.3. Tạo file `good-entrypoint.sh`
+### 5.3. Create `good-entrypoint.sh`
 
 ~~~sh
 #!/bin/sh
@@ -246,9 +246,9 @@ set -eu
 exec python -u /app/signal_demo.py
 ~~~
 
-Ở đây `exec` thay shell bằng Python. Nếu container không dùng init riêng, ứng dụng Python trở thành PID 1 và nhận stop signal trực tiếp.
+Here `exec` replaces the shell with Python. If the container does not use a separate init, the Python application becomes PID 1 and receives the stop signal directly.
 
-### 5.4. Tạo file `Dockerfile`
+### 5.4. Create `Dockerfile`
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -258,15 +258,15 @@ RUN chmod 755 /app/bad-entrypoint.sh /app/good-entrypoint.sh
 ENTRYPOINT ["/app/bad-entrypoint.sh"]
 ~~~
 
-Build một image từ bốn file:
+Build an image from the four files:
 
 ~~~bash
 docker build -t pid1-lab:dev .
 ~~~
 
-Image nhỏ này chỉ phục vụ minh họa. Khi phát hành thật, cần kiểm soát phiên bản/digest image nền, kiểm tra dependency và cân nhắc chạy bằng user không phải root; bài lab giữ tối thiểu các thành phần để dễ quan sát hành vi tiến trình.
+This small image is for demonstration only. For real releases, control base image versions/digests, inspect dependencies, and consider running as a non-root user; this lab keeps components minimal so process behavior is easy to observe.
 
-### 5.5. Chạy entrypoint chưa đúng
+### 5.5. Run the Improper Entrypoint
 
 ~~~bash
 docker run -d --name pid1-bad pid1-lab:dev
@@ -277,19 +277,19 @@ docker logs pid1-bad
 docker inspect pid1-bad --format 'exit={{.State.ExitCode}}'
 ~~~
 
-Ở `docker exec pid1-bad ps`, thường thấy shell ở PID 1 và Python là tiến trình con. Khi stop, Docker gửi SIGTERM tới **shell**. Python có thể **không log `got=SIGTERM` hay `graceful-cleanup-complete`** vì shell không forward tín hiệu. Sau grace period 3 giây, container có thể bị ép dừng bằng SIGKILL; trạng thái/exit code phụ thuộc phản ứng thực tế của shell và kernel.
+In `docker exec pid1-bad ps`, you will typically see the shell at PID 1 and Python as a child process. On stop, Docker sends SIGTERM to the **shell**. Python may **not log `got=SIGTERM` or `graceful-cleanup-complete`** because the shell does not forward the signal. After the 3-second grace period, the container may be forcibly terminated with SIGKILL; the exact status/exit code depends on the actual shell and kernel response.
 
-Điểm cần kiểm chứng là **Python có nhận SIGTERM và dọn dẹp được không**, không phải chỉ nhìn thấy container đã chuyển sang Exited.
+What must be verified is **whether Python receives SIGTERM and can clean up**, not merely seeing that the container transitioned to Exited.
 
-Dọn container này:
+Clean up this container:
 
 ~~~bash
 docker rm pid1-bad
 ~~~
 
-### 5.6. Chạy entrypoint đúng bằng `exec`
+### 5.6. Run the Proper Entrypoint Using `exec`
 
-Chỉ thay entrypoint khi tạo container mới:
+Override only the entrypoint when creating a new container:
 
 ~~~bash
 docker run -d --name pid1-good --entrypoint /app/good-entrypoint.sh pid1-lab:dev
@@ -300,30 +300,30 @@ docker logs pid1-good
 docker inspect pid1-good --format 'exit={{.State.ExitCode}}'
 ~~~
 
-Ở container này, thông thường `ps` cho thấy Python làm PID 1. Log sau khi stop dự kiến có:
+In this container, `ps` normally shows Python running as PID 1. Logs after stopping are expected to contain:
 
 ~~~text
 got=SIGTERM pid=1
 graceful-cleanup-complete
 ~~~
 
-Handler đặt `stopping=True` và vòng lặp thoát; ứng dụng có cơ hội kết thúc trước khi hết grace period. Nếu môi trường hoặc phiên bản image thay đổi làm log khác đi, hãy dựa vào `ps`, log và exit code để giải thích.
+The handler sets `stopping=True` and the loop exits; the application gets the chance to terminate before the grace period expires. If your environment or image version causes different log output, rely on `ps`, logs, and exit code to explain why.
 
-Dọn container:
+Clean up the container:
 
 ~~~bash
 docker rm pid1-good
 ~~~
 
-**Tự giải thích:** cả hai container đều dùng **cùng image**. Vì sao quy trình stop khác nhau khi chỉ đổi entrypoint? Nguyên nhân nằm ở cây tiến trình, việc **ai giữ PID 1** và **ai thực sự nhận SIGTERM**, chứ không nằm ở BuildKit, volume hay network.
+**Explain it to yourself:** both containers use **the same image**. Why does the stop sequence behave differently when only the entrypoint changes? The cause lies in the process tree, **who holds PID 1**, and **who actually receives SIGTERM**—not in BuildKit, volumes, or networking.
 
-## 6. Thực hành B — Zombie, orphan và khả năng reap của init
+## 6. Lab B — Zombies, Orphans, and Init Reaping Behavior
 
-Thí nghiệm tiếp theo chứng minh rằng **init nhỏ có thể thu gom tiến trình mồ côi khi chúng kết thúc**. Để tránh tạo nhiều zombie, script chỉ sinh **một** tiến trình cháu có thời gian sống ngắn.
+The next experiment proves that **a tiny init can reap orphaned processes when they exit**. To avoid creating many zombies, the script spawns only **one** short-lived grandchild process.
 
-### 6.1. Viết `orphan_demo.py`
+### 6.1. Write `orphan_demo.py`
 
-Đặt file sau trong **cùng thư mục lab**:
+Place the following file in the **same lab directory**:
 
 ~~~python
 import os
@@ -331,62 +331,62 @@ import time
 
 child = os.fork()
 if child == 0:
-    # Tiến trình con trung gian: sinh một cháu rồi thoát sớm
+    # Intermediate child process: spawns one grandchild and exits early
     grandchild = os.fork()
     if grandchild == 0:
         time.sleep(2)
         os._exit(0)
     os._exit(0)
 
-# Cha đợi con trực tiếp để tránh tạo zombie từ chính con đó
+# Parent waits for the direct child to avoid leaving a zombie from that child
 os.waitpid(child, 0)
 print(f"service pid={os.getpid()}; orphan grandchild created", flush=True)
 
-# Không gọi wait cho cháu đã được nhận nuôi bởi init/subreaper
+# Does not call wait for the grandchild adopted by init/subreaper
 while True:
     time.sleep(1)
 ~~~
 
-Sơ đồ cây tiến trình lúc bắt đầu và sau khi cha trung gian thoát:
+Process tree diagram at startup and after the intermediate parent exits:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Python"] -->|"fork"| B["Con trung gian"]
-    B -->|"fork"| C["Cháu chạy 2 giây"]
-    B --> D["Con trung gian thoát"]
-    C --> E["Orphan được nhận nuôi"]
-    E --> F["Thoát"]
-    F --> G{"Cha mới có reap?"}
-    G -->|Có| H["Không để lại zombie"]
-    G -->|Không| I["Zombie tồn tại cho đến khi cha mới reap/thoát"]
+    A["Python application"] -->|"fork"| B["Intermediate child"]
+    B -->|"fork"| C["Grandchild runs 2 seconds"]
+    B --> D["Intermediate child exits"]
+    C --> E["Orphan is adopted"]
+    E --> F["Exits"]
+    F --> G{"Does new parent reap?"}
+    G -->|Yes| H["No zombie left"]
+    G -->|No| I["Zombie persists until new parent reaps/exits"]
 ~~~
 
-Trong trường hợp Python **là PID 1**, cháu mồ côi sẽ được chuyển về Python, nhưng Python trong ví dụ cố tình không `wait` cho cháu. Sau khi cháu thoát, zombie có thể tồn tại. Với `--init`, PID 1 là init nhỏ và Python là tiến trình con; cháu mồ côi được nhận nuôi rồi reap bởi init nhỏ.
+When Python **is PID 1**, the orphaned grandchild is reparented to Python, but in this example Python intentionally does not call `wait` for the grandchild. After the grandchild exits, a zombie may remain. With `--init`, PID 1 is the tiny init and Python is a child process; the orphaned grandchild is adopted and then reaped by the tiny init.
 
-### 6.2. Rebuild image để có script mới
+### 6.2. Rebuild the Image to Include the New Script
 
-Sửa lệnh `COPY` trong Dockerfile ở mục 5 thành:
+Update the `COPY` instruction in the Dockerfile from Section 5 to:
 
 ~~~dockerfile
 COPY signal_demo.py orphan_demo.py bad-entrypoint.sh good-entrypoint.sh ./
 ~~~
 
-Sau đó build lại:
+Then rebuild:
 
 ~~~bash
 docker build -t pid1-lab:dev .
 ~~~
 
-### 6.3. So sánh hai container
+### 6.3. Compare the Two Containers
 
-Chạy một container **không init** và một container **có init**:
+Run one container **without init** and one container **with init**:
 
 ~~~bash
 docker run -d --name orphan-no-init --entrypoint python pid1-lab:dev -u /app/orphan_demo.py
 docker run -d --name orphan-with-init --init --entrypoint python pid1-lab:dev -u /app/orphan_demo.py
 ~~~
 
-Đợi qua thời gian ngủ 2 giây của cháu rồi quan sát:
+Wait past the grandchild's 2-second sleep, then observe:
 
 ~~~bash
 docker exec orphan-no-init ps -o pid,ppid,stat,args
@@ -395,33 +395,33 @@ docker logs orphan-no-init
 docker logs orphan-with-init
 ~~~
 
-Kỳ vọng khi môi trường hỗ trợ các cột `ps` của BusyBox/Alpine:
+Expected output when the environment supports BusyBox/Alpine `ps` columns:
 
-- **orphan-no-init:** Python làm PID 1 và có thể xuất hiện một tiến trình đã thoát ở trạng thái `Z`/`<defunct>`, với PPID đã chuyển về 1. Python không gọi wait cho cháu được nhận nuôi.
-- **orphan-with-init:** init nhỏ (thường Tini do Docker cung cấp khi bật `--init`) làm PID 1; Python là tiến trình con của init. Khi cháu mồ côi kết thúc, init thu gom nên không còn zombie ấy.
+- **orphan-no-init:** Python is PID 1, and an exited process in `Z`/`<defunct>` state may appear with PPID changed to 1. Python did not call wait for the adopted grandchild.
+- **orphan-with-init:** a tiny init (typically Tini provided by Docker when `--init` is enabled) is PID 1; Python is a child process of init. When the orphaned grandchild finishes, init reaps it so that zombie does not remain.
 
-Nếu `ps -o ...` không có các cột như mong đợi trên image khác, có thể dùng `docker exec <name> ps` rồi xem trạng thái qua `/proc/<pid>/status` đối với PID đang nghi vấn. Trạng thái phụ thuộc thời điểm lấy mẫu và khả năng xử lý của init; hãy kiểm tra log trước khi kết luận lab đã chạy đúng.
+If `ps -o ...` lacks the expected columns on another image, you can run `docker exec <name> ps` and check `/proc/<pid>/status` for the suspect PID. Observed state depends on sampling timing and init processing; verify logs before concluding the lab ran correctly.
 
-Dọn hai container:
+Clean up both containers:
 
 ~~~bash
 docker rm -f orphan-no-init orphan-with-init
 ~~~
 
-**Phạm vi của `--init`:** init chỉ có thể reap những tiến trình **trực tiếp thuộc cây con mà nó có quyền đợi**, gồm orphan được nhận nuôi. Nếu một tiến trình cha bên dưới init **vẫn còn sống nhưng không wait child của chính nó**, zombie của child ấy **vẫn thuộc cha đó**. Không thể giải quyết mọi zombie bằng cách bật `--init`. Phải sửa hành vi tạo/reap child của ứng dụng khi nguyên nhân nằm trong chính ứng dụng.
+**Scope of `--init`:** init can only reap processes **within its subtree that it is entitled to wait on**, including adopted orphans. If a parent process beneath init **is still alive but fails to wait on its own child**, that child's zombie **still belongs to that parent**. Not every zombie problem can be solved by enabling `--init`. You must fix the application's child spawning/reaping behavior when the cause lies inside the application itself.
 
-## 7. Ba giải pháp quản lý PID 1 và tiến trình con
+## 7. Three Approaches to Managing PID 1 and Child Processes
 
-### 7.1. Chạy một ứng dụng làm PID 1 và tự quản lý child
+### 7.1. Run a Single Application as PID 1 and Manage Children Directly
 
-Chọn cách này khi ứng dụng có thể:
+Choose this approach when the application can:
 
-- Bắt và xử lý `SIGTERM` phù hợp trong vai trò PID 1.
-- Reap các child do chính nó tạo (ví dụ `waitpid`, `subprocess.wait` hoặc worker supervisor).
-- Thoát với exit code đúng, đóng kết nối và giải phóng tài nguyên.
-- Không để tiến trình phụ chạy ngoài vòng đời ứng dụng.
+- Catch and handle `SIGTERM` properly in the PID 1 role.
+- Reap children it spawns itself (e.g., `waitpid`, `subprocess.wait`, or a worker supervisor).
+- Exit with the right exit code, close connections, and release resources.
+- Avoid leaving auxiliary processes running outside the application lifecycle.
 
-Dockerfile thường có dạng:
+The Dockerfile typically looks like:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -430,25 +430,25 @@ COPY server.py .
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-Đây chỉ là khung mẫu; `server.py` phải tự thực hiện logic signal/reaping khi cần. Nếu ứng dụng không tạo child hay orphan, chạy trực tiếp PID 1 có thể đủ. Nhưng **không nên suy từ “một Dockerfile có một CMD” rằng chắc chắn không có child**: web server có thể tự tạo worker, subprocess, thread hoặc tiến trình trợ giúp.
+This is only a skeleton; `server.py` must implement signal/reaping logic itself when needed. If the application spawns no children or orphans, running directly as PID 1 may suffice. However, **do not deduce from "a Dockerfile has one CMD" that there are definitely no child processes**: a web server may spawn workers, subprocesses, threads, or helper processes.
 
-### 7.2. Sử dụng init nhỏ: `--init`, Tini hoặc dumb-init
+### 7.2. Use a Tiny Init: `--init`, Tini, or dumb-init
 
-Docker cung cấp tùy chọn:
+Docker provides the option:
 
 ~~~bash
 docker run --init --rm alpine:3.21 sh -c 'echo pid-of-shell=$$; ps'
 ~~~
 
-Với `--init`, Docker chèn một init nhỏ làm PID 1, sau đó chạy lệnh ứng dụng như tiến trình con. Công việc điển hình của init nhỏ là:
+With `--init`, Docker inserts a tiny init as PID 1 and then runs the application command as a child process. Typical duties of a tiny init are:
 
-- Chuyển tiếp các tín hiệu phù hợp tới tiến trình ứng dụng trực tiếp.
-- Wait và reap các orphan/zombie được nhận nuôi để tránh tích lũy trạng thái chết.
-- Chuyển exit status phù hợp để Docker Engine biết ứng dụng kết thúc thế nào.
+- Forwarding appropriate signals directly to the application process.
+- Waiting on and reaping adopted orphans/zombies to prevent accumulation of dead entries.
+- Propagating an appropriate exit status so Docker Engine knows how the application terminated.
 
-**Giới hạn:** init nhỏ không tự sửa logic `subprocess` bị rò rỉ, không tự forward signal xuyên qua shell wrapper kém thiết kế, không tạo thêm bản sao dữ liệu, và không thay thế healthcheck/restart policy. Những init như Tini và dumb-init có thể khác về cách xử lý process group, tùy cờ/cấu hình, nên phải kiểm tra hành vi thực tế của image và lệnh khởi chạy.
+**Limitations:** a tiny init does not fix leaked `subprocess` logic, does not automatically forward signals through a poorly designed shell wrapper, does not replicate data, and does not replace healthchecks or restart policies. Inits like Tini and dumb-init may differ in how they handle process groups depending on flags/configuration, so you must test the actual behavior of your image and startup command.
 
-Với Docker Compose:
+With Docker Compose:
 
 ~~~yaml
 services:
@@ -460,36 +460,36 @@ services:
     restart: unless-stopped
 ~~~
 
-File minh họa dùng tên image thay thế; cần đổi thành image thật có trong môi trường. `init: true` yêu cầu runtime dùng init nhỏ. `stop_signal` chỉ định tín hiệu dừng; `stop_grace_period` cho thời gian ứng dụng shutdown trước khi bị ép dừng. `restart: unless-stopped` quản lý khởi động lại container khi phù hợp, **không tự sửa zombie hoặc cập nhật image**.
+This illustrative file uses a placeholder image name; replace it with an actual image in your environment. `init: true` asks the runtime to use a tiny init. `stop_signal` specifies the stop signal; `stop_grace_period` gives the application time to shut down before forced termination. `restart: unless-stopped` manages restarting the container when appropriate; **it does not fix zombies or update images on its own**.
 
-### 7.3. Dùng supervisor khi thật sự cần nhiều tiến trình
+### 7.3. Use a Supervisor When Multiple Processes Are Truly Needed
 
-Phần lớn ứng dụng có thể tách thành **nhiều container**, ví dụ ứng dụng web và Redis chạy trong các service Compose khác nhau, mỗi container có vòng đời riêng. Nếu một container bắt buộc phải chạy nhiều daemon liên quan mật thiết, cần một process supervisor phù hợp để:
+Most applications can be split into **multiple containers**—for instance, running a web app and Redis in separate Compose services, each with its own lifecycle. If a single container truly must run multiple tightly coupled daemons, you need a proper process supervisor to:
 
-- Khởi động và theo dõi các tiến trình.
-- Forward signal và dừng các tiến trình đúng thứ tự.
-- Thu gom child/orphan.
-- Báo exit code và trạng thái sức khỏe phù hợp.
-- Kiểm soát log và shutdown timeout.
+- Start and monitor the processes.
+- Forward signals and stop processes in the right order.
+- Reap children and orphans.
+- Report appropriate exit codes and health status.
+- Control logging and shutdown timeouts.
 
-Một shell script tự viết có `&` và `wait` đôi khi đủ cho lab, nhưng khi vận hành nhiều tiến trình thì lỗi signal forwarding, xử lý exit và zombie rất dễ xảy ra. Đừng đưa một hệ thống init nặng vào container chỉ vì quen quản trị VM nếu không có yêu cầu rõ ràng.
+A hand-written shell script with `&` and `wait` is sometimes enough for a lab, but when operating multiple processes, bugs in signal forwarding, exit handling, and zombies happen very easily. Do not bring a heavy init system into a container merely out of VM administration habit without a clear requirement.
 
-## 8. PID 1 và những cấu hình Docker/Compose liên quan
+## 8. PID 1 and Related Docker / Compose Settings
 
-| Cấu hình/lệnh | Tác động đến quá trình dừng và reaping | Không làm được điều gì? |
+| Setting / Command | Effect on stopping and reaping | What can it NOT do? |
 |---|---|---|
-| `docker run --init ...` | Đưa init nhỏ thành PID 1 để forward signal và reap orphan | Không tự wait thay cho cha còn sống bị lỗi |
-| `init: true` trong Compose | Yêu cầu cùng ý tưởng cho container của service | Không tự sửa shell wrapper không forward signal |
-| Exec-form `ENTRYPOINT`/`CMD` | Tránh lớp shell không cần thiết, giúp xác định tiến trình chính | Không tự bảo đảm ứng dụng có signal handler |
-| `exec "$@"` trong entrypoint script | Thay shell bằng ứng dụng trong cùng PID | Không tự reap child do ứng dụng sinh |
-| `STOPSIGNAL SIGTERM` trong Dockerfile | Đặt stop signal mặc định trong metadata image | Không tự triển khai graceful shutdown |
-| `docker stop -t 20` | Cho tiến trình thời gian dừng mềm trước khi ép dừng | Không gửi signal đến từng child nếu PID 1 không quản lý |
-| `stop_grace_period: 20s` trong Compose | Quy định khoảng chờ khi Compose dừng service | Không thay thế logic xử lý signal trong ứng dụng |
-| `--pids-limit 100` | Giới hạn số task/PID trong phạm vi cgroup theo cấu hình | Không thu gom zombie; giới hạn quá thấp có thể chặn worker |
-| `docker stats` và `docker top` | Quan sát tài nguyên/tiến trình | Không tự sửa tiến trình lỗi |
-| Healthcheck và restart policy | Phát hiện tình trạng dịch vụ/điều khiển một số hành vi restart | Không tự chữa rò rỉ PID khi PID 1 vẫn sống |
+| `docker run --init ...` | Places tiny init at PID 1 to forward signals and reap orphans | Cannot wait on behalf of a buggy living parent |
+| `init: true` in Compose | Requests the same behavior for the service container | Cannot fix a shell wrapper that does not forward signals |
+| Exec-form `ENTRYPOINT`/`CMD` | Avoids unnecessary shell layer, helps identify main process | Does not guarantee the app has a signal handler |
+| `exec "$@"` in entrypoint script | Replaces shell with application in the same PID | Does not reap children spawned by the application |
+| `STOPSIGNAL SIGTERM` in Dockerfile | Sets default stop signal in image metadata | Does not implement graceful shutdown |
+| `docker stop -t 20` | Gives process time for graceful stop before forced stop | Does not send signals to each child if PID 1 does not manage them |
+| `stop_grace_period: 20s` in Compose | Sets wait window when Compose stops the service | Does not replace signal-handling logic in the app |
+| `--pids-limit 100` | Caps task/PID count within cgroup scope as configured | Does not reap zombies; too low a limit can block workers |
+| `docker stats` and `docker top` | Observe resources/processes | Does not fix broken processes |
+| Healthchecks and restart policies | Detect service state / control certain restart behaviors | Does not cure PID leaks while PID 1 remains alive |
 
-Nếu cần cấu hình giới hạn PID trong Compose, có thể dùng `pids_limit` (tính khả dụng tùy môi trường chạy):
+If you need to configure a PID limit in Compose, you can use `pids_limit` (availability depends on the runtime environment):
 
 ~~~yaml
 services:
@@ -500,13 +500,13 @@ services:
     stop_grace_period: 20s
 ~~~
 
-Giới hạn PID là **biện pháp hạn chế tác động**, không phải sửa lỗi thiết kế. Docker `stats` thường báo số task/PID (có thể tính cả thread), vì vậy con số này không phải lúc nào cũng đúng bằng số dòng tiến trình nhìn thấy qua một lệnh `ps` đơn giản.
+A PID limit is a **blast-radius containment measure**, not a fix for a design bug. Docker `stats` typically reports task/PID counts (which may include threads), so this number does not always match the exact number of process rows shown by a simple `ps` command.
 
-## 9. Quan sát và xử lý sự cố liên quan PID 1
+## 9. Observing and Troubleshooting PID 1 Issues
 
-### 9.1. Lệnh chẩn đoán cơ bản
+### 9.1. Basic Diagnostic Commands
 
-Khi có container tên `my-app`:
+Given a container named `my-app`:
 
 ~~~bash
 docker ps -a
@@ -518,59 +518,59 @@ docker inspect my-app --format 'pid={{.State.Pid}} exit={{.State.ExitCode}} oom=
 docker stats --no-stream
 ~~~
 
-Một số image tối giản không cài `ps` hoặc shell. Khi đó, có thể dùng log, `docker top`, `docker inspect` hoặc công cụ chẩn đoán được phép trong môi trường tương ứng; không nên sửa image production trực tiếp chỉ để cài thêm gói debug.
+Some minimal images do not include `ps` or a shell. In that case, use logs, `docker top`, `docker inspect`, or diagnostic tools permitted in the environment; do not modify production images directly just to install debug packages.
 
-Trong `/proc/<pid>/status`, trường `State` dùng các ký hiệu như `S` (sleeping), `R` (running), `Z` (zombie). Trường `PPid` cho biết cha nhìn từ PID namespace đang quan sát. Có thể kiểm tra danh tính tiến trình PID 1:
+In `/proc/<pid>/status`, the `State` field uses codes such as `S` (sleeping), `R` (running), and `Z` (zombie). The `PPid` field shows the parent from the perspective of the observed PID namespace. You can inspect the identity of PID 1:
 
 ~~~bash
 docker exec my-app sh -c 'cat /proc/1/comm; cat /proc/1/task/1/children'
 ~~~
 
-Tệp `children` thể hiện các PID con trực tiếp của PID 1 ở thời điểm đọc, không có nghĩa mọi tiến trình thuộc container đều là con trực tiếp. Đừng kết luận có zombie chỉ vì thấy nhiều child; phải xem **trạng thái của từng child** và biết tiến trình cha nào có trách nhiệm wait.
+The `children` file shows direct child PIDs of PID 1 at the moment of reading; it does not mean every process in the container is a direct child. Do not conclude there are zombies just because you see many children; you must check **each child's state** and know which parent process is responsible for calling wait.
 
-### 9.2. Bảng nhận diện nguyên nhân
+### 9.2. Root-Cause Identification Table
 
-| Triệu chứng | Khả năng thường gặp | Cách xác minh/giải quyết |
+| Symptom | Common possibilities | How to verify / resolve |
 |---|---|---|
-| `docker stop` chờ hết thời gian rồi container bị ép dừng | PID 1 không nhận/xử lý SIGTERM; shell wrapper không forward; shutdown bị treo | Xem PID 1, process tree, log; dùng exec form hoặc sửa handler/supervisor |
-| Ứng dụng không ghi log graceful shutdown | Signal đến shell/init nhưng không đến ứng dụng, hoặc app không có handler | So sánh log và cây tiến trình; thử lab good/bad entrypoint |
-| Container liên tục tăng số zombie `Z` | Cha tạo child nhưng không wait; orphan không được reap | Xác định PPID của zombie; sửa cha tương ứng, cân nhắc init cho orphan |
-| Bật `--init` nhưng vẫn còn zombie | Cha trực tiếp của zombie vẫn sống và chưa wait | Chẩn đoán logic spawn/wait của app; init không thể reap child không thuộc nó |
-| Không tạo thêm process/worker được | Vượt giới hạn PID/cgroup, zombie tích lũy hoặc cạn tài nguyên | `docker stats`, `ps`, hạn mức cgroups; sửa rò rỉ và điều chỉnh giới hạn có căn cứ |
-| Lệnh `docker exec` thất bại trong container đang quá tải | Không còn chỗ cho task mới, daemon/runtime lỗi, container đã dừng | Kiểm tra `docker ps -a`, log và tài nguyên từ ngoài container; hạn chế thao tác xóa dữ liệu |
-| `docker kill` làm mất dữ liệu chưa flush | SIGKILL không cho tiến trình cleanup | Dùng `docker stop` với grace phù hợp; ứng dụng thiết kế persistence/backup tốt |
-| Container thoát dù một worker vẫn đang chạy | PID 1 đã thoát, làm namespace/container kết thúc | Giữ tiến trình điều phối sống, giám sát worker, xử lý vòng đời và exit code |
-| Cấu hình `stop_grace_period` dài nhưng vẫn dừng cưỡng bức | Ứng dụng không shutdown, có lệnh treo hoặc signal forwarding sai | Đo thời gian thoát, kiểm tra nguồn tín hiệu, sửa logic trước khi tăng timeout |
+| `docker stop` times out and container is forcibly stopped | PID 1 ignores/fails to handle SIGTERM; shell wrapper fails to forward; shutdown hangs | Check PID 1, process tree, logs; use exec form or fix handler/supervisor |
+| App does not log graceful shutdown | Signal reaches shell/init but not app, or app lacks handler | Compare logs and process tree; test with good/bad entrypoint lab |
+| Container continuously accumulates `Z` zombies | Parent spawns children without waiting; orphans go unreaped | Identify zombie PPID; fix corresponding parent, consider init for orphans |
+| Zombies remain even with `--init` enabled | Direct parent of zombies is still alive and hasn't called wait | Diagnose app's spawn/wait logic; init cannot reap children it doesn't own |
+| Cannot create new processes/workers | Exceeded PID/cgroup limit, accumulated zombies, or resource exhaustion | `docker stats`, `ps`, cgroup limits; fix leaks and adjust limits with evidence |
+| `docker exec` fails in an overloaded container | No room for new tasks, daemon/runtime error, or container already stopped | Check `docker ps -a`, logs, and resources from outside container; avoid destructive actions |
+| `docker kill` loses unflushed data | SIGKILL gives processes no chance to clean up | Use `docker stop` with proper grace period; design persistence/backups well |
+| Container exits even though a worker is still running | PID 1 exited, terminating the namespace/container | Keep coordinator alive, supervise workers, manage lifecycle and exit codes |
+| Long `stop_grace_period` still ends in forced stop | App doesn't shut down, hung command, or broken signal forwarding | Measure exit time, verify signal path, fix logic before raising timeout |
 
-Khi chẩn đoán hãy lần theo **PID 1 → cây tiến trình → signal nhận được → thao tác wait/reap → exit code → giới hạn tài nguyên**. Tránh dùng `docker rm -f` để che lỗi lặp lại trong production; ép xóa container chỉ loại bỏ đối tượng hiện tại, không giải quyết logic sinh zombie ở bản triển khai kế tiếp.
+When diagnosing, trace **PID 1 → process tree → signal received → wait/reap behavior → exit code → resource limits**. Avoid using `docker rm -f` to mask recurring production issues; force-removing a container only eliminates the current instance and does not fix zombie-spawning logic in the next deployment.
 
-## 10. Bài tập tổng hợp và tiêu chí hoàn thành
+## 10. Capstone Exercise and Completion Criteria
 
-**Tình huống:** một dịch vụ web trong container tạo worker để xử lý tác vụ. Mỗi lần cập nhật, `docker stop` chờ lâu rồi dịch vụ bị ép dừng. Sau nhiều giờ chạy, số tiến trình zombie tăng; cuối cùng không tạo được worker mới. Nhóm vận hành định “thêm `--init` là xong”. Hãy đưa ra phương án giải thích, đo lường và sửa đúng nguyên nhân.
+**Scenario:** A containerized web service spawns workers to process tasks. During every update, `docker stop` waits a long time and then the service is forcibly stopped. After running for many hours, zombie processes increase until new workers can no longer be created. The ops team plans to "just add `--init` and call it done." Propose a plan to explain, measure, and fix the true root cause.
 
-Thực hiện các bước sau:
+Perform the following steps:
 
-1. **Xác định PID 1:** xem `docker exec ... ps` và `/proc/1/comm`; phân biệt PID trong container với PID từ phía Engine host.
-2. **Kiểm tra tín hiệu:** dùng lab mục 5 so sánh `bad-entrypoint.sh` với `good-entrypoint.sh`; ghi log trước/sau `docker stop -t 3`.
-3. **Quan sát zombie:** dùng lab mục 6 tạo orphan duy nhất; so sánh trạng thái khi có và không có `--init`. Xác định tại sao zombie được reap khác nhau.
-4. **Phân biệt nguyên nhân:** nếu zombie có PPID là tiến trình ứng dụng **đang sống**, cần bổ sung `wait`/`waitpid` trong ứng dụng hoặc trình quản lý worker; nếu là orphan được init nhận nuôi, init phải reap.
-5. **Thiết kế triển khai:** viết Dockerfile dùng exec form hoặc wrapper có `exec`; quyết định có cần `init: true` trong Compose không; đặt stop grace period và PID limit theo đo lường thực tế.
-6. **Kiểm tra vòng đời:** gửi yêu cầu dừng, xác nhận log cleanup, exit code, không còn zombie mới, dữ liệu được flush và các dịch vụ liên quan có thể reconnect bình thường.
-7. **Nêu phương án vận hành:** theo dõi PID count, log và trạng thái dịch vụ; kiểm soát image nền/dependency, quyền tiến trình và tài nguyên; chuẩn bị rollback khi cập nhật phá vỡ shutdown hoặc quản lý worker.
+1. **Identify PID 1:** inspect `docker exec ... ps` and `/proc/1/comm`; distinguish the PID inside the container from the PID seen from the Engine host.
+2. **Test signals:** use the Section 5 lab to compare `bad-entrypoint.sh` and `good-entrypoint.sh`; capture logs before and after `docker stop -t 3`.
+3. **Observe zombies:** use the Section 6 lab to create a single orphan; compare states with and without `--init`. Determine why zombies are reaped differently.
+4. **Distinguish root causes:** if zombies have a PPID belonging to a **living** application process, add `wait`/`waitpid` in the application or worker manager; if they are orphans adopted by init, init must reap them.
+5. **Design deployment:** write a Dockerfile using exec form or a wrapper with `exec`; decide whether `init: true` is needed in Compose; set stop grace period and PID limit based on actual measurements.
+6. **Verify lifecycle:** send a stop request, verify cleanup logs, exit code, no new zombies, flushed data, and normal reconnection by related services.
+7. **State operational plan:** monitor PID counts, logs, and service status; govern base images/dependencies, process privileges, and resources; prepare rollback if an update breaks shutdown or worker management.
 
-| Minh chứng | Câu hỏi phải trả lời |
+| Evidence | Question to answer |
 |---|---|
-| Kết quả `docker exec ... ps` và `/proc/1/status` | PID 1 là ai? Tiến trình con có PPID và trạng thái nào? |
-| Log của lab bad/good sau SIGTERM | Tín hiệu đi tới tiến trình nào? Có cleanup không? |
-| Kết quả lab orphan có/không `--init` | Init đã reap orphan ra sao? Có giải quyết zombie thuộc cha còn sống không? |
-| Cấu hình Dockerfile/Compose đã chỉnh | Vì sao exec form, `init: true`, stop grace period và pids_limit phù hợp? |
-| Quan sát sau nhiều vòng start/stop | Số zombie có còn tăng? Container dừng đúng timeout và exit code không? |
-| Kế hoạch backup và kiểm soát image | Cách hạn chế mất dữ liệu/gián đoạn khi buộc cập nhật hoặc rollback? |
+| Output of `docker exec ... ps` and `/proc/1/status` | Who is PID 1? What PPID and state do child processes have? |
+| Logs from bad/good lab after SIGTERM | Which process did the signal reach? Did cleanup run? |
+| Results from orphan lab with/without `--init` | How did init reap orphans? Did it solve zombies owned by a living parent? |
+| Updated Dockerfile/Compose configuration | Why are exec form, `init: true`, stop grace period, and pids_limit appropriate? |
+| Observations across multiple start/stop cycles | Do zombies keep increasing? Does the container stop within timeout and exit code expectations? |
+| Backup and image governance plan | How to minimize data loss/disruption during forced updates or rollbacks? |
 
-Ba câu hỏi tự đánh giá cốt lõi:
+Three core self-assessment questions:
 
-- **Một tiến trình zombie có còn chạy code không?** Không. Nó đã thoát; còn thông tin trạng thái để cha có thể wait.
-- **Bật `--init` có sửa mọi trường hợp zombie không?** Không. Init có thể reap orphan được nhận nuôi, nhưng không thể wait thay một cha đang sống chưa thu gom con của chính nó.
-- **Dùng `exec` có thay thế hoàn toàn init không?** Không. `exec` giúp tránh shell wrapper thừa và khiến tín hiệu đi đúng tiến trình; nếu ứng dụng tạo orphan hoặc không reap child, vẫn cần thiết kế quản lý tiến trình phù hợp.
+- **Does a zombie process still execute code?** No. It has already exited; only status metadata remains so its parent can wait on it.
+- **Does enabling `--init` fix every zombie case?** No. Init can reap adopted orphans, but cannot wait on behalf of a living parent that fails to reap its own children.
+- **Does using `exec` completely replace init?** No. `exec` removes redundant shell wrappers and sends signals to the right process; if the application creates orphans or fails to reap children, proper process management is still needed.
 
-Khi bạn giải thích được **ai là PID 1, tín hiệu từ Docker đi đâu, tiến trình nào phải gọi wait và khi nào init nhỏ là cần thiết**, bạn đã nắm được nền tảng xử lý vòng đời Linux container. Những kiến thức này hỗ trợ lựa chọn Dockerfile, Compose, healthcheck, giới hạn tài nguyên và chiến lược cập nhật an toàn, đặc biệt khi ứng dụng có worker process hoặc shutdown phức tạp.
+Once you can explain **who PID 1 is, where Docker's signals go, which process must call wait, and when a tiny init is necessary**, you have mastered the fundamentals of Linux container lifecycle handling. This knowledge guides safe choices for Dockerfiles, Compose, healthchecks, resource limits, and update strategies—especially when applications use worker processes or complex shutdown flows.

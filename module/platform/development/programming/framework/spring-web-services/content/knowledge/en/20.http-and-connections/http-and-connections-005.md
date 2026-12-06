@@ -1,54 +1,54 @@
-# Nhóm kết nối, giới hạn theo đích và thời gian chờ lấy kết nối
+# Connection Pooling, Per-Destination Limits, and Connection Lease Timeouts
 
-## 1. Vì sao SOAP client cần nhóm kết nối?
+## 1. Why Does a SOAP Client Need a Connection Pool?
 
-Trong hệ thống **Spring Web Services (Spring-WS)** phát triển theo hướng **contract-first**, XSD/WSDL quy định thông điệp SOAP, còn `WebServiceTemplate` và message sender chịu trách nhiệm chuyển thông điệp qua HTTP. Khi chỉ gửi một request kiểm thử, mọi thứ có thể hoạt động; khi hàng chục hoặc hàng trăm request được gửi đồng thời, chính **HTTP connection pool** thường trở thành một giới hạn cần quản lý.
+In a **Spring Web Services (Spring-WS)** system built **contract-first**, XSD/WSDL specifies the SOAP messages, while `WebServiceTemplate` and the message sender deliver them over HTTP. When sending a single test request, everything may look fine; once dozens or hundreds of concurrent requests arrive, the **HTTP connection pool** often becomes a constraint that must be actively managed.
 
-Giả sử ứng dụng gọi:
+Suppose an application calls:
 
 ```text
 https://partner.example.org/soap/orders
 ```
 
-Ba tình huống dễ nhầm lẫn:
+Three easily confused situations:
 
-1. **Pool đã đạt giới hạn theo đích:** các request mới phải đợi connection, dù partner vẫn khỏe.
-2. **Pool đạt giới hạn tổng:** các đích khác nhau tranh nhau cùng một ngân sách connection.
-3. **Đối tác chậm trả lời:** connection đã được thuê nhưng bị giữ lâu; số request phải chờ pool vì thế tăng.
+1. **The pool hit its per-destination limit:** new requests must wait for a connection even though the partner is healthy.
+2. **The pool hit its global limit:** different destinations compete for the same connection budget.
+3. **The partner responds slowly:** leased connections stay checked out longer, causing pool waiters to pile up.
 
-Nếu không cấu hình **thời gian chờ lấy kết nối**, một request có thể xếp hàng đáng kể trước cả khi gửi SOAP Envelope. Nếu chỉ tăng số connection mà bỏ qua khả năng xử lý của partner, ứng dụng có thể đẩy quá nhiều tải ra ngoài, tạo timeout và retry hàng loạt.
+Without configuring a **connection lease timeout**, a request can queue for a long time before even sending its SOAP Envelope. Merely raising connection counts while ignoring partner capacity can push too much load outbound, triggering cascading timeouts and retries.
 
-Bài tập trung vào **SOAP client outbound** sử dụng Spring-WS, Apache HttpClient 5 kiểu synchronous/classic, HTTP connection pooling và các giới hạn timeout. `MessageDispatcherServlet` ở phía SOAP server nhận HTTP từ client, không tự sử dụng pool outbound này.
+This lesson focuses on **outbound SOAP clients** using Spring-WS, synchronous/classic Apache HttpClient 5, HTTP connection pooling, and timeout bounds. `MessageDispatcherServlet` on the SOAP server receives HTTP from clients and does not use this outbound pool itself.
 
-### Mục tiêu
+### Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một SOAP operation, HTTP endpoint, HTTP connection và HTTP route.
-- Giải thích các trạng thái `leased`, `available`, `pending` và `max`.
-- Tính ý nghĩa của `maxConnTotal`, `maxConnPerRoute` và override theo route.
-- Phân biệt `connectionRequestTimeout` (chờ pool cấp connection), `connectTimeout`, `responseTimeout` và deadline toàn request.
-- Cấu hình `WebServiceTemplate` bằng Apache HttpClient 5 với `SimpleHttpComponents5MessageSender`.
-- Thiết kế giới hạn concurrency, eviction, retry, metrics, TLS/mTLS và test bão hòa pool.
-- Bảo toàn JAXB/OXM, SOAP Fault, XSD/WSDL và WS-Security khi tối ưu HTTP transport.
+- Distinguish a SOAP operation, HTTP endpoint, HTTP connection, and HTTP route.
+- Explain `leased`, `available`, `pending`, and `max` pool states.
+- Reason about `maxConnTotal`, `maxConnPerRoute`, and per-route overrides.
+- Distinguish `connectionRequestTimeout` (waiting for a pool lease), `connectTimeout`, `responseTimeout`, and end-to-end request deadlines.
+- Configure `WebServiceTemplate` with Apache HttpClient 5 using `SimpleHttpComponents5MessageSender`.
+- Design concurrency caps, eviction, retries, metrics, TLS/mTLS, and pool saturation tests.
+- Keep JAXB/OXM, SOAP Faults, XSD/WSDL, and WS-Security intact while optimizing HTTP transport.
 
-Các URL, thông số pool và timeout trong bài chỉ là **ví dụ kỹ thuật**; cần đo và điều chỉnh theo SLA cùng khả năng thực tế của đối tác.
+URLs, pool sizes, and timeouts in this lesson are **technical examples only**; measure and tune them against real partner SLAs and capacity.
 
-## 2. SOAP operation, HTTP connection và route là ba cấp khác nhau
+## 2. SOAP Operation, HTTP Connection, and Route Are Three Separate Levels
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| SOAP operation | `GetOrder`, `CancelOrder` | Nghiệp vụ và thông điệp theo WSDL |
-| HTTP SOAP endpoint | `https://partner.example.org/soap/orders` | Nơi POST Envelope |
-| HTTP connection | TCP socket + TLS state khi dùng HTTPS | Tài nguyên vật lý/transport có thể reuse |
-| HTTP route | Target scheme/host/port và tuyến proxy/TLS | Khóa mà connection pool quản lý |
-| HTTP client | Apache `CloseableHttpClient` | Thuê/trả connection, gửi/nhận request |
-| SOAP message sender | `SimpleHttpComponents5MessageSender` | Cầu nối Spring-WS và HttpClient |
-| SOAP client API | `WebServiceTemplate` | Marshaling, gửi SOAP và xử lý response/fault |
+| SOAP operation | `GetOrder`, `CancelOrder` | Business intent and message defined by WSDL |
+| HTTP SOAP endpoint | `https://partner.example.org/soap/orders` | Target URI for POSTing the Envelope |
+| HTTP connection | TCP socket + TLS state when using HTTPS | Physical/transport resource that may be reused |
+| HTTP route | Target scheme/host/port plus proxy/TLS path | Key managed by the connection pool |
+| HTTP client | Apache `CloseableHttpClient` | Leases/releases connections, sends/receives requests |
+| SOAP message sender | `SimpleHttpComponents5MessageSender` | Bridge between Spring-WS and HttpClient |
+| SOAP client API | `WebServiceTemplate` | Marshalling, SOAP sending, response/fault handling |
 
-Một `WebServiceTemplate` có thể gọi nhiều SOAP operations đến **cùng endpoint URL**. Nếu requests dùng cùng HTTP route, chúng thường chia sẻ **một hạn mức per-route**, không có riêng một pool theo tên Java method hay SOAPAction.
+One `WebServiceTemplate` can invoke multiple SOAP operations against the **same endpoint URL**. When requests share the same HTTP route, they typically share **one per-route quota**, rather than getting separate pools per Java method name or `SOAPAction`.
 
-Ba URLs:
+Three URLs:
 
 ```text
 https://partner.example.org/soap/orders/v1
@@ -56,9 +56,9 @@ https://partner.example.org/soap/orders/v2
 https://partner.example.org/soap/customers
 ```
 
-thường dùng cùng route transport nếu scheme/host/port và đường đi proxy/TLS như nhau. Đổi path hoặc SOAPAction **không tự tạo route riêng**.
+usually share one transport route if scheme/host/port and proxy/TLS path match. Changing the path or `SOAPAction` **does not automatically create a separate route**.
 
-### 2.1. Kiến trúc client outbound
+### 2.1. Outbound Client Architecture
 
 ```mermaid
 flowchart LR
@@ -73,15 +73,15 @@ flowchart LR
     R2 --> Y["HTTPS / SOAP"]
 ```
 
-- `WebServiceTemplate` đóng gói SOAP payload, gọi message sender và diễn giải response.
-- Apache HttpClient thực hiện HTTP POST.
-- `PoolingHttpClientConnectionManager` cấp một connection đã idle hoặc mở mới nếu còn quota.
-- Connection được trả về pool để tái sử dụng sau khi response được xử lý và transport resource đã được giải phóng.
-- Connection hết hạn, bị đóng, lỗi hoặc không reusable sẽ bị loại.
+- `WebServiceTemplate` packages the SOAP payload, delegates to the message sender, and interprets the response.
+- Apache HttpClient executes the HTTP POST.
+- `PoolingHttpClientConnectionManager` supplies an idle connection or opens a new one if quota permits.
+- The connection returns to the pool for reuse after the response is processed and transport resources are released.
+- Expired, closed, errored, or non-reusable connections are discarded.
 
-**Pool không giải quyết XML contract.** XSD/WSDL, JAXB, SOAPAction và SOAP Fault là các lớp xử lý riêng. Một SOAP Fault hợp lệ vẫn là một HTTP response nhận qua connection; còn connection lease timeout là lỗi local transport và **có thể chưa có request gửi tới partner**.
+**The pool does not handle the XML contract.** XSD/WSDL, JAXB, `SOAPAction`, and SOAP Faults live in separate layers. A valid SOAP Fault is still an HTTP response received over a connection, whereas a connection lease timeout is a local transport failure where **no request may have been sent to the partner**.
 
-## 3. Vòng đời lease → connect → send → receive → release
+## 3. Lifecycle: lease → connect → send → receive → release
 
 ```mermaid
 sequenceDiagram
@@ -91,15 +91,15 @@ sequenceDiagram
     participant S as SOAP partner
     C->>H: SOAP HTTP POST
     H->>P: Lease connection for HttpRoute
-    alt Có reusable idle connection
-        P-->>H: Cấp connection đang idle
-    else Pool còn quota
-        P-->>H: Cấp slot; mở connection mới
-    else Pool chạm giới hạn
-        Note over H,P: Pending / chờ free connection
-        P-->>H: Connection được trả hoặc hết lease timeout
+    alt Reusable idle connection available
+        P-->>H: Return idle connection
+    else Pool has remaining quota
+        P-->>H: Grant slot; open new connection
+    else Pool reached limit
+        Note over H,P: Pending / wait for free connection
+        P-->>H: Connection returned or lease timeout expires
     end
-    opt Đã lấy được connection
+    opt Connection acquired
         H->>S: SOAP HTTP request
         S-->>H: HTTP response + SOAP Envelope / Fault
         H->>P: Return reusable or discard connection
@@ -107,63 +107,63 @@ sequenceDiagram
     end
 ```
 
-Mỗi chặng có nguy cơ lỗi khác nhau:
+Each stage carries distinct failure risks:
 
-- **Lease/acquire:** chờ một connection từ pool.
-- **Connect:** tạo TCP/TLS connection nếu không reuse.
-- **Request/response:** gửi bytes và đợi kết quả HTTP.
-- **XML processing:** unmarshalling JAXB, validation, xử lý SOAP Fault.
-- **Release:** đưa connection reusable trở lại pool hoặc đóng connection.
+- **Lease/acquire:** waiting for a connection from the pool.
+- **Connect:** opening a TCP/TLS connection if not reused.
+- **Request/response:** writing bytes and waiting for the HTTP response.
+- **XML processing:** JAXB unmarshalling, validation, SOAP Fault handling.
+- **Release:** returning a reusable connection to the pool or closing it.
 
-Một request có thể mất rất nhiều thời gian ở bước **lease** dù chưa bắt đầu TCP connect; đây là lý do không thể dùng riêng `connectTimeout` để bảo vệ queue pool.
+A request can spend substantial time in the **lease** stage before TCP connect even starts; this is why `connectTimeout` alone cannot protect pool queueing.
 
-### 3.1. Trạng thái pool
+### 3.1. Pool States
 
-| Trạng thái `PoolStats` | Diễn giải | Ví dụ |
+| `PoolStats` field | Meaning | Example |
 |---|---|---|
-| `leased` | Kết nối đang được thuê | 8 SOAP calls đang chiếm 8 connections |
-| `available` | Kết nối idle còn có thể reuse | 3 sockets đang chờ request tiếp theo |
-| `pending` | Yêu cầu thuê kết nối đang phải chờ | 5 worker threads đợi pool |
-| `max` | Giới hạn của pool hoặc route được quan sát | Trần 8 connections cho route |
+| `leased` | Connections currently checked out | 8 SOAP calls currently occupying 8 connections |
+| `available` | Idle connections eligible for reuse | 3 sockets waiting for the next request |
+| `pending` | Lease requests currently waiting | 5 worker threads waiting on the pool |
+| `max` | Cap of the observed pool or route | Ceiling of 8 connections for a route |
 
-Trong Apache HttpClient 5:
+In Apache HttpClient 5:
 
-- `pool.getTotalStats()` trả thống kê toàn manager.
-- `pool.getStats(route)` trả thống kê route cụ thể.
-- `pool.getRoutes()` cho biết những routes đã được manager theo dõi.
+- `pool.getTotalStats()` returns statistics across the entire manager.
+- `pool.getStats(route)` returns statistics for a specific route.
+- `pool.getRoutes()` lists routes currently tracked by the manager.
 
-**`available=0` chưa đủ kết luận pool cạn:** nếu `leased<max` và manager còn khả năng tạo connection mới, request có thể được cấp ngay. **`pending>0`**, nhất là khi `leased≈max` kéo dài, là dấu hiệu contention rõ hơn.
+**`available=0` alone does not mean the pool is exhausted:** if `leased<max` and the manager can still open new connections, a request can be served immediately. **`pending>0`**, especially when `leased≈max` persists, is the clearer sign of contention.
 
-## 4. Giới hạn toàn pool và giới hạn theo đích
+## 4. Global Pool Limit vs. Per-Destination Limit
 
-Hai thuộc tính cốt lõi của Apache HttpClient 5:
+Two core properties of Apache HttpClient 5:
 
-- `maxConnTotal`: số connections tối đa trên **tất cả routes** của connection manager.
-- `maxConnPerRoute`: trần mặc định cho **mỗi HTTP route**.
+- `maxConnTotal`: maximum connections across **all routes** managed by the connection manager.
+- `maxConnPerRoute`: default ceiling for **each HTTP route**.
 
-Các giới hạn là **capacity caps**, không phải số connection được tạo sẵn khi ứng dụng khởi động.
+These limits are **capacity caps**, not connections pre-created at application startup.
 
-### 4.1. Ví dụ route A còn bị giới hạn dù total có chỗ
+### 4.1. Example: Route A Is Throttled Even When Global Capacity Remains
 
 ```text
 maxConnTotal    = 20
 maxConnPerRoute = 8
 
-Route A: 16 requests đồng thời
-Route B:  5 requests đồng thời
+Route A: 16 concurrent requests
+Route B:  5 concurrent requests
 ```
 
-| Route | Incoming | Connection có thể dùng tối đa | Request chờ ít nhất lúc snapshot |
+| Route | Incoming | Max usable connections | Minimum waiting requests in snapshot |
 |---|---:|---:|---:|
 | A | 16 | 8 | 8 |
 | B | 5 | 5 | 0 |
-| Toàn hệ | 21 | 13 | 8 |
+| System total | 21 | 13 | 8 |
 
-Trong mô hình snapshot này, pool dùng tối đa 13 connections dù `maxConnTotal=20`, vì Route A bị chặn bởi per-route limit. Không có chuyện A tự dùng các slots global còn trống để vượt `maxConnPerRoute`.
+In this snapshot model, the pool uses at most 13 connections despite `maxConnTotal=20`, because Route A is capped by its per-route limit. Route A never borrows unused global slots to exceed `maxConnPerRoute`.
 
-Con số là **mô hình giả định** khi không có các routes khác và request chưa kịp hoàn thành, không phải mô phỏng scheduler thật.
+These numbers are a **hypothetical snapshot** assuming no other routes and no completed requests yet, not a real scheduler simulation.
 
-### 4.2. Ví dụ global cap mới là nút cổ chai
+### 4.2. Example: The Global Cap Is the Bottleneck
 
 ```text
 maxConnTotal    = 16
@@ -171,24 +171,24 @@ maxConnPerRoute = 12
 
 A: 12 leased
 B:  4 leased
-C: cần thêm 3
+C: needs 3 more
 ```
 
-Tổng đã có 16 leased connections. Dù C chưa đạt trần riêng, nó vẫn phải chờ connection có thể được manager cấp lại, vì **global cap đã đầy**.
+Total leased connections already equal 16. Even though C has not hit its own per-route ceiling, it must wait for a connection to be freed and reassigned by the manager because the **global cap is full**.
 
-### 4.3. Per-route không đồng nghĩa per-hostname string
+### 4.3. Per-Route Does Not Mean Per-Hostname String
 
-Một route có thể bao gồm scheme, host, port, proxy, tunnel và secure/layered attributes. Hai requests tới cùng hostname nhưng một HTTP, một HTTPS, hoặc một đi proxy, một direct có thể tạo route khác nhau.
+A route may include scheme, host, port, proxy, tunnel, and secure/layered attributes. Two requests to the same hostname—one HTTP and one HTTPS, or one proxied and one direct—can produce different routes.
 
-Không nên tạo `HttpRoute` từ một hostname rồi khẳng định nó khớp client HTTPS/mTLS. Route override và metrics phải dùng **đúng route mà HttpClient thực dùng**, nếu không giới hạn riêng có thể bị bỏ qua.
+Do not construct an `HttpRoute` from just a hostname and assume it matches an HTTPS/mTLS client. Route overrides and metrics must use **the exact route HttpClient actually resolves**, or per-route limits may be silently ignored.
 
-### 4.4. Per-route không có nghĩa per-tenant hoặc per-operation
+### 4.4. Per-Route Does Not Mean Per-Tenant or Per-Operation
 
-Nếu hai khách hàng gọi `CancelOrder` và `GetOrder` trên cùng HTTPS endpoint, chúng thường cạnh tranh cùng per-route cap. Khi cần quota riêng theo tenant hoặc operation, dùng application-level bulkhead/semaphore, rate limiting hoặc tách transport profile theo policy; không dựa vào SOAPAction để tạo pool route.
+If two customers invoke `CancelOrder` and `GetOrder` against the same HTTPS endpoint, they typically compete for the same per-route cap. When you need separate quotas per tenant or operation, use an application-level bulkhead/semaphore, rate limiting, or separate transport profiles per policy; do not rely on `SOAPAction` to carve up pool routes.
 
-## 5. `connectionRequestTimeout`: chờ được cấp connection
+## 5. `connectionRequestTimeout`: Waiting to Be Granted a Connection
 
-**`connectionRequestTimeout`** là thời gian request được phép chờ thuê connection từ manager. Apache HttpClient 5 dùng API:
+**`connectionRequestTimeout`** is how long a request may wait to lease a connection from the manager. Apache HttpClient 5 API:
 
 ```java
 RequestConfig requestConfig = RequestConfig.custom()
@@ -196,51 +196,51 @@ RequestConfig requestConfig = RequestConfig.custom()
     .build();
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. SOAP call yêu cầu connection theo route.
-2. Pool thử cấp idle connection hoặc slot để tạo connection mới.
-3. Nếu không có tài nguyên phù hợp vì caps, request phải đợi.
-4. Nếu không được cấp connection trước deadline lease, attempt thất bại ở **tầng pool**.
-5. Partner có thể **chưa nhận được SOAP request nào** từ attempt thất bại này.
+1. The SOAP call requests a connection for the route.
+2. The pool tries to hand out an idle connection or a slot to open a new one.
+3. If none is available due to caps, the request waits.
+4. If no connection is granted before the lease deadline, the attempt fails at the **pool layer**.
+5. The partner has **likely received no SOAP request** from that failed attempt.
 
-Dưới một số phiên bản Apache HttpComponents Core, cause có thể là `org.apache.hc.core5.http.ConnectionRequestTimeoutException`. Spring-WS có thể bọc IOException vào transport exception; chẩn đoán bằng cause chain và metrics, không phụ thuộc duy nhất một message string.
+Under some Apache HttpComponents Core versions, the underlying cause may be `org.apache.hc.core5.http.ConnectionRequestTimeoutException`. Spring-WS may wrap `IOException` in a transport exception; diagnose via the cause chain and metrics rather than relying solely on a message string.
 
-### 5.1. Kịch bản ba request với pool chỉ có hai slots
+### 5.1. Scenario: Three Requests with Only Two Pool Slots
 
 ```text
 maxConnTotal    = 2
 maxConnPerRoute = 2
 lease timeout   = 150 ms
 
-Request A: giữ connection #1 trong 800 ms
-Request B: giữ connection #2 trong 800 ms
-Request C: đến khi A/B đang giữ connection
+Request A: holds connection #1 for 800 ms
+Request B: holds connection #2 for 800 ms
+Request C: arrives while A and B hold connections
 ```
 
-Nếu A và B vẫn bận sau 150 ms, C không lấy được connection trước hạn và bị từ chối **trước bước gửi HTTP**. Nếu một connection được trả sau 80 ms, C có thể tiếp tục.
+If A and B remain busy after 150 ms, C fails to lease a connection before the deadline and is rejected **before sending HTTP**. If a connection is returned after 80 ms, C proceeds.
 
-### 5.2. Vì sao `setConnectTimeout` không có tác dụng thay thế?
+### 5.2. Why `setConnectTimeout` Cannot Substitute
 
-`connectTimeout` áp dụng khi thiết lập kết nối mới; `connectionRequestTimeout` áp dụng khi chờ quyền dùng một kết nối của pool. Request đang đợi pool có thể chưa bắt đầu connect. Do đó giảm connect timeout không trực tiếp giới hạn queue lease.
+`connectTimeout` governs establishing a new connection; `connectionRequestTimeout` governs waiting for permission to use a pooled connection. A request waiting in the pool queue has not started connecting yet. Lowering connect timeout therefore does not bound pool-lease queueing.
 
-### 5.3. Timeout 0 hoặc vô hạn không nên là mặc định
+### 5.3. Zero or Infinite Timeout Should Not Be the Default
 
-Trong nhiều Apache HttpClient timeout configurations, giá trị 0 có thể được diễn giải là vô hạn. Cần kiểm tra semantics của phiên bản cụ thể; **không chọn 0 chỉ vì muốn request đợi mãi**. Trong server đồng bộ, chờ vô hạn dễ làm cạn worker threads và kích hoạt cascading failure.
+In many Apache HttpClient timeout configurations, zero can be interpreted as infinite. Verify the semantics of your exact version; **never pick 0 just to let requests wait forever**. On a synchronous server, infinite waits rapidly exhaust worker threads and trigger cascading failures.
 
-Một giá trị khởi điểm minh họa cho SOAP call tương tác có thể là 100–500 ms, nhưng phải được chọn từ **deadline, request rate, partner latency và load test**. Không có con số chung cho mọi doanh nghiệp.
+An illustrative starting point for an interactive SOAP call might be 100–500 ms, yet the real value must come from **deadlines, request rate, partner latency, and load tests**. No single number fits every enterprise.
 
-## 6. Phân biệt lease, connect, socket, response và deadline tổng
+## 6. Distinguishing Lease, Connect, Socket, Response, and Overall Deadlines
 
-| Cơ chế | Cấu hình HttpClient 5 thường gặp | Chờ điều gì? | Có thể remote đã nhận SOAP chưa? |
+| Mechanism | Typical HttpClient 5 setting | What does it wait on? | Might the remote have received the SOAP? |
 |---|---|---|---|
-| Lease timeout | `RequestConfig.setConnectionRequestTimeout` | Pool cấp connection | Thường chưa |
-| Connect timeout | `ConnectionConfig.setConnectTimeout` | Thiết lập connection mới | Thường chưa gửi SOAP Body |
-| Socket timeout | `ConnectionConfig.setSocketTimeout` | Hoạt động I/O socket | Có thể rồi |
-| Response timeout | `RequestConfig.setResponseTimeout` | Chờ HTTP response từ endpoint | **Có thể rồi** |
-| Tổng deadline | Application boundary/cancellation policy | Toàn bộ call và các lần retry | Phụ thuộc giai đoạn |
+| Lease timeout | `RequestConfig.setConnectionRequestTimeout` | Pool granting a connection | Usually no |
+| Connect timeout | `ConnectionConfig.setConnectTimeout` | Establishing a new connection | Usually SOAP Body not yet sent |
+| Socket timeout | `ConnectionConfig.setSocketTimeout` | Socket I/O operations | Possibly yes |
+| Response timeout | `RequestConfig.setResponseTimeout` | Waiting for HTTP response from endpoint | **Possibly yes** |
+| Overall deadline | Application boundary/cancellation policy | Entire call including retries | Depends on stage |
 
-Một SOAP call thường có nhiều thành phần thời gian:
+A SOAP call typically breaks down across multiple phases:
 
 ```text
 T_total ≈ T_lease_wait + T_connect_and_TLS
@@ -249,45 +249,45 @@ T_total ≈ T_lease_wait + T_connect_and_TLS
         + T_retries_and_backoff
 ```
 
-Đây là mô hình để đo, không phải phương trình deadline được HttpClient bảo đảm. Một số stages như DNS/TLS, redirects, re-execution và marshal/unmarshal không nhất thiết nằm gọn trong từng timeout.
+This is a model for measurement, not a deadline equation enforced by HttpClient. Steps such as DNS/TLS, redirects, re-execution, and marshal/unmarshal do not necessarily fit neatly inside individual timeouts.
 
-### 6.1. Response timeout không phải end-to-end deadline
+### 6.1. Response Timeout Is Not an End-to-End Deadline
 
-Apache HttpClient nêu rõ `responseTimeout` không phải absolute deadline; việc tự thực hiện lại request hoặc khác biệt transport có thể khiến thời gian tổng vượt ngưỡng. Đừng cộng lease + connect + response timeout rồi kết luận HTTP call chắc chắn kết thúc trong tổng đó.
+Apache HttpClient explicitly notes that `responseTimeout` is not an absolute deadline; automatic re-execution or transport differences can push total elapsed time past it. Never add lease + connect + response timeouts and assume an HTTP call always finishes within that sum.
 
-Với một service có SLO 4 giây, có thể bắt đầu từ lease=200ms, connect≈800ms, response≈2.5s, phần còn lại cho TLS/serialization/overhead; sau đó kiểm thử deadline toàn call và khả năng cancellation riêng.
+For a service with a 4-second SLO, you might start with lease=200ms, connect≈800ms, response≈2.5s, leaving margin for TLS/serialization/overhead; then test overall call deadlines and cancellation independently.
 
-### 6.2. Chẩn đoán đúng loại lỗi
+### 6.2. Classifying Errors Accurately
 
-| Quan sát | Nên nghi vấn |
+| Observation | Likely suspect |
 |---|---|
-| `pending` tăng, nhiều lease timeouts | Pool contention/caps |
-| Connect timeout nhưng `pending` thấp | DNS/TCP/proxy/TLS tới partner |
-| Response timeout khi SOAP request đã gửi | Partner chậm hoặc mạng đứt sau gửi |
-| SOAP Fault `Receiver/Server` nhận từ partner | Server gửi SOAP message báo lỗi |
-| HTTP 500 trả HTML | Gateway/transport, không phải SOAP Fault XML hợp lệ |
-| `No endpoint mapping found` từ partner | QName/operation/WSDL khác, không phải pool |
+| Rising `pending`, frequent lease timeouts | Pool contention/caps |
+| Connect timeouts while `pending` stays low | DNS/TCP/proxy/TLS to partner |
+| Response timeout after SOAP request was sent | Slow partner or network drop post-send |
+| SOAP Fault `Receiver/Server` from partner | Server sent a SOAP error message |
+| HTTP 500 returning HTML | Gateway/transport, not valid SOAP Fault XML |
+| `No endpoint mapping found` from partner | QName/operation/WSDL mismatch, not the pool |
 
-Đặc biệt, response timeout **không chứng minh partner chưa thực hiện giao dịch**. Một request thay đổi trạng thái có thể thành công ở phía đối tác nhưng response đến quá muộn.
+Specifically, a response timeout **does not prove the partner did not execute the transaction**. A state-changing request may succeed on the partner side while the response arrives too late.
 
-## 7. Các thế hệ Spring-WS sender và HttpClient
+## 7. Generations of Spring-WS Senders and HttpClient
 
-| Stack | Sender/API | Cần lưu ý |
+| Stack | Sender / API | Notes |
 |---|---|---|
-| Spring-WS cũ + Apache HttpClient 4 | `HttpComponentsMessageSender` | Sử dụng `org.apache.http.*` và API pool/timeout của HttpClient 4 |
-| Spring-WS 4.0.x + Apache HttpClient 5 | `HttpComponents5MessageSender` | API convenience và custom client theo version |
-| Spring-WS 4.1.x + Apache HttpClient 5 tự cấu hình | `SimpleHttpComponents5MessageSender` | Nhận một HttpClient đã được xây dựng đầy đủ |
-| Sender dùng `HttpURLConnection` | `HttpUrlConnectionMessageSender` | Không tương đương pool per-route/total của Apache |
+| Legacy Spring-WS + Apache HttpClient 4 | `HttpComponentsMessageSender` | Uses `org.apache.http.*` and HttpClient 4 pool/timeout APIs |
+| Spring-WS 4.0.x + Apache HttpClient 5 | `HttpComponents5MessageSender` | Convenience API and version-specific custom client |
+| Spring-WS 4.1.x + custom Apache HttpClient 5 | `SimpleHttpComponents5MessageSender` | Accepts a fully constructed HttpClient |
+| Sender using `HttpURLConnection` | `HttpUrlConnectionMessageSender` | Not equivalent to Apache's per-route/total pool |
 
-Các package Apache 5 thường là `org.apache.hc.client5.*` và `org.apache.hc.core5.*`, **không** phải `org.apache.http.*` của thế hệ 4.
+Apache 5 packages are typically `org.apache.hc.client5.*` and `org.apache.hc.core5.*`, **not** generation 4's `org.apache.http.*`.
 
-Tài liệu Spring-WS 4.1.x đánh dấu một số cách truyền custom HttpClient vào `HttpComponents5MessageSender` là deprecated, và giới thiệu `SimpleHttpComponents5MessageSender` cho trường hợp tự kiểm soát client. **Cần đối chiếu BOM/version đang chạy** trước khi copy code.
+Spring-WS 4.1.x docs mark certain ways of passing a custom `HttpClient` into `HttpComponents5MessageSender` as deprecated and introduce `SimpleHttpComponents5MessageSender` when controlling the client yourself. **Check your active BOM/version** before copying snippets.
 
-Ví dụ Java bên dưới dành cho **Spring-WS 4.1.x, Apache HttpClient 5.x classic/blocking I/O**. Nó không phải ví dụ cho reactive Netty, HttpClient 4 hay các thư viện REST client khác.
+The Java examples below target **Spring-WS 4.1.x with Apache HttpClient 5.x classic/blocking I/O**. They are not meant for reactive Netty, HttpClient 4, or REST client libraries.
 
-## 8. Ví dụ cấu hình hoàn chỉnh: Apache pool, HttpClient và `WebServiceTemplate`
+## 8. Complete Configuration Example: Apache Pool, HttpClient, and `WebServiceTemplate`
 
-### 8.1. Bean connection manager
+### 8.1. Connection Manager Bean
 
 ```java
 package org.example.orders.soap.client;
@@ -321,19 +321,19 @@ public class PartnerSoapTransportConfig {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `setMaxConnTotal(32)` là trần toàn pool.
-- `setMaxConnPerRoute(8)` là giới hạn mặc định cho từng route.
-- `setConnectTimeout(2s)` bảo vệ connect; `setSocketTimeout(6s)` cho socket I/O.
-- `setTimeToLive(5m)` giới hạn vòng đời để connection không được reuse quá lâu.
-- `setValidateAfterInactivity(2s)` giúp kiểm tra kết nối idle lâu trước khi tái sử dụng.
+- `setMaxConnTotal(32)` is the global pool ceiling.
+- `setMaxConnPerRoute(8)` is the default cap per route.
+- `setConnectTimeout(2s)` guards connection setup; `setSocketTimeout(6s)` governs socket I/O.
+- `setTimeToLive(5m)` caps connection lifetime so sockets are not reused indefinitely.
+- `setValidateAfterInactivity(2s)` checks long-idle connections before reuse.
 
-**Tại sao `destroyMethod=""`?** Trong mẫu này, manager được sở hữu bởi HttpClient tạo ở bean sender tiếp theo. Ta tránh Spring đóng manager độc lập trước/ngoài vòng đời HttpClient. Khi thay kiến trúc bean, cần đảm bảo **một owner duy nhất** chịu trách nhiệm đóng kết nối lúc shutdown.
+**Why `destroyMethod=""`?** In this pattern, the manager is owned by the `HttpClient` created in the sender bean below. We prevent Spring from closing the manager independently before or outside the `HttpClient`'s lifecycle. If you change bean wiring, ensure **a single clear owner** closes connections at shutdown.
 
-### 8.2. Bean sender với `connectionRequestTimeout`
+### 8.2. Sender Bean with `connectionRequestTimeout`
 
-Thêm vào **cùng** class `PartnerSoapTransportConfig` (không tạo class trùng tên):
+Add to the **same** `PartnerSoapTransportConfig` class (do not create a duplicate class name):
 
 ```java
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -357,14 +357,14 @@ public SimpleHttpComponents5MessageSender partnerSender(
         .setConnectionManager(partnerPool)
         .setDefaultRequestConfig(requestConfig)
 
-        // Loại HTTP framing headers có thể do SOAP stack set sớm.
+        // Strip HTTP framing headers that the SOAP stack may have set early.
         .addRequestInterceptorFirst(
             new HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor())
 
         .evictExpiredConnections()
         .evictIdleConnections(TimeValue.ofSeconds(30))
 
-        // Không tự replay SOAP POST thiếu idempotency policy.
+        // Do not auto-replay SOAP POSTs lacking an idempotency policy.
         .disableAutomaticRetries()
         .build();
 
@@ -372,21 +372,21 @@ public SimpleHttpComponents5MessageSender partnerSender(
 }
 ```
 
-Phân biệt các API:
+API breakdown:
 
-- `RequestConfig.setConnectionRequestTimeout(...)`: **giới hạn thời gian đợi được pool cấp connection**.
-- `RequestConfig.setResponseTimeout(...)`: thời gian đợi HTTP response theo semantics của HttpClient.
-- `ConnectionConfig.setConnectTimeout(...)`: thiết lập kết nối mới.
-- `ConnectionConfig.setSocketTimeout(...)`: timeout I/O cơ bản.
-- `SimpleHttpComponents5MessageSender(client)`: dùng HttpClient đã được cấu hình, không tự đặt lại các timeout/pool.
-- `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor`: loại `Content-Length`/`Transfer-Encoding` mà SOAP stack có thể đã gắn, tránh xung đột với header framing của HttpClient. **Không** xóa `SOAPAction` hay WS-Security Header.
-- `evictIdleConnections(...)` và `evictExpiredConnections()`: hỗ trợ dọn idle/expired connections; có thể sử dụng tài nguyên nền cần được giải phóng.
+- `RequestConfig.setConnectionRequestTimeout(...)`: **caps how long a call waits to lease a connection from the pool**.
+- `RequestConfig.setResponseTimeout(...)`: wait limit for the HTTP response per HttpClient semantics.
+- `ConnectionConfig.setConnectTimeout(...)`: establishing a new connection.
+- `ConnectionConfig.setSocketTimeout(...)`: base I/O timeout.
+- `SimpleHttpComponents5MessageSender(client)`: uses the preconfigured `HttpClient` without overriding its timeouts/pool.
+- `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor`: strips `Content-Length`/`Transfer-Encoding` that the SOAP stack may pre-set, avoiding framing conflicts in HttpClient. It does **not** remove `SOAPAction` or WS-Security Headers.
+- `evictIdleConnections(...)` and `evictExpiredConnections()`: clean up idle/expired connections; may spawn background resources that must be shut down properly.
 
-Ở Spring-WS 4.1.x, sender kế thừa `DisposableBean`. Khi Spring context đóng, cần kiểm chứng `destroy()` của phiên bản đang chạy đóng underlying client và manager do nó sở hữu. **Không đăng ký thêm cùng HttpClient như một bean có destroy callback độc lập** nếu không thiết kế chia sẻ/ownership rõ; không đóng client ngay sau từng request.
+In Spring-WS 4.1.x, the sender implements `DisposableBean`. Verify in your running version that `destroy()` closes the underlying client and its owned manager on context shutdown. **Do not also register the same `HttpClient` as a separate bean with an independent destroy callback** unless sharing/ownership is explicit; never close the client after individual requests.
 
-### 8.3. Bean `WebServiceTemplate` với JAXB/OXM
+### 8.3. `WebServiceTemplate` Bean with JAXB/OXM
 
-Thêm các bean sau vào cấu hình tương ứng:
+Add the following beans to the corresponding configuration:
 
 ```java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -413,11 +413,11 @@ public WebServiceTemplate partnerTemplate(
 }
 ```
 
-Cần có generated JAXB classes/`ObjectFactory` đúng XSD của partner. Nếu XJC sinh root qua `JAXBElement` thay vì `@XmlRootElement`, client phải marshal đúng root; pool không giải quyết JAXB binding.
+Generated JAXB classes/`ObjectFactory` matching the partner's XSD are required. If XJC maps the root via `JAXBElement` instead of `@XmlRootElement`, the client must marshal the right root; the pool does not fix JAXB binding.
 
-Chỉ cấu hình `WebServiceTemplate` **một lần**, rồi chia sẻ sau khi khởi tạo. Không tạo HttpClient/pool mới trong mỗi `marshalSendAndReceive(...)` vì sẽ phá connection reuse và khiến các pool caps riêng không bảo vệ tổng connection của cả JVM.
+Configure `WebServiceTemplate` **once**, then share it after initialization. Never create a new `HttpClient`/pool inside each `marshalSendAndReceive(...)`, which defeats connection reuse and prevents individual pool caps from protecting total JVM connections.
 
-### 8.4. Gọi SOAP qua cùng pool
+### 8.4. Calling SOAP Through the Shared Pool
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -438,13 +438,13 @@ public final class PartnerOrdersClient {
 }
 ```
 
-Dùng `Object` ở đây chỉ để minh họa nơi gửi request; production nên có types cụ thể và xử lý SOAP Fault/transport exceptions rõ ràng. SOAPAction phải đến từ WSDL binding, không tự suy từ Java method. Nhiều callers đồng thời dùng chung template → sender → HttpClient → pool.
+Returning `Object` here only illustrates the send site; production code should return typed models and handle SOAP Faults and transport exceptions explicitly. `SOAPAction` must come from the WSDL binding, never inferred from Java method names. Multiple concurrent callers share template → sender → `HttpClient` → pool.
 
-## 9. Cấu hình giới hạn cho route riêng
+## 9. Configuring Limits for a Specific Route
 
-Apache manager có phương thức `setMaxPerRoute(HttpRoute, int)`. Quan trọng là **route override phải đúng key của route đang dùng**.
+Apache's manager exposes `setMaxPerRoute(HttpRoute, int)`. Crucially, **the route override must match the exact route key in use**.
 
-Ví dụ chỉ cho **direct HTTP không TLS, không proxy** ở một stub local:
+Example solely for **direct plain HTTP without TLS or proxy** against a local stub:
 
 ```java
 import org.apache.hc.client5.http.HttpRoute;
@@ -457,108 +457,108 @@ HttpRoute directHttp = new HttpRoute(target);
 partnerPool.setMaxPerRoute(directHttp, 3);
 ```
 
-Đây là **fragment** cần chạy khi `partnerPool` đã được tạo và trước load test. Constructor `new HttpRoute(target)` trong Apache HttpClient 5 biểu diễn direct/insecure route; không dùng nó cho HTTPS/tunnel proxy rồi khẳng định khớp route thực.
+This is a **fragment** to run once `partnerPool` is constructed and before load testing. `new HttpRoute(target)` in Apache HttpClient 5 represents a direct/insecure route; never pass it for HTTPS/proxied tunnels expecting it to match the real route.
 
-Với HTTPS/mTLS hoặc proxy, hãy xác định route thực do HttpClient route planner tạo (gồm secure/tunnel/proxy attributes), sau đó mới override và kiểm tra `pool.getStats(actualRoute)`. Một override trên route **khác** không thay đổi giới hạn mà request đang dùng.
+For HTTPS/mTLS or proxies, inspect the exact route built by HttpClient's route planner (including secure/tunnel/proxy attributes), then apply the override and verify with `pool.getStats(actualRoute)`. An override on a **mismatched** route leaves real traffic unaffected.
 
-Per-route cap cũng không tương đương quota theo user, tenant, SOAP operation hoặc SOAPAction. Muốn fairness theo nghiệp vụ cần bulkhead/limiter phía trên transport.
+A per-route cap is also not a quota per user, tenant, SOAP operation, or `SOAPAction`. Business-level fairness requires bulkheads/limiters above transport.
 
-## 10. Keep-alive, TTL, stale và idle eviction
+## 10. Keep-Alive, TTL, Stale Checks, and Idle Eviction
 
-Pooling có ích khi kết nối được tái sử dụng, nhưng cần loại connections không còn phù hợp:
+Pooling pays off when connections are reused, yet unusable connections must be purged:
 
-| Khái niệm | Ý nghĩa | Không phải |
+| Concept | Meaning | What it is **not** |
 |---|---|---|
-| HTTP keep-alive | Cho phép tái sử dụng connection sau khi xử lý response | Bảo đảm kết nối sống mãi |
-| TTL (*time to live*) | Trần tuổi của connection cho tái sử dụng theo policy | Timeout của một SOAP call |
-| Idle eviction | Đóng connections rảnh lâu | Thay đổi `maxPerRoute` |
-| Validate after inactivity | Kiểm tra connection idle có bị stale trước khi cấp lại | Bảo đảm không bao giờ bị reset |
-| TCP/TLS keepalive | Cơ chế hệ thống/giao thức hỗ trợ sống còn của kết nối | SOAP WS-Security message signing |
+| HTTP keep-alive | Permits reusing a connection after handling a response | Guarantee a connection stays open forever |
+| TTL (*time to live*) | Max age a connection remains eligible for reuse per policy | Timeout of a single SOAP call |
+| Idle eviction | Closes connections idle for too long | Changes `maxPerRoute` |
+| Validate after inactivity | Checks whether an idle connection went stale before leasing it | Guarantee a socket never resets |
+| TCP/TLS keepalive | OS/protocol liveness mechanism | SOAP WS-Security message signing |
 
-Ví dụ partner/load balancer đóng socket sau 45 giây idle, còn client giữ một connection 10 phút. Request đầu tiên sau giờ nghỉ có thể gặp `Connection reset`. Cần lựa chọn `validateAfterInactivity`, idle eviction và TTL phù hợp với hạ tầng.
+For example, a partner or load balancer may close sockets after 45 seconds of idle time while the client keeps connections for 10 minutes. The first request after an idle period can hit `Connection reset`. Align `validateAfterInactivity`, idle eviction, and TTL with your infrastructure.
 
-Không coi mọi reset là do stale connection: có thể do network, proxy, mTLS, upstream restart hoặc partner overload. Test cả các giai đoạn TLS/connect/response riêng.
+Do not blame every reset on stale connections: network drops, proxies, mTLS, upstream restarts, or partner overload can also cause resets. Test TLS, connect, and response phases independently.
 
-### 10.1. Tài nguyên nền phải được dọn khi shutdown
+### 10.1. Background Resources Must Be Cleaned Up at Shutdown
 
-Các phương thức evict của HttpClient có thể tạo công việc nền. Apache khuyến cáo đóng `CloseableHttpClient` để dừng các tài nguyên nền. Khi dùng shared manager, evictor hoặc ownership có thể hoạt động khác; cần quản lý một owner duy nhất, tránh một sender đóng manager được sender khác vẫn sử dụng.
+HttpClient eviction methods can schedule background work. Apache recommends closing `CloseableHttpClient` to stop background resources. With a shared manager, evictors and ownership behave differently; maintain a single owner and prevent one sender from closing a manager still used by another sender.
 
-**Không đóng pool trong `finally` của từng request.** Vòng đời pool phù hợp với Spring ApplicationContext hoặc transport profile, không phải vòng đời SOAP call.
+**Never close the pool inside a per-request `finally` block.** The pool lifecycle matches the Spring `ApplicationContext` or transport profile, not a single SOAP call.
 
-## 11. Sizing bằng throughput và thời gian giữ connection
+## 11. Sizing by Throughput and Connection Hold Time
 
-Một quy tắc tính **mức trung bình** từ định luật Little:
+An **average-case** guideline from Little's Law:
 
 \[
 L \approx \lambda \times W
 \]
 
-trong đó:
+where:
 
-- `L`: số calls đang hoạt động trung bình.
-- `λ`: request rate (calls/giây).
-- `W`: thời gian mỗi call chiếm tài nguyên trung bình (giây).
+- `L`: average number of active calls.
+- `λ`: request rate (calls/second).
+- `W`: average time each call holds the resource (seconds).
 
-Giả sử partner nhận 40 requests/giây, thời gian trung bình connection bị thuê khoảng 0,30 giây:
+Suppose a partner receives 40 requests/second with an average connection lease duration of 0.30 seconds:
 
 \[
 L \approx 40 \times 0.30 = 12
 \]
 
-Khi tải ổn định, trung bình khoảng 12 concurrent calls. Điều đó **không bảo đảm** per-route cap 12 là đủ: peak bursts và p95/p99 latency khiến concurrency tức thời cao hơn nhiều. Cần đo trong thực tế và dành headroom có kiểm soát.
+At steady state, average concurrency is roughly 12 calls. That **does not guarantee** a per-route cap of 12 is enough: traffic bursts and p95/p99 tail latency drive instantaneous concurrency much higher. Measure in practice and leave controlled headroom.
 
-| Partner | Rate quan sát | Time leased trung bình | In-flight trung bình xấp xỉ |
+| Partner | Observed rate | Average lease time | Approximate average in-flight |
 |---|---:|---:|---:|
-| Orders | 40 calls/s | 0,30 s | 12 |
-| Pricing | 10 calls/s | 0,20 s | 2 |
-| Legacy reporting | 5 calls/s | 1,00 s | 5 |
+| Orders | 40 calls/s | 0.30 s | 12 |
+| Pricing | 10 calls/s | 0.20 s | 2 |
+| Legacy reporting | 5 calls/s | 1.00 s | 5 |
 
-Tổng trung bình ≈19 không có nghĩa `maxTotal=19` là đáp án production. Phải đo burst, service capacity, tail latency và ngân sách threads/memory; Reporting chậm có thể gây tranh chấp với Orders quan trọng.
+A summed average of ≈19 does not mean `maxTotal=19` is production-ready. Account for bursts, backend capacity, tail latency, and thread/memory budgets; slow Reporting traffic can still contend with critical Orders traffic.
 
-### 11.1. Global cap và per-route cap cần cân bằng
+### 11.1. Balancing Global and Per-Route Caps
 
-- `maxTotal=200`, `maxPerRoute=1`: mỗi route vẫn chỉ 1 connection.
-- `maxTotal=20`, `maxPerRoute=16`: một route chậm có thể chiếm hầu hết tổng pool.
-- `maxTotal=32`, `maxPerRoute=8`: mỗi route có trần 8; nếu cần 20 concurrent calls tới một route, request phải chờ hoặc dùng thiết kế transport khác.
+- `maxTotal=200`, `maxPerRoute=1`: each route is still limited to 1 connection.
+- `maxTotal=20`, `maxPerRoute=16`: one slow route can monopolize most of the total pool.
+- `maxTotal=32`, `maxPerRoute=8`: each route caps at 8; if one route needs 20 concurrent calls, requests wait or need a different transport design.
 
-### 11.2. Đừng quên số replicas
+### 11.2. Do Not Forget Replica Count
 
-Nếu mỗi instance có `maxPerRoute=20` và ứng dụng chạy 10 replicas, cụm **có thể tạo tới khoảng 200 connections** đến cùng partner trong kịch bản mọi replica dùng hết trần riêng. Đây không phải trần chắc chắn vì còn global caps/route behavior, nhưng đủ cho thấy **pool cap của một JVM không phải limit toàn cluster**.
+If each instance sets `maxPerRoute=20` and you run 10 replicas, the cluster **can open roughly 200 connections** to the same partner when every replica hits its local ceiling. While global caps and route behavior affect the exact total, this illustrates that **one JVM's pool cap is not a cluster-wide limit**.
 
-SLO, partner quotas, HPA/autoscaling và rate limiter phải được thiết kế cùng nhau.
+SLOs, partner quotas, HPA/autoscaling, and rate limiters must be designed together.
 
-## 12. Pool saturation, pending queue và backpressure
+## 12. Pool Saturation, Pending Queues, and Backpressure
 
-Khi partner chậm, các connections đang được thuê lâu hơn, dẫn đến các requests sau phải đợi:
+When a partner slows down, leased connections stay checked out longer, forcing subsequent requests to wait:
 
 ```mermaid
 flowchart TD
-    A["HTTP/API requests vào ứng dụng"] --> B["Worker threads"]
+    A["Incoming HTTP/API requests"] --> B["Worker threads"]
     B --> P["HTTP pool: route A max=8"]
-    P -->|8 leased| R["Partner trả lời chậm"]
+    P -->|8 leased| R["Partner responds slowly"]
     B --> Q["Pending lease requests"]
-    Q --> T{"Chờ quá connectionRequestTimeout?"}
-    T -->|Có| E["Lease timeout: chưa gửi SOAP từ attempt này"]
-    T -->|Không| G["Có connection được trả → gửi SOAP"]
+    Q --> T{"Waited past connectionRequestTimeout?"}
+    T -->|Yes| E["Lease timeout: no SOAP sent from this attempt"]
+    T -->|No| G["Connection returned → send SOAP"]
 ```
 
-Dấu hiệu bão hòa pool:
+Signs of pool saturation:
 
-- `leased` sát trần per-route hoặc maxTotal trong thời gian dài.
-- `available` gần 0 trong lúc `pending>0`.
-- Lease timeout rate và p95/p99 request latency tăng cùng nhau.
-- Worker threads bị giữ trong call đồng bộ, khiến queue phía trên tăng.
-- Cùng một partner có nhiều lần timeout và retry tạo thêm áp lực.
+- `leased` pinned near per-route or `maxTotal` ceiling for sustained periods.
+- `available` near 0 while `pending>0`.
+- Lease timeout rate and p95/p99 request latency rising together.
+- Worker threads blocked in synchronous calls, backing up upstream queues.
+- Repeated timeouts and retries to the same partner amplifying pressure.
 
-### 12.1. Tăng lease timeout không tạo thêm capacity
+### 12.1. Raising Lease Timeout Does Not Add Capacity
 
-Giả sử request có deadline nghiệp vụ 2 giây, còn partner đã mất 1,8 giây xử lý. Nếu `connectionRequestTimeout` được tăng từ 200 ms lên 10 giây, request có thể ngồi trong queue quá deadline trước khi được gửi.
+Suppose a request has a 2-second business deadline and the partner already takes 1.8 seconds to process. Raising `connectionRequestTimeout` from 200 ms to 10 seconds lets requests sit in the queue past their deadline before ever being sent.
 
-**Thời gian chờ lấy connection là giới hạn queue**, không phải nút tăng throughput. Để giảm saturation cần xem concurrency, số connections thực sự cần, tốc độ remote, sự công bằng giữa routes và tốc độ requests đến.
+**Lease timeout is a queue bound**, not a throughput knob. Relieving saturation requires examining concurrency, actual connection needs, remote speed, cross-route fairness, and incoming request rates.
 
-### 12.2. Bulkhead trước HTTP pool
+### 12.2. Bulkhead in Front of the HTTP Pool
 
-Một lựa chọn là giới hạn số calls đến partner ngay tại ứng dụng bằng semaphore hoặc thư viện bulkhead. Ví dụ minh họa:
+One option is capping concurrent calls to a partner in the application via a semaphore or bulkhead library. Illustrative example:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -589,52 +589,52 @@ public final class PartnerBulkhead {
 }
 ```
 
-Đây là mẫu kiến trúc; cần import `java.util.concurrent.Callable`, tự định nghĩa `PartnerBusyException`, bổ sung metrics và exception mapping phù hợp. Số permits 8 chỉ là ví dụ. Trong production có thể dùng Resilience4j Bulkhead hoặc tương đương, nhưng vẫn cần chính sách error budget và integration tests.
+This is an architectural pattern; import `java.util.concurrent.Callable`, define `PartnerBusyException`, and add appropriate metrics and exception mapping. A permit count of 8 is illustrative. In production, you can use Resilience4j Bulkhead or equivalent alongside error budgets and integration tests.
 
-Bulkhead giúp hạn chế số concurrent calls **trước khi** worker bước vào queue của Apache pool. Pool vẫn nên có `connectionRequestTimeout` như lớp bảo vệ bổ sung. Một semaphore trong một JVM không phải là giới hạn toàn cụm.
+A bulkhead throttles concurrent calls **before** workers enter the Apache pool queue. Keep `connectionRequestTimeout` on the pool as a secondary safeguard. Note that an in-JVM semaphore is not a cluster-wide limit.
 
-### 12.3. Queueing fairness không được mặc định
+### 12.3. Queueing Fairness Is Not Guaranteed by Default
 
-Nếu route A đang có 100 pending requests và route B có 1 pending request, Apache pool có thể có policy điều phối riêng. Không tuyên bố luôn có FIFO hoặc fairness tuyệt đối nếu chưa kiểm chứng cấu hình và version. Cần thực hiện test burst/priority hoặc tách pools khi một partner quá chậm có thể ảnh hưởng luồng quan trọng khác.
+If route A has 100 pending requests and route B has 1, Apache's pool uses its own scheduling policy. Never assume strict FIFO or absolute fairness without verifying your version and configuration. Run burst/priority tests or isolate pools when a slow partner could starve critical flows.
 
-## 13. Retry và tính an toàn của SOAP operation
+## 13. Retries and SOAP Operation Safety
 
-Một connection acquisition failure thường có nghĩa attempt đó chưa gửi HTTP request. Nhưng **response timeout sau khi gửi POST** có thể xảy ra dù partner đã xử lý request thành công.
+A connection acquisition failure usually means that attempt never sent an HTTP request. By contrast, a **response timeout after sending POST** can occur even when the partner processed the request successfully.
 
-| Lỗi | Remote có thể đã thực thi nghiệp vụ? | Hướng xử lý |
+| Failure | Might the remote have executed business logic? | Handling direction |
 |---|---|---|
-| Chờ pool quá hạn trước khi có connection | Thường chưa có request từ attempt đó | Có thể retry có giới hạn nếu còn deadline |
-| Connect failure | Thường chưa truyền SOAP Body | Kiểm tra DNS/network/TLS/proxy và backoff |
-| Response timeout sau khi gửi SOAP | **Có thể đã thực thi** | Chỉ retry theo idempotency contract |
-| SOAP Fault nghiệp vụ | Remote trả lỗi có cấu trúc | Đọc mã lỗi, không retry mù |
-| HTTP 503/gateway reset | Trạng thái xử lý có thể không rõ | Retry policy tùy operation và attempt history |
+| Lease timeout before acquiring connection | Usually no request sent by that attempt | Bounded retry if deadline remains |
+| Connect failure | Usually SOAP Body not transmitted | Check DNS/network/TLS/proxy and backoff |
+| Response timeout after sending SOAP | **Possibly already executed** | Retry only per idempotency contract |
+| Business SOAP Fault | Remote returned structured error | Inspect error code; do not retry blindly |
+| HTTP 503 / gateway reset | Processing state may be uncertain | Policy depends on operation and attempt history |
 
-Một SOAP operation như `GetOrder` (đọc) thường dễ retry hơn `CreatePayment` hoặc `CancelOrder` (thay đổi trạng thái). Với operation biến đổi dữ liệu cần request identifier, idempotency key hoặc khả năng tra cứu trạng thái thực tế trước khi gửi lại.
+A read operation like `GetOrder` is far safer to retry than state-changing operations like `CreatePayment` or `CancelOrder`. Mutating operations require a request identifier, idempotency key, or real status lookup before re-sending.
 
-### 13.1. Không để HTTP layer tự replay request ngoài ý muốn
+### 13.1. Do Not Let the HTTP Layer Replay Requests Unintentionally
 
-Trong cấu hình ở mục 8 có:
+In section 8, we included:
 
 ```java
 .disableAutomaticRetries()
 ```
 
-Ý nghĩa là ứng dụng không muốn HttpClient tự động replay SOAP POST mà business layer không biết. Đây không phải tuyên bố rằng **mọi** retry phải tắt trong mọi sản phẩm; đó là lựa chọn an toàn ban đầu cho các operation không được bảo đảm idempotent.
+This states that the application does not want HttpClient replaying SOAP POSTs behind the business layer's back. It does not claim **all** retries must be disabled in every product; it is a safe baseline for non-idempotent operations.
 
-Khi bật retry:
+When enabling retries:
 
-1. Chỉ retry với exception/status thực sự có thể phục hồi.
-2. Có giới hạn attempts và deadline tổng.
-3. Dùng exponential backoff và jitter.
-4. Không tăng concurrency trong lúc pool/partner đang bão hòa.
-5. Có idempotency và timeout semantics trong hợp đồng đối tác.
-6. Theo dõi request IDs và retry rate để phát hiện duplicate effects.
+1. Retry only genuinely recoverable exceptions/statuses.
+2. Bound attempt counts and total deadline.
+3. Use exponential backoff and jitter.
+4. Never raise concurrency while the pool or partner is saturated.
+5. Align idempotency and timeout semantics in the partner contract.
+6. Track request IDs and retry rates to spot duplicate effects.
 
-Không để `connectionRequestTimeout` thấp cùng retry vô hạn tạo một vòng **liên tục tranh pool**.
+Never pair a tiny `connectionRequestTimeout` with unbounded retries, creating a **pool-thrashing retry loop**.
 
-## 14. Quan sát metrics: leased, available, pending, max
+## 14. Observing Metrics: `leased`, `available`, `pending`, `max`
 
-Vì `partnerPool` ở mục 8 là một Spring bean, có thể inject để đọc metrics:
+Because `partnerPool` in section 8 is a Spring bean, you can inject it to read metrics:
 
 ```java
 import org.apache.hc.core5.pool.PoolStats;
@@ -647,9 +647,9 @@ int pending = s.getPending();
 int capacity = s.getMax();
 ```
 
-Đây là code fragment; `partnerPool` đã được khai báo/inject ở ứng dụng. Có thể ghi metrics bằng Micrometer Gauges hoặc monitor theo lịch với label partner/client đã được chuẩn hóa.
+This is a code fragment; `partnerPool` is declared/injected in the application. Expose metrics via Micrometer gauges or scheduled monitoring with normalized partner/client labels.
 
-Đối với **direct HTTP route** ở mục 9:
+For the **direct HTTP route** from section 9:
 
 ```java
 HttpRoute directHttpRoute = new HttpRoute(
@@ -658,54 +658,54 @@ HttpRoute directHttpRoute = new HttpRoute(
 PoolStats routeStats = partnerPool.getStats(directHttpRoute);
 ```
 
-Với route HTTPS/proxy, không dùng key minh họa trên; phải chọn chính xác route mà HttpClient thực sử dụng, có thể đối chiếu `getRoutes()` và policy route planner. Không log hostname nhạy cảm hoặc URL chứa token nếu compliance policy không cho phép.
+For HTTPS/proxy routes, do not use the illustrative key above; pass the exact route used by HttpClient, cross-checking `getRoutes()` and the route planner policy. Never log sensitive hostnames or URLs with query tokens when compliance policies forbid it.
 
-### 14.1. Những chỉ số nên theo dõi
+### 14.1. Metrics to Track
 
-| Chỉ số | Đơn vị/nhãn | Ý nghĩa |
+| Metric | Unit / labels | Meaning |
 |---|---|---|
-| `http.pool.leased` | Connection manager + route | Connections đang sử dụng |
-| `http.pool.available` | Connection manager + route | Idle connections reusable |
-| `http.pool.pending` | Connection manager + route | Yêu cầu lease đang đợi |
+| `http.pool.leased` | Connection manager + route | Connections currently in use |
+| `http.pool.available` | Connection manager + route | Reusable idle connections |
+| `http.pool.pending` | Connection manager + route | Waiting lease requests |
 | `http.pool.max` | Connection manager + route | Capacity ceiling |
-| `soap.outbound.duration` | Partner + operation | Thời gian từ trước call đến kết quả |
-| `soap.outbound.lease_timeout` | Partner/route | Số lần không thuê được connection |
+| `soap.outbound.duration` | Partner + operation | Time from call start to outcome |
+| `soap.outbound.lease_timeout` | Partner/route | Failures to lease a connection |
 | `soap.outbound.connect_error` | Partner/route | Network/connection setup failures |
-| `soap.outbound.response_timeout` | Partner/operation | Không có response trong hạn |
-| `soap.outbound.soap_fault` | Fault code | Partner trả SOAP Fault |
-| `soap.outbound.retry_count` | Partner/operation | Tải tăng do retry |
+| `soap.outbound.response_timeout` | Partner/operation | No response within limit |
+| `soap.outbound.soap_fault` | Fault code | Partner returned a SOAP Fault |
+| `soap.outbound.retry_count` | Partner/operation | Extra load driven by retries |
 | `soap.outbound.inflight` | Partner | In-flight application calls |
 
-**Không gộp SOAP Fault count với transport timeout count.** Một bên là remote SOAP response có Fault, bên kia có thể là local pool saturation chưa gửi request.
+**Never merge SOAP Fault counts with transport timeout counts.** One is a remote SOAP error response; the other may be local pool saturation before sending anything.
 
-### 14.2. Alert theo xu hướng
+### 14.2. Trend-Based Alerting
 
-Những dấu hiệu nên xem xét:
+Warning signs to watch:
 
-- `pending>0` kéo dài nhiều khoảng đo.
-- `leased/max` cao bền vững **đồng thời** latency và error rate tăng.
-- Route A chiếm phần lớn `maxTotal` khiến Route B khó lấy connection.
-- Lease timeouts tăng sau deploy thay đổi số replicas hoặc burst load.
-- Một lỗi `Connection reset` xảy ra ngay sau idle period dài.
+- `pending>0` sustained across multiple sampling intervals.
+- `leased/max` persistently high **while** latency and error rates climb.
+- Route A consuming most of `maxTotal`, starving Route B.
+- Lease timeouts spiking after deploys changing replica counts or traffic bursts.
+- `Connection reset` errors right after long idle periods.
 
-Một snapshot `available=0` hoặc `leased>0` **không tự là sự cố**. Phải đánh giá cùng request rate, latency, partner health và thời gian tồn tại của tình trạng.
+A single snapshot of `available=0` or `leased>0` **is not automatically an incident**. Evaluate alongside request rate, latency, partner health, and duration of the condition.
 
-### 14.3. Tránh cardinality cao và lộ dữ liệu
+### 14.3. Avoid High Cardinality and Data Exposure
 
-Dùng label partner/route name cố định hoặc whitelist; không đưa `orderId`, `customerId`, raw SOAP Body, token, WS-Security signature hay full URI có query secrets vào metric labels. Với log correlation ID do client gửi, giới hạn ký tự/độ dài và kiểm soát log injection.
+Use fixed or allowlisted partner/route labels; never place `orderId`, `customerId`, raw SOAP Bodies, tokens, WS-Security signatures, or full URIs with secret query strings into metric labels. For client-supplied correlation IDs in logs, sanitize characters/length and guard against log injection.
 
-## 15. Một pool chung hay tách theo đối tác?
+## 15. One Shared Pool vs. Separate Pools per Partner
 
-Một shared `PoolingHttpClientConnectionManager` cho nhiều routes giúp dùng chung tài nguyên, nhưng tạo coupling do `maxConnTotal` là giới hạn toàn bộ manager.
+A single shared `PoolingHttpClientConnectionManager` across multiple routes shares resources efficiently, yet introduces coupling because `maxConnTotal` spans the whole manager.
 
-| Phương án | Ưu điểm | Rủi ro/chi phí |
+| Approach | Pros | Risks / costs |
 |---|---|---|
-| Một pool, nhiều routes | Tiết kiệm socket management, dễ có global budget | Một route chậm có thể tranh global slots |
-| Pool riêng cho mỗi partner/priority | Cô lập timeout, TLS/mTLS, connection budget | Nhiều tài nguyên và lifecycle quản lý hơn |
-| Một pool + bulkhead theo operation | Vừa reuse vừa giới hạn business concurrency | Cần đồng bộ policy ở hai tầng |
-| Nhiều pools theo trust boundary | Tách cert/truststore/credential | Phải đo tổng connection của cả process/cluster |
+| One pool, multiple routes | Saves socket overhead, easy global budget | One slow route can starve global slots |
+| Separate pool per partner/priority | Isolates timeouts, TLS/mTLS, connection budgets | More resources and lifecycles to manage |
+| One pool + per-operation bulkhead | Combines reuse with business concurrency limits | Requires aligning policies at both layers |
+| Multiple pools by trust boundary | Separates certs/truststores/credentials | Must sum connections across the process/cluster |
 
-Ví dụ các profile minh họa:
+Illustrative profiles:
 
 ```text
 Orders partner:
@@ -716,22 +716,22 @@ Legacy reporting:
 
 Payment gateway:
   maxTotal=16; maxPerRoute=8; leaseWait=100ms
-  mTLS profile riêng; idempotency + retries theo hợp đồng
+  dedicated mTLS profile; contract-defined idempotency + retries
 ```
 
-Không copy số liệu trên sang production mà không test. Nếu đối tác B chỉ nhận tối đa 5 concurrent requests, đặt per-route 50 có thể làm quá tải thay vì cải thiện hiệu năng.
+Never copy these numbers into production without testing. If Partner B handles at most 5 concurrent requests, setting per-route to 50 overloads it instead of improving throughput.
 
-### 15.1. Tách pool không thay thế rate limiting
+### 15.1. Splitting Pools Does Not Replace Rate Limiting
 
-Pool giới hạn connections đang dùng, **không bảo đảm** số requests/giây hoặc số tiền giao dịch. Nếu remote dùng request rate quota, cần thêm rate limiter. Nếu remote chia hạn mức trên toàn tenant/cluster, cần cơ chế phối hợp ngoài một JVM.
+A pool bounds active connections, **not** requests/second or transaction volume. If the remote enforces a request-rate quota, add a rate limiter. If the quota spans tenants or a cluster, coordinate outside a single JVM.
 
-### 15.2. Không tạo pool theo từng request
+### 15.2. Never Create a Pool per Request
 
 Anti-pattern:
 
 ```java
 public Object invoke(Object request) {
-    // Anti-pattern minh họa: mỗi call lại tạo HTTP client/sender.
+    // Illustrative anti-pattern: creating an HTTP client/sender per call.
     var sender = new HttpComponents5MessageSender();
     var template = new WebServiceTemplate();
     template.setMessageSender(sender);
@@ -739,13 +739,13 @@ public Object invoke(Object request) {
 }
 ```
 
-Đoạn này chưa cấu hình URI/JAXB và không phải client runnable; nó chỉ minh họa sai lầm ở lifecycle. Nếu mọi request có một pool riêng, sẽ không có một global connection budget có ý nghĩa cho các requests đó, cũng không có keep-alive reuse bền vững.
+This snippet lacks URI/JAXB setup and is not runnable; it solely illustrates a lifecycle mistake. Giving every request its own pool eliminates any meaningful global connection budget and breaks persistent keep-alive reuse.
 
-Dùng Spring singleton sender/client theo transport profile, với các cấu hình bất biến sau khởi tạo.
+Use Spring singleton senders/clients per transport profile with immutable post-init configuration.
 
-## 16. Cấu hình theo môi trường thay vì hard-code
+## 16. Environment Configuration Instead of Hardcoding
 
-Có thể externalize pool và timeout settings:
+Externalize pool and timeout settings:
 
 ```yaml
 soap:
@@ -765,9 +765,9 @@ soap:
       evict-idle-after: 30s
 ```
 
-**Đây là namespace property tùy biến**, không phải các property mà Spring Boot tự động áp dụng vào Apache HttpClient. Cần binding bằng `@ConfigurationProperties` và truyền giá trị thực vào builders trong mục 8.
+**This is a custom property namespace**, not properties Spring Boot automatically applies to Apache HttpClient. Bind them with `@ConfigurationProperties` and feed the values into the builders from section 8.
 
-### 16.1. Record cấu hình kiểu mạnh
+### 16.1. Strongly Typed Configuration Record
 
 ```java
 import java.net.URI;
@@ -796,59 +796,59 @@ public record PartnerSoapProperties(
 }
 ```
 
-Bật binding bằng `@EnableConfigurationProperties(PartnerSoapProperties.class)` hoặc configuration properties scanning. Sau đó áp dụng các Duration đã bind vào Apache `Timeout`/`TimeValue` theo API phù hợp; đoạn record **không tự cấu hình pool** khi chỉ được khai báo.
+Enable binding via `@EnableConfigurationProperties(PartnerSoapProperties.class)` or configuration-properties scanning. Then map the bound `Duration` values to Apache `Timeout`/`TimeValue` using the proper APIs; declaring the record **does not configure the pool on its own**.
 
-Cần fail-fast với:
+Fail fast when:
 
-- `uri` không rỗng và được allowlist; production dùng HTTPS.
-- `maxTotal>0`, `maxPerRoute>0` và các giá trị có ý nghĩa theo thiết kế.
-- Timeouts hữu hạn và dương theo SLA.
-- Không cho phép một request bên ngoài tự đổi destination URL tùy ý (rủi ro SSRF).
-- Không log secrets/truststore password hoặc đường dẫn chứa dữ liệu nhạy cảm.
+- `uri` is empty or outside the allowlist; production uses HTTPS.
+- `maxTotal>0`, `maxPerRoute>0`, and values make sense by design.
+- Timeouts are finite and positive per SLA.
+- External requests cannot arbitrarily override the destination URL (SSRF risk).
+- Secrets/truststore passwords or sensitive paths are never logged.
 
-### 16.2. Local/staging/production có SLO khác nhau
+### 16.2. Local, Staging, and Production Have Different SLOs
 
-- Local: có thể dùng stub HTTP để tái hiện saturation.
-- Staging: giống production về TLS/mTLS, proxy, WSDL/XSD và phần quan trọng của traffic pattern.
-- Production: capacity theo quotas đã cam kết, autoscaling, monitoring và fallback/bulkhead policy.
+- Local: HTTP stubs can reproduce saturation deterministically.
+- Staging: mirrors production TLS/mTLS, proxies, WSDL/XSD, and key traffic patterns.
+- Production: sized for committed quotas, autoscaling, monitoring, and fallback/bulkhead policies.
 
-Đổi pool settings ở runtime cần được thực hiện có kế hoạch: tránh thay manager khi vẫn còn in-flight calls và không đóng socket mà một request khác đang dùng.
+Runtime pool changes require careful planning: avoid swapping managers while calls are in flight or closing sockets actively used by other requests.
 
-## 17. TLS, DNS, proxy và WS-Security
+## 17. TLS, DNS, Proxies, and WS-Security
 
-### 17.1. HTTPS và mTLS
+### 17.1. HTTPS and mTLS
 
-Trong doanh nghiệp, outbound SOAP thường cần HTTPS hoặc mutual TLS. Một custom HttpClient phải kiểm soát:
+In enterprise integrations, outbound SOAP commonly requires HTTPS or mutual TLS. A custom `HttpClient` must enforce:
 
-- CA/truststore hợp lệ, hostname verification bật.
-- Client certificate/private key khi partner yêu cầu mTLS.
-- TLS versions/ciphers tương thích chính sách.
-- Rotation chứng chỉ có phương án thay transport profile/connection pool.
-- HTTP proxy, CONNECT tunnel và proxy authentication nếu mạng bắt buộc.
+- Valid CA/truststore with hostname verification enabled.
+- Client certificate/private key when the partner mandates mTLS.
+- Policy-compliant TLS versions/ciphers.
+- Certificate rotation plans for swapping transport profiles/connection pools.
+- HTTP proxies, `CONNECT` tunnels, and proxy authentication when required by the network.
 
-**Không dùng trust-all SSL hoặc tắt hostname verification** chỉ để vượt handshake failure. Việc đó là vấn đề bảo mật, không phải cách chữa pool timeout.
+**Never use trust-all SSL or disable hostname verification** just to get past handshake errors. That is a security vulnerability, not a fix for pool timeouts.
 
-### 17.2. DNS changes và TTL
+### 17.2. DNS Changes and TTL
 
-Một persistent connection tiếp tục dùng TCP socket tới địa chỉ IP nó đang kết nối, trong khi DNS có thể đã thay đổi. TTL và idle eviction giúp giảm thời gian giữ các connections quá cũ, nhưng phải kiểm chứng failover với hạ tầng thật. Connect timeout có thể không bao phủ mọi trường hợp DNS/TLS theo provider/proxy đang dùng; total deadline cần được quản lý riêng.
+A persistent connection stays tied to the IP address of its open TCP socket even if DNS records change. Connection TTL and idle eviction shorten how long stale connections persist, though failover must be verified on real infrastructure. Connect timeout may not cover all DNS/TLS delays depending on providers/proxies; manage overall deadlines separately.
 
-### 17.3. Không nhầm TLS với WS-Security
+### 17.3. Never Confuse TLS with WS-Security
 
-- Pool quản lý transport connections.
-- TLS/mTLS bảo vệ kênh mạng và có thể xác thực endpoint.
-- WS-Security bảo vệ SOAP message/header, chữ ký, mã hóa, timestamp và token.
-- JAXB/XSD validation kiểm tra XML contract.
-- SOAP Fault xử lý lỗi ứng dụng/giao thức.
+- The pool manages transport connections.
+- TLS/mTLS protects the network channel and can authenticate endpoints.
+- WS-Security protects SOAP messages/headers via signatures, encryption, timestamps, and tokens.
+- JAXB/XSD validation enforces the XML contract.
+- SOAP Faults convey application/protocol errors.
 
-Tối ưu pooling không được làm vô hiệu header SOAPAction, WS-Security hoặc validation. Một request có connection nhưng bị SOAP security interceptor từ chối **không phải lease timeout**.
+Pool tuning must never disable `SOAPAction`, WS-Security headers, or validation. A request that obtains a connection yet is rejected by a SOAP security interceptor is **not a lease timeout**.
 
-## 18. Kiểm thử concurrency thật: mock SOAP không đủ
+## 18. Testing Real Concurrency: SOAP Mocks Are Not Enough
 
-`MockWebServiceServer` giúp kiểm tra `WebServiceTemplate` gửi XML, SOAPAction và nhận response/fault theo hợp đồng mà không cần HTTP remote. Nhưng nó **không chứng minh** pool lease, TCP reuse, TLS hoặc `connectionRequestTimeout`. Để test pool, cần server HTTP thực (stub/embedded server) có thể kiểm soát độ trễ và số requests.
+`MockWebServiceServer` verifies that `WebServiceTemplate` emits the right XML and `SOAPAction` and handles responses/faults per contract without remote HTTP. Yet it **does not prove** pool leasing, TCP reuse, TLS, or `connectionRequestTimeout`. Testing the pool requires a real HTTP server (stub/embedded server) where latency and concurrency can be controlled.
 
-### 18.1. Kịch bản lease timeout deterministic
+### 18.1. Deterministic Lease Timeout Scenario
 
-Thiết lập:
+Setup:
 
 ```text
 maxTotal=1
@@ -857,22 +857,22 @@ connectionRequestTimeout=150ms
 responseTimeout=3s
 ```
 
-Các bước:
+Steps:
 
-1. SOAP stub server có handler nhận request A rồi giữ response bằng synchronization latch.
-2. Gửi A từ một thread; đợi **stub xác nhận đã nhận A**, nghĩa là connection đã được thuê.
-3. Gửi B từ thread khác đến **cùng route**, khi A chưa trả response.
-4. B phải không lấy được connection trước lease timeout.
-5. Chứng minh stub **không nhận B** trước thời điểm B báo lỗi.
-6. Nhả response A rồi xác minh B hoặc request C có thể chạy tiếp nếu vẫn trong deadline.
-7. Xác minh pool stats sau test: `leased` trở về baseline, không leak.
-8. Đóng HttpClient khi test context kết thúc.
+1. Stand up a SOAP stub handler that receives request A and holds the response behind a synchronization latch.
+2. Send A from one thread; wait until **the stub confirms it received A**, proving the connection is leased.
+3. Send B from another thread to the **same route** while A has not returned.
+4. Assert B fails to acquire a connection before the lease timeout expires.
+5. Verify the stub **never received B** before B errored.
+6. Release A's response, then verify B or a subsequent request C succeeds if still within deadline.
+7. Assert pool stats return to baseline (`leased` drops back) with no leaks.
+8. Close `HttpClient` when the test context shuts down.
 
-**Không dùng `Thread.sleep(100)` rồi cho rằng A đã chiếm connection.** Scheduling khác nhau làm test chập chờn; cần latch/await cho trạng thái có thể quan sát.
+**Never call `Thread.sleep(100)` assuming A has leased the connection.** Thread scheduling variance makes such tests flaky; synchronize on observable state via latches/awaits.
 
-### 18.2. Kiểm tra maxTotal khác perRoute
+### 18.2. Verifying `maxTotal` vs. `maxPerRoute`
 
-Tạo hai stub HTTP destinations thuộc hai routes khác nhau:
+Stand up two HTTP stub destinations on two distinct routes:
 
 ```text
 maxTotal=3
@@ -881,158 +881,158 @@ A: 2 slow requests
 B: 2 slow requests
 ```
 
-Giữ response, quan sát tại một thời điểm tổng leased ≤3 và một route ≤2. Request thứ tư phải đợi hoặc fail theo lease timeout khi không có connection được trả kịp. Không giả định request A/B sẽ được cấp theo một thứ tự FIFO cụ thể trừ khi pool policy xác nhận điều đó.
+Hold the responses and observe that at any instant total leased ≤3 and per-route leased ≤2. The fourth request must wait or fail with a lease timeout if no connection frees in time. Never assume A/B requests are served in strict FIFO order unless verified by pool policy.
 
-### 18.3. Kiểm tra keep-alive/stale
+### 18.3. Verifying Keep-Alive and Stale Recovery
 
-- Gửi nhiều SOAP calls tuần tự trên một `WebServiceTemplate` dùng chung.
-- Đo số TCP connections mới ở stub, so với số HTTP requests.
-- Cho stub đóng idle socket rồi gửi request sau thời gian nghỉ; quan sát stale handling.
-- Mô phỏng reset, connect failure và response delay như các ca riêng.
-- Kiểm tra `getTotalStats().getLeased()` không kẹt ở max khi không còn calls.
+- Send sequential SOAP calls through a shared `WebServiceTemplate`.
+- Count new TCP connections on the stub compared to HTTP request count.
+- Have the stub close an idle socket, wait briefly, and send another request to observe stale handling.
+- Simulate resets, connect failures, and response delays as separate cases.
+- Verify `getTotalStats().getLeased()` does not stay stuck at max when idle.
 
-### 18.4. Kiểm thử contract và bảo mật song song
+### 18.4. Parallel Contract and Security Testing
 
-Cùng với pooling tests, vẫn cần:
+Alongside pooling tests, continue verifying:
 
-- SOAP 1.1/1.2 Envelope và content type theo WSDL.
-- JAXB/XSD request/response, fault detail đúng namespace.
-- Client khác stack để kiểm tra interoperability.
-- TLS/mTLS trust chain, hostname verification, chứng chỉ hết hạn/rotation.
-- WS-Security token/signature/timestamp âm tính.
-- Operation thay đổi dữ liệu được bảo vệ bởi idempotency trước retry.
+- SOAP 1.1/1.2 Envelopes and content types per WSDL.
+- JAXB/XSD requests/responses and fault detail namespaces.
+- Cross-stack interoperability clients.
+- TLS/mTLS trust chains, hostname verification, expired/rotated certificates.
+- Negative WS-Security token/signature/timestamp cases.
+- State-changing operations protected by idempotency before retries.
 
-HTTP 500 có SOAP Fault hợp lệ khác hoàn toàn HTTP 500 HTML do gateway hoặc lỗi không thuê được connection.
+An HTTP 500 carrying a valid SOAP Fault is fundamentally different from an HTTP 500 HTML gateway error or a pool lease failure.
 
-## 19. Ma trận kiểm thử đề xuất
+## 19. Recommended Test Matrix
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Một SOAP request, pool còn slot | Thành công, `pending=0` |
-| 2 | Hai requests cùng route, `maxPerRoute=2` | Cả hai có thể thuê connection |
-| 3 | Request thứ ba khi hai connections đang leased | Đợi hoặc lease timeout |
-| 4 | `maxTotal=100` nhưng `maxPerRoute=2` | Route vẫn không vượt 2 |
-| 5 | Hai routes cùng đòi tổng > `maxTotal` | Global cap hạn chế |
-| 6 | `available=0` nhưng còn quota | Có thể mở connection mới |
-| 7 | `pending>0` dưới tải kéo dài | Metrics và alert nhận diện congestion |
-| 8 | Lease timeout trước khi gửi HTTP | Stub không nhận request từ attempt đó |
-| 9 | Connect timeout | Phân loại đúng connect error |
-| 10 | Response timeout | Remote có thể đã nhận request |
-| 11 | SOAP Fault do remote gửi | Parse Fault, không gộp vào pool failure |
-| 12 | HTTP 503/HTML từ gateway | Không coi là SOAP Fault XML |
-| 13 | Reuse tuần tự | Không tạo TCP socket mới cho mỗi call nếu reusable |
-| 14 | Stale socket sau idle dài | Không kẹt pool, kết nối được thay |
-| 15 | Client shutdown | Connections/evictor resources được giải phóng |
-| 16 | Tăng replicas | Tổng transport capacity tính trên cụm |
-| 17 | Partner chậm | Bulkhead không để queue tăng vô hạn |
-| 18 | Retry operation thay đổi dữ liệu | Có idempotency, retry budget |
-| 19 | HTTPS wrong certificate | Bị từ chối, không bypass TLS |
-| 20 | WS-Security signature sai | Bị từ chối ở security layer |
-| 21 | SOAP request sai XSD | Domain không được gọi |
-| 22 | WSDL endpoint/proxy URL sai | Lỗi routing được phân biệt với pool |
-| 23 | Hai SOAP operations cùng route | Không có quota tự tách theo SOAPAction |
-| 24 | Route override sai TLS/proxy | Test phát hiện cấu hình không có hiệu lực |
+| 1 | Single SOAP request, pool has slots | Succeeds, `pending=0` |
+| 2 | Two requests same route, `maxPerRoute=2` | Both lease connections concurrently |
+| 3 | Third request while two are leased | Waits or hits lease timeout |
+| 4 | `maxTotal=100` but `maxPerRoute=2` | Route still capped at 2 |
+| 5 | Two routes demanding total > `maxTotal` | Global cap constrains total |
+| 6 | `available=0` while quota remains | Opens new connection |
+| 7 | Sustained `pending>0` under load | Metrics and alerts flag congestion |
+| 8 | Lease timeout before HTTP send | Stub receives no request from that attempt |
+| 9 | Connect timeout | Classified accurately as connect error |
+| 10 | Response timeout | Remote may have already received request |
+| 11 | Remote sends SOAP Fault | Parsed as Fault, not lumped into pool failure |
+| 12 | HTTP 503/HTML from gateway | Never treated as SOAP Fault XML |
+| 13 | Sequential reuse | No new TCP socket per call when reusable |
+| 14 | Stale socket after long idle | Pool recovers and replaces broken connection |
+| 15 | Client shutdown | Connections and evictor resources released |
+| 16 | Scale out replicas | Total transport capacity accounted cluster-wide |
+| 17 | Slow partner | Bulkhead prevents unbounded queueing |
+| 18 | Retry mutating operation | Protected by idempotency and retry budget |
+| 19 | Wrong HTTPS certificate | Rejected; TLS never bypassed |
+| 20 | Invalid WS-Security signature | Rejected at security layer |
+| 21 | SOAP request fails XSD | Domain logic not invoked |
+| 22 | Wrong WSDL endpoint/proxy URL | Routing error distinguished from pool |
+| 23 | Two SOAP operations on same route | No automatic quota split by `SOAPAction` |
+| 24 | Route override mismatches TLS/proxy | Test catches ineffective override |
 
-## 20. Triệu chứng thường gặp và cách điều tra
+## 20. Common Symptoms and Investigation Steps
 
-| Triệu chứng | Nguyên nhân khả dĩ | Điều cần kiểm tra |
+| Symptom | Possible cause | What to inspect |
 |---|---|---|
-| `pending` cao, `leased≈maxPerRoute` | Bão hòa một đích | Rate, response latency, per-route cap |
-| `leased≈maxTotal` ở nhiều routes | Cạn tổng pool | Isolation/capacity global |
-| Connection request timeout tăng | Chờ lease quá lâu | Stats theo route, concurrency |
-| Connect timeout, `pending` thấp | Network/proxy/DNS/TLS | TCP route và certificates |
-| Response timeout | Upstream chậm hoặc network response | Server latency, đã gửi request chưa |
-| Connection reset sau idle | Stale keep-alive | TTL, validation after inactivity, LB idle |
-| Pool còn nhiều available nhưng call chậm | JAXB, WS-Security, remote processing | Timing theo phase |
-| Leased kẹt ở max dù không có active calls | Response/connection lifecycle leak | Stream/HTTP response consumption |
-| Tăng pool nhưng throughput không tăng | Partner bị quá tải | Quotas, p95 latency, backoff |
-| Request trùng khi timeout | Retry thiếu idempotency | Key/operation semantics |
-| WSDL trả 404 | Metadata URL/servlet/proxy | Không phải pool lease |
-| SOAP Fault business | Đối tác từ chối theo contract | Fault code/detail XSD/WSDL |
+| High `pending`, `leased≈maxPerRoute` | Single destination saturated | Request rate, response latency, per-route cap |
+| `leased≈maxTotal` across routes | Global pool exhausted | Cross-route isolation and global capacity |
+| Rising connection request timeouts | Waiting too long for lease | Per-route stats, concurrency |
+| Connect timeouts, low `pending` | Network/proxy/DNS/TLS | TCP route and certificates |
+| Response timeout | Slow upstream or stalled response | Server latency; check if request was sent |
+| Connection reset after idle | Stale keep-alive | TTL, validation after inactivity, LB idle timeout |
+| Pool has available connections yet calls are slow | JAXB, WS-Security, remote processing | Per-phase timing |
+| `leased` stuck at max with no active calls | Response/connection lifecycle leak | Stream/HTTP response consumption |
+| Raising pool does not raise throughput | Partner overloaded | Quotas, p95 latency, backoff |
+| Duplicate requests on timeout | Retries without idempotency | Key/operation semantics |
+| WSDL returns 404 | Metadata URL/servlet/proxy | Not a pool lease issue |
+| Business SOAP Fault | Partner rejected per contract | Fault code/detail XSD/WSDL |
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-1. Xác định lỗi ở **SOAP client outbound** hay Spring-WS server inbound.
-2. Đo timing acquire/connect/response/unmarshal và đọc cause chain.
-3. Quan sát `leased`, `available`, `pending`, `max` tổng và theo route.
-4. Kiểm tra traffic, p95/p99, retry rate và số replicas.
-5. Phân biệt per-route cap, global cap, bulkhead và capacity phía partner.
-6. Thay đổi **một tham số có kiểm soát**, tải thử lại và kiểm chứng WSDL/SSL/security.
-7. Thêm regression tests cho saturation và lỗi transport vừa tái hiện.
+1. Determine whether the error is on the **outbound SOAP client** or inbound Spring-WS server.
+2. Measure acquire/connect/response/unmarshal timings and inspect the exception cause chain.
+3. Check total and per-route `leased`, `available`, `pending`, and `max`.
+4. Check traffic volume, p95/p99 latency, retry rates, and replica count.
+5. Distinguish per-route caps, global caps, bulkheads, and partner capacity.
+6. Change **one parameter at a time**, re-test under load, and re-verify WSDL/SSL/security.
+7. Add regression tests for the saturation and transport errors reproduced.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercise
 
-Hãy xây một Spring-WS client giả lập gọi đối tác `GetOrder`, dùng SOAP HTTP stub có thể giữ response:
+Build a mock Spring-WS client calling a partner `GetOrder` operation against a SOAP HTTP stub capable of holding responses:
 
-1. Tạo XSD/WSDL đơn giản, sinh JAXB request/response và cấu hình `WebServiceTemplate`.
-2. Tạo pool với `maxTotal=3`, `maxPerRoute=2`, `leaseTimeout=200ms`.
-3. Giữ hai requests đồng thời trên cùng route; xác nhận chúng đã tới stub bằng latch.
-4. Gửi request thứ ba và xác minh bị lease timeout **trước khi** stub nhận request này.
-5. Nhả một response rồi gọi lại; kiểm tra khả năng reuse connection.
-6. Đổi `maxTotal` lên 50, giữ `maxPerRoute=2`; giải thích vì sao Route A không tăng concurrency.
-7. Thêm Route B, chứng minh `maxTotal=3` vẫn chặn tổng trên hai routes.
-8. Thử 100ms, 250ms, 2s lease timeout; đo pending và tail latency.
-9. Mô phỏng remote response delay; phân biệt response timeout với lease timeout.
-10. Mô phỏng idle socket bị đóng; kiểm tra stale connection recovery.
-11. Thêm application bulkhead; xác minh nó từ chối sớm khi partner bão hòa.
-12. Thêm một SOAP Fault hợp lệ và một HTML 503; bảo đảm client phân loại đúng.
-13. Kiểm tra TLS/mTLS và SOAP WS-Security trong staging nếu hợp đồng yêu cầu.
-14. Tính capacity tổng khi có nhiều replicas, dựa trên SLA và quota partner.
-15. Đưa metrics/leasing tests vào CI hoặc bộ performance regression phù hợp.
+1. Create a simple XSD/WSDL, generate JAXB request/response types, and configure `WebServiceTemplate`.
+2. Configure a pool with `maxTotal=3`, `maxPerRoute=2`, `leaseTimeout=200ms`.
+3. Hold two concurrent requests on the same route; confirm with a latch that both reached the stub.
+4. Send a third request and verify it hits a lease timeout **before** reaching the stub.
+5. Release one response and send another request; verify connection reuse.
+6. Raise `maxTotal` to 50 while keeping `maxPerRoute=2`; explain why Route A's concurrency does not increase.
+7. Add Route B and prove `maxTotal=3` still caps total connections across both routes.
+8. Experiment with 100ms, 250ms, and 2s lease timeouts; measure pending counts and tail latency.
+9. Simulate remote response delay; distinguish response timeouts from lease timeouts.
+10. Simulate closing an idle socket; verify stale-connection recovery.
+11. Add an application bulkhead; verify early rejection when the partner saturates.
+12. Return a valid SOAP Fault and an HTML 503; verify the client classifies both cleanly.
+13. Verify TLS/mTLS and SOAP WS-Security in staging if mandated by contract.
+14. Calculate cluster-wide connection capacity across replicas given SLAs and partner quotas.
+15. Add pool-leasing/metrics tests into CI or a suitable performance regression suite.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `maxConnTotal=100` không giúp một route vượt `maxConnPerRoute=2`?
-2. `available=0` có đồng nghĩa pool đang cạn không?
-3. `connectionRequestTimeout` có bảo vệ thời gian chờ DNS/TLS không?
-4. `connectTimeout` và `responseTimeout` khác lease timeout ở bước nào?
-5. Tại sao response timeout không chứng minh remote chưa xử lý SOAP request?
-6. Hai SOAPAction trên cùng URL có dùng pool route riêng không?
-7. Dùng HttpRoute direct/insecure để override HTTPS/proxy route có vấn đề gì?
-8. Vì sao `WebServiceTemplate` nên được dùng chung thay vì tạo mới per call?
-9. TTL, idle eviction, stale validation khác nhau ở mục đích nào?
-10. Tại sao tăng lease timeout có thể làm latency và queue tệ hơn?
-11. Khi nào nên tách pool cho hai partner thay vì tăng maxTotal?
-12. Số replicas ảnh hưởng giới hạn connection toàn cụm thế nào?
-13. Vì sao `MockWebServiceServer` chưa đủ để test pooling?
-14. WS-Security, TLS và HTTP pooling giải quyết những vấn đề khác nhau nào?
-15. Nếu SOAP trả Server Fault nhưng pool không bão hòa, có nên tăng pool ngay không?
+1. Why doesn't `maxConnTotal=100` allow one route to exceed `maxConnPerRoute=2`?
+2. Does `available=0` always mean the pool is exhausted?
+3. Does `connectionRequestTimeout` bound DNS/TLS wait times?
+4. At which step do `connectTimeout` and `responseTimeout` differ from lease timeout?
+5. Why does a response timeout not prove the remote did not process the SOAP request?
+6. Do two `SOAPAction` values targeting the same URL get separate pool routes?
+7. What goes wrong when overriding an HTTPS/proxied route with a direct/insecure `HttpRoute`?
+8. Why should `WebServiceTemplate` be shared rather than instantiated per call?
+9. How do TTL, idle eviction, and stale validation differ in purpose?
+10. Why can increasing lease timeout worsen latency and queueing?
+11. When should you split pools between two partners instead of raising `maxTotal`?
+12. How does replica count impact cluster-wide connection limits?
+13. Why is `MockWebServiceServer` insufficient for testing pooling?
+14. What distinct problems do WS-Security, TLS, and HTTP pooling solve?
+15. If SOAP returns a Server Fault while the pool is not saturated, should you immediately enlarge the pool?
 
 ## 22. Definition of Done
 
-Một SOAP client có HTTP connection pooling chỉ nên được coi là sẵn sàng tích hợp khi:
+A SOAP client with HTTP connection pooling is integration-ready only when:
 
-- [ ] Đã xác định Spring-WS và Apache HttpClient version, không trộn HTTP Client 4/5 APIs.
-- [ ] Có HttpClient/message sender/pool được quản lý theo application lifecycle, không tạo per-request.
-- [ ] `maxTotal` và `maxPerRoute` có cơ sở từ tải, p95/p99 latency, quota partner.
-- [ ] Đã xác định đúng HTTP routes gồm scheme/host/port/proxy/TLS, không nhầm route với SOAP operation.
-- [ ] `connectionRequestTimeout` hữu hạn và được cấu hình trên đúng HttpClient đang được sender dùng.
-- [ ] Connect/socket/response timeouts và deadline tổng được định nghĩa riêng.
-- [ ] Có backpressure/bulkhead và retry budget, không để queue tích tụ vô hạn.
-- [ ] Có connection TTL, stale validation, idle eviction và shutdown đúng owner.
-- [ ] HTTP client custom xử lý SOAP framing headers mà không làm hỏng SOAPAction/WS-Security.
-- [ ] TLS/mTLS/truststore/hostname verification được bảo vệ; không dùng trust-all.
-- [ ] JAXB/XSD và SOAP Fault contract được test độc lập với transport timeouts.
-- [ ] Có pool metrics `leased/available/pending/max` và cảnh báo theo xu hướng.
-- [ ] Có integration test với HTTP stub gây lease contention deterministic.
-- [ ] Có test response timeout và stale connection, phân biệt với SOAP Fault.
-- [ ] Đã tính số connections tổng trên mọi replicas.
-- [ ] Retry operation biến đổi dữ liệu chỉ chạy theo idempotency contract.
-- [ ] Có client interoperability tests với WSDL/XSD và SOAP version thật.
+- [ ] Spring-WS and Apache HttpClient versions are locked without mixing HttpClient 4/5 APIs.
+- [ ] `HttpClient`/message sender/pool are managed by the application lifecycle, never created per request.
+- [ ] `maxTotal` and `maxPerRoute` are justified by traffic, p95/p99 latency, and partner quotas.
+- [ ] HTTP routes accurately include scheme/host/port/proxy/TLS and are not confused with SOAP operations.
+- [ ] `connectionRequestTimeout` is finite and applied on the exact `HttpClient` used by the sender.
+- [ ] Connect/socket/response timeouts and overall deadlines are defined separately.
+- [ ] Backpressure/bulkheads and retry budgets prevent unbounded queueing.
+- [ ] Connection TTL, stale validation, idle eviction, and single-owner shutdown are configured.
+- [ ] Custom HTTP clients strip SOAP framing headers safely without breaking `SOAPAction` or WS-Security.
+- [ ] TLS/mTLS/truststore/hostname verification are enforced; trust-all is never used.
+- [ ] JAXB/XSD and SOAP Fault contracts are tested independently from transport timeouts.
+- [ ] Pool metrics `leased/available/pending/max` and trend alerts are active.
+- [ ] Integration tests against an HTTP stub verify deterministic lease contention.
+- [ ] Response timeout and stale-connection tests distinguish transport errors from SOAP Faults.
+- [ ] Aggregate connection counts across all replicas are accounted for.
+- [ ] Retries on state-changing operations strictly follow an idempotency contract.
+- [ ] Client interoperability tests run against real WSDL/XSD and SOAP versions.
 
-**Ghi nhớ:** connection pool giúp tái sử dụng socket và giới hạn HTTP concurrency. **Giới hạn theo route** bảo vệ từng đường kết nối, còn **`connectionRequestTimeout` bảo vệ thời gian request phải đợi để được cấp một connection**. Chỉ khi phối hợp cả ba với deadline, backpressure, telemetry và các điều kiện SOAP/TLS/WS-Security, ứng dụng mới ổn định khi lưu lượng tăng.
+**Remember:** connection pools enable socket reuse and cap HTTP concurrency. **Per-route limits** protect individual destinations, while **`connectionRequestTimeout` bounds how long a request waits for a connection lease**. Only by combining all three with deadlines, backpressure, telemetry, and proper SOAP/TLS/WS-Security controls will an integration stay resilient under growing traffic.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): `WebServiceTemplate`, HTTP transports và SOAP contract-first.
-- [Spring-WS 4.1 — SimpleHttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html): dùng Apache HttpClient preconfigured.
-- [Spring-WS 4.1 — HttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html): tiện ích cấu hình và lưu ý khi đưa custom HttpClient.
-- [Spring-WS 4.1 — HttpComponents5ClientFactory](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html): helper HTTP SOAP framing interceptor.
-- [Apache HttpClient 5 — Connection management](https://hc.apache.org/httpcomponents-client-5.6.x/connection-management.html): per-route/total limits, keep-alive, TTL và eviction.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): `WebServiceTemplate`, HTTP transports, and contract-first SOAP.
+- [Spring-WS 4.1 — SimpleHttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html): using a preconfigured Apache `HttpClient`.
+- [Spring-WS 4.1 — HttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html): convenience settings and notes on custom `HttpClient`.
+- [Spring-WS 4.1 — HttpComponents5ClientFactory](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html): HTTP SOAP framing interceptor helper.
+- [Apache HttpClient 5 — Connection management](https://hc.apache.org/httpcomponents-client-5.6.x/connection-management.html): per-route/total limits, keep-alive, TTL, and eviction.
 - [Apache HttpClient 5 — PoolingHttpClientConnectionManagerBuilder](https://hc.apache.org/components/httpcomponents-client-5.4.x/5.4.4/httpclient5/apidocs/org/apache/hc/client5/http/impl/io/PoolingHttpClientConnectionManagerBuilder.html): pool caps.
-- [Apache HttpClient 5 — RequestConfig.Builder](https://hc.apache.org/httpcomponents-client-5.6.x/5.6/httpclient5/apidocs/org/apache/hc/client5/http/config/RequestConfig.Builder.html): connection request timeout và response timeout.
-- [Apache HttpClient 5 — ConnectionConfig.Builder](https://hc.apache.org/components/httpcomponents-client-5.3.x/5.3.1/httpclient5/apidocs/org/apache/hc/client5/http/config/ConnectionConfig.Builder.html): connect/socket timeouts và connection TTL.
+- [Apache HttpClient 5 — RequestConfig.Builder](https://hc.apache.org/httpcomponents-client-5.6.x/5.6/httpclient5/apidocs/org/apache/hc/client5/http/config/RequestConfig.Builder.html): connection request timeout and response timeout.
+- [Apache HttpClient 5 — ConnectionConfig.Builder](https://hc.apache.org/components/httpcomponents-client-5.3.x/5.3.1/httpclient5/apidocs/org/apache/hc/client5/http/config/ConnectionConfig.Builder.html): connect/socket timeouts and connection TTL.
 - [Apache HttpCore 5 — PoolStats](https://hc.apache.org/components/httpcomponents-core-5.0.x/5.0.4/httpcore5/apidocs/org/apache/hc/core5/pool/PoolStats.html): leased/available/pending/max.
-- [Apache HttpClient 5 — HttpRoute](https://hc.apache.org/components/httpcomponents-client-5.4.x/5.4.4/httpclient5/apidocs/org/apache/hc/client5/http/HttpRoute.html): scheme, target, proxy và direct/secure route.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): operation, SOAP binding và service address.
-- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): TLS và bảo mật tích hợp SOAP.
+- [Apache HttpClient 5 — HttpRoute](https://hc.apache.org/components/httpcomponents-client-5.4.x/5.4.4/httpclient5/apidocs/org/apache/hc/client5/http/HttpRoute.html): scheme, target, proxy, and direct/secure routes.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): operations, SOAP bindings, and service addresses.
+- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): TLS and SOAP integration security.

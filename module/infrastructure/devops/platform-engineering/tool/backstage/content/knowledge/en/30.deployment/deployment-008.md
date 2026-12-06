@@ -1,29 +1,29 @@
-# Chạy nhiều replica với đánh giá scheduler, task và phiên đăng nhập
+# Running Multiple Replicas: Evaluating Scheduler, Tasks, and Login Sessions
 
-> **Chương: Triển khai.** Trong **DEVOPS_BACKSTAGE**, tăng số replica giúp portal chịu tải tốt hơn và tiếp tục phục vụ khi một pod restart hoặc gặp lỗi. Nhiều tiến trình backend chỉ hoạt động như một hệ thống thống nhất khi chúng chia sẻ đúng trạng thái, database, scheduler coordination, task storage và cấu hình authentication. Bài này thiết kế một triển khai Backstage nhiều replica, giải thích scheduler chạy trên nhiều node, Scaffolder task recovery, tính nhất quán của phiên đăng nhập và các phép thử failover cần có trước khi đưa hệ thống vào production.
+> **Chapter: Deployment.** In **DEVOPS_BACKSTAGE**, scaling replica counts helps the portal handle higher load and remain available when a pod restarts or fails. Multiple backend processes operate as a unified system only when they properly share state, databases, scheduler coordination, task storage, and authentication configuration. This lesson designs a multi-replica Backstage deployment, explains multi-node scheduler behavior, Scaffolder task recovery, login session consistency, and failover drills required before moving to production.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt horizontal scaling với việc tách backend thành nhiều service.
-2. Thiết kế nhiều replica Backstage sau một load balancer.
-3. Xác định trạng thái nào được giữ trong process và trạng thái nào phải được chia sẻ.
-4. Cấu hình các replica dùng chung PostgreSQL và các dịch vụ lưu trữ cần thiết.
-5. Ước lượng tổng connection pool khi tăng replica.
-6. Chọn scope global hoặc local cho Scheduler Service.
-7. Đặt cadence, timeout và tính idempotent cho scheduled task.
-8. Hiểu cách Scaffolder workers chia sẻ task queue và khôi phục task.
-9. Cấu hình workspace provider khi task cần tồn tại qua lần restart.
-10. Giữ Backstage JWT signing keys và auth configuration nhất quán giữa replica.
-11. Phân biệt browser OAuth refresh cookie với offline session của CLI/MCP.
-12. Cấu hình load balancer, readiness/liveness probes và rolling update.
-13. Theo dõi backlog, task duration, scheduler state và database pool.
-14. Diễn tập pod failure, rolling deployment và session refresh qua nhiều replica.
+1. Distinguish horizontal scaling from splitting the backend into multiple services.
+2. Design multiple Backstage replicas behind a load balancer.
+3. Identify which state stays per-process and which state must be shared.
+4. Configure replicas to share PostgreSQL and required storage services.
+5. Estimate total connection pools when scaling replicas.
+6. Choose `global` or `local` scope for the Scheduler Service.
+7. Set cadence, timeouts, and idempotency for scheduled tasks.
+8. Understand how Scaffolder workers share task queues and recover tasks.
+9. Configure a workspace provider when tasks must survive restarts.
+10. Keep Backstage JWT signing keys and auth configuration consistent across replicas.
+11. Distinguish browser OAuth refresh cookies from CLI/MCP offline sessions.
+12. Configure load balancers, readiness/liveness probes, and rolling updates.
+13. Monitor backlogs, task durations, scheduler states, and database pools.
+14. Rehearse pod failures, rolling deployments, and session refreshes across multiple replicas.
 
-## 2. Mô hình triển khai nhiều replica
+## 2. Multi-replica deployment model
 
-Backstage được thiết kế để backend chạy như một ứng dụng stateless với database PostgreSQL bên ngoài. Cách scale ngang thông dụng nhất là chạy nhiều bản sao giống nhau sau load balancer. Các backend plugins phối hợp qua database dùng chung để lưu trạng thái và phân phối công việc.
+Backstage is designed so the backend runs as a stateless application backed by an external PostgreSQL database. The most common horizontal scaling approach is running multiple identical replicas behind a load balancer. Backend plugins coordinate through the shared database to store state and distribute work.
 
 ```mermaid
 flowchart TD
@@ -45,9 +45,9 @@ flowchart TD
   P3 --> SCM
 ```
 
-Mỗi replica chạy cùng image, plugin set và cấu hình runtime. Load balancer phân phối HTTP requests tới một replica đang sẵn sàng. Database dùng chung là nơi phối hợp state giữa các instance; các cache, search service và object storage được dùng chung khi plugin hoặc feature yêu cầu.
+Each replica runs the same image, plugin set, and runtime configuration. The load balancer distributes HTTP requests to ready replicas. The shared database coordinates state across instances; caches, search services, and object storage are shared when required by plugins or features.
 
-Ví dụ, Kubernetes Deployment có ba replica:
+For example, a Kubernetes Deployment with three replicas:
 
 ```yaml
 apiVersion: apps/v1
@@ -72,70 +72,70 @@ spec:
               containerPort: 7007
 ```
 
-Ba replica ở đây là ba process backend độc lập. Một request có thể tới replica A, request kế tiếp tới B. Vì vậy, không được phụ thuộc vào biến trong RAM của một process để giữ dữ liệu mà request khác hoặc replica khác cần sử dụng.
+Here, three replicas are three independent backend processes. One request may hit replica A, the next replica B. Therefore, never rely on in-memory variables inside one process to hold data needed by subsequent requests or other replicas.
 
-## 3. Horizontal scaling hay tách backend thành nhiều deployment?
+## 3. Horizontal scaling or splitting the backend into multiple deployments?
 
-Có hai chiến lược chính:
+There are two primary strategies:
 
-| Chiến lược | Mô tả | Khi nên dùng |
+| Strategy | Description | When to use |
 |---|---|---|
-| Horizontal scaling | Nhiều replica giống hệt nhau, cùng cài các backend plugins | Lựa chọn đầu tiên cho phần lớn hệ thống |
-| Backend splitting | Nhiều backend deployment, mỗi deployment chạy một nhóm plugins | Khi workload hoặc yêu cầu isolation khác nhau rõ rệt |
+| Horizontal scaling | Multiple identical replicas running the same backend plugins | First choice for most systems |
+| Backend splitting | Multiple backend deployments, each running a subset of plugins | When workloads or isolation requirements differ sharply |
 
 ### 3.1 Horizontal scaling
 
-Ví dụ ba replica đều chạy Catalog, Scaffolder, TechDocs, Auth, Search và các plugin nội bộ. Load balancer gửi request đến bất kỳ replica nào. Database dùng chung để các plugin phối hợp.
+For example, three replicas all run Catalog, Scaffolder, TechDocs, Auth, Search, and internal plugins. The load balancer sends requests to any replica. Plugins coordinate via the shared database.
 
-Ưu điểm:
+Advantages:
 
-- Mô hình triển khai đơn giản.
-- Tăng hoặc giảm replica theo tải.
-- Một pod hỏng không làm toàn bộ portal ngừng hoạt động.
-- Không phải thiết kế routing riêng cho từng plugin.
+- Simple deployment model.
+- Scale replicas up or down with load.
+- One failed pod does not take down the entire portal.
+- No custom per-plugin routing required.
 
-Đây là lựa chọn nên thử trước khi chia backend thành nhiều service.
+This is the option to try before splitting the backend into multiple services.
 
 ### 3.2 Backend splitting
 
-Khi Catalog ingestion chiếm nhiều CPU và database I/O, có thể tách Catalog và Scaffolder thành hai backend deployment. Đây là kiến trúc nâng cao, cần backend packages riêng, routing ingress theo plugin ID, routing nội bộ giữa backend và custom DiscoveryService để tìm đúng backend URL. Cần xác định rõ database, cache, credentials và trust boundary của từng deployment.
+When Catalog ingestion consumes heavy CPU and database I/O, Catalog and Scaffolder can be split into two backend deployments. This is an advanced architecture requiring separate backend packages, ingress routing by plugin ID, internal backend-to-backend routing, and a custom `DiscoveryService` to locate the right backend URLs. Each deployment's database, cache, credentials, and trust boundaries must be clearly defined.
 
-Không chia backend chỉ để tăng replica. Chỉ tách khi có số liệu tải, yêu cầu bảo mật hoặc ownership đủ rõ để biện minh cho độ phức tạp routing và vận hành.
+Do not split the backend just to increase replicas. Split only when load metrics, security requirements, or ownership clearly justify the added routing and operational complexity.
 
-Bài này giả định các replica nằm trong cùng một deployment/region và dùng chung external resources. Backstage không cung cấp sẵn một mô hình multi-region replication tổng quát; nếu cần active-active nhiều region, phải thiết kế và kiểm thử riêng cho từng plugin, database và consistency requirement.
+This lesson assumes replicas reside in the same deployment/region sharing external resources. Backstage does not provide an out-of-the-box general multi-region replication model; multi-region active-active requires dedicated design and testing per plugin, database, and consistency requirement.
 
-## 4. Phân loại trạng thái trước khi scale
+## 4. Classifying state before scaling
 
-Hãy lập danh sách mọi dữ liệu mà một request, task hoặc scheduled job cần dùng.
+Inventory every piece of data used by a request, task, or scheduled job.
 
-| Trạng thái | Ví dụ | Nơi lưu phù hợp |
+| State | Examples | Appropriate storage |
 |---|---|---|
-| Request-local | Biến tạm trong HTTP handler | RAM của process trong thời gian request |
-| Cache có thể tái tạo | Catalog lookup cache, kết quả truy vấn provider | Shared cache nếu cần chia sẻ giữa replica; có thể tái tạo |
-| Dữ liệu nghiệp vụ | Deployment operation, metadata, cấu hình người dùng | Database bền vững |
-| Scheduler state | Task registration, lịch chạy, worker state | Scheduler backend store dùng chung |
+| Request-local | Temporary variables in an HTTP handler | Process RAM for the request duration |
+| Rebuildable cache | Catalog lookup cache, provider query results | Shared cache if replicas must share it; rebuildable |
+| Business data | Deployment operations, metadata, user settings | Durable database |
+| Scheduler state | Task registration, schedules, worker state | Shared scheduler backend store |
 | Scaffolder task state | Task parameters, events, outputs, status | Scaffolder database |
-| Scaffolder workspace | File source được tạo trong lúc chạy template | Workspace provider nếu cần tồn tại qua restart |
-| Authentication keys | Backstage token signing key | Secret/key store được cấp đồng nhất cho replica |
-| Provider session | OAuth refresh cookie hoặc session state tùy provider | Cookie của client và cơ chế session mà provider hỗ trợ |
-| File/artifact | Workspace snapshot, TechDocs artifact | Object storage hoặc storage provider dùng chung |
+| Scaffolder workspace | Source files generated during template execution | Workspace provider if needed across restarts |
+| Authentication keys | Backstage token signing key | Secret/key store provisioned uniformly to replicas |
+| Provider session | OAuth refresh cookie or provider-dependent session state | Client cookies and provider-supported session mechanisms |
+| Files/artifacts | Workspace snapshots, TechDocs artifacts | Shared object storage or storage provider |
 
-### 4.1 Những lỗi thường gặp khi scale
+### 4.1 Common mistakes when scaling
 
-- Dùng SQLite in-memory trong production: mỗi process có database riêng và dữ liệu mất khi restart.
-- Lưu task queue trong array hoặc Map của process.
-- Dùng timer cục bộ trong mọi replica để chạy cùng một tác vụ cập nhật dữ liệu.
-- Lưu session hoặc refresh state trong RAM của một pod rồi mong request tiếp theo luôn tới pod đó.
-- Ghi workspace vào filesystem tạm của container nhưng kỳ vọng task tiếp tục sau khi pod bị thay thế.
-- Sinh signing key ngẫu nhiên riêng cho mỗi replica.
+- Using in-memory SQLite in production: each process has its own database and data vanishes on restart.
+- Storing task queues in an in-process array or `Map`.
+- Running local timers in every replica to execute the same data-updating job.
+- Storing session or refresh state in one pod's RAM and expecting subsequent requests to hit that same pod.
+- Writing workspaces to ephemeral container filesystems while expecting tasks to resume after pod replacement.
+- Generating random signing keys separately per replica.
 
-Mỗi replica có thể giữ cache hoặc state tạm riêng nếu dữ liệu có thể tái tạo và logic không yêu cầu các replica nhìn thấy cùng giá trị. Mọi trạng thái cần tồn tại qua request, restart hoặc chuyển worker phải được đặt ở một nơi bền vững và có thể truy cập từ các replica liên quan.
+Each replica may retain local temporary caches or state only if the data is rebuildable and logic does not require replicas to see identical values. Any state that must survive requests, restarts, or worker handoffs must live in durable storage accessible to relevant replicas.
 
-## 5. Database dùng chung và connection pool
+## 5. Shared database and connection pools
 
-Backstage Database Service cung cấp Knex client cho từng plugin. Mỗi plugin có logical database riêng để tránh xung đột bảng và có thể quản lý migration độc lập. Trong production, PostgreSQL là lựa chọn được Backstage khuyến nghị và kiểm thử chủ yếu.
+The Backstage Database Service provides a Knex client per plugin. Each plugin receives its own logical database to avoid table conflicts and manage migrations independently. In production, PostgreSQL is Backstage's primary recommended and tested option.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 backend:
@@ -154,33 +154,33 @@ backend:
         idleTimeoutMillis: 30000
 ```
 
-Tất cả replica phải nhận cùng thông tin kết nối tới database service dùng chung. Credentials nên được inject từ secret manager hoặc runtime secret store.
+All replicas must receive the same connection details for the shared database service. Credentials should be injected from a secret manager or runtime secret store.
 
-### 5.1 Ước lượng tổng số kết nối
+### 5.1 Estimating total connections
 
-Mỗi plugin gọi database.getClient() sẽ có Knex connection pool riêng. Vì vậy, tổng số kết nối tiềm năng tăng theo cả số replica và số plugin sử dụng database.
+Each plugin calling `database.getClient()` gets its own Knex connection pool. Thus, potential total connections scale with both replica count and the number of database-backed plugins.
 
-Công thức ước lượng đơn giản:
+Simple estimation formula:
 
 \[
 C_{\max} \approx R \times \sum_{p=1}^{N} P_{p,\max} + C_{\text{other}}
 \]
 
-Trong đó:
+Where:
 
-- \(R\): số Backstage replicas.
-- \(P_{p,\max}\): pool max của plugin \(p\).
-- \(C_{\text{other}}\): kết nối dành cho migration, operator, monitoring và ứng dụng khác.
+- \(R\): number of Backstage replicas.
+- \(P_{p,\max}\): max pool size of plugin \(p\).
+- \(C_{\text{other}}\): connections reserved for migrations, operators, monitoring, and other applications.
 
-Ví dụ có ba replica, năm plugin mỗi plugin có pool max bằng năm:
+For example, with 3 replicas and 5 plugins each having a max pool of 5:
 
 \[
 3 \times 5 \times 5 = 75
 \]
 
-Đây là mức trần lý thuyết nếu mọi pool đều dùng hết. Hãy đối chiếu với giới hạn connection của PostgreSQL, các workload khác và connection headroom cho sự cố.
+This is a theoretical ceiling if every pool is fully utilized. Check against PostgreSQL's connection limit, other workloads, and incident headroom.
 
-Có thể giảm pool theo plugin:
+You can reduce pools per plugin:
 
 ```yaml
 backend:
@@ -200,33 +200,33 @@ backend:
             max: 4
 ```
 
-Các giá trị chỉ là ví dụ. Hãy đo query latency, pool saturation và số kết nối thực tế trước khi đặt giới hạn production.
+Values are illustrative only. Measure query latency, pool saturation, and active connections before setting production limits.
 
-### 5.2 Không dùng database in-memory cho nhiều replica
+### 5.2 Do not use in-memory databases for multiple replicas
 
-Nếu không cấu hình backend.database, Backstage có thể dùng SQLite in-memory đơn giản cho plugin. Dữ liệu sẽ mất khi service restart. Khi chạy nhiều replica, mỗi process có database riêng, dẫn tới task, Catalog state hoặc dữ liệu plugin không nhất quán.
+If `backend.database` is omitted, Backstage may use simple in-memory SQLite for plugins. Data is lost on service restarts. Across multiple replicas, each process has a separate database, causing inconsistent tasks, Catalog state, or plugin data.
 
-### 5.3 Migration và rolling deployment
+### 5.3 Migrations and rolling deployments
 
-Database schema được quản lý theo từng plugin. Framework không tự quyết định toàn bộ migration cho custom plugin; plugin thường dùng Knex migration hoặc cơ chế riêng.
+Database schemas are managed per plugin. The framework does not govern all migrations for custom plugins; plugins usually use Knex migrations or custom mechanisms.
 
-Khi triển khai phiên bản mới:
+When deploying a new version:
 
-1. Kiểm tra migration của tất cả plugins trong release.
-2. Xác định schema mới có tương thích với code cũ đang chạy trong rolling update không.
-3. Với thay đổi breaking, chia migration thành bước mở rộng và bước loại bỏ cột/API cũ.
-4. Theo dõi migration logs và database locks.
-5. Không để nhiều phiên bản ứng dụng không tương thích cùng ghi một schema trong thời gian dài.
+1. Review migrations across all plugins in the release.
+2. Confirm whether the new schema is compatible with old code running during a rolling update.
+3. For breaking changes, split migrations into expansion and removal of old columns/APIs.
+4. Monitor migration logs and database locks.
+5. Never allow incompatible application versions to write to the same schema for extended periods.
 
-Cần có backup và quy trình restore đã được diễn tập. Snapshot database chỉ có ích khi có thể khôi phục trong thời gian chấp nhận được.
+Ensure backups and tested restore procedures exist. Database snapshots are only useful if they can be restored within acceptable timeframes.
 
-## 6. Scheduler trên nhiều replica
+## 6. Scheduler across multiple replicas
 
-Scheduler Service được thiết kế để phân phối scheduled tasks giữa các backend instances. Mỗi plugin đăng ký task thông qua coreServices.scheduler. Khi nhiều replica cùng chạy, trường scope quyết định cách phối hợp thực thi.
+The Scheduler Service is designed to distribute scheduled tasks across backend instances. Plugins register tasks via `coreServices.scheduler`. When multiple replicas run, the `scope` field controls execution coordination.
 
-### 6.1 Dùng global scope cho công việc dùng chung
+### 6.1 Using global scope for shared work
 
-Ví dụ plugin đăng ký Catalog refresh:
+Example plugin registering a Catalog refresh:
 
 ```ts
 import {
@@ -259,70 +259,70 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ```
 
-Mọi replica đăng ký cùng task ID và cùng định nghĩa lịch. Với global, Scheduler cố gắng bảo đảm chỉ một worker machine chạy task tại một thời điểm theo cadence. Khi số worker tăng, tần suất tác vụ không tăng theo số replica; việc thực thi được phân phối giữa các node.
+Every replica registers the same task ID and schedule definition. With `global`, the Scheduler strives to ensure only one worker machine runs the task at a time per cadence. Scaling up workers does not multiply task frequency by replica count; execution distributes across nodes.
 
-Đây là lựa chọn phù hợp cho Catalog ingestion hoặc refresh từ một nguồn chung, đồng bộ deployment status vào database chung, cleanup dữ liệu dùng chung và polling một provider có giới hạn rate.
+This fits Catalog ingestion or refreshes from a shared source, syncing deployment statuses into a shared database, cleaning shared data, and polling rate-limited providers.
 
-### 6.2 Khi nào dùng local scope?
+### 6.2 When to use local scope?
 
-Local không có concurrency control giữa các host. Mỗi replica chạy task theo cadence riêng; runtime chỉ ngăn hai lần chạy chồng lấn trên cùng một host.
+`local` has no cross-host concurrency control. Every replica runs the task on its own cadence; the runtime only prevents overlapping runs on the same host.
 
-| Scope | Hành vi với 3 replica | Use case |
+| Scope | Behavior with 3 replicas | Use case |
 |---|---|---|
-| global | Một replica chạy tại một thời điểm | Đồng bộ Catalog, refresh trạng thái dùng chung |
-| local | Cả ba replica đều chạy task | Warm cache cục bộ, kiểm tra tài nguyên riêng của từng process |
+| `global` | One replica runs at a time | Catalog sync, shared status refresh |
+| `local` | All three replicas run the task | Warming local caches, checking per-process resources |
 
-Không dùng local cho task gửi notification toàn hệ thống, tạo tài nguyên cloud hoặc cập nhật một record chung nếu chưa có idempotency hoặc cơ chế chống trùng khác.
+Never use `local` for tasks sending system-wide notifications, provisioning cloud resources, or updating a shared record unless idempotency or deduplication is explicitly implemented.
 
-### 6.3 Timeout, cadence và idempotency
+### 6.3 Timeout, cadence, and idempotency
 
-- Frequency xác định lịch chạy.
-- Timeout xác định thời gian tối đa một lần chạy trước khi được coi là timeout và có thể được giải phóng để worker khác thử lại.
-- Initial delay có thể giúp backend ổn định sau startup trước khi bắt đầu tìm task.
-- Task ID phải ổn định và duy nhất trong plugin.
+- `frequency` sets the schedule interval.
+- `timeout` sets the maximum duration of a single run before it is considered timed out and eligible to be claimed by another worker.
+- `initialDelay` can give the backend time to stabilize after startup before picking up tasks.
+- Task IDs must be stable and unique within a plugin.
 
-Nếu timeout ngắn hơn thời gian chạy thực tế, một worker khác có thể được phép nhận task trong khi lần chạy cũ chưa hoàn tất. Hãy chọn timeout có khoảng dự phòng và làm tác vụ idempotent.
+If `timeout` is shorter than actual execution time, another worker may claim the task while the previous run is still executing. Choose timeouts with headroom and design tasks to be idempotent.
 
-Ví dụ, thay vì mỗi lần refresh đều tạo một deployment record mới, hãy upsert theo entityRef và environment hoặc lưu operation ID để nhận diện lần thực thi.
+For instance, instead of inserting a new deployment record on every refresh, upsert by `entityRef` and `environment` or record an operation ID to identify the execution.
 
-### 6.4 Quan sát Scheduler
+### 6.4 Observing the Scheduler
 
-Scheduler cung cấp endpoint để xem trạng thái task của plugin:
+The Scheduler exposes an endpoint to inspect a plugin's task states:
 
 ```bash
 curl https://backstage.example.com/api/catalog/.backstage/scheduler/v1/tasks
 ```
 
-Các trường đáng chú ý:
+Notable fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| taskId | ID duy nhất của task trong plugin |
-| scope | global hoặc local |
-| taskState.status | running hoặc idle |
-| taskState.startedAt | Thời điểm lần chạy hiện tại bắt đầu |
-| taskState.timesOutAt | Thời điểm task bị coi là timeout |
-| taskState.lastRunError | Lỗi của lần chạy gần nhất |
-| taskState.startsAt | Thời điểm dự kiến chạy tiếp |
-| workerState.status | initial-wait, running hoặc idle |
+| `taskId` | Unique task ID within the plugin |
+| `scope` | `global` or `local` |
+| `taskState.status` | `running` or `idle` |
+| `taskState.startedAt` | Timestamp when the current run began |
+| `taskState.timesOutAt` | Timestamp when the task will be considered timed out |
+| `taskState.lastRunError` | Error from the most recent run |
+| `taskState.startsAt` | Next scheduled run timestamp |
+| `workerState.status` | `initial-wait`, `running`, or `idle` |
 
-Có thể trigger task chạy ngay bằng endpoint theo mẫu /api/{pluginId}/.backstage/scheduler/v1/tasks/{taskId}/trigger. Thay các placeholder bằng plugin ID và task ID thực tế; URL-encode task ID khi cần. Hãy bảo vệ các endpoint quản trị này theo authentication và network policy phù hợp.
+You can trigger a task immediately via `/api/{pluginId}/.backstage/scheduler/v1/tasks/{taskId}/trigger`. Replace placeholders with the real plugin ID and task ID; URL-encode the task ID if necessary. Protect these administrative endpoints with appropriate authentication and network policies.
 
-## 7. Scaffolder task khi chạy nhiều replica
+## 7. Scaffolder tasks across multiple replicas
 
-Scaffolder xử lý mỗi lần chạy template như một task có ID riêng. Task state, events, parameters và outputs cần được lưu bền vững để người dùng có thể theo dõi và worker khác có thể tiếp tục khi một replica gặp sự cố.
+Scaffolder treats each template execution as a task with a unique ID. Task state, events, parameters, and outputs must be stored persistently so users can track progress and other workers can resume execution if a replica fails.
 
-Khi scale Scaffolder:
+When scaling Scaffolder:
 
-- Các replica cần dùng cùng database của Scaffolder.
-- Worker ở các replica có thể cùng tham gia xử lý hàng đợi task.
-- Không giữ trạng thái task duy nhất trong RAM của process.
-- Điều chỉnh số task chạy đồng thời theo CPU, memory, database và rate limit của SCM/cloud provider.
-- Theo dõi task queue age và task duration để nhận biết thiếu worker capacity.
+- Replicas must share the same Scaffolder database.
+- Workers across replicas can concurrently pull from the task queue.
+- Never keep task state solely in process RAM.
+- Tune concurrent tasks based on CPU, memory, database capacity, and SCM/cloud provider rate limits.
+- Monitor task queue age and task duration to detect insufficient worker capacity.
 
-### 7.1 Bật task recovery
+### 7.1 Enabling task recovery
 
-Cấu hình hiện hành:
+Current configuration:
 
 ```yaml
 scaffolder:
@@ -331,35 +331,35 @@ scaffolder:
     staleTimeout: { seconds: 60 }
 ```
 
-Khi recovery được bật:
+When recovery is enabled:
 
-- Task đang processing nhưng heartbeat đã stale có thể được đưa về open.
-- Task tiếp tục từ step chưa hoàn tất.
-- Các step đã hoàn thành được bỏ qua.
-- Step outputs được khôi phục cho các bước tiếp theo.
-- Secrets được giữ cho đến khi task đạt trạng thái kết thúc completed hoặc failed.
+- Tasks in `processing` with a stale heartbeat can be returned to `open`.
+- Tasks resume from the incomplete step.
+- Already completed steps are skipped.
+- Step outputs are restored for subsequent steps.
+- Secrets are retained until the task reaches a terminal `completed` or `failed` state.
 
-Stale timeout quá thấp có thể khiến một task chạy lâu bị nhận nhầm là stale. Chọn giá trị dựa trên heartbeat behavior và thời gian thực tế của worker, rồi kiểm thử khi pod bị kill hoặc mất kết nối database.
+Setting `staleTimeout` too low can misclassify long-running tasks as stale. Choose a value based on heartbeat behavior and actual worker durations, then test by killing pods or simulating database disconnects.
 
-### 7.2 Action phải idempotent
+### 7.2 Actions must be idempotent
 
-Task recovery không bảo đảm một action chỉ chạy đúng một lần. Ví dụ action gọi Git provider thành công nhưng process bị kill trước khi step completion được ghi bền vững. Khi task được khôi phục, action có thể chạy lại.
+Task recovery does not guarantee an action executes strictly once. For example, an action might succeed in calling a Git provider, yet the process dies before step completion is persisted. Upon recovery, the action may run again.
 
-Với custom action có side effect:
+For custom actions with side effects:
 
-- Dùng idempotency key theo task ID và step ID.
-- Kiểm tra tài nguyên đã tồn tại trước khi tạo.
-- Dùng upsert hoặc operation ID để tránh duplicate.
-- Ghi checkpoint nếu action thực hiện nhiều bước dài.
-- Phân biệt retry an toàn với retry cần xác nhận thủ công.
+- Use idempotency keys derived from task ID and step ID.
+- Check whether the resource already exists before creating it.
+- Use upserts or operation IDs to avoid duplicates.
+- Record checkpoints if the action performs long multi-step work.
+- Distinguish safe retries from retries requiring manual confirmation.
 
-Không giả định task recovery cung cấp exactly-once execution cho các hệ thống bên ngoài.
+Do not assume task recovery provides exactly-once execution against external systems.
 
-### 7.3 Workspace không tự được persist
+### 7.3 Workspaces are not persisted automatically
 
-Task recovery không tự lưu filesystem workspace. Nếu task cần các file được tạo ở step trước, phải cấu hình workspace provider riêng.
+Task recovery does not automatically save filesystem workspaces. If tasks depend on files generated by previous steps, configure a separate workspace provider.
 
-Ví dụ dùng GCS:
+Example using GCS:
 
 ```yaml
 scaffolder:
@@ -371,7 +371,7 @@ scaffolder:
       name: backstage-scaffolder-workspaces
 ```
 
-Cần cài và đăng ký module workspace provider tương ứng trong backend:
+Install and register the corresponding workspace provider module in the backend:
 
 ```ts
 backend.add(
@@ -379,32 +379,32 @@ backend.add(
 );
 ```
 
-Database workspace provider có giới hạn 50 MB và tài liệu Backstage không khuyến nghị cho production. Với production, dùng external storage provider phù hợp với nền tảng cloud và workload identity của tổ chức.
+The database workspace provider has a 50 MB limit and Backstage docs do not recommend it for production. In production, use an external storage provider aligned with your cloud platform and workload identity.
 
-Nếu task không cần giữ workspace qua restart, không bật serialization một cách máy móc. Nếu task cần file, phải test restart ở giữa workflow để xác nhận file được khôi phục.
+If tasks do not need workspaces preserved across restarts, do not blindly enable serialization. If tasks do need files, test mid-workflow restarts to confirm files recover properly.
 
-### 7.4 Năng lực worker và backpressure
+### 7.4 Worker capacity and backpressure
 
-Tăng số replica thường tăng tổng năng lực xử lý task, nhưng cũng tăng tải lên PostgreSQL task store, SCM API và provider rate limits, CPU/memory do template generation, object storage khi upload/download workspace và các API deployment/cloud mà action gọi.
+Increasing replicas usually raises total task throughput, yet also increases load on the PostgreSQL task store, SCM APIs and provider rate limits, CPU/memory from template generation, object storage during workspace uploads/downloads, and downstream deployment/cloud APIs called by actions.
 
-Hãy giới hạn concurrency theo năng lực từng pod và provider. Nếu Scaffolder task backlog tăng, kiểm tra task duration, worker errors, database connection pool và rate limit trước khi chỉ tăng replica.
+Cap concurrency per pod and provider limits. If the Scaffolder task backlog grows, inspect task durations, worker errors, database connection pools, and rate limits before simply adding replicas.
 
-## 8. Giữ phiên đăng nhập nhất quán giữa các replica
+## 8. Keeping login sessions consistent across replicas
 
-Có hai phần cần phân biệt:
+Two parts must be distinguished:
 
-1. Backstage user token được phát hành sau sign-in.
-2. OAuth provider session/refresh token dùng để xin token mới từ GitHub, Google hoặc identity provider khác.
+1. Backstage user tokens issued after sign-in.
+2. OAuth provider sessions/refresh tokens used to request fresh tokens from GitHub, Google, or other identity providers.
 
-Các phần này có vòng đời và cơ chế lưu khác nhau.
+These parts have different lifecycles and storage mechanisms.
 
 ### 8.1 Backstage JWT signing keys
 
-Backstage auth backend mặc định tự tạo và quản lý signing keys cho token. Các key mặc định có lifetime ngắn và không tồn tại sau khi instance restart.
+By default, the Backstage auth backend generates and manages token signing keys automatically. Default keys have short lifetimes and do not survive instance restarts.
 
-Nếu mỗi replica tự sinh key riêng, token do replica A ký có thể không được replica B xác minh nếu B không có public key tương ứng. Khi pod restart, key mới cũng có thể khiến token cũ không còn được xác minh.
+If each replica generates its own keys, a token signed by replica A cannot be verified by replica B unless B holds the matching public key. When a pod restarts, newly generated keys can also invalidate prior tokens.
 
-Với nhiều replica, cấu hình một key store ổn định và cấp cùng key set cho các instance liên quan:
+With multiple replicas, configure a stable key store and distribute the same key set to relevant instances:
 
 ```yaml
 auth:
@@ -418,13 +418,13 @@ auth:
           algorithm: ES256
 ```
 
-- Tất cả replica có cùng public key set để xác minh token.
-- Private key chỉ được cấp cho auth backend instances có nhiệm vụ ký token.
-- Mount key từ secret manager hoặc secret volume, không commit private key vào Git.
-- Key ID phải ổn định và không trùng với key khác.
-- Dùng cùng cấu hình token issuer giữa các replica trong một auth deployment.
+- All replicas share the same public key set to verify tokens.
+- Private keys are granted only to auth backend instances responsible for signing tokens.
+- Mount keys from a secret manager or secret volume; never commit private keys to Git.
+- Key IDs must be stable and unique.
+- Use identical token issuer configuration across replicas in an auth deployment.
 
-Tài liệu Backstage yêu cầu private key ở định dạng PKCS#8 và public key ở định dạng SPKI. Có thể dùng OpenSSL để tạo cặp ES256:
+Backstage documentation requires private keys in PKCS#8 format and public keys in SPKI format. You can generate an ES256 pair with OpenSSL:
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -out private.ec.key
@@ -432,38 +432,38 @@ openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt -in private.ec.key -out p
 openssl ec -inform PEM -outform PEM -pubout -in private.key -out public.key
 ```
 
-Đây là ví dụ tạo key cho môi trường kiểm soát. Trong production, tạo và quản lý key theo quy trình secrets/key management của tổ chức.
+This illustrates key generation in a controlled environment. In production, generate and manage keys per your organization's secrets/key management procedures.
 
-### 8.2 Xoay signing key
+### 8.2 Rotating signing keys
 
-Khi xoay key, các verifier cần biết public key mới trước khi token được ký bằng key đó.
+When rotating keys, verifiers must know the new public key before tokens are signed with it.
 
-Một quy trình an toàn:
+A safe rotation sequence:
 
-1. Phân phối public key mới đến tất cả replica/verifier trong key list, nhưng vẫn giữ key cũ là key ký hiện tại.
-2. Xác minh các replica đều đọc được key mới.
-3. Đưa key mới lên đầu danh sách để bắt đầu ký token mới.
-4. Giữ public key cũ trong danh sách trong thời gian token cũ còn hiệu lực.
-5. Sau khi hết thời hạn token và không còn consumer cần key cũ, loại key cũ khỏi key set.
+1. Distribute the new public key to all replicas/verifiers in the key list while keeping the old key as the active signing key.
+2. Confirm all replicas have loaded the new key.
+3. Move the new key to the top of the list to begin signing new tokens.
+4. Keep the old public key in the list while old tokens remain valid.
+5. Once old tokens expire and no consumers depend on the old key, remove it from the key set.
 
-Đừng xoay key bằng cách tạo một cặp mới riêng cho từng pod.
+Never rotate keys by generating a distinct new pair per pod.
 
-### 8.3 OAuth refresh cookie và auth provider configuration
+### 8.3 OAuth refresh cookies and auth provider configuration
 
-Trong OAuth flow mặc định, auth backend có thể lưu refresh token của provider trong HTTP-only cookie được giới hạn theo provider. Browser gửi cookie khi gọi endpoint refresh tương ứng.
+In the default OAuth flow, the auth backend can store provider refresh tokens in HTTP-only cookies scoped per provider. The browser sends the cookie when calling the corresponding refresh endpoint.
 
-Vì load balancer có thể đưa request refresh tới replica bất kỳ, các replica của auth backend cần cùng:
+Because the load balancer can route refresh requests to any replica, auth backend replicas must share the same:
 
-- auth.environment.
-- Provider ID và provider configuration.
-- Client ID, client secret và callback URL.
-- Public origin/base URL được cấu hình cho provider.
-- Signing key set của Backstage token.
-- Các session secrets mà provider yêu cầu.
+- `auth.environment`.
+- Provider ID and provider configuration.
+- Client ID, client secret, and callback URL.
+- Public origin/base URL configured for the provider.
+- Backstage token signing key set.
+- Session secrets required by the provider.
 
-Một số provider dùng auth.session.secret để ký hoặc mã hóa cookie session. Nếu provider đang dùng yêu cầu cấu hình này, phải cấp cùng secret cho các replica tham gia xử lý flow.
+Some providers use `auth.session.secret` to sign or encrypt session cookies. If the active provider requires this setting, supply the exact same secret across all replicas participating in the flow.
 
-Ví dụ:
+Example:
 
 ```yaml
 auth:
@@ -478,27 +478,27 @@ auth:
         domain: ${AUTH_AUTH0_DOMAIN}
 ```
 
-Không phải mọi provider đều dùng Express session middleware hoặc auth.session.secret. Đọc tài liệu của provider cụ thể và xác định liệu nó có cần session store dùng chung hay affinity khi thực hiện callback. Một secret ký cookie không tự biến một in-memory session store thành shared storage.
+Not every provider uses Express session middleware or `auth.session.secret`. Read the specific provider's documentation to determine whether it needs a shared session store or callback affinity. A cookie-signing secret does not automatically turn an in-memory session store into shared storage.
 
-### 8.4 Sticky session có cần thiết không?
+### 8.4 Are sticky sessions required?
 
-Với backend stateless, JWT signing key nhất quán và trạng thái cần thiết đã nằm trong shared services, load balancer thường có thể phân phối request giữa các replica mà không cần sticky session.
+With a stateless backend, consistent JWT signing keys, and required state placed in shared services, load balancers can normally distribute requests across replicas without sticky sessions.
 
-Session affinity chỉ nên được thêm khi một thành phần cụ thể thực sự giữ state cục bộ và tài liệu/provider implementation yêu cầu. Nó không sửa được các vấn đề sau:
+Session affinity should only be added if a specific component genuinely holds local state and its documentation/implementation requires it. Sticky sessions do not fix:
 
-- Mỗi pod có signing key khác nhau.
-- Scaffolder task state nằm trong RAM.
-- Scheduler không phối hợp qua shared store.
-- Workspace chỉ tồn tại trên filesystem của một pod.
-- Auth configuration không đồng nhất.
+- Different signing keys per pod.
+- Scaffolder task state kept in RAM.
+- Schedulers not coordinating via a shared store.
+- Workspaces existing only on one pod's filesystem.
+- Inconsistent auth configuration.
 
-Nếu custom auth provider dùng server-side session, hãy kiểm tra session store, cookie signing secret và callback flow khi request bị chuyển sang pod khác.
+If a custom auth provider uses server-side sessions, inspect its session store, cookie signing secret, and callback flow when consecutive requests hit different pods.
 
-### 8.5 Offline sessions là một feature riêng
+### 8.5 Offline sessions are a separate feature
 
-Backstage có tính năng offline access cho các client như Backstage CLI và MCP clients. Khi client yêu cầu offline_access và feature được bật, refresh token thuộc một offline session được lưu trong auth backend database.
+Backstage offers offline access for clients such as the Backstage CLI and MCP clients. When a client requests `offline_access` and the feature is enabled, refresh tokens for an offline session are stored in the auth backend database.
 
-Feature này tắt theo mặc định:
+This feature is disabled by default:
 
 ```yaml
 auth:
@@ -509,20 +509,20 @@ auth:
     maxTokensPerUser: 20
 ```
 
-Khi bật, mọi auth backend replica cần dùng chung auth database để đọc và cập nhật session state. Revocation ngăn client xin token mới; các access token đã phát hành vẫn còn hiệu lực đến khi hết hạn.
+When enabled, all auth backend replicas must share the same auth database to read and update session state. Revocation prevents clients from requesting new tokens; already-issued access tokens remain valid until expiration.
 
-Không nhầm offline session của CLI/MCP với cookie refresh token của OAuth provider trong browser. Chúng là hai cơ chế khác nhau.
+Do not confuse CLI/MCP offline sessions with browser OAuth provider refresh token cookies. They are two distinct mechanisms.
 
-## 9. Load balancer, ingress và health probes
+## 9. Load balancers, ingress, and health probes
 
-Load balancer cần phân phối traffic tới các pod đang sẵn sàng. Không đưa pod mới khởi động hoặc đang shutdown vào pool nhận request.
+The load balancer must distribute traffic only to ready pods. Keep starting or terminating pods out of the active request pool.
 
-Backstage cung cấp hai health endpoints:
+Backstage exposes two health endpoints:
 
-- /.backstage/health/v1/readiness: backend đã sẵn sàng phục vụ traffic.
-- /.backstage/health/v1/liveness: process backend còn sống.
+- `/.backstage/health/v1/readiness`: backend is ready to serve traffic.
+- `/.backstage/health/v1/liveness`: backend process is alive.
 
-Ví dụ Kubernetes probes:
+Example Kubernetes probes:
 
 ```yaml
 apiVersion: apps/v1
@@ -572,9 +572,9 @@ spec:
               memory: 2Gi
 ```
 
-Thông số CPU, memory, timeout và termination grace ở đây chỉ là ví dụ. Đo mức tiêu thụ thật của Catalog processing, Scaffolder actions và các plugin đang cài trước khi chọn production limits.
+CPU, memory, timeouts, and termination grace settings here are illustrative only. Measure actual consumption from Catalog processing, Scaffolder actions, and installed plugins before setting production limits.
 
-Service nội bộ có thể phân phối tới các pod có label app: backstage:
+An internal Service can distribute traffic across pods matching `app: backstage`:
 
 ```yaml
 apiVersion: v1
@@ -590,21 +590,21 @@ spec:
       targetPort: backend
 ```
 
-### 9.1 Rolling update
+### 9.1 Rolling updates
 
-Với rolling update:
+During rolling updates:
 
-- Readiness probe phải chỉ báo healthy khi backend thực sự sẵn sàng.
-- Pod cũ cần đủ thời gian hoàn tất request đang xử lý hoặc shutdown theo lifecycle.
-- Task dài phải có recovery hoặc cơ chế xử lý interruption.
-- Schema database phải tương thích với code cũ và mới trong thời gian rollout.
-- Tất cả pod phải nhận cùng config và key material trước khi traffic chuyển sang chúng.
+- Readiness probes must report healthy only when the backend is genuinely ready.
+- Old pods need enough time to finish in-flight requests or shut down cleanly.
+- Long tasks need recovery or interruption handling.
+- Database schemas must remain compatible with both old and new code throughout rollout.
+- All pods must receive identical config and key material before traffic shifts to them.
 
-Không dùng liveness probe để restart pod chỉ vì database tạm thời chậm nếu điều đó làm cả cụm đồng loạt restart. Readiness và liveness phục vụ hai mục đích khác nhau.
+Do not use liveness probes to restart pods merely because the database is briefly slow if that triggers a cluster-wide restart storm. Readiness and liveness serve distinct purposes.
 
 ### 9.2 Pod disruption budget
 
-Có thể dùng PodDisruptionBudget để giới hạn số pod bị gián đoạn cùng lúc:
+A `PodDisruptionBudget` can limit concurrent pod disruptions:
 
 ```yaml
 apiVersion: policy/v1
@@ -618,229 +618,229 @@ spec:
       app: backstage
 ```
 
-PDB hỗ trợ các voluntary disruptions như node drain. Nó không thay thế khả năng chịu lỗi của database hoặc availability zone.
+PDBs protect against voluntary disruptions such as node drains. They do not replace database fault tolerance or availability-zone redundancy.
 
-## 10. Đồng nhất cấu hình giữa các replica
+## 10. Configuration consistency across replicas
 
-Một deployment có thể có nhiều pod nhưng phải đại diện cho cùng một phiên bản backend và cùng cấu hình logic.
+A deployment may span multiple pods, yet all must represent the same backend version and logical configuration.
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 |---|---|
-| Container image | Cùng build/version trong một rollout |
-| Plugin set | Cùng plugin IDs và module registrations |
-| Static config | Cùng provider URLs, feature flags và backend settings |
-| Database | Cùng PostgreSQL cluster/logical plugin databases |
-| Scheduler | Cùng task IDs, frequency, timeout và scope |
-| Scaffolder | Cùng action registry, task recovery và workspace provider |
-| Auth | Cùng provider IDs, auth.environment, key set và session secrets cần thiết |
-| External storage | Cùng bucket/container và quyền truy cập tương ứng |
+| Container image | Same build/version within a rollout |
+| Plugin set | Same plugin IDs and module registrations |
+| Static config | Same provider URLs, feature flags, and backend settings |
+| Database | Same PostgreSQL cluster/logical plugin databases |
+| Scheduler | Same task IDs, frequency, timeout, and scope |
+| Scaffolder | Same action registry, task recovery, and workspace provider |
+| Auth | Same provider IDs, `auth.environment`, key sets, and required session secrets |
+| External storage | Same bucket/container and matching access permissions |
 
-Không dùng hostname pod hoặc replica index làm một phần của scheduler task ID. Nếu mỗi pod đăng ký task ID khác nhau, framework sẽ coi đó là các task riêng biệt.
+Never incorporate pod hostnames or replica indexes into scheduler task IDs. If each pod registers a different task ID, the framework treats them as separate tasks.
 
-Nếu có nhu cầu chạy một nhóm plugin ở backend khác, hãy chuyển sang mô hình backend splitting và cấu hình routing rõ ràng. Đừng để một số replica vô tình thiếu plugin hoặc dùng version khác với các replica còn lại.
+If you need to run a subset of plugins in a different backend, adopt the backend splitting model and configure routing explicitly. Never let some replicas accidentally lack plugins or run different versions than sibling replicas.
 
-## 11. Scale và giám sát theo workload
+## 11. Scaling and monitoring by workload
 
-Tăng replica chỉ hữu ích khi bottleneck nằm ở năng lực xử lý backend. Hãy theo dõi các tín hiệu:
+Adding replicas helps only when the bottleneck lies in backend processing capacity. Watch these signals:
 
-| Tín hiệu | Ý nghĩa có thể có | Hành động |
+| Signal | Likely meaning | Action |
 |---|---|---|
-| API latency tăng | Backend CPU, database hoặc provider chậm | Phân tích trace và query latency |
-| Catalog processing backlog | Ingestion không theo kịp nguồn | Kiểm tra provider, scheduler và database |
-| Scaffolder queue age tăng | Thiếu worker hoặc action chạy lâu | Kiểm tra task duration, worker errors và provider rate limits |
-| PostgreSQL connections gần giới hạn | Tổng pool của nhiều replica quá lớn | Giảm pool hoặc tăng DB capacity |
-| Scheduler task thường timeout | Timeout quá ngắn hoặc task bị nghẽn | Kiểm tra runtime, timeout và provider |
-| Pod restart liên tục | Lỗi startup, memory limit hoặc liveness quá nhạy | Đọc logs, events và probe results |
-| Login mất sau restart | Signing keys hoặc provider session config không ổn định | Kiểm tra key store và auth provider |
+| Rising API latency | Slow backend CPU, database, or provider | Inspect traces and query latency |
+| Catalog processing backlog | Ingestion falling behind source updates | Check providers, scheduler, and database |
+| Growing Scaffolder queue age | Insufficient workers or slow actions | Inspect task durations, worker errors, and provider rate limits |
+| PostgreSQL connections near limit | Combined pools across replicas too large | Lower pool sizes or increase DB capacity |
+| Scheduled tasks frequently timing out | Timeout too short or blocked task | Check runtime, timeout, and providers |
+| Continuous pod restarts | Startup failure, memory limit, or overly sensitive liveness | Read logs, events, and probe results |
+| Login lost after restart | Unstable signing keys or provider session config | Inspect key store and auth provider settings |
 
-Backstage cung cấp các metric như:
+Backstage provides metrics such as:
 
-- catalog.processed.entities.count.
-- catalog.processing.duration.
-- scaffolder.task.count.
-- scaffolder.task.duration.
+- `catalog.processed.entities.count`.
+- `catalog.processing.duration`.
+- `scaffolder.task.count`.
+- `scaffolder.task.duration`.
 
-Tên metric có thể thay đổi theo plugin và version. Hãy theo dõi cả metrics, structured logs, traces và PostgreSQL connection/pool metrics.
+Exact metric names can vary by plugin and version. Monitor metrics alongside structured logs, traces, and PostgreSQL connection/pool metrics.
 
-## 12. Kiểm thử tính nhất quán giữa các replica
+## 12. Testing consistency across replicas
 
-Một test chỉ gửi request nhiều lần qua load balancer chưa đủ. Cần chủ động chứng minh state được chia sẻ và failover hoạt động.
+Simply sending repeated requests through a load balancer is insufficient. Actively prove that state is shared and failover works.
 
-### 12.1 Kiểm tra database và Catalog
+### 12.1 Testing database and Catalog
 
-1. Đăng ký hoặc cập nhật một entity qua replica A.
-2. Đọc entity đó qua replica B.
+1. Register or update an entity via replica A.
+2. Read that entity via replica B.
 3. Restart replica A.
-4. Đọc lại entity qua replica C.
-5. Xác minh kết quả giống nhau và không có bản ghi trùng.
+4. Re-read the entity via replica C.
+5. Verify identical results and no duplicate records.
 
-### 12.2 Kiểm tra scheduler
+### 12.2 Testing the scheduler
 
-1. Chạy ba replica.
-2. Đăng ký một scheduled task global.
-3. Quan sát log có replica ID hoặc instance ID.
-4. Chờ nhiều chu kỳ và xác minh một lần chạy cho mỗi cadence.
-5. Chuyển task sang local trong test riêng.
-6. Xác minh mỗi replica đều thực thi task local.
-7. Kill replica đang chạy task global và quan sát worker khác tiếp nhận sau timeout/recovery phù hợp.
+1. Run three replicas.
+2. Register a `global` scheduled task.
+3. Observe logs with replica ID or instance ID.
+4. Wait across multiple cycles and verify one execution per cadence.
+5. Switch the task to `local` in a separate test.
+6. Verify every replica executes the `local` task.
+7. Kill the replica running the `global` task and observe another worker take over after the appropriate timeout/recovery.
 
-### 12.3 Kiểm tra Scaffolder recovery
+### 12.3 Testing Scaffolder recovery
 
-1. Chạy template có ít nhất ba steps.
-2. Cho step đầu tạo một resource bên ngoài bằng idempotency key.
-3. Dừng pod đang xử lý task sau khi step đầu hoàn tất.
-4. Đợi heartbeat stale theo cấu hình.
-5. Quan sát task được khôi phục ở replica còn lại.
-6. Xác minh step đã hoàn thành không gây duplicate side effect.
-7. Nếu workflow cần file, xác minh workspace được khôi phục từ workspace provider.
-8. Kiểm tra task logs, outputs và trạng thái cuối cùng.
+1. Run a template with at least three steps.
+2. Have the first step create an external resource using an idempotency key.
+3. Stop the pod processing the task after the first step completes.
+4. Wait for the configured stale heartbeat timeout.
+5. Observe the task recover on a remaining replica.
+6. Verify the completed step does not cause duplicate side effects.
+7. If the workflow needs files, verify the workspace recovers from the workspace provider.
+8. Inspect task logs, outputs, and final status.
 
-### 12.4 Kiểm tra phiên đăng nhập
+### 12.4 Testing login sessions
 
-1. Đăng nhập qua auth provider.
-2. Gửi request để token được phát hành qua replica A.
-3. Gửi request tiếp theo tới replica B.
-4. Thực hiện refresh token qua replica C.
-5. Restart một auth replica.
-6. Thực hiện refresh lại và xác minh user không bị sign out ngoài dự kiến.
-7. Kiểm tra token được xác minh bởi các backend plugins.
-8. Thử key rotation với cả token cũ và token mới.
+1. Sign in through the auth provider.
+2. Send a request so a token is issued via replica A.
+3. Send the next request to replica B.
+4. Refresh the token via replica C.
+5. Restart one auth replica.
+6. Refresh again and verify the user is not unexpectedly signed out.
+7. Verify tokens are validated by backend plugins.
+8. Test key rotation with both old and new tokens.
 
-Nếu có custom auth provider dùng server-side session, kiểm tra callback và refresh khi hai request đi qua hai pod khác nhau.
+If a custom auth provider uses server-side sessions, test callbacks and refreshes when two consecutive requests hit different pods.
 
-## 13. Quy trình triển khai một phiên bản mới
+## 13. Rollout process for a new version
 
-Một quy trình rollout có kiểm soát:
+A controlled rollout sequence:
 
-1. Build một container image cố định và gắn version.
-2. Kiểm tra app config, plugin registrations và secret references.
-3. Chuẩn bị database migration tương thích với rollout.
-4. Phân phối auth key set và session secrets cần thiết tới các replica.
-5. Deploy một replica canary hoặc nhóm nhỏ.
-6. Kiểm tra readiness, database connection, scheduler registration và Scaffolder queue.
-7. Kiểm tra sign-in, refresh và API request.
-8. Mở rộng rollout tới các replica còn lại.
-9. Theo dõi error rate, latency, task failures và database connections.
-10. Giữ khả năng rollback image; chỉ rollback code nếu schema mới vẫn tương thích.
+1. Build an immutable container image and tag the version.
+2. Validate app config, plugin registrations, and secret references.
+3. Prepare database migrations compatible with the rollout.
+4. Distribute required auth key sets and session secrets to replicas.
+5. Deploy a canary replica or small batch.
+6. Verify readiness, database connectivity, scheduler registration, and Scaffolder queue.
+7. Test sign-in, refresh, and API requests.
+8. Expand rollout to remaining replicas.
+9. Monitor error rates, latency, task failures, and database connections.
+10. Retain image rollback capability; roll back code only if the new schema remains compatible.
 
-Với thay đổi signing keys, thực hiện quy trình key rotation riêng. Với thay đổi plugin schema, không rollback code mới về code cũ nếu migration đã loại bỏ dữ liệu hoặc cột mà code cũ cần.
+For signing key changes, follow the dedicated key rotation workflow. For plugin schema changes, never roll back new code to old code if migrations already dropped data or columns needed by the old code.
 
-## 14. Troubleshooting khi chạy nhiều replica
+## 14. Troubleshooting multi-replica deployments
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Token hợp lệ ở pod A nhưng bị từ chối ở pod B | Signing keys không đồng nhất | Dùng key store chung và kiểm tra public key set |
-| User bị sign out sau restart | Key tự sinh thay đổi hoặc provider session state mất | Cấu hình static key store và kiểm tra session provider |
-| OAuth callback lỗi ngẫu nhiên | Provider session/config khác nhau giữa pod hoặc custom session store không chia sẻ | Đồng nhất config; kiểm tra provider-specific session requirements |
-| Scaffolder task đứng ở processing | Worker chết, stale timeout hoặc database không sẵn sàng | Bật task recovery và theo dõi heartbeat |
-| Task chạy lại và tạo tài nguyên trùng | Action không idempotent | Thêm idempotency key/checkpoint |
-| Task resume nhưng thiếu file | Workspace chưa được persist | Cài và cấu hình workspace provider |
-| Scheduled job chạy nhiều lần | Đặt scope local hoặc đăng ký task ID khác nhau | Dùng global và task ID ổn định |
-| Scheduled job không chạy | Task timeout, worker lỗi hoặc task không được đăng ký | Kiểm tra scheduler endpoint và logs |
-| Database connection exhausted | Tổng pool vượt giới hạn PostgreSQL | Tính pool theo số replica và plugin |
-| Pod mới không nhận traffic | Readiness chưa healthy | Kiểm tra startup, database và health endpoint |
-| Rolling update làm lỗi task | Pod shutdown trước khi task kết thúc hoặc task không recovery | Graceful shutdown, idempotency và recovery |
-| Mỗi replica thấy Catalog khác nhau | Database không dùng chung hoặc plugin config khác nhau | Xác minh DB endpoint, schema và image |
-| Một pod xử lý quá nhiều task | Concurrency hoặc workload không cân bằng | Điều chỉnh capacity, replica và giới hạn provider |
+| Token valid on pod A but rejected on pod B | Inconsistent signing keys | Use a shared key store and verify public key sets |
+| Users signed out on restart | Auto-generated keys rotated or provider session state lost | Configure static key store and inspect session provider |
+| Intermittent OAuth callback failures | Provider session/config differs across pods or unshared custom session store | Standardize config; check provider-specific session requirements |
+| Scaffolder task stuck in `processing` | Worker died, stale timeout, or DB unavailable | Enable task recovery and monitor heartbeats |
+| Retried task creates duplicate resources | Non-idempotent action | Add idempotency keys/checkpoints |
+| Resumed task missing files | Workspace not persisted | Install and configure a workspace provider |
+| Scheduled job runs multiple times | Configured as `local` or distinct task IDs registered | Use `global` and a stable task ID |
+| Scheduled job never runs | Task timing out, worker failing, or task unregistered | Inspect scheduler endpoint and logs |
+| Database connections exhausted | Total pools exceed PostgreSQL limit | Size pools for replica and plugin counts |
+| New pod receives no traffic | Readiness not healthy | Check startup, database, and health endpoints |
+| Rolling update breaks tasks | Pod shut down mid-task or task lacks recovery | Graceful shutdown, idempotency, and recovery |
+| Each replica sees a different Catalog | Database not shared or differing plugin config | Verify DB endpoint, schema, and image |
+| One pod processes too many tasks | Unbalanced concurrency or workload | Tune capacity, replicas, and provider limits |
 
-## 15. Bài thực hành: chạy DEVOPS_BACKSTAGE với ba replica
+## 15. Hands-on exercise: running DEVOPS_BACKSTAGE with three replicas
 
-### Bối cảnh
+### Scenario
 
-Portal nội bộ có Catalog, Scaffolder, TechDocs, Auth và plugin deployment. Mục tiêu là chạy ba replica trên Kubernetes, chịu được một pod restart, chỉ chạy một Catalog refresh toàn cục mỗi chu kỳ, phục hồi Scaffolder task và giữ phiên đăng nhập khi request đi qua replica khác.
+An internal portal includes Catalog, Scaffolder, TechDocs, Auth, and a deployment plugin. The goal is to run three replicas on Kubernetes, tolerate a pod restart, run only one global Catalog refresh per cycle, recover Scaffolder tasks, and preserve login sessions when requests hit different replicas.
 
-### Phần A — Chuẩn bị state dùng chung
+### Part A — Prepare shared state
 
-1. Tạo PostgreSQL production bên ngoài Backstage Deployment.
-2. Cấu hình mọi replica dùng cùng database host và credentials.
-3. Tính connection budget theo số replica và plugin pools.
-4. Tạo bucket dùng chung cho Scaffolder workspace nếu template cần file qua restart.
-5. Chuẩn bị secret manager entries cho database, auth provider và signing keys.
+1. Provision production PostgreSQL outside the Backstage Deployment.
+2. Configure all replicas to use the same database host and credentials.
+3. Calculate the connection budget across replicas and plugin pools.
+4. Create a shared bucket for Scaffolder workspaces if templates need files across restarts.
+5. Prepare secret manager entries for database, auth provider, and signing keys.
 
-### Phần B — Cấu hình scheduler
+### Part B — Configure the scheduler
 
-1. Đăng ký Catalog refresh bằng coreServices.scheduler.
-2. Dùng task ID ổn định.
-3. Đặt scope global.
-4. Chọn frequency và timeout theo thời gian chạy thực tế.
-5. Quan sát scheduler tasks endpoint.
-6. Xác minh không có duplicate run khi ba replica cùng hoạt động.
+1. Register Catalog refresh using `coreServices.scheduler`.
+2. Use a stable task ID.
+3. Set `scope: 'global'`.
+4. Choose `frequency` and `timeout` from observed execution times.
+5. Inspect the scheduler tasks endpoint.
+6. Confirm no duplicate runs occur while three replicas operate concurrently.
 
-### Phần C — Cấu hình Scaffolder
+### Part C — Configure Scaffolder
 
-1. Bật scaffolder.taskRecovery.enabled.
-2. Chọn staleTimeout.
-3. Cài workspace provider external nếu template cần file sau restart.
-4. Thiết kế action idempotent.
-5. Giới hạn concurrency theo CPU, database và SCM rate limits.
-6. Kill một pod trong khi task đang chạy và xác minh task tiếp tục.
+1. Enable `scaffolder.taskRecovery.enabled`.
+2. Set `staleTimeout`.
+3. Install an external workspace provider if templates require files after restarts.
+4. Design idempotent actions.
+5. Cap concurrency per CPU, database, and SCM rate limits.
+6. Kill one pod while a task is running and verify the task continues.
 
-### Phần D — Cấu hình authentication
+### Part D — Configure authentication
 
-1. Tạo một signing key pair theo quy trình quản lý key.
-2. Cấu hình static auth.keyStore cho các auth replicas.
-3. Cấp cùng provider configuration cho mọi replica.
-4. Nếu provider yêu cầu auth.session.secret, cấp cùng secret.
-5. Kiểm tra callback và refresh qua các pod khác nhau.
-6. Kiểm thử key rotation với token còn hiệu lực.
+1. Generate a signing key pair per key management procedures.
+2. Configure a static `auth.keyStore` across auth replicas.
+3. Supply identical provider configuration to every replica.
+4. If the provider requires `auth.session.secret`, supply the same secret.
+5. Test callbacks and refreshes across different pods.
+6. Test key rotation with active tokens.
 
-### Phần E — Cấu hình Kubernetes
+### Part E — Configure Kubernetes
 
-1. Tạo Deployment với replicas: 3.
-2. Tạo Service phân phối traffic tới pod ready.
-3. Thêm readiness và liveness probes.
-4. Cấu hình rolling update.
-5. Thêm resource requests/limits.
-6. Thêm PDB để hỗ trợ node maintenance.
-7. Kiểm tra logs, metrics và database pool sau rollout.
+1. Create a Deployment with `replicas: 3`.
+2. Create a Service routing traffic to ready pods.
+3. Add readiness and liveness probes.
+4. Configure rolling updates.
+5. Add resource requests/limits.
+6. Add a PDB to support node maintenance.
+7. Inspect logs, metrics, and database pools after rollout.
 
-### Phần F — Diễn tập failover
+### Part F — Rehearse failover
 
-1. Đăng nhập và lưu trạng thái kiểm thử.
-2. Gửi request qua nhiều replica.
-3. Dừng một pod.
-4. Xác minh load balancer không gửi request mới tới pod đó.
-5. Xác minh Catalog và task state vẫn đọc được.
-6. Xác minh scheduler task tiếp tục được thực thi.
-7. Xác minh Scaffolder task được phục hồi nếu đang chạy.
-8. Xác minh phiên đăng nhập vẫn refresh được.
-9. Khôi phục pod và kiểm tra nó gia nhập pool sau readiness.
+1. Sign in and save test state.
+2. Send requests across multiple replicas.
+3. Terminate one pod.
+4. Verify the load balancer stops sending new requests to that pod.
+5. Verify Catalog and task states remain readable.
+6. Verify scheduled tasks continue executing.
+7. Verify any active Scaffolder task recovers.
+8. Verify login sessions still refresh.
+9. Restore the pod and confirm it rejoins the pool after passing readiness.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Ba replica chạy cùng image và cấu hình.
-- Mọi replica dùng chung PostgreSQL.
-- Database connection pool nằm trong giới hạn.
-- Scheduler global chỉ chạy một invocation tại một thời điểm.
-- Local task được hiểu rõ là chạy trên từng replica.
-- Scaffolder task recovery hoạt động sau pod restart.
-- Workspace được persist nếu workflow phụ thuộc vào file.
-- Custom actions an toàn khi được retry.
-- Auth JWT signing keys nhất quán giữa các replica.
-- Provider session configuration nhất quán.
-- Load balancer chỉ gửi traffic tới pod ready.
-- Rolling update và pod failure không làm mất dữ liệu đã persist.
-- Có dashboard và cảnh báo cho Catalog, Scaffolder, Scheduler, database và auth.
+- Three replicas run identical images and configurations.
+- All replicas share PostgreSQL.
+- Database connection pools stay within limits.
+- Global scheduler tasks run only one invocation at a time.
+- Local tasks are explicitly understood to run on every replica.
+- Scaffolder task recovery works after pod restarts.
+- Workspaces persist if workflows depend on files.
+- Custom actions are safe under retries.
+- Auth JWT signing keys are consistent across replicas.
+- Provider session configuration is consistent.
+- Load balancer sends traffic only to ready pods.
+- Rolling updates and pod failures do not lose persisted data.
+- Dashboards and alerts cover Catalog, Scaffolder, Scheduler, database, and auth.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao Backstage nhiều replica cần database dùng chung?
-2. Vì sao SQLite in-memory không phù hợp cho production nhiều replica?
-3. Khác nhau giữa Scheduler scope global và local là gì?
-4. Vì sao task ID phải giống nhau giữa các replica?
-5. Timeout scheduler quá ngắn có thể tạo ra vấn đề gì?
-6. Scaffolder task recovery khôi phục những trạng thái nào?
-7. Vì sao custom action phải idempotent?
-8. Vì sao workspace provider là cấu hình riêng?
-9. Vì sao mỗi replica cần cùng Backstage JWT signing key set?
-10. Browser OAuth refresh cookie khác offline session của CLI/MCP thế nào?
-11. Khi nào auth.session.secret phải giống nhau giữa các pod?
-12. Vì sao sticky sessions không sửa được signing key không nhất quán?
-13. Readiness probe khác liveness probe ra sao?
-14. Làm thế nào ước lượng tổng PostgreSQL connections khi tăng replica?
-15. Khi nào nên tách Catalog và Scaffolder thành backend deployments riêng?
+1. Why does multi-replica Backstage require a shared database?
+2. Why is in-memory SQLite unsuitable for multi-replica production?
+3. What is the difference between Scheduler `global` and `local` scopes?
+4. Why must task IDs be identical across replicas?
+5. What problems can an overly short scheduler timeout cause?
+6. Which states does Scaffolder task recovery restore?
+7. Why must custom actions be idempotent?
+8. Why is the workspace provider configured separately?
+9. Why does each replica need the same Backstage JWT signing key set?
+10. How do browser OAuth refresh cookies differ from CLI/MCP offline sessions?
+11. When must `auth.session.secret` be identical across pods?
+12. Why cannot sticky sessions fix inconsistent signing keys?
+13. How does a readiness probe differ from a liveness probe?
+14. How do you estimate total PostgreSQL connections when scaling replicas?
+15. When should Catalog and Scaffolder be split into separate backend deployments?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Backstage — Scaling your deployment](https://backstage.io/docs/golden-path/deployment/scaling/)
 - [Backstage — Scaling Backstage Deployments](https://backstage.io/docs/deployment/scaling/)
@@ -856,5 +856,4 @@ Portal nội bộ có Catalog, Scaffolder, TechDocs, Auth và plugin deployment.
 - [Backstage — Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/)
 - [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/)
 
-> **Lưu ý phiên bản:** Scheduler APIs, Scaffolder task recovery/workspace providers, auth key store và health endpoints có thể thay đổi theo release. Đối chiếu package version và cấu hình provider đang triển khai. Các ví dụ Kubernetes trong bài là baseline để thiết kế, không thay thế việc đo tải, kiểm thử database failover, xác nhận session store của provider và diễn tập khôi phục. Bài này tập trung vào thiết kế vận hành nhiều replica; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** Scheduler APIs, Scaffolder task recovery/workspace providers, auth key stores, and health endpoints may change across releases. Cross-check package versions and active provider configurations. Kubernetes examples here serve as design baselines and do not replace load testing, database failover tests, provider session store verification, and recovery drills. This lesson focuses on multi-replica operational design; a dedicated Content QA pass has not yet been performed.

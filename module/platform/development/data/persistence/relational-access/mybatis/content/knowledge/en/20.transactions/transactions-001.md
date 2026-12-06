@@ -1,56 +1,56 @@
-# Ranh giới giao dịch khi chạy MyBatis độc lập
+# Transaction boundaries when running MyBatis standalone
 
-Khi chạy MyBatis độc lập, ứng dụng phải quyết định những statement nào thuộc cùng một đơn vị công việc, khi nào commit, khi nào rollback và khi nào đóng phiên. MyBatis không tự suy ra một giao dịch nghiệp vụ từ việc các lời gọi nằm trong cùng một phương thức Java.
+When running MyBatis standalone, the application must decide which statements belong to the same unit of work, when to commit, when to rollback, and when to close the session. MyBatis does not automatically infer a business transaction from the fact that calls reside in the same Java method.
 
-Với `JdbcTransactionFactory`, cách thông thường là mở một `SqlSession` không auto-commit, thực hiện các thao tác cần đi cùng nhau, rồi commit sau khi toàn bộ điều kiện thành công được đáp ứng. Nếu có lỗi, ứng dụng rollback và giải phóng phiên.
+With `JdbcTransactionFactory`, the standard approach is to open a non-auto-commit `SqlSession`, execute the operations that must go together, and then commit after all success conditions are met. If an error occurs, the application rolls back and releases the session.
 
-Bài học sử dụng tình huống giảm số lượng tồn khả dụng và tạo bản ghi giữ chỗ hàng. Hai thay đổi phải cùng được lưu hoặc cùng bị hủy. Các ví dụ là MyBatis thuần, không sử dụng transaction manager của Spring.
+This lesson uses the scenario of decreasing available stock quantity and creating a stock reservation record. Both changes must either be persisted together or canceled together. The examples use plain MyBatis without Spring's transaction manager.
 
-## 1. Ranh giới giao dịch là ranh giới nghiệp vụ
+## 1. A transaction boundary is a business boundary
 
-Giả sử nghiệp vụ giữ 4 sản phẩm cho một yêu cầu:
+Suppose the business operation reserves 4 items for a request:
 
-1. Giảm tồn khả dụng của sản phẩm đi 4.
-2. Thêm một bản ghi giữ chỗ với số lượng 4.
+1. Decrease the product's available stock by 4.
+2. Insert a reservation record with quantity 4.
 
-Nếu chỉ bước 1 được lưu, hàng biến mất khỏi tồn khả dụng nhưng không có thông tin giữ chỗ. Nếu chỉ bước 2 được lưu, hệ thống có giữ chỗ mà chưa trừ tồn tương ứng.
+If only step 1 is persisted, the stock disappears from available inventory without any reservation information. If only step 2 is persisted, the system has a reservation without deducting the corresponding stock.
 
-Ranh giới phù hợp là:
+The appropriate boundary is:
 
 ```text
-bắt đầu đơn vị công việc
-  giảm tồn nếu đủ
-  tạo bản ghi giữ chỗ
-  kiểm tra các kết quả bắt buộc
+begin unit of work
+  decrease stock if sufficient
+  insert reservation record
+  verify required results
 commit
 ```
 
-Bất kỳ bước bắt buộc nào thất bại trước khi hoàn thành thì đi theo đường rollback.
+Any required step that fails before completion follows the rollback path.
 
 ```mermaid
 sequenceDiagram
     participant S as Service
     participant M as SqlSession/Mapper
     participant D as Database
-    S->>M: Mở phiên không auto-commit
-    M->>D: UPDATE tồn kho có điều kiện
-    D-->>M: Số hàng tác động
-    M->>D: INSERT giữ chỗ
-    alt Các bước thành công
+    S->>M: Open non-auto-commit session
+    M->>D: Conditional UPDATE inventory
+    D-->>M: Affected row count
+    M->>D: INSERT reservation
+    alt Steps succeed
         S->>M: commit()
         M->>D: COMMIT
-    else Không đáp ứng điều kiện hoặc có lỗi
+    else Condition unmet or error occurs
         S->>M: rollback()
         M->>D: ROLLBACK
     end
     S->>M: close()
 ```
 
-Transaction của cơ sở dữ liệu bảo vệ các thay đổi nằm trong phạm vi được quản lý đó. Nó không tự rollback những tác động đã gửi ra một dịch vụ khác hoặc ghi ra file.
+A database transaction protects changes within that managed scope. It does not automatically roll back side effects already sent to another service or written to a file.
 
-## 2. Cấu hình MyBatis thuần quản lý JDBC transaction
+## 2. Plain MyBatis configuration for JDBC transaction management
 
-Factory phải sử dụng `Environment` với DataSource và transaction factory phù hợp:
+The factory must use an `Environment` with an appropriate DataSource and transaction factory:
 
 ```java
 Environment environment = new Environment(
@@ -65,7 +65,7 @@ SqlSessionFactory sqlSessionFactory =
         new SqlSessionFactoryBuilder().build(configuration);
 ```
 
-Các import liên quan:
+Related imports:
 
 ```java
 import org.apache.ibatis.mapping.Environment;
@@ -75,46 +75,46 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 ```
 
-`dataSource` được ứng dụng cấu hình trước. Factory thường sống theo phạm vi ứng dụng, còn session được mở ngắn hạn theo đơn vị công việc.
+`dataSource` is configured by the application beforehand. The factory typically lives at application scope, whereas a session is opened short-lived per unit of work.
 
-Nếu sử dụng `ManagedTransactionFactory` hoặc cơ chế transaction của một framework, quyền commit và rollback có thể thuộc coordinator bên ngoài. Không áp dụng nguyên mẫu MyBatis JDBC độc lập mà bỏ qua transaction factory thực tế.
+If `ManagedTransactionFactory` or a framework's transaction mechanism is used, commit and rollback authority may belong to an external coordinator. Do not apply the standalone MyBatis JDBC pattern blindly while ignoring the actual transaction factory.
 
-## 3. Session, connection và transaction liên quan thế nào?
+## 3. How are session, connection, and transaction related?
 
-| Thành phần | Phạm vi cần hiểu |
+| Component | Scope to understand |
 | --- | --- |
-| `SqlSessionFactory` | Cấu hình dùng lại để tạo phiên |
-| `SqlSession` | Trạng thái thực thi, mapper, executor và local cache cho công việc hiện tại |
-| Connection | Handle JDBC mà transaction sử dụng để giao tiếp với DB |
-| Transaction DB | Phạm vi thay đổi được commit hoặc rollback trên tài nguyên được quản lý |
+| `SqlSessionFactory` | Reusable configuration for creating sessions |
+| `SqlSession` | Execution state, mappers, executor, and local cache for the current work |
+| Connection | JDBC handle that the transaction uses to communicate with the DB |
+| DB Transaction | Scope of changes committed or rolled back on the managed resource |
 
-Một session có thể commit rồi thực hiện statement khác, dẫn tới một giao dịch tiếp theo theo cơ chế JDBC. Vì vậy, session và transaction không phải hai khái niệm luôn có quan hệ một-một tuyệt đối.
+A session can commit and then execute another statement, leading to a subsequent transaction under JDBC semantics. Therefore, session and transaction are not two concepts that always have a strict one-to-one relationship.
 
-Tuy nhiên, dùng một phiên cho một đơn vị công việc rồi đóng là cách tổ chức dễ theo dõi. Không để session sống qua nhiều request hoặc chia sẻ nó giữa nhiều luồng.
+However, using one session per unit of work and then closing it is an easy-to-follow organization. Do not let a session live across multiple requests or share it across multiple threads.
 
-Ở đường DataSource, MyBatis có thể chỉ lấy connection khi cần statement hoặc thao tác transaction. Mở object `SqlSession` chưa nhất thiết tương đương việc cơ sở dữ liệu đã bắt đầu một transaction vật lý ngay tại dòng Java đó.
+On the DataSource path, MyBatis may acquire a connection only when a statement or transaction operation needs it. Opening a `SqlSession` object does not necessarily correspond to the database having started a physical transaction at that exact Java line.
 
-## 4. Auto-commit quyết định khả năng gom nhiều statement
+## 4. Auto-commit determines the ability to group multiple statements
 
-| Cách mở trong MyBatis JDBC thuần | Cách hiểu |
+| Opening mode in plain MyBatis JDBC | Interpretation |
 | --- | --- |
-| `openSession(false)` | Không auto-commit, ứng dụng hoàn thành đơn vị công việc |
-| `openSession(true)` | Statement hoàn thành theo chế độ auto-commit của connection |
-| `openSession()` | Thông thường không auto-commit, dùng các mặc định cấu hình |
+| `openSession(false)` | Non-auto-commit; the application completes the unit of work |
+| `openSession(true)` | Statements complete under the connection's auto-commit mode |
+| `openSession()` | Typically non-auto-commit, using configuration defaults |
 
-Nếu hai thao tác phải atomic mà dùng auto-commit, lỗi ở thao tác sau không thể rollback thao tác trước đã commit.
+If two operations must be atomic and auto-commit is enabled, a failure in the later operation cannot roll back the earlier operation that has already committed.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(true)) {
-    // Không dùng cách này cho hai thao tác bắt buộc phải cùng thành công.
+    // Do not use this approach for two operations that must succeed together.
 }
 ```
 
-Ghi rõ lựa chọn auto-commit tại điểm mở phiên giúp người đọc thấy ranh giới giao dịch. Không dùng `commit()` như một thao tác trang trí cuối phương thức khi các statement trước đó đã được auto-commit riêng lẻ.
+Explicitly stating the auto-commit choice at the point of opening the session helps readers see the transaction boundary. Do not use `commit()` as a decorative operation at the end of a method when prior statements were already auto-committed individually.
 
-## 5. Schema minh họa
+## 5. Illustrative schema
 
-DDL sau sử dụng cú pháp identity như PostgreSQL. Cần đổi phần kiểu dữ liệu hoặc sinh khóa theo dialect mục tiêu.
+The following DDL uses PostgreSQL-style identity syntax. Adjust data types or key generation according to the target dialect.
 
 ```sql
 CREATE TABLE inventory (
@@ -130,11 +130,11 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Ràng buộc cơ sở dữ liệu bổ sung cho logic ứng dụng. `request_key` duy nhất giúp nhận diện một yêu cầu đã được ghi; nó chưa tự tạo ra toàn bộ hợp đồng idempotency của API.
+Database constraints complement application logic. A unique `request_key` helps identify a request that has already been recorded; it does not by itself create the full API idempotency contract.
 
-Ví dụ nếu client gửi lại cùng một yêu cầu, ứng dụng còn phải quyết định trả bản ghi cũ hay báo xung đột, và xác nhận nội dung yêu cầu có tương thích với bản đã lưu không.
+For example, if a client resends the same request, the application still has to decide whether to return the existing record or report a conflict, and verify whether the request payload is compatible with the persisted record.
 
-## 6. Mapper cho hai thao tác trong cùng giao dịch
+## 6. Mapper for two operations in the same transaction
 
 ```java
 public interface ReservationMapper {
@@ -157,13 +157,13 @@ public interface ReservationMapper {
 }
 ```
 
-Các annotation thuộc `org.apache.ibatis.annotations`. Ví dụ sử dụng Java 17 text block.
+The annotations belong to `org.apache.ibatis.annotations`. The example uses Java 17 text blocks.
 
-Điều kiện tồn kho được đặt ngay trong UPDATE. Không chỉ SELECT số tồn ở Java rồi UPDATE theo giá trị cũ, vì dữ liệu có thể thay đổi giữa hai statement.
+The stock condition is placed directly inside the UPDATE. Do not merely SELECT the stock quantity in Java and then UPDATE based on the old value, because data can change between the two statements.
 
-Nếu UPDATE không có hàng phù hợp, có thể là sản phẩm không tồn tại hoặc tồn không đủ. Một giá trị đếm bằng 0 không tự phân biệt hai nguyên nhân đó.
+If the UPDATE matches no rows, either the product does not exist or stock is insufficient. A count of 0 does not by itself distinguish between those two causes.
 
-Command cho INSERT:
+Command for INSERT:
 
 ```java
 public class NewReservation {
@@ -200,9 +200,9 @@ public class NewReservation {
 }
 ```
 
-`id` có setter để nhận generated key. Nó có thể được gán trước commit và vẫn giữ giá trị sau rollback, nên không dùng riêng thuộc tính này để kết luận giao dịch đã lưu thành công.
+`id` has a setter to receive the generated key. It can be populated before commit and still retain its value after rollback, so do not use this property alone to conclude that the transaction was persisted successfully.
 
-## 7. Đặt ranh giới tại phương thức nghiệp vụ
+## 7. Placing the boundary at the business method
 
 ```java
 import java.util.Objects;
@@ -251,83 +251,83 @@ public Long reserve(Long productId, int quantity, String requestKey) {
 }
 ```
 
-Các lựa chọn đáng chú ý:
+Notable choices:
 
-- Kiểm tra dữ liệu không cần DB trước khi giữ connection và khóa lâu hơn cần thiết.
-- Dùng cùng một mapper của cùng session cho cả hai thao tác.
-- Chọn SIMPLE tường minh vì code cần số hàng thực thi ngay; BATCH có hợp đồng khác.
-- Commit sau khi toàn bộ điều kiện thành công được đáp ứng.
-- Có đường rollback cho lỗi và giữ lỗi rollback dưới dạng suppressed thay vì làm mất nguyên nhân ban đầu.
-- Resource được đóng dù có lỗi.
+- Validate data that does not require the DB before holding a connection and locks longer than necessary.
+- Use the same mapper from the same session for both operations.
+- Explicitly choose SIMPLE because the code needs the executed row count immediately; BATCH has a different contract.
+- Commit after all success conditions are met.
+- Provide a rollback path on error and preserve any rollback error as suppressed instead of losing the original cause.
+- Resources are closed even if an error occurs.
 
-Nếu nghiệp vụ có checked exception từ các bước khác, phải đưa chúng vào chiến lược rollback phù hợp. Không xem `catch (RuntimeException)` là một quy tắc bao quát mọi loại thất bại trong mọi phương thức.
+If the business operation has checked exceptions from other steps, they must be incorporated into the appropriate rollback strategy. Do not treat `catch (RuntimeException)` as a blanket rule covering every kind of failure in every method.
 
-## 8. Không mở session riêng bên trong từng repository rồi commit sớm
+## 8. Do not open a separate session inside each repository and commit early
 
-Một thiết kế có vấn đề:
+A problematic design:
 
 ```text
 service.reserve
   inventoryRepository.decrease
-    mở session A
+    open session A
     UPDATE
     commit A
-    đóng A
+    close A
 
   reservationRepository.insert
-    mở session B
-    INSERT bị lỗi
+    open session B
+    INSERT fails
     rollback B
 ```
 
-Rollback B không hoàn tác commit của A. Hai repository có thể nhìn rất gọn khi đọc riêng, nhưng không còn cùng đơn vị công việc.
+Rolling back B does not undo the commit of A. The two repositories may look very clean when read separately, but they no longer belong to the same unit of work.
 
-Trong MyBatis độc lập, có thể điều phối bằng một session ở tầng nghiệp vụ rồi lấy các mapper cần thiết từ session đó. Nếu các repository wrapper cần tham gia, thiết kế rõ cách chúng nhận hoặc sử dụng cùng phạm vi làm việc, thay vì tự mở và commit bất chấp caller.
+In standalone MyBatis, you can coordinate using a single session at the business layer and obtain the necessary mappers from that session. If repository wrappers need to participate, design clearly how they receive or use the same unit-of-work scope, instead of opening and committing on their own regardless of the caller.
 
-Hai session lấy từ cùng một factory hoặc cùng DataSource không tự có nghĩa cùng transaction JDBC. Với local transaction thông thường, ranh giới phải được giữ trên cùng tài nguyên được quản lý theo đúng cơ chế.
+Two sessions obtained from the same factory or the same DataSource do not automatically mean the same JDBC transaction. For typical local transactions, the boundary must be maintained on the same managed resource under the appropriate mechanism.
 
-Không dùng biến static chứa session để giải quyết việc chia sẻ phạm vi. Một session không an toàn để dùng chung giữa nhiều luồng hoặc nhiều nghiệp vụ độc lập.
+Do not use a static variable holding a session to solve scope sharing. A session is not safe to share across multiple threads or multiple independent business operations.
 
-## 9. Commit, rollback, close và flush là các thao tác khác nhau
+## 9. Commit, rollback, close, and flush are different operations
 
-| Thao tác | Ý nghĩa cần giữ rõ |
+| Operation | Meaning to keep clear |
 | --- | --- |
-| `commit()` | Hoàn thành các thay đổi theo cơ chế transaction của session khi cần |
-| `rollback()` | Yêu cầu hủy thay đổi chưa commit theo transaction đang quản lý |
-| `close()` | Kết thúc session và giải phóng tài nguyên theo cấu hình |
-| `flushStatements()` | Thực thi các statement batch đang chờ và lấy kết quả batch |
-| `clearCache()` | Xóa local cache, không hoàn thành transaction |
+| `commit()` | Completes changes under the session's transaction mechanism when needed |
+| `rollback()` | Requests canceling uncommitted changes under the managed transaction |
+| `close()` | Ends the session and releases resources according to configuration |
+| `flushStatements()` | Executes pending batch statements and retrieves batch results |
+| `clearCache()` | Clears the local cache; does not complete the transaction |
 
-Đóng session chưa commit trong MyBatis JDBC có cơ chế xử lý các thay đổi chưa hoàn thành, nhưng không nên dùng close như lời tuyên bố thành công hoặc thất bại của nghiệp vụ. Code rõ ràng nên chủ động commit hoặc rollback theo hợp đồng.
+Closing an uncommitted session in MyBatis JDBC has a mechanism for handling incomplete changes, but `close` should not be used as a business declaration of success or failure. Clear code should explicitly commit or roll back according to contract.
 
-Nếu trộn raw JDBC với MyBatis, thay đổi có thể không được MyBatis đánh dấu dirty như các statement ghi của nó. Các biến thể `commit(true)` và `rollback(true)` tồn tại cho các trường hợp force phù hợp; chỉ sử dụng khi đã hiểu ai đang điều phối transaction.
+If mixing raw JDBC with MyBatis, changes might not be marked dirty by MyBatis in the same way as its write statements. The `commit(true)` and `rollback(true)` variants exist for appropriate forced cases; use them only when you understand who is coordinating the transaction.
 
-Không áp dụng commit thủ công này lên session do Spring quản lý. Bài học đang nói về MyBatis JDBC độc lập.
+Do not apply this manual commit to a session managed by Spring. This lesson covers standalone MyBatis JDBC.
 
-## 10. Batch không thay đổi yêu cầu atomicity
+## 10. Batch does not change the atomicity requirement
 
-Với BATCH, thao tác mapper có thể chỉ đưa statement vào hàng chờ. Giá trị đếm ngay không thể được kiểm tra như `decreased == 1` trong ví dụ SIMPLE.
+With BATCH, a mapper operation may only enqueue the statement. An immediate count cannot be checked like `decreased == 1` in the SIMPLE example.
 
-Nếu dùng batch cho một công việc khác:
+If using batch for another task:
 
-1. Xếp các statement theo thiết kế.
-2. Flush tại thời điểm thích hợp để nhận kết quả hoặc phát hiện lỗi.
-3. Kiểm tra kết quả JDBC, kể cả các mã không có số đếm cụ thể.
-4. Commit sau khi toàn bộ phần bắt buộc thành công.
+1. Enqueue statements according to design.
+2. Flush at appropriate points to retrieve results or detect errors.
+3. Inspect JDBC results, including codes without specific counts.
+4. Commit after all required parts succeed.
 
-Flush không phải commit. Một batch đã gửi đi vẫn có thể rollback nếu nó nằm trong transaction chưa commit và tài nguyên hỗ trợ semantics đó.
+Flush is not commit. An already sent batch can still be rolled back if it is inside an uncommitted transaction and the resource supports those semantics.
 
-Nếu chia công việc thành nhiều lô rồi commit từng lô, ranh giới atomicity cũng bị chia nhỏ. Đó có thể là lựa chọn đúng cho import lớn, nhưng không còn là một giao dịch cho toàn bộ file. Cần thiết kế khả năng tiếp tục, phát hiện phần đã xử lý và xử lý lỗi theo ranh giới mới.
+If splitting work into multiple chunks and committing each chunk, the atomicity boundary is also split. That may be the right choice for a large import, but it is no longer a single transaction for the entire file. You need to design resumability, detection of already processed parts, and error handling around the new boundary.
 
-## 11. Isolation và xử lý đồng thời vẫn cần thiết kế riêng
+## 11. Isolation and concurrency handling still need dedicated design
 
-Transaction giúp gom thay đổi, nhưng không tự loại mọi race condition.
+Transactions help group changes, but do not automatically eliminate every race condition.
 
-Trong ví dụ tồn kho, UPDATE gộp phép kiểm tra với phép trừ vào cùng một statement. Khi nhiều transaction tranh cùng hàng, một số yêu cầu có thể không cập nhật được hoặc gặp lỗi đồng thời theo hệ quản trị và isolation, thay vì tất cả đều thành công vượt lượng hàng có sẵn.
+In the inventory example, UPDATE combines the check and subtraction into the same statement. When multiple transactions contend on the same row, some requests may fail to update or encounter concurrency errors depending on the DBMS and isolation level, rather than all succeeding beyond available stock.
 
-Các nghiệp vụ khác có thể cần optimistic locking, khóa dòng hoặc mức cô lập khác. Chọn dựa trên invariant cần bảo vệ, không tăng isolation chỉ vì muốn “an toàn hơn” mà không hiểu chi phí khóa hoặc retry.
+Other business operations may require optimistic locking, row locks, or a different isolation level. Choose based on the invariant to protect; do not raise isolation just to be "safer" without understanding locking costs or retry requirements.
 
-MyBatis có overload mở session theo isolation, chẳng hạn:
+MyBatis has overloads to open a session with an isolation level, such as:
 
 ```java
 sqlSessionFactory.openSession(
@@ -335,53 +335,53 @@ sqlSessionFactory.openSession(
         TransactionIsolationLevel.READ_COMMITTED);
 ```
 
-Mức cô lập phải được driver và cơ sở dữ liệu hỗ trợ. Nó không làm các lời gọi ở session khác tự nhập vào cùng transaction.
+The isolation level must be supported by the driver and database. It does not cause calls in another session to automatically join the same transaction.
 
-Giữ transaction ngắn giúp giảm thời gian giữ khóa và connection. Chuẩn bị dữ liệu hoặc thực hiện xử lý CPU lớn ở ngoài phạm vi giữ khóa khi điều đó không làm mất các kiểm tra bắt buộc về dữ liệu hiện tại.
+Keeping transactions short helps reduce lock and connection hold times. Prepare data or perform CPU-heavy processing outside the lock-holding scope when doing so does not invalidate required checks on current data.
 
-## 12. Lỗi tại commit có thể có kết quả chưa xác định với caller
+## 12. Errors at commit can leave an undetermined outcome for the caller
 
-Một statement lỗi trước commit thường có đường rollback rõ ràng. Nhưng nếu kết nối gặp vấn đề đúng lúc commit, caller có thể không biết DB đã commit rồi hay chưa.
+A statement failing before commit usually has a clear rollback path. However, if the connection drops right at commit time, the caller may not know whether the DB already committed or not.
 
-Việc gọi rollback trong khối catch là một nỗ lực hoàn tất và dọn dẹp, không chứng minh chắc chắn rằng DB chưa commit. Không thể rollback một giao dịch đã được commit thành công ở phía server.
+Calling rollback in the catch block is an attempt to finish and clean up, not proof that the DB has not committed. A transaction that has already committed successfully on the server cannot be rolled back.
 
-Vì vậy, với nghiệp vụ có retry, cần có khóa yêu cầu hoặc một cơ chế đối chiếu kết quả. Trong ví dụ, `request_key` là dữ liệu hữu ích để kiểm tra một yêu cầu đã được lưu hay chưa, nhưng ứng dụng phải thực hiện quy tắc đó một cách đầy đủ.
+Therefore, for operations with retries, a request key or a result reconciliation mechanism is needed. In the example, `request_key` is useful data to check whether a request has already been persisted, though the application must implement that rule completely.
 
-Không retry mù mọi exception trên cùng object hoặc cùng transaction đã thất bại. Có thể cần mở đơn vị công việc mới, kiểm tra trạng thái và chỉ lặp lại các bước phù hợp. Các lỗi như không đủ tồn kho, trùng yêu cầu và lỗi đồng thời không nhất thiết có cùng chính sách retry.
+Do not blindly retry every exception on the same object or the same failed transaction. It may be necessary to open a new unit of work, inspect state, and repeat only the appropriate steps. Errors such as insufficient stock, duplicate request, and concurrency conflicts do not necessarily share the same retry policy.
 
-## 13. Transaction DB không bao phủ tác động bên ngoài
+## 13. DB transactions do not cover external side effects
 
-Nếu trong transaction vừa cập nhật DB vừa gọi một dịch vụ gửi thông báo, rollback DB không tự thu hồi thông báo đã gửi.
+If a transaction both updates the DB and calls a notification service, rolling back the DB does not automatically retract the notification already sent.
 
-Tương tự, commit trên một DataSource không tự commit nguyên tử với một DataSource khác. MyBatis local JDBC transaction không phải một cơ chế distributed transaction chỉ vì cùng service Java điều phối hai lời gọi.
+Similarly, committing on one DataSource does not automatically commit atomically with another DataSource. A MyBatis local JDBC transaction is not a distributed transaction mechanism merely because the same Java service coordinates two calls.
 
-Khi có yêu cầu liên quan tới thông báo hoặc hệ thống ngoài, cần thiết kế riêng thời điểm phát sinh tác động và khả năng xử lý lặp. Một phương án có thể là lưu sự kiện cần phát trong cùng giao dịch rồi xử lý sau, tùy kiến trúc của ứng dụng.
+When requirements involve notifications or external systems, design separately the timing of side effects and duplicate-handling capability. One approach is to persist the event to be published in the same transaction and process it later, depending on the application architecture.
 
-Không kéo dài transaction chỉ để chờ mạng bên ngoài nếu điều đó không thuộc một thiết kế điều phối có chủ đích.
+Do not prolong a transaction just to wait for external network calls unless that belongs to an intentional orchestration design.
 
-## 14. Kiểm thử ranh giới giao dịch bằng dữ liệu thật
+## 14. Testing transaction boundaries with real data
 
-Một tập dữ liệu kiểm thử có thể bắt đầu với sản phẩm có tồn khả dụng 10.
+A test dataset can start with a product having an available stock of 10.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Giữ 4 thành công | Tồn còn 6 và có một reservation số lượng 4 |
-| Không đủ tồn | Tồn không đổi, không có reservation mới |
-| INSERT lỗi sau khi đã giảm tồn | Phép giảm tồn được rollback |
-| Trùng request key | Không giữ lại một lần giảm tồn ngoài hợp đồng |
-| Lỗi nghiệp vụ trước commit | Tất cả thay đổi trong đơn vị công việc bị hủy |
-| Hai request tranh tồn | Không có tổng số giữ chỗ vượt invariant; xử lý đúng lỗi hoặc kết quả thất bại |
-| Batch nếu được sử dụng | Lỗi tại flush vẫn giữ ranh giới commit đã thiết kế |
-| Commit có lỗi kết nối | Luồng xử lý không giả định chắc chắn kết quả, có cách đối chiếu yêu cầu |
+| Reserve 4 succeeds | Stock becomes 6 and one reservation of quantity 4 exists |
+| Insufficient stock | Stock unchanged, no new reservation |
+| INSERT fails after stock decrease | Stock decrease is rolled back |
+| Duplicate request key | No out-of-contract stock decrease is retained |
+| Business error before commit | All changes in the unit of work are canceled |
+| Two requests contend for stock | Total reservations never exceed the invariant; errors or failed results handled properly |
+| Batch if used | Error at flush still preserves the designed commit boundary |
+| Commit with connection error | Processing flow does not assume certainty of outcome; has a way to reconcile the request |
 
-Để kiểm tra commit, đọc dữ liệu từ một connection hoặc transaction quan sát phù hợp sau khi đơn vị công việc đã kết thúc. Đọc ngay bằng chính session đang ghi chưa commit chỉ chứng minh trạng thái bên trong transaction đó.
+To verify commit, read data from a separate observing connection or transaction after the unit of work finishes. Reading immediately with the same uncommitted writing session only proves state inside that transaction.
 
-Để kiểm tra rollback bước thứ hai, có thể tạo một lỗi ràng buộc có chủ đích ở INSERT, rồi xác nhận tồn kho từ bên ngoài không bị giảm. Không chỉ mock mapper thứ hai ném lỗi nếu mục tiêu là chứng minh JDBC transaction thật hoạt động.
+To verify rollback of the second step, you can trigger an intentional constraint error on INSERT and then verify from outside that inventory was not reduced. Do not just mock the second mapper to throw an error if the goal is to prove a real JDBC transaction works.
 
-Không khẳng định ID reservation phải liên tiếp sau rollback. Cơ chế sequence hoặc identity có thể tiêu thụ giá trị dù bản ghi cuối cùng không được commit.
+Do not assert that reservation IDs must be consecutive after a rollback. Sequences or identity mechanisms may consume values even if the final record is not committed.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-Khi MyBatis chạy độc lập với JDBC transaction, đặt ranh giới ở đơn vị công việc nghiệp vụ, giữ các statement bắt buộc trong cùng session phù hợp và tắt auto-commit khi cần gom chúng.
+When MyBatis runs standalone with JDBC transactions, place the boundary at the business unit of work, keep required statements in the same appropriate session, and turn off auto-commit when grouping them.
 
-Commit chỉ sau khi các điều kiện thành công được đáp ứng; rollback trên đường thất bại và luôn giải phóng phiên. Phân biệt flush với commit, không commit sớm trong repository con và không xem lỗi commit là bằng chứng chắc chắn dữ liệu chưa được lưu. Các quyết định đó tạo nên hợp đồng giao dịch, còn MyBatis là công cụ thực thi hợp đồng ấy trên tài nguyên được cấu hình.
+Commit only after success conditions are met; roll back on failure paths and always release the session. Distinguish flush from commit, do not commit early in sub-repositories, and do not treat a commit error as proof that data was not saved. Those decisions form the transaction contract, while MyBatis is the tool enforcing that contract on the configured resource.

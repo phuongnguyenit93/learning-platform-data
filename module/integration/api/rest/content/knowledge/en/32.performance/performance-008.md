@@ -1,20 +1,20 @@
-# Thread pool, virtual thread và giới hạn tài nguyên thực tế
+# Thread Pools, Virtual Threads, and Real Resource Limits
 
-> **Chương:** Hiệu năng  
-> **Module:** **INTEGRATION_API_REST** — học thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP, hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Performance  
+> **Module:** **INTEGRATION_API_REST** — learn REST API design around resources, URIs, HTTP methods and status codes, and clear data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing using Java/Spring or equivalent technologies.
 >
-> **Thông điệp chính:** Tăng số thread không tự làm REST API xử lý nhiều giao dịch hơn. *Platform thread pool* giới hạn và tái sử dụng OS threads; *virtual thread* giảm chi phí giữ thread khi tác vụ chờ I/O. Cả hai vẫn tranh chấp cùng CPU, heap, database connections, socket, downstream rate quota và các khóa. Muốn hệ thống chịu tải cần **admission control, timeout, giới hạn công việc và backpressure** dựa trên năng lực thật.
+> **Key message:** Adding threads does not automatically make a REST API process more transactions. A *platform thread pool* bounds and reuses OS threads; *virtual threads* reduce the cost of holding threads while tasks wait on I/O. Both still contend for the same CPU, heap, database connections, sockets, downstream rate quotas, and locks. Handling load requires **admission control, timeouts, work bounds, and backpressure** grounded in real capacity.
 
-## 1. Bối cảnh, mục tiêu và câu hỏi thiết kế
+## 1. Context, Objectives, and Design Questions
 
-Giả sử `orders-api` có các endpoint:
+Suppose `orders-api` exposes:
 
-- `GET /v1/orders/{id}`: đọc dữ liệu từ PostgreSQL, gọi `inventory-api` nếu cần kiểm trạng thái.
-- `POST /v1/orders`: kiểm quyền, ghi DB, gọi `payment-api` có timeout.
-- `GET /v1/orders`: lọc, phân trang và có thể tạo truy vấn nặng.
-- `POST /v1/report-jobs`: tiếp nhận công việc xuất báo cáo trong vài phút.
+- `GET /v1/orders/{id}`: reads from PostgreSQL and calls `inventory-api` if status verification is needed.
+- `POST /v1/orders`: checks authorization, writes to DB, calls `payment-api` with a timeout.
+- `GET /v1/orders`: filters, paginates, and can generate heavy queries.
+- `POST /v1/report-jobs`: accepts report export jobs taking several minutes.
 
-Trong tải bình thường, request mất khoảng 300 ms nhưng CPU chỉ dùng 12 ms; thời gian còn lại chờ mạng/DB. Khi số người dùng tăng, ứng dụng có thể có:
+Under normal load, a request takes around 300 ms while spending only 12 ms on CPU; the rest is waiting on network/DB. As traffic rises, the application might have:
 
 ```text
 HTTP in-flight:     1,200 requests
@@ -25,28 +25,28 @@ Heap:                   2 GiB
 Kafka/worker queue:  1,000 pending jobs
 ```
 
-Một kỹ sư thấy thread pool bận và tăng từ 200 lên 2.000 threads. Độ trễ có thể **tệ hơn**: 2.000 request cùng chờ 16 DB connections, hàng đợi tăng, context switching/heap tốn thêm và payment-api bị retry dồn dập. Chuyển sang 20.000 virtual threads cũng **không** làm 16 DB connections thành 20.000.
+An engineer sees the thread pool busy and raises it from 200 to 2,000 threads. Latency can **get worse**: 2,000 requests queue behind 16 DB connections, queues lengthen, context switching and heap usage climb, and `payment-api` gets hammered by retries. Switching to 20,000 virtual threads also **does not** turn 16 DB connections into 20,000.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa OS/platform thread, virtual thread, worker pool, task queue, concurrency và throughput.
-2. Đoán điểm nghẽn bằng **Little's Law**, CPU service time, thời gian giữ DB connection và giới hạn downstream.
-3. Chọn platform thread pool hoặc virtual thread phù hợp với xử lý CPU-bound và blocking I/O trong Java 21+/Spring Boot.
-4. Thiết kế giới hạn đồng thời, queue, deadline, retry và từ chối tải có kiểm soát bằng HTTP `429`/`503`.
-5. Cấu hình/kiểm thử Java/Spring thực tế và nhận ra những sai lầm như thread pool không giới hạn, queue vô hạn, blocking trong monitor, quên release permit và dùng `@Async` thay durable job.
-6. Đọc metrics/thread dump/JFR để phân biệt **thiếu thread** với **cạn tài nguyên phụ thuộc**.
+1. Explain differences among OS/platform threads, virtual threads, worker pools, task queues, concurrency, and throughput.
+2. Predict bottlenecks using **Little's Law**, CPU service time, DB connection hold time, and downstream limits.
+3. Choose platform thread pools or virtual threads appropriately for CPU-bound work and blocking I/O in Java 21+/Spring Boot.
+4. Design concurrency bounds, queues, deadlines, retries, and controlled load shedding using HTTP `429`/`503`.
+5. Configure and test real Java/Spring setups while avoiding pitfalls like unbounded thread pools, unbounded queues, blocking inside monitors, leaked permits, and using `@Async` in place of durable jobs.
+6. Read metrics, thread dumps, and JFR to distinguish **thread starvation** from **downstream resource exhaustion**.
 
-## 2. Nền tảng: task, platform thread và virtual thread
+## 2. Foundations: Tasks, Platform Threads, and Virtual Threads
 
-### 2.1. Platform thread
+### 2.1. Platform Threads
 
-Một **platform thread** trong Java thường tương ứng với một thread được hệ điều hành lập lịch. Khi Java thực thi blocking I/O (ví dụ một call JDBC hoặc HTTP đồng bộ), platform thread có thể bị giữ chờ; tài nguyên thread và stack vẫn tồn tại cho đến khi tác vụ tiếp tục.
+A **platform thread** in Java typically maps to an OS-scheduled thread. When Java executes blocking I/O (such as a synchronous JDBC or HTTP call), the platform thread remains blocked; the thread and its stack stay allocated until execution resumes.
 
-`ExecutorService` với `ThreadPoolExecutor` thường dùng **một số lượng platform thread hữu hạn** và hàng đợi tác vụ:
+An `ExecutorService` backed by `ThreadPoolExecutor` typically uses a **bounded number of platform threads** plus a task queue:
 
 ```mermaid
 flowchart LR
-    R[HTTP request / task] --> Q[Hàng đợi bounded]
+    R[HTTP request / task] --> Q[Bounded queue]
     Q --> P[Platform thread pool]
     P --> CPU[CPU work]
     P --> IO[Blocking DB / HTTP]
@@ -54,22 +54,22 @@ flowchart LR
     P --> D[HTTP response]
 ```
 
-Ý nghĩa:
+Implications:
 
-- Pool 32 workers chỉ cho phép tối đa khoảng 32 tác vụ ở trạng thái chạy trong pool, dù một số đang chờ I/O.
-- Task thứ 33 thường phải đợi trong queue hoặc bị từ chối theo chính sách.
-- Hàng đợi dài có thể làm p99 tăng và che quá tải; pool nhỏ có thể giữ CPU ổn nhưng underutilize I/O.
-- Platform thread vẫn có giá trị cho số tác vụ CPU-bound hữu hạn, các library phụ thuộc native threads hoặc công việc cần kiểm soát chặt lịch chạy.
+- A 32-worker pool allows roughly at most 32 active tasks in the pool at once, even if several are waiting on I/O.
+- The 33rd task typically waits in the queue or is rejected per policy.
+- Long queues inflate p99 and mask overload; an overly small pool keeps CPU steady while underutilizing I/O.
+- Platform threads remain valuable for bounded CPU-bound tasks, libraries tied to native threads, or work requiring strict scheduling control.
 
-Không gọi mọi `ThreadPoolExecutor` là “HTTP request thread pool”: trong hệ thống có thể có pool của Servlet container, DB connections, HTTP client, `@Async`, scheduled tasks và background workers. Mỗi pool giữ **loại tài nguyên khác nhau**.
+Do not call every `ThreadPoolExecutor` the "HTTP request thread pool": a system can have separate pools for the Servlet container, DB connections, HTTP clients, `@Async`, scheduled tasks, and background workers. Each pool guards a **different resource**.
 
-### 2.2. Virtual thread (Java 21+)
+### 2.2. Virtual Threads (Java 21+)
 
-**Virtual thread** là `java.lang.Thread` được JVM lập lịch trên một tập **carrier threads** (platform threads). Nhiều virtual threads có thể tồn tại với chi phí thấp hơn khi phần lớn thời gian là chờ I/O hỗ trợ cơ chế parking/unmounting. Virtual thread là kỹ thuật **concurrency**, không làm một tác vụ tính toán chạy nhanh hơn trên cùng CPU.
+A **virtual thread** is a `java.lang.Thread` scheduled by the JVM onto a pool of **carrier threads** (platform threads). Many virtual threads can exist cheaply when most of their time is spent waiting on I/O that supports parking/unmounting. Virtual threads are a **concurrency** mechanism; they do not speed up CPU computation on the same cores.
 
 ```mermaid
 flowchart LR
-    subgraph V[Virtual threads - nhiều tác vụ]
+    subgraph V[Virtual threads - many tasks]
         V1[VT /orders 1]
         V2[VT /orders 2]
         V3[VT /orders 3]
@@ -89,103 +89,103 @@ flowchart LR
     V3 -. blocked I/O, parking .-> UP[HTTP upstream]
 ```
 
-Khi virtual thread chờ một API blocking được JVM hỗ trợ, JVM có thể **unmount** nó khỏi carrier để carrier thực thi virtual thread khác. Khi I/O sẵn sàng, virtual thread lại được lên lịch. Điều đó làm mô hình “một thread cho một request” khả thi hơn về số lượng thread trong các workload I/O-bound.
+When a virtual thread waits on a JVM-supported blocking API, the JVM can **unmount** it from its carrier so the carrier can run another virtual thread. When I/O becomes ready, the virtual thread is rescheduled. This makes the "one thread per request" style practical at higher thread counts for I/O-bound workloads.
 
-**Những điều virtual thread không thay đổi:**
+**What virtual threads do not change:**
 
-- Không tăng số CPU cores, DB connections, rate quota, sockets hay memory vô hạn.
-- Không giúp thao tác CPU-bound 100 ms biến thành 10 ms.
-- Không biến JDBC/HTTP call thành non-blocking protocol; chương trình vẫn dùng cú pháp blocking, còn JVM tối ưu cách chờ khi có hỗ trợ.
-- Không mặc nhiên tránh lock contention, deadlock, queue bùng nổ hoặc các lời gọi native pin carrier.
-- Không làm một HTTP request giữ quá lâu trở thành thao tác bất đồng bộ bền vững; browser/proxy vẫn có timeout.
+- They do not multiply CPU cores, DB connections, rate quotas, sockets, or memory endlessly.
+- They do not turn a 100 ms CPU-bound task into 10 ms.
+- They do not turn JDBC/HTTP calls into non-blocking wire protocols; application code stays blocking while the JVM optimizes waiting where supported.
+- They do not automatically eliminate lock contention, deadlocks, queue explosions, or native calls that pin carriers.
+- They do not turn a long-running HTTP request into a durable async operation; browsers and proxies still enforce timeouts.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Fixed platform thread pool | Virtual thread per task/request |
+| Criterion | Fixed platform thread pool | Virtual thread per task/request |
 |---|---|---|
-| Chi phí thread chờ I/O | Đáng kể, dễ hết pool khi nhiều request chờ. | Thấp hơn trong trường hợp unmount được. |
-| Lập lịch | OS quản lý platform threads. | JVM lập lịch VT trên các carrier; OS vẫn lập lịch carriers. |
-| CPU-bound | Pool có giới hạn gần số core thường dễ kiểm soát. | Nhiều VT vẫn cạnh tranh cùng CPU; không nhanh hơn nhờ số lượng. |
-| Chặn tải khi quá đông | Có thể dùng số worker + bounded queue. | Phải thiết kế admission/quota riêng; tạo VT không tự giới hạn. |
-| Thread-local | Dùng được, nhưng dễ rò nếu không dọn ở pool. | Dùng được nhưng mỗi VT có dữ liệu riêng; hàng nghìn VT làm memory tăng. |
-| Mô hình mã | Blocking code quen thuộc. | Blocking code quen thuộc với Java 21+, dễ chuyển dần. |
-| Nguy cơ vận hành | Queue dài, context switching, pool exhaustion. | Quá nhiều task chờ, DB/downstream saturation, pinning/native blocking. |
-| Số task đang tồn tại | Worker + queue, nếu bounded thì rõ trần. | Không có trần mặc định ở `newVirtualThreadPerTaskExecutor`. |
+| Cost of I/O-waiting threads | Significant; pools exhaust easily when many requests wait | Lower when unmounting works |
+| Scheduling | OS schedules platform threads | JVM schedules VTs onto carriers; OS schedules carriers |
+| CPU-bound work | Pool sized near core count is easy to control | Many VTs still contend for the same CPU; no speedup from thread count |
+| Overload throttling | Can use worker count + bounded queue | Must build explicit admission/quotas; creating VTs has no built-in cap |
+| Thread-local | Usable, though leaks if uncleaned in pools | Usable, yet each VT keeps its own copy; thousands of VTs inflate memory |
+| Code style | Familiar blocking code | Familiar blocking code on Java 21+, easier gradual migration |
+| Operational risks | Long queues, context switching, pool exhaustion | Excessive waiting tasks, DB/downstream saturation, pinning/native blocking |
+| Active task count | Workers + queue; explicit cap if bounded | No default cap in `newVirtualThreadPerTaskExecutor` |
 
-**Đừng thiết kế “virtual thread pool 1.000 threads” như một mục tiêu.** Virtual threads được tạo theo task; giới hạn tài nguyên nên áp lên **công việc được phép đi vào DB/downstream**, và lượng task chờ phải có trần riêng.
+**Never treat "a 1,000-thread virtual thread pool" as a design target.** Virtual threads are created per task; resource limits should protect **DB/downstream entry points**, with a separate cap on waiting tasks.
 
-## 3. Phân biệt concurrency, throughput và latency bằng số liệu
+## 3. Distinguishing Concurrency, Throughput, and Latency with Numbers
 
-**Concurrency** là số thao tác cùng tồn tại/đang xử lý. **Throughput** là số request hoàn tất mỗi giây. **Latency** là thời gian từ lúc gửi đến lúc nhận kết quả.
+**Concurrency** is the number of operations in progress simultaneously. **Throughput** is completed requests per second. **Latency** is elapsed time from request send to response receipt.
 
-Trong hệ thống ổn định, Little's Law cho quan hệ trung bình:
+In steady state, Little's Law expresses the average relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số yêu cầu trung bình đang trong hệ thống (*in-flight*).
-- `λ`: throughput hoàn thành/giây khi ổn định.
-- `W`: thời gian trung bình một request nằm trong hệ thống.
+- `L`: average number of requests in the system (*in-flight*).
+- `λ`: steady-state completion throughput per second.
+- `W`: average time a request spends in the system.
 
-Ví dụ 150 request/giây, trung bình mỗi request 0,4 giây:
+For example, at 150 requests/second and 0.4 seconds average latency:
 
 \[
 L = 150 \times 0.4 = 60 \text{ requests in-flight}
 \]
 
-Nếu CPU sử dụng trung bình 12 ms/request:
+If average CPU per request is 12 ms:
 
 \[
 150 \times 0.012 = 1.8 \text{ CPU-seconds/second}
 \]
 
-Tức cần khoảng 1,8 CPU cores bận liên tục *chỉ cho phần công việc CPU được đo*, chưa tính GC, runtime, network stack hay các workload khác.
+That requires roughly 1.8 CPU cores continuously busy *for measured request work alone*, excluding GC, runtime overhead, network stack, or other workloads.
 
-Nếu mỗi request **giữ một DB connection** trung bình 80 ms:
+If each request **holds a DB connection** for 80 ms on average:
 
 \[
 L_{\mathrm{DB}} = 150 \times 0.08 = 12 \text{ DB connections}
 \]
 
-Pool Hikari 8 connections có capacity lý thuyết tối đa khoảng `8 / 0.08 = 100` thao tác/giây nếu mọi connection luôn phục vụ và mỗi request chỉ cần đúng một lần giữ 80 ms. Nhu cầu 150/s vượt năng lực này: queue chờ DB sẽ phình dù có 10.000 virtual threads. Pool 16 connections cho phép mức đồng thời trung bình 12/16, nhưng **không tự đảm bảo p95/p99 tốt** vì thời gian giữ connection phân bố lệch, query chậm, transaction dài và tải khác.
+An 8-connection Hikari pool has a theoretical ceiling around `8 / 0.08 = 100` operations/second if every connection stays busy and every request holds one for 80 ms. Demand of 150/s exceeds that capacity: DB wait queues will grow even with 10,000 virtual threads. A 16-connection pool handles an average concurrency of 12/16, yet **does not guarantee good p95/p99** because hold times skew, slow queries and long transactions occur, and other workloads compete.
 
-### 3.1. Từ thông số đến capacity plan
+### 3.1. From Telemetry to Capacity Planning
 
-| Tín hiệu đo | Nếu tăng trong khi CPU còn rảnh | Hành động cần điều tra |
+| Observed signal | Rising while CPU stays idle | Where to investigate |
 |---|---|---|
-| Platform threads `WAITING` | Worker bị giữ chờ I/O, lock hoặc queue. | Phân loại stack: DB, HTTP, lock, pool, sleep. |
-| Hikari `pending connections` | Request đợi DB connection. | Query time, transaction duration, leak, pool size và DB max connections. |
-| HTTP client pool pending | Request đợi connection đến downstream. | Max connections, response close, timeout, upstream quota. |
-| DB lock wait | Giao dịch giữ khóa lâu, tranh chấp. | Transaction boundaries, index, isolation, cập nhật cạnh tranh. |
-| Queue depth + queue age | Tốc độ nhận > tốc độ xử lý. | Admission/rejection, worker capacity, retry amplification. |
-| CPU ~100%, runnable thread nhiều | CPU là nút thắt. | Giảm CPU work, profile, scale CPU, limit active CPU tasks. |
-| GC pause/heap tăng | Payload/cache/thread-local/task count lớn. | Heap allocation, response size, pending jobs, memory limits. |
-| p99 tăng nhưng median ổn | Nút thắt ở đuôi, timeout/retry/locks. | Trace slow requests, dependency tails, contention. |
+| Platform threads `WAITING` | Workers blocked on I/O, locks, or queues | Classify stack traces: DB, HTTP, locks, pools, sleep |
+| Hikari `pending connections` | Requests waiting for DB connections | Query time, transaction duration, leaks, pool size, DB max connections |
+| HTTP client pool pending | Requests waiting for downstream connections | Max connections, response closing, timeouts, upstream quotas |
+| DB lock wait | Transactions holding locks too long | Transaction scopes, indexes, isolation, concurrent updates |
+| Queue depth + queue age | Arrival rate > processing rate | Admission/rejection, worker capacity, retry amplification |
+| CPU ~100%, many runnable threads | CPU is the bottleneck | Trim CPU work, profile, scale CPU, cap active CPU tasks |
+| Rising GC pauses/heap | Large payloads/caches/thread-locals/task counts | Heap allocations, response size, pending jobs, memory bounds |
+| p99 rising while median stays flat | Tail bottleneck, timeouts/retries/locks | Trace slow requests, dependency tails, contention |
 
-Một hệ thống **không ổn định** với queue tăng vô hạn không còn thỏa điều kiện vận dụng Little's Law đơn giản như bài toán công suất ổn định. Phải đo tốc độ arrival, completion và rejection riêng. **Đừng suy ra p99 từ W trung bình**: đuôi phân phối và hàng đợi quyết định trải nghiệm ở tải cao.
+An **unstable** system with an unbounded growing queue violates steady-state Little's Law assumptions. Measure arrival, completion, and rejection rates separately. **Never infer p99 from mean `W`**: tail distributions and queuing govern high-load behavior.
 
-### 3.2. Thời gian chờ là nơi virtual threads giúp ích
+### 3.2. Waiting Time Is Where Virtual Threads Help
 
-Giả sử 200 concurrent requests, mỗi request chỉ chạy CPU trong 10 ms nhưng chờ downstream 290 ms. Fixed pool 32 platform threads có thể cần queue thêm request trong khi 32 thread đang chờ. Virtual threads có thể giữ nhiều request đang chờ hơn mà không chiếm 200 carrier threads.
+Suppose 200 concurrent requests each spend only 10 ms on CPU while waiting 290 ms on a downstream service. A fixed pool of 32 platform threads forces queuing once 32 threads are waiting. Virtual threads can keep more waiting requests alive without tying up 200 carrier threads.
 
-Tuy nhiên nếu downstream chỉ cho **20 concurrent calls**, để 200 requests cùng vào downstream sẽ tăng chờ/timeout ở đó. Nên dùng semaphore/bulkhead 20 permit trước khi gọi, và trả `503`/`429` khi không thể tiếp nhận theo chính sách.
+However, if that downstream permits only **20 concurrent calls**, letting 200 requests hit it simultaneously only increases downstream queuing and timeouts. Place a 20-permit semaphore/bulkhead before the call and return `503`/`429` per policy when capacity is full.
 
-## 4. Platform thread pool: cấu hình worker, queue và rejection
+## 4. Platform Thread Pools: Workers, Queues, and Rejection
 
-`ThreadPoolExecutor` có các nút chỉnh chính:
+`ThreadPoolExecutor` exposes key tuning knobs:
 
-- `corePoolSize`: số worker nền cần giữ (phụ thuộc trạng thái/tác vụ).
-- `maximumPoolSize`: trần platform workers của executor.
-- `workQueue`: nơi chứa tác vụ khi core workers bận; nếu vô hạn có thể tăng RAM và đợi lâu.
-- `keepAliveTime`: thời gian idle của workers vượt core (theo cấu hình).
-- `RejectedExecutionHandler`: hành vi khi executor đã đóng hoặc không nhận thêm task.
+- `corePoolSize`: baseline workers retained (subject to config/state).
+- `maximumPoolSize`: upper bound on platform workers.
+- `workQueue`: holds tasks while core workers are busy; unbounded queues risk RAM bloat and long waits.
+- `keepAliveTime`: idle timeout for workers above core (when applicable).
+- `RejectedExecutionHandler`: behavior when shut down or unable to accept tasks.
 
-**Bẫy quan trọng:** Với `LinkedBlockingQueue` không giới hạn, executor thường không mở rộng vượt `corePoolSize` vì queue luôn còn chỗ. `maximumPoolSize` có thể gần như không phát huy tác dụng cho tải thường; queue lại tăng vô hạn.
+**Key trap:** With an unbounded `LinkedBlockingQueue`, an executor usually never scales beyond `corePoolSize` because the queue always has room. `maximumPoolSize` effectively never kicks in under normal load while the queue grows without limit.
 
-### 4.1. Ví dụ Java cho CPU-bound task pool có trần
+### 4.1. Java Example for a Bounded CPU-Bound Task Pool
 
 ```java
 package example.orders.capacity;
@@ -208,32 +208,32 @@ public class CpuWorkConfiguration {
 }
 ```
 
-Với 4 workers và queue 32, có thể có khoảng **4 task đang chạy + 32 task đang chờ** trong executor; khi hết chỗ sẽ ném `RejectedExecutionException`. Con số 4 là ví dụ cho workload CPU nặng trên 4 vCPU, không phải công thức chung. Nếu máy có cgroup CPU quota nhỏ hơn số `availableProcessors` thực tế, cần đo/điều chỉnh.
+With 4 workers and a queue of 32, the executor holds roughly **4 running tasks + 32 queued tasks**; beyond that it throws `RejectedExecutionException`. Four is an example for heavy CPU tasks on 4 vCPUs, not a universal rule. If cgroup CPU quotas restrict CPU below `availableProcessors`, measure and size accordingly.
 
-- Tại HTTP boundary, ánh xạ trạng thái từ chối thành lỗi năng lực `503 Service Unavailable` hoặc `429 Too Many Requests` tùy giới hạn toàn cụm hay quota caller.
-- **Không bật `CallerRunsPolicy` vô điều kiện** trong Servlet thread: nó có thể chuyển tác vụ CPU nặng lên chính request thread, làm timeout và lan quá tải.
-- Dùng bounded queue để có latency bound thực tế, đồng thời phải đo thời gian chờ; `queueSize=32` không đảm bảo task xử lý đúng deadline.
-- Executor có lifecycle đóng, graceful shutdown và cancellation. `shutdown()` không mặc nhiên chờ toàn bộ tác vụ kết thúc; cần shutdown policy của ứng dụng.
+- At the HTTP boundary, map rejections to `503 Service Unavailable` for cluster/instance capacity limits or `429 Too Many Requests` for caller quotas.
+- **Never enable `CallerRunsPolicy` unconditionally** on Servlet threads: it executes heavy CPU tasks directly on the request thread, triggering timeouts and cascading overload.
+- Use bounded queues for realistic latency caps while still measuring queue wait; `queueSize=32` does not guarantee tasks meet their deadline.
+- Executors require shutdown lifecycles, graceful drain, and cancellation. `shutdown()` does not wait for all tasks to finish on its own; implement application shutdown policy.
 
-### 4.2. Không dùng một pool chung cho mọi loại tác vụ
+### 4.2. Never Share One Pool Across Unrelated Workloads
 
-Một HTTP API có query tương tác 50 ms, email gửi 2 giây và export 4 phút. Nếu cả ba cùng vào pool 16 workers, export có thể chiếm hết worker và làm GET nhẹ chờ. Tách **resource classes**:
+An HTTP API runs 50 ms interactive queries, 2-second email sends, and 4-minute exports. Sharing one 16-worker pool lets exports starve fast GETs. Separate **resource classes**:
 
 ```text
 Interactive GET  -> DB connection pool + read concurrency cap
 Short CPU work   -> small bounded platform thread executor
-Outgoing HTTP    -> per-dependency bulkhead + connection/time limits
+Outbound HTTP    -> per-dependency bulkhead + connection/time limits
 Multipart upload -> stream/byte/concurrency caps
 Long export      -> durable job queue + limited workers
 ```
 
-Với upload và job, chỉ thêm nhiều virtual threads sẽ không giới hạn bytes đĩa, temp files, heap, scan workers hay storage. Một hàng đợi dài cần TTL/retention và phương án hủy.
+For uploads and long jobs, adding virtual threads does not cap disk bytes, temp files, heap, antivirus workers, or storage throughput. Long queues require TTLs, retention policies, and explicit cancellation.
 
-## 5. Virtual threads trong Java 21+: dùng và tránh những lỗi phổ biến
+## 5. Virtual Threads in Java 21+: Using Them Properly and Avoiding Pitfalls
 
-### 5.1. Tạo virtual thread per task
+### 5.1. Virtual Thread Per Task
 
-Java 21 có `Executors.newVirtualThreadPerTaskExecutor()`:
+Java 21 provides `Executors.newVirtualThreadPerTaskExecutor()`:
 
 ```java
 package example.orders.demo;
@@ -243,12 +243,12 @@ import java.util.concurrent.*;
 
 public final class VirtualThreadDemo {
     public static void main(String[] args) throws Exception {
-        // Ví dụ ứng dụng nhỏ: quản lý lifecycle executor ở cấp chương trình.
+        // Small app example: manage executor lifecycle at program scope.
         try (ExecutorService executor =
                  Executors.newVirtualThreadPerTaskExecutor()) {
 
             Future<String> a = executor.submit(() -> {
-                Thread.sleep(Duration.ofMillis(150)); // giả lập blocking I/O
+                Thread.sleep(Duration.ofMillis(150)); // simulate blocking I/O
                 return "order-A";
             });
             Future<String> b = executor.submit(() -> {
@@ -263,24 +263,24 @@ public final class VirtualThreadDemo {
 }
 ```
 
-`Thread.sleep` ở virtual thread thường nhường carrier; trong ví dụ trên hai task có thể cùng chờ. **Không tạo/đóng executor trong mỗi HTTP request**: lập executor theo lifecycle service hoặc để framework quản lý. `ExecutorService.close()` chờ tác vụ còn chạy hoàn tất theo lifecycle; nó không phải cơ chế hủy tức thời mọi việc.
+`Thread.sleep` on a virtual thread yields its carrier, allowing both tasks above to wait concurrently. **Never create and close an executor per HTTP request**: manage executors at service scope or let the framework handle them. `ExecutorService.close()` waits for active tasks to finish per lifecycle; it is not an instant task-cancellation hammer.
 
-Virtual threads phù hợp:
+Virtual threads fit well for:
 
-- Servlet request xử lý I/O blocking bằng API Java tương thích.
-- Nhiều lời gọi HTTP/DB độc lập phải chờ I/O, với **giới hạn concurrency downstream**.
-- Các tác vụ I/O ngắn có deadline và kế hoạch error propagation rõ ràng.
+- Servlet requests performing blocking I/O with compatible Java APIs.
+- Multiple independent HTTP/DB I/O calls, paired with **downstream concurrency bounds**.
+- Short I/O tasks with explicit deadlines and error-propagation rules.
 
-Ít phù hợp khi:
+They fit poorly when:
 
-- Tác vụ CPU-bound nặng giữ CPU liên tục: dùng trần CPU workers.
-- Library/native blocking không nhường carrier như mong đợi.
-- Hàng trăm nghìn tác vụ treo chờ cùng tài nguyên và giữ dữ liệu lớn trong stack/`ThreadLocal`.
-- Cần công việc kéo dài và bền vững qua restart: dùng job queue/worker có state.
+- Heavy CPU-bound tasks keep cores continuously busy: cap active CPU workers instead.
+- Libraries or native code block without yielding carriers as expected.
+- Hundreds of thousands of tasks pile up waiting on one resource while holding large stacks/`ThreadLocal` data.
+- Long-running work must survive restarts: use durable job queues/stateful workers.
 
-### 5.2. Spring Boot sử dụng virtual threads
+### 5.2. Spring Boot with Virtual Threads
 
-Từ **Spring Boot 3.2+** trên **Java 21+**, có thể bật virtual threads cho những thành phần được Boot hỗ trợ:
+From **Spring Boot 3.2+** on **Java 21+**, virtual threads can be enabled for Boot-supported components:
 
 ```yaml
 spring:
@@ -295,21 +295,21 @@ spring:
       connection-timeout: 500
 ```
 
-`maximum-pool-size: 16` giới hạn **DB connections của Hikari** trong instance này; nó **không** giới hạn HTTP requests hay virtual threads. `connection-timeout` (mili-giây với property này) giới hạn thời gian chờ lấy connection từ pool, không phải SQL statement timeout. Cần cấu hình query/transaction timeout ở tầng JDBC/ORM/DB theo hợp đồng.
+`maximum-pool-size: 16` bounds **Hikari DB connections** in this instance; it **does not** cap HTTP requests or virtual threads. `connection-timeout` (milliseconds here) caps waiting for a pool connection, not SQL statement execution time. Configure query/transaction timeouts at the JDBC/ORM/DB layers per contract.
 
-Các hệ quả cần xác minh trong chính ứng dụng:
+Consequences to verify in your own application:
 
-- Servlet container phù hợp có thể dùng virtual threads cho request processing theo cấu hình được Boot hỗ trợ. **Không** suy ra mọi executor do ứng dụng tự tạo, JDBC pool, Tomcat connector và library thứ ba đều chuyển thành virtual threads.
-- Một số cấu hình `server.tomcat.threads.max` từng dùng với platform worker **không còn là thước đo đủ** về số request đang xử lý nếu request chạy trên VT. Kiểm runtime, thread dump và metrics thực.
-- Virtual threads là daemon threads; ứng dụng chỉ dựa vào scheduler virtual threads có thể cần `spring.main.keep-alive=true` để JVM còn sống theo thiết kế. Ứng dụng web có listener/server threads thường đã có cơ chế giữ JVM, nhưng đừng nhầm cấu hình keep-alive với capacity control.
-- Các bản Boot/JDK mới có thể thay đổi chi tiết tích hợp; đọc tài liệu đúng version được triển khai và benchmark chính workload.
-- Bật virtual threads **không thay thế** pool Hikari, HTTP client timeouts, retry budgets, authentication/authorization hay rate limiting.
+- Supported servlet containers can run request handling on virtual threads per Boot configuration. **Do not** assume every custom executor, JDBC pool, Tomcat connector detail, or third-party library switches to virtual threads automatically.
+- Properties like `server.tomcat.threads.max` used for platform workers **no longer measure active requests** once requests run on virtual threads. Check runtime behavior, thread dumps, and real metrics.
+- Virtual threads are daemon threads; apps relying solely on virtual-thread schedulers may need `spring.main.keep-alive=true` to stay alive as intended. Web apps with server/listener threads usually stay alive already, though never confuse keep-alive flags with capacity control.
+- Newer Boot/JDK releases may evolve integration details; consult documentation for your exact deployed versions and benchmark your own workload.
+- Enabling virtual threads **never replaces** Hikari pools, HTTP client timeouts, retry budgets, authentication/authorization, or rate limiting.
 
-### 5.3. Pinning và blocking đặc biệt
+### 5.3. Pinning and Special Blocking Cases
 
-Ở **JDK 21–23**, virtual thread có thể bị **pin** vào carrier khi blocking trong một số vùng `synchronized` hoặc native/foreign call. Pinning kéo dài làm số carrier hữu dụng giảm, gây tình trạng “đã bật VT nhưng vẫn nghẽn”.
+On **JDK 21–23**, a virtual thread can become **pinned** to its carrier when blocking inside certain `synchronized` blocks or native/foreign calls. Prolonged pinning shrinks available carriers, causing "virtual threads are enabled yet everything still stalls".
 
-Ví dụ có nguy cơ trên JDK 21:
+Risky pattern on JDK 21:
 
 ```java
 public final class BadPaymentGateway {
@@ -317,16 +317,16 @@ public final class BadPaymentGateway {
 
     public void charge() throws Exception {
         synchronized (monitor) {
-            // Blocking network call chậm bên trong monitor.
-            paymentHttpClient.executeCharge(); // minh họa
+            // Slow blocking network call inside a monitor.
+            paymentHttpClient.executeCharge(); // illustrative
         }
     }
 }
 ```
 
-Vấn đề ở đây còn là **serialize mọi request qua cùng lock**, dù pinning có xảy ra hay không. **JDK 24, JEP 491** giảm đáng kể pinning liên quan tới monitor `synchronized`, nhưng *lock contention*, native/foreign blocking và số connection downstream vẫn tồn tại. Không sửa bằng cách bỏ mọi lock; xác định nguyên nhân qua profiling, giảm critical section và áp dụng concurrency limit phù hợp.
+Another flaw here is **serializing every request through one lock**, regardless of pinning. **JDK 24, JEP 491** largely removes pinning caused by `synchronized` monitors, yet *lock contention*, native/foreign blocking, and downstream connection caps remain. Never "fix" this by deleting locks blindly; profile to isolate bottlenecks, shrink critical sections, and enforce appropriate concurrency caps.
 
-Một hướng thay thế khi bảo vệ trạng thái nhỏ là giữ lock trong vùng rất ngắn, còn HTTP call nằm **ngoài** vùng đồng bộ:
+When protecting small in-memory state, keep the lock brief and move HTTP calls **outside** the synchronized block:
 
 ```java
 public void charge() throws Exception {
@@ -334,42 +334,42 @@ public void charge() throws Exception {
     synchronized (monitor) {
         command = snapshotCommandAndUpdateLocalState();
     }
-    paymentHttpClient.executeCharge(command); // không giữ monitor khi chờ mạng
+    paymentHttpClient.executeCharge(command); // no monitor held over network wait
 }
 ```
 
-Nếu nghiệp vụ cần đảm bảo thứ tự/không trùng payment, việc tách lock phải đi kèm transaction/idempotency/state machine, tránh race condition. `ReentrantLock` không tự giải quyết semantic consistency. JFR có event liên quan virtual thread pinning trên các bản JDK hỗ trợ; **sự có mặt/vắng mặt và ý nghĩa của event phụ thuộc JDK version**. Đo theo JVM thực thay vì dựa vào một lý thuyết chung.
+If business logic requires ordering or deduplication on payments, separating the lock must pair with transactions, idempotency, or state machines to avoid races. `ReentrantLock` alone does not guarantee semantic consistency. JFR emits virtual-thread pinning events on supported JDKs; **event presence and exact semantics depend on JDK version**. Measure on your target JVM rather than relying on generalities.
 
-### 5.4. ThreadLocal, MDC, SecurityContext và memory
+### 5.4. `ThreadLocal`, MDC, `SecurityContext`, and Memory
 
-Virtual threads hỗ trợ `ThreadLocal`, nhưng nếu mỗi virtual thread giữ một bộ cache 1 MiB thì 10.000 threads đã có thể giữ dữ liệu rất lớn. Không đặt DB connection, HTTP client, byte buffer hoặc object graph khổng lồ vào `ThreadLocal` trên mỗi request. Dọn MDC/tracing context trong `finally` và dùng framework propagation cho async.
+Virtual threads support `ThreadLocal`, yet if each virtual thread holds a 1 MiB cache, 10,000 threads retain massive memory. Never store DB connections, HTTP clients, large byte buffers, or huge object graphs in `ThreadLocal` per request. Clear MDC/tracing context in `finally` and use framework context propagation for async work.
 
-Spring Security context thường gắn với request/thread theo cơ chế của Spring. Khi tạo task trên thread khác bằng `Executors.newVirtualThreadPerTaskExecutor()`, **không mặc định SecurityContext hoặc MDC tự truyền tới mọi task**. Dùng wrapper/delegating executor hoặc cách truyền principal/scopes bằng tham số cụ thể theo chính sách. Chỉ nhận tenant/identity từ ngữ cảnh đã xác thực, không từ query/header tự khai.
+Spring Security contexts normally bind to the request thread via Spring's mechanisms. When spawning tasks with `Executors.newVirtualThreadPerTaskExecutor()`, **neither `SecurityContext` nor MDC propagates automatically to every child task**. Use delegating/wrapped executors or pass verified principal/scopes explicitly per policy. Accept tenant/identity only from verified security contexts, never from client-declared headers or query params.
 
-**Đừng dùng `ThreadLocal` làm giao thức “truyền quyền” không kiểm soát sang background job**: khi job chạy sau HTTP request, auth context cũ đã hết vòng đời; job cần lưu subject/tenant/claims đã được kiểm, sau đó ủy quyền khi xử lý/đọc kết quả theo chính sách.
+**Never use `ThreadLocal` as an uncontrolled "permission carrier" into background jobs**: once the HTTP request ends, its auth context expires; background jobs must persist verified subject/tenant/claims and re-authorize execution and result reads per policy.
 
-## 6. Giới hạn tài nguyên thực: thread chỉ là một lớp
+## 6. Real Resource Limits: Threads Are Only One Layer
 
-### 6.1. Các loại giới hạn cần thiết
+### 6.1. Necessary Limit Types
 
-| Tài nguyên | Giới hạn nên có | Điều xảy ra nếu chỉ tăng thread |
+| Resource | Recommended bound | What happens if you only add threads |
 |---|---|---|
-| CPU | Bounded CPU executor, concurrency/CPU quota; tối ưu serialization/filter. | Runnable tasks tranh CPU, context switch, p99 tăng. |
-| DB connections | Hikari `maximumPoolSize`, timeout lấy connection, query timeout. | Nhiều thread xếp hàng trên ít connection; DB có thể quá tải nếu pool tăng vô tội vạ. |
-| DB query/transaction | Index, pagination, statement timeout, lock duration, max rows. | Nhiều query nặng quét dữ liệu, khóa chéo, timeout dây chuyền. |
-| Outbound HTTP | Connection limits, per-host bulkhead, connect/response timeout, retry budget. | Flood downstream, socket exhaustion và retry storm. |
-| Heap/RAM | Max body bytes, JSON nesting, object size, queue depth, ThreadLocal size. | OOM khi hàng nghìn task giữ body/buffer. |
-| Queue | Max pending, max queue age, deadline, rejection. | Latency âm thầm tăng, stale task tiếp tục chạy. |
-| Upload | Max multipart/request bytes, số upload đồng thời, scan/quarantine. | Tốn disk/temp/CPU bất kể thread nhẹ. |
-| Job dài | Durable queue, max queued/running per tenant, TTL, retention. | VT chạy nhiều giờ vẫn chịu lỗi restart, không có admission bền. |
-| Tenant fairness | Per-tenant quota/concurrency, identity tin cậy. | Một khách chiếm pool/DB quota của tất cả người dùng. |
-| External API billing | Rate/cost quota, timeout, circuit breaker. | Hệ thống tăng số lần gọi ngoài dự kiến và chi phí. |
+| CPU | Bounded CPU executor, concurrency/CPU quotas; optimize serialization/filters | Runnable tasks fight for CPU, context switches spike, p99 rises |
+| DB connections | Hikari `maximumPoolSize`, acquire timeout, query timeout | Many threads queue behind few connections; DB overloads if pool grows blindly |
+| DB queries/transactions | Indexes, pagination, statement timeouts, lock durations, row caps | Heavy table scans, cross-locking, cascading timeouts |
+| Outbound HTTP | Connection limits, per-host bulkheads, connect/response timeouts, retry budgets | Floods downstreams, exhausts sockets, triggers retry storms |
+| Heap/RAM | Max body bytes, JSON nesting, object size, queue depth, `ThreadLocal` size | OOM when thousands of tasks hold bodies/buffers |
+| Queues | Max pending, max queue age, deadlines, rejection | Silent latency creep, stale tasks still execute |
+| Uploads | Max multipart/request bytes, concurrent upload cap, scan/quarantine | Exhausts disk/temp/CPU regardless of lightweight threads |
+| Long jobs | Durable queues, max queued/running per tenant, TTL, retention | Hours-long VTs still die on restart without durable admission |
+| Tenant fairness | Per-tenant quotas/concurrency using trusted identity | One noisy tenant starves pools/DB quotas for everyone else |
+| External API billing | Rate/cost quotas, timeouts, circuit breakers | Unexpected call spikes and runaway bills |
 
-**Capacity limit tốt nhất đặt tại điểm chiếm tài nguyên đắt đỏ**, nhưng cần cả giới hạn sớm ở gateway/app để không nhận hàng triệu request rồi mới bắt chúng chờ ở pool phía sau.
+**Place capacity bounds right in front of expensive resources**, paired with early rejection at the gateway/app so millions of requests are not accepted only to pile up on backend pools.
 
-### 6.2. Global bulkhead và per-tenant quota là hai chiều khác nhau
+### 6.2. Global Bulkheads and Per-Tenant Quotas Are Orthogonal Dimensions
 
-Một request có thể hợp lệ về quyền và còn quota tenant nhưng không được nhận vì DB toàn cụm đã đạt mức tải tối đa. Ngược lại, DB còn rảnh nhưng tenant A đã gọi 1.000 lần/giây thì quota A phải bị giới hạn để bảo vệ tenant B.
+A request may be authorized with plenty of tenant quota left yet still be rejected because the cluster-wide DB is saturated. Conversely, the DB may have headroom while Tenant A sends 1,000 req/s, requiring Tenant A's quota to protect Tenant B.
 
 ```mermaid
 flowchart TD
@@ -384,11 +384,11 @@ flowchart TD
     RELEASE --> RESP[200 / 201 / 4xx / 5xx per result]
 ```
 
-Một local `Semaphore` trong từng instance chỉ giới hạn **instance đó**. Nếu 8 replicas có mỗi replica 16 permits, tổng thực tế có thể lên tới 128 concurrent calls. Dùng quota cấp cluster, admission token phân tán, queue partition hoặc ràng buộc năng lực toàn hệ thống nếu cần giới hạn tổng. Distributed state có race, timeout và failure policy; kiểm khi autoscale.
+A local `Semaphore` inside one instance bounds **only that instance**. Across 8 replicas with 16 permits each, cluster concurrency can reach 128. Use cluster-wide quotas, distributed admission tokens, queue partitioning, or system-wide capacity caps when global bounds are needed. Distributed state introduces races, timeouts, and failure modes—test under autoscaling.
 
-### 6.3. Spring MVC: chặn quá tải trước khi chiếm DB
+### 6.3. Spring MVC: Rejecting Overload Before Touching the DB
 
-Ví dụ controller nhận Bearer token đã được Spring Security xác thực. `OrderService` tự kiểm quyền xem đơn hàng theo principal/tenant. Bộ giới hạn sau có 16 permits **cho mỗi JVM**, không dùng hàng đợi vô hạn:
+Example controller receiving a Bearer token authenticated by Spring Security. `OrderService` enforces per-principal/tenant visibility. The limiter below allows 16 permits **per JVM** with no unbounded queue:
 
 ```java
 package example.orders.api;
@@ -414,7 +414,7 @@ public final class DatabaseBulkhead {
 }
 ```
 
-`GlobalCapacityExceeded` là exception nội bộ có thể định nghĩa đơn giản:
+`GlobalCapacityExceeded` is a simple internal exception:
 
 ```java
 package example.orders.api;
@@ -455,9 +455,9 @@ public final class OrderController {
 }
 ```
 
-`OrderService` và `OrderDto` đại diện domain implementation cần viết khi tích hợp. **Gọi bulkhead trước khi bắt đầu transaction hoặc chiếm DB connection**; nếu `@Transactional` đặt ở tầng ngoài bulkhead và đã mở connection, hiệu quả giảm tải sẽ kém đi. Bộ giới hạn chỉ là một lớp bảo vệ: `orders.findVisibleById` vẫn cần giới hạn truy vấn, deadline, quyền tenant/owner, Hikari pool và error mapping.
+`OrderService` and `OrderDto` represent domain implementations added during integration. **Acquire the bulkhead permit before opening a transaction or borrowing a DB connection**; placing `@Transactional` outside the bulkhead opens the DB connection first and undermines load shedding. The bulkhead is just one layer: `orders.findVisibleById` still requires query bounds, deadlines, tenant/owner checks, Hikari sizing, and error mapping.
 
-Lớp HTTP xử lý khi không còn permit:
+HTTP handler when permits are exhausted:
 
 ```java
 package example.orders.api;
@@ -471,7 +471,7 @@ public final class CapacityAdvice {
     ResponseEntity<ProblemDetail> busy(GlobalCapacityExceeded ex) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(
             HttpStatus.SERVICE_UNAVAILABLE,
-            "Hệ thống đang nhận quá nhiều yêu cầu đồng thời");
+            "System is receiving too many concurrent requests");
         detail.setTitle("Capacity exhausted");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
             .header(HttpHeaders.RETRY_AFTER, "1")
@@ -481,19 +481,19 @@ public final class CapacityAdvice {
 }
 ```
 
-Đây là **global/instance capacity exhaustion** nên `503` hợp lý. Nếu giới hạn là **per-caller/per-tenant rate quota**, thường dùng `429` với `Retry-After` và metadata quota rõ. Giá trị “1 giây” chỉ là gợi ý của policy, không đảm bảo request sẽ có slot sau đúng 1 giây.
+Because this is **global/instance capacity exhaustion**, `503` is appropriate. For **per-caller/per-tenant rate quotas**, use `429` with `Retry-After` and clear quota metadata. A "1 second" value is a policy hint, not a guarantee that capacity will be free after exactly one second.
 
-### 6.4. Vì sao dùng `tryAcquire()` thay cho `acquire()` không thời hạn?
+### 6.4. Why `tryAcquire()` Instead of Unbounded `acquire()`?
 
-`acquire()` có thể làm hàng trăm nghìn virtual threads đợi trong semaphore. Chúng không nhất thiết giữ carrier, nhưng vẫn giữ request, stack, object context, thời hạn, socket/session và memory. Queue ẩn phía semaphore khiến deadline khó dự đoán.
+`acquire()` can park hundreds of thousands of virtual threads on a semaphore. While they may not occupy carriers, they still retain requests, stacks, object contexts, deadlines, sockets/sessions, and memory. Hidden queues behind semaphores make deadlines unpredictable.
 
-`tryAcquire()` không chờ đưa ra quyết định **nhận hoặc từ chối ngay**. Nếu nghiệp vụ muốn đợi ngắn, có thể dùng `tryAcquire(timeout, unit)`, nhưng phải có cả trần số người đang chờ, timeout và cancellation; chỉ đặt timeout mà không giới hạn số waiter vẫn có thể làm heap tăng.
+`tryAcquire()` decides **admit or reject immediately** without queuing. If short waits are desired, `tryAcquire(timeout, unit)` must pair with a cap on waiting threads, timeouts, and cancellation; adding a timeout without bounding waiter count still leaks heap under spikes.
 
-**Rủi ro fairness:** semaphore không fair mặc định có thể để một số caller lấy slot liên tục; nếu cần fairness theo tenant, admission scheduler/queue partition thường phù hợp hơn một semaphore fair toàn cục. Không dùng client-supplied `tenantId` để tính quota: lấy từ security context đã xác thực.
+**Fairness risk:** non-fair semaphores by default can let certain callers grab slots repeatedly; if tenant fairness is required, per-tenant admission schedulers or partitioned queues work better than one global fair semaphore. Never derive quotas from a client-supplied `tenantId`: use the verified security context.
 
-### 6.5. Hikari và DB sizing
+### 6.5. Hikari and DB Sizing
 
-Ví dụ config đi kèm:
+Companion configuration example:
 
 ```yaml
 spring:
@@ -504,17 +504,17 @@ spring:
       connection-timeout: 500
 ```
 
-`connection-timeout: 500` là thời gian tối đa Hikari chờ cấp connection (ms) trước khi báo lỗi, **không** giới hạn thời gian câu SQL đang chạy. Thêm JDBC statement timeout, transaction deadline, lock timeout và bounded pagination ở tầng thích hợp.
+`connection-timeout: 500` caps how long Hikari waits to hand out a connection (ms) before failing; it **does not** cap how long an active SQL query runs. Enforce JDBC statement timeouts, transaction deadlines, lock timeouts, and bounded pagination at the proper layers.
 
-Pool quá lớn không nhất thiết tăng throughput: DB còn giới hạn CPU, disk IOPS, memory, connection max và lock contention. Nếu 10 application replicas × 16 Hikari connections = 160, phải cộng cả workers, admin connections và service khác vào tổng DB capacity. Khi autoscale, đánh giá lại tổng connection budget để tránh scale application làm DB sập.
+Oversized pools do not raise throughput indefinitely: DBs have finite CPU, disk IOPS, memory, max connections, and lock contention limits. If 10 app replicas × 16 Hikari connections = 160, also add background workers, admin tools, and other services into the total DB budget. Re-evaluate total connections under autoscaling so scaling the app does not take down the database.
 
-Nếu request đang dùng DB connection rồi gọi HTTP bên ngoài trong transaction, thời gian giữ connection tăng theo latency upstream và chặn request khác. Thiết kế transaction ngắn, không giữ DB lock qua network call, dùng outbox/saga nếu cần nhất quán liên dịch vụ.
+If a request acquires a DB connection and makes an outbound HTTP call inside the transaction, connection hold time scales with upstream latency and starves other callers. Keep transactions short, never hold DB locks across network calls, and use outbox/saga patterns for cross-service consistency.
 
-## 7. Timeout, deadline, cancellation và retry không được tách rời thread model
+## 7. Timeouts, Deadlines, Cancellation, and Retries Belong Together with Threading
 
-### 7.1. Timeout nhiều tầng
+### 7.1. Multi-Tier Timeouts
 
-Một request đi qua:
+A request traverses:
 
 ```text
 Browser / mobile client
@@ -525,32 +525,32 @@ Browser / mobile client
   -> inventory-api / payment-api
 ```
 
-Các timeout liên quan nhưng khác nhau:
+Related yet distinct timeouts:
 
-| Timeout | Bảo vệ | Không thay thế |
+| Timeout | Protects | Does not replace |
 |---|---|---|
-| Client end-to-end deadline | Người dùng không chờ vô hạn. | Server cancellation, DB timeout. |
-| Gateway read/request timeout | Kết nối tới upstream có trần. | Business job deadline. |
-| HTTP client connect timeout | Không chờ mở socket vô hạn. | Read/response timeout sau khi kết nối. |
-| HTTP client response timeout | Không chờ upstream phản hồi vô hạn. | Admission/bulkhead khi quá nhiều call. |
-| Hikari connection timeout | Không chờ connection pool vô hạn. | SQL statement/lock timeout. |
-| SQL statement timeout | Query chậm bị chặn/bỏ. | Quota truy vấn/limit rows. |
-| Job execution deadline | Không để worker chạy vô hạn. | Idempotency, durable state, cancellation. |
+| Client end-to-end deadline | Users do not wait forever | Server cancellation, DB timeouts |
+| Gateway read/request timeout | Caps upstream connection waits | Business job deadlines |
+| HTTP client connect timeout | Caps TCP/TLS socket opening | Read/response timeout once connected |
+| HTTP client response timeout | Caps waiting on upstream response | Admission/bulkheads under high concurrency |
+| Hikari connection timeout | Caps waiting for a DB pool slot | SQL statement/lock timeouts |
+| SQL statement timeout | Aborts/cuts off slow queries | Query quotas and row limits |
+| Job execution deadline | Stops workers from running forever | Idempotency, durable state, cancellation |
 
-Một cấu hình timeout thường nên theo **ngân sách còn lại**: client chờ 3 giây thì các call xuống DB/HTTP không nên mỗi call đợi 30 giây. Đặt timeout phù hợp retry budget, serialization và network slack.
+Configure timeouts from **remaining budget**: if the client waits at most 3 seconds, individual DB/HTTP calls should not each wait 30 seconds. Align timeouts with retry budgets, serialization, and network slack.
 
-### 7.2. Virtual thread bị interrupt không bảo đảm rollback
+### 7.2. Interrupting a Virtual Thread Does Not Guarantee Rollback
 
-`Future.cancel(true)` hoặc ngắt virtual thread có thể giúp một số blocking operation dừng và giải phóng carrier. Nhưng:
+`Future.cancel(true)` or interrupting a virtual thread can stop supported blocking calls and free carriers. However:
 
-- Không phải JDBC driver, native code hay downstream call nào cũng hủy đúng lúc.
-- Client disconnect không tự động đảm bảo DB transaction rollback hoặc external payment được bù trừ.
-- `InterruptedException` phải được xử lý hợp lý, phục hồi interrupt flag khi tầng nhận có trách nhiệm đó, không nuốt rồi tiếp tục tác vụ quan trọng.
-- Retry sau timeout có thể lặp side effect; POST nên dùng idempotency key/transaction/outbox như hợp đồng đã thiết kế.
+- Not every JDBC driver, native library, or downstream client aborts promptly on interrupt.
+- Client disconnects do not automatically roll back committed DB transactions or reverse external payments.
+- Handle `InterruptedException` properly, restoring the interrupt flag where responsible rather than swallowing it and continuing critical work.
+- Retrying after a timeout can duplicate side effects; POSTs need idempotency keys, transactions, and outbox contracts.
 
-Trong REST API, khi không biết request đã commit hay chưa, client nên kiểm trạng thái bằng ID/idempotency key trước khi retry. Gửi lại ngẫu nhiên chỉ vì thread bị ngắt có thể tạo đơn hàng trùng.
+In REST APIs, when commit status is unknown, clients should query status by ID or idempotency key before retrying. Blindly resending because a thread was interrupted can create duplicate orders.
 
-### 7.3. Retry có giới hạn
+### 7.3. Bounded Retries
 
 ```text
 request -> payment-api 503
@@ -559,11 +559,11 @@ request -> payment-api 503
         -> fail with controlled HTTP error if budget exhausted
 ```
 
-Không retry vô hạn. Nhiều tầng (browser/gateway/service/HTTP client) cùng retry 3 lần có thể khuếch đại một request thành `3 × 3 × 3 = 27` call. Giới hạn retry ở một tầng có trách nhiệm, tôn trọng `Retry-After` khi có, thêm circuit breaker và quota downstream.
+Never retry unboundedly. If browser, gateway, service, and HTTP client each retry 3 times, one request amplifies into `3 × 3 × 3 = 27` calls. Centralize retries in one responsible layer where possible, respect valid `Retry-After`, and pair with circuit breakers and downstream quotas.
 
-### 7.4. Job dài không phải “virtual thread giữ 10 phút”
+### 7.4. Long Jobs Are Not "Keep a Virtual Thread Alive for 10 Minutes"
 
-Nếu export cần vài phút, trả `202 Accepted` sau khi **lưu/enqueue bền vững**, kèm job resource:
+If an export takes minutes, return `202 Accepted` after **durably persisting/enqueuing the job**, with a job resource:
 
 ```http
 POST /v1/report-jobs HTTP/1.1
@@ -583,25 +583,25 @@ Content-Type: application/json
 {"id":"job-72e4","state":"QUEUED"}
 ```
 
-Worker có queue depth, concurrency limit, lease, max attempts, deadline, cancel và retention. Spring `@Async` hay virtual thread executor **không tự cung cấp durable queue** khi instance restart. `202` là đã chấp nhận xử lý, chưa chứng minh job thành công; trạng thái job/result được bảo vệ theo tenant/owner.
+Workers enforce queue depth, concurrency caps, leases, max attempts, deadlines, cancellation, and retention. Neither Spring `@Async` nor a virtual thread executor **provides durable queuing** across restarts. `202` confirms durable acceptance, not job completion; protect job status and results by tenant/owner.
 
-## 8. HTTP semantics khi quá tải và bảo mật API
+## 8. HTTP Semantics Under Overload and API Security
 
-### 8.1. Mã trạng thái phải phản ánh lý do
+### 8.1. Status Codes Must Reflect the Cause
 
-| Điều kiện | HTTP status thường phù hợp | Cách client xử lý |
+| Condition | Typical HTTP status | Client action |
 |---|---|---|
-| Query/filter/body sai, vượt giới hạn tham số | `400 Bad Request` hoặc `422 Unprocessable Content` theo contract. | Sửa request, không retry nguyên trạng. |
-| Upload quá byte cap | `413 Content Too Large`. | Giảm/chia file theo protocol. |
-| Thiếu/sai token, thiếu quyền | `401 Unauthorized` / `403 Forbidden`. | Xử lý xác thực/phân quyền, không tăng threads. |
-| Rate/quota của client hoặc tenant vượt trần | `429 Too Many Requests`. | Backoff theo `Retry-After`, giảm tần suất. |
-| Toàn instance/cluster hết capacity tạm thời | `503 Service Unavailable`. | Backoff bounded, kiểm tình trạng hệ thống. |
-| Gateway chờ upstream quá deadline | `504 Gateway Timeout` trong vai trò gateway. | Kiểm trạng thái/idempotency trước retry write. |
-| Job đã được chấp nhận bền vững | `202 Accepted` + `Location`. | Theo dõi job, không giả định hoàn tất. |
+| Invalid query/filter/body or exceeded parameter bounds | `400 Bad Request` or `422 Unprocessable Content` per contract | Fix request; do not retry verbatim |
+| Upload exceeds byte cap | `413 Content Too Large` | Shrink or chunk payload per protocol |
+| Missing/invalid token or lacking permission | `401 Unauthorized` / `403 Forbidden` | Fix auth/permissions; never add threads |
+| Client or tenant rate/quota exceeded | `429 Too Many Requests` | Back off per `Retry-After`, lower request rate |
+| Instance/cluster temporarily out of capacity | `503 Service Unavailable` | Bounded backoff, monitor service health |
+| Gateway timed out waiting on upstream | `504 Gateway Timeout` when acting as gateway | Check status/idempotency before retrying writes |
+| Job durably accepted | `202 Accepted` + `Location` | Poll/watch job status; do not assume completion |
 
-`401` và `403` vẫn phải có chính sách OAuth/JWT, scope, tenant và owner nhất quán. CORS trong browser có thể làm status bị chặn đọc nếu response thiếu header phù hợp, nhưng đây là tầng riêng của capacity limit.
+`401` and `403` still require consistent OAuth/JWT, scope, tenant, and owner enforcement. Browser CORS rules can prevent JS from reading status codes if headers are missing, which is a separate concern from capacity limits.
 
-Ví dụ từ chối quota:
+Quota rejection example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -611,65 +611,65 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/quota-exceeded",
-  "title": "Đã vượt ngân sách yêu cầu",
+  "title": "Request quota exceeded",
   "status": 429
 }
 ```
 
-Không đưa số liệu quota của tenant khác, token, IP khách, stack trace hoặc thông tin DB nội bộ vào error response. Nếu gateway từ chối request trước application, gateway phải tự cung cấp error contract và logging/metrics; `@RestControllerAdvice` không nhìn thấy lỗi đó.
+Never expose other tenants' quota metrics, tokens, client IPs, stack traces, or internal DB details in error responses. When a gateway rejects requests ahead of the app, the gateway itself must emit the error contract and metrics/logs; `@RestControllerAdvice` never sees those requests.
 
-### 8.2. Admission, auth và fairness
+### 8.2. Admission, Authentication, and Fairness
 
-Có hai nhiệm vụ phải phối hợp:
+Two responsibilities must cooperate:
 
-1. **Giới hạn trước xác thực:** gateway/WAF có thể áp IP/network throttling thận trọng, giới hạn body/connections để chống floods và HTTP parser exhaustion.
-2. **Giới hạn sau xác thực:** xác định principal/tenant tin cậy, thực thi per-tenant quota và object-level authorization; không lấy `tenantId` từ header/body do client tự ghi.
+1. **Pre-authentication bounds:** gateways/WAFs apply cautious IP/network throttling and cap body/connection sizes to defend against floods and HTTP parser exhaustion.
+2. **Post-authentication bounds:** resolve trusted principal/tenant identity, enforce per-tenant quotas and object-level authorization; never read `tenantId` from client-written headers or bodies.
 
-Nếu một client ác ý tạo hàng triệu yêu cầu bị `401`, security filter/JWT decoder vẫn tốn CPU. Bảo vệ tầng ingress trước khi parse token quá lớn và giữ JWT size limit. Với virtual threads, request lỗi sớm vẫn tạo/giải phóng thread context; không có quyền bỏ qua ingress protections.
+Even if a malicious client triggers millions of `401` rejections, security filters and JWT decoders still burn CPU. Shield ingress before parsing oversized tokens and bound JWT lengths. Even with virtual threads, early-rejected requests still create and tear down contexts, so never bypass ingress protections.
 
-### 8.3. Chống resource exhaustion
+### 8.3. Preventing Resource Exhaustion
 
-Các vector thường gặp:
+Common attack/failure vectors:
 
-- `GET /v1/orders?limit=1000000` hoặc deep offset làm query quét dữ liệu.
-- JSON body hàng trăm MB hoặc nesting sâu khiến parser tốn CPU/heap.
-- Một user tạo 10.000 virtual tasks đọc cùng tenant, cùng DB pool.
-- Multipart upload làm đầy temp disk; giải nén file “zip bomb”.
-- Retry storm khi payment-api trả 503.
-- Tạo report jobs vô hạn, polling 10 ms/lần.
-- Block giữ monitor và HTTP call khiến carrier pin / thread starvation trên JDK cũ.
+- `GET /v1/orders?limit=1000000` or deep offsets forcing full scans.
+- Multi-hundred-MB JSON bodies or deep nesting exhausting parser CPU/heap.
+- One user launching 10,000 virtual tasks reading the same tenant and DB pool.
+- Multipart uploads filling temp disk or unpacking "zip bombs".
+- Retry storms when `payment-api` returns `503`.
+- Spawning unbounded report jobs and polling every 10 ms.
+- Holding monitors across blocking HTTP calls, pinning carriers / starving threads on older JDKs.
 
-Giới hạn request count **chưa đủ**: phải chặn query cost, payload bytes, số item/batch, upload size, job count, pending work, wall-clock runtime và chi phí downstream.
+Capping request counts **is insufficient**: bound query cost, payload bytes, item/batch counts, upload sizes, job counts, pending work, wall-clock duration, and downstream spend.
 
-## 9. Đo thực nghiệm để chọn cấu hình
+## 9. Empirical Measurement to Choose Configuration
 
-### 9.1. Đặt giả thuyết trước khi benchmark
+### 9.1. State Hypotheses Before Benchmarking
 
-Ví dụ mục tiêu SLO:
+Example SLO targets:
 
-- `GET /v1/orders/{id}` p95 dưới 200 ms tại 100 RPS.
-- `POST /v1/orders` p95 dưới 500 ms tại 50 RPS.
-- Error rate `5xx` dưới 0,5% khi tải ở mức thiết kế.
-- Khi tăng lên gấp đôi tải, API **từ chối có kiểm soát** thay vì OOM hoặc giữ request nhiều phút.
-- DB active connections không vượt pool size; queue age có trần.
+- `GET /v1/orders/{id}` p95 under 200 ms at 100 RPS.
+- `POST /v1/orders` p95 under 500 ms at 50 RPS.
+- `5xx` error rate under 0.5% at design load.
+- At 2× load, API **sheds load cleanly** instead of OOMing or stalling requests for minutes.
+- Active DB connections never exceed pool size; queue age stays bounded.
 
-Con số trên chỉ dùng cho bài tập, không phải SLA đề xuất mặc định. Cần phân biệt **thời gian đã warm up**, cached vs uncached DB, dữ liệu đủ lớn, tỷ lệ GET/POST, client network và môi trường container thật. Không lấy test localhost một endpoint rồi suy ra production.
+These numbers are for the exercise only, not default SLAs. Account for warmup, cached vs. uncached DB, realistic dataset scale, GET/POST mix, client network, and real container limits. Never extrapolate production capacity from a localhost single-endpoint test.
 
-### 9.2. Một ma trận thí nghiệm
+### 9.2. An Experiment Matrix
 
-| Biến thể | Cấu hình | Câu hỏi |
+| Variant | Configuration | Question |
 |---|---|---|
-| A — platform | 64 Servlet workers, Hikari 16, downstream cap 12. | Baseline latency/throughput và số request xếp hàng. |
-| B — virtual | Virtual threads theo Boot, Hikari 16, downstream cap 12. | Giảm chờ worker có cải thiện p95/p99 không? |
-| C — virtual thiếu bulkhead | Virtual threads, Hikari 16, downstream không cap. | Tăng timeout/downstream saturation ra sao? |
-| D — platform pool quá lớn | 512 workers, Hikari 16, downstream cap 12. | Context switching/queue/heap thay đổi thế nào? |
-| E — virtual + admission | Virtual threads, Hikari 16, concurrency cap + 503. | Hệ thống có giữ latency ổn định khi quá tải không? |
+| A — platform | 64 Servlet workers, Hikari 16, downstream cap 12 | Baseline latency/throughput and queued request count |
+| B — virtual | Virtual threads via Boot, Hikari 16, downstream cap 12 | Does cutting worker wait improve p95/p99? |
+| C — virtual without bulkhead | Virtual threads, Hikari 16, uncapped downstream | How much do timeouts and downstream saturation climb? |
+| D — oversized platform pool | 512 workers, Hikari 16, downstream cap 12 | How do context switching, queuing, and heap change? |
+| E — virtual + admission | Virtual threads, Hikari 16, concurrency cap + 503 | Does the system keep latency stable under overload? |
 
-Thay một yếu tố mỗi lần khi cần tìm nguyên nhân; cùng dataset, JVM, CPU quota, heap, phiên bản JDBC/HTTP client, retry policy, cache warm-up và phân phối input. Thực hiện nhiều lần để thấy nhiễu, dùng khoảng tin cậy hoặc ít nhất so biến thiên giữa các lần. Mục tiêu là **đo và lý giải**, không khẳng định virtual threads luôn nhanh hơn.
+Change one variable at a time to isolate causes, holding dataset, JVM, CPU quota, heap, JDBC/HTTP client versions, retry policy, cache warmup, and input distribution constant. Repeat runs to see variance and compare spreads. The goal is **measuring and explaining**, not claiming virtual threads are always faster.
 
-### 9.3. Mẫu tải bằng k6
+### 9.3. Load Script Sample with k6
 
-Ví dụ script JavaScript cho công cụ `k6` (hướng dẫn, cần cài k6 và cấu hình base URL/token test trong môi trường). Không dùng token production:
+JavaScript example for `k6` (requires k6 installed and test base URL/token env vars). Never use production tokens:
 
 ```javascript
 import http from "k6/http";
@@ -711,82 +711,82 @@ export default function () {
 }
 ```
 
-**Cần hiểu đúng kết quả:** `http_req_failed` và `check` là hai chỉ số khác nhau. Một response `503` có thể là **từ chối quá tải đúng policy**, nhưng nó vẫn là lỗi HTTP mà k6 ghi nhận theo thiết lập expected status. Trong tải ngoài capacity, không nên chỉ nhìn “check pass” rồi bỏ qua tỷ lệ từ chối. Ghi riêng RPS thành công, 429/503, p95/p99 của request **được chấp nhận**, queue/DB saturation và số VU `dropped_iterations`. Đây là bài mẫu đọc GET; cần bổ sung POST/idempotency và các phân phối thực tế để đánh giá toàn bộ API.
+**Interpret results accurately:** `http_req_failed` and `check` track different things. A `503` may be **valid policy load shedding**, yet k6 counts it as an HTTP failure by default unless configured otherwise. Under overload testing, do not just look at "checks passing" while ignoring rejection ratios. Report successful RPS, `429`/`503` counts, p95/p99 of **accepted** requests, queue/DB saturation, and VU `dropped_iterations` separately. This snippet tests GET reads only; add POST/idempotency and realistic distributions to test the whole API.
 
-### 9.4. Những metrics cần có
+### 9.4. Essential Metrics
 
-| Metric | Tại sao cần | Công cụ/thành phần tham khảo |
+| Metric | Why it is needed | Reference tools / components |
 |---|---|---|
-| HTTP RPS by route/method/status | Biết throughput, error và rejection rate. | Micrometer/Prometheus. |
-| p50/p95/p99 latency | Độ trễ đuôi và trải nghiệm. | HTTP server timer/histogram. |
-| In-flight request count | Áp dụng Little's Law và phát hiện backlog. | HTTP instrumentation. |
-| JVM CPU, process CPU | Biết CPU-bound vs I/O-bound. | JVM/container metrics. |
-| Heap/GC allocation/pause | Task/queue/cache/payload đang giữ memory. | JVM/GC metrics. |
-| Hikari active/idle/pending | Phân biệt chờ DB connections với chờ threads. | Hikari pool metrics. |
-| DB query/lock wait | Tìm nút thắt DB thật. | DB monitor/traces. |
-| HTTP client connections/pending | Tìm downstream bottleneck và fan-out. | Client instrumentation. |
-| Bulkhead available/rejected | Đo mức admission và quyết định từ chối. | Application metrics. |
-| Queue depth/oldest age | Bảo vệ deadline, detect stuck jobs. | Queue/job metrics. |
-| Virtual thread/JFR events | Kiểm carrier pinning, thread lifecycle/blocking. | JFR/JVM tools theo JDK version. |
-| Retries/timeouts/circuit breaker | Phát hiện retry storm/cascade failure. | Resilience instrumentation. |
+| HTTP RPS by route/method/status | Tracks throughput, errors, and rejection rates | Micrometer/Prometheus |
+| p50/p95/p99 latency | Tail latency and user experience | HTTP server timer/histogram |
+| In-flight request count | Applies Little's Law and spots backlogs | HTTP instrumentation |
+| JVM CPU, process CPU | Distinguishes CPU-bound vs. I/O-bound | JVM/container metrics |
+| Heap/GC allocation/pauses | Shows memory retained by tasks/queues/caches/payloads | JVM/GC metrics |
+| Hikari active/idle/pending | Separates DB connection wait from thread wait | Hikari pool metrics |
+| DB query/lock wait | Pinpoints true DB bottlenecks | DB monitor/traces |
+| HTTP client connections/pending | Spots downstream bottlenecks and fan-out | Client instrumentation |
+| Bulkhead available/rejected | Measures admission pressure and rejections | Application metrics |
+| Queue depth/oldest age | Protects deadlines and detects stuck jobs | Queue/job metrics |
+| Virtual thread/JFR events | Checks carrier pinning and thread lifecycles | JFR/JVM tools per JDK version |
+| Retries/timeouts/circuit breaker | Catches retry storms and cascading failures | Resilience instrumentation |
 
-Không log raw token, session cookie, body PII hay tạo metric label theo user ID/order ID. Phải dùng `http.route` (template `/v1/orders/{id}`) thay vì raw URI (mỗi id thành một nhãn duy nhất). Với JFR, bật recording có kiểm soát và kiểm overhead, retention, quyền đọc profiling data.
+Never log raw tokens, session cookies, body PII, or tag metrics with user IDs or order IDs. Use `http.route` (template `/v1/orders/{id}`) rather than raw URIs (where every ID creates a distinct series). Run JFR recordings with controlled overhead, retention, and access permissions.
 
-### 9.5. Phân tích một kết quả giả định
+### 9.5. Analyzing a Hypothetical Result
 
-Giả sử sau chạy test đạt:
+Suppose test runs yield:
 
 ```text
 Platform threads, 64 workers:
   completed: 90 RPS
   p95 accepted: 820 ms
-  Hikari pending: thường > 0
+  Hikari pending: frequently > 0
 
 Virtual threads, no bulkhead:
   completed: 100 RPS
   p95 accepted: 1,900 ms
-  Hikari pending: tăng mạnh
-  timeouts: tăng
+  Hikari pending: sharp surge
+  timeouts: rising
 
 Virtual threads + DB/downstream bulkheads:
   completed: 95 RPS
   p95 accepted: 300 ms
-  HTTP 503 rejections: tăng có kiểm soát khi tải vượt sức chứa
+  HTTP 503 rejections: controlled rise above capacity
 ```
 
-Đây là **số giả định minh họa**, không phải benchmark thực tế hay khuyến nghị cứng. Kết luận hợp lý là pool DB/downstream và lượng công việc được chấp nhận mới quyết định độ trễ; virtual threads có thể giảm overhead chờ OS thread nhưng không vượt qua giới hạn dependency. Cần đánh giá **latency, throughput, error/rejection, fairness và chi phí tài nguyên cùng lúc**, không chọn phương án chỉ vì RPS cao hơn vài phần trăm.
+These are **illustrative hypothetical numbers**, not real benchmarks or rigid recommendations. The sound conclusion is that DB/downstream pools and admitted work govern latency; virtual threads cut OS-thread wait overhead yet cannot bypass dependency limits. Evaluate **latency, throughput, errors/rejections, fairness, and resource cost together** rather than picking an option for a few percent more RPS.
 
-## 10. Lựa chọn kiến trúc theo workload
+## 10. Choosing Architecture by Workload
 
-| Workload | Phương án thường hợp lý | Lý do |
+| Workload | Usually sound approach | Rationale |
 |---|---|---|
-| REST đồng bộ chờ DB/HTTP phần lớn thời gian | Virtual threads + per-dependency bulkhead + deadlines. | Giảm chi phí waiting threads, giữ mã blocking dễ đọc. |
-| Mã CPU-bound xử lý ảnh/JSON lớn | Bounded platform thread executor hoặc CPU permit limit. | CPU không tăng theo số virtual threads. |
-| Batch ghi nhiều DB row | Giới hạn item/bytes/cost, transaction ngắn, bounded workers. | Bảo vệ memory, lock và connection pool. |
-| Upload lớn | Stream có byte cap, concurrency cap, object storage/quarantine. | Bottleneck là I/O/storage/scan, không chỉ thread. |
-| Export báo cáo kéo dài | Durable queue + worker concurrency + status resource `202`. | Chịu được restart/cancel/retry, không giữ HTTP request. |
-| Java reactive WebFlux thật sự end-to-end nonblocking | Dùng reactive runtime có backpressure phù hợp; cân nhắc tradeoffs. | Không cần chuyển tất cả về virtual thread nếu reactive stack đang vận hành tốt. |
-| Legacy blocking JDBC/service calls | Virtual threads có thể dễ áp dụng khi JDK/library tương thích. | Vẫn cần benchmark pinning, pool, timeout. |
-| Multi-tenant API | Per-tenant quota + shared global capacity. | Chống noisy neighbor; thread model không tự đảm bảo fairness. |
+| Synchronous REST mostly waiting on DB/HTTP | Virtual threads + per-dependency bulkheads + deadlines | Cuts waiting-thread cost while keeping blocking code readable |
+| CPU-bound image/JSON processing | Bounded platform thread executor or CPU permit cap | CPU does not scale with virtual thread count |
+| Batch DB writes | Bound items/bytes/cost, short transactions, bounded workers | Protects memory, locks, and connection pools |
+| Large uploads | Byte-capped streaming, concurrency caps, object storage/quarantine | Bottleneck is I/O/storage/scanning, not thread count |
+| Long report exports | Durable queue + worker concurrency + `202` status resource | Survives restarts/cancellations/retries without holding HTTP requests |
+| True end-to-end nonblocking WebFlux | Reactive runtime with proper backpressure; weigh trade-offs | No need to rewrite working reactive stacks onto virtual threads |
+| Legacy blocking JDBC/service calls | Virtual threads often apply cleanly if JDK/libs cooperate | Still benchmark pinning, pools, and timeouts |
+| Multi-tenant API | Per-tenant quotas + shared global capacity | Stops noisy neighbors; threading models do not enforce fairness |
 
-Virtual thread và reactive không nhất thiết là “hai công nghệ phải chọn một bên thắng”. Một ứng dụng có thể dùng nhiều mô hình cho từng nhóm công việc. Đừng trộn `block()` bừa bãi trên reactive event-loop; khi đã chọn stack, cần hiểu ngữ nghĩa thread và scheduler của nó.
+Virtual threads and reactive stacks are not a binary "one must win" choice. One application can use different models per workload class. Never mix careless `.block()` calls onto reactive event loops; understand the threading and scheduler semantics of whichever stack you choose.
 
-### 10.1. Quy trình quyết định ngắn
+### 10.1. Short Decision Workflow
 
-1. **Đo:** CPU, p95/p99, thread state, Hikari pending, DB/HTTP latency và queue age.
-2. **Phân loại:** thời gian chủ yếu ở CPU, blocking I/O, lock, connection pool hay queue?
-3. **Cấu hình giới hạn:** cap per-request, quota/tenant, bounded queue, bulkhead, timeout/deadline, retries.
-4. **Chọn thread model:** fixed platform workers cho CPU-bound; virtual threads khi nhiều blocking I/O và library/JDK phù hợp.
-5. **Benchmark:** tải ổn định, tải tăng bậc, burst, dependency chậm, node restart, client cancellation.
-6. **Quan sát và vận hành:** metrics, alerts, rejection contract, runbook, rollout/rollback.
+1. **Measure:** CPU, p95/p99, thread states, Hikari pending, DB/HTTP latency, and queue age.
+2. **Classify:** is time mostly CPU, blocking I/O, locks, connection pools, or queues?
+3. **Set limits:** per-request caps, tenant quotas, bounded queues, bulkheads, timeouts/deadlines, retries.
+4. **Pick thread model:** fixed platform workers for CPU-bound work; virtual threads when blocking I/O dominates and libraries/JDK fit.
+5. **Benchmark:** steady load, ramp load, bursts, slow dependencies, node restarts, client cancellations.
+6. **Observe and operate:** metrics, alerts, rejection contracts, runbooks, rollout/rollback plans.
 
-Đừng đưa thay đổi thread model vào production chỉ dựa trên việc **unit tests chạy xanh**. Thread và resource limits là thuộc tính khi chịu tải cạnh tranh; cần load/chaos tests.
+Never ship a thread-model change to production just because **unit tests pass**. Threading and resource limits are emergent properties under concurrent load; run load and chaos tests.
 
-## 11. Kiểm thử hiệu năng và tính đúng của giới hạn
+## 11. Testing Performance and Limit Correctness
 
-### 11.1. Unit test bulkhead: permit phải được giải phóng
+### 11.1. Bulkhead Unit Test: Permits Must Always Release
 
-Một bulkhead phải release permit kể cả khi business service ném exception. Bài kiểm tra dưới đây tạo lỗi trước, sau đó đồng thời chiếm toàn bộ **16 permits**: nếu lần gọi lỗi làm rò một permit, ít nhất một tác vụ không thể vào vùng bảo vệ và assertion sẽ thất bại.
+A bulkhead must release its permit even when the business call throws an exception. The test below triggers a failure first, then acquires all **16 permits** concurrently: if the failed call leaked a permit, at least one concurrent task will be blocked and the assertion will fail.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -840,60 +840,60 @@ class DatabaseBulkheadTest {
 }
 ```
 
-Test này kiểm một lần lỗi không làm mất permit, không bao giờ chạy quá 16 tác vụ trong bulkhead và task thứ 17 bị từ chối khi toàn bộ permits đã bị chiếm. Test dùng latch/timeouts hữu hạn để giảm flakiness; kết quả phụ thuộc môi trường CI có thể cấp đủ 16 platform workers nên cần điều chỉnh thời hạn chờ thực tế, vẫn không nên dùng `Thread.sleep()` để đoán thứ tự scheduling.
+This verifies that a failure never leaks a permit, at most 16 tasks execute inside the bulkhead, and a 17th task is rejected when full. Bounded latches/timeouts minimize flakiness; ensure CI environments can provide 16 platform workers or adjust timeouts realistically rather than using `Thread.sleep()` to guess scheduling order.
 
-### 11.2. Integration test HTTP response khi hết capacity
+### 11.2. Integration Test for HTTP Responses When Capacity Is Exhausted
 
-Tạo fake service chậm có latch hoặc HTTP stub chờ phản hồi. Cho 16 request hợp lệ đi vào `DatabaseBulkhead`, request thứ 17:
+Create a latch-controlled slow fake service or HTTP stub. Send 16 valid requests into `DatabaseBulkhead`; the 17th request should:
 
-- Nhận `503` và `Retry-After` theo contract; không chiếm DB connection.
-- Không tạo side effect mới/đơn hàng bị trùng.
-- Khi service chậm trả lại, permits được giải phóng; request sau có thể thành công.
-- Khi một request bị ngắt/exceptions, hệ thống không leak permits.
-- Người dùng thuộc tenant khác vẫn có quota riêng nếu có thiết kế per-tenant fairness.
+- Receive `503` and `Retry-After` per contract without occupying a DB connection.
+- Create zero new side effects or duplicate orders.
+- Once the slow service returns, permits release and subsequent requests succeed.
+- When a request is interrupted or throws, zero permits leak.
+- Other tenants retain their own quotas if per-tenant fairness is implemented.
 
-Tương tự với Hikari test: connection pool max 4, tạo hơn 4 transaction có kiểm soát và assert connection timeout **theo cấu hình**, không giả định mọi exception đều là `HTTP 500`. Đảm bảo test cleanup không giữ transaction sau khi kết thúc.
+Similarly for Hikari tests: with pool max 4, run more than 4 controlled transactions and assert connection timeout **matching configuration**, rather than assuming all exceptions map to `HTTP 500`. Ensure test cleanup closes transactions properly.
 
-### 11.3. Kiểm thử những sự cố chỉ xuất hiện ở tải cao
+### 11.3. Testing Failures That Appear Only Under High Load
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| 10.000 request chờ cùng DB pool | Không OOM/hàng đợi vô hạn; reject/timeout theo budget. |
-| Downstream đột nhiên chậm 10 lần | Bulkhead giới hạn active calls; retry bounded; circuit breaker hoạt động. |
-| CPU-bound task bùng nổ | CPU executor có trần, request khác không bị starve vô hạn. |
-| Request có body JSON > giới hạn | Reject sớm ở ingress/parser; không tạo virtual task giữ body lớn. |
-| DB deadlock/query dài | SQL timeout, release connection/permits và ghi metric rõ. |
-| 100 tenant, một tenant gửi 80% tải | Per-tenant quota/fairness bảo vệ tenant còn lại. |
-| Client hủy request trong lúc gọi payment | Không khẳng định rollback; dùng idempotency/compensation. |
-| Virtual thread vào synchronized blocking (JDK 21) | Phát hiện qua JFR/profile khi hỗ trợ, giảm lock span. |
-| ThreadLocal giữ 1 MiB/request | Heap tăng theo in-flight; giảm context/cleanup. |
-| Worker restart sau `202` | Job vẫn tồn tại, at-least-once processing có idempotency. |
-| 503 làm client/gateway cùng retry | Tổng retries có trần, không khuếch đại thành storm. |
-| Scale từ 2 lên 10 replicas | Tổng DB connections, global quotas vẫn an toàn. |
+| 10,000 requests waiting on one DB pool | Zero OOM or unbounded queues; reject/time out per budget |
+| Downstream suddenly slows 10× | Bulkhead caps active calls; retries bounded; circuit breaker trips |
+| Surge of CPU-bound tasks | CPU executor caps work; other requests do not starve indefinitely |
+| JSON body > size cap | Rejected early at ingress/parser; no virtual task allocated holding huge bodies |
+| DB deadlock or long query | SQL times out, releases connections/permits, emits clear metrics |
+| 100 tenants, one sends 80% of traffic | Per-tenant quotas/fairness protect remaining tenants |
+| Client cancels during payment call | Never claim rollback; use idempotency/compensation |
+| Virtual thread hits synchronized blocking (JDK 21) | Detected via JFR/profiling where supported; shrink lock span |
+| `ThreadLocal` retaining 1 MiB/request | Heap climbs with in-flight count; trim context and clean up |
+| Worker restarts after `202` | Job persists; at-least-once processing paired with idempotency |
+| `503` triggers multi-layer retries | Total retries bounded; no storm amplification |
+| Scaling from 2 to 10 replicas | Total DB connections and global quotas stay safe |
 
-### 11.4. Canary và rollback
+### 11.4. Canary Rollouts and Rollbacks
 
-Khi bật virtual threads trên hệ thống đang chạy:
+When enabling virtual threads on a live system:
 
-1. Giữ nguyên Hikari pool, downstream bulkhead, timeout, JVM heap và capacity guard để so tác động riêng của thread model.
-2. Triển khai canary một tỷ lệ lưu lượng nhỏ, đo p95/p99, CPU, GC, Hikari pending, 503/429, JFR và lỗi phiên bản library.
-3. Chạy đủ tải spike/stale connections và so với baseline, rồi tăng dần nếu không có regression.
-4. Có feature flag/config rollback rõ (`spring.threads.virtual.enabled`), kiểm restart policy, không để mixed settings làm số liệu khó đọc.
-5. Thông báo lại nếu deployment có thể thay đổi semantics cancellation, thread-local context và logs/tracing khi xử lý async.
+1. Keep Hikari pools, downstream bulkheads, timeouts, JVM heap, and capacity guards unchanged to isolate the thread-model effect.
+2. Canary on a small traffic slice, monitoring p95/p99, CPU, GC, Hikari pending, `503`/`429`, JFR, and library compatibility errors.
+3. Run spike and stale-connection tests against baseline before ramping up only if zero regressions appear.
+4. Keep an explicit feature flag / config rollback (`spring.threads.virtual.enabled`), verify restart policies, and avoid mixed configurations that muddle metrics.
+5. Re-validate cancellation semantics, thread-local contexts, and async logs/traces across the deployment.
 
-Một canary thành công ở tải nhẹ không chứng minh sức chịu tải ở 10× traffic; đó là lý do test burst/soak và phương án từ chối tải cần hoàn tất trước khi rollout rộng.
+A clean canary at light load does not guarantee resilience at 10× traffic; complete burst/soak tests and load-shedding checks before broad rollout.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Tính concurrency và chọn nút thắt
+### Exercise 1 — Computing Concurrency and Locating the Bottleneck
 
-`orders-api` có 4 vCPU, 8 DB connections, arrival 150 RPS, CPU 12 ms/request và DB connection hold 80 ms/request. Tính CPU-seconds/second, số in-flight tại mean latency 400 ms, số DB connections trung bình cần cho 150 RPS. Từ đó giải thích vì sao tăng lên 1.000 platform threads hoặc 10.000 virtual threads không đạt bền vững 150 RPS nếu DB hold time không đổi.
+`orders-api` has 4 vCPUs, 8 DB connections, 150 RPS arrival rate, 12 ms CPU/request, and 80 ms DB connection hold time/request. Compute CPU-seconds/second, in-flight requests at 400 ms mean latency, and average DB connections needed for 150 RPS. Explain why raising to 1,000 platform threads or 10,000 virtual threads cannot sustain 150 RPS if DB hold time stays constant.
 
-**Yêu cầu:** Trình bày Little's Law, nêu giả định công suất lý thuyết, phân biệt mean với p95/p99; đề xuất hướng giảm DB hold time, tăng pool **nếu DB có năng lực**, hoặc admission/backpressure.
+**Requirements:** apply Little's Law, state theoretical capacity assumptions, distinguish mean from p95/p99, and propose lowering DB hold time, enlarging the pool **if DB capacity allows**, or enforcing admission/backpressure.
 
-### Bài 2 — Đọc sai cấu hình `ThreadPoolExecutor`
+### Exercise 2 — Fixing a Misconfigured `ThreadPoolExecutor`
 
-Một dự án dùng:
+A project uses:
 
 ```java
 new ThreadPoolExecutor(
@@ -902,79 +902,79 @@ new ThreadPoolExecutor(
 );
 ```
 
-Hãy giải thích vì sao `maximumPoolSize=128` thường không giải quyết backlog ở cấu hình queue vô hạn. Thay bằng bounded queue + rejection policy và xác định loại HTTP error hợp lý khi task không được nhận. Phân biệt task CPU-bound với I/O-bound.
+Explain why `maximumPoolSize=128` typically fails to relieve backlogs with an unbounded queue. Replace with a bounded queue + rejection policy and pick the right HTTP error when tasks are rejected. Contrast CPU-bound vs. I/O-bound tasks.
 
-### Bài 3 — Bật virtual threads và giữ capacity control
+### Exercise 3 — Enabling Virtual Threads While Preserving Capacity Control
 
-Cho ứng dụng Spring Boot 3.2+ / Java 21 xử lý đồng bộ `GET /v1/orders/{id}` và gọi `inventory-api`. Bật virtual threads, đặt Hikari max 16, một bulkhead 12 cho inventory, connect/response timeout và retry budget. Giải thích điều gì sẽ xảy ra nếu inventory chậm 5 giây và 500 requests cùng tới.
+Given a Spring Boot 3.2+ / Java 21 app handling `GET /v1/orders/{id}` synchronously and calling `inventory-api`: enable virtual threads, set Hikari max 16, add a 12-permit bulkhead for inventory, configure connect/response timeouts, and cap retries. Explain what happens when inventory stalls for 5 seconds and 500 concurrent requests arrive.
 
-**Yêu cầu:** Viết một `@RestControllerAdvice` trả `503`, ghi metrics available/rejected permits, không tiết lộ thông tin tenant khác, không xử lý thanh toán hai lần sau timeout.
+**Requirements:** write a `@RestControllerAdvice` returning `503`, emit available/rejected permit metrics, leak zero cross-tenant info, and never double-charge on timeouts.
 
-### Bài 4 — Kiểm pinning/lock với JDK khác nhau
+### Exercise 4 — Checking Pinning and Locking Across JDK Versions
 
-Review một service giữ `synchronized` khi gọi HTTP blocking. Mô tả nguy cơ trên JDK 21–23, tác động của JEP 491 trên JDK 24 và nguyên nhân lock contention vẫn tồn tại. Đề xuất cách thu ngắn critical section, kiểm thử correctness khi tách lock, đo bằng profiler/JFR và bảo vệ downstream bằng bulkhead.
+Review a service holding `synchronized` across a blocking HTTP call. Describe risks on JDK 21–23, the impact of JEP 491 on JDK 24, and why lock contention still persists. Propose shrinking the critical section, testing correctness after splitting locks, profiling via JFR, and shielding downstream with a bulkhead.
 
-### Bài 5 — Thí nghiệm hiệu năng có đối chứng
+### Exercise 5 — Controlled Performance Experiment
 
-Xây dựng hai cấu hình platform/virtual threads trên cùng máy, cùng dataset và workload `GET` + `POST`. Dùng công cụ tải với arrival-rate tăng dần, ghi RPS successful/rejected, p50/p95/p99, CPU, heap, Hikari pending, queue age, downstream timeouts, retry count và JFR observations. Nêu giả thuyết rõ, mô tả mức tải ổn định và tải bùng, giải thích kết quả dựa trên nút thắt thực đo.
+Build platform-thread and virtual-thread variants on identical hardware, dataset, and `GET` + `POST` workload. Ramp arrival rate with a load generator, recording successful/rejected RPS, p50/p95/p99, CPU, heap, Hikari pending, queue age, downstream timeouts, retry counts, and JFR findings. State clear hypotheses, cover steady and burst loads, and explain results from measured bottlenecks.
 
-### Bài 6 — Job báo cáo và bảo vệ tính nhất quán
+### Exercise 6 — Report Jobs and Consistency Protection
 
-Một đội dùng `@Async` chạy export 8 phút và trả `202` ngay, không DB job state. Sau restart, khách không tìm được kết quả. Thiết kế lại API `POST /v1/report-jobs` / `GET /v1/report-jobs/{id}`, durable queue, idempotency key, worker concurrency, cancellation, max attempts, retention và authorization cho result. Chứng minh virtual thread riêng không đáp ứng độ bền của job.
+A team runs an 8-minute export via `@Async` and returns `202` immediately with no DB job state. After a restart, customers lose their results. Redesign `POST /v1/report-jobs` / `GET /v1/report-jobs/{id}` with a durable queue, idempotency key, worker concurrency caps, cancellation, max attempts, retention, and result authorization. Prove why virtual threads alone do not provide job durability.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Virtual thread có dùng OS thread không, và “carrier thread” có vai trò gì?
-2. Tại sao 10.000 virtual threads vẫn chỉ có thể gọi DB đồng thời theo kích thước connection pool?
-3. Khi nào fixed platform worker pool phù hợp hơn tạo nhiều virtual threads?
-4. Little's Law áp dụng với điều kiện gì? Vì sao không suy trực tiếp p99 từ mean?
-5. `LinkedBlockingQueue` không giới hạn ảnh hưởng thế nào tới `maximumPoolSize`?
-6. Vì sao nên áp `tryAcquire()` ở ingress thay vì cho virtual threads chờ semaphore vô hạn?
-7. `spring.threads.virtual.enabled=true` có tự giới hạn HTTP concurrency không?
-8. `connection-timeout` của Hikari có dừng một SQL query đang chạy không?
-9. JDK 24 thay đổi gì ở monitor pinning và điều gì vẫn không đổi?
-10. `Future.cancel(true)` có chứng minh payment đã rollback không?
-11. `429` và `503` biểu diễn hai loại từ chối tải khác nhau ra sao?
-12. Vì sao `202 Accepted` cần durable enqueue và một job status resource?
-13. Nếu autoscale 10 replicas cùng Hikari max 16, cần tính capacity DB thế nào?
-14. Loại metric nào giúp phân biệt CPU saturation với Hikari pending?
-15. Vì sao cần giới hạn request body và số job ngay cả khi virtual threads có chi phí thấp?
+1. Do virtual threads use OS threads, and what role do "carrier threads" play?
+2. Why can 10,000 virtual threads still only run concurrent DB queries up to the connection pool size?
+3. When is a fixed platform worker pool better than spawning many virtual threads?
+4. Under what conditions does Little's Law apply? Why can't you derive p99 directly from the mean?
+5. How does an unbounded `LinkedBlockingQueue` affect `maximumPoolSize`?
+6. Why use `tryAcquire()` at ingress instead of letting virtual threads block indefinitely on a semaphore?
+7. Does `spring.threads.virtual.enabled=true` automatically cap HTTP concurrency?
+8. Does Hikari's `connection-timeout` abort a running SQL query?
+9. What does JDK 24 change regarding monitor pinning, and what remains unchanged?
+10. Does `Future.cancel(true)` prove a payment was rolled back?
+11. How do `429` and `503` express two distinct kinds of load rejection?
+12. Why does `202 Accepted` require durable enqueueing and a job status resource?
+13. If autoscaling reaches 10 replicas each with Hikari max 16, how should DB capacity be sized?
+14. Which metrics distinguish CPU saturation from Hikari pending waits?
+15. Why must request bodies and job counts still be bounded even when virtual threads are cheap?
 
-**Tiêu chí đạt:** Học viên giải thích được *nút thắt bằng số*, chỉ ra limiter ở đúng tầng, chọn mô hình thread cho loại công việc cụ thể, định nghĩa HTTP behavior khi quá tải, và lập được kế hoạch benchmark/chaos chứng minh hệ thống không queue vô hạn hoặc lặp side effect.
+**Completion criteria:** learners can explain *bottlenecks numerically*, place limiters at the right layers, match thread models to specific workloads, define HTTP overload behavior, and design benchmark/chaos tests proving the system neither queues unboundedly nor duplicates side effects.
 
-## 13. Checklist khi review hiệu năng REST API
+## 13. REST API Performance Review Checklist
 
-- [ ] Có SLO p95/p99, RPS mục tiêu, CPU/heap/DB/downstream budgets và đo trên workload thực.
-- [ ] Biết rõ HTTP worker model, `@Async` executor, DB/HTTP connection pools, queue và limits.
-- [ ] Nếu bật virtual threads, chạy Java 21+/Boot version tương thích và đo JFR/pinning/native blocking theo JDK.
-- [ ] Không dùng virtual threads làm lý do bỏ admission, tenant quota hoặc global bulkhead.
-- [ ] CPU-bound tasks đi qua bounded executor/permits; request không tạo CPU queue vô hạn.
-- [ ] Hikari connections và tổng connections của mọi replica nằm trong DB budget.
-- [ ] Query có index, pagination/complexity/timeout; transaction không giữ lock qua network call.
-- [ ] Downstream HTTP có timeout, bulkhead, circuit breaker và retry budget bounded.
-- [ ] Payload/body/upload/queue/job count có trần; tài nguyên tạm và kết quả có retention.
-- [ ] `tryAcquire`/admission không tạo hàng đợi ẩn vô hạn; permits được release trong `finally`.
-- [ ] Global cap và per-tenant fairness được thực thi bằng identity tin cậy và cơ chế đúng phạm vi cụm.
-- [ ] HTTP `400/413/429/503/504` và `Retry-After` có contract; `202` chỉ sau durable enqueue.
-- [ ] POST có idempotency và cách giải quyết timeout không rõ commit, kể cả retry qua nhiều lớp.
-- [ ] Có metrics active/pending/rejected, DB pool pending, HTTP latency, CPU/GC, queue age, retries.
-- [ ] Có load/soak/burst tests, concurrency tests, chaos tests và kế hoạch canary/rollback.
-- [ ] Mọi log/metric loại bỏ bearer tokens, PII, raw query hoặc dynamic IDs không cần thiết.
+- [ ] SLOs (p95/p99), target RPS, and CPU/heap/DB/downstream budgets are defined and measured on realistic workloads.
+- [ ] HTTP worker models, `@Async` executors, DB/HTTP connection pools, queues, and limits are explicitly documented.
+- [ ] If virtual threads are enabled, compatible Java 21+/Boot versions are used and JFR/pinning/native blocking are measured per JDK.
+- [ ] Virtual threads are never used as an excuse to drop admission control, tenant quotas, or global bulkheads.
+- [ ] CPU-bound tasks run via bounded executors/permits so requests cannot build unbounded CPU queues.
+- [ ] Hikari pools and total connections across max replicas stay within the DB's budget.
+- [ ] Queries have indexes, pagination/complexity bounds, and timeouts; transactions never hold locks across network calls.
+- [ ] Downstream HTTP calls enforce timeouts, bulkheads, circuit breakers, and bounded retry budgets.
+- [ ] Payloads, bodies, uploads, queues, and job counts are capped; temporary files and outputs have retention policies.
+- [ ] `tryAcquire`/admission avoids unbounded hidden queues; permits always release in `finally`.
+- [ ] Global caps and per-tenant fairness use trusted identity and cluster-appropriate enforcement.
+- [ ] HTTP `400/413/429/503/504` and `Retry-After` follow contracts; `202` follows durable enqueueing only.
+- [ ] POSTs enforce idempotency and handle unknown timeout outcomes across multi-layer retries.
+- [ ] Metrics cover active/pending/rejected counts, DB pool pending, HTTP latency, CPU/GC, queue age, and retries.
+- [ ] Load/soak/burst tests, concurrency tests, chaos tests, and canary/rollback plans are executed.
+- [ ] Logs and metrics strip bearer tokens, PII, raw queries, and unbounded dynamic IDs.
 
-## 14. Kết luận và tài liệu tham khảo
+## 14. Conclusion and References
 
-**Platform threads** là workers của OS, thường hữu ích với pool hữu hạn và tác vụ CPU-bound; **virtual threads** làm nhiều request chờ I/O trở nên khả thi với cú pháp Java blocking quen thuộc. Cả hai vẫn chịu cùng các giới hạn CPU, database, network, memory, queue và downstream. Một REST API có hiệu năng tốt là API **chỉ nhận lượng công việc có thể xử lý trong deadline**, từ chối phần vượt tải rõ ràng, thực thi authorization/idempotency đúng và được kiểm bằng số liệu dưới tải.
+**Platform threads** are OS-scheduled workers well suited to bounded pools and CPU-bound tasks; **virtual threads** make high-concurrency I/O waiting practical with readable blocking Java syntax. Both remain bounded by CPU, databases, networks, memory, queues, and downstream dependencies. A high-performing REST API **admits only the work it can complete within deadlines**, rejects excess load explicitly, preserves authorization/idempotency, and validates behavior with measurements under load.
 
-Tài liệu tham khảo:
+References:
 
-- [JEP 444 — Virtual Threads (Java 21)](https://openjdk.org/jeps/444) — mô hình virtual thread và mục tiêu throughput.
-- [JEP 491 — Synchronize Virtual Threads without Pinning (Java 24)](https://openjdk.org/jeps/491) — thay đổi hành vi pinning của monitor.
-- [Oracle Java 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — cách sử dụng, giới hạn và quan sát virtual threads.
-- [Java 21 ThreadPoolExecutor Javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — sizing, queue và rejection.
-- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) — executor, scheduler, virtual thread support.
-- [HikariCP README](https://github.com/brettwooldridge/HikariCP) — cấu hình connections và timeout.
-- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/) — metrics latency, pool và capacity.
-- [OWASP API Security Top 10 — Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/) — bảo vệ API trước cạn kiệt tài nguyên.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP 202/413/503/504 và Retry-After.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) — 429 Too Many Requests.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — lỗi HTTP có cấu trúc.
+- [JEP 444 — Virtual Threads (Java 21)](https://openjdk.org/jeps/444) — virtual thread model and throughput goals.
+- [JEP 491 — Synchronize Virtual Threads without Pinning (Java 24)](https://openjdk.org/jeps/491) — changes to monitor pinning behavior.
+- [Oracle Java 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — usage, limits, and observability of virtual threads.
+- [Java 21 ThreadPoolExecutor Javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — sizing, queuing, and rejection.
+- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html) — executors, schedulers, and virtual thread support.
+- [HikariCP README](https://github.com/brettwooldridge/HikariCP) — connection and timeout configuration.
+- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/) — latency, pool, and capacity metrics.
+- [OWASP API Security Top 10 — Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/) — protecting APIs from resource exhaustion.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP 202/413/503/504 and `Retry-After`.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) — `429 Too Many Requests`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — structured HTTP error responses.

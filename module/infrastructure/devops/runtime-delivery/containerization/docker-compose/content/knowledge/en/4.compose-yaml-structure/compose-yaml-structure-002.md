@@ -1,36 +1,36 @@
-# Vai trò của services, networks, volumes, configs và secrets trong Compose YAML
+# Roles of services, networks, volumes, configs, and secrets in Compose YAML
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi học bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Đọc và giải thích năm khối quan trọng của tệp `compose.yaml`: `services`, `networks`, `volumes`, `configs` và `secrets`.
-- Phân biệt **khai báo tài nguyên ở cấp cao nhất** với **cấp quyền hoặc gắn tài nguyên cho từng service**.
-- Thiết kế đường đi giữa các container qua network, tách dữ liệu lâu dài vào volume và phân phối cấu hình, thông tin nhạy cảm bằng đúng cơ chế.
-- Tự viết và kiểm tra một stack Docker Compose gồm Nginx và PostgreSQL, có network riêng, named volume, config, secret và healthcheck.
-- Nhận biết các lỗi thường gặp khi cấu hình mạng, mount, cấu hình ứng dụng, secrets hoặc thao tác xóa stack.
+- Read and explain the five core blocks of a `compose.yaml` file: `services`, `networks`, `volumes`, `configs`, and `secrets`.
+- Distinguish **top-level resource declarations** from **granting permissions or attaching resources to individual services**.
+- Design communication paths between containers via networks, separate persistent data into volumes, and distribute configuration and sensitive information using the proper mechanisms.
+- Write and verify a Docker Compose stack consisting of Nginx and PostgreSQL, with a private network, named volume, config, secret, and healthcheck.
+- Recognize common mistakes when configuring networks, mounts, application configuration, secrets, or stack teardown operations.
 
-Bài thuộc chương **Cấu trúc Compose YAML** của module **DEVOPS_DOCKER_COMPOSE**. Module này hướng đến việc khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; tiếp đó dựng môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố lúc chạy. Năm khối trong bài chính là nền tảng của cấu hình đó.
+This lesson belongs to the **Compose YAML Structure** chapter of the **DEVOPS_DOCKER_COMPOSE** module. This module focuses on declaring and operating multi-container applications with services, networks, volumes, environment variables, and healthchecks; then building reproducible development or integration testing environments, handling dependencies, secrets, persistent data, and runtime incidents. The five blocks in this lesson form the foundation of that configuration.
 
-## 1. Bức tranh tổng thể: năm khối, năm trách nhiệm
+## 1. The Big Picture: Five Blocks, Five Responsibilities
 
-Một tệp Compose là tài liệu YAML mô tả **trạng thái mong muốn** của một ứng dụng gồm nhiều service. Compose đọc tài liệu này, phối hợp với Docker Engine để tạo hoặc cập nhật container và các tài nguyên cần thiết.
+A Compose file is a YAML document describing the **desired state** of a multi-service application. Compose reads this document and coordinates with Docker Engine to create or update containers and the required resources.
 
-| Khối ở cấp cao nhất | Câu hỏi khối này trả lời | Ví dụ | Service sử dụng bằng cách nào? |
+| Top-level block | Question this block answers | Example | How does a service use it? |
 | --- | --- | --- | --- |
-| `services` | Những thành phần ứng dụng nào sẽ chạy, với image, lệnh, cổng, biến môi trường và chính sách nào? | `web`, `api`, `db` | Mỗi phần tử chính là một service; bên trong service khai báo các tài nguyên cần dùng. |
-| `networks` | Các service được kết nối, khám phá và cô lập với nhau ra sao? | `frontend`, `backend` | `services.<tên>.networks`. |
-| `volumes` | Dữ liệu nào phải tồn tại ngoài vòng đời container hoặc chia sẻ qua filesystem? | `db_data` | `services.<tên>.volumes`. |
-| `configs` | Tệp cấu hình **không bí mật** nào được cấp cho container mà không cần đóng gói lại image? | `nginx_config` | `services.<tên>.configs`. |
-| `secrets` | Mật khẩu, token hoặc khóa nào chỉ service được chỉ định mới cần nhận? | `db_password` | `services.<tên>.secrets`. |
+| `services` | Which application components will run, and with what image, command, ports, environment variables, and policies? | `web`, `api`, `db` | Each entry is a service; inside the service you declare the resources it needs. |
+| `networks` | How do services connect, discover, and isolate from one another? | `frontend`, `backend` | `services.<name>.networks`. |
+| `volumes` | Which data must persist beyond a container's lifecycle or be shared via the filesystem? | `db_data` | `services.<name>.volumes`. |
+| `configs` | Which **non-secret** configuration files are provided to containers without rebuilding the image? | `nginx_config` | `services.<name>.configs`. |
+| `secrets` | Which passwords, tokens, or keys should only designated services receive? | `db_password` | `services.<name>.secrets`. |
 
-Sự khác nhau quan trọng nằm ở **phạm vi khai báo**:
+The key difference lies in **declaration scope**:
 
-- `services` trực tiếp khai báo thành phần chạy ứng dụng.
-- `networks`, `volumes`, `configs` và `secrets` cấp cao nhất khai báo hoặc tham chiếu tài nguyên **có thể được nhiều service dùng chung**. Chúng **không mặc định được gắn vào tất cả service**.
-- Muốn dùng tài nguyên có tên, service phải tham chiếu đúng tên đó trong trường tương ứng. Một service có thể dùng nhiều network, volume, config và secret cùng lúc.
+- `services` directly declares the components that run the application.
+- Top-level `networks`, `volumes`, `configs`, and `secrets` declare or reference resources **that can be shared by multiple services**. They are **not attached to all services by default**.
+- To use a named resource, a service must reference that exact name in the corresponding field. One service can use multiple networks, volumes, configs, and secrets simultaneously.
 
-Khung YAML tối giản:
+Minimal YAML skeleton:
 
 ```yaml
 services:
@@ -60,13 +60,13 @@ secrets:
     file: ./secrets/app_secret.txt
 ```
 
-Đây là **ví dụ cấu trúc**: image `example/app` chỉ là tên minh họa, không bảo đảm tồn tại để chạy; bài thực hành đầy đủ ở phần 7 sử dụng image cụ thể.
+This is a **structural example**: the `example/app` image is purely illustrative and not guaranteed to exist for execution; the full lab in section 7 uses concrete images.
 
-Compose không yêu cầu đúng thứ tự năm khối như trên, nhưng cách sắp xếp này giúp người đọc đi từ ứng dụng đến tài nguyên. Tên khóa và thụt lề YAML phải chính xác: `services` có chữ **s**, trong khi ví dụ một service là `app`; `network` số ít **không** thay thế được `networks` cấp cao nhất.
+Compose does not require the exact ordering of the five blocks shown above, but this arrangement helps readers move from the application down to its resources. Key names and YAML indentation must be exact: `services` ends with an **s**, whereas an individual service might be `app`; singular `network` **cannot** replace top-level `networks`.
 
-## 2. `services`: mô tả thành phần sẽ chạy
+## 2. `services`: Describing the Components to Run
 
-Một **service** là đơn vị khai báo cách chạy một loại thành phần ứng dụng. Một service có thể tạo một hoặc nhiều container cùng cấu hình, tùy cách chạy và khả năng mở rộng. Tên service vừa là định danh cấu hình, vừa thường được dùng để tìm nhau bằng DNS nội bộ trên network chung.
+A **service** is the unit that declares how to run a type of application component. A service can spawn one or more containers with the same configuration, depending on how it is run and its scaling settings. The service name serves both as a configuration identifier and typically for internal DNS discovery on shared networks.
 
 ```yaml
 services:
@@ -93,32 +93,32 @@ networks:
   backend:
 ```
 
-**Lưu ý:** `myorg/api:1.0` và `./start-api` chỉ minh họa cho ứng dụng của một nhóm; không có Dockerfile/binary tương ứng thì ví dụ này không tự chạy được.
+**Note:** `myorg/api:1.0` and `./start-api` merely illustrate a team's application; without a corresponding Dockerfile/binary, this example cannot run on its own.
 
-Một số trường bên dưới service thường gặp:
+Commonly encountered fields under a service:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `image` | Chọn image có sẵn; trong dự án tự build có thể dùng `build`. |
-| `command` / `entrypoint` | Quy định quá trình sẽ chạy trong container. |
-| `environment` / `env_file` | Cấp giá trị môi trường cho tiến trình; phù hợp với cấu hình thông thường, không phải cơ chế bảo vệ bí mật. |
-| `ports` | Xuất bản cổng container ra phía host, ví dụ truy cập API từ trình duyệt. |
-| `networks` | Gắn service vào một hoặc nhiều mạng Compose. |
-| `volumes` | Gắn named volume, bind mount hoặc loại mount phù hợp vào filesystem container. |
-| `configs` / `secrets` | Cấp quyền đọc tệp cấu hình hoặc secret cho service đó. |
-| `healthcheck` | Mô tả lệnh đánh giá container có đáp ứng tiêu chí sức khỏe hay không. |
-| `depends_on` | Mô tả quan hệ thứ tự khởi động; với `condition: service_healthy`, chờ dependency đạt trạng thái healthy. |
-| `restart` | Quy định chính sách khởi động lại container theo điều kiện runtime. |
+| `image` | Selects an existing image; in self-built projects, `build` can be used. |
+| `command` / `entrypoint` | Specifies the process to run inside the container. |
+| `environment` / `env_file` | Provides environment values to the process; suitable for general configuration, not a secret-protection mechanism. |
+| `ports` | Publishes container ports to the host, e.g., to access an API from a browser. |
+| `networks` | Attaches the service to one or more Compose networks. |
+| `volumes` | Attaches a named volume, bind mount, or appropriate mount type into the container filesystem. |
+| `configs` / `secrets` | Grants read access to configuration files or secrets for that service. |
+| `healthcheck` | Describes the command that evaluates whether the container meets health criteria. |
+| `depends_on` | Describes startup ordering relationships; with `condition: service_healthy`, waits for the dependency to reach the healthy state. |
+| `restart` | Specifies the container restart policy based on runtime conditions. |
 
-**Phân biệt service và container:** `api` là định nghĩa logic. Khi chạy `docker compose up -d`, Engine tạo container tương ứng. Một container có thể bị thay thế sau `up --force-recreate`, trong khi tên service và cấu hình vẫn giữ nguyên.
+**Distinguishing service vs. container:** `api` is a logical definition. When running `docker compose up -d`, the Engine creates the corresponding container. A container can be replaced after `up --force-recreate`, while the service name and configuration remain unchanged.
 
-**Phân biệt port nội bộ với port host:** với `"127.0.0.1:8080:8080"`, ứng dụng bên trong container lắng nghe tại cổng 8080, host truy cập qua `127.0.0.1:8080`. Giữa các container trên cùng network, service khác dùng `api:8080`, không dùng `localhost:8080` và thường không cần `ports`. `localhost` bên trong container chỉ chính container đó.
+**Distinguishing internal port vs. host port:** with `"127.0.0.1:8080:8080"`, the application inside the container listens on port 8080, and the host accesses it via `127.0.0.1:8080`. Between containers on the same network, another service uses `api:8080`, not `localhost:8080`, and typically does not need `ports`. `localhost` inside a container refers only to that container itself.
 
-## 3. `networks`: kết nối và phân vùng giao tiếp
+## 3. `networks`: Connecting and Partitioning Communication
 
-### 3.1. Network mặc định
+### 3.1. The Default Network
 
-Nếu không khai báo `networks` cho các service, Compose thường tạo một network `default` cho project và nối các service vào đó.
+If `networks` is not declared on services, Compose typically creates a `default` network for the project and attaches the services to it.
 
 ```yaml
 services:
@@ -128,13 +128,13 @@ services:
     image: postgres:16-alpine
 ```
 
-Trong mạng mặc định này, khi service `api` chạy và có chương trình tương ứng, nó có thể kết nối `db:5432` thông qua tên service. Không cần cố định IP của container, vì IP có thể thay đổi mỗi lần tạo lại.
+On this default network, when the `api` service runs with a suitable program, it can connect to `db:5432` via the service name. There is no need to hardcode container IPs, because IPs can change on every recreation.
 
-*Ví dụ trên chỉ minh họa cơ chế mạng, không phải stack chạy được ngay vì `example/api` là image giả định và database chưa khai báo mật khẩu.*
+*The snippet above only illustrates the networking mechanism and is not a directly runnable stack because `example/api` is a hypothetical image and the database does not declare a password.*
 
-### 3.2. Network tường minh và phân đoạn frontend/backend
+### 3.2. Explicit Networks and Frontend/Backend Segmentation
 
-Để cô lập những service không cần giao tiếp trực tiếp:
+To isolate services that do not need direct communication:
 
 ```yaml
 services:
@@ -160,22 +160,22 @@ networks:
     internal: true
 ```
 
-- `proxy` và `api` chia sẻ `frontend`, nên có thể liên lạc qua mạng này.
-- `api` và `db` chia sẻ `backend`, nên có thể liên lạc qua mạng này.
-- `proxy` và `db` **không có network chung**, vì vậy không có đường kết nối trực tiếp thông qua hai network Compose đã khai báo.
-- `internal: true` tạo network có khả năng cách ly khỏi truy cập bên ngoài. Đây là đặc tính kết nối mạng, không thay thế hoàn toàn quy tắc bảo mật của ứng dụng.
-- `api` vẫn có thể dùng kết nối ra ngoài thông qua `frontend` nếu network đó cho phép.
+- `proxy` and `api` share `frontend`, so they can communicate over this network.
+- `api` and `db` share `backend`, so they can communicate over this network.
+- `proxy` and `db` **have no network in common**, so there is no direct connection path across the two declared Compose networks.
+- `internal: true` creates a network capable of isolating traffic from external access. This is a network connectivity property and does not fully replace application-level security controls.
+- `api` can still make outbound connections via `frontend` if that network permits it.
 
-**Hai thuộc tính dễ nhầm:**
+**Two easily confused properties:**
 
-- `networks.<tên>.external: true` nghĩa là network được quản lý **bên ngoài** vòng đời project. Compose sẽ tìm network đã tồn tại; nếu không có thì báo lỗi thay vì tự tạo.
-- `ports` là ánh xạ cổng ra host, **không phải** cơ chế nối hai service vào cùng network. Database không cần công bố port lên host để API có thể dùng `db:5432`.
+- `networks.<name>.external: true` means the network is managed **outside** the project lifecycle. Compose looks for an existing network; if absent, it fails with an error instead of creating one.
+- `ports` maps ports to the host; it is **not** a mechanism for connecting two services onto the same network. A database does not need to publish a port to the host for an API to use `db:5432`.
 
-Trong stack thật, nên giới hạn số service ở mạng chứa database và công bố ra host chỉ các cổng thực sự cần thiết.
+In a real stack, limit the number of services on the network containing the database and publish to the host only the ports truly needed.
 
-## 4. `volumes`: giữ dữ liệu ngoài vòng đời container
+## 4. `volumes`: Keeping Data Outside the Container Lifecycle
 
-Container có lớp filesystem ghi được, nhưng lớp đó có thể mất khi container bị xóa hoặc tạo lại. **Named volume** là tài nguyên lưu trữ được Docker quản lý, có vòng đời độc lập với container nên thích hợp cho cơ sở dữ liệu, hàng đợi có lưu trữ hoặc dữ liệu cần tồn tại qua những lần cập nhật.
+A container has a writable filesystem layer, but that layer can be lost when the container is deleted or recreated. A **named volume** is a storage resource managed by Docker with a lifecycle independent of containers, making it suitable for databases, persistent queues, or data that must survive updates.
 
 ```yaml
 services:
@@ -190,40 +190,40 @@ volumes:
   db_data:
 ```
 
-Ở đây:
+Here:
 
-- `volumes.db_data` khai báo **named volume** trong phạm vi ứng dụng.
-- `services.db.volumes` gắn volume đó vào `/var/lib/postgresql/data` trong container PostgreSQL.
-- Docker lưu dữ liệu trong volume dù container `db` bị thay thế.
-- `docker compose down` mặc định xóa container và network của project nhưng **giữ named volume**. `docker compose down -v` có thể xóa cả named volume do Compose quản lý và dữ liệu bên trong: chỉ dùng khi chủ động muốn xóa dữ liệu.
+- `volumes.db_data` declares a **named volume** at the application scope.
+- `services.db.volumes` mounts that volume at `/var/lib/postgresql/data` inside the PostgreSQL container.
+- Docker persists data in the volume even if the `db` container is replaced.
+- `docker compose down` removes project containers and networks by default while **preserving named volumes**. `docker compose down -v` can remove named volumes managed by Compose along with the data inside: only use it when intentionally deleting data.
 
-Mật khẩu trong ví dụ nhỏ ở phần này chỉ là giá trị minh họa để thấy cấu trúc; với stack thực hành đầy đủ, mật khẩu sẽ được chuyển sang `secrets`.
+The password in this small example is only an illustrative value to show structure; in the full lab, the password is moved to `secrets`.
 
-### 4.1. Named volume khác bind mount như thế nào?
+### 4.1. How Does a Named Volume Differ from a Bind Mount?
 
-| Loại mount | Cú pháp service ví dụ | Ai chọn nơi lưu? | Phù hợp với |
+| Mount type | Example service syntax | Who chooses the storage location? | Best suited for |
 | --- | --- | --- | --- |
-| **Named volume** | `db_data:/var/lib/postgresql/data` | Docker/volume driver | Dữ liệu PostgreSQL, Redis, artifacts cần bền vững. |
-| **Bind mount** | `./src:/app` | Người vận hành chọn đường dẫn host | Đồng bộ source code, tệp cấu hình phát triển, log cần xem từ host. |
-| **Anonymous volume** | `/var/lib/postgresql/data` | Docker tự cấp tên không ổn định theo project | Dữ liệu tạm của container; khó tái sử dụng chính xác khi tạo lại. |
+| **Named volume** | `db_data:/var/lib/postgresql/data` | Docker/volume driver | PostgreSQL, Redis data, artifacts requiring persistence. |
+| **Bind mount** | `./src:/app` | Operator chooses host path | Syncing source code, development config files, logs viewed from the host. |
+| **Anonymous volume** | `/var/lib/postgresql/data` | Docker assigns an unstable project-scoped name | Temporary container data; hard to reuse reliably upon recreation. |
 
-Bind mount dùng đường dẫn host do Docker daemon có thể truy cập; nếu dùng Docker Desktop hoặc remote Docker context, vị trí dữ liệu và cơ chế chia sẻ file khác với Linux Engine chạy trực tiếp. Bind mount không cần khai báo trong khối `volumes` cấp cao nhất.
+Bind mounts use host paths accessible to the Docker daemon; when using Docker Desktop or a remote Docker context, data location and file-sharing mechanics differ from a Linux Engine running directly. Bind mounts do not need to be declared in the top-level `volumes` block.
 
-### 4.2. Vòng đời dữ liệu và chia sẻ volume
+### 4.2. Data Lifecycle and Volume Sharing
 
-- Named volume có thể được nhiều service khai báo dùng chung, nhưng **quyền truy cập đồng thời còn phụ thuộc ứng dụng và filesystem**; không gắn cùng một thư mục database cho hai PostgreSQL server độc lập rồi kỳ vọng an toàn.
-- Tên thực tế của volume thường có tiền tố project, ví dụ `myproject_db_data`, trừ khi bạn cấu hình `name` riêng hoặc `external`.
-- `external: true` với volume yêu cầu volume tồn tại trước và Compose không quản lý việc xóa tài nguyên đó.
-- Named volume **không phải bản sao lưu**. Cần backup và quy trình khôi phục riêng khi dữ liệu quan trọng.
-- Việc thay nội dung một tệp secret hoặc biến `POSTGRES_PASSWORD` **không tự động đổi mật khẩu của database đã khởi tạo trong volume**: ảnh hưởng của biến khởi tạo chỉ được áp dụng khi thư mục dữ liệu còn trống.
+- A named volume can be declared as shared by multiple services, but **concurrent access depends on the application and filesystem**; do not attach the same database directory to two independent PostgreSQL servers and expect it to be safe.
+- The actual volume name usually carries a project prefix, e.g., `myproject_db_data`, unless you configure a custom `name` or `external`.
+- `external: true` on a volume requires the volume to exist beforehand, and Compose does not manage deleting that resource.
+- A named volume **is not a backup**. Separate backup and restore procedures are needed for critical data.
+- Changing the contents of a secret file or the `POSTGRES_PASSWORD` variable **does not automatically change the password of a database already initialized in the volume**: initialization variables take effect only when the data directory is empty.
 
-Tham khảo [Volumes top-level element](https://docs.docker.com/reference/compose-file/volumes/) và [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/).
+See [Volumes top-level element](https://docs.docker.com/reference/compose-file/volumes/) and [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/).
 
-## 5. `configs`: phân phối cấu hình không nhạy cảm
+## 5. `configs`: Distributing Non-Sensitive Configuration
 
-`configs` tạo hoặc tham chiếu nội dung cấu hình để mount thành **file** bên trong container. Bạn có thể sửa cấu hình vận hành mà không phải đóng gói file vào image mới.
+`configs` creates or references configuration content to mount as a **file** inside a container. You can update operational configuration without repackaging files into a new image.
 
-Ví dụ ứng dụng cần file `/etc/myapp/app.toml`:
+For example, an application needs `/etc/myapp/app.toml`:
 
 ```yaml
 services:
@@ -238,14 +238,14 @@ configs:
     file: ./config/app.toml
 ```
 
-**Hai vị trí có vai trò khác nhau:**
+**Two locations have distinct roles:**
 
-1. `configs.app_settings.file` xác định nguồn dữ liệu là tệp `./config/app.toml` cạnh thư mục project.
-2. `services.app.configs` **cấp riêng** config cho `app`; `target` là đường dẫn file bên trong container.
+1. `configs.app_settings.file` identifies the data source as `./config/app.toml` relative to the project directory.
+2. `services.app.configs` **specifically grants** the config to `app`; `target` is the file path inside the container.
 
-Nếu một service khác cũng cần config, phải thêm mục `configs` trong service đó. Chỉ khai báo khối `configs` cấp cao nhất không khiến tất cả container nhận tệp.
+If another service also needs the config, you must add a `configs` entry to that service. Declaring the top-level `configs` block alone does not give every container the file.
 
-### 5.1. Cú pháp ngắn và dài
+### 5.1. Short and Long Syntax
 
 ```yaml
 services:
@@ -255,19 +255,19 @@ services:
       - app_settings
 ```
 
-Ở dạng ngắn, trên **Linux containers**, config mặc định được mount tại `/app_settings`. Nếu ứng dụng yêu cầu tên file hoặc đường dẫn khác, dùng dạng dài `source` / `target`.
+In short syntax, on **Linux containers**, the config is mounted at `/app_settings` by default. If the application expects a different filename or path, use the long syntax with `source` / `target`.
 
-Configs thường được cung cấp dưới dạng file **chỉ đọc**. Trong Compose, nguồn config có thể đến từ `file`, `environment`, `content` hoặc `external` theo khả năng của bản Compose/nền tảng. Với nguồn `file`, một số chi tiết quyền `uid`, `gid`, `mode` không được Docker Compose thực thi đầy đủ vì cơ chế bind mount; đừng dựa vào chúng để kiểm soát bí mật.
+Configs are typically provided as **read-only** files. In Compose, a config source can come from `file`, `environment`, `content`, or `external` depending on Compose/platform capabilities. With a `file` source, certain permission details like `uid`, `gid`, and `mode` are not fully enforced by Docker Compose due to bind mount mechanics; do not rely on them to protect secrets.
 
-**Chọn configs khi** dữ liệu chỉ là cấu hình không nhạy cảm: quy tắc reverse proxy Nginx, thông số logging, tệp cấu hình ứng dụng, thông điệp hiển thị. Không dùng `configs` để phát tán mật khẩu vì mục đích của nó không phải bảo vệ bí mật.
+**Choose `configs` when** the data is strictly non-sensitive configuration: Nginx reverse proxy rules, logging parameters, application config files, display messages. Do not use `configs` to distribute passwords because its purpose is not secret protection.
 
-Khi thay đổi nội dung nguồn, ứng dụng có thể cần reload hoặc restart để đọc lại; Compose không đảm bảo tiến trình ứng dụng tự nhận nội dung mới.
+When the source content changes, the application may need a reload or restart to re-read it; Compose does not guarantee the application process automatically picks up new content.
 
-Tham khảo [Configs top-level element](https://docs.docker.com/reference/compose-file/configs/).
+See [Configs top-level element](https://docs.docker.com/reference/compose-file/configs/).
 
-## 6. `secrets`: cấp dữ liệu nhạy cảm theo từng service
+## 6. `secrets`: Providing Sensitive Data per Service
 
-Secret chứa giá trị cần hạn chế lộ ra ngoài, chẳng hạn mật khẩu database, khóa API hoặc chứng chỉ riêng. Compose cho phép khai báo secret tại cấp cao nhất rồi **chỉ cấp** cho các service cần dùng.
+A secret holds values whose exposure must be restricted, such as database passwords, API keys, or private certificates. Compose lets you declare secrets at the top level and **grant them only** to services that need them.
 
 ```yaml
 services:
@@ -285,46 +285,46 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Trong **Linux container**, Compose mount secret thành một file, mặc định ở đường dẫn `/run/secrets/<tên_secret>`. Ví dụ PostgreSQL Official Image hỗ trợ biến `POSTGRES_PASSWORD_FILE`, nên giá trị biến chỉ là **đường dẫn file**, không chứa mật khẩu.
+In a **Linux container**, Compose mounts a secret as a file, defaulting to `/run/secrets/<secret_name>`. For instance, the PostgreSQL Official Image supports the `POSTGRES_PASSWORD_FILE` variable, so the variable value is only the **file path**, not the password itself.
 
-**Không phải ứng dụng nào cũng hỗ trợ quy ước `_FILE`.** Nếu ứng dụng tự viết, code phải đọc nội dung file secret từ đúng đường dẫn; Docker Compose không tự biến secret thành biến môi trường mang giá trị bí mật.
+**Not every application supports the `_FILE` convention.** For custom-written applications, your code must read the secret file's contents from the exact path; Docker Compose does not automatically turn a secret into an environment variable carrying the secret value.
 
-Nguồn secret phổ biến:
+Common secret sources:
 
-- `file: ./secrets/db_password.txt`: đọc nội dung từ file trên máy thực thi Compose.
-- `environment: DB_PASSWORD`: đọc từ biến môi trường phía chạy Compose; đây là tính năng Docker Compose, không tương đương hỗ trợ của `docker stack deploy`.
-- `external: true`: tham chiếu tài nguyên secret do hệ thống bên ngoài quản lý, nếu backend tương ứng hỗ trợ.
+- `file: ./secrets/db_password.txt`: reads content from a file on the machine executing Compose.
+- `environment: DB_PASSWORD`: reads from an environment variable on the Compose runner; this is a Docker Compose feature, not equivalent to `docker stack deploy` support.
+- `external: true`: references a secret resource managed by an external system, if supported by the corresponding backend.
 
-### 6.1. Phân biệt `configs`, `secrets` và `environment`
+### 6.1. Distinguishing `configs`, `secrets`, and `environment`
 
-| Cơ chế | Dữ liệu đi vào container như thế nào? | Có phù hợp cho mật khẩu? |
+| Mechanism | How does data enter the container? | Suitable for passwords? |
 | --- | --- | --- |
-| `environment` | Biến môi trường của tiến trình. | Hạn chế dùng cho bí mật vì có thể bị đọc hoặc vô tình ghi ra log/debug. |
-| `configs` | File cấu hình được mount cho service. | Không; nên dùng cho dữ liệu không nhạy cảm. |
-| `secrets` | File secret được mount cho service được cấp quyền. | Có; kiểm soát nơi lưu nguồn và quyền truy cập trên host. |
+| `environment` | Process environment variables. | Avoid for secrets because they can be inspected or accidentally written to logs/debug output. |
+| `configs` | Configuration file mounted for the service. | No; should be used for non-sensitive data. |
+| `secrets` | Secret file mounted for authorized services. | Yes; control where the source is stored and host access permissions. |
 
-**Giới hạn cần hiểu đúng:**
+**Limitations to understand accurately:**
 
-- Docker Compose chạy trên Docker Engine thông thường không biến file secret thành kho bí mật mã hóa, có cơ chế xoay vòng khóa và kiểm soát tập trung. Với nguồn `file`, nguồn vẫn tồn tại trên filesystem host và Compose sử dụng cơ chế file mount.
-- Người có quyền quản trị host hoặc Docker daemon có thể có khả năng truy cập dữ liệu nhạy cảm. Phân quyền sử dụng Docker và nơi lưu file nguồn vẫn quan trọng.
-- Nguồn secret không nên commit lên Git. Đưa đường dẫn phù hợp vào `.gitignore`, hạn chế quyền đọc file, cung cấp file qua CI secret store hoặc hệ thống quản lý bí mật của tổ chức.
-- Docker Docs hiện mô tả **Compose secrets cho Linux containers**, do Windows containers không hỗ trợ kiểu bind mount tệp đơn lẻ dùng để cung cấp secret. Kiểm tra container OS trước khi dựa vào ví dụ này.
-- Không hiển thị nội dung secret bằng `cat` trong terminal được ghi lại hoặc log CI. Khi xác minh chỉ kiểm tra file tồn tại và ứng dụng xác thực thành công.
+- Docker Compose running on a standard Docker Engine does not turn a secret file into an encrypted secret vault with key rotation and centralized access control. With a `file` source, the source still resides on the host filesystem and Compose uses file mounts.
+- Anyone with administrative privileges on the host or Docker daemon can potentially access sensitive data. Controlling Docker access and source file storage remains important.
+- Secret sources should never be committed to Git. Add the appropriate paths to `.gitignore`, restrict file read permissions, and supply files via a CI secret store or organizational secret management system.
+- Docker Docs currently describes **Compose secrets for Linux containers**, because Windows containers do not support single-file bind mounts used to provide secrets. Verify the container OS before relying on this example.
+- Do not display secret contents with `cat` in recorded terminals or CI logs. When verifying, only check that the file exists and that the application authenticates successfully.
 
-Tham khảo [Secrets top-level element](https://docs.docker.com/reference/compose-file/secrets/) và [Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/).
+See [Secrets top-level element](https://docs.docker.com/reference/compose-file/secrets/) and [Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/).
 
-## 7. Thực hành: một `compose.yaml` sử dụng đủ năm khối
+## 7. Lab: A `compose.yaml` Using All Five Blocks
 
-Bài thực hành dùng hai service để minh họa cấu trúc:
+This lab uses two services to illustrate the structure:
 
-- **`web`**: Nginx phục vụ trang đơn giản, cấu hình lấy từ `configs`, xuất bản cổng 8080 lên loopback của host.
-- **`db`**: PostgreSQL dùng một named volume để giữ database và một secret chứa mật khẩu khởi tạo. Database chỉ được nối vào network nội bộ, không xuất bản cổng ra host.
+- **`web`**: Nginx serving a simple page, configuration pulled from `configs`, port 8080 published on the host loopback interface.
+- **`db`**: PostgreSQL using a named volume to persist the database and a secret containing the initialization password. The database is attached only to an internal network and does not publish any port to the host.
 
-Nginx trong ví dụ chỉ trả nội dung tĩnh, **không truy vấn PostgreSQL**. Việc cùng tham gia `backend` minh họa khả năng kết nối sẵn có để thay `web` bằng API thực trong bài tiếp theo. `depends_on` được dùng để minh họa điều kiện chờ healthcheck của database.
+Nginx in this example only returns static content and **does not query PostgreSQL**. Having both join `backend` illustrates the built-in connectivity ready for replacing `web` with a real API in the next lesson. `depends_on` is used to demonstrate waiting on the database's healthcheck condition.
 
-### 7.1. Chuẩn bị cấu trúc thư mục
+### 7.1. Prepare the Directory Structure
 
-Tạo thư mục thực hành, ví dụ `compose-five-blocks`:
+Create a lab directory, e.g., `compose-five-blocks`:
 
 ```text
 compose-five-blocks/
@@ -335,7 +335,7 @@ compose-five-blocks/
     └── db_password.txt
 ```
 
-**Tệp `nginx/default.conf`:**
+**File `nginx/default.conf`:**
 
 ```nginx
 server {
@@ -349,7 +349,7 @@ server {
 }
 ```
 
-**Tệp `secrets/db_password.txt`:** tạo bằng trình soạn thảo trên máy, ghi một mật khẩu chỉ dùng cho môi trường học tập (ví dụ tạo bằng bộ sinh mật khẩu của hệ điều hành); không đưa mật khẩu thật lên Git hoặc vào bài nộp. Đảm bảo file không rỗng và không ghi lại giá trị trong log. Trên Linux/macOS, có thể sinh file thử bằng OpenSSL nếu có:
+**File `secrets/db_password.txt`:** create it with a local editor, writing a password used solely for learning (e.g., generated by your OS password generator); do not push real passwords to Git or submit them in assignments. Ensure the file is non-empty and never print the value in logs. On Linux/macOS, you can generate a sample file with OpenSSL if available:
 
 ```bash
 mkdir -p nginx secrets
@@ -357,9 +357,9 @@ openssl rand -hex 24 > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Các lệnh này chỉ tạo secret; **phải tạo nội dung `nginx/default.conf` riêng** như ở trên. Trên Windows/PowerShell, dùng cách tạo file phù hợp với hệ điều hành và tránh tự sao chép nguyên lệnh Bash.
+These commands only create the secret; **you must create `nginx/default.conf` separately** as shown above. On Windows/PowerShell, use a file creation method suited to your OS instead of copying Bash commands verbatim.
 
-### 7.2. Tạo tệp `compose.yaml`
+### 7.2. Create the `compose.yaml` File
 
 ```yaml
 services:
@@ -413,27 +413,27 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Đây là tệp Compose hoàn chỉnh dùng Docker Engine chạy **Linux containers**, Compose plugin hỗ trợ `configs`/`secrets` và khả năng tải các image đã chọn. Nếu đã có dịch vụ khác dùng port `8080` trên host, đổi số cổng bên trái trong `ports`.
+This is a complete Compose file using a Docker Engine running **Linux containers**, a Compose plugin supporting `configs`/`secrets`, and the ability to pull the chosen images. If another service is already using port `8080` on the host, change the left-hand port number in `ports`.
 
-### 7.3. Đọc từng dòng theo tài nguyên
+### 7.3. Reading Line by Line by Resource
 
-| Nơi khai báo | Ý nghĩa trong stack |
+| Declaration location | Meaning in the stack |
 | --- | --- |
-| `services.web` | Chạy Nginx và map `127.0.0.1:8080` của host đến cổng 80 container. |
-| `services.db` | Chạy PostgreSQL; không có `ports` nên không mở port database ra host. |
-| `networks.frontend` | Network dành cho lớp truy cập web. |
-| `networks.backend.internal: true` | Network backend cô lập bên ngoài; `web` và `db` cùng tham gia để có thể liên lạc nội bộ. |
-| `volumes.db_data` và `services.db.volumes` | Giữ dữ liệu PostgreSQL tại `/var/lib/postgresql/data` khi tạo lại container. |
-| `configs.nginx_config` và `services.web.configs` | Gắn file cấu hình Nginx từ host vào đúng đường dẫn Nginx đọc. |
-| `secrets.db_password` và `services.db.secrets` | Chỉ service `db` được mount secret ở `/run/secrets/db_password`. |
-| `db.healthcheck` | Gọi `pg_isready` trong container để kiểm tra PostgreSQL. |
-| `web.depends_on.db.condition` | Chờ `db` healthy mới khởi tạo `web`. |
+| `services.web` | Runs Nginx and maps host `127.0.0.1:8080` to container port 80. |
+| `services.db` | Runs PostgreSQL; has no `ports`, so the database port is not exposed to the host. |
+| `networks.frontend` | Network for the web access tier. |
+| `networks.backend.internal: true` | Externally isolated backend network; `web` and `db` both join so they can communicate internally. |
+| `volumes.db_data` and `services.db.volumes` | Preserves PostgreSQL data at `/var/lib/postgresql/data` across container recreations. |
+| `configs.nginx_config` and `services.web.configs` | Mounts the Nginx config file from the host to the exact path Nginx reads. |
+| `secrets.db_password` and `services.db.secrets` | Only service `db` gets the secret mounted at `/run/secrets/db_password`. |
+| `db.healthcheck` | Invokes `pg_isready` inside the container to check PostgreSQL. |
+| `web.depends_on.db.condition` | Waits for `db` to be healthy before creating `web`. |
 
-**Điểm cần quan sát:** secret `db_password` dù có khai báo cấp cao nhất vẫn **không được mount vào `web`**, vì `web` không liệt kê nó trong `services.web.secrets`. Tương tự, named volume chỉ được gắn cho `db`, không gắn cho `web`.
+**Key observation:** even though secret `db_password` is declared at the top level, it is **not mounted into `web`**, because `web` does not list it in `services.web.secrets`. Similarly, the named volume is attached only to `db`, not `web`.
 
-### 7.4. Kiểm tra cú pháp và cấu hình trước khi khởi chạy
+### 7.4. Check Syntax and Configuration Before Starting
 
-Trong thư mục chứa `compose.yaml`, chạy:
+Inside the directory containing `compose.yaml`, run:
 
 ```bash
 docker compose version
@@ -441,41 +441,41 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng:
+Expected output:
 
-- `docker compose version` in phiên bản Compose plugin.
-- `docker compose config --quiet` thoát thành công, không cần in toàn bộ cấu hình đã nội suy.
-- `docker compose config --services` liệt kê `web` và `db`.
+- `docker compose version` prints the Compose plugin version.
+- `docker compose config --quiet` exits cleanly without printing the entire interpolated configuration.
+- `docker compose config --services` lists `web` and `db`.
 
-Nếu file `nginx/default.conf` hoặc `secrets/db_password.txt` chưa được tạo ở đường dẫn phù hợp, hãy hoàn tất bước 7.1 trước khi kết luận cấu hình đã sẵn sàng.
+If `nginx/default.conf` or `secrets/db_password.txt` has not been created at the proper paths yet, complete step 7.1 before concluding the configuration is ready.
 
-**Phạm vi của `config`:** lệnh xác minh cấu trúc Compose và cách đọc các trường; nó **không** chứng minh Nginx có thể đọc config, PostgreSQL có thể truy cập secret hay volume đủ quyền ghi. Những việc đó cần kiểm tra runtime.
+**Scope of `config`:** this command verifies Compose structure and how fields are parsed; it **does not** prove Nginx can read the config, PostgreSQL can access the secret, or the volume has write permissions. Those must be verified at runtime.
 
-### 7.5. Khởi động và xác minh runtime
+### 7.5. Start and Verify at Runtime
 
-Khi Docker Engine đã hoạt động và có thể tải image:
+When Docker Engine is running and can pull images:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Mở trình duyệt ở `http://127.0.0.1:8080`. Nếu Nginx được cấu hình đúng, bạn sẽ thấy dòng `Docker Compose demo is ready`.
+Open a browser at `http://127.0.0.1:8080`. If Nginx is configured properly, you will see `Docker Compose demo is ready`.
 
-Kiểm tra file config đã cấp cho Nginx:
+Verify the config file supplied to Nginx:
 
 ```bash
 docker compose exec web nginx -t
 ```
 
-Kiểm tra PostgreSQL và secret **không in giá trị mật khẩu**:
+Verify PostgreSQL and the secret **without printing the password value**:
 
 ```bash
 docker compose exec db pg_isready -U demo -d demo
 docker compose exec db sh -c 'test -s /run/secrets/db_password && echo "secret file present"'
 ```
 
-Nếu cần xem sự cố:
+If you need to inspect issues:
 
 ```bash
 docker compose logs web
@@ -483,45 +483,45 @@ docker compose logs db
 docker compose ps -a
 ```
 
-Thường gặp các nguyên nhân: thiếu file nguồn, sai đường dẫn `target`, lỗi cú pháp Nginx, cổng host đã bị chiếm, Docker Engine chưa chạy, thiếu quyền file secret hoặc PostgreSQL cần thời gian khởi tạo.
+Common causes include: missing source files, wrong `target` path, Nginx syntax errors, host port already in use, Docker Engine not running, secret file permissions missing, or PostgreSQL needing time to initialize.
 
-### 7.6. Chứng minh named volume giữ dữ liệu sau `down`
+### 7.6. Prove That the Named Volume Preserves Data After `down`
 
-Khi database đã healthy, tạo một bảng thử và ghi một hàng:
+Once the database is healthy, create a test table and insert a row:
 
 ```bash
 docker compose exec db psql -U demo -d demo -c 'CREATE TABLE IF NOT EXISTS lesson_marker (id integer PRIMARY KEY);'
 docker compose exec db psql -U demo -d demo -c 'INSERT INTO lesson_marker (id) VALUES (1) ON CONFLICT DO NOTHING;'
 ```
 
-Dừng và xóa container cùng network của project, **giữ volume**:
+Stop and remove the project's containers and networks while **keeping the volume**:
 
 ```bash
 docker compose down
 ```
 
-Khởi động lại rồi kiểm tra dữ liệu:
+Start again and check the data:
 
 ```bash
 docker compose up -d
 docker compose exec db psql -U demo -d demo -c 'SELECT * FROM lesson_marker;'
 ```
 
-Kết quả mong đợi có hàng `id = 1`. Dữ liệu còn vì thư mục PostgreSQL được mount vào named volume, không nằm chỉ ở lớp filesystem của container cũ.
+The expected result includes the row `id = 1`. The data remains because the PostgreSQL directory is mounted to a named volume, rather than residing solely on the old container's filesystem layer.
 
-Khi kết thúc bài, dừng stack:
+When finished with the lesson, stop the stack:
 
 ```bash
 docker compose down
 ```
 
-Không dùng `docker compose down -v` nếu bạn muốn giữ lại dữ liệu để thực hành tiếp. Nếu muốn xóa sạch **dữ liệu học tập** trong volume, phải xác nhận đúng project và tài nguyên trước khi chủ động xóa.
+Do not use `docker compose down -v` if you want to keep the data for further practice. If you want to wipe **learning data** in the volume, verify the exact project and resource before intentionally deleting it.
 
-## 8. Các lỗi cấu trúc thường gặp và cách sửa
+## 8. Common Structural Mistakes and Fixes
 
-### 8.1. Khai báo tài nguyên nhưng quên gắn vào service
+### 8.1. Declaring a Resource but Forgetting to Attach It to a Service
 
-**Sai kỳ vọng:**
+**Wrong expectation:**
 
 ```yaml
 services:
@@ -533,9 +533,9 @@ secrets:
     file: ./secrets/token.txt
 ```
 
-Secret đã được khai báo, nhưng `api` không có `secrets: [api_token]` nên không được cấp file secret. Nguyên tắc tương tự áp dụng với configs, volumes và custom networks.
+The secret is declared, but `api` does not have `secrets: [api_token]`, so it does not receive the secret file. The same principle applies to configs, volumes, and custom networks.
 
-### 8.2. Nhầm named volume với đường dẫn thư mục host
+### 8.2. Confusing a Named Volume with a Host Directory Path
 
 ```yaml
 services:
@@ -543,63 +543,63 @@ services:
     image: example/app
     volumes:
       - app_data:/data       # named volume
-      - ./src:/app           # bind mount từ thư mục host
+      - ./src:/app           # bind mount from host directory
 
 volumes:
   app_data:
 ```
 
-Không khai báo `./src` ở khối `volumes` cấp cao nhất. Đường dẫn `./src` có ý nghĩa gắn thư mục host; tên `app_data` mang ý nghĩa tài nguyên volume do Docker quản lý.
+Do not declare `./src` in the top-level `volumes` block. The path `./src` means mounting a host directory; the name `app_data` denotes a volume resource managed by Docker.
 
-### 8.3. Không có network chung nhưng vẫn kết nối theo tên
+### 8.3. Connecting by Name Without a Shared Network
 
-Nếu `web` chỉ ở `frontend` và `db` chỉ ở `backend`, việc `web` gọi `db:5432` sẽ không hoạt động trên các mạng riêng biệt ấy. Cấp cho service trung gian (ví dụ `api`) quyền tham gia cả hai mạng, hoặc điều chỉnh thiết kế. Đừng mở port database lên host chỉ để che lỗi kết nối mạng nội bộ.
+If `web` is only on `frontend` and `db` is only on `backend`, calling `db:5432` from `web` will not work across those separate networks. Grant an intermediate service (such as `api`) membership in both networks, or adjust your design. Do not expose the database port on the host just to mask an internal networking misconfiguration.
 
-### 8.4. Dùng `configs` hoặc `environment` cho mật khẩu thật
+### 8.4. Using `configs` or `environment` for Real Passwords
 
-Config thường dễ đọc đối với tiến trình được gắn. Biến môi trường có thể hiện trong cấu hình hoặc log. Nếu ứng dụng hỗ trợ đọc file, dùng `secrets` và kiểm soát nguồn secret. Nếu ứng dụng chỉ nhận biến môi trường, đánh giá riêng cách cung cấp và giới hạn truy cập thay vì nghĩ đổi tên biến thành `SECRET_*` là đủ an toàn.
+Configs are generally readable by the attached process. Environment variables can appear in configuration dumps or logs. If the application supports reading files, use `secrets` and control the secret source. If the application only accepts environment variables, evaluate how they are supplied and restrict access separately rather than assuming renaming a variable to `SECRET_*` makes it safe enough.
 
-### 8.5. Đổi mật khẩu nguồn nhưng database vẫn dùng mật khẩu cũ
+### 8.5. Changing the Source Password While the Database Still Uses the Old Password
 
-Nếu PostgreSQL đã khởi tạo dữ liệu trong `db_data`, thay file `secrets/db_password.txt` **không tự cập nhật** user/password đã lưu trong database. Cần quy trình đổi mật khẩu SQL phù hợp; không xóa volume để sửa lỗi vì sẽ mất dữ liệu.
+If PostgreSQL has already initialized data in `db_data`, replacing `secrets/db_password.txt` **does not automatically update** the user/password stored inside the database. An appropriate SQL password-change procedure is required; do not delete the volume to fix this error because you will lose data.
 
-### 8.6. Nhầm `depends_on` với khả năng tự phục hồi ứng dụng
+### 8.6. Confusing `depends_on` with Application Resilience
 
-`depends_on: [db]` chỉ đảm bảo thứ tự khởi động phụ thuộc, không đợi database sẵn sàng. `condition: service_healthy` thêm điều kiện readiness ban đầu, nhưng ứng dụng vẫn cần xử lý retry nếu database mất kết nối sau khi đã khởi động.
+`depends_on: [db]` only enforces dependency startup order; it does not wait for the database to be ready. `condition: service_healthy` adds an initial readiness condition, yet applications still need retry handling if the database disconnects after startup.
 
-### 8.7. Lạm dụng `external: true`
+### 8.7. Overusing `external: true`
 
-`external: true` cho network hoặc volume nghĩa là tài nguyên phải tồn tại trước do hệ thống khác quản lý; Compose sẽ không tự tạo nếu thiếu. Chỉ dùng khi nhiều project hoặc hệ thống cần chung tài nguyên với vòng đời độc lập. Với dự án nhỏ, khai báo network/volume bình thường thường dễ tái tạo hơn.
+`external: true` on a network or volume means the resource must already exist and be managed by another system; Compose will not create it if missing. Only use it when multiple projects or systems need to share a resource with an independent lifecycle. For small projects, declaring normal networks/volumes is usually easier to reproduce.
 
-## 9. Cách đánh giá một thiết kế Compose mới
+## 9. How to Evaluate a New Compose Design
 
-Khi xem cấu hình một stack khác, hãy lần lượt hỏi:
+When reviewing another stack's configuration, ask in order:
 
-1. **Services:** có những tiến trình nào? Service nào công bố cổng ra host? Có healthcheck cho dependency quan trọng không?
-2. **Networks:** ai cần nói chuyện với ai? Những service nào không nên có network chung? Backend có cần network nội bộ không?
-3. **Volumes:** dữ liệu nào cần bền vững? Có backup/restore chưa? Thao tác `down -v` có làm mất dữ liệu cần giữ không?
-4. **Configs:** service cần file cấu hình nào? Nguồn file nằm ở đâu và được mount đúng `target` không?
-5. **Secrets:** giá trị nhạy cảm được tạo, cấp quyền và đọc thế nào? Service nào thực sự cần nhận? Source secret có được bảo vệ ngoài Git không?
+1. **Services:** what processes exist? Which services publish ports to the host? Are there healthchecks for critical dependencies?
+2. **Networks:** who needs to talk to whom? Which services should not share a network? Does the backend need an internal network?
+3. **Volumes:** which data needs persistence? Are backup/restore procedures in place? Would `down -v` destroy data that must be kept?
+4. **Configs:** which configuration files do services need? Where are the source files located and are they mounted at the right `target`?
+5. **Secrets:** how are sensitive values generated, granted, and read? Which services genuinely need them? Are secret sources kept out of Git?
 
-### Bài tập tự đánh giá
+### Self-Assessment Exercise
 
-Một nhóm có API, PostgreSQL, Redis và reverse proxy. API phải dùng PostgreSQL và Redis; proxy chỉ cần nói chuyện với API. Hãy vẽ hoặc viết lại các khối Compose để:
+A team has an API, PostgreSQL, Redis, and a reverse proxy. The API must use PostgreSQL and Redis; the proxy only needs to talk to the API. Sketch or rewrite the Compose blocks so that:
 
-- Proxy ở network `frontend`, API ở cả `frontend` và `backend`, database/Redis chỉ ở `backend`.
-- PostgreSQL có named volume cho dữ liệu, có healthcheck và API chờ trạng thái healthy lúc khởi động.
-- Reverse proxy nhận file config, PostgreSQL nhận secret mật khẩu; không cấp secret đó cho proxy.
-- API có biến môi trường thông thường (ví dụ `LOG_LEVEL`) và kết nối database qua tên service `db`, không dùng IP hardcode.
-- Có thể chạy `docker compose config --quiet` trước khi `up` và kiểm tra riêng dữ liệu còn lại sau `down`.
+- The proxy is on the `frontend` network, the API is on both `frontend` and `backend`, and the database/Redis are only on `backend`.
+- PostgreSQL has a named volume for data, has a healthcheck, and the API waits for its healthy state at startup.
+- The reverse proxy receives a config file and PostgreSQL receives a password secret; do not grant that secret to the proxy.
+- The API has ordinary environment variables (e.g., `LOG_LEVEL`) and connects to the database via service name `db`, without hardcoded IPs.
+- You can run `docker compose config --quiet` before `up` and verify separately that data remains after `down`.
 
-**Tiêu chí đạt:** Bạn giải thích được **vì sao từng tài nguyên xuất hiện ở cấp cao nhất**, **service nào tham chiếu tài nguyên đó**, và **điều gì xảy ra khi service/container bị tạo lại**. Mỗi tài nguyên có trách nhiệm riêng, nên một khối không được dùng để thay thế tùy tiện khối khác.
+**Passing criteria:** You can explain **why each resource appears at the top level**, **which service references that resource**, and **what happens when a service/container is recreated**. Each resource has its own responsibility, so one block should not be arbitrarily substituted for another.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Compose file reference](https://docs.docker.com/reference/compose-file/) — cấu trúc chính thức của `compose.yaml`.
-- [Services top-level element](https://docs.docker.com/reference/compose-file/services/) — thuộc tính và vòng đời service.
-- [Networks top-level element](https://docs.docker.com/reference/compose-file/networks/) và [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — mạng mặc định, mạng tùy chỉnh, DNS và cách ly.
-- [Volumes top-level element](https://docs.docker.com/reference/compose-file/volumes/) — named volume, external và driver.
-- [Configs top-level element](https://docs.docker.com/reference/compose-file/configs/) — cung cấp file cấu hình cho service.
-- [Secrets top-level element](https://docs.docker.com/reference/compose-file/secrets/) và [Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — secret nguồn file/environment và gắn theo service.
-- [Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` và healthcheck.
-- [docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) và [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — kiểm tra cấu hình và quản lý vòng đời tài nguyên.
+- [Docker Compose file reference](https://docs.docker.com/reference/compose-file/) — official structure of `compose.yaml`.
+- [Services top-level element](https://docs.docker.com/reference/compose-file/services/) — service attributes and lifecycle.
+- [Networks top-level element](https://docs.docker.com/reference/compose-file/networks/) and [Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — default network, custom networks, DNS, and isolation.
+- [Volumes top-level element](https://docs.docker.com/reference/compose-file/volumes/) — named volumes, external volumes, and drivers.
+- [Configs top-level element](https://docs.docker.com/reference/compose-file/configs/) — providing configuration files to services.
+- [Secrets top-level element](https://docs.docker.com/reference/compose-file/secrets/) and [Manage secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — file/environment secret sources and per-service attachment.
+- [Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` and healthcheck.
+- [docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) and [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — validating configuration and managing resource lifecycles.

@@ -1,19 +1,19 @@
-# Thiết kế schema, version và thay đổi hợp đồng tương thích
+# Schema Design, Versioning, and Compatible Contract Changes
 
-> **Chương:** Thiết kế thông điệp  
-> **Phạm vi:** Hợp đồng của thông điệp trao đổi qua Apache ActiveMQ Classic hoặc ActiveMQ Artemis, tập trung vào JSON/JMS và chiến lược tiến hóa schema khi producer và consumer triển khai độc lập.  
-> **Mục tiêu:** Thiết kế event có cấu trúc, đặt phiên bản có ý nghĩa, phân biệt tương thích ngược và tương thích xuôi, thay đổi schema an toàn khi còn message cũ trong queue, kiểm tra hợp đồng tự động và thử nghiệm gửi/nhận sự kiện nhiều phiên bản trên Artemis.
+> **Chapter:** Message Design  
+> **Scope:** Message contracts exchanged over Apache ActiveMQ Classic or ActiveMQ Artemis, focusing on JSON/JMS and schema evolution strategies when producers and consumers deploy independently.  
+> **Goal:** Design structured events, assign meaningful versions, distinguish backward vs. forward compatibility, evolve schemas safely while older messages remain in queues, automate contract verification, and test multi-version publish/consume on Artemis.
 
-## 1. Tình huống: code mới gặp message cũ và ngược lại
+## 1. Scenario: new code meets old messages and vice versa
 
-Dịch vụ `Order Service` gửi `order.created` vào broker. Ban đầu consumer Billing chỉ biết các trường `orderId`, `totalMinor` và `currency`. Sau một thời gian, producer bổ sung `salesChannel` để phân tích nguồn đơn hàng.
+`Order Service` publishes `order.created` to the broker. Initially, the Billing consumer only knows the fields `orderId`, `totalMinor`, and `currency`. Over time, the producer adds `salesChannel` to analyze order sources.
 
-Hai tình huống xảy ra đồng thời:
+Two situations happen simultaneously:
 
-- **Producer mới → consumer cũ:** Billing chưa nâng cấp vẫn có thể nhận một event mới chứa trường `salesChannel`.
-- **Producer cũ/message tồn đọng → consumer mới:** Billing đã nâng cấp có thể nhận message được phát trước đó nhiều giờ hoặc được replay từ DLQ, **chưa có** `salesChannel`.
+- **New producer → old consumer:** an un-upgraded Billing instance can still receive a new event containing `salesChannel`.
+- **Old producer / queued backlog → new consumer:** an upgraded Billing instance can receive a message published hours earlier or replayed from a DLQ that **lacks** `salesChannel`.
 
-Nếu deserializer cũ từ chối trường lạ, tình huống đầu lỗi. Nếu consumer mới bắt buộc `salesChannel`, tình huống sau lỗi. Cả hai là **lỗi hợp đồng dữ liệu**; broker vẫn có thể kết nối, định tuyến và lưu message hoàn toàn bình thường.
+If the old deserializer rejects unknown fields, the first case fails. If the new consumer requires `salesChannel`, the second case fails. Both are **data contract failures**; the broker itself can still connect, route, and store messages completely normally.
 
 ```mermaid
 sequenceDiagram
@@ -24,17 +24,17 @@ sequenceDiagram
     participant C1 as Consumer v1.1
     P0->>B: event schema 1.0.0
     P1->>B: event schema 1.1.0 (+ salesChannel)
-    B-->>C1: message cũ 1.0.0 còn tồn
-    Note over C1: Phải hiểu thiếu salesChannel
-    B-->>C0: message mới 1.1.0
-    Note over C0: Phải chịu được trường mới
+    B-->>C1: old message 1.0.0 still in queue
+    Note over C1: Must tolerate missing salesChannel
+    B-->>C0: new message 1.1.0
+    Note over C0: Must tolerate new field
 ```
 
-**Kết luận thiết kế:** Schema của event là **hợp đồng giữa các phiên bản phần mềm**, độc lập với phiên bản Java, broker và tốc độ triển khai. Kiểm thử chỉ hai instance chạy cùng version là chưa đủ.
+**Design conclusion:** An event schema is a **contract across software versions**, independent of Java version, broker version, or deployment cadence. Testing only two instances running the exact same version is insufficient.
 
-## 2. Những thành phần cần có trong hợp đồng thông điệp
+## 2. Essential parts of a message contract
 
-Không nên chỉ gửi một đối tượng Java được serialize rồi hy vọng consumer dùng cùng class. Một event có thể gồm **envelope** ổn định và **payload** nghiệp vụ:
+Never just serialize a Java object and hope consumers share the same class. An event can consist of a stable **envelope** and a business **payload**:
 
 ```json
 {
@@ -50,27 +50,27 @@ Không nên chỉ gửi một đối tượng Java được serialize rồi hy v
 }
 ```
 
-| Trường | Hợp đồng cần quy định | Lý do |
+| Field | Contract requirement | Rationale |
 | --- | --- | --- |
-| `eventId` | ID ổn định, không đổi khi retry cùng sự kiện nghiệp vụ | Deduplication, tracing và đối soát |
-| `eventType` | Tên sự kiện có ý nghĩa bất biến, ví dụ `order.created` | Chọn handler/contract đúng |
-| `schemaVersion` | Phiên bản **hợp đồng payload/envelope**, không phải phiên bản broker | Reader xác định khả năng giải mã |
-| `occurredAt` | Thời điểm sự kiện xảy ra, UTC theo RFC 3339 | Replay, phân tích trễ; khác `JMSTimestamp` |
-| `data` | Trường nghiệp vụ có tên, kiểu, ý nghĩa và đơn vị tường minh | Tránh thay đổi ngầm làm hỏng consumer |
+| `eventId` | Stable ID, unchanged across retries of the same business event | Deduplication, tracing, and reconciliation |
+| `eventType` | Immutable meaningful event name, e.g., `order.created` | Selecting the right handler/contract |
+| `schemaVersion` | Version of the **payload/envelope contract**, not broker version | Allows readers to determine decoding capability |
+| `occurredAt` | Event occurrence timestamp, UTC per RFC 3339 | Replay, lag analysis; distinct from `JMSTimestamp` |
+| `data` | Business fields with explicit names, types, semantics, and units | Prevents silent changes from breaking consumers |
 
-**Các quy ước phải ghi trong contract**, không chỉ trong mã:
+**Conventions that must live in the contract**, not just in code:
 
-1. **Đơn vị:** `totalMinor=12999` với `currency=USD` là 129,99 USD; không tự hiểu là 12.999 USD. Tránh `double`/`float` biểu diễn số tiền; dùng số nguyên đơn vị nhỏ nhất hoặc decimal có quy ước rõ ràng.
-2. **Giá trị vắng mặt:** Trường không có (`absent`) và trường có giá trị JSON `null` không đương nhiên tương đương. Nếu `salesChannel` tùy chọn, quy định rõ absent/null được xử lý thế nào.
-3. **Danh tính:** `eventId` của sự kiện khác `orderId` của thực thể và khác `JMSMessageID` do provider cấp. Khi retry cùng event, giữ `eventId`; khi có sự kiện nghiệp vụ mới, cấp eventId mới.
-4. **Tính bất biến:** Event được đặt tên theo một sự kiện đã xảy ra. Đừng sửa lại ý nghĩa `order.created` thành “đơn hàng đã thanh toán”; đó là event khác.
-5. **Thứ tự:** Một payload có `occurredAt` không bảo đảm broker phát/consumer xử lý theo thứ tự thời gian; nếu cần thứ tự theo `orderId` phải thiết kế thêm ordering/partitioning và xử lý lặp.
+1. **Units:** `totalMinor=12999` with `currency=USD` means 129.99 USD, never 12,999 USD. Avoid `double`/`float` for monetary amounts; use integer minor units or an explicitly specified decimal convention.
+2. **Absent values:** an omitted (`absent`) field and JSON `null` are not automatically equivalent. If `salesChannel` is optional, state explicitly how absent vs. null should be handled.
+3. **Identity:** event `eventId` differs from entity `orderId` and provider-assigned `JMSMessageID`. When retrying the same event, keep `eventId`; when a new business event happens, mint a new `eventId`.
+4. **Immutability:** an event is named for something that occurred. Never repurpose `order.created` to mean "order paid"; that is a separate event.
+5. **Ordering:** having `occurredAt` in the payload does not guarantee the broker delivers or consumers process in chronological order; if per-`orderId` ordering is needed, design explicit ordering/partitioning and duplicate handling.
 
-**Giới hạn của broker:** ActiveMQ Classic và Artemis vận chuyển message, lưu queue/topic, ACK và giao dịch theo cấu hình; **không tự kiểm tra JSON body có đúng JSON Schema của doanh nghiệp**. Việc xác thực/enforce schema thuộc thư viện producer, consumer, gateway hay dịch vụ schema registry nếu bạn triển khai.
+**Broker boundary:** ActiveMQ Classic and Artemis transport messages, persist queues/topics, and handle ACKs and transactions per configuration; **they do not automatically validate JSON bodies against your business JSON Schema**. Enforcing/validating schemas belongs to producer libraries, consumers, gateways, or a schema registry service if deployed.
 
-## 3. Định nghĩa JSON Schema v1.0.0 có thể kiểm chứng
+## 3. Defining a verifiable JSON Schema v1.0.0
 
-Ta chọn **JSON Schema Draft 2020-12** cho `order.created`. Ví dụ sau là tài liệu hợp đồng của payload; không cần sửa broker khi cập nhật schema.
+We choose **JSON Schema Draft 2020-12** for `order.created`. The following serves as the payload contract artifact; no broker changes are required when updating schemas.
 
 ```json
 {
@@ -114,25 +114,25 @@ Ta chọn **JSON Schema Draft 2020-12** cho `order.created`. Ví dụ sau là t�
 }
 ```
 
-Các quyết định có chủ đích:
+Intentional design choices:
 
-- `required` liệt kê **những trường thật sự cần có**. `additionalProperties: true` ở cả envelope và `data` cho phép reader cũ chấp nhận thuộc tính mới khi chúng xuất hiện, nếu code cũng bỏ qua trường lạ.
-- `eventType` sử dụng `const` vì sự kiện này chỉ có một ý nghĩa. Thay `eventType` bằng tên mới cần handler/contract khác.
-- `schemaVersion` dùng biểu thức cho **major = 1** và cho phép minor/patch khác nhau. Nếu cố định `const: "1.0.0"` thì validator v1.0 sẽ **từ chối v1.1** chỉ vì số phiên bản, dù payload thay đổi theo hướng cộng thêm trường.
-- `format: "date-time"` là thông tin để validator hiểu định dạng thời gian; tùy implementation và cấu hình JSON Schema, kiểm tra `format` có thể là annotation hoặc assertion. Nếu nghiệp vụ yêu cầu ngày hợp lệ, phải bật xác minh format hoặc tự parse theo RFC 3339.
-- Schema không diễn đạt hết mọi ràng buộc nghiệp vụ: ví dụ `totalMinor` không thể âm nhưng vẫn cần xác minh currency có được hỗ trợ và `orderId` thực sự tồn tại trong nghiệp vụ.
+- `required` lists **truly mandatory fields**. `additionalProperties: true` on both envelope and `data` lets older readers accept new properties when they appear, provided application code also ignores unknown fields.
+- `eventType` uses `const` because this event carries a single meaning. Changing `eventType` requires a distinct handler/contract.
+- `schemaVersion` matches **major = 1** while permitting different minor/patch numbers. Fixing `const: "1.0.0"` would make the v1.0 validator **reject v1.1** purely over the version string, even when the payload evolved additively.
+- `format: "date-time"` informs validators about timestamp syntax; depending on JSON Schema implementation and settings, `format` may act as an annotation or an assertion. If business rules require valid timestamps, enable format assertion or parse explicitly per RFC 3339.
+- Schema cannot express every domain constraint: for example, `totalMinor` is non-negative, yet code must still verify the currency is supported and `orderId` is valid in the domain.
 
-`additionalProperties: true` là một **chính sách mở rộng** để reader cũ chấp nhận trường mới, có đánh đổi: validator có thể không bắt được lỗi gõ nhầm `curreny` nếu trường `currency` vẫn hợp lệ. Cần kết hợp kiểm thử producer theo schema **đúng phiên bản đang phát**, quy tắc kiểm tra trường không mong đợi và quan sát dữ liệu thực tế. Không chỉ bật chế độ “bỏ qua mọi lỗi” ở consumer.
+`additionalProperties: true` is an **extensibility policy** enabling older readers to accept new fields, with a trade-off: validators will not catch a typo like `curreny` if `currency` is still present and valid. Pair it with testing producers against the **exact schema version they emit**, unexpected-field checks, and observability on live data rather than simply turning on "ignore all errors" in consumers.
 
-### 3.1. Schema và body phải có cùng định danh
+### 3.1. Schema and body must share the same identifier
 
-`$id` ở trên là URI đại diện cho **một bản schema bất biến**. Nó là ví dụ, không phải dịch vụ công khai có thật. Sau khi công bố `1.0.0`, **không sửa nội dung schema tại cùng `$id`**; nếu nội dung hợp đồng đổi, xuất bản một phiên bản mới có định danh mới.
+`$id` above is a URI representing **an immutable schema snapshot**. It is an example, not a live public service. Once `1.0.0` is published, **never mutate the schema contents at the same `$id`**; if contract semantics change, publish a new version with a new identifier.
 
-`schemaVersion` trong body báo phiên bản dữ liệu được producer xuất. Trong hệ thống dùng registry, có thể truyền thêm **schema ID/fingerprint** để consumer lấy đúng writer schema; schema ID cũng phải bất biến và truy xuất được khi replay dữ liệu cũ.
+`schemaVersion` in the body declares which data version the producer emitted. In registry-backed systems, you can also attach a **schema ID/fingerprint** so the consumer retrieves the exact writer schema; schema IDs must likewise remain immutable and retrievable when replaying historical messages.
 
-## 4. Thay đổi tương thích: từ v1.0.0 lên v1.1.0
+## 4. Compatible change: from v1.0.0 to v1.1.0
 
-Yêu cầu mới: ghi nhận nguồn tạo đơn hàng.
+New requirement: record the source channel where the order was created.
 
 **Message v1.1.0:**
 
@@ -151,86 +151,86 @@ Yêu cầu mới: ghi nhận nguồn tạo đơn hàng.
 }
 ```
 
-**Điểm thay đổi trong JSON Schema v1.1.0** (minh họa phần `properties` của `data`, các phần còn lại giữ tương thích với `v1.0`):
+**Change in JSON Schema v1.1.0** (showing the `properties` section of `data`, keeping everything else compatible with `v1.0`):
 
 ```json
 {
   "salesChannel": {
     "type": "string",
     "enum": ["WEB", "MOBILE", "PARTNER"],
-    "description": "Kênh tạo đơn hàng; vắng mặt ở message v1.0"
+    "description": "Order creation channel; absent in v1.0 messages"
   }
 }
 ```
 
-Tạo schema **mới** `1.1.0.schema.json` chứa toàn bộ schema v1.0 cộng khai báo trên; không thêm `salesChannel` vào danh sách `required`. Về phía consumer v1.1:
+Create a **new** schema `1.1.0.schema.json` containing the full v1.0 schema plus this field; do not add `salesChannel` to `required`. On the consumer v1.1 side:
 
 ```java
 JsonNode data = event.path("data");
 String channel = data.hasNonNull("salesChannel")
         ? data.get("salesChannel").asText()
-        : "UNKNOWN"; // quy tắc fallback do ứng dụng đặt ra
+        : "UNKNOWN"; // fallback rule defined by the application
 ```
 
-Consumer mới có thể đọc message v1.0 cũ bằng giá trị mặc định do **mã ứng dụng** quyết định. Consumer cũ vẫn đọc message v1.1 nếu bỏ qua trường lạ và chỉ yêu cầu major schema version 1.
+The new consumer reads old v1.0 messages using an **application-defined** default. Old consumers still read v1.1 messages if they ignore unknown fields and require only major schema version 1.
 
-**Không nhầm `default` của JSON Schema với thao tác biến đổi dữ liệu:** Keyword `"default": "UNKNOWN"` chỉ là annotation; quá trình JSON Schema validation **không tự chèn** trường `salesChannel` vào JSON thiếu nó. Nếu chọn quy tắc fallback, consumer hoặc thư viện mapping phải thực hiện tường minh.
+**Do not confuse JSON Schema `default` with data transformation:** `"default": "UNKNOWN"` is purely an annotation; JSON Schema validation **does not automatically inject** `salesChannel` into JSON missing it. If a fallback rule is needed, the consumer or mapping layer must apply it explicitly.
 
-### 4.1. Khi nào thay đổi bổ sung vẫn phá tương thích?
+### 4.1. When does an additive change still break compatibility?
 
-Thêm một trường có vẻ an toàn nhưng vẫn có thể làm hỏng consumer nếu:
+Adding an apparently harmless field can still break consumers if:
 
-- Consumer deserialize vào Java DTO bật `FAIL_ON_UNKNOWN_PROPERTIES`.
-- Consumer kiểm tra **đúng bằng** `schemaVersion = "1.0.0"` hoặc kiểm tra `additionalProperties: false` theo schema cũ.
-- Consumer có logic phụ thuộc thứ tự trường JSON, kích thước body, số lượng property hoặc hash toàn bộ body.
-- Trường mới dùng tên trùng property cũ nhưng thay đổi ý nghĩa/kiểu, hoặc payload tăng vượt giới hạn message/quota.
-- Producer tưởng “tùy chọn” nhưng thay đổi nghiệp vụ để **không gửi** trường cũ đang required.
+- A consumer deserializes into a Java DTO with `FAIL_ON_UNKNOWN_PROPERTIES` enabled.
+- A consumer asserts **exact equality** `schemaVersion = "1.0.0"` or enforces `additionalProperties: false` from the old schema.
+- A consumer relies on JSON field order, body size, property count, or hashing the entire raw body.
+- The new field reuses an old property name with altered meaning/type, or inflates payload size past message/quota limits.
+- The producer treats a previously required old field as "optional" in new business flows and stops sending it.
 
-Vì vậy, “tương thích theo schema” chỉ là một phần của **tương thích ở mức ứng dụng**; phải chạy consumer contract tests với dữ liệu thực.
+Therefore, "schema compatibility" is only one part of **application-level compatibility**; run consumer contract tests with realistic payloads.
 
-## 5. Phân biệt backward, forward và full compatibility
+## 5. Distinguishing backward, forward, and full compatibility
 
-Ký hiệu:
+Notation:
 
-- `W_old`: event được ghi bởi producer/schema cũ.
-- `W_new`: event được ghi bởi producer/schema mới.
-- `R_old`: consumer dùng reader/schema cũ.
-- `R_new`: consumer dùng reader/schema mới.
+- `W_old`: event written by old producer/schema.
+- `W_new`: event written by new producer/schema.
+- `R_old`: consumer using old reader/schema.
+- `R_new`: consumer using new reader/schema.
 
-| Kiểu tương thích | Câu hỏi kiểm tra | Bắt buộc vượt qua |
+| Compatibility type | Test question | Must pass |
 | --- | --- | --- |
-| **Backward** (ngược) | Consumer mới có đọc được dữ liệu producer cũ không? | `R_new(W_old)` |
-| **Forward** (xuôi) | Consumer cũ có đọc được dữ liệu producer mới không? | `R_old(W_new)` |
-| **Full** (hai chiều) | Hai kiểu consumer có xử lý được hai kiểu message không? | Cả `R_new(W_old)` và `R_old(W_new)` |
+| **Backward** | Can new consumers read data from old producers? | `R_new(W_old)` |
+| **Forward** | Can old consumers read data from new producers? | `R_old(W_new)` |
+| **Full** (two-way) | Can both consumer versions handle both message versions? | Both `R_new(W_old)` and `R_old(W_new)` |
 
-Ví dụ `v1.0 → v1.1`:
+Example `v1.0 → v1.1`:
 
-| Dữ liệu gửi | Consumer v1.0 | Consumer v1.1 | Kỳ vọng |
+| Payload sent | Consumer v1.0 | Consumer v1.1 | Expectation |
 | --- | --- | --- | --- |
-| v1.0 (không `salesChannel`) | Đọc được | Đọc được, fallback `UNKNOWN` | Cần backward |
-| v1.1 (có `salesChannel`) | Đọc được nếu bỏ trường lạ | Đọc được | Cần forward |
-| v2.0 (đổi cấu trúc amount, bỏ `totalMinor`) | **Không đọc được** theo v1 | **Không đọc được** theo v1 | Breaking change; phải có luồng nâng cấp |
+| v1.0 (no `salesChannel`) | Readable | Readable, fallback `UNKNOWN` | Requires backward |
+| v1.1 (with `salesChannel`) | Readable if ignoring unknown fields | Readable | Requires forward |
+| v2.0 (restructured amount, `totalMinor` removed) | **Unreadable** by v1 | **Unreadable** by v1 | Breaking change; requires upgrade flow |
 
-**Không kết luận tương thích chỉ từ con số version.** Quy tắc “thay đổi minor luôn an toàn” là **chính sách cần enforce bằng schema diff và contract tests**; version tự nó chỉ là nhãn. Với định dạng nhị phân như Avro/Protobuf, quy tắc wire compatibility cần kiểm tra theo chính định dạng đó.
+**Never infer compatibility from version numbers alone.** The rule "minor changes are always safe" is a **policy enforced via schema diffs and contract tests**; the version string itself is only a label. For binary formats like Avro/Protobuf, verify wire-compatibility rules specific to that format.
 
-### 5.1. Những thay đổi thường gặp và chiều tương thích
+### 5.1. Common contract changes and compatibility impact
 
-| Thay đổi hợp đồng | Rủi ro chính | Gợi ý |
+| Contract change | Primary risk | Guidance |
 | --- | --- | --- |
-| Thêm trường **tùy chọn**, reader cũ bỏ qua unknown | Thường tương thích hai chiều | Có fallback rõ ràng |
-| Thêm trường **bắt buộc** không có giá trị khi đọc message cũ | Mất backward compatibility | Thêm optional trước, backfill/áp dụng default ở reader |
-| Xóa trường cũ đang required | Reader cũ không đọc được message mới | Đánh dấu deprecated, giữ trong giai đoạn chuyển tiếp |
-| Đổi `totalMinor` từ integer thành chuỗi `"12999"` | Reader/validator cũ lỗi kiểu, hoặc sai phép tính | Tạo trường mới rồi migrate |
-| Đổi tên `totalMinor` thành `amountMinor` | Reader cũ không tìm thấy field | Song song hai field trong giai đoạn chuyển tiếp hoặc đổi major |
-| Đổi ý nghĩa trường giữ nguyên tên | Nguy hiểm vì deserializer vẫn chạy nhưng nghiệp vụ sai | **Breaking semantic change**; tạo contract/event type mới |
-| Thêm giá trị vào enum hiện hữu | Consumer cũ có thể không xử lý trong switch | Thiết kế `UNKNOWN` từ đầu hoặc kiểm tra tất cả reader |
-| Đổi `null` thành absent hay ngược lại | Validator/mapping có thể xử lý khác | Ghi hợp đồng nullability và test cả hai trường hợp |
-| Đổi đơn vị tiền hoặc timezone mà không đổi tên | Phá tương thích ngữ nghĩa, khó phát hiện | Trường mới với đơn vị rõ ràng + major version |
-| Giảm thời gian retention/TTL | Consumer chậm hoặc replay không còn đủ dữ liệu | Thỏa thuận vận hành, không chỉ sửa JSON Schema |
+| Add an **optional** field; old readers ignore unknown fields | Usually two-way compatible | Define explicit fallback |
+| Add a **required** field missing from old messages | Breaks backward compatibility | Add as optional first, backfill or apply reader default |
+| Remove an old required field | Old readers fail on new messages | Mark deprecated; keep during transition window |
+| Change `totalMinor` from integer to string `"12999"` | Old readers/validators hit type error or math bugs | Introduce new field and migrate |
+| Rename `totalMinor` to `amountMinor` | Old readers cannot find the field | Emit both fields during transition or bump major version |
+| Change field meaning while keeping the same name | Dangerous because deserialization succeeds while business logic breaks | **Breaking semantic change**; create new contract/event type |
+| Add a new value to an existing enum | Old consumers may fail in exhaustive switches | Design for `UNKNOWN` upfront or audit all readers |
+| Switch `null` to absent or vice versa | Validators/mappers may treat them differently | Document nullability contract and test both |
+| Change currency unit or timezone without renaming | Breaks semantic compatibility silently | New field with explicit unit + major version bump |
+| Shorten retention/TTL | Slow consumers or replays lose historical data | Operational agreement, not just JSON Schema edit |
 
-### 5.2. Một ví dụ breaking v2.0
+### 5.2. A breaking v2.0 example
 
-Giả sử thiết kế lại tiền từ hai field sang object:
+Suppose money is redesigned from two flat fields into an object:
 
 ```json
 {
@@ -248,63 +248,63 @@ Giả sử thiết kế lại tiền từ hai field sang object:
 }
 ```
 
-Consumer v1 yêu cầu `data.totalMinor` và `data.currency`, nên không xử lý được dữ liệu này. Đổi số từ `1.1.0` thành `2.0.0` **không tự biến đổi** dữ liệu v2 về v1. Cần một trong các chiến lược ở phần tiếp theo.
+Consumer v1 requires `data.totalMinor` and `data.currency`, so it cannot process this payload. Changing the string from `1.1.0` to `2.0.0` **does not automatically translate** v2 data into v1. You need one of the strategies in the next section.
 
-## 6. Chính sách version và kế hoạch triển khai không gián đoạn
+## 6. Versioning policy and zero-downtime rollout plan
 
-Một quy ước thực dụng với event:
+A pragmatic convention for events:
 
-- **MAJOR:** Đổi cấu trúc/ngữ nghĩa khiến ít nhất một consumer đang được hỗ trợ không xử lý được.
-- **MINOR:** Thêm trường hoặc khả năng mới theo hướng tương thích mà bộ kiểm thử đã xác nhận.
-- **PATCH:** Sửa mô tả, ví dụ, metadata hoặc ràng buộc không ảnh hưởng hành vi của các consumer đang hỗ trợ. Không sử dụng patch để lén thay nghĩa field.
+- **MAJOR:** Structural or semantic change that at least one currently supported consumer cannot process.
+- **MINOR:** Compatible field or capability addition confirmed by the test suite.
+- **PATCH:** Documentation, example, metadata, or non-breaking constraint fixes that do not alter behavior for supported consumers. Never use patch to sneak in field semantic changes.
 
-Đây là **quy ước của nhóm**, không phải một quy tắc do JMS broker thực thi. Hợp đồng nên được quản lý như một artifact độc lập trong kho schema/registry, có review, lịch sử thay đổi và danh sách consumer phụ thuộc.
+This is a **team convention**, not a rule enforced by the JMS broker. Contracts should be managed as standalone artifacts in a schema repository/registry with reviews, changelogs, and a list of dependent consumers.
 
-### 6.1. Triển khai v1.1 theo thứ tự expand → migrate → contract
+### 6.1. Rolling out v1.1 in expand → migrate → contract order
 
 ```mermaid
 flowchart LR
-    A["1. Contract tests v1 ↔ v1.1"] --> B["2. Nâng cấp consumers v1.1"]
-    B --> C["3. Producer phát v1.1"]
-    C --> D["4. Theo dõi backlog, DLQ và lỗi schema"]
-    D --> E["5. Chỉ deprecate field cũ khi đã xác minh mọi reader"]
+    A["1. Contract tests v1 ↔ v1.1"] --> B["2. Upgrade consumers to v1.1"]
+    B --> C["3. Producer emits v1.1"]
+    C --> D["4. Monitor backlog, DLQ, and schema errors"]
+    D --> E["5. Deprecate old field only after verifying all readers"]
 ```
 
-Quy trình:
+Process:
 
-1. **Expand reader:** Consumer mới hiểu cả message v1 và v1.1; triển khai consumer trước.
-2. **Đảm bảo consumer cũ vẫn an toàn:** Nếu rollout không đồng thời, những instance v1 còn hoạt động vẫn phải đọc được v1.1. Kiểm tra cấu hình unknown fields và chính sách major version.
-3. **Mở producer:** Producer phát v1.1 với trường optional mới. Không thay đổi `eventType`/đơn vị/ngữ nghĩa field cũ.
-4. **Quan sát thực tế:** Xem lỗi deserialization, số message bị quarantine, age của message cũ còn tồn, số lần redelivery và độ trễ từng nhóm consumer.
-5. **Contract:** Chỉ xóa field cũ khi tất cả consumer hiện hữu **và dữ liệu tồn lưu/replay** đã được xử lý hoặc có adapter thích hợp.
+1. **Expand reader:** New consumers understand both v1 and v1.1 messages; deploy consumers first.
+2. **Keep old consumers safe:** During rolling deployments, remaining v1 instances must still read v1.1. Verify unknown-field settings and major-version checks.
+3. **Enable producer:** Producer emits v1.1 with the new optional field. Keep `eventType`, units, and existing field semantics unchanged.
+4. **Observe in production:** Watch deserialization errors, quarantined message counts, age of remaining old messages, redelivery rates, and lag per consumer group.
+5. **Contract:** Remove old fields only after all live consumers **and retained/replayable data** have drained or have an adapter.
 
-Đối với hệ thống triển khai dài ngày, **consumer mới phải hiểu message cũ trong queue ngay cả khi producer cũ đã ngừng từ lâu**. Đó là lý do kiểm thử backward compatibility cần dữ liệu lưu trữ thực, không chỉ dữ liệu do producer hiện tại sinh ra.
+In long-lived systems, **new consumers must still understand older messages sitting in queues even if old producers were retired long ago**. That is why backward compatibility tests need real stored fixtures, not only payloads produced by current code.
 
-### 6.2. Thay đổi breaking v2 có ba lựa chọn
+### 6.2. Three options for a breaking v2 change
 
-| Chiến lược | Cách làm | Đánh đổi |
+| Strategy | Approach | Trade-offs |
 | --- | --- | --- |
-| **Tạo event type hoặc destination mới** | Ví dụ `order.created.v2` hoặc `orders.created.v2`, để v1 chạy cho người đọc cũ | Tách hợp đồng rõ; tốn công vận hành hai luồng trong thời gian chuyển đổi |
-| **Dual publish có kiểm soát** | Producer phát song song v1 và v2 vào hai contract/destination **riêng** trong thời gian migration | Tăng lưu lượng; cần tránh consumer xử lý cả hai như hai sự kiện nghiệp vụ khác nhau |
-| **Adapter/upcaster** | Tại biên consumer, nhận v1 rồi chuyển thành mô hình nội bộ v2; hoặc dịch v2 về v1 nếu không mất thông tin | Giảm đổi producer; cần kiểm tra tính tương đương ngữ nghĩa và khả năng rollback |
+| **New event type or destination** | E.g., `order.created.v2` or `orders.created.v2`, keeping v1 running for older readers | Clean contract separation; operational cost of running two streams during migration |
+| **Controlled dual publish** | Producer emits v1 and v2 simultaneously to **separate** contracts/destinations during migration | Higher traffic; must prevent consumers from double-processing both as two separate business events |
+| **Adapter/upcaster** | At the consumer boundary, read v1 and transform to internal v2 model; or translate v2 back to v1 if lossless | Less producer churn; must verify semantic equivalence and rollback safety |
 
-**Tránh** phát v2 breaking vào cùng queue mà mọi consumer v1 đang đọc, rồi hy vọng consumer cũ “tự bỏ qua”. Một poison message không hiểu version có thể quay vòng redelivery đến DLQ và làm backlog phình ra.
+**Avoid** publishing breaking v2 messages onto the exact queue every v1 consumer reads while hoping old consumers "just skip them." An unparseable poison message can spin through redelivery into a DLQ and inflate backlogs.
 
-Khi dual publish, cả hai bản phải mang **cùng nguồn sự kiện nghiệp vụ** (eventId/correlationId có quy ước) để downstream không tính tiền hoặc gửi email hai lần. Có thể tách message ID theo contract nhưng phải duy trì quan hệ với event gốc rõ ràng; điều quan trọng là consumer biết cách deduplicate theo nghiệp vụ.
+When dual publishing, both messages must share **the same business event origin** (`eventId`/`correlationId` per contract) so downstream systems never bill or email twice. Message IDs may be kept distinct per contract as long as the link to the original event is preserved; what matters is that consumers deduplicate at the business level.
 
-## 7. JMS/ActiveMQ: truyền version qua body và message properties
+## 7. JMS/ActiveMQ: carrying versions in body and message properties
 
-JMS `TextMessage` có thể chứa JSON envelope. Một số metadata nên được lặp lại dưới dạng **JMS properties** để broker/consumer selector định tuyến mà không phải giải mã body:
+A JMS `TextMessage` can carry the JSON envelope. Selected metadata should be mirrored in **JMS properties** so brokers and consumer selectors can route without parsing the body:
 
-| Dữ liệu | Ở JSON body | Ở JMS properties | Công dụng |
+| Data | In JSON body | In JMS properties | Purpose |
 | --- | --- | --- | --- |
-| `eventType` | Có | `eventType` | Consumer selector `eventType = 'order.created'` |
-| `schemaVersion` | Có | `schemaVersion` | Chọn decoder/quan sát tỷ lệ version |
-| `eventId` | Có | `eventId` | Tìm trace; chống trùng ở tầng nghiệp vụ |
-| `occurredAt` | Có | Có thể tùy chọn | Ghi thời điểm nghiệp vụ; không thay bằng `JMSTimestamp` |
-| `data` | Có | **Không** đưa toàn bộ payload thành nhiều properties | Tránh bành trướng header, message selector không cần payload |
+| `eventType` | Yes | `eventType` | Consumer selector `eventType = 'order.created'` |
+| `schemaVersion` | Yes | `schemaVersion` | Selecting decoder / observing version ratios |
+| `eventId` | Yes | `eventId` | Trace lookup; business-level deduplication |
+| `occurredAt` | Yes | Optional | Business event time; never substitute `JMSTimestamp` |
+| `data` | Yes | **Do not** flatten the entire payload into properties | Avoids header bloat; selectors do not need payload fields |
 
-Ví dụ selector JMS:
+JMS selector example:
 
 ```java
 MessageConsumer consumer = session.createConsumer(
@@ -312,23 +312,23 @@ MessageConsumer consumer = session.createConsumer(
         "eventType = 'order.created'");
 ```
 
-**Selector đọc JMS properties/headers, không parse JSON body**. Nếu `eventType` chỉ có trong JSON, selector trên không match. Đặt metadata lặp có nguy cơ hai nguồn mâu thuẫn; hãy tạo cả JSON và JMS properties từ **cùng một object hợp đồng**, và consumer kiểm tra khớp trước khi xử lý. Đừng để producer ghi `schemaVersion=1.0.0` trên header nhưng body v2.
+**Selectors inspect JMS properties/headers, never the JSON body.** If `eventType` lives only inside JSON, the selector above will not match. Duplicating metadata risks divergence between the two sources; generate both JSON and JMS properties from **the same contract object**, and have consumers verify consistency before processing. Never let a producer write `schemaVersion=1.0.0` in a header with a v2 body.
 
-**Không trộn schema version với JMS provider:** Các phiên bản ActiveMQ Classic/Artemis, JMS client, ứng dụng và payload có vòng đời riêng. Nâng cấp broker không làm `schemaVersion` của các message tồn đọng tự đổi.
+**Do not conflate schema versions with JMS provider versions:** ActiveMQ Classic/Artemis, JMS clients, applications, and payloads each have separate lifecycles. Upgrading a broker does not automatically upgrade the `schemaVersion` of queued messages.
 
-### 7.1. Tại sao tránh `ObjectMessage` cho hợp đồng liên dịch vụ?
+### 7.1. Why avoid `ObjectMessage` for cross-service contracts?
 
-`ObjectMessage` serialize một Java object theo cơ chế Java serialization. Consumer bị phụ thuộc vào Java class, tên package, `serialVersionUID` và danh sách class được phép deserialize; dữ liệu cũ có thể không đọc được khi class đổi và deserialize object từ nguồn không tin cậy còn có rủi ro bảo mật.
+`ObjectMessage` serializes a Java object using Java serialization. Consumers become coupled to Java class names, package names, `serialVersionUID`, and deserialization allowlists; older persisted data can become unreadable when classes change, and deserializing objects from untrusted sources carries security risks.
 
-Đối với liên dịch vụ và replay dài hạn, ưu tiên format có schema công khai như JSON/Avro/Protobuf. Với JSON, `TextMessage` dễ gỡ lỗi; với Avro/Protobuf, thường dùng `BytesMessage` và truyền schema ID/content type đi kèm. **Broker không tự hiểu và validate schema chỉ vì message là BytesMessage.**
+For cross-service messaging and long-term replay, prefer open schema formats such as JSON, Avro, or Protobuf. For JSON, `TextMessage` is easy to inspect; for Avro/Protobuf, `BytesMessage` paired with a schema ID/content type is typical. **The broker does not automatically parse or validate schemas simply because a message is a `BytesMessage`.**
 
-## 8. Thực hành Java 17 với Artemis: phát v1/v1.1/v2, kiểm tra version khi nhận
+## 8. Java 17 lab with Artemis: publishing v1/v1.1/v2 and validating versions on receipt
 
-Ví dụ dùng **Artemis Jakarta Messaging client** và Jackson để thao tác JSON. Tập trung vào hợp đồng: một consumer xử lý cả v1.0 và v1.1, còn v2 breaking được chuyển sang queue quarantine trong **cùng JMS transaction** để tránh vòng retry do lỗi schema cố định.
+This example uses the **Artemis Jakarta Messaging client** and Jackson for JSON. It focuses on the contract: one consumer handles both v1.0 and v1.1, while breaking v2 messages are routed to a quarantine queue within **the same JMS transaction** to avoid infinite retry loops on permanent schema errors.
 
-### 8.1. Broker Artemis: hai queue tách biệt
+### 8.1. Artemis broker: two separate queues
 
-Tại `broker.xml` của instance Artemis, thêm hai address/queue trong `<addresses>` **đã có**:
+In your Artemis instance's `broker.xml`, add two addresses/queues inside the **existing** `<addresses>` block:
 
 ```xml
 <addresses>
@@ -345,7 +345,7 @@ Tại `broker.xml` của instance Artemis, thêm hai address/queue trong `<addre
 </addresses>
 ```
 
-Đây là **trích đoạn cấu hình**, không chèn thêm một `<addresses>` trùng lặp nếu section đã tồn tại. Tài khoản demo cần quyền SEND/CONSUME trên queue chính và SEND tới quarantine; broker cần persistence nếu muốn kiểm tra tồn tại message qua restart. Với Classic cũng có thể dùng queue tương đương, nhưng dependency và namespace client phải tương ứng từng nhánh.
+This is a **configuration snippet**—do not insert a duplicate `<addresses>` block if one already exists. The demo account needs SEND/CONSUME permissions on the primary queue and SEND on the quarantine queue; enable broker persistence if testing survival across restarts. Classic can run equivalent queues, provided dependencies and client namespaces match that branch.
 
 ### 8.2. Maven dependencies
 
@@ -393,11 +393,11 @@ Tại `broker.xml` của instance Artemis, thêm hai address/queue trong `<addre
 </project>
 ```
 
-Các số phiên bản ở đây nhằm cung cấp **một bộ ví dụ có thể tái lập**, không khẳng định là bản mới nhất hoặc phù hợp production. Không trộn `jakarta.jms` với `javax.jms`; Classic 5.x thông dụng dùng `javax.jms`, trong khi Artemis Jakarta client ở đây dùng `jakarta.jms`. Mã ví dụ minh họa validation thủ công tối thiểu; triển khai thật cần gắn JSON Schema validator cùng registry/schema version đã công bố.
+Version numbers here provide a **reproducible example**, without claiming to be the latest or production-approved releases. Never mix `jakarta.jms` with `javax.jms`; Classic 5.x typically uses `javax.jms`, whereas the Artemis Jakarta client here uses `jakarta.jms`. The sample code demonstrates minimal manual checks; real systems should attach a full JSON Schema validator backed by published schema versions/registries.
 
-### 8.3. Mã Java có phát version và cách xử lý schema không hỗ trợ
+### 8.3. Java code emitting versions and handling unsupported schemas
 
-Tạo `src/main/java/example/messaging/ContractDemo.java`:
+Create `src/main/java/example/messaging/ContractDemo.java`:
 
 ```java
 package example.messaging;
@@ -474,7 +474,7 @@ public final class ContractDemo {
             data.put("orderId", "ORD-1001");
 
             if ("2.0.0".equals(version)) {
-                // Breaking change: bỏ hai trường v1, thay bằng object.
+                // Breaking change: drop two v1 fields, replace with object.
                 ObjectNode amount = data.putObject("amount");
                 amount.put("minorUnits", 12999);
                 amount.put("currency", "USD");
@@ -482,14 +482,14 @@ public final class ContractDemo {
                 data.put("totalMinor", 12999);
                 data.put("currency", "USD");
                 if ("1.1.0".equals(version)) {
-                    data.put("salesChannel", "WEB"); // optional mới
+                    data.put("salesChannel", "WEB"); // new optional field
                 }
             }
 
             TextMessage message = context.createTextMessage(
                     JSON.writeValueAsString(event));
 
-            // Metadata lặp từ cùng object, dùng được cho JMS selectors.
+            // Mirrored metadata from the same object, usable by JMS selectors.
             message.setStringProperty("eventId", eventId);
             message.setStringProperty("eventType", "order.created");
             message.setStringProperty("schemaVersion", version);
@@ -547,7 +547,7 @@ public final class ContractDemo {
                             .setDeliveryMode(DeliveryMode.PERSISTENT)
                             .send(context.createQueue(QUARANTINE), rejected);
 
-                    // ACK input và publish quarantine trong một JMS transaction.
+                    // ACK input and publish quarantine in one JMS transaction.
                     context.commit();
                     System.out.println("Quarantined: " + violation);
                     return;
@@ -558,16 +558,16 @@ public final class ContractDemo {
                         ? data.get("salesChannel").asText()
                         : "UNKNOWN";
 
-                // Điểm áp dụng nghiệp vụ: ở demo chỉ in log.
+                // Business processing point: demo simply logs.
                 System.out.printf("Processed %s: orderId=%s, "
                                 + "totalMinor=%d, channel=%s%n",
                         event.path("eventId").asText(),
                         data.path("orderId").asText(),
                         data.path("totalMinor").asLong(), channel);
 
-                context.commit(); // ACK sau khi xử lý demo thành công
+                context.commit(); // ACK after demo processing succeeds
             } catch (JMSException | RuntimeException failure) {
-                context.rollback(); // không làm mất input nếu gửi quarantine lỗi
+                context.rollback(); // avoid losing input if quarantine send fails
                 throw failure;
             }
         }
@@ -631,124 +631,124 @@ public final class ContractDemo {
 }
 ```
 
-**Hai điểm cố ý đơn giản hóa:** (1) `checkV1Contract` minh họa kiểm tra phiên bản, field cốt lõi, kiểu tiền và sự nhất quán header/body; **chưa thay thế một JSON Schema validator đầy đủ**, chưa kiểm tra RFC 3339 hay enum `salesChannel`. (2) Mã chấp nhận bất kỳ `1.x.y` theo chính sách “mọi minor v1 đều tương thích”; trong production phải **kiểm thử/gắn schema registry và giới hạn phiên bản được hỗ trợ** nếu nhóm không bảo đảm tính tương thích của minor trong tương lai.
+**Two intentional simplifications:** (1) `checkV1Contract` demonstrates checking version, core fields, monetary type, and header/body alignment; **it does not replace a full JSON Schema validator** and does not yet validate RFC 3339 or the `salesChannel` enum. (2) The code accepts any `1.x.y` under a policy of "all v1 minors are compatible"; in production, **test/bind a schema registry and constrain supported versions** if future minor compatibility is not strictly guaranteed.
 
-**Vì sao quarantine dùng transaction?** Khi gặp sai hợp đồng, một consumer không nên cứ rollback vô hạn cùng một message rồi chiếm queue. Mã tạo một bản ở queue quarantine và `commit()` để **xác nhận input + công bố bản lỗi trong cùng JMS local transaction**. Nếu gửi quarantine thất bại, `rollback()` cho phép message gốc được phát lại. Đây là một lựa chọn chính sách cho lỗi **không thể khắc phục bằng retry đơn thuần**. Nếu lỗi là sự cố tạm thời (DB/network), hãy rollback và dùng redelivery policy/DLQ, không phân loại nhầm là schema invalid.
+**Why does quarantine use a transaction?** On contract violations, a consumer should not roll back the same message forever and clog the queue. The code writes a copy to the quarantine queue and calls `commit()` to **ACK the input and publish the failed record in one JMS local transaction**. If sending to quarantine fails, `rollback()` preserves the original message for redelivery. This policy applies to errors **that cannot self-heal on retry**. For transient faults (DB/network), roll back and use redelivery policies/DLQs instead of misclassifying them as invalid schemas.
 
-### 8.4. Các bước chạy và kết quả dự kiến
+### 8.4. Run steps and expected results
 
-Thiết lập `BROKER_USER` và `BROKER_PASSWORD` theo tài khoản broker; trên môi trường demo dùng broker URL mặc định. Chạy từ project Maven:
+Set `BROKER_USER` and `BROKER_PASSWORD` for your broker account; the demo uses the default broker URL. Run from the Maven project:
 
 ```bash
-# 1. Gửi message v1.0 (không có salesChannel)
+# 1. Send v1.0 message (without salesChannel)
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=send-v1
 
-# 2. Gửi message v1.1 (thêm salesChannel=WEB)
+# 2. Send v1.1 message (adds salesChannel=WEB)
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=send-v11
 
-# 3. Consumer v1.x xử lý mỗi message bằng một lần chạy
+# 3. Consumer v1.x processes one message per run
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=receive
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=receive
 
-# 4. Cố ý gửi v2 breaking vào queue v1 để kiểm thử quarantine
+# 4. Intentionally send breaking v2 to v1 queue to test quarantine
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=send-v2
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.ContractDemo -Dexec.args=receive
 ```
 
-**Kỳ vọng:**
+**Expectations:**
 
-- v1.0 được xử lý với `channel=UNKNOWN`.
-- v1.1 được xử lý với `channel=WEB`.
-- v2.0 không có `totalMinor`/`currency` và dùng major 2; consumer đưa vào `orders.schema-quarantine` cùng lý do `Unsupported schema major: 2.0.0`, không thực hiện business side effect.
-- Queue quarantine có message nguyên bản để điều tra/replay có kiểm soát (cần quyền truy cập phù hợp). Các message v1 vẫn ở queue input nếu consumer chưa nhận; tránh dùng queue có backlog cũ khi so sánh kết quả.
+- v1.0 is processed with `channel=UNKNOWN`.
+- v1.1 is processed with `channel=WEB`.
+- v2.0 lacks `totalMinor`/`currency` and uses major 2; the consumer sends it to `orders.schema-quarantine` with reason `Unsupported schema major: 2.0.0` and performs no business side effect.
+- The quarantine queue retains the raw message for controlled investigation/replay (with appropriate access controls). Any v1 messages remain in the input queue until consumed; avoid reusing queues with stale backlogs when comparing outputs.
 
-Lệnh chạy `send-v2` chỉ để **kiểm thử trường hợp breaking change**, không phải hướng triển khai v2 vào production queue của consumer v1. Khi triển khai thật, dùng v2 destination/event type riêng hoặc consumer adapter đã được nâng cấp trước.
+Running `send-v2` here is solely to **test breaking-change handling**, not a pattern for rolling out v2 onto a production queue read by v1 consumers. In real deployments, use a separate v2 destination/event type or upgrade consumer adapters beforehand.
 
-## 9. Contract tests: kiểm tra nhiều phiên bản trước khi triển khai
+## 9. Contract tests: verifying multiple versions before deployment
 
-**Chỉ test schema mới bằng chính producer mới là chưa đủ.** Mỗi lần chỉnh schema cần có ma trận writer/reader với các payload cố định và tình huống thiếu/trường lạ.
+**Testing a new schema only with the new producer is insufficient.** Every schema change needs a writer/reader matrix covering fixed payload fixtures and missing/unexpected-field cases.
 
-### 9.1. Bộ mẫu tối thiểu cần lưu cùng hợp đồng
+### 9.1. Minimum fixture suite to version alongside the contract
 
-| Test case | Dữ liệu mẫu | Reader v1 | Reader v1.1 | Mục đích |
+| Test case | Sample fixture | Reader v1 | Reader v1.1 | Purpose |
 | --- | --- | --- | --- | --- |
-| `v1_basic.json` | v1.0 với field cốt lõi | PASS | PASS | Backward |
-| `v11_added_channel.json` | v1.1 có `salesChannel` | PASS* | PASS | Forward |
-| `v11_no_channel.json` | v1.1 thiếu optional field | PASS | PASS với fallback | Optional đúng nghĩa |
-| `v1_null_channel.json` | v1.0 nhưng `salesChannel: null` | Tùy chính sách | Fallback hoặc từ chối có chủ đích | Absent/null |
-| `invalid_amount.json` | `totalMinor: "12999"` | FAIL | FAIL | Tránh đổi kiểu ngầm |
-| `invalid_currency.json` | `currency: 840` | FAIL | FAIL | Kiểu/ràng buộc |
-| `v2_breaking.json` | Không còn `totalMinor` | FAIL/quarantine | FAIL/quarantine | Phân biệt major |
-| `unknown_enum.json` | Giá trị enum mới không được hỗ trợ | Tùy hành vi reader | Tùy chính sách | Rủi ro thay đổi enum |
+| `v1_basic.json` | v1.0 with core fields | PASS | PASS | Backward |
+| `v11_added_channel.json` | v1.1 with `salesChannel` | PASS* | PASS | Forward |
+| `v11_no_channel.json` | v1.1 missing optional field | PASS | PASS with fallback | Truly optional |
+| `v1_null_channel.json` | v1.0 with `salesChannel: null` | Policy-dependent | Fallback or explicit reject | Absent vs. null |
+| `invalid_amount.json` | `totalMinor: "12999"` | FAIL | FAIL | Prevent silent type changes |
+| `invalid_currency.json` | `currency: 840` | FAIL | FAIL | Type/constraint check |
+| `v2_breaking.json` | Missing `totalMinor` | FAIL/quarantine | FAIL/quarantine | Detect major break |
+| `unknown_enum.json` | New unsupported enum value | Reader-dependent | Policy-dependent | Enum evolution risk |
 
-`PASS*` chỉ đúng nếu reader v1 **bỏ qua unknown property** và không bắt version đúng bằng `1.0.0`. Các điều kiện này phải được ghi trong hợp đồng tiêu thụ.
+`PASS*` holds only if reader v1 **ignores unknown properties** and does not pin version strictly to `1.0.0`. Document those requirements in the consumer contract.
 
-### 9.2. Tiêu chí chặn release
+### 9.2. Release-gating criteria
 
-Một pipeline review/CI thực dụng nên:
+A practical review/CI pipeline should:
 
-1. Validate mọi payload mẫu theo **writer schema** tương ứng.
-2. So sánh thay đổi schema: trường bắt buộc, kiểu, nullability, enum, format, ý nghĩa và đơn vị.
-3. Chạy **consumer cũ** với payload mới để kiểm tra forward compatibility nếu rollout yêu cầu.
-4. Chạy **consumer mới** với payload cũ và message lưu từ production đã ẩn danh để kiểm tra backward compatibility.
-5. Xác minh JMS metadata và JSON body không bất đồng; kiểm tra routing nếu selector dùng `eventType`/`schemaVersion`.
-6. Thử redelivery/replay từ DLQ/retained queue để bảo đảm bản cũ vẫn đọc được sau deployment.
-7. Chặn publish nếu thay đổi breaking nhưng vẫn dùng cùng contract/destination không có migration plan.
+1. Validate every sample payload against its corresponding **writer schema**.
+2. Diff schema changes: required fields, types, nullability, enums, formats, semantics, and units.
+3. Run **old consumers** against new payloads to verify forward compatibility if rolling upgrades require it.
+4. Run **new consumers** against old payloads and anonymized production captures to verify backward compatibility.
+5. Verify JMS metadata agrees with the JSON body; test routing if selectors inspect `eventType`/`schemaVersion`.
+6. Test redelivery/replay from DLQ/retained queues to confirm older records remain readable post-deployment.
+7. Block release if a breaking change reuses the same contract/destination without a migration plan.
 
-Nếu dùng schema registry, chính sách `BACKWARD`/`FORWARD`/`FULL` còn có biến thể **transitive** (so với toàn bộ phiên bản cũ, thay vì chỉ phiên bản ngay trước), tùy registry. Với queue tồn lâu và consumer nâng cấp chậm, kiểm tra **tất cả phiên bản còn có thể được đọc** thường quan trọng hơn chỉ so với bản trước.
+If using a schema registry, `BACKWARD`/`FORWARD`/`FULL` policies often have **transitive** variants (checked against all prior versions, not only the immediately preceding one), depending on the registry. With long-lived queues and slow-upgrading consumers, testing against **all versions still eligible to be read** usually matters more than checking only the previous release.
 
-## 10. Chọn JSON, Avro hay Protobuf và những ràng buộc evolution khác nhau
+## 10. Choosing JSON, Avro, or Protobuf and their differing evolution rules
 
-| Format | Thế mạnh | Điểm cần chú ý khi đổi schema |
+| Format | Strengths | Evolution caveats |
 | --- | --- | --- |
-| JSON + JSON Schema | Dễ đọc/ghi log, đơn giản cho Java và hệ đa ngôn ngữ | Bên phát/nhận phải tự thực thi validation; `default` chỉ là annotation; reader cũ phải cho phép trường mới |
-| Apache Avro | Binary gọn, schema resolution có quy tắc reader/writer rõ ràng | Cần xác định writer schema; thêm field cho reader mới thường cần `default` hợp lệ nếu dữ liệu writer cũ không có field |
-| Protocol Buffers | Gọn, sinh code đa ngôn ngữ, field number hỗ trợ tương thích wire | **Không tái sử dụng field number**, reserve field đã xóa; xem xét tương thích enum, presence, oneof và wire type |
+| JSON + JSON Schema | Human-readable, easy to log, simple for Java and polyglot stacks | Producers/consumers must enforce validation themselves; `default` is annotation-only; old readers must allow new fields |
+| Apache Avro | Compact binary, explicit reader/writer schema resolution | Must identify writer schema; adding fields to new readers typically needs a valid `default` when older writers omit them |
+| Protocol Buffers | Compact, polyglot codegen, field numbers aid wire compatibility | **Never reuse field numbers**; reserve deleted fields; watch enum, presence, `oneof`, and wire-type compatibility |
 
-Lựa chọn format là một phần của contract; không thể chỉ đổi `TextMessage` sang `BytesMessage` rồi giả định mọi consumer đọc được. Nếu chuyển JSON sang Avro/Protobuf, thường cần **content type/schema ID** và một chiến lược triển khai song song hoặc adapter.
+Format choice is part of the contract; you cannot simply switch `TextMessage` to `BytesMessage` and expect existing consumers to read it. Migrating JSON to Avro/Protobuf typically requires **content type/schema ID** metadata and a parallel-run or adapter strategy.
 
-**Phân biệt default trong Avro và JSON Schema:** Avro có **schema resolution** dùng default của *reader schema* khi writer cũ không có trường tương ứng; JSON Schema `default` **không** tự bổ sung giá trị trong quá trình validate. Không áp dụng cơ học quy tắc evolution của định dạng này sang định dạng khác.
+**Distinguishing `default` in Avro vs. JSON Schema:** Avro performs **schema resolution** using the *reader schema*'s default when an older writer lacks a field; JSON Schema `default` does **not** populate missing values during validation. Never mechanically apply one format's evolution rules to another.
 
-Một lựa chọn khác là sử dụng **CloudEvents** làm envelope chuẩn hóa `id`, `type`, `source`, `time`, `dataschema`. Khi đó `specversion` là phiên bản **đặc tả CloudEvents**, **không** phải phiên bản nghiệp vụ của `order.created`; `dataschema` nên trỏ tới schema của payload. Envelope tự định nghĩa trong bài là một mô hình minh họa, không được quảng cáo là tuân thủ CloudEvents khi thiếu các trường CloudEvents bắt buộc.
+Another option is adopting **CloudEvents** as a standardized envelope with `id`, `type`, `source`, `time`, and `dataschema`. In that case, `specversion` denotes the **CloudEvents spec version**, **not** the business version of `order.created`; `dataschema` should point to the payload schema. The custom envelope in this lesson is an illustrative model and must not be advertised as CloudEvents-compliant if mandatory CloudEvents fields are absent.
 
-## 11. Sai lầm cần tránh khi vận hành hợp đồng nhiều phiên bản
+## 11. Pitfalls to avoid when operating multi-version contracts
 
-| Sai lầm | Điều có thể xảy ra | Hướng xử lý |
+| Pitfall | What can happen | Mitigation |
 | --- | --- | --- |
-| Sửa nội dung `1.0.0.schema.json` tại cùng URI đã công bố | Replay lịch sử không tái lập, bản schema khác nhau dưới cùng version | Bất biến schema artifact, phát hành `1.1.0`/`2.0.0` mới |
-| Coi version của broker/client là version của event | Consumer không biết dữ liệu thuộc contract nào | Đặt `schemaVersion`/schema ID riêng |
-| Gắn mọi trường mới thành required | Consumer mới không đọc được message cũ | Optional + fallback, migration theo giai đoạn |
-| Bật strict unknown field trên consumer v1 nhưng producer gửi v1.1 | Producer mới khiến consumer cũ từ chối message | Test forward và chọn permissive reader khi hợp đồng cho phép |
-| Đổi đơn vị hoặc ý nghĩa field, giữ tên như cũ | Số liệu sai dù parse thành công | Contract major/event type mới; chuyển đổi dữ liệu rõ ràng |
-| Lọc message theo JSON body bằng JMS selector | Selector không match, backlog không được xử lý | Set JMS properties ổn định và kiểm tra nhất quán |
-| Đổi event type/schema nhưng không đổi ACL/quota/quarantine policy | Event lỗi chiếm queue hoặc lộ payload ở nơi không mong muốn | Cấp quyền có giới hạn, theo dõi quarantine, bảo vệ dữ liệu |
-| Retry vô điều kiện khi consumer không hiểu major version | Lỗi schema cố định bị redeliver lặp | Quarantine/adapter có transaction và quy trình replay |
-| Chỉ test consumer mới với producer mới | Không thấy lỗi rolling upgrade/replay | Ma trận `R_old/W_new` và `R_new/W_old` |
-| Dùng schema validation làm thay business validation | Dữ liệu đúng kiểu nhưng sai quy tắc nghiệp vụ | Phân lớp: format → schema → business invariants |
+| Modifying `1.0.0.schema.json` at the same published URI | Historical replays are irreproducible; two different schemas share one version | Keep schema artifacts immutable; publish new `1.1.0`/`2.0.0` |
+| Treating broker/client version as event version | Consumers cannot tell which data contract a payload uses | Include dedicated `schemaVersion`/schema ID |
+| Marking every new field `required` | New consumers fail on older messages | Add as optional + fallback; migrate in stages |
+| Enabling strict unknown-field failure on v1 consumers when producer emits v1.1 | New producer breaks existing consumers | Test forward compatibility and configure permissive readers where allowed |
+| Changing units or field semantics while keeping the old name | Numbers are wrong even though parsing succeeds | New major contract/event type; explicit data conversion |
+| Filtering by JSON body fields in a JMS selector | Selector fails to match; backlog stalls | Mirror stable JMS properties and enforce consistency |
+| Changing event type/schema without updating ACLs/quotas/quarantine policies | Invalid events flood queues or expose payloads improperly | Scope permissions, monitor quarantine, protect data |
+| Unconditionally retrying when consumer rejects major version | Permanent schema errors loop endlessly | Use transacted quarantine/adapters and replay workflows |
+| Testing only new consumer with new producer | Misses rolling-upgrade and replay bugs | Run `R_old/W_new` and `R_new/W_old` matrix |
+| Relying on schema validation instead of business validation | Well-typed payloads violate domain rules | Layer checks: format → schema → business invariants |
 
-**Dữ liệu nhạy cảm:** Chỉ đưa vào event những trường consumer có quyền và thực sự cần. Schema mới làm lộ thêm PII là thay đổi contract **và** quyền truy cập. Queue quarantine chứa body lỗi cũng có thể chứa dữ liệu nhạy cảm; cần ACL, retention và redaction trong log riêng.
+**Sensitive data:** Include only fields the consumer is authorized and genuinely needs to see. A new schema exposing additional PII is both a contract change **and** an access-control change. Quarantine queues holding rejected bodies can also contain sensitive data; enforce dedicated ACLs, retention, and log redaction.
 
-## 12. Bài tập tình huống và tiêu chí hoàn thành
+## 12. Scenario exercises and completion criteria
 
-### Bài tập A — thiết kế v1.1 tương thích hai chiều
+### Exercise A — Designing two-way compatible v1.1
 
-Hợp đồng v1.0 bắt buộc `orderId`, `totalMinor`, `currency`. Producer cần bổ sung `salesChannel` nhưng có ba consumer cũ chưa nâng cấp.
+Contract v1.0 requires `orderId`, `totalMinor`, and `currency`. The producer needs to add `salesChannel` while three older consumers have not upgraded yet.
 
-**Yêu cầu:** Sửa schema và code consumer để (1) v1.1 thêm `salesChannel` tùy chọn, (2) consumer mới đọc v1.0, (3) consumer cũ đọc v1.1, (4) JSON Schema validator không bị khóa ở `const schemaVersion=1.0.0`.
+**Task:** Update the schema and consumer code so that (1) v1.1 adds `salesChannel` as optional, (2) new consumers read v1.0, (3) old consumers read v1.1, and (4) the JSON Schema validator is not locked to `const schemaVersion=1.0.0`.
 
-**Đáp án định hướng:** `salesChannel` không có trong `required`; consumer mới fallback `UNKNOWN` khi absent; consumer cũ bỏ qua trường lạ và chấp nhận schema major 1; test cả `R_new(W_old)` và `R_old(W_new)`.
+**Reference solution:** Keep `salesChannel` out of `required`; have new consumers fall back to `UNKNOWN` when absent; ensure old consumers ignore unknown properties and accept major version 1; test both `R_new(W_old)` and `R_old(W_new)`.
 
-### Bài tập B — kiểm tra thay đổi breaking
+### Exercise B — Handling a breaking change
 
-Nhóm muốn thay `totalMinor: 12999, currency: "USD"` bằng `amount: { minorUnits: 12999, currency: "USD" }`.
+The team wants to replace `totalMinor: 12999, currency: "USD"` with `amount: { minorUnits: 12999, currency: "USD" }`.
 
-**Yêu cầu:** Xác định chiều tương thích bị phá và viết kế hoạch nâng cấp không làm consumer v1 bị lỗi do message v2.
+**Task:** Identify which compatibility directions break and write an upgrade plan so v1 consumers never fail on v2 messages.
 
-**Đáp án định hướng:** Reader v1 không còn tìm thấy field bắt buộc, đây là breaking change; dùng major v2, adapter/dual publish trên destination hoặc event type riêng, theo dõi backlog/replay và chỉ dừng v1 khi toàn bộ reader cũ đã nâng cấp.
+**Reference solution:** Reader v1 can no longer find its required fields, making this a breaking change; bump to major v2, use an adapter or dual publish to a separate destination/event type, monitor backlogs/replays, and retire v1 only after all v1 readers have upgraded.
 
-### Bài tập C — JSON Schema default
+### Exercise C — JSON Schema default
 
-Consumer mới dựa vào JSON Schema:
+A new consumer relies on JSON Schema:
 
 ```json
 {
@@ -758,34 +758,34 @@ Consumer mới dựa vào JSON Schema:
 }
 ```
 
-Message cũ không có `salesChannel`. **Hỏi:** Sau khi validate, parser có tự thêm `salesChannel` không?
+An old message omits `salesChannel`. **Question:** After validation, does the parser automatically insert `salesChannel`?
 
-**Đáp án định hướng:** Không theo JSON Schema validation thông thường. `default` là annotation; phải xử lý fallback trong mapping/consumer hoặc dùng một công cụ biến đổi rõ ràng.
+**Reference solution:** No under standard JSON Schema validation. `default` is an annotation; apply fallbacks explicitly in mapping/consumer code or use an explicit transformation tool.
 
-### Bài tập D — ma trận rollout
+### Exercise D — Rollout matrix
 
-Hệ thống có producer v1, producer v1.1 và hai consumer tương ứng. Queue giữ message tối đa 7 ngày, consumer có thể ngừng 2 ngày.
+A system has producer v1, producer v1.1, and both corresponding consumers. Queues retain messages up to 7 days, and a consumer can be down for 2 days.
 
-**Yêu cầu:** Lập ma trận bốn cặp writer/reader, xác định fixture cho CI và điều kiện nào cần kiểm tra trước khi ngừng consumer v1.
+**Task:** Build the four-pair writer/reader matrix, identify CI fixtures, and list criteria to check before retiring consumer v1.
 
-**Đáp án định hướng:** Các cặp `R1(W1)`, `R1(W1.1)`, `R1.1(W1)`, `R1.1(W1.1)` phải PASS theo chính sách, cộng phép thử message tồn đọng và replay. Chỉ rút consumer v1 khi mọi nhóm phụ thuộc đã qua migration và không còn nhu cầu đọc/hỗ trợ contract v1 ở các hệ liên quan.
+**Reference solution:** Pairs `R1(W1)`, `R1(W1.1)`, `R1.1(W1)`, and `R1.1(W1.1)` must PASS per policy, along with queued backlog and replay tests. Retire consumer v1 only once all dependent teams have migrated and no system needs v1 support anymore.
 
-### Bài tập E — chạy Artemis và điều tra quarantine
+### Exercise E — Running Artemis and inspecting quarantine
 
-Chạy `send-v1`, `send-v11`, hai lần `receive`, sau đó `send-v2` và `receive`. Ghi lại các giá trị `eventId`, `schemaVersion`, kết quả xử lý và số message trong `orders.schema-quarantine`.
+Run `send-v1`, `send-v11`, `receive` twice, then `send-v2` and `receive`. Record `eventId`, `schemaVersion`, processing results, and message count in `orders.schema-quarantine`.
 
-**Yêu cầu:** Giải thích vì sao v1 được fallback, v1.1 được xử lý, còn v2 bị quarantine. Nếu gửi quarantine không thành công, inbound message phải ở trạng thái nào?
+**Task:** Explain why v1 fell back, v1.1 succeeded, and v2 was quarantined. If sending to quarantine fails, what state must the inbound message remain in?
 
-**Đáp án định hướng:** v1 và v1.1 thỏa contract major 1 với field bắt buộc; v2 phá cấu trúc và major. Nếu transaction gửi quarantine lỗi và rollback, input chưa được ACK/commit và có thể redeliver theo broker policy.
+**Reference solution:** v1 and v1.1 satisfy major contract 1 and its required fields; v2 breaks both structure and major version. If the quarantine-publish transaction fails and rolls back, the inbound message is not ACKed/committed and remains eligible for redelivery per broker policy.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-1. JSON Schema — [Understanding JSON Schema: Annotations](https://json-schema.org/understanding-json-schema/reference/annotations): `default` là annotation, không tự bổ sung field còn thiếu khi validate.
-2. JSON Schema — [JSON Schema Validation Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-validation): `required`, `additionalProperties`, `type`, `format` và các quy tắc validation.
-3. Apache Avro — [Specification, Schema Resolution](https://avro.apache.org/docs/1.11.1/specification/): quy tắc reader/writer schema và default khi thêm field.
-4. Protocol Buffers — [Updating a Message Type](https://protobuf.dev/programming-guides/proto3/#updating): field numbers, wire compatibility và reserved fields.
-5. Jakarta Messaging — [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/): `TextMessage`, message headers/properties, selectors và Session transaction.
-6. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms): client, `ConnectionFactory` và cách gửi/nhận JMS.
-7. CloudEvents — [CloudEvents Specification 1.0](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md): chuẩn envelope và thuộc tính `dataschema`, `specversion`.
+1. JSON Schema — [Understanding JSON Schema: Annotations](https://json-schema.org/understanding-json-schema/reference/annotations): `default` is an annotation and does not insert missing fields during validation.
+2. JSON Schema — [JSON Schema Validation Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-validation): `required`, `additionalProperties`, `type`, `format`, and validation rules.
+3. Apache Avro — [Specification, Schema Resolution](https://avro.apache.org/docs/1.11.1/specification/): reader/writer schema rules and defaults when adding fields.
+4. Protocol Buffers — [Updating a Message Type](https://protobuf.dev/programming-guides/proto3/#updating): field numbers, wire compatibility, and reserved fields.
+5. Jakarta Messaging — [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/): `TextMessage`, message headers/properties, selectors, and Session transactions.
+6. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms): client, `ConnectionFactory`, and sending/receiving JMS messages.
+7. CloudEvents — [CloudEvents Specification 1.0](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md): envelope standard and `dataschema`, `specversion` attributes.
 
-> **Ghi nhớ:** Một hợp đồng thông điệp tương thích phải vượt qua **kiểm thử reader mới với message cũ** và **reader cũ với message mới** trong thời gian hai phiên bản cùng tồn tại. Giữ schema/version bất biến, không thay đổi âm thầm kiểu hay ý nghĩa trường, đặt fallback tường minh cho trường optional và có lộ trình riêng cho breaking change. ActiveMQ vận chuyển thông điệp đáng tin cậy theo cấu hình; **bảo đảm tiến hóa schema là trách nhiệm của các ứng dụng và quy trình quản lý hợp đồng**.
+> **Takeaway:** A compatible message contract must pass **new-reader-on-old-messages** and **old-reader-on-new-messages** tests while two versions coexist. Keep schema/version artifacts immutable, never silently mutate field types or semantics, implement explicit fallbacks for optional fields, and provide a dedicated migration path for breaking changes. ActiveMQ transports messages reliably as configured; **safe schema evolution is the responsibility of your applications and contract governance**.

@@ -1,29 +1,29 @@
-# Đọc metadata, cảnh báo và thông tin lease trong phản hồi Spring Vault
+# Reading Metadata, Warnings, and Lease Information in Spring Vault Responses
 
-Khi gọi **`VaultTemplate`**, ứng dụng Java thường quan tâm trước tiên đến dữ liệu secret. Tuy nhiên, phản hồi của HashiCorp Vault còn mang nhiều thông tin cần thiết để vận hành đúng: **metadata của yêu cầu**, **cảnh báo (`warnings`)** và **thông tin lease** cho những secret có thời hạn. Với KV v2, còn có một lớp **metadata của phiên bản** nằm bên trong phần `data`. Nếu nhầm những khái niệm này, ứng dụng có thể gia hạn một secret không có lease, bỏ sót cảnh báo, hoặc đọc nhầm version của cấu hình.
+When calling **`VaultTemplate`**, a Java application usually focuses first on the secret data. However, a HashiCorp Vault response carries additional details essential for proper operation: **request metadata**, **warnings (`warnings`)**, and **lease information** for time-limited secrets. With KV v2, there is also a **version metadata** layer inside `data`. Confusing these concepts can cause an application to try renewing a lease-less secret, overlook warnings, or misread configuration versions.
 
-Bài thuộc chương **VaultTemplate** của module **SPRING_VAULT**: sử dụng Java và Spring Vault để truy cập HashiCorp Vault thông qua `VaultTemplate`, xác thực theo workload, cấp policy tối thiểu, thực hành KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Ở bài này, chúng ta tập trung vào **cách quan sát và diễn giải metadata, warnings và lease trong phản hồi**; việc thực sự gia hạn/thu hồi lease được giải thích ở mức vòng đời để tránh nhầm với thao tác đọc.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module: using Java and Spring Vault to access HashiCorp Vault via `VaultTemplate`, workload authentication, least-privilege policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. In this lesson, we focus on **how to observe and interpret metadata, warnings, and leases in responses**; actual lease renewal and revocation are explained at the lifecycle level so they are not confused with read calls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **các trường ở cấp phản hồi Vault** với **metadata phiên bản KV v2** trong `data.metadata`.
-2. Đọc `request_id`, `warnings`, `lease_id`, `lease_duration` và `renewable` qua `VaultResponse`/`VaultResponseSupport<T>`.
-3. Giải thích khi nào lease có ý nghĩa; phân biệt lease của dynamic secret, thời hạn token và versioning của KV.
-4. Xây dựng Java code chỉ trích xuất thông tin vận hành cần thiết, có kiểm tra `null`/sai kiểu và không ghi log nội dung secret.
-5. Thiết kế kiểm thử phản hồi có cảnh báo, có/không có lease, KV v2 có metadata và các lỗi Vault thông thường.
+1. Distinguish **Vault response-level fields** from **KV v2 version metadata** in `data.metadata`.
+2. Read `request_id`, `warnings`, `lease_id`, `lease_duration`, and `renewable` via `VaultResponse`/`VaultResponseSupport<T>`.
+3. Explain when a lease is meaningful; distinguish dynamic secret leases, token lifetimes, and KV versioning.
+4. Write Java code that extracts only necessary operational information, validates `null`/mistyped values, and avoids logging secret contents.
+5. Design tests for responses with warnings, with/without leases, KV v2 with metadata, and common Vault errors.
 
-## 1. Cấu trúc một phản hồi Vault
+## 1. Structure of a Vault Response
 
-Ví dụ yêu cầu đọc một key KV v2 trong mount `secret`:
+Example request reading a KV v2 key in mount `secret`:
 
 ```java
 VaultResponse response =
         vaultTemplate.read("secret/data/app/database");
 ```
 
-Giả sử key `app/database` có version 4, phản hồi HTTP của Vault có thể có dạng **rút gọn**:
+Suppose key `app/database` is at version 4; Vault's HTTP response may have an **abbreviated** shape like:
 
 ```json
 {
@@ -48,19 +48,19 @@ Giả sử key `app/database` có version 4, phản hồi HTTP của Vault có t
 }
 ```
 
-Đây là ví dụ minh họa, **không phải schema cố định cho mọi endpoint**. Một số trường có thể vắng mặt, rỗng hoặc được trả về dưới hình thức khác, tùy engine, operation và phiên bản Vault. Khi được ánh xạ bằng Spring Vault, các trường chung thường nằm trên `VaultResponse`, còn `response.getData()` là map ứng với trường JSON `data` bên ngoài.
+This is an illustrative example, **not a fixed schema for every endpoint**. Some fields may be absent, empty, or returned differently depending on the engine, operation, and Vault version. When mapped by Spring Vault, common response fields live on `VaultResponse`, while `response.getData()` is the map corresponding to the outer JSON `data` field.
 
-| Trường | Cấp trong JSON Vault | Ý nghĩa |
+| Field | Level in Vault JSON | Meaning |
 |---|---|---|
-| `request_id` | Cấp cao nhất | Định danh truy vết của yêu cầu tới Vault |
-| `warnings` | Cấp cao nhất | Các cảnh báo/thông điệp từ Vault, có thể trống hoặc vắng |
-| `lease_id` | Cấp cao nhất | Định danh lease của **secret có lease**; có thể rỗng |
-| `lease_duration` | Cấp cao nhất | Thời hạn lease do Vault trả về, thường tính bằng **giây** |
-| `renewable` | Cấp cao nhất | Vault đánh dấu lease trong phản hồi có khả năng gia hạn hay không |
-| `data` | Cấp cao nhất | Payload của endpoint; với KV v2 lại có `data` và `metadata` bên trong |
-| `data.metadata` | Bên trong `data` của KV v2 | Phiên bản, thời điểm tạo, trạng thái xóa và metadata riêng của **KV key** |
+| `request_id` | Top level | Trace identifier for the request to Vault |
+| `warnings` | Top level | Warnings/messages from Vault, may be empty or absent |
+| `lease_id` | Top level | Lease identifier for **leased secrets**; may be empty |
+| `lease_duration` | Top level | Lease duration returned by Vault, usually in **seconds** |
+| `renewable` | Top level | Indicates whether Vault marks the lease in the response as renewable |
+| `data` | Top level | Endpoint payload; in KV v2 it contains inner `data` and `metadata` |
+| `data.metadata` | Inside KV v2 `data` | Version, creation time, deletion status, and custom metadata for the **KV key** |
 
-**Điểm phân biệt then chốt:** `lease_duration` ở cấp cao nhất và `metadata.version` của KV v2 phục vụ **hai cơ chế khác nhau**. Versioning KV ghi nhận lịch sử của secret tĩnh; lease mô tả thời gian tồn tại và vòng đời của một secret được cấp phát theo lease.
+**Key distinction:** Top-level `lease_duration` and KV v2's `metadata.version` serve **two different mechanisms**. KV versioning records the history of a static secret; a lease describes the validity window and lifecycle of a leased secret.
 
 ```mermaid
 flowchart TD
@@ -69,15 +69,15 @@ flowchart TD
     A --> D["lease_id / lease_duration / renewable"]
     A --> E["data"]
     E --> F{"Secrets engine?"}
-    F -->|"KV v1"| G["Các field secret"]
-    F -->|"KV v2"| H["data.data: field secret"]
-    F -->|"Dynamic engine"| I["Field credential/certificate và dữ liệu engine"]
+    F -->|"KV v1"| G["Secret fields"]
+    F -->|"KV v2"| H["data.data: secret fields"]
+    F -->|"Dynamic engine"| I["Credential/certificate fields and engine data"]
     H --> J["data.metadata: version / created_time / destroyed"]
 ```
 
-## 2. Đọc metadata chung qua `VaultResponse`
+## 2. Reading General Metadata via `VaultResponse`
 
-`VaultResponse` cho phép truy cập dữ liệu và các thuộc tính chung của phản hồi mà không cần parse JSON thô. Một ví dụ Java:
+`VaultResponse` lets you access data and common response properties without parsing raw JSON. A Java example:
 
 ```java
 VaultResponse response =
@@ -85,7 +85,7 @@ VaultResponse response =
 
 if (response == null) {
     throw new IllegalStateException(
-            "Vault không trả dữ liệu khả dụng tại key yêu cầu");
+            "Vault returned no usable data at the requested key");
 }
 
 String requestId = response.getRequestId();
@@ -94,33 +94,33 @@ long leaseDurationSeconds = response.getLeaseDuration();
 boolean renewable = response.isRenewable();
 ```
 
-Các tên method trên thuộc nhóm getter thông tin phản hồi của Spring Vault. Trong một dự án có phiên bản Spring Vault khác, cần đối chiếu API thực tế của phiên bản dependency trước khi dùng các chức năng nâng cao. **Không cần in toàn bộ `response` để kiểm tra các trường này.**
+The method names above belong to Spring Vault's response-getter methods. In projects using a different Spring Vault version, check the actual dependency API before using advanced features. **You do not need to print the entire `response` to inspect these fields.**
 
-### `request_id` để làm gì?
+### What Is `request_id` For?
 
-`request_id` được Vault tạo để hỗ trợ tương quan sự kiện trong vận hành và điều tra lỗi. Nếu response có ID, có thể đưa vào **log nội bộ đã được kiểm soát** hoặc hệ thống truy vết tương ứng, cùng tên operation và kết quả xử lý. Một `request_id`:
+`request_id` is generated by Vault to help correlate operational events and investigate errors. If present on the response, it can be included in **controlled internal logs** or tracing systems along with the operation name and outcome. A `request_id`:
 
-- Không phải path của secret hay key nghiệp vụ.
-- Không phải lease ID hay token.
-- Không chứng minh ứng dụng đã đọc được dữ liệu phù hợp schema.
-- Có thể thiếu trong một số nhánh không có phản hồi hữu ích; luôn xử lý `null`.
+- Is not a secret path or business key.
+- Is not a lease ID or token.
+- Does not prove the application read schema-valid data.
+- May be absent in some branches lacking a response payload; always handle `null`.
 
-Khi trả lỗi cho người dùng cuối, có thể dùng **correlation ID nội bộ** thay cho việc trả raw nội dung Vault. Đừng dùng request ID làm dữ liệu định danh cho logic nghiệp vụ.
+When returning errors to end users, prefer an **internal correlation ID** instead of exposing raw Vault details. Do not use `request_id` as an identifier in business logic.
 
-### `data` không phải metadata chung
+### `data` Is Not General Metadata
 
-`response.getData()` chứa phần payload theo contract endpoint. Với KV v2, map này chứa cả `data` của secret lẫn `metadata` của version. Với dynamic database credentials, phần `data` có thể chứa `username`, `password`; nó **không tự chứa lease metadata ở cùng cấu trúc như KV v2**. Không dùng một cách ép map cho mọi secrets engine.
+`response.getData()` holds the endpoint's payload per its contract. With KV v2, this map contains both secret `data` and version `metadata`. With dynamic database credentials, `data` may contain `username` and `password`; it **does not contain lease metadata in the same structure as KV v2**. Do not apply one map-casting pattern to every secrets engine.
 
-## 3. Metadata riêng của KV v2
+## 3. KV v2-Specific Metadata
 
-Metadata version của KV v2 nằm trong lớp `data.metadata` của JSON phản hồi. Khi dùng raw `VaultTemplate.read()`, phải bóc map bọc ngoài:
+KV v2 version metadata lives in the `data.metadata` layer of the response JSON. When using raw `VaultTemplate.read()`, unwrap the outer map:
 
 ```java
 VaultResponse response =
         vaultTemplate.read("secret/data/app/database");
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Không tìm thấy secret KV v2");
+    throw new IllegalStateException("KV v2 secret not found");
 }
 
 Map<String, Object> envelope = response.getData();
@@ -128,41 +128,41 @@ Object rawMetadata = envelope.get("metadata");
 
 if (!(rawMetadata instanceof Map<?, ?> metadata)) {
     throw new IllegalStateException(
-            "Phản hồi KV v2 thiếu metadata phiên bản");
+            "KV v2 response is missing version metadata");
 }
 
 Object rawVersion = metadata.get("version");
 if (!(rawVersion instanceof Number number)) {
     throw new IllegalStateException(
-            "Metadata KV v2 thiếu số version hợp lệ");
+            "KV v2 metadata is missing a valid version number");
 }
 
 int version = number.intValue();
 ```
 
-Ở trên, ví dụ cố ý giải thích **đường đi của dữ liệu**. Khi triển khai production cần kiểm tra version là số nguyên dương hợp lệ và tránh `intValue()` cắt phần thập phân hoặc tràn số; ví dụ service đầy đủ ở mục sau thực hiện kiểm tra chặt chẽ.
+Above, the example intentionally highlights **the data traversal path**. In production, verify the version is a positive integer and avoid `intValue()` truncating fractional values or overflowing; the full service example in a later section performs strict validation.
 
-Một số trường thường gặp trong metadata đọc KV v2:
+Common fields in KV v2 read metadata:
 
-| Trường | Kiểu thường gặp | Diễn giải |
+| Field | Common Type | Interpretation |
 |---|---|---|
-| `version` | Số nguyên | Phiên bản của secret vừa đọc |
-| `created_time` | Chuỗi thời gian RFC 3339 | Thời điểm tạo phiên bản |
-| `deletion_time` | Chuỗi thời gian hoặc rỗng | Thời điểm đánh dấu xóa mềm; rỗng thường là chưa xóa |
-| `destroyed` | Boolean | Dữ liệu của version đã bị destroy hay chưa |
-| `custom_metadata` | Object hoặc `null` | Metadata tùy chỉnh của key nếu có |
+| `version` | Integer | Version of the secret just read |
+| `created_time` | RFC 3339 timestamp string | When the version was created |
+| `deletion_time` | Timestamp string or empty | When soft deletion was scheduled/marked; empty usually means not deleted |
+| `destroyed` | Boolean | Whether the version's data has been destroyed |
+| `custom_metadata` | Object or `null` | Custom metadata for the key, if configured |
 
-Trường `metadata` này **không thay thế** việc gọi các endpoint quản lý metadata riêng của KV v2, chẳng hạn `GET secret/metadata/app/database`, khi cần thông tin lịch sử version, cấu hình CAS hoặc trạng thái của nhiều phiên bản. Endpoint metadata riêng đòi hỏi policy `read` trên `secret/metadata/...`; thao tác đọc giá trị KV v2 sử dụng path `secret/data/...`.
+This `metadata` field **does not replace** calling dedicated KV v2 metadata management endpoints, such as `GET secret/metadata/app/database`, when you need version history, CAS settings, or multi-version status. The dedicated metadata endpoint requires `read` policy on `secret/metadata/...`, whereas reading KV v2 secret values uses `secret/data/...`.
 
-### Metadata KV v2 không phải lease
+### KV v2 Metadata Is Not a Lease
 
-Giả sử `version=4` và `created_time` là vài ngày trước. Điều đó không có nghĩa secret còn lease bốn ngày, hoặc ứng dụng phải gia hạn theo `created_time`. Versioning là cơ chế lưu các lần ghi. **KV secret thông thường không phải dynamic secret có lease tự động**; muốn thay đổi thông tin trong KV, ứng dụng phải ghi phiên bản mới theo quy trình rotation riêng.
+Suppose `version=4` and `created_time` was several days ago. That does not mean the secret has a four-day lease, nor that the application should renew it based on `created_time`. Versioning is a write-history mechanism. **A standard KV secret is not a dynamic secret with an automatic lease**; to update KV data, the application must write a new version via its own rotation workflow.
 
-Khi phiên bản mới nhất bị xóa mềm, một lần đọc giá trị có thể không trả nội dung khả dụng dù metadata key còn tồn tại. Vì vậy, “không đọc được secret” không đồng nghĩa “metadata đã bị xóa vĩnh viễn”.
+When the latest version is soft-deleted, a value read may return no usable content even though key metadata still exists. Thus, "unable to read secret" does not equal "metadata was permanently deleted".
 
-## 4. Đọc và xử lý `warnings`
+## 4. Reading and Handling `warnings`
 
-Vault có thể đính kèm `warnings` trong phản hồi để thông báo tình trạng cần lưu ý mà **không nhất thiết biến yêu cầu thành lỗi**. Cảnh báo có thể nói về cấu hình, chính sách API hoặc trạng thái vận hành, tùy endpoint. Ví dụ JSON rút gọn:
+Vault can attach `warnings` in a response to report noteworthy conditions without **necessarily turning the request into an error**. Warnings can describe configuration, API policy, or operational status, depending on the endpoint. Simplified JSON example:
 
 ```json
 {
@@ -176,7 +176,7 @@ Vault có thể đính kèm `warnings` trong phản hồi để thông báo tìn
 }
 ```
 
-Trong Spring Vault, có thể đọc danh sách cảnh báo từ phản hồi:
+In Spring Vault, you can read the warnings list from the response:
 
 ```java
 VaultResponse response = vaultTemplate.read("some/endpoint");
@@ -184,33 +184,33 @@ if (response != null) {
     List<String> warnings = response.getWarnings();
 
     if (warnings != null && !warnings.isEmpty()) {
-        // Ghi nhận số lượng hoặc mã phân loại cảnh báo.
-        // Tránh in toàn bộ response và secret vào log.
+        // Record warning count or classification code.
+        // Avoid printing the entire response or secrets to logs.
     }
 }
 ```
 
-**Lưu ý:** Đường dẫn `some/endpoint` chỉ minh họa API; bạn phải thay bằng path có endpoint hỗ trợ, policy phù hợp và có ý nghĩa trong môi trường thật. Không có bảo đảm Vault luôn trả `warnings` cho một thao tác cụ thể. Không nên viết unit test mong mọi lần đọc KV đều có cảnh báo.
+**Note:** The path `some/endpoint` only illustrates the API; replace it with a supported endpoint path, proper policy, and real meaning in your environment. There is no guarantee Vault will always return `warnings` for a given call. Do not write unit tests expecting every KV read to include warnings.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-1. **Cảnh báo không đồng nghĩa HTTP error.** Nếu endpoint trả thành công kèm warning, việc dừng nghiệp vụ hay tiếp tục là quyết định dựa trên loại cảnh báo và yêu cầu ứng dụng.
-2. **Chấp nhận `null` và danh sách rỗng.** Không phải mọi response đều có trường warnings.
-3. **Không log nguyên văn theo mặc định.** Thông điệp có thể chứa path, tên mount hay chi tiết vận hành; nên phân loại, giới hạn độ dài và khử dữ liệu nhạy cảm trước khi đưa ra hệ thống quan sát.
-4. **Không bỏ qua tất cả warnings.** Nếu có cảnh báo lặp lại hoặc tăng bất thường, cần cảnh báo vận hành, nhưng đừng thiết kế hệ thống phụ thuộc vào một chuỗi thông điệp tự do không được bảo đảm cố định.
-5. **Phân biệt warnings với exception.** HTTP 403, timeout hoặc lỗi TLS vẫn cần đường xử lý exception riêng.
+1. **Warnings do not equal HTTP errors.** If an endpoint succeeds with a warning, whether to halt or proceed depends on the warning type and application requirements.
+2. **Expect `null` and empty lists.** Not every response contains warnings.
+3. **Do not log verbatim by default.** Messages can include paths, mount names, or operational details; classify, bound length, and sanitize sensitive data before sending to observability systems.
+4. **Do not ignore all warnings.** Repeated or spiking warnings warrant operational alerts, but do not couple system behavior to free-form text strings that are not guaranteed stable.
+5. **Distinguish warnings from exceptions.** HTTP 403, timeouts, or TLS errors still require separate exception handling.
 
-Nếu ứng dụng phải phản ứng khác nhau với từng loại warning, nên dựa vào contract chính thức của endpoint và các tín hiệu có cấu trúc nếu có, thay vì chỉ tìm một đoạn text trong warning.
+If the application must react differently to specific warnings, rely on the endpoint's official contract and structured signals if available, rather than matching substrings in warning text.
 
-## 5. Lease trong phản hồi là gì?
+## 5. What Is a Lease in a Response?
 
-**Lease** là cơ chế Vault gắn một vòng đời cho một số secret được cấp phát động, chẳng hạn credentials từ database secrets engine. Phản hồi có thể trả ba trường:
+A **lease** is Vault's mechanism for attaching a lifecycle to certain dynamically issued secrets, such as credentials from the database secrets engine. Responses may include three fields:
 
-- `lease_id`: định danh lease do Vault cấp, dùng trong các thao tác quản lý lease thích hợp.
-- `lease_duration`: thời hạn phản hồi, thường tính bằng **giây**; không phải timestamp tuyệt đối.
-- `renewable`: cho biết lease có thể được gia hạn theo contract của Vault hay không; **không bảo đảm** một lần gia hạn trong tương lai sẽ thành công.
+- `lease_id`: lease identifier issued by Vault, used in appropriate lease management operations.
+- `lease_duration`: lease duration returned in the response, typically in **seconds**; not an absolute timestamp.
+- `renewable`: indicates whether the lease is eligible for renewal per Vault's contract; **does not guarantee** a future renewal attempt will succeed.
 
-Ví dụ giả định ứng dụng đọc dynamic database credentials từ mount `database`:
+Hypothetical example reading dynamic database credentials from mount `database`:
 
 ```java
 VaultResponse response =
@@ -218,7 +218,7 @@ VaultResponse response =
 
 if (response == null || response.getData() == null) {
     throw new IllegalStateException(
-            "Vault chưa trả thông tin credential");
+            "Vault did not return credential details");
 }
 
 String leaseId = response.getLeaseId();
@@ -227,7 +227,7 @@ boolean renewable = response.isRenewable();
 Map<String, Object> credentials = response.getData();
 ```
 
-Phản hồi JSON rút gọn có thể giống:
+A simplified JSON response might look like:
 
 ```json
 {
@@ -242,30 +242,30 @@ Phản hồi JSON rút gọn có thể giống:
 }
 ```
 
-Đường dẫn `database/creds/app-reader` chỉ hợp lệ nếu hệ thống đã cấu hình database secrets engine và role tương ứng. Ví dụ trên **không thiết lập engine hay phát hành secret thật**; các giá trị đều giả. Với engine khác như PKI, trường dữ liệu, thời hạn và cơ chế thu hồi có thể khác. Với Transit, thao tác mã hóa/trả ciphertext không có cùng ý nghĩa lease như dynamic database credentials.
+The path `database/creds/app-reader` is only valid if the database secrets engine and matching role have been configured. The example above **does not set up an engine or issue real secrets**; all values are dummy data. For other engines such as PKI, data fields, lifetimes, and revocation mechanisms can differ. For Transit, encrypt/decrypt operations returning ciphertext do not carry the same lease semantics as dynamic database credentials.
 
-### Cách hiểu thời hạn
+### Interpreting Duration
 
-Nếu Vault trả `lease_duration = 3600`, đây là một **khoảng thời gian khoảng một giờ tính bằng giây**, không phải “hết hạn vào giây thứ 3600 của ngày”. Khi ứng dụng nhận phản hồi, thời gian đã bắt đầu trôi; không nên lấy thời điểm parse client cộng duration để coi đó là hạn tuyệt đối chính xác. Cần tính đến độ trễ mạng, chênh lệch đồng hồ, thời gian xử lý và khả năng lease bị thu hồi sớm.
+If Vault returns `lease_duration = 3600`, this is a **duration of roughly one hour in seconds**, not "expires at second 3600 of the day". By the time the application receives the response, time has already elapsed; do not add the duration to client parse time and treat it as an exact hard deadline. Account for network latency, clock skew, processing overhead, and early lease revocation.
 
-Nếu có `lease_id` và `renewable=false`, ứng dụng có thể cần cấp phát credential mới trước khi lease hết hạn, theo chính sách của engine. Nếu `renewable=true`, vẫn phải dùng cơ chế gia hạn/thu hồi được quản lý, xử lý lỗi quyền hoặc lease không còn hiệu lực. Không xây vòng lặp gia hạn vô hạn từ một lần đọc.
+If there is a `lease_id` with `renewable=false`, the application may need to request fresh credentials before the lease expires, per engine policy. If `renewable=true`, still use managed renewal/revocation mechanisms and handle permission errors or expired leases. Never build an infinite renewal loop around a single read call.
 
-### KV secret thường không có lease động
+### KV Secrets Typically Have No Dynamic Lease
 
-Một lần đọc KV v1/v2 thường trả `lease_id` rỗng, `lease_duration` bằng `0` và `renewable=false`. Điều này **không có nghĩa secret không tồn tại** hoặc “đã hết hạn”; chỉ là thao tác đọc KV đó không phát hành lease động như database credentials.
+A KV v1/v2 read typically returns an empty `lease_id`, `lease_duration` of `0`, and `renewable=false`. This **does not mean the secret is missing** or "already expired"; it simply means that KV read does not issue a dynamic lease like database credentials do.
 
-| Loại dữ liệu | Thông tin thời hạn nên theo dõi | Cách xử lý phù hợp |
+| Data Type | Expiration/Version Info to Track | Appropriate Handling |
 |---|---|---|
-| KV v1/v2 tĩnh | Version KV v2, quy trình rotation riêng | Đọc lại/refresh khi cần; không tự gia hạn lease KV |
-| Database dynamic credentials | Lease ID, TTL, renewable, lỗi renew/revoke | Quản lý vòng đời lease và thay credential kịp thời |
-| Token truy cập Vault | TTL/renewable của token theo cơ chế xác thực | Quản lý token/session theo auth lifecycle |
-| Transit encrypt/decrypt | Phản hồi mã hóa và trạng thái key | Không coi ciphertext là dynamic credential có lease |
+| Static KV v1/v2 | KV v2 version, separate rotation process | Re-read/refresh as needed; do not try to renew a KV lease |
+| Dynamic database credentials | Lease ID, TTL, renewable flag, renew/revoke errors | Manage lease lifecycle and swap credentials promptly |
+| Vault access token | Token TTL/renewability per authentication method | Manage token/session per auth lifecycle |
+| Transit encrypt/decrypt | Encryption response and key status | Do not treat ciphertext as a leased dynamic credential |
 
-**Token khác lease của secret.** Identity/token mà Spring Vault dùng để gọi `read()` có TTL và cơ chế gia hạn riêng. Không lấy `response.getLeaseDuration()` từ một lần đọc KV để suy ra TTL của token. Phản hồi của một endpoint xác thực có thể có thông tin token trong trường `auth` với cách biểu diễn riêng; cần dùng API/auth lifecycle thích hợp để quản lý token.
+**Tokens differ from secret leases.** The identity/token Spring Vault uses to call `read()` has its own TTL and renewal mechanism. Never use `response.getLeaseDuration()` from a KV read to infer token TTL. Responses from authentication endpoints may carry token details under `auth` with a separate representation; use the appropriate auth lifecycle APIs to manage tokens.
 
-## 6. Ví dụ Java: tách nội dung secret và thông tin vận hành
+## 6. Java Example: Separating Secret Content and Operational Info
 
-Dịch vụ sau sử dụng Java 17+, `VaultTemplate` đã được cấu hình, và một key KV v2 có cấu trúc `username`/`password`. Nó **chỉ đưa ra bên ngoài thông tin vận hành đã chọn**, không trả map thô hay log mật khẩu. Metadata version được kiểm tra theo kiểu số nguyên, warnings chỉ được đếm, thông tin lease được tóm tắt bằng boolean và duration.
+The service below uses Java 17+, a configured `VaultTemplate`, and a KV v2 key structured with `username`/`password`. It **exposes only selected operational fields**, without returning raw maps or logging passwords. Metadata version is validated as an integer, warnings are only counted, and lease info is summarized as a boolean and a duration.
 
 ```java
 import java.math.BigDecimal;
@@ -292,7 +292,7 @@ public class VaultResponseInspector {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy dữ liệu KV v2");
+                    "KV v2 data not found");
         }
 
         Map<String, Object> envelope = response.getData();
@@ -317,11 +317,11 @@ public class VaultResponseInspector {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không nhận được dynamic credentials");
+                    "Dynamic credentials not received");
         }
 
-        // Chỉ tóm tắt metadata; không ghi vào log hoặc
-        // trả về nội dung username/password ở response.getData().
+        // Summarize metadata only; never log or return
+        // username/password contents from response.getData().
         return summarize(response);
     }
 
@@ -349,7 +349,7 @@ public class VaultResponseInspector {
             Object value, String field) {
         if (!(value instanceof Map<?, ?> result)) {
             throw new IllegalStateException(
-                    "Phản hồi Vault thiếu cấu trúc: " + field);
+                    "Vault response missing structure: " + field);
         }
         return result;
     }
@@ -359,7 +359,7 @@ public class VaultResponseInspector {
         Object value = values.get(field);
         if (!(value instanceof String text) || text.isBlank()) {
             throw new IllegalStateException(
-                    "Secret thiếu field hợp lệ: " + field);
+                    "Secret missing valid field: " + field);
         }
         return text;
     }
@@ -367,7 +367,7 @@ public class VaultResponseInspector {
     private static int requiredVersion(Object raw) {
         if (!(raw instanceof Number number)) {
             throw new IllegalStateException(
-                    "Thiếu KV version dạng số");
+                    "Missing numeric KV version");
         }
 
         final int version;
@@ -375,12 +375,12 @@ public class VaultResponseInspector {
             version = new BigDecimal(number.toString()).intValueExact();
         } catch (NumberFormatException | ArithmeticException ex) {
             throw new IllegalStateException(
-                    "KV version không phải số nguyên hợp lệ");
+                    "KV version is not a valid integer");
         }
 
         if (version < 1) {
             throw new IllegalStateException(
-                    "KV version phải là số nguyên dương");
+                    "KV version must be a positive integer");
         }
         return version;
     }
@@ -404,8 +404,8 @@ public class VaultResponseInspector {
             DatabaseSecret secret,
             int kvVersion,
             ResponseInfo responseInfo) {
-        // Tránh toString() của record chứa DatabaseSecret
-        // làm lộ thông tin hoặc mở rộng log theo thói quen.
+        // Prevent toString() of the record wrapping DatabaseSecret
+        // from leaking info or accidentally expanding in logs.
         @Override
         public String toString() {
             return "InspectedSecret[REDACTED]";
@@ -414,45 +414,45 @@ public class VaultResponseInspector {
 }
 ```
 
-Ví dụ trên cố ý dùng `response.getLeaseId()` để đánh giá **có ID lease** hay không. Nó **không trả raw lease ID** trong DTO tóm tắt: lease ID có thể được dùng cho hành động quản trị, vì vậy không nên chia sẻ không cần thiết. `requestId` được đưa vào DTO vận hành nhưng cần giới hạn nơi tiêu thụ; không nhất thiết cung cấp cho client bên ngoài.
+The example intentionally checks `response.getLeaseId()` to determine **whether a lease ID exists**. It **does not return the raw lease ID** in the summary DTO: lease IDs can be used in administrative actions and should not be shared unnecessarily. `requestId` is included in the operational DTO, though its consumers should be restricted; there is usually no need to expose it to external clients.
 
-`Duration.ofSeconds(...)` giúp biểu diễn TTL rõ đơn vị. Với KV, trường `hasLease=false` thường là tín hiệu quan trọng hơn con số `0`. Tuy nhiên `ResponseInfo` chỉ là **ảnh chụp thời điểm phản hồi** và không tự thực hiện renew/revoke, refresh hay cache.
+`Duration.ofSeconds(...)` makes the TTL unit explicit. For KV, `hasLease=false` is usually a clearer signal than `0`. Still, `ResponseInfo` is only a **point-in-time snapshot of the response** and does not perform renew/revoke, refresh, or caching on its own.
 
-### Lựa chọn typed response
+### Choosing a Typed Response
 
-Với API có kiểu `VaultResponseSupport<T>`, các thông tin chung về phản hồi vẫn có thể được quan sát theo API của `VaultResponseSupport`, nhưng phần dữ liệu `getData()` được ánh xạ thành kiểu `T`. Đối với KV v2, nên dùng `VaultKeyValueOperations` phù hợp với backend để thư viện bóc lớp `data`, và dùng API/response đặc thù nếu cần metadata version chi tiết. Đừng tự cho rằng DTO của secret sẽ có field `lease_id` hoặc `version` nếu hai giá trị đó thuộc cấp khác của JSON.
+With the typed `VaultResponseSupport<T>` API, general response fields can still be inspected via `VaultResponseSupport`, while `getData()` is mapped to type `T`. For KV v2, use `VaultKeyValueOperations` matching the backend so the library unwraps `data`, and use dedicated APIs/responses if detailed version metadata is needed. Do not expect a secret DTO to contain `lease_id` or `version` fields when those live at different JSON levels.
 
-## 7. Quan sát lease qua cơ chế quản lý vòng đời
+## 7. Observing Leases via Lifecycle Management Mechanisms
 
-Việc đọc `lease_id`, `lease_duration` và `renewable` chỉ cung cấp thông tin đầu vào. Một ứng dụng dùng dynamic credentials cần một quy trình quản lý vòng đời:
+Reading `lease_id`, `lease_duration`, and `renewable` only supplies initial input. An application using dynamic credentials needs a lifecycle management workflow:
 
-1. **Nhận secret có lease:** cấp phát dynamic credential bằng identity/policy phù hợp.
-2. **Theo dõi TTL còn lại:** sử dụng thời gian có biên an toàn; không giả định TTL trả về là hạn tuyệt đối từ lúc client xử lý.
-3. **Gia hạn nếu được phép và phù hợp:** khi `renewable=true`, sử dụng API quản lý lease tương ứng; xử lý giới hạn TTL tối đa, quyền và kết quả renew.
-4. **Cấp phát lại nếu cần:** với lease không renewable, lỗi gia hạn hoặc credential sắp hết hạn, lấy credential mới và cập nhật các thành phần đang sử dụng.
-5. **Thu hồi và đóng kết nối:** khi credential không còn cần thiết hoặc đã bị thay thế, thực hiện quy trình revoke/cleanup theo khả năng của engine.
-6. **Giám sát lỗi gia hạn/thu hồi:** đo độ trễ, số lease đang quản lý, khả năng thay thế credential, cảnh báo trước khi mất kết nối.
+1. **Obtain leased secret:** issue dynamic credentials with an appropriate identity/policy.
+2. **Track remaining TTL:** use safety margins; never treat the returned TTL as an exact deadline starting from client processing time.
+3. **Renew when permitted and appropriate:** when `renewable=true`, use the corresponding lease management API; handle max TTL limits, permissions, and renewal outcomes.
+4. **Re-issue when necessary:** for non-renewable leases, renewal failures, or expiring credentials, fetch fresh credentials and update active consumers.
+5. **Revoke and close connections:** when credentials are no longer needed or have been replaced, run revoke/cleanup procedures supported by the engine.
+6. **Monitor renewal/revocation failures:** track latency, active managed leases, credential swap readiness, and alert before connectivity breaks.
 
-Spring Vault có các cơ chế hỗ trợ vòng đời secret/lease (ví dụ `SecretLeaseContainer`) khi ứng dụng cần theo dõi việc cấp phát và gia hạn. Cần thiết kế chiến lược cache, rotation và kết nối tới dịch vụ đích riêng cho từng secrets engine. Không nên viết timer dựa trên `getLeaseDuration()` của **một lần đọc KV** để tự gia hạn key KV.
+Spring Vault provides secret/lease lifecycle support (such as `SecretLeaseContainer`) when applications need managed issuance and renewal. Design caching, rotation, and target-service connection handling specifically for each secrets engine. Never write a timer driven by `getLeaseDuration()` from **a KV read** to renew KV keys.
 
 ```mermaid
 flowchart TD
-    A["Đọc dynamic secret"] --> B{"Có lease_id?"}
-    B -->|"Không"| C["Không quản lý bằng vòng lease"]
-    B -->|"Có"| D["Theo dõi TTL với biên an toàn"]
+    A["Read dynamic secret"] --> B{"Has lease_id?"}
+    B -->|"No"| C["Do not manage via lease loop"]
+    B -->|"Yes"| D["Track TTL with safety margin"]
     D --> E{"renewable?"}
-    E -->|"Có"| F["Thử renew bằng API quản lý lease"]
-    E -->|"Không"| G["Lập kế hoạch cấp lại secret"]
-    F --> H{"Renew thành công?"}
-    H -->|"Có"| D
-    H -->|"Không"| G
-    G --> I["Thay credential và cập nhật kết nối"]
-    I --> J["Revoke/cleanup nếu áp dụng"]
+    E -->|"Yes"| F["Attempt renew via lease API"]
+    E -->|"No"| G["Schedule secret re-issuance"]
+    F --> H{"Renew succeeded?"}
+    H -->|"Yes"| D
+    H -->|"No"| G
+    G --> I["Swap credentials and update connections"]
+    I --> J["Revoke/cleanup if applicable"]
 ```
 
-## 8. Phân quyền, lỗi và an toàn khi xử lý phản hồi
+## 8. Permissions, Errors, and Safe Response Handling
 
-Để đọc KV v2 `secret/data/app/database`, policy tối thiểu có thể là:
+To read KV v2 `secret/data/app/database`, a minimal policy might be:
 
 ```hcl
 path "secret/data/app/database" {
@@ -460,7 +460,7 @@ path "secret/data/app/database" {
 }
 ```
 
-Để đọc dynamic database credentials, nếu database engine và role đã cấu hình, policy đọc trên path ví dụ:
+To read dynamic database credentials—assuming the database engine and role are configured—an example read policy is:
 
 ```hcl
 path "database/creds/app-reader" {
@@ -468,97 +468,97 @@ path "database/creds/app-reader" {
 }
 ```
 
-Quyền `read` của từng endpoint **không tự cấp** quyền quản trị lease, đổi policy, xóa metadata hoặc truy cập toàn bộ path khác. Nếu cần gọi API quản lý lease hoặc metadata, cấp quyền bổ sung theo đúng nhu cầu và identity phù hợp; không cấp quyền rộng `sudo` chỉ vì muốn đọc một field phản hồi.
+`read` permission on a given endpoint **does not automatically grant** lease administration, policy changes, metadata deletion, or access to other paths. If lease management or metadata APIs are needed, grant additional permissions strictly as required to the right identity; never grant broad `sudo` permissions just to inspect a response field.
 
-### Các lỗi cần phân loại
+### Errors to Classify
 
-| Trường hợp | Ý nghĩa có thể gặp | Cách xử lý |
+| Case | Possible Meaning | How to Handle |
 |---|---|---|
-| `response == null` | Không có resource khả dụng hoặc hành vi riêng của endpoint/client | Kiểm tra contract; báo thiếu dữ liệu mà không suy diễn có lease |
-| `response.getData() == null` | Không có payload cần thiết hoặc response khác kỳ vọng | Không gọi sâu vào `data`; xác định schema endpoint |
-| KV v2 thiếu `metadata` hoặc `version` sai kiểu | Phản hồi không đúng contract đang sử dụng | Báo lỗi schema; không mặc định version bằng `0` |
-| `warnings == null` hoặc `warnings.isEmpty()` | Không có cảnh báo được trả về | Tiếp tục nếu dữ liệu/schema hợp lệ |
-| `lease_id` rỗng, `lease_duration=0` | Thường không có lease dynamic, nhất là KV | Không cố renew theo giá trị này |
-| `renewable=false` | Không thể giả định được gia hạn | Thiết kế cấp phát lại/rotation cho engine có lease |
-| HTTP 403 | Thiếu quyền trên path hoặc identity không phù hợp | Kiểm tra ACL; không chuyển thành cảnh báo thông thường |
-| Auth/token lỗi | Workload không xác thực được hoặc token đã hết hạn | Xử lý token/session lifecycle |
-| Timeout, TLS hoặc Vault 5xx | Hạ tầng tạm thời không khả dụng | Timeout và retry có giới hạn, ghi metric đã khử dữ liệu nhạy cảm |
+| `response == null` | Resource unavailable or endpoint/client convention | Check contract; report missing data without assuming a lease exists |
+| `response.getData() == null` | Missing required payload or unexpected response | Do not dig deeper into `data`; verify endpoint schema |
+| KV v2 missing `metadata` or wrong `version` type | Response violates expected contract | Report schema error; never default version to `0` |
+| `warnings == null` or `warnings.isEmpty()` | No warnings returned | Proceed if data/schema is valid |
+| Empty `lease_id`, `lease_duration=0` | Usually no dynamic lease, especially for KV | Do not attempt to renew based on this value |
+| `renewable=false` | Cannot assume lease is renewable | Plan credential re-issuance/rotation for leased engines |
+| HTTP 403 | Missing path capability or mismatched identity | Check ACL; do not downgrade to a generic warning |
+| Auth/token error | Workload failed authentication or token expired | Handle token/session lifecycle |
+| Timeout, TLS, or Vault 5xx | Infrastructure temporarily unavailable | Enforced timeouts and bounded retries; emit sanitized metrics |
 
-Dù metadata hay warnings không phải password, chúng vẫn có thể tiết lộ tên mount, đường dẫn, cấu trúc hệ thống và trạng thái vận hành. Do vậy:
+Even though metadata and warnings are not passwords, they can still reveal mount names, paths, system topology, and operational state. Therefore:
 
-- **Không log toàn bộ `VaultResponse` hoặc `getData()`**; raw response có thể chứa secret.
-- Chỉ ghi metric như `vault.read.duration`, `vault.read.success`, số cảnh báo, cờ có lease, trạng thái lỗi. Tránh gắn nguyên lease ID, username, secret path động hoặc token vào metric labels vì có thể lộ dữ liệu và tạo cardinality rất lớn.
-- Hạn chế log nguyên văn warnings; nếu phải lưu để điều tra, kiểm soát quyền truy cập, khử thông tin nhạy cảm và giới hạn thời gian lưu.
-- Dùng HTTPS/TLS được xác minh và xác thực theo workload. Token TTL và secret lease TTL phải được quan sát theo cơ chế riêng.
+- **Never log entire `VaultResponse` or `getData()`**; raw responses may contain secrets.
+- Record only metrics like `vault.read.duration`, `vault.read.success`, warning counts, lease presence flags, and error categories. Avoid attaching raw lease IDs, usernames, dynamic secret paths, or tokens as metric labels, as that leaks data and explodes cardinality.
+- Avoid logging warnings verbatim; if stored for investigation, enforce access controls, scrub sensitive info, and cap retention.
+- Use verified HTTPS/TLS and workload authentication. Token TTL and secret lease TTL must be observed via separate mechanisms.
 
-## 9. Thực hành và kiểm thử tích hợp
+## 9. Hands-On Practice and Integration Testing
 
-Sử dụng Vault thử nghiệm riêng hoặc container Vault được cô lập. Để quan sát metadata KV v2, cần mount phiên bản 2 và key có ít nhất một version:
+Use a dedicated test Vault or isolated Vault container. To observe KV v2 metadata, you need a v2 mount and a key with at least one version:
 
 ```bash
-# Chỉ bật mount nếu chưa tồn tại (Vault dev có thể có sẵn secret).
+# Enable mount only if it does not already exist (Vault dev may already have secret).
 vault secrets enable -path=secret -version=2 kv
 
-# Lưu secret giả để tạo version 1.
+# Store a dummy secret to create version 1.
 vault kv put -mount=secret app/database \
   username=demo_user password=demo-only
 
-# Ghi một lần nữa để tạo version tiếp theo.
+# Write again to create the next version.
 vault kv put -mount=secret app/database \
   username=demo_user password=rotated-demo
 
-# Xem version và metadata bằng CLI.
+# Inspect version and metadata via CLI.
 vault kv get -mount=secret app/database
 vault kv metadata get -mount=secret app/database
 ```
 
-Đây là cú pháp Bash; nếu chạy trong Windows PowerShell, dùng lệnh một dòng hoặc ký tự nối dòng tương ứng. Các giá trị chỉ là dữ liệu giả. Việc quan sát `database/creds/app-reader` chỉ có ý nghĩa nếu bạn **đã triển khai database secrets engine và role test**; không thể dùng lệnh KV để tự tạo dynamic database lease.
+This uses Bash syntax; if running in Windows PowerShell, use a single-line command or PowerShell's line continuation syntax. Values are purely dummy data. Inspecting `database/creds/app-reader` is only meaningful if you have **configured the database secrets engine and a test role**; you cannot use KV commands to create a dynamic database lease.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Đọc KV v2 version hiện hành | Tách đúng `data.data` và `data.metadata` |
-| Đọc KV v2 có `metadata.version` là số nguyên | Trích xuất đúng version, không dùng nó như lease TTL |
-| `metadata.version` thiếu/sai kiểu/âm | Phát hiện schema không hợp lệ, không trả version mặc định |
-| KV v2 có `lease_id=""`, `lease_duration=0`, `renewable=false` | Nhận diện không có dynamic lease, vẫn chấp nhận secret hợp lệ |
-| Phản hồi có `warnings=null` | `warningCount=0`, không có lỗi null |
-| Phản hồi có hai cảnh báo | `warningCount=2`, không log raw response |
-| Dynamic credentials có lease | Nhận diện `hasLease=true`, đọc TTL theo giây và renewable flag |
-| Dynamic credentials có `renewable=false` | Không đánh dấu khả năng renew; thiết kế cấp lại phù hợp |
-| Path không tồn tại hoặc KV version đã xóa mềm | Không dereference `null`, phân biệt với dữ liệu có metadata |
-| Token thiếu quyền `read` | Xử lý lỗi 403 thay vì trả thông tin vận hành giả |
-| Timeout, Vault 5xx hoặc TLS lỗi | Phân loại hạ tầng, retry giới hạn; không log credential |
-| Log/metric/audit | Không chứa raw token, password hoặc lease ID không cần thiết |
+| Read current KV v2 version | Separates `data.data` and `data.metadata` properly |
+| Read KV v2 with integer `metadata.version` | Extracts exact version without treating it as a lease TTL |
+| `metadata.version` missing/mistyped/negative | Detects invalid schema without returning a default version |
+| KV v2 has `lease_id=""`, `lease_duration=0`, `renewable=false` | Recognizes absence of dynamic lease while accepting valid secret |
+| Response has `warnings=null` | `warningCount=0`, no null errors |
+| Response has two warnings | `warningCount=2`, no raw response logged |
+| Dynamic credentials with lease | Recognizes `hasLease=true`, reads TTL in seconds and renewable flag |
+| Dynamic credentials with `renewable=false` | Does not mark as renewable; schedules re-issuance properly |
+| Non-existent path or soft-deleted KV version | Does not dereference `null`; distinguishes from responses containing metadata |
+| Token lacks `read` permission | Handles 403 error instead of returning fake operational info |
+| Timeout, Vault 5xx, or TLS error | Classifies infrastructure failure with bounded retry; logs no credentials |
+| Logs/metrics/audits | Contain no raw tokens, passwords, or unnecessary lease IDs |
 
-Trong **unit test**, có thể mock `VaultTemplate.read()` trả các `VaultResponse` với tổ hợp metadata/warnings/lease để kiểm tra cách tóm tắt và validation. **Integration test** với Vault thật hoặc container mới xác nhận JSON, cách ánh xạ từng trường, policy, trạng thái KV v2 và lease thật của dynamic engine. Đối với phần gia hạn, nên có bài test riêng cho lease gần hết hạn, renew thất bại và thay credential, thay vì suy ra từ một phản hồi giả.
+In **unit tests**, you can mock `VaultTemplate.read()` returning `VaultResponse` objects with various metadata/warning/lease combinations to verify summarization and validation logic. **Integration tests** against a real Vault or container verify JSON shapes, field mappings, policies, KV v2 state, and real dynamic engine leases. For renewal flows, write dedicated tests for near-expiry leases, failed renewals, and credential swapping rather than inferring behavior from a mock response.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Pitfalls
 
-**Đồng nhất `metadata.version` với `lease_duration`.** Version KV v2 là số lần ghi, không phải TTL. Lease duration tính theo giây cho lease do Vault cấp.
+**Equating `metadata.version` with `lease_duration`.** KV v2 version is a write counter, not a TTL. Lease duration is in seconds for a Vault-issued lease.
 
-**Cho rằng KV secret có `lease_duration=0` là đã hết hạn.** KV thường không phát hành dynamic lease khi đọc. Việc key có dữ liệu khả dụng hay không phải xác định theo contract KV và trạng thái version.
+**Assuming a KV secret with `lease_duration=0` is expired.** KV typically does not issue dynamic leases on read. Whether a key has usable data depends on the KV contract and version state.
 
-**Giả định `renewable=true` bảo đảm có thể renew thành công.** Thao tác renew còn phụ thuộc TTL tối đa, policy, trạng thái lease và engine; phải xử lý lỗi và có kế hoạch thay thế.
+**Assuming `renewable=true` guarantees successful renewal.** Renewal also depends on max TTL, policies, lease state, and engine rules; handle failures and plan re-issuance.
 
-**Dùng lease của secret để đo TTL token.** Token/session và dynamic secret lease có thể có thời hạn và quy tắc khác nhau. Không trộn logic auth với logic quản lý lease.
+**Using a secret's lease to measure token TTL.** Token/session and dynamic secret leases can have different durations and rules. Never mix auth lifecycle logic with lease management logic.
 
-**In warnings và cả response vào log.** `VaultResponse` thường chứa chính secret; warnings có thể mang chi tiết vận hành nhạy cảm. Chỉ trích xuất thông tin đã kiểm soát.
+**Printing warnings and entire responses to logs.** `VaultResponse` often contains the secret itself; warnings may carry sensitive operational details. Extract only controlled information.
 
-**Bỏ qua lớp `data` của KV v2.** `response.getData()` chứa envelope; metadata version ở `response.getData().get("metadata")`, còn secret value ở `response.getData().get("data")`.
+**Skipping the KV v2 `data` layer.** `response.getData()` holds the envelope; version metadata is at `response.getData().get("metadata")`, while secret values are at `response.getData().get("data")`.
 
-**Coi warnings là exception, hoặc ngược lại.** Một HTTP response thành công có thể có warning; 403/timeout phải xử lý như lỗi, không biến thành chuỗi cảnh báo.
+**Treating warnings as exceptions, or vice versa.** A successful HTTP response can include warnings; 403s/timeouts must be handled as errors, not turned into warning strings.
 
-**Cho rằng một lần đọc đã đủ để quản lý lease mãi mãi.** Lease cần theo dõi thời gian, refresh, renew/revoke khi áp dụng, xử lý dịch vụ ngừng hoạt động và vòng đời credential.
+**Assuming a single read suffices to manage a lease forever.** Leases require time tracking, refreshing, renewing/revoking where applicable, handling outages, and credential lifecycle management.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Trong JSON phản hồi KV v2, `request_id` và `data.metadata.version` nằm ở những cấp nào? Hai trường có ý nghĩa gì?
-2. Khi `warnings` là `null`, ứng dụng nên xử lý ra sao? Vì sao không nên log nguyên văn mọi warning?
-3. Nếu một lần đọc KV có `lease_id=""` và `lease_duration=0`, có thể kết luận secret đã hết hạn không?
-4. `lease_duration=3600` nghĩa là gì? Vì sao không nên coi đó là timestamp tuyệt đối?
-5. Nếu `renewable=true`, ứng dụng cần thêm những kiểm soát nào trước khi phụ thuộc vào việc gia hạn lease?
-6. Tại sao không thể lấy `VaultResponse.getLeaseDuration()` của secret KV để suy ra thời hạn token đang dùng?
-7. Cần kiểm thử những kịch bản nào để phát hiện nhầm lẫn giữa metadata version, warnings và lease?
+1. In KV v2 response JSON, at which levels do `request_id` and `data.metadata.version` reside? What does each field mean?
+2. When `warnings` is `null`, how should the application handle it? Why should you avoid logging every warning verbatim?
+3. If a KV read returns `lease_id=""` and `lease_duration=0`, can you conclude the secret has expired?
+4. What does `lease_duration=3600` mean? Why should it not be treated as an absolute timestamp?
+5. If `renewable=true`, what additional safeguards does the application need before relying on lease renewal?
+6. Why can't you use `VaultResponse.getLeaseDuration()` from a KV secret to infer the remaining lifetime of the current token?
+7. Which test scenarios help catch confusion between version metadata, warnings, and leases?
 
-**Gợi ý đối chiếu:** Các trường chung (`request_id`, `warnings`, `lease_id`, `lease_duration`, `renewable`) thuộc cấp phản hồi Vault; `data.metadata` của KV v2 mô tả phiên bản secret. Warnings là tín hiệu vận hành, lease mô tả vòng đời secret được cấp phát theo lease, còn token TTL và KV versioning có cơ chế riêng. Trích xuất đúng lớp dữ liệu, kiểm tra kiểu/`null`, bảo vệ log và kiểm thử tích hợp giúp ứng dụng Java sử dụng Spring Vault an toàn hơn.
+**Reference Hints:** Common fields (`request_id`, `warnings`, `lease_id`, `lease_duration`, `renewable`) sit at the Vault response level; KV v2's `data.metadata` describes the secret version. Warnings are operational signals, leases govern the lifecycle of leased secrets, and token TTL and KV versioning follow separate mechanisms. Extracting the right data layers, validating types/`null`, protecting logs, and running integration tests make Spring Vault Java applications safer.

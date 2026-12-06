@@ -1,28 +1,28 @@
-# Thẻ bảo mật Facelets và kiểm tra quyền ở phía máy chủ
+# Facelets Security Tags and Server-Side Authorization Checks
 
-Trong chương **Tích hợp JSF**, bài này trình bày cách dùng thẻ bảo mật trong Facelets để điều khiển nội dung được render, đồng thời bảo vệ thao tác thật ở phía máy chủ khi JSF gửi action event vào Spring Web Flow. Một nút “Sửa” có thể được ẩn khỏi người không có quyền, nhưng người dùng vẫn có thể tự gửi postback hoặc gọi URL trực tiếp. Vì vậy, lớp giao diện và lớp nghiệp vụ phải cùng áp dụng chính sách truy cập.
+In the **JSF Integration** chapter, this lesson shows how to use Facelets security tags to control rendered UI content while enforcing real server-side authorization when JSF dispatches action events into Spring Web Flow. An "Edit" button can be hidden from unauthorized users, yet a user can still craft a postback or request URLs directly. Therefore, both the UI layer and the business layer must enforce access policies.
 
-Module **SPRING_WEB_FLOW** mô hình hóa hành trình nhiều bước bằng state, event, transition và subflow, kết hợp JSF/Facelets để hiển thị component và nhận thao tác. Spring Security cung cấp xác thực, authority và các điểm kiểm tra quyền. Bài này dùng ví dụ chỉnh sửa một tài liệu: Facelets chỉ hiển thị nút lưu cho người có authority phù hợp; flow kiểm tra quyền vào state/transition; service kiểm tra lại quyền trên đúng tài liệu trước khi đọc hoặc cập nhật.
+The **SPRING_WEB_FLOW** module models multi-step journeys with states, events, transitions, and subflows, combining JSF/Facelets to render components and receive user interactions. Spring Security supplies authentication, authorities, and authorization enforcement points. This lesson uses a document-editing example: Facelets renders the Save button only for users with the right authority; the flow guards access to states and transitions; and the service re-checks authorization on the exact document before reading or updating it.
 
-## 1. Ba lớp bảo vệ có nhiệm vụ khác nhau
+## 1. Three defense layers with distinct responsibilities
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 |---|---|---|
-| Facelets/UI | Ẩn hoặc hiển thị component theo quyền để giao diện dễ hiểu. | Chỉ render nút “Lưu” cho `ROLE_DOCUMENT_EDITOR`. |
-| Flow/URL | Chặn truy cập flow, state hoặc transition không dành cho actor hiện tại. | Bảo vệ flow chỉnh sửa và event `save`. |
-| Service/domain | Quyết định actor có được đọc hoặc thay đổi đúng tài nguyên hay không. | Kiểm tra người dùng có quyền sửa tài liệu có ID cụ thể trong tenant hiện tại. |
+| Facelets/UI | Hide or show components by authority for a clear UI. | Render the "Save" button only for `ROLE_DOCUMENT_EDITOR`. |
+| Flow/URL | Block access to flows, states, or transitions not meant for the current actor. | Guard the edit flow and the `save` event. |
+| Service/domain | Decide whether the actor may read or mutate the exact target resource. | Check whether the user may edit the specific document ID in the current tenant. |
 
-Không lớp nào thay thế hoàn toàn hai lớp còn lại. Facelets tag không phải hàng rào bảo mật cho endpoint. Quy tắc bảo vệ URL không nhất thiết biết người dùng có quyền với một `documentId` cụ thể. Service/domain là nơi cuối cùng bảo vệ dữ liệu và bất biến nghiệp vụ.
+No single layer fully replaces the other two. Facelets tags are not an endpoint security boundary. URL security rules do not necessarily know whether a user has permission for a specific `documentId`. The service/domain layer is the final guardian of data and business invariants.
 
 ## 2. Spring Security Facelets Tag Library
 
-Spring Web Flow có thư viện Facelets tag riêng để tích hợp Spring Security với JSF. Trong dòng Spring Web Flow 2.x, tag handler thường dùng là `org.springframework.faces.security.FaceletsAuthorizeTagHandler`, được cung cấp bởi module `spring-faces` tương ứng với phiên bản Web Flow.
+Spring Web Flow includes a dedicated Facelets tag library for integrating Spring Security with JSF. In the Spring Web Flow 2.x line, the standard tag handler is `org.springframework.faces.security.FaceletsAuthorizeTagHandler`, provided by the `spring-faces` module matching your Web Flow version.
 
-Thư viện này khác cách khai báo JSP taglib. Một trang Facelets `.xhtml` cần namespace XML và một file Facelet tag library được đăng ký với JSF. Chỉ thêm `spring-security-taglibs` dành cho JSP không tự động làm cho tag `<sec:authorize>` hoạt động trong Facelets.
+This library differs from JSP taglib declarations. A Facelets `.xhtml` page needs an XML namespace and a Facelet tag library file registered with JSF. Simply adding `spring-security-taglibs` meant for JSP does not automatically make `<sec:authorize>` work in Facelets.
 
-### 2.1. Đồng bộ dependency
+### 2.1. Aligning dependencies
 
-Với ứng dụng dùng Spring Web Flow 2.x và JSF theo hệ `javax`, dependency JSF integration cần cùng dòng phiên bản với các module Spring Web Flow khác:
+For applications using Spring Web Flow 2.x and `javax`-based JSF, the JSF integration dependency must match the release version of the other Spring Web Flow modules:
 
 ```xml
 <dependency>
@@ -32,11 +32,11 @@ Với ứng dụng dùng Spring Web Flow 2.x và JSF theo hệ `javax`, dependen
 </dependency>
 ```
 
-`${spring-webflow.version}` phải trùng phiên bản với `spring-webflow` và các module Web Flow liên quan. Kiểm tra release notes để chọn phiên bản JSF tương thích. Tài liệu Spring Web Flow 2.5 mô tả tích hợp JSF 2.2 trở lên và các ví dụ Facelets sử dụng namespace `javax`; không coi cấu hình cũ là cấu hình dùng trực tiếp cho Jakarta Faces 3/4.
+`${spring-webflow.version}` must match `spring-webflow` and related Web Flow modules. Check release notes to choose a compatible JSF version. Spring Web Flow 2.5 docs describe JSF 2.2+ integration and Facelets examples using `javax` namespaces; do not treat legacy configurations as drop-in configurations for Jakarta Faces 3/4.
 
-### 2.2. Đăng ký Facelets tag library
+### 2.2. Registering the Facelets tag library
 
-Tạo file `/WEB-INF/springsecurity.taglib.xml`. Ví dụ tối thiểu đăng ký tag `authorize` và hai EL function thường dùng:
+Create `/WEB-INF/springsecurity.taglib.xml`. Minimal example registering the `authorize` tag and two common EL functions:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,7 +75,7 @@ Tạo file `/WEB-INF/springsecurity.taglib.xml`. Ví dụ tối thiểu đăng k
 </facelet-taglib>
 ```
 
-Đăng ký file trên trong `web.xml` bằng context parameter:
+Register this file in `web.xml` via a context parameter:
 
 ```xml
 <context-param>
@@ -84,7 +84,7 @@ Tạo file `/WEB-INF/springsecurity.taglib.xml`. Ví dụ tối thiểu đăng k
 </context-param>
 ```
 
-Trong template Facelets, khai báo namespace:
+In Facelets templates, declare the namespace:
 
 ```xml
 <ui:composition
@@ -92,78 +92,78 @@ Trong template Facelets, khai báo namespace:
     xmlns:ui="http://java.sun.com/jsf/facelets"
     xmlns:h="http://java.sun.com/jsf/html"
     xmlns:sec="http://www.springframework.org/security/tags">
-    <!-- Nội dung view -->
+    <!-- View content -->
 </ui:composition>
 ```
 
-Các tên `javax.faces.*`, DTD và class `org.springframework.faces.*` ở trên thuộc cách tích hợp JSF cũ. Nếu ứng dụng dùng Jakarta Faces hoặc phiên bản Web Flow khác, hãy kiểm tra module/tag handler tương thích trước khi cấu hình. Nếu class không tồn tại trong dependency thực tế, lỗi nằm ở sự không khớp phiên bản hoặc thiếu module, không phải ở namespace của trang.
+The `javax.faces.*` names, DTD, and `org.springframework.faces.*` classes above belong to the legacy JSF integration style. If your application uses Jakarta Faces or another Web Flow version, check compatible modules/tag handlers before configuring. If a class does not exist in your actual dependencies, the issue is a version mismatch or missing module, not the page's namespace.
 
-## 3. Dùng thẻ `authorize` để điều khiển nội dung Facelets
+## 3. Using the `authorize` tag to control Facelets content
 
-`authorize` bao quanh một vùng component và chỉ đưa nội dung đó vào giao diện khi điều kiện authority được đáp ứng. Với tag handler trong ví dụ trên, có thể dùng các thuộc tính legacy sau:
+`authorize` wraps a region of components and includes that content in the UI only when the authority condition holds. With the tag handler in the example above, you can use these legacy attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `ifAnyGranted` | Hiển thị khi actor có ít nhất một authority trong danh sách. |
-| `ifAllGranted` | Hiển thị khi actor có tất cả authority trong danh sách. |
-| `ifNotGranted` | Hiển thị khi actor không có authority nào trong danh sách. |
+| `ifAnyGranted` | Renders when the actor holds at least one authority in the list. |
+| `ifAllGranted` | Renders when the actor holds all authorities in the list. |
+| `ifNotGranted` | Renders when the actor holds none of the authorities in the list. |
 
-Ví dụ chỉ hiển thị nút lưu cho biên tập viên:
+Example showing the Save button only for editors:
 
 ```xml
 <h:form id="documentForm">
     <h:messages />
 
-    <h:outputLabel for="title" value="Tiêu đề" />
+    <h:outputLabel for="title" value="Title" />
     <h:inputText id="title" value="#{documentForm.title}" />
 
     <sec:authorize ifAnyGranted="ROLE_DOCUMENT_EDITOR">
         <h:commandButton id="save"
-                         value="Lưu"
+                         value="Save"
                          action="save" />
     </sec:authorize>
 
     <sec:authorize ifNotGranted="ROLE_DOCUMENT_EDITOR">
-        <h:outputText value="Bạn chỉ có quyền xem tài liệu này." />
+        <h:outputText value="You only have permission to view this document." />
     </sec:authorize>
 </h:form>
 ```
 
-`action="save"` phát action event tên `save` để Spring Web Flow xử lý bằng transition tương ứng. Tag chỉ quyết định nút có xuất hiện trong view hay không. Người dùng vẫn có thể tự tạo request postback với event `save`, vì vậy transition và service vẫn phải kiểm tra quyền.
+`action="save"` emits an action event named `save` for Spring Web Flow to handle with a matching transition. The tag only decides whether the button appears in the view. A user can still craft a postback request with the `save` event, so the transition and service must still enforce authorization.
 
-### 3.1. Dùng EL function trong thuộc tính `rendered`
+### 3.1. Using EL functions in the `rendered` attribute
 
-Khi chỉ cần điều khiển một component, có thể dùng function thay vì bọc cả vùng bằng tag:
+When controlling a single component, you can use an EL function instead of wrapping a region in a tag:
 
 ```xml
 <h:commandButton id="save"
-                 value="Lưu"
+                 value="Save"
                  action="save"
                  rendered="#{sec:areAnyGranted('ROLE_DOCUMENT_EDITOR')}"/>
 ```
 
-`areAnyGranted` trả về boolean để JSF dùng trong thuộc tính `rendered`. `areAllGranted` phù hợp khi phải có đủ nhiều authority. Một số phiên bản tag library còn cung cấp `areNotGranted` và `isAllowed`; hãy kiểm tra đúng `.taglib.xml` và API đang cài trước khi sử dụng.
+`areAnyGranted` returns a boolean for JSF's `rendered` attribute. `areAllGranted` fits cases requiring multiple authorities simultaneously. Some tag library versions also provide `areNotGranted` and `isAllowed`; verify your installed `.taglib.xml` and API before using them.
 
-`isAllowed(url, method)` kiểm tra quyền đối với cặp URL/phương thức HTTP theo cấu hình Spring Security. Nó không thay thế kiểm tra quyền trên một đối tượng domain cụ thể, ví dụ tài liệu số 42 thuộc tenant nào.
+`isAllowed(url, method)` checks permission for a URL/HTTP-method pair per Spring Security rules. It does not replace authorization checks on a specific domain object, such as which tenant owns document #42.
 
-## 4. Vai trò, authority và quy ước đặt tên
+## 4. Roles, authorities, and naming conventions
 
-Spring Security lưu quyền dưới dạng `GrantedAuthority`. Ứng dụng có thể dùng authority như `DOCUMENT_EDIT`, hoặc quy ước role có tiền tố `ROLE_` như `ROLE_DOCUMENT_EDITOR`. Cần thống nhất quy ước giữa:
+Spring Security stores permissions as `GrantedAuthority`. Applications may use authorities like `DOCUMENT_EDIT`, or role conventions prefixed with `ROLE_` such as `ROLE_DOCUMENT_EDITOR`. Keep naming consistent across:
 
-- UserDetails hoặc authentication provider tạo ra authority.
-- Quy tắc URL và method security của Spring Security.
-- Thuộc tính `ifAnyGranted`/`ifAllGranted` trong Facelets tag library.
-- Phần tử `<secured>` trong flow definition.
+- `UserDetails` or authentication providers generating authorities.
+- Spring Security URL and method security rules.
+- `ifAnyGranted`/`ifAllGranted` attributes in the Facelets tag library.
+- `<secured>` elements in flow definitions.
 
-Không nhầm `hasRole("DOCUMENT_EDITOR")` với `hasAuthority("ROLE_DOCUMENT_EDITOR")`: `hasRole` thường tự thêm tiền tố `ROLE_`, còn `hasAuthority` so khớp chuỗi authority chính xác. Với tag Facelets cũ dùng `ifAnyGranted`, truyền tên authority đầy đủ theo đúng cấu hình, ví dụ `ROLE_DOCUMENT_EDITOR`.
+Do not confuse `hasRole("DOCUMENT_EDITOR")` with `hasAuthority("ROLE_DOCUMENT_EDITOR")`: `hasRole` normally prepends `ROLE_`, whereas `hasAuthority` matches the exact authority string. With legacy Facelets tags using `ifAnyGranted`, pass the exact full authority name per your configuration, such as `ROLE_DOCUMENT_EDITOR`.
 
-Tránh tạo quá nhiều role chỉ để điều khiển từng nút. Role thường mô tả nhóm quyền; authority có thể mô tả hành động như `DOCUMENT_READ` hoặc `DOCUMENT_EDIT`. Dù dùng mô hình nào, quyền trên từng tài nguyên vẫn phải được kiểm tra theo owner, tenant, trạng thái và quy tắc domain.
+Avoid creating too many fine-grained roles solely to toggle individual buttons. Roles usually represent permission groups; authorities can describe actions like `DOCUMENT_READ` or `DOCUMENT_EDIT`. Regardless of the model used, per-resource permissions must still be checked by owner, tenant, state, and domain rules.
 
-## 5. Bảo vệ flow, state và transition
+## 5. Securing flows, states, and transitions
 
-Spring Web Flow hỗ trợ phần tử `<secured>` ở cấp flow, state và transition. Phần tử này mô tả các authority cần có trước khi đi vào vùng được bảo vệ. Để những khai báo này có hiệu lực, `FlowExecutor` phải đăng ký `SecurityFlowExecutionListener`.
+Spring Web Flow supports the `<secured>` element at the flow, state, and transition levels. This element declares the authorities required before entering the protected scope. For these declarations to take effect, `FlowExecutor` must register `SecurityFlowExecutionListener`.
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -176,7 +176,7 @@ Ví dụ cấu hình XML:
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Ví dụ bảo vệ state và transition:
+Example securing a state and a transition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -197,15 +197,15 @@ Ví dụ bảo vệ state và transition:
 </flow>
 ```
 
-`ROLE_USER` cho phép vào màn hình; `ROLE_DOCUMENT_EDITOR` cho phép phát triển transition `save`. Có thể đặt `<secured>` trực tiếp trong flow nếu toàn bộ flow yêu cầu authority đó. Thuộc tính `match="any"` hoặc `match="all"` điều khiển việc cần có một hay tất cả authority; mặc định của cấu hình role-based là `any`.
+`ROLE_USER` permits entering the screen; `ROLE_DOCUMENT_EDITOR` permits executing the `save` transition. `<secured>` can also be placed directly on `<flow>` if the entire flow requires that authority. `match="any"` or `match="all"` controls whether one or all authorities are required; the default in role-based configuration is `any`.
 
-Ba bước phải đi cùng nhau: cấu hình Spring Security, khai báo `<secured>` trong flow và gắn `SecurityFlowExecutionListener` vào executor. Chỉ viết `<secured>` trong XML mà quên listener sẽ không bảo vệ execution. Listener cũng không tự biết người dùng có quyền sửa đúng bản ghi được truyền trong `flowScope.documentId`; đó là việc của service/domain.
+Three pieces must go together: Spring Security configuration, `<secured>` in the flow, and `SecurityFlowExecutionListener` attached to the executor. Writing `<secured>` in XML while forgetting the listener will not protect the execution. Nor does the listener know whether the user is allowed to edit the specific record in `flowScope.documentId`; that belongs to the service/domain layer.
 
-## 6. Kiểm tra quyền cấp đối tượng trong service
+## 6. Object-level authorization in services
 
-Quyền `ROLE_DOCUMENT_EDITOR` có thể cho phép người dùng chỉnh sửa một số loại tài liệu, nhưng không có nghĩa họ được sửa mọi tài liệu trong hệ thống. Service phải kiểm tra actor hiện tại có quyền trên đúng đối tượng, đúng tenant và đúng trạng thái nghiệp vụ.
+Holding `ROLE_DOCUMENT_EDITOR` may allow a user to edit certain documents, but it does not mean they may edit every document in the system. The service must verify that the active actor has permission on the exact object, tenant, and business state.
 
-Có thể bật method security trong cấu hình Spring Security hiện đại:
+Method security can be enabled in modern Spring Security configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -217,9 +217,9 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Với dòng Spring Security cũ, cấu hình tương ứng thường dùng `@EnableGlobalMethodSecurity(prePostEnabled = true)`. Chọn annotation theo phiên bản đang sử dụng.
+In older Spring Security lines, the corresponding setup typically uses `@EnableGlobalMethodSecurity(prePostEnabled = true)`. Pick the annotation matching your version.
 
-Service minh họa:
+Illustrative service:
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -253,7 +253,7 @@ public class DocumentService {
                 .orElseThrow(DocumentNotFoundException::new);
 
         if (!accessPolicy.canEdit(authentication, document)) {
-            throw new AccessDeniedException("Không có quyền sửa tài liệu");
+            throw new AccessDeniedException("Not authorized to edit document");
         }
 
         document.updateEditableFields(form.getTitle(), form.getSummary());
@@ -261,15 +261,15 @@ public class DocumentService {
 }
 ```
 
-`findByIdForUpdate` là phương thức repository minh họa, có thể được triển khai bằng truy vấn khóa bản ghi hoặc cơ chế concurrency phù hợp. `DocumentAccessPolicy` kiểm tra owner, tenant, quan hệ chia sẻ và trạng thái tài liệu. Việc kiểm tra đối tượng sau khi tải trong transaction giúp tránh dựa vào một ID hoặc owner do client gửi lên.
+`findByIdForUpdate` is an illustrative repository method, implementable via a locking query or suitable concurrency strategy. `DocumentAccessPolicy` checks owner, tenant, sharing rules, and document status. Checking the object after loading it inside the transaction avoids trusting a client-supplied ID or owner.
 
-`DocumentForm` chỉ nên chứa các trường được phép sửa. Không bind `ownerId`, `tenantId`, `approved`, `status` hoặc authority vào form rồi chép toàn bộ vào entity. Service phải tự xác định actor từ `SecurityContext`, không nhận danh tính người dùng từ hidden field.
+`DocumentForm` should contain only editable fields. Never bind `ownerId`, `tenantId`, `approved`, `status`, or authorities into a form and copy everything blindly onto an entity. The service must resolve the actor from `SecurityContext`, never taking user identity from a hidden field.
 
-Method security dựa vào Spring proxy. Hãy gọi service qua bean Spring được inject; lời gọi nội bộ kiểu `this.update(...)` có thể bỏ qua proxy và không kích hoạt interceptor method security. Đồng thời giữ kiểm tra quyền bên trong domain/service cho các quy tắc phụ thuộc đối tượng và trạng thái.
+Method security relies on Spring proxies. Always invoke the service through an injected Spring bean; self-invocation like `this.update(...)` can bypass the proxy and skip method security interceptors. Keep object- and state-dependent authorization checks inside the domain/service layer as well.
 
-## 7. Kết hợp Facelets, flow transition và service
+## 7. Combining Facelets, flow transitions, and services
 
-Ví dụ hoàn chỉnh hơn cho hành trình sửa tài liệu:
+A more complete document-editing journey:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -298,7 +298,7 @@ Ví dụ hoàn chỉnh hơn cho hành trình sửa tài liệu:
 </flow>
 ```
 
-View `document/edit.xhtml` chỉ render nút lưu khi có authority:
+View `document/edit.xhtml` renders the Save button only when the authority is present:
 
 ```xml
 <ui:composition
@@ -309,93 +309,93 @@ View `document/edit.xhtml` chỉ render nút lưu khi có authority:
 
     <h:form id="documentForm">
         <h:messages />
-        <h:outputLabel for="title" value="Tiêu đề" />
+        <h:outputLabel for="title" value="Title" />
         <h:inputText id="title" value="#{documentForm.title}" />
 
         <sec:authorize ifAnyGranted="ROLE_DOCUMENT_EDITOR">
-            <h:commandButton value="Lưu" action="save" />
+            <h:commandButton value="Save" action="save" />
         </sec:authorize>
     </h:form>
 </ui:composition>
 ```
 
-Khi người dùng bấm nút, JSF gửi action event `save`; Spring Web Flow ánh xạ event đó tới transition cùng tên. Transition có thể yêu cầu role biên tập viên, sau đó gọi service. Service tiếp tục kiểm tra quyền trên đúng tài liệu. Nếu người dùng giả mạo postback và gửi event `save` dù nút đã bị ẩn, các kiểm tra phía flow/service vẫn phải từ chối thao tác.
+When the user clicks the button, JSF sends action event `save`; Spring Web Flow maps that event to the matching transition. The transition can require the editor role and then invoke the service. The service re-checks authorization on that specific document. Even if a user forges a postback and sends `save` while the button was hidden, the flow and service checks must still reject the operation.
 
-Đối với thao tác đọc, `loadForEdit` cũng phải kiểm tra quyền xem trước khi trả form. Không tải dữ liệu nhạy cảm vào model rồi chỉ ẩn component sau khi render.
+For reads as well, `loadForEdit` must verify view permission before returning the form. Never load sensitive data into the model and merely hide components at render time.
 
-## 8. Kiểm soát truy cập theo URL và CSRF
+## 8. URL-based access control and CSRF
 
-Spring Security filter chain nên bảo vệ đường dẫn dùng để khởi chạy và tiếp tục flow. Đây là lớp xác thực và phân quyền thô theo URL/method. Nếu dùng Spring Web Flow với JSF, request thường đi qua Spring MVC `DispatcherServlet` và `JsfFlowHandlerAdapter`; hãy bảo đảm Spring Security filter áp dụng cho các đường dẫn đó.
+The Spring Security filter chain should protect paths used to launch and resume flows. This provides coarse-grained URL/method authentication and authorization. When using Spring Web Flow with JSF, requests typically pass through Spring MVC's `DispatcherServlet` and `JsfFlowHandlerAdapter`; ensure Spring Security filters cover those paths.
 
-Không nhầm URL security với object-level authorization. Quy tắc “người dùng có thể POST tới `/spring/document/**`” không chứng minh người đó có quyền sửa `documentId` cụ thể. Cũng không bỏ CSRF protection chỉ vì form là JSF; postback thay đổi dữ liệu vẫn phải tuân thủ cơ chế CSRF của ứng dụng và cấu hình view state.
+Never confuse URL security with object-level authorization. A rule stating "the user can POST to `/spring/document/**`" does not prove they may edit a specific `documentId`. Nor should you disable CSRF protection just because a form uses JSF; state-changing postbacks must still satisfy the application's CSRF configuration and view-state setup.
 
-Không đặt execution key, token xác thực hoặc dữ liệu nhạy cảm vào query string. Không coi một link ẩn hoặc một button không render là cơ chế bảo vệ request.
+Never place execution keys, authentication tokens, or sensitive data in query strings. Never treat a hidden link or unrendered button as request protection.
 
-## 9. Xử lý AccessDeniedException đúng cách
+## 9. Handling AccessDeniedException properly
 
-Khi kiểm tra quyền thất bại, service nên ném `AccessDeniedException` hoặc ngoại lệ bảo mật tương ứng. Để ngoại lệ đi lên security filter/exception handling phù hợp; không bắt rồi chuyển thành thông báo validation bình thường hoặc tiếp tục flow như thể thao tác thành công.
+When an authorization check fails, the service should throw `AccessDeniedException` or the corresponding security exception. Let the exception propagate to the security filter/exception handler; never catch it and downgrade it into a normal validation message or continue the flow as if the operation succeeded.
 
-Có thể trả 403 cho request đã xác thực nhưng không đủ quyền, hoặc chuyển đến trang đăng nhập khi actor chưa xác thực, tùy cấu hình. Thông báo trên giao diện nên ngắn gọn và không tiết lộ tài liệu có tồn tại hay không nếu chính sách yêu cầu che giấu. Log nội bộ có thể ghi actor, resource, action và correlation ID, nhưng không ghi token hoặc toàn bộ nội dung tài liệu.
+Return 403 for authenticated requests lacking permission, or redirect unauthenticated actors to the login page depending on configuration. UI messages should be concise and avoid leaking whether a document exists when policy requires concealment. Internal logs may record actor, resource, action, and correlation ID, but never tokens or full document contents.
 
-## 10. Kiểm thử quyền ở cả giao diện và phía máy chủ
+## 10. Testing authorization in both UI and server
 
-Kiểm thử cần chứng minh cả việc hiển thị đúng component và việc request trái phép bị chặn:
+Tests must prove both that components render properly and that unauthorized requests are blocked:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Actor có `ROLE_DOCUMENT_EDITOR` | Nút lưu được render; transition và service cho phép nếu actor có quyền trên tài liệu. |
-| Actor chỉ có `ROLE_USER` | Có thể xem nếu được phép; nút lưu không render và transition `save` bị từ chối. |
-| Actor không có quyền đọc | Flow/service từ chối trước khi dữ liệu tài liệu được đưa vào view model. |
-| Gửi postback giả mạo event `save` | Service từ chối; database không thay đổi. |
-| Đổi `documentId` sang tài liệu của người khác | Object-level policy từ chối đọc hoặc cập nhật. |
-| Người dùng cùng role nhưng khác tenant | Service từ chối nếu tài liệu không thuộc phạm vi tenant. |
-| Tài liệu đã khóa hoặc chuyển trạng thái | Command bị từ chối dù actor có role biên tập. |
-| Gửi request thiếu CSRF token | Bị Spring Security từ chối theo cấu hình. |
-| Gọi service từ controller/job khác | Method security và domain policy vẫn được áp dụng. |
-| Quyền bị thu hồi khi flow đang mở | Request save tiếp theo bị kiểm tra lại và từ chối. |
+| Actor holds `ROLE_DOCUMENT_EDITOR` | Save button renders; transition and service permit if actor has permission on document. |
+| Actor holds only `ROLE_USER` | Can view if permitted; Save button does not render and `save` transition is denied. |
+| Actor lacks read permission | Flow/service denies access before document data enters the view model. |
+| Forged postback sending `save` event | Service denies; database remains unchanged. |
+| Changing `documentId` to another user's document | Object-level policy denies read or update. |
+| User with same role in another tenant | Service denies because document is outside tenant scope. |
+| Document locked or in wrong status | Command rejected even though actor has editor role. |
+| Request missing CSRF token | Rejected by Spring Security per configuration. |
+| Service called from another controller/job | Method security and domain policy still apply. |
+| Authority revoked while flow is open | Next save request is re-checked and denied. |
 
-Có thể chia test thành:
+Tests can be organized into:
 
-1. **Facelets/view test:** kiểm tra button và nội dung chỉ xuất hiện cho authority tương ứng.
-2. **Flow test:** kiểm tra secured flow/state/transition với principal có và không có authority.
-3. **Service integration test:** gọi service dưới các `Authentication` khác nhau, kiểm tra object ownership, tenant và trạng thái.
-4. **HTTP integration test:** gửi trực tiếp postback/event `save`, thay đổi ID, bỏ CSRF token và xác minh không có thay đổi dữ liệu trái phép.
+1. **Facelets/view tests:** verify buttons and content render only for matching authorities.
+2. **Flow tests:** verify secured flow/state/transition with principals having and lacking authorities.
+3. **Service integration tests:** call services under different `Authentication` principals, verifying object ownership, tenant, and state.
+4. **HTTP integration tests:** send direct `save` postbacks/events, swap IDs, omit CSRF tokens, and verify no unauthorized data changes occur.
 
-Không dừng ở test “nút không xuất hiện”. Một người dùng có thể tự tạo request mà không cần nhìn thấy nút. Test quan trọng nhất là request trái phép bị từ chối ở phía máy chủ và dữ liệu không thay đổi.
+Do not stop at testing "the button is not rendered." A user can craft requests without seeing the button. The most important test is verifying that unauthorized requests are denied on the server and data remains untouched.
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng JSP taglib như thể đó là Facelets taglib | Facelets không nhận ra tag hoặc báo lỗi namespace. | Đăng ký Facelet `.taglib.xml` và handler tương thích. |
-| Thiếu `spring-faces` hoặc lệch phiên bản | Không tìm thấy `FaceletsAuthorizeTagHandler` khi khởi động/render. | Dùng module cùng phiên bản Spring Web Flow và JSF tương thích. |
-| Dùng cấu hình `javax.faces.*` trên Jakarta Faces | Tag library không được nạp hoặc class không tương thích. | Dùng bản tích hợp Jakarta phù hợp hoặc giải pháp authorization bean/`rendered`. |
-| Chỉ ẩn nút bằng `sec:authorize` | Request giả mạo vẫn có thể gọi transition. | Bảo vệ flow và service/domain. |
-| Chỉ bảo vệ URL | Actor có thể truy cập ID tài nguyên ngoài quyền. | Kiểm tra object-level theo owner/tenant/trạng thái. |
-| Khai báo `<secured>` nhưng quên listener | Flow rule không được thực thi. | Đăng ký `SecurityFlowExecutionListener` với `FlowExecutor`. |
-| Không thống nhất role/authority | Tag, flow và method security cho kết quả khác nhau. | Chuẩn hóa tên và tiền tố authority. |
-| Bắt `AccessDeniedException` như lỗi form | Request trái phép có thể tiếp tục hoặc bị che giấu. | Để security exception được xử lý ở tầng bảo mật. |
+| Using JSP taglib as if it were a Facelets taglib | Facelets fails to recognize tags or throws namespace errors. | Register a compatible Facelet `.taglib.xml` and handler. |
+| Missing `spring-faces` or version mismatch | `FaceletsAuthorizeTagHandler` not found at startup/render. | Use matching `spring-faces` and Spring Web Flow versions with compatible JSF. |
+| Using `javax.faces.*` config on Jakarta Faces | Tag library fails to load or incompatible classes. | Use appropriate Jakarta integration or authorization bean/`rendered` approach. |
+| Only hiding buttons with `sec:authorize` | Forged requests can still invoke transitions. | Secure both flow and service/domain layers. |
+| Protecting URLs only | Actors can access unauthorized resource IDs. | Enforce object-level checks by owner/tenant/status. |
+| Declaring `<secured>` without listener | Flow security rules are never enforced. | Register `SecurityFlowExecutionListener` with `FlowExecutor`. |
+| Inconsistent role/authority naming | Tags, flows, and method security evaluate differently. | Standardize authority names and prefixes. |
+| Catching `AccessDeniedException` as form error | Unauthorized request may proceed or be masked. | Let security exceptions reach the security handling layer. |
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Phiên bản `spring-faces`, `spring-webflow`, Spring Security và JSF tương thích.
-- [ ] Facelets tag library được đăng ký đúng với JSF runtime.
-- [ ] Trang `.xhtml` khai báo đúng namespace `sec`.
-- [ ] `authorize` chỉ dùng để điều khiển nội dung giao diện.
-- [ ] Tên role/authority nhất quán giữa authentication, Facelets, flow và service.
-- [ ] URL khởi chạy/tiếp tục flow được Spring Security bảo vệ.
-- [ ] Flow có `<secured>` ở cấp phù hợp và executor đã đăng ký `SecurityFlowExecutionListener`.
-- [ ] Service kiểm tra quyền đọc và ghi trên đúng tài nguyên, tenant và trạng thái.
-- [ ] Actor lấy từ `SecurityContext`, không lấy từ form hoặc hidden field.
-- [ ] Form binding chỉ cho phép các trường người dùng được sửa.
-- [ ] CSRF protection vẫn hoạt động với JSF postback.
-- [ ] Có test giả mạo event, thay đổi resource ID và gọi service trực tiếp.
+- [ ] Compatible versions of `spring-faces`, `spring-webflow`, Spring Security, and JSF.
+- [ ] Facelets tag library properly registered with the JSF runtime.
+- [ ] `.xhtml` pages declare the `sec` namespace accurately.
+- [ ] `authorize` is used solely to control UI content visibility.
+- [ ] Role/authority names are consistent across authentication, Facelets, flows, and services.
+- [ ] Flow launch/resume URLs are protected by Spring Security.
+- [ ] Flow uses `<secured>` at appropriate levels and the executor registers `SecurityFlowExecutionListener`.
+- [ ] Services check read and write permissions on the exact resource, tenant, and state.
+- [ ] Actor comes from `SecurityContext`, never from forms or hidden fields.
+- [ ] Form binding allows only user-editable fields.
+- [ ] CSRF protection remains active on JSF postbacks.
+- [ ] Tests cover forged events, swapped resource IDs, and direct service calls.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Thẻ `authorize` của Facelets giúp giao diện chỉ hiển thị component phù hợp với authority; `<secured>` cùng `SecurityFlowExecutionListener` bảo vệ flow, state và transition; service/domain kiểm tra quyền trên đúng tài nguyên trước khi đọc hoặc ghi. Ba lớp này cần phối hợp để request trực tiếp, postback giả mạo hoặc việc thay đổi ID không vượt qua được chính sách bảo mật. Khi tích hợp, hãy đồng bộ phiên bản `spring-faces` với Spring Web Flow và kiểm tra riêng khác biệt giữa JSF dùng `javax` và Jakarta Faces.
+The Facelets `authorize` tag ensures the UI displays only components matching the user's authorities; `<secured>` together with `SecurityFlowExecutionListener` protects flows, states, and transitions; and the service/domain layer checks authorization on the exact target resource before reading or writing. All three layers must work together so direct requests, forged postbacks, or tampered IDs cannot bypass security policies. When integrating, keep `spring-faces` aligned with Spring Web Flow and pay close attention to differences between `javax`-based JSF and Jakarta Faces.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Web Flow 2.5 — JSF Integration và Spring Security Facelets Tag Library](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-faces.html)
+- [Spring Web Flow 2.5 — JSF Integration and Spring Security Facelets Tag Library](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-faces.html)
 - [Spring Web Flow 2.4 — Securing Flows](https://docs.spring.io/spring-webflow/docs/2.4.x/reference/htmlsingle/)

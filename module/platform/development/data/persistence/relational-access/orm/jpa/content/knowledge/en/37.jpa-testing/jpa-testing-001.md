@@ -1,50 +1,50 @@
-# Phân biệt kiểm thử quy tắc miền và kiểm thử ánh xạ JPA
+# Distinguishing Domain Rule Testing from JPA Mapping Testing
 
 > **Module:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Kiểm thử JPA  
-> **Bài học:** Phân biệt kiểm thử quy tắc miền và kiểm thử ánh xạ JPA
+> **Chapter:** JPA Testing  
+> **Lesson:** Distinguishing Domain Rule Testing from JPA Mapping Testing
 
-Một lớp được đánh dấu `@Entity` có thể vừa chứa các quy tắc nghiệp vụ, vừa mang siêu dữ liệu ánh xạ Java–SQL. Ví dụ, `PurchaseOrder.submit()` có thể kiểm tra không cho gửi đơn hàng rỗng, còn `@OneToMany` và `@JoinColumn` mô tả cách các dòng hàng được lưu trong database. Cả hai thuộc cùng mã nguồn Java, nhưng **không thuộc cùng một hợp đồng kiểm thử**.
+A class annotated with `@Entity` can both contain business rules and carry Java–SQL mapping metadata. For example, `PurchaseOrder.submit()` can enforce that an empty order cannot be submitted, while `@OneToMany` and `@JoinColumn` describe how order lines are stored in the database. Both live in the same Java source code, yet they **do not belong to the same test contract**.
 
-- **Kiểm thử quy tắc miền** (*domain rule testing*): trả lời “Hành vi nghiệp vụ và các bất biến của đối tượng có đúng không?” Thường chỉ cần JUnit và Java objects, không cần khởi động ORM, Spring hay DB.
-- **Kiểm thử ánh xạ JPA** (*JPA mapping integration testing*): trả lời “ORM có lưu, cập nhật, tìm lại, xóa và chuyển đổi object graph sang database đúng theo metadata không?” Cần JPA provider, transaction và thường cần DB phù hợp môi trường triển khai.
-- **Kiểm thử database và migration**: chứng minh unique/FK/check constraints, các đặc điểm transaction/locking và đường nâng cấp schema thật.
-- **Kiểm thử service/API**: chứng minh transaction orchestration, authorization, error mapping và giao tiếp đầu-cuối.
+- **Domain rule testing**: answers “Are the business behavior and object invariants correct?” Usually only requires JUnit and Java objects, without starting an ORM, Spring, or a DB.
+- **JPA mapping integration testing**: answers “Does the ORM save, update, retrieve, delete, and translate the object graph to the database according to the metadata?” Requires a JPA provider, transactions, and typically a DB suited to the deployment environment.
+- **Database and migration testing**: proves unique/FK/check constraints, transaction/locking characteristics, and real schema upgrade paths.
+- **Service/API testing**: proves transaction orchestration, authorization, error mapping, and end-to-end communication.
 
-Nếu chỉ chạy unit tests, lỗi `@JoinColumn(name="incorrect_fk")`, `orphanRemoval` hoặc enum mapping có thể bị bỏ qua. Nếu chỉ chạy JPA integration tests, bộ test dễ chậm, rối rắm và không bao phủ đầy đủ các trường hợp nghiệp vụ như quantity âm, đơn rỗng hay chuyển trạng thái sai.
+If you only run unit tests, bugs in `@JoinColumn(name="incorrect_fk")`, `orphanRemoval`, or enum mapping may slip through. If you only run JPA integration tests, the test suite easily becomes slow, tangled, and fails to thoroughly cover business cases like negative quantity, empty orders, or invalid state transitions.
 
-**Nguyên lý của bài:** Chọn loại test theo điều cần chứng minh, chứ không theo việc lớp Java có annotation JPA hay không. Một `@Entity` có domain methods vẫn được unit test thuần Java; một repository test dùng mock không tự biến thành bằng chứng cho mapping SQL.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài học, bạn có thể:
-
-1. Phân biệt domain invariant, persistence mapping contract và database constraint.
-2. Xác định hành vi cần kiểm thử thuần Java, không cần EntityManager.
-3. Biết khi nào cần Hibernate/JPA provider và database thực tế.
-4. Giải thích vì sao `new Entity(...)` không tự chạy `@Column`, `@GeneratedValue`, cascade hoặc SQL.
-5. Viết domain unit tests cho constructor, value object, trạng thái và phép tính.
-6. Viết integration tests cho generated ID, enum, embedded fields, owning side, cascade và orphanRemoval.
-7. Dùng `persist → flush → clear → find` để kiểm tra dữ liệu đã được ORM đồng bộ.
-8. Hiểu persistence context/first-level cache có thể che lỗi test thế nào.
-9. Phân biệt Bean Validation, Java validation và database constraints.
-10. Tạo negative DB tests cho NOT NULL, UNIQUE, foreign key, CHECK.
-11. Kiểm thử `@Version` với hai persistence contexts và hai transactions.
-12. Hiểu giới hạn rollback mặc định của `@DataJpaTest`.
-13. Dùng Testcontainers để kiểm tra mapping với database engine giống production.
-14. Phân biệt schema được ORM sinh ra và schema được migrations tạo.
-15. Không mock JPA provider khi mục tiêu là kiểm thử mapping.
-16. Test repository JPQL/derived queries bằng provider thật.
-17. Xác định lúc nào cần test LAZY loading, fetch plan, cache và N+1.
-18. Thiết kế fixtures ổn định, không phụ thuộc generated IDs cố định.
-19. Tránh kiểm thử cùng một edge case ở mọi tầng không cần thiết.
-20. Thiết kế một test matrix dễ duy trì cho dự án JPA.
+**Lesson principle:** Choose the test type based on what needs to be proven, not on whether the Java class has JPA annotations. An `@Entity` with domain methods can still be unit tested in plain Java; a repository test using mocks does not automatically become evidence for SQL mapping.
 
 ---
 
-## 2. Bản đồ các tầng kiểm thử
+## 1. Learning Objectives
+
+After this lesson, you will be able to:
+
+1. Distinguish domain invariants, persistence mapping contracts, and database constraints.
+2. Identify behavior that should be tested in plain Java, without an EntityManager.
+3. Know when a Hibernate/JPA provider and a real database are required.
+4. Explain why `new Entity(...)` does not automatically execute `@Column`, `@GeneratedValue`, cascade, or SQL.
+5. Write domain unit tests for constructors, value objects, state, and calculations.
+6. Write integration tests for generated IDs, enums, embedded fields, owning side, cascade, and orphanRemoval.
+7. Use `persist → flush → clear → find` to verify data has been synchronized by the ORM.
+8. Understand how the persistence context / first-level cache can mask test bugs.
+9. Distinguish Bean Validation, Java validation, and database constraints.
+10. Create negative DB tests for NOT NULL, UNIQUE, foreign key, and CHECK.
+11. Test `@Version` with two persistence contexts and two transactions.
+12. Understand the limitations of `@DataJpaTest` default rollback.
+13. Use Testcontainers to verify mappings against a production-like database engine.
+14. Distinguish ORM-generated schemas from migration-created schemas.
+15. Avoid mocking the JPA provider when the goal is mapping testing.
+16. Test repository JPQL/derived queries with a real provider.
+17. Determine when to test LAZY loading, fetch plans, caching, and N+1.
+18. Design stable fixtures that do not rely on fixed generated IDs.
+19. Avoid testing the same edge case unnecessarily at every layer.
+20. Design a maintainable test matrix for a JPA project.
+
+---
+
+## 2. Map of Testing Layers
 
 ```text
                   BUSINESS REQUIREMENTS
@@ -53,7 +53,7 @@ Sau bài học, bạn có thể:
                    DOMAIN MODEL/RULES
              invariants, value objects, state
                            |
-                   UNIT TEST thuần Java
+                   Plain Java UNIT TEST
                            |
                            v
                     APPLICATION SERVICE
@@ -82,90 +82,90 @@ Sau bài học, bạn có thể:
                       END-TO-END TEST
 ```
 
-| Cần chứng minh | Tầng phù hợp | Ví dụ |
+| What needs to be proven | Appropriate layer | Example |
 |---|---|---|
-| Đơn rỗng không được submit | Domain unit | `order.submit()` throw |
-| Tổng tiền tính chính xác | Domain unit | BigDecimal và Money |
-| Không sửa đơn sau submit | Domain unit | State transition |
-| Child được insert cùng parent | JPA integration | Cascade persist |
-| Child bị xóa khi gỡ khỏi aggregate | JPA integration | orphanRemoval |
-| Foreign key đúng | JPA/DB integration | order_lines.order_id |
-| @Embedded lưu đúng nhiều cột | JPA integration | unit_amount/unit_currency |
-| @Version phát hiện stale write | Transaction integration | 2 EntityManagers |
-| UNIQUE chống trùng toàn database | DB integration | Duplicate order_code |
-| V1 schema nâng lên V2 không mất dữ liệu | Migration integration | Flyway/Liquibase |
-| HTTP 409 khi xung đột version | API integration | Error mapping |
+| Empty order cannot be submitted | Domain unit | `order.submit()` throws |
+| Total amount calculated accurately | Domain unit | BigDecimal and Money |
+| Cannot edit order after submit | Domain unit | State transition |
+| Child inserted with parent | JPA integration | Cascade persist |
+| Child deleted when removed from aggregate | JPA integration | orphanRemoval |
+| Foreign key is correct | JPA/DB integration | order_lines.order_id |
+| @Embedded persists across multiple columns properly | JPA integration | unit_amount/unit_currency |
+| @Version detects stale write | Transaction integration | 2 EntityManagers |
+| UNIQUE prevents database-wide duplicates | DB integration | Duplicate order_code |
+| V1 schema upgrades to V2 without data loss | Migration integration | Flyway/Liquibase |
+| HTTP 409 on version conflict | API integration | Error mapping |
 
-**Không cần test mọi phương thức ở mọi tầng.** Unit tests bao phủ logic nghiệp vụ rộng; integration tests nhắm tới những đặc tính chỉ provider/DB mới thực hiện được.
+**There is no need to test every method at every layer.** Unit tests cover business logic broadly; integration tests target characteristics that only the provider/DB can enforce.
 
 ---
 
-## 3. Kiểm thử quy tắc miền là gì?
+## 3. What Is Domain Rule Testing?
 
-Quy tắc miền (*domain rule*) diễn đạt nghiệp vụ được phép hay không được phép làm gì, độc lập với việc dữ liệu lưu ở SQL, NoSQL hay memory.
+A *domain rule* expresses what the business allows or forbids, independent of whether data is stored in SQL, NoSQL, or memory.
 
-Ví dụ cho một đơn hàng:
+Examples for a purchase order:
 
-- Mã đơn không rỗng.
-- Đơn mới bắt đầu ở trạng thái `DRAFT`.
-- Số lượng của một dòng hàng phải lớn hơn 0.
-- Giá tiền không được âm.
-- Các dòng hàng phải dùng chung một loại tiền tệ.
-- Không được thêm trùng SKU trong một đơn.
-- Không được submit đơn rỗng.
-- Sau khi submit, không được thêm/xóa dòng.
-- Tổng tiền là tổng `quantity × unitPrice`.
-- Không được submit hai lần.
+- Order code is non-empty.
+- A new order starts in the `DRAFT` status.
+- Quantity of an order line must be greater than 0.
+- Price must not be negative.
+- Order lines must share the same currency.
+- Duplicate SKUs are not allowed within one order.
+- An empty order cannot be submitted.
+- After submission, lines cannot be added or removed.
+- Total amount is the sum of `quantity × unitPrice`.
+- Cannot submit twice.
 
-Các tình huống này có thể xác nhận ngay trên object graph trong bộ nhớ, không cần chạy SQL.
+These scenarios can be verified directly on the in-memory object graph without executing SQL.
 
-### 3.1. Kiểm thử bất biến và chuyển trạng thái
+### 3.1. Testing Invariants and State Transitions
 
-Một bất biến nên được bảo vệ qua public API của domain. Nếu `OrderLine` không cho quantity âm, test nên thử tạo hoặc thêm một dòng âm và kiểm tra exception xảy ra **trước khi đối tượng đi vào trạng thái không hợp lệ**.
+An invariant should be protected through the domain's public API. If `OrderLine` forbids negative quantity, a test should try creating or adding a negative line and verify that an exception occurs **before the object enters an invalid state**.
 
-Nếu `PurchaseOrder.submit()` chỉ hợp lệ từ DRAFT và có dòng hàng, test cần kiểm tra cả đường thành công và đường bị từ chối.
+If `PurchaseOrder.submit()` is only valid from DRAFT and with at least one line, tests must check both the success path and the rejected paths.
 
-### 3.2. Java annotation không làm unit test trở thành JPA test
+### 3.2. Java Annotations Do Not Make a Unit Test a JPA Test
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-001");
 order.submit();
 ```
 
-Nếu test này không mở persistence context, không có JDBC và không gọi repository thật thì nó vẫn là **domain unit test**, dù `PurchaseOrder` được annotate `@Entity`.
+If this test does not open a persistence context, has no JDBC, and calls no real repository, it remains a **domain unit test**, even though `PurchaseOrder` is annotated with `@Entity`.
 
-### 3.3. Khi không cần Mockito
+### 3.3. When Mockito Is Not Needed
 
-Nếu test chỉ gọi constructor, `addLine`, `submit`, `total`, không có dependency bên ngoài cần mock. Tạo object thật và assert kết quả thường đơn giản, chính xác hơn dựng nhiều mocks.
-
----
-
-## 4. Kiểm thử ánh xạ JPA là gì?
-
-Mapping test xác minh provider có thể đọc metadata và thực thi đúng persistence lifecycle.
-
-Các ví dụ:
-
-- `@Entity` được nhận diện, có entity name hợp lệ.
-- `@Id`/`@GeneratedValue` sinh và giữ identity.
-- `@Table`/`@Column` trỏ tới bảng/cột thật.
-- `@Enumerated(STRING)` lưu và đọc lại enum đúng.
-- `@Embedded`/`@AttributeOverride` lưu value object vào đúng columns.
-- `@ManyToOne`/`@OneToMany` tạo quan hệ đúng owner và foreign key.
-- `CascadeType.PERSIST` lưu child khi persist parent.
-- `orphanRemoval=true` xóa child row khi bị gỡ khỏi relationship.
-- `@Version` kiểm soát optimistic update.
-- `@Convert` được gọi khi ghi/đọc dữ liệu.
-- JPQL/Criteria/native queries có hoạt động trên schema/provider thật.
-- Lazy associations hoạt động theo fetch plan và transaction semantics.
-
-**Annotation không tự tác động database khi chỉ gọi `new`.** JPA provider phải quản lý object, thực hiện flush, SQL và transaction thì những thứ trên mới phát huy tác dụng.
+If a test only calls constructors, `addLine`, `submit`, and `total`, there are no external dependencies to mock. Instantiating real objects and asserting the results is usually simpler and more accurate than building numerous mocks.
 
 ---
 
-## 5. Ví dụ xuyên suốt: aggregate đơn hàng
+## 4. What Is JPA Mapping Testing?
 
-Chúng ta sẽ dùng mô hình:
+A mapping test verifies that the provider can read metadata and properly execute the persistence lifecycle.
+
+Examples:
+
+- `@Entity` is recognized and has a valid entity name.
+- `@Id`/`@GeneratedValue` generates and preserves identity.
+- `@Table`/`@Column` point to actual tables/columns.
+- `@Enumerated(STRING)` stores and reads back enums correctly.
+- `@Embedded`/`@AttributeOverride` store value objects in the right columns.
+- `@ManyToOne`/`@OneToMany` create relationships with the proper owner and foreign key.
+- `CascadeType.PERSIST` saves children when persisting the parent.
+- `orphanRemoval=true` deletes child rows when detached from the relationship.
+- `@Version` controls optimistic updates.
+- `@Convert` is invoked when writing/reading data.
+- JPQL/Criteria/native queries work against the actual schema/provider.
+- Lazy associations behave according to fetch plans and transaction semantics.
+
+**Annotations do not automatically affect the database when merely calling `new`.** A JPA provider must manage the object and execute flush, SQL, and transactions for these to take effect.
+
+---
+
+## 5. Running Example: Purchase Order Aggregate
+
+We will use the following model:
 
 ```text
 @Embeddable Money
@@ -187,11 +187,11 @@ Chúng ta sẽ dùng mô hình:
              unitPrice: Money   @Embedded with column overrides
 ```
 
-Mô hình có cả **domain behavior** và **mapping semantics**, giúp đối chiếu hai loại test trên cùng dữ liệu.
+The model has both **domain behavior** and **mapping semantics**, helping contrast the two test types on the same data.
 
 ---
 
-## 6. Money: value object với domain rules
+## 6. Money: Value Object with Domain Rules
 
 ```java
 package demo.domain;
@@ -217,7 +217,7 @@ public class Money {
     private String currency;
 
     protected Money() {
-        // Constructor dành cho JPA provider.
+        // Constructor for JPA provider.
     }
 
     public Money(BigDecimal amount, String currency) {
@@ -289,27 +289,27 @@ public class Money {
 }
 ```
 
-### 6.1. Điều cần domain unit test
+### 6.1. What Needs Domain Unit Tests
 
-- Money âm bị từ chối.
-- Giá trị có quá hai decimal digits bị từ chối.
-- Currency code được chuẩn hóa.
-- Cộng hai Money khác currency bị từ chối.
-- Value equality đúng.
-- Tính tiền chính xác bằng BigDecimal.
+- Negative Money is rejected.
+- Values with more than two decimal digits are rejected.
+- Currency code is normalized.
+- Adding two Money instances with different currencies is rejected.
+- Value equality is accurate.
+- Monetary math is exact using BigDecimal.
 
-### 6.2. Điều cần JPA integration test
+### 6.2. What Needs JPA Integration Tests
 
-- Hai fields `amount` và `currency` được lưu ở cột đúng.
-- JDBC/DB type giữ precision/scale.
-- Sau `flush/clear/find`, Money có giá trị đúng.
-- Các cột bắt buộc thật sự tồn tại và không bị null.
+- Both `amount` and `currency` fields are stored in the correct columns.
+- JDBC/DB types preserve precision/scale.
+- After `flush/clear/find`, Money has the exact expected value.
+- Required columns actually exist and cannot be null.
 
-**Giới hạn của ví dụ:** Scale 2 là chính sách nghiệp vụ giả định. Hệ thống nhiều tiền tệ hoặc tính toán tài chính phức tạp có thể cần các quy tắc làm tròn và scale khác.
+**Limitation of the example:** Scale 2 is an assumed business policy. Multi-currency systems or complex financial calculations may require different rounding and scale rules.
 
 ---
 
-## 7. OrderLine: quy tắc miền và relationship mapping
+## 7. OrderLine: Domain Rules and Relationship Mapping
 
 ```java
 package demo.domain;
@@ -414,22 +414,22 @@ public class OrderLine {
 }
 ```
 
-### 7.1. Domain concerns
+### 7.1. Domain Concerns
 
-Constructor không cho SKU rỗng, quantity âm hoặc null price; `lineTotal()` tính chính xác.
+The constructor rejects blank SKUs, non-positive quantities, or null prices; `lineTotal()` computes accurately.
 
-### 7.2. JPA concerns
+### 7.2. JPA Concerns
 
-- `order_id` là khóa ngoại thật.
-- Provider lưu embedded Money thành `unit_amount` và `unit_currency`.
-- Generated ID có giá trị sau persist.
-- LAZY association không gây sai behavior khi được truy cập trong persistence context hợp lệ.
+- `order_id` is a real foreign key.
+- The provider persists embedded Money into `unit_amount` and `unit_currency`.
+- Generated ID is populated after persist.
+- LAZY association does not cause faulty behavior when accessed within a valid persistence context.
 
-Một test `new OrderLine(...)` không thể chứng minh SQL foreign key đúng.
+A `new OrderLine(...)` test cannot prove the SQL foreign key is correct.
 
 ---
 
-## 8. PurchaseOrder: aggregate root
+## 8. PurchaseOrder: Aggregate Root
 
 ```java
 package demo.domain;
@@ -598,21 +598,21 @@ public enum OrderStatus {
 }
 ```
 
-### 8.1. Domain behavior
+### 8.1. Domain Behavior
 
-`addLine` kiểm soát duplicate SKU, tiền tệ và trạng thái. `submit` kiểm soát chuyển trạng thái. `total` tính toán thuần Java.
+`addLine` enforces duplicate SKUs, currency, and status. `submit` enforces state transitions. `total` performs pure Java calculation.
 
-### 8.2. ORM behavior
+### 8.2. ORM Behavior
 
-`@OneToMany(mappedBy="order")` nói parent là inverse side, child `OrderLine.order` là owning side. `cascade=ALL` và `orphanRemoval=true` điều khiển lifecycle của child khi thao tác trên managed aggregate. `@Version` giúp kiểm soát optimistic locking.
+`@OneToMany(mappedBy="order")` declares the parent as the inverse side, while child `OrderLine.order` is the owning side. `cascade=ALL` and `orphanRemoval=true` control child lifecycle when operating on a managed aggregate. `@Version` helps manage optimistic locking.
 
-### 8.3. Đóng gói collection
+### 8.3. Encapsulating the Collection
 
-Getter trả unmodifiable view, callers không thể sửa collection trực tiếp. JPA dùng **field access** vì mapping annotations được đặt trên fields; domain methods là con đường public để thay đổi aggregate.
+The getter returns an unmodifiable view, preventing callers from mutating the collection directly. JPA uses **field access** because mapping annotations are placed on fields; domain methods serve as the public entry point to modify the aggregate.
 
 ---
 
-## 9. Unit test cho domain: không database
+## 9. Domain Unit Tests: No Database
 
 ```java
 package demo.domain;
@@ -694,21 +694,21 @@ class PurchaseOrderDomainTest {
 }
 ```
 
-### 9.1. Test này không dùng JPA
+### 9.1. This Test Does Not Use JPA
 
-Không có `EntityManager`, không có repository, không cần tạo tables và không cần Spring application context.
+There is no `EntityManager`, no repository, no table creation, and no Spring application context needed.
 
-### 9.2. ID null là quan sát Java, chưa chứng minh generation
+### 9.2. Null ID Is a Java Observation, Not Proof of Generation
 
-`assertNull(order.getId())` xác minh ID ban đầu của object chưa persist. Nó **không** chứng minh database/provider sẽ sinh ID khi lưu.
+`assertNull(order.getId())` verifies the initial ID of an unpersisted object. It **does not** prove the database/provider will generate an ID upon saving.
 
-### 9.3. Tại sao test này nhanh và rõ?
+### 9.3. Why Is This Test Fast and Clear?
 
-Nếu `submit()` không từ chối đơn rỗng, test fail vì domain behavior; developer không cần điều tra migration, JDBC URL hoặc transaction.
+If `submit()` fails to reject an empty order, the test fails due to domain behavior; the developer does not need to investigate migrations, JDBC URLs, or transactions.
 
 ---
 
-## 10. Các negative domain tests
+## 10. Negative Domain Tests
 
 ```java
 @Test
@@ -767,45 +767,45 @@ void moneyHasValueEquality() {
 }
 ```
 
-### 10.1. Hãy assert cả state sau lỗi
+### 10.1. Also Assert State After Failure
 
-Một exception được ném chưa đủ nếu trước đó domain đã thêm một phần tử sai rồi mới throw. Kiểm tra `getLines()` và `getStatus()` vẫn nhất quán.
+Throwing an exception alone is insufficient if the domain added an invalid element before throwing. Verify that `getLines()` and `getStatus()` remain consistent.
 
-### 10.2. Không buộc exact exception message nếu không là public contract
+### 10.2. Do Not Assert Exact Exception Messages Unless Part of Public Contract
 
-Loại exception và invariant thường quan trọng hơn một chuỗi message dễ bị thay đổi khi refactor.
+The exception type and invariant are usually more important than a message string that may easily change during refactoring.
 
-### 10.3. Không dùng double khi test tính tiền
+### 10.3. Avoid `double` When Testing Monetary Calculations
 
-`new BigDecimal("12.50")` minh bạch hơn tạo BigDecimal từ floating-point approximation.
+`new BigDecimal("12.50")` is clearer and safer than constructing a BigDecimal from a floating-point approximation.
 
 ---
 
-## 11. Domain unit test khác JPA test cho Money ra sao?
+## 11. How Domain Unit Tests Differ from JPA Tests for Money
 
 Domain unit tests:
 
-- `Money.plus` cộng chính xác.
-- `Money.times` nhân đúng quantity.
-- Two Money objects cùng giá trị so sánh bằng nhau.
-- Giá trị âm/scale sai bị từ chối.
-- Currency code không hợp lệ bị từ chối.
+- `Money.plus` adds accurately.
+- `Money.times` multiplies by quantity accurately.
+- Two Money objects with identical values compare equal.
+- Negative values or invalid scale are rejected.
+- Invalid currency codes are rejected.
 
 JPA integration tests:
 
-- `@Embedded` được nhận diện.
-- `unit_amount` và `unit_currency` nằm đúng trong `order_lines`.
-- Numeric precision/scale được lưu và đọc lại.
-- Giá trị sau reload đúng.
-- NOT NULL/CHECK được thực thi ở database.
+- `@Embedded` is recognized.
+- `unit_amount` and `unit_currency` map to the right columns in `order_lines`.
+- Numeric precision/scale are persisted and read back.
+- Values after reload are accurate.
+- NOT NULL/CHECK constraints are enforced in the database.
 
-Đây là khác biệt giữa **nghĩa của giá trị** và **cách giá trị được biểu diễn bền vững**.
+This is the difference between **value semantics** and **how the value is durably represented**.
 
 ---
 
-## 12. Vì sao mock EntityManager không kiểm được mapping?
+## 12. Why Mocking EntityManager Does Not Test Mapping
 
-Một test:
+A test like:
 
 ```java
 EntityManager em = mock(EntityManager.class);
@@ -817,36 +817,36 @@ em.persist(order);
 verify(em).persist(order);
 ```
 
-Chỉ chứng minh một method call đến mock. Nó không chạy provider, không thực thi SQL, không sinh key và không kiểm cascade.
+Only proves a method call reached the mock. It does not run the provider, execute SQL, generate keys, or test cascade.
 
-### 12.1. Mock phù hợp ở đâu?
+### 12.1. Where Are Mocks Appropriate?
 
-Một application service có repository port có thể được test bằng fake/mock để chứng minh gọi load/save và áp quy tắc nghiệp vụ đúng thứ tự.
+An application service with a repository port can be tested using fakes/mocks to prove it calls load/save and applies business rules in the right order.
 
-### 12.2. Mock không thay integration test
+### 12.2. Mocks Do Not Replace Integration Tests
 
-Nếu cần kiểm `@JoinColumn`, `@Embedded`, JPQL, optimistic locking hoặc database constraint, phải để JPA provider xử lý mapping thật.
+If you need to check `@JoinColumn`, `@Embedded`, JPQL, optimistic locking, or database constraints, you must let a real JPA provider handle the actual mapping.
 
-### 12.3. Dấu hiệu test mock quá sâu
+### 12.3. Signs of Over-Mocking
 
-Khi bạn cố viết mock mô phỏng `flush`, L1 identity map, cascading, optimistic versions và JDBC exceptions, bạn đang tự tái tạo ORM behavior — thường vừa sai vừa tốn công hơn integration test có DB.
+When you try to write mocks simulating `flush`, L1 identity map, cascading, optimistic versions, and JDBC exceptions, you are recreating ORM behavior—usually more error-prone and labor-intensive than writing an integration test with a DB.
 
 ---
 
-## 13. JPA integration test cần môi trường gì?
+## 13. What Environment Does a JPA Integration Test Need?
 
-Tối thiểu:
+At minimum:
 
-1. Provider như Hibernate ORM được khởi tạo.
-2. Entity classes được nhận diện trong persistence unit.
-3. Schema có bảng/cột tương ứng.
-4. EntityManager/repository thật.
-5. Transaction hoạt động.
-6. Database hoặc engine test được lựa chọn có chủ đích.
-7. Test fixture hợp lệ.
-8. Assertions sau khi state đã được đồng bộ/đọc lại.
+1. A provider such as Hibernate ORM initialized.
+2. Entity classes recognized in the persistence unit.
+3. Schema with corresponding tables/columns.
+4. A real EntityManager/repository.
+5. Active transactions.
+6. A deliberately chosen test database or engine.
+7. Valid test fixtures.
+8. Assertions after state is synchronized/reloaded.
 
-Flow thường dùng:
+Typical flow:
 
 ```text
 Arrange:
@@ -866,15 +866,15 @@ Assert:
   database constraints if relevant
 ```
 
-### 13.1. Test sử dụng DB thật là integration test
+### 13.1. Tests Using a Real DB Are Integration Tests
 
-Không phải test nhanh thuần Java; nó kiểm tra sự phối hợp giữa entity mapping, provider, JDBC và DBMS.
+They are not fast pure-Java tests; they verify coordination across entity mapping, provider, JDBC, and DBMS.
 
 ---
 
-## 14. Flush và clear: hai bước quan trọng
+## 14. Flush and Clear: Two Crucial Steps
 
-### 14.1. Vấn đề nếu không clear
+### 14.1. The Problem Without Clear
 
 ```java
 em.persist(order);
@@ -885,7 +885,7 @@ PurchaseOrder again =
 assertSame(order, again);
 ```
 
-Persistence context có thể trả **chính managed instance đang có**. Test có thể xanh dù chưa chứng minh việc đọc dữ liệu từ DB.
+The persistence context can return **the very same managed instance**. The test might pass without proving data can be read back from the DB.
 
 ### 14.2. Flush
 
@@ -893,7 +893,7 @@ Persistence context có thể trả **chính managed instance đang có**. Test 
 em.flush();
 ```
 
-Yêu cầu ORM đồng bộ pending writes xuống database theo flush semantics. Nhiều SQL constraint/mapping errors xuất hiện lúc flush, nhưng một số lỗi có thể trì hoãn đến commit theo DB/provider.
+Instructs the ORM to synchronize pending writes to the database according to flush semantics. Many SQL constraint/mapping errors surface at flush time, though some may be deferred until commit depending on the DB/provider.
 
 ### 14.3. Clear
 
@@ -901,9 +901,9 @@ Yêu cầu ORM đồng bộ pending writes xuống database theo flush semantics
 em.clear();
 ```
 
-Detach tất cả managed entities khỏi persistence context. Lần `find` tiếp theo không lấy same instance từ first-level cache; nếu có second-level cache, provider có thể dùng nó, do đó muốn kiểm tra physical SQL thì cần instrumentation/bypass cache.
+Detaches all managed entities from the persistence context. The subsequent `find` will not fetch the same instance from the first-level cache; if a second-level cache is active, the provider may use it, so verifying physical SQL requires instrumentation or bypassing the cache.
 
-### 14.4. Readback pattern
+### 14.4. Readback Pattern
 
 ```java
 em.persist(order);
@@ -922,13 +922,13 @@ assertEquals(
     reloaded.getOrderCode());
 ```
 
-Đây là bằng chứng mạnh hơn một assertion trên object chưa ra khỏi L1 context.
+This provides stronger evidence than asserting on an object that never left the L1 context.
 
 ---
 
 ## 15. Spring Boot @DataJpaTest + PostgreSQL Testcontainers
 
-Một integration test phổ biến:
+A common integration test setup:
 
 ```java
 package demo.persistence;
@@ -1036,27 +1036,27 @@ class PurchaseOrderMappingTest {
 }
 ```
 
-### 15.1. Điều kiện chạy
+### 15.1. Execution Requirements
 
-Ví dụ cần Spring Data JPA, Spring Test/JUnit, PostgreSQL JDBC, Testcontainers modules và Flyway/dependencies phù hợp stack. Với `ddl-auto=validate`, schema phải được tạo bởi migrations trước JPA validation; không thể chỉ mở container rỗng rồi mong provider tự tạo bảng.
+The example requires Spring Data JPA, Spring Test/JUnit, PostgreSQL JDBC, Testcontainers modules, and Flyway/dependencies matching the stack. With `ddl-auto=validate`, the schema must be created by migrations before JPA validation; you cannot simply start an empty container and expect the provider to create tables.
 
-### 15.2. Vì sao dùng @AutoConfigureTestDatabase?
+### 15.2. Why Use @AutoConfigureTestDatabase?
 
-`@DataJpaTest` có thể thay DataSource thành embedded database tùy version/cấu hình. Nếu mục tiêu là PostgreSQL container, cần xác nhận test thực sự kết nối đến PostgreSQL, không âm thầm chuyển sang H2.
+`@DataJpaTest` may replace the DataSource with an embedded database depending on version/configuration. If the target is a PostgreSQL container, you need to ensure the test actually connects to PostgreSQL rather than silently falling back to H2.
 
-### 15.3. Test này xác minh gì?
+### 15.3. What Does This Test Verify?
 
-Nó chứng minh mapping thực thi trên DB đã migrate, parent/child và embedded Money được persist/read lại đúng sau flush/clear.
+It proves the mappings execute against the migrated DB, and that parent/child and embedded Money persist and reload accurately after flush/clear.
 
-### 15.4. Test này chưa chứng minh gì?
+### 15.4. What Does This Test Not Yet Prove?
 
-Nó chưa tự chứng minh mọi CHECK/UNIQUE index, transaction rollback, optimistic conflict, concurrency hay đường upgrade từ schema cũ. Những điều đó cần các test riêng.
+It does not automatically prove every CHECK/UNIQUE index, transaction rollback, optimistic conflict, concurrency, or upgrade path from older schemas. Those require separate tests.
 
 ---
 
-## 16. Schema SQL minh họa cho test
+## 16. Illustrative SQL Schema for Testing
 
-Dùng PostgreSQL migration:
+Using a PostgreSQL migration:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -1094,21 +1094,21 @@ CREATE INDEX idx_lines_order_id
     ON order_lines(order_id);
 ```
 
-### 16.1. Domain và DB có thể bảo vệ cùng một invariant
+### 16.1. Domain and DB Can Protect the Same Invariant
 
-OrderLine constructor cấm quantity <= 0; DB CHECK cũng cấm. Java bảo vệ state qua public domain API, DB bảo vệ **mọi write path**, kể cả native SQL hoặc import jobs.
+The `OrderLine` constructor forbids `quantity <= 0`; the DB CHECK does too. Java protects state via the public domain API, while the DB protects **every write path**, including native SQL or import jobs.
 
-### 16.2. Không coi ORM validate kiểm mọi constraint
+### 16.2. Do Not Assume ORM Validate Checks Every Constraint
 
-Hibernate `ddl-auto=validate` phát hiện một số mismatch giữa entity và schema, nhưng không bảo đảm kiểm mọi CHECK, index, FK option hoặc unique condition. Khi chúng là contract quan trọng, cần negative DB tests.
+Hibernate `ddl-auto=validate` catches certain mismatches between entities and the schema, but it is not guaranteed to verify every CHECK, index, FK option, or unique condition. When those are critical contracts, write negative DB tests.
 
-### 16.3. Không nhầm migration test với schema generation test
+### 16.3. Do Not Confuse Migration Tests with Schema Generation Tests
 
-Nếu Hibernate create-drop tạo schema trực tiếp từ mapping, quên cập nhật Flyway migration sẽ không bị lộ. Test dùng schema do migrations tạo mới có thể phát hiện sự lệch ấy.
+If Hibernate `create-drop` generates the schema directly from mappings, forgetting to update the Flyway migration will go unnoticed. Only tests running against a schema created by migrations can catch that drift.
 
 ---
 
-## 17. Cascade persist: unit test không đủ
+## 17. Cascade Persist: Unit Tests Are Insufficient
 
 Domain test:
 
@@ -1121,7 +1121,7 @@ order.addLine("SKU-A", 1, usd("8.00"));
 assertEquals(1, order.getLines().size());
 ```
 
-Điều này chỉ xác nhận Java collection có child.
+This only confirms the Java collection contains the child.
 
 JPA test:
 
@@ -1155,19 +1155,19 @@ void persistingParentCascadesToChild() {
 }
 ```
 
-### 17.1. Owning side
+### 17.1. Owning Side
 
-`OrderLine.order` có `@ManyToOne` và `@JoinColumn`, nên là owning side của association. Parent `mappedBy="order"` là inverse side. Một Java List đủ phần tử không chứng minh FK đúng; đọc child ở context mới sẽ kiểm tra tốt hơn.
+`OrderLine.order` has `@ManyToOne` and `@JoinColumn`, making it the owning side of the association. Parent `mappedBy="order"` is the inverse side. A Java List containing the elements does not prove the FK is right; reading the child in a fresh context provides a proper check.
 
-### 17.2. CascadeType.ALL có nhiều semantics
+### 17.2. CascadeType.ALL Has Broad Semantics
 
-Nó bao gồm persist/merge/remove/refresh/detach theo JPA cascade types. Test nên tập trung lifecycle thực sự được domain sử dụng, tránh giả định cascade đồng nghĩa database `ON DELETE CASCADE`.
+It includes persist/merge/remove/refresh/detach per JPA cascade types. Tests should focus on the lifecycle operations actually used by the domain, and avoid assuming cascade is identical to database `ON DELETE CASCADE`.
 
 ---
 
-## 18. OrphanRemoval: cần kiểm row bị DELETE
+## 18. OrphanRemoval: Verify the Row Is Deleted
 
-Đơn hàng DRAFT có một Line. Khi gỡ Line khỏi managed parent, JPA có `orphanRemoval=true` cần xử lý orphan theo mapping/lifecycle.
+A DRAFT order has one Line. When removing the Line from the managed parent, JPA with `orphanRemoval=true` must handle the orphan according to mapping/lifecycle rules.
 
 ```java
 @Test
@@ -1202,23 +1202,23 @@ void removingLineDeletesPersistedOrphan() {
 }
 ```
 
-### 18.1. Domain test tương ứng
+### 18.1. Corresponding Domain Test
 
-Nó chỉ cần bảo đảm `removeLine` làm List giảm đi một và không cho gỡ line khi SUBMITTED.
+It only needs to verify that `removeLine` shrinks the List by one and forbids removing a line when SUBMITTED.
 
-### 18.2. Integration test tương ứng
+### 18.2. Corresponding Integration Test
 
-Nó bảo đảm **SQL row không còn** sau flush, không chỉ mất tham chiếu trong Java memory.
+It ensures **the SQL row is gone** after flush, not merely unreferenced in Java memory.
 
-### 18.3. Gỡ child khỏi List và DELETE không luôn tương đương
+### 18.3. Removing a Child from a List and Deleting Are Not Always Equivalent
 
-Nếu không khai báo `orphanRemoval`, hoặc relationship mapping khác, gỡ child có thể không dẫn đến DELETE. Tùy FK nullability/owning side, việc gỡ quan hệ có thể gây lỗi constraint hoặc cần thao tác explicit.
+If `orphanRemoval` is omitted, or the relationship mapping differs, removing a child might not result in a DELETE. Depending on FK nullability / owning side, detaching the relationship may trigger a constraint error or require an explicit operation.
 
 ---
 
-## 19. Embedded value: round-trip và physical columns
+## 19. Embedded Values: Round-Trip and Physical Columns
 
-Một unit test Money:
+A Money unit test:
 
 ```java
 assertEquals(
@@ -1226,9 +1226,9 @@ assertEquals(
     usd("10.00").times(3));
 ```
 
-Một JPA test lại cần xác nhận `unit_amount` và `unit_currency`.
+A JPA test instead needs to verify `unit_amount` and `unit_currency`.
 
-Có thể kiểm qua entity reload như phần 15, và khi physical representation là contract thì đọc SQL:
+This can be checked via entity reload as in Section 15, and when the physical representation is a contract, by querying SQL:
 
 ```sql
 SELECT unit_amount, unit_currency
@@ -1236,21 +1236,21 @@ FROM order_lines
 WHERE id = ?;
 ```
 
-### 19.1. Vì sao hai loại test khác nhau?
+### 19.1. Why Are the Two Test Types Different?
 
-Phép tính Money đúng trong Java không chứng minh column overrides được provider nhận đúng. Ngược lại, lưu/read Money đúng không chứng minh `Money.plus` xử lý mixed currency đúng.
+Correct Money math in Java does not prove column overrides are recognized properly by the provider. Conversely, storing/reading Money properly does not prove `Money.plus` handles mixed currencies correctly.
 
-### 19.2. Thử các giá trị biên
+### 19.2. Test Boundary Values
 
-Thử 0.00, 12.50 và số lớn nhưng vẫn trong NUMERIC(19,2). Kiểm làm tròn/truncation theo policy. Dùng dữ liệu và schema phù hợp database mục tiêu.
+Test 0.00, 12.50, and large values still within NUMERIC(19,2). Check rounding/truncation according to policy. Use data and schemas tailored to the target database.
 
 ---
 
-## 20. Enum mapping: unit test Java vs persisted representation
+## 20. Enum Mapping: Java Unit Test vs. Persisted Representation
 
-`PurchaseOrder.submit()` chuyển status thành `OrderStatus.SUBMITTED`: kiểm bằng unit test.
+`PurchaseOrder.submit()` transitions status to `OrderStatus.SUBMITTED`: checked by a unit test.
 
-`@Enumerated(EnumType.STRING)` lưu chuỗi `SUBMITTED`: kiểm bằng JPA/DB test.
+`@Enumerated(EnumType.STRING)` stores the string `SUBMITTED`: checked by a JPA/DB test.
 
 ```java
 order.submit();
@@ -1269,7 +1269,7 @@ assertEquals(
     loaded.getStatus());
 ```
 
-Nếu nghiệp vụ hoặc migrations dựa vào representation thực, có thể assert SQL:
+If business rules or migrations depend on the physical representation, you can assert via SQL:
 
 ```sql
 SELECT status
@@ -1277,19 +1277,19 @@ FROM purchase_orders
 WHERE id = ?;
 ```
 
-### 20.1. Vì sao cần test?
+### 20.1. Why Test This?
 
-Một thay đổi nhầm từ STRING sang ORDINAL có thể không làm unit test fail, nhưng làm lưu trạng thái bằng số hoặc không tương thích dữ liệu cũ.
+An accidental change from STRING to ORDINAL may not break unit tests, yet will store status as numbers or break compatibility with existing data.
 
-### 20.2. Rename enum còn liên quan migration
+### 20.2. Renaming Enums Also Affects Migrations
 
-Nếu DB đang có `SUBMITTED` mà Java đổi thành `PLACED`, cần data migration/transitional strategy. Chỉ test tạo schema sạch từ code mới có thể không phát hiện legacy value.
+If the DB currently contains `SUBMITTED` and Java changes it to `PLACED`, a data migration or transitional strategy is needed. Tests that only build a clean schema from new code may fail to detect legacy values.
 
 ---
 
-## 21. Generated ID và identity map
+## 21. Generated ID and Identity Map
 
-Sau `new`, ID của entity dùng generated strategy thường là null. Sau persist/flush:
+After `new`, an entity's generated ID is usually null. After persist/flush:
 
 ```java
 em.persist(order);
@@ -1298,87 +1298,87 @@ em.flush();
 assertNotNull(order.getId());
 ```
 
-### 21.1. Không assert một số ID cố định
+### 21.1. Do Not Assert a Fixed ID Number
 
-`assertEquals(1L, order.getId())` dễ lỗi khi sequence/identity counters khác nhau hoặc tests chạy song song.
+`assertEquals(1L, order.getId())` easily breaks when sequence/identity counters vary or tests run in parallel.
 
-### 21.2. IDENTITY có thể INSERT sớm
+### 21.2. IDENTITY May Insert Early
 
-Với `GenerationType.IDENTITY`, provider có thể cần thực hiện INSERT sớm để lấy generated ID. Vì vậy lỗi DB constraint có thể xảy ra ở `persist` hoặc `flush`, không nhất thiết ở cùng một method trong mọi setup.
+With `GenerationType.IDENTITY`, the provider may need to execute an INSERT early to obtain the generated ID. Consequently, DB constraint errors might occur on `persist` or `flush`, not necessarily at the exact same method in every setup.
 
-### 21.3. First-level cache
+### 21.3. First-Level Cache
 
-Khi entity đã managed, `em.find` có thể trả cùng instance mà không SELECT. Đừng lấy `assertSame(order, em.find(...))` làm bằng chứng schema lưu đúng.
+When an entity is already managed, `em.find` may return the same instance without a SELECT. Do not treat `assertSame(order, em.find(...))` as proof the schema saved correctly.
 
 ---
 
-## 22. Database validation khác domain validation
+## 22. Database Validation Differs from Domain Validation
 
-So sánh ba cơ chế:
+Comparing three mechanisms:
 
-| Cơ chế | Ví dụ | Khi nào được thực thi? |
+| Mechanism | Example | When is it enforced? |
 |---|---|---|
-| Domain Java | quantity > 0 trong constructor | Khi gọi Java API |
-| Jakarta Bean Validation | `@Positive`, `@NotNull` | Theo validation call/lifecycle integration |
-| Database constraint | `CHECK(quantity > 0)` | Khi DB kiểm statement/transaction |
+| Domain Java | quantity > 0 in constructor | When calling Java API |
+| Jakarta Bean Validation | `@Positive`, `@NotNull` | Per validation call / lifecycle integration |
+| Database constraint | `CHECK(quantity > 0)` | When the DB evaluates the statement/transaction |
 
-### 22.1. Domain validation phản hồi sớm
+### 22.1. Domain Validation Fails Fast
 
-Các methods cần từ chối thao tác sai ngay cả khi chưa bắt đầu transaction.
+Methods should reject invalid operations even before a transaction starts.
 
-### 22.2. Bean Validation không thay aggregate rules
+### 22.2. Bean Validation Does Not Replace Aggregate Rules
 
-`@Positive` có thể kiểm một field, nhưng điều kiện “không submit nếu lines rỗng” và “không sửa sau khi submitted” thường cần domain behavior cụ thể.
+`@Positive` can validate a single field, whereas rules like “cannot submit with empty lines” and “cannot edit after submitted” generally require specific domain behavior.
 
-### 22.3. DB là lớp bảo vệ khi có nhiều writers
+### 22.3. The DB Is the Guardrail for Multiple Writers
 
-Import scripts, JDBC direct writes hoặc một service khác có thể bypass domain method. UNIQUE/CHECK/FK constraints ngăn dữ liệu sai ở database.
+Import scripts, direct JDBC writes, or another service can bypass domain methods. UNIQUE/CHECK/FK constraints prevent invalid data at the database level.
 
-### 22.4. Kiểm thử đúng từng lớp
+### 22.4. Test Each Layer Properly
 
-- Unit test quantity âm: assert constructor/`addLine` ném lỗi.
-- DB constraint test quantity âm: gửi một SQL INSERT có giá trị sai qua JDBC/native SQL trong DB test.
-- Bean Validation test: gọi validator hoặc lifecycle path phù hợp để xác minh annotations/groups.
+- Unit test for negative quantity: assert constructor/`addLine` throws.
+- DB constraint test for negative quantity: send a SQL INSERT with an invalid value via JDBC/native SQL in a DB test.
+- Bean Validation test: invoke the validator or appropriate lifecycle path to verify annotations/groups.
 
 ---
 
-## 23. Unique constraint cần DB test
+## 23. Unique Constraints Require DB Tests
 
-Hai đối tượng riêng biệt:
+Two separate objects:
 
 ```java
 new PurchaseOrder("PO-DUP");
 new PurchaseOrder("PO-DUP");
 ```
 
-đều có mã hợp lệ về mặt cấu trúc object; tính duy nhất toàn database chưa được kiểm tra.
+both have structurally valid codes; database-wide uniqueness has not been tested.
 
-### 23.1. Integration scenario
+### 23.1. Integration Scenario
 
-1. Persist Order mã `PO-DUP` trong transaction A.
+1. Persist Order with code `PO-DUP` in transaction A.
 2. Commit.
-3. Tạo Order khác cùng mã trong transaction B.
-4. Thử persist/flush/commit.
-5. Assert lỗi unique constraint đúng, không phải lỗi khác.
+3. Create another Order with the same code in transaction B.
+4. Attempt persist/flush/commit.
+5. Assert the exact unique constraint error, not an unrelated failure.
 6. Rollback B.
-7. Đọc DB ở transaction mới xác nhận chỉ có một record.
+7. Read the DB in a new transaction to confirm only one record exists.
 
-### 23.2. Vì sao không chỉ gọi existsByOrderCode?
+### 23.2. Why Not Just Call existsByOrderCode?
 
-Hai transactions có thể cùng thấy code chưa có rồi cùng INSERT. Race này cần database UNIQUE (hoặc kỹ thuật transaction/lock tương đương theo yêu cầu).
+Two transactions can both observe the code does not exist and both INSERT. This race requires a database UNIQUE constraint (or an equivalent transaction/lock technique depending on requirements).
 
-### 23.3. Test negative path phải kiểm root cause
+### 23.3. Negative Path Tests Must Verify the Root Cause
 
-Chỉ assert `RuntimeException` quá rộng có thể tạo false green do query syntax, FK hoặc connection failure. Trong project thật, assert SQLState/constraint name/root cause theo provider/DB stack.
+Asserting only `RuntimeException` is overly broad and can produce false greens due to query syntax, FK, or connection errors. In real projects, assert the SQLState / constraint name / root cause per provider/DB stack.
 
 ---
 
-## 24. Kiểm thử foreign key và CHECK
+## 24. Testing Foreign Key and CHECK Constraints
 
-Dùng DB test disposable có parent row hợp lệ, rồi cố chèn child sai.
+Use a disposable test DB containing a valid parent row, then attempt to insert an invalid child.
 
 ```sql
--- Ví dụ phải có purchase_orders.id = 42.
+-- Example requires purchase_orders.id = 42 to exist.
 INSERT INTO order_lines (
     order_id,
     sku,
@@ -1390,9 +1390,9 @@ INSERT INTO order_lines (
 );
 ```
 
-Nếu schema có `CHECK(quantity > 0)`, DB phải từ chối.
+If the schema defines `CHECK(quantity > 0)`, the DB must reject it.
 
-Thử orphan FK:
+Test an orphan FK:
 
 ```sql
 INSERT INTO order_lines (
@@ -1406,23 +1406,23 @@ INSERT INTO order_lines (
 );
 ```
 
-Nếu parent ID đó không tồn tại, DB phải từ chối FK.
+If that parent ID does not exist, the DB must reject the FK.
 
-### 24.1. Tại sao không tạo child sai bằng domain constructor?
+### 24.1. Why Not Create an Invalid Child via the Domain Constructor?
 
-Domain public API đã từ chối quantity=0. Nếu muốn **kiểm chứng DB guardrail riêng**, phải bypass Java validation bằng native SQL/test fixtures hợp lệ cho mục tiêu kiểm thử.
+The public domain API already rejects `quantity=0`. If you want to **verify the DB guardrail independently**, you must bypass Java validation using native SQL / test fixtures valid for the test objective.
 
-### 24.2. Không dùng transaction lỗi để test tiếp
+### 24.2. Do Not Continue Using a Failed Transaction
 
-Với PostgreSQL, một SQL statement lỗi thường khiến transaction phải rollback trước khi thực thi các statements tiếp. Mỗi negative constraint test nên ở transaction riêng hoặc rollback/cleanup đúng cách.
+With PostgreSQL, a failing SQL statement typically forces the transaction to roll back before subsequent statements can execute. Each negative constraint test should run in its own transaction or properly rollback/clean up.
 
 ---
 
-## 25. Optimistic locking: test hai transactions
+## 25. Optimistic Locking: Testing Two Transactions
 
-`@Version` giúp JPA phát hiện stale updates. Unit test `getVersion()` không chứng minh concurrency behavior.
+`@Version` enables JPA to detect stale updates. A unit test on `getVersion()` does not prove concurrency behavior.
 
-Kịch bản:
+Scenario:
 
 ```text
 Create + COMMIT Order#42, version 0
@@ -1446,27 +1446,27 @@ New transaction:
     verify committed state of A
 ```
 
-### 25.1. Cần hai persistence contexts thật
+### 25.1. Two Real Persistence Contexts Are Required
 
-Nếu hai references được tìm trong cùng EntityManager, JPA identity map thường trả cùng managed instance, không mô phỏng hai clients độc lập.
+If two references are fetched in the same EntityManager, the JPA identity map typically returns the same managed instance, failing to simulate two independent clients.
 
-### 25.2. Dữ liệu seed phải đã commit
+### 25.2. Seed Data Must Be Committed
 
-Nếu test bao quanh mọi thứ bằng transaction rollback mặc định của `@DataJpaTest`, EntityManager B có thể không nhìn thấy data seed chưa commit.
+If the test wraps everything in `@DataJpaTest`'s default rollback transaction, EntityManager B may not see uncommitted seed data.
 
-### 25.3. Lỗi có thể xuất hiện ở flush hoặc commit
+### 25.3. Errors May Occur at Flush or Commit
 
-Theo JPA provider và DBMS, exception có thể được wrap bởi `OptimisticLockException`, `RollbackException`, Spring exceptions hoặc Hibernate stale exception. Test nên kiểm root cause/semantics đúng với stack, không chỉ bắt bất kỳ RuntimeException nào.
+Depending on the JPA provider and DBMS, exceptions may be wrapped as `OptimisticLockException`, `RollbackException`, Spring exceptions, or Hibernate stale exceptions. Tests should verify the appropriate root cause/semantics for the stack, rather than catching any `RuntimeException`.
 
-### 25.4. Đừng quên rollback transaction thua
+### 25.4. Do Not Forget to Rollback the Losing Transaction
 
-Một optimistic conflict làm transaction không còn khả năng commit thành công. Dùng finally cleanup và context mới để xác minh persisted state.
+An optimistic conflict renders the transaction unable to commit successfully. Use `finally` cleanup and a fresh context to verify persisted state.
 
 ---
 
-## 26. Ví dụ RESOURCE_LOCAL cho hai EntityManagers
+## 26. RESOURCE_LOCAL Example for Two EntityManagers
 
-Đoạn code dưới đây là mẫu cho JPA `RESOURCE_LOCAL`. Với Spring/JTA, dùng transaction manager tương ứng thay vì `EntityManager.getTransaction()`.
+The code below is a pattern for JPA `RESOURCE_LOCAL`. With Spring/JTA, use the appropriate transaction manager instead of `EntityManager.getTransaction()`.
 
 ```java
 EntityManager seed = emf.createEntityManager();
@@ -1528,34 +1528,34 @@ try {
 }
 ```
 
-Đây là **minh họa về transaction coordination**, không phải một test production hoàn thiện. Cần bổ sung assertions xác nhận root cause optimistic conflict và trạng thái DB cuối cùng; cũng cần tính đến locks/isolation trên target DBMS.
+This is an **illustration of transaction coordination**, not a complete production test. You must add assertions verifying the optimistic conflict root cause and final DB state, and also account for locks/isolation on the target DBMS.
 
 ---
 
-## 27. @DataJpaTest rollback: lợi ích và giới hạn
+## 27. @DataJpaTest Rollback: Benefits and Limitations
 
-Spring Boot `@DataJpaTest` thường mở transaction cho từng test và rollback khi hoàn tất. Điều này giúp tests độc lập mà không phải xóa mọi row thủ công.
+Spring Boot `@DataJpaTest` normally opens a transaction per test and rolls it back on completion. This keeps tests isolated without manually deleting every row.
 
-Tuy nhiên:
+However:
 
-- Một số constraints/deferred checks chỉ lộ tại commit.
-- Data trong uncommitted transaction không thấy được ở transaction khác theo isolation semantics.
-- Một test gọi service `@Transactional` có thể tham gia test transaction và không thực hiện actual commit.
-- Assertions về rollback sau exception không thể chỉ đọc managed object còn trong transaction đã lỗi.
+- Certain constraints/deferred checks only surface on commit.
+- Data inside an uncommitted transaction is invisible to other transactions under standard isolation semantics.
+- A test calling a `@Transactional` service might join the test transaction and never perform an actual commit.
+- Assertions on rollback after an exception cannot simply inspect a managed object remaining inside the failed transaction.
 
-### 27.1. Khi nào dùng TransactionTemplate?
+### 27.1. When to Use TransactionTemplate?
 
-Để kiểm nhiều transaction/commit/rollback thực, có thể dùng Spring `TransactionTemplate` hoặc `TestTransaction` theo phiên bản và cấu hình; hoặc tắt test-level transaction cho một test class và chủ động quản lý.
+To test multiple transactions / real commits / rollbacks, you can use Spring `TransactionTemplate` or `TestTransaction` depending on version and configuration, or disable test-level transactions for a test class and manage them explicitly.
 
-### 27.2. Không gọi self-invoked transactional methods rồi coi đã test proxy
+### 27.2. Do Not Call Self-Invoked Transactional Methods and Assume Proxy Testing
 
-Trong Spring proxy model, gọi `this.someTransactionalMethod()` có thể bypass proxy. Test transaction phải đi qua đường gọi thực tế.
+In Spring's proxy model, calling `this.someTransactionalMethod()` bypasses the proxy. Transaction tests must go through the actual invocation path.
 
 ---
 
-## 28. Hibernate create-drop và migration tests
+## 28. Hibernate create-drop vs. Migration Tests
 
-Hai test đều có thể tạo database sạch nhưng **nguồn schema khác**.
+Both tests can produce a clean database, yet **the schema sources differ**.
 
 **Mapping-focused sandbox test:**
 
@@ -1563,7 +1563,7 @@ Hai test đều có thể tạo database sạch nhưng **nguồn schema khác**.
 spring.jpa.hibernate.ddl-auto=create-drop
 ```
 
-ORM dựa trên entity metadata để tạo schema tạm. Hữu ích kiểm annotations và CRUD.
+The ORM creates a temporary schema based on entity metadata. Useful for checking annotations and CRUD.
 
 **Migration-aligned integration test:**
 
@@ -1572,52 +1572,52 @@ spring.jpa.hibernate.ddl-auto=validate
 spring.flyway.enabled=true
 ```
 
-Flyway/Liquibase tạo/upgrade schema theo versioned scripts; Hibernate chỉ validate (trong giới hạn provider).
+Flyway/Liquibase creates/upgrades the schema via versioned scripts; Hibernate only validates (within provider limits).
 
-### 28.1. Vì sao cần cả hai mục đích?
+### 28.1. Why Are Both Goals Necessary?
 
-Một developer thêm `unit_currency` vào entity, test create-drop vẫn pass vì provider tự tạo column mới; production migration quên cột sẽ fail. Migration-aligned test phát hiện thiếu script.
+If a developer adds `unit_currency` to an entity, a `create-drop` test still passes because the provider generates the new column; a forgotten production migration will fail. A migration-aligned test catches the missing script.
 
-### 28.2. Upgrade-path test còn khác nữa
+### 28.2. Upgrade-Path Tests Differ Further
 
-Để chứng minh V1→V2 không mất dữ liệu, phải tạo schema ở V1, chèn legacy data, chạy pending migrations và assert rows/constraints. Fresh-install test từ DB rỗng chưa kiểm tra đường nâng cấp.
+To prove V1→V2 loses no data, you must create the schema at V1, insert legacy data, run pending migrations, and assert rows/constraints. A fresh-install test from an empty DB does not test the upgrade path.
 
-### 28.3. Không dùng Hibernate update để che lỗi
+### 28.3. Do Not Use Hibernate Update to Mask Errors
 
-Trong suite kiểm tra migrations, `ddl-auto=update` có thể sửa schema tự động và làm test “xanh giả”. Hãy chọn rõ source of truth.
+In a migration verification suite, `ddl-auto=update` can alter the schema automatically and cause “false green” tests. Choose a clear source of truth.
 
 ---
 
-## 29. H2 so với PostgreSQL Testcontainers
+## 29. H2 vs. PostgreSQL Testcontainers
 
-H2 tiện cho integration tests nhẹ và phát hiện nhiều mapping defects. Nhưng H2 không tương đương PostgreSQL/MySQL/Oracle/SQL Server về:
+H2 is convenient for lightweight integration tests and detects many mapping defects. However, H2 is not equivalent to PostgreSQL/MySQL/Oracle/SQL Server regarding:
 
 - Identity/sequence semantics.
 - Numeric scale/precision.
 - Timestamp/timezone.
 - JSON, array, enum columns.
-- SQL syntax và identifier quoting.
+- SQL syntax and identifier quoting.
 - Constraints/indexes.
 - Transaction isolation/locking.
-- Query plans và performance.
+- Query plans and performance.
 
-### 29.1. Khi nào H2 đủ?
+### 29.1. When Is H2 Sufficient?
 
-Khi test chỉ cần persistence smoke test không phụ thuộc database-specific behavior và tốc độ rất quan trọng.
+When a test only needs a persistence smoke test that does not depend on database-specific behavior and speed is paramount.
 
-### 29.2. Khi nào cần target DBMS?
+### 29.2. When Is the Target DBMS Needed?
 
-Khi có migrations, native SQL, concurrency, constraints, custom types, converters, dialect-specific queries hoặc production-like behavior quan trọng.
+When migrations, native SQL, concurrency, constraints, custom types, converters, dialect-specific queries, or production-like behavior matter.
 
-### 29.3. Container không thay staging
+### 29.3. Containers Do Not Replace Staging
 
-PostgreSQL container có engine thật nhưng dữ liệu nhỏ, ít load và topology khác production. Performance, lock/DDL behavior trên bảng lớn vẫn cần rehearsal phù hợp.
+A PostgreSQL container runs a real engine, yet with tiny data, low load, and different topology from production. Performance and lock/DDL behavior on large tables still require appropriate rehearsals.
 
 ---
 
-## 30. Repository query tests
+## 30. Repository Query Tests
 
-Một repository Spring Data:
+A Spring Data repository:
 
 ```java
 public interface PurchaseOrderRepository
@@ -1637,27 +1637,27 @@ public interface PurchaseOrderRepository
 }
 ```
 
-### 30.1. Cần kiểm gì?
+### 30.1. What to Check?
 
-- JPQL đúng tên entity/persistent attributes.
-- Derived method `findByOrderCode` tạo query đúng.
-- Enum parameters được bind đúng.
-- Filters đúng khi có nhiều Orders khác trạng thái.
-- Sorting/pagination đúng với `ORDER BY` phù hợp.
-- Empty result không bị nhầm với lỗi.
-- Không sinh duplicate roots khi join collections ngoài ý định.
+- JPQL uses valid entity/persistent attribute names.
+- Derived method `findByOrderCode` generates the right query.
+- Enum parameters bind properly.
+- Filters work accurately with multiple Orders in different states.
+- Sorting/pagination works with an appropriate `ORDER BY`.
+- Empty results are not mistaken for errors.
+- Unintended duplicate roots are not produced when joining collections.
 
-### 30.2. Vì sao mock repository không đủ?
+### 30.2. Why Mocking the Repository Is Not Enough?
 
-Mock trả một list do test tự lập. Nó không parse JPQL, không bind parameter, không chạy SQL và không biết schema.
+Mocks return a test-constructed list. They do not parse JPQL, bind parameters, run SQL, or know the schema.
 
-### 30.3. Seed nhiều rows có khác biệt
+### 30.3. Seed Diverse Rows
 
-Một dataset chỉ có một Order không phát hiện query quên WHERE hoặc ORDER BY. Tạo DRAFT/SUBMITTED orders, nhiều orderCodes và child counts khác nhau.
+A dataset with only one Order fails to detect missing WHERE or ORDER BY clauses. Create DRAFT/SUBMITTED orders, multiple orderCodes, and varying child counts.
 
 ---
 
-## 31. LAZY loading là mối quan tâm integration
+## 31. LAZY Loading Is an Integration Concern
 
 Domain test:
 
@@ -1665,9 +1665,9 @@ Domain test:
 assertEquals(2, order.getLines().size());
 ```
 
-không chứng minh LAZY behavior.
+does not prove LAZY behavior.
 
-JPA integration có thể dùng:
+JPA integration can use:
 
 ```java
 em.flush();
@@ -1684,25 +1684,25 @@ boolean initiallyLoaded =
 int count = loaded.getLines().size();
 ```
 
-### 31.1. Đừng khẳng định mọi provider bắt buộc trả false
+### 31.1. Do Not Assert Every Provider Must Return False
 
-LAZY là hint theo một số mapping và provider có thể fetch sớm do query graph/cache. Test portability nên tập trung vào functional loading; nếu muốn kiểm fetch strategy cụ thể, dùng provider/SQL instrumentation với expected behavior rõ.
+LAZY is a hint in certain mappings, and a provider may fetch eagerly due to query graphs or caching. Portable tests should focus on functional loading; if verifying a specific fetch strategy, use provider/SQL instrumentation with clear expected behavior.
 
-### 31.2. LazyInitializationException không phải lỗi domain rule
+### 31.2. LazyInitializationException Is Not a Domain Rule Bug
 
-Truy cập lazy association ngoài persistence context có thể lỗi. Đây là persistence boundary/fetch-plan issue, không nhất thiết `OrderLine` hoặc `submit()` sai.
+Accessing a lazy association outside a persistence context can fail. That is a persistence boundary / fetch-plan issue, not necessarily a bug in `OrderLine` or `submit()`.
 
-### 31.3. Đo N+1 khi hiệu năng là yêu cầu
+### 31.3. Measure N+1 When Performance Is a Requirement
 
-Một request truy cập Lines của 100 Orders có thể phát nhiều SQL. Nếu có performance budget, thêm integration test đo statement count/rows theo provider version, đồng thời tránh assertions quá brittle khi caching và batching thay đổi.
+A request accessing Lines of 100 Orders can emit many SQL statements. If a performance budget exists, add an integration test measuring statement counts/rows for the provider version while avoiding overly brittle assertions when caching and batching change.
 
 ---
 
-## 32. Transaction rollback phải test trên dữ liệu đã commit
+## 32. Transaction Rollback Must Be Tested Against Committed Data
 
-Yêu cầu: khi một bước thanh toán lỗi, Order và Payment rows trong cùng transaction không được commit.
+Requirement: when a payment step fails, Order and Payment rows in the same transaction must not commit.
 
-Domain unit tests có thể chứng minh service không tiếp tục business transition khi lỗi. Nhưng rollback thật cần kiểm:
+Domain unit tests can prove the service stops business transitions on failure. However, testing real rollback requires checking:
 
 ```text
 BEGIN
@@ -1716,21 +1716,21 @@ new transaction:
   assert no partial committed data
 ```
 
-### 32.1. Mock chỉ kiểm calls
+### 32.1. Mocks Only Verify Calls
 
-`verify(repository).save(...)` không chứng minh SQL rollback.
+`verify(repository).save(...)` does not prove SQL rollback.
 
-### 32.2. Kiểm ở context/transaction mới
+### 32.2. Check in a Fresh Context/Transaction
 
-Đọc object graph chưa detach trong transaction bị rollback có thể cho bạn Java state không phản ánh DB. Sau failure, rollback và query từ context độc lập.
+Inspecting an undetached object graph in a rolled-back transaction can show Java state that does not reflect the DB. After failure, roll back and query from an independent context.
 
-### 32.3. DB rollback không hủy external message
+### 32.3. DB Rollback Does Not Undo External Messages
 
-Email, Kafka publish hoặc HTTP call đã thực hiện trước rollback có thể vẫn xảy ra. Test transaction/outbox/integration phải xét điều này riêng.
+Emails, Kafka publishes, or HTTP calls executed prior to rollback may still have occurred. Transaction/outbox/integration tests must account for this separately.
 
 ---
 
-## 33. Dùng test fixture builders thuần domain
+## 33. Use Pure Domain Test Fixture Builders
 
 ```java
 final class Orders {
@@ -1756,46 +1756,46 @@ final class Orders {
 }
 ```
 
-### 33.1. Dùng lại cho hai loại test
+### 33.1. Reuse Across Both Test Types
 
-Domain test gọi builder rồi assert. JPA test gọi builder rồi `em.persist`.
+Domain tests call the builder and assert. JPA tests call the builder and `em.persist`.
 
-### 33.2. Không để builder domain tự persist
+### 33.2. Do Not Let Domain Builders Self-Persist
 
-Nếu builder gọi repository/EntityManager, unit tests bị phụ thuộc DB. Nếu integration suite cần helper persist, đặt nó ở persistence fixture layer riêng.
+If a builder calls a repository or EntityManager, unit tests become DB-dependent. If the integration suite needs a persist helper, place it in a separate persistence fixture layer.
 
-### 33.3. Không dựa vào ID=1 hay row insertion order
+### 33.3. Do Not Rely on ID=1 or Row Insertion Order
 
-Generated IDs có thể khác giữa các lượt test; SQL rows không có order bảo đảm nếu thiếu `ORDER BY`.
+Generated IDs can vary across test runs; SQL rows have no guaranteed order without `ORDER BY`.
 
 ---
 
-## 34. Kiểm thử equality và identity
+## 34. Testing Equality and Identity
 
-### 34.1. Value object Money
+### 34.1. Value Object Money
 
-Hai Money cùng amount/currency hợp lệ thường được coi là bằng nhau; dùng unit test cho `equals/hashCode`.
+Two Money instances with valid equal amounts and currencies are generally considered equal; use unit tests for `equals/hashCode`.
 
 ### 34.2. Entity PurchaseOrder
 
-Với generated ID, equality/hashCode cần thiết kế cẩn thận. Hai transient entities có ID null không nên tự bị coi là cùng identity. Ví dụ PurchaseOrder này dùng reference equality mặc định của Object, tránh một implementation ID-based sai.
+With generated IDs, `equals/hashCode` must be carefully designed. Two transient entities with null IDs should not automatically be considered the same identity. This `PurchaseOrder` example uses `Object`'s default reference equality, avoiding flawed ID-based implementations.
 
-### 34.3. Provider proxy
+### 34.3. Provider Proxies
 
-Nếu domain có entity equals/hashCode custom và Hibernate proxies, nên có integration tests cho proxy/loaded/detached cases nếu equality behavior quan trọng. Unit test đơn giản không mô phỏng đầy đủ proxies.
+If the domain defines custom entity `equals/hashCode` and uses Hibernate proxies, add integration tests for proxy/loaded/detached cases when equality behavior matters. Simple unit tests do not fully simulate proxies.
 
-### 34.4. Persistence identity map
+### 34.4. Persistence Identity Map
 
-Trong cùng persistence context, tìm một entity type và primary key thường trả cùng managed identity. Điều này khác value equality và không phải bằng chứng trực tiếp cho physical database round-trip.
+Within the same persistence context, looking up an entity type and primary key normally returns the same managed identity. This differs from value equality and is not direct proof of a physical database round-trip.
 
 ---
 
-## 35. Tổ chức bộ test theo tốc độ và độ tin cậy
+## 35. Organizing the Test Suite by Speed and Reliability
 
-Một chiến lược:
+One strategy:
 
 ```text
-Fast suite (mỗi commit)
+Fast suite (every commit)
   Domain unit tests
   Application service unit tests with fakes
 
@@ -1822,59 +1822,59 @@ System suite
   Critical business journeys
 ```
 
-### 35.1. Không lặp mọi unit edge case trong integration
+### 35.1. Do Not Duplicate Every Unit Edge Case in Integration Tests
 
-Ví dụ 20 permutations của quantity không hợp lệ nên nằm ở unit tests; JPA test cần representative valid persist, DB constraint negative path và các rủi ro mapping thật.
+For example, 20 permutations of invalid quantities belong in unit tests; JPA tests need representative valid persists, negative DB constraint paths, and real mapping risks.
 
-### 35.2. Quan sát failures theo tầng
+### 35.2. Diagnose Failures by Layer
 
-- Unit fail: logic Java/domain.
+- Unit fail: Java/domain logic.
 - JPA fail: annotation/provider/SQL relationship.
-- Constraint fail: schema hoặc fixture.
+- Constraint fail: schema or fixture.
 - Migration fail: versioned DDL/data evolution.
 - System fail: orchestration/config/security/network.
 
-Sự phân tầng giúp developer tìm nguyên nhân nhanh hơn.
+Layering helps developers pinpoint root causes faster.
 
 ---
 
-## 36. Những bẫy khi viết JPA tests
+## 36. Common Pitfalls When Writing JPA Tests
 
-| Bẫy | Vấn đề | Cách tránh |
+| Pitfall | Problem | How to avoid |
 |---|---|---|
-| Chỉ assert trên object trước persist | Không có bằng chứng persistence | Flush/clear/reload |
-| Find ngay trong cùng EntityManager | L1 cache có thể trả same instance | Clear/new context |
-| Assert ID = 1 | Generated IDs phụ thuộc môi trường | Assert non-null/unique |
-| Assert thứ tự List không có mapping ORDER | SQL không cam kết order | ORDER BY/@OrderColumn nếu cần |
-| Test DB constraint mà không flush | Lỗi chưa xuất hiện | Flush/commit |
-| Chỉ catch mọi RuntimeException | False positive vì lỗi sai loại | Kiểm root cause/constraint |
-| Tiếp tục dùng failed transaction | DB/context có thể unusable | Rollback/context mới |
-| Dùng H2 để test PostgreSQL-specific SQL | Dialect không tương đương | Testcontainers target DB |
-| Bật create-drop trong migration suite | Che thiếu migration | Flyway + validate |
-| Dùng @DataJpaTest và kỳ vọng commit | Rollback mặc định | Explicit transactions |
-| Dùng two EM nhưng seed chưa commit | Isolation không cho thấy data | Seed committed |
-| Mock EntityManager | Không chạy metadata/SQL | Real provider test |
-| Dùng @Transactional bean qua new | Không có proxy semantics | Lấy Spring bean |
-| So sánh detached lazy collection | Có thể LazyInitializationException | Fetch đúng trong transaction |
-| Assert SQL count quá chặt | Provider/cache changes gây brittle | Chỉ làm nếu performance contract |
-| Builder tự persist | Unit tests lệ thuộc DB | Tách fixture layers |
+| Asserting only on object before persist | No proof of persistence | Flush/clear/reload |
+| Finding immediately in same EntityManager | L1 cache may return same instance | Clear/new context |
+| Asserting ID = 1 | Generated IDs depend on environment | Assert non-null/unique |
+| Asserting List order without ORDER mapping | SQL does not guarantee order | ORDER BY/@OrderColumn if needed |
+| Testing DB constraints without flush | Error has not surfaced yet | Flush/commit |
+| Catching any RuntimeException | False positive on wrong error type | Inspect root cause/constraint |
+| Continuing to use failed transaction | DB/context may be unusable | Rollback/new context |
+| Using H2 for PostgreSQL-specific SQL | Dialect not equivalent | Testcontainers target DB |
+| Enabling create-drop in migration suite | Masks missing migrations | Flyway + validate |
+| Using @DataJpaTest expecting commit | Rollback by default | Explicit transactions |
+| Using two EMs with uncommitted seed | Isolation hides data | Commit seed |
+| Mocking EntityManager | Skips metadata/SQL | Real provider test |
+| Instantiating @Transactional bean via new | No proxy semantics | Obtain Spring bean |
+| Accessing detached lazy collection | Possible LazyInitializationException | Fetch properly in transaction |
+| Overly tight SQL count assertions | Provider/cache changes cause brittleness | Only when performance contract |
+| Self-persisting builders | Unit tests depend on DB | Separate fixture layers |
 
 ---
 
-## 37. Khi nào cần pure domain model tách khỏi JPA entities?
+## 37. When to Separate the Pure Domain Model from JPA Entities?
 
-Có hai thiết kế phổ biến:
+Two common designs exist:
 
-**Cùng một class làm domain entity và JPA entity:**
+**Same class as both domain entity and JPA entity:**
 
 ```text
 PurchaseOrder.java
   @Entity + domain methods
 ```
 
-Domain unit test gọi methods trực tiếp. JPA mapping test persist/read lại chính class đó. Ít mapping code nhưng domain phụ thuộc JPA annotations/no-args/access semantics.
+Domain unit tests invoke methods directly. JPA mapping tests persist/read the same class. Less mapping boilerplate, though the domain depends on JPA annotations / no-arg constructors / access semantics.
 
-**Tách domain và persistence model:**
+**Separating domain and persistence models:**
 
 ```text
 domain/PurchaseOrder          pure Java
@@ -1882,41 +1882,41 @@ persistence/JpaPurchaseOrder  @Entity
 OrderMapper / JpaAdapter      conversion
 ```
 
-Domain tests không phụ thuộc JPA; adapter integration tests kiểm mapping giữa domain và DB. Đánh đổi là thêm code chuyển đổi/state synchronization.
+Domain tests have no JPA dependency; adapter integration tests verify mappings between domain and DB. The trade-off is extra conversion code and state synchronization.
 
-### 37.1. Cả hai cách đều cần phân biệt test responsibilities
+### 37.1. Both Approaches Require Clear Test Responsibilities
 
-Không nên đánh giá kiến trúc “thuần” hơn chỉ vì có nhiều lớp; chọn theo độ phức tạp domain, persistence constraints và khả năng bảo trì. Dù dùng chung hay tách lớp, không bỏ mapping integration tests.
+Do not judge an architecture as “purer” simply for having more layers; choose based on domain complexity, persistence constraints, and maintainability. Whether sharing or separating classes, do not skip mapping integration tests.
 
 ---
 
-## 38. Lập test matrix cho nghiệp vụ
+## 38. Building a Business Test Matrix
 
 | Scenario | Domain unit | JPA integration | DB/migration |
 |---|---|---|---|
-| DRAFT khi mới tạo | Chính | Round-trip representative | — |
-| Cấm submit rỗng | Chính | Không cần lặp mọi path | — |
-| Quantity > 0 | Chính | Optional representative | CHECK constraint |
-| Mixed currency | Chính | Khi policy lưu trữ cần | — |
-| Tính tổng tiền | Chính | Money round-trip | Precision |
-| Duplicate SKU trong Order | Chính | Parent/child mapping | UNIQUE(order_id,sku) |
-| ID sinh | Không | Chính | Identity DDL |
-| Cascade insert | Không | Chính | FK |
-| Orphan delete | Domain collection behavior | Chính | DELETE/FK semantics |
-| Enum value | Transition chính | STRING round-trip | Legacy enum migration |
-| Optimistic conflict | Không | Two transactions | Isolation |
+| DRAFT upon creation | Primary | Representative round-trip | — |
+| Forbid empty submit | Primary | No need to repeat all paths | — |
+| Quantity > 0 | Primary | Optional representative | CHECK constraint |
+| Mixed currency | Primary | When storage policy requires | — |
+| Total calculation | Primary | Money round-trip | Precision |
+| Duplicate SKU in Order | Primary | Parent/child mapping | UNIQUE(order_id,sku) |
+| Generated ID | No | Primary | Identity DDL |
+| Cascade insert | No | Primary | FK |
+| Orphan delete | Domain collection behavior | Primary | DELETE/FK semantics |
+| Enum value | Primary transition | STRING round-trip | Legacy enum migration |
+| Optimistic conflict | No | Two transactions | Isolation |
 | Service rollback | Service orchestration | Transaction integration | Committed state |
-| JPQL findByStatus | Không | Chính | Schema |
-| Thêm cột mới | Không | Mapping validate | Upgrade migration |
-| HTTP error 409 | Không | Có thể kiểm service | API/E2E |
+| JPQL findByStatus | No | Primary | Schema |
+| Adding new column | No | Mapping validate | Upgrade migration |
+| HTTP error 409 | No | Can test service | API/E2E |
 
-Bảng này là **phân công bằng chứng**, không phải yêu cầu viết đủ ba test cho mỗi hàng.
+This table is a **division of proof**, not a mandate to write all three tests for every row.
 
 ---
 
-## 39. Bài thực hành A — Tách domain test khỏi JPA test
+## 39. Exercise A — Separating Domain Tests from JPA Tests
 
-Cho test sau:
+Given the following test:
 
 ```java
 @Test
@@ -1932,376 +1932,375 @@ void emptyOrderCannotSubmit() {
 }
 ```
 
-1. Nêu chính xác mục tiêu kiểm thử.
-2. Loại bỏ mọi bước DB không cần thiết.
-3. Viết unit test thuần Java.
-4. Viết integration test riêng cho phép persist DRAFT Order.
-5. So sánh failure diagnostics và thời gian chạy.
+1. State the exact testing objective.
+2. Remove all unnecessary DB steps.
+3. Write a plain Java unit test.
+4. Write a separate integration test allowing persistence of a DRAFT Order.
+5. Compare failure diagnostics and execution time.
 
 ---
 
-## 40. Bài thực hành B — Domain invariant coverage
+## 40. Exercise B — Domain Invariant Coverage
 
-1. Order code rỗng bị từ chối.
-2. Quantity 0 bị từ chối.
-3. Quantity âm bị từ chối.
-4. Money âm bị từ chối.
-5. Amount có scale vượt policy bị từ chối.
-6. Mixed currencies bị từ chối.
-7. Duplicate SKU bị từ chối.
-8. Submit rỗng bị từ chối.
-9. Submit thành công.
-10. Submit lần hai bị từ chối.
-11. Không sửa lines sau submit.
-12. Kiểm total với nhiều prices/quantities.
+1. Blank order code is rejected.
+2. Quantity 0 is rejected.
+3. Negative quantity is rejected.
+4. Negative Money is rejected.
+5. Amount with scale exceeding policy is rejected.
+6. Mixed currencies are rejected.
+7. Duplicate SKU is rejected.
+8. Empty submit is rejected.
+9. Successful submit.
+10. Second submit is rejected.
+11. Lines cannot be modified after submit.
+12. Verify total with multiple prices/quantities.
 
-Toàn bộ phần này không cần database.
+All of this requires no database.
 
 ---
 
-## 41. Bài thực hành C — Persistence round-trip
+## 41. Exercise C — Persistence Round-Trip
 
-1. Tạo Order hợp lệ có hai Lines.
+1. Create a valid Order with two Lines.
 2. Persist parent.
-3. Flush, lưu ID của parent/children.
+3. Flush, save parent/children IDs.
 4. Clear.
-5. Find Order theo ID.
+5. Find Order by ID.
 6. Assert orderCode/status.
-7. Assert số Lines và nội dung.
+7. Assert Line count and contents.
 8. Assert Money unit price.
-9. Assert FK `order_id` bằng child.getOrder().getId().
-10. Dùng SQL inspect columns nếu cần.
-11. So sánh với test chỉ `assertSame` trong cùng EntityManager.
+9. Assert FK `order_id` equals `child.getOrder().getId()`.
+10. Use SQL to inspect columns if needed.
+11. Compare with a test that only does `assertSame` in the same EntityManager.
 
 ---
 
-## 42. Bài thực hành D — Cascade và orphanRemoval
+## 42. Exercise D — Cascade and orphanRemoval
 
-1. Persist parent với một Line.
-2. Kiểm child ID sau flush.
+1. Persist parent with one Line.
+2. Check child ID after flush.
 3. Clear, reload parent.
-4. Gỡ Line qua domain method.
+4. Remove Line via domain method.
 5. Flush/clear.
-6. Find child trả null.
-7. Thử bỏ orphanRemoval trong sandbox khác.
-8. Quan sát sự khác biệt.
-9. Phân biệt JPA cascade REMOVE và database ON DELETE CASCADE.
-10. Kiểm không xóa Line đã thuộc Order khác.
+6. Find child returns null.
+7. Try removing `orphanRemoval` in another sandbox.
+8. Observe the difference.
+9. Distinguish JPA cascade REMOVE from database ON DELETE CASCADE.
+10. Verify not deleting a Line belonging to another Order.
 
 ---
 
-## 43. Bài thực hành E — DB constraint tests
+## 43. Exercise E — DB Constraint Tests
 
-1. Tạo UNIQUE(order_code).
-2. Insert hai Orders trùng code ở transactions riêng.
-3. Assert đúng unique violation.
-4. Dùng native SQL insert quantity=0, assert CHECK.
-5. Dùng native SQL order_id không tồn tại, assert FK.
-6. Insert NULL vào required column, assert NOT NULL.
-7. Kiểm đúng SQLState/constraint name nếu stack hỗ trợ.
-8. Rollback sau negative tests.
-9. Không sửa domain constructor chỉ để cho DB test đi qua.
+1. Create `UNIQUE(order_code)`.
+2. Insert two Orders with duplicate code in separate transactions.
+3. Assert the exact unique violation.
+4. Use native SQL to insert `quantity=0`, assert CHECK.
+5. Use native SQL with a nonexistent `order_id`, assert FK.
+6. Insert NULL into a required column, assert NOT NULL.
+7. Verify exact SQLState/constraint name if supported by stack.
+8. Rollback after negative tests.
+9. Do not weaken the domain constructor just to let DB tests pass.
 
 ---
 
-## 44. Bài thực hành F — Optimistic locking
+## 44. Exercise F — Optimistic Locking
 
-1. Seed/commit một DRAFT Order có Line.
-2. Mở hai EntityManagers độc lập.
-3. Load cùng Order/version.
-4. A submit và commit.
-5. B submit stale copy.
-6. Assert optimistic conflict lúc flush/commit.
+1. Seed/commit a DRAFT Order with a Line.
+2. Open two independent EntityManagers.
+3. Load the same Order/version.
+4. A submits and commits.
+5. B submits the stale copy.
+6. Assert optimistic conflict at flush/commit.
 7. Rollback B.
-8. Đọc lại bằng context mới.
-9. Assert DB giữ trạng thái A.
-10. Giải thích vì sao không dùng một EntityManager để tạo xung đột.
+8. Reload via a fresh context.
+9. Assert the DB retains A's state.
+10. Explain why a single EntityManager cannot be used to reproduce the conflict.
 
 ---
 
-## 45. Bài thực hành G — Schema generation vs migration
+## 45. Exercise G — Schema Generation vs. Migration
 
-1. Bật Hibernate create-drop ở test DB disposable.
-2. Thêm column mới vào entity.
-3. Chạy mapping test, quan sát schema mới.
-4. Tắt create-drop; dùng Flyway và validate.
-5. Cố tình thiếu migration cho column mới.
-6. Quan sát startup/test fail.
-7. Bổ sung versioned migration.
+1. Enable Hibernate `create-drop` on a disposable test DB.
+2. Add a new column to the entity.
+3. Run mapping tests, observe the new schema.
+4. Disable `create-drop`; use Flyway and `validate`.
+5. Intentionally omit the migration for the new column.
+6. Observe startup/test failure.
+7. Add the versioned migration.
 8. Test fresh install.
-9. Test upgrade từ schema cũ có data.
-10. Ghi khác biệt giữa hai bộ test.
+9. Test upgrade from an older schema with data.
+10. Document differences between the two test suites.
 
 ---
 
-## 46. Bài thực hành H — Repository integration
+## 46. Exercise H — Repository Integration
 
-1. Tạo Orders DRAFT/SUBMITTED.
-2. Test findByOrderCode.
-3. Test findByStatus.
+1. Create DRAFT/SUBMITTED Orders.
+2. Test `findByOrderCode`.
+3. Test `findByStatus`.
 4. Test empty result.
-5. Test ORDER BY với nhiều rows.
-6. Test pagination theo parent.
+5. Test `ORDER BY` across multiple rows.
+6. Test pagination by parent.
 7. Test enum binding.
-8. Test persist/flush/clear giữa arrange và assert.
-9. Thử sai JPQL attribute name trong sandbox.
-10. Quan sát lỗi từ provider thật.
+8. Test `persist/flush/clear` between arrange and assert.
+9. Try an invalid JPQL attribute name in a sandbox.
+10. Observe the error from the real provider.
 
 ---
 
-## 47. Bài thực hành I — Service transaction
+## 47. Exercise I — Service Transaction
 
-1. Tạo Spring service với `@Transactional`.
+1. Create a Spring service with `@Transactional`.
 2. Seed/commit Order.
-3. Gọi service qua Spring bean/proxy.
-4. Assert status persisted qua context mới.
-5. Cho một DB operation fail giữa transaction.
-6. Assert rollback, không có partial rows.
-7. So sánh gọi trực tiếp `new Service(...)`.
-8. Thử self-invocation và phân tích proxy boundary.
-9. Tách domain transition unit test khỏi transaction integration test.
+3. Call service through the Spring bean/proxy.
+4. Assert status persisted via a fresh context.
+5. Make a DB operation fail mid-transaction.
+6. Assert rollback with no partial rows.
+7. Compare against calling `new Service(...)` directly.
+8. Try self-invocation and analyze the proxy boundary.
+9. Separate domain transition unit tests from transaction integration tests.
 
 ---
 
-## 48. Bài thực hành J — H2 và Testcontainers
+## 48. Exercise J — H2 and Testcontainers
 
-1. Chạy cùng mapping test trên H2.
-2. Chạy trên PostgreSQL Testcontainers.
-3. So sánh ID generation.
-4. So sánh BigDecimal precision.
-5. Kiểm FK/CHECK/UNIQUE.
-6. Thử native query đặc thù PostgreSQL.
+1. Run the same mapping test on H2.
+2. Run on PostgreSQL Testcontainers.
+3. Compare ID generation.
+4. Compare BigDecimal precision.
+5. Check FK/CHECK/UNIQUE.
+6. Try a PostgreSQL-specific native query.
 7. Test optimistic conflicts.
-8. Ghi các khác biệt.
-9. Chọn suite phù hợp target DBMS.
-10. Không suy mọi kết quả H2 portable.
+8. Document the differences.
+9. Choose the suite appropriate for the target DBMS.
+10. Do not assume all H2 results are portable.
 
 ---
 
-## 49. Bài thực hành K — Test fixture isolation
+## 49. Exercise K — Test Fixture Isolation
 
-1. Tạo Orders builder thuần Java.
-2. Tái sử dụng ở unit và integration tests.
-3. Không để domain builder tự persist.
-4. Không assert generated ID cụ thể.
-5. Không phụ thuộc SQL row order.
-6. Dùng business keys riêng cho từng test.
-7. Chạy tests song song trên isolated schemas nếu cần.
-8. Test cleanup sau transaction lỗi.
-9. Kiểm dữ liệu test không rò giữa các cases.
-
----
-
-## 50. Bài thực hành L — Chẩn đoán lỗi theo tầng
-
-Cố tình gây các lỗi:
-
-1. Bỏ kiểm quantity dương trong constructor.
-2. Đổi `@JoinColumn` thành tên sai.
-3. Bỏ cột `unit_currency` khỏi migration.
-4. Bỏ `@Transactional` ở service.
-5. Đổi `EnumType.STRING` thành `ORDINAL`.
-
-Với mỗi lỗi: test nào fail đầu tiên? Lỗi thuộc domain, ORM, schema, transaction hay API? Test nào vẫn có thể xanh giả? Có cách nào phát hiện lỗi nhanh hơn mà không thêm quá nhiều integration tests?
+1. Create a pure-Java `Orders` builder.
+2. Reuse it in unit and integration tests.
+3. Do not let the domain builder self-persist.
+4. Do not assert specific generated IDs.
+5. Do not depend on SQL row order.
+6. Use unique business keys per test.
+7. Run tests in parallel on isolated schemas if needed.
+8. Test cleanup after failed transactions.
+9. Verify test data does not leak between cases.
 
 ---
 
-## 51. Checklist trước khi merge
+## 50. Exercise L — Layer-by-Layer Fault Diagnosis
 
-| Câu hỏi | Cần xác nhận |
+Intentionally introduce these bugs:
+
+1. Remove the positive quantity check in the constructor.
+2. Change `@JoinColumn` to an incorrect name.
+3. Omit the `unit_currency` column from the migration.
+4. Remove `@Transactional` on the service.
+5. Change `EnumType.STRING` to `ORDINAL`.
+
+For each bug: which test fails first? Does the fault belong to domain, ORM, schema, transaction, or API? Which tests can still give false greens? How can the bug be detected faster without adding excessive integration tests?
+
+---
+
+## 51. Pre-Merge Checklist
+
+| Question | Required confirmation |
 |---|---|
-| Domain rule có unit tests không DB? | Có |
-| Test không dùng EntityManager chỉ để kiểm Java method? | Có |
-| Có negative/edge domain scenarios? | Có |
-| State không bị hỏng sau exception? | Có |
-| Money equality/BigDecimal chuẩn? | Có |
-| Mapping test có real provider? | Có |
-| Mapping test có DB phù hợp? | Có |
-| Round-trip có flush/clear/find? | Có |
-| Không nhầm L1 cache với persisted data? | Có |
-| Generated IDs không bị hardcode? | Có |
-| Cascade persist đã được kiểm? | Có |
-| Orphan DELETE đã được kiểm? | Có |
-| FK owning side đúng? | Có |
-| @Embedded fields round-trip đúng? | Có |
-| Enum representation được kiểm khi cần? | Có |
-| DB constraints có negative tests riêng? | Nếu quan trọng |
-| DB error root cause được kiểm? | Có |
-| Failed transaction được rollback/cleanup? | Có |
-| @Version có two-context test? | Nếu cần concurrency |
-| Transaction seed đã commit trước concurrent test? | Có |
-| JPA queries được test với multiple records? | Có |
-| H2 limitations được biết? | Có |
-| Testcontainers target DBMS được dùng khi cần? | Có |
-| Migration suite không bị ORM auto-update che lỗi? | Có |
-| Fresh-install/upgrade tests tồn tại? | Nếu DB có lịch sử |
-| Spring @DataJpaTest rollback được hiểu? | Có |
-| Service @Transactional được test qua proxy? | Khi cần |
-| Không assert SQL row order thiếu ORDER BY? | Có |
-| Lazy fetching ngoài transaction được xử lý? | Có |
-| Test suite phân tầng và chạy ổn định? | Có |
+| Do domain rules have DB-free unit tests? | Yes |
+| Do tests avoid using EntityManager merely to verify Java methods? | Yes |
+| Are negative/edge domain scenarios covered? | Yes |
+| Is state uncorrupted after exceptions? | Yes |
+| Are Money equality/BigDecimal checks accurate? | Yes |
+| Do mapping tests use a real provider? | Yes |
+| Do mapping tests use an appropriate DB? | Yes |
+| Do round-trips perform flush/clear/find? | Yes |
+| Is L1 cache not confused with persisted data? | Yes |
+| Are generated IDs not hardcoded? | Yes |
+| Is cascade persist verified? | Yes |
+| Is orphan DELETE verified? | Yes |
+| Is FK owning side correct? | Yes |
+| Do @Embedded fields round-trip accurately? | Yes |
+| Is enum representation verified when needed? | Yes |
+| Do DB constraints have separate negative tests? | If critical |
+| Is DB error root cause verified? | Yes |
+| Are failed transactions rolled back / cleaned up? | Yes |
+| Does @Version have a two-context test? | If concurrency needed |
+| Is seed data committed before concurrent tests? | Yes |
+| Are JPA queries tested with multiple records? | Yes |
+| Are H2 limitations understood? | Yes |
+| Are Testcontainers target DBMS used when needed? | Yes |
+| Is the migration suite free from ORM auto-update masking? | Yes |
+| Do fresh-install/upgrade tests exist? | If DB has history |
+| Is Spring @DataJpaTest rollback understood? | Yes |
+| Is service @Transactional tested via proxy? | When needed |
+| Do assertions avoid relying on SQL row order without ORDER BY? | Yes |
+| Is lazy fetching outside transactions handled? | Yes |
+| Is the test suite layered and stable? | Yes |
 
 ---
 
-## 52. Ngộ nhận thường gặp
+## 52. Common Misconceptions
 
-### 52.1. Có `@Entity` nên mọi test của class phải dùng DB
+### 52.1. Having `@Entity` Means Every Test of the Class Must Use a DB
 
-Sai. Domain methods vẫn là Java và nên được unit test khi phù hợp.
+False. Domain methods are still Java and should be unit tested when appropriate.
 
-### 52.2. Domain tests xanh nên mapping chắc chắn đúng
+### 52.2. Passing Domain Tests Means Mappings Are Definitely Right
 
-Sai. Annotation, FK, enum mapping, cascade và DB schema chưa được kiểm.
+False. Annotations, FKs, enum mappings, cascades, and DB schemas have not been tested.
 
-### 52.3. Mock EntityManager verify(persist) là mapping test
+### 52.3. Mocking EntityManager verify(persist) Is a Mapping Test
 
-Sai. Mock không thực thi JPA provider.
+False. Mocks do not execute the JPA provider.
 
-### 52.4. Persist rồi find trong cùng EntityManager chứng minh SQL round-trip
+### 52.4. Persisting Then Finding in the Same EntityManager Proves SQL Round-Trip
 
-Không đủ. L1 identity map có thể trả lại same managed instance.
+Insufficient. The L1 identity map can return the same managed instance.
 
-### 52.5. save luôn gửi INSERT ngay
+### 52.5. save Always Sends INSERT Immediately
 
-Không mặc nhiên. Flush/commit và ID generation strategy ảnh hưởng thời điểm SQL.
+Not by default. Flush/commit and ID generation strategy affect SQL timing.
 
-### 52.6. @Column(nullable=false) bảo đảm constructor throw
+### 52.6. @Column(nullable=false) Guarantees the Constructor Throws
 
-Không. Đây là mapping metadata, không thay domain validation.
+No. That is mapping metadata, not a substitute for domain validation.
 
-### 52.7. Giảm size của List chứng minh orphanRemoval
+### 52.7. Decreasing List Size Proves orphanRemoval
 
-Không. Cần xác minh child row DELETE sau persistence synchronization.
+No. You must verify child row DELETE after persistence synchronization.
 
-### 52.8. @Version chỉ cần assert tăng một con số trong Java
+### 52.8. @Version Only Needs Asserting an Incremented Number in Java
 
-Không. Optimistic locking đòi hai transactions cạnh tranh thật.
+No. Optimistic locking requires two competing transactions.
 
-### 52.9. H2 pass thì PostgreSQL chắc pass
+### 52.9. Passing on H2 Guarantees Passing on PostgreSQL
 
-Không. Dialect, constraints, types và locking khác nhau.
+No. Dialects, constraints, types, and locking differ.
 
-### 52.10. @DataJpaTest luôn commit
+### 52.10. @DataJpaTest Always Commits
 
-Không. Test slice thường rollback theo mặc định, cần explicit transaction tests khi muốn kiểm commit.
+No. This test slice rolls back by default, requiring explicit transaction tests when verifying commits.
 
-### 52.11. Hibernate validate kiểm mọi schema feature
+### 52.11. Hibernate validate Checks Every Schema Feature
 
-Không. Nó là guardrail có phạm vi, không thay CHECK/index/FK/data assertions.
+No. It is a scoped guardrail, not a substitute for CHECK/index/FK/data assertions.
 
-### 52.12. Mỗi domain edge case phải có thêm một test HTTP/DB giống hệt
+### 52.12. Every Domain Edge Case Needs an Identical HTTP/DB Test
 
-Không. Chia coverage theo mức rủi ro/tầng phù hợp.
+No. Partition coverage according to risk and appropriate layers.
 
-### 52.13. Catch mọi RuntimeException đủ cho negative DB test
+### 52.13. Catching Any RuntimeException Suffices for Negative DB Tests
 
-Không. Có thể xanh vì lỗi hoàn toàn khác với expected constraint.
+No. It can pass falsely due to an error completely different from the expected constraint.
 
-### 52.14. Assert ID=1 và thứ tự insertion là ổn định
+### 52.14. Asserting ID=1 and Insertion Order Is Reliable
 
-Không. Generated ID và SQL ordering thay đổi theo test isolation/provider/DB.
+No. Generated IDs and SQL ordering change across test isolation, providers, and DBs.
 
-### 52.15. Test Spring @Transactional bằng cách new service object là đủ
+### 52.15. Testing Spring @Transactional by Instantiating the Service Object Directly Suffices
 
-Không. Transaction proxy semantics phải được kiểm trên Spring-managed bean.
-
----
-
-## 53. Câu hỏi ôn tập
-
-1. Domain unit test và JPA mapping test khác nhau về mục tiêu nào?
-2. Tại sao `new PurchaseOrder` không chạy `@Column`?
-3. Khi nào entity class annotated vẫn unit test được mà không DB?
-4. Domain invariant là gì? Cho ba ví dụ.
-5. `PurchaseOrder.submit()` nên được test ở tầng nào?
-6. `@JoinColumn` nên được test ở tầng nào?
-7. Lý do cần `flush` trong JPA test?
-8. Lý do cần `clear` trước khi tìm lại entity?
-9. L1 cache có thể tạo false confidence ra sao?
-10. Vì sao `assertSame(order, em.find(...))` không chứng minh DB round-trip?
-11. `@Embedded Money` có hai loại test nào?
-12. Vì sao BigDecimal value equality là domain test?
-13. Vì sao precision/scale trong SQL là mapping/DB test?
-14. `CascadeType.ALL` cần kiểm qua database thế nào?
-15. `orphanRemoval=true` khác xóa khỏi Java List ở đâu?
-16. Phía nào sở hữu quan hệ `@OneToMany(mappedBy)` và `@ManyToOne`?
-17. Vì sao domain code có thể bảo vệ quantity nhưng DB cũng nên có CHECK?
-18. UNIQUE constraint cần kiểm trong transaction thực vì sao?
-19. Tại sao kiểm `existsByOrderCode` trước insert vẫn có race?
-20. Khi nào database có thể báo lỗi unique?
-21. Vì sao cần rollback khi một SQL statement đã fail?
-22. `EnumType.STRING` được kiểm thế nào?
-23. Vì sao unit test chuyển enum không đủ?
-24. `@Version` có tác dụng gì với concurrent writes?
-25. Vì sao cần hai EntityManagers để test optimistic conflict?
-26. Dữ liệu seed chưa commit gây vấn đề gì?
-27. Mockito repository phù hợp với loại test nào?
-28. Vì sao mock repository không xác nhận JPQL?
-29. `@DataJpaTest` làm gì và giới hạn nào?
-30. Datasource replacement ảnh hưởng Testcontainers ra sao?
-31. H2 khác PostgreSQL ở những điểm có liên quan?
-32. ORM create-drop test khác migration-aligned integration thế nào?
-33. Hibernate update có thể che migration bug ra sao?
-34. Fresh-install migrations khác upgrade-path migrations test thế nào?
-35. Vì sao SQL order phải được xác định rõ khi assert?
-36. Có nên hard-code generated ID không?
-37. Khi nào cần LAZY/fetch tests?
-38. Khi nào test rollback cần context mới?
-39. JPA entity và domain model có buộc phải là cùng một class?
-40. Với một project mới, bạn sẽ chọn tối thiểu những domain unit và JPA mapping tests nào cho PurchaseOrder?
+No. Transaction proxy semantics must be tested on a Spring-managed bean.
 
 ---
 
-## 54. Tổng kết ngắn gọn
+## 53. Review Questions
 
-| Vấn đề | Kiểm thử phù hợp |
+1. How do domain unit tests and JPA mapping tests differ in objective?
+2. Why does `new PurchaseOrder` not execute `@Column`?
+3. When can an annotated entity class still be unit tested without a DB?
+4. What is a domain invariant? Give three examples.
+5. At which layer should `PurchaseOrder.submit()` be tested?
+6. At which layer should `@JoinColumn` be tested?
+7. Why is `flush` needed in a JPA test?
+8. Why is `clear` needed before finding the entity again?
+9. How can the L1 cache create false confidence?
+10. Why does `assertSame(order, em.find(...))` not prove a DB round-trip?
+11. What two types of tests apply to `@Embedded Money`?
+12. Why is BigDecimal value equality a domain test?
+13. Why are SQL precision/scale a mapping/DB test?
+14. How should `CascadeType.ALL` be verified via the database?
+15. How does `orphanRemoval=true` differ from removing from a Java List?
+16. Which side owns an `@OneToMany(mappedBy)` and `@ManyToOne` relationship?
+17. Why should the DB also enforce CHECK even when domain code guards quantity?
+18. Why must UNIQUE constraints be tested inside real transactions?
+19. Why does checking `existsByOrderCode` before insert still have a race condition?
+20. When might the database report a unique error?
+21. Why is rollback required once a SQL statement fails?
+22. How is `EnumType.STRING` verified?
+23. Why are unit tests on enum transitions insufficient?
+24. What effect does `@Version` have on concurrent writes?
+25. Why are two EntityManagers needed to test optimistic conflicts?
+26. What problem arises from uncommitted seed data?
+27. What type of test is a Mockito repository appropriate for?
+28. Why does mocking a repository not validate JPQL?
+29. What does `@DataJpaTest` do and what are its limitations?
+30. How does datasource replacement affect Testcontainers?
+31. In what relevant ways does H2 differ from PostgreSQL?
+32. How do ORM `create-drop` tests differ from migration-aligned integration tests?
+33. How can Hibernate `update` mask a migration bug?
+34. How do fresh-install migration tests differ from upgrade-path migration tests?
+35. Why must SQL ordering be explicitly defined when asserting?
+36. Should generated IDs be hardcoded?
+37. When are LAZY/fetch tests needed?
+38. When do rollback tests need a new context?
+39. Must a JPA entity and a domain model be the same class?
+40. For a new project, what minimal domain unit and JPA mapping tests would you pick for `PurchaseOrder`?
+
+---
+
+## 54. Brief Summary
+
+| Concern | Appropriate testing |
 |---|---|
-| Quy tắc và trạng thái miền | JUnit thuần Java |
-| Hành vi value object | Unit test không DB |
-| Service phối hợp dependencies | Unit/fake hoặc service integration |
-| Ánh xạ bảng/cột/relationship | JPA provider integration |
-| Generated ID, cascade, orphanRemoval | JPA integration với flush/clear |
+| Domain rules and states | Plain Java JUnit |
+| Value object behavior | DB-free unit tests |
+| Service coordinating dependencies | Unit/fake or service integration |
+| Table/column/relationship mappings | JPA provider integration |
+| Generated ID, cascade, orphanRemoval | JPA integration with flush/clear |
 | Enum/embedded value round-trip | JPA integration |
 | NOT NULL, FK, UNIQUE, CHECK | Target DB integration |
 | Optimistic locking, rollback | Multiple transactions/contexts |
-| Schema create và upgrade | Migration integration |
+| Schema creation and upgrades | Migration integration |
 | HTTP/security/serialization | API/E2E |
 
-### Quy tắc quyết định
+### Decision Rule
 
 ```text
-             CẦN KIỂM CHỨNG MỘT HÀNH VI
+             NEED TO VERIFY A BEHAVIOR
                            |
                            v
-                Có thể chứng minh bằng
-                  Java objects thuần?
+               Can it be proven using
+                 plain Java objects?
                     /           \
-                  CÓ            KHÔNG
-                   |               |
-                   v               v
-             DOMAIN UNIT     Phụ thuộc JPA/SQL?
-                 TEST            /       \
-                               CÓ       KHÔNG
-                                |         |
-                                v         v
-                         JPA INTEGRATION Service/API/
-                                |         External tests
-                                v
-                       Cần DB constraint,
-                      locking hoặc migration?
-                            /        \
-                          CÓ         KHÔNG
-                           |           |
-                           v           v
-                      DB/TRANSACTION  JPA round-trip
-                       INTEGRATION    flush/clear/find
-                           |           |
-                           +-----+-----+
-                                 |
-                                 v
-                         Assert persistent
-                       contract đúng tầng
+                  YES           NO
+                   |             |
+                   v             v
+             DOMAIN UNIT   Depends on JPA/SQL?
+                 TEST          /         \
+                             YES         NO
+                              |           |
+                              v           v
+                       JPA INTEGRATION  Service/API/
+                              |         External tests
+                              v
+                     Needs DB constraint,
+                     locking, or migration?
+                           /        \
+                         YES        NO
+                          |          |
+                          v          v
+                     DB/TRANSACTION  JPA round-trip
+                      INTEGRATION    flush/clear/find
+                          |          |
+                          +----+-----+
+                               |
+                               v
+                       Assert persistent
+                     contract at right layer
 ```
 
-**Ghi nhớ:** Kiểm thử quy tắc miền chứng minh **đúng nghiệp vụ** bằng việc gọi Java methods trên object state; kiểm thử ánh xạ JPA chứng minh **đúng persistence contract** khi provider thực hiện SQL, lifecycle, transaction và hydration trên database. `@Entity` không bắt mọi behavior phải test qua DB, nhưng Mockito/Java constructor cũng không thể chứng minh `@JoinColumn` hay `orphanRemoval` đúng. Một bộ test tốt kết hợp unit tests nhanh cho edge cases với integration tests có chủ đích cho mapping, constraints và concurrency — mỗi tầng cung cấp bằng chứng mà tầng kia không thể thay thế.
-
+**Takeaway:** Domain rule testing proves **business correctness** by calling Java methods on object state; JPA mapping testing proves **persistence contract correctness** when the provider executes SQL, lifecycle, transactions, and hydration against the database. Having `@Entity` does not force every behavior to be tested through a DB, nor can Mockito or Java constructors prove `@JoinColumn` or `orphanRemoval` work. A strong test suite pairs fast unit tests for edge cases with purposeful integration tests for mappings, constraints, and concurrency—each layer supplying evidence the other cannot replace.

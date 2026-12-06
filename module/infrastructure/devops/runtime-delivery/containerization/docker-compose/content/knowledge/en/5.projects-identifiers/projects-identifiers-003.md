@@ -1,22 +1,22 @@
-# Phân biệt thư mục làm việc, project directory và vị trí tệp Compose
+# Distinguishing working directory, project directory, and Compose file location
 
-Khi chạy Docker Compose, ba đường dẫn có thể **trùng nhau nhưng không bắt buộc trùng nhau**: **thư mục làm việc hiện tại** của terminal, **project directory** mà Compose sử dụng và **vị trí vật lý của tệp cấu hình Compose**. Nhầm lẫn các đường dẫn này là nguyên nhân phổ biến khiến Compose không tìm thấy `compose.yaml`, gắn nhầm thư mục dữ liệu, đọc nhầm `.env` hoặc tạo tài nguyên dưới tên project ngoài dự kiến.
+When running Docker Compose, three paths may **coincide, though they are not required to**: the terminal's **current working directory**, the **project directory** used by Compose, and the **physical location of the Compose configuration file**. Confusing these paths is a common reason Compose fails to find `compose.yaml`, mounts the wrong data directory, reads the wrong `.env`, or creates resources under an unexpected project name.
 
-Bài học thuộc chương **Project và định danh** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ phân biệt rõ ba khái niệm bằng đường dẫn cụ thể, hiểu vai trò của `-f` và `--project-directory`, rồi thực hành kiểm tra đường dẫn đã được Compose xử lý trước khi dựng một stack phát triển hoặc kiểm thử tích hợp.
+This lesson belongs to the **Projects and Identifiers** chapter of the **DEVOPS_DOCKER_COMPOSE** module. We will clearly distinguish the three concepts using concrete paths, understand the roles of `-f` and `--project-directory`, and practice verifying Compose-resolved paths before bringing up a development or integration-test stack.
 
-## 1. Ba khái niệm, ba câu hỏi khác nhau
+## 1. Three concepts, three different questions
 
-| Khái niệm | Câu hỏi cần trả lời | Cách xác định |
+| Concept | Question to answer | How to determine |
 | --- | --- | --- |
-| **Thư mục làm việc hiện tại** (*current working directory*, CWD/PWD) | “Terminal đang đứng ở đâu khi gọi lệnh?” | Lệnh `pwd` trên Linux/macOS hoặc `Get-Location` trong PowerShell; thay đổi bằng `cd` |
-| **Vị trí tệp Compose** (*Compose file path*) | “Tệp YAML nào được Compose đọc và tệp ấy nằm ở đâu?” | Tệp được tự tìm hoặc được chỉ định bằng `-f` / `COMPOSE_FILE`; có thể có nhiều tệp |
-| **Project directory** | “Compose dùng thư mục gốc nào làm cơ sở xử lý đường dẫn tương đối của project?” | Mặc định thường là thư mục chứa **tệp Compose đầu tiên**; có thể thay bằng `--project-directory` |
+| **Current working directory** (CWD/PWD) | "Where is the terminal located when invoking the command?" | `pwd` on Linux/macOS or `Get-Location` in PowerShell; changed with `cd` |
+| **Compose file path** | "Which YAML file does Compose read, and where is it located?" | Auto-discovered or specified via `-f` / `COMPOSE_FILE`; there may be multiple files |
+| **Project directory** | "Which root directory does Compose use as the base for resolving project relative paths?" | Defaults typically to the directory containing the **first Compose file**; can be changed with `--project-directory` |
 
-Đây là ba khái niệm độc lập về **vai trò**, dù trong trường hợp đơn giản chúng có cùng đường dẫn.
+These are three independent concepts by **role**, even though in simple cases they share the same path.
 
-Đừng nhầm **project directory** với **tên project**. Project directory là một **đường dẫn**; tên project là một **định danh** dùng để nhóm container, network, volume và các tài nguyên khác do Compose quản lý. Tên project có thể được đặt bằng `-p`, `COMPOSE_PROJECT_NAME` hoặc `name:` trong tệp; nó không nhất thiết giống tên thư mục.
+Do not confuse the **project directory** with the **project name**. The project directory is a **path**; the project name is an **identifier** used to group containers, networks, volumes, and other Compose-managed resources. The project name can be set using `-p`, `COMPOSE_PROJECT_NAME`, or `name:` in the file; it does not have to match the directory name.
 
-Một khái niệm dễ bị nhầm thêm là `working_dir:` **bên trong service**:
+Another concept easily confused is `working_dir:` **inside a service**:
 
 ```yaml
 services:
@@ -25,11 +25,11 @@ services:
     working_dir: /app
 ```
 
-`working_dir: /app` ở đây là thư mục làm việc **của tiến trình trong container**. Nó không thay đổi thư mục hiện tại của terminal, vị trí `compose.yaml` hay project directory của Compose. Image trong ví dụ chỉ mang tính minh họa cấu trúc, không dùng làm bài thực hành chạy thật.
+Here, `working_dir: /app` is the working directory **of the process inside the container**. It does not change the terminal's current directory, the location of `compose.yaml`, or Compose's project directory. The image in this example only illustrates structure and is not intended as a runnable lab.
 
-## 2. Trường hợp đơn giản: cả ba cùng một nơi
+## 2. Simple case: all three in the same place
 
-Giả sử ta có:
+Suppose we have:
 
 ```text
 /workspace/demo/
@@ -38,7 +38,7 @@ Giả sử ta có:
     └── index.html
 ```
 
-Đứng trong `/workspace/demo` rồi chạy:
+Standing in `/workspace/demo` and running:
 
 ```bash
 cd /workspace/demo
@@ -46,21 +46,21 @@ docker compose config
 docker compose up -d
 ```
 
-Trong ví dụ này:
+In this example:
 
-- **Thư mục làm việc:** `/workspace/demo`.
-- **Tệp Compose được tìm thấy:** `/workspace/demo/compose.yaml`.
-- **Project directory mặc định:** `/workspace/demo`.
+- **Working directory:** `/workspace/demo`.
+- **Discovered Compose file:** `/workspace/demo/compose.yaml`.
+- **Default project directory:** `/workspace/demo`.
 
-Nếu tệp Compose có mount `./site:/usr/share/nginx/html:ro`, thư mục host tương ứng là `/workspace/demo/site`.
+If the Compose file has a mount `./site:/usr/share/nginx/html:ro`, the corresponding host directory is `/workspace/demo/site`.
 
-Đây là lý do người mới thường không thấy sự khác biệt: khi luôn đứng cạnh tệp `compose.yaml`, tất cả đường dẫn trùng nhau. Nhưng chạy lệnh từ một thư mục khác sẽ làm lộ ra quy tắc Compose đang áp dụng.
+This is why beginners often do not notice the difference: when always standing right next to `compose.yaml`, all paths coincide. Running the command from a different directory exposes the rules Compose applies.
 
-### Compose tìm tệp cấu hình thế nào khi không có `-f`?
+### How does Compose find configuration files when `-f` is omitted?
 
-Với lệnh như `docker compose config` hoặc `docker compose up`, khi không cung cấp `-f` hay nguồn tệp Compose khác, Compose thường tìm tệp có tên mặc định (ưu tiên `compose.yaml` hoặc `compose.yml`; các tên cũ như `docker-compose.yml` cũng được hỗ trợ) từ thư mục làm việc và đi lên các thư mục cha.
+For commands like `docker compose config` or `docker compose up`, when `-f` or another Compose file source is not provided, Compose typically searches for a file with a default name (preferring `compose.yaml` or `compose.yml`; legacy names like `docker-compose.yml` are also supported) starting from the working directory and walking up parent directories.
 
-Ví dụ:
+Example:
 
 ```text
 /workspace/
@@ -70,13 +70,13 @@ Ví dụ:
         └── web/
 ```
 
-Nếu terminal đang ở `/workspace/demo/src/web`, Compose có thể tìm được `/workspace/demo/compose.yaml` ở thư mục cha. Tuy nhiên, **không nên dựa vào việc tự tìm này khi viết script CI**, vì thay thư mục chạy hoặc có thêm một tệp Compose ở thư mục gần hơn có thể đổi cấu hình được chọn.
+If the terminal is in `/workspace/demo/src/web`, Compose can find `/workspace/demo/compose.yaml` in the parent directory. However, **do not rely on this auto-discovery when writing CI scripts**, because changing the execution directory or having another Compose file in a closer directory can alter which configuration gets selected.
 
-Các ví dụ lệnh tiếp theo dùng cấu trúc đường dẫn POSIX của Linux/macOS để dễ theo dõi. Trên Windows, thay bằng đường dẫn tương ứng trên ổ đĩa; quy tắc phân biệt ba khái niệm vẫn áp dụng.
+The following command examples use Linux/macOS POSIX path structures for readability. On Windows, substitute the corresponding drive paths; the rules distinguishing the three concepts still apply.
 
-## 3. Khi tệp Compose nằm trong thư mục khác
+## 3. When the Compose file is in another directory
 
-Xét cấu trúc:
+Consider this layout:
 
 ```text
 /lab/
@@ -87,7 +87,7 @@ Xét cấu trúc:
         └── compose.yaml
 ```
 
-Nội dung `/lab/shop/ops/compose.yaml`:
+Contents of `/lab/shop/ops/compose.yaml`:
 
 ```yaml
 name: shop-demo
@@ -101,31 +101,31 @@ services:
       - ./site:/usr/share/nginx/html:ro
 ```
 
-Mục tiêu của chúng ta là Nginx phục vụ nội dung của thư mục **`/lab/shop/site`**. Nhưng hãy thử phân tích điều gì xảy ra khi chạy từ `/lab` với `-f`.
+Our goal is for Nginx to serve the contents of **`/lab/shop/site`**. Let us analyze what happens when running from `/lab` with `-f`.
 
-### Trường hợp A: chỉ dùng `-f`
+### Case A: using `-f` only
 
 ```bash
 cd /lab
 docker compose -f ./shop/ops/compose.yaml config
 ```
 
-Ba đường dẫn lúc này:
+The three paths at this point:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
-| Thư mục làm việc hiện tại | `/lab` |
-| Vị trí tệp Compose | `/lab/shop/ops/compose.yaml` |
-| Project directory mặc định | `/lab/shop/ops` |
-| Đường dẫn `./site` trong khai báo mount | **`/lab/shop/ops/site`** |
+| Current working directory | `/lab` |
+| Compose file location | `/lab/shop/ops/compose.yaml` |
+| Default project directory | `/lab/shop/ops` |
+| Path `./site` in mount declaration | **`/lab/shop/ops/site`** |
 
-**Điểm bất ngờ:** đường dẫn `-f ./shop/ops/compose.yaml` được xác định từ nơi gọi lệnh `/lab`, nhưng `./site` **bên trong tệp Compose** không tự động được xác định từ `/lab`. Trong trường hợp thông thường, nó dựa trên project directory, tức thư mục chứa tệp Compose đầu tiên.
+**The surprise:** the CLI path `-f ./shop/ops/compose.yaml` is resolved from where the command is called (`/lab`), but `./site` **inside the Compose file** is not automatically resolved from `/lab`. In the standard case, it is resolved relative to the project directory, which is the directory containing the first Compose file.
 
-Nếu thư mục `/lab/shop/ops/site` không tồn tại, dạng bind mount ngắn `./site:/...` có thể khiến Docker/Compose tạo thư mục host rỗng trong một số tình huống triển khai. Khi đó Nginx không thấy `index.html` như mong muốn. Vì vậy **kiểm tra bằng `docker compose config` trước `up`** là bước rất hữu ích.
+If `/lab/shop/ops/site` does not exist, the short bind mount syntax `./site:/...` can cause Docker/Compose to create an empty host directory in some deployment situations. Then Nginx will not see `index.html` as intended. Therefore, **checking with `docker compose config` before `up`** is a very helpful step.
 
-### Trường hợp B: chỉ định project directory tường minh
+### Case B: explicitly specifying the project directory
 
-Vẫn đứng ở `/lab`, chạy:
+Still standing in `/lab`, run:
 
 ```bash
 docker compose \
@@ -134,18 +134,18 @@ docker compose \
   config
 ```
 
-Bây giờ:
+Now:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
-| Thư mục làm việc hiện tại | `/lab` |
-| Vị trí tệp Compose | `/lab/shop/ops/compose.yaml` |
-| Project directory được chỉ định | **`/lab/shop`** |
-| Đường dẫn `./site` trong khai báo mount | **`/lab/shop/site`** |
+| Current working directory | `/lab` |
+| Compose file location | `/lab/shop/ops/compose.yaml` |
+| Specified project directory | **`/lab/shop`** |
+| Path `./site` in mount declaration | **`/lab/shop/site`** |
 
-`--project-directory ./shop` đổi thư mục gốc mà Compose dùng cho đường dẫn tương đối của project trong cấu hình. Nó **không di chuyển tệp `compose.yaml`**, **không tự chạy `cd`** trong terminal và cũng **không đổi nội dung tệp**.
+`--project-directory ./shop` changes the root directory Compose uses for relative project paths in the configuration. It **does not move `compose.yaml`**, **does not run `cd`** in the terminal, and **does not alter file contents**.
 
-Sau khi xác minh mount đã trỏ đúng `/lab/shop/site` và port `8080` còn trống, có thể triển khai:
+After verifying the mount points to `/lab/shop/site` and port `8080` is free, you can deploy:
 
 ```bash
 docker compose \
@@ -159,9 +159,9 @@ docker compose \
   ps
 ```
 
-Mở `http://localhost:8080` trên máy chạy Docker. Trang `index.html` trong `/lab/shop/site` sẽ được Nginx phục vụ qua bind mount. Nếu image chưa có sẵn, lệnh `up` có thể tải image về trước.
+Open `http://localhost:8080` on the machine running Docker. The `index.html` page in `/lab/shop/site` will be served by Nginx via the bind mount. If the image is not yet available locally, `up` may pull it first.
 
-Để dọn đúng project, dùng **cùng các lựa chọn đường dẫn**:
+To clean up the right project, use the **same path options**:
 
 ```bash
 docker compose \
@@ -170,25 +170,25 @@ docker compose \
   down
 ```
 
-Dùng cùng tham số ở lệnh `up`, `ps`, `logs` và `down` giảm khả năng thao tác nhầm project hoặc dùng nhầm cấu hình.
+Using the same parameters across `up`, `ps`, `logs`, and `down` reduces the chance of acting on the wrong project or configuration.
 
-> **Lưu ý cú pháp shell:** Ký tự `\` để nối dòng trong các khối Bash ở trên phù hợp với Linux/macOS; trong PowerShell nên viết lệnh trên **một dòng** hoặc dùng cú pháp nối dòng tương ứng. Các cờ Compose và ý nghĩa đường dẫn không thay đổi.
+> **Shell syntax note:** The `\` character for line continuation in the Bash blocks above is suited for Linux/macOS; in PowerShell, write the command on **one line** or use the corresponding line-continuation syntax. The Compose flags and path semantics remain unchanged.
 
-## 4. Các quy tắc đường dẫn cần nắm
+## 4. Path rules to master
 
-Ta phải phân biệt **đường dẫn được gõ trên dòng lệnh** và **đường dẫn xuất hiện trong tệp Compose**.
+We must distinguish **paths typed on the command line** from **paths appearing inside the Compose file**.
 
-| Vị trí của đường dẫn | Ví dụ | Cơ sở xử lý trong cách dùng thông thường |
+| Path location | Example | Resolution base in standard usage |
 | --- | --- | --- |
-| Đối số `-f` trên CLI | `-f ./shop/ops/compose.yaml` | Từ **thư mục làm việc của shell** |
-| Đối số `--project-directory` | `--project-directory ./shop` | Từ **thư mục làm việc của shell** |
-| Bind mount tương đối trong service | `./site:/usr/share/nginx/html:ro` | Từ **project directory** của Compose |
-| `build.context` | `build: ./api` | Từ **project directory** trong cấu hình thường dùng |
-| `env_file` trong service | `env_file: ./config/web.env` | Từ **thư mục gốc áp dụng cho tệp Compose**, thường là project directory |
-| `build.dockerfile` | `dockerfile: Dockerfile.dev` | Thông thường tính **tương đối so với build context**, không trực tiếp từ thư mục shell |
-| Đường dẫn tuyệt đối | `/srv/app/site` | Dùng đúng vị trí tuyệt đối đã ghi, không phụ thuộc thư mục gốc tương đối |
+| `-f` argument on CLI | `-f ./shop/ops/compose.yaml` | From the **shell's working directory** |
+| `--project-directory` argument | `--project-directory ./shop` | From the **shell's working directory** |
+| Relative bind mount in service | `./site:/usr/share/nginx/html:ro` | From Compose's **project directory** |
+| `build.context` | `build: ./api` | From the **project directory** in standard configurations |
+| `env_file` in service | `env_file: ./config/web.env` | From the **root directory applied to the Compose file**, usually the project directory |
+| `build.dockerfile` | `dockerfile: Dockerfile.dev` | Normally resolved **relative to the build context**, not directly from the shell directory |
+| Absolute path | `/srv/app/site` | Uses the exact absolute location written, independent of relative root directories |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```yaml
 services:
@@ -202,24 +202,24 @@ services:
       - ./uploads:/app/uploads
 ```
 
-Nếu project directory là `/lab/shop`:
+If the project directory is `/lab/shop`:
 
 - Build context: `/lab/shop/api`.
 - Dockerfile: `/lab/shop/api/Dockerfile.dev`.
-- File môi trường của service: `/lab/shop/config/api.env`.
-- Bind mount trên host: `/lab/shop/uploads`.
+- Service environment file: `/lab/shop/config/api.env`.
+- Host bind mount: `/lab/shop/uploads`.
 
-Tuy vậy, **đường dẫn bắt đầu bằng `./` chưa chắc luôn là đường dẫn của host**. Ví dụ `target: /app/uploads` là vị trí trong container; phần nguồn `./uploads` mới là đường dẫn host. Với named volume như `dbdata:/var/lib/postgresql/data`, `dbdata` là **tên volume**, không phải thư mục `./dbdata` trên host.
+However, **a path starting with `./` is not always a host path**, and vice versa. For example, `target: /app/uploads` is a location inside the container; only the source `./uploads` is the host path. With a named volume such as `dbdata:/var/lib/postgresql/data`, `dbdata` is a **volume name**, not a `./dbdata` directory on the host.
 
-### Làm thế nào biết đường dẫn cuối cùng đã được tính đúng?
+### How can you tell whether the final path was resolved correctly?
 
-Lệnh hữu ích nhất là:
+The most useful command is:
 
 ```bash
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop config
 ```
 
-Phần cấu hình chuẩn hóa thường thể hiện bind mount gần giống:
+The normalized configuration section typically displays the bind mount something like:
 
 ```yaml
 services:
@@ -231,13 +231,13 @@ services:
         read_only: true
 ```
 
-Đây là **đoạn trích minh họa**; Compose có thể thêm trường khác và cách hiển thị thay đổi theo phiên bản. Điều cần đối chiếu là `source` đã trỏ đến **`/lab/shop/site`**, không phải `/lab/shop/ops/site`.
+This is an **illustrative snippet**; Compose may add other fields and output formatting varies by version. What to verify is that `source` points to **`/lab/shop/site`**, not `/lab/shop/ops/site`.
 
-Lệnh `docker compose config --quiet` thích hợp để kiểm tra cấu trúc và một số giá trị khai báo; khi cần điều tra đường dẫn, hãy dùng **`config` không có `--quiet`** để xem kết quả chuẩn hóa.
+`docker compose config --quiet` is suitable for validating structure and certain declared values; when investigating paths, run **`config` without `--quiet`** to view the normalized result.
 
-## 5. Nhiều tệp `-f`: vị trí của tệp bổ sung chưa chắc là gốc đường dẫn
+## 5. Multiple `-f` files: an override file's location is not necessarily the path base
 
-Compose hỗ trợ ghép tệp cấu hình, ví dụ một tệp nền và một tệp dành riêng cho phát triển:
+Compose supports merging configuration files, such as a base file and a development-specific file:
 
 ```text
 /lab/
@@ -250,7 +250,7 @@ Compose hỗ trợ ghép tệp cấu hình, ví dụ một tệp nền và một
         └── dev.yaml
 ```
 
-Chạy từ `/lab`:
+Running from `/lab`:
 
 ```bash
 docker compose \
@@ -260,20 +260,20 @@ docker compose \
   config
 ```
 
-Ở đây:
+Here:
 
-1. Cả hai đường dẫn được truyền cho `-f` đều được xác định từ **CWD `/lab`**.
-2. Compose đọc và ghép các khai báo theo thứ tự: tệp sau có thể bổ sung hoặc ghi đè những phần tương ứng theo quy tắc merge.
-3. Với kiểu ghép nhiều tệp bằng `-f`, **đường dẫn tương đối trong các tệp** dùng chung một gốc. Mặc định đó là thư mục của **tệp `-f` đầu tiên**; khi đặt `--project-directory`, dùng gốc đã chỉ định.
-4. Không tự suy đoán rằng `./site` trong `overrides/dev.yaml` luôn được tính từ `/lab/shop/overrides`.
+1. Both paths passed to `-f` are resolved from **CWD `/lab`**.
+2. Compose reads and merges declarations in order: later files can add to or override corresponding sections according to merge rules.
+3. When merging multiple files via `-f`, **relative paths across files** share a single base. By default, that is the directory of the **first `-f` file**; when `--project-directory` is set, the specified root is used.
+4. Do not assume `./site` inside `overrides/dev.yaml` is always resolved from `/lab/shop/overrides`.
 
-Quy tắc này giúp hai tệp cùng tham chiếu nhất quán đến một thư mục trong project. Nó cũng lý giải vì sao thay đổi **thứ tự `-f`** có thể ảnh hưởng đến cả kết quả merge lẫn cách xử lý đường dẫn nếu không đặt project directory tường minh.
+This rule allows both files to consistently reference the same project directory. It also explains why changing the **order of `-f`** can affect both the merge result and path resolution if the project directory is not explicitly set.
 
-**Phạm vi:** Đây là quy tắc ghép tệp qua nhiều đối số `-f`. Những tính năng nâng cao như `include` có cơ chế ngữ cảnh đường dẫn riêng; khi sử dụng chúng cần đọc và kiểm tra theo đúng tính năng.
+**Scope:** This is the rule for merging files via multiple `-f` arguments. Advanced features like `include` have their own path context mechanisms; when using them, read and verify according to that specific feature.
 
-## 6. Thư mục `.env` dễ bị nhầm với project directory
+## 6. The `.env` directory is easily confused with the project directory
 
-Trong thực tế, cùng một cấu hình thường có biểu thức nội suy:
+In practice, the same configuration often contains interpolation expressions:
 
 ```yaml
 services:
@@ -283,19 +283,19 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
 ```
 
-Tệp `.env` có thể chứa:
+A `.env` file might contain:
 
 ```dotenv
 WEB_PORT=8081
 ```
 
-**Đừng mặc định `.env` luôn nằm cùng tệp Compose hoặc luôn nằm ở project directory.** Khi không dùng `--env-file`, cách Compose tìm các nguồn `.env` có liên quan đến **thư mục làm việc hiện tại (PWD)** và có thể có thêm `.env` tại **project directory** với độ ưu tiên thấp hơn, tùy cách chọn cấu hình. Biến môi trường đã có ở shell cũng tham gia quy tắc ưu tiên nội suy.
+**Do not assume `.env` is always next to the Compose file or always in the project directory.** When `--env-file` is not used, how Compose locates `.env` sources relates to the **current working directory (PWD)** and may also include `.env` in the **project directory** at lower priority, depending on how configuration is selected. Existing shell environment variables also participate in interpolation precedence rules.
 
-Trong ví dụ đường dẫn trước, ta có thể ở `/lab`, đọc tệp Compose tại `/lab/shop/ops/compose.yaml` và đặt project directory `/lab/shop`. Ba vị trí đã khác nhau; nếu dự đoán giá trị `WEB_PORT` chỉ dựa vào việc nhìn `.env` cạnh tệp Compose thì rất dễ sai.
+In the previous path example, we might stand in `/lab`, read the Compose file at `/lab/shop/ops/compose.yaml`, and set project directory `/lab/shop`. All three locations are different; predicting `WEB_PORT` solely by looking at `.env` next to the Compose file is very error-prone.
 
-### Cách làm rõ nguồn biến khi chạy script
+### How to make the variable source explicit in scripts
 
-Có thể chỉ định tệp biến tường minh:
+You can specify the variable file explicitly:
 
 ```bash
 docker compose \
@@ -305,7 +305,7 @@ docker compose \
   config
 ```
 
-Đường dẫn `./shop/config/dev.env` được truyền ở CLI trong ví dụ này tính từ **CWD `/lab`**. Cần tạo tệp đó với giá trị cần thiết trước khi chạy. `--env-file` là cách chủ động chọn nguồn nội suy, giúp tránh phụ thuộc vào việc bạn đang đứng ở thư mục nào. Có thể kiểm tra các giá trị nội suy Compose nhận được bằng:
+The `./shop/config/dev.env` path passed on the CLI in this example is resolved from **CWD `/lab`**. That file must be created with the required values before running. `--env-file` actively selects the interpolation source, avoiding dependence on which directory you happen to stand in. You can inspect the interpolated values Compose receives with:
 
 ```bash
 docker compose \
@@ -315,34 +315,34 @@ docker compose \
   config --environment
 ```
 
-**Hai cơ chế khác nhau:**
+**Different mechanisms:**
 
-| Cơ chế | Sử dụng để làm gì? | Cần chú ý |
+| Mechanism | What is it used for? | What to watch out for |
 | --- | --- | --- |
-| `.env` / `--env-file` | Cung cấp giá trị để Compose nội suy biểu thức `${VAR}` trong YAML | Không mặc nhiên truyền mọi biến sang tiến trình trong container |
-| `env_file:` bên trong service | Nạp một hoặc nhiều file biến môi trường cho container của **service đó** | Đường dẫn tính theo ngữ cảnh cấu hình Compose, không theo vị trí tùy ý của terminal |
-| `environment:` bên trong service | Truyền biến đã được chỉ định vào môi trường container | Biến phải được phần mềm trong container sử dụng mới phát huy tác dụng |
+| `.env` / `--env-file` | Supplies values for Compose to interpolate `${VAR}` expressions in YAML | Does not automatically pass every variable to processes inside containers |
+| `env_file:` inside a service | Loads one or more environment variable files for **that service's** containers | Paths are resolved in the Compose configuration context, not from arbitrary terminal locations |
+| `environment:` inside a service | Passes specified variables into the container environment | The variable must actually be consumed by software inside the container to take effect |
 
-**Bảo mật:** Tệp môi trường không phải kho lưu trữ secrets an toàn. Không đưa mật khẩu, khóa API thật vào Git; `docker compose config` và `config --environment` có thể hiển thị giá trị đã nội suy. Trong stack thực tế, cần cơ chế quản lý secrets phù hợp thay vì phụ thuộc vào cách tìm `.env`.
+**Security:** Environment files are not secure secrets stores. Do not commit real passwords or API keys to Git; `docker compose config` and `config --environment` can display interpolated values. In real stacks, use proper secrets management rather than relying on `.env` lookup behavior.
 
-## 7. Project directory và tên project: liên quan nhưng không đồng nhất
+## 7. Project directory and project name: related but not identical
 
-Với cấu hình **không** có khóa `name:` và không chỉ định tên project tường minh, Compose thường suy tên project từ **tên thư mục project directory**. Do đó:
+For configurations **without** a `name:` key and without an explicit project name, Compose usually derives the project name from the **project directory's folder name**. Therefore:
 
-- Nếu project directory mặc định là `/lab/shop/ops`, tên project có thể là `ops`.
-- Nếu dùng `--project-directory ./shop` từ `/lab`, tên project mặc định có thể là `shop`.
+- If the default project directory is `/lab/shop/ops`, the project name may be `ops`.
+- If `--project-directory ./shop` is used from `/lab`, the default project name may be `shop`.
 
-Điều này ảnh hưởng đến tên các tài nguyên Compose tự tạo, ví dụ container dạng `shop-web-1` hoặc network `shop_default`. Nó không có nghĩa thư mục tự biến thành một container hay thư mục đó phải có tệp `compose.yaml` nằm ngay tại gốc.
+This affects the names of Compose-created resources, such as containers like `shop-web-1` or network `shop_default`. It does not mean the directory itself turns into a container or that `compose.yaml` must sit at its root.
 
-Thứ tự ưu tiên chọn **tên project** trong cách dùng Compose hiện đại, từ cao xuống thấp:
+Precedence order for selecting the **project name** in modern Compose usage, from highest to lowest:
 
-1. `-p ten-project` trên lệnh `docker compose`.
-2. Biến môi trường `COMPOSE_PROJECT_NAME`.
-3. Khóa cấp cao nhất `name:` trong cấu hình Compose (nếu nhiều tệp, giá trị có hiệu lực sau khi ghép).
-4. Tên cơ sở của project directory theo cách Compose xác định.
-5. Một số trường hợp không có tệp cấu hình được chỉ định, tên cơ sở của thư mục làm việc hiện tại.
+1. `-p project-name` on the `docker compose` command.
+2. `COMPOSE_PROJECT_NAME` environment variable.
+3. Top-level `name:` key in the Compose configuration (if multiple files, the effective value after merging).
+4. Base name of the project directory as determined by Compose.
+5. In some cases where no configuration file is specified, the base name of the current working directory.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose \
@@ -352,31 +352,31 @@ docker compose \
   config
 ```
 
-`-p shop-test` đặt tên **project**, còn `--project-directory ./shop` đặt **gốc đường dẫn**. Dùng `-p` **không di chuyển** bind mount hay build context. Ngược lại, đổi project directory **có thể thay đổi** tên project mặc định nếu không đặt `-p`/`COMPOSE_PROJECT_NAME`/`name:`.
+`-p shop-test` sets the **project name**, while `--project-directory ./shop` sets the **path root**. Using `-p` **does not move** bind mounts or build contexts. Conversely, changing the project directory **can change** the default project name if `-p`/`COMPOSE_PROJECT_NAME`/`name:` is not set.
 
-Trong tệp thực hành ở mục 3 đã có `name: shop-demo`, nên tên project vẫn là `shop-demo` dù thay project directory, trừ khi một cách đặt tên có độ ưu tiên cao hơn ghi đè nó.
+In the Section 3 lab file, `name: shop-demo` is already set, so the project name remains `shop-demo` even if the project directory changes, unless a higher-precedence naming method overrides it.
 
-**Đặc biệt với dữ liệu:** Nếu thay tên project, các named volume được Compose quản lý theo tên project có thể có tên thực tế khác và stack mới trông như không có dữ liệu. Không vội dùng `docker compose down -v` để “dọn sạch” khi chưa xác định volume cũ. Đường dẫn bind mount và tên named volume là hai thứ khác nhau: đổi `-p` thường ảnh hưởng định danh tài nguyên, còn đổi `--project-directory` thường ảnh hưởng việc phân giải đường dẫn tương đối và có thể gián tiếp ảnh hưởng tên project mặc định.
+**Especially with data:** If the project name changes, Compose-managed named volumes scoped by project name may end up with different physical names, making the new stack appear to have no data. Do not rush to run `docker compose down -v` to "clean up" before verifying the old volumes. Bind mount paths and named volume names are two different things: changing `-p` generally affects resource identifiers, whereas changing `--project-directory` generally affects relative path resolution and can indirectly affect the default project name.
 
-## 8. Quy trình kiểm tra trước khi chạy một project được bố trí linh hoạt
+## 8. Verification workflow before running a flexibly structured project
 
-Khi làm việc trong repository có thư mục mã nguồn, thư mục triển khai và file override riêng, áp dụng quy trình sau.
+When working in a repository with separate source directories, deployment directories, and override files, follow this workflow.
 
-### Bước 1: Xác định ba vị trí một cách chủ động
+### Step 1: Explicitly identify all three locations
 
-Ví dụ:
+Example:
 
 ```text
-Thư mục terminal:      /lab
-Tệp Compose:           /lab/shop/ops/compose.yaml
+Terminal directory:    /lab
+Compose file:          /lab/shop/ops/compose.yaml
 Project directory:     /lab/shop
-Bind mount mong muốn:  /lab/shop/site
-Tên project:           shop-demo
+Desired bind mount:    /lab/shop/site
+Project name:          shop-demo
 ```
 
-Thay vì đoán dựa trên tên file, hãy viết rõ các đường dẫn ở đầu tài liệu chạy dự án hoặc script CI.
+Instead of guessing from filenames, state these paths explicitly at the top of project runbooks or CI scripts.
 
-### Bước 2: Dùng bộ tham số nhất quán
+### Step 2: Use a consistent set of parameters
 
 ```bash
 cd /lab
@@ -385,9 +385,9 @@ docker compose -f ./shop/ops/compose.yaml --project-directory ./shop config
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop config --services
 ```
 
-Đối chiếu các trường `source` trong output `config`, và chắc chắn danh sách service đúng dự kiến. Nếu cấu hình dùng biến nội suy, xác định nguồn biến hoặc chỉ định `--env-file` trước khi triển khai.
+Verify the `source` fields in the `config` output and ensure the service list matches expectations. If the configuration uses interpolated variables, confirm the variable source or specify `--env-file` before deploying.
 
-### Bước 3: Triển khai và quan sát
+### Step 3: Deploy and inspect
 
 ```bash
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop up -d
@@ -395,33 +395,33 @@ docker compose -f ./shop/ops/compose.yaml --project-directory ./shop ps
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop logs --tail=30 web
 ```
 
-Mở `http://localhost:8080` trên máy chạy Docker, kiểm tra nội dung `site/index.html` hiển thị. Nếu container chạy mà trang khác dự kiến, quay lại kiểm tra đường dẫn bind mount trong `config`; đừng vội build lại image khi vấn đề thực sự ở gốc đường dẫn.
+Open `http://localhost:8080` on the machine running Docker and verify that the contents of `site/index.html` appear. If the container is running but shows an unexpected page, go back and check the bind mount path in `config`; do not rush to rebuild images when the real issue is the path root.
 
-### Bước 4: Dọn cùng đúng project
+### Step 4: Clean up the exact same project
 
 ```bash
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop down
 ```
 
-Trong bài Nginx chỉ có bind mount; không khai báo named volume. Với project có database dùng named volume, `down` thường giữ dữ liệu, trong khi `down -v` có thể xóa named volume do project quản lý. Hãy bảo đảm các tham số `-f`, `--project-directory`, `-p` và nguồn biến được dùng nhất quán khi thao tác nhiều môi trường.
+The Nginx lab only uses a bind mount; no named volume is declared. For projects with databases using named volumes, `down` typically preserves data, whereas `down -v` can remove project-managed named volumes. Ensure `-f`, `--project-directory`, `-p`, and variable sources are used consistently when operating across multiple environments.
 
-## 9. Các lỗi thường gặp và cách khoanh vùng
+## 9. Common errors and how to isolate them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `no configuration file provided` | Compose không tìm thấy tệp từ thư mục hiện tại/các thư mục cha | Xem `pwd` hoặc `Get-Location`; chỉ định đúng `-f` |
-| `open ... no such file or directory` với đối số `-f` | Đường dẫn tệp trên CLI được tính từ CWD khác dự kiến | Dùng đường dẫn tuyệt đối hoặc `cd` về đúng thư mục trước khi gọi |
-| Nginx chạy nhưng trang HTML không đúng | `./site` đang trỏ vào thư mục con của `ops` thay vì `shop` | Xem `source` trong `docker compose config`; cân nhắc `--project-directory` |
-| Build báo không thấy Dockerfile | Sai `build.context` hoặc nhầm gốc tính `build.dockerfile` | Xem context sau khi chuẩn hóa; Dockerfile thường tương đối với context |
-| `env_file` bị báo không tồn tại | File môi trường của service nằm sai gốc tương đối | Phân biệt `env_file` trong YAML với `--env-file` trên CLI |
-| Giá trị `${WEB_PORT}` không như dự kiến | Compose đang đọc biến shell hoặc tệp `.env` khác | Kiểm tra CWD, `--env-file` và `docker compose config --environment` |
-| Chạy `down` mà container vẫn còn | Lệnh nhắm sang project/tệp Compose khác | Dùng lại đúng `-f` và tên project; xem `docker compose ps -a` |
-| Đổi vị trí hoặc tên project xong thấy volume rỗng | Named volume mới có tên theo project khác | Kiểm tra tên project và `docker volume ls` trước khi xóa gì |
-| Hai stack xung đột cổng dù khác project | Cùng xuất một cổng TCP trên cùng địa chỉ host | Điều chỉnh `ports`; project khác tên không tự tách cổng host |
+| `no configuration file provided` | Compose cannot find a file in the current directory/parent directories | Check `pwd` or `Get-Location`; specify `-f` properly |
+| `open ... no such file or directory` for `-f` argument | File path on CLI is resolved from an unexpected CWD | Use an absolute path or `cd` to the right directory before calling |
+| Nginx runs but serves the wrong HTML page | `./site` points to a subdirectory under `ops` instead of `shop` | Inspect `source` in `docker compose config`; consider `--project-directory` |
+| Build reports Dockerfile not found | Wrong `build.context` or confused base for `build.dockerfile` | Inspect normalized context; Dockerfile is normally relative to context |
+| `env_file` reported as missing | Service environment file resolved against the wrong relative root | Distinguish `env_file` in YAML from `--env-file` on CLI |
+| `${WEB_PORT}` value differs from expected | Compose is reading a shell variable or a different `.env` file | Check CWD, `--env-file`, and `docker compose config --environment` |
+| Ran `down` yet containers remain | Command targeted a different project/Compose file | Reuse the exact `-f` and project name; check `docker compose ps -a` |
+| Changed location or project name and saw empty volume | New named volume is named after a different project | Check project name and `docker volume ls` before deleting anything |
+| Two stacks collide on ports despite different projects | Publishing the same TCP port on the same host address | Adjust `ports`; different project names do not separate host ports |
 
-Khi bắt đầu điều tra, hãy hỏi **“Thư mục đang đứng ở đâu, Compose đọc tệp nào, project directory thực tế là đâu?”** trước khi hỏi về image, network hoặc dữ liệu. Ba câu trả lời này quyết định nhiều đường dẫn tiếp theo.
+When starting an investigation, ask **"Where is the terminal located, which file is Compose reading, and what is the actual project directory?"** before asking about images, networks, or data. Those three answers govern many downstream paths.
 
-Các lệnh quan sát an toàn:
+Safe inspection commands:
 
 ```bash
 pwd
@@ -430,40 +430,40 @@ docker compose -f ./shop/ops/compose.yaml --project-directory ./shop config --se
 docker compose -f ./shop/ops/compose.yaml --project-directory ./shop ps -a
 ```
 
-Các lệnh cuối cần chạy từ vị trí tương ứng với đối số `-f`; nếu terminal không ở `/lab` như giả định, hãy thay bằng đường dẫn phù hợp.
+The final commands must be run from the location matching the `-f` argument; if your terminal is not in `/lab` as assumed, substitute the appropriate path.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Bạn đang ở `/lab` và chạy `docker compose -f ./shop/ops/compose.yaml config`. Ba giá trị CWD, vị trí tệp và project directory mặc định lần lượt là gì?
+**Question 1.** You are in `/lab` and run `docker compose -f ./shop/ops/compose.yaml config`. What are the CWD, file location, and default project directory, respectively?
 
-**Đáp án:** CWD là `/lab`; tệp là `/lab/shop/ops/compose.yaml`; project directory mặc định là `/lab/shop/ops`.
+**Answer:** CWD is `/lab`; file is `/lab/shop/ops/compose.yaml`; default project directory is `/lab/shop/ops`.
 
-**Câu 2.** Vẫn ở `/lab` nhưng thêm `--project-directory ./shop`. Với mount `./site:/usr/share/nginx/html:ro`, thư mục host nào sẽ được sử dụng?
+**Question 2.** Still in `/lab`, you add `--project-directory ./shop`. With mount `./site:/usr/share/nginx/html:ro`, which host directory will be used?
 
-**Đáp án:** `/lab/shop/site`, vì đường dẫn tương đối của mount được tính từ project directory đã chỉ định.
+**Answer:** `/lab/shop/site`, because the mount's relative path is resolved from the specified project directory.
 
-**Câu 3.** Tại sao dùng `-p shop-ci` không giải quyết việc mount sai `./site`?
+**Question 3.** Why does passing `-p shop-ci` not fix mounting the wrong `./site`?
 
-**Đáp án:** `-p` chọn **tên project**, không đổi gốc xử lý đường dẫn tương đối. Cần sửa đường dẫn mount hoặc dùng `--project-directory` phù hợp.
+**Answer:** `-p` sets the **project name**, not the base for resolving relative paths. You need to fix the mount path or use an appropriate `--project-directory`.
 
-**Câu 4.** Có hai tệp `-f ./shop/ops/compose.yaml` và `-f ./shop/overrides/dev.yaml`. Nếu không đặt `--project-directory`, các đường dẫn tương đối bên trong tệp override thường dựa trên thư mục nào?
+**Question 4.** You have two files `-f ./shop/ops/compose.yaml` and `-f ./shop/overrides/dev.yaml`. Without setting `--project-directory`, which directory are relative paths inside the override file normally based on?
 
-**Đáp án:** Thư mục của **tệp Compose đầu tiên** trong danh sách `-f`, tức `/lab/shop/ops` trong ví dụ; không mặc định dựa trên thư mục `overrides`.
+**Answer:** The directory of the **first Compose file** in the `-f` list, which is `/lab/shop/ops` in this example; it does not default to the `overrides` directory.
 
-**Câu 5.** Vì sao `env_file: ./config/web.env` và `--env-file ./shop/config/dev.env` không nhất thiết được giải quyết từ cùng một thư mục?
+**Question 5.** Why are `env_file: ./config/web.env` and `--env-file ./shop/config/dev.env` not necessarily resolved from the same directory?
 
-**Đáp án:** `env_file` là thuộc tính trong YAML và thường đi theo gốc của cấu hình Compose; `--env-file` là đối số CLI với đường dẫn được đưa ra từ CWD. Hai cơ chế còn phục vụ mục đích khác nhau: truyền môi trường cho service và nội suy cấu hình.
+**Answer:** `env_file` is a YAML property and normally follows the Compose configuration's base directory; `--env-file` is a CLI argument whose path is resolved from the CWD. The two mechanisms also serve different purposes: passing environment variables to a service vs. configuration interpolation.
 
-**Câu 6.** Có thể dùng `docker compose config --quiet` để xác nhận bind mount đã trỏ tới thư mục host nào không?
+**Question 6.** Can `docker compose config --quiet` confirm which host directory a bind mount points to?
 
-**Đáp án:** `--quiet` chỉ trả trạng thái kiểm tra mà không in đầy đủ cấu hình. Để xác định mount cuối cùng, dùng `docker compose config` và xem trường `source` của mount.
+**Answer:** `--quiet` only returns validation status without printing the full configuration. To confirm the final mount, run `docker compose config` and inspect the mount's `source` field.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **CWD** là nơi terminal gọi lệnh; nó ảnh hưởng đến đường dẫn đối số CLI như `-f` và `--env-file`.
-- **Compose file path** là vị trí YAML được đọc; có thể chỉ định bằng `-f` và có thể nằm ngoài CWD.
-- **Project directory** là gốc Compose dùng để giải quyết nhiều đường dẫn tương đối trong khai báo; mặc định thường là thư mục chứa tệp Compose đầu tiên và có thể chủ động thay bằng `--project-directory`.
-- **Tên project** là định danh riêng, chịu ưu tiên của `-p`, `COMPOSE_PROJECT_NAME`, `name:` và cơ chế suy tên; không đồng nghĩa với project directory.
-- **Kiểm tra bằng `docker compose config` trước `up`** giúp phát hiện sai bind mount, build context, file môi trường và khác biệt do chạy lệnh từ một thư mục khác.
+- **CWD** is where the terminal invokes the command; it affects CLI argument paths such as `-f` and `--env-file`.
+- **Compose file path** is the location of the YAML being read; it can be specified with `-f` and can lie outside the CWD.
+- **Project directory** is the root Compose uses to resolve many relative paths in declarations; by default it is usually the directory containing the first Compose file and can be explicitly changed with `--project-directory`.
+- **Project name** is a separate identifier subject to the precedence of `-p`, `COMPOSE_PROJECT_NAME`, `name:`, and fallback naming; it is not synonymous with project directory.
+- **Checking with `docker compose config` before `up`** catches wrong bind mounts, build contexts, environment files, and differences caused by running commands from another directory.
 
-Khi ba đường dẫn và tên project được xác định nhất quán, cấu hình Docker Compose sẽ dễ tái tạo hơn giữa máy phát triển, môi trường kiểm thử tích hợp và pipeline CI. Đây là tiền đề để thêm các service, network, volume, healthcheck, secrets và phụ thuộc mà không vô tình sử dụng sai tệp hoặc sai dữ liệu.
+When the three paths and the project name are determined consistently, Docker Compose configurations become much more reproducible across developer machines, integration testing environments, and CI pipelines. This lays the groundwork for adding services, networks, volumes, healthchecks, secrets, and dependencies without accidentally using the wrong files or data.

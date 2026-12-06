@@ -1,34 +1,34 @@
-# Thiết kế object, array và cấu trúc lồng dễ sử dụng
+# Designing Easy-to-Use Objects, Arrays, and Nested Structures
 
-## 1. Từ dữ liệu JSON đến hợp đồng giữa các hệ thống
+## 1. From JSON Data to a Contract Between Systems
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, một API là **hợp đồng giao tiếp giữa các hệ thống**, không chỉ là nơi truyền JSON. Hợp đồng cần giúp cả bên cung cấp lẫn bên gọi hiểu được **cấu trúc dữ liệu, ý nghĩa trường, các ràng buộc, cách diễn giải khi thiếu dữ liệu và khả năng thay đổi trong tương lai**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**, not merely a channel for passing JSON. The contract must help both provider and caller understand **data structures, field meanings, constraints, how missing data is interpreted, and how changes can happen safely in the future**.
 
-Giả sử một nền tảng thương mại điện tử kết nối dịch vụ đặt hàng, kho, thanh toán và vận chuyển. Những thông tin trao đổi có thể gồm:
+Suppose an e-commerce platform connects ordering, inventory, payment, and shipping services. The exchanged information might include:
 
-- Một **đơn hàng**, có mã đơn, khách hàng, thời điểm tạo và trạng thái.
-- Nhiều **dòng hàng** trong đơn, mỗi dòng có sản phẩm, số lượng và giá.
-- Một **địa chỉ giao hàng**, gồm các thuộc tính liên quan với nhau.
-- Các **trạng thái hoặc sự kiện**, có thể thay đổi theo thời gian.
-- Một **danh sách đơn hàng**, phải có phân trang nếu dữ liệu lớn.
+- An **order**, with order ID, customer, creation timestamp, and status.
+- Multiple **order lines** within the order, each with product, quantity, and price.
+- A **shipping address**, consisting of related attributes.
+- **Statuses or events**, which may change over time.
+- A **list of orders**, which must be paginated if the dataset is large.
 
-Tất cả có thể được biểu diễn bằng JSON, nhưng cùng một dữ liệu cũng có thể có nhiều cách tổ chức. Cấu trúc tốt là cấu trúc mà client **dễ đọc, dễ kiểm tra, khó hiểu nhầm, không phải suy đoán trường nào tương ứng với trường nào và có thể dùng ổn định qua nhiều phiên bản**.
+All of this can be represented in JSON, yet the same data can be organized in many ways. A good structure is one that clients find **easy to read, easy to validate, hard to misinterpret, free from guessing which field corresponds to which, and stable across versions**.
 
-Bài học tập trung vào ba cấu trúc:
+This lesson focuses on three structures:
 
-| Cấu trúc JSON | Dùng để biểu diễn | Ví dụ |
+| JSON structure | Used to represent | Example |
 | --- | --- | --- |
-| **Object** | Một thực thể/nhóm thông tin có các thuộc tính được đặt tên | `{"id":"ORD-42","status":"confirmed"}` |
-| **Array** | Tập hợp có thứ tự các phần tử; có thể rỗng | `[{"sku":"BK-01"},{"sku":"BK-02"}]` |
-| **Cấu trúc lồng (nested structure)** | Thông tin thuộc về nhau, object chứa object/array hoặc array chứa object | `{"shippingAddress":{"city":"Hanoi"}}` |
+| **Object** | An entity/group of information with named attributes | `{"id":"ORD-42","status":"confirmed"}` |
+| **Array** | An ordered collection of elements; may be empty | `[{"sku":"BK-01"},{"sku":"BK-02"}]` |
+| **Nested structure** | Information belonging together, object containing objects/arrays or array containing objects | `{"shippingAddress":{"city":"Hanoi"}}` |
 
-**Mục tiêu không phải là lồng càng nhiều càng tốt.** Mục tiêu là mô hình hóa đúng quan hệ nghiệp vụ, đồng thời giữ cho hợp đồng dễ sử dụng, kiểm thử, bảo mật và tiến hóa.
+**The goal is not to nest as deeply as possible.** The goal is to model business relationships accurately while keeping the contract easy to use, test, secure, and evolve.
 
-## 2. Object: biểu diễn một thực thể hoặc nhóm thuộc tính
+## 2. Object: Representing an Entity or Group of Attributes
 
-Trong JSON, **object** là tập các cặp tên–giá trị. Tên thuộc tính là chuỗi, còn giá trị có thể là string, number, boolean, null, object hoặc array.
+In JSON, an **object** is a collection of name–value pairs. Property names are strings, while values can be string, number, boolean, null, object, or array.
 
-Ví dụ một đơn hàng:
+Example of an order:
 
 ~~~json
 {
@@ -41,19 +41,19 @@ Ví dụ một đơn hàng:
 }
 ~~~
 
-Các trường có vai trò khác nhau:
+These fields play different roles:
 
-- `id` và `customerId` là **định danh**; nên dùng kiểu string nếu có ký tự chữ, dấu gạch hoặc có thể thay đổi hình thức định danh.
-- `status` là **trạng thái nghiệp vụ**; cần công bố tập giá trị được hỗ trợ và ý nghĩa của từng giá trị.
-- `createdAt` là **thời điểm**; dùng định dạng nhất quán, có timezone/offset rõ ràng.
-- `totalMinor` là số tiền theo **đơn vị nhỏ nhất** đã được hợp đồng quy định; không nên giả định mọi tiền tệ có cùng số chữ số thập phân.
-- `currency` giúp client diễn giải số tiền, không suy đoán chỉ từ khu vực người dùng.
+- `id` and `customerId` are **identifiers**; use strings if they contain letters, hyphens, or might change representation.
+- `status` is a **business state**; publish the supported value set and the meaning of each value.
+- `createdAt` is a **point in time**; use a consistent format with an explicit time zone/offset.
+- `totalMinor` is a monetary amount in the **smallest currency unit** defined by the contract; do not assume all currencies have the same number of decimal digits.
+- `currency` helps the client interpret the amount instead of guessing from user locale.
 
-### 2.1. Object tốt cần có ý nghĩa rõ
+### 2.1. A Good Object Needs Clear Meaning
 
-Nên dùng object khi các trường **cùng mô tả một thực thể** hoặc một nhóm thông tin có ý nghĩa chung.
+Use an object when fields **jointly describe one entity** or a cohesive group of information.
 
-Ví dụ địa chỉ giao hàng:
+Example of a shipping address:
 
 ~~~json
 {
@@ -66,9 +66,9 @@ Ví dụ địa chỉ giao hàng:
 }
 ~~~
 
-Ở đây, `recipientName`, `line1`, `city` và `countryCode` đều thuộc nhóm `shippingAddress`. Client có thể xây dựng một model địa chỉ thay vì phải tìm các trường rời rạc như `shipping_city`, `shipping_country` khắp response.
+Here, `recipientName`, `line1`, `city`, and `countryCode` all belong to `shippingAddress`. Clients can build one address model instead of hunting for scattered fields like `shipping_city` and `shipping_country` across the response.
 
-Nhưng không nên gộp dữ liệu **không có quan hệ trực tiếp** vào cùng object lớn mang tên chung như `data` hoặc `details` mà không có schema:
+However, do not lump **unrelated** data into one big generic object named `data` or `details` without a schema:
 
 ~~~json
 {
@@ -81,11 +81,11 @@ Nhưng không nên gộp dữ liệu **không có quan hệ trực tiếp** vào
 }
 ~~~
 
-Cấu trúc trên trộn dữ liệu khách hàng, kho, thanh toán và cấu hình nội bộ. Việc đặt tên, phân quyền và thay đổi từng nhóm dữ liệu trở nên khó hơn.
+The structure above mixes customer, warehouse, payment, and internal configuration data. Naming, authorization, and evolving each data group become harder.
 
-### 2.2. Không phụ thuộc thứ tự các thuộc tính
+### 2.2. Do Not Rely on Property Order
 
-JSON object **không phải danh sách có thứ tự để client dựa vào**. Hai object dưới đây truyền cùng các cặp thuộc tính:
+A JSON object **is not an ordered list for clients to rely upon**. Both objects below convey the exact same property pairs:
 
 ~~~json
 {"id":"ORD-42","status":"confirmed"}
@@ -95,15 +95,15 @@ JSON object **không phải danh sách có thứ tự để client dựa vào**.
 {"status":"confirmed","id":"ORD-42"}
 ~~~
 
-Client phải đọc theo **tên trường**, không viết logic dựa trên “trường đầu tiên”, “trường thứ hai”. Nếu thứ tự có ý nghĩa nghiệp vụ, hãy dùng **array với quy tắc sắp xếp được định nghĩa**.
+Clients must read by **field name**, never writing logic based on "the first field" or "the second field." If order carries business meaning, use an **array with a defined sort rule**.
 
-Tên thuộc tính nên **duy nhất trong cùng object**. JSON có object chứa tên trùng nhưng hành vi parser đối với tên trùng có thể khác nhau; API không nên sinh payload như `{"status":"new","status":"paid"}`.
+Property names should be **unique within the same object**. JSON objects can syntactically contain duplicate names, but parser behavior on duplicates varies; APIs should never emit payloads like `{"status":"new","status":"paid"}`.
 
-## 3. Array: biểu diễn tập hợp nhiều phần tử
+## 3. Array: Representing a Collection of Multiple Elements
 
-**Array** là danh sách có thứ tự các giá trị. Với API, array thường biểu diễn các dòng hàng, các quyền, các trạng thái lịch sử, các kết quả truy vấn hoặc các lỗi validation.
+An **array** is an ordered list of values. In APIs, arrays commonly represent order lines, permissions, status history entries, query results, or validation errors.
 
-Ví dụ một đơn có nhiều dòng hàng:
+Example of an order with multiple order lines:
 
 ~~~json
 {
@@ -115,29 +115,29 @@ Ví dụ một đơn có nhiều dòng hàng:
 }
 ~~~
 
-### 3.1. Khi nào dùng array?
+### 3.1. When to Use an Array?
 
-Dùng array khi:
+Use an array when:
 
-- Một thuộc tính có thể có **0, 1 hoặc nhiều phần tử**.
-- Mỗi phần tử có cùng vai trò và thường cùng schema.
-- Có nhu cầu duyệt, hiển thị, lọc hoặc tổng hợp danh sách.
-- Thứ tự phần tử có hoặc không có ý nghĩa, nhưng **quy tắc phải được công bố** nếu client cần dựa vào thứ tự.
+- An attribute can have **0, 1, or more elements**.
+- Every element shares the same role and typically the same schema.
+- There is a need to iterate, display, filter, or aggregate the list.
+- Element order may or may not matter, though **rules must be published** if clients rely on ordering.
 
-Ví dụ:
+Examples:
 
-| Trường | Kiểu phù hợp | Lý do |
+| Field | Appropriate type | Reason |
 | --- | --- | --- |
-| `items` của đơn hàng | Array các object dòng hàng | Một đơn có nhiều dòng, mỗi dòng mang nhiều thuộc tính |
-| `tags` của sản phẩm | Array string hoặc object tag | Tập nhãn có thể rỗng |
-| `statusHistory` | Array object sự kiện | Có nhiều mốc thời gian, có thể cần thứ tự thời gian |
-| `errors` | Array object lỗi | Một request có thể vi phạm nhiều quy tắc |
-| `shippingAddress` | Object | Một địa chỉ hiện hành có các trường cố định, không phải danh sách |
-| `customerId` | String | Một định danh đơn lẻ, không cần array |
+| Order `items` | Array of order-line objects | An order has multiple lines, each carrying multiple attributes |
+| Product `tags` | Array of strings or tag objects | A set of labels that may be empty |
+| `statusHistory` | Array of event objects | Multiple timestamps, possibly requiring chronological order |
+| `errors` | Array of error objects | One request may violate multiple rules |
+| `shippingAddress` | Object | One current address with fixed fields, not a list |
+| `customerId` | String | A single identifier, no array needed |
 
-### 3.2. Ưu tiên phần tử có cùng hình dạng
+### 3.2. Prefer Elements of Uniform Shape
 
-API khó sử dụng nếu trộn nhiều kiểu không có quy tắc:
+An API becomes hard to use if it mixes types arbitrarily:
 
 ~~~json
 {
@@ -149,7 +149,7 @@ API khó sử dụng nếu trộn nhiều kiểu không có quy tắc:
 }
 ~~~
 
-Client phải đoán từng phần tử thuộc loại gì. Thiết kế nhất quán hơn:
+The client has to guess the type of each element. A more consistent design:
 
 ~~~json
 {
@@ -160,7 +160,7 @@ Client phải đoán từng phần tử thuộc loại gì. Thiết kế nhất 
 }
 ~~~
 
-Nếu nghiệp vụ thực sự cần nhiều loại phần tử, có thể định nghĩa **discriminator** như `type` cùng schema cụ thể cho từng loại:
+If the domain genuinely requires multiple element kinds, define a **discriminator** such as `type` along with a specific schema per variant:
 
 ~~~json
 {
@@ -171,19 +171,19 @@ Nếu nghiệp vụ thực sự cần nhiều loại phần tử, có thể đ�
 }
 ~~~
 
-Trong trường hợp đó, client phải được hướng dẫn **cách xử lý type chưa biết** và điều kiện tương thích khi thêm sự kiện mới.
+In that case, clients must be instructed on **how to handle unknown types** and compatibility expectations when new event types are added.
 
-### 3.3. Array rỗng là dữ liệu hợp lệ
+### 3.3. An Empty Array Is Valid Data
 
-Ví dụ chưa có tag:
+Example with no tags yet:
 
 ~~~json
 {"productId":"P-81","tags":[]}
 ~~~
 
-`[]` cho biết **danh sách tồn tại và có 0 phần tử**. Không nên tự động biến nó thành `null` hoặc bỏ trường nếu hợp đồng quy định `tags` luôn là array.
+`[]` indicates **the list exists and has 0 elements**. Do not automatically convert it to `null` or omit the field if the contract defines `tags` as always an array.
 
-Phân biệt quan trọng:
+Important distinction:
 
 ~~~json
 {"tags":[]}
@@ -197,11 +197,11 @@ Phân biệt quan trọng:
 {}
 ~~~
 
-Ba giá trị tương ứng với **tập rỗng**, **giá trị null** và **thuộc tính vắng mặt**. Ý nghĩa nghiệp vụ phải được mô tả; chúng không mặc nhiên tương đương.
+These three values correspond to **an empty collection**, **a null value**, and **an absent property**. Business semantics must be documented; they are not equivalent by default.
 
-## 4. Cấu trúc lồng: đặt dữ liệu gần ngữ cảnh sử dụng
+## 4. Nested Structures: Placing Data Near Its Usage Context
 
-**Nested object/array** giúp nhóm thông tin tự nhiên. Một response đơn hàng có thể là:
+**Nested objects/arrays** group information naturally. An order response might look like:
 
 ~~~json
 {
@@ -233,29 +233,29 @@ Ba giá trị tương ứng với **tập rỗng**, **giá trị null** và **th
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `customer` là object thể hiện thông tin khách hàng được nhúng vào đơn.
-- `shipping` nhóm thông tin giao hàng; `address` nằm bên trong vì thuộc ngữ cảnh giao hàng.
-- `items` là array vì có nhiều dòng hàng; mỗi dòng là một object.
-- `unitPrice` là object để giữ amount và currency đi cùng nhau.
+- `customer` is an object representing customer info embedded in the order.
+- `shipping` groups delivery information; `address` sits inside because it belongs to the shipping context.
+- `items` is an array because there are multiple order lines; each line is an object.
+- `unitPrice` is an object keeping amount and currency together.
 
-**Cấu trúc lồng nên làm rõ ngữ nghĩa**, không chỉ mô phỏng quan hệ khóa ngoại của database hoặc toàn bộ cây object nội bộ của server.
+**Nesting should clarify semantics**, rather than merely mirroring database foreign-key relations or the server's entire internal object graph.
 
-### 4.1. Khi nào nên lồng?
+### 4.1. When Should You Nest?
 
-Nên lồng khi:
+Nest when:
 
-1. Dữ liệu **thuộc thành phần** của đối tượng cha và thường được sử dụng cùng nhau.
-2. Số lượng phần tử vừa phải, có giới hạn hoặc được thiết kế cho trường hợp đọc cụ thể.
-3. Đối tượng con không cần URI/vòng đời độc lập trong hợp đồng hiện tại.
-4. Cấu trúc giúp client nhận biết nhóm trường và tránh xung đột tên.
+1. Data is **part of** the parent object and is commonly consumed together with it.
+2. Element counts are moderate, bounded, or tailored for a specific read use case.
+3. The child object does not need an independent URI/lifecycle in the current contract.
+4. Structure helps clients recognize field groups and avoid naming collisions.
 
-Ví dụ `shipping.address.city` có ý nghĩa rõ hơn hai trường `billingCity` và `shippingCity` bị đặt rải rác nếu API hỗ trợ nhiều loại địa chỉ.
+For example, `shipping.address.city` is clearer than scattered `billingCity` and `shippingCity` fields when an API supports multiple address types.
 
-### 4.2. Khi nào không nên lồng toàn bộ?
+### 4.2. When Should You Avoid Nesting Everything?
 
-Giả sử một khách hàng có hàng chục nghìn đơn, mỗi đơn có hàng trăm dòng hàng. API không nên trả toàn bộ cây khách hàng → đơn hàng → dòng hàng → sản phẩm → tồn kho → lịch sử chỉ với một GET:
+Suppose a customer has tens of thousands of orders, each with hundreds of order lines. The API should not return the entire tree of customer → orders → items → product → warehouses → stock movements → audit events in a single GET:
 
 ~~~text
 customer
@@ -267,31 +267,31 @@ customer
             auditEvents[]
 ~~~
 
-Nhược điểm:
+Drawbacks:
 
-- Payload lớn, response chậm, chi phí truyền và parse tăng.
-- Server phải gọi nhiều nguồn phụ trợ, dễ gặp **N+1 queries**.
-- Các nhóm dữ liệu có **độ mới và quyền truy cập khác nhau**.
-- Client chỉ cần một phần nhỏ nhưng vẫn phải tải mọi thứ.
-- Thay đổi một schema sâu có thể ảnh hưởng nhiều consumer.
-- Khó phân trang một mảng nằm sâu trong tài nguyên cha.
+- Huge payloads, slow responses, higher transmission and parsing costs.
+- The server has to call multiple backing sources, easily causing **N+1 queries**.
+- Data groups have **different freshness and access permissions**.
+- Clients needing only a small slice still have to download everything.
+- Changing a deep schema can impact many consumers.
+- It is hard to paginate an array buried deep inside a parent resource.
 
-Thay vào đó, trả **tóm tắt + ID/URI tham chiếu** và cho phép truy vấn riêng khi cần.
+Instead, return **summaries + reference IDs/URIs** and allow separate queries when needed.
 
-## 5. Lồng object hay trả liên kết tới tài nguyên khác?
+## 5. Nest an Object or Return Links to Another Resource?
 
-Một tiêu chí hữu ích là **vòng đời và độ độc lập** của dữ liệu.
+A helpful criterion is **lifecycle and independence** of the data.
 
-| Dữ liệu con | Nên cân nhắc | Vì sao |
+| Child data | Consider | Why |
 | --- | --- | --- |
-| Địa chỉ giao hàng đã chụp tại thời điểm đặt đơn | Object lồng trong order | Là một phần của thông tin đơn hàng tại thời điểm đó |
-| Dòng hàng của một đơn nhỏ | Array lồng trong order | Dùng cùng đơn và có quan hệ sở hữu rõ |
-| Hồ sơ khách hàng đầy đủ | ID/URI khách hàng, có thể kèm summary | Có vòng đời và quyền truy cập riêng |
-| Lịch sử giao dịch thanh toán dài | Endpoint liên quan được phân trang | Nhiều phần tử, nhạy cảm, cập nhật riêng |
-| Lịch sử thay đổi tồn kho | Endpoint riêng có filter/cursor | Dữ liệu lớn và có nhu cầu truy vấn chuyên biệt |
-| Thông tin sản phẩm tại thời điểm mua | Snapshot tối thiểu trong dòng hàng | Giá/tên tại thời điểm mua có thể khác sản phẩm hiện tại |
+| Shipping address captured at order placement | Nested object in order | Part of the order's state at that moment |
+| Order lines of a small order | Nested array in order | Used together with the order and clearly owned by it |
+| Full customer profile | Customer ID/URI, optionally with summary | Has an independent lifecycle and access permissions |
+| Long payment transaction history | Paginated related endpoint | Many items, sensitive, updated independently |
+| Inventory movement history | Dedicated endpoint with filters/cursor | Large dataset with specialized query needs |
+| Product details at purchase time | Minimal snapshot on the order line | Price/name at purchase time may differ from current product state |
 
-Ví dụ tách chi tiết khách hàng:
+Example separating customer details:
 
 ~~~json
 {
@@ -307,39 +307,39 @@ Ví dụ tách chi tiết khách hàng:
 }
 ~~~
 
-`links` là quy ước của API trong ví dụ, không phải field bắt buộc của JSON. Nếu công bố các liên kết, hợp đồng phải nói rõ URI tương đối, xác thực, quy tắc truy cập và cách chuyển phiên bản.
+`links` is an API convention in this example, not a mandatory JSON field. If links are published, the contract must specify relative URIs, authentication, access rules, and versioning behavior.
 
-### 5.1. Snapshot và dữ liệu hiện hành không giống nhau
+### 5.1. Snapshots and Live Data Are Not the Same
 
-Trong một đơn hàng, `unitPrice` cần phản ánh **giá được xác nhận khi đặt đơn**, không nhất thiết là giá hiện tại ở Product Service. Trường nhúng có thể là **snapshot nghiệp vụ**, còn endpoint `/products/{id}` trả **trạng thái hiện hành**.
+In an order, `unitPrice` must reflect the **price confirmed when placing the order**, not necessarily the current price in the Product Service. Embedded fields may be a **business snapshot**, whereas `/products/{id}` returns **live state**.
 
-Nếu không mô tả sự khác biệt, client có thể truy xuất giá mới rồi tính lại tổng đơn cũ sai. Với dữ liệu nhúng, nên ghi rõ là **snapshot**, **summary** hay **live representation**.
+If the difference is undocumented, clients might fetch the new price and miscalculate old order totals. For embedded data, explicitly state whether it is a **snapshot**, **summary**, or **live representation**.
 
-### 5.2. Không lạm dụng trường mở rộng không có giới hạn
+### 5.2. Do Not Abuse Unbounded Expansion Fields
 
-Một API có thể cho phép `include=customer` hoặc `expand=items.product` để chọn lượng dữ liệu cần nhận. Tuy nhiên, cần giới hạn:
+An API might allow `include=customer` or `expand=items.product` to select how much data to receive. However, you must limit:
 
-- Những đường mở rộng được hỗ trợ.
-- Độ sâu tối đa.
-- Kích thước response và số bản ghi lồng.
-- Quyền truy cập của thông tin mở rộng.
-- Tác động tới cache, latency và quota.
+- Supported expansion paths.
+- Maximum depth.
+- Response size and nested record counts.
+- Authorization on expanded data.
+- Impact on caching, latency, and quotas.
 
-Không nên cho client yêu cầu mở rộng tùy ý qua toàn bộ đồ thị database.
+Never let clients request arbitrary expansion across the entire database graph.
 
-## 6. Cardinality: một, không hoặc nhiều phần tử
+## 6. Cardinality: One, Zero, or Many Elements
 
-**Cardinality** trả lời mỗi trường/quan hệ có bao nhiêu giá trị và có bắt buộc tồn tại không.
+**Cardinality** answers how many values each field/relationship can hold and whether presence is required.
 
-| Tình huống | Kiểu/điều kiện | Ví dụ |
+| Scenario | Type/constraint | Example |
 | --- | --- | --- |
-| Đơn luôn có một ID | Required string | `"id":"ORD-42"` |
-| Đơn có ít nhất một dòng hàng khi tạo | Required array, `minItems: 1` | `"items":[{"sku":"BK-01","quantity":2}]` |
-| Sản phẩm có thể chưa có tag | Required hoặc optional array theo hợp đồng; `[]` nếu không có tag | `"tags":[]` |
-| Đơn có thể chưa có shipment | Optional object hoặc nullable, theo ngữ nghĩa đã chốt | Vắng `shipment` hoặc `"shipment":null` |
-| Một đơn có nhiều sự kiện audit | Array phân trang hoặc endpoint riêng | `/orders/ORD-42/events` |
+| Order always has one ID | Required string | `"id":"ORD-42"` |
+| Order has at least one item when created | Required array, `minItems: 1` | `"items":[{"sku":"BK-01","quantity":2}]` |
+| Product may have no tags yet | Required or optional array per contract; `[]` when untagged | `"tags":[]` |
+| Order may not have a shipment yet | Optional object or nullable, per agreed semantics | Absent `shipment` or `"shipment":null` |
+| Order has many audit events | Paginated array or separate endpoint | `/orders/ORD-42/events` |
 
-**Một object không nên bỗng đổi thành array khi có nhiều kết quả**, và ngược lại:
+**An object must not suddenly become an array when there are multiple results**, or vice versa:
 
 ~~~json
 {"orders":{"id":"ORD-42"}}
@@ -349,26 +349,26 @@ Không nên cho client yêu cầu mở rộng tùy ý qua toàn bộ đồ thị
 {"orders":[{"id":"ORD-42"},{"id":"ORD-43"}]}
 ~~~
 
-Nếu `orders` là danh sách, schema nên dùng **array ổn định kể cả khi có đúng một phần tử**:
+If `orders` is a list, the schema should use a **consistent array even when there is exactly one element**:
 
 ~~~json
 {"orders":[{"id":"ORD-42"}]}
 ~~~
 
-Điều này giúp client không phải rẽ nhánh kiểu dữ liệu dựa trên số kết quả.
+This prevents clients from branching on data types based on result count.
 
-## 7. Required, optional, null và trường không có: bốn khái niệm phải rõ
+## 7. Required, Optional, Null, and Absent: Four Concepts That Must Be Clear
 
-JSON và JSON Schema cho phép phân biệt:
+JSON and JSON Schema distinguish:
 
-- **Required:** tên thuộc tính bắt buộc xuất hiện trong object.
-- **Optional:** tên thuộc tính có thể không xuất hiện.
-- **Nullable:** giá trị của thuộc tính có thể là `null` theo schema và ngữ nghĩa.
-- **Vắng mặt:** thuộc tính không có trong object.
+- **Required:** the property name must appear in the object being validated.
+- **Optional:** the property name may be omitted.
+- **Nullable:** the property's value may be `null` per schema and semantics.
+- **Absent:** the property is not present in the object.
 
-**Required không có nghĩa non-null.** Trong JSON Schema, một thuộc tính có thể nằm trong `required` nhưng vẫn nhận `null` nếu kiểu/validation cho phép.
+**Required does not mean non-null.** In JSON Schema, a property can appear in `required` and still accept `null` if its type/validation allows it.
 
-### Ví dụ khác nhau về ý nghĩa
+### Example of Different Meanings
 
 ~~~json
 {"trackingNumber":"TRK-81"}
@@ -382,33 +382,33 @@ JSON và JSON Schema cho phép phân biệt:
 {}
 ~~~
 
-Một hợp đồng có thể quy định:
+A contract might specify:
 
-| Hình thức | Ý nghĩa nghiệp vụ được **đề xuất** |
+| Form | **Suggested** business meaning |
 | --- | --- |
-| Có string | Đã có mã theo dõi |
-| Có `null` | Đã xác định chưa có mã theo dõi |
-| Không có field | Thông tin không được trả ở representation này hoặc chưa được yêu cầu |
+| Has string | A tracking number exists |
+| Has `null` | Confirmed that no tracking number exists yet |
+| Field omitted | Information is not returned in this representation or not yet requested |
 
-Đó chỉ là một cách chọn. **JSON không tự gán nghĩa nghiệp vụ** cho null và vắng mặt. Nếu không có lý do phân biệt, nên giảm số trạng thái mà client phải xử lý.
+That is just one choice. **JSON assigns no business meaning by itself** to `null` vs absent. If there is no reason to distinguish them, reduce the number of states clients have to handle.
 
-### 7.1. Quy ước thực hành
+### 7.1. Practical Conventions
 
-- Với **collection đã được trả đầy đủ**, ưu tiên `[]` cho danh sách không có phần tử nếu hợp đồng yêu cầu trường đó.
-- Với một object chưa tồn tại, chọn **vắng mặt** hoặc **null** và dùng nhất quán.
-- Đừng dùng chuỗi rỗng `""` thay cho null hay missing nếu chuỗi rỗng không phải một giá trị hợp lệ.
-- Không ép ngày chưa biết thành `"1970-01-01"` hoặc số chưa biết thành `0` nếu dễ bị hiểu là dữ liệu thật.
-- Mô tả rõ sự khác nhau giữa **không có dữ liệu**, **không có quyền xem** và **không áp dụng**.
+- For a **fully returned collection**, prefer `[]` for an empty list if the contract expects the field.
+- For an object that does not exist yet, choose either **absent** or **null** and apply it consistently.
+- Do not use an empty string `""` in place of `null` or missing unless an empty string is a valid value.
+- Do not coerce an unknown date to `"1970-01-01"` or an unknown number to `0` if it could be mistaken for real data.
+- Clearly document the difference between **no data**, **no permission to view**, and **not applicable**.
 
-### 7.2. Đặc biệt chú ý PATCH
+### 7.2. Pay Special Attention to PATCH
 
-Ý nghĩa của null trong **request cập nhật** còn phụ thuộc `Content-Type`:
+The meaning of `null` in an **update request** also depends on `Content-Type`:
 
-- Với **JSON Merge Patch** (`application/merge-patch+json`, RFC 7396), `null` trong object patch thường có ý nghĩa **loại bỏ thành viên tương ứng** khỏi object đích, không đơn giản là “gán JSON null”.
-- Với **JSON Patch** (`application/json-patch+json`, RFC 6902), thao tác được ghi rõ bằng `op`/`path`/`value`; `replace` với `value: null` có thể mang nghĩa gán null.
-- Với một API PATCH sử dụng schema tùy chỉnh khác, cần đọc **hợp đồng riêng**, không tự suy từ JSON thuần.
+- With **JSON Merge Patch** (`application/merge-patch+json`, RFC 7396), `null` in a patch object normally means **remove the corresponding member** from the target object, not merely "set to JSON null."
+- With **JSON Patch** (`application/json-patch+json`, RFC 6902), operations are specified explicitly via `op`/`path`/`value`; `replace` with `value: null` can mean setting `null`.
+- For an API PATCH using another custom schema, consult the **specific contract** rather than inferring from plain JSON.
 
-Ví dụ JSON Merge Patch:
+JSON Merge Patch example:
 
 ~~~http
 PATCH /v1/customers/CUS-81 HTTP/1.1
@@ -417,13 +417,13 @@ Content-Type: application/merge-patch+json
 {"nickname":null}
 ~~~
 
-Trong ngữ nghĩa Merge Patch, đoạn này yêu cầu **xóa thành viên nickname** trong representation đích. Nếu nghiệp vụ cần phân biệt rõ “đặt nickname = null” với “xóa nickname”, phải chọn representation và cơ chế patch hỗ trợ sự phân biệt đó.
+Under Merge Patch semantics, this requests **removing the `nickname` member** from the target representation. If the business logic needs to distinguish "set `nickname = null`" from "delete `nickname`," choose a representation and patch mechanism that supports that distinction.
 
-## 8. Thiết kế array dễ dùng: định danh, thứ tự và phân trang
+## 8. Designing Easy-to-Use Arrays: Identifiers, Ordering, and Pagination
 
-### 8.1. Đừng dùng vị trí phần tử làm định danh bền vững
+### 8.1. Do Not Use Element Position as a Stable Identifier
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~json
 {
@@ -434,7 +434,7 @@ Ví dụ ban đầu:
 }
 ~~~
 
-Client không nên hiểu phần tử index 0 luôn là `BK-01`. Nếu người dùng thêm dòng hàng khác hoặc server đổi thứ tự, vị trí thay đổi. Với dòng hàng có vòng đời cần cập nhật/xóa riêng, hãy cấp một ID:
+Clients should not assume index `0` is always `BK-01`. If the user adds another line or the server changes ordering, positions shift. For lines with a lifecycle requiring individual updates or deletions, assign an ID:
 
 ~~~json
 {
@@ -445,19 +445,19 @@ Client không nên hiểu phần tử index 0 luôn là `BK-01`. Nếu người 
 }
 ~~~
 
-**ID là danh tính**, vị trí trong array là thứ tự hiển thị hoặc thứ tự do hợp đồng quy định. Không nên trộn hai khái niệm.
+**ID is identity**; array position is display order or contract-defined order. Do not mix the two concepts.
 
-### 8.2. Thứ tự có thể có hoặc không có nghĩa
+### 8.2. Order May or May Not Carry Meaning
 
-- Với `statusHistory`, hợp đồng có thể quy định sắp xếp **theo thời gian tăng dần** hoặc giảm dần.
-- Với `order.items`, thứ tự có thể là thứ tự người mua thêm vào giỏ, nhưng không nên tự giả định nếu tài liệu chưa nói.
-- Với `tags`, thứ tự thường không quan trọng; client không nên dùng vị trí để suy ra mức ưu tiên.
+- For `statusHistory`, the contract might specify sorting **chronologically ascending** or descending.
+- For `order.items`, the order might be the sequence items were added to the cart, though clients should not assume this unless documented.
+- For `tags`, order usually does not matter; clients should not use position to infer priority.
 
-Nếu thứ tự có ý nghĩa, cần nêu **khóa sắp xếp**, chiều sắp xếp và cách xử lý khi hai phần tử có cùng giá trị khóa. Đối với dữ liệu đổi liên tục, thứ tự ổn định thường cần thêm khóa phụ như ID.
+If order is meaningful, specify the **sort key**, sort direction, and tie-breaking when two items share the same key value. For continuously changing data, stable ordering usually requires a secondary key such as ID.
 
-### 8.3. Danh sách lớn phải có giới hạn
+### 8.3. Large Lists Must Have Limits
 
-Một response danh sách nên được thiết kế sẵn để tránh tăng vô hạn:
+A list response should be designed upfront to avoid unbounded growth:
 
 ~~~http
 GET /v1/orders?limit=2 HTTP/1.1
@@ -480,23 +480,23 @@ Content-Type: application/json
 }
 ~~~
 
-Client tiếp tục bằng một request như `GET /v1/orders?limit=2&cursor=...` theo hợp đồng. Cursor trong ví dụ là **opaque token**: client phải xem nó như chuỗi do server phát, không tự giải mã hoặc dựng lại. Nếu cursor có thể được sửa đổi, server cần kiểm tra tính hợp lệ và gắn với bộ lọc/tenant.
+The client continues with a request like `GET /v1/orders?limit=2&cursor=...` per the contract. The cursor in this example is an **opaque token**: clients must treat it as a server-issued string, never decoding or reconstructing it themselves. If cursors can be tampered with, the server must validate them and bind them to filters/tenant context.
 
-Hợp đồng phân trang cần mô tả:
+A pagination contract must describe:
 
-- `limit` mặc định và tối đa.
-- Thứ tự sắp xếp ổn định.
-- Cách dùng `nextCursor` khi hết trang: vắng mặt, null hay chuỗi rỗng; chọn một quy tắc.
-- Khi bộ lọc hoặc quyền thay đổi, cursor còn hợp lệ không.
-- Khi danh sách thay đổi giữa hai lần gọi, có thể xuất hiện **bỏ sót/trùng phần tử** không; nếu cần snapshot ổn định phải thiết kế bổ sung.
+- Default and maximum `limit`.
+- Stable sort order.
+- How `nextCursor` behaves at the end of pages: absent, `null`, or empty string—pick one rule.
+- Whether a cursor remains valid if filters or permissions change.
+- Whether **skipped or duplicate elements** can occur if the list mutates between calls; if a consistent snapshot is needed, design for it explicitly.
 
-Không nên dùng một nested array không giới hạn bên trong mọi tài nguyên cha nếu client thường chỉ cần một trang nhỏ của danh sách đó.
+Avoid placing an unbounded nested array inside every parent resource when clients usually only need one small page of that list.
 
-## 9. Tránh “parallel arrays” và key động khó kiểm soát
+## 9. Avoid "Parallel Arrays" and Uncontrolled Dynamic Keys
 
-### 9.1. Parallel arrays dễ gây lệch dữ liệu
+### 9.1. Parallel Arrays Easily Drift Out of Sync
 
-Một ví dụ không nên dùng:
+An example to avoid:
 
 ~~~json
 {
@@ -506,9 +506,9 @@ Một ví dụ không nên dùng:
 }
 ~~~
 
-Client phải dựa vào **vị trí giống nhau ở ba array**. Chỉ cần một danh sách bị lọc, thêm phần tử hoặc sắp xếp khác là dữ liệu bị lệch.
+Clients must rely on **matching positions across three arrays**. As soon as one list is filtered, appended to, or sorted differently, the data misaligns.
 
-Nên dùng array các object:
+Use an array of objects instead:
 
 ~~~json
 {
@@ -519,11 +519,11 @@ Nên dùng array các object:
 }
 ~~~
 
-Mỗi phần tử tự mang đủ thông tin liên quan, dễ thêm trường và dễ kiểm tra schema.
+Each element carries all related information, making it easy to add fields and validate schemas.
 
-### 9.2. Object có key động không phải lúc nào cũng sai
+### 9.2. Dynamic-Key Objects Are Not Always Wrong
 
-Một số API dùng map:
+Some APIs use maps:
 
 ~~~json
 {
@@ -534,14 +534,14 @@ Một số API dùng map:
 }
 ~~~
 
-Thiết kế này có thể tiện khi **tra cứu nhanh theo khóa** và tất cả giá trị có schema đồng nhất. Tuy nhiên, cần cân nhắc:
+This design can be convenient for **fast key lookup** when all values share a uniform schema. However, consider:
 
-- Key `SKU` là dữ liệu nghiệp vụ, không phải tên trường có ý nghĩa cố định trong schema.
-- Khó diễn đạt thứ tự, metadata riêng của từng dòng và lỗi theo từng phần tử.
-- Nếu mã key chứa ký tự đặc biệt, client dùng JSON Pointer/path cần escape đúng.
-- Không phù hợp khi một SKU cần nhiều bản ghi theo kho, thời gian hoặc phân loại.
+- The `SKU` key is business data, not a fixed field name in the schema.
+- It is harder to express ordering, per-line metadata, and per-element errors.
+- If keys contain special characters, clients using JSON Pointer/paths must escape them properly.
+- Unsuitable when one SKU needs multiple records by warehouse, timestamp, or category.
 
-Nếu mỗi mục có nhiều thuộc tính, array object thường rõ hơn:
+When each entry has multiple attributes, an array of objects is usually clearer:
 
 ~~~json
 {
@@ -552,46 +552,46 @@ Nếu mỗi mục có nhiều thuộc tính, array object thường rõ hơn:
 }
 ~~~
 
-**Chọn object map khi khóa thực sự là chỉ số truy cập và schema giá trị nhất quán; chọn array khi mỗi mục là một bản ghi cần metadata, thứ tự, lọc hoặc phân trang.**
+**Choose an object map when the key is genuinely an access index with a uniform value schema; choose an array when each entry is a record needing metadata, ordering, filtering, or pagination.**
 
-## 10. Kiểu dữ liệu nhất quán quan trọng hơn vẻ gọn gàng
+## 10. Consistent Data Types Matter More Than Compactness
 
-Một schema dễ dùng phải ổn định về **kiểu và đơn vị**, không chỉ hình dạng object/array.
+An easy-to-use schema must be consistent in **types and units**, not only object/array shape.
 
-| Dữ liệu | Cách biểu diễn nên cân nhắc | Điều cần làm rõ |
+| Data | Representation to consider | What to clarify |
 | --- | --- | --- |
-| Định danh | String | Có phân biệt chữ hoa/thường? Có thể bắt đầu bằng 0 không? |
-| Số lượng | Integer | Có nhận 0 hoặc số âm? Giới hạn tối đa? |
-| Giá tiền | Integer đơn vị nhỏ nhất hoặc decimal string theo hợp đồng | Currency, độ chính xác, quy tắc làm tròn |
-| Thời điểm | String theo RFC 3339/ISO 8601 có offset | Timezone, độ chính xác, ý nghĩa thời điểm |
-| Cờ trạng thái | Boolean | `false` khác missing/null thế nào? |
-| Trạng thái nghiệp vụ | String enum có định nghĩa | Cách client xử lý giá trị mới |
-| Tập hợp | Array với item schema | Thứ tự, giới hạn, khả năng rỗng |
-| Thông tin có cấu trúc | Object với trường được đặt tên | Required/optional, null, ràng buộc lồng |
+| Identifiers | String | Case-sensitive? Can they have leading zeros? |
+| Quantities | Integer | Are `0` or negative numbers allowed? Maximum limit? |
+| Monetary amounts | Integer in smallest unit or decimal string per contract | Currency, precision, rounding rules |
+| Timestamps | RFC 3339/ISO 8601 string with offset | Time zone, precision, timestamp semantics |
+| Boolean flags | Boolean | How does `false` differ from missing/`null`? |
+| Business statuses | Defined string enum | How clients handle new values |
+| Collections | Array with item schema | Ordering, limits, emptiness |
+| Structured info | Object with named fields | Required/optional, `null`, nested constraints |
 
-### Tránh thay đổi kiểu theo tình huống
+### Avoid Changing Types by Situation
 
-Thiết kế không ổn định:
+Unstable design:
 
 ~~~json
 {"totalMinor":"425000"}
 ~~~
 
-ở một endpoint nhưng lại:
+on one endpoint, yet:
 
 ~~~json
 {"totalMinor":425000}
 ~~~
 
-ở endpoint khác. Client phải xử lý cả hai kiểu dù cùng một khái niệm. Nếu số tiền lớn có nguy cơ vượt giới hạn chính xác số nguyên của runtime tiêu thụ JSON (ví dụ JavaScript Number), có thể cân nhắc **decimal string hoặc kiểu tiền tệ được quy định riêng**. Quyết định phải nhất quán và được mô tả trong schema.
+on another endpoint. Clients are forced to handle two types for the same concept. If large monetary amounts risk exceeding the integer precision limit of JSON-consuming runtimes (such as JavaScript `Number`), consider a **decimal string or a specifically defined money type**. The decision must be consistent and documented in the schema.
 
-Với ngày giờ, đừng trộn `"2026-11-27"` (ngày) với `"2026-11-27T08:20:00Z"` (thời điểm). Hai kiểu này mang ý nghĩa khác nhau.
+For dates and times, do not mix `"2026-11-27"` (a calendar date) with `"2026-11-27T08:20:00Z"` (an instant in time). These two types carry different meanings.
 
-## 11. Định nghĩa hợp đồng bằng JSON Schema
+## 11. Defining the Contract with JSON Schema
 
-JSON Schema cho phép mô tả object, array, kiểu dữ liệu và ràng buộc để máy có thể kiểm tra. Bên dưới là ví dụ **request tạo đơn hàng** dùng JSON Schema Draft 2020-12.
+JSON Schema lets you describe objects, arrays, data types, and constraints so machines can validate them. Below is an example of an **order creation request** using JSON Schema Draft 2020-12.
 
-### 11.1. Request hợp lệ
+### 11.1. Valid Request
 
 ~~~json
 {
@@ -605,11 +605,11 @@ JSON Schema cho phép mô tả object, array, kiểu dữ liệu và ràng buộ
     "city": "Hanoi",
     "countryCode": "VN"
   },
-  "note": "Giao trong giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ~~~
 
-### 11.2. Schema tương ứng
+### 11.2. Corresponding Schema
 
 ~~~json
 {
@@ -664,38 +664,38 @@ JSON Schema cho phép mô tả object, array, kiểu dữ liệu và ràng buộ
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-| Từ khóa | Ý nghĩa trong ví dụ |
+| Keyword | Meaning in the example |
 | --- | --- |
-| `type: object` | Request gốc và các thành phần liên quan phải là object |
-| `required` | Tên trường bắt buộc có mặt |
-| `properties` | Khai báo schema cho những trường đã biết |
-| `type: array` | `items` phải là array |
-| `minItems` / `maxItems` | Giới hạn số dòng hàng, tránh request rỗng/quá lớn |
-| `items` | Mọi phần tử phải tuân theo schema `orderItem` |
-| `minimum: 1` | Số lượng ít nhất là 1 |
-| `$defs` và `$ref` | Tái sử dụng schema con, tránh định nghĩa lặp |
-| `additionalProperties: false` | Trong schema request minh họa, từ chối trường ngoài danh sách cho phép |
+| `type: object` | Root request and related components must be objects |
+| `required` | Field names required to be present |
+| `properties` | Declares schemas for known fields |
+| `type: array` | `items` must be an array |
+| `minItems` / `maxItems` | Bounds item line count, preventing empty or oversized requests |
+| `items` | Every element must satisfy the `orderItem` schema |
+| `minimum: 1` | Quantity must be at least 1 |
+| `$defs` and `$ref` | Reuses child schemas, avoiding duplicate definitions |
+| `additionalProperties: false` | In this illustrative request schema, rejects fields outside the allowlist |
 
-**Các giới hạn trong ví dụ là giả định để minh họa**, phải được xác nhận theo nghiệp vụ và công suất hệ thống. Kiểm tra JSON Schema không tự kiểm tra được mọi điều kiện như SKU có tồn tại, khách hàng có quyền sử dụng địa chỉ hoặc đủ tồn kho.
+**The limits in this example are illustrative assumptions** and must be verified against business requirements and system capacity. JSON Schema validation does not automatically check conditions like whether the SKU exists, the customer is authorized to use the address, or stock is sufficient.
 
-### 11.3. Tách validation cú pháp, schema và nghiệp vụ
+### 11.3. Separating Syntax, Schema, and Business Validation
 
-| Cấp | Ví dụ lỗi | Hành vi API |
+| Level | Example error | API behavior |
 | --- | --- | --- |
-| **Cú pháp JSON** | Thiếu dấu ngoặc, dấu phẩy sai | Từ chối body không parse được |
-| **Schema** | `items` là string thay vì array; `quantity = 0` | Báo trường và ràng buộc không hợp lệ |
-| **Nghiệp vụ** | SKU không tồn tại, đơn vượt hạn mức, không đủ tồn | Trả lỗi nghiệp vụ phù hợp và không tạo đơn sai |
-| **Phân quyền** | Người gọi đặt hàng cho khách không thuộc tenant mình | Kiểm tra quyền tại server, không chỉ dựa vào schema |
+| **JSON syntax** | Missing brace, trailing comma | Reject unparseable body |
+| **Schema** | `items` is a string instead of array; `quantity = 0` | Report invalid field and constraint |
+| **Business** | SKU does not exist, order exceeds credit limit, insufficient stock | Return appropriate business error and do not create invalid order |
+| **Authorization** | Caller places order for a customer outside their tenant | Enforce authorization on server, never rely only on schema |
 
-JSON Schema giúp kiểm tra cấu trúc, nhưng **không thay thế validation nghiệp vụ và security**.
+JSON Schema validates structure, but **does not replace business and security validation**.
 
-## 12. Schema của request và response không nhất thiết giống nhau
+## 12. Request and Response Schemas Do Not Have to Match
 
-Một lỗi phổ biến là tái sử dụng **một schema duy nhất cho tạo, cập nhật và đọc**, dù mỗi operation có những quyền và trạng thái khác nhau.
+A common mistake is reusing **one single schema for create, update, and read**, even though each operation involves different permissions and states.
 
-Ví dụ request tạo đơn:
+Example order creation request:
 
 ~~~json
 {
@@ -711,7 +711,7 @@ Ví dụ request tạo đơn:
 }
 ~~~
 
-Response đọc đơn:
+Order read response:
 
 ~~~json
 {
@@ -737,27 +737,27 @@ Response đọc đơn:
 }
 ~~~
 
-Server tạo `id`, `status`, `lineId`, thời điểm và giá tiền được chốt. Client **không nên được phép tự đặt** các trường này chỉ vì chúng có trong response.
+The server generates `id`, `status`, `lineId`, timestamps, and finalized prices. Clients **must not be allowed to supply** these fields simply because they appear in the response.
 
-Trong hợp đồng:
+In the contract:
 
-- `CreateOrderRequest` mô tả dữ liệu **client được gửi**.
-- `OrderResponse` mô tả dữ liệu **server trả về**.
-- `UpdateOrderRequest` hoặc patch schema giới hạn những thuộc tính **được sửa**.
+- `CreateOrderRequest` describes data **the client may send**.
+- `OrderResponse` describes data **the server returns**.
+- `UpdateOrderRequest` or a patch schema restricts which attributes **may be modified**.
 
-Điều này giúp tránh **mass assignment**: nếu server trực tiếp ánh xạ mọi field của JSON đầu vào vào model database, client có thể gửi thêm `status: "paid"` hoặc `isAdmin: true` để ghi giá trị không có quyền.
+This prevents **mass assignment**: if the server maps every incoming JSON field straight into a database entity, a client could send `status: "paid"` or `isAdmin: true` to overwrite unauthorized values.
 
-### 12.1. Đóng/mở schema đúng nơi
+### 12.1. Opening/Closing Schemas in the Right Places
 
-`additionalProperties: false` trong **request** có thể giúp bắt lỗi đánh máy và từ chối field không được phép; nhưng có thể làm client mới khó gửi trường mới tới server cũ. Quyết định cần gắn với chính sách versioning.
+`additionalProperties: false` in a **request** catches typos and rejects disallowed fields, though it can prevent newer clients from sending new fields to older servers. Decisions must align with versioning policy.
 
-Với **response**, client nên được thiết kế để **không vỡ khi server bổ sung trường không bắt buộc**, nếu hợp đồng cam kết tiến hóa theo hướng đó. Một parser client cấu hình từ chối mọi trường lạ có thể tự tạo breaking change dù server chỉ thêm metadata.
+For **responses**, clients should be built **not to break when the server adds optional fields**, if the contract commits to evolving that way. A client parser configured to reject every unknown field can create its own breaking change even when the server merely adds metadata.
 
-Không áp dụng cùng một quy tắc “đóng chặt mọi object” cho cả request và response mà không xét chiến lược tương thích.
+Do not apply the same "tightly close every object" rule to both requests and responses without considering compatibility strategy.
 
-## 13. Đưa schema vào hợp đồng HTTP/OpenAPI
+## 13. Putting Schemas into an HTTP/OpenAPI Contract
 
-Hình dạng object/array còn phải gắn với **method, content type, status code và lỗi**. Ví dụ một API tạo đơn:
+Object/array shapes must also tie into **methods, content types, status codes, and errors**. Example order creation API:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -788,7 +788,7 @@ Content-Type: application/json
 }
 ~~~
 
-Trong tài liệu OpenAPI, mỗi operation nên mô tả `requestBody.content.application/json.schema` và `responses` tương ứng. Ví dụ ngắn:
+In OpenAPI documentation, each operation should specify `requestBody.content.application/json.schema` and its corresponding `responses`. Short example:
 
 ~~~yaml
 paths:
@@ -817,13 +817,13 @@ paths:
           description: Validation failed
 ~~~
 
-Đoạn trên chỉ minh họa phần operation; khi triển khai cần định nghĩa đủ các component schema và response lỗi. Nếu API dùng OpenAPI 3.0, một số quy tắc biểu diễn nullable và dialect schema khác với OpenAPI 3.1/JSON Schema 2020-12; cần sử dụng **đúng phiên bản đặc tả của dự án**.
+The snippet above only illustrates the operation section; when implementing, define full component schemas and error responses. If the API uses OpenAPI 3.0, certain rules for representing nullable fields and schema dialects differ from OpenAPI 3.1/JSON Schema 2020-12; use **the exact specification version chosen by the project**.
 
-## 14. Lỗi cấu trúc nên được trả ở dạng có thể xử lý
+## 14. Structural Errors Should Be Returned in Actionable Form
 
-Một client cần biết **trường nào sai**, **ràng buộc nào bị vi phạm** và **cách sửa**, không chỉ thông báo “Invalid payload”.
+A client needs to know **which field failed**, **which constraint was violated**, and **how to fix it**, not just a message saying "Invalid payload."
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -838,7 +838,7 @@ Ví dụ request:
 }
 ~~~
 
-Response lỗi có thể dùng Problem Details với trường mở rộng do API tự định nghĩa:
+The error response can use Problem Details with API-defined extension fields:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -863,44 +863,44 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`errors`, `path` và `code` trong ví dụ là **trường mở rộng riêng của API**, không phải một danh sách bắt buộc của chuẩn Problem Details. Đường dẫn dạng JSON Pointer giúp client gắn lỗi với vị trí dữ liệu, nhưng phải công bố cách escape các key đặc biệt và bảo vệ thông tin nhạy cảm.
+`errors`, `path`, and `code` in this example are **custom extension fields of the API**, not a mandatory part of the Problem Details standard. JSON Pointer paths help clients map errors to data locations, though escaping rules for special keys and protection of sensitive data must be published.
 
-Đừng trả stack trace, SQL statement hoặc các giá trị bí mật vào body lỗi. Phải giới hạn tổng số lỗi/độ dài thông điệp để tránh response quá lớn.
+Never return stack traces, SQL statements, or secret values in error bodies. Bound total error counts and message lengths to prevent oversized responses.
 
-## 15. Khả năng tương thích khi thay đổi cấu trúc
+## 15. Compatibility When Changing Structures
 
-Khi hợp đồng đã được nhiều consumer dùng, mọi thay đổi object/array cần được xem xét dưới góc nhìn **client cũ và server mới**, **client mới và server cũ**.
+Once a contract is used by multiple consumers, every object/array change must be evaluated from both **old client with new server** and **new client with old server** perspectives.
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| Thêm field optional vào response object | Client kiểm tra schema quá chặt có thể từ chối field lạ | Công bố chính sách cho phép ignore unknown response fields |
-| Thêm required field vào request | Client cũ không gửi field sẽ bị từ chối | Tránh thay đổi trực tiếp hoặc tạo version mới |
-| Đổi `customerId` string thành object `customer` | Client cũ parse sai kiểu | Cân nhắc field mới và chuyển đổi có lộ trình |
-| Đổi `items` từ array thành object key theo SKU | Phá vỡ toàn bộ code duyệt danh sách | Giữ schema cũ hoặc version mới |
-| Đổi `items: []` thành `items: null` | Client có thể crash hoặc xử lý khác | Giữ cardinality và ngữ nghĩa null ổn định |
-| Đổi `totalMinor` từ integer thành string | Phá vỡ xử lý kiểu | Có field/version mới nếu cần đổi độ chính xác |
-| Đổi ý nghĩa trường giữ nguyên tên | Dễ gây lỗi âm thầm hơn đổi kiểu | Quản lý như breaking change ngữ nghĩa |
-| Thêm giá trị `status` mới | Client dùng switch không có default có thể xử lý sai | Công bố cơ chế xử lý unknown status hoặc version |
-| Đổi thứ tự array mà client đang dựa vào | Client biểu diễn dữ liệu sai | Định nghĩa và duy trì quy tắc sắp xếp |
-| Thêm object lồng rất lớn | Tăng băng thông/parse latency | Cân nhắc summary, link hoặc opt-in expansion |
+| Add optional field to response object | Strict schema-checking clients may reject unknown fields | Publish policy allowing clients to ignore unknown response fields |
+| Add required field to request | Old clients omitting the field will be rejected | Avoid changing in place or create a new version |
+| Change `customerId` string to `customer` object | Old clients fail parsing type | Consider a new field and phased migration |
+| Change `items` from array to object keyed by SKU | Breaks all list-iteration code | Keep old schema or release a new version |
+| Change `items: []` to `items: null` | Clients may crash or behave differently | Keep cardinality and null semantics stable |
+| Change `totalMinor` from integer to string | Breaks type handling | Introduce a new field/version if precision must change |
+| Change field meaning while keeping the same name | Causes silent bugs worse than type changes | Manage as a semantic breaking change |
+| Add a new `status` value | Clients using switch without default may misbehave | Publish unknown-status handling or version |
+| Change array ordering that clients rely on | Clients render or process data wrongly | Define and maintain sorting rules |
+| Add huge nested object | Increases bandwidth and parse latency | Consider summary, links, or opt-in expansion |
 
-**Tương thích không chỉ là JSON vẫn parse được.** Hai phiên bản có thể cùng hợp lệ về cú pháp nhưng khác ý nghĩa tiền tệ, thời điểm, quyền hiển thị hoặc thứ tự phần tử, khiến hệ thống tích hợp xử lý sai.
+**Compatibility is not just "JSON still parses."** Two versions can both be syntactically valid while differing in currency meaning, timestamp semantics, visibility permissions, or element order, causing integrating systems to process data incorrectly.
 
-### 15.1. Chiến lược tiến hóa
+### 15.1. Evolution Strategy
 
-1. Đặt tên field ổn định, cụ thể, tránh viết tắt dễ hiểu nhầm.
-2. Tách schema request/response theo ý định operation.
-3. Ưu tiên bổ sung field optional cho nhu cầu mới, với ngữ nghĩa rõ.
-4. Không thay đổi kiểu của một field đã công bố mà không có kế hoạch chuyển đổi.
-5. Không tận dụng field cũ để truyền một ý nghĩa hoàn toàn mới.
-6. Sử dụng versioning khi thay đổi hình dạng hoặc ngữ nghĩa không tương thích.
-7. Kiểm thử cả consumer cũ và mới, không chỉ endpoint mới.
+1. Choose stable, specific field names; avoid ambiguous abbreviations.
+2. Separate request/response schemas by operation intent.
+3. Prefer adding optional fields for new needs, with clear semantics.
+4. Never change the type of a published field without a migration plan.
+5. Do not repurpose an old field to convey an entirely new meaning.
+6. Use versioning when making incompatible shape or semantic changes.
+7. Test both old and new consumers, not only the new endpoint.
 
-## 16. Bảo mật và hiệu năng của cấu trúc lồng
+## 16. Security and Performance of Nested Structures
 
-### 16.1. Không trả toàn bộ object nội bộ
+### 16.1. Do Not Return Entire Internal Objects
 
-Một object khách hàng trong database có thể chứa:
+A customer object in the database might contain:
 
 ~~~text
 customer_id
@@ -912,124 +912,124 @@ kyc_documents
 created_at
 ~~~
 
-Không nên serialize toàn bộ object này để đưa vào `customer` của Order API. Schema response phải **chủ động chọn trường được phép hiển thị**. Đặc biệt với array lồng nhiều cấp, kiểm tra quyền **cho từng tài nguyên con**; được xem đơn hàng không có nghĩa được xem mọi tài liệu KYC hoặc dữ liệu thanh toán của khách hàng.
+Do not serialize this entire object into the Order API's `customer` field. The response schema must **explicitly select fields allowed for disclosure**. Especially in deeply nested arrays, enforce authorization **on every child resource**; permission to view an order does not imply permission to view all of the customer's KYC documents or payment data.
 
-### 16.2. Giới hạn độ sâu, số phần tử và độ lớn body
+### 16.2. Limit Depth, Element Counts, and Body Size
 
-Một request lồng quá sâu hoặc chứa array hàng triệu phần tử có thể làm server tiêu tốn CPU, RAM hoặc stack khi parse/validation.
+A deeply nested request or one containing arrays with millions of elements can exhaust server CPU, RAM, or stack during parsing/validation.
 
-Nên giới hạn:
+Enforce limits on:
 
-- **Kích thước request body**.
-- **Độ sâu tối đa** của cấu trúc lồng khi parser/validator hỗ trợ.
-- **Số phần tử array** như `maxItems`.
-- **Độ dài string** như `maxLength`.
-- Số object và số trường động nếu schema cho phép.
-- Số record trả trong danh sách và độ sâu expansion.
+- **Request body size**.
+- **Maximum nesting depth** where supported by the parser/validator.
+- **Array element count** via `maxItems`.
+- **String length** via `maxLength`.
+- Number of objects and dynamic keys if allowed by the schema.
+- Number of records returned in lists and expansion depth.
 
-Response lớn khiến latency, chi phí băng thông, thời gian parse và áp lực bộ nhớ tăng. Phân trang, chọn trường và tách endpoint chuyên biệt có thể làm hợp đồng dễ dùng hơn.
+Large responses increase latency, bandwidth cost, parse time, and memory pressure. Pagination, field selection, and dedicated endpoints can make the contract easier to use.
 
-### 16.3. Tránh dữ liệu không đáng tin trong key động
+### 16.3. Avoid Untrusted Data in Dynamic Keys
 
-Nếu key của object được tạo từ dữ liệu người dùng, cần tránh các trường gây vấn đề cho code xử lý object/map, nhất là khi client chuyển JSON sang object có prototype hoặc dùng các path động. Dùng parser và kiểu map an toàn; không thực thi key như mã lệnh hoặc dùng trực tiếp để truy cập tài nguyên vượt quyền.
+If object keys are generated from user input, guard against keys that cause issues in object/map handling code, especially when clients map JSON to objects with prototypes or evaluate dynamic paths. Use safe parsers and map types; never execute keys as code or use them directly to access unauthorized resources.
 
-## 17. Quy trình thiết kế object/array từ một yêu cầu nghiệp vụ
+## 17. Workflow for Designing Objects/Arrays from a Business Requirement
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. **Xác định tác vụ consumer**: màn hình, workflow hoặc dịch vụ cần đọc/ghi thông tin gì?
-2. **Liệt kê thực thể và quan hệ**: Order, OrderItem, Customer, Address, Shipment.
-3. **Chọn tài nguyên gốc**: URI và response đang đại diện cho đối tượng nào?
-4. **Xác định cardinality**: trường đơn lẻ là string/object hay tập hợp là array?
-5. **Quyết định lồng hay tham chiếu**: dựa vào vòng đời, kích thước, quyền và tần suất sử dụng.
-6. **Đặt tên và kiểu dữ liệu**: ID, giá, ngày giờ, trạng thái, units.
-7. **Chốt required, optional, null, missing** cho từng operation.
-8. **Định nghĩa schema và validation**: JSON Schema/OpenAPI, giới hạn và lỗi.
-9. **Đánh giá bảo mật và hiệu năng**: field filtering, độ sâu, pagination, quota.
-10. **Kiểm tra tương thích**: thay đổi nào sẽ ảnh hưởng client hiện tại?
+1. **Identify consumer tasks**: which screens, workflows, or services need to read/write what data?
+2. **List entities and relationships**: Order, OrderItem, Customer, Address, Shipment.
+3. **Choose the root resource**: what does the URI and response represent?
+4. **Determine cardinality**: is a field a single string/object or an array collection?
+5. **Decide nesting vs referencing**: based on lifecycle, size, permissions, and usage frequency.
+6. **Name fields and pick types**: IDs, prices, timestamps, statuses, units.
+7. **Finalize required, optional, null, and missing** per operation.
+8. **Define schemas and validation**: JSON Schema/OpenAPI, limits, and errors.
+9. **Assess security and performance**: field filtering, depth, pagination, quotas.
+10. **Check compatibility**: which changes could affect existing clients?
 
-### Ví dụ quyết định cho một response Order
+### Example Design Decisions for an Order Response
 
-| Câu hỏi | Quyết định mẫu | Lý do |
+| Question | Sample decision | Reason |
 | --- | --- | --- |
-| Có nhiều dòng hàng? | `items` là array object | Cần quantity và SKU cho mỗi dòng |
-| Mỗi dòng có ID? | Có `lineId` | Dễ tham chiếu, không phụ thuộc vị trí |
-| Địa chỉ giao hàng? | Object lồng `shippingAddress` | Dữ liệu thuộc đơn tại thời điểm đặt |
-| Khách hàng? | `customerId` và tùy chọn summary/link | Có tài nguyên độc lập và quyền truy cập riêng |
-| Thanh toán? | URI liên quan hoặc summary tối thiểu | Nhạy cảm, có nhiều giao dịch/trạng thái |
-| Lịch sử trạng thái lớn? | Endpoint phân trang | Tránh response Order phình vô hạn |
-| Không có tag? | `tags: []` nếu schema công bố luôn trả | Client xử lý nhất quán |
-| Client sửa trạng thái đơn? | Operation riêng, không cho sửa tự do | Trạng thái phụ thuộc nghiệp vụ và quyền |
+| Multiple order lines? | `items` is an array of objects | Need quantity and SKU per line |
+| Does each line have an ID? | Include `lineId` | Easy referencing without relying on position |
+| Shipping address? | Nested object `shippingAddress` | Data belongs to the order at placement time |
+| Customer? | `customerId` and optional summary/link | Independent resource with separate access control |
+| Payments? | Related URI or minimal summary | Sensitive, multiple transactions/statuses |
+| Large status history? | Paginated endpoint | Prevents Order response from growing unboundedly |
+| No tags? | `tags: []` if schema promises always present | Consistent client handling |
+| Client updates order status? | Dedicated operation, no free-form edit | Status depends on business rules and permissions |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1 — Một phần tử hay một array?
+### Exercise 1 — One Element or an Array?
 
-Endpoint trả `"items":{"sku":"BK-01"}` khi đơn có một dòng, và `"items":[...]` khi đơn có từ hai dòng. Vấn đề là gì?
+An endpoint returns `"items":{"sku":"BK-01"}` when an order has one line, and `"items":[...]` when it has two or more lines. What is the problem?
 
-**Gợi ý:** Client phải xử lý hai kiểu; hãy dùng **array ổn định**, kể cả có một phần tử.
+**Hint:** Clients must handle two types; always use a **consistent array**, even with a single element.
 
-### Bài 2 — Null, rỗng hay thiếu?
+### Exercise 2 — Null, Empty, or Missing?
 
-Response `{"tags":[]}` khác gì `{"tags":null}` và `{}`? Có thể tự coi tương đương không?
+How does `{"tags":[]}` differ from `{"tags":null}` and `{}`? Can they automatically be treated as equivalent?
 
-**Gợi ý:** Không tự coi tương đương. Schema và nghiệp vụ phải mô tả sự khác nhau giữa danh sách rỗng, null và không có thuộc tính.
+**Hint:** Do not treat them as equivalent by default. The schema and business rules must describe the difference between an empty list, `null`, and an omitted property.
 
-### Bài 3 — Lồng quá sâu
+### Exercise 3 — Over-Nesting
 
-GET một customer trả mọi order, mọi payment và mọi audit event trong cùng body. Nêu ba rủi ro và một thiết kế thay thế.
+GET on a customer returns every order, every payment, and every audit event in one body. Name three risks and an alternative design.
 
-**Gợi ý:** Payload lớn, latency/CPU cao, rò quyền và khó phân trang; trả summary, URI liên kết và endpoint phân trang.
+**Hint:** Large payloads, high latency/CPU, permission leaks, and difficulty paginating; return summaries, link URIs, and paginated endpoints.
 
-### Bài 4 — Required và null
+### Exercise 4 — Required and Null
 
-Schema khai báo `required: ["note"]` nhưng `note` có `type: ["string","null"]`. `{"note":null}` có hợp lệ không?
+A schema declares `required: ["note"]` while `note` has `type: ["string","null"]`. Is `{"note":null}` valid?
 
-**Gợi ý:** Có, xét theo ràng buộc đã nêu; `required` chỉ kiểm tra field tồn tại, còn type cho phép null.
+**Hint:** Yes, given those constraints; `required` only checks that the field is present, while `type` permits `null`.
 
-### Bài 5 — Parallel arrays
+### Exercise 5 — Parallel Arrays
 
-API trả danh sách SKU và quantity trong hai array riêng. Vì sao thiết kế này mong manh?
+An API returns a list of SKUs and quantities in two separate arrays. Why is this design fragile?
 
-**Gợi ý:** Hai array có thể bị lọc/sắp xếp lệch; nên dùng array các object, mỗi object chứa cả SKU và quantity.
+**Hint:** The two arrays can drift out of sync through filtering or sorting; use an array of objects where each object contains both SKU and quantity.
 
-### Bài 6 — Tương thích phiên bản
+### Exercise 6 — Version Compatibility
 
-Server thêm field `riskLevel` vào response, client cũ cấu hình parser không chấp nhận field ngoài schema. Vấn đề nằm ở đâu?
+The server adds a `riskLevel` field to a response, and an old client configured its parser to reject fields outside its schema. Where does the issue lie?
 
-**Gợi ý:** Chính sách tiến hóa và khả năng xử lý field lạ cần được thống nhất. Thêm field có thể là thay đổi an toàn với client linh hoạt, nhưng lại phá client strict.
+**Hint:** Evolution policy and unknown-field handling must be agreed upon. Adding a field can be safe for tolerant clients, yet break strict clients.
 
-### Bài 7 — PATCH với null
+### Exercise 7 — PATCH with Null
 
-Client gửi `{"nickname":null}` với Content-Type `application/merge-patch+json`. Có phải đang gán một giá trị nullable bình thường?
+A client sends `{"nickname":null}` with `Content-Type: application/merge-patch+json`. Is this assigning a normal nullable value?
 
-**Gợi ý:** Không mặc định. Theo JSON Merge Patch, null trong object patch thường có ý nghĩa **xóa thuộc tính**.
+**Hint:** Not by default. Under JSON Merge Patch, `null` in a patch object normally means **remove the property**.
 
-### Bài 8 — Schema có đủ bảo đảm an toàn không?
+### Exercise 8 — Is Schema Enough for Security?
 
-Request tạo đơn hợp lệ theo JSON Schema nhưng chứa `customerId` của tenant khác. Có thể chấp nhận vì schema hợp lệ không?
+An order creation request passes JSON Schema validation, yet contains a `customerId` belonging to another tenant. Can it be accepted because the schema passed?
 
-**Gợi ý:** Không. Server phải kiểm tra authorization và quy tắc nghiệp vụ độc lập với validation hình dạng JSON.
+**Hint:** No. The server must enforce authorization and business rules independently of JSON shape validation.
 
-## 19. Checklist trước khi công bố schema API
+## 19. Checklist Before Publishing an API Schema
 
-- [ ] **Object** đại diện cho thực thể/nhóm thông tin có ý nghĩa, tên field rõ ràng và duy nhất.
-- [ ] **Array** được sử dụng nhất quán cho tập hợp; không đổi thành object khi chỉ có một phần tử.
-- [ ] Đã xác định **số phần tử tối thiểu/tối đa, thứ tự và ID ổn định** cho phần tử cần tham chiếu.
-- [ ] Không dùng parallel arrays nếu mỗi phần tử có nhiều thuộc tính liên quan.
-- [ ] Nested structure có độ sâu hợp lý, không phản ánh máy móc toàn bộ mô hình database.
-- [ ] Tài nguyên con có vòng đời/quyền/truy vấn riêng được cân nhắc **tham chiếu bằng ID/URI**.
-- [ ] Đã phân biệt **snapshot, summary và dữ liệu hiện hành** khi lồng tài nguyên khác.
-- [ ] Mỗi field có kiểu, đơn vị, định dạng và ý nghĩa được công bố; tránh đổi kiểu khi giá trị rỗng.
-- [ ] **Required, optional, null, missing, empty object/array** có ngữ nghĩa nhất quán.
-- [ ] Request tạo/cập nhật và response có schema phù hợp quyền ghi/đọc, tránh mass assignment.
-- [ ] JSON Schema/OpenAPI kiểm tra được object, array, item schema và các giới hạn quan trọng.
-- [ ] Lỗi schema có vị trí trường và mã lỗi hữu ích, không làm lộ thông tin nhạy cảm.
-- [ ] Danh sách lớn có **pagination, max limit và quy tắc sắp xếp ổn định**.
-- [ ] Giới hạn payload, độ sâu, array size và expansion được kiểm thử dưới tải thực tế.
-- [ ] Các thay đổi cấu trúc có kế hoạch **tương thích phiên bản** và contract test với client cũ.
-- [ ] Đã kiểm tra **object-level authorization**, field filtering và không serialize dữ liệu nội bộ ngoài hợp đồng.
+- [ ] **Objects** represent meaningful entities/attribute groups with clear, unique field names.
+- [ ] **Arrays** are used consistently for collections; never turned into objects when containing one item.
+- [ ] **Minimum/maximum element counts, ordering, and stable IDs** are defined for referenceable items.
+- [ ] No parallel arrays are used when each element has multiple related attributes.
+- [ ] Nested structures have reasonable depth and do not mechanically mirror the entire database model.
+- [ ] Child resources with separate lifecycles/permissions/queries are considered for **ID/URI referencing**.
+- [ ] **Snapshots, summaries, and live data** are clearly distinguished when embedding related resources.
+- [ ] Every field has a published type, unit, format, and meaning; avoid changing types when values are empty.
+- [ ] **Required, optional, null, missing, and empty object/array** have consistent semantics.
+- [ ] Create/update requests and responses have schemas matching write/read permissions to prevent mass assignment.
+- [ ] JSON Schema/OpenAPI validates objects, arrays, item schemas, and critical bounds.
+- [ ] Schema errors provide field locations and useful error codes without leaking sensitive data.
+- [ ] Large lists include **pagination, max limits, and stable sort rules**.
+- [ ] Payload size, depth, array size, and expansion limits are tested under realistic load.
+- [ ] Structural changes have a **version compatibility** plan and contract tests against old clients.
+- [ ] **Object-level authorization**, field filtering, and exclusion of uncontracted internal data are verified.
 
 ---
 
-**Ghi nhớ:** **Object** phù hợp với thực thể và nhóm thuộc tính có tên; **array** phù hợp với tập hợp nhiều phần tử có cấu trúc nhất quán; **cấu trúc lồng** nên dùng khi dữ liệu gắn chặt với ngữ cảnh cha và có kích thước hợp lý. Một hợp đồng API dễ sử dụng phải làm rõ **kiểu, cardinality, required/optional/null, thứ tự, ID, giới hạn, validation và khả năng tương thích**, để client tích hợp an toàn, xử lý đơn giản và không bị bất ngờ khi dữ liệu hoặc hệ thống phát triển.
+**Takeaway:** **Objects** suit entities and named attribute groups; **arrays** suit collections of consistently structured elements; **nested structures** should be used when data is tightly bound to the parent context and bounded in size. An easy-to-use API contract clarifies **types, cardinality, required/optional/null, ordering, IDs, limits, validation, and compatibility**, allowing clients to integrate safely, handle data simply, and avoid surprises as data or systems evolve.

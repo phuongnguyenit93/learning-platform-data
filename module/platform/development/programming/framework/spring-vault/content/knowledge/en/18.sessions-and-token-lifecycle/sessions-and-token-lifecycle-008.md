@@ -1,54 +1,54 @@
-# AuthenticationListener và AuthenticationErrorListener trong Spring Vault
+# AuthenticationListener and AuthenticationErrorListener in Spring Vault
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and context
 
-Trong chương **Phiên và vòng đời token** của module **SPRING_VAULT**, ứng dụng Java dùng `VaultTemplate` để đọc KV secrets, gọi Transit encryption, PKI hoặc các secrets engine khác của HashiCorp Vault. Để thực hiện request, ứng dụng cần **Vault client token** hợp lệ. Với phương thức đăng nhập theo workload như Kubernetes, AppRole hoặc AWS, token được cấp sau khi `ClientAuthentication` đăng nhập, rồi được `SessionManager` cung cấp cho `VaultTemplate`.
+In the **Sessions and Token Lifecycle** chapter of the **SPRING_VAULT** module, Java applications use `VaultTemplate` to read KV secrets, call Transit encryption, PKI, or other HashiCorp Vault secrets engines. To execute requests, the application needs a valid **Vault client token**. With workload authentication methods such as Kubernetes, AppRole, or AWS, a token is issued after `ClientAuthentication` logs in and is then supplied to `VaultTemplate` by `SessionManager`.
 
-Token có thể hết hạn, được gia hạn, bị thu hồi hoặc phải cấp lại. Khi nhiều Pod cùng chạy, cần phân biệt một lần renew bình thường với sự cố đăng nhập ảnh hưởng nhiều replica. Spring Vault cung cấp hai giao diện lắng nghe **vòng đời xác thực**:
+Tokens can expire, be renewed, be revoked, or require re-issuance. When multiple Pods are running, you must distinguish a normal renewal from a login outage affecting multiple replicas. Spring Vault provides two interfaces to listen to the **authentication lifecycle**:
 
-- `AuthenticationListener`: nhận các sự kiện bình thường liên quan đến đăng nhập và token, chẳng hạn vừa đăng nhập thành công, chuẩn bị/đã gia hạn, chuẩn bị/đã thu hồi hoặc session token bị loại bỏ do hết hạn.
-- `AuthenticationErrorListener`: nhận các sự kiện lỗi trong quá trình đăng nhập, gia hạn hay thu hồi token.
+- `AuthenticationListener`: receives normal events related to login and tokens, such as a successful login, upcoming/completed renewal, upcoming/completed revocation, or removal of an expired session token.
+- `AuthenticationErrorListener`: receives error events occurring during token login, renewal, or revocation.
 
-Hai listener giúp **quan sát và kết nối các thành phần quản lý vòng đời**, không phải một cơ chế tự động sửa lỗi quyền truy cập hoặc thay thế `LifecycleAwareSessionManager`.
+These two listeners help **observe and coordinate lifecycle-management components**; they are not a mechanism to automatically fix access permissions or replace `LifecycleAwareSessionManager`.
 
-Sau bài học, bạn có thể phân biệt hai callback, đăng ký listener đúng chỗ, hiểu các loại event, đo metrics không làm lộ token, xử lý các tình huống lỗi và lập kiểm thử tích hợp.
+After this lesson, you will be able to distinguish the two callbacks, register listeners in the right place, understand the event types, record metrics without leaking tokens, handle error scenarios, and build integration tests.
 
-## 2. Nằm ở đâu trong kiến trúc Spring Vault?
+## 2. Where do they sit in Spring Vault's architecture?
 
-Luồng xác thực đồng bộ thông thường:
+Typical synchronous authentication flow:
 
-1. `VaultTemplate` chuẩn bị gọi KV/Transit/PKI và yêu cầu `SessionManager.getSessionToken()`.
-2. Nếu chưa có session hợp lệ, `LifecycleAwareSessionManager` dùng `ClientAuthentication` đăng nhập Vault.
-3. Sau khi đăng nhập thành công, manager phát sự kiện `AfterLoginEvent`.
-4. Khi token có TTL và đủ điều kiện renew, manager lên lịch gia hạn; vòng đời renew phát các sự kiện tương ứng.
-5. Nếu login, renew hoặc revoke gặp lỗi, manager có thể phát một `AuthenticationErrorEvent` cụ thể; logic quản lý session quyết định có tiếp tục giữ, bỏ hoặc cấp lại token.
-6. Listener được gọi để ghi nhận sự kiện, tăng metric hoặc kích hoạt một phối hợp có kiểm soát với thành phần quản lý secret lease.
+1. `VaultTemplate` prepares to call KV/Transit/PKI and requests `SessionManager.getSessionToken()`.
+2. If no valid session exists yet, `LifecycleAwareSessionManager` uses `ClientAuthentication` to log into Vault.
+3. After a successful login, the manager publishes an `AfterLoginEvent`.
+4. When the token has a TTL and is eligible for renewal, the manager schedules renewal; the renewal lifecycle emits corresponding events.
+5. If login, renewal, or revocation encounters an error, the manager may publish a specific `AuthenticationErrorEvent`; session management logic decides whether to keep, discard, or reissue the token.
+6. Listeners are invoked to record the event, increment metrics, or trigger controlled coordination with secret lease management components.
 
 ~~~mermaid
 flowchart TD
-    A[VaultTemplate cần Vault token] --> B[SessionManager]
-    B --> C{Token sử dụng được?}
-    C -- Có --> D[Request tới KV / Transit / PKI]
-    C -- Không --> E[ClientAuthentication login vào Vault]
-    E --> F{Login thành công?}
-    F -- Có --> G[AfterLoginEvent]
-    F -- Không --> H[LoginFailedEvent]
+    A[VaultTemplate needs Vault token] --> B[SessionManager]
+    B --> C{Token usable?}
+    C -- Yes --> D[Request to KV / Transit / PKI]
+    C -- No --> E[ClientAuthentication logs into Vault]
+    E --> F{Login succeeded?}
+    F -- Yes --> G[AfterLoginEvent]
+    F -- No --> H[LoginFailedEvent]
     G --> I[AuthenticationListener]
     H --> J[AuthenticationErrorListener]
     G --> D
-    B --> K[Đến lịch renew / shutdown]
-    K --> L{Renew hoặc revoke thành công?}
-    L -- Có --> M[Before/After ... Event]
-    L -- Không --> N[Renewal/RevocationFailedEvent]
+    B --> K[Renewal schedule / shutdown reached]
+    K --> L{Renew or revoke succeeded?}
+    L -- Yes --> M[Before/After ... Event]
+    L -- No --> N[Renewal/RevocationFailedEvent]
     M --> I
     N --> J
 ~~~
 
-**Quan trọng:** `LifecycleAwareSessionManager` là nguồn event phổ biến; `SimpleSessionManager` hoặc một `SessionManager` tùy biến không nhất thiết phát các sự kiện này. Nếu ứng dụng dùng token được quản lý hoàn toàn từ bên ngoài và không login/renew qua manager đang quan sát, bạn có thể không thấy các event mong đợi.
+**Important:** `LifecycleAwareSessionManager` is the standard event source; `SimpleSessionManager` or a custom `SessionManager` does not necessarily publish these events. If an application uses an externally managed token and does not log in or renew through the observed manager, you may not see the expected events.
 
-## 3. API và chữ ký callback
+## 3. API and callback signatures
 
-Các API thuộc package `org.springframework.vault.authentication.event`:
+These APIs belong to package `org.springframework.vault.authentication.event`:
 
 ~~~java
 import org.springframework.vault.authentication.event.AuthenticationEvent;
@@ -58,91 +58,91 @@ import org.springframework.vault.authentication.event.AuthenticationErrorListene
 
 AuthenticationListener normalListener =
         (AuthenticationEvent event) -> {
-            // Sự kiện vòng đời không lỗi.
+            // Non-error lifecycle event.
         };
 
 AuthenticationErrorListener errorListener =
         (AuthenticationErrorEvent event) -> {
-            // Sự kiện lỗi đăng nhập, gia hạn hoặc thu hồi token.
+            // Login, renewal, or token revocation error event.
         };
 ~~~
 
-| Giao diện | Phương thức | Tham số | Mục đích |
+| Interface | Method | Parameter | Purpose |
 |---|---|---|---|
-| `AuthenticationListener` | `void onAuthenticationEvent(AuthenticationEvent event)` | Một `AuthenticationEvent`, ví dụ `AfterLoginEvent` | Theo dõi tiến trình bình thường của token/session. |
-| `AuthenticationErrorListener` | `void onAuthenticationError(AuthenticationErrorEvent event)` | Một `AuthenticationErrorEvent`, ví dụ `LoginFailedEvent` | Theo dõi lỗi xuất hiện trong vòng đời auth token. |
+| `AuthenticationListener` | `void onAuthenticationEvent(AuthenticationEvent event)` | An `AuthenticationEvent`, e.g., `AfterLoginEvent` | Tracks normal token/session progression. |
+| `AuthenticationErrorListener` | `void onAuthenticationError(AuthenticationErrorEvent event)` | An `AuthenticationErrorEvent`, e.g., `LoginFailedEvent` | Tracks errors arising during auth token lifecycle. |
 
-Mỗi giao diện là **functional interface** nên có thể đăng ký lambda, method reference hoặc một class triển khai đầy đủ. Hai callback **không trả về token mới, không quyết định có retry hay không**. Chúng nhận sự kiện do session manager phát.
+Each interface is a **functional interface**, so you can register a lambda, method reference, or full implementation class. Neither callback **returns a new token or decides whether to retry**. They simply receive events published by the session manager.
 
-### Event object chứa gì?
+### What do the event objects contain?
 
-`AuthenticationEvent` kế thừa `ApplicationEvent`; phương thức `getSource()` trả về một `VaultToken`. Đó là **credential nhạy cảm**. **Không log `event.getSource()`, `getToken()`, `toString()` hoặc serialize event** vào HTTP/log/metrics.
+`AuthenticationEvent` extends `ApplicationEvent`; its `getSource()` method returns a `VaultToken`. That is a **sensitive credential**. **Never log `event.getSource()`, `getToken()`, `toString()`, or serialize the event** into HTTP responses, logs, or metrics.
 
-`AuthenticationErrorEvent` cũng là `ApplicationEvent` và cung cấp `getException()` để lấy nguyên nhân lỗi. `getSource()` của loại event này là `Object` và **cũng có thể chứa token**. Thông điệp lỗi HTTP có thể chứa dữ liệu vận hành nhạy cảm; nên phân loại exception bằng type/status đã kiểm duyệt thay vì xuất raw object hoặc stack trace lên hệ thống rộng quyền.
+`AuthenticationErrorEvent` is also an `ApplicationEvent` and exposes `getException()` to retrieve the error cause. Its `getSource()` returns `Object` and **can also contain a token**. HTTP error messages may include sensitive operational data; classify exceptions using sanitized types/statuses rather than emitting raw objects or stack traces to broadly accessible systems.
 
-Lưu ý: dù các event kế thừa `ApplicationEvent`, Spring Vault có cơ chế multicaster **riêng**. Cách đăng ký có căn cứ là `addAuthenticationListener(...)` và `addErrorListener(...)` trên đúng session manager. Chỉ đánh dấu `@EventListener` hoặc khai báo class listener thành `@Component` không bảo đảm nhận được các event nội bộ này.
+Note: although these events extend `ApplicationEvent`, Spring Vault uses its **own** multicaster mechanism. The reliable way to register is calling `addAuthenticationListener(...)` and `addErrorListener(...)` on the target session manager. Merely annotating a method with `@EventListener` or declaring a listener class as `@Component` does not guarantee receiving these internal events.
 
-## 4. Các sự kiện mà AuthenticationListener nhận
+## 4. Events received by AuthenticationListener
 
-Các tên class sau thuộc `org.springframework.vault.authentication.event`:
+The following class names belong to `org.springframework.vault.authentication.event`:
 
-| Event | Thời điểm phát | Cách hiểu đúng |
+| Event | When published | Correct interpretation |
 |---|---|---|
-| `AfterLoginEvent` | Sau khi login vào Vault thành công và nhận token. | Xác thực thành công; có thể tăng counter `login_success`. Không có nghĩa mọi path KV/Transit sẽ được phép truy cập. |
-| `BeforeLoginTokenRenewedEvent` | Trước khi thực hiện renew của login token. | **Bắt đầu thử renew**, chưa chứng minh đã gia hạn thành công. |
-| `AfterLoginTokenRenewedEvent` | Sau khi renew login token thành công. | Token đã được gia hạn; phù hợp để tăng counter `renew_success`. |
-| `BeforeLoginTokenRevocationEvent` | Trước khi cố thu hồi login token. | Bắt đầu cố revoke, không có nghĩa token đã bị thu hồi. |
-| `AfterLoginTokenRevocationEvent` | Sau khi thu hồi login token thành công. | Ghi nhận sự kiện revoke thành công, thường trong quá trình shutdown hoặc xử lý lifecycle. |
-| `LoginTokenExpiredEvent` | Khi manager loại bỏ một login token bị xem là hết hạn. | Session cũ không còn được giữ để sử dụng như trước; có thể cần lần login mới. Đây không phải counter cho mọi lỗi HTTP `401`. |
+| `AfterLoginEvent` | After logging into Vault succeeds and a token is received. | Authentication succeeded; suitable to increment `login_success`. Does not mean all KV/Transit paths will be permitted. |
+| `BeforeLoginTokenRenewedEvent` | Before executing renewal of the login token. | **Renewal attempt starting**, does not prove renewal succeeded yet. |
+| `AfterLoginTokenRenewedEvent` | After login token renewal succeeds. | Token was extended; suitable to increment `renew_success`. |
+| `BeforeLoginTokenRevocationEvent` | Before attempting to revoke the login token. | Revocation attempt starting, does not mean the token is already revoked. |
+| `AfterLoginTokenRevocationEvent` | After revoking the login token succeeds. | Records successful revocation, typically during shutdown or lifecycle cleanup. |
+| `LoginTokenExpiredEvent` | When the manager discards a login token considered expired. | Old session is no longer retained for use; a new login may be needed. Not a counter for every HTTP `401`. |
 
-Vì vậy, một chu trình có thể cho thấy:
+Thus, a typical cycle might show:
 
 ~~~text
-AfterLoginEvent                 : Đăng nhập lần đầu thành công
-BeforeLoginTokenRenewedEvent    : Bắt đầu renew token đang dùng
-AfterLoginTokenRenewedEvent     : Renew thành công
-... (có thể renew thêm nhiều lần)
-LoginTokenExpiredEvent          : Loại bỏ session token hết hạn
-AfterLoginEvent                 : Đăng nhập lại thành công
-BeforeLoginTokenRevocationEvent : Bắt đầu revoke khi shutdown
-AfterLoginTokenRevocationEvent  : Revoke thành công
+AfterLoginEvent                 : Initial login succeeded
+BeforeLoginTokenRenewedEvent    : Starting renewal of active token
+AfterLoginTokenRenewedEvent     : Renewal succeeded
+... (may renew multiple more times)
+LoginTokenExpiredEvent          : Discarded expired session token
+AfterLoginEvent                 : Re-login succeeded
+BeforeLoginTokenRevocationEvent : Starting revocation on shutdown
+AfterLoginTokenRevocationEvent  : Revocation succeeded
 ~~~
 
-Đây chỉ là **một kịch bản minh họa**, không phải chuỗi event luôn xuất hiện đúng thứ tự trong mọi ứng dụng: token không renewable có thể bỏ qua renew; shutdown đột ngột không bảo đảm revoke; renew thất bại có thể tạo chuỗi sự kiện lỗi thay thế.
+This is only **an illustrative scenario**, not a sequence guaranteed to occur in exact order in every application: non-renewable tokens may skip renewal; abrupt shutdown does not guarantee revocation; failed renewals can produce error events instead.
 
-## 5. Các sự kiện mà AuthenticationErrorListener nhận
+## 5. Events received by AuthenticationErrorListener
 
-| Event lỗi | Tình huống điển hình | Hướng xử lý / điều tra |
+| Error event | Typical scenario | Handling / investigation direction |
 |---|---|---|
-| `LoginFailedEvent` | Vault login thất bại do credential sai/hết hạn, role/policy auth không hợp lệ hoặc kết nối tới Vault hỏng. | Kiểm tra auth method, workload credential, TLS/network, role và Vault audit. Không log login credential. |
-| `LoginTokenRenewalFailedEvent` | Renew thất bại khi token bị revoke, hết TTL tối đa, không renewable hoặc Vault tạm không sẵn sàng. | Phân biệt lỗi token với lỗi mạng; quan sát khả năng session manager re-login bằng credential hiện hành. |
-| `LoginTokenRevocationFailedEvent` | Thu hồi token không thành công khi dừng session hoặc thao tác vòng đời. | Ghi nhận sự cố để kiểm tra thu hồi; không tự kết luận token đã hết hiệu lực. |
+| `LoginFailedEvent` | Vault login failed due to invalid/expired credentials, invalid auth role/policy, or broken connection to Vault. | Check auth method, workload credentials, TLS/network, role, and Vault audit logs. Never log login credentials. |
+| `LoginTokenRenewalFailedEvent` | Renewal failed when token was revoked, reached max TTL, is non-renewable, or Vault is temporarily unavailable. | Distinguish token errors from network errors; observe whether session manager re-logs in with current credentials. |
+| `LoginTokenRevocationFailedEvent` | Revoking the token failed while stopping the session or during lifecycle cleanup. | Record the incident to verify revocation; do not assume the token is already invalid. |
 
-Sự kiện lỗi mang `Throwable` trong `getException()`. Đối với giám sát, ưu tiên một tập nhãn ổn định như `login_failed`, `renew_failed`, `revoke_failed`. Có thể kết hợp dữ liệu HTTP status, Vault request ID hoặc log bảo mật được quyền truy cập, nhưng tránh dùng raw token, raw exception message hoặc path chứa bí mật làm nhãn metric.
+Error events carry a `Throwable` in `getException()`. For monitoring, prefer a fixed label set such as `login_failed`, `renew_failed`, and `revoke_failed`. You can correlate HTTP status, Vault request ID, or restricted security logs, but avoid putting raw tokens, raw exception messages, or paths containing secrets into metric labels.
 
-**Phạm vi quan sát có giới hạn:** Nếu `VaultTemplate` gửi request KV và nhận `403 permission denied` do Vault policy thiếu quyền, lỗi đó **không mặc nhiên tạo `LoginFailedEvent`**. Token có thể đã đăng nhập thành công và vẫn hợp lệ; lỗi là ở **authorization của secret endpoint**. Tương tự, `404` vì secret path không tồn tại là lỗi dữ liệu/đường dẫn, không phải failure event của `SessionManager`.
+**Bounded observation scope:** if `VaultTemplate` sends a KV request and receives `403 permission denied` because the Vault policy lacks permission, that error **does not inherently generate a `LoginFailedEvent`**. The token may have logged in successfully and remain valid; the fault lies in **authorization on the secret endpoint**. Likewise, a `404` because a secret path does not exist is a data/path issue, not a `SessionManager` failure event.
 
-## 6. Cách đăng ký hai listener
+## 6. How to register the two listeners
 
-`LifecycleAwareSessionManager` triển khai `AuthenticationEventMulticaster` và cung cấp:
+`LifecycleAwareSessionManager` implements `AuthenticationEventMulticaster` and provides:
 
 ~~~java
-// manager là LifecycleAwareSessionManager đã được cấu hình
-// và cũng chính là manager mà VaultTemplate đang sử dụng.
+// manager is the configured LifecycleAwareSessionManager
+// and is also the exact manager VaultTemplate uses.
 manager.addAuthenticationListener(event -> {
-    // Quan sát event bình thường, không chạm tới token value.
+    // Observe normal event without touching the token value.
 });
 
 manager.addErrorListener(event -> {
-    // Ghi nhận lỗi theo type, không in raw Throwable/source.
+    // Record error by type without printing raw Throwable/source.
 });
 ~~~
 
-Các phương thức tương ứng `removeAuthenticationListener(...)` và `removeErrorListener(...)` cho phép gỡ listener khi cần. Nếu quản lý listener động, phải **giữ tham chiếu đến chính listener đã đăng ký**, vì tạo một lambda mới khi gọi `remove...` sẽ không phải cùng instance.
+The corresponding methods `removeAuthenticationListener(...)` and `removeErrorListener(...)` allow detaching listeners when needed. If managing listeners dynamically, **keep a reference to the exact registered listener**, because creating a new lambda when calling `remove...` will not match the same instance.
 
-### Ví dụ thực tế: cấu hình Spring Boot và Micrometer
+### Practical example: Spring Boot configuration with Micrometer
 
-Đoạn code sau minh họa **đăng ký trực tiếp trên `SessionManager`** và đưa sự kiện vào Micrometer bằng nhãn cố định. Giả định ứng dụng dùng Spring Boot, có `MeterRegistry` (ví dụ qua Actuator/Micrometer), có một bean `SessionManager` quan sát được và `VaultTemplate` thực sự dùng chính bean đó.
+The snippet below illustrates **registering directly on `SessionManager`** and feeding events into Micrometer using fixed labels. It assumes the application uses Spring Boot, has a `MeterRegistry` (for example via Actuator/Micrometer), has an observable `SessionManager` bean, and `VaultTemplate` actually uses that exact bean.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -220,15 +220,15 @@ public class VaultAuthTelemetryConfiguration {
 }
 ~~~
 
-Code dùng `instanceof` với pattern variable, phù hợp Java 17 trở lên. Với Java cũ hơn, dùng cast truyền thống; với phiên bản Spring Vault cũ, cần kiểm tra availability của `AuthenticationEventMulticaster` (API này được giới thiệu ở nhánh Spring Vault 3.1). Đảm bảo dependency Micrometer có sẵn để import `MeterRegistry`; tên metric chỉ là đề xuất phục vụ observability, không phải metric tự động của Spring Vault.
+This code uses `instanceof` pattern matching, suited for Java 17+. For older Java versions, use a traditional cast; for older Spring Vault versions, verify availability of `AuthenticationEventMulticaster` (introduced in the Spring Vault 3.1 branch). Ensure the Micrometer dependency is present to import `MeterRegistry`; metric names are suggested observability names, not built-in automatic Spring Vault metrics.
 
-**Cổng quan trọng khi cấu hình:** bean `SessionManager` mà code nhìn thấy phải đúng instance dùng cho những Vault request cần quan sát. Trong ứng dụng Spring Cloud Vault, bootstrap/config import có thể kích hoạt login rất sớm hoặc dùng ApplicationContext riêng; đăng ký ở `SmartInitializingSingleton` **có thể bỏ lỡ event đầu tiên**. Nếu cần bắt cả login lúc bootstrap, phải đăng ký listener **khi tạo session manager và trước lời gọi login đầu tiên**, ở đúng context quản lý Vault. Việc đăng ký trong main context không bảo đảm nhìn thấy sự kiện từ một manager khác trong bootstrap context.
+**Important configuration caveat:** the `SessionManager` bean your code sees must be the exact instance used for the Vault requests you want to observe. In Spring Cloud Vault apps, bootstrap/config import may trigger login very early or use a separate `ApplicationContext`; registering inside `SmartInitializingSingleton` **can miss the very first event**. If you must capture bootstrap logins too, register listeners **when creating the session manager and before the first login call**, inside the exact context managing Vault. Registering in the main context does not guarantee seeing events from a different manager in the bootstrap context.
 
-Nếu tự xây `LifecycleAwareSessionManager` trong Spring Vault Core, có thể đăng ký sớm ngay lúc dựng bean:
+If constructing `LifecycleAwareSessionManager` yourself in Spring Vault Core, you can register early right when building the bean:
 
 ~~~java
-// Một đoạn trong phương thức @Bean tạo LifecycleAwareSessionManager:
-LifecycleAwareSessionManager manager = /* cấu hình manager theo phiên bản */;
+// Snippet inside a @Bean method creating LifecycleAwareSessionManager:
+LifecycleAwareSessionManager manager = /* configure manager per version */;
 
 manager.addAuthenticationListener(event -> {
     auditCounters.recordNormalEvent(event.getClass());
@@ -240,23 +240,23 @@ manager.addErrorListener(event -> {
 return manager;
 ~~~
 
-Đây là **đoạn minh họa ý tưởng**: `auditCounters` là service do ứng dụng tự định nghĩa; constructor/session manager API có thể khác giữa các phiên bản Spring Vault. Cách đăng ký sớm phù hợp nếu cần nhận chính xác sự kiện đăng nhập đầu tiên. Không đồng thời tạo hai session manager cạnh tranh để cùng quản lý một `VaultTemplate`.
+This is a **conceptual illustration**: `auditCounters` is an application-defined service, and constructor/session manager APIs may vary across Spring Vault versions. Early registration fits if you need to capture the initial login event reliably. Never create two competing session managers managing the same `VaultTemplate`.
 
-## 7. Listener chạy trên luồng nào?
+## 7. Which thread do listeners run on?
 
-Tài liệu `LifecycleAwareSessionManager` nêu rõ event có thể phát trên **thread đang thực hiện request** hoặc **worker thread** dùng cho background renewal. Vì vậy listener cần:
+The `LifecycleAwareSessionManager` documentation states that events may be emitted on the **request-executing thread** or a **worker thread** used for background renewal. Therefore listeners must be:
 
-1. **Không làm việc chặn lâu:** callback nên tăng counter, cập nhật trạng thái nhẹ hoặc enqueue vào một hàng đợi đã kiểm soát. Không gửi email, gọi mạng, truy vấn database chậm hay sleep trong callback.
-2. **An toàn đa luồng:** dùng counter thread-safe, `Atomic*` hoặc công cụ metrics hỗ trợ concurrency; tránh cập nhật `ArrayList`/`HashMap` dùng chung không đồng bộ.
-3. **Không giả định thứ tự tổng:** event của nhiều token, retry hoặc replica có thể xen kẽ. Không khôi phục lịch sử của toàn cluster chỉ từ thứ tự log ở một Pod.
-4. **Giữ callback đơn giản:** lỗi trong chính listener có thể ảnh hưởng tới luồng phát event; code quan sát nên tránh ném exception bất ngờ. Nếu phải thực hiện side effect, thiết kế ranh giới lỗi rõ ràng và kiểm thử.
-5. **Chống lộ bí mật:** không xuất `event.getSource()`, token accessor, exception raw payload, login request hoặc Vault secret value; chỉ ghi event type, stage, môi trường và trace ID đã làm sạch khi cần.
+1. **Non-blocking:** callbacks should increment counters, update lightweight state, or enqueue onto a bounded queue. Never send emails, make network calls, run slow database queries, or sleep inside callbacks.
+2. **Thread-safe:** use thread-safe counters, `Atomic*`, or concurrency-safe metrics tools; avoid unsynchronized updates to shared `ArrayList`/`HashMap` instances.
+3. **Do not assume global ordering:** events across tokens, retries, or replicas can interleave. Never reconstruct cluster-wide history purely from log ordering on one Pod.
+4. **Keep callbacks simple:** errors inside a listener itself can disrupt the event-emitting thread; observation code should avoid throwing unexpected exceptions. If side effects are unavoidable, design clear error boundaries and test them.
+5. **Prevent secret leakage:** never emit `event.getSource()`, token accessors, raw exception payloads, login requests, or Vault secret values; log only event type, stage, environment, and sanitized trace IDs when needed.
 
-Nếu muốn biểu thị sức khỏe dịch vụ theo sự kiện, không nên cho một `LoginTokenRenewalFailedEvent` đơn lẻ lập tức đưa tất cả Pod sang `NotReady`. Session manager có thể đăng nhập lại thành công ngay sau đó. Readiness phải phản ánh **khả năng phục vụ hiện tại**, qua một phép kiểm tra an toàn hoặc trạng thái ứng dụng được quản lý đúng, có hysteresis để tránh dao động.
+If deriving service health from events, do not let a single `LoginTokenRenewalFailedEvent` immediately flip all Pods to `NotReady`. The session manager may successfully re-login right afterward. Readiness must reflect **current ability to serve**, via a safe check or properly managed application state with hysteresis to avoid flapping.
 
-## 8. Kết hợp với Spring Cloud Vault và vòng đời token
+## 8. Combining with Spring Cloud Vault and token lifecycle
 
-Trong ứng dụng Spring Cloud Vault, có thể bật quản lý session token bằng cấu hình sau (kiểm tra tên property theo version đang dùng):
+In a Spring Cloud Vault application, session token management can be enabled with configuration like this (verify property names for your version):
 
 ~~~yaml
 spring:
@@ -275,57 +275,57 @@ spring:
           expiry-threshold: 20s
 ~~~
 
-Kịch bản minh họa: Pod có projected ServiceAccount JWT được Kubernetes xoay vòng; Vault role trả Vault token có TTL và khả năng renew. `LifecycleAwareSessionManager` định kỳ gia hạn Vault token; listener đo các lần `renew_started`, `renew_success` và `renew_failed`. Khi cần login lại, `KubernetesAuthentication` phải lấy JWT mới từ file được Kubernetes duy trì.
+Illustrative scenario: a Pod has a projected ServiceAccount JWT rotated by Kubernetes; the Vault role returns a renewable Vault token with a TTL. `LifecycleAwareSessionManager` periodically renews the Vault token; listeners count `renew_started`, `renew_success`, and `renew_failed`. When re-login is needed, `KubernetesAuthentication` must read the fresh JWT from the Kubernetes-maintained file.
 
-**Listener không làm mới Kubernetes JWT và cũng không làm mới secret thuê theo lease.** Nếu workload dùng AppRole, AWS, mTLS certificate hay một auth method khác, các event auth token vẫn có thể tương tự nhau, nhưng cơ chế cung cấp credential để **login lại** phải được thiết kế riêng.
+**Listeners do not refresh the Kubernetes JWT and do not renew leased secrets.** If a workload uses AppRole, AWS, mTLS certificates, or another auth method, auth token events behave similarly, while the mechanism supplying credentials for **re-login** must be designed separately.
 
-### Vault token khác dynamic secret lease
+### Vault tokens differ from dynamic secret leases
 
-Giả sử ứng dụng dùng Vault database secrets engine tạo tài khoản database tạm thời. Vault client token xác thực request xin credential; credential có **lease TTL** riêng. Khi session token hết hạn hoặc bị revoke, Vault có thể revoke những lease thuộc session đó. `AuthenticationListener` quan sát vòng đời **session token**, không phải mọi lần renew/reissue database credential.
+Suppose an application uses the Vault database secrets engine to generate temporary database accounts. The Vault client token authenticates the request for credentials; the credential has its own **lease TTL**. When the session token expires or is revoked, Vault may revoke leases belonging to that session. `AuthenticationListener` observes the **session token** lifecycle, not every renewal or re-issuance of database credentials.
 
-Spring Vault cung cấp `SecretLeaseContainer` và những cơ chế lease event dành riêng cho secret lifecycle. Ngoài ra, `SessionLeaseContainer` có các listener hỗ trợ phối hợp tái khởi động secret management sau re-login. Tài liệu Spring Vault mô tả phương thức `getAuthenticationListener()` và `getAuthenticationErrorListener()` để đăng ký lên đúng SessionManager. Không tự coi việc bắt được `AfterLoginEvent` là tất cả database credential, PKI certificate hoặc cache KV đã được refresh.
+Spring Vault provides `SecretLeaseContainer` and dedicated lease event mechanisms for secret lifecycles. In addition, `SessionLeaseContainer` offers listeners to help coordinate restarting secret management after re-login. Spring Vault docs describe `getAuthenticationListener()` and `getAuthenticationErrorListener()` for registering onto the right `SessionManager`. Never assume catching `AfterLoginEvent` means all database credentials, PKI certificates, or KV caches have already been refreshed.
 
-## 9. Đọc bảng tình huống: sự kiện nào, xử lý thế nào?
+## 9. Scenario table: which event, what action?
 
-| Tình huống | Event có thể quan sát | Điều nên làm |
+| Scenario | Observable event | Recommended action |
 |---|---|---|
-| Pod khởi động, Vault login thành công | `AfterLoginEvent` | Tăng `login_success`, theo dõi latency login riêng nếu cần; không log Vault token. |
-| Token renewable, renew thành công | `BeforeLoginTokenRenewedEvent` → `AfterLoginTokenRenewedEvent` | Tăng `renew_started` và `renew_success`, giữ dashboard TTL. |
-| Token chạm max TTL hoặc không renewable | Có thể hết hạn/bị loại bỏ rồi `AfterLoginEvent` sau re-login | Theo dõi số lần re-login tăng bất thường, kiểm tra auth role TTL và workload credential. |
-| JWT Kubernetes đã cũ nên re-login thất bại | `LoginFailedEvent` | Kiểm tra projected token file, Vault role, TokenReview và Kubernetes API; không dùng JWT cache. |
-| Vault tạm không truy cập được lúc renew | `LoginTokenRenewalFailedEvent` | Kiểm tra network/TLS/DNS/Vault health, quan sát việc session re-login sau phục hồi. |
-| AppRole SecretID hết hiệu lực lúc re-login | `LoginFailedEvent` | Sửa luồng cung cấp credential hợp lệ; listener chỉ phát hiện lỗi. |
-| Shutdown bình thường, revoke token thành công | `BeforeLoginTokenRevocationEvent` / `AfterLoginTokenRevocationEvent` | Ghi nhận shutdown sạch; không bảo đảm mọi Pod bị kill có event này. |
-| Shutdown nhưng Vault unreachable | `LoginTokenRevocationFailedEvent` có thể xuất hiện | Điều tra token cũ có còn sống tới TTL hay không, xem chính sách revocation. |
-| Login thành công nhưng KV `403` | Không nhất thiết có auth error event | Kiểm tra Vault ACL trên `data/`, `metadata/` hoặc Transit path; lỗi này thuộc resource authorization. |
-| KV secret `404` | Thường không có auth error event | Kiểm tra mount và key path, dữ liệu có tồn tại hay không. |
+| Pod starts, Vault login succeeds | `AfterLoginEvent` | Increment `login_success`, track login latency separately if needed; never log Vault token. |
+| Renewable token, renewal succeeds | `BeforeLoginTokenRenewedEvent` → `AfterLoginTokenRenewedEvent` | Increment `renew_started` and `renew_success`, maintain TTL dashboard. |
+| Token hits max TTL or is non-renewable | May expire/be discarded, then `AfterLoginEvent` after re-login | Watch for abnormal spikes in re-logins; check auth role TTL and workload credentials. |
+| Stale Kubernetes JWT causes re-login failure | `LoginFailedEvent` | Inspect projected token file, Vault role, TokenReview, and Kubernetes API; avoid stale cached JWT. |
+| Vault temporarily unreachable during renewal | `LoginTokenRenewalFailedEvent` | Check network/TLS/DNS/Vault health; verify session re-logins after recovery. |
+| AppRole SecretID expired at re-login | `LoginFailedEvent` | Fix provisioning of valid credentials; the listener only detects the failure. |
+| Graceful shutdown, token revocation succeeds | `BeforeLoginTokenRevocationEvent` / `AfterLoginTokenRevocationEvent` | Record clean shutdown; do not assume killed Pods always emit this. |
+| Shutdown while Vault is unreachable | `LoginTokenRevocationFailedEvent` may appear | Check whether old token survives until TTL and review revocation policy. |
+| Login succeeds, yet KV returns `403` | Not necessarily an auth error event | Check Vault ACLs on `data/`, `metadata/`, or Transit paths; this is resource authorization. |
+| KV secret `404` | Usually no auth error event | Check mount, key path, and whether the data exists. |
 
-Không nên đặt một quy tắc “gặp `LoginTokenRenewalFailedEvent` là gọi login ngay trong callback”. Việc lấy token mới phải đi qua state machine/session manager, tránh cuộc đua token giữa request thread và background renew.
+Do not create a rule saying "whenever `LoginTokenRenewalFailedEvent` fires, call login right inside the callback." Acquiring a new token must go through the state machine/session manager to avoid token races between request threads and background renewal.
 
-## 10. Metrics và cảnh báo thiết thực
+## 10. Practical metrics and alerts
 
-Các tên metric ở ví dụ Java là do chúng ta tạo:
+Metric names in the Java example are custom-defined:
 
-| Metric | Nhãn gợi ý | Ý nghĩa |
+| Metric | Suggested label | Meaning |
 |---|---|---|
-| `vault.auth.lifecycle.events` | `kind=login_success` | Số lần login thành công do manager phát event. |
-| `vault.auth.lifecycle.events` | `kind=renew_success` | Số lần renew token thành công. |
-| `vault.auth.lifecycle.events` | `kind=token_expired` | Số event loại bỏ session token hết hạn. |
-| `vault.auth.lifecycle.errors` | `kind=login_failed` | Số lần đăng nhập Vault thất bại. |
-| `vault.auth.lifecycle.errors` | `kind=renew_failed` | Số lần renew thất bại. |
-| `vault.auth.lifecycle.errors` | `kind=revoke_failed` | Số lần revoke token lỗi. |
+| `vault.auth.lifecycle.events` | `kind=login_success` | Number of successful logins published by the manager. |
+| `vault.auth.lifecycle.events` | `kind=renew_success` | Number of successful token renewals. |
+| `vault.auth.lifecycle.events` | `kind=token_expired` | Number of events discarding an expired session token. |
+| `vault.auth.lifecycle.errors` | `kind=login_failed` | Number of failed Vault logins. |
+| `vault.auth.lifecycle.errors` | `kind=renew_failed` | Number of failed renewals. |
+| `vault.auth.lifecycle.errors` | `kind=revoke_failed` | Number of failed token revocations. |
 
-Các nhãn có số giá trị hữu hạn, nên phù hợp với Prometheus/Micrometer. Có thể thêm `application`, `namespace`, `cluster` ở tầng registry nếu cần, nhưng **không** đưa raw token, accessor, Pod UID động theo request, role ID/secret ID, username hoặc secret path không kiểm soát vào metric labels.
+These labels have bounded cardinality, making them suitable for Prometheus/Micrometer. You can add `application`, `namespace`, or `cluster` at the registry level if needed, but **never** put raw tokens, accessors, per-request dynamic Pod UIDs, role IDs/secret IDs, usernames, or unbounded secret paths into metric labels.
 
-**Ví dụ diễn giải:** nếu `renew_failed` tăng trên nhiều Pod trong vài phút đồng thời lỗi `login_failed` tăng, điều tra Vault auth endpoint, Vault cluster, mạng và workload credential. Nếu chỉ `renew_failed` tăng nhưng ngay sau đó `login_success` cũng tăng và request KV vẫn thành công, đó có thể là đường chuyển phiên hợp lệ khi token hết khả năng renew. Không kết luận tình trạng chỉ từ một counter đơn lẻ.
+**Interpretation example:** if `renew_failed` rises across multiple Pods within minutes while `login_failed` also climbs, investigate the Vault auth endpoint, Vault cluster, network, and workload credentials. If only `renew_failed` increases while `login_success` rises immediately afterward and KV requests keep succeeding, that may simply be a valid session transition when a token exhausts renewability. Never diagnose system health from a single isolated counter.
 
-Với alert, nên dùng tỷ lệ theo cửa sổ thời gian, ngưỡng phù hợp lưu lượng và phối hợp với metric lỗi HTTP/Vault health. Số `login_success` tăng không tự động là tốt: vòng đăng nhập liên tục cũng có thể phản ánh TTL quá ngắn, cấu hình renew sai hoặc lỗi đồng bộ session.
+For alerts, use windowed rates, traffic-appropriate thresholds, and combine with HTTP error and Vault health metrics. Rising `login_success` is not automatically good: continuous login loops can indicate overly short TTLs, misconfigured renewal, or session synchronization bugs.
 
-## 11. Kiểm thử hai listener
+## 11. Testing the two listeners
 
-### Kiểm thử callback riêng lẻ
+### Testing individual callbacks
 
-Đối với mục tiêu “event được phân loại đúng và không log token”, có thể tạo event giả, gọi trực tiếp hai callback rồi kiểm tra counter. Các lớp sự kiện đều là public; ví dụ `AfterLoginEvent` nhận `VaultToken`. Dùng một token giả chỉ nằm trong test, không kết nối Vault:
+To verify "events are categorized properly and tokens are not logged," create synthetic events, invoke both callbacks directly, and assert counter values. Event classes are public; for instance, `AfterLoginEvent` accepts a `VaultToken`. Use a dummy token confined strictly to the test without connecting to Vault:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -354,57 +354,57 @@ class AuthenticationListenerUnitTest {
 }
 ~~~
 
-Test này **chỉ kiểm tra logic callback**, chưa chứng minh Spring Vault tự phát event hay Micrometer đã được nối tới đúng manager. Nếu dùng code cấu hình ở mục 6, test nên kiểm tra ít nhất ba điều: listener được đăng ký lên đúng `AuthenticationEventMulticaster`, metric `login_success` có tăng khi manager phát event, và token giả không có mặt trong log.
+This test **only verifies callback logic**; it does not prove Spring Vault emits events itself or that Micrometer is wired to the right manager. If using the configuration code from section 6, test at least three things: the listeners are registered on the exact `AuthenticationEventMulticaster`, the `login_success` metric increments when the manager publishes an event, and the dummy token never appears in logs.
 
-### Kiểm thử tích hợp với Vault thật
+### Integration testing against a real Vault
 
-Thực hiện trong Vault dev/Testcontainers hoặc cluster test có auth method và role riêng; không dùng token/secret production:
+Run against a dev/Testcontainers Vault or test cluster with a dedicated auth method and role; never use production tokens/secrets:
 
-1. **Đăng nhập thành công:** khởi tạo `LifecycleAwareSessionManager` mới, đăng ký listener **trước lần `getSessionToken()` đầu tiên**; dùng `VaultTemplate` đọc KV secret mẫu. Xác nhận có `AfterLoginEvent`, counter `login_success` tăng và secret chỉ đọc được theo policy test.
-2. **Sai credential/role:** cấu hình auth method với credential không hợp lệ. Gọi `getSessionToken()` và xác nhận login thất bại, listener lỗi ghi nhận `LoginFailedEvent` nếu manager phát event; không in credential hoặc token.
-3. **Renew thành công:** dùng Vault role với TTL ngắn, `renewable=true` và hạn mức cho phép; quan sát `BeforeLoginTokenRenewedEvent` và `AfterLoginTokenRenewedEvent`. Kiểm tra request vẫn chạy được sau thời điểm TTL cũ.
-4. **Renew thất bại:** trong môi trường test, chặn có kiểm soát quyền renew hoặc thu hồi token; quan sát `LoginTokenRenewalFailedEvent` và hành vi manager bỏ session/re-login. Lỗi mạng có thể khiến nhận event muộn hoặc khác theo thời điểm.
-5. **Shutdown/revoke:** đóng session manager một cách bình thường và kiểm tra `BeforeLoginTokenRevocationEvent` / `AfterLoginTokenRevocationEvent` khi role phát **service token** có thể revoke; không giả định có revoke event nếu dùng `VaultToken` được quản lý ngoài ứng dụng.
-6. **Lỗi KV sau khi auth tốt:** cho role login thành công nhưng policy thiếu quyền đọc `kv-app/data/...`. Xác nhận `VaultTemplate` nhận `403` mà metric `login_failed` **không bị tăng sai** chỉ vì lỗi resource authorization.
+1. **Successful login:** construct a fresh `LifecycleAwareSessionManager`, register listeners **before the first `getSessionToken()`**; use `VaultTemplate` to read a sample KV secret. Verify `AfterLoginEvent` fires, `login_success` increments, and secrets read strictly per test policy.
+2. **Invalid credential/role:** configure the auth method with invalid credentials. Call `getSessionToken()` and confirm login fails, and the error listener receives `LoginFailedEvent` if emitted by the manager; never print credentials or tokens.
+3. **Successful renewal:** use a Vault role with a short TTL, `renewable=true`, and sufficient cap; observe `BeforeLoginTokenRenewedEvent` and `AfterLoginTokenRenewedEvent`. Verify requests still work past the original TTL.
+4. **Failed renewal:** in the test environment, block renewal permission or revoke the token in a controlled way; observe `LoginTokenRenewalFailedEvent` and how the manager drops the session/re-logs in. Network errors may cause events to arrive late or vary in timing.
+5. **Shutdown/revoke:** close the session manager cleanly and check for `BeforeLoginTokenRevocationEvent` / `AfterLoginTokenRevocationEvent` when the role issues a revocable **service token**; do not assume a revoke event fires when using an externally managed `VaultToken`.
+6. **KV error after valid auth:** let the role log in successfully while its policy lacks read permission on `kv-app/data/...`. Verify `VaultTemplate` receives `403` while the `login_failed` metric is **not falsely incremented** for a resource authorization failure.
 
-Các event renew/revoke thường diễn ra bất đồng bộ. Dùng `CountDownLatch`/Awaitility có timeout hợp lý, không `Thread.sleep` vô hạn; tách từng kịch bản để không phụ thuộc thứ tự ngẫu nhiên. Nếu không có quyền chỉnh Vault role/TTL hoặc network lab, đánh dấu bài test tích hợp tương ứng chưa chạy thay vì giả lập kết quả thành công.
+Renewal and revocation events often happen asynchronously. Use `CountDownLatch`/Awaitility with reasonable timeouts rather than unbounded `Thread.sleep`; isolate each scenario so tests do not depend on arbitrary ordering. If you lack permissions to alter Vault roles/TTLs or network conditions in the lab, mark the corresponding integration test as unrun rather than faking a pass.
 
-### Tiêu chí nghiệm thu trong production
+### Production acceptance criteria
 
-- [ ] Listener đăng ký trên **đúng session manager của `VaultTemplate`**, trước sự kiện cần quan sát.
-- [ ] Phân biệt login/renew/revoke thành công, chuẩn bị thực hiện và các lỗi tương ứng.
-- [ ] Callback thread-safe, hoàn thành nhanh, không thực hiện request đăng nhập lại hoặc retry vô hạn trong chính callback.
-- [ ] Không log/serialize `AuthenticationEvent.getSource()`, raw `AuthenticationErrorEvent.getException()` hay credential.
-- [ ] Metrics có tập nhãn hữu hạn; giám sát được lỗi tăng đồng thời trên nhiều Pod và tình huống re-login lặp lại.
-- [ ] Sự cố `403` ở KV/Transit/PKI được phân loại riêng với `LoginFailedEvent`.
-- [ ] Có kiểm thử tích hợp login, renew, lỗi login, token expiry, revoke và shutdown trong môi trường cô lập.
-- [ ] Nếu dùng dynamic leases, đã tích hợp vòng đời lease/credential riêng và xem xét `SessionLeaseContainer` phù hợp.
+- [ ] Listeners are registered on **`VaultTemplate`'s exact session manager**, prior to the events being observed.
+- [ ] Distinguishes successful login/renew/revoke, pre-execution events, and their respective failure events.
+- [ ] Callbacks are thread-safe, return quickly, and never trigger re-login requests or infinite retries inside the callback itself.
+- [ ] Never logs or serializes `AuthenticationEvent.getSource()`, raw `AuthenticationErrorEvent.getException()`, or credentials.
+- [ ] Metrics have bounded label sets; alerts catch concurrent multi-Pod error spikes and repeated re-login loops.
+- [ ] `403` failures on KV/Transit/PKI are classified separately from `LoginFailedEvent`.
+- [ ] Integration tests cover login, renew, login failure, token expiry, revocation, and shutdown in an isolated environment.
+- [ ] If dynamic leases are used, separate lease/credential lifecycle management and an appropriate `SessionLeaseContainer` have been integrated.
 
-## 12. Những hiểu nhầm cần tránh
+## 12. Misconceptions to avoid
 
-**“AuthenticationListener là cơ chế tự renew token.”** Không đúng. `LifecycleAwareSessionManager` quản lý token; listener chỉ nhận sự kiện để quan sát hoặc phối hợp.
+**"AuthenticationListener is the mechanism that auto-renews tokens."** Incorrect. `LifecycleAwareSessionManager` manages tokens; listeners only receive events for observation or coordination.
 
-**“Chỉ cần implements AuthenticationListener và @Component là xong.”** Không chắc. Đăng ký trực tiếp lên `AuthenticationEventMulticaster` của manager phù hợp, kiểm tra thứ tự initialization và context thực tế.
+**"Just implement AuthenticationListener and mark it @Component."** Not guaranteed. Register directly on the relevant manager's `AuthenticationEventMulticaster`, checking initialization order and active Spring contexts.
 
-**“Đăng nhập thành công chứng tỏ luôn đọc được secret.”** Không đúng. Vault policy trên KV v2 `data/`, `metadata/`, Transit hay PKI kiểm tra quyền riêng sau khi login.
+**"A successful login proves every secret can be read."** Incorrect. Vault policies on KV v2 `data/`, `metadata/`, Transit, or PKI enforce authorization separately after login.
 
-**“Mọi HTTP 401/403 đều tạo AuthenticationErrorListener event.”** Không đúng. Listener lỗi theo dõi **lỗi vòng đời xác thực token** được session manager phát; request business có thể thất bại độc lập.
+**"Every HTTP 401/403 triggers an AuthenticationErrorListener event."** Incorrect. Error listeners track **token authentication lifecycle errors** published by the session manager; business requests can fail independently.
 
-**“Log cả event và exception để dễ debug.”** Rủi ro cao. Event source có thể chứa Vault token; exception/message có thể chứa URL và dữ liệu vận hành nhạy cảm. Dùng loại event, status đã kiểm duyệt, correlation ID và audit có phân quyền.
+**"Log the entire event and exception for easier debugging."** High risk. Event sources can hold Vault tokens; exceptions/messages can leak URLs and sensitive operational details. Log event types, sanitized statuses, correlation IDs, and restricted audit references.
 
-**“Có AfterLoginEvent nghĩa là secret lease đã được gia hạn.”** Không đúng. Session token và secret lease là hai vòng đời khác nhau. Cần dùng cơ chế lease management/rotation phù hợp.
+**"Receiving AfterLoginEvent means secret leases were renewed too."** Incorrect. Session tokens and secret leases have separate lifecycles. Use proper lease management/rotation mechanisms.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Trong SPRING_VAULT, `AuthenticationListener` và `AuthenticationErrorListener` là hai điểm móc quan trọng để quan sát **phiên xác thực và vòng đời Vault token** mà `LifecycleAwareSessionManager` sử dụng. Listener bình thường giúp thấy login, renew, expiry và revoke; listener lỗi giúp nhận biết các thất bại trong login/renew/revoke. Đăng ký chúng lên đúng manager, xử lý nhanh và không làm lộ credential giúp ứng dụng Java đo được chất lượng xác thực workload, chẩn đoán lỗi theo lớp và kết nối với giám sát.
+In SPRING_VAULT, `AuthenticationListener` and `AuthenticationErrorListener` are two essential hooks for observing the **authentication session and Vault token lifecycle** managed by `LifecycleAwareSessionManager`. Normal listeners surface login, renewal, expiration, and revocation; error listeners surface failures across login/renew/revoke. Registering them on the right manager, keeping handlers fast, and preventing credential leakage allow Java applications to measure workload authentication health, diagnose layered failures, and wire into observability cleanly.
 
-Để vận hành ổn định, cần kết hợp listeners với cấu hình auth method, TTL/renew/re-login hợp lệ, Vault policy ít quyền nhất, cơ chế quản lý dynamic lease riêng và kiểm thử tích hợp trên Vault thật. **Listener báo điều gì đã xảy ra; session manager cùng chính sách vận hành quyết định cách khôi phục.**
+For reliable operations, combine listeners with valid auth methods, sound TTL/renew/re-login configuration, least-privilege Vault policies, dedicated dynamic lease management, and integration tests against a real Vault. **Listeners report what happened; the session manager and operational policy decide how to recover.**
 
-## Tài liệu tham khảo
+## References
 
 - Spring Vault Javadoc — [`AuthenticationListener`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationListener.html).
 - Spring Vault Javadoc — [`AuthenticationErrorListener`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationErrorListener.html).
-- Spring Vault Javadoc — [`AuthenticationEvent`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationEvent.html) và [`AuthenticationErrorEvent`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationErrorEvent.html).
+- Spring Vault Javadoc — [`AuthenticationEvent`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationEvent.html) and [`AuthenticationErrorEvent`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationErrorEvent.html).
 - Spring Vault Javadoc — [`AuthenticationEventMulticaster`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/event/AuthenticationEventMulticaster.html).
 - Spring Vault Javadoc — [`LifecycleAwareSessionManager`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html).
 - Spring Vault Reference — [Authentication Methods / Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html).

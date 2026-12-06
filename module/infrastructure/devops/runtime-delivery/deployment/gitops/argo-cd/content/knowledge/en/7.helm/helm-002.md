@@ -1,77 +1,77 @@
-# Phân chia vòng đời Application và việc quản lý Helm release
+# Separating the Application Lifecycle from Helm Release Management
 
-Khi chọn Helm làm nguồn triển khai trong Argo CD, Helm tạo manifests từ chart và các giá trị đầu vào. Argo CD dùng manifests đó để đối soát, đồng bộ và theo dõi tài nguyên Kubernetes. Vì vậy, một ứng dụng sử dụng chart Helm có thể hoạt động bình thường mà không xuất hiện trong `helm list`.
+When choosing Helm as a deployment source in Argo CD, Helm generates manifests from the chart and input values. Argo CD uses those manifests to reconcile, sync, and track Kubernetes resources. Therefore, an application using a Helm chart can run normally without appearing in `helm list`.
 
-Ranh giới này quyết định công cụ cần dùng khi nâng cấp, xem lịch sử, rollback hoặc xóa ứng dụng. Bài học giúp bạn xác định đúng chủ thể điều khiển triển khai, phân biệt các loại revision và xây dựng quy trình chuyển giao tài nguyên từ Helm sang Argo CD.
+This boundary determines which tool to use when upgrading, viewing history, rolling back, or deleting an application. This lesson helps you identify the true deployment controller, distinguish different types of revisions, and build a controlled process for handing resources over from Helm to Argo CD.
 
-Bài tập sử dụng một chart chỉ tạo ConfigMap để quan sát cơ chế. Các tên repository và môi trường là ví dụ; không áp dụng trực tiếp lên workload đang được đội khác quản lý.
+The exercise uses a chart that only creates a ConfigMap to observe the mechanism. Repository and environment names are examples; do not apply them directly to workloads managed by other teams.
 
-## 1. Hiểu đúng chart, release và Application
+## 1. Understanding Chart, Release, and Application
 
-**Chart** là gói template và cấu hình mặc định. Chart có thể được lưu trong Git, Helm repository hoặc OCI registry. Một chart có thể được dùng nhiều lần với tên và giá trị khác nhau.
+A **Chart** is a package of templates and default configuration. A chart can be stored in Git, a Helm repository, or an OCI registry. One chart can be reused multiple times with different names and values.
 
-**Helm release** là một lần cài chart được Helm quản lý trong một cluster và namespace. Helm sử dụng release name cùng thông tin lưu trữ để theo dõi quá trình install, upgrade và rollback. Khái niệm chart và release được mô tả trong [Introduction to Helm](https://helm.sh/docs/intro/introduction/).
+A **Helm release** is an installation of a chart managed by Helm in a cluster and namespace. Helm uses the release name along with stored release records to track install, upgrade, and rollback operations. Chart and release concepts are described in [Introduction to Helm](https://helm.sh/docs/intro/introduction/).
 
-**Argo CD Application** là tài nguyên khai báo nguồn, đích và chính sách đồng bộ. Application có thể dùng Helm để render nhưng vẫn được Argo CD quản lý như các ứng dụng dùng Kustomize hoặc manifest thông thường.
+An **Argo CD Application** is a resource declaring the source, destination, and sync policy. An Application can use Helm for rendering while still being managed by Argo CD just like applications using Kustomize or plain manifests.
 
-| Đối tượng | Ví dụ | Trả lời câu hỏi |
+| Object | Example | Question Answered |
 | --- | --- | --- |
-| Chart | `orders` phiên bản `1.4.2` | Gói template nào được sử dụng? |
-| Helm release | `orders` trong namespace `orders-dev` | Helm đang quản lý lần cài đặt nào? |
-| Application | `orders-dev` trong namespace `argocd` | Argo CD đối soát nguồn nào với đích nào? |
-| Tài nguyên Kubernetes | Deployment `orders-api` | Đối tượng thực tế nào được cluster vận hành? |
+| Chart | `orders` version `1.4.2` | Which template package is being used? |
+| Helm release | `orders` in namespace `orders-dev` | Which installation is Helm managing? |
+| Application | `orders-dev` in namespace `argocd` | Which source is Argo CD reconciling with which destination? |
+| Kubernetes resource | Deployment `orders-api` | Which actual object is the cluster running? |
 
-Tên Application và release name dùng khi render có thể giống nhau, nhưng điều đó không làm hai loại đối tượng trở thành một. Một nhãn có chữ `Helm` trên Deployment cũng không đủ để kết luận Helm đang điều khiển việc nâng cấp Deployment đó.
+The Application name and the release name used for rendering can be the same, but that does not make the two object types one and the same. A label containing the word `Helm` on a Deployment is also not sufficient to conclude that Helm is controlling upgrades for that Deployment.
 
-## 2. So sánh hai đường triển khai
+## 2. Comparing the Two Deployment Paths
 
-Đường Helm quản lý release:
+Path where Helm manages the release:
 
 ~~~mermaid
 flowchart LR
-    A["Chart + values"] --> B["Helm install hoặc upgrade"]
+    A["Chart + values"] --> B["Helm install or upgrade"]
     B --> C["Kubernetes resources"]
-    B --> D["Helm release metadata và history"]
+    B --> D["Helm release metadata and history"]
     E["Helm rollback / uninstall"] --> D
     E --> C
 ~~~
 
-Đường Argo CD dùng chart làm nguồn:
+Path where Argo CD uses a chart as source:
 
 ~~~mermaid
 flowchart LR
-    A["Application: source + values + destination"] --> B["Repo-server dùng Helm để render"]
+    A["Application: source + values + destination"] --> B["Repo-server uses Helm to render"]
     B --> C["Desired manifests"]
-    C --> D["Argo CD compare và sync"]
+    C --> D["Argo CD compare and sync"]
     D --> E["Kubernetes API"]
-    E --> F["Live resources và health"]
+    E --> F["Live resources and health"]
     F --> D
-    D --> G["Application status và history"]
+    D --> G["Application status and history"]
 ~~~
 
-Ở đường thứ hai, Argo CD sử dụng Helm như cơ chế template, rồi triển khai kết quả bằng cơ chế của Argo CD. Nó không thực hiện một `helm install` hay `helm upgrade` để duy trì Helm release tương ứng. Đây là lý do `helm list` và `helm history` không phải nơi xem lịch sử của một Application mới được Argo CD tạo từ chart. Xem [Argo CD FAQ về ứng dụng Helm](https://argo-cd.readthedocs.io/en/stable/faq/#after-deploying-my-helm-application-with-argo-cd-i-cannot-see-it-with-helm-ls-and-other-helm-commands).
+In the second path, Argo CD uses Helm as a templating engine, then deploys the output using Argo CD's own mechanism. It does not perform a `helm install` or `helm upgrade` to maintain a corresponding Helm release. This is why `helm list` and `helm history` are not where you look for the history of a new Application created by Argo CD from a chart. See [Argo CD FAQ on Helm applications](https://argo-cd.readthedocs.io/en/stable/faq/#after-deploying-my-helm-application-with-argo-cd-i-cannot-see-it-with-helm-ls-and-other-helm-commands).
 
-Mô hình trên áp dụng cho tích hợp Helm chuẩn của Argo CD. Nếu một tổ chức chủ động xây plugin hoặc hook gọi Helm để quản lý release, đó là kiến trúc khác cần được mô tả riêng; không suy ra hành vi của tích hợp chuẩn từ kiến trúc tùy biến đó.
+The model above applies to Argo CD's standard Helm integration. If an organization intentionally builds a plugin or hook that invokes Helm to manage releases, that is a different architecture that must be documented separately; do not infer the behavior of the standard integration from such a custom architecture.
 
-## 3. Phân chia trách nhiệm theo công việc
+## 3. Division of Responsibilities by Task
 
-| Công việc | Helm quản lý release | Argo CD dùng Helm render |
+| Task | Helm Managing Release | Argo CD Using Helm to Render |
 | --- | --- | --- |
-| Tạo manifests từ chart | Helm | Helm được repo-server sử dụng |
-| Chọn desired state cần triển khai | Đầu vào của lệnh Helm và quy trình vận hành | Source, revision, values và tham số trong Application |
-| Ghi thay đổi tài nguyên | Helm qua Kubernetes API | Argo CD qua Kubernetes API |
-| Theo dõi release revision | Helm release storage | Application history của Argo CD |
-| Đối soát drift liên tục | Cần cơ chế bổ sung ngoài một lần chạy Helm CLI | Controller Argo CD theo cấu hình |
-| Rollback triển khai | Helm rollback từ release history | Quy trình GitOps hoặc rollback Application |
-| Xóa tài nguyên | Helm uninstall theo release | Argo CD prune hoặc xóa Application có cơ chế tương ứng |
+| Generate manifests from chart | Helm | Helm used by repo-server |
+| Select desired state to deploy | Inputs to the Helm command and operational workflow | Source, revision, values, and parameters in the Application |
+| Write resource changes | Helm via Kubernetes API | Argo CD via Kubernetes API |
+| Track release revisions | Helm release storage | Argo CD Application history |
+| Continuous drift reconciliation | Requires an extra mechanism beyond a one-off Helm CLI run | Argo CD controller according to configuration |
+| Deployment rollback | Helm rollback from release history | GitOps workflow or Application rollback |
+| Resource deletion | Helm uninstall by release | Argo CD prune or Application deletion with corresponding policy |
 
-Kubernetes tiếp tục quản lý vòng đời các đối tượng bên trong cluster. Deployment controller tạo ReplicaSet và Pod; scheduler bố trí Pod; kubelet chạy container. Argo CD không thay thế các controller đó. Nó tác động lên cấu hình mong muốn của tài nguyên thuộc phạm vi quản lý.
+Kubernetes continues to manage the lifecycle of objects inside the cluster. The Deployment controller creates ReplicaSets and Pods; the scheduler places Pods; kubelet runs containers. Argo CD does not replace those controllers. It acts on the desired configuration of resources within its management scope.
 
-Ví dụ Deployment đã được sync nhưng Pod không khởi động: cần xem cả trạng thái Application và lỗi workload. Việc render chart thành công chỉ cho biết một bước đã hoàn tất; nó chưa chứng minh image tồn tại, PVC được gắn hay ứng dụng đáp ứng yêu cầu.
+For example, if a Deployment has synced but Pods fail to start, you must inspect both the Application status and the workload errors. A chart rendering successfully only indicates that one step completed; it does not prove that the image exists, PVCs bind, or the application meets requirements.
 
-## 4. Đọc một Application dùng chart trong Git
+## 4. Reading an Application Using a Chart in Git
 
-Giả sử Git repository chứa:
+Suppose a Git repository contains:
 
 ~~~text
 runtime-config/
@@ -85,7 +85,7 @@ runtime-config/
     └── orders-dev.yaml
 ~~~
 
-Application có thể khai báo:
+The Application can be declared as:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -108,31 +108,31 @@ spec:
     namespace: orders-dev
 ~~~
 
-Ý nghĩa các tên và đường dẫn:
+Meaning of the names and paths:
 
-- `metadata.name: orders-dev` là tên Application.
-- `helm.releaseName: orders` là tên truyền vào quá trình render chart.
-- `destination.namespace` là namespace đích; `metadata.namespace: argocd` là nơi đặt Application.
-- `targetRevision: main` chọn Git revision vì nguồn này là Git; nó không chọn phiên bản Helm release.
-- `path` chọn thư mục chart trong repository; file values trong ví dụ nằm trong thư mục đó.
+- `metadata.name: orders-dev` is the Application name.
+- `helm.releaseName: orders` is the name passed into chart rendering.
+- `destination.namespace` is the target namespace; `metadata.namespace: argocd` is where the Application object resides.
+- `targetRevision: main` selects a Git revision because this source is Git; it does not select a Helm release version.
+- `path` selects the chart directory in the repository; the values file in the example is located inside that directory.
 
-Không có phần `automated` trong ví dụ nên Application không được bật auto-sync bằng manifest này. Các namespace, project, kết nối repository và quyền triển khai cần được chuẩn bị riêng.
+There is no `automated` section in the example, so auto-sync is not enabled by this manifest. Namespaces, projects, repository connections, and deployment permissions must be prepared separately.
 
-Nếu nguồn là Helm repository với trường `chart`, `targetRevision` mang ý nghĩa phiên bản chart hoặc biểu thức phiên bản được hỗ trợ. Vì vậy, phải đọc cả loại nguồn trước khi giải thích revision. Cấu trúc trường source được mô tả tại [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+If the source is a Helm repository with a `chart` field, `targetRevision` represents a chart version or supported version expression. Therefore, you must read the source type first before interpreting the revision. Source field structure is described in [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Application cũng cần được quản lý bền vững. Nếu nó được tạo từ ApplicationSet hoặc một Application cha, thay đổi trực tiếp bằng CLI có thể bị chủ thể đó ghi lại. Khi chỉnh chart version hay values, cần tìm đúng nguồn đang tạo Application.
+The Application also needs to be managed sustainably. If it is generated by an ApplicationSet or a parent Application, direct changes made via CLI can be overwritten by that owner. When changing a chart version or values, locate the exact source generating the Application.
 
-## 5. Release name dùng cho render không tạo Helm release
+## 5. A Release Name Used for Rendering Does Not Create a Helm Release
 
-Chart thường sử dụng các đối tượng template như `.Release.Name` và `.Release.Namespace` để đặt tên hoặc nhãn. Helm định nghĩa thêm `.Release.Revision`, `.Release.IsInstall` và `.Release.IsUpgrade` cho ngữ cảnh release. Xem [Helm Built-in Objects](https://helm.sh/docs/chart_template_guide/builtin_objects/).
+Charts commonly use template objects like `.Release.Name` and `.Release.Namespace` to set names or labels. Helm also defines `.Release.Revision`, `.Release.IsInstall`, and `.Release.IsUpgrade` for release context. See [Helm Built-in Objects](https://helm.sh/docs/chart_template_guide/builtin_objects/).
 
-Trong Argo CD, đặt `releaseName` chủ yếu điều khiển đầu vào render. Nó không tạo một lịch sử release có thể truy vấn bằng:
+In Argo CD, setting `releaseName` primarily controls a rendering input. It does not create release history queryable with:
 
 ~~~powershell
 helm history orders -n orders-dev
 ~~~
 
-Nếu Application được Argo CD tạo mới và chưa có Helm release độc lập cùng tên, lệnh này có thể báo không tìm thấy release. Khi đó, kiểm tra bằng:
+If the Application was newly created by Argo CD and there is no standalone Helm release with the same name, this command may report that the release was not found. In that case, inspect using:
 
 ~~~powershell
 argocd app get orders-dev
@@ -140,153 +140,153 @@ argocd app history orders-dev
 argocd app manifests orders-dev
 ~~~
 
-Không tạo thêm Helm release chỉ để làm cho `helm list` xuất hiện một dòng. Làm như vậy đưa một quy trình ghi cấu hình thứ hai vào cùng tập tài nguyên.
+Do not create an extra Helm release just to make a row show up in `helm list`. Doing so introduces a second configuration-writing workflow onto the same set of resources.
 
-Đổi `releaseName` sau khi đã triển khai có thể đổi tên tài nguyên, selector, tên Secret hoặc tham chiếu giữa các đối tượng, tùy chart. Đây có thể là thay đổi cấu trúc triển khai, cần đọc diff trước khi sync.
+Changing `releaseName` after deployment can rename resources, selectors, Secret names, or cross-object references, depending on the chart. This can be a structural deployment change, so read the diff before syncing.
 
-Ngoài ra, Application name và release name khác nhau có thể ảnh hưởng nhãn `app.kubernetes.io/instance` nếu Argo CD đang dùng chế độ tracking ghi nhãn đó. Không áp dụng cảnh báo nhãn một cách máy móc cho mọi cài đặt: Argo CD hỗ trợ tracking bằng annotation, annotation kết hợp label và label. Kiểm tra cấu hình tracking hiện tại, rồi đối chiếu các selector thực tế. Xem [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Additionally, having different Application and release names can affect the `app.kubernetes.io/instance` label if Argo CD uses a tracking mode that writes that label. Do not apply label warnings mechanically to every installation: Argo CD supports tracking by annotation, annotation combined with label, and label. Check the active tracking configuration, then verify actual selectors. See [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-## 6. Đừng dùng một con số cho nhiều loại revision
+## 6. Do Not Use One Number for Multiple Revision Types
 
-Một lần triển khai có thể có tất cả các giá trị sau:
+A single deployment can involve all of the following values:
 
-| Giá trị | Ví dụ | Ý nghĩa |
+| Value | Example | Meaning |
 | --- | --- | --- |
-| Git commit của cấu hình | `8c2f...` | Phiên bản nội dung Git được đọc |
-| Chart version | `1.4.2` | Phiên bản package ghi trong `Chart.yaml` |
-| Chart `appVersion` | `2.8.0` | Metadata về ứng dụng mà chart mô tả |
-| Image tag/digest | `orders-api:2.8.1` | Nội dung container được workload chọn |
-| Argo CD history ID | `7` | Một mục trong lịch sử triển khai Application |
-| Helm release revision | `3` | Một revision trong lịch sử release do Helm quản lý |
-| Kubernetes rollout revision | `5` | Revision rollout của một Deployment |
+| Configuration Git commit | `8c2f...` | Version of Git content being read |
+| Chart version | `1.4.2` | Package version recorded in `Chart.yaml` |
+| Chart `appVersion` | `2.8.0` | Metadata about the application the chart describes |
+| Image tag/digest | `orders-api:2.8.1` | Container artifact selected by the workload |
+| Argo CD history ID | `7` | An entry in the Application deployment history |
+| Helm release revision | `3` | A revision in release history managed by Helm |
+| Kubernetes rollout revision | `5` | Rollout revision of a Deployment |
 
-Các giá trị không có quy tắc phải tăng cùng nhau. Đổi values có thể tạo một lần triển khai mới mà không đổi chart version. Một Git commit có thể thay nhiều Application. Một chart có thể tham chiếu image khác với `appVersion` nếu values cho phép override.
+There is no rule requiring these values to increment together. Changing values can produce a new deployment without changing the chart version. One Git commit can modify multiple Applications. A chart can reference an image different from `appVersion` if values allow overrides.
 
-Trong Helm, history thể hiện các revision của release với trạng thái và thông tin chart liên quan. Đó là dữ liệu mà `helm history` truy vấn, không phải Application history. Xem [helm history](https://helm.sh/docs/helm/helm_history/).
+In Helm, history represents release revisions along with status and related chart information. That is the data `helm history` queries, not Application history. See [helm history](https://helm.sh/docs/helm/helm_history/).
 
-Khi ghi nhận một sự cố, tránh câu “rollback về revision 3” nếu chưa chỉ rõ loại revision. Cần ghi đầy đủ Application hoặc release, namespace, nguồn cấu hình và nội dung muốn quay lại.
+When logging an incident, avoid writing "rolled back to revision 3" without specifying the revision type. Record the full Application or release, namespace, configuration source, and the content you want to revert to.
 
-Với nguồn chart trong Git, không chỉ nhìn `Chart.yaml.version` để xác định nội dung đã triển khai. Nếu cùng giá trị version nhưng template hoặc values thay đổi giữa hai commit, manifests vẫn có thể thay đổi. Chính sách phát hành chart và quy tắc review cần làm rõ điều này.
+With a chart sourced from Git, do not look only at `Chart.yaml.version` to identify deployed content. If the version stays the same while templates or values change between two commits, the manifests can still change. Chart release policies and review rules must make this clear.
 
-## 7. Vòng đời sync của Argo CD
+## 7. Argo CD Sync Lifecycle
 
-Đối với Application dùng chart, quá trình vận hành thường gồm:
+For an Application using a chart, the operational flow typically consists of:
 
-1. Đọc nguồn và revision được Application khai báo.
-2. Chuẩn bị chart, dependencies và values.
-3. Render desired manifests.
-4. So sánh với live resources và tính trạng thái sync.
-5. Thực hiện sync khi có yêu cầu hoặc chính sách tự động phù hợp.
-6. Theo dõi operation, hook và health của tài nguyên.
+1. Reading the source and revision declared by the Application.
+2. Preparing the chart, dependencies, and values.
+3. Rendering desired manifests.
+4. Comparing against live resources and computing sync status.
+5. Executing sync when requested or when an automated policy applies.
+6. Monitoring the operation, hooks, and resource health.
 
-Cần phân biệt ba trục:
+Distinguish three axes:
 
-- **Sync status** cho biết live state có phù hợp desired state theo phép so sánh hay không.
-- **Operation status** cho biết một thao tác sync đang chạy, thành công hay thất bại.
-- **Health** cho biết tài nguyên được đánh giá ra sao theo logic health.
+- **Sync status** indicates whether live state matches desired state according to the comparison logic.
+- **Operation status** indicates whether a sync operation is running, succeeded, or failed.
+- **Health** indicates how resources are evaluated according to health check logic.
 
-Một operation thành công có thể để ứng dụng ở trạng thái chưa Healthy. Application Synced cũng có thể gặp lỗi Pod do phụ thuộc ngoài. Khi xử lý sự cố, không dùng một nhãn trạng thái để thay thế cả ba câu hỏi.
+A successful operation can leave an application in an unhealthy state. A Synced Application can also experience Pod errors due to external dependencies. When troubleshooting, do not use one status label to replace all three questions.
 
-Nếu bật auto-sync, `selfHeal` và `prune` điều khiển các hành vi khác nhau. `selfHeal` liên quan việc xử lý thay đổi trực tiếp trên cluster; `prune` liên quan xóa tài nguyên đang được quản lý nhưng không còn trong desired state. Cấu hình chi tiết cần theo [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+If auto-sync is enabled, `selfHeal` and `prune` control different behaviors. `selfHeal` handles direct changes made on the cluster; `prune` handles deleting managed resources that are no longer in desired state. Detailed configuration must follow [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Đổi trực tiếp Deployment bằng Helm, kubectl hoặc một pipeline khác có thể trở thành drift đối với Argo CD. Ngay cả khi `selfHeal` đang tắt, một lần sync về sau hoặc thay đổi nguồn vẫn có thể ghi lại cấu hình. “Tạm thời chưa bị đổi lại” không có nghĩa quyền quản lý đã được chuyển giao.
+Modifying a Deployment directly with Helm, kubectl, or another pipeline can become drift to Argo CD. Even when `selfHeal` is off, a subsequent sync or source change can still overwrite the configuration. "Not immediately reverted" does not mean management authority has been transferred.
 
-## 8. Nâng cấp và rollback bằng đúng cơ chế
+## 8. Upgrading and Rolling Back with the Right Mechanism
 
-Khi Argo CD quản lý ứng dụng, nâng cấp thường bắt đầu bằng thay đổi nguồn: chart version, Git revision, values hoặc image reference. Đội vận hành review desired manifests và diff trước khi cho phép triển khai theo chính sách.
+When Argo CD manages an application, upgrades typically start with a source change: chart version, Git revision, values, or image reference. Operations teams review desired manifests and diffs before permitting deployment according to policy.
 
-Ví dụ chart repository đang dùng `1.4.2`, muốn nâng lên `1.5.0`:
+For example, a repository chart is on `1.4.2` and needs to be upgraded to `1.5.0`:
 
-1. Đọc thay đổi chart và yêu cầu tương thích.
-2. Cập nhật reference cùng values cần thiết trong nguồn quản lý Application.
-3. Kiểm tra tài nguyên đổi tên, trường bất biến, CRD và migration.
-4. Sync trong môi trường thử nghiệm rồi kiểm tra health và hành vi ứng dụng.
-5. Thực hiện promotion theo quy trình đã thống nhất.
+1. Read chart changes and compatibility requirements.
+2. Update the reference and required values in the source managing the Application.
+3. Check for renamed resources, immutable fields, CRDs, and migrations.
+4. Sync in a staging/test environment, then verify health and application behavior.
+5. Promote following the agreed workflow.
 
-Đó là nâng cấp ứng dụng bằng Argo CD, dù gói đầu vào là chart Helm.
+That is upgrading an application with Argo CD, even though the input package is a Helm chart.
 
-Có hai hướng quay lại cấu hình trước:
+There are two ways to revert to a previous configuration:
 
-**Thay đổi nguồn về trạng thái đã biết.** Ví dụ tạo commit hoàn tác chart version và values về bộ đầu vào đã kiểm chứng. Cách này giữ ý định vận hành trong nguồn cấu hình và cho phép Argo CD tiếp tục đối soát bình thường.
+**Change the source back to a known state.** For example, create a commit reverting the chart version and values to a verified set of inputs. This keeps operational intent in the configuration source and allows Argo CD to continue normal reconciliation.
 
-**Rollback từ Application history.** Argo CD có lệnh chọn history ID:
+**Rollback from Application history.** Argo CD provides a command to select a history ID:
 
 ~~~powershell
 argocd app history orders-dev
 argocd app rollback orders-dev 7
 ~~~
 
-Số `7` chỉ là ví dụ; phải đọc history thật và kiểm tra nội dung mục đó trước khi thực hiện. Lệnh thay đổi cluster, không tự sửa Git. Xem [argocd app rollback](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_rollback/).
+The number `7` is just an example; read the real history and inspect that entry's contents before running it. The command changes the cluster and does not automatically edit Git. See [argocd app rollback](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_rollback/).
 
-Argo CD không cho thực hiện rollback Application khi automated sync đang bật. Nếu quy trình sự cố sử dụng history rollback, cần xử lý chính sách tự động tại đúng nguồn quản lý và sau đó đưa nguồn cấu hình về trạng thái nhất quán; xem [giới hạn của automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automated-sync-semantics).
+Argo CD does not allow performing an Application rollback while automated sync is enabled. If an incident procedure uses history rollback, you must handle the automated policy at the proper management source and then bring the configuration source back to a consistent state; see [automated sync semantics](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automated-sync-semantics).
 
-Không dùng `helm rollback` để rollback một Application chỉ được Argo CD render từ chart. Cũng không coi `kubectl rollout undo` cho riêng Deployment là rollback toàn bộ cấu hình ứng dụng: Service, ConfigMap và những tài nguyên khác có thể không quay lại cùng phiên bản.
+Do not use `helm rollback` to roll back an Application that is only rendered from a chart by Argo CD. Nor should you treat `kubectl rollout undo` on a single Deployment as a rollback of the entire application configuration: Services, ConfigMaps, and other resources may not revert to the same version.
 
-Quay lại manifests cũ không tự phục hồi dữ liệu, schema cơ sở dữ liệu hay trạng thái dịch vụ bên ngoài. Migration cần kế hoạch tương thích và khôi phục riêng.
+Reverting to old manifests does not automatically restore data, database schemas, or external service state. Migrations require a separate compatibility and recovery plan.
 
-## 9. Hook không giữ nguyên mọi ngữ nghĩa của Helm release
+## 9. Hooks Do Not Preserve All Helm Release Semantics
 
-Helm có các thời điểm hook gắn với install, upgrade, rollback và delete của release. Argo CD có các phase như PreSync, Sync, PostSync và các phase khác tùy phiên bản. Hai mô hình có điểm tương đồng nhưng không đồng nhất. Tham khảo [Helm Chart Hooks](https://helm.sh/docs/topics/charts_hooks/) và [Argo CD Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Helm has hook phases tied to release install, upgrade, rollback, and delete. Argo CD has phases such as PreSync, Sync, PostSync, and others depending on version. The two models have similarities but are not identical. Refer to [Helm Chart Hooks](https://helm.sh/docs/topics/charts_hooks/) and [Argo CD Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Ví dụ các hook `pre-install` và `pre-upgrade` được Argo CD ánh xạ về PreSync. Do hoạt động của Argo CD là sync, không dựa vào việc tên hook chứa “install” để kết luận nó chỉ chạy đúng một lần. Hook phải chịu được khả năng chạy lại và cần được thử trong vòng đời Argo CD. Bảng tương thích nằm tại [Argo CD Helm hooks](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
+For example, `pre-install` and `pre-upgrade` hooks are mapped by Argo CD to PreSync. Because Argo CD operates on syncs, do not rely on a hook name containing "install" to conclude it runs strictly once. Hooks must tolerate re-execution and must be tested in the Argo CD lifecycle. The compatibility table is in [Argo CD Helm hooks](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
 
-Các câu hỏi cần trả lời khi nhận một chart:
+Questions to answer when receiving a chart:
 
-- Hook nào sẽ thực sự chạy trên phiên bản Argo CD đang dùng?
-- Hook có thay đổi dữ liệu hoặc gọi hệ thống ngoài không?
-- Chạy lại sau lỗi có tạo kết quả trùng hoặc gây hỏng trạng thái không?
-- Hook thất bại làm dừng bước nào, và thông tin điều tra được giữ ở đâu?
-- Ai quản lý việc dọn Job và các tài nguyên hook tạo thêm?
+- Which hooks will actually run on the Argo CD version in use?
+- Do the hooks mutate data or call external systems?
+- Will re-running after a failure produce duplicate results or corrupt state?
+- Which step stops if a hook fails, and where is diagnostic information preserved?
+- Who manages cleaning up Jobs and extra resources created by hooks?
 
-Chọn selective sync cho một vài tài nguyên không tương đương chạy đầy đủ quy trình hook của Application; hooks không chạy trong selective sync. Đừng dựa vào thao tác đó nếu một migration bắt buộc phải chạy trước workload.
+Performing a selective sync for a few resources is not equivalent to running the Application's full hook workflow; hooks do not run during selective sync. Do not rely on that action if a migration must run before the workload.
 
-Nếu chart phối hợp annotation hook của Helm với hook riêng của Argo CD, cần xem quy tắc ưu tiên trong tài liệu; không giả định cả hai tập hook luôn được thực thi. Tương tự, không coi việc hỗ trợ một annotation xóa hook là bảo đảm thời điểm dọn dẹp giống Helm trong mọi trường hợp.
+If a chart combines Helm hook annotations with Argo CD's native hooks, review precedence rules in the documentation; do not assume both sets of hooks always execute. Similarly, do not treat support for a hook-delete annotation as a guarantee of identical cleanup timing as Helm in every case.
 
-## 10. Xóa Application, prune và Helm uninstall là ba việc khác nhau
+## 10. Deleting an Application, Pruning, and Helm Uninstall Are Three Different Actions
 
-**Prune** trong một sync xử lý tài nguyên thuộc quản lý Argo CD nhưng không còn trong desired state, theo lựa chọn và chính sách liên quan. Nó không phải lệnh xóa Helm release.
+**Prune** during a sync handles resources under Argo CD management that are no longer in desired state, according to selection and relevant policy. It is not a Helm release deletion command.
 
-**Xóa Application** có thể kèm hoặc không kèm xóa tài nguyên. Cơ chế finalizer `resources-finalizer.argocd.argoproj.io` cho phép controller thực hiện xóa tài nguyên của Application. Khi xóa không cascade, tài nguyên có thể được giữ lại và tiếp tục chạy nhưng đã mất đối tượng Application quản lý chúng. Xem [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+**Deleting an Application** can happen with or without deleting its resources. The `resources-finalizer.argocd.argoproj.io` finalizer mechanism allows the controller to delete the Application's resources. When deleting non-cascading, resources may remain and keep running, having lost the Application object managing them. See [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-**Helm uninstall** dùng dữ liệu release Helm để xóa tài nguyên liên quan. Nếu Helm chưa từng tạo release cho ứng dụng đó, lệnh không trở thành công cụ gỡ Application. Nếu release cũ vẫn tồn tại, lệnh có thể tác động tài nguyên mà bạn đang chuyển sang Argo CD quản lý. Xem [helm uninstall](https://helm.sh/docs/helm/helm_uninstall/).
+**Helm uninstall** uses Helm release data to delete associated resources. If Helm never created a release for that application, the command does not become an Application removal tool. If an old release still exists, the command can affect resources you are migrating to Argo CD management. See [helm uninstall](https://helm.sh/docs/helm/helm_uninstall/).
 
-Trước khi xóa, xác định:
+Before deleting, determine:
 
-1. Đối tượng nào đang là nguồn ý định quản lý: Git, ApplicationSet, Application cha hay quy trình Helm?
-2. Có cần giữ workload hoặc dữ liệu sau khi bỏ quản lý không?
-3. Có resource cần bảo vệ khỏi prune hoặc khỏi xóa Application không?
-4. Có controller khác tái tạo Application hoặc tài nguyên vừa xóa không?
-5. Ai chịu trách nhiệm những tài nguyên còn lại?
+1. Which object holds the authoritative management intent: Git, ApplicationSet, a parent Application, or a Helm workflow?
+2. Should workloads or data be preserved after removing management?
+3. Are there resources that need protection from pruning or Application deletion?
+4. Will another controller recreate the deleted Application or resources?
+5. Who is responsible for any remaining resources?
 
-Các tùy chọn giữ tài nguyên trong Argo CD phải được đánh giá riêng cho prune và xóa Application. Chẳng hạn `Prune=false` và `Delete=false` phục vụ hai ngữ cảnh khác nhau; không thay thế việc hiểu chính sách bằng một annotation “keep” chung chung. Xem [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Resource retention options in Argo CD must be evaluated separately for pruning and Application deletion. For instance, `Prune=false` and `Delete=false` serve two different contexts; do not substitute a vague "keep" annotation for understanding the policies. See [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Với PVC, CRD, namespace hoặc tài nguyên dùng chung, cần xác minh cả tác động lên dữ liệu và các đối tượng phụ thuộc. Xóa thành công ở công cụ triển khai không đồng nghĩa toàn bộ tài nguyên ngoài cluster đã được thu hồi đúng cách.
+For PVCs, CRDs, namespaces, or shared resources, verify both the impact on data and dependent objects. Successful deletion in the deployment tool does not mean all external cluster resources were properly reclaimed.
 
-## 11. Tránh hai quy trình cùng ghi một tập cấu hình
+## 11. Avoid Two Workflows Writing the Same Configuration Set
 
-Tình huống dễ gây nhầm:
+A common confusing scenario:
 
 ~~~text
-Git/Argo CD mong muốn: replicaCount = 2
-Pipeline Helm chạy upgrade: replicaCount = 4
-Argo CD sync lại: replicaCount = 2
+Desired in Git/Argo CD: replicaCount = 2
+Helm pipeline runs upgrade: replicaCount = 4
+Argo CD syncs again: replicaCount = 2
 ~~~
 
-Kết quả có thể bị diễn giải là Helm “không giữ được cấu hình” hoặc Argo CD “tự rollback”. Thực tế có hai nguồn ý định khác nhau đang tác động cùng tài nguyên.
+The result can be misinterpreted as Helm "failing to keep configuration" or Argo CD "rolling back by itself". In reality, two different sources of intent are acting on the same resource.
 
-Nguyên tắc vận hành là xác định một đầu mối chịu trách nhiệm về cấu hình triển khai của tập tài nguyên. Helm có thể là công cụ đóng gói và render trong quy trình Argo CD; pipeline CI có thể kiểm tra chart và xuất artifact. Những công việc đó không tạo xung đột nếu không tự chạy một luồng deploy thứ hai lên cùng đối tượng.
+The operational principle is to define a single authoritative owner for the deployment configuration of a resource set. Helm can be the packaging and rendering tool in the Argo CD workflow; a CI pipeline can lint charts and publish artifacts. Those tasks do not conflict as long as CI does not also run a second deploy stream against the same objects.
 
-Điều này vẫn cho phép phân công theo trường với controller Kubernetes hoặc operator khi có thiết kế rõ ràng. Ví dụ HPA điều khiển số replica cần được phối hợp với values và cấu hình diff/sync của Argo CD. Phân công có chủ đích khác với hai pipeline độc lập ghi đè toàn bộ Deployment.
+This still permits field-level delegation with Kubernetes controllers or operators when explicitly designed. For example, an HPA controlling replica count must be coordinated with values and Argo CD's diff/sync configuration. Intentional delegation differs from two independent pipelines overwriting an entire Deployment.
 
-`FailOnSharedResource=true` có thể giúp phát hiện tài nguyên đã được Application Argo CD khác quản lý. Nó không phải khóa toàn cục ngăn Helm CLI hoặc mọi hệ thống ngoài ghi tài nguyên. Giới hạn tùy chọn được mô tả trong [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+`FailOnSharedResource=true` can help detect resources already managed by another Argo CD Application. It is not a global lock preventing the Helm CLI or external systems from writing resources. The option's limits are described in [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-## 12. Chuyển từ Helm release sang Application có kiểm soát
+## 12. Migrating from a Helm Release to an Application Under Control
 
-Tiếp nhận một workload đã cài bằng Helm là một thay đổi quyền điều khiển. Việc chỉ tạo Application cùng tên chart chưa hoàn tất chuyển giao.
+Adopting a workload previously installed by Helm is a change of control authority. Simply creating an Application with the same chart name does not complete the handover.
 
-Một quy trình đề xuất:
+A recommended workflow:
 
-**Bước 1 — Kiểm kê hiện trạng.** Xác nhận cluster, namespace, release name, chart version, các values hiệu lực và tài nguyên thực tế. Có thể xem bằng các lệnh đọc:
+**Step 1 — Inventory the current state.** Confirm cluster, namespace, release name, chart version, effective values, and actual resources. You can inspect with read commands:
 
 ~~~powershell
 helm list -n orders-dev
@@ -296,27 +296,27 @@ helm get manifest orders -n orders-dev
 helm get hooks orders -n orders-dev
 ~~~
 
-Các đầu ra values và manifest có thể chứa dữ liệu nhạy cảm. Xử lý theo quyền và nơi lưu phù hợp; không sao chép nguyên trạng vào Git hoặc báo cáo công khai.
+Outputs of values and manifests may contain sensitive data. Handle them with appropriate permissions and storage; do not copy them verbatim into Git or public reports.
 
-**Bước 2 — Xác định nguồn bền vững.** Chuẩn bị chart/revision, values và Application trong nguồn quản lý dự kiến. Không bỏ sót cấu hình từng được truyền bằng `--set` hoặc file riêng trong pipeline cũ.
+**Step 2 — Establish the durable source.** Prepare the chart/revision, values, and Application in the intended management source. Do not omit settings previously passed via `--set` or separate files in the old pipeline.
 
-**Bước 3 — Giữ nguyên danh tính trước.** Trong lần tiếp nhận ban đầu, cố gắng giữ release name dùng khi render, namespace và tên tài nguyên. Đổi tên chart hoặc đổi fullname cùng lúc có thể khiến Argo CD nhìn thấy một tập đối tượng mới.
+**Step 3 — Preserve identity first.** During initial adoption, try to keep the render release name, namespace, and resource names unchanged. Renaming the chart or changing fullname at the same time can make Argo CD see a new set of objects.
 
-**Bước 4 — Dừng luồng ghi cũ theo kế hoạch.** Ngăn pipeline hoặc lịch vận hành cũ tiếp tục chạy upgrade, rollback, test có tác động hoặc uninstall trong lúc chuyển giao. Ghi rõ ai được thực hiện thao tác khẩn cấp.
+**Step 4 — Stop the old write flow as planned.** Prevent old pipelines or scheduled jobs from running upgrade, rollback, side-effect tests, or uninstall during the handover. Document who is authorized to perform emergency actions.
 
-**Bước 5 — So sánh trước khi sync.** Tạo Application chưa bật auto-sync và kiểm tra desired manifests, diff, tracking, hooks và trường bất biến. Chênh lệch cần có giải thích; không mặc định mọi thay đổi chỉ là metadata.
+**Step 5 — Compare before syncing.** Create the Application with auto-sync disabled and check desired manifests, diff, tracking, hooks, and immutable fields. Differences must have explanations; do not assume every change is merely metadata.
 
-**Bước 6 — Tiếp nhận từng phạm vi đã xác minh.** Thực hiện sync theo kế hoạch, theo dõi các operation và tài nguyên. Chỉ bật chính sách tự động sau khi nguồn cấu hình và hành vi sync đã được chấp nhận.
+**Step 6 — Adopt verified scopes incrementally.** Execute sync according to plan, monitoring operations and resources. Enable automated policy only after the configuration source and sync behavior are accepted.
 
-**Bước 7 — Chốt trạng thái Helm cũ.** Argo CD không tự cập nhật hay dọn release metadata cũ. Helm mặc định lưu thông tin release trong Secret của namespace release, nhưng có backend khác; xem [Helm storage backends](https://helm.sh/docs/topics/advanced/#storage-backends). Việc giữ, lưu trữ hay loại bỏ metadata cần kế hoạch riêng và phải ngăn các lệnh Helm cũ gây tác động ngoài ý muốn.
+**Step 7 — Finalize old Helm state.** Argo CD does not automatically update or clean up old release metadata. Helm defaults to storing release info in Secrets within the release namespace, though other backends exist; see [Helm storage backends](https://helm.sh/docs/topics/advanced/#storage-backends). Keeping, archiving, or removing that metadata requires a separate plan and must prevent old Helm commands from causing unintended effects.
 
-Không chạy `helm uninstall` như một bước “dọn lịch sử” mặc định sau khi Argo CD nhận tài nguyên. Metadata Helm có thể vẫn tham chiếu đúng các đối tượng đang hoạt động. Cũng không xóa hàng loạt release Secret để làm bằng chứng đã chuyển giao: hành động đó không tự kiểm tra diff, tài nguyên hay nguồn quản lý mới.
+Do not run `helm uninstall` as a default "history cleanup" step after Argo CD adopts resources. Helm metadata may still reference active objects. Nor should you bulk-delete release Secrets as proof of handover: that action does not verify diffs, resources, or the new management source.
 
-Kết thúc chuyển giao khi Argo CD quản lý đúng phạm vi, luồng ghi cũ đã được vô hiệu hóa theo quy trình và đội vận hành biết chính xác công cụ nào dùng cho lần thay đổi tiếp theo.
+Complete the handover when Argo CD manages the exact target scope, the old write flow is disabled per procedure, and the operations team knows exactly which tool to use for the next change.
 
-## 13. Bài thực hành: chart có chữ Helm nhưng không có release Helm
+## 13. Hands-On Exercise: A Chart with Helm Labels but No Helm Release
 
-Tạo chart trong repository thử nghiệm:
+Create a chart in a test repository:
 
 ~~~text
 labs/lifecycle/
@@ -331,7 +331,7 @@ labs/lifecycle/
 ~~~yaml
 apiVersion: v2
 name: lifecycle
-description: Chart quan sat ranh gioi Helm va Argo CD
+description: Chart to observe Helm and Argo CD boundary
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
@@ -359,16 +359,16 @@ data:
   renderReleaseName: {{ .Release.Name | quote }}
 ~~~
 
-Kiểm tra chart cục bộ:
+Verify the chart locally:
 
 ~~~powershell
 helm lint ./labs/lifecycle
 helm template lifecycle-demo ./labs/lifecycle --namespace helm-lifecycle-lab
 ~~~
 
-`helm template` cục bộ tạo đầu ra render, không thực hiện install hay tạo release history. Kết quả render cục bộ cũng chưa xác nhận mọi API và điều kiện cluster; xem [helm template](https://helm.sh/docs/helm/helm_template/).
+Local `helm template` produces rendered output; it does not install or create release history. Local render results also do not validate all APIs and cluster conditions; see [helm template](https://helm.sh/docs/helm/helm_template/).
 
-Chuẩn bị namespace `helm-lifecycle-lab` và AppProject `labs` cho phép nguồn, đích cùng kind ConfigMap. Sau khi commit chart, khai báo:
+Prepare namespace `helm-lifecycle-lab` and AppProject `labs` allowing the source, destination, and kind `ConfigMap`. After committing the chart, declare:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -391,18 +391,18 @@ spec:
     namespace: helm-lifecycle-lab
 ~~~
 
-Application được ví dụ quản lý độc lập; thay URL bằng repository chứa chart của bạn. Chưa bật auto-sync. Trước khi tiếp tục, xác nhận không có Helm release hoặc Application khác quản lý ConfigMap cùng tên trong namespace này.
+The example Application is managed standalone; replace the URL with the repository containing your chart. Auto-sync is not enabled yet. Before proceeding, confirm no other Helm release or Application manages a ConfigMap of the same name in this namespace.
 
-Các bước quan sát:
+Observation steps:
 
-1. Tạo Application, kiểm tra desired manifests và diff.
-2. Thực hiện sync trong môi trường thử nghiệm.
-3. Xem ConfigMap `lifecycle-demo-settings` và Application history.
-4. Chạy `helm list` trong đúng namespace.
-5. Sửa `message` trong nguồn quản lý Application, xem diff rồi sync lần nữa.
-6. So sánh Application history với thông tin Helm release.
+1. Create the Application, inspect desired manifests and diff.
+2. Perform a sync in the test environment.
+3. Inspect ConfigMap `lifecycle-demo-settings` and Application history.
+4. Run `helm list` in the same namespace.
+5. Edit `message` in the source managing the Application, inspect the diff, and sync again.
+6. Compare Application history with Helm release information.
 
-Các lệnh đọc:
+Read commands:
 
 ~~~powershell
 argocd app get lifecycle-demo
@@ -412,27 +412,27 @@ kubectl -n helm-lifecycle-lab get configmap lifecycle-demo-settings -o yaml
 helm list -n helm-lifecycle-lab
 ~~~
 
-Điều cần giải thích là ConfigMap có thể mang nhãn `app.kubernetes.io/managed-by: Helm` vì chart dùng `.Release.Service`, trong khi Application và operation của Argo CD là nơi theo dõi việc triển khai. Nhãn template không tạo release metadata.
+What needs explaining is that the ConfigMap can carry the label `app.kubernetes.io/managed-by: Helm` because the chart uses `.Release.Service`, while Argo CD's Application and operations are where deployment is tracked. Template labels do not create release metadata.
 
-Nếu `helm list` có một release, xác minh release đó được tạo bởi hoạt động nào. Có thể môi trường đã tồn tại một release từ trước; không dùng một dòng output để suy ra Argo CD vừa tạo nó.
+If `helm list` shows a release, verify which activity created it. A release may have existed in the environment beforehand; do not use a single line of output to conclude Argo CD just created it.
 
-Khi dọn bài thực hành, xác định bạn muốn giữ ConfigMap hay xóa nó cùng Application. Dùng cơ chế xóa Argo CD đã được chọn cho bài, rồi kiểm tra tài nguyên còn lại; không dùng Helm uninstall chỉ vì chart có nhãn Helm.
+When cleaning up the lab, decide whether to keep the ConfigMap or delete it with the Application. Use the Argo CD deletion mechanism chosen for the exercise, then check remaining resources; do not run `helm uninstall` just because the chart carries a Helm label.
 
-## 14. Chẩn đoán các nhầm lẫn thường gặp
+## 14. Diagnosing Common Misconceptions
 
-| Quan sát | Cách hiểu cần kiểm tra | Hành động phù hợp |
+| Observation | Understanding to Check | Appropriate Action |
 | --- | --- | --- |
-| Application chạy nhưng `helm list` không có dòng tương ứng | Ứng dụng được Argo CD render từ chart | Xem Application, history, manifests và workload |
-| `helm history` vẫn ở bản cũ sau nhiều lần Argo CD sync | Release metadata cũ không được Argo CD cập nhật | Điều tra trạng thái chuyển giao và ngăn thao tác Helm cũ |
-| Helm upgrade bị Argo CD ghi lại | Có hai luồng điều khiển cùng cấu hình | Xác định nguồn có thẩm quyền và sửa nguồn đó |
-| Đổi releaseName làm xuất hiện tài nguyên mới | Chart sinh tên từ release name | Đọc diff, giữ danh tính hoặc có kế hoạch chuyển đổi |
-| Rollback ID không khớp mong đợi | Nhầm Helm revision, Git commit hoặc Argo history ID | Tra đúng hệ thống lịch sử và nội dung tương ứng |
-| Hook chạy khi sync lại | Hook được ánh xạ sang phase Argo CD | Kiểm tra tính lặp lại, phase và chính sách cleanup |
-| Sync thành công nhưng Pod lỗi | Apply và hoạt động workload là hai bước khác nhau | Xem health, events, logs, image và phụ thuộc |
-| Xóa Application nhưng tài nguyên còn chạy | Có thể đã chọn non-cascade hoặc có chính sách giữ | Kiểm tra finalizer và quyết định vòng đời ban đầu |
-| Tài nguyên biến mất sau lệnh Helm cũ | Release còn tham chiếu tài nguyên đó | Dừng luồng cũ, đánh giá ảnh hưởng và khôi phục từ nguồn đúng |
+| Application runs but `helm list` has no matching row | Application is rendered by Argo CD from a chart | Inspect Application, history, manifests, and workload |
+| `helm history` stays on an old version after many Argo CD syncs | Old release metadata is not updated by Argo CD | Investigate handover status and block old Helm operations |
+| Helm upgrade gets overwritten by Argo CD | Two control flows target the same configuration | Identify the authoritative source and edit that source |
+| Changing `releaseName` creates new resources | Chart derives names from release name | Read diff, preserve identity, or plan a migration |
+| Rollback ID does not match expectations | Confused Helm revision, Git commit, or Argo history ID | Check the right history system and corresponding content |
+| Hook runs on resync | Hook is mapped to an Argo CD phase | Verify idempotency, phase, and cleanup policy |
+| Sync succeeds but Pods fail | Apply and workload runtime are separate steps | Check health, events, logs, image, and dependencies |
+| Deleted Application but resources still run | Non-cascade deletion or retention policy may have been used | Check finalizers and initial lifecycle decision |
+| Resources vanish after an old Helm command | A release still references those resources | Stop the old flow, assess impact, and restore from the right source |
 
-Hồ sơ bàn giao nên ghi rõ các thông tin sau:
+A handover record should clearly document the following information:
 
 ~~~text
 Application name/namespace:
@@ -449,4 +449,4 @@ Rollback procedure:
 Deletion and data-retention procedure:
 ~~~
 
-Bạn hoàn thành bài học khi có thể chọn đúng nơi xem lịch sử, chỉ rõ nguồn cần sửa cho một lần nâng cấp, giải thích tác động của rollback và xác nhận không còn quy trình Helm độc lập tiếp tục điều khiển cùng tập cấu hình.
+You have completed the lesson when you can choose the right place to view history, identify the source to edit for an upgrade, explain the impact of a rollback, and confirm that no independent Helm workflow continues controlling the same configuration set.

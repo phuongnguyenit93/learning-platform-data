@@ -1,44 +1,44 @@
-# Đối chiếu phân trang, upsert và khóa bi quan giữa các hệ quản trị trong JDBC
+# Comparing Pagination, Upsert, and Pessimistic Locking Across DBMSs in JDBC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-JDBC giúp ứng dụng Java truy cập cơ sở dữ liệu quan hệ thông qua driver, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Các thao tác đọc/ghi tham số hóa, quản lý transaction và đóng tài nguyên có thể dùng API chuẩn. Tuy nhiên, **JDBC không chuẩn hóa mọi cú pháp SQL của từng DBMS**. Khi một ứng dụng phải hỗ trợ PostgreSQL, MySQL, SQL Server và Oracle, ba nhóm chức năng thường bộc lộ khác biệt rõ rệt:
+JDBC enables Java applications to access relational databases via drivers, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. Parameterized reads/writes, transaction management, and resource cleanup can all use standard APIs. However, **JDBC does not standardize every SQL dialect construct across DBMSs**. When an application must support PostgreSQL, MySQL, SQL Server, and Oracle, three areas commonly reveal sharp differences:
 
-1. **Phân trang:** lấy một phần kết quả theo thứ tự ổn định bằng `LIMIT/OFFSET`, `OFFSET/FETCH` hoặc phân trang theo khóa (*keyset pagination*).
-2. **Upsert:** chèn khi khóa chưa tồn tại, cập nhật khi đã có; SQL tương ứng có thể là `ON CONFLICT`, `ON DUPLICATE KEY UPDATE` hoặc `MERGE`.
-3. **Khóa bi quan:** khóa hàng để phối hợp nhiều transaction; các cú pháp `FOR UPDATE`, `NOWAIT`, `SKIP LOCKED` và table hints không đồng nhất.
+1. **Pagination:** fetching a subset of results in a stable order using `LIMIT/OFFSET`, `OFFSET/FETCH`, or key-based pagination (*keyset pagination*).
+2. **Upsert:** inserting when a key does not exist and updating when it does; corresponding SQL may be `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE`.
+3. **Pessimistic locking:** locking rows to coordinate concurrent transactions; `FOR UPDATE`, `NOWAIT`, `SKIP LOCKED`, and table hints are not uniform.
 
-Bài thuộc chương **Đa hệ quản trị** nhằm giúp bạn chọn **hợp đồng hành vi thống nhất ở tầng Java**, đồng thời đặt những khác biệt cú pháp, mức khóa và khả năng hỗ trợ vào một tầng adapter SQL được kiểm thử. Điều quan trọng không chỉ là câu SQL chạy được, mà còn là **đúng khi nhiều transaction thực thi đồng thời, an toàn khi retry và không làm mất dữ liệu**.
+This lesson in the **Multi-Database Support** chapter helps you define a **consistent behavioral contract at the Java layer** while isolating syntax, lock granularity, and capability differences inside a tested SQL adapter layer. What matters is not merely that SQL executes without syntax errors, but that it behaves **correctly under concurrent transactions, safely on retry, and without losing data**.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt `OFFSET` pagination và keyset pagination, nhất là khi dữ liệu thay đổi giữa các trang.
-- Viết câu SQL phân trang tham số hóa cho bốn DBMS và tránh giả định chúng có cùng cú pháp.
-- So sánh ngữ nghĩa, update count và xung đột khóa của các dạng upsert.
-- Sử dụng khóa bi quan đúng transaction, không giữ khóa qua lời gọi mạng chậm.
-- Chọn `NOWAIT`, `SKIP LOCKED` hoặc cơ chế tương tự dựa vào phiên bản DBMS và mục đích nghiệp vụ.
-- Xây lớp `SqlDialect`/strategy trong Java, giữ `PreparedStatement` cho **giá trị**, dùng whitelist cho identifier/cú pháp.
-- Thiết lập ma trận integration test để phát hiện sai lệch giữa driver, DBMS, isolation và cấu hình pool.
+- Distinguish `OFFSET` pagination from keyset pagination, especially when data changes between pages.
+- Write parameterized pagination SQL for all four DBMSs without assuming identical syntax.
+- Compare semantics, update counts, and lock conflicts across upsert forms.
+- Use pessimistic locking within proper transaction boundaries without holding locks across slow network calls.
+- Choose `NOWAIT`, `SKIP LOCKED`, or equivalent mechanisms based on DBMS version and business intent.
+- Build a `SqlDialect`/strategy layer in Java that keeps `PreparedStatement` for **values** and allowlists for identifiers/syntax.
+- Design an integration test matrix to detect discrepancies across drivers, DBMSs, isolation levels, and pool settings.
 
-## 1. Phân biệt phần JDBC chuẩn và SQL đặc thù
+## 1. Separating standard JDBC from dialect-specific SQL
 
-`PreparedStatement.setLong(1, ...)` hay `Connection.setAutoCommit(false)` là API JDBC tiêu chuẩn. Ngược lại, JDBC không đưa ra một hàm API chung kiểu `statement.upsert(...)` hoặc `resultSet.lockSkipLocked(...)` để tự động chuyển thành SQL đúng cho mọi hệ quản trị.
+`PreparedStatement.setLong(1, ...)` and `Connection.setAutoCommit(false)` are standard JDBC APIs. Conversely, JDBC provides no universal methods such as `statement.upsert(...)` or `resultSet.lockSkipLocked(...)` that automatically translate into valid SQL for every engine.
 
-| Nhu cầu | API JDBC chung | Phần phải kiểm tra theo DBMS/driver |
+| Need | Shared JDBC API | What Must Be Checked per DBMS/Driver |
 | --- | --- | --- |
-| Lấy connection và chạy SQL | `DataSource.getConnection()`, `prepareStatement()` | JDBC URL, driver, tên schema, dialect |
-| Gắn giá trị vào điều kiện | `setLong()`, `setString()`, `setObject()` | Tương thích kiểu SQL và parameter marker |
-| Đọc kết quả | `executeQuery()`, `ResultSet.next()` | Kiểu dữ liệu, collation và cách sort `NULL` |
-| Ghi dữ liệu | `executeUpdate()` | Cú pháp UPSERT/MERGE, số hàng bị ảnh hưởng |
-| Transaction | `setAutoCommit(false)`, `commit()`, `rollback()` | Isolation và semantics lock/deadlock |
-| Khóa bi quan | Chạy câu `SELECT`/`UPDATE` phù hợp | `FOR UPDATE` hoặc SQL Server hints, timeout |
-| Khóa sinh | `RETURN_GENERATED_KEYS`, `getGeneratedKeys()` | Kiểu khóa và tính năng trả khóa của driver |
+| Obtain connection and run SQL | `DataSource.getConnection()`, `prepareStatement()` | JDBC URL, driver, schema name, dialect |
+| Bind values into predicates | `setLong()`, `setString()`, `setObject()` | SQL type compatibility and parameter markers |
+| Read results | `executeQuery()`, `ResultSet.next()` | Data types, collation, and `NULL` sort order |
+| Write data | `executeUpdate()` | UPSERT/MERGE syntax, affected row counts |
+| Transactions | `setAutoCommit(false)`, `commit()`, `rollback()` | Isolation and lock/deadlock semantics |
+| Pessimistic locking | Execute an appropriate `SELECT`/`UPDATE` | `FOR UPDATE` or SQL Server hints, timeouts |
+| Generated keys | `RETURN_GENERATED_KEYS`, `getGeneratedKeys()` | Key types and driver key-return capabilities |
 
-**Quy tắc thiết kế:** tầng ứng dụng diễn đạt nhu cầu như “lấy trang kế”, “ghi một bản ghi theo khóa tự nhiên”, “giành quyền xử lý công việc”. Tầng persistence chọn SQL cụ thể, xử lý update count và ngoại lệ theo **hợp đồng đã được kiểm thử** trên đúng DBMS.
+**Design rule:** the application layer expresses intents such as "fetch next page," "store a record by natural key," or "claim a job for processing." The persistence layer selects concrete SQL, interprets update counts, and handles exceptions according to **a contract verified** on the target DBMS.
 
 ```mermaid
 flowchart TD
-    A["Service Java: hành vi nghiệp vụ"] --> B["Repository: API ổn định"]
+    A["Java Service: business behavior"] --> B["Repository: stable API"]
     B --> C{"SQL Dialect"}
     C --> D["PostgreSQL"]
     C --> E["MySQL"]
@@ -49,37 +49,37 @@ flowchart TD
     F --> H
     G --> H
     H --> I["DBMS + transaction + constraints"]
-    I --> J["Integration tests theo phiên bản"]
+    I --> J["Versioned integration tests"]
 ```
 
-## 2. Ma trận tổng quan PostgreSQL, MySQL, SQL Server và Oracle
+## 2. Overview matrix: PostgreSQL, MySQL, SQL Server, and Oracle
 
-Bảng dưới đây nói về **các phiên bản phổ biến có tính năng tương ứng**; không thay thế việc xác nhận phiên bản bạn sử dụng:
+The table below refers to **common versions supporting these features**; it does not replace verifying your exact server version:
 
-| Nhu cầu | PostgreSQL | MySQL | SQL Server | Oracle |
+| Need | PostgreSQL | MySQL | SQL Server | Oracle |
 | --- | --- | --- | --- | --- |
-| Lấy trang theo offset | `LIMIT ? OFFSET ?` | `LIMIT ? OFFSET ?` | `ORDER BY ... OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (2012+) | `ORDER BY ... OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (12c+) |
-| Trang tiếp theo theo khóa | `WHERE id > ? ... LIMIT ?` | `WHERE id > ? ... LIMIT ?` | `WHERE id > ? ORDER BY ... OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY` | `WHERE id > ? ORDER BY ... OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY` |
-| Chèn hoặc cập nhật | `INSERT ... ON CONFLICT ... DO UPDATE` | `INSERT ... ON DUPLICATE KEY UPDATE` | `MERGE` hoặc quy trình `UPDATE/INSERT` có khóa | `MERGE INTO ... USING ...` |
-| Khóa hàng để cập nhật | `SELECT ... FOR UPDATE` | `SELECT ... FOR UPDATE` (ví dụ InnoDB) | `SELECT ... WITH (UPDLOCK, ...)` | `SELECT ... FOR UPDATE` |
-| Không chờ khóa | `FOR UPDATE NOWAIT` | `FOR UPDATE NOWAIT` (MySQL 8.0+/InnoDB) | Cơ chế `SET LOCK_TIMEOUT` / lock hints theo ngữ cảnh | `FOR UPDATE NOWAIT` |
-| Bỏ qua hàng đang bị khóa | `FOR UPDATE SKIP LOCKED` | `FOR UPDATE SKIP LOCKED` (MySQL 8.0+/InnoDB) | `READPAST` hint với hạn chế riêng | `FOR UPDATE SKIP LOCKED` |
+| Offset pagination | `LIMIT ? OFFSET ?` | `LIMIT ? OFFSET ?` | `ORDER BY ... OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (2012+) | `ORDER BY ... OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` (12c+) |
+| Keyset next page | `WHERE id > ? ... LIMIT ?` | `WHERE id > ? ... LIMIT ?` | `WHERE id > ? ORDER BY ... OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY` | `WHERE id > ? ORDER BY ... OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY` |
+| Insert or update | `INSERT ... ON CONFLICT ... DO UPDATE` | `INSERT ... ON DUPLICATE KEY UPDATE` | `MERGE` or locked `UPDATE/INSERT` workflow | `MERGE INTO ... USING ...` |
+| Lock rows for update | `SELECT ... FOR UPDATE` | `SELECT ... FOR UPDATE` (e.g., InnoDB) | `SELECT ... WITH (UPDLOCK, ...)` | `SELECT ... FOR UPDATE` |
+| Do not wait on lock | `FOR UPDATE NOWAIT` | `FOR UPDATE NOWAIT` (MySQL 8.0+/InnoDB) | `SET LOCK_TIMEOUT` / contextual lock hints | `FOR UPDATE NOWAIT` |
+| Skip locked rows | `FOR UPDATE SKIP LOCKED` | `FOR UPDATE SKIP LOCKED` (MySQL 8.0+/InnoDB) | `READPAST` hint with specific restrictions | `FOR UPDATE SKIP LOCKED` |
 
-**Không đồng nhất các ô trong bảng:** Oracle `MERGE` không phải PostgreSQL `ON CONFLICT`; SQL Server `READPAST` không bảo đảm tương đương tuyệt đối với `SKIP LOCKED`; MySQL `ON DUPLICATE KEY UPDATE` có thể bị kích hoạt bởi **bất kỳ ràng buộc UNIQUE liên quan**, chứ không có tham số conflict target giống PostgreSQL.
+**Never treat cells in the same row as identical:** Oracle `MERGE` is not PostgreSQL `ON CONFLICT`; SQL Server `READPAST` is not guaranteed strictly equivalent to `SKIP LOCKED`; MySQL `ON DUPLICATE KEY UPDATE` can trigger on **any relevant UNIQUE constraint**, lacking PostgreSQL's explicit conflict target.
 
-Hãy ghi rõ DBMS **edition/version**, JDBC driver **version**, schema và transaction isolation khi tuyên bố “hỗ trợ”. Một câu SQL chạy trên phiên bản phát triển có thể thất bại hoặc khác ngữ nghĩa trên môi trường triển khai cũ hơn.
+Always record the exact DBMS **edition/version**, JDBC driver **version**, schema, and transaction isolation when claiming support. SQL that runs on a development version can fail or change semantics in an older deployment environment.
 
-## 3. Phân trang OFFSET: dễ dùng nhưng có giới hạn
+## 3. OFFSET pagination: simple to use, limited at scale
 
-Mục tiêu: lấy trang thứ 3, mỗi trang 20 hàng, theo `id` tăng dần:
+Goal: fetch page 3 with 20 rows per page, ordered by ascending `id`:
 
 \[
 \text{offset} = (\text{pageNumber}-1)\times\text{pageSize}
 \]
 
-Với trang 3, offset = 40.
+For page 3, offset = 40.
 
-### 3.1. PostgreSQL và MySQL
+### 3.1. PostgreSQL and MySQL
 
 ```sql
 SELECT id, sku, quantity
@@ -88,9 +88,9 @@ SELECT id, sku, quantity
  LIMIT ? OFFSET ?;
 ```
 
-Tham số thứ nhất là `pageSize`, thứ hai là `offset`. Không tính offset bằng cách nối chuỗi người dùng vào SQL.
+The first parameter is `pageSize`, the second is `offset`. Never compute or inject offset by concatenating user input into SQL.
 
-### 3.2. SQL Server (2012 trở lên) và Oracle (12c trở lên)
+### 3.2. SQL Server (2012+) and Oracle (12c+)
 
 ```sql
 SELECT id, sku, quantity
@@ -99,42 +99,42 @@ SELECT id, sku, quantity
  OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;
 ```
 
-Tham số thứ nhất là `offset`, thứ hai là `pageSize`. Để thực thi đúng, `ORDER BY` phải xác định thứ tự; SQL Server yêu cầu `ORDER BY` khi dùng `OFFSET/FETCH` trong ngữ cảnh này.
+The first parameter is `offset`, the second is `pageSize`. `ORDER BY` is required to define deterministic ordering; SQL Server mandates `ORDER BY` when using `OFFSET/FETCH` here.
 
-**Cần chú ý thứ tự bind khác nhau**: PostgreSQL/MySQL thường dùng `LIMIT pageSize OFFSET offset`, còn hai câu `OFFSET/FETCH` dùng `OFFSET offset ... FETCH NEXT pageSize`. Một adapter dùng chung SQL string nhưng bind sai vị trí sẽ trả trang không đúng mà **không nhất thiết ném lỗi**.
+**Watch the parameter binding order:** PostgreSQL/MySQL typically use `LIMIT pageSize OFFSET offset`, whereas `OFFSET/FETCH` uses `OFFSET offset ... FETCH NEXT pageSize`. An adapter that reuses an SQL template or binds parameters in the wrong order will return the wrong page **without necessarily throwing an error**.
 
-### 3.3. OFFSET sâu và dữ liệu thay đổi giữa hai trang
+### 3.3. Deep offsets and shifting data between pages
 
-OFFSET dễ hiểu nhưng có hai rủi ro:
+OFFSET is intuitive but carries two risks:
 
-- Với offset rất sâu, nhiều kế hoạch truy vấn vẫn phải duyệt hoặc loại bỏ nhiều hàng đầu trước khi trả trang cuối. Chi phí phụ thuộc index và kế hoạch thực thi, không chỉ số hàng trả về.
-- Nếu hàng bị thêm hoặc xóa giữa hai truy vấn, ranh giới offset có thể dịch chuyển, gây **trùng hoặc bỏ sót**.
+- With deep offsets, many execution plans still scan or discard preceding rows before returning the target page. Cost depends on indexes and query plans, not only on the returned row count.
+- If rows are inserted or deleted between queries, offset boundaries shift, causing **duplicates or skipped rows**.
 
-Ví dụ lúc tải trang 1:
+Suppose when loading page 1:
 
 ```text
 ORDER BY id: [10, 20, 30, 40, 50, 60]
-Trang 1, size=3: [10, 20, 30]
+Page 1, size=3: [10, 20, 30]
 ```
 
-Trước khi tải trang 2, một transaction khác thêm hàng `id=15`:
+Before loading page 2, another transaction inserts `id=15`:
 
 ```text
 ORDER BY id: [10, 15, 20, 30, 40, 50, 60]
-Trang 2, OFFSET 3: [30, 40, 50]
+Page 2, OFFSET 3: [30, 40, 50]
 ```
 
-Hàng 30 bị lặp lại. Tình huống xóa hàng trước ranh giới có thể làm bỏ sót một phần dữ liệu.
+Row 30 appears twice. Deleting rows before the boundary can similarly skip rows.
 
-**Thêm `ORDER BY` là điều kiện cần, nhưng không đủ để ổn định snapshot qua nhiều request.** Nếu báo cáo phải phản ánh một thời điểm nhất quán, cần transaction isolation/snapshot phù hợp DBMS, hoặc tạo snapshot xuất dữ liệu riêng; khi đó phải tính chi phí connection và tài nguyên giữ lâu.
+**Adding `ORDER BY` is necessary, yet insufficient to maintain a stable snapshot across requests.** If a report must reflect one consistent point in time, you need DBMS-appropriate transaction isolation/snapshots or a dedicated export snapshot—accounting for connection and resource retention costs.
 
-## 4. Keyset pagination: tiếp tục sau khóa cuối
+## 4. Keyset pagination: continuing after the last key
 
-Thay vì “bỏ qua 40 hàng”, keyset pagination hỏi: **“hãy lấy những hàng có khóa lớn hơn hàng cuối cùng tôi đã xử lý”**.
+Instead of "skip 40 rows," keyset pagination asks: **"fetch rows whose key is greater than the last row I processed."**
 
-Giả sử `inventory.id` là `BIGINT PRIMARY KEY`, tăng ổn định và không bị sửa:
+Assume `inventory.id` is a `BIGINT PRIMARY KEY` that increases monotonically and is never modified:
 
-### 4.1. PostgreSQL và MySQL
+### 4.1. PostgreSQL and MySQL
 
 ```sql
 SELECT id, sku, quantity
@@ -144,7 +144,7 @@ SELECT id, sku, quantity
  LIMIT ?;
 ```
 
-### 4.2. SQL Server và Oracle
+### 4.2. SQL Server and Oracle
 
 ```sql
 SELECT id, sku, quantity
@@ -154,27 +154,27 @@ SELECT id, sku, quantity
  OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY;
 ```
 
-Đối với các phiên bản được hỗ trợ, dạng thứ hai tránh phải tính offset lớn và vẫn tham số hóa được `pageSize`. SQL Server cũng có `TOP (?)`, nhưng cách dùng `FETCH NEXT ?` giúp giữ cùng thứ tự tham số với truy vấn của Oracle.
+On supported versions, the second form avoids large offsets while still parameterizing `pageSize`. SQL Server also offers `TOP (?)`, yet `FETCH NEXT ?` keeps the same parameter order as Oracle's query.
 
-| Tham số | Nội dung |
+| Parameter | Description |
 | --- | --- |
-| `afterId` | Khóa cuối của trang đã xử lý thành công |
-| `pageSize` | Số hàng tối đa cần lấy |
-| `ORDER BY id` | Bảo đảm thứ tự duyệt có tie-breaker duy nhất |
+| `afterId` | Last key of the successfully processed page |
+| `pageSize` | Maximum number of rows to fetch |
+| `ORDER BY id` | Ensures traversal ordering has a unique tie-breaker |
 
-Nếu consumer chậm, một vòng lặp an toàn có thể **đọc từng trang sang DTO, đóng JDBC connection, xử lý trang, rồi mới yêu cầu trang tiếp theo**.
+If the consumer is slow, a safe loop can **map each page to DTOs, close the JDBC connection, process the page, and only then request the next page**.
 
-### 4.3. Điều kiện để keyset đúng
+### 4.3. Conditions for valid keyset pagination
 
-Keyset phù hợp khi:
+Keyset works well when:
 
-- Thứ tự duyệt dựa trên khóa có index phù hợp.
-- Khóa sắp xếp **duy nhất và ổn định**, không bị cập nhật tùy tiện.
-- Query luôn có cùng bộ lọc và quy tắc sắp xếp.
-- Cursor lưu đủ thành phần của khóa khi sắp xếp theo nhiều cột.
-- Ứng dụng hiểu rằng nhiều transaction riêng vẫn có thể quan sát thay đổi dữ liệu giữa các trang.
+- Traversal order aligns with an appropriate index.
+- The sort key is **unique and immutable**, never updated arbitrarily.
+- Every query applies the same filter and sort order.
+- The cursor preserves all sort-key components when sorting by multiple columns.
+- The application understands that separate transactions can still observe changes between pages.
 
-Nếu sort theo `created_at` mà nhiều hàng có cùng timestamp, chỉ lưu `lastCreatedAt` làm cursor có thể bỏ sót hàng. Dùng khóa tổng hợp như `(created_at, id)`:
+If sorting by `created_at` where multiple rows share the same timestamp, storing only `lastCreatedAt` as a cursor can skip rows. Use a composite key such as `(created_at, id)`:
 
 ```sql
 SELECT id, created_at, sku
@@ -184,15 +184,15 @@ SELECT id, created_at, sku
  ORDER BY created_at, id;
 ```
 
-Đây là **phần điều kiện cốt lõi**; thêm cú pháp giới hạn hàng theo dialect. Đặt tên cột/sort direction bằng whitelist, không nối SQL identifier từ request. Nếu cột sort cho phép `NULL`, cần định nghĩa quy tắc sắp xếp `NULL` riêng vì DBMS có thể đặt `NULL` đầu hoặc cuối khác nhau.
+This is the **core predicate**; append the dialect's row-limiting clause. Validate column names and sort directions via allowlists—never concatenate SQL identifiers from requests. If the sort column allows `NULL`, define explicit `NULL` ordering rules because DBMSs place `NULL` first or last differently.
 
-### 4.4. High watermark không phải snapshot tuyệt đối
+### 4.4. A high watermark is not an absolute snapshot
 
-Với export lớn, có thể xác định `MAX(id)` đầu quá trình và chỉ duyệt `id <= maxId`. Cách này tránh tiếp tục lấy những ID lớn hơn mới được sinh trong lúc export, nhưng **không bảo đảm snapshot tại một thời điểm**: hàng có ID thấp hơn có thể commit muộn; các hàng cũ có thể bị cập nhật/xóa giữa các trang. Muốn tính nhất quán mạnh hơn phải xét snapshot isolation, dữ liệu bất biến hoặc chiến lược xuất chuyên biệt.
+For large exports, you might read `MAX(id)` at the start and filter `id <= maxId`. This prevents picking up higher IDs created during the export, yet **it does not guarantee a point-in-time snapshot**: rows with lower IDs may still commit late, and existing rows may be updated or deleted between pages. Stronger consistency requires snapshot isolation, immutable data, or a dedicated export strategy.
 
-## 5. Ví dụ Java: một API phân trang, nhiều dialect
+## 5. Java example: one pagination API, multiple dialects
 
-Ta đặt contract ở tầng Java: `pageAfter(afterId, pageSize)` trả về **danh sách DTO đã tách rời connection**. Để đơn giản, bảng `inventory(id, sku, quantity)` có khóa `id` duy nhất, `quantity` là số nguyên không NULL và `sku` là chuỗi không NULL.
+Define the Java contract: `pageAfter(afterId, pageSize)` returns a **list of DTOs detached from the connection**. For simplicity, `inventory(id, sku, quantity)` has a unique `id`, non-NULL integer `quantity`, and non-NULL string `sku`.
 
 ```java
 import java.sql.Connection;
@@ -227,7 +227,7 @@ public final class PortableInventoryReader {
             if (name.contains("microsoft sql server")) return SQL_SERVER;
             if (name.contains("oracle")) return ORACLE;
 
-            throw new SQLException("DBMS chưa được hỗ trợ: " + name);
+            throw new SQLException("Unsupported DBMS: " + name);
         }
 
         String nextPageSql() {
@@ -254,7 +254,7 @@ public final class PortableInventoryReader {
             throws SQLException {
         if (afterId < 0 || pageSize < 1 || pageSize > 500) {
             throw new IllegalArgumentException(
-                "afterId phải không âm, pageSize trong [1,500]"
+                "afterId must be non-negative, pageSize in [1,500]"
             );
         }
 
@@ -284,15 +284,15 @@ public final class PortableInventoryReader {
 }
 ```
 
-Ví dụ dùng **Java 17+** (`record`, text block và switch expression). Mã minh họa một **tập dialect đã biết**. Trong triển khai thật, ngoài product name còn phải xác minh **major/minor version**, khả năng hỗ trợ cú pháp, cách driver báo metadata, tên schema/table và test tích hợp trên hệ thống tương ứng.
+This uses **Java 17+** (`record`, text blocks, and switch expressions) and illustrates a **known set of dialects**. In real deployments, beyond product name, check **major/minor versions**, syntax support, how the driver reports metadata, schema/table names, and run integration tests against the target system.
 
-### Tại sao detect() chỉ là bước đầu?
+### Why is `detect()` only a first step?
 
-`DatabaseMetaData.getDatabaseProductName()` giúp nhận diện DBMS, nhưng không đủ để khẳng định mọi tính năng hoạt động. Cùng một DBMS có phiên bản quá cũ chưa hỗ trợ `OFFSET/FETCH`; proxy hoặc driver tương thích có thể báo tên khác. Với production, có thể khai báo dialect bằng cấu hình được xác nhận và **fail fast** nếu kết nối không khớp.
+`DatabaseMetaData.getDatabaseProductName()` helps identify the DBMS, yet it cannot confirm every feature works. Older versions of the same DBMS may not support `OFFSET/FETCH`; proxies or wire-compatible drivers may report different names. In production, configure the dialect explicitly from verified configuration and **fail fast** if the connection mismatches.
 
-Không fallback tùy tiện về PostgreSQL hay MySQL khi tên DBMS không nhận diện được. Càng không chọn SQL bằng cách nối một tên bảng hoặc fragment `ORDER BY` do người dùng nhập trực tiếp.
+Never fall back arbitrarily to PostgreSQL or MySQL when a DBMS name is unrecognized. Even less should you pick SQL by concatenating user-supplied table names or `ORDER BY` fragments.
 
-### Duyệt nhiều trang
+### Iterating over multiple pages
 
 ```java
 PortableInventoryReader reader =
@@ -307,36 +307,36 @@ while (true) {
         break;
     }
 
-    processPage(page); // Ứng dụng tự định nghĩa, có thể chậm.
+    processPage(page); // Application-defined, may be slow.
     afterId = page.get(page.size() - 1).id();
 }
 ```
 
-`processPage` là hàm nghiệp vụ do ứng dụng định nghĩa. Vì `pageAfter()` đã đóng connection trước khi trả `List`, consumer chậm **không giữ connection trong lúc xử lý trang**. Nếu consumer chỉ đẩy page vào queue không giới hạn rồi trả về, backpressure cuối-cuối sẽ không còn. Nếu cần checkpoint sau sự cố, chỉ lưu `afterId` khi hệ thống đích đã xác nhận mức độ hoàn tất theo contract.
+`processPage` is an application-defined business method. Because `pageAfter()` closes the connection before returning the `List`, a slow consumer **does not hold a connection while processing the page**. If the consumer merely pushes pages into an unbounded queue and returns, end-to-end backpressure is lost. For crash recovery checkpoints, persist `afterId` only after the downstream system confirms completion per contract.
 
-## 6. Upsert: giống ý định, khác ngữ nghĩa
+## 6. Upsert: similar intent, different semantics
 
-**Upsert** thường mô tả: với khóa nghiệp vụ `sku`, nếu chưa có hàng thì INSERT; nếu đã có thì UPDATE. Muốn đúng khi hai request chạy đồng thời, schema phải có **ràng buộc duy nhất** thích hợp, ví dụ `UNIQUE(sku)`.
+**Upsert** typically describes: for a business key `sku`, INSERT if no row exists, otherwise UPDATE. To behave correctly when two requests execute concurrently, the schema must have an appropriate **unique constraint**, such as `UNIQUE(sku)`.
 
-Giả sử:
+Assume:
 
 ```text
 inventory
-  id         BIGINT PRIMARY KEY, tự sinh
+  id         BIGINT PRIMARY KEY, auto-generated
   sku        VARCHAR(...) NOT NULL UNIQUE
   quantity   BIGINT NOT NULL
 ```
 
-Câu hỏi quan trọng:
+Critical questions:
 
-- Upsert **gán** quantity thành giá trị mới, hay **cộng** vào quantity cũ?
-- Nếu cùng `sku` đã tồn tại, có được ghi đè không, hay phải báo conflict?
-- Khi hai request gửi cùng một yêu cầu, retry có tạo tác động lần hai không?
-- Khi `sku` trùng UNIQUE nhưng một ràng buộc khác cũng trùng, DBMS chọn hành động nào?
-- Khi có trigger/cascade, update count có ý nghĩa gì?
-- Nếu cần ID của hàng, có phải DBMS/driver đều trả generated key cho cả nhánh INSERT và UPDATE không?
+- Does the upsert **set** `quantity` to a new value, or **add** to the existing `quantity`?
+- If `sku` already exists, should it overwrite or report a conflict?
+- When two requests send the same command, does a retry apply the effect twice?
+- If `sku` violates UNIQUE while another constraint also collides, which action does the DBMS take?
+- With triggers or cascades, what do update counts mean?
+- If the row's ID is needed, do all DBMSs/drivers return generated keys on both the INSERT and UPDATE paths?
 
-**Không gọi mọi upsert là idempotent.** Ví dụ “SET quantity = ?” với cùng giá trị thường có thể lặp lại về trạng thái; “SET quantity = quantity + ?” **không idempotent** nếu retry, trừ khi hệ thống có cơ chế khử trùng lặp theo request ID.
+**Never call every upsert idempotent.** For instance, `"SET quantity = ?"` with the same value is usually repeatable in final state; `"SET quantity = quantity + ?"` is **not idempotent** on retry unless the system deduplicates by request ID.
 
 ### 6.1. PostgreSQL: ON CONFLICT
 
@@ -347,9 +347,9 @@ ON CONFLICT (sku)
 DO UPDATE SET quantity = EXCLUDED.quantity;
 ```
 
-`EXCLUDED.quantity` biểu diễn giá trị `quantity` được đề xuất INSERT. `ON CONFLICT (sku)` cần một **unique index/constraint** tương ứng mà PostgreSQL có thể dùng làm conflict arbiter. Có thể dùng `DO NOTHING` nếu nghiệp vụ là “thêm nếu chưa có”, hoặc bổ sung điều kiện update theo contract.
+`EXCLUDED.quantity` refers to the `quantity` value proposed for insertion. `ON CONFLICT (sku)` requires a matching **unique index/constraint** that PostgreSQL can use as a conflict arbiter. You can use `DO NOTHING` for "insert if absent," or add an update `WHERE` condition per contract.
 
-Với `RETURNING`, PostgreSQL có thể trả dữ liệu sau INSERT/UPDATE:
+With `RETURNING`, PostgreSQL can return rows after INSERT/UPDATE:
 
 ```sql
 INSERT INTO inventory (sku, quantity)
@@ -359,11 +359,11 @@ DO UPDATE SET quantity = EXCLUDED.quantity
 RETURNING id, sku, quantity;
 ```
 
-Khi dùng câu lệnh có `RETURNING`, cách gọi `executeQuery()`/đọc `ResultSet` cần tương ứng với driver và SQL. **Không giả định** một thao tác `executeUpdate()` luôn phù hợp cho mọi câu có output row.
+When using `RETURNING`, call `executeQuery()` / read `ResultSet` according to the driver and SQL. **Never assume** `executeUpdate()` suits every statement returning rows.
 
 ### 6.2. MySQL: ON DUPLICATE KEY UPDATE
 
-Với các phiên bản MySQL hỗ trợ **row alias sau VALUES**, chẳng hạn MySQL 8.0.19+:
+On MySQL versions supporting **row aliases after VALUES**, such as MySQL 8.0.19+:
 
 ```sql
 INSERT INTO inventory (sku, quantity)
@@ -371,24 +371,24 @@ VALUES (?, ?) AS incoming
 ON DUPLICATE KEY UPDATE quantity = incoming.quantity;
 ```
 
-Thay thế tên alias theo quy tắc identifier của DBMS nếu cần. Cách viết `VALUES(quantity)` trong nhánh update từng phổ biến nhưng đã bị đánh dấu deprecated trên các phiên bản MySQL mới hơn; sử dụng alias phù hợp với phiên bản đang triển khai.
+Adjust the alias according to DBMS identifier rules if needed. Using `VALUES(quantity)` in the update clause was once common but is deprecated in newer MySQL releases; use the syntax matching your deployed version.
 
-**Khác PostgreSQL:** `ON DUPLICATE KEY UPDATE` có thể được kích hoạt bởi vi phạm **PRIMARY KEY hoặc bất kỳ UNIQUE index liên quan**; không có conflict target `(sku)` được chỉ định tường minh. Trên bảng có nhiều ràng buộc duy nhất, phải kiểm tra conflict nào khiến bản ghi bị update, và liệu upsert có còn đúng về nghiệp vụ.
+**Difference from PostgreSQL:** `ON DUPLICATE KEY UPDATE` can fire upon violating the **PRIMARY KEY or any relevant UNIQUE index**; there is no explicit `(sku)` conflict target like PostgreSQL. On tables with multiple unique constraints, check which conflict triggers the update and whether upserting remains valid business behavior.
 
-Update count của MySQL cũng cần xử lý riêng:
+MySQL update counts also need special care:
 
-| Trường hợp thường gặp | Affected rows MySQL có thể báo |
+| Common Case | Affected Rows MySQL May Report |
 | --- | --- |
-| INSERT thành công | 1 |
-| Trùng khóa và UPDATE làm thay đổi giá trị | 2 |
-| Trùng khóa, UPDATE giữ nguyên giá trị | 0 theo cấu hình mặc định ở nhiều trường hợp |
-| Client bật chế độ `CLIENT_FOUND_ROWS` tương ứng | Giá trị cho trường hợp không đổi có thể thành 1 |
+| INSERT succeeded | 1 |
+| Duplicate key and UPDATE changed values | 2 |
+| Duplicate key and UPDATE left values unchanged | 0 under default settings in many cases |
+| Client enables `CLIENT_FOUND_ROWS` mode | Unchanged case may report 1 |
 
-Đây là mô tả ngữ nghĩa thông dụng; cấu hình driver, loại statement và phiên bản có thể ảnh hưởng. **Không viết contract “upsert hợp lệ phải trả đúng 1” áp dụng cho cả PostgreSQL lẫn MySQL**. Với kết quả nghiệp vụ, nên đọc lại dữ liệu hoặc sử dụng cơ chế output được DBMS hỗ trợ.
+This describes typical semantics; driver configuration, statement type, and version can influence counts. **Never impose a shared contract requiring "a valid upsert must return 1" across both PostgreSQL and MySQL.** For business outcomes, query back the record or use DBMS-supported output mechanisms.
 
-### 6.3. SQL Server: MERGE hoặc UPDATE/INSERT có kiểm soát
+### 6.3. SQL Server: MERGE or controlled UPDATE/INSERT
 
-SQL Server có `MERGE`:
+SQL Server provides `MERGE`:
 
 ```sql
 MERGE dbo.inventory WITH (HOLDLOCK) AS target
@@ -401,11 +401,11 @@ WHEN NOT MATCHED THEN
     VALUES (source.sku, source.quantity);
 ```
 
-Dấu chấm phẩy kết thúc `MERGE` là quan trọng trong T-SQL. `HOLDLOCK` trên target giúp yêu cầu ngữ nghĩa khóa tương ứng serializable khi thực thi trong bối cảnh phù hợp; **không tự động chứng minh mọi trường hợp cạnh tranh đều được xử lý**.
+The trailing semicolon on `MERGE` is required in T-SQL. `HOLDLOCK` on the target requests serializable-style locking semantics in the appropriate context; **it does not automatically prove all concurrency edge cases are handled**.
 
-**Lưu ý production:** `MERGE` trên SQL Server có nhiều khác biệt và tình huống cạnh tranh/triển khai phức tạp. Với workload ghi quan trọng, thường nên cân nhắc quy trình `UPDATE` rồi `INSERT` trong một transaction có unique constraint, lock/isolation phù hợp và xử lý va chạm khóa/ retry rõ ràng, thay vì mặc định chọn `MERGE` chỉ vì câu SQL ngắn hơn.
+**Production note:** SQL Server `MERGE` has well-known subtleties and concurrency/execution edge cases. For critical write workloads, consider an `UPDATE`-then-`INSERT` workflow inside a transaction backed by a unique constraint, proper locking/isolation, and explicit lock-collision/retry handling rather than picking `MERGE` simply because the SQL is shorter.
 
-Một ví dụ T-SQL *mang tính phác thảo* của hướng UPDATE/INSERT:
+An illustrative T-SQL *sketch* of the `UPDATE`/`INSERT` approach:
 
 ```sql
 BEGIN TRANSACTION;
@@ -423,7 +423,7 @@ END;
 COMMIT TRANSACTION;
 ```
 
-`@quantity` và `@sku` ở đây là **biến T-SQL trong một thủ tục/script**, không phải placeholder JDBC `?`; khi triển khai qua Java cần dùng `PreparedStatement` cho giá trị và điều khiển transaction một cách phù hợp. Việc bảo vệ khoảng khóa khi chưa có hàng phụ thuộc isolation, lock hints và **index duy nhất**; cần thử concurrency thực sự và có xử lý lỗi unique constraint.
+`@quantity` and `@sku` here are **T-SQL variables in a script or stored procedure**, not JDBC `?` placeholders; in Java, use `PreparedStatement` for values and manage the transaction appropriately. Protecting the key range when no row exists yet depends on isolation, lock hints, and a **unique index**; test under real concurrency and handle unique constraint errors.
 
 ### 6.4. Oracle: MERGE INTO ... USING
 
@@ -438,13 +438,13 @@ WHEN NOT MATCHED THEN
     VALUES (incoming.sku, incoming.quantity);
 ```
 
-Đây là cú pháp MERGE phổ biến của Oracle, với input một hàng từ `dual`. Oracle có các hạn chế riêng đối với những cột xuất hiện trong điều kiện `ON`, biểu thức update, trigger và cách báo update counts.
+This is standard Oracle `MERGE` syntax taking a single input row from `dual`. Oracle imposes specific restrictions on columns referenced in the `ON` condition, update expressions, triggers, and update count reporting.
 
-**Oracle MERGE không phải cam kết tránh mọi race** khi hai transaction cùng cố thêm `sku` mới. Một transaction vẫn có thể nhận lỗi duplicate key trong tình huống cạnh tranh; phải dựa vào unique constraint, chính sách retry có điều kiện và kiểm thử. Không cho rằng `MERGE` của Oracle trả đúng loại kết quả như PostgreSQL `ON CONFLICT ... RETURNING`.
+**Oracle `MERGE` does not guarantee freedom from races** when two transactions try to insert the same new `sku` concurrently. One transaction can still hit a duplicate-key error under concurrency; rely on unique constraints, conditional retry policies, and testing. Never expect Oracle `MERGE` to return rows like PostgreSQL `ON CONFLICT ... RETURNING`.
 
-## 7. Adapter Java cho upsert: nhất quán ở API, không ép update count
+## 7. Java adapter for upsert: consistent API, no forced update-count assumptions
 
-Một API nghiệp vụ hợp lý có thể là `setQuantity(sku, quantity)`. Tất cả dialect nhận **cùng thứ tự hai tham số**, nhưng SQL được chọn riêng.
+A clean business API might be `setQuantity(sku, quantity)`. All dialects take **the same two parameters in the same order**, while choosing their own SQL.
 
 ```java
 import java.sql.Connection;
@@ -518,7 +518,7 @@ public final class InventoryUpsertRepository {
             throws SQLException {
         if (sku == null || sku.isBlank() || quantity < 0) {
             throw new IllegalArgumentException(
-                "sku không rỗng, quantity không âm"
+                "sku must be non-blank, quantity non-negative"
             );
         }
 
@@ -530,8 +530,8 @@ public final class InventoryUpsertRepository {
                 ps.setString(1, sku);
                 ps.setLong(2, quantity);
 
-                // Không áp dụng một điều kiện affectedRows == 1
-                // chung cho mọi dialect/upsert branch.
+                // Do not enforce a single affectedRows == 1 check
+                // across all dialects and upsert branches.
                 ps.executeUpdate();
             }
         }
@@ -539,39 +539,39 @@ public final class InventoryUpsertRepository {
 }
 ```
 
-Ví dụ yêu cầu:
+Requirements for this example:
 
-- Bảng/schema đã được tạo đúng theo **mỗi DBMS**, với `sku` duy nhất.
-- SQL Server dùng schema `dbo` trong ví dụ; nếu database thật có schema khác, adapter phải được cấu hình bằng **identifier đã whitelist**, không nối trực tiếp input người dùng.
-- MySQL bản cũ chưa hỗ trợ alias dạng ví dụ phải dùng chiến lược tương thích riêng đã được test.
-- `MERGE` trên SQL Server/Oracle không đảm bảo tính an toàn cạnh tranh chỉ vì một statement đã chạy thành công trên đường happy path.
-- Ví dụ mở một connection ở chế độ auto-commit mặc định theo cấu hình pool. Nếu thao tác là một phần của nghiệp vụ nhiều DML, **service phải sở hữu một transaction**, dùng cùng connection và không để repository tự commit hoặc đóng connection do caller cấp.
-- Kết quả `executeUpdate()` chỉ là tín hiệu từ driver; cần thêm validation/SELECT/returning/OUTPUT tùy contract nếu muốn biết bản ghi nào được tạo hoặc cập nhật.
+- Tables/schemas exist properly on **each DBMS**, with `sku` unique.
+- SQL Server uses `dbo` here; if a real database uses another schema, configure the adapter with **allowlisted identifiers**, never raw user input.
+- Older MySQL versions lacking row-alias syntax must use a separate tested compatibility strategy.
+- `MERGE` on SQL Server/Oracle is not proven concurrency-safe simply because one statement passes on the happy path.
+- This example borrows a connection in default pool auto-commit mode. When part of a multi-DML business operation, **the service must own one transaction**, pass the shared connection, and prevent the repository from committing or closing the caller's connection.
+- `executeUpdate()` only reports driver feedback; add validation, `SELECT`, or `RETURNING`/`OUTPUT` per contract if you need to know whether a row was inserted or updated.
 
-Việc `setQuantity()` dùng tên **“set”** thay vì “add” là chủ đích: cùng cặp `(sku, quantity)` được áp lại thường cho cùng **giá trị cuối**, còn phép cộng dồn phải có request ID/idempotency để tránh cộng hai lần khi retry.
+Naming the method **`setQuantity()`** instead of `addQuantity()` is intentional: reapplying the same `(sku, quantity)` generally yields the same **final value**, whereas incremental addition requires a request ID/idempotency key to prevent double-counting on retries.
 
-## 8. Upsert khi nhiều transaction chạy đồng thời
+## 8. Upserts under concurrent transactions
 
-Hãy xét hai request cùng lúc muốn lưu `sku='A-001'` chưa có trong database:
+Consider two simultaneous requests attempting to save `sku='A-001'` before it exists in the database:
 
 ```mermaid
 sequenceDiagram
     participant A as Transaction A
     participant B as Transaction B
     participant DB as Database
-    A->>DB: Kiểm tra/định tạo A-001
-    B->>DB: Kiểm tra/định tạo A-001
+    A->>DB: Check / prepare to create A-001
+    B->>DB: Check / prepare to create A-001
     A->>DB: INSERT A-001
     B->>DB: INSERT A-001
-    DB-->>A: Thành công hoặc chờ xử lý khóa
-    DB-->>B: Có thể chờ, UPDATE hoặc duplicate key
-    Note over A,B: Kết quả phụ thuộc câu SQL, unique constraint, isolation
+    DB-->>A: Succeeds or waits for lock
+    DB-->>B: May wait, UPDATE, or throw duplicate key
+    Note over A,B: Outcome depends on SQL, unique constraint, isolation
 ```
 
-Một cách viết không an toàn:
+An unsafe pattern:
 
 ```java
-// SAI khi không có cơ chế phối hợp cạnh tranh:
+// WRONG without concurrency coordination:
 if (!existsSku(connection, sku)) {
     insertSku(connection, sku, quantity);
 } else {
@@ -579,20 +579,20 @@ if (!existsSku(connection, sku)) {
 }
 ```
 
-`existsSku`, `insertSku` và `updateSku` là các helper giả định. Hai transaction có thể đều thấy hàng chưa tồn tại rồi cùng INSERT. Vì vậy:
+`existsSku`, `insertSku`, and `updateSku` are hypothetical helpers. Both transactions can observe the row absent and both attempt to INSERT. Therefore:
 
-1. Khai báo **unique constraint** tại DBMS để bảo vệ tính duy nhất.
-2. Dùng upsert nguyên tử **nếu DBMS hỗ trợ đúng ngữ nghĩa cần thiết**, hoặc dùng transaction với khóa/isolation và xử lý lỗi duplicate.
-3. Phân loại lỗi **unique violation**, serialization failure, deadlock và timeout riêng; không nuốt mọi `SQLException` rồi coi là “chỉ cần UPDATE”.
-4. Chỉ retry những tình huống hợp lệ, trong **transaction mới** khi DBMS đã đánh dấu transaction cũ thất bại.
-5. Nếu commit báo lỗi mạng, trạng thái có thể **chưa xác định**; dùng mã yêu cầu ổn định và đối soát trước khi lặp lại một hành động có tác động.
-6. Với update cần kiểm tra phiên bản, dùng **optimistic locking** hoặc `WHERE version = ?` trong logic phù hợp, không upsert ghi đè vô điều kiện.
+1. Enforce a **unique constraint** in the DBMS to protect uniqueness.
+2. Use an atomic upsert **if the DBMS supports the exact required semantics**, or use a transaction with proper locking/isolation and duplicate error handling.
+3. Classify **unique violations**, serialization failures, deadlocks, and timeouts separately; never swallow every `SQLException` as "just run UPDATE."
+4. Retry only appropriate failures in a **new transaction** once the DBMS marks the previous transaction failed.
+5. If `commit()` fails with a network error, the state may be **ambiguous**; use a stable request ID and reconcile before repeating side-effecting writes.
+6. When updates require version checks, use **optimistic locking** or `WHERE version = ?` rather than an unconditional overwriting upsert.
 
-### 8.1. Cập nhật số lượng tồn kho không giống gán giá trị
+### 8.1. Incrementing inventory differs from setting a value
 
-Nếu upsert từ `quantity=10` sang `quantity=12` có nghĩa “đặt tồn kho bằng 12”, chiến lược `SET quantity = new.quantity` có thể phù hợp.
+If upserting `quantity=10` to `quantity=12` means "set stock to 12," `SET quantity = new.quantity` may fit.
 
-Nếu ý định là “cộng thêm 2”, câu SQL nên biểu đạt phép cộng có điều kiện, nhưng **retry có thể cộng hai lần**:
+If the intent is "add 2," SQL should express conditional addition, yet **retries can add twice**:
 
 ```sql
 UPDATE inventory
@@ -600,25 +600,25 @@ UPDATE inventory
  WHERE sku = ?;
 ```
 
-Đây là DML tham số hóa phổ biến cho các DBMS; kết quả affected rows phải được kiểm tra. Với nghiệp vụ tài chính, kiểm kê hoặc đơn hàng, nên gắn request ID duy nhất vào một bản ghi/idempotency table cùng transaction, không chỉ dựa vào khóa `sku`.
+This is standard parameterized DML across DBMSs; check the affected row count. For financial, inventory, or order workflows, tie a unique request ID to an idempotency record/table in the same transaction rather than relying solely on `sku`.
 
-## 9. Khóa bi quan: khóa khi còn transaction, không chỉ khi còn biến Java
+## 9. Pessimistic locking: hold locks across the transaction, not across Java variables
 
-**Khóa bi quan (pessimistic locking)** thường được dùng khi ứng dụng cần đọc một bản ghi rồi quyết định cập nhật nó, nhưng không muốn transaction khác thay đổi cùng bản ghi trong khoảng thời gian đó.
+**Pessimistic locking** is used when an application must read a record and decide how to update it without allowing another transaction to modify that record in the meantime.
 
-Ý tưởng chung:
+General idea:
 
 ```text
 BEGIN TRANSACTION
-  SELECT ... khóa hàng cần sửa
-  kiểm tra quy tắc nghiệp vụ
-  UPDATE ... dựa trên trạng thái đã kiểm tra
-COMMIT hoặc ROLLBACK
+  SELECT ... lock target row(s)
+  validate business rules
+  UPDATE ... based on validated state
+COMMIT or ROLLBACK
 ```
 
-Nếu `autoCommit=true`, một câu `SELECT ... FOR UPDATE` có thể kết thúc transaction quá sớm để bảo vệ một bước `UPDATE` thực thi sau đó. Cần transaction tường minh với thời gian sống **đủ ngắn**.
+With `autoCommit=true`, a `SELECT ... FOR UPDATE` ends its transaction too early to protect a subsequent `UPDATE`. You need an explicit transaction with a **short lifetime**.
 
-### 9.1. PostgreSQL, MySQL và Oracle
+### 9.1. PostgreSQL, MySQL, and Oracle
 
 ```sql
 SELECT id, quantity
@@ -627,11 +627,11 @@ SELECT id, quantity
  FOR UPDATE;
 ```
 
-Câu này có thể yêu cầu **row-level lock** cho hàng trả về theo ngữ nghĩa của DBMS, engine và isolation hiện tại. MySQL cần chú ý storage engine (ví dụ InnoDB), transaction mode, phạm vi index/range lock và isolation; không suy rằng mọi table engine có hành vi giống nhau.
+This requests a **row-level lock** on returned rows according to the DBMS, engine, and current isolation level. In MySQL, pay attention to the storage engine (e.g., InnoDB), transaction mode, index/range lock scope, and isolation; do not assume all table engines behave alike.
 
 ### 9.2. SQL Server
 
-SQL Server thường dùng table hints để yêu cầu khóa phù hợp:
+SQL Server commonly uses table hints to request locking:
 
 ```sql
 SELECT id, quantity
@@ -639,25 +639,25 @@ SELECT id, quantity
  WHERE sku = ?;
 ```
 
-- `UPDLOCK` yêu cầu kiểu update lock, hữu ích khi code có ý định cập nhật tiếp trong cùng transaction.
-- `ROWLOCK` là hint hướng tới row-level locking, **không bảo đảm tuyệt đối** DBMS không chọn/escalate hình thức khóa khác.
-- Khi cần giữ khóa/range theo ngữ nghĩa serializable, phải xét `HOLDLOCK` hoặc isolation phù hợp, kế hoạch truy vấn và index.
+- `UPDLOCK` requests an update lock, useful when the code intends to update the row later in the same transaction.
+- `ROWLOCK` hints toward row-level locking, **without strictly guaranteeing** the DBMS will not choose or escalate to coarser locks.
+- When range protection akin to serializable semantics is needed, evaluate `HOLDLOCK` or appropriate isolation, query plans, and indexes.
 
-**Không chuyển `FOR UPDATE` thành `UPDLOCK` bằng tìm/thay văn bản tùy tiện.** Phạm vi khóa, cơ chế chờ và tác động tới các câu lệnh khác cần được kiểm chứng riêng.
+**Never mechanically find-and-replace `FOR UPDATE` with `UPDLOCK`.** Lock scope, waiting behavior, and interactions with other statements must be verified individually.
 
-### 9.3. Khóa hàng đã tồn tại không tự bảo vệ hàng chưa tồn tại
+### 9.3. Locking existing rows does not lock non-existent rows
 
-Nếu chạy:
+If you run:
 
 ```sql
 SELECT id FROM inventory WHERE sku = ? FOR UPDATE;
 ```
 
-và truy vấn **không trả hàng nào**, bạn không thể mặc định “đã khóa chỗ trống” cho `sku` mới. Bảo vệ việc tạo một khóa mới cần unique constraint và/hoặc cơ chế range lock/serializable phù hợp từng DBMS. Các kiểu predicate/gap/key-range locking khác nhau, đặc biệt giữa MySQL InnoDB, SQL Server và PostgreSQL.
+and the query **returns zero rows**, do not assume you have "locked the empty slot" for a new `sku`. Preventing duplicate creation requires a unique constraint and/or DBMS-specific range locking or serializable isolation. Predicate, gap, and key-range locking differ markedly across MySQL InnoDB, SQL Server, and PostgreSQL.
 
-## 10. Ví dụ JDBC: đọc rồi cập nhật trong một khóa bi quan
+## 10. JDBC example: read-then-update under a pessimistic lock
 
-Ví dụ dưới đây dùng transaction tường minh và **một connection duy nhất** cho SELECT khóa và UPDATE. `quantity` được giả định không âm, `sku` duy nhất và đã tồn tại.
+This example uses an explicit transaction and **a single connection** for both the locking `SELECT` and the `UPDATE`. `quantity` is assumed non-negative, and `sku` is unique and already exists.
 
 ```java
 import java.sql.Connection;
@@ -695,14 +695,14 @@ public final class LockedInventoryService {
                  FOR UPDATE
                 """;
         }
-        throw new SQLException("DBMS chưa hỗ trợ khóa: " + db);
+        throw new SQLException("DBMS lock not supported: " + db);
     }
 
     public boolean addQuantity(String sku, long delta)
             throws SQLException {
         Objects.requireNonNull(sku, "sku");
         if (delta <= 0) {
-            throw new IllegalArgumentException("delta phải dương");
+            throw new IllegalArgumentException("delta must be positive");
         }
 
         try (Connection c = dataSource.getConnection()) {
@@ -724,7 +724,7 @@ public final class LockedInventoryService {
 
                             if (rs.next()) {
                                 throw new SQLException(
-                                    "sku không duy nhất"
+                                    "sku is not unique"
                                 );
                             }
                         }
@@ -732,7 +732,7 @@ public final class LockedInventoryService {
                 }
 
                 if (exists) {
-                    // Dùng cùng Connection và transaction còn giữ lock.
+                    // Use the same Connection and transaction still holding the lock.
                     String sql =
                         "UPDATE inventory SET quantity = ? WHERE sku = ?";
                     if (c.getMetaData().getDatabaseProductName()
@@ -748,7 +748,7 @@ public final class LockedInventoryService {
                         ps.setString(2, sku);
                         if (ps.executeUpdate() != 1) {
                             throw new SQLException(
-                                "Không cập nhật đúng một hàng đã khóa"
+                                "Did not update exactly one locked row"
                             );
                         }
                     }
@@ -763,13 +763,13 @@ public final class LockedInventoryService {
             }
 
             if (!exists) {
-                // Không có hàng để sửa; kết thúc transaction đọc.
+                // No row to update; end the read transaction.
                 c.rollback();
                 return false;
             }
 
-            // Commit nằm ngoài catch rollback của lỗi trước commit:
-            // nếu commit ném lỗi mạng, kết quả có thể chưa xác định.
+            // Commit sits outside the pre-commit rollback catch:
+            // if commit throws a network error, outcome may be unknown.
             c.commit();
             return true;
         }
@@ -777,43 +777,43 @@ public final class LockedInventoryService {
 }
 ```
 
-Mục đích ví dụ là **quản lý vòng đời khóa**, không phải một API kiểm kê production hoàn chỉnh. Cần kiểm tra:
+This example focuses on **lock lifecycle management**, not a full production inventory API. Verify:
 
-- Có index UNIQUE phù hợp trên `sku` để lookup và khóa hiệu quả.
-- Driver/DBMS hỗ trợ kiểu khóa đang chọn trên đúng phiên bản, isolation và storage engine.
-- Không có một tầng service khác sở hữu `Connection` mà helper lại tự commit/rollback/close.
-- `Math.addExact` bảo vệ tràn `long` trong Java, nhưng kiểu SQL `quantity` vẫn phải có khoảng giá trị phù hợp. Kiểm tra constraint không âm nếu nghiệp vụ yêu cầu.
-- `setQueryTimeout(10)` **không tương đương** mọi loại lock-wait timeout và không thay thế deadline toàn transaction.
-- Nếu `sku` không có hàng, hàm **không upsert**. Muốn tạo hàng mới phải có logic riêng với unique constraint; không coi “không tìm thấy để khóa” là đã đặt khóa cho INSERT.
-- Cập nhật được tuần tự hóa với các writer khác dựa trên cơ chế lock của DBMS; **retry** của phép cộng vẫn có nguy cơ cộng hai lần nếu kết quả commit không rõ. Cần idempotency theo mã yêu cầu.
+- A suitable UNIQUE index exists on `sku` for efficient lookup and locking.
+- The driver and DBMS support the chosen lock syntax under the target version, isolation level, and storage engine.
+- No outer service owns the `Connection` while this helper commits, rolls back, or closes it.
+- `Math.addExact` guards against Java `long` overflow, yet the SQL `quantity` column must also fit the range. Add non-negative constraints if required by business rules.
+- `setQueryTimeout(10)` **is not equivalent** to every kind of lock-wait timeout and does not replace an end-to-end transaction deadline.
+- If `sku` has no row, this method **does not upsert**. Creating new rows requires separate logic with a unique constraint; never assume "found nothing to lock" reserves an INSERT slot.
+- Updates serialize against concurrent writers via DBMS locks; **retrying** an addition still risks double-adding when a commit outcome is ambiguous. Add request-ID idempotency.
 
-### 10.1. Không giữ khóa trong lúc gọi API ngoài database
+### 10.1. Never hold locks across external calls
 
-Mẫu bất lợi:
+Anti-pattern:
 
 ```java
 c.setAutoCommit(false);
 selectForUpdate(c, sku);
-remotePaymentApi(sku); // Có thể mất nhiều giây hoặc timeout.
+remotePaymentApi(sku); // May take many seconds or time out.
 updateInventory(c, sku);
 c.commit();
 ```
 
-Các helper trên do ứng dụng tự định nghĩa, chỉ minh họa thứ tự. Trong khoảng chờ network, transaction vẫn giữ khóa và connection. Điều này có thể làm hàng chờ pool tăng, tạo deadlock hoặc lock timeout.
+These helpers are application-defined, shown only to illustrate ordering. While waiting on the network, the transaction holds both locks and a database connection. This increases pool wait queues, deadlocks, and lock timeouts.
 
-Nếu cần phối hợp database với hệ thống ngoài, cân nhắc outbox, idempotency và workflow bù trừ, thay vì giả định lời gọi HTTP có thể tham gia cùng local JDBC transaction.
+When coordinating a database with external systems, use outbox patterns, idempotency, and compensating workflows instead of pretending an HTTP call participates in a local JDBC transaction.
 
-## 11. NOWAIT, SKIP LOCKED và cơ chế tương tự
+## 11. NOWAIT, SKIP LOCKED, and similar mechanisms
 
-Nhiều ứng dụng dùng khóa bi quan không muốn chờ mãi:
+Many applications using pessimistic locks do not want to wait indefinitely:
 
-- **NOWAIT:** không giành được khóa ngay thì báo lỗi để caller quyết định thử lại hoặc trả về bận.
-- **SKIP LOCKED:** bỏ qua hàng bị khóa và xử lý hàng khác có thể nhận được.
-- **Lock timeout:** chờ có giới hạn rồi báo lỗi.
+- **NOWAIT:** fail immediately if the lock cannot be acquired, letting the caller retry or return busy.
+- **SKIP LOCKED:** skip locked rows and process other eligible rows instead.
+- **Lock timeout:** wait up to a bounded limit before failing.
 
-### 11.1. PostgreSQL, MySQL và Oracle
+### 11.1. PostgreSQL, MySQL, and Oracle
 
-Các DBMS này có biến thể:
+These DBMSs support variants such as:
 
 ```sql
 SELECT id
@@ -829,9 +829,9 @@ SELECT id
  FOR UPDATE SKIP LOCKED;
 ```
 
-Trên MySQL, hỗ trợ `NOWAIT/SKIP LOCKED` gắn với các phiên bản/engine phù hợp, ví dụ InnoDB MySQL 8.0+. Oracle và PostgreSQL cũng có cú pháp trên nhưng khả năng kết hợp với phân trang, subquery và từng loại view **khác nhau**.
+In MySQL, `NOWAIT/SKIP LOCKED` support depends on compatible versions/engines, such as InnoDB in MySQL 8.0+. Oracle and PostgreSQL also support this syntax, yet compatibility with pagination, subqueries, and view types **differs**.
 
-**Ví dụ giới hạn hàng đặc biệt quan trọng:** PostgreSQL và MySQL có thể hỗ trợ query dạng:
+**A particularly important row-limiting difference:** PostgreSQL and MySQL can run queries like:
 
 ```sql
 SELECT job_id
@@ -842,11 +842,11 @@ SELECT job_id
  FOR UPDATE SKIP LOCKED;
 ```
 
-Đây **không phải câu SQL portable sang Oracle**: trong Oracle, việc kết hợp `row_limiting_clause` (`FETCH FIRST/OFFSET`) và `FOR UPDATE` trong cùng query block có hạn chế; không chỉ thay `LIMIT` bằng `FETCH NEXT` rồi kỳ vọng chạy. Cần thiết kế query/PLSQL hoặc cơ chế claim jobs được Oracle hỗ trợ và kiểm thử trên phiên bản thật.
+This **is not portable to Oracle**: in Oracle, combining `row_limiting_clause` (`FETCH FIRST/OFFSET`) with `FOR UPDATE` in the same query block has restrictions; you cannot just replace `LIMIT` with `FETCH NEXT` and expect it to run. Design a query, PL/SQL block, or job-claiming mechanism supported by Oracle and test it on your target version.
 
-### 11.2. SQL Server: READPAST và các lưu ý
+### 11.2. SQL Server: READPAST and caveats
 
-SQL Server có thể sử dụng table hints:
+SQL Server can use table hints:
 
 ```sql
 SELECT TOP (?) job_id
@@ -855,59 +855,59 @@ SELECT TOP (?) job_id
  ORDER BY job_id;
 ```
 
-`READPAST` cho phép bỏ qua những hàng bị khóa trong **những điều kiện xác định**, thường dùng trong mô hình queue worker. Nhưng nó **không hoàn toàn tương đương** `SKIP LOCKED` ở mọi tình huống: loại khóa (row/page), isolation, `READ_COMMITTED_SNAPSHOT` và cấu hình DBMS có thể ảnh hưởng. `ROWLOCK` là hint, không phải bảo đảm không bao giờ gặp page/table lock.
+`READPAST` skips locked rows under **specific conditions**, commonly used in queue-worker patterns. However, it is **not strictly equivalent** to `SKIP LOCKED` in every scenario: lock granularity (row/page), isolation, `READ_COMMITTED_SNAPSHOT`, and DBMS settings affect it. `ROWLOCK` is a hint, never a guarantee against page or table locks.
 
-Nếu cần “không chờ”, SQL Server còn có cơ chế `SET LOCK_TIMEOUT ...` trong session. **Cẩn thận với connection pool:** trạng thái session có thể sống qua các lần mượn nếu pool/driver không reset đầy đủ; thay đổi timeout phải có chính sách khôi phục rõ. Không đặt SQL Server lock timeout bằng cách giả định mọi `Statement.setQueryTimeout()` của JDBC đều có cùng ngữ nghĩa.
+If you need "no waiting," SQL Server also supports session-level `SET LOCK_TIMEOUT ...`. **Be careful with connection pools:** session settings can survive across borrows if the pool/driver does not fully reset them; any timeout change requires a clear restoration policy. Do not try to configure SQL Server lock timeouts by assuming JDBC `Statement.setQueryTimeout()` carries identical semantics.
 
-### 11.3. SKIP LOCKED phù hợp cho queue, không phù hợp với mọi truy vấn
+### 11.3. SKIP LOCKED fits queues, not every query
 
-`SKIP LOCKED` cố ý trả một **tập kết quả không đầy đủ** tại thời điểm có hàng đang bị khóa. Điều này hữu ích khi nhiều worker cùng chọn công việc:
+`SKIP LOCKED` intentionally returns a **partial result set** whenever rows are locked. That is helpful when multiple workers claim jobs concurrently:
 
 ```text
-Transaction A khóa job 101
-Transaction B chọn job READY bằng SKIP LOCKED
-  -> B bỏ qua 101 và có thể lấy 102
+Transaction A locks job 101
+Transaction B selects READY jobs with SKIP LOCKED
+  -> B skips 101 and can pick up 102
 ```
 
-Nhưng nếu dùng nó trong báo cáo doanh thu hoặc kiểm toán cần mọi hàng, kết quả có thể bỏ sót dữ liệu mà không báo lỗi. **Không dùng SKIP LOCKED để “tăng tốc” truy vấn báo cáo đầy đủ.**
+Yet if used in revenue reports or audits needing all rows, it can silently omit locked data without throwing any error. **Never use `SKIP LOCKED` to "speed up" complete reporting queries.**
 
-Trong job queue, nguyên tắc đúng là: **chọn và đánh dấu job đã được claim trong cùng transaction**, sau đó commit rồi mới làm công việc ngoài DB. Chỉ SELECT với `SKIP LOCKED` rồi commit mà không cập nhật trạng thái claim có thể khiến worker khác chọn lại job ngay sau khi khóa được giải phóng.
+In a job queue, the right pattern is: **select and mark the job as claimed within the same transaction**, commit, and only then perform external work. Simply running `SELECT ... SKIP LOCKED` and committing without updating claim status lets another worker pick up the same job as soon as the lock releases.
 
-## 12. Isolation, deadlock và thời gian giữ khóa
+## 12. Isolation, deadlocks, and lock duration
 
-Khóa bi quan phụ thuộc mạnh vào transaction isolation:
+Pessimistic locking interacts strongly with transaction isolation:
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 | --- | --- |
-| `READ COMMITTED` | Tùy DBMS, mức bảo vệ cho một query/transaction có thể khác khi dùng locking read |
-| `REPEATABLE READ` | Có thể tăng thời gian giữ/độ rộng một số loại lock và ngữ nghĩa snapshot |
-| `SERIALIZABLE` | Có thể bảo vệ predicate/range mạnh hơn, nhưng tăng xung đột/serialization failure |
-| Unique index và execution plan | Ảnh hưởng chính xác hàng/range được tìm và khóa |
-| Lock timeout/deadlock victim | Một trong các transaction có thể phải rollback và thử lại |
-| Transaction dài | Giữ connection và lock lâu, tăng p95 latency và hàng chờ |
-| Trigger/cascade | Có thể khóa thêm bảng/hàng ngoài câu SQL trực tiếp |
+| `READ COMMITTED` | Depending on the DBMS, protection for a query/transaction can vary during locking reads |
+| `REPEATABLE READ` | May extend lock duration/scope and alter snapshot semantics |
+| `SERIALIZABLE` | Provides stronger predicate/range protection, yet increases conflicts and serialization failures |
+| Unique indexes and execution plans | Determine which exact rows or ranges are scanned and locked |
+| Lock timeout / deadlock victim | One transaction may have to roll back and retry |
+| Long transactions | Hold connections and locks longer, increasing p95 latency and wait queues |
+| Triggers / cascades | May acquire locks on extra tables/rows outside the direct SQL statement |
 
-Cùng một tên mức isolation trong JDBC **không bảo đảm** mọi DBMS dùng cùng cơ chế vật lý. Ví dụ một DBMS dùng MVCC/snapshot, DBMS khác có chế độ locking read hoặc gap/key-range lock khác nhau. Do đó cần kiểm thử khả năng chống lost update, phantom, duplicate insert và deadlock trên DBMS thực tế.
+Sharing the same isolation level name in JDBC **does not guarantee** DBMSs use the same physical mechanism. One DBMS may use MVCC/snapshots while another uses locking reads or different gap/key-range locks. Test lost updates, phantoms, duplicate inserts, and deadlocks on the real DBMS.
 
-### 12.1. Giảm nguy cơ deadlock
+### 12.1. Reducing deadlock risk
 
-Một số nguyên tắc:
+Core guidelines:
 
-1. Truy cập bảng/hàng theo thứ tự nhất quán giữa các nghiệp vụ.
-2. Dùng index phù hợp để tránh khóa nhiều hàng ngoài ý định.
-3. Giữ transaction ngắn: không chờ user, HTTP hoặc file upload khi đang giữ khóa.
-4. Giới hạn batch size và số transaction đồng thời.
-5. Bắt lỗi deadlock/serialization theo SQLState và vendor code đã kiểm chứng.
-6. Rollback transaction thất bại trước khi thử lại; dùng backoff và giới hạn số lần retry.
-7. Với side effect bên ngoài hoặc lỗi commit chưa rõ, đối soát và dùng idempotency; không retry toàn bộ một cách mù quáng.
+1. Access tables and rows in a consistent order across business flows.
+2. Maintain appropriate indexes so queries do not scan and lock unintended rows.
+3. Keep transactions short: never wait on users, HTTP calls, or file uploads while holding locks.
+4. Bound batch sizes and concurrent transactions.
+5. Catch deadlock/serialization errors using verified SQLState and vendor codes.
+6. Roll back the failed transaction before retrying; use backoff and a retry limit.
+7. For external side effects or ambiguous commit errors, reconcile and use idempotency; never retry blindly.
 
-**NOWAIT không loại bỏ deadlock ở mọi bước khác**, và `SKIP LOCKED` không bảo đảm công bằng: job thường xuyên bị khóa có thể bị hoãn nhiều lần. Nếu nghiệp vụ đòi không bỏ quên công việc, cần giám sát tuổi job và cơ chế requeue.
+**`NOWAIT` does not eliminate deadlocks on subsequent steps**, and `SKIP LOCKED` does not guarantee fairness: frequently locked jobs can be skipped repeatedly. If the domain requires avoiding job starvation, monitor job age and build requeue mechanisms.
 
-## 13. Transaction ownership và kết nối từ pool
+## 13. Transaction ownership and pooled connections
 
-Trong ứng dụng dùng connection pool, câu SQL khóa phải chạy trong phạm vi **cùng một logical `Connection`** với thao tác được nó bảo vệ.
+In applications using connection pools, locking SQL must execute on **the same logical `Connection`** as the operations it protects.
 
-Mẫu đúng cơ bản:
+Basic sound pattern:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -927,148 +927,148 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-`lockAndValidate` và `updateWithSameConnection` là helper do ứng dụng định nghĩa. Nếu repository nhận connection từ service, repository **không tự commit/rollback/close** connection của caller. Nếu repository tự lấy connection, nó phải đóng nó, và contract phải nêu rõ transaction boundary.
+`lockAndValidate` and `updateWithSameConnection` are application-defined helpers. If a repository receives a connection from a service, the repository **must not commit, roll back, or close** the caller's connection. If the repository acquires its own connection, it must close it, and the contract must clearly state transaction boundaries.
 
-Hậu quả của thiết kế sai:
+Consequences of flawed designs:
 
-- Chạy SELECT khóa trên connection A, UPDATE trên connection B: hai câu không thuộc cùng local transaction.
-- Trả `ResultSet` chứa hàng bị khóa rồi đóng connection A: khóa có thể hết hạn trước khi xử lý.
-- Gọi `setAutoCommit(true)` trong `finally` khi transaction chưa được kết thúc rõ ràng: có thể gây commit ngoài ý muốn ở một số tình huống.
-- Trả connection cho pool khi còn transaction chưa commit và giả định pool nào cũng rollback giống nhau.
-- Giữ connection trong một HTTP session hoặc `ThreadLocal` dài hạn: dễ làm pool cạn.
+- Running the locking SELECT on connection A and the UPDATE on connection B: the two statements are not in the same local transaction.
+- Returning a `ResultSet` of locked rows and closing connection A: locks may expire before processing.
+- Calling `setAutoCommit(true)` inside `finally` while a transaction has not been explicitly finished: can cause unintended commits in some drivers.
+- Returning a connection to the pool with an uncommitted transaction and assuming every pool rolls back identically.
+- Keeping a connection open across an HTTP session or long-lived `ThreadLocal`: quickly exhausts the pool.
 
-**Connection.close() từ pool thường là trả kết nối**, không thể dùng việc này để suy luận rằng transaction đã commit/rollback đúng hợp đồng nghiệp vụ. Lỗi tại `commit()` có thể tạo trạng thái chưa xác định và cần đối soát.
+**Calling `Connection.close()` on a pooled connection simply returns it**, and cannot be taken as proof that the transaction committed or rolled back per business contract. Failures during `commit()` can leave an ambiguous state requiring reconciliation.
 
-## 14. Test ma trận tương thích trên database thật
+## 14. Testing the compatibility matrix on real databases
 
-Một dự án đa DBMS phải kiểm thử **hành vi**, không chỉ “cú pháp chạy không lỗi”. Mock JDBC không mô phỏng được locking, update counts, unique index, isolation và query plan của DBMS.
+A multi-DBMS project must test **behavior**, not just "syntax runs without errors." JDBC mocks cannot simulate locking, update counts, unique indexes, isolation, or query plans of a real DBMS.
 
-### 14.1. Trước khi chạy test
+### 14.1. Before running tests
 
-- Dùng schema/database test riêng cho từng DBMS, không chạy DML nguy hiểm trên production.
-- Ghi rõ DBMS/phiên bản, JDBC driver/phiên bản, Java version, isolation và storage engine.
-- Tạo bảng `inventory` có `id` duy nhất, `sku` duy nhất và `quantity` có kiểu/ràng buộc đúng.
-- Seed các hàng có ID biết trước, từ khóa Unicode, khóa không tồn tại và dữ liệu `NULL` khi schema cho phép.
-- Dọn fixture sau test bằng transaction/cleanup riêng; chú ý DDL có thể commit ngầm tùy DBMS.
-- Khi thử concurrency, dùng **hai connection thật**, đồng bộ bằng barrier/latch có timeout, không dựa vào `Thread.sleep()`.
-- Kiểm tra quyền và TLS/connection credentials của test environment, không log secret.
-- Chạy trên các version được hỗ trợ, không chỉ một DBMS nhúng cho mọi thứ.
+- Use a dedicated test schema/database for each DBMS; never run destructive DML on production.
+- Record DBMS/version, JDBC driver/version, Java version, isolation level, and storage engine.
+- Create `inventory` with unique `id`, unique `sku`, and proper types/constraints on `quantity`.
+- Seed rows with known IDs, Unicode keys, non-existent keys, and `NULL` values where allowed by the schema.
+- Clean up test fixtures using transactions or dedicated cleanup; note that DDL may commit implicitly depending on DBMS.
+- For concurrency tests, use **two real connections** synchronized with bounded barriers/latches—never `Thread.sleep()`.
+- Verify test environment permissions and TLS/credentials without logging secrets.
+- Test against all supported versions, not a single embedded DB for everything.
 
-### 14.2. Ma trận phân trang
+### 14.2. Pagination matrix
 
-| Ca test | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Trang đầu, size=3 | Đúng 3 hàng đầu theo thứ tự khóa |
-| Trang sau bằng OFFSET | Đúng tập dữ liệu trong snapshot không đổi |
-| Keyset `afterId` | Không lặp ID, thứ tự tăng |
-| Trang cuối thiếu hàng | Trả ít hơn `pageSize` |
-| Không còn hàng | Danh sách rỗng, không `SQLException` |
-| Thêm/xóa trước ranh giới OFFSET | Ghi nhận khả năng lặp/bỏ sót theo contract |
-| Cột sort trùng timestamp | Cursor dùng cả timestamp và ID |
-| Dữ liệu có `NULL` | Thứ tự `NULL`/predicate theo DBMS |
-| Offset rất sâu | Đo query plan, latency và index |
-| Parameter binding | Thứ tự `LIMIT/OFFSET` so với `OFFSET/FETCH` chính xác |
+| First page, size=3 | Exact first 3 rows in key order |
+| Subsequent page via OFFSET | Accurate slice against an unchanging snapshot |
+| Keyset `afterId` | No duplicate IDs, ascending order |
+| Partial last page | Returns fewer than `pageSize` rows |
+| No remaining rows | Empty list, no `SQLException` |
+| Insert/delete before OFFSET boundary | Documented duplicate/skip behavior per contract |
+| Duplicate timestamps in sort column | Cursor includes both timestamp and ID |
+| Data containing `NULL` | `NULL` sort order and predicates match DBMS rules |
+| Deep offset | Measure query plan, latency, and index usage |
+| Parameter binding | Correct `LIMIT/OFFSET` vs. `OFFSET/FETCH` parameter order |
 
-Với keyset chạy qua nhiều trang trong các transaction khác nhau, không nên assert một snapshot tuyệt đối khi có writer đồng thời, trừ khi test đã chủ động thiết lập isolation/snapshot hoặc dùng dữ liệu bất biến.
+When keyset pagination spans multiple pages across separate transactions, do not assert a strict global snapshot under concurrent writers unless the test explicitly configures snapshot isolation or immutable data.
 
-### 14.3. Ma trận upsert
+### 14.3. Upsert matrix
 
-| Ca test | Điều cần kiểm tra |
+| Test Case | What to Verify |
 | --- | --- |
-| `sku` chưa tồn tại | Thêm đúng một hàng với giá trị yêu cầu |
-| `sku` đã tồn tại | Cập nhật đúng hàng; không tạo hàng thứ hai |
-| Hai request cùng INSERT cùng `sku` | Unique constraint bảo vệ, xử lý race đúng |
-| Giá trị upsert bằng giá trị cũ | Không áp đặt affected rows giống nhau giữa dialect |
-| Bảng có hai unique constraints | MySQL có thể chọn nhánh xung đột khác mong đợi |
-| Trigger thay đổi giá trị | Đọc lại dữ liệu thay vì chỉ tin input hoặc count |
-| Lỗi sau execute, trước/sát commit | Đối soát từ connection mới; không tự nhân đôi |
-| Retry cùng request | Đúng tính idempotency nghiệp vụ |
-| Nhiều bản ghi trong một batch | Kiểm tra quy tắc lỗi và update counts |
-| SQL Server/Oracle MERGE concurrency | Kiểm tra duplicate race/locking và chính sách retry |
+| `sku` does not exist | Exactly one row inserted with expected values |
+| `sku` already exists | Existing row updated; no duplicate row created |
+| Two requests insert same `sku` concurrently | Unique constraint protects integrity; race handled cleanly |
+| Upserted value equals current value | Do not assert identical affected-row counts across dialects |
+| Table with two unique constraints | MySQL may trigger the update branch on the other unique key |
+| Trigger alters values | Read back stored data instead of trusting inputs or counts |
+| Failure after execute, near/during commit | Reconcile on a fresh connection; no accidental duplication |
+| Retrying the same request | Upholds business idempotency |
+| Multi-row batch | Check error handling and update counts |
+| SQL Server/Oracle MERGE concurrency | Verify duplicate race/locking and retry policy |
 
-### 14.4. Ma trận khóa bi quan
+### 14.4. Pessimistic locking matrix
 
-| Ca test | Điều cần quan sát |
+| Test Case | What to Observe |
 | --- | --- |
-| A `SELECT ... FOR UPDATE`, B `UPDATE` cùng hàng | B chờ hoặc lỗi phù hợp cho tới khi A kết thúc transaction |
-| A rollback | B có thể tiếp tục theo semantics DBMS |
-| NOWAIT trên hàng đã khóa | Lỗi nhanh; SQLState/vendor code đã được phân loại |
-| SKIP LOCKED/READPAST | Hàng khóa bị bỏ qua theo giới hạn của từng dialect |
-| Hàng chưa tồn tại | Không mặc định SELECT FOR UPDATE ngăn INSERT trùng |
-| Hai transaction khóa hai hàng theo thứ tự ngược | Có thể phát sinh deadlock; rollback và retry đúng |
-| Isolation khác nhau | Ghi nhận sự khác biệt về blocking/phantom/range |
-| SQL Server READPAST dưới RCSI | Test điều kiện hỗ trợ/hint phù hợp, không giả định tương đương |
-| Oracle row limiting + FOR UPDATE | Kiểm tra giới hạn cú pháp, dùng cách claim riêng |
-| Long-running consumer | Đo thời gian giữ connection/lock và pending pool |
+| A runs `SELECT ... FOR UPDATE`, B runs `UPDATE` on same row | B blocks or errors appropriately until A finishes its transaction |
+| A rolls back | B proceeds according to DBMS semantics |
+| `NOWAIT` on a locked row | Fails fast; SQLState/vendor code properly classified |
+| `SKIP LOCKED`/`READPAST` | Locked row skipped within each dialect's limits |
+| Non-existent row | `SELECT FOR UPDATE` does not automatically block duplicate INSERTs |
+| Two transactions lock two rows in opposite order | Deadlock may occur; proper rollback and retry |
+| Varying isolation levels | Document differences in blocking, phantoms, and range locks |
+| SQL Server `READPAST` under RCSI | Test exact conditions and hints; never assume equivalence |
+| Oracle row limiting + `FOR UPDATE` | Verify syntax limits; use dedicated claiming strategy |
+| Long-running consumer | Measure connection/lock hold duration and pool queue wait |
 
-**Đừng viết assertion “B chắc chắn chờ đúng 500 ms”**: scheduler, database load, locking strategy và network đều làm kết quả timing biến thiên. Kiểm tra tương quan trạng thái/ngoại lệ trong **timeout hữu hạn** và xác nhận dữ liệu cuối cùng.
+**Never assert "B definitely waited for exactly 500 ms"**: schedulers, DB load, locking strategies, and network timing vary. Assert state transitions and exceptions within a **bounded timeout** and verify final persisted data.
 
-## 15. Những sai lầm thường gặp khi viết JDBC đa DBMS
+## 15. Common mistakes when writing multi-DBMS JDBC
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `LIMIT ? OFFSET ?` cho SQL Server/Oracle | Lỗi cú pháp | Chọn dialect, dùng `OFFSET/FETCH` |
-| Bind sai thứ tự page size/offset | Trả trang sai, có thể không báo lỗi | Test mỗi dialect với dữ liệu biết trước |
-| Phân trang không có `ORDER BY` duy nhất | Trùng/bỏ sót hàng | Sort key ổn định và tie-breaker |
-| Dùng OFFSET rất sâu cho export lớn | Tốn thời gian và chịu rủi ro offset dịch | Keyset/snapshot theo yêu cầu |
-| Nghĩ keyset là snapshot tuyệt đối | Thay đổi mới vẫn có thể xuất hiện | Isolation/snapshot khi cần |
-| Dùng `SELECT MAX(id)` để tìm generated key sau upsert | Race và không gắn với chính statement | `getGeneratedKeys()` hoặc returning/OUTPUT đã test |
-| Coi MySQL upsert luôn affectedRows=1 | Nhận nhầm nhánh UPDATE thành lỗi | Phân loại driver-specific counts |
-| Giả định `ON DUPLICATE KEY` chỉ kiểm tra `sku` | Có thể update hàng vì unique key khác | Xem toàn bộ ràng buộc UNIQUE |
-| Tin rằng `MERGE` luôn tránh duplicate race | Có thể gặp concurrency bug/unique violation | Unique constraint, lock/isolation và test |
-| Gọi UPDATE ngay sau `FOR UPDATE` nhưng dùng connection khác | Khóa không bảo vệ transaction thứ hai | Một connection cho cả nghiệp vụ |
-| Dùng `FOR UPDATE` với `autoCommit=true` | Khóa không còn bảo vệ bước sau | Transaction tường minh |
-| Trả `ResultSet` bị đóng để xử lý hàng khóa | Cursor không còn hợp lệ | Map DTO trong phạm vi JDBC |
-| Dùng `SKIP LOCKED` cho báo cáo phải đủ dữ liệu | Bỏ sót hàng bị khóa | Dùng chiến lược snapshot/đọc đầy đủ |
-| Chuyển Oracle `LIMIT` thành `FETCH FIRST` rồi ghép `FOR UPDATE` | Có thể vi phạm hạn chế cú pháp | Dùng query/claim phù hợp Oracle |
-| Xem `READPAST` giống hệt `SKIP LOCKED` | Khác phạm vi khóa/isolation | Test theo engine và RCSI |
-| Giữ khóa trong lúc gọi HTTP | Lock wait, deadlock, pool cạn | Transaction ngắn, outbox/workflow |
-| Catch mọi SQLException rồi retry INSERT | Có thể lặp nghiệp vụ hoặc che lỗi kết nối | Phân loại SQLState, đối soát commit |
-| Dùng SQL identifier từ request nối trực tiếp | SQL injection qua tên bảng/sort | Whitelist cấu trúc SQL, bind giá trị |
-| Dùng một test DBMS nhúng cho tất cả dialect | Bỏ sót khác biệt thực tế | Integration test từng DBMS/driver |
+| Using `LIMIT ? OFFSET ?` on SQL Server/Oracle | Syntax error | Select dialect and use `OFFSET/FETCH` |
+| Binding page size and offset in the wrong order | Returns wrong page, often silently | Test each dialect with known datasets |
+| Paginating without a unique `ORDER BY` | Duplicate or skipped rows | Use a stable sort key and tie-breaker |
+| Using deep OFFSET for large exports | Slow queries and shifting-offset bugs | Use keyset or snapshots as required |
+| Treating keyset pagination as an absolute snapshot | New changes can still appear | Use snapshot isolation when required |
+| Using `SELECT MAX(id)` to find generated keys after upsert | Race conditions and not tied to the statement | Use `getGeneratedKeys()` or tested returning/OUTPUT |
+| Assuming MySQL upsert always returns `affectedRows=1` | Treats valid UPDATE branch as failure | Classify driver-specific counts |
+| Assuming `ON DUPLICATE KEY` checks only `sku` | May update rows due to another unique key | Inspect all UNIQUE constraints |
+| Believing `MERGE` always prevents duplicate races | Concurrency bugs or unique violations occur | Enforce unique constraints, lock/isolation, and tests |
+| Running UPDATE after `FOR UPDATE` on another connection | Lock does not protect the second transaction | Use one connection for the entire unit of work |
+| Using `FOR UPDATE` with `autoCommit=true` | Lock ends before the next statement | Use explicit transactions |
+| Returning an open `ResultSet` to process locked rows | Cursor becomes invalid once closed | Map to DTOs within JDBC scope |
+| Using `SKIP LOCKED` for reports needing complete data | Silently omits locked rows | Use snapshot or full-read strategies |
+| Replacing Oracle `LIMIT` with `FETCH FIRST` plus `FOR UPDATE` | Hits syntax restrictions | Use an Oracle-compatible claim query |
+| Treating `READPAST` as identical to `SKIP LOCKED` | Differs in lock scope and isolation | Test against the engine and RCSI settings |
+| Holding locks during HTTP calls | Lock waits, deadlocks, pool exhaustion | Keep transactions short; use outbox/workflows |
+| Catching every `SQLException` and retrying INSERT | May duplicate operations or mask connection drops | Classify SQLState and reconcile commits |
+| Concatenating SQL identifiers from request input | SQL injection via table or sort names | Allowlist SQL structure, bind values |
+| Running one embedded DB test for all dialects | Misses real-world discrepancies | Run integration tests per DBMS/driver |
 
-## 16. Bài luyện tập
+## 16. Practice exercises
 
-**Bài 1 — Thứ tự tham số phân trang.** Cần lấy trang số 4 với size 25 (đánh số trang từ 1). Offset bằng bao nhiêu? Trong `LIMIT ? OFFSET ?` và `OFFSET ? ROWS FETCH NEXT ?`, tham số thứ nhất lần lượt là gì?
+**Exercise 1 — Pagination parameter order.** Fetch page 4 with size 25 (1-based page numbering). What is the offset? In `LIMIT ? OFFSET ?` vs. `OFFSET ? ROWS FETCH NEXT ?`, what is the first parameter in each?
 
-*Đáp án:* Offset = `(4-1)×25 = 75`. Với PostgreSQL/MySQL dùng `LIMIT 25 OFFSET 75`; SQL Server/Oracle dùng `OFFSET 75 ... FETCH NEXT 25`. Khi bind JDBC phải theo đúng thứ tự này.
+*Answer:* Offset = `(4-1)×25 = 75`. PostgreSQL/MySQL uses `LIMIT 25 OFFSET 75`; SQL Server/Oracle uses `OFFSET 75 ... FETCH NEXT 25`. Bind JDBC parameters in that exact order.
 
-**Bài 2 — OFFSET bị dịch chuyển.** Trang 1 có IDs `[10,20,30]`. Người khác chèn ID 15 trước khi bạn lấy trang 2 bằng `OFFSET 3`. Trang 2 có thể chứa ID nào bị lặp?
+**Exercise 2 — Shifting OFFSET.** Page 1 contains IDs `[10,20,30]`. Another writer inserts ID 15 before you fetch page 2 with `OFFSET 3`. Which ID may appear again on page 2?
 
-*Đáp án:* ID 30 có thể xuất hiện lần nữa do thứ tự danh sách bị dịch. Keyset `WHERE id>30` tránh kiểu lặp này trong điều kiện khóa sắp xếp ổn định.
+*Answer:* ID 30 can reappear because the ordered list shifted. Keyset `WHERE id>30` avoids this duplicate when the sort key is stable.
 
-**Bài 3 — Nhiều khóa duy nhất.** Bảng MySQL có `UNIQUE(sku)` và `UNIQUE(barcode)`. Dùng `ON DUPLICATE KEY UPDATE` có chắc chỉ cập nhật hàng trùng `sku` không?
+**Exercise 3 — Multiple unique keys.** A MySQL table has `UNIQUE(sku)` and `UNIQUE(barcode)`. Does `ON DUPLICATE KEY UPDATE` guarantee it only updates rows colliding on `sku`?
 
-*Đáp án:* Không. Vi phạm một UNIQUE khác cũng có thể dẫn tới nhánh UPDATE. Cần kiểm tra schema và contract.
+*Answer:* No. Violating any other UNIQUE constraint can also trigger the UPDATE branch. Check the schema and contract.
 
-**Bài 4 — Affected rows.** Một upsert MySQL cập nhật một hàng có quantity mới; driver báo 2 hàng ảnh hưởng. Có nên kết luận hai hàng đã được thêm không?
+**Exercise 4 — Affected rows.** A MySQL upsert updates one row with a new quantity; the driver reports 2 affected rows. Should you conclude two rows were inserted?
 
-*Đáp án:* Không. MySQL thường báo `2` cho nhánh UPDATE trong `ON DUPLICATE KEY UPDATE`. Phải hiểu semantics của driver và đọc lại dữ liệu.
+*Answer:* No. MySQL commonly reports `2` for the UPDATE path of `ON DUPLICATE KEY UPDATE`. Understand driver semantics and query back data if needed.
 
-**Bài 5 — Khóa bi quan thiếu transaction.** Bạn dùng `SELECT ... FOR UPDATE` trong `autoCommit=true`, đóng ResultSet rồi gọi UPDATE ở một connection khác. Tại sao không an toàn?
+**Exercise 5 — Pessimistic lock without a transaction.** You execute `SELECT ... FOR UPDATE` under `autoCommit=true`, close the `ResultSet`, and run `UPDATE` on a different connection. Why is this unsafe?
 
-*Đáp án:* Khóa có thể đã được giải phóng khi transaction của SELECT kết thúc; UPDATE trên connection khác không thuộc cùng phạm vi được bảo vệ.
+*Answer:* The lock may have been released as soon as the `SELECT`'s transaction ended; the `UPDATE` on another connection is unprotected.
 
-**Bài 6 — SKIP LOCKED.** Một worker A đang khóa job 101. Worker B dùng `SKIP LOCKED` và được trả job 102. B có thể coi tất cả job READY đã được duyệt đầy đủ không?
+**Exercise 6 — SKIP LOCKED.** Worker A locks job 101. Worker B runs `SKIP LOCKED` and receives job 102. Can B assume all READY jobs were scanned completely?
 
-*Đáp án:* Không. Job 101 bị cố ý bỏ qua vì đang khóa; phù hợp queue, không phù hợp báo cáo phải đủ dữ liệu.
+*Answer:* No. Job 101 was intentionally skipped because it was locked; suitable for queues, unsuitable for reports requiring complete coverage.
 
-**Bài 7 — SQL Server.** Vì sao không thể thay trực tiếp `FOR UPDATE SKIP LOCKED` bằng `READPAST` mà bỏ qua isolation và loại khóa?
+**Exercise 7 — SQL Server.** Why can't you replace `FOR UPDATE SKIP LOCKED` directly with `READPAST` while ignoring isolation and lock granularity?
 
-*Đáp án:* `READPAST` có giới hạn với row/page locks và phụ thuộc isolation/RCSI cùng hints khác; phải kiểm thử cụ thể.
+*Answer:* `READPAST` has restrictions around row/page locks and depends on isolation/RCSI and other hints; it must be tested explicitly.
 
-**Bài 8 — Race trong upsert.** Hai transaction cùng thấy `sku='X'` chưa có và cùng INSERT. Biện pháp bắt buộc ở DBMS là gì?
+**Exercise 8 — Upsert race.** Two transactions simultaneously observe `sku='X'` missing and both try to INSERT. What DBMS enforcement is mandatory?
 
-*Đáp án:* Một unique constraint/index trên `sku` phù hợp với hợp đồng. Ngoài ra dùng upsert/concurrency strategy, phân loại lỗi và retry an toàn.
+*Answer:* A unique constraint/index on `sku` matching the contract. Pair it with an upsert/concurrency strategy, error classification, and safe retries.
 
-**Bài 9 — Oracle.** Có thể chắc chắn ghép `FETCH FIRST 10 ROWS ONLY FOR UPDATE SKIP LOCKED` để lấy 10 job ở Oracle không?
+**Exercise 9 — Oracle.** Can you safely combine `FETCH FIRST 10 ROWS ONLY FOR UPDATE SKIP LOCKED` to claim 10 jobs in Oracle?
 
-*Đáp án:* Không. Oracle có hạn chế kết hợp row-limiting clause với `FOR UPDATE` trong cùng query block; phải dùng chiến lược claim được DBMS/phiên bản hỗ trợ.
+*Answer:* No. Oracle restricts combining row-limiting clauses with `FOR UPDATE` in the same query block; use a claiming strategy supported by the DBMS/version.
 
-**Bài 10 — Commit không rõ kết quả.** `MERGE` hoặc `ON CONFLICT` đã được thực thi, nhưng `commit()` ném lỗi mạng. Có thể mặc định chưa ghi và thử lại phép “cộng tồn kho” bằng ID mới?
+**Exercise 10 — Ambiguous commit.** `MERGE` or `ON CONFLICT` ran, then `commit()` threw a network exception. Can you assume nothing was written and retry an "add stock" operation under a new ID?
 
-*Đáp án:* Không. Transaction có thể đã commit; phép cộng có thể lặp tác động. Cần đối soát bằng mã yêu cầu ổn định và cơ chế idempotency.
+*Answer:* No. The transaction may have committed; retrying an addition could apply the change twice. Reconcile using a stable request ID and idempotency mechanism.
 
-## Kết luận
+## Conclusion
 
-**Hỗ trợ nhiều DBMS trong JDBC không chỉ là thay một cú pháp SQL bằng cú pháp khác.** Phân trang phải xét cả `ORDER BY`, giới hạn row count, hiệu năng offset sâu và tính nhất quán giữa các trang; upsert phải dựa trên ràng buộc UNIQUE, hiểu khác biệt của `ON CONFLICT`, `ON DUPLICATE KEY UPDATE` và `MERGE`, cũng như xử lý đúng concurrency và retry; khóa bi quan phải sống trong transaction trên đúng connection, với `FOR UPDATE` hoặc table hints phù hợp và giới hạn thời gian giữ khóa. Hãy cô lập SQL khác nhau ở tầng dialect, dùng `PreparedStatement` cho tham số, giữ connection/transaction ownership rõ ràng và **kiểm thử hành vi thực tế trên từng DBMS/driver/phiên bản**. Khi đó ứng dụng Java có thể dùng các API JDBC chuẩn để truy cập dữ liệu mà vẫn tôn trọng khác biệt về SQL và concurrency ở mỗi hệ quản trị.
+**Supporting multiple DBMSs in JDBC is far more than swapping one SQL phrase for another.** Pagination must account for `ORDER BY`, row limits, deep-offset cost, and cross-page consistency; upserts must rely on UNIQUE constraints, respect the differences among `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, and `MERGE`, and handle concurrency and retries properly; and pessimistic locking must live inside a transaction on the same connection using `FOR UPDATE` or appropriate table hints with bounded lock durations. Isolate SQL differences in a dialect layer, bind parameters via `PreparedStatement`, keep connection/transaction ownership clear, and **test real behavior across each DBMS, driver, and version**. That way, Java applications can rely on standard JDBC APIs while honoring the SQL and concurrency differences of every database engine.

@@ -1,57 +1,57 @@
-# Kiểm tra thay đổi yêu cầu Java, cơ sở dữ liệu và hệ điều hành
+# Checking Java, Database, and Operating System Requirement Changes
 
-> **Chương:** Nâng cấp và di chuyển. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong chuỗi build và phát hành, bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Upgrades and Migration. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage and distribute artifacts across build and release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán: nâng version có thể đồng thời đổi runtime và database
+## 1. The Problem: Version Upgrades Can Simultaneously Change Runtime and Database
 
-Một đội platform đang chạy Nexus Repository 3 trên Linux, dùng Java 11 và database H2. Đội muốn nâng lên một bản Nexus mới để nhận security fixes. Nếu chỉ thay binary và restart, instance có thể không khởi động vì Java không còn được hỗ trợ, database H2 cũ chưa export/import theo quy trình, hoặc cấu hình TLS dựa vào Java truststore cũ không còn được nạp.
+A platform team is running Nexus Repository 3 on Linux with Java 11 and an H2 database. The team wants to upgrade to a newer Nexus release to receive security fixes. If they simply replace the binary and restart, the instance may fail to start because Java is no longer supported, the older H2 database has not been exported/imported through the required workflow, or TLS configuration relying on the old Java truststore is no longer loaded.
 
-Trước khi nâng cấp, phải kiểm tra ba lớp tương thích:
+Before upgrading, three compatibility layers must be checked:
 
-- **Java runtime:** phiên bản Java được Nexus target hỗ trợ; runtime do package bundle hay do hệ điều hành cung cấp; JVM flags, truststore và custom provider có còn hợp lệ.
-- **Database:** OrientDB/H2/PostgreSQL; schema/version; migration window; PostgreSQL extensions, owner và quyền; dung lượng và backup.
-- **Operating system/platform:** OS và CPU architecture được hỗ trợ; file descriptor limit; quyền process user; filesystem và container memory/storage constraints.
+- **Java runtime:** Java versions supported by the target Nexus; whether the runtime is bundled by the package or supplied by the OS; whether JVM flags, truststores, and custom providers remain valid.
+- **Database:** OrientDB/H2/PostgreSQL; schema/version; migration window; PostgreSQL extensions, owner, and privileges; capacity and backups.
+- **Operating system/platform:** supported OS and CPU architecture; file descriptor limits; process user permissions; filesystem and container memory/storage constraints.
 
-Ba lớp này liên kết với nhau. Ví dụ Nexus 3.71+ không hỗ trợ OrientDB và cũng không chạy Java 8/11; chuyển khỏi OrientDB vì thế cần thực hiện migration database trước khi chuyển runtime theo trình tự Sonatype. Nexus 3.87+ mặc định dùng bundled Java 21 trong official installer/image; khi chuyển sang runtime mới, Java truststore cũ không được tự động tái sử dụng.
+These three layers are interconnected. For instance, Nexus 3.71+ drops support for both OrientDB and Java 8/11; leaving OrientDB therefore requires migrating the database before changing runtimes in Sonatype's prescribed sequence. Nexus 3.87+ defaults to bundled Java 21 in official installers/images; when switching to the new runtime, the old Java truststore is not automatically reused.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Lập compatibility inventory cho source và target Nexus.
-2. Chọn đúng Java runtime theo database và Nexus version.
-3. Phân biệt bundled Java với external/system Java.
-4. Xác định đường đi khi dùng OrientDB, H2 hoặc PostgreSQL.
-5. Kiểm tra PostgreSQL version, pg_trgm, owner và schema permissions.
-6. Kiểm tra hệ điều hành, kiến trúc CPU, service account, file descriptors và filesystem.
-7. Phát hiện breaking changes liên quan Java truststore, Jetty, S3 SDK và metadata tasks.
-8. Thực hiện rehearsal, backup, cutover và post-upgrade validation có tiêu chí rõ ràng.
+1. Build a compatibility inventory for source and target Nexus.
+2. Select the right Java runtime based on database and Nexus version.
+3. Distinguish bundled Java from external/system Java.
+4. Determine the path when using OrientDB, H2, or PostgreSQL.
+5. Check PostgreSQL version, `pg_trgm`, owner, and schema permissions.
+6. Check OS, CPU architecture, service accounts, file descriptors, and filesystems.
+7. Identify breaking changes involving Java truststore, Jetty, S3 SDK, and metadata tasks.
+8. Perform rehearsal, backup, cutover, and post-upgrade validation with clear criteria.
 
-Thông tin version trong bài được đối chiếu tài liệu Sonatype hiện hành tại ngày 30/11/2026. Trước mỗi change, đối chiếu lại Java Compatibility Matrix, Upgrade Paths và release notes của đúng target release.
+Version details in this lesson are cross-checked against current Sonatype documentation as of November 30, 2026. Before every change, re-check the Java Compatibility Matrix, Upgrade Paths, and release notes for your exact target release.
 
-## 2. Lập compatibility inventory trước khi chọn target
+## 2. Build a Compatibility Inventory Before Choosing a Target
 
-Không bắt đầu bằng việc tải installer mới. Trước tiên ghi lại trạng thái hiện tại:
+Do not start by downloading a new installer. First record the current state:
 
-| Nhóm | Thông tin cần thu thập | Nguồn kiểm tra |
+| Category | Information to Collect | Verification Source |
 | --- | --- | --- |
-| Nexus | Version đầy đủ, build, edition, deployment type | About/System Information, release record |
-| Java | Java vendor/version, bundled hay external JVM, JVM flags | Startup log, process command, runtime settings |
+| Nexus | Full version, build, edition, deployment type | About/System Information, release record |
+| Java | Java vendor/version, bundled vs. external JVM, JVM flags | Startup log, process command, runtime settings |
 | Database | OrientDB/H2/PostgreSQL, version, schema, database size | Data Store settings, database config, DBA |
-| PostgreSQL | Server version, pg_trgm, owner, schema/search_path, TLS | PostgreSQL catalog/config và DBA |
+| PostgreSQL | Server version, `pg_trgm`, owner, schema/`search_path`, TLS | PostgreSQL catalog/config and DBA |
 | OS | Distribution/name, release, kernel, package/runtime dependencies | OS inventory |
-| CPU | x86-64 hay ARM64, virtualized/containerized | Host/node metadata |
+| CPU | x86-64 or ARM64, virtualized/containerized | Host/node metadata |
 | Process | Service user, shell, UID/GID, ulimit/file descriptors | Service manager/OS |
 | Storage | Data directory, blob stores, filesystem/mount, free bytes/inodes | OS/storage console |
 | Network/TLS | Proxy, LDAP, SAML, remote registries, certificates/keystores | Nexus/IdP/proxy config |
 | Extensions | Plugins, scripts, custom Jetty files, JVM options | Change inventory |
 | Integrations | CI clients, REST API consumers, monitoring/exporters | Integration catalog |
 
-Ghi cả người sở hữu từng thành phần và người xác nhận tương thích. Một bảng inventory cần thể hiện **current state**, **target state**, **evidence**, **action required** và **owner**; tránh ghi chung chung như “Java mới hơn” hoặc “PostgreSQL đã cài”.
+Record both the component owner and the compatibility verifier. An inventory table must show **current state**, **target state**, **evidence**, **action required**, and **owner**; avoid vague entries like "newer Java" or "PostgreSQL installed."
 
-### 2.1. Tìm Java thực sự mà Nexus đang chạy
+### 2.1. Finding the Java Actually Used by Nexus
 
-Lệnh java -version của shell có thể trả về Java khác với runtime của Nexus service. Nexus có thể chạy Java bundle trong distribution hoặc bị override bằng biến/cấu hình external JVM.
+Running `java -version` in a shell may return a different Java than the one used by the Nexus service. Nexus might run the Java bundled in the distribution or be overridden by external JVM variables/configurations.
 
-Linux, kiểm tra process và startup log:
+Linux, inspect the process and startup log:
 
 ```bash
 ps -ef | grep '[j]ava'
@@ -59,7 +59,7 @@ jcmd -l
 grep -iE 'java home|java version|jdk|jre' /path/to/nexus-data/log/nexus.log
 ```
 
-Windows PowerShell, kiểm tra process command line:
+Windows PowerShell, inspect the process command line:
 
 ```powershell
 Get-CimInstance Win32_Process |
@@ -67,120 +67,120 @@ Get-CimInstance Win32_Process |
   Select-Object ProcessId, ExecutablePath, CommandLine
 ```
 
-Đường dẫn data directory và quyền thực thi phụ thuộc deployment. Các lệnh là ví dụ inventory, không thay đổi service.
+Data directory paths and execution permissions depend on the deployment. These commands are inventory examples and do not alter the service.
 
-### 2.2. Xác nhận database, không suy luận từ tên file
+### 2.2. Confirm the Database; Do Not Infer from File Names
 
-Với Nexus Repository 3 dùng H2/PostgreSQL, cấu hình data store mới có thể bật qua nexus.datastore.enabled=true trong file nexus.properties. PostgreSQL còn có JDBC URL/config riêng. Với instance cũ dùng OrientDB, phải kiểm tra trạng thái database từ cấu hình và log. Không suy luận database chỉ từ dung lượng thư mục db hoặc sự tồn tại của file.
+For Nexus Repository 3 using H2/PostgreSQL, the new data store configuration can be enabled via `nexus.datastore.enabled=true` in `nexus.properties`. PostgreSQL also has its own JDBC URL/config. For legacy instances using OrientDB, inspect database status from configuration and logs. Do not infer the database merely from `db` directory size or file presence.
 
-Không chỉnh database flag chỉ để “thử” khởi động target. Việc chuyển database có quy trình riêng, phải hoàn tất khi Nexus đã dừng và có backup hợp lệ.
+Do not toggle database flags just to "try" starting the target. Switching databases has a dedicated procedure that must be completed while Nexus is stopped and with valid backups.
 
 ## 3. Java Runtime Compatibility Matrix
 
-Theo Java Runtime Compatibility Matrix của Sonatype:
+Per Sonatype's Java Runtime Compatibility Matrix:
 
 | Database / Nexus version | Java 8 | Java 11 | Java 17 | Java 21 |
 | --- | --- | --- | --- | --- |
-| Nexus trên OrientDB | 3.0.0–3.70.x | 3.67.0–3.70.x | Không hỗ trợ | Không hỗ trợ |
-| Nexus trên H2/PostgreSQL | 3.31.0–3.70.x | 3.67.0–3.70.x | 3.69.0–3.86.x | 3.87.0 trở lên |
+| Nexus on OrientDB | 3.0.0–3.70.x | 3.67.0–3.70.x | Not supported | Not supported |
+| Nexus on H2/PostgreSQL | 3.31.0–3.70.x | 3.67.0–3.70.x | 3.69.0–3.86.x | 3.87.0 and later |
 
-Đây là ma trận external/system Java. Với installer và image chính thức từ Nexus 3.87.0 trở lên, Sonatype bundle Java 21; thông thường không cần cài hoặc nâng system Java riêng cho tiến trình Nexus. Nếu đặt APP_JAVA_HOME hoặc INSTALL4J_JAVA_HOME_OVERRIDE, dùng custom JVM hoặc có startup wrapper thay thế runtime, phải kiểm tra external Java thật sự đang được chọn.
+This is the external/system Java matrix. For official installers and images from Nexus 3.87.0 onward, Sonatype bundles Java 21; normally there is no need to install or upgrade system Java separately for the Nexus process. If `APP_JAVA_HOME` or `INSTALL4J_JAVA_HOME_OVERRIDE` is set, a custom JVM is used, or a startup wrapper replaces the runtime, verify which external Java is actually selected.
 
-### 3.1. Ranh giới version phải nhớ
+### 3.1. Version Boundaries to Remember
 
-- Nexus 3.70.x là nhánh cuối hỗ trợ OrientDB.
-- Nexus 3.70.x là nhánh cuối còn hỗ trợ Java 8 và Java 11.
-- Nexus 3.71.0 trở lên không hỗ trợ OrientDB, Java 8 hoặc Java 11.
-- Nexus 3.69.0 là mốc đầu tiên hỗ trợ Java 17 cho H2/PostgreSQL và có task export H2 SQL cần dùng trong đường nâng cấp H2 cũ.
-- Nexus 3.87.0 trở lên dùng Java 21 theo official package và runtime bundle mặc định.
+- Nexus 3.70.x is the final release line supporting OrientDB.
+- Nexus 3.70.x is the final release line still supporting Java 8 and Java 11.
+- Nexus 3.71.0 and later do not support OrientDB, Java 8, or Java 11.
+- Nexus 3.69.0 is the first milestone supporting Java 17 for H2/PostgreSQL and includes the H2 SQL export task required in the legacy H2 upgrade path.
+- Nexus 3.87.0 and later use Java 21 via the default official package and bundled runtime.
 
-Vì vậy, một instance OrientDB trên Java 8/11 không thể nhảy thẳng lên Nexus 3.87+ bằng cách đổi application directory. Phải nâng source tới phiên bản trung gian phù hợp, migrate database, sau đó chuyển runtime và tiếp tục upgrade theo tài liệu Sonatype.
+Consequently, an OrientDB instance on Java 8/11 cannot jump straight to Nexus 3.87+ by swapping the application directory. You must upgrade the source to an appropriate intermediate version, migrate the database, then switch the runtime and continue upgrading per Sonatype documentation.
 
-### 3.2. Bundled Java và external Java
+### 3.2. Bundled Java vs. External Java
 
-| Cách triển khai | Điều cần kiểm tra |
+| Deployment Method | What to Check |
 | --- | --- |
-| Official installer/image từ 3.87+ | Xác nhận service dùng bundled Java 21; không cần chỉ nâng system Java nếu không được override |
-| Distribution cũ | Xác định Java external theo ma trận đúng Nexus version |
-| External JVM override | Kiểm tra đường dẫn, vendor, version, architecture và flags |
-| Custom JVM options | So sánh nexus.vmoptions với file mới; loại bỏ flag không còn hợp lệ |
-| JVM agent/provider | Xác minh agent, monitoring, crypto provider và TLS behavior với Java target |
+| Official installer/image from 3.87+ | Confirm service uses bundled Java 21; no need to upgrade system Java alone unless overridden |
+| Older distributions | Identify external Java against the matrix for the exact Nexus version |
+| External JVM override | Check path, vendor, version, architecture, and flags |
+| Custom JVM options | Compare `nexus.vmoptions` against new file; remove flags no longer valid |
+| JVM agents/providers | Verify agents, monitoring, crypto providers, and TLS behavior with target Java |
 
-Metrics do JVM export qua Metrics API/Prometheus có thể thay đổi giữa các phiên bản Java. Sau nâng cấp runtime, kiểm tra dashboard, query và alert để không hiểu sai khi metric name/type thay đổi.
+Metrics exported by the JVM via the Metrics API/Prometheus can change between Java versions. After upgrading the runtime, check dashboards, queries, and alerts to avoid misinterpreting metric name/type changes.
 
-### 3.3. Java truststore khi lên 3.87+
+### 3.3. Java Truststore When Upgrading to 3.87+
 
-Nexus 3.87.x và các bản sau dùng bundled Java 21. Default Java truststore từ installation trước không được tự dùng lại. Nếu đã import CA nội bộ vào truststore của Java cũ để truy cập:
+Nexus 3.87.x and later use bundled Java 21. The default Java truststore from a previous installation is not automatically reused. If you imported internal CAs into the old Java truststore to access:
 
-- Maven/npm/Docker remote proxy qua HTTPS.
+- Maven/npm/Docker remote proxies over HTTPS.
 - LDAP/LDAPS.
-- SAML/IdP hoặc endpoint HTTPS nội bộ.
-- SMTP/API/backend có certificate chain riêng.
+- SAML/IdP or internal HTTPS endpoints.
+- SMTP/API/backends with private certificate chains.
 
-thì phải cấu hình lại certificate trong runtime mới hoặc cung cấp truststore phù hợp theo khuyến nghị Sonatype. Trước cutover, lập danh sách CA/alias/endpoint đang được tin cậy; sau upgrade, test TLS handshake đến từng dependency. Không copy cả truststore cũ một cách mù quáng vì có thể mang theo CA không còn được tin cậy.
+you must reconfigure the certificates in the new runtime or supply an appropriate truststore per Sonatype recommendations. Before cutover, list trusted CAs/aliases/endpoints; after upgrading, test TLS handshakes to every dependency. Do not blindly copy the entire old truststore, as it may carry over CAs that should no longer be trusted.
 
-## 4. Database compatibility và đường migration
+## 4. Database Compatibility and Migration Paths
 
-Nexus Repository hiện hỗ trợ database embedded H2 và external PostgreSQL. OrientDB là database legacy, đã kết thúc hỗ trợ sau nhánh 3.70.x. Lựa chọn database ảnh hưởng upgrade path, deployment scale, backup và availability.
+Nexus Repository currently supports embedded H2 and external PostgreSQL databases. OrientDB is a legacy database whose support ended after the 3.70.x line. Database choice affects upgrade path, deployment scale, backups, and availability.
 
 ### 4.1. H2
 
-H2 phù hợp workload nhỏ theo giới hạn Sonatype hiện hành; H2 deployments không hỗ trợ container-based deployments theo System Requirements. Sonatype nêu giới hạn embedded H2 tới 200.000 requests/ngày hoặc 100.000 components; workload vượt các giới hạn này không được hỗ trợ.
+H2 fits small workloads within current Sonatype limits; H2 deployments are not supported for container-based deployments per System Requirements. Sonatype states embedded H2 limits of up to 200,000 requests/day or 100,000 components; workloads exceeding these limits are unsupported.
 
-H2 thay đổi major version trong Nexus 3.70/3.71 upgrade path:
+H2 changed major versions in the Nexus 3.70/3.71 upgrade path:
 
-- Các bản Nexus trước dùng H2 1.x.
-- Nexus 3.70 trở đi yêu cầu H2 2.x.
-- Với H2 cũ, cần export SQL ở Nexus 3.69.0 trước khi nâng cấp và import theo quy trình được hỗ trợ.
-- Import upgraded H2 database chỉ được hỗ trợ trong Nexus 3.70.0–3.87.1; phải hoàn thành import trước khi nâng cấp vượt mốc này.
+- Earlier Nexus releases used H2 1.x.
+- Nexus 3.70 onward requires H2 2.x.
+- For legacy H2, you must export SQL in Nexus 3.69.0 before upgrading and import using the supported procedure.
+- Importing an upgraded H2 database is only supported in Nexus 3.70.0–3.87.1; the import must be completed before upgrading beyond this milestone.
 
-Không để file SQL export hoặc backup ZIP nhạy cảm ở vị trí có quyền đọc rộng. Tài liệu Sonatype yêu cầu xóa các file migration/backup tạm sau khi xác minh hoàn tất theo đúng quy trình, nhưng giữ file database đang hoạt động.
+Do not leave sensitive SQL export files or backup ZIPs in broadly readable locations. Sonatype documentation requires deleting temporary migration/backup files after verification is complete per procedure, while retaining active database files.
 
 ### 4.2. PostgreSQL
 
-Sonatype khuyến nghị external PostgreSQL cho deployment production phù hợp. Kiểm tra:
+Sonatype recommends external PostgreSQL for production-scale deployments. Verify:
 
-- PostgreSQL server đang ở version còn được PostgreSQL community hỗ trợ.
-- Nexus và PostgreSQL có kết nối low-latency; nếu là cloud DB, Nexus node nên ở cùng region.
-- Database user của Nexus là owner của database; upgrade/schema change cần owner privileges.
-- Module pg_trgm đã được cài trước upgrade; thiếu module có thể làm upgrade thất bại.
-- Schema, CREATE/USAGE permission và search_path đúng nếu dùng schema riêng.
-- TLS, connection pool, backup/PITR và restore rehearsal đã được DBA xác nhận.
+- The PostgreSQL server is on a version still supported by the PostgreSQL community.
+- Nexus and PostgreSQL have a low-latency connection; if using a cloud DB, the Nexus node should be in the same region.
+- The Nexus database user is the owner of the database; upgrades/schema changes require owner privileges.
+- The `pg_trgm` module is installed prior to upgrade; missing this module can cause upgrades to fail.
+- Schema, `CREATE`/`USAGE` permissions, and `search_path` are configured properly if using a dedicated schema.
+- TLS, connection pooling, backup/PITR, and restore rehearsals have been confirmed by the DBA.
 
-Nexus không hỗ trợ PostgreSQL active/active cluster. Mô hình hai node trong sizing reference của Sonatype là writer và read node phục vụ failover/backup nhanh hơn, không phải hai writer active/active.
+Nexus does not support active/active PostgreSQL clusters. The two-node model in Sonatype's sizing reference is a writer and a read node for faster failover/backup, not two active/active writers.
 
 ### 4.3. OrientDB
 
-OrientDB chỉ được hỗ trợ tới Nexus 3.70.x. Trình tự cấp cao:
+OrientDB is only supported up to Nexus 3.70.x. High-level sequence:
 
-1. Giữ runtime Java 8 hoặc 11 trong giai đoạn OrientDB.
-2. Nâng instance OrientDB tới bản 3.70.x phù hợp, thường là 3.70.5 theo migration guide.
-3. Dừng Nexus và tạo/kiểm chứng backup đầy đủ.
-4. Chọn migrator phù hợp (Database Migrator hoặc Instance Migrator) theo target/deployment.
-5. Migrate sang H2 hoặc PostgreSQL theo entitlement và target version.
-6. Xác minh database mới và hoàn thành post-migration tasks.
-7. Chuyển Java sang runtime được target hỗ trợ.
-8. Tiếp tục upgrade Nexus theo normal upgrade path.
+1. Keep Java 8 or 11 runtime during the OrientDB phase.
+2. Upgrade the OrientDB instance to a suitable 3.70.x version, typically 3.70.5 per the migration guide.
+3. Stop Nexus and create/verify full backups.
+4. Select the appropriate migrator (Database Migrator or Instance Migrator) based on target/deployment.
+5. Migrate to H2 or PostgreSQL per entitlement and target version.
+6. Verify the new database and complete post-migration tasks.
+7. Switch Java to the runtime supported by the target.
+8. Continue upgrading Nexus along the normal upgrade path.
 
-Sonatype mô tả Community Edition phải chuyển OrientDB sang H2 trước; chuyển sang PostgreSQL chỉ khả dụng sau khi nâng lên release hỗ trợ (3.77.x trở lên theo hướng dẫn hiện hành). Pro có thể chuyển trực tiếp sang PostgreSQL trong workflow hỗ trợ. Kiểm tra entitlement của instance trước khi lập lịch.
+Sonatype specifies that Community Edition must move from OrientDB to H2 first; migrating to PostgreSQL is only available after upgrading to a supported release (3.77.x or later per current guidance). Pro can migrate directly to PostgreSQL in supported workflows. Verify instance entitlements before scheduling.
 
-### 4.4. Tóm tắt quyết định database
+### 4.4. Database Decision Summary
 
-| Current database | Target | Đường đi chính | Rủi ro cần kiểm tra |
+| Current database | Target | Primary Path | Risks to Check |
 | --- | --- | --- | --- |
-| OrientDB | H2 | Nâng tới 3.70.x → backup/export → migrator → H2 → Java target → upgrade | Java 8/11 chỉ dùng trong giai đoạn Orient; không lên 3.71+ khi còn OrientDB |
-| OrientDB | PostgreSQL | Nâng tới 3.70.x → Pro entitlement/migrator → PostgreSQL → Java target → upgrade | License, PostgreSQL owner/schema/pg_trgm, migrator resources |
-| H2 1.x | H2 2.x | Nexus 3.69 export SQL → Java 17 nếu cần → 3.70–3.87.1 import → verify → upgrade | Cửa sổ import kết thúc ở 3.87.1 |
-| H2 | PostgreSQL | Backup H2 → dừng Nexus → Database Migrator → PostgreSQL → post-migration tasks | RAM/disk migrator, schema, owner, pg_trgm |
-| PostgreSQL | PostgreSQL | Backup/PITR verified → normal Nexus upgrade → schema upgrade | Java matrix, pg_trgm, ownership, DB support |
+| OrientDB | H2 | Upgrade to 3.70.x → backup/export → migrator → H2 → target Java → upgrade | Java 8/11 used only during OrientDB phase; do not go to 3.71+ while still on OrientDB |
+| OrientDB | PostgreSQL | Upgrade to 3.70.x → Pro entitlement/migrator → PostgreSQL → target Java → upgrade | License, PostgreSQL owner/schema/`pg_trgm`, migrator resources |
+| H2 1.x | H2 2.x | Nexus 3.69 export SQL → Java 17 if needed → 3.70–3.87.1 import → verify → upgrade | Import window ends at 3.87.1 |
+| H2 | PostgreSQL | Backup H2 → stop Nexus → Database Migrator → PostgreSQL → post-migration tasks | Migrator RAM/disk, schema, owner, `pg_trgm` |
+| PostgreSQL | PostgreSQL | Verified backup/PITR → normal Nexus upgrade → schema upgrade | Java matrix, `pg_trgm`, ownership, DB support |
 
-## 5. Yêu cầu và tương thích PostgreSQL
+## 5. PostgreSQL Requirements and Compatibility
 
-### 5.1. Kiểm tra PostgreSQL version
+### 5.1. Checking PostgreSQL Version
 
-Sonatype yêu cầu dùng phiên bản PostgreSQL vẫn được PostgreSQL project hỗ trợ. Không dùng một version đã end-of-life chỉ vì Nexus cũ từng chạy được với nó. Kiểm tra compatibility với target Nexus và version policy của DBA.
+Sonatype requires a PostgreSQL version still supported by the PostgreSQL project. Do not keep an end-of-life version just because an older Nexus happened to run on it. Verify compatibility with the target Nexus and DBA version policies.
 
-SQL inventory ví dụ:
+Example inventory SQL:
 
 ```sql
 SELECT version();
@@ -190,28 +190,28 @@ FROM pg_extension
 WHERE extname = 'pg_trgm';
 ```
 
-Chạy query ở database/schema đúng theo quyền DBA; query kiểm tra không thay thế việc cài extension nếu chưa có.
+Run queries against the right database/schema with DBA permissions; inspection queries do not substitute for installing the extension if missing.
 
-### 5.2. Xác nhận pg_trgm
+### 5.2. Confirming `pg_trgm`
 
-Nexus Repository 3 dùng PostgreSQL yêu cầu pg_trgm. Trên một số distribution Linux, extension này không được cài mặc định. Nếu thiếu, migration/upgrade có thể thất bại khi thực hiện schema/index operations.
+Nexus Repository 3 on PostgreSQL requires `pg_trgm`. On some Linux distributions, this extension is not installed by default. If missing, migration/upgrade can fail during schema/index operations.
 
-DBA cần:
+The DBA must:
 
-1. Kiểm tra extension có sẵn trong PostgreSQL installation.
-2. Tạo extension trong database Nexus bằng quyền phù hợp.
-3. Xác nhận owner và schema chứa extension.
-4. Chạy upgrade rehearsal để phát hiện lỗi permission/index trước production.
+1. Verify the extension is available in the PostgreSQL installation.
+2. Create the extension in the Nexus database with appropriate privileges.
+3. Confirm the owner and schema containing the extension.
+4. Run an upgrade rehearsal to catch permission/index errors before production.
 
-Lệnh SQL minh họa, chỉ chạy sau khi DBA duyệt:
+Illustrative SQL command, run only after DBA approval:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 ```
 
-### 5.3. Database owner và schema
+### 5.3. Database Owner and Schema
 
-Nexus database user cần là owner của database theo System Requirements vì upgrade và schema changes cần owner privileges. Nếu DBA tạo schema riêng:
+The Nexus database user must be the owner of the database per System Requirements because upgrades and schema changes require owner privileges. If the DBA creates a dedicated schema:
 
 ```sql
 CREATE SCHEMA nexus AUTHORIZATION nexus_user;
@@ -219,37 +219,37 @@ GRANT USAGE, CREATE ON SCHEMA nexus TO nexus_user;
 ALTER ROLE nexus_user SET search_path TO nexus;
 ```
 
-Đây là ví dụ cần DBA điều chỉnh theo naming, role và quyền thực tế. Đừng dùng superuser làm runtime credential của Nexus nếu không cần. Phân biệt quyền quản trị cấp database trong quá trình provision với credential service account dùng lâu dài.
+This is an example for the DBA to adapt to actual naming, roles, and permissions. Do not use a superuser as Nexus's runtime credential unnecessarily. Distinguish administrative privileges used during provisioning from long-term service account credentials.
 
-## 6. Kiểm tra hệ điều hành, CPU architecture và process limits
+## 6. Checking Operating System, CPU Architecture, and Process Limits
 
-### 6.1. Operating systems được hỗ trợ
+### 6.1. Supported Operating Systems
 
-System Requirements Sonatype hiện liệt kê:
+Current Sonatype System Requirements list:
 
 - Linux.
 - Windows.
 - macOS.
 
-Sonatype không kiểm thử hoặc hỗ trợ các operating system khác. Việc một Linux distribution có thể chạy Java không tự chứng minh distribution/version đó được Sonatype support. Ghi rõ OS name/release/kernel và đối chiếu package/deployment method được công bố.
+Sonatype does not test or support other operating systems. The fact that a Linux distribution can run Java does not prove that the distribution/version is supported by Sonatype. Record the exact OS name/release/kernel and verify against published packages/deployment methods.
 
-### 6.2. CPU architecture
+### 6.2. CPU Architecture
 
-Tài liệu Download hiện hành liệt kê:
+Current Download documentation lists:
 
-| OS | Architecture được liệt kê |
+| OS | Listed Architectures |
 | --- | --- |
-| Linux | x86-64 và AArch64 (ARM64) |
-| macOS | x86-64 và AArch64/Apple silicon |
+| Linux | x86-64 and AArch64 (ARM64) |
+| macOS | x86-64 and AArch64/Apple silicon |
 | Windows | x86-64 |
 
-Kiểm tra kiến trúc binary/image và host node. Không chạy distribution x86-64 trên ARM thông qua emulation rồi coi là cấu hình được hỗ trợ nếu tài liệu không xác nhận.
+Check binary/image and host node architectures. Do not run an x86-64 distribution on ARM via emulation and treat it as a supported configuration unless confirmed by documentation.
 
-### 6.3. Dedicated process user và không chạy bằng root
+### 6.3. Dedicated Process User and Not Running as Root
 
-Sonatype khuyến nghị mỗi process riêng dùng dedicated operating system account và Nexus Repository không chạy bằng root. User chạy Nexus phải có shell hợp lệ và quyền cần thiết với installation/data directory.
+Sonatype recommends a dedicated operating system account for each process and that Nexus Repository must not run as root. The user running Nexus must have a valid shell and required permissions on the installation/data directories.
 
-Kiểm tra:
+Checks:
 
 Linux:
 
@@ -271,97 +271,97 @@ Get-CimInstance Win32_Service |
   Select-Object Name, StartName, State, PathName
 ```
 
-Các path và service name là ví dụ. Xác minh process user thực tế; không đổi owner/ACL đệ quy trên production nếu chưa có change plan.
+Paths and service names are examples. Verify the actual process user; do not recursively change owners/ACLs in production without a change plan.
 
-### 6.4. File descriptor limits
+### 6.4. File Descriptor Limits
 
-Nexus dùng nhiều file handles hơn default limit của Linux/macOS. Một số container platform như Amazon ECS có thể override default limit ở container. Khi cạn file descriptors, repository có thể không mở file/socket và có nguy cơ ảnh hưởng dữ liệu.
+Nexus uses more file handles than default Linux/macOS limits. Some container platforms like Amazon ECS may override container default limits. Exhausting file descriptors can prevent repositories from opening files/sockets and risks data impact.
 
-Trước upgrade:
+Before upgrading:
 
-- Đọc open-files limit của user/service thực tế.
-- Kiểm tra container ulimit và PID limit nếu chạy container.
-- Đối chiếu với hướng dẫn Adjusting the File Handle Limits của Sonatype.
-- Xác nhận limit sau khi service restart, không chỉ trong shell login của admin.
+- Read the open-files limit of the actual user/service.
+- Check container ulimits and PID limits if containerized.
+- Cross-check against Sonatype's Adjusting the File Handle Limits guidance.
+- Confirm limits after service restart, not just in an admin's login shell.
 
-### 6.5. Disk và filesystem
+### 6.5. Disk and Filesystem
 
-Sonatype yêu cầu luôn có ít nhất 4 GB disk space khả dụng; nếu thấp hơn, database có thể chuyển read-only. Ngoài application directory còn có data directory, database, blob stores, logs, temp files và backup/migration workspace.
+Sonatype requires at least 4 GB of available disk space at all times; if lower, the database may switch to read-only. Beyond the application directory, account for the data directory, database, blob stores, logs, temp files, and backup/migration workspaces.
 
-Phân biệt:
+Distinguish:
 
-- Embedded data/database cần storage phản hồi nhanh, ưu tiên local disk.
-- Blob storage cần dung lượng cao và độ phản hồi phù hợp workload.
-- Backup/migrator cần khoảng trống tạm riêng, có thể lớn hơn database directory nhiều lần.
-- Đếm cả inode, mount read-only, quota và object-store lifecycle.
+- Embedded data/databases need responsive storage, preferring local disk.
+- Blob storage needs high capacity and latency appropriate to workload.
+- Backup/migrator requires dedicated temporary space, which can be multiple times larger than the database directory.
+- Account for inodes, read-only mounts, quotas, and object-store lifecycles.
 
-Không đặt backup và dữ liệu đang hoạt động cùng một filesystem nhỏ rồi cho rằng đã có recovery path độc lập.
+Do not place backups and active data on the same small filesystem and assume you have an independent recovery path.
 
-## 7. Thay đổi nền tảng có thể ảnh hưởng integration
+## 7. Platform Changes That May Impact Integrations
 
-### 7.1. S3-compatible blob store từ Nexus 3.87.x
+### 7.1. S3-Compatible Blob Stores from Nexus 3.87.x
 
-Từ Nexus 3.87.x, AWS SDK cho S3 blob store chuyển từ SDK for Java 1.x sang 2.x. Thay đổi này đặc biệt quan trọng với non-AWS S3-compatible storage (Ceph, MinIO hoặc dịch vụ tương thích khác). Trước upgrade:
+From Nexus 3.87.x onward, the AWS SDK for S3 blob stores switches from SDK for Java 1.x to 2.x. This change is especially important for non-AWS S3-compatible storage (Ceph, MinIO, or other compatible services). Before upgrading:
 
-- Xác nhận endpoint/service tương thích AWS SDK for Java 2.x.
-- Kiểm tra path-style/virtual-host-style, signing, region và TLS.
-- Kiểm tra custom endpoint, proxy, credentials và bucket policy.
-- Rehearse upload/download/delete/compact trên bucket test.
-- Ghi version SDK/client và kết quả chứng minh tương thích từ storage vendor.
+- Confirm endpoint/service compatibility with AWS SDK for Java 2.x.
+- Check path-style/virtual-hosted-style, signing, region, and TLS.
+- Check custom endpoints, proxies, credentials, and bucket policies.
+- Rehearse upload/download/delete/compact on a test bucket.
+- Record SDK/client versions and compatibility evidence from the storage vendor.
 
-Không kết luận chỉ vì storage tự nhận là S3-compatible. SDK version mới có thể gửi request hoặc xử lý lỗi khác so với SDK cũ.
+Do not assume compatibility simply because a storage product claims to be S3-compatible. The newer SDK version may send requests or handle errors differently from the older SDK.
 
-### 7.2. Jetty và custom configuration
+### 7.2. Jetty and Custom Configurations
 
-Nexus 3.78.0 loại bỏ module jetty-rewrite khi chuyển sang Jetty 12. Nếu instance có chỉnh Jetty config ngoài hỗ trợ chính thức, hãy rà soát file etc/jetty và custom rewrite rules trước upgrade. Tìm owner và mục đích từng thay đổi; test reverse proxy/context path/TLS/redirect trên staging.
+Nexus 3.78.0 removes the `jetty-rewrite` module ahead of moving to Jetty 12. If the instance has custom Jetty edits outside official support, review `etc/jetty` files and custom rewrite rules before upgrading. Identify the owner and purpose of each change; test reverse proxy/context path/TLS/redirects in staging.
 
-So sánh file cấu hình cũ với distribution mới; không copy toàn bộ thư mục etc cũ đè lên bản mới. Giữ các cấu hình được hỗ trợ, port, path và JVM options theo tài liệu target version.
+Compare old configuration files against the new distribution; do not copy the entire old `etc` directory over the new version. Retain supported settings, ports, paths, and JVM options per target version documentation.
 
-### 7.3. Certificates và integrations
+### 7.3. Certificates and Integrations
 
-Với target 3.87+:
+For target 3.87+:
 
-- Reimport/rehydrate CA được tổ chức tin cậy trong bundled Java 21 runtime theo hướng dẫn.
-- Test proxy repository fetch qua HTTPS.
-- Test LDAP/LDAPS bind và group lookup.
-- Test SAML/OIDC redirect, callback và certificate chain.
-- Test outbound webhooks, SMTP hoặc integration dùng TLS nếu có.
-- Kiểm tra client certificate và custom truststore path.
+- Reimport/rehydrate organization-trusted CAs into the bundled Java 21 runtime per guidance.
+- Test proxy repository fetches over HTTPS.
+- Test LDAP/LDAPS binds and group lookups.
+- Test SAML/OIDC redirects, callbacks, and certificate chains.
+- Test outbound webhooks, SMTP, or TLS-using integrations if present.
+- Check client certificates and custom truststore paths.
 
-Một Nexus có thể khởi động thành công nhưng proxy repository không fetch được vì thiếu CA. Đây là lý do validation phải bao gồm các integration, không dừng ở HTTP 200 của UI.
+Nexus may start successfully while proxy repositories fail to fetch due to a missing CA. This is why validation must cover integrations rather than stopping at an HTTP 200 from the UI.
 
-### 7.4. Metadata và task sau nâng cấp
+### 7.4. Metadata and Post-Upgrade Tasks
 
-Một số mốc upgrade cần chạy task rebuild metadata:
+Certain upgrade milestones require running metadata rebuild tasks:
 
-| Mốc target | Việc cần kiểm tra |
+| Target Milestone | What to Check |
 | --- | --- |
-| 3.41+ | Rebuild PyPI metadata theo hướng dẫn upgrade |
-| 3.48+ | Rebuild APT, Helm và YUM metadata cho từng repository tương ứng |
-| 3.85+ | Chạy Repair – Rebuild repository search; search có thể thiếu/sai kết quả cho đến khi hoàn tất |
+| 3.41+ | Rebuild PyPI metadata per upgrade guidance |
+| 3.48+ | Rebuild APT, Helm, and YUM metadata for each respective repository |
+| 3.85+ | Run Repair – Rebuild repository search; search may be incomplete/inaccurate until finished |
 
-Kiểm tra upgrade path đầy đủ từ source version tới target; có thể có nhiều mốc cùng áp dụng. Tạo danh sách task theo từng repository và lưu kết quả, không chạy task repair không liên quan.
+Check the full upgrade path from source version to target; multiple milestones may apply. Create a per-repository task list and log results; do not run unrelated repair tasks.
 
-## 8. Xây dựng compatibility matrix cho tổ chức
+## 8. Building an Organizational Compatibility Matrix
 
-Một bảng tốt phải thể hiện điều kiện hiện tại và thay đổi target:
+A good table must show current conditions and target changes:
 
-| Thành phần | Current | Target | Tương thích? | Việc cần làm | Owner/evidence |
+| Component | Current | Target | Compatible? | Action Required | Owner/Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Nexus | 3.70.x | 3.90.x | Có điều kiện | Chọn migration/upgrade path | Platform |
-| Database | OrientDB | PostgreSQL | Không trực tiếp | Migrator, pg_trgm, owner/schema | DBA |
-| Java | 11 | Bundled 21 | Có điều kiện | Chuyển sau khi rời OrientDB | Platform |
-| OS | Linux x86-64 | Linux x86-64 | Cùng architecture | Xác minh release, limits, mounts | Infra |
-| Blob store | S3-compatible SDK v1 | SDK v2 | Chưa xác minh | Vendor test matrix | Storage |
-| TLS trust | Custom Java cacerts | Bundled Java 21 trust | Không tự kế thừa | Reimport CA và test endpoint | Security |
-| Custom Jetty | Rewrite module | Jetty 12 | Có breaking change | Rà soát/loại bỏ config không hỗ trợ | Platform |
-| Search index | Existing | Target mới | Có task bắt buộc nếu target ≥3.85 | Rebuild repository search | Repository owner |
+| Nexus | 3.70.x | 3.90.x | Conditional | Choose migration/upgrade path | Platform |
+| Database | OrientDB | PostgreSQL | Not directly | Migrator, `pg_trgm`, owner/schema | DBA |
+| Java | 11 | Bundled 21 | Conditional | Switch after leaving OrientDB | Platform |
+| OS | Linux x86-64 | Linux x86-64 | Same architecture | Verify release, limits, mounts | Infra |
+| Blob store | S3-compatible SDK v1 | SDK v2 | Unverified | Vendor test matrix | Storage |
+| TLS trust | Custom Java cacerts | Bundled Java 21 trust | Not inherited | Reimport CAs and test endpoints | Security |
+| Custom Jetty | Rewrite module | Jetty 12 | Breaking change | Review/remove unsupported config | Platform |
+| Search index | Existing | New target | Mandatory task if target ≥3.85 | Rebuild repository search | Repository owner |
 
-Từ mỗi ô “Không” hoặc “Có điều kiện”, tạo action có owner, deadline và evidence. Không dùng màu xanh chỉ vì OS/Java version “mới hơn”; version mới chỉ hợp lệ khi có trong compatibility matrix của đúng target.
+From every "No" or "Conditional" cell, create an action with an owner, deadline, and evidence. Do not mark green simply because an OS/Java version is "newer"; a new version is valid only when listed in the compatibility matrix for that exact target.
 
-## 9. Chọn upgrade path theo current database
+## 9. Selecting the Upgrade Path by Current Database
 
-### 9.1. Cây quyết định
+### 9.1. Decision Tree
 
 ```mermaid
 flowchart TD
@@ -381,176 +381,176 @@ flowchart TD
     K --> L["Pre-upgrade backup, install target, validate"]
 ```
 
-Sơ đồ là decision aid, không thay thế detailed migration instructions. Target version, edition/license và deployment destination quyết định migrator/tool cụ thể.
+The diagram is a decision aid, not a substitute for detailed migration instructions. Target version, edition/license, and deployment destination dictate the exact migrator/tool.
 
-### 9.2. H2 database export/import checkpoint
+### 9.2. H2 Database Export/Import Checkpoint
 
-Đường nâng cấp embedded H2 cũ có mốc bắt buộc:
+The legacy embedded H2 upgrade path has mandatory checkpoints:
 
-1. Nâng instance tới Nexus 3.69.0 để có task Export SQL database to script.
-2. Chạy export và xác minh file nexus-<timestamp>.sql trong database directory.
-3. Bảo vệ file export; hạn chế repository writes trong giai đoạn cutover để tránh thay đổi không có trong snapshot.
-4. Chuyển Java theo upgrade path nếu cần.
-5. Nâng lên release trong cửa sổ H2 import được hỗ trợ (3.70.0–3.87.1).
-6. Xác minh database import xong, Nexus startup và chức năng repository.
-7. Hoàn thành import trước khi nâng vượt 3.87.1.
+1. Upgrade the instance to Nexus 3.69.0 to gain the Export SQL database to script task.
+2. Run the export and verify the `nexus-<timestamp>.sql` file in the database directory.
+3. Protect the export file; restrict repository writes during cutover to avoid changes absent from the snapshot.
+4. Switch Java along the upgrade path if needed.
+5. Upgrade to a release within the supported H2 import window (3.70.0–3.87.1).
+6. Verify database import completion, Nexus startup, and repository functionality.
+7. Complete the import before upgrading beyond 3.87.1.
 
-Không bỏ qua mốc export vì một file H2 1.x không tự tương thích với H2 2.x.
+Do not skip the export checkpoint because an H2 1.x file is not directly compatible with H2 2.x.
 
-### 9.3. Migrator prerequisites
+### 9.3. Migrator Prerequisites
 
-Tài liệu Database Migrator của Sonatype nêu các điều kiện quan trọng:
+Sonatype's Database Migrator documentation specifies key prerequisites:
 
-- Chạy với OpenJDK; migrator không hỗ trợ Oracle JDK.
-- Migration từ OrientDB yêu cầu Java 8 hoặc 11 trong bước migrator 3.70.x vì OrientDB không hỗ trợ Java 17+.
-- Migrator cần tối thiểu 16 GB RAM khả dụng.
-- Cần disk tạm khoảng ba lần dung lượng database directory và tối thiểu 10 GB; data-dir/db và temp directory phải đủ chỗ cho backup/extraction.
-- Với PostgreSQL target, schema và user permissions phải được provision trước.
-- Nexus phải được shutdown khi chạy database migration.
+- Runs on OpenJDK; the migrator does not support Oracle JDK.
+- Migrating from OrientDB requires Java 8 or 11 during the 3.70.x migrator step because OrientDB does not support Java 17+.
+- The migrator requires at least 16 GB of available RAM.
+- Requires temporary disk space roughly three times the database directory size and a minimum of 10 GB; `data-dir/db` and temp directories must have sufficient room for backup/extraction.
+- For PostgreSQL targets, schema and user permissions must be provisioned beforehand.
+- Nexus must be shut down while running database migration.
 
-Đây là điều kiện riêng cho migrator, không nên suy rộng sang sizing runtime của Nexus. Đo dung lượng thực tế trước rehearsal; database lớn có thể cần nhiều tài nguyên hơn mức tối thiểu.
+These are requirements specific to the migrator and should not be generalized to Nexus runtime sizing. Measure actual size before rehearsal; large databases may need more resources than the minimums.
 
-### 9.4. Quy tắc khôi phục
+### 9.4. Recovery Rules
 
-Database migration là one-way, không destructive đối với database nguồn theo tài liệu Sonatype; nhưng migrator không hỗ trợ chuyển ngược từ H2/PostgreSQL về OrientDB. Chạy migrator lần nữa có thể overwrite data ở target database.
+Database migration is one-way and non-destructive to the source database per Sonatype documentation; however, the migrator does not support migrating back from H2/PostgreSQL to OrientDB. Running the migrator again may overwrite data in the target database.
 
-Do đó:
+Therefore:
 
-- Giữ nguyên source database và backup độc lập.
-- Không cho migrator ghi vào target database đang chứa dữ liệu cần giữ.
-- Không chạy lại migration để “thử” nếu chưa restore target.
-- Nếu cần quay lại, khôi phục source instance từ backup/snapshot theo runbook.
-- Chứng minh restore hoạt động trước production cutover.
+- Keep the source database intact alongside independent backups.
+- Do not let the migrator write into a target database containing data you need to keep.
+- Do not re-run migration "to test" without restoring the target first.
+- If you must go back, recover the source instance from backup/snapshot per the runbook.
+- Prove restore works before production cutover.
 
-## 10. Pre-upgrade, rehearsal và cutover checklist
+## 10. Pre-Upgrade, Rehearsal, and Cutover Checklist
 
-### 10.1. Trước khi rehearsal
+### 10.1. Before Rehearsal
 
-1. Ghi source/target Nexus version và Java/DB/OS matrix.
-2. Đọc upgrade path và release notes của mọi mốc version đi qua.
-3. Ghi plugin, scripts, custom configs, JVM flags, TLS/CA và integrations.
-4. Xác minh license/edition cho database migration.
-5. Xác minh PostgreSQL support, pg_trgm, owner/schema, latency, backup/PITR.
-6. Xác minh OS, architecture, file handles, service user và disk/inode.
-7. Kiểm tra S3-compatible storage với AWS SDK 2.x nếu target từ 3.87.x.
-8. Tạo backup database, data directory và blob store theo mô hình được Sonatype hỗ trợ.
-9. Restore thử trong môi trường cô lập.
-10. Chuẩn bị target binary/image và SHA/checksum.
+1. Record source/target Nexus versions and Java/DB/OS matrix.
+2. Read upgrade paths and release notes for every version milestone crossed.
+3. Record plugins, scripts, custom configs, JVM flags, TLS/CAs, and integrations.
+4. Verify license/edition for database migration.
+5. Verify PostgreSQL support, `pg_trgm`, owner/schema, latency, backup/PITR.
+6. Verify OS, architecture, file handles, service user, and disk/inodes.
+7. Check S3-compatible storage with AWS SDK 2.x if targeting 3.87.x+.
+8. Create database, data directory, and blob store backups using a Sonatype-supported model.
+9. Test restore in an isolated environment.
+10. Prepare target binary/image and SHA/checksum.
 
 ### 10.2. Rehearsal
 
-Chạy toàn bộ quy trình trên bản sao gần production:
+Run the complete procedure on a production-like copy:
 
-- Cùng Nexus source version/database.
-- Cùng OS/architecture và deployment model.
-- Dataset/metadata tương đương.
-- Cùng phương thức backup/migrator.
-- Cùng target Java/Nexus package.
-- Cùng cert, proxy, auth và blob store integration ở môi trường test.
+- Same source Nexus version/database.
+- Same OS/architecture and deployment model.
+- Equivalent dataset/metadata.
+- Same backup/migrator method.
+- Same target Java/Nexus package.
+- Same certs, proxies, auth, and blob store integrations in a test environment.
 
-Ghi thời gian backup, migration, startup, index rebuild và validation; đo thời gian downtime ước tính, không lấy thời gian happy-path nhỏ làm cam kết.
+Record durations for backup, migration, startup, index rebuild, and validation; measure estimated downtime rather than promising best-case small-dataset timings.
 
 ### 10.3. Cutover
 
-1. Thông báo maintenance window và đóng băng các thay đổi cấu hình/repository.
-2. Pause replication theo upgrade checklist khi áp dụng; nâng cả hai phía về cùng version trước khi resume.
-3. Dừng Nexus hoàn toàn và xác nhận không còn process ghi vào data store/blob store.
-4. Tạo backup/snapshot nhất quán cuối cùng.
-5. Thực hiện database migration nếu có, sau đó thay application package/runtime.
-6. So sánh nexus.vmoptions, etc config và service script với distribution mới.
-7. Khởi động target và theo dõi startup log.
-8. Chạy post-upgrade tasks bắt buộc theo version.
-9. Kiểm tra repository read/write, proxy cache, auth/TLS, REST API, CI client và replication.
-10. Mở traffic theo từng nhóm consumer; theo dõi metrics và log.
+1. Announce maintenance window and freeze configuration/repository changes.
+2. Pause replication per upgrade checklist where applicable; upgrade both sides to the same version before resuming.
+3. Stop Nexus completely and confirm no processes are writing to the data store/blob stores.
+4. Take a final consistent backup/snapshot.
+5. Perform database migration if applicable, then replace application package/runtime.
+6. Compare `nexus.vmoptions`, `etc` configs, and service scripts against the new distribution.
+7. Start the target and monitor startup logs.
+8. Run mandatory post-upgrade tasks per version.
+9. Verify repository read/write, proxy cache, auth/TLS, REST API, CI clients, and replication.
+10. Open traffic incrementally by consumer group; monitor metrics and logs.
 
 ### 10.4. Rollback
 
-Sonatype ghi rõ downgrade Nexus Repository version không được hỗ trợ; downgrade trực tiếp sẽ thất bại vì data directory đã được cập nhật cho cấu hình/index mới. Nếu target có vấn đề, khôi phục instance từ backup đồng bộ trước upgrade thay vì cài binary cũ lên data directory mới.
+Sonatype explicitly states that downgrading the Nexus Repository version is not supported; direct downgrades will fail because the data directory has been updated for new configurations/indexes. If the target has issues, recover the instance from synchronized pre-upgrade backups rather than installing the old binary over the new data directory.
 
-Runbook rollback cần chỉ rõ:
+The rollback runbook must specify:
 
-- Nexus target đã dừng.
-- Database restore/PITR target về điểm trước cutover.
-- Khôi phục data directory/configuration đúng cặp backup.
-- Khôi phục hoặc remount blob store theo consistency model.
-- Khởi động source version cũ với runtime tương thích.
-- Xác minh artifact, repository, auth, proxy và CI consumer.
-- Quyết định xử lý writes phát sinh sau cutover nếu có.
+- Target Nexus is stopped.
+- Database restore/PITR targets the pre-cutover point.
+- Data directory/configuration restored from the matching backup pair.
+- Blob stores restored or remounted per consistency model.
+- Old source version started with a compatible runtime.
+- Artifacts, repositories, auth, proxies, and CI consumers verified.
+- Decision on how to handle any post-cutover writes if they occurred.
 
-Không restore riêng database mà bỏ qua blob store hoặc ngược lại; metadata và blob content phải tương thích cùng thời điểm.
+Do not restore the database alone while skipping blob stores or vice versa; metadata and blob content must correspond to the same point in time.
 
-## 11. Post-upgrade validation
+## 11. Post-Upgrade Validation
 
-| Nhóm | Kiểm tra | PASS khi |
+| Category | Check | PASS When |
 | --- | --- | --- |
-| Runtime | Nexus version, Java version, JVM flags | Runtime đúng target và startup không có fatal error |
-| Database | Connection, schema, pg_trgm, owner | Database query/transactions hoạt động |
-| OS | Service account, file handles, filesystem | Không root, đủ limits và disk |
-| UI/API | Login, status, REST API | Admin/consumer access đúng |
-| Maven/npm/NuGet/PyPI | Resolve/download/publish vào test repo | Metadata và artifact hợp lệ |
-| Docker/OCI | Pull/push manifest/layers | Digest và layer retrieval đúng |
-| Proxy | Fetch remote HTTPS | CA/TLS và upstream hoạt động |
-| LDAP/SAML/OIDC | Authentication/group mapping | Login và role mapping thành công |
-| Blob store | Upload/download/delete/compact test | Storage backend tương thích và dữ liệu đọc được |
-| Search | Rebuild task nếu target cần | Kết quả search đầy đủ |
-| CI/CD | Pipeline read/publish | Token, client và URL tương thích |
-| Monitoring | Metrics, alert, logs | Dashboard/alert nhận số liệu đúng |
-| Backup | Backup target và restore test | Có recovery point đã xác minh |
+| Runtime | Nexus version, Java version, JVM flags | Runtime matches target and startup has no fatal errors |
+| Database | Connection, schema, `pg_trgm`, owner | Database queries/transactions succeed |
+| OS | Service account, file handles, filesystem | Non-root, sufficient limits and disk space |
+| UI/API | Login, status, REST API | Admin/consumer access works properly |
+| Maven/npm/NuGet/PyPI | Resolve/download/publish to test repo | Metadata and artifacts are valid |
+| Docker/OCI | Pull/push manifests/layers | Digest and layer retrieval succeed |
+| Proxy | Fetch remote HTTPS | CA/TLS and upstream work |
+| LDAP/SAML/OIDC | Authentication/group mapping | Login and role mapping succeed |
+| Blob store | Upload/download/delete/compact test | Storage backend compatible and data readable |
+| Search | Rebuild task if required by target | Search results complete |
+| CI/CD | Pipeline read/publish | Tokens, clients, and URLs compatible |
+| Monitoring | Metrics, alerts, logs | Dashboards/alerts receive accurate metrics |
+| Backup | Target backup and restore test | Verified recovery point exists |
 
-Không mở toàn bộ consumer traffic chỉ vì UI đăng nhập được. Chạy synthetic transaction theo format và repository quan trọng trước.
+Do not open full consumer traffic merely because the UI allows login. Run synthetic transactions across critical formats and repositories first.
 
-## 12. Bài thực hành: đánh giá compatibility trước khi nâng Nexus
+## 12. Hands-On Exercise: Assessing Compatibility Before Upgrading Nexus
 
-**Bối cảnh lab:** Instance nguồn chạy Nexus Repository 3.70.x trên Linux x86-64, Java 11, OrientDB và S3-compatible blob store. Mục tiêu là lên một Nexus release sử dụng Java 21 và PostgreSQL. Hệ thống có proxy Maven/npm, Docker hosted, LDAP và CA nội bộ.
+**Lab Context:** The source instance runs Nexus Repository 3.70.x on Linux x86-64, Java 11, OrientDB, and an S3-compatible blob store. The goal is to move to a Nexus release using Java 21 and PostgreSQL. The system has Maven/npm proxies, Docker hosted, LDAP, and an internal CA.
 
-### Thực hiện
+### Execution
 
-1. **Inventory source:** ghi Nexus build, Java thực tế của process, OrientDB, OS/architecture, service user, JVM flags, blob store và integrations.
-2. **Check target matrix:** mở Java Compatibility Matrix và Upgrade Paths; xác định mốc Java 21, database và package target.
-3. **Database route:** xác nhận edition/license và chọn OrientDB→PostgreSQL hay OrientDB→H2 trước khi PostgreSQL migration ở release hỗ trợ.
-4. **Plan source checkpoint:** nâng OrientDB tới 3.70.x patch phù hợp, giữ Java 8/11 trong bước này.
-5. **Migrator capacity:** đo database directory; chuẩn bị tối thiểu 16 GB RAM khả dụng và temp disk đủ yêu cầu migrator.
-6. **PostgreSQL prep:** chọn version còn được hỗ trợ, cùng region/low latency, tạo database/schema, owner và pg_trgm.
-7. **OS review:** xác nhận Linux distribution, x86-64 package/image, dedicated nexus user, valid shell, file descriptor limit, disk/inode.
-8. **Storage compatibility:** kiểm tra S3-compatible endpoint với AWS SDK 2.x; thử upload, download, delete trong bucket test.
-9. **Java trust review:** export danh sách CA nội bộ, endpoint LDAP/proxy/SAML và chuẩn bị cấu hình trust cho bundled Java 21.
-10. **Custom config review:** so sánh nexus.vmoptions, Jetty files, service scripts và custom JVM flags với target distribution.
-11. **Rehearsal:** backup, chạy migrator và upgrade trên clone; ghi thời gian, logs, warnings và các post-upgrade tasks.
-12. **Functional tests:** test Maven/npm/Docker, proxy fetch, LDAP, TLS, search, REST API, CI publish và metrics.
-13. **Rollback drill:** khôi phục database/data/blob store về trước migration và khởi chạy source version trong môi trường cô lập.
-14. **Approval:** hoàn thiện compatibility matrix với evidence và owner; chỉ cutover sau khi mọi blocker được giải quyết.
+1. **Inventory source:** record Nexus build, actual process Java, OrientDB, OS/architecture, service user, JVM flags, blob stores, and integrations.
+2. **Check target matrix:** open Java Compatibility Matrix and Upgrade Paths; identify the Java 21 milestone, database, and target package.
+3. **Database route:** confirm edition/license and choose OrientDB→PostgreSQL or OrientDB→H2 before PostgreSQL migration on a supported release.
+4. **Plan source checkpoint:** upgrade OrientDB to the appropriate 3.70.x patch, keeping Java 8/11 for this step.
+5. **Migrator capacity:** measure database directory; prepare at least 16 GB available RAM and sufficient temp disk required by the migrator.
+6. **PostgreSQL prep:** choose a supported version, same region/low latency, create database/schema, owner, and `pg_trgm`.
+7. **OS review:** confirm Linux distribution, x86-64 package/image, dedicated `nexus` user, valid shell, file descriptor limit, disk/inodes.
+8. **Storage compatibility:** verify S3-compatible endpoint with AWS SDK 2.x; test upload, download, and delete in a test bucket.
+9. **Java trust review:** export list of internal CAs, LDAP/proxy/SAML endpoints, and prepare trust configuration for bundled Java 21.
+10. **Custom config review:** compare `nexus.vmoptions`, Jetty files, service scripts, and custom JVM flags against the target distribution.
+11. **Rehearsal:** back up, run the migrator and upgrade on a clone; record timings, logs, warnings, and post-upgrade tasks.
+12. **Functional tests:** test Maven/npm/Docker, proxy fetch, LDAP, TLS, search, REST API, CI publish, and metrics.
+13. **Rollback drill:** restore database/data/blob stores to pre-migration state and start the source version in an isolated environment.
+14. **Approval:** finalize the compatibility matrix with evidence and owners; cut over only after all blockers are resolved.
 
-### Phiếu nghiệm thu
+### Acceptance Form
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Criterion | Evidence |
 | --- | --- | --- |
-| UP-MAT-01 | Ghi đúng Nexus source/target version | Version/build inventory |
-| UP-MAT-02 | Xác định Java thực tế và runtime bundled/external | Process command/startup evidence |
-| UP-MAT-03 | Java target có trong compatibility matrix | Matrix record |
-| UP-MAT-04 | Database hiện tại và target được xác định | DB config/DBA confirmation |
-| UP-MAT-05 | OrientDB không còn trước target 3.71+ | Migration evidence |
-| UP-MAT-06 | H2 export/import checkpoint đúng version nếu áp dụng | Export/import records |
-| UP-MAT-07 | PostgreSQL supported version, pg_trgm và owner/schema đạt | DBA evidence |
-| UP-MAT-08 | OS và CPU architecture được hỗ trợ | OS/package compatibility |
-| UP-MAT-09 | Service user, shell và file descriptors đạt | OS command output |
-| UP-MAT-10 | Disk/temp capacity đủ cho migration và backup | Capacity worksheet |
-| UP-MAT-11 | Java truststore/CA được kiểm thử trên target | TLS/LDAP/proxy tests |
-| UP-MAT-12 | S3-compatible storage qua SDK v2 được xác minh | Storage vendor/test evidence |
-| UP-MAT-13 | Custom Jetty/JVM/service config đã được review | Config diff |
-| UP-MAT-14 | Backup/restore rehearsal thành công | Restore report |
-| UP-MAT-15 | Cutover/rollback và post-upgrade validation có owner | Approved runbook |
+| UP-MAT-01 | Accurate Nexus source/target versions recorded | Version/build inventory |
+| UP-MAT-02 | Actual Java and bundled/external runtime identified | Process command/startup evidence |
+| UP-MAT-03 | Target Java present in compatibility matrix | Matrix record |
+| UP-MAT-04 | Current and target databases identified | DB config/DBA confirmation |
+| UP-MAT-05 | OrientDB removed before target 3.71+ | Migration evidence |
+| UP-MAT-06 | H2 export/import checkpoint at right versions if applicable | Export/import records |
+| UP-MAT-07 | PostgreSQL supported version, `pg_trgm`, and owner/schema pass | DBA evidence |
+| UP-MAT-08 | OS and CPU architecture supported | OS/package compatibility |
+| UP-MAT-09 | Service user, shell, and file descriptors pass | OS command output |
+| UP-MAT-10 | Disk/temp capacity sufficient for migration and backup | Capacity worksheet |
+| UP-MAT-11 | Java truststore/CAs tested on target | TLS/LDAP/proxy tests |
+| UP-MAT-12 | S3-compatible storage via SDK v2 verified | Storage vendor/test evidence |
+| UP-MAT-13 | Custom Jetty/JVM/service config reviewed | Config diff |
+| UP-MAT-14 | Backup/restore rehearsal succeeded | Restore report |
+| UP-MAT-15 | Cutover/rollback and post-upgrade validation have owners | Approved runbook |
 
-**Câu hỏi tự kiểm tra:** Vì sao Nexus 3.71+ buộc rời OrientDB và Java 8/11? Java bundle từ 3.87 thay đổi điều gì? Vì sao truststore cũ không tự kế thừa? H2 1.x cần checkpoint nào trước khi import vào H2 2.x? Vì sao import H2 phải hoàn thành trước khi vượt 3.87.1? pg_trgm và database owner có vai trò gì? Vì sao Linux OS có thể chạy được nhưng vẫn chưa đủ để kết luận supported? File descriptor limit ảnh hưởng Nexus thế nào? S3-compatible storage cần test gì khi SDK đổi sang 2.x? Downgrade binary có phải rollback hợp lệ không?
+**Self-Check Questions:** Why does Nexus 3.71+ force leaving OrientDB and Java 8/11? What does bundled Java from 3.87 change? Why is the old truststore not automatically inherited? What checkpoint does H2 1.x need before importing into H2 2.x? Why must H2 import finish before moving past 3.87.1? What roles do `pg_trgm` and the database owner play? Why is "Linux OS can run it" not enough to conclude support? How do file descriptor limits affect Nexus? What must be tested on S3-compatible storage when the SDK changes to 2.x? Is binary downgrade a valid rollback?
 
-Người học đạt yêu cầu khi lập được compatibility matrix có evidence cho Java, database, OS/CPU, storage và integration; chọn đúng đường migration; rehearsal được backup/restore; đồng thời giải thích được các thay đổi breaking trước khi phê duyệt cutover.
+Learners meet requirements when they can produce an evidence-backed compatibility matrix for Java, database, OS/CPU, storage, and integrations; choose the right migration path; rehearse backup/restore; and explain breaking changes before approving cutover.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): pre-upgrade checklist, backup, upgrade, validation và rollback.
-- [Sonatype — Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): các mốc version có procedure bắt buộc.
-- [Sonatype — Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): rời OrientDB, Java 17/21 và H2 migration path.
-- [Sonatype — Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html): Java compatibility theo Nexus version và database.
-- [Sonatype — Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java và external runtime.
-- [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): migrator prerequisites, database workflows, resources và recovery.
-- [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): OS, architecture, database, file descriptors, memory và disk.
-- [Sonatype — Download](https://help.sonatype.com/en/download.html): nền tảng và kiến trúc distribution.
+- [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): pre-upgrade checklist, backup, upgrade, validation, and rollback.
+- [Sonatype — Nexus Repository Upgrade Paths](https://help.sonatype.com/en/nexus-repository-upgrade-paths.html): version milestones with mandatory procedures.
+- [Sonatype — Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): leaving OrientDB, Java 17/21, and H2 migration path.
+- [Sonatype — Java Runtime Compatibility Matrix](https://help.sonatype.com/en/java-compatibility-matrix.html): Java compatibility by Nexus version and database.
+- [Sonatype — Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html): bundled Java and external runtimes.
+- [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): migrator prerequisites, database workflows, resources, and recovery.
+- [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): OS, architecture, database, file descriptors, memory, and disk.
+- [Sonatype — Download](https://help.sonatype.com/en/download.html): distribution platforms and architectures.

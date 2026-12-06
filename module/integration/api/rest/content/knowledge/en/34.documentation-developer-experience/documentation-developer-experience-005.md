@@ -1,33 +1,33 @@
-# Mô tả quy ước phân trang, thời gian, số và giá trị null
+# Documenting Pagination, Time, Numbers, and Null Values
 
-Một REST API có thể đúng HTTP, đúng JSON và vẫn gây lỗi tích hợp nếu tài liệu không nói rõ `page=1` là trang đầu tiên hay thứ hai, `2026-11-18T09:30:00` thuộc múi giờ nào, `9007199254740993` có thể được JavaScript đọc chính xác không, hoặc trường `address: null` nghĩa là “xóa địa chỉ” hay “giữ nguyên”. Các lỗi này thường không xuất hiện trong happy-path test; chúng xảy ra khi dữ liệu lớn, thay múi giờ, retry hoặc nâng cấp client.
+A REST API can be valid HTTP and valid JSON and still cause integration bugs if the documentation fails to specify whether `page=1` is the first or second page, which time zone `2026-11-18T09:30:00` belongs to, whether `9007199254740993` can be read accurately by JavaScript, or whether `address: null` means "clear the address" or "keep it unchanged". These bugs rarely appear in happy-path tests; they surface under large datasets, time-zone shifts, retries, or client upgrades.
 
-Trong chương **Tài liệu và trải nghiệm** của module `INTEGRATION_API_REST`, bài học hướng dẫn **viết một hợp đồng dữ liệu có thể thực thi và kiểm thử được**. Trọng tâm là bốn nhóm quy ước phải nhất quán giữa URI, HTTP, OpenAPI, JSON, Java/Spring, cơ sở dữ liệu và SDK: **phân trang, thời gian, số, giá trị null**. Ví dụ dùng API quản lý đơn hàng, nhưng nguyên tắc áp dụng cho tài nguyên bất kỳ.
+Within the **Documentation and Developer Experience** chapter of the `INTEGRATION_API_REST` module, this lesson teaches **writing an executable and testable data contract**. The focus is on four convention groups that must stay consistent across URIs, HTTP, OpenAPI, JSON, Java/Spring, databases, and SDKs: **pagination, time, numbers, and null values**. Examples use an order management API, though the principles apply to any resource.
 
-Sau bài học, người học có thể thiết kế tài liệu giúp client tự trả lời: request nào hợp lệ; dữ liệu có đơn vị gì; trường hợp không có giá trị được biểu diễn thế nào; phải làm gì ở trang cuối; lúc nào giá trị là một breaking change; và test nào bảo vệ những cam kết đó.
+After this lesson, learners can design documentation that lets clients answer for themselves: which requests are valid; what units data uses; how missing values are represented; what to do on the final page; when a change is a breaking change; and which tests guard those commitments.
 
-## 1. Biến quy ước thành hợp đồng công khai
+## 1. Turn Conventions into a Public Contract
 
-**Đừng bắt client suy đoán từ một JSON mẫu.** Hãy mở đầu API reference bằng một bảng quy ước dùng chung, sau đó mô tả ngoại lệ ngay tại từng operation.
+**Never make clients guess from a single JSON sample.** Open the API reference with a shared conventions table, then document exceptions right on each operation.
 
-| Khía cạnh | Quy ước minh họa xuyên suốt | Điều cần ghi trong tài liệu |
+| Aspect | Illustrative cross-cutting convention | What to document |
 | --- | --- | --- |
-| Danh sách | `page` bắt đầu từ **0**, `size` mặc định **20**, tối đa **100** | Giá trị hợp lệ, thứ tự mặc định, trang rỗng, metadata |
-| Thứ tự | `createdAt DESC, id DESC` | Tie-breaker để hai item cùng timestamp không đảo thứ tự |
-| Liên kết trang | `hasNext` và `links.next` | Khi nào link là null/không có, giữ filter ra sao |
-| API tải nhiều bản ghi | Có lựa chọn **cursor** với tham số `limit`, `after` | Không dùng lẫn cursor và page trên cùng request |
-| Thời điểm | Chuỗi RFC 3339 có offset, **response chuẩn hóa UTC** với `Z` | Ví dụ, precision, loại thời gian, cách parse |
-| Ngày lịch | `YYYY-MM-DD`, **không tự thêm timezone** | Ngày sinh, ngày bắt đầu/chấm công, không phải instant |
-| Duration | ISO 8601, ví dụ `PT15M`; hoặc số với đơn vị rõ trong tên trường | Không dùng số trần mà không biết giây hay mili-giây |
-| Số lượng | JSON integer và giới hạn business | Giá trị âm/0/giới hạn lớn nhất, overflow |
-| Tiền | `amountMinorUnits` theo mã tiền; hoặc **decimal string** được công bố rõ | Currency, precision, rounding, range |
-| Identifier | Chuỗi, dù ID trong database là `BIGINT` | Không dùng JSON number với ID vượt giới hạn JavaScript |
-| Trường thiếu / null | Nghĩa riêng cho **response**, **POST**, **PUT**, **PATCH** | Không coi thiếu và null là giống nhau mọi nơi |
-| Lỗi hợp đồng | 400/422/409/415 theo quy ước cùng `application/problem+json` | Mã lỗi ổn định và ví dụ |
+| Lists | `page` starts at **0**, `size` defaults to **20**, max **100** | Valid range, default sort order, empty pages, metadata |
+| Ordering | `createdAt DESC, id DESC` | Tie-breaker so two items with the same timestamp never swap order |
+| Page links | `hasNext` and `links.next` | When link is null/absent, how filters are preserved |
+| High-volume APIs | Optional **cursor** with `limit`, `after` parameters | Do not mix cursor and page on the same request |
+| Instants | RFC 3339 string with offset, **response normalized to UTC** with `Z` | Examples, precision, time type, parsing rules |
+| Calendar dates | `YYYY-MM-DD`, **do not auto-attach a time zone** | Birthdates, start/attendance dates—not instants |
+| Durations | ISO 8601, e.g. `PT15M`; or numeric with explicit unit in field name | Never use bare numbers without knowing seconds vs. milliseconds |
+| Quantities | JSON integer with business bounds | Negative/0/maximum values, overflow |
+| Money | `amountMinorUnits` per currency code; or clearly specified **decimal string** | Currency, precision, rounding, range |
+| Identifiers | String, even when the database ID is `BIGINT` | Never use JSON numbers for IDs exceeding JavaScript limits |
+| Missing / null fields | Distinct semantics for **response**, **POST**, **PUT**, **PATCH** | Never treat missing and null identically everywhere |
+| Contract errors | 400/422/409/415 per conventions with `application/problem+json` | Stable error codes and examples |
 
-Con số trên là **quyết định thiết kế cho API ví dụ**, không phải REST quy định mọi hệ thống phải chọn page từ 0 hoặc size tối đa 100. Sản phẩm có thể chọn cách khác, nhưng phải công bố một lần, lặp nhất quán và kiểm thử.
+The numbers above are **design decisions for the example API**, not a REST rule forcing every system to pick 0-based pages or max size 100. A product may choose differently, provided it publishes the choice once, applies it consistently, and tests it.
 
-### Ví dụ hợp đồng list
+### List Contract Example
 
 ~~~http
 GET /v1/orders?page=0&size=2&status=CONFIRMED HTTP/1.1
@@ -57,7 +57,7 @@ Cache-Control: private, no-store
       "status": "CONFIRMED",
       "totalMinorUnits": 98000,
       "currency": "VND",
-      "note": "Giao giờ hành chính"
+      "note": "Deliver during business hours"
     }
   ],
   "page": 0,
@@ -69,33 +69,33 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Ví dụ giả định còn ít nhất một đơn sau hai đơn đã liệt kê. `totalMinorUnits` là số nguyên đơn vị nhỏ nhất của đồng tiền được dùng; với VND trong hợp đồng ví dụ là đơn vị **đồng**. `note: null` nghĩa là **đơn không có ghi chú**, không phải ghi chú đã bị che vì thiếu quyền. Không có `totalCount` vì endpoint này không cam kết đếm tổng số.
+The example assumes at least one more order exists after the two listed. `totalMinorUnits` is an integer in the smallest unit of the currency used; for VND in the example contract, that unit is **dong**. `note: null` means **the order has no note**, not that the note was redacted due to missing permissions. There is no `totalCount` because this endpoint does not commit to counting the total.
 
-Đừng bỏ một filter khi dựng link trang kế: nếu request có `status=CONFIRMED` mà `next` không chứa status, trang sau có thể là tập dữ liệu hoàn toàn khác.
+Never drop a filter when building the next-page link: if the request includes `status=CONFIRMED` and `next` omits `status`, the next page may return an entirely different dataset.
 
-## 2. Phân trang offset: page, size, sort và metadata
+## 2. Offset Pagination: Page, Size, Sort, and Metadata
 
-**Offset pagination** thường có hai biến thể: `page/size` hoặc `offset/limit`. Đừng pha trộn cách hiểu mà không công bố công thức. Bài này chọn:
+**Offset pagination** typically has two variants: `page/size` or `offset/limit`. Do not mix interpretations without publishing the formula. This lesson picks:
 
 \[
 \mathrm{offset}=\mathrm{page}\times\mathrm{size},\qquad
 \mathrm{page}\ge 0,\quad 1\le\mathrm{size}\le100.
 \]
 
-`page=0` lấy các item đầu; `page=1` bắt đầu từ item thứ `size+1` theo thứ tự đã chọn. `size` mặc định 20. Giá trị rỗng, không phải số, âm, 0 hoặc vượt giới hạn phải được xử lý nhất quán; không lặng lẽ chuyển `size=10000` thành 100 nếu hợp đồng nói sẽ báo lỗi.
+`page=0` fetches the first items; `page=1` starts at item `size+1` under the chosen ordering. `size` defaults to 20. Empty, non-numeric, negative, zero, or out-of-bounds values must be handled consistently; never silently clamp `size=10000` to 100 if the contract states an error will be returned.
 
-| URL | Kết quả theo quy ước ví dụ |
+| URL | Result per example convention |
 | --- | --- |
-| `/v1/orders` | Trang 0, size 20, sort mặc định |
-| `/v1/orders?page=0&size=20` | Tương đương mặc định |
-| `/v1/orders?page=1&size=20` | Tập 20 item tiếp theo, theo thứ tự cố định |
-| `/v1/orders?page=9&size=20` khi chỉ có 30 item | `200 OK` với `data: []`, `hasNext: false` |
-| `/v1/orders?page=-1` | 422 theo chính sách validation đã chọn |
-| `/v1/orders?size=0` hoặc `size=101` | 422 |
-| `/v1/orders?page=abc` | 400 vì không parse được kiểu số |
-| `/v1/orders?size=10&size=50` | Phải có chính sách rõ: từ chối duplicate parameter hoặc parse theo quy tắc cố định |
+| `/v1/orders` | Page 0, size 20, default sort |
+| `/v1/orders?page=0&size=20` | Equivalent to default |
+| `/v1/orders?page=1&size=20` | Next set of 20 items in fixed order |
+| `/v1/orders?page=9&size=20` when only 30 items exist | `200 OK` with `data: []`, `hasNext: false` |
+| `/v1/orders?page=-1` | 422 per chosen validation policy |
+| `/v1/orders?size=0` or `size=101` | 422 |
+| `/v1/orders?page=abc` | 400 because integer parsing fails |
+| `/v1/orders?size=10&size=50` | Must have clear policy: reject duplicate parameter or parse by fixed rule |
 
-**Trang ngoài phạm vi thường không phải 404**: resource bộ sưu tập vẫn tồn tại; tập con đang hỏi không có phần tử. Hệ thống có thể chọn semantics khác nhưng phải ghi trong hợp đồng và test. Nếu hết dữ liệu, trả:
+**Out-of-range pages are generally not 404**: the collection resource still exists; the requested slice simply has no elements. A system may choose different semantics, but it must document them in the contract and test them. When data is exhausted, return:
 
 ~~~json
 {
@@ -107,38 +107,38 @@ Ví dụ giả định còn ít nhất một đơn sau hai đơn đã liệt kê
 }
 ~~~
 
-### 2.1. Sort ổn định và khả năng thay đổi dữ liệu
+### 2.1. Stable Sorting and Data Volatility
 
-`ORDER BY created_at DESC` **chưa đủ** nếu nhiều bản ghi có cùng `created_at`. Thêm khóa duy nhất `id DESC` để có thứ tự xác định; index và kiểu ID phải hỗ trợ thứ tự đã chọn. Khi cho client chọn sort, chỉ whitelist các field cho phép, quy định dấu `+/-` hoặc `field,asc` rõ ràng và tự thêm tie-breaker.
+`ORDER BY created_at DESC` **is not enough** if multiple records share the same `created_at`. Add a unique key `id DESC` for deterministic ordering; indexes and ID types must support the chosen sort order. When allowing clients to choose sort fields, whitelist permitted fields only, specify `+/-` or `field,asc` clearly, and append the tie-breaker automatically.
 
-Offset không bảo đảm ảnh chụp bất biến: khi một order mới được chèn vào đầu danh sách giữa hai lần GET, item ở cuối trang trước có thể xuất hiện lại ở trang sau; khi item bị xóa, một item có thể bị bỏ qua. Đây là **đặc tính khi đọc tập dữ liệu đang đổi**, không phải lỗi JSON. Nếu yêu cầu snapshot, phải thiết kế mốc phiên bản, thời điểm chốt dữ liệu hoặc cơ chế nhất quán phù hợp, không chỉ thêm `ORDER BY`.
+Offset pagination does not guarantee an immutable snapshot: when a new order is inserted at the top of the list between two GET calls, an item at the end of the previous page can reappear on the next page; when an item is deleted, an item can be skipped. This is **an inherent property of reading a mutating dataset**, not a JSON bug. If a snapshot is required, design version anchors, point-in-time cutoffs, or an appropriate consistency mechanism—not just `ORDER BY`.
 
-### 2.2. `hasNext`, `totalCount` và `Link`
+### 2.2. `hasNext`, `totalCount`, and `Link`
 
-Có hai kiểu contract phổ biến:
+There are two common contract styles:
 
-- **Có tổng số:** `totalElements`, `totalPages`, `page`, `size`; thường yêu cầu câu `COUNT` hoặc thống kê riêng. Phải nói tổng chính xác hay ước lượng, có áp cùng quyền/filter hay không.
-- **Không có tổng:** `hasNext` và `next`; server có thể đọc `size+1` hàng để xác định còn trang tiếp. Phù hợp API list lớn và infinite scroll.
+- **With totals:** `totalElements`, `totalPages`, `page`, `size`; usually requires a `COUNT` query or separate statistics. State whether totals are exact or estimated and whether they apply the same permissions/filters.
+- **Without totals:** `hasNext` and `next`; the server can fetch `size+1` rows to determine whether another page exists. Suits large list APIs and infinite scroll.
 
-Ví dụ bài học chỉ cam kết **hasNext**, không có `totalCount`. Client không nên tự tạo “Trang 1/500” dựa trên số item hiện có. Nếu backend cung cấp tổng **ước lượng**, trường nên có tên và mô tả rõ (`estimatedTotalCount`), không giả vờ là con số chính xác.
+The lesson example only promises **hasNext**, with no `totalCount`. Clients should not fabricate "Page 1/500" from the current item count. If the backend provides an **estimated** total, the field should be named and described clearly (`estimatedTotalCount`), never pretending to be exact.
 
-Có thể cung cấp thêm HTTP `Link` theo quan hệ `rel="next"`:
+You may also provide HTTP `Link` with relation `rel="next"`:
 
 ~~~http
 Link: </v1/orders?page=1&size=2&status=CONFIRMED>; rel="next"
 ~~~
 
-Đây là cơ chế **tùy chọn**; tài liệu phải nói client đọc link ở body, header hay cả hai. Nếu body/header cùng tồn tại, chúng phải trỏ cùng trang. Khi không có trang tiếp, không phát link `next` (hoặc trả `links.next: null` theo schema cố định đã chọn). **Không đoán trang kế bằng cộng 1** nếu server dùng cursor.
+This is an **optional** mechanism; docs must state whether clients read the link from the body, header, or both. If both body and header exist, they must point to the same page. When there is no next page, omit the `next` link (or return `links.next: null` per the chosen schema). **Never guess the next page by adding 1** if the server uses cursors.
 
-### 2.3. Giới hạn size là phần của an toàn hệ thống
+### 2.3. Size Limits Are Part of System Safety
 
-Page size rất lớn có thể gây tăng SQL rows, heap, thời gian serialize, băng thông và DB connection hold time. Nếu endpoint có quan hệ lồng hoặc `include=lines`, có thể đặt giới hạn riêng thấp hơn. `page × size` cũng có thể tràn kiểu số nguyên khi page rất lớn; validate trước và dùng kiểu đủ rộng cho phép nhân, hoặc giới hạn vùng offset hợp lý.
+Huge page sizes can spike SQL rows, heap usage, serialization time, bandwidth, and DB connection hold times. If an endpoint includes nested relations or `include=lines`, set a lower dedicated limit. `page × size` can also overflow integers when `page` is huge; validate upfront and use a sufficiently wide type for multiplication, or cap the offset range sensibly.
 
-Security và privacy: `totalCount`/`hasNext` phải dựa trên **cùng phạm vi quyền** với dữ liệu trả về. Không để client suy ra số đơn của tenant khác qua count hoặc qua tốc độ query.
+Security and privacy: `totalCount`/`hasNext` must respect the **exact same permission scope** as the returned data. Never let clients infer another tenant's order count via totals or query timing.
 
-## 3. Cursor/keyset pagination: hợp đồng khác với offset
+## 3. Cursor/Keyset Pagination: A Different Contract from Offset
 
-Với tập dữ liệu lớn hoặc người dùng cuộn liên tục, **cursor pagination** giúp tránh `OFFSET` quá sâu và giảm một số vấn đề trùng/thiếu khi có bản ghi mới. Nhưng cursor **không phải chỉ là page number mã hóa Base64**. Cursor thường lưu vị trí sau item cuối của trang trước, cùng thông tin xác định tập dữ liệu.
+For large datasets or continuous scrolling, **cursor pagination** avoids deep `OFFSET` scans and reduces certain duplicates/skips when new records arrive. However, a cursor **is not just a Base64-encoded page number**. A cursor typically encodes the position after the last item on the previous page, plus information binding the dataset.
 
 ~~~http
 GET /v1/orders?limit=2&status=CONFIRMED HTTP/1.1
@@ -159,9 +159,9 @@ Host: api.example.com
 }
 ~~~
 
-`opaque-signed-cursor` chỉ là ký hiệu trong tài liệu, không phải token có thể dùng thật. Server tạo cursor từ khóa sort cuối (ví dụ `createdAt` + `id`), các filter liên quan, phạm vi tenant và version/chính sách hết hạn; client chỉ lưu và gửi lại, **không tự sửa/giải mã**.
+`opaque-signed-cursor` is a documentation placeholder only, not a real usable token. The server builds the cursor from the final sort keys (e.g., `createdAt` + `id`), relevant filters, tenant scope, and version/expiry policy; the client only stores and passes it back, **never editing or decoding it**.
 
-Ví dụ truy vấn PostgreSQL dưới cách sắp xếp `created_at DESC, id DESC`:
+Example PostgreSQL query under `created_at DESC, id DESC`:
 
 ~~~sql
 SELECT id, created_at, status, total_minor_units
@@ -176,33 +176,33 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ~~~
 
-Áp cùng sort/filter cho trang đầu, không có `after`. `id` phải có phép so sánh thứ tự phù hợp trong DB. Cursor phải được kiểm tra chữ ký/MAC hoặc lưu server-side, ràng buộc tenant, filters, sort, giới hạn/expiry theo chính sách; **Base64 không phải bảo mật**, và cursor không phải token cấp quyền.
+Apply the same sort/filters on the first page without `after`. `id` must have a suitable ordering comparison in the DB. Cursors must verify a signature/MAC or be stored server-side, bound to tenant, filters, sort, and expiry policy; **Base64 is not security**, and a cursor is not an authorization token.
 
-| Chủ đề | Offset (`page/size`) | Cursor (`after/limit`) |
+| Topic | Offset (`page/size`) | Cursor (`after/limit`) |
 | --- | --- | --- |
-| Truy cập trang số 50 | Dễ biểu diễn | Thường phải đi từ cursor trước hoặc dùng bookmark |
-| Dữ liệu thêm vào đầu danh sách | Có thể trùng/thiếu item | Ổn định hơn nếu khóa sort bất biến |
-| Trang sâu | `OFFSET` có thể tốn kém | Có thể tận dụng index theo sort/filter |
-| Snapshot tuyệt đối | Không tự có | Cũng **không tự có** |
-| Client contract | Index, size, sort, total/hasNext | Opaque token, expiry, next link, lỗi cursor |
+| Jump to page 50 | Easy to express | Usually requires walking from previous cursors or bookmarks |
+| Data inserted at top of list | Can duplicate/skip items | More stable if sort keys are immutable |
+| Deep pages | `OFFSET` can be expensive | Can leverage indexes along sort/filter |
+| Strict snapshot | Not guaranteed automatically | Also **not guaranteed automatically** |
+| Client contract | Index, size, sort, total/hasNext | Opaque token, expiry, next link, cursor errors |
 
-Nếu chuyển endpoint từ offset sang cursor, đó thường là **breaking change** của query parameters và response, nên nên tạo endpoint hoặc version contract riêng. Tài liệu phải nêu rõ không dùng `page` cùng `after`; request cursor hết hạn hoặc không hợp lệ trả lỗi có cấu trúc (ví dụ 400 với `INVALID_CURSOR`), không trả dữ liệu của tenant khác hay leak nội dung token.
+Converting an endpoint from offset to cursor is usually a **breaking change** in query parameters and responses, so create a new endpoint or contract version. Docs must forbid passing `page` together with `after`; expired or invalid cursor requests return a structured error (e.g., 400 with `INVALID_CURSOR`), never leaking another tenant's data or token contents.
 
-## 4. Thời gian: phân biệt instant, local date, local time, duration
+## 4. Time: Distinguishing Instant, Local Date, Local Time, and Duration
 
-JSON không có kiểu thời gian gốc; mọi giá trị thời gian chỉ là **chuỗi/số theo quy ước ứng dụng**. Một chuỗi `"2026-11-18T09:00:00"` không có `Z` hoặc offset, nên **không chỉ ra một instant toàn cầu duy nhất**.
+JSON has no native temporal type; all time values are **strings/numbers per application convention**. A string `"2026-11-18T09:00:00"` lacks `Z` or an offset, so it **does not identify a unique global instant**.
 
-| Kiểu dữ liệu nghiệp vụ | Ví dụ JSON | Java | Diễn giải |
+| Business data type | JSON example | Java | Interpretation |
 | --- | --- | --- | --- |
-| Thời điểm tuyệt đối (instant) | `"2026-11-18T09:15:30.123Z"` | `Instant` | Một thời điểm trên trục thời gian UTC |
-| Cùng instant có offset khác | `"2026-11-18T16:15:30.123+07:00"` | `OffsetDateTime` → `Instant` | Cùng thời điểm với dòng trên |
-| Ngày lịch | `"2026-11-18"` | `LocalDate` | Ngày, không phải 00:00 UTC |
-| Giờ địa phương | `"09:30:00"` | `LocalTime` | Giờ trên đồng hồ, cần zone/ngày nếu chuyển thành instant |
-| Múi giờ theo vùng | `"Asia/Ho_Chi_Minh"` | `ZoneId` | Dùng để tính thời gian theo lịch, quy tắc DST |
-| Khoảng thời gian | `"PT15M"` | `Duration` | 15 phút theo ISO 8601 |
-| Hạn chờ tính theo số | `"timeoutMillis": 2500` | `long` / `Duration.ofMillis` | Đơn vị phải ghi ngay tên/schema |
+| Absolute point in time (instant) | `"2026-11-18T09:15:30.123Z"` | `Instant` | A point on the UTC timeline |
+| Same instant with offset | `"2026-11-18T16:15:30.123+07:00"` | `OffsetDateTime` → `Instant` | Same instant as the row above |
+| Calendar date | `"2026-11-18"` | `LocalDate` | A date, not 00:00 UTC |
+| Local wall-clock time | `"09:30:00"` | `LocalTime` | Clock time; needs zone/date to convert to an instant |
+| Regional time zone | `"Asia/Ho_Chi_Minh"` | `ZoneId` | Used to compute calendar times and DST rules |
+| Time span | `"PT15M"` | `Duration` | 15 minutes per ISO 8601 |
+| Numeric timeout | `"timeoutMillis": 2500` | `long` / `Duration.ofMillis` | Unit must be explicit in name/schema |
 
-**Quy ước bài học:** trường `createdAt`/`updatedAt` là RFC 3339 date-time, response **chuẩn hóa UTC** có `Z`, với **ba chữ số phần thập phân giây** (precision millisecond). Client có thể gửi offset hợp lệ nếu endpoint cho phép thời gian đầu vào và server chuyển về instant. Nếu dự án chọn precision tới microsecond/nanosecond, phải ghi rõ và thống nhất code/DB, không để mỗi endpoint phát một kiểu.
+**Lesson convention:** `createdAt`/`updatedAt` fields are RFC 3339 date-time, responses **normalized to UTC** with `Z`, and **three fractional second digits** (millisecond precision). Clients may send valid offsets if the endpoint accepts input timestamps and the server converts them to instants. If a project chooses microsecond/nanosecond precision, document it explicitly and align code/DB rather than letting each endpoint emit a different format.
 
 ~~~json
 {
@@ -214,33 +214,33 @@ JSON không có kiểu thời gian gốc; mọi giá trị thời gian chỉ là
 }
 ~~~
 
-`deliveryDate` + `deliveryTime` + `deliveryZone` mới đủ để tính một lịch hẹn theo vùng, và vẫn phải có chính sách cho giờ địa phương **không tồn tại hoặc lặp lại** khi vùng thay đổi giờ mùa hè. Không tự mặc định `LocalDateTime` là UTC, cũng không dựa vào timezone của máy chủ đang chạy.
+`deliveryDate` + `deliveryTime` + `deliveryZone` together define a regional appointment, and you still need a policy for local times that **do not exist or repeat** during daylight saving transitions. Never assume `LocalDateTime` is UTC, and never rely on the host machine's local time zone.
 
-### 4.1. Chuẩn RFC 3339 và trường có timezone
+### 4.1. RFC 3339 and Time-Zone-Aware Fields
 
-Nên có **Z hoặc offset** trên mọi trường biểu diễn instant. Ví dụ:
+Include **Z or an offset** on every field representing an instant. Examples:
 
 ~~~text
-Hợp lệ theo hợp đồng (nhập instant):
+Valid per contract (instant input):
 2026-11-18T09:15:30.123Z
 2026-11-18T16:15:30.123+07:00
 
-Không đủ thông tin để xác định instant:
+Insufficient to determine an instant:
 2026-11-18T09:15:30.123
 
-Chỉ là ngày lịch:
+Calendar date only:
 2026-11-18
 ~~~
 
-Khi hai giá trị có offset khác nhau nhưng chỉ cùng instant, so sánh/định danh chúng theo thời điểm UTC, không theo chuỗi ký tự. `2026-11-18T09:15:30.123Z` và `2026-11-18T16:15:30.123+07:00` bằng nhau về thời điểm. Hệ thống lưu “người dùng chọn 09:30 giờ địa phương ngày mai” thì cần giữ zone/calendar semantics, không chỉ lưu chuỗi UTC rồi hy vọng suy ngược được lịch.
+When two values have different offsets representing the same instant, compare/identify them by UTC instant, not by character string. `2026-11-18T09:15:30.123Z` and `2026-11-18T16:15:30.123+07:00` denote the same point in time. A system storing "user chose 09:30 tomorrow local time" must preserve zone/calendar semantics rather than storing only a UTC string and hoping to reverse-compute the schedule.
 
-**RFC 3339** là profile của ISO 8601; trong OpenAPI 3.1 có thể khai báo `type: string` + `format: date-time`. Cần biết nhiều JSON Schema validator chỉ coi `format` như annotation, không tự từ chối mọi chuỗi sai; phải test parser/runtime riêng. Với JavaScript, `Date` không đại diện đầy đủ cho local date hoặc ZonedDateTime; hãy parse `YYYY-MM-DD` thành ngày lịch trong UI đúng ngữ nghĩa, tránh lỗi lệch một ngày do tự convert sang UTC.
+**RFC 3339** is a profile of ISO 8601; in OpenAPI 3.1 you can declare `type: string` + `format: date-time`. Be aware that many JSON Schema validators treat `format` merely as an annotation and do not reject all malformed strings; test runtime parsing separately. In JavaScript, `Date` does not faithfully represent local dates or ZonedDateTime; parse `YYYY-MM-DD` as a calendar date in the UI per its semantics to avoid off-by-one-day bugs caused by implicit UTC conversion.
 
-### 4.2. Chọn và kiểm thử precision
+### 4.2. Choosing and Testing Precision
 
-Nếu DB lưu tới microsecond nhưng API chỉ công bố millisecond, việc cắt precision có thể khiến hai event khác nhau có cùng `createdAt`. Khi phân trang, phải **thêm ID làm tie-breaker**. Nếu dùng timestamp làm version/ETag, cần có **version đơn điệu** độc lập thay vì dựa vào độ chính xác timestamp.
+If the DB stores microseconds while the API only publishes milliseconds, truncating precision can give two distinct events the same `createdAt`. During pagination, **add ID as a tie-breaker**. If using timestamps for versions/ETags, use an independent **monotonic version** instead of relying on timestamp granularity.
 
-Trong Java:
+In Java:
 
 ~~~java
 import java.time.Instant;
@@ -261,7 +261,7 @@ LocalDate deliveryDate = LocalDate.parse("2026-11-20");
 ZoneId customerZone = ZoneId.of("Asia/Ho_Chi_Minh");
 Duration ttl = Duration.parse("PT15M");
 
-// Khi hợp đồng yêu cầu CHÍNH XÁC 3 số thập phân giây:
+// When the contract requires EXACTLY 3 fractional second digits:
 DateTimeFormatter apiTimestamp = new DateTimeFormatterBuilder()
     .appendInstant(3)
     .toFormatter();
@@ -270,26 +270,26 @@ String serialized =
 // "2026-11-18T09:15:30.123Z"
 ~~~
 
-Ví dụ cho thấy cách tạo định dạng **chủ động**; Jackson không nhất thiết tự áp formatter này cho mọi `Instant`. Nếu dùng Jackson serializer mặc định, kiểm tra output thật và cấu hình/tùy biến serializer khi hợp đồng đòi chính xác ba chữ số. Đừng yêu cầu client kiểm bằng regex ba chữ số nếu server có lúc trả `.1Z` hoặc `.123456Z`.
+The example shows **explicit** formatting; Jackson does not automatically apply this formatter to every `Instant`. If relying on Jackson's default serializer, inspect actual output and configure/customize the serializer whenever the contract mandates exact three-digit precision. Do not instruct clients to validate with a three-digit regex if the server sometimes outputs `.1Z` or `.123456Z`.
 
-### 4.3. Cơ sở dữ liệu và thời gian HTTP
+### 4.3. Databases and HTTP Time Headers
 
-Với PostgreSQL, `TIMESTAMP WITH TIME ZONE` (`timestamptz`) phù hợp lưu instant; nó **không giữ lại tên vùng timezone ban đầu** như `Asia/Ho_Chi_Minh`. Nếu cần hiển thị lịch hẹn trong vùng đã chọn, lưu `ZoneId` hoặc thông tin lịch riêng. `TIMESTAMP WITHOUT TIME ZONE` biểu diễn thời gian không gắn zone; dùng phải có semantics rõ, tránh ánh xạ nhầm sang instant theo timezone máy chủ.
+In PostgreSQL, `TIMESTAMP WITH TIME ZONE` (`timestamptz`) is suitable for storing instants; it **does not retain the original zone name** like `Asia/Ho_Chi_Minh`. If you need to render appointments in the chosen zone, store `ZoneId` or calendar fields separately. `TIMESTAMP WITHOUT TIME ZONE` represents unzoned time; use it only with clear semantics so it is not accidentally mapped to an instant using the server's time zone.
 
-Phân biệt thời gian trong JSON với header HTTP:
+Distinguish JSON timestamps from HTTP headers:
 
-- JSON `createdAt`: theo contract RFC 3339 của API.
-- HTTP `Date` và `Last-Modified`: dạng HTTP-date theo chuẩn HTTP, **không dùng chuỗi JSON**.
-- `Retry-After`: có thể là số giây hoặc HTTP-date; không phải `Duration` dạng `PT15M` nếu header mong đợi số giây.
-- Timeout duration: biểu diễn `timeoutMillis` hoặc `PT2.5S` theo hợp đồng, tuyệt đối không dùng một số `timeout: 2500` không có đơn vị.
+- JSON `createdAt`: per the API's RFC 3339 contract.
+- HTTP `Date` and `Last-Modified`: HTTP-date format per HTTP standards, **not JSON strings**.
+- `Retry-After`: may be delta-seconds or HTTP-date; never an ISO `Duration` like `PT15M` when the header expects seconds.
+- Timeout durations: express as `timeoutMillis` or `PT2.5S` per contract; never use an ambiguous unitless `timeout: 2500`.
 
-## 5. Số trong JSON: kiểu, precision, đơn vị và làm tròn
+## 5. Numbers in JSON: Types, Precision, Units, and Rounding
 
-JSON có số (`number`) mà không có subtype `int64`/`decimal` được bảo toàn giống nhau ở mọi ngôn ngữ. Java có `long`, `BigInteger`, `double`, `BigDecimal`; JavaScript `Number` thông thường dùng IEEE-754 binary64. Điều đó tạo ra lỗi mất chính xác nếu API không định nghĩa phạm vi.
+JSON has a `number` type without `int64`/`decimal` subtypes preserved identically across languages. Java has `long`, `BigInteger`, `double`, `BigDecimal`; standard JavaScript `Number` uses IEEE-754 binary64. That creates precision loss unless the API defines bounds.
 
-### 5.1. Giới hạn số nguyên an toàn khi dùng JavaScript
+### 5.1. Safe Integer Limits for JavaScript Clients
 
-JavaScript `Number.MAX_SAFE_INTEGER` là **9.007.199.254.740.991** (`2^53-1`). Số nguyên `9.007.199.254.740.993` không được biểu diễn chính xác bởi kiểu Number thông thường.
+JavaScript's `Number.MAX_SAFE_INTEGER` is **9,007,199,254,740,991** (`2^53-1`). The integer `9,007,199,254,740,993` cannot be represented accurately by a standard JS `Number`.
 
 ~~~json
 {
@@ -298,7 +298,7 @@ JavaScript `Number.MAX_SAFE_INTEGER` là **9.007.199.254.740.991** (`2^53-1`). S
 }
 ~~~
 
-Nếu server Java viết `Long legacyOrderId` thành JSON number này, client JavaScript có thể đọc sai ID dù JSON vẫn hợp cú pháp. **Quy ước nên dùng:** ID là string, kể cả khi DB dùng `BIGINT`; các số đếm/lượng phải nằm trong phạm vi được công bố. Khi cần `int64` đầy đủ, hoặc dùng string decimal (`"9007199254740993"`) và parser chuyên dụng, hoặc thỏa thuận client dùng kiểu có độ chính xác tương ứng.
+If a Java server serializes `Long legacyOrderId` as this JSON number, a JavaScript client can read the wrong ID even though the JSON is syntactically valid. **Recommended convention:** IDs are strings, even when the DB column is `BIGINT`; counts/quantities must stay within published bounds. When full `int64` is needed, either use decimal strings (`"9007199254740993"`) with an appropriate parser, or agree that clients use a correspondingly precise type.
 
 ~~~json
 {
@@ -307,11 +307,11 @@ Nếu server Java viết `Long legacyOrderId` thành JSON number này, client Ja
 }
 ~~~
 
-`format: int64` của OpenAPI là gợi ý dạng số và codegen, **không tự chuyển JSON number thành chuỗi hoặc sửa precision của JavaScript**. Nếu hợp đồng chọn string cho ID, schema phải ghi `type: string`. Đừng dựa vào kiểu `long` trong Java để kết luận client nào cũng đọc đúng.
+OpenAPI's `format: int64` is a numeric hint for tooling and codegen; **it does not convert a JSON number into a string or fix JavaScript precision**. If the contract chooses strings for IDs, the schema must say `type: string`. Never conclude from Java's `long` type that every client reads it accurately.
 
-### 5.2. Tiền và decimal
+### 5.2. Money and Decimals
 
-Không dùng `double` cho phép cộng/trừ tiền khi yêu cầu tính chính xác thập phân:
+Do not use `double` for monetary arithmetic when decimal exactness is required:
 
 ~~~java
 import java.math.BigDecimal;
@@ -319,35 +319,35 @@ import java.math.RoundingMode;
 
 BigDecimal itemPrice = new BigDecimal("19.99");
 BigDecimal tax = new BigDecimal("1.60");
-BigDecimal total = itemPrice.add(tax); // 21.59, không sai số nhị phân.
+BigDecimal total = itemPrice.add(tax); // 21.59, no binary floating-point error.
 
-// Rounding là QUY TẮC NGHIỆP VỤ, không phải chọn tùy tiện.
+// Rounding is a BUSINESS RULE, not an arbitrary choice.
 BigDecimal rounded = total.setScale(2, RoundingMode.HALF_EVEN);
 ~~~
 
-Hai cách biểu diễn thường dùng trong REST:
+Two common representations in REST:
 
-| Cách | Ví dụ | Khi nào phù hợp | Điều phải công bố |
+| Approach | Example | When suitable | What must be published |
 | --- | --- | --- | --- |
-| **Số nguyên đơn vị nhỏ nhất** | `{"totalMinorUnits": 2159, "currency": "USD"}` | Thanh toán có minor unit xác định, giá trị nằm trong phạm vi integer an toàn cho client | Minor unit/exponent theo currency, dấu âm, ngưỡng overflow |
-| **Chuỗi thập phân** | `{"amount": "21.59", "currency": "USD"}` | Cần precision cao, tương thích nhiều SDK, không mất trailing zeros | Quy tắc pattern, số chữ số tối đa, scale, rounding |
+| **Integer minor units** | `{"totalMinorUnits": 2159, "currency": "USD"}` | Payments with fixed minor units and values safe for client integers | Minor unit/exponent per currency, negative signs, overflow limits |
+| **Decimal string** | `{"amount": "21.59", "currency": "USD"}` | High precision needed, broad SDK compatibility, preserves trailing zeros | Pattern rules, max digits, scale, rounding |
 
-Không ngầm giả định tất cả tiền tệ có **hai** chữ số thập phân; quy ước về số đơn vị nhỏ nhất và scale phải gắn với mã tiền và chính sách sản phẩm. Ví dụ API đơn hàng dùng VND `totalMinorUnits` theo đơn vị đồng; ví dụ decimal USD dùng hai chữ số. Hai cách biểu diễn **không được trộn trong cùng trường** theo kiểu lúc number lúc string.
+Never implicitly assume all currencies have **two** decimal places; minor-unit and scale conventions must tie to the currency code and product policy. For example, the orders API uses VND `totalMinorUnits` in dong; a USD decimal example uses two decimal places. Never **mix both representations in the same field**, alternating between number and string.
 
-Không dùng `new BigDecimal(0.1)` để khởi tạo giá trị tiền chính xác từ một literal `double`; dùng `new BigDecimal("0.10")` hoặc parse chuỗi thập phân đã validate. Việc tính VAT, chiết khấu, cộng dồn hoặc phân bổ cents phải định nghĩa lúc nào làm tròn, theo chế độ nào và trả lời cho trường hợp âm/hoàn tiền.
+Never use `new BigDecimal(0.1)` to construct exact money values from a `double` literal; use `new BigDecimal("0.10")` or parse a validated decimal string. VAT, discounts, summation, or cent allocation must specify when rounding occurs, which rounding mode applies, and how negative/refund values are handled.
 
-### 5.3. Quy ước cho số khác
+### 5.3. Conventions for Other Numbers
 
-- **Quantity:** số nguyên, `minimum: 1`, `maximum` theo nghiệp vụ; `0` có thể nghĩa “xóa dòng” trong một API khác, nhưng phải ghi rõ.
-- **Percentage/rate:** chọn `0..1` hay `0..100`; trường `discountRate: 0.15` khác `discountPercent: 15`. Dùng tên đơn vị rõ, không để client tự đoán.
-- **Duration/size:** `timeoutMillis`, `sizeBytes`, `ratePerSecond`, không dùng field `time` hoặc `size` mơ hồ.
-- **Số thập phân khoa học:** JSON cho phép dạng lũy thừa, nhưng nếu API tiền chỉ chấp nhận decimal string không có exponent thì phải công bố và validate điều đó.
-- **NaN/Infinity:** không phải giá trị hợp lệ trong JSON chuẩn; không serialize `Double.NaN`/`Infinity` thành JSON number. Với phép tính không xác định, chọn error hoặc null theo contract.
-- **Giá trị thiếu/overflow:** parse/validate rõ trước khi lưu; không để DB exception làm thành `500` cho một giới hạn đầu vào đã biết.
+- **Quantity:** integer, `minimum: 1`, business-defined `maximum`; `0` may mean "delete line" in another API, which must be documented explicitly.
+- **Percentage/rate:** choose `0..1` or `0..100`; `discountRate: 0.15` differs from `discountPercent: 15`. Use explicit unit names so clients never guess.
+- **Duration/size:** `timeoutMillis`, `sizeBytes`, `ratePerSecond`; avoid ambiguous `time` or `size` fields.
+- **Scientific notation:** JSON allows exponents, so if a money API only accepts decimal strings without exponents, publish and validate that rule.
+- **NaN/Infinity:** not valid standard JSON numbers; never serialize `Double.NaN`/`Infinity` as JSON numbers. For undefined calculations, choose an error or null per contract.
+- **Missing/overflow values:** parse/validate cleanly before persistence; never let a DB exception turn a known input bound violation into a `500`.
 
-## 6. Giá trị thiếu, `null`, rỗng và giá trị mặc định
+## 6. Missing Values, `null`, Empty Values, and Defaults
 
-Trong JSON object, **không có property**, property bằng `null`, property bằng `""`, property bằng `[]` và property bằng `0` là **năm trạng thái khác nhau**. Tài liệu phải nói chúng mang nghĩa gì ở từng operation.
+In a JSON object, **an omitted property**, property set to `null`, property set to `""`, property set to `[]`, and property set to `0` are **five distinct states**. Documentation must clarify what each means per operation.
 
 ~~~json
 {}
@@ -369,42 +369,42 @@ Trong JSON object, **không có property**, property bằng `null`, property b�
 {"quantity": 0}
 ~~~
 
-### 6.1. Trong response: đừng dùng null để che quyền
+### 6.1. In Responses: Do Not Use Null to Hide Permissions
 
-Ví dụ API đơn hàng chọn `note` **luôn có mặt**, có thể null:
+Suppose the orders API chooses `note` to **always be present**, possibly null:
 
-| Giá trị | Ý nghĩa theo hợp đồng minh họa |
+| Value | Meaning per illustrative contract |
 | --- | --- |
-| `"note": "Gọi trước khi giao"` | Có ghi chú |
-| `"note": ""` | Chuỗi rỗng đã được lưu (nếu được phép); có thể chọn normalize thành null |
-| `"note": null` | Không có ghi chú |
-| Không có property `note` | **Không hợp lệ** cho representation này nếu schema đánh dấu required |
+| `"note": "Call before delivery"` | Has a note |
+| `"note": ""` | An empty string was saved (if allowed); optionally normalized to null |
+| `"note": null` | No note |
+| Missing property `note` | **Invalid** for this representation if schema marks it required |
 
-Nếu một field cần quyền bổ sung, có thể **không đưa field vào representation theo role** hoặc trả lỗi 403 cho thao tác riêng, nhưng không mặc định dùng `null` như tín hiệu “bạn không có quyền” nếu null vốn biểu diễn “không có dữ liệu”. Không để sự khác nhau giữa “không tồn tại” và “không được quyền biết” gây rò rỉ dữ liệu qua shape/count.
+If a field requires extra permissions, you may **omit the field from the representation by role** or return 403 on a dedicated action, but never default to `null` as a signal for "you lack permission" if `null` already means "no data". Never let differences between "does not exist" and "not authorized to know" leak data via payload shape or counts.
 
-**Collection rỗng:** `"data": []` nghĩa là collection có 0 phần tử trong phạm vi truy vấn, không phải lỗi và không nên tùy tiện trả `null`. Với list endpoint, response JSON giữ cấu trúc ổn định `data: []`, metadata và link; không trả `204 No Content` lúc rỗng nhưng 200 lúc có dữ liệu nếu client mong JSON collection trong cả hai trường hợp.
+**Empty collections:** `"data": []` means a collection with 0 items matching the query, not an error, and should not arbitrarily become `null`. List endpoints should keep a stable JSON response structure with `data: []`, metadata, and links; do not return `204 No Content` when empty and 200 when populated if clients expect a JSON collection in both cases.
 
-### 6.2. Trong POST tạo mới
+### 6.2. In Creation POSTs
 
-Hợp đồng ví dụ cho `POST /v1/customers`:
+Example contract for `POST /v1/customers`:
 
-- `displayName` **bắt buộc** và không được null/blank; thiếu property → 422 (hoặc 400 theo quy ước API).
-- `note` không bắt buộc: thiếu → không có ghi chú; `null` cũng → không có ghi chú nếu API cho phép; chuỗi → giá trị ghi chú.
-- `tags` không bắt buộc: thiếu → mặc định mảng rỗng; gửi `null` → 422; gửi `[]` → mảng rỗng.
+- `displayName` is **required** and cannot be null/blank; missing property → 422 (or 400 per API convention).
+- `note` is optional: omitted → no note; `null` → also no note if API allows; string → note text.
+- `tags` is optional: omitted → defaults to empty array; sending `null` → 422; sending `[]` → empty array.
 
-**Mặc định chỉ có ý nghĩa khi được công bố.** Không dùng Jackson biến mọi missing/null thành cùng một Java `null` rồi để service tự suy luận mơ hồ. Khi schema khai báo `default`, cần biết JSON Schema `default` thường là annotation, **không buộc validator tự chèn giá trị** vào body; server phải thực thi mặc định một cách chủ động và test.
+**Defaults are meaningful only when published.** Do not let Jackson collapse missing and null into the same Java `null` and leave the service to guess ambiguously. When a schema declares `default`, note that JSON Schema `default` is typically an annotation and **does not force validators to inject the value** into the body; the server must actively apply defaults and test them.
 
-### 6.3. Trong PUT cập nhật toàn bộ resource
+### 6.3. In Full-Replacement PUTs
 
-PUT thường mang ý nghĩa thay thế **toàn bộ trạng thái của resource theo representation đã định nghĩa**. Khi thiết kế full replacement, phải nói trường thiếu có bị xóa, reset về default hay bị từ chối; **đừng xem PUT là PATCH** chỉ vì DTO chỉ chứa vài field. Nếu có thông tin do server quản lý (`createdAt`, owner, giá tính từ server), làm rõ field đó không được client thay thế.
+PUT typically means replacing **the entire resource state per the defined representation**. When designing full replacement, specify whether omitted fields are cleared, reset to defaults, or rejected; **never treat PUT as PATCH** merely because a DTO happens to contain only a few fields. For server-managed attributes (`createdAt`, owner, server-computed prices), clarify that clients cannot overwrite them.
 
-Với chỉnh sửa đồng thời, `If-Match` + ETag và phản hồi `412 Precondition Failed` có thể giúp tránh lost update. Null semantics và concurrency semantics là hai vấn đề khác nhau nhưng thường xảy ra cùng lúc.
+For concurrent edits, `If-Match` + ETag and `412 Precondition Failed` responses prevent lost updates. Null semantics and concurrency semantics are orthogonal issues that frequently coincide.
 
-### 6.4. Trong PATCH: thiếu và null thường mang ý nghĩa trái nhau
+### 6.4. In PATCH: Omitted and Null Often Mean Opposites
 
-Hãy phân biệt **JSON Merge Patch (RFC 7396)** và **JSON Patch (RFC 6902)**.
+Distinguish **JSON Merge Patch (RFC 7396)** from **JSON Patch (RFC 6902)**.
 
-Với `Content-Type: application/merge-patch+json`:
+With `Content-Type: application/merge-patch+json`:
 
 ~~~http
 PATCH /v1/customers/cus-42 HTTP/1.1
@@ -415,21 +415,21 @@ If-Match: "customer-v7"
 {"note": null}
 ~~~
 
-Theo JSON Merge Patch, property không có trong patch → **giữ nguyên**; property được đặt `null` → **xóa member** khỏi target object. API có thể ánh xạ hành động xóa đó thành “không còn ghi chú” trong domain. Merge Patch không thể dùng `null` để *gán một giá trị null JSON như dữ liệu* phân biệt với xóa; nếu cần phân biệt hai việc, chọn mô hình khác.
+Per JSON Merge Patch, a property absent from the patch → **kept unchanged**; a property set to `null` → **deletes the member** from the target object. The API can map that deletion to "no note" in the domain. Merge Patch cannot use `null` to *set a JSON null value as data* distinct from deletion; if you need to distinguish the two, pick a different model.
 
 ~~~json
 {}
 ~~~
 
-Patch rỗng trên object sẽ không thay đổi `note`. Nhưng:
+An empty object patch leaves `note` unchanged. However:
 
 ~~~json
 {"note": ""}
 ~~~
 
-Đây là **gán chuỗi rỗng**, không phải xóa, nếu validation cho phép. Với array, JSON Merge Patch thay **toàn bộ array**, không merge từng phần tử.
+This **sets an empty string**, not a deletion, if validation permits. For arrays, JSON Merge Patch replaces **the entire array**, rather than merging element by element.
 
-Nếu muốn biểu đạt hành động riêng biệt, dùng JSON Patch:
+To express distinct operations explicitly, use JSON Patch:
 
 ~~~http
 PATCH /v1/customers/cus-42 HTTP/1.1
@@ -441,29 +441,29 @@ If-Match: "customer-v7"
 ]
 ~~~
 
-JSON Patch `replace` có thể đặt JSON null làm giá trị; `remove` mới là thao tác xóa member:
+JSON Patch `replace` can assign JSON null as a value; `remove` is the operation that deletes the member:
 
 ~~~json
 [{"op": "remove", "path": "/note"}]
 ~~~
 
-**Lưu ý:** `replace` đòi đường dẫn tồn tại theo RFC 6902; nếu không có property `note`, server phải xử lý đúng lỗi hoặc dùng `add` phù hợp. Chỉ whitelist những path client có quyền sửa; không cho sửa `/tenantId`, `/balance` hoặc metadata nội bộ chỉ vì JSON Patch có cú pháp hợp lệ.
+**Note:** `replace` requires the target path to exist per RFC 6902; if `note` is absent, the server must handle the error properly or use `add` as appropriate. Whitelist only paths the client is allowed to edit; never allow modifying `/tenantId`, `/balance`, or internal metadata just because the JSON Patch syntax is valid.
 
-### 6.5. Java/Spring/Jackson: mất thông tin ở đâu?
+### 6.5. Java/Spring/Jackson: Where Does Information Get Lost?
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record CustomerPatch(String note) {}
 ~~~
 
-Khi Jackson deserialize cả `{}` và `{"note":null}` vào DTO đơn giản này, ứng dụng thường thấy cùng một `note == null`. Như vậy **không phân biệt được “không sửa” và “xóa”**. Các giải pháp:
+When Jackson deserializes both `{}` and `{"note":null}` into this plain DTO, the application sees the exact same `note == null`. Thus it **cannot distinguish "do not change" from "clear"**. Solutions:
 
-1. Xử lý patch bằng `JsonNode` hoặc thư viện triển khai RFC 7396/RFC 6902, có validate schema và field whitelist.
-2. Dùng wrapper kiểu **undefined / null / value** (ví dụ một `JsonNullable<T>` được cấu hình đúng) để giữ ba trạng thái.
-3. Dùng command DTO có cờ “field present” riêng nếu không áp dụng RFC patch chuẩn; ghi rõ semantics đặc thù của API.
+1. Process patches using `JsonNode` or a library implementing RFC 7396/RFC 6902, with schema validation and a field whitelist.
+2. Use a tri-state **undefined / null / value** wrapper (such as a properly configured `JsonNullable<T>`).
+3. Use a command DTO with explicit "field present" flags if not using standard RFC patch; document the API-specific semantics clearly.
 
-Ví dụ phát hiện trạng thái bằng Jackson `JsonNode` (phác họa logic, chưa thay thế đầy đủ engine RFC 7396):
+Example detecting presence with Jackson `JsonNode` (logic sketch, not a full RFC 7396 engine replacement):
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -473,14 +473,14 @@ void applyNotePatch(JsonNode patch, Customer customer) {
         throw new InvalidPatchException("Patch must be a JSON object");
     }
 
-    // Không có property note → giữ nguyên.
+    // Property note absent → keep unchanged.
     if (!patch.has("note")) {
         return;
     }
 
     JsonNode node = patch.get("note");
     if (node.isNull()) {
-        customer.clearNote();  // Remove member theo Merge Patch.
+        customer.clearNote();  // Remove member per Merge Patch.
     } else if (node.isTextual()) {
         customer.setNote(node.textValue());
     } else {
@@ -489,13 +489,13 @@ void applyNotePatch(JsonNode patch, Customer customer) {
 }
 ~~~
 
-Trong production, cần kiểm tra `If-Match`, quyền sửa resource/field, độ dài `note`, mọi field có trong patch và phản hồi `application/problem+json` phù hợp. Đừng nhận `Map<String,Object>` rồi copy thẳng vào entity (mass assignment). `InvalidPatchException` là exception nghiệp vụ minh họa, cần ánh xạ thành lỗi 400/422 theo hợp đồng.
+In production, verify `If-Match`, resource/field permissions, `note` length, every field present in the patch, and respond with appropriate `application/problem+json`. Never accept `Map<String,Object>` and copy straight onto entities (mass assignment). `InvalidPatchException` is an illustrative domain exception that must map to 400/422 per contract.
 
-**Serialization:** cấu hình `@JsonInclude(Include.NON_NULL)` hoặc global `spring.jackson.default-property-inclusion` có thể làm field null **biến mất khỏi response**. Nếu OpenAPI nói `note` required và nullable, phải bảo đảm serializer vẫn xuất `"note":null`; không bật `NON_NULL` một cách vô thức. Tương tự, `Optional<T>` trong DTO Java **không tự định nghĩa** thiếu/null cho JSON một cách rõ ràng.
+**Serialization:** configuring `@JsonInclude(Include.NON_NULL)` or global `spring.jackson.default-property-inclusion` can cause null fields to **vanish from responses**. If OpenAPI declares `note` required and nullable, make sure the serializer still emits `"note":null`; do not enable `NON_NULL` blindly. Similarly, `Optional<T>` in Java DTOs **does not unambiguously define** missing vs. null for JSON on its own.
 
-## 7. OpenAPI 3.1: viết quy ước thành schema và description
+## 7. OpenAPI 3.1: Turning Conventions into Schemas and Descriptions
 
-Ví dụ dưới là **một tài liệu OpenAPI minh họa cho list offset**, dùng đúng quy ước từ các mục trước. Nó không chứa authentication/security scheme đầy đủ để tập trung vào dữ liệu; trong API thật cần khai báo `securitySchemes`, 401/403, 429 và các lỗi hạ tầng liên quan.
+Below is **an illustrative OpenAPI document for offset listing** applying the conventions from earlier sections. It omits full authentication/security schemes to focus on data; real APIs must declare `securitySchemes`, 401/403, 429, and relevant infrastructure errors.
 
 ~~~yaml
 openapi: 3.1.0
@@ -506,18 +506,18 @@ paths:
   /v1/orders:
     get:
       operationId: listOrders
-      summary: Liệt kê đơn hàng theo trang
+      summary: List orders by page
       description: |
-        page bắt đầu từ 0. Mặc định size=20, tối đa 100.
-        Kết quả sắp theo createdAt DESC, id DESC.
-        hasNext/links.next mô tả trang kế, không cam kết totalCount.
-        createdAt là RFC 3339 UTC với độ chính xác millisecond.
-        totalMinorUnits là số nguyên đơn vị nhỏ nhất của currency.
+        page starts at 0. Default size=20, max 100.
+        Results are sorted by createdAt DESC, id DESC.
+        hasNext/links.next describe the next page; totalCount is not promised.
+        createdAt is RFC 3339 UTC with millisecond precision.
+        totalMinorUnits is an integer in the smallest unit of currency.
       parameters:
         - name: page
           in: query
           required: false
-          description: Trang bắt đầu từ 0.
+          description: Zero-based page index.
           schema:
             type: integer
             minimum: 0
@@ -525,7 +525,7 @@ paths:
         - name: size
           in: query
           required: false
-          description: Số bản ghi tối đa mỗi trang.
+          description: Maximum records per page.
           schema:
             type: integer
             minimum: 1
@@ -539,19 +539,19 @@ paths:
             enum: [PENDING, CONFIRMED, CANCELLED]
       responses:
         '200':
-          description: Trang danh sách, kể cả khi rỗng
+          description: List page, even when empty
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderPage'
         '400':
-          description: Query parameter không parse được
+          description: Unparseable query parameter
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '422':
-          description: Giá trị tham số ngoài phạm vi
+          description: Parameter value out of range
           content:
             application/problem+json:
               schema:
@@ -577,7 +577,7 @@ components:
           properties:
             next:
               type: [string, 'null']
-              description: URL trang tiếp; null khi không có.
+              description: Next page URL; null when none.
     OrderSummary:
       type: object
       required: [id, createdAt, status, totalMinorUnits, currency, note]
@@ -585,13 +585,13 @@ components:
       properties:
         id:
           type: string
-          description: Identifier luôn ở dạng string.
+          description: Identifier is always a string.
         createdAt:
           type: string
           format: date-time
           description: |
-            RFC 3339, xuất UTC Z, chính xác 3 chữ số phần
-            thập phân giây, ví dụ 2026-11-18T09:15:30.123Z.
+            RFC 3339, output in UTC Z, exactly 3 fractional
+            second digits, e.g. 2026-11-18T09:15:30.123Z.
           examples:
             - '2026-11-18T09:15:30.123Z'
         status:
@@ -601,15 +601,15 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
-          description: Số nguyên an toàn với JS Number.
+          description: Safe integer for JS Number.
         currency:
           type: string
           enum: [VND]
-          description: VND, minor unit là đồng trong API này.
+          description: VND, minor unit is dong in this API.
         note:
           type: [string, 'null']
           maxLength: 500
-          description: null nghĩa là chưa có ghi chú.
+          description: null means no note yet.
     ApiProblem:
       type: object
       required: [type, title, status]
@@ -621,20 +621,20 @@ components:
         code: {type: string}
 ~~~
 
-**Điểm cần đọc kỹ:**
+**Points to read carefully:**
 
-- Với **OpenAPI 3.1**, cho phép null bằng `type: [string, 'null']`. Trong OpenAPI 3.0 có cách biểu diễn `nullable: true`; không copy cú pháp qua lại mà không kiểm tra tooling.
-- `required` nói property phải **có mặt**, không tự đồng nghĩa “khác null”. Vì `note` required nhưng `type` gồm null, response phải có `note` và được phép là null.
-- `default` trong JSON Schema chủ yếu có vai trò annotation; server phải áp default 0/20, test không được giả định validator tự điền.
-- `format: date-time` không tự đảm bảo tất cả validator kiểm đủ offset, precision và UTC; cần test riêng tại HTTP/Jackson.
-- `maximum: 9007199254740991` là ràng buộc ví dụ để JSON integer không vượt phạm vi JS Number an toàn; nếu muốn giá trị lớn hơn, đổi representation/SDK một cách có chủ đích.
-- `additionalProperties: false` yêu cầu hợp đồng nghiêm ngặt. Nếu backend cho field mới vào response nhưng SDK cũ từ chối unknown fields, thay đổi có thể gây breaking change. Hãy chọn chính sách tương thích rõ.
+- In **OpenAPI 3.1**, allow null using `type: [string, 'null']`. OpenAPI 3.0 uses `nullable: true`; do not mix syntaxes across versions without checking tooling.
+- `required` specifies the property must **be present**, not automatically "non-null". Because `note` is required yet `type` includes null, responses must include `note` and it may be null.
+- `default` in JSON Schema acts mainly as an annotation; the server must apply defaults 0/20 itself, and tests must not assume validators populate them.
+- `format: date-time` does not guarantee every validator enforces offset, precision, and UTC; test separately at the HTTP/Jackson layer.
+- `maximum: 9007199254740991` is an example constraint keeping JSON integers within safe JS Number bounds; if larger values are needed, intentionally change the representation/SDK.
+- `additionalProperties: false` enforces a strict contract. If the backend adds a new field to responses while an old SDK rejects unknown fields, the change can break clients. Choose a clear compatibility policy.
 
-Không biến OpenAPI thành nơi chỉ ghi tên field. **Description + examples + giới hạn + đơn vị + lỗi + yêu cầu security + hành vi trang cuối** là phần tạo nên developer experience.
+Do not turn OpenAPI into a bare list of field names. **Descriptions + examples + bounds + units + errors + security requirements + last-page behavior** are what create developer experience.
 
-## 8. Java/Spring: thực hiện hợp đồng phân trang
+## 8. Java/Spring: Implementing the Pagination Contract
 
-Đoạn dưới minh họa Spring MVC + Spring Data JPA với **offset pagination**, sort cố định và tenant lấy từ principal đã xác thực. Đây là các class/phần code độc lập ở mức bài học; domain/repository và security adapter được lược bớt nhưng bất biến được ghi rõ.
+The snippet below illustrates Spring MVC + Spring Data JPA with **offset pagination**, fixed sort, and tenant resolved from the authenticated principal. These are standalone lesson-level classes/snippets; domain/repositories and security adapters are omitted, though invariants are stated clearly.
 
 ~~~java
 import java.time.Instant;
@@ -696,7 +696,7 @@ class OrdersQueryController {
         if (page < 0 || size < 1 || size > 100) {
             throw new InvalidPageParameterException();
         }
-        // Whitelist status trước khi đưa vào query; không nối SQL tùy ý.
+        // Whitelist status before querying; never concatenate raw SQL.
         if (status != null
                 && !List.of("PENDING","CONFIRMED","CANCELLED")
                         .contains(status)) {
@@ -734,18 +734,18 @@ class OrdersQueryController {
 class InvalidPageParameterException extends RuntimeException {}
 ~~~
 
-**Điều phải bổ sung khi đưa vào production:**
+**What must be added for production:**
 
-1. `OrderSummaryReader` phải được triển khai bằng query projection có điều kiện `tenant_id` lấy từ principal. `TrustedTenantResolver` phải kiểm tra xác thực và quyền theo tenant; không nhận tenant ID trực tiếp từ header/query parameter của client.
-2. `Slice` thường có thể biết `hasNext` bằng cách lấy thêm một row, nhưng không trả chính xác `totalCount`. `PageRequest.of(page,size)` tính offset theo `page × size`; **không** tự đổi size thành `size+1` trong `PageRequest` vì sẽ làm sai offset của trang sau.
-3. `InvalidPageParameterException` cần `@RestControllerAdvice` ánh xạ ra HTTP **422** cùng `application/problem+json` và mã `INVALID_PAGINATION`. Query `page=abc` không parse được trước khi chạy method, Spring thường trả 400; kiểm thử nó tách biệt.
-4. Khi `page` cực lớn, `page + 1` hoặc tính offset có thể overflow. Validate phạm vi page/cursor và kiểm tra khả năng DB xử lý trước khi truy vấn. Nếu DB không hỗ trợ trang sâu, trả lỗi theo hợp đồng hoặc cung cấp cursor endpoint.
-5. DTO `String note` phải được serialize thành JSON null khi không có ghi chú; không bật `NON_NULL` cho representation này. `Instant createdAt` phải được serialize UTC với millisecond precision theo hợp đồng, không chỉ dựa vào output mặc định của Jackson.
-6. Nếu client cần truy cập bằng URL tuyệt đối, dựng link từ **public base URL đã tin cậy**, không mù quáng dùng `Host`/`Forwarded` do client Internet tự gửi để tránh host-header injection. Relative URL như ví dụ là một lựa chọn hợp lệ nếu docs nói rõ.
+1. `OrderSummaryReader` must be implemented as a projection query filtering by `tenant_id` obtained from the principal. `TrustedTenantResolver` must check authentication and tenant permissions; never read tenant ID directly from a client-supplied header or query parameter.
+2. `Slice` can typically determine `hasNext` by fetching one extra row without computing an exact `totalCount`. `PageRequest.of(page,size)` calculates offset as `page × size`; **do not** manually pass `size+1` into `PageRequest`, as that skews subsequent page offsets.
+3. `InvalidPageParameterException` requires a `@RestControllerAdvice` mapping it to HTTP **422** with `application/problem+json` and code `INVALID_PAGINATION`. Queries like `page=abc` fail parsing before reaching the method and typically return 400 in Spring; test that separately.
+4. When `page` is huge, `page + 1` or offset multiplication can overflow. Validate page/cursor ranges and check DB capability before querying. If the DB cannot support deep pages, return a contract error or provide a cursor endpoint.
+5. DTO `String note` must serialize as JSON null when there is no note; do not enable `NON_NULL` for this representation. `Instant createdAt` must serialize in UTC with millisecond precision per contract rather than relying purely on Jackson's default output.
+6. If clients require absolute URLs, build links from a **trusted public base URL**, never blindly using client-supplied `Host`/`Forwarded` headers (to prevent host-header injection). Relative URLs as shown are a valid option when clearly documented.
 
-### 8.1. Tách parsing error và validation error bằng Problem Details
+### 8.1. Separating Parsing Errors and Validation Errors with Problem Details
 
-Ví dụ khi `size=101`:
+Example when `size=101`:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -754,39 +754,39 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/invalid-pagination",
-  "title": "Tham số phân trang không hợp lệ",
+  "title": "Invalid pagination parameters",
   "status": 422,
-  "detail": "size phải từ 1 đến 100; page phải lớn hơn hoặc bằng 0.",
+  "detail": "size must be between 1 and 100; page must be greater than or equal to 0.",
   "code": "INVALID_PAGINATION"
 }
 ~~~
 
-Khi `page=abc`, body có thể dùng `400` và `code: INVALID_PARAMETER_TYPE`. RFC 9457 định nghĩa các member chuẩn `type`, `title`, `status`, `detail`, `instance`; `code` là extension của API. Không trả nguyên cursor bí mật, SQL hay stack trace trong `detail`. Với endpoint bị yêu cầu đăng nhập, 401/403 phải được xử lý ở security layer; không bỏ xác thực chỉ để client nhận 422.
+When `page=abc`, the body may use `400` and `code: INVALID_PARAMETER_TYPE`. RFC 9457 defines the standard members `type`, `title`, `status`, `detail`, `instance`; `code` is an API extension. Never return raw secret cursors, SQL, or stack traces in `detail`. On authenticated endpoints, 401/403 must be enforced at the security layer; never skip authentication just so a client gets 422.
 
-## 9. Kiểm thử contract: happy path chưa đủ
+## 9. Contract Testing: Happy Path Is Not Enough
 
-Một client SDK có thể pass test với page 0 và một vài số nhỏ mà vẫn sai khi gặp edge case. Hãy viết **contract tests** từ bảng quy ước thay vì chỉ kiểm tra dữ liệu mẫu.
+A client SDK can pass tests with page 0 and small integers yet fail on edge cases. Write **contract tests** directly from the conventions table rather than only checking sample payloads.
 
-| Nhóm | Ca thử | Bất biến cần kiểm |
+| Group | Test cases | Invariants to verify |
 | --- | --- | --- |
-| Offset | Bỏ page/size; page 0, 1; size 1, 100 | Default và chỉ số chính xác |
-| Validation | page âm, size 0/101, page không phải số, param lặp | HTTP 400/422 + Problem Details theo quy ước |
-| Trang cuối | Không còn phần tử; page quá xa | `data: []`, `hasNext: false`, `links.next: null` |
-| Sort | Nhiều order cùng timestamp; chạy lại query | Thứ tự ổn định với ID tie-breaker |
-| Filter + next | `status=CONFIRMED` và size 2 | Link next giữ status, size và các filter cần thiết |
-| Cursor | Cursor hết hạn, bị sửa, dùng chéo tenant/filter | Từ chối an toàn, không lộ nội dung token |
-| Instant | UTC Z và offset `+07:00` biểu diễn cùng thời điểm | Parser tạo cùng `Instant` |
-| Precision | Millisecond 000/123/999; nanosecond input | Output đúng số chữ số đã công bố, chính sách truncate/round rõ |
-| Date-only | Ngày có thay đổi DST ở một số vùng | Không biến `YYYY-MM-DD` thành ngày khác khi đổi timezone |
-| Integer | 0, 1, giới hạn tối đa, lớn hơn 2^53-1 | Giới hạn hoặc string representation đúng |
-| Money | 19.99 + 1.60; rounding, currency, âm | Decimal/đơn vị nhỏ nhất chính xác |
-| Null | Field thiếu, `null`, `""`, `[]`, 0 | Hành vi đúng cho POST/PUT/PATCH/response |
-| JSON Merge Patch | Không có note, note=null, note="" | Giữ nguyên / xóa / ghi chuỗi rỗng |
-| JSON Patch | `remove`, `replace` null, path thiếu | Đúng semantics RFC 6902 |
-| Security | Filter tenant, field nhạy cảm, cursor giả | Không vượt quyền, không rò metadata |
-| Compatibility | Thêm optional field; đổi enum/default/null | Bắt breaking change với SDK/client cũ |
+| Offset | Omitted page/size; page 0, 1; size 1, 100 | Exact defaults and indices |
+| Validation | Negative page, size 0/101, non-numeric page, repeated param | HTTP 400/422 + Problem Details per convention |
+| Last page | No remaining items; far-out page | `data: []`, `hasNext: false`, `links.next: null` |
+| Sort | Multiple orders with identical timestamps; re-run query | Stable order with ID tie-breaker |
+| Filter + next | `status=CONFIRMED` and size 2 | `next` link preserves status, size, and required filters |
+| Cursor | Expired cursor, tampered cursor, cross-tenant/filter cursor | Safe rejection, no token content leaked |
+| Instant | UTC Z and `+07:00` offset representing same point in time | Parser produces the same `Instant` |
+| Precision | Milliseconds 000/123/999; nanosecond input | Output matches exact published digits, clear truncate/round policy |
+| Date-only | Dates spanning DST transitions in certain regions | Never shifts `YYYY-MM-DD` to another day on timezone conversion |
+| Integer | 0, 1, max limit, greater than 2^53-1 | Bounds or string representation enforced |
+| Money | 19.99 + 1.60; rounding, currency, negative | Exact decimal/minor units |
+| Null | Missing field, `null`, `""`, `[]`, 0 | Proper behavior for POST/PUT/PATCH/response |
+| JSON Merge Patch | Absent note, note=null, note="" | Keep unchanged / clear / store empty string |
+| JSON Patch | `remove`, `replace` null, missing path | Correct RFC 6902 semantics |
+| Security | Tenant filter, sensitive fields, forged cursor | No privilege escalation, no metadata leak |
+| Compatibility | Adding optional field; changing enum/default/null | Catch breaking changes against old SDKs/clients |
 
-### 9.1. JUnit: kiểm chứng thời gian và số
+### 9.1. JUnit: Verifying Time and Numbers
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -817,23 +817,23 @@ class ApiConventionsTest {
         long maxSafe = 9_007_199_254_740_991L;
         long unsafe = maxSafe + 2L;
         assertTrue(unsafe > maxSafe);
-        // Không gửi unsafe dưới dạng JSON number cho JS Number client.
+        // Do not send unsafe as a JSON number to JS Number clients.
         assertEquals("9007199254740993", Long.toString(unsafe));
     }
 }
 ~~~
 
-Test trên kiểm mô hình dữ liệu Java; để bảo đảm **JSON thực sự đúng**, cần thêm Jackson serialization test/HTTP response test. Ví dụ output của `Instant` có thể không luôn có đúng ba chữ số nếu serializer khác được sử dụng.
+These tests check Java data models; to guarantee **the actual JSON is right**, add Jackson serialization/HTTP response tests. For example, `Instant` output may not always have exactly three fractional digits if a different serializer is active.
 
-### 9.2. MockMvc: response và lỗi phân trang
+### 9.2. MockMvc: Pagination Responses and Errors
 
-Đoạn trích dẫn dưới giả định `MockMvc` đã được cấu hình, controller/service được mock để trả dữ liệu phù hợp, và Spring Security Test cấp principal có quyền. Kiểm tra HTTP:
+The excerpts below assume `MockMvc` is configured, the controller/service is mocked to return appropriate data, and Spring Security Test provides an authorized principal. Checking HTTP:
 
 ~~~java
 @Test
 void invalidPageSizeReturnsProblemDetail() throws Exception {
     mockMvc.perform(get("/v1/orders")
-            .with(jwt()) // Cần claim tenant hợp lệ với security adapter.
+            .with(jwt()) // Requires a valid tenant claim matching the security adapter.
             .param("page", "0")
             .param("size", "101"))
         .andExpect(status().is(422))
@@ -845,7 +845,7 @@ void invalidPageSizeReturnsProblemDetail() throws Exception {
 
 @Test
 void pageIsZeroBasedAndEmptyResultHasStableShape() throws Exception {
-    // Mock OrderSummaryReader trả Slice.empty() theo query hợp lệ.
+    // Mock OrderSummaryReader returning Slice.empty() for valid query.
     mockMvc.perform(get("/v1/orders")
             .with(jwt())
             .param("page", "9")
@@ -861,75 +861,75 @@ void pageIsZeroBasedAndEmptyResultHasStableShape() throws Exception {
 }
 ~~~
 
-Import cần có tùy test context: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.*`, `SecurityMockMvcRequestPostProcessors.jwt`, `MediaType` và JUnit `@Test`. Test đầu chỉ pass khi thực sự triển khai `@RestControllerAdvice` cho `InvalidPageParameterException`; snippet service/controller phía trên **không tự ánh xạ exception sang 422**. Nếu Spring Security được bật, thiếu token/claim có thể khiến test nhận 401/403 trước validation; xử lý đúng security test fixture, không tắt bảo mật production.
+Required imports depending on test context: `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.*`, `SecurityMockMvcRequestPostProcessors.jwt`, `MediaType`, and JUnit `@Test`. The first test passes only when `@RestControllerAdvice` is actually implemented for `InvalidPageParameterException`; the service/controller snippet above **does not automatically map the exception to 422**. When Spring Security is active, missing tokens/claims can yield 401/403 before validation; configure proper security test fixtures instead of disabling production security.
 
-### 9.3. Test sự khác biệt giữa missing và null qua HTTP
+### 9.3. Testing the Difference Between Missing and Null Over HTTP
 
-Với PATCH dùng JSON Merge Patch, test nên có cùng resource ban đầu:
+For PATCH using JSON Merge Patch, tests should start from the same initial resource:
 
 ~~~text
-Ban đầu:                 note = "Gọi trước khi giao"
-PATCH {}                 → note vẫn "Gọi trước khi giao"
-PATCH {"note":null}      → note bị xóa/không còn ghi chú
-PATCH {"note":""}        → note thành "" nếu hợp đồng cho phép
-PATCH {"note":123}       → 422, không thay đổi resource
-PATCH {"ownerId":"..."}  → từ chối sửa field không được phép
-PATCH If-Match sai       → 412, không ghi đè thay đổi khác
+Initial:                 note = "Call before delivery"
+PATCH {}                 → note remains "Call before delivery"
+PATCH {"note":null}      → note is cleared / no note
+PATCH {"note":""}        → note becomes "" if contract permits
+PATCH {"note":123}       → 422, resource unchanged
+PATCH {"ownerId":"..."}  → reject modifying disallowed field
+PATCH wrong If-Match     → 412, do not overwrite another change
 ~~~
 
-Kiểm cả **persistence state** lẫn response; test controller response 200 chưa chứng minh dữ liệu có được ghi đúng. Với HTTP 412, kiểm xem server thực sự áp precondition trước khi sửa resource. Với response nullable, test Jackson có thực sự tạo `"note":null` chứ không bỏ trường:
+Verify both **persistence state** and response; testing a 200 controller response alone does not prove data persisted accurately. For HTTP 412, verify the server actually enforced the precondition before mutating the resource. For nullable responses, test that Jackson actually emits `"note":null` instead of dropping the key:
 
 ~~~json
 {"id":"order-102","note":null}
 ~~~
 
-Nếu response body thiếu `note` trong khi schema ghi `required`, contract test phải báo lỗi, dù cả hai hình thức trông giống nhau ở một số client.
+If the response body omits `note` while the schema marks it `required`, contract tests must fail, even if both forms look similar in certain clients.
 
-## 10. Khả năng tương thích và developer experience
+## 10. Compatibility and Developer Experience
 
-Những thay đổi tưởng nhỏ về quy ước là **breaking changes** nếu client đã dựa vào hành vi cũ:
+Seemingly minor convention changes are **breaking changes** if clients already rely on the old behavior:
 
-| Thay đổi | Ảnh hưởng |
+| Change | Impact |
 | --- | --- |
-| Page từ 0-based thành 1-based | Client đi sai trang, trùng/thiếu item |
-| Mặc định size 20 → 100 | Tăng tải, thay UX, thời gian request |
-| Sort thay đổi mà không thông báo | Cursor/bookmark và danh sách có thứ tự khác |
-| `totalCount` biến mất | UI page count/SDK cũ có thể lỗi |
-| Offset chuyển thành cursor | Tham số, metadata, cách điều hướng khác |
-| Timestamp không offset chuyển sang UTC | Client parse chuỗi khác, dữ liệu lịch có thể lệch |
-| Precision milliseconds → nanoseconds | Regex/client SDK/parser có thể bị vỡ |
-| ID number → string | Cần migration kiểu dữ liệu client và codegen |
-| Amount integer → decimal string | Client phải đổi parser, đơn vị và format |
-| `note` từ nullable required → omitted optional | SDK deserialize và ý nghĩa “không có dữ liệu” đổi |
-| JSON Merge Patch `null` xóa field → gán JSON null | Thay đổi thao tác cập nhật dữ liệu |
+| 0-based page changed to 1-based | Clients land on wrong pages, duplicating/skipping items |
+| Default size 20 → 100 | Increases load, alters UX and request latency |
+| Unannounced sort change | Cursors/bookmarks and lists change order |
+| `totalCount` disappears | Page-count UI/old SDKs may fail |
+| Offset switched to cursor | Parameters, metadata, and navigation change |
+| Offsetless timestamp switched to UTC | Clients parse differently; calendar data may shift |
+| Millisecond precision → nanoseconds | Regexes/client SDKs/parsers may break |
+| ID number → string | Requires client type migration and codegen |
+| Integer amount → decimal string | Clients must update parsers, units, and formats |
+| `note` from nullable required → omitted optional | SDK deserialization and "no data" meaning change |
+| JSON Merge Patch `null` clears field → assigns JSON null | Alters data update operation |
 
-Để API dễ dùng, mỗi endpoint nên có: **ví dụ request copy được**, example success và error; bảng parameters với default/min/max; schema bắt buộc/nullability; policy timezone/precision; unit/rounding; mô tả sort/page/cursor; cách retry và idempotency khi cần; authorization; danh sách status code; link đến changelog và chính sách versioning.
+For an easy-to-use API, every endpoint should include: **copyable request examples**, success and error examples; parameter tables with default/min/max; required/nullable schemas; timezone/precision policy; unit/rounding rules; sort/page/cursor descriptions; retry and idempotency guidance when relevant; authorization; status code lists; and links to changelog and versioning policies.
 
-**Cách tổ chức tài liệu hiệu quả:** Một trang “API conventions” làm nguồn tham chiếu, nhưng mỗi endpoint vẫn phải link hoặc tóm tắt quy ước quan trọng ngay tại chỗ. Đừng bắt người tích hợp đọc 15 trang khác để biết `size` tối đa 100. Hãy sinh SDK và docs từ cùng hợp đồng OpenAPI đã review, nhưng kiểm tra output thực tế của server; một spec đẹp không bảo đảm implementation đang làm đúng.
+**Effective documentation organization:** A single "API conventions" page serves as the reference source, yet each endpoint must still link or summarize critical conventions in place. Never force integrators to read 15 separate pages just to learn max `size` is 100. Generate SDKs and docs from the same reviewed OpenAPI contract, while testing actual server output—a pretty spec does not guarantee a compliant implementation.
 
-### Checklist review hợp đồng trước khi phát hành
+### Pre-Release Contract Review Checklist
 
-1. Page bắt đầu từ đâu, size/default/max bao nhiêu, sort có tie-breaker hay không?
-2. Trang cuối trả gì, link next giữ mọi filter chứ, count là chính xác hay ước lượng?
-3. Cursor có opaque, ràng buộc tenant/filter/expiry và an toàn khi bị giả mạo không?
-4. Mỗi trường thời gian là **instant, local date, local time hay duration**? Có offset, zone, precision và ví dụ không?
-5. Số có unit, range và representation ổn định cho JavaScript/Java không? Tiền có currency, scale và rounding?
-6. Schema phân biệt **required / nullable / optional**, và serializer có tạo JSON đúng không?
-7. POST/PUT/PATCH có cùng semantics cho missing/null/empty không, hay đã mô tả khác nhau theo operation?
-8. OpenAPI và Problem Details khớp status, content type, mã lỗi, field path, quyền?
-9. Contract tests có edge cases, regression và test chéo client/platform không?
-10. Bất kỳ thay đổi quy ước nào đã được đánh giá **backward compatibility** và thông báo phù hợp chưa?
+1. Where does `page` start, what are `size`/default/max, and does sorting have a tie-breaker?
+2. What does the final page return, does `next` preserve all filters, and is any count exact or estimated?
+3. Is the cursor opaque, bound to tenant/filters/expiry, and safe against tampering?
+4. Is each time field an **instant, local date, local time, or duration**? Are offsets, zones, precision, and examples stated?
+5. Do numbers specify units, ranges, and representations safe for JavaScript/Java? Does money specify currency, scale, and rounding?
+6. Does the schema distinguish **required / nullable / optional**, and does the serializer output valid JSON?
+7. Do POST/PUT/PATCH share missing/null/empty semantics, or are per-operation differences explicitly documented?
+8. Do OpenAPI and Problem Details match status, content type, error codes, field paths, and permissions?
+9. Do contract tests include edge cases, regressions, and cross-client/platform checks?
+10. Has every convention change been evaluated for **backward compatibility** and communicated properly?
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Sửa hợp đồng phân trang.** Một API trả `GET /v1/orders?page=1&size=20` nhưng không nói page bắt đầu từ 0 hay 1; response chỉ có `items` và `total=120`. Hãy viết lại tài liệu: page base, default/max, sort và tie-breaker, total chính xác hay ước lượng, trang rỗng, link `next`, status lỗi và cách giữ bộ lọc. Thêm 5 test contract.
+**Exercise 1 — Fix a pagination contract.** An API serves `GET /v1/orders?page=1&size=20` without stating whether `page` is 0-based or 1-based; the response only has `items` and `total=120`. Rewrite the documentation: page base, default/max, sort and tie-breaker, exact vs. estimated total, empty page, `next` link, error statuses, and filter preservation. Add 5 contract tests.
 
-**Bài 2 — Chọn offset hay cursor.** Sản phẩm có 10 triệu event theo `createdAt DESC`, ghi mới liên tục. So sánh `OFFSET 500000` và keyset/cursor, đề xuất URI, opaque token và security. Giải thích vì sao cursor vẫn không tự bảo đảm snapshot nhất quán nếu sort key thay đổi.
+**Exercise 2 — Choose offset or cursor.** A product has 10 million events ordered by `createdAt DESC`, with continuous writes. Compare `OFFSET 500000` vs. keyset/cursor, propose the URI, opaque token, and security rules. Explain why a cursor still does not automatically guarantee a consistent snapshot if sort keys mutate.
 
-**Bài 3 — Quy ước thời gian.** Client gửi `2026-11-18T16:15:30.123+07:00`, server lưu instant UTC, API trả `2026-11-18T09:15:30.123Z`. Hãy chứng minh đây là cùng thời điểm, rồi giải thích tại sao `deliveryDate: "2026-11-18"` không nên tự chuyển thành UTC timestamp nếu nghiệp vụ chỉ quan tâm đến ngày lịch. Viết JUnit test cho parsing/serialization precision.
+**Exercise 3 — Time conventions.** A client sends `2026-11-18T16:15:30.123+07:00`, the server stores a UTC instant, and the API returns `2026-11-18T09:15:30.123Z`. Prove they represent the same point in time, then explain why `deliveryDate: "2026-11-18"` must not be auto-converted into a UTC timestamp when the domain only cares about calendar dates. Write a JUnit test for parsing/serialization precision.
 
-**Bài 4 — JSON number và tiền.** API Java trả `{"invoiceId":9007199254740993,"total":19.99}`. Nêu hai rủi ro khi client JavaScript đọc dữ liệu. Đề xuất biểu diễn mới dùng ID string và một trong hai cách money: minor-unit integer hoặc decimal string có currency; ghi giới hạn/rounding và test bằng `BigDecimal`.
+**Exercise 4 — JSON numbers and money.** A Java API returns `{"invoiceId":9007199254740993,"total":19.99}`. Identify two risks when a JavaScript client reads this payload. Propose a new representation using a string ID and one of the two money approaches: minor-unit integer or decimal string with currency; document limits/rounding and test with `BigDecimal`.
 
-**Bài 5 — Null và patch semantics.** Resource khách hàng có `note="A"`. Lập ma trận kết quả cho `PATCH {}`, `PATCH {"note":null}`, `PATCH {"note":""}`, `JSON Patch remove`, `JSON Patch replace null`, `PUT` thiếu note. Nêu điểm nào phụ thuộc hợp đồng ứng dụng, điểm nào được RFC 7396/6902 quy định. Viết test chứng minh DTO `String note` đơn giản không giữ được phân biệt missing và null.
+**Exercise 5 — Null and patch semantics.** A customer resource has `note="A"`. Build a result matrix for `PATCH {}`, `PATCH {"note":null}`, `PATCH {"note":""}`, `JSON Patch remove`, `JSON Patch replace null`, and `PUT` omitting `note`. Identify what depends on the application contract versus what is specified by RFC 7396/6902. Write a test proving a plain `String note` DTO cannot preserve missing vs. null.
 
-**Gợi ý tự kiểm tra:** Bài 1 phải định nghĩa rõ contract, không lấy ví dụ JSON làm quy chuẩn duy nhất. Bài 2: cursor dựa trên sort key ổn định, token bảo vệ và phạm vi tenant/filter; không tự tạo snapshot. Bài 3: hai thời gian có offset khác nhau nhưng là cùng instant; date-only giữ ngữ nghĩa lịch. Bài 4: số nguyên vượt `2^53-1` không an toàn với JS Number, `double` không nên làm arithmetic tiền. Bài 5: Merge Patch thiếu → không đổi, null → xóa member; JSON Patch remove khác replace null; PUT thiếu field cần chính sách full replacement rõ ràng.
+**Self-check hints:** Exercise 1 must define the contract explicitly rather than using a single JSON example as the entire spec. Exercise 2: cursors rely on stable sort keys, protected tokens, and tenant/filter binding; they do not create snapshots on their own. Exercise 3: two times with different offsets denote the same instant; date-only preserves calendar semantics. Exercise 4: integers beyond `2^53-1` are unsafe for JS `Number`, and `double` must not be used for monetary arithmetic. Exercise 5: in Merge Patch, omitted → unchanged, null → remove member; JSON Patch `remove` differs from `replace` null; PUT omitting fields requires a clear full-replacement policy.

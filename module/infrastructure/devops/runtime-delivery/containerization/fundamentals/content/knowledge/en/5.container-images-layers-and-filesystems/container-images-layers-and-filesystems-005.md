@@ -1,55 +1,55 @@
-# Layer chỉ đọc và writable layer riêng của từng container
+# Read-Only Image Layers and Per-Container Writable Layers
 
-Trong chương **Cấu trúc image, layers và filesystem của container**, bài học này giải thích cách filesystem của image được ghép với một lớp ghi riêng khi tạo container. Image thường gồm nhiều layer chỉ đọc có thể dùng chung; mỗi container được tạo từ image có một writable layer riêng để lưu các thay đổi trong vòng đời của nó. Cơ chế này giúp tạo container nhanh, tiết kiệm dung lượng và giữ image gốc bất biến, nhưng cũng ảnh hưởng trực tiếp đến hiệu năng ghi và cách lưu dữ liệu lâu dài.
+In the **Container Image Structure, Layers, and Filesystems** chapter, this lesson explains how an image's filesystem is combined with a separate writable layer when a container is created. An image typically consists of multiple shareable read-only layers; each container created from that image gets its own writable layer to store changes during its lifecycle. This mechanism enables fast container creation, saves disk space, and keeps the underlying image immutable, while directly affecting write performance and how long-lived data should be stored.
 
-Đây là kiến thức nền tảng của module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`: người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành build, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Nắm được ranh giới giữa image layer, writable layer và volume giúp tránh mất dữ liệu khi thay thế container.
+This is foundational knowledge in the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module: learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Grasping the boundary between image layers, writable layers, and volumes helps prevent data loss when replacing containers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt các layer chỉ đọc của image với writable layer của container.
-- Giải thích cách cơ chế copy-on-write tạo thay đổi riêng cho từng container.
-- Mô tả vai trò của OverlayFS và các khái niệm lowerdir, upperdir, workdir, merged view.
-- Nhận biết hành vi copy-up, whiteout và ảnh hưởng của chúng đến dung lượng lưu trữ.
-- Quan sát thay đổi filesystem bằng các lệnh Docker.
-- Lựa chọn writable layer, named volume, bind mount hoặc tmpfs theo vòng đời dữ liệu.
-- Giải thích vì sao writable layer phù hợp với thay đổi tạm thời nhưng không phải nơi lưu dữ liệu ứng dụng lâu dài.
+- Distinguish read-only image layers from a container's writable layer.
+- Explain how copy-on-write isolates changes per container.
+- Describe the role of OverlayFS and the concepts of `lowerdir`, `upperdir`, `workdir`, and merged view.
+- Recognize copy-up and whiteout behaviors and their impact on disk usage.
+- Observe filesystem changes using Docker commands.
+- Choose between a writable layer, named volume, bind mount, or `tmpfs` based on data lifecycle.
+- Explain why a writable layer is suitable for temporary changes rather than long-term application data.
 
-## 1. Image được tạo từ các layer chỉ đọc
+## 1. Images Are Built from Read-Only Layers
 
-Container image là mẫu filesystem cùng metadata cần thiết để khởi chạy ứng dụng. Image thường được biểu diễn thành một chuỗi layer. Mỗi layer chứa một tập thay đổi filesystem so với trạng thái trước đó, chẳng hạn thêm file, thư mục hoặc metadata.
+A container image is a filesystem template paired with the metadata needed to launch an application. Images are typically represented as a stack of layers. Each layer holds a set of filesystem changes relative to the previous state, such as adding files, directories, or metadata.
 
-Ví dụ một image ứng dụng có thể gồm:
+For example, an application image might consist of:
 
 ```text
 Image: orders-api:1.0
 ┌────────────────────────────────────┐
-│ Layer 4: ứng dụng và cấu hình      │  read-only
+│ Layer 4: application & config      │  read-only
 ├────────────────────────────────────┤
-│ Layer 3: thư viện ứng dụng         │  read-only
+│ Layer 3: application libraries     │  read-only
 ├────────────────────────────────────┤
-│ Layer 2: runtime và package        │  read-only
+│ Layer 2: runtime & packages        │  read-only
 ├────────────────────────────────────┤
-│ Layer 1: filesystem nền            │  read-only
+│ Layer 1: base filesystem           │  read-only
 └────────────────────────────────────┘
 ```
 
-Khi build image, các bước build tạo ra filesystem state và metadata. Các layer đã phát hành trong image được runtime xem như nội dung bất biến. Khi tải image, engine hoặc snapshotter lưu các layer theo digest và có thể tái sử dụng layer đã có nếu nội dung trùng khớp.
+When building an image, build steps produce filesystem states and metadata. Layers published in an image are treated by the runtime as immutable content. When pulling an image, the engine or snapshotter stores layers by digest and can reuse existing layers if their contents match.
 
-Nhiều image có thể dùng chung layer nền. Ví dụ hai image được xây từ cùng một base image có thể tham chiếu cùng các layer của base. Nhờ vậy registry và máy host không cần lưu nhiều bản sao của cùng nội dung layer khi cơ chế lưu trữ hỗ trợ chia sẻ.
+Multiple images can share base layers. For instance, two images built from the same base image can reference the same base layers. As a result, registries and host machines do not need to store multiple copies of identical layer contents when the storage mechanism supports sharing.
 
-Các layer image không phải những ổ đĩa vật lý độc lập. Chúng là các thay đổi filesystem được lưu trữ và ghép lại theo thứ tự. Container runtime sử dụng storage driver hoặc snapshotter để trình bày một root filesystem thống nhất cho tiến trình.
+Image layers are not independent physical disks. They are stored filesystem deltas stacked and applied in order. The container runtime uses a storage driver or snapshotter to present a unified root filesystem to the process.
 
-## 2. Khi tạo container, runtime thêm một writable layer
+## 2. When Creating a Container, the Runtime Adds a Writable Layer
 
-Khi tạo container từ image, engine giữ nguyên các layer image chỉ đọc và thêm một writable layer dành riêng cho container đó. Ứng dụng nhìn thấy một cây thư mục hợp nhất, trong đó dữ liệu từ image xuất hiện như filesystem bình thường.
+When creating a container from an image, the engine keeps the read-only image layers intact and adds a dedicated writable layer for that container. The application sees a single merged directory tree in which data from the image appears as a normal filesystem.
 
 ```text
 Container A                         Container B
 ┌─────────────────────────┐         ┌─────────────────────────┐
 │ Writable layer A        │         │ Writable layer B        │
-│ thay đổi riêng của A    │         │ thay đổi riêng của B    │
+│ A's isolated changes    │         │ B's isolated changes    │
 ├─────────────────────────┤         ├─────────────────────────┤
 │ Image layer 4 (RO)      │◄───────►│ Image layer 4 (RO)      │
 ├─────────────────────────┤         ├─────────────────────────┤
@@ -61,127 +61,127 @@ Container A                         Container B
 └─────────────────────────┘         └─────────────────────────┘
 ```
 
-Hai container A và B có thể chia sẻ các layer chỉ đọc của cùng image. Writable layer A và writable layer B độc lập. Nếu container A sửa một file vốn nằm trong image, thay đổi đó được lưu trong lớp ghi của A; container B vẫn nhìn thấy nội dung ban đầu từ image cho đến khi chính B thay đổi file đó.
+Containers A and B can share the read-only layers of the same image. Writable layer A and writable layer B are independent. If container A modifies a file originally located in the image, that change is saved in A's writable layer; container B continues seeing the original content from the image until B itself modifies that file.
 
-Điểm quan trọng là writable layer thuộc về từng container, không thuộc về image và cũng không phải một lớp ghi dùng chung cho mọi container. Tạo container mới từ cùng image sẽ tạo một writable layer mới, ban đầu gần như rỗng.
+Crucially, the writable layer belongs to each individual container, not to the image, and is not a shared writable layer across containers. Creating a new container from the same image creates a new, initially nearly empty writable layer.
 
-## 3. Copy-on-write hoạt động như thế nào?
+## 3. How Does Copy-on-Write Work?
 
-Nhiều storage driver sử dụng cơ chế copy-on-write (CoW). Khi tiến trình chỉ đọc file nằm trong layer chỉ đọc, runtime có thể đọc trực tiếp từ layer đó. Khi tiến trình cần sửa file, storage driver tạo bản sao có thể ghi trong writable layer rồi áp dụng thay đổi trên bản sao. Nội dung của image gốc không bị sửa.
+Many storage drivers use a copy-on-write (CoW) mechanism. When a process only reads a file residing in a read-only layer, the runtime can read directly from that layer. When the process needs to modify the file, the storage driver creates a writable copy in the writable layer and applies changes to the copy. The original image content remains unmodified.
 
-Với OverlayFS, thao tác này thường được gọi là **copy-up**:
+In OverlayFS, this operation is commonly called **copy-up**:
 
-1. Ứng dụng mở một file nằm trong lower layer để đọc. Nội dung được đọc từ lower layer.
-2. Ứng dụng yêu cầu ghi hoặc thay đổi file.
-3. OverlayFS copy file từ lower layer lên upper layer nếu file chưa có ở upper.
-4. Thay đổi được ghi vào bản ở upper layer.
-5. Các lần truy cập sau nhìn thấy phiên bản ở upper layer thông qua merged view.
+1. The application opens a file in a lower layer for reading. Content is read from the lower layer.
+2. The application requests to write or modify the file.
+3. OverlayFS copies the file from the lower layer up to the upper layer if it is not already present in upper.
+4. Changes are written to the copy in the upper layer.
+5. Subsequent accesses see the upper layer version through the merged view.
 
-Ví dụ, image có file `/etc/app.conf` với nội dung mặc định. Container A sửa file này. Runtime tạo bản copy-up trong writable layer A và ghi cấu hình mới. Container B không bị ảnh hưởng vì writable layer của B độc lập.
+For example, an image contains `/etc/app.conf` with default settings. Container A edits this file. The runtime creates a copy-up in A's writable layer and writes the new configuration. Container B is unaffected because B's writable layer is independent.
 
 ```text
-Trước khi sửa
+Before modification
 Merged view: /etc/app.conf ─────► lower layer (RO)
 
-Sau khi container A sửa file
-Merged view của A: /etc/app.conf ─► upper layer A (RW)
-Merged view của B: /etc/app.conf ─► lower layer (RO)
+After container A edits the file
+A's merged view: /etc/app.conf ─► upper layer A (RW)
+B's merged view: /etc/app.conf ─► lower layer (RO)
 ```
 
-Copy-on-write tránh sao chép toàn bộ image khi tạo container. Tuy nhiên, lần ghi đầu tiên vào một file lớn có thể cần copy file lên writable layer, gây thêm I/O và dung lượng. Hiệu năng thực tế phụ thuộc storage driver, kích thước file, kiểu workload và thiết bị lưu trữ.
+Copy-on-write avoids copying the entire image when creating a container. However, the first write to a large file may need to copy the file up to the writable layer, incurring extra I/O and disk usage. Actual performance depends on the storage driver, file size, workload pattern, and underlying storage hardware.
 
-## 4. OverlayFS: lower, upper, work và merged
+## 4. OverlayFS: Lower, Upper, Work, and Merged
 
-OverlayFS là một union filesystem thường được dùng để ghép các thư mục thành một góc nhìn filesystem duy nhất. Trong mô hình container, các thuật ngữ thường gặp là:
+OverlayFS is a union filesystem commonly used to merge directories into a single filesystem view. In container architectures, common terms include:
 
-- **lowerdir:** một hoặc nhiều thư mục chứa các layer chỉ đọc của image.
-- **upperdir:** thư mục chứa thay đổi có thể ghi của container.
-- **workdir:** thư mục làm việc nội bộ OverlayFS dùng trong quá trình thao tác filesystem; cần nằm trên cùng filesystem với upperdir theo yêu cầu OverlayFS.
-- **merged:** điểm mount cung cấp góc nhìn filesystem đã hợp nhất cho container.
+- **lowerdir:** one or more directories containing the read-only image layers.
+- **upperdir:** directory holding the container's writable changes.
+- **workdir:** internal working directory used by OverlayFS during filesystem operations; must reside on the same filesystem as `upperdir` per OverlayFS requirements.
+- **merged:** mount point providing the unified filesystem view to the container.
 
 ```mermaid
 flowchart TD
-    A[Lower layers: image RO] --> M[Merged filesystem view]
+    A[Lower layers: RO image] --> M[Merged filesystem view]
     B[Upper layer: container RW] --> M
-    W[Work directory: OverlayFS metadata] -. phuc vu thao tac .-> B
+    W[Work directory: OverlayFS metadata] -. supports operations .-> B
     M --> P[Container process reads and writes]
 ```
 
-Khi đường dẫn tồn tại ở upperdir, phiên bản đó thường được ưu tiên trong merged view. Nếu không có ở upperdir, OverlayFS tìm trong các lowerdir theo thứ tự. Runtime có thể xếp nhiều lower layer theo thứ tự để tái tạo filesystem image.
+When a path exists in `upperdir`, that version typically takes precedence in the merged view. If absent from `upperdir`, OverlayFS searches the `lowerdir` layers in order. The runtime can stack multiple lower layers sequentially to reconstruct the image filesystem.
 
-Chi tiết triển khai của Docker phụ thuộc storage driver và phiên bản. Trên Linux, `overlay2` là một storage driver OverlayFS được dùng rộng rãi trong các cài đặt Docker cũ và hiện hành tùy cấu hình. Những phiên bản hoặc nền tảng khác có thể dùng snapshotter hay storage backend khác. Không nên giả định mọi engine đều có cấu trúc thư mục vật lý giống nhau.
+Docker's implementation details depend on the storage driver and version. On Linux, `overlay2` is an OverlayFS storage driver widely used in both older and current Docker installations depending on configuration. Other versions or platforms may use snapshotters or different storage backends. Never assume all engines share identical physical directory layouts.
 
-## 5. Xóa file trong layer chỉ đọc: whiteout
+## 5. Deleting Files in Read-Only Layers: Whiteouts
 
-Giả sử image có file `/etc/legacy.conf`, nhưng ứng dụng trong container muốn xóa file đó. Layer chỉ đọc không thể bị sửa trực tiếp. Storage driver cần biểu diễn việc xóa trong upper layer.
+Suppose an image contains `/etc/legacy.conf`, and the application inside the container wants to delete it. Read-only layers cannot be modified directly. The storage driver must represent the deletion in the upper layer.
 
-OverlayFS sử dụng **whiteout** để che file ở lower layer. Whiteout là một marker đặc biệt cho biết đường dẫn tương ứng không nên xuất hiện trong merged view. Nó không xóa byte của file gốc khỏi layer image.
+OverlayFS uses a **whiteout** to hide files in lower layers. A whiteout is a special marker indicating that the corresponding path should not appear in the merged view. It does not erase bytes of the original file from the image layer.
 
 ```text
 Lower layer (RO)                 Upper layer (RW)
 /etc/legacy.conf                 whiteout: /etc/legacy.conf
 
 Merged view
-/etc/legacy.conf                 không xuất hiện
+/etc/legacy.conf                 does not appear
 ```
 
-Nếu thư mục hoặc cây thư mục bị xóa, storage driver có thể dùng marker whiteout hoặc opaque directory để che nội dung lower tương ứng. Cách biểu diễn cụ thể phụ thuộc filesystem và định dạng layer.
+If a directory or directory tree is deleted, the storage driver can use whiteout markers or an opaque directory to hide the corresponding lower contents. Exact representations depend on the filesystem and layer format.
 
-Điều này giải thích vì sao xóa file trong container không làm image nhỏ đi. Dữ liệu vẫn còn trong layer chỉ đọc; writable layer chỉ lưu thông tin che khuất hoặc thay đổi cần thiết. Muốn loại bỏ dữ liệu khỏi image, cần sửa quy trình build và tạo image mới không chứa file đó trong các layer được phát hành.
+This explains why deleting files inside a container does not shrink the image. The data remains in the read-only layers; the writable layer only stores the masking marker or required changes. To remove data permanently from an image, update the build process and produce a new image without that file in its published layers.
 
-## 6. Writable layer riêng bảo đảm thay đổi không lan sang container khác
+## 6. Separate Writable Layers Isolate Changes Across Containers
 
-Giả sử cùng một image `nginx:alpine` được dùng để tạo hai container. Container A ghi file `/tmp/marker`, còn container B không thực hiện thay đổi. Do mỗi container có writable layer riêng, file do A tạo không tự xuất hiện trong B.
+Suppose the same `nginx:alpine` image is used to create two containers. Container A writes `/tmp/marker`, while container B makes no changes. Because each container has its own writable layer, the file created by A does not automatically appear in B.
 
-Ví dụ:
+Example:
 
 ```bash
-# Tạo container A và ghi file vào writable layer A
+# Create container A and write a file to A's writable layer
 docker run -d --name layer-a nginx:alpine \
   sh -c 'echo from-a > /tmp/marker; nginx -g "daemon off;"'
 
-# Tạo container B từ cùng image
+# Create container B from the same image
 docker run -d --name layer-b nginx:alpine \
   sh -c 'nginx -g "daemon off;"'
 
-# File chỉ tồn tại trong writable layer A
+# The file exists only in A's writable layer
 docker exec layer-a cat /tmp/marker
 docker exec layer-b cat /tmp/marker
 ```
 
-Trong ví dụ, lệnh đọc file ở B sẽ báo không tìm thấy file. Image nền được chia sẻ, nhưng thay đổi filesystem được lưu riêng theo container.
+In this example, reading the file in B reports that the file does not exist. The base image is shared, while filesystem changes are stored separately per container.
 
-Có thể quan sát các thay đổi filesystem mà Docker ghi nhận trong writable layer:
+You can observe the filesystem changes tracked by Docker in the writable layer:
 
 ```bash
 docker diff layer-a
 docker diff layer-b
 ```
 
-`docker diff` thường hiển thị trạng thái thêm (A), thay đổi (C) hoặc xóa (D) đối với filesystem của container. Nội dung trong volume hoặc bind mount không được xem như thay đổi của writable layer theo cách tương tự.
+`docker diff` typically displays added (`A`), changed (`C`), or deleted (`D`) states relative to the container's filesystem. Contents inside volumes or bind mounts are not tracked as writable-layer changes in the same way.
 
-Khi kết thúc container:
+When terminating a container:
 
-- `docker stop` chỉ dừng tiến trình; writable layer vẫn được giữ cùng container đã dừng.
-- `docker start` khởi động lại chính container đó và giữ các thay đổi trong writable layer.
-- `docker rm` xóa container và writable layer của nó; dữ liệu chỉ nằm trong lớp này sẽ mất.
-- Tạo container mới từ cùng image sẽ có writable layer mới, không tự kế thừa các thay đổi của container cũ.
+- `docker stop` only stops the process; the writable layer is preserved with the stopped container.
+- `docker start` restarts that same container and keeps changes in its writable layer.
+- `docker rm` deletes the container and its writable layer; data residing only in this layer is lost.
+- Creating a new container from the same image creates a fresh writable layer and does not inherit changes from the old container.
 
-Đây là lý do không nên lưu dữ liệu nghiệp vụ cần tồn tại lâu dài chỉ trong writable layer.
+This is why long-lived business data must not be stored solely inside the writable layer.
 
-## 7. Writable layer và volume/bind mount khác nhau thế nào?
+## 7. How Do Writable Layers Differ from Volumes and Bind Mounts?
 
-Writable layer phù hợp với thay đổi tạm thời gắn với vòng đời container. Với dữ liệu cần tồn tại qua lần xóa và tạo lại container, nên dùng volume hoặc bind mount.
+Writable layers fit temporary changes tied to a container's lifecycle. For data that must survive container deletion and recreation, use volumes or bind mounts.
 
-| Cách lưu trữ | Vị trí dữ liệu | Vòng đời điển hình | Trường hợp phù hợp |
+| Storage method | Data location | Typical lifecycle | Best suited for |
 |---|---|---|---|
-| Image layer | Trong image, chỉ đọc khi chạy | Tồn tại theo image | Binary, thư viện, file mặc định |
-| Writable layer | Lớp ghi riêng của container | Tồn tại khi container còn được giữ; mất khi xóa container | File tạm, cache nhỏ, thay đổi runtime không cần giữ |
-| Named volume | Storage do engine quản lý | Độc lập vòng đời container | Database, upload, dữ liệu ứng dụng cần giữ |
-| Bind mount | Đường dẫn trên host | Theo vòng đời dữ liệu trên host | Mã nguồn khi phát triển, thư mục host được chia sẻ có chủ đích |
-| tmpfs mount | Bộ nhớ của host/kernel | Thường mất khi container dừng hoặc bị xóa | File tạm nhạy cảm hoặc dữ liệu tạm cần tránh ghi xuống đĩa |
+| Image layer | Inside the image, read-only at runtime | Exists with the image | Binaries, libraries, default files |
+| Writable layer | Container-specific writable layer | Exists while container is kept; lost when container is removed | Temp files, small caches, runtime changes not needing retention |
+| Named volume | Engine-managed storage | Independent of container lifecycle | Databases, uploads, persistent application data |
+| Bind mount | Path on the host | Follows host data lifecycle | Source code during development, intentionally shared host directories |
+| `tmpfs` mount | Host/kernel memory | Usually lost when container stops or is removed | Sensitive temp files or ephemeral data avoiding disk writes |
 
-Ví dụ dùng named volume cho dữ liệu PostgreSQL:
+Example using a named volume for PostgreSQL data:
 
 ```bash
 docker volume create pg-data
@@ -192,9 +192,9 @@ docker run -d --name db \
   postgres:16
 ```
 
-Dữ liệu database được ghi vào volume `pg-data`, tách khỏi writable layer của container. Nếu container `db` bị xóa rồi tạo lại với cùng volume, dữ liệu trong volume vẫn có thể được gắn lại, miễn là volume không bị xóa và storage còn nguyên.
+Database data is written to the `pg-data` volume, separate from the container's writable layer. If container `db` is removed and recreated with the same volume, the data in the volume can be reattached, provided the volume was not deleted and its storage remains intact.
 
-Ví dụ bind mount thư mục phát triển:
+Example bind-mounting a development directory:
 
 ```bash
 docker run --rm -it \
@@ -203,57 +203,57 @@ docker run --rm -it \
   node:22-alpine sh
 ```
 
-Bind mount chia sẻ một đường dẫn trên host với container. Quyền truy cập và nội dung phụ thuộc filesystem host. Khi daemon chạy từ xa, đường dẫn nguồn thường được diễn giải trên host của daemon; cần xác minh endpoint và đường dẫn trước khi dùng.
+A bind mount shares a host path with the container. Permissions and contents depend on the host filesystem. When the daemon runs remotely, the source path is typically resolved on the daemon host; verify your endpoint and path before running.
 
-## 8. Writable layer có chi phí hiệu năng và dung lượng
+## 8. Writable Layers Carry Performance and Space Costs
 
-Copy-on-write tiết kiệm thao tác tạo container vì không phải sao chép toàn bộ image, nhưng lớp ghi có một số đặc điểm cần hiểu:
+Copy-on-write saves work at container creation because the whole image does not need copying, but the writable layer introduces characteristics you should understand:
 
-- **Copy-up:** lần ghi đầu tiên vào file ở lower layer có thể cần sao chép file lên upper layer. Với file lớn, chi phí I/O có thể đáng kể.
-- **Nhiều file nhỏ:** tạo hoặc thay đổi rất nhiều file có thể làm tăng metadata và số thao tác filesystem.
-- **Dung lượng tăng dần:** log, cache, file tạm và dữ liệu ứng dụng có thể khiến writable layer lớn theo thời gian.
-- **Khó quản lý dữ liệu:** writable layer gắn với container cụ thể, nên thay container có thể làm mất dữ liệu nếu không chuyển sang volume.
-- **Khả năng backup:** dữ liệu trong writable layer không có vòng đời và quy trình backup độc lập như volume được quản lý riêng.
+- **Copy-up:** the first write to a lower-layer file may need to copy the file up to the upper layer. For large files, I/O overhead can be significant.
+- **Many small files:** creating or modifying large numbers of files can increase metadata overhead and filesystem operations.
+- **Gradual growth:** logs, caches, temporary files, and application data can cause the writable layer to grow over time.
+- **Data management difficulty:** the writable layer is tied to a specific container, so replacing the container risks losing data unless moved to a volume.
+- **Backup capability:** data in the writable layer lacks an independent lifecycle and backup workflow like dedicated managed volumes.
 
-Với database, message broker hoặc workload ghi nhiều, nên đặt thư mục dữ liệu trên volume hoặc storage chuyên dụng. Không nên coi việc dùng writable layer là cách thay thế thiết kế persistent storage.
+For databases, message brokers, or write-heavy workloads, place data directories on volumes or dedicated storage. Do not treat the writable layer as a substitute for persistent storage design.
 
-## 9. Quan sát kích thước và trạng thái writable layer
+## 9. Observing Writable Layer Size and State
 
-Docker cung cấp một số lệnh giúp kiểm tra thay đổi và dung lượng container:
+Docker provides commands to inspect container changes and disk usage:
 
 ```bash
-# Hiển thị container cùng thông tin kích thước
+# Show containers with size information
 docker ps -s
 
-# Xem chi tiết dung lượng writable layer và root filesystem
+# View detailed writable layer and root filesystem sizes
 docker inspect --size \
   --format '{{.Name}} writable={{.SizeRw}} rootfs={{.SizeRootFs}}' \
   layer-a
 
-# Xem thay đổi filesystem
+# View filesystem changes
 docker diff layer-a
 
-# Tổng quan dung lượng image, container, volume và cache build
+# Overview of image, container, volume, and build cache disk usage
 docker system df -v
 ```
 
-`SizeRw` biểu thị dung lượng thay đổi ở writable layer theo cách Docker báo cáo; `SizeRootFs` là kích thước root filesystem của container theo cách tính của engine. Kết quả có thể thay đổi theo storage driver, snapshotter và phiên bản. Dung lượng dùng chung giữa các image layer cũng khiến tổng kích thước không đơn giản bằng phép cộng mọi giá trị hiển thị.
+`SizeRw` represents the size of changes in the writable layer as reported by Docker; `SizeRootFs` is the container's root filesystem size as calculated by the engine. Results can vary across storage drivers, snapshotters, and versions. Shared capacity across image layers also means total disk consumption is not simply the sum of all displayed numbers.
 
-Không nên xóa thủ công thư mục storage driver để giảm dung lượng. Hãy dùng lệnh quản lý Docker, xác định container/image/volume nào đang chiếm chỗ và xóa tài nguyên theo vòng đời đã được xác nhận.
+Never manually delete storage driver directories to reclaim space. Use Docker management commands, identify which containers, images, or volumes consume space, and remove resources according to a confirmed lifecycle policy.
 
-## 10. Tạo image mới từ thay đổi: vì sao nên sửa Dockerfile?
+## 10. Creating a New Image from Changes: Why Edit the Dockerfile Instead?
 
-Một container có thể được commit thành image mới bằng `docker commit`, tạo một image layer chứa các thay đổi trong writable layer. Tuy nhiên, đây thường không phải cách tốt để quản lý image ứng dụng trong quy trình phát triển lâu dài.
+A container can be committed into a new image using `docker commit`, creating an image layer containing changes from the writable layer. However, this is rarely a good practice for managing application images in long-term development workflows.
 
-Ví dụ:
+Example:
 
 ```bash
 docker commit layer-a debug-image:manual
 ```
 
-Lệnh này tạo image từ trạng thái container theo cơ chế commit của Docker. Dữ liệu trong volume không được đóng gói theo cách này. Việc commit cũng không thay thế quy trình build có thể tái lập, review và kiểm tra.
+This command creates an image from the container's state using Docker's commit mechanism. Data in volumes is not packaged this way. Committing also does not replace a reproducible, reviewable, and testable build workflow.
 
-Trong quy trình chuẩn, nên sửa Dockerfile/Containerfile rồi build lại image:
+In standard workflows, update the Dockerfile/Containerfile and rebuild the image:
 
 ```dockerfile
 FROM nginx:alpine
@@ -261,59 +261,59 @@ COPY ./site/ /usr/share/nginx/html/
 COPY ./nginx.conf /etc/nginx/conf.d/default.conf
 ```
 
-Sau đó build và gắn tag rõ ràng:
+Then build and tag explicitly:
 
 ```bash
 docker build -t registry.example.com/web/site:1.2.0 .
 ```
 
-Dockerfile giúp mô tả các thay đổi một cách có thể review, tự động hóa và tái tạo. Các layer image được tạo trong build sẽ là nội dung chỉ đọc khi container chạy. Thay đổi runtime không chủ đích trong writable layer không tự động trở thành một phần của image gốc.
+Dockerfiles describe changes in a reviewable, automated, and reproducible way. Image layers produced during a build are read-only when containers run. Unintended runtime changes in a writable layer never silently become part of the base image.
 
-## 11. Lưu ý khi dùng storage driver khác nhau
+## 11. Considerations Across Different Storage Drivers
 
-Mô hình image layer chỉ đọc và writable layer riêng là khái niệm chung, nhưng cách triển khai lưu trữ phụ thuộc engine và storage backend:
+The model of read-only image layers plus a per-container writable layer is a universal concept, though storage implementation varies by engine and backend:
 
-- Docker trên Linux có thể dùng OverlayFS/overlay2 hoặc storage backend phù hợp với cấu hình.
-- Podman có thể dùng OverlayFS thông qua containers/storage và các cấu hình storage khác.
-- containerd sử dụng snapshotter; OverlayFS là một lựa chọn phổ biến, nhưng cũng có snapshotter khác.
-- Một số nền tảng có filesystem hoặc storage driver riêng, không biểu diễn bằng chính xác các thư mục `lowerdir`/`upperdir` như OverlayFS.
+- Docker on Linux may use OverlayFS/`overlay2` or another configured storage backend.
+- Podman may use OverlayFS via `containers/storage` and other storage configurations.
+- containerd uses snapshotters; OverlayFS is a common choice, though other snapshotters exist.
+- Some platforms have custom filesystems or storage drivers that do not map directly to `lowerdir`/`upperdir` directories like OverlayFS.
 
-Vì vậy, nên học các khái niệm layer, snapshot, writable diff và copy-on-write trước khi tìm hiểu đường dẫn nội bộ của một driver. Đường dẫn storage nội bộ có thể thay đổi theo phiên bản và cấu hình; ứng dụng không nên phụ thuộc vào chúng.
+Therefore, learn the concepts of layers, snapshots, writable diffs, and copy-on-write before studying internal directory paths of a specific driver. Internal storage paths can change across versions and configurations; applications should never depend on them.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-### Sửa file trong container làm thay đổi image gốc
+### Editing a file inside a container modifies the original image
 
-Image layer là chỉ đọc. Thay đổi khi container chạy được lưu trong writable layer riêng. Image gốc không bị sửa.
+Image layers are read-only. Changes during container execution are stored in a dedicated writable layer. The original image is untouched.
 
-### Các container từ cùng image chia sẻ một writable layer
+### Containers from the same image share a writable layer
 
-Chúng có thể chia sẻ các layer chỉ đọc, nhưng mỗi container có writable layer riêng. Thay đổi của container này không tự xuất hiện trong container khác.
+They can share read-only layers, but each container has its own writable layer. Changes in one container do not appear automatically in another.
 
-### Xóa container chỉ xóa tiến trình, mọi dữ liệu đều còn
+### Removing a container only deletes the process; all data stays
 
-Xóa container thường loại bỏ writable layer. Dữ liệu chỉ nằm trong lớp này sẽ mất; named volume và bind mount có vòng đời riêng.
+Removing a container typically removes its writable layer. Data existing only in this layer is lost; named volumes and bind mounts have independent lifecycles.
 
-### Volume là một layer khác của image
+### A volume is another layer of the image
 
-Volume là cơ chế lưu trữ được gắn vào container và có vòng đời độc lập. Nó không phải layer chỉ đọc của image hay writable layer mặc định.
+A volume is a storage mechanism mounted into the container with an independent lifecycle. It is neither a read-only image layer nor the default writable layer.
 
-### Xóa file trong container sẽ xóa file khỏi image
+### Deleting a file inside a container removes it from the image
 
-Storage driver dùng whiteout hoặc marker tương đương để che file trong merged view. Nội dung file vẫn có thể còn trong layer chỉ đọc của image.
+Storage drivers use whiteouts or equivalent markers to hide the file in the merged view. The file's contents can still reside in the image's read-only layers.
 
-### Writable layer luôn nhanh như volume
+### Writable layers are always as fast as volumes
 
-Copy-on-write và copy-up có thể làm tăng chi phí ghi. Với workload ghi nhiều hoặc dữ liệu cần lưu lâu dài, volume hoặc storage chuyên dụng thường phù hợp hơn.
+Copy-on-write and copy-up can increase write overhead. For write-heavy workloads or data needing long-term persistence, volumes or dedicated storage are generally better suited.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao hai container được tạo từ cùng một image có thể nhìn thấy nội dung khác nhau ở `/etc/app.conf`?
-2. Copy-on-write và copy-up giải quyết vấn đề gì khi container sửa file ở image layer?
-3. OverlayFS sử dụng lowerdir, upperdir, workdir và merged view như thế nào?
-4. Whiteout biểu diễn thao tác xóa file trong lower layer ra sao?
-5. Điều gì xảy ra với writable layer khi container được stop, start và remove?
-6. Khi nào nên dùng named volume hoặc bind mount thay cho writable layer?
-7. Vì sao `docker commit` không thay thế Dockerfile và quy trình build image có thể tái lập?
+1. Why can two containers created from the same image see different contents in `/etc/app.conf`?
+2. What problem do copy-on-write and copy-up solve when a container modifies a file in an image layer?
+3. How does OverlayFS use `lowerdir`, `upperdir`, `workdir`, and the merged view?
+4. How do whiteouts represent file deletion in lower layers?
+5. What happens to the writable layer when a container is stopped, started, and removed?
+6. When should you use a named volume or bind mount instead of the writable layer?
+7. Why does `docker commit` not replace a Dockerfile and reproducible image build pipeline?
 
-Khi phân biệt được layer chỉ đọc, writable layer riêng và volume, người học có thể dự đoán nơi dữ liệu được ghi, hiểu chi phí copy-on-write và chọn cách lưu trữ đúng với vòng đời của ứng dụng container.
+By distinguishing read-only layers, isolated writable layers, and volumes, learners can predict where data is written, understand copy-on-write costs, and choose the right storage option for a containerized application's lifecycle.

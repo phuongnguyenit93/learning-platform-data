@@ -1,16 +1,16 @@
-# Chọn collection bất biến tại ranh giới công đoạn
+# Choosing Immutable Collections at Stage Boundaries
 
-Trong pipeline DATA_PROCESSING, một `List<Order>` có thể đi qua nhiều công đoạn: đọc dữ liệu → chuẩn hóa → lọc → biến đổi → làm giàu bằng bảng tham chiếu → nhóm/tổng hợp → ghi kết quả. Khi một công đoạn chuyển collection cho công đoạn tiếp theo, câu hỏi không chỉ là **dùng `ArrayList` hay `HashMap`**, mà là: **bên nhận có được sửa dữ liệu của bên gửi không, bên gửi còn được thay đổi dữ liệu sau khi bàn giao không, và lúc retry/checkpoint có thể tái lập đúng cùng một snapshot không?**
+In a DATA_PROCESSING pipeline, a `List<Order>` may flow across multiple stages: reading data → normalizing → filtering → transforming → enriching with reference tables → grouping/aggregating → writing results. When one stage hands a collection to the next, the question is not merely **whether to use `ArrayList` or `HashMap`**, but: **may the receiver mutate the sender's data, may the sender keep mutating data after handoff, and on retry/checkpoint can the exact same snapshot be reproduced?**
 
-Ví dụ, bộ lọc giữ một `List` được bọc bằng `Collections.unmodifiableList` nhưng công đoạn đọc vẫn tiếp tục `add` vào `ArrayList` gốc. Từ góc nhìn người nhận, danh sách tưởng “bất biến” bỗng có thêm phần tử. Hoặc một `Map<String,List<Payment>>` được `Map.copyOf`, nhưng các `ArrayList` nằm bên trong vẫn sửa được; thống kê của batch có thể thay đổi sau khi đã được xác nhận. Khi chạy song song, đây không chỉ là chuyện thiết kế API: nó có thể tạo **race, sai số liệu, tái hiện không được lỗi và checkpoint lệch trạng thái**.
+For instance, a filter holds a `List` wrapped with `Collections.unmodifiableList`, yet the reader stage continues calling `add` on the original `ArrayList`. From the receiver's viewpoint, the supposedly “immutable” list suddenly gains elements. Or a `Map<String,List<Payment>>` is passed through `Map.copyOf`, while the inner `ArrayList`s remain mutable; batch statistics can shift after already being verified. Under parallel execution, this is not merely an API design concern: it causes **races, corrupted metrics, irreproducible bugs, and skewed checkpoint state**.
 
-Bài trong chương **Collections trong Java** giải thích cách **chọn collection bất biến tại ranh giới công đoạn** bằng Java 17, Java Collections và Stream API. Người học phân biệt **view chỉ đọc**, **bản chụp bất biến** và **bất biến sâu**, nhận diện nơi vẫn được phép dùng collection mutable nội bộ, xây API chuyển giao rõ ràng và áp dụng vào batch, streaming, processing state, window/join và xử lý phân tán.
+This lesson in the **Collections in Java** chapter explains how to **choose immutable collections at stage boundaries** using Java 17, Java Collections, and the Stream API. Learners distinguish **read-only views**, **immutable snapshots**, and **deep immutability**, recognize where internal mutable collections remain appropriate, design clear handoff APIs, and apply these principles to batch, streaming, processing state, windows/joins, and distributed execution.
 
-> **Nguyên tắc:** bên trong một công đoạn, dùng collection mutable có kiểm soát khi nó phục vụ thuật toán. **Trước khi chuyển giao quyền sở hữu** cho công đoạn khác, hãy tạo một snapshot bất biến đúng mức: cố định cấu trúc collection, cố định các phần tử có trạng thái nghiệp vụ, gắn version/provenance và quy định cách tạo phiên bản kế tiếp. “Không có setter cho list” chưa đủ để khẳng định snapshot không đổi.
+> **Principle:** inside a stage, use mutable collections in a controlled manner when they serve the algorithm. **Before transferring ownership** to another stage, build an immutable snapshot at the right depth: lock down the collection structure, lock down elements holding business state, attach versions/provenance, and define how subsequent versions are created. “No setter on the list” is insufficient to claim a snapshot never changes.
 
-## 1. Ranh giới công đoạn là gì?
+## 1. What Is a Stage Boundary?
 
-Một ranh giới xuất hiện khi dữ liệu thay đổi **chủ sở hữu hoặc vòng đời**:
+A boundary occurs whenever data changes **owner or lifecycle**:
 
 ```text
 SOURCE/DECODER (mutable buffers)
@@ -36,30 +36,30 @@ GROUP / WINDOW (mutable private accumulator)
 SINK / CHECKPOINT (versioned, idempotent publication)
 ```
 
-Những ranh giới đáng lưu ý:
+Key boundaries worth noting:
 
-- **Giữa hai hàm trong cùng thread:** vẫn nên dùng immutable input khi cần hợp đồng API rõ, nhưng không nhất thiết phải sao chép mọi cấu trúc trung gian.
-- **Giữa producer và consumer trên executor/queue:** cần snapshot không bị sửa sau `submit`, đồng thời có cơ chế *safe publication* giữa các thread.
-- **Giữa batch và lưu staging/checkpoint:** cần bản được đóng băng theo snapshot/version, có thể serialize và kiểm checksum.
-- **Giữa keyed state và output changelog:** mutable accumulator nội bộ có thể tiếp tục chạy, nhưng kết quả v1 đã phát phải giữ nguyên khi state phát triển thành v2.
-- **Giữa các worker phân tán:** serialize/deserialization và quyền sở hữu state quyết định tính nhất quán; `List.copyOf` trong JVM không tạo checkpoint bền hoặc atomic network delivery.
+- **Between two methods on the same thread:** immutable inputs still clarify API contracts, though not every intermediate structure requires copying.
+- **Between producer and consumer across an executor/queue:** requires a snapshot unmodifiable after `submit`, paired with *safe publication* between threads.
+- **Between batch processing and staging/checkpoint storage:** requires a versioned frozen snapshot that can be serialized and checksummed.
+- **Between keyed state and output changelogs:** internal mutable accumulators can keep evolving, yet an already-emitted v1 result must stay intact while state advances to v2.
+- **Between distributed workers:** serialization/deserialization and state ownership govern consistency; in-JVM `List.copyOf` does not create durable checkpoints or atomic network delivery.
 
-Một API tốt nói được **ai tạo, ai sở hữu, ai được cập nhật, thời điểm dữ liệu được đóng băng và phiên bản nào được sử dụng**.
+A well-designed API states **who creates, who owns, who may update, when data is frozen, and which version is active**.
 
-## 2. “Bất biến” có nhiều mức khác nhau
+## 2. “Immutable” Has Multiple Levels
 
-| Mức | Ví dụ | Cấu trúc collection đổi được? | Phần tử bên trong đổi được? |
+| Level | Example | Collection Structure Mutable? | Inner Elements Mutable? |
 |---|---|---|---|
-| **Mutable collection** | `ArrayList<Order>`, `HashMap<Key,State>` | Có | Tùy kiểu phần tử |
-| **Unmodifiable view** | `Collections.unmodifiableList(list)` | Không **qua view** | Có thể đổi **qua list gốc** hoặc object phần tử |
-| **Unmodifiable snapshot nông** | `List.copyOf(list)` | Không | Có nếu phần tử mutable |
-| **Immutable elements + snapshot** | `List.copyOf(listOfImmutableRecords)` | Không | Không, nếu mọi record và trường lồng đều bất biến |
-| **Deep immutable snapshot** | Copy cấu trúc và mọi mutable child cần thiết | Không | Không qua bất kỳ alias còn truy cập được |
-| **Persisted snapshot** | Artifact immutable + manifest/commit marker | Theo hợp đồng lưu trữ | Đòi serialization/version/commit và reader pin đúng bản |
+| **Mutable collection** | `ArrayList<Order>`, `HashMap<Key,State>` | Yes | Depends on element type |
+| **Unmodifiable view** | `Collections.unmodifiableList(list)` | Not **via view** | Can mutate **via backing list** or element objects |
+| **Shallow unmodifiable snapshot** | `List.copyOf(list)` | No | Yes if elements are mutable |
+| **Immutable elements + snapshot** | `List.copyOf(listOfImmutableRecords)` | No | No, if all records and nested fields are immutable |
+| **Deep immutable snapshot** | Copy structure and all needed mutable children | No | Not via any reachable alias |
+| **Persisted snapshot** | Immutable artifact + manifest/commit marker | Per storage contract | Requires serialization/versioning/commit and pinned readers |
 
-**Unmodifiable** chỉ nói API collection không cho phép một số thao tác sửa. **Immutable snapshot** còn đòi **giá trị quan sát được** không đổi trong vòng đời snapshot; nếu element mutable hoặc backing storage vẫn bị sửa, điều này không đạt.
+**Unmodifiable** states only that the collection API forbids certain mutation methods. **Immutable snapshot** further requires **observable values** not to change throughout the snapshot's lifetime; if elements are mutable or backing storage shifts, that fails.
 
-### Phản ví dụ: view không phải ảnh chụp
+### Counterexample: A View Is Not a Snapshot
 
 ```java
 import java.util.ArrayList;
@@ -69,19 +69,19 @@ import java.util.List;
 List<String> source = new ArrayList<>(List.of("A", "B"));
 List<String> view = Collections.unmodifiableList(source);
 
-source.add("C");           // Vẫn được phép: source là mutable.
-System.out.println(view);  // [A, B, C] -> view thay đổi theo source.
+source.add("C");           // Still allowed: source is mutable.
+System.out.println(view);  // [A, B, C] -> view shifts with source.
 
 try {
     view.add("D");
 } catch (UnsupportedOperationException expected) {
-    // View ngăn sửa QUA view, không ngăn nguồn gốc bị sửa.
+    // View blocks writes THROUGH the view, not to the original source.
 }
 ```
 
-Nếu bàn giao `view` qua queue tới thread khác trong khi thread nguồn tiếp tục sửa `source`, thiếu đồng bộ có thể dẫn đến **race hoặc hành vi quan sát không ổn định**; wrapper không làm `ArrayList` bên dưới trở thành thread-safe.
+If `view` is handed over a queue to another thread while the source thread keeps mutating `source`, missing synchronization causes **races or unstable observations**; the wrapper does not make the underlying `ArrayList` thread-safe.
 
-### Chụp cấu trúc bằng `List.copyOf`
+### Snapshotting Structure with `List.copyOf`
 
 ```java
 import java.util.ArrayList;
@@ -99,32 +99,32 @@ try {
     snapshot.add("D");
     throw new AssertionError("Mutation should fail");
 } catch (UnsupportedOperationException expected) {
-    // Không thể thêm phần tử qua snapshot.
+    // Cannot add elements through the snapshot.
 }
 ```
 
-Điều `List.copyOf` bảo đảm ở đây là **cấu trúc snapshot không đổi**. Nó không hứa sẽ tạo một instance vật lý mới trong mọi trường hợp; với đầu vào đã unmodifiable phù hợp, runtime có thể tái sử dụng object. Code không được dựa vào `snapshot != source` để chứng minh isolation, mà phải dựa vào **hợp đồng bất biến của object**.
+What `List.copyOf` guarantees here is that **snapshot structure does not change**. It does not promise a brand-new physical instance in every case; for inputs already suitably unmodifiable, the runtime may reuse the object. Code must never rely on `snapshot != source` to prove isolation, but instead rely on **the object's immutability contract**.
 
-## 3. Chọn công cụ Java 17 phù hợp
+## 3. Picking the Right Java 17 Tool
 
-| Công cụ | Kết quả | Null? | Điều cần nhớ |
+| Tool | Result | Nulls? | Key Notes |
 |---|---|---|---|
-| `List.of(...)` | List unmodifiable có phần tử cố định | Không cho phần tử `null` | Tạo danh sách trực tiếp từ giá trị đã biết |
-| `List.copyOf(source)` | List snapshot unmodifiable | Không cho phần tử `null` | Snapshot **nông**; phần tử vẫn là tham chiếu |
-| `Set.of(...)` | Set unmodifiable | Không cho `null` | Lặp giá trị khi khởi tạo sẽ ném lỗi |
-| `Set.copyOf(source)` | Set unmodifiable | Không cho `null` | Có thể loại giá trị trùng; không dùng để phát hiện trùng |
-| `Map.of(...)` / `Map.ofEntries(...)` | Map unmodifiable | Không cho key/value `null` | Khóa trùng trong factory gây lỗi |
-| `Map.copyOf(source)` | Map snapshot unmodifiable | Không cho key/value `null` | Shallow; value mutable vẫn mutable |
-| `Collections.unmodifiableList(source)` | Read-only **view** | Theo nguồn | Alias mutable còn sống ⇒ view còn thay đổi |
-| `Collections.unmodifiableMap(source)` | Read-only **view** | Theo nguồn | Không freeze key/value mutable |
-| `new ArrayList<>(source)` | Copy cấu trúc nhưng **mutable** | Có thể giữ `null` | Cần bọc/snapshot khi publish |
-| `Stream.toList()` (Java 16+) | List unmodifiable theo encounter order, nếu có | Có thể chứa `null` | Không bảo đảm concrete type hay modifiability |
-| `Collectors.toUnmodifiableList()` | List unmodifiable | Không cho `null` | Hữu ích ở stream terminal |
-| `Collectors.toList()` | Không cam kết type/mutability cụ thể | Phụ thuộc collector contract | **Không** xem là immutable boundary |
+| `List.of(...)` | Unmodifiable list of fixed elements | No `null` elements | Build directly from known values |
+| `List.copyOf(source)` | Unmodifiable snapshot list | No `null` elements | **Shallow** snapshot; elements stay references |
+| `Set.of(...)` | Unmodifiable set | No `null`s | Duplicate values at construction throw |
+| `Set.copyOf(source)` | Unmodifiable set | No `null`s | Silently deduplicates; do not use to detect duplicates |
+| `Map.of(...)` / `Map.ofEntries(...)` | Unmodifiable map | No `null` keys/values | Duplicate keys in factory throw |
+| `Map.copyOf(source)` | Unmodifiable snapshot map | No `null` keys/values | Shallow; mutable values stay mutable |
+| `Collections.unmodifiableList(source)` | Read-only **view** | Follows source | Live mutable alias ⇒ view keeps changing |
+| `Collections.unmodifiableMap(source)` | Read-only **view** | Follows source | Does not freeze mutable keys/values |
+| `new ArrayList<>(source)` | Structural copy, yet **mutable** | Allows `null` | Must wrap/snapshot before publishing |
+| `Stream.toList()` (Java 16+) | Unmodifiable list in encounter order, if any | Allows `null` | Does not promise concrete type or modifiability |
+| `Collectors.toUnmodifiableList()` | Unmodifiable list | No `null`s | Useful at stream terminal |
+| `Collectors.toList()` | No guarantee on type/mutability | Collector-dependent | **Never** treat as an immutable boundary |
 
-Trong Java 17, `List.of`/`copyOf`, `Set.of`/`copyOf` và `Map.of`/`copyOf` là API standard library; không phụ thuộc thư viện third-party. Chọn công cụ theo **ngữ nghĩa**, không theo cảm giác “tên có chữ immutable”.
+In Java 17, `List.of`/`copyOf`, `Set.of`/`copyOf`, and `Map.of`/`copyOf` are standard library APIs requiring no third-party dependencies. Choose tools by **semantics**, not merely because “the name sounds immutable.”
 
-### Những ngoại lệ cần chủ động xử lý
+### Exceptions You Must Actively Handle
 
 ```java
 import java.util.List;
@@ -137,23 +137,23 @@ Set.of("A", "A");           // IllegalArgumentException
 Map.of("k", 1, "k", 2);     // IllegalArgumentException
 
 Set<String> unique = Set.copyOf(List.of("A", "A"));
-// unique.size() == 1; duplicate không gây exception ở Set.copyOf.
+// unique.size() == 1; duplicates do not throw in Set.copyOf.
 ```
 
-Các dòng có exception ở trên **là minh họa những lời gọi sẽ ném lỗi** và không nên chạy liên tiếp khi chưa `try/catch`. Đặc biệt, nếu duplicate event ID là vi phạm data contract, `Set.copyOf` có thể **che giấu số lần xuất hiện**; hãy kiểm uniqueness trước khi chuyển sang Set.
+The exception-throwing lines above **illustrate calls that fail** and should not be executed back-to-back without `try/catch`. In particular, if duplicate event IDs violate the data contract, `Set.copyOf` can **hide occurrence counts**; verify uniqueness before converting to a Set.
 
-### Encounter order không đồng nghĩa thứ tự ổn định ở mọi collection
+### Encounter Order Does Not Mean Stable Order Everywhere
 
-- `List.copyOf` và `Stream.toList()` giữ thứ tự phần tử của list/stream có encounter order.
-- `Set.copyOf`/`Set.of` không cam kết iteration order ổn định để làm serialization canonical.
-- `Map.copyOf` không cam kết encounter order theo insertion order của `LinkedHashMap`.
-- Khi output hash/manifest/checksum đòi determinism, hãy **sort theo business key** trước khi serialize hoặc dùng immutable **ordered snapshot** với thứ tự được bảo đảm rõ.
+- `List.copyOf` and `Stream.toList()` retain element order from an ordered list/stream.
+- `Set.copyOf`/`Set.of` do not promise stable iteration order for canonical serialization.
+- `Map.copyOf` does not preserve insertion order from a `LinkedHashMap`.
+- When output hashes/manifests/checksums require determinism, **sort by business key** before serializing or use an immutable **ordered snapshot** with explicitly guaranteed order.
 
-Đừng dùng kết quả iteration của `HashMap` để tạo một checksum nghiệp vụ rồi giả định hash giống nhau qua phiên bản JVM, số worker hoặc lần rebuild.
+Never compute a business checksum by iterating a `HashMap` assuming the hash stays identical across JVM versions, worker counts, or rebuilds.
 
-## 4. `Arrays.asList` và `Collections.unmodifiable*` thường gây hiểu nhầm
+## 4. `Arrays.asList` and `Collections.unmodifiable*` Are Commonly Misunderstood
 
-`Arrays.asList(array)` tạo danh sách **fixed-size được backed bởi array**:
+`Arrays.asList(array)` returns a **fixed-size list backed by the array**:
 
 ```java
 import java.util.Arrays;
@@ -166,8 +166,8 @@ if (!fixedSize.get(0).equals("C")) {
     throw new AssertionError("List should reflect array changes");
 }
 
-fixedSize.set(1, "D");  // Được phép: phần tử trong array đổi.
-// fixedSize.add("E") sẽ ném UnsupportedOperationException.
+fixedSize.set(1, "D");  // Permitted: array element changes.
+// fixedSize.add("E") throws UnsupportedOperationException.
 List<String> stable = List.copyOf(fixedSize);
 codes[1] = "E";
 if (!stable.equals(List.of("C", "D"))) {
@@ -175,19 +175,19 @@ if (!stable.equals(List.of("C", "D"))) {
 }
 ```
 
-**Fixed-size không có nghĩa immutable.** Một `List` không cho `add/remove` nhưng cho `set` vẫn có thể gây sai dữ liệu ở công đoạn tiếp theo.
+**Fixed-size does not mean immutable.** A `List` blocking `add/remove` while allowing `set` can still corrupt downstream data.
 
-### Khi nào một unmodifiable view vẫn hữu ích?
+### When Is an Unmodifiable View Still Useful?
 
-Một view có ích khi:
+A view helps when:
 
-- Nguồn backing collection **chỉ thuộc về một owner** và không bị sửa trong thời gian view được dùng.
-- Một API muốn giảm khả năng caller trực tiếp sửa một collection mutable nội bộ, nhưng contract **cố ý cho phép quan sát cập nhật**.
-- Có synchronization/protocol rõ ràng cho nguồn và reader; view **không** tự bổ sung synchronization.
+- The backing collection **belongs to a single owner** and is not mutated while the view is used.
+- An API wants to stop callers from directly mutating an internal mutable collection, while the contract **intentionally permits observing updates**.
+- Explicit synchronization/protocol covers source and readers; the view itself **adds no synchronization**.
 
-Ví dụ dashboard quan sát một **live view** có thể muốn thấy cập nhật. Nhưng một stage output cần tái lập và retry nhất quán **không được** dùng live view chưa chốt làm snapshot.
+For example, a dashboard reading a **live view** may want live updates. Yet a stage output requiring reproducibility and consistent retries **must never** expose an unpinned live view as a snapshot.
 
-Một wrapper trên `new ArrayList<>(source)` có thể tạo **snapshot cấu trúc**:
+Wrapping `new ArrayList<>(source)` produces a **structural snapshot**:
 
 ```java
 List<String> frozenStructure =
@@ -196,11 +196,11 @@ List<String> frozenStructure =
     );
 ```
 
-Tuy nhiên, đây vẫn là **shallow snapshot** và có thể chứa mutable elements. Với collection đầu vào không chứa null và phần tử immutable, `List.copyOf` ngắn gọn hơn. Nếu cần cho phép null có nghĩa nghiệp vụ, hãy dùng kiểu **Optional hoặc value object biểu diễn MISSING**; đừng giả định `List.copyOf` nhận null.
+Still, this is a **shallow snapshot** and may hold mutable elements. When inputs contain no nulls and elements are immutable, `List.copyOf` is cleaner. When nulls carry business meaning, model them via **`Optional` or an explicit `MISSING` value object** rather than expecting `List.copyOf` to accept nulls.
 
-## 5. Bất biến nông không bảo vệ được phần tử mutable
+## 5. Shallow Immutability Cannot Protect Mutable Elements
 
-Đây là lỗi nghiêm trọng khi mỗi record chứa trạng thái mutable:
+This is a severe bug when each record holds mutable state:
 
 ```java
 import java.util.ArrayList;
@@ -225,9 +225,9 @@ if (snapshot.get(0).amountCents != 9000L) {
 }
 ```
 
-List không thay đổi số lượng hoặc tham chiếu, nhưng **giá trị đơn hàng đã đổi** sau khi “bàn giao”. Nếu snapshot đã được tính checksum, ghi vào outbox hoặc gửi tới một thread khác, lần đọc sau có thể thấy số khác.
+The list never changed size or references, yet **the order amount changed** after “handoff.” If the snapshot was checksummed, written to an outbox, or passed to another thread, subsequent reads see a different number.
 
-### Dùng record bất biến cho phần tử
+### Use Immutable Records for Elements
 
 ```java
 import java.util.List;
@@ -246,16 +246,16 @@ List<OrderAmount> stable = List.copyOf(
     List.of(new OrderAmount("O1", 1000L))
 );
 
-// Không có setter để sửa số tiền trong OrderAmount.
-// Muốn amount mới, tạo OrderAmount("O1", 9000L)
-// và một StageBatch version mới.
+// No setter exists to alter the amount in OrderAmount.
+// For a new amount, construct OrderAmount("O1", 9000L)
+// and a new StageBatch version.
 ```
 
-**Record không mặc nhiên bất biến sâu.** Record với các thành phần là `long`, `String`, `Instant`, các record con chỉ chứa dữ liệu immutable... có thể là immutable value object. Nhưng record chứa `List` mutable, `Map` mutable, `Date`, `byte[]` hoặc một object nghiệp vụ mutable thì **chỉ có các field reference là final**, nội dung bên trong vẫn sửa được.
+**Records are not automatically deeply immutable.** A record with `long`, `String`, `Instant`, or nested immutable records can be an immutable value object. Yet a record containing a mutable `List`, mutable `Map`, `Date`, `byte[]`, or mutable domain object **only has final reference fields**, so inner contents remain mutable.
 
-## 6. Bất biến của nested collections: `Map<Key,List<Row>>`
+## 6. Immutability of Nested Collections: `Map<Key,List<Row>>`
 
-Một `Map.copyOf` chỉ freeze **cấu trúc map**, không tự freeze mỗi list value:
+`Map.copyOf` freezes only **the map structure**, not each inner list value:
 
 ```java
 import java.util.ArrayList;
@@ -268,11 +268,11 @@ Map<String, List<String>> mutableIndex = new HashMap<>();
 mutableIndex.put("T1", t1);
 Map<String, List<String>> shallow = Map.copyOf(mutableIndex);
 
-t1.add("E2"); // shallow.get("T1") nay chứa E2.
-shallow.get("T1").add("E3"); // Được phép vì value là ArrayList.
+t1.add("E2"); // shallow.get("T1") now contains E2.
+shallow.get("T1").add("E3"); // Allowed because value is an ArrayList.
 ```
 
-Muốn **một snapshot cấu trúc lồng nhau** cho một map có key/value không null:
+To create a **two-level nested structural snapshot** for a map with non-null keys/values:
 
 ```java
 import java.util.HashMap;
@@ -289,17 +289,17 @@ static <K, V> Map<K, List<V>> freezeGrouped(
 }
 ```
 
-Đây là hàm **copy hai tầng collection**, không tự copy các object `V`. Nếu `V` là immutable record, nó có thể đủ. Nếu `V` là `MutableOrder`, mỗi row vẫn có thể đổi; cần **deep copy/convert từng row** sang value object immutable trước khi freeze.
+This helper **copies two collection levels**, without cloning `V` objects. If `V` is an immutable record, this suffices. If `V` is `MutableOrder`, each row remains mutable; **deep-copy/convert each row** to an immutable value object before freezing.
 
-### Snapshot không thay thế kiểm uniqueness
+### Snapshots Do Not Replace Uniqueness Checks
 
-Nếu `Map<Key,List<Row>>` được dùng cho join N:1, một key có hai row là **lỗi hợp đồng**. Dùng `List.copyOf` để freeze không sửa được cardinality sai. Ngược lại, với join N:M, danh sách nhiều row là hợp lệ; phải giữ **toàn bộ match và identity của từng row**, không ép map thành `Map<Key,Row>` rồi bỏ bớt.
+If `Map<Key,List<Row>>` serves an N:1 join, a key with two rows is a **contract error**. Freezing with `List.copyOf` does not fix wrong cardinality. Conversely, for an N:M join, multiple rows are valid; preserve **all matches and individual row identities** rather than collapsing into `Map<Key,Row>` and dropping rows.
 
-### Map key cũng phải ổn định
+### Map Keys Must Also Be Stable
 
-Một object mutable dùng làm khóa `HashMap` có thể đổi `hashCode/equals` sau khi thêm vào map, khiến `get` không tìm thấy. `Map.copyOf` không tự chuyển một key mutable thành immutable key.
+A mutable object used as a `HashMap` key can change `hashCode/equals` after insertion, causing `get` to miss. `Map.copyOf` does not turn a mutable key into an immutable key.
 
-Trong DATA_PROCESSING, nên dùng khóa như:
+In DATA_PROCESSING, use keys like:
 
 ```java
 record JoinKey(String tenantId, String sku) {}
@@ -308,13 +308,13 @@ record GroupKey(String tenantId, String category,
                 java.time.Instant windowEnd) {}
 ```
 
-Từng trường cần được validate, chuẩn hóa và chỉ dùng giá trị immutable, để **khóa join/group không đổi giữa lúc hash, checkpoint và lookup**.
+Validate, normalize, and populate every field with immutable values so **join/group keys never shift between hashing, checkpointing, and lookup**.
 
-## 7. Defensive copy phải thực hiện ở cả đầu vào lẫn đầu ra
+## 7. Defensive Copies Must Happen on Both Input and Output
 
-Chỉ copy ở constructor nhưng getter trả tham chiếu mutable sẽ làm lộ state; chỉ copy ở getter nhưng constructor giữ tham chiếu mutable cũng không đủ.
+Copying only in the constructor while returning mutable references from getters exposes state; copying only in the getter while keeping mutable references from the constructor is equally insufficient.
 
-### Mẫu sai với record có `List`
+### Wrong Pattern with a Record Holding `List`
 
 ```java
 import java.util.ArrayList;
@@ -324,10 +324,10 @@ record UnsafeBatch(List<String> eventIds) {}
 List<String> source = new ArrayList<>(List.of("e1"));
 UnsafeBatch bad = new UnsafeBatch(source);
 source.add("e2");
-// bad.eventIds() đã bị thay đổi, dù record không có setter.
+// bad.eventIds() was mutated despite the record having no setter.
 ```
 
-### Mẫu đúng khi element immutable
+### Correct Pattern When Elements Are Immutable
 
 ```java
 import java.util.List;
@@ -353,9 +353,9 @@ record EventBatch(
 }
 ```
 
-Ở compact constructor của record, gán lại tham số `eventIds` làm **field được khởi tạo bằng bản snapshot** sau khi constructor kết thúc. Getter record trả `List` unmodifiable; `EventId` có `String` immutable nên caller không sửa được cấu trúc hoặc nội dung.
+In the record's compact constructor, reassigning `eventIds` ensures the **field is initialized with the snapshot** once construction completes. The accessor returns an unmodifiable `List`; `EventId` wraps immutable `String`, so callers can mutate neither structure nor contents.
 
-### Mẫu có array: cả constructor lẫn getter đều cần copy
+### Pattern with Arrays: Both Constructor and Getter Must Copy
 
 ```java
 import java.util.Objects;
@@ -387,11 +387,11 @@ if (payload.copyBytes()[0] != 1
 }
 ```
 
-**Đừng dùng record chứa `byte[]` rồi mặc định `equals` so nội dung bytes.** Mặc định so sánh component array dùng reference identity, không phải `Arrays.equals`. Nếu cần value semantics theo byte, thiết kế class bất biến có `Arrays.equals/hashCode` phù hợp hoặc lưu digest và chính sách xác minh; vẫn phải copy mảng khi nhận/trả.
+**Never put `byte[]` inside a record expecting default `equals` to compare byte contents.** Default array comparison uses reference identity, not `Arrays.equals`. When byte-content value semantics are needed, write an immutable class with `Arrays.equals/hashCode` or store a digest and verification policy, still copying arrays on input and output.
 
-## 8. Stream API: terminal operation nào tạo boundary bất biến?
+## 8. Stream API: Which Terminal Operations Create an Immutable Boundary?
 
-Trong Java 17, Stream API thường kết thúc bằng `collect` hoặc `toList`. Nhưng **không được suy** tính bất biến từ việc pipeline viết theo kiểu hàm.
+In Java 17, Stream pipelines commonly end with `collect` or `toList`. Yet **never infer** immutability merely because a pipeline looks functional.
 
 ```java
 import java.util.List;
@@ -412,32 +412,32 @@ List<String> unspecifiedMutability = source.stream()
     .map(String::strip)
     .collect(Collectors.toList());
 
-// Không coi unspecifiedMutability là boundary bất biến:
-// Collectors.toList() không cam kết kết quả có/không có setter.
+// Never treat unspecifiedMutability as an immutable boundary:
+// Collectors.toList() makes no guarantees regarding mutability.
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `Stream.toList()` giữ encounter order khi nguồn có encounter order, nhưng không cam kết concrete list type và có thể chứa `null`. `Collectors.toUnmodifiableList()` không chấp nhận `null`.
-- Các thao tác trung gian `map/filter` là lazy; chỉ khi terminal operation thực thi mới có danh sách kết quả. Đừng giữ Stream có nguồn mutable rồi bắt đầu xử lý sau khi thread khác sửa nguồn.
-- Không dựa vào `Collectors.toList()` hiện tại thường trả `ArrayList` như một hợp đồng API; đặc tả không bảo đảm loại, thread safety hay mutability.
-- Dùng `toList()` trên `Stream<MutableOrder>` cũng chỉ đóng băng **cấu trúc list**, không đóng băng từng `MutableOrder`.
+- `Stream.toList()` preserves encounter order when the source has one, yet promises no concrete list type and allows `null`. `Collectors.toUnmodifiableList()` rejects `null`.
+- Intermediate `map/filter` operations are lazy; the result list exists only once the terminal operation executes. Never hold a Stream over a mutable source and run it after another thread mutates that source.
+- Never rely on `Collectors.toList()` currently returning an `ArrayList` as an API contract; the spec promises neither type, thread safety, nor mutability.
+- Calling `toList()` on `Stream<MutableOrder>` freezes only **the list structure**, not each `MutableOrder`.
 
-### Đảm bảo lambda không sửa input chia sẻ
+### Ensure Lambdas Do Not Mutate Shared Inputs
 
 ```java
-// SAI nếu input được chia sẻ hoặc stream chạy song song:
+// WRONG if input is shared or stream runs in parallel:
 // sourceOrders.parallelStream().forEach(row -> sharedMap.put(...));
 
-// Tốt hơn với phép biến đổi thuần:
+// Better with pure transformations:
 // var normalized = inputSnapshot.rows().stream()
 //     .map(this::normalizeIntoImmutableRecord)
 //     .toList();
 ```
 
-Các hàm `map` nên **không có side effect** trên shared state, đặc biệt khi dùng `parallelStream`. Một collection đầu ra unmodifiable không làm các side effect trong lambda trở thành thread-safe hoặc idempotent. Với collector song song, accumulator/combiner phải tuân thủ đúng hợp đồng associativity và không lộ mutable state cho stage khác trước khi hoàn tất.
+`map` functions should have **no side effects** on shared state, especially with `parallelStream`. An unmodifiable output collection does not make lambda side effects thread-safe or idempotent. With parallel collectors, accumulators/combiners must follow associativity contracts without leaking mutable state across stages before completion.
 
-### Group bằng collector rồi freeze cả map lẫn list
+### Group with a Collector, Then Freeze Both Map and Lists
 
 ```java
 import java.util.HashMap;
@@ -452,7 +452,7 @@ List<Row> input = List.of(
     new Row("B", "e3")
 );
 
-// groupingBy thường tạo map + list mutable; phải freeze trước bàn giao.
+// groupingBy normally creates mutable map + lists; freeze before handoff.
 Map<String, List<Row>> working =
     input.stream().collect(Collectors.groupingBy(Row::group));
 
@@ -462,13 +462,13 @@ working.forEach((group, rows) ->
 );
 Map<String, List<Row>> snapshot = Map.copyOf(groups);
 
-working.get("A").clear(); // Không làm thay đổi snapshot.
+working.get("A").clear(); // Does not alter snapshot.
 if (snapshot.get("A").size() != 2) {
     throw new AssertionError("Nested snapshot was not isolated");
 }
 ```
 
-Để có code ngắn hơn, có thể dùng `Collectors.collectingAndThen` ở đúng mức:
+For shorter code, `Collectors.collectingAndThen` can be used at the appropriate depth:
 
 ```java
 import static java.util.stream.Collectors.*;
@@ -480,9 +480,9 @@ Map<String, List<Row>> groupedSnapshot = input.stream()
     ));
 ```
 
-**Không phải mọi downstream collector đều cho trạng thái bất biến sâu.** Với grouping thành `Map<Key,MutableSummary>`, `Map.copyOf` vẫn giữ cùng `MutableSummary`; cần chuyển sang immutable `Summary` trước khi xuất kết quả.
+**Not every downstream collector produces deeply immutable state.** Grouping into `Map<Key,MutableSummary>` and calling `Map.copyOf` still keeps the same `MutableSummary`; convert to an immutable `Summary` before emitting results.
 
-### Map collector phải kiểm collision
+### Map Collectors Must Guard Against Collisions
 
 ```java
 import java.util.Map;
@@ -503,21 +503,21 @@ Map<RefKey, Reference> byKey = catalog.stream()
     ));
 ```
 
-`Collectors.toUnmodifiableMap` không chấp nhận null keys/values và **ném `IllegalStateException` nếu trùng key mà không có merge function**. Trong hợp đồng Catalog N:1, đó có thể là lựa chọn **tốt hơn** dùng một merge function “lấy bản mới nhất” không có version/tie-break. Với N:M, phải đổi cấu trúc thành `Map<Key,List<Reference>>`, giữ đủ các match.
+`Collectors.toUnmodifiableMap` rejects null keys/values and **throws `IllegalStateException` on duplicate keys without a merge function**. In an N:1 Catalog contract, failing is often **better** than a merge function picking “latest” without versions or tie-breakers. For N:M, switch to `Map<Key,List<Reference>>`, retaining all matches.
 
-## 9. Ví dụ Java 17 đầy đủ: snapshot bất biến qua normalize → enrich → aggregate
+## 9. Full Java 17 Example: Immutable Snapshots Across normalize → enrich → aggregate
 
-Ví dụ tiếp theo có thể đặt toàn bộ trong một file **`ImmutablePipelineDemo.java`** và chạy bằng Java 17. Dữ liệu có ba đơn hàng của hai tenant, Catalog N:1 theo `(tenantId,sku)`, hai cửa sổ giờ và ba kết quả nhóm. Mỗi boundary dùng immutable record + `List.copyOf`/`Map.copyOf`, trong khi stage tổng hợp dùng `HashMap` **cục bộ** để cộng hiệu quả.
+The following example fits in a single **`ImmutablePipelineDemo.java`** file and runs on Java 17. Data has three orders across two tenants, an N:1 Catalog by `(tenantId,sku)`, two hour windows, and three grouped outputs. Every boundary passes immutable records + `List.copyOf`/`Map.copyOf`, while the aggregation stage uses a **local** `HashMap` for efficient accumulation.
 
-Các hợp đồng:
+Contracts:
 
-1. **RawOrder** thuộc một snapshot nguồn; `sourceSnapshotId` ổn định qua retry.
-2. **Normalize** tạo `CanonicalOrder` mới, validate/dedup `eventId` trong batch, chuẩn hóa `sku` theo `Locale.ROOT`.
-3. **Enrich** tra `CatalogSnapshot` N:1 bất biến và **fail** nếu thiếu reference; bài đang chọn chính sách không phát kết quả thiếu reference, production có thể dùng reject/LEFT JOIN riêng.
-4. **Aggregate** chia theo tenant, category và cửa sổ giờ UTC; dùng `Math.multiplyExact` và `Math.addExact` cho tiền.
-5. **Publish** nhận `AggregationSnapshot` với input/reference provenance; sink còn cần idempotency/version/checkpoint ở hệ thật.
+1. **RawOrder** belongs to a source snapshot; `sourceSnapshotId` is stable across retries.
+2. **Normalize** produces new `CanonicalOrder`s, validates/deduplicates `eventId` within the batch, and normalizes `sku` under `Locale.ROOT`.
+3. **Enrich** looks up the immutable N:1 `CatalogSnapshot` and **fails** on missing references; this lesson chooses failing on missing references, while production may use a reject branch or LEFT JOIN.
+4. **Aggregate** groups by tenant, category, and UTC hour window; uses `Math.multiplyExact` and `Math.addExact` for money.
+5. **Publish** receives `AggregationSnapshot` with input/reference provenance; real sinks also require idempotency, versioning, and checkpoints.
 
-### 9.1. Mã chạy độc lập
+### 9.1. Standalone Runnable Code
 
 ```java
 import java.time.Instant;
@@ -583,7 +583,7 @@ public final class ImmutablePipelineDemo {
         StageBatch {
             Objects.requireNonNull(sourceSnapshotId, "sourceSnapshotId");
             Objects.requireNonNull(transformVersion, "transformVersion");
-            rows = List.copyOf(rows); // Defensive snapshot tại boundary.
+            rows = List.copyOf(rows); // Defensive snapshot at boundary.
         }
     }
 
@@ -614,7 +614,7 @@ public final class ImmutablePipelineDemo {
         List<CanonicalOrder> normalized = new ArrayList<>();
 
         for (RawOrder raw : input.rows()) {
-            // Dedup theo eventId trong CHÍNH batch, không theo amount.
+            // Dedup by eventId within THIS batch, not by amount.
             if (!seen.add(raw.eventId())) {
                 throw new IllegalStateException(
                     "Duplicate eventId: " + raw.eventId()
@@ -649,7 +649,7 @@ public final class ImmutablePipelineDemo {
                 }
                 return new EnrichedOrder(row, category);
             })
-            .toList(); // Unmodifiable danh sách, element là record.
+            .toList(); // Unmodifiable list, record elements.
 
         return new StageBatch<>(
             canonical.sourceSnapshotId(),
@@ -686,7 +686,7 @@ public final class ImmutablePipelineDemo {
                 )
             );
         }
-        // Không trả acc mutable cho bên nhận.
+        // Do not hand mutable acc to receiver.
         return new AggregationSnapshot(
             rows.sourceSnapshotId(), rows.transformVersion(),
             reference.referenceSnapshotId(), acc
@@ -711,7 +711,7 @@ public final class ImmutablePipelineDemo {
         CatalogSnapshot catalog =
             new CatalogSnapshot("catalog-v1", mutableCatalog);
 
-        // Nguồn thay đổi SAU khi chuyển giao.
+        // Source mutates AFTER handoff.
         mutableInput.clear();
         mutableCatalog.clear();
 
@@ -725,7 +725,7 @@ public final class ImmutablePipelineDemo {
         ExecutorService workers = Executors.newFixedThreadPool(2);
         AggregationSnapshot result;
         try {
-            // Dữ liệu chia sẻ qua executor không bị producer sửa.
+            // Data shared across executor cannot be mutated by producer.
             result = CompletableFuture.supplyAsync(
                 () -> aggregate(enriched, catalog), workers
             ).join();
@@ -759,44 +759,44 @@ public final class ImmutablePipelineDemo {
             result.totals().clear();
             throw new AssertionError("Result should be immutable");
         } catch (UnsupportedOperationException expected) {
-            // Map kết quả không cho phép sửa cấu trúc.
+            // Result map forbids structural modification.
         }
         System.out.println("3 immutable groups, total=3300 cents.");
     }
 }
 ```
 
-### 9.2. Tại sao đây là boundary bất biến?
+### 9.2. Why Are These Immutable Boundaries?
 
-| Công đoạn | Dữ liệu mutable dùng nội bộ | Dữ liệu đã đóng băng khi bàn giao |
+| Stage | Internally Used Mutable Data | Frozen Data at Handoff |
 |---|---|---|
-| Source | `mutableInput` | `StageBatch<RawOrder>` có `List.copyOf` |
-| Reference loader | `mutableCatalog` | `CatalogSnapshot` có `Map.copyOf` |
-| Normalize | `HashSet` kiểm duplicate, `ArrayList` build output | `StageBatch<CanonicalOrder>` |
+| Source | `mutableInput` | `StageBatch<RawOrder>` via `List.copyOf` |
+| Reference loader | `mutableCatalog` | `CatalogSnapshot` via `Map.copyOf` |
+| Normalize | `HashSet` checking duplicates, `ArrayList` building output | `StageBatch<CanonicalOrder>` |
 | Enrich | Local `Stream` + lookup | `StageBatch<EnrichedOrder>` |
-| Aggregate | `HashMap<GroupKey,Totals>` cục bộ | `AggregationSnapshot` có `Map.copyOf` |
-| Async executor | Thread pool nhận reference tới snapshots | Các object không bị producer sửa sau submit |
+| Aggregate | Local `HashMap<GroupKey,Totals>` | `AggregationSnapshot` via `Map.copyOf` |
+| Async executor | Thread pool receives references to snapshots | Objects cannot be mutated by producer after submit |
 
-Mọi row trong ví dụ là record chỉ gồm `String`, `long`, `Instant` hoặc các record con cũng chứa immutable values. Không có `byte[]`, `Date`, mutable list trong record hay reference tới mutable state. Vì vậy **shallow copy của collection đã đủ cho cấu trúc value object cụ thể này**.
+Every row in the example is a record made solely of `String`, `long`, `Instant`, or nested records holding immutable values. There are no `byte[]`, `Date`, mutable lists inside records, or references to mutable state. Thus **shallow collection copies suffice for this specific value-object structure**.
 
-Ngược lại, nếu `RawOrder` chứa `Map<String,Object> attributes` có object mutable, chỉ `List.copyOf` ở `StageBatch` **không còn đủ**. Phải chuyển attributes sang schema typed immutable và defensive-copy các nhánh nested trước boundary.
+Conversely, if `RawOrder` contained `Map<String,Object> attributes` holding mutable objects, `List.copyOf` in `StageBatch` **would no longer suffice**. You must convert attributes into a typed immutable schema and defensive-copy nested branches before the boundary.
 
-### 9.3. Điều ví dụ không chứng minh
+### 9.3. What the Example Does Not Prove
 
-- Không có snapshot/checkpoint bền hoặc serialization qua network; `List.copyOf` chỉ là hợp đồng object trong Java heap.
-- Không có idempotent sink/transaction; `AggregationSnapshot` có thể được ghi lặp nếu nguồn replay, trừ khi sink dùng stable result key/output version.
-- `HashSet` chỉ phát hiện duplicate **trong batch**, không chống replay cùng eventId ở batch khác.
-- Không có late-event, CDC UPDATE/DELETE, sliding/session windows hoặc out-of-order revision; ứng dụng thật cần keyed state, watermark/timer và retraction/version guard.
-- Thiếu catalog là **lỗi** trong bài toán này, không phải lựa chọn duy nhất: LEFT JOIN có thể xuất unmatched với status riêng.
-- Không có backpressure hoặc spill; input nhỏ, giữ toàn bộ trong RAM. Với dữ liệu lớn cần chunk, bounded buffer và stream processing phù hợp.
+- No durable snapshot/checkpoint or network serialization; `List.copyOf` is purely an in-Java-heap object contract.
+- No idempotent sink/transaction; `AggregationSnapshot` can be written twice on source replay unless the sink enforces stable result keys/output versions.
+- `HashSet` catches duplicates only **within the batch**, not replays of the same eventId in another batch.
+- No late events, CDC UPDATE/DELETE, sliding/session windows, or out-of-order revisions; real applications need keyed state, watermarks/timers, and retraction/version guards.
+- Missing catalog is an **error** in this problem, not the only option: a LEFT JOIN can emit unmatched rows with a dedicated status.
+- No backpressure or spilling; input is small and fits in RAM. Large datasets need chunking, bounded buffers, and appropriate stream processing.
 
-### 9.4. Vì sao không chuyển mọi stage thành immutable update một phần tử?
+### 9.4. Why Not Make Every Stage Perform Single-Element Immutable Updates?
 
-Nếu mỗi event append vào `List.copyOf(old + new)`, việc sao chép có thể tốn O(n) mỗi lần, dẫn tới tổng O(n²) cho n event trong cách cài đặt đơn giản. Ví dụ chọn **mutable accumulator độc quyền trong một stage**, rồi snapshot **một lần tại ranh giới batch/window**. Đây là điểm cân bằng giữa tính rõ ràng và hiệu năng.
+If each event appends via `List.copyOf(old + new)`, each copy costs O(n), producing O(n²) total cost over n events in naive implementations. The example chooses **an exclusive mutable accumulator within one stage**, then snapshots **once at the batch/window boundary**. This balances clarity and performance.
 
-## 10. Đóng băng đúng thời điểm: trước async handoff
+## 10. Freeze at the Right Moment: Before Async Handoff
 
-Một phản ví dụ với task bất đồng bộ:
+A counterexample with an asynchronous task:
 
 ```java
 import java.util.ArrayList;
@@ -806,12 +806,12 @@ import java.util.concurrent.CompletableFuture;
 List<String> work = new ArrayList<>(List.of("E1"));
 var future = CompletableFuture.supplyAsync(() -> work.size());
 work.add("E2");
-// future có thể đọc 1 hoặc 2; ArrayList bị chia sẻ không đồng bộ.
+// future may read 1 or 2; ArrayList is shared without synchronization.
 ```
 
-Giá trị `future.join()` **không có kết quả xác định** cho nghiệp vụ: task có thể chạy trước/sau sửa, và đọc/ghi chung `ArrayList` không đồng bộ còn tạo data race.
+`future.join()` is **non-deterministic** for business logic: the task can run before or after the edit, and unsynchronized concurrent read/write on `ArrayList` creates a data race.
 
-Chốt snapshot **trước** khi submit:
+Freeze the snapshot **before** submitting:
 
 ```java
 List<String> immutableWork = List.copyOf(work);
@@ -819,35 +819,35 @@ var safeFuture = CompletableFuture.supplyAsync(
     () -> immutableWork.size()
 );
 work.add("E3");
-int size = safeFuture.join(); // Bằng kích thước khi snapshot được tạo.
+int size = safeFuture.join(); // Equals size when snapshot was created.
 ```
 
-Với `immutableWork` chỉ chứa `String` immutable, một thread khác không thể thay nội dung snapshot qua alias. Nhưng việc chia sẻ `List<MutableRecord>` vẫn không an toàn; cần đóng băng **phần tử** trước.
+Because `immutableWork` holds only immutable `String`s, another thread cannot alter snapshot contents via aliases. Sharing `List<MutableRecord>`, however, remains unsafe; freeze **elements** beforehand.
 
-### Safe publication và Java Memory Model
+### Safe Publication and the Java Memory Model
 
-Trong Java, việc dùng một cấu trúc immutable **không thay thế** cơ chế chuyển giao reference giữa thread một cách an toàn. Dùng `ExecutorService.submit`/`execute`, `BlockingQueue.put/take`, `CompletableFuture`, `volatile` hoặc synchronization đúng theo hợp đồng **happens-before** của công cụ tương ứng.
+In Java, using an immutable structure **does not replace** safely handing off references across threads. Use `ExecutorService.submit`/`execute`, `BlockingQueue.put/take`, `CompletableFuture`, `volatile`, or synchronization adhering to the **happens-before** contract of the chosen primitive.
 
-- Tạo object/collection snapshot xong rồi submit task; các thao tác trước `ExecutorService.submit` được công bố đến task theo memory consistency effects của `ExecutorService`.
-- Không viết một reference tới buffer chưa hoàn tất vào shared plain field và cho thread khác polling không đồng bộ; `final` fields có semantics đặc biệt nhưng không tạo giao thức handoff hoàn chỉnh cho toàn state.
-- Sau khi submit immutable snapshot, producer **không được sửa mutable object nào vẫn được snapshot tham chiếu**.
-- Không dùng `Collections.synchronizedList` như một deep immutable snapshot: nó cung cấp đồng bộ cho những thao tác qua wrapper, nhưng backing values còn thay đổi và iteration có quy tắc synchronization riêng.
-- Đối với mutable keyed state, có thể dùng single-writer owner, lock hoặc atomic `ConcurrentHashMap.compute`, rồi **copy sang immutable output** trước khi chia sẻ rộng.
+- Build the object/collection snapshot completely, then submit the task; actions prior to `ExecutorService.submit` become visible to the task per `ExecutorService` memory-consistency guarantees.
+- Never publish an incomplete buffer reference into a shared plain field polled by another thread without synchronization; `final` fields have special JMM semantics, yet do not constitute a complete handoff protocol for arbitrary state.
+- After submitting an immutable snapshot, the producer **must never mutate any mutable object still referenced by that snapshot**.
+- Never treat `Collections.synchronizedList` as a deep immutable snapshot: it synchronizes individual wrapper calls, while backing values remain mutable and iteration requires external synchronization.
+- For mutable keyed state, use a single-writer owner, locking, or atomic `ConcurrentHashMap.compute`, then **copy to immutable output** before sharing widely.
 
-### Ranh giới chuyển giữa hai thread và giữa hai máy khác nhau
+### Boundary Between Two Threads vs. Between Two Machines
 
-`List.copyOf` tạo object trong JVM. Qua network, ta serialize dữ liệu thành bytes; nơi nhận cần deserialize/validate schema và tạo **new immutable objects** cho boundary của nó. Việc một thread không sửa object cục bộ **không** tự bảo đảm request gửi qua mạng chỉ một lần, đến đúng thứ tự hoặc checkpoint nhất quán.
+`List.copyOf` builds in-JVM objects. Across a network, data is serialized to bytes; the receiver must deserialize, validate schema, and build **new immutable objects** for its own boundary. Not mutating local objects on one thread **does not** guarantee a network request arrives once, in order, or with consistent checkpoints.
 
-## 11. Mutable accumulator nội bộ, immutable result bên ngoài
+## 11. Internal Mutable Accumulator, External Immutable Result
 
-Một công đoạn tổng hợp có thể cần cập nhật hàng triệu lần. Bắt nó tạo một `Map.copyOf` mới sau **mỗi event** có thể tốn thời gian/bộ nhớ không cần thiết. Thiết kế thường là:
+An aggregation stage may update state millions of times. Forcing a fresh `Map.copyOf` after **every event** wastes time and memory needlessly. The typical design is:
 
 ```text
-Operator ownership (single-writer hoặc phối hợp khóa)
+Operator ownership (single-writer or lock-coordinated)
     |
     +-- mutable map/keyed state
-    +-- process event 1,2,3,... trong một boundary
-    +-- validate count/sum/dedup/version
+    +-- process events 1,2,3,... within one boundary
+    +-- verify count/sum/dedup/version
     |
     +--> freeze immutable result snapshot vN
            |
@@ -855,11 +855,11 @@ Operator ownership (single-writer hoặc phối hợp khóa)
            +--> handoff to another thread
            +--> serialize checkpoint/output
     |
-    +-- tiếp tục xử lý events -> state vN+1
-         snapshot vN phải còn nguyên
+    +-- continue processing events -> state vN+1
+         snapshot vN must remain intact
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.HashMap;
@@ -888,52 +888,52 @@ if (!version1.get("BOOK").equals(new Stats(1, 1000))
 }
 ```
 
-Đoạn mã an toàn vì `Stats` là immutable record; nếu thay value bằng `LongAdder` hoặc một accumulator mutable và `Map.copyOf(working)`, **cả hai bản map vẫn có thể trỏ tới cùng accumulator đang tăng**. Hãy **chuyển mutable counters thành `Stats` snapshot** trước khi publish.
+This snippet is safe because `Stats` is an immutable record; replacing the value with `LongAdder` or a mutable accumulator and calling `Map.copyOf(working)` would leave **both maps pointing to the same incrementing accumulator**. Always **convert mutable counters into immutable `Stats` snapshots** before publishing.
 
-### Tính nhất quán giữa nhiều key
+### Consistency Across Multiple Keys
 
-Nếu một worker giữ `HashMap` và thread khác gọi `Map.copyOf` cùng lúc worker đang update, việc sao chép **không tự tạo ảnh chụp nhất quán**: có thể gặp race, exception hoặc kết quả pha trộn. Tạo snapshot:
+If a worker owns a `HashMap` and a second thread calls `Map.copyOf` while the worker updates, copying **does not create a consistent snapshot**: it risks races, exceptions, or mixed state. Take snapshots:
 
-- Bên trong **cùng thread owner** tại một ranh giới xử lý;
-- Hoặc khi đang giữ lock/read-write lock phù hợp;
-- Hoặc bằng cơ chế state backend snapshot/COW mà runtime bảo đảm;
-- Hoặc bằng immutable persistent state/atomic root reference khi thiết kế đúng.
+- Inside the **same owner thread** at a clean processing boundary;
+- Or while holding a suitable lock/read-write lock;
+- Or via runtime-guaranteed state-backend snapshot/COW mechanisms;
+- Or via immutable persistent state / atomic root reference when properly designed.
 
-**Không gọi `Map.copyOf` từ một thread phụ rồi cho rằng nó là atomic snapshot của một map mutable đang bị sửa đồng thời.**
+**Never call `Map.copyOf` from a side thread and assume it captures an atomic snapshot of a concurrently mutated map.**
 
-### Snapshot là một phiên bản, không phải “dừng mọi thay đổi mãi mãi”
+### A Snapshot Is a Version, Not “Freeze All Changes Forever”
 
-Một pipeline streaming có thể tạo immutable output v1, v2, v3 cho cùng window khi có late events. Bất biến nghĩa là **v1 không đổi sau khi phát**, không có nghĩa **không được phát v2**. Sink dùng result key + version để xác định phiên bản đang có hiệu lực; không cộng cả ba version như ba khoản tiền độc lập.
+A streaming pipeline may emit immutable outputs v1, v2, v3 for the same window as late events arrive. Immutability means **v1 never changes once emitted**, not that **v2 cannot be emitted later**. Sinks use result key + version to determine the active version—never sum v1, v2, and v3 as three separate payouts.
 
-## 12. List hay Map? Chọn theo phép xử lý và contract
+## 12. List or Map? Choose by Processing Operation and Contract
 
-Không nên đổi mọi collection thành `Set` để “chống trùng” hoặc `Map` để “tra nhanh”. Chọn **mô hình nghiệp vụ** trước:
+Do not convert every collection to a `Set` to “dedup” or a `Map` for “fast lookup.” Choose the **business model** first:
 
-| Nhu cầu | Collection nội bộ | Boundary snapshot | Rủi ro cần xét |
+| Requirement | Internal Collection | Boundary Snapshot | Risks to Consider |
 |---|---|---|---|
-| Giữ thứ tự event trong batch | `ArrayList<Event>` | `List.copyOf` | Element immutable, encounter order ổn định |
-| Tra reference N:1 | `HashMap<JoinKey,Ref>` | `Map.copyOf` | Phát hiện duplicate key, đúng tenant/version |
-| Join N:M | `Map<Key,ArrayList<Ref>>` | `Map<Key,List<Ref>>` freeze từng list | Không bỏ match hợp lệ |
-| Dedup event IDs | `HashSet<EventId>` | `Set.copyOf` nếu cần publish state | Set chỉ giữ identity, không giữ số lần duplicate |
-| Group by window | `Map<GroupKey,MutableStats>` | `Map<GroupKey,Stats>` immutable | Chốt snapshot đúng watermark/version |
-| Sorted report | `TreeMap<Key,Result>` | Immutable sorted sequence hoặc guarded ordered view | `Map.copyOf` không bảo toàn thứ tự |
-| Pending join | `Map<Key,Deque<Pending>>` | Deep immutable pending snapshot | Không mất event/time/version |
-| Top-K | `PriorityQueue<Candidate>` | `List.copyOf` sau sort theo comparator | Queue iteration không phải sorted output |
-| Per-key latest CDC | `HashMap<EntityKey,VersionedEntity>` | `Map.copyOf` với immutable values | Revision guard và tombstone |
-| Multi-value mapping | `Map<Key, List<Value>>` | Nested immutable map/list | Mutable elements vẫn nguy hiểm |
+| Preserve event order in batch | `ArrayList<Event>` | `List.copyOf` | Immutable elements, stable encounter order |
+| Lookup N:1 reference | `HashMap<JoinKey,Ref>` | `Map.copyOf` | Detect duplicate keys, right tenant/version |
+| N:M join | `Map<Key,ArrayList<Ref>>` | `Map<Key,List<Ref>>` freezing each list | Do not drop valid matches |
+| Dedup event IDs | `HashSet<EventId>` | `Set.copyOf` if state must be published | Set tracks identity only, not duplicate counts |
+| Group by window | `Map<GroupKey,MutableStats>` | Immutable `Map<GroupKey,Stats>` | Freeze snapshot at right watermark/version |
+| Sorted report | `TreeMap<Key,Result>` | Immutable sorted sequence or guarded ordered view | `Map.copyOf` drops order |
+| Pending join | `Map<Key,Deque<Pending>>` | Deep immutable pending snapshot | Never drop events, times, or versions |
+| Top-K | `PriorityQueue<Candidate>` | `List.copyOf` after comparator sort | Queue iteration is not sorted output |
+| Per-key latest CDC | `HashMap<EntityKey,VersionedEntity>` | `Map.copyOf` with immutable values | Revision guards and tombstones |
+| Multi-value mapping | `Map<Key, List<Value>>` | Nested immutable map/list | Mutable elements remain dangerous |
 
-### `HashMap` không được “giữ nguyên” bằng cách public API chỉ trả `Map`
+### A `HashMap` Does Not Become Immutable Just Because a Public API Returns `Map`
 
-Một phương thức trả kiểu `Map<K,V>` có thể trả reference tới `HashMap` nội bộ:
+A method with return type `Map<K,V>` can return a reference to an internal `HashMap`:
 
 ```java
 final class UnsafeCatalog {
     private final Map<String, String> rows = new HashMap<>();
-    Map<String, String> export() { return rows; } // Lộ mutable state.
+    Map<String, String> export() { return rows; } // Leaks mutable state.
 }
 ```
 
-Đổi chữ ký thành `Map<String,String>` không hạn chế caller `put/clear`. Có hai hướng đúng tùy hợp đồng:
+Returning `Map<String,String>` does not stop callers from calling `put/clear`. Two proper approaches depending on contract:
 
 ```java
 final class CatalogStore {
@@ -949,33 +949,33 @@ final class CatalogStore {
 }
 ```
 
-Ở ví dụ này, `synchronized` bảo đảm thao tác `put` và snapshot không đồng thời **trong cùng store**; `String` values immutable. Nhưng callback khác nhận trực tiếp `working` hoặc mutation không qua lock sẽ phá bảo đảm. Trong production, bám vào ownership protocol và snapshot version, không chỉ một method `synchronized` rời rạc.
+Here `synchronized` prevents concurrent `put` and `snapshot` **within the same store**; `String` values are immutable. Yet another callback receiving `working` directly or mutating outside the lock breaks that guarantee. In production, rely on explicit ownership protocols and snapshot versions rather than isolated `synchronized` methods.
 
-### Tránh biến event stream thành `Set` nếu duplicate có ý nghĩa
+### Avoid Converting Event Streams into `Set` When Duplicates Carry Meaning
 
-Hai bản ghi có cùng `amount=1000` nhưng eventId khác nhau là hai giao dịch hợp lệ. Hai lần giao lại cùng `eventId` là duplicate delivery, có thể cần dedup. Nếu chuyển `List<Order>` thành `Set<Order>` theo `equals` toàn record, kết quả phụ thuộc cách `equals/hashCode` định nghĩa và có thể **không tương ứng với business event identity**.
+Two records sharing `amount=1000` with different eventIds are two valid transactions. Two deliveries sharing `eventId` are duplicate deliveries that may need deduplication. Converting `List<Order>` into `Set<Order>` relies on whole-record `equals/hashCode`, which may **not match business event identity**.
 
-Hợp đồng dedup phải tách:
+Deduplication contracts must separate:
 
-- **Delivery identity** hoặc source position;
+- **Delivery identity** or source position;
 - **Business event identity**;
 - **Entity ID/revision**;
 - **Content equality**.
 
-Bất biến collection giữ nguyên dữ liệu được nhận; nó không quyết định bản nào là duplicate nghiệp vụ.
+Collection immutability keeps received data intact; it does not decide which records are business duplicates.
 
-## 13. Incremental và CDC: tạo phiên bản mới, không sửa bản đã công bố
+## 13. Incremental and CDC: Create New Versions, Never Mutate Published Ones
 
-Giả sử projection trạng thái khách hàng có:
+Suppose a customer state projection holds:
 
 ```text
 entity=KH01, revision=5, tier=STANDARD
 entity=KH02, revision=2, tier=GOLD
 ```
 
-Khi CDC update `KH01` lên revision 6, không nên lấy object `Customer` mutable từ snapshot v5 rồi sửa `tier` trực tiếp. Làm vậy có thể khiến **snapshot v5** trong cache/report thay đổi ngoài ý muốn.
+When a CDC update advances `KH01` to revision 6, never take the mutable `Customer` object from snapshot v5 and mutate `tier` directly. Doing so silently corrupts **snapshot v5** inside caches/reports.
 
-### Immutable after-image với revision guard
+### Immutable After-Image with Revision Guard
 
 ```java
 import java.util.HashMap;
@@ -991,7 +991,7 @@ Map<String, CustomerState> snapshotV5 = Map.copyOf(current);
 CustomerState incoming = new CustomerState(6, "GOLD", false);
 current.compute("KH01", (key, old) -> {
     if (old != null && incoming.revision() <= old.revision()) {
-        // Trong ví dụ không tự cho cùng revision khác payload ghi đè.
+        // Example does not overwrite same revision with different payload.
         return old;
     }
     return incoming;
@@ -1004,35 +1004,35 @@ if (!snapshotV5.get("KH01").tier().equals("STANDARD")
 }
 ```
 
-**Đây chỉ là ví dụ local** về snapshot. Với CDC đúng, cần kiểm riêng:
+**This is only a local example** of snapshotting. Real CDC requires explicit checks for:
 
-1. **Cùng revision + cùng event/payload** ⇒ replay không tạo hiệu lực mới.
-2. **Cùng revision + payload khác** ⇒ CONFLICT, không âm thầm bỏ qua.
-3. **Revision thấp hơn** ⇒ stale, không ghi lùi.
-4. **Revision cao hơn nhưng thiếu chuỗi patch** ⇒ có thể cần gap detection/replay.
-5. **DELETE/tombstone** ⇒ giữ revision fence để UPSERT cũ không làm entity sống lại.
+1. **Same revision + same event/payload** ⇒ replay creates no new effect.
+2. **Same revision + different payload** ⇒ CONFLICT, never silently skip.
+3. **Lower revision** ⇒ stale, never overwrite backward.
+4. **Higher revision with missing patch sequence** ⇒ may need gap detection/replay.
+5. **DELETE/tombstone** ⇒ maintain revision fence so old UPSERTs cannot resurrect the entity.
 
-Nếu lưu `Map.copyOf(current)` trước khi consumer checkpoint/commit sink, phiên bản trong RAM có thể được chụp đúng nhưng **chưa bền**; cần snapshot/commit protocol tương ứng với source offset và output.
+Calling `Map.copyOf(current)` before the consumer checkpoints/commits the sink captures an in-RAM version that **is not yet durable**; coordinate snapshots/commits with source offsets and outputs.
 
-### Khi group key thay đổi
+### When the Group Key Changes
 
-Một entity chuyển từ category BOOK sang MEDIA và amount từ 1.000 lên 1.500 cent cần:
+An entity moving from category BOOK to MEDIA and amount from 1,000 to 1,500 cents requires:
 
 ```text
 old contribution: BOOK  +1000
 new contribution: MEDIA +1500
 
-atomic transition hoặc idempotent effect ledger:
+atomic transition or idempotent effect ledger:
   BOOK  -1000
   MEDIA +1500
   entity revision -> 6
 ```
 
-Hai snapshot `Map.copyOf` trước/sau chuyển chỉ giúp **consumer không thấy object mutable bị sửa**, nhưng **không tự tạo atomicity xuyên hai group hoặc hai sinks**. Đảm bảo chuyển đóng góp và version state bằng transaction/keyed state checkpoint/outbox theo runtime. Bất biến là nền tảng cho replay/diff, không thay thế giao dịch.
+Two `Map.copyOf` snapshots before/after the move stop **consumers from seeing mutated objects**, yet **do not provide atomicity across two groups or sinks**. Guarantee the contribution transfer and state versioning via transactions, keyed state checkpoints, or outboxes per runtime. Immutability supports replay/diffing; it does not replace transactions.
 
-## 14. Streaming: event-time window và bản kết quả bất biến
+## 14. Streaming: Event-Time Windows and Immutable Result Emissions
 
-Một streaming operator có thể giữ `HashMap<WindowKey,MutableAccumulator>` và xử lý event liên tục. Chỉ tại ranh giới phát **INITIAL**, **UPDATE**, **FINAL**, nó tạo snapshot:
+A streaming operator can hold `HashMap<WindowKey,MutableAccumulator>` and process events continuously. Only at emission boundaries **INITIAL**, **UPDATE**, **FINAL** does it snapshot:
 
 ```text
 Input events            Window state                 Emitted immutable result
@@ -1044,9 +1044,9 @@ watermark 10:06 ------------------------------------> v2 UPDATE   (3,4000)
 watermark 10:07 ------------------------------------> v3 FINAL    (3,4000)
 ```
 
-Bản v1 đã phát **phải ở mãi (2,3000)** khi operator nội bộ cập nhật state thành (3,4000). Nếu v1 giữ tham chiếu tới `MutableAccumulator`, sink đang serialize v1 có thể nhìn thấy 3/4000 và báo sai version.
+Already-emitted v1 **must remain (2,3000)** while the operator updates internal state to (3,4000). If v1 held a reference to `MutableAccumulator`, the sink serializing v1 might observe 3/4000 and emit the wrong version.
 
-### Value object cho kết quả cửa sổ
+### Value Objects for Window Results
 
 ```java
 import java.time.Instant;
@@ -1073,26 +1073,26 @@ record WindowPublication(
 }
 ```
 
-Một `WindowPublication` dùng `Map.copyOf` bảo vệ cấu trúc map; `WindowKey` và `WindowResult` là record với immutable fields. Dù vậy, một cửa sổ bị trigger có thể có update tiếp; mỗi update phải tạo **`WindowResult` mới với version mới**. Khi ghi vào sink, dùng `(tenant,group,start,end)` làm result key và `resultVersion` làm version guard; **không cộng tổng của v1, v2 và v3**.
+`WindowPublication` uses `Map.copyOf` to guard map structure; `WindowKey` and `WindowResult` are records with immutable fields. A triggered window can still receive subsequent updates; each update must construct a **new `WindowResult` with a higher version**. When writing to the sink, use `(tenant,group,start,end)` as the result key and `resultVersion` as the version guard; **never sum v1, v2, and v3 together**.
 
-### Allowed lateness là hợp đồng, không phải thời gian xóa map tùy tiện
+### Allowed Lateness Is a Contract, Not an Arbitrary Map Eviction Timer
 
-Khi watermark/allowed lateness cho phép correction, operator phải giữ state hoặc thông tin cần tái tính cho đến mốc đúng. Nếu quá hạn thì phải có late/rejected/backfill path. Bất biến collection không cho biết **khi nào được dọn state**; đó là chính sách thời gian nghiệp vụ.
+When watermarks/allowed lateness permit corrections, the operator must retain state or recomputation info until the proper cutoff. Beyond cutoff, route to late/rejected/backfill paths. Collection immutability does not say **when state can be evicted**; that belongs to business time policies.
 
-### Tách checkpoint state với output snapshot
+### Separate Checkpoint State from Output Snapshots
 
-Một **immutable emitted result** dùng cho sink và một **checkpointed keyed state** là hai mục tiêu khác nhau:
+An **immutable emitted result** for the sink and **checkpointed keyed state** serve different goals:
 
-- Output snapshot cần version/payload ổn định cho idempotent publish/retry.
-- Checkpoint cần state + source offsets + watermark/timers + dedup/revision markers nhất quán.
-- Nếu operator crash sau khi sink đã ghi v2 nhưng trước checkpoint, v2 có thể phát lại; sink phải xử lý idempotency/version.
-- Nếu checkpoint tiến trước khi output v2 được lưu an toàn, có thể mất correction.
+- Output snapshots need stable version/payload for idempotent publish/retry.
+- Checkpoints need consistent state + source offsets + watermarks/timers + dedup/revision markers.
+- If the operator crashes after the sink writes v2 but before checkpointing, v2 may be re-emitted; the sink must enforce idempotency/versioning.
+- If checkpoints advance before v2 output is safely stored, corrections can be lost.
 
-Không coi `Map.copyOf` là checkpoint bền: đó chỉ là object snapshot trong Java heap.
+Never treat `Map.copyOf` as a durable checkpoint: it is only an in-heap Java snapshot.
 
-## 15. Join/enrichment: reference snapshot và input snapshot phải khớp
+## 15. Join/Enrichment: Reference Snapshots and Input Snapshots Must Align
 
-Một công đoạn join thường có hai đầu vào:
+A join stage typically takes two inputs:
 
 ```text
 Order batch (source-S1) --------+
@@ -1100,9 +1100,9 @@ Order batch (source-S1) --------+
 Catalog reference (catalog-v3)-+
 ```
 
-Nếu Catalog đang được cập nhật khi join chạy, chỉ copy input orders bất biến **chưa đủ**. Công đoạn cần **reference snapshot bất biến có ID**. Ví dụ worker A đọc Catalog v3 và worker B đọc Catalog v4 cho cùng batch, output có thể khác theo worker dù fact giống nhau.
+If the Catalog updates while the join executes, copying immutable input orders **is not enough**. The stage needs an **identified immutable reference snapshot**. If worker A reads Catalog v3 and worker B reads Catalog v4 on the same batch, outputs vary by worker even for identical facts.
 
-### Bọc catalog với snapshot ID
+### Wrapping a Catalog with Its Snapshot ID
 
 ```java
 import java.util.Map;
@@ -1118,62 +1118,62 @@ record CatalogVersion(
 }
 ```
 
-Đây là snippet giả định `JoinKey` đã được định nghĩa ở bài hoặc trong class sử dụng; `JoinKey` phải là immutable key và dùng cùng tenant/namespace ở hai phía. Snapshot ID **không tự kiểm chứng toàn bộ content**; trong hệ phân tán cần checksum, schema/transform version và protocol tải/activate snapshot nhất quán.
+This snippet assumes `JoinKey` is defined in the lesson or enclosing class; `JoinKey` must be immutable using the same tenant/namespace on both sides. A snapshot ID **does not automatically verify content**; distributed systems also need checksums, schema/transform versions, and consistent snapshot load/activation protocols.
 
-### Không “freeze” một bảng sai cardinality
+### Never “Freeze” a Table with Wrong Cardinality
 
-Nếu catalog được kỳ vọng N:1 nhưng hai bản ghi cùng `(tenant,sku)` tồn tại, việc `Collectors.toMap` dùng merge function lấy “last” theo encounter order không xác định **không làm dữ liệu đúng**. Nên fail/quarantine theo data contract hoặc dùng quy tắc tie-break version/effective time rõ.
+If a catalog is contracted N:1 yet two rows share `(tenant,sku)`, calling `Collectors.toMap` with a merge function picking “last” by arbitrary encounter order **does not make the data right**. Fail/quarantine per data contract or apply explicit version/effective-time tie-breaking.
 
-Với join N:M, group values thành `List<Reference>`, freeze từng list và giữ **row identity**; không ép về một value. Bất biến làm output có thể tái lập hơn, nhưng không thay thế kiểm join fan-out, skew và count/bytes.
+For N:M joins, group values into `List<Reference>`, freeze each list, and keep **row identities** instead of forcing into a single-valued map. Immutability makes outputs reproducible, yet does not replace checking join fan-out, skew, and counts/bytes.
 
-### Broadcast join và mutable reference
+### Broadcast Joins and Mutable References
 
-Một broadcast hash index nhiều worker có thể dùng bản sao immutable:
+A broadcast hash index across workers can share immutable copies:
 
-- Mọi worker nhận **cùng version/hash** của reference.
-- Mỗi worker xây/chốt index tại boundary; không dùng live mutable map đang refresh nửa chừng.
-- Khi reference đổi v3→v4, tạo snapshot mới rồi **atomic activation** theo epoch/barrier.
-- Những event cần join as-of v3 vẫn dùng v3 theo event-time policy, không bị kéo sang v4 chỉ vì object reference trong cache đổi.
+- Every worker receives **the same version/hash** of the reference.
+- Each worker builds/freezes its index at boundaries; never use a live mutable map refreshing mid-flight.
+- When reference shifts v3→v4, construct a new snapshot and perform **atomic activation** per epoch/barrier.
+- Events requiring as-of v3 joins still use v3 per event-time policy, never dragged onto v4 simply because a cached reference flipped.
 
-Nếu reference chứa customer data/tenant-specific fields, việc broadcast snapshot còn phải tuân quyền truy cập và bảo vệ dữ liệu; immutable không đồng nghĩa an toàn về quyền riêng tư.
+If references contain customer/tenant-specific fields, broadcasting snapshots must also respect access controls and data privacy; immutable does not mean privacy-safe.
 
-## 16. Batch và incremental: snapshot đầu vào khác checkpoint tiến độ
+## 16. Batch and Incremental: Input Snapshots Differ from Progress Checkpoints
 
-Với batch hữu hạn, stage có thể nhận `List<CanonicalOrder>` đã snapshot rồi xử lý từng chunk. Nhưng một chunk có thể **tính xong trong RAM** mà chưa **ghi output bền**. Điều này dẫn đến ba loại “bất biến” khác:
+In finite batches, a stage can receive a snapshotted `List<CanonicalOrder>` and process chunks. Yet a chunk may **finish computing in RAM** before **durably writing output**. Thus three other layers of “immutability” exist:
 
-| Thành phần | Bằng chứng cần thiết | Chỉ `List.copyOf` có đủ không? |
+| Component | Required Proof | Is `List.copyOf` Alone Enough? |
 |---|---|---|
-| Input stage không bị sửa | Immutable elements + snapshot + safe handoff | Có thể đủ trong cùng JVM |
-| Intermediate artifact bền | Serialization/manifest/checksum/version đã commit | Không |
-| Output sink có hiệu lực một lần | Stable result key, idempotency/transaction, receipt | Không |
-| Source progress/chunk checkpoint | Persisted offset/range sau các nghĩa vụ cần thiết | Không |
+| Input stage not mutated | Immutable elements + snapshot + safe handoff | May suffice within one JVM |
+| Durable intermediate artifact | Committed serialization/manifest/checksum/version | No |
+| Once-effective sink output | Stable result key, idempotency/transaction, receipt | No |
+| Source progress/chunk checkpoint | Persisted offset/range after required obligations | No |
 
-Ví dụ:
+Example:
 
 ```text
 Source snapshot S1, chunk [100,200)
    |
    v
-StageBatch canonical (immutable trong RAM)
+Canonical StageBatch (immutable in RAM)
    |
    v
-StageBatch enriched (immutable, reference catalog-v3)
+Enriched StageBatch (immutable, reference catalog-v3)
    |
    v
-Output staging (có manifest/checksum)
+Output staging (with manifest/checksum)
    |
    v
-Sink commit result (stable runId/chunkId/version)
+Sink commits result (stable runId/chunkId/version)
    |
    v
 Checkpoint nextOffset=200
 ```
 
-Nếu worker chết sau khi sink commit mà trước checkpoint, chunk `[100,200)` sẽ được đọc lại; collection immutable giúp **cùng input tạo lại cùng value**, nhưng **sink còn phải chống ghi lặp**. Nếu checkpoint đi trước sink và worker chết, dữ liệu có thể bị mất. Không đánh dấu chunk “DONE” chỉ vì `Stream.toList()` đã hoàn tất.
+If a worker dies after sink commit before checkpointing, chunk `[100,200)` will be re-read; immutable collections ensure **identical input recreates identical values**, while **the sink must prevent duplicate writes**. If the checkpoint advances before the sink and the worker dies, data is lost. Never mark a chunk “DONE” just because `Stream.toList()` returned.
 
-### Một batch cần coverage, không chỉ snapshot immutable
+### A Batch Needs Coverage, Not Just Immutable Snapshots
 
-Giả sử có các chunk:
+Suppose chunks stand at:
 
 ```text
 [0,100)   DONE
@@ -1182,19 +1182,19 @@ Giả sử có các chunk:
 [300,400) DONE
 ```
 
-Việc mỗi chunk giữ `List.copyOf` không chứng minh đầu vào `[100,400)` đã hoàn tất. Muốn nâng checkpoint tuần tự, **frontier liên tục** chỉ được đến 100. Với snapshot đầu ra có nhiều part, manifest phải xác nhận đủ tất cả phần bắt buộc; không lấy `maxCompletedOffset=400` làm bằng chứng không có lỗ hổng.
+Each chunk holding `List.copyOf` does not prove `[100,400)` is complete. To advance a sequential checkpoint, the **contiguous frontier** reaches only 100. For multi-part output snapshots, manifests must verify all mandatory parts; never treat `maxCompletedOffset=400` as proof of zero gaps.
 
-### Thay đổi source/reference snapshot giữa replay
+### Changing Source/Reference Snapshots Between Replays
 
-Nếu một chunk được replay với cùng `chunkId` nhưng Catalog đã đổi từ v3 sang v4, phép enrich có thể cho output khác. Một snapshot immutable giúp cố định version **trong một attempt**, còn hệ cần giữ/pin reference version **giữa nhiều attempts** hoặc chủ động tạo một run/correction mới. Nếu cùng output key nhưng payload khác, báo conflict/version change theo contract, không âm thầm overwrite.
+If a chunk replays with the same `chunkId` while Catalog shifted from v3 to v4, enrichment can emit different output. An immutable snapshot locks the version **within one attempt**, yet the system must pin reference versions **across attempts** or explicitly launch a new run/correction. If the same output key yields a different payload, report a conflict/version change per contract rather than silently overwriting.
 
-## 17. Phân tán: immutable payload và protocol truyền dữ liệu
+## 17. Distributed Processing: Immutable Payloads and Data Transport Protocols
 
-Khi worker A gửi stage output sang worker B:
+When worker A sends stage output to worker B:
 
 ```text
 Worker A                            Worker B
-  StageBatch immutable
+  Immutable StageBatch
        |
   serialize(schema v3)
        |
@@ -1207,18 +1207,18 @@ Worker A                            Worker B
                                  keyed state / sink
 ```
 
-Những điều collection snapshot trong Java **không tự bảo đảm**:
+What Java collection snapshots **do not guarantee by themselves**:
 
-1. **Không mất/lặp gói tin:** network/broker có thể retry, giao lại hoặc mất khi chưa có ack bền.
-2. **Không đổi thứ tự:** event-time hoặc entity revision có thể khác thứ tự arrival; `List.copyOf` không sắp xếp.
-3. **Không sai schema/serialization:** một record mới thêm trường/đổi đơn vị tiền phải được validate version.
-4. **Không tạo owner duy nhất:** hai worker có thể cùng xử lý key do rescale/split-brain; cần epoch/fencing/state ownership.
-5. **Không có global atomic snapshot:** `Map.copyOf` ở worker A và B tại hai thời điểm khác nhau không thành snapshot cluster nhất quán.
-6. **Không tạo backpressure:** producer vẫn có thể tạo snapshot nhanh hơn worker tiêu thụ, khiến queue/heap tăng.
+1. **No dropped/duplicated messages:** networks/brokers can retry, redeliver, or lose unacked messages.
+2. **No reordering:** event-time or entity revision order can differ from arrival order; `List.copyOf` does not sort.
+3. **No schema/serialization errors:** records adding fields or changing currency units require version validation.
+4. **No single owner:** two workers may process the same key during rescales/split-brains; epochs/fencing/state ownership are needed.
+5. **No cluster-wide atomic snapshot:** `Map.copyOf` on workers A and B at different instants does not yield a consistent cluster snapshot.
+6. **No backpressure:** producers can still build snapshots faster than consumers drain them, swelling queues/heap.
 
-### Đóng băng trước serialize và giữ source provenance
+### Freeze Before Serializing and Preserve Source Provenance
 
-Với một message vận chuyển:
+For a transport message:
 
 ```text
 StageMessage {
@@ -1235,11 +1235,11 @@ StageMessage {
 }
 ```
 
-Reader deserializes rồi tạo immutable stage objects, kiểm field bắt buộc, null, units và version. `messageId` ổn định giúp dedup việc giao lại; `ownerEpoch` ngăn stale writer nếu sink kiểm, còn `sourceOffsetRange` giúp tiến độ. Bản thân metadata **không đủ** nếu thiếu transaction/ack/retention phù hợp.
+The receiver deserializes into immutable stage objects, validating required fields, nulls, units, and versions. Stable `messageId` deduplicates redeliveries; `ownerEpoch` stops stale writers if sinks enforce it; `sourceOffsetRange` tracks progress. Metadata alone **is insufficient** without matching transactions, acks, and retention.
 
-### Không dùng iteration order của map làm giao thức
+### Never Use Map Iteration Order as a Protocol
 
-Nếu serialize `Map.copyOf` bằng cách duyệt các entry theo order chưa được bảo đảm, hai worker có thể tạo byte stream khác nhau cho **cùng dữ liệu logic**. Một cách ổn định:
+Serializing `Map.copyOf` by iterating entries in an unguaranteed order can cause two workers to emit different byte streams for **identical logical data**. A deterministic approach:
 
 ```java
 import java.util.Comparator;
@@ -1256,74 +1256,74 @@ var sortedEntries = totals.entrySet().stream()
         .comparing((Map.Entry<Key, Long> e) -> e.getKey().tenant())
         .thenComparing(e -> e.getKey().category()))
     .toList();
-// Serializer có thể ghi sortedEntries theo canonical format.
+// Serializer can write sortedEntries in canonical format.
 ```
 
-Serializer còn phải chuẩn hóa encoding, numeric precision, null representation, timestamp/timezone, schema version và escape rules; sort entry **chỉ giải quyết một phần** tính xác định. Với key có field `null`, comparator cũng cần policy rõ, không dựa vào NPE.
+Serializers must also standardize encoding, numeric precision, null representation, timestamps/time zones, schema version, and escaping rules; sorting entries **solves only part** of determinism. When keys allow `null` fields, comparators need explicit null policies instead of risking NPEs.
 
-## 18. Hiệu năng và bộ nhớ: immutable không có nghĩa luôn copy cả thế giới
+## 18. Performance and Memory: Immutability Does Not Mean Copying Everything Forever
 
-Việc chụp một `List` n phần tử bằng cách copy cấu trúc có chi phí thường tỷ lệ với số phần tử, trong khi element có thể được **dùng chung an toàn** khi thật sự immutable. Deep copy toàn bộ object graph trên mỗi stage có thể gây:
+Snapshotting an n-element `List` copies structure at roughly linear cost in elements, while genuinely immutable elements can be **safely shared**. Deep-copying entire object graphs at every stage can cause:
 
-- Tăng CPU để cấp phát và duyệt hàng triệu đối tượng.
-- Tăng heap/GC và retention vì nhiều phiên bản cùng sống.
-- Tăng serialization/network nếu mỗi stage tái đóng gói dữ liệu lớn.
-- Tăng độ trễ của window/keyed state có hot key.
-- Tăng checkpoint size khi dùng snapshot không phù hợp.
+- Higher CPU cost allocating and scanning millions of objects.
+- Higher heap/GC and retention as multiple versions stay alive simultaneously.
+- Higher serialization/network overhead if stages repackage huge payloads.
+- Higher latency in windows/keyed state on hot keys.
+- Larger checkpoints when snapshots are misused.
 
-**Không giải bài toán này bằng cách trả lại mutable backing list cho mọi người.** Thay vào đó chọn **ranh giới snapshot có giá trị nghiệp vụ**, không snapshot cho từng dòng.
+**Never solve this by exposing mutable backing lists to everyone.** Instead choose **snapshot boundaries with real business value**, rather than snapshotting on every individual row.
 
-### Bốn lựa chọn tối ưu
+### Four Optimization Choices
 
-| Tình huống | Cách làm thường phù hợp | Cảnh báo |
+| Scenario | Typically Appropriate Approach | Caveat |
 |---|---|---|
-| Batches kích thước vừa | Build mutable cục bộ rồi `List.copyOf` khi xong | Phải kiểm element immutable |
-| Streaming nhiều sự kiện | Mutable keyed state có owner; emit immutable value snapshot khi trigger | Checkpoint/state consistency |
-| Snapshot nhiều version lớn | Immutable persistent data structures/structural sharing nếu có giải pháp phù hợp | Không tự có trong Java Collections tiêu chuẩn |
-| File/buffer quá lớn | Chunks immutable có bounded count/bytes, staging/manifest bền | Không giữ tất cả chunks/futures trong RAM |
-| Lookup reference dùng lại | Bản `Map` immutable pin theo catalog version | Cache eviction/retention và quyền truy cập |
-| Group lớn | Local mutable accumulation/partial merge rồi immutable result | Map merge phải đúng toán học và overflow |
+| Medium-sized batches | Build locally mutable, then `List.copyOf` when finished | Must verify elements are immutable |
+| High-volume streaming | Owned mutable keyed state; emit immutable value snapshots on trigger | Checkpoint/state consistency |
+| Many large versioned snapshots | Immutable persistent data structures / structural sharing if suitable | Not built into standard Java Collections |
+| Huge files/buffers | Bounded immutable chunks (count/bytes), durable staging/manifest | Never hold all chunks/futures in RAM |
+| Reused reference lookups | Immutable `Map` pinned to catalog version | Cache eviction/retention and access control |
+| Large groups | Local mutable accumulation/partial merge, then immutable result | Map merge must preserve math and overflow checks |
 
-Các thư viện persistent collections có thể hỗ trợ structural sharing, nhưng **không cần dùng khi code Java 17 đơn giản đã đáp ứng**. Nếu sử dụng ngoài standard library, phải đánh giá version, semantics, serialization và memory. Structural sharing chỉ an toàn khi **không có mutable child bị chia sẻ**.
+Persistent-collection libraries can provide structural sharing, yet **are unnecessary when simple Java 17 code suffices**. If adopting non-standard libraries, evaluate versioning, semantics, serialization, and memory footprint. Structural sharing is safe only when **no shared mutable child exists**.
 
-### Copy-on-write không phải lựa chọn mặc định cho high-throughput
+### Copy-on-Write Is Not the Default for High-Throughput
 
-`CopyOnWriteArrayList` tạo bản sao mảng khi sửa, phù hợp kiểu workload **đọc rất nhiều, sửa ít** (ví dụ danh sách handler/config). Nó **không** phù hợp mặc định cho một stream liên tục thêm hàng trăm nghìn events vì chi phí sao chép mỗi mutation. Cũng không tự bảo vệ mutable elements bên trong.
+`CopyOnWriteArrayList` copies its backing array on writes, suiting **read-heavy, write-rare** workloads (like handler/config lists). It is **unsuitable** by default for streams continuously appending hundreds of thousands of events due to per-mutation copy cost. Nor does it protect mutable elements inside.
 
-### Đánh giá định lượng
+### Quantitative Assessment
 
-Giả sử một batch có `n=1.000.000` immutable records. Nếu mỗi stage tạo một `List.copyOf`, ít nhất các cấu trúc list và tham chiếu phải được quản lý, trong khi object records có thể được reuse. Nếu giữ cả input và ba snapshots cùng lúc, memory overhead đáng kể dù không deep-copy từng record. Benchmark cần đo:
+Suppose a batch holds `n=1,000,000` immutable records. If each stage calls `List.copyOf`, at least container structures and reference arrays must be managed while record objects may be reused. Retaining input alongside three snapshots simultaneously still incurs substantial memory overhead despite avoiding deep-copying records. Benchmarks should measure:
 
-- Peak heap, allocation rate, GC pause, retention của snapshots.
-- Copy/serialization time tại boundary, CPU và throughput commit bền.
-- Queue bytes/age, backpressure và số snapshots đang in-flight.
-- Kích thước bản build/reference map, fan-out join và group cardinality.
-- Checkpoint size/recovery time, không chỉ tốc độ `map` trong RAM.
+- Peak heap, allocation rate, GC pauses, and snapshot retention.
+- Boundary copy/serialization time, CPU, and durable commit throughput.
+- Queue bytes/age, backpressure, and in-flight snapshot count.
+- Reference map size, join fan-out, and group cardinality.
+- Checkpoint size/recovery time, not just in-RAM `map` speed.
 
-Một số trường hợp dùng `List.copyOf` có thể **tái sử dụng list đã immutable**; đừng suy overhead chính xác bằng `n × 8 bytes` mà không đo JVM layout, compressed references và lifetime thật.
+In some cases `List.copyOf` **reuses an already-immutable list**; never estimate exact overhead as `n × 8 bytes` without measuring JVM object layouts, compressed references, and true lifetimes.
 
-## 19. Null, duplicate, order và schema cần được giải quyết trước khi freeze
+## 19. Nulls, Duplicates, Ordering, and Schema Must Be Resolved Before Freezing
 
-Snapshot bất biến là **cam kết không đổi về sau**, không phải một phép validation hoàn chỉnh. Những lỗi phải phát hiện trước hoặc trong quá trình freeze:
+An immutable snapshot is a **promise not to mutate later**, not a complete validation pass. Issues to resolve before or during freezing:
 
-| Vấn đề | Ví dụ | Chính sách rõ ràng |
+| Issue | Example | Explicit Policy |
 |---|---|---|
-| Null trong List | Bản ghi nguồn chưa parse xong | Reject/null-safe model; `List.copyOf` không nhận null |
-| Null Map value | LEFT JOIN không tìm reference | Dùng `Optional`/result status hoặc kiểu nullable trong row đã định nghĩa; `Map.copyOf` không nhận null value |
-| Duplicate eventId | Broker giao lại | Kiểm unique theo event identity; không dùng `Set.copyOf` để âm thầm giảm count |
-| Duplicate dimension key N:1 | Hai Catalog rows cùng tenant+sku | Fail hoặc tie-break theo version có kiểm chứng |
-| Join N:M | Một fact có nhiều reference hợp lệ | Giữ list nhiều match, không ép map single value |
-| Record có mutable child | `record Row(byte[] data)` | Defensive deep copy hoặc immutable wrapper |
-| Hash key mutable | Thay key sau `HashMap.put` | Dùng immutable value key |
-| Source đổi giữa copy | Producer sửa `ArrayList` đồng thời | Copy trong owner/synchronization, không copy race |
-| Order không rõ | `HashMap`, `Set.copyOf` | Sort canonical trước serialize hoặc giữ ordered snapshot phù hợp |
-| Timestamp khác timezone | Group window lệch | Dùng `Instant`/UTC và window contract |
-| Units tiền không nhất quán | 100.0 đồng vs 100 cents | Canonical units, precision, validation |
-| Schema/version mismatch | Consumer hiểu trường mới theo schema cũ | Versioned schema, reject/migrate có chủ đích |
+| Null in List | Unparsed source record | Reject/null-safe model; `List.copyOf` forbids null |
+| Null Map value | LEFT JOIN reference miss | Use `Optional`/result status or typed nullable row field; `Map.copyOf` forbids null values |
+| Duplicate eventId | Broker redelivery | Enforce uniqueness by event identity; never silently shrink counts with `Set.copyOf` |
+| Duplicate N:1 dimension key | Two Catalog rows sharing tenant+sku | Fail or tie-break by verified version |
+| N:M Join | One fact matches many valid references | Keep list of matches; never force into single-value map |
+| Record with mutable child | `record Row(byte[] data)` | Defensive deep copy or immutable wrapper |
+| Mutable hash key | Mutating key after `HashMap.put` | Use immutable value keys |
+| Source mutates mid-copy | Producer edits `ArrayList` concurrently | Copy within owner/synchronization, never under race |
+| Unspecified order | `HashMap`, `Set.copyOf` | Canonical sort before serializing or use ordered snapshot |
+| Mixed timezones | Skewed group windows | Use `Instant`/UTC and contracted windows |
+| Inconsistent currency units | 100.0 dollars vs. 100 cents | Canonical units, precision, validation |
+| Schema/version mismatch | Consumer reads new field under old schema | Versioned schema, explicit reject/migrate |
 
-### Mẫu diễn đạt trạng thái thiếu dữ liệu
+### Pattern for Expressing Missing Data
 
-Nếu một field `category` có thể không match trong LEFT JOIN, có thể tạo value object:
+If a `category` field can miss in a LEFT JOIN, define a value object:
 
 ```java
 import java.util.Objects;
@@ -1342,49 +1342,49 @@ record FoundCategory(String value) implements CategoryLookup {
 record MissingCategory(String reason) implements CategoryLookup {}
 ```
 
-Khi đó mỗi `EnrichedOrder` chứa một `CategoryLookup` thay vì chèn `null` vào `Map.copyOf`. Có thể kiểm rõ FOUND/MISSING, tách unmatched branch, và không vô tình biến missing thành category có tên `"UNKNOWN"` nếu nghiệp vụ không cho phép. Với Java 17, sealed interfaces và records là các tính năng ngôn ngữ tiêu chuẩn; class names ở đây chỉ dùng làm value model cho stage.
+Each `EnrichedOrder` then holds a `CategoryLookup` instead of stuffing `null` into `Map.copyOf`. You can cleanly check FOUND/MISSING, route unmatched branches, and avoid accidentally turning missing lookups into a category named `"UNKNOWN"` when disallowed. In Java 17, sealed interfaces and records are standard features; class names here model stage values.
 
-### Không xóa dữ liệu sai chỉ để `List.copyOf` chạy được
+### Never Drop Bad Data Just to Make `List.copyOf` Succeed
 
-`raw.stream().filter(Objects::nonNull).toList()` có thể làm loss input nếu null record là **lỗi phải được thống kê/giải quyết**. Trước khi bỏ, phải phân loại, lưu rejected/quarantine theo contract, và chỉ checkpoint khi nhánh lỗi đã xử lý an toàn. Một snapshot “sạch” nhưng bỏ input âm thầm không phải output đúng.
+`raw.stream().filter(Objects::nonNull).toList()` silently drops records if nulls represent **errors that must be counted and resolved**. Before filtering out, classify and persist rejected/quarantined rows per contract, advancing checkpoints only once error branches are safely handled. A “clean” snapshot achieved by silently discarding inputs is wrong output.
 
-## 20. Kiểm thử collection boundary: alias, race và replay
+## 20. Testing Collection Boundaries: Aliases, Races, and Replays
 
-Một bài test chỉ gọi `snapshot.add` rồi thấy `UnsupportedOperationException` **không đủ**. Cần chứng minh **người khác không thể sửa giá trị qua alias**, không có lỗ hổng ở nested values, và khi replay từ cùng snapshot/version, output có thể đối soát.
+A test that merely calls `snapshot.add` and expects `UnsupportedOperationException` **is insufficient**. You must prove **nobody can mutate values through an alias**, no nested-value leaks exist, and replaying from the same snapshot/version reconciles cleanly.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Test | Cách thực hiện | Kỳ vọng |
+| Test | Execution | Expected |
 |---|---|---|
-| Unmodifiable view vẫn live | Bọc `ArrayList` rồi sửa list gốc | View thấy thay đổi, chỉ dùng nơi có contract live |
-| List snapshot không đổi | `List.copyOf`, sau đó `source.add/clear` | Snapshot giữ nguyên nội dung |
-| Mutable element còn leak | `List.copyOf(List<MutableOrder>)`, sửa một order | Test phát hiện snapshot nông |
-| Immutable record | `List.copyOf(List<OrderAmount>)` | Không có đường sửa amount qua alias |
-| Record có nested list | Constructor không copy vs có `List.copyOf` | Bản có copy không đổi khi input list thay |
-| Map lồng List | `Map.copyOf` nhưng value `ArrayList` | Test phát hiện mutation của nested list |
-| Deep nested boundary | Freeze từng list và immutable records | Thay đổi source map/list không làm snapshot đổi |
-| Array payload | Sửa mảng đầu vào và mảng getter trả | Hai thay đổi không làm đổi snapshot |
-| Null trong factory | `List.of/copyOf` với null | Ném lỗi; pipeline có reject policy |
-| Duplicate event ID | Hai record cùng eventId | Không im lặng loại bằng `Set.copyOf` nếu cần audit |
-| Duplicate catalog N:1 | Hai row cùng `JoinKey` | Fail hoặc tie-break hợp đồng; không chọn ngẫu nhiên |
-| Stream terminal | `toList`, `toUnmodifiableList`, `Collectors.toList` | Hiểu đúng guarantee từng loại |
-| Map ordering | `Map.copyOf(LinkedHashMap)` | Không dựa iteration order; canonical serialization |
-| Race khi chụp | Producer sửa `HashMap` đồng thời snapshot | Phải có owner/lock; không copy trực tiếp khi race |
-| Async handoff | Source mutable sau `submit` | Snapshot giữ giá trị khi task đọc |
-| Window update | V1 INITIAL rồi v2 UPDATE | V1 không đổi, v2 phản ánh state mới |
-| CDC stale revision | Revision 6 trước 5 | Không ghi lùi; snapshot cũ giữ nguyên |
-| Join reference refresh | Catalog v3→v4 giữa batch | Batch pin đúng version, không trộn |
-| Retry cùng input snapshot | Tính lại cùng source/reference/transform | Canonical content có thể đối soát |
-| Replay cùng event ở chunk khác | Dù collections khác nhau | Sink dedup business ID hoặc reconcile đúng |
-| Hot key & large groups | Nhiều state/list values | Memory bounded; không OOM do copy từng event |
-| Multi-worker rescale | Chuyển owner khi state pending | Checkpoint/epoch/version đúng, không dùng stale output |
+| Unmodifiable view remains live | Wrap `ArrayList`, then mutate original | View sees changes; use only under live-view contract |
+| List snapshot unchanged | `List.copyOf`, then `source.add/clear` | Snapshot retains original contents |
+| Mutable element still leaks | `List.copyOf(List<MutableOrder>)`, mutate an order | Test exposes shallow snapshot |
+| Immutable record | `List.copyOf(List<OrderAmount>)` | No path to mutate amount via alias |
+| Record with nested list | Constructor without copy vs. with `List.copyOf` | Copied version stays unchanged when input list mutates |
+| Map holding Lists | `Map.copyOf` with `ArrayList` values | Test catches mutation of nested list |
+| Deep nested boundary | Freeze each list and immutable records | Mutations to source map/lists leave snapshot untouched |
+| Array payload | Mutate input array and getter-returned array | Neither mutation affects snapshot |
+| Null in factory | `List.of/copyOf` with null | Throws; pipeline enforces reject policy |
+| Duplicate event ID | Two rows sharing eventId | Never silently dropped via `Set.copyOf` when auditing required |
+| Duplicate N:1 catalog | Two rows sharing `JoinKey` | Fail or tie-break per contract; never arbitrary |
+| Stream terminals | `toList`, `toUnmodifiableList`, `Collectors.toList` | Respect exact guarantees of each |
+| Map ordering | `Map.copyOf(LinkedHashMap)` | Do not rely on iteration order; canonical serialization |
+| Capture race | Producer mutates `HashMap` during snapshot | Requires owner/lock; never copy under race |
+| Async handoff | Mutate source after `submit` | Snapshot keeps values when task reads |
+| Window update | V1 INITIAL then v2 UPDATE | V1 unchanged; v2 reflects new state |
+| CDC stale revision | Revision 6 before 5 | Never overwrites backward; old snapshot stays intact |
+| Join reference refresh | Catalog v3→v4 mid-batch | Batch pins single version, never mixes |
+| Retry same input snapshot | Recompute same source/reference/transform | Canonical content reconciles |
+| Replay same event in another chunk | Different collection instances | Sink deduplicates business ID or reconciles cleanly |
+| Hot keys & large groups | Heavy state/list values | Memory bounded; no OOM from per-event copying |
+| Multi-worker rescale | Ownership shifts with pending state | Checkpoints/epochs/versions align; stale output blocked |
 
-### Test thêm cho `ImmutablePipelineDemo`
+### Additional Tests for `ImmutablePipelineDemo`
 
-Có thể đặt các dòng sau **bên trong `main` của `ImmutablePipelineDemo`**, nơi đã có `input`, `catalog` và `result`:
+You can place the following checks **inside `main` of `ImmutablePipelineDemo`**, where `input`, `catalog`, and `result` are in scope:
 
 ```java
-// Snapshot source không thể bị mutate qua accessor.
+// Source snapshot cannot be mutated via accessor.
 try {
     input.rows().clear();
     throw new AssertionError("StageBatch leaked mutable rows");
@@ -1392,7 +1392,7 @@ try {
     // PASS.
 }
 
-// Snapshot reference không cho phép sửa key/value mapping.
+// Reference snapshot forbids mutating key/value mappings.
 try {
     catalog.categories().put(
         new JoinKey("T1", "SKU-A"), "WRONG"
@@ -1402,7 +1402,7 @@ try {
     // PASS.
 }
 
-// Tính lại trên cùng snapshot/transform/reference.
+// Recompute over the same snapshot/transform/reference.
 AggregationSnapshot replay = aggregate(
     enrich(normalize(input), catalog), catalog
 );
@@ -1411,18 +1411,18 @@ if (!result.equals(replay)) {
 }
 ```
 
-Hai kết quả `result.equals(replay)` có thể so sánh theo value vì:
+Both results `result.equals(replay)` compare by value because:
 
-- `AggregationSnapshot` là record, `Map` so equality theo entry values không phụ thuộc iteration order;
-- `GroupKey` và `Totals` là immutable records có value-based equality;
-- Source/reference/transform versions không đổi;
-- Aggregate theo số nguyên với `Math.addExact` cho một tập event giống nhau.
+- `AggregationSnapshot` is a record whose `Map` compares equality by entry values independent of iteration order;
+- `GroupKey` and `Totals` are immutable records with value-based equality;
+- Source/reference/transform versions stayed identical;
+- Integer aggregation via `Math.addExact` processes an identical set of events.
 
-Tuy nhiên, **equality của object trong RAM chưa thay thế** kiểm checksum/serialization/backend commit và tính đầy đủ của source ranges. Ngoài ra, nếu thay số nguyên bằng phép cộng số thực dấu phẩy động, thứ tự reduction song song có thể ảnh hưởng kết quả do non-associativity; cần thiết kế precision/tolerance và deterministic reduction phù hợp.
+However, **in-RAM object equality does not replace** verifying checksums, serialization, backend commits, and source-range completeness. Furthermore, replacing integer math with floating-point addition lets parallel reduction order alter results due to non-associativity; define precision/tolerance and deterministic reduction accordingly.
 
-### Test cạnh tranh không dựa vào `Thread.sleep`
+### Concurrency Test Without `Thread.sleep`
 
-Để kiểm một stage **không bị lộ mutable alias**, có thể tạo source, snapshot rồi dùng `CountDownLatch` để cho worker đọc **sau** khi producer cố thay source. Test này xác định lỗi alias của view, nhưng không chứng minh một mutable source được sửa đồng thời là thread-safe:
+To verify a stage **does not leak mutable aliases**, build a source, snapshot it, and use a `CountDownLatch` so a worker reads **after** the producer attempts to mutate the source. This test catches live-view aliasing bugs, though it does not prove concurrent mutations on a mutable source are thread-safe:
 
 ```java
 import java.util.ArrayList;
@@ -1451,35 +1451,35 @@ if (read.join() != 1 || source.size() != 2) {
 }
 ```
 
-Thử tương tự với `Collections.unmodifiableList(source)` sẽ cho size 2 (vì view live). Cần thêm stress test **nhiều producer, nhiều consumer và mutation của nested elements** để tìm alias chưa đóng băng; với distributed processing, tiếp tục bằng test backend/serialization, restart, replay và rescale.
+Trying the same with `Collections.unmodifiableList(source)` yields size 2 (live view). Add stress tests with **multiple producers, multiple consumers, and nested-element mutations** to catch unfrozen aliases; for distributed processing, follow up with backend/serialization, restart, replay, and rescale tests.
 
-## 21. Checklist chọn collection bất biến tại ranh giới công đoạn
+## 21. Checklist for Choosing Immutable Collections at Stage Boundaries
 
-1. **Ranh giới thực sự ở đâu?** Hàm nội bộ cùng owner, queue giữa threads, message giữa workers, checkpoint hay sink?
-2. **Ai sở hữu backing collection?** Sau khi bàn giao, còn một reference mutable nào từ producer có thể sửa dữ liệu không?
-3. **Unmodifiable view hay immutable snapshot?** Có cần dữ liệu thay đổi live hay phải đóng băng giá trị tại một thời điểm?
-4. **Collection có nested mutable values không?** `List<MutableRow>`, `Map<K,List<V>>`, array, `Date`, buffer, object graph?
-5. **Constructor và getter** đã defensive-copy đầy đủ khi có mutable child chưa?
-6. **Record/JoinKey/GroupKey** có thật sự immutable về cả các field lồng và stable `equals/hashCode` không?
-7. **Null policy** đã có typed result/validation hay đang âm thầm bỏ dữ liệu để `List.copyOf` chạy được?
-8. **Duplicate policy** đã kiểm event ID, dimension key và join multiplicity hay `Set.copyOf` đang giấu lỗi?
-9. **Thứ tự kết quả** có được yêu cầu? Nếu cần checksum/serialization deterministic thì đã canonical-sort chưa?
-10. **Stream collector** có bảo đảm output unmodifiable không? Có dùng `Collectors.toList` như một giả định sai không?
-11. **Mutable state nội bộ** có owner/synchronization rõ? Có chụp snapshot dưới owner/lock thay vì copy trong race không?
-12. **Async handoff** có đóng băng trước khi `submit`, và safe publication theo Java Memory Model không?
-13. **Reference snapshot** có version/tenant/schema, được pin suốt công đoạn join và khi replay không?
-14. **Batch chunks** có đủ manifest/ranges, chỉ checkpoint sau output/reject branches bền không?
-15. **Streaming windows** có immutable INITIAL/UPDATE/FINAL và result version, không sửa v1 khi state tiến v2 không?
-16. **CDC/entity updates** có revision guard, tombstone, before-image và retraction đúng không?
-17. **Distributed message** có schema/transform/reference version, checksum và ownership epoch khi cần không?
-18. **Immutable snapshot vs durable checkpoint** có được phân biệt rõ? Bản trong RAM không tự sống qua crash.
-19. **Idempotent output** có stable operation/result key và xử lý retry/unknown commit, không chỉ dựa vào collection immutable không?
-20. **Performance** có đo heap/GC/copy time, queue bytes, hot keys, snapshot retention và throughput commit thực không?
-21. **Backpressure** có giữ số outstanding snapshots/chunks hữu hạn, tránh copy/giữ cả dataset nhiều lần không?
-22. **Tests** có kiểm alias, nested copy, array getter, null, duplicate, concurrent read, replay, late events, rescale và output correctness không?
+1. **Where is the real boundary?** Same-owner internal method, cross-thread queue, inter-worker message, checkpoint, or sink?
+2. **Who owns the backing collection?** After handoff, can any mutable reference on the producer still alter data?
+3. **Unmodifiable view or immutable snapshot?** Should data reflect live changes or freeze point-in-time values?
+4. **Does the collection hold nested mutable values?** `List<MutableRow>`, `Map<K,List<V>>`, arrays, `Date`, buffers, object graphs?
+5. **Do constructors and getters** defensive-copy all mutable children completely?
+6. **Are Record/JoinKey/GroupKey** genuinely immutable across nested fields with stable `equals/hashCode`?
+7. **Does null handling** use typed results/validation rather than silently dropping records so `List.copyOf` runs?
+8. **Does duplicate policy** verify event IDs, dimension keys, and join multiplicity rather than hiding bugs with `Set.copyOf`?
+9. **Is output order required?** Are entries canonically sorted before checksums/serialization when determinism is needed?
+10. **Does the Stream collector** guarantee unmodifiable output? Are you wrongly assuming `Collectors.toList` guarantees anything?
+11. **Does internal mutable state** have clear ownership/synchronization? Are snapshots captured under owner/lock rather than mid-race?
+12. **Are async handoffs** frozen before `submit` and safely published per the Java Memory Model?
+13. **Are reference snapshots** versioned/tenant-scoped/schema-pinned throughout joins and replays?
+14. **Do batch chunks** carry complete manifests/ranges and checkpoint only after outputs/reject branches are durable?
+15. **Do streaming windows** emit immutable INITIAL/UPDATE/FINAL with result versions without mutating v1 as state advances to v2?
+16. **Do CDC/entity updates** enforce revision guards, tombstones, before-images, and proper retractions?
+17. **Do distributed messages** carry schema/transform/reference versions, checksums, and ownership epochs where needed?
+18. **Are immutable snapshots vs. durable checkpoints** clearly separated? In-RAM objects do not survive crashes.
+19. **Do idempotent outputs** enforce stable operation/result keys and handle retries/unknown commits beyond in-memory immutability?
+20. **Are performance metrics measured** for heap/GC/copy time, queue bytes, hot keys, snapshot retention, and true commit throughput?
+21. **Does backpressure** bound outstanding snapshots/chunks, avoiding copying/retaining entire datasets repeatedly?
+22. **Do tests verify** aliasing, nested copies, array getters, nulls, duplicates, concurrent reads, replays, late events, rescales, and output correctness?
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Chọn collection bất biến tại ranh giới công đoạn** là cách thiết lập một hợp đồng **ai được sửa dữ liệu, khi nào dữ liệu được đóng băng và phiên bản nào được chuyển giao**. Trong Java 17, `List.copyOf`, `Map.copyOf`, `Set.copyOf`, `List.of` và `Stream.toList()` giúp tạo cấu trúc unmodifiable; nhưng **`Collections.unmodifiable*` thường chỉ là view**, còn `copyOf` là **snapshot nông** nên không bảo vệ mutable elements hoặc nested containers. Vì thế, dùng immutable value records, defensive copy và freeze theo từng tầng cần thiết trước khi publish.
+**Choosing immutable collections at stage boundaries** establishes a contract specifying **who may mutate data, when data is frozen, and which version is handed off**. In Java 17, `List.copyOf`, `Map.copyOf`, `Set.copyOf`, `List.of`, and `Stream.toList()` construct unmodifiable containers; however, **`Collections.unmodifiable*` is normally just a view**, and `copyOf` is a **shallow snapshot** that leaves mutable elements and nested containers exposed. Therefore use immutable value records, defensive copies, and multi-level freezing before publication.
 
-Trong module DATA_PROCESSING, thiết kế thực tế thường là **mutable working state thuộc một owner** để normalize, group, join và cập nhật window hiệu quả, rồi **immutable stage output** có snapshot/version/provenance để giao cho consumer, executor, sink hoặc network serializer. Bất biến giúp tránh alias và tạo đầu ra có thể đối soát, nhưng **không tự tạo transaction, checkpoint, backpressure, idempotency hay quyền sở hữu phân tán**. Khi kết hợp đúng collection boundary với các giao thức ấy, pipeline batch/streaming/phân tán có thể mở rộng và phục hồi **mà không âm thầm thay đổi dữ liệu đã bàn giao hoặc công bố một phiên bản kết quả không nhất quán**.
+In DATA_PROCESSING, the practical design is usually **single-owner mutable working state** to normalize, group, join, and update windows efficiently, followed by **immutable stage outputs** carrying snapshots, versions, and provenance for consumers, executors, sinks, or network serializers. Immutability prevents aliasing bugs and makes outputs reconcilable, yet **never supplies transactions, checkpoints, backpressure, idempotency, or distributed ownership by itself**. Combining sound collection boundaries with those protocols enables batch, streaming, and distributed pipelines to scale and recover **without silently mutating handed-off data or publishing inconsistent result versions**.

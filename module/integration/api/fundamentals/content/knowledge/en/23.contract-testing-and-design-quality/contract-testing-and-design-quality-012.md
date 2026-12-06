@@ -1,26 +1,26 @@
-# Dùng môi trường sandbox và dữ liệu mẫu để thử luồng tích hợp thực tế
+# Using Sandboxes and Sample Data to Test Real Integration Flows
 
-Một đội tích hợp có thể đọc OpenAPI rất kỹ, viết đúng HTTP request và vượt qua kiểm thử đơn vị, nhưng chỉ khi nối các thao tác thành **một hành trình có trạng thái** mới thấy những vấn đề quan trọng: token thiếu quyền, dữ liệu mẫu không tồn tại, đơn hàng vừa tạo chưa được hệ thống khác đọc thấy, webhook gửi hai lần, hoặc một lần `POST` timeout dù server đã ghi đơn. Vì vậy, trước khi kết nối production, người phát triển cần một môi trường được phép thử nghiệm, có dữ liệu đủ giống nghiệp vụ và có cách xác minh kết quả thực tế.
+An integration team can read OpenAPI carefully, craft valid HTTP requests, and pass unit tests, yet only when chaining operations into **a stateful journey** do critical issues appear: insufficient token scopes, missing sample entities, a newly created order not yet readable by another service, duplicate webhook deliveries, or a `POST` timing out after the server already persisted the order. Therefore, before connecting to production, developers need an authorized test environment containing business-realistic data and a way to verify real outcomes.
 
-**Sandbox** là môi trường tích hợp dành cho phát triển và thử nghiệm, thường tách biệt với tài nguyên production, sử dụng credential và dữ liệu thử nghiệm, đồng thời mô phỏng hoặc triển khai một phần hành vi của API thật. Sandbox giúp đối tác thực hành nhiều bước, kiểm thử hợp đồng, thử lỗi và xác nhận cách hệ thống của họ ứng xử. Tuy nhiên, **sandbox không tự chứng minh production có cùng dữ liệu, quyền, tải, độ trễ hay sự cố hạ tầng**.
+**A sandbox** is an integration environment dedicated to development and testing, typically isolated from production resources, using test credentials and synthetic data while simulating or running part of the real API behavior. Sandboxes let partners walk through multi-step flows, verify contracts, trigger error paths, and confirm how their systems behave. However, **a sandbox alone never proves production has identical data, permissions, load, latency, or infrastructure failures**.
 
-Bài học **“Dùng môi trường sandbox và dữ liệu mẫu để thử luồng tích hợp thực tế”** thuộc chương **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** của module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu chung của module là xem API như hợp đồng giao tiếp giữa các hệ thống: hiểu request–response và HTTP, dữ liệu trao đổi, lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng để thiết kế các tích hợp đúng nhu cầu. Vì vậy, việc “thử được một request” không phải đích cuối; chúng ta cần **kiểm tra hành vi từ đầu đến cuối, cả khi thành công và khi gặp lỗi có chủ đích**.
+The lesson **"Using Sandboxes and Sample Data to Test Real Integration Flows"** belongs to the **Contract Testing and Design Quality Evaluation** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The module treats APIs as communication contracts between systems: understanding request–response and HTTP, exchanged data, errors, versioning, security, reliability, and performance to build fit-for-purpose integrations. Thus, "getting one request to succeed" is not the finish line; we need **end-to-end behavioral verification, covering both success paths and deliberate failures**.
 
-Ví dụ xuyên suốt là một **Orders API B2B giả định**. Đối tác `Partner ERP` dùng sandbox để tạo đơn hàng, đọc trạng thái, yêu cầu xác nhận, nhận webhook và đối soát dữ liệu. Mọi URL, tenant ID, token placeholder, sản phẩm và hạn mức trong bài đều **chỉ là ví dụ minh họa**, không phải thông số hay credential của một dịch vụ có thật.
+Our running example is an **illustrative B2B Orders API**. Partner `Partner ERP` uses the sandbox to create orders, read statuses, confirm orders, receive webhooks, and reconcile state. Every URL, tenant ID, placeholder token, SKU, and limit here is **purely illustrative**, not credentials or parameters of any real service.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt sandbox, mock server, môi trường integration/staging và production theo mức độ chân thực, độ an toàn và giới hạn.
-2. Thiết kế **bộ dữ liệu mẫu có quan hệ nghiệp vụ**, trạng thái, quyền tenant và những giá trị biên hữu ích.
-3. Thực hiện luồng kiểm thử từ cấp credential, tạo đơn, đọc trạng thái đến xử lý webhook và kết quả cuối.
-4. Kiểm chứng lỗi authentication, authorization, validation, conflict, rate limit, timeout và idempotency.
-5. Viết test có thể lặp lại, có deadline, seed/cleanup, không phụ thuộc dữ liệu còn sót từ lần trước.
-6. Phân biệt những gì sandbox đã kiểm chứng với các rủi ro còn phải đánh giá ở production.
-7. Lập tiêu chí chấp nhận tích hợp bằng bằng chứng cụ thể, không chỉ dựa vào màn hình “200 OK”.
+1. Distinguish sandboxes, mock servers, integration/staging environments, and production by realism, safety, and limits.
+2. Design **sample datasets with realistic business relationships**, states, tenant permissions, and useful boundary values.
+3. Execute an end-to-end test flow from credential setup, order creation, and status lookup through webhook handling and final state checks.
+4. Verify authentication, authorization, validation, conflict, rate-limit, timeout, and idempotency error behaviors.
+5. Write repeatable tests with bounded deadlines, seeding/cleanup, and zero dependence on leftover state from prior runs.
+6. Separate what the sandbox verified from remaining risks that still require production-grade evaluation.
+7. Establish evidence-backed integration acceptance criteria rather than relying on a "200 OK" screen alone.
 
-## 1. Vì sao cần sandbox thay vì thử thẳng trên production?
+## 1. Why Use a Sandbox Instead of Testing Directly on Production?
 
-Một thao tác API tưởng đơn giản có thể làm thay đổi dữ liệu ngoài ý muốn:
+An innocent-looking API call can mutate real state unintentionally:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -33,85 +33,85 @@ Content-Type: application/json
 }
 ~~~
 
-Trên production, request có thể tạo đơn thật, giữ hàng tồn, kích hoạt email, xuất chứng từ hoặc dẫn đến thanh toán. Thử liên tục để tìm lỗi, gửi dữ liệu không hợp lệ hoặc chủ động ngắt kết nối có thể làm phiền người dùng và tạo chi phí thực.
+On production, this request might book a real order, reserve inventory, trigger emails, generate invoices, or initiate payment. Repeatedly probing error paths, sending malformed payloads, or dropping connections on purpose can disrupt real customers and incur financial cost.
 
-Sandbox tạo một ranh giới thử nghiệm:
+A sandbox establishes a safe testing boundary:
 
-- Có thể dùng **customer, SKU, order, job và transaction giả**.
-- Có thể xin token/scope dành riêng cho testing.
-- Có thể gửi request invalid, giả lập thiếu quyền và retry mà không tác động khách hàng thực.
-- Có thể kiểm tra webhook ở callback receiver thử nghiệm.
-- Có thể xóa/khởi tạo lại dữ liệu theo cơ chế công bố.
-- Có thể ghi lại bằng chứng test và tái chạy khi thay đổi SDK hoặc API.
+- Supports **synthetic customers, SKUs, orders, jobs, and transactions**.
+- Issues dedicated testing tokens and scopes.
+- Lets you send invalid payloads, simulate missing permissions, and retry safely without affecting real users.
+- Lets you test webhooks against a test callback receiver.
+- Provides documented mechanisms to reset or clean up data.
+- Captures repeatable test evidence whenever SDKs or APIs change.
 
-**Sandbox không phải “production nhưng được phép làm mọi thứ”.** Nó vẫn cần giới hạn quyền, rate limit, kiểm soát dữ liệu, tránh tấn công dịch vụ và cơ chế cleanup.
+**A sandbox is not "production where anything goes".** It still enforces access boundaries, rate limits, data hygiene, abuse prevention, and cleanup policies.
 
-## 2. Phân biệt sandbox, mock, integration, staging và production
+## 2. Distinguishing Sandbox, Mock, Integration, Staging, and Production
 
-Năm môi trường thường bị gọi lẫn:
+Five environments are frequently conflated:
 
-| Môi trường | Mục đích chính | Mức chân thực có thể có | Giới hạn nổi bật |
+| Environment | Primary Purpose | Possible Realism | Key Limitations |
 | --- | --- | --- | --- |
-| **Mock server** | Thử shape request/response trước khi backend sẵn sàng | Fixture hoặc rule mô phỏng | Có thể không có DB, auth, business side effect |
-| **Sandbox dành cho đối tác** | Onboarding, học API, thử workflow có kiểm soát | Có API thực, service giả lập hoặc kết hợp | Dữ liệu/quota/độ trễ khác production |
-| **Integration environment** | Kiểm tra tương tác của các thành phần do đội phát triển quản lý | Dependency/container/test service thực | Có thể không có toàn gateway/partner |
-| **Staging / pre-production** | Thử bản phát hành và cấu hình gần production | Thường gần kiến trúc production hơn | Dữ liệu/lưu lượng vẫn có thể khác đáng kể |
-| **Production** | Phục vụ nghiệp vụ thật | Hành vi vận hành thực | Không phải nơi tùy tiện gây lỗi/side effects |
+| **Mock server** | Verify request/response shapes before backend readiness | Static fixtures or rule stubs | Often lacks DB, real auth, or business side effects |
+| **Partner sandbox** | Onboarding, API learning, controlled workflow tests | Real API, simulated dependencies, or hybrid | Data, quotas, and latency differ from production |
+| **Integration environment** | Test interactions among services owned by the dev team | Real dependencies/containers/test services | May lack full edge gateways or external partners |
+| **Staging / pre-production** | Validate release candidates and production-like config | Closer to production architecture | Data shapes and traffic patterns may still diverge |
+| **Production** | Serve real business traffic | Actual operational behavior | Never a place for arbitrary fault probing or test mutations |
 
-Tên gọi không phải tiêu chuẩn kỹ thuật bắt buộc. Một nhà cung cấp có sandbox chỉ trả mock fixtures; nhà cung cấp khác chạy cùng backend code nhưng tách database và payment simulator. **Phải đọc khả năng thực của sandbox**, không suy từ tên.
+Labels are not standardized across vendors. One provider's sandbox merely replays static fixtures; another runs production backend code backed by an isolated database and payment simulator. **Inspect the sandbox's actual capabilities** rather than guessing from its name.
 
-### Ví dụ sự khác biệt có ảnh hưởng
+### Example of a Consequential Difference
 
-Sandbox có thể trả `201 Created` ngay cho mọi order hợp lệ, trong khi production dùng async queue cho một số loại đơn. Nếu người tích hợp chỉ kiểm tra `201`, họ có thể không biết cần xử lý `202 Accepted` và job status khi thật sự vận hành.
+A sandbox may return `201 Created` synchronously for all valid orders, whereas production uses async queues for certain order types. Integrators checking only `201` may fail to implement `202 Accepted` polling before go-live.
 
-Ngược lại, sandbox có thể cố ý có quota thấp để bảo vệ tài nguyên thử nghiệm. `429` trong sandbox không cho biết production sẽ có cùng ngưỡng; client vẫn cần xử lý `429` theo hợp đồng.
+Conversely, a sandbox may deliberately enforce low quotas to protect shared resources. Hitting `429` in a sandbox does not imply production shares the same limit; clients must still implement `429` handling per the contract.
 
-## 3. Ba lớp bằng chứng khi nói “đã kiểm thử sandbox”
+## 3. Three Layers of Evidence When Claiming "Sandbox Tested"
 
-Không nên gộp các cấp bằng chứng:
+Avoid collapsing distinct evidence tiers:
 
-1. **Request có thể gửi và được parse**: HTTP method, URL, headers và JSON đúng.
-2. **Contract được tuân thủ**: response, status, errors, security, schema, idempotency và lifecycle khớp hợp đồng.
-3. **Workflow nghiệp vụ hội tụ đúng**: kết quả cuối, dữ liệu liên quan, webhook và side effects ở bên nhận phù hợp.
+1. **Requests transmit and parse cleanly**: HTTP method, URL, headers, and JSON match syntax.
+2. **Contract compliance holds**: responses, statuses, errors, security, schemas, idempotency, and lifecycles match commitments.
+3. **Business workflows converge properly**: final state, linked entities, webhooks, and downstream side effects align.
 
-Ví dụ:
+For example:
 
 ~~~text
 POST /orders → 201
 ~~~
 
-chỉ chứng minh request cụ thể được tiếp nhận thành công. Nó **chưa chứng minh**:
+proves only that this specific request was accepted. It **does not prove**:
 
 ~~~text
-GET /orders/{id} → đúng resource và tenant
-Inventory reservation → đúng một lần
-Webhook order.created → receiver xác thực và lưu bền vững
-ERP local state → hội tụ sau retry/duplicate
+GET /orders/{id} → right resource and tenant
+Inventory reservation → applied exactly once
+Webhook order.created → receiver verifies signature and stores durably
+ERP local state → converges across retries and duplicates
 ~~~
 
-Nếu sandbox không mô phỏng Inventory hoặc webhook, test chỉ có thể phát biểu **điều đã quan sát**, không được khẳng định những phần chưa có.
+If a sandbox omits Inventory or webhooks, test reports must state **only what was observed**, without claiming coverage of unsimulated components.
 
-## 4. Một sandbox tốt cần công bố những gì?
+## 4. What Should a Well-Documented Sandbox Publish?
 
-| Khía cạnh | Thông tin nên công bố | Vì sao cần |
+| Aspect | Information to Publish | Why It Matters |
 | --- | --- | --- |
-| Base URL | Host/region, TLS và API version | Không gửi nhầm sang production |
-| Credential | Cách cấp token test, scopes, rotation | Gọi đúng quyền và tránh lộ secret |
-| Tenant model | Tenant IDs, tổ chức mẫu, isolation | Kiểm tra BOLA và dữ liệu chéo |
-| Dataset | Fixtures cố định, cách tạo/seed và reset | Test lặp lại được |
-| Behavior parity | Thành phần nào thật, mock, khác production | Tránh kết luận quá mức |
-| Data retention | TTL order/job/result/event và cleanup | Test không bị hỏng do dữ liệu cũ |
-| Quotas | Rate limit, concurrent jobs, body size | Thiết kế backoff hợp lý |
-| Time model | Đồng hồ thật/giả lập, timezone, độ trễ | Kiểm tra deadline và khoảng ngày |
-| Webhooks | Callback, signing, retry, replay và test events | Thử sự kiện thực |
-| Async behavior | Queue, polling interval, terminal states | Không chờ vô hạn |
-| Failure simulation | Các lỗi có thể tạo một cách được hỗ trợ | Bao phủ negative paths an toàn |
-| Reset/support | API hoặc cách dọn dữ liệu, support | Khắc phục môi trường hỏng |
-| Versioning | Spec/SDK/version tương ứng | Tránh dùng tài liệu không khớp |
+| Base URL | Host/region, TLS, and API version | Prevents accidentally calling production |
+| Credentials | How test tokens, scopes, and rotation work | Enforces least privilege and avoids leaking secrets |
+| Tenant model | Test tenant IDs, sample orgs, isolation | Enables BOLA and cross-tenant testing |
+| Dataset | Fixed fixtures, seeding APIs, and reset hooks | Keeps tests repeatable |
+| Behavior parity | Which components are real, mocked, or divergent | Prevents overconfident conclusions |
+| Data retention | TTLs for orders, jobs, results, events, and cleanup | Stops tests breaking on expired or leftover data |
+| Quotas | Rate limits, concurrent jobs, max body sizes | Guides realistic backoff logic |
+| Time model | Real vs simulated clock, timezones, delays | Supports deadline and date-range testing |
+| Webhooks | Callbacks, signing, retries, replays, and test triggers | Exercises asynchronous event handling |
+| Async behavior | Queues, polling intervals, terminal states | Prevents premature success assumptions or hangs |
+| Failure simulation | Supported ways to trigger errors safely | Covers negative paths reliably |
+| Reset/support | Reset endpoints/procedures and support channels | Recovers corrupted test environments |
+| Versioning | Matching specs, SDKs, and release versions | Prevents doc-vs-runtime mismatches |
 
-Các giới hạn sandbox **phải được viết rõ trong tài liệu**, nhất là khi nó không mô phỏng latency, thanh toán, email, tồn kho hoặc eventual consistency của production.
+Sandbox limitations **must be stated explicitly in documentation**, particularly when latency, payments, email/SMS, inventory locking, or production eventual consistency are not simulated.
 
-## 5. Kiến trúc minh họa cho một luồng sandbox B2B
+## 5. Illustrative Architecture for a B2B Sandbox Flow
 
 ~~~mermaid
 flowchart LR
@@ -128,192 +128,193 @@ flowchart LR
     C --> Q
 ~~~
 
-Một sandbox đủ chân thực có thể có:
+A realistic sandbox may include:
 
-- **Gateway** xác thực token và áp route/rate limits.
-- **Orders API** xử lý validation, idempotency, state transitions.
-- **Database tách biệt** để lưu tài nguyên test.
-- **Inventory simulator** với stock được cấu hình.
-- **Outbox/dispatcher** giúp event không bị mất sau commit.
-- **Webhook receiver thử nghiệm** của đối tác để kiểm tra signature, dedup và processing.
-- **Status API** cho phép đối soát khi event chưa đến.
+- **Gateway** validating tokens and enforcing routes/rate limits.
+- **Orders API** handling validation, idempotency, and state transitions.
+- **Isolated database** storing test resources.
+- **Inventory simulator** configured with stock levels.
+- **Outbox/dispatcher** ensuring events survive commits reliably.
+- **Partner test webhook receiver** verifying signatures, deduplication, and processing.
+- **Status API** enabling reconciliation when events are delayed.
 
-Không bắt buộc mọi sandbox triển khai đầy đủ sơ đồ này. Nếu Inventory chỉ luôn trả “còn hàng”, **không thể dùng sandbox ấy để chứng minh giữ hàng atomically dưới tải thật**.
+Not every sandbox implements every piece of this diagram. If the Inventory stub always answers "in stock", **you cannot rely on that sandbox to prove atomic stock locking under contention**.
 
-## 6. Chuẩn bị tài khoản test và các ranh giới an toàn
+## 6. Preparing Test Principals and Security Boundaries
 
-Ví dụ tài khoản thử nghiệm:
+Example test accounts:
 
-| Principal | Tenant | Scope | Mục tiêu |
+| Principal | Tenant | Scopes | Purpose |
 | --- | --- | --- | --- |
-| `svc_order_writer_a` | `org_a` | `orders:create orders:read` | Tạo và đọc order của A |
-| `svc_order_reader_a` | `org_a` | `orders:read` | Kiểm tra read-only |
-| `svc_order_writer_b` | `org_b` | `orders:create orders:read` | Kiểm tra phân lập tenant |
-| `svc_webhook_admin_a` | `org_a` | `webhooks:manage` | Thiết lập callback/replay |
-| Token expired/invalid | Không có | Không có | Negative authentication |
+| `svc_order_writer_a` | `org_a` | `orders:create orders:read` | Create and read org A orders |
+| `svc_order_reader_a` | `org_a` | `orders:read` | Verify read-only constraints |
+| `svc_order_writer_b` | `org_b` | `orders:create orders:read` | Verify tenant isolation |
+| `svc_webhook_admin_a` | `org_a` | `webhooks:manage` | Configure callbacks and replays |
+| Expired/invalid token | None | None | Negative authentication tests |
 
-Đây là **các principal giả định**. Việc dùng bearer token/JWT, OAuth flow, scopes thực tế do hệ thống cung cấp quyết định.
+These are **illustrative principals**. Actual bearer tokens, JWT claims, OAuth flows, and scope names are defined by the provider.
 
-### Các bước khởi tạo
+### Setup Steps
 
-1. Xác nhận base URL là **sandbox**, không production.
-2. Tạo hoặc nhận tenant test và principal phù hợp, theo cổng onboarding được phép.
-3. Cất credential trong secret store hoặc biến môi trường của test runner, không commit vào mã.
-4. Định danh test run riêng, ví dụ `run_20261127_a1`, để gắn resource.
-5. Seed fixtures chỉ trong namespace/tenant được cấp.
-6. Cấu hình callback receiver test HTTPS nếu sandbox có webhook.
-7. Kiểm tra scopes/permissions trước khi thực thi workflow.
-8. Thiết lập thời hạn test, retry budget và cách cleanup.
+1. Confirm the base URL targets **sandbox**, never production.
+2. Provision or obtain test tenants and principals through approved onboarding channels.
+3. Store credentials in a secrets manager or CI environment variables—never commit them to code.
+4. Assign a unique test run identifier, such as `run_20261127_a1`, to tag created resources.
+5. Seed fixtures strictly inside your assigned tenant/namespace.
+6. Configure an HTTPS test webhook receiver if webhooks are supported.
+7. Verify scopes and permissions before executing workflow tests.
+8. Set test timeouts, retry budgets, and cleanup hooks.
 
-**Không lấy token production để thử trên sandbox** trừ khi nhà cung cấp minh thị thiết kế cho điều đó; trong đa số hệ thống, tách credential giúp tránh nhầm môi trường và giảm rủi ro lộ bí mật.
+**Never reuse production tokens in a sandbox** unless the provider explicitly designs for it; separating credentials prevents environment mix-ups and limits blast radius.
 
-## 7. Thiết kế bộ dữ liệu mẫu có quan hệ đúng nghiệp vụ
+## 7. Designing Sample Datasets with Valid Business Relationships
 
-Một lỗi onboarding thường gặp: có một JSON payload mẫu nhưng **không có customer/SKU tương ứng trong sandbox**. Khi đó client nhận `404` hoặc `422` và không biết lỗi nằm ở API hay fixture.
+A frequent onboarding snag: partners copy a sample JSON payload, yet **the referenced customer or SKU does not exist in the sandbox**. Calls return `404` or `422`, leaving developers unsure whether the bug lies in the API or the data.
 
-Nên chuẩn bị **bộ dữ liệu có liên hệ**:
+Prepare a **cohesive relational dataset**:
 
-| Fixture ID | Loại | Trạng thái | Dùng để kiểm tra |
+| Fixture ID | Type | State | Testing Purpose |
 | --- | --- | --- | --- |
-| `cus_a_valid` | Customer | Active, thuộc org_a | Tạo đơn hợp lệ |
-| `cus_b_valid` | Customer | Active, thuộc org_b | Phân lập tenant |
-| `sku_a_in_stock` | SKU | Tồn kho 20 trong org_a | Happy path |
-| `sku_a_out_of_stock` | SKU | Tồn kho 0 trong org_a | Business validation |
-| `sku_a_discontinued` | SKU | Ngừng bán | State/rule violation |
-| `ord_a_pending` | Order | Pending | Confirm/cancel |
-| `ord_a_confirmed` | Order | Confirmed | Đọc/đối soát |
-| `ord_a_cancelled` | Order | Cancelled | Terminal state |
-| `ord_b_private` | Order | Thuộc org_b | Cross-tenant negative |
-| `job_a_running` | Async job | Running | Polling |
-| `job_a_failed` | Async job | Failed | Failure outcome |
-| `evt_a_duplicate` | Event | Gửi lại cùng event ID | Webhook dedup |
+| `cus_a_valid` | Customer | Active, belongs to org_a | Valid order creation |
+| `cus_b_valid` | Customer | Active, belongs to org_b | Tenant isolation |
+| `sku_a_in_stock` | SKU | Stock 20 in org_a | Happy path |
+| `sku_a_out_of_stock` | SKU | Stock 0 in org_a | Business validation |
+| `sku_a_discontinued` | SKU | Discontinued | State/rule violation |
+| `ord_a_pending` | Order | Pending | Confirm/cancel transitions |
+| `ord_a_confirmed` | Order | Confirmed | Read/reconciliation |
+| `ord_a_cancelled` | Order | Cancelled | Terminal state rules |
+| `ord_b_private` | Order | Belongs to org_b | Cross-tenant negative case |
+| `job_a_running` | Async job | Running | Polling flow |
+| `job_a_failed` | Async job | Failed | Terminal failure handling |
+| `evt_a_duplicate` | Event | Redelivered with same event ID | Webhook deduplication |
 
-Không nhất thiết tạo cố định tất cả ID ở mọi môi trường. Có thể dùng **logical fixture names** rồi ánh xạ sang IDs do sandbox trả, tránh phụ thuộc vào các ID ngẫu nhiên bị reset.
+Exact static IDs do not need to be identical across every environment. Use **logical fixture names** mapped dynamically to IDs returned during sandbox setup so tests survive resets.
 
-### Một fixture thiếu dữ liệu không nên làm test “giả thành công”
+### A Corrupted Fixture Must Not Cause "Fake Success"
 
-Nếu fixture `sku_a_out_of_stock` bỗng được reset thành tồn kho 20, bài test out-of-stock sẽ fail đúng lý do. Không nên để test tự điền hàng vào kho rồi vẫn khẳng định đã thử “hết hàng”.
+If `sku_a_out_of_stock` accidentally gets reset to stock 20, the out-of-stock test should fail clearly for that reason. Never let tests replenish stock silently and still claim "out-of-stock handling passed".
 
-## 8. Phân biệt dữ liệu mẫu tĩnh, dữ liệu tạo động và dữ liệu nhạy cảm
+## 8. Static Sample Data, Dynamic Data, and Sensitive Data
 
-| Cách tạo dữ liệu | Điểm mạnh | Rủi ro/giới hạn |
+| Data Approach | Strengths | Risks / Limits |
 | --- | --- | --- |
-| **Static seed** | Dễ hiểu, có trạng thái biên định trước | Test khác có thể sửa phá trạng thái |
-| **Factory/API-generated** | Mỗi run có dữ liệu riêng | Setup phức tạp, cần cleanup |
-| **Snapshot reset** | Trả môi trường về trạng thái xác định | Reset có thể ảnh hưởng team khác |
-| **Synthetic generator** | Tạo nhiều quy mô và biến thể | Có thể vô nghĩa nghiệp vụ, khó debug |
-| **Anonymized production-like data** | Gần phân phối thật hơn | Nguy cơ tái định danh, cần chính sách nghiêm |
-| **Mocked dependency data** | Dễ ép lỗi | Không chứng minh dependency thực |
+| **Static seed** | Easy to inspect; predictable boundary cases | Parallel runs may mutate shared state |
+| **Factory/API-generated** | Each run gets isolated entities | More complex setup and cleanup |
+| **Snapshot reset** | Restores environment to clean state | Resets can disrupt concurrent teams |
+| **Synthetic generator** | Scales across sizes and variants | May create domain-nonsense inputs |
+| **Anonymized production-like data** | Closer to real distributions | Re-identification risk; strict governance needed |
+| **Mocked dependency data** | Easy to force error scenarios | Does not prove real dependency behavior |
 
-Khuyến nghị thường hữu ích: **fixtures cốt lõi bất biến + resource động theo test run + simulator được cấu hình**. Cách này cho phép thử giá trị biên lẫn luồng thật mà ít xung đột.
+A practical hybrid: **immutable core fixtures + run-scoped dynamic resources + configurable simulators**. This supports both edge-case testing and realistic flows with minimal contention.
 
-### Nguyên tắc dữ liệu an toàn
+### Data Safety Rules
 
-- Ưu tiên dữ liệu **giả hoàn toàn**, có thể nhận diện là dữ liệu test.
-- Không sao chép khách hàng, email, số điện thoại, số thẻ hoặc token production vào sandbox.
-- Dùng domain `example.com` cho địa chỉ mẫu khi thích hợp.
-- Không mặc định dữ liệu đã “ẩn tên” là không còn khả năng tái định danh.
-- Áp retention, quyền truy cập, masking và cleanup cho cả sandbox.
-- Nếu dữ liệu có liên quan người thật, phải có cơ sở pháp lý và kiểm soát được tổ chức cho phép.
+- Prefer **purely synthetic data** clearly recognizable as test data.
+- Never copy real customers, emails, phone numbers, card numbers, or production tokens into sandboxes.
+- Use `example.com` for sample email addresses where appropriate.
+- Never assume "anonymized" data carries zero re-identification risk.
+- Enforce retention, access control, masking, and cleanup on sandboxes too.
+- Whenever real-person data could be involved, obtain explicit legal basis and organizational approval.
 
-Sandbox có thể ít giám sát hơn production; vì thế **đừng biến nó thành kho sao chép dữ liệu nhạy cảm**.
+Sandboxes often carry lighter monitoring than production; **never turn them into replicas of sensitive customer data**.
 
-## 9. Test data cần có cả giá trị chuẩn và giá trị biên
+## 9. Include Both Valid Defaults and Boundary Values in Test Data
 
-Một bộ test chỉ tạo order “quantity 2, SKU hợp lệ” có thể xanh mãi mà không phát hiện lỗi validation.
+Suites that only submit "quantity 2, valid SKU" stay green forever without testing validation logic.
 
-### Ma trận dữ liệu
+### Input Data Matrix
 
-| Trường hợp | Input mẫu | Kỳ vọng theo hợp đồng giả định |
+| Case | Sample Input | Expected Contract Behavior |
 | --- | --- | --- |
-| Hợp lệ | `quantity=2`, SKU còn hàng | Tạo đơn |
-| Rỗng | `items=[]` | `422` validation |
-| Số lượng 0 | `quantity=0` | `422` |
-| Số lượng âm | `quantity=-1` | `422` |
-| Vượt ngưỡng | `quantity=1000000` | Validation/limit error |
-| Sai kiểu | `quantity="two"` | `400` hoặc `422` theo contract |
-| SKU không tồn tại | `sku=unknown` | Business error, không ghi đơn |
-| Không đủ tồn kho | `sku_a_out_of_stock` | Conflict/validation theo contract |
-| Customer khác tenant | `cus_b_valid` với token org_a | Bị từ chối an toàn |
-| Duplicate idempotency | Key cũ + payload cũ | Cùng logical outcome |
-| Idempotency conflict | Key cũ + payload khác | Error rõ, không tạo đơn |
-| Unicode | Tên có dấu tiếng Việt/emoji hợp lệ | Không hỏng encoding |
-| Null vs absent | `deliveryNote=null` hoặc vắng | Theo semantics đã công bố |
+| Valid | `quantity=2`, SKU in stock | Creates order |
+| Empty list | `items=[]` | `422` validation error |
+| Zero quantity | `quantity=0` | `422` validation error |
+| Negative quantity | `quantity=-1` | `422` validation error |
+| Exceeds max | `quantity=1000000` | Validation/limit error |
+| Wrong type | `quantity="two"` | `400` or `422` per contract |
+| Nonexistent SKU | `sku=unknown` | Business error, no order created |
+| Insufficient stock | `sku_a_out_of_stock` | Conflict/validation per contract |
+| Cross-tenant customer | `cus_b_valid` with org_a token | Safely rejected |
+| Duplicate idempotency | Same key + same payload | Same logical outcome |
+| Idempotency conflict | Same key + different payload | Clear error, no new order |
+| Unicode | Accented Vietnamese text / valid emoji | Preserves encoding cleanly |
+| Null vs absent | `deliveryNote=null` vs omitted | Matches published semantics |
 
-Các status code là **ví dụ**; `409`, `400`, `422` phải được xác định thống nhất giữa API spec, runtime và test. Không dùng kết quả sandbox hiện tại để tự suy ra một chính sách chưa có trong hợp đồng.
+Status codes above are **examples**; `409`, `400`, and `422` must align across the API spec, runtime, and tests. Never treat observed sandbox quirks as undocumented contract policy.
 
-## 10. Seed, reset và cleanup phải là một phần của test design
+## 10. Seeding, Resetting, and Cleanup Belong in Test Design
 
-Một test phụ thuộc `ord_a_pending` nhưng test trước đã confirm nó sẽ trở thành flaky. Cần xác định **ai sở hữu và có quyền sửa fixture**.
+A test depending on `ord_a_pending` becomes flaky the moment an earlier test confirms that order. Establish **who owns fixtures and who may mutate them**.
 
-Một quy trình mẫu:
+Example lifecycle:
 
 ~~~text
 Start run R
-  → Validate sandbox version/capability
+  → Validate sandbox version/capabilities
   → Create isolated tenant namespace or tag R
   → Seed customers and SKUs
-  → Create orders/jobs/events for scenarios
-  → Execute tests and capture evidence
+  → Create scenario orders/jobs/events
+  → Execute tests and collect evidence
   → Verify side effects
-  → Cleanup created resources per policy
+  → Clean up created resources per policy
   → Record run outcome and residual artifacts
 End run R
 ~~~
 
-### Không để cleanup xóa dữ liệu người khác
+### Never Wipe Another Team's Data During Cleanup
 
-Nếu sandbox dùng chung cho nhiều team/partner, không nên gọi `DELETE /orders` không có filter hoặc reset toàn tenant trừ khi đó là tenant riêng có cấp phép. Chỉ xóa resource do **run R** tạo; có thể gắn tag/correlation ID để truy vết.
+On shared sandboxes, avoid unfiltered `DELETE /orders` or tenant-wide wipes unless operating inside a dedicated disposable tenant. Delete only resources created by **run R**, tracked via correlation tags or an explicit manifest.
 
-### Cleanup cũng có thể thất bại
+### Cleanup Can Fail Too
 
-Test nên báo “cleanup pending” với danh sách resource IDs thử nghiệm khi xóa không thành công. Không che lỗi cleanup và không cho test kế tiếp sử dụng nhầm những resource đó.
+Report `CLEANUP_PENDING` along with leftover resource IDs whenever deletion fails. Never swallow cleanup errors silently or let subsequent runs reuse dirty resources.
 
-### Seed idempotent
+### Make Seeding Idempotent
 
-Nếu seed script được chạy hai lần, nó nên xác định rõ “đã tồn tại và đúng fixture” hoặc tạo bản mới đúng scope, không nhân đôi customer/SKU gây sai case. Muốn giữ một ID ổn định, phải có chiến lược naming và unique key thích hợp.
-## 11. Thiết kế kịch bản tích hợp trước khi chạy request
+Running a seed script twice should verify "fixture already exists in valid state" or create cleanly scoped instances rather than duplicating customers/SKUs and breaking queries. Stable IDs require clear naming and unique-key strategies.
 
-Không nên bắt đầu bằng việc gửi ngẫu nhiên nhiều request rồi xem request nào trả `200`. Hãy viết **kịch bản có tiền điều kiện, bước thực hiện và tiêu chí kết thúc**.
+## 11. Design the Integration Scenario Before Sending Requests
 
-Một kịch bản “Tạo và xác nhận đơn” có thể được mô tả:
+Avoid firing random requests to see what returns `200`. Write **structured scenarios specifying preconditions, execution steps, and exit criteria**.
 
-| Thành phần | Nội dung |
+A "Create and Confirm Order" scenario specification:
+
+| Component | Details |
 | --- | --- |
-| Mục tiêu | Client tạo một order, xác nhận và đồng bộ kết quả sang ERP |
-| Môi trường | Sandbox có Orders API, Inventory simulator và webhook |
-| Principal | Service account org_a, đúng scopes |
-| Fixture | Customer active, SKU còn hàng, số lượng 2 |
-| Tác động dự kiến | Một logical order, một reservation theo hợp đồng, event hợp lệ |
-| Trigger | POST tạo đơn và POST confirm |
-| Quan sát | HTTP response, GET order, webhook inbox, ERP test state |
-| Điều kiện dừng | Đơn confirmed hoặc lỗi terminal có lý do rõ |
-| Failure branch | Validation/auth/idempotency, timeout, delayed webhook |
-| Cleanup | Thu hồi fixture động hoặc gắn lifecycle TTL |
-| Bằng chứng | Request ID, order ID, version, event ID, timestamps đã chuẩn hóa |
+| Goal | Client creates an order, confirms it, and syncs state to ERP |
+| Environment | Sandbox with Orders API, Inventory simulator, and webhooks |
+| Principal | Service account in org_a with required scopes |
+| Fixtures | Active customer, in-stock SKU, quantity 2 |
+| Expected effects | One logical order, one reservation per contract, valid event |
+| Triggers | POST create order and POST confirm |
+| Observations | HTTP responses, GET order, webhook inbox, ERP test state |
+| Stop condition | Order confirmed or terminal error with clear cause |
+| Failure branches | Validation/auth/idempotency errors, timeouts, delayed webhooks |
+| Cleanup | Delete dynamic fixtures or apply short TTL |
+| Evidence | Request IDs, order ID, version, event ID, normalized timestamps |
 
-### Một bảng Given–When–Then
+### Given–When–Then Table
 
 ~~~gherkin
-Feature: Tạo và xác nhận đơn trong sandbox
-  Scenario: Tạo một đơn với SKU còn hàng
-    Given tenant org_a có customer cus_104 và SKU-A còn đủ hàng
-    And client có token orders:create và orders:read
-    When client POST /v1/orders với một Idempotency-Key mới
-    Then API trả 201 và Location hợp lệ
-    And GET Location trả cùng order ID
-    And order có trạng thái phù hợp với hợp đồng
+Feature: Create and confirm an order in sandbox
+  Scenario: Create an order with an in-stock SKU
+    Given tenant org_a has customer cus_104 and sufficient stock for SKU-A
+    And the client holds a token with orders:create and orders:read
+    When the client sends POST /v1/orders with a fresh Idempotency-Key
+    Then the API returns 201 and a valid Location header
+    And GET on Location returns the same order ID
+    And the order state satisfies the contract
 ~~~
 
-Mẫu này giải thích ý định; để chạy thật cần gắn steps với API/test fixtures và chỉ số đúng của môi trường.
+This template captures intent; runnable tests bind steps to real sandbox endpoints, fixtures, and assertions.
 
-### Tách “điều kiện cần trước” khỏi “kết quả cần chứng minh”
+### Separate Preconditions from Test Conclusions
 
-Nếu fixture customer sai tenant, không nên để test fail `403` rồi kết luận logic tạo đơn hỏng. Tương tự, test phải xác minh bước seed thành công trước khi bắt đầu đo endpoint đang kiểm tra.
+If the customer fixture belongs to the wrong tenant, do not let a `403` lead you to file a bug against order-creation logic. Verify seeding prerequisites before measuring target endpoints.
 
-## 12. Bước 1 — gửi POST tạo đơn trong sandbox
+## 12. Step 1 — Send POST to Create an Order in the Sandbox
 
-Một request có đầy đủ ngữ cảnh:
+Request with full integration context:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -333,9 +334,9 @@ X-Correlation-Id: run_20261127_a1
 }
 ~~~
 
-`clientReference` và `X-Correlation-Id` là **field/header do API giả định hỗ trợ**; nếu API thật không công bố, không tự thêm vào rồi yêu cầu backend hiểu.
+`clientReference` and `X-Correlation-Id` are **assumed to be supported by this illustrative API**; never invent fields or headers and expect a real backend to understand them unless documented.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -354,7 +355,7 @@ X-Request-Id: req_82a
 }
 ~~~
 
-### Lệnh cURL minh họa
+### Illustrative cURL Command
 
 ~~~bash
 curl --request POST \
@@ -370,20 +371,20 @@ curl --request POST \
   }'
 ~~~
 
-Thay `YOUR_SANDBOX_TOKEN` và fixtures bằng dữ liệu sandbox hợp lệ được cấp. **Không dùng URL minh họa để gọi dịch vụ thật.** Đừng hard-code token thật vào source code, log hoặc tài liệu được chia sẻ.
+Replace `YOUR_SANDBOX_TOKEN` and fixtures with provisioned sandbox credentials and data. **Never send requests to illustrative example URLs against real services.** Keep real tokens out of source code, logs, and shared docs.
 
-### Assert những gì?
+### What to Assert
 
-- Status code đúng theo contract: trong ví dụ là `201`.
-- `Location` trỏ tới resource có thể tra.
-- Body có `id` và `status` với kiểu và ý nghĩa đúng.
-- `customerId` khớp request và tenant.
-- Một logical order được tạo; không dựa vào `201` để suy ra Inventory đã hoàn tất nếu workflow còn pending.
-- Request ID giúp truy vết khi có lỗi.
+- Status code matches contract (`201` here).
+- `Location` points to a dereferenceable resource.
+- Body includes `id` and `status` with valid types and semantics.
+- `customerId` matches the request and tenant scope.
+- One logical order was created; do not infer Inventory finalized from `201` while the workflow remains `pending`.
+- Request ID is captured for tracing failures.
 
-## 13. Bước 2 — GET và đối soát trạng thái tài nguyên
+## 13. Step 2 — GET and Reconcile Resource State
 
-Sau khi nhận `ord_517`, gọi:
+After receiving `ord_517`, fetch it:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -405,31 +406,31 @@ ETag: "order-ord_517-v1"
 }
 ~~~
 
-Tại đây kiểm tra **quan hệ giữa hai thao tác**:
+Verify **cross-operation consistency**:
 
-1. ID trong `Location` và body POST cùng chỉ một order.
-2. Resource của org_a có thể đọc bằng token org_a.
-3. Resource org_b không thể đọc bằng token org_a.
-4. Trường `version`/`ETag` tuân thủ semantics do provider công bố.
-5. Sau khi tạo, tài nguyên đạt trạng thái đúng chứ không chỉ “GET 200”.
+1. IDs in `Location` and the POST body identify the exact same order.
+2. An org_a resource is readable with an org_a token.
+3. An org_b resource cannot be read with an org_a token.
+4. `version`/`ETag` follow published provider semantics.
+5. Post-creation state aligns with expectations rather than checking only "GET returns 200".
 
-### Chú ý eventual consistency
+### Watch Out for Eventual Consistency
 
-Một số API ghi vào primary nhưng đọc qua replica/search index. Ngay sau `201`, `GET` có thể chưa nhìn thấy resource trong một khoảng ngắn **nếu hợp đồng không bảo đảm read-after-write consistency**.
+Some APIs write to a primary store and read from replicas or search indexes. Right after `201`, `GET` may briefly miss the entity **when the contract does not guarantee read-after-write consistency**.
 
-Do đó test nên:
+Accordingly, tests should:
 
-- Xác định contract có đảm bảo đọc ngay hay không.
-- Nếu eventual consistency được công bố, poll có **deadline, backoff và jitter phù hợp**.
-- Không coi mọi `404` tức thì là lỗi vĩnh viễn hoặc tự tạo lại order.
-- Không retry vô hạn và không che lỗi nếu vượt consistency SLO.
-- Dùng phiên bản/mốc cập nhật để không chấp nhận snapshot cũ hơn.
+- Check whether immediate reads are promised by contract.
+- If eventual consistency is documented, poll with a **bounded deadline, backoff, and jitter**.
+- Avoid treating an instant `404` as permanent failure or creating duplicate orders right away.
+- Avoid unbounded retries or masking breaches of consistency SLOs.
+- Use versions or update watermarks so stale snapshots are rejected.
 
-Không nên “sửa” một failure bằng `sleep(10)` tùy ý nếu ranh giới hành vi chưa được xác định.
+Never paper over a failure with an arbitrary `sleep(10)` without verifying documented consistency bounds.
 
-## 14. Bước 3 — thực hiện chuyển trạng thái theo workflow
+## 14. Step 3 — Execute Workflow State Transitions
 
-Giả sử trong sandbox, đơn mới tạo ở `pending` và muốn xác nhận cần operation riêng:
+Suppose newly created sandbox orders start in `pending` and require an explicit confirmation call:
 
 ~~~http
 POST /v1/orders/ord_517/confirmations HTTP/1.1
@@ -441,7 +442,7 @@ Idempotency-Key: run_20261127_a1-confirm-001
 {"requestedBy": "integration-test"}
 ~~~
 
-Response mẫu:
+Sample response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -454,24 +455,24 @@ Content-Type: application/json
 }
 ~~~
 
-Trong **hợp đồng giả định này**, confirmation hoàn tất đồng bộ. Nếu hệ thống thật xác nhận bất đồng bộ và trả `202`, cần chuyển sang tài nguyên job/status, không xem `202` như confirmed.
+Under this **illustrative contract**, confirmation completes synchronously. If a real service confirms asynchronously with `202`, transition to polling the operation resource instead of treating `202` as `confirmed`.
 
-### Bằng chứng cần thu thập
+### Evidence to Collect
 
-- Token có scope/quyền thật sự phù hợp với order này.
-- Operation đổi trạng thái đúng từ `pending` tới `confirmed`.
-- `GET /orders/ord_517` sau đó trả trạng thái và version mới.
-- Nếu order đã confirmed, request confirm lặp lại có kết quả rõ theo idempotency/state contract.
-- Inventory simulator ghi reservation theo chính sách sandbox.
-- Không có tác động ngoài tenant org_a.
+- Token carries genuine confirmation permissions for this order.
+- Operation moves state cleanly from `pending` to `confirmed`.
+- Subsequent `GET /orders/ord_517` reflects the updated status and version.
+- Repeating the confirmation request handles idempotency or state conflict consistently per contract.
+- Inventory simulator records a reservation per sandbox policy.
+- Zero unintended mutations outside tenant org_a.
 
-### Negative branch
+### Negative Branch
 
-Thử confirm `ord_a_cancelled` hoặc một order của tenant B. Hợp đồng có thể trả `409` cho trạng thái không cho phép, `403`/`404` cho quyền. Điều quan trọng là không bị đổi trạng thái trong DB khi request không hợp lệ.
+Try confirming `ord_a_cancelled` or an order owned by tenant B. Contracts may specify `409` for invalid states and `403`/`404` for unauthorized access. Crucially, invalid requests must leave DB state untouched.
 
-## 15. Bước 4 — nhận webhook bằng receiver test có khả năng lưu bền vững
+## 15. Step 4 — Receive Webhooks Using a Durable Test Receiver
 
-Nếu sandbox gửi webhook `order.confirmed`, đối tác cần callback thật để kiểm tra request ngoài luồng request–response.
+When the sandbox emits `order.confirmed` webhooks, partners need a real callback endpoint to test behavior outside synchronous request–response.
 
 ~~~mermaid
 sequenceDiagram
@@ -487,11 +488,11 @@ sequenceDiagram
     R->>R: Verify signature + subscription
     R->>I: Idempotent insert + COMMIT
     R-->>W: 204 No Content
-    C->>O: GET /orders/{id} để đối soát
+    C->>O: GET /orders/{id} for reconciliation
     O-->>C: Confirmed v2
 ~~~
 
-Payload event minh họa:
+Illustrative webhook payload:
 
 ~~~http
 POST /callbacks/orders HTTP/1.1
@@ -510,74 +511,74 @@ X-Webhook-Signature: <signature>
 }
 ~~~
 
-**`X-Webhook-Signature` chỉ là tên header minh họa**; thuật toán xác minh phải theo đặc tả provider thật. Không kiểm tra chữ ký bằng cách so chuỗi tùy ý hoặc tin mọi callback có đúng URL.
+**`X-Webhook-Signature` is an illustrative header name**; follow the real provider's signature algorithm verbatim. Never compare signatures loosely or trust callbacks purely based on path URL.
 
-### Receiver test nên làm gì?
+### What Should the Test Receiver Do?
 
-1. Giới hạn body size và thời gian xử lý.
-2. Xác thực chữ ký trên raw payload và đúng subscription/tenant.
-3. Validate envelope tối thiểu, bao gồm event ID/type/version.
-4. Ghi event vào **durable inbox** với unique key phù hợp.
-5. Commit rồi mới trả `2xx` nếu acknowledgment contract có nghĩa đã tiếp nhận bền vững.
-6. Worker nội bộ áp cập nhật có idempotency và version guard.
-7. Lưu event ID, delivery attempt và timestamps trong audit đã redacted.
+1. Enforce payload size limits and processing timeouts.
+2. Verify signatures over the raw body bytes and match the right subscription/tenant.
+3. Validate minimal envelope fields, including event ID, type, and version.
+4. Persist the event into a **durable inbox** with an appropriate unique key.
+5. Return `2xx` only after committing if acknowledgment promises durable acceptance.
+6. Have an internal worker apply updates idempotently with version guards.
+7. Record event IDs, delivery attempts, and timestamps in redacted audit logs.
 
-Không chỉ kiểm tra “callback nhận được”. Cần biết **đã nhận event nào, bao nhiêu lần, đã áp bản nào và local state cuối là gì**.
+Never stop at checking "the callback endpoint was hit". Track **which events arrived, how many times, which version applied, and final local state**.
 
-## 16. Bước 5 — kiểm tra kết quả nghiệp vụ và đối soát độc lập
+## 16. Step 5 — Verify Business Outcomes and Reconcile Independently
 
-Sau khi client đã nhận response confirm và callback, phải so ít nhất hai nguồn quan sát:
+After confirming and receiving callbacks, cross-check at least two independent observation sources:
 
-| Nguồn | Giá trị mong đợi |
+| Source | Expected Value |
 | --- | --- |
 | Orders Sandbox GET | `ord_517 status=confirmed version=2` |
-| Partner webhook inbox | Event ID `evt_717` được nhận và đã xác minh |
+| Partner webhook inbox | Event ID `evt_717` received and verified |
 | Partner ERP test state | `ord_517 status=confirmed sourceVersion=2` |
-| Inventory simulator | Reservation đúng theo contract, không bị nhân đôi |
-| Audit/correlation | Các bước cùng logical request/test run |
-| Test cleanup manifest | Có tất cả resource IDs được tạo |
+| Inventory simulator | Exactly one reservation per contract |
+| Audit/correlation | All steps share logical run/request IDs |
+| Test cleanup manifest | Lists all created resource IDs |
 
-Một bài E2E tốt không dừng ở “webhook trả `204`” nếu business goal là ERP cập nhật trạng thái. Receiver có thể ack sau khi lưu inbox, nhưng worker chưa xử lý hoặc thất bại.
+An E2E test must not stop at "webhook returned `204`" when the business goal is updating ERP state. A receiver might ACK after inbox persistence while its downstream worker silently fails.
 
-### Phân biệt thành công HTTP và thành công nghiệp vụ
+### Separate HTTP Success from Business Success
 
-- `POST confirmations 200` nói operation HTTP đã xử lý thành công theo contract.
-- Webhook callback `204` có thể chỉ nói event đã được **ghi bền vững**.
-- ERP test state cuối chỉ được coi là đúng sau khi worker áp event và được đối soát.
-- API state có thể đổi thêm trong lúc xử lý; version guard giúp tránh ghi đè trạng thái mới bằng event cũ.
+- `POST confirmations 200` confirms the HTTP transition succeeded per contract.
+- Webhook callback `204` may only prove **durable inbox persistence**.
+- Final ERP test state holds only once workers apply the event and reconcile.
+- Source API state may advance concurrently; version guards keep stale events from overwriting newer state.
 
-Nếu snapshot ERP sai, test fail hoặc đánh dấu “reconciliation pending” theo policy. Không báo pass chỉ vì hai request đầu thành công.
+If ERP state mismatches, mark the test failed or `reconciliation pending` per policy—never mark it passed purely on the first two HTTP responses.
 
-## 17. Negative scenarios phải được thử trong chính sandbox
+## 17. Exercise Negative Scenarios Directly in the Sandbox
 
-Sandbox phù hợp để gửi **dữ liệu giả sai có chủ đích**, không ảnh hưởng người dùng thật.
+Sandboxes are ideal for sending **deliberately invalid synthetic inputs** without harming production users.
 
-| Trường hợp | Cách thử | Kỳ vọng |
+| Scenario | How to Test | Expectation |
 | --- | --- | --- |
-| Thiếu token | Bỏ `Authorization` | `401` theo auth contract |
-| Token hết hạn | Token test expired | `401`, client không retry vô hạn |
-| Sai scope | Reader token gọi POST | `403`/`404` tùy policy |
-| Khác tenant | Token org_a đọc order org_b | Không tiết lộ hoặc đổi resource |
-| JSON sai cú pháp | Thiếu dấu đóng ngoặc | `400` và error body an toàn |
-| Thiếu required field | Bỏ `customerId` | Validation error |
-| Sai kiểu | `quantity="x"` | Validation, không silently coerce |
-| Quantity 0 | `quantity=0` | Business validation error |
-| SKU hết hàng | Fixture out-of-stock | Conflict/business error |
-| Order đã cancelled | Thử confirm | State transition rejected |
-| Method không hỗ trợ | Gọi `PUT` sai endpoint | `405`/`Allow` theo HTTP |
-| Unsupported media type | `Content-Type: text/plain` | `415` khi phù hợp |
-| Quá quota | Dùng cơ chế sandbox chính thức | `429` và retry policy |
-| Payload quá lớn | Dùng fixture vượt giới hạn cho phép thử | `413` nếu contract quy định |
+| Missing token | Omit `Authorization` | `401` per auth contract |
+| Expired token | Use expired test token | `401`; client stops unbounded retries |
+| Wrong scope | Call POST with reader token | `403`/`404` per policy |
+| Cross-tenant access | org_a token reads org_b order | Neither exposes nor alters resource |
+| Malformed JSON | Truncate closing brace | `400` with safe error body |
+| Missing required field | Omit `customerId` | Validation error |
+| Wrong data type | `quantity="x"` | Validation error without silent coercion |
+| Zero quantity | `quantity=0` | Business validation error |
+| Out-of-stock SKU | Use out-of-stock fixture | Conflict/business error |
+| Already cancelled order | Attempt confirmation | State transition rejected |
+| Unsupported method | Send `PUT` on unsupported route | `405`/`Allow` per HTTP |
+| Unsupported media type | `Content-Type: text/plain` | `415` where applicable |
+| Quota exceeded | Use official sandbox trigger | `429` and backoff behavior |
+| Payload too large | Exceed documented limit | `413` if declared |
 
-Không gửi vô hạn request để cố tạo `429` trên một sandbox dùng chung. Nên dùng **failure scenario/configuration được nhà cung cấp hỗ trợ**, hoặc bài test rate ở môi trường do nhóm kiểm soát.
+Never flood shared sandboxes with unlimited traffic just to trigger `429`. Rely on **provider-supported failure triggers/configurations**, or dedicated controlled environments.
 
-### Kiểm tra cả side effect khi lỗi
+### Verify Side Effects Stay Clean on Errors
 
-Request sai tenant có thể trả `403` nhưng vẫn vô tình thay đổi DB trước khi kiểm tra quyền. Với negative tests, hãy xác minh **resource không bị sửa**, không tạo event hoặc reservation trái phép.
+A cross-tenant request might return `403` yet accidentally mutate the database before running authorization. Negative tests must assert **no unauthorized state changes**, events, or reservations occurred.
 
-## 18. Trùng request: test idempotency trong sandbox
+## 18. Duplicate Requests: Testing Idempotency in the Sandbox
 
-Một bài test rất có giá trị với `POST /orders`:
+A high-value test for `POST /orders`:
 
 ~~~text
 Request A:
@@ -588,33 +589,33 @@ Request A:
 Request B:
   key=order-intent-K
   payload=P
-  → cùng logical order ord_517 theo contract
+  → same logical order ord_517 per contract
 
 Request C:
   key=order-intent-K
-  payload=Q khác P
-  → conflict/validation theo contract
+  payload=Q != P
+  → conflict/validation error per contract
 ~~~
 
-Các assertions:
+Assertions:
 
-- Không có hai logical orders do A và B.
-- Số reservation/payment/event nghiệp vụ không bị nhân đôi.
-- C trả mã lỗi và body ổn định, không âm thầm tạo order với payload khác.
-- Key được scope đúng theo tenant/operation/principal như hợp đồng.
-- Sau khi key hết TTL, behavior được công bố và test trong môi trường phù hợp.
+- Requests A and B never create two logical orders.
+- Reservations, payments, and events are never duplicated.
+- Request C returns a stable error code/body without silently creating an order from payload Q.
+- Keys scope properly by tenant, operation, and principal per contract.
+- Post-TTL expiration behavior is documented and tested in a suitable environment.
 
-### Không gọi endpoint lặp bằng key mới để “test retry”
+### Never Call Again with a Fresh Key to "Test Retries"
 
-Key mới có thể được hiểu là **ý định nghiệp vụ mới**, nên tạo thêm order có thể là hành vi đúng. Bài test chống trùng phải dùng **cùng một key cho cùng một ý định** và so outcome, không chỉ so HTTP status.
+A new key signals a **new business intent**, making a second order legitimate. Duplicate-prevention tests must **reuse the exact key for the same logical intent** and compare business outcomes rather than HTTP status codes alone.
 
-### Kiểm tra đồng thời
+### Testing Concurrency
 
-Nếu sandbox hỗ trợ và có quotas rõ, thử hai POST có cùng key tới gần đồng thời. Đây là nơi unique constraint/transaction có giá trị; tuy nhiên đừng dùng tải cực lớn trên sandbox chia sẻ. Concurrency sâu nên test trong môi trường integration có quyền kiểm soát.
+Where permitted within sandbox quotas, issue two concurrent POSTs sharing the same key. This exercises DB unique constraints and transactions, though avoid high-volume loads on shared sandboxes; run heavy concurrency suites in team-owned integration stacks.
 
-## 19. Timeout không chứng minh đơn chưa được tạo
+## 19. A Timeout Does Not Prove an Order Was Not Created
 
-Tình huống cần chủ động mô phỏng:
+Scenario to simulate deliberately:
 
 ~~~mermaid
 sequenceDiagram
@@ -625,25 +626,25 @@ sequenceDiagram
     C->>G: POST /orders + key K
     G->>O: Forward
     O->>D: COMMIT order ord_517
-    D-->>O: Thành công
-    Note over G: Delay/drop response sau commit
-    G-->>C: 504 hoặc không có response
-    C->>G: Retry cùng key K/payload
+    D-->>O: Success
+    Note over G: Delay/drop response after commit
+    G-->>C: 504 or dropped connection
+    C->>G: Retry with same key K & payload
     G->>O: Idempotency lookup
-    O-->>C: Cùng logical order theo contract
+    O-->>C: Same logical order per contract
 ~~~
 
-**Điểm khó:** Nếu sandbox chỉ có công tắc “trả HTTP 504 trước khi xử lý”, bài test không chứng minh tình huống **commit rồi mất response**. Cần fault-injection hook được cấp quyền ở đúng điểm, hoặc test tích hợp có khả năng chặn đường trả response sau commit.
+**Catch:** if a sandbox fault switch merely returns `HTTP 504` before calling backend logic, the test never tests **commit followed by lost response**. True verification needs an authorized post-commit fault-injection hook or a controllable integration harness.
 
-Nếu sandbox không hỗ trợ fault injection chính xác, ghi rõ “chưa kiểm chứng failure-after-commit” và bổ sung integration/fault tests ở stack do đội kiểm soát. **Không cố tình làm gián đoạn hạ tầng chia sẻ chỉ để tạo lỗi**.
+If the sandbox lacks post-commit fault hooks, record `"failure-after-commit unverified in sandbox"` and cover it in team-owned integration/fault tests. **Never disrupt shared infrastructure just to induce errors.**
 
-### Một lỗi thường gặp ở client
+### A Common Client Pitfall
 
-Client bắt exception `TimeoutError` rồi tự gán `statusCode=504`. Nhưng client-side timeout có thể **không nhận HTTP response nào**; đây là transport error, khác HTTP `504 Gateway Timeout`. SDK phải phân biệt để quyết định retry/đối soát.
+Clients often catch `TimeoutError` and synthesize `statusCode=504`. In reality, client-side timeouts produce **no HTTP response at all**—a transport error distinct from gateway `504`. SDKs must distinguish both when deciding retry and reconciliation steps.
 
-## 20. Rate limit và backoff: dùng công cụ mô phỏng an toàn
+## 20. Rate Limits and Backoff: Use Safe Simulation Hooks
 
-Nếu sandbox có giới hạn quota theo principal, test cần xác minh client xử lý `429 Too Many Requests` và `Retry-After` khi được công bố.
+When sandboxes enforce principal quotas, verify client handling of `429 Too Many Requests` and `Retry-After` if published.
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -652,31 +653,32 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/rate-limit",
-  "title": "Vượt giới hạn gọi API",
+  "title": "API rate limit exceeded",
   "status": 429
 }
 ~~~
 
-Client nên:
+Clients should:
 
-- Đọc `Retry-After` đúng định dạng (số giây hoặc ngày HTTP).
-- Chờ ít nhất khoảng server chỉ định khi chính sách yêu cầu.
-- Dùng jitter **không gửi sớm hơn mốc cho phép**.
-- Giới hạn số attempts và total deadline.
-- Không nhân retry qua SDK, gateway và job worker thành bão request.
-- Dừng và báo có căn cứ khi hết retry budget.
+- Parse `Retry-After` in both integer-seconds and HTTP-date formats.
+- Wait at least the server-indicated interval when required by policy.
+- Apply jitter **without firing earlier than permitted**.
+- Bound total attempts and end-to-end deadlines.
+- Prevent layered retries across SDKs, gateways, and workers from amplifying load into retry storms.
+- Halt cleanly with clear diagnostics once retry budgets exhaust.
 
-### Kiểm thử theo từng lớp
+### Layered Verification
 
-- **Unit:** retry scheduler tính đúng delay, cap, deadline.
-- **Contract:** sandbox/provider có response/status/header theo hợp đồng.
-- **Integration:** HTTP client thực parse header và schedule đúng.
-- **E2E có kiểm soát:** một tình huống rate limit không phá workflow cuối.
+- **Unit:** retry scheduler computes delays, caps, and deadlines accurately.
+- **Contract:** sandbox/provider matches status and header contracts.
+- **Integration:** real HTTP client parses `Retry-After` and schedules delays.
+- **Controlled E2E:** rate-limit encounters recover cleanly without breaking business outcomes.
 
-Đừng kỳ vọng sandbox có cùng quota production. Hãy xác nhận **policy và ứng xử client**, không suy từ con số ngẫu nhiên đo trong một lượt thử nghiệm.
-## 21. Thử tác vụ bất đồng bộ: từ `202` đến kết quả cuối
+Never assume sandbox quotas match production limits. Verify **contractual behavior and client resilience**, not exact numeric quotas observed once.
 
-Một số workflow không thể hoàn tất trong một HTTP request, như xuất báo cáo lớn hoặc nhập hàng loạt.
+## 21. Testing Asynchronous Tasks: From `202` to Terminal Outcome
+
+Some operations cannot finish inside one HTTP request, such as large exports or bulk imports:
 
 ~~~http
 POST /v1/export-jobs HTTP/1.1
@@ -692,7 +694,7 @@ Idempotency-Key: run_20261127_a1-export-001
 }
 ~~~
 
-Response giả định:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -706,33 +708,33 @@ Content-Type: application/json
 }
 ~~~
 
-`202 Accepted` chỉ nói công việc đã được tiếp nhận; **không chứng minh job thành công**.
+`202 Accepted` indicates only task admission; **it never proves job success**.
 
-### Các bước test
+### Test Steps
 
-1. Lấy `jobId` từ response/`Location`.
-2. Gọi `GET /v1/export-jobs/job_901` trong một client wait budget.
-3. Chấp nhận các trạng thái non-terminal theo hợp đồng: `queued`, `running`, `retrying` hoặc trạng thái khác có cơ chế fallback.
-4. Dừng khi gặp **bất kỳ terminal state**: `succeeded`, `failed`, `cancelled`, `timed_out` tùy API.
-5. Với `succeeded`, thử endpoint tải result và kiểm tra nội dung/permission.
-6. Với `failed`, assert error code và **không** cố tải result như thể thành công.
-7. Kiểm tra job/result TTL, quyền tenant và cleanup.
-8. Xem `GET status 200` chỉ là **thành công đọc status**, không phải thành công xử lý job.
+1. Extract `jobId` from the body or `Location`.
+2. Poll `GET /v1/export-jobs/job_901` within a client wait budget.
+3. Expect documented non-terminal states: `queued`, `running`, `retrying`, or safe fallback states.
+4. Stop on **any terminal state**: `succeeded`, `failed`, `cancelled`, or `timed_out` per API.
+5. On `succeeded`, fetch the download artifact and validate contents/permissions.
+6. On `failed`, assert safe error codes and **do not** attempt downloading results.
+7. Verify job/artifact TTLs, tenant permissions, and cleanup.
+8. Treat `GET status 200` solely as **status read success**, never job completion.
 
-### Ba loại thời gian không được nhầm
+### Four Distinct Clocks Not to Confuse
 
-| Thời gian | Ý nghĩa |
+| Duration | Meaning |
 | --- | --- |
-| **Per-request timeout** | Một HTTP GET/POST chờ tối đa bao lâu |
-| **Client wait deadline** | Test/client dành bao lâu để chờ job đạt terminal |
-| **Job execution deadline** | Backend được phép xử lý job trong bao lâu |
-| **Result artifact TTL** | File còn khả dụng sau khi job kết thúc bao lâu |
+| **Per-request timeout** | Max wait for a single HTTP GET/POST |
+| **Client wait deadline** | Total budget the client/test spends polling for completion |
+| **Job execution deadline** | Max time the backend allows an async job to run |
+| **Result artifact TTL** | How long output stays downloadable post-completion |
 
-Sandbox có thể có thời gian xử lý ngắn hơn production. Test cần xác nhận **các trạng thái và thời hạn có ý nghĩa**, không kết luận production job sẽ luôn hoàn thành trong đúng 3 giây.
+Sandboxes typically complete jobs faster than production. Tests should exercise **meaningful states and bounds** rather than assuming production exports always finish in 3 seconds.
 
-## 22. Webhook lặp, sai thứ tự và phản hồi mất: test ngoài happy path
+## 22. Duplicate, Out-of-Order Webhooks, and Lost Responses: Beyond Happy Paths
 
-Giả sử provider phát:
+Suppose a provider emits:
 
 ~~~text
 evt_21: order.created, version 1
@@ -740,25 +742,25 @@ evt_22: order.confirmed, version 2
 evt_23: order.cancelled, version 3
 ~~~
 
-Receiver có thể nhận:
+The receiver might receive:
 
 ~~~text
 1. evt_23 (v3)
 2. evt_21 (v1)
 3. evt_22 (v2)
-4. evt_22 (v2) lần hai, deliveryId khác
+4. evt_22 (v2) a second time, different deliveryId
 ~~~
 
-Nếu receiver ghi trạng thái theo **thứ tự HTTP đến**, bản cuối có thể sai. Cần test:
+Receivers applying state strictly by **arrival order** corrupt final state. Verify:
 
-- Dedup theo event identity và scope phù hợp.
-- Apply có resource version guard: v1/v2 không hạ v3.
-- Event cùng ID gửi hai lần không nhân bản business effect.
-- Chữ ký được xác minh ở **mỗi attempt**.
-- Nếu receiver commit inbox nhưng response `204` bị mất, sender retry mà effect không lặp.
-- Nếu event bị lỗi xử lý sau khi ack, inbox worker có retry/DLQ riêng.
+- Deduplication by canonical event identity within proper tenant/subscription scope.
+- Version-guarded updates: v1/v2 never overwrite v3.
+- Re-delivered identical event IDs produce zero duplicate business effects.
+- Signatures verified on **every delivery attempt**.
+- When the receiver commits its inbox yet its `204` response drops, sender retries cause zero duplicate side effects.
+- Post-ACK worker failures route cleanly to internal retries/DLQ.
 
-### Replay test phải phân biệt danh tính
+### Replay Tests Must Distinguish Event vs Delivery Identity
 
 ~~~json
 {
@@ -770,118 +772,118 @@ Nếu receiver ghi trạng thái theo **thứ tự HTTP đến**, bản cuối c
 }
 ~~~
 
-Khi replay, `eventId` và `resourceVersion` của **sự kiện gốc** nên giữ nguyên theo contract; `deliveryId`, `sentAt` và signature có thể đổi. Một consumer deduplicate theo delivery ID có thể áp event lặp.
+During replays, original `eventId` and `resourceVersion` remain unchanged per contract, whereas `deliveryId`, `sentAt`, and signatures vary. Consumers deduplicating on `deliveryId` mistakenly re-apply replayed events.
 
-### Sandbox cần hỗ trợ cách kích hoạt tình huống
+### Triggering Scenarios in Sandboxes
 
-Có thể dùng test event API, replay request, receiver trả lỗi theo kịch bản hoặc fault injection được nhà cung cấp hỗ trợ. Nếu không có khả năng đảo thứ tự event trong sandbox, chuyển phần đó sang integration test với queue giả hoặc môi trường do đội quản lý. **Không tự giả định sandbox có guarantee mà nó chưa công bố.**
+Use official test-event triggers, replay APIs, programmable receiver errors, or provider-backed fault injection. If the sandbox cannot reorder events, move reordering checks to integration suites backed by test queues. **Never assume unadvertised sandbox guarantees.**
 
-## 23. Khi webhook bị bỏ lỡ: thử đối soát, không chỉ retry callback
+## 23. Missed Webhooks: Testing Reconciliation, Not Just Callback Retries
 
-Một đối tác có thể offline quá thời gian retry/replay. Nếu chỉ nghe webhook, ERP sẽ thiếu state.
+Partners can stay offline past retry/replay windows. Relying purely on webhooks leaves ERP state incomplete.
 
-Một workflow khôi phục giả định:
+Illustrative recovery workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Receiver test bị tạm ngừng"] --> B["Provider tạo/thay đổi order"]
-    B --> C["Receiver hoạt động lại"]
-    C --> D{"Event còn replay được?"}
-    D -->|"Có"| E["Replay / đọc change feed từ checkpoint"]
-    D -->|"Không"| F["Snapshot source state + delta catch-up"]
+    A["Test receiver offline"] --> B["Provider creates/updates orders"]
+    B --> C["Receiver recovers"]
+    C --> D{"Events still replayable?"}
+    D -->|"Yes"| E["Replay / read change feed from checkpoint"]
+    D -->|"No"| F["Snapshot source state + delta catch-up"]
     E --> G["Version guard + dedup"]
     F --> G
-    G --> H["So trạng thái source và ERP"]
-    H --> I["Commit checkpoint + ghi bằng chứng"]
+    G --> H["Compare source vs ERP state"]
+    H --> I["Commit checkpoint + record evidence"]
 ~~~
 
-Bài test nên kiểm tra:
+Tests should check:
 
-1. Receiver offline trong một **khoảng được sandbox cho phép**.
-2. Event phát sinh và provider ghi trạng thái delivery rõ.
-3. Sau khi receiver hồi phục, event được replay hoặc trạng thái được đối soát qua API.
-4. Consumer xử lý event trùng/mất thứ tự, không làm state quay ngược.
-5. Nếu cursor đã hết retention, API có lỗi và con đường full resync rõ.
-6. Snapshot và change feed có ranh giới nhất quán nếu được công bố.
-7. Trạng thái ERP cuối cùng khớp nguồn authoritative.
+1. Receiver stays offline for a **sandbox-supported window**.
+2. Events fire and provider tracks delivery state clearly.
+3. Upon recovery, missed events replay or reconcile via authoritative GET/feed APIs.
+4. Consumer handles duplicates/reordering without regressing state.
+5. Expired retention cursors yield clear errors and documented full-resync paths.
+6. Snapshot and change-feed checkpoints align cleanly where specified.
+7. Final ERP state matches authoritative source truth.
 
-### Giới hạn của test replay
+### Retention Test Limits
 
-Nếu sandbox giữ event 24 giờ và production giữ 7 ngày (ví dụ), test replay trong sandbox chỉ chứng minh **quy trình** theo contract, không chứng minh đúng retention production. Kết luận phải ghi rõ cửa sổ được test.
+If a sandbox retains events for 24 hours while production keeps 7 days, sandbox replays prove the **reconciliation mechanism**, not exact production retention limits. Document the exact tested window.
 
-## 24. Mô phỏng thanh toán và dịch vụ ngoài mà không tạo giao dịch thật
+## 24. Simulating Payments and External Dependencies Without Real Charges
 
-Nhiều sandbox tích hợp với payment/notification/tax/shipping simulator. Các dependency này có thể cung cấp **trigger có kiểm soát**.
+Many sandboxes connect to payment, notification, tax, or shipping simulators supporting **deterministic triggers**.
 
-Ví dụ bộ kịch bản payment giả định:
+Illustrative synthetic payment scenarios:
 
-| Mã fixture | Tình huống mô phỏng | Kỳ vọng client |
+| Fixture Key | Simulated Condition | Client Expectation |
 | --- | --- | --- |
-| `pay_test_success` | Thanh toán thành công | Đơn chuyển trạng thái theo workflow |
-| `pay_test_declined` | Bị từ chối | Hiển thị business failure, không retry vô hạn |
-| `pay_test_pending` | Đang chờ xác nhận | Poll hoặc nhận webhook theo contract |
-| `pay_test_timeout_before_commit` | Không xử lý trước khi timeout | Retry theo chính sách |
-| `pay_test_timeout_after_commit` | Đã ghi kết quả nhưng mất response | Tra cứu/đối soát và idempotency |
-| `pay_test_duplicate_callback` | Callback trùng | Chỉ một effect hợp lệ |
-| `pay_test_refund_failed` | Refund thất bại | Workflow lỗi có trạng thái rõ |
+| `pay_test_success` | Payment succeeds | Order transitions forward per workflow |
+| `pay_test_declined` | Payment declined | Surface business failure without infinite retries |
+| `pay_test_pending` | Authorization pending | Poll or await webhook per contract |
+| `pay_test_timeout_before_commit` | Failed before commit | Retry according to policy |
+| `pay_test_timeout_after_commit` | Committed but response lost | Reconcile status using idempotency |
+| `pay_test_duplicate_callback` | Duplicate webhook | Only one valid business effect |
+| `pay_test_refund_failed` | Refund rejected | Workflow enters clear error state |
 
-Đây là **tên scenario tự đặt cho bài học**, không phải test cards/amounts của bất cứ payment provider cụ thể nào. Chỉ dùng trigger chính thức của sandbox đang kết nối; không tạo hoặc thử với số thẻ thật.
+These are **custom lesson identifiers**, not test cards or parameters of any real payment gateway. Use only triggers documented by the connected sandbox; never generate or test with real card numbers.
 
-### Mức độ chân thực cần hỏi
+### Realism Questions to Ask
 
-- Simulator có xác thực request như provider thật?
-- Có idempotency và duplicate delivery không?
-- Có state persistence hay chỉ trả response cố định?
-- Có thể mô phỏng lỗi network **sau commit** hay chỉ trả `503` trước xử lý?
-- Có hỗ trợ async settlement, chargeback/refund lifecycle không?
-- Có cùng schema/error codes và API version production không?
-- Có tách hoàn toàn dữ liệu/credential khỏi production không?
+- Does the simulator validate payloads as strictly as production?
+- Does it exercise real idempotency and duplicate delivery?
+- Does it persist state or return canned stateless JSON?
+- Can it simulate **post-commit network faults** rather than pre-handler `503`s?
+- Does it support async settlement, chargebacks, or refund lifecycles?
+- Does it match production schemas, error codes, and API versions?
+- Are simulator data and credentials strictly isolated from production?
 
-Một mô phỏng quá đơn giản có thể tốt cho UI nhưng **không đủ để chứng minh luồng tiền hoặc nhất quán giao dịch**.
+Overly simplistic stubs help UI development yet **fail to prove monetary workflows or transactional consistency**.
 
-## 25. Thời gian trong sandbox: đồng hồ, timezone và deadline
+## 25. Time in Sandboxes: Clocks, Timezones, and Deadlines
 
-Tích hợp thực thường phụ thuộc thời gian:
+Real integrations depend heavily on time:
 
-- `createdAt` và `updatedAt`.
-- Hạn sử dụng token.
-- TTL idempotency key.
-- Thời điểm giao hàng.
-- Giới hạn `Retry-After`.
-- Khoảng thời gian lọc báo cáo.
-- Hạn job và result artifact.
-- Chữ ký webhook có timestamp.
+- `createdAt` and `updatedAt`.
+- Token expiration.
+- Idempotency key TTLs.
+- Delivery windows.
+- `Retry-After` thresholds.
+- Reporting date filters.
+- Job and artifact expiration.
+- Timestamped webhook signatures.
 
-Nếu test phụ thuộc giờ hệ thống và ngày hiện tại, kết quả có thể thay đổi giữa lần chạy.
+Tests tied to wall-clock time or local timezones drift unpredictably between runs.
 
-### Các quy tắc hữu ích
+### Practical Rules
 
-1. **Dữ liệu mẫu dùng UTC có offset** hoặc format được contract quy định.
-2. Đổi sang timezone người dùng chỉ tại lớp hiển thị khi phù hợp.
-3. Với thời hạn chờ trong test process, ưu tiên **monotonic clock** thay vì đồng hồ có thể chỉnh.
-4. Với logic tính hạn, dùng **clock injection** trong unit/integration tests.
-5. Không giả định sandbox cho phép chỉnh giờ toàn hệ thống.
-6. Kiểm tra các ranh giới inclusive/exclusive của query khoảng ngày.
-7. Cân nhắc độ chính xác đến giây/millisecond và timezone conversion.
-8. Không đo timeout bằng cách so timestamp nhận từ hai máy chưa đồng bộ.
+1. **Format sample data in explicit UTC/offsets** per contract.
+2. Convert to user timezones strictly at UI/presentation layers where appropriate.
+3. Track in-process wait deadlines using **monotonic clocks**, not wall-clock time.
+4. Inject **mocked clocks** inside unit/integration suites for expiration math.
+5. Never assume a shared sandbox lets callers shift system time globally.
+6. Test inclusive/exclusive boundaries on date-range queries explicitly.
+7. Account for second vs millisecond precision and timezone serialization.
+8. Never compute timeouts by subtracting timestamps across unsynchronized hosts.
 
-### Ví dụ một query thời gian có hợp đồng rõ
+### Date-Range Query with Explicit Contract
 
 ~~~http
 GET /v1/orders?createdFrom=2026-11-01T00%3A00%3A00Z&createdTo=2026-12-01T00%3A00%3A00Z HTTP/1.1
 ~~~
 
-Guide phải giải thích `createdFrom` và `createdTo` có bao gồm đầu/cuối hay không, vì dùng một khoảng nửa mở `[from, to)` khác với khoảng bao gồm cả cuối. API có thể chọn semantics khác; test phải theo hợp đồng.
+Guides must clarify whether `createdFrom` and `createdTo` are inclusive or half-open `[from, to)`, because boundary mismatches omit or double-count midnight events. Follow the API's declared semantics strictly.
 
-## 26. Tự động hóa một hành trình mà không phụ thuộc sleep cố định
+## 26. Automating End-to-End Journeys Without Fixed Sleeps
 
-Một test pipeline có thể lưu state theo một `run_id` và thực hiện các bước qua API.
+Test runners can isolate state using `run_id` across sequential API calls.
 
-Mã Python giả lập cấu trúc:
+Illustrative Python-style skeleton:
 
 ~~~python
 def run_order_sandbox_journey(client, fixtures, receiver, run_id):
-    """Skeleton minh họa: chưa định nghĩa client/fixtures/receiver."""
+    """Illustrative skeleton: client/fixtures/receiver are undefined abstractions."""
     token = fixtures.token("org_a_writer")
     customer_id = fixtures.customer("org_a_active")
     sku = fixtures.sku("org_a_in_stock")
@@ -899,7 +901,7 @@ def run_order_sandbox_journey(client, fixtures, receiver, run_id):
     order = client.get_order(token=token, order_id=order_id)
     assert order.json()["id"] == order_id
 
-    # Test confirmation chỉ khi principal/contract cho phép.
+    # Test confirmation only when principal and contract permit.
     confirm_token = fixtures.token("org_a_confirmer")
     confirmed = client.confirm_order(
         token=confirm_token,
@@ -920,11 +922,11 @@ def run_order_sandbox_journey(client, fixtures, receiver, run_id):
     assert receiver.business_state(order_id) == "confirmed"
 ~~~
 
-Đây là **pseudocode học tập dùng Python-like API**: `client`, `fixtures`, `receiver` và semantics HTTP được giả định; không thể chạy trực tiếp khi chưa có implementation. Các assertions phải chỉnh theo hợp đồng của sandbox thật, đặc biệt nếu confirm là async.
+This is **pedagogical Python-like pseudocode**: `client`, `fixtures`, `receiver`, and HTTP helpers are abstract stubs and cannot execute as written. Adapt assertions to your sandbox contract, especially if confirmation is async.
 
-### Chờ trạng thái cần deadline
+### Wait With a Bounded Deadline
 
-Một helper test tránh `sleep(5)` mù:
+Helper avoiding blind `sleep(5)`:
 
 ~~~python
 from time import monotonic, sleep
@@ -939,53 +941,53 @@ def wait_for_condition(check, *, timeout_seconds=30, interval_seconds=0.5):
     raise TimeoutError("Test condition did not become true")
 ~~~
 
-Trong môi trường có polling minimum interval/`Retry-After`, helper cần tuân theo chính sách server; mã trên chỉ minh họa **bounded waiting**, không phải SDK retry production. Nếu test không đạt trước deadline, phải **fail có diagnostics** thay vì chờ vô hạn.
+Respect minimum polling intervals and `Retry-After` directives when present; the snippet illustrates **bounded test waiting**, not production SDK retry backoff. When deadlines expire, **fail with rich diagnostics** instead of hanging forever.
 
-## 27. Sandbox nhiều người dùng: cô lập theo tenant và theo lần chạy
+## 27. Multi-User Sandboxes: Isolate Both Tenants and Individual Runs
 
-Một sandbox có thể phục vụ nhiều đối tác và nhiều test runners cùng lúc. Hai cấp cô lập:
+Shared sandboxes often serve multiple partners and CI runners simultaneously. Enforce two isolation tiers:
 
-- **Tenant isolation:** dữ liệu org_a không được lộ hoặc sửa bởi org_b.
-- **Test-run isolation:** bài test run R không làm biến đổi dữ liệu mà run S đang sử dụng.
+- **Tenant isolation:** org_a data is unreadable and immutable to org_b.
+- **Test-run isolation:** concurrent run R never corrupts entities read by run S.
 
-### Những kỹ thuật có ích
+### Helpful Practices
 
-- Tenant riêng cho bộ integration tests nếu môi trường hỗ trợ.
-- Tạo resource động với `run_id` và reference có thể truy vết.
-- Dùng unique idempotency keys **cho từng logical intent**.
-- Không chia sẻ mutable order fixture giữa các tests song song.
-- Cleanup theo manifest ID đúng ownership; có TTL cho dữ liệu test.
-- Giới hạn concurrent jobs/webhooks để không gây nghẽn sandbox dùng chung.
-- Receiver test lọc event theo subscription, tenant, order ID và run ID; không nhận nhầm event của test khác.
+- Dedicated integration-test tenants if supported.
+- Dynamically created entities tagged with `run_id` and traceable references.
+- Unique idempotency keys **per distinct logical intent**.
+- Zero sharing of mutable order fixtures across parallel suites.
+- Ownership-verified cleanup via manifests plus data TTLs.
+- Rate-cap concurrent jobs/webhooks so runs never starve other sandbox users.
+- Filter receiver callbacks strictly by subscription, tenant, order ID, and run ID.
 
-### Một lỗi test dễ bỏ sót
+### An Easily Missed Test Bug
 
-Hai test cùng tạo đơn với `Idempotency-Key: demo-001` ở cùng principal. Test thứ hai có thể nhận response của test thứ nhất và tưởng tạo đơn thành công. Khóa của test phải **ổn định trong một retry của cùng intent** nhưng **khác giữa hai logical intents**.
+Two tests create orders using `Idempotency-Key: demo-001` under the same principal. Test two gets replayed test one's order and falsely marks order creation green. Keys must remain **identical across retries of one intent** yet **unique across distinct logical intents**.
 
-## 28. Kiểm tra concurrency mà không phá sandbox chia sẻ
+## 28. Testing Concurrency Without Overwhelming Shared Sandboxes
 
-Concurrency thực sự quan trọng cho unique constraints, race state transitions và double processing. Nhưng thử tải lớn không giới hạn trên sandbox công khai không phù hợp.
+Concurrency proves unique constraints, transition locking, and duplicate prevention. Yet unthrottled stress testing against shared public sandboxes is inappropriate.
 
-Phân tầng kiểm tra:
+Tier environments cleanly:
 
-| Mục tiêu | Môi trường nên ưu tiên |
+| Objective | Preferred Environment |
 | --- | --- |
-| Hai POST cùng idempotency key | Sandbox có kịch bản cho phép hoặc integration stack riêng |
-| Hai update với cùng ETag/If-Match | Sandbox với resource test riêng |
-| Race confirm và cancel | Integration/fault harness có điều khiển, E2E chọn lọc |
-| 10.000 clients đồng thời | Performance/stress environment được cấp quyền |
-| Nhiều webhook workers xử lý một event | Integration test với inbox DB thật |
-| Connection pool exhaustion | Staging/test environment có giám sát tài nguyên |
+| Two POSTs with identical idempotency key | Sandbox if permitted, or isolated integration stack |
+| Concurrent updates sharing ETag/`If-Match` | Sandbox using isolated dynamic test resource |
+| Confirm vs cancel race | Controlled integration/fault harness, targeted E2E |
+| 10,000 concurrent callers | Dedicated performance/stress environment |
+| Multiple webhook workers handling one event | Integration tests against a real inbox DB |
+| Connection pool exhaustion | Monitored staging/perf environment |
 
-Một test concurrency tốt assert **invariant**, không chỉ đếm request thành công. Ví dụ hai confirm đồng thời không được tạo hai payment capture nếu contract chỉ cho phép một.
+Effective concurrency tests assert **invariants**, not merely "many requests got 200". Two simultaneous confirmations must yield at most one payment capture when the contract forbids duplicates.
 
-### Cẩn trọng với rate limiting
+### Watch Out for Early Rate Limiting
 
-Nếu sandbox trả `429` trước khi request tới backend, bài test race transaction không thực sự chạy. Cần phân biệt **gateway throttling** với **backend concurrency correctness**.
+If the sandbox gateway rejects requests with `429` before reaching backend handlers, no database race actually ran. Separate **gateway throttling** from **backend concurrency correctness**.
 
-## 29. Contract tests dùng sandbox: kiểm tra runtime, không chỉ ví dụ cURL
+## 29. Sandbox Contract Tests: Validate Runtime Behavior, Not Only cURL Examples
 
-Sandbox có thể dùng làm target cho provider conformance tests:
+Sandboxes can serve as targets for runtime provider conformance suites:
 
 ~~~text
 Approved OpenAPI
@@ -999,47 +1001,48 @@ Validate HTTP status, media type, headers, schemas
 Business scenario assertions
 ~~~
 
-Tuy nhiên một validator đơn thuần có thể cho kết quả sai lệch nếu sandbox có **khác biệt có chủ đích** so với production. Cần versioned contract profiles hoặc danh sách deviations rõ.
+Be careful: generic validators produce misleading noise if the sandbox contains **intentional differences** from production. Track explicit versioned profiles or deviation lists.
 
-### Một test contract có giá trị
+### Valuable Runtime Checks
 
-- `POST /orders` nhận đúng schema và `Idempotency-Key`.
-- `201` có `Location` và body field types theo spec.
-- `GET /orders/{id}` có đúng representation cho scope.
-- `422` có Problem Details/error code nếu API quy định.
-- `401`/`403` không rò resource/PII.
-- Enum values/optional fields được SDK cũ xử lý theo chính sách.
-- `429 Retry-After` và `503` có semantics đúng.
-- `202` có job URI nếu operation bất đồng bộ.
+- `POST /orders` enforces schemas and `Idempotency-Key`.
+- `201` supplies `Location` and spec-compliant body fields.
+- `GET /orders/{id}` matches scope and representation.
+- `422` emits Problem Details/error codes per spec.
+- `401`/`403` never disclose resource details or PII.
+- Legacy SDKs decode new enums and optional fields per compatibility policy.
+- `429 Retry-After` and `503` align with retry guidance.
+- Async operations return `202` with pollable job URIs.
 
-**Một OpenAPI document hợp lệ chưa chứng minh sandbox hoặc production tuân thủ nó.** Cần test chạy vào implementation tương ứng.
+**A valid OpenAPI file never proves the sandbox or production server conforms to it.** Execute suites against live runtime implementations.
 
-## 30. SDK và client versions: thử cả tương thích hai chiều
+## 30. SDK and Client Versions: Verify Bidirectional Compatibility
 
-Giả sử provider đang triển khai server v2 với field mới `fulfillmentChannel`. Sandbox có thể cho phép chọn version/profile để thử:
+Suppose the provider rolls out v2 adding `fulfillmentChannel`. Sandboxes may allow switching profiles/versions to verify the compatibility matrix:
 
 | | Server v1 | Server v2 |
 | --- | --- | --- |
 | **Client v1** | Baseline | Backward compatibility |
-| **Client v2** | Fallback khi rolling deploy | New functionality |
+| **Client v2** | Fallback during rolling deploy | New functionality |
 
-Những failure modes:
+Common failure modes:
 
-- SDK cũ strict JSON parser từ chối field mới.
-- Client mới gọi endpoint mới nhưng một region/server cũ chưa có.
-- Enum mới khiến client cũ hiểu sai trạng thái.
-- Optional field mới có default làm thay đổi business behavior khi vắng mặt.
-- Sandbox response có khác schema so với production release.
-- Adapter reserialize JSON làm mất unknown fields.
+- Strict v1 JSON parsers reject additive fields.
+- v2 clients call new endpoints hitting un-upgraded servers/regions.
+- New enums cause legacy clients to misinterpret states.
+- Omitted optional fields pick up unexpected defaults altering behavior.
+- Sandbox schemas diverge from actual production releases.
+- Adapters re-serialize JSON and drop unknown properties.
 
-### Kịch bản với dữ liệu mẫu
+### Fixture Scenario Across SDK Versions
 
-Cùng order fixture, thử serialize/deserialize bằng SDK v1 và SDK v2; kiểm tra cả body **có** và **không có** field mới. Với enum lạ, client phải xử lý theo fallback an toàn, không tự cho phép confirm/refund khi không hiểu trạng thái.
+Decode identical order fixtures with both SDK v1 and SDK v2, testing payloads **with** and **without** new fields. Legacy clients receiving unknown enums must safely fall back instead of triggering dangerous auto-confirm or refund actions.
 
-Sandbox phù hợp để phát hiện rủi ro parser và workflow. **Một test chỉ dùng SDK mới với server mới không chứng minh backward compatibility.**
-## 31. Kết quả sandbox test phải là bằng chứng có thể tái hiện
+Sandboxes effectively expose parser and workflow skew. **Testing only new SDKs against new servers never establishes backward compatibility.**
 
-Một dòng “PASS” trong bảng tính chưa cho biết **đã kiểm tra gì, trên version nào, với dữ liệu nào**. Test report nên có dấu vết vừa đủ để một người khác điều tra hoặc chạy lại:
+## 31. Sandbox Test Results Must Serve as Reproducible Evidence
+
+A spreadsheet cell reading `"PASS"` hides **what ran, against which build, and with which fixtures**. Capture enough context for independent triage and replay:
 
 ~~~json
 {
@@ -1070,41 +1073,41 @@ Một dòng “PASS” trong bảng tính chưa cho biết **đã kiểm tra gì
 }
 ~~~
 
-Đây là **biểu mẫu báo cáo minh họa**, không phải một schema JSON chuẩn bắt buộc. Các phiên bản, timestamps và IDs cũng chỉ là giả định.
+This is an **illustrative report template**, not a mandatory standard JSON schema. Versions, timestamps, and IDs are synthetic examples.
 
-### Thu thập tối thiểu, tránh rò bí mật
+### Collect Minimum Reproducible Evidence Without Leaking Secrets
 
-Nên ghi:
+Record:
 
-- Test/run/scenario ID.
-- API/SDK/contract version, environment.
-- HTTP status và error code (nếu lỗi).
-- Request/correlation ID và resource ID thuộc test run.
-- Assertion pass/fail cùng nguyên nhân.
-- Retry attempts, deadline và trạng thái cuối.
-- Các giới hạn về simulator/mocked dependencies.
-- Cleanup outcome, những tài nguyên test còn tồn.
+- Test, run, and scenario IDs.
+- API, SDK, and contract versions plus target environment.
+- HTTP status and error code (when failing).
+- Request/correlation IDs and test resource IDs.
+- Per-assertion pass/fail status and root cause.
+- Retry counts, deadlines, and final outcome.
+- Simulator/mock caveats and unsimulated dependencies.
+- Cleanup status and any leftover test artifacts.
 
-**Không ghi bearer token, webhook secret, full card data hoặc raw PII** chỉ vì muốn tái hiện lỗi. Nếu lưu request/response body, phải redact và áp retention phù hợp.
+**Never dump bearer tokens, webhook secrets, full card numbers, or raw PII** into bug reports. Redact stored request/response bodies and set retention limits.
 
-### Phân biệt failed và không kiểm chứng được
+### Distinguish Failed Cases from Unverified Cases
 
-Một test nên có trạng thái rõ:
+Use explicit result states:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| **PASSED** | Assertion đã chạy và đúng |
-| **FAILED** | Assertion chạy và không đúng |
-| **BLOCKED** | Thiếu token/fixture/capability nên không chạy được |
-| **SKIPPED** | Không áp dụng hoặc được bỏ qua có lý do |
-| **INCONCLUSIVE** | Không đủ bằng chứng, như mất kết nối môi trường |
-| **CLEANUP_PENDING** | Test có thể pass nhưng còn resource cần dọn |
+| **PASSED** | Assertions ran and succeeded |
+| **FAILED** | Assertions ran and failed |
+| **BLOCKED** | Missing token, fixture, or capability prevented execution |
+| **SKIPPED** | Explicitly not applicable with stated rationale |
+| **INCONCLUSIVE** | Insufficient evidence (e.g., lost connectivity mid-run) |
+| **CLEANUP_PENDING** | Flow may have passed yet resources remain to clean up |
 
-Không đưa `BLOCKED` vào thống kê `PASSED`. Nếu sandbox không có chức năng fault-after-commit, ghi **chưa được kiểm chứng** thay vì tuyên bố resilience đã đạt.
+Never count `BLOCKED` inside `PASSED` stats. If the sandbox lacks post-commit fault injection, mark resiliency **unverified** instead of claiming pass.
 
-## 32. Observability để phân biệt lỗi client, gateway, backend và simulator
+## 32. Observability to Isolate Client, Gateway, Backend, and Simulator Faults
 
-Một request đi qua nhiều lớp:
+Requests traverse multiple hops:
 
 ~~~mermaid
 flowchart LR
@@ -1116,326 +1119,327 @@ flowchart LR
     F --> G["Partner Receiver"]
 ~~~
 
-Một lỗi `504` có thể đến từ gateway timeout, còn client connect timeout có thể xảy ra **trước khi request tới service**. Sandbox cần đủ dấu vết để không chẩn đoán sai.
+A `504` may originate at the gateway, whereas a client connect timeout fires **before hitting the service at all**. Sandboxes need clear trace signals so teams triage accurately.
 
-### Các mốc hữu ích
+### Useful Observation Checkpoints
 
-| Chặng | Bằng chứng |
+| Hop | Evidence |
 | --- | --- |
-| Client | Request ID, endpoint, attempt, timeout và exception class |
-| Gateway | Route, status, upstream duration, auth result |
-| API | Validation/authz, business decision, resource ID |
-| DB/queue | Commit success/failure, outbox event |
-| Simulator | Scenario ID, câu trả lời được cấu hình |
-| Webhook sender | Event ID, delivery attempt ID, HTTP outcome |
-| Receiver | Signature validation, inbox commit, business state |
-| Reconciliation | Source version, local version, mismatch/correction |
+| Client | Request ID, endpoint, attempt count, timeout, exception class |
+| Gateway | Route, status, upstream duration, auth outcome |
+| API | Validation/authz decision, business rule result, resource ID |
+| DB/queue | Transaction commit/rollback, outbox row |
+| Simulator | Scenario ID, configured stub response |
+| Webhook sender | Event ID, delivery attempt ID, HTTP delivery code |
+| Receiver | Signature check, inbox commit, business state |
+| Reconciliation | Source version, local version, drift/repair status |
 
-Nếu một test fail vì client nhận `504` nhưng Orders DB đã có order, có thể xác định **commit trước timeout** và dùng chính event đó để kiểm chứng idempotency.
+If a client sees `504` while the Orders DB already committed the row, you have observed a **post-commit timeout**, ideal for checking idempotency recovery.
 
-### Correlation ID không thay thế authorization
+### Correlation IDs Do Not Substitute for Authorization
 
-Một header do client gửi như `X-Correlation-Id` giúp nối log, nhưng backend không được lấy giá trị đó làm bằng chứng quyền/tenant. Nó là metadata theo dõi, có thể chứa input không đáng tin và phải được sanitize/giới hạn kích thước.
+Client-supplied `X-Correlation-Id` helps stitch logs together, yet backends must never derive tenant or permissions from it. Treat it purely as untrusted tracing metadata, validating length and sanitizing before logging.
 
-## 33. Những giới hạn của sandbox phải đi vào kết luận test
+## 33. Sandbox Limitations Must Appear in Test Conclusions
 
-Một số khác biệt thường gặp:
+Common divergences between sandboxes and production:
 
-| Khía cạnh | Sandbox có thể làm gì | Điều chưa suy được cho production |
+| Dimension | Typical Sandbox Behavior | Cannot Predict About Production |
 | --- | --- | --- |
-| Latency | Response nhanh, ít tải | p95/p99 dưới lưu lượng thật |
-| Database | Dataset nhỏ, không phân mảnh | Query plan/lock contention ở kích thước lớn |
-| Inventory | Luôn có hàng hoặc rule giả | Race reservation và đồng bộ nhiều kho |
-| Payments | Simulator trả trạng thái đặt trước | Settlement, dispute và reconciliation thật |
-| Email/SMS | Không gửi hoặc gửi vào sink | Deliverability và chi phí thật |
-| Webhooks | Một worker hoặc retry ngắn | Reordering và volume thực |
-| Quota | Limit thấp hoặc miễn phí | Quota production và unfair tenant load |
-| IAM | Scopes tối giản | Chính sách tổ chức và audit đầy đủ |
-| Storage | Artifact TTL ngắn | Retention và garbage collection thực |
-| Regions | Một region | Failover, consistency đa vùng |
-| Security | Token test và dữ liệu giả | Rủi ro credential/PII thật |
-| Version rollout | Một bản deploy đồng nhất | Rolling deployment hỗn hợp |
-| Data | Vài trăm resource | Cardinality và phân phối edge cases |
+| Latency | Fast under light load | p95/p99 latency under real traffic |
+| Database | Small unfragmented tables | Query plans and lock contention at scale |
+| Inventory | Always available or rule stubs | Multi-warehouse contention races |
+| Payments | Canned scenario responses | Real settlement, disputes, reconciliation |
+| Email/SMS | Suppressed or routed to test sink | Real deliverability and cost |
+| Webhooks | Single worker or brief retries | Real volume bursts and reordering |
+| Quotas | Tight caps or unmetered free tiers | Production rate tiers and noisy neighbors |
+| IAM | Simplified test scopes | Full org policies and audit trails |
+| Storage | Short artifact TTLs | Production retention and GC overhead |
+| Regions | Single region | Multi-region failover and replication lag |
+| Security | Synthetic tokens and test data | Real PII and credential blast radius |
+| Rollouts | Uniform single version | Mixed versions during rolling updates |
+| Data skew | Hundreds of clean items | Cardinality and weird edge records |
 
-### Không xem sandbox là công cụ load test mặc định
+### Never Treat Shared Sandboxes as Default Load-Testing Targets
 
-Nếu muốn kiểm tra 50.000 requests/giây hoặc cố ý ngắt broker, cần môi trường/cơ chế thử tải **được cấp quyền và kiểm soát**. Sandbox công khai thường có nhiều người sử dụng và không được thiết kế cho stress test.
+Measuring 50,000 RPS or intentionally killing brokers belongs strictly in **authorized, isolated load/chaos environments**. Public shared sandboxes serve multiple partners and are rarely provisioned for stress testing.
 
-### Sandbox vẫn rất có giá trị dù không giống production tuyệt đối
+### Sandboxes Remain High Value Despite Imperfect Parity
 
-Nó giúp xác minh **cách client sử dụng hợp đồng, cách dữ liệu được liên kết, hành vi cơ bản và nhánh lỗi có thể mô phỏng**, sau đó xác định các rủi ro phải kiểm chứng ở cấp khác. Một test có giá trị là test **biết rõ phạm vi bằng chứng của mình**.
+They validate **contract consumption, relational data linking, core workflows, and supported failure branches**, while clarifying which risks must be proven elsewhere. Valuable tests **state the exact boundaries of their evidence**.
 
-## 34. Từ sandbox pass đến sẵn sàng production: những chặng còn lại
+## 34. From Sandbox Pass to Production Readiness: Remaining Gates
 
-Một hành trình trưởng thành:
+Maturity progression:
 
 ~~~mermaid
 flowchart TD
     A["Sandbox: request/response + fixtures"] --> B["Contract/SDK compatibility"]
-    B --> C["Integration/fault tests cho DB và queue"]
+    B --> C["DB and queue integration/fault tests"]
     C --> D["Security review + cross-tenant tests"]
     D --> E["Staging E2E + controlled performance"]
-    E --> F["Runbook, alerting, quotas, rollback"]
-    F --> G["Canary production có guardrails"]
-    G --> H["Theo dõi và đối soát sau rollout"]
+    E --> F["Runbooks, alerting, quotas, rollback"]
+    F --> G["Guarded production canary"]
+    G --> H["Post-rollout monitoring and reconciliation"]
 ~~~
 
-Các chặng có thể chạy song song tùy kiến trúc, nhưng không nên bỏ qua rủi ro chưa được kiểm chứng.
+Some steps run in parallel depending on architecture, yet never skip unverified critical risks.
 
-### Những câu hỏi trước khi cấp production credential
+### Pre-Credential Readiness Questions
 
-1. Client có dùng đúng authentication flow/scopes không?
-2. Có phân biệt được lỗi network với HTTP error response không?
-3. Mọi POST có side effect quan trọng có chiến lược idempotency hoặc reconciliation không?
-4. Client có backoff/timeout/deadline và dừng đúng khi job terminal không?
-5. Webhook receiver có xác minh chữ ký và dedup không?
-6. Có runbook nếu mất webhook hoặc cursor hết hạn không?
-7. Thông tin tenant/PII có được kiểm soát ở request/response/logs/cache không?
-8. API/SDK versions đã được kiểm thử với các version cũ còn hỗ trợ chưa?
-9. Client có chịu quota/latency/hạn mức production theo hợp đồng không?
-10. Monitoring, alerting, support và rollback có sẵn không?
+1. Does the client implement proper auth flows and minimal scopes?
+2. Does code separate network/transport errors from HTTP error payloads?
+3. Do all state-mutating POSTs implement idempotency or reconciliation?
+4. Do clients respect backoff, per-call timeouts, overall wait deadlines, and terminal job states?
+5. Does the webhook receiver enforce signature verification and durable deduplication?
+6. Is there an operational runbook for dropped webhooks or expired cursors?
+7. Are tenant data and PII guarded across requests, responses, logs, and caches?
+8. Are active API and legacy SDK versions cross-tested for compatibility?
+9. Does the integration handle documented production quotas and latency SLOs?
+10. Are monitoring, alerting, support escalation, and rollback plans ready?
 
-**Sandbox passed là một milestone, không phải giấy chứng nhận rằng không thể phát sinh sự cố production.**
+**Sandbox green is a milestone, not a guarantee against production incidents.**
 
-## 35. Case study: một luồng pass nhưng tài nguyên ERP sai trạng thái
+## 35. Case Study: Every HTTP Step Passed Yet ERP Shows Wrong State
 
-**Bối cảnh:** Đối tác `org_a` thử tạo và xác nhận đơn trong sandbox. `POST /orders` trả `201`; `POST /confirmations` trả `200`; webhook `order.confirmed` gửi tới receiver và receiver đáp `204`. Dashboard cho thấy tất cả requests đều thành công.
+**Context:** Partner `org_a` creates and confirms an order in sandbox. `POST /orders` returns `201`; `POST /confirmations` returns `200`; webhook `order.confirmed` returns `204`. Dashboards show 100% green HTTP requests.
 
-Nhưng ERP cuối cùng vẫn hiển thị `pending`.
+Yet Partner ERP still displays the order as `pending`.
 
-### Những giả thuyết cần kiểm tra
+### Hypotheses to Investigate
 
-- Receiver trả `204` trước khi commit durable inbox rồi crash.
-- Receiver đã commit inbox nhưng worker xử lý bị lỗi.
-- Message từ test khác trùng order ID hoặc tenant.
-- Event v2 đã được áp nhưng sau đó event v1 tới muộn và ghi đè.
-- Receiver dùng `deliveryId` thay `eventId` để dedup.
-- Event schema version mới bị parser bỏ qua mà không alert.
-- ERP adapter dùng state mapping sai, ví dụ `confirmed` → `processing`.
-- Test chỉ kiểm tra callback HTTP, không kiểm tra ERP resource state.
-- Source GET đọc replica cũ và test đối soát nhầm version.
+- Receiver returned `204` before committing its durable inbox and crashed.
+- Receiver persisted the inbox row, but its background processor threw an error.
+- An overlapping run shared the same order ID or tenant fixture.
+- Event v2 applied first, then a delayed v1 event arrived and overwrote v2.
+- Receiver deduplicated on `deliveryId` or dropped events prematurely.
+- New event schema fields caused silent parser ignores with no alert.
+- ERP adapter mis-mapped `confirmed` → `processing`.
+- The E2E script asserted only callback HTTP 204 rather than ERP state.
+- Reconciliation GET read an out-of-date replica and stalled.
 
-### Chẩn đoán có thứ tự
+### Structured Triage Steps
 
-1. Đọc Orders source state bằng API có quyền: `ord_517 status=confirmed v2`.
-2. Đọc delivery report: event `evt_717` đã được gửi/ack?
-3. Đọc receiver inbox đã redact: có `evt_717` không, trạng thái xử lý là gì?
-4. Kiểm tra worker error/DLQ và version guard.
-5. Đọc ERP test state qua API/query được phép.
-6. So `sourceVersion` và local version; áp reconciliation nếu hợp đồng hỗ trợ.
-7. Chạy lại cùng event trong test harness để kiểm chứng idempotency.
-8. Tạo regression test đúng điểm lỗi và ghi evidence.
+1. Query authoritative Orders API: confirm `ord_517 status=confirmed version=2`.
+2. Inspect delivery logs: confirm `evt_717` delivered and acknowledged `204`.
+3. Inspect redacted receiver inbox: verify `evt_717` presence and processing status.
+4. Inspect worker logs, DLQs, and version guards.
+5. Query Partner ERP test state via authorized API/storage.
+6. Compare `sourceVersion` against local version; run reconciliation if supported.
+7. Replay the identical event in the harness to verify idempotency.
+8. Add a regression assertion checking final business state and store evidence.
 
-### Bài học
+### Lesson Learned
 
-**“Các HTTP requests đều xanh” không phải định nghĩa của “tích hợp nghiệp vụ đúng”.** Test sandbox phải kiểm chứng nguồn và đích, đặc biệt khi có queue, webhook hoặc worker bất đồng bộ.
+**"Every HTTP call returned 2xx" never defines "business integration succeeded".** Sandbox tests must assert convergence at both source and sink, especially across queues, webhooks, and async workers.
 
-## 36. Case study: sandbox tạo đơn thành công nhưng production bị nhân đôi
+## 36. Case Study: Sandbox Created Orders Cleanly Yet Production Created Duplicates
 
-**Bối cảnh:** Đội tích hợp đã chạy 100 lượt happy-path trong sandbox; lần nào `POST /orders` cũng trả `201`. Họ kết luận flow tạo đơn đáng tin.
+**Context:** An integration team runs 100 happy-path passes in the sandbox; every `POST /orders` returns `201`. They declare order creation reliable.
 
-Trong production, một lần gateway timeout **sau khi Orders commit**, client gửi lại POST với idempotency key mới vì nghĩ request cũ thất bại. Kết quả là hai đơn và hai reservation.
+In production, a gateway timeout occurs **after Orders commits**. Thinking the call failed, the client generates a fresh idempotency key and retries, resulting in two real orders and double inventory reservations.
 
-### Điểm bị bỏ sót trong test plan
+### Blind Spots in the Test Plan
 
-- Không thử unknown outcome khi mất HTTP response.
-- Không xác minh idempotency key gắn với một business intent.
-- Không kiểm tra transaction/unique mapping ở backend.
-- Không assert số lượng logical orders sau retry.
-- Không có endpoint/guide đối soát khi không có response.
-- Sandbox có thể chỉ mô phỏng lỗi trước commit, không có fault-after-commit.
+- Never tested unknown outcome after lost HTTP responses.
+- Never verified reusing the same idempotency key per logical business intent.
+- Never verified backend transaction and uniqueness constraints.
+- Never asserted count of logical orders after retries.
+- Lacked a reconciliation lookup flow on ambiguous failures.
+- Sandbox only simulated pre-execution errors, omitting post-commit faults.
 
-### Bộ test khắc phục
+### Remediation Test Suite
 
-| Cấp | Kịch bản |
+| Layer | Scenario |
 | --- | --- |
-| Unit | Cùng key+payload là một intent; key+payload khác là conflict |
-| Integration | Hai POST đồng thời cùng key không tạo trùng DB records |
-| Contract | Response khi retry, error khi key conflict và TTL được xác định |
-| Sandbox E2E | Tạo đơn, retry hợp lệ, GET đối soát |
-| Fault injection | Commit rồi chặn response, retry cùng key |
-| Observability | Request IDs liên kết với một logical order và side effects |
-| Runbook | Khi outcome chưa biết, tra cứu trước khi tạo intent mới |
+| Unit | Identical key+payload shares one intent; key+different payload triggers conflict |
+| Integration | Two concurrent POSTs sharing one key produce a single DB record |
+| Contract | Replay response, key-conflict error, and TTL documented and tested |
+| Sandbox E2E | Create order, valid retry, GET reconciliation check |
+| Fault injection | Commit then drop response; retry with identical key |
+| Observability | Multiple request IDs link to one logical order and side effect |
+| Runbook | Look up ambiguous outcomes before inventing new keys |
 
-### Giới hạn còn lại
+### Remaining Caveats
 
-Nếu sandbox không có hook đặt lỗi đúng **sau DB commit**, ghi rõ test fail-case đó được chạy ở integration stack riêng. Không tuyên bố “đã test được 504 sau commit” khi thực tế chỉ ép gateway trả 504 trước khi chuyển request.
+If the sandbox lacks a genuine **post-commit fault hook**, document clearly that post-commit tests ran in a separate integration stack. Never claim "tested 504 after commit" when you only configured the gateway to return `504` before forwarding.
 
-## 37. Những ngộ nhận thường gặp khi thử sandbox
+## 37. Common Misconceptions When Testing in Sandboxes
 
-| Ngộ nhận | Vì sao sai | Cách xử lý |
+| Misconception | Why It Fails | How to Handle It |
 | --- | --- | --- |
-| “Sandbox là production thu nhỏ y hệt” | Dữ liệu và dependency có thể được mô phỏng | Đọc parity/deviation matrix |
-| “Mock trả 201 nghĩa DB đã lưu” | Mock có thể không có state | Kiểm tra runtime và persisted result |
-| “Một cURL chạy được là tích hợp xong” | Chưa có workflow, lỗi và side effects | Test nhiều bước, state cuối |
-| “Token sandbox không cần bảo vệ” | Vẫn là credential có thể bị lạm dụng | Secret handling, rotation |
-| “Dữ liệu giả không cần phân quyền” | Tenant isolation là thuộc tính hệ thống | Cross-tenant negative tests |
-| “Sao chép production rồi ẩn email là an toàn” | Vẫn có khả năng tái định danh | Ưu tiên synthetic data |
-| “Fixture có ID cố định luôn còn đúng state” | Test khác có thể sửa | Reset/immutable seed/run isolation |
-| “Dùng cùng idempotency key cho mọi test tiện hơn” | Có thể nhận kết quả test trước | Key mới theo logical intent |
-| “Retry key mới khi timeout là đúng” | Có thể tạo duplicate | Same key + reconciliation |
-| “HTTP 504 chứng minh backend chưa commit” | Có thể timeout sau commit | Fault-after-commit test |
-| “GET ngay sau POST phải thấy record” | Có thể eventual consistency | Kiểm tra contract, bounded wait |
-| “Dùng sleep 10 giây là ổn định” | Có thể vẫn flaky/chậm | Condition-based wait + deadline |
-| “204 của webhook nghĩa ERP đã cập nhật” | Có thể mới commit inbox | Assert business convergence |
-| “Replay tạo lại sự kiện nghiệp vụ” | Chỉ nên giao lại notification | Event ID/business idempotency |
-| “Test không nhận webhook là API chưa gửi” | Có thể callback config/signature lỗi | Dùng delivery reports + traces |
-| “Tải thử càng mạnh càng tốt” | Sandbox chung có quota/tài nguyên giới hạn | Dedicated load environment |
-| “Rate limit sandbox bằng production” | Chính sách có thể khác | Kiểm chứng hành vi, đọc quota docs |
-| “Cursor là offset tự cộng được” | Cursor opaque có scope/TTL | Follow nextCursor đúng contract |
-| “Chỉ cần report PASS/FAIL” | Không biết version/fixture/gap | Evidence và limitations rõ |
-| “Bị BLOCKED vì không có token cũng coi PASS” | Không có assertion chạy | Phân loại kết quả chính xác |
-| “Sandbox passed là có thể bỏ security review” | Production IAM, PII và traffic khác | Review đa tầng |
-| “Không cần cleanup vì là test data” | Tốn quota, gây nhiễu cho test sau | Manifest, TTL và cleanup |
-| “Một user org_a test đủ authz” | Không phát hiện cross-tenant | Ít nhất hai tenants |
-| “SDK mới pass nghĩa SDK cũ tương thích” | Parser/enum cũ có thể khác | Matrix client/server versions |
-| “Cứ ép lỗi bằng tấn công môi trường chung” | Có thể ảnh hưởng người khác | Supported fault simulation |
-| “Đủ 2xx là nghiệp vụ chắc chắn đúng” | Async/worker có thể fail sau ack | Đối soát trạng thái cuối |
-## 38. Checklist chuẩn bị, thực hiện và kết thúc kiểm thử sandbox
+| "Sandboxes are exact mini-productions." | Dependencies and data can be stubbed. | Read parity/deviation matrices carefully. |
+| "Mock returning 201 proves DB persistence." | Mocks are frequently stateless. | Test real runtime and persisted readbacks. |
+| "One working cURL finishes integration." | Omits workflows, errors, and side effects. | Test multi-step stateful end states. |
+| "Sandbox tokens don't need security." | Still usable credentials subject to abuse. | Use secret stores and rotation. |
+| "Synthetic data needs no authorization checks." | Tenant isolation is a system property. | Run cross-tenant negative tests. |
+| "Copying production without names is safe." | Re-identification risks persist. | Prefer purely synthetic fixtures. |
+| "Static ID fixtures stay in their initial state." | Concurrent runs mutate shared data. | Use resets, immutable seeds, or run isolation. |
+| "Sharing one idempotency key across tests is easier." | Later runs replay prior test outputs. | Generate unique keys per logical intent. |
+| "Retrying timeouts with a new key is safer." | Guarantees duplicate creation on post-commit drops. | Reuse key + reconcile state. |
+| "HTTP 504 proves backend never committed." | Gateways time out after DB commits too. | Run post-commit fault-injection suites. |
+| "GET immediately after POST always sees the entity." | Eventual consistency can delay readbacks. | Verify contract; poll within bounded deadlines. |
+| "`sleep(10)` makes async tests reliable." | Both slow and flaky under load variance. | Use condition polling with deadlines. |
+| "Webhook 204 means ERP updated cleanly." | Receiver might merely persist inbox rows. | Assert end-state convergence. |
+| "Replaying events recreates business events." | Replays only re-notify delivery attempts. | Enforce event-ID/business idempotency. |
+| "No webhook received means API skipped firing." | Callback URL, TLS, or signature bugs occur locally. | Check delivery reports and receiver logs. |
+| "Hammering sandboxes proves load readiness." | Shared quotas throttle or break neighbors. | Use dedicated load environments. |
+| "Sandbox quotas match production quotas." | Sandbox tiers are often intentionally small or relaxed. | Verify 429 handling; read production docs. |
+| "Cursors are offsets we can increment." | Cursors carry opaque scope and TTLs. | Pass `nextCursor` verbatim per contract. |
+| "PASS/FAIL totals tell the whole story." | Omits versions, fixtures, and coverage gaps. | Attach structured evidence and caveats. |
+| "Treat BLOCKED by missing tokens as PASS." | No assertions actually ran. | Classify statuses honestly. |
+| "Green sandbox skips security review." | Production IAM, PII, and traffic differ sharply. | Enforce multi-layer security reviews. |
+| "Test data never needs cleanup." | Exhausts quotas and pollutes later suites. | Track manifests, TTLs, and cleanups. |
+| "Testing one org_a user verifies authz." | Misses cross-tenant leakage. | Test across at least two distinct tenants. |
+| "Passing with new SDK proves old SDK compatibility." | Legacy deserializers/enums may break. | Test client/server version matrices. |
+| "Induce errors by attacking shared infra." | Impacts all concurrent sandbox tenants. | Use authorized fault-simulation triggers. |
+| "All 2xx statuses mean valid business outcomes." | Async jobs and workers can fail after ACK. | Reconcile final authoritative states. |
 
-### Trước khi chạy
+## 38. Sandbox Testing Checklist: Preparation, Execution, and Wrap-Up
 
-- [ ] Đã xác định **sandbox base URL**, API/SDK/contract version và giới hạn mô phỏng.
-- [ ] Credential thử nghiệm được cấp riêng, cất giữ an toàn và có scope tối thiểu.
-- [ ] Không dùng production token, production endpoint hoặc dữ liệu cá nhân thật trái quy định.
-- [ ] Test tenant và quyền của ít nhất hai principal đã được thiết lập khi cần thử isolation.
-- [ ] Có fixture customer, SKU, trạng thái order, job và event với quan hệ nghiệp vụ hợp lệ.
-- [ ] Có khả năng reset/seed hoặc tạo dữ liệu động theo test run.
-- [ ] Mỗi logical intent sử dụng idempotency key đúng scope và không trùng ngẫu nhiên với run khác.
-- [ ] Môi trường công bố retention, quotas, timeout, callback và cleanup policy.
-- [ ] Các operation có side effect được giới hạn trong dữ liệu sandbox.
-- [ ] Có bản thiết kế kịch bản: input, bước, trạng thái mong đợi, error branch, evidence.
-- [ ] Các giới hạn sandbox so với production đã được ghi trong test plan.
+### Before Execution
 
-### Khi thực hiện happy path
+- [ ] Confirmed **sandbox base URL**, API/SDK/contract versions, and simulator caveats.
+- [ ] Obtained isolated least-privilege test credentials and stored them securely.
+- [ ] Verified zero unauthorized production tokens, URLs, or personal customer data in tests.
+- [ ] Provisioned at least two tenants and principals where isolation tests apply.
+- [ ] Prepared customers, SKUs, order states, jobs, and events with valid business links.
+- [ ] Confirmed deterministic reset, seeding, or run-scoped dynamic creation mechanisms.
+- [ ] Scoped unique idempotency keys per logical intent to prevent cross-run collisions.
+- [ ] Reviewed published retention, quotas, timeouts, callbacks, and cleanup rules.
+- [ ] Confined all mutating side effects strictly to sandbox resources.
+- [ ] Documented scenario specs: inputs, steps, expected states, error branches, and evidence.
+- [ ] Logged known sandbox-to-production parity gaps in the test plan.
 
-- [ ] Gửi request với method, URL, media type và credential đúng.
-- [ ] Đọc cả HTTP status, response headers và body schema, không chỉ `2xx`.
-- [ ] Lưu order/resource ID từ response, không giả định ID cố định.
-- [ ] Dùng `GET` hoặc API nguồn có thẩm quyền để xác minh resource đã được tạo.
-- [ ] Kiểm tra trạng thái/phiên bản tài nguyên sau mỗi chuyển trạng thái quan trọng.
-- [ ] Khi dùng async job, theo dõi đến terminal state trong một client wait budget.
-- [ ] Khi dùng webhook, xác minh signature và durable inbox trước khi coi là đã nhận.
-- [ ] Kết quả ERP/consumer được đối soát độc lập với response của provider.
-- [ ] Assertions bao gồm business effect phù hợp, không chỉ số lượng HTTP requests.
-- [ ] Có request/correlation IDs để tra cứu log đã redacted.
+### Executing Happy Paths
 
-### Khi thực hiện negative và reliability tests
+- [ ] Sent requests with proper HTTP methods, URLs, media types, and credentials.
+- [ ] Checked HTTP statuses, headers, and full response schemas—not just `2xx`.
+- [ ] Captured returned resource/order IDs dynamically instead of hardcoding values.
+- [ ] Verified created resources via `GET` or authoritative lookup APIs.
+- [ ] Asserted resource status and version after every major transition.
+- [ ] Polled async jobs to terminal state within explicit client wait budgets.
+- [ ] Verified webhook signatures and durable inbox storage before accepting events.
+- [ ] Reconciled final ERP/consumer state independently against provider responses.
+- [ ] Asserted downstream business effects rather than counting HTTP responses alone.
+- [ ] Recorded request/correlation IDs for troubleshooting in redacted logs.
 
-- [ ] Thử thiếu token, token sai quyền, cross-tenant và invalid input.
-- [ ] Khi request bị từ chối, xác minh **không có side effect trái phép**.
-- [ ] Thử same idempotency key/same payload và same key/different payload.
-- [ ] Nếu có điều kiện, thử concurrent requests trong giới hạn môi trường cho phép.
-- [ ] Phân biệt HTTP `504` với transport timeout không có HTTP response.
-- [ ] Thử recovery khi mất response **sau commit** tại môi trường có fault hook thích hợp.
-- [ ] Kiểm tra `429`/`Retry-After`, backoff, jitter và tổng deadline.
-- [ ] Thử job `failed`/`cancelled`/`timed_out` nếu API hỗ trợ.
-- [ ] Thử webhook duplicate, invalid signature, out-of-order và replay.
-- [ ] Thử missing event/cursor expiry hoặc ghi rõ sandbox không hỗ trợ.
-- [ ] Thử dữ liệu Unicode, null, empty, boundary dates/timezones nếu liên quan.
-- [ ] Không làm stress test không được cho phép trên sandbox chia sẻ.
+### Executing Negative and Reliability Tests
 
-### Sau khi chạy
+- [ ] Tested missing tokens, insufficient scopes, cross-tenant IDs, and bad payloads.
+- [ ] Asserted **zero unauthorized side effects** when negative requests fail.
+- [ ] Tested same key + same payload and same key + different payload.
+- [ ] Executed safe concurrent request tests within permitted sandbox limits.
+- [ ] Distinguished HTTP `504` responses from HTTP-less transport timeouts.
+- [ ] Tested recovery on **lost responses post-commit** in fault-enabled stacks.
+- [ ] Verified `429`/`Retry-After`, exponential backoff, jitter, and total deadlines.
+- [ ] Tested `failed`, `cancelled`, and `timed_out` jobs where supported.
+- [ ] Tested duplicate webhooks, bad signatures, out-of-order arrivals, and replays.
+- [ ] Tested missed-event recovery/cursor expiry or logged lack of sandbox support.
+- [ ] Tested Unicode, `null`, empty strings, and timezone/date boundaries where relevant.
+- [ ] Avoided unapproved stress testing on shared sandboxes.
 
-- [ ] Báo cáo kết quả **PASSED/FAILED/BLOCKED/SKIPPED/INCONCLUSIVE** đúng nghĩa.
-- [ ] Gắn report với API/SDK/spec version và test run ID.
-- [ ] Lưu bằng chứng đủ tái hiện nhưng đã xóa token, secret và PII.
-- [ ] Ghi rõ mock/simulator và những rủi ro chưa được kiểm chứng.
-- [ ] Cleanup chỉ những resource của test run hoặc theo chính sách sandbox.
-- [ ] Có manifest những resource còn tồn và trách nhiệm dọn nếu cleanup lỗi.
-- [ ] Regression tests được bổ sung khi có bug hoặc incident thật.
-- [ ] Có kế hoạch kiểm tra tiếp tại integration/staging/performance/security cấp phù hợp.
-- [ ] Tiêu chí chuyển production dựa trên outcome và rủi ro còn lại, không chỉ tỷ lệ pass.
+### Post-Execution
 
-## 39. Bài tập tình huống: kiểm tra điều gì và cần dữ liệu nào?
+- [ ] Reported statuses accurately as `PASSED`, `FAILED`, `BLOCKED`, `SKIPPED`, or `INCONCLUSIVE`.
+- [ ] Linked test reports to API, SDK, spec versions, and run IDs.
+- [ ] Archived reproducible evidence scrubbed of tokens, secrets, and PII.
+- [ ] Explicitly highlighted mocked/simulated dependencies and unverified production risks.
+- [ ] Cleaned up strictly run-owned resources per sandbox policy.
+- [ ] Recorded leftover artifact manifests and ownership whenever cleanup failed.
+- [ ] Added permanent regression cases whenever real bugs or incidents emerged.
+- [ ] Scheduled follow-up integration, staging, performance, and security verifications.
+- [ ] Based production promotion criteria on business outcomes and residual risk rather than raw pass counts.
 
-**Tình huống A — Sandbox chỉ trả JSON cố định.** Team khẳng định đã kiểm tra giao dịch đơn hàng từ đầu đến cuối vì `POST /orders` trả `201`. Có đủ căn cứ không?
+## 39. Practice Scenarios: What to Test and What Data Is Required?
 
-**Gợi ý:** Không. Mock response không chứng minh DB, Inventory, webhook và business state. Cần phân loại sandbox capabilities và kiểm tra các tầng còn thiếu.
+**Scenario A — Sandbox returns static hardcoded JSON.** A team claims order transactions are end-to-end verified because `POST /orders` returned `201`. Is that justified?
 
-**Tình huống B — Dữ liệu mẫu không tồn tại.** Quickstart dùng `cus_104` nhưng sandbox trả `404` khi tạo đơn. Nên sửa API hay fixture?
+**Hint:** No. Static mock output proves nothing about DB persistence, Inventory, webhooks, or workflow state. Inventory real sandbox capabilities and test missing layers separately.
 
-**Gợi ý:** Xác minh prerequisite và quyền, seed customer/SKU hợp lệ hoặc sửa tài liệu fixture trước khi kết luận backend sai.
+**Scenario B — Sample customer missing.** The quickstart references `cus_104`, yet `POST /orders` returns `404`. Fix the API or the fixture?
 
-**Tình huống C — Dữ liệu bị tranh chấp.** Test A xác nhận `ord_pending`, Test B cần order ấy ở trạng thái pending và bắt đầu thất bại. Giải pháp?
+**Hint:** Verify prerequisites and tenant permissions, seed valid customer/SKU fixtures, or fix doc references before assuming backend bugs.
 
-**Gợi ý:** Immutable fixtures hoặc resource động theo run, isolation/cleanup; không để tests sửa chung một order.
+**Scenario C — Fixture contention.** Test A confirms `ord_pending`, causing Test B—which expects `pending` state—to fail. Solution?
 
-**Tình huống D — Hai tenant.** User org_a đoán đúng ID `ord_b_private` và nhận `200` với dữ liệu org_b. Đây là lỗi gì?
+**Hint:** Use immutable fixtures or run-scoped dynamic resources with proper isolation and cleanup; never let parallel suites share mutable orders.
 
-**Gợi ý:** Broken Object Level Authorization; test phải bao gồm tenant isolation ở API và field-level disclosures, không chỉ happy path.
+**Scenario D — Two tenants.** User org_a guesses `ord_b_private` and gets `200` with org_b details. What defect is this?
 
-**Tình huống E — Token reader gọi POST.** Sandbox trả `403` như mong đợi nhưng order mới vẫn xuất hiện trong DB. Test có pass không?
+**Hint:** Broken Object Level Authorization; suites must include cross-tenant isolation and field-level checks beyond happy paths.
 
-**Gợi ý:** Không. Negative test phải assert không có unauthorized side effect.
+**Scenario E — Reader token calls POST.** Sandbox returns `403` as expected, yet a new order appears in the DB. Does the test pass?
 
-**Tình huống F — 201 rồi GET thấy 404 ngay.** Có chắc backend lỗi không?
+**Hint:** No. Negative security tests must assert zero unintended side effects.
 
-**Gợi ý:** Phụ thuộc consistency guarantee. Nếu eventual consistency được công bố, bounded wait có thể phù hợp; nếu read-after-write được cam kết, đó là contract failure.
+**Scenario F — 201 immediately followed by 404 on GET.** Is the backend guaranteed buggy?
 
-**Tình huống G — Retry key khác.** Client timeout rồi gửi lại cùng payload với key mới và có hai order. API có chắc sai không?
+**Hint:** Depends on consistency promises. Under published eventual consistency, bounded polling fits; under promised read-after-write consistency, it violates the contract.
 
-**Gợi ý:** Chưa chắc. Key mới có thể đại diện intent mới. Client phải tái sử dụng key của cùng intent hoặc đối soát theo contract.
+**Scenario G — Retry with a fresh key.** A client times out, retries identical JSON with a new key, and gets two orders. Is the API faulty?
 
-**Tình huống H — Lỗi trước hay sau commit?** Sandbox có nút trả `504` nhưng request chưa đi vào backend. Đã kiểm chứng idempotency khi mất response sau commit chưa?
+**Hint:** Not necessarily. A distinct key signals a distinct logical intent. Clients must reuse the original key or reconcile first per contract.
 
-**Gợi ý:** Chưa. Cần fault hook đúng điểm sau commit hoặc integration stack chuyên dụng.
+**Scenario H — Fault before or after commit?** A sandbox toggle returns `504` before invoking the order service. Have you verified post-commit lost-response idempotency?
 
-**Tình huống I — Job `failed` với HTTP `200`.** Test chỉ assert `GET status 200` rồi báo export thành công. Sai ở đâu?
+**Hint:** No. That requires a true post-commit fault hook or dedicated integration harness.
 
-**Gợi ý:** HTTP read thành công khác workflow outcome; cần test terminal state và result availability.
+**Scenario I — Job `failed` returned via HTTP `200`.** A test checks only `GET status 200` and reports export success. Where is the bug?
 
-**Tình huống J — Webhook 204 nhưng ERP pending.** Có thể đánh dấu flow pass không?
+**Hint:** Succeeding at reading status differs from job outcome; assert terminal states and downloadable results.
 
-**Gợi ý:** Không nếu mục tiêu là đồng bộ ERP. Cần xác minh inbox, worker và state hội tụ qua authoritative API.
+**Scenario J — Webhook 204 while ERP stays pending.** Can you mark the flow green?
 
-**Tình huống K — Event sai thứ tự.** Receiver nhận `cancelled v3` rồi `confirmed v2` và ghi đè v3. Cần kiểm tra cơ chế gì?
+**Hint:** Not when ERP sync is the business goal. Verify inbox, worker execution, and convergence via authoritative state.
 
-**Gợi ý:** Resource version guard, state machine và replay/out-of-order tests.
+**Scenario K — Out-of-order events.** A receiver handles `cancelled v3` followed by `confirmed v2`, reverting to confirmed. What must be verified?
 
-**Tình huống L — Replay event lịch sử.** Event xảy ra tuần trước nhưng delivery signature được ký lại hôm nay. Có nên reject chỉ vì `occurredAt` cũ?
+**Hint:** Resource version guards, monotonic state transitions, and out-of-order replay tests.
 
-**Gợi ý:** Không nếu provider cho phép replay; signature timestamp của attempt và event occurrence time cần tách biệt.
+**Scenario L — Historical event replay.** An event occurred last week while its delivery webhook was signed today. Reject it just because `occurredAt` looks old?
 
-**Tình huống M — Rate limit sandbox thấp.** Client gặp `429` sau 10 requests. Có thể suy ra production cũng giới hạn 10 không?
+**Hint:** Not if replays are valid per contract; separate delivery-attempt signature timestamps from domain occurrence time.
 
-**Gợi ý:** Không. Đọc policy riêng từng môi trường; test khả năng xử lý `429` thay vì suy quota production.
+**Scenario M — Low sandbox quota.** Clients hit `429` after 10 requests. Can you conclude production stops at 10?
 
-**Tình huống N — Dữ liệu test chứa email thật.** Team sao chép 10.000 khách hàng production vào sandbox và chỉ xóa tên. Có an toàn không?
+**Hint:** No. Quotas differ per environment; test `429` handling mechanics and read environment limits separately.
 
-**Gợi ý:** Không thể mặc định. Dữ liệu vẫn có nguy cơ tái định danh và chịu chính sách riêng; ưu tiên synthetic data, kiểm soát quyền và retention.
+**Scenario N — Test data with real emails.** A team copies 10,000 production rows into sandbox and blanks out names. Is it safe?
 
-**Tình huống O — Đồng hồ gây flaky.** Test tạo token sắp hết hạn và chạy thành công ở máy này nhưng fail ở máy khác. Làm gì?
+**Hint:** Cannot be assumed safe. Remaining columns carry re-identification risk and compliance rules; prefer synthetic data with strict access/retention controls.
 
-**Gợi ý:** Clock injection/controlled test clock, kiểm tra leeway/token expiry, tránh đồng hồ lệch và ghi rõ timezone.
+**Scenario O — Clock-induced flakiness.** Tests issue near-expiry tokens that pass locally yet fail on CI workers. What is the fix?
 
-**Tình huống P — Hai test dùng cùng idempotency key.** Test thứ hai nhận lại order của test trước và báo pass vì `status=201`. Cần sửa?
+**Hint:** Clock injection or controlled test clocks, verify clock skew leeway, avoid drifted hosts, and make timezones explicit.
 
-**Gợi ý:** Unique intent key cho mỗi test case/run, nhưng giữ key qua retry của cùng intent; assert order reference đúng.
+**Scenario P — Two runs reuse one idempotency key.** Run 2 receives Run 1's cached `201` order and marks itself passed. What went wrong?
 
-**Tình huống Q — Clean up quên webhook subscription.** Orders đã xóa nhưng subscription test vẫn gửi event đến receiver sau khi test kết thúc. Rủi ro?
+**Hint:** Use unique keys per logical test intent while preserving keys across retries of the same intent, and assert exact resource linkage.
 
-**Gợi ý:** Gây nhiễu tests khác và rò dữ liệu test; lifecycle/cleanup manifest phải bao gồm subscription, callbacks và pending events.
+**Scenario Q — Cleanup skips webhook subscriptions.** Deleted orders stop arriving, yet dangling subscriptions keep posting noise after tests finish. Risk?
 
-**Tình huống R — SDK cũ crash vì field mới.** Server sandbox v2 pass OpenAPI mới; client v1 không parse được `fulfillmentChannel`. Test nào cần?
+**Hint:** Pollutes later runs and leaks test payloads; include subscriptions, callbacks, and pending events in cleanup manifests.
 
-**Gợi ý:** Consumer/SDK compatibility matrix, không chỉ provider schema validation.
+**Scenario R — Old SDK crashes on additive field.** Sandbox v2 passes new OpenAPI schemas, yet client v1 fails parsing `fulfillmentChannel`. Which test was missing?
 
-**Tình huống S — Test stress làm sandbox chung chậm.** Team gửi hàng trăm nghìn concurrent requests để tìm p99. Có phù hợp không?
+**Hint:** Consumer/SDK compatibility matrices alongside provider schema validation.
 
-**Gợi ý:** Không nếu không được cấp phép. Dùng performance environment riêng với giới hạn, data và monitoring phù hợp.
+**Scenario S — Stress tests degrade shared sandbox.** A team launches hundreds of thousands of concurrent calls to gauge p99. Appropriate?
 
-**Tình huống T — Report chỉ có “20/20 PASS”.** Reviewer cần quyết định cấp production credential. Thiếu gì?
+**Hint:** Not without explicit permission. Run heavy load tests inside isolated performance environments with proper bounds and monitoring.
 
-**Gợi ý:** Version, test scenarios, environment parity, tenant/auth coverage, business outcomes, failure cases, evidence và những rủi ro chưa kiểm chứng.
+**Scenario T — Report says only "20/20 PASS".** A reviewer must decide on production credentials. What is missing?
 
-## 40. Mẫu kế hoạch kiểm thử sandbox có thể áp dụng cho một API mới
+**Hint:** Contract versions, covered scenarios, environment parity caveats, tenant/auth coverage, business convergence checks, failure tests, evidence, and remaining blind spots.
 
-Để chuyển kiến thức thành một kế hoạch thực hành, có thể bắt đầu bằng một **test suite nhỏ nhưng có chủ đích**. Không cần triển khai mọi failure mode ngay lập tức; quan trọng là minh bạch phạm vi và có đường mở rộng.
+## 40. Sample Sandbox Test Plan Template for Any New API
 
-### Bước A — định nghĩa test contract và dữ liệu
+Turn these concepts into practice starting with a **focused, intentional starter suite**. You do not need every failure mode on day one—clarity of scope and a clear path to expand matter most.
 
-Chọn một use case cụ thể, chẳng hạn **tạo và xác nhận đơn**. Ghi rõ:
+### Step A — Define Test Contracts and Fixtures
+
+Select a concrete workflow such as **create and confirm order**:
 
 ~~~yaml
 scenarioId: orders-create-confirm
@@ -1461,42 +1465,42 @@ limitations:
   - production_scale_not_tested
 ~~~
 
-Đây là **manifest minh họa**, không phải schema của một test runner hiện hữu. Các trường là gợi ý để viết runbook, config và code test có cấu trúc.
+This is an **illustrative manifest**, not a schema for any specific test runner. Treat these keys as suggestions for structuring runbooks, configs, and test suites.
 
-### Bước B — chọn 8 kiểm thử đầu tiên
+### Step B — Start with 8 High-Signal Tests
 
-| ID | Kịch bản | Bằng chứng đạt |
+| ID | Scenario | Passing Evidence |
 | --- | --- | --- |
-| **S01** | Gọi GET với token hợp lệ | Đúng resource org_a và body schema |
-| **S02** | Tạo order hợp lệ | `201`, `Location`, GET readback |
-| **S03** | Tạo order sai quantity | Validation error và không có order mới |
-| **S04** | Reader token gọi POST | Bị từ chối; không có side effect |
-| **S05** | Org_a truy cập order của org_b | Không đọc/sửa dữ liệu khác tenant |
-| **S06** | Gửi lại POST cùng key/payload | Chỉ một logical order |
-| **S07** | Confirm order, nhận webhook | Signature valid, inbox và ERP hội tụ |
-| **S08** | Delayed/duplicate webhook | Dedup, version guard và state cuối đúng |
+| **S01** | Authorized GET | Returns right org_a entity matching body schema |
+| **S02** | Valid order creation | `201`, `Location`, matching GET readback |
+| **S03** | Invalid quantity creation | Validation error with zero persisted orders |
+| **S04** | Reader token calls POST | Rejected cleanly with zero side effects |
+| **S05** | org_a accesses org_b order | Neither reads nor mutates other tenant's data |
+| **S06** | Replay POST with identical key/payload | Produces strictly one logical order |
+| **S07** | Confirm order + receive webhook | Signature valid; inbox and ERP states converge |
+| **S08** | Delayed/duplicate webhooks | Deduplication, version guard, and final state stay accurate |
 
-Khi nhóm đủ năng lực, bổ sung:
+Once teams build maturity, add:
 
-- Fault-after-commit và unknown outcome.
-- Job pending/failed/cancelled.
-- Cursor pagination, replay và full resync.
-- Token expiration/rotation.
-- Schema compatibility giữa SDK v1/v2.
-- Performance/soak và fault injection tại môi trường chuyên dụng.
+- Post-commit fault injection and unknown-outcome recovery.
+- Pending, failed, and cancelled async job flows.
+- Cursor pagination, replay, and full resyncs.
+- Token expiration and key rotation.
+- Cross-version SDK v1/v2 schema compatibility.
+- Soak/load and fault injection in dedicated environments.
 
-### Bước C — tiêu chí chấp nhận trước rollout
+### Step C — Define Pre-Rollout Acceptance Criteria
 
-Một tiêu chí có thể diễn đạt:
+Sample acceptance statement:
 
-> Đối tác đã chạy thành công các kịch bản bắt buộc trên sandbox theo contract version đã chọn; mọi thất bại có nguyên nhân và kế hoạch xử lý; mọi rủi ro mà sandbox không mô phỏng được có kiểm thử bổ sung hoặc biện pháp giảm thiểu được phê duyệt. Test report ghi rõ sandbox limitations, không sử dụng dữ liệu hay credential production ngoài phạm vi được phép, và có khả năng đối soát/cleanup.
+> The partner has executed all mandatory scenarios against the sandbox under the target contract version; every failure has an identified root cause and remediation plan; every risk unsimulated by the sandbox has supplementary tests or approved mitigations. Test reports explicitly document sandbox limitations, use zero unauthorized production data or credentials, and support full reconciliation and cleanup.
 
-Điều kiện thực tế phải do nhóm quản lý rủi ro/owner API quyết định. Không nên dùng **một con số pass rate chung** thay cho đánh giá những lỗi có mức độ nghiêm trọng khác nhau.
+Exact sign-off thresholds belong to risk owners and API leads. Avoid letting **one blanket pass percentage** mask differing severity levels across bugs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Sandbox là nơi thử hợp đồng API qua những hành trình và dữ liệu có ý nghĩa nghiệp vụ, không chỉ là host khác để gửi cURL.** Một bài test có giá trị cần đúng credential/scope, fixtures có quan hệ, bước thực hiện xác định, kết quả cuối quan sát được và khả năng lặp lại an toàn.
+**A sandbox is where you verify API contracts through realistic journeys and domain-linked data, not merely an alternate host for one-off cURL calls.** Meaningful tests pair proper credentials/scopes with relational fixtures, deterministic steps, observable end states, and safe repeatability.
 
-Hãy kết hợp **happy path, negative paths, idempotency, bounded retry, timeout, job lifecycle, webhook và reconciliation**. Với lỗi quyền hoặc validation, xác minh **không có side effect trái phép**; với thao tác ghi có timeout, không tự kết luận backend đã rollback; với webhook, không coi `204` là bằng chứng ERP đã xử lý xong. Dùng run ID, dữ liệu synthetic, isolation, deadline và cleanup để tránh test phụ thuộc nhau hoặc ảnh hưởng người khác.
+Combine **happy paths, negative cases, idempotency, bounded retries, timeouts, async job lifecycles, webhooks, and reconciliation**. On auth or validation failures, assert **zero unauthorized side effects**; on mutating call timeouts, never assume the backend rolled back; on webhooks, never equate `204` with finished downstream ERP updates. Use run IDs, synthetic data, isolation, deadlines, and cleanup so suites never interfere with one another.
 
-Cuối cùng, **sandbox pass không đồng nghĩa production được chứng minh an toàn tuyệt đối**. Hãy ghi rõ những dependency được mô phỏng và những thuộc tính chưa được kiểm tra như tải thật, đa vùng, thanh toán, retention hoặc fault-after-commit. Kết hợp bằng chứng sandbox với contract, integration, security, performance và các hành trình E2E được phép để đưa ra quyết định tích hợp **chính xác, an toàn và có thể kiểm chứng**.
+Finally, **sandbox pass never proves total production safety**. Document every simulated dependency and untested characteristic—real load, multi-region replication, real settlement, long retention, and post-commit faults. Pair sandbox evidence with contract, integration, security, performance, and controlled E2E tests to make **accurate, safe, and verifiable** integration decisions.

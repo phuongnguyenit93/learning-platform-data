@@ -1,35 +1,35 @@
-# Đánh đổi giữa độ trễ, độ bền, tính sẵn sàng và chi phí
+# Trade-offs Between Latency, Durability, Availability, and Cost
 
-## Mục tiêu
+## Objectives
 
-Không có một cấu hình Kafka tối ưu cho mọi workload. Tăng replication, chờ nhiều replica xác nhận và đặt retention dài giúp bảo vệ dữ liệu nhưng làm tăng network traffic, storage và đôi khi latency. Giảm acknowledgement hoặc cho phép bầu leader không đồng bộ có thể giúp hệ thống tiếp tục hoạt động trong một số sự cố, nhưng làm tăng nguy cơ mất record. Batching và compression cải thiện throughput, nhưng có thể tăng thời gian chờ hoặc CPU.
+There is no single Kafka configuration optimal for every workload. Increasing replication, waiting for more replicas to acknowledge, and setting longer retention protect data but increase network traffic, storage, and sometimes latency. Reducing acknowledgments or allowing out-of-sync leader elections can keep a system running during certain incidents, but increases the risk of losing records. Batching and compression improve throughput, yet can increase wait time or CPU usage.
 
-Bài học này cung cấp cách đánh giá bốn mục tiêu thường xung đột: latency, durability, availability và cost. Bạn sẽ dùng các cấu hình producer, topic, broker và KRaft để thiết kế profile theo SLO thay vì chọn thông số riêng lẻ.
+This lesson provides a framework to evaluate four often-conflicting goals: latency, durability, availability, and cost. You will use producer, topic, broker, and KRaft settings to design profiles around SLOs rather than picking parameters in isolation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt latency, durability, availability và cost trong một pipeline Kafka.
-- Giải thích tác động của `acks`, replication factor, ISR và `min.insync.replicas`.
-- Đánh giá trade-off giữa clean/unclean leader election và khả năng tiếp tục ghi.
-- Chọn `batch.size`, `linger.ms`, compression và retention theo workload.
-- Tách biệt quorum controller KRaft với ISR của data partition.
-- Thiết kế profile cho dữ liệu quan trọng, sự kiện thông thường và telemetry có thể mất.
-- Xây dựng benchmark và SLO để xác minh cấu hình thực tế.
+- Distinguish latency, durability, availability, and cost in a Kafka pipeline.
+- Explain the impact of `acks`, replication factor, ISR, and `min.insync.replicas`.
+- Evaluate the trade-offs between clean/unclean leader election and continued write availability.
+- Choose `batch.size`, `linger.ms`, compression, and retention based on workload.
+- Separate the KRaft controller quorum from data partition ISRs.
+- Design profiles for critical data, standard events, and loss-tolerant telemetry.
+- Build benchmarks and SLOs to validate real-world configurations.
 
-## 1. Bốn mục tiêu cần cân bằng
+## 1. Four goals to balance
 
-| Mục tiêu | Câu hỏi cần trả lời | Chỉ số thường theo dõi |
+| Goal | Question to answer | Typical metrics monitored |
 |---|---|---|
-| Latency (độ trễ) | Record mất bao lâu từ lúc producer gửi đến khi được xác nhận và consumer xử lý? | Produce latency p50/p95/p99, request latency, queue time, event-to-process delay |
-| Durability (độ bền) | Khi broker, disk hoặc network gặp sự cố, dữ liệu đã xác nhận có còn không? | RF, ISR, under-replicated partitions, min ISR, producer errors, recovery time |
-| Availability (tính sẵn sàng) | Producer/consumer có tiếp tục đọc ghi khi node hoặc failure domain bị lỗi không? | Partition availability, offline partitions, ISR size, controller quorum health, error rate |
-| Cost (chi phí) | Cần bao nhiêu storage, network, CPU, memory và vận hành để đạt SLO? | Disk usage, network bytes, CPU, broker count, partition count, retention footprint |
+| Latency | How long does a record take from producer send to acknowledgment and consumer processing? | Produce latency p50/p95/p99, request latency, queue time, event-to-process delay |
+| Durability | When a broker, disk, or network fails, does acknowledged data survive? | RF, ISR, under-replicated partitions, min ISR, producer errors, recovery time |
+| Availability | Can producers/consumers continue reading and writing when a node or failure domain fails? | Partition availability, offline partitions, ISR size, controller quorum health, error rate |
+| Cost | How much storage, network, CPU, memory, and operational effort are needed to meet SLOs? | Disk usage, network bytes, CPU, broker count, partition count, retention footprint |
 
-Các mục tiêu không hoàn toàn độc lập. Ví dụ, `acks=all` tăng độ bền của ghi nhưng có thể làm producer nhận lỗi khi ISR không đủ. Tăng replication factor tăng số bản sao nhưng làm tăng storage và traffic replication. Tăng `linger.ms` có thể cải thiện batching và throughput nhưng thêm thời gian chờ trong điều kiện lưu lượng thấp.
+These goals are not completely independent. For example, `acks=all` increases write durability but can cause producer errors when the ISR is insufficient. Increasing replication factor adds copies but increases storage and replication traffic. Increasing `linger.ms` can improve batching and throughput while adding wait time during low traffic.
 
 ```mermaid
 flowchart TD
-    SLO[SLO và mức độ quan trọng của dữ liệu]
+    SLO[SLOs and data criticality]
     SLO --> L[Latency]
     SLO --> D[Durability]
     SLO --> A[Availability]
@@ -38,83 +38,83 @@ flowchart TD
     D --> R[Replication factor, ISR, min.insync.replicas]
     A --> F[Failure domains, leader election, KRaft quorum]
     C --> O[Storage, network, CPU, partitions, retention]
-    P --> V[Benchmark và quan sát]
+    P --> V[Benchmark and observe]
     R --> V
     F --> V
     O --> V
 ```
 
-Trước khi chọn cấu hình, xác định loại record nào có thể mất, có thể xử lý lại hoặc được phép chậm. Cấu hình tốt là cấu hình đáp ứng được các yêu cầu đó với chi phí có thể chấp nhận.
+Before picking settings, determine which record types can tolerate loss, reprocessing, or delay. A good configuration meets those requirements at an acceptable cost.
 
-## 2. Latency: độ trễ từ producer đến consumer
+## 2. Latency: delay from producer to consumer
 
-Latency không chỉ là thời gian broker ghi record. Tổng thời gian một event đi qua hệ thống có thể gồm:
+Latency is not solely broker write time. The total time an event spends traversing the system can include:
 
-1. Thời gian serialize, partitioning và chờ buffer ở producer.
-2. Thời gian chờ gom batch (`linger.ms`).
-3. Thời gian network từ producer đến broker.
-4. Thời gian leader append và chờ replica acknowledgement.
-5. Thời gian consumer fetch, xử lý nghiệp vụ và commit offset.
+1. Serialization, partitioning, and producer buffer wait time.
+2. Batch accumulation wait time (`linger.ms`).
+3. Network transit time from producer to broker.
+4. Leader append time and waiting for replica acknowledgments.
+5. Consumer fetch, business processing, and offset commit time.
 
-Vì vậy, khi nói “Kafka latency”, hãy chỉ rõ đang đo produce request latency, thời gian broker acknowledgement hay end-to-end event latency.
+Therefore, when discussing "Kafka latency", specify whether you are measuring produce request latency, broker acknowledgment time, or end-to-end event latency.
 
-### 2.1. `acks` và thời gian xác nhận
+### 2.1. `acks` and acknowledgment time
 
-`acks` xác định producer cần đợi mức xác nhận nào từ broker:
+`acks` determines what acknowledgment level the producer waits for from the broker:
 
-| Giá trị | Hành vi | Trade-off |
+| Value | Behavior | Trade-off |
 |---|---|---|
-| `acks=0` | Producer không chờ broker acknowledgement | Latency phía producer thấp, nhưng không biết broker có nhận record hay không; nguy cơ mất dữ liệu cao |
-| `acks=1` | Leader xác nhận sau khi append vào log cục bộ | Thường nhanh hơn `all`, nhưng leader có thể lỗi trước khi follower replicate record |
-| `acks=all` (`-1`) | Leader chờ toàn bộ replica hiện thuộc ISR xác nhận | Tăng durability; thời gian xác nhận phụ thuộc replica chậm nhất trong ISR và network |
+| `acks=0` | Producer does not wait for broker acknowledgment | Low producer-side latency, but unknown whether broker received the record; high data-loss risk |
+| `acks=1` | Leader confirms after appending to its local log | Usually faster than `all`, but leader may fail before followers replicate the record |
+| `acks=all` (`-1`) | Leader waits for all replicas currently in ISR to confirm | Increases durability; confirmation time depends on the slowest replica in ISR and network |
 
-`acks=all` không có nghĩa chờ mọi replica được gán cho partition bất kể trạng thái. Nó chờ tất cả replica hiện thuộc ISR. `min.insync.replicas` quy định số ISR tối thiểu để chấp nhận ghi với `acks=all`; hai cấu hình này cần được thiết kế cùng nhau.
+`acks=all` does not mean waiting for every assigned replica regardless of state. It waits for all replicas currently in the ISR. `min.insync.replicas` specifies the minimum ISR count required to accept writes with `acks=all`; these two settings must be designed together.
 
-Ví dụ: partition có RF=3, ISR gồm broker 1, 2, 3. Với `acks=all`, producer phải đợi cả ba ISR xác nhận. Nếu broker 3 bị loại khỏi ISR và ISR còn broker 1, 2, producer chỉ cần đợi hai replica hiện tại, miễn là số lượng đó đáp ứng `min.insync.replicas`.
+For example: a partition has RF=3, ISR consists of brokers 1, 2, 3. With `acks=all`, the producer waits for all three ISRs to confirm. If broker 3 drops out of ISR leaving brokers 1 and 2, the producer waits only for those two current replicas, provided that count satisfies `min.insync.replicas`.
 
-Với `acks=1`, producer có thể nhận acknowledgement từ leader trước khi follower sao chép xong. Tuy nhiên, record chưa nhất thiết hiển thị cho consumer ngay lúc đó: Kafka chỉ cho consumer đọc record sau khi record được replicate tới toàn bộ ISR và điều kiện min ISR được đáp ứng. Nếu leader lỗi trước khi follower nhận record, producer đã nhận thành công vẫn có thể không ngăn được mất dữ liệu khi failover. `acks=0` còn yếu hơn vì producer không chờ broker acknowledgement.
+With `acks=1`, the producer may receive an acknowledgment from the leader before followers finish replicating. However, the record is not necessarily visible to consumers immediately: Kafka only exposes records to consumers after replication across the current ISR meets min ISR conditions. If the leader fails before followers receive the record, producer success still cannot prevent data loss on failover. `acks=0` is weaker still because the producer does not wait for any broker acknowledgment.
 
-### 2.2. Batching và latency
+### 2.2. Batching and latency
 
-Các cấu hình thường ảnh hưởng đến thời gian chờ ở producer:
+Settings that commonly affect producer wait times:
 
-| Cấu hình | Tác động khi tăng |
+| Setting | Impact when increased |
 |---|---|
-| `linger.ms` | Có thể gom batch lớn hơn và giảm request rate; tăng thời gian chờ của batch chưa đầy |
-| `batch.size` | Cho phép batch lớn hơn; cần đủ buffer và lưu lượng trên từng partition để tận dụng |
-| `compression.type` | Giảm byte truyền/lưu; có thể tăng CPU và thời gian nén/giải nén |
-| `buffer.memory` | Hấp thụ burst tốt hơn; không làm broker xử lý nhanh hơn và tăng memory footprint |
+| `linger.ms` | Allows larger batches and lowers request rates; increases wait time for partial batches |
+| `batch.size` | Permits larger batches; requires sufficient buffering and per-partition traffic to utilize |
+| `compression.type` | Reduces transmitted/stored bytes; can increase CPU and compression/decompression time |
+| `buffer.memory` | Absorbs bursts better; does not speed up brokers and increases memory footprint |
 
-Nếu workload có lưu lượng cao, batch thường đầy trước khi hết linger. Khi lưu lượng thấp, `linger.ms` có thể là phần latency dễ thấy hơn. Không tăng `linger.ms` chỉ vì muốn batch lớn; hãy đo p99 latency và `batch-size-avg` cùng lúc.
+Under high traffic, batches usually fill before linger expires. Under low traffic, `linger.ms` can contribute noticeably to latency. Never increase `linger.ms` solely to get bigger batches; measure p99 latency and `batch-size-avg` together.
 
-### 2.3. `acks=all` và tail latency
+### 2.3. `acks=all` and tail latency
 
-Với `acks=all`, thời gian xác nhận bị ảnh hưởng bởi replica chậm nhất trong ISR. Một broker có disk chậm, network cross-zone nghẽn hoặc CPU quá tải có thể làm p95/p99 produce latency tăng dù leader vẫn khỏe.
+With `acks=all`, acknowledgment time is affected by the slowest replica in the ISR. A single broker with slow disks, congested cross-zone networking, or overloaded CPU can spike p95/p99 produce latency even when the leader is healthy.
 
-Không nên loại replica chậm khỏi ISR một cách tùy tiện chỉ để giảm latency. Việc đó có thể làm giảm số bản sao đang bảo vệ dữ liệu và khiến `min.insync.replicas` không còn đạt. Trước hết cần điều tra disk I/O, network, throttling và tải broker.
+Do not arbitrarily remove slow replicas from the ISR just to lower latency. Doing so reduces the number of copies protecting data and can violate `min.insync.replicas`. Investigate disk I/O, network, throttling, and broker load first.
 
-## 3. Durability: bảo vệ record đã được xác nhận
+## 3. Durability: protecting acknowledged records
 
-Durability phụ thuộc vào số bản sao, trạng thái đồng bộ, chính sách acknowledgement và cách leader được bầu sau lỗi.
+Durability depends on replica count, sync state, acknowledgment policy, and how leaders are elected after failures.
 
 ### 3.1. Replication factor
 
-Replication factor (RF) là số replica được gán cho mỗi partition:
+Replication factor (RF) is the number of replicas assigned to each partition:
 
-| RF | Số bản sao | Nhận xét |
+| RF | Copies | Notes |
 |---:|---:|---|
-| 1 | 1 | Không có replica dự phòng; broker lỗi có thể làm partition unavailable hoặc mất dữ liệu nếu storage mất |
-| 2 | 2 | Có một bản sao bổ sung nhưng khả năng chịu lỗi phụ thuộc broker nào lỗi và min ISR |
-| 3 | 3 | Cấu hình phổ biến cho production; có thể duy trì một broker lỗi nếu replica phân bố đúng và ISR còn đủ |
-| 5 | 5 | Tăng số bản sao và khả năng chịu nhiều lỗi hơn trong một số topology, nhưng tăng mạnh storage/network và acknowledgement fan-out |
+| 1 | 1 | No standby replicas; broker failure can make partition unavailable or lose data if storage is lost |
+| 2 | 2 | One extra copy, but fault tolerance depends on which broker fails and min ISR |
+| 3 | 3 | Standard production setting; can survive one broker failure if replicas are well distributed and ISR remains sufficient |
+| 5 | 5 | Increases copies and tolerance for multiple failures in some topologies, while heavily raising storage/network and acknowledgment fan-out |
 
-RF=3 không tự động bảo đảm ba bản sao luôn đồng bộ. Một replica có thể lag và bị loại khỏi ISR. Durability của record đã xác nhận còn phụ thuộc producer `acks`, ISR tại thời điểm ghi và cấu hình leader election.
+RF=3 does not guarantee three copies stay in sync automatically. A replica can lag and drop out of the ISR. Durability of acknowledged records also depends on producer `acks`, the ISR at write time, and leader election settings.
 
 ### 3.2. `min.insync.replicas`
 
-`min.insync.replicas` (min ISR) là số replica in-sync tối thiểu cần có để broker chấp nhận produce request với `acks=all`.
+`min.insync.replicas` (min ISR) is the minimum number of in-sync replicas required for a broker to accept a produce request with `acks=all`.
 
-Ví dụ cấu hình thường gặp cho topic quan trọng:
+Typical configuration for critical topics:
 
 ```text
 replication.factor = 3
@@ -122,179 +122,179 @@ min.insync.replicas = 2
 producer acks = all
 ```
 
-Hành vi:
+Behavior:
 
-- ISR có 3 replica: ghi được; leader chờ cả 3 replica hiện trong ISR.
-- Một replica lỗi, ISR còn 2: vẫn ghi được; leader chờ cả 2 replica trong ISR.
-- ISR chỉ còn 1: broker từ chối ghi `acks=all` vì không đạt min ISR.
+- ISR has 3 replicas: writes succeed; leader waits for all 3 replicas currently in ISR.
+- One replica fails, 2 remain in ISR: writes still succeed; leader waits for both replicas in ISR.
+- Only 1 remains in ISR: broker rejects `acks=all` writes because min ISR is unmet.
 
-Đây là lựa chọn ưu tiên durability: hệ thống có thể ngừng nhận ghi trong lúc chỉ còn một replica, thay vì chấp nhận ghi trên một bản sao duy nhất. Khi replica phục hồi và ISR đạt ít nhất 2, producer có thể ghi trở lại.
+This choice prioritizes durability: the system halts writes when only one replica remains rather than accepting writes onto a single copy. Once a replica recovers and ISR reaches at least 2, producers can resume writing.
 
-`min.insync.replicas` không phải số voter của KRaft controller quorum. Đây là chính sách ghi cho data partition; controller quorum là cơ chế đồng thuận metadata riêng.
+`min.insync.replicas` is not the voter count of the KRaft controller quorum. It is a write policy for data partitions; the controller quorum is a separate metadata consensus mechanism.
 
-### 3.3. Clean và unclean leader election
+### 3.3. Clean and unclean leader election
 
-Khi leader lỗi, Kafka cần chọn replica mới làm leader:
+When a leader fails, Kafka must elect a new replica as leader:
 
-- Clean leader election chọn replica trong ISR. Replica này đã theo kịp log theo tiêu chí ISR và là lựa chọn an toàn hơn cho dữ liệu đã commit.
-- Unclean leader election cho phép chọn replica ngoài ISR nếu không còn ISR khả dụng. Partition có thể hoạt động trở lại sớm hơn, nhưng replica mới có thể thiếu record đã được xác nhận trước đó.
+- Clean leader election selects a replica from the ISR. That replica has kept up with the log under ISR criteria and is safer for committed data.
+- Unclean leader election permits electing a replica outside the ISR if no ISR remains available. The partition may recover faster, yet the new leader may lack previously acknowledged records.
 
-Trong Kafka 4.1, `unclean.leader.election.enable` mặc định là `false`. Với hệ thống ưu tiên durability, giữ cấu hình này để tránh bầu replica out-of-sync làm leader. Nếu bật unclean election, cần chấp nhận rõ nguy cơ mất dữ liệu.
+In Kafka 4.1, `unclean.leader.election.enable` defaults to `false`. For durability-first systems, keep this setting disabled to avoid electing out-of-sync replicas as leaders. If enabling unclean election, explicitly accept the risk of data loss.
 
-Các phiên bản có Eligible Leader Replicas (ELR) có thể xét tập replica đủ điều kiện riêng theo quy tắc của phiên bản trước khi dùng unclean election. ELR không đồng nghĩa với việc mọi replica ngoài ISR đều an toàn để làm leader; khi vận hành cluster có ELR, hãy theo dõi trạng thái ELR và dùng đúng tài liệu phiên bản.
+Versions supporting Eligible Leader Replicas (ELR) may consider a dedicated eligible replica set according to version rules before falling back to unclean election. ELR does not imply all non-ISR replicas are safe leaders; when operating clusters with ELR, monitor ELR status and follow version-specific documentation.
 
-Không nhầm “partition không có leader” với “Kafka bị hỏng”. Nếu không còn ISR khả dụng và unclean election bị tắt, partition có thể tạm unavailable để bảo vệ dữ liệu. Đây là trade-off chủ động giữa availability và consistency/durability.
+Do not confuse "partition has no leader" with "Kafka is broken". When no ISR is available and unclean election is disabled, partitions may remain temporarily unavailable to protect data. This is a deliberate trade-off between availability and consistency/durability.
 
-### 3.4. Idempotent producer và transaction
+### 3.4. Idempotent producers and transactions
 
-`enable.idempotence=true` giúp broker nhận diện retry của cùng producer bằng producer ID và sequence number, tránh duplicate do retry trong phạm vi đảm bảo của producer session.
+`enable.idempotence=true` lets brokers identify retries from the same producer using producer IDs and sequence numbers, avoiding retry duplicates within the producer session's guarantee scope.
 
-Idempotence không tự tạo transaction với database hoặc API ngoài Kafka. Nếu cần consume-transform-produce nguyên tử trong Kafka, dùng transactional producer, `transactional.id`, `sendOffsetsToTransaction()` và consumer downstream `isolation.level=read_committed`.
+Idempotence does not create transactions across external databases or APIs outside Kafka. When atomic consume-transform-produce within Kafka is required, use a transactional producer, `transactional.id`, `sendOffsetsToTransaction()`, and downstream consumers with `isolation.level=read_committed`.
 
-Nếu kết quả nằm ở database hoặc dịch vụ ngoài, cần idempotency key, inbox/outbox hoặc transaction phù hợp ở hệ thống đích. Không coi `acks=all` là bảo đảm exactly-once cho toàn bộ ứng dụng.
+If outcomes reside in databases or external services, use idempotency keys, inbox/outbox, or appropriate target-system transactions. Never treat `acks=all` as an end-to-end exactly-once guarantee for the entire application.
 
-### 3.5. Acknowledgement không phải fsync từng record
+### 3.5. Acknowledgment is not per-record fsync
 
-Broker append record vào log và tận dụng page cache của hệ điều hành; Kafka không mặc định gọi `fsync` xuống thiết bị lưu trữ cho từng record trước mỗi acknowledgement. `acks=all` xác nhận theo replication/ISR semantics, không phải cam kết mọi replica đã flush từng record xuống platter/flash vật lý. Durability thực tế còn phụ thuộc replication, failure domain, hệ điều hành, filesystem, write cache của storage controller và chất lượng thiết bị lưu trữ. Không bật flush đồng bộ cho từng message chỉ để thay thế replication; hãy đánh giá rõ throughput và latency nếu thay đổi flush policy của broker.
+Brokers append records to logs using the OS page cache; Kafka does not call `fsync` to physical storage per record before every acknowledgment by default. `acks=all` confirms under replication/ISR semantics rather than promising every replica flushed each record to physical platters/flash. Real-world durability still depends on replication, failure domains, OS, filesystem, storage controller write caches, and hardware quality. Do not enable synchronous per-message flushing merely to replace replication; thoroughly benchmark throughput and latency if changing broker flush policies.
 
-## 4. Availability: tiếp tục phục vụ khi có lỗi
+## 4. Availability: continuing service during failures
 
-Availability có nhiều lớp: broker data plane, partition leader, controller quorum, consumer group và các dependency bên ngoài.
+Availability spans multiple layers: broker data plane, partition leaders, controller quorum, consumer groups, and external dependencies.
 
-### 4.1. Broker và partition availability
+### 4.1. Broker and partition availability
 
-RF cao giúp có nhiều replica có thể trở thành leader sau lỗi. Tuy nhiên, để tiếp tục ghi với `acks=all`, ISR phải còn ít nhất `min.insync.replicas`. Một cấu hình RF=3/min ISR=2 thường tiếp tục ghi được sau khi mất một replica, nhưng có thể ngừng ghi nếu chỉ còn một replica in-sync.
+Higher RF provides more replicas eligible to become leaders after failures. However, to continue writing with `acks=all`, the ISR must retain at least `min.insync.replicas`. An RF=3/min ISR=2 setup usually continues accepting writes after losing one replica, yet stops writing if only one in-sync replica remains.
 
-Khi thiết kế, phải trả lời hai câu hỏi riêng:
+When designing, answer two separate questions:
 
-- Cần bao nhiêu replica để giữ dữ liệu?
-- Có thể chấp nhận ghi trên bao nhiêu replica khi một phần cluster lỗi?
+- How many replicas are needed to retain data?
+- How many replicas are acceptable for continuing writes when part of the cluster fails?
 
-Đặt min ISR thấp làm tăng khả năng tiếp tục ghi nhưng giảm mức bảo vệ. Đặt min ISR cao làm tăng yêu cầu an toàn nhưng có thể giảm write availability khi broker bảo trì hoặc lỗi.
+Setting a low min ISR increases write availability but lowers protection. Setting a high min ISR raises safety requirements but can reduce write availability during broker maintenance or outages.
 
-### 4.2. Rack awareness và failure domain
+### 4.2. Rack awareness and failure domains
 
-Nếu ba replica cùng nằm trên một rack hoặc cùng một availability zone, một sự cố ở failure domain đó có thể làm mất cả ba replica dù RF=3.
+If all three replicas sit on the same rack or in the same availability zone, an outage in that failure domain can take down all three replicas despite RF=3.
 
-Đặt `broker.rack` khác nhau cho broker theo rack/AZ và dùng rack-aware replica assignment để phân phối replica qua các failure domain:
+Assign distinct `broker.rack` values per rack/AZ and use rack-aware replica assignment to spread replicas across failure domains:
 
 ```properties
-# Trên broker thuộc AZ A
+# On broker in AZ A
 broker.rack=az-a
 
-# Trên broker thuộc AZ B
+# On broker in AZ B
 broker.rack=az-b
 
-# Trên broker thuộc AZ C
+# On broker in AZ C
 broker.rack=az-c
 ```
 
-Với ba AZ và RF=3, mục tiêu là mỗi partition có một replica ở mỗi AZ nếu cluster có đủ broker và rack-aware assignment được áp dụng. Xác minh kết quả bằng replica assignment thực tế; chỉ đặt `broker.rack` không tự sửa mọi topic đã tồn tại hoặc bảo đảm phân bố đúng nếu topology không đủ.
+With three AZs and RF=3, the goal is one replica per AZ for each partition if the cluster has sufficient brokers and rack-aware assignment is applied. Verify actual replica assignments; setting `broker.rack` alone does not automatically rebalance existing topics or guarantee placement if the topology lacks capacity.
 
-Replication liên AZ tăng khả năng chịu lỗi zone nhưng làm tăng network latency và chi phí data transfer. Cần đo độ trễ cross-zone và tính toán chi phí network khi đặt broker ở nhiều AZ.
+Cross-AZ replication improves zone fault tolerance while increasing network latency and data transfer costs. Measure cross-zone latency and calculate network costs when deploying brokers across multiple AZs.
 
-### 4.3. KRaft controller quorum là lớp riêng
+### 4.3. KRaft controller quorum is a separate layer
 
-KRaft controller quorum quản lý metadata và bầu controller leader. Với ba controller voter, cần đa số hai voter để duy trì quorum. Nên phân bố controller trên các failure domain khác nhau.
+The KRaft controller quorum manages metadata and elects the controller leader. With three controller voters, a majority of two voters is needed to maintain quorum. Spread controllers across distinct failure domains.
 
-Data partition ISR và KRaft controller quorum giải quyết hai vấn đề khác nhau:
+Data partition ISR and KRaft controller quorum solve two separate concerns:
 
-| Cơ chế | Bảo vệ | Khi không còn đủ thành viên |
+| Mechanism | Protects | When too few members remain |
 |---|---|---|
-| Partition ISR | Replica dữ liệu của từng partition | Ghi `acks=all` có thể bị từ chối khi ISR thấp hơn min ISR; partition có thể mất leader khả dụng |
-| KRaft controller quorum | Metadata log và điều phối cluster | Không thể thực hiện các thay đổi metadata cần quorum hoặc bầu controller leader mới |
+| Partition ISR | Data replicas for each partition | `acks=all` writes may be rejected below min ISR; partitions may lose available leaders |
+| KRaft controller quorum | Metadata log and cluster coordination | Cannot commit quorum-required metadata changes or elect a new controller leader |
 
-Mất controller quorum không đồng nghĩa mọi broker lập tức ngừng phục vụ mọi request dữ liệu; các broker có thể tiếp tục một số hoạt động data-plane với metadata hiện có. Tuy nhiên, cluster không thể quản lý thay đổi metadata hoặc phục hồi leadership bình thường cho đến khi quorum được khôi phục. Vì vậy, controller quorum vẫn là thành phần critical của availability tổng thể.
+Losing controller quorum does not mean all brokers immediately stop serving all data requests; brokers can continue some data-plane operations using existing metadata. Still, the cluster cannot manage metadata updates or perform normal leadership recovery until quorum is restored. Thus, the controller quorum remains critical to overall availability.
 
 ### 4.4. Consumer availability
 
-Consumer group cần member hoạt động và assignment ổn định. Thêm consumer chỉ tăng concurrency đến giới hạn số partition được subscribe. Nếu một consumer bị restart liên tục hoặc xử lý vượt `max.poll.interval.ms`, group rebalance và throughput có thể giảm.
+Consumer groups require active members and stable assignments. Adding consumers scales concurrency only up to the subscribed partition count. If a consumer restarts repeatedly or exceeds `max.poll.interval.ms`, group rebalances occur and throughput can drop.
 
-Để tăng availability cho consumer:
+To improve consumer availability:
 
-- Chạy nhiều instance ở các failure domain khác nhau.
-- Giữ `group.id` ổn định và cấu hình graceful shutdown.
-- Chọn assignor/rebalance protocol phù hợp để giảm thời gian ngừng xử lý khi member thay đổi.
-- Tắt auto commit nếu xử lý bất đồng bộ hoặc cần kiểm soát offset chặt.
-- Thiết kế consumer idempotent để có thể xử lý lại sau restart.
+- Run multiple instances across different failure domains.
+- Keep `group.id` stable and configure graceful shutdown.
+- Choose suitable assignors/rebalance protocols to minimize pauses when membership changes.
+- Disable auto commit when processing asynchronously or needing tight offset control.
+- Design idempotent consumers so reprocessing after restarts is safe.
 
-## 5. Cost: storage, network, CPU và vận hành
+## 5. Cost: storage, network, CPU, and operations
 
-### 5.1. Storage theo replication factor và retention
+### 5.1. Storage by replication factor and retention
 
-Ước lượng đơn giản:
+Simple estimate:
 
-`Storage xấp xỉ = ingress bytes/second × retention seconds × replication factor`
+`Approximate storage = ingress bytes/second × retention seconds × replication factor`
 
-Ví dụ, một topic nhận trung bình 10 MB/s, giữ 7 ngày và RF=3:
+For example, a topic averaging 10 MB/s ingress, 7-day retention, and RF=3:
 
 ```text
-10 MB/s × 86.400 s/ngày × 7 ngày × 3
-= 18.144.000 MB
-≈ 18,1 TB (đơn vị thập phân)
+10 MB/s × 86,400 s/day × 7 days × 3
+= 18,144,000 MB
+≈ 18.1 TB (decimal units)
 ```
 
-Đây là ước lượng dung lượng record thô trên các replica, chưa tính overhead của index, segment, filesystem, compression, biến động traffic, headroom và các bản sao lưu khác. Compression có thể giảm dung lượng thực tế tùy dữ liệu.
+This estimates raw record capacity across replicas, excluding index/segment overhead, filesystem overhead, compression, traffic spikes, headroom, and backups. Compression can reduce actual disk usage depending on payloads.
 
-Tăng retention từ 7 lên 14 ngày gần như nhân đôi dung lượng nếu ingress và compression ratio không đổi. Tăng RF từ 3 lên 5 làm tăng storage replica khoảng 5/3 lần.
+Increasing retention from 7 to 14 days nearly doubles storage if ingress and compression ratios remain constant. Increasing RF from 3 to 5 increases replica storage by roughly 5/3x.
 
 ### 5.2. Network replication
 
-Producer gửi một bản ghi đến leader; leader replication record sang follower. Với RF=3, mỗi record được lưu trên ba replica, vì vậy cluster cần chuyển thêm dữ liệu cho hai bản sao follower (bỏ qua protocol overhead, batching và compression).
+Producers send one record to the leader; the leader replicates it to followers. With RF=3, each record is stored on three replicas, requiring the cluster to transfer data for two follower copies (ignoring protocol overhead, batching, and compression).
 
-Replication liên rack/AZ tạo network traffic và có thể phát sinh phí data transfer. Cần sizing network dựa trên peak ingress, replication factor, compression ratio, fetch traffic, consumer traffic và recovery/reassignment khi broker quay lại.
+Cross-rack/AZ replication generates network traffic and potential data transfer fees. Size network capacity for peak ingress, replication factor, compression ratio, fetch traffic, consumer traffic, and recovery/reassignment bursts when brokers return.
 
-### 5.3. CPU và compression
+### 5.3. CPU and compression
 
-Compression giảm byte truyền qua network và lưu trên disk, nhưng producer/broker/consumer phải tiêu tốn CPU để nén/giải nén. `lz4` hoặc `snappy` thường ưu tiên tốc độ; `zstd` hoặc `gzip` có thể cho tỷ lệ nén cao hơn tùy dữ liệu và mức CPU.
+Compression reduces network and disk bytes, while requiring producers/brokers/consumers to spend CPU compressing/decompressing. `lz4` or `snappy` generally favor speed; `zstd` or `gzip` can achieve higher compression ratios depending on data and CPU budgets.
 
-Không chọn thuật toán chỉ theo tên. Benchmark với payload thực tế và đo CPU, network bytes, disk usage, compression ratio và p99 latency.
+Never pick an algorithm by name alone. Benchmark with realistic payloads and measure CPU, network bytes, disk usage, compression ratio, and p99 latency.
 
-### 5.4. Partition và chi phí vận hành
+### 5.4. Partitions and operational cost
 
-Mỗi partition tạo thêm log, index, metadata, file/segment và công việc replication/leader management. Quá nhiều partition có thể làm tăng:
+Each partition adds logs, indexes, metadata, files/segments, and replication/leader management work. Too many partitions can increase:
 
-- Bộ nhớ và metadata mà broker/controller phải quản lý.
-- File descriptor, log segment và chi phí recovery.
-- Số replica fetch stream và request.
-- Thời gian rebalance consumer group và lượng state cần khôi phục.
-- Công sức monitoring, ACL, quota và lifecycle.
+- Memory and metadata managed by brokers/controllers.
+- File descriptors, log segments, and recovery overhead.
+- Replica fetch streams and request volume.
+- Consumer group rebalance times and state recovery effort.
+- Monitoring, ACL, quota, and lifecycle management overhead.
 
-Không tạo partition chỉ để “có nhiều consumer”. Tính throughput mục tiêu, kích thước message, khả năng xử lý mỗi partition và giới hạn broker trước khi chọn partition count.
+Do not create partitions merely "to have more consumers". Calculate target throughput, message sizes, per-partition processing capacity, and broker limits before choosing partition counts.
 
-### 5.5. Retention và compaction
+### 5.5. Retention and compaction
 
-Retention là quyết định đồng thời về khả năng replay và chi phí:
+Retention is simultaneously a replay capability decision and a cost decision:
 
-- Giữ lâu giúp replay/backfill và điều tra incident nhưng cần nhiều storage.
-- Giữ ngắn giảm storage nhưng có thể làm mất khả năng replay khi consumer ngừng quá lâu.
-- Compaction giữ giá trị mới nhất theo key, phù hợp changelog/state; nó không giữ đầy đủ lịch sử event như append-only retention.
-- Tiered storage (nếu triển khai và phiên bản hỗ trợ) có thể giảm chi phí lưu trữ dài hạn, nhưng cần tính chi phí đọc lại, latency và vận hành remote storage.
+- Longer retention enables replays/backfills and incident investigations at higher storage cost.
+- Shorter retention saves storage but risks losing replay ability during prolonged consumer outages.
+- Compaction retains the latest value per key, fitting changelogs/state; it does not preserve full event history like append-only retention.
+- Tiered storage (when deployed and supported by your version) can lower long-term storage cost, though re-read costs, latency, and remote storage operations must be factored in.
 
-Không đặt retention chỉ dựa trên dung lượng. Hãy xét yêu cầu audit, replay, pháp lý, dữ liệu nhạy cảm và thời gian tối đa hệ thống downstream có thể ngừng.
+Do not set retention based solely on disk space. Evaluate audit, replay, legal, sensitive-data rules, and maximum tolerable downstream outage durations.
 
-## 6. Ma trận đánh đổi cấu hình
+## 6. Configuration trade-off matrix
 
-| Quyết định | Tăng mức bảo vệ/throughput | Chi phí hoặc rủi ro tăng |
+| Decision | Increases protection/throughput | Increases cost or risk |
 |---|---|---|
-| RF từ 1 lên 3 | Nhiều bản sao, tăng khả năng phục hồi broker | Storage và replication network tăng gần theo RF |
-| `min.insync.replicas` từ 1 lên 2 | Tránh ghi `acks=all` khi chỉ còn một ISR | Write availability giảm khi ISR dưới 2 |
-| `acks=1` lên `acks=all` | Producer chờ nhiều replica hơn | Tail latency và phụ thuộc replica/network tăng |
-| Tắt unclean leader election | Tránh bầu replica ngoài ISR làm leader | Partition có thể unavailable khi không còn ISR khả dụng |
-| Tăng `linger.ms` | Batch lớn hơn, giảm request rate, có thể tăng throughput | Tăng queueing latency khi batch chưa đầy |
-| Tăng `batch.size` | Có thể tăng compression ratio và throughput | Buffer/memory per active partition tăng |
-| Bật compression | Giảm network và disk bytes | CPU nén/giải nén tăng |
-| Tăng retention | Tăng khả năng replay/audit | Storage và backup footprint tăng |
-| Phân bố replica đa AZ | Chịu lỗi zone tốt hơn | Cross-AZ latency và network cost tăng |
-| Tăng partition count | Tăng khả năng song song | Metadata, file, replication và rebalance overhead tăng |
+| RF from 1 to 3 | More copies, higher broker resilience | Storage and replication network scale roughly with RF |
+| `min.insync.replicas` from 1 to 2 | Prevents `acks=all` writes when only 1 ISR remains | Write availability drops if ISR falls below 2 |
+| `acks=1` to `acks=all` | Producer waits for more replicas | Higher tail latency and replica/network dependency |
+| Disabling unclean leader election | Prevents electing out-of-sync replicas as leaders | Partitions may become unavailable when no ISR remains |
+| Increasing `linger.ms` | Larger batches, lower request rate, potentially higher throughput | Increases queueing latency for partial batches |
+| Increasing `batch.size` | Can improve compression ratio and throughput | Increases per-active-partition buffer/memory usage |
+| Enabling compression | Lowers network and disk bytes | Increases compression/decompression CPU |
+| Increasing retention | Extends replay/audit window | Increases storage and backup footprint |
+| Multi-AZ replica placement | Better zone fault tolerance | Higher cross-AZ latency and network cost |
+| Increasing partition count | Higher parallelism potential | Higher metadata, file, replication, and rebalance overhead |
 
-## 7. Các profile tham khảo
+## 7. Reference profiles
 
-Các profile sau là điểm bắt đầu để benchmark, không phải chuẩn bắt buộc. Cấu hình cuối cùng phải dựa trên SLO, failure model, traffic và phiên bản Kafka.
+The profiles below are starting points for benchmarking, not rigid standards. Final configurations must reflect SLOs, failure models, traffic, and Kafka version.
 
-### 7.1. Dữ liệu quan trọng: đơn hàng, thanh toán, sổ cái
+### 7.1. Critical data: orders, payments, ledgers
 
-Ưu tiên durability và khả năng phục hồi:
+Prioritizes durability and recoverability:
 
 ```properties
 # Producer
@@ -312,21 +312,21 @@ min.insync.replicas=2
 unclean.leader.election.enable=false
 ```
 
-Trong profile này, `replication.factor=3` là tham số khi tạo topic, không phải producer property hoặc topic config có thể alter. `min.insync.replicas` là topic/broker config; `unclean.leader.election.enable` được quản lý theo phạm vi broker/topic mà phiên bản Kafka hỗ trợ.
+In this profile, `replication.factor=3` is a topic-creation option, not a producer property or alterable topic config. `min.insync.replicas` is a topic/broker config; `unclean.leader.election.enable` is managed at the broker/topic scope supported by your Kafka version.
 
-Thiết kế thêm:
+Additional design notes:
 
-- Phân bố replica trên ba rack/AZ nếu topology cho phép.
-- Dùng transactional producer nếu cần atomic consume-transform-produce trong Kafka.
-- Với database, dùng inbox/outbox hoặc idempotency key để xử lý duplicate.
-- Đặt retention theo yêu cầu replay/audit và có backup phù hợp.
-- Alert khi ISR dưới min ISR, partition offline hoặc under-replicated kéo dài.
+- Spread replicas across three racks/AZs if topology permits.
+- Use a transactional producer when atomic consume-transform-produce inside Kafka is needed.
+- For databases, use inbox/outbox or idempotency keys to handle duplicates.
+- Set retention per replay/audit needs with appropriate backups.
+- Alert on ISR below min ISR, offline partitions, or prolonged under-replicated partitions.
 
-Hệ quả: khi ISR chỉ còn một replica, producer `acks=all` bị từ chối ghi. Đây là hành vi có chủ đích để tránh xác nhận record trên một bản sao duy nhất.
+Consequence: when ISR drops to one replica, `acks=all` writes are rejected. This is intentional to avoid acknowledging records on a single copy.
 
-### 7.2. Event thông thường: notification, workflow, integration
+### 7.2. Standard events: notifications, workflows, integrations
 
-Ưu tiên cân bằng latency, durability và chi phí:
+Prioritizes balanced latency, durability, and cost:
 
 ```properties
 # Producer
@@ -344,27 +344,27 @@ min.insync.replicas=2
 unclean.leader.election.enable=false
 ```
 
-Profile này gần với profile dữ liệu quan trọng về durability; khác biệt chủ yếu nằm ở retention, schema, downstream idempotency và SLA latency. Có thể benchmark `lz4` với `zstd` hoặc điều chỉnh `linger.ms` nếu throughput/latency yêu cầu khác.
+This profile resembles the critical-data profile in durability; differences mainly lie in retention, schemas, downstream idempotency, and latency SLAs. Benchmark `lz4` against `zstd` or adjust `linger.ms` if throughput/latency demands differ.
 
-### 7.3. Telemetry có thể mất một phần
+### 7.3. Partially loss-tolerant telemetry
 
-Với metrics hoặc telemetry không quan trọng, có thể ưu tiên throughput và chi phí:
+For non-critical metrics or telemetry, throughput and cost can be prioritized:
 
 ```properties
-# Producer: lựa chọn này chấp nhận ít bảo đảm hơn
+# Producer: this choice accepts weaker guarantees
 acks=1
 compression.type=lz4
 linger.ms=10
 
-# Topic: ví dụ vẫn giữ replica để phục hồi broker
+# Topic: example still keeps replicas for broker recovery
 replication.factor=2
 ```
 
-`replication.factor` là tham số tạo topic, không phải producer property. `min.insync.replicas` chỉ được kiểm tra khi producer dùng `acks=all`; nó không bổ sung bảo vệ cho profile `acks=1`. `acks=1` không chờ follower xác nhận; record có thể mất nếu leader lỗi trước khi follower replicate. Chỉ chọn khi nguồn có thể phát lại, dữ liệu có thể tái tạo hoặc nghiệp vụ chấp nhận mất một phần. Nếu telemetry là đầu vào duy nhất cho quyết định an toàn, billing hoặc audit, không dùng profile này.
+`replication.factor` is a topic-creation parameter, not a producer property. `min.insync.replicas` is checked only when producers use `acks=all`; it adds no protection for an `acks=1` profile. `acks=1` does not wait for followers; records can be lost if the leader fails before replication. Choose this only when sources can re-emit, data can be regenerated, or partial loss is acceptable. If telemetry is the sole input for safety, billing, or audit decisions, do not use this profile.
 
-### 7.4. Luồng cần latency thấp
+### 7.4. Low-latency flows
 
-Ưu tiên giảm thời gian chờ:
+Prioritizes minimizing wait time:
 
 ```properties
 acks=1
@@ -372,11 +372,11 @@ linger.ms=0
 compression.type=none
 ```
 
-Đây là profile giảm một số chi phí chờ/nén, nhưng giảm durability so với `acks=all`. Nếu dữ liệu vẫn cần bảo vệ, giữ `acks=all`, RF/min ISR phù hợp rồi tối ưu network, broker placement, batch và compression bằng benchmark. Không đánh đổi durability chỉ để giảm vài millisecond nếu nghiệp vụ không cho phép mất dữ liệu.
+This profile trims waiting/compression overhead at the expense of durability compared to `acks=all`. If data still requires protection, keep `acks=all` and proper RF/min ISR, then optimize networking, broker placement, batching, and compression via benchmarks. Never trade away durability for a few milliseconds if the business cannot afford data loss.
 
-## 8. Cấu hình và kiểm tra bằng Kafka CLI
+## 8. Configuring and verifying via Kafka CLI
 
-Tạo topic production mẫu với RF=3 và min ISR=2:
+Creating a sample production topic with RF=3 and min ISR=2:
 
 ```bash
 bin/kafka-topics.sh \
@@ -389,9 +389,9 @@ bin/kafka-topics.sh \
   --config retention.ms=604800000
 ```
 
-Lệnh trên cần cluster có đủ broker để phân bố ba replica cho mỗi partition. `unclean.leader.election.enable` là broker/topic configuration tùy phiên bản và cần được đặt theo chính sách cluster; kiểm tra cấu hình hiệu lực thay vì giả định giá trị ở một file local đã áp dụng toàn cụm.
+This command requires a cluster with enough brokers to place three replicas per partition. `unclean.leader.election.enable` is a broker/topic setting depending on version and should align with cluster policy; inspect effective configurations rather than assuming local file settings apply cluster-wide.
 
-Kiểm tra replica assignment và ISR:
+Inspecting replica assignments and ISR:
 
 ```bash
 bin/kafka-topics.sh \
@@ -399,7 +399,7 @@ bin/kafka-topics.sh \
   --describe --topic commerce.orders.events.v1
 ```
 
-Kiểm tra topic config:
+Inspecting topic configs:
 
 ```bash
 bin/kafka-configs.sh \
@@ -409,123 +409,123 @@ bin/kafka-configs.sh \
   --describe
 ```
 
-Kiểm tra broker config qua file triển khai hoặc công cụ quản trị cấu hình, đặc biệt:
+Inspect broker configs via deployment manifests or configuration tools, especially:
 
 ```properties
 unclean.leader.election.enable=false
 broker.rack=az-a
 ```
 
-`broker.rack` phải được đặt khác nhau theo failure domain của từng broker. Xác minh assignment thực tế có phân bố replica đúng yêu cầu.
+`broker.rack` must differ per failure domain on each broker. Verify actual assignments distribute replicas as required.
 
-## 9. SLO và benchmark trước khi chốt cấu hình
+## 9. SLOs and benchmarks before finalizing settings
 
-Đừng chỉ đo throughput trung bình. Với mỗi profile, xác định:
+Do not measure average throughput alone. For each profile, define:
 
-| Nhóm | Ví dụ SLO/điều kiện cần đặt |
+| Area | Example SLO / criteria to establish |
 |---|---|
-| Latency | p95/p99 produce acknowledgement và event-to-consumer processing |
-| Durability | Mức lỗi broker/AZ có thể chịu; có chấp nhận mất record đã ack không |
-| Availability | Mục tiêu thời gian partition/producer/consumer có thể gián đoạn |
-| Capacity | Peak records/s, MB/s, record size và burst duration |
-| Recovery | Thời gian follower bắt kịp, thời gian khôi phục broker/partition |
-| Cost | Storage/tháng, network cross-zone, broker/CPU và vận hành |
+| Latency | p95/p99 produce acknowledgment and event-to-consumer processing |
+| Durability | Broker/AZ failure tolerance; whether loss of acknowledged records is acceptable |
+| Availability | Target tolerable downtime for partitions/producers/consumers |
+| Capacity | Peak records/s, MB/s, record sizes, and burst durations |
+| Recovery | Follower catch-up time and broker/partition recovery duration |
+| Cost | Monthly storage, cross-zone network, brokers/CPU, and operations |
 
-Quy trình benchmark:
+Benchmark procedure:
 
-1. Dùng payload, key distribution và partition count gần workload thật.
-2. Đặt baseline cho producer throughput, p50/p95/p99, consumer lag và broker CPU/network/disk.
-3. Thử từng biến: `acks`, RF/min ISR, `linger.ms`, `batch.size`, compression và retention.
-4. Mô phỏng broker mất hoặc follower lag trong môi trường test; quan sát producer error và ISR.
-5. Mô phỏng mất một failure domain nếu môi trường cho phép; xác minh rack awareness và controller quorum.
-6. Đo thời gian replica catch-up sau khi broker trở lại.
-7. Tính storage và network cost ở peak traffic, không chỉ average.
-8. Chốt cấu hình cùng owner dữ liệu và SLO; lưu kết quả benchmark để so sánh sau nâng cấp.
+1. Use payloads, key distributions, and partition counts close to real workloads.
+2. Establish baselines for producer throughput, p50/p95/p99, consumer lag, and broker CPU/network/disk.
+3. Vary one parameter at a time: `acks`, RF/min ISR, `linger.ms`, `batch.size`, compression, and retention.
+4. Simulate broker loss or follower lag in a test environment; observe producer errors and ISR.
+5. Simulate losing a failure domain if the environment allows; verify rack awareness and controller quorum.
+6. Measure replica catch-up time after the broker returns.
+7. Calculate storage and network costs at peak traffic, not merely average.
+8. Sign off configurations with data owners against SLOs; archive benchmark results for post-upgrade comparisons.
 
-### 9.1. Metrics quan trọng
+### 9.1. Key metrics
 
-| Metric | Dùng để đánh giá |
+| Metric | What it evaluates |
 |---|---|
-| Producer `request-latency-avg/max` | Latency request tới broker |
-| Producer `record-queue-time-avg/max` | Thời gian record chờ trong producer queue |
-| Producer `batch-size-avg` và `records-per-request-avg` | Hiệu quả batching |
-| Producer `compression-rate-avg` | Hiệu quả compression |
-| Broker `UnderReplicatedPartitions` | Partition chưa có đủ replica đồng bộ |
-| Broker `UnderMinIsrPartitionCount` | Partition có ISR dưới min ISR |
-| Broker `IsrShrinksPerSec` / `IsrExpandsPerSec` | Mức độ ISR thay đổi |
-| Broker `OfflinePartitionsCount` | Partition không có leader khả dụng |
-| Consumer `records-lag-max` | Lag lớn nhất theo partition ở consumer |
-| KRaft quorum status/replication lag | Sức khỏe controller metadata quorum |
+| Producer `request-latency-avg/max` | Request latency to brokers |
+| Producer `record-queue-time-avg/max` | Time records wait in producer queues |
+| Producer `batch-size-avg` and `records-per-request-avg` | Batching efficiency |
+| Producer `compression-rate-avg` | Compression effectiveness |
+| Broker `UnderReplicatedPartitions` | Partitions lacking full in-sync replicas |
+| Broker `UnderMinIsrPartitionCount` | Partitions with ISR below min ISR |
+| Broker `IsrShrinksPerSec` / `IsrExpandsPerSec` | Rate of ISR membership changes |
+| Broker `OfflinePartitionsCount` | Partitions lacking an available leader |
+| Consumer `records-lag-max` | Maximum consumer lag across partitions |
+| KRaft quorum status/replication lag | Health of controller metadata quorum |
 
-Tên metric và MBean có thể thay đổi theo phiên bản Kafka; xác minh bằng tài liệu monitoring của phiên bản triển khai. Đặt alert theo thời gian duy trì và SLO, không chỉ một giá trị tức thời.
+Metric names and MBeans can vary by Kafka version; verify against monitoring docs for your deployed version. Alert on sustained thresholds and SLOs rather than transient single spikes.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| RF=3 nghĩa là mọi record luôn có ba bản sao đồng bộ | Replica có thể lag và bị loại khỏi ISR; kiểm tra ISR tại thời điểm ghi |
-| `acks=all` luôn chờ mọi replica được gán | Nó chờ các replica hiện trong ISR; min ISR quyết định ngưỡng tối thiểu để nhận ghi |
-| `min.insync.replicas=2` tự làm producer chờ hai replica | Producer cần `acks=all`; min ISR là điều kiện chấp nhận ghi |
-| `acks=1` nghĩa là record đã được lưu an toàn trên cluster | Chỉ leader xác nhận; record có thể mất nếu leader lỗi trước replication |
-| `acks=all` đồng nghĩa exactly-once | Nó tăng durability của write; idempotence/transaction xử lý duplicate và atomicity ở phạm vi tương ứng |
-| Tăng RF luôn tăng availability | RF tăng bản sao nhưng vẫn cần ISR/leader khả dụng; min ISR cao có thể từ chối ghi khi lỗi |
-| Bật unclean leader election là tăng độ bền | Nó ưu tiên availability và có thể làm mất record chưa có trên replica được bầu |
-| Ba controller voter giống ba ISR của topic | Controller quorum bảo vệ metadata; ISR bảo vệ log của từng partition |
-| Tăng linger luôn tăng throughput mà không ảnh hưởng | Nó có thể tăng latency, nhất là khi lưu lượng thấp hoặc mỗi partition ít record |
-| Nén luôn làm hệ thống nhanh hơn | Nén giảm network/disk bytes nhưng dùng CPU và có thể tăng latency |
-| Lag bằng 0 nghĩa là hệ thống không có backlog | Consumer có thể commit sớm trong khi worker queue còn việc chưa hoàn tất |
+| RF=3 means every record always has three synced copies | Replicas can lag and leave ISR; check ISR at write time |
+| `acks=all` always waits for every assigned replica | It waits for replicas currently in ISR; min ISR sets the minimum write threshold |
+| `min.insync.replicas=2` forces producers to wait for two replicas | Producers still need `acks=all`; min ISR is the broker acceptance threshold |
+| `acks=1` means records are safely stored cluster-wide | Only the leader confirmed; records can be lost if the leader fails before replication |
+| `acks=all` equals exactly-once | It strengthens write durability; idempotence/transactions handle duplicates and atomicity in their scopes |
+| Increasing RF always increases availability | RF adds copies, yet ISR/leader availability is still required; high min ISR can reject writes on failures |
+| Enabling unclean leader election increases durability | It favors availability and risks losing records absent on the elected replica |
+| Three controller voters equal three topic ISRs | Controller quorum protects metadata; ISR protects partition logs |
+| Increasing linger always boosts throughput for free | It can increase latency, especially under low traffic or few records per partition |
+| Compression always makes systems faster | Compression trims network/disk bytes while consuming CPU and potentially adding latency |
+| Zero lag means zero backlog | Consumers might commit early while internal worker queues still hold unfinished work |
 
-## 11. Bài thực hành và tự kiểm tra
+## 11. Labs and self-check
 
-### Thực hành A — So sánh `acks` và min ISR
+### Lab A — Comparing `acks` and min ISR
 
-Thực hiện trên cluster lab có ít nhất ba broker:
+Run on a lab cluster with at least three brokers:
 
-1. Tạo topic `tradeoff-lab` với một partition, RF=3 và `min.insync.replicas=2`.
-2. Gửi record bằng producer `acks=all`, `enable.idempotence=true`; xác nhận thành công khi ISR có ba replica.
-3. Dừng một follower theo quy trình lab và chờ ISR còn hai replica.
-4. Gửi tiếp record; quan sát producer vẫn ghi được với hai ISR.
-5. Trong môi trường thử nghiệm cô lập, làm ISR giảm dưới hai; quan sát lỗi produce với `acks=all`.
-6. Khôi phục broker, chờ ISR trở lại ba và xác nhận ghi tiếp được.
-7. Lặp lại với `acks=1` để so sánh điều kiện acknowledgement; không dùng dữ liệu quan trọng.
+1. Create topic `tradeoff-lab` with one partition, RF=3, and `min.insync.replicas=2`.
+2. Send records using `acks=all`, `enable.idempotence=true`; confirm success while ISR has three replicas.
+3. Stop one follower per lab procedures and wait until ISR shrinks to two replicas.
+4. Keep sending records; observe the producer still succeeds with two ISRs.
+5. In an isolated test environment, shrink ISR below two; observe produce errors with `acks=all`.
+6. Restore the broker, wait for ISR to return to three, and confirm writes resume.
+7. Repeat with `acks=1` to compare acknowledgment conditions; do not use critical data.
 
-### Thực hành B — Đo batching, compression và latency
+### Lab B — Measuring batching, compression, and latency
 
-1. Gửi cùng một tập payload với `linger.ms=0`, `5` và `20`.
-2. Giữ nguyên partition count và key distribution.
-3. So sánh `batch-size-avg`, `records-per-request-avg`, throughput và p99 latency.
-4. Lặp lại với `compression.type=none`, `lz4` và `zstd`.
-5. Ghi CPU, network bytes, disk bytes và compression ratio.
-6. Chọn cấu hình đáp ứng latency SLO và capacity mục tiêu.
+1. Send the same payload set with `linger.ms=0`, `5`, and `20`.
+2. Keep partition count and key distribution constant.
+3. Compare `batch-size-avg`, `records-per-request-avg`, throughput, and p99 latency.
+4. Repeat with `compression.type=none`, `lz4`, and `zstd`.
+5. Record CPU, network bytes, disk bytes, and compression ratios.
+6. Select the configuration meeting latency SLOs and target capacity.
 
-### Thực hành C — Ước lượng chi phí
+### Lab C — Estimating cost
 
-1. Giả định ingress 5 MB/s, retention 14 ngày và RF=3.
-2. Tính storage thô cần thiết cho các replica.
-3. Thêm headroom cho index, segment, traffic peak và recovery.
-4. Ước lượng replication traffic và cross-AZ transfer.
-5. So sánh RF=2, RF=3 và retention 7/14/30 ngày.
-6. Viết khuyến nghị cho owner dữ liệu và nêu rõ dữ liệu nào có thể mất hoặc phải replay.
+1. Assume 5 MB/s ingress, 14-day retention, and RF=3.
+2. Compute raw storage needed across replicas.
+3. Add headroom for indexes, segments, traffic peaks, and recovery.
+4. Estimate replication traffic and cross-AZ transfers.
+5. Compare RF=2 vs. RF=3 and 7/14/30-day retention.
+6. Write recommendations for data owners stating clearly what data may be lost or must be replayed.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Latency end-to-end gồm những giai đoạn nào ngoài broker append?
-2. `acks=1` khác `acks=all` về durability như thế nào?
-3. Vì sao `acks=all` cần đi cùng `min.insync.replicas`?
-4. Với RF=3/min ISR=2, producer `acks=all` sẽ phản ứng thế nào khi ISR chỉ còn một replica?
-5. Unclean leader election đánh đổi điều gì?
-6. Rack awareness giúp gì khi một availability zone gặp sự cố?
-7. KRaft controller quorum khác partition ISR như thế nào?
-8. Vì sao tăng RF làm tăng cả storage lẫn network traffic?
-9. `linger.ms` và compression ảnh hưởng throughput/latency/CPU ra sao?
-10. Tại sao lag bằng 0 không đủ để chứng minh processing backlog bằng 0?
-11. Cần benchmark những chỉ số nào trước khi chốt profile production?
+1. Which stages contribute to end-to-end latency beyond broker log append?
+2. How do `acks=1` and `acks=all` differ in durability?
+3. Why must `acks=all` be paired with `min.insync.replicas`?
+4. With RF=3/min ISR=2, how does an `acks=all` producer behave when ISR drops to one replica?
+5. What does unclean leader election trade off?
+6. How does rack awareness help during an availability zone outage?
+7. How does the KRaft controller quorum differ from partition ISRs?
+8. Why does increasing RF raise both storage and network traffic?
+9. How do `linger.ms` and compression impact throughput, latency, and CPU?
+10. Why is zero lag insufficient proof of zero processing backlog?
+11. Which metrics should be benchmarked before locking in a production profile?
 
-## Kết luận
+## Conclusion
 
-Kafka không có cấu hình duy nhất tối ưu cho latency, durability, availability và cost cùng lúc. Hãy bắt đầu từ mức mất dữ liệu có thể chấp nhận, thời gian gián đoạn cho phép và latency SLO. Kết hợp `acks`, RF, ISR và min ISR để định nghĩa durability; phân bố replica và controller trên failure domain để tăng availability; điều chỉnh batching/compression để cân bằng latency và throughput; rồi tính storage/network/CPU theo retention và tải thực tế. Cuối cùng, benchmark cả tình huống bình thường lẫn failure để xác nhận trade-off đã chọn thực sự đáp ứng yêu cầu.
+Kafka has no single configuration that simultaneously maximizes latency, durability, availability, and cost efficiency. Start from acceptable data loss, tolerable outage durations, and latency SLOs. Combine `acks`, RF, ISR, and min ISR to define durability; distribute replicas and controllers across failure domains for availability; tune batching/compression to balance latency and throughput; and size storage/network/CPU around retention and realistic load. Finally, benchmark both normal and failure scenarios to verify that your chosen trade-offs actually satisfy requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — Design: Replication, ISR and durability](https://kafka.apache.org/41/design/design/#replication)
 - [Apache Kafka 4.1 — Producer configuration](https://kafka.apache.org/41/generated/producer_config.html)

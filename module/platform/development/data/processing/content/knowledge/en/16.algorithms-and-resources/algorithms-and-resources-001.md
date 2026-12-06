@@ -1,133 +1,133 @@
-# Phân tích độ phức tạp theo số bản ghi và số khóa
+# Complexity Analysis by Record Count and Key Count
 
-> **Chương:** Thuật toán và tài nguyên  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API; đồng thời phân biệt batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Algorithms and Resources  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; while distinguishing batch, streaming, distributed processing, state, time windows, backpressure, failures, and result verification.
 
-Một pipeline xử lý 10 triệu giao dịch có thể chạy nhanh khi toàn bộ dữ liệu thuộc 10 khu vực, nhưng lại tiêu thụ rất nhiều bộ nhớ nếu nhóm theo 10 triệu `transactionId` khác nhau. Cả hai trường hợp đều có **10 triệu bản ghi đầu vào**, song số **khóa nhóm duy nhất** hoàn toàn khác nhau.
+A pipeline processing 10 million transactions can run fast when all data belongs to 10 regions, yet consume a huge amount of memory if grouped by 10 million distinct `transactionId` values. Both cases have **10 million input records**, but the number of **unique group keys** is completely different.
 
-Ngược lại, một phép sắp xếp toàn bộ 10 triệu bản ghi có thể đắt dù chỉ có vài khu vực. Một phép join với bảng tham chiếu cũng không chỉ phụ thuộc số bản ghi ở một phía: phải xét kích thước bảng còn lại, số dòng được ghép và cardinality của khóa.
+Conversely, sorting all 10 million records can be expensive even with only a few regions. A join with a reference table also does not depend only on the record count on one side: you must account for the size of the other table, the number of matched rows, and key cardinality.
 
-Trong DATA_PROCESSING, không thể chỉ nói “độ phức tạp O(N)” rồi kết luận pipeline dùng ít tài nguyên. Để thiết kế được giải pháp đáng tin cậy, cần tách bạch **khối lượng bản ghi đi qua các công đoạn**, **số khóa cần nhớ**, **số kết quả được sinh**, **độ lớn trạng thái theo thời gian**, **chi phí phân tán** và **tính đúng đắn của phép tổng hợp**.
+In DATA_PROCESSING, you cannot just say "O(N) complexity" and conclude that a pipeline uses few resources. To design a reliable solution, you must separate **the volume of records flowing through each stage**, **the number of keys that must be remembered**, **the number of generated output rows**, **state size over time**, **distributed overhead**, and **the correctness of the aggregation**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Đặt ký hiệu số bản ghi, số khóa, số bản ghi tham chiếu, số cửa sổ và kích thước đầu ra trước khi phân tích một pipeline.
-2. Ước lượng độ phức tạp thời gian và bộ nhớ của `map`, `filter`, `distinct`, `sorted`, `limit`, `groupingBy`, `partitioningBy`, `toMap`, `reduce`, join và top-K.
-3. Giải thích vì sao `groupingBy(key, counting())` thường giữ bộ nhớ theo số khóa, còn `groupingBy(key)` giữ danh sách có bộ nhớ theo số bản ghi.
-4. So sánh lặp qua từng khóa với gom nhóm một lượt, nested-loop join với hash join, sort toàn bộ với heap top-K.
-5. Phân tích số khóa/cửa sổ hoạt động trong streaming và ảnh hưởng của TTL, watermark, late event, backpressure.
-6. Nhận ra trường hợp xử lý phân tán vẫn chậm do key skew, shuffle, snapshot và state lớn; thiết kế phép merge đúng.
-7. Kiểm chứng bằng dữ liệu thử và metric thực tế thay vì coi ký hiệu Big-O là dự đoán tuyệt đối về thời gian hoặc RAM.
+1. Define notation for record count, key count, reference record count, window count, and output size before analyzing a pipeline.
+2. Estimate time and memory complexity for `map`, `filter`, `distinct`, `sorted`, `limit`, `groupingBy`, `partitioningBy`, `toMap`, `reduce`, joins, and top-K.
+3. Explain why `groupingBy(key, counting())` typically holds memory proportional to the key count, whereas `groupingBy(key)` holds lists with memory proportional to the record count.
+4. Compare iterating per key against single-pass grouping, nested-loop join against hash join, and full sort against heap-based top-K.
+5. Analyze active key/window counts in streaming and the impact of TTL, watermarks, late events, and backpressure.
+6. Recognize cases where distributed processing is still slow due to key skew, shuffle, snapshots, and large state; design proper merge operations.
+7. Verify with test datasets and real metrics instead of treating Big-O notation as an absolute prediction of runtime or RAM.
 
-## 2. Bắt đầu bằng các biến đầu vào đúng nghĩa
+## 2. Start with Meaningful Input Variables
 
-Trước khi ước lượng, hãy xác định **tập dữ liệu ở ranh giới nào**. Số bản ghi raw khác số bản ghi sau lọc, số dòng sau join hoặc số dòng sau `flatMap`.
+Before estimating, identify **which dataset boundary you are measuring**. The raw record count differs from the post-filter record count, post-join row count, or post-`flatMap` row count.
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `N` | Số **lượt bản ghi** đầu vào của một công đoạn đang xét | 10.000.000 giao dịch |
-| `N'` | Số bản ghi sau filter/transform/flatMap | 8.000.000 sau filter |
-| `K` | Số **khóa nhóm duy nhất** của công đoạn | 100 khu vực hoặc 9.000.000 customer ID |
-| `M` | Số dòng của bảng tham chiếu dùng để join | 200.000 SKU |
-| `E` | Số dòng kết quả join | Có thể nhỏ hơn, bằng hoặc lớn hơn `N` |
-| `D` | Số định danh duy nhất cần lưu để dedup | 7.000.000 event ID |
-| `T` | Số ứng viên cần chọn cho top-T | Top 100 |
-| `P` | Số partition/worker tham gia xử lý song song | 16 partition |
-| `W` | Số cửa sổ đang hoạt động trong khoảng giữ state | 12 cửa sổ 5 phút chưa dọn |
-| `Q` | Số cặp **(khóa, cửa sổ)** thực sự có state | 30.000 cặp trong bộ nhớ |
-| `F` | Số cửa sổ/nhãn được **một** bản ghi đóng góp trung bình hoặc tối đa | Sliding window 10 phút, bước 1 phút: thường tối đa 10 |
-| `L` | Độ dài/chi phí xử lý một khóa hoặc một payload, nếu không coi là hằng số | Chuỗi mã dài, JSON lớn |
+| `N` | Number of input **record occurrences** entering the stage under consideration | 10,000,000 transactions |
+| `N'` | Number of records after filter/transform/flatMap | 8,000,000 after filter |
+| `K` | Number of **unique group keys** in the stage | 100 regions or 9,000,000 customer IDs |
+| `M` | Number of rows in the reference table used for joining | 200,000 SKUs |
+| `E` | Number of rows resulting from a join | Can be less than, equal to, or greater than `N` |
+| `D` | Number of unique identifiers stored for deduplication | 7,000,000 event IDs |
+| `T` | Number of candidates to select for top-T | Top 100 |
+| `P` | Number of partitions/workers participating in parallel processing | 16 partitions |
+| `W` | Number of active windows within the state retention period | 12 uncleaned 5-minute windows |
+| `Q` | Number of **(key, window)** pairs that actually hold state | 30,000 pairs in memory |
+| `F` | Average or maximum number of windows/labels **one** record contributes to | 10-minute sliding window, 1-minute slide: typically at most 10 |
+| `L` | Length/processing cost of a key or payload, when not treated as constant | Long code strings, large JSON |
 
-Một số ràng buộc cơ bản:
+Several fundamental constraints apply:
 
-- Với mỗi đầu vào được gán đúng **một** khóa hợp lệ, `0 ≤ K ≤ N`.
-- Nếu tất cả `K` khóa có state trong từng `W` cửa sổ, số tổ hợp tiềm năng là `K × W`; nhưng số tổ hợp **thực sự tồn tại** là `Q ≤ K × W`, không nhất thiết có mọi cặp.
-- Một join một-nhiều có thể tạo `E > N`; nếu cardinality bị bỏ qua, ước lượng CPU, RAM và doanh thu sau join đều có thể sai.
-- Một phép `flatMap` tạo trung bình `F` dòng trên mỗi đầu vào sẽ đưa khoảng `NF` dòng sang công đoạn sau, không còn là `N`.
-- Một key có thể rất “nóng”: cùng `K` và `N` nhưng phân phối tải giữa các key khác nhau tạo hiệu năng khác nhau.
+- When each input is assigned exactly **one** valid key, `0 ≤ K ≤ N`.
+- If all `K` keys hold state in each of the `W` windows, the number of potential combinations is `K × W`; however, the number of combinations that **actually exist** is `Q ≤ K × W`, as not every pair necessarily occurs.
+- A one-to-many join can produce `E > N`; if cardinality is ignored, post-join CPU, RAM, and revenue estimates can all be wrong.
+- A `flatMap` generating an average of `F` rows per input sends roughly `NF` rows to the downstream stage, no longer `N`.
+- One key can be very "hot": the same `K` and `N` with different load distributions across keys yield different performance.
 
-**Điểm then chốt:** `N` đo lượng dữ liệu đi qua; `K` đo số miền trạng thái cần nhớ. Ký hiệu Big-O cần gắn với **công đoạn cụ thể** và **giả định về cấu trúc dữ liệu**.
+**Key takeaway:** `N` measures the volume of data passing through; `K` measures the number of state domains to retain. Big-O notation must be tied to a **specific stage** and **assumptions about data structures**.
 
-## 3. Big-O nói được gì và không nói được gì?
+## 3. What Big-O Can and Cannot Tell You
 
-Ký hiệu `O(f(N))` mô tả cách giới hạn chi phí tăng theo kích thước đầu vào khi xét những giả định nhất định. Nó **không phải** phép đổi trực tiếp từ N sang giây hoặc byte.
+The notation `O(f(N))` describes how a cost bound grows with input size under certain assumptions. It is **not** a direct conversion from N to seconds or bytes.
 
-Ví dụ, hai chương trình đều có chi phí trung bình `O(N)`:
+For example, two programs both have an average cost of `O(N)`:
 
-- Chương trình A chỉ kiểm tra một trường Boolean trong mỗi bản ghi.
-- Chương trình B parse JSON lớn, chuẩn hóa Unicode, gọi nhiều phép tính `BigDecimal` và ghi kết quả ra mạng.
+- Program A only checks a single Boolean field in each record.
+- Program B parses large JSON, normalizes Unicode, performs multiple `BigDecimal` calculations, and writes results over the network.
 
-B có thể chậm hơn A rất nhiều vì **hằng số và chi phí hệ thống** khác nhau. Tương tự, `HashMap` lookup được xem là `O(1)` *trung bình theo giả định hashing phù hợp*; không có nghĩa mỗi lần lookup có đúng một thao tác CPU hoặc không bị ảnh hưởng bởi va chạm hash, độ dài khóa, GC và bộ nhớ.
+B can be vastly slower than A because their **constants and system costs** differ. Similarly, a `HashMap` lookup is considered `O(1)` *on average assuming suitable hashing*; this does not mean every lookup takes a single CPU instruction or is immune to hash collisions, key length, GC, and memory overhead.
 
-Khi lập kế hoạch tài nguyên, cần mô tả cả:
+When planning resources, describe all of the following:
 
-1. **Thời gian CPU:** bao nhiêu lần parse, so sánh, băm khóa, cộng tiền, gọi logic nghiệp vụ?
-2. **Bộ nhớ đang giữ:** gồm input, index, accumulator, danh sách nhóm, state streaming, object tạm và overhead?
-3. **I/O:** bao nhiêu byte đọc/ghi, số lần gọi DB/HTTP, số bản ghi phải shuffle giữa worker?
-4. **Độ trễ:** thời gian hoàn thành batch, độ trễ mỗi sự kiện, p95/p99 của lookup và thời gian chờ watermark?
-5. **Độ đúng:** kết quả sau tối ưu còn đúng với duplicate, thiếu khóa, join one-to-many, sửa phiên bản và xử lý lại không?
+1. **CPU time:** how many parses, comparisons, key hashes, monetary additions, and business logic calls?
+2. **Retained memory:** including inputs, indexes, accumulators, group lists, streaming state, temporary objects, and overhead?
+3. **I/O:** how many bytes read/written, how many DB/HTTP calls, and how many records shuffled across workers?
+4. **Latency:** batch completion time, per-event latency, lookup p95/p99, and watermark wait time?
+5. **Correctness:** do post-optimization results remain accurate with duplicates, missing keys, one-to-many joins, version revisions, and reprocessing?
 
-### Chi phí tổng các công đoạn
+### Total Cost Across Stages
 
-Giả sử một pipeline gồm parse `O(N)`, filter `O(N)`, group `O(N)` trung bình và sort **K kết quả nhóm** `O(K log K)`. Có thể ghi:
+Suppose a pipeline consists of parsing `O(N)`, filtering `O(N)`, grouping `O(N)` on average, and sorting **K group results** `O(K log K)`. We can write:
 
 \[
 T(N,K) = O(N + K\log K).
 \]
 
-Đây là cách viết có ích hơn `O(N\log N)` nếu `K ≪ N`. Tuy nhiên, nếu `K` có thể tiến sát `N` thì trường hợp xấu về quy mô vẫn có thể gần `O(N\log N)`.
+This is more informative than `O(N\log N)` when `K ≪ N`. However, if `K` can approach `N`, the worst-case scaling can still be near `O(N\log N)`.
 
-Về bộ nhớ, nếu không cần giữ tất cả đầu vào trong RAM và collector chỉ lưu một accumulator cho mỗi key:
+For memory, if all inputs do not need to be kept in RAM and the collector only stores one accumulator per key:
 
 \[
 S(N,K) = O(K)
 \]
 
-cho **trạng thái tổng hợp bổ sung**, không tính bộ nhớ nguồn dữ liệu, batch đang được materialize, bộ đệm framework hoặc kết quả in-memory khác. Nếu nguồn là `List` đã nạp đủ N phần tử thì tổng bộ nhớ của chương trình vẫn bao gồm `O(N)` cho danh sách ấy.
+for **additional aggregation state**, excluding the data source memory, materialized batches, framework buffers, or other in-memory results. If the source is a `List` already loaded with N elements, the program's total memory still includes `O(N)` for that list.
 
-## 4. Map, filter và biến đổi từng bản ghi
+## 4. Map, Filter, and Per-Record Transformations
 
-Với một stage đọc và xử lý mỗi bản ghi đúng một lần:
+For a stage that reads and processes each record exactly once:
 
-| Phép xử lý | Thời gian thường gặp | Bộ nhớ bổ sung nếu xử lý từng dòng | Lưu ý |
+| Operation | Typical Time | Additional Memory (row-by-row processing) | Notes |
 | --- | --- | --- | --- |
-| `map(f)` | `O(N × C_f)` | Gần `O(1)` cho logic stateless, chưa tính kết quả được giữ | `C_f` là chi phí riêng của `f` |
-| `filter(p)` | `O(N × C_p)` | Gần `O(1)` khi chuyển tiếp trực tiếp | Nếu `toList()` thì cần bộ nhớ lưu các dòng được giữ |
-| `flatMap` | Phụ thuộc số dòng được sinh, thường `O(N + E_{\mathrm{out}})` cộng chi phí biến đổi | Phụ thuộc có materialize đầu ra không | Một đầu vào có thể sinh 0–nhiều dòng |
-| `map(...).filter(...).count()` | Thường đi qua phần tử cần xét theo pipeline và tối ưu hóa của Stream | Có thể không cần lưu các phần tử | Không dựa vào side effect của `map` để đảm bảo chúng luôn được gọi |
-| `toList()` | Khoảng `O(N')` để tạo kết quả | `O(N')` | Không phải streaming state vô hạn; lưu đủ kết quả |
-| `forEach` ghi ra DB | Ít nhất theo số bản ghi gửi | Tùy buffer | Số lần round-trip và transaction có thể chi phối |
+| `map(f)` | `O(N × C_f)` | Near `O(1)` for stateless logic, excluding retained output | `C_f` is the per-call cost of `f` |
+| `filter(p)` | `O(N × C_p)` | Near `O(1)` when forwarding directly | Using `toList()` requires memory to hold retained rows |
+| `flatMap` | Depends on generated rows, typically `O(N + E_{\mathrm{out}})` plus transform cost | Depends on whether output is materialized | One input can produce 0 to many rows |
+| `map(...).filter(...).count()` | Typically traverses required elements according to pipeline and Stream optimizations | May not need to retain elements | Do not rely on `map` side effects being guaranteed to run |
+| `toList()` | Roughly `O(N')` to build output | `O(N')` | Not bounded streaming state; stores full result |
+| `forEach` writing to DB | At least proportional to records sent | Depends on buffering | Round-trips and transactions may dominate |
 
-`Stream API` có các intermediate operation thường **lazy**; `map` và `filter` được định nghĩa theo chuỗi nhưng không nhất thiết tạo một list mới sau mỗi stage. Khi gọi terminal operation như `collect`, pipeline có thể xử lý lần lượt qua các stage cho từng phần tử. Không nên lấy số dấu `.map()` trong code để suy ra số bản sao list được tạo.
+The `Stream API` has intermediate operations that are generally **lazy**; `map` and `filter` are chained sequentially without necessarily creating a new list after every stage. When a terminal operation such as `collect` is invoked, the pipeline can pass each element through the stages one by one. You should not count the number of `.map()` calls in code to infer how many list copies are created.
 
-Một phép chuẩn hóa mã có độ dài `L` có thể phải duyệt từng ký tự; khi đó chi phí không còn đơn giản `O(N)` nếu `L` tăng theo dữ liệu:
+A normalization operation on a code of length `L` may need to scan every character; in that case, cost is no longer simply `O(N)` if `L` grows with the data:
 
 \[
 T_{\mathrm{normalize}} = O\left(\sum_{i=1}^{N} L_i\right).
 \]
 
-Các thao tác parse JSON, regex, chuyển đơn vị hoặc xử lý Unicode nên được đo bằng profile thực tế. Tăng số bản ghi chỉ là một trong nhiều biến.
+Operations such as JSON parsing, regex, unit conversion, or Unicode handling should be measured with actual profiling. Increasing the record count is only one of several variables.
 
-## 5. Nhóm theo khóa: O(N) thời gian không có nghĩa O(1) bộ nhớ
+## 5. Grouping by Key: O(N) Time Does Not Mean O(1) Memory
 
-### 5.1. Nhóm giữ toàn bộ bản ghi
+### 5.1. Grouping That Retains All Records
 
 ```java
 Map<String, List<Sale>> byRegion = sales.stream()
     .collect(Collectors.groupingBy(Sale::region));
 ```
 
-Với nguồn `N` phần tử và `K` vùng khác nhau, collector giữ danh sách các phần tử theo từng nhóm:
+With a source of `N` elements and `K` distinct regions, the collector retains a list of elements per group:
 
-- **Thời gian trung bình:** khoảng `O(N)` cho hashing/thêm phần tử, giả sử lấy khóa và hash/equals có chi phí trung bình bị chặn.
-- **Bộ nhớ bổ sung:** `O(K + N)` cho map, các list và tham chiếu đến phần tử được gom; nếu upstream còn giữ input list, các reference bổ sung vẫn chiếm bộ nhớ dù không copy sâu `Sale`.
-- **Rủi ro:** khi `N` rất lớn, chỉ có vài khóa vẫn phải giữ rất nhiều tham chiếu trong các list.
+- **Average time:** roughly `O(N)` for hashing/inserting elements, assuming key extraction and hash/equals have bounded average cost.
+- **Additional memory:** `O(K + N)` for the map, lists, and references to the grouped elements; even if upstream still holds the input list, these extra references still consume memory without deep-copying `Sale`.
+- **Risk:** when `N` is very large, even a handful of keys still hold vast numbers of references across lists.
 
-Nếu chỉ cần tổng tiền và số lượng, không cần lưu từng dòng theo nhóm.
+If you only need total revenue and counts, there is no need to retain every row per group.
 
-### 5.2. Nhóm chỉ giữ accumulator
+### 5.2. Grouping That Retains Only an Accumulator
 
 ```java
 Map<String, Long> counts = sales.stream()
@@ -137,14 +137,14 @@ Map<String, Long> counts = sales.stream()
     ));
 ```
 
-- **Thời gian trung bình:** khoảng `O(N)`.
-- **Bộ nhớ cho bảng nhóm:** `O(K)` vì mỗi khóa giữ một số đếm, cộng overhead map.
-- **Nếu `K ≈ N`:** vẫn là `O(N)` bộ nhớ; dữ liệu “gần như mỗi bản ghi một khóa” không hưởng lợi nhiều từ gộp.
-- **Nếu chạy parallel stream:** có thể tồn tại các accumulator/map cục bộ rồi merge, khiến **đỉnh bộ nhớ tạm** lớn hơn `O(K)` của kết quả cuối.
+- **Average time:** roughly `O(N)`.
+- **Memory for the group table:** `O(K)` because each key holds one counter, plus map overhead.
+- **If `K ≈ N`:** memory is still `O(N)`; data where "nearly every record has its own key" gains little from grouping.
+- **If run as a parallel stream:** thread/task-local accumulators and maps may exist before merging, causing **peak temporary memory** to exceed the final result's `O(K)`.
 
-Để tính nhiều chỉ số, một accumulator theo key có thể chứa `count`, `sum`, `min`, `max` hoặc các thông tin cần thiết khác. Miễn kích thước mỗi accumulator được giới hạn độc lập với số dòng của nhóm, bộ nhớ chính vẫn đi theo `K`.
+To compute multiple metrics, a per-key accumulator can hold `count`, `sum`, `min`, `max`, or other required fields. As long as each accumulator's size is bounded independently of the number of rows in the group, primary state memory tracks `K`.
 
-### 5.3. Phân hoạch Boolean
+### 5.3. Boolean Partitioning
 
 ```java
 Map<Boolean, Long> paidCounts = sales.stream()
@@ -154,35 +154,35 @@ Map<Boolean, Long> paidCounts = sales.stream()
     ));
 ```
 
-Đối với **hai** bucket Boolean, collector đếm cần `O(1)` state theo số nhóm; `N` bản ghi được duyệt. Nhưng `partitioningBy(predicate)` không có downstream counting sẽ giữ **hai danh sách** chứa tổng cộng `N` phần tử, vì thế cần `O(N)` reference trong kết quả.
+For **two** Boolean buckets, a counting collector needs `O(1)` state in terms of group count; `N` records are traversed. However, `partitioningBy(predicate)` without a downstream counting collector holds **two lists** containing `N` elements in total, thus requiring `O(N)` references in the result.
 
-**Bài học:** cùng một hàm chia nhóm có thể có hình dạng chi phí rất khác tùy **downstream collector**.
+**Lesson:** the same grouping function can have vastly different cost profiles depending on its **downstream collector**.
 
-### 5.4. Nhóm nhiều chiều
+### 5.4. Multi-Dimensional Grouping
 
-Nếu nhóm theo `(region, status, window)`, số khóa không còn chỉ là số region. Gọi `K_r` là số vùng, `K_s` là số trạng thái, `W` là số cửa sổ đang mở; số tổ hợp lý thuyết:
+If grouping by `(region, status, window)`, the key count is no longer just the number of regions. Let `K_r` be the number of regions, `K_s` the number of statuses, and `W` the number of open windows; the theoretical number of combinations is:
 
 \[
 K_{\mathrm{potential}} = K_r \times K_s \times W.
 \]
 
-Nhưng bộ nhớ phần lớn đi theo số tổ hợp **thực sự xuất hiện và chưa được dọn**, ký hiệu `Q`:
+However, memory primarily tracks the number of combinations that **actually occur and have not been evicted**, denoted `Q`:
 
 \[
 S_{\mathrm{aggregate}} = O(Q).
 \]
 
-Nếu cùng một khách hàng có hàng nghìn nhãn phân loại, một phép nhóm theo nhiều chiều có thể gây **bùng nổ cardinality** ngay cả khi `N` trong một phút không đổi. Cần theo dõi `K`, `Q` thực tế theo thời gian chứ không chỉ dự báo từ catalog.
+If a single customer has thousands of classification labels, multi-dimensional grouping can trigger a **cardinality explosion** even when `N` per minute stays constant. You must monitor actual `K` and `Q` over time rather than estimating solely from a catalog.
 
-## 6. Java 17: so sánh quét lại theo từng khóa với gom nhóm một lượt
+## 6. Java 17: Comparing Per-Key Scans Against Single-Pass Grouping
 
-Giả sử có một danh sách giao dịch đã parse/normalize theo khu vực. Mục tiêu là tính số giao dịch và tổng tiền ở từng vùng.
+Suppose you have a list of parsed/normalized transactions by region. The goal is to compute transaction count and total amount per region.
 
-**Cách chậm:** với mỗi vùng, quét toàn bộ danh sách giao dịch để tính số lượng và tổng; nếu có `K` vùng, ta duyệt khoảng `N × K` lần.
+**Slow approach:** for each region, scan the entire transaction list to compute count and sum; if there are `K` regions, you scan roughly `N × K` times.
 
-**Cách phù hợp hơn:** duyệt giao dịch **một lượt**; mỗi bản ghi cập nhật accumulator theo khóa `region`. Với hash map và khóa hợp lệ, thời gian kỳ vọng gần `O(N)`, bộ nhớ accumulator gần `O(K)`.
+**Better approach:** traverse transactions in **one pass**; each record updates an accumulator keyed by `region`. With a hash map and valid keys, expected time is near `O(N)` and accumulator memory is near `O(K)`.
 
-Ví dụ hoàn chỉnh dưới đây chạy với Java 17+. Lưu thành `RecordsAndKeysComplexityDemo.java`.
+The complete example below runs on Java 17+. Save it as `RecordsAndKeysComplexityDemo.java`.
 
 ```java
 import java.math.BigDecimal;
@@ -241,7 +241,7 @@ public class RecordsAndKeysComplexityDemo {
         }
     }
 
-    // O(N*K): mỗi khóa lại quét N giao dịch.
+    // O(N*K): each key scans N transactions again.
     static Map<String, Summary> naive(
         List<Sale> sales, List<String> uniqueRegions
     ) {
@@ -261,7 +261,7 @@ public class RecordsAndKeysComplexityDemo {
         return Map.copyOf(result);
     }
 
-    // Expected O(N) thời gian, O(K) state (không tính input).
+    // Expected O(N) time, O(K) state (excluding input).
     static Map<String, Summary> grouped(
         List<Sale> sales, boolean parallel
     ) {
@@ -283,7 +283,7 @@ public class RecordsAndKeysComplexityDemo {
         return Map.copyOf(result);
     }
 
-    // Sắp xếp K kết quả nhóm thay vì N dòng nguồn.
+    // Sort K group results instead of N source rows.
     static List<Map.Entry<String, Summary>> rankByTotal(
         Map<String, Summary> totals
     ) {
@@ -347,7 +347,7 @@ public class RecordsAndKeysComplexityDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 N=5
@@ -356,67 +356,67 @@ HCM total=125.00
 Ranked regions=[HCM, HN, DN]
 ```
 
-### Phân tích độ phức tạp của ví dụ
+### Complexity Analysis of the Example
 
-**Cách `naive`:**
+**`naive` approach:**
 
-- Duyệt `K` tên vùng, mỗi vùng quét `N` sale → khoảng `N × K` lần kiểm tra khóa, thời gian `O(NK)` với phép so sánh khóa được coi là chi phí giới hạn.
-- Chỉ giữ `K` summary ở kết quả nên bộ nhớ phụ `O(K)`, không tính list đầu vào và list tên vùng.
-- Nếu `K = 1`, cách này có thể chấp nhận. Nếu `K ≈ N`, thời gian tiến về `O(N²)`, rất tốn kém.
+- Iterates through `K` region names, scanning `N` sales per region → roughly `N × K` key checks, taking `O(NK)` time assuming bounded key comparison cost.
+- Retains only `K` summaries in the output, so auxiliary memory is `O(K)`, excluding the input list and region name list.
+- If `K = 1`, this may be acceptable. If `K ≈ N`, runtime approaches `O(N²)`, which is very expensive.
 
-**Cách `grouped`:**
+**`grouped` approach:**
 
-- Mỗi sale được phân loại vào một khóa hash; thời gian trung bình gần `O(N)` cho stage chính.
-- Mỗi khóa duy nhất giữ một `Acc`; bộ nhớ trạng thái `O(K)`.
-- `Map.copyOf` tạo bản snapshot khác với map còn sửa được, mất thêm thời gian/bộ nhớ theo `K` khi kết thúc.
-- `Collector.of(Acc::new, ...)` tạo accumulator **cục bộ theo việc thu thập**; không có biến static mutable được dùng chung giữa các lần chạy.
-- Trong chế độ parallel, có thể có nhiều bảng nhóm tạm và bước merge, nên đỉnh RAM và CPU có thể cao hơn dù thời gian thực tế trên nhiều lõi giảm.
+- Each sale is dispatched into a hash key; average time is near `O(N)` for the main stage.
+- Each unique key holds one `Acc`; state memory is `O(K)`.
+- `Map.copyOf` creates a snapshot distinct from the mutable map, incurring additional time/memory proportional to `K` at completion.
+- `Collector.of(Acc::new, ...)` creates accumulators **local to the collection execution**; no mutable static variables are shared across runs.
+- In parallel mode, multiple temporary group tables and a merge step may exist, so peak RAM and CPU may be higher even when wall-clock time across multiple cores decreases.
 
-**Cách `rankByTotal`:**
+**`rankByTotal` approach:**
 
-- Chỉ sắp `K` entry đầu ra, với chi phí comparison sort thông thường khoảng `O(K log K)`.
-- Kết quả là danh sách `K` entry, cần bộ nhớ `O(K)`.
-- `thenComparing(Map.Entry::getKey)` tạo tie-break xác định cho các vùng cùng tổng tiền; không phụ thuộc thứ tự duyệt của `Map.copyOf`.
+- Sorts only the `K` output entries, with standard comparison sort cost roughly `O(K log K)`.
+- Output is a list of `K` entries, requiring `O(K)` memory.
+- `thenComparing(Map.Entry::getKey)` provides a deterministic tie-breaker for regions with identical totals; it does not depend on the iteration order of `Map.copyOf`.
 
-**Giả định quan trọng:** dữ liệu đầu vào đã chuẩn hóa, không cần đọc DB, không có duplicate event, không có phép join nhân dòng, khóa và thao tác hash/equals có chi phí đủ nhỏ. Khi bỏ những giả định ấy, phương trình phải bổ sung chi phí và khả năng nhân kết quả tương ứng.
+**Important assumptions:** input data is already normalized, no DB reads are needed, there are no duplicate events, no row-multiplying joins occur, and key extraction plus hash/equals are sufficiently cheap. When relaxing these assumptions, the cost model must add the corresponding overhead and potential row multiplication.
 
-### Phân biệt hiệu quả thuật toán với benchmark
+### Distinguishing Algorithmic Efficiency from Benchmarking
 
-Ví dụ `N=5, K=3` chỉ xác minh **tính đúng**. Nó không đủ để chứng minh cách nào nhanh hơn bao nhiêu phần trăm. Với tập nhỏ, chi phí tạo collector, JVM warm-up, JIT và allocation có thể lớn hơn lợi ích của chiến lược tiệm cận.
+The `N=5, K=3` example only verifies **correctness**. It is not enough to prove how much faster one approach is in percentage terms. On small datasets, collector instantiation, JVM warm-up, JIT compilation, and allocation costs can outweigh asymptotic strategy benefits.
 
-Khi đo hiệu năng nghiêm túc, dùng tập dữ liệu gần thực tế, JVM đã warm-up và một công cụ benchmark phù hợp; đo throughput, phân bố độ trễ, allocation/GC và peak heap. Không dùng một lần `System.nanoTime()` trên mẫu vài bản ghi làm kết luận tối ưu.
+For serious performance measurement, use a realistic dataset, a warmed-up JVM, and a proper benchmarking tool; measure throughput, latency distribution, allocation/GC, and peak heap. Never draw optimization conclusions from a single `System.nanoTime()` measurement over a few records.
 
-## 7. HashMap, TreeMap và chi phí tạo khóa
+## 7. HashMap, TreeMap, and Key Creation Cost
 
-`HashMap` có thời gian tra cứu/chèn trung bình gần `O(1)` trong giả định hashing tốt. `TreeMap` duy trì khóa có thứ tự và thao tác tìm/chèn thường `O(log K)`.
+`HashMap` has near `O(1)` average lookup/insert time under good hashing assumptions. `TreeMap` maintains ordered keys and typically takes `O(log K)` for search/insert.
 
-| Cấu trúc | Tra cứu/chèn thường gặp | Thứ tự khóa | Tài nguyên/đánh đổi |
+| Structure | Typical Lookup/Insert | Key Ordering | Resource/Trade-offs |
 | --- | --- | --- | --- |
-| `HashMap` | Trung bình `O(1)` | Không bảo đảm thứ tự duyệt | Thường hiệu quả cho group theo key |
-| `LinkedHashMap` | Trung bình `O(1)` | Có thứ tự duyệt theo cấu hình (thường insertion order) | Thêm overhead để giữ liên kết thứ tự |
-| `TreeMap` | `O(log K)` | Sắp theo comparator của khóa | Có thể hữu ích nếu cần duyệt/range query theo khóa |
-| `ConcurrentHashMap` | Tra cứu/cập nhật đồng thời có hiệu năng phụ thuộc tranh chấp | Không đảm bảo thứ tự duyệt tổng thể | Không tự tạo isolation giữa các job |
-| `HashSet` | Trung bình `O(1)` cho `contains/add` | Không có thứ tự nghiệp vụ | Dedup ID trong phạm vi lưu giữ |
+| `HashMap` | Average `O(1)` | No iteration order guarantee | Usually efficient for grouping by key |
+| `LinkedHashMap` | Average `O(1)` | Configured iteration order (usually insertion order) | Extra overhead to maintain order links |
+| `TreeMap` | `O(log K)` | Sorted by key comparator | Useful when ordered traversal or range queries by key are needed |
+| `ConcurrentHashMap` | Concurrent lookup/update with contention-dependent performance | No overall iteration order guarantee | Does not automatically isolate separate jobs |
+| `HashSet` | Average `O(1)` for `contains/add` | No business ordering | ID deduplication within retention scope |
 
-**Chi phí của khóa cũng quan trọng.** Băm `String` có thể phải duyệt nội dung nếu chưa có mã hash được lưu lại; so sánh chuỗi dài có thể tốn nhiều công. Tạo key bằng cách nối chuỗi, tạo JSON hay dựng object phức tạp cho mỗi event có thể tạo nhiều allocation dù cấu trúc map vẫn có Big-O thuận lợi.
+**Key cost also matters.** Hashing a `String` may traverse its contents if the hash code is not cached; comparing long strings can be costly. Constructing keys by string concatenation, generating JSON, or building complex objects per event can cause heavy allocation even when the map structure has favorable Big-O.
 
-Ưu tiên khóa có kiểu rõ ràng và bất biến:
+Prefer keys with explicit, immutable types:
 
 ```java
 record GroupKey(String region, Instant windowStart) {}
 ```
 
-Không dùng một object key còn có thể sửa trường sau khi được thêm vào `HashMap`; hash/equals thay đổi có thể khiến không tìm lại được entry.
+Never use a key object whose fields can be mutated after insertion into a `HashMap`; changing hash/equals can make the entry unreachable.
 
-### Worst-case không giống average-case
+### Worst-Case Is Not Average-Case
 
-Không được hứa mọi thao tác hash đều **O(1) tệ nhất**. Hash collision, cấu trúc bucket, phân bố key, bộ nhớ và GC làm chi phí thực tế tăng; trong Java hiện đại, `HashMap` có cơ chế xử lý một số bucket va chạm bằng cấu trúc cây khi đủ điều kiện, nhưng phân tích cuối cùng vẫn phụ thuộc loại khóa và hợp đồng của phiên bản JDK.
+Never promise that every hash operation is **worst-case O(1)**. Hash collisions, bucket layout, key distribution, memory footprint, and GC increase actual cost; in modern Java, `HashMap` handles heavily colliding buckets using tree structures when conditions are met, yet final performance still depends on key types and JDK version contracts.
 
-Do đó hãy viết “**O(N) trung bình/expected** cho grouping bằng hash” thay vì khẳng định “O(N) trong mọi trường hợp”.
+Therefore, write "**average/expected O(N)** for hash-based grouping" rather than claiming "O(N) in all cases."
 
-## 8. Sắp xếp toàn bộ dữ liệu hay chỉ sắp kết quả nhóm?
+## 8. Sort the Entire Dataset or Only the Group Results?
 
-### Sắp N bản ghi
+### Sorting N Records
 
 ```java
 List<Sale> ordered = sales.stream()
@@ -424,40 +424,40 @@ List<Sale> ordered = sales.stream()
     .toList();
 ```
 
-Một comparison sort thông dụng mất khoảng `O(N log N)` thời gian; `Stream.sorted()` là stateful operation và khi cần tạo kết quả sort đầy đủ thường phải giữ dữ liệu để sắp. Nếu `N` rất lớn, đây có thể là bước chi phối cả CPU lẫn RAM.
+A standard comparison sort takes roughly `O(N log N)` time; `Stream.sorted()` is a stateful operation and, when producing a full sorted result, typically buffers the data to sort it. If `N` is very large, this step can dominate both CPU and RAM.
 
-### Gom nhóm rồi sắp K kết quả
+### Grouping First, Then Sorting K Results
 
-Nếu mục tiêu là “khu vực nào có doanh thu cao nhất”, không nhất thiết sort mọi giao dịch. Có thể:
+If the goal is "which region has the highest revenue," sorting every transaction is unnecessary. You can do:
 
 ```text
-N sale -> groupingBy(region, sum) -> K group result
-       -> sort K group result -> ranked report
+N sales -> groupingBy(region, sum) -> K group results
+        -> sort K group results -> ranked report
 ```
 
-Chi phí dự kiến:
+Expected cost:
 
 \[
 T = O(N + K\log K), \qquad
 S_{\mathrm{aggregate+rank}} = O(K)
 \]
 
-không tính input nếu đã nạp vào RAM. Khi `K ≪ N`, giảm đáng kể chi phí sort.
+excluding the input if already loaded into RAM. When `K ≪ N`, sorting cost drops dramatically.
 
-**Không được đảo tùy ý phép group/sort.** Nếu yêu cầu “10 giao dịch mới nhất”, cần so sánh theo từng **giao dịch**, không thể group theo region rồi sort tổng tiền để tạo danh sách ấy.
+**Do not reorder group/sort arbitrarily.** If the requirement is "the 10 most recent transactions," you must compare individual **transactions**—you cannot group by region and sort total revenue to produce that list.
 
-### Top-T bằng heap
+### Top-T via Heap
 
-Nếu chỉ cần `T` kết quả đứng đầu trong `K` nhóm:
+If you only need the top `T` results out of `K` groups:
 
-- Sort toàn bộ `K` nhóm: khoảng `O(K log K)` thời gian, `O(K)` bộ nhớ kết quả.
-- Giữ heap kích thước `T`: khoảng `O(K log T)` thời gian, `O(T)` bộ nhớ ứng viên; cuối cùng có thể sort `T` kết quả để hiển thị.
+- Sorting all `K` groups: roughly `O(K log K)` time, `O(K)` output memory.
+- Maintaining a heap of size `T`: roughly `O(K log T)` time, `O(T)` candidate memory; at the end, the `T` results can be sorted for display.
 
-`PriorityQueue` không bảo đảm FIFO cho phần tử có điểm bằng nhau. Phải dùng comparator có **tie-break xác định**, chẳng hạn tổng doanh thu giảm dần rồi mã vùng tăng dần. Với streaming, heap top-T có thể chỉ giữ T ứng viên, nhưng nếu ứng viên đã được công bố có thể bị sửa/thu hồi, cần giữ thêm state để xử lý correction. Không thể cắt bỏ mọi dữ liệu mà vẫn hỗ trợ mọi dạng truy vấn lịch sử.
+`PriorityQueue` does not guarantee FIFO order for tied elements. You must use a comparator with a **deterministic tie-breaker**, such as descending revenue followed by ascending region code. In streaming, a top-T heap can retain only T candidates, but if previously emitted candidates can be revised or retracted, additional state is needed to handle corrections. You cannot discard all data while still supporting arbitrary historical queries.
 
-## 9. Khử trùng lặp theo số ID duy nhất
+## 9. Deduplication by Unique ID Count
 
-Với tập `N` event và `D` ID duy nhất:
+Given `N` events and `D` unique IDs:
 
 ```java
 Set<String> seen = new HashSet<>();
@@ -470,31 +470,31 @@ for (Event event : events) {
 }
 ```
 
-- **Thời gian trung bình:** `O(N)` phép hash/insert.
-- **Bộ nhớ trạng thái:** `O(D)` cho `seen`, cộng `O(D)` cho danh sách `unique` nếu lưu kết quả.
-- **Nếu chỉ đếm unique:** có thể không cần danh sách, nhưng vẫn cần lưu những ID đã thấy để đếm chính xác, trừ khi dùng một phương pháp khác với giới hạn cụ thể.
+- **Average time:** `O(N)` hash/insert operations.
+- **State memory:** `O(D)` for `seen`, plus `O(D)` for the `unique` list if retaining results.
+- **If only counting unique items:** you can omit the list, but you still must store the seen IDs to count accurately unless using an alternative method with specific bounds.
 
-Tuy nhiên, **dedup không đồng nghĩa conflict resolution**. Nếu cùng `eventId` có hai payload khác nhau, code trên chọn bản đầu gặp và bỏ bản sau. Kết quả phụ thuộc thứ tự đầu vào nếu không có chính sách phiên bản. Phải phân biệt bản lặp nguyên vẹn, sửa đổi hợp lệ và xung đột cần quarantine.
+However, **deduplication is not conflict resolution**. If the same `eventId` arrives with two different payloads, the code above keeps the first seen and drops subsequent ones. The outcome depends on input order unless a versioning policy exists. You must distinguish exact replays, valid revisions, and conflicts requiring quarantine.
 
-### Streaming và TTL
+### Streaming and TTL
 
-Trên luồng không giới hạn, giữ mọi ID mãi sẽ khiến `D` tăng theo thời gian. Nếu chỉ lưu ID trong TTL hoặc một cửa sổ, bộ nhớ phụ thuộc **số ID còn hoạt động**, không phải tổng ID từng xuất hiện từ trước.
+On an unbounded stream, retaining all IDs forever causes `D` to grow indefinitely over time. If IDs are only kept for a TTL or window, memory depends on **the number of active IDs**, not total IDs ever seen.
 
-Điều này tạo đánh đổi:
+This introduces a trade-off:
 
-- TTL ngắn: RAM thấp hơn, nhưng duplicate đến muộn sau TTL có thể đi qua.
-- TTL dài: giữ được nhiều lịch sử, nhưng RAM/state store/checkpoint lớn.
-- Muốn dedup chính xác toàn lịch sử: thường cần kho lưu bền, unique constraint hoặc quy trình phân xử có phạm vi cụ thể; không thể giả định một `HashSet` in-memory là đủ.
+- Short TTL: lower RAM, but late duplicates arriving after the TTL may slip through.
+- Long TTL: preserves more history, but increases RAM/state store/checkpoint size.
+- Exact full-history deduplication: typically requires durable storage, unique constraints, or a scoped arbitration process; you cannot assume an in-memory `HashSet` suffices.
 
-Có thể dùng approximate distinct counting khi chỉ cần **ước lượng số phần tử duy nhất**; nhưng ước lượng không phù hợp để quyết định chính xác một payment ID đã được xử lý hay chưa.
+Approximate distinct counting can be used when only an **estimate of unique elements** is needed; however, estimation is unsuitable for deciding accurately whether a payment ID has already been processed.
 
-## 10. Join: N, M và số dòng kết quả E
+## 10. Joins: N, M, and Output Row Count E
 
-Giả sử có `N` giao dịch và `M` dòng trong bảng tham chiếu sản phẩm.
+Suppose there are `N` transactions and `M` rows in a product reference table.
 
-### 10.1. Nested-loop join
+### 10.1. Nested-Loop Join
 
-Cách đơn giản:
+The naive approach:
 
 ```text
 for each sale in N:
@@ -503,328 +503,327 @@ for each sale in N:
             emit joined row
 ```
 
-Có khoảng `N × M` lần so sánh khóa, thời gian `O(NM)` chưa tính công phát ra kết quả `E`. Nếu cả hai nguồn lớn, độ phức tạp này rất tốn kém.
+This performs roughly `N × M` key comparisons, taking `O(NM)` time before counting the work of emitting `E` output rows. When both sources are large, this complexity is prohibitively expensive.
 
-### 10.2. Hash join
+### 10.2. Hash Join
 
-Chuẩn bị index của phía reference:
+Prepare an index on the reference side:
 
 ```text
 Build index: M product rows -> Map<sku, product>
 Probe:       N sale rows -> lookup sku
-Emit:        E joined rows theo cardinality
+Emit:        E joined rows according to cardinality
 ```
 
-Nếu mỗi SKU có đúng **một** dòng reference hợp lệ và hash có đặc tính tốt:
+If each SKU has exactly **one** valid reference row and hashing behaves well:
 
 \[
 T_{\mathrm{hashJoin}} = O(M+N+E)
 \]
 
-trong mô hình chi phí trung bình, với bộ nhớ build index khoảng `O(M)`. Với join many-to-one, `E ≤ N` cho inner join, còn left join kiểu mỗi sale tạo một outcome thì `E = N`.
+under the average-cost model, with index-building memory around `O(M)`. For a many-to-one join, `E ≤ N` for an inner join, and for a left join producing one outcome per sale, `E = N`.
 
-**Không được nạp trùng SKU vào `Map.put` rồi mặc nhiên coi đây là join hợp lệ.** Bảng tham chiếu có khóa trùng nhưng payload khác cần chính sách phân xử, nếu không map sẽ âm thầm lấy bản cuối; một SQL join có thể phát nhiều dòng và nhân số tiền.
+**Never load duplicate SKUs via `Map.put` and silently treat it as a valid join.** A reference table with duplicate keys and differing payloads requires a conflict-resolution policy; otherwise, the map silently keeps the last row, while a SQL join could emit multiple rows and multiply monetary totals.
 
-### 10.3. One-to-many và many-to-many
+### 10.3. One-to-Many and Many-to-Many
 
-Gọi `m_i` là số dòng bên phải khớp với giao dịch thứ `i`, với inner join:
+Let `m_i` be the number of right-hand rows matching transaction `i`; for an inner join:
 
 \[
 E = \sum_{i=1}^{N} m_i.
 \]
 
-Nếu một khóa xuất hiện trong tất cả `N` giao dịch và tất cả `M` dòng tham chiếu, `E` có thể tiến tới `N × M`. Khi đó dù tìm khóa bằng hash nhanh, **chi phí tạo và lưu đầu ra vẫn rất lớn**.
+If one key appears in all `N` transactions and all `M` reference rows, `E` can approach `N × M`. In that case, even though hash lookup is fast, **the cost of generating and storing the output remains enormous**.
 
-Bộ nhớ kết quả materialized thường có thành phần `O(E)`, còn nếu phát ra streaming trực tiếp, bộ nhớ sinh kết quả có thể nhỏ hơn nhưng I/O và công xử lý downstream vẫn phụ thuộc `E`.
+Materialized output memory generally includes an `O(E)` component; even if emitted in streaming fashion with smaller immediate buffers, I/O and downstream processing cost still scale with `E`.
 
-### 10.4. Sort-merge join và temporal join
+### 10.4. Sort-Merge Join and Temporal Join
 
-Với hai nguồn chưa sắp, sort-merge join có thể cần khoảng:
+With two unsorted inputs, a sort-merge join can take roughly:
 
 \[
 O(N\log N+M\log M+E)
 \]
 
-cho việc sắp và xuất kết quả. Nếu hai nguồn đã có thứ tự phù hợp, phần ghép có thể gần `O(N+M+E)`, tùy cardinality và xử lý bản ghi trùng khóa.
+for sorting and emitting results. If both inputs are already appropriately ordered, the merge phase can be near `O(N+M+E)`, depending on cardinality and duplicate-key handling.
 
-Với bảng tham chiếu versioned, mỗi key có `v_k` khoảng hiệu lực, cấu trúc `NavigableMap<Instant, Version>` có thể tra mốc bắt đầu bằng `floorEntry` trong khoảng `O(log v_k)`, **nếu đã chuẩn bị index đúng và kiểm tra validTo/overlap**. Đừng tra “phiên bản hiện tại” khi yêu cầu là giá trị có hiệu lực tại **event time**.
+For a versioned reference table where each key has `v_k` validity intervals, a `NavigableMap<Instant, Version>` can look up the effective start timestamp via `floorEntry` in roughly `O(log v_k)`, **provided the index is properly prepared and `validTo`/overlap checks are performed**. Never look up the "current version" when the requirement asks for the value effective at **event time**.
 
-## 11. Cửa sổ thời gian và số trạng thái đang hoạt động
+## 11. Time Windows and Active State Count
 
-Trong streaming, tổng bản ghi từ khi hệ thống bắt đầu có thể tăng vô hạn. Vì vậy Big-O theo toàn bộ `N_{\mathrm{ever}}` không giúp dự toán RAM nếu state được dọn đúng.
+In streaming, the total record count since system startup can grow without bound. Therefore, Big-O in terms of total `N_{\mathrm{ever}}` does not help estimate RAM when state is properly expired.
 
-Cần xem:
+Instead, examine:
 
-- `K_{\mathrm{active}}`: số khóa có sự kiện hoặc state còn sống;
-- `W_{\mathrm{active}}`: số cửa sổ đang mở hoặc còn giữ vì late data;
-- `Q_{\mathrm{active}}`: số cặp `(key, window)` thực sự có accumulator;
-- `D_{\mathrm{active}}`: số event ID được giữ để dedup;
-- `R_{\mathrm{active}}`: số kết quả/correction đang chờ sink xác nhận.
+- `K_{\mathrm{active}}`: number of keys with live events or state;
+- `W_{\mathrm{active}}`: number of open windows or windows retained for late data;
+- `Q_{\mathrm{active}}`: number of `(key, window)` pairs actually holding an accumulator;
+- `D_{\mathrm{active}}`: number of event IDs retained for deduplication;
+- `R_{\mathrm{active}}`: number of results/corrections awaiting sink confirmation.
 
-Nếu mỗi cặp chỉ giữ một accumulator kích thước bị chặn, bộ nhớ chính có dạng:
+If each pair only holds a bounded-size accumulator, primary memory takes the form:
 
 \[
 S_{\mathrm{state}} =
 O(Q_{\mathrm{active}} + D_{\mathrm{active}} + R_{\mathrm{active}}),
 \]
 
-chưa tính byte payload, index/reference, log/checkpoint và overhead của engine. `Q_{\mathrm{active}}` bị chặn trên bởi `K_{\mathrm{active}} × W_{\mathrm{active}}`, nhưng có thể nhỏ hơn nhiều nếu không phải khóa nào cũng hoạt động ở mọi cửa sổ.
+excluding payload bytes, indexes/references, logs/checkpoints, and engine overhead. `Q_{\mathrm{active}}` is upper-bounded by `K_{\mathrm{active}} × W_{\mathrm{active}}`, though it can be much smaller if not every key is active in every window.
 
-### Tumbling window
+### Tumbling Window
 
-Với cửa sổ 5 phút, mỗi sự kiện thuộc đúng một cửa sổ nếu event time hợp lệ và dùng khoảng `[start,end)`. Đưa `N` sự kiện vào keyed window rồi cộng có thời gian trung bình gần `O(N)`; bộ nhớ state theo số `Q` cặp (khóa, cửa sổ) còn giữ.
+With a 5-minute window, each event belongs to exactly one window if event time is valid and half-open intervals `[start,end)` are used. Feeding `N` events into a keyed window and summing takes near `O(N)` average time; state memory scales with the number `Q` of retained `(key, window)` pairs.
 
-Nếu mỗi cửa sổ cần toàn bộ danh sách bản ghi để sort, bộ nhớ còn phụ thuộc số event giữ trong cửa sổ, không chỉ `Q`.
+If each window requires the full list of records for sorting, memory also depends on the number of events buffered in the window, not just `Q`.
 
-### Sliding window và hệ số F
+### Sliding Window and Fan-Out Factor F
 
-Cửa sổ dài 10 phút, trượt mỗi phút làm một event có thể thuộc tối đa khoảng **10 cửa sổ** trong các thời điểm thông thường. Khi đó fan-out `F ≈ 10`:
+A 10-minute window sliding every minute causes an event to belong to up to roughly **10 windows** under normal conditions. Here the fan-out is `F ≈ 10`:
 
 \[
 T_{\mathrm{updates}} = O(NF)
 \]
 
-và số cặp trạng thái có thể tăng tương ứng. Một framework có thể tối ưu bằng cách chia sẻ subwindow hoặc tích lũy theo pane, nhưng đó là **tối ưu cụ thể**, không phải đảm bảo của mọi thuật toán sliding window.
+and the number of state pairs can scale accordingly. A framework may optimize this by sharing subwindows or accumulating per pane, but that is an **implementation-specific optimization**, not a guarantee of every sliding-window algorithm.
 
-### Session window
+### Session Window
 
-Với session window, số phiên tạo ra phụ thuộc khoảng cách giữa các event theo từng key và quy tắc session gap. Sự kiện đến trễ có thể **nối hai session đã tách**, khiến cần merge/retract kết quả. Phân tích chi phí phải bao gồm số state session và chi phí hợp nhất, không chỉ số event đến.
+With session windows, the number of sessions created depends on inter-event gaps per key and the session gap rule. Late events can **merge two previously separated sessions**, requiring state merging and result retractions. Cost analysis must account for session state count and merge overhead, not just incoming event count.
 
-### TTL, allowed lateness và watermark
+### TTL, Allowed Lateness, and Watermarks
 
-Giữ state càng lâu để chấp nhận late event thì `W_{\mathrm{active}}` và `Q_{\mathrm{active}}` có thể càng lớn. Watermark giúp điều phối việc công bố/đóng cửa sổ theo event time nhưng không chứng minh sẽ không còn sự kiện trễ.
+The longer state is retained to accept late events, the larger `W_{\mathrm{active}}` and `Q_{\mathrm{active}}` can become. Watermarks coordinate window emission/closing by event time, but they do not prove that no late events remain.
 
-Một TTL quá ngắn có thể xóa cửa sổ trước khi chính sách lateness kết thúc; một TTL quá dài tăng RAM và kích thước checkpoint. Cần dự toán **đỉnh state khi backlog/backpressure**, không chỉ trung bình lúc hệ thống khỏe.
+A TTL that is too short can purge a window before the lateness policy expires; a TTL that is too long inflates RAM and checkpoint size. You must estimate **peak state under backlog/backpressure**, not just the average during healthy operation.
 
-## 12. Phân tán: P worker không bảo đảm nhanh gấp P lần
+## 12. Distributed Processing: P Workers Do Not Guarantee P× Speedup
 
-Giả sử chia `N` sự kiện cho `P` partition. Nếu chia tương đối đều và mỗi worker thực hiện cùng lượng công `O(N/P)`, có thể tăng throughput. Nhưng thực tế còn:
+Suppose `N` events are split across `P` partitions. If split evenly and each worker performs `O(N/P)` work, throughput can increase. In practice, however, there are also:
 
-- Chi phí shuffle dữ liệu qua mạng để gom cùng key;
-- Chi phí serialize/deserialize, checkpoint và lưu state;
-- Kích thước dữ liệu cần broadcast;
-- Quá trình gộp partial aggregate;
-- **Key skew** khiến một partition xử lý nhiều dữ liệu hơn các partition khác.
+- Network shuffle costs to co-locate matching keys;
+- Serialization/deserialization, checkpointing, and state storage costs;
+- Size of data that must be broadcast;
+- Merging of partial aggregates;
+- **Key skew** causing one partition to process far more data than others.
 
-Gọi `N_i` là số event worker thứ `i` xử lý. Nếu các worker tương đương và chạy song song, thời gian phần công việc chia được thường bị chi phối bởi:
+Let `N_i` be the number of events processed by worker `i`. If workers are comparable and run in parallel, the time of the parallelizable portion is typically dominated by:
 
 \[
 T_{\mathrm{critical}} \gtrsim
 \max_{1\le i\le P} T_i,
 \]
 
-với `T_i` thường tăng theo `N_i` và state của partition ấy, cộng overhead giao tiếp/điều phối. Khi một key nóng nhận 70% số sự kiện, phần lớn tải có thể dồn vào một partition, tạo bottleneck dù nhiều worker khác rảnh.
+where `T_i` generally grows with `N_i` and that partition's state, plus communication/coordination overhead. When a hot key receives 70% of events, most of the load can funnel into a single partition, creating a bottleneck even while many other workers sit idle.
 
-### Phân vùng theo khóa và số khóa phân bố
+### Key Partitioning and Key Distribution
 
-Hai input cùng `N=10^7` và `K=10^4` có thể rất khác nhau:
+Two inputs with the same `N=10^7` and `K=10^4` can behave very differently:
 
-- **Phân bố tương đối đều:** mỗi key nhận khoảng 1.000 sự kiện.
-- **Phân bố lệch:** một key nhận 7 triệu sự kiện, 9.999 key chia phần còn lại.
+- **Uniform distribution:** each key receives roughly 1,000 events.
+- **Skewed distribution:** one key receives 7 million events, while 9,999 keys split the remainder.
 
-Cùng N, cùng K, cùng Big-O trung bình, nhưng throughput và p99 latency có thể khác nhau nhiều. Cần đo **nhóm lớn nhất**, top hot keys, tần suất theo partition, đỉnh state và thời gian checkpoint.
+Same N, same K, same average Big-O, yet throughput and p99 latency can differ drastically. You must measure **largest group size**, top hot keys, per-partition event rates, peak state, and checkpoint duration.
 
-### Pre-aggregation cục bộ
+### Local Pre-Aggregation
 
-Nếu phép gộp có tính kết hợp, có thể:
+If the aggregation operation is associative, you can do:
 
 ```text
 Worker A: events -> partial Summary(key)
 Worker B: events -> partial Summary(key)
 Worker C: events -> partial Summary(key)
                    ↓
-        Merge Summary theo key
+        Merge Summary by key
                    ↓
-                 Sink
+                  Sink
 ```
 
-Thay vì gửi mỗi event qua mạng, worker có thể gửi một summary cho từng key cục bộ. Khi mỗi partition có `K_i` khóa, lượng bản ghi trao đổi tiềm năng giảm từ khoảng `N` xuống `ΣK_i`; lợi ích phụ thuộc độ phân bố khóa và overhead. Không phải lúc nào cũng giảm nếu mỗi event là một key riêng.
+Instead of sending every event over the network, each worker can emit one summary per local key. When each partition has `K_i` keys, the potential volume of records exchanged drops from roughly `N` down to `ΣK_i`; actual savings depend on key distribution and overhead. It does not always shrink if every event has a distinct key.
 
-**Điều kiện đúng:** summary phải giữ đủ thông tin để merge. Ví dụ trung bình phải giữ `(sum,count)`, không chỉ số trung bình; correction/retraction phải có quy tắc cập nhật. Với phép chọn “bản ghi mới nhất”, phải có comparator/sequence xác định thay vì chọn bản hoàn thành task sau cùng.
+**Correctness condition:** summaries must retain enough information to merge. For example, an average must retain `(sum,count)`, not just the partial average; corrections/retractions must have defined update rules. For selecting the "latest record," there must be a deterministic comparator/sequence rather than picking whichever task finishes last.
 
-### Broadcast bảng tham chiếu
+### Broadcasting a Reference Table
 
-Một bảng nhỏ `M` dòng có thể được broadcast cho `P` worker, cho lookup local nhanh nhưng tổng số bản copy trong toàn hệ thống có thể gần `P×M` (cộng overhead). Nếu reference lớn, phân vùng reference hoặc dùng remote lookup có thể hợp lý hơn; đổi lại tăng shuffle, network latency hoặc áp lực tới kho tham chiếu.
+A small table of `M` rows can be broadcast to `P` workers for fast local lookups, but total copies across the system can approach `P×M` (plus overhead). If the reference table is large, partitioning the reference or using remote lookups may make more sense, trading off increased shuffle, network latency, or load on the reference store.
 
-Khi reference được cập nhật, phải đồng bộ version giữa worker; một bản ghi chạy bằng v1 và bản ghi tương tự bằng v2 có thể đổi category/amount, ngay cả khi thuật toán join là `O(1)`.
+When the reference table updates, versions must be synchronized across workers; one record processed with v1 and an identical record processed with v2 can end up with different categories/amounts, even when the join lookup itself is `O(1)`.
 
-## 13. Backpressure: số bản ghi trên giây chưa đủ
+## 13. Backpressure: Records per Second Is Not Enough
 
-Pipeline có tốc độ nhận `λ` (event/giây) và tốc độ xử lý khả dụng `μ` (event/giây). Nếu `λ > μ` trong một khoảng thời gian, backlog có xu hướng tăng theo độ lệch giữa hai tốc độ. Khi backlog tăng:
+A pipeline has an arrival rate `λ` (events/second) and an available processing rate `μ` (events/second). If `λ > μ` over a sustained interval, backlog tends to grow proportionally to the gap between the two rates. As backlog grows:
 
-1. Độ trễ processing time tăng so với event time.
-2. Số event nằm trong queue/buffer tăng; RAM hoặc dung lượng hàng đợi tăng.
-3. Nhiều cửa sổ/state có thể bị giữ lâu hơn vì watermark chậm.
-4. Tra cứu reference theo “current processing time” dễ lệch với bản có hiệu lực theo event time.
-5. Checkpoint hoặc snapshot state có thể mất thêm thời gian.
+1. Processing-time lag increases relative to event time.
+2. Events sitting in queues/buffers increase; RAM or queue storage grows.
+3. More windows/state remain open longer because watermarks advance slowly.
+4. Reference lookups using "current processing time" easily diverge from versions effective at event time.
+5. Checkpoints or state snapshots take longer.
 
-Không dùng một công thức Big-O đơn lẻ để dự đoán backpressure. Cần đo **tốc độ vào/ra**, queue depth, CPU, heap, GC, I/O, event-time lag, checkpoint duration và số cửa sổ đang hoạt động.
+Do not use a single Big-O formula to predict backpressure. Measure **ingress/egress rates**, queue depth, CPU, heap, GC, I/O, event-time lag, checkpoint duration, and active window count.
 
-Nếu tốc độ vào trung bình thấp hơn tốc độ ra nhưng input đến theo burst, vẫn có thể có đỉnh backlog và p99 latency đáng kể. Trong một hệ thống có nhiều stage, thông lượng toàn pipeline bị chi phối bởi **stage chậm nhất hoặc điểm nghẽn tài nguyên**, không phải tổng thông lượng lý thuyết của các stage.
+Even if average arrival rate is below processing rate, bursty input can still cause significant backlog spikes and p99 latency. In a multi-stage system, overall pipeline throughput is governed by **the slowest stage or resource bottleneck**, not the sum of theoretical stage capacities.
 
-### Các cách giảm tải mà vẫn đúng ngữ nghĩa
+### Ways to Reduce Load While Preserving Semantics
 
-| Biện pháp | Lợi ích | Điều kiện cần kiểm tra |
+| Measure | Benefit | Condition to Verify |
 | --- | --- | --- |
-| Filter sớm | Giảm N cho downstream | Predicate không phụ thuộc trường được tính sau và không mất audit |
-| Aggregate cục bộ | Giảm số dòng shuffle | Hàm merge đúng, không làm mất chi tiết cần correction |
-| Index reference | Giảm lookup quét M dòng | Khóa duy nhất, snapshot/version phù hợp |
-| Chọn top-T bằng heap | Tránh sort toàn bộ K nhóm | Chính sách tie và dữ liệu sửa đổi/đến trễ |
-| Giới hạn TTL | Hạn chế state lâu dài | Không vi phạm dedup/late-event contract |
-| Tăng partition | Tăng song song khi có tải phân phối được | Kiểm tra key skew, network và merge overhead |
-| Spill ra disk | Tránh OOM khi state/list quá lớn | I/O và độ trễ tăng, tính nhất quán vẫn phải đúng |
-| Batch lookup/cache | Giảm network round-trip | Cache gắn version, không dùng dữ liệu tham chiếu cũ sai |
+| Early filtering | Reduces N for downstream | Predicate does not depend on later-computed fields and does not drop audit records |
+| Local aggregation | Reduces shuffled rows | Merge function is sound and does not discard details needed for corrections |
+| Index reference data | Avoids scanning M rows per lookup | Unique keys, consistent snapshot/version |
+| Top-T via heap | Avoids sorting all K groups | Tie-breaking policy and modified/late records |
+| Bounded TTL | Limits long-lived state | Does not violate dedup/late-event contract |
+| Increase partitions | Increases parallelism for distributable load | Check key skew, network, and merge overhead |
+| Spill to disk | Prevents OOM when state/lists grow large | Increased I/O and latency; consistency must remain intact |
+| Batch lookup/caching | Reduces network round-trips | Version-aware cache; never serve wrong stale reference data |
 
-## 14. Bộ nhớ thật: đừng ước lượng chỉ bằng sizeof(value)
+## 14. Real Memory: Never Estimate Solely from sizeof(value)
 
-Giả sử giữ `K` entry trong `HashMap<String, Summary>`. Mỗi entry thường tiêu tốn nhiều hơn số byte của key và count:
+Suppose you store `K` entries in `HashMap<String, Summary>`. Each entry usually consumes far more bytes than the key text and count alone:
 
-- Object của map/node/bucket và tham chiếu;
-- Object `String` và dữ liệu ký tự hoặc các object tạo key;
-- `Summary` hoặc accumulator;
-- `BigDecimal` và phần biểu diễn số nội bộ;
-- Padding/alignment, header object và đặc điểm JVM;
-- Bộ đệm của collector, stream, hash table resizing, snapshot/copy;
-- Các object còn được tham chiếu từ input, queue, log và checkpoint.
+- Map/node/bucket objects and references;
+- `String` objects and character arrays, or intermediate key objects;
+- `Summary` or accumulator objects;
+- `BigDecimal` objects and internal numeric representations;
+- Object headers, padding/alignment, and JVM characteristics;
+- Collector buffers, streams, hash table resizing, and snapshots/copies;
+- Objects still referenced from inputs, queues, logs, and checkpoints.
 
-Vì vậy **`O(K)` không có nghĩa “mỗi khóa chỉ 8 byte”**. Nếu `K` tăng từ 1.000 lên 10 triệu, overhead entry và allocation có thể trở thành yếu tố lớn hơn phép cộng tiền.
+Thus, **`O(K)` does not mean "only 8 bytes per key."** If `K` grows from 1,000 to 10 million, entry overhead and allocation can outweigh the cost of monetary additions.
 
-### Minh họa tương phản N và K
+### Contrasting N and K
 
-| Kịch bản | N trong batch | K khóa duy nhất | State count/sum theo key | Rủi ro nổi bật |
+| Scenario | N in Batch | K Unique Keys | Per-Key Count/Sum State | Dominant Risk |
 | --- | ---: | ---: | --- | --- |
-| Doanh thu theo 20 vùng | 10.000.000 | 20 | `O(20)` accumulator | CPU đọc/parse và I/O chi phối |
-| Doanh thu theo 1 triệu khách | 10.000.000 | 1.000.000 | `O(10^6)` accumulator | RAM, GC, checkpoint, hotspot |
-| Group theo event ID | 10.000.000 | Gần 10.000.000 | Gần `O(N)` state | Group-by ít giảm kích thước dữ liệu |
-| Group và giữ list của 20 vùng | 10.000.000 | 20 | `O(N+K)` reference | List giữ toàn bộ N bản ghi |
-| 20 vùng trong 12 cửa sổ còn mở | Theo tốc độ stream | Tối đa 20 khóa vùng | Tối đa 240 cặp nếu mọi vùng hoạt động | State retention và lateness |
-| 1 triệu khách trong 12 cửa sổ | Theo tốc độ stream | 1.000.000 | Lý thuyết tối đa 12 triệu cặp | Cardinality cao, state store có thể rất lớn |
+| Revenue across 20 regions | 10,000,000 | 20 | `O(20)` accumulators | Read/parse CPU and I/O dominate |
+| Revenue across 1M customers | 10,000,000 | 1,000,000 | `O(10^6)` accumulators | RAM, GC, checkpointing, hotspots |
+| Group by event ID | 10,000,000 | Near 10,000,000 | Near `O(N)` state | Group-by barely reduces data size |
+| Group & keep lists for 20 regions | 10,000,000 | 20 | `O(N+K)` references | Lists retain all N records |
+| 20 regions in 12 open windows | Stream rate | Up to 20 region keys | Up to 240 pairs if all regions active | State retention and lateness |
+| 1M customers in 12 windows | Stream rate | 1,000,000 | Theoretical max 12 million pairs | High cardinality; state store can become huge |
 
-Các con số minh họa để làm rõ **hình dạng độ phức tạp**, không phải benchmark RAM cụ thể. Muốn cấp phát máy, cần đo byte thực tế/key, số key tại đỉnh, tần suất cập nhật, snapshot/checkpoint và hệ số an toàn.
+These illustrative numbers highlight the **shape of complexity**, not specific RAM benchmarks. For capacity provisioning, measure actual bytes/key, peak key count, update frequency, snapshots/checkpoints, and safety margins.
 
-### Từ Big-O sang dự toán tài nguyên
+### From Big-O to Resource Budgeting
 
-Một cách thực dụng là đo trên mẫu đại diện:
+A pragmatic approach is measuring on a representative sample:
 
-1. Xác định số bản ghi `N_sample` và số khóa `K_sample`; đo nhóm lớn nhất.
-2. Đo heap còn sống sau GC, peak heap, allocation rate và thời gian xử lý.
-3. So sánh hai mẫu có **cùng N nhưng K khác nhau**, và hai mẫu có **cùng K nhưng N khác nhau**.
-4. Dự toán tăng trưởng bằng mô hình có thành phần `aN + bK + cQ + dE`, với các hệ số **được đo** và có giới hạn tin cậy.
-5. Dành ngân sách cho burst, checkpoint, fan-out, buffer, JVM overhead và phiên bản chạy song song.
-6. Lặp lại sau thay đổi collector, DTO, rule, reference hay số partition.
+1. Determine record count `N_sample` and key count `K_sample`; measure the largest group.
+2. Measure live heap after GC, peak heap, allocation rate, and processing time.
+3. Compare two samples with **the same N but different K**, and two samples with **the same K but different N**.
+4. Project growth using a model with components `aN + bK + cQ + dE`, using **measured** coefficients and confidence bounds.
+5. Reserve budget for bursts, checkpoints, fan-out, buffers, JVM overhead, and concurrent versions.
+6. Re-measure after changing collectors, DTOs, rules, reference tables, or partition counts.
 
-Không lấy một mẫu dữ liệu phân bố đều để ngoại suy vô điều kiện cho hệ thống bị skew mạnh hoặc nhiều late event.
+Never extrapolate unconditionally from a uniformly distributed sample to a production system with heavy skew or many late events.
 
-## 15. Lựa chọn cấu trúc theo mục tiêu
+## 15. Choosing Structures by Goal
 
-Bảng tổng hợp sau là ước lượng điển hình **trong RAM**, với khóa băm có tính chất tốt và input hợp lệ. `S` là bộ nhớ **bổ sung của công đoạn**, không nhất thiết gồm toàn bộ input/sink.
+The summary table below gives typical **in-memory** estimates assuming well-behaved hash keys and valid inputs. `S` denotes **stage-local auxiliary memory**, not necessarily the full input or sink.
 
-| Nhu cầu | Phương án | Thời gian dự kiến | State/bộ nhớ dự kiến |
+| Requirement | Approach | Expected Time | Expected State/Memory |
 | --- | --- | --- | --- |
-| Đọc và chuẩn hóa từng dòng | `map`, `filter` | `O(N)` × chi phí mỗi record | `O(1)` nếu phát trực tiếp |
-| Materialize kết quả lọc | `filter().toList()` | `O(N)` | `O(N')` |
-| Đếm theo Boolean | `partitioningBy(p, counting())` | `O(N)` | `O(1)` |
-| Gom mọi dòng vào list theo khóa | `groupingBy(key)` | Trung bình `O(N)` | `O(N+K)` |
-| Count/sum theo khóa | `groupingBy(key, downstream)` | Trung bình `O(N)` | `O(K)` |
-| Dedup ID chính xác | `HashSet` / keyed state | Trung bình `O(N)` | `O(D)` |
-| Sort N bản ghi | `sorted(comparator)` | Thông thường `O(N log N)` | Có thể `O(N)` khi materialize |
-| Sort K nhóm đã tính | Sort `Map.Entry` | Thông thường `O(K log K)` | `O(K)` |
-| Top-T từ K nhóm | Heap kích thước T | Thường `O(K log T)` | `O(T)`, chưa tính đầu vào nhóm |
-| Nested-loop join | Quét N × M | `O(NM+E)` | Phụ thuộc cách lưu kết quả |
-| Hash join với reference | Build M, probe N | Trung bình `O(M+N+E)` | `O(M)` + output nếu giữ |
-| As-of lookup theo key | `floorEntry` trên `v_k` bản | `O(log v_k)` mỗi query | `O(M)` history/index |
-| Tumbling keyed aggregate | Một update mỗi event | Trung bình `O(N)` trong phạm vi đo | `O(Q_{\mathrm{active}})` |
-| Sliding keyed aggregate | Event vào F cửa sổ | Thường `O(NF)` nếu không chia sẻ pane | Theo cặp key-window đang sống |
-| Nhiều nhãn bằng `flatMap` | F assignment mỗi event | `O(NF)` | Theo việc materialize hay aggregate |
-| Partial aggregate phân tán | Local + merge | Local theo N_i, merge theo số partial keys | Theo `ΣK_i` và state mỗi worker |
+| Read & normalize row-by-row | `map`, `filter` | `O(N)` × per-record cost | `O(1)` if emitted directly |
+| Materialize filtered output | `filter().toList()` | `O(N)` | `O(N')` |
+| Count by Boolean | `partitioningBy(p, counting())` | `O(N)` | `O(1)` |
+| Collect all rows into per-key lists | `groupingBy(key)` | Average `O(N)` | `O(N+K)` |
+| Count/sum by key | `groupingBy(key, downstream)` | Average `O(N)` | `O(K)` |
+| Exact ID deduplication | `HashSet` / keyed state | Average `O(N)` | `O(D)` |
+| Sort N records | `sorted(comparator)` | Typically `O(N log N)` | Possibly `O(N)` when materialized |
+| Sort K computed groups | Sort `Map.Entry` | Typically `O(K log K)` | `O(K)` |
+| Top-T from K groups | Heap of size T | Typically `O(K log T)` | `O(T)`, excluding group input |
+| Nested-loop join | Scan N × M | `O(NM+E)` | Depends on result retention |
+| Hash join with reference | Build M, probe N | Average `O(M+N+E)` | `O(M)` + output if retained |
+| As-of lookup by key | `floorEntry` over `v_k` versions | `O(log v_k)` per query | `O(M)` history/index |
+| Tumbling keyed aggregate | One update per event | Average `O(N)` over measurement scope | `O(Q_{\mathrm{active}})` |
+| Sliding keyed aggregate | Event enters F windows | Typically `O(NF)` without pane sharing | Proportional to live key-window pairs |
+| Multi-label `flatMap` | F assignments per event | `O(NF)` | Depends on materialization vs aggregation |
+| Distributed partial aggregate | Local + merge | Local by N_i, merge by partial key count | Proportional to `ΣK_i` and per-worker state |
 
-Không áp bảng này một cách máy móc cho các operator có side effect, lookup ngoài hệ thống, comparator đắt, source vô hạn hoặc yêu cầu chính xác cao với late correction. Khi một bước sinh `E` dòng, **N của downstream chính là E**, không còn là N đầu vào trước join.
+Do not apply this table mechanically to operators with side effects, external lookups, expensive comparators, unbounded sources, or strict late-correction requirements. When a step produces `E` rows, **downstream's N becomes E**, no longer the pre-join N.
 
-## 16. Kiểm chứng complexity và tính đúng đắn bằng thí nghiệm có kiểm soát
+## 16. Verifying Complexity and Correctness via Controlled Experiments
 
-Muốn xác minh thiết kế, hãy thay đổi **một biến tại một thời điểm**:
+To verify a design, vary **one variable at a time**:
 
-| Thí nghiệm | Cố định | Thay đổi | Điều cần quan sát |
+| Experiment | Fixed | Varied | What to Observe |
 | --- | --- | --- | --- |
-| Group key ít/nhiều | `N` và payload size | `K` từ 10 đến gần N | Heap, allocation, checkpoint |
-| Scale theo N | `K`, phân bố key | `N` tăng 10 lần | CPU/throughput, số lần xử lý |
-| Key skew | `N` và `K` | Phân bố đều → 1 hot key | Max partition lag, p99 latency |
-| Join cardinality | `N, M` | Số reference match mỗi key | `E`, output bytes, doanh thu |
-| Top-T | `K` | `T` nhỏ → lớn | CPU heap/sort, RAM ứng viên |
-| Sliding windows | N, K | `F` và allowed lateness | Q active, CPU update/state |
-| Snapshot/reference | `N` | `M` và số version hiệu lực | Bộ nhớ index, latency lookup |
-| Parallelism | `N, K`, skew | `P` worker | Speedup thực, overhead shuffle/merge |
-| TTL | Tốc độ event | Retention ngắn/dài | State bytes và duplicate đến muộn |
+| Few vs many group keys | `N` and payload size | `K` from 10 to near N | Heap, allocation, checkpointing |
+| Scale with N | `K`, key distribution | `N` increased 10× | CPU/throughput, operation counts |
+| Key skew | `N` and `K` | Uniform → 1 hot key | Max partition lag, p99 latency |
+| Join cardinality | `N, M` | Reference matches per key | `E`, output bytes, revenue |
+| Top-T | `K` | Small `T` → large `T` | Heap/sort CPU, candidate RAM |
+| Sliding windows | N, K | `F` and allowed lateness | Active Q, update/state CPU |
+| Snapshot/reference | `N` | `M` and effective version count | Index memory, lookup latency |
+| Parallelism | `N, K`, skew | `P` workers | Actual speedup, shuffle/merge overhead |
+| TTL | Event rate | Short/long retention | State bytes and late duplicates |
 
-**Không đánh đổi kết quả đúng lấy benchmark đẹp.** Mỗi thay đổi thuật toán phải chạy bộ bất biến dữ liệu:
+**Never trade correctness for impressive benchmark numbers.** Every algorithmic change must pass a suite of data invariants:
 
-1. **Conservation:** số bản ghi được nhận ở ranh giới xác định bằng tổng accepted/rejected/quarantined theo cách phân loại không chồng lấp.
-2. **Group total:** nếu mỗi bản ghi hợp lệ thuộc đúng một nhóm, tổng `count` theo nhóm bằng số bản ghi đã chấp nhận sau dedup.
-3. **Amount total:** tổng `BigDecimal` theo group bằng tổng amount hợp lệ theo chính sách làm tròn và currency.
-4. **Join cardinality:** nếu hợp đồng many-to-one, mỗi input tạo tối đa một matched row; có metric riêng cho unmatched.
-5. **Replay/idempotency:** phát lại cùng ID và cùng version không tăng đóng góp; correction đổi nhóm phải trừ cũ cộng mới.
-6. **Partition invariance:** cùng multiset dữ liệu, chia khác partition hoặc thay encounter order không đổi tổng nhóm khi phép gộp được thiết kế kết hợp đúng.
-7. **Top-T semantics:** các phần tử ở ranh giới đồng điểm tuân theo tie-break xác định, không theo lịch worker hoàn thành.
-8. **Reference version:** cùng input và cùng snapshot/rule version tạo cùng kết quả; nếu version khác phải giải thích phần lệch.
+1. **Conservation:** the number of records received at a defined boundary equals the sum of accepted/rejected/quarantined under non-overlapping classification.
+2. **Group total:** if each valid record belongs to exactly one group, the sum of `count` across groups equals the number of accepted records after deduplication.
+3. **Amount total:** the `BigDecimal` sum across groups equals the sum of valid amounts under the rounding and currency policy.
+4. **Join cardinality:** under a many-to-one contract, each input produces at most one matched row; unmatched rows are tracked separately.
+5. **Replay/idempotency:** replaying the same ID and version does not increase contributions; a correction that changes a group must subtract the old and add the new.
+6. **Partition invariance:** for the same multiset of data, changing partitioning or encounter order does not alter group totals when the merge operation is properly associative.
+7. **Top-T semantics:** elements at tie boundaries follow a deterministic tie-breaker, independent of worker completion scheduling.
+8. **Reference version:** identical inputs with the same snapshot/rule version produce identical outputs; any version difference must explain any delta.
 
-### Test tăng K nhưng không tăng N
+### Test That Increases K Without Increasing N
 
-Một kiểm thử hữu ích: tạo hai batch cùng 100.000 bản ghi, nhưng batch A chỉ có 10 `regionKey`, batch B có 90.000 `customerId` khác nhau. Sau `groupingBy(counting())`, batch A cần khoảng 10 accumulator, batch B khoảng 90.000 accumulator. Đây là ví dụ trực tiếp cho nhận định **độ phức tạp bộ nhớ theo K, không chỉ theo N**.
+A useful test: generate two batches of 100,000 records each, where batch A has only 10 `regionKey` values and batch B has 90,000 distinct `customerId` values. After `groupingBy(counting())`, batch A holds roughly 10 accumulators while batch B holds roughly 90,000 accumulators. This directly demonstrates **memory complexity scaling with K, not solely with N**.
 
-### Test join trước và sau khi tăng cardinality
+### Test Join Before and After Increasing Cardinality
 
-Cho 1.000 sales, mỗi sale match đúng một product reference: `E=1.000`. Sau đó thêm hai hàng tham chiếu trùng SKU cho mỗi product, nếu dùng join many-to-many `E` có thể thành 3.000. Nếu metric doanh thu tăng gấp ba, đó là lỗi **hợp đồng dữ liệu**, không phải chỉ vấn đề hiệu năng. Phải phát hiện khóa trùng/độ lớn join trước khi tính tiền.
+Take 1,000 sales where each sale matches exactly one product reference: `E=1,000`. Then add two duplicate-SKU reference rows per product; if a many-to-many join occurs, `E` can become 3,000. If revenue triples, that is a **data contract bug**, not merely a performance issue. Duplicate keys and join multiplicity must be caught before summing money.
 
-### Các phép đo vận hành cần công bố
+### Operational Metrics to Publish
 
-Ít nhất nên có:
+At minimum, track:
 
 - `input_events_total`, `output_events_total`, `join_output_rows`, `quarantine_total`;
 - `distinct_group_keys`, `active_key_window_pairs`, `active_dedup_ids`;
-- `max_group_size`, `hot_key_fraction`, số lượng key theo partition;
+- `max_group_size`, `hot_key_fraction`, per-partition key count;
 - `heap_used_bytes`, `allocation_rate`, `gc_pause`, `state_store_bytes`;
 - `processing_latency`, `event_time_lag`, `backpressure_queue_depth`;
 - `checkpoint_size`, `checkpoint_duration`, `late_event_count`;
-- `reference_version` và `rule_version` của kết quả.
+- `reference_version` and `rule_version` of the output.
 
-Metric phải có phạm vi đo thống nhất. Số key trong một batch, số key còn sống trong streaming state và số key từng xuất hiện từ khi hệ thống khởi động là **ba đại lượng khác nhau**.
+Metrics must have consistent measurement scopes. The number of keys in one batch, the number of live keys in streaming state, and the number of keys ever seen since system startup are **three distinct quantities**.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercise
 
-Một nền tảng thương mại điện tử triển khai pipeline:
+An e-commerce platform runs the following pipeline:
 
 ```text
 raw orders
   → validate / normalize
-  → dedup theo eventId
+  → dedup by eventId
   → join product reference
   → filter paid
-  → group theo (region, category, windowStart)
+  → group by (region, category, windowStart)
   → aggregate amount/count
-  → top 20 category-region theo doanh thu
-  → sink có cập nhật kết quả
+  → top 20 category-regions by revenue
+  → sink supporting result updates
 ```
 
-Giả sử một batch có 30 triệu event, 25 triệu ID duy nhất, 5.000.000 sản phẩm trong reference, 50 vùng, 200 category, và cửa sổ thời gian 5 phút. Hệ thống chạy song song trên 16 partition. Một số vùng cực kỳ nóng, sự kiện có thể đến trễ tới nhiều giờ và product reference thay đổi phiên bản theo thời điểm hiệu lực.
+Suppose a batch has 30 million events, 25 million unique IDs, 5,000,000 products in the reference table, 50 regions, 200 categories, and 5-minute time windows. The system runs in parallel across 16 partitions. Some regions are extremely hot, events can arrive up to several hours late, and the product reference changes versions by effective timestamp.
 
-Yêu cầu:
+Tasks:
 
-1. Đặt các biến `N, N', K, M, D, E, P, W, Q, T` tại **đúng ranh giới** của pipeline. Không mặc định K là 50: cần xét tổ hợp `(region, category, windowStart)`.
-2. Ước lượng thời gian/bộ nhớ của dedup, chuẩn bị reference, hash join, grouping và top-T; ghi rõ các giả định cần để kết luận `O(N)` trung bình.
-3. Phân tích hai trường hợp: mỗi event match tối đa một reference, và mỗi event có thể match ba reference. Cho biết thay đổi nào tác động lên `E` và các phép tổng phía sau.
-4. So sánh ba cách nhóm: giữ `List<Order>` theo khóa, dùng `count/sum accumulator`, và quét lại toàn bộ N theo từng K. Phân tích khi `K≪N` và khi `K≈N`.
-5. Chọn một chiến lược top 20: sort toàn bộ nhóm hay heap kích thước T; thiết kế tie-break để replay có kết quả nhất quán.
-6. Dự toán số cặp key-window hoạt động dưới chính sách allowed lateness nhiều giờ; giải thích vì sao TTL state không nên tính chỉ bằng “một cửa sổ 5 phút”.
-7. Phân tích key skew khi 70% sự kiện tập trung vào một khu vực, đề xuất partial aggregate hoặc phân vùng lại và những điều kiện để không double count.
-8. Đề xuất ít nhất sáu metric tài nguyên và bốn bất biến chất lượng dữ liệu cho job batch, streaming và distributed.
-9. Thiết kế ba bộ dữ liệu thử: (a) cùng N khác K; (b) cùng N, K nhưng phân bố khóa khác nhau; (c) cùng N, M nhưng số dòng kết quả join khác nhau.
-10. Đề xuất cách kiểm chứng trước/sau tối ưu để chứng minh đã giảm CPU/RAM thực sự mà không thay đổi số tiền, số lượng hay quyết định giải quyết duplicate/correction.
+1. Assign the variables `N, N', K, M, D, E, P, W, Q, T` at **the exact boundaries** of the pipeline. Do not assume K is 50: consider the `(region, category, windowStart)` combination.
+2. Estimate time/memory for deduplication, reference preparation, hash join, grouping, and top-T; explicitly state the assumptions required to claim average `O(N)`.
+3. Analyze two cases: each event matches at most one reference row, and each event can match three reference rows. Identify what changes affect `E` and downstream totals.
+4. Compare three grouping approaches: retaining `List<Order>` per key, using a `count/sum` accumulator, and rescanning all N per K. Analyze both `K≪N` and `K≈N`.
+5. Choose a top-20 strategy: sorting all groups vs a heap of size T; design a tie-breaker so replays produce consistent results.
+6. Estimate active key-window pairs under a multi-hour allowed lateness policy; explain why state TTL must not be calculated as just "one 5-minute window."
+7. Analyze key skew when 70% of events concentrate in one region; propose partial aggregation or repartitioning and the conditions needed to avoid double counting.
+8. Propose at least six resource metrics and four data quality invariants across batch, streaming, and distributed execution.
+9. Design three test datasets: (a) same N, different K; (b) same N and K, different key distributions; (c) same N and M, different join output row counts.
+10. Propose a before/after verification plan proving actual CPU/RAM reductions without changing monetary totals, counts, or duplicate/correction resolution decisions.
 
-**Tiêu chí hoàn thành:** người đọc bản thiết kế có thể trả lời **bao nhiêu dòng được duyệt, bao nhiêu khóa được giữ, bao nhiêu dòng được sinh sau join, bao nhiêu cửa sổ đang sống và tài nguyên nào là điểm nghẽn thực tế**; các giả định và giới hạn của mỗi ước lượng đều được nêu rõ.
+**Completion criteria:** a reader of your design document can answer **how many rows are scanned, how many keys are retained, how many rows are produced after joins, how many windows are live, and which resource is the real bottleneck**; all assumptions and limits of each estimate are clearly stated.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Số bản ghi N quyết định lượng công việc đi qua pipeline; số khóa K thường quyết định bộ nhớ của trạng thái nhóm.** Nhưng một phép join có thể sinh `E` dòng, streaming có thể giữ `Q` cặp key-window và `D` ID dedup, còn hệ thống phân tán chịu ảnh hưởng của `P` worker, key skew, shuffle và checkpoint. Không đánh đồng `O(N)` trung bình của `groupingBy` với “luôn nhanh” hoặc “ít RAM”.
+**Record count N drives the volume of work flowing through a pipeline; key count K typically drives group-state memory.** However, a join can generate `E` rows, streaming can retain `Q` key-window pairs and `D` dedup IDs, and distributed systems are shaped by `P` workers, key skew, shuffle, and checkpointing. Never equate `groupingBy`'s average `O(N)` with "always fast" or "low RAM."
 
-Trong DATA_PROCESSING, hãy chọn cấu trúc theo mục tiêu: xử lý từng dòng khi có thể; chỉ giữ accumulator thay vì toàn list nếu cần tổng; chuẩn bị bảng tham chiếu trước join; sort K nhóm thay vì N dòng khi phù hợp; dùng heap cho top-T có hợp đồng; giới hạn keyed/window state theo thời gian và kiểm chứng hiệu quả bằng metric thực. **Phân tích tốt phải chỉ ra biến nào đang tăng, tài nguyên nào bị giữ và kết quả nào buộc phải bảo toàn**.
-
+In DATA_PROCESSING, choose data structures to match your goal: process row-by-row when possible; retain only accumulators instead of full lists when only totals are needed; prepare reference tables before joining; sort K groups instead of N rows where appropriate; use a heap for contracted top-T; bound keyed/window state over time; and verify gains with real metrics. **A sound analysis must identify which variable is growing, which resource is being held, and which results must be preserved.**

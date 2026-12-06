@@ -1,171 +1,171 @@
-# Xử lý kết quả commit chưa xác định khi kết nối bị gián đoạn trong JPA
+# Handling Unknown Commit Outcomes When Connection Drops in JPA
 
-Trong ứng dụng Java Persistence API (JPA), `commit()` là một ranh giới quan trọng: transaction kết thúc thành công thì những thay đổi cần được lưu bền vững theo chính sách database; nếu rollback thì những thay đổi của transaction không được công nhận. Tuy nhiên, có một trường hợp khó hơn “thành công” hoặc “thất bại”:
+In a Java Persistence API (JPA) application, `commit()` is a critical boundary: if the transaction finishes successfully, changes must be durably persisted per database policy; if it rolls back, the transaction's changes are discarded. However, there is a harder case than "succeeded" or "failed":
 
-> Ứng dụng đã gửi yêu cầu COMMIT, nhưng kết nối với database bị gián đoạn trước khi nó nhận được câu trả lời đáng tin cậy. **Transaction có thể đã commit, có thể đã rollback, hoặc kết quả vẫn chưa xác minh được.**
+> The application sent the COMMIT request, yet the connection to the database dropped before it received a reliable response. **The transaction may have committed, it may have rolled back, or the outcome remains unverified.**
 
-Tình huống này được gọi là **ambiguous commit outcome**, **uncertain transaction outcome** hoặc **commit result unknown**. Nó có thể xảy ra khi mất mạng, TCP connection reset, database restart/failover, client timeout, proxy ngắt kết nối hoặc ứng dụng bị crash đúng cửa sổ giữa việc gửi commit và nhận kết quả.
+This situation is called an **ambiguous commit outcome**, **uncertain transaction outcome**, or **commit result unknown**. It can happen during network drops, TCP connection resets, database restarts/failovers, client timeouts, proxy disconnects, or application crashes right in the window between sending commit and receiving the result.
 
-Đây là bài toán về **độ tin cậy của hệ thống phân tán**, không phải chỉ là một exception của ORM. Hibernate, EclipseLink, Spring hoặc JDBC driver có thể bọc tình huống thành những exception khác nhau, nhưng khi acknowledgment không đến được client, chỉ nhìn exception class chưa chắc đủ để kết luận dữ liệu đã được lưu hay chưa.
+This is a **distributed system reliability** problem, not merely an ORM exception. Hibernate, EclipseLink, Spring, or the JDBC driver may wrap the failure in different exceptions, yet when acknowledgment fails to reach the client, looking only at the exception class is rarely enough to conclude whether data was saved.
 
-Bài học thuộc chương **Lỗi và phục hồi** trong chủ đề **Data Persistence Relational Access ORM JPA**. Mục tiêu là thiết kế quy trình sao cho:
+This lesson belongs to the **Errors and Recovery** chapter of the **Data Persistence Relational Access ORM JPA** topic. The goal is designing workflows so that you:
 
-- Không nhầm `flush` với `commit`.
-- Không tự kết luận “mất kết nối nghĩa là rollback”.
-- Không retry như một thao tác hoàn toàn mới, dẫn đến duplicate orders, transfers hoặc external charges.
-- Có **idempotency key**, ràng buộc uniqueness và **bằng chứng commit** được lưu atomically với dữ liệu nghiệp vụ.
-- Xác minh bằng một transaction/kết nối mới, trên nguồn dữ liệu có consistency phù hợp.
-- Biết khi nào phải trả `UNKNOWN`, yêu cầu retry cùng key, hoặc chuyển đối soát/manual review.
-- Tách kết quả database commit khỏi publish message, gọi payment gateway và những side effects khác.
-- Kiểm thử trường hợp mất ACK và những race conditions mà unit test bình thường khó mô phỏng.
+- Do not confuse `flush` with `commit`.
+- Do not automatically conclude "connection lost means rollback."
+- Do not retry as a brand-new operation, causing duplicate orders, transfers, or external charges.
+- Have an **idempotency key**, uniqueness constraints, and **commit proof** saved atomically with business data.
+- Verify using a new transaction/connection against a data source with appropriate consistency.
+- Know when to return `UNKNOWN`, request retries with the same key, or escalate to reconciliation/manual review.
+- Decouple database commit results from publishing messages, calling payment gateways, and other side effects.
+- Test lost-ACK windows and race conditions that ordinary unit tests struggle to simulate.
 
 ---
 
-## 1. Timeline của một database transaction
+## 1. Timeline of a Database Transaction
 
-Một luồng JPA thường trông như sau:
+A normal JPA flow looks like this:
 
 ```text
-Ứng dụng                            Persistence provider                Database
+Application                         Persistence provider                Database
     |                                      |                                |
     |  em.persist(order)                   |                                |
     |------------------------------------->|                                |
     |                                      |                                |
-    |  em.flush() hoặc flush khi commit    |                                |
+    |  em.flush() or flush on commit       |                                |
     |------------------------------------->|  INSERT/UPDATE SQL             |
     |                                      |------------------------------->|
-    |                                      |  SQL đã thực thi trong tx      |
+    |                                      |  SQL executed in tx            |
     |                                      |<-------------------------------|
     |                                      |                                |
     |  tx.commit()                         |                                |
     |------------------------------------->|  COMMIT                        |
     |                                      |------------------------------->|
     |                                      |                                |
-    |                                      |  DB quyết định commit/rollback |
+    |                                      |  DB decides commit/rollback    |
     |                                      |                                |
-    |                                      |  ACK kết quả                    |
+    |                                      |  ACK result                    |
     |                                      |<-------------------------------|
-    |  commit() trả bình thường            |                                |
+    |  commit() returns normally           |                                |
     |<-------------------------------------|                                |
 ```
 
-Ở luồng bình thường, sau khi nhận thành công từ `commit()`, caller có cơ sở để coi transaction database đã commit theo contract của DB/driver/transaction manager.
+In the normal flow, after `commit()` returns normally, the caller has grounds to treat the database transaction as committed per the DB/driver/transaction manager contract.
 
-Nhưng nếu đường truyền bị đứt **sau khi database đã nhận COMMIT** mà trước khi client nhận ACK:
+Yet if the link drops **after the database receives COMMIT** and before the client receives ACK:
 
 ```text
 JPA / JDBC Client                         Database
        |                                       |
        |---------- COMMIT ------------------->|
        |                                       |
-       |                        COMMIT đã hoàn tất
+       |                        COMMIT completed
        |                                       |
-       |        X mất kết nối trước ACK        |
+       |        X connection lost before ACK   |
        |                                       |
-       |<---- ACK không đến được client ------|
+       |<---- ACK never reaches client --------|
        |
        v
    Exception / timeout
-   KẾT QUẢ CHƯA XÁC ĐỊNH
+   OUTCOME UNKNOWN
 ```
 
-Client không thể suy ra “DB chưa ghi gì” chỉ vì nó không đọc được response.
+The client cannot infer "the DB wrote nothing" merely because it could not read the response.
 
-### 1.1. Một COMMIT có hai khía cạnh
+### 1.1. Two Sides of a COMMIT
 
-Cần phân biệt:
+Distinguish:
 
-1. **Quyết định của database**: transaction đã được commit bền vững hay rollback theo database semantics?
-2. **Tri thức của client**: ứng dụng đã nhận được kết quả commit đáng tin cậy chưa?
+1. **Database decision**: did the transaction durably commit or roll back under database semantics?
+2. **Client knowledge**: did the application receive a reliable commit result?
 
-Một transaction có thể **đã commit trên database** trong khi client **không biết điều đó**.
+A transaction can **already be committed on the database** while the client **does not know it**.
 
-### 1.2. Kết nối hỏng không xóa một transaction đã commit
+### 1.2. A Broken Connection Does Not Undo a Committed Transaction
 
-Nếu database đã commit, gọi `rollback()` trên kết nối cũ sau đó không thể quay ngược commit. Kết nối có thể đã bị đóng hoặc bị transaction manager loại bỏ; thử rollback chỉ có thể thất bại, không phải bằng chứng transaction đã bị hủy.
+If the database already committed, calling `rollback()` on the stale connection afterward cannot reverse the commit. The connection may already be closed or discarded by the transaction manager; attempting rollback will only fail and is not proof the transaction was canceled.
 
-### 1.3. Chưa gửi COMMIT là tình huống khác
+### 1.3. Before Sending COMMIT Is a Different Scenario
 
-Nếu chắc chắn ứng dụng chưa gửi COMMIT và database session bị ngắt, database thường rollback transaction đang mở khi session chấm dứt theo semantics tương ứng. Nhưng phân loại một sự cố mạng theo thời điểm chính xác đó không phải lúc nào cũng khả thi từ phía client.
+If you are certain the application had not sent COMMIT yet and the database session disconnects, the database normally rolls back the open transaction when the session ends per its semantics. However, classifying a network drop to that exact instant from the client side is not always feasible.
 
-**Không dùng một thông điệp “connection lost” chung để kết luận commit chưa tới server.**
+**Never use a generic "connection lost" message to conclude commit never reached the server.**
 
 ---
 
-## 2. Flush không đồng nghĩa commit
+## 2. Flush Does Not Mean Commit
 
-Một lỗi tư duy rất phổ biến:
+A very common misconception:
 
 ```java
 em.persist(order);
 em.flush();
 
-System.out.println("Order đã lưu thành công");
+System.out.println("Order saved successfully");
 ```
 
-`em.flush()` đồng bộ những thay đổi cần thiết của persistence context xuống database **trong transaction**. Nó không tự biến transaction thành committed transaction.
+`em.flush()` synchronizes pending persistence context changes down to the database **inside the transaction**. It does not turn the transaction into a committed transaction.
 
-### 2.1. Flush thành công vẫn có thể rollback
+### 2.1. A Successful Flush Can Still Roll Back
 
 ```text
 BEGIN
     INSERT order
-    FLUSH thành công
+    FLUSH succeeds
     INSERT ledger -> constraint violation
 ROLLBACK
 
-=> order không được commit
+=> order is not committed
 ```
 
-### 2.2. @PostPersist cũng không phải after-commit
+### 2.2. `@PostPersist` Is Also Not After-Commit
 
-Một callback `@PostPersist` có thể chạy sau INSERT/flush, nhưng transaction có thể rollback sau đó. Không dùng callback để phát external event với ý nghĩa “đã commit”.
+A `@PostPersist` callback can run after INSERT/flush, yet the transaction can roll back later. Never use callbacks to emit external events meaning "committed."
 
-### 2.3. Generated ID không phải biên nhận commit
+### 2.3. Generated IDs Are Not Commit Receipts
 
-Với `GenerationType.IDENTITY`, provider có thể phải INSERT sớm để nhận ID. Một `order.getId()` khác null **không chứng minh** transaction đã commit.
+With `GenerationType.IDENTITY`, the provider may have to INSERT early to obtain the ID. A non-null `order.getId()` **does not prove** the transaction committed.
 
-### 2.4. Commit bị mất ACK sau một flush thành công
+### 2.4. Lost Commit ACK After a Successful Flush
 
-Đây chính là trường hợp nguy hiểm: SQL trong transaction đã chạy, ứng dụng gọi commit, nhưng connection reset. Không biết liệu database đã commit những SQL đó.
+This is the dangerous case: SQL inside the transaction already ran, the application called commit, and the connection reset. You do not know whether the database committed that SQL.
 
 ---
 
-## 3. Phân biệt các trạng thái kết quả
+## 3. Distinguishing Outcome States
 
-| Trạng thái | Ứng dụng biết gì? | Hành động khái quát |
+| State | What does the application know? | General action |
 |---|---|---|
-| `CONFIRMED_COMMITTED` | Có xác nhận đáng tin cậy transaction đã commit | Trả thành công, phát workflow theo contract |
-| `CONFIRMED_ABORTED` | Có xác nhận đáng tin cậy transaction bị rollback/không commit | Có thể retry theo business policy |
-| `OUTCOME_UNKNOWN` | Không có bằng chứng chắc chắn commit hay rollback | Đối soát; không retry bằng identity mới |
-| `BUSINESS_REJECTED` | Validation/invariant từ chối trước khi ghi hoặc transaction abort rõ | Trả lỗi nghiệp vụ, không nhầm unknown |
-| `ALREADY_APPLIED` | Tìm được transaction trước đã commit cùng idempotency key và payload | Trả lại kết quả đã xác nhận |
-| `CONFLICTING_REQUEST` | Cùng idempotency key nhưng payload khác | Báo xung đột, không ghi thêm |
+| `CONFIRMED_COMMITTED` | Reliable confirmation that the transaction committed | Return success, trigger workflows per contract |
+| `CONFIRMED_ABORTED` | Reliable confirmation that the transaction rolled back / did not commit | May retry per business policy |
+| `OUTCOME_UNKNOWN` | No conclusive evidence of commit or rollback | Reconcile; never retry with a new identity |
+| `BUSINESS_REJECTED` | Validation/invariant rejected before writing or explicit tx abort | Return business error, do not confuse with unknown |
+| `ALREADY_APPLIED` | Found earlier committed tx with same idempotency key and payload | Return confirmed prior result |
+| `CONFLICTING_REQUEST` | Same idempotency key with different payload | Report conflict, do not write more |
 
-Đây là **trạng thái ứng dụng thiết kế**, không phải một enum chuẩn của JPA. JPA API không cung cấp một method portable tên `getCommitOutcome()` để cho biết chính xác transaction đã tới đâu sau khi connection bị mất.
+These are **application-designed states**, not a standard JPA enum. The JPA API has no portable method named `getCommitOutcome()` telling you how far a transaction got after connection loss.
 
-### 3.1. `OUTCOME_UNKNOWN` khác `FAILED`
+### 3.1. `OUTCOME_UNKNOWN` Differs from `FAILED`
 
-Một exception từ commit boundary có thể phản ánh:
+An exception from the commit boundary can reflect:
 
-- Transaction đã rollback thực sự.
-- Transaction đã commit nhưng ACK bị mất.
-- Transaction chưa hoàn tất tại thời điểm client ngắt kết nối.
-- Một lỗi provider/driver khiến thông tin không còn đủ để phân loại.
+- The transaction genuinely rolled back.
+- The transaction committed yet the ACK was lost.
+- The transaction had not finished when the client disconnected.
+- A provider/driver error left insufficient info to classify.
 
-Nếu không có evidence để phân biệt, trả “thất bại và chưa ghi gì” là tuyên bố vượt quá điều ứng dụng biết.
+Without evidence to distinguish these, reporting "failed and nothing was written" asserts more than the application knows.
 
-### 3.2. Không được coi mọi commit exception là ambiguous
+### 3.2. Do Not Treat Every Commit Exception as Ambiguous
 
-Một số database errors cung cấp thông tin đủ rõ rằng transaction đã aborted, chẳng hạn một conflict hoặc constraint failure được báo trước commit thành công. Điều cần thiết là **classify theo đường thực thi, driver/database và transaction manager**, không chuyển tất cả errors thành “unknown”.
+Some database errors supply clear evidence that the transaction aborted, such as a conflict or constraint failure reported before a commit could succeed. The key is to **classify by execution path, driver/database, and transaction manager**, rather than turning every error into "unknown."
 
-Tuy nhiên, khi mất kết nối hoặc timeout ở cửa sổ COMMIT mà không có definitive outcome, nên xử lý theo hướng **có thể đã commit**.
+Still, when a connection drop or timeout occurs inside the COMMIT window without a definitive outcome, treat it conservatively as **possibly committed**.
 
 ---
 
-## 4. Ví dụ nghiệp vụ: Tạo đơn hàng
+## 4. Business Example: Creating an Order
 
-Giả sử khách gửi yêu cầu:
+Suppose a customer submits:
 
 ```http
 POST /orders
@@ -181,81 +181,81 @@ Content-Type: application/json
 }
 ```
 
-Backend thực hiện:
+The backend performs:
 
-1. Tạo Order.
-2. Lưu OrderLine và các bản ghi nghiệp vụ liên quan.
-3. Ghi transaction receipt.
+1. Create Order.
+2. Save OrderLines and related business records.
+3. Write transaction receipt.
 4. Commit.
-5. Trả HTTP response cho client.
+5. Return HTTP response to client.
 
-Nếu connection tới database mất đúng tại bước 4, backend có thể không biết Order đã được commit.
+If the database connection drops right at step 4, the backend may not know whether the Order committed.
 
-### 4.1. Retry không an toàn
+### 4.1. Unsafe Retry
 
-Nếu backend hoặc client thử lại bằng một request ID mới:
+If the backend or client retries using a new request ID:
 
 ```text
-Attempt 1: CREATE Order#1001 -> DB đã commit, ACK bị mất
-Attempt 2: CREATE Order#1002 -> DB commit
+Attempt 1: CREATE Order#1001 -> DB committed, ACK lost
+Attempt 2: CREATE Order#1002 -> DB commits
 ```
 
-Một thao tác nghiệp vụ có thể biến thành **hai đơn hàng**.
+One business action turns into **two orders**.
 
-### 4.2. Điều kiện để retry an toàn
+### 4.2. Condition for Safe Retrying
 
-Cả hai attempts phải được nhận diện là **cùng một operation** nhờ idempotency key ổn định; database phải ngăn cùng operation tạo nhiều Orders.
+Both attempts must be recognized as **the same operation** via a stable idempotency key, and the database must prevent the same operation from creating multiple Orders.
 
-### 4.3. Trả lỗi mạng không đồng nghĩa nghiệp vụ thất bại
+### 4.3. Returning a Network Error Does Not Mean Business Failure
 
-Ngay cả nếu HTTP request kết thúc bằng 500/503/timeout, Order có thể đã tồn tại. API contract cần nói rõ caller phải retry bằng **cùng idempotency key**, không tự tạo request mới.
+Even if the HTTP request ended in 500/503/timeout, the Order may already exist. The API contract must make clear that callers must retry using **the same idempotency key**, never generating a brand-new request.
 
 ---
 
-## 5. Idempotency là gì?
+## 5. What Is Idempotency?
 
-Một operation **idempotent** khi việc thực hiện lại cùng yêu cầu có cùng tác động nghiệp vụ như thực hiện một lần theo contract.
+An operation is **idempotent** when repeating the same request produces the same business effect as executing it once per contract.
 
-Đối với create-order:
+For create-order:
 
 ```text
 Operation key: K
 Payload: P
 
-Lần đầu    -> tạo Order O
-Lần retry  -> xác nhận/trả lại Order O
-Lần retry  -> vẫn là Order O
+First call -> creates Order O
+Retry      -> confirms/returns Order O
+Retry      -> still Order O
 ```
 
-Không được tạo thêm O2, O3 cho cùng K/P.
+Never create `O2`, `O3` for the same `K`/`P`.
 
-### 5.1. Idempotency không phải chỉ là “đừng gửi request trùng”
+### 5.1. Idempotency Is More Than "Don't Send Duplicate Requests"
 
-Network retry, reverse proxy, client timeout và ứng dụng crash là những hành vi bình thường trong hệ thống phân tán. Server phải hỗ trợ duplicate delivery nếu nghiệp vụ không chấp nhận duplicate effect.
+Network retries, reverse proxies, client timeouts, and application crashes are normal in distributed systems. Servers must handle duplicate delivery whenever the business cannot tolerate duplicate effects.
 
-### 5.2. Khóa phải ổn định qua retries
+### 5.2. Keys Must Stay Stable Across Retries
 
-Một UUID mới được sinh trong mỗi retry vô hiệu hóa idempotency. Khóa nên do caller tạo và lưu ổn định cho một command, hoặc được server cấp trước khi chạy command.
+Generating a fresh UUID on every retry defeats idempotency. The key should be generated by the caller and stored stably for that command, or issued by the server before executing the command.
 
-### 5.3. Phạm vi khóa
+### 5.3. Key Scoping
 
-Thường cần uniqueness theo `(tenant_id, idempotency_key)` hoặc phạm vi account/merchant phù hợp. Chỉ dùng key global mà không kiểm soát tenant scope có thể gây collision/security issues.
+Uniqueness usually needs to be scoped by `(tenant_id, idempotency_key)` or an appropriate account/merchant scope. A bare global key without tenant isolation risks collisions and security leaks.
 
-### 5.4. Cùng key, payload khác
+### 5.4. Same Key, Different Payload
 
-Nếu request key K đã được dùng để tạo một đơn với items A, một request mới dùng K nhưng items B không được trả success như cùng operation. Phải kiểm tra **payload fingerprint** và trả conflict.
+If request key K already created an order with items A, a new request reusing K with items B must not return success as the same operation. Verify a **payload fingerprint** and return a conflict.
 
-### 5.5. Key không phải bí mật hay auth token
+### 5.5. Keys Are Not Secrets or Auth Tokens
 
-Idempotency key phục vụ định danh operation, không thay authentication/authorization. Server phải xác minh caller có quyền với tenant/customer trước khi trả receipt hoặc resource đã tạo.
+Idempotency keys identify operations; they do not replace authentication or authorization. The server must verify the caller has rights to the tenant/customer before returning stored receipts or created resources.
 
 ---
 
-## 6. Ràng buộc UNIQUE ở database là lớp bảo vệ quyết định
+## 6. Database UNIQUE Constraints Are the Decisive Guardrail
 
-Một process-local cache hoặc một `ConcurrentHashMap` không đủ khi hệ thống có nhiều app instances hoặc restart.
+A process-local cache or `ConcurrentHashMap` fails across multiple app instances or restarts.
 
-Ví dụ bảng Orders:
+Example Orders table:
 
 ```sql
 CREATE TABLE orders (
@@ -271,13 +271,13 @@ CREATE TABLE orders (
 );
 ```
 
-Điều kiện:
+Invariant:
 
 ```text
-Cùng tenant + request_id => tối đa một Order
+Same tenant + request_id => at most one Order
 ```
 
-### 6.1. Precheck không đủ
+### 6.1. Prechecks Are Insufficient
 
 ```java
 if (!repository.existsByRequestId(requestId)) {
@@ -285,23 +285,23 @@ if (!repository.existsByRequestId(requestId)) {
 }
 ```
 
-Hai requests đồng thời đều có thể thấy chưa có, rồi cùng INSERT. Chỉ database constraint/locking phù hợp mới giải quyết race bền vững.
+Two concurrent requests can both see false and both INSERT. Only a database constraint or appropriate locking solves the race durably.
 
-### 6.2. UNIQUE constraint không đồng nghĩa mọi workflow đã idempotent
+### 6.2. A UNIQUE Constraint Does Not Make Every Workflow Idempotent
 
-Nếu transaction còn gọi payment gateway **trước khi INSERT unique key**, hai retries vẫn có thể charge hai lần. Thiết kế phải bao phủ **mọi side effect**, không chỉ số Order rows.
+If the transaction calls a payment gateway **before inserting the unique key**, two retries can still double-charge. The design must cover **all side effects**, not just Order row counts.
 
-### 6.3. Khóa cần đại diện cho operation thật
+### 6.3. Keys Must Represent the Actual Operation
 
-Nếu cùng business operation có nhiều bảng, cần bảo đảm receipt và business writes nằm trong cùng transaction; nếu riêng bảng Orders có UNIQUE nhưng ledger/outbox ghi ngoài transaction, duplicate side effects vẫn có thể xảy ra.
+If one business operation spans multiple tables, ensure the receipt and business writes share the same transaction; if only `orders` has a UNIQUE key while ledger/outbox writes outside the transaction, duplicate side effects can still occur.
 
 ---
 
-## 7. Transaction receipt: Bằng chứng để đối soát
+## 7. Transaction Receipt: Evidence for Reconciliation
 
-Một cách thiết kế đáng tin cậy là ghi **receipt row** trong **cùng database transaction** với dữ liệu nghiệp vụ.
+A reliable design writes a **receipt row** inside the **same database transaction** as the business data.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 CREATE TABLE order_operation_receipt (
@@ -320,9 +320,9 @@ CREATE TABLE order_operation_receipt (
 );
 ```
 
-`outcome` của receipt lưu trong cùng transaction có thể là `"SUCCEEDED"` cho operation đã hoàn tất business writes. Tên cột `committed_at` trong ví dụ là timestamp mang ý nghĩa nghiệp vụ/ghi nhận; nếu nó được điền **trước** COMMIT, không nên coi là database commit timestamp chính xác. Trong hệ thống thực, đặt tên như `recorded_at` thường ít gây hiểu lầm hơn.
+`outcome` stored in the same transaction can be `"SUCCEEDED"` for completed business writes. The column name `committed_at` in the example is a business/recording timestamp; if populated **before** COMMIT, do not treat it as the exact database commit timestamp. In real systems, naming it `recorded_at` avoids confusion.
 
-### 7.1. Tại sao ghi cùng transaction?
+### 7.1. Why Write in the Same Transaction?
 
 ```text
 BEGIN TRANSACTION
@@ -332,30 +332,30 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu cùng một transactional database bảo đảm atomicity:
+When a single transactional database guarantees atomicity:
 
-- Commit thành công → cả Order, Lines và Receipt đều committed.
-- Rollback → cả ba đều không committed.
+- Commit succeeds → Order, Lines, and Receipt are all committed.
+- Rollback → none of the three are committed.
 
-Receipt sẽ trở thành dấu vết có thể tra lại sau khi ứng dụng mất câu trả lời của `commit()`.
+The receipt becomes durable evidence you can query after losing the response to `commit()`.
 
-### 7.2. Receipt không phải log ghi trước giao dịch độc lập
+### 7.2. A Receipt Is Not a Pre-Transaction Independent Log
 
-Nếu receipt được commit ở transaction A, rồi Order ở transaction B, hệ thống có thể có receipt “thành công” trong khi Order chưa commit. Khi mục tiêu là xác nhận **một business transaction**, receipt phải ghi atomically với business state.
+If the receipt committed in transaction A and Order in transaction B, the system could record a "success" receipt while Order never committed. When confirming **a single business transaction**, the receipt must be written atomically with business state.
 
-### 7.3. Có thể dùng chính row nghiệp vụ làm receipt
+### 7.3. The Business Row Itself Can Serve as the Receipt
 
-Nếu bảng Orders có `(tenant_id, request_id)` UNIQUE, `payload_digest` và đủ trạng thái, việc tìm Orders theo request ID cũng có thể xác nhận commit. Bảng receipt riêng hữu ích khi một operation tạo nhiều entities hoặc cần kết quả tổng hợp.
+If `orders` already carries `UNIQUE(tenant_id, request_id)`, `payload_digest`, and sufficient status, querying `orders` by request ID can also verify commit. A dedicated receipt table helps when one operation creates multiple entities or needs an aggregated outcome.
 
-### 7.4. Giữ payload digest
+### 7.4. Keeping the Payload Digest
 
-`payload_digest` cần được tính trên representation đã canonicalize ổn định của command. Không hash chuỗi JSON ngẫu nhiên nếu thứ tự fields, whitespace hoặc số học có thể đổi mà cùng meaning.
+`payload_digest` must be computed over a stably canonicalized command representation. Never hash raw JSON strings if field ordering, whitespace, or numeric formatting could vary with identical meaning.
 
 ---
 
-## 8. Mô hình JPA cho idempotent order
+## 8. JPA Model for Idempotent Orders
 
-Entity Order:
+Order entity:
 
 ```java
 @Entity
@@ -482,25 +482,25 @@ public class OrderOperationReceipt {
 }
 ```
 
-Các imports trong code minh họa dùng `jakarta.persistence.*`, `java.io.Serializable`, `java.util.*`, `java.time.Instant`. Phần thực hành có thể thêm getters, validation, entity lifecycle/column types tương ứng với database.
+Imports in the illustrative code use `jakarta.persistence.*`, `java.io.Serializable`, `java.util.*`, and `java.time.Instant`. Real implementations add getters, validation, and lifecycle/column types matching the database.
 
-### 8.1. UUID được tạo trước INSERT
+### 8.1. UUID Generated Before INSERT
 
-Ở ví dụ này Order ID là UUID do application tạo, để receipt/outbox có thể tham chiếu ID trước khi database phát generated identity. Đây là một lựa chọn; có thể dùng database-generated ID nếu workflow được thiết kế đúng.
+Here, the Order ID is an application-generated UUID so receipts and outboxes can reference the ID before the database generates identities. That is one option; database-generated IDs can also work if the workflow is designed accordingly.
 
-### 8.2. Composite receipt key
+### 8.2. Composite Receipt Key
 
-`@EmbeddedId` giúp ánh xạ `(tenant_id, request_id)` thành identity. `equals/hashCode` phải ổn định, đúng kiểu và tránh phụ thuộc mutable state.
+`@EmbeddedId` maps `(tenant_id, request_id)` as identity. `equals`/`hashCode` must be stable, properly typed, and avoid depending on mutable state.
 
-### 8.3. Đừng tự suy ra receipt chắc chắn là committed từ field recordedAt
+### 8.3. Do Not Infer Receipt Is Committed from `recordedAt`
 
-Row chỉ chứng minh commit khi được **đọc thấy ở một transaction độc lập qua nguồn dữ liệu đáng tin cậy**, không phải vì app vừa gán `recordedAt`.
+A row proves commit only when **observed in an independent transaction from a reliable data source**, never because the app just populated `recordedAt`.
 
 ---
 
-## 9. Ghi dữ liệu và receipt trong cùng transaction
+## 9. Writing Data and Receipt in the Same Transaction
 
-Một Spring service riêng chịu trách nhiệm ghi transaction:
+A dedicated Spring service responsible for the write transaction:
 
 ```java
 @Service
@@ -534,33 +534,33 @@ public class OrderTransactionalWriter {
         em.persist(order);
         em.persist(receipt);
 
-        // Có thể persist Lines và outbox ở đây
-        // trong cùng transaction.
+        // Lines and outbox can also be persisted here
+        // in the same transaction.
 
         return orderId;
     }
 }
 ```
 
-### 9.1. `@Transactional` commit sau khi method body hoàn tất
+### 9.1. `@Transactional` Commits After the Method Body Completes
 
-Với Spring AOP proxy thông thường, method body `writeOnce()` có thể return UUID trước khi transaction interceptor commit. Exception tại commit được caller nhìn thấy khi lời gọi qua proxy hoàn tất **với exception**, không nên coi việc method nội bộ đã `return` là commit thành công.
+With a standard Spring AOP proxy, `writeOnce()` can return the UUID before the transaction interceptor commits. Commit exceptions are seen by the caller when the proxy invocation finishes **with an exception**; never treat an internal `return` as a successful commit.
 
-### 9.2. Không gọi `writeOnce()` bằng self-invocation
+### 9.2. Do Not Call `writeOnce()` via Self-Invocation
 
-Nếu gọi một `@Transactional` method từ method khác trong **cùng bean** bằng `this.writeOnce(...)` dưới Spring proxy mode mặc định, transaction interceptor có thể không chạy. Ví dụ tách writer thành bean riêng để facade gọi qua proxy.
+Calling a `@Transactional` method from another method in the **same bean** via `this.writeOnce(...)` under default Spring proxy mode can bypass the transaction interceptor. Separate the writer into its own bean so the facade invokes it through a proxy.
 
-### 9.3. `em.flush()` không làm receipt được xác nhận
+### 9.3. `em.flush()` Does Not Confirm the Receipt
 
-Ngay cả nếu thêm `em.flush()` sau persist, receipt vẫn thuộc uncommitted transaction. Dùng flush để kiểm tra SQL constraints sớm trong những tình huống cần thiết, không dùng nó làm commit acknowledgment.
+Even if you add `em.flush()` after `persist`, the receipt still belongs to an uncommitted transaction. Use flush to check SQL constraints early when needed, never as a commit acknowledgment.
 
 ---
 
-## 10. Đối soát trên một kết nối/transaction mới
+## 10. Reconciling on a Fresh Connection / Transaction
 
-Khi kết quả commit không rõ, không tiếp tục kiểm tra trên EntityManager/connection đã gặp sự cố. Hãy mở **transaction mới** và query bằng một đường đọc có consistency phù hợp, ưu tiên primary database.
+When the commit outcome is unknown, never probe using the EntityManager or connection that suffered the failure. Open a **fresh transaction** and query through a read path with proper consistency—preferring the primary database.
 
-Ví dụ repository reader:
+Repository reader example:
 
 ```java
 @Service
@@ -594,29 +594,29 @@ public class OrderReceiptReader {
 }
 ```
 
-`CacheRetrieveMode.BYPASS` là một cách diễn đạt chuẩn để bỏ qua shared entity cache retrieval khi provider hỗ trợ; nó không tự ép data source thành primary, không giải quyết L1 đang có instance cũ và không bảo đảm database replication consistency.
+`CacheRetrieveMode.BYPASS` is a standard way to skip shared entity cache retrieval where supported by the provider; it does not force routing to the primary datasource, clear stale L1 instances, or guarantee database replication consistency.
 
-### 10.1. Tại sao REQUIRES_NEW?
+### 10.1. Why `REQUIRES_NEW`?
 
-Đọc trên transaction khác giúp tránh phụ thuộc persistence context/connection bị hỏng. Nếu đang trong Spring, `REQUIRES_NEW` có thể suspend transaction hiện tại và tạo transaction khác theo transaction manager.
+Reading in another transaction avoids relying on a broken persistence context or connection. In Spring, `REQUIRES_NEW` suspends any active transaction and starts a separate one via the transaction manager.
 
-### 10.2. Facade không nên bao toàn bộ quy trình trong một transaction
+### 10.2. The Facade Must Not Wrap Everything in One Transaction
 
-Nếu facade cũng có một transaction lớn đang rollback-only, việc “đọc xác minh” có thể lẫn với transaction hỏng hoặc không nhìn thấy state committed. Có thể dùng một **facade không `@Transactional`**, gọi writer bean có transaction rồi gọi reader bean mở transaction độc lập.
+If the facade also held a large rollback-only transaction, the verification read could get entangled in the broken transaction or fail to see committed state. Use a **non-`@Transactional` facade** calling a transactional writer bean and then an independent reader bean, routed to primary.
 
-### 10.3. Query primary, không mặc định replica
+### 10.3. Query Primary, Not Replica by Default
 
-Một replica có thể chậm apply transaction. Nếu đọc replica và không thấy receipt, chưa thể suy ra primary chưa commit.
+A replica may lag behind committed transactions. If reading a replica misses the receipt, you cannot infer the primary did not commit.
 
-### 10.4. Receipt đọc thấy là bằng chứng mạnh; không thấy là bằng chứng yếu
+### 10.4. Observing a Receipt Is Strong Evidence; Missing It Is Weak Evidence
 
-Nếu receipt được ghi atomically với business state và đọc thấy trong một transaction tin cậy, có thể xác nhận business changes đã commit theo database consistency assumptions. Nhưng **không thấy receipt tại một thời điểm** không chứng minh transaction chắc chắn không commit: nó có thể chưa hoàn tất, nguồn đọc bị lag hoặc đường đối soát đang gặp lỗi.
+When the receipt is written atomically with business state and observed in a reliable transaction, you can confirm the business changes committed under database consistency assumptions. However, **not seeing the receipt at one instant** does not prove the transaction did not commit: it might still be in flight, the read source might lag, or the reconciliation path itself might fail.
 
 ---
 
-## 11. Facade chuyển kết quả thành CONFIRMED, UNKNOWN hoặc CONFLICT
+## 11. Facade Translating Outcomes into `CONFIRMED`, `UNKNOWN`, or `CONFLICT`
 
-Một ví dụ Spring theo hướng tách transaction boundaries:
+A Spring example separating transaction boundaries:
 
 ```java
 public sealed interface SubmitOrderOutcome
@@ -651,8 +651,8 @@ public class OrderSubmissionFacade {
     public SubmitOrderOutcome submit(
             CreateOrderCommand command) {
 
-        // Validate schema, actor, tenant và payload
-        // trước khi thực hiện transaction.
+        // Validate schema, actor, tenant, and payload
+        // before running the transaction.
 
         try {
             UUID id = writer.writeOnce(command);
@@ -665,9 +665,9 @@ public class OrderSubmissionFacade {
 
         } catch (RuntimeException failure) {
 
-            // Ở đây còn có thể bao gồm lỗi definite,
-            // duplicate-key hoặc commit outcome unknown.
-            // Phải phân loại exception theo integration.
+            // Here may still sit definite errors,
+            // duplicate keys, or unknown commit outcomes.
+            // Classify exceptions per integration stack.
 
             Optional<OrderOperationReceipt> found;
 
@@ -697,43 +697,43 @@ public class OrderSubmissionFacade {
                 );
             }
 
-            // Chưa thấy receipt KHÔNG chứng minh rollback.
-            // Có thể cần bounded reconciliation/retry với
-            // chính key này.
+            // Missing receipt does NOT prove rollback.
+            // May need bounded reconciliation/retry with
+            // this exact key.
             return new UnknownOrder(command.requestId());
         }
     }
 }
 ```
 
-**Đây là skeleton minh họa flow**, không phải production-ready error taxonomy. `BusinessRejectedException`, `CreateOrderCommand` và DTOs cần được định nghĩa; exception classification và timeout policy phải gắn với stack thực tế.
+**This is an illustrative flow skeleton**, not a production-ready error taxonomy. `BusinessRejectedException`, `CreateOrderCommand`, and DTOs must be defined; exception classification and timeout policies must match your actual stack.
 
-### 11.1. Không classify mọi RuntimeException là commit-unknown một cách máy móc
+### 11.1. Do Not Mechanically Classify Every `RuntimeException` as Commit-Unknown
 
-Trong ví dụ, nhánh catch tổng quát **bảo thủ** chuyển sang probe/unknown để không tuyên bố rollback nhầm. Ứng dụng production cần phân biệt:
-- Validation failure có thể xác định trước transaction.
-- SQL integrity errors có thể xác định transaction abort.
-- Connection I/O failure đúng cửa sổ commit.
-- Duplicate-key conflict do retry cùng idempotency key.
-- Timeout hoặc database failover.
+In the example, the broad `catch` branch **conservatively** probes/returns unknown to avoid falsely claiming rollback. Production applications must distinguish:
+- Pre-transaction validation failures.
+- SQL integrity errors proving transaction abort.
+- Connection I/O failures in the commit window.
+- Duplicate-key conflicts from retrying the same idempotency key.
+- Timeouts or database failovers.
 
-### 11.2. Reader fail cũng có thể là UNKNOWN
+### 11.2. A Failing Reader Can Also Mean UNKNOWN
 
-Nếu database vẫn unavailable và không thể đọc receipt, không được trả “Order không tồn tại”.
+If the database remains unavailable and the receipt cannot be read, never return "Order does not exist."
 
-### 11.3. Digest mismatch phải được xử lý an toàn
+### 11.3. Digest Mismatches Must Be Handled Safely
 
-Cùng key nhưng payload khác là conflict. Không trả Order ID của request trước như thể request mới đã được xử lý.
+Same key with a different payload is a conflict. Never return the prior request's Order ID as if the new request succeeded.
 
-### 11.4. Không để facade transaction phủ lên writer/readback
+### 11.4. Do Not Let a Facade Transaction Enclose Writer/Readback
 
-Façade nên giữ ranh giới rõ: writer transaction do proxy quản lý và reader có transaction mới, đồng thời route primary cho đối soát.
+The facade should keep boundaries clean: a proxy-managed writer transaction, a fresh-transaction reader, and primary routing for reconciliation.
 
 ---
 
-## 12. Vì sao không thể dùng rollback() để giải quyết tất cả?
+## 12. Why Can't `rollback()` Solve Everything?
 
-JPA RESOURCE_LOCAL có thể viết:
+Resource-local JPA might write:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -763,51 +763,51 @@ try {
 }
 ```
 
-Đây là mẫu dọn dẹp thường gặp khi lỗi, nhưng **không cung cấp bằng chứng rằng rollback đã đảo ngược một COMMIT có thể đã thành công**.
+This is a standard cleanup pattern on error, yet **provides no proof that rollback reversed a COMMIT that may already have succeeded**.
 
-### 12.1. Commit có thể đã kết thúc trên database
+### 12.1. Commit May Already Have Finished on the Database
 
-Nếu database đã commit trước khi TCP connection reset, lệnh rollback trên client không thể hoàn tác committed transaction.
+If the database committed before the TCP connection reset, a client-side rollback call cannot undo the committed transaction.
 
-### 12.2. Transaction status cục bộ có thể thiếu thông tin
+### 12.2. Local Transaction Status May Lack Information
 
-`tx.isActive()` chủ yếu phản ánh transaction state mà API/provider biết. Khi connection hỏng, nó không phải phép truy vấn magic về durable commit decision ở server.
+`tx.isActive()` primarily reflects transaction state known to the API/provider. When the connection breaks, it is not a magical query into the server's durable commit decision.
 
-### 12.3. Đóng EntityManager/connection hỏng
+### 12.3. Close the Broken EntityManager / Connection
 
-Sau lỗi nghiêm trọng trong JDBC/commit path, nên để transaction manager/pool loại bỏ connection không còn đáng tin cậy và không tiếp tục dùng EntityManager đó cho business work. Mở scope mới để đối soát.
+After a serious failure in the JDBC/commit path, let the transaction manager/pool discard the untrustworthy connection and never reuse that EntityManager for business work. Open a fresh scope to reconcile.
 
-### 12.4. Đừng nuốt lỗi cleanup
+### 12.4. Do Not Swallow Cleanup Errors
 
-Nếu rollback/close cũng thất bại, giữ exception gốc và ghi nhận cleanup errors như suppressed details cho chẩn đoán; không thay kết luận outcome unknown thành “đã rollback”.
-
----
-
-## 13. Trường hợp JTA và transaction manager
-
-Trong môi trường Jakarta EE hoặc Spring với JTA, transaction manager có thể quản lý transaction thay vì ứng dụng trực tiếp gọi `EntityTransaction.commit()`.
-
-### 13.1. Commit exception nằm ở transaction boundary
-
-Một method EJB/Spring `@Transactional` có thể hoàn tất code body, nhưng exception xảy ra khi container/transaction interceptor cố commit sau đó.
-
-### 13.2. Không tự gọi em.getTransaction() với JTA-managed EntityManager
-
-Transaction ownership thuộc container/transaction manager. Không dùng RESOURCE_LOCAL code vào môi trường JTA như thể cùng semantics.
-
-### 13.3. JTA status không phải oracle sau mất kết nối
-
-Transaction manager có thể giữ transaction status hoặc recovery log, nhưng nếu tài nguyên DB mất liên lạc ở thời điểm quyết định commit, hệ thống vẫn có thể cần recovery/heuristic handling. Không dùng một status cục bộ thiếu kết nối để tuyên bố bền vững của mọi resources.
-
-### 13.4. Distributed/XA transactions
-
-Với nhiều resources XA, một số failure modes có thể dẫn tới trạng thái heuristic hoặc in-doubt. Đây là bài toán recovery transaction manager/XA logs và resource managers, khác với chỉ kiểm tra một row trong một database đơn. Không mặc định một JPA transaction bao nhiều hệ thống ngoài DB một cách atomic.
+If rollback/close also fails, preserve the original exception and attach cleanup errors as suppressed details for diagnosis; never change an unknown outcome conclusion into "rolled back."
 
 ---
 
-## 14. Spring @Transactional: Catch lỗi ở vị trí nào?
+## 13. JTA and Transaction Manager Cases
 
-Giả sử:
+In Jakarta EE or Spring with JTA, the transaction manager can coordinate transactions instead of the application calling `EntityTransaction.commit()` directly.
+
+### 13.1. Commit Exceptions Sit at the Transaction Boundary
+
+An EJB or Spring `@Transactional` method can finish its code body, while the exception occurs later when the container or transaction interceptor tries to commit.
+
+### 13.2. Never Call `em.getTransaction()` on a JTA-Managed EntityManager
+
+The container/transaction manager owns transaction lifecycle. Do not copy `RESOURCE_LOCAL` code into JTA environments as if semantics match.
+
+### 13.3. JTA Status Is Not an Oracle After Connection Loss
+
+Transaction managers keep transaction status or recovery logs, yet if a DB resource loses contact at commit decision time, the system may still need recovery or heuristic handling. Never use a disconnected local status flag to declare durability across all resources.
+
+### 13.4. Distributed / XA Transactions
+
+With multiple XA resources, certain failure modes yield heuristic or in-doubt states. That belongs to transaction manager / XA log recovery and resource managers, beyond simply querying one row in a single database. Never assume a single JPA transaction automatically spans multiple external non-DB systems atomically.
+
+---
+
+## 14. Spring `@Transactional`: Where to Catch the Error?
+
+Suppose:
 
 ```java
 @Transactional
@@ -817,11 +817,11 @@ public UUID createOrder(CreateOrderCommand command) {
 }
 ```
 
-Code trong method có thể chạy đến `return`. Sau đó proxy thực hiện commit. Nếu commit ACK mất, **caller của proxy** nhận exception, không phải block `try/catch` nằm bên trong method lúc code đã return.
+Code inside the method reaches `return`. Then the proxy executes commit. If the commit ACK drops, the **caller of the proxy** receives the exception—not a `try/catch` inside the already-returned method body.
 
-### 14.1. Tách facade và transactional writer
+### 14.1. Separating Facade and Transactional Writer
 
-Một bean không transactional gọi một bean transactional khác:
+A non-transactional bean calling a transactional bean:
 
 ```text
 OrderSubmissionFacade.submit()
@@ -833,52 +833,52 @@ OrderSubmissionFacade.submit()
              [new transaction / primary]
 ```
 
-Đây là cách làm boundary rõ để facade có thể nhận commit exception.
+This creates a clean boundary where the facade can catch commit exceptions.
 
-### 14.2. Self-invocation làm mất proxy advice
+### 14.2. Self-Invocation Bypasses Proxy Advice
 
-`this.writeOnce()` trong cùng bean không nhất thiết đi qua Spring proxy. Khi đó `@Transactional` annotation trên writeOnce có thể không được áp dụng như mong đợi.
+Calling `this.writeOnce()` inside the same bean does not necessarily traverse the Spring proxy, so `@Transactional` on `writeOnce` may not apply as intended.
 
-### 14.3. Transaction rollback rules khác commit ambiguity
+### 14.3. Transaction Rollback Rules Differ from Commit Ambiguity
 
-Spring thường rollback khi unchecked exception thoát transactional method theo default rules, nhưng điều đó **không thể đảo ngược database COMMIT đã xảy ra**. Rollback policy của framework và durable DB outcome là hai khái niệm khác nhau.
-
----
-
-## 15. Recovery: Chỉ tìm receipt có đủ không?
-
-Nếu đọc thấy receipt với cùng key và digest từ primary, kết quả đã được xác nhận theo transaction atomicity. Nhưng nếu không thấy, cần cân nhắc:
-
-- Transaction ban đầu chưa đến commit.
-- Database đã rollback.
-- COMMIT đang xử lý/chưa được quan sát.
-- Đối soát đọc từ replica lag.
-- Failover đang diễn ra hoặc connection mới tới node chưa có đầy đủ dữ liệu.
-- Cache/intermediary trả stale data.
-- Transaction record không được viết atomically do lỗi thiết kế.
-
-### 15.1. Không tự đồng nhất “không thấy” với “abort”
-
-Đặc biệt ngay sau network loss, một read miss không đủ để khẳng định commit sẽ không xuất hiện sau đó.
-
-### 15.2. Cần bounded reconciliation
-
-Một chiến lược có thể thử đọc primary trong một thời gian hữu hạn với backoff/jitter. Khi xác nhận receipt, trả success. Nếu quá deadline mà vẫn chưa có bằng chứng, giữ trạng thái `UNKNOWN` và cho caller retry **cùng key**.
-
-### 15.3. Retry với cùng key thay vì identity mới
-
-Nếu business effect được bảo vệ bằng database uniqueness, một transaction mới với **cùng request ID** có thể giúp hội tụ:
-- Transaction trước commit → attempt mới bị duplicate-key, sau đó đọc receipt.
-- Transaction trước rollback → attempt mới có thể tạo record.
-- Transaction trước còn in-flight → attempt mới có thể chờ lock hoặc timeout; vẫn cần bounded retries.
-
-### 15.4. Đối soát cũng có thể gặp ambiguous outcome
-
-Nếu một retry đồng thời ghi transaction mới rồi tiếp tục mất ACK, quay lại cùng cơ chế; không tạo request ID mới để “thoát trạng thái unknown”.
+Spring normally rolls back when an unchecked exception escapes a transactional method under default rules, yet that **cannot undo a database COMMIT that already occurred**. Framework rollback policies and durable DB outcomes are distinct concepts.
 
 ---
 
-## 16. Hai retries đồng thời cùng idempotency key
+## 15. Recovery: Is Looking Up the Receipt Enough?
+
+If you read the receipt with matching key and digest from the primary, the outcome is confirmed under transaction atomicity. If not found, consider:
+
+- The initial transaction had not reached commit yet.
+- The database rolled back.
+- COMMIT is still processing / not yet visible.
+- Reconciliation read from a lagging replica.
+- Failover is underway or a fresh connection hit a node lacking complete data.
+- A cache/intermediary returned stale data.
+- The transaction record was not written atomically due to a design bug.
+
+### 15.1. Do Not Equate "Not Seen" with "Aborted"
+
+Especially right after network loss, a read miss is insufficient to guarantee commit will not appear moments later.
+
+### 15.2. Use Bounded Reconciliation
+
+A strategy can poll primary for a bounded window with backoff/jitter. Once the receipt is confirmed, return success. If the deadline expires without proof, remain in `UNKNOWN` and let callers retry with **the same key**.
+
+### 15.3. Retry with the Same Key Instead of a New Identity
+
+When the business effect is protected by database uniqueness, a fresh transaction using **the same request ID** converges:
+- Previous transaction committed → new attempt hits duplicate-key, then reads the receipt.
+- Previous transaction rolled back → new attempt creates the record.
+- Previous transaction still in-flight → new attempt may wait on a lock or time out; still requires bounded retries.
+
+### 15.4. Reconciliation Itself Can Hit Ambiguous Outcomes
+
+If a concurrent retry writes a new transaction and loses ACK too, stay on the same mechanism; never mint a new request ID to "escape unknown state."
+
+---
+
+## 16. Two Concurrent Retries with the Same Idempotency Key
 
 Timeline:
 
@@ -888,35 +888,35 @@ Request A                          Request B
 BEGIN                              BEGIN
 INSERT orders(request_id=K)
                                    INSERT orders(request_id=K)
-                                   -> có thể chờ unique-key lock
+                                   -> may wait on unique-key lock
 COMMIT
-ACK của A bị mất
-                                   -> duplicate key/conflict
-A đối soát hoặc trả UNKNOWN         B đọc receipt K bằng tx mới
-                                   -> trả lại cùng Order ID
+A's ACK is lost
+                                   -> duplicate key / conflict
+A reconciles or returns UNKNOWN    B reads receipt K in a fresh tx
+                                   -> returns the same Order ID
 ```
 
-### 16.1. Phải có DB-level uniqueness
+### 16.1. Must Have DB-Level Uniqueness
 
-Một mutex trong một JVM không bảo vệ khi A và B chạy trên hai pods khác nhau.
+A mutex inside one JVM fails when A and B run on two different pods.
 
-### 16.2. Duplicate constraint exception không tự là “request trước thành công”
+### 16.2. Duplicate Constraint Exception Does Not Automatically Mean "Prior Request Succeeded"
 
-Nó có thể là key collision với payload khác, một row ở trạng thái chưa đầy đủ hoặc một unique constraint khác bị vi phạm. Phải xác định **constraint nào** và đọc receipt/biz record trong transaction mới.
+It could be a key collision with a different payload, an incomplete state row, or a different unique constraint violated. Identify **which constraint** failed and read the receipt/business record in a fresh transaction.
 
-### 16.3. Đừng query tiếp trong failed transaction
+### 16.3. Do Not Keep Querying Inside a Failed Transaction
 
-Khi một INSERT gây constraint violation, nhiều databases/providers sẽ đưa transaction vào trạng thái failed/rollback-only. Cách an toàn là kết thúc transaction đó rồi tra receipt bằng transaction mới.
+Once an INSERT triggers a constraint violation, many databases and providers place the transaction into a failed/rollback-only state. Safely finish that transaction and look up the receipt in a new transaction.
 
-### 16.4. Timeout chờ unique lock cũng không chứng minh abort của attempt trước
+### 16.4. Timing Out on a Unique Lock Also Does Not Prove Prior Attempt Aborted
 
-Nếu attempt A vẫn đang commit/in-flight, request B có thể timeout. Đừng đổi sang request key khác; trả pending/unknown theo contract.
+If attempt A is still committing/in-flight, request B can time out. Never switch to another request key; return pending/unknown per contract.
 
 ---
 
-## 17. Định nghĩa payload fingerprint đúng cách
+## 17. Defining Payload Fingerprints Properly
 
-Giả sử request body JSON:
+Suppose the JSON request body is:
 
 ```json
 {
@@ -927,61 +927,61 @@ Giả sử request body JSON:
 }
 ```
 
-Một payload digest cần ổn định khi client retry cùng logical command.
+A payload digest must remain stable when the client retries the same logical command.
 
 ### 17.1. Canonicalization
 
-Có thể chuẩn hóa theo một representation đã được đặc tả:
+Canonicalize over a specified representation:
 - Tenant ID.
-- Authenticated principal hoặc merchant scope nếu cần.
+- Authenticated principal or merchant scope if relevant.
 - Command type/version.
 - Product/quantity/amount/currency.
-- Các trường làm thay đổi business effect.
-- Quy tắc sắp xếp các items nếu order không quan trọng.
-- Quy tắc biểu diễn BigDecimal/tiền tệ, timezone và Unicode.
+- Fields altering business effects.
+- Deterministic item sorting if order is insignificant.
+- Consistent `BigDecimal`/currency formatting, timezone, and Unicode rules.
 
-### 17.2. Không hash raw request body mù quáng
+### 17.2. Never Hash Raw Request Bodies Blindly
 
-JSON whitespace, field order hoặc number formatting khác nhau có thể tạo digest khác dù cùng meaning; ngược lại, bỏ qua một trường quan trọng có thể khiến hai commands khác nhau bị coi như một.
+Differences in JSON whitespace, field order, or number formatting change raw digests despite identical semantics; conversely, omitting an important field can treat two distinct commands as one.
 
-### 17.3. Chọn thuật toán digest phù hợp
+### 17.3. Pick an Appropriate Digest Algorithm
 
-Một SHA-256 digest trên canonical representation thường đủ để so sánh nội dung theo yêu cầu integrity nhận diện operation. Nó không thay authentication. Nếu có adversarial input và cần bảo vệ integrity/secrecy, xem xét HMAC hoặc cách ràng buộc key với authenticated identity.
+SHA-256 over a canonical representation is normally sufficient to compare contents for operation-identity integrity. It does not replace authentication. Under adversarial input where integrity/secrecy is needed, consider HMAC or binding the key to authenticated identity.
 
-### 17.4. Không log toàn bộ payload nhạy cảm
+### 17.4. Never Log Full Sensitive Payloads
 
-Đủ dùng request ID/correlation ID, digest, tenant ID được kiểm soát và outcome. Tránh đưa payment data/PII lên logs.
+Logging request ID/correlation ID, digest, controlled tenant ID, and outcome suffices. Keep payment data and PII out of logs.
 
 ---
 
-## 18. Thời gian sống của idempotency key
+## 18. Lifespan of an Idempotency Key
 
-Key/receipt phải tồn tại đủ lâu để bao phủ:
+Keys and receipts must survive long enough to cover:
 - Client retries.
 - Proxy/API gateway retries.
 - Mobile app offline sync.
-- Job scheduling retries.
+- Job scheduler retries.
 - Payment provider callbacks.
-- Incident reconciliation window.
-- Audit/business retention requirements.
+- Incident reconciliation windows.
+- Audit and business retention rules.
 
-### 18.1. Xóa key quá sớm tạo duplicate
+### 18.1. Expiring Keys Too Early Creates Duplicates
 
-Nếu receipt bị xóa sau 5 phút nhưng client retry cùng command sau 30 phút, cùng key có thể bị coi là chưa từng tồn tại và tạo Order mới.
+If the receipt is purged after 5 minutes and a client retries the same command after 30 minutes, the key appears brand new and creates a second Order.
 
-### 18.2. TTL không chỉ là cache config
+### 18.2. TTL Is Not Just a Cache Setting
 
-Đối với tiền, đơn hàng hoặc nghiệp vụ quan trọng, cần quyết định retention theo business lifecycle. Có thể giữ lightweight tombstone/operation record lâu hơn entity data trong cache.
+For money, orders, or critical operations, tie retention to the business lifecycle. You can retain lightweight tombstones/operation records longer than full entity cache entries.
 
-### 18.3. Xóa key phải có policy
+### 18.3. Deleting Keys Requires an Explicit Policy
 
-Nếu do privacy/retention phải xóa, hãy xác định retry contract sau khi hết hạn. Không hứa “same key always exactly once forever” nếu hệ thống thực tế chỉ giữ key 24 giờ.
+If privacy/retention mandates deletion, define the post-expiration retry contract. Never promise "same key is always exactly-once forever" when keys are purged after 24 hours.
 
 ---
 
-## 19. Read-after-write và replica lag
+## 19. Read-After-Write and Replica Lag
 
-Một luồng có primary và read replica:
+A setup with a primary and read replica:
 
 ```text
 App -> Primary database: COMMIT
@@ -993,76 +993,76 @@ App -> Primary database: COMMIT
             Read replica
 ```
 
-Sau COMMIT, replica có thể chưa nhìn thấy receipt ngay. Nếu sau mất ACK ứng dụng đọc replica:
+After COMMIT, the replica may not reflect the receipt immediately. If after losing ACK the app queries the replica:
 
 ```text
 SELECT receipt WHERE request_id=K
 -> 0 rows
 ```
 
-Kết quả đó không chứng minh primary chưa commit.
+that miss does not prove the primary did not commit.
 
-### 19.1. Đối soát trên primary khi cần xác nhận
+### 19.1. Reconcile Against Primary When Confirmation Is Needed
 
-Read routing/failover framework phải biết transaction receipt lookup được gửi tới authoritative source, không chỉ dùng `@Transactional(readOnly=true)` rồi hy vọng middleware không route sang replica.
+Read-routing/failover middleware must ensure receipt lookups hit the authoritative source—do not simply slap `@Transactional(readOnly=true)` on the method and hope middleware skips replicas.
 
-### 19.2. L2 cache có thể che dữ liệu mới
+### 19.2. L2 Caches Can Mask Fresh Data
 
-Một JPA second-level cache hoặc application cache lưu trạng thái cũ có thể khiến lookup không phản ánh source of truth. Đối soát commit nên dùng read path có cache policy được kiểm chứng, thường bypass shared cache khi cần.
+A JPA second-level cache or application cache holding old state can prevent lookups from reflecting the source of truth. Commit reconciliation must use a verified read path, typically bypassing shared caches when needed.
 
-### 19.3. Primary failover làm vấn đề phức tạp hơn
+### 19.3. Primary Failover Complicates Matters Further
 
-Trong cụm database dùng async replication, failover/rpo policy có thể ảnh hưởng những transactions đã được node cũ xác nhận. Sau failover, cần hiểu durability/recovery contract của database cluster; “đọc primary mới không thấy” không tự chứng minh điều gì đã xảy ra ở primary cũ theo mọi topology.
+In clusters using async replication, failover/RPO policies affect transactions acknowledged by the former primary. After failover, understand the cluster's durability/recovery contract; "missing on the new primary" is not universal proof of what happened on the old primary across every topology.
 
-### 19.4. Isolation level không giải quyết mất ACK
+### 19.4. Isolation Levels Do Not Solve Lost ACKs
 
-READ COMMITTED, REPEATABLE READ hay SERIALIZABLE mô tả tính hiển thị/cạnh tranh trong DB; chúng không biến việc nhận ACK qua mạng thành một thao tác đáng tin tuyệt đối.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` govern intra-DB visibility and concurrency; they do not make network ACK delivery reliable.
 
 ---
 
-## 20. Không dùng EntityManager cũ để xác nhận
+## 20. Never Use the Stale EntityManager to Confirm
 
-Sau lỗi connection/commit:
+After a connection or commit failure:
 
 ```java
 try {
     tx.commit();
 } catch (RuntimeException ex) {
-    // Không nên tiếp tục:
+    // Do not continue here:
     Order old = em.find(Order.class, orderId);
 }
 ```
 
-Các vấn đề:
-- Connection có thể đã invalid.
-- Persistence context có thể giữ managed entity chưa được commit.
-- `find` có thể trả object từ first-level cache mà không query DB.
-- Transaction có thể đang rollback-only/failed.
-- Provider đang trong trạng thái xử lý exception.
+Problems:
+- The connection may already be invalid.
+- The persistence context may hold uncommitted managed entities.
+- `find` may return the object from the first-level cache without querying the DB.
+- The transaction may be rollback-only/failed.
+- The provider is mid-exception handling.
 
-### 20.1. Managed entity không phải bằng chứng commit
+### 20.1. Managed Entities Are Not Proof of Commit
 
-Một `Order` đã được `persist` vẫn nằm trong memory dù DB transaction rollback.
+A persisted `Order` stays in memory even when the DB transaction rolls back.
 
-### 20.2. Mở fresh context và fresh transaction
+### 20.2. Open a Fresh Context and Fresh Transaction
 
-Sau khi transaction cũ hoàn toàn rời scope, dùng `EntityManager` mới, không tái sử dụng object managed state cũ làm evidence.
+After the old transaction cleanly exits scope, use a new `EntityManager` and never use old managed state as commit evidence.
 
-### 20.3. Không dựa vào `contains()`
+### 20.3. Do Not Rely on `contains()`
 
-`em.contains(order)` chỉ nói entity có managed trong persistence context đó hay không. Nó không xác nhận durable database commit.
+`em.contains(order)` only checks whether the entity is managed in that persistence context. It does not prove durable database commit.
 
-### 20.4. `EntityManagerFactory.getCache().contains()` cũng không đủ
+### 20.4. `EntityManagerFactory.getCache().contains()` Is Also Insufficient
 
-Shared cache entry presence không phải nguồn sự thật về committed row, nhất là khi provider/cache có invalidation và write timing riêng.
+Presence in the shared cache is not a source of truth for committed rows, especially given provider/cache invalidation and write timing differences.
 
 ---
 
-## 21. Outbox giải quyết việc phát sự kiện sau commit
+## 21. Outbox Solves Post-Commit Event Publishing
 
-Sau khi tạo Order, ứng dụng thường phải publish `OrderCreated` cho hệ thống kho vận, search index hoặc notification service.
+After creating an Order, applications frequently publish `OrderCreated` for inventory, search indexing, or notifications.
 
-Sai:
+Wrong:
 
 ```java
 @PostPersist
@@ -1071,7 +1071,7 @@ void sendOrderCreated() {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 em.persist(order);
@@ -1079,11 +1079,11 @@ broker.publish(event);
 tx.commit();
 ```
 
-Trong cả hai trường hợp, broker có thể nhận event trong khi DB transaction về sau rollback.
+In both cases, the broker can receive the event while the DB transaction later rolls back.
 
-### 21.1. Transactional outbox
+### 21.1. Transactional Outbox
 
-Ghi Order và Outbox event cùng transaction:
+Write Order and Outbox event in the same transaction:
 
 ```text
 BEGIN
@@ -1093,29 +1093,29 @@ BEGIN
 COMMIT
 ```
 
-Nếu COMMIT outcome unknown:
-- Nếu DB commit → cả Order, Receipt và Outbox committed.
-- Nếu DB rollback → không có cả ba.
+When COMMIT outcome is unknown:
+- If DB committed → Order, Receipt, and Outbox all committed.
+- If DB rolled back → none of the three exist.
 
-Một publisher riêng đọc outbox đã committed và gửi broker.
+A separate publisher reads committed outbox rows and sends to the broker.
 
-### 21.2. Outbox không đồng nghĩa exactly-once delivery
+### 21.2. Outbox Does Not Mean Exactly-Once Delivery
 
-Publisher có thể gửi message thành công rồi crash trước khi đánh dấu đã gửi, dẫn tới duplicate delivery. Consumer phải idempotent theo event ID.
+The publisher can send the message and crash before marking it sent, causing duplicate delivery. Consumers must be idempotent by event ID.
 
-### 21.3. Outbox và idempotency bảo vệ những bài toán khác nhau
+### 21.3. Outbox and Idempotency Protect Different Problems
 
-- **Idempotency key** ngăn một client command tạo duplicate business effects.
-- **Outbox** đảm bảo event được ghi cùng transaction và có thể publish sau commit.
-- **Consumer idempotency** ngăn xử lý lại cùng event gây duplicate downstream effects.
+- **Idempotency keys** prevent a client command from creating duplicate business effects.
+- **Outboxes** ensure events are saved atomically with state and published after commit.
+- **Consumer idempotency** prevents reprocessing the same event from duplicating downstream effects.
 
-Ba lớp nên phối hợp thay vì chọn một và coi như đã giải quyết toàn bộ.
+Combine all three layers rather than picking one and assuming everything is solved.
 
 ---
 
-## 22. Payment gateway: Không có một DB transaction cho mọi thứ
+## 22. Payment Gateways: No Single DB Transaction Covers Everything
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Transactional
@@ -1125,15 +1125,15 @@ public void payOrder(PayCommand command) {
 }
 ```
 
-Nếu gateway charge thành công nhưng DB commit mất ACK hoặc rollback, application có thể không biết payment effect bên ngoài đã xảy ra. Retry mù quáng có thể **charge hai lần**.
+If the gateway charge succeeds yet DB commit loses ACK or rolls back, the application may not know the external payment occurred. Blind retries can **double-charge**.
 
-### 22.1. Tách financial operation identity
+### 22.1. Separate Financial Operation Identity
 
-Dùng một payment operation ID/idempotency key được gửi ổn định cho gateway nếu gateway hỗ trợ.
+Send a stable payment operation ID / idempotency key to the gateway when supported by the gateway.
 
-### 22.2. Persist workflow state
+### 22.2. Persist Workflow State
 
-Có thể dùng payment intent/state machine với durable operation key:
+Use a payment intent/state machine with a durable operation key:
 
 ```text
 CREATED -> SUBMISSION_PENDING -> PROVIDER_CONFIRMED -> ACCOUNTED
@@ -1142,23 +1142,23 @@ CREATED -> SUBMISSION_PENDING -> PROVIDER_CONFIRMED -> ACCOUNTED
                  UNKNOWN             FAILED/REVERSED
 ```
 
-State transitions cần thiết kế transaction boundaries và recovery. Không gọi gateway với một key mới mỗi retry.
+Design state transitions around explicit transaction boundaries and recovery. Never invoke the gateway with a fresh key on each retry.
 
-### 22.3. Gateway result cũng có ambiguous outcome
+### 22.3. Gateway Results Also Have Ambiguous Outcomes
 
-Nếu HTTP request charge bị timeout, gateway có thể đã xử lý. Phải query provider bằng operation key/transaction reference hoặc đối soát settlement/webhook, không suy ra “chưa charge”.
+If an HTTP charge request times out, the gateway may have processed it. Query the provider using the operation key / transaction reference, or reconcile via settlement/webhooks, instead of assuming "not charged."
 
-### 22.4. Không coi DB outbox là atomic với gateway
+### 22.4. Never Treat a DB Outbox as Atomic with the Gateway
 
-Transactional outbox giúp publish **ý định giao tiếp** sau DB commit, nhưng không biến gateway thành cùng database transaction. Cần idempotency, reconciliation và có thể là compensating actions/refunds theo nghiệp vụ.
+A transactional outbox ensures publishing the **communication intent** after DB commit, yet does not pull the gateway into the database transaction. You still need idempotency, reconciliation, and potentially compensating actions/refunds per business rules.
 
 ---
 
-## 23. Money transfer nội bộ: Giữ ledger idempotent
+## 23. Internal Money Transfers: Keep the Ledger Idempotent
 
-Nếu một transfer giữa hai tài khoản nằm trong cùng database, toàn bộ debit/credit/ledger phải được thực hiện atomically dưới một unique operation key.
+When transferring between two accounts in the same database, all debits, credits, and ledger entries must execute atomically under a unique operation key.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE transfer_operation (
@@ -1174,23 +1174,23 @@ CREATE TABLE transfer_operation (
 );
 ```
 
-Đối với cùng request ID, chỉ một transfer được phép commit. Nếu ACK mất, đối soát `transfer_operation` và ledger entries theo operation identity.
+For a given request ID, at most one transfer commits. If the ACK drops, reconcile `transfer_operation` and ledger entries by operation identity.
 
-### 23.1. Không kiểm tra balances bằng phép trừ để đoán transfer có chạy
+### 23.1. Do Not Inspect Balances by Subtraction to Guess Whether a Transfer Ran
 
-Balances có thể thay đổi bởi nhiều transfers khác trong lúc đó. Chỉ nhìn `balance_before`/`balance_after` không xác định duy nhất một operation đã commit.
+Balances can be modified by other concurrent transfers. Looking at `balance_before`/`balance_after` does not uniquely confirm whether a specific operation committed.
 
-### 23.2. Ledger có transaction reference
+### 23.2. Ledger Entries Carry Transaction References
 
-Entries debit và credit cần tham chiếu transfer/operation ID và được ràng buộc để không duplicate effect khi retry.
+Debit and credit entries should reference the transfer/operation ID and carry constraints preventing duplicate effects on retry.
 
-### 23.3. DB constraints/locking bảo vệ concurrency
+### 23.3. DB Constraints/Locking Protect Concurrency
 
-Idempotency ngăn lặp cùng operation, nhưng không tự ngăn overspending từ hai operations khác nhau; cần account locking/conditional updates/ledger invariants phù hợp.
+Idempotency stops repeating the same operation, yet does not stop two distinct operations from overspending; you still need account locking, conditional updates, or ledger invariants.
 
 ---
 
-## 24. Tại sao `@Version` không thay idempotency key?
+## 24. Why Doesn't `@Version` Replace an Idempotency Key?
 
 JPA optimistic locking:
 
@@ -1199,34 +1199,34 @@ JPA optimistic locking:
 private long version;
 ```
 
-giúp phát hiện concurrent updates trên cùng entity nếu provider mapping và transaction semantics phù hợp.
+detects concurrent updates on the same entity when provider mapping and transaction semantics align.
 
-Nhưng hai retries có thể tạo **hai entity mới**:
+Yet two retries can create **two brand-new entities**:
 
 ```text
 Attempt 1 -> Order#A @Version=0
 Attempt 2 -> Order#B @Version=0
 ```
 
-Không có shared entity identity để optimistic lock coi là conflict.
+There is no shared entity identity for optimistic locking to detect as a conflict.
 
-### 24.1. Unique operation key mới ngăn duplicate creates
+### 24.1. Only a Unique Operation Key Prevents Duplicate Creates
 
-Ràng buộc `(tenant_id, request_id)` đảm bảo cả hai attempts không tạo hai business records cho cùng operation.
+The constraint `(tenant_id, request_id)` guarantees two attempts cannot create two business records for the same operation.
 
-### 24.2. @Version vẫn hữu ích
+### 24.2. `@Version` Remains Useful
 
-Khi retry cập nhật **cùng entity**, optimistic locking bảo vệ lost update, nhưng vẫn cần idempotent command semantics để tránh cộng tiền/trừ tồn kho hai lần.
+When retries update **the same entity**, optimistic locking prevents lost updates, while idempotent command semantics remain necessary to avoid crediting/decrementing twice.
 
-### 24.3. `quantity = quantity - 1` không tự idempotent
+### 24.3. `quantity = quantity - 1` Is Not Idempotent on Its Own
 
-Nếu retry chạy lại DML sau khi first commit đã thành công, quantity có thể giảm hai lần. Cần operation record/conditional update có key tương ứng.
+If a retry reruns DML after the first commit succeeded, quantity drops twice. Use operation records or keyed conditional updates.
 
 ---
 
-## 25. Những câu lệnh có vẻ idempotent nhưng không đủ
+## 25. Statements That Look Idempotent Yet Are Insufficient
 
-So sánh:
+Compare:
 
 ```sql
 UPDATE account
@@ -1234,9 +1234,9 @@ SET status = 'ACTIVE'
 WHERE id = 10;
 ```
 
-Lặp lại có thể có cùng final state trong một số điều kiện.
+Repeating may yield the same final column state under certain conditions.
 
-Trong khi:
+Whereas:
 
 ```sql
 UPDATE inventory
@@ -1244,123 +1244,123 @@ SET available = available - 1
 WHERE product_id = 125;
 ```
 
-Lặp lại **thay đổi state thêm lần nữa**.
+Repeating **changes state a second time**.
 
-### 25.1. Idempotency theo business effect, không chỉ SQL syntax
+### 25.1. Idempotency Is Measured by Business Effects, Not Just SQL Syntax
 
-Dù `SET status = 'ACTIVE'` là idempotent về column value, operation vẫn có thể kích hoạt audit rows, version increments, triggers, outbox events hoặc external workflows. Phải đánh giá toàn transaction.
+Even when `SET status = 'ACTIVE'` is column-idempotent, the operation might generate audit rows, increment versions, fire triggers, create outbox events, or start external workflows. Evaluate the entire transaction.
 
-### 25.2. Upsert không phải bảo chứng hoàn chỉnh
+### 25.2. Upsert Is Not a Complete Guarantee
 
-`INSERT ... ON CONFLICT DO UPDATE` hoặc database `MERGE` có thể giúp bảo vệ uniqueness nhưng không tự giải quyết conflicting payload, duplicate side effects, isolation và lost response.
+`INSERT ... ON CONFLICT DO UPDATE` or database `MERGE` helps enforce uniqueness yet does not automatically resolve conflicting payloads, duplicate side effects, isolation nuances, or lost responses.
 
-### 25.3. Exactly-once processing là mục tiêu có điều kiện
+### 25.3. Exactly-Once Processing Is a Conditional Goal
 
-Trong thực tế, thường xây **at-least-once delivery + idempotent effects + reconciliation**. Không tuyên bố exactly-once end-to-end nếu không có hợp đồng đủ chặt qua mọi systems.
-
----
-
-## 26. Khi nào retry được phép?
-
-Trước khi retry, trả lời:
-
-1. Lần trước **chắc chắn không commit** hay outcome unknown?
-2. Operation có idempotency key ổn định?
-3. Database có unique constraint bảo vệ key?
-4. Mọi business writes có cùng transaction?
-5. External effects có idempotency riêng?
-6. Retry có dùng lại cùng payload digest?
-7. Có giới hạn thời gian/số lần và backoff?
-8. Có reconciliation khi nhiều attempts cùng chạy?
-
-### 26.1. Retry sau confirmed abort
-
-Nếu có bằng chứng transaction đã rollback và business rule cho phép retry, có thể thử lại cùng operation key.
-
-### 26.2. Retry sau unknown
-
-Chỉ retry khi cùng key và implementation có cơ chế ngăn duplicate effects. Nếu không bảo đảm idempotency, chọn **manual reconciliation** hoặc quy trình an toàn hơn thay vì gửi lại.
-
-### 26.3. Không retry lỗi nghiệp vụ vô ích
-
-Validation error, thiếu quyền, payload conflict hoặc số dư không đủ thường không trở thành thành công chỉ nhờ retry ngay.
-
-### 26.4. Không retry quá gắt
-
-Sử dụng exponential backoff/jitter/budget để tránh tạo bão request sau database failover.
+In practice, teams build **at-least-once delivery + idempotent effects + reconciliation**. Never claim end-to-end exactly-once without airtight contracts across every system involved.
 
 ---
 
-## 27. Chính sách timeout và trạng thái UNKNOWN
+## 26. When Is Retrying Permitted?
 
-Một API cần phân biệt:
+Before retrying, answer:
+
+1. Did the previous attempt **definitely not commit**, or is the outcome unknown?
+2. Does the operation have a stable idempotency key?
+3. Does the database enforce a unique constraint on that key?
+4. Are all business writes inside the same transaction?
+5. Do external effects have their own idempotency?
+6. Does the retry carry the same payload digest?
+7. Are time/attempt caps and backoff enforced?
+8. Is reconciliation in place when multiple attempts race?
+
+### 26.1. Retrying After Confirmed Abort
+
+With proof that the transaction rolled back and when business rules allow, retry with the same operation key.
+
+### 26.2. Retrying After Unknown
+
+Retry only with the exact same key and when duplicate effects are prevented. If idempotency cannot be guaranteed, escalate to **manual reconciliation** or a safer workflow rather than resending.
+
+### 26.3. Do Not Pointlessly Retry Business Errors
+
+Validation errors, missing permissions, payload conflicts, or insufficient funds will not succeed by immediately retrying.
+
+### 26.4. Do Not Retry Too Aggressively
+
+Use exponential backoff, jitter, and retry budgets to avoid retry storms after database failovers.
+
+---
+
+## 27. Timeout Policies and the `UNKNOWN` State
+
+An API must distinguish:
 
 ```text
 Client request timeout  != DB transaction rollback
 JDBC socket timeout     != DB transaction rollback
-SQL statement timeout   != luôn là commit outcome unknown
-COMMIT ACK lost         => outcome có thể unknown
+SQL statement timeout   != always unknown commit outcome
+COMMIT ACK lost         => outcome may be unknown
 ```
 
-### 27.1. Timeout ở giai đoạn trước commit
+### 27.1. Timeouts in Pre-Commit Phases
 
-Nếu database trả error cụ thể và transaction được xác nhận abort, có thể phân loại definite failure. Nhưng mất connection chung chung không nói đủ giai đoạn.
+If the database returns a specific error and the transaction is confirmed aborted, classify as a definite failure. Generic connection drops rarely tell you the exact phase.
 
-### 27.2. Timeout ở commit boundary
+### 27.2. Timeouts at the Commit Boundary
 
-Nếu không có kết quả chắc chắn, đánh dấu outcome unknown trong điều khiển ứng dụng.
+Without a certain result, represent the outcome as unknown in application control flow.
 
-### 27.3. Deadline phải có điểm dừng
+### 27.3. Deadlines Must Have a Stopping Point
 
-Không giữ HTTP request vô hạn để chờ primary. Sau một bounded probe/retry, trả trạng thái theo API contract và cho phép status endpoint hoặc client retry cùng key.
+Never hold an HTTP request open indefinitely waiting on the primary. After a bounded probe/retry budget, return a status matching the API contract and let clients poll a status endpoint or retry with the same key.
 
-### 27.4. Không nói “transaction pending” nếu chưa durable
+### 27.4. Never Claim "Transaction Pending" Unless Durable
 
-Nếu không có operation record đã commit, trả 202 Accepted với ngụ ý “server chắc chắn đã nhận và sẽ xử lý” có thể sai. Phải phân biệt `accepted-and-durable` với `outcome-unknown`.
+Without a committed operation record, returning `202 Accepted` implying "the server definitely received and will process this" can be false. Distinguish `accepted-and-durable` from `outcome-unknown`.
 
 ---
 
-## 28. Mapping HTTP responses
+## 28. Mapping HTTP Responses
 
-| Tình huống | Response tham khảo | Điều cần thể hiện |
+| Scenario | Reference response | What it must convey |
 |---|---|---|
 | Order commit confirmed | `201 Created` | Resource ID/URI |
-| Retry same key/payload, record đã commit | `200 OK` hoặc replay original successful result | Cùng Order ID |
-| Key trùng nhưng payload khác | `409 Conflict` | Không tạo resource mới |
-| Workflow accepted và durable state có sẵn nhưng chưa xong | `202 Accepted` | Status endpoint/operation ID |
-| Commit outcome unknown, không có durable pending record xác nhận | `503/504/5xx` hoặc error contract riêng | Không khẳng định rollback; retry cùng key |
-| Client validation sai | `400/422` theo API | Không thực hiện command |
-| Unauthorized tenant | `401/403/404` theo security policy | Không lộ operation của tenant khác |
+| Retry same key/payload, record already committed | `200 OK` or replay original success response | Same Order ID |
+| Same key yet different payload | `409 Conflict` | No new resource created |
+| Workflow accepted and durable state exists yet unfinished | `202 Accepted` | Status endpoint / operation ID |
+| Commit outcome unknown, no confirmed durable pending record | `503/504/5xx` or dedicated error contract | Never claim rollback; retry with same key |
+| Invalid client validation | `400/422` per API | Command not executed |
+| Unauthorized tenant | `401/403/404` per security policy | Never leak another tenant's operations |
 
-Đây là gợi ý API design, không phải quy tắc bắt buộc HTTP từ JPA. Quan trọng nhất là **response không khẳng định outcome khác với evidence**.
+These are API design guidelines, not HTTP rules mandated by JPA. Most importantly, **responses must never state an outcome contradicting available evidence**.
 
-### 28.1. Response cần nêu khóa retry
+### 28.1. Responses Should Name the Retry Key
 
-Nếu trả lỗi tạm thời hoặc unknown, cung cấp operation/request ID và hướng dẫn dùng lại idempotency key; không bắt client tự tạo command mới.
+When returning a temporary or unknown error, provide the operation/request ID and instruct callers to reuse the idempotency key rather than starting a brand-new command.
 
-### 28.2. Không leak database internals
+### 28.2. Do Not Leak Database Internals
 
-Không trả full SQL, JDBC URL, connection credentials, stack trace hoặc raw transaction log ra response.
+Never return full SQL, JDBC URLs, connection credentials, stack traces, or raw transaction logs in responses.
 
-### 28.3. Status endpoint
+### 28.3. Status Endpoint
 
-Một endpoint:
+An endpoint:
 
 ```http
 GET /operations/{requestId}
 ```
 
-có thể trả trạng thái xác nhận theo authenticated tenant. Nếu chưa có receipt, có thể trả `UNKNOWN/NOT_YET_CONFIRMED`, **không** suy luận definitive not-found ngay sau sự cố nếu operation còn trong reconciliation window.
+can return confirmed status for the authenticated tenant. If no receipt exists yet, return `UNKNOWN`/`NOT_YET_CONFIRMED`—**do not** infer definitive not-found immediately after an outage while within the reconciliation window.
 
-### 28.4. Không coi HTTP 200 là bằng chứng duy nhất của caller
+### 28.4. Callers Must Not Treat HTTP 200 as the Sole Proof
 
-HTTP success response cũng có thể bị mất trên đường truyền. Client nên dùng idempotency key/status API để xử lý trường hợp server đã commit nhưng response HTTP không đến.
+An HTTP success response can also drop in transit. Clients need idempotency keys and status APIs to handle cases where the server committed yet the HTTP response never arrived.
 
 ---
 
-## 29. State machine cho operation bền vững
+## 29. State Machine for Durable Operations
 
-Với quy trình dài nhiều bước, có thể cần state machine:
+Multi-step workflows may need an explicit state machine:
 
 ```text
 REQUESTED (durable)
@@ -1372,45 +1372,45 @@ PROCESSING (leased/fenced)
       |
       +----> FAILED (definite)
       |
-      +----> UNKNOWN (cần reconciliation)
+      +----> UNKNOWN (needs reconciliation)
                      |
                      +--> SUCCEEDED
                      +--> FAILED/RETRYABLE
                      +--> MANUAL_REVIEW
 ```
 
-### 29.1. Đây là workflow nhiều transaction
+### 29.1. This Is a Multi-Transaction Workflow
 
-Khác với receipt atomically ghi cùng Order trong một transaction, trạng thái REQUESTED có thể được commit trước để đảm bảo request được nhận. Khi đó worker phải có cơ chế lease/fencing/idempotency để tránh hai workers cùng tạo effect.
+Unlike a receipt written atomically with Order in one transaction, `REQUESTED` may commit first to ensure the request is durably captured. Workers then need leases, fencing, and idempotency so two workers cannot duplicate effects.
 
-### 29.2. `PROCESSING` không có nghĩa đã commit Order
+### 29.2. `PROCESSING` Does Not Mean Order Committed
 
-Một request record trước đó có thể cho biết workflow được nhận, nhưng effect có thể chưa thành công. Không suy luận chỉ từ processing flag.
+A prior request record shows the workflow was accepted, yet effects may not have succeeded. Never infer completion from a processing flag.
 
-### 29.3. Leases và fencing
+### 29.3. Leases and Fencing
 
-Nếu worker A bị timeout và worker B nhận lại job, A có thể tỉnh lại sau đó. Cần token generation/fencing hoặc optimistic version để old worker không ghi đè state mới; các business effects vẫn phải idempotent theo operation ID.
+If worker A times out and worker B picks up the job, A might wake up afterward. Use generation/fencing tokens or optimistic versions so stale workers cannot overwrite newer state; business effects must still be idempotent by operation ID.
 
-### 29.4. Manual review có chỗ đứng
+### 29.4. Manual Review Has Its Place
 
-Khi mất khả năng chứng minh outcome và business effect không thể retry an toàn (ví dụ external provider không có idempotency), hệ thống cần quy trình đối soát con người thay vì tiếp tục tự động thử.
+When proving the outcome fails and the business effect cannot safely retry (e.g., an external provider lacking idempotency), route to human reconciliation instead of endlessly retrying automatically.
 
 ---
 
-## 30. “Không thấy receipt” sau timeout nên làm gì?
+## 30. What If No Receipt Is Found After a Timeout?
 
-Một decision flow:
+A decision flow:
 
 ```text
-Commit trả exception / connection lost
+Commit throws exception / connection lost
                 |
                 v
-      Có definite abort evidence?
+      Definite abort evidence?
          /                 \
-       Có                  Không
-        |                    |
-        v                    v
-   FAILED/RETRYABLE     OUTCOME_UNKNOWN
+       Yes                 No
+        |                   |
+        v                   v
+   FAILED/RETRYABLE    OUTCOME_UNKNOWN
                               |
                               v
                      New transaction + primary
@@ -1418,137 +1418,137 @@ Commit trả exception / connection lost
                    +----------+-----------+
                    |                      |
                    v                      v
-               Có receipt             Không thấy
+             Receipt found            Not found
                    |                      |
                    v                      v
-            Digest khớp?            Retry probe bounded
+            Digest matches?         Bounded probe retry
               /      \                    |
-            Có       Không                v
-             |         |             Có evidence?
-             v         v                /      \
-          CONFIRMED  CONFLICT          Có      Không
-                                       |         |
-                                       v         v
-                                    RESOLVED   UNKNOWN
-                                                |
-                                                v
-                                    Retry same key only
-                                    if effects idempotent;
-                                    otherwise reconcile
+            Yes      No                   v
+             |        |              Evidence found?
+             v        v                /      \
+         CONFIRMED  CONFLICT         Yes      No
+                                      |        |
+                                      v        v
+                                  RESOLVED  UNKNOWN
+                                               |
+                                               v
+                                   Retry SAME key only
+                                   if effects idempotent;
+                                   otherwise reconcile
 ```
 
-### 30.1. Positive evidence và negative evidence không đối xứng
+### 30.1. Positive and Negative Evidence Are Asymmetric
 
-Receipt tồn tại và digest khớp, khi atomicity contract được đảm bảo, là evidence mạnh. Không tìm thấy ngay sau connection loss là evidence yếu.
+An existing receipt with a matching digest under atomicity guarantees is strong evidence. Not finding it immediately after connection loss is weak evidence.
 
-### 30.2. Một deadline không thay đổi chân lý
+### 30.2. A Deadline Does Not Change Ground Truth
 
-Hết 30 giây mà chưa thấy record không tự chứng minh DB sẽ không commit, nhất là khi failover/network partition. Deadline chỉ quyết định **bao lâu hệ thống chờ tự động** trước khi chuyển trạng thái phục hồi tiếp theo.
-
----
-
-## 31. Database failover và durability contract
-
-Một database cluster có nhiều replication modes, quorum policies và failover behaviors. Hệ quả của một commit acknowledgment phụ thuộc cả DB và topology.
-
-### 31.1. Single-node database
-
-Với một database instance và durable transaction log, sau khi commit được xác nhận, dữ liệu được xử lý theo durability contract của DB. Mất ACK vẫn khiến client không biết outcome.
-
-### 31.2. Asynchronous replication
-
-Một primary có thể nhận commit nhưng replica chưa bắt kịp. Nếu failover xảy ra trước replication, số phận transaction trên new primary phụ thuộc recovery/RPO contract. Cần hiểu topology để quyết định read verification.
-
-### 31.3. Synchronous/quorum replication
-
-Có thể giảm rủi ro mất committed data khi failover, nhưng không loại bỏ vấn đề **client không nhận được ACK**.
-
-### 31.4. Driver error code cần đặt trong ngữ cảnh
-
-SQLSTATE, vendor error code và exception chain có thể giúp phân loại một lỗi, nhưng không có một quy tắc JPA portable “mọi SQLException với mã X nghĩa là transaction chắc chắn rollback” áp cho mọi DB/driver/topology.
-
-### 31.5. Không suy từ kết nối mới thành công rằng old transaction đã rollback
-
-Recovery cần kiểm tra operation identity/receipt, không chỉ health check “DB đã online lại”.
+Reaching 30 seconds without seeing a record does not prove the DB will never commit, particularly during failovers or network partitions. Deadlines only bound **how long the system waits automatically** before transitioning to the next recovery state.
 
 ---
 
-## 32. JPA exception và provider wrappers
+## 31. Database Failover and Durability Contracts
 
-Ở các stack khác nhau, commit failure có thể xuất hiện qua:
+Database clusters vary in replication modes, quorum rules, and failover behaviors. Commit acknowledgment guarantees depend on both the DB and its topology.
+
+### 31.1. Single-Node Database
+
+With one database instance and a durable transaction log, once commit is confirmed, data follows the DB's durability contract. Losing the ACK still leaves the client ignorant of the outcome.
+
+### 31.2. Asynchronous Replication
+
+A primary may commit while replicas lag behind. If failover happens before replication catches up, the transaction's fate on the new primary depends on recovery/RPO policies. Understand your topology when designing read verification.
+
+### 31.3. Synchronous / Quorum Replication
+
+Reduces the risk of losing committed data during failover, yet does not eliminate **clients missing ACKs**.
+
+### 31.4. Driver Error Codes Need Context
+
+SQLState, vendor error codes, and exception chains help classify failures, yet there is no portable JPA rule saying "any `SQLException` with code X means the transaction definitely rolled back" across all DBs, drivers, and topologies.
+
+### 31.5. A Fresh Connection Succeeding Does Not Prove the Old Transaction Rolled Back
+
+Recovery must inspect the operation identity/receipt, not just a health check saying "the DB is back online."
+
+---
+
+## 32. JPA Exceptions and Provider Wrappers
+
+Across different stacks, commit failures surface via:
 
 - `jakarta.persistence.RollbackException`.
 - `jakarta.persistence.PersistenceException`.
 - Spring `TransactionSystemException`.
-- Spring `DataAccessException` subtype.
+- Spring `DataAccessException` subtypes.
 - Hibernate JDBC/transaction exceptions.
-- JDBC `SQLException` trong cause chain.
+- JDBC `SQLException` in the cause chain.
 - Container/JTA-specific transaction exceptions.
 
-Không phải tất cả những classes này đều có cùng commit semantics.
+Not all of these classes share identical commit semantics.
 
-### 32.1. `RollbackException` không phải phép tiên đoán mạng
+### 32.1. `RollbackException` Is Not a Network Oracle
 
-Một exception class có tên rollback có thể cho biết transaction không commit thành công theo transaction manager, nhưng nếu sự cố mạng khiến DB outcome thực sự không biết, ứng dụng cần tin vào bằng chứng cụ thể từ manager/driver và recovery logs, không chỉ đoán theo tên.
+An exception named `RollbackException` indicates the transaction did not commit cleanly per the transaction manager, yet when a network fault leaves DB outcome genuinely unknown, rely on concrete evidence from managers/drivers and recovery logs rather than guessing from the class name.
 
-### 32.2. Đừng parse message text làm logic cốt lõi
+### 32.2. Do Not Build Core Logic by Parsing Message Text
 
-Thông báo “connection reset” có thể thay đổi theo driver/version/locale. Logic phân loại nên dùng error code/cause types và kiểm thử fault scenarios, đồng thời có fallback UNKNOWN khi bằng chứng không đủ.
+Messages like `"connection reset"` vary by driver, version, and locale. Classification should use error codes, cause types, and fault-scenario tests, falling back to `UNKNOWN` when evidence is insufficient.
 
-### 32.3. Preserve cause chain
+### 32.3. Preserve the Cause Chain
 
-Khi chuyển thành domain/infrastructure exception, giữ original cause và transaction phase trong telemetry. Không ném `new RuntimeException("Failed")` khiến mất SQLSTATE hoặc network diagnostic quan trọng.
+When wrapping into domain/infrastructure exceptions, retain the original cause and transaction phase in telemetry. Never throw `new RuntimeException("Failed")` discarding SQLState or critical network diagnostics.
 
-### 32.4. Có thể không biết chính xác phase
+### 32.4. The Exact Phase May Be Unclear
 
-Trong Spring interceptor, exception đến từ commit call được wrapper; cần tracing để biết SQL/flush đã hoàn thành và `COMMIT` đã được attempt. Dù tracing tốt, vẫn có trường hợp không thể quyết định durable outcome từ phía client.
-
----
-
-## 33. Connection pooling và EntityManager lifecycle
-
-Connection pool có thể tự đóng/evict connection bị hỏng. Tuy nhiên không nên:
-
-- Đưa một JDBC Connection hỏng về pool như connection khỏe.
-- Dùng cùng EntityManager để query xác minh sau commit exception.
-- Coi pool health check là bằng chứng rollback.
-- Tự mở transaction mới trên same physical connection không xác định state.
-
-### 33.1. Kết thúc scope cũ
-
-Đóng EntityManager/để container dispose transaction resources theo framework contract, log exception rồi chuyển reconciliation sang scope mới.
-
-### 33.2. Đối soát cần connection mới
-
-Một fresh EntityManager/transaction thường sẽ lấy connection phù hợp. Nhưng nếu middleware route tới replica, phải chủ động đảm bảo query authoritative.
-
-### 33.3. Timeout các lớp có thể khác nhau
-
-Phân biệt pool acquisition timeout, socket timeout, statement timeout và transaction timeout. Chúng có các ảnh hưởng khác nhau và không tự có cùng recovery semantics.
+Inside Spring interceptors, commit-time exceptions are wrapped; tracing helps verify SQL/flush finished and `COMMIT` was attempted. Even with strong tracing, client-side knowledge can still be insufficient to prove durable outcome.
 
 ---
 
-## 34. Khi nào nên dùng transaction-status API?
+## 33. Connection Pooling and EntityManager Lifecycle
 
-Một số transaction managers hoặc database services có recovery/status APIs. Nếu được thiết kế để truy vấn bằng **transaction ID bền vững** và cung cấp authoritative outcome, có thể dùng chúng.
+Connection pools may automatically close/evict broken connections. Still, never:
 
-### 34.1. JPA portable không có commit receipt API
+- Return a broken JDBC connection to the pool as healthy.
+- Reuse the same EntityManager for verification queries after a commit exception.
+- Treat a pool health check as proof of rollback.
+- Start a new transaction on the same physical connection whose state is unknown.
 
-`EntityTransaction.isActive()` không trả lời “server đã commit lúc kết nối mất hay chưa”. JPA `EntityManager` không có method portable trả durable transaction decision sau khi session bị mất.
+### 33.1. End the Old Scope
 
-### 34.2. XA recovery
+Close the EntityManager or let the container dispose transaction resources per framework contract, log the exception, and move reconciliation to a fresh scope.
 
-Trong hệ thống XA, transaction manager có recovery log/Xid và cơ chế reconcile in-doubt branches. Cần quy trình vận hành riêng, không tự resolve heuristic outcomes bằng cách đọc một business table rồi giả định mọi resources đồng nhất.
+### 33.2. Reconciliation Needs a Fresh Connection
 
-### 34.3. Business receipt thường dễ bảo trì hơn
+A fresh EntityManager/transaction normally leases an appropriate connection. If middleware routes reads to replicas, explicitly enforce authoritative primary routing.
 
-Một row có unique operation ID và atomic business state hỗ trợ kết luận nghiệp vụ trực tiếp, không buộc application phải phụ thuộc internals của DB commit protocol.
+### 33.3. Timeouts Differ Across Layers
+
+Distinguish pool acquisition timeouts, socket timeouts, statement timeouts, and transaction timeouts. They have different impacts and recovery semantics.
 
 ---
 
-## 35. Transactional inbox cho consumers
+## 34. When Should Transaction-Status APIs Be Used?
 
-Khi event từ broker bị gửi lại, consumer cũng có thể gặp ambiguous DB commit:
+Some transaction managers or database services provide recovery/status APIs. If designed to query by **durable transaction ID** and return authoritative outcomes, they can be used.
+
+### 34.1. Portable JPA Has No Commit Receipt API
+
+`EntityTransaction.isActive()` does not answer "did the server commit when the connection dropped?" JPA `EntityManager` has no portable method returning durable transaction decisions after session loss.
+
+### 34.2. XA Recovery
+
+In XA systems, transaction managers maintain recovery logs/Xids and reconcile in-doubt branches. That requires dedicated operational procedures—never resolve heuristic outcomes by reading a single business table and assuming all resources agree.
+
+### 34.3. Business Receipts Are Usually Easier to Maintain
+
+A row with a unique operation ID and atomic business state yields direct business verification without coupling the application to DB commit protocol internals.
+
+---
+
+## 35. Transactional Inbox for Consumers
+
+When broker events are redelivered, consumers face ambiguous DB commits too:
 
 ```text
 Broker delivers OrderPaid(eventId=E)
@@ -1557,11 +1557,11 @@ COMMIT ACK lost
 Broker redelivers E
 ```
 
-Nếu consumer không lưu event ID, nó có thể xử lý hai lần.
+Without storing the event ID, the consumer can process the event twice.
 
-### 35.1. Inbox pattern
+### 35.1. Inbox Pattern
 
-Trong cùng DB transaction:
+In the same DB transaction:
 
 ```sql
 INSERT INTO processed_event (consumer_name, event_id)
@@ -1572,506 +1572,506 @@ SET reserved = reserved + 1
 WHERE product_id = 125;
 ```
 
-Đặt UNIQUE `(consumer_name,event_id)`. Khi redelivery, duplicate inbox key cho biết event đã được xử lý trong một committed transaction, nhưng vẫn cần kiểm tra payload/handler semantics và có thể đọc receipt riêng nếu operation phức tạp.
+Add `UNIQUE (consumer_name, event_id)`. On redelivery, a duplicate inbox key shows the event already processed in a committed transaction—still verify payload/handler semantics and read dedicated receipts if the operation is complex.
 
-### 35.2. Không ACK broker trước khi DB commit
+### 35.2. Never ACK the Broker Before DB Commit
 
-Nếu consumer ACK sớm rồi DB rollback, event có thể bị mất. Nếu ACK sau commit và ACK bị mất, broker có thể redeliver; inbox/idempotency giải quyết duplicate delivery.
+ACKing early followed by DB rollback loses the event. ACKing after commit when the ACK drops causes broker redelivery; inbox/idempotency absorbs duplicate delivery.
 
-### 35.3. Inbox và outbox phối hợp
+### 35.3. Inbox and Outbox Work Together
 
-Outbox bảo vệ publish từ transaction nguồn; inbox bảo vệ processing tại đích. Cả hai đều cần operation identity ổn định và durable constraints.
+Outboxes protect publishing from source transactions; inboxes protect processing at destinations. Both require stable operation identities and durable constraints.
 
 ---
 
-## 36. Test tình huống lỗi thật: Không chỉ mock commit exception
+## 36. Testing Real Failure Scenarios: Do Not Only Mock Commit Exceptions
 
-Một unit test có thể viết:
+A unit test might do:
 
 ```java
 when(transactionManager.commit(any()))
     .thenThrow(new RuntimeException("connection reset"));
 ```
 
-Nó kiểm tra application branching nhưng **không chứng minh** database đã commit hay rollback khi connection bị ngắt ở từng thời điểm.
+This tests application branching, yet **does not prove** whether the database committed or rolled back when connections drop at different points.
 
-### 36.1. Các fault windows cần mô phỏng
+### 36.1. Fault Windows to Simulate
 
-| Cửa sổ lỗi | Khả năng | Kỳ vọng hệ thống |
+| Fault window | Possibility | System expectation |
 |---|---|---|
-| Trước BEGIN | Chưa có transaction | Không effect |
-| Sau BEGIN, trước INSERT | Có transaction chưa commit | Không duplicate sau retry |
-| Sau INSERT/FLUSH, trước COMMIT | Uncommitted writes | Không tuyên bố commit |
-| Sau gửi COMMIT, trước DB quyết định | Unknown từ client | Reconcile |
-| Sau DB commit, trước ACK | DB đã commit, client nhận lỗi | Retry không tạo duplicate |
-| Sau ACK DB, trước HTTP response | Server biết commit, client timeout | Retry trả cùng result |
-| Trong primary failover | Outcome phụ thuộc DB topology | Không kết luận chỉ từ timeout |
-| Trong outbox publish | Broker có thể đã nhận | Consumer idempotent |
-| Khi consumer commit, trước broker ACK | DB đã apply, event redelivery | Inbox ngăn duplicate |
+| Before BEGIN | No transaction | No effect |
+| After BEGIN, before INSERT | Uncommitted transaction | No duplicates after retry |
+| After INSERT/FLUSH, before COMMIT | Uncommitted writes | Never claim committed |
+| After sending COMMIT, before DB decision | Unknown to client | Reconcile |
+| After DB commit, before ACK | DB committed, client got error | Retry creates no duplicates |
+| After DB ACK, before HTTP response | Server knows commit, client timed out | Retry returns same result |
+| During primary failover | Outcome depends on DB topology | Never conclude solely from timeout |
+| During outbox publish | Broker may have received | Consumer idempotent |
+| After consumer commit, before broker ACK | DB applied, event redelivered | Inbox prevents duplicates |
 
-### 36.2. Network proxy/fault injection
+### 36.2. Network Proxy / Fault Injection
 
-Trong môi trường test cô lập, dùng network proxy hoặc test harness để cắt connection tại giai đoạn COMMIT/ACK. Không làm thí nghiệm này trên database production.
+In isolated test environments, use a network proxy or test harness to sever connections during COMMIT/ACK. Never run such experiments against production databases.
 
-### 36.3. Không thể tái hiện hoàn toàn bằng sleep đơn giản
+### 36.3. Simple Sleeps Cannot Reproduce All Fault Windows
 
-Thêm `Thread.sleep()` trước `commit()` chỉ làm chậm, không đảm bảo kết nối bị ngắt sau database commit nhưng trước ACK. Test cần kiểm soát failure point hoặc xác minh database state cuối.
+Adding `Thread.sleep()` before `commit()` only slows execution; it does not sever the connection after DB commit and before ACK. Tests need deterministic fault points or verification of final database state.
 
-### 36.4. Xác minh outcome bằng khóa nghiệp vụ
+### 36.4. Verify Outcomes by Business Key
 
-Dù client nhận timeout, sau recovery phải assert không có hơn một Order/Transfer với cùng key, và receipt đúng với business state.
-
----
-
-## 37. Kịch bản integration test: Commit thực sự thành công nhưng ACK bị mất
-
-Giả định test harness có thể gây fault đúng cửa sổ sau khi database commit thành công.
-
-Các bước:
-
-1. Chuẩn bị request K với digest P.
-2. Gọi create-order; fault injector làm client không nhận COMMIT ACK.
-3. Facade nhận error/UNKNOWN.
-4. Mở fresh transaction trên primary.
-5. Truy vấn `(tenantId,K)` và xác nhận receipt tồn tại.
-6. Retry cùng K/P.
-7. Assert cùng Order ID được trả.
-8. Assert chỉ có một Order và đúng số OrderLines.
-9. Assert chỉ có một outbox event logical ID (hoặc duplicate delivery được dedupe).
-10. Assert không có side effect ngoài DB bị gọi hai lần.
-
-### 37.1. Positive case là bài test quan trọng nhất
-
-Rất nhiều hệ thống chỉ test “commit fail và rollback” rồi tự tin retry. Cửa sổ **đã commit nhưng không nhận ACK** mới là nơi duplicate bugs xuất hiện.
-
-### 37.2. Đừng chỉ assert HTTP status
-
-Dù HTTP trả 500 ở first attempt, database state có thể đã commit. Test phải đọc data qua transaction độc lập và kiểm tra business uniqueness.
+Even when the client times out, post-recovery assertions must confirm at most one Order/Transfer per key and a receipt matching business state.
 
 ---
 
-## 38. Kịch bản integration test: Transaction bị rollback
+## 37. Integration Test Scenario: Commit Succeeded Yet ACK Dropped
 
-Thiết kế test có database trả definitive abort, chẳng hạn constraint violation trước commit.
+Assume the test harness injects a fault right after the database commits.
 
-1. Gửi request K/P.
-2. Gây lỗi constraint khiến transaction rollback.
-3. Xác nhận bằng fresh transaction không thấy Order/Receipt/Outbox.
-4. Nếu business policy cho retry sau sửa input, retry K/P hoặc key mới tùy contract.
-5. Assert không có partial business writes.
+Steps:
 
-### 38.1. Không giả lập lỗi bằng commit ACK lost
+1. Prepare request K with digest P.
+2. Call create-order; fault injector prevents the client from receiving COMMIT ACK.
+3. Facade receives error/`UNKNOWN`.
+4. Open a fresh transaction on primary.
+5. Query `(tenantId, K)` and verify the receipt exists.
+6. Retry with the same K/P.
+7. Assert the same Order ID is returned.
+8. Assert only one Order and the exact expected OrderLines exist.
+9. Assert only one logical outbox event ID exists (or duplicate deliveries are deduplicated).
+10. Assert no non-DB side effect ran twice.
 
-Một connection reset không cho phép assert “rollback chắc chắn”. Để test confirmed abort, cần một điều kiện làm transaction thực sự abort và có evidence.
+### 37.1. The Positive Case Is the Most Important Test
 
-### 38.2. Không bỏ qua constraint error
+Many teams test only "commit fails and rolls back" and then trust retries. The **"committed yet ACK lost"** window is where duplicate bugs hide.
 
-Nếu transaction bị rollback vì unique constraint khác (ví dụ product SKU), hãy trả đúng conflict/rejected outcome, không tự chuyển thành commit unknown không có thông tin.
+### 37.2. Do Not Assert Only HTTP Status
 
----
-
-## 39. Kịch bản integration test: Hai retries đồng thời
-
-Dùng cùng `(tenantId,requestId)` nhưng gửi hai concurrent requests.
-
-Kỳ vọng:
-
-- Một winner có thể INSERT/COMMIT.
-- Request còn lại có thể chờ, nhận unique conflict hoặc trả UNKNOWN tùy timeout/driver.
-- Sau reconciliation, cả hai clients cùng nhận **một Order ID** khi payload khớp.
-- Nếu payload khác, second request nhận `CONFLICTING_REQUEST`.
-- Không có hai business effects và không có external double-charge.
-
-### 39.1. Unique key có thể gây lock waits
-
-Concurrent INSERT cùng unique key có thể chờ transaction trước kết thúc. Cần connection/pool timeout và retry budget hợp lý.
-
-### 39.2. Đừng query trên aborted transaction
-
-Khi second attempt nhận unique violation, mở transaction mới để đọc receipt; không cố SELECT tiếp trong một transaction đã failed.
-
-### 39.3. Tests phải dùng DB thật
-
-Một in-memory mock không kiểm tra database uniqueness, transaction isolation hoặc lock behavior.
+Even if the first attempt returned HTTP 500, the database state may have committed. Tests must inspect data via an independent transaction and verify business uniqueness.
 
 ---
 
-## 40. Kịch bản integration test: Primary/replica lag
+## 38. Integration Test Scenario: Transaction Rolled Back
 
-1. App ghi Order/Receipt lên primary.
-2. Cắt ACK/giả lập mất response.
-3. Đọc replica ngay sau đó; có thể chưa thấy receipt.
-4. Đọc primary; nếu thấy receipt, xác nhận commit theo consistency contract.
-5. Đảm bảo recovery không phân loại thất bại chỉ vì replica read miss.
-6. Retry cùng key và assert không duplicate.
+Design a test where the database produces a definitive abort, such as a pre-commit constraint violation.
 
-Nếu production dùng primary routing tự động theo `readOnly=true`, cần test để đảm bảo reader thực sự đi primary.
+1. Submit request K/P.
+2. Trigger a constraint violation causing transaction rollback.
+3. Verify in a fresh transaction that Order, Receipt, and Outbox are absent.
+4. If business policy allows retrying after fixing input, retry K/P or a new key per contract.
+5. Assert zero partial business writes exist.
 
----
+### 38.1. Do Not Simulate Rollback Using Lost Commit ACK
 
-## 41. Kịch bản integration test: Process crash
+A connection reset does not let you assert "definitely rolled back." To test confirmed aborts, use an error condition that demonstrably aborts the transaction with evidence.
 
-Một process crash có thể xảy ra:
+### 38.2. Do Not Ignore Other Constraint Errors
 
-- Trước khi transaction được bắt đầu.
-- Sau khi INSERT/FLUSH nhưng trước COMMIT.
-- Sau khi COMMIT được chấp nhận nhưng trước khi HTTP response.
-- Sau khi response đã được build nhưng trước khi gửi hết bytes.
-
-### 41.1. Key phải tồn tại ở client/job scheduler
-
-Nếu request ID chỉ được server sinh trong RAM sau khi nhận request, một crash có thể khiến client không biết key để retry. API cần chiến lược cung cấp/nhận operation key trước business effect.
-
-### 41.2. Process restart không được xóa idempotency evidence
-
-Receipt cần durable DB storage, không chỉ cache RAM của application instance.
-
-### 41.3. Recovery worker
-
-Nếu có durable workflow request table, worker sau restart có thể tìm operations chưa rõ kết quả, đối soát và re-drive bằng cùng idempotency key.
+If the transaction rolled back due to a different unique constraint (e.g., product SKU), return the proper conflict/rejected outcome rather than falling back to an uninformed commit-unknown state.
 
 ---
 
-## 42. Quan sát và metrics khi commit outcome unknown
+## 39. Integration Test Scenario: Two Concurrent Retries
 
-Nên thu thập:
+Use the same `(tenantId, requestId)` and send two concurrent requests.
 
-| Metric | Tác dụng |
+Expectations:
+
+- One winner can INSERT/COMMIT.
+- The other may wait, hit a unique conflict, or return `UNKNOWN` depending on timeouts/drivers.
+- After reconciliation, both clients receive **the same Order ID** when payloads match.
+- If payloads differ, the second request receives `CONFLICTING_REQUEST`.
+- Zero duplicate business effects and zero external double-charges.
+
+### 39.1. Unique Keys Can Cause Lock Waits
+
+Concurrent INSERTs with the same unique key can wait for the earlier transaction to finish. Configure connection/pool timeouts and retry budgets properly.
+
+### 39.2. Do Not Query Inside an Aborted Transaction
+
+When the second attempt gets a unique violation, open a fresh transaction to read the receipt; never try running SELECT inside a failed transaction.
+
+### 39.3. Tests Must Run Against a Real DB
+
+In-memory mocks test neither database uniqueness, transaction isolation, nor locking behavior.
+
+---
+
+## 40. Integration Test Scenario: Primary/Replica Lag
+
+1. App writes Order/Receipt to primary.
+2. Sever ACK / simulate lost response.
+3. Immediately query replica; receipt may not be visible yet.
+4. Query primary; if receipt exists, confirm commit per consistency contract.
+5. Ensure recovery does not classify as failed merely due to a replica read miss.
+6. Retry with the same key and assert no duplicates.
+
+If production routes automatically based on `readOnly=true`, write a test confirming the reader genuinely targets primary.
+
+---
+
+## 41. Integration Test Scenario: Process Crash
+
+A process crash can happen:
+
+- Before the transaction starts.
+- After INSERT/FLUSH yet before COMMIT.
+- After COMMIT is accepted yet before the HTTP response.
+- After the response is built yet before all bytes are sent.
+
+### 41.1. Keys Must Exist on the Client or Job Scheduler
+
+If the request ID is generated solely in server RAM after receiving the request, a crash leaves the client without a key for retrying. APIs need strategies to supply or receive operation keys before business effects occur.
+
+### 41.2. Process Restarts Must Not Erase Idempotency Evidence
+
+Receipts need durable DB storage, not just in-memory JVM caches.
+
+### 41.3. Recovery Workers
+
+With a durable workflow request table, a post-restart worker can scan operations in unknown states, reconcile them, and re-drive using the same idempotency key.
+
+---
+
+## 42. Observability and Metrics for Unknown Commit Outcomes
+
+Collect:
+
+| Metric | Purpose |
 |---|---|
-| `db_commit_attempts` | Tổng số commit attempts |
-| `db_commit_errors` | Lỗi quan sát tại transaction boundary |
-| `commit_outcome_unknown_total` | Số operations cần đối soát |
-| `receipt_probe_success_total` | Số unknown được xác nhận qua receipt |
-| `receipt_probe_errors_total` | Lỗi đường đối soát |
-| `idempotency_replay_total` | Số retries đã trả lại kết quả cũ |
-| `idempotency_payload_conflict_total` | Cùng key nhưng payload khác |
-| `reconciliation_age_seconds` | Thời gian từ unknown tới resolved |
-| `manual_review_backlog` | Operations cần con người |
-| `duplicate_business_effect_incidents` | Chỉ số correctness quan trọng |
-| `outbox_delivery_retry_total` | Retry publish after commit |
-| `db_failover_events` | Correlate unknown spikes với DB topology |
+| `db_commit_attempts` | Total commit attempts |
+| `db_commit_errors` | Errors observed at the transaction boundary |
+| `commit_outcome_unknown_total` | Operations requiring reconciliation |
+| `receipt_probe_success_total` | Unknowns resolved via receipts |
+| `receipt_probe_errors_total` | Reconciliation path failures |
+| `idempotency_replay_total` | Retries returning stored prior results |
+| `idempotency_payload_conflict_total` | Same key with differing payloads |
+| `reconciliation_age_seconds` | Duration from unknown to resolved |
+| `manual_review_backlog` | Operations awaiting human intervention |
+| `duplicate_business_effect_incidents` | Critical correctness indicator |
+| `outbox_delivery_retry_total` | Post-commit publishing retries |
+| `db_failover_events` | Correlate unknown spikes with DB topology |
 
 ### 42.1. Correlation IDs
 
-Log một `requestId`/operation ID xuyên suốt API, service, DB receipt, outbox và message consumers.
+Log a consistent `requestId`/operation ID across API, service, DB receipt, outbox, and message consumers.
 
-### 42.2. Không log dữ liệu nhạy cảm
+### 42.2. Do Not Log Sensitive Data
 
-Không ghi raw payment credentials, toàn customer details hoặc SQL parameter values không cần thiết để đối soát.
+Never log raw payment credentials, full customer details, or SQL parameter values unnecessary for reconciliation.
 
-### 42.3. Alert theo business effect
+### 42.3. Alert on Business Effects
 
-Một lần commit ACK lost có thể là incident nhỏ nếu reconciliation tự giải quyết. Nhưng duplicate charge hoặc unconfirmed money transfer là correctness incident cần ưu tiên cao hơn latency thông thường.
-
----
-
-## 43. Runbook vận hành khi phát hiện unknown commits
-
-1. Xác định operation ID, tenant scope, payload digest và thời điểm sự cố.
-2. Không yêu cầu khách tạo một operation mới để “thử lại”.
-3. Kiểm tra database cluster primary/failover/replication status.
-4. Đọc receipt hoặc business row bằng transaction mới trên nguồn authoritative.
-5. Nếu thấy receipt có cùng digest, kết luận business transaction committed.
-6. Nếu thấy receipt khác digest, xử lý idempotency-key conflict.
-7. Nếu chưa thấy, xác định liệu operation cũ còn in-flight hoặc hệ thống đang failover.
-8. Khi an toàn, retry cùng key qua path có unique constraint/idempotent effects.
-9. Nếu có external payment/service, tra provider transaction bằng key gốc.
-10. Chuyển manual review nếu không thể bảo đảm retry an toàn.
-11. Kiểm tra outbox/inbox để bảo đảm event downstream không thiếu hoặc nhân đôi effect.
-12. Ghi kết quả reconciliation/correlation ID cho support, không chỉnh database bằng SQL tùy tiện.
-13. Thêm regression test và cập nhật error classification nếu phát hiện failure mode mới.
-
-### 43.1. Support không nên kết luận từ HTTP 500
-
-Một request trả 500 do commit acknowledgment mất có thể đã tạo Order. Trước khi hủy/hoàn tiền/tạo lại cần tra durable operation identity.
-
-### 43.2. Không sửa thủ công nếu chưa nắm liên kết
-
-Dedupe Orders hay Payment records có thể ảnh hưởng inventory, ledger, notifications và audit. Business remediation phải có quy trình rõ.
+A single lost commit ACK may be minor if reconciliation resolves it automatically. Yet double charges or unconfirmed money transfers are correctness incidents deserving higher priority than normal latency alerts.
 
 ---
 
-## 44. Những anti-pattern cần tránh
+## 43. Operational Runbook When Unknown Commits Are Detected
 
-| Anti-pattern | Vì sao nguy hiểm | Hướng đúng |
+1. Identify operation ID, tenant scope, payload digest, and incident timestamp.
+2. Never ask the customer to create a brand-new operation to "try again."
+3. Check database cluster primary/failover/replication status.
+4. Read the receipt or business row in a fresh transaction against the authoritative source.
+5. If a receipt with a matching digest exists, conclude the business transaction committed.
+6. If a receipt with a different digest exists, handle the idempotency-key conflict.
+7. If absent, check whether the original operation is still in-flight or the system is failing over.
+8. When safe, retry the same key along a path guarded by unique constraints / idempotent effects.
+9. For external payments/services, look up the provider transaction by the original key.
+10. Escalate to manual review if safe retries cannot be guaranteed.
+11. Inspect outbox/inbox to verify downstream events are neither missing nor duplicated.
+12. Record the reconciliation outcome and correlation ID for support; never run ad-hoc manual SQL edits carelessly.
+13. Add regression tests and refine error classification if a new failure mode emerged.
+
+### 43.1. Support Must Not Conclude from HTTP 500
+
+A request returning 500 from a lost commit acknowledgment may have created an Order. Before canceling, refunding, or recreating, look up the durable operation identity.
+
+### 43.2. Do Not Manually Patch Data Without Knowing Dependencies
+
+Deduplicating Orders or Payment records can impact inventory, ledgers, notifications, and audits. Business remediation needs explicit procedures.
+
+---
+
+## 44. Anti-Patterns to Avoid
+
+| Anti-pattern | Why it is dangerous | Right approach |
 |---|---|---|
-| “Commit ném exception nên chắc chắn rollback” | ACK có thể mất sau DB commit | UNKNOWN + reconcile |
-| Retry với UUID/request ID mới | Tạo duplicate effect | Cùng idempotency key |
-| Dùng `em.flush()` làm success flag | Flush chưa commit | Commit/receipt |
-| Dùng generated ID làm commit proof | ID có thể cấp trước commit | Đọc committed row |
-| Gọi rollback rồi tin effect biến mất | Không hoàn tác commit đã xảy ra | Fresh transaction verification |
-| Query lại bằng EntityManager hỏng | L1/connection state không đáng tin | New context/connection |
-| Đọc replica rồi kết luận không tồn tại | Replication lag | Authoritative read |
-| Chỉ dùng process-local dedupe map | Không chống multi-node/restart | DB uniqueness |
-| `existsByKey` rồi INSERT không constraint | Race condition | UNIQUE key |
-| Cùng key khác payload vẫn trả success | Nhầm hai operations | Digest conflict |
-| Xóa receipt quá sớm | Retry sau TTL tạo duplicate | Retention policy |
-| Publish message trước DB commit | Event có thể đi ra cho tx rollback | Transactional outbox |
-| Charge payment gateway trong DB tx rồi retry | Double charge | External idempotency + reconciliation |
-| `@Version` thay unique operation key | Không chặn duplicate creates | Business key uniqueness |
-| Catch mọi exception rồi trả FAILED | Che ambiguous outcomes | Error taxonomy |
-| Không bounded retry | DB overload, request treo | Backoff/budget |
-| `202 Accepted` khi chưa lưu durable state | Hứa xử lý mà không có bằng chứng | Explicit UNKNOWN |
-| Ghi receipt ở tx khác business data | Receipt sai sự thật | Atomic receipt |
-| Unit mock thay fault injection | Không tái tạo lost ACK | Integration/network tests |
-| Không kiểm tra downstream consumers | Có thể nhân đôi business effect | Inbox/idempotency |
+| "Commit threw an exception so it definitely rolled back" | ACK can drop after DB commit | `UNKNOWN` + reconcile |
+| Retry with a new UUID/request ID | Creates duplicate effects | Reuse same idempotency key |
+| Use `em.flush()` as a success flag | Flush has not committed | Commit / receipt |
+| Use generated ID as commit proof | ID can be assigned before commit | Read committed row |
+| Call rollback and trust effects vanished | Cannot undo an already committed tx | Fresh-transaction verification |
+| Re-query using broken EntityManager | L1/connection state unreliable | Fresh context/connection |
+| Read replica and conclude non-existent | Replication lag | Authoritative read |
+| Use only process-local dedupe maps | Fails across nodes and restarts | DB uniqueness |
+| `existsByKey` then INSERT without constraint | Race condition | `UNIQUE` key |
+| Same key, different payload returns success | Confuses two operations | Digest conflict |
+| Expire receipts too soon | Retries after TTL create duplicates | Align retention policy |
+| Publish messages before DB commit | Events escape for rolled-back txs | Transactional outbox |
+| Charge payment gateway inside DB tx and retry | Double charges | External idempotency + reconciliation |
+| `@Version` replacing unique operation keys | Does not stop duplicate creates | Business key uniqueness |
+| Catch every exception and return `FAILED` | Hides ambiguous outcomes | Explicit error taxonomy |
+| Unbounded retries | DB overload, hanging requests | Backoff / budget |
+| `202 Accepted` without durable state | Promises processing without proof | Explicit `UNKNOWN` |
+| Write receipt in a separate tx from business data | Receipt lies about state | Atomic receipt |
+| Unit mocks replacing fault injection | Never simulates lost ACK | Integration/network tests |
+| Ignore downstream consumers | Can duplicate business effects | Inbox / idempotency |
 
 ---
 
-## 45. Bài tập thực hành
+## 45. Practice Exercises
 
-### Bài 1. Flush thành công nhưng commit ACK mất
+### Exercise 1. Flush Succeeds Yet Commit ACK Drops
 
-`em.flush()` thành công; `tx.commit()` ném connection exception.
+`em.flush()` succeeds; `tx.commit()` throws a connection exception.
 
-**Đáp án:** Không suy ra rollback. Commit outcome có thể unknown. Dùng operation key/receipt đối soát.
+**Answer:** Never assume rollback. The commit outcome may be unknown. Reconcile using operation key/receipt.
 
-### Bài 2. Rollback sau commit có thành công không?
+### Exercise 2. Can Rollback After Commit Succeed?
 
-Database đã commit nhưng client không nhận ACK.
+The database committed, yet the client missed the ACK.
 
-**Đáp án:** Rollback trên connection cũ không đảo ngược committed transaction.
+**Answer:** Calling rollback on the old connection cannot revert an already committed transaction.
 
-### Bài 3. Retry tạo UUID mới
+### Exercise 3. Retry Generates a New UUID
 
-First attempt Order#A có thể đã commit; retry tạo Order#B.
+First attempt `Order#A` may have committed; retry creates `Order#B`.
 
-**Đáp án:** Có nguy cơ duplicate. Retriable operation phải giữ cùng idempotency key và DB uniqueness.
+**Answer:** Duplicate risk. Retriable operations must retain the same idempotency key backed by DB uniqueness.
 
-### Bài 4. Receipt cùng transaction
+### Exercise 4. Receipt in the Same Transaction
 
-Order và receipt cùng transaction; fresh primary read thấy receipt.
+Order and receipt share a transaction; a fresh primary read finds the receipt.
 
-**Đáp án:** Có bằng chứng mạnh Order đã commit nếu atomicity/schema assumptions được bảo đảm, và digest khớp.
+**Answer:** Strong evidence Order committed when atomicity/schema assumptions hold and digests match.
 
-### Bài 5. Không thấy receipt trên replica
+### Exercise 5. Receipt Missing on a Replica
 
-**Đáp án:** Không chứng minh rollback; replica có thể lag. Đọc authoritative primary.
+**Answer:** Does not prove rollback; the replica may lag. Read the authoritative primary.
 
-### Bài 6. Không thấy receipt ngay trên primary
+### Exercise 6. Receipt Missing Immediately on Primary
 
-**Đáp án:** Chưa hẳn chứng minh transaction abort vì original transaction có thể in-flight hoặc failover chưa ổn định. Tiếp tục bounded reconciliation hoặc retry an toàn cùng key.
+**Answer:** Does not necessarily prove abort, as the original transaction could still be in-flight or failover unsettled. Continue bounded reconciliation or safe retry with the same key.
 
-### Bài 7. Cùng key nhưng payload khác
+### Exercise 7. Same Key, Different Payload
 
-**Đáp án:** Trả conflict, không replay success cho command mới.
+**Answer:** Return conflict; never replay prior success for a different command.
 
-### Bài 8. Hai pods xử lý cùng request
+### Exercise 8. Two Pods Handle the Same Request
 
-**Đáp án:** Dùng DB-level unique constraint và retry/readback logic. Local mutex không đủ.
+**Answer:** Use DB-level unique constraints and retry/readback logic. Local mutexes are insufficient.
 
-### Bài 9. Unique violation ở retry
+### Exercise 9. Unique Violation on Retry
 
-**Đáp án:** Không tự kết luận duplicate request hợp lệ. Xác định constraint, kết thúc failed transaction, đọc receipt và so digest.
+**Answer:** Never automatically assume the retry represents a valid duplicate request. Identify the constraint, end the failed transaction, read the receipt, and compare digests.
 
-### Bài 10. Payment gateway charge timeout
+### Exercise 10. Payment Gateway Charge Timeout
 
-**Đáp án:** Không gọi charge lại bằng key mới. Dùng provider idempotency/status API và reconciliation.
+**Answer:** Never re-charge using a new key. Use provider idempotency/status APIs and reconciliation.
 
-### Bài 11. Spring method đã return
+### Exercise 11. Spring Method Already Returned
 
-`@Transactional` method body `return orderId`, nhưng proxy commit ném exception.
+`@Transactional` body runs `return orderId`, then proxy commit throws an exception.
 
-**Đáp án:** Caller chưa nhận completed success; code trong method return không đồng nghĩa commit success. Catch ở facade ngoài transactional proxy.
+**Answer:** Caller did not receive completed success; returning from the method body does not equal commit success. Catch outside the transactional proxy in a facade.
 
-### Bài 12. Self-invocation
+### Exercise 12. Self-Invocation
 
-`this.writeOnce()` gọi method cùng bean có `@Transactional`.
+`this.writeOnce()` calls a `@Transactional` method in the same bean.
 
-**Đáp án:** Spring proxy advice mặc định có thể không áp dụng. Tách bean hoặc dùng transaction management phù hợp.
+**Answer:** Default Spring proxy advice may not apply. Extract a separate bean or use appropriate transaction orchestration.
 
-### Bài 13. `EntityManager.contains(order)`
+### Exercise 13. `EntityManager.contains(order)`
 
-**Đáp án:** Chỉ cho biết managed state, không chứng minh committed state.
+**Answer:** Reflects only managed state in that context, not committed durability.
 
-### Bài 14. `@Version` trên Order
+### Exercise 14. `@Version` on Order
 
-Hai retry tạo hai Order IDs.
+Two retries generate two different Order IDs.
 
-**Đáp án:** @Version không chặn duplicate create; unique request key mới cần thiết.
+**Answer:** `@Version` does not stop duplicate creations; a unique request key is needed.
 
-### Bài 15. Outbox publish hai lần
+### Exercise 15. Outbox Publishes Twice
 
-Publisher gửi rồi crash trước khi mark sent.
+Publisher sends an event and crashes before marking it sent.
 
-**Đáp án:** At-least-once delivery; consumer idempotency cần để tránh duplicate effect.
+**Answer:** At-least-once delivery; consumers need idempotency to avoid duplicate effects.
 
-### Bài 16. Broker redelivery sau consumer commit ACK lost
+### Exercise 16. Broker Redelivery After Lost Consumer Commit ACK
 
-**Đáp án:** Transactional inbox/processed event unique key ngăn xử lý nghiệp vụ trùng.
+**Answer:** Transactional inbox / processed-event unique keys prevent duplicate business processing.
 
-### Bài 17. `202 Accepted`
+### Exercise 17. `202 Accepted`
 
-Không có durable operation record nhưng DB commit outcome unknown.
+No durable operation record exists while DB commit outcome is unknown.
 
-**Đáp án:** Không mặc định trả 202 với ý nghĩa đã accepted bền vững; API cần trạng thái UNKNOWN/error contract trung thực.
+**Answer:** Do not return 202 implying durable acceptance; the API needs an honest `UNKNOWN`/error contract.
 
-### Bài 18. Timeout 30 giây không thấy receipt
+### Exercise 18. Timeout After 30 Seconds Still Missing Receipt
 
-**Đáp án:** Hết deadline chưa tự chứng minh rollback. Chuyển UNKNOWN/reconciliation và retry cùng key nếu idempotent.
+**Answer:** Expiring a deadline does not prove rollback. Transition to `UNKNOWN`/reconciliation and retry the same key if idempotent.
 
-### Bài 19. Connection pool online trở lại
+### Exercise 19. Connection Pool Comes Back Online
 
-**Đáp án:** Pool health không cho biết old transaction đã commit hay chưa; phải tra operation identity.
+**Answer:** Pool health does not tell you whether the old transaction committed; look up the operation identity.
 
-### Bài 20. Primary failover với async replica
+### Exercise 20. Primary Failover with Async Replica
 
-**Đáp án:** Xem replication/RPO/durability contract; new primary read miss chưa thể coi là bằng chứng bất biến cho mọi topology.
+**Answer:** Examine replication/RPO/durability contracts; a read miss on the new primary cannot be treated as universal proof across every topology.
 
-### Bài 21. Precheck tồn tại rồi INSERT
+### Exercise 21. Precheck Existence Before INSERT
 
-**Đáp án:** Có race. UNIQUE constraint bảo vệ concurrency.
+**Answer:** Subject to race conditions. UNIQUE constraints enforce concurrency safety.
 
-### Bài 22. `SET available = available - 1` retry
+### Exercise 22. Retrying `SET available = available - 1`
 
-**Đáp án:** Không idempotent. Cần operation guard/receipt và transaction atomicity.
+**Answer:** Non-idempotent. Needs an operation guard/receipt and transaction atomicity.
 
-### Bài 23. Receipt ghi trong transaction độc lập trước Order
+### Exercise 23. Receipt Written in an Independent Transaction Before Order
 
-**Đáp án:** Có thể có receipt success mà Order chưa commit; không bảo đảm cùng business transaction.
+**Answer:** Risks recording a success receipt while Order never committed; fails to guarantee single-transaction atomicity.
 
-### Bài 24. Sau mất ACK, app tiếp tục query bằng EM cũ
+### Exercise 24. Re-Querying with the Old EM After Lost ACK
 
-**Đáp án:** Không đáng tin vì connection/L1/transaction state. Mở EntityManager/transaction mới.
+**Answer:** Unreliable due to connection, L1, and transaction states. Open a fresh EntityManager and transaction.
 
-### Bài 25. Retry không giới hạn
+### Exercise 25. Unbounded Retries
 
-**Đáp án:** Không an toàn về tải hệ thống. Cần bounded retry, backoff và escalation.
+**Answer:** Unsafe for system load. Enforce bounded retries, backoff, and escalation.
 
-### Bài 26. Service trả FAILED cho mọi SQL timeout
+### Exercise 26. Service Returns `FAILED` on Every SQL Timeout
 
-**Đáp án:** Không phân biệt được commit ambiguity. Cần error classification + reconciliation.
+**Answer:** Fails to capture commit ambiguity. Use error classification plus reconciliation.
 
-### Bài 27. Không có idempotency ở downstream
+### Exercise 27. No Downstream Idempotency
 
-DB order unique nhưng mỗi retry lại gọi email/charge.
+DB order is unique, yet each retry sends email/charges again.
 
-**Đáp án:** Chưa idempotent end-to-end. Dùng outbox và external operation key.
+**Answer:** Not end-to-end idempotent. Use outboxes and external operation keys.
 
-### Bài 28. Hash raw JSON
+### Exercise 28. Hashing Raw JSON
 
-Hai requests cùng nội dung logic nhưng JSON property order khác, digest khác.
+Two logically identical requests differ in JSON property order, yielding different digests.
 
-**Đáp án:** Dùng canonical representation theo business semantics.
+**Answer:** Use a canonical representation matching business semantics.
 
-### Bài 29. Receipt tồn tại nhưng digest không khớp
+### Exercise 29. Receipt Exists Yet Digest Mismatches
 
-**Đáp án:** Không trả kết quả cũ như cùng command. Báo idempotency conflict theo security policy.
+**Answer:** Never return the old result as if it were the same command. Report an idempotency conflict per security policy.
 
-### Bài 30. Test mock `commit()` ném SQLException
+### Exercise 30. Mocking `commit()` to Throw `SQLException`
 
-**Đáp án:** Kiểm tra branching thôi; cần integration/fault injection để xác minh behavior ở cửa sổ DB committed nhưng ACK lost.
+**Answer:** Tests branching only; integration/fault-injection tests are needed to verify behavior in the DB-committed-yet-ACK-lost window.
 
 ---
 
-## 46. Checklist thiết kế phục hồi commit không rõ kết quả
+## 46. Checklist for Designing Recovery from Unknown Commit Outcomes
 
-1. Operation có idempotency key bền vững, được dùng lại khi retry?
-2. Key được scope theo authenticated tenant/account/merchant?
-3. Cùng key/payload được replay cùng business result?
-4. Cùng key/khác payload được phát hiện conflict?
-5. Database có UNIQUE constraint trên operation identity?
-6. Business writes và receipt/outbox có cùng transaction?
-7. Receipt có lưu result identifier/payload digest?
-8. Receipt không được xem là committed chỉ vì vừa persist/flush?
-9. Có phân biệt success, definite abort và unknown?
-10. Error classifier có hiểu commit-phase network failures?
-11. Có giữ exception causes và correlation IDs?
-12. Có chặn mọi retry với key mới cho cùng command?
-13. Có quy trình retry bounded/backoff/jitter?
-14. Có đường đối soát dùng fresh transaction/connection?
-15. Có route reconciliation tới authoritative source?
-16. Có tránh stale JPA L1/L2/application cache?
-17. Có tránh kết luận abort chỉ từ một receipt read miss?
-18. Có xử lý original transaction còn in-flight/unique lock wait?
-19. Có giới hạn retention idempotency phù hợp business SLA?
-20. Có loại bỏ duplicate effects của external services?
-21. Gateway/payment provider có idempotency/status lookup?
-22. Có transactional outbox để phát events sau DB commit?
-23. Consumers có idempotent inbox/processed event guard?
-24. Có rollback/error policy đúng với Spring/JTA transaction boundaries?
-25. Có không dùng `em.flush()`/`@PostPersist`/generated ID làm commit proof?
-26. Có xử lý failover/replica lag theo DB topology?
-27. Có status endpoint hoặc API error contract cho UNKNOWN?
-28. Có support/manual review path cho unresolved operations?
-29. Có metrics cho unknown outcomes và reconciliation age?
-30. Có test lost ACK sau successful commit, không chỉ test rollback?
-31. Có test concurrent same-key retries?
-32. Có test same-key payload conflict?
-33. Có test transaction constraint failure và cleanup?
-34. Có test process crash trước/sau commit?
-35. Có test actual database/driver/transaction manager stack?
-36. Có xác nhận không duplicate Order/Payment/Ledger effect dưới failure injection?
-37. Có runbook rõ trách nhiệm SRE/DBA/business reconciliation?
-38. Có contract về consistency/retention/khả năng mất dữ liệu khi failover?
+1. Does the operation have a durable idempotency key reused across retries?
+2. Is the key scoped by authenticated tenant/account/merchant?
+3. Does the same key and payload replay the same business result?
+4. Is the same key with a different payload detected as a conflict?
+5. Does the database enforce a UNIQUE constraint on operation identity?
+6. Do business writes and receipt/outbox share the same transaction?
+7. Does the receipt store the result identifier and payload digest?
+8. Do you avoid treating a receipt as committed solely because `persist`/`flush` ran?
+9. Are success, definite abort, and unknown explicitly separated?
+10. Does your error classifier recognize commit-phase network failures?
+11. Are exception causes and correlation IDs preserved?
+12. Are retries with fresh keys blocked for the same command?
+13. Is there a bounded retry/backoff/jitter procedure?
+14. Does reconciliation use a fresh transaction and connection?
+15. Is reconciliation routed to the authoritative source?
+16. Are stale JPA L1/L2/application caches avoided?
+17. Do you avoid concluding abort solely from a receipt read miss?
+18. Are in-flight original transactions and unique-lock waits handled?
+19. Does idempotency retention match business SLAs?
+20. Are duplicate effects prevented in external services?
+21. Do gateways/payment providers use idempotency keys and status lookups?
+22. Is there a transactional outbox for post-commit event publishing?
+23. Do consumers enforce idempotent inbox / processed-event guards?
+24. Do rollback/error policies align with Spring/JTA transaction boundaries?
+25. Do you avoid using `em.flush()`/`@PostPersist`/generated IDs as commit proof?
+26. Are failover and replica lag handled per DB topology?
+27. Is there a status endpoint or API error contract for `UNKNOWN`?
+28. Is there a support/manual review path for unresolved operations?
+29. Are metrics emitted for unknown outcomes and reconciliation age?
+30. Do tests cover lost ACK after successful commit, not just rollbacks?
+31. Do tests cover concurrent same-key retries?
+32. Do tests cover same-key payload conflicts?
+33. Do tests cover transaction constraint failures and cleanup?
+34. Do tests cover process crashes before and after commit?
+35. Do tests run against the real database/driver/transaction manager stack?
+36. Are duplicate Order/Payment/Ledger effects proven absent under fault injection?
+37. Is there an operational runbook clarifying SRE/DBA/business reconciliation ownership?
+38. Is there an explicit contract on consistency, retention, and failover data-loss behavior?
 
 ---
 
-## 47. Quy trình thực hành tổng thể
+## 47. Overall Practical Workflow
 
 ```text
-                   Client gửi command K/P
+                   Client sends command K/P
                             |
                             v
                  Validate auth/tenant/payload
                             |
                             v
-                 Đã có committed receipt K?
+                 Committed receipt K exists?
                      /              \
-                   Có               Không
+                   Yes               No
                     |                 |
                     v                 v
-              Digest khớp?     Transactional writer
+             Digest matches?     Transactional writer
                /      \          /         \
-             Có       Không  commit OK    commit error
+             Yes       No   commit OK    commit error
               |         |        |            |
               v         v        v            v
-          Replay      Conflict  CONFIRMED  Classify evidence
-          result                               |
-                                   +-----------+-----------+
-                                   |                       |
-                              Definite abort             Unknown
-                                   |                       |
-                                   v                       v
-                            Retry/reject policy    Fresh primary receipt probe
-                                                          |
-                                                +---------+---------+
-                                                |                   |
-                                              Found              Not found/
-                                                |                 read failed
-                                                v                   |
-                                          Digest check              v
-                                          + confirm          UNKNOWN + bounded
-                                                             reconciliation
-                                                                    |
-                                                                    v
-                                                         Retry SAME key only
-                                                         if business effects
-                                                         are idempotent
+           Replay    Conflict CONFIRMED  Classify evidence
+           result                             |
+                                  +-----------+-----------+
+                                  |                       |
+                             Definite abort             Unknown
+                                  |                       |
+                                  v                       v
+                           Retry/reject policy    Fresh primary receipt probe
+                                                         |
+                                               +---------+---------+
+                                               |                   |
+                                             Found              Not found/
+                                               |                 read failed
+                                               v                   |
+                                         Digest check              v
+                                         + confirm          UNKNOWN + bounded
+                                                            reconciliation
+                                                                   |
+                                                                   v
+                                                        Retry SAME key only
+                                                        if business effects
+                                                        are idempotent
 ```
 
-Không có bước nào trong sơ đồ yêu cầu client tự tạo operation identity mới chỉ vì một response bị mất. Những lần thực hiện lại chỉ được phép khi cùng request key và các side effects có phương án chống trùng.
+No step in this flow ever asks the client to invent a fresh operation identity simply because a response dropped. Re-execution is permitted only with the same request key and safeguarded side effects.
 
 ---
 
-## 48. Tổng kết
+## 48. Summary
 
-1. **Mất kết nối trong cửa sổ COMMIT không đồng nghĩa transaction rollback.** Database có thể đã commit trước khi ACK đến client.
-2. **Flush, generated ID và PostPersist không phải bằng chứng commit.** Chúng có thể xảy ra trước khi transaction được xác nhận.
-3. **Một exception của JPA/JDBC/Spring không luôn cho biết durable outcome.** Phải phân loại error theo transaction phase, driver/database và evidence.
-4. **Hãy biểu diễn trạng thái `OUTCOME_UNKNOWN` trung thực** nếu không thể xác nhận committed/aborted.
-5. **Idempotency key ổn định qua retries** là nền tảng chống duplicate commands.
-6. **UNIQUE constraint ở database** bảo vệ khi có nhiều app instances, concurrent retries và process restart.
-7. **Lưu receipt/business records atomically** để đối soát qua operation key bằng transaction độc lập.
-8. **Receipt đọc thấy từ authoritative source là positive evidence** khi key/digest/atomicity đúng; **receipt chưa thấy không tự chứng minh rollback** ngay sau sự cố.
-9. **Không dùng EntityManager/connection hỏng để xác minh.** Tạo persistence context/transaction mới.
-10. **Read replica lag và failover topology ảnh hưởng reconciliation.** Cần hiểu primary routing/durability/RPO.
-11. **Retry với cùng key**, có bounded budget, backoff và xử lý unique conflicts; không retry mù quáng với key mới.
-12. **Transactional outbox và consumer inbox/idempotency** bảo vệ luồng message khỏi duplicate effects.
-13. **External payments/HTTP calls cần idempotency và reconciliation riêng**; một database transaction không thể atomic với mọi hệ thống ngoài.
-14. **Spring @Transactional commit có thể lỗi sau khi method body return**, nên catch/reconcile ở boundary phù hợp, không dựa vào self-invocation.
-15. **API phải truyền tải trạng thái chưa chắc chắn**, không nói “failed and not saved” khi có thể đã commit.
-16. **Kiểm thử cửa sổ đã commit nhưng mất ACK** cùng các kịch bản failover, concurrency, crash và downstream redelivery.
-17. **Có runbook/metrics và manual review** cho những operations không thể xác nhận an toàn.
+1. **Losing the connection inside the COMMIT window does not mean the transaction rolled back.** The database may have committed before the ACK reached the client.
+2. **Flush, generated IDs, and `PostPersist` are not commit proof.** They can all occur before the transaction is confirmed.
+3. **A JPA/JDBC/Spring exception does not always reveal the durable outcome.** Classify errors by transaction phase, driver/database, and concrete evidence.
+4. **Represent `OUTCOME_UNKNOWN` honestly** whenever committed/aborted cannot be confirmed.
+5. **Stable idempotency keys across retries** are the foundation against duplicate commands.
+6. **Database UNIQUE constraints** guard across multiple app instances, concurrent retries, and process restarts.
+7. **Persist receipts/business records atomically** to reconcile by operation key in an independent transaction.
+8. **Observing a receipt from an authoritative source is positive evidence** when key/digest/atomicity hold; **missing a receipt immediately after an outage does not prove rollback**.
+9. **Never verify using a broken EntityManager or connection.** Create a fresh persistence context and transaction.
+10. **Read-replica lag and failover topology impact reconciliation.** Understand primary routing, durability, and RPO.
+11. **Retry with the same key**, bounded budgets, backoff, and unique-conflict handling; never blindly retry with new keys.
+12. **Transactional outboxes and consumer inboxes/idempotency** protect messaging flows from duplicate effects.
+13. **External payments and HTTP calls need their own idempotency and reconciliation**; one database transaction cannot be atomic across all external systems.
+14. **Spring `@Transactional` commits can fail after the method body returns**, so catch and reconcile at the right boundary without self-invocation.
+15. **APIs must communicate uncertainty accurately**, never claiming "failed and not saved" when commit may have happened.
+16. **Test the committed-yet-ACK-lost window** along with failover, concurrency, crash, and downstream redelivery scenarios.
+17. **Maintain runbooks, metrics, and manual review paths** for operations that cannot be safely confirmed automatically.
 
-Điểm cốt lõi của bài học là: **khi không biết COMMIT đã thành công hay chưa, không nên đoán rồi thực hiện lại như một operation mới.** Thay vào đó, thiết kế dữ liệu sao cho cùng một command có identity bền vững, database ngăn duplicate effects, và ứng dụng có đường đối soát tin cậy sau khi kết nối được khôi phục. Với những hệ thống cần tính đúng đắn cao như thanh toán, sổ cái, tồn kho và đặt hàng, đây là điều kiện thiết yếu để phục hồi an toàn trước lỗi mạng xảy ra ngay tại ranh giới transaction.
+The core lesson is: **when you do not know whether COMMIT succeeded, never guess and re-run it as a new operation.** Instead, design your data so each command carries a durable identity, the database prevents duplicate effects, and the application has a trustworthy reconciliation path once connectivity returns. For high-integrity systems like payments, ledgers, inventory, and ordering, this is essential for recovering safely from network failures at the transaction boundary.

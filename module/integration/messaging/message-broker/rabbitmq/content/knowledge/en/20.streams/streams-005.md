@@ -1,85 +1,85 @@
-# Đọc qua AMQP 0-9-1 và qua RabbitMQ Stream Protocol
+# Reading via AMQP 0-9-1 and via the RabbitMQ Stream Protocol
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao cùng một RabbitMQ Stream có thể được đọc bằng client AMQP 0-9-1 hoặc client RabbitMQ Stream Protocol.
-- Cấu hình consumer AMQP 0-9-1 với `basic.consume`, `basic.qos`, `basic.ack` và tham số `x-stream-offset`.
-- Dùng Java Stream Client đọc từ `first`, `next` hoặc một offset cụ thể; hiểu vai trò của offset tracking khi khởi động lại.
-- Chọn giao thức phù hợp với yêu cầu tích hợp, replay, throughput và vận hành.
+- Explain why the same RabbitMQ Stream can be read using either an AMQP 0-9-1 client or a RabbitMQ Stream Protocol client.
+- Configure an AMQP 0-9-1 consumer with `basic.consume`, `basic.qos`, `basic.ack`, and the `x-stream-offset` argument.
+- Use the Java Stream Client to read from `first`, `next`, or a specific offset; understand the role of offset tracking on restart.
+- Choose the appropriate protocol for integration, replay, throughput, and operational requirements.
 
-Trong module xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, phần **Streams** mở rộng mô hình exchange–queue–binding đã học: thay vì coi thông điệp là công việc sẽ bị lấy khỏi hàng đợi sau khi xử lý, hãy coi stream là một **nhật ký ghi nối tiếp (append-only log)**, nơi nhiều ứng dụng có thể đọc lại dữ liệu độc lập.
+In the module on building asynchronous messaging systems with RabbitMQ, the **Streams** section extends the exchange–queue–binding model you have learned: instead of treating a message as a job removed from a queue after processing, treat a stream as an **append-only log** from which multiple applications can independently replay data.
 
-## 1. Hai đường đọc trên cùng một stream
+## 1. Two Read Paths on the Same Stream
 
-Giả sử dịch vụ đặt hàng ghi các sự kiện `OrderCreated` vào stream `orders.events`. Dịch vụ phân tích muốn đọc lại toàn bộ sự kiện để dựng báo cáo; dịch vụ cảnh báo chỉ quan tâm dữ liệu phát sinh từ thời điểm nó bắt đầu chạy.
+Suppose an order service writes `OrderCreated` events to the `orders.events` stream. An analytics service wants to replay all events to build reports; an alerting service only cares about data generated from the moment it starts running.
 
-`orders.events` vẫn là **một** tài nguyên trên RabbitMQ. Có hai cách truy cập chính trong bài:
+`orders.events` remains **one** resource in RabbitMQ. There are two main access paths in this lesson:
 
-1. **AMQP 0-9-1:** stream được khai báo dưới dạng queue có `x-queue-type=stream`. Consumer sử dụng API `basicConsume` quen thuộc và truyền tham số vị trí bắt đầu đọc.
-2. **RabbitMQ Stream Protocol:** client kết nối đến cổng stream riêng, dùng API chuyên dụng để subscribe, lựa chọn offset, lưu tiến độ và tận dụng việc truyền dữ liệu theo chunk.
+1. **AMQP 0-9-1:** the stream is declared as a queue with `x-queue-type=stream`. Consumers use the familiar `basicConsume` API and pass the starting read position argument.
+2. **RabbitMQ Stream Protocol:** clients connect to a dedicated stream port and use a specialized API to subscribe, select offsets, store progress, and leverage chunk-based delivery.
 
 ~~~mermaid
 flowchart LR
     P["Producer / Exchange"] --> S[("RabbitMQ Stream\norders.events")]
-    S --> A["AMQP 0-9-1 consumer\ncổng 5672\nbasic.consume"]
-    S --> B["Stream Protocol consumer\ncổng 5552\nStream Java Client"]
-    A --> X["Ứng dụng tích hợp hiện có"]
-    B --> Y["Ứng dụng replay / phân tích"]
+    S --> A["AMQP 0-9-1 consumer\nport 5672\nbasic.consume"]
+    S --> B["Stream Protocol consumer\nport 5552\nStream Java Client"]
+    A --> X["Existing integration app"]
+    B --> Y["Replay / analytics app"]
 ~~~
 
-Đọc một message **không xóa** message khỏi stream. Dữ liệu chỉ bị loại khỏi nhật ký theo cấu hình **retention** (chẳng hạn `x-max-age`, `x-max-length-bytes`), hoặc khi xóa stream. Do đó hai consumer có thể đọc cùng một sự kiện mà không “tranh” nhau lấy message như mô hình work queue thông thường.
+Reading a message **does not delete** it from the stream. Data is removed from the log only according to **retention** settings (such as `x-max-age`, `x-max-length-bytes`), or when the stream is deleted. Consequently, two consumers can read the same event without competing for messages as in a standard work queue.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Khía cạnh | AMQP 0-9-1 | RabbitMQ Stream Protocol |
+| Aspect | AMQP 0-9-1 | RabbitMQ Stream Protocol |
 | --- | --- | --- |
-| Kết nối mặc định | TCP `5672`; TLS thường `5671` | TCP `5552`; TLS thường `5551` nếu cấu hình |
-| Client Java | `com.rabbitmq:amqp-client` | `com.rabbitmq:stream-client` |
-| Cách mở luồng đọc | `channel.basicConsume(queue, ...)` | `environment.consumerBuilder().stream(...)` |
-| Chọn điểm bắt đầu | Consumer argument `x-stream-offset` | `OffsetSpecification` |
-| Điều tiết lượng dữ liệu | `basicQos` + `basicAck`, tính theo message | Credit theo **chunk**, thường do stream client quản lý |
-| Lưu vị trí để khôi phục | Ứng dụng tự lưu checkpoint ở nơi khác | Hỗ trợ offset tracking trên broker hoặc lưu ở nơi khác |
-| Tính năng chuyên biệt | Truy cập stream qua API AMQP sẵn có | Hỗ trợ thêm deduplication producer, stream-specific API, super stream |
-| Phù hợp nhất | Tận dụng ứng dụng AMQP hiện có, tải vừa phải | Replay quy mô lớn, throughput cao, đọc nhiều dữ liệu |
+| Default connection | TCP `5672`; TLS typically `5671` | TCP `5552`; TLS typically `5551` if configured |
+| Java client | `com.rabbitmq:amqp-client` | `com.rabbitmq:stream-client` |
+| Opening a read stream | `channel.basicConsume(queue, ...)` | `environment.consumerBuilder().stream(...)` |
+| Choosing start point | Consumer argument `x-stream-offset` | `OffsetSpecification` |
+| Flow control | `basicQos` + `basicAck`, counted per message | **Chunk**-based credits, largely managed by the stream client |
+| Storing position for recovery | App stores checkpoint elsewhere itself | Supports broker-side offset tracking or external storage |
+| Specialized features | Access streams via existing AMQP APIs | Also supports producer deduplication, stream-specific APIs, super streams |
+| Best suited for | Reusing existing AMQP apps, moderate loads | Large-scale replay, high throughput, heavy data reads |
 
-**Lưu ý:** đây là sự khác biệt giữa **giao thức truy cập**, không phải hai kiểu lưu trữ. Khi producer gửi thông điệp qua AMQP 0-9-1, RabbitMQ chuyển đổi nội dung sang định dạng lưu trữ AMQP 1.0 bên trong stream; client Stream Protocol vẫn có thể đọc body của message đó. Một số kiểu header AMQP phức tạp như bảng lồng nhau có hạn chế khi chuyển đổi, vì vậy ví dụ dùng body UTF-8 đơn giản.
+**Note:** This is a difference in **access protocol**, not two storage engines. When a producer sends a message over AMQP 0-9-1, RabbitMQ converts its content into an internal AMQP 1.0 storage format inside the stream; a Stream Protocol client can still read that message's body. Some complex AMQP header types such as nested tables have conversion limitations, so the examples use simple UTF-8 bodies.
 
-## 2. Chuẩn bị môi trường thử nghiệm
+## 2. Preparing the Lab Environment
 
-Điều kiện thực hành:
+Prerequisites:
 
-- RabbitMQ đang hoạt động trên `localhost`; kết nối AMQP 0-9-1 qua `5672`.
-- Để dùng **Stream Protocol**, kích hoạt plugin `rabbitmq_stream` và mở cổng `5552`. Tạo/đọc stream qua AMQP 0-9-1 không cần mở cổng này.
-- JDK 17 trở lên và dự án Maven/Gradle có hai thư viện `com.rabbitmq:amqp-client`, `com.rabbitmq:stream-client` ở phiên bản tương thích với RabbitMQ đang dùng.
-- Tài khoản có quyền `configure`, `write`, `read` trên vhost chứa stream. Tài khoản mặc định `guest/guest` chỉ dùng cho môi trường phát triển cục bộ.
+- RabbitMQ running on `localhost`; AMQP 0-9-1 connections on `5672`.
+- To use the **Stream Protocol**, enable the `rabbitmq_stream` plugin and expose port `5552`. Creating/reading a stream via AMQP 0-9-1 does not require opening this port.
+- JDK 17 or higher and a Maven/Gradle project with both `com.rabbitmq:amqp-client` and `com.rabbitmq:stream-client` in versions compatible with your RabbitMQ broker.
+- An account with `configure`, `write`, and `read` permissions on the vhost containing the stream. The default `guest/guest` account is only for local development.
 
-Nếu chạy RabbitMQ trực tiếp trên máy:
+If running RabbitMQ directly on your machine:
 
 ~~~bash
 rabbitmq-plugins enable rabbitmq_stream
 ~~~
 
-Nếu chạy bằng Docker, thực hiện lệnh trên **trong container**, đồng thời publish cả hai cổng `5672` và `5552`. Trong môi trường cluster hoặc Docker có proxy/NAT, chú ý `stream.advertised_host` và `stream.advertised_port`: stream client dùng thông tin topology broker trả về để kết nối đến node chứa bản sao stream; địa chỉ được quảng bá phải truy cập được từ ứng dụng.
+If running with Docker, run the command above **inside the container** and publish both ports `5672` and `5552`. In a cluster or Docker setup with proxies/NAT, pay attention to `stream.advertised_host` and `stream.advertised_port`: the stream client uses topology information returned by the broker to connect to the node holding a stream replica; the advertised address must be reachable from the application.
 
-Để so sánh hai đoạn Java dưới đây, dùng cùng tên stream mới, ví dụ `orders.events.lab001`. Chạy **chương trình AMQP trước** để tạo stream và ghi ba message; sau đó chạy chương trình Stream Protocol để đọc lại chúng.
+To compare the two Java snippets below, use the same new stream name, for example `orders.events.lab001`. Run the **AMQP program first** to create the stream and write three messages; then run the Stream Protocol program to read them back.
 
-## 3. Đọc qua AMQP 0-9-1
+## 3. Reading via AMQP 0-9-1
 
-### 3.1. Khai báo stream bằng API queue
+### 3.1. Declaring a Stream Using the Queue API
 
-Khi gọi `queueDeclare`, đặt:
+When calling `queueDeclare`, set:
 
-- `x-queue-type = stream`: xác định loại queue.
-- `durable = true`; `exclusive = false`; `autoDelete = false`: stream có tính bền vững, không phải queue độc quyền hoặc tạm thời.
-- `x-max-age = 1h`: giữ dữ liệu theo tuổi tối đa một giờ để bài lab không tích lũy dữ liệu vô hạn. Việc dọn dữ liệu diễn ra theo segment và không nhất thiết đúng đến từng message hoặc giây.
+- `x-queue-type = stream`: specifies the queue type.
+- `durable = true`; `exclusive = false`; `autoDelete = false`: streams are durable, never exclusive or temporary queues.
+- `x-max-age = 1h`: keeps data for up to one hour so the lab does not accumulate data indefinitely. Cleanup occurs by segment and is not necessarily exact to the individual message or second.
 
-Stream vẫn có thể bind vào exchange. Để đơn giản, bài lab gửi qua **default exchange** (tên `""`) với routing key bằng tên stream; RabbitMQ định tuyến đến stream đã khai báo.
+A stream can still be bound to an exchange. For simplicity, the lab publishes through the **default exchange** (name `""`) with a routing key equal to the stream name; RabbitMQ routes directly to the declared stream.
 
-### 3.2. Ví dụ Java đầy đủ: gửi dữ liệu và đọc lại
+### 3.2. Full Java Example: Publishing and Reading Back
 
-Tạo lớp `AmqpStreamReadDemo.java` trong dự án có phụ thuộc `amqp-client`:
+Create `AmqpStreamReadDemo.java` in a project with `amqp-client`:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -112,7 +112,7 @@ public class AmqpStreamReadDemo {
                 )
             );
 
-            // Dữ liệu mẫu: stream luôn được append, không bị consume làm rỗng.
+            // Sample data: streams are append-only, not emptied by consumption.
             channel.confirmSelect();
             for (int i = 1; i <= 3; i++) {
                 byte[] body = ("OrderCreated#" + i)
@@ -123,7 +123,7 @@ public class AmqpStreamReadDemo {
             }
             channel.waitForConfirmsOrDie(10_000);
 
-            // Stream cần prefetch > 0 và acknowledgement thủ công.
+            // Streams require prefetch > 0 and manual acknowledgement.
             channel.basicQos(100);
             CountDownLatch readThree = new CountDownLatch(3);
 
@@ -135,9 +135,9 @@ public class AmqpStreamReadDemo {
                     String body = new String(
                         delivery.getBody(), StandardCharsets.UTF_8
                     );
-                    System.out.println("AMQP đọc: " + body);
+                    System.out.println("AMQP read: " + body);
 
-                    // Ack để trả credit sau khi xử lý thành công.
+                    // Ack to return credit after successful processing.
                     channel.basicAck(
                         delivery.getEnvelope().getDeliveryTag(), false
                     );
@@ -147,7 +147,7 @@ public class AmqpStreamReadDemo {
             );
 
             if (!readThree.await(15, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Chưa đọc đủ 3 message");
+                throw new IllegalStateException("Did not read 3 messages in time");
             }
             channel.basicCancel(consumerTag);
         }
@@ -155,60 +155,60 @@ public class AmqpStreamReadDemo {
 }
 ~~~
 
-Kết quả minh họa khi stream **mới và rỗng trước khi chạy**:
+Illustrative output when the stream is **new and empty before running**:
 
 ~~~text
-AMQP đọc: OrderCreated#1
-AMQP đọc: OrderCreated#2
-AMQP đọc: OrderCreated#3
+AMQP read: OrderCreated#1
+AMQP read: OrderCreated#2
+AMQP read: OrderCreated#3
 ~~~
 
-Điểm mấu chốt của ví dụ:
+Key takeaways from the example:
 
-1. `queueDeclare(..., Map.of("x-queue-type", "stream", ...))` tạo stream. Nếu dùng lại tên queue có loại hoặc tham số khai báo không tương thích, RabbitMQ trả lỗi thay vì tự đổi queue sang stream.
-2. `confirmSelect` và `waitForConfirmsOrDie` xác nhận các lần publish đã được broker phản hồi; không nên kết luận đã ghi thành công chỉ vì `basicPublish` trả về.
-3. `basicConsume` là **subscription liên tục**, không phải yêu cầu lấy một message đơn lẻ.
-4. `basicQos(100)` giới hạn số message chưa ack; `autoAck=false` cùng `basicAck` là cách sử dụng đúng cho stream qua AMQP 0-9-1.
-5. `basicAck` giải phóng credit nhận dữ liệu, **không xóa message khỏi stream** và **không tự lưu checkpoint bền vững** để lần chạy sau tiếp tục.
+1. `queueDeclare(..., Map.of("x-queue-type", "stream", ...))` creates the stream. Reusing an existing queue name with an incompatible type or declaration arguments causes RabbitMQ to return an error rather than converting the queue into a stream.
+2. `confirmSelect` and `waitForConfirmsOrDie` verify that the broker acknowledged the publishes; do not assume data was durably written merely because `basicPublish` returned.
+3. `basicConsume` is a **continuous subscription**, not a single-message poll.
+4. `basicQos(100)` caps unacknowledged messages; `autoAck=false` paired with `basicAck` is the proper way to consume a stream over AMQP 0-9-1.
+5. `basicAck` frees receive credit; it **does not delete messages from the stream** and **does not automatically persist a durable checkpoint** for future runs.
 
-Nếu chạy lại với cùng tên stream và `first`, ứng dụng sẽ **đọc lại message cũ trước**. Mỗi lần chạy chương trình còn ghi thêm ba sự kiện mới. Để lab dễ đối chiếu, đổi đối số tên stream mỗi lượt, ví dụ `orders.events.lab002`.
+If you run again with the same stream name and `first`, the application will **read the older messages first**. Each run also appends three new events. To keep lab runs easy to compare, change the stream name argument on each run, e.g., `orders.events.lab002`.
 
-### 3.3. Chọn điểm bắt đầu bằng `x-stream-offset`
+### 3.3. Selecting the Start Position with `x-stream-offset`
 
-Đây là **consumer argument**, truyền lúc gọi `basicConsume`; không phải queue argument và không làm thay đổi vị trí của những consumer khác.
+This is a **consumer argument**, passed when calling `basicConsume`; it is not a queue argument and does not alter the reading position of other consumers.
 
-| Giá trị | Ý nghĩa khi consumer đăng ký |
+| Value | Meaning When Consumer Subscribes |
 | --- | --- |
-| `"first"` | Đọc từ message đầu tiên **còn được giữ lại** theo retention. |
-| `"last"` | Đọc từ **chunk cuối** đã ghi. Có thể nhận nhiều message cũ trong chunk đó; không đồng nghĩa “chỉ message cuối cùng”. |
-| `"next"` hoặc bỏ trống | Chỉ đọc message mới được append **sau** khi subscription bắt đầu. |
-| Số offset, ví dụ `5000L` | Bắt đầu từ offset được yêu cầu, được điều chỉnh vào biên dữ liệu hiện còn nếu nằm ngoài khoảng. |
-| `java.util.Date` | Bắt đầu gần thời điểm broker nhận message; độ chính xác tìm theo chunk và timestamp giao thức AMQP 0-9-1 ở mức giây. |
-| Khoảng thời gian, ví dụ `"10m"` | Bắt đầu từ dữ liệu tương ứng với thời điểm cách hiện tại khoảng mười phút. |
+| `"first"` | Read from the first message **still retained** by retention. |
+| `"last"` | Read from the **last written chunk**. May receive multiple older messages in that chunk; does not mean "only the single latest message." |
+| `"next"` or omitted | Read only new messages appended **after** the subscription starts. |
+| Numeric offset, e.g., `5000L` | Start at the requested offset, clamped into the currently available data bounds if out of range. |
+| `java.util.Date` | Start near the broker arrival timestamp; lookup precision is chunk-based and AMQP 0-9-1 protocol timestamps are in seconds. |
+| Time interval, e.g., `"10m"` | Start from data corresponding to roughly ten minutes before the current time. |
 
-Ví dụ thay một đối số trong `basicConsume`:
+Examples of substituting the argument in `basicConsume`:
 
 ~~~java
-Map.of("x-stream-offset", "next") // chỉ chờ sự kiện mới
-Map.of("x-stream-offset", 120L)   // đọc từ offset 120, nếu còn giữ
+Map.of("x-stream-offset", "next") // wait only for new events
+Map.of("x-stream-offset", 120L)   // read from offset 120, if still retained
 Map.of("x-stream-offset", new java.util.Date(
     System.currentTimeMillis() - 3_600_000
-))                                 // khoảng 1 giờ trước
+))                                 // roughly 1 hour ago
 ~~~
 
-**Phân biệt offset với delivery tag:** offset là vị trí **trong stream**; delivery tag là số thứ tự delivery **trên AMQP channel** dùng để ack. Không lấy `delivery.getEnvelope().getDeliveryTag()` làm offset để lưu checkpoint. Muốn resume bền vững với AMQP 0-9-1, ứng dụng cần lưu offset hợp lệ cùng tiến độ xử lý trong kho lưu trữ riêng và dùng lại `x-stream-offset` khi đăng ký.
+**Distinguish offset from delivery tag:** an offset is a position **in the stream**; a delivery tag is a per-delivery sequence number **on the AMQP channel** used for ACKs. Never store `delivery.getEnvelope().getDeliveryTag()` as a checkpoint offset. To resume durably with AMQP 0-9-1, store the valid offset alongside processing progress in a separate store and pass it back via `x-stream-offset` when subscribing.
 
-## 4. Đọc bằng RabbitMQ Stream Protocol
+## 4. Reading with the RabbitMQ Stream Protocol
 
-### 4.1. Cơ chế khác gì AMQP 0-9-1?
+### 4.1. How Does the Mechanism Differ from AMQP 0-9-1?
 
-Stream Protocol là giao thức nhị phân chuyên dụng đi qua plugin `rabbitmq_stream`. Client có thể tìm topology stream rồi kết nối đến node phù hợp; consumer nhận dữ liệu dưới dạng **chunk**. Cơ chế credit của giao thức tính theo chunk, còn Java Stream Client quản lý phần lớn việc cấp credit cho ứng dụng.
+The Stream Protocol is a dedicated binary protocol served through the `rabbitmq_stream` plugin. Clients can discover stream topology and connect directly to an appropriate node; consumers receive data in **chunks**. Protocol credit operates per chunk, and the Java Stream Client handles most of the credit replenishment for the application.
 
-Vì vậy không dùng `basicConsume`, `basicQos` hay `basicAck` trong đoạn mã Stream Client. Thay vào đó, chọn `OffsetSpecification` và xử lý message qua `messageHandler`. Cơ chế lưu vị trí đọc (`storeOffset`) là một tính năng khác với acknowledgement trên AMQP.
+Consequently, you do not use `basicConsume`, `basicQos`, or `basicAck` in Stream Client code. Instead, you choose an `OffsetSpecification` and process messages in `messageHandler`. Saving the reading position (`storeOffset`) is a separate feature from AMQP acknowledgements.
 
-### 4.2. Ví dụ Java: đọc lại ba message AMQP đã ghi
+### 4.2. Java Example: Reading Back the Three AMQP-Published Messages
 
-Tạo lớp `NativeStreamReadDemo.java` trong dự án có phụ thuộc `stream-client`. Trước đó phải chạy `AmqpStreamReadDemo` với cùng tên stream:
+Create `NativeStreamReadDemo.java` in a project with `stream-client`. Run `AmqpStreamReadDemo` beforehand with the same stream name:
 
 ~~~java
 import com.rabbitmq.stream.Consumer;
@@ -246,7 +246,7 @@ public class NativeStreamReadDemo {
 
             try {
                 if (!readThree.await(15, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Chưa đọc đủ 3 message");
+                    throw new IllegalStateException("Did not read 3 messages in time");
                 }
             } finally {
                 consumer.close();
@@ -256,7 +256,7 @@ public class NativeStreamReadDemo {
 }
 ~~~
 
-Với stream mới được tạo bởi ví dụ AMQP, kết quả điển hình:
+On a fresh stream created by the AMQP example, typical output is:
 
 ~~~text
 Stream Protocol offset=0, body=OrderCreated#1
@@ -264,102 +264,102 @@ Stream Protocol offset=1, body=OrderCreated#2
 Stream Protocol offset=2, body=OrderCreated#3
 ~~~
 
-Ở ví dụ này, consumer native nhận lại **chính ba message đã được consumer AMQP đọc và ack**. Điều đó chứng minh đọc stream là **non-destructive**. Offset bắt đầu từ 0 ở stream mới trong ví dụ; trong hệ thống thật offset có thể không liên tiếp hoặc không còn bắt đầu từ 0 do retention và các chi tiết lưu trữ.
+In this example, the native consumer receives **the exact same three messages that the AMQP consumer already read and acked**. This proves stream reads are **non-destructive**. Offsets start at 0 in a fresh stream in the example; in real systems, offsets may be non-contiguous or no longer start at 0 due to retention and internal storage details.
 
-### 4.3. Chọn offset bằng Stream Client
+### 4.3. Choosing Offsets with the Stream Client
 
-Thay giá trị `.offset(...)` trong builder:
+Replace `.offset(...)` in the builder:
 
 ~~~java
-.offset(OffsetSpecification.first())       // dữ liệu đầu tiên còn giữ
-.offset(OffsetSpecification.last())        // bắt đầu ở chunk cuối
-.offset(OffsetSpecification.next())        // chỉ dữ liệu mới
-.offset(OffsetSpecification.offset(120L))  // từ offset được chọn
+.offset(OffsetSpecification.first())       // earliest still-retained data
+.offset(OffsetSpecification.last())        // start at the last chunk
+.offset(OffsetSpecification.next())        // only new data
+.offset(OffsetSpecification.offset(120L))  // from the chosen offset
 ~~~
 
-Ví dụ cho nghiệp vụ:
+Business examples:
 
-- **Dựng lại báo cáo tháng:** dùng `first()` hoặc offset tại mốc cần xử lý; chú ý retention có thể đã xóa phần dữ liệu cũ.
-- **Theo dõi cảnh báo mới:** dùng `next()` để tránh xử lý lịch sử.
-- **Khôi phục worker đang xử lý dở:** nạp offset từ checkpoint và đọc tiếp theo chính sách xử lý, thay vì mặc định `first()` mỗi lần.
+- **Rebuild a monthly report:** use `first()` or an offset at the target boundary; remember retention may have removed older data.
+- **Monitor new alerts:** use `next()` to avoid processing historical data.
+- **Recover an interrupted worker:** load the offset from a checkpoint and resume according to your processing policy, rather than defaulting to `first()` every time.
 
-### 4.4. Lưu vị trí đọc (offset tracking) để resume
+### 4.4. Storing Read Position (Offset Tracking) to Resume
 
-Stream Protocol hỗ trợ lưu offset trên broker theo **tên consumer**. Cấu hình minh họa (phần builder, giả sử đã có `environment`, `stream` và hàm xử lý nghiệp vụ `process`):
+The Stream Protocol supports storing offsets on the broker by **consumer name**. Illustrative configuration (builder excerpt, assuming `environment`, `stream`, and a business handler `process` already exist):
 
 ~~~java
 Consumer consumer = environment.consumerBuilder()
     .stream(stream)
-    .name("billing-projection") // tên ổn định giữa các lần khởi động
+    .name("billing-projection") // stable name across restarts
     .offset(OffsetSpecification.first())
     .manualTrackingStrategy()
     .builder()
     .messageHandler((context, message) -> {
-        process(message);     // chỉ lưu sau khi xử lý thành công
+        process(message);     // store only after processing succeeds
         context.storeOffset();
     })
     .build();
 ~~~
 
-Trong ứng dụng thực tế, **không nên ghi checkpoint sau từng message** nếu không cần thiết; thường ghi theo lô hoặc theo thời gian để giảm chi phí I/O. Với consumer có tên và offset đã lưu, Java Stream Client có thể đọc lại checkpoint đó lúc tái kết nối/khởi động, ưu tiên vị trí đã lưu hơn `first()`. Tùy mô hình xử lý, lưu offset trong cùng giao dịch với kết quả nghiệp vụ ở database có thể bảo đảm khôi phục chặt chẽ hơn.
+In real applications, **do not write a checkpoint on every single message** unless necessary; typically you write in batches or periodically to reduce I/O overhead. With a named consumer and a stored offset, the Java Stream Client can read that checkpoint back on reconnect or startup, prioritizing the stored position over `first()`. Depending on your processing model, storing the offset in the same database transaction as the business result can provide stronger recovery guarantees.
 
-**Cảnh báo đúng/sai:** lưu offset quá sớm (trước khi ghi DB hoàn tất) có thể bỏ sót công việc khi crash. Nếu xử lý DB thành công nhưng crash trước khi lưu offset thì lần chạy sau có thể gặp lại message. Vì vậy consumer phải **idempotent** (ví dụ dùng `eventId` và unique constraint để chống ghi trùng); offset tracking đơn thuần không biến toàn bộ hệ thống thành exactly-once.
+**Right/wrong warning:** storing an offset too early (before DB writes commit) can skip work on crash. If the DB write succeeds but the process crashes before storing the offset, the next run may see the message again. Therefore, consumers must be **idempotent** (for example using `eventId` and a unique constraint to prevent duplicate writes); offset tracking alone does not make the whole system exactly-once.
 
-## 5. Các điểm dễ nhầm khi so sánh hai cách đọc
+## 5. Common Pitfalls When Comparing the Two Read Paths
 
-### 5.1. ACK, offset và retention là ba khái niệm riêng
+### 5.1. ACK, Offset, and Retention Are Three Separate Concepts
 
-| Thao tác | Tác động | Không có tác động |
+| Operation | Effect | No Effect On |
 | --- | --- | --- |
-| AMQP `basicAck(deliveryTag, false)` | Cho broker biết delivery đã xử lý, trả credit theo prefetch | Không xóa sự kiện khỏi stream, không tự lưu offset khôi phục |
-| Stream Client `context.storeOffset()` | Lưu vị trí đọc của named consumer theo cơ chế tracking | Không xóa message; không thay thế giao dịch nghiệp vụ |
-| Retention `x-max-age` / `x-max-length-bytes` | Loại các segment dữ liệu cũ theo giới hạn | Không phụ thuộc việc consumer đã ack hoặc checkpoint xong |
+| AMQP `basicAck(deliveryTag, false)` | Tells the broker the delivery was processed, returns prefetch credit | Does not delete the event from the stream; does not automatically persist a recovery offset |
+| Stream Client `context.storeOffset()` | Saves the reading position of a named consumer via the tracking mechanism | Does not delete messages; does not replace a business transaction |
+| Retention `x-max-age` / `x-max-length-bytes` | Removes old data segments according to limits | Does not depend on whether consumers have acked or checkpointed |
 
-Ví dụ: một consumer chậm 2 giờ trong khi stream chỉ giữ dữ liệu 1 giờ có thể mất khả năng đọc lại phần đã hết hạn. Chọn retention dựa trên **độ trễ lớn nhất cần phục hồi**, dung lượng dữ liệu và ngân sách đĩa; giám sát tốc độ tăng dung lượng, thời gian giữ dữ liệu thực tế và lag của consumer.
+For example, a consumer lagging 2 hours behind while a stream retains only 1 hour of data can lose the ability to replay expired records. Choose retention based on the **maximum outage/lag window you must recover from**, data volume, and disk budget; monitor disk growth, actual data retention age, and consumer lag.
 
-### 5.2. Không áp dụng máy móc hành vi của classic/quorum queue
+### 5.2. Do Not Mechanically Apply Classic/Quorum Queue Behavior
 
-- Stream luôn durable và không hỗ trợ exclusive/auto-delete như queue tạm thời.
-- Stream không có message priority hay dead-letter exchange của queue thông thường. Khi xử lý thất bại, nên thiết kế retry, lưu lỗi và vị trí xử lý ở tầng ứng dụng; không giả định `basicNack(requeue=true)` tạo vòng retry giống classic queue.
-- Với AMQP 0-9-1, stream yêu cầu prefetch dương và ack thủ công. Global QoS (`basicQos(..., true)`) không được hỗ trợ cho stream; hãy dùng prefetch theo consumer.
-- `last` thường là **chunk cuối**, không phải đúng một message cuối. Nếu cần ranh giới sự kiện chính xác, hãy dùng offset hoặc checkpoint cụ thể.
-- Tạo tên stream mới khi lặp lại bài lab; `first` cố ý đọc toàn bộ lịch sử còn giữ nên có thể hiển thị nhiều message hơn dự đoán.
+- Streams are always durable and do not support exclusive/auto-delete like temporary queues.
+- Streams do not have message priority or standard queue dead-letter exchanges. When processing fails, design retries, error records, and position tracking at the application layer; do not assume `basicNack(requeue=true)` creates a classic-queue retry loop.
+- With AMQP 0-9-1, streams require positive prefetch and manual ack. Global QoS (`basicQos(..., true)`) is not supported for streams; use per-consumer prefetch.
+- `last` means the **last chunk**, not strictly the single final message. If you need exact event boundaries, use specific offsets or checkpoints.
+- Use a new stream name when repeating the lab; `first` intentionally reads all retained history, so it may print more messages than expected.
 
-### 5.3. Chọn giao thức theo bài toán
+### 5.3. Choosing a Protocol for Your Use Case
 
-**Tiếp tục dùng AMQP 0-9-1** khi hệ thống Java/Spring AMQP đã tích hợp RabbitMQ, cần đưa thêm stream vào pipeline và lưu lượng đọc vừa phải; chấp nhận tự quản lý checkpoint và các hạn chế của AMQP adapter.
+**Continue using AMQP 0-9-1** when your Java/Spring AMQP application is already integrated with RabbitMQ, you want to introduce a stream into a pipeline with moderate read throughput, and you accept managing checkpoints yourself along with the AMQP adapter's limitations.
 
-**Ưu tiên Stream Protocol** khi cần replay khối lượng lớn, nhiều subscriber độc lập, thông lượng cao, offset tracking trên broker, producer deduplication hoặc super streams. Trong cluster, kiểm tra khả năng kết nối tới địa chỉ node do broker quảng bá và cấu hình TLS/ACL tương ứng. Với Spring, có thể dùng API RabbitMQ Stream Java Client hoặc phần tích hợp stream thích hợp thay cho giả định một `@RabbitListener` trên queue thường hỗ trợ mọi tính năng stream.
+**Prefer the Stream Protocol** when you need high-volume replay, many independent subscribers, high throughput, broker-side offset tracking, producer deduplication, or super streams. In a cluster, verify reachability of broker-advertised node addresses and configure TLS/ACLs accordingly. With Spring, use the RabbitMQ Stream Java Client APIs or dedicated Spring stream integration rather than assuming a regular `@RabbitListener` supports every stream feature.
 
-## 6. Bài thực hành tự kiểm tra
+## 6. Self-Check Lab
 
-1. Bật plugin stream, mở cổng `5552`, tạo dự án Java có hai dependency nói trên.
-2. Chạy `AmqpStreamReadDemo` với tên mới `orders.events.lab001`. Xác nhận ba message được gửi thành công và được đọc/ack qua AMQP.
-3. Chạy `NativeStreamReadDemo` với **chính tên đó**. Xác nhận lại ba nội dung `OrderCreated#1..3` và quan sát các offset.
-4. Chạy lại `NativeStreamReadDemo` với `OffsetSpecification.next()`: ứng dụng sẽ chờ vì chưa có message mới; đồng thời chạy lại producer AMQP để tạo dữ liệu mới và kiểm tra chỉ các message mới được nhận. Khi chạy với `next()` mà không có producer, timeout của ví dụ là kết quả dự kiến.
-5. Thử `OffsetSpecification.offset(1L)`: consumer bắt đầu tại sự kiện thứ hai của stream mới. Sau đó thử `first()` để chứng minh các message cũ vẫn còn cho đến khi retention xóa.
-6. Nâng cấp ví dụ native thành consumer có tên, lưu offset **sau** khi xử lý; tắt và chạy lại để so sánh điểm bắt đầu đọc với một consumer chưa từng lưu offset.
+1. Enable the stream plugin, expose port `5552`, and create a Java project with the two dependencies listed above.
+2. Run `AmqpStreamReadDemo` with a new stream name `orders.events.lab001`. Verify that three messages are sent and read/acked via AMQP.
+3. Run `NativeStreamReadDemo` with **the exact same stream name**. Verify the same three payloads `OrderCreated#1..3` and observe their offsets.
+4. Run `NativeStreamReadDemo` again with `OffsetSpecification.next()`: the app will wait because no new messages arrive; in parallel, run the AMQP producer again to generate new data and verify that only the new messages are received. When running with `next()` without a producer, the example's timeout is the expected outcome.
+5. Try `OffsetSpecification.offset(1L)`: the consumer starts at the second event of a fresh stream. Then try `first()` to confirm older messages remain until retention removes them.
+6. Upgrade the native example to a named consumer that stores its offset **after** processing; stop and rerun it to compare where reading starts versus an untracked consumer.
 
-**Tiêu chí hoàn thành:** giải thích được vì sao hai reader cùng nhận một message, vì sao AMQP ack không xóa dữ liệu, điểm khác nhau giữa `first`/`last`/`next`, và khi nào phải tự quản lý checkpoint.
+**Completion criteria:** you can explain why two readers receive the same message, why an AMQP ack does not delete data, the difference between `first`/`last`/`next`, and when you must manage checkpoints yourself.
 
-## 7. Chẩn đoán sự cố thường gặp
+## 7. Common Troubleshooting
 
-| Triệu chứng | Kiểm tra và cách xử lý |
+| Symptom | What to Check and How to Fix |
 | --- | --- |
-| AMQP báo lỗi khi khai báo stream | Kiểm tra `x-queue-type=stream`, `durable=true`, `exclusive=false`, `autoDelete=false`; tên đã tồn tại với kiểu/arguments khác hay chưa. |
-| AMQP consumer không nhận dữ liệu cũ | Có đang bỏ `x-stream-offset` (mặc định giống `next`) hay đã hết retention không? Thử `first` với stream mới có dữ liệu. |
-| AMQP consumer đứng lại sau một số delivery | Kiểm tra `basicQos`, `autoAck=false` và callback có thực hiện `basicAck` sau xử lý thành công hay không. |
-| Native client không kết nối cổng `5552` | Kiểm tra `rabbitmq_stream` đã enable, cổng có mở, host/credentials/vhost/ACL và địa chỉ quảng bá có truy cập được. |
-| Native consumer khởi động lại mà không đọc từ `first` | Kiểm tra có cấu hình `.name(...)` và offset tracking từ lần chạy trước hay không: checkpoint đã lưu có thể được ưu tiên. |
-| Thấy message trùng sau khởi động lại | Kiểm tra thời điểm lưu offset so với ghi kết quả nghiệp vụ; áp dụng idempotency và checkpoint sau khi xử lý. |
-| Dữ liệu không còn để replay | Kiểm tra retention, kích thước segment, độ trễ consumer và dung lượng lưu trữ. |
+| AMQP error when declaring the stream | Check `x-queue-type=stream`, `durable=true`, `exclusive=false`, `autoDelete=false`; verify the name does not already exist with a different type or arguments. |
+| AMQP consumer receives no historical data | Did you omit `x-stream-offset` (which defaults to `next`), or has retention expired? Test `first` on a fresh stream with data. |
+| AMQP consumer stalls after several deliveries | Check `basicQos`, `autoAck=false`, and whether the callback calls `basicAck` after successful processing. |
+| Native client cannot connect to port `5552` | Check that `rabbitmq_stream` is enabled, port is open, host/credentials/vhost/ACLs are valid, and the advertised address is reachable. |
+| Native consumer restarts and does not read from `first` | Check whether `.name(...)` and offset tracking from a previous run are active: a stored checkpoint may take precedence. |
+| Duplicate messages observed after restart | Check when offsets are stored relative to business writes; enforce idempotency and checkpoint after processing. |
+| Data is no longer available to replay | Check retention, segment size, consumer lag, and storage capacity. |
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ Streams — khái niệm, AMQP 0-9-1 và retention](https://www.rabbitmq.com/docs/streams)
-- [RabbitMQ Stream Plugin — cổng, credit flow và topology](https://www.rabbitmq.com/docs/stream)
-- [RabbitMQ Core vs Stream Plugin — ma trận tính năng và khả năng đọc chung](https://www.rabbitmq.com/docs/stream-core-plugin-comparison)
+- [RabbitMQ Streams — concepts, AMQP 0-9-1, and retention](https://www.rabbitmq.com/docs/streams)
+- [RabbitMQ Stream Plugin — ports, credit flow, and topology](https://www.rabbitmq.com/docs/stream)
+- [RabbitMQ Core vs Stream Plugin — feature matrix and interoperability](https://www.rabbitmq.com/docs/stream-core-plugin-comparison)
 - [Java Stream tutorial: Hello World](https://www.rabbitmq.com/tutorials/tutorial-one-java-stream)
 - [Java Stream tutorial: Offset Tracking](https://www.rabbitmq.com/tutorials/tutorial-two-java-stream)
 
-> **Ghi nhớ:** Với RabbitMQ Streams, lựa chọn AMQP 0-9-1 hay Stream Protocol quyết định **cách client truy cập và theo dõi việc đọc**. Cả hai cùng đọc một append-only log; message không biến mất chỉ vì một consumer đã xử lý xong.
+> **Remember:** With RabbitMQ Streams, choosing AMQP 0-9-1 or the Stream Protocol determines **how clients access the stream and track reads**. Both read the same append-only log; messages do not vanish just because one consumer has finished processing them.

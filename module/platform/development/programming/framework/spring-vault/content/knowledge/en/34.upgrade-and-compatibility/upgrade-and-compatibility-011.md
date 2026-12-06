@@ -1,90 +1,90 @@
-# Kiểm thử vòng đời token, lease và shutdown sau nâng cấp
+# Testing Token, Lease, and Shutdown Lifecycles After Upgrades
 
-**Chương:** Nâng cấp và tương thích  
+**Chapter:** Upgrade and Compatibility  
 **Module:** SPRING_VAULT
 
-## 1. Vì sao nâng cấp thành công không chỉ là ứng dụng khởi động được?
+## 1. Why a Successful Upgrade Means More Than Starting Up
 
-Ứng dụng Java tích hợp **HashiCorp Vault** qua `VaultTemplate` / `VaultOperations` không chỉ cần gọi API thành công lúc khởi động. Nó còn phải duy trì phiên xác thực của workload, làm mới **Vault client token**, renew hoặc rotate **dynamic secrets**, xử lý token/lease hết hạn và **thu hồi tài nguyên đúng cách khi ứng dụng shutdown**. Sau khi nâng cấp Spring Vault, Spring Cloud Vault, Spring Boot, JDK hoặc Vault server, một ứng dụng có thể build và chạy bình thường nhưng âm thầm mất những hành vi sau:
+Java applications integrating **HashiCorp Vault** via `VaultTemplate` / `VaultOperations` need more than a successful API call at startup. They must maintain workload authentication sessions, refresh **Vault client tokens**, renew or rotate **dynamic secrets**, handle token/lease expiration, and **clean up resources properly on shutdown**. After upgrading Spring Vault, Spring Cloud Vault, Spring Boot, the JDK, or the Vault server, an app may build and boot normally while silently losing critical behaviors:
 
-- Token được cấp khi login nhưng **không renew**; sau vài giờ mới xuất hiện `403 permission denied`.
-- Token đến giới hạn TTL nhưng **không re-login**, khiến mọi hoạt động KV/Transit/PKI ngừng.
-- `SecretLeaseContainer` không được khởi động, listener đăng ký muộn hoặc bỏ lỡ sự kiện nhận credential.
-- Lease được renew nhưng ứng dụng **không dùng credential mới** sau rotation.
-- Shutdown chỉ gọi `stop()` chứ không gọi `destroy()`, để lease còn tồn tại tới khi hết hạn.
-- Token được thu hồi trước khi xử lý lease; yêu cầu revoke lease thất bại trong quá trình đóng context.
-- Graceful shutdown không đủ thời gian drain HTTP/DB connections hoặc bị `SIGKILL` trước khi cleanup.
-- Một Pod cũ trong rolling upgrade thu hồi credential mà Pod mới **đang dùng chung**, gây lỗi giữa quá trình chuyển phiên bản.
+- Tokens obtained at login **never renew**; `403 permission denied` appears only hours later.
+- Tokens hit max TTL and **never re-login**, halting all KV/Transit/PKI operations.
+- `SecretLeaseContainer` fails to start, registers listeners too late, or misses credential events.
+- Leases renew, yet the application **never applies new credentials** after rotation.
+- Shutdown calls `stop()` instead of `destroy()`, leaving leases active until expiry.
+- The token is revoked before leases are cleaned up, causing lease revocations to fail during context close.
+- Graceful shutdown lacks time to drain HTTP/DB connections or hits `SIGKILL` before cleanup runs.
+- An old Pod during a rolling upgrade revokes credentials **shared with a new Pod**, breaking traffic mid-rollout.
 
-Bài này tập trung vào **“Kiểm thử vòng đời token, lease và shutdown sau nâng cấp”** trong SPRING_VAULT, kết hợp những kiến thức module về xác thực theo workload và ACL, KV, token/lease, Transit, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp.
+This lesson focuses on **“Testing Token, Lease, and Shutdown Lifecycles After Upgrades”** in SPRING_VAULT, tying together workload authentication and ACLs, KV, tokens/leases, Transit, PKI, error handling, monitoring, and integration testing.
 
-**Định nghĩa đạt sau nâng cấp:** phiên bản mới phải giữ đúng contract xác thực, renew/re-login, cấp phát/rotate secret, quản lý quyền và cleanup; hệ thống vẫn đáp ứng các yêu cầu nghiệp vụ trong rollout và **không rò rỉ hoặc thu hồi nhầm tài nguyên**.
+**Post-upgrade definition of done:** the candidate release must uphold authentication, renew/re-login, secret issuance/rotation, authorization, and cleanup contracts; the system must meet operational requirements during rollouts and **never leak or prematurely revoke resources**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Xây dựng ma trận tương thích và “golden contract” cho token, lease và shutdown trước/sau nâng cấp.
-2. Phân biệt `LifecycleAwareSessionManager`, `SecretLeaseContainer`, `ClientAuthentication` và nhiệm vụ của ứng dụng.
-3. Xác minh token renew, re-login, revoke trên shutdown, kể cả loại token không tự revoke.
-4. Kiểm thử lease renew/rotate/revoke và phát hiện khi consumer vẫn dùng giá trị cũ.
-5. Kiểm tra thứ tự shutdown trong Spring Boot/Kubernetes, ứng xử khi mất mạng hoặc SIGKILL.
-6. Thiết kế canary, rollback, fault injection và bằng chứng nghiệm thu không làm lộ secret.
+1. Build a compatibility matrix and “golden contract” for tokens, leases, and shutdown before and after upgrades.
+2. Distinguish responsibilities across `LifecycleAwareSessionManager`, `SecretLeaseContainer`, `ClientAuthentication`, and application code.
+3. Verify token renewal, re-login, and shutdown revocation—including token types that must not auto-revoke.
+4. Test lease renewal/rotation/revocation and detect when consumers keep using stale credentials.
+5. Verify shutdown ordering in Spring Boot/Kubernetes, behavior under network drops, and `SIGKILL`.
+6. Design canary rollouts, rollbacks, fault injection, and secret-safe acceptance evidence.
 
-## 2. Khoanh vùng thay đổi trước khi nâng cấp
+## 2. Scoping Changes Before Upgrading
 
-Không nâng cấp riêng lẻ một version rồi mặc định mọi thành phần còn tương thích. Đường đi thực tế gồm:
+Never upgrade a single version in isolation and assume everything stays compatible. The real dependency path spans:
 
 ```mermaid
 flowchart LR
     J["JDK / Spring Framework"] --> S["Spring Vault core"]
     B["Spring Boot"] --> C["Spring Cloud Vault"]
     C --> S
-    V["Vault server và plugin engine"] --> H["HTTP API / token / lease"]
+    V["Vault server and engine plugins"] --> H["HTTP API / tokens / leases"]
     S --> H
     K["Kubernetes / Agent / Proxy"] --> A["Workload auth + shutdown"]
     A --> H
-    H --> D["Ứng dụng<br/>KV / DB / Transit / PKI"]
+    H --> D["Application<br/>KV / DB / Transit / PKI"]
 ```
 
-### 2.1. Lập bảng phiên bản thực tế
+### 2.1. Recording the Actual Version Matrix
 
-| Thành phần | Thông tin cần chốt ở bản cũ | Thông tin cần chốt ở bản mới | Thay đổi dễ ảnh hưởng |
+| Component | Baseline Details | Target Details | Likely Impact |
 | --- | --- | --- | --- |
-| JDK | Runtime và bytecode target | Runtime và target sau nâng cấp | TLS provider, trust store, scheduling, runtime compatibility |
-| Spring Boot | Version, Actuator và graceful shutdown | Version đã chọn | Lifecycle của bean, readiness, timeout đóng context |
-| Spring Cloud release train | BOM thực tế | BOM tương thích Spring Boot mới | Auto-config cho Vault, property sources, lease lifecycle |
-| Spring Vault | `spring-vault-core` thực tế | Version qua BOM/dependency tree | SessionManager, listener, API, HTTP serialization |
-| Jackson/HTTP stack | Jackson 2/3, RestTemplate/RestClient, HTTP client | Bộ dependency được resolve | Request/response mapping, lỗi HTTP, nullable behavior |
-| Vault server | Version và topology HA | Version và topology sau nâng cấp | Endpoint token/lease, PKI issuer, KV/Transit, standby routing |
-| Vault auth | AppRole/Kubernetes/IAM, token policy | Role, bind, policy tương ứng | Service/batch token, TTL, re-login, renewable |
-| Secrets engines | Mount, version, role, TTL | Mount/plugin/config mới | KV v2 route, DB lease, PKI/Transit format |
-| Runtime | Kubernetes termination grace, probes, Agent/Proxy | Điều kiện rollout mới | Đóng instance và thu hồi đúng thời điểm |
+| JDK | Runtime and bytecode target | Target runtime and compile target | TLS providers, truststores, scheduling, runtime compatibility |
+| Spring Boot | Version, Actuator, graceful shutdown | Selected version | Bean lifecycle, readiness, context close timeouts |
+| Spring Cloud release train | Actual BOM | BOM compatible with new Spring Boot | Vault auto-config, property sources, lease lifecycle |
+| Spring Vault | Actual `spring-vault-core` | Version via BOM/dependency tree | `SessionManager`, listeners, APIs, HTTP serialization |
+| Jackson/HTTP stack | Jackson 2/3, RestTemplate/RestClient, HTTP client | Resolved dependencies | Request/response mapping, HTTP errors, nullability behavior |
+| Vault server | Version and HA topology | Post-upgrade version and topology | Token/lease endpoints, PKI issuers, KV/Transit, standby routing |
+| Vault auth | AppRole/Kubernetes/IAM, token policies | Matching roles, bindings, policies | Service/batch tokens, TTL, re-login, renewability |
+| Secrets engines | Mount, version, role, TTL | New mount/plugin/config | KV v2 routes, DB leases, PKI/Transit formats |
+| Runtime | Kubernetes termination grace, probes, Agent/Proxy | New rollout parameters | Instance shutdown and revocation timing |
 
-**Nguyên tắc:** nếu dự án dùng Spring Cloud Vault, ưu tiên **BOM Spring Cloud tương thích** với Spring Boot và để BOM quản lý dependency Spring Vault; không ép nâng riêng `spring-vault-core` trái với release train mà không có lý do và bài test đầy đủ.
+**Principle:** if the project uses Spring Cloud Vault, prefer the **Spring Cloud BOM compatible** with Spring Boot and let it manage Spring Vault; avoid forcing `spring-vault-core` off the release train without compelling justification and full testing.
 
-Ví dụ tại thời điểm soạn nội dung (tháng 11/2026), Spring Cloud **2026.0.0** phát hành cùng Spring Cloud Vault **5.1.0**, tích hợp Spring Vault **4.1.0**; Spring Vault 4.x thuộc thế hệ Spring Framework **7** và sử dụng ngăn xếp JSON/HTTP có những thay đổi so với 3.x. Đây là **mốc tham khảo**, không phải yêu cầu tất cả dự án phải nâng lên đúng các version này. Phải kiểm tra bảng tương thích và dependency thực tế của **release đang được chọn** trước khi chạy test.
+For example, at the time of writing (November 2026), Spring Cloud **2026.0.0** shipped with Spring Cloud Vault **5.1.0**, integrating Spring Vault **4.1.0**; Spring Vault 4.x targets Spring Framework **7** and introduces JSON/HTTP stack changes compared to 3.x. These are **reference milestones**, not a mandate that every project jump straight to those exact versions. Always check the compatibility matrix and resolved dependencies for **your selected release** before testing.
 
-### 2.2. Những thay đổi cụ thể cần đưa vào regression test
+### 2.2. Specific Changes to Cover in Regression Tests
 
-- Interface/constructor, cấu hình `SessionManager`, `ClientAuthentication`, các sự kiện authentication.
-- Kiểu token: `VaultToken`, `LoginToken`, service token và batch token; quyền lookup-self/renew-self.
-- Event lease: `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseErrorEvent`, `BeforeSecretLeaseRevocationEvent` và `AfterSecretLeaseRevocationEvent`.
-- Ngưỡng renew/expire và scheduler. Ngưỡng cũ có thể khiến TTL test “vừa chạy đã rotate” khi nâng version.
-- Cấu hình Spring Cloud Vault về `spring.config.import`, fail-fast, auth method, lease lifecycle và `VaultHealthIndicator`.
-- Hành vi Spring Boot graceful shutdown, phases của `SmartLifecycle` và thời hạn `terminationGracePeriodSeconds` trong Kubernetes.
-- Những endpoint KV v2, Transit, PKI/issuer và lease có thay đổi response hoặc HTTP status giữa Vault versions.
+- `SessionManager` and `ClientAuthentication` interfaces/constructors, configs, and authentication events.
+- Token types: `VaultToken`, `LoginToken`, service tokens vs. batch tokens; `lookup-self`/`renew-self` permissions.
+- Lease events: `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseErrorEvent`, `BeforeSecretLeaseRevocationEvent`, and `AfterSecretLeaseRevocationEvent`.
+- Renew/expiry thresholds and schedulers. Legacy thresholds can cause short-TTL test leases to “rotate immediately” after version bumps.
+- Spring Cloud Vault properties: `spring.config.import`, fail-fast, auth method, lease lifecycle, and `VaultHealthIndicator`.
+- Spring Boot graceful shutdown, `SmartLifecycle` phases, and Kubernetes `terminationGracePeriodSeconds`.
+- KV v2, Transit, PKI/issuer, and lease endpoints whose response shapes or HTTP statuses shifted across Vault server versions.
 
-Thay vì chỉ so sánh API docs, cần có **bộ test chạy trên cả bản cũ và bản ứng viên**, sử dụng cùng fixture đủ ổn định để so sánh về hành vi.
+Instead of reading API docs alone, maintain a **test suite runnable against both baseline and candidate**, using stable fixtures to compare behavior directly.
 
-## 3. Ba vòng đời độc lập nhưng có ảnh hưởng dây chuyền
+## 3. Three Independent Lifecycles with Cascading Effects
 
-| Đối tượng | Ai thường quản lý? | Hết hạn/đóng sẽ ảnh hưởng gì? |
+| Object | Typical Owner | Impact on Expiry / Close |
 | --- | --- | --- |
-| **Login/client token** | `LifecycleAwareSessionManager`, Agent Auto-Auth hoặc Proxy tùy kiến trúc | Request Vault mới thất bại; token bị revoke có thể kéo theo lease/child token |
-| **Dynamic secret lease** | `SecretLeaseContainer` / engine + consumer | Credential DB bị revoke/hết hạn; pool cần cấp lại và chuyển kết nối |
-| **Ứng dụng và consumer** | Spring Boot, HTTP server, DataSource, TLS listener | Đóng HTTP/DB connections, ngừng nhận traffic, cleanup token/lease |
-| **PKI certificate validity** | Certificate lifecycle / application TLS reload | Chứng thư hết hạn bất kể login token còn hạn hay không |
-| **KV static secret** | KV version/freshness + ứng dụng | Không mặc định có lease động để renew; cần refresh/reload riêng |
-| **Transit key** | Vault Transit engine | Rotation key nội bộ; ứng dụng dùng API, không tự giữ private key Transit |
+| **Login/client token** | `LifecycleAwareSessionManager`, Agent Auto-Auth, or Proxy | New Vault requests fail; revoking a token can cascade-revoke child tokens/leases |
+| **Dynamic secret lease** | `SecretLeaseContainer` / engine + consumer | DB credentials revoked/expired; pool must rotate and swap connections |
+| **App and consumers** | Spring Boot, HTTP server, `DataSource`, TLS listener | Close HTTP/DB connections, stop accepting traffic, clean up tokens/leases |
+| **PKI certificate validity** | Certificate lifecycle / app TLS reload | Certificates expire independently of whether the login token is still valid |
+| **KV static secrets** | KV version/freshness + app | No dynamic lease to renew automatically; needs separate refresh/reload |
+| **Transit keys** | Vault Transit engine | Internal key rotation; app uses APIs rather than holding Transit private keys |
 
 ```mermaid
 sequenceDiagram
@@ -94,118 +94,118 @@ sequenceDiagram
     participant L as SecretLeaseContainer
     participant D as DB consumer
 
-    J->>S: Lấy session token
+    J->>S: Request session token
     S->>V: Login (AppRole/Kubernetes)
     V-->>S: LoginToken + TTL + policies
     J->>L: Request dynamic secret
     L->>V: GET database/creds/orders-test
     V-->>L: Credential A + lease A
     L-->>D: Created event / credential A
-    D->>D: Apply A, tạo pool/connection
-    S->>V: Renew token hoặc re-login
-    L->>V: Renew lease / cấp B theo policy
-    V-->>L: TTL mới hoặc credential B
-    L-->>D: Renew event hoặc rotated event
-    D->>D: Nếu B, kiểm tra rồi swap consumer
+    D->>D: Apply A, create pool/connections
+    S->>V: Renew token or re-login
+    L->>V: Renew lease / issue B per policy
+    V-->>L: New TTL or credential B
+    L-->>D: Renew event or rotated event
+    D->>D: If B, verify then swap consumer
 ```
 
-**Không đồng nhất:**
+**Do not conflate:**
 
-- **Token renew** làm mới thời hạn session token, không nhất thiết đổi giá trị token.
-- **Token re-login** nhận một token đăng nhập mới khi token cũ không còn renew được. Các lease gắn với phiên cũ có thể bị thu hồi khi phiên cũ hết hạn/bị revoke.
-- **Lease renew** kéo dài thời gian tồn tại của chính lease, thường **không** thay username/password.
-- **Secret rotation** cấp dữ liệu mới, thường kèm lease mới; chỉ thành công với ứng dụng khi consumer đã áp dụng.
-- **Shutdown** có thể yêu cầu revoke token và lease theo quyền, nhưng **không thể bảo đảm cleanup nếu tiến trình bị kill đột ngột**.
+- **Token renewal** extends the session token's lifetime without necessarily changing its token value.
+- **Token re-login** acquires a new login token when the old one can no longer renew. Leases tied to the old session may be revoked when that old session expires or is revoked.
+- **Lease renewal** extends the lease itself, typically **without** changing username/password.
+- **Secret rotation** issues fresh secret material, usually with a new lease; the app benefits only once the consumer applies it.
+- **Shutdown** can request token and lease revocation where permitted, yet **cannot guarantee cleanup if the process is killed abruptly**.
 
-## 4. Vòng đời token trong Spring Vault: kiểm tra điều gì?
+## 4. Token Lifecycle in Spring Vault: What to Verify
 
-`LifecycleAwareSessionManager` là thành phần quản lý token của Spring Vault cho phiên có lifecycle. Nó có thể lookup thông tin token, lập lịch renew, thực hiện re-login khi cần, phát authentication events và tham gia shutdown của Spring context.
+`LifecycleAwareSessionManager` manages Vault tokens for lifecycle-aware sessions. It looks up token metadata, schedules renewals, re-authenticates when needed, emits authentication events, and participates in Spring context shutdown.
 
-### 4.1. `VaultToken` khác `LoginToken`
+### 4.1. `VaultToken` Differs from `LoginToken`
 
-| Cách lấy token | Mô hình thường thấy | Hành vi test cần xác minh |
+| Token Source | Common Pattern | Behavior Tests Must Verify |
 | --- | --- | --- |
-| `TokenAuthentication` với token được cấp từ ngoài | Trả `VaultToken`; không mặc định thuộc quyền sở hữu ứng dụng | Có thể self-lookup và renew theo cấu hình; **không tự revoke** token ngoài khi đóng session |
-| AppRole/Kubernetes/IAM login tạo token có lifecycle | Trả `LoginToken` | Renew/re-login; session manager **thu hồi token login thuộc quyền sở hữu** nếu loại token phù hợp khi shutdown |
-| Batch token | Có giới hạn renewal/revocation khác service token | Không viết assertion “mọi token đều revoke được”; đọc type/TTL thực tế |
-| Token gắn với Vault Agent/Proxy | Agent/Proxy quản lý xác thực/token | Kiểm thử shutdown ở **Agent/Proxy**, không gán nhầm trách nhiệm cho Spring `authentication=NONE` |
+| `TokenAuthentication` with externally supplied token | Returns `VaultToken`; not owned by the app by default | May self-lookup/renew per config; **must not auto-revoke** external tokens on close |
+| AppRole/Kubernetes/IAM login creating lifecycle tokens | Returns `LoginToken` | Renews/re-logins; session manager **revokes owned login tokens** of supported types on shutdown |
+| Batch tokens | Renewal/revocation limits differ from service tokens | Never assert “every token can be revoked”; inspect actual token type and TTL |
+| Tokens managed by Vault Agent/Proxy | Agent/Proxy owns authentication and tokens | Test shutdown on the **Agent/Proxy**, not by blaming Spring `authentication=NONE` |
 
-Theo Spring Vault Javadoc, `LifecycleAwareSessionManager` có `destroy()` và quản lý thu hồi `LoginToken` dạng **service token** do phương thức login phù hợp trả về. `VaultToken` lấy từ `TokenAuthentication` có thể được lookup/renew nhưng không bị session manager tự revoke như owned `LoginToken`. Vì thế, **không dùng token tĩnh** để chứng minh “shutdown thu hồi token thành công”, và không thử revoke token production chỉ vì test đóng context.
+Per the Spring Vault Javadoc, `LifecycleAwareSessionManager` implements `destroy()` and revokes **service-type `LoginToken`s** issued by supported login methods. A `VaultToken` from `TokenAuthentication` can be looked up/renewed, yet is not automatically revoked on shutdown like an owned `LoginToken`. Therefore, **never use a static token** to “prove shutdown revokes tokens”, and never revoke production tokens by closing test contexts.
 
-### 4.2. Kịch bản token bắt buộc sau nâng cấp
+### 4.2. Mandatory Token Scenarios After Upgrading
 
-1. **Login:** dùng identity workload riêng, xác minh request KV/Transit/PKI được phép gọi sau login; một HTTP 200 của `/sys/health` không đủ.
-2. **Renew:** với service token renewable, kiểm tra có request renew, TTL sau renew hợp lý và hoạt động nghiệp vụ tiếp tục. Không ép assert token value phải đổi sau mỗi renew.
-3. **Terminal TTL / re-login:** khi token hết khả năng renew theo policy, kiểm tra có login token mới và client hoạt động; không chỉ quan sát scheduler tick.
-4. **Mất kết nối lúc renew:** tạo timeout/503, xác nhận error event, backoff và phục hồi, không tạo hàng loạt token mới.
-5. **403 do policy hoặc token revoke:** phân biệt lỗi thiếu quyền với network timeout; không retry vô hạn và không dùng root token fallback.
-6. **Tắt context bình thường:** token login **do session manager sở hữu** được revoke khi tương thích loại token; không revoke token tĩnh do operator cung cấp.
-7. **SIGKILL/crash:** không có bảo đảm `destroy()` chạy; token TTL/lease TTL và cơ chế cleanup ở Vault phải là tuyến bảo vệ dự phòng.
+1. **Login:** use a dedicated workload identity and confirm authorized KV/Transit/PKI calls succeed post-login; HTTP 200 on `/sys/health` is insufficient.
+2. **Renew:** with a renewable service token, verify renewal calls occur, post-renew TTL grows reasonably, and business calls keep working. Do not require the token value itself to change on every renewal.
+3. **Terminal TTL / re-login:** once a token exhausts policy renew limits, verify a new login token is obtained and the client stays functional—do not check scheduler ticks alone.
+4. **Network loss during renewal:** inject timeouts/503s and confirm error events, bounded backoff, and recovery without minting token storms.
+5. **403 from policy vs. revoked token:** separate authorization errors from network timeouts without infinite retries or root-token fallbacks.
+6. **Graceful context close:** login tokens **owned by the session manager** are revoked when token type permits; externally provided static tokens are not revoked.
+7. **`SIGKILL`/crash:** `destroy()` is not guaranteed to run; Vault token/lease TTLs and server cleanup remain the safety net.
 
-Một số version có `renewToken()` và `revoke()` trên `LifecycleAwareSessionManager`, nhưng **không nên gọi `revoke()` trong request nghiệp vụ** chỉ để buộc re-login. Nó có thể làm các lease liên quan bị vô hiệu và ảnh hưởng connection pool. Test cần xác định hành vi của version SDK thực tế thay vì thao tác trên token dùng chung.
+Some versions expose `renewToken()` and `revoke()` on `LifecycleAwareSessionManager`, yet **never call `revoke()` inside business requests** just to force a re-login. Doing so can invalidate associated leases and disrupt connection pools. Verify exact version behavior in tests rather than acting on shared tokens.
 
-## 5. Quan hệ token và lease: test phải thấy cả hai
+## 5. Token–Lease Relationship: Tests Must Cover Both
 
-Vault có mô hình quan hệ giữa token và những lease phát sinh dưới token đó. Khi **token bị revoke hoặc hết hạn**, các lease gắn với token có thể bị revoke theo cơ chế Vault. Với các token theo cây cha–con, revoke token cha mặc định có thể kéo theo token con và lease của chúng, trừ các trường hợp orphan/batch được cấu hình đặc thù.
+Vault links leases to the tokens that created them. When a **token is revoked or expires**, its child leases can be revoked by Vault. In parent–child token trees, revoking a parent token cascades to child tokens and their leases by default, unless special orphan/batch configs apply.
 
-**Hệ quả khi shutdown:** nếu phiên Java thu hồi login token **trước** khi `SecretLeaseContainer` hoàn tất cleanup, việc revoke lease riêng lẻ có thể gặp `403` hoặc nhận rằng lease không còn tồn tại. Điều đó không nhất thiết chứng minh rò lease, nhưng test cần phân biệt **lease đã bị cascade revoke** với **cleanup thất bại**.
+**Shutdown consequence:** if the Java session revokes the login token **before** `SecretLeaseContainer` finishes cleanup, individual lease-revocation calls may see `403` or find the lease already gone. That does not necessarily indicate a lease leak, yet tests must distinguish **cascade-revoked leases** from **failed cleanup**.
 
-**Hệ quả khi rolling deploy:** không được dùng một token cha chung rồi cho Pod cũ revoke nó khi tắt nếu Pod mới hoặc workload khác đang dựa vào cùng cây token/leases. Dùng danh tính và session độc lập theo Pod hoặc chiến lược cấp credential tách biệt, kiểm tra dependency thực tế.
+**Rolling-deploy consequence:** never share a parent token and let an old Pod revoke it on shutdown if new Pods or other workloads depend on that token tree or its leases. Give each Pod independent identities/sessions or isolated credential issuance, and test actual dependencies.
 
-### 5.1. Chọn bằng chứng kiểm thử thay vì log token
+### 5.1. Choosing Test Evidence Instead of Logging Tokens
 
-- **Token được phép kiểm tra:** sử dụng operator test identity có quyền lookup theo **accessor của token test** hoặc test endpoint được allowlist; không in token plaintext.
-- **Lease được phép kiểm tra:** dùng lease ID chỉ phát sinh trong test và operator test có quyền `sys/leases/lookup`; không gọi revoke theo prefix trên môi trường chung.
-- **Audit:** so khớp operation/timestamp/request correlation ID an toàn, không xuất `VaultResponse` có chứa secret.
-- **Consumer:** sau revoke đúng lease test, thử mở **kết nối DB mới** với credential cũ, theo contract của plugin; connection đã mở có thể chưa bị đóng ngay.
-- **Không thể có kết luận chắc chắn:** lỗi network trong lúc revoke có thể làm trạng thái chưa xác định; đối chiếu lại ở Vault thay vì mặc định “đã revoke”.
+- **Inspecting tokens:** use a test operator identity authorized to look up the **test token accessor** or an allowlisted test endpoint; never print raw tokens.
+- **Inspecting leases:** use lease IDs created strictly inside the test with a test operator holding `sys/leases/lookup`; never run prefix revocations on shared environments.
+- **Audits:** correlate safe operation names, timestamps, and request correlation IDs without dumping `VaultResponse` secret fields.
+- **Consumers:** after revoking the test lease, attempt a **new DB connection** with the old credentials per plugin contract; already-open connections may not close instantaneously.
+- **Ambiguous outcomes:** network failures during revocation leave state uncertain; re-check Vault directly rather than assuming “revoked”.
 
-Chỉ so sánh `token TTL = 0` trong log không đủ: client có thể tự giữ bản copy cũ, token/lease có thể đã bị vô hiệu trước TTL, và API lookup có thể cần quyền khác.
+Checking `token TTL = 0` in app logs is never enough: the client might cache an old copy, the token/lease might have been invalidated early, or lookup APIs might need different rights.
 
-## 6. SecretLeaseContainer: stop() khác destroy()
+## 6. `SecretLeaseContainer`: `stop()` Differs from `destroy()`
 
-Đây là một trong những contract quan trọng nhất của bài test nâng cấp.
+This is one of the most important contracts in upgrade testing.
 
-| Hành động | Theo hợp đồng Spring Vault | Điều phải kiểm thử |
+| Action | Spring Vault Contract | What to Test |
 | --- | --- | --- |
-| `start()` | Bắt đầu lấy secret và lease, lập lịch renew/rotation; phát events | Listener được gắn trước khi khởi động để không bỏ lỡ sự kiện |
-| `stop()` | **Ngừng renew/rotation và phát events**; **không làm hết hạn/revoke các lease còn active** | Sau stop, không còn scheduler/job; lease có thể vẫn tồn tại ở Vault |
-| `destroy()` | Shutdown container, ngừng renewal và **revoke lease do container quản lý** | Vault ghi nhận revoke/lease không còn hiệu lực nếu endpoint/ACL reachable |
-| `requestRenewableSecret(path)` | Đăng ký secret có thể renew | Có lease hợp lệ và không vô tình phát secret mới thay cho renew |
-| `requestRotatingSecret(path)` | Đăng ký secret được rotate | Khi cần tạo B, event đã đến và **consumer đã dùng được B** |
+| `start()` | Starts fetching secrets/leases, scheduling renewals/rotations, and emitting events | Register listeners before startup so initial events are never missed |
+| `stop()` | **Stops renewals/rotations and event emission**; **does not expire or revoke active leases** | After `stop()`, scheduler jobs stop while leases still exist in Vault |
+| `destroy()` | Shuts down container, halts renewals, and **revokes container-managed leases** | Vault shows leases revoked/gone when endpoint and ACLs are reachable |
+| `requestRenewableSecret(path)` | Registers a renewable secret | Maintains valid lease without needlessly issuing new secrets instead of renewing |
+| `requestRotatingSecret(path)` | Registers a rotating secret | When B is needed, rotation event fires and **consumer applies B** |
 
-**Không dùng `stop()` như từ đồng nghĩa của cleanup.** `stop()` hữu ích trong lifecycle tạm dừng, nhưng không thu hồi lease. `destroy()` được thiết kế để revoke lease; tuy vậy, **không bảo đảm server luôn nhận được revoke** nếu mạng/Vault bị lỗi hoặc tiến trình bị SIGKILL. Sau nâng cấp, test phải kiểm tra contract ở đúng phiên bản thư viện sử dụng.
+**Never treat `stop()` as a synonym for cleanup.** `stop()` pauses lifecycle work without revoking leases. `destroy()` is designed to revoke leases, yet **cannot guarantee server delivery** if the network/Vault fails or the process receives `SIGKILL`. After upgrading, verify this contract on the exact target library version.
 
-### 6.1. Ngưỡng renew/expiry
+### 6.1. Renew/Expiry Thresholds
 
-Spring Vault `SecretLeaseContainer` có expiry threshold và minimum renewal. Theo tài liệu hiện hành, mặc định điển hình là **ngưỡng khoảng một phút trước expiry** và **minimum renewal khoảng 10 giây**, nhưng thiết lập có thể khác theo version/cấu hình. Với lease test TTL chỉ 10–15 giây, lịch renew có thể xảy ra sớm hoặc bị đánh giá hết hạn theo policy.
+`SecretLeaseContainer` uses an expiry threshold and minimum renewal period. Current docs describe typical defaults around **1 minute before expiry** and **10 seconds minimum renewal**, though settings vary by version and configuration. For test leases with 10–15s TTLs, renewals may trigger early or treat the lease as immediately near expiry.
 
-Khi nâng cấp, so sánh:
+When upgrading, compare:
 
-- Duration thực Vault trả, không chỉ TTL yêu cầu.
-- Thời điểm renew/rotate thực tế theo `TaskScheduler` và ngưỡng được cấu hình.
-- Có xảy ra **thundering herd** khi nhiều Pod cùng làm mới secret hay không.
-- Event xử lý sai thứ tự hoặc event gấp đôi do hai container đăng ký cùng một path.
-- Hiệu ứng khi auth token bị re-login: `SecretLeaseContainer` có tiếp tục làm việc đúng với phiên mới không?
+- Actual duration returned by Vault, not just requested TTL.
+- Actual renew/rotate timestamps from `TaskScheduler` and configured thresholds.
+- Whether **thundering herds** occur when multiple Pods refresh secrets concurrently.
+- Out-of-order or duplicate events caused by two containers registering the same path.
+- Behavior across auth token re-login: does `SecretLeaseContainer` keep operating cleanly on the new session?
 
-Không viết integration test “sleep 60 giây rồi assert” nếu TTL/clock của test không cố định. Dùng polling có deadline và đặt thresholds phù hợp fixture.
+Never write integration tests that “sleep 60 seconds and assert” with unfixed clocks/TTLs. Use deadline-bounded polling and thresholds aligned with your test fixtures.
 
-## 7. Sự kiện lease: kiểm tra tín hiệu và kết quả cuối
+## 7. Lease Events: Verify Both Signals and Final State
 
-Các sự kiện thường gặp:
+Common events:
 
-| Event | Ý nghĩa | Assertion cần bổ sung |
+| Event | Meaning | Additional Assertion Needed |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Secret đầu tiên được cấp | Consumer đã validate và apply dữ liệu ban đầu |
-| `AfterSecretLeaseRenewedEvent` | Lease được renew | TTL mới hợp lệ, consumer vẫn hoạt động, không tự nhận là password mới |
-| `SecretLeaseRotatedEvent` | Secret mới được cấp khi rotation | Candidate mới có thể mở DB connection, active consumer đã swap |
-| `SecretLeaseErrorEvent` | Lỗi Vault/I/O trong lease handling | Không báo thành công giả, giữ readiness/fallback đúng policy |
-| `BeforeSecretLeaseRevocationEvent` | Trước revoke | Consumer có kế hoạch drain/đóng tài nguyên theo giai đoạn |
-| `AfterSecretLeaseRevocationEvent` | Revoke theo lifecycle được thực hiện | Kiểm tra backend revoke thật; không dựa duy nhất vào event |
+| `SecretLeaseCreatedEvent` | Initial secret issued | Consumer validated and applied initial credentials |
+| `AfterSecretLeaseRenewedEvent` | Lease renewed | New TTL valid, consumer stays healthy, not misread as a new password |
+| `SecretLeaseRotatedEvent` | New secret issued on rotation | Candidate opens a new DB connection; active consumer swapped |
+| `SecretLeaseErrorEvent` | Vault/I/O error during lease handling | Does not report false success; readiness/fallback follows policy |
+| `BeforeSecretLeaseRevocationEvent` | Before revocation | Consumer stages drain/resource close cleanly |
+| `AfterSecretLeaseRevocationEvent` | Lifecycle revocation executed | Verify revocation on Vault backend; do not trust the event alone |
 
-`SecretLeaseRotatedEvent` là loại specialization của `SecretLeaseCreatedEvent`; code nhận event nên kiểm tra rotated trước created. Chỉ một dòng log “rotated” không chứng minh HikariCP hoặc HTTP client đã dùng secret mới.
+`SecretLeaseRotatedEvent` subclasses `SecretLeaseCreatedEvent`; listeners should check `Rotated` before `Created`. A single “rotated” log line does not prove HikariCP or an HTTP client actually uses the new secret.
 
-**Ví dụ chuỗi nghiệm thu:**
+**Acceptance sequence example:**
 
 ```mermaid
 sequenceDiagram
@@ -216,38 +216,38 @@ sequenceDiagram
 
     V-->>L: Credential B + lease B
     L-->>C: SecretLeaseRotatedEvent(B)
-    C->>D: Mở kết nối mới với B
+    C->>D: Open new connection with B
     D-->>C: SELECT current_user = B
     C->>C: Atomic swap active pool A -> B
     C-->>L: APPLIED(B)
-    Note over C,D: Drain connection cũ theo deadline
-    L->>V: Cleanup lease A theo lifecycle
+    Note over C,D: Drain old connections within deadline
+    L->>V: Clean up lease A per lifecycle
 ```
 
-Tại `T_applied`, test phải thử một request **qua chính pool/consumer đang phục vụ**, không chỉ dùng `DriverManager` riêng (nó chỉ chứng minh credential B hợp lệ, không chứng minh pool đã reload).
+At `T_applied`, tests must run a query **through the active serving pool/consumer**, not just via standalone `DriverManager` (which only proves B is valid, not that the pool reloaded).
 
-## 8. Chuẩn bị môi trường kiểm thử nâng cấp
+## 8. Preparing an Upgrade Test Environment
 
-Sử dụng **Vault dev/test riêng**, không test revoke token/lease trên hệ thống production hoặc Vault dùng chung giữa nhiều dịch vụ. Cấu trúc tối thiểu:
+Use a **dedicated dev/test Vault**; never test token/lease revocation against production or a Vault shared across teams. Minimum setup:
 
 ```text
 JUnit/Testcontainers or isolated test environment
-├─ Vault (version baseline hoặc target)
-│  ├─ auth/approle hoặc auth/kubernetes (workload test)
+├─ Vault (baseline or target version)
+│  ├─ auth/approle or auth/kubernetes (test workload)
 │  ├─ database/creds/orders-test (dynamic lease)
 │  ├─ secret/data/apps/orders (KV v2)
 │  └─ transit/encrypt/payments-test (optional)
-├─ PostgreSQL riêng cho test (Vault tạo DB users)
-├─ Java app baseline và Java app candidate
-└─ Operator test identity: lookup/revoke đúng token và lease test
+├─ Dedicated test PostgreSQL (Vault creates DB users)
+├─ Baseline Java app and candidate Java app
+└─ Test operator identity: lookup/revoke test tokens and leases only
 ```
 
-**Tách ít nhất hai identity:**
+**Separate at least two identities:**
 
-1. **Operator/fixture identity**: enable engine, tạo role, điều chỉnh TTL, quan sát accessor và revoke **đúng tài nguyên thử nghiệm**.
-2. **Workload identity**: chỉ có quyền trên các operation mà ứng dụng thật được phép sử dụng; không có `root`/`sudo` không cần thiết.
+1. **Operator/fixture identity**: enables engines, creates roles, tunes TTLs, inspects accessors, and revokes **test resources only**.
+2. **Workload identity**: holds only the permissions granted to the real app—no unnecessary `root`/`sudo`.
 
-Policy minh họa:
+Illustrative policy:
 
 ```hcl
 path "database/creds/orders-test" {
@@ -262,98 +262,98 @@ path "transit/encrypt/payments-test" {
   capabilities = ["update"]
 }
 
-# Quyền cần để tự renew được quyết định theo auth method,
-# lease endpoints và policy cụ thể của Vault đang kiểm thử.
-# Không cấp wildcard sys/leases/* hoặc auth/token/* cho workload.
+# Self-renewal rights depend on the auth method,
+# lease endpoints, and exact Vault policies under test.
+# Never grant wildcard sys/leases/* or auth/token/* to workloads.
 ```
 
-Để test shutdown **thu hồi login token**, dùng một auth method **cấp service LoginToken** thuộc quyền sở hữu riêng của ứng dụng test, có khả năng được xác minh bằng operator test. Nếu chỉ truyền token tĩnh vào `TokenAuthentication`, test phải kiểm tra rằng Spring Vault **không revoke token tĩnh đó**.
+To test shutdown **revoking a login token**, use an auth method that **issues an owned service `LoginToken`** verifiable by the test operator. When passing a static token via `TokenAuthentication`, verify Spring Vault **does not revoke that static token**.
 
-### 8.1. Những điều phải lưu trước khi close context
+### 8.1. State to Capture Before Closing the Context
 
-Test cần có dữ liệu đối chiếu an toàn, không đưa secret vào log:
+Tests need safe correlation data without logging secrets:
 
-- Mã phiên bản/build của app, phiên bản Spring Vault và Vault server.
-- `token accessor` hoặc định danh kiểm tra do Vault cấp, chỉ lưu trong fixture được bảo vệ; **không** công bố raw token.
-- `lease_id` của credential test, TTL thực, cờ renewable và mốc cấp/renew/rotate.
-- Generation ID **do ứng dụng định nghĩa**, không chứa credential.
-- Trạng thái consumer: đã mở connection mới chưa, principal DB thực tế, chứng thư đang được TLS listener phục vụ.
-- Request/event timestamps, loại lỗi, thứ tự shutdown.
-- Tên resource/role và path đã cố định; tránh path động, username/password hoặc dữ liệu bí mật trong metric labels.
+- App build/version, Spring Vault version, and Vault server version.
+- Vault-issued `token accessor` or safe test identifier stored only in protected fixture memory; **never** publish raw tokens.
+- Test credential `lease_id`, actual TTL, `renewable` flag, and issue/renew/rotate timestamps.
+- **Application-defined** generation ID containing no credentials.
+- Consumer state: whether new connections open, actual DB principal, and certificate served by the TLS listener.
+- Request/event timestamps, error categories, and shutdown ordering.
+- Fixed resource/role names and paths; avoid dynamic paths, usernames/passwords, or secrets in metric labels.
 
-Khi cần xác minh bằng Vault CLI, chạy **chỉ với operator test** trên tài nguyên thử nghiệm:
+When verifying via Vault CLI, run **only as the test operator** on test resources:
 
 ```bash
-# ACCESSOR và LEASE_ID là placeholder của fixture test.
+# ACCESSOR and LEASE_ID are test-fixture placeholders.
 vault token lookup -accessor "<ACCESSOR>"
 vault lease lookup "<LEASE_ID>"
 
-# Sau shutdown của workload test: lookup phải phản ánh
-# token/lease bị revoke hoặc không còn tồn tại tùy API/version.
+# After test workload shutdown: lookup should show
+# the token/lease is revoked or no longer exists per API/version.
 ```
 
-Không in/đẩy `vault token lookup -format=json` vào log công khai nếu chưa lọc các trường nhạy cảm. Không thực hiện `vault token revoke -self` bằng token operator test, và **không** dùng `vault lease revoke -prefix database/`.
+Never print/push `vault token lookup -format=json` into public logs without redacting sensitive fields. Never run `vault token revoke -self` with the test operator token, and **never** run `vault lease revoke -prefix database/`.
 
-## 9. Ma trận regression test trước và sau nâng cấp
+## 9. Pre- and Post-Upgrade Regression Test Matrix
 
-| ID | Tình huống | Bằng chứng cần thấy ở bản cũ và mới | Mức ưu tiên |
+| ID | Scenario | Evidence Required in Both Old and New Builds | Priority |
 | --- | --- | --- | --- |
-| **T01** | AppRole/Kubernetes login ban đầu | Workload nhận token hợp lệ, gọi API được cấp quyền | P0 |
-| **T02** | Service token renew | TTL sau renew hợp lệ, không bị gián đoạn request ứng dụng | P0 |
-| **T03** | Token đạt terminal TTL | Re-login thành công, consumer vẫn nhận secret hợp lệ | P0 |
-| **T04** | Token bị revoke lúc runtime | Session nhận biết lỗi auth, xử lý re-login theo method, không retry vô hạn | P0 |
-| **T05** | Token tĩnh từ bên ngoài | Không bị `LifecycleAwareSessionManager` tự revoke khi context đóng | P0 |
-| **T06** | Service LoginToken do app sở hữu | Bị revoke lúc graceful shutdown nếu auth method/type hỗ trợ | P0 |
-| **T07** | Dynamic secret initial issue | Có lease ID/TTL thực, consumer mở DB connection được | P0 |
-| **T08** | Lease renew | TTL mới được xác minh; credential không bị đánh đồng với rotation | P0 |
-| **T09** | Lease rotate | New credential B đã được consumer apply, request DB mới thành công | P0 |
-| **T10** | `SecretLeaseContainer.stop()` | Không còn renew/rotation, **lease còn tồn tại** | P0 |
-| **T11** | `SecretLeaseContainer.destroy()` | Cố gắng revoke đúng lease do container quản lý; xác nhận server/backend | P0 |
-| **T12** | App close context | Consumer drain, lease cleanup, session cleanup đúng thứ tự quan sát | P0 |
-| **T13** | Network timeout trong revoke/close | Trạng thái cleanup chưa xác định được phát hiện, không báo success giả | P0 |
-| **T14** | SIGKILL hoặc hết termination grace | Không kỳ vọng @PreDestroy, giới hạn rủi ro bằng TTL và vận hành | P0 |
-| **T15** | Rolling upgrade 2 instance | Pod cũ đóng không làm mất token/lease của Pod mới | P0 |
-| **T16** | Spring Cloud Vault property source | Config/KV v2 vẫn có đúng data/version sau boot nâng cấp | P1 |
-| **T17** | Transit/Pki API smoke | Operation đúng ACL/format; cert chain/ciphertext đúng contract | P1 |
-| **T18** | Re-login khi Vault HA failover | Không tạo bão login/lease, phục hồi theo SLO | P1 |
-| **T19** | Dừng khi DB pool còn in-flight | Request cũ hoàn tất hoặc timeout trong deadline, không mở request mới bằng credential bị revoke | P0 |
-| **T20** | Rollback candidate về baseline | Không reuse token/lease đã revoke, rollback không gây lỗi hàng loạt | P0 |
+| **T01** | Initial AppRole/Kubernetes login | Workload gets valid token and calls authorized APIs | P0 |
+| **T02** | Service token renewal | Post-renew TTL valid with zero request disruption | P0 |
+| **T03** | Token hits terminal TTL | Re-login succeeds; consumer keeps receiving valid secrets | P0 |
+| **T04** | Token revoked at runtime | Session detects auth failure, re-logins per method, no infinite retries | P0 |
+| **T05** | External static token | Not auto-revoked by `LifecycleAwareSessionManager` on context close | P0 |
+| **T06** | App-owned service `LoginToken` | Revoked on graceful shutdown when auth method/type supports it | P0 |
+| **T07** | Initial dynamic secret issue | Real lease ID/TTL returned; consumer opens DB connection | P0 |
+| **T08** | Lease renewal | Updated TTL verified; not misclassified as rotation | P0 |
+| **T09** | Lease rotation | New credential B applied by consumer; new DB queries succeed | P0 |
+| **T10** | `SecretLeaseContainer.stop()` | Renew/rotation stops while **lease remains active** | P0 |
+| **T11** | `SecretLeaseContainer.destroy()` | Attempts revocation of container-managed leases; confirmed on server/backend | P0 |
+| **T12** | App context close | Consumer drain, lease cleanup, and session cleanup observed in order | P0 |
+| **T13** | Network timeout during revoke/close | Uncertain cleanup flagged explicitly; never reports false success | P0 |
+| **T14** | `SIGKILL` or grace-period expiry | Does not rely on `@PreDestroy`; risk bounded by TTL and ops | P0 |
+| **T15** | Rolling upgrade across 2 instances | Shutting down old Pod does not invalidate new Pod's token/lease | P0 |
+| **T16** | Spring Cloud Vault property source | Config/KV v2 retains exact data/versions post-boot | P1 |
+| **T17** | Transit/PKI API smoke test | Operations match ACLs/formats; cert chains/ciphertexts obey contract | P1 |
+| **T18** | Re-login during Vault HA failover | No login/lease storm; recovers within SLO | P1 |
+| **T19** | Shutdown with in-flight DB pool work | In-flight requests finish or time out within deadline; no new work on revoked creds | P0 |
+| **T20** | Rollback candidate to baseline | Never reuses revoked tokens/leases; rollback causes no error storm | P0 |
 
-Không nhất thiết mọi test chạy trong unit suite. Phân thành **unit contract**, **integration với Vault/DB**, **deployment rolling test** và **chaos/fault injection**. Nhiều lỗi shutdown chỉ xuất hiện khi Spring context đóng hoặc Pod nhận SIGTERM thật; test mock không đủ.
+Not every test belongs in the unit suite. Split into **unit contracts**, **Vault/DB integration**, **rolling-deployment tests**, and **chaos/fault injection**. Many shutdown bugs appear only when a Spring context closes or a Pod receives a real `SIGTERM`; mocks alone miss them.
 
-## 10. Test token lifecycle: quan sát hành vi thay vì chỉ gọi getSessionToken()
+## 10. Testing Token Lifecycle: Observe Behavior, Not Just `getSessionToken()`
 
-### 10.1. Kiểm thử renew/re-login
+### 10.1. Testing Renew and Re-Login
 
-Với auth role test có TTL ngắn nhưng đủ cho scheduler hoạt động:
+Using a test auth role with a short TTL sufficient for scheduler execution:
 
-1. Khởi động ứng dụng với `LifecycleAwareSessionManager` và `ClientAuthentication` thực sự được cấu hình.
-2. Đăng nhập lần đầu, ghi nhận **token accessor** và mốc TTL do Vault trả cho operator test; không ghi token value.
-3. Dùng `VaultOperations` đọc một KV test với policy tối thiểu.
-4. Chờ tới ngưỡng renew và kiểm tra **Vault audit/lookup TTL**, không chỉ đồng hồ giả ở Java.
-5. Sau khi vượt giới hạn renew/max TTL trong kịch bản test phù hợp, quan sát re-login và khả năng tiếp tục gọi KV.
-6. Mất kết nối Vault ngắn hạn trong lúc renew; xác minh error event và số lần login/retry không bùng nổ.
-7. Khi shutdown, **đối chiếu token sở hữu riêng** có còn hợp lệ không theo loại token, và test không revoke nhầm operator token.
+1. Boot the app with a real configured `LifecycleAwareSessionManager` and `ClientAuthentication`.
+2. Perform initial login, recording the **token accessor** and Vault-returned TTL in the test operator—never log the token value.
+3. Read a test KV entry via `VaultOperations` with a least-privilege policy.
+4. Wait through the renewal threshold and inspect **Vault audit/lookup TTL**, not just a simulated Java clock.
+5. Exceed max renewal / max TTL in a fitting scenario and observe re-login plus continued KV reads.
+6. Briefly drop Vault connectivity during renewal; verify error events and that login/retry counts stay bounded.
+7. On shutdown, **verify whether the owned token** stays valid or revokes per token type without ever revoking the operator token.
 
-Không yêu cầu “mỗi renew phải trả token mới”. Một token renewable có thể giữ nguyên accessor/token value và tăng thời hạn; **re-login** mới có thể nhận token khác. Các giới hạn renewal/periodic token do Vault auth role quyết định.
+Do not assert that “every renewal must issue a new token string”. A renewable token can keep the same accessor/value while extending its TTL; **re-login** is what yields a new token. Renewal and periodic limits are governed by the Vault auth role.
 
-### 10.2. Token static/batch: các trường hợp phủ định
+### 10.2. Static and Batch Tokens: Negative Cases
 
-Đặt test sử dụng `TokenAuthentication` với **một token tĩnh test** do fixture/operator cấp. Sau khi context đóng, xác minh token vẫn tồn tại **nếu chưa hết TTL hoặc bị operator revoke**. Đó là hành vi đúng, không phải leak, vì token này không thuộc sở hữu của session manager.
+Write a test using `TokenAuthentication` with a **static test token** supplied by the fixture/operator. After closing the context, verify the token remains valid **until TTL expires or the operator revokes it**. That is the intended contract—not a leak—because the session manager does not own that token.
 
-Với batch token, thử đúng các trường hợp renew/revoke/TTL mà Vault version và policy hỗ trợ, nhưng **đừng viết test** giả định batch token hành xử giống service token. Khi muốn kiểm chứng contract shutdown thu hồi token, nên dùng service LoginToken của một auth method tạo token owned theo docs.
+For batch tokens, test the exact renew/revoke/TTL behaviors supported by your Vault version and policy, and **never write tests** assuming batch tokens behave like service tokens. To verify shutdown revocation, use an owned service `LoginToken` from an auth method documented to issue owned tokens.
 
-### 10.3. Mất authentication listener khi nâng cấp
+### 10.3. Losing Authentication Listeners After Upgrading
 
-`SecretLeaseContainer` có `getAuthenticationListener()` và `getAuthenticationErrorListener()` để nối các sự kiện session với lease lifecycle ở các phiên bản hỗ trợ. Nếu dự án tự wiring `SessionManager`/`SecretLeaseContainer`, test phải xác minh wiring vẫn hoạt động sau upgrade, đặc biệt lúc re-login. Dùng Spring Cloud Vault auto-configuration phải tránh tạo song song một container tự quản lý cùng path gây renew/rotate hai lần.
+`SecretLeaseContainer` exposes `getAuthenticationListener()` and `getAuthenticationErrorListener()` to bridge session events into the lease lifecycle in supported versions. If your project wires `SessionManager`/`SecretLeaseContainer` manually, verify that wiring still holds after upgrading—especially during re-login. With Spring Cloud Vault auto-configuration, avoid creating a parallel manually managed container for the same path that renews/rotates twice.
 
-**Chỉ đăng ký listener trước khi container bắt đầu**; sự kiện đầu có thể đến sớm hơn khi bean tạo xong trong `AbstractVaultConfiguration` hoặc Spring Cloud Vault auto-config.
+**Always register listeners before the container starts**; initial events can fire early once beans initialize under `AbstractVaultConfiguration` or Spring Cloud Vault auto-config.
 
-## 11. Test lease lifecycle: renew, rotation, revoke và source of truth
+## 11. Testing Lease Lifecycle: Renew, Rotation, Revocation, and Source of Truth
 
-### 11.1. Đọc dynamic credential và metadata một cách chính xác
+### 11.1. Reading Dynamic Credentials and Metadata Accurately
 
-```java
+~~~java
 import java.util.Map;
 
 import org.springframework.vault.core.VaultOperations;
@@ -388,7 +388,7 @@ public final class TestCredentialReader {
                 "Unexpected dynamic secret response");
         }
 
-        // Không log record hoặc đưa password vào assertion message.
+        // Never log the record or embed the password in assertion messages.
         return new LeaseRecord(
             u, p,
             response.getLeaseId(),
@@ -403,95 +403,95 @@ public final class TestCredentialReader {
         long ttlSeconds,
         boolean renewable) {}
 }
-```
+~~~
 
-Yêu cầu Java 17+ cho `record` và pattern matching `instanceof`. `record` có `toString()` mặc định chứa password — **không in record**. Một lần gọi `GET database/creds/orders-test` có thể sinh **một tài khoản/lease mới**, do đó không polling endpoint này chỉ để xác minh Vault còn sống.
+Java 17+ is required for `record` and pattern-matching `instanceof`. A `record`'s default `toString()` includes `password`—**never print the record**. Each `GET database/creds/orders-test` call can mint **a new account and lease**, so never poll this endpoint as a liveness check.
 
-### 11.2. Renew không phải rotation
+### 11.2. Renewal Is Not Rotation
 
-Nếu `renewable == true`, yêu cầu renew qua **lease manager của ứng dụng** hoặc operator test với đúng lease ID. Dùng `vault lease lookup` đối chiếu TTL; không assert “renew 60s thì TTL phải đúng 60” vì max TTL, clock và network delay.
+When `renewable == true`, trigger renewal via the **app's lease manager** or the test operator with the exact lease ID. Verify TTL via `vault lease lookup`; never assert “renew 60s gives exact TTL 60” due to max TTL caps, clock skew, and network latency.
 
-Sau renew thành công:
+After successful renewal:
 
-- Username/password **không tự đổi** chỉ vì lease được kéo dài.
-- Pool DB đang active phải vẫn có thể mở connection mới trong giới hạn lease.
-- `AfterSecretLeaseRenewedEvent` không được xử lý như `SecretLeaseRotatedEvent`.
-- Không kỳ vọng Spring event nếu renewal được **operator ngoài ứng dụng** thực hiện qua CLI. Spring event phản ánh thao tác mà container xử lý.
+- Username/password **do not change** merely because the lease extended.
+- The active DB pool can still open new connections within the lease lifetime.
+- `AfterSecretLeaseRenewedEvent` is never handled as `SecretLeaseRotatedEvent`.
+- Do not expect a Spring event if an **external operator** renewed the lease via CLI; Spring events reflect container-driven actions.
 
-### 11.3. Rotation phải đạt consumer end-to-end
+### 11.3. Rotation Must Reach the Consumer End-to-End
 
-Đối với role test đã đặt TTL/max TTL sao cho có rotation trong deadline:
+With a test role configured so TTL/max TTL triggers rotation within your test deadline:
 
-1. Lấy credential A và mở DB connection qua consumer.
-2. Quan sát sự kiện rotation sang B; **không chỉ assert event**.
-3. Xây dựng candidate connection pool/DB client B, tạo physical connection mới và kiểm tra `SELECT current_user`.
-4. Atomic swap active consumer sau khi B pass, rồi kiểm tra endpoint nghiệp vụ đang dùng chính consumer đó.
-5. Drain pool A theo deadline; không close trong transaction in-flight nếu chính sách cho phép.
-6. Revoke đúng lease A (nếu có quyền và policy), kiểm tra login mới bằng A bị từ chối sau khi backend áp revoke.
-7. Xác minh B vẫn hoạt động, không tạo lease thứ ba vì retry không kiểm soát.
+1. Acquire credential A and open DB connections through the consumer.
+2. Observe the rotation event to B; **do not stop at asserting the event**.
+3. Build candidate connection pool / DB client B, open a fresh physical connection, and verify `SELECT current_user`.
+4. Atomically swap the active consumer once B passes, then call a business endpoint and confirm it uses the swapped consumer.
+5. Drain pool A within a deadline; avoid closing mid-transaction when policy allows draining.
+6. Revoke lease A (if permitted by policy) and verify new DB logins using A are rejected once the backend enforces revocation.
+7. Confirm B keeps serving without minting a third lease from uncontrolled retries.
 
-**Chứng minh L1 → L2 → L3:** Vault cấp lease B → Spring nhận/công bố B → application consumer đã dùng B. Thực hiện test này ở **cả bản trước và sau nâng cấp**, so sánh latency và số lần rotate.
+**Prove L1 → L2 → L3:** Vault issues lease B → Spring receives/publishes B → application consumer actively uses B. Run this test on **both pre- and post-upgrade builds**, comparing latency and rotation counts.
 
-## 12. Test shutdown: dừng nhận traffic trước khi thu hồi credential
+## 12. Testing Shutdown: Stop Traffic Before Revoking Credentials
 
-### 12.1. Thứ tự hợp lý về nghiệp vụ
+### 12.1. Sound Operational Ordering
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu SIGTERM / close context"] --> B["Readiness REFUSING_TRAFFIC<br/>ngừng nhận request mới"]
-    B --> C["Drain request đang chạy<br/>và thao tác cần DB/Transit"]
-    C --> D["Đóng consumer / connection pool<br/>không mở session mới"]
-    D --> E["SecretLeaseContainer.destroy()<br/>dừng renew + revoke leases"]
-    E --> F["LifecycleAwareSessionManager.destroy()<br/>thu hồi owned service LoginToken"]
-    F --> G["Đóng HTTP client / scheduler<br/>và process kết thúc"]
+    A["Receive SIGTERM / close context"] --> B["Readiness REFUSING_TRAFFIC<br/>stop accepting new requests"]
+    B --> C["Drain in-flight requests<br/>and DB/Transit work"]
+    C --> D["Close consumers / connection pools<br/>no new sessions opened"]
+    D --> E["SecretLeaseContainer.destroy()<br/>stop renewals + revoke leases"]
+    E --> F["LifecycleAwareSessionManager.destroy()<br/>revoke owned service LoginToken"]
+    F --> G["Close HTTP clients / schedulers<br/>and exit process"]
 ```
 
-Đây là **thứ tự mục tiêu của ứng dụng**, không phải cam kết Spring mặc định sẽ luôn gọi từng callback đúng thứ tự này. Framework có các phase `SmartLifecycle`, `DisposableBean` và tự động đóng context; thứ tự thực còn phụ thuộc cấu hình beans, dependencies, web server, scheduler, HTTP client và thời gian xử lý. Test phải **ghi nhận trace shutdown** và xác minh các tài nguyên quan trọng vẫn sẵn có cho bước cleanup của chúng.
+This is the **target application sequence**, not a promise Spring always invokes every callback in that exact order by default. The framework relies on `SmartLifecycle` phases, `DisposableBean`, and context close; actual ordering depends on bean wiring, dependencies, web servers, schedulers, HTTP clients, and processing time. Tests must **capture shutdown traces** and verify critical resources stay available until their cleanup step runs.
 
-**Vì sao lease trước token?** Khi token login bị revoke, Vault có thể thu hồi luôn leases đi kèm; đồng thời lời gọi cleanup lease bằng token đó có thể thất bại vì token đã mất quyền. Nếu cần revoke lease riêng, hãy giữ session có quyền cho đến khi bước đó kết thúc. Không được làm lệch sự thật: nếu token cascade revoke lease trước, chưa chắc có leak, nhưng trình tự quản trị/quan sát sẽ khác.
+**Why leases before tokens?** Revoking the login token first can cause Vault to revoke child leases while also causing explicit lease-cleanup calls using that token to fail for lack of permissions. If explicit lease revocation is required, keep the session valid until lease cleanup finishes. Stay accurate in analysis: if token revocation cascade-revoked the lease first, there may be no leak, yet the audit/observability timeline will differ.
 
-**Vì sao consumer trước lease?** Thu hồi credential DB khi pool còn nhận kết nối mới có thể khiến các request đang xử lý thất bại. Hệ thống nên dừng nhận traffic và drain trước, rồi mới thu hồi vật liệu. Nhưng shutdown timeout ngắn có thể buộc ưu tiên bảo mật hơn tính liên tục; chính sách này phải được định nghĩa và kiểm thử.
+**Why consumers before leases?** Revoking DB credentials while pools still open new connections breaks in-flight requests. Stop incoming traffic and drain first, then revoke credentials. However, tight shutdown deadlines may force prioritizing security over continuity; define and test that policy explicitly.
 
-### 12.2. stop() và destroy() trong test teardown
+### 12.2. `stop()` vs. `destroy()` in Test Teardown
 
-Với **container do integration test tự tạo**:
+For a **container created manually by an integration test**:
 
 ```java
 import org.springframework.vault.core.lease.SecretLeaseContainer;
 
-// Snippet chỉ minh họa lifecycle và yêu cầu quyền Vault test.
+// Snippet illustrates lifecycle only and requires test Vault permissions.
 void releaseManuallyOwnedContainer(
         SecretLeaseContainer container) throws Exception {
 
-    // stop(): dừng lịch renew/rotation; KHÔNG tự revoke lease active.
+    // stop(): stops renewal/rotation schedules; DOES NOT revoke active leases.
     container.stop();
 
-    // destroy(): dừng hẳn và thử revoke lease do container quản lý.
+    // destroy(): shuts down completely and attempts to revoke managed leases.
     container.destroy();
 }
 ```
 
-**Không gọi `destroy()` thủ công trên bean do Spring Context đã quản lý** chỉ vì thấy nó có trong Javadoc; điều này có thể tạo double cleanup hoặc thay đổi thứ tự bean callbacks. Với Spring-managed beans, test **`context.close()`** và xác minh Spring thực sự gọi cleanup đúng. Khi test sở hữu riêng container, có thể gọi `destroy()` trong `finally` để dọn test resources.
+**Never call `destroy()` manually on a bean managed by the Spring Context** just because it appears in the Javadoc; doing so causes double cleanup or alters callback ordering. For Spring-managed beans, test **`context.close()`** and confirm Spring invokes cleanup cleanly. When the test owns the container directly, call `destroy()` in `finally` to clean up test resources.
 
-Tách hai test:
-- `stopContract`: gọi `stop()` rồi dùng operator test kiểm tra lease vẫn active (nếu TTL chưa hết); không đồng nhất “not running” với “lease revoked”.
-- `destroyContract`: gọi `destroy()` với Vault reachable và quyền phù hợp, đợi status lease bị revoke và database không nhận credential A cho **kết nối mới** theo backend contract.
+Split into two tests:
+- `stopContract`: call `stop()`, then check via test operator that the lease remains active (until TTL expires); never equate “not running” with “lease revoked”.
+- `destroyContract`: call `destroy()` with Vault reachable and proper permissions, wait for Vault to show the lease revoked, and confirm the database rejects **new connections** with credential A per backend contract.
 
-### 12.3. Shutdown LifecycleAwareSessionManager
+### 12.3. `LifecycleAwareSessionManager` Shutdown
 
-`LifecycleAwareSessionManager` triển khai `DisposableBean` và có `destroy()`. Khi được Spring quản lý, lifecycle của context sẽ kích hoạt destroy callback. Với **service `LoginToken` do app sở hữu**, session manager thu hồi token khi shutdown. Với **`VaultToken` tĩnh từ `TokenAuthentication`**, Spring Vault không tự thu hồi token đó.
+`LifecycleAwareSessionManager` implements `DisposableBean` and exposes `destroy()`. When Spring-managed, closing the context triggers its destroy callback. For an **app-owned service `LoginToken`**, the session manager revokes the token on shutdown. For a **static `VaultToken` from `TokenAuthentication`**, Spring Vault does not revoke it automatically.
 
-Không sử dụng `token.getToken()` hoặc đưa token plaintext vào log để kiểm tra shutdown. Thay bằng **accessor** trong operator fixture riêng hoặc test endpoint có quyền đọc tình trạng token và lease.
+Never use `token.getToken()` or log raw tokens to verify shutdown. Use the **accessor** in a dedicated operator fixture or a test endpoint authorized to inspect token/lease status.
 
-Một test shutdown chỉ thành công khi quan sát cả:
-1. **Consumer** không mở request/connections mới sau drain.
-2. **Lease** được revoke nếu container có trách nhiệm cleanup và Vault reachable, hoặc được báo chưa xác định nếu kết nối lỗi.
-3. **Owned service token** bị revoke khi session manager đóng; token tĩnh không bị revoke trái ý.
-4. **Không còn** tác vụ renew/re-login/rotate chạy sau thời điểm đóng context.
+A shutdown test passes only when all four hold:
+1. **Consumers** open no new requests/connections after draining.
+2. **Leases** are revoked when the container owns cleanup and Vault is reachable, or flagged uncertain if connectivity fails.
+3. **Owned service tokens** are revoked when the session manager closes; static tokens are left untouched.
+4. **No** renew/re-login/rotation tasks keep running after context close.
 
-## 13. Spring Boot graceful shutdown và Kubernetes termination
+## 13. Spring Boot Graceful Shutdown and Kubernetes Termination
 
-Với Spring Boot có cấu hình graceful shutdown, server ngừng nhận request mới và cho request đang xử lý hoàn tất trong một **grace period**. Spring Boot hiện đại sử dụng `spring.lifecycle.timeout-per-shutdown-phase` để giới hạn từng phase của `SmartLifecycle`; mặc định graceful shutdown phụ thuộc thế hệ/version, do đó nên kiểm tra và cấu hình tường minh khi nâng cấp:
+With Spring Boot graceful shutdown enabled, the server stops accepting new requests and allows in-flight requests to finish within a **grace period**. Modern Spring Boot uses `spring.lifecycle.timeout-per-shutdown-phase` to bound each `SmartLifecycle` phase; graceful shutdown defaults vary by generation/version, so configure and test them explicitly during upgrades:
 
 ```yaml
 server:
@@ -508,9 +508,9 @@ management:
         enabled: true
 ```
 
-**Liveness** không nên bị đánh DOWN chỉ vì Vault tạm gián đoạn. **Readiness** phải ngừng nhận traffic khi Pod đang shutdown và khi workload không thể phục vụ chức năng thiết yếu. Spring Boot availability/readiness có trạng thái `REFUSING_TRAFFIC` khi graceful shutdown bắt đầu; cách hiển thị qua HTTP probe có thể bị ảnh hưởng bởi web server đang ngừng nhận kết nối.
+**Liveness** must not flip DOWN solely because Vault experiences a brief blip. **Readiness** must stop accepting traffic when the Pod is shutting down or when the workload cannot perform essential functions. Spring Boot availability/readiness transitions to `REFUSING_TRAFFIC` when graceful shutdown begins; HTTP probe responses can be affected once the web server stops accepting new connections.
 
-Ví dụ Kubernetes:
+Kubernetes example:
 
 ```yaml
 apiVersion: apps/v1
@@ -543,27 +543,27 @@ spec:
             periodSeconds: 10
 ```
 
-**`terminationGracePeriodSeconds` phải đủ cho tổng thời gian preStop + graceful drain + cleanup + khoảng dự phòng.** Kubernetes gửi SIGTERM khi đến bước đóng container, rồi SIGKILL nếu hết grace period; `SIGKILL` không chạy Java shutdown hook. Với traffic qua Service/LB, vẫn có một khoảng truyền lan trước khi Pod thực sự bị rút khỏi endpoints. Có thể dùng `preStop` hợp lý nếu cần, nhưng không thêm sleep tùy tiện mà không đo đường đi thực tế.
+**`terminationGracePeriodSeconds` must cover `preStop` + graceful drain + cleanup + safety margin.** Kubernetes sends `SIGTERM` at container shutdown and `SIGKILL` once the grace period expires; `SIGKILL` skips all Java shutdown hooks. With Service/LB routing, propagation delays occur before the Pod leaves endpoint slices. Use `preStop` deliberately if needed, rather than adding arbitrary sleeps without measuring actual propagation.
 
-Nếu graceful drain chiếm toàn bộ grace period và **không còn thời gian** cho lease/token revoke, test nâng cấp phải phát hiện và điều chỉnh cấu hình; không được xem “HTTP 200 trước shutdown” là đủ.
+If graceful draining eats the entire grace period and leaves **zero time** for lease/token revocation, upgrade tests must catch and tune those timeouts; never treat “HTTP 200 prior to shutdown” as sufficient.
 
-### Một timeline đo được
+### A Measurable Timeline
 
 ```text
-T0  : SIGTERM / rolling shutdown bắt đầu
-T1  : readiness REFUSING_TRAFFIC, không nhận request mới
-T2  : request in-flight cuối hoàn tất / timeout có kiểm soát
-T3  : DataSource/consumer ngừng mở kết nối mới
-T4  : lease container destroy + revoke thành công
-T5  : session manager destroy + token revoke thành công
-T6  : process exit 0 (trước khi hết grace period)
+T0  : SIGTERM / rolling shutdown starts
+T1  : readiness REFUSING_TRAFFIC, stops accepting new requests
+T2  : last in-flight request completes or hits bounded timeout
+T3  : DataSource/consumers stop opening new connections
+T4  : lease container destroy + revocation succeeds
+T5  : session manager destroy + token revocation succeeds
+T6  : process exits 0 (before grace period expires)
 ```
 
-**Bằng chứng:** timeline ghi timestamp/correlation ID **không nhạy cảm**; lookup token/lease qua operator test; DB test không nhận credential cũ cho connection mới; không có thread/task phụ tiếp tục nhận secret sau T6.
+**Evidence:** timeline records **non-sensitive** timestamps and correlation IDs; test operator verifies token/lease lookup; test DB rejects old credentials for new connections; no background threads keep fetching secrets after T6.
 
-## 14. Unit test thứ tự cleanup: dễ viết, nhưng chưa thay integration test
+## 14. Unit Testing Cleanup Order: Easy to Write, Not a Substitute for Integration Tests
 
-Đặt một lớp orchestration nhỏ kiểm tra logic **đã drain consumer trước khi revoke credentials**, tách khỏi Spring Vault implementation cụ thể. Đây là test thứ tự ở tầng ứng dụng, không chứng minh Vault đã xử lý revoke thật.
+Introduce a small orchestration layer to test that **consumers drain before credentials revoke**, decoupled from concrete Spring Vault implementations. This tests application-level ordering; it does not prove Vault executed real revocations.
 
 ```java
 import java.util.Objects;
@@ -652,22 +652,22 @@ class ShutdownWorkflowTest {
 }
 ```
 
-**Giới hạn:** bốn `Runnable` chỉ là **orchestration minh họa**. Spring-managed `SecretLeaseContainer` và `LifecycleAwareSessionManager` có lifecycle riêng; không thêm bean tự gọi destroy hai lần vào dự án. Muốn chứng minh thứ tự shutdown thật, test context/Pod thực tế và trace event/operation; khi cần thay đổi thứ tự, thiết kế `SmartLifecycle` phase, dependencies, resource ownership theo version Spring đang dùng.
+**Limitation:** the four `Runnable`s are **illustrative orchestration only**. Spring-managed `SecretLeaseContainer` and `LifecycleAwareSessionManager` already participate in Spring lifecycle; never add beans that invoke `destroy()` twice. To prove real shutdown ordering, test a real context/Pod and trace events/operations; adjust ordering via `SmartLifecycle` phases, dependencies, and resource ownership matching your Spring version.
 
-## 15. Integration test đóng context: thử với Vault/DB thật
+## 15. Context-Close Integration Tests: Real Vault and Database
 
-Một bài test end-to-end cần:
+An end-to-end test should:
 
-1. Dùng một **context test riêng** tạo `ClientAuthentication` theo auth role test, `LifecycleAwareSessionManager` và một `SecretLeaseContainer` do context quản lý.
-2. Lấy credential DB A có lease ID thực; mở kết nối thông qua consumer ứng dụng.
-3. Dùng operator test ghi nhận accessor của **owned service token** và lease ID A trong bộ nhớ test.
-4. Cho ứng dụng sẵn sàng, thực hiện một request DB nhỏ để xác minh A đang được dùng.
-5. Đóng `ConfigurableApplicationContext.close()` hoặc gửi SIGTERM đến process test; **không** tự gọi cả `destroy()` thủ công lẫn context.close.
-6. Đợi bằng polling có deadline, kiểm tra không còn renew/rotate; xác minh lease và token đã bị thu hồi đúng contract khi Vault reachable.
-7. Dùng credential A thử kết nối **mới** đến database test: kiểm tra trạng thái revoke từ backend theo độ trễ thực tế.
-8. Kiểm tra không revoke nhầm token operator test, lease của Pod B hay resources khác.
+1. Boot a **dedicated test context** with `ClientAuthentication` for the test auth role, `LifecycleAwareSessionManager`, and a context-managed `SecretLeaseContainer`.
+2. Obtain DB credential A with a real lease ID; open connections through the app consumer.
+3. Have the test operator capture the accessor of the **owned service token** and lease ID A in test memory.
+4. Wait for readiness and execute a small DB query confirming A is in use.
+5. Call `ConfigurableApplicationContext.close()` or send `SIGTERM` to the test process; **never** invoke both manual `destroy()` and `context.close()`.
+6. Poll with a deadline to confirm renewals/rotations stop and both lease and token are revoked per contract when Vault is reachable.
+7. Attempt a **new** connection to the test database with credential A to verify backend enforcement within expected latency.
+8. Verify unrelated tokens (test operator, Pod B leases, other resources) remain untouched.
 
-### 15.1. Khung JUnit cho context do test tạo riêng
+### 15.1. JUnit Harness for a Test-Owned Context
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -681,9 +681,9 @@ class VaultShutdownIT {
 
     @Test
     void closeMustCleanupOnlyItsOwnedResources() {
-        // Fixture test phải tự khởi động Vault + PostgreSQL và AppContext.
-        // Những helper sau thuộc test harness của dự án, không phải API
-        // được cung cấp sẵn bởi Spring Vault:
+        // Test fixture must start isolated Vault + PostgreSQL and AppContext.
+        // The following helpers belong to the project's test harness,
+        // not APIs shipped by Spring Vault:
         TestEnvironment env = TestEnvironment.startIsolated();
 
         try {
@@ -694,7 +694,7 @@ class VaultShutdownIT {
 
             env.assertConsumerCanOpenDatabaseConnection(app);
 
-            app.close(); // Spring thực hiện lifecycle bean.
+            app.close(); // Spring drives bean lifecycles.
 
             Awaitility.await().atMost(Duration.ofSeconds(20))
                 .untilAsserted(() -> {
@@ -704,56 +704,56 @@ class VaultShutdownIT {
 
             env.assertUnrelatedWorkloadStillWorks();
         } finally {
-            env.close(); // Dọn fixture theo tài nguyên test.
+            env.close(); // Clean up test-fixture resources.
         }
     }
 
-    // TestEnvironment là abstraction cần triển khai trong test suite.
+    // TestEnvironment is an abstraction implemented in the test suite.
 }
 ```
 
-**Không copy đoạn này rồi kỳ vọng biên dịch ngay**: `TestEnvironment` là **tên fixture minh họa**, yêu cầu người thực hành triển khai Vault/container DB, helper operator và cách inject bean. Nó làm rõ **tiêu chí test thực**, không phải một thư viện có sẵn. Khi dùng Spring Cloud Vault auto-config, đừng khởi tạo thêm `SecretLeaseContainer` song song chỉ để test; hãy lấy chính bean đang quản lý secret.
+**Do not copy this snippet expecting immediate compilation**: `TestEnvironment` is an **illustrative fixture name** requiring your team to wire Vault/DB containers, operator helpers, and bean lookups. It defines **real test criteria**, not a pre-built library. With Spring Cloud Vault auto-config, never spin up a second parallel `SecretLeaseContainer` just to test; inspect the actual bean managing the secret.
 
-Nếu test gọi `app.close()` nhưng không có owned service token, phải sửa fixture chứ không biến test revoke thành green bằng cách dùng static token/root. Nếu cleanup bị timeout, ghi **UNKNOWN_CLEANUP** và đối chiếu lại với operator; không khẳng định success giả.
+If `app.close()` completes without an owned service token, fix the fixture rather than turning the revocation test green with a static or root token. If cleanup times out, record `UNKNOWN_CLEANUP` and reconcile with the operator rather than faking success.
 
-### 15.2. Test token tĩnh phải có assertion ngược
+### 15.2. Static-Token Tests Need an Inverse Assertion
 
-Một integration test thứ hai khởi tạo app bằng token tĩnh **thuộc operator test** theo `TokenAuthentication`. Sau `app.close()`, token phải còn dùng được **nếu TTL chưa hết và không bị bên ngoài revoke**. Không biến hai loại token thành cùng một điều kiện “tất cả bị revoke”.
+A second integration test boots the app with a **test-operator-owned static token** via `TokenAuthentication`. After `app.close()`, the token must remain usable **if its TTL has not expired and no external actor revoked it**. Never lump both token types under “everything gets revoked”.
 
-### 15.3. Test stop() khác destroy() riêng
+### 15.3. Separate Test for `stop()` vs. `destroy()`
 
-Tạo `SecretLeaseContainer` **do chính test sở hữu**, không Spring-managed:
+Create a **test-owned** `SecretLeaseContainer` (not Spring-managed):
 
-- Đăng ký `requestRotatingSecret("database/creds/orders-test")`.
-- Gắn listener **trước** `start()`, nhận lease ID.
-- Gọi `stop()`; xác minh không còn job renew/rotation và lease vẫn tồn tại.
-- Gọi `destroy()` khi Vault reachable; xác minh lease không còn ở server và DB chặn connection mới của A theo hợp đồng.
-- Dọn mọi fixture trong `finally`, không reuse container đã destroyed.
+- Register `requestRotatingSecret("database/creds/orders-test")`.
+- Attach listeners **before** `start()`, capturing the lease ID.
+- Call `stop()`; verify renewal/rotation jobs cease while the lease remains active in Vault.
+- Call `destroy()` while Vault is reachable; verify the lease disappears from the server and the DB rejects new connections using A per contract.
+- Clean up all fixtures in `finally`; never reuse a destroyed container.
 
-Bước xác minh phải qua operator test, không chỉ assert `isRunning() == false`. Những test này đo contract quan trọng nhất giữa `stop` và `destroy` sau upgrade.
+Verification must query Vault via the test operator, not merely assert `isRunning() == false`. These tests guard one of the most critical post-upgrade contracts between `stop` and `destroy`.
 
-## 16. Fault injection: shutdown khi Vault/DB không đáp ứng
+## 16. Fault Injection: Shutdown When Vault or DB Is Unreachable
 
-| Lỗi kích hoạt | Bằng chứng cần thu |
+| Injected Fault | Evidence to Capture |
 | --- | --- |
-| Vault 503/sealed trong lúc renew token | Client báo lỗi, không tạo token mới vô hạn; lộ trình phục hồi rõ |
-| Network partition lúc re-login | Không cho rằng login thất bại tuyệt đối nếu response mất; kiểm tra audit và token tạo dư |
-| Lỗi `403` do thay policy | Phân biệt auth/ACL với network timeout, không retry bừa |
-| Vault unreachable khi `SecretLeaseContainer.destroy()` | Không báo revoke thành công giả; TTL/cleanup operator là tuyến dự phòng |
-| Response của revoke lease bị cắt sau khi Vault xử lý | Trạng thái không xác định; operator lookup thay vì revoke-prefix |
-| Token bị revoke trước lease cleanup | Quan sát cascade revoke hoặc lỗi 403; không kết luận rò lease mà thiếu đối chiếu |
-| DB đang xử lý transaction khi SIGTERM | Request drain đúng deadline; không mở connection mới bằng credential bị revoke |
-| `SIGKILL` trước destroy callbacks | Không kỳ vọng Java cleanup; token/lease tồn tại tới TTL/revoke bên ngoài |
-| Candidate Pod mới login thành công nhưng Pod cũ shutdown | Token/lease Pod mới không bị thu hồi theo token tree của Pod cũ |
-| Lease rotate trong lúc context closing | Không publish generation mới khi consumer đã đóng hoặc nhận sự kiện sau close |
-| Vault HA failover khi rolling deploy | Retry có giới hạn, tách lỗi node health với auth, tránh bão login |
-| Scheduler task còn chạy sau context.close | Test fail nếu còn gọi Vault/rotate/reopen pool sau shutdown |
+| Vault 503/sealed during token renewal | Client reports error without unbounded token creation; clear recovery path |
+| Network partition during re-login | Do not assume login failed if response was lost; check audits and surplus tokens |
+| `403` from policy change | Distinguish auth/ACL from network timeout without blind retries |
+| Vault unreachable during `SecretLeaseContainer.destroy()` | Never report false revocation success; TTL/operator cleanup acts as fallback |
+| Lease revoke response dropped after Vault processed it | Uncertain state; operator lookup instead of prefix revocation |
+| Token revoked before lease cleanup | Observe cascade revocation or 403; never claim lease leak without checking |
+| DB mid-transaction when `SIGTERM` arrives | Requests drain within deadline; no new connections opened with revoked credentials |
+| `SIGKILL` before destroy callbacks | Do not expect Java cleanup; tokens/leases expire via TTL or external revocation |
+| New candidate Pod logs in while old Pod shuts down | New Pod's token/lease is not revoked alongside old Pod's token tree |
+| Lease rotates while context is closing | Does not publish a new generation after consumers close or accept post-close events |
+| Vault HA failover during rolling deploy | Bounded retries; separate node health from auth; avoid login storms |
+| Scheduler task still runs after `context.close()` | Test FAILS if anything calls Vault, rotates, or reopens pools post-shutdown |
 
-**Không dùng lệnh phá hoại hoặc revoke-prefix trên Vault shared/production** để tạo fault. Dùng network proxy mô phỏng (trong test), Vault dev/test cô lập, test database và các auth policies chỉ có hiệu lực trong fixture.
+**Never run destructive commands or `revoke-prefix` on shared/production Vault** to inject faults. Use test network proxies, isolated dev/test Vault instances, test databases, and fixture-scoped policies.
 
-**Không tự động retry các endpoint có side effect** như `GET database/creds/:role` (có thể cấp credential mới), `POST pki/issue/:role`, `POST auth/token/create` hoặc `POST sys/wrapping/unwrap`. Một timeout sau khi Vault đã xử lý có thể khiến client không biết kết quả; test phải ghi **UNKNOWN_RESULT**, không âm thầm gửi lại.
+**Never auto-retry side-effecting endpoints** such as `GET database/creds/:role` (can mint new credentials), `POST pki/issue/:role`, `POST auth/token/create`, or `POST sys/wrapping/unwrap`. A timeout after Vault processed the request leaves the client unsure of the outcome; tests should record `UNKNOWN_RESULT` rather than silently resending.
 
-## 17. Rolling upgrade và rollback: hai phiên ứng dụng phải độc lập
+## 17. Rolling Upgrades and Rollback: Two App Versions Must Stay Independent
 
 ```mermaid
 sequenceDiagram
@@ -776,129 +776,129 @@ sequenceDiagram
     A->>V: Revoke lease A
     A->>V: Revoke owned token A
     A-->>O: Exit gracefully
-    Note over B,V: Token B và lease B không bị revoke theo A
+    Note over B,V: Token B and lease B are not revoked alongside A
 ```
 
-### Điều kiện kiểm thử P0 cho rolling upgrade
+### P0 Rolling-Upgrade Test Conditions
 
-1. Pod B phải xác thực bằng **identity/session sở hữu riêng**, không dùng token vừa được Pod A cấp với quan hệ parent chung có thể bị thu hồi khi Pod A tắt.
-2. Pod B phải có credential DB B và **kết nối mới thành công** trước khi traffic thật được chuyển.
-3. Pod A phải ngừng nhận request mới, drain trước revoke.
-4. Sau A shutdown, Pod B vẫn có token và lease hợp lệ, Transit/KV/DB operations tiếp tục.
-5. Nếu B không healthy, rollback không được đòi dùng lại token/lease A **đã revoke**; phải tạo phiên và credential mới theo quy trình.
-6. Một secret tĩnh KV dùng chung có thể không liên quan lease; nhưng phải kiểm tra version/schema trước khi A/B cùng chạy.
-7. Không đồng nhất readiness với `GET /sys/health` của Vault: Vault 200 không chứng minh Pod B có đúng ACL/credentials.
-8. Xác minh không còn task renew/rotate từ A sau khi Pod đã đóng.
+1. Pod B must authenticate with its **own owned identity/session**, never a child token derived from Pod A that could be revoked when Pod A exits.
+2. Pod B must acquire DB credential B and **succeed on a fresh connection** before receiving live traffic.
+3. Pod A must stop accepting new requests and drain before revoking credentials.
+4. After A shuts down, Pod B retains a valid token and lease, and Transit/KV/DB calls keep working.
+5. If B is unhealthy, rollback must never depend on reusing Pod A's **already-revoked** token/lease; it must create a fresh session and credentials cleanly.
+6. Shared static KV secrets do not involve leases, yet schema/version compatibility must be verified while A and B run side by side.
+7. Never equate readiness with Vault `GET /sys/health`: Vault 200 does not prove Pod B holds valid ACLs or credentials.
+8. Confirm zero renew/rotate tasks from A remain active after Pod exit.
 
-### Khi rollback không đồng nghĩa “quay lại thế giới trước”
+### When Rollback Does Not Mean “Going Back to the Old World”
 
-Revoke và rotate có thể là thao tác **không đảo ngược**: DB password/user cũ bị thu hồi, token cũ đã mất hiệu lực, PKI cert đã cấp hoặc revoked không quay lại như cũ. Quy trình rollback an toàn phải **re-authenticate, nhận lại credential theo version cũ nếu vẫn tương thích, apply vào consumer**, không thử lưu token cũ để dùng lại.
+Revocation and rotation can be **irreversible**: old DB users/passwords are revoked, old tokens are invalidated, and issued/revoked PKI certs do not revert. Safe rollback procedures must **re-authenticate, obtain fresh credentials under the older version if still compatible, and apply them to consumers**, rather than trying to cache and reuse old tokens.
 
-## 18. Cách phân loại lỗi sau nâng cấp
+## 18. Classifying Post-Upgrade Failures
 
-| Triệu chứng | Có thể do | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| App start tốt rồi 403 sau vài giờ | Token renewal/re-login không hoạt động | SessionManager, auth role TTL, token type, lookup-self, auth listeners |
-| Renew thành công nhưng DB login lỗi | Secret lease đã hết hoặc consumer chưa apply credential mới | Lease TTL, rotate event, active DataSource và DB principal |
-| Token static bị revoke khi context.close | Cấu hình sai trách nhiệm hoặc code tự revoke | `TokenAuthentication` vs owned `LoginToken`, shutdown hooks tùy biến |
-| `stop()` xong lease vẫn còn | Đúng hợp đồng của `SecretLeaseContainer.stop()` | Chỉ `destroy()`/token revoke/TTL làm cleanup theo cơ chế |
-| Close app nhận 403 khi revoke lease | Token đã bị revoke trước, thiếu ACL, hoặc lease đã cascade revoke | Thứ tự teardown và operator lookup |
-| Graceful shutdown quá lâu | Drain/DB pool/renew callback chặn, network timeout lớn | JVM thread dump an toàn, deadline, `terminationGracePeriodSeconds` |
-| Pod B lỗi sau khi Pod A tắt | Chia sẻ token/child relationship hoặc resource/lease DB không độc lập | Token tree/accessor, lease, workload identity |
-| Nhiều lease tăng bất thường khi test | Poll `database/creds` hay retry GET không idempotent | Audit requests, lease inventory test, retry policy |
-| Listener không nhận secret ban đầu | Đăng ký sau `start()` hoặc thứ tự bean lifecycle thay đổi | Listener ordering/auto-config của version mới |
-| Rotation event đã đến nhưng client dùng A | DataSource/SSLContext/HTTP client chưa reload | Test endpoint thực + principal/cert đang phục vụ |
-| Shutdown bằng SIGKILL không có cleanup | Java hooks không chạy | TTL, cleanup operator, không dựa vào shutdown hooks tuyệt đối |
-| TLS/KV/Transit smoke fail sau upgrade | HTTP client/Jackson/mount path/ACL thay đổi | Dependency tree, raw HTTP contract, log an toàn |
+| App boots fine then hits 403 hours later | Token renewal/re-login broken | `SessionManager`, auth role TTL, token type, `lookup-self`, auth listeners |
+| Renewal succeeds yet DB login fails | Secret lease expired or consumer never applied new credentials | Lease TTL, rotation events, active `DataSource`, and DB principal |
+| Static token revoked on `context.close()` | Misconfigured ownership or custom revocation code | `TokenAuthentication` vs. owned `LoginToken`, custom shutdown hooks |
+| Lease still active after `stop()` | Expected `SecretLeaseContainer.stop()` contract | Only `destroy()`/token revocation/TTL clean up leases |
+| 403 on lease revoke during shutdown | Token already revoked first, missing ACL, or cascade revocation | Teardown ordering and operator lookup |
+| Graceful shutdown takes too long | Drain/DB pool/renewal callbacks blocking or huge network timeouts | Sanitized JVM thread dumps, deadlines, `terminationGracePeriodSeconds` |
+| Pod B breaks after Pod A exits | Shared token/parent-child tree or coupled DB leases | Token trees/accessors, leases, workload identities |
+| Abnormal lease growth in tests | Polling `database/creds` or non-idempotent GET retries | Request audits, lease inventory checks, retry policies |
+| Listener misses initial secret | Registered after `start()` or shifted bean lifecycle order | Listener ordering and new version auto-config |
+| Rotation event fired yet client still uses A | `DataSource`/`SSLContext`/HTTP client never reloaded | Probe live endpoint and check active principal/cert |
+| `SIGKILL` skips cleanup | Java hooks never execute | TTLs, operator cleanup; never rely unconditionally on shutdown hooks |
+| TLS/KV/Transit smoke fails post-upgrade | HTTP client, Jackson, mount path, or ACL changed | Dependency tree, raw HTTP contract, sanitized logs |
 
-Đặc biệt, lỗi **read timeout trong revoke** không chứng minh lease chưa bị thu hồi. Phải đối chiếu trạng thái bên Vault; nếu không đủ dữ liệu, ghi `UNKNOWN_CLEANUP` và chuyển vào quy trình vận hành có kiểm soát.
+Specifically, a **read timeout during revocation** does not prove the lease was not revoked. Verify state directly in Vault; if uncertain, record `UNKNOWN_CLEANUP` and route to controlled operational reconciliation.
 
-## 19. Observability: đo vòng đời chứ không log secret
+## 19. Observability: Measure Lifecycles Without Logging Secrets
 
-Các metric gợi ý (không nhất thiết là tên có sẵn trong thư viện):
+Suggested metrics (not necessarily built-in library metric names):
 
-| Metric/signal | Giúp quan sát |
+| Metric / Signal | What It Tracks |
 | --- | --- |
-| `vault_login_success_total` / `vault_login_failure_total` | Tỷ lệ xác thực và lỗi re-login |
-| `vault_token_renew_success_total` / `failure_total` | Scheduler/session renewal sau nâng cấp |
-| `vault_token_seconds_remaining` | Token sắp hết TTL; không đưa token ID vào metric |
-| `vault_lease_renew_success_total` | Lease manager renew được lease |
-| `vault_lease_rotation_total` | Secret mới được cấp sau rotate |
-| `secret_consumer_apply_success_total` | Consumer thật đã apply credential/cert mới |
-| `secret_consumer_apply_latency_seconds` | Trễ từ Vault cấp đến khi consumer dùng được |
-| `vault_shutdown_lease_cleanup_total{outcome}` | Revoke lease thành công/thất bại/unknown |
-| `vault_shutdown_owned_token_cleanup_total{outcome}` | Thu hồi owned token ở close context |
-| `application_shutdown_duration_seconds` | Thời gian drain + cleanup so với grace period |
-| `vault_unknown_cleanup_pending` | Tồn đọng tài nguyên test/operation cần operator đối chiếu |
-| `db_new_connection_failure_total` | Pool hiện tại không mở kết nối được |
-| `pki_certificate_served_seconds_until_expiry` | Cert mà TLS listener đang phục vụ còn hạn bao lâu |
+| `vault_login_success_total` / `vault_login_failure_total` | Authentication success and re-login error rates |
+| `vault_token_renew_success_total` / `failure_total` | Scheduler/session renewals post-upgrade |
+| `vault_token_seconds_remaining` | Remaining token TTL; never put token IDs in labels |
+| `vault_lease_renew_success_total` | Lease manager renewals |
+| `vault_lease_rotation_total` | New secrets issued via rotation |
+| `secret_consumer_apply_success_total` | Consumers actually applying new credentials/certs |
+| `secret_consumer_apply_latency_seconds` | Lag from Vault issuance to active consumer readiness |
+| `vault_shutdown_lease_cleanup_total{outcome}` | Lease revocation success/failure/unknown |
+| `vault_shutdown_owned_token_cleanup_total{outcome}` | Owned token revocation on context close |
+| `application_shutdown_duration_seconds` | Drain + cleanup duration vs. grace period |
+| `vault_unknown_cleanup_pending` | Uncertain resources requiring operator reconciliation |
+| `db_new_connection_failure_total` | Active pool failing to open new connections |
+| `pki_certificate_served_seconds_until_expiry` | Remaining lifetime on the cert actually served by TLS listeners |
 
-**Không đưa vào log/metrics/tracing:** raw token, AppRole SecretID, wrapping token, DB password, private key, toàn bộ `VaultResponse`, JSON token response, lease ID hay token accessor làm label có cardinality cao. Nếu cần đối chiếu exact lease ID/accessor trong test, giữ trong bộ nhớ fixture riêng được bảo vệ và sử dụng operator lookup; log công khai chỉ chứa operation ID an toàn.
+**Never include in logs, metrics, or traces:** raw tokens, AppRole SecretIDs, wrapping tokens, DB passwords, private keys, full `VaultResponse` objects, JSON token responses, or lease IDs/token accessors as high-cardinality labels. When tests need exact lease IDs or accessors for reconciliation, hold them in protected fixture memory for operator lookups and log only safe operation IDs.
 
-Theo dõi riêng ba mốc: **L1** Vault cấp/renew, **L2** Spring nhận event, **L3** consumer applied. Sau nâng cấp, một hệ thống có thể L1/L2 đều xanh nhưng L3 bị chậm hoặc không bao giờ xảy ra.
+Track three distinct milestones: **L1** Vault issued/renewed, **L2** Spring received event, **L3** consumer applied. After an upgrade, L1 and L2 can be green while L3 stalls or never completes.
 
-## 20. Checklist go/no-go sau nâng cấp
+## 20. Post-Upgrade Go/No-Go Checklist
 
-- [ ] Dependency tree/BOM của Spring Boot, Spring Cloud Vault, Spring Vault, Spring Framework, Jackson, JDK được xác minh tương thích.
-- [ ] Vault server/auth/plugin versions, mount path, KV version và namespace đã được đối chiếu.
-- [ ] Workload auth với policy tối thiểu thành công, không dùng root token cho ứng dụng.
-- [ ] **Service LoginToken** có thể renew/re-login và được revoke khi shutdown trong fixture phù hợp.
-- [ ] **Static VaultToken** không bị app tự revoke sai quyền sở hữu.
-- [ ] Token TTL và lease TTL được đo **thực từ Vault**, không giả định đồng nhất.
-- [ ] Lease renew kéo dài TTL đúng contract; rotation nhận credential mới và consumer **thực sự dùng được** credential mới.
-- [ ] `SecretLeaseContainer.stop()` và `destroy()` được kiểm tra **khác nhau**.
-- [ ] Container/session lifecycle không bị duplicate, listener được đăng ký đúng thời điểm.
-- [ ] Normal shutdown drain thành công, lease cleanup và owned token cleanup theo bằng chứng Vault.
-- [ ] Shutdown khi Vault unreachable/SIGKILL được xử lý qua TTL, operator reconciliation và cảnh báo.
-- [ ] Rolling deploy Pod A→B không revoke nhầm token/lease của B.
-- [ ] Rollback tái xác thực và cấp credential mới nếu token/lease cũ đã mất.
-- [ ] KV/Transit/PKI smoke tests không có regression về JSON, ACL, SSL/TLS và lease semantics.
-- [ ] Không có leak secret qua logs, assertions, metrics, traces hay CI artifacts.
-- [ ] SLO startup, shutdown, renew/rotate và recovery được đo trước/sau upgrade.
-- [ ] Có plan canary, ngưỡng dừng rollout và hành động khôi phục khi **UNKNOWN_CLEANUP** tăng.
+- [ ] Verified compatible dependency tree/BOM across Spring Boot, Spring Cloud Vault, Spring Vault, Spring Framework, Jackson, and JDK.
+- [ ] Verified Vault server/auth/plugin versions, mount paths, KV versions, and namespaces.
+- [ ] Workload authentication succeeds with least-privilege policies; no root tokens in apps.
+- [ ] **Service `LoginToken`** renews/re-logins and revokes on shutdown in an appropriate fixture.
+- [ ] **Static `VaultToken`** is not improperly revoked by the app on close.
+- [ ] Token TTL and lease TTL are measured **directly from Vault** rather than assumed identical.
+- [ ] Lease renewal extends TTL per contract; rotation obtains new credentials and consumers **actually use them**.
+- [ ] `SecretLeaseContainer.stop()` and `destroy()` are tested **separately**.
+- [ ] No duplicate container/session lifecycles; listeners register at the right time.
+- [ ] Normal shutdown drains cleanly, and lease + owned-token cleanup is proven by Vault evidence.
+- [ ] Unreachable-Vault and `SIGKILL` shutdowns are mitigated via TTLs, operator reconciliation, and alerts.
+- [ ] Rolling deploy Pod A→B never revokes B's tokens or leases.
+- [ ] Rollback re-authenticates and issues fresh credentials if previous tokens/leases are gone.
+- [ ] KV/Transit/PKI smoke tests show zero regressions in JSON, ACLs, SSL/TLS, or lease semantics.
+- [ ] Zero secret leaks across logs, assertions, metrics, traces, or CI artifacts.
+- [ ] Startup, shutdown, renew/rotate, and recovery SLOs compared before and after upgrade.
+- [ ] Canary plan, rollout abort thresholds, and recovery runbook exist for `UNKNOWN_CLEANUP` spikes.
 
-**Quyết định:** chỉ nâng dần traffic khi P0 pass, nhất là test **chạy xuyên qua token TTL/lease TTL**, không chỉ test 30 giây đầu sau deploy. Những lỗi vòng đời thường xuất hiện **sau một thời gian**, nên soak test với TTL test rút ngắn hợp lý là cần thiết.
+**Gate decision:** ramp traffic only when P0 checks pass—especially tests **spanning token TTL and lease TTL boundaries**, not just the first 30 seconds after deploy. Lifecycle regressions surface **over time**, making soak tests with reasonably shortened test TTLs essential.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Vì sao ứng dụng “start thành công” chưa bảo đảm không bị 403 sau vài giờ?
-2. `VaultToken` từ `TokenAuthentication` khác `LoginToken` do phương thức login tạo ở hành vi shutdown như thế nào?
-3. Vì sao `LifecycleAwareSessionManager` không nên revoke token operator tĩnh?
-4. `SecretLeaseContainer.stop()` có thu hồi lease active hay không? `destroy()` khác gì?
-5. Vì sao renew token không đồng nghĩa renew database credential?
-6. Vì sao renew lease không đồng nghĩa cấp username/password mới?
-7. Trong trường hợp response của lệnh revoke bị mất, có được kết luận cleanup thất bại không?
-8. Vì sao re-login có thể làm các lease của phiên cũ bị ảnh hưởng?
-9. Trong rolling upgrade, điều gì xảy ra nếu Pod B dùng token con do Pod A cấp và A revoke token cha?
-10. Vì sao một event rotation chưa chứng minh HikariCP dùng credential mới?
-11. Muốn kiểm tra TLS certificate đã rotate, cần quan sát điều gì trên một kết nối mới?
-12. Vì sao test dùng `SIGKILL` cần có tiêu chí khác shutdown bằng SIGTERM?
-13. Khi Vault unreachable trong lúc context.close, đâu là tuyến cleanup dự phòng?
-14. Vì sao phải đo đúng thứ tự drain consumers → lease cleanup → owned token cleanup?
-15. Tại sao lại không retry mù endpoint `GET database/creds/:role` khi timeout?
-16. Nếu bản ứng viên fail và rollback, có nên tiếp tục sử dụng token/lease phiên bản cũ đã revoke không?
-17. Vì sao cần tách quyền operator test và workload test?
-18. Khi nâng Spring Cloud Vault, vì sao BOM/dependency tree quan trọng hơn việc nâng `spring-vault-core` riêng lẻ?
-19. Nêu ba lớp bằng chứng: Vault đã xử lý, Spring đã nhận event, consumer đã apply.
-20. Hãy lập một ma trận test tối thiểu cho login, renew, rotate, stop, destroy, SIGTERM và rolling deploy.
+1. Why does “the app starts cleanly” not guarantee you will not hit 403 hours later?
+2. How does a `VaultToken` from `TokenAuthentication` differ from a login-issued `LoginToken` during shutdown?
+3. Why must `LifecycleAwareSessionManager` not revoke static operator tokens?
+4. Does `SecretLeaseContainer.stop()` revoke active leases? How does `destroy()` differ?
+5. Why does renewing a token not renew database credentials?
+6. Why does renewing a lease not issue a new username/password?
+7. If the response to a revoke request is lost, can you conclude cleanup failed?
+8. Why can re-login affect leases created under the previous session?
+9. During a rolling upgrade, what happens if Pod B uses a child token issued by Pod A and Pod A revokes its parent token?
+10. Why does a rotation event not prove HikariCP uses the new credentials?
+11. To verify a TLS certificate rotated, what must you observe on a new connection?
+12. Why must `SIGKILL` tests use different pass criteria from `SIGTERM` shutdown tests?
+13. When Vault is unreachable during `context.close()`, what serves as the fallback cleanup path?
+14. Why measure the exact ordering: drain consumers → lease cleanup → owned-token cleanup?
+15. Why must you never blindly retry `GET database/creds/:role` on timeout?
+16. If a candidate fails and rolls back, should the old version try reusing revoked tokens or leases?
+17. Why separate test-operator permissions from workload test permissions?
+18. When upgrading Spring Cloud Vault, why do the BOM and dependency tree matter more than bumping `spring-vault-core` alone?
+19. Name the three evidence layers: Vault processed, Spring received event, consumer applied.
+20. Design a minimum test matrix covering login, renew, rotate, `stop`, `destroy`, `SIGTERM`, and rolling deploy.
 
-**Gợi ý:** (1) lỗi token renew/re-login chỉ xuất hiện sau TTL; (2) owned service LoginToken có thể revoke tự động, token tĩnh không; (3) quyền sở hữu khác nhau; (4) stop không revoke, destroy có cleanup; (5) hai vòng đời riêng; (6) renew chỉ kéo thời hạn; (7) không, phải lookup/đối chiếu; (8) Vault có thể cascade revoke lease/token con; (9) Pod B có thể bị revoke theo cha; (10) phải mở connection mới qua active pool; (11) TLS handshake mới thấy serial/cert mới; (12) không chạy shutdown callbacks; (13) TTL + operator reconciliation; (14) tránh revoke credential trước khi request hoàn tất; (15) GET có thể sinh credential/lease mới; (16) không, phải re-login/re-issue; (17) tránh root che lỗi và revoke nhầm; (18) version matrix; (19) L1/L2/L3; (20) P0 contract và test trên Vault/DB fixture.
+**Hints:** (1) token renew/re-login bugs appear only after TTL; (2) owned service `LoginToken` auto-revokes, static token does not; (3) different ownership; (4) `stop()` does not revoke, `destroy()` cleans up; (5) separate lifecycles; (6) renew only extends lifetime; (7) no—must lookup/reconcile; (8) Vault may cascade-revoke child leases/tokens; (9) Pod B may be revoked with parent; (10) must open a new connection through the active pool; (11) new TLS handshake presents new serial/cert; (12) shutdown hooks do not run; (13) TTL + operator reconciliation; (14) avoids revoking credentials mid-request; (15) GET can mint new credentials/leases; (16) no—must re-login/re-issue; (17) avoids root masking bugs or accidental revocations; (18) compatibility matrix; (19) L1/L2/L3; (20) P0 contracts verified on real Vault/DB fixtures.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Authentication Methods và Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication`, `VaultToken`, `LoginToken`, `LifecycleAwareSessionManager` và hành vi revoke lúc shutdown.
+- [Spring Vault — Authentication Methods and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `ClientAuthentication`, `VaultToken`, `LoginToken`, `LifecycleAwareSessionManager`, and shutdown revocation.
 - [Spring Vault — LifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): `destroy()`, `renewToken()`, `revoke()`, session events.
-- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, token/lease interaction, renew/rotation và events.
-- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): hợp đồng `stop()` (không revoke lease) và `destroy()` (revoke lease).
-- [Spring Vault — Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html): phụ thuộc Spring Framework/Jackson và vấn đề tương thích SDK.
-- [Spring Cloud — Release Train Compatibility](https://spring.io/projects/spring-cloud/): lựa chọn BOM theo Spring Boot.
-- [Spring Cloud 2026.0.0 Release](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/): mốc tham khảo Spring Cloud Vault và Spring Vault của bản phát hành.
-- [Spring Cloud Vault — Reference Documentation](https://docs.spring.io/spring-cloud-vault/reference/): Property Sources, authentication và lease lifecycle.
-- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): `server.shutdown` và `spring.lifecycle.timeout-per-shutdown-phase`.
-- [Spring Boot — Kubernetes Container Lifecycle](https://docs.spring.io/spring-boot/how-to/deployment/cloud.html): preStop, SIGTERM, termination grace period và lỗi định tuyến trong shutdown.
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token tree, orphan, batch/service token và cascade revoke.
-- [HashiCorp Vault — Lease, Renew, Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): TTL và vòng đời dynamic secret.
-- [HashiCorp Vault — System Leases HTTP API](https://developer.hashicorp.com/vault/api-docs/system/leases): lookup/renew/revoke theo lease ID.
-- [HashiCorp Vault — Auth Token API](https://developer.hashicorp.com/vault/api-docs/auth/token): lookup theo accessor, renew và revoke token.
-- [Testcontainers Java](https://java.testcontainers.org/): xây dựng Vault/database test environment tách biệt.
-- [Awaitility](https://github.com/awaitility/awaitility): chờ trạng thái bất đồng bộ có deadline.
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, token/lease interactions, renewal/rotation, and events.
+- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): contracts for `stop()` (does not revoke leases) and `destroy()` (revokes leases).
+- [Spring Vault — Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html): Spring Framework/Jackson dependencies and SDK compatibility.
+- [Spring Cloud — Release Train Compatibility](https://spring.io/projects/spring-cloud/): selecting BOMs aligned with Spring Boot.
+- [Spring Cloud 2026.0.0 Release](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/): reference milestone for Spring Cloud Vault and Spring Vault versions in that train.
+- [Spring Cloud Vault — Reference Documentation](https://docs.spring.io/spring-cloud-vault/reference/): Property Sources, authentication, and lease lifecycle.
+- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): `server.shutdown` and `spring.lifecycle.timeout-per-shutdown-phase`.
+- [Spring Boot — Kubernetes Container Lifecycle](https://docs.spring.io/spring-boot/how-to/deployment/cloud.html): `preStop`, `SIGTERM`, termination grace period, and shutdown routing considerations.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token trees, orphans, batch/service tokens, and cascade revocation.
+- [HashiCorp Vault — Lease, Renew, Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): TTLs and dynamic secret lifecycles.
+- [HashiCorp Vault — System Leases HTTP API](https://developer.hashicorp.com/vault/api-docs/system/leases): lookup/renew/revoke by lease ID.
+- [HashiCorp Vault — Auth Token API](https://developer.hashicorp.com/vault/api-docs/auth/token): lookup by accessor, renew, and revoke tokens.
+- [Testcontainers Java](https://java.testcontainers.org/): isolated Vault/database test environments.
+- [Awaitility](https://github.com/awaitility/awaitility): deadline-bounded waiting on asynchronous state.

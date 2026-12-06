@@ -1,6 +1,6 @@
-# Phân biệt repository nghiệp vụ và lớp bọc từng bảng
+# Distinguishing Business Repositories from Per-Table Wrappers
 
-Trong ứng dụng Java dùng JPA, một thiết kế thường thấy là cứ có một bảng thì tạo một repository:
+In Java applications using JPA, a common design pattern is to create one repository for every table:
 
 ```text
 Table customers         → CustomerRepository
@@ -10,9 +10,9 @@ Table order_status_logs → OrderStatusLogRepository
 Table order_totals      → OrderTotalRepository
 ```
 
-Nếu mỗi repository chỉ cung cấp `save`, `findById`, `findAll`, `deleteById`, người ta có thể tưởng đã xây dựng một **tầng truy cập dữ liệu đúng nghĩa nghiệp vụ**. Nhưng việc đặt tên `Repository` lên một tập phương thức CRUD chưa nói lên **ranh giới nhất quán**, **quy tắc nghiệp vụ**, **cách một use case tải và lưu một tập dữ liệu**, hay **đối tượng nào được phép thay đổi độc lập**.
+If each repository only provides `save`, `findById`, `findAll`, and `deleteById`, one might assume a **business-meaningful data access layer** has been built. However, placing the name `Repository` on a set of CRUD methods does not express **consistency boundaries**, **business rules**, **how a use case loads and persists a dataset**, or **which objects are allowed to change independently**.
 
-Ví dụ một đơn hàng có ba dòng hàng. Nếu `OrderService` tự gọi:
+For example, consider an order with three order lines. If `OrderService` directly calls:
 
 ```java
 orderTableRepository.insert(orderRow);
@@ -22,40 +22,40 @@ orderLineTableRepository.insert(lineRow3);
 orderTotalTableRepository.updateTotal(orderId, total);
 ```
 
-thì ai chịu trách nhiệm giữ bất biến **“tổng tiền đơn hàng bằng tổng các dòng hàng, không có dòng hàng không thuộc đơn, và không được sửa đơn đã xác nhận”**? Nếu từng wrapper có transaction riêng, trạng thái trung gian có thể trở thành dữ liệu đã commit. Nếu tất cả logic được để ở service và nhiều tầng cùng sửa bảng, những quy tắc này dễ bị phân tán.
+who is responsible for enforcing the invariants **"order total equals the sum of its lines, no order line exists without an order, and confirmed orders cannot be modified"**? If each wrapper has its own transaction, intermediate states can become committed data. If all logic sits in services and multiple layers edit tables concurrently, these rules easily scatter.
 
-Repository theo nghĩa thiết kế miền nghiệp vụ không chỉ bọc SQL cho một bảng. Nó là **cổng truy cập một nhóm đối tượng miền có danh tính và vòng đời rõ**, thường theo **aggregate root**, cung cấp các operation phù hợp với use case và bảo vệ ranh giới lưu/truy xuất. Đối tượng sử dụng repository quan tâm tới **Order cần được xử lý**, chứ không cần tự điều phối các bản ghi `purchase_orders` và `order_lines`.
+A Repository in the domain-design sense does not merely wrap SQL for a single table. It is **an access gateway for a group of domain objects with clear identity and lifecycle**, typically centered on an **aggregate root**, exposing operations aligned with use cases and protecting storage/retrieval boundaries. Consumers of the repository care about **the Order that needs processing**, rather than orchestrating `purchase_orders` and `order_lines` records themselves.
 
-Bài **“Phân biệt repository nghiệp vụ và lớp bọc từng bảng”**, thuộc chương **Thiết kế Repository** trong chủ đề **Data Persistence Relational Access ORM JPA**, giải thích cách lựa chọn ranh giới repository và vận dụng với JPA/Spring Data JPA. Nội dung bao gồm mô hình aggregate, DAO, repository port/adapter, transactional consistency, lazy fetching, query projection, soft delete, optimistic locking, CQRS read model, testing và các trường hợp **không cần cố dùng repository theo aggregate**.
+The lesson **"Distinguishing Business Repositories from Per-Table Wrappers"**, in the **Repository Design** chapter of the **Data Persistence Relational Access ORM JPA** topic, explains how to choose repository boundaries and apply them with JPA/Spring Data JPA. Topics include aggregate models, DAOs, repository ports/adapters, transactional consistency, lazy fetching, query projections, soft deletes, optimistic locking, CQRS read models, testing, and cases where **forcing an aggregate-style repository is unnecessary**.
 
-**Nguyên tắc cốt lõi:** thiết kế interface từ **ngôn ngữ nghiệp vụ và quyền thay đổi dữ liệu**, sau đó để JPA/SQL đảm nhiệm việc lưu trữ. Không suy một repository nghiệp vụ từ mỗi bảng vật lý.
+**Core principle:** design interfaces from **business language and data mutation authority**, then let JPA/SQL handle storage. Do not derive one business repository per physical table.
 
 ---
 
-## 1. Ba khái niệm thường bị trộn lẫn
+## 1. Three Concepts Often Conflated
 
-Cần phân biệt ít nhất ba loại abstraction:
+At least three abstractions must be distinguished:
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| **Table gateway/DAO** | Đọc/ghi dữ liệu của một bảng hoặc nhóm câu SQL | `insertOrderRow`, `updateOrderLineRow` |
-| **Repository nghiệp vụ** | Truy cập, lưu, tìm kiếm các aggregate/đối tượng miền được xác định bởi business boundary | `findOrderForChange`, `add`, `findPendingOrders` |
-| **JPA persistence context** | Quản lý identity, lifecycle và unit of work của entity instances | `EntityManager.persist`, `find`, dirty checking, `flush` |
+| **Table gateway/DAO** | Reading/writing data of a table or group of SQL statements | `insertOrderRow`, `updateOrderLineRow` |
+| **Business repository** | Accessing, persisting, and querying aggregates/domain objects defined by a business boundary | `findOrderForChange`, `add`, `findPendingOrders` |
+| **JPA persistence context** | Managing identity, lifecycle, and unit of work of entity instances | `EntityManager.persist`, `find`, dirty checking, `flush` |
 
-Ba khái niệm có thể hợp tác với nhau, nhưng không đồng nhất:
+These three concepts can collaborate, yet they are not identical:
 
-- Một repository nghiệp vụ có thể **dùng JPA EntityManager, nhiều DAO hoặc Spring Data JPA** ở bên trong.
-- Một DAO/table gateway có thể rất hữu ích cho SQL reporting hoặc migration.
-- `EntityManager` là API kỹ thuật cấp thấp; dùng trực tiếp không tự biến service thành repository nghiệp vụ.
-- `JpaRepository<T, ID>` là một framework abstraction cung cấp CRUD cho một entity type; có thể làm **hạ tầng triển khai** một repository nghiệp vụ nhưng không tự đảm bảo aggregate design đúng.
+- A business repository can **use JPA EntityManager, multiple DAOs, or Spring Data JPA** internally.
+- A DAO/table gateway can be very useful for SQL reporting or migrations.
+- `EntityManager` is a low-level technical API; using it directly does not automatically turn a service into a business repository.
+- `JpaRepository<T, ID>` is a framework abstraction providing CRUD for one entity type; it can serve as **implementation infrastructure** for a business repository, but does not guarantee proper aggregate design on its own.
 
-**Đừng đánh giá kiến trúc bằng tên lớp.** Hãy xem trách nhiệm và public contract thực tế.
+**Do not judge architecture by class names.** Inspect actual responsibilities and public contracts.
 
-## 2. Vì sao một bảng không đồng nghĩa một khái niệm nghiệp vụ?
+## 2. Why Does One Table Not Equal One Business Concept?
 
-Một **bảng** là cấu trúc quan hệ. Một **entity JPA** là class được ORM ánh xạ. Một **đối tượng/aggregate miền** là đơn vị có identity, lifecycle và invariants nghiệp vụ.
+A **table** is a relational structure. A **JPA entity** is an ORM-mapped class. A **domain object/aggregate** is a unit with business identity, lifecycle, and invariants.
 
-Chúng có thể tương ứng, nhưng không bắt buộc 1:1.
+They may correspond, but are not required to be 1:1.
 
 ```text
 Domain aggregate:
@@ -76,42 +76,42 @@ PurchaseOrder @Entity
          └── optional @Embeddable Money/Address
 ```
 
-Một aggregate có thể trải nhiều bảng. Ngược lại, một bảng có thể phục vụ nhiều cách đọc hoặc một phần của một mô hình báo cáo mà không phải aggregate root độc lập.
+One aggregate can span multiple tables. Conversely, one table can serve multiple read views or part of a reporting model without being an independent aggregate root.
 
-### Ví dụ không nên ép 1:1
+### Examples where 1:1 should not be forced
 
-- `order_lines` lưu các dòng hàng nằm trong Order; nếu không có vòng đời độc lập, không cần public `OrderLineRepository` cho toàn application.
-- `order_status_history` có thể là bảng append-only phục vụ audit và có query adapter riêng, không nhất thiết là aggregate có CRUD thông thường.
-- `order_summary_view` là database view cho dashboard, không phải thứ phải `save()` như entity.
-- `product` có identity/vòng đời/quy tắc riêng, nên một `ProductRepository` là hợp lý ngay cả khi Order tham chiếu Product.
-- Một aggregate có thể lưu trên một bảng duy nhất nếu nghiệp vụ đơn giản.
+- `order_lines` stores line items inside an Order; if it has no independent lifecycle, there is no need for a public `OrderLineRepository` across the application.
+- `order_status_history` may be an append-only audit table with its own query adapter, not necessarily an aggregate with regular CRUD.
+- `order_summary_view` is a database view for dashboards, not something to `save()` like an entity.
+- `product` has its own identity/lifecycle/rules, so a `ProductRepository` makes sense even though Order references Product.
+- An aggregate can be stored in a single table when the domain is simple.
 
-**Ranh giới repository lấy từ hành vi và tính nhất quán, không phải số lượng bảng.**
+**Repository boundaries come from behavior and consistency, not table count.**
 
-## 3. Repository nghiệp vụ trả lời câu hỏi nào?
+## 3. What Questions Does a Business Repository Answer?
 
-Trước khi tạo interface, hỏi:
+Before creating an interface, ask:
 
-1. Đối tượng nào có **danh tính nghiệp vụ** và được gọi tên trong use case?
-2. Những thay đổi nào phải nhất quán với nhau sau một transaction?
-3. Thành phần nào là **aggregate root**, đầu mối hợp lệ cho việc thay đổi?
-4. Các thành phần con có được tạo/sửa/xóa độc lập không?
-5. Người dùng của repository cần những **cách tìm kiếm** nào?
-6. Những truy vấn nào chỉ để hiển thị báo cáo, không cần managed entity?
-7. Transaction boundary nằm ở application service hay elsewhere?
-8. Có yêu cầu tenant/authorization/soft-delete/version không?
-9. Có ràng buộc dữ liệu nào phải được database bảo đảm thêm?
-10. Nếu thay JPA bằng một backend khác, business use case cần giữ nguyên contract nào?
+1. Which objects have **business identity** and are named in use cases?
+2. Which changes must remain consistent together after a transaction?
+3. Which component is the **aggregate root**, the valid entry point for modifications?
+4. Can child components be created, edited, or deleted independently?
+5. Which **lookup patterns** do repository callers need?
+6. Which queries are purely for reporting display and do not require managed entities?
+7. Does the transaction boundary belong in the application service or elsewhere?
+8. Are there tenant, authorization, soft-delete, or versioning requirements?
+9. Which data constraints must also be enforced by the database?
+10. If JPA is replaced by another backend, which contract must business use cases preserve?
 
-Nếu interface chỉ trả lời “bảng có các lệnh CRUD gì?”, nó đang thiên về table gateway. Nếu interface trả lời “use case cần tải/lưu aggregate như thế nào để giữ invariants?”, nó gần repository nghiệp vụ.
+If an interface only answers "what CRUD commands does this table support?", it leans toward a table gateway. If it answers "how must use cases load and save an aggregate to preserve invariants?", it is closer to a business repository.
 
 ---
 
-## 4. Aggregate root là gì?
+## 4. What Is an Aggregate Root?
 
-Trong Domain-Driven Design (DDD), **aggregate** là một tập objects có ranh giới nhất quán. **Aggregate root** là đầu mối mà các bên ngoài sử dụng để truy cập và thay đổi aggregate theo rules.
+In Domain-Driven Design (DDD), an **aggregate** is a cluster of objects forming a consistency boundary. The **aggregate root** is the entry point external callers use to access and mutate the aggregate according to its rules.
 
-Ví dụ:
+For example:
 
 ```text
          [PurchaseOrder]        ← Aggregate root
@@ -121,7 +121,7 @@ Ví dụ:
           totalAmount
           version
              │
-             ├── [OrderLine]    ← Entity con, không sửa tùy tiện từ ngoài
+             ├── [OrderLine]    ← Child entity, not arbitrarily edited from outside
              │       productId
              │       quantity
              │       unitPrice
@@ -131,20 +131,20 @@ Ví dụ:
                      quantity
                      unitPrice
 
-         [Customer]             ← Aggregate root khác
-         [Product]              ← Aggregate root khác
+         [Customer]             ← Separate aggregate root
+         [Product]              ← Separate aggregate root
 ```
 
-Một số invariants ví dụ:
+Some example invariants:
 
-- Không có OrderLine với số lượng `<= 0`.
-- Tổng tiền của Order luôn bằng tổng tiền các lines theo quy tắc làm tròn đã thống nhất.
-- Không thể thêm dòng hàng sau khi Order đã `CONFIRMED`.
-- Không thể confirm một Order trống.
-- Không thể đặt OrderLine thuộc tenant khác nếu nghiệp vụ định nghĩa các scoping rules đó.
-- Một OrderLine không sống độc lập ngoài PurchaseOrder, nếu đó là quy tắc domain.
+- No OrderLine may have quantity `<= 0`.
+- An Order's total amount always equals the sum of its line totals under the agreed rounding rule.
+- Lines cannot be added after an Order is `CONFIRMED`.
+- An empty Order cannot be confirmed.
+- An OrderLine cannot reference another tenant if domain scoping rules prohibit it.
+- An OrderLine has no independent existence outside PurchaseOrder, if that is the domain rule.
 
-Các hành vi thay đổi nội bộ nên đi qua root:
+Internal mutation behaviors should pass through the root:
 
 ```java
 order.addLine(productId, quantity, unitPrice);
@@ -153,13 +153,13 @@ order.removeLine(lineId);
 order.confirm();
 ```
 
-Thay vì application service gọi `orderLineRepository.save(...)` và cập nhật `order.totalAmount` riêng.
+Instead of having an application service call `orderLineRepository.save(...)` and update `order.totalAmount` separately.
 
-**Đây là mô hình ví dụ**, không phải mọi ứng dụng thương mại đều dùng aggregate giống vậy. Một order có thể chứa hàng nghìn lines; khi đó boundary và consistency/performance trade-off cần thiết kế lại.
+**This is an illustrative model**, not a rule that every commercial application uses identical aggregates. An order might contain thousands of lines; in such cases, boundaries and consistency/performance trade-offs need redesigning.
 
-## 5. Vì sao aggregate root phù hợp làm đối tượng của repository?
+## 5. Why Do Aggregate Roots Fit as Repository Targets?
 
-Nếu repository trả về root có khả năng thực thi domain methods:
+If the repository returns a root capable of executing domain methods:
 
 ```java
 PurchaseOrder order = orderRepository
@@ -169,22 +169,22 @@ PurchaseOrder order = orderRepository
 order.confirm();
 ```
 
-thì application layer không phải nhớ hàng loạt câu SQL cho các bảng phụ.
+then the application layer does not need to remember sequences of SQL operations across child tables.
 
-Một transaction phù hợp có thể làm các bước:
+An appropriate transaction can perform these steps:
 
-1. Repository tìm đúng aggregate root theo tenant.
-2. Root áp business invariants khi nhận command.
-3. JPA ghi nhận các thay đổi managed entities.
-4. Provider flush SQL cho root và owned children theo mapping.
-5. DB kiểm tra FK/UNIQUE/CHECK và optimistic version.
-6. Transaction commit hoặc rollback cả unit of work.
+1. Repository finds the matching aggregate root scoped to the tenant.
+2. Root enforces business invariants upon receiving the command.
+3. JPA records modifications on managed entities.
+4. Provider flushes SQL for the root and owned children per mapping.
+5. DB verifies FK/UNIQUE/CHECK constraints and optimistic version.
+6. Transaction commits or rolls back the entire unit of work.
 
-Repository **không một mình đảm bảo toàn bộ tính nhất quán**. Domain logic, transaction boundary, mappings, database constraints và concurrency policy cùng tham gia.
+A repository **does not guarantee full consistency alone**. Domain logic, transaction boundaries, mappings, database constraints, and concurrency policy all participate together.
 
-## 6. Phản ví dụ: CRUD repository theo từng bảng
+## 6. Counterexample: Per-Table CRUD Repositories
 
-Thiết kế thuần bảng có thể trông như sau:
+A purely table-driven design might look like this:
 
 ```java
 interface OrderRowRepository {
@@ -204,7 +204,7 @@ interface OrderStatusRowRepository {
 }
 ```
 
-Một service:
+A service:
 
 ```java
 void confirmOrder(Long orderId) {
@@ -223,23 +223,23 @@ void confirmOrder(Long orderId) {
 }
 ```
 
-Điểm yếu có thể xuất hiện:
+Weaknesses that can emerge:
 
-- Service phải biết bảng nào chứa dữ liệu liên quan.
-- Invariants phân tán giữa nhiều services.
-- Một caller khác có thể gọi `updateStatus` mà bỏ bước tính total.
-- Nếu từng method tự commit, không có atomicity.
-- Các hàng có thể bị sửa cạnh tranh giữa lần SELECT lines và UPDATE status.
-- Audit rows có thể được ghi khác transaction.
-- Code phụ thuộc schema columns, không diễn đạt domain behavior.
+- The service must know which tables store related data.
+- Invariants become scattered across multiple services.
+- Another caller can call `updateStatus` while skipping the total calculation step.
+- If each method commits individually, there is no atomicity.
+- Rows can be modified concurrently between SELECTing lines and UPDATEing status.
+- Audit rows might be written in a separate transaction.
+- Code couples to schema columns rather than expressing domain behavior.
 
-**Không phải SQL/DAO là xấu.** Vấn đề là dùng table wrappers làm **contract nghiệp vụ chính** khiến các bất biến khó được bảo vệ ở một nơi.
+**SQL/DAOs are not inherently bad.** The problem is using table wrappers as **the primary business contract**, making invariants hard to protect in one place.
 
 ---
 
-## 7. Một ví dụ repository nghiệp vụ
+## 7. A Business Repository Example
 
-Contract cho use cases thay đổi Order:
+Contract for Order-mutating use cases:
 
 ```java
 public interface PurchaseOrderRepository {
@@ -258,13 +258,13 @@ public interface PurchaseOrderRepository {
 }
 ```
 
-Đây là một API có nghĩa nghiệp vụ:
+This is a business-meaningful API:
 
-- `findByIdForChange` nói rõ mục đích tải aggregate để thay đổi.
-- `add` thể hiện tạo một Order mới, không bắt caller insert từng child row.
-- `existsByOrderNumber` hỗ trợ validation/giao diện, **không thay unique constraint**.
+- `findByIdForChange` explicitly states the intent of loading the aggregate for modification.
+- `add` expresses creating a new Order without forcing callers to insert each child row.
+- `existsByOrderNumber` supports validation/UI, **without replacing a unique constraint**.
 
-Không cần public:
+There is no need to expose:
 
 ```java
 void insertIntoOrderLine(...);
@@ -272,33 +272,33 @@ void updateOrderTableColumn(...);
 void insertOrderStatusHistoryRow(...);
 ```
 
-Contract cũng không nhất thiết phải phơi `EntityManager`, JPQL string, table names, `JdbcTemplate` hoặc `Pageable` của Spring vào domain layer.
+The contract also does not need to expose `EntityManager`, JPQL strings, table names, `JdbcTemplate`, or Spring's `Pageable` into the domain layer.
 
-### Có nên luôn dùng `add()` thay `save()`?
+### Should `add()` always be used instead of `save()`?
 
-Không phải quy tắc tuyệt đối. `save()` có thể chấp nhận được nếu team định nghĩa rõ semantics. Nhưng `add()`/`store()`/`findForChange()` giúp đọc intent hơn trong một số domain.
+Not as an absolute rule. `save()` can be acceptable if the team defines clear semantics. However, `add()`/`store()`/`findForChange()` make intent clearer in certain domains.
 
-Quan trọng nhất là **caller không tự ý sửa tables dưới aggregate mà bỏ business rules**.
+Most importantly, **callers must not arbitrarily edit tables underneath an aggregate while bypassing business rules**.
 
-## 8. Đặt tên theo ngôn ngữ nghiệp vụ
+## 8. Naming in Business Language
 
-Một số tên hữu ích:
+Some useful naming comparisons:
 
-| Tên kỹ thuật chung | Tên diễn đạt mục đích hơn | Khi nào dùng |
+| Generic technical name | More intent-revealing name | When to use |
 | --- | --- | --- |
-| `findAll` | `findAwaitingApproval` | Tìm Orders cần duyệt |
-| `findById` | `findByIdForChange` | Load aggregate dùng cho command |
-| `findByStatus` | `findOverduePayments` | Thể hiện truy vấn nghiệp vụ |
-| `updateStatus` | `order.confirm()` | Đặt invariant vào domain method |
-| `saveLine` | `order.addLine(...)` | Owned child chỉ thay đổi qua root |
-| `delete` | `cancel` hoặc `archive` | Nếu hành động nghiệp vụ không phải xóa vật lý |
-| `countAll` | `countPendingApprovals` | Metric được định nghĩa rõ |
+| `findAll` | `findAwaitingApproval` | Finding Orders needing approval |
+| `findById` | `findByIdForChange` | Loading aggregate for a command |
+| `findByStatus` | `findOverduePayments` | Expressing a business query |
+| `updateStatus` | `order.confirm()` | Placing invariant inside a domain method |
+| `saveLine` | `order.addLine(...)` | Owned child only modified through root |
+| `delete` | `cancel` or `archive` | When the business action is not physical deletion |
+| `countAll` | `countPendingApprovals` | Well-defined metric |
 
-Không biến tên phương thức thành một câu văn quá dài hoặc trộn rule tùy hứng. Tên nên phản ánh **khả năng truy cập từ use case** và **trạng thái có ý nghĩa của domain**.
+Do not turn method names into overly long sentences or embed arbitrary rules. Names should reflect **use-case access capabilities** and **meaningful domain states**.
 
-## 9. Repository không phải nơi chứa toàn bộ nghiệp vụ
+## 9. Repositories Are Not the Place for All Business Logic
 
-Một cực đoan khác là đẩy business rules vào repository:
+Another extreme is pushing business rules into the repository:
 
 ```java
 interface PurchaseOrderRepository {
@@ -308,40 +308,40 @@ interface PurchaseOrderRepository {
 }
 ```
 
-Đây không còn là repository chuyên về truy cập aggregate. Nó đang trộn:
+This is no longer a repository specialized in aggregate access. It mixes:
 
-- Domain rule.
+- Domain rules.
 - External payment integration.
 - Email.
 - Transaction orchestration.
 - Persistence.
 
-Một phân chia dễ hiểu:
+A clear division of responsibilities:
 
 ```text
 Application service:
-  điều phối use case / transaction / authorization
+  orchestrates use case / transaction / authorization
        │
        ▼
 Domain aggregate:
-  kiểm tra và thay đổi invariants
+  validates and mutates invariants
        │
        ▼
 Domain repository contract:
-  tìm, add, lưu/khôi phục aggregate theo nhu cầu
+  finds, adds, persists/restores aggregates as needed
        │
        ▼
 Infrastructure adapter:
   JPA / SQL / caching / database
 ```
 
-Repository giải quyết **truy cập và lưu trữ**, không thay thế domain methods hoặc application-service orchestration.
+Repositories handle **retrieval and persistence**, not replacing domain methods or application-service orchestration.
 
 ---
 
-## 10. Ví dụ JPA entity ánh xạ một aggregate
+## 10. Example JPA Entity Mapping an Aggregate
 
-Giả sử `PurchaseOrder` là root; `OrderLine` chỉ có vòng đời trong Order.
+Suppose `PurchaseOrder` is the root; `OrderLine` only exists within an Order's lifecycle.
 
 ```java
 @Entity
@@ -431,7 +431,7 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ cần imports `jakarta.persistence.*`, `java.math.BigDecimal`, `java.util.*`. `OrderStatus` là enum `DRAFT, CONFIRMED`. Entity đang cố ý không có setter public cho status/totalAmount/lines để hạn chế đường thay đổi bỏ qua rules.
+The example requires imports `jakarta.persistence.*`, `java.math.BigDecimal`, `java.util.*`. `OrderStatus` is an enum `DRAFT, CONFIRMED`. The entity intentionally omits public setters for status/totalAmount/lines to restrict mutation paths that bypass rules.
 
 `OrderLine`:
 
@@ -493,19 +493,19 @@ public class OrderLine {
 }
 ```
 
-**Quan trọng:** đây là mapping minh họa, chưa bao gồm mọi rule về currency, tax, discount, rounding, immutable price snapshots và collection synchronization. `orphanRemoval=true` phù hợp khi line thật sự thuộc vòng đời Order; **không dùng cho đối tượng có lifecycle độc lập**.
+**Important:** this is an illustrative mapping and does not include every rule for currency, tax, discount, rounding, immutable price snapshots, and collection synchronization. `orphanRemoval=true` fits when a line genuinely belongs to the Order's lifecycle; **do not use it for objects with an independent lifecycle**.
 
-## 11. Vì sao không cần `OrderLineRepository` ở public domain API?
+## 11. Why Is `OrderLineRepository` Unneeded in the Public Domain API?
 
-Nếu chỉ Order được phép thêm/sửa/xóa lines, một repository để bên ngoài gọi:
+If only Order is permitted to add/edit/remove lines, exposing a repository for external callers:
 
 ```java
 orderLineRepository.deleteById(lineId);
 ```
 
-có thể cho phép xóa line khỏi một Order đã CONFIRMED, bỏ qua `order.ensureDraft()` và bỏ việc tính lại total. Những đường ghi khác nhau làm invariants khó kiểm soát.
+could allow deleting a line from a CONFIRMED Order, bypassing `order.ensureDraft()` and skipping total recalculation. Separate write paths make invariants hard to control.
 
-Thay bằng:
+Instead:
 
 ```java
 PurchaseOrder order = repository
@@ -515,9 +515,9 @@ PurchaseOrder order = repository
 order.removeLine(lineId);
 ```
 
-`removeLine` sẽ xác minh trạng thái, xóa phần tử khỏi collection, cập nhật total và để mapping xử lý orphan deletion trong transaction.
+`removeLine` verifies status, removes the element from the collection, updates the total, and lets the mapping handle orphan deletion within the transaction.
 
-Lưu ý code ví dụ trước chưa cài `removeLine`. Một implementation có thể là:
+Note that the earlier code snippet did not implement `removeLine` yet. One implementation could be:
 
 ```java
 public void removeLine(Long lineId) {
@@ -537,41 +537,41 @@ public void removeLine(Long lineId) {
 }
 ```
 
-Đoạn này đặt trong `PurchaseOrder`. Trong production nên xem null IDs của lines mới, equality semantics và chỉ cho phép sửa một line thực sự thuộc Order. Nó minh họa nơi đặt invariant, không đòi mọi ứng dụng phải dùng collection mutation giống hệt.
+This goes inside `PurchaseOrder`. In production, consider null IDs on newly added lines, equality semantics, and allowing edits only to lines belonging to the Order. It illustrates where invariants live, rather than forcing every application to use identical collection mutation mechanics.
 
-## 12. Product và Customer là aggregate khác
+## 12. Product and Customer Are Separate Aggregates
 
-Đừng kéo cả Product và Customer vào Order bằng `CascadeType.ALL` chỉ vì có association.
+Do not pull both Product and Customer into Order with `CascadeType.ALL` just because an association exists.
 
 ```text
 PurchaseOrder
     ├── OrderLine (owned child)
-    │       └── productId  → Product aggregate riêng
-    └── customerId         → Customer aggregate riêng
+    │       └── productId  → Separate Product aggregate
+    └── customerId         → Separate Customer aggregate
 ```
 
-Order thường cần **tham chiếu** Product/Customer nhưng không sở hữu vòng đời của chúng. Khi xóa Order không nên tự xóa Product hoặc Customer.
+Order typically needs to **reference** Product/Customer without owning their lifecycles. Deleting an Order should not automatically delete Product or Customer.
 
-Có thể lưu ID hoặc dùng `@ManyToOne(fetch=LAZY)` **không cascade remove**, tùy domain model và persistence design. Reference by ID giúp ranh giới rõ, tránh vô tình hydrate/cascade graph qua nhiều aggregates, nhưng cũng có trade-off về type safety và truy vấn. Không phải mọi DDD model đều cấm JPA associations qua aggregates; quan trọng là **không cho phép một aggregate xóa/sửa vòng đời aggregate khác do cascade ngẫu nhiên**.
+You can store IDs or use `@ManyToOne(fetch=LAZY)` **without cascade remove**, depending on the domain model and persistence design. Referencing by ID makes boundaries explicit and avoids accidentally hydrating or cascading graphs across aggregates, though it involves trade-offs in type safety and querying. Not every DDD model forbids JPA associations across aggregates; what matters is **not allowing one aggregate to delete or alter another aggregate's lifecycle via accidental cascades**.
 
-## 13. Chọn aggregate boundary dựa vào invariant, không phải luôn một object graph khổng lồ
+## 13. Choose Aggregate Boundaries by Invariants, Not Always a Giant Object Graph
 
-Nếu PurchaseOrder có 300.000 lines, việc luôn load mọi line để sửa metadata sẽ rất tốn bộ nhớ. Khi đó cần hỏi:
+If PurchaseOrder has 300,000 lines, always loading every line just to edit metadata will consume excessive memory. You must ask:
 
-- Những rules nào thật sự cần đồng bộ trong cùng transaction?
-- Có thể giữ total/invariants bằng DB operations hoặc một aggregate khác không?
-- Lines có được chỉnh độc lập trong workflow không?
-- Có yêu cầu high-concurrency edits theo line không?
-- Có thể tách command model và read model không?
-- Có cần eventual consistency giữa bounded contexts không?
+- Which rules genuinely need synchronous consistency within the same transaction?
+- Can totals/invariants be maintained via DB operations or a separate aggregate?
+- Are lines edited independently in workflows?
+- Are high-concurrency line-level edits required?
+- Can the command model and read model be separated?
+- Is eventual consistency across bounded contexts acceptable?
 
-DDD aggregate **không đồng nghĩa gom mọi object có quan hệ FK vào một graph để JOIN FETCH**. Ranh giới phải đủ nhỏ để quản lý transactional consistency và concurrency thực tế.
+A DDD aggregate **does not mean bundling every FK-related object into one graph to JOIN FETCH**. Boundaries must be small enough to manage transactional consistency and real-world concurrency.
 
 ---
 
-## 14. Domain repository port và infrastructure adapter
+## 14. Domain Repository Port and Infrastructure Adapter
 
-Một cấu trúc theo ports-and-adapters:
+A ports-and-adapters structure:
 
 ```text
 com.example.orders
@@ -588,7 +588,7 @@ com.example.orders
         └── SpringDataOrderStore.java        ← JPA plumbing
 ```
 
-Mũi tên phụ thuộc mong muốn:
+Desired dependency direction:
 
 ```text
 Application ──► Domain contract
@@ -597,11 +597,11 @@ Application ──► Domain contract
 Infrastructure/JPA adapter
 ```
 
-Domain contract không cần biết Spring Data JPA hay table names. Infrastructure module phụ thuộc contract, không ngược lại.
+The domain contract does not need to know about Spring Data JPA or table names. The infrastructure module depends on the contract, not vice versa.
 
-Đây là **một lựa chọn kiến trúc**, không phải yêu cầu của Jakarta Persistence. Với CRUD application nhỏ, có thể dùng Spring Data repository trực tiếp trong application service mà vẫn có chất lượng tốt nếu rules đơn giản.
+This is **an architectural option**, not a Jakarta Persistence requirement. For small CRUD applications, using a Spring Data repository directly in the application service can still yield high quality if rules are simple.
 
-## 15. Interface repository ở domain layer
+## 15. Repository Interface in the Domain Layer
 
 ```java
 package com.example.orders.domain;
@@ -619,7 +619,7 @@ public interface PurchaseOrderRepository {
 }
 ```
 
-Không import:
+Do not import:
 
 ```java
 org.springframework.data.domain.Pageable
@@ -628,15 +628,15 @@ jakarta.persistence.EntityManager
 org.hibernate.Session
 ```
 
-vào **domain port** nếu mục tiêu là tách miền khỏi framework.
+into a **domain port** if the goal is to decouple the domain from frameworks.
 
-Tuy nhiên, nếu `PurchaseOrder` tự dùng JPA annotations như ví dụ trên, domain model vẫn biết mapping metadata ở compile time. Đó là một **pragmatic domain entity** chứ không phải persistence ignorance tuyệt đối. Muốn tách hoàn toàn có thể dùng domain POJO riêng và JPA mapping entity riêng, nhưng phải trả chi phí mapping giữa hai models.
+However, if `PurchaseOrder` itself uses JPA annotations as in the example above, the domain model still knows mapping metadata at compile time. That is a **pragmatic domain entity**, not absolute persistence ignorance. For complete separation, you can use a separate domain POJO and a separate JPA mapping entity, at the cost of mapping between the two models.
 
-**Không cần thiết kế cùng một mức độ isolation cho mọi dự án.**
+**Not every project needs the same level of isolation.**
 
-## 16. Spring Data JPA làm adapter hạ tầng
+## 16. Spring Data JPA as an Infrastructure Adapter
 
-Một interface kỹ thuật:
+A technical interface:
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -654,7 +654,7 @@ interface SpringDataOrderStore
 }
 ```
 
-Adapter triển khai domain port:
+Adapter implementing the domain port:
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -693,19 +693,19 @@ public class JpaPurchaseOrderRepository
 }
 ```
 
-Với `PurchaseOrder` có generated ID và là entity mới, `JpaRepository.save` thông thường sẽ chọn `persist` theo chính sách phát hiện entity mới của Spring Data JPA; với entity được xem là existing, nó có thể dùng `merge`. **Không đồng nhất `save` với SQL INSERT/UPDATE ngay lập tức hoặc database commit.** Transaction boundary do caller/application service quản lý.
+For a `PurchaseOrder` with a generated ID that is a new entity, `JpaRepository.save` typically chooses `persist` according to Spring Data JPA's new-entity detection policy; for an entity considered existing, it may use `merge`. **Do not equate `save` with immediate SQL INSERT/UPDATE or database commit.** The transaction boundary is managed by the caller/application service.
 
-### Vì sao không expose trực tiếp `SpringDataOrderStore`?
+### Why not expose `SpringDataOrderStore` directly?
 
-Vì nếu application inject một interface kế thừa `JpaRepository`, nó có quyền gọi hàng loạt operations như `deleteAll`, `saveAll`, `findAll`, `getReferenceById`. Trong một domain nhiều invariants, việc đó có thể cho phép bypass use-case contract.
+Because if the application injects an interface extending `JpaRepository`, it gains access to operations like `deleteAll`, `saveAll`, `findAll`, and `getReferenceById`. In a domain with many invariants, that can allow bypassing use-case contracts.
 
-Đặt store ở infrastructure/package-private giúp cô lập operations được phép, còn adapter public contract chỉ expose những method cần. Với package scanning của Spring Data, cần cấu hình tìm repository interfaces đúng package và tương thích visibility của framework/provider hiện hành.
+Keeping the store in infrastructure/package-private isolates permitted operations, while the public adapter contract exposes only required methods. With Spring Data package scanning, configure repository scanning for the right package and compatible with current framework/provider visibility rules.
 
-## 17. Có thể bỏ lớp adapter không?
+## 17. Can the Adapter Layer Be Omitted?
 
-**Có**, nếu yêu cầu hệ thống đơn giản và lợi ích của một port riêng không đáng bằng boilerplate.
+**Yes**, if system requirements are simple and the benefit of a separate port does not justify the boilerplate.
 
-Ví dụ:
+For example:
 
 ```java
 public interface PurchaseOrderJpaRepository
@@ -717,20 +717,20 @@ public interface PurchaseOrderJpaRepository
 }
 ```
 
-Application service dùng trực tiếp có thể phù hợp khi:
+Using it directly from an application service can fit when:
 
-- Ứng dụng CRUD nhỏ.
-- Domain rules ít.
-- Không có nhu cầu thay persistence technology.
-- Team cố tình chọn Spring-centric architecture.
-- Không có nhiều cách ghi bypass invariants.
-- Hệ thống cần phát triển nhanh và dễ bảo trì.
+- It is a small CRUD application.
+- Domain rules are minimal.
+- There is no need to swap persistence technologies.
+- The team intentionally chooses a Spring-centric architecture.
+- There are no multiple write paths bypassing invariants.
+- The system needs rapid development and easy maintenance.
 
-Điều quan trọng là **quyết định có ý thức**. “Repository nghiệp vụ” không nên được hiểu là bắt buộc thêm một interface+adapter cho mọi entity, kể cả nơi chúng chỉ chuyển tiếp CRUD.
+What matters is a **conscious decision**. "Business repository" should not be interpreted as mandatory interface+adapter boilerplate for every entity, including pure CRUD passthroughs.
 
-## 18. Đừng tạo abstraction chỉ để chuyển tiếp một dòng
+## 18. Do Not Create Abstractions Just for One-Line Forwarding
 
-Một anti-pattern kiến trúc khác:
+Another architectural anti-pattern:
 
 ```java
 @Service
@@ -747,9 +747,9 @@ class OrderService {
 }
 ```
 
-Nếu service không định nghĩa use case, transaction, authorization hoặc business behavior, nó chỉ là pass-through layer. Thêm layer không tạo giá trị chỉ vì sơ đồ kiến trúc có đủ ô.
+If a service defines no use case, transaction, authorization, or business behavior, it is merely a pass-through layer. Adding layers creates no value just to fill boxes on an architecture diagram.
 
-Một application service hợp lý nên diễn đạt thao tác như:
+A sensible application service should express operations like:
 
 ```java
 placeOrder(...)
@@ -758,13 +758,13 @@ cancelOrder(...)
 changeOrderLineQuantity(...)
 ```
 
-và điều phối repository cùng domain methods.
+and coordinate repositories together with domain methods.
 
 ---
 
-## 19. Application service là nơi đặt transaction boundary
+## 19. Application Service Is Where the Transaction Boundary Lives
 
-Ví dụ Spring:
+Spring example:
 
 ```java
 @Service
@@ -786,7 +786,7 @@ public class OrderApplicationService {
             .orElseThrow(OrderNotFoundException::new);
 
         order.confirm();
-        // Managed entity: JPA dirty checking ở flush/commit.
+        // Managed entity: JPA dirty checking on flush/commit.
     }
 
     @Transactional
@@ -814,17 +814,17 @@ public class OrderApplicationService {
 }
 ```
 
-Ví dụ giả định `LineCommand` là record với các accessors trên, và `OrderNotFoundException` là custom runtime exception. `@Transactional` method phải được gọi qua Spring proxy để transaction interceptor hoạt động theo proxy-based configuration.
+The example assumes `LineCommand` is a record with those accessors, and `OrderNotFoundException` is a custom runtime exception. `@Transactional` methods must be invoked through the Spring proxy for the transaction interceptor to run under proxy-based configuration.
 
-Với `GenerationType.IDENTITY`, ID thường có sau `persist` vì provider cần INSERT để lấy generated key; nhưng **không suy ID được trả về nghĩa transaction commit thành công**. Nếu commit ở proxy boundary thất bại, caller sẽ nhận lỗi; side effects đã phát ra ngoài DB trước commit không tự được hoàn tác.
+With `GenerationType.IDENTITY`, the ID is typically populated after `persist` because the provider must INSERT to obtain the generated key; however, **do not assume a returned ID means the transaction committed successfully**. If commit fails at the proxy boundary, the caller receives an error; side effects emitted outside the DB before commit will not be undone automatically.
 
-### Ai gọi `save()` sau `order.confirm()`?
+### Who calls `save()` after `order.confirm()`?
 
-Với managed entity được tải trong transaction, JPA dirty checking thường tự đồng bộ thay đổi ở flush/commit. Một method `save(order)` tường minh có thể không cần cho update đó.
+With a managed entity loaded in a transaction, JPA dirty checking typically synchronizes changes on flush/commit automatically. An explicit `save(order)` call may not be needed for that update.
 
-Tuy vậy, team có thể chọn convention gọi `save` cho rõ intent. Đừng nhầm convention này với điều kiện bắt buộc để JPA update managed entity. Và đừng gọi `merge` mù quáng trên stale detached data chỉ để “chắc chắn lưu”.
+However, a team may adopt a convention of calling `save` for explicit intent. Do not confuse this convention with a technical prerequisite for JPA to update a managed entity. And do not blindly call `merge` on stale detached data just to "make sure it saves."
 
-## 20. Repository không nên tự mở transaction cho từng bảng
+## 20. Repositories Should Not Open Transactions Per Table
 
 Anti-pattern:
 
@@ -842,19 +842,19 @@ void addLine(OrderLineRow line) {
 }
 ```
 
-Một use case tạo đơn với ba dòng có thể commit Order rồi lỗi ở Line thứ hai → dữ liệu nửa chừng. Thay vì transaction mỗi table operation, **application use case** thường cần một transaction bao quanh toàn bộ consistency unit.
+A use case creating an order with three lines might commit the Order and then fail on the second Line → partial data. Instead of per-table-operation transactions, **application use cases** typically need one transaction enclosing the entire consistency unit.
 
-Trong Spring, repository methods có thể được cấu hình transaction, nhưng khi gọi từ một outer application `@Transactional` với propagation REQUIRED, chúng thường cùng tham gia outer transaction. Cần hiểu propagation và tránh mặc định mỗi repository method có một commit riêng.
+In Spring, repository methods can carry transaction metadata, yet when invoked from an outer application `@Transactional` with propagation REQUIRED, they normally join the outer transaction. Understand propagation and avoid assuming every repository method creates a separate commit.
 
-Nếu thao tác vượt một transaction dài (ví dụ payment gateway, inventory service ngoài hệ thống), cần mô hình saga/outbox/eventual consistency, không kéo một database transaction xuyên mọi network call.
+If an operation spans beyond a single transaction (e.g., payment gateway, external inventory service), use a saga/outbox/eventual consistency model rather than stretching a database transaction across network calls.
 
-## 21. Repository load aggregate thế nào?
+## 21. How Should a Repository Load an Aggregate?
 
-Một câu hỏi quan trọng là repository khi `findByIdForChange` có cần tải tất cả lines không.
+An important question is whether `findByIdForChange` needs to load all lines.
 
-Nếu `order.confirm()` kiểm tra `lines.isEmpty()`, cần bảo đảm operation chạy trong transaction/context còn mở và collection được load khi cần.
+If `order.confirm()` checks `lines.isEmpty()`, ensure the operation runs inside an active transaction/context and the collection is loaded when needed.
 
-Có thể dùng:
+You can use:
 
 ```java
 @EntityGraph(attributePaths = "lines")
@@ -863,7 +863,7 @@ Optional<PurchaseOrder> findByIdAndTenantId(
 );
 ```
 
-hoặc explicit fetch query:
+or an explicit fetch query:
 
 ```java
 @Query("""
@@ -879,19 +879,19 @@ Optional<PurchaseOrder> findForChange(
 );
 ```
 
-`@EntityGraph` và `@Query` ở đây thuộc Spring Data JPA. Graph/fetch query có thể tăng SQL row width và làm nhiều lines được materialize; **không có bảo đảm mọi EntityGraph chỉ phát một SQL**.
+`@EntityGraph` and `@Query` here belong to Spring Data JPA. Graph/fetch queries can widen SQL rows and materialize many lines; **there is no guarantee every EntityGraph emits only a single SQL statement**.
 
-Với một Order có ít lines và use case cần toàn lines, fetch to-many có thể phù hợp. Với list 1000 Orders và nhiều collections, cách này có thể gây row explosion hoặc pagination problems.
+For an Order with a few lines where the use case needs all lines, fetching to-many can work well. For a list of 1,000 Orders with multiple collections, this can cause row explosion or pagination issues.
 
-## 22. Repository không phải một graph loader vô hạn
+## 22. A Repository Is Not an Unbounded Graph Loader
 
-Một số code xem repository là:
+Some code treats a repository as:
 
 ```java
 Order findOrderWithEverything(Long id);
 ```
 
-và cố tải:
+and attempts to load:
 
 - Order.
 - Lines.
@@ -904,23 +904,23 @@ và cố tải:
 - Notifications.
 - Returns.
 
-Điều đó thường trộn nhiều aggregates/bounded contexts và tạo chi phí lớn:
+This typically mixes multiple aggregates/bounded contexts and incurs heavy costs:
 
-- Rất nhiều joins.
-- Cartesian product nếu fetch nhiều collections.
-- N+1 ở paths không được fetch.
-- Heap lớn.
-- Lock/transaction duration tăng.
-- Identity map chứa nhiều entities không cần.
-- Bất biến consistency bị hiểu nhầm là cần cả graph.
+- Excessive joins.
+- Cartesian products when fetching multiple collections.
+- N+1 on unfetched paths.
+- High heap usage.
+- Longer lock and transaction durations.
+- Identity map bloated with unneeded entities.
+- Mistaking consistency invariants for requiring the entire graph.
 
-**Chỉ tải dữ liệu mà use case thật sự cần để thực hiện đúng rule.** Một repository có thể có nhiều query methods hoặc phối hợp với read model riêng.
+**Load only the data the use case actually needs to enforce its rules.** A repository can offer multiple query methods or collaborate with a dedicated read model.
 
 ---
 
-## 23. CRUD của Spring Data là công cụ, không phải domain model
+## 23. Spring Data CRUD Is a Tool, Not the Domain Model
 
-`JpaRepository<PurchaseOrder, Long>` cung cấp nhiều phương thức hữu ích:
+`JpaRepository<PurchaseOrder, Long>` provides many useful methods:
 
 ```java
 save(entity)
@@ -934,41 +934,41 @@ flush()
 saveAndFlush(entity)
 ```
 
-Chúng làm giảm boilerplate, nhưng không tự biết:
+They reduce boilerplate, yet have no built-in knowledge of:
 
-- Order có được confirm hay chưa.
-- Có được xóa Order đã giao hàng không.
-- Tenant có quyền truy cập Order này không.
-- Có cần tạo audit event không.
-- Có phải giữ total bằng tổng lines không.
-- Có cần version check từ HTTP request không.
-- Có phải giữ payment state nhất quán không.
+- Whether an Order is already confirmed.
+- Whether a shipped Order can be deleted.
+- Whether a tenant is authorized to access this Order.
+- Whether an audit event must be emitted.
+- Whether total must equal the sum of lines.
+- Whether an HTTP request version check is required.
+- Whether payment state must remain consistent.
 
-Do đó, public use-case API không nên mặc định là danh sách tất cả method của `JpaRepository`. **Tận dụng framework implementation, giới hạn domain capabilities bằng contract và business rules.**
+Therefore, the public use-case API should not default to exposing every `JpaRepository` method. **Leverage the framework implementation while constraining domain capabilities through contracts and business rules.**
 
-## 24. Khi nào nên có repository riêng cho một entity?
+## 24. When Should an Entity Have Its Own Repository?
 
-Một entity JPA nên có repository nghiệp vụ riêng nếu nó thực sự là aggregate root hoặc có vòng đời độc lập.
+A JPA entity should have its own business repository if it is truly an aggregate root or has an independent lifecycle.
 
-Ví dụ:
+For example:
 
 ```text
 Product
-  - Catalog manager chỉnh Product
-  - Product có identity/availability riêng
-  - Product có lifecycle riêng
+  - Catalog manager edits Product
+  - Product has its own identity/availability
+  - Product has an independent lifecycle
 
 PurchaseOrder
-  - Buyer đặt Order
-  - Order có OrderLines và trạng thái riêng
-  - Order có version/consistency boundary riêng
+  - Buyer places Order
+  - Order owns OrderLines and its own status
+  - Order has its own version/consistency boundary
 
 Customer
-  - Được onboard/update độc lập
-  - Có quyền riêng, có thể tồn tại không có Order
+  - Onboarded/updated independently
+  - Has its own permissions, can exist without an Order
 ```
 
-Ba repository hợp lý:
+Three sensible repositories:
 
 ```java
 ProductRepository
@@ -976,35 +976,35 @@ PurchaseOrderRepository
 CustomerRepository
 ```
 
-Không phải vì đúng ba bảng, mà vì có **ba aggregate roots** với các use cases khác nhau.
+Not because there are three tables, but because there are **three aggregate roots** with distinct use cases.
 
-Nếu entity `OrderLine` sau này trở thành đơn vị fulfillment với lifecycle độc lập, cần **đánh giá lại aggregate boundary**. Việc thêm repository mới khi business model thay đổi là bình thường; không cần cố giữ thiết kế ban đầu mãi.
+If `OrderLine` later becomes an independent fulfillment unit with its own lifecycle, **re-evaluate aggregate boundaries**. Adding a new repository as the business model evolves is normal; there is no need to lock into the initial design forever.
 
-## 25. Khi nào table DAO hợp lý hơn domain repository?
+## 25. When Is a Table DAO Better Than a Domain Repository?
 
-Các trường hợp:
+Cases include:
 
-- Báo cáo SQL read-only.
-- ETL/import/export dữ liệu lớn.
-- Batch reconciliation theo rows.
-- Database migration/backfill.
-- Reporting/projection từ nhiều bảng.
-- Materialized view hoặc summary table.
+- Read-only SQL reporting.
+- Large-scale ETL/import/export.
+- Row-based batch reconciliation.
+- Database migrations/backfills.
+- Multi-table reporting/projections.
+- Materialized views or summary tables.
 - Search index ingestion.
-- Một stored procedure giàu SQL.
-- Legacy module có table-centric workflows rõ.
-- Dữ liệu cấu hình đơn giản, gần như chỉ CRUD.
-- Internal maintenance tooling cần truy cập bảng có kiểm soát.
+- SQL-heavy stored procedures.
+- Legacy modules with clear table-centric workflows.
+- Simple configuration data that is almost purely CRUD.
+- Internal maintenance tooling needing controlled table access.
 
-Một class `OrderReportDao` với native SQL trả DTO có thể là thiết kế tốt hơn việc ép một `OrderRepository` nạp hàng triệu managed entities rồi tính tổng ở Java.
+An `OrderReportDao` using native SQL returning DTOs can be a better design than forcing `OrderRepository` to load millions of managed entities and sum them in Java.
 
-Vấn đề không phải “DAO là xấu”, mà là **dùng DAO để cho phép mọi caller sửa dữ liệu của một aggregate mà bỏ qua invariants**.
+The issue is not "DAOs are bad," but **using DAOs to let callers mutate an aggregate's data while bypassing invariants**.
 
 ---
 
-## 26. Repository ghi khác repository đọc
+## 26. Write Repositories Differ from Read Repositories
 
-Với command side:
+On the command side:
 
 ```java
 PurchaseOrderRepository
@@ -1012,7 +1012,7 @@ PurchaseOrderRepository
     add(...)
 ```
 
-Với query side:
+On the query side:
 
 ```java
 OrderQueryRepository
@@ -1021,7 +1021,7 @@ OrderQueryRepository
     findCustomerOrderHistory(...)
 ```
 
-Read queries có thể trả DTO/projection và không cần managed aggregate.
+Read queries can return DTOs/projections without needing managed aggregates.
 
 ```text
 Command path
@@ -1033,11 +1033,11 @@ HTTP query   → Query service → Read repository/DAO
                              → SQL/JPQL projection → DTO
 ```
 
-Đây là **phân tách command/query ở mức vừa phải**, không bắt buộc triển khai toàn bộ CQRS với event sourcing và hai database. Bạn có thể chỉ cần hai interface dùng chung một database.
+This is **moderate command/query separation**, without requiring full CQRS with event sourcing and two databases. Two interfaces sharing one database may be all you need.
 
-## 27. Vì sao read model không nhất thiết theo aggregate root?
+## 27. Why Read Models Do Not Have to Follow Aggregate Roots
 
-Trang dashboard cần:
+A dashboard screen needs:
 
 ```text
 Order ID
@@ -1048,18 +1048,18 @@ Paid amount
 Shipment status
 ```
 
-Dữ liệu có thể nằm ở nhiều aggregates và tables. Nếu dùng `findOrderWithEverything` rồi serialize entities:
+Data may span multiple aggregates and tables. Calling `findOrderWithEverything` and serializing entities causes:
 
-- Tải nhiều fields không dùng.
-- Tạo managed entities không cần chỉnh sửa.
-- Kích hoạt N+1.
-- Dễ serialize lazy proxies.
-- Tăng memory/GC.
-- Phơi domain structure ra API.
+- Loading many unused fields.
+- Creating managed entities that will not be edited.
+- Triggering N+1 queries.
+- Risking serialization of lazy proxies.
+- Increasing memory/GC overhead.
+- Exposing domain structure in the API.
 
-Một DTO query trực tiếp có thể phù hợp hơn. Điều này **không phá aggregate boundary**, vì query read-only không sửa invariants của aggregates.
+A direct DTO query is often a better fit. This **does not break aggregate boundaries**, because read-only queries do not mutate aggregate invariants.
 
-## 28. Ví dụ DTO projection cho danh sách Orders
+## 28. Example DTO Projection for an Order List
 
 DTO:
 
@@ -1098,35 +1098,35 @@ public interface OrderQueryStore
 }
 ```
 
-Đây là ví dụ interface projection query cụ thể dùng Spring Data types `Repository` và `Pageable`. Method trả `List` có thể nhận Pageable để áp giới hạn và offset tùy provider/framework; với API cần tổng số records, dùng Page/Count query phù hợp. Không dùng `SELECT o` nếu DTO chỉ cần 4 fields.
+This is a concrete projection query example using Spring Data's `Repository` and `Pageable` types. A `List`-returning method can accept `Pageable` to apply limits and offsets depending on provider/framework; for APIs needing total record counts, use `Page`/count queries appropriately. Do not use `SELECT o` if the DTO only needs 4 fields.
 
-Trong một domain port không muốn phụ thuộc Spring, có thể dùng `OrderSearchCriteria` và `Slice<OrderSummary>` thuộc ứng dụng, rồi adapter chuyển sang Spring Pageable.
+In a domain port that should avoid Spring dependencies, you can define application-owned `OrderSearchCriteria` and `Slice<OrderSummary>` types, letting the adapter translate to Spring `Pageable`.
 
-## 29. Pagination là một phần của contract đọc
+## 29. Pagination Is Part of the Read Contract
 
-Một repository method:
+A repository method:
 
 ```java
 List<PurchaseOrder> findAllConfirmedOrders();
 ```
 
-có thể gây vấn đề nếu hệ thống có 5 triệu Orders.
+can cause failures when the system has 5 million Orders.
 
-Các câu hỏi:
+Questions to ask:
 
-- User thực sự cần bao nhiêu rows?
-- Có giới hạn page size?
-- ORDER BY có tie-breaker ổn định?
-- Dùng OFFSET hay keyset?
-- Có cần total count?
-- Query chỉ read-only DTO hay managed entities?
-- Index có phù hợp WHERE/ORDER BY?
-- Có tenant/soft-delete filters?
-- Có đọc toàn collection với JOIN FETCH cùng pagination không?
+- How many rows does the user actually need?
+- Is there a page size limit?
+- Does `ORDER BY` have a stable tie-breaker?
+- Should it use OFFSET or keyset pagination?
+- Is a total count required?
+- Does the query need read-only DTOs or managed entities?
+- Do indexes support `WHERE`/`ORDER BY`?
+- Are tenant and soft-delete filters applied?
+- Is a collection being loaded with `JOIN FETCH` alongside pagination?
 
-Một repository thiết kế theo use case nên **đặt giới hạn dữ liệu hợp lý**, thay vì mặc định trả toàn bộ bảng.
+A use-case-driven repository should **bound returned data sensibly**, rather than defaulting to returning an entire table.
 
-## 30. Pagination + fetch join to-many không đơn giản
+## 30. Pagination + To-Many Fetch Join Is Not Simple
 
 JPQL:
 
@@ -1137,29 +1137,29 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.id DESC
 ```
 
-kết hợp `setMaxResults(20)` hoặc Pageable có thể gây vấn đề: mỗi Order có nhiều Lines nên 20 SQL rows không nhất thiết là 20 Orders. Một số phiên bản Hibernate có thể phân trang trong memory hoặc fail khi cấu hình cảnh báo thành exception.
+combined with `setMaxResults(20)` or `Pageable` can cause problems: each Order has multiple Lines, so 20 SQL rows do not equal 20 Orders. Some Hibernate versions paginate in memory or fail when warnings are configured as exceptions.
 
-Với list read-only, DTO projection thường tốt hơn. Nếu thật sự cần graph của 20 Orders:
+For read-only lists, DTO projections are usually better. If you genuinely need the object graph for 20 Orders:
 
-1. Page IDs trước.
-2. Fetch Orders/Lines theo tập IDs.
-3. Khôi phục thứ tự IDs ở application, vì `IN` không bảo đảm order.
-4. Đo số rows/bytes/SQL count.
-5. Kiểm tra consistency nếu hai queries chạy trong điều kiện concurrent writes.
+1. Paginate IDs first.
+2. Fetch Orders/Lines by that set of IDs.
+3. Restore ID ordering in the application, since `IN` does not guarantee order.
+4. Measure row count, bytes, and SQL count.
+5. Verify consistency if two queries execute under concurrent writes.
 
-Repository business không nên âm thầm trả 20 root entities sau khi DB đã load hàng triệu joined rows.
+A business repository must not silently return 20 root entities after the DB has loaded millions of joined rows.
 
 ---
 
-## 31. Repository chịu trách nhiệm tenant scope ở đâu?
+## 31. Where Is the Repository Responsible for Tenant Scope?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 Optional<PurchaseOrder> findById(Long orderId);
 ```
 
-sau đó service nào cũng tự nhớ:
+followed by every service remembering to check:
 
 ```java
 if (!order.getTenantId().equals(currentTenantId)) {
@@ -1167,9 +1167,9 @@ if (!order.getTenantId().equals(currentTenantId)) {
 }
 ```
 
-Nếu một caller quên, có nguy cơ truy cập chéo tenant.
+If one caller forgets, cross-tenant access becomes a risk.
 
-Một contract rõ:
+A clear contract:
 
 ```java
 Optional<PurchaseOrder> findByIdForChange(
@@ -1177,50 +1177,50 @@ Optional<PurchaseOrder> findByIdForChange(
 );
 ```
 
-Adapter áp predicate:
+The adapter applies the predicate:
 
 ```java
 findByIdAndTenantId(orderId, tenantId)
 ```
 
-Tuy nhiên, tenant scope không nhất thiết là toàn bộ authorization: còn quyền sở hữu người dùng, role, trạng thái, organization membership. Có thể đặt checks ở application policy/domain service, và database Row Level Security nếu phù hợp. **Repository tenant-scoped giúp giảm nguy cơ quên filter nhưng không thay toàn bộ authorization.**
+However, tenant scope is not the entirety of authorization: there are also user ownership, roles, status checks, and organization membership. Checks can live in application policies/domain services, plus database Row Level Security where appropriate. **A tenant-scoped repository reduces the risk of missing filters, but does not replace full authorization.**
 
-## 32. Soft delete cần được mô tả bằng semantics nghiệp vụ
+## 32. Soft Delete Must Be Expressed with Business Semantics
 
-Giả sử Order có `deletedAt`. Khi nghiệp vụ nói “hủy Order”, không nhất thiết đồng nghĩa xóa row:
+Suppose Order has `deletedAt`. When the business says "cancel Order," that does not necessarily mean deleting the row:
 
-- Cancelled Order vẫn cần audit.
-- Payment đã nhận cần retention.
-- Fulfillment vẫn cần biết.
-- Fraud/compliance yêu cầu giữ lịch sử.
-- Soft-delete có thể là một thao tác quản trị khác.
+- Cancelled Orders still need auditing.
+- Received payments require retention.
+- Fulfillment still needs visibility.
+- Fraud/compliance requires keeping history.
+- Soft-delete may be a separate administrative action.
 
-Đừng dùng bừa:
+Do not carelessly call:
 
 ```java
 repository.deleteById(id);
 ```
 
-nếu operation thực sự là `order.cancel(reason)`.
+when the operation is actually `order.cancel(reason)`.
 
-Repository có thể ẩn các rows soft-deleted trong queries mặc định theo policy, nhưng cần phân biệt:
+Repositories can hide soft-deleted rows in default queries per policy, while distinguishing:
 
 - `cancel`: business state transition.
 - `archive`: retention/read visibility policy.
 - `softDelete`: storage policy.
 - `delete`: physical deletion.
 
-Khi database có FK/UNIQUE/partial index, những trạng thái này cũng ảnh hưởng data integrity và query performance.
+When the database has FK/UNIQUE/partial indexes, these states also affect data integrity and query performance.
 
-## 33. ID dạng `Long` có đủ diễn đạt domain không?
+## 33. Are `Long` IDs Expressive Enough for the Domain?
 
-`Long` thuận tiện cho JPA, nhưng dễ truyền nhầm:
+`Long` is convenient for JPA, yet easy to pass in the wrong order:
 
 ```java
 repo.findByIdForChange(customerId, orderId);
 ```
 
-Một thiết kế có thể dùng value objects:
+A design can use value objects:
 
 ```java
 record TenantId(long value) {}
@@ -1228,7 +1228,7 @@ record OrderId(long value) {}
 record ProductId(long value) {}
 ```
 
-và port:
+and port:
 
 ```java
 Optional<PurchaseOrder> findByIdForChange(
@@ -1237,21 +1237,21 @@ Optional<PurchaseOrder> findByIdForChange(
 );
 ```
 
-Adapter chuyển value objects sang DB types.
+The adapter converts value objects to DB types.
 
-Tuy nhiên:
+However:
 
-- Dùng custom ID value objects với JPA `@Id` cần mapping/converter/embeddable strategy phù hợp.
-- Không thêm quá nhiều types chỉ để thể hiện kiến trúc trong dự án CRUD cực nhỏ.
-- Vẫn phải validate tenant/ownership ở boundary.
+- Using custom ID value objects as JPA `@Id` requires an appropriate mapping/converter/embeddable strategy.
+- Do not introduce excessive wrapper types just for architectural ceremony in a tiny CRUD project.
+- Tenant/ownership validation at the boundary is still required.
 
-Ý nghĩa: **interface nghiệp vụ có thể dùng types biểu đạt domain**, thay vì buộc callers biết column/key implementation.
+The point is: **business interfaces can use domain-expressive types** instead of forcing callers to know column/key implementations.
 
 ---
 
-## 34. Transaction boundaries không phải repository method boundaries
+## 34. Transaction Boundaries Are Not Repository Method Boundaries
 
-Một use case confirm Order và tạo audit record:
+A use case confirming an Order and creating an audit record:
 
 ```java
 @Transactional
@@ -1268,15 +1268,15 @@ public void confirmOrder(Long tenantId, Long orderId) {
 }
 ```
 
-Nếu cùng database transaction và audit record là dữ liệu cần atomic với Order, transaction của application service bao cả hai operations.
+If both share the same database transaction and the audit record must be atomic with the Order, the application service transaction wraps both operations.
 
-Nhưng nếu `auditRepository` sử dụng DataSource khác hoặc `REQUIRES_NEW`, atomicity không còn tự bảo đảm. Với messaging, dùng outbox/saga nếu cần consistency xuyên hệ thống.
+However, if `auditRepository` uses a different DataSource or `REQUIRES_NEW`, atomicity is no longer guaranteed. For messaging, use an outbox/saga when cross-system consistency is required.
 
-**Repository không tự đảm bảo mọi call ở cùng transaction.** Application architecture phải định nghĩa transaction owner và connection/transaction manager.
+**Repositories do not automatically keep all calls in the same transaction.** Application architecture must define the transaction owner and connection/transaction manager.
 
-## 35. Domain invariants và database constraints bổ trợ nhau
+## 35. Domain Invariants and Database Constraints Complement Each Other
 
-Trong `PurchaseOrder.addLine`:
+In `PurchaseOrder.addLine`:
 
 ```java
 if (quantity <= 0) {
@@ -1286,7 +1286,7 @@ if (quantity <= 0) {
 }
 ```
 
-Database cũng có thể có:
+The database can also enforce:
 
 ```sql
 ALTER TABLE order_lines
@@ -1294,17 +1294,17 @@ ADD CONSTRAINT ck_order_line_quantity
 CHECK (quantity > 0);
 ```
 
-Lý do cần cả hai:
+Reasons to have both:
 
-- Domain method cho lỗi sớm, dễ giải thích.
-- Database bảo vệ khi có native SQL, bulk DML, ETL và code legacy.
-- Database UNIQUE ngăn race mà `exists` check không giải quyết.
-- FK bảo vệ references.
-- Optimistic version bảo vệ concurrent updates khi JPA dùng version-aware writes.
+- Domain methods give early, clear error messages.
+- Database constraints protect data against native SQL, bulk DML, ETL, and legacy code.
+- Database UNIQUE prevents races that `exists` checks cannot solve.
+- FKs protect references.
+- Optimistic versioning protects concurrent updates when JPA uses version-aware writes.
 
-**Repository theo aggregate không thay thế ràng buộc database.** Càng nhiều đường viết dữ liệu khác ORM, DB constraints càng quan trọng.
+**Aggregate repositories do not replace database constraints.** The more write paths exist outside the ORM, the more vital DB constraints become.
 
-## 36. `existsBy...` trước `save()` không đảm bảo duy nhất
+## 36. `existsBy...` Before `save()` Does Not Guarantee Uniqueness
 
 Code:
 
@@ -1316,7 +1316,7 @@ if (orders.existsByOrderNumber(tenantId, number)) {
 orders.add(order);
 ```
 
-Hai transactions có thể cùng thấy “chưa tồn tại” rồi cùng insert. Cần database UNIQUE:
+Two transactions can both observe "does not exist" and both insert. A database UNIQUE constraint is needed:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -1324,11 +1324,11 @@ ADD CONSTRAINT uq_order_tenant_no
 UNIQUE (tenant_id, order_no);
 ```
 
-`existsByOrderNumber` có thể cải thiện UX bằng thông báo sớm, nhưng unique constraint mới là hàng rào ở mức database. Khi race xảy ra, transaction có thể fail ở `flush`/`commit`; application boundary cần translate lỗi thành domain conflict phù hợp.
+`existsByOrderNumber` improves UX with early feedback, while the unique constraint provides database-level enforcement. When a race occurs, the transaction may fail at `flush`/`commit`; the application boundary must translate the error into an appropriate domain conflict.
 
-Không thể coi một pre-check là khóa đồng bộ đáng tin cậy.
+A pre-check cannot be treated as a reliable synchronization lock.
 
-## 37. Optimistic locking thuộc ranh giới cập nhật aggregate
+## 37. Optimistic Locking Belongs to the Aggregate Update Boundary
 
 Root:
 
@@ -1337,31 +1337,31 @@ Root:
 private Long version;
 ```
 
-Giả sử:
+Suppose:
 
 ```text
-Transaction A load Order version 3
-Transaction B load Order version 3
+Transaction A loads Order version 3
+Transaction B loads Order version 3
 
-A confirm Order, commit → version 4
-B change Order, flush/commit → stale version conflict
+A confirms Order, commits → version 4
+B modifies Order, flush/commit → stale version conflict
 ```
 
-JPA provider có thể ném `OptimisticLockException` hoặc wrapper ở flush/commit. Spring có thể dịch sang các exception cạnh tranh tương ứng.
+The JPA provider may throw `OptimisticLockException` or a wrapper at flush/commit. Spring may translate this into corresponding concurrency exceptions.
 
-Một repository nghiệp vụ có thể expose version-aware commands hoặc load managed entity rồi để `@Version` bảo vệ writes. Nhưng cần kiểm tra thật:
+A business repository can expose version-aware commands or load managed entities and rely on `@Version` to protect writes. Yet you must verify in practice:
 
-- Owned child updates có làm root version tăng theo provider/mapping không?
-- Bulk JPQL UPDATE có bỏ version checking không?
-- Client request đang dựa vào version nào?
-- Có optimistic retry trong transaction mới không?
-- Business conflict cần trả HTTP 409/412 không?
+- Do owned child updates increment the root version under your provider/mapping?
+- Do bulk JPQL UPDATEs bypass version checking?
+- Which version does the client request rely on?
+- Should optimistic retries run in a fresh transaction?
+- Should business conflicts return HTTP 409/412?
 
-Không tự suy mọi thay đổi OrderLine chắc chắn làm Order root version tăng trên mọi provider. Nếu invariant cần serializing mọi modifications thuộc aggregate, **thiết kế root version/locking strategy và integration tests phù hợp**.
+Do not assume every `OrderLine` change automatically increments the Order root version across all providers. If invariants require serializing all modifications within the aggregate, **design explicit root versioning/locking strategies and integration tests**.
 
-## 38. Pessimistic locking khi cần
+## 38. Pessimistic Locking When Needed
 
-Một operation tranh chấp cao có thể dùng:
+A high-contention operation may use:
 
 ```java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1377,54 +1377,54 @@ Optional<PurchaseOrder> findLocked(
 );
 ```
 
-Đây là Spring Data JPA annotation và JPA lock mode. Cần transaction active và behavior tùy DB.
+This uses a Spring Data JPA annotation and a JPA lock mode. An active transaction is required, and exact behavior depends on the DB.
 
-Nhược điểm: locks kéo dài, deadlock/timeout, contention. Không đặt `PESSIMISTIC_WRITE` mặc định cho mọi repository method “để an toàn” nếu workloads chủ yếu read-only.
+Drawbacks: prolonged locks, deadlocks/timeouts, contention. Do not apply `PESSIMISTIC_WRITE` by default to every repository method "just to be safe" when workloads are mostly read-only.
 
-Repository contract có thể đặt tên `findForExclusiveChange` hoặc method tương ứng, nhưng không nên giấu một lock rất đắt trong phương thức có tên vô hại `findById` mà caller không biết.
+The repository contract can name it `findForExclusiveChange` or similar, rather than hiding an expensive lock inside an innocent-looking `findById` that callers do not suspect.
 
-## 39. Đừng return entity/proxy tùy tiện qua HTTP boundary
+## 39. Do Not Arbitrarily Return Entities/Proxies Across the HTTP Boundary
 
-Nếu controller trả trực tiếp:
+If a controller directly returns:
 
 ```java
 return orderRepository.findById(orderId);
 ```
 
-JSON serializer có thể:
+The JSON serializer may:
 
-- Kích hoạt lazy loading.
-- Phát N+1.
-- Gặp `LazyInitializationException` ngoài transaction.
-- Tạo recursion trong bidirectional associations.
-- Trả lộ tenant/internal fields.
-- Dính optimistic/version metadata không cần.
-- Trả graph rất lớn hoặc sensitive.
+- Trigger lazy loading.
+- Emit N+1 queries.
+- Hit `LazyInitializationException` outside the transaction.
+- Trigger infinite recursion on bidirectional associations.
+- Leak tenant or internal fields.
+- Expose unnecessary optimistic/version metadata.
+- Serialize massive or sensitive graphs.
 
-Repository nghiệp vụ có thể trả managed entity cho application service trong transaction, nhưng API nên tạo **response DTO rõ fields**. Đừng biến entity mappings thành public HTTP contract.
+A business repository can return managed entities to an application service inside a transaction, while the API should build a **response DTO with explicit fields**. Never turn entity mappings into a public HTTP contract.
 
 ---
 
-## 40. `save()` trong Spring Data JPA thực sự làm gì?
+## 40. What Does `save()` in Spring Data JPA Actually Do?
 
-Khi dùng `JpaRepository.save(entity)`, Spring Data JPA thường phân biệt entity mới và entity đã tồn tại theo chiến lược xác định “new” rồi gọi `EntityManager.persist` hoặc `merge`.
+When calling `JpaRepository.save(entity)`, Spring Data JPA distinguishes new entities from existing ones using its new-entity detection strategy and then invokes `EntityManager.persist` or `merge`.
 
-Hệ quả:
+Consequences:
 
-- `save` không tự nghĩa transaction đã commit.
-- `persist` làm entity mới managed.
-- `merge` trả managed copy, object passed-in có thể vẫn detached.
-- Provider có thể gửi INSERT/UPDATE sớm hoặc chờ flush.
-- IDENTITY generation có thể khiến INSERT sớm.
-- Version/constraint errors có thể xuất hiện ở flush/commit.
-- Với managed entity trong transaction, dirty checking thường đủ.
-- Với detached graph từ client, merge mù quáng có thể ghi đè fields không được gửi hoặc stale state.
+- `save` does not mean the transaction has committed.
+- `persist` makes a new entity managed.
+- `merge` returns a managed copy, while the passed-in object may remain detached.
+- The provider may send INSERT/UPDATE early or defer until flush.
+- IDENTITY generation may force an early INSERT.
+- Version/constraint errors can surface at flush or commit.
+- For managed entities inside a transaction, dirty checking is usually sufficient.
+- For detached graphs from clients, blind merging can overwrite omitted fields or stale state.
 
-**Không nên nhận nguyên JSON entity graph từ client rồi `save` trực tiếp** khi domain có invariants/authorization.
+**Never accept a raw JSON entity graph from a client and call `save` directly** when the domain has invariants or authorization rules.
 
-## 41. Command DTO và domain behavior
+## 41. Command DTOs and Domain Behavior
 
-Một API nhận:
+An API receives:
 
 ```java
 public record ConfirmOrderCommand(
@@ -1456,43 +1456,43 @@ public void confirmOrder(ConfirmOrderCommand command) {
 }
 ```
 
-Pre-check giúp trả domain conflict sớm. Nhưng **pre-check không thay `@Version`**: giữa lúc check và commit vẫn có transaction khác cập nhật. Database/JPA optimistic version ở flush/commit phải là cơ chế chống lost update cuối cùng.
+The pre-check helps return a domain conflict early. However, **pre-checks do not replace `@Version`**: between the check and commit, another transaction may update the row. Database/JPA optimistic versioning at flush/commit must serve as the final lost-update safeguard.
 
-Các imports/classes custom cần được triển khai. Với web, version có thể truyền qua ETag/If-Match, nhưng phải ánh xạ chính xác tới version của aggregate và trả HTTP semantics phù hợp.
+Custom imports/classes must be implemented. On the web, versions may be passed via ETag/If-Match, but must map accurately to the aggregate version and return appropriate HTTP semantics.
 
-## 42. Không để repository quyết định mọi status transition
+## 42. Do Not Let the Repository Decide Every Status Transition
 
-Một method:
+A method:
 
 ```java
 orderRepository.updateStatus(orderId, "CONFIRMED");
 ```
 
-đưa logic state transition ra khỏi aggregate. Nó có thể bỏ qua:
+moves state transition logic out of the aggregate. It can bypass:
 
-- Order không được rỗng.
-- Payment rule.
-- Total invariant.
+- Non-empty Order checks.
+- Payment rules.
+- Total invariants.
 - Allowed transitions.
 - Domain events.
 - Version checking.
-- Audit requirement.
+- Audit requirements.
 
-Tốt hơn nếu operation domain:
+Prefer domain operations:
 
 ```java
 order.confirm();
 ```
 
-và repository chỉ lưu các changes.
+with the repository persisting the changes.
 
-Trong một số workloads rất lớn, bulk status updates có thể được thiết kế như command SQL chuyên dụng; khi đó cần **cố tình tái hiện những invariant/callback/version checks cần thiết** bằng SQL/domain policy. Không xem bulk DML đơn giản là cách thay tự động một method nghiệp vụ.
+In very large workloads, bulk status updates may be designed as specialized SQL commands; in that case, **intentionally reproduce any required invariants/callbacks/version checks** via SQL or domain policies. Never treat plain bulk DML as an automatic substitute for a domain method.
 
 ---
 
-## 43. Bulk JPQL UPDATE là trường hợp vượt qua entity lifecycle
+## 43. Bulk JPQL UPDATE Bypasses the Entity Lifecycle
 
-Ví dụ:
+Example:
 
 ```java
 @Modifying
@@ -1509,25 +1509,25 @@ int bulkSetStatus(
 );
 ```
 
-Đây là Spring Data/JPA bulk update. Những khác biệt quan trọng:
+This is a Spring Data/JPA bulk update. Key differences:
 
-- Không gọi domain `order.confirm()` cho từng aggregate.
-- Không dùng dirty checking của managed entity theo cách thông thường.
-- Lifecycle callbacks có thể không được gọi per entity.
-- Có thể không tự check/increment optimistic version.
-- Persistence context hiện có có thể chứa stale entities.
-- Query có thể vi phạm business transitions nếu chỉ filter ID.
-- Số rows thực sự cập nhật cần được kiểm tra.
+- Does not call domain `order.confirm()` per aggregate.
+- Does not use standard managed-entity dirty checking.
+- Entity lifecycle callbacks may not fire per entity.
+- May not automatically check/increment optimistic versions.
+- Existing persistence context may contain stale entities.
+- Query can violate business transitions if it filters solely by ID.
+- Actual updated row count should be verified.
 
-Nếu nghiệp vụ cho phép mass transition dựa vào điều kiện SQL rõ, cần thiết kế riêng và test invariants/race conditions. **Đừng ẩn bulk update dưới tên “saveOrder” khiến caller tưởng giống managed entity update.**
+If business rules allow mass transitions based on clear SQL predicates, design them deliberately and test invariants/race conditions. **Do not disguise a bulk update under a name like "saveOrder" that misleads callers into expecting managed-entity behavior.**
 
-## 44. Delete và cascade semantics trong aggregate
+## 44. Delete and Cascade Semantics in Aggregates
 
-Nếu `PurchaseOrder` có `orphanRemoval=true` cho Lines, `order.removeLine(...)` có thể xóa owned child row khi flush.
+If `PurchaseOrder` has `orphanRemoval=true` on Lines, `order.removeLine(...)` can delete the owned child row on flush.
 
-Nhưng `repository.deleteById(orderId)` sẽ xóa root và có thể cascade, tùy mapping/schema; nó không tự kiểm tra business rule “đơn đã giao hàng không được xóa”.
+However, `repository.deleteById(orderId)` deletes the root and may cascade depending on mapping/schema; it does not automatically check business rules such as "shipped orders cannot be deleted."
 
-Một contract tốt có thể phân biệt:
+A clear contract might distinguish:
 
 ```java
 void removeDraftOrder(...);
@@ -1535,24 +1535,24 @@ void archiveOrder(...);
 void deleteExpiredTemporaryOrder(...);
 ```
 
-Tuy vậy, không nhất thiết method xóa phải nằm trong repository: nghiệp vụ thường tốt hơn qua `order.cancel()` và persistence of status change. Chỉ physical deletion operations cần một persistence method rõ ràng, có authorization/retention policy và transaction.
+Still, deletion methods do not always belong in the repository: business logic is often better served by `order.cancel()` and persisting the status change. Only physical deletion operations need an explicit persistence method backed by authorization/retention policies and transactions.
 
-## 45. Audit/event logging có thể cần repository khác
+## 45. Audit/Event Logging May Need a Separate Repository
 
-Một Order xác nhận có thể tạo `OrderConfirmed` event. Có hai kiểu:
+Confirming an Order may emit an `OrderConfirmed` event. There are two types:
 
-- **Domain event**: mô tả sự kiện nghiệp vụ.
-- **Audit/persistence log**: lưu lịch sử hoặc outbox record.
+- **Domain event:** describes an event within the domain.
+- **Audit/persistence log:** records history or an outbox record.
 
-Nếu cần atomicity với update Order, application service/unit of work có thể persist Order và outbox row cùng transaction. Nếu logs là append-only và độc lập, một DAO/event store adapter riêng là hợp lý.
+If atomicity with the Order update is required, the application service/unit of work can persist the Order and outbox row in the same transaction. If logs are append-only and independent, a dedicated DAO/event store adapter makes sense.
 
-Không buộc audit table thành entity con trong graph của Order chỉ vì foreign key, cũng không gửi message ra network trước commit rồi tin rollback sẽ thu hồi nó.
+Do not force an audit table to be a child entity inside the Order graph merely because of a foreign key, and do not publish messages over the network before commit expecting rollback to retract them.
 
 ---
 
-## 46. Repository là collection abstraction nhưng không phải collection thật
+## 46. A Repository Is a Collection Abstraction, Not an Actual Collection
 
-Trong DDD, repository thường được mô tả như một collection-like interface cho aggregates:
+In DDD, a repository is often described as a collection-like interface for aggregates:
 
 ```java
 repository.add(order);
@@ -1560,52 +1560,52 @@ repository.findById(id);
 repository.remove(order);
 ```
 
-Tuy nhiên, database operations có đặc điểm mà in-memory collection không có:
+However, database operations have characteristics that in-memory collections lack:
 
-- SQL có latency và lock behavior.
-- Query kết quả có thể chưa load associations.
-- Transaction có thể rollback.
-- Constraints có thể fail ở flush/commit.
-- Optimistic conflict có thể xuất hiện.
-- Pagination/query timeouts.
-- Entity identity tied to persistence context.
-- Database có concurrent writers.
-- Failover và connection errors.
+- SQL has latency and locking behavior.
+- Query results may not have associations loaded.
+- Transactions can roll back.
+- Constraints can fail at flush/commit.
+- Optimistic conflicts can occur.
+- Pagination and query timeouts apply.
+- Entity identity is tied to the persistence context.
+- Databases have concurrent writers.
+- Failovers and connection errors happen.
 
-Không thiết kế interface hứa “instant immutable in-memory collection semantics” nếu implementation phải xử lý DB thực.
+Do not design interfaces promising "instant immutable in-memory collection semantics" when implementations must handle a real DB.
 
-Repository abstraction nên **giấu hạ tầng không cần thiết** nhưng không được **che mất các đặc tính correctness/performance quan trọng**.
+A repository abstraction should **hide unnecessary infrastructure** without **obscuring critical correctness and performance characteristics**.
 
-## 47. Repository không nên trả `Stream<Entity>` vô điều kiện
+## 47. Repositories Should Not Unconditionally Return `Stream<Entity>`
 
-Một method:
+A method:
 
 ```java
 Stream<PurchaseOrder> findAll();
 ```
 
-có thể yêu cầu giữ EntityManager/transaction/connection mở trong suốt quá trình tiêu thụ stream. Một số JPA implementations có thể materialize toàn bộ results thay vì streaming bounded.
+may require keeping the EntityManager, transaction, and connection open for the entire duration of stream consumption. Some JPA implementations may materialize all results instead of bounded streaming.
 
-Nếu ứng dụng export triệu Orders, có thể cần:
+If an application exports millions of Orders, consider:
 
-- Chunked DTO projection.
-- Cursor/stream với lifecycle rõ.
+- Chunked DTO projections.
+- Cursors/streams with explicit lifecycle management.
 - Keyset pagination.
-- JDBC batching cho writes.
-- Stateless provider APIs khi phù hợp.
-- Backpressure/restart checkpoints.
-- Không giữ persistence context khổng lồ.
+- JDBC batching for writes.
+- Stateless provider APIs when appropriate.
+- Backpressure and restart checkpoints.
+- Avoiding huge persistence contexts.
 
-Một repository theo domain không bắt buộc mọi report đi qua managed aggregate entities.
+A domain-oriented repository does not require every report to flow through managed aggregate entities.
 
-## 48. Transaction outcome vẫn có thể lỗi sau repository return
+## 48. Transaction Outcomes Can Still Fail After Repository Return
 
 ```java
 orders.add(order);
-// Method add() hoàn tất nhưng transaction chưa commit.
+// add() returns, but the transaction has not committed yet.
 ```
 
-JPA/DB có thể ném lỗi ở flush/commit:
+JPA/DB may still throw errors at flush/commit:
 
 - UNIQUE violation.
 - FK/CHECK constraint.
@@ -1614,26 +1614,26 @@ JPA/DB có thể ném lỗi ở flush/commit:
 - Connection failure.
 - Deferred constraint.
 
-Application service/proxy boundary phải xử lý exception và translate thành domain/API error phù hợp. **Repository không nên tuyên bố “đã lưu vĩnh viễn” chỉ vì gọi `save()` thành công**.
+The application service/proxy boundary must handle exceptions and translate them into appropriate domain/API errors. **A repository must not claim "permanently saved" simply because `save()` returned.**
 
-## 49. Phân loại exceptions theo tầng
+## 49. Categorizing Exceptions by Layer
 
-| Tầng | Ví dụ | Cách xử lý |
+| Layer | Example | Handling |
 | --- | --- | --- |
-| Domain rule | `CannotConfirmEmptyOrder` | Trả business validation error |
-| Aggregate not found | `OrderNotFound` | 404/hidden by policy |
-| Optimistic conflict | `OptimisticLockException` | Conflict/retry policy với transaction mới |
-| DB integrity | UNIQUE/FK/CHECK | Translate có chọn lọc; không catch mọi lỗi thành conflict |
-| Infrastructure | Connection timeout | Retry có giới hạn/idempotency hoặc failure handling |
-| Authorization | Tenant/permission denied | Enforce trước thao tác; không tiết lộ data |
+| Domain rule | `CannotConfirmEmptyOrder` | Return business validation error |
+| Aggregate not found | `OrderNotFound` | 404 or hidden per policy |
+| Optimistic conflict | `OptimisticLockException` | Conflict/retry policy in a fresh transaction |
+| DB integrity | UNIQUE/FK/CHECK | Translate selectively; do not map every error to conflict |
+| Infrastructure | Connection timeout | Bounded retry with idempotency or failure handling |
+| Authorization | Tenant/permission denied | Enforce before acting; avoid leaking data |
 
-Không để domain layer import mọi exception của Hibernate chỉ để biết "Order bị trùng". Infra adapter/application boundary có thể translate provider-specific failures; với lỗi chỉ xuất hiện khi Spring transaction interceptor commit, translation phải được đặt **ở boundary bao được commit**.
+Do not make the domain layer import every Hibernate exception just to know an "Order is duplicated." Infrastructure adapters or application boundaries can translate provider-specific failures; for errors that only surface when the Spring transaction interceptor commits, translation must sit **at a boundary enclosing the commit**.
 
 ---
 
-## 50. Testing: kiểm tra business invariant không cần DB
+## 50. Testing: Verifying Business Invariants Without a DB
 
-Unit test cho aggregate:
+Aggregate unit tests:
 
 ```java
 @Test
@@ -1648,7 +1648,7 @@ void cannotConfirmEmptyOrder() {
 }
 ```
 
-Test thêm dòng:
+Testing line additions:
 
 ```java
 @Test
@@ -1671,11 +1671,11 @@ void orderTotalEqualsSumOfLines() {
 }
 ```
 
-Unit test nhanh và không cần Hibernate. Nó chứng minh domain methods, **không chứng minh cascade/flush/constraint mapping**.
+Unit tests are fast and need no Hibernate. They prove domain methods, **not cascade, flush, or constraint mappings**.
 
-## 51. In-memory fake repository: dùng đúng mục đích
+## 51. In-Memory Fake Repositories: Use for the Right Purpose
 
-Một fake để unit test application service:
+A fake for unit-testing an application service:
 
 ```java
 final class FakeOrderRepository
@@ -1711,37 +1711,37 @@ final class FakeOrderRepository
 }
 ```
 
-**Lưu ý:** entity demo dùng `GenerationType.IDENTITY` và ID chưa được gán trước persist, nên fake này **không phù hợp để test placement flow như-is**. Đây là minh họa cho một vấn đề quan trọng: fake muốn mô phỏng behavior identity phải cấp IDs hoặc domain model phải dùng assigned IDs. Đừng viết fake khác semantics rồi coi service test là kiểm chứng repository thực.
+**Note:** the demo entity uses `GenerationType.IDENTITY` and has no assigned ID prior to persist, so this fake **is unsuitable for testing the placement flow as-is**. This illustrates an important issue: a fake simulating identity behavior must assign IDs or the domain model must use assigned IDs. Do not write a fake with divergent semantics and treat service tests as proof of the real repository.
 
-Một thiết kế fake đúng hơn có thể:
+Better fake designs:
 
-- Đưa `OrderIdGenerator` vào application/domain và dùng assigned IDs.
-- Tạo fake trả ID theo contract port.
-- Unit-test operation `confirmOrder` trên Orders đã có ID, còn `placeOrder` integration-test với JPA.
-- Dùng test double cho mục tiêu orchestration, không khẳng định mọi persistence behavior.
+- Introduce `OrderIdGenerator` into application/domain and use assigned IDs.
+- Have the fake assign IDs per the port contract.
+- Unit-test `confirmOrder` on Orders that already have IDs, while integration-testing `placeOrder` with JPA.
+- Use test doubles for orchestration logic, without claiming full persistence coverage.
 
-**Fake repository có thể giúp kiểm thử orchestration; nó không thay JPA integration test.**
+**Fake repositories help test orchestration; they do not replace JPA integration tests.**
 
-## 52. Integration test cho JPA adapter
+## 52. Integration Testing the JPA Adapter
 
-Với PostgreSQL Testcontainers/Flyway hoặc DB production-like, test:
+Using PostgreSQL Testcontainers/Flyway or a production-like DB, test:
 
-1. Seed một PurchaseOrder và hai owned Lines.
-2. Gọi `repository.add(order)` trong transaction.
-3. Commit rồi mở EntityManager mới.
-4. `findByIdForChange` và xác minh Order cùng Lines.
-5. Test tenant mismatch không tìm thấy Order.
-6. Gọi `order.removeLine`, commit, kiểm tra orphan row đã xóa.
-7. Test `order.confirm` bảo vệ empty-order invariant.
-8. Test UNIQUE(tenant_id,order_no) bằng database constraint.
-9. Test optimistic lock với hai independent contexts.
-10. Test data sau rollback không bị commit nửa chừng.
+1. Seed a PurchaseOrder and two owned Lines.
+2. Call `repository.add(order)` inside a transaction.
+3. Commit and open a fresh EntityManager.
+4. Call `findByIdForChange` and verify the Order and its Lines.
+5. Verify a tenant mismatch does not find the Order.
+6. Call `order.removeLine`, commit, and verify the orphan row was deleted.
+7. Verify `order.confirm` enforces the empty-order invariant.
+8. Verify `UNIQUE(tenant_id, order_no)` via the database constraint.
+9. Test optimistic locking across two independent contexts.
+10. Verify no partial data is committed after rollback.
 
-Một test `repository.save(order)` rồi `assertNotNull(order.getId())` không chứng minh aggregate đã được commit hoặc mapping children hoạt động.
+Testing `repository.save(order)` followed by `assertNotNull(order.getId())` does not prove the aggregate committed or child mappings work.
 
-## 53. Test cascade và orphan removal
+## 53. Testing Cascades and Orphan Removal
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -1760,34 +1760,34 @@ void addingOrderPersistsOwnedLines() {
         orders.add(order);
     });
 
-    // Dùng một transaction/EntityManager mới để query.
-    // Assert root row và hai child rows có order_id đúng.
+    // Use a new transaction/EntityManager to query.
+    // Assert the root row and two child rows have the expected order_id.
 }
 ```
 
-Ví dụ dùng Spring `TransactionTemplate` và JPA mapping demo. Phần assertion được viết dạng hướng dẫn vì thao tác query/cleanup phụ thuộc test harness. Nên test cả FK ownership và count lines; một test chỉ thấy `order.getLines().size() == 2` trước commit không kiểm tra cascade persistence.
+The example uses Spring `TransactionTemplate` and the demo JPA mapping. Assertions are written as guidance because query/cleanup details depend on the test harness. Test both FK ownership and line count; checking only `order.getLines().size() == 2` before commit does not test cascade persistence.
 
-## 54. Test optimistic conflict và state preservation
+## 54. Testing Optimistic Conflicts and State Preservation
 
-Seed Order version 0. Hai independent EntityManagers load cùng version:
+Seed an Order at version 0. Two independent EntityManagers load the same version:
 
 ```text
 EM A: load Order v0 ── confirm ── commit v1
 EM B: load Order v0 ── change ── flush/commit fails
-DB: Order vẫn theo committed state của A
+DB: Order retains A's committed state
 ```
 
-Các assertions:
+Assertions:
 
-- Failure type thuộc optimistic conflict hoặc đúng wrapper/cause.
-- B transaction rollback.
-- Context mới đọc state của A.
-- Không có audit/outbox row của attempt B được commit.
-- Không reuse stale object sau conflict.
+- Failure type matches optimistic conflict or the expected wrapper/cause.
+- Transaction B rolls back.
+- A fresh context reads A's state.
+- No audit/outbox row from attempt B is committed.
+- No stale object is reused after the conflict.
 
-Nếu owned child updates không bump root version như mong đợi, cần điều chỉnh versioning/locking strategy rồi test lại.
+If owned child updates do not bump the root version as expected, adjust the versioning/locking strategy and retest.
 
-## 55. Test query projection khác test aggregate behavior
+## 55. Testing Query Projections Differs from Testing Aggregate Behavior
 
 Query read-model test:
 
@@ -1799,23 +1799,23 @@ List<OrderSummary> rows =
     );
 ```
 
-Nên kiểm tra:
+Verify:
 
 - Tenant scope.
-- ORDER BY/page size.
-- Đúng fields trong DTO.
-- Không phát N+1 khi mapper dùng Customer name.
-- Query SQL count theo dữ liệu nhiều Orders.
-- Không fetch to-many collections chỉ để trả summary.
-- Index/plan khi performance-critical.
+- `ORDER BY`/page size.
+- Exact DTO fields.
+- No N+1 queries when mappers access Customer names.
+- SQL query count with a multi-Order dataset.
+- Not fetching to-many collections just to return summaries.
+- Indexes/plans when performance-critical.
 
-Command repository test nhấn mạnh consistency/transactions/invariants. **Không dùng cùng một tiêu chí cho mọi repository method**.
+Command repository tests emphasize consistency, transactions, and invariants. **Do not apply identical criteria to every repository method.**
 
 ---
 
-## 56. Vai trò của DAO trong kiến trúc có domain repository
+## 56. Role of DAOs in an Architecture with Domain Repositories
 
-Một hệ thống vẫn có thể đồng thời:
+A system can simultaneously have:
 
 ```text
 Domain:
@@ -1834,71 +1834,71 @@ Operations/maintenance:
   Migration scripts
 ```
 
-Miễn là:
+Provided that:
 
-- Code ghi dữ liệu nghiệp vụ bình thường đi qua domain rules/transaction design.
-- Low-level repair/bulk code có quyền hạn kiểm soát và tests.
-- Read-only reporting không vô tình trả managed mutable aggregate cho mọi caller.
-- Các bộ phận biết rõ consistency/caching/query semantics.
-- Không có hai lớp tự ý sửa cùng invariant theo những rules khác nhau.
+- Normal business writes go through domain rules and transaction designs.
+- Low-level repair/bulk code has controlled permissions and tests.
+- Read-only reporting does not accidentally return managed mutable aggregates to callers.
+- Components understand consistency, caching, and query semantics.
+- Two layers do not independently mutate the same invariant under conflicting rules.
 
-Repository nghiệp vụ và DAO **không loại trừ nhau**. Chúng phục vụ những loại operation khác nhau.
+Business repositories and DAOs **are not mutually exclusive**. They serve different kinds of operations.
 
-## 57. Không áp mô hình aggregate repository một cách giáo điều
+## 57. Do Not Apply Aggregate Repositories Dogmatically
 
-Các tình huống không cần một abstraction phức tạp:
+Situations not needing heavy abstractions:
 
-- Bảng mã tỉnh/thành chỉ đọc.
-- Mapping đơn giản `UserPreference` với một key/value.
-- MVP nội bộ ít domain rules.
-- CRUD admin form không có lifecycle phức tạp.
-- Một service chỉ vận hành SQL batch và không có object-oriented domain model hữu ích.
-- Analytics pipeline thiên về SQL columnar/OLAP.
+- Read-only province/city lookup tables.
+- Simple `UserPreference` key/value mappings.
+- Internal MVPs with minimal domain rules.
+- Admin CRUD forms without complex lifecycles.
+- Services running SQL batches with no useful object-oriented domain model.
+- Columnar/OLAP SQL analytics pipelines.
 
-Một `JpaRepository<SimpleSetting, Long>` trực tiếp có thể là lựa chọn tốt. Tạo repository interface domain + adapter + assembler + DTO + query spec cho mỗi key/value thường tăng code mà không tạo ra bảo vệ invariant nào đáng kể.
+A direct `JpaRepository<SimpleSetting, Long>` can be a great choice. Creating a domain repository interface + adapter + assembler + DTO + query spec for every key/value pair increases code without meaningfully protecting invariants.
 
-Tập trung vào chi phí thay đổi và mức độ rủi ro của domain, không phải số tầng.
+Focus on change cost and domain risk, not layer count.
 
-## 58. Dấu hiệu cần tách repository nghiệp vụ khỏi table wrapper
+## 58. Signs You Need to Separate Business Repositories from Table Wrappers
 
-Một số dấu hiệu:
+Indicators:
 
-- Nhiều services phải gọi 3–5 repositories để hoàn tất cùng một domain action.
-- Một rule như “Order đã xác nhận không sửa lines” được check lặp ở nhiều nơi.
-- Multiple callers cập nhật total/status bằng setters tự do.
-- DB có nhiều inconsistent rows dù CRUD methods chạy thành công.
-- Khi đổi schema cần sửa cả controller/service/business logic.
-- Transaction boundaries không rõ.
-- Test khó tái tạo aggregate invariant.
-- Query list endpoint luôn load toàn entity graph.
-- API trả trực tiếp entities với lazy serialization bugs.
-- Concurrency conflict không được xử lý.
-- Tenant/authorization filter bị lặp và thường bị quên.
-- Audit/event writes commit khác transaction quan trọng.
+- Multiple services must call 3–5 repositories to complete a single domain action.
+- A rule like "confirmed Orders cannot edit lines" is duplicated in multiple places.
+- Multiple callers mutate total/status using unrestricted setters.
+- The DB accumulates inconsistent rows despite CRUD methods succeeding.
+- Schema changes force edits across controllers, services, and business logic.
+- Transaction boundaries are unclear.
+- Tests struggle to verify aggregate invariants.
+- List endpoints always load entire entity graphs.
+- APIs return entities directly with lazy serialization bugs.
+- Concurrency conflicts go unhandled.
+- Tenant/authorization filters are duplicated and often forgotten.
+- Audit/event writes commit in different transactions from critical data.
 
-Không phải tất cả dấu hiệu bắt buộc dùng DDD đầy đủ; chúng gợi ý cần **định nghĩa rõ ranh giới hành vi và persistence**.
+Not every sign mandates full DDD; they indicate a need to **define clear behavioral and persistence boundaries**.
 
-## 59. Dấu hiệu repository nghiệp vụ bị thiết kế quá mức
+## 59. Signs a Business Repository Is Over-Engineered
 
-Ở cực đối diện:
+At the opposite extreme:
 
-- Repository chứa hàng chục methods chỉ đổi tên `findAll`/`save`.
-- Mỗi entity có cả domain interface, adapter, mapper, Spring store mà không có rule nào.
-- Một read-only report phải load aggregate khổng lồ.
-- Không ai biết transaction ownership vì mỗi abstraction giấu một lớp.
-- Adapter bắt đầu gọi payment gateway/email.
-- Repository returns generic `Object` hay `Map<String,Object>` không rõ semantics.
-- Mọi việc phải đi qua one-size-fits-all `BaseRepository<T>` siêu tổng quát.
-- Khó dùng JPQL/SQL tối ưu vì abstraction cấm query-specific projections.
-- Các port giữ nguyên mọi framework types nhưng chỉ đổi package.
-- Unit tests dùng fake có semantics khác JPA/DB.
-- Tách domain và persistence thành hai models rồi mapping hai chiều không có lợi ích rõ.
+- Repositories contain dozens of methods merely renaming `findAll`/`save`.
+- Every entity has a domain interface, adapter, mapper, and Spring store despite having zero rules.
+- Read-only reports must load massive aggregates.
+- Nobody knows who owns transactions because each abstraction hides a layer.
+- Adapters start calling payment gateways or email services.
+- Repositories return generic `Object` or `Map<String, Object>` with unclear semantics.
+- Everything must route through an overly generic one-size-fits-all `BaseRepository<T>`.
+- Optimal JPQL/SQL is hard to use because abstractions forbid query-specific projections.
+- Ports preserve every framework type while merely changing package names.
+- Unit tests rely on fakes whose semantics diverge from JPA/DB.
+- Domain and persistence are split into two models with two-way mapping for no clear benefit.
 
-Giải pháp thường là **làm interface nhỏ hơn và rõ trách nhiệm**, không tự động thêm nhiều layers nữa.
+The usual cure is **making interfaces smaller and responsibilities clearer**, rather than automatically adding more layers.
 
-## 60. `GenericRepository<T, ID>`: tiện nhưng có giới hạn
+## 60. `GenericRepository<T, ID>`: Convenient, Yet Limited
 
-Một interface:
+An interface:
 
 ```java
 public interface GenericRepository<T, ID> {
@@ -1909,261 +1909,261 @@ public interface GenericRepository<T, ID> {
 }
 ```
 
-có thể giảm boilerplate, nhưng nó giả định mọi aggregate:
+reduces boilerplate, but assumes every aggregate:
 
-- Có cùng lifecycle.
-- Có thể save/delete tùy ý.
-- Có query findAll không giới hạn.
-- Có cùng concurrency policy.
-- Không cần tenant scope.
-- Không có business-specific retrieval.
+- Shares the same lifecycle.
+- Can be arbitrarily saved or deleted.
+- Supports unbounded `findAll` queries.
+- Uses the same concurrency policy.
+- Needs no tenant scope.
+- Has no business-specific retrieval needs.
 
-Với domain phức tạp, generic interface dễ phơi operations **không hợp lệ** như xóa một Invoice đã thanh toán hoặc `findAll` hàng triệu rows.
+For complex domains, generic interfaces easily expose **invalid operations** such as deleting a paid Invoice or calling `findAll` on millions of rows.
 
-Dùng generic base cho hạ tầng khi phù hợp; **domain port nên chỉ expose operations hợp lệ theo aggregate/use case**.
+Use generic bases in infrastructure where appropriate; **domain ports should expose only operations valid for each aggregate/use case**.
 
 ---
 
-## 61. Bài tập 1: Một bảng, một repository?
+## 61. Exercise 1: One Table, One Repository?
 
-Có năm tables gồm Orders, Lines, Payments, StatusHistory và Customers.
+There are five tables: Orders, Lines, Payments, StatusHistory, and Customers.
 
-**Câu hỏi:** Có nhất thiết tạo năm repository nghiệp vụ không?
+**Question:** Must we create five business repositories?
 
-**Đáp án:** Không. Cần xác định aggregate roots, lifecycle và consistency boundaries. Lines có thể thuộc Order; Payments có thể là aggregate riêng; StatusHistory có thể là log/read model; Customer là aggregate riêng.
+**Answer:** No. Identify aggregate roots, lifecycles, and consistency boundaries. Lines may belong to Order; Payments may be a separate aggregate; StatusHistory may be a log/read model; Customer is a separate aggregate.
 
-## 62. Bài tập 2: Xóa line khi Order confirmed
+## 62. Exercise 2: Deleting a Line When Order Is Confirmed
 
-Một `OrderLineRepository.deleteById(lineId)` công khai có thể xóa row dù Order đã CONFIRMED.
+A public `OrderLineRepository.deleteById(lineId)` can delete a row even if the Order is CONFIRMED.
 
-**Hướng sửa:** Đặt `order.removeLine` kiểm tra `DRAFT`, cập nhật total, rồi lưu qua Order aggregate. DB constraints cũng cần phù hợp.
+**Fix:** Place `order.removeLine` checking `DRAFT`, updating total, and persisting through the Order aggregate. DB constraints should also align.
 
-## 63. Bài tập 3: Mỗi repository tự commit
+## 63. Exercise 3: Each Repository Commits Individually
 
-Service tạo Order, sau đó ba Lines bằng bốn transaction riêng.
+A service creates an Order and then three Lines using four separate transactions.
 
-**Đáp án:** Có nguy cơ partial commits. Đặt transaction ở application use case nếu cần tính nguyên tử.
+**Answer:** Risk of partial commits. Place the transaction at the application use case when atomicity is required.
 
-## 64. Bài tập 4: Repository gọi email
+## 64. Exercise 4: Repository Sends Email
 
-`OrderRepository.confirmAndEmailCustomer` vừa UPDATE DB vừa gọi SMTP.
+`OrderRepository.confirmAndEmailCustomer` both UPDATEs the DB and invokes SMTP.
 
-**Đáp án:** Trộn persistence và side effects; tách domain/application orchestration và after-commit/outbox strategy.
+**Answer:** Mixes persistence and side effects; separate domain/application orchestration and after-commit/outbox strategies.
 
-## 65. Bài tập 5: `save()` trên managed entity
+## 65. Exercise 5: `save()` on a Managed Entity
 
-Service load Order trong transaction, gọi `order.confirm()` nhưng không `save()`.
+A service loads an Order inside a transaction, calls `order.confirm()`, and does not call `save()`.
 
-**Đáp án:** Với JPA managed entity và transaction commit, dirty checking thường đồng bộ. `save` không phải bước bắt buộc chỉ vì là Spring Data JPA.
+**Answer:** With a JPA managed entity and transaction commit, dirty checking typically synchronizes changes. `save` is not strictly required merely because Spring Data JPA is used.
 
-## 66. Bài tập 6: Detached merge
+## 66. Exercise 6: Detached Merge
 
-Client gửi nguyên entity JSON cũ rồi controller gọi `repository.save(entity)`.
+A client submits a stale raw entity JSON and the controller calls `repository.save(entity)`.
 
-**Đáp án:** Nguy cơ stale overwrite/authorization/association changes. Dùng command DTO, load managed aggregate, áp business method và optimistic version policy.
+**Answer:** Risks stale overwrites, authorization bypass, and unintended association changes. Use a command DTO, load the managed aggregate, invoke business methods, and enforce optimistic version policies.
 
-## 67. Bài tập 7: Product thuộc Order?
+## 67. Exercise 7: Does Product Belong to Order?
 
-OrderLine có `@ManyToOne Product`.
+OrderLine has `@ManyToOne Product`.
 
-**Đáp án:** Relationship không có nghĩa Product do Order sở hữu. Không cascade REMOVE tới Product; xác định aggregate boundary.
+**Answer:** A relationship does not mean Product is owned by Order. Do not cascade REMOVE to Product; define aggregate boundaries clearly.
 
-## 68. Bài tập 8: Read-only dashboard
+## 68. Exercise 8: Read-Only Dashboard
 
-Dashboard chỉ cần Order ID, customerName và total.
+A dashboard only needs Order ID, customerName, and total.
 
-**Đáp án:** Dùng DTO projection/read query repository; không bắt buộc load toàn aggregate cùng Lines.
+**Answer:** Use DTO projections or a read query repository; do not force loading the whole aggregate with Lines.
 
-## 69. Bài tập 9: N+1
+## 69. Exercise 9: N+1
 
-Repository list 50 Orders rồi mapper gọi `order.getCustomer().getName()`.
+A repository lists 50 Orders and the mapper calls `order.getCustomer().getName()`.
 
-**Đáp án:** Có thể N+1; sửa bằng query projection/to-one JOIN FETCH/EntityGraph phù hợp và đo SQL count.
+**Answer:** Likely N+1; fix with query projections or appropriate to-one JOIN FETCH/EntityGraph and measure SQL count.
 
-## 70. Bài tập 10: Collection pagination
+## 70. Exercise 10: Collection Pagination
 
-`findAll(Pageable)` dùng `JOIN FETCH lines` và trả 20 Orders.
+`findAll(Pageable)` uses `JOIN FETCH lines` and returns 20 Orders.
 
-**Đáp án:** Có nguy cơ in-memory pagination/row multiplication; dùng DTO hoặc two-phase IDs + batch fetching có kiểm soát.
+**Answer:** Risk of in-memory pagination/row multiplication; use DTOs or controlled two-phase IDs + batch fetching.
 
-## 71. Bài tập 11: Unique orderNo
+## 71. Exercise 11: Unique orderNo
 
-`existsByOrderNumber` rồi insert Order ở hai threads.
+Two threads call `existsByOrderNumber` and then insert an Order.
 
-**Đáp án:** Race. Cần UNIQUE(tenant_id,order_no) trong DB và translation unique conflict ở transaction boundary.
+**Answer:** Race condition. Enforce `UNIQUE(tenant_id, order_no)` in the DB and translate unique conflicts at the transaction boundary.
 
-## 72. Bài tập 12: Chuyển trạng thái bằng bulk UPDATE
+## 72. Exercise 12: Status Transition via Bulk UPDATE
 
-Bulk JPQL update `status=CONFIRMED` cho 10.000 rows.
+Bulk JPQL updates `status=CONFIRMED` for 10,000 rows.
 
-**Đáp án:** Bypass domain methods/callbacks/version behavior thông thường. Chỉ dùng khi nghiệp vụ chấp nhận và SQL checks/invariants được thiết kế riêng.
+**Answer:** Bypasses normal domain methods, callbacks, and version behavior. Use only when the business permits it and SQL checks/invariants are explicitly designed.
 
-## 73. Bài tập 13: Optimistic version trên child
+## 73. Exercise 13: Optimistic Version on Children
 
-Hai threads sửa hai OrderLines khác nhau, root version có luôn tăng không?
+Two threads modify two different OrderLines; does the root version always increment?
 
-**Đáp án:** Không bảo đảm trên mọi provider/mapping. Nếu invariant cần root-level concurrency protection, test và thiết kế khóa/version tường minh.
+**Answer:** Not guaranteed across all providers/mappings. If invariants require root-level concurrency protection, test and design explicit locking/versioning.
 
-## 74. Bài tập 14: Tenant query
+## 74. Exercise 14: Tenant Query
 
-`findById(orderId)` trả Order tenant khác.
+`findById(orderId)` returns an Order belonging to another tenant.
 
-**Hướng sửa:** Repository contract tenant-scoped, authorization policy và DB protections phù hợp.
+**Fix:** Enforce tenant-scoped repository contracts, authorization policies, and appropriate DB protections.
 
-## 75. Bài tập 15: Một entity có lifecycle độc lập
+## 75. Exercise 15: Entity Gains an Independent Lifecycle
 
-OrderLine bắt đầu có workflow fulfillment/returns riêng với quyền cập nhật trực tiếp.
+OrderLine begins having its own fulfillment/returns workflow with direct edit permissions.
 
-**Đáp án:** Xem xét lại aggregate boundaries và repository cho lifecycle đó; không giữ child ownership chỉ vì schema ban đầu.
+**Answer:** Re-evaluate aggregate boundaries and introduce a repository for that lifecycle; do not cling to child ownership solely because of initial schema design.
 
-## 76. Bài tập 16: DAO có bị cấm?
+## 76. Exercise 16: Are DAOs Forbidden?
 
-Sales report cần native SQL GROUP BY qua nhiều tables.
+A sales report needs native SQL GROUP BY across multiple tables.
 
-**Đáp án:** Không. Read DAO/SQL projection có thể là abstraction phù hợp và hiệu quả.
+**Answer:** No. A read DAO/SQL projection can be an appropriate and efficient abstraction.
 
-## 77. Bài tập 17: Pass-through service
+## 77. Exercise 17: Pass-Through Service
 
-`UserService.save(user) { return userRepo.save(user); }` không có rule/transaction khác.
+`UserService.save(user) { return userRepo.save(user); }` adds no rules or distinct transaction semantics.
 
-**Đáp án:** Cân nhắc bỏ layer hoặc thêm đúng use-case responsibilities, không bắt buộc giữ để “đúng kiến trúc”.
+**Answer:** Consider removing the layer or adding genuine use-case responsibilities rather than keeping it just to satisfy an architectural diagram.
 
-## 78. Bài tập 18: Domain port phụ thuộc Pageable
+## 78. Exercise 18: Domain Port Depending on Pageable
 
-Domain interface import `org.springframework.data.domain.Pageable`.
+A domain interface imports `org.springframework.data.domain.Pageable`.
 
-**Đáp án:** Pragmatic Spring-centric có thể chấp nhận. Nếu muốn framework-independent domain, định nghĩa query criteria/page abstraction riêng hoặc đặt query interface ở application/read layer.
+**Answer:** Pragmatic Spring-centric designs may accept this. If a framework-independent domain is desired, define custom query criteria/page abstractions or move query interfaces to the application/read layer.
 
-## 79. Bài tập 19: L2/L1 cache khi test
+## 79. Exercise 19: L2/L1 Cache in Tests
 
-Test `save` rồi `findById` cùng transaction thấy entity.
+A test calls `save` and then `findById` in the same transaction and sees the entity.
 
-**Đáp án:** Không chứng minh DB committed state. Commit và đọc bằng context mới, kiểm soát cache nếu cần.
+**Answer:** Does not prove committed DB state. Commit and read from a fresh context, accounting for caching where needed.
 
-## 80. Bài tập 20: Version conflict
+## 80. Exercise 20: Version Conflict
 
-Hai EntityManagers cập nhật Order cùng version cũ.
+Two EntityManagers update an Order with the same stale version.
 
-**Đáp án:** `@Version` có thể ném optimistic conflict ở flush/commit; test DB giữ winner state, retry trong transaction mới nếu policy cho phép.
+**Answer:** `@Version` can raise an optimistic conflict at flush/commit; test that the DB preserves the winner's state and retry in a fresh transaction if policy permits.
 
-## 81. Bài tập 21: Physical delete vs cancel
+## 81. Exercise 21: Physical Delete vs Cancel
 
-`deleteById` xóa một Order đã thanh toán, phá audit/compliance.
+`deleteById` deletes a paid Order, breaking audit/compliance.
 
-**Đáp án:** Business action `cancel` khác physical delete; đặt rule lifecycle/retention trong domain/application và DB permissions/constraints phù hợp.
+**Answer:** The business action `cancel` differs from physical deletion; enforce lifecycle/retention rules in domain/application layers alongside appropriate DB permissions/constraints.
 
-## 82. Bài tập 22: Repository trả Stream
+## 82. Exercise 22: Repository Returning Stream
 
-Repository stream 1 triệu managed Orders mà không kiểm soát EM/transaction.
+A repository streams 1 million managed Orders without controlling EM/transaction lifecycle.
 
-**Đáp án:** Resource leak/heap pressure; dùng bounded DTO/query/JDBC streaming đúng lifecycle hoặc chunking.
+**Answer:** Resource leak and heap pressure; use bounded DTO queries, proper JDBC streaming lifecycles, or chunking.
 
-## 83. Bài tập 23: In-memory fake IDs
+## 83. Exercise 23: In-Memory Fake IDs
 
-Fake repository không gán ID, nhưng real JPA repository dùng `IDENTITY`.
+A fake repository assigns no ID, while the real JPA repository uses `IDENTITY`.
 
-**Đáp án:** Fake không tái hiện creation semantics. Cần điều chỉnh fake/port hoặc kiểm thử create flow ở integration layer.
+**Answer:** The fake fails to reproduce creation semantics. Adjust the fake/port or test creation flows at the integration layer.
 
-## 84. Bài tập 24: Repository quá tổng quát
+## 84. Exercise 24: Overly Generic Repository
 
-`GenericRepository` expose `deleteAll` và `findAll` cho mọi aggregate.
+`GenericRepository` exposes `deleteAll` and `findAll` for every aggregate.
 
-**Đáp án:** Có nguy cơ operations không hợp lệ, unbounded queries, tenant leaks. Public port nên có capabilities nhỏ theo use cases.
+**Answer:** Risks invalid operations, unbounded queries, and tenant leaks. Public ports should expose small capability sets aligned with use cases.
 
-## 85. Bài tập 25: Thiết kế Order feature
+## 85. Exercise 25: Designing the Order Feature
 
-**Yêu cầu:** Thiết kế API đặt đơn, sửa số lượng, xác nhận, hủy và trang danh sách Orders.
+**Requirement:** Design APIs to place orders, adjust quantities, confirm, cancel, and list Orders.
 
-**Hướng triển khai:**
+**Implementation approach:**
 
-1. Xác định root `PurchaseOrder` và owned `OrderLine`.
+1. Identify root `PurchaseOrder` and owned `OrderLine`.
 2. Domain methods `addLine`, `changeQuantity`, `confirm`, `cancel`.
-3. Domain repository port cho load/write aggregate.
-4. Application service làm transaction/authorization.
-5. JPA mapping cascade/orphanRemoval chỉ cho owned children.
-6. `@Version` và DB UNIQUE/FK/CHECK bảo vệ concurrency/integrity.
-7. Product/Customer aggregates có repositories riêng.
-8. Query repository/DTO projection cho list/report.
-9. Tenant-scoped retrieval và capped pagination.
-10. JPA integration tests cho cascade/rollback/optimistic conflict.
-11. Tests cho list SQL count/N+1 và fetch strategies.
-12. Xem outbox/after-commit nếu có events/payment side effects.
+3. Domain repository port for loading/writing the aggregate.
+4. Application service handling transactions and authorization.
+5. JPA mapping cascade/orphanRemoval strictly for owned children.
+6. `@Version` and DB UNIQUE/FK/CHECK protecting concurrency and integrity.
+7. Separate repositories for Product/Customer aggregates.
+8. Query repository/DTO projections for lists and reports.
+9. Tenant-scoped retrieval and capped pagination.
+10. JPA integration tests for cascades, rollbacks, and optimistic conflicts.
+11. Tests for list SQL count/N+1 and fetch strategies.
+12. Consider outbox/after-commit for external events or payment side effects.
 
-**Không phải bước nào cũng phải tạo một class mới**: số lớp nên phản ánh complexity thực và nhu cầu test/maintainability.
+**Not every step requires a separate class:** class count should reflect real complexity, testability, and maintainability needs.
 
 ---
 
-## 86. Checklist phân biệt repository nghiệp vụ và lớp bọc từng bảng
+## 86. Checklist for Distinguishing Business Repositories from Table Wrappers
 
-Khi đánh giá một thiết kế repository:
+When evaluating a repository design:
 
-1. Tên repository đến từ domain concept hay tên bảng SQL?
-2. Có xác định aggregate root không?
-3. Có biết entities nào chỉ là owned children không?
-4. Owned child có bị sửa tùy tiện từ outside callers không?
-5. Business invariants được thực thi ở domain methods hay rải rác trong services?
-6. Một use case thay đổi nhiều rows có transaction boundary rõ không?
-7. Repository method có tự commit riêng gây partial transaction không?
-8. Có tách application orchestration và persistence responsibilities không?
-9. Repository có gọi HTTP/email/payment ngoài DB không?
-10. Public interface có phơi mọi CRUD operation không cần thiết không?
-11. Có dùng `deleteById` cho một business action thực ra là cancel/archive không?
-12. Có cần một domain port riêng hay Spring Data repository trực tiếp là đủ?
-13. Nếu có domain port, nó có tránh dependency hạ tầng không?
-14. Có adapter JPA đủ rõ và không chỉ tăng boilerplate không?
-15. Mapping entity có giữ aggregate ownership đúng không?
-16. Có tránh cascade remove sang aggregate độc lập không?
-17. Có root methods bảo vệ state transitions không?
-18. Có biết managed entity dirty checking hoạt động thế nào không?
-19. Có tránh `merge` detached graph trực tiếp từ JSON không?
-20. Có xác định version/locking policy cho aggregate không?
-21. Child updates có thực sự được root version bảo vệ nếu cần không?
-22. Có DB UNIQUE/FK/CHECK bảo vệ invariant ở storage không?
-23. Có tránh tin `exists` pre-check chống race không?
-24. Có tenant/authorization scope trong queries cần thiết không?
-25. Có phân biệt soft delete/cancel/archive/physical delete không?
-26. Có giới hạn rows và pagination cho list queries không?
-27. Có phân biệt query DTO read-only với aggregate command load không?
-28. Có kiểm tra fetch plan của `findForChange` không?
-29. Có tránh JOIN FETCH nhiều collections cùng pagination không?
-30. Có biết EntityGraph không tự bảo đảm một SQL không?
-31. Có query/read DAO khi báo cáo không cần managed entities không?
-32. Có biết bulk DML bỏ qua entity lifecycle và có thể làm L1 stale không?
-33. Có xác định exception/transaction completion boundary không?
-34. Có xử lý optimistic conflict trong transaction mới nếu retry hợp lệ không?
-35. Có outbox/after-commit policy cho external side effects không?
-36. Có domain unit tests không phụ thuộc DB không?
-37. Có JPA integration tests cho cascade/orphanRemoval/constraints không?
-38. Có readback bằng EntityManager mới sau commit không?
-39. Có tests cho tenant isolation và soft-delete behavior không?
-40. Có SQL count tests cho read projections/N+1 không?
-41. Có fake repository gần đúng semantics của production không?
-42. Có tránh hardcode database schema ở application business logic không?
-43. Có tránh generic base repository mở quá nhiều operations không?
-44. Có đo write/read costs trước khi chia aggregate rất lớn không?
-45. Có cho phép DAO/table gateway khi đó thật sự là công cụ phù hợp không?
-46. Có phân biệt cách thiết kế DDD với quy tắc bắt buộc của JPA không?
-47. Có tránh interface chỉ đổi tên JpaRepository methods nhưng không thêm giá trị không?
-48. Có giải thích rõ ownership của một repository trong team không?
-49. Có bảo vệ invariants khi có nhiều writer không đi qua ORM không?
-50. Nếu schema đổi, business logic có ít bị tác động hơn nhờ abstraction phù hợp không?
+1. Does the repository name come from a domain concept or a SQL table name?
+2. Is the aggregate root identified?
+3. Are owned child entities clearly distinguished?
+4. Are owned children prevented from arbitrary mutation by outside callers?
+5. Are business invariants enforced in domain methods rather than scattered across services?
+6. Does a multi-row use case have a clear transaction boundary?
+7. Do repository methods avoid committing independently and causing partial transactions?
+8. Are application orchestration and persistence responsibilities separated?
+9. Do repositories avoid calling HTTP/email/payment outside the DB?
+10. Does the public interface avoid exposing unnecessary CRUD operations?
+11. Are `cancel`/`archive` business actions kept distinct from `deleteById`?
+12. Is a separate domain port needed, or is a direct Spring Data repository sufficient?
+13. If a domain port exists, does it avoid infrastructure dependencies?
+14. Are JPA adapters clear without adding pointless boilerplate?
+15. Do entity mappings preserve aggregate ownership?
+16. Are cascade removes prevented from propagating to independent aggregates?
+17. Do root methods guard state transitions?
+18. Is managed-entity dirty checking properly understood?
+19. Is blind `merge` of detached graphs from raw JSON avoided?
+20. Are aggregate versioning and locking policies defined?
+21. Are child updates protected by root versioning when required?
+22. Do DB UNIQUE/FK/CHECK constraints enforce invariants at storage?
+23. Are `exists` pre-checks prevented from being trusted against race conditions?
+24. Are tenant/authorization scopes applied to necessary queries?
+25. Are soft delete, cancel, archive, and physical delete clearly distinguished?
+26. Are row limits and pagination applied to list queries?
+27. Are read-only DTO queries separated from aggregate command loads?
+28. Has the fetch plan of `findForChange` been verified?
+29. Are multi-collection `JOIN FETCH` + pagination pitfalls avoided?
+30. Is it understood that `EntityGraph` does not guarantee a single SQL query?
+31. Are query/read DAOs used when reports do not need managed entities?
+32. Is it understood that bulk DML bypasses entity lifecycle and can leave L1 stale?
+33. Are exception and transaction completion boundaries defined?
+34. Are optimistic conflict retries executed in a fresh transaction when valid?
+35. Is there an outbox/after-commit policy for external side effects?
+36. Do DB-independent domain unit tests exist?
+37. Do JPA integration tests cover cascade/orphanRemoval/constraints?
+38. Does verification read back using a fresh EntityManager after commit?
+39. Are tenant isolation and soft-delete behaviors tested?
+40. Are SQL statement counts tested for read projections and N+1?
+41. Do fake repositories align closely with production semantics?
+42. Is hardcoded database schema avoided in application business logic?
+43. Are overly broad generic base repositories avoided?
+44. Are read/write costs measured before splitting very large aggregates?
+45. Are DAOs/table gateways allowed when they are genuinely the right tool?
+46. Are DDD design choices distinguished from mandatory JPA rules?
+47. Are interfaces that merely rename `JpaRepository` methods without adding value avoided?
+48. Is repository ownership clearly understood across the team?
+49. Are invariants protected when non-ORM writers also modify data?
+50. When schemas change, is business logic insulated by appropriate abstractions?
 
-Checklist không nhằm ép mọi dự án xây dựng một hệ thống DDD đầy đủ. Nó giúp trả lời câu hỏi **repository này đang bảo vệ một nhu cầu nghiệp vụ rõ ràng hay chỉ là lớp chuyển tiếp CRUD cho một bảng?**
+This checklist is not meant to force every project into full-blown DDD. It helps answer whether **this repository protects a clear business need or is merely a CRUD forwarder for a table.**
 
-## Kết luận
+## Conclusion
 
-**Repository nghiệp vụ** và **lớp bọc từng bảng** không chỉ khác nhau ở tên gọi. Chúng khác về thứ được trừu tượng hóa:
+**Business repositories** and **per-table wrappers** differ in more than just naming. They differ in what they abstract:
 
-- **Table gateway/DAO** tổ chức các thao tác SQL/CRUD quanh cấu trúc lưu trữ; rất hữu ích cho báo cáo, ETL, maintenance và dữ liệu đơn giản.
-- **Repository nghiệp vụ** tổ chức việc truy cập/lưu một đối tượng hoặc aggregate root theo ngôn ngữ use case, để callers không tự phối hợp các bảng con và bỏ qua business invariants.
-- **EntityManager/JPA provider** là cơ chế kỹ thuật quản lý entity identity, dirty checking, lifecycle, flush và SQL; nó có thể là công cụ bên trong một repository nhưng không tự quyết định aggregate boundary.
-- **Spring Data JpaRepository** cung cấp CRUD tiện lợi, có thể làm implementation của repository nghiệp vụ; nó không tự biết những state transition nào hợp lệ hoặc tenant nào được phép truy cập.
-- Một aggregate có thể trải nhiều bảng, và một báo cáo có thể đọc nhiều aggregates mà không cần tải managed object graph.
-- Transaction, database constraints, optimistic locking và application policy là phần thiết yếu để repository business có thể giữ tính đúng đắn khi nhiều callers đồng thời thao tác.
-- Có thể triển khai port/adapter domain tách hạ tầng, hoặc dùng Spring Data JPA trực tiếp ở module CRUD đơn giản; lựa chọn phụ thuộc vào complexity và lợi ích thực tế, không phải giáo điều.
-- Đọc dữ liệu tổng hợp nên cân nhắc DTO projections/read DAO; ghi dữ liệu thuộc aggregate phải đi qua invariants thích hợp.
-- Không biến tên “Repository” thành tấm màn che một transaction boundary không rõ, một fetch plan kém, hay những lệnh cập nhật bỏ qua domain rules.
+- **Table gateways/DAOs** organize SQL/CRUD operations around storage structures; they are very useful for reporting, ETL, maintenance, and simple data.
+- **Business repositories** organize retrieval and persistence of domain objects or aggregate roots in use-case terms, preventing callers from coordinating child tables manually and bypassing business invariants.
+- **EntityManager/JPA providers** are technical mechanisms managing entity identity, dirty checking, lifecycle, flushing, and SQL; they can power a repository internally without dictating aggregate boundaries.
+- **Spring Data `JpaRepository`** offers convenient CRUD that can back a business repository; it has no built-in knowledge of valid state transitions or tenant permissions.
+- An aggregate may span multiple tables, and a report may read across multiple aggregates without loading managed object graphs.
+- Transactions, database constraints, optimistic locking, and application policies are essential so business repositories maintain correctness under concurrent callers.
+- You can implement decoupled domain ports/adapters or use Spring Data JPA directly in simple CRUD modules; base the choice on real complexity and practical payoff rather than dogma.
+- Favor DTO projections/read DAOs for aggregated reads; route aggregate writes through proper invariants.
+- Never use the "Repository" label to hide an unclear transaction boundary, a poor fetch plan, or updates that bypass domain rules.
 
-Câu hỏi cần nhớ khi thiết kế mỗi repository không phải **“Có bao nhiêu bảng để tạo bấy nhiêu interface?”**, mà là: **“Đối tượng nghiệp vụ nào có vòng đời và invariants cần bảo vệ? Application cần những cách truy cập hợp lệ nào? Và JPA/SQL sẽ hỗ trợ những cách đó mà không làm rò rỉ trách nhiệm lưu trữ lên business code ra sao?”**
+The key question when designing each repository is not **"How many tables exist so I can create that many interfaces?"**, but rather: **"Which business objects have lifecycles and invariants to protect? Which valid access patterns does the application need? And how will JPA/SQL support them without leaking storage responsibilities into business code?"**
 
-Trả lời tốt ba câu hỏi ấy sẽ giúp tầng persistence vừa phù hợp nghiệp vụ, vừa kiểm thử được, vừa giữ quyền tối ưu SQL khi quy mô dữ liệu tăng.
+Answering those three questions well yields a persistence layer that fits the business, remains testable, and retains full ability to optimize SQL as data scales.

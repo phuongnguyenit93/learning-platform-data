@@ -1,48 +1,48 @@
-# Phân biệt làm mới, xóa khỏi context và làm rỗng bộ nhớ đệm cấp hai trong Hibernate
+# Distinguishing Refreshing, Detaching from Context, and Evicting Second-Level Cache in Hibernate
 
-Trong Hibernate, một entity đã được tải có thể tiếp tục giữ **giá trị cũ** ngay cả khi bản ghi trong database đã bị cập nhật bởi một transaction khác, một câu native SQL hoặc một hệ thống bên ngoài. Người mới học thường thử gọi `refresh()`, `detach()`, `clear()` hoặc `evict()` để “xóa cache”. Tuy nhiên, bốn thao tác này **không tương đương**: chúng tác động lên những đối tượng và phạm vi khác nhau.
+In Hibernate, a previously loaded entity can continue holding **stale values** even after the database record was updated by another transaction, a native SQL statement, or an external system. Beginners often try calling `refresh()`, `detach()`, `clear()`, or `evict()` to "clear the cache". However, these four operations **are not equivalent**: they act on different targets and scopes.
 
-Cần tách bạch hai lớp lưu giữ trạng thái:
+Two state-holding layers must be kept distinct:
 
-- **Persistence Context / first-level cache (L1):** gắn với một `EntityManager` hoặc Hibernate `Session` stateful; giữ các entity đang được quản lý (*managed entities*), danh tính đối tượng và dữ liệu phục vụ dirty checking.
-- **Second-level cache (L2):** tùy chọn, thường được chia sẻ giữa nhiều session của cùng `SessionFactory`; lưu dữ liệu cache theo entity/collection và các chính sách đã cấu hình. L2 **không** biến entity của nhiều session thành cùng một Java object.
+- **Persistence Context / first-level cache (L1):** tied to a stateful `EntityManager` or Hibernate `Session`; holds **managed entities**, object identity, and data serving dirty checking.
+- **Second-level cache (L2):** optional, typically shared across multiple sessions of the same `SessionFactory`; stores cached data per entity/collection and configured policies. L2 **does not** make entities from different sessions the same Java object.
 
-Quy tắc nhanh:
+Quick rule:
 
-| Muốn làm gì? | API thường phù hợp | Phạm vi tác động |
+| What Do You Want to Do? | Usually Appropriate API | Scope of Impact |
 | --- | --- | --- |
-| Đọc lại trạng thái mới nhất *có thể nhìn thấy trong transaction* của một entity đang managed | `EntityManager.refresh(entity)` | Entity managed được chỉ định; có thể cascade nếu mapping yêu cầu |
-| Ngừng quản lý một entity cụ thể trong session hiện tại | `EntityManager.detach(entity)` | Một entity trong L1; có thể cascade DETACH |
-| Xóa toàn bộ các entity đang được quản lý khỏi Persistence Context hiện tại | `EntityManager.clear()` | Toàn bộ L1 của `EntityManager` đó |
-| Xóa một bản ghi hoặc một vùng entity trong L2 | `EntityManagerFactory.getCache().evict(...)` | Cache cấp hai dùng chung |
-| Xóa tất cả **entity** khỏi JPA L2 cache | `EntityManagerFactory.getCache().evictAll()` | Các entity L2 được provider quản lý |
-| Xóa các vùng cache khác bằng API đặc thù Hibernate | `SessionFactory.getCache().evict...` | Vùng entity, collection, query cache tùy API |
+| Re-read the latest state *visible within the transaction* for a managed entity | `EntityManager.refresh(entity)` | The specified managed entity; may cascade if mapping requires |
+| Stop managing one specific entity in the current session | `EntityManager.detach(entity)` | One entity in L1; may cascade DETACH |
+| Remove all managed entities from the current Persistence Context | `EntityManager.clear()` | The entire L1 of that `EntityManager` |
+| Evict one record or one entity region from L2 | `EntityManagerFactory.getCache().evict(...)` | Shared second-level cache |
+| Evict all **entities** from JPA L2 cache | `EntityManagerFactory.getCache().evictAll()` | Provider-managed L2 entities |
+| Evict other cache regions with Hibernate-specific API | `SessionFactory.getCache().evict...` | Entity, collection, query cache regions per API |
 
-**Điểm mấu chốt:** làm rỗng L2 không xóa entity đang nằm trong L1; ngược lại, `clear()` không làm rỗng L2. Còn `refresh()` chủ yếu là *làm mới giá trị của một entity managed*, chứ không phải “tắt toàn bộ cache”.
+**Key point:** clearing L2 does not remove entities sitting in L1; conversely, `clear()` does not empty L2. Meanwhile, `refresh()` is primarily about *refreshing a managed entity's values*, not "disabling all caches".
 
-## 1. Bức tranh tổng thể: nơi một entity được lấy ra
+## 1. The Big Picture: Where an Entity Is Fetched From
 
-Giả sử ứng dụng quản lý sản phẩm có bản ghi `Product#10`. Khi gọi `find(Product.class, 10L)` trong một Persistence Context, Hibernate có thể:
+Suppose a product management application has record `Product#10`. When calling `find(Product.class, 10L)` inside a Persistence Context, Hibernate may:
 
-1. Kiểm tra xem entity đã có trong **L1** của session hiện tại chưa.
-2. Nếu chưa, xem dữ liệu có thể lấy từ **L2** đã cấu hình hay không.
-3. Nếu không có cache hit phù hợp, lấy dữ liệu từ **database**.
-4. Tạo hoặc khôi phục một managed entity trong L1.
+1. Check whether the entity already exists in the current session's **L1**.
+2. If not, check whether data can be fetched from a configured **L2**.
+3. If there is no suitable cache hit, fetch data from the **database**.
+4. Construct or restore a managed entity in L1.
 
 ```mermaid
 flowchart TD
-    CALL["em.find(Product.class, 10L)"] --> L1{"Đã có Product#10 trong L1?"}
-    L1 -- Có --> OBJECT["Trả lại cùng managed object"]
-    L1 -- Không --> L2{"L2 có dữ liệu hợp lệ?"}
-    L2 -- Có --> BUILD["Tạo managed instance trong L1"]
-    L2 -- Không --> SQL["SELECT từ database"]
+    CALL["em.find(Product.class, 10L)"] --> L1{"Product#10 already in L1?"}
+    L1 -- Yes --> OBJECT["Return the same managed object"]
+    L1 -- No --> L2{"Valid data in L2?"}
+    L2 -- Yes --> BUILD["Create managed instance in L1"]
+    L2 -- No --> SQL["SELECT from database"]
     SQL --> BUILD
-    BUILD --> RESULT["Trả về Product managed"]
+    BUILD --> RESULT["Return managed Product"]
 ```
 
-Đây là **mô hình khái niệm**. SQL thực tế còn phụ thuộc fetch plan, transaction, `CacheMode`, JPA cache hints, khóa, proxy và các quy tắc của provider.
+This is a **conceptual model**. Actual SQL also depends on fetch plans, transactions, `CacheMode`, JPA cache hints, locks, proxies, and provider rules.
 
-### Ví dụ một entity
+### Example Entity
 
 ```java
 import java.math.BigDecimal;
@@ -83,85 +83,85 @@ public class Product {
 }
 ```
 
-Giả sử database ban đầu chứa:
+Assume the database initially contains:
 
 ```sql
 INSERT INTO products(id, name, price, version)
 VALUES (10, 'Mechanical Keyboard', 100.00, 0);
 ```
 
-Từ đây, chúng ta so sánh các thao tác khi dữ liệu của `Product#10` đổi.
+From here, we compare the operations when `Product#10`'s data changes.
 
-## 2. L1 không phải L2: phạm vi và quyền sở hữu
+## 2. L1 Is Not L2: Scope and Ownership
 
-Một `EntityManager` có Persistence Context riêng. Khi entity được tải, Hibernate giữ object cùng trạng thái đã đọc; những thay đổi của managed entity được phát hiện nhờ dirty checking.
+An `EntityManager` has its own Persistence Context. When an entity is loaded, Hibernate keeps the object along with the read state; changes to managed entities are detected via dirty checking.
 
 ```java
 Product a = em.find(Product.class, 10L);
 Product b = em.find(Product.class, 10L);
 
-System.out.println(a == b); // true trong cùng Persistence Context.
+System.out.println(a == b); // true in the same Persistence Context.
 ```
 
-Đây là **identity guarantee** của Persistence Context đối với cùng entity identity, không phải một đặc tính của L2. Dù L2 bị tắt, hai lần `find` trong cùng context thường vẫn trả về một tham chiếu Java.
+This is the **identity guarantee** of the Persistence Context for the same entity identity, not a property of L2. Even if L2 is disabled, two `find` calls in the same context still typically return the same Java reference.
 
-Trong hai context độc lập:
+Across two independent contexts:
 
 ```java
 Product a = em1.find(Product.class, 10L);
 Product b = em2.find(Product.class, 10L);
 
-System.out.println(a == b); // Thường false.
+System.out.println(a == b); // Typically false.
 ```
 
-Ngay cả khi cả hai tải dữ liệu từ L2, mỗi context vẫn có managed object của riêng mình.
+Even when both load data from L2, each context still has its own managed object.
 
-| Đặc điểm | L1 / Persistence Context | L2 |
+| Characteristic | L1 / Persistence Context | L2 |
 | --- | --- | --- |
-| Phạm vi | Một `EntityManager` / `Session` | Thường một `EntityManagerFactory` / `SessionFactory` |
-| Bật mặc định | Gắn liền với stateful context | Tùy cấu hình và provider/cache region |
-| Chứa managed Java object | Có | Không được hiểu là cùng managed instance Java |
-| Dirty checking | Có | Không |
-| Đảm bảo cùng object khi tìm lại trong cùng context | Có | Không |
-| Có thể giữ trạng thái cũ sau DB update bên ngoài | Có | Có thể |
-| Xóa bằng `clear()` | Có | Không |
-| Xóa bằng `Cache.evict()` của JPA | Không | Có |
+| Scope | One `EntityManager` / `Session` | Usually one `EntityManagerFactory` / `SessionFactory` |
+| Enabled by default | Built into stateful contexts | Depends on configuration and provider/cache region |
+| Holds managed Java objects | Yes | Must not be understood as the same managed Java instance |
+| Dirty checking | Yes | No |
+| Guarantees same object on re-find in same context | Yes | No |
+| Can retain stale state after external DB update | Yes | Possible |
+| Cleared by `clear()` | Yes | No |
+| Cleared by JPA `Cache.evict()` | No | Yes |
 
-Một số hệ thống còn có **query cache**, cache của Spring, Redis/CDN, cache trong trình duyệt hoặc cache do ứng dụng tự viết. Các cache ấy là những phạm vi khác nữa; thao tác xóa L1/L2 không mặc nhiên xóa chúng.
+Some systems also have a **query cache**, Spring caches, Redis/CDNs, browser caches, or custom application caches. Those caches represent additional scopes; clearing L1/L2 does not implicitly clear them.
 
-## 3. `refresh()`: làm mới một entity đang được quản lý
+## 3. `refresh()`: Refreshing a Managed Entity
 
-`EntityManager.refresh(entity)` yêu cầu provider **lấy lại trạng thái của entity từ database**, và **ghi đè trạng thái hiện tại** của managed entity bằng giá trị đã đọc.
+`EntityManager.refresh(entity)` instructs the provider to **re-fetch the entity's state from the database**, and **overwrite the current state** of the managed entity with the read values.
 
 ```java
 Product product = em.find(Product.class, 10L);
 
-// Bản ghi có thể đã đổi ở một transaction khác.
+// Record may have changed in another transaction.
 em.refresh(product);
 
 System.out.println(product.getName());
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Đối tượng truyền vào cần là **managed entity** của context hiện hành.
-- Hibernate làm mới **trạng thái entity đó**, không detach nó.
-- Java reference vẫn là object managed đang được sử dụng.
-- Những thay đổi trong bộ nhớ **chưa được lưu** trên entity được refresh có thể bị ghi đè.
-- Thao tác refresh có thể lan sang association đã khai báo cascade `REFRESH` hoặc `ALL` theo mapping; không nhất thiết chỉ đúng một object trong mọi trường hợp.
-- Kết quả quan sát phụ thuộc **transaction isolation** và commit của transaction khác.
+- The passed object must be a **managed entity** of the active context.
+- Hibernate refreshes **that entity's state**, without detaching it.
+- The Java reference remains the active managed object.
+- **Unsaved** in-memory edits on the refreshed entity can be overwritten.
+- The refresh operation can propagate to associations declaring cascade `REFRESH` or `ALL` per mapping; not necessarily just one object in every case.
+- Observed results depend on **transaction isolation** and commits of other transactions.
 
-### Ví dụ trạng thái cũ và `refresh`
+### Example of Stale State and `refresh`
 
-Giả sử ứng dụng đã tải:
+Suppose the application loaded:
 
 ```java
 Product p = em.find(Product.class, 10L);
 
-// Ở thời điểm tải: p.name = "Mechanical Keyboard".
+// At load time: p.name = "Mechanical Keyboard".
 ```
 
-Một kết nối/transaction khác commit:
+Another connection/transaction commits:
 
 ```sql
 UPDATE products
@@ -169,81 +169,81 @@ SET name = 'Wireless Keyboard'
 WHERE id = 10;
 ```
 
-Trong `EntityManager` cũ:
+In the old `EntityManager`:
 
 ```java
 Product again = em.find(Product.class, 10L);
 
 System.out.println(again == p); // true.
-System.out.println(again.getName()); // Có thể vẫn là tên cũ từ L1.
+System.out.println(again.getName()); // May still be old name from L1.
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 em.refresh(p);
 
 System.out.println(p.getName());
-// Có thể là "Wireless Keyboard" nếu transaction nhìn thấy
-// cập nhật đã commit của kết nối khác.
+// May be "Wireless Keyboard" if the transaction sees
+// the committed update from the other connection.
 ```
 
-`refresh` khác `detach` ở chỗ object `p` **tiếp tục managed**. Hibernate không yêu cầu tạo object mới sau refresh.
+`refresh` differs from `detach` in that object `p` **remains managed**. Hibernate does not require creating a new object after refresh.
 
-### Refresh có mất thay đổi chưa flush không?
+### Does Refresh Lose Unflushed Changes?
 
-**Có thể có, và đây là rủi ro cần nhớ.**
+**Possibly yes, and this is a risk to remember.**
 
 ```java
 Product p = em.find(Product.class, 10L);
 
-p.rename("Tên sửa trên màn hình"); // Chưa flush.
+p.rename("Draft edited on screen"); // Not flushed yet.
 
-em.refresh(p); // Đọc lại từ database, ghi đè trạng thái local.
+em.refresh(p); // Re-reads from database, overwrites local state.
 
-System.out.println(p.getName()); // Không còn chắc là tên vừa sửa.
+System.out.println(p.getName()); // No longer guaranteed to be the edited name.
 ```
 
-Nếu muốn giữ thay đổi, hãy xác định ý định nghiệp vụ trước khi refresh. `flush` các thay đổi cần giữ vào database trong transaction là một khả năng, nhưng `flush` có thể chạy SQL và sinh conflict; đồng thời **flush không phải commit**. Nếu thực ra muốn từ bỏ thay đổi local, `refresh` có thể đúng mục đích, nhưng không nên dùng bừa để “giải quyết cache”.
+If you want to keep changes, clarify business intent before refreshing. Calling `flush` on changes to preserve within the transaction is one option, though `flush` runs SQL and can raise conflicts; moreover, **flush is not commit**. If you genuinely want to discard local changes, `refresh` may fit the intent, yet do not use it blindly to "solve cache".
 
-### Entity detached có refresh trực tiếp được không?
+### Can a Detached Entity Be Refreshed Directly?
 
-Theo mô hình JPA, `refresh` yêu cầu entity đang managed. Gọi `em.refresh(detachedEntity)` có thể ném `IllegalArgumentException`. Hãy tải một managed instance đúng context trước rồi làm mới instance đó nếu cần:
+Per the JPA model, `refresh` requires a managed entity. Calling `em.refresh(detachedEntity)` can throw `IllegalArgumentException`. Load a managed instance in the right context first and refresh that instance if needed:
 
 ```java
 Product managed = em.find(Product.class, detached.getId());
 em.refresh(managed);
 ```
 
-Không giả định object detached ban đầu cũng được đổi giá trị theo; nó là tham chiếu khác.
+Do not assume the original detached object also gets its values updated; it is a different reference.
 
-### Transaction isolation ảnh hưởng thế nào?
+### How Does Transaction Isolation Affect This?
 
-Lấy lại từ database không đồng nghĩa với “thấy mọi giá trị mới nhất ngoài hệ thống bất chấp transaction”.
+Re-fetching from the database does not mean "seeing every newest system-wide value regardless of transaction".
 
-Ở một transaction isolation dùng snapshot/repeatable-read, transaction hiện tại có thể vẫn quan sát snapshot cũ. Với READ COMMITTED, một truy vấn mới thường có thể thấy dữ liệu mà transaction khác đã commit trước thời điểm đọc, tùy DBMS.
+Under a snapshot/repeatable-read transaction isolation, the current transaction may continue observing its old snapshot. Under READ COMMITTED, a new query can typically see data committed by other transactions before the read starts, depending on the DBMS.
 
-Vì vậy, cần xác định:
+Therefore, verify:
 
-- Transaction bên ngoài đã **commit** chưa?
-- Transaction đang đọc sử dụng isolation level nào?
-- Có lock hoặc version policy nào ảnh hưởng không?
-- Có cơ chế routing đọc replica làm dữ liệu chưa đồng bộ không?
+- Has the external transaction **committed**?
+- What isolation level is the reading transaction using?
+- Do locks or version policies apply?
+- Does read-replica routing cause replication lag?
 
-`refresh` không phải cách vượt qua mọi quy tắc nhất quán của database.
+`refresh` is not a way to bypass database consistency rules.
 
-### Khi nào refresh phù hợp?
+### When Is Refresh Appropriate?
 
-- Biết rõ một bản ghi vừa được **thay đổi bên ngoài Hibernate** và cần đồng bộ entity managed.
-- Một stored procedure/trigger cập nhật cột mà ứng dụng muốn đọc lại.
-- Một workflow có chủ ý muốn **bỏ thay đổi local** và lấy lại trạng thái database.
-- Cần lấy giá trị mới cho một entity đang được giữ trong Persistence Context dài, đồng thời chấp nhận chi phí đọc lại và quy tắc transaction.
+- You know a record was **modified outside Hibernate** and need to synchronize a managed entity.
+- A stored procedure/trigger updated columns the application wants to read back.
+- A workflow intentionally wants to **discard local changes** and restore database state.
+- You need fresh values for an entity held in a long Persistence Context, accepting re-read cost and transaction rules.
 
-Nếu transaction có thể kết thúc rồi mở transaction mới/context mới, đôi khi việc không giữ entity managed lâu là cách thiết kế đơn giản hơn.
+If the transaction can end and a new transaction/context can open, avoiding holding managed entities long-term is often a simpler design.
 
-## 4. `detach()`: đưa một entity ra khỏi Persistence Context
+## 4. `detach()`: Removing One Entity from the Persistence Context
 
-`EntityManager.detach(entity)` làm entity **ngừng được quản lý** bởi context hiện tại. Object Java vẫn tồn tại, dữ liệu của nó vẫn ở bộ nhớ Java, nhưng Hibernate không còn theo dõi thay đổi đối với object đó trong context này.
+`EntityManager.detach(entity)` causes the entity to **stop being managed** by the current context. The Java object still exists with its data in Java memory, yet Hibernate no longer tracks changes on that object in this context.
 
 ```java
 Product p = em.find(Product.class, 10L);
@@ -254,56 +254,56 @@ em.detach(p);
 
 System.out.println(em.contains(p)); // false.
 
-p.rename("Tên chỉ thay đổi trên detached object");
+p.rename("Name changed only on detached object");
 ```
 
-Thay đổi sau `detach` không tự động được đồng bộ bằng dirty checking của context đã detach nó.
+Edits after `detach` are not automatically synchronized by dirty checking of the context that detached it.
 
-### Phạm vi của detach
+### Scope of Detach
 
-- Chủ yếu tác động tới **một entity** trong L1 hiện tại.
-- Không làm rỗng toàn bộ L1.
-- Không tự xóa bản ghi database.
-- Không tự xóa L2 cache.
-- Có thể cascade sang các entity liên quan nếu mapping khai báo `CascadeType.DETACH` hoặc `ALL`; phạm vi thực tế cần xem association mapping.
+- Primarily affects **one entity** in the current L1.
+- Does not empty the entire L1.
+- Does not automatically delete the database row.
+- Does not clear the L2 cache.
+- Can cascade to related entities if the mapping declares `CascadeType.DETACH` or `ALL`; check association mappings for exact scope.
 
-### Có phải detach là “xóa entity khỏi database”?
+### Does Detach Mean "Delete Entity from Database"?
 
-**Không.** Hai khái niệm thường bị nhầm:
+**No.** Two concepts are often confused:
 
 ```java
-em.detach(p); // Ngừng theo dõi object p trong context.
+em.detach(p); // Stops tracking object p in the context.
 
-em.remove(p); // Lập lịch xóa bản ghi entity theo lifecycle JPA.
+em.remove(p); // Schedules deleting the entity record per JPA lifecycle.
 ```
 
-`remove` có ngữ nghĩa xóa dữ liệu persistence và có thể dẫn tới `DELETE` khi flush. `detach` chỉ tách object khỏi context, không phải câu lệnh xóa row.
+`remove` has persistence deletion semantics and can lead to `DELETE` on flush. `detach` merely separates the object from the context; it is not a row-deletion statement.
 
-### Thay đổi chưa flush có thể bị mất
+### Unflushed Changes Can Be Lost
 
 ```java
 Product p = em.find(Product.class, 10L);
 
 p.rename("Local draft");
-em.detach(p); // Thay đổi chưa flush không còn được context theo dõi.
+em.detach(p); // Unflushed change is no longer tracked by context.
 ```
 
-Nếu trước detach chưa flush, thay đổi đó thường **không được persistence context đồng bộ tiếp** sau khi detach.
+If no flush happened before detach, that change is generally **not synchronized further by the persistence context** after detaching.
 
-Tuy nhiên, nếu trước đó Hibernate đã flush một `UPDATE` xuống database trong cùng transaction, `detach` không tự đảo ngược SQL đã chạy. Muốn bỏ một thay đổi đã flush có thể cần **rollback transaction** hoặc một thao tác khôi phục dữ liệu hợp lệ, không phải detach.
+However, if Hibernate already flushed an `UPDATE` to the database in the same transaction beforehand, `detach` does not reverse the executed SQL. Undoing an already-flushed change may require **transaction rollback** or a valid compensating write, not detach.
 
-### Khi nào detach hữu ích?
+### When Is Detach Useful?
 
-- Muốn bỏ quản lý **một entity** mà vẫn giữ các entity khác trong context.
-- Cần xử lý một object như DTO/snapshot tạm, không muốn sửa tiếp làm dirty checking.
-- Muốn giảm số entity đang managed trong một transaction dài mà không clear toàn bộ.
-- Cần chủ động tách object trước khi truyền qua một ranh giới vòng đời, với hiểu biết rằng lazy associations chưa khởi tạo có thể không tải được sau đó.
+- Wanting to stop managing **one entity** while keeping other entities in the context.
+- Needing to treat an object like a temporary DTO/snapshot without further edits triggering dirty checking.
+- Reducing managed entity counts in a long transaction without clearing everything.
+- Intentionally detaching an object before crossing a lifecycle boundary, understanding that uninitialized lazy associations may fail to load afterward.
 
-Nhưng detach không tự làm object thành deep copy hoặc dữ liệu “đóng băng”; mã Java vẫn có thể sửa field và collection. Nếu cần một snapshot bất biến để gửi ra API, DTO/value object riêng thường phù hợp hơn.
+Still, detach does not make the object a deep copy or "freeze" its data; Java code can still mutate fields and collections. When an immutable snapshot is needed for an API response, a dedicated DTO/value object is usually better.
 
-## 5. `clear()`: làm rỗng toàn bộ Persistence Context hiện tại
+## 5. `clear()`: Emptying the Entire Current Persistence Context
 
-`EntityManager.clear()` **detach toàn bộ entity đang managed** trong context hiện tại.
+`EntityManager.clear()` **detaches all managed entities** in the current context.
 
 ```java
 Product p1 = em.find(Product.class, 10L);
@@ -318,16 +318,16 @@ System.out.println(em.contains(p1)); // false.
 System.out.println(em.contains(p2)); // false.
 ```
 
-Nói ngắn gọn: `clear()` **xóa các entry khỏi L1**, chứ không xóa dữ liệu ở DB và cũng không làm rỗng L2.
+In short: `clear()` **removes entries from L1**, rather than deleting DB data or emptying L2.
 
-### So sánh detach và clear
+### Comparing `detach` and `clear`
 
-| Thao tác | Entity nào thôi được quản lý? | Các entity khác trong context |
+| Operation | Which Entities Stop Being Managed? | Other Entities in Context |
 | --- | --- | --- |
-| `detach(p1)` | `p1`, cộng cascade nếu có | Vẫn managed |
-| `clear()` | Toàn bộ managed entities | Không còn managed trong context này |
+| `detach(p1)` | `p1`, plus cascades if configured | Stay managed |
+| `clear()` | All managed entities | No longer managed in this context |
 
-### Sau clear, gọi find có được object mới không?
+### After `clear`, Does `find` Yield a New Object?
 
 ```java
 Product before = em.find(Product.class, 10L);
@@ -336,26 +336,26 @@ em.clear();
 
 Product after = em.find(Product.class, 10L);
 
-System.out.println(before == after); // Thường false.
+System.out.println(before == after); // Typically false.
 ```
 
-Lần `find` sau phải khôi phục một managed instance mới cho context. Nhưng dữ liệu có thể đến từ **L2** nếu L2 được bật và entry còn hợp lệ, không nhất thiết truy vấn database.
+The later `find` must restore a new managed instance for the context. Yet the data can come from **L2** if L2 is enabled and the entry is valid, not necessarily querying the database.
 
-Vì vậy, **clear không đảm bảo đọc dữ liệu trực tiếp từ DB**.
+Therefore, **`clear` does not guarantee reading data directly from the DB**.
 
-### Nguy cơ lớn: thay đổi chưa flush bị bỏ
+### Major Risk: Unflushed Changes Are Dropped
 
 ```java
 Product p = em.find(Product.class, 10L);
 
 p.changePrice(new BigDecimal("120.00"));
 
-em.clear(); // Bỏ quản lý p và thay đổi còn đang pending ở L1.
+em.clear(); // Drops management of p and pending changes sitting in L1.
 ```
 
-Nếu chưa flush trước đó, thay đổi giá thường không được lưu khi commit; trạng thái `p` chỉ còn là detached object ở bộ nhớ Java.
+Without flushing beforehand, the price change will normally not be saved at commit; `p`'s state remains solely a detached object in Java memory.
 
-Mẫu phổ biến trong batch processing:
+Common pattern in batch processing:
 
 ```java
 for (int i = 0; i < products.size(); i++) {
@@ -363,8 +363,8 @@ for (int i = 0; i < products.size(); i++) {
     em.persist(product);
 
     if ((i + 1) % 50 == 0) {
-        em.flush(); // Gửi các thay đổi đang chờ xuống DB.
-        em.clear(); // Giải phóng context khỏi entity managed.
+        em.flush(); // Send pending changes down to DB.
+        em.clear(); // Free context of managed entities.
     }
 }
 
@@ -372,184 +372,184 @@ em.flush();
 em.clear();
 ```
 
-Ví dụ giả định các `Product` là entity mới, mapping/generator phù hợp và transaction đã được mở bởi tầng điều phối. `flush` không commit; transaction vẫn có thể rollback. Mục tiêu của `clear` trong batch là giảm kích thước L1, không phải xóa L2.
+The example assumes `Product` instances are new entities with suitable mappings/generators and an orchestrating layer opened a transaction. `flush` does not commit; the transaction can still roll back. The goal of `clear` in batches is shrinking L1, not clearing L2.
 
-### Clear không phải rollback
+### Clear Is Not Rollback
 
-Hãy tách ba câu hỏi:
+Separate three questions:
 
-- **Muốn bỏ dữ liệu chưa flush trong L1?** `clear` có thể khiến các thay đổi pending không còn được theo dõi, nhưng đây không phải cơ chế khôi phục transaction an toàn cho mọi trường hợp.
-- **Muốn hủy toàn bộ giao dịch?** Dùng `rollback` theo transaction manager.
-- **Muốn lấy lại dữ liệu database?** Dùng `refresh` với managed entity hoặc một cách tải lại phù hợp.
+- **Want to discard unflushed data in L1?** `clear` stops tracking pending changes, yet is not a safe transaction recovery mechanism for all cases.
+- **Want to abort the entire transaction?** Use `rollback` via the transaction manager.
+- **Want to re-fetch database data?** Use `refresh` on a managed entity or an appropriate reload method.
 
-Nếu đã flush `DELETE` hoặc `UPDATE`, `clear` không hoàn tác câu SQL đó. Transaction vẫn có thể commit thay đổi đã flush.
+If a `DELETE` or `UPDATE` has already been flushed, `clear` does not undo that SQL statement. The transaction can still commit the flushed changes.
 
-## 6. `Cache.evict()`: làm rỗng một phần cache cấp hai
+## 6. `Cache.evict()`: Evicting Part of the Second-Level Cache
 
-Trong JPA, `EntityManagerFactory.getCache()` trả về giao diện `jakarta.persistence.Cache` để quản lý cache cấp hai của các entity được cache theo provider.
+In JPA, `EntityManagerFactory.getCache()` returns the `jakarta.persistence.Cache` interface to manage the second-level cache for provider-cached entities.
 
-Ví dụ:
+Example:
 
 ```java
 EntityManagerFactory emf = em.getEntityManagerFactory();
 
-// Xóa entry L2 cho Product có primary key 10.
+// Evict L2 entry for Product with primary key 10.
 emf.getCache().evict(Product.class, 10L);
 
-// Xóa tất cả entry L2 của entity Product.
+// Evict all L2 entries for Product entity.
 emf.getCache().evict(Product.class);
 
-// Xóa toàn bộ entity data trong JPA L2 cache.
+// Evict all entity data in JPA L2 cache.
 emf.getCache().evictAll();
 ```
 
-Đây là các thao tác trên **cache dùng chung**, không phải trên một `EntityManager` cụ thể.
+These are operations on the **shared cache**, not on a specific `EntityManager`.
 
-### Evict entry L2 không làm detached entity hiện tại
+### Evicting an L2 Entry Does Not Detach Current Entities
 
-Giả sử:
+Suppose:
 
 ```java
 Product p = em.find(Product.class, 10L);
 
-// Object p hiện managed trong L1 của em.
+// Object p is now managed in em's L1.
 emf.getCache().evict(Product.class, 10L);
 
-System.out.println(em.contains(p)); // Vẫn true.
+System.out.println(em.contains(p)); // Still true.
 ```
 
-Nếu sau đó gọi:
+If you then call:
 
 ```java
 Product again = em.find(Product.class, 10L);
 System.out.println(again == p); // true.
 ```
 
-Hibernate có thể trả từ L1, dù entry L2 đã bị evict. Vì vậy, nếu mục tiêu là buộc **context hiện tại** đọc lại dữ liệu, evict L2 **một mình** không đủ.
+Hibernate can return from L1 even though the L2 entry was evicted. Hence, if the goal is forcing **the current context** to re-read data, evicting L2 **alone** is insufficient.
 
-### Evict L2 không xóa row trong database
+### Evicting L2 Does Not Delete Database Rows
 
 ```java
 emf.getCache().evict(Product.class, 10L);
 ```
 
-Lệnh này không có ý nghĩa `DELETE FROM products WHERE id=10`. Nó chỉ loại bỏ dữ liệu cached tương ứng, để lượt tải sau có thể phải tìm dữ liệu từ nguồn khác.
+This command does not mean `DELETE FROM products WHERE id=10`. It only discards the cached data so subsequent loads must fetch data from another source.
 
-Ngay cả sau evict, một query từ context khác cũng có thể nạp và đưa dữ liệu trở lại cache. Eviction không phải việc khóa cache vĩnh viễn hoặc bảo đảm một entry không được tái tạo.
+Even after eviction, a query from another context can reload and repopulate the cache. Eviction is not a permanent cache lock or a guarantee an entry won't be repopulated.
 
-### Evict có hữu ích nếu L2 chưa được bật không?
+### Is Evict Useful If L2 Is Not Enabled?
 
-Khi không cấu hình L2, thao tác evict có thể không có tác động đáng kể vì không có entry để xóa. L1 vẫn hoạt động bình thường. Vì vậy, không cần thêm lời gọi evict trong mọi service chỉ để “đảm bảo dữ liệu mới”.
+When L2 is not configured, calling evict may have no meaningful effect because there are no entries to remove. L1 continues functioning normally. So do not sprinkle evict calls in every service just to "ensure fresh data".
 
-### Thao tác nào xóa một key, một entity type, tất cả?
+### Which Operation Clears One Key, One Entity Type, Everything?
 
-| JPA API | Phạm vi |
+| JPA API | Scope |
 | --- | --- |
-| `cache.evict(Product.class, id)` | Entry L2 cho entity type/key cụ thể |
-| `cache.evict(Product.class)` | Các entry L2 của entity type đó |
-| `cache.evictAll()` | Các entity L2 do JPA Cache quản lý |
-| `cache.contains(Product.class, id)` | Kiểm tra thông tin entry L2 theo API/provider |
+| `cache.evict(Product.class, id)` | L2 entry for specific entity type/key |
+| `cache.evict(Product.class)` | L2 entries for that entity type |
+| `cache.evictAll()` | L2 entities managed by JPA Cache |
+| `cache.contains(Product.class, id)` | Checks L2 entry info per API/provider |
 
-`Cache.contains(...)` kiểm tra cache cấp hai, **không** thay `em.contains(entity)`. Hai tên method giống nhau về ý tưởng “contains” nhưng đối tượng được hỏi hoàn toàn khác nhau.
+`Cache.contains(...)` checks the second-level cache; it does **not** replace `em.contains(entity)`. Both methods share the "contains" naming idea yet query completely different targets.
 
-## 7. Hibernate native API: `Session.evict` và `SessionFactory.getCache()`
+## 7. Native Hibernate APIs: `Session.evict` and `SessionFactory.getCache()`
 
-Ngoài JPA, Hibernate có API native.
+Beyond JPA, Hibernate provides native APIs.
 
-### `Session.evict(entity)` tác động lên L1
+### `Session.evict(entity)` Acts on L1
 
 ```java
 Session session = entityManager.unwrap(Session.class);
 
 Product p = session.get(Product.class, 10L);
 
-session.evict(p); // Tương tự detach khỏi Session.
+session.evict(p); // Similar to detaching from Session.
 ```
 
-Trong Hibernate, tên `evict` xuất hiện ở hai phạm vi:
+In Hibernate, the name `evict` appears in two scopes:
 
-- **`Session.evict(entity)`:** đưa entity ra khỏi **Persistence Context của session**.
-- **`SessionFactory.getCache().evictEntityData(...)`:** loại entry khỏi **second-level cache** của factory.
+- **`Session.evict(entity)`:** removes the entity from **the session's Persistence Context**.
+- **`SessionFactory.getCache().evictEntityData(...)`:** removes entries from **the factory's second-level cache**.
 
-Chữ `evict` giống nhau, nhưng **đối tượng nhận lệnh** mới quyết định cache nào bị tác động.
+The word `evict` is the same, yet **the target object receiving the call** determines which cache is affected.
 
-### Hibernate Cache API và các vùng khác
+### Hibernate Cache API and Other Regions
 
-Một số API thường gặp trong Hibernate hiện đại:
+Common APIs in modern Hibernate:
 
 ```java
-SessionFactory sessionFactory = // do ứng dụng/container sở hữu
+SessionFactory sessionFactory = // owned by application/container
     obtainSessionFactory();
 
 org.hibernate.Cache cache = sessionFactory.getCache();
 
-// Xóa một entity entry trong L2.
+// Evict one entity entry in L2.
 cache.evictEntityData(Product.class, 10L);
 
-// Xóa vùng entity cache cho Product.
+// Evict entity cache region for Product.
 cache.evictEntityData(Product.class);
 
-// Xóa dữ liệu collection cache thuộc role cụ thể, nếu có.
+// Evict collection cache data for a specific role, if present.
 cache.evictCollectionData("com.example.Product.tags");
 
-// Xóa các vùng query cache, nếu bật và API/provider hỗ trợ.
+// Evict query cache regions, if enabled and supported by API/provider.
 cache.evictQueryRegions();
 
-// Xóa tất cả vùng cache được API Hibernate quản lý.
+// Evict all cache regions managed by Hibernate API.
 cache.evictAllRegions();
 ```
 
-Tên collection role `"com.example.Product.tags"` chỉ là minh họa; trong dự án thực phải dùng **role mapping chính xác**. Các method và hành vi quản lý cache region có thể thay đổi theo phiên bản Hibernate và provider cache. Đừng viết lệnh xóa toàn bộ region nếu chỉ một entry entity bị ảnh hưởng.
+The collection role `"com.example.Product.tags"` is illustrative; in real projects use the **exact mapping role**. Methods and region-management behavior can vary by Hibernate version and cache provider. Do not write commands wiping entire regions if only a single entity entry is affected.
 
-### Vì sao JPA `evictAll()` và Hibernate `evictAllRegions()` không nên coi là đồng nghĩa?
+### Why Should JPA `evictAll()` and Hibernate `evictAllRegions()` Not Be Treated as Synonyms?
 
-Theo API JPA, `Cache.evictAll()` nói về **các entity** trong second-level cache. Hibernate có thêm các loại region như collection cache và query cache tùy cấu hình, với API riêng để evict.
+Per the JPA API, `Cache.evictAll()` refers to **entities** in the second-level cache. Hibernate adds region types like collection caches and query caches depending on configuration, with dedicated eviction APIs.
 
-Một lời gọi mang tên “all” không nhất thiết có cùng phạm vi khi nó thuộc **hai API khác nhau**. Nếu cần loại entry trong query cache hoặc collection cache, xác định chính xác loại cache và API Hibernate/provider tương ứng.
+Two calls named "all" do not necessarily share the same scope across **two different APIs**. When needing to remove entries in query caches or collection caches, identify the exact cache type and matching Hibernate/provider API.
 
-## 8. Bảng đối chiếu đầy đủ các thao tác
+## 8. Complete Comparison Table of Operations
 
-| API | Có đọc database ngay không? | Thay đổi trạng thái entity Java? | Ảnh hưởng L1? | Ảnh hưởng L2? |
+| API | Reads Database Immediately? | Changes Java Entity State? | Affects L1? | Affects L2? |
 | --- | --- | --- | --- | --- |
-| `em.refresh(p)` | Thường có, để lấy trạng thái | Có: ghi đè state của managed `p` | Cập nhật trạng thái entity trong context | Không phải lệnh evict toàn L2; xử lý entry tùy provider |
-| `em.detach(p)` | Không vì mục đích detach | Không tự sửa field | Bỏ quản lý `p` và cascade nếu có | Không |
-| `em.clear()` | Không vì mục đích clear | Không tự sửa field; object trở thành detached | Loại toàn bộ managed entities | Không |
-| `session.evict(p)` | Không vì mục đích evict | Không tự sửa field | Bỏ quản lý `p` trong session | Không |
-| `emf.getCache().evict(Product.class,id)` | Không | Không | Không | Xóa entry entity L2 tương ứng |
-| `emf.getCache().evict(Product.class)` | Không | Không | Không | Xóa dữ liệu entity type khỏi L2 |
-| `emf.getCache().evictAll()` | Không | Không | Không | Xóa entity L2 theo JPA Cache API |
-| `sessionFactory.getCache().evictAllRegions()` | Không | Không | Không | Xóa các vùng cache mà Hibernate API quản lý |
-| `em.flush()` | Có thể gửi INSERT/UPDATE/DELETE, không phải một phép read bắt buộc | Không tự detach | Giữ managed state, đồng bộ pending SQL | Có thể cập nhật/invalidate cache theo cơ chế ghi |
-| `em.remove(p)` | Có thể dẫn tới DELETE khi flush | Entity chuyển trạng thái removed | Có | Có thể làm invalidation cache theo quy tắc ORM |
+| `em.refresh(p)` | Usually yes, to fetch state | Yes: overwrites managed `p`'s state | Updates entity state in context | Not a full L2 evict; entry handling depends on provider |
+| `em.detach(p)` | Not for detach itself | Does not auto-modify fields | Stops managing `p` and cascades if configured | No |
+| `em.clear()` | Not for clear itself | Does not auto-modify fields; objects become detached | Removes all managed entities | No |
+| `session.evict(p)` | Not for evict itself | Does not auto-modify fields | Stops managing `p` in session | No |
+| `emf.getCache().evict(Product.class, id)` | No | No | No | Removes matching L2 entity entry |
+| `emf.getCache().evict(Product.class)` | No | No | No | Removes entity type data from L2 |
+| `emf.getCache().evictAll()` | No | No | No | Clears L2 entities per JPA Cache API |
+| `sessionFactory.getCache().evictAllRegions()` | No | No | No | Clears cache regions managed by Hibernate API |
+| `em.flush()` | May send INSERT/UPDATE/DELETE, not a mandatory read | Does not detach | Keeps managed state, syncs pending SQL | May update/invalidate cache per write mechanism |
+| `em.remove(p)` | May lead to DELETE on flush | Entity enters removed state | Yes | May invalidate cache per ORM rules |
 
-Cụm “thường có” của `refresh` cần hiểu cùng transaction isolation và fetching. Bảng diễn đạt **mục đích và phạm vi chính của từng API**, không khẳng định số SQL chính xác cho mọi Hibernate version/cache provider.
+"Usually yes" for `refresh` must be understood alongside transaction isolation and fetching. The table conveys the **primary purpose and scope of each API**, not an exact SQL count across all Hibernate versions/cache providers.
 
-## 9. Tình huống A: transaction khác đã cập nhật database
+## 9. Scenario A: Another Transaction Updated the Database
 
-Giả sử hai request độc lập đọc `Product#10`:
+Suppose two independent requests read `Product#10`:
 
 ```text
 T0: Database name = "Old"
-T1: Request A mở EM-A, find Product#10 -> "Old" ở L1-A
-T2: Request B mở EM-B, sửa name = "New", commit
-T3: Request A gọi find lại Product#10
-    -> thường vẫn "Old" từ L1-A
-T4: Request A cần dữ liệu mới
+T1: Request A opens EM-A, finds Product#10 -> "Old" in L1-A
+T2: Request B opens EM-B, edits name = "New", commits
+T3: Request A calls find again for Product#10
+    -> usually still "Old" from L1-A
+T4: Request A needs the fresh data
 ```
 
-Tại T4:
+At T4:
 
-- Gọi `emA.refresh(productA)`: hợp lý nếu muốn đọc lại trạng thái của **managed productA**, và isolation cho phép thấy cập nhật mới.
-- Gọi `emA.detach(productA)` rồi `emA.find(...)`: có thể tạo managed instance mới, nhưng **L2 có thể vẫn chứa dữ liệu cũ** nếu invalidation không được quản lý đúng.
-- Gọi `emA.clear()` rồi `emA.find(...)`: cũng có khả năng đọc từ L2, không mặc nhiên đi thẳng tới DB.
-- Gọi `emf.getCache().evict(Product.class, 10L)` mà không xử lý L1-A: `emA.find(...)` vẫn có thể trả `productA` cũ từ L1.
-- Khi cập nhật do chính Hibernate thực hiện và cache provider được cấu hình đúng, hệ thống có thể tự cập nhật/invalidate L2 theo cache concurrency strategy; không nên evict thủ công như một phản xạ cho mọi transaction.
+- Calling `emA.refresh(productA)`: makes sense if wanting to re-read state of **managed productA**, and isolation permits seeing the new update.
+- Calling `emA.detach(productA)` then `emA.find(...)`: can create a new managed instance, yet **L2 may still hold stale data** if invalidation was not handled properly.
+- Calling `emA.clear()` then `emA.find(...)`: can also read from L2 rather than necessarily hitting the DB directly.
+- Calling `emf.getCache().evict(Product.class, 10L)` without handling L1-A: `emA.find(...)` may still return the old `productA` from L1.
+- When updates are performed by Hibernate itself with a properly configured cache provider, the system can auto-update/invalidate L2 per its cache concurrency strategy; do not reflexively evict manually in every transaction.
 
-**Kết luận tình huống:** nếu mục tiêu là làm mới **object hiện đang managed**, `refresh` biểu đạt ý định rõ ràng nhất.
+**Scenario conclusion:** if the goal is refreshing **the currently managed object**, `refresh` expresses the clearest intent.
 
-## 10. Tình huống B: một job JDBC ngoài Hibernate cập nhật bảng
+## 10. Scenario B: A JDBC Job Outside Hibernate Updated the Table
 
-Giả sử dịch vụ dùng cùng database nhưng có một batch job ghi SQL trực tiếp:
+Suppose a service shares the same database with a batch job writing direct SQL:
 
 ```sql
 UPDATE products
@@ -557,43 +557,43 @@ SET price = 125.00
 WHERE id = 10;
 ```
 
-Nếu Hibernate đang giữ bản ghi ở L1 hoặc L2 mà không biết về thay đổi ngoài ORM, ứng dụng có thể tiếp tục đọc dữ liệu cũ.
+If Hibernate holds the record in L1 or L2 unaware of the out-of-ORM change, the application may keep reading stale data.
 
-Một kế hoạch cần cân nhắc:
+A plan to consider:
 
-1. Đảm bảo transaction của job đã commit.
-2. Nếu có cached entry L2 có thể stale, **evict entry/region liên quan** theo chính sách của ứng dụng/cache provider.
-3. Với các entity **đang managed** ở những context cần sử dụng tiếp, làm mới chúng bằng `refresh` hoặc kết thúc context cũ và mở unit of work mới phù hợp.
-4. Đánh giá transaction isolation; ngay cả refresh cũng có thể thấy snapshot cũ.
-5. Nếu job ảnh hưởng nhiều hàng, tránh vòng lặp evict/refresh thiếu kiểm soát; xác định phạm vi cache, số lượng entry và chi phí.
-6. Nếu môi trường có nhiều application instance với cache riêng, cần cơ chế invalidation đồng bộ giữa các instance hoặc cache provider hỗ trợ clustering.
+1. Ensure the job's transaction has committed.
+2. If L2 cached entries might be stale, **evict affected entries/regions** per application/cache provider policy.
+3. For **managed** entities in contexts that must stay usable, refresh them with `refresh` or end the old context and open an appropriate new unit of work.
+4. Evaluate transaction isolation; even refresh can see an old snapshot.
+5. If the job touches many rows, avoid uncontrolled evict/refresh loops; assess cache scope, entry counts, and cost.
+6. If multiple application instances run separate caches, use synchronized invalidation across instances or a clustered cache provider.
 
-Ví dụ yêu cầu làm mới một entity:
+Example requesting a refresh of one entity:
 
 ```java
 EntityManagerFactory emf = em.getEntityManagerFactory();
 
-// Nếu SQL ngoài Hibernate vừa thay đổi Product#10:
+// If external SQL just modified Product#10:
 emf.getCache().evict(Product.class, 10L);
 
-// Đối với entity đã managed trong EM hiện tại:
+// For the entity already managed in the current EM:
 Product managed = em.find(Product.class, 10L);
 em.refresh(managed);
 ```
 
-Đây là ví dụ về ý nghĩa hai bước; nó **không phải công thức luôn bắt buộc**. Nếu chỉ cần current managed entity mới, `refresh` thường đủ cho ý định đọc lại; nếu những session mở sau cũng không được gặp entry L2 stale do writer ngoài Hibernate, eviction bổ sung có ý nghĩa.
+This illustrates the meaning of the two steps; it is **not always a mandatory recipe**. If you only need the current managed entity refreshed, `refresh` usually expresses the re-read intent; if future sessions must also not hit stale L2 entries caused by out-of-Hibernate writers, additional eviction makes sense.
 
-### Vì sao thứ tự thao tác cần được hiểu?
+### Why Must Operation Order Be Understood?
 
-Evict entry L2 không hủy giá trị đã có trong L1. Nếu làm `clear()` trước nhưng L2 chưa bị invalidate, `find()` sau đó có thể dùng lại L2 stale. Nếu làm evict L2 rồi không xử lý L1, `find()` trong context cũ cũng có thể cũ.
+Evicting an L2 entry does not discard values already in L1. If you `clear()` first while L2 remains un-invalidated, a subsequent `find()` can reuse stale L2 data. If you evict L2 without handling L1, `find()` in the old context can still stay stale.
 
-Hai cache cần được xử lý theo **đúng phạm vi cần đồng bộ**, không đơn thuần “xóa cache hết là xong”.
+Both caches must be handled according to **the exact scope needing synchronization**, rather than just "wipe all caches".
 
-## 11. Tình huống C: dùng JPQL bulk UPDATE hoặc DELETE
+## 11. Scenario C: Using Bulk JPQL UPDATE or DELETE
 
-JPQL bulk DML thực hiện thao tác trên database mà không cập nhật từng object managed như một lần sửa field bình thường.
+Bulk JPQL DML executes operations on the database without updating individual managed objects like normal field edits.
 
-Ví dụ:
+Example:
 
 ```java
 Product p = em.find(Product.class, 10L);
@@ -605,19 +605,19 @@ int updated = em.createQuery(
     .setParameter("id", 10L)
     .executeUpdate();
 
-// p đang managed có thể vẫn giữ giá cũ.
+// Managed p may still keep the old price.
 ```
 
-Sau bulk UPDATE, các entity đã managed có thể **không tự đồng bộ** trạng thái. Vì vậy:
+After a bulk UPDATE, already-managed entities may **not auto-sync** their state. Thus:
 
-- Nếu chỉ cần đồng bộ `p`, có thể `em.refresh(p)`.
-- Nếu transaction tiếp theo cần context mới, có thể `flush` thay đổi thích hợp rồi `clear` hoặc kết thúc transaction/context.
-- Với các query bulk lớn, nên có chiến lược invalidate cache thích hợp. Hibernate có thể thực hiện các bước invalidation cho cache do ORM quản lý trong một số loại bulk HQL, nhưng **không được suy ra mọi đường DML hoặc native SQL đều được xử lý như nhau**.
-- Nếu đang có thay đổi chưa flush ở entity khác, `clear` có thể làm mất thay đổi; xác định ý định trước khi gọi.
+- If only `p` needs syncing, you can call `em.refresh(p)`.
+- If subsequent operations need a clean context, you can `flush` appropriate changes then `clear` or end the transaction/context.
+- For large bulk queries, have an appropriate cache invalidation strategy. Hibernate can perform invalidation steps for ORM-managed caches on some bulk HQL statements, yet **you must not infer all DML paths or native SQL are handled identically**.
+- If other entities have unflushed changes, `clear` can discard them; clarify intent before calling.
 
-### Spring Data JPA và `@Modifying`
+### Spring Data JPA and `@Modifying`
 
-Spring Data JPA hỗ trợ các tùy chọn liên quan bulk operation, ví dụ:
+Spring Data JPA supports options around bulk operations, e.g.:
 
 ```java
 @Modifying(
@@ -633,15 +633,15 @@ int updatePrice(
 );
 ```
 
-`flushAutomatically` yêu cầu flush context trước khi thực thi modifying query; `clearAutomatically` clear context sau. Chúng giúp tránh giữ managed entities stale trong một số workflow, nhưng **clear không làm rỗng L2** và có thể khiến các đối tượng đang dùng trở thành detached.
+`flushAutomatically` requests flushing the context before executing the modifying query; `clearAutomatically` clears the context afterward. They help avoid keeping stale managed entities in some workflows, yet **clear does not empty L2** and can turn active objects detached.
 
-Đây là tính năng **Spring Data JPA**, không phải thuộc tính của `EntityManager.refresh()` hay Hibernate cache API. Cần cân nhắc transaction boundaries trước khi dùng.
+This is a **Spring Data JPA** feature, not a property of `EntityManager.refresh()` or Hibernate's cache API. Weigh transaction boundaries before using it.
 
-## 12. Tình huống D: batch processing làm Persistence Context quá lớn
+## 12. Scenario D: Batch Processing Bloating the Persistence Context
 
-Một tiến trình import 100.000 bản ghi bằng một `EntityManager` có thể khiến L1 giữ nhiều managed entity, tiêu tốn bộ nhớ và làm dirty checking nặng hơn.
+An import process of 100,000 records using one `EntityManager` can cause L1 to hold many managed entities, consuming memory and slowing dirty checking.
 
-Cách dùng `flush()/clear()`:
+Using `flush()/clear()`:
 
 ```java
 @Transactional
@@ -660,77 +660,77 @@ public void importProducts(List<Product> items) {
 }
 ```
 
-Điều này:
+This:
 
-- Không yêu cầu tắt hoặc xóa L2.
-- Không chủ định đọc lại các entity từ database.
-- Giải phóng managed state trong L1 sau từng đợt.
-- Không commit từng đợt nếu toàn bộ method vẫn nằm trong một transaction.
-- Cần cân nhắc generator ID, cascade, lỗi giữa batch và việc không dùng tiếp những object đã detached mà tưởng vẫn managed.
+- Does not require disabling or clearing L2.
+- Does not intend to re-read entities from the database.
+- Frees managed state in L1 after each chunk.
+- Does not commit per chunk if the entire method remains inside one transaction.
+- Must account for ID generators, cascades, mid-batch errors, and avoiding continuing to use detached objects as though still managed.
 
-Nếu ứng dụng không cần managed state khi nhập nhiều dữ liệu, có thể cân nhắc JDBC batching hoặc Hibernate `StatelessSession` theo nhu cầu, nhưng đó là lựa chọn thiết kế rộng hơn và có các đánh đổi về lifecycle/cascade/dirty checking.
+If the application does not need managed state when importing large volumes, consider JDBC batching or Hibernate `StatelessSession` as needed, though that is a broader design choice with lifecycle/cascade/dirty-checking trade-offs.
 
-## 13. Tình huống E: chỉ muốn bỏ thay đổi local của một entity
+## 13. Scenario E: Just Wanting to Discard Local Changes on One Entity
 
-Giả sử user mở màn hình chỉnh sửa sản phẩm, thực hiện thay đổi rồi nhấn “Hủy”.
+Suppose a user opens a product edit screen, makes changes, and clicks "Cancel".
 
-Có hai phạm vi cần phân biệt.
+There are two scopes to distinguish.
 
-### Hủy thay đổi chưa flush trong cùng managed entity
+### Discarding Unflushed Changes on the Same Managed Entity
 
 ```java
 Product p = em.find(Product.class, 10L);
 
-p.rename("Bản nháp chưa lưu");
+p.rename("Unsaved draft");
 
-// Người dùng hủy sửa; muốn quay lại trạng thái DB.
+// User cancels edit; wants to revert to DB state.
 em.refresh(p);
 ```
 
-Khi refresh, giá trị local chưa được lưu bị ghi đè. Cần biết dữ liệu ở database hiện tại có thể đã đổi bởi transaction khác, vì “hủy local” đôi khi mong muốn quay về snapshot ban đầu chứ không nhất thiết phiên bản mới nhất.
+On refresh, unsaved local values are overwritten. Note that current database data might have been updated by another transaction, because "discard local" sometimes expects reverting to the original snapshot rather than necessarily the newest version.
 
-### Chỉ ngừng theo dõi một object
+### Just Stopping Tracking One Object
 
 ```java
 Product p = em.find(Product.class, 10L);
 em.detach(p);
 
-p.rename("Chỉ sửa detached object");
+p.rename("Edit only detached object");
 ```
 
-Thay đổi sau detach không tự flush. Nhưng `p` vẫn mang những dữ liệu cũ đang có; detach không tự khôi phục field về giá trị database.
+Changes after detach do not auto-flush. Yet `p` still carries its existing values; detach does not revert fields back to database values.
 
-**Không dùng detach thay cho refresh** nếu mục tiêu là “lấy lại giá trị DB”.
+**Do not use detach in place of refresh** if the goal is "fetching DB values back".
 
-### Không thay thế rollback
+### Does Not Replace Rollback
 
-Nếu trong cùng transaction đã flush những thay đổi khác, refresh một entity hoặc clear context không có nghĩa toàn transaction được hoàn tác. Khi cần hủy transaction, dùng rollback qua transaction manager.
+If other changes already flushed in the same transaction, refreshing one entity or clearing the context does not undo the whole transaction. When wanting to cancel a transaction, use rollback through the transaction manager.
 
-## 14. Tình huống F: muốn giải phóng RAM của một Session dài
+## 14. Scenario F: Wanting to Free RAM in a Long Session
 
-Nếu chỉ một entity lớn không còn cần theo dõi:
+If only one large entity no longer needs tracking:
 
 ```java
 Product p = em.find(Product.class, 10L);
 
-// Xử lý xong và không muốn theo dõi p nữa.
+// Done processing and no longer want to track p.
 em.detach(p);
 ```
 
-Nếu toàn bộ đợt xử lý xong và chuẩn bị tải đợt khác:
+If a whole processing chunk is done and preparing to load the next:
 
 ```java
-em.flush(); // Chỉ khi có thay đổi cần đồng bộ.
+em.flush(); // Only if there are changes needing synchronization.
 em.clear();
 ```
 
-Nếu chỉ muốn làm giảm footprint của một context dài, **không có lý do mặc định để gọi `emf.getCache().evictAll()`**; việc xóa L2 có thể gây nhiều cache miss cho các request khác và làm hiệu năng toàn ứng dụng xấu đi.
+If only wanting to shrink a long context's memory footprint, **there is no default reason to call `emf.getCache().evictAll()`**; wiping L2 can trigger cache misses across other requests and degrade application-wide performance.
 
-Ngược lại, nếu sử dụng service/container quản lý transaction theo request, kết thúc đơn vị công việc và đóng EntityManager/Session đúng lúc thường đơn giản hơn giữ một context dài rồi liên tục detach/clear.
+Conversely, when using service/container-managed per-request transactions, ending the unit of work and closing the EntityManager/Session on time is usually simpler than keeping a long context and repeatedly detaching/clearing.
 
-## 15. Cấp độ cache và đối tượng bị ảnh hưởng
+## 15. Cache Levels and Affected Targets
 
-Hãy giả sử một ứng dụng có hai request đang hoạt động:
+Suppose an application has two active requests:
 
 ```text
 EntityManager A (L1-A):
@@ -740,7 +740,7 @@ EntityManager A (L1-A):
 EntityManager B (L1-B):
     Product#10 (name = Old)
 
-SessionFactory (L2 chung):
+SessionFactory (shared L2):
     Product#10 -> Old
     Product#11 -> Other
 
@@ -749,54 +749,54 @@ Database:
     Product#11 -> Other
 ```
 
-Phạm vi sau mỗi thao tác:
+Scope after each operation:
 
 ### `emA.refresh(product10A)`
 
-- Làm mới trạng thái `product10A` dựa trên DB mà transaction A nhìn thấy.
-- `product11A` vẫn managed như trước.
-- `product10B` ở L1-B không tự bị viết lại chỉ vì A refresh.
-- L2 có thể được provider xử lý theo cơ chế của nó; không nên suy ra A đã evict mọi region.
+- Refreshes `product10A`'s state from the DB visible to transaction A.
+- `product11A` stays managed as before.
+- `product10B` in L1-B is not automatically rewritten just because A refreshed.
+- L2 may be handled by the provider per its mechanism; do not assume A evicted every region.
 
 ### `emA.detach(product10A)`
 
-- `product10A` trở thành detached.
-- `product11A` vẫn managed.
-- `product10B` vẫn managed trong B.
-- L2 không bị xóa.
+- `product10A` becomes detached.
+- `product11A` stays managed.
+- `product10B` stays managed in B.
+- L2 is not cleared.
 
 ### `emA.clear()`
 
-- `product10A` và `product11A` đều detached.
-- L1-B không bị ảnh hưởng.
-- L2 không bị xóa.
+- Both `product10A` and `product11A` are detached.
+- L1-B is unaffected.
+- L2 is not cleared.
 
 ### `emf.getCache().evict(Product.class, 10L)`
 
-- Entry L2 cho Product#10 bị loại.
-- `product10A` và `product10B` đang managed **không bị detach**.
-- L1-A và L1-B có thể tiếp tục trả các object cũ.
-- `Product#11` không phải mục tiêu của lệnh evict key 10.
+- L2 entry for Product#10 is removed.
+- Managed `product10A` and `product10B` **are not detached**.
+- L1-A and L1-B may continue returning the old objects.
+- `Product#11` is not targeted by evicting key 10.
 
 ### `emf.getCache().evictAll()`
 
-- Các entry entity trong JPA L2 bị evict theo provider.
-- L1-A và L1-B vẫn giữ managed entities.
-- Dữ liệu database không bị xóa.
-- Những request sau có thể phải nạp lại dữ liệu vào L2.
+- Entity entries in JPA L2 are evicted per provider.
+- L1-A and L1-B still hold their managed entities.
+- Database data is not deleted.
+- Subsequent requests may have to reload data into L2.
 
-Đây là lý do nói “tôi đã clear cache rồi” là thiếu thông tin. Hãy chỉ rõ **cache nào, session nào, entity nào, và dữ liệu nào cần được làm mới**.
+This is why saying "I already cleared the cache" lacks information. Specify **which cache, which session, which entity, and which data needs refreshing**.
 
-## 16. Cấu hình L2: không phải entity nào cũng được cache
+## 16. L2 Configuration: Not Every Entity Is Cached
 
-L2 không mặc định hoạt động cho mọi entity chỉ vì Hibernate tồn tại. Nó cần:
+L2 is not automatically active for all entities just because Hibernate is present. It requires:
 
-- Cấu hình provider/vùng cache phù hợp.
-- Chính sách cache concurrency thích hợp.
-- Entity/collection được khai báo tham gia cache theo cấu hình và shared-cache mode.
-- Cách invalidation tương thích với luồng cập nhật dữ liệu.
+- Appropriate cache provider/region configuration.
+- Suitable cache concurrency policy.
+- Entities/collections declared as cacheable per config and shared-cache mode.
+- An invalidation strategy compatible with data update flows.
 
-Ví dụ khái niệm với JPA/Hibernate:
+Conceptual example with JPA/Hibernate:
 
 ```java
 import jakarta.persistence.Cacheable;
@@ -817,51 +817,51 @@ public class CachedProduct {
 }
 ```
 
-`@Cacheable` là annotation JPA, còn `org.hibernate.annotations.Cache` là cấu hình riêng của Hibernate. Ví dụ này **không tự hoàn thành cấu hình cache**: cần provider cache được kết nối và cài đặt thực tế phù hợp phiên bản Hibernate và dependency của dự án.
+`@Cacheable` is a JPA annotation, while `org.hibernate.annotations.Cache` is Hibernate-specific configuration. This example **does not complete cache setup on its own**: you need a wired cache provider and real settings matching your Hibernate version and project dependencies.
 
-Các concurrency strategy thường có lựa chọn như read-only, read-write hoặc các chính sách khác tùy provider. Chọn sai chiến lược có thể gây stale reads, lỗi khi sửa entity hoặc hiệu năng kém.
+Concurrency strategies typically offer choices like read-only, read-write, or other policies depending on the provider. Choosing the wrong strategy can cause stale reads, errors when modifying entities, or poor performance.
 
-Nếu một entity không được đưa vào L2, gọi `cache.evict(Entity.class, id)` không tạo ra lợi ích thực tế.
+If an entity is not stored in L2, calling `cache.evict(Entity.class, id)` yields no practical benefit.
 
-### L2 và mô hình đa tenant
+### L2 and Multitenant Models
 
-Với multi-tenancy, cache key và cơ chế invalidation phải phân biệt tenant đúng theo mapping. Entity ID số 10 ở tenant A không được nhầm với ID 10 ở tenant B khi chúng thuộc các namespace khác nhau.
+With multi-tenancy, cache keys and invalidation mechanisms must distinguish tenants per mapping. Entity ID 10 in tenant A must not be confused with ID 10 in tenant B when they belong to separate namespaces.
 
-Nếu ứng dụng tự xây cache bên ngoài Hibernate, phải thiết kế key đầy đủ `(tenantId, entityType, id)` khi ID chỉ duy nhất trong tenant. Lời gọi xóa L2 của Hibernate không tự xóa Redis key do một service khác quản lý.
+If the application builds custom caches outside Hibernate, design full keys `(tenantId, entityType, id)` when IDs are unique only per tenant. Hibernate L2 eviction calls do not automatically delete Redis keys managed by another service.
 
-## 17. Query cache và collection cache là những lớp khác
+## 17. Query Cache and Collection Cache Are Separate Layers
 
-Hibernate có thể lưu:
+Hibernate can store:
 
-- **Entity cache:** dữ liệu entity theo khóa chính.
-- **Collection cache:** các entry liên quan tới collection role của entity.
-- **Query cache:** kết quả hoặc danh tính kết quả của một truy vấn đã đánh dấu cacheable.
-- **Natural-id cache:** phép ánh xạ natural key sang primary key khi được cấu hình.
-- **Cache riêng của ứng dụng:** ngoài Hibernate.
+- **Entity cache:** entity data keyed by primary key.
+- **Collection cache:** entries related to an entity's collection role.
+- **Query cache:** results or result identities of a query marked cacheable.
+- **Natural-id cache:** natural key to primary key mappings when configured.
+- **Application-specific caches:** outside Hibernate.
 
-Chúng không đồng nghĩa. Ví dụ xóa một entity entry:
+They are not synonymous. For instance, evicting one entity entry:
 
 ```java
 emf.getCache().evict(Product.class, 10L);
 ```
 
-không nên được mô tả là “đã xóa tất cả kết quả mọi query liên quan đến Product”. Provider có thể invalidate query cache theo những quy tắc riêng, nhưng phạm vi API gọi là **entity entry**.
+must not be described as "cleared all results of every query involving Product". The provider may invalidate query caches under specific rules, yet the API's scope is **an entity entry**.
 
-Nếu vấn đề nằm ở kết quả query cacheable, cần xem cấu hình query cache và chính sách invalidation tương ứng, ví dụ Hibernate API:
+If the issue lies in cacheable query results, check query cache configuration and its invalidation policy, e.g., Hibernate API:
 
 ```java
 sessionFactory.getCache().evictQueryRegions();
 ```
 
-Nếu vấn đề nằm ở một cached collection như `Order.lines`, cần xem cache của collection role phù hợp, không chỉ entry của `Order`.
+If the issue lies in a cached collection like `Order.lines`, inspect the matching collection role's cache, not just `Order`'s entry.
 
-**Khuyến nghị:** trước khi evict rộng, xác định thật sự dữ liệu stale đến từ L1, L2 entity region, collection cache, query cache hay một lớp cache ngoài Hibernate.
+**Recommendation:** before evicting broadly, pinpoint whether stale data comes from L1, L2 entity region, collection cache, query cache, or a cache outside Hibernate.
 
-## 18. JPA Cache và cache hints: yêu cầu theo từng truy cập
+## 18. JPA Cache and Cache Hints: Per-Access Directives
 
-Không phải mọi thao tác muốn dữ liệu mới đều cần evict toàn L2. JPA hỗ trợ các chính sách retrieve/store cache cho những query hoặc `find` cụ thể qua hints, tùy provider.
+Not every operation wanting fresh data requires evicting all of L2. JPA supports cache retrieve/store policies for specific queries or `find` calls via hints, depending on provider.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Map;
@@ -878,22 +878,22 @@ Map<String, Object> hints = Map.of(
 Product p = em.find(Product.class, 10L, hints);
 ```
 
-Đây là API Jakarta Persistence hiện đại; ứng dụng dùng namespace `javax.persistence` cũ có tên hint tương ứng theo phiên bản.
+This is the modern Jakarta Persistence API; applications using the older `javax.persistence` namespace have version-specific hint names.
 
-Ý nghĩa chung:
+General meaning:
 
-- `CacheRetrieveMode.BYPASS`: yêu cầu không lấy kết quả từ L2 cho lượt truy cập thích hợp.
-- `CacheStoreMode.REFRESH`: yêu cầu làm mới dữ liệu L2 theo quy tắc provider.
+- `CacheRetrieveMode.BYPASS`: requests not reading from L2 for that access.
+- `CacheStoreMode.REFRESH`: requests refreshing L2 data per provider rules.
 
-Nhưng một lưu ý rất quan trọng: **nếu entity đã managed trong L1**, `find` có thể trả lại chính instance từ L1; cache hints không phải là lệnh detach/clear/refresh entity đang được quản lý. Muốn làm mới managed object, `refresh` diễn đạt ý định rõ hơn.
+One critical caveat: **if the entity is already managed in L1**, `find` can still return that exact instance from L1; cache hints are not commands to detach/clear/refresh an already-managed entity. To refresh a managed object, `refresh` states intent much more clearly.
 
-Cache hints cũng không bảo đảm vượt qua isolation của database. Chúng giúp kiểm soát **cách provider dùng L2 trong truy cập**, không thay thế quản lý transaction.
+Cache hints also do not bypass database isolation. They control **how the provider uses L2 during access**, not replacing transaction management.
 
-## 19. Spring: EntityManager proxy và transaction boundaries
+## 19. Spring: EntityManager Proxy and Transaction Boundaries
 
-Trong Spring Data JPA hoặc Spring Boot, service thường là singleton nhưng `EntityManager` được tiêm qua `@PersistenceContext` thường là một **proxy định tuyến đến persistence context gắn với giao dịch hiện tại**.
+In Spring Data JPA or Spring Boot, services are typically singletons, yet an `EntityManager` injected via `@PersistenceContext` is usually a **proxy routing to the persistence context bound to the active transaction**.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -932,7 +932,7 @@ public class ProductService {
 
     @Transactional
     public void clearCurrentContext() {
-        em.flush(); // Chỉ nếu muốn giữ những thay đổi đang chờ.
+        em.flush(); // Only if wanting to keep pending changes.
         em.clear();
     }
 
@@ -942,41 +942,41 @@ public class ProductService {
 }
 ```
 
-Đọc code theo phạm vi:
+Reading the code by scope:
 
-- `refreshProduct` tác động entity được quản lý trong transaction hiện tại.
-- `stopTrackingProduct` chỉ detach entity của context transaction đó.
-- `clearCurrentContext` xóa L1 transaction hiện tại; method có thể ảnh hưởng tất cả entity managed của cùng unit of work.
-- `evictProductFromL2` dùng `EntityManagerFactory`, tác động tới cache chia sẻ; nó không cần một `EntityManager` cụ thể.
+- `refreshProduct` affects the managed entity in the current transaction.
+- `stopTrackingProduct` detaches only that transaction context's entity.
+- `clearCurrentContext` clears L1 of the current transaction; the method can affect all managed entities in the same unit of work.
+- `evictProductFromL2` uses `EntityManagerFactory`, targeting the shared cache; it does not need a specific `EntityManager`.
 
-Cẩn trọng khi gọi `clear()` trong service có nhiều repository cùng dùng transaction: các entity đã được nạp bởi repository trước đó cũng có thể trở thành detached. Không nên thêm `clear()` bên trong helper như một hành vi ẩn khiến caller mất managed state.
+Be cautious calling `clear()` in a service where multiple repositories share a transaction: entities loaded by earlier repositories also become detached. Do not put `clear()` inside a helper as a hidden behavior that strips managed state from callers.
 
-### `@Transactional(readOnly = true)` có ngăn refresh không?
+### Does `@Transactional(readOnly = true)` Prevent Refresh?
 
-Không nên dùng nhận định đơn giản rằng annotation read-only luôn cấm hoặc luôn cho phép mọi thao tác. Spring có thể thiết lập flush mode hoặc hint read-only khác nhau theo provider. `refresh` vẫn có chi phí và semantics riêng, còn transaction database có thể được cấu hình read-only ở tầng JDBC. Xác định chính sách dữ liệu mới/transaction rõ ràng trước khi gọi API.
+Do not rely on simplistic claims that a read-only annotation always forbids or always allows every operation. Spring can configure flush modes or read-only hints differently by provider. `refresh` still carries its own cost and semantics, and the database transaction can be configured read-only at the JDBC layer. Define freshness/transaction policies explicitly before invoking APIs.
 
 ### Open EntityManager in View
 
-Một ứng dụng có thể cấu hình mở persistence context xuyên qua phần xử lý web view. Điều này mở rộng vòng đời L1; có thể khiến dữ liệu đã tải tiếp tục nằm trong L1 ở phần còn lại của request.
+An application can be configured to keep the persistence context open across web view processing. This extends L1's lifetime and can keep loaded data sitting in L1 for the remainder of the request.
 
-Không nên dựa vào `refresh`/`clear` để “chữa” mọi vấn đề của một context sống quá lâu. Thường cần xem lại ranh giới transaction và kiến trúc tải DTO.
+Do not rely on `refresh`/`clear` to "cure" every issue of an overly long-lived context. Usually you should revisit transaction boundaries and DTO-loading architecture.
 
-## 20. Một thực nghiệm có ba lớp: L1, L2 và database
+## 20. A Three-Layer Experiment: L1, L2, and Database
 
-Giả sử L2 đã bật đúng cho `Product`, dữ liệu DB ban đầu:
+Suppose L2 is properly enabled for `Product`, with initial DB data:
 
 ```text
 Product#10.name = "Before"
 ```
 
-Trong `EntityManager A`:
+In `EntityManager A`:
 
 ```java
 Product p = emA.find(Product.class, 10L);
 // p.getName() == "Before"
 ```
 
-Một job độc lập commit:
+An independent job commits:
 
 ```sql
 UPDATE products
@@ -984,31 +984,31 @@ SET name = 'After'
 WHERE id = 10;
 ```
 
-Kịch bản quan sát:
+Observation scenarios:
 
-| Thao tác trên EM-A / cache | Kết quả cần hiểu |
+| Action on EM-A / Cache | Outcome to Understand |
 | --- | --- |
-| `emA.find(Product.class,10L)` lại | Thường lấy cùng `p` trong L1, có thể vẫn `Before` |
-| `emf.getCache().evict(Product.class,10L)` | Evict L2, nhưng `p` trong L1 vẫn có thể `Before` |
-| `emA.refresh(p)` | Làm mới `p` theo giá trị DB transaction nhìn thấy, có thể thành `After` |
-| `emA.detach(p)` | `p` không còn managed, nhưng field của `p` không tự đổi |
-| `emA.clear()` | L1-A rỗng; object `p` detached |
-| `emA.find(Product.class,10L)` sau clear | Lấy managed instance mới; có thể dùng L2 nếu entry còn |
-| `emf.getCache().evictAll()` | Loại entity L2; không sửa object hiện tại của EM-A hoặc EM-B |
+| `emA.find(Product.class, 10L)` again | Usually returns same `p` in L1, likely still `Before` |
+| `emf.getCache().evict(Product.class, 10L)` | Evicts L2, yet `p` in L1 can still be `Before` |
+| `emA.refresh(p)` | Refreshes `p` to DB value visible to transaction, potentially `After` |
+| `emA.detach(p)` | `p` stops being managed, yet `p`'s fields do not auto-change |
+| `emA.clear()` | L1-A emptied; object `p` detached |
+| `emA.find(Product.class, 10L)` after clear | Fetches new managed instance; may use L2 if entry remains |
+| `emf.getCache().evictAll()` | Removes L2 entities; does not modify existing objects in EM-A or EM-B |
 
-Để quan sát rõ đường đọc thực sự, có thể kết hợp:
+To clearly observe the actual read path, combine:
 
-- Log SQL Hibernate.
-- Kiểm tra đối tượng managed bằng `em.contains(p)`.
-- Kiểm tra cache cấp hai bằng `emf.getCache().contains(Product.class,10L)` theo hỗ trợ provider.
-- Tạo hai transaction với commit rõ ràng.
-- Đọc native SQL ở transaction mới khi cần xác nhận giá trị vật lý trong DB.
+- Hibernate SQL logging.
+- Checking managed status with `em.contains(p)`.
+- Checking second-level cache with `emf.getCache().contains(Product.class, 10L)` per provider support.
+- Running two transactions with explicit commits.
+- Reading via native SQL in a fresh transaction when needing to confirm physical DB values.
 
-Kết quả cache có thể khác theo concurrency strategy và provider; mục đích của bài thực nghiệm là phân biệt phạm vi, không khẳng định một chuỗi SQL cố định.
+Cache outcomes can vary by concurrency strategy and provider; the experiment's goal is distinguishing scopes, not claiming a fixed SQL sequence.
 
-## 21. Ví dụ mã minh họa sự khác biệt của L1
+## 21. Code Example Illustrating L1 Differences
 
-Một đoạn đơn giản không cần bật L2:
+A simple snippet requiring no L2 setup:
 
 ```java
 @Transactional
@@ -1025,332 +1025,332 @@ public void demonstrateFirstLevelCache(Long id) {
     System.out.println(em.contains(first)); // false.
 
     Product third = em.find(Product.class, id);
-    System.out.println(first == third); // Thường false.
+    System.out.println(first == third); // Typically false.
 
     em.clear();
     System.out.println(em.contains(third)); // false.
 }
 ```
 
-Điểm thấy được:
+Key takeaways shown:
 
-1. `find` hai lần trong cùng L1 dùng cùng managed instance.
-2. `detach(first)` chỉ bỏ `first` khỏi L1.
-3. `find` tiếp theo có thể tạo managed instance mới, nhưng vẫn lấy dữ liệu từ L2 hoặc DB theo cấu hình.
-4. `clear` bỏ tất cả managed entries.
+1. Calling `find` twice in the same L1 uses the same managed instance.
+2. `detach(first)` removes only `first` from L1.
+3. The next `find` can create a new managed instance, fetching data from L2 or DB as configured.
+4. `clear` removes all managed entries.
 
-Không có bước nào ở đây yêu cầu xóa L2.
+None of these steps calls for clearing L2.
 
-## 22. So sánh với `close()`, `remove()`, `flush()` và `rollback()`
+## 22. Comparing with `close()`, `remove()`, `flush()`, and `rollback()`
 
-Các API khác cũng dễ bị gộp chung vào “quản lý trạng thái”.
+Other APIs are also easily lumped into "state management".
 
-| API | Câu hỏi nó giải quyết |
+| API | Question It Solves |
 | --- | --- |
-| `refresh(p)` | Làm mới trạng thái một managed entity từ DB |
-| `detach(p)` | Ngừng theo dõi một entity cụ thể |
-| `clear()` | Ngừng theo dõi tất cả managed entities trong context |
-| `close()` | Kết thúc vòng đời EntityManager/Session theo quyền sở hữu |
-| `remove(p)` | Đánh dấu entity managed để xóa khỏi persistence khi flush/commit |
-| `flush()` | Đồng bộ thay đổi pending xuống DB trong transaction |
-| `rollback()` | Hủy transaction theo cơ chế DB/transaction manager |
-| `emf.getCache().evict(...)` | Loại dữ liệu khỏi L2, không xóa entity DB |
-| `emf.getCache().evictAll()` | Loại entity entries khỏi L2 theo JPA API |
+| `refresh(p)` | Refreshes a managed entity's state from DB |
+| `detach(p)` | Stops tracking one specific entity |
+| `clear()` | Stops tracking all managed entities in context |
+| `close()` | Ends EntityManager/Session lifecycle per ownership |
+| `remove(p)` | Marks managed entity for deletion from persistence at flush/commit |
+| `flush()` | Synchronizes pending changes down to DB within transaction |
+| `rollback()` | Aborts transaction via DB/transaction manager mechanism |
+| `emf.getCache().evict(...)` | Removes data from L2 without deleting DB entity |
+| `emf.getCache().evictAll()` | Removes entity entries from L2 per JPA API |
 
-### Clear vs close
+### Clear vs. Close
 
-`clear()` chỉ làm rỗng Persistence Context; `EntityManager` vẫn có thể được dùng tiếp nếu còn mở và hợp lệ.
+`clear()` only empties the Persistence Context; `EntityManager` can still be used while open and valid.
 
-`close()` kết thúc vòng đời của một `EntityManager` **do ứng dụng sở hữu**. Trong Spring/container, không tự gọi close trên proxy EntityManager do framework quản lý, vì container có trách nhiệm giải phóng nó.
+`close()` ends the lifecycle of an **application-owned** `EntityManager`. In Spring/containers, do not manually call close on a framework-managed EntityManager proxy, because the container owns releasing it.
 
-### Detach vs remove
+### Detach vs. Remove
 
-`detach` không xóa dòng; `remove` có thể dẫn tới `DELETE`. Hai tên này không thay thế cho nhau.
+`detach` does not delete rows; `remove` can lead to `DELETE`. The two names are not interchangeable.
 
-### Refresh vs rollback
+### Refresh vs. Rollback
 
-`refresh` đọc lại entity nhưng không đảo ngược mọi thao tác đã flush trong transaction. Muốn hủy transaction đang thực hiện, dùng rollback qua transaction manager.
+`refresh` re-reads an entity but does not undo operations already flushed in the transaction. To cancel an active transaction, roll back through the transaction manager.
 
-### Clear vs flush
+### Clear vs. Flush
 
-`flush` đẩy thay đổi xuống DB; `clear` làm context thôi quản lý entity. Kết hợp `flush(); clear();` là mẫu batch khi cần xử lý nhiều entity mà không giữ toàn bộ trong L1. Đảo thứ tự có thể bỏ mất các thay đổi chưa được flush.
+`flush` pushes changes to the DB; `clear` stops the context from managing entities. Combining `flush(); clear();` is a batch pattern when processing many entities without retaining all of them in L1. Reversing the order can discard unflushed changes.
 
-## 23. Khi nào phải cân nhắc cả cache và transaction isolation?
+## 23. When Must Both Cache and Transaction Isolation Be Considered?
 
-Giả sử một giao dịch A đọc `Product#10`; giao dịch B cập nhật và commit. Sau đó A gọi `refresh`.
+Suppose transaction A reads `Product#10`; transaction B updates and commits. Afterward A calls `refresh`.
 
-Trong database có MVCC và isolation như REPEATABLE READ, giao dịch A có thể **tiếp tục quan sát snapshot** được thiết lập trước đó. Trong READ COMMITTED, A có thể thấy giá trị commit mới theo quy tắc DB.
+In a database with MVCC and isolation like REPEATABLE READ, transaction A may **continue observing the snapshot** established earlier. Under READ COMMITTED, A can see the newly committed value per DB rules.
 
-Tương tự, nếu hệ thống đọc từ replica chưa bắt kịp primary, việc xóa L1 và L2 vẫn không biến replica thành nhất quán tức thời. “Dữ liệu cũ” có thể đến từ:
+Similarly, if the system reads from a replica lagging behind the primary, wiping L1 and L2 still does not make the replica instantaneously consistent. "Stale data" can come from:
 
-- Persistence Context L1.
-- L2 entity cache hoặc collection cache.
+- L1 Persistence Context.
+- L2 entity cache or collection cache.
 - Query cache.
-- Cache ứng dụng.
+- Application cache.
 - Transaction snapshot.
 - Database replica lag.
-- Một job chưa commit.
-- Client giữ DTO cũ.
-- Tranh chấp optimistic locking.
+- An uncommitted job.
+- Client holding a stale DTO.
+- Optimistic locking contention.
 
-**Chẩn đoán nguồn stale state trước khi evict.** Nếu vấn đề là replica lag, xóa L2 sẽ tăng tải đọc mà không giải quyết gốc rễ.
+**Diagnose the source of stale state before evicting.** If the cause is replica lag, clearing L2 increases read load without fixing the root issue.
 
-### Optimistic locking với `@Version`
+### Optimistic Locking with `@Version`
 
-`@Version` giúp phát hiện nhiều trường hợp update dựa trên trạng thái cũ:
+`@Version` helps detect many updates based on stale state:
 
 ```java
 @Version
 private Long version;
 ```
 
-Khi transaction B commit cập nhật và tăng version, transaction A sửa entity phiên bản cũ có thể gặp optimistic locking conflict khi flush. `refresh` có thể cập nhật entity A lên version mới, nhưng đồng thời **ghi đè các sửa đổi local** của A.
+When transaction B commits an update and increments version, transaction A modifying an older-version entity can hit an optimistic locking conflict at flush. `refresh` can update entity A to the new version, yet at the same time **overwrites A's local edits**.
 
-Vì thế, không nên tự động gọi refresh để “né optimistic lock” mà không giải quyết conflict nghiệp vụ; đôi khi UI phải cho người dùng chọn giữ thay đổi, tải phiên bản mới hoặc merge theo quy tắc domain.
+Therefore, do not automatically call refresh to "dodge optimistic locks" without resolving business conflicts; sometimes the UI must let the user choose whether to keep changes, load the new version, or merge per domain rules.
 
-## 24. Hiệu năng: đừng lạm dụng xóa cache
+## 24. Performance: Do Not Overuse Cache Eviction
 
-Cache giúp giảm số lần truy cập database khi dữ liệu phù hợp để cache. Nếu mỗi lần đọc đều gọi:
+Caches reduce database accesses when data is cache-friendly. If every read calls:
 
 ```java
 emf.getCache().evictAll();
 ```
 
-ứng dụng có thể vô hiệu hóa phần lớn lợi ích L2, tăng số SQL, làm giảm throughput và tạo cache stampede khi nhiều request cùng phải nạp lại dữ liệu.
+the application can negate most L2 benefits, increase SQL counts, reduce throughput, and trigger cache stampedes when many requests reload data at once.
 
-Tương tự, gọi `em.refresh(p)` sau **mọi** `em.find(...)` thường làm tăng round-trip không cần thiết và khiến ứng dụng mất lợi ích L1 cho lượt truy cập ấy.
+Similarly, calling `em.refresh(p)` after **every** `em.find(...)` usually adds unnecessary round trips and forfeits L1 benefits for that access.
 
-Một chiến lược tốt hơn:
+A better strategy:
 
-1. Xác định entity nào cần dữ liệu nhất quán chặt và entity nào có thể chịu stale nhỏ.
-2. Dùng transaction boundaries ngắn, tránh giữ Persistence Context lâu không cần thiết.
-3. Chọn cache concurrency strategy và eviction policy theo dữ liệu.
-4. Khi writer ngoài Hibernate thay đổi dữ liệu, invalidate **những entry/region liên quan** thay vì xóa toàn hệ thống nếu có thể.
-5. Với dữ liệu phải luôn đọc từ DB, có thể không cache entity đó hoặc dùng cache hints phù hợp.
-6. Đánh giá cache hit/miss, số SQL, latency và DB load khi tối ưu.
+1. Identify which entities require tight consistency and which tolerate minor staleness.
+2. Use short transaction boundaries; avoid keeping Persistence Contexts open longer than needed.
+3. Choose cache concurrency strategies and eviction policies suited to the data.
+4. When out-of-Hibernate writers alter data, invalidate **affected entries/regions** rather than wiping the whole system if possible.
+5. For data that must always be read from the DB, omit caching that entity or use appropriate cache hints.
+6. Measure cache hits/misses, SQL counts, latency, and DB load when tuning.
 
-Xóa cache là thao tác vận hành có tác động đến những request khác; đừng coi nó là phương thức “làm mới” miễn phí.
+Clearing caches is an operational action impacting other requests; do not treat it as a free "refresh" method.
 
-## 25. Các lỗi thường gặp
+## 25. Common Mistakes
 
-### Lỗi 1: gọi `clear()` rồi tin rằng đã xóa L2
+### Mistake 1: Calling `clear()` and Believing L2 Was Cleared
 
-`clear` chỉ làm rỗng L1 hiện tại. Lượt `find` sau có thể lấy dữ liệu từ L2 nếu cache được bật.
+`clear` empties only the current L1. The next `find` can fetch data from L2 if caching is enabled.
 
-**Khắc phục:** xác định có thực sự cần evict L2 không; dùng `Cache.evict` phù hợp hoặc `refresh` nếu cần làm mới managed entity.
+**Fix:** check whether L2 eviction is truly needed; use `Cache.evict` appropriately or `refresh` to update a managed entity.
 
-### Lỗi 2: gọi `Cache.evict(...)` nhưng object vẫn cũ
+### Mistake 2: Calling `Cache.evict(...)` Yet the Object Remains Stale
 
-Vì object đang nằm trong L1, `em.find` trả lại cùng tham chiếu.
+Because the object sits in L1, `em.find` returns the same reference.
 
-**Khắc phục:** dùng `refresh` trên managed entity hoặc kết thúc/tái tạo context phù hợp; eviction L2 không tự đồng bộ L1.
+**Fix:** use `refresh` on the managed entity or end/recreate the context appropriately; L2 eviction does not auto-sync L1.
 
-### Lỗi 3: nghĩ `refresh` là cách “chỉ đọc lại mà không đụng local changes”
+### Mistake 3: Thinking `refresh` Only "Re-reads Without Touching Local Changes"
 
-`refresh` ghi đè state của managed entity. Sửa đổi chưa flush có thể bị mất.
+`refresh` overwrites managed entity state. Unflushed edits can be lost.
 
-**Khắc phục:** quyết định trước điều gì là nguồn dữ liệu đúng; không refresh khi còn thay đổi local cần giữ mà chưa xử lý.
+**Fix:** decide beforehand which source of truth wins; do not refresh while local changes needing preservation remain unhandled.
 
-### Lỗi 4: detach entity rồi mong nó tự cập nhật từ DB
+### Mistake 4: Detaching an Entity and Expecting It to Auto-Update from DB
 
-`detach` chỉ ngừng quản lý, không nạp dữ liệu. Detached object giữ các field hiện tại.
+`detach` merely stops management; it does not load data. Detached objects keep their current fields.
 
-**Khắc phục:** tìm managed object mới và refresh/tải lại khi có nhu cầu dữ liệu mới.
+**Fix:** look up a new managed object and refresh/reload when fresh data is needed.
 
-### Lỗi 5: gọi `em.refresh(detached)`
+### Mistake 5: Calling `em.refresh(detached)`
 
-Đối tượng không còn managed có thể làm JPA ném `IllegalArgumentException`.
+An object that is no longer managed can cause JPA to throw `IllegalArgumentException`.
 
-**Khắc phục:** refresh đúng managed instance trong context, không refresh một DTO hoặc entity detached.
+**Fix:** refresh a managed instance inside the context, never a DTO or detached entity.
 
-### Lỗi 6: dùng `clear()` để hủy một cập nhật đã flush
+### Mistake 6: Using `clear()` to Cancel a Flushed Update
 
-`clear` không rollback SQL đã được flush trong transaction.
+`clear` does not roll back SQL already flushed in the transaction.
 
-**Khắc phục:** dùng transaction rollback nếu muốn hủy cả giao dịch.
+**Fix:** use transaction rollback if wanting to cancel the whole transaction.
 
-### Lỗi 7: gọi `clear()` trước `flush()` trong batch
+### Mistake 7: Calling `clear()` Before `flush()` in a Batch
 
-Thay đổi pending có thể bị bỏ, khiến dữ liệu không được lưu như dự định.
+Pending changes can be discarded, leaving data unsaved contrary to intent.
 
-**Khắc phục:** nếu muốn ghi các thay đổi, flush trước khi clear và commit transaction ở ranh giới đúng.
+**Fix:** if changes must be saved, flush before clear and commit the transaction at the right boundary.
 
-### Lỗi 8: dùng `Session.evict` nhưng nghĩ đang evict L2
+### Mistake 8: Calling `Session.evict` Thinking It Evicts L2
 
-`Session.evict(entity)` làm entity detached khỏi L1; `SessionFactory.getCache().evictEntityData(...)` mới nhắm tới L2.
+`Session.evict(entity)` detaches the entity from L1; `SessionFactory.getCache().evictEntityData(...)` targets L2.
 
-**Khắc phục:** đọc đúng **đối tượng nhận method**.
+**Fix:** inspect **the exact receiver object** of the method.
 
-### Lỗi 9: dùng `Cache.evictAll()` như xóa tất cả mọi loại cache
+### Mistake 9: Using `Cache.evictAll()` Expecting It Clears All Cache Kinds
 
-JPA Cache API tập trung vào cache entity; query cache, collection cache hoặc Redis ứng dụng có thể cần API riêng.
+The JPA Cache API focuses on entity caches; query caches, collection caches, or application Redis caches may need separate APIs.
 
-**Khắc phục:** xác định tên cache region và chính sách invalidation cụ thể.
+**Fix:** identify exact cache region names and invalidation policies.
 
-### Lỗi 10: bật L2 rồi không xử lý writer ngoài Hibernate
+### Mistake 10: Enabling L2 Without Handling Out-of-Hibernate Writers
 
-Một job SQL trực tiếp làm DB đổi nhưng cached entries vẫn cũ.
+A direct SQL job updates the DB while cached entries stay stale.
 
-**Khắc phục:** xây cơ chế invalidation khi dữ liệu đổi ngoài ORM, có tính tới clustering và các luồng truy cập khác.
+**Fix:** build invalidation mechanisms when data changes outside the ORM, accounting for clustering and concurrent access paths.
 
-### Lỗi 11: clear trong service phụ làm caller mất managed entities
+### Mistake 11: Clearing in a Sub-Service Drops Caller's Managed Entities
 
-Một method nội bộ gọi `em.clear()` trong cùng transaction, khiến các entity mà caller đang xử lý thành detached ngoài dự kiến.
+An internal method calls `em.clear()` inside the same transaction, unexpectedly detaching entities the caller is still processing.
 
-**Khắc phục:** kiểm soát rõ ownership của Persistence Context; không clear ẩn trong helper dùng chung.
+**Fix:** control Persistence Context ownership explicitly; never clear silently inside shared helpers.
 
-### Lỗi 12: tin rằng refresh luôn thấy transaction khác vừa ghi
+### Mistake 12: Believing Refresh Always Sees What Another Transaction Just Wrote
 
-Nếu transaction kia chưa commit hoặc isolation hiện tại giữ snapshot cũ, refresh có thể chưa thấy thay đổi.
+If the other transaction hasn't committed yet or current isolation pins an old snapshot, refresh may not see the change.
 
-**Khắc phục:** kiểm tra commit, isolation và read replica trước khi đổ lỗi cho cache.
+**Fix:** inspect commit status, isolation, and read replicas before blaming the cache.
 
-### Lỗi 13: xóa toàn L2 để giải quyết N+1
+### Mistake 13: Wiping All of L2 to Fix N+1
 
-Evict cache không xử lý mẫu truy vấn N+1 và thậm chí có thể làm nhiều SELECT hơn.
+Cache eviction does not fix N+1 query patterns and can even trigger more SELECTs.
 
-**Khắc phục:** phân tích fetch plan, entity graph, batch fetching và projections.
+**Fix:** analyze fetch plans, entity graphs, batch fetching, and projections.
 
-### Lỗi 14: tưởng `Cache.evict(...)` xóa dữ liệu ở DB
+### Mistake 14: Thinking `Cache.evict(...)` Deletes Data in the DB
 
-Evict cache không phải `DELETE`.
+Cache eviction is not `DELETE`.
 
-**Khắc phục:** dùng `remove` hoặc repository delete trong transaction nếu nghiệp vụ thật sự muốn xóa bản ghi.
+**Fix:** use `remove` or repository delete inside a transaction when business logic genuinely wants to delete the record.
 
-### Lỗi 15: làm mới entity nhưng quên association
+### Mistake 15: Refreshing an Entity and Forgetting Associations
 
-Refresh có phạm vi entity và cascade mapping; collection/association lazy hoặc cache riêng có thể cần xử lý khác.
+Refresh is scoped to the entity and cascade mappings; lazy collections/associations or separate caches may need separate handling.
 
-**Khắc phục:** xem các quan hệ, cascade REFRESH và loại cache đang stale; không giả định refresh một object luôn đồng bộ toàn bộ aggregate.
+**Fix:** check relationships, cascade REFRESH, and which cache is stale; do not assume refreshing one object always syncs the entire aggregate.
 
-### Lỗi 16: xóa cache khi nguồn stale là phía client
+### Mistake 16: Clearing Server Caches When Stale State Is on the Client
 
-Backend có thể đã có dữ liệu đúng nhưng UI đang giữ DTO hoặc HTTP cache cũ.
+The backend may already have accurate data while the UI holds a stale DTO or HTTP cache.
 
-**Khắc phục:** kiểm tra timestamp, request/network, response và mọi lớp cache trước khi làm việc tốn chi phí ở DB.
+**Fix:** inspect timestamps, network requests, responses, and every cache layer before doing expensive DB work.
 
-## 26. Bài thực hành tư duy
+## 26. Thought Exercises
 
-### Bài 1: chỉ một entity thay đổi ngoài Hibernate
+### Exercise 1: Only One Entity Changed Outside Hibernate
 
-Bạn đã tải `Product#10` và `Product#11` trong một `EntityManager`. Một stored procedure vừa cập nhật `Product#10`, còn bạn muốn tiếp tục sử dụng cả hai entity trong cùng context.
+You loaded `Product#10` and `Product#11` in one `EntityManager`. A stored procedure just updated `Product#10`, and you want to continue using both entities in the same context.
 
-**Lựa chọn:** `em.refresh(product10)` có ý nghĩa trực tiếp nhất nếu bạn muốn giữ `Product#11` managed, với điều kiện transaction thấy dữ liệu mới. Không dùng `clear()` nếu không muốn detach `Product#11`.
+**Choice:** `em.refresh(product10)` is the most direct choice to keep `Product#11` managed, provided the transaction sees the new data. Do not use `clear()` if you do not want to detach `Product#11`.
 
-### Bài 2: chỉ muốn ngừng dirty checking cho một entity
+### Exercise 2: Only Want to Stop Dirty Checking One Entity
 
-Bạn không cần chỉnh sửa thêm `Product#10` nhưng vẫn cần theo dõi `Product#11`.
+You do not need further edits to `Product#10` yet still need to track `Product#11`.
 
-**Lựa chọn:** `em.detach(product10)`. Không evict L2 vì yêu cầu không liên quan cache dùng chung.
+**Choice:** `em.detach(product10)`. Do not evict L2 because the requirement has nothing to do with the shared cache.
 
-### Bài 3: import 50.000 entity
+### Exercise 3: Importing 50,000 Entities
 
-Bạn muốn giới hạn bộ nhớ L1 sau mỗi 100 entity được persist.
+You want to bound L1 memory after every 100 persisted entities.
 
-**Lựa chọn:** `em.flush(); em.clear();` ở các mốc thích hợp. Transaction vẫn phải được commit sau khi xử lý thành công.
+**Choice:** `em.flush(); em.clear();` at suitable checkpoints. The transaction must still be committed after processing succeeds.
 
-### Bài 4: một batch job cập nhật bảng trực tiếp
+### Exercise 4: A Batch Job Updates the Table Directly
 
-L2 đang bật; job vừa thay đổi hàng nghìn entity nhưng các request mới có thể nhận dữ liệu cũ.
+L2 is enabled; the job just modified thousands of entities, yet new requests might receive stale data.
 
-**Lựa chọn:** thiết kế invalidation của L2 tương ứng với phạm vi hàng bị thay đổi, phối hợp xử lý các Persistence Context đang sống nếu cần. Không mặc định chỉ gọi `clear` ở một request là đủ.
+**Choice:** design L2 invalidation matching the scope of modified rows, coordinating with any live Persistence Contexts if needed. Do not assume calling `clear` in a single request suffices.
 
-### Bài 5: đã evict Product#10 khỏi L2, nhưng `em.find` vẫn trả tên cũ
+### Exercise 5: Evicted `Product#10` from L2, Yet `em.find` Still Returns the Old Name
 
-**Giải thích:** `Product#10` đã ở trong L1 của EntityManager hiện tại. L1 được ưu tiên cho identity và managed state.
+**Explanation:** `Product#10` is already in L1 of the current EntityManager. L1 takes precedence for identity and managed state.
 
-### Bài 6: một màn hình sửa dữ liệu có thay đổi chưa lưu
+### Exercise 6: An Edit Screen Has Unsaved Changes
 
-User đổi `price` rồi ứng dụng gọi `refresh` và nhận lại giá cũ.
+The user changed `price`, then the application called `refresh` and got the old price back.
 
-**Giải thích:** refresh ghi đè state từ DB. Đây là hành vi có chủ ý của API, không phải lỗi dirty checking.
+**Explanation:** refresh overwrites state from the DB. This is intentional API behavior, not a dirty-checking bug.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. `refresh(p)` và `detach(p)` khác nhau căn bản ở đâu?**
+**1. What is the fundamental difference between `refresh(p)` and `detach(p)`?**
 
-`refresh` đọc lại trạng thái DB vào entity managed; `detach` ngừng quản lý entity và không đọc lại giá trị.
+`refresh` reloads DB state into a managed entity; `detach` stops managing the entity without reloading values.
 
-**2. `clear()` có xóa mọi entry L2 không?**
+**2. Does `clear()` delete all L2 entries?**
 
-Không. Nó xóa L1 của EntityManager hiện tại.
+No. It clears L1 of the current EntityManager.
 
-**3. Sau `Cache.evict(Product.class,10L)`, EntityManager đã tải `Product#10` có tự nhận giá mới không?**
+**3. After `Cache.evict(Product.class, 10L)`, does an EntityManager that already loaded `Product#10` automatically pick up the new price?**
 
-Không mặc nhiên. Managed object trong L1 vẫn tồn tại.
+Not by itself. The managed object in L1 still remains.
 
-**4. `Session.evict(product)` tác động ở đâu?**
+**4. Where does `Session.evict(product)` act?**
 
-Ở L1 của Session, tương tự detach. Muốn evict L2 dùng Cache API thuộc SessionFactory/EntityManagerFactory.
+On the Session's L1, similar to detach. To evict L2, use the Cache API on SessionFactory/EntityManagerFactory.
 
-**5. `EntityManagerFactory.getCache().evictAll()` có xóa record khỏi bảng không?**
+**5. Does `EntityManagerFactory.getCache().evictAll()` delete records from the table?**
 
-Không. Nó là thao tác cache, không phải SQL DELETE.
+No. It is a cache operation, not SQL DELETE.
 
-**6. Vì sao `refresh` có thể làm mất dữ liệu người dùng vừa sửa?**
+**6. Why can `refresh` lose data a user just edited?**
 
-Vì refresh lấy lại trạng thái từ DB và ghi đè những thay đổi trên managed entity chưa được đồng bộ phù hợp.
+Because refresh restores state from the DB and overwrites unsynchronized changes on the managed entity.
 
-**7. Vì sao `flush(); clear();` thường xuất hiện trong batch processing?**
+**7. Why do `flush(); clear();` often appear together in batch processing?**
 
-Flush gửi pending SQL xuống DB, còn clear giải phóng managed entities khỏi L1 để tránh context tăng quá lớn. Commit là thao tác riêng của transaction.
+Flush sends pending SQL to the DB, while clear releases managed entities from L1 to prevent unbounded context growth. Commit is a separate transaction operation.
 
-**8. Nếu một bulk JPQL UPDATE vừa thay đổi hàng, vì sao object managed có thể vẫn cũ?**
+**8. If a bulk JPQL UPDATE just modified a row, why can the managed object stay stale?**
 
-Vì bulk DML không cập nhật từng object managed như dirty checking thông thường. Cần refresh/clear phù hợp để đồng bộ context.
+Because bulk DML does not update individual managed objects like standard dirty checking. Appropriate refresh/clear is needed to resync context.
 
-**9. Refresh có luôn thấy bản ghi mới nhất từ transaction khác không?**
+**9. Does refresh always see the latest record from another transaction?**
 
-Không. Nó còn phụ thuộc transaction kia đã commit chưa, isolation, read replica và các quy tắc database.
+No. It still depends on whether the other transaction committed, isolation, read replicas, and database rules.
 
-**10. Nếu muốn xóa query cache của Hibernate, có nên mặc định gọi JPA `Cache.evictAll()` là đủ không?**
+**10. To clear Hibernate's query cache, should you assume JPA `Cache.evictAll()` suffices?**
 
-Không. Query cache có API/vùng riêng trong Hibernate; cần xác định phạm vi thật sự cần invalidation.
+No. Query cache has its own API/regions in Hibernate; identify the exact scope needing invalidation.
 
-**11. Nếu entity detached bị sửa sau `detach`, Hibernate có tự flush thay đổi đó khi transaction commit không?**
+**11. If a detached entity is edited after `detach`, does Hibernate auto-flush that change on transaction commit?**
 
-Không. Entity ấy không còn managed trong context hiện tại; muốn lưu phải có thao tác persistence hợp lệ trong một context phù hợp.
+No. That entity is no longer managed in the current context; saving requires a valid persistence operation in an appropriate context.
 
-**12. Nếu L2 bị tắt, gọi `clear` rồi `find` có nhất thiết luôn thấy cập nhật của transaction khác không?**
+**12. If L2 is disabled, does calling `clear` then `find` always see updates from other transactions?**
 
-Chưa chắc. Query có thể đọc DB nhưng transaction isolation vẫn giới hạn dữ liệu nhìn thấy.
+Not necessarily. The query can hit the DB, yet transaction isolation still restricts visible data.
 
-## 28. Quy trình lựa chọn thao tác đúng
+## 28. Process for Choosing the Right Operation
 
-Trước khi chọn một lời gọi, hãy trả lời ba câu hỏi:
+Before picking a call, answer three questions:
 
-**Câu hỏi 1 — Bạn muốn thay đổi giá trị, trạng thái quản lý hay bộ nhớ đệm?**
+**Question 1 — Do you want to change values, management state, or cached data?**
 
-- Muốn giá trị Java cập nhật theo database: xem `refresh`.
-- Muốn entity ngừng managed: xem `detach`.
-- Muốn tất cả entities không còn managed: xem `clear`.
-- Muốn entry không còn trong L2 dùng chung: xem `Cache.evict`.
+- Want Java values updated from the database: consider `refresh`.
+- Want an entity to stop being managed: consider `detach`.
+- Want all entities to stop being managed: consider `clear`.
+- Want an entry removed from shared L2: consider `Cache.evict`.
 
-**Câu hỏi 2 — Phạm vi tác động là gì?**
+**Question 2 — What is the scope of impact?**
 
-- Một entity của một context?
-- Toàn context của một transaction?
-- Một entry entity trong cache dùng chung?
-- Một cache region, toàn bộ L2 hoặc cả query/collection caches?
+- One entity in one context?
+- The entire context of one transaction?
+- One entity entry in the shared cache?
+- A cache region, all of L2, or query/collection caches too?
 
-Không chọn thao tác có phạm vi rộng hơn cần thiết nếu không có lý do vận hành rõ.
+Do not choose an operation with a wider scope than necessary without a clear operational reason.
 
-**Câu hỏi 3 — Có dữ liệu chưa flush hoặc transaction đang mở không?**
+**Question 3 — Is there unflushed data or an active transaction?**
 
-- `refresh` có thể ghi đè thay đổi local.
-- `detach`/`clear` có thể làm bỏ pending changes chưa flush.
-- `flush` không commit.
-- `rollback` mới là cơ chế hủy transaction.
-- Cache eviction không thay đổi transaction isolation và không xóa object đang managed.
+- `refresh` can overwrite local edits.
+- `detach`/`clear` can drop unflushed pending changes.
+- `flush` does not commit.
+- `rollback` is the mechanism to cancel a transaction.
+- Cache eviction does not alter transaction isolation or delete managed objects.
 
-## 29. Ghi nhớ cốt lõi
+## 29. Key Takeaways
 
-- **`refresh(entity)`:** làm mới trạng thái của **managed entity** từ database theo khả năng nhìn thấy của transaction; có thể ghi đè sửa đổi chưa flush.
-- **`detach(entity)` / `Session.evict(entity)`:** ngừng quản lý **một entity** trong L1; không xóa DB và không làm mới field.
-- **`clear()`:** ngừng quản lý **toàn bộ entity** trong Persistence Context hiện tại; không xóa L2 và không rollback SQL đã flush.
-- **`EntityManagerFactory.getCache().evict(...)`:** xóa entry/region **L2 dùng chung**; không làm các entity đã managed trong L1 tự thay đổi.
-- **`Cache.evictAll()`:** xóa entity data khỏi JPA L2; query cache, collection cache và cache ứng dụng có thể cần API riêng.
-- **`flush()` khác `commit()` và `rollback()`:** không dùng một thao tác cache để thay thế quản lý transaction.
-- **Dữ liệu cũ không nhất thiết do cache:** isolation, transaction chưa commit, replica lag và client cache cũng có thể là nguyên nhân.
+- **`refresh(entity)`:** refreshes a **managed entity's** state from the database per transaction visibility; can overwrite unflushed edits.
+- **`detach(entity)` / `Session.evict(entity)`:** stops managing **one entity** in L1; does not delete from DB and does not refresh fields.
+- **`clear()`:** stops managing **all entities** in the current Persistence Context; does not clear L2 and does not roll back flushed SQL.
+- **`EntityManagerFactory.getCache().evict(...)`:** removes entries/regions from **shared L2**; does not mutate already-managed entities in L1.
+- **`Cache.evictAll()`:** clears entity data from JPA L2; query caches, collection caches, and application caches may need separate APIs.
+- **`flush()` differs from `commit()` and `rollback()`:** never use a cache operation to replace transaction management.
+- **Stale data is not necessarily caused by cache:** isolation, uncommitted transactions, replica lag, and client caches can also be responsible.
 
-Khi xử lý một giá trị stale trong Hibernate, điều quan trọng nhất là **xác định nó đang nằm ở đâu và ai đang sở hữu nó**. Làm mới đối tượng đã managed, detach một đối tượng, clear Persistence Context và evict L2 là bốn hành động khác nhau. Chọn đúng API theo phạm vi sẽ giúp bảo toàn thay đổi chưa lưu, tránh mất dữ liệu không mong muốn và hạn chế chi phí truy vấn database không cần thiết.
+When dealing with a stale value in Hibernate, the most important step is **identifying where it lives and who owns it**. Refreshing a managed object, detaching an object, clearing the Persistence Context, and evicting L2 are four distinct actions. Picking the right API for the scope preserves unsaved edits, prevents accidental data loss, and avoids unnecessary database query costs.

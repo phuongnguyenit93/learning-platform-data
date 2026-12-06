@@ -1,77 +1,77 @@
-# Phát hiện bất thường từ phân bố dữ liệu và giá trị tổng hợp
+# Detecting Anomalies from Data Distributions and Aggregated Values
 
-## 1. Vì sao dữ liệu hợp lệ từng dòng vẫn có thể tạo ra kết quả sai?
+## 1. Why Can Record-by-Record Valid Data Still Produce Wrong Results?
 
-Trong module **DATA_PROCESSING**, chúng ta xây dựng pipeline **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp**, kết hợp Java Collections và Stream API. Một bản ghi có thể vượt qua mọi kiểm tra về kiểu dữ liệu và định dạng nhưng **tập dữ liệu sau xử lý** vẫn chứa bất thường: số đơn hàng tăng đột biến, một khu vực biến mất, doanh thu lệch quá xa mức bình thường, hoặc tỷ trọng trạng thái lỗi tăng mạnh.
+In the **DATA_PROCESSING** module, we build **normalize → filter → transform → join → group → aggregate** pipelines combining Java Collections and the Stream API. Every record can pass all data-type and format checks, yet the **processed dataset** may still contain anomalies: order counts spike abruptly, an entire region disappears, revenue deviates wildly from normal levels, or error-status shares surge.
 
-Ví dụ một ngày có đúng 12 đơn hàng, bằng ngày đối chiếu. Tuy nhiên, tổng doanh thu tăng hơn sáu lần, nhóm `HCM` biến mất và xuất hiện nhóm `OTHER`. Nếu chỉ kiểm tra `amount >= 0` và mỗi dòng có đủ cột, pipeline có thể không phát hiện điều gì.
+For example, one day has exactly 12 orders, matching the baseline day. However, total revenue jumped more than sixfold, group `HCM` disappeared, and group `OTHER` appeared. Checking only `amount >= 0` and verifying every row has all columns will miss the problem completely.
 
-**Phát hiện bất thường từ phân bố và giá trị tổng hợp** là kiểm tra ở cấp tập dữ liệu, nhóm dữ liệu và cửa sổ thời gian. Các phép đo trả lời:
+**Detecting anomalies from data distributions and aggregated values** means checking at the dataset, group, and time-window levels. These measurements answer:
 
-- **Số lượng và tính đầy đủ:** tổng số bản ghi có thay đổi bất ngờ không? Một nguồn hoặc nhóm có ngừng phát dữ liệu không?
-- **Giá trị tổng hợp:** `sum`, `count`, `average`, `min/max`, số khóa phân biệt có lệch mức kỳ vọng không?
-- **Hình dạng phân bố:** phần lớn giá trị có dịch chuyển hay chỉ vài điểm ngoại lệ? Tỷ trọng các nhóm có thay đổi không?
-- **Chất lượng và nguồn gốc:** số giá trị `null`, trùng ID, khóa ngoài danh mục, bản ghi lỗi và tỷ lệ bị loại tăng ở giai đoạn nào?
+- **Counts and completeness:** did total record count shift unexpectedly? Did a source or group stop emitting data?
+- **Aggregated values:** did `sum`, `count`, `average`, `min/max`, or distinct key counts drift away from expected bounds?
+- **Distribution shape:** did most values shift, or only a few outliers? Did group proportions change?
+- **Quality and lineage:** at which stage did `null` values, duplicate IDs, out-of-catalog keys, invalid records, and drop rates increase?
 
-**Mục tiêu:** nhận ra tín hiệu bất thường, đo mức độ, tìm nhóm hoặc bản ghi đóng góp vào sai lệch, lưu bằng chứng truy vết và lựa chọn cách phản ứng. Một cảnh báo thống kê **chưa chứng minh dữ liệu sai**: đợt khuyến mãi, ngày lễ, thay đổi hành vi khách hàng hoặc nâng cấp sản phẩm có thể tạo ra biến động hợp lệ.
+**Goal:** recognize anomalous signals, measure their magnitude, pinpoint the groups or records driving the deviation, retain lineage evidence, and choose an appropriate response. A statistical alert **does not prove data is wrong**: promotions, holidays, customer behavior shifts, or product launches can legitimately cause swings.
 
-## 2. Phân biệt bất thường từng bản ghi, bất thường tổng hợp và thay đổi phân bố
+## 2. Distinguishing Record Anomalies, Aggregate Anomalies, and Distribution Shifts
 
-| Cấp kiểm tra | Ví dụ | Phép đo thường dùng |
+| Check Level | Example | Common Measurements |
 | --- | --- | --- |
-| **Record-level** | Doanh thu âm trong tập chỉ cho phép đơn bán; timestamp không hợp lệ | Ràng buộc kiểu, phạm vi, định dạng, khóa duy nhất |
-| **Nhóm (group-level)** | Không còn đơn hàng ở `HCM`; nhóm `UNKNOWN` tăng | Đếm theo khóa, tổng theo khóa, tỷ trọng nhóm |
-| **Tổng thể (dataset-level)** | Tổng tiền tăng 500% nhưng số dòng giữ nguyên | `count`, `sum`, `mean`, `median` |
-| **Phân bố số** | Có vài giá trị tiền lớn bất thường; phân vị 95 tăng mạnh | Histogram, quantile, IQR, MAD, ngưỡng nghiệp vụ |
-| **Phân bố phân loại** | Tỷ trọng trạng thái `FAILED` tăng; mã vùng mới xuất hiện | Tần suất, tỷ trọng, số khóa khác nhau, drift score |
-| **Theo thời gian** | Khối lượng giờ 10:00 giảm so với các ngày tương đương | Cửa sổ thời gian, baseline theo mùa vụ, độ trễ dữ liệu |
-| **Giữa các giai đoạn** | Sau join mất 30% đơn hàng | Đối soát số dòng, tổng tiền, số bản ghi unmatched trước/sau join |
+| **Record-level** | Negative revenue in a sales-only feed; invalid timestamp | Type, range, format, and unique-key constraints |
+| **Group-level** | Zero orders left in `HCM`; `UNKNOWN` group surges | Per-key counts, per-key sums, group shares |
+| **Dataset-level** | Total amount jumps 500% while row count stays flat | `count`, `sum`, `mean`, `median` |
+| **Numeric distribution** | A few unusually large amounts; 95th percentile jumps | Histograms, quantiles, IQR, MAD, business thresholds |
+| **Categorical distribution** | `FAILED` status share rises; new region code appears | Frequencies, shares, distinct key count, drift scores |
+| **Time-based** | Volume at 10:00 drops compared to comparable days | Time windows, seasonal baselines, data latency |
+| **Cross-stage** | 30% of orders disappear after a join | Reconciling row counts, sums, and unmatched records before/after join |
 
-Ba kiểu bất thường quan trọng:
+Three key anomaly patterns:
 
-1. **Outlier:** một hoặc một vài giá trị khác xa phần còn lại, ví dụ đơn `10_000` khi đơn thường quanh `100–200`.
-2. **Shift/drift:** toàn bộ phân bố thay đổi, ví dụ trung vị thời gian xử lý từ 100 ms lên 500 ms hoặc tỷ trọng `HN` từ 33% lên 50%.
-3. **Missing segment:** một phân khúc, partition, loại giao dịch hoặc khoảng thời gian không còn dữ liệu dù tổng số dòng có thể bình thường.
+1. **Outlier:** one or a few values far from the rest, e.g., an order of `10_000` when typical orders are `100–200`.
+2. **Shift/drift:** the entire distribution moves, e.g., median processing latency rises from 100 ms to 500 ms or `HN` share rises from 33% to 50%.
+3. **Missing segment:** a segment, partition, transaction type, or time range stops arriving even if total row counts look normal.
 
-Một chỉ số đơn lẻ hiếm khi đủ: **trung bình** rất nhạy với điểm ngoại lệ, trong khi **trung vị** bền hơn; **tổng tiền** có thể tăng vì số đơn tăng hoặc vì số tiền mỗi đơn tăng. Nên kết hợp nhiều phép đo để phân biệt nguyên nhân.
+A single metric is rarely enough: **the mean** is highly sensitive to outliers whereas **the median** is more robust; **total amount** can rise either because order volume grew or because per-order value grew. Combine multiple measures to separate causes.
 
-## 3. Bộ số liệu đối chiếu: tổng tăng nhưng trung vị giảm
+## 3. Reference Dataset: Total Rises While Median Drops
 
-Giả sử mỗi dòng là một đơn hàng hợp lệ, có `id`, `region` và `amountVnd`. Đơn vị tiền trong ví dụ là VND nguyên để tránh sai số dấu phẩy động.
+Suppose each row is a valid order with `id`, `region`, and `amountVnd`. Currency in this example is whole VND to avoid floating-point errors.
 
-**Ngày chuẩn (baseline):**
+**Baseline day:**
 
-| Khu vực | Số đơn | Giá trị các đơn (VND) | Tổng (VND) |
+| Region | Orders | Order Values (VND) | Total (VND) |
 | --- | ---: | --- | ---: |
 | HN | 4 | 90, 100, 110, 120 | 420 |
 | HCM | 4 | 190, 200, 210, 220 | 820 |
 | DN | 4 | 130, 140, 150, 160 | 580 |
-| **Toàn bộ** | **12** | | **1.820** |
+| **Overall** | **12** | | **1,820** |
 
-**Ngày cần giám sát:**
+**Monitored day:**
 
-| Khu vực | Số đơn | Giá trị các đơn (VND) | Tổng (VND) |
+| Region | Orders | Order Values (VND) | Total (VND) |
 | --- | ---: | --- | ---: |
 | HN | 6 | 100, 110, 120, 90, 115, 105 | 640 |
-| HCM | 0 | Không có | 0 |
+| HCM | 0 | None | 0 |
 | DN | 4 | 140, 145, 155, 150 | 590 |
-| OTHER | 2 | 130, 10.000 | 10.130 |
-| **Toàn bộ** | **12** | | **11.360** |
+| OTHER | 2 | 130, 10,000 | 10,130 |
+| **Overall** | **12** | | **11,360** |
 
-Các tín hiệu nhìn thấy ngay:
+Signals visible immediately:
 
-- Số dòng **12 → 12**, nên kiểm tra tổng số dòng đơn thuần sẽ bỏ sót vấn đề.
-- Tổng tiền **1.820 → 11.360**, tăng khoảng **524,2%**.
-- Trung vị tiền đơn **145 → 125**: phần lớn đơn vẫn ở cỡ giá trị bình thường, trong khi một đơn `10.000` làm tổng và trung bình tăng mạnh.
-- `HCM` từ **4/12 = 33,3%** xuống **0%**; `OTHER` từ **0%** lên **2/12 = 16,7%**.
+- Row count stayed **12 → 12**, so a plain total-row-count check would miss the issue.
+- Total amount jumped **1,820 → 11,360**, up roughly **524.2%**.
+- Median order amount dropped **145 → 125**: most orders remain around normal sizes while a single `10,000` order pulled total and mean sharply upward.
+- `HCM` dropped from **4/12 = 33.3%** to **0%**; `OTHER` jumped from **0%** to **2/12 = 16.7%**.
 
-Với dữ liệu thực, muốn kết luận phải kiểm tra `10.000` là giao dịch lớn hợp lệ hay lỗi đơn vị, và `OTHER` xuất hiện vì mở rộng vùng kinh doanh hay lỗi chuẩn hóa/tra cứu. Bảng có ít bản ghi chỉ nhằm minh họa phép đo; baseline sản xuất phải đủ lịch sử và được phân tầng phù hợp.
+With real data, concluding requires checking whether `10,000` is a valid large purchase or a unit bug, and whether `OTHER` came from business expansion or a normalization/lookup bug. Small tables only illustrate the calculations; production baselines need sufficient history and proper stratification.
 
-## 4. Các chỉ số thống kê cần tính đúng
+## 4. Statistical Metrics to Compute Correctly
 
-### 4.1. Số dòng, tổng tiền và trung bình
+### 4.1. Row Count, Sum, and Mean
 
-Với `n` phần tử có giá trị `x_i`:
+Given `n` elements with values `x_i`:
 
 \[
 \mathrm{count}=n,\qquad
@@ -79,20 +79,20 @@ Với `n` phần tử có giá trị `x_i`:
 \mathrm{mean}=\frac{\mathrm{sum}}{n}\quad(n>0)
 \]
 
-Tỷ lệ thay đổi khi baseline khác 0:
+Percentage change when baseline is non-zero:
 
 \[
 \mathrm{change\%}
 =100\times\left(\frac{\mathrm{current}}{\mathrm{baseline}}-1\right)
 \]
 
-Nếu baseline bằng 0 thì tỷ lệ này **không xác định**. Không nên tự thay bằng 100%: hãy dùng cờ riêng như `NEW_NONZERO_VALUE` hoặc ngưỡng tuyệt đối. Khi số lượng thay đổi mạnh, nên so sánh thêm **giá trị trung bình trên một bản ghi** và **giá trị tổng theo nhóm** để phân biệt tăng lưu lượng với tăng giá trị.
+If baseline is 0, this rate is **undefined**. Do not arbitrarily substitute 100%: use a dedicated flag like `NEW_NONZERO_VALUE` or an absolute threshold. When volume swings sharply, compare **mean value per record** alongside **per-group sums** to distinguish volume changes from value changes.
 
-### 4.2. Trung vị, phân vị và IQR
+### 4.2. Median, Quantiles, and IQR
 
-**Median (trung vị)** là giá trị nằm ở giữa dữ liệu đã sắp xếp, ít bị một outlier kéo lệch hơn mean. **Quantile (phân vị)** như p50, p90, p95, p99 giúp theo dõi đuôi phân bố, đặc biệt với độ trễ và giá trị tiền.
+**Median** is the middle value of sorted data, far less distorted by a single outlier than the mean. **Quantiles** such as p50, p90, p95, and p99 track distribution tails, especially for latencies and monetary amounts.
 
-Một phương pháp phát hiện ngoại lệ đơn giản dựa trên **khoảng tứ phân vị (IQR)**:
+A simple outlier detection method relies on the **interquartile range (IQR)**:
 
 \[
 \mathrm{IQR}=Q_3-Q_1
@@ -102,47 +102,47 @@ Một phương pháp phát hiện ngoại lệ đơn giản dựa trên **khoả
 \mathrm{upperFence}=Q_3+1.5\,\mathrm{IQR}
 \]
 
-Với baseline ở mục 3, khi chia 12 giá trị đã sắp xếp thành hai nửa bằng nhau rồi lấy trung vị từng nửa (quy ước Tukey's hinges dạng này):
+On the Section 3 baseline, splitting 12 sorted values into two equal halves and taking each half's median (this Tukey's hinges convention):
 
-- Nửa dưới: `90,100,110,120,130,140` → `Q1 = 115`.
-- Nửa trên: `150,160,190,200,210,220` → `Q3 = 195`.
-- `IQR = 80`, nên `upperFence = 315`.
-- Đơn `10.000` vượt ngưỡng 315 rất xa.
+- Lower half: `90,100,110,120,130,140` → `Q1 = 115`.
+- Upper half: `150,160,190,200,210,220` → `Q3 = 195`.
+- `IQR = 80`, so `upperFence = 315`.
+- Order `10,000` sits far past the 315 threshold.
 
-**Quy ước phân vị khác nhau** (nội suy tuyến tính, nearest rank, Tukey hinges...) có thể cho con số Q1/Q3 khác nhau. Khi xây dashboard hoặc so kết quả giữa Java, SQL và Spark, phải thống nhất quy ước và độ chính xác của phép phân vị.
+**Different quantile conventions** (linear interpolation, nearest rank, Tukey hinges...) can produce different Q1/Q3 figures. When building dashboards or comparing numbers across Java, SQL, and Spark, align on one quantile definition and precision.
 
-IQR chỉ là **quy tắc sàng lọc**, không phải bằng chứng gian lận hoặc sai dữ liệu. Với phân bố có đuôi dài tự nhiên, biến đổi log hoặc phân ngưỡng theo phân khúc có thể hợp lý hơn. Với tập ít quan sát hoặc gần như tất cả giá trị bằng nhau, IQR có thể bằng 0 và tạo nhiều cảnh báo giả.
+IQR is only a **screening rule**, not proof of fraud or corrupt data. Naturally heavy-tailed distributions may suit log transforms or segment-specific thresholds better. With small samples or datasets where nearly all values tie, IQR can equal 0 and trigger noisy false alarms.
 
-### 4.3. Tỷ trọng nhóm và độ lệch điểm phần trăm
+### 4.3. Group Shares and Percentage-Point Shifts
 
-Với `count_k` là số bản ghi của nhóm `k`:
+With `count_k` as the record count of group `k`:
 
 \[
 \mathrm{share}(k)=\frac{\mathrm{count}_k}{\mathrm{count}_{all}}\quad
 (\mathrm{count}_{all}>0)
 \]
 
-Khi so sánh tỷ trọng, cần phân biệt **điểm phần trăm (percentage points, pp)** và **tỷ lệ tăng tương đối**. Ví dụ `HN` từ 33,3% lên 50,0% là **+16,7 pp**; tăng tương đối khoảng 50% so với tỷ trọng cũ. Không được gọi 16,7 pp là tăng 16,7% theo nghĩa tương đối.
+When comparing shares, distinguish **percentage points (pp)** from **relative percentage change**. For instance, `HN` moving from 33.3% to 50.0% is **+16.7 pp**—a roughly 50% relative increase over its previous share. Never call 16.7 pp a 16.7% relative increase.
 
-Phải xét **hợp nhất khóa** giữa hai thời kỳ; nếu chỉ duyệt khóa xuất hiện trong kỳ hiện tại, ta sẽ bỏ sót nhóm **biến mất hoàn toàn** như `HCM`.
+Always iterate over the **union of keys** across both periods; iterating only over keys present in the current period misses **completely vanished** groups like `HCM`.
 
-### 4.4. Bất thường từ dữ liệu thiếu, trùng và nhóm lạ
+### 4.4. Anomalies from Missing Data, Duplicates, and Unknown Groups
 
-Ngoài các phép tổng hợp nghiệp vụ, còn nên theo dõi:
+Beyond business aggregates, also track:
 
-- `nullRate(field) = missingCount / totalCount` cho từng trường bắt buộc.
-- `invalidRate = rejectedCount / inputCount`, trong đó phải định nghĩa rõ bản ghi lỗi gồm những trường hợp nào.
-- `duplicateRate` theo khóa **đúng với nghiệp vụ**; một `orderId` có nhiều cập nhật hợp lệ không nhất thiết là trùng.
-- `distinctKeyCount`, số nhóm mới, nhóm đã biến mất, nhóm `UNKNOWN` và độ lệch tỷ trọng.
-- Mức tăng/giảm `sum` **trước và sau** lọc, join, deduplicate, aggregation.
+- `nullRate(field) = missingCount / totalCount` for every required field.
+- `invalidRate = rejectedCount / inputCount`, clearly defining which cases count as invalid.
+- `duplicateRate` under the **business-appropriate** key; one `orderId` with multiple valid status updates is not necessarily duplicate.
+- `distinctKeyCount`, count of new groups, vanished groups, `UNKNOWN` groups, and share shifts.
+- `sum` changes **before and after** filtering, joins, deduplication, and aggregation.
 
-Tránh lấp giá trị `null` bằng 0 hoặc `UNKNOWN` rồi chỉ theo dõi kết quả đã làm sạch: cần **đếm dữ liệu gốc bị thiếu** trước bước thay thế để không mất tín hiệu chất lượng.
+Avoid replacing `null` with `0` or `UNKNOWN` and monitoring only the cleaned output: **count missing raw values before substitution** so quality signals are not lost.
 
-## 5. Ví dụ Java 11 hoàn chỉnh: phân bố nhóm, tổng tiền và điểm ngoại lệ
+## 5. Complete Java 11 Example: Group Distributions, Sums, and Outliers
 
-Ví dụ sau dùng **Java 11+**, chạy với JDK thuần. Nó tạo hai tập đơn hàng, chuẩn hóa khóa vùng, tính `count` và `sum` bằng Stream API, dùng baseline để tính IQR rồi phát cảnh báo khi tỷ trọng nhóm lệch ít nhất **15 điểm phần trăm** hoặc số tiền vượt ngưỡng.
+This **Java 11+** example runs on the standard JDK. It builds two order sets, normalizes region keys, computes `count` and `sum` using the Stream API, uses the baseline to compute IQR, and alerts when any group share shifts by at least **15 percentage points** or an amount exceeds the fence.
 
-Có thể lưu mã thành `DistributionAnomalyDemo.java` để thử độc lập. Các giá trị ngưỡng chỉ dùng để minh họa; ứng dụng thực tế cần hiệu chỉnh theo lịch sử và tác động nghiệp vụ.
+Save it as `DistributionAnomalyDemo.java` to run standalone. Thresholds here are illustrative; real applications must calibrate them against history and business impact.
 
 ```java
 import java.util.ArrayList;
@@ -173,12 +173,12 @@ public final class DistributionAnomalyDemo {
         if (fields.length != 3
                 || fields[0].trim().isEmpty()
                 || fields[1].trim().isEmpty()) {
-            throw new IllegalArgumentException("Dòng không hợp lệ: " + csv);
+            throw new IllegalArgumentException("Invalid row: " + csv);
         }
         long amount = Long.parseLong(fields[2].trim());
         if (amount < 0) {
             throw new IllegalArgumentException(
-                    "Ví dụ này không cho phép số tiền âm: " + csv);
+                    "Negative amounts are not allowed in this example: " + csv);
         }
         return new Order(
                 fields[0].trim(),
@@ -213,18 +213,18 @@ public final class DistributionAnomalyDemo {
                 .reduce(0L, Math::addExact);
     }
 
-    // Trung vị của đoạn [from, to) trên danh sách đã sắp xếp.
+    // Median of slice [from, to) on a sorted list.
     private static double medianOfSorted(
             List<Long> sorted, int from, int to) {
         int size = to - from;
         if (size <= 0) {
-            throw new IllegalArgumentException("Không có dữ liệu");
+            throw new IllegalArgumentException("Empty slice");
         }
         int mid = from + size / 2;
         if (size % 2 == 1) {
             return sorted.get(mid);
         }
-        // Chia đôi trước khi cộng để tránh tràn phép cộng long.
+        // Divide before adding to avoid long overflow.
         return sorted.get(mid - 1) / 2.0 + sorted.get(mid) / 2.0;
     }
 
@@ -268,7 +268,7 @@ public final class DistributionAnomalyDemo {
             System.out.println("Total change = undefined (baseline 0)");
         }
 
-        // Kiểm tra các khóa của CẢ HAI kỳ để thấy nhóm biến mất.
+        // Inspect keys from BOTH periods to spot missing groups.
         Set<String> keys = new TreeSet<>(oldCounts.keySet());
         keys.addAll(newCounts.keySet());
         for (String region : keys) {
@@ -308,7 +308,7 @@ public final class DistributionAnomalyDemo {
 }
 ```
 
-### Kết quả cốt lõi cần kiểm chứng
+### Core Output to Verify
 
 ```text
 Baseline count = 12
@@ -326,148 +326,148 @@ Baseline IQR upper fence = 315.0
 High-value outlier IDs = [C12]
 ```
 
-**Đọc kết quả:** cảnh báo tổng thể tăng mạnh, cảnh báo nhóm `HCM` mất dữ liệu, nhóm `OTHER` mới xuất hiện và bản ghi `C12` có giá trị cực lớn. Các tín hiệu hỗ trợ nhau và chỉ đến những nơi cần kiểm tra nguồn gốc, thay vì chỉ báo “tổng tiền lớn”.
+**Reading the output:** overall total surged, `HCM` disappeared, `OTHER` emerged, and record `C12` is an extreme value. These signals corroborate one another and point directly to where source inspection is needed, rather than merely reporting "high revenue".
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Dataset mẫu chỉ có 12 dòng mỗi kỳ. Trong vận hành, chưa đủ để đánh giá biến động ngẫu nhiên, mùa vụ hoặc kiểm định thống kê.
-- Hàm `parse` minh họa CSV đơn giản, không xử lý trường có dấu phẩy nằm trong cặp dấu nháy; hệ thực tế cần parser và schema phù hợp.
-- Chương trình **ném lỗi** khi gặp dữ liệu không hợp lệ; pipeline thực tế có thể phải đếm, cách ly và truy vết bản ghi lỗi thay vì dừng toàn bộ.
-- Ngưỡng `15 pp` và `1.5 × IQR` là ví dụ, không được dùng nguyên xi như SLA cho mọi trường dữ liệu.
-- Mã tính giá trị phân vị bằng cách **sắp xếp toàn bộ dữ liệu**, cần `O(n log n)` thời gian và giữ dữ liệu trong bộ nhớ; với dữ liệu lớn nên xem phép tổng hợp phân tán hoặc thuật toán ước lượng phân vị.
+- Sample datasets have only 12 rows per period. In operations, that is too small to assess random noise, seasonality, or statistical tests.
+- `parse` illustrates simple CSV parsing and does not handle quoted fields containing commas; production needs a proper parser and schema.
+- The program **throws an exception** on invalid rows; real pipelines may need to count, quarantine, and trace bad records instead of halting everything.
+- Thresholds `15 pp` and `1.5 × IQR` are illustrative and must not be copied verbatim as universal SLAs.
+- Quantiles are computed by **sorting the entire dataset**, taking `O(n log n)` time and in-memory storage; at scale, use distributed aggregations or approximate quantile algorithms.
 
-## 6. So sánh phân bố số: histogram, quantile và chỉ số drift
+## 6. Comparing Numeric Distributions: Histograms, Quantiles, and Drift Indexes
 
-### 6.1. Histogram và tỷ trọng từng khoảng
+### 6.1. Histograms and Bin Proportions
 
-Chia giá trị tiền thành các khoảng có ý nghĩa nghiệp vụ, ví dụ:
+Partition monetary values into business-meaningful buckets, for instance:
 
-| Khoảng giá trị | Baseline (12 đơn) | Current (12 đơn) |
+| Value Bucket | Baseline (12 orders) | Current (12 orders) |
 | --- | ---: | ---: |
-| Dưới 100 | 1 | 1 |
-| Từ 100 đến dưới 200 | 8 | 10 |
-| Từ 200 đến dưới 500 | 3 | 0 |
-| Từ 500 trở lên | 0 | 1 |
+| Under 100 | 1 | 1 |
+| 100 to under 200 | 8 | 10 |
+| 200 to under 500 | 3 | 0 |
+| 500 and above | 0 | 1 |
 
-Từ histogram, ta thấy một phần phân bố dịch sang khoảng thấp hơn, trong khi có một điểm cực lớn. Nếu chỉ so sánh tổng thì sẽ không biết phân bố thay đổi theo hai hướng này.
+From the histogram, part of the distribution shifted lower while one extreme point appeared. Comparing totals alone hides this two-way distribution shift.
 
-**Quy tắc quan trọng:** các khoảng histogram phải có **cùng ranh giới** ở baseline và current. Nếu để mỗi kỳ tự tạo khoảng theo min/max riêng, so sánh phần trăm giữa các cột sẽ mất ý nghĩa. Khoảng nên được thiết kế theo đơn vị và quy tắc nghiệp vụ.
+**Key rule:** histogram buckets must use **identical boundaries** across baseline and current. Letting each period auto-pick min/max buckets renders column-to-column percentage comparisons meaningless. Design buckets around units and business rules.
 
-### 6.2. Chỉ số PSI và các phép đo khác
+### 6.2. PSI and Other Drift Metrics
 
-**Population Stability Index (PSI)** thường được dùng để theo dõi sự thay đổi tỷ trọng của phân bố đã chia thành các bin. Với `p_i` là tỷ lệ tham chiếu và `q_i` là tỷ lệ hiện tại ở bin `i`:
+**Population Stability Index (PSI)** commonly monitors share shifts across binned distributions. With reference proportion `p_i` and current proportion `q_i` in bin `i`:
 
 \[
 \mathrm{PSI}=\sum_i (q_i-p_i)\ln\left(\frac{q_i}{p_i}\right)
 \]
 
-PSI **không xác định** nếu có tỷ lệ bin bằng 0 mà không có xử lý phù hợp. Có thể dùng làm trơn (smoothing) với quy ước được ghi rõ, gộp các bin quá hiếm và đặt ngưỡng bằng dữ liệu lịch sử thực tế. Không có một ngưỡng PSI chung chính xác cho mọi tập dữ liệu. Với 12 quan sát như ví dụ, các bin 0 rất thường gặp nên PSI không phải cảnh báo đáng tin cậy.
+PSI is **undefined** if any bin share equals 0 without handling. Use documented smoothing, merge overly sparse bins, and calibrate thresholds from historical data. No single PSI threshold fits all datasets. With only 12 observations as in the example, zero-count bins occur frequently, making PSI unreliable.
 
-Những phép đo có thể bổ sung:
+Complementary measures:
 
-- **Chênh lệch phân vị** `p50/p90/p95/p99`, đặc biệt cho thời gian xử lý, kích thước bản ghi và số tiền.
-- **Jensen–Shannon divergence** trên các tỷ trọng được chuẩn hóa, nếu cần một chỉ số so sánh phân bố có xử lý các bin phù hợp.
-- **Kolmogorov–Smirnov (KS) statistic** cho hai mẫu phân bố số; cân nhắc đặc điểm mẫu, nhiều giá trị trùng và cách kiểm định.
-- **Median Absolute Deviation (MAD)**: đo độ lệch tuyệt đối quanh median, thường ít bị outlier ảnh hưởng hơn độ lệch chuẩn.
-- **Z-score** theo mean/standard deviation khi giả định thống kê phù hợp; với phân bố lệch mạnh và nhiều outlier, z-score có thể cảnh báo sai.
+- **Quantile deltas** (`p50/p90/p95/p99`), especially for latencies, record sizes, and monetary values.
+- **Jensen–Shannon divergence** on normalized proportions when a bounded divergence with proper bin handling is needed.
+- **Kolmogorov–Smirnov (KS) statistic** for two numeric samples; account for sample size, ties, and testing semantics.
+- **Median Absolute Deviation (MAD):** measures dispersion around the median, typically less distorted by outliers than standard deviation.
+- **Z-score** using mean/standard deviation when statistical assumptions hold; on skewed distributions with outliers, z-scores trigger false alarms.
 
-Không nên chọn công cụ chỉ vì một công thức tạo ra số đẹp. Một chỉ số drift cần được gắn với câu hỏi nghiệp vụ: *Nhóm nào thay đổi? Mức thay đổi có ảnh hưởng kết quả không? Có thể truy vết tới dữ liệu gốc không?*
+Do not pick a tool solely because a formula yields a neat number. Tie every drift metric to a business question: *Which group changed? Does the shift affect outputs? Can it be traced back to source records?*
 
-## 7. Phát hiện bất thường theo cửa sổ và baseline lịch sử
+## 7. Detecting Anomalies by Time Window and Historical Baseline
 
-So sánh hôm nay với **một ngày bất kỳ** thường tạo cảnh báo sai: chủ nhật khác thứ hai, giờ cao điểm khác nửa đêm, ngày khuyến mãi khác ngày thường.
+Comparing today with **an arbitrary single day** generates false alarms: Sundays differ from Mondays, peak hours differ from midnight, and promo days differ from normal days.
 
-Một thiết kế baseline thực tế có thể:
+A practical baseline design can:
 
-1. Đo số lượng, tổng tiền, median và phân bố theo **cửa sổ 5 phút, 1 giờ hoặc 1 ngày**, tùy SLA.
-2. So sánh với **nhiều cửa sổ cùng giờ và cùng thứ trong tuần**, hoặc cùng loại chiến dịch.
-3. Lưu `median`, vùng phân vị hoặc ngưỡng phù hợp của *metric theo cửa sổ* (ví dụ: tổng doanh thu mỗi giờ), thay vì áp dụng IQR của **tiền từng đơn** cho **tổng tiền của một giờ**.
-4. Đặt ngưỡng tối thiểu về số lượng mẫu; nhóm có 1–2 sự kiện dễ tạo dao động tỷ lệ rất lớn.
-5. Tách mức cảnh báo: `INFO` cho thay đổi nhỏ, `WARNING` cho lệch bền vững, `CRITICAL` cho vi phạm kiểm soát nghiệp vụ.
+1. Measure counts, totals, medians, and distributions over **5-minute, 1-hour, or 1-day windows**, depending on SLAs.
+2. Compare against **multiple prior windows from the same hour and weekday**, or matching campaign types.
+3. Store the `median`, quantile bands, or thresholds of the *window-level metric* (e.g., hourly total revenue), rather than applying a **per-order** IQR to an **hourly sum**.
+4. Enforce minimum sample counts; groups with 1–2 events exhibit huge percentage swings.
+5. Separate alert severities: `INFO` for minor shifts, `WARNING` for sustained drift, `CRITICAL` for business-control violations.
 
-Ví dụ baseline 28 ngày gần nhất theo cùng khung giờ 10:00–11:00:
+Example 28-day baseline for the 10:00–11:00 hour:
 
-| Chỉ số theo giờ | Kỳ vọng lịch sử minh họa | Quan sát hôm nay | Diễn giải ban đầu |
+| Hourly Metric | Illustrative Historical Expectation | Observed Today | Initial Interpretation |
 | --- | ---: | ---: | --- |
-| Số đơn hợp lệ | Khoảng 900–1.100 | 250 | Nghi vấn thiếu dữ liệu hoặc giảm lưu lượng thật |
-| Tỷ lệ `UNKNOWN` | Thường dưới 2% | 17% | Nghi vấn lỗi mapping/schema |
-| Tổng tiền | Khoảng 120–160 triệu | 180 triệu | Cần tách tăng số đơn, tăng giá trị và outlier |
-| Tỷ lệ bản ghi đến muộn | Thường dưới 1% | 12% | Cần kiểm tra trễ mạng, queue, consumer lag |
+| Valid orders | Roughly 900–1,100 | 250 | Suspected missing data or real traffic drop |
+| `UNKNOWN` rate | Typically under 2% | 17% | Suspected mapping/schema error |
+| Total amount | Roughly 120–160 million | 180 million | Separate order-volume rise, value rise, and outliers |
+| Late-record rate | Typically under 1% | 12% | Inspect network lag, queues, consumer lag |
 
-Đây là bảng **giả định để giải thích cách đọc chỉ số**, không phải dữ liệu thực hay ngưỡng có thể áp dụng ngay. Nếu lịch sử có ngày lễ, giờ cao điểm hoặc đợt triển khai mới, phải phân nhóm và kiểm tra nguyên nhân trước khi kết luận.
+This table is **hypothetical to illustrate reading metrics**, not real data or ready-made thresholds. Holidays, peak hours, or recent deployments require segmentation and root-cause verification before concluding.
 
-### Event time, processing time và dữ liệu đến trễ
+### Event Time, Processing Time, and Late Data
 
-Trong streaming, dữ liệu tới sau có thể thuộc cửa sổ **event time** trước đó. Nếu cảnh báo khi cửa sổ mới nhận được một phần dữ liệu, hệ thống dễ báo “thiếu đơn” giả. Cần chỉ rõ:
+In streaming, late-arriving data may belong to an earlier **event-time** window. Alerting while a window has only partial data falsely signals "missing orders". Clarify:
 
-- Thời gian nghiệp vụ của sự kiện là gì: `eventTime` hay thời gian hệ thống nhận?
-- Bao lâu được phép đến trễ; có **watermark/grace** hay không?
-- Khi nào cửa sổ được xem là đủ dữ liệu để so sánh?
-- Nếu có cập nhật/correction sau đó, cảnh báo và kết quả được điều chỉnh thế nào?
+- Which timestamp governs business semantics: `eventTime` or system ingestion time?
+- How late may events arrive; is there a **watermark/grace** period?
+- When is a window considered complete enough for comparison?
+- If subsequent updates/corrections arrive, how are alerts and results revised?
 
-Java Stream API có thể tổng hợp một danh sách hữu hạn trong bộ nhớ, nhưng **không tự cung cấp** checkpoint, watermark, quản lý state qua restart hay backpressure. Khi dùng Kafka Streams, Flink hoặc Spark Structured Streaming, phải cấu hình và kiểm chứng các yếu tố này theo công cụ; việc có engine streaming không tự giải quyết đúng chính sách nghiệp vụ.
+The Java Stream API can aggregate a finite in-memory list, yet **does not natively provide** checkpoints, watermarks, restart state recovery, or backpressure. With Kafka Streams, Flink, or Spark Structured Streaming, configure and verify those properties explicitly; merely adopting a streaming engine does not automatically enforce business policies.
 
-## 8. Kiểm tra kết quả ở từng giai đoạn pipeline
+## 8. Checking Results at Every Pipeline Stage
 
-Các bất thường thường phát sinh **sau phép biến đổi hoặc join**, không nhất thiết có sẵn ở nguồn. Nên đo **cả trước và sau** những bước có thể thay đổi số lượng hoặc giá trị:
+Anomalies often arise **after transformations or joins**, not necessarily at the source. Measure **both before and after** steps that can alter record counts or values:
 
 ```mermaid
 flowchart LR
-    A["Nguồn: count, tổng, null, distinct IDs"] --> B["Chuẩn hóa / Parse"]
-    B --> C["Sau lọc: kept, rejected, tỷ lệ lỗi"]
-    C --> D["Sau join: matched, unmatched, nhân bản"]
-    D --> E["Sau nhóm: share, sum, median"]
-    E --> F["So baseline và ngưỡng"]
-    F --> G["Cảnh báo + lineage + mẫu bản ghi"]
+    A["Source: count, sum, nulls, distinct IDs"] --> B["Normalize / Parse"]
+    B --> C["Post-filter: kept, rejected, error rate"]
+    C --> D["Post-join: matched, unmatched, duplication"]
+    D --> E["Post-group: share, sum, median"]
+    E --> F["Compare baseline and thresholds"]
+    F --> G["Alert + lineage + sample records"]
 ```
 
-Ví dụ khi join `orders` với `customers`:
+For example, when joining `orders` with `customers`:
 
-- **Inner join** có thể loại đơn hàng không tìm được customer, gây giảm `count` và `sum`.
-- Nếu bảng khách hàng có **nhiều bản ghi cùng khóa**, một đơn có thể được nhân bản khi join, khiến tổng tăng gấp đôi mà không hề có đơn hàng mới.
-- **Left join** giữ đơn hàng nhưng có thể sinh `null` ở trường bên phải; phải tách nhóm `UNMATCHED` hoặc đếm thiếu tham chiếu.
-- Dữ liệu CDC có `INSERT`, `UPDATE`, `DELETE`: cộng mọi record như “đơn hàng mới” có thể khiến tổng sai. Cần mô hình trạng thái hiện hành hoặc delta đúng nghiệp vụ.
+- An **inner join** can drop orders lacking a customer match, shrinking `count` and `sum`.
+- If the customer table holds **multiple rows for one key**, a single order duplicates across the join, doubling totals without any new orders.
+- A **left join** retains orders while introducing `null` on the right side; track `UNMATCHED` separately or count missing references.
+- CDC feeds carry `INSERT`, `UPDATE`, and `DELETE`: summing every event as a "new order" inflates totals. Model current state or business deltas accurately.
 
-Hãy định nghĩa các **invariant** hoặc phương trình đối soát. Với bước lọc chia đầu vào thành hai nhóm không trùng nhau:
+Define **invariants** or reconciliation equations. For a filter partitioning inputs into two disjoint sets:
 
 \[
 \mathrm{inputCount}=\mathrm{keptCount}+\mathrm{rejectedCount}
 \]
 
-Với phép tổng tiền qua nhóm, nếu mọi bản ghi hợp lệ thuộc đúng một nhóm:
+For summing amounts across groups when every valid record maps to exactly one group:
 
 \[
 \mathrm{sum(validInput)}=\sum_{k}\mathrm{sumByGroup}(k)
 \]
 
-Các phương trình chỉ đúng dưới **giả thiết đã nêu**. Nếu pipeline có loại trùng, tạo bản ghi mới, quy đổi tiền tệ hoặc cập nhật bù trừ, invariant phải phản ánh đúng phép biến đổi đó.
+Equations hold only under their **stated assumptions**. If the pipeline deduplicates, generates derived rows, converts currencies, or posts offsetting corrections, invariants must reflect those transformations.
 
-## 9. Bất thường không phải lúc nào cũng là lỗi: giảm cảnh báo giả
+## 9. Not Every Anomaly Is a Bug: Reducing False Alarms
 
-Hệ thống giám sát không nên coi mọi thay đổi là lỗi dữ liệu. Những tình huống hợp lệ gồm:
+Monitoring must not treat every shift as corrupt data. Legitimate causes include:
 
-- Một khu vực tăng doanh số do chiến dịch khuyến mãi.
-- Một loại sản phẩm mới xuất hiện và tạo khóa mới.
-- Lưu lượng theo giờ thay đổi do ngày nghỉ, lễ, chiến dịch hoặc di chuyển người dùng.
-- Hệ thống chuyển từ ghi một sự kiện mỗi đơn sang nhiều sự kiện cho mỗi thay đổi trạng thái.
-- Định nghĩa metric hoặc schema thay đổi có chủ đích.
+- A region's sales surge due to a promotional campaign.
+- A new product category launches and introduces new keys.
+- Hourly traffic shifts due to holidays, weekends, campaigns, or user migration.
+- A system switches from emitting one event per order to multiple events per status transition.
+- Intentional changes to metric definitions or schemas.
 
-Cách giảm cảnh báo giả:
+Ways to reduce false alarms:
 
-1. **Gắn metric với phân khúc:** theo vùng, loại nguồn, thiết bị, trạng thái nghiệp vụ; tránh baseline toàn hệ thống che lấp thay đổi cục bộ.
-2. **Dùng nhiều lịch sử:** điều chỉnh theo mùa vụ; lưu lại sự kiện triển khai, chiến dịch và thay đổi schema.
-3. **Yêu cầu bằng chứng:** một cửa sổ đơn lẻ lệch nhẹ có thể chỉ `WARNING`, trong khi nhiều cửa sổ liên tiếp bất thường mới nâng mức.
-4. **Tách lỗi chất lượng chắc chắn khỏi cảnh báo thống kê:** schema hỏng hoặc thiếu khóa bắt buộc có thể là lỗi xác định; PSI cao chưa chắc sai.
-5. **Theo dõi tỷ lệ cảnh báo sai và bị bỏ sót:** dùng dữ liệu đã được phân loại sau điều tra để điều chỉnh ngưỡng.
-6. **Đặt ngưỡng theo chi phí nghiệp vụ:** nghi vấn doanh thu mất 30% có thể cần xử lý nhanh hơn biến động nhẹ của một nhóm rất nhỏ.
+1. **Segment metrics:** break down by region, source type, device, or business state so global baselines do not mask local shifts.
+2. **Use deeper history:** adjust for seasonality; record deployments, campaigns, and schema changes.
+3. **Require corroboration:** one mildly off window may stay `WARNING`, while multiple consecutive anomalous windows escalate severity.
+4. **Separate deterministic quality errors from statistical alerts:** broken schemas or missing required keys are deterministic errors; a high PSI is not necessarily wrong.
+5. **Track false-positive and missed-anomaly rates:** feed investigation outcomes back into threshold tuning.
+6. **Set thresholds by business cost:** a suspected 30% revenue drop warrants faster action than minor jitter in a tiny group.
 
-**Cẩn trọng với số lượng phép kiểm:** chạy hàng nghìn kiểm tra cho nhiều nhóm và phân vị sẽ luôn có một số nhóm dao động bất thường do ngẫu nhiên. Ưu tiên nhóm quan trọng, điều chỉnh mức báo theo quy mô mẫu và quan sát độ bền theo thời gian.
+**Beware multiple-testing noise:** running thousands of checks across many groups and quantiles guarantees random fluctuations in some slices. Prioritize high-impact segments, scale thresholds to sample size, and check persistence over time.
 
-## 10. Lineage: từ cảnh báo quay lại nguyên nhân
+## 10. Lineage: Tracing from an Alert Back to Root Cause
 
-Một cảnh báo hữu ích nên chỉ rõ **dữ liệu nào**, **qua những bước nào** và **được so với baseline nào**. Lineage ở đây là thông tin truy vết nguồn và phép biến đổi, không chỉ là “file nào được đọc”.
+A useful alert specifies **which data**, **through which steps**, and **against which baseline**. Here, lineage means source and transformation provenance, not merely "which file was read".
 
-Ví dụ bản ghi sự kiện cảnh báo:
+Example alert event record:
 
 ```json
 {
@@ -488,66 +488,66 @@ Ví dụ bản ghi sự kiện cảnh báo:
 }
 ```
 
-Thông tin trong JSON chỉ là **mẫu cấu trúc**, giá trị tỷ trọng lấy từ dữ liệu minh họa mục 3; tên đường dẫn, mã phiên bản và thời gian là ví dụ. Khi lưu thật, nên bổ sung:
+This JSON is a **structural example**, using shares from Section 3's illustrative data; paths, versions, and timestamps are examples. In production storage, include:
 
-- **Nguồn:** đường dẫn, phiên bản/snapshot file, batch ID, topic–partition–offset hoặc watermark theo công cụ.
-- **Biến đổi:** phiên bản chương trình, cấu hình chuẩn hóa, quy tắc lọc, join, deduplication và quy tắc xử lý lỗi.
-- **Đầu vào/đầu ra:** tổng số dòng, số hợp lệ/bị loại, checksum hay hash bản ghi khi phù hợp, tổng tiền trước/sau bước.
-- **Baseline:** ngày/cửa sổ đối chiếu, phạm vi phân khúc, thuật toán phân vị, ngưỡng, phiên bản cấu hình.
-- **Bằng chứng:** nhóm sai lệch, định danh bản ghi nghi vấn, top contributor, số bản ghi thiếu hoặc unmatched.
-- **Hành động:** cảnh báo chuyển cho ai, đã chấp nhận thay đổi nghiệp vụ hay cần chạy lại pipeline.
+- **Source:** path, file version/snapshot, batch ID, topic–partition–offset, or engine watermark.
+- **Transformations:** code version, normalization config, filter rules, joins, deduplication, and error rules.
+- **Inputs/outputs:** row counts, valid/rejected counts, record checksums/hashes where appropriate, pre/post-stage totals.
+- **Baseline:** comparison dates/windows, segmentation scope, quantile algorithm, thresholds, config version.
+- **Evidence:** affected group, suspect record IDs, top contributors, missing or unmatched counts.
+- **Action:** alert owner, whether a business shift was confirmed or a pipeline rerun is required.
 
-Ví dụ phát hiện `HCM` biến mất: trước hết kiểm tra số dòng tại source; nếu source còn đủ, kiểm tra bước `normalizeRegion` và phép join danh mục vùng; nếu lỗi chỉ xuất hiện sau join, đối soát các ID unmatched. Cách này thu hẹp nơi phát sinh lỗi thay vì chạy lại toàn bộ hệ thống không có bằng chứng.
+For example, when `HCM` vanishes: first check source row counts; if source rows exist, check `normalizeRegion` and the region-catalog join; if data drops only after the join, inspect unmatched IDs. This narrows down the fault rather than blindly re-running the whole system.
 
-Lineage cũng phục vụ **replay** có kiểm soát. Khi khắc phục một rule bị lỗi, muốn tính lại cần biết đúng tập dữ liệu gốc, phiên bản logic và cách chống ghi trùng đầu ra. Nếu dữ liệu nguồn đã bị retention xóa hoặc không giữ snapshot, khả năng replay có thể bị giới hạn.
+Lineage also supports controlled **replay**. After fixing a buggy rule, recomputing requires knowing the exact original dataset, logic version, and duplicate-write prevention. If retention already purged sources or snapshots were never saved, replayability may be limited.
 
-## 11. Thiết kế giám sát cho batch, streaming và phân tán
+## 11. Monitoring Design for Batch, Streaming, and Distributed Pipelines
 
 ### Batch
 
-Một batch hữu hạn có thể tính các metric đầu vào, kiểm tra sau mỗi bước và quyết định **pass / quarantine / fail batch** trước khi công bố kết quả. Có thể đối soát với batch hôm trước và các baseline lịch sử. Nếu file lớn hơn bộ nhớ, dùng tổng hợp theo khối hoặc engine phân tán; tránh buộc `collect()` tất cả bản ghi vào heap chỉ để tính vài thống kê.
+Finite batches can compute input metrics, validate each step, and decide **pass / quarantine / fail batch** before publishing results. Compare against the previous batch and historical baselines. If files exceed memory, compute chunked aggregates or use a distributed engine; avoid forcing `collect()` on every record into heap solely for summary stats.
 
 ### Streaming
 
-Hệ thống phải xác định cửa sổ tính metric, cách cập nhật cảnh báo khi sự kiện đến trễ, giới hạn state, thời điểm xuất kết quả và cơ chế phục hồi checkpoint. Một thay đổi phân bố có thể phản ánh **consumer lag**, nghẽn nguồn, backpressure hoặc sự kiện thực sự đã đổi; đo đồng thời metric nghiệp vụ và metric vận hành để phân biệt.
+Specify metric windows, how alerts update on late events, state bounds, emission timing, and checkpoint recovery. A distribution shift may reflect **consumer lag**, source throttling, backpressure, or genuine event changes; measure business metrics alongside operational metrics to tell them apart.
 
-### Xử lý phân tán
+### Distributed Processing
 
-Các worker/partition có thể trả metric từng phần. **Count** và **sum** có thể gộp từ các phần khi phép cộng đúng và không đếm trùng; min/max cũng gộp được. **Median và quantile chính xác** thường cần phân phối hoặc sắp xếp dữ liệu nhiều hơn; có thể dùng cấu trúc ước lượng như t-digest/KLL hoặc hàm phân vị gần đúng của engine, đồng thời ghi lại mức sai số.
+Workers/partitions can emit partial metrics. **Counts** and **sums** merge cleanly across partials when addition is exact and free of duplicates; min/max also merge cleanly. **Exact medians and quantiles** generally require redistributing or sorting more data; use sketch structures like t-digest/KLL or engine approximate quantiles while documenting error bounds.
 
-Một phép thống kê gần đúng **không được báo như kết quả chính xác tuyệt đối**. Nếu dùng approximate distinct count hoặc approximate quantile, cần lưu phương pháp, tham số và chấp nhận sai số theo nghiệp vụ.
+An approximate statistic **must never be reported as exact**. When using approximate distinct counts or approximate quantiles, record the algorithm, parameters, and business-accepted error tolerance.
 
-Với hệ thống distributed có retry, phải tránh cộng metric hai lần nếu một partition/task chạy lại. Nên gắn metric với run ID, partition ID, attempt hoặc commit đã được xác nhận theo cơ chế engine. Đảm bảo exactly-once đối với đầu ra hoặc cảnh báo bên ngoài phải được thiết kế riêng theo nguồn và đích.
+In distributed setups with retries, avoid double-counting metrics when a partition/task re-runs. Bind metrics to run IDs, partition IDs, attempts, or engine-confirmed commits. End-to-end exactly-once guarantees for outputs or external alerts must be designed specifically for the source and sink.
 
-## 12. Tiêu chí cảnh báo và hành động vận hành
+## 12. Alert Criteria and Operational Actions
 
-Một hệ thống cảnh báo nên tách **phát hiện**, **đánh giá mức độ** và **xử lý**:
+Alerting systems should separate **detection**, **severity assessment**, and **remediation**:
 
-| Phát hiện | Cần xem thêm | Hành động có thể áp dụng |
+| Detection | What Else to Inspect | Possible Actions |
 | --- | --- | --- |
-| Nhóm `HCM` đột ngột bằng 0 | Dữ liệu gốc, mapping mã vùng, lỗi join, độ trễ | Kiểm tra nguồn hoặc dừng publish báo cáo nếu không đủ dữ liệu |
-| Một giao dịch `10.000` vượt IQR | ID giao dịch, loại sản phẩm, đơn vị tiền tệ | Kiểm tra nghiệp vụ, cách ly nếu chắc chắn sai |
-| Tổng tăng 524% nhưng count không đổi | Mean/median, outlier, phân bố nhóm | Phân rã tổng theo nhóm và top contributor |
-| Tỷ lệ bản ghi bị loại tăng | Schema/version, field thiếu, chính sách parse | Ghi lỗi có ngữ cảnh, kiểm tra producer hoặc rule |
-| Các metric sụt trong cửa sổ gần nhất | Event time, lag, watermark, source health | Chờ đủ dữ liệu hoặc cảnh báo chậm nguồn theo SLA |
-| Tổng sau join khác tổng trước join | Tỷ lệ unmatched, khóa lặp, cardinality | Kiểm tra quy tắc join và cấu trúc dữ liệu tham chiếu |
+| `HCM` group abruptly hits 0 | Raw sources, region mapping, join errors, latency | Inspect source or halt report publication if incomplete |
+| Single `10,000` transaction breaches IQR | Transaction ID, product type, currency unit | Verify with business; quarantine if confirmed erroneous |
+| Total jumps 524% while count stays flat | Mean/median, outliers, group breakdown | Decompose total by group and top contributors |
+| Rejected record rate rises | Schema/version, missing fields, parse rules | Log structured errors; inspect producer or rules |
+| Metrics dip in the latest window | Event time, lag, watermark, source health | Wait for completeness or alert on source SLA lag |
+| Post-join total differs from pre-join total | Unmatched rate, duplicate keys, cardinality | Audit join rules and reference data structure |
 
-**Tuyệt đối tránh tự động xóa mọi outlier** hoặc âm thầm làm tròn/truncate chỉ để cảnh báo biến mất. Điều đó có thể khiến dữ liệu tài chính hoặc các chỉ số nghiệp vụ bị thay đổi mà không truy vết được. Quy tắc sửa lỗi cần được kiểm chứng bằng nguồn gốc và hợp đồng dữ liệu.
+**Never automatically delete all outliers** or silently round/truncate just to clear alerts. Doing so alters financial figures or business KPIs without traceability. Data-correction rules must be verified against source truth and data contracts.
 
-## 13. Kiểm chứng bộ phát hiện và bài tập áp dụng
+## 13. Verifying Detectors and Hands-On Exercises
 
-Với một bộ dữ liệu có thể lặp lại, cần xác minh ít nhất:
+On a repeatable test suite, verify at least:
 
-1. **Không có bất thường:** hai kỳ giống nhau → không cảnh báo thay đổi; các invariant tổng hợp giữ nguyên.
-2. **Một outlier lớn:** chỉ một giá trị tăng mạnh → `sum/mean` tăng, `median` có thể ít thay đổi, ID vượt IQR được ghi nhận.
-3. **Một nhóm mất hoàn toàn:** `HCM` biến mất → phát hiện dù vòng lặp chỉ nhìn các khóa current sẽ bỏ sót; dùng tập hợp khóa của cả hai kỳ.
-4. **Tỷ trọng nhóm thay đổi nhưng tổng count không đổi:** cảnh báo share shift không bị check tổng số dòng che khuất.
-5. **Baseline rỗng hoặc bằng 0:** không chia cho 0; đưa trạng thái `INSUFFICIENT_BASELINE` hoặc `NEW_NONZERO_VALUE`.
-6. **Dữ liệu sai và thiếu:** bản ghi malformed, `null`, ID trùng hoặc join không có cặp; có đếm reject/unmatched thay vì âm thầm làm mất dữ liệu.
-7. **Dữ liệu đến trễ:** kiểm chứng cùng một cửa sổ theo event time trước/sau watermark hoặc grace.
-8. **Chạy lại và retry:** kết quả cuối không bị đếm trùng do retry task hoặc ghi lặp.
-9. **Đổi cấu hình baseline:** lưu `baselineVersion` và kiểm tra cảnh báo thay đổi đúng với phiên bản quy tắc.
+1. **No anomaly:** two identical periods → no shift alerts; aggregate invariants hold.
+2. **One large outlier:** one sharp value spike → `sum/mean` jump, `median` barely moves, IQR-breaching ID is flagged.
+3. **Completely missing group:** `HCM` disappears → caught even though loops over current keys alone would miss it; use the union of keys across periods.
+4. **Group-share shift with constant total count:** share-shift alert is not masked by total row-count checks.
+5. **Empty or zero baseline:** never divide by zero; emit `INSUFFICIENT_BASELINE` or `NEW_NONZERO_VALUE`.
+6. **Malformed and missing data:** corrupted records, `null`s, duplicate IDs, or unmatched joins; counted as rejected/unmatched rather than silently dropped.
+7. **Late-arriving data:** verify the same event-time window before/after watermark or grace period.
+8. **Reruns and retries:** final results are not double-counted across task retries or duplicate writes.
+9. **Baseline configuration changes:** store `baselineVersion` and verify alerts match the rule version.
 
-**Bài tập mở rộng:** thêm trường `paymentStatus` vào ví dụ Java, tính tỷ trọng `FAILED` theo khu vực rồi phát cảnh báo khi nhóm nào đó tăng quá 10 pp. Tiếp tục thêm một bản ghi trùng `id` và so sánh hai hợp đồng: **append-only events** (mỗi sự kiện là một khoản cộng) với **upsert orders** (mỗi đơn chỉ tính giá trị hiện hành). Việc chọn hợp đồng khác nhau sẽ thay đổi cả bước deduplicate, tổng doanh thu và tiêu chí bất thường.
+**Extension exercise:** add a `paymentStatus` field to the Java example, compute `FAILED` shares by region, and alert when any region jumps by more than 10 pp. Next, add a duplicate `id` record and compare two contracts: **append-only events** (each event adds an amount) versus **upsert orders** (each order counts only its current value). Choosing different contracts changes deduplication, total revenue, and anomaly criteria alike.
 
-**Ghi nhớ:** chất lượng dữ liệu không dừng lại ở việc từng bản ghi có đúng schema. Cần quan sát **phân bố, tổng hợp, tỷ trọng nhóm và biến động theo cửa sổ**; giữ đủ **lineage** để truy ngược từng cảnh báo về nguồn và phép biến đổi. Một phát hiện tốt chỉ ra *dữ liệu nào khác thường, khác bao nhiêu, so với điều gì và cần kiểm tra ở đâu*.
+**Key takeaway:** data quality does not stop at checking whether individual records match a schema. Monitor **distributions, aggregates, group shares, and window-over-window shifts**, while keeping enough **lineage** to trace every alert back to sources and transformations. A strong detector pinpoints *which data looks unusual, by how much, compared to what, and where to inspect next*.

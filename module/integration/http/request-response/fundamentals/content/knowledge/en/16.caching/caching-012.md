@@ -1,14 +1,14 @@
-# Lưu đệm cho phản hồi lỗi, chuyển hướng và yêu cầu có xác thực
+# Caching Error Responses, Redirects, and Authenticated Requests
 
-Một cache HTTP không chỉ lưu phản hồi `200 OK`. Tùy **method, status code, request header, response header và trạng thái của cache**, nó có thể lưu và dùng lại một số phản hồi lỗi, chuyển hướng, hoặc phản hồi từ request có thông tin xác thực. Nếu cấu hình sai, người dùng có thể tiếp tục thấy “không tìm thấy” dù dữ liệu đã được tạo, bị chuyển hướng đến địa chỉ cũ, hoặc nghiêm trọng hơn là nhận nội dung của người dùng khác.
+An HTTP cache does not store only `200 OK` responses. Depending on the **method, status code, request headers, response headers, and cache state**, it can store and reuse certain error responses, redirects, or responses to requests carrying authentication credentials. If misconfigured, users may keep seeing "not found" even after data has been created, be redirected to an old address, or more seriously, receive another user's private content.
 
-Bài thuộc chương **Bộ nhớ đệm** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trong hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, bài này tập trung vào cách đọc các thông điệp cache liên quan đến **phản hồi lỗi (negative caching)**, **redirect** và **yêu cầu có xác thực** để client, proxy/CDN và origin server giao tiếp đúng ngữ nghĩa.
+This lesson belongs to the **Caching** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Within the HTTP request-response journey through URL, method, status code, headers, body, protocol versions, and connections, this lesson focuses on how to read cache messages related to **error responses (negative caching)**, **redirects**, and **authenticated requests** so that clients, proxies/CDNs, and origin servers communicate with accurate semantics.
 
-Sau bài học, bạn cần phân biệt được **“có thể lưu”**, **“được dùng lại ngay”** và **“an toàn để chia sẻ”**; thiết kế chính sách cache cho lỗi, redirect và nội dung cá nhân; đồng thời đọc một chuỗi request-response để giải thích vì sao người dùng nhận dữ liệu như hiện tại.
+After this lesson, you should be able to distinguish **"can be stored"**, **"can be reused immediately"**, and **"safe to share"**; design cache policies for errors, redirects, and personalized content; and read a request-response sequence to explain why a user receives the data they currently see.
 
-## 1. Cache có thể lưu những gì?
+## 1. What Can a Cache Store?
 
-Xét request:
+Consider the request:
 
 ~~~http
 GET /catalog/items/42 HTTP/1.1
@@ -16,50 +16,50 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Tùy trạng thái tài nguyên và chính sách của server, response có thể là `200`, `404`, `301`, `302` hoặc một mã khác. Việc một status **khác 200** không tự động cấm cache lưu response.
+Depending on the resource state and server policy, the response may be `200`, `404`, `301`, `302`, or another code. Having a status **other than 200** does not automatically forbid a cache from storing the response.
 
-Tuy nhiên, cần phân biệt ba quyết định liên tiếp:
+However, three consecutive decisions must be distinguished:
 
-1. **Có được phép lưu không?** Xét method, status, các chỉ thị như `no-store`, `private`, thông tin xác thực và những điều kiện chuẩn HTTP khác.
-2. **Có bản lưu phù hợp với request hiện tại không?** Xét URI, method và các yếu tố chọn representation, đặc biệt các header được liệt kê trong `Vary`.
-3. **Có được dùng lại bản lưu bây giờ không?** Xét freshness lifetime, tuổi response, yêu cầu revalidation và các chỉ thị hạn chế dùng dữ liệu đã cũ.
+1. **Is storage allowed?** Consider the method, status, directives such as `no-store` and `private`, authentication information, and other standard HTTP conditions.
+2. **Is there a stored entry matching the current request?** Consider the URI, method, and representation selection factors, especially headers listed in `Vary`.
+3. **Can the stored copy be reused right now?** Consider freshness lifetime, response age, revalidation requirements, and directives restricting the use of stale data.
 
-Ví dụ, một cache có thể **được phép lưu** response `404` trong 30 giây nhưng phải kiểm tra lại hoặc tìm response mới sau khi thời hạn đó hết. Một redirect `301` có thể được lưu, nhưng điều đó **không** có nghĩa response ở URL đích cũng tự động được lưu. Một response cá nhân có thể được lưu trong **private cache** của trình duyệt nhưng không phù hợp để lưu ở **shared cache**.
+For example, a cache may be **allowed to store** a `404` response for 30 seconds, then must revalidate or fetch a new response once that lifetime expires. A `301` redirect can be stored, but that **does not** mean the response at the target URL is also automatically stored. A personalized response may be stored in a browser's **private cache**, yet remain unsuitable for storage in a **shared cache**.
 
-| Loại cache | Ví dụ | Ai có thể dùng lại? |
+| Cache Type | Example | Who Can Reuse It? |
 |---|---|---|
-| **Private cache** | Bộ nhớ đệm riêng của trình duyệt | Một người dùng hoặc ngữ cảnh client mà cache đó phục vụ |
-| **Shared cache** | Proxy cache, CDN, reverse proxy dùng chung | Nhiều client, nhưng chỉ với response thỏa điều kiện chia sẻ |
-| **Origin server** | Server chứa tài nguyên gốc | Quyết định nội dung, status và chính sách cache trả về |
+| **Private cache** | Browser's private cache | A single user or client context served by that cache |
+| **Shared cache** | Proxy cache, CDN, shared reverse proxy | Multiple clients, but only for responses meeting sharing conditions |
+| **Origin server** | Server holding the original resource | Decides content, status, and returned cache policy |
 
-Quy tắc HTTP caching là lớp nền chung. Một CDN còn có thể có chính sách tùy chỉnh (ví dụ không cache lỗi 5xx), vì vậy luôn kiểm tra cả header lẫn cấu hình thực tế của hệ thống.
+HTTP caching rules form the common baseline layer. A CDN may also have custom policies (for instance, never caching 5xx errors), so always inspect both the headers and the actual system configuration.
 
-## 2. Lưu phản hồi lỗi: negative caching
+## 2. Caching Error Responses: Negative Caching
 
-**Negative caching** là việc lưu phản hồi thể hiện rằng một tài nguyên không tồn tại, không còn tồn tại hoặc một thao tác không thể hoàn thành ở thời điểm nhận response. Nó giúp tránh hỏi origin lặp đi lặp lại với những URL vô ích; nhưng nếu giữ quá lâu, nó có thể che mất thay đổi mới.
+**Negative caching** is storing a response indicating that a resource does not exist, no longer exists, or an operation could not be completed at the time the response was received. It helps avoid repeatedly querying the origin for fruitless URLs; however, if retained too long, it can mask new changes.
 
-### 2.1. Những mã lỗi nào có thể được cache theo cơ chế mặc định?
+### 2.1. Which Error Codes Can Be Cached by Default?
 
-Một số status được HTTP định nghĩa là **heuristically cacheable**: nếu các điều kiện lưu trữ khác được đáp ứng và không có chính sách freshness tường minh, cache *có thể* xác định thời gian còn mới bằng heuristic phù hợp.
+Certain status codes are defined by HTTP as **heuristically cacheable**: if other storage conditions are met and no explicit freshness policy is given, a cache *may* determine a freshness lifetime using an appropriate heuristic.
 
-| Status | Ngữ nghĩa cơ bản | Heuristic cacheability | Hệ quả cần nhớ |
+| Status | Basic Semantics | Heuristic Cacheability | Consequence to Remember |
 |---|---|---|---|
-| `404 Not Found` | Không tìm thấy representation hiện tại cho URL | Có | URL vừa được tạo có thể vẫn bị trả `404` từ cache cũ |
-| `410 Gone` | Tài nguyên được thông báo đã không còn | Có | Thích hợp cho nội dung đã gỡ ổn định, nhưng vẫn cần xét TTL |
-| `405 Method Not Allowed` | Method không được hỗ trợ với tài nguyên đó | Có | Thông tin method có thể thay đổi khi hệ thống được cập nhật |
-| `414 URI Too Long` | URI vượt giới hạn xử lý | Có | Có thể tránh lặp request không hợp lệ |
-| `501 Not Implemented` | Server không hỗ trợ chức năng cần thiết | Có | Sau nâng cấp server, cache cũ có thể che khả năng mới |
-| `400 Bad Request` / `401 Unauthorized` / `403 Forbidden` | Request sai, chưa được xác thực hoặc không được phép | Không mặc định theo cơ chế heuristic | Không coi các status này là “tự động cache được” |
-| `500` / `502` / `503` / `504` | Lỗi phía server/gateway | Không mặc định theo cơ chế heuristic | Tránh lưu lâu những sự cố tạm thời |
-| `429 Too Many Requests` | Rate limit | **Không được lưu theo quy định của status này** | `Retry-After` không phải giấy phép cache response `429` |
+| `404 Not Found` | No current representation found for the URL | Yes | A newly created URL may still receive cached stale `404` |
+| `410 Gone` | Resource reported as permanently no longer available | Yes | Suitable for stably removed content, though TTL still matters |
+| `405 Method Not Allowed` | Method not supported for that resource | Yes | Supported methods may change when the system is updated |
+| `414 URI Too Long` | URI exceeds processing limit | Yes | Can avoid repeating invalid requests |
+| `501 Not Implemented` | Server does not support the required functionality | Yes | After a server upgrade, old cache may hide new capabilities |
+| `400 Bad Request` / `401 Unauthorized` / `403 Forbidden` | Malformed request, unauthenticated, or forbidden | Not heuristically cacheable by default | Do not treat these statuses as "automatically cacheable" |
+| `500` / `502` / `503` / `504` | Server/gateway errors | Not heuristically cacheable by default | Avoid caching temporary outages for long periods |
+| `429 Too Many Requests` | Rate limit | **Must not be stored per this status's specification** | `Retry-After` is not permission to cache a `429` response |
 
-**“Heuristically cacheable” không đồng nghĩa “luôn được cache”.** Cache vẫn phải xét điều kiện của request, `Cache-Control`, các ràng buộc Authorization, chính sách của cache và thời hạn sử dụng. Với response không thuộc nhóm heuristic, việc lưu chỉ có thể thực hiện khi có chỉ dẫn tường minh cho phép và không bị quy tắc khác cấm.
+**"Heuristically cacheable" does not mean "always cached".** The cache must still evaluate request conditions, `Cache-Control`, Authorization constraints, cache policies, and expiration. For responses outside the heuristic set, storage is only possible when explicit permission is present and no other rule forbids it.
 
-`404` không khẳng định tài nguyên sẽ vĩnh viễn không tồn tại. `410` có hàm ý việc biến mất có khả năng mang tính lâu dài hơn, nhưng **cả hai** đều có thể gây phản hồi lỗi cũ nếu bị cache quá lâu.
+`404` does not assert that the resource will never exist. `410` implies the removal is likely more permanent, yet **both** can cause stale error responses if cached for too long.
 
-### 2.2. Ví dụ: cache 404 ngắn hạn
+### 2.2. Example: Short-Term 404 Caching
 
-Giả sử API tra cứu một sản phẩm sắp được thêm vào hệ thống:
+Suppose an API looks up a product that is about to be added to the system:
 
 ~~~http
 GET /catalog/items/42 HTTP/1.1
@@ -67,7 +67,7 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Origin trả:
+The origin returns:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -78,19 +78,19 @@ Content-Type: application/problem+json
 {"title":"Item not found","status":404}
 ~~~
 
-Giả sử đây là URL công khai, không chứa dữ liệu nhạy cảm và response đáp ứng các điều kiện caching. Shared cache có thể giữ bản `404` trong thời gian response còn fresh. Khi người khác yêu cầu cùng URL ngay sau đó, cache có thể trả lại `404` mà **không cần hỏi origin**.
+Assuming this is a public URL containing no sensitive data and the response satisfies caching conditions, a shared cache can hold the `404` copy while the response remains fresh. When someone else requests the same URL shortly afterward, the cache can return `404` **without querying the origin**.
 
-Tại 10:00:05, người quản trị tạo item `42`. Một request khác ở 10:00:10 vẫn **có thể nhận `404` từ cache**: việc tạo dữ liệu ở origin không tự động làm mọi cache biết thay đổi.
+At 10:00:05, an administrator creates item `42`. Another request at 10:00:10 **can still receive `404` from the cache**: creating data at the origin does not automatically notify every cache of the change.
 
-Sau khi bản lưu hết fresh, cache phải xử lý yêu cầu mới theo chính sách revalidation hoặc lấy response mới. Nếu origin lúc đó trả `200 OK`, cache có thể thay bằng response thành công.
+Once the stored copy loses freshness, the cache must handle new requests according to revalidation policy or fetch a fresh response. If the origin returns `200 OK` then, the cache can replace it with the successful response.
 
-**Ý nghĩa của `max-age=20`:** response được phép coi là fresh trong khoảng thời gian lifetime đó, theo cách HTTP tính tuổi phản hồi. Nó không phải lịch hẹn origin sẽ cập nhật dữ liệu sau 20 giây. Header `Age` (nếu có) giúp biết response đã được giữ bao lâu trong chuỗi cache.
+**Meaning of `max-age=20`:** the response is allowed to be considered fresh during that lifetime, per HTTP's response age calculation. It is not a schedule promising when the origin will update data after 20 seconds. The `Age` header (if present) helps reveal how long the response has been held across the cache chain.
 
-Nếu item mới cần xuất hiện ngay lập tức, hệ thống có thể giảm TTL, dùng `Cache-Control: no-cache` để bắt buộc kiểm tra lại trước khi dùng hoặc chủ động vô hiệu hóa (purge/invalidate) đối tượng cache khi dữ liệu thay đổi. Việc purge phụ thuộc khả năng của cache/CDN cụ thể.
+If the new item must appear immediately, the system can shorten the TTL, use `Cache-Control: no-cache` to require revalidation before use, or actively invalidate/purge the cache entry when data changes. Purging depends on the capabilities of the specific cache/CDN.
 
-### 2.3. Lỗi tạm thời và phản hồi không nên giữ lâu
+### 2.3. Temporary Errors and Responses That Should Not Be Kept Long
 
-Với lỗi quá tải hoặc lỗi backend, nên cân nhắc ngữ nghĩa khác với `404`. Chẳng hạn:
+For overload or backend errors, semantics different from `404` should be considered. For example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -101,20 +101,20 @@ Content-Type: application/problem+json
 {"title":"Service temporarily unavailable","status":503}
 ~~~
 
-Ở đây:
+Here:
 
-- `503` diễn tả dịch vụ tạm thời không sẵn sàng.
-- `Retry-After: 30` gợi ý thời gian trước khi client thử lại; **không phải** độ tươi của cache.
-- `Cache-Control: no-store` chỉ thị cache không lưu response này.
+- `503` indicates the service is temporarily unavailable.
+- `Retry-After: 30` suggests how long before the client retries; it is **not** cache freshness.
+- `Cache-Control: no-store` instructs caches not to store this response.
 
-Một số status 5xx có thể được lưu khi đủ điều kiện và được cấp cache policy tường minh, nhưng đó thường là quyết định cần cân nhắc kỹ. Không dùng “cache tất cả phản hồi” như quy tắc chung cho lỗi, đặc biệt với thông tin nhạy cảm hoặc hệ thống thay đổi nhanh.
+Some 5xx statuses can be stored when eligible and granted an explicit cache policy, though that is usually a decision requiring careful thought. Do not apply "cache all responses" as a blanket rule for errors, especially for sensitive information or fast-changing systems.
 
-**Phân biệt caching một response lỗi với phục vụ bản thành công cũ khi origin lỗi.** Đây là hai cơ chế khác nhau:
+**Distinguish caching an error response from serving a stale successful copy when the origin fails.** These are two different mechanisms:
 
-- Cache trả lại **bản `503` đã lưu** nếu chính sách thực sự cho phép.
-- Cache trả **bản `200` đã lưu nhưng stale** khi origin gặp lỗi, nếu có cơ chế như `stale-if-error` và điều kiện dùng stale được thỏa mãn.
+- The cache returns a **stored `503` copy** if policy genuinely permits it.
+- The cache returns a **stored but stale `200` copy** when the origin encounters an error, if a mechanism like `stale-if-error` is present and stale-serving conditions are satisfied.
 
-Ví dụ chính sách cho response thành công:
+Example policy on a successful response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -124,11 +124,11 @@ Content-Type: application/json
 {"service":"catalog","items":128}
 ~~~
 
-Khi response đã stale và server lỗi, cache **có hỗ trợ** chỉ thị đó có thể dùng response thành công cũ trong cửa sổ được cho phép, với điều kiện không bị chỉ thị khác hoặc quy tắc HTTP ngăn cản. Không được hiểu `stale-if-error=120` là cho phép giữ `503` trong 120 giây.
+When the response becomes stale and the server errors, a cache **that supports** that directive may serve the stale successful response within the allowed window, provided no other directive or HTTP rule prevents it. Do not interpret `stale-if-error=120` as permission to store a `503` for 120 seconds.
 
-## 3. Lưu redirect: cache địa chỉ chuyển hướng
+## 3. Caching Redirects: Caching Redirect Addresses
 
-HTTP redirect thường dùng status 3xx và header `Location`:
+HTTP redirects typically use 3xx statuses and the `Location` header:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -137,27 +137,27 @@ Cache-Control: public, max-age=86400
 
 ~~~
 
-Khi request đến URL cũ, cache có thể lưu **response redirect của URL nguồn**. Lần sau, cache có thể trả lại redirect mà không cần origin của URL cũ phản hồi lần nữa. Trình duyệt tiếp tục yêu cầu URL đích nếu đang tự theo redirect.
+When a request arrives for the old URL, a cache can store the **redirect response of the source URL**. Next time, the cache can return the redirect without needing the origin for the old URL to respond again. The browser continues requesting the target URL if it follows redirects automatically.
 
-**Cache redirect không đồng nghĩa cache nội dung URL đích.** URL đích có request-response và cache policy riêng. Chẳng hạn `/docs/intro` → `/docs/getting-started` có thể là redirect đã được lưu, còn response HTML tại URL đích vẫn phải kiểm tra freshness độc lập.
+**Caching a redirect does not mean caching the target URL's content.** The target URL has its own request-response and cache policy. For example, `/docs/intro` → `/docs/getting-started` might be a cached redirect, while the HTML response at the target URL must still have its freshness checked independently.
 
-### 3.1. Status redirect ảnh hưởng đến khả năng cache
+### 3.1. How Redirect Status Affects Cacheability
 
-| Status | Chuyển hướng có ý nghĩa gì? | Khả năng cache của redirect |
+| Status | What Does the Redirect Mean? | Redirect Cacheability |
 |---|---|---|
-| `300 Multiple Choices` | Có nhiều lựa chọn cho tài nguyên | Có thể dùng heuristic nếu đủ điều kiện |
-| `301 Moved Permanently` | Tài nguyên đã chuyển lâu dài; user agent có thể chuyển tham chiếu sang URL mới | Có thể dùng heuristic nếu đủ điều kiện |
-| `308 Permanent Redirect` | Chuyển lâu dài, giữ method và body của request khi chuyển tiếp | Có thể dùng heuristic nếu đủ điều kiện |
-| `302 Found` | Tạm thời dùng URL khác | Thông thường cần freshness tường minh để lưu |
-| `307 Temporary Redirect` | Chuyển tạm thời, giữ method và body khi chuyển tiếp | Thông thường cần freshness tường minh để lưu |
-| `303 See Other` | Hướng client đến tài nguyên khác để lấy kết quả, thường dùng `GET` | Không mặc định; chỉ lưu khi method và chỉ dẫn cache tường minh cho phép |
-| `304 Not Modified` | Báo điều kiện của request GET/HEAD cho phép dùng lại response đã lưu | **Không phải redirect đến `Location`**; dùng để cập nhật response có sẵn |
+| `300 Multiple Choices` | Multiple choices exist for the resource | Can use heuristic if eligible |
+| `301 Moved Permanently` | Resource moved permanently; user agents may update references to the new URL | Can use heuristic if eligible |
+| `308 Permanent Redirect` | Permanent move, preserving request method and body when forwarding | Can use heuristic if eligible |
+| `302 Found` | Temporarily use another URL | Typically requires explicit freshness to store |
+| `307 Temporary Redirect` | Temporary redirect, preserving request method and body when forwarding | Typically requires explicit freshness to store |
+| `303 See Other` | Directs client to another resource to retrieve result, usually using `GET` | Not by default; only stored when method and explicit cache directives allow |
+| `304 Not Modified` | Indicates GET/HEAD conditional request allows reusing stored response | **Not a redirect to `Location`**; used to update an existing stored response |
 
-Với `301` và `308`, **“permanent” là ý nghĩa của chuyển hướng**, không phải cam kết mọi cache lưu vô thời hạn. Header `Cache-Control`, chính sách browser/CDN và việc kiểm tra lại vẫn ảnh hưởng đến thời gian tái sử dụng.
+For `301` and `308`, **"permanent" describes the redirect semantics**, not a guarantee that every cache stores it forever. `Cache-Control` headers, browser/CDN policies, and revalidation still affect reuse duration.
 
-### 3.2. Ví dụ: redirect vĩnh viễn được lưu
+### 3.2. Example: Cached Permanent Redirect
 
-Request lần đầu:
+Initial request:
 
 ~~~http
 GET /docs/intro HTTP/1.1
@@ -175,14 +175,14 @@ Content-Length: 0
 
 ~~~
 
-Client có thể tiếp tục bằng request:
+The client can follow up with the request:
 
 ~~~http
 GET /docs/getting-started HTTP/1.1
 Host: docs.example.test
 ~~~
 
-Origin cho URL đích trả:
+The origin for the target URL responds:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -192,16 +192,16 @@ Content-Type: text/html
 <!doctype html><title>Getting started</title><h1>Welcome</h1>
 ~~~
 
-Hai response tạo thành **hai bản ghi cache khác nhau**:
+The two responses form **two separate cache entries**:
 
-- Tại `/docs/intro`: response `301` kèm `Location`, có lifetime 86400 giây.
-- Tại `/docs/getting-started`: response `200` và nội dung HTML, có lifetime 300 giây.
+- At `/docs/intro`: `301` response with `Location`, lifetime 86400 seconds.
+- At `/docs/getting-started`: `200` response and HTML content, lifetime 300 seconds.
 
-Nếu đổi `Location` của `/docs/intro` chỉ sau một phút, một cache vẫn còn response `301` fresh có thể tiếp tục hướng client đến đích cũ. Vì thế, trước khi triển khai permanent redirect, cần chắc chắn mapping tương đối ổn định; nếu có thể đổi nhanh, hãy đặt thời gian cache phù hợp và có kế hoạch invalidate.
+If the `Location` of `/docs/intro` is changed just one minute later, a cache still holding a fresh `301` response may continue pointing clients to the old destination. Therefore, before deploying a permanent redirect, make sure the mapping is relatively stable; if it might change quickly, set an appropriate cache duration and have an invalidation plan.
 
-### 3.3. Ví dụ: redirect tạm thời
+### 3.3. Example: Temporary Redirect
 
-Một trang chương trình khuyến mại dẫn đến bài giới thiệu hiện tại:
+A promotion campaign page points to the current introductory article:
 
 ~~~http
 GET /promotions/current HTTP/1.1
@@ -216,15 +216,15 @@ Content-Length: 0
 
 ~~~
 
-Response `302` có **freshness tường minh**, nên một cache phù hợp có thể dùng lại redirect trong thời gian ngắn. Nếu tháng sau URL đích thay đổi, thời hạn ngắn giúp giảm thời gian người dùng bị đưa đến chương trình cũ.
+The `302` response has **explicit freshness**, so a compliant cache can reuse the redirect briefly. If the target URL changes next month, the short lifetime reduces how long users are sent to the old promotion.
 
-Nếu server không chỉ rõ freshness cho `302`, đừng giả định rằng mọi cache đều được phép áp dụng heuristic giống `301`. Tương tự, với `307`, hãy cấp chính sách rõ ràng nếu có chủ đích cache redirect.
+If the server does not specify explicit freshness for `302`, do not assume every cache is allowed to apply heuristics like `301`. Similarly, with `307`, provide an explicit policy if caching the redirect is intended.
 
-**Liên hệ method:** `307` và `308` không cho phép user agent đổi method tùy ý khi chuyển hướng; `301`/`302` có quy tắc lịch sử cho phép một số client đổi `POST` sang `GET`. Cách method được giữ hoặc đổi khi đi theo redirect là một vấn đề **khác** với việc bản redirect có được lưu cache hay không.
+**Method relation:** `307` and `308` forbid user agents from arbitrarily changing the method when redirecting; `301`/`302` have historical rules allowing some clients to switch `POST` to `GET`. How the method is preserved or changed when following a redirect is a **separate** issue from whether the redirect response itself is cached.
 
-### 3.4. Redirect theo phiên đăng nhập có thể gây sai trạng thái
+### 3.4. Login-State-Dependent Redirects Can Cause Incorrect State
 
-Giả sử endpoint `/account` chuyển hướng người chưa đăng nhập sang `/login`:
+Suppose endpoint `/account` redirects unauthenticated users to `/login`:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -234,11 +234,11 @@ Content-Length: 0
 
 ~~~
 
-Redirect này phụ thuộc trạng thái đăng nhập và có thể thay đổi ngay khi người dùng đăng nhập. Không nên gắn chính sách công khai hoặc TTL dài cho response như vậy. Nếu lưu và dùng lại sai cách, trình duyệt hoặc proxy có thể đưa người đã đăng nhập trở lại trang login hoặc làm lộ hành vi truy cập.
+This redirect depends on login state and can change as soon as the user signs in. Public policies or long TTLs should not be attached to such responses. If stored and reused improperly, browsers or proxies could send signed-in users back to the login page or expose access behavior.
 
-## 4. Request có Authorization: quy tắc riêng cho shared cache
+## 4. Authenticated Requests with Authorization: Special Shared Cache Rules
 
-Xét request chứa credential:
+Consider a request containing credentials:
 
 ~~~http
 GET /account/profile HTTP/1.1
@@ -247,19 +247,19 @@ Authorization: Bearer example-token
 Accept: application/json
 ~~~
 
-Header `Authorization` có ý nghĩa đặc biệt với **shared cache**. Theo quy tắc HTTP caching, shared cache **không được dùng lại response đã lưu cho request có `Authorization`**, trừ khi response có chỉ thị cho phép dùng trong shared cache và cache tuân thủ điều kiện của chỉ thị đó.
+The `Authorization` header has special meaning for **shared caches**. Under HTTP caching rules, a shared cache **must not reuse a stored response for a request containing `Authorization`**, unless the response includes a directive allowing shared-cache usage and the cache complies with that directive's conditions.
 
-Các response directive có thể mở đường cho shared cache trong trường hợp này gồm:
+Response directives that can open the door to shared caching in this case include:
 
 - `public`;
 - `s-maxage`;
 - `must-revalidate`.
 
-Việc có một trong các chỉ thị này **không** đồng nghĩa response cá nhân an toàn để chia sẻ cho mọi người. Server và hạ tầng vẫn phải thiết kế đúng phạm vi dữ liệu, cache key, variant selection và những ràng buộc khác. Đặc biệt, `must-revalidate` yêu cầu kiểm tra thành công trước khi dùng lại bản stale; nó không phải nhãn “dữ liệu công khai”.
+Having one of these directives **does not** mean a personal response is safe to share with everyone. The server and infrastructure must still properly design data scope, cache keys, variant selection, and other constraints. In particular, `must-revalidate` requires successful revalidation before reusing a stale copy; it is not a "public data" label.
 
-### 4.1. Phản hồi cá nhân: dùng private hoặc no-store
+### 4.1. Personal Responses: Use private or no-store
 
-Với hồ sơ chứa thông tin riêng, lựa chọn dễ kiểm soát là:
+For a profile containing private data, a controllable choice is:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -269,17 +269,17 @@ Content-Type: application/json
 {"displayName":"An","email":"an@example.test"}
 ~~~
 
-- `private` chỉ thị shared cache không được lưu response này; private cache có thể lưu nếu không có ràng buộc khác.
-- `no-store` chỉ thị **không lưu** request/response ở cache tuân thủ HTTP.
-- Ghép cả hai làm mục đích hạn chế lưu trữ rõ ràng, dù `no-store` đã là chỉ thị chính để ngăn lưu.
+- `private` instructs shared caches not to store this response; a private cache may store it if no other constraint prevents it.
+- `no-store` instructs HTTP-compliant caches **not to store** the request/response.
+- Combining both makes the storage restriction intent explicit, even though `no-store` is already the primary directive preventing storage.
 
-Nếu một trang cá nhân ít nhạy cảm có chủ đích cho phép trình duyệt lưu trong thời gian rất ngắn, server có thể cân nhắc `Cache-Control: private, max-age=30`. Khi đó private cache có thể dùng lại trong khoảng thời gian còn fresh, nhưng shared cache không được lưu.
+If a low-sensitivity personal page intentionally allows browser caching for a very short duration, the server can consider `Cache-Control: private, max-age=30`. Then a private cache may reuse it while fresh, while shared caches must not store it.
 
-**Cần chọn chính sách theo mức độ nhạy cảm**. Dữ liệu thanh toán, hồ sơ định danh, token hoặc thông tin quyền truy cập thường nên tránh lưu bằng `no-store`. Đây là kiểm soát cache, không thay thế HTTPS, xác thực và phân quyền.
+**Choose policy according to sensitivity.** Payment data, identity profiles, tokens, or access-permission info should generally avoid storage via `no-store`. This is cache control, not a replacement for HTTPS, authentication, and authorization.
 
-### 4.2. Response của request có Authorization vẫn có thể là tài nguyên công khai
+### 4.2. A Response to an Authenticated Request Can Still Be a Public Resource
 
-Không phải mọi request mang token đều yêu cầu body riêng theo từng tài khoản. Một endpoint công khai có thể nhận Authorization nhưng trả nội dung giống nhau cho mọi người:
+Not every request carrying a token requires an account-specific body. A public endpoint might receive `Authorization` yet return identical content for everyone:
 
 ~~~http
 GET /public/manuals/http HTTP/1.1
@@ -287,7 +287,7 @@ Host: api.example.test
 Authorization: Bearer example-token
 ~~~
 
-Nếu server thật sự đảm bảo response độc lập với danh tính người gọi và không chứa metadata cá nhân, nó có thể **chủ động** cho shared cache lưu:
+If the server genuinely guarantees the response is independent of caller identity and contains no personal metadata, it can **explicitly** allow shared caches to store it:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -297,13 +297,13 @@ Content-Type: text/plain
 HTTP manual - public edition
 ~~~
 
-Ở đây `public` là chỉ thị tường minh có thể cho phép shared cache dùng lại response dù request gốc chứa `Authorization`, miễn các điều kiện cache khác được đáp ứng. Tuy nhiên, cần kiểm tra kỹ: nội dung, status, redirect và response header có thực sự giống nhau cho mọi người không? Nếu không chắc chắn, đừng biến response thành `public`.
+Here `public` is an explicit directive that can allow shared caches to reuse the response even though the original request contained `Authorization`, provided other caching conditions are met. However, verify carefully: are the content, status, redirects, and response headers genuinely identical for everyone? If unsure, do not mark the response `public`.
 
-Trong những thiết kế có xác thực nhưng muốn cache chung dữ liệu công khai, thường dễ vận hành hơn nếu **tách endpoint tài nguyên công khai** khỏi endpoint trả dữ liệu theo người dùng.
+In designs that use authentication yet want to cache public data broadly, it is usually easier to operate if **public resource endpoints are separated** from endpoints returning user-specific data.
 
-## 5. Session qua Cookie và Set-Cookie
+## 5. Sessions via Cookie and Set-Cookie
 
-Không phải mọi hệ thống đăng nhập đều dùng header `Authorization`. Nhiều website gửi session bằng cookie:
+Not all login systems use the `Authorization` header. Many websites transmit sessions using cookies:
 
 ~~~http
 GET /account/profile HTTP/1.1
@@ -311,9 +311,9 @@ Host: web.example.test
 Cookie: session=example-session
 ~~~
 
-Điểm dễ nhầm là **`Cookie` trong request hoặc `Set-Cookie` trong response không tự động có cùng quy tắc hạn chế shared cache như `Authorization`**. Chỉ nhìn thấy hai header này chưa đủ để khẳng định response không thể được cache theo chuẩn HTTP.
+An easy misconception is that **`Cookie` in the request or `Set-Cookie` in the response does not automatically trigger the same shared-cache restriction rules as `Authorization`**. Simply seeing these two headers is not enough to assert that the response cannot be cached under the HTTP standard.
 
-Do đó, nếu response thay đổi theo phiên người dùng, origin phải cấp chính sách phù hợp:
+Therefore, if a response varies per user session, the origin must issue an appropriate policy:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -324,36 +324,36 @@ Set-Cookie: session=renewed-example; Secure; HttpOnly; SameSite=Lax
 <!doctype html><title>My account</title><h1>Welcome back</h1>
 ~~~
 
-`Set-Cookie` không thay thế `Cache-Control`. Và `Vary: Cookie` chỉ bổ sung điều kiện lựa chọn variant, **không phải hàng rào bảo mật đầy đủ**: nó không tự động cấm shared cache lưu response, và cache theo toàn bộ Cookie thường làm giảm hiệu quả, tăng phức tạp và rủi ro vận hành.
+`Set-Cookie` does not replace `Cache-Control`. And `Vary: Cookie` only adds variant selection conditions—it is **not a complete security barrier**: it does not automatically forbid shared caches from storing responses, and caching by the full Cookie header typically lowers efficiency while increasing complexity and operational risk.
 
-Nếu một request dựa trên Cookie chỉ trả nội dung công khai, có thể cân nhắc tách riêng route, loại bỏ cá nhân hóa và đặt chính sách `public` có kiểm soát. Với HTML hay JSON thực sự khác nhau theo người dùng, `private` hoặc `no-store` rõ ràng hơn.
+If a Cookie-bearing request only returns public content, consider separating the route, eliminating personalization, and setting a controlled `public` policy. For HTML or JSON that actually differs by user, `private` or `no-store` is much clearer.
 
-## 6. Phối hợp Cache-Control, Vary và validator
+## 6. Coordinating Cache-Control, Vary, and Validators
 
-Các chỉ thị cache nên được đọc **cùng nhau**, không tách riêng một header rồi kết luận.
+Cache directives should be read **together**, rather than isolating a single header to draw conclusions.
 
-| Header / chỉ thị | Tác dụng trực tiếp | Lỗi hiểu nhầm thường gặp |
+| Header / Directive | Direct Effect | Common Misconception |
 |---|---|---|
-| `Cache-Control: max-age=60` | Đặt freshness lifetime của response | Cho rằng cache phải liên hệ origin trước mỗi request |
-| `Cache-Control: s-maxage=60` | Đặt freshness cho shared cache, đồng thời là một chỉ thị có thể cho phép shared cache dùng response của request có Authorization | Dùng nó cho dữ liệu cá nhân chỉ vì muốn CDN nhanh |
-| `Cache-Control: public` | Cho phép shared cache lưu trong những trường hợp mà thông thường cần chỉ thị tường minh, nếu các điều kiện khác đáp ứng | Cho rằng `public` tự tạo TTL hoặc làm dữ liệu cá nhân trở thành an toàn |
-| `Cache-Control: private` | Hạn chế lưu response ở private cache | Cho rằng `private` đồng nghĩa “không được lưu ở đâu” |
-| `Cache-Control: no-store` | Chỉ thị không lưu request/response | Nhầm với `no-cache` |
-| `Cache-Control: no-cache` | Có thể lưu nhưng phải revalidate thành công trước khi dùng lại | Nhầm là cấm lưu tuyệt đối |
-| `Cache-Control: must-revalidate` | Không dùng lại response stale nếu chưa xác thực thành công; còn có hiệu ứng đặc biệt với request Authorization | Cho rằng nó cho phép dùng bất kỳ dữ liệu cũ nào khi mất kết nối |
-| `Vary: Accept-Language` | Phân biệt bản lưu theo header chọn ngôn ngữ | Cho rằng một URL chỉ có đúng một response cho tất cả client |
-| `ETag` / `Last-Modified` | Validator dùng cho request có điều kiện khi cần kiểm tra lại | Cho rằng chỉ cần có validator là response luôn được cache hoặc luôn còn fresh |
-| `Retry-After` | Đưa hướng dẫn về thời điểm thử lại hoặc chuyển hướng tiếp theo, tùy status | Nhầm với TTL/freshness của cache |
+| `Cache-Control: max-age=60` | Sets the response's freshness lifetime | Assuming the cache must contact the origin before every request |
+| `Cache-Control: s-maxage=60` | Sets freshness for shared caches, and is also a directive that can allow shared caches to use responses to requests containing Authorization | Using it for personal data just to make the CDN faster |
+| `Cache-Control: public` | Allows shared caches to store in cases that would normally require an explicit directive, if other conditions are met | Assuming `public` creates a TTL by itself or makes personal data safe |
+| `Cache-Control: private` | Restricts storage to private caches | Assuming `private` means "cannot be stored anywhere" |
+| `Cache-Control: no-store` | Instructs caches not to store the request/response | Confusing with `no-cache` |
+| `Cache-Control: no-cache` | May store, but must revalidate successfully before reuse | Mistaking it for an absolute ban on storage |
+| `Cache-Control: must-revalidate` | Prohibits reusing a stale response without successful validation; also has special effects with Authorization requests | Assuming it permits using arbitrary stale data when disconnected |
+| `Vary: Accept-Language` | Distinguishes stored entries by language negotiation header | Assuming one URL has only a single response for all clients |
+| `ETag` / `Last-Modified` | Validators used for conditional requests during revalidation | Assuming merely having a validator makes a response always cacheable or always fresh |
+| `Retry-After` | Advises when to retry or redirect next, depending on status | Confusing with cache TTL/freshness |
 
-### Cache key và biến thể theo người dùng
+### Cache Keys and User-Specific Variants
 
-Hai request cùng URL chưa chắc có thể dùng cùng response đã lưu. Ví dụ `GET /help` trả nội dung theo `Accept-Language`, server nên thể hiện biến thể bằng `Vary` tương ứng. Ngược lại, nếu nội dung phụ thuộc user ID, quyền truy cập hoặc Cookie, chỉ dựa vào một cache key chung theo URL có thể gây lộ dữ liệu.
+Two requests to the same URL cannot necessarily reuse the same stored response. For example, if `GET /help` returns content according to `Accept-Language`, the server should express the variation with the corresponding `Vary`. Conversely, if content depends on user ID, access rights, or Cookie, relying on a shared URL-only cache key can leak data.
 
-**Quy tắc thiết kế:** Hãy xác định trước response có phụ thuộc danh tính, phiên, locale hay quyền truy cập hay không. Sau đó mới chọn phạm vi cache, cache key/`Vary`, TTL và validator. Validator chỉ xác định phiên bản của representation phù hợp; nó không giải quyết vấn đề phân quyền.
+**Design rule:** Determine first whether a response depends on identity, session, locale, or permissions. Only then choose cache scope, cache key/`Vary`, TTL, and validators. A validator only identifies the version of a matching representation; it does not solve authorization.
 
-## 7. Ba hành trình request-response cần hiểu
+## 7. Three Request-Response Journeys to Understand
 
-### 7.1. Một bản 404 được lưu rồi trở nên lỗi thời
+### 7.1. A Cached 404 Becoming Outdated
 
 ~~~mermaid
 sequenceDiagram
@@ -364,19 +364,19 @@ sequenceDiagram
     K->>O: GET /catalog/items/42
     O-->>K: 404 + Cache-Control: public, max-age=20
     K-->>C: 404
-    Note over O: Item 42 được tạo sau đó
-    C->>K: GET /catalog/items/42 khi 404 còn fresh
-    K-->>C: 404 từ cache
-    Note over K: Hết freshness lifetime
+    Note over O: Item 42 is created afterward
+    C->>K: GET /catalog/items/42 while 404 is fresh
+    K-->>C: 404 from cache
+    Note over K: Freshness lifetime expires
     C->>K: GET /catalog/items/42
     K->>O: GET /catalog/items/42
-    O-->>K: 200 OK + body mới
+    O-->>K: 200 OK + new body
     K-->>C: 200 OK
 ~~~
 
-Mấu chốt: origin đổi dữ liệu **không tự động** vô hiệu hóa negative cache trên mọi tầng.
+Key takeaway: changing data at the origin **does not automatically** invalidate negative caches across all layers.
 
-### 7.2. Một redirect có tuổi đời khác trang đích
+### 7.2. A Redirect with a Different Lifetime from the Target Page
 
 ~~~mermaid
 sequenceDiagram
@@ -391,12 +391,12 @@ sequenceDiagram
     K->>O: GET /docs/start
     O-->>K: 200 + HTML; max-age=300
     K-->>C: 200 + HTML
-    Note over K: Redirect và HTML là hai bản lưu riêng
+    Note over K: Redirect and HTML are two separate stored entries
 ~~~
 
-Mấu chốt: thời gian cache của redirect không quyết định thời gian cache của URL đích.
+Key takeaway: the redirect's cache duration does not govern the target URL's cache duration.
 
-### 7.3. Một response cá nhân qua shared cache
+### 7.3. A Personalized Response Through a Shared Cache
 
 ~~~mermaid
 sequenceDiagram
@@ -405,25 +405,25 @@ sequenceDiagram
     participant O as Origin
     A->>K: GET /account/profile + Authorization
     K->>O: GET /account/profile + Authorization
-    O-->>K: 200 + dữ liệu cá nhân + private, no-store
-    K-->>A: 200 + dữ liệu cá nhân
-    Note over K: Không lưu response này
+    O-->>K: 200 + personal data + private, no-store
+    K-->>A: 200 + personal data
+    Note over K: Do not store this response
 ~~~
 
-Mấu chốt: khi nội dung mang tính cá nhân, tốc độ phục vụ không được đánh đổi bằng khả năng client khác nhận lại body hoặc metadata của người trước.
+Key takeaway: when content is personal, serving speed must never be traded against the possibility of another client receiving the previous user's body or metadata.
 
-## 8. Hướng dẫn kiểm tra khi vận hành
+## 8. Operational Troubleshooting Guide
 
-Khi gặp “sao vẫn `404`?”, “sao vẫn redirect về URL cũ?” hoặc “sao CDN trả sai nội dung?”, hãy kiểm tra theo trình tự:
+When encountering "why still `404`?", "why still redirecting to the old URL?", or "why is the CDN returning the wrong content?", inspect in this sequence:
 
-1. **Request thực tế:** Ghi URI, method, `Authorization`, `Cookie` và các header chọn representation (tránh ghi lộ token/session thật vào log chia sẻ).
-2. **Status và response header:** Xác định `Cache-Control`, `Expires`, `Age`, `Vary`, `Location`, `ETag` và `Last-Modified` nếu có.
-3. **Tầng trả response:** Phân biệt trình duyệt, service worker, reverse proxy, CDN và origin. Dựa vào log và thông tin quan sát được của từng hạ tầng; không suy đoán một header tùy biến là chuẩn chung.
-4. **Freshness và revalidation:** Response còn fresh không? Có phải `no-cache`/`must-revalidate` buộc kiểm tra lại? Có request nào thực sự đến origin không?
-5. **Phạm vi chia sẻ:** Response có dữ liệu theo người dùng không? Shared cache có được phép lưu và dùng lại không? Các biến thể theo `Vary`/cache key đã đúng chưa?
-6. **Thay đổi hệ thống:** Nếu origin vừa tạo tài nguyên hoặc sửa `Location`, cache nào có thể đang giữ `404`/`301` cũ, và cache đó có cơ chế invalidate hay không?
+1. **Actual request:** Record URI, method, `Authorization`, `Cookie`, and representation-selecting headers (avoid leaking real tokens/sessions into shared logs).
+2. **Status and response headers:** Identify `Cache-Control`, `Expires`, `Age`, `Vary`, `Location`, `ETag`, and `Last-Modified` if present.
+3. **Responding layer:** Distinguish browser, service worker, reverse proxy, CDN, and origin. Rely on logs and observable diagnostics of each infrastructure layer; do not assume a custom vendor header is a universal standard.
+4. **Freshness and revalidation:** Is the response still fresh? Does `no-cache`/`must-revalidate` require revalidation? Did any request actually reach the origin?
+5. **Sharing scope:** Does the response contain user-specific data? Is a shared cache permitted to store and reuse it? Are variants via `Vary`/cache key configured properly?
+6. **System changes:** If the origin just created a resource or updated `Location`, which cache might still hold an old `404`/`301`, and does that cache have an invalidation mechanism?
 
-Ví dụ lệnh thử một endpoint minh họa:
+Example commands to test an illustrative endpoint:
 
 ~~~bash
 curl -i https://api.example.test/catalog/items/42
@@ -431,53 +431,53 @@ curl -i -H 'Cache-Control: no-cache' https://api.example.test/catalog/items/42
 curl -i -L https://docs.example.test/docs/intro
 ~~~
 
-- `-i` hiển thị response header cùng body.
-- `-L` khiến curl đi theo redirect; để xem từng bước redirect, quan sát các nhóm status/header trong output.
-- Header request `Cache-Control: no-cache` yêu cầu cache thực hiện xác thực lại theo ngữ nghĩa HTTP trước khi dùng response đã lưu.
+- `-i` displays response headers along with the body.
+- `-L` instructs curl to follow redirects; to see each redirect step, observe the status/header blocks in the output.
+- The request header `Cache-Control: no-cache` asks caches to perform revalidation per HTTP semantics before using a stored response.
 
-**Lưu ý về công cụ:** Curl thông thường không tự duy trì HTTP response cache như trình duyệt. Hai lệnh curl giống nhau chỉ chứng minh hành vi cache nếu đường truyền đi qua một tầng cache thực sự. Địa chỉ `example.test` ở trên chỉ là ví dụ, không phải máy chủ cần truy cập thật.
+**Tooling note:** Standard `curl` does not maintain an HTTP response cache like a browser. Two identical `curl` commands only demonstrate caching behavior if the traffic passes through an actual caching layer. `example.test` above is only an example address, not a real server to access.
 
-### Ma trận tình huống để tự phân tích
+### Scenario Matrix for Self-Analysis
 
-| Tình huống | Kết luận hợp lý |
+| Scenario | Reasonable Conclusion |
 |---|---|
-| `GET /missing` nhận `404` và `Cache-Control: public, max-age=30` | Shared cache có thể lưu và dùng lại bản `404` trong thời gian fresh nếu đủ điều kiện |
-| `GET /old` nhận `301` không có freshness tường minh | Có thể cache theo heuristic nếu các điều kiện khác thỏa |
-| `GET /offer` nhận `302` không có freshness tường minh | Không mặc nhiên cache theo heuristic như `301` |
-| `GET /account` với `Authorization`, response `Cache-Control: private, no-store` | Không lưu response này trong cache tuân thủ HTTP |
-| `GET /public/manual` có `Authorization`, response `Cache-Control: public, max-age=600` | Shared cache *có thể* dùng nếu body thực sự công khai và các quy tắc khác được đáp ứng |
-| `GET /account` có Cookie, response có `Set-Cookie` nhưng thiếu chính sách hạn chế | Không được giả định Cookie/Set-Cookie đã tự cấm shared cache |
-| `503 Retry-After: 30` | Retry-After không đồng nghĩa “cache 503 trong 30 giây” |
-| `429 Retry-After: 60` | Không được lưu phản hồi `429`, dù có Retry-After |
+| `GET /missing` receives `404` and `Cache-Control: public, max-age=30` | Shared caches can store and reuse the `404` copy while fresh if conditions are met |
+| `GET /old` receives `301` without explicit freshness | Can be heuristically cached if other conditions are met |
+| `GET /offer` receives `302` without explicit freshness | Not heuristically cached by default like `301` |
+| `GET /account` with `Authorization`, response `Cache-Control: private, no-store` | Must not store this response in HTTP-compliant caches |
+| `GET /public/manual` with `Authorization`, response `Cache-Control: public, max-age=600` | Shared cache *may* use it if the body is genuinely public and other rules are satisfied |
+| `GET /account` with Cookie, response has `Set-Cookie` but lacks restrictive policy | Do not assume Cookie/Set-Cookie automatically forbids shared caching |
+| `503 Retry-After: 30` | Retry-After does not mean "cache 503 for 30 seconds" |
+| `429 Retry-After: 60` | Must not store a `429` response, even with Retry-After |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** API trả `404` với `Cache-Control: max-age=300`. Hai phút sau, bản ghi được tạo ở origin nhưng client vẫn thấy `404`. Có nhất thiết là lỗi ứng dụng?
+**Question 1.** An API returns `404` with `Cache-Control: max-age=300`. Two minutes later, the record is created at the origin, yet the client still sees `404`. Is this necessarily an application bug?
 
-**Gợi ý:** Chưa chắc. Cache có thể còn một response `404` fresh. Cần xác định tầng cache, thời hạn và chiến lược invalidation.
+**Hint:** Not necessarily. A cache may still hold a fresh `404` response. Identify the caching layer, lifetime, and invalidation strategy.
 
-**Câu 2.** Một browser đã lưu `301 /old → /new` trong một ngày, còn HTML tại `/new` có `max-age=60`. Sau hai phút, HTML mới có thể được tải lại nhưng redirect vẫn lấy từ cache không?
+**Question 2.** A browser has cached `301 /old → /new` for one day, while the HTML at `/new` has `max-age=60`. After two minutes, can the new HTML be reloaded while the redirect still comes from the cache?
 
-**Đáp án:** Có. Hai response ở hai URL có chính sách cache riêng.
+**Answer:** Yes. The two responses at the two URLs have separate cache policies.
 
-**Câu 3.** API có `Authorization` trả dữ liệu người dùng A, muốn CDN phục vụ cho tất cả request để nhanh hơn. Chỉ thêm `Cache-Control: public` đã đủ an toàn chưa?
+**Question 3.** An API using `Authorization` returns user A's data and wants the CDN to serve all requests to go faster. Is merely adding `Cache-Control: public` safe enough?
 
-**Đáp án:** Không. Chỉ thị đó có thể mở khả năng dùng response ở shared cache, gây lộ dữ liệu nếu representation phụ thuộc người dùng. Cần giữ private/no-store hoặc thiết kế lại thành tài nguyên thực sự công khai.
+**Answer:** No. That directive can enable shared-cache usage, causing a data leak if the representation depends on the user. Keep `private`/`no-store` or redesign it into a genuinely public resource.
 
-**Câu 4.** Một server trả `503` kèm `Retry-After: 60`. CDN có nên hiểu đó là `Cache-Control: max-age=60` không?
+**Question 4.** A server returns `503` with `Retry-After: 60`. Should the CDN interpret that as `Cache-Control: max-age=60`?
 
-**Đáp án:** Không. Retry-After nói về thời điểm thử lại; nó không thay thế chỉ thị lưu cache.
+**Answer:** No. `Retry-After` indicates when to retry; it does not replace caching directives.
 
-**Câu 5.** `Vary: Cookie` có đảm bảo một trang chứa dữ liệu tài khoản không bao giờ rò rỉ qua shared cache không?
+**Question 5.** Does `Vary: Cookie` guarantee that a page containing account data will never leak through a shared cache?
 
-**Đáp án:** Không. `Vary` giúp phân biệt variant, không phải lệnh cấm cache hoặc bằng chứng của việc phân quyền an toàn. Dùng cache policy đúng và kiểm tra cache key theo thực tế.
+**Answer:** No. `Vary` helps distinguish variants—it is neither a ban on caching nor proof of safe authorization. Use proper cache policies and verify actual cache keys.
 
-## 10. Ghi nhớ và tài liệu chuẩn
+## 10. Key Takeaways and Standard References
 
-- Response lỗi như `404`/`410` **có thể được cache**, nên tránh TTL quá dài nếu tài nguyên có thể xuất hiện hoặc thay đổi nhanh.
-- Redirect `301`/`308` có thể được lưu theo heuristic; `302`/`307` thường cần freshness tường minh. **Redirect response và response URL đích là hai đối tượng cache khác nhau.**
-- Shared cache phải xử lý riêng response của request có `Authorization`. Một số directive có thể cho phép lưu, nhưng server phải bảo đảm response thực sự phù hợp để chia sẻ.
-- `Cookie`/`Set-Cookie` **không tự thay thế** `private` hoặc `no-store`. Với dữ liệu cá nhân nhạy cảm, chính sách không lưu là lựa chọn dễ kiểm soát.
-- `Retry-After` không phải TTL, và phục vụ bản `200` cũ bằng `stale-if-error` khác với cache một response `503`.
+- Error responses like `404`/`410` **can be cached**, so avoid overly long TTLs if resources may appear or change quickly.
+- `301`/`308` redirects can be stored heuristically; `302`/`307` generally require explicit freshness. **The redirect response and the target URL response are two distinct cache entries.**
+- Shared caches must handle responses to requests with `Authorization` specially. Certain directives may permit storage, but the server must ensure the response is genuinely safe to share.
+- `Cookie`/`Set-Cookie` **do not automatically replace** `private` or `no-store`. For sensitive personal data, a no-store policy is the safest and easiest choice to control.
+- `Retry-After` is not a TTL, and serving a stale `200` via `stale-if-error` is different from caching a `503` response.
 
-Tài liệu chuẩn để tra cứu: [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (status code, redirect, conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (cacheability, heuristic freshness, Authorization, shared/private cache); [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585) (status `429 Too Many Requests` và quy tắc không lưu response).
+Standard references: [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (status codes, redirects, conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) (cacheability, heuristic freshness, Authorization, shared/private caches); [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585) (`429 Too Many Requests` status and non-caching rule).

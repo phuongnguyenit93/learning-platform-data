@@ -1,20 +1,20 @@
-# Quản lý precision, scale và quy tắc làm tròn trong JDBC
+# Managing Precision, Scale, and Rounding Rules in JDBC
 
-Khi ứng dụng Java làm việc với giá bán, số dư, thuế, tỷ lệ hoặc các đại lượng đo lường, câu hỏi không chỉ là “lưu được bao nhiêu chữ số?”. Cần xác định **bao nhiêu chữ số có nghĩa** (*precision*), **bao nhiêu chữ số sau dấu thập phân** (*scale*) và **khi nào, theo quy tắc nào được phép làm tròn**. Nếu ứng dụng và cơ sở dữ liệu hiểu khác nhau về ba điều này, một câu lệnh `INSERT` có thể bị từ chối, một số tiền có thể bị thay đổi ngoài ý muốn, hoặc tổng các dòng có thể lệch với tổng hóa đơn.
+When a Java application works with selling prices, balances, taxes, rates, or measured quantities, the question is not just "how many digits can be stored?". You must determine **how many significant digits** (*precision*), **how many digits after the decimal point** (*scale*), and **when and by which rule rounding is permitted**. If the application and the database disagree on these three points, an `INSERT` statement may be rejected, a monetary amount may change unexpectedly, or line-item totals may diverge from the invoice total.
 
-Trong JDBC, `PreparedStatement` và `ResultSet` giúp truyền và nhận các giá trị số chính xác qua driver; `BigDecimal` giúp Java thực hiện các phép tính thập phân có kiểm soát. Tuy nhiên, **JDBC không tự quyết định quy tắc làm tròn nghiệp vụ**. Ứng dụng cần thống nhất chính sách trước khi ghi dữ liệu và kiểm tra lại hành vi của hệ quản trị cơ sở dữ liệu đang dùng.
+In JDBC, `PreparedStatement` and `ResultSet` pass and receive exact numeric values through the driver; `BigDecimal` enables Java to perform controlled decimal arithmetic. However, **JDBC does not decide business rounding rules for you**. The application must agree on a policy before writing data and verify the behavior of the database management system in use.
 
-## 1. Phân biệt precision, scale và rounding
+## 1. Distinguishing Precision, Scale, and Rounding
 
-### Precision và scale trong cột SQL
+### Precision and Scale in an SQL Column
 
-Với một cột khai báo `DECIMAL(p, s)` hoặc `NUMERIC(p, s)` theo cách dùng phổ biến trong các hệ quản trị cơ sở dữ liệu quan hệ:
+For a column declared as `DECIMAL(p, s)` or `NUMERIC(p, s)` in common usage across relational database management systems:
 
-- **Precision (`p`)**: số chữ số thập phân tối đa của giá trị được biểu diễn.
-- **Scale (`s`)**: số chữ số dành cho phần thập phân (bên phải dấu thập phân).
-- Khi `0 <= s <= p`, phần nguyên có tối đa `p - s` chữ số.
+- **Precision (`p`)**: maximum total number of decimal digits of the represented value.
+- **Scale (`s`)**: number of digits reserved for the fractional part (to the right of the decimal point).
+- When `0 <= s <= p`, the integer part has at most `p - s` digits.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE product_price (
@@ -23,26 +23,26 @@ CREATE TABLE product_price (
 );
 ```
 
-`amount` có tối đa **12 chữ số**, trong đó **2 chữ số sau dấu thập phân** và **10 chữ số phần nguyên**. Giá trị dương lớn nhất theo giới hạn đó là `9999999999.99`; `10000000000.00` vượt phạm vi.
+`amount` has at most **12 digits**, of which **2 digits are after the decimal point** and **10 digits are for the integer part**. The largest positive value under this limit is `9999999999.99`; `10000000000.00` exceeds the range.
 
-| Khai báo cột | Phần nguyên tối đa | Phần thập phân | Ví dụ phù hợp |
+| Column Declaration | Max Integer Part | Fractional Part | Suitable Example |
 | --- | ---: | ---: | --- |
-| `DECIMAL(12, 2)` | 10 chữ số | 2 chữ số | `1234567890.12` |
-| `DECIMAL(8, 4)` | 4 chữ số | 4 chữ số | `1234.5678` |
-| `DECIMAL(5, 0)` | 5 chữ số | 0 chữ số | `12345` |
-| `DECIMAL(9, 6)` | 3 chữ số | 6 chữ số | `12.345678` |
+| `DECIMAL(12, 2)` | 10 digits | 2 digits | `1234567890.12` |
+| `DECIMAL(8, 4)` | 4 digits | 4 digits | `1234.5678` |
+| `DECIMAL(5, 0)` | 5 digits | 0 digits | `12345` |
+| `DECIMAL(9, 6)` | 3 digits | 6 digits | `12.345678` |
 
-Đây là giới hạn **khai báo của cột**, không phải phép đo số chữ số hiện có trong một đối tượng Java. Cú pháp, phạm vi `p`/`s`, khả năng hỗ trợ scale âm và cách xử lý giá trị vượt giới hạn phụ thuộc hệ quản trị cơ sở dữ liệu. Không mặc định mọi sản phẩm sẽ tự làm tròn hay báo lỗi giống nhau.
+This is the **declared limit of the column**, not a measurement of how many digits currently exist in a Java object. Syntax, `p`/`s` ranges, support for negative scales, and handling of out-of-range values depend on the DBMS. Do not assume every product rounds or throws errors the same way.
 
-### Precision và scale của `BigDecimal`
+### Precision and Scale of `BigDecimal`
 
-Java biểu diễn một `BigDecimal` bằng một số nguyên *unscaled value* cùng một `scale`; về mặt toán học:
+Java represents a `BigDecimal` using an integer *unscaled value* together with a `scale`; mathematically:
 
 \[
-\text{giá trị} = \text{unscaledValue} \times 10^{-\text{scale}}
+\text{value} = \text{unscaledValue} \times 10^{-\text{scale}}
 \]
 
-`precision()` trả về số chữ số của *unscaled value* (bỏ dấu âm và các số không ở đầu); `scale()` là số mũ tỉ lệ của biểu diễn đó. Khi scale dương, nó tương ứng với số vị trí sau dấu thập phân; scale cũng có thể bằng **0 hoặc âm**.
+`precision()` returns the number of digits in the *unscaled value* (ignoring sign and leading zeros); `scale()` is the scale exponent of that representation. When scale is positive, it corresponds to the number of decimal places; scale can also be **0 or negative**.
 
 ```java
 BigDecimal a = new BigDecimal("123.4500");
@@ -58,33 +58,33 @@ System.out.println(c);            // 1E+3
 System.out.println(c.scale());    // -3
 ```
 
-Điều đáng chú ý: `new BigDecimal("12.30")` và `new BigDecimal("12.3")` có **cùng giá trị toán học nhưng scale khác nhau**. `precision()` của `BigDecimal` cũng không cho biết một giá trị được phép lưu trong **cột nào** nếu chưa xét scale và precision khai báo của cột ấy.
+Worth noting: `new BigDecimal("12.30")` and `new BigDecimal("12.3")` have **the same mathematical value but different scales**. A `BigDecimal`'s `precision()` also does not tell you which column a value may be stored in without considering that column's declared scale and precision.
 
-### Rounding là một quyết định riêng
+### Rounding Is a Separate Decision
 
-Giả sử cần ghi `12.345` vào `DECIMAL(12, 2)`. Có ít nhất ba hướng xử lý hợp lệ về mặt thiết kế:
+Suppose you need to write `12.345` into `DECIMAL(12, 2)`. There are at least three valid design approaches:
 
-1. **Từ chối** vì dữ liệu có phần thập phân không thể lưu chính xác tới hai vị trí.
-2. **Làm tròn trước khi ghi** theo quy tắc nghiệp vụ được công bố, chẳng hạn `HALF_UP`.
-3. **Thay đổi mô hình lưu trữ**, chẳng hạn dùng `DECIMAL(12, 3)` nếu chữ số thứ ba là dữ liệu có ý nghĩa cần giữ lại.
+1. **Reject** because the data has a fractional part that cannot be stored accurately to two decimal places.
+2. **Round before writing** according to a published business rule, such as `HALF_UP`.
+3. **Change the storage model**, for example using `DECIMAL(12, 3)` if the third digit is meaningful data that must be retained.
 
-Không giao quyết định này ngầm cho driver hoặc cơ sở dữ liệu. Tùy hệ quản trị và cấu hình, giá trị có thể được làm tròn, bị từ chối hoặc dẫn tới lỗi vượt phạm vi; ứng dụng cần có quy tắc rõ ràng và kiểm thử bằng chính cơ sở dữ liệu sẽ triển khai.
+Do not leave this decision implicitly to the driver or database. Depending on the DBMS and configuration, the value might be rounded, rejected, or cause an out-of-range error; the application must have explicit rules and test against the actual target database.
 
-## 2. Các chế độ làm tròn của Java
+## 2. Java Rounding Modes
 
-`BigDecimal.setScale(targetScale, roundingMode)` đặt số vị trí thập phân mong muốn. Nếu giảm scale làm mất chữ số có nghĩa, `RoundingMode` quy định xử lý phần bị loại bỏ.
+`BigDecimal.setScale(targetScale, roundingMode)` sets the desired number of decimal places. If reducing the scale discards significant digits, `RoundingMode` specifies how the discarded part is handled.
 
-| `RoundingMode` | Quy tắc | Ví dụ làm tròn đến 2 chữ số |
+| `RoundingMode` | Rule | Example Rounding to 2 Decimal Places |
 | --- | --- | --- |
-| `HALF_UP` | Gần nhất; đúng giữa hai mức thì làm tròn ra xa 0 | `1.235 -> 1.24`, `-1.235 -> -1.24` |
-| `HALF_EVEN` | Gần nhất; đúng giữa hai mức thì chọn chữ số cuối chẵn | `1.245 -> 1.24`, `1.255 -> 1.26` |
-| `DOWN` | Bỏ phần dư, tiến về 0 | `-1.239 -> -1.23` |
-| `UP` | Nếu có phần dư thì đi xa 0 | `-1.231 -> -1.24` |
-| `FLOOR` | Làm tròn về âm vô cực | `-1.231 -> -1.24` |
-| `CEILING` | Làm tròn về dương vô cực | `-1.231 -> -1.23` |
-| `UNNECESSARY` | Cấm làm tròn: phát sinh `ArithmeticException` nếu phải bỏ chữ số khác 0 | `1.230 -> 1.23`; `1.235 -> lỗi` |
+| `HALF_UP` | Nearest neighbor; ties round away from zero | `1.235 -> 1.24`, `-1.235 -> -1.24` |
+| `HALF_EVEN` | Nearest neighbor; ties round toward the even last digit | `1.245 -> 1.24`, `1.255 -> 1.26` |
+| `DOWN` | Discard remainder, toward zero | `-1.239 -> -1.23` |
+| `UP` | If remainder is non-zero, round away from zero | `-1.231 -> -1.24` |
+| `FLOOR` | Round toward negative infinity | `-1.231 -> -1.24` |
+| `CEILING` | Round toward positive infinity | `-1.231 -> -1.23` |
+| `UNNECESSARY` | Forbid rounding: throws `ArithmeticException` if non-zero digits would be dropped | `1.230 -> 1.23`; `1.235 -> error` |
 
-Hai chế độ `HALF_UP` và `HALF_EVEN` thường xuất hiện trong yêu cầu tài chính hoặc thống kê, nhưng **không có một chế độ đúng cho mọi nghiệp vụ**. `HALF_EVEN` có thể giảm thiên lệch khi có nhiều trường hợp đúng điểm giữa; điều này không thay thế quy định cụ thể về tính tiền, thuế hoặc phí. Với giá trị âm, `DOWN`, `FLOOR` và `CEILING` cho kết quả khác nhau; cần thử cả số âm trong bộ kiểm thử.
+`HALF_UP` and `HALF_EVEN` appear frequently in financial or statistical requirements, but **there is no single mode right for every business domain**. `HALF_EVEN` can reduce bias when many exact midpoints occur; this does not replace specific regulations for calculating prices, taxes, or fees. For negative values, `DOWN`, `FLOOR`, and `CEILING` produce different results; include negative numbers in your test suite.
 
 ```java
 import java.math.BigDecimal;
@@ -103,7 +103,7 @@ System.out.println(new BigDecimal("12.340").setScale(
 // -> ArithmeticException: Rounding necessary
 ```
 
-**Phân biệt hai API dễ nhầm:** `setScale(2, ...)` quản lý **2 chữ số sau dấu thập phân**; `round(new MathContext(4, ...))` quản lý **4 chữ số có nghĩa** của phép tính hoặc kết quả. Chúng không tương đương:
+**Distinguish two easily confused APIs:** `setScale(2, ...)` manages **2 digits after the decimal point**; `round(new MathContext(4, ...))` manages **4 significant digits** of an operation or result. They are not equivalent:
 
 ```java
 import java.math.MathContext;
@@ -111,19 +111,19 @@ import java.math.MathContext;
 BigDecimal x = new BigDecimal("123.456");
 
 System.out.println(x.setScale(2, RoundingMode.HALF_EVEN));
-// 123.46 (hai chữ số sau dấu thập phân)
+// 123.46 (two digits after the decimal point)
 
 System.out.println(x.round(new MathContext(4, RoundingMode.HALF_EVEN)));
-// 123.5 (bốn chữ số có nghĩa)
+// 123.5 (four significant digits)
 ```
 
-`MathContext.DECIMAL64` cũng quy định **precision của phép tính**, không có nghĩa là dữ liệu sẽ phù hợp với cột `DECIMAL(16, 2)` hay sẽ tự giữ đúng hai chữ số thập phân.
+`MathContext.DECIMAL64` likewise governs **operation precision**, which does not mean data will fit a `DECIMAL(16, 2)` column or automatically keep two decimal places.
 
-## 3. Chọn kiểu và tính toán số thập phân an toàn
+## 3. Choosing Types and Safe Decimal Arithmetic
 
-Với các giá trị cần biểu diễn thập phân chính xác, dùng `BigDecimal` xuyên suốt luồng **nhận dữ liệu → tính toán → chuẩn hóa → ghi JDBC → đọc JDBC**.
+For values requiring exact decimal representation, use `BigDecimal` throughout the flow **data ingestion → calculation → normalization → JDBC write → JDBC read**.
 
-### Khởi tạo từ chuỗi hoặc số nguyên
+### Initializing from Strings or Integers
 
 ```java
 BigDecimal price = new BigDecimal("19.99");
@@ -131,17 +131,17 @@ BigDecimal rate = new BigDecimal("0.085");
 BigDecimal count = BigDecimal.valueOf(3);
 
 BigDecimal tax = price.multiply(rate);
-System.out.println(tax); // 1.69915, chưa làm tròn
+System.out.println(tax); // 1.69915, not yet rounded
 
 BigDecimal taxToCharge = tax.setScale(2, RoundingMode.HALF_UP);
 System.out.println(taxToCharge); // 1.70
 ```
 
-Tránh `new BigDecimal(0.1)` vì đối số `double` đã mang sai số biểu diễn nhị phân. Nếu nguồn dữ liệu bắt buộc là `double`, `BigDecimal.valueOf(double)` thường phù hợp hơn hàm tạo từ `double` trực tiếp nhờ cách chuyển qua chuỗi thập phân; tốt hơn vẫn là nhận đầu vào chuẩn dưới dạng chuỗi hoặc `BigDecimal` để tránh mất chính xác từ sớm.
+Avoid `new BigDecimal(0.1)` because the `double` argument already carries binary representation error. If a data source must provide a `double`, `BigDecimal.valueOf(double)` is generally preferable to the direct `double` constructor because it converts via decimal string representation; even better is receiving clean input as a string or `BigDecimal` to avoid early precision loss.
 
-### Phép chia luôn cần chính sách precision/scale
+### Division Always Needs a Precision/Scale Policy
 
-Một phép chia thập phân có thể không có biểu diễn hữu hạn, như `1 / 3`. `BigDecimal.divide(divisor)` khi đó phát sinh `ArithmeticException`. Hãy chỉ rõ scale/rounding mode hoặc dùng `MathContext` thích hợp:
+A decimal division may have no finite representation, such as `1 / 3`. Calling `BigDecimal.divide(divisor)` then throws `ArithmeticException`. Always specify scale/rounding mode or use an appropriate `MathContext`:
 
 ```java
 BigDecimal one = BigDecimal.ONE;
@@ -155,23 +155,23 @@ BigDecimal ratio = one.divide(
 System.out.println(ratio); // 0.3333333333
 ```
 
-Khi chia tiền cho nhiều người, mỗi phần làm tròn riêng có thể khiến tổng các phần lệch số ban đầu. Nghiệp vụ phải xác định cách phân bổ phần dư, ví dụ phân phối từng đơn vị tiền nhỏ nhất cho một số người, thay vì chỉ làm tròn độc lập rồi giả định tổng luôn bằng nhau.
+When splitting money among multiple people, rounding each share independently can cause the sum of shares to differ from the original amount. Business rules must define how the remainder is allocated—such as distributing one smallest currency unit at a time to certain recipients—rather than rounding independently and assuming the sum always matches.
 
-### Không nhầm `equals` với so sánh giá trị
+### Do Not Confuse `equals` with Numeric Value Comparison
 
 ```java
 BigDecimal first = new BigDecimal("1.0");
 BigDecimal second = new BigDecimal("1.00");
 
-System.out.println(first.equals(second));    // false: scale khác nhau
-System.out.println(first.compareTo(second)); // 0: bằng nhau về giá trị
+System.out.println(first.equals(second));    // false: different scale
+System.out.println(first.compareTo(second)); // 0: equal in numeric value
 ```
 
-Khi cần so sánh giá trị số, dùng `compareTo`. Khi cần chuẩn hóa dữ liệu theo hợp đồng lưu trữ, dùng `setScale`. `stripTrailingZeros()` hữu ích cho hiển thị hoặc một số mục đích chuẩn hóa, nhưng có thể tạo **scale âm**; không dùng nó thay cho chính sách scale đã định nghĩa của cột.
+When comparing numeric values, use `compareTo`. When normalizing data to match a storage contract, use `setScale`. `stripTrailingZeros()` is useful for display or certain normalization cases, but it can produce a **negative scale**; do not use it in place of a column's defined scale policy.
 
-## 4. Kiểm soát dữ liệu trước khi ghi qua JDBC
+## 4. Validating Data Before Writing via JDBC
 
-Giả sử bảng `product_price.amount` phải giữ **đúng giá trị** với `DECIMAL(12, 2)`: ứng dụng cho phép thêm số 0 ở phần thập phân (`12.340` → `12.34`), nhưng từ chối chữ số có nghĩa thứ ba (`12.345`). Ta có thể chuẩn hóa bằng `UNNECESSARY` và kiểm tra precision **sau khi đã đặt scale bằng 2**.
+Suppose the `product_price.amount` table column must hold **exact values** with `DECIMAL(12, 2)`: the application allows trailing zeros in the fractional part (`12.340` → `12.34`), but rejects a third significant fractional digit (`12.345`). We can normalize with `UNNECESSARY` and check precision **after setting scale to 2**.
 
 ```java
 import java.math.BigDecimal;
@@ -195,16 +195,16 @@ public final class PriceRepository {
 
         final BigDecimal amount;
         try {
-            // Chỉ bỏ số 0 dư; không tự làm tròn số tiền.
+            // Only drop trailing zeros; do not silently round monetary amounts.
             amount = input.setScale(DB_SCALE, RoundingMode.UNNECESSARY);
         } catch (ArithmeticException ex) {
             throw new IllegalArgumentException(
-                    "Số tiền phải biểu diễn chính xác với 2 chữ số thập phân", ex);
+                    "Monetary amount must be represented exactly with 2 decimal places", ex);
         }
 
-        // Sau setScale(2), precision kiểm tra giới hạn DECIMAL(12, 2).
+        // After setScale(2), precision checks the DECIMAL(12, 2) limit.
         if (amount.precision() > DB_PRECISION) {
-            throw new IllegalArgumentException("Số tiền vượt DECIMAL(12, 2)");
+            throw new IllegalArgumentException("Amount exceeds DECIMAL(12, 2)");
         }
         return amount;
     }
@@ -240,34 +240,34 @@ public final class PriceRepository {
 }
 ```
 
-Ví dụ giả định cột `amount` có ràng buộc `NOT NULL`; vì vậy `Optional.empty()` biểu thị **không tìm thấy hàng**, không phải giá trị SQL `NULL`. Với cột cho phép `NULL`, `ResultSet.getBigDecimal(...)` có thể trả về `null` và cần xử lý theo hợp đồng của ứng dụng.
+The example assumes the `amount` column has a `NOT NULL` constraint; therefore `Optional.empty()` represents **row not found**, not an SQL `NULL` value. For nullable columns, `ResultSet.getBigDecimal(...)` can return `null` and must be handled according to the application's contract.
 
-Các điểm chính trong ví dụ:
+Key points in the example:
 
-- `setBigDecimal` và `getBigDecimal` là API JDBC phù hợp cho `DECIMAL`/`NUMERIC`, tránh chuyển qua `float` hoặc `double`.
-- Dấu `?` trong `PreparedStatement` là tham số hóa SQL; giá trị và định dạng số được truyền qua driver, không ghép chuỗi bằng tay.
-- `normalizeAmount` **từ chối việc làm tròn ngầm**. Nếu nghiệp vụ cho phép làm tròn, có thể thay `UNNECESSARY` bằng `HALF_UP`/`HALF_EVEN` theo quy tắc đã phê duyệt, nhưng vẫn phải kiểm tra giới hạn sau khi làm tròn.
-- `amount.precision() <= 12` là cách kiểm tra hữu ích **sau khi scale đã được chuẩn hóa về 2** cho cột `DECIMAL(12, 2)`. Không áp dụng máy móc phép kiểm tra này cho mọi kiểu dữ liệu, kiểu dấu phẩy động hoặc các quy tắc scale đặc biệt của từng hệ cơ sở dữ liệu.
-- `SQLException` vẫn cần được xử lý ở tầng gọi: lỗi mất kết nối, ràng buộc cơ sở dữ liệu hay khác biệt về định nghĩa cột không thể được loại bỏ chỉ nhờ kiểm tra `BigDecimal`.
+- `setBigDecimal` and `getBigDecimal` are the appropriate JDBC APIs for `DECIMAL`/`NUMERIC`, avoiding conversion through `float` or `double`.
+- `?` in `PreparedStatement` is SQL parameterization; numeric values and formatting are passed through the driver, not concatenated manually as strings.
+- `normalizeAmount` **rejects implicit rounding**. If business rules allow rounding, you can replace `UNNECESSARY` with an approved `HALF_UP`/`HALF_EVEN`, while still checking limits after rounding.
+- `amount.precision() <= 12` is a useful check **after scale has been normalized to 2** for a `DECIMAL(12, 2)` column. Do not mechanically apply this check to all data types, floating-point types, or special scale rules of individual database systems.
+- `SQLException` still needs to be handled at the calling layer: connection loss, database constraints, or column definition mismatches cannot be eliminated solely by validating `BigDecimal`.
 
-Nếu bài toán yêu cầu làm tròn thuế hoặc phí, hãy tổ chức quy trình thành hai bước minh bạch:
+If the problem requires rounding taxes or fees, structure the workflow in two transparent steps:
 
 ```java
 BigDecimal rawTax = new BigDecimal("19.99")
         .multiply(new BigDecimal("0.085")); // 1.69915
 
-// Đây là ranh giới nghiệp vụ: ghi nhận thuế đến đơn vị 0.01.
+// Business boundary: record tax to the 0.01 unit.
 BigDecimal roundedTax = rawTax.setScale(2, RoundingMode.HALF_UP);
 
-// Đây là ranh giới lưu trữ: xác nhận số cuối cùng vừa khít cột.
+// Storage boundary: confirm the final number fits the column.
 BigDecimal persistableTax = PriceRepository.normalizeAmount(roundedTax);
 ```
 
-**Chọn ranh giới làm tròn có chủ đích.** Chẳng hạn “làm tròn thuế mỗi dòng rồi cộng” và “cộng thuế chưa làm tròn của các dòng rồi mới làm tròn” không nhất thiết bằng nhau. Quy định nghiệp vụ phải xác định phương án nào là nguồn sự thật và lưu đủ dữ liệu đầu vào để có thể kiểm tra lại kết quả khi cần.
+**Choose rounding boundaries intentionally.** For example, "round tax per line then sum" and "sum unrounded taxes across lines then round" are not necessarily equal. Business regulations must define which approach is the source of truth and store sufficient input data so results can be audited when necessary.
 
-## 5. Đọc metadata precision/scale qua JDBC
+## 5. Reading Precision/Scale Metadata via JDBC
 
-JDBC cho phép kiểm tra metadata của các cột trong `ResultSet`:
+JDBC allows inspecting metadata of columns in a `ResultSet`:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -287,62 +287,62 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-`getPrecision` và `getScale` cung cấp thông tin mà driver báo cho **cột trong kết quả truy vấn**. Với một cột `DECIMAL(12, 2)` trực tiếp, thường mong đợi precision `12` và scale `2`; các biểu thức tính toán, phép `CAST`, alias, view và những khác biệt driver có thể làm metadata thay đổi hoặc khó diễn giải. Để khảo sát khai báo cột bảng, `DatabaseMetaData.getColumns(...)` cung cấp các trường như `COLUMN_SIZE` và `DECIMAL_DIGITS`; tên schema/catalog, cách diễn giải thông tin và độ tin cậy vẫn phụ thuộc hệ quản trị.
+`getPrecision` and `getScale` provide information reported by the driver for **a column in the query result**. For a direct `DECIMAL(12, 2)` column, you typically expect precision `12` and scale `2`; computed expressions, `CAST` operations, aliases, views, and driver differences can alter metadata or make it harder to interpret. To inspect table column declarations, `DatabaseMetaData.getColumns(...)` provides fields such as `COLUMN_SIZE` and `DECIMAL_DIGITS`; schema/catalog naming, interpretation, and reliability still depend on the DBMS.
 
-**Không lấy metadata truy vấn làm chính sách nghiệp vụ tại thời điểm chạy.** Mô hình dữ liệu và quy tắc làm tròn cần được xác định trong thiết kế, đồng bộ với migration/DDL và kiểm tra qua integration test với driver thực tế. Metadata phù hợp để kiểm tra sự tương thích, chẩn đoán hoặc phát hiện cấu hình sai.
+**Do not use query metadata as runtime business policy.** Data models and rounding rules must be established during design, kept synchronized with migrations/DDL, and verified via integration tests with the actual driver. Metadata is suitable for compatibility checks, diagnostics, or detecting misconfiguration.
 
-## 6. Các lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `12.345` không lưu đúng vào `DECIMAL(12,2)` | Scale đầu vào vượt scale lưu trữ | Từ chối hoặc làm tròn theo nghiệp vụ trước `setBigDecimal` |
-| `9999999999.995` bị lỗi sau khi làm tròn | Làm tròn có thể tạo ra `10000000000.00`, vượt 10 chữ số phần nguyên | Kiểm tra precision **sau** khi làm tròn |
-| Giá trị `0.1` thành chuỗi thập phân rất dài | Tạo `BigDecimal` trực tiếp từ `double` | Dùng chuỗi thập phân hoặc `BigDecimal.valueOf` khi bắt buộc nhận `double` |
-| Phép chia `1/3` ném `ArithmeticException` | Không chỉ định cách làm tròn cho kết quả vô hạn | Dùng `divide(divisor, scale, roundingMode)` hoặc `MathContext` |
-| `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` trả `false` | `equals` còn so sánh scale | Dùng `compareTo(...) == 0` khi so sánh giá trị số |
-| Tổng hóa đơn lệch một vài đơn vị nhỏ nhất | Làm tròn các bước ở vị trí không thống nhất | Quy định rõ làm tròn từng dòng, từng thuế, hay tại tổng cuối |
-| Chạy đúng với một DB nhưng lệch ở DB khác | Quy tắc ép kiểu, giới hạn và làm tròn SQL khác nhau | Kiểm thử trên DB/driver đích, tránh dựa vào ép kiểu ngầm |
+| `12.345` fails to store accurately in `DECIMAL(12,2)` | Input scale exceeds storage scale | Reject or round per business rules before `setBigDecimal` |
+| `9999999999.995` fails after rounding | Rounding can produce `10000000000.00`, exceeding 10 integer digits | Check precision **after** rounding |
+| `0.1` turns into a very long decimal string | Creating `BigDecimal` directly from `double` | Use a decimal string or `BigDecimal.valueOf` when `double` is unavoidable |
+| Division `1/3` throws `ArithmeticException` | No rounding specified for non-terminating result | Use `divide(divisor, scale, roundingMode)` or `MathContext` |
+| `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` returns `false` | `equals` also compares scale | Use `compareTo(...) == 0` when comparing numeric values |
+| Invoice total is off by a few smallest units | Steps rounded at inconsistent points | Clearly define whether rounding happens per line, per tax, or at the final total |
+| Works on one DB but differs on another | SQL casting, limits, and rounding rules differ | Test on the target DB/driver; avoid relying on implicit casts |
 
-Một vài lựa chọn thiết kế cần thống nhất sớm:
+Several design choices should be aligned early:
 
-1. **Định nghĩa đơn vị và độ phân giải của từng đại lượng.** Ví dụ giá bán hai chữ số thập phân, tỷ giá hoặc số đo có thể cần nhiều chữ số hơn. Không áp cùng một scale cho mọi loại dữ liệu.
-2. **Tách độ chính xác tính toán khỏi độ chính xác lưu trữ.** Có thể giữ trung gian với precision cao hơn và chỉ lượng tử hóa ở bước nghiệp vụ xác định.
-3. **Xác định rõ hành vi với dữ liệu quá scale hoặc quá precision.** Trả lỗi xác thực, yêu cầu điều chỉnh, hay làm tròn đều phải là quyết định có chủ đích.
-4. **Giữ logic nhất quán giữa Java và SQL.** Phép `ROUND`, `CAST` hoặc biểu thức `amount * rate` ở DB có thể áp dụng quy tắc và suy diễn precision/scale riêng; nếu tính toán cả hai phía, kiểm thử cùng bộ giá trị biên.
-5. **Bảo vệ tính nhất quán khi ghi nhiều bản ghi.** Với cập nhật tổng hợp, sử dụng transaction phù hợp; xác định quy tắc phân bổ phần dư để tổng các dòng vẫn khớp số tổng cuối cùng.
+1. **Define the unit and resolution of each quantity.** For example, selling prices with two decimal places, whereas exchange rates or measurements may need more digits. Do not apply the same scale to every kind of data.
+2. **Separate calculation precision from storage precision.** Intermediate values can keep higher precision and only quantize at a defined business step.
+3. **Explicitly define behavior for over-scale or over-precision data.** Returning a validation error, requesting adjustment, or rounding must each be an intentional decision.
+4. **Keep logic consistent between Java and SQL.** `ROUND`, `CAST`, or expressions like `amount * rate` in the DB may apply their own rules and precision/scale inference; if calculating on both sides, test with the same boundary dataset.
+5. **Protect consistency when writing multiple records.** For aggregate updates, use an appropriate transaction; define remainder allocation rules so line sums still match the final total.
 
-## 7. Bộ tình huống kiểm thử nên có
+## 7. Recommended Test Cases
 
-Với hợp đồng “`DECIMAL(12,2)`, không cho làm tròn khi ghi”, các tình huống dưới đây cần được kiểm thử ở cả lớp Java và integration test JDBC:
+For the contract "`DECIMAL(12,2)`, no rounding on write", the following cases should be tested in both the Java layer and JDBC integration tests:
 
-| Đầu vào | Kết quả mong đợi khi chuẩn hóa | Lý do |
+| Input | Expected Normalization Result | Reason |
 | --- | --- | --- |
-| `12` | `12.00` | Có thể thêm số 0 để đạt scale 2 |
-| `12.340` | `12.34` | Loại bỏ số 0 dư không đổi giá trị |
-| `12.345` | Từ chối | Phải bỏ chữ số `5` có nghĩa |
-| `9999999999.99` | `9999999999.99` | Giá trị dương lớn nhất với `DECIMAL(12,2)` |
-| `10000000000.00` | Từ chối | Có 11 chữ số phần nguyên |
-| `-0.01` | `-0.01` | Giá trị âm không làm thay đổi quy tắc scale |
-| `0.005` | Từ chối | Chữ số thứ ba có nghĩa; không tự chọn cách làm tròn |
+| `12` | `12.00` | Trailing zeros can be added to reach scale 2 |
+| `12.340` | `12.34` | Dropping redundant trailing zeros preserves value |
+| `12.345` | Rejected | Would drop significant digit `5` |
+| `9999999999.99` | `9999999999.99` | Largest positive value for `DECIMAL(12,2)` |
+| `10000000000.00` | Rejected | Has 11 integer digits |
+| `-0.01` | `-0.01` | Negative sign does not alter scale rules |
+| `0.005` | Rejected | Significant third digit; do not pick rounding silently |
 
-Nếu nghiệp vụ sử dụng `HALF_UP` để lưu `DECIMAL(12,2)`, cần bổ sung kiểm thử: `1.235 -> 1.24`, `-1.235 -> -1.24`, `0.005 -> 0.01` và `9999999999.995` **bị từ chối sau khi làm tròn** vì vượt precision. Nếu sử dụng `HALF_EVEN`, bổ sung các điểm giữa có chữ số cuối chẵn/lẻ (`1.245 -> 1.24`, `1.255 -> 1.26`).
+If business logic uses `HALF_UP` to store `DECIMAL(12,2)`, add tests: `1.235 -> 1.24`, `-1.235 -> -1.24`, `0.005 -> 0.01`, and `9999999999.995` **rejected after rounding** due to exceeding precision. If using `HALF_EVEN`, add midpoints with even/odd last digits (`1.245 -> 1.24`, `1.255 -> 1.26`).
 
-## 8. Tự kiểm tra hiểu biết
+## 8. Self-Check Knowledge
 
-**Câu 1.** `DECIMAL(8,3)` cho phép tối đa bao nhiêu chữ số phần nguyên? `BigDecimal("12345.678")` có phù hợp không?
+**Question 1.** How many integer digits at most does `DECIMAL(8,3)` allow? Does `BigDecimal("12345.678")` fit?
 
-**Đáp án:** 5 chữ số phần nguyên; `12345.678` phù hợp với giới hạn này.
+**Answer:** 5 integer digits; `12345.678` fits this limit.
 
-**Câu 2.** Tại sao `new BigDecimal("7.500").setScale(2, RoundingMode.UNNECESSARY)` thành công, còn `new BigDecimal("7.505").setScale(2, RoundingMode.UNNECESSARY)` thất bại?
+**Question 2.** Why does `new BigDecimal("7.500").setScale(2, RoundingMode.UNNECESSARY)` succeed while `new BigDecimal("7.505").setScale(2, RoundingMode.UNNECESSARY)` fails?
 
-**Đáp án:** Trường hợp đầu chỉ bỏ số 0 dư, không mất giá trị; trường hợp sau phải bỏ chữ số `5` có nghĩa.
+**Answer:** The first case only drops a redundant trailing zero without losing value; the second case would discard the significant digit `5`.
 
-**Câu 3.** Cột `DECIMAL(12,2)` nhận một số đã được làm tròn từ `9999999999.995` theo `HALF_UP` thì sao?
+**Question 3.** What happens if a `DECIMAL(12,2)` column receives `9999999999.995` rounded with `HALF_UP`?
 
-**Đáp án:** Kết quả là `10000000000.00`, lớn hơn giới hạn phần nguyên 10 chữ số. Phải phát hiện và từ chối **trước khi ghi**, không chỉ kiểm tra kích thước đầu vào.
+**Answer:** The result is `10000000000.00`, exceeding the 10-digit integer limit. It must be detected and rejected **before writing**, rather than only checking input size.
 
-**Câu 4.** Có nên dùng `ResultSet.getDouble("amount")` rồi tạo `BigDecimal` từ kết quả khi đọc tiền không?
+**Question 4.** Should you use `ResultSet.getDouble("amount")` and construct `BigDecimal` from the result when reading money?
 
-**Đáp án:** Không nên. Dùng `ResultSet.getBigDecimal("amount")` để giữ biểu diễn thập phân chính xác và tránh đi vòng qua `double`.
+**Answer:** No. Use `ResultSet.getBigDecimal("amount")` to preserve exact decimal representation and avoid detouring through `double`.
 
-**Ghi nhớ:** SQL `DECIMAL(p,s)` đặt giới hạn lưu trữ; `BigDecimal` cung cấp biểu diễn và phép tính thập phân; `RoundingMode` thể hiện quyết định làm tròn. Xác định quy tắc nghiệp vụ, chuẩn hóa và kiểm tra biên **trước** `PreparedStatement.setBigDecimal`, rồi xác nhận với cơ sở dữ liệu/driver thực tế.
+**Key takeaway:** SQL `DECIMAL(p,s)` sets storage limits; `BigDecimal` provides decimal representation and arithmetic; `RoundingMode` expresses the rounding decision. Define business rules, normalize, and check boundaries **before** `PreparedStatement.setBigDecimal`, then verify against the actual database/driver.

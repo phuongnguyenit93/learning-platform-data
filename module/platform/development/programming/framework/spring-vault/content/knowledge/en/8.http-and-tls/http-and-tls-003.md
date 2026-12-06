@@ -1,51 +1,51 @@
-# Kết nối dùng lại, connection pool và giới hạn đồng thời
+# Connection Reuse, Connection Pools, and Concurrency Limits
 
-## 1. Vì sao kết nối đến Vault cần được dùng lại?
+## 1. Why Should Connections to Vault Be Reused?
 
-Trong ứng dụng Java sử dụng **Spring Vault**, các thao tác như xác thực workload, đọc KV secrets qua `VaultTemplate`, mã hóa bằng Transit, lấy chứng chỉ PKI, gia hạn token hoặc lease đều tạo lời gọi HTTP đến **HashiCorp Vault**. Nếu mỗi lời gọi lại mở một kết nối TCP và thiết lập TLS mới, chi phí bắt tay và quản lý socket có thể tăng đáng kể khi lưu lượng lớn.
+In a Java application using **Spring Vault**, operations such as workload authentication, reading KV secrets through `VaultTemplate`, encrypting with Transit, obtaining PKI certificates, or renewing tokens and leases all make HTTP calls to **HashiCorp Vault**. If every call opened a new TCP connection and set up a fresh TLS session, handshake and socket-management overhead could grow substantially under heavy traffic.
 
-**Connection reuse (tái sử dụng kết nối)** cho phép HTTP client gửi nhiều request **lần lượt** qua một kết nối còn dùng được. **Connection pool** giữ và phân phối nhiều kết nối để phục vụ các request đồng thời mà không phải liên tục tạo kết nối mới.
+**Connection reuse** lets an HTTP client send multiple requests **sequentially** over a single active connection. A **connection pool** keeps and distributes multiple connections to serve concurrent requests without repeatedly creating new connections.
 
-Ba mục tiêu thực tế:
+Three practical goals:
 
-1. **Giảm độ trễ và tài nguyên** khi tránh lặp lại TCP/TLS handshake cho mỗi request.
-2. **Giới hạn số kết nối đang được duy trì** tới Vault, proxy hoặc load balancer.
-3. **Kiểm soát tải đồng thời** để ứng dụng không dồn quá nhiều request lên Vault trong lúc có sự cố hoặc lưu lượng tăng đột biến.
+1. **Reduce latency and resource usage** by avoiding repeated TCP/TLS handshakes on every request.
+2. **Cap the number of maintained connections** to Vault, proxies, or load balancers.
+3. **Control concurrent load** so the application does not flood Vault during incidents or traffic spikes.
 
-Connection pool giúp quản lý tài nguyên, nhưng **pool size không tự động đồng nghĩa với số thao tác nghiệp vụ tối đa**: có thể có nhiều thread đang xếp hàng đợi kết nối, nhiều instance ứng dụng và các HTTP client khác nhau.
+A connection pool helps manage resources, but **pool size does not automatically equal the maximum number of business operations**: many threads may be queued waiting for connections, and there may be multiple application instances and distinct HTTP clients.
 
-## 2. HTTP keep-alive và vòng đời một kết nối
+## 2. HTTP Keep-Alive and Connection Lifecycle
 
-Với HTTP/1.1, một kết nối TCP có thể được giữ mở sau khi response hoàn tất để phục vụ request tiếp theo. Khi dùng HTTPS, kết nối TCP này đã có phiên TLS; việc dùng lại nó tránh bắt tay TLS mới.
+With HTTP/1.1, a TCP connection can stay open after a response completes to serve the next request. When using HTTPS, that TCP connection already holds a TLS session; reusing it avoids a new TLS handshake.
 
 ```text
-Không tái sử dụng:
-  GET secret A ── TCP/TLS mới ──► Vault ── đóng kết nối
-  GET secret B ── TCP/TLS mới ──► Vault ── đóng kết nối
+No reuse:
+  GET secret A ── new TCP/TLS ──► Vault ── close connection
+  GET secret B ── new TCP/TLS ──► Vault ── close connection
 
-Có tái sử dụng:
+With reuse:
   GET secret A ─┐
-  GET secret B ─┼── TCP/TLS đang mở ──► Vault
-  POST transit ─┘      (thực hiện theo lượt trên connection)
+  GET secret B ─┼── open TCP/TLS ──► Vault
+  POST transit ─┘      (executed sequentially on the connection)
 ```
 
-Ở mô hình HTTP/1.1 thông dụng của HTTP client đồng bộ, một connection đang bận xử lý một request thì request khác phải mượn connection khác hoặc chờ; không nên giả định một connection có thể xử lý nhiều request song song. HTTP/2 có cơ chế multiplexing khác, nhưng **không mặc định** rằng transport `VaultTemplate` đang sử dụng HTTP/2.
+In the standard HTTP/1.1 model used by synchronous HTTP clients, while one connection is busy handling a request, other requests must borrow another connection or wait; do not assume one connection handles multiple requests in parallel. HTTP/2 uses a different multiplexing mechanism, but **do not assume by default** that `VaultTemplate`'s transport uses HTTP/2.
 
-Các điều kiện để kết nối được dùng lại:
+Conditions for a connection to be reused:
 
-- Kết nối còn sống, chưa bị server, proxy hoặc load balancer đóng vì idle timeout.
-- HTTP client cho phép keep-alive và chưa quyết định loại kết nối khỏi pool.
-- Response body đã được đọc và đóng đúng cách để trả connection về pool.
-- Kết nối tương thích với đích/route đang gọi.
+- The connection is still alive and has not been closed by the server, proxy, or load balancer due to an idle timeout.
+- The HTTP client permits keep-alive and has not evicted the connection from the pool.
+- The response body has been fully read and properly closed so the connection returns to the pool.
+- The connection matches the target/route being called.
 
-**TLS session resumption** giúp giảm chi phí khi phải tạo kết nối TLS mới, còn **connection reuse** tiếp tục sử dụng chính kết nối đã mở. Hai khái niệm này liên quan nhưng không giống nhau.
+**TLS session resumption** reduces the cost when a new TLS connection must be established, whereas **connection reuse** continues using the already-open connection. These two concepts are related but not identical.
 
-## 3. Connection pool hoạt động như thế nào?
+## 3. How Does a Connection Pool Work?
 
-Pool có thể lưu giữ kết nối **rảnh (available/idle)**, giao kết nối cho request **đang dùng (leased)** và ghi nhận request **đang chờ cấp kết nối (pending)**.
+A pool can hold **available/idle** connections, hand out connections to active requests (**leased**), and track requests waiting for a connection (**pending**).
 
 ```text
-                     Request từ VaultTemplate
+                     Request from VaultTemplate
                              │
                              ▼
                   ┌───────────────────────┐
@@ -53,63 +53,63 @@ Pool có thể lưu giữ kết nối **rảnh (available/idle)**, giao kết n�
                   │ maxPerRoute / maxTotal│
                   └───────────────────────┘
                     │                 │
-          có connection rảnh       pool đã đầy
+        free connection available   pool full
                     │                 │
                     ▼                 ▼
-                leased          đợi trong hàng chờ
-                    │            (pool-acquire timeout)
+                leased          wait in queue
+                    │        (pool-acquire timeout)
                     ▼                 │
-                Vault API ◄──────────┘ khi có connection
+                Vault API ◄───────────┘ when a connection frees up
                     │
                     ▼
-              trả connection về pool
+              return connection to pool
 ```
 
-Ví dụ có **8 connection tối đa cho route tới Vault** và 20 request đến cùng lúc: tối đa khoảng 8 request có thể dùng connection cho route đó tại một thời điểm theo mô hình HTTP/1.1; 12 request còn lại có thể chờ pool hoặc thất bại khi hết thời gian chờ. Việc đặt pool size là 8 **không tự ngăn** hệ thống tạo 20 thread hay 20 yêu cầu nghiệp vụ.
+For example, with a maximum of **8 connections for the route to Vault** and 20 requests arriving at once: at most about 8 requests can hold connections for that route simultaneously under HTTP/1.1; the remaining 12 requests either wait in the pool or fail once the wait timeout expires. Setting the pool size to 8 **does not automatically prevent** the system from spawning 20 threads or 20 business requests.
 
-### 3.1. `maxTotal` và `maxPerRoute`
+### 3.1. `maxTotal` and `maxPerRoute`
 
-Trong Apache HttpClient, hai giới hạn thường gặp:
+In Apache HttpClient, two common limits are:
 
-| Thông số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `maxTotal` | Số connection tối đa của cả pool. | 32 connection tới tất cả route. |
-| `maxPerRoute` | Số connection tối đa cho **một HTTP route**. | 16 connection tới route Vault. |
-| `connectionRequestTimeout` | Thời gian tối đa để request **đợi pool cấp connection**. | 2 giây. |
-| `connectTimeout` | Giới hạn chờ thiết lập kết nối mới. | 3 giây. |
-| `responseTimeout` / `socketTimeout` | Giới hạn chờ dữ liệu ở những giai đoạn tương ứng; ngữ nghĩa tùy HTTP client. | 10 giây minh họa. |
+| `maxTotal` | Maximum connections across the entire pool. | 32 connections across all routes. |
+| `maxPerRoute` | Maximum connections for **a single HTTP route**. | 16 connections to the Vault route. |
+| `connectionRequestTimeout` | Maximum time a request **waits for the pool to lease a connection**. | 2 seconds. |
+| `connectTimeout` | Wait limit to establish a new connection. | 3 seconds. |
+| `responseTimeout` / `socketTimeout` | Wait limits for data in their respective phases; semantics depend on the HTTP client. | 10 seconds illustrative. |
 
-HTTP route được xác định theo endpoint và cách client đi qua proxy, **không phải theo mount KV, Transit hay PKI**. Chẳng hạn, hai request cùng đến `https://vault.example.internal:8200` nhưng gọi `/v1/secret/...` và `/v1/transit/...` thường cùng cạnh tranh giới hạn per-route. Nếu một load balancer đứng trước Vault, pool thấy route đến load balancer chứ không trực tiếp phân phối connection theo các Vault node phía sau.
+An HTTP route is determined by the endpoint and how the client traverses any proxy, **not by the KV, Transit, or PKI mount**. For instance, two requests both targeting `https://vault.example.internal:8200`—one calling `/v1/secret/...` and another calling `/v1/transit/...`—usually compete for the same per-route limit. If a load balancer sits in front of Vault, the pool sees the route to the load balancer rather than distributing connections directly across backend Vault nodes.
 
-Nếu ứng dụng chỉ gọi một Vault endpoint, `maxPerRoute` thường là giới hạn đáng quan sát nhất; tăng `maxTotal` lên 100 nhưng vẫn giữ `maxPerRoute=2` sẽ **không** cho phép route đó dùng 100 connection đồng thời.
+If the application calls only one Vault endpoint, `maxPerRoute` is usually the key limit to watch; raising `maxTotal` to 100 while leaving `maxPerRoute=2` will **not** let that route use 100 concurrent connections.
 
-### 3.2. Pool cấp kết nối; nó không ra quyết định retry
+### 3.2. A Pool Leases Connections; It Does Not Make Retry Decisions
 
-Pool không biết `GET` secret có thể thử lại an toàn hay một request tạo token/issue PKI đã thành công trên Vault nhưng response bị mất. Khi một connection bị đóng đột ngột hoặc read timeout xảy ra, logic retry phải cân nhắc **tính lặp an toàn của API** và ngân sách thời gian tổng. Tăng connection pool không giải quyết được lỗi policy `403`, mount `404` hoặc token hết hạn.
+The pool does not know whether a secret `GET` is safe to retry or whether a token-creation/PKI-issue request succeeded on Vault while the response was lost. When a connection closes abruptly or a read timeout occurs, retry logic must weigh **API idempotency** and the overall time budget. Enlarging the connection pool does not fix `403` policy errors, `404` mount errors, or expired tokens.
 
-## 4. Tái sử dụng đúng đối tượng trong Spring Vault
+## 4. Reusing the Right Objects in Spring Vault
 
-Trong Spring Vault, `VaultTemplate` cung cấp các thao tác đồng bộ; phần HTTP transport nằm dưới `RestTemplate` và `ClientHttpRequestFactory` tương ứng. Muốn tái sử dụng connection hiệu quả, ứng dụng thường cần tái sử dụng **HTTP client và connection manager** qua nhiều lời gọi.
+In Spring Vault, `VaultTemplate` provides synchronous operations; the underlying HTTP transport sits behind `RestTemplate` and its `ClientHttpRequestFactory`. To reuse connections effectively, an application usually needs to reuse the **HTTP client and connection manager** across calls.
 
-**Nên làm:**
+**Do:**
 
-- Khởi tạo và chia sẻ `VaultTemplate`/HTTP client ở phạm vi ứng dụng hoặc Spring bean có vòng đời rõ ràng.
-- Dùng HTTP client có pool khi workload gửi nhiều request đồng thời.
-- Đóng HTTP client/pool khi ứng dụng dừng để giải phóng socket.
-- Nếu có nhiều thành phần gọi Vault (ví dụ authentication/session manager, token/lease renewal), kiểm tra chúng đang dùng HTTP transport nào và cấu hình giới hạn cho từng transport liên quan.
+- Instantiate and share `VaultTemplate`/the HTTP client at application scope or as Spring beans with a clear lifecycle.
+- Use a pooled HTTP client when the workload sends many concurrent requests.
+- Close the HTTP client/pool on application shutdown to release sockets.
+- If multiple components call Vault (e.g., authentication/session manager, token/lease renewal), check which HTTP transport each uses and configure limits for every relevant transport.
 
-**Tránh làm:**
+**Avoid:**
 
-- Tạo mới `CloseableHttpClient`, connection manager và `VaultTemplate` bên trong **mỗi** request người dùng.
-- Chủ động đóng `CloseableHttpClient` khi vẫn còn các bean khác dùng chung.
-- Cấu hình `Connection: close` trên mọi request rồi kỳ vọng hiệu quả keep-alive.
-- Chỉ tăng pool size mà không quan sát độ trễ Vault, số thread đang chờ và giới hạn tải tổng.
+- Creating a new `CloseableHttpClient`, connection manager, and `VaultTemplate` inside **each** user request.
+- Closing a shared `CloseableHttpClient` prematurely while other beans still use it.
+- Setting `Connection: close` on every request and still expecting keep-alive benefits.
+- Blindly increasing pool size without observing Vault latency, queued threads, and overall load limits.
 
-Trong Spring Cloud Vault, các thuộc tính như `spring.cloud.vault.uri`, `connection-timeout` và `read-timeout` hỗ trợ cấu hình endpoint và timeout của phần tích hợp tương ứng; chúng **không phải** một hợp đồng chung để điều khiển `maxTotal`, `maxPerRoute` hay `poolAcquireTimeout` của mọi HTTP client tùy chỉnh. Cần xác minh HTTP client thực tế mà từng phiên bản Spring Cloud Vault cấu hình hoặc tự cung cấp transport theo khả năng mở rộng của phiên bản đó.
+In Spring Cloud Vault, properties such as `spring.cloud.vault.uri`, `connection-timeout`, and `read-timeout` configure the endpoint and timeouts for that integration; they are **not** a universal contract controlling `maxTotal`, `maxPerRoute`, or `poolAcquireTimeout` for every custom HTTP client. Verify the actual HTTP client configured by your Spring Cloud Vault version, or supply your own transport via the extension points of that version.
 
-## 5. Ví dụ: Spring Vault với Apache HttpClient 5 có connection pool
+## 5. Example: Spring Vault with a Pooled Apache HttpClient 5
 
-Đoạn cấu hình sau minh họa **Spring Framework 6.x / Apache HttpClient 5.x** kết hợp với Spring Vault dùng `VaultTemplate`. Dự án cần có các dependency tương thích cho `spring-web`, `spring-vault-core` và Apache HttpClient 5. Ứng dụng phải định nghĩa một bean `ClientAuthentication` phù hợp với workload (ví dụ AppRole hoặc Kubernetes authentication); ví dụ không cố định token trong mã nguồn.
+The configuration below illustrates **Spring Framework 6.x / Apache HttpClient 5.x** paired with Spring Vault using `VaultTemplate`. The project needs compatible dependencies for `spring-web`, `spring-vault-core`, and Apache HttpClient 5. The application must define a workload-appropriate `ClientAuthentication` bean (e.g., AppRole or Kubernetes authentication); the example avoids hardcoding tokens in source code.
 
 ```java
 import org.apache.hc.client5.http.config.ConnectionConfig;
@@ -174,23 +174,23 @@ public class VaultHttpClientConfiguration {
 }
 ```
 
-Ý nghĩa các giới hạn trong ví dụ:
+Meaning of the limits in this example:
 
-1. Pool quản lý tối đa **32 connection** trên mọi route, trong đó tối đa **16 connection cho một route**.
-2. Request chờ pool cấp connection quá **2 giây** có thể thất bại thay vì xếp hàng vô hạn.
-3. Khi cần mở connection mới, connect timeout giới hạn thời gian thiết lập kết nối; socket/response timeout giới hạn các khoảng chờ dữ liệu theo ngữ nghĩa của Apache HttpClient 5.
-4. Connection có thời gian sống giới hạn; connection hết hạn và idle lâu được dọn để giảm nguy cơ dùng lại socket cũ.
-5. `CloseableHttpClient` là bean dùng chung và được đóng lúc container dừng.
+1. The pool manages at most **32 connections** across all routes, with at most **16 connections for a single route**.
+2. A request waiting longer than **2 seconds** for the pool to grant a connection can fail rather than queueing indefinitely.
+3. When a new connection is needed, connect timeout limits connection setup time; socket/response timeouts bound data wait intervals according to Apache HttpClient 5 semantics.
+4. Connections have a bounded lifetime; expired and long-idle connections are evicted to reduce the risk of reusing stale sockets.
+5. `CloseableHttpClient` is a shared bean closed when the container shuts down.
 
-Đây là **giá trị minh họa**, không phải cấu hình tối ưu mặc định cho mọi ứng dụng. Đặt `connectionRequestTimeout`, connect timeout và response timeout không tạo ra một deadline tổng cho toàn bộ nghiệp vụ. Cách cấu hình các timeout, đặc biệt connect timeout và socket timeout, có thể khác giữa các bản Apache HttpClient/Spring Framework; đối chiếu phiên bản mà dự án đang dùng.
+These are **illustrative values**, not an optimal default for every application. Setting `connectionRequestTimeout`, connect timeout, and response timeout does not create a single overall deadline for the entire business operation. How timeouts—especially connect and socket timeouts—are configured can differ across Apache HttpClient and Spring Framework versions; cross-check the versions used in your project.
 
-**Với HTTPS dùng CA nội bộ**, vẫn phải cấu hình trust material/TLS phù hợp cho client. Đoạn mã trên minh họa pool và timeout, chưa thiết lập SSL truststore riêng; không tắt xác minh chứng chỉ để làm cho ví dụ chạy.
+**For HTTPS with an internal CA**, you must still configure appropriate trust material/TLS on the client. The snippet above illustrates pooling and timeouts without configuring a custom SSL truststore; never disable certificate verification just to make an example run.
 
-## 6. Giới hạn đồng thời ở cấp ứng dụng
+## 6. Application-Level Concurrency Limits
 
-Connection pool ràng buộc tài nguyên HTTP **sau khi request đã đi vào transport**. Nếu không muốn hàng trăm thread tiếp tục chờ connection, có thể giới hạn số nghiệp vụ gọi Vault **trước khi** chúng bước vào HTTP client.
+A connection pool bounds HTTP resources **after a request enters the transport**. If you do not want hundreds of threads piling up waiting for connections, you can cap the number of business calls to Vault **before** they reach the HTTP client.
 
-Ví dụ một cổng kiểm soát đồng thời bằng `Semaphore`:
+Example of a concurrency gate using `Semaphore`:
 
 ```java
 import java.util.concurrent.Callable;
@@ -203,7 +203,7 @@ public final class VaultCallLimiter {
 
     public <T> T execute(Callable<T> operation) throws Exception {
         if (!permits.tryAcquire(250, TimeUnit.MILLISECONDS)) {
-            throw new RejectedExecutionException("Vault đang quá tải ở phía client");
+            throw new RejectedExecutionException("Vault is overloaded on the client side");
         }
 
         try {
@@ -215,104 +215,104 @@ public final class VaultCallLimiter {
 }
 ```
 
-Sử dụng với một thao tác Vault có sẵn:
+Using it with an existing Vault operation:
 
 ```java
-VaultCallLimiter limiter = new VaultCallLimiter(); // chia sẻ một instance
+VaultCallLimiter limiter = new VaultCallLimiter(); // share one instance
 var response = limiter.execute(
         () -> vaultTemplate.read("secret/data/app/config"));
 ```
 
-Ví dụ cho phép tối đa **12 lời gọi đi qua limiter cùng lúc** trong phạm vi instance đang dùng chung limiter. Khi đủ 12 lời gọi, request mới chỉ đợi tối đa 250 ms để lấy permit; sau đó nhận lỗi rõ ràng để lớp nghiệp vụ quyết định phản hồi. `finally` đảm bảo trả permit kể cả khi Vault trả lỗi hoặc throw exception.
+This example allows at most **12 calls through the limiter concurrently** within the scope of the instance sharing the limiter. Once 12 calls are active, a new request waits at most 250 ms for a permit, then receives a clear error so the business layer can decide how to respond. The `finally` block ensures the permit is released even when Vault returns an error or throws an exception.
 
-Giới hạn này áp dụng **cho những lời gọi thực sự đi qua limiter**, không tự áp dụng cho scheduler renewal hoặc `VaultTemplate` khác. Nếu luồng gia hạn token/lease có độ ưu tiên cao, cân nhắc giới hạn riêng hoặc headroom của pool phù hợp; chỉ chừa 4 connection giữa limiter 12 và pool 16 **chưa phải** bảo đảm cứng rằng renewal luôn có connection.
+This limit applies **only to calls routed through the limiter**, not automatically to a renewal scheduler or another `VaultTemplate`. If token/lease renewal is high-priority, consider a dedicated limit or sufficient pool headroom; leaving 4 connections between a limiter of 12 and a pool of 16 **is not yet** a hard guarantee that renewal always gets a connection.
 
-Một cách bố trí:
+One layout option:
 
 ```text
-N request nghiệp vụ
+N business requests
        │
        ▼
-Semaphore (12 permit/instance)
-       │    quá giới hạn -> chờ ngắn hoặc fail fast
+Semaphore (12 permits/instance)
+       │    over limit -> short wait or fail fast
        ▼
 VaultTemplate
        │
        ▼
-HTTP pool (16 connection/route, 32 total)
+HTTP pool (16 connections/route, 32 total)
        │
        ▼
 Vault endpoint / load balancer
 ```
 
-Pool giữ trần cho số connection; semaphore giúp quản lý lượng **công việc đồng thời** trước khi chiếm hàng chờ của pool. Với pipeline bất đồng bộ, cơ chế tương ứng có thể là bounded queue, bulkhead hoặc giới hạn concurrency ở reactive operator; chọn giải pháp phù hợp với loại HTTP client thực tế.
+The pool caps the connection count; the semaphore manages **concurrent work** before it enters the pool queue. For asynchronous pipelines, the equivalent mechanism may be a bounded queue, bulkhead, or concurrency limit on a reactive operator; pick an approach matching your actual HTTP client.
 
-## 7. Tính toán giới hạn khi chạy nhiều instance
+## 7. Calculating Limits Across Multiple Instances
 
-Giới hạn connection trong một process không phải giới hạn toàn cụm ứng dụng.
+A connection limit inside a single process is not a cluster-wide limit across all application instances.
 
-Giả sử:
+Suppose:
 
-- Có **6 replica** của một dịch vụ Java.
-- Mỗi replica tạo pool với `maxPerRoute = 16` cho Vault.
-- Cả 6 replica cùng gọi một Vault hostname.
+- There are **6 replicas** of a Java service.
+- Each replica configures a pool with `maxPerRoute = 16` for Vault.
+- All 6 replicas call the same Vault hostname.
 
-Khi đó, giới hạn lý thuyết từ **sáu pool này** tới route tương ứng là:
+Then the theoretical ceiling from **these six pools** toward that route is:
 
 ```text
-6 replica × 16 connection/replica = tối đa 96 connection
+6 replicas × 16 connections/replica = up to 96 connections
 ```
 
-Con số 96 chỉ mô tả tổng trần từ các pool được nêu. Thực tế còn phụ thuộc các connection đã mở, timeout, load balancer, cách định tuyến và những client khác (authentication, monitoring, agent hoặc service khác) cùng kết nối Vault.
+The number 96 only describes the combined cap from those pools. Reality also depends on active open connections, timeouts, load balancers, routing, and other clients (authentication, monitoring, agents, or other services) connecting to Vault simultaneously.
 
-Khi lên kế hoạch năng lực, cân nhắc đồng thời:
+When capacity planning, consider all of these together:
 
-| Đại lượng | Cần hỏi |
+| Factor | Questions to Ask |
 | --- | --- |
-| Số replica | Có thể autoscale tới bao nhiêu instance trong giờ cao điểm? |
-| Connection/route mỗi replica | Mỗi instance được phép giữ bao nhiêu kết nối đến endpoint? |
-| Số request thực sự đồng thời | Bao nhiêu lời gọi Vault đang xử lý thay vì chờ pool? |
-| Latency Vault | KV, login, Transit và PKI có p95/p99 khác nhau thế nào? |
-| Giới hạn phía Vault/proxy | Backend, listener, gateway và rate limit chịu được tải bao nhiêu? |
-| Ngân sách request | Có bao nhiêu thời gian dành cho pool wait, connect, đọc response và retry? |
+| Replica count | How many instances can autoscale at peak load? |
+| Connections/route per replica | How many connections may each instance hold to the endpoint? |
+| Truly concurrent requests | How many Vault calls are executing rather than waiting in the pool? |
+| Vault latency | How do p95/p99 latencies differ across KV, login, Transit, and PKI? |
+| Vault/proxy limits | How much load can the backend, listener, gateway, and rate limits sustain? |
+| Request budget | How much time is available for pool wait, connect, reading the response, and retries? |
 
-Đừng chọn pool size chỉ bằng số thread của web server. Một cách tiếp cận là đo tốc độ gọi Vault và thời gian xử lý trung bình/đuôi; số request đang chạy cùng lúc có thể xấp xỉ **tốc độ request × thời gian xử lý**, nhưng phải tính thêm biến động, retry và thao tác chậm. Sau đó điều chỉnh và load test theo replica thực tế.
+Do not size the pool simply to match the web server thread count. One approach is to measure Vault call rate and average/tail processing time; concurrent active requests are roughly **request rate × processing time**, adjusted for bursts, retries, and slow operations. Then tune and load-test with realistic replica counts.
 
-## 8. Idle connection, stale connection và thay đổi topology Vault
+## 8. Idle Connections, Stale Connections, and Vault Topology Changes
 
-Một connection đang rảnh không có nghĩa nó sẽ mãi còn hợp lệ. Server, ingress hoặc load balancer có thể đóng socket sau khoảng idle timeout. Khi Vault HA đổi leader hoặc Pod được thay, kết nối cũ cũng có thể bị ngắt.
+An idle connection is not guaranteed to remain valid forever. Servers, ingresses, or load balancers may close sockets after an idle timeout. When Vault HA changes leaders or Pods are replaced, existing connections can also be dropped.
 
-Các biện pháp thường dùng:
+Common safeguards include:
 
-- **Idle eviction:** dọn connection không hoạt động quá ngưỡng phù hợp; cân đối giữa tái sử dụng và socket bị giữ quá lâu.
-- **Connection TTL:** giới hạn thời gian sống của một connection để định kỳ tạo lại kết nối.
-- **Stale connection validation** nếu transport hỗ trợ: kiểm tra connection không còn dùng được trước khi phát lại.
-- **Timeout và retry có giới hạn:** xử lý sự cố kết nối thoáng qua mà không tạo retry storm; lựa chọn retry tùy API có thể lặp an toàn hay không.
-- **Graceful shutdown:** ngừng nhận request mới, để request đang chạy hoàn tất trong thời gian cho phép, rồi đóng HTTP client/pool.
+- **Idle eviction:** clean up connections idle beyond a sensible threshold, balancing reuse against holding sockets too long.
+- **Connection TTL:** bound a connection's lifetime so connections are periodically recreated.
+- **Stale connection validation** if supported by the transport: verify a connection is still usable before leasing it out.
+- **Bounded timeouts and retries:** handle transient connection failures without causing a retry storm; base retry choices on whether the API is safe to repeat.
+- **Graceful shutdown:** stop accepting new requests, let in-flight requests finish within an allowed window, then close the HTTP client/pool.
 
-**Lưu ý về Vault HA:** keep-alive không bảo đảm các request sẽ được cân bằng trên mọi Vault node; một connection đến load balancer có thể gắn với một backend trong suốt thời gian nó tồn tại. Không kỳ vọng tăng pool là cách sửa một cấu hình cluster/leader redirect sai.
+**Note on Vault HA:** keep-alive does not guarantee requests are load-balanced across every Vault node; a connection to a load balancer may stay pinned to one backend for its entire lifetime. Do not expect a larger pool to fix a broken cluster or leader-redirect configuration.
 
-**Lưu ý về TLS:** tái sử dụng kết nối không bỏ qua yêu cầu kiểm tra chứng chỉ khi thiết lập HTTPS. Khi Vault hoặc proxy thay đổi chứng chỉ, connection đang mở có thể tiếp tục tồn tại đến lúc đóng; connection mới phải xác minh chứng chỉ theo truststore hiện hành. Bảo đảm cấu hình DNS, CA và hostname khớp với endpoint ứng dụng sử dụng.
+**Note on TLS:** reusing connections does not bypass certificate verification when HTTPS connections are established. When Vault or a proxy rotates certificates, existing open connections may stay open until closed; new connections must validate certificates against the active truststore. Ensure DNS, CA, and hostname configurations match the endpoint used by the application.
 
-## 9. Ảnh hưởng tới KV, token/lease, Transit và PKI
+## 9. Impact on KV, Tokens/Leases, Transit, and PKI
 
-Các API Vault có tính chất tải khác nhau, nên một pool dùng chung cần được quan sát theo **loại thao tác**, dù các request cùng một route HTTP.
+Vault APIs have different load profiles, so a shared pool should be observed **by operation type**, even when requests target the same HTTP route.
 
-| Nhóm thao tác | Hành vi đáng lưu ý | Hệ quả khi pool bão hòa |
+| Operation Group | Notable Behavior | Effect When the Pool Saturates |
 | --- | --- | --- |
-| Login theo workload | Cần nhận token trước khi thao tác protected API. | Chậm xác thực hoặc làm startup phụ thuộc vào hàng chờ pool. |
-| KV read/write | Nhiều thao tác nhanh, có thể gọi thường xuyên. | Gia tăng latency cho request nghiệp vụ nếu mỗi request đều truy Vault. |
-| Token renewal và lease renewal | Thường chạy theo lịch gần thời gian hết hạn. | Đợi connection quá lâu có thể khiến renewal thất bại hoặc credential hết hạn. |
-| Transit encrypt/decrypt | Có thể nằm trên luồng request nhạy về thời gian. | Tác động trực tiếp tới latency và throughput API nghiệp vụ. |
-| PKI issue/revoke | Một số request có thể lâu hơn KV read; tạo hoặc thu hồi tài nguyên. | Giữ connection lâu, tăng hàng chờ; retry không kiểm soát có thể gây tác dụng phụ. |
+| Workload login | Must obtain a token before calling protected APIs. | Slows authentication or makes startup depend on the pool queue. |
+| KV read/write | Many fast operations, potentially called frequently. | Adds latency to business requests if every request hits Vault. |
+| Token and lease renewal | Often scheduled close to expiration time. | Waiting too long for a connection can cause renewal failure or credential expiry. |
+| Transit encrypt/decrypt | Often sits on a latency-sensitive request path. | Directly impacts business API latency and throughput. |
+| PKI issue/revoke | Some requests take longer than KV reads; creates or revokes resources. | Holds connections longer and increases queueing; uncontrolled retries can cause side effects. |
 
-Khi request cấp secret động hoặc chứng chỉ bị read timeout, phía Vault **vẫn có thể đã xử lý thành công**. Không tự retry mọi POST chỉ vì client chưa nhận được response. Đánh giá tính idempotent, thời hạn lease và cách đối soát trạng thái trước khi áp dụng retry.
+When a dynamic secret or certificate issuance request hits a read timeout, Vault **may still have completed it successfully**. Do not blindly retry every POST just because the client received no response. Assess idempotency, lease duration, and state reconciliation before enabling retries.
 
-Nếu thao tác chậm như PKI chiếm phần lớn pool, có thể cân nhắc **transport riêng cho nhóm tác vụ đặc biệt**, hoặc tách luồng/tải để bảo vệ các thao tác có deadline ngắn. Điều này làm tăng số connection/pool phải quản lý, vì vậy cần tính vào ngân sách toàn hệ thống.
+If slow operations such as PKI dominate the pool, consider a **dedicated transport for specialized workloads**, or isolate traffic/threads to protect operations with tight deadlines. That increases the number of connections/pools to manage, so include it in the overall system budget.
 
-## 10. Theo dõi connection pool và phát hiện nghẽn
+## 10. Monitoring Connection Pools and Detecting Bottlenecks
 
-Với Apache HttpClient 5, `PoolingHttpClientConnectionManager` có thống kê tổng tại thời điểm quan sát:
+With Apache HttpClient 5, `PoolingHttpClientConnectionManager` exposes point-in-time aggregate statistics:
 
 ```java
 var stats = pool.getTotalStats();
@@ -322,56 +322,56 @@ int pending = stats.getPending();
 int max = stats.getMax();
 ```
 
-Đoạn trên giả định `pool` là connection manager đã tạo và được giữ tham chiếu để đọc chỉ số. Có thể đưa các số này vào Micrometer hoặc hệ thống metrics của ứng dụng; tránh dựng connection manager mới chỉ để đọc số liệu.
+This assumes `pool` is the already-created connection manager whose reference is retained for reading metrics. You can export these gauges to Micrometer or your application's metrics system; avoid creating a new connection manager just to read metrics.
 
-| Chỉ số | Khi nào cần điều tra? |
+| Metric | When to Investigate |
 | --- | --- |
-| `leased` gần `max` kéo dài | Request tới Vault sử dụng hết khả năng cấp connection; xem tải và latency. |
-| `pending` tăng liên tục | Request đang xếp hàng; kiểm tra pool cap và deadline. |
-| `available` cao nhưng Vault chậm | Có thể lỗi nằm ở endpoint, API, retry hoặc route khác, không nhất thiết ở pool. |
-| Pool acquire timeout tăng | Chờ lấy connection vượt ngưỡng; giảm áp lực, tối ưu request hoặc cân nhắc điều chỉnh giới hạn. |
-| Connect/read timeout tăng | Xem mạng, TLS, Vault latency và proxy idle timeout; phân biệt với pool wait. |
-| p95/p99 latency theo API tăng | Cần phân tích KV, login, renewal, Transit, PKI riêng để tránh kết luận sai. |
+| `leased` stays near `max` | Vault requests are saturating pool capacity; check load and latency. |
+| `pending` keeps rising | Requests are queueing; check pool cap and deadlines. |
+| High `available` but Vault is slow | The bottleneck may lie in the endpoint, API, retries, or another route rather than the pool. |
+| Pool acquire timeouts rising | Waiting for a connection exceeds threshold; reduce pressure, optimize requests, or consider tuning limits. |
+| Connect/read timeouts rising | Check network, TLS, Vault latency, and proxy idle timeouts; distinguish from pool wait. |
+| Per-API p95/p99 latency rising | Analyze KV, login, renewal, Transit, and PKI separately to avoid wrong conclusions. |
 
-Các metric nên có tag ít biến thể, ví dụ loại thao tác `kv_read`, `transit_encrypt`, `pki_issue` và kết quả thành công/thất bại. **Không** đưa token, secret path chứa định danh nhạy cảm, response body hoặc header xác thực vào log/metrics.
+Metrics should use low-cardinality tags, such as operation type `kv_read`, `transit_encrypt`, `pki_issue`, and success/failure outcome. **Never** put tokens, secret paths containing sensitive identifiers, response bodies, or authentication headers into logs or metrics.
 
-Thời gian gọi Vault từ tầng ứng dụng có thể bao gồm đợi semaphore, đợi connection, gửi request và đọc response. Do đó, cần phân biệt **latency nhìn từ ứng dụng** với **latency xử lý tại Vault**.
+Application-observed Vault call duration may include waiting on a semaphore, waiting for a connection, sending the request, and reading the response. Distinguish **client-observed latency** from **Vault server processing latency**.
 
-## 11. Kiểm thử đúng hành vi pooling và concurrency
+## 11. Properly Testing Pooling and Concurrency Behavior
 
-Một HTTP mock server có điều khiển độ trễ (hoặc môi trường Vault thử nghiệm) giúp xác minh cấu hình:
+An HTTP mock server with controllable latency (or a test Vault environment) helps verify configuration:
 
-1. **Reuse:** gửi liên tiếp nhiều request tới một endpoint, quan sát số TCP connection được mở thấp hơn số request khi server cho keep-alive.
-2. **Pool cap:** giữ nhiều response chậm đồng thời; xác nhận số connection đang leased không vượt `maxPerRoute`/ `maxTotal` tương ứng.
-3. **Pool wait:** tạo nhiều request hơn pool cho phép; kiểm tra request đợi và gặp pool-acquire timeout đúng cấu hình.
-4. **Ứng dụng quá tải:** dùng limiter với 12 permit, tạo nhiều lời gọi hơn giới hạn; xác nhận request vượt ngưỡng được phản hồi có kiểm soát và không rò permit khi lỗi.
-5. **Idle close:** để server/proxy chủ động đóng kết nối idle; kiểm tra client loại connection cũ và phục hồi ở request kế tiếp theo cơ chế được cấu hình.
-6. **Vault HA hoặc proxy chuyển backend:** kiểm tra kết nối được tái tạo sau failover và không retry vô hạn.
-7. **Token/lease renewal:** khi pool bận, xác nhận lịch renewal và timeout không làm hết hạn token/lease ngoài dự kiến.
+1. **Reuse:** send consecutive requests to an endpoint and confirm fewer TCP connections are opened than requests when the server allows keep-alive.
+2. **Pool cap:** hold multiple slow responses simultaneously; confirm leased connections never exceed `maxPerRoute`/`maxTotal`.
+3. **Pool wait:** send more requests than the pool allows; verify requests wait and hit the configured pool-acquire timeout.
+4. **Application overload:** use a limiter with 12 permits and send more concurrent calls than the limit; confirm excess requests fail cleanly in a controlled way and permits do not leak on errors.
+5. **Idle close:** let the server/proxy actively close idle connections; verify the client drops stale connections and recovers on the next request per configuration.
+6. **Vault HA or proxy backend switch:** verify connections are recreated after failover without infinite retries.
+7. **Token/lease renewal:** when the pool is busy, verify the renewal schedule and timeouts do not cause unexpected token/lease expiration.
 
-Kiểm tra phải đi qua **đúng `VaultTemplate` và HTTP client mà ứng dụng thực sự dùng**. Kết quả tốt của một `curl` riêng lẻ không chứng minh application pool được cấu hình chính xác.
+Tests must run through the **exact `VaultTemplate` and HTTP client used by the application**. A passing standalone `curl` call does not prove the application's pool is configured properly.
 
-### Bảng phân biệt lỗi thường gặp
+### Quick Troubleshooting Table
 
-| Hiện tượng | Khả năng cao | Hướng xử lý đầu tiên |
+| Symptom | Likely Cause | First Step |
 | --- | --- | --- |
-| `pending` cao, pool-acquire timeout | Pool chật hoặc request giữ connection lâu | Đo leased/pending, latency, tối ưu concurrency; điều chỉnh pool có cơ sở. |
-| Connect timeout, `pending` thấp | TCP routing, endpoint, proxy, network | Kiểm tra DNS, host/port, listener, firewall. |
-| Read/socket timeout, `leased` cao | Vault/proxy chậm trả dữ liệu | Xem latency API, backend, timeout và số request giữ socket. |
-| Lỗi khi tái sử dụng connection sau idle | Server/proxy đã đóng socket, kết nối stale | Kiểm tra idle TTL, eviction và retry phù hợp. |
-| HTTP `403` | Auth, token, policy, namespace | Kiểm tra quyền Vault; tăng pool không sửa được. |
-| HTTP `429` hoặc `5xx` | Rate limit, quá tải hoặc lỗi phía Vault/proxy | Throttle ở client, backoff có jitter, quan sát tải và giới hạn retry. |
+| High `pending`, pool-acquire timeout | Undersized pool or requests holding connections long | Measure leased/pending and latency, optimize concurrency; adjust pool size with evidence. |
+| Connect timeout, low `pending` | TCP routing, endpoint, proxy, network | Check DNS, host/port, listener, and firewall. |
+| Read/socket timeout, high `leased` | Vault/proxy slow to return data | Check API latency, backend health, timeouts, and socket-holding requests. |
+| Error reusing connection after idle | Server/proxy closed socket, stale connection | Check idle TTL, eviction, and appropriate retries. |
+| HTTP `403` | Auth, token, policy, namespace | Verify Vault permissions; enlarging the pool will not fix this. |
+| HTTP `429` or `5xx` | Rate limit, overload, or Vault/proxy error | Throttle on the client, use jittered backoff, monitor load, and cap retries. |
 
-## 12. Tình huống tự luyện
+## 12. Self-Practice Scenarios
 
-**Tình huống A — 30 request cùng lúc, pool 8 connection:** nếu tất cả đều gọi cùng Vault route và transport là HTTP/1.1, tối đa khoảng 8 lời gọi đồng thời có connection; các lời gọi còn lại đợi pool. Nếu độ trễ của Vault tăng, số request pending có thể tăng dù ứng dụng không tạo thêm connection.
+**Scenario A — 30 concurrent requests, 8-connection pool:** if all target the same Vault route over HTTP/1.1, at most about 8 concurrent calls hold connections; the rest wait in the pool. If Vault latency increases, pending requests can grow even though the application opens no extra connections.
 
-**Tình huống B — Tăng `maxTotal` từ 20 lên 100 nhưng throughput không đổi:** hãy xem `maxPerRoute`. Nếu chỉ có một Vault route và giới hạn per-route vẫn là 5, tăng maxTotal không làm tăng giới hạn connection của route đó.
+**Scenario B — Increasing `maxTotal` from 20 to 100 leaves throughput unchanged:** inspect `maxPerRoute`. If there is only one Vault route and the per-route limit stays at 5, raising `maxTotal` does not increase the connection limit for that route.
 
-**Tình huống C — 5 replica cùng tăng pool từ 10 lên 50:** giới hạn kết nối lý thuyết từ các replica này tăng từ 50 lên 250. Nếu Vault hoặc ingress đã quá tải, thay đổi này có thể làm tình trạng xấu hơn; đo tải thực tế, request đang chờ, error rate và SLA trước khi mở rộng.
+**Scenario C — 5 replicas all raise pool size from 10 to 50:** the theoretical connection ceiling from those replicas rises from 50 to 250. If Vault or the ingress is already overloaded, this change can make things worse; measure actual load, queued requests, error rates, and SLAs before scaling up.
 
-**Tình huống D — Renewal chậm khi KV burst:** các request KV chiếm hết pool dùng chung khiến tác vụ renew token/lease đợi. Cần đánh giá headroom, lịch renewal, pool/transport riêng cho tác vụ quan trọng hoặc giới hạn KV concurrency, thay vì chỉ tăng TTL token.
+**Scenario D — Slow renewal during a KV burst:** KV requests occupy the shared pool, forcing token/lease renewal tasks to wait. Evaluate headroom, the renewal schedule, a separate pool/transport for critical tasks, or KV concurrency limits instead of merely extending token TTL.
 
-### Ghi nhớ
+### Key Takeaway
 
-Trong Spring Vault, **keep-alive** giúp dùng lại một TCP/TLS connection, **connection pool** điều tiết số connection được phân phối, còn **giới hạn đồng thời ở tầng ứng dụng** quản lý số công việc được phép gọi Vault. Để tối ưu an toàn, chia sẻ HTTP client theo vòng đời ứng dụng, cấu hình cả `maxTotal`/`maxPerRoute` và pool-acquire timeout, tính tải từ mọi replica, theo dõi `leased`/`pending` cùng latency, và kiểm thử riêng các luồng KV, authentication, token/lease, Transit và PKI.
+In Spring Vault, **keep-alive** enables reusing a TCP/TLS connection, a **connection pool** regulates how connections are shared, and **application-level concurrency limits** govern how much work can call Vault at once. To optimize safely, share the HTTP client according to the application lifecycle, configure both `maxTotal`/`maxPerRoute` and pool-acquire timeouts, account for load across all replicas, monitor `leased`/`pending` alongside latency, and test KV, authentication, token/lease, Transit, and PKI flows separately.

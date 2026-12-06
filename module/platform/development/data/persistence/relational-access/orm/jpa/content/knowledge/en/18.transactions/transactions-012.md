@@ -1,35 +1,35 @@
-# Thiết kế một giao dịch cho toàn bộ thay đổi nghiệp vụ liên quan
+# Designing One Transaction for All Related Business Changes
 
-Một yêu cầu nghiệp vụ hiếm khi chỉ làm thay đổi đúng một hàng trong database. Khi khách hàng đặt hàng, hệ thống có thể phải tạo đơn, tạo các dòng hàng, giữ tồn kho, ghi trạng thái xử lý và lưu một sự kiện để các hệ thống khác biết đơn đã được tạo. Nếu chỉ một phần thành công, dữ liệu có thể mâu thuẫn: đơn hàng tồn tại nhưng tồn kho chưa được giữ, hoặc tồn kho đã giảm mà không có đơn tương ứng.
+A business request rarely modifies just a single row in the database. When a customer places an order, the system may have to create the order, create line items, reserve inventory, record processing status, and save an event so other systems know the order was created. If only part succeeds, data becomes inconsistent: the order exists while inventory was never reserved, or inventory decremented without a corresponding order.
 
-Trong JPA, **transaction là ranh giới nhất quán cho một đơn vị công việc nghiệp vụ**. Thay vì tạo transaction riêng cho từng lời gọi `save()`, ta thường đặt **một transaction ở tầng application service** bao trùm toàn bộ các thay đổi phải cùng thành công hoặc cùng thất bại.
+In JPA, **a transaction is the consistency boundary for a unit of business work**. Instead of creating a separate transaction for each `save()` call, we usually place **one transaction at the application service layer** wrapping all changes that must succeed or fail together.
 
-Đây là nguyên tắc trung tâm:
+Here is the core principle:
 
-> Những thay đổi trong **cùng một database transaction** mà nghiệp vụ coi là một hành động nguyên tử phải được thực hiện dưới **cùng một ranh giới commit/rollback**. Với email, HTTP API, message broker hoặc database độc lập, cần cơ chế phối hợp riêng; một transaction JPA thông thường không thể tự cam kết tất cả tài nguyên ấy.
+> Changes within the **same database transaction** that the business logic considers one atomic action must execute under **the same commit/rollback boundary**. For emails, HTTP APIs, message brokers, or independent databases, dedicated coordination mechanisms are required; an ordinary JPA transaction cannot commit all those resources by itself.
 
-Bài này hướng dẫn cách xác định ranh giới giao dịch dựa trên nghiệp vụ, tổ chức code JPA/Spring, xử lý lỗi, khóa cạnh tranh, kiểm chứng rollback và thiết kế tác động ngoài database.
+This lesson walks through defining transaction boundaries from business logic, structuring JPA/Spring code, handling errors, locking under contention, verifying rollbacks, and designing effects outside the database.
 
 ---
 
-## 1. Bài toán xuyên suốt: đặt hàng và giữ tồn kho
+## 1. Running Problem: Placing an Order and Reserving Inventory
 
-Giả sử khách hàng đặt hai sản phẩm:
+Suppose a customer orders two items:
 
-- 2 cuốn sách `JAVA-101`.
-- 1 cuốn sách `DB-201`.
+- 2 copies of book `JAVA-101`.
+- 1 copy of book `DB-201`.
 
-Hệ thống cần:
+The system needs to:
 
-1. Kiểm tra khách hàng đang hoạt động và sản phẩm được phép bán.
-2. Kiểm tra tồn kho khả dụng cho **tất cả** dòng hàng.
-3. Giảm/giữ tồn kho của từng sản phẩm.
-4. Tạo `PurchaseOrder` và các `OrderLine`.
-5. Ghi `OutboxEvent` thông báo “đơn đã được tạo”, để một worker phát đi sau commit.
+1. Verify the customer is active and the products are sellable.
+2. Check available inventory for **all** line items.
+3. Decrement/reserve inventory for each product.
+4. Create `PurchaseOrder` and `OrderLine`s.
+5. Write an `OutboxEvent` announcing "order created," for a worker to publish after commit.
 
-Nghiệp vụ yêu cầu: **không có đơn hợp lệ nào chỉ được giữ một phần tồn kho**. Nếu sản phẩm thứ hai hết hàng, mọi thay đổi database của yêu cầu phải được hoàn tác.
+Business rule: **no valid order may reserve only part of its inventory**. If the second item is out of stock, every database change of the request must be undone.
 
-Một transaction mong muốn:
+The desired transaction:
 
 ~~~text
 API: POST /orders
@@ -37,106 +37,106 @@ API: POST /orders
         v
 Application service: placeOrder(command)
         |
-        +-- kiểm tra khách hàng
-        +-- khóa/kiểm tra tồn kho JAVA-101
-        +-- khóa/kiểm tra tồn kho DB-201
-        +-- thay đổi tồn kho của cả hai
-        +-- tạo PurchaseOrder và OrderLine
-        +-- ghi outbox event
+        +-- validate customer
+        +-- lock/check inventory JAVA-101
+        +-- lock/check inventory DB-201
+        +-- update inventory for both
+        +-- create PurchaseOrder and OrderLines
+        +-- write outbox event
         |
-        +-- nếu tất cả hợp lệ: COMMIT
+        +-- if all valid: COMMIT
         |
-        +-- nếu có bất kỳ lỗi bắt buộc: ROLLBACK
+        +-- on any required error: ROLLBACK
         |
         v
-Worker xử lý outbox sau khi commit
+Worker processes outbox after commit
         |
-        +-- gửi thông báo / gọi hệ thống ngoài
+        +-- send notifications / call external systems
 ~~~
 
-Điểm quan trọng: **gửi email hoặc gọi cổng thanh toán không nằm trong cùng tính nguyên tử của transaction database**. Ghi ý định phát thông báo vào outbox là một thay đổi của database và có thể commit cùng Order.
+Key point: **sending emails or calling a payment gateway does not belong inside the database transaction's atomicity**. Writing the intent to publish a notification into an outbox is a database change and can commit alongside the Order.
 
-### 1.1. Trạng thái đúng và sai
+### 1.1. Correct and Incorrect States
 
-Giả sử tồn kho ban đầu:
+Suppose initial inventory:
 
-| Sản phẩm | Khả dụng trước yêu cầu | Số lượng đặt |
+| Product | Available Before Request | Ordered Quantity |
 |---|---:|---:|
 | JAVA-101 | 5 | 2 |
 | DB-201 | 3 | 1 |
 
-Khi thành công:
+On success:
 
-| Thành phần | Sau commit |
+| Component | After Commit |
 |---|---|
-| `inventory(JAVA-101)` | Còn 3 |
-| `inventory(DB-201)` | Còn 2 |
-| `purchase_orders` | Có một đơn mới |
-| `order_lines` | Có hai dòng đúng số lượng |
-| `outbox_events` | Có sự kiện chờ xử lý |
+| `inventory(JAVA-101)` | 3 remaining |
+| `inventory(DB-201)` | 2 remaining |
+| `purchase_orders` | 1 new order |
+| `order_lines` | 2 rows with matching quantities |
+| `outbox_events` | 1 pending event |
 
-Khi DB-201 chỉ còn 0 và nghiệp vụ không cho đặt thiếu:
+When DB-201 has only 0 left and backorders are disallowed:
 
-| Thành phần | Sau rollback |
+| Component | After Rollback |
 |---|---|
-| `inventory(JAVA-101)` | Vẫn 5 |
-| `inventory(DB-201)` | Vẫn 0 |
-| `purchase_orders` | Không có đơn mới của yêu cầu |
-| `order_lines` | Không có dòng mới của yêu cầu |
-| `outbox_events` | Không có event mới của yêu cầu |
+| `inventory(JAVA-101)` | Still 5 |
+| `inventory(DB-201)` | Still 0 |
+| `purchase_orders` | No new order for request |
+| `order_lines` | No new lines for request |
+| `outbox_events` | No new event for request |
 
-Nếu service tạo Order trong transaction A, rồi giữ JAVA-101 trong transaction B, tiếp tục giữ DB-201 trong transaction C, các phần đã commit trước đó **không tự rollback** khi bước sau gặp lỗi. Vì vậy ranh giới giao dịch phải xuất phát từ quy tắc **toàn bộ thay đổi nào cần cùng thành công**.
+If the service created Order in Transaction A, reserved JAVA-101 in Transaction B, and tried reserving DB-201 in Transaction C, already committed steps **would not automatically roll back** when the later step fails. Therefore transaction boundaries must derive from **which set of changes must succeed together**.
 
 ---
 
-## 2. Transaction bảo vệ điều gì?
+## 2. What Does a Transaction Protect?
 
-Các thuộc tính ACID thường dùng để giải thích transaction:
+The ACID properties are commonly used to explain transactions:
 
-| Thuộc tính | Ý nghĩa cho ví dụ đặt hàng |
+| Property | Meaning for the Order Placement Example |
 |---|---|
-| **Atomicity** (tính nguyên tử) | Tạo đơn, cập nhật tồn kho và ghi outbox trong cùng giao dịch: commit tất cả hoặc rollback tất cả |
-| **Consistency** (tính nhất quán) | Các constraint và business invariant phải được giữ trước/sau commit, ví dụ không được có số lượng tồn âm |
-| **Isolation** (tính cô lập) | Hai request đặt cùng sản phẩm không được cùng dựa vào một thông tin tồn kho cũ để bán vượt số lượng |
-| **Durability** (tính bền vững) | Sau commit thành công, dữ liệu phải được DBMS duy trì theo bảo đảm của hệ thống lưu trữ |
+| **Atomicity** | Creating the order, updating inventory, and writing the outbox in one transaction: commit all or roll back all |
+| **Consistency** | Constraints and business invariants must hold before/after commit, e.g., never having negative inventory |
+| **Isolation** | Two requests ordering the same product must not both rely on stale inventory to oversell |
+| **Durability** | After commit succeeds, data must be retained by the DBMS per storage guarantees |
 
-Không nên hiểu “có `@Transactional`” là mọi business invariant đều tự động đúng. Transaction cung cấp khung làm việc; ứng dụng vẫn cần:
+Do not assume "having `@Transactional`" makes all business invariants automatically hold. Transactions provide the framework; the application still needs:
 
-- Ràng buộc database: `NOT NULL`, `UNIQUE`, FK, `CHECK`.
-- Điều kiện nghiệp vụ: khách hàng hoạt động, sản phẩm được bán, số lượng hợp lệ.
-- Cơ chế concurrency: optimistic lock, pessimistic lock hoặc atomic conditional SQL.
-- Cách xử lý tác động ngoài database: outbox, idempotency, saga nếu cần.
+- Database constraints: `NOT NULL`, `UNIQUE`, FK, `CHECK`.
+- Business conditions: active customer, sellable products, valid quantities.
+- Concurrency mechanisms: optimistic locking, pessimistic locking, or atomic conditional SQL.
+- External side-effect handling: outbox, idempotency, saga if needed.
 
-### 2.1. Đơn vị kỹ thuật khác đơn vị nghiệp vụ
+### 2.1. Technical Units Differ from Business Units
 
-Có hai cách hiểu “một giao dịch”:
+There are two ways to view "one transaction":
 
-1. **Một câu SQL**: ví dụ cập nhật tồn kho một sản phẩm.
-2. **Một hành động nghiệp vụ**: ví dụ tạo đơn gồm nhiều dòng, giảm tồn kho và ghi outbox.
+1. **One SQL statement**: e.g., updating one product's inventory.
+2. **One business action**: e.g., creating a multi-line order, decrementing stock, and writing an outbox record.
 
-Một hành động nghiệp vụ có thể cần **nhiều câu SQL**, nhưng chúng vẫn có thể thuộc cùng một database transaction.
+One business action can require **multiple SQL statements**, yet they still belong inside one database transaction.
 
-Ngược lại, không nên kéo toàn bộ hành trình khách hàng từ lúc xem giỏ hàng đến khi giao hàng thành một transaction database kéo dài hàng giờ. Hành trình lớn cần chia thành các **bước nghiệp vụ có trạng thái**, mỗi bước có transaction ngắn và quy tắc chuyển trạng thái rõ ràng.
+Conversely, never stretch the entire customer journey from viewing a cart to shipping delivery into one hours-long database transaction. Large journeys must split into **stateful business steps**, each with short transactions and explicit state transition rules.
 
-### 2.2. Tiêu chí nhận biết những thay đổi phải cùng transaction
+### 2.2. Criteria to Identify Changes That Must Share a Transaction
 
-Hỏi:
+Ask:
 
-- Nếu thao tác thứ hai thất bại, thao tác đầu tiên có được phép tồn tại không?
-- Nếu chỉ một số dòng cập nhật thành công, dữ liệu có hợp lệ không?
-- Các thay đổi có dùng cùng database và transaction manager không?
-- Điều kiện nào phải đúng tại thời điểm commit, dưới tải đồng thời?
-- Có side effect nào không thể rollback theo database không?
+- If the second operation fails, is the first operation allowed to exist?
+- If only some rows update successfully, is the data still valid?
+- Do the changes use the same database and transaction manager?
+- Which conditions must hold at commit time under concurrent load?
+- Are there side effects that cannot roll back with the database?
 
-Nếu nghiệp vụ yêu cầu “A và B phải cùng commit hoặc cùng rollback” **và A/B thuộc cùng database transaction resource**, đó là dấu hiệu rõ ràng cần một ranh giới transaction bao trùm.
+If business rules dictate "A and B must commit together or roll back together" **and A/B share the same database transaction resource**, that is a clear sign they require one encompassing transaction boundary.
 
 ---
 
-## 3. JPA persistence context và transaction không phải một thứ
+## 3. JPA Persistence Context and Transaction Are Not the Same Thing
 
-**Persistence context** theo dõi các managed entity và đồng bộ các thay đổi bằng dirty checking. **Transaction** quyết định các thay đổi database được commit hay rollback cùng nhau.
+The **persistence context** tracks managed entities and synchronizes edits via dirty checking. The **transaction** decides whether database changes commit or roll back together.
 
-Ví dụ:
+Example:
 
 ~~~java
 entityManager.getTransaction().begin();
@@ -151,28 +151,28 @@ entityManager.persist(order);
 entityManager.getTransaction().commit();
 ~~~
 
-Ở đây:
+Here:
 
-- `javaStock` là managed entity trong context.
-- `reserve(2)` thay đổi trạng thái Java của entity.
-- `persist(order)` đưa Order mới vào persistence context.
-- Provider có thể phát `UPDATE`/`INSERT` tại flush, hoặc sớm hơn tùy mapping.
-- **Transaction commit thành công** mới xác nhận toàn bộ thay đổi database.
+- `javaStock` is a managed entity in the context.
+- `reserve(2)` mutates the entity's Java state.
+- `persist(order)` places the new Order into the persistence context.
+- The provider may emit `UPDATE`/`INSERT` at flush, or earlier depending on mapping.
+- **Transaction commit succeeding** is what confirms all database changes.
 
-Có thể có nhiều managed entity trong một context; đó không đồng nghĩa mọi thay đổi của chúng tự được commit nếu transaction cuối cùng rollback.
+There can be many managed entities in one context; that does not mean their changes automatically commit if the transaction eventually rolls back.
 
-### 3.1. persist(), flush() và commit()
+### 3.1. persist(), flush(), and commit()
 
-| Thao tác | Vai trò | Có bảo đảm transaction đã commit? |
+| Operation | Role | Guarantees Transaction Committed? |
 |---|---|---|
-| `em.persist(entity)` | Đưa entity mới vào trạng thái managed, đăng ký lưu | Không |
-| Sửa field của managed entity | Dirty checking ghi nhận thay đổi | Không |
-| `em.remove(entity)` | Đánh dấu entity cần xóa | Không |
-| `em.flush()` | Đồng bộ thao tác pending qua SQL | Không |
-| `tx.commit()` | Hoàn tất transaction; flush nếu cần | Có nếu thành công |
-| `tx.rollback()` | Hoàn tác thay đổi database chưa commit | Không |
+| `em.persist(entity)` | Puts new entity into managed state, schedules save | No |
+| Edit managed entity field | Dirty checking records change | No |
+| `em.remove(entity)` | Marks entity for removal | No |
+| `em.flush()` | Synchronizes pending operations via SQL | No |
+| `tx.commit()` | Finishes transaction; flushes if needed | Yes if successful |
+| `tx.rollback()` | Undoes uncommitted database changes | No |
 
-Một ví dụ dễ nhầm:
+An easily confused example:
 
 ~~~java
 tx.begin();
@@ -180,26 +180,26 @@ tx.begin();
 Order order = createOrder();
 em.persist(order);
 
-em.flush(); // Có thể đã gửi INSERT.
+em.flush(); // May have already sent INSERT.
 
 if (somethingFailed) {
-    tx.rollback(); // INSERT đó không được commit.
+    tx.rollback(); // That INSERT is not committed.
 }
 ~~~
 
-Flush không “cố định” một nửa công việc. Nếu transaction rollback, các SQL đã flush cũng bị rollback theo bảo đảm transaction của DB.
+Flush does not "lock in" half of the work. If the transaction rolls back, already flushed SQL also rolls back per DB transaction guarantees.
 
-### 3.2. ID được cấp chưa có nghĩa dữ liệu đã tồn tại bền vững
+### 3.2. An Allocated ID Does Not Mean Data Persists Durably
 
-Với SEQUENCE, ID có thể được cấp trước INSERT. Với IDENTITY, Hibernate có thể INSERT sớm để nhận ID. Cả hai không thay đổi kết luận: **ID khác null và SQL đã chạy không chứng minh commit thành công**.
+With SEQUENCE, an ID can be allocated before INSERT. With IDENTITY, Hibernate may INSERT early to get the ID. Neither changes the conclusion: **a non-null ID and executed SQL do not prove commit succeeded**.
 
-Không phát sự kiện “đã đặt hàng thành công” ra bên ngoài chỉ dựa vào `order.getId() != null`.
+Never publish "order placed successfully" externally solely based on `order.getId() != null`.
 
 ---
 
-## 4. Xác định transaction boundary ở tầng application service
+## 4. Placing Transaction Boundaries at the Application Service Layer
 
-Kiến trúc phổ biến:
+Common architecture:
 
 ~~~text
 Controller
@@ -213,70 +213,70 @@ Application Service
     +--> Outbox persistence
     |
     v
-Commit/rollback
+Commit / rollback
     |
     v
-Controller trả kết quả
+Controller returns result
 ~~~
 
-Service nghiệp vụ là nơi biết một use case cần thay đổi những entity nào. Một repository đơn lẻ thường chỉ biết truy cập một tập dữ liệu, không biết toàn bộ điều kiện “đặt hàng hợp lệ”.
+The business service knows which entities a use case must change. A single repository usually only knows how to access one dataset, not the full rules of "valid order placement."
 
-Vì vậy transaction boundary thường nằm ở **public application service method** đại diện cho một hành động có nghĩa như:
+Therefore the transaction boundary usually lives on a **public application service method** representing a meaningful action such as:
 
 - `placeOrder(...)`.
-- `transferMoney(...)` trong cùng một sổ cái/database.
-- `approveRequest(...)` cập nhật trạng thái và tạo lịch sử duyệt.
-- `assignEmployeeToProject(...)` cập nhật phân công và chỉ tiêu liên quan.
-- `reserveStock(...)` cho một đơn hàng.
+- `transferMoney(...)` within the same ledger/database.
+- `approveRequest(...)` updating status and creating approval history.
+- `assignEmployeeToProject(...)` updating assignments and related quotas.
+- `reserveStock(...)` for an order.
 
-Không nên đặt mỗi lời gọi repository trong một transaction riêng chỉ vì đó là một thao tác ghi.
+Do not wrap each repository call in its own separate transaction merely because it performs a write.
 
-### 4.1. Ví dụ sai: nhiều commit cho một yêu cầu
+### 4.1. Incorrect Example: Multiple Commits for One Request
 
 ~~~java
 public void placeOrder(Command command) {
-    orderService.createOrder(command);       // Commit transaction A.
-    inventoryService.reserve(command);      // Commit transaction B.
-    notificationService.recordEvent(command);// Commit transaction C.
+    orderService.createOrder(command);        // Commits transaction A.
+    inventoryService.reserve(command);        // Commits transaction B.
+    notificationService.recordEvent(command); // Commits transaction C.
 }
 ~~~
 
-Nếu transaction B hoặc C thất bại, những transaction đã commit không tự bị hoàn tác. Mô hình này chỉ phù hợp nếu nghiệp vụ chấp nhận **nhiều bước độc lập** và có quy trình phục hồi/compensation cụ thể.
+If transaction B or C fails, already committed transactions do not automatically undo. This model fits only when business rules allow **independent steps** with explicit recovery/compensation workflows.
 
-### 4.2. Ví dụ đúng với cùng database transaction
+### 4.2. Correct Example Using One Database Transaction
 
 ~~~java
 @Transactional
 public UUID placeOrder(PlaceOrderCommand command) {
-    // Kiểm tra khách hàng.
-    // Giữ tồn kho.
-    // Tạo order và lines.
-    // Ghi outbox event.
-    // Nếu có lỗi bắt buộc: throw exception để rollback.
+    // Validate customer.
+    // Reserve inventory.
+    // Create order and lines.
+    // Write outbox event.
+    // On mandatory error: throw exception to roll back.
     return orderId;
 }
 ~~~
 
-Khi dùng Spring transaction manager cho cùng `EntityManagerFactory`/datasource, các repository và EntityManager tham gia transaction hiện tại theo cấu hình thường gặp. Chỉ khi **method transaction kết thúc và commit thành công**, lời gọi của controller mới được coi là hoàn thành.
+When using a Spring transaction manager over the same `EntityManagerFactory`/datasource, repositories and EntityManager join the active transaction under standard configuration. Only when **the transactional method finishes and commits cleanly** is the controller call considered complete.
 
-Quan trọng: annotation không thay khả năng kỹ thuật của database. Nếu các service ghi qua các database/transaction manager độc lập, một `@Transactional` đơn giản không tự tạo atomicity xuyên hệ thống.
+Important: annotations do not alter technical database capabilities. If services write across independent databases/transaction managers, a simple `@Transactional` does not automatically create cross-system atomicity.
 
 ---
 
-## 5. Thiết kế một mô hình nhất quán cho việc đặt hàng
+## 5. Designing a Consistent Model for Order Placement
 
-Để giữ ví dụ rõ ràng, ta dùng bốn phần dữ liệu:
+To keep the example clear, we use four data components:
 
-1. `Customer`: khách hàng đang hoạt động.
-2. `Inventory`: tồn kho theo SKU.
-3. `PurchaseOrder` và `OrderLine`: đơn hàng và các dòng.
-4. `OutboxEvent`: sự kiện chờ worker phát đi sau commit.
+1. `Customer`: active customer.
+2. `Inventory`: stock per SKU.
+3. `PurchaseOrder` and `OrderLine`: order and line items.
+4. `OutboxEvent`: event awaiting worker publication after commit.
 
-Trong ví dụ này, các lớp nằm cùng persistence unit và các bảng thuộc cùng **một cơ sở dữ liệu transactional**.
+In this example, classes share the same persistence unit and tables reside in **one transactional database**.
 
-### 5.1. Ràng buộc database cơ bản
+### 5.1. Basic Database Constraints
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE customers (
@@ -320,13 +320,13 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Ràng buộc `UNIQUE(request_id)` là cơ sở cho **idempotency**: một yêu cầu nghiệp vụ được nhận diện bằng mã request duy nhất, tránh tạo hai đơn do retry.
+`UNIQUE(request_id)` forms the basis for **idempotency**: a business request is identified by a unique request key, preventing duplicate orders on retries.
 
-`CHECK (available >= 0)` là tuyến phòng thủ dữ liệu, nhưng bản thân nó không thay thế chiến lược locking hay atomic decrement phù hợp.
+`CHECK (available >= 0)` is a data safety net, though by itself it does not replace locking strategies or atomic conditional decrements.
 
-Tùy nghiệp vụ, có thể cần ràng buộc bổ sung như không cho trùng SKU trong một Order, giới hạn trạng thái hợp lệ, index cho truy vấn outbox và audit. Ví dụ chỉ tập trung vào transaction boundary.
+Depending on business logic, additional constraints may be needed such as preventing duplicate SKUs in one Order, valid status restrictions, outbox query indexes, and audit fields. The example focuses purely on transaction boundaries.
 
-### 5.2. Entity Inventory và business method
+### 5.2. The Inventory Entity and Business Method
 
 ~~~java
 import jakarta.persistence.*;
@@ -358,7 +358,7 @@ public class Inventory {
     public void reserve(long quantity) {
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải lớn hơn 0"
+                "Quantity must be greater than 0"
             );
         }
 
@@ -371,25 +371,25 @@ public class Inventory {
 }
 ~~~
 
-Exception nghiệp vụ:
+Business exception:
 
 ~~~java
 public class InsufficientStockException
         extends RuntimeException {
 
     public InsufficientStockException(String sku) {
-        super("Không đủ tồn kho cho SKU: " + sku);
+        super("Insufficient stock for SKU: " + sku);
     }
 }
 ~~~
 
-Lệnh `reserve()` thay đổi một entity managed. **Không cần `save(inventory)` sau mỗi lần giảm số lượng** nếu nó được tải trong cùng persistence context đang hoạt động. Hibernate sẽ đồng bộ qua dirty checking.
+Calling `reserve()` modifies a managed entity. **There is no need to call `save(inventory)` after each decrement** if it was loaded in the active persistence context. Hibernate synchronizes via dirty checking.
 
-Bản thân đoạn code `if (available < quantity) ...` chưa đủ chống race giữa hai transaction. Chúng ta sẽ dùng khóa trong service và xem các lựa chọn khác ở mục concurrency.
+The `if (available < quantity) ...` check alone is not enough to prevent races between two transactions. We will use locking in the service and compare other options in the concurrency section.
 
-### 5.3. Entity Order và OrderLine
+### 5.3. Order and OrderLine Entities
 
-Để không phụ thuộc vào thời điểm database sinh ID, ví dụ dùng UUID **do ứng dụng tự cấp** làm khóa chính Order:
+To avoid depending on database ID generation timing, the example uses an **application-assigned** UUID as Order's primary key:
 
 ~~~java
 import jakarta.persistence.*;
@@ -449,7 +449,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Dòng hàng:
+Order line:
 
 ~~~java
 import jakarta.persistence.*;
@@ -481,7 +481,7 @@ public class OrderLine {
     ) {
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Số lượng phải dương"
+                "Quantity must be positive"
             );
         }
 
@@ -492,11 +492,11 @@ public class OrderLine {
 }
 ~~~
 
-`cascade = PERSIST` từ Order sang OrderLine phù hợp vì các dòng hàng được tạo như thành phần của Order. Nó khác với cascade `REMOVE` sang một sản phẩm danh mục dùng chung — một việc có thể xóa nhầm dữ liệu của các đơn khác.
+`cascade = PERSIST` from Order to OrderLine fits because line items are created as part of the Order. Contrast that with cascading `REMOVE` to a shared catalog product—which could accidentally delete data needed by other orders.
 
-Không bắt buộc phải dùng UUID trong mọi hệ thống. Nếu Order dùng IDENTITY/SEQUENCE, cách nhận ID và lịch INSERT có thể khác, nhưng nguyên tắc **cùng transaction** không thay đổi.
+Using UUIDs is not mandatory across all systems. If Order uses IDENTITY/SEQUENCE, ID acquisition and INSERT timing may differ, yet the **same transaction** principle remains unchanged.
 
-### 5.4. Entity OutboxEvent
+### 5.4. The OutboxEvent Entity
 
 ~~~java
 import jakarta.persistence.*;
@@ -542,13 +542,13 @@ public class OutboxEvent {
 }
 ~~~
 
-Payload JSON ở ví dụ rất nhỏ và an toàn do chỉ chứa UUID định dạng chuẩn. Khi hệ thống có payload phức tạp, dùng serializer JSON được cấu hình rõ, version schema event và không nối chuỗi tùy tiện từ dữ liệu người dùng.
+The JSON payload in the example is tiny and safe because it only holds a standard UUID. For complex payloads, use a properly configured JSON serializer, version event schemas, and never arbitrarily concatenate user-supplied strings.
 
 ---
 
-## 6. Cài đặt use case trong một Spring @Transactional
+## 6. Implementing the Use Case Inside One Spring `@Transactional`
 
-Giả sử `Customer` là JPA entity có khóa `Long id`, method `isActive()`, và các lớp ở trên cùng persistence unit.
+Assume `Customer` is a JPA entity with `Long id`, an `isActive()` method, and all classes share the same persistence unit.
 
 Command:
 
@@ -600,11 +600,11 @@ public class PlaceOrderService {
 
         if (customer == null || !customer.isActive()) {
             throw new IllegalStateException(
-                "Khách hàng không hợp lệ"
+                "Invalid customer"
             );
         }
 
-        // Khóa theo thứ tự nhất quán để giảm nguy cơ deadlock.
+        // Lock in consistent order to reduce deadlock risk.
         List<OrderItemRequest> sortedItems =
             command.items().stream()
                 .sorted(Comparator.comparing(
@@ -612,7 +612,7 @@ public class PlaceOrderService {
                 ))
                 .toList();
 
-        // Tất cả Inventory đều đang managed trong cùng transaction.
+        // All Inventory entities are managed in the same transaction.
         for (OrderItemRequest item : sortedItems) {
             Inventory inventory = em.find(
                 Inventory.class,
@@ -622,7 +622,7 @@ public class PlaceOrderService {
 
             if (inventory == null) {
                 throw new IllegalArgumentException(
-                    "Không tìm thấy SKU: " + item.sku()
+                    "SKU not found: " + item.sku()
                 );
             }
 
@@ -642,16 +642,16 @@ public class PlaceOrderService {
             order.addLine(item.sku(), item.quantity());
         }
 
-        // Cascade PERSIST lưu các OrderLine.
+        // Cascade PERSIST saves the OrderLines.
         em.persist(order);
 
-        // Event được ghi trong CÙNG transaction với Order/Inventory.
+        // Event is written in the SAME transaction as Order/Inventory.
         em.persist(OutboxEvent.orderPlaced(
             order.getId(), now
         ));
 
         return order.getId();
-        // Spring sẽ commit khi method thoát qua transaction proxy.
+        // Spring commits when method exits via transaction proxy.
     }
 
     private void validateCommand(PlaceOrderCommand c) {
@@ -661,7 +661,7 @@ public class PlaceOrderService {
                 || c.items() == null
                 || c.items().isEmpty()) {
             throw new IllegalArgumentException(
-                "Yêu cầu đặt hàng thiếu thông tin"
+                "Order placement request missing required info"
             );
         }
 
@@ -673,13 +673,13 @@ public class PlaceOrderService {
                     || item.sku().isBlank()
                     || item.quantity() <= 0) {
                 throw new IllegalArgumentException(
-                    "Dòng hàng không hợp lệ"
+                    "Invalid order line"
                 );
             }
 
             if (!skuSet.add(item.sku())) {
                 throw new IllegalArgumentException(
-                    "SKU bị lặp trong một yêu cầu"
+                    "Duplicate SKU in one request"
                 );
             }
         }
@@ -687,49 +687,49 @@ public class PlaceOrderService {
 }
 ~~~
 
-Ví dụ chọn chính sách **mỗi SKU xuất hiện một lần** trong command, nên không phải cộng gộp số lượng. Một thiết kế khác có thể normalize nhiều dòng cùng SKU thành một dòng với kiểm tra tràn số.
+The example chooses a policy where **each SKU appears once** per command, avoiding quantity aggregation. Another design could normalize multiple lines with the same SKU into one line with overflow checks.
 
-### 6.1. Vì sao đây là một transaction đúng nghĩa?
+### 6.1. Why Is This a Proper Transaction?
 
-Trong cấu hình Spring JPA thông thường, method `placeOrder()` được gọi thông qua Spring proxy sẽ:
+In a standard Spring JPA setup, `placeOrder()` called through a Spring proxy will:
 
-1. Bắt đầu hoặc tham gia transaction theo `Propagation.REQUIRED`.
-2. Sử dụng persistence context/EntityManager gắn với transaction.
-3. Giữ khóa pessimistic trên các hàng Inventory trong transaction.
-4. Thay đổi tồn kho qua managed entities.
-5. Persist Order, OrderLine và OutboxEvent.
-6. Flush các SQL cần thiết, kiểm tra constraint database.
-7. Commit nếu không có lỗi buộc rollback.
-8. Rollback nếu có RuntimeException chưa được xử lý phù hợp, lỗi flush/constraint hoặc transaction bị đánh dấu rollback-only.
+1. Start or join a transaction per `Propagation.REQUIRED`.
+2. Use the persistence context/EntityManager bound to that transaction.
+3. Hold pessimistic locks on Inventory rows during the transaction.
+4. Mutate inventory through managed entities.
+5. Persist Order, OrderLine, and OutboxEvent.
+6. Flush required SQL, checking database constraints.
+7. Commit if no error forces rollback.
+8. Roll back on unhandled RuntimeException, flush/constraint errors, or rollback-only status.
 
-Không cần gọi `save()` trên Inventory sau `reserve()` vì nó đã managed. Không cần mở một transaction mới cho OutboxEvent. **Tất cả thay đổi cùng thành công hoặc cùng thất bại trong một DB transaction.**
+No need to call `save()` on Inventory after `reserve()` since it is already managed. No need to open a new transaction for OutboxEvent. **All changes succeed together or fail together in one DB transaction.**
 
-### 6.2. Nếu sản phẩm thứ hai hết hàng?
+### 6.2. What If the Second Item Is Out of Stock?
 
-Giả sử JAVA-101 còn 5, DB-201 còn 0. Service có thể:
+Suppose JAVA-101 has 5, and DB-201 has 0. The service may:
 
-- Tải/khóa JAVA-101.
-- Giảm Java inventory từ 5 xuống 3 ở managed entity.
-- Tải/khóa DB-201.
-- `reserve(1)` ném `InsufficientStockException`.
+- Load/lock JAVA-101.
+- Decrement Java inventory from 5 to 3 on the managed entity.
+- Load/lock DB-201.
+- `reserve(1)` throws `InsufficientStockException`.
 
-Exception đi ra khỏi method `@Transactional` theo mặc định rollback của Spring đối với RuntimeException. Thay đổi Inventory JAVA-101 chưa commit sẽ bị rollback; Order và OutboxEvent sẽ không được tạo/commit trong đường code này.
+The exception exits the `@Transactional` method under Spring's default RuntimeException rollback rule. The uncommitted JAVA-101 inventory change rolls back; Order and OutboxEvent are neither created nor committed on this path.
 
-Ngay cả nếu SQL UPDATE của JAVA-101 đã được flush vì provider cần thiết, rollback DB vẫn hoàn tác UPDATE đó.
+Even if JAVA-101's SQL UPDATE had already flushed because the provider needed to, DB rollback still undoes that UPDATE.
 
-### 6.3. Tại sao cần unique requestId?
+### 6.3. Why Is a Unique requestId Needed?
 
-Nếu client gửi cùng request hai lần, cả hai đều có thể tạo Order mới dù từng transaction đơn lẻ đều atomic. Transaction không tự giải quyết **idempotency ở cấp yêu cầu**.
+If a client sends the exact same request twice, both could create new Orders even though each individual transaction is atomic. Transactions do not by themselves solve **request-level idempotency**.
 
-`UNIQUE(request_id)` chặn hai Order có cùng requestId ở database. Khi request trùng gây constraint violation, transaction lỗi cần được rollback; ứng dụng có thể đọc lại Order đã commit theo requestId trong **transaction/context mới** rồi trả kết quả tương ứng, sau khi xác minh payload/request thuộc cùng người dùng và cùng nội dung.
+`UNIQUE(request_id)` blocks two Orders with the same requestId at the database. When a duplicate request triggers a constraint violation, the failed transaction must roll back; the application can read back the committed Order by requestId in a **fresh transaction/context** and return its result after verifying the request belongs to the same user with identical content.
 
-Không bắt `ConstraintViolationException` rồi cố tiếp tục ghi và commit trong transaction đã lỗi.
+Never catch `ConstraintViolationException` and try to continue writing and committing inside the broken transaction.
 
 ---
 
-## 7. Transaction boundary không có nghĩa gom mọi thứ vào một method khổng lồ
+## 7. Transaction Boundary Does Not Mean Stuffing Everything into One Giant Method
 
-Một use case có thể gọi nhiều component:
+A use case can invoke multiple components:
 
 ~~~java
 @Transactional
@@ -743,66 +743,66 @@ public UUID placeOrder(Command command) {
 }
 ~~~
 
-Các collaborator có thể là service/domain object/repository riêng, miễn chúng:
+Collaborators can be separate services/domain objects/repositories, provided they:
 
-- Sử dụng cùng DB transaction resource theo cấu hình.
-- Không tự mở giao dịch độc lập trái ý định.
-- Không nuốt exception khiến lỗi nghiệp vụ mất tín hiệu rollback.
-- Không thực hiện side effect ngoài DB trước khi transaction được xác nhận, trừ khi có quy trình khôi phục rõ ràng.
+- Share the same configured DB transaction resource.
+- Do not open independent transactions against intent.
+- Do not swallow exceptions so business failures lose their rollback signal.
+- Do not perform side effects outside the DB before transaction confirmation, unless explicit recovery workflows exist.
 
-Phân chia code theo trách nhiệm giúp dễ đọc, test và thay đổi domain. **Ranh giới transaction nằm ở use case; ranh giới class/method là vấn đề tổ chức mã**.
+Splitting code by responsibility aids readability, testing, and domain changes. **The transaction boundary sits at the use case; class/method boundaries are code organization.**
 
-### 7.1. Đặt transaction ở đâu?
+### 7.1. Where to Place Transactions?
 
-| Vị trí | Ưu điểm | Hạn chế |
+| Location | Advantage | Limitation |
 |---|---|---|
-| Controller | Dễ nhìn endpoint | Gắn transaction với HTTP/serialization, dễ kéo dài transaction và trộn tầng |
-| Repository từng thao tác | Từng thao tác dễ quản lý | Không bao trùm invariant xuyên nhiều repository |
-| **Application service use case** | Bao trùm toàn bộ thay đổi cần atomic; biểu đạt nghiệp vụ | Cần xác định propagation và dependencies rõ |
-| Entity/domain method | Logic quy tắc nghiệp vụ tập trung | Entity thường không sở hữu transaction manager; không nên tự mở DB transaction |
-| Event listener bất kỳ | Có thể tách chức năng | Dễ rơi ra ngoài transaction hoặc thành side effect không rollback |
+| Controller | Easy to see per endpoint | Couples transactions with HTTP/serialization, stretches tx and mixes layers |
+| Per-operation repository | Easy per single operation | Does not span invariants across multiple repositories |
+| **Application service use case** | Covers all changes needing atomicity; expresses business action | Must specify propagation and dependencies clearly |
+| Entity / domain method | Centralizes business rule logic | Entities usually lack transaction managers; should not open DB transactions |
+| Arbitrary event listener | Decouples features | Easily falls outside transaction or becomes un-rollbackable side effect |
 
-Trong ứng dụng Spring/JPA thông thường, **application service** là lựa chọn mặc định hữu ích nhất. Không phải quy tắc tuyệt đối cho mọi kiến trúc, nhưng dễ giữ tính nhất quán.
+In standard Spring/JPA applications, the **application service** is the most useful default choice. Not a rigid rule for every architecture, yet the easiest way to preserve consistency.
 
 ---
 
-## 8. @Transactional: rollback mặc định và exception
+## 8. `@Transactional`: Default Rollback and Exceptions
 
-Trong Spring, `@Transactional` thường rollback khi:
+In Spring, `@Transactional` usually rolls back when:
 
-- Một `RuntimeException` không bị xử lý thoát ra khỏi phạm vi transaction.
-- Một `Error` làm phương thức thất bại.
-- Transaction manager/provider đánh dấu transaction rollback-only, ví dụ lỗi persistence.
+- An unhandled `RuntimeException` escapes the transaction scope.
+- An `Error` fails the method.
+- The transaction manager/provider marks the transaction rollback-only, e.g., persistence errors.
 
-**Checked exception không mặc định được cấu hình rollback giống RuntimeException** trong nhiều cấu hình Spring truyền thống.
+**Checked exceptions are not configured by default to roll back like RuntimeException** in many traditional Spring setups.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
 public void process() throws BusinessCheckedException {
     updateInventory();
-    throw new BusinessCheckedException("Thất bại nghiệp vụ");
+    throw new BusinessCheckedException("Business failure");
 }
 ~~~
 
-Nếu `BusinessCheckedException` là checked exception, không nên mặc định rằng Spring sẽ rollback theo chính sách chuẩn của mọi phiên bản/cấu hình. Có thể khai báo:
+If `BusinessCheckedException` is a checked exception, do not assume Spring automatically rolls back across every version/configuration. Declare:
 
 ~~~java
 @Transactional(rollbackFor = BusinessCheckedException.class)
 public void process() throws BusinessCheckedException {
     updateInventory();
-    throw new BusinessCheckedException("Thất bại nghiệp vụ");
+    throw new BusinessCheckedException("Business failure");
 }
 ~~~
 
-Hoặc dùng `rollbackFor = Exception.class` nếu đó là chủ đích của tầng service.
+Or use `rollbackFor = Exception.class` if that is the service layer's deliberate policy.
 
-Đừng cấu hình rollback chung cho mọi exception mà không đánh giá: có những trường hợp lỗi đọc dữ liệu ngoài hoặc tín hiệu không nghiêm trọng vẫn cho phép công việc commit, nhưng cần thiết kế có chủ ý.
+Do not blindly configure rollback for every exception without evaluation: sometimes external read errors or non-critical signals still permit work to commit, though that must be an intentional design.
 
-### 8.1. Nuốt exception có thể dẫn đến commit ngoài mong muốn
+### 8.1. Swallowing Exceptions Can Lead to Unintended Commits
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 @Transactional
@@ -812,23 +812,23 @@ public void placeOrder(Command c) {
     try {
         persistOrder(c);
     } catch (RuntimeException ex) {
-        log.warn("Không tạo được đơn", ex);
+        log.warn("Failed to create order", ex);
     }
 
-    // Method kết thúc bình thường:
-    // Spring có thể cố commit phần thay đổi trước đó.
+    // Method exits normally:
+    // Spring may try to commit earlier changes.
 }
 ~~~
 
-Nếu exception bị bắt và không thoát ra, transaction interceptor có thể không nhận được tín hiệu rollback. Tuy nhiên một lỗi JPA có thể đã đánh dấu transaction rollback-only, dẫn tới `UnexpectedRollbackException` khi commit. **Không được dựa vào một trong hai hành vi như chính sách nhất quán.**
+If the exception is caught and does not escape, the transaction interceptor may receive no rollback signal. Yet a JPA error may have already marked the transaction rollback-only, causing `UnexpectedRollbackException` at commit. **Never rely on either behavior as a consistent policy.**
 
-Khi lỗi làm toàn bộ use case không thể hợp lệ, nên:
+When an error invalidates the entire use case:
 
-- Ném exception để transaction rollback; hoặc
-- Nếu cần bắt lỗi để bổ sung ngữ cảnh, rethrow một exception phù hợp; hoặc
-- Đánh dấu rollback-only bằng transaction API khi có lý do rõ ràng và hiểu hệ quả.
+- Throw an exception so the transaction rolls back; or
+- If catching to add context, rethrow an appropriate exception; or
+- Mark rollback-only via the transaction API when clearly justified and consequences are understood.
 
-Ví dụ bọc lỗi:
+Exception-wrapping example:
 
 ~~~java
 @Transactional
@@ -838,29 +838,29 @@ public void placeOrder(Command c) {
         persistOrder(c);
     } catch (PersistenceException ex) {
         throw new OrderCreationException(
-            "Không thể tạo đơn hàng", ex
+            "Unable to create order", ex
         );
     }
 }
 ~~~
 
-`OrderCreationException` nên là RuntimeException nếu muốn tuân theo rollback mặc định. Không bắt lỗi DB rồi dùng cùng EntityManager đã hỏng để tiếp tục như thể không có lỗi.
+`OrderCreationException` should be a `RuntimeException` to follow default rollback rules. Never catch a DB error and keep using the broken EntityManager as if nothing went wrong.
 
-### 8.2. Exception ở commit xảy ra sau dòng return
+### 8.2. Commit Exceptions Occur After the return Line
 
-Method `@Transactional` có thể chạy đến `return orderId` mà không có exception trong thân method, nhưng flush/constraint failure phát sinh **lúc transaction interceptor commit sau đó**.
+A `@Transactional` method can execute up to `return orderId` with no exception inside its body, yet a flush/constraint failure surfaces **when the transaction interceptor commits afterwards**.
 
-Vì vậy nếu controller đã gọi method qua proxy và nhận được kết quả bình thường, commit đã được xử lý theo lời gọi đó; còn nếu commit thất bại, exception sẽ được truyền qua lời gọi service.
+Thus, if the controller called the method through a proxy and received a normal result, commit completed on that call; if commit fails, the exception propagates out of the service call.
 
-Không phát thông báo thành công từ bên trong method chỉ vì đã tới dòng cuối. Với hành động ngoài DB, dùng outbox hoặc cơ chế sau commit thích hợp.
+Never emit a success notification from inside the method just because execution reached the final line. For non-DB actions, use an outbox or appropriate post-commit mechanisms.
 
 ---
 
-## 9. Propagation: REQUIRED, REQUIRES_NEW và nguy cơ tách transaction
+## 9. Propagation: REQUIRED, REQUIRES_NEW, and Transaction-Splitting Risks
 
-Spring định nghĩa propagation để quyết định method nên tham gia transaction nào.
+Spring defines propagation to decide which transaction a method joins.
 
-### 9.1. REQUIRED — thường là lựa chọn đúng
+### 9.1. REQUIRED — Usually the Right Choice
 
 ~~~java
 @Transactional(propagation = Propagation.REQUIRED)
@@ -869,23 +869,23 @@ public void reserveInventory(...) {
 }
 ~~~
 
-`REQUIRED` là mặc định của `@Transactional`. Nếu caller đã có transaction, method tham gia transaction đó; nếu chưa có, nó tạo transaction mới.
+`REQUIRED` is `@Transactional`'s default. If the caller already has a transaction, the method joins it; otherwise, it starts a new one.
 
 Use case:
 
 ~~~text
 PlaceOrderService.placeOrder() [T1]
     |
-    +-- reserveInventory() [tham gia T1]
-    +-- saveOrder()        [tham gia T1]
-    +-- appendOutbox()     [tham gia T1]
+    +-- reserveInventory() [joins T1]
+    +-- saveOrder()        [joins T1]
+    +-- appendOutbox()     [joins T1]
     |
-    +-- COMMIT T1 hoặc ROLLBACK T1
+    +-- COMMIT T1 or ROLLBACK T1
 ~~~
 
-Đây là cấu trúc giúp toàn bộ thay đổi DB của use case có một ranh giới commit.
+This structure gives all DB changes of the use case a single commit boundary.
 
-### 9.2. REQUIRES_NEW — tách thành transaction độc lập
+### 9.2. REQUIRES_NEW — Splitting into an Independent Transaction
 
 ~~~java
 @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -894,7 +894,7 @@ public void recordSomething(...) {
 }
 ~~~
 
-Khi method thật sự được gọi qua transaction proxy, Spring tạm đình chỉ transaction hiện tại và bắt đầu một transaction mới (nếu transaction manager hỗ trợ).
+When genuinely called via a transaction proxy, Spring suspends the current transaction and starts a new one (if the transaction manager supports it).
 
 ~~~text
 placeOrder [T1]
@@ -903,32 +903,32 @@ placeOrder [T1]
    |      |
    |      +-- COMMIT T2
    |
-   +-- lỗi xảy ra
+   +-- error occurs
    +-- ROLLBACK T1
 
-Kết quả: T2 có thể đã commit dù T1 rollback.
+Result: T2 may have committed even though T1 rolled back.
 ~~~
 
-Điều này **phá tính nguyên tử chung** nếu thao tác bên trong T2 là phần bắt buộc của Order. Ví dụ ghi Outbox bằng `REQUIRES_NEW` có thể khiến event đã commit nhưng Order lại rollback — người nhận sự kiện tìm không thấy Order.
+This **breaks shared atomicity** if T2's work is a mandatory part of Order. For instance, writing Outbox with `REQUIRES_NEW` can commit the event while Order rolls back—consumers then look up a nonexistent Order.
 
-REQUIRES_NEW hữu ích khi nghiệp vụ **cố tình cần một bản ghi độc lập**, chẳng hạn audit “đã cố gắng đăng nhập” phải được lưu dù giao dịch đăng nhập thất bại. Nhưng phải nhìn nhận rõ đó là **hai transaction với kết quả độc lập**.
+`REQUIRES_NEW` is useful when business rules **intentionally require an independent record**, such as an audit logging "login attempted" that must persist even if the login transaction fails. Still, recognize clearly that these are **two transactions with independent outcomes**.
 
-### 9.3. NESTED và savepoint
+### 9.3. NESTED and Savepoints
 
-`Propagation.NESTED` có thể ánh xạ tới savepoint của transaction hiện tại trong những transaction manager/resource phù hợp. Nhưng hỗ trợ NESTED không đồng nhất trên mọi JPA transaction manager và mọi phối hợp JDBC/JPA.
+`Propagation.NESTED` can map to a savepoint of the active transaction in supporting transaction managers/resources. However, NESTED support is uneven across JPA transaction managers and JDBC/JPA combinations.
 
-Không dùng NESTED như một cách mặc định chia một use case thành các bước có thể rollback riêng, nhất là khi phải đồng bộ persistence context JPA và JDBC savepoint. Nếu thật sự cần savepoint, phải xác minh transaction manager, driver, flush/clear và semantics của provider.
+Do not use NESTED as a default way to split a use case into independently rollbackable steps, especially given JPA persistence context synchronization vs JDBC savepoints. If savepoints are genuinely required, verify transaction manager, driver, flush/clear behavior, and provider semantics.
 
-### 9.4. Self-invocation làm @Transactional không được áp dụng
+### 9.4. Self-Invocation Prevents `@Transactional` from Applying
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
 public class OrderService {
 
     public void endpointEntry(Command c) {
-        createTransactionally(c); // Gọi trực tiếp cùng instance.
+        createTransactionally(c); // Direct call on same instance.
     }
 
     @Transactional
@@ -938,36 +938,36 @@ public class OrderService {
 }
 ~~~
 
-Trong cấu hình Spring AOP proxy thông thường, lời gọi từ một method đến method khác **cùng instance** không đi qua proxy. Vì vậy annotation của method bị gọi có thể không được áp dụng như dự kiến.
+In standard Spring AOP proxy setups, a call from one method to another **on the same instance** bypasses the proxy. Thus the called method's annotation may not apply as expected.
 
-Đặt transaction ở public method được gọi từ bean khác qua Spring proxy, hoặc tổ chức service theo cấu trúc phù hợp với transaction manager. Đừng dựa vào `@Transactional` trên `private` method hoặc gọi nội bộ trong mô hình proxy mặc định.
+Place transactions on public methods invoked from another bean through the Spring proxy, or structure services to match the transaction manager. Never rely on `@Transactional` on `private` methods or internal calls in default proxy mode.
 
 ---
 
-## 10. Concurrency: một transaction không tự chống overselling
+## 10. Concurrency: One Transaction Does Not Prevent Overselling by Itself
 
-Giả sử Inventory chỉ còn 1 sản phẩm. Hai request đặt mỗi request 1 sản phẩm:
+Suppose Inventory has only 1 unit left. Two requests each order 1 unit:
 
 ~~~text
 Transaction A                      Transaction B
 ----------------------------------------------------------
-Đọc available = 1
-                                   Đọc available = 1
-Kiểm tra đủ
-                                   Kiểm tra đủ
-Giảm về 0
-                                   Giảm về 0
+Read available = 1
+                                   Read available = 1
+Check sufficient
+                                   Check sufficient
+Decrement to 0
+                                   Decrement to 0
 COMMIT
                                    COMMIT
 ~~~
 
-Nếu thiếu locking/version/atomic update thích hợp, hai Order có thể cùng được tạo dù kho chỉ còn 1. Đây là nguy cơ **lost update hoặc overselling** tùy cách ORM thực hiện SQL và isolation.
+Without proper locking/versioning/atomic updates, two Orders can both be created even though only 1 item existed. This risks **lost updates or overselling** depending on how the ORM emits SQL and DB isolation.
 
-**Atomicity** bảo đảm từng transaction commit trọn vẹn. **Isolation và concurrency control** cần được thiết kế để nhiều transaction không cùng phá business invariant.
+**Atomicity** ensures each transaction commits cleanly. **Isolation and concurrency control** must be designed so concurrent transactions cannot jointly violate business invariants.
 
-### 10.1. Cách A: PESSIMISTIC_WRITE trong transaction
+### 10.1. Option A: PESSIMISTIC_WRITE Inside the Transaction
 
-Đây là cách dùng ở service mẫu:
+This is what the sample service uses:
 
 ~~~java
 Inventory inventory = em.find(
@@ -977,51 +977,51 @@ Inventory inventory = em.find(
 );
 
 if (inventory == null) {
-    throw new IllegalArgumentException("SKU không tồn tại");
+    throw new IllegalArgumentException("SKU does not exist");
 }
 
 inventory.reserve(quantity);
 ~~~
 
-Một DBMS có hỗ trợ pessimistic row locking sẽ phối hợp khóa với transaction. Request thứ hai có thể phải chờ request thứ nhất commit/rollback rồi mới tiếp tục với trạng thái theo chính sách khóa và isolation của DB.
+A DBMS supporting pessimistic row locking coordinates locks with transactions. The second request may wait until the first commits/rolls back and then proceed against updated state per DB locking and isolation policies.
 
-Những điểm cần chú ý:
+Points to note:
 
-- Thường cần transaction đang hoạt động.
-- Lock có thể gây chờ, timeout hoặc deadlock.
-- Không phải mọi dialect có cùng SQL/semantics.
-- Khóa nhiều SKU theo thứ tự ổn định (ví dụ tăng dần theo SKU) có thể giảm nguy cơ deadlock nhưng không loại bỏ hoàn toàn.
-- Giữ transaction ngắn; tránh chờ HTTP API ngoài hoặc thao tác nặng trong lúc đang giữ khóa.
+- Requires an active transaction.
+- Locks can cause waiting, timeouts, or deadlocks.
+- Dialects differ in exact SQL/semantics.
+- Locking multiple SKUs in a consistent order (e.g., ascending by SKU) reduces deadlock risk without completely eliminating it.
+- Keep transactions short; avoid waiting on external HTTP APIs or heavy work while holding locks.
 
-### 10.2. Cách B: optimistic locking với @Version
+### 10.2. Option B: Optimistic Locking with `@Version`
 
-Entity Inventory có:
+Inventory entity has:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Khi hai transaction cùng tải một version, cập nhật của transaction commit sau có thể gặp `OptimisticLockException` nếu phiên bản đã thay đổi.
+When two transactions load the same version, the later-committing update can encounter `OptimisticLockException` if the version changed.
 
-Luồng:
+Flow:
 
 ~~~text
-A đọc available=1, version=7
-B đọc available=1, version=7
+A reads available=1, version=7
+B reads available=1, version=7
 
-A cập nhật available=0, version=8 -> COMMIT
-B cố cập nhật dựa trên version=7
+A updates available=0, version=8 -> COMMIT
+B tries updating based on version=7
     -> optimistic conflict -> ROLLBACK
 ~~~
 
-Không nên chỉ thêm `@Version` rồi bỏ qua handling. Service cần xác định có retry hay thông báo hết hàng/đã thay đổi. Khi retry, phải **đọc lại tồn kho và kiểm tra toàn bộ điều kiện trong transaction mới**.
+Do not just add `@Version` and ignore handling. The service must decide whether to retry or notify out-of-stock/changed data. When retrying, **reload inventory and re-check all conditions in a fresh transaction**.
 
-Optimistic locking hữu ích khi xung đột hiếm và không muốn giữ row lock lâu. Pessimistic locking có thể phù hợp khi contention cao và cần serialize thao tác trên từng SKU.
+Optimistic locking fits when conflicts are rare and holding long row locks is undesirable. Pessimistic locking can fit high-contention SKUs where serializing per-SKU updates is preferred.
 
-### 10.3. Cách C: UPDATE có điều kiện nguyên tử
+### 10.3. Option C: Atomic Conditional UPDATE
 
-Một cách khác là để database kiểm tra và giảm tồn trong **một câu SQL**:
+Another option lets the database check and decrement stock in **one SQL statement**:
 
 ~~~sql
 UPDATE inventory
@@ -1030,108 +1030,108 @@ WHERE sku = :sku
   AND available >= :quantity;
 ~~~
 
-Nếu affected row count bằng 1, thao tác giữ tồn thành công. Nếu bằng 0, SKU không tồn tại hoặc không đủ hàng (cần query/logic nếu muốn phân biệt).
+If the affected row count is 1, reserving succeeded. If 0, either the SKU does not exist or stock is insufficient (query/logic needed if distinguishing them).
 
-Ưu điểm:
+Advantages:
 
-- Database thực hiện kiểm tra và giảm tồn như một thao tác nguyên tử.
-- Có thể giảm nhu cầu load entity và khóa thủ công.
-- Dễ tổ chức các thao tác nhỏ với điều kiện cạnh tranh rõ ràng.
+- The database checks and decrements stock atomically.
+- Reduces need to load entities and lock manually.
+- Easy to structure small operations with clear contention conditions.
 
-Nhưng cần đặc biệt lưu ý:
+However, pay close attention:
 
-- JPQL bulk UPDATE hoặc native SQL **không đồng bộ tự động trạng thái các entity Inventory đã managed trong persistence context**.
-- Nếu có `@Version`, bulk DML không tự áp dụng cùng versioning semantics của một managed entity update, trừ khi câu lệnh được thiết kế để xử lý.
-- Nên kiểm tra row count và thực hiện trong cùng transaction với Order/Outbox.
-- Cần kiểm soát flush/clear/refresh nếu cùng context đã tải Inventory trước đó.
-- Dù mỗi UPDATE là nguyên tử, giữ nhiều SKU vẫn cần một **transaction bao trùm** để rollback mọi SKU nếu một SKU thất bại.
+- Bulk JPQL UPDATE or native SQL **does not automatically synchronize managed Inventory entities already in the persistence context**.
+- If `@Version` exists, bulk DML does not automatically apply managed-entity versioning semantics unless explicitly handled in the statement.
+- Check the row count and execute inside the same transaction as Order/Outbox.
+- Manage flush/clear/refresh if the same context already loaded Inventory earlier.
+- Even though each UPDATE is atomic, reserving multiple SKUs still needs an **encompassing transaction** to roll back all SKUs if one fails.
 
-### 10.4. UNIQUE constraint và idempotency cũng là concurrency control
+### 10.4. UNIQUE Constraints and Idempotency Are Also Concurrency Control
 
-Hai request có cùng `requestId` có thể cùng vượt qua một kiểm tra trước đó:
+Two requests with the same `requestId` can both pass a prior check:
 
 ~~~java
 if (!repository.existsByRequestId(requestId)) {
-    // Cả hai request đều có thể đi đến đây.
+    // Both requests can reach here.
 }
 ~~~
 
-Chỉ `UNIQUE(request_id)` ở database mới cưỡng chế tính duy nhất trong điều kiện cạnh tranh. Kiểm tra tồn tại trước INSERT chỉ là tối ưu hoặc bước trả thông báo, không thay thế constraint.
+Only `UNIQUE(request_id)` in the database enforces uniqueness under contention. Checking existence before INSERT is only an optimization or error-message helper, never a replacement for constraints.
 
-Khi gặp unique conflict, transaction cần rollback. Để trả kết quả cho request retry, tra cứu bản ghi đã commit trong transaction mới, xác minh cùng người dùng/payload và trả ID tương ứng.
+When hitting a unique conflict, roll back the transaction. To return the result for a retry request, look up the committed record in a fresh transaction, verify matching user/payload, and return its ID.
 
 ---
 
-## 11. Có nên mở transaction trước khi gọi cổng thanh toán?
+## 11. Should You Open a Transaction Before Calling a Payment Gateway?
 
-Không nên mặc định mở một transaction JPA, khóa Inventory rồi gọi một HTTP payment API có thể chậm hàng giây hoặc timeout.
+Never default to opening a JPA transaction, locking Inventory, and then calling an HTTP payment API that may take seconds or time out.
 
-Tình huống xấu:
+Bad scenario:
 
 ~~~text
 BEGIN DB TRANSACTION
-  -> khóa tồn kho
-  -> tạo Order
-  -> gọi payment provider qua HTTP
-       ... chờ 10 giây / timeout ...
-  -> COMMIT hoặc ROLLBACK
+  -> lock inventory
+  -> create Order
+  -> call payment provider via HTTP
+       ... wait 10 seconds / timeout ...
+  -> COMMIT or ROLLBACK
 ~~~
 
-Vấn đề:
+Problems:
 
-- Giữ connection, lock và tài nguyên DB trong thời gian chờ mạng.
-- Timeout mạng không cho biết chắc payment provider **đã xử lý tiền hay chưa**.
-- Database rollback không thể hoàn tác một giao dịch đã được cổng thanh toán thực thi.
-- Có thể tăng deadlock/lock wait và làm giảm throughput.
-- Retry mù quáng có thể tạo thanh toán trùng.
+- Holds DB connections, locks, and resources during network waits.
+- Network timeouts do not tell you for sure whether the payment provider **charged the money or not**.
+- Database rollback cannot undo a transaction already executed by the payment gateway.
+- Increases deadlocks/lock waits and lowers throughput.
+- Blind retries can create duplicate charges.
 
-**Một transaction JPA chỉ bao trùm các tài nguyên được transaction manager điều phối.** Một HTTP request, email hay broker publish thông thường không tham gia cùng atomic DB commit.
+**A JPA transaction only covers resources coordinated by the transaction manager.** Regular HTTP requests, emails, or broker publishes do not join the atomic DB commit.
 
-### 11.1. Phân tách thành các bước nghiệp vụ
+### 11.1. Splitting into Business Steps
 
-Một cách thiết kế:
+A design approach:
 
 ~~~text
-Bước 1 — DB transaction ngắn
-  Tạo Order(PENDING_PAYMENT)
-  Giữ tồn kho
-  Ghi outbox PaymentRequested
+Step 1 — Short DB transaction
+  Create Order(PENDING_PAYMENT)
+  Reserve inventory
+  Write outbox PaymentRequested
   COMMIT
 
-Bước 2 — Worker ngoài transaction đó
-  Đọc event
-  Gọi payment provider với idempotency key
-  Nhận kết quả / webhook
+Step 2 — Worker outside that transaction
+  Read event
+  Call payment provider with idempotency key
+  Receive outcome / webhook
 
-Bước 3 — DB transaction mới
-  Kiểm tra transition trạng thái hợp lệ
-  Chuyển Order -> PAID hoặc PAYMENT_FAILED
-  Phát event tiếp theo bằng outbox
+Step 3 — New DB transaction
+  Validate legal state transition
+  Transition Order -> PAID or PAYMENT_FAILED
+  Emit follow-up event via outbox
   COMMIT
 
-Bước 4 — Nếu thất bại/timeout theo quy tắc
-  Hoàn tồn kho hoặc giữ chờ xử lý
-  Ghi trạng thái/bồi hoàn thích hợp
+Step 4 — If failed/timed out per rules
+  Release inventory or hold for review
+  Record appropriate status/compensation
 ~~~
 
-Đây là một dạng **workflow/saga**, không phải một transaction database kéo dài xuyên toàn bộ thanh toán.
+This is a **workflow/saga**, not a single database transaction stretched across the whole payment.
 
-### 11.2. Compensation không phải database rollback
+### 11.2. Compensation Is Not Database Rollback
 
-Nếu đã commit việc giữ tồn kho ở bước 1 rồi thanh toán thất bại ở bước 2, không thể rollback transaction đã commit. Cần một **transaction bù trừ**:
+Once Step 1 commits stock reservation and payment fails at Step 2, you cannot roll back the committed transaction. You need a **compensating transaction**:
 
-- Chuyển Order sang `PAYMENT_FAILED` hoặc `CANCELLED`.
-- Hoàn lại số tồn đã giữ theo rule.
-- Ghi sự kiện/audit liên quan.
-- Chống bù trừ hai lần bằng trạng thái và idempotency.
+- Transition Order to `PAYMENT_FAILED` or `CANCELLED`.
+- Restore reserved stock per rules.
+- Write related event/audit records.
+- Prevent double-compensation via status checks and idempotency.
 
-Compensation là một hành động nghiệp vụ mới, có thể thất bại và cần retry. Nó **không hoàn toàn tương đương** với rollback ACID của transaction ban đầu.
+Compensation is a new business action, which itself can fail and require retries. It is **not strictly equivalent** to the ACID rollback of the original transaction.
 
 ---
 
-## 12. Transactional outbox cho sự kiện cần phát sau commit
+## 12. Transactional Outbox for Events Needed After Commit
 
-Giả sử muốn công bố sự kiện `OrderPlaced` tới message broker. Nếu làm:
+Suppose you want to publish an `OrderPlaced` event to a message broker. If you write:
 
 ~~~java
 @Transactional
@@ -1144,15 +1144,15 @@ public UUID placeOrder(Command c) {
 }
 ~~~
 
-hai hệ thống không commit cùng nhau:
+the two systems do not commit together:
 
-- Publish thành công nhưng database rollback: broker có event cho Order không tồn tại.
-- Database commit thành công nhưng publish thất bại: Order có tồn tại mà hệ thống khác không nhận event.
-- Publish timeout: không biết broker đã nhận hay chưa.
+- Publish succeeds yet database rolls back: broker has an event for a nonexistent Order.
+- Database commits yet publish fails: Order exists while other systems miss the event.
+- Publish times out: unsure whether broker received it.
 
-### 12.1. Outbox giải quyết phần nào?
+### 12.1. What Does Outbox Solve?
 
-Thay vì publish trực tiếp:
+Instead of publishing directly:
 
 ~~~java
 @Transactional
@@ -1167,13 +1167,13 @@ public UUID placeOrder(Command c) {
 }
 ~~~
 
-Order và OutboxEvent nằm **trong cùng database transaction**. Điều này đảm bảo:
+Order and OutboxEvent sit **in the same database transaction**. This ensures:
 
-- Nếu Order rollback, event outbox cũng rollback.
-- Nếu commit thành công, cả Order và event outbox cùng tồn tại.
-- Worker có thể đọc event sau commit và publish theo cơ chế retry.
+- If Order rolls back, the outbox event also rolls back.
+- If commit succeeds, both Order and outbox event exist together.
+- Workers can read events post-commit and publish with retry mechanisms.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Application transaction
@@ -1188,43 +1188,43 @@ Application transaction
 Outbox poller / CDC
         |
         +-- publish event
-        +-- ghi nhận đã publish
-        +-- retry khi gặp lỗi
+        +-- mark published
+        +-- retry on error
 ~~~
 
-### 12.2. Outbox không mặc định bảo đảm exactly-once delivery
+### 12.2. Outbox Does Not Guarantee Exactly-Once Delivery by Default
 
-Một worker có thể:
+A worker might:
 
-1. Đọc event.
-2. Publish tới broker thành công.
-3. Bị crash trước khi đánh dấu `published_at`.
+1. Read event.
+2. Publish to broker successfully.
+3. Crash before marking `published_at`.
 
-Lần chạy sau worker có thể publish lại event. Vì vậy:
+On the next run, the worker may republish the event. Therefore:
 
-- Consumer cần xử lý **idempotent** theo event ID hoặc key phù hợp.
-- Worker có cơ chế retry/backoff và ghi trạng thái.
-- Có cơ chế xử lý poison message/dead-letter và theo dõi backlog.
-- Nếu nhiều worker poll, sử dụng claim/locking an toàn cho từng event, ví dụ phương án tương thích database với `FOR UPDATE SKIP LOCKED`.
-- Thời điểm đánh dấu published cần được chọn rõ; không thể coi thao tác DB và broker luôn là một local JPA transaction.
+- Consumers must process **idempotently** by event ID or suitable key.
+- Workers need retry/backoff and status tracking.
+- Handle poison messages/dead-letters and monitor backlog.
+- If multiple workers poll, use safe per-event claiming/locking, e.g., database-compatible `FOR UPDATE SKIP LOCKED`.
+- Choose the mark-published moment clearly; DB and broker actions cannot be treated as one local JPA transaction.
 
-Transactional outbox bảo đảm **ý định publish được lưu cùng business commit**. Nó không tự biến mạng/broker thành transaction của database.
+Transactional outbox guarantees **the intent to publish is persisted with the business commit**. It does not turn the network/broker into a database transaction.
 
-### 12.3. Vì sao không publish trong @AfterCommit đơn giản là đủ?
+### 12.3. Why Is Publishing in a Simple `@AfterCommit` Not Always Enough?
 
-Spring có cơ chế callback hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`. Nó giúp trì hoãn hành động đến sau commit, tránh thông báo sớm khi DB rollback.
+Spring provides callbacks or `@TransactionalEventListener(phase = AFTER_COMMIT)`. It defers action until after commit, avoiding premature notifications when the DB rolls back.
 
-Nhưng nếu process crash ngay sau commit trước khi callback chạy, sự kiện có thể mất. Nếu yêu cầu là **không làm mất event**, nên dùng outbox bền vững; callback sau commit có thể là cơ chế tối ưu bổ trợ, không thay thế outbox trong mọi mức độ tin cậy.
+However, if the process crashes right after commit before the callback runs, the event can be lost. When requirements demand **never losing events**, use a durable outbox; post-commit callbacks can serve as a supplementary optimization, not an outbox replacement across all reliability tiers.
 
 ---
 
-## 13. Ranh giới transaction và nhiều database/service
+## 13. Transaction Boundaries and Multiple Databases/Services
 
-Cần phân biệt ba trường hợp:
+Distinguish three cases:
 
-### 13.1. Nhiều repository, cùng một database và transaction manager
+### 13.1. Multiple Repositories, One Database and Transaction Manager
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderRepository ----\
@@ -1232,9 +1232,9 @@ InventoryRepository -+---- same datasource / same DB transaction
 OutboxRepository ----/
 ~~~
 
-Một `@Transactional` ở service có thể bao trùm cả ba repository khi cấu hình JPA/transaction manager phù hợp.
+One service `@Transactional` can span all three repositories when JPA/transaction manager configuration aligns.
 
-### 13.2. Hai datasource hoặc hai EntityManagerFactory độc lập
+### 13.2. Two Independent Datasources or EntityManagerFactories
 
 ~~~text
 OrderRepository -> Database A / TransactionManager A
@@ -1242,11 +1242,11 @@ OrderRepository -> Database A / TransactionManager A
 InventoryRepository -> Database B / TransactionManager B
 ~~~
 
-Chỉ đặt `@Transactional` với manager A **không bảo đảm** thay đổi ở Database B rollback cùng A. Nếu cần atomicity xuyên nhiều transaction resources, có thể phải đánh giá XA/JTA/two-phase commit hoặc thiết kế lại dữ liệu/workflow.
+Simply placing `@Transactional` with manager A **does not guarantee** changes in Database B roll back with A. Atomicity across multiple transaction resources may require evaluating XA/JTA/two-phase commit or redesigning data/workflows.
 
-Giao dịch phân tán có chi phí vận hành, availability và failure modes riêng. Không nên áp dụng chỉ vì muốn tái sử dụng `@Transactional` cho nhiều DB.
+Distributed transactions carry operational cost, availability trade-offs, and distinct failure modes. Never adopt them just to reuse `@Transactional` across DBs.
 
-### 13.3. Microservices độc lập
+### 13.3. Independent Microservices
 
 ~~~text
 Order Service -> Order DB
@@ -1254,163 +1254,163 @@ Inventory Service -> Inventory DB
 Payment Service -> Payment Provider
 ~~~
 
-Một lời gọi service mạng không gia nhập local JPA transaction của Order Service chỉ vì method Java bên gọi có `@Transactional`.
+A network service call does not join Order Service's local JPA transaction just because the calling Java method has `@Transactional`.
 
-Thường cần workflow/saga, outbox/inbox, idempotency, trạng thái rõ, timeout và compensation. Thiết kế “một giao dịch cho toàn bộ thay đổi” lúc này được hiểu là **một business workflow có tính nhất quán có kiểm soát**, không phải một database transaction duy nhất.
+Usually you need workflows/sagas, outbox/inbox, idempotency, explicit states, timeouts, and compensation. Designing "one transaction for all changes" here means **a business workflow with controlled consistency**, not a single database transaction.
 
 ---
 
-## 14. Không nên làm transaction quá dài
+## 14. Do Not Make Transactions Too Long
 
-Transaction dài có thể:
+Long transactions can:
 
-- Giữ connection pool lâu.
-- Giữ row/table locks làm request khác chờ.
-- Tăng nguy cơ timeout, deadlock.
-- Tạo nhiều entity managed trong persistence context gây tốn RAM.
-- Làm transaction log/WAL lớn và rollback tốn tài nguyên.
-- Giữ snapshot cũ, ảnh hưởng vacuum/garbage collection ở một số DBMS.
-- Tăng khả năng conflict do nhiều dữ liệu thay đổi đồng thời.
+- Tie up connection pools long-term.
+- Hold row/table locks making other requests wait.
+- Increase timeout and deadlock risks.
+- Accumulate many managed entities in the persistence context, consuming RAM.
+- Bloat transaction logs/WAL and make rollbacks expensive.
+- Hold old snapshots, impacting vacuum/garbage collection on some DBMSs.
+- Increase conflict probability as more data changes concurrently.
 
-Nhưng **không thể chỉ vì muốn transaction ngắn mà tách một hành động nguyên tử thành nhiều commit không có cơ chế phục hồi**.
+Yet **never split an atomic action into multiple unrecoverable commits merely to make transactions shorter**.
 
-Một cân bằng hợp lý:
+A sensible balance:
 
-1. Validate dữ liệu thuần Java sớm, ngoài transaction nếu không cần DB/lock.
-2. Chỉ mở transaction khi bắt đầu các bước cần nhất quán.
-3. Tải và khóa đúng dữ liệu cần thiết.
-4. Thực hiện business logic ngắn gọn.
-5. Persist thay đổi và outbox.
-6. Commit sớm.
-7. Xử lý email/HTTP/report nặng sau commit hoặc qua worker.
+1. Validate pure Java input early outside the transaction if no DB/lock is needed.
+2. Open the transaction only when starting steps requiring consistency.
+3. Load and lock only the data needed.
+4. Keep business logic concise.
+5. Persist changes and outbox.
+6. Commit promptly.
+7. Handle email/HTTP/heavy reporting after commit or via workers.
 
-### 14.1. Đọc ngoài transaction có thể làm quyết định lỗi thời
+### 14.1. Reading Outside a Transaction Can Make Decisions Stale
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đọc số lượng bên ngoài transaction.
+// Read quantity outside transaction.
 long available = inventoryService.getAvailable(sku);
 
-// Nhiều thao tác chậm...
+// Many slow operations...
 
 @Transactional
 public void placeOrder(...) {
     if (available >= quantity) {
-        // Lúc này dữ liệu có thể đã thay đổi.
+        // Data may have already changed by now.
     }
 }
 ~~~
 
-Business invariant phụ thuộc trạng thái cạnh tranh nên phải được **kiểm tra lại trong transaction** dưới cơ chế isolation/locking phù hợp, hoặc dùng atomic conditional SQL.
+Business invariants depending on contested state must be **re-checked inside the transaction** under proper isolation/locking, or via atomic conditional SQL.
 
-Có thể thực hiện validation cấu trúc ngoài transaction (chuỗi trống, số lượng âm, format request). Nhưng điều kiện về tồn kho, số dư và trạng thái đang bị các request khác thay đổi cần được bảo vệ trong transaction.
+Structural validation can run outside transactions (blank strings, negative quantities, request formatting). However, conditions on stock, balances, and mutable state changed by concurrent requests must be protected inside the transaction.
 
 ---
 
-## 15. Isolation level và các bất thường thường gặp
+## 15. Isolation Levels and Common Anomalies
 
-Các mức isolation phổ biến:
+Common isolation levels:
 
 - `READ_COMMITTED`.
 - `REPEATABLE_READ`.
 - `SERIALIZABLE`.
-- Ngoài ra chuẩn SQL định nghĩa `READ_UNCOMMITTED`, nhưng ý nghĩa thực tế phụ thuộc DBMS.
+- SQL also defines `READ_UNCOMMITTED`, though practical behavior depends on the DBMS.
 
-Tên gọi isolation không đủ để suy ra mọi hành vi: các DBMS có cách triển khai MVCC, predicate locking, serialization failures và snapshot khác nhau.
+Isolation names alone do not predict all behaviors: DBMSs differ in MVCC, predicate locking, serialization failures, and snapshots.
 
-### 15.1. Lost update
+### 15.1. Lost Update
 
-Hai transaction đọc cùng giá trị rồi đều ghi một giá trị mới, khiến cập nhật của transaction trước bị ghi đè. `@Version`, row lock hoặc atomic SQL có thể giải quyết tùy mô hình.
+Two transactions read the same value and both write a new value, causing the earlier update to be overwritten. `@Version`, row locks, or atomic SQL solve this depending on the model.
 
-### 15.2. Write skew
+### 15.2. Write Skew
 
-Hai transaction đọc một điều kiện liên quan nhiều hàng và sửa **những hàng khác nhau**, khiến invariant tổng thể bị phá dù mỗi hàng riêng lẻ không bị lost update.
+Two transactions read a multi-row condition and edit **different rows**, breaking an overall invariant even though no single row suffered a lost update.
 
-Ví dụ hai bác sĩ cùng trực, quy tắc “luôn có ít nhất một người trực”. Mỗi transaction thấy người kia đang trực rồi tự tắt trạng thái trực của mình. Ở một số isolation, cả hai commit khiến không còn ai trực.
+For example, two doctors on call, rule "at least one always on call." Each transaction sees the other on call and turns off its own status. Under some isolation levels, both commit leaving nobody on call.
 
-Để bảo vệ invariant **liên hàng**, có thể cần SERIALIZABLE, locking theo một hàng điều phối, hoặc ràng buộc/thiết kế dữ liệu đảm bảo invariant.
+Protecting **cross-row** invariants may require SERIALIZABLE, locking a coordinator row, or constraints/data designs enforcing the invariant.
 
-### 15.3. Phantom/predicate condition
+### 15.3. Phantom / Predicate Conditions
 
-Một transaction kiểm tra “số đơn đang hoạt động dưới giới hạn”, transaction khác có thể thêm hàng mới trước khi transaction đầu commit. Không phải lúc nào `SELECT COUNT(*)` rồi INSERT cũng an toàn.
+One transaction checks "active orders below limit," while another inserts a new row before the first commits. `SELECT COUNT(*)` followed by INSERT is not always safe.
 
-Nếu constraint không thể diễn đạt bằng UNIQUE đơn giản, cần có cơ chế locking/serialization hoặc một counter duy nhất được cập nhật nguyên tử.
+If a constraint cannot be expressed as a simple UNIQUE, you need locking/serialization or a dedicated counter row updated atomically.
 
-### 15.4. SERIALIZABLE không có nghĩa không cần retry
+### 15.4. SERIALIZABLE Does Not Mean No Retries Needed
 
-Ở nhiều DBMS, SERIALIZABLE có thể từ chối một transaction bằng serialization failure để ngăn bất thường. Ứng dụng phải rollback và **retry toàn bộ unit of work** trong transaction mới nếu an toàn.
+In many DBMSs, SERIALIZABLE may abort a transaction with a serialization failure to prevent anomalies. The application must roll back and **retry the entire unit of work** in a fresh transaction if safe.
 
-Không bắt lỗi serialization rồi chỉ chạy lại một câu INSERT cuối cùng trong transaction đang hỏng; tất cả điều kiện đã đọc trước đó cần được đánh giá lại.
+Do not catch a serialization error and merely rerun the last INSERT inside the broken transaction; all previously read conditions must be re-evaluated.
 
 ---
 
-## 16. Retry: lặp lại toàn bộ use case, không phải một phần tùy tiện
+## 16. Retries: Repeat the Whole Use Case, Not an Arbitrary Fragment
 
-Các lỗi có thể cần retry:
+Errors that may warrant retries:
 
-- Deadlock được DB phát hiện.
-- Serialization failure.
-- Optimistic locking conflict.
-- Lock timeout trong những trường hợp phù hợp.
-- Sự cố mạng ngắn hạn mà kết quả transaction cần được xác minh.
+- DB-detected deadlocks.
+- Serialization failures.
+- Optimistic locking conflicts.
+- Lock timeouts in appropriate scenarios.
+- Brief network blips where transaction outcomes need verification.
 
-Không phải lỗi nào cũng nên retry:
+Errors that should not be retried:
 
-- Thiếu tồn kho hiện tại.
-- Customer không tồn tại.
-- Vi phạm nghiệp vụ cố định.
-- Payload sai.
-- Unique conflict vì request khác đã commit một yêu cầu không tương đương.
+- Currently insufficient stock.
+- Nonexistent customer.
+- Permanent business rule violations.
+- Invalid payload.
+- Unique conflict because another request already committed an unequal payload.
 
-### 16.1. Một transaction thất bại phải được kết thúc
+### 16.1. A Failed Transaction Must Be Terminated
 
-Nếu `flush()` lỗi constraint, persistence context/transaction có thể bị đánh dấu rollback-only. Không tiếp tục gọi `save()` và cố `commit()` ngay trong context đó.
+If `flush()` hits a constraint error, the persistence context/transaction may be marked rollback-only. Never keep calling `save()` and trying `commit()` in that context.
 
-Cách xử lý cơ bản:
+Basic pattern:
 
 ~~~text
-try attempt #1 trong T1
+try attempt #1 in T1
    |
    +-- conflict / deadlock
    +-- ROLLBACK T1
    |
    v
-backoff có giới hạn
+bounded backoff
    |
    v
-try attempt #2 trong T2 MỚI
+try attempt #2 in NEW T2
    |
-   +-- đọc lại dữ liệu
-   +-- kiểm tra lại rule
-   +-- commit hoặc rollback
+   +-- reload data
+   +-- re-check rules
+   +-- commit or roll back
 ~~~
 
-Retry nên nằm **bên ngoài** method transaction để mỗi lần thử có transaction riêng. Nếu đặt retry quanh code bên trong một transaction dài, nó có thể chạy lại logic trên dữ liệu cũ hoặc trong transaction rollback-only.
+Retries must sit **outside** the transactional method so each attempt gets its own transaction. Placing retries inside a long transaction can re-run logic on stale data or inside a rollback-only transaction.
 
-### 16.2. Idempotency khi không biết commit đã xảy ra chưa
+### 16.2. Idempotency When Uncertain Whether Commit Happened
 
-Giả sử server commit Order thành công nhưng kết nối HTTP mất trước khi client nhận response. Client gửi lại cùng `requestId`. Nếu không có idempotency, có thể tạo hai đơn và giảm tồn hai lần.
+Suppose the server committed Order successfully yet the HTTP connection dropped before the client got the response. The client resends the same `requestId`. Without idempotency, two orders could be created and inventory decremented twice.
 
-Một thiết kế:
+Design:
 
-- Client gửi `requestId` duy nhất cho hành động đặt hàng.
-- Database có `UNIQUE(request_id)`.
-- Khi yêu cầu trùng, service đọc Order đã commit theo requestId.
-- So sánh chủ sở hữu, nội dung/yêu cầu tương ứng trước khi trả cùng kết quả.
-- Ghi event/outbox một lần theo commit thành công; consumer xử lý idempotent.
+- Client sends a unique `requestId` per order placement intent.
+- Database enforces `UNIQUE(request_id)`.
+- On duplicate request, service looks up the committed Order by requestId.
+- Verify matching owner and payload/request details before returning the same result.
+- Write event/outbox once per successful commit; consumers handle idempotently.
 
-Nếu request khác nội dung nhưng trùng key, không được âm thầm trả kết quả cũ như thể cùng hành động. Đây là lỗi contract idempotency.
+If a request has different content yet reuses the key, never silently return the old result as if it were the same action. That violates the idempotency contract.
 
-### 16.3. Đặt retry ở tầng phù hợp với @Transactional
+### 16.3. Placing Retries at the Right Layer with `@Transactional`
 
-Trong Spring AOP, có thể dùng một wrapper khác gọi method `@Transactional` cho từng attempt. Cần chú ý thứ tự các interceptor `@Retryable`/`@Transactional` nếu dùng Spring Retry để bảo đảm mỗi retry mở transaction mới đúng như mong muốn. Không suy đoán thứ tự mặc định rồi triển khai vào production khi chưa kiểm chứng.
+In Spring AOP, use an outer wrapper invoking the `@Transactional` method per attempt. Pay attention to interceptor ordering between `@Retryable` and `@Transactional` if using Spring Retry so each retry truly opens a new transaction. Never assume default ordering and deploy to production unverified.
 
 ---
 
-## 17. Validation và thứ tự thao tác trong transaction
+## 17. Validation and Operation Ordering Inside a Transaction
 
-Một transaction có thể viết nhiều thao tác theo thứ tự logic khác thứ tự SQL thực tế:
+A transaction may express operations in a logical order different from actual SQL order:
 
 ~~~java
 em.persist(order);
@@ -1418,35 +1418,35 @@ inventory.reserve(qty);
 em.persist(outbox);
 ~~~
 
-Hibernate có thể trì hoãn và sắp thứ tự INSERT/UPDATE/DELETE trong action queue, miễn đáp ứng mapping/dependency. Do đó:
+Hibernate can defer and reorder INSERT/UPDATE/DELETE statements in its action queue as long as mappings/dependencies are satisfied. Thus:
 
-- Đừng dựa vào SQL xảy ra đúng theo thứ tự gọi method Java.
-- Constraint có thể báo lỗi tại flush/commit thay vì khi đổi field.
-- Khi logic cần dữ liệu đã được ghi để dùng trong native SQL/triggers, có thể cần `flush()` có chủ đích.
-- Không dùng `flush()` như một cách tạo mini-commit.
+- Never rely on SQL running in exact Java method-call order.
+- Constraints may throw errors at flush/commit instead of field edits.
+- When logic needs already written data for native SQL/triggers, deliberate `flush()` may be needed.
+- Never use `flush()` as a mini-commit.
 
-### 17.1. Khi nào nên flush tường minh?
+### 17.1. When to Flush Explicitly?
 
-Có thể dùng `em.flush()` khi:
+Use `em.flush()` when:
 
-- Cần lỗi unique/FK xuất hiện trước khi tiến hành bước khác trong cùng transaction.
-- Cần đảm bảo SQL pending được đồng bộ trước một thao tác native phụ thuộc.
-- Cần quan sát database constraints trong một test.
-- Cần chia lô xử lý có kiểm soát khi nhập dữ liệu lớn.
+- Unique/FK errors must surface before running a subsequent step in the same transaction.
+- Pending SQL must sync before a dependent native operation.
+- Testing database constraints explicitly.
+- Controlled batch flushing during large imports.
 
-Không nên gọi `flush()` sau **mỗi entity** nếu điều đó phá lợi ích batching và tăng round-trip. Chỉ flush theo nhu cầu consistency của use case và cách ORM hoạt động.
+Do not call `flush()` after **every entity** if it breaks batching and adds round-trips. Flush only per use-case consistency needs and ORM behavior.
 
-### 17.2. Tránh gọi em.clear() giữa một unit of work nếu chưa hiểu
+### 17.2. Avoid Calling `em.clear()` Mid-Unit-of-Work Without Understanding It
 
-`em.clear()` detach toàn bộ managed entities. Nếu pending changes chưa được flush, chúng có thể bị bỏ không đồng bộ. Ngay cả sau flush, các Java object cũ không còn managed; thay đổi tiếp trên chúng có thể không được ghi.
+`em.clear()` detaches all managed entities. Unflushed pending changes may be dropped unsynchronized. Even after flush, old Java objects are no longer managed; subsequent edits on them will not persist.
 
-Trong transaction nghiệp vụ nhỏ, thường không cần `clear()`. Với import hàng loạt, dùng flush/clear theo lô nhưng phải cân nhắc FK và các rule của từng batch.
+In small business transactions, `clear()` is usually unnecessary. In bulk imports, flush/clear by batch while accounting for FKs and per-batch rules.
 
 ---
 
-## 18. Transaction trong Java SE với EntityTransaction
+## 18. Transactions in Java SE with `EntityTransaction`
 
-Không dùng Spring vẫn có thể thiết kế cùng nguyên tắc. Với persistence unit kiểu `RESOURCE_LOCAL`:
+Without Spring, the exact same principles apply. With a `RESOURCE_LOCAL` persistence unit:
 
 ~~~java
 import jakarta.persistence.*;
@@ -1466,7 +1466,7 @@ public class TransferService {
     ) {
         if (amount <= 0 || fromId.equals(toId)) {
             throw new IllegalArgumentException(
-                "Giao dịch chuyển tiền không hợp lệ"
+                "Invalid money transfer"
             );
         }
 
@@ -1476,7 +1476,7 @@ public class TransferService {
         try {
             tx.begin();
 
-            // Khóa các tài khoản theo thứ tự ID cố định.
+            // Lock accounts in a fixed ID order.
             long firstId = Math.min(fromId, toId);
             long secondId = Math.max(fromId, toId);
 
@@ -1494,7 +1494,7 @@ public class TransferService {
 
             if (first == null || second == null) {
                 throw new IllegalArgumentException(
-                    "Tài khoản không tồn tại"
+                    "Account does not exist"
                 );
             }
 
@@ -1524,143 +1524,143 @@ public class TransferService {
 }
 ~~~
 
-Ví dụ giả định `Account` là entity cùng database, có `getId()`, `debit()`, `credit()` với kiểm tra số dư/tràn số, và `TransferAudit.record()` tạo một entity audit hợp lệ. Đây là cấu trúc minh họa transaction boundary; hệ thống tiền tệ thực tế cần mô hình số tiền, ledger, idempotency và chính sách kế toán nghiêm ngặt hơn.
+The example assumes `Account` is an entity in the same database with `getId()`, `debit()`, `credit()` checking balance/overflow, and `TransferAudit.record()` creates a valid audit entity. This illustrates transaction boundaries; real monetary systems require stricter currency models, ledgers, idempotency, and accounting rules.
 
-Điểm đáng chú ý:
+Notable points:
 
-- `tx.begin()` trước khi đọc/khóa và thay đổi số dư.
-- Hai Account và Audit nằm trong cùng transaction.
-- Nếu `debit()` hoặc `credit()` thất bại, không có một nửa giao dịch được commit.
-- Thứ tự khóa cố định giảm nguy cơ deadlock.
-- `finally` luôn đóng EntityManager do ứng dụng tạo.
-- Không chia chuyển tiền thành một transaction trừ người gửi và một transaction cộng người nhận.
+- `tx.begin()` runs before reading/locking and modifying balances.
+- Both Accounts and Audit reside in the same transaction.
+- If `debit()` or `credit()` fails, no half-transfer commits.
+- Fixed locking order lowers deadlock risk.
+- `finally` always closes the application-created EntityManager.
+- Never split a transfer into one transaction debiting the sender and another crediting the receiver.
 
-### 18.1. EntityManagerFactory và EntityManager
+### 18.1. EntityManagerFactory and EntityManager
 
-`EntityManagerFactory` được thiết kế để dùng chung và tạo EntityManager. Một `EntityManager` không an toàn để chia sẻ tùy tiện giữa nhiều thread/request. Tạo hoặc nhận EntityManager theo đúng phạm vi unit of work, rồi đóng nếu thuộc quyền quản lý của ứng dụng.
+`EntityManagerFactory` is designed to be shared and produce EntityManagers. An `EntityManager` is not safe to share arbitrarily across threads/requests. Create or obtain EntityManager per unit of work, and close it if application-managed.
 
-Không dùng một EntityManager singleton cho nhiều chuyển tiền đồng thời; như thế vừa trộn persistence context, vừa làm ranh giới transaction không rõ.
-
----
-
-## 19. Những lỗi thiết kế thường gặp
-
-### Lỗi 1 — Mỗi repository.save() tự commit
-
-Nếu nghiệp vụ cần ba thay đổi cùng thành công, không được để mỗi repository chạy một transaction độc lập rồi nghĩ outer method sẽ rollback được tất cả.
-
-**Khắc phục:** đặt transaction ở application service, đảm bảo các repository tham gia cùng transaction resource.
-
-### Lỗi 2 — Gọi thanh toán qua HTTP khi đang khóa database
-
-HTTP timeout có thể kéo dài, khóa lâu và không thể rollback thanh toán đã được provider thực hiện.
-
-**Khắc phục:** tách thành workflow nhiều bước, outbox/idempotency/compensation.
-
-### Lỗi 3 — @Transactional trên private/self-invoked method
-
-Trong cấu hình Spring proxy thông thường, annotation có thể không được interceptor thực thi.
-
-**Khắc phục:** đặt boundary ở public method được gọi qua bean proxy, kiểm chứng propagation thật.
-
-### Lỗi 4 — Dùng REQUIRES_NEW cho outbox bắt buộc
-
-Nếu Outbox commit riêng còn Order rollback, có sự kiện về đơn không tồn tại.
-
-**Khắc phục:** Outbox ghi trong **cùng transaction** của business change.
-
-### Lỗi 5 — Bắt lỗi rồi return success
-
-Nếu một bước bắt buộc thất bại nhưng bị nuốt exception, transaction có thể vẫn commit phần thay đổi, hoặc commit thất bại vì rollback-only.
-
-**Khắc phục:** ném lỗi đúng loại, rollback rõ ràng, không tiếp tục context đã lỗi.
-
-### Lỗi 6 — Nhầm flush với commit
-
-`em.flush()` có thể phát SQL và gán ID, nhưng transaction vẫn có thể rollback.
-
-**Khắc phục:** chỉ xem operation thành công bền vững sau commit, quản lý side effects riêng.
-
-### Lỗi 7 — Chỉ kiểm tra số tồn mà không khóa/atomic update
-
-Hai transaction cùng thấy available=1 và đều bán được một sản phẩm.
-
-**Khắc phục:** pessimistic lock, optimistic version hoặc conditional UPDATE có affected row count.
-
-### Lỗi 8 — Truy cập nhiều database nhưng tin một @Transactional
-
-Một transaction manager không tự điều phối mọi datasource khác hay service HTTP.
-
-**Khắc phục:** thiết kế rõ phạm vi transactional resources; đánh giá JTA/XA hoặc saga khi thật sự cần.
-
-### Lỗi 9 — Transaction quá dài
-
-Giữ khóa trong lúc tạo PDF, gửi email, gọi REST API hoặc xử lý toàn bộ file lớn.
-
-**Khắc phục:** để transaction ngắn, defer tác vụ ngoài DB, chia batch/workflow có quy tắc nhất quán.
-
-### Lỗi 10 — Retry trong transaction đang rollback-only
-
-Sau một lỗi constraint/optimistic conflict, tiếp tục dùng cùng EntityManager và thử lại có thể thất bại hoặc phát sinh trạng thái không đáng tin.
-
-**Khắc phục:** rollback toàn bộ và retry trong transaction mới, với số lần giới hạn.
-
-### Lỗi 11 — Không có idempotency key
-
-Client mất response rồi gửi lại có thể tạo thêm đơn và trừ tồn kho lần nữa.
-
-**Khắc phục:** requestId/unique constraint, kiểm chứng nội dung request và trả kết quả của hành động đã commit.
-
-### Lỗi 12 — Tin rằng @Version bảo vệ mọi invariant
-
-`@Version` bảo vệ xung đột ghi trên entity có version phù hợp, nhưng không tự bảo đảm mọi quy tắc liên hàng hoặc xử lý bulk DML/ngoại hệ thống.
-
-**Khắc phục:** xác định invariant và chọn đúng isolation/constraint/locking cho từng trường hợp.
-
-### Lỗi 13 — Dùng test @Transactional nhưng không kiểm tra commit thật
-
-Spring test gắn `@Transactional` thường rollback sau test theo cấu hình phổ biến. Test có thể thấy entity trong persistence context mà chưa bao giờ xác minh commit thành công.
-
-**Khắc phục:** test những phần cần commit/rollback với transaction boundary riêng và EntityManager mới, đồng thời test các constraint ở database thật.
-
-### Lỗi 14 — Dùng entity graph/collection mà không kiểm soát lazy loading
-
-Một transaction quá rộng chỉ để tránh `LazyInitializationException` có thể che N+1 và lock lâu.
-
-**Khắc phục:** thiết kế fetch plan, DTO và ranh giới truy cập phù hợp; không kéo transaction sang cả HTTP serialization.
+Never use a singleton EntityManager across concurrent transfers; that mixes persistence contexts and blurs transaction boundaries.
 
 ---
 
-## 20. Kiểm thử transaction boundary
+## 19. Common Design Mistakes
 
-Để tin rằng service thực hiện toàn bộ thay đổi trong một transaction, kiểm thử cần quan sát **trạng thái database sau commit hoặc rollback**, không chỉ kiểm tra mock được gọi đủ lần.
+### Mistake 1 — Every `repository.save()` Commits Itself
 
-### 20.1. Test thành công
+If a business operation needs three changes to succeed together, never let each repository run an independent transaction expecting the outer method to roll them all back.
 
-Chuẩn bị:
+**Fix:** place the transaction at the application service and ensure repositories share the same transaction resource.
 
-- Customer hợp lệ.
-- JAVA-101 có 5.
-- DB-201 có 3.
+### Mistake 2 — Calling HTTP Payment While Locking the Database
 
-Gọi `placeOrder()` với 2 JAVA-101 và 1 DB-201. Sau khi transaction commit:
+HTTP timeouts can drag on, hold locks long, and fail to roll back payments already executed by the provider.
 
-- Có một Order với hai OrderLine.
-- Inventory tương ứng còn 3 và 2.
-- Có một OutboxEvent liên kết đúng Order.
-- requestId là duy nhất.
-- Không có side effect gửi broker trực tiếp trong transaction.
+**Fix:** split into a multi-step workflow, outbox/idempotency/compensation.
 
-Nên đọc kết quả bằng EntityManager/context mới hoặc truy vấn riêng sau commit, tránh phụ thuộc vào managed object còn giữ trong memory.
+### Mistake 3 — `@Transactional` on Private/Self-Invoked Methods
 
-### 20.2. Test rollback khi sản phẩm thứ hai thiếu tồn
+In normal Spring proxy setups, the annotation may not be intercepted.
 
-Chuẩn bị:
+**Fix:** place the boundary on a public method invoked via the bean proxy and verify actual propagation.
 
-- JAVA-101 có 5.
-- DB-201 có 0.
+### Mistake 4 — Using `REQUIRES_NEW` for a Mandatory Outbox
 
-Gọi đặt hàng:
+If Outbox commits separately while Order rolls back, an event exists for a nonexistent order.
+
+**Fix:** write Outbox in the **same transaction** as business changes.
+
+### Mistake 5 — Catching Errors and Returning Success
+
+If a mandatory step fails yet the exception is swallowed, the transaction may commit partial edits or fail at commit due to rollback-only.
+
+**Fix:** throw appropriate errors, roll back cleanly, and never continue a broken context.
+
+### Mistake 6 — Confusing Flush with Commit
+
+`em.flush()` can emit SQL and assign IDs, yet the transaction can still roll back.
+
+**Fix:** treat operations as durably succeeded only after commit, and manage side effects separately.
+
+### Mistake 7 — Checking Stock Without Locking/Atomic Updates
+
+Two transactions both see `available=1` and both sell one unit.
+
+**Fix:** pessimistic locks, optimistic versions, or conditional `UPDATE`s checking affected row counts.
+
+### Mistake 8 — Accessing Multiple Databases Yet Trusting One `@Transactional`
+
+One transaction manager does not automatically coordinate other datasources or HTTP services.
+
+**Fix:** explicitly design transactional resource boundaries; evaluate JTA/XA or sagas when truly required.
+
+### Mistake 9 — Overly Long Transactions
+
+Holding locks while generating PDFs, sending emails, calling REST APIs, or processing whole large files.
+
+**Fix:** keep transactions short, defer external tasks, split batches/workflows with clear consistency rules.
+
+### Mistake 10 — Retrying Inside a Rollback-Only Transaction
+
+After a constraint/optimistic conflict, continuing with the same EntityManager to retry can fail or yield unreliable state.
+
+**Fix:** roll back completely and retry in a fresh transaction with bounded attempts.
+
+### Mistake 11 — Missing Idempotency Key
+
+A client losing a response and retrying can create another order and decrement inventory a second time.
+
+**Fix:** requestId/unique constraint, validate request contents, and return the committed action's result.
+
+### Mistake 12 — Believing `@Version` Protects Every Invariant
+
+`@Version` protects concurrent writes on properly versioned entities, yet does not enforce cross-row rules or handle bulk DML/external systems.
+
+**Fix:** identify invariants and choose the right isolation/constraints/locking per case.
+
+### Mistake 13 — Using `@Transactional` Tests Without Verifying Real Commits
+
+Spring tests annotated with `@Transactional` usually roll back after each test by default. Tests may see entities in the persistence context without ever verifying actual commit succeeds.
+
+**Fix:** test commit/rollback flows with dedicated transaction boundaries and fresh EntityManagers, and test constraints against a real database.
+
+### Mistake 14 — Using Entity Graphs/Collections Without Controlling Lazy Loading
+
+An overly broad transaction just to dodge `LazyInitializationException` can hide N+1 queries and hold long locks.
+
+**Fix:** design fetch plans, DTOs, and proper access boundaries; never stretch transactions across HTTP serialization.
+
+---
+
+## 20. Testing Transaction Boundaries
+
+To be confident a service executes all changes in one transaction, tests must inspect **database state after commit or rollback**, not just verify mocks were invoked N times.
+
+### 20.1. Success Test
+
+Setup:
+
+- Valid Customer.
+- JAVA-101 has 5.
+- DB-201 has 3.
+
+Call `placeOrder()` with 2 JAVA-101 and 1 DB-201. After the transaction commits:
+
+- One Order with two OrderLines exists.
+- Corresponding Inventory shows 3 and 2 remaining.
+- One OutboxEvent is linked to that Order.
+- `requestId` is unique.
+- No direct broker send side effects ran inside the transaction.
+
+Read back results with a fresh EntityManager/context or separate query after commit, avoiding reliance on in-memory managed objects.
+
+### 20.2. Rollback Test When Second Product Lacks Stock
+
+Setup:
+
+- JAVA-101 has 5.
+- DB-201 has 0.
+
+Invoke order placement:
 
 ~~~java
 assertThrows(
@@ -1669,190 +1669,190 @@ assertThrows(
 );
 ~~~
 
-Sau khi lời gọi đã kết thúc và rollback:
+After the call finishes and rolls back:
 
-- JAVA-101 vẫn là 5.
-- DB-201 vẫn là 0.
-- Không có Order/OrderLine mới theo requestId.
-- Không có OutboxEvent mới.
-- Không phát thông báo thành công.
+- JAVA-101 is still 5.
+- DB-201 is still 0.
+- No new Order/OrderLine exists for that requestId.
+- No new OutboxEvent exists.
+- No success notification was emitted.
 
-Test nên chạy với transaction thật, không chỉ mock InventoryRepository. Nếu test method tự được đánh dấu `@Transactional` và rollback tự động, cần chủ động kiểm chứng ranh giới của use case thay vì nhầm rollback của test với rollback do exception service.
+Tests should run with real transactions, not just mocked InventoryRepositories. If the test method itself is `@Transactional` and auto-rolls back, explicitly verify the use case's boundary instead of confusing test rollback with service-exception rollback.
 
-### 20.3. Test lỗi unique requestId
+### 20.3. Unique requestId Error Test
 
-Hai request cùng requestId được gửi gần nhau:
+Two requests with the same `requestId` sent close together:
 
-- Chỉ có tối đa một Order được commit cho key.
-- Không có việc giữ tồn hai lần do cả hai request commit như hai đơn độc lập.
-- Request lỗi unique được rollback và có thể đọc lại kết quả của request thành công trong transaction mới.
-- Nếu payload khác cùng key, hệ thống trả lỗi conflict theo hợp đồng API.
+- At most one Order commits for the key.
+- Stock is not reserved twice as two independent orders.
+- The unique-failing request rolls back and can read back the winning request's result in a fresh transaction.
+- If payload differs for the same key, the system returns a conflict error per API contract.
 
-### 20.4. Test concurrency trên cùng SKU
+### 20.4. Concurrency Test on the Same SKU
 
-Dùng hai transaction thực và phối hợp thời điểm bắt đầu để mô phỏng hai người cùng đặt số lượng mà kho chỉ đủ cho một yêu cầu. Sau khi hai transaction kết thúc:
+Use two real transactions and coordinate start times to simulate two buyers ordering quantities where stock only satisfies one. After both finish:
 
-- Không có available âm.
-- Tổng lượng đã giữ không vượt số lượng ban đầu.
-- Một hoặc nhiều request có thể thất bại/timeout tùy chiến lược lock và lịch chạy.
-- Không có Order thành công mà Inventory tương ứng chưa được giữ.
+- No negative `available`.
+- Total reserved never exceeds initial quantity.
+- One or more requests may fail/time out depending on locking strategy and schedule.
+- No Order succeeded without corresponding Inventory reservation.
 
-Test concurrency có thể cần latch/barrier và database thật; H2 in-memory không mặc nhiên tái hiện mọi đặc điểm locking của PostgreSQL/MySQL.
+Concurrency tests may require latches/barriers and a real database; in-memory H2 does not reproduce every locking detail of PostgreSQL/MySQL.
 
-### 20.5. Test outbox và worker
+### 20.5. Outbox and Worker Tests
 
-- Khi Order transaction rollback, Outbox không có event.
-- Khi commit, Outbox có event dù worker chưa chạy.
-- Worker crash sau publish nhưng trước mark published: retry có thể phát lại; consumer không xử lý trùng tác động.
-- Khi broker tạm lỗi, event không mất mà vẫn chờ retry.
-- Khi event bị lỗi dữ liệu, có quy trình theo dõi và xử lý poison message.
+- When the Order transaction rolls back, Outbox has no event.
+- On commit, Outbox has the event even before the worker runs.
+- Worker crashes after publish yet before marking published: retry may republish; consumer does not duplicate side effects.
+- When the broker has a transient outage, events are not lost and stay queued for retry.
+- When an event has corrupt data, poison-message tracking and handling exist.
 
 ---
 
-## 21. Checklist thiết kế transaction cho một use case
+## 21. Transaction Design Checklist for a Use Case
 
-Trước khi đánh dấu một method `@Transactional`, hãy làm rõ:
+Before marking a method `@Transactional`, clarify:
 
-1. **Một hành động nghiệp vụ là gì?** Ví dụ “đặt một đơn hàng có N dòng”, không phải “lưu một entity”.
-2. **Những thay đổi nào không được phép tồn tại riêng lẻ?** Order, Inventory, OrderLine, Outbox có cần commit cùng nhau không?
-3. **Tất cả có cùng DB transaction resource không?** Nếu không, phải thiết kế workflow/distributed coordination khác.
-4. **Boundary nằm ở application service nào?** Method được gọi qua transaction proxy chưa?
-5. **Transaction cần ngắn đến đâu?** Có đang giữ khóa trong lúc gọi mạng/xử lý nặng không?
-6. **Lỗi nào phải rollback?** Checked/un-checked exception, `rollbackFor`, rollback-only và exception ở commit.
-7. **Propagation có phù hợp không?** Các bước bắt buộc nên tham gia transaction chung, tránh `REQUIRES_NEW` ngoài ý muốn.
-8. **Các entity nào cần managed?** Dùng dirty checking, cascade hợp lý, không lạm dụng `merge()/save()`.
-9. **Cần khóa hay constraint nào?** UNIQUE, CHECK, FK, `@Version`, row lock, atomic conditional SQL.
-10. **Những điều kiện nào có thể đổi đồng thời?** Số dư, tồn kho, hạn mức, trạng thái, số lượng bản ghi.
-11. **Khi nào phát tác động ngoài DB?** Outbox, idempotency và xử lý sau commit.
-12. **Có thể retry an toàn không?** Retry toàn transaction, backoff có giới hạn, kiểm tra requestId.
-13. **Cần compensation không?** Nếu nhiều bước đã commit độc lập hoặc liên hệ payment provider.
-14. **Kiểm thử rollback thế nào?** Đọc DB sau transaction, test failure giữa các bước và conflict.
-15. **Quan sát production thế nào?** Transaction duration, lock wait, rollback count, deadlock, outbox backlog, retry và latency.
-16. **Dữ liệu audit/lịch sử có cần bất biến riêng?** Tránh hard delete hoặc thao tác bù không có dấu vết.
-17. **Kết quả trả cho client có đúng sau commit không?** Không gửi thông báo thành công từ giữa transaction.
-18. **Mọi writer đều tuân thủ constraint chứ?** Batch job, SQL native, admin tool và service khác đều có thể ghi DB.
+1. **What is one business action?** E.g., "place an order with N lines," not "save one entity."
+2. **Which changes must not exist in isolation?** Must Order, Inventory, OrderLine, and Outbox commit together?
+3. **Do all share the same DB transaction resource?** If not, design a workflow/distributed coordination.
+4. **Which application service holds the boundary?** Is the method invoked through the transaction proxy?
+5. **How short should the transaction stay?** Is it holding locks during network calls or heavy work?
+6. **Which errors must roll back?** Checked/unchecked exceptions, `rollbackFor`, rollback-only, and commit exceptions.
+7. **Is propagation suitable?** Mandatory steps should share the transaction, avoiding unintended `REQUIRES_NEW`.
+8. **Which entities should be managed?** Use dirty checking and suitable cascades; avoid overusing `merge()/save()`.
+9. **Which locks or constraints are needed?** UNIQUE, CHECK, FK, `@Version`, row locks, atomic conditional SQL.
+10. **Which conditions can change concurrently?** Balances, inventory, limits, statuses, record counts.
+11. **When are external effects triggered?** Outbox, idempotency, and post-commit handling.
+12. **Can it be retried safely?** Retry the whole transaction, bounded backoff, check `requestId`.
+13. **Is compensation needed?** If multiple steps commit independently or call payment providers.
+14. **How is rollback tested?** Query DB post-transaction, test mid-flow failures and conflicts.
+15. **How is production observed?** Transaction duration, lock waits, rollback counts, deadlocks, outbox backlog, retries, and latency.
+16. **Do audit/history records have separate invariants?** Avoid hard deletes or untraceable compensations.
+17. **Are client responses returned strictly after commit?** Never report success mid-transaction.
+18. **Do all writers obey constraints?** Batch jobs, native SQL, admin tools, and other services can write to the DB too.
 
-### 21.1. Sơ đồ quyết định nhanh
+### 21.1. Quick Decision Diagram
 
 ~~~text
-Use case cần nhiều thay đổi?
+Does the use case need multiple changes?
           |
           v
-Các thay đổi có phải cùng thành công/thất bại?
+Must the changes succeed/fail together?
        |                          |
-      Không                       Có
+       No                        Yes
        |                          |
        v                          v
-Có thể chia thành        Có cùng DB transaction resource?
-các bước độc lập               |               |
-với quy tắc rõ               Có              Không
-                              |               |
-                              v               v
-                    Một @Transactional    Saga/outbox/inbox,
-                    tại service boundary  distributed coordination
-                              |
-                              v
-                    Xác định concurrency:
-                    locks / @Version / constraints
-                              |
-                              v
-                    Ghi các thay đổi và outbox
-                              |
-                              v
-                    Commit hoặc rollback trọn vẹn
+Can split into            Share same DB transaction resource?
+independent steps              |               |
+with clear rules              Yes              No
+                               |               |
+                               v               v
+                     One @Transactional     Saga/outbox/inbox,
+                     at service boundary    distributed coordination
+                               |
+                               v
+                     Define concurrency:
+                     locks / @Version / constraints
+                               |
+                               v
+                     Write changes and outbox
+                               |
+                               v
+                     Commit or roll back completely
 ~~~
 
-Không phải mọi use case “thấy có nhiều entity” đều cần giữ một transaction lâu. Mấu chốt là **bất biến cần bảo vệ tại ranh giới commit** và **phạm vi tài nguyên thực sự có thể được transaction manager điều phối**.
+Not every use case "involving multiple entities" requires holding one long transaction. What matters are the **invariants requiring protection at the commit boundary** and **the scope of resources the transaction manager can actually coordinate**.
 
 ---
 
-## 22. Bài tập vận dụng
+## 22. Applied Exercises
 
-### Bài tập 1 — Nhiều save() nhưng một transaction
+### Exercise 1 — Multiple save() Calls Yet One Transaction
 
-Một service tạo Order, cập nhật Inventory và thêm Audit bằng ba repository. Mỗi repository có phương thức `save()`.
+A service creates Order, updates Inventory, and adds Audit via three repositories. Each repository has a `save()` method.
 
-Hỏi: có thể chỉ gọi ba `save()` liên tiếp mà chắc chắn tất cả rollback cùng nhau không? Thiết kế transaction boundary đặt ở đâu?
+Question: Can calling three `save()` methods back-to-back guarantee all roll back together? Where should the transaction boundary sit?
 
-**Gợi ý:** một application service method đại diện cho use case nên có `@Transactional`; các repository phải tham gia cùng DB transaction.
+**Hint:** One application service method representing the use case should carry `@Transactional`; repositories must join the same DB transaction.
 
-### Bài tập 2 — Sản phẩm thứ hai hết tồn
+### Exercise 2 — Second Product Out of Stock
 
-Một khách đặt sản phẩm A và B. A còn 10, B còn 0. Code giảm tồn A trước rồi gặp exception khi xử lý B.
+A customer orders products A and B. A has 10 left, B has 0. Code decrements A first and then throws an exception processing B.
 
-Hỏi: trạng thái A sau rollback phải là bao nhiêu? Tại sao không nên commit sau mỗi dòng hàng?
+Question: What should A's state be after rollback? Why shouldn't you commit after each order line?
 
-**Gợi ý:** A vẫn là 10, vì tất cả dòng hàng là một hành động đặt đơn nguyên tử.
+**Hint:** A stays 10, because all order lines form one atomic order placement action.
 
-### Bài tập 3 — REQUIRES_NEW làm outbox “mồ côi”
+### Exercise 3 — REQUIRES_NEW Creating an "Orphaned" Outbox
 
-Tạo Order trong transaction T1, ghi Outbox bằng `REQUIRES_NEW` trong T2, sau đó T1 rollback.
+Create Order in Transaction T1, write Outbox via `REQUIRES_NEW` in T2, and then T1 rolls back.
 
-Hỏi: điều gì còn trong database? Vì sao đó là sai với mục tiêu “chỉ phát event cho Order đã commit”?
+Question: What remains in the database? Why does this violate "emit events only for committed Orders"?
 
-**Gợi ý:** T2 có thể đã commit Outbox dù T1 rollback. Outbox phải tham gia cùng transaction nghiệp vụ.
+**Hint:** T2 may have committed Outbox even though T1 rolled back. Outbox must join the business transaction.
 
-### Bài tập 4 — Thanh toán ngoài database
+### Exercise 4 — Payment Outside the Database
 
-Service mở transaction, giảm tồn và gọi cổng thanh toán. Cổng trả timeout. Có chắc payment chưa xử lý không? DB rollback có hoàn tiền không?
+A service opens a transaction, decrements stock, and calls a payment gateway. The gateway times out. Are you sure the payment was not processed? Does DB rollback refund the money?
 
-**Gợi ý:** không. Cần bước thanh toán riêng với idempotency key, webhook/trạng thái, outbox và compensation theo nghiệp vụ.
+**Hint:** No. You need a dedicated payment step with idempotency keys, webhooks/status tracking, outbox, and business compensation.
 
-### Bài tập 5 — Hai người đặt món cuối cùng
+### Exercise 5 — Two Buyers Ordering the Last Item
 
-Inventory available=1. Hai transaction cùng cố giảm 1. Thiết kế hai giải pháp:
+Inventory `available=1`. Two transactions both try to decrement 1. Design two solutions:
 
-- PESSIMISTIC_WRITE.
-- Atomic conditional SQL update với affected row count.
+- `PESSIMISTIC_WRITE`.
+- Atomic conditional SQL update with affected row count.
 
-Giải thích vì sao chỉ kiểm tra `available >= 1` trong bộ nhớ không đủ.
+Explain why checking `available >= 1` in memory alone is insufficient.
 
-### Bài tập 6 — Checked exception
+### Exercise 6 — Checked Exceptions
 
-Một method `@Transactional` cập nhật Inventory rồi ném checked exception. Hãy giải thích rollback mặc định có thể khác RuntimeException thế nào và cách dùng `rollbackFor` khi thực sự muốn rollback.
+A `@Transactional` method updates Inventory and throws a checked exception. Explain how default rollback can differ from `RuntimeException` and how to use `rollbackFor` when rollback is genuinely required.
 
-### Bài tập 7 — Nuốt exception
+### Exercise 7 — Swallowing Exceptions
 
-Một method bắt `RuntimeException` từ `reserveStock()`, log lỗi và return một Order ID giả. Tại sao nguy hiểm? Nêu hai trường hợp có thể xảy ra ở commit: commit phần thay đổi hoặc lỗi rollback-only.
+A method catches `RuntimeException` from `reserveStock()`, logs the error, and returns a fake Order ID. Why is this dangerous? List two outcomes that can happen at commit: partial changes committing or a rollback-only error.
 
-### Bài tập 8 — Idempotency khi mất response
+### Exercise 8 — Idempotency When Response Is Lost
 
-Server commit Order thành công nhưng client không nhận được HTTP response. Client retry với cùng requestId. Thiết kế cách tránh trừ tồn hai lần và trả kết quả của Order đã tạo.
+The server commits Order successfully yet the client misses the HTTP response. The client retries with the same `requestId`. Design how to avoid decrementing stock twice and return the already created Order's result.
 
-**Gợi ý:** unique requestId ở DB, lookup trong transaction mới khi key trùng, xác minh payload và chủ sở hữu.
+**Hint:** unique `requestId` in DB, look up in a fresh transaction on duplicate key, verify payload and owner.
 
-### Bài tập 9 — Bulk UPDATE và persistence context
+### Exercise 9 — Bulk UPDATE and Persistence Context
 
-Trong transaction, service tải Inventory managed, sau đó dùng native SQL trừ tồn trực tiếp trong DB. Tại sao giá trị `inventory.getAvailable()` có thể stale? Làm sao tránh việc một flush sau đó ghi đè hoặc dùng dữ liệu sai?
+Inside a transaction, a service loads a managed Inventory, then uses native SQL to decrement stock directly in the DB. Why might `inventory.getAvailable()` be stale? How do you avoid a later flush overwriting or using wrong data?
 
-### Bài tập 10 — Kiểm thử rollback thực tế
+### Exercise 10 — Testing Real Rollback
 
-Thiết kế integration test:
+Design an integration test:
 
-- Bắt đầu với tồn kho A=5, B=0.
-- Gọi placeOrder(A=1, B=1).
-- Kiểm tra exception.
-- Dùng transaction/context mới đọc Inventory, Order và Outbox.
-- Khẳng định cả ba loại dữ liệu phản ánh rollback đầy đủ.
+- Start with stock A=5, B=0.
+- Call `placeOrder(A=1, B=1)`.
+- Assert the exception.
+- Use a fresh transaction/context to read Inventory, Order, and Outbox.
+- Confirm all three reflect a complete rollback.
 
-Vì sao chỉ `verify(mockRepository).save(...)` không đủ chứng minh tính nguyên tử?
+Why is `verify(mockRepository).save(...)` alone insufficient to prove atomicity?
 
 ---
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Transaction boundary nên theo một hành động nghiệp vụ**, không theo từng câu SQL hay từng repository.
-- **Atomicity** nghĩa là các thay đổi bắt buộc trong cùng DB transaction commit cùng nhau hoặc rollback cùng nhau.
-- **Persistence context** theo dõi entity; **transaction** quyết định ranh giới commit. `flush()` không phải `commit()`.
-- Trong Spring/JPA, **application service method `@Transactional`** thường là nơi phù hợp để điều phối toàn bộ use case.
-- `Propagation.REQUIRED` giúp các collaborator tham gia transaction hiện tại; `REQUIRES_NEW` tạo kết quả commit độc lập và có thể phá atomicity nếu dùng sai.
-- **Rollback mặc định của Spring thường áp dụng cho RuntimeException/Error**; checked exception cần chính sách phù hợp. Đừng nuốt lỗi bắt buộc.
-- **Một transaction không tự tránh overselling/lost update**; dùng constraint, optimistic/pessimistic locking hoặc conditional UPDATE theo invariant.
-- **Khóa nhiều dòng theo thứ tự ổn định**, giữ transaction ngắn và có chính sách timeout/deadlock.
-- **Đừng gọi HTTP payment, gửi email hoặc publish broker trực tiếp trong transaction dài** rồi trông đợi database rollback hoàn tác tác động ngoài.
-- **Transactional outbox** ghi ý định phát event cùng business commit; worker publish sau commit và consumer phải xử lý trùng khi cần.
-- **Nhiều DB/microservice** không tự tham gia một local JPA transaction; dùng saga/compensation hoặc distributed coordination phù hợp.
-- **Retry phải bắt đầu transaction mới**, đánh giá lại điều kiện nghiệp vụ và bảo vệ idempotency bằng unique constraint.
-- **Kiểm thử transaction bằng trạng thái database sau commit/rollback**, bao gồm thất bại ở giữa use case và cạnh tranh đồng thời.
+- **Transaction boundaries should follow a business action**, not individual SQL statements or individual repositories.
+- **Atomicity** means mandatory changes within the same DB transaction commit together or roll back together.
+- **Persistence contexts** track entities; **transactions** decide commit boundaries. `flush()` is not `commit()`.
+- In Spring/JPA, an **`@Transactional` application service method** is usually the right place to coordinate an entire use case.
+- `Propagation.REQUIRED` lets collaborators join the active transaction; `REQUIRES_NEW` creates independent commit outcomes and can break atomicity if misused.
+- **Spring's default rollback typically applies to RuntimeException/Error**; checked exceptions need appropriate policy settings. Never swallow mandatory errors.
+- **A transaction does not automatically prevent overselling/lost updates**; use constraints, optimistic/pessimistic locking, or conditional `UPDATE`s matching invariants.
+- **Lock multiple rows in a consistent order**, keep transactions short, and define timeout/deadlock policies.
+- **Never call HTTP payment gateways, send emails, or publish to brokers directly inside long transactions** expecting database rollback to undo external side effects.
+- **Transactional outbox** records event-publishing intent alongside the business commit; workers publish post-commit and consumers handle duplicates when needed.
+- **Multiple DBs/microservices** do not automatically join a local JPA transaction; use sagas/compensation or proper distributed coordination.
+- **Retries must start a fresh transaction**, re-evaluate business conditions, and guard idempotency with unique constraints.
+- **Test transactions against database state after commit/rollback**, including mid-use-case failures and concurrent contention.
 
-**Kết luận:** Thiết kế giao dịch đúng bắt đầu bằng việc xác định **điều gì phải đúng sau khi một hành động nghiệp vụ kết thúc**. Trong phạm vi một database, nhóm tất cả các thay đổi liên quan dưới cùng transaction, kiểm soát concurrency và chỉ coi hành động thành công sau commit. Khi workflow vượt qua ranh giới database, không cố kéo một `@Transactional` bao trùm HTTP/broker; hãy dùng trạng thái nghiệp vụ, outbox, idempotency và compensation để duy trì tính nhất quán một cách minh bạch.
+**Conclusion:** Proper transaction design starts by defining **what must be true after a business action finishes**. Within a single database, group all related changes under one transaction, control concurrency, and treat the action as succeeded only after commit. When workflows cross database boundaries, do not try stretching one `@Transactional` over HTTP/brokers; use business states, outboxes, idempotency, and compensation to maintain consistency transparently.

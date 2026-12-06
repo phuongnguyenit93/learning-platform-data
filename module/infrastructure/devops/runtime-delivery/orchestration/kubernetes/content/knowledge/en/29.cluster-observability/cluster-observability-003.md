@@ -1,51 +1,51 @@
-# Sử dụng `kubectl logs` với nhiều container và phiên container trước
+# Using `kubectl logs` with Multiple Containers and Previous Container Instances
 
-## Mục tiêu
+## Objectives
 
-Trong Kubernetes, một Pod có thể chứa container ứng dụng, sidecar và init container. Khi một container lỗi rồi được kubelet khởi động lại, log hiện tại và log của lần chạy đã kết thúc cung cấp hai góc nhìn khác nhau. Sau bài này, bạn có thể:
+In Kubernetes, a Pod can contain an application container, sidecars, and init containers. When a container fails and is restarted by kubelet, the current log and the log of the terminated run provide two different perspectives. After this lesson, you can:
 
-- Xác định đúng Pod, namespace và tên container trước khi xem log.
-- Đọc log riêng từng container hoặc nhiều container, kèm tên nguồn và thời gian.
-- Dùng `--previous` để truy vết **lần chạy container ngay trước đó** sau khi restart.
-- Phân biệt restart container trong cùng Pod với việc Deployment thay thế Pod.
-- Khoanh vùng lỗi như `CrashLoopBackOff` và biết giới hạn của `kubectl logs` khi vận hành cluster.
+- Identify the correct Pod, namespace, and container name before viewing logs.
+- Read logs for a single container or multiple containers, with source names and timestamps.
+- Use `--previous` to trace the **immediately preceding container run** after a restart.
+- Distinguish a container restart within the same Pod from a Deployment replacing a Pod.
+- Narrow down errors such as `CrashLoopBackOff` and understand the limits of `kubectl logs` when operating a cluster.
 
-Nội dung thuộc chương **Quan sát hệ thống**, phục vụ mục tiêu triển khai, giám sát và khắc phục sự cố workload Kubernetes theo nguyên tắc trạng thái mong muốn và vận hành an toàn.
+This content belongs to the **Cluster Observability** chapter, serving the goal of deploying, monitoring, and troubleshooting Kubernetes workloads based on desired state principles and safe operations.
 
-## 1. `kubectl logs` lấy dữ liệu từ đâu?
+## 1. Where does `kubectl logs` get its data?
 
-Ứng dụng trong container thường ghi log ra **standard output (stdout)** và **standard error (stderr)**. Container runtime ghi các luồng này thành log trên node; kubelet cung cấp chúng qua Kubernetes API để `kubectl logs` truy xuất.
+Applications in a container typically write logs to **standard output (stdout)** and **standard error (stderr)**. The container runtime writes these streams to logs on the node; kubelet serves them through the Kubernetes API for `kubectl logs` to retrieve.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng trong container<br/>stdout / stderr"] --> B["Container runtime<br/>log trên node"]
+    A["Application in container<br/>stdout / stderr"] --> B["Container runtime<br/>logs on node"]
     B --> C["kubelet"]
     C --> D["Kubernetes API server"]
     D --> E["kubectl logs"]
 ```
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 kubectl logs -n <namespace> <pod-name> -c <container-name>
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `-n <namespace>` | Chọn namespace chứa Pod, tránh xem nhầm workload cùng tên. |
-| `<pod-name>` | Tên Pod thực tế, không phải tên container hoặc tên Deployment. |
-| `-c`, `--container` | Chọn container cụ thể trong Pod. |
-| `-p`, `--previous` | Xem log của **phiên container đã kết thúc ngay trước phiên hiện tại** trong cùng Pod, nếu còn được lưu. |
+| `-n <namespace>` | Selects the namespace containing the Pod, avoiding inspecting the wrong workload with the same name. |
+| `<pod-name>` | The actual Pod name, not the container name or Deployment name. |
+| `-c`, `--container` | Selects a specific container in the Pod. |
+| `-p`, `--previous` | Views logs of the **container instance terminated immediately before the current one** in the same Pod, if still retained. |
 
-**Phạm vi dữ liệu:** `kubectl logs` đọc log stdout/stderr mà runtime quản lý. Lệnh này không tự đọc file log nằm tùy ý trong filesystem của container, không truy vấn dữ liệu lịch sử của hệ thống tập trung log, và không mặc định gom log của mọi Pod thuộc một Deployment.
+**Data scope:** `kubectl logs` reads stdout/stderr logs managed by the runtime. It does not automatically read arbitrary log files inside the container's filesystem, does not query historical data from a centralized logging system, and does not aggregate logs across all Pods of a Deployment by default.
 
-Khi cần dữ liệu bền vững qua việc xóa Pod, thay node hoặc luân chuyển log, cluster cần cơ chế thu thập và lưu trữ log tập trung.
+When durable data is needed across Pod deletions, node replacements, or log rotation, the cluster needs a centralized log collection and storage mechanism.
 
-## 2. Xác định Pod và container trước khi xem log
+## 2. Identifying the Pod and container before viewing logs
 
-Bước đầu tiên là kiểm tra context và namespace, nhất là trong môi trường có nhiều cluster:
+The first step is to check the context and namespace, especially in multi-cluster environments:
 
 ```bash
 kubectl config current-context
@@ -53,7 +53,7 @@ kubectl get pods -n <namespace>
 kubectl get pods -n <namespace> -l app=<app-label> -o wide
 ```
 
-Xem danh sách container ứng dụng và init container trong Pod:
+View the list of application containers and init containers in the Pod:
 
 ```bash
 kubectl get pod <pod-name> -n <namespace> \
@@ -63,74 +63,74 @@ kubectl get pod <pod-name> -n <namespace> \
   -o jsonpath='{.spec.initContainers[*].name}{"\n"}'
 ```
 
-Lưu ý: Ký tự `\` cuối dòng trong ví dụ là cách xuống dòng của shell Bash. Với PowerShell, có thể đặt toàn bộ lệnh trên một dòng.
+Note: The trailing `\` character in the examples is Bash shell line continuation. With PowerShell, you can put the entire command on a single line.
 
-Ngoài ra, `kubectl describe pod` cho biết danh sách container, trạng thái, số lần khởi động lại và sự kiện có liên quan:
+Additionally, `kubectl describe pod` shows the list of containers, statuses, restart counts, and related events:
 
 ```bash
 kubectl describe pod <pod-name> -n <namespace>
 ```
 
-Một Pod thông thường có thể gồm:
+A typical Pod may include:
 
-| Loại container | Vai trò ví dụ | Cách lấy log |
+| Container type | Example role | How to get logs |
 | --- | --- | --- |
-| Container ứng dụng | Xử lý HTTP request | `kubectl logs <pod> -c web` |
-| Sidecar | Proxy hoặc thu thập log | `kubectl logs <pod> -c proxy` |
-| Init container | Chuẩn bị cấu hình trước khi ứng dụng chạy | `kubectl logs <pod> -c init-config` |
-| Ephemeral container | Container chẩn đoán được thêm lúc chạy | Chỉ định tên với `-c` khi container đó có log khả dụng. |
+| Application container | Handles HTTP requests | `kubectl logs <pod> -c web` |
+| Sidecar | Proxy or log collection | `kubectl logs <pod> -c proxy` |
+| Init container | Prepares configuration before app runs | `kubectl logs <pod> -c init-config` |
+| Ephemeral container | Diagnostic container added at runtime | Specify its name with `-c` when logs are available for that container. |
 
-Khi Pod có nhiều container, **nên luôn truyền `-c`** nếu cần xem một nguồn cụ thể. Tùy cấu hình và phiên bản `kubectl`, việc bỏ `-c` có thể chọn container mặc định, chọn container đầu tiên hoặc yêu cầu chỉ rõ tên container. Annotation `kubectl.kubernetes.io/default-container` có thể được dùng để chỉ định container mặc định; tuy nhiên, câu lệnh chẩn đoán rõ `-c` dễ kiểm chứng và ít gây nhầm lẫn hơn.
+When a Pod has multiple containers, **you should always pass `-c`** if you need to inspect a specific source. Depending on configuration and `kubectl` version, omitting `-c` may pick a default container, pick the first container, or require specifying a container name. The `kubectl.kubernetes.io/default-container` annotation can be used to designate a default container; however, a diagnostic command with an explicit `-c` is easier to verify and less error-prone.
 
-## 3. Xem log riêng từng container và nhiều container
+## 3. Viewing logs for individual and multiple containers
 
-Ví dụ Pod `checkout-api-7d8f6b8ddc-abc12` có container `api` (ứng dụng) và `envoy` (proxy):
+For example, Pod `checkout-api-7d8f6b8ddc-abc12` has container `api` (application) and `envoy` (proxy):
 
 ```bash
-# Chỉ xem log của ứng dụng
+# View only application logs
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api
 
-# Chỉ xem log của proxy
+# View only proxy logs
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c envoy
 
-# Xem tất cả container mà kubectl hỗ trợ lấy log trong Pod
+# View all containers that kubectl supports fetching logs for in the Pod
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   --all-containers=true --prefix=true --timestamps=true --tail=100
 ```
 
-Hai cờ đặc biệt hữu ích khi gom log:
+Two flags are especially useful when combining logs:
 
-- `--all-containers=true`: lấy log nhiều container thay vì chọn duy nhất một container. Khi cần đối chiếu chính xác với init container hoặc một container đặc biệt, vẫn có thể lấy riêng bằng `-c`.
-- `--prefix=true`: thêm thông tin Pod/container vào đầu dòng để nhận biết nguồn. `--timestamps=true`: hiển thị timestamp của từng dòng để tiện đối chiếu.
+- `--all-containers=true`: fetches logs from multiple containers instead of selecting only one. When you need to correlate accurately with an init container or a specific container, you can still fetch it separately with `-c`.
+- `--prefix=true`: prepends Pod/container information to each line to identify the source. `--timestamps=true`: displays the timestamp of each line for easier correlation.
 
-**Không nên giả định rằng các dòng từ nhiều container đã được sắp xếp thành một trục thời gian tuyệt đối.** Các nguồn có thể được đọc và trả về riêng; hãy dựa vào timestamp và thông tin nguồn để phân tích tương quan.
+**Do not assume that lines from multiple containers are sorted into a strict global timeline.** Sources may be read and returned independently; rely on timestamps and source identifiers for correlation analysis.
 
-Để giảm lượng log trả về và tập trung vào thời điểm sự cố:
+To reduce the volume of logs returned and focus on the incident window:
 
 ```bash
-# 80 dòng cuối của container api
+# Last 80 lines of container api
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api --tail=80
 
-# Log phát sinh trong 15 phút gần đây
+# Logs generated in the last 15 minutes
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api --since=15m
 
-# Log từ mốc thời gian RFC3339 cụ thể
+# Logs starting from a specific RFC3339 timestamp
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api \
   --since-time=2026-11-29T01:00:00Z --timestamps=true
 
-# Giới hạn dung lượng dữ liệu trả về
+# Limit the amount of data returned
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api --limit-bytes=1048576
 
-# Theo dõi log mới; Ctrl+C để dừng
+# Stream new logs; Ctrl+C to stop
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c api -f --since=5m --tail=50 --timestamps=true
 ```
 
-`--since` dùng khoảng thời gian tương đối, còn `--since-time` dùng thời điểm tuyệt đối; **chọn một trong hai**. Timestamp thường ở dạng RFC3339 có múi giờ, ví dụ hậu tố `Z` chỉ UTC. `--tail` giới hạn số dòng gần nhất; `--limit-bytes` giới hạn số byte log được trả về. Các giới hạn giúp tránh lấy toàn bộ log của một workload có lưu lượng lớn.
+`--since` uses a relative duration, whereas `--since-time` uses an absolute timestamp; **choose one of the two**. Timestamps are usually in RFC3339 format with a timezone, e.g., the `Z` suffix for UTC. `--tail` limits the number of most recent lines; `--limit-bytes` limits the number of bytes returned. These limits help avoid pulling all logs from a high-traffic workload.
 
-### Nhiều Pod cùng thuộc một workload
+### Multiple Pods belonging to the same workload
 
-Một Deployment có thể sở hữu nhiều replica với tên Pod khác nhau. Dùng label selector để xem log từ các Pod đang khớp nhãn:
+A Deployment can own multiple replicas with different Pod names. Use a label selector to view logs from currently matching Pods:
 
 ```bash
 kubectl get pods -n shop -l app=checkout-api
@@ -138,59 +138,59 @@ kubectl get pods -n shop -l app=checkout-api
 kubectl logs -n shop -l app=checkout-api \
   --all-containers=true --prefix=true --timestamps=true --tail=50
 
-# Theo dõi nhiều Pod/container; điều chỉnh mức đồng thời khi thực sự cần
+# Follow multiple Pods/containers; adjust concurrency only when actually needed
 kubectl logs -n shop -l app=checkout-api \
   --all-containers=true --prefix=true --follow=true \
   --tail=20 --max-log-requests=10
 ```
 
-Lưu ý:
+Notes:
 
-- Label selector chỉ bao phủ **các Pod hiện khớp nhãn và còn tồn tại**, không bao phủ những Pod đã bị xóa.
-- `kubectl logs deployment/<deployment-name>` có thể chọn một Pod đại diện; không nên coi đó là truy vấn đầy đủ log của tất cả replica. Hãy kiểm tra Pod và dùng `-l` khi cần nhiều Pod.
-- `--max-log-requests` điều chỉnh số luồng yêu cầu log đồng thời khi theo dõi nhiều nguồn; tăng giá trị quá mức có thể tạo tải không cần thiết lên API server và node.
+- Label selectors only cover **Pods that currently match the label and still exist**, not Pods that have already been deleted.
+- `kubectl logs deployment/<deployment-name>` may pick a representative Pod; do not treat it as a complete query of all replicas' logs. Check the Pods and use `-l` when you need multiple Pods.
+- `--max-log-requests` adjusts the number of concurrent log request streams when watching multiple sources; increasing it excessively can put unnecessary load on the API server and nodes.
 
-## 4. Đọc log của phiên container trước với `--previous`
+## 4. Reading logs from the previous container instance with `--previous`
 
-Kubernetes quản lý **trạng thái mong muốn**: nếu container phải chạy liên tục nhưng tiến trình thoát và `restartPolicy` cho phép, kubelet có thể khởi động lại container trong cùng Pod. Khi đó:
+Kubernetes manages **desired state**: if a container is meant to run continuously but its process exits and `restartPolicy` allows, kubelet can restart the container within the same Pod. In that case:
 
-- `kubectl logs <pod> -c <container>`: log của **phiên container hiện tại**.
-- `kubectl logs <pod> -c <container> --previous`: log của **phiên container đã kết thúc gần nhất trước đó**, nếu kubelet/runtime còn giữ bản log.
+- `kubectl logs <pod> -c <container>`: logs of the **current container instance**.
+- `kubectl logs <pod> -c <container> --previous`: logs of the **most recently terminated container instance**, if kubelet/runtime still retains the log copy.
 
 ```bash
-# Phiên đang chạy, có thể chưa in ra lỗi gây crash trước đó
+# Currently running instance, which may not yet have printed the error that caused the previous crash
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c api --tail=100 --timestamps=true
 
-# Phiên đã kết thúc trước lần restart gần nhất
+# Instance that terminated before the most recent restart
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c api --previous --tail=200 --timestamps=true
 
-# Cú pháp viết tắt tương đương
+# Equivalent short syntax
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 -c api -p
 ```
 
-`--previous` đặc biệt có giá trị khi container rơi vào `CrashLoopBackOff`. Log hiện tại có thể rất ngắn hoặc chưa được tạo vì tiến trình vừa khởi động lại; log của phiên trước thường chứa stack trace, lỗi đọc cấu hình, lỗi kết nối hoặc lý do tiến trình thoát.
+`--previous` is especially valuable when a container enters `CrashLoopBackOff`. Current logs may be very short or not yet produced because the process just restarted; logs from the previous instance often contain stack traces, config read errors, connection errors, or the reason the process exited.
 
-### “Previous container” không phải “previous Pod”
+### "Previous container" is not "previous Pod"
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-| Sự kiện | Log với `--previous` |
+| Event | Logs with `--previous` |
 | --- | --- |
-| Tiến trình trong container `api` thoát, kubelet restart container trong **cùng Pod** | Có thể đọc phiên `api` vừa kết thúc nếu log còn được lưu. |
-| Deployment rollout tạo **Pod mới** để thay Pod cũ | `--previous` ở Pod mới **không** truy xuất log của Pod cũ. |
-| Pod cũ bị xóa và log chỉ nằm trên node | Không thể dựa vào `kubectl logs` để lấy lại lịch sử của Pod đã xóa. Cần nền tảng log tập trung hoặc nguồn lưu trữ khác. |
+| Process in container `api` exits, kubelet restarts the container in the **same Pod** | Can read the just-terminated `api` instance if logs are still retained. |
+| Deployment rollout creates a **new Pod** to replace the old Pod | `--previous` on the new Pod does **not** retrieve logs of the old Pod. |
+| Old Pod is deleted and logs only resided on the node | Cannot rely on `kubectl logs` to recover history of the deleted Pod. A centralized logging platform or other storage source is required. |
 
-`--previous` không phải lịch sử vô hạn: không chọn tùy ý lần restart thứ 2, thứ 3 trong quá khứ, và không bảo đảm dữ liệu còn tồn tại sau xoay vòng log, dọn dẹp container hoặc sự cố node. Nó cũng không trả về “bản Deployment trước” hay “container image trước”.
+`--previous` is not infinite history: it cannot arbitrarily select the 2nd or 3rd past restart, nor does it guarantee data survives log rotation, container cleanup, or node failures. It also does not return the "previous Deployment revision" or "previous container image".
 
-Không sử dụng `-f` như kỳ vọng sẽ tiếp tục thấy các phiên restart trong tương lai khi đang xem `--previous`. Phiên trước đã kết thúc; sau mỗi lần restart, hãy đọc lại log tương ứng và kiểm tra số lần restart.
+Do not use `-f` expecting to keep seeing future restart instances while viewing `--previous`. The previous instance has already ended; after each restart, read the corresponding logs again and check the restart count.
 
-## 5. Quy trình chẩn đoán `CrashLoopBackOff`
+## 5. `CrashLoopBackOff` troubleshooting workflow
 
-Giả sử Pod `checkout-api-7d8f6b8ddc-abc12` liên tục restart container `api`. Thực hiện theo trình tự:
+Suppose Pod `checkout-api-7d8f6b8ddc-abc12` keeps restarting container `api`. Follow this sequence:
 
-**Bước 1 — Xác nhận đúng đối tượng và trạng thái:**
+**Step 1 — Verify the exact object and status:**
 
 ```bash
 kubectl config current-context
@@ -198,46 +198,46 @@ kubectl get pod checkout-api-7d8f6b8ddc-abc12 -n shop -o wide
 kubectl describe pod checkout-api-7d8f6b8ddc-abc12 -n shop
 ```
 
-Trong phần `Containers` của `describe`, chú ý `State`, `Last State`, `Reason`, `Exit Code` và `Restart Count`. Các sự kiện ở cuối có thể cho biết lỗi probe, không mount được volume, thiếu tài nguyên hoặc lỗi pull image. `CrashLoopBackOff` là trạng thái chờ do cơ chế backoff giữa các lần khởi động lại, không phải tên một lỗi duy nhất.
+In the `Containers` section of `describe`, check `State`, `Last State`, `Reason`, `Exit Code`, and `Restart Count`. Events at the bottom may indicate probe failures, volume mount errors, resource shortages, or image pull errors. `CrashLoopBackOff` is a waiting state caused by the backoff mechanism between restarts, not the name of a single error.
 
-**Bước 2 — Lấy log trước khi crash:**
+**Step 2 — Retrieve logs before the crash:**
 
 ```bash
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c api --previous --tail=200 --timestamps=true
 ```
 
-**Bước 3 — So sánh với log hiện tại:**
+**Step 3 — Compare with current logs:**
 
 ```bash
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c api --tail=100 --timestamps=true
 ```
 
-**Bước 4 — Đối chiếu với container khác trong cùng Pod:**
+**Step 4 — Correlate with other containers in the same Pod:**
 
 ```bash
 kubectl logs -n shop checkout-api-7d8f6b8ddc-abc12 \
   -c envoy --since=10m --timestamps=true --tail=100
 ```
 
-Ví dụ: log `api` phiên trước ghi “configuration file missing” lúc 10:02:11; `envoy` vẫn hoạt động và không có lỗi kết nối trong cùng khoảng thời gian. Dữ liệu này hướng việc kiểm tra sang cấu hình và volume của `api`, thay vì vội quy lỗi cho Service hoặc mạng. Cần đối chiếu thêm `describe` và cấu hình workload trước khi kết luận nguyên nhân.
+For example: previous `api` logs state "configuration file missing" at 10:02:11; `envoy` is still running and shows no connection errors in the same time window. This data directs investigation toward `api`'s configuration and volumes, rather than prematurely blaming the Service or network. Always cross-check `describe` and workload configuration before concluding the root cause.
 
-**Bước 5 — Xác nhận phạm vi ảnh hưởng:** nếu có nhiều replica, xem danh sách Pod theo label và so sánh xem chỉ một Pod/Node bị lỗi hay cả Deployment bị ảnh hưởng. Khi rollout đang diễn ra, cần phân biệt Pod cũ với Pod mới.
+**Step 5 — Confirm blast radius:** if there are multiple replicas, list Pods by label and compare whether only one Pod/Node is failing or the entire Deployment is affected. When a rollout is underway, distinguish old Pods from new Pods.
 
-## 6. Thực hành trên cluster: nhiều container và log trước restart
+## 6. Cluster practice: multiple containers and pre-restart logs
 
-Các ví dụ dưới đây sử dụng namespace riêng `log-lab` và image BusyBox. Chỉ triển khai ở cluster học tập hoặc môi trường bạn được phép tạo tài nguyên.
+The examples below use a dedicated namespace `log-lab` and the BusyBox image. Deploy only in a learning cluster or environment where you are permitted to create resources.
 
-### 6.1. Pod gồm init container, ứng dụng và sidecar
+### 6.1. Pod with an init container, application, and sidecar
 
-Tạo namespace:
+Create the namespace:
 
 ```bash
 kubectl create namespace log-lab
 ```
 
-Lưu manifest sau thành `multi-container-logs.yaml`:
+Save the following manifest as `multi-container-logs.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -278,7 +278,7 @@ spec:
           done
 ```
 
-Triển khai và đọc log:
+Deploy and read logs:
 
 ```bash
 kubectl apply -f multi-container-logs.yaml
@@ -292,11 +292,11 @@ kubectl logs -n log-lab multi-container-logs \
   --all-containers=true --prefix=true --timestamps=true --tail=10
 ```
 
-Khi cả hai container chạy, log `web` có các dòng `request=...`, còn `sidecar` có `heartbeat`. Log `init-config` được tạo trước khi container ứng dụng khởi động, và có thể lấy riêng bằng `-c init-config` nếu dữ liệu còn được lưu.
+When both containers are running, `web` logs have `request=...` lines, while `sidecar` has `heartbeat`. The `init-config` log was produced before the application containers started, and can be retrieved individually with `-c init-config` if the data is still retained.
 
-### 6.2. Tạo container lỗi có kiểm soát để thử `--previous`
+### 6.2. Creating a controlled failing container to test `--previous`
 
-Lưu manifest sau thành `restart-demo.yaml`:
+Save the following manifest as `restart-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -318,74 +318,74 @@ spec:
           exit 17
 ```
 
-Sau khi áp dụng, tiến trình cố ý kết thúc với mã lỗi `17`. Kubelet sẽ restart container theo `restartPolicy: Always` và thời gian chờ giữa các lần restart có thể tăng dần:
+After applying, the process intentionally exits with exit code `17`. Kubelet will restart the container according to `restartPolicy: Always`, and the wait time between restarts may increase progressively:
 
 ```bash
 kubectl apply -f restart-demo.yaml
 kubectl get pod restart-demo -n log-lab
 kubectl describe pod restart-demo -n log-lab
 
-# Phiên trước: thường thấy dòng lỗi giả lập và tiến trình thoát
+# Previous run: usually shows the simulated error line and process exit
 kubectl logs -n log-lab restart-demo -c crash \
   --previous --tail=50 --timestamps=true
 
-# Phiên hiện tại: có thể rất ngắn hoặc đang chờ restart
+# Current run: may be very short or waiting to restart
 kubectl logs -n log-lab restart-demo -c crash \
   --tail=50 --timestamps=true
 ```
 
-Nếu chạy `--previous` trước khi container kịp restart lần đầu, lệnh có thể báo không tìm thấy phiên trước. Đợi đến khi `Restart Count` tăng rồi thử lại. Trong bài tập này, “fatal error” là dữ liệu được cố ý ghi để thực hành, không phải sự cố Kubernetes cần sửa.
+If you run `--previous` before the container has restarted for the first time, the command may report that no previous instance was found. Wait until `Restart Count` increases and try again. In this exercise, "fatal error" is intentionally logged data for practice, not a Kubernetes incident to fix.
 
-Có thể kiểm tra số lần restart của container duy nhất trong Pod `restart-demo`:
+You can check the restart count of the single container in Pod `restart-demo`:
 
 ```bash
 kubectl get pod restart-demo -n log-lab \
   -o jsonpath='{.status.containerStatuses[0].restartCount}{"\n"}'
 ```
 
-**Dọn dẹp:** sau khi hoàn thành, xóa hai Pod và namespace thực hành (chỉ khi namespace này được tạo riêng cho bài tập):
+**Cleanup:** after finishing, delete both Pods and the practice namespace (only when this namespace was created specifically for the exercise):
 
 ```bash
 kubectl delete pod multi-container-logs restart-demo -n log-lab
 kubectl delete namespace log-lab
 ```
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `pods "<name>" not found` | Sai namespace, sai tên hoặc Pod đã bị thay/xóa. | Kiểm tra `kubectl config current-context` và `kubectl get pods -n <ns>`; lấy tên Pod mới. |
-| Báo không có container tên `api` trong Pod | Nhầm tên container với tên Pod, image hoặc Deployment. | Xem `kubectl describe pod` hoặc `.spec.containers[*].name`. |
-| `--previous` không tìm thấy container/log trước | Container chưa restart, hoặc log phiên trước đã bị dọn. | Xem `Restart Count` và `Last State`; kiểm tra hệ thống log tập trung nếu cần lịch sử. |
-| `CrashLoopBackOff` nhưng log hiện tại rỗng | Tiến trình thoát sớm, đang chờ restart hoặc ứng dụng không ghi stdout/stderr. | Thử `--previous`, kiểm tra sự kiện và exit code trong `describe`. |
-| `PodInitializing` hoặc ứng dụng chưa có log | Init container chưa xong hoặc đang lỗi. | Xem `kubectl logs <pod> -c <init-container>` và `describe pod`. |
-| Chỉ thấy log một replica | Đang nhắm một Pod hoặc `deployment/<name>`. | Liệt kê các Pod bằng label, sau đó dùng `-l` cùng `--prefix`. |
-| Log thiếu những dòng cũ | Log bị giới hạn dung lượng, xoay vòng hoặc Pod cũ đã mất. | Thu hẹp thời gian cần kiểm tra; tra kho log tập trung để tìm dữ liệu lịch sử. |
-| `kubectl logs` bị ngắt khi node gặp sự cố | Kubelet/node không truy cập được hoặc dữ liệu log không còn trên node. | Kiểm tra trạng thái Pod/Node và sự kiện; dùng hệ thống log tập trung nếu có. |
+| `pods "<name>" not found` | Wrong namespace, wrong name, or Pod was replaced/deleted. | Check `kubectl config current-context` and `kubectl get pods -n <ns>`; get the new Pod name. |
+| Reports no container named `api` in Pod | Confused container name with Pod, image, or Deployment name. | Check `kubectl describe pod` or `.spec.containers[*].name`. |
+| `--previous` cannot find previous container/logs | Container has not restarted yet, or previous instance logs were cleaned up. | Check `Restart Count` and `Last State`; check centralized logging if history is needed. |
+| `CrashLoopBackOff` but current log is empty | Process exits early, is waiting to restart, or app does not write to stdout/stderr. | Try `--previous`, check events and exit code in `describe`. |
+| `PodInitializing` or app has no logs yet | Init container has not finished or is failing. | Check `kubectl logs <pod> -c <init-container>` and `describe pod`. |
+| Only seeing logs from one replica | Targeting a single Pod or `deployment/<name>`. | List Pods by label, then use `-l` with `--prefix`. |
+| Logs missing older lines | Logs truncated by size limit, rotated, or old Pod is gone. | Narrow the time window to inspect; query centralized log store for historical data. |
+| `kubectl logs` interrupted when node has issues | Kubelet/node unreachable or log data no longer on the node. | Check Pod/Node status and events; use centralized logging if available. |
 
-### Lưu ý khi vận hành thực tế
+### Practical operational notes
 
-1. **Chọn đúng cluster, namespace và container.** Trước khi đọc log ở production, xác nhận context và phạm vi Pod/label.
-2. **Giới hạn lượng dữ liệu.** Ưu tiên `--since`, `--tail` hoặc `--limit-bytes`, đặc biệt khi lấy log từ nhiều replica.
-3. **Bảo vệ thông tin nhạy cảm.** Log có thể chứa token, dữ liệu cá nhân, thông tin request hoặc chi tiết nội bộ. Chỉ chia sẻ trích đoạn đã che dữ liệu nhạy cảm và theo phân quyền của tổ chức.
-4. **Dựa vào nhiều tín hiệu.** Kết hợp log, `kubectl describe`, Events, restart count và metrics. Một thông báo lỗi trong log chưa đủ chứng minh nguyên nhân gốc.
-5. **Không coi `kubectl logs` là kho lưu trữ dài hạn.** Để điều tra xuyên rollout hoặc sau khi xóa Pod, cần pipeline log tập trung và chính sách lưu giữ phù hợp.
+1. **Select the right cluster, namespace, and container.** Before reading logs in production, confirm the context and Pod/label scope.
+2. **Limit data volume.** Prefer `--since`, `--tail`, or `--limit-bytes`, especially when fetching logs from multiple replicas.
+3. **Protect sensitive information.** Logs may contain tokens, personal data, request details, or internal specifics. Only share excerpts with sensitive data redacted and according to organizational access policies.
+4. **Rely on multiple signals.** Combine logs, `kubectl describe`, Events, restart count, and metrics. A single error message in logs is not enough to prove the root cause.
+5. **Do not treat `kubectl logs` as long-term storage.** To investigate across rollouts or after Pod deletion, a centralized log pipeline and appropriate retention policy are required.
 
-## 8. Ghi nhớ cách chọn lệnh
+## 8. Quick command reference
 
-| Nhu cầu | Câu lệnh mẫu |
+| Need | Example command |
 | --- | --- |
-| Xem log của một container | `kubectl logs -n ns pod -c app` |
-| Xem nhiều container trong Pod | `kubectl logs -n ns pod --all-containers=true --prefix=true` |
-| Xem log init container | `kubectl logs -n ns pod -c init-config` |
-| Xem log trước lần restart mới nhất | `kubectl logs -n ns pod -c app --previous` |
-| Theo dõi log mới | `kubectl logs -n ns pod -c app -f --tail=50` |
-| Giới hạn thời gian và số dòng | `kubectl logs -n ns pod -c app --since=10m --tail=100` |
-| Xem log nhiều replica | `kubectl logs -n ns -l app=my-app --all-containers=true --prefix=true --tail=50` |
+| View logs of one container | `kubectl logs -n ns pod -c app` |
+| View multiple containers in a Pod | `kubectl logs -n ns pod --all-containers=true --prefix=true` |
+| View init container logs | `kubectl logs -n ns pod -c init-config` |
+| View logs before the latest restart | `kubectl logs -n ns pod -c app --previous` |
+| Stream new logs | `kubectl logs -n ns pod -c app -f --tail=50` |
+| Limit time and line count | `kubectl logs -n ns pod -c app --since=10m --tail=100` |
+| View logs across multiple replicas | `kubectl logs -n ns -l app=my-app --all-containers=true --prefix=true --tail=50` |
 
-Cách suy luận hiệu quả khi xử lý sự cố là xác định **Pod nào**, **container nào**, **phiên hiện tại hay phiên trước**, **khoảng thời gian nào** và **log còn tồn tại ở đâu**. Năm câu hỏi này giúp tránh nhầm log giữa sidecar, ứng dụng, Pod cũ và Pod mới.
+An effective troubleshooting reasoning process is to identify **which Pod**, **which container**, **current or previous instance**, **which time window**, and **where the logs still exist**. These five questions help avoid confusing logs between sidecar, application, old Pod, and new Pod.
 
-### Tài liệu Kubernetes chính thức
+### Official Kubernetes documentation
 
 - [`kubectl logs` — Command reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/)
 - [Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/)

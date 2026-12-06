@@ -1,15 +1,15 @@
-# Phân biệt ánh xạ entity và ánh xạ DTO dạng record trong JPA
+# Distinguishing Entity Mapping and Record DTO Mapping in JPA
 
-Trong ứng dụng Java sử dụng **Jakarta Persistence (JPA)**, cùng một dữ liệu về khách hàng có thể được biểu diễn bằng một **entity class** hoặc một **DTO dạng `record`**. Hai kiểu này có mục đích và vòng đời hoàn toàn khác nhau:
+In Java applications using **Jakarta Persistence (JPA)**, the exact same customer data can be represented as an **entity class** or as a **`record`-based DTO**. The two constructs have completely different purposes and lifecycles:
 
-- **Entity** đại diện cho một đối tượng thuộc mô hình dữ liệu bền vững. JPA nhận biết định danh của nó, ánh xạ thuộc tính và quan hệ xuống cơ sở dữ liệu, đưa instance vào persistence context và theo dõi thay đổi để thực hiện `INSERT`, `UPDATE` hoặc `DELETE`.
-- **DTO (Data Transfer Object) dạng `record`** là một cấu trúc dữ liệu dùng để mang các giá trị giữa các tầng ứng dụng hoặc trả về kết quả truy vấn. Nó thường chỉ chứa các trường cần cho một tác vụ, có cách khởi tạo gọn và các thành phần không thể gán lại sau khi tạo.
+- **An entity** represents an object in the persistent data model. JPA recognizes its identity, maps its attributes and associations to the database, places instances into the persistence context, and tracks changes to execute `INSERT`, `UPDATE`, or `DELETE`.
+- **A `record` DTO (Data Transfer Object)** is a data structure used to carry values across application layers or return query results. It normally holds only the fields required for a specific task, offers concise construction, and prevents reassigning its components after creation.
 
-Điểm cốt lõi: **entity ánh xạ giữa mô hình đối tượng và dữ liệu được quản lý bởi JPA; record DTO ánh xạ dữ liệu từ entity/kết quả truy vấn sang một hình dạng phục vụ trao đổi**. Cùng có trường `id` và `name` không khiến DTO trở thành entity.
+Key point: **an entity maps between the object model and JPA-managed data; a record DTO maps data from entities or query results into a shape suited for exchange**. Merely having `id` and `name` fields does not turn a DTO into an entity.
 
-## 1. Đặt hai loại ánh xạ vào luồng xử lý
+## 1. Placing Both Mappings in the Processing Flow
 
-Giả sử ứng dụng quản lý khách hàng với bảng `customers`:
+Suppose an application manages customers with a `customers` table:
 
 ~~~sql
 CREATE TABLE customers (
@@ -20,22 +20,22 @@ CREATE TABLE customers (
 );
 ~~~
 
-Một quy trình đọc dữ liệu có thể trông như sau:
+A read flow might look like this:
 
 ~~~text
        PostgreSQL / relational database
-                bảng customers
+                table customers
                       |
                       | JDBC, SQL
                       v
                  JPA provider
                       |
-               metadata @Entity
+               @Entity metadata
                       |
                       v
                Customer entity
-             (managed nếu nằm
-           trong persistence context)
+             (managed while inside
+            the persistence context)
                       |
              mapping / projection
                       |
@@ -44,22 +44,22 @@ Một quy trình đọc dữ liệu có thể trông như sau:
          (id, fullName)
                       |
                       v
-          JSON / API / giao diện
+           JSON / API / UI
 ~~~
 
-Ở chiều ghi:
+On the write path:
 
 ~~~text
     JSON request -> RenameCustomerRequest (record)
                            |
-                     kiểm tra dữ liệu
+                     validate input
                            |
                  Application service
                            |
                EntityManager.find(id)
                            |
                     Customer entity
-                    (đang managed)
+                      (managed)
                            |
                 customer.rename(...)
                            |
@@ -68,13 +68,13 @@ Một quy trình đọc dữ liệu có thể trông như sau:
                  UPDATE customers
 ~~~
 
-Ứng dụng có thể **không cần tải một entity đầy đủ** cho một truy vấn chỉ lấy dữ liệu để đọc: JPA hỗ trợ projection bằng biểu thức tạo DTO trực tiếp trong JPQL. Ngược lại, các thao tác cập nhật cần xử lý theo định danh, transaction và trạng thái managed của entity.
+The application may **not even need to load a full entity** for a read-only query: JPA supports projections using constructor expressions directly in JPQL. Conversely, update operations must work through identity, transactions, and managed entity state.
 
-## 2. Entity: ánh xạ dữ liệu bền vững có định danh
+## 2. Entity: Mapping Durable Data with Identity
 
-### 2.1. Khai báo entity chuẩn JPA
+### 2.1. Standard JPA Entity Declaration
 
-Ví dụ dùng Java 17+, Jakarta Persistence 3.x và một persistence unit tên `shopPU`:
+Example using Java 17+, Jakarta Persistence 3.x, and a persistence unit named `shopPU`:
 
 ~~~java
 package com.example.shop.entity;
@@ -105,7 +105,7 @@ public class Customer {
     private long version;
 
     protected Customer() {
-        // JPA cần constructor không tham số, public/protected.
+        // JPA requires a public/protected no-argument constructor.
     }
 
     public Customer(String fullName, String email) {
@@ -115,7 +115,7 @@ public class Customer {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
         this.fullName = newName;
     }
@@ -138,54 +138,54 @@ public class Customer {
 }
 ~~~
 
-Các annotation và cấu trúc ở trên tạo nên **metadata ORM**:
+The annotations and structure above form **ORM metadata**:
 
-| Khai báo | Ý nghĩa với entity |
+| Declaration | Meaning for the Entity |
 | --- | --- |
-| `@Entity` | Đánh dấu class là entity do JPA quản lý khi được đưa vào persistence unit |
-| `@Table(name = "customers")` | Chọn bảng ánh xạ; đây là tên bảng, không phải tên DTO |
-| `@Id` | Xác định thuộc tính định danh (primary key ở schema tương ứng) |
-| `@GeneratedValue` | Khai báo cách sinh khóa chính |
-| `@Column` | Ánh xạ thuộc tính Java sang cột, quy tắc null, độ dài… |
-| `@Version` | Hỗ trợ optimistic locking để phát hiện cập nhật đồng thời |
-| Constructor không tham số | Cho phép provider khởi tạo entity theo yêu cầu của JPA |
+| `@Entity` | Marks the class as a JPA-managed entity when included in the persistence unit |
+| `@Table(name = "customers")` | Selects the mapped table; this is a table name, not a DTO name |
+| `@Id` | Identifies the identifier attribute (primary key in the corresponding schema) |
+| `@GeneratedValue` | Declares how primary keys are generated |
+| `@Column` | Maps a Java attribute to a column, nullability, length, etc. |
+| `@Version` | Supports optimistic locking to detect concurrent updates |
+| No-argument constructor | Allows the provider to instantiate the entity per JPA requirements |
 
-JPA yêu cầu entity class đáp ứng những ràng buộc nhất định, trong đó có constructor không tham số với khả năng truy cập phù hợp và class entity không phải `final`. Các thuộc tính và hành vi được thiết kế để provider có thể tạo instance, quản lý vòng đời và theo dõi trạng thái. Những yêu cầu này khác bản chất với kiểu dữ liệu `record`.
+JPA requires entity classes to satisfy specific constraints, including a no-argument constructor with appropriate visibility and a non-`final` entity class. Attributes and behaviors are designed so the provider can instantiate objects, manage lifecycles, and track state. These requirements differ fundamentally from the `record` data type.
 
-### 2.2. Định danh entity và persistence context
+### 2.2. Entity Identity and the Persistence Context
 
-`Customer` có một định danh bền vững là `id`. Trong cùng một persistence context, JPA bảo đảm một entity có cùng loại và cùng khóa chính được biểu diễn bằng cùng managed instance:
+`Customer` has a persistent identifier `id`. Within the same persistence context, JPA guarantees that an entity of the same type and primary key is represented by the same managed instance:
 
 ~~~java
 Customer first = em.find(Customer.class, 42L);
 Customer second = em.find(Customer.class, 42L);
 
-System.out.println(first == second); // true, nếu entity tồn tại
+System.out.println(first == second); // true, if the entity exists
 ~~~
 
-Trong một transaction, sửa thuộc tính trên managed instance sẽ được provider phát hiện:
+Within a transaction, modifying attributes on the managed instance is detected by the provider:
 
 ~~~java
 em.getTransaction().begin();
 
 Customer customer = em.find(Customer.class, 42L);
 if (customer == null) {
-    throw new IllegalArgumentException("Không tìm thấy khách hàng");
+    throw new IllegalArgumentException("Customer not found");
 }
 customer.rename("Nguyễn Minh Anh");
 
-em.getTransaction().commit(); // Có thể flush SQL UPDATE.
+em.getTransaction().commit(); // May flush SQL UPDATE.
 ~~~
 
-Đoạn mã transaction thủ công giả định `em` là **application-managed EntityManager** dùng `RESOURCE_LOCAL`. Trong Jakarta EE với EntityManager do container quản lý, transaction có thể được điều phối bởi EJB hoặc JTA thay vì gọi `getTransaction()` trực tiếp.
+The manual transaction code assumes `em` is an **application-managed EntityManager** using `RESOURCE_LOCAL`. In Jakarta EE with a container-managed EntityManager, transactions may be coordinated by EJB or JTA rather than calling `getTransaction()` directly.
 
-**Có ID không tự làm một object trở thành managed.** Một entity có thể ở trạng thái mới (new), managed, detached hoặc removed. Việc một instance có được JPA theo dõi hay không phụ thuộc persistence context và thao tác quản lý, không chỉ phụ thuộc giá trị của trường `id`.
+**Having an ID does not automatically make an object managed.** An entity can be in the new, managed, detached, or removed state. Whether an instance is tracked by JPA depends on the persistence context and management operations, not simply the value of its `id` field.
 
-## 3. DTO dạng record: ánh xạ dữ liệu để trao đổi
+## 3. Record DTO: Mapping Data for Exchange
 
-### 3.1. Cấu trúc record
+### 3.1. Record Structure
 
-Java `record` phù hợp với DTO chỉ cần chứa một tập giá trị rõ ràng:
+A Java `record` fits DTOs that only need to carry a clear set of values:
 
 ~~~java
 package com.example.shop.dto;
@@ -194,7 +194,7 @@ public record CustomerCard(Long id, String fullName) {
 }
 ~~~
 
-Java cung cấp tự động constructor nhận các thành phần, accessor và một số phương thức giá trị:
+Java automatically provides a constructor accepting the components, accessors, and value-based methods:
 
 ~~~java
 CustomerCard card = new CustomerCard(42L, "Nguyễn Minh Anh");
@@ -206,15 +206,15 @@ System.out.println(card);
 // CustomerCard[id=42, fullName=Nguyễn Minh Anh]
 ~~~
 
-Record không cần khai báo thủ công `getId()`, `getFullName()`, `equals()`, `hashCode()` hoặc `toString()` cho trường hợp thông thường. Accessor mặc định mang tên thành phần: `id()`, `fullName()`.
+Records do not require manually writing `getId()`, `getFullName()`, `equals()`, `hashCode()`, or `toString()` for ordinary cases. Default accessors take the component names: `id()`, `fullName()`.
 
-Các thành phần của record là `final`: không thể gọi `card.setFullName(...)` hoặc gán lại `card.fullName`. Nếu cần một giá trị mới, tạo record mới:
+Record components are `final`: you cannot call `card.setFullName(...)` or reassign `card.fullName`. When a new value is needed, create a new record:
 
 ~~~java
-CustomerCard updated = new CustomerCard(card.id(), "Tên hiển thị mới");
+CustomerCard updated = new CustomerCard(card.id(), "New Display Name");
 ~~~
 
-Đây là **bất biến nông (shallow immutability)**. Nếu một thành phần chứa đối tượng có thể thay đổi, ví dụ `List<String>`, bản thân dữ liệu bên trong có thể vẫn bị sửa qua tham chiếu. Khi cần DTO thực sự an toàn với collection, nên sao chép phòng vệ:
+This is **shallow immutability**. If a component holds a mutable object such as a `List<String>`, the underlying contents can still be mutated through that reference. When a DTO needs to be genuinely safe with collections, use defensive copying:
 
 ~~~java
 import java.util.List;
@@ -226,29 +226,29 @@ public record CustomerWithTags(Long id, List<String> tags) {
 }
 ~~~
 
-`List.copyOf(...)` tạo danh sách không thể sửa qua các phương thức của `List`, nhưng nếu phần tử bên trong là object mutable thì vẫn phải cân nhắc sao chép sâu.
+`List.copyOf(...)` creates an unmodifiable list with respect to `List` operations, though if elements inside are mutable objects, deep copying must still be considered.
 
-### 3.2. Tại sao không dùng record làm entity JPA tiêu chuẩn?
+### 3.2. Why Not Use a Record as a Standard JPA Entity?
 
-Java record được khai báo là một class `final`, các component có trường `final` và không có constructor không tham số theo mẫu entity truyền thống. Trong khi đó, entity JPA tiêu chuẩn có các yêu cầu về class, constructor và khả năng provider quản lý state không tương thích với record.
+A Java record is declared as a `final` class, its components have `final` fields, and it lacks a no-argument constructor in the traditional entity mold. Meanwhile, standard JPA entities have class, constructor, and provider state-management requirements that are incompatible with records.
 
-Đoạn sau **không phải entity JPA portable hợp lệ**:
+The snippet below **is not a valid portable JPA entity**:
 
 ~~~java
-// KHÔNG dùng làm JPA entity tiêu chuẩn:
+// DO NOT use as a standard JPA entity:
 @Entity
 @Table(name = "customers")
 public record CustomerEntity(Long id, String fullName) {
 }
 ~~~
 
-Dù có thể thêm một số annotation lên record hoặc component, **gắn `@Entity` vào một record không biến nó thành entity hợp lệ theo đặc tả JPA**. Không nên dựa vào hành vi đặc thù của provider để thay thế quy tắc này khi xây dựng mô hình entity portable.
+Even though certain annotations can be placed on a record or its components, **putting `@Entity` on a record does not turn it into a valid entity under the JPA specification**. Do not rely on provider-specific behavior to bypass this rule when building portable entity models.
 
-Lưu ý phạm vi: một số provider hoặc phiên bản có hỗ trợ dùng record làm **value object/embeddable** trong các điều kiện nhất định. Điều đó **không đồng nghĩa** record có thể được dùng làm JPA entity có vòng đời và định danh riêng.
+Scope note: certain providers or versions support using records as **value objects/embeddables** under specific conditions. That **does not mean** a record can be used as a JPA entity with its own lifecycle and identity.
 
-### 3.3. DTO có trường ID nhưng không có identity map
+### 3.3. A DTO Has an ID Field, Yet No Identity Map
 
-Hai record có cùng các giá trị sẽ bằng nhau theo cơ chế `equals()` do Java tạo:
+Two records with identical values compare equal under Java-generated `equals()`:
 
 ~~~java
 CustomerCard a = new CustomerCard(42L, "Mai");
@@ -259,37 +259,37 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.equals(c)); // false
 ~~~
 
-`c` có cùng ID `42L` nhưng `equals()` vẫn trả về `false` vì tên khác nhau. Record so sánh **tập giá trị thành phần**, không áp dụng khái niệm định danh bền vững của JPA.
+`c` shares the same `42L` ID, yet `equals()` returns `false` because the name differs. Records compare **all component values**, rather than applying JPA's persistent identity concept.
 
-Ngược lại, **JPA identity** được xác định theo loại entity và primary key trong persistence context. Chính sách `equals()`/`hashCode()` của entity class là quyết định thiết kế riêng; không được mặc định Java `equals()` của mọi entity luôn dựa trên primary key. Nếu tự cài đặt bằng ID, phải cân nhắc ID chưa được cấp, entity proxy và thay đổi hash code khi persist.
+By contrast, **JPA identity** is determined by entity type and primary key within a persistence context. An entity class's `equals()`/`hashCode()` policy is a separate design decision; never assume Java `equals()` on every entity automatically compares primary keys. If you implement it using IDs, you must account for unassigned IDs, entity proxies, and hash changes upon persist.
 
-## 4. So sánh ánh xạ entity và ánh xạ record DTO
+## 4. Comparing Entity Mapping and Record DTO Mapping
 
-| Tiêu chí | JPA entity | DTO dạng `record` |
+| Criterion | JPA Entity | `record` DTO |
 | --- | --- | --- |
-| Mục đích | Biểu diễn trạng thái bền vững và quan hệ dữ liệu | Mang dữ liệu phù hợp với một màn hình, API hoặc tác vụ |
-| Nguồn ánh xạ | Annotation/XML ORM giữa class và bảng/cột/quan hệ | Mã chuyển đổi hoặc projection từ kết quả truy vấn |
-| Annotation chính | `@Entity`, `@Id`, `@Column`, `@ManyToOne`, `@Version`… | Thường không cần annotation JPA |
-| Quan hệ với persistence unit | Được đăng ký/quét thành managed entity | Không phải managed entity trong PU |
-| Định danh | Có khóa định danh JPA, ví dụ `@Id` | Có thể mang `id` như một giá trị thông thường |
-| Vòng đời JPA | New, managed, detached, removed | Không có vòng đời entity JPA |
-| Dirty checking | Có trên managed entity | Không có |
-| `persist/remove` | Hoạt động với entity hợp lệ trong context/transaction tương ứng | Không dùng trực tiếp cho DTO record |
-| Khả năng thay đổi thuộc tính | Có thể thiết kế phương thức thay đổi trạng thái | Component không gán lại được |
-| Constructor | Cần constructor không tham số theo yêu cầu JPA | Canonical constructor nhận các component |
-| Kế thừa | Có cơ chế inheritance mapping của JPA | Record là `final`, không làm superclass cho class khác |
-| `equals/hashCode` | Do thiết kế entity quyết định | Sinh tự động dựa trên tất cả component |
-| Tải quan hệ lazy | Có thể có thông qua cơ chế ORM | Không tự lazy-load; nhận dữ liệu đã ánh xạ |
-| Trả dữ liệu ra API | Cần kiểm soát field, graph và serialization | Dễ tạo response chỉ gồm các field cần công khai |
-| Tối ưu truy vấn đọc | Có thể tải cả entity và quan hệ tùy truy vấn | Projection trực tiếp có thể chỉ lấy cột cần thiết |
+| Purpose | Represents durable state and data relationships | Carries data tailored to a screen, API, or task |
+| Mapping source | ORM annotations/XML between class and tables/columns/associations | Conversion code or projections from query results |
+| Key annotations | `@Entity`, `@Id`, `@Column`, `@ManyToOne`, `@Version`... | Usually needs no JPA annotations |
+| Relation to persistence unit | Registered/scanned as a managed entity | Not a managed entity in the PU |
+| Identity | Has a JPA identifier key, e.g., `@Id` | Can carry `id` as an ordinary value |
+| JPA lifecycle | New, managed, detached, removed | Has no JPA entity lifecycle |
+| Dirty checking | Yes, on managed entities | None |
+| `persist/remove` | Works on valid entities in matching context/transaction | Not used directly on DTO records |
+| Attribute mutability | Can expose state-mutating domain methods | Components cannot be reassigned |
+| Constructor | Requires no-argument constructor per JPA rules | Canonical constructor accepting components |
+| Inheritance | Supports JPA inheritance mapping mechanisms | Records are `final`; cannot act as a superclass |
+| `equals/hashCode` | Decided by entity design | Auto-generated over all components |
+| Lazy association loading | Supported via ORM mechanisms | Does not lazy-load; receives already-mapped data |
+| Returning data to APIs | Must control fields, graph, and serialization | Easy to build responses exposing only needed fields |
+| Read query optimization | Can load full entity and associations depending on query | Direct projection can select only needed columns |
 
-Bảng trên mô tả **vai trò thường dùng**, không có nghĩa mọi lần đọc entity đều tải tất cả cột hoặc mọi projection đều nhanh hơn trong mọi tình huống. Hiệu năng còn phụ thuộc SQL, index, số lượng dòng, join và cách dùng persistence context.
+The table describes **typical roles**; it does not mean every entity read loads all columns or every projection is faster in every situation. Performance still depends on SQL, indexes, row counts, joins, and persistence context usage.
 
-## 5. Ba cách ánh xạ từ dữ liệu JPA sang DTO record
+## 5. Three Ways to Map JPA Data to a Record DTO
 
-Một record DTO có thể được tạo thủ công từ entity, được xây từ JPQL constructor expression, hoặc được tạo bằng Criteria API. Chọn cách phù hợp với nhu cầu đọc dữ liệu.
+A record DTO can be constructed manually from an entity, built via a JPQL constructor expression, or created using the Criteria API. Choose the approach matching your read needs.
 
-### 5.1. Mapping thủ công sau khi tải entity
+### 5.1. Manual Mapping After Loading the Entity
 
 ~~~java
 package com.example.shop.dto;
@@ -309,7 +309,7 @@ public final class CustomerMapper {
 }
 ~~~
 
-Trong service hoặc query handler:
+In a service or query handler:
 
 ~~~java
 Customer customer = em.find(Customer.class, 42L);
@@ -320,11 +320,11 @@ if (customer == null) {
 CustomerCard card = CustomerMapper.toCard(customer);
 ~~~
 
-Cách này dễ đọc, cho phép áp dụng quy tắc chuyển đổi phức tạp và tái sử dụng mapping. Tuy nhiên, nếu đã tải entity đầy đủ chỉ để trả hai trường, truy vấn có thể phải xử lý nhiều metadata/trạng thái hơn so với một projection trực tiếp. Khi entity chứa quan hệ lazy, truy cập quan hệ trong mapper còn có thể phát sinh truy vấn bổ sung hoặc lỗi nếu context đã đóng.
+This approach is readable, lets you apply complex conversion rules, and makes mappings reusable. However, if you load a full entity solely to return two fields, the query may process more metadata/state than a direct projection. When an entity contains lazy associations, accessing them inside a mapper can also trigger extra queries or fail if the context is closed.
 
-### 5.2. JPQL constructor expression: ánh xạ trực tiếp từ truy vấn
+### 5.2. JPQL Constructor Expression: Direct Projection from the Query
 
-Nếu chỉ cần `id` và `fullName` cho danh sách khách hàng, có thể yêu cầu JPA khởi tạo record trực tiếp:
+When only `id` and `fullName` are needed for a customer list, you can ask JPA to instantiate the record directly:
 
 ~~~java
 import com.example.shop.dto.CustomerCard;
@@ -342,16 +342,16 @@ List<CustomerCard> cards = em.createQuery(
 ).getResultList();
 ~~~
 
-**Cách đọc câu JPQL:**
+**How to read this JPQL query:**
 
-1. `FROM Customer c` sử dụng **tên entity**, không phải tên bảng SQL `customers`.
-2. `c.id` và `c.fullName` là **thuộc tính Java được ánh xạ**, không phải tên cột vật lý `full_name`.
-3. `new com.example.shop.dto.CustomerCard(...)` gọi constructor của record theo đúng thứ tự component: `Long id` rồi `String fullName`.
-4. Kết quả là danh sách `CustomerCard`, không phải danh sách managed `Customer`. JPA không theo dõi sửa đổi trên các record này.
+1. `FROM Customer c` uses the **entity name**, not the SQL table name `customers`.
+2. `c.id` and `c.fullName` are **mapped Java attributes**, not physical column names like `full_name`.
+3. `new com.example.shop.dto.CustomerCard(...)` invokes the record's constructor in exact component order: `Long id`, then `String fullName`.
+4. The result is a list of `CustomerCard`, not a list of managed `Customer` entities. JPA does not track edits on these records.
 
-Constructor expression là cú pháp JPQL tiêu chuẩn. Tên class DTO cần là tên đầy đủ mà provider có thể truy cập; số lượng, thứ tự và kiểu tham số phải tương thích với constructor. Vì record có canonical constructor, nó phù hợp tự nhiên với kiểu projection này.
+Constructor expressions are standard JPQL syntax. The DTO class name must be the fully qualified name accessible to the provider; argument count, order, and types must match the constructor. Because records have a canonical constructor, they fit this projection style naturally.
 
-Ví dụ chỉ lấy một khách hàng:
+Example fetching a single customer:
 
 ~~~java
 List<CustomerCard> result = em.createQuery(
@@ -367,11 +367,11 @@ List<CustomerCard> result = em.createQuery(
 CustomerCard card = result.isEmpty() ? null : result.get(0);
 ~~~
 
-Không cần khai báo `@Entity`, `@Table` hoặc `@Column` trên `CustomerCard`: record được tạo từ giá trị của truy vấn. Tránh viết `em.persist(card)` hay `em.find(CustomerCard.class, ...)` vì nó không phải entity.
+There is no need for `@Entity`, `@Table`, or `@Column` on `CustomerCard`: the record is constructed from query values. Never write `em.persist(card)` or `em.find(CustomerCard.class, ...)` because it is not an entity.
 
-### 5.3. Projection bằng Criteria API
+### 5.3. Projection with the Criteria API
 
-Khi cần xây dựng query động, Criteria API hỗ trợ tạo DTO qua `CriteriaBuilder.construct`:
+When building dynamic queries, the Criteria API supports constructing DTOs via `CriteriaBuilder.construct`:
 
 ~~~java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -393,11 +393,11 @@ query.select(cb.construct(
 List<CustomerCard> cards = em.createQuery(query).getResultList();
 ~~~
 
-Cách này vẫn tạo **record DTO**, không làm record trở thành entity. Nếu dùng thêm JPA static metamodel, có thể giảm việc viết tên thuộc tính dưới dạng chuỗi khi lập Criteria query.
+This still produces a **record DTO** and does not turn the record into an entity. Using the JPA static metamodel can also reduce string-based attribute names in Criteria queries.
 
-### 5.4. Native SQL cần cách ánh xạ riêng
+### 5.4. Native SQL Requires Separate Mapping Mechanisms
 
-Biểu thức `SELECT new ...` ở trên thuộc **JPQL**, không phải cú pháp SQL chuẩn để chạy trực tiếp trong PostgreSQL/MySQL. Với native SQL:
+The `SELECT new ...` expression above belongs to **JPQL**, not standard SQL syntax runnable directly in PostgreSQL/MySQL. With native SQL:
 
 ~~~sql
 SELECT id, full_name
@@ -405,23 +405,23 @@ FROM customers
 WHERE id = ?;
 ~~~
 
-Kết quả có thể được JPA trả về dưới dạng scalar/`Object[]` hoặc được ánh xạ bằng `@SqlResultSetMapping` kết hợp `@ConstructorResult`. Một số provider/framework hỗ trợ trực tiếp record projection với native query, nhưng mức độ hỗ trợ phụ thuộc phiên bản và cấu hình.
+Results can be returned by JPA as scalars/`Object[]` or mapped using `@SqlResultSetMapping` with `@ConstructorResult`. Some providers/frameworks support direct record projections with native queries, though support depends on version and configuration.
 
-Do đó, không nên giả định rằng:
+Therefore, never assume that:
 
 ~~~java
-// Không bảo đảm portable cho mọi JPA provider:
+// Not guaranteed portable across all JPA providers:
 em.createNativeQuery(
     "SELECT id, full_name FROM customers",
     CustomerCard.class
 );
 ~~~
 
-sẽ tự gọi canonical constructor của mọi record DTO. Khi dùng native SQL, hãy chọn cơ chế mapping được provider hỗ trợ rõ ràng hoặc tự chuyển đổi kết quả theo kiểu dữ liệu thực tế.
+will automatically invoke the canonical constructor of every record DTO. When using native SQL, choose a mapping mechanism explicitly supported by your provider or convert results manually according to the actual data types.
 
-## 6. Ánh xạ record khi có quan hệ entity
+## 6. Mapping Records When Entities Have Associations
 
-Entity thường biểu diễn quan hệ qua các reference hoặc collection:
+Entities typically express associations via references or collections:
 
 ~~~java
 @Entity
@@ -437,11 +437,11 @@ public class PurchaseOrder {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal total;
 
-    // Constructor, getters và logic nghiệp vụ.
+    // Constructors, getters, and business logic.
 }
 ~~~
 
-Với một bảng danh sách đơn hàng, giao diện chỉ cần số đơn, tên khách hàng và tổng tiền. Ta có thể tạo record:
+For an order listing table, the UI only needs the order number, customer name, and total amount. We can define a record:
 
 ~~~java
 package com.example.shop.dto;
@@ -456,7 +456,7 @@ public record OrderRow(
 }
 ~~~
 
-Sau đó truy vấn trực tiếp các giá trị cần thiết:
+Then query the needed values directly:
 
 ~~~java
 List<OrderRow> rows = em.createQuery(
@@ -474,32 +474,32 @@ List<OrderRow> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Trong ví dụ này, `o.customer` là **đường dẫn quan hệ entity** trong JPQL; `JOIN` là kết hợp dữ liệu theo mapping của JPA. DTO chỉ chứa `customerName`, không tự mang một proxy `Customer` hoặc tham gia lazy loading.
+In this example, `o.customer` is an **entity association path** in JPQL; `JOIN` combines data per JPA mapping. The DTO holds only `customerName` and does not carry a `Customer` proxy or participate in lazy loading.
 
-Nếu chọn cách tải nhiều `PurchaseOrder` rồi gọi `order.getCustomer().getFullName()` cho từng dòng khi quan hệ customer đang lazy, ứng dụng có thể phát sinh **N+1 queries**. Projection trực tiếp với join thường dễ kiểm soát hình dạng SQL hơn khi chỉ cần một số trường. Tuy nhiên cần kiểm tra truy vấn cuối cùng theo nhu cầu thực tế, đặc biệt với phân trang và quan hệ collection.
+If you instead load many `PurchaseOrder` entities and call `order.getCustomer().getFullName()` per row when `customer` is lazy, the application can suffer **N+1 queries**. Direct projection with joins is usually easier to control in SQL shape when only a few fields are needed. Still verify the final query for real needs, especially with pagination and collection associations.
 
-**Không đưa toàn bộ entity graph vào record chỉ để “đổi tên kiểu”.** Ví dụ `record OrderView(PurchaseOrder order)` vẫn chứa tham chiếu tới entity, có thể kéo theo lazy loading và làm lộ field không mong muốn khi serialization. DTO nên dùng các giá trị hoặc cấu trúc con đã chọn có chủ đích.
+**Never wrap an entire entity graph inside a record just to "rename the type".** For instance, `record OrderView(PurchaseOrder order)` still holds a reference to the entity, which can trigger lazy loading and expose unwanted fields during serialization. DTOs should hold deliberately chosen values or sub-structures.
 
-## 7. Record cho request và response: khác với entity dùng để ghi
+## 7. Request and Response Records: Distinct from Entities Used for Writes
 
-Trong ứng dụng có HTTP API, thường tách rõ hai loại DTO:
+In applications with HTTP APIs, two DTO kinds are commonly separated:
 
 ~~~java
-// Dữ liệu đầu vào của yêu cầu đổi tên.
+// Input payload for a rename request.
 public record RenameCustomerRequest(String fullName) {
     public RenameCustomerRequest {
         if (fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
     }
 }
 
-// Dữ liệu đầu ra cho client.
+// Output payload for clients.
 public record CustomerCard(Long id, String fullName) {
 }
 ~~~
 
-Phương thức service dưới đây chạy trong **Jakarta EE EJB container**; container-managed transaction mặc định của `@Stateless` thường là `REQUIRED`:
+The service method below runs inside a **Jakarta EE EJB container**; the default container-managed transaction of `@Stateless` is normally `REQUIRED`:
 
 ~~~java
 package com.example.shop.service;
@@ -536,19 +536,19 @@ public class CustomerService {
 }
 ~~~
 
-Dòng xử lý là: **request record → kiểm tra nghiệp vụ → managed entity → transaction commit → response record**.
+The processing flow is: **request record → business validation → managed entity → transaction commit → response record**.
 
-Đặc biệt, **không nên dùng request DTO như một entity rồi gọi `persist()` hoặc `merge()` trực tiếp**. Ví dụ client có thể gửi trường `id`, `role` hoặc `balance` giả mạo. Service cần lấy entity bằng định danh hợp lệ, kiểm tra quyền và chỉ áp dụng những thuộc tính được phép sửa. Ranh giới DTO giúp giới hạn dữ liệu API nhận/trả nhưng không thay thế kiểm tra bảo mật và nghiệp vụ.
+In particular, **never treat a request DTO as an entity and pass it directly to `persist()` or `merge()`**. For example, a client could send forged `id`, `role`, or `balance` fields. The service must look up the entity by a valid identifier, enforce authorization, and apply only permitted field updates. DTO boundaries constrain what the API accepts/returns, yet they do not replace security and business checks.
 
-Nếu có optimistic locking bằng `@Version`, có thể đưa phiên bản dữ liệu vào DTO phù hợp và dùng nó khi kiểm tra cập nhật cạnh tranh. Annotation `@Version` vẫn nằm trên entity, nơi JPA quản lý version; record chỉ mang giá trị phiên bản cho giao tiếp.
+When using optimistic locking with `@Version`, the version number can be carried in an appropriate DTO and checked against concurrent updates. The `@Version` annotation still resides on the entity where JPA manages versioning; the record merely transports the version value.
 
-## 8. Những khác biệt về identity và equality cần ghi nhớ
+## 8. Differences in Identity and Equality to Remember
 
-### 8.1. ID của entity là định danh persistence
+### 8.1. An Entity's ID Is Persistence Identity
 
-Với `@Id`, JPA dựa vào ID để xác định hàng dữ liệu và quản lý instance trong persistence context. Sau khi `em.persist(new Customer(...))` và khóa chính được tạo, object entity có thể được quản lý ngay cả khi chưa kết thúc transaction.
+With `@Id`, JPA uses the ID to identify the data row and manage the instance in the persistence context. Once `em.persist(new Customer(...))` runs and the primary key is created, the entity object can be managed even before the transaction ends.
 
-### 8.2. ID trong record DTO chỉ là một trường dữ liệu
+### 8.2. An ID Inside a Record DTO Is Just a Data Field
 
 ~~~java
 CustomerCard before = new CustomerCard(42L, "Mai");
@@ -558,59 +558,59 @@ System.out.println(before.id().equals(after.id())); // true
 System.out.println(before.equals(after));             // false
 ~~~
 
-Hai DTO này có thể chỉ cùng một khách hàng ở hai thời điểm nhưng không bằng nhau theo record value equality. Ngược lại, hai entity instance từ hai persistence context có thể cùng đại diện cho một bản ghi nhưng là hai reference Java khác nhau.
+These two DTOs may refer to the same customer at two moments in time, yet they are unequal under record value equality. Conversely, two entity instances from two persistence contexts can represent the same database record while being two distinct Java references.
 
-### 8.3. Record không tự động nhận cập nhật
+### 8.3. Records Do Not Automatically Receive Updates
 
-Khi record được tạo từ entity:
+Once a record is created from an entity:
 
 ~~~java
 CustomerCard snapshot =
     new CustomerCard(customer.getId(), customer.getFullName());
 
-customer.rename("Tên khác");
+customer.rename("Another Name");
 ~~~
 
-`snapshot.fullName()` vẫn trả về **giá trị tại lúc tạo record**. Record không liên kết hai chiều với entity; JPA không cập nhật record khi entity thay đổi. Đây là đặc tính hữu ích cho response snapshot và khả năng dự đoán dữ liệu, đồng thời đòi hỏi tạo DTO mới nếu muốn lấy trạng thái mới.
+`snapshot.fullName()` still returns **the value at the time the record was created**. A record has no bidirectional link to the entity; JPA does not update the record when the entity changes. This is a useful property for response snapshots and predictability, while requiring a new DTO if updated state is needed.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Gắn `@Entity` lên một `record` | Record không đáp ứng yêu cầu entity JPA tiêu chuẩn | Dùng entity class phù hợp; giữ record ở tầng DTO |
-| `Not a managed type: CustomerCard` | Gọi repository/`EntityManager` như thể DTO là entity | Truy vấn entity và tạo DTO bằng projection hoặc mapper |
-| `Cannot resolve constructor` trong JPQL | Sai tên package, thứ tự hoặc kiểu tham số của record | Khớp chính xác constructor với các biểu thức `SELECT new` |
-| DTO có đầy đủ field nhưng sửa không ghi DB | DTO không được dirty checking | Tải managed entity trong transaction rồi áp dụng thay đổi |
-| API trả trực tiếp entity, gây lỗi lazy serialization | Serializer duyệt quan hệ khi persistence context đã đóng | Trả DTO có field cần dùng, chọn dữ liệu trong transaction/query phù hợp |
-| Danh sách DTO chậm do N+1 | Mapper duyệt quan hệ lazy từng dòng | Dùng projection với join phù hợp hoặc tối ưu fetch strategy |
-| Dùng `equals()` record như so sánh database identity | Record so sánh toàn bộ component | So sánh khóa định danh khi yêu cầu nghiệp vụ là “cùng bản ghi” |
-| Client có thể đổi trường không được phép | Gắn request trực tiếp vào entity hoặc merge object không kiểm soát | Kiểm tra quyền và chỉ map các trường hợp lệ trong service |
-| Đọc bảng native SQL rồi ép trực tiếp sang record | Provider không hỗ trợ mapping constructor tự động | Dùng mapping tường minh hay cơ chế native projection đã được kiểm chứng |
+| Putting `@Entity` on a `record` | Records do not meet standard JPA entity requirements | Use a proper entity class; keep records at the DTO layer |
+| `Not a managed type: CustomerCard` | Calling repository/`EntityManager` as if the DTO were an entity | Query the entity and construct the DTO via projection or mapper |
+| `Cannot resolve constructor` in JPQL | Wrong package name, argument order, or parameter types of the record | Match constructor signature exactly in `SELECT new` expressions |
+| DTO has all fields yet edits do not save to DB | DTOs are not dirty-checked | Load a managed entity inside a transaction and apply updates |
+| API returns entity directly, causing lazy serialization error | Serializer traverses associations after persistence context closes | Return a DTO with needed fields, selecting data inside proper transaction/query |
+| DTO list is slow due to N+1 | Mapper traverses lazy associations row by row | Use a projection with appropriate joins or optimize fetch strategy |
+| Using record `equals()` as database identity comparison | Records compare all components | Compare identifier keys when business logic asks "same record" |
+| Client can modify disallowed fields | Binding request directly to entity or merging unvalidated objects | Check permissions and map only allowed fields inside the service |
+| Reading native SQL and casting directly to a record | Provider does not support automatic constructor mapping | Use explicit mappings or verified native projection mechanisms |
 
-## 10. Chọn cách ánh xạ theo tình huống
+## 10. Choosing the Right Mapping by Scenario
 
-**Tình huống A: thay đổi email khách hàng.** Entity là lựa chọn cần thiết để thực hiện cập nhật theo ID trong transaction. Record request chỉ mang email mới; logic nghiệp vụ xác thực email, quyền chỉnh sửa và tính duy nhất trước khi commit.
+**Scenario A: changing a customer's email.** An entity is needed to perform the update by ID within a transaction. A request record carries only the new email; business logic validates email format, edit permissions, and uniqueness before commit.
 
-**Tình huống B: hiển thị 100 khách hàng với tên và ID.** DTO record với JPQL constructor expression thường phù hợp: chỉ chọn những cột cần dùng, kết quả không được JPA quản lý, dễ chuyển thành JSON.
+**Scenario B: displaying 100 customers with name and ID.** A record DTO with a JPQL constructor expression is usually ideal: only needed columns are selected, results are unmanaged by JPA, and they serialize cleanly to JSON.
 
-**Tình huống C: trang chi tiết khách hàng có lịch sử đơn hàng.** Có thể thiết kế nhiều DTO nhỏ, ví dụ `CustomerDetail` và `OrderRow`, để biểu diễn đúng dữ liệu được phép hiển thị. Lên kế hoạch join, batch, phân trang hoặc các truy vấn riêng cho collection; tránh tải bừa toàn bộ quan hệ rồi để serializer tự duyệt.
+**Scenario C: customer detail page with order history.** Design multiple small DTOs, such as `CustomerDetail` and `OrderRow`, to represent exact allowed display data. Plan joins, batching, pagination, or separate queries for collections rather than loading arbitrary associations and letting a serializer walk them.
 
-**Tình huống D: thực hiện một nghiệp vụ miền phức tạp.** Nên giữ entity với phương thức hành vi rõ nghĩa, invariant và lifecycle JPA; record DTO chỉ là đầu vào/đầu ra. Nếu biến mọi entity thành DTO và tự viết SQL cho tất cả, ứng dụng có thể đánh mất lợi ích dirty checking và mapping quan hệ của ORM.
+**Scenario D: executing complex domain logic.** Keep entities with clear behavioral methods, invariants, and JPA lifecycle; keep record DTOs purely for inputs/outputs. Turning all entities into DTOs and writing raw SQL everywhere forfeits ORM dirty checking and association mapping.
 
-**Tình huống E: tích hợp service khác chỉ nhận JSON.** DTO record tạo ranh giới API ổn định hơn entity nội bộ: có thể đổi tên cột, tối ưu mapping DB hay thay đổi quan hệ nội bộ mà vẫn giữ hợp đồng JSON khi cần.
+**Scenario E: integrating another service that consumes JSON.** Record DTOs create a more stable API boundary than internal entities: you can rename columns, optimize DB mappings, or refactor internal associations while keeping the JSON contract intact when needed.
 
-## 11. Bài tập đọc code
+## 11. Code-Reading Exercises
 
-### Bài 1 — Record có được `persist` không?
+### Exercise 1 — Can a Record Be Passed to `persist`?
 
 ~~~java
 CustomerCard card = new CustomerCard(1L, "Lan");
 em.persist(card);
 ~~~
 
-**Giải thích:** Không hợp lệ vì `CustomerCard` là DTO, không phải entity managed của JPA. Muốn tạo khách hàng, hãy tạo `Customer` với dữ liệu hợp lệ, rồi `em.persist(customer)` trong transaction.
+**Explanation:** Invalid because `CustomerCard` is a DTO, not a JPA-managed entity. To create a customer, instantiate `Customer` with valid data and call `em.persist(customer)` inside a transaction.
 
-### Bài 2 — JPQL nào trả DTO?
+### Exercise 2 — Which JPQL Returns a DTO?
 
 ~~~java
 // A
@@ -621,33 +621,33 @@ SELECT new com.example.shop.dto.CustomerCard(c.id, c.fullName)
 FROM Customer c
 ~~~
 
-**Giải thích:** A trả về entity `Customer`. B tạo `CustomerCard` từ hai thuộc tính. Kết quả B không tham gia persistence context dưới dạng entity.
+**Explanation:** A returns `Customer` entities. B constructs `CustomerCard` from two attributes. Results from B do not participate in the persistence context as entities.
 
-### Bài 3 — Thay tên sau khi tạo record
+### Exercise 3 — Renaming After Creating a Record
 
 ~~~java
 CustomerCard card =
     new CustomerCard(customer.getId(), customer.getFullName());
 
-customer.rename("Tên mới");
+customer.rename("New Name");
 ~~~
 
-**Giải thích:** `card.fullName()` không tự thay đổi. Muốn phản ánh tên mới, tạo `new CustomerCard(customer.getId(), customer.getFullName())` hoặc thực hiện query projection mới.
+**Explanation:** `card.fullName()` does not change automatically. To reflect the new name, create `new CustomerCard(customer.getId(), customer.getFullName())` or run a fresh projection query.
 
-### Bài 4 — Hai record có ID giống nhau
+### Exercise 4 — Two Records Sharing the Same ID
 
 ~~~java
 new CustomerCard(7L, "A")
     .equals(new CustomerCard(7L, "B"));
 ~~~
 
-**Giải thích:** Kết quả `false` vì value equality của record so sánh cả tên. Khi chỉ muốn biết cùng định danh khách hàng, hãy so sánh trường `id` theo logic nghiệp vụ; không coi record equality là JPA entity identity.
+**Explanation:** Evaluates to `false` because record value equality compares the name as well. When only checking whether customer identity matches, compare the `id` field per business rules; do not mistake record equality for JPA entity identity.
 
-## 12. Kết luận
+## 12. Conclusion
 
-- **Entity** là mô hình persistence: có `@Id`, mapping bảng/cột/quan hệ, được quản lý trong persistence context và có thể được JPA theo dõi thay đổi.
-- **Record DTO** là mô hình truyền dữ liệu: được tạo từ giá trị truy vấn hoặc entity, có component bất biến ở mức tham chiếu và không được JPA quản lý như entity.
-- Có thể tạo record từ entity bằng mapper thủ công, hoặc **projection trực tiếp** qua JPQL `SELECT new ...`/Criteria `construct(...)`. Truy vấn native SQL cần cơ chế ánh xạ riêng phù hợp provider.
-- Với luồng ghi, nhận request DTO, truy xuất entity managed, áp dụng nghiệp vụ trong transaction, rồi trả response DTO. Với luồng đọc, chọn projection phù hợp dữ liệu màn hình để tránh lộ field hoặc tải quan hệ không cần thiết.
+- **An entity** is a persistence model: it has `@Id`, table/column/association mappings, is managed in a persistence context, and can be change-tracked by JPA.
+- **A record DTO** is a data transfer model: constructed from query values or entities, with shallow-immutable components, and never managed by JPA as an entity.
+- Records can be built from entities via manual mappers or **direct projections** using JPQL `SELECT new ...`/Criteria `construct(...)`. Native SQL queries require provider-appropriate explicit mappings.
+- On write paths, accept a request DTO, retrieve a managed entity, apply domain logic inside a transaction, and return a response DTO. On read paths, pick projections tailored to UI/API needs to avoid leaking fields or loading unnecessary associations.
 
-Nhớ một phép phân biệt: **“đối tượng này có được JPA quản lý theo định danh và trạng thái để ghi xuống DB không?”** Nếu có, đó là vai trò của **entity**; nếu chỉ mang dữ liệu của một yêu cầu/kết quả, đó là vai trò của **DTO record**.
+Remember one simple test: **"Should JPA manage this object by identity and state to persist changes to the DB?"** If yes, that is the role of an **entity**; if it only carries data for a request or result, that is the role of a **DTO record**.

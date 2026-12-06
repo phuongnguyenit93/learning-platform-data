@@ -1,46 +1,46 @@
-# Chọn phương án sao lưu H2 hoặc PostgreSQL theo tài liệu hiện hành
+# Choosing an H2 or PostgreSQL Backup Strategy According to Current Documentation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Nexus Repository lưu metadata và cấu hình trong database, còn nội dung package thực tế nằm trong Blob Store. Một bản backup chỉ có database hoặc chỉ có Blob Store đều không đủ để phục hồi một Nexus hoạt động đúng. Database có thể trỏ tới blob không còn tồn tại; ngược lại Blob Store có thể chứa artifact mà database không có metadata để tìm kiếm và phân phối. Cần bảo vệ database, Blob Store và các dữ liệu filesystem cần thiết tại những recovery point tương ứng, sau đó kiểm chứng bằng một lần restore thực tế.
+Nexus Repository stores metadata and configuration in its database, while the actual package contents reside in the Blob Store. A backup containing only the database or only the Blob Store is insufficient to restore a properly functioning Nexus instance. The database may point to blobs that no longer exist; conversely, the Blob Store may contain artifacts for which the database lacks metadata to search and serve. You must protect the database, Blob Store, and required filesystem data at corresponding recovery points, then verify the backup with an actual restore test.
 
-Nexus Repository hỗ trợ hai lựa chọn database cho triển khai mới: embedded H2 và external PostgreSQL. Phương án backup khác nhau đáng kể. Với H2, có thể dừng Nexus rồi sao lưu toàn bộ database files hoặc dùng task **Admin - Backup H2 Database**; task này tạm đình chỉ database write trong lúc export. Với PostgreSQL, backup được thực hiện bằng công cụ native của PostgreSQL hoặc dịch vụ managed database bên ngoài Nexus; Nexus không cung cấp một task backup PostgreSQL tương đương H2. PostgreSQL là lựa chọn Sonatype khuyến nghị cho production. (Sonatype: https://help.sonatype.com/en/backup-and-restore.html; https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
+Nexus Repository supports two database options for new deployments: embedded H2 and external PostgreSQL. Their backup strategies differ significantly. For H2, you can stop Nexus and back up all database files, or use the **Admin - Backup H2 Database** task, which temporarily suspends database writes during export. For PostgreSQL, backups are performed using PostgreSQL native tools or a managed database service outside Nexus; Nexus does not provide a PostgreSQL backup task equivalent to the H2 task. PostgreSQL is Sonatype's recommended option for production. (Sonatype: https://help.sonatype.com/en/backup-and-restore.html; https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
 
-Bài thuộc chương **Sao lưu và phục hồi** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối artifact trong build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **Backup and Recovery** chapter in the module on operating Sonatype Nexus Repository to manage and distribute artifacts in build/release workflows. After this lesson, you will be able to:
 
-- Xác định database đang dùng và điều kiện hỗ trợ H2/PostgreSQL.
-- So sánh backup H2 offline với Admin - Backup H2 Database task.
-- Lập backup PostgreSQL bằng native tool hoặc managed database service.
-- Phối hợp database backup với Blob Store backup/replication ở recovery point tương ứng.
-- Xác định filesystem data cần bảo vệ, đặc biệt Node ID và cấu hình.
-- Chọn RPO/RTO và lịch backup phù hợp với workload.
-- Lập runbook restore riêng cho H2 và PostgreSQL.
-- Nhận biết database/blob mismatch và dùng Recovery Mode/Data Repair Tasks đúng version.
-- Kiểm chứng backup bằng restore drill, checksum và consumer smoke test.
-- Bảo vệ backup khỏi mất mát, truy cập trái phép, ransomware và retention sai.
-- Tách same-site restore, disaster recovery và high availability.
-- Tránh những thao tác không được hỗ trợ như copy riêng một file H2 đang hoạt động hoặc chỉnh trực tiếp blob/database storage.
+- Identify the database in use and the support conditions for H2/PostgreSQL.
+- Compare offline H2 backup with the Admin - Backup H2 Database task.
+- Design PostgreSQL backups using native tools or a managed database service.
+- Coordinate database backups with Blob Store backup/replication at corresponding recovery points.
+- Identify filesystem data that must be protected, especially the Node ID and configuration.
+- Choose RPO/RTO targets and backup schedules suited to your workload.
+- Build separate restore runbooks for H2 and PostgreSQL.
+- Recognize database/blob mismatches and use Recovery Mode/Data Repair Tasks appropriate for your version.
+- Validate backups using restore drills, checksums, and consumer smoke tests.
+- Protect backups against loss, unauthorized access, ransomware, and misaligned retention.
+- Distinguish between same-site restore, disaster recovery, and high availability.
+- Avoid unsupported operations such as copying a single H2 file while active or directly modifying blob/database storage.
 
-> **Phạm vi:** Nexus Repository 3.x Self-Hosted; H2 embedded và PostgreSQL external. Các menu, task name, database requirement, recovery task và API tùy version/edition. Ví dụ lệnh PostgreSQL cần được điều chỉnh theo phiên bản PostgreSQL và hệ thống backup thực tế. Bài không coi backup là thành công cho tới khi restore được kiểm chứng. Nexus Repository Cloud có mô hình backup do Sonatype quản lý và không áp dụng nguyên xi runbook Self-Hosted này.
+> **Scope:** Nexus Repository 3.x Self-Hosted; embedded H2 and external PostgreSQL. Menus, task names, database requirements, recovery tasks, and APIs vary by version/edition. Example PostgreSQL commands must be adapted to your actual PostgreSQL version and backup system. This lesson does not consider a backup successful until a restore is verified. Nexus Repository Cloud uses a backup model managed by Sonatype and does not directly use this Self-Hosted runbook.
 
-## 1. Hiểu đúng dữ liệu phải backup
+## 1. Understanding What Data Must Be Backed Up
 
-Một deployment Nexus chứa nhiều loại dữ liệu liên quan:
+A Nexus deployment contains multiple related types of data:
 
-| Thành phần | Vai trò | Cần bảo vệ? | Vì sao |
+| Component | Role | Needs Protection? | Why |
 |---|---|---|---|
-| Database | Component/asset metadata, repository configuration, security và application state | Có | Nexus dùng metadata để tìm và phân phối artifact |
-| File Blob Store | Binary artifact và metadata file trong blob layout | Có | Chứa nội dung thực tế của package |
-| S3/object Blob Store | Binary artifact ngoài filesystem | Có | Cần backup/replication bằng cơ chế object storage |
-| Node ID | Định danh instance | Có | Một số blob metrics/report phụ thuộc Node ID |
-| Data directory filesystem | Configuration, keystore, certificates, các file cần cho deployment | Có chọn lọc | Phục hồi đúng identity/cấu hình |
-| Installation directory | Nexus binaries và runtime files | Quản lý riêng | Có thể cài lại đúng version, nhưng phải pin version/config |
-| Logs | Log điều tra và audit | Theo policy | Phục vụ incident, compliance và troubleshooting |
-| External configuration/secrets | Service files, environment, secret manager references | Có kế hoạch riêng | Phải khôi phục endpoint, TLS, identity và quyền |
+| Database | Component/asset metadata, repository configuration, security, and application state | Yes | Nexus uses metadata to locate and serve artifacts |
+| File Blob Store | Binary artifacts and metadata files in blob layout | Yes | Contains the actual package contents |
+| S3/object Blob Store | Binary artifacts outside the local filesystem | Yes | Requires backup/replication via object storage mechanisms |
+| Node ID | Instance identifier | Yes | Certain blob metrics/reports depend on the Node ID |
+| Data directory filesystem | Configuration, keystores, certificates, and files required for deployment | Selectively | Restores the exact identity and configuration |
+| Installation directory | Nexus binaries and runtime files | Managed separately | Can be reinstalled at the exact version, but version/config must be pinned |
+| Logs | Investigation and audit logs | Per policy | Supports incident investigation, compliance, and troubleshooting |
+| External configuration/secrets | Service files, environment, secret manager references | Separate plan | Must restore endpoints, TLS, identity, and permissions |
 
-Sonatype nhấn mạnh database lưu pointer tới Blob Store chứa component/asset. Nếu database và blob không được backup cùng nhau, database có thể tham chiếu blob không tồn tại. Vì vậy backup phải bao gồm database và repository data được đưa tới một nơi mới theo recovery point tương ứng. (https://help.sonatype.com/en/prepare-a-backup.html)
+Sonatype emphasizes that the database stores pointers to the Blob Store containing components/assets. If the database and blobs are not backed up together, the database may reference non-existent blobs. Therefore, a backup must include the database and repository data brought to a new location at corresponding recovery points. (https://help.sonatype.com/en/prepare-a-backup.html)
 
-### 1.1. Database và Blob Store là một tập dữ liệu logic
+### 1.1. Database and Blob Store Are One Logical Dataset
 
 ~~~mermaid
 flowchart TD
@@ -57,54 +57,54 @@ flowchart TD
     Recovery --> Restore["Restore and validate"]
 ~~~
 
-Ví dụ database ghi component Maven 2.7.1 và asset path tới blob B. Nếu database được backup lúc 02:00 nhưng blob store snapshot được tạo lúc 03:00, hai bản backup có thể phản ánh hai trạng thái khác nhau. Một artifact upload giữa hai thời điểm có thể chỉ xuất hiện trong một phía. Tùy chiều lệch, restore có thể tạo metadata thiếu blob hoặc blob mồ côi chưa có database row.
+For example, the database records Maven component 2.7.1 and an asset path pointing to blob B. If the database is backed up at 02:00 but the Blob Store snapshot is taken at 03:00, the two backups may reflect two different states. An artifact uploaded between those two timestamps may appear on only one side. Depending on the direction of drift, a restore can produce metadata missing its blob or orphaned blobs without a database row.
 
-### 1.2. Dữ liệu cần bảo vệ ngoài database/blob
+### 1.2. Data to Protect Beyond the Database and Blobs
 
-Tài liệu Sonatype yêu cầu backup Node ID trong:
+Sonatype documentation requires backing up the Node ID in:
 
 ~~~text
 $data-dir/keystores/node/
 ~~~
 
-Mỗi Nexus Repository instance có ID riêng. Khi restore hoặc chuyển sang server khác, Node ID cần được khôi phục đúng vị trí để blob storage metrics và một số Nexus Firewall reports hoạt động. Ngoài ra, xác định các cấu hình/certificate/keystore và file data directory cần thiết cho deployment cụ thể. (https://help.sonatype.com/en/prepare-a-backup.html)
+Each Nexus Repository instance has its own ID. When restoring or migrating to another server, the Node ID must be restored to the exact location so that blob storage metrics and certain Nexus Firewall reports work properly. In addition, identify the configuration/certificates/keystores and data directory files required for your specific deployment. (https://help.sonatype.com/en/prepare-a-backup.html)
 
-### 1.3. Không backup installation directory như thể đó là toàn bộ Nexus data
+### 1.3. Do Not Back Up the Installation Directory as If It Were All Nexus Data
 
-Tách rõ:
+Clearly distinguish:
 
-- Installation directory: binary/runtime Nexus.
-- Data directory: database H2 nếu dùng, cấu hình, keystore, logs và các dữ liệu do Nexus quản lý.
-- Blob Store: có thể nằm bên trong hoặc ngoài data directory, trên filesystem hoặc object storage.
-- PostgreSQL: dịch vụ database nằm ngoài instance Nexus.
+- Installation directory: Nexus binaries/runtime.
+- Data directory: H2 database if used, configuration, keystores, logs, and data managed by Nexus.
+- Blob Store: may reside inside or outside the data directory, on a filesystem or object storage.
+- PostgreSQL: a database service located outside the Nexus instance.
 
-Backup chỉ thư mục cài đặt không phục hồi repository components.
+Backing up only the installation directory does not restore repository components.
 
-## 2. Chọn H2 hay PostgreSQL
+## 2. Choosing H2 or PostgreSQL
 
-### 2.1. So sánh nhanh
+### 2.1. Quick Comparison
 
-| Tiêu chí | Embedded H2 | External PostgreSQL |
+| Criterion | Embedded H2 | External PostgreSQL |
 |---|---|---|
-| Vị trí database | Trong data directory của Nexus | Database service riêng |
-| Cách backup DB | Offline file backup hoặc Admin - Backup H2 Database task | PostgreSQL native tools hoặc managed DB backup |
-| Task backup trong Nexus | Có task chuyên dụng | Không có task backup PostgreSQL tương đương |
-| Tác động backup | H2 backup task tạm đình chỉ database writes | Không có global read-only mode; muốn consistency mạnh nhất nên dừng Nexus trong backup window |
-| Blob Store | Backup riêng, đồng bộ recovery point | Backup riêng, đồng bộ recovery point |
-| Scale/production | Phù hợp thử nghiệm/quy mô nhỏ trong giới hạn được hỗ trợ | Phương án Sonatype khuyến nghị cho production |
-| Container deployment | Không hỗ trợ H2 theo System Requirements hiện hành | PostgreSQL được dùng trong triển khai container theo hướng dẫn hỗ trợ |
-| Restore | Khôi phục đúng bộ DB files + blob cùng thời điểm | Restore PostgreSQL + blob + filesystem data, sau đó validate/reconcile |
-| Vận hành | Đơn giản ban đầu, nhưng cần dừng hoặc task có write pause | Cần DBA/managed DB operations và phối hợp Nexus/storage |
+| Database location | Inside Nexus data directory | Separate database service |
+| DB backup method | Offline file backup or Admin - Backup H2 Database task | PostgreSQL native tools or managed DB backup |
+| Backup task in Nexus | Dedicated task available | No equivalent PostgreSQL backup task |
+| Backup impact | H2 backup task temporarily suspends database writes | No global read-only mode; for strongest consistency, stop Nexus during the backup window |
+| Blob Store | Backed up separately, coordinated to the recovery point | Backed up separately, coordinated to the recovery point |
+| Scale/production | Suitable for testing/small scale within supported limits | Sonatype's recommended option for production |
+| Container deployment | H2 is not supported per current System Requirements | PostgreSQL is used in container deployments per supported guidance |
+| Restore | Restore the exact matching DB files + blobs from the same point in time | Restore PostgreSQL + blobs + filesystem data, then validate/reconcile |
+| Operations | Simple initially, but requires downtime or a task with write pause | Requires DBA/managed DB operations and coordination between Nexus and storage |
 
-Sonatype hiện công bố H2 chỉ hỗ trợ workload tối đa 200.000 requests/ngày hoặc 100.000 components; workload vượt giới hạn này không được hỗ trợ và container-based deployments không được hỗ trợ với H2. Sonatype khuyến nghị external PostgreSQL cho tất cả deployment production. Xem System Requirements đúng version trước khi quyết định. (https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
+Sonatype currently states that H2 only supports workloads up to 200,000 requests/day or 100,000 components; workloads exceeding these limits are unsupported, and container-based deployments are unsupported with H2. Sonatype recommends external PostgreSQL for all production deployments. Check the System Requirements for your exact version before deciding. (https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
 
-### 2.2. Chọn theo deployment hiện tại, không chỉ theo mong muốn
+### 2.2. Choose Based on Your Current Deployment, Not Just Preference
 
-Nếu instance đang chạy H2, không thể chỉ đổi file cấu hình rồi coi đó là PostgreSQL. Migration database là một dự án riêng, cần quy trình và công cụ được Sonatype hỗ trợ. Bài này chỉ chọn chiến lược backup/restore cho database hiện tại.
+If an instance is currently running H2, you cannot simply edit a configuration file and treat it as PostgreSQL. Database migration is a separate project requiring Sonatype-supported procedures and tools. This lesson only covers choosing a backup/restore strategy for your existing database.
 
-Nếu đang dùng PostgreSQL, phải xác định database endpoint, version, schema/owner, backup service, WAL/PITR policy và quyền restore. Backup Blob Store phải phối hợp với database recovery point.
+If using PostgreSQL, you must identify the database endpoint, version, schema/owner, backup service, WAL/PITR policy, and restore permissions. Blob Store backups must be coordinated with the database recovery point.
 
-### 2.3. Cây quyết định
+### 2.3. Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -123,44 +123,44 @@ flowchart TD
     PairPG --> Validate
 ~~~
 
-## 3. Chuẩn bị RPO, RTO và backup scope
+## 3. Preparing RPO, RTO, and Backup Scope
 
-### 3.1. RPO và RTO
+### 3.1. RPO and RTO
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa tổ chức chấp nhận mất, thường tính bằng thời gian từ backup/recovery point gần nhất tới sự cố.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để Nexus trở lại cung cấp dịch vụ ở mức chấp nhận được.
+- **RPO (Recovery Point Objective):** the maximum amount of data loss an organization can tolerate, typically measured as the time between the most recent backup/recovery point and an incident.
+- **RTO (Recovery Time Objective):** the target time to bring Nexus back to providing service at an acceptable level.
 
-Ví dụ:
+Examples:
 
-| Profile | RPO ví dụ | RTO ví dụ | Hướng backup |
+| Profile | Example RPO | Example RTO | Backup Direction |
 |---|---:|---:|---|
-| Lab/dev nhỏ | 24 giờ | 1 ngày | Backup ngày, restore khi cần |
-| Build platform team | 4 giờ | 4 giờ | DB snapshot/native backup + blob snapshot theo lịch |
-| Production artifact service | 15 phút đến 1 giờ | 1–4 giờ | PostgreSQL PITR/WAL + blob replication/versioning và runbook đã thử |
-| Multi-region critical | Theo business impact | Theo failover design | DR pattern có replication, standby và test định kỳ |
+| Small lab/dev | 24 hours | 1 day | Daily backup, restore when needed |
+| Build platform team | 4 hours | 4 hours | Scheduled DB snapshot/native backup + blob snapshot |
+| Production artifact service | 15 minutes to 1 hour | 1–4 hours | PostgreSQL PITR/WAL + blob replication/versioning and tested runbook |
+| Multi-region critical | Per business impact | Per failover design | DR pattern with replication, standby, and periodic testing |
 
-Đây là ví dụ hoạch định, không phải cam kết Sonatype. Chọn mục tiêu theo tác động khi mất artifact, tốc độ tạo lại, dependency upstream, release frequency và SLA.
+These are planning examples, not Sonatype guarantees. Choose targets based on the impact of losing artifacts, rebuild speed, upstream dependencies, release frequency, and SLAs.
 
-### 3.2. Xác định backup scope
+### 3.2. Defining Backup Scope
 
-Lập inventory:
+Create an inventory:
 
-- Database engine/version và endpoint.
-- Tên database/schema, role/owner và extension.
-- Tất cả Blob Store, loại filesystem/object storage và vị trí.
+- Database engine/version and endpoint.
+- Database/schema name, role/owner, and extensions.
+- All Blob Stores, filesystem/object storage types, and locations.
 - Nexus data directory.
 - Node ID directory.
-- Certificates/keystores và custom configuration cần thiết.
-- Nexus version/build, Java version và deployment manifests.
+- Required certificates/keystores and custom configuration.
+- Nexus version/build, Java version, and deployment manifests.
 - Reverse proxy/TLS/network configuration.
-- CI/CD secrets và service account recovery process.
-- Audit/log archive nếu policy yêu cầu.
+- CI/CD secrets and service account recovery process.
+- Audit/log archive if required by policy.
 
-Không lưu password database, token hoặc private key trong backup manifest không mã hóa. Backup encryption key phải có quy trình recovery độc lập.
+Do not store database passwords, tokens, or private keys in an unencrypted backup manifest. Backup encryption keys must have an independent recovery process.
 
-### 3.3. Backup metadata manifest
+### 3.3. Backup Metadata Manifest
 
-Mỗi recovery point nên có manifest:
+Each recovery point should have a manifest:
 
 ~~~yaml
 backupId: nexus-prod-2026-11-30T020000Z
@@ -188,74 +188,74 @@ validation:
   restoreTest: "pending"
 ~~~
 
-YAML chỉ là manifest nội bộ minh họa, không phải schema của Nexus API. Thời điểm database/blob/filesystem cần được ghi chính xác để operator biết các recovery point có tương thích hay không.
+This YAML is an illustrative internal manifest, not a Nexus API schema. Database/blob/filesystem timestamps must be recorded accurately so operators know whether recovery points are compatible.
 
-## 4. Backup chung cho cả H2 và PostgreSQL
+## 4. Common Backups for Both H2 and PostgreSQL
 
-### 4.1. Blob Store backup
+### 4.1. Blob Store Backup
 
-Với file Blob Store, backup directory chứa blob. Cấu hình phổ biến đặt tại:
+For a file Blob Store, back up the directory containing the blobs. A common configuration places it at:
 
 ~~~text
 $data-dir/blobs
 ~~~
 
-Nếu Blob Store được cấu hình ở path riêng bên ngoài data directory, phải backup đúng path trong repository/blob store configuration. Nếu backup toàn bộ data directory đồng thời backup Blob Store riêng, loại trừ thư mục blob tương ứng khỏi bản data-directory archive để tránh duplicate lớn. (https://help.sonatype.com/en/prepare-a-backup.html)
+If a Blob Store is configured at a separate path outside the data directory, you must back up the exact path from the repository/blob store configuration. If you back up the entire data directory while also backing up the Blob Store separately, exclude the corresponding blob directory from the data-directory archive to avoid large duplication. (https://help.sonatype.com/en/prepare-a-backup.html)
 
-Với cloud/object storage:
+For cloud/object storage:
 
-- Dùng cơ chế backup/snapshot/replication của cloud provider.
-- Với S3 Blob Store, S3 replication có thể là một phần của backup/DR strategy.
-- Kiểm tra versioning/immutability và khả năng phục hồi object đã xóa.
-- Ghi bucket, region, prefix, lifecycle và encryption key reference.
-- Xác minh replication lag và delete-marker behavior theo thiết kế.
+- Use the cloud provider's backup/snapshot/replication mechanisms.
+- For an S3 Blob Store, S3 replication can be part of your backup/DR strategy.
+- Verify versioning/immutability and the ability to recover deleted objects.
+- Record bucket, region, prefix, lifecycle, and encryption key references.
+- Verify replication lag and delete-marker behavior per your design.
 
-Replication tăng khả năng sẵn sàng nhưng không tự động thay backup bất biến. Một thao tác xóa nhầm hoặc ransomware có thể được replicate sang destination nếu không có versioning/retention phù hợp.
+Replication increases availability, but does not automatically replace immutable backups. An accidental deletion or ransomware event can replicate to the destination without proper versioning/retention.
 
-### 4.2. Filesystem data
+### 4.2. Filesystem Data
 
-Backup các phần data directory được Sonatype yêu cầu hoặc cần cho deployment cụ thể:
+Back up the parts of the data directory required by Sonatype or needed for your specific deployment:
 
-- Node ID: $data-dir/keystores/node/
-- Nexus configuration và properties cần thiết.
-- Security keystore/certificate theo thiết kế instance.
-- Custom configuration ngoài database.
-- File metadata vận hành mà runbook phụ thuộc.
+- Node ID: `$data-dir/keystores/node/`
+- Required Nexus configuration and properties.
+- Security keystores/certificates according to the instance design.
+- Custom configuration stored outside the database.
+- Operational metadata files that your runbook depends on.
 
-Không restore file config cũ đè lên cấu hình mới mà không đánh giá version compatibility. Giữ deployment configuration và secret references như một phần của infrastructure-as-code.
+Do not restore old configuration files over a newer configuration without assessing version compatibility. Maintain deployment configuration and secret references as part of infrastructure-as-code.
 
-### 4.3. Database và Blob Store cùng recovery point
+### 4.3. Database and Blob Store at the Same Recovery Point
 
-Một recovery point phải ghi:
+A recovery point must record:
 
 1. Database snapshot/backup/PITR timestamp.
-2. Blob Store snapshot/backup/replication marker cho từng store.
+2. Blob Store snapshot/backup/replication marker for each store.
 3. Data directory/filesystem snapshot.
 4. Node ID.
-5. Nexus version và deployment configuration.
+5. Nexus version and deployment configuration.
 
-Nếu không thể dừng Nexus, chấp nhận rằng backup có thể có chênh lệch giữa database và blob store. Khi đó phải có recovery/reconciliation procedure và test đã chứng minh có thể khôi phục. Với yêu cầu consistency mạnh nhất, dừng Nexus trong backup window theo hướng dẫn PostgreSQL-backed deployment. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
+If you cannot stop Nexus, accept that the backup may have drift between the database and Blob Store. In that case, you must have a recovery/reconciliation procedure and tests proving you can recover. For the strongest consistency requirements, stop Nexus during the backup window according to the PostgreSQL-backed deployment guidance. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
 
-## 5. Phương án H2: offline backup
+## 5. H2 Strategy: Offline Backup
 
-### 5.1. Khi nên dùng?
+### 5.1. When Should You Use It?
 
-Offline backup là cách rõ ràng để tránh copy database files trong lúc H2 đang bị sửa. Sonatype khuyến nghị định kỳ backup database files khi Nexus đã dừng; backup khi Nexus đang chạy có thể lấy file tại thời điểm chúng đang thay đổi. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
+Offline backup is a straightforward way to avoid copying database files while H2 is being modified. Sonatype recommends periodically backing up database files while Nexus is stopped; backing up while Nexus is running risks capturing files while they are actively changing. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
 
-### 5.2. Quy trình offline backup
+### 5.2. Offline Backup Procedure
 
-1. Thông báo maintenance window và dừng publish/download nếu cần.
-2. Kiểm tra task đang chạy và chờ task hoàn tất.
-3. Stop Nexus Repository, xác nhận process đã dừng hoàn toàn.
-4. Copy toàn bộ thư mục $data-dir/db; không chọn một file đơn lẻ.
-5. Backup các Blob Store tương ứng ở cùng recovery window.
-6. Backup Node ID và filesystem data cần thiết.
-7. Tạo checksum cho các archive/snapshot.
-8. Ghi version, timestamp, backup destination và operator.
-9. Chuyển bản backup sang storage riêng, mã hóa và kiểm tra quyền.
-10. Start Nexus và xác nhận health/smoke test.
+1. Announce the maintenance window and stop publish/download traffic if needed.
+2. Check running tasks and wait for them to complete.
+3. Stop Nexus Repository and confirm the process has stopped completely.
+4. Copy the entire `$data-dir/db` directory; do not select a single file.
+5. Back up the corresponding Blob Stores in the same recovery window.
+6. Back up the Node ID and required filesystem data.
+7. Generate checksums for the archives/snapshots.
+8. Record the version, timestamp, backup destination, and operator.
+9. Transfer the backup to separate storage, encrypt it, and verify permissions.
+10. Start Nexus and verify health/smoke tests.
 
-Ví dụ shell Linux minh họa sau khi service đã stop:
+Illustrative Linux shell example after the service is stopped:
 
 ~~~bash
 BACKUP_ROOT="/mnt/backup/nexus"
@@ -272,75 +272,75 @@ sha256sum "$BACKUP_ROOT/$STAMP/"*.tar.gz \
   > "$BACKUP_ROOT/$STAMP/SHA256SUMS"
 ~~~
 
-Ví dụ chỉ backup thư mục DB và Node ID để minh họa; runbook thực tế phải backup Blob Store cùng các file cấu hình cần thiết và giữ database/blob recovery point tương ứng. Không chạy ví dụ nếu chưa xác định đúng data directory, quyền filesystem, volume mount và service state.
+This example only backs up the DB directory and Node ID for illustration; an actual runbook must back up the Blob Stores along with required configuration files and keep database/blob recovery points aligned. Do not run the example without verifying the exact data directory, filesystem permissions, volume mounts, and service state.
 
-### 5.3. Vì sao phải copy toàn bộ DB directory?
+### 5.3. Why Must You Copy the Entire DB Directory?
 
-Database files là một tập nhất quán. Không chọn riêng một file, rename file hoặc copy khi process còn mở. Sonatype yêu cầu backup complete $data-dir/db directory khi offline. Khi restore, thay toàn bộ DB file cùng point-in-time; không ghép file từ nhiều timestamp. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
+Database files form a consistent set. Do not pick an individual file, rename files, or copy them while the process is open. Sonatype requires backing up the complete `$data-dir/db` directory when offline. When restoring, replace all DB files together from the same point-in-time; do not mix files from multiple timestamps. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
 
-## 6. Phương án H2: Admin - Backup H2 Database task
+## 6. H2 Strategy: Admin - Backup H2 Database Task
 
-### 6.1. Cách hoạt động
+### 6.1. How It Works
 
-Nexus cung cấp task **Admin - Backup H2 Database**. Cấu hình field Location bằng relative path để Nexus lưu backup. Khi task chạy, Nexus export backup data và tạo ZIP chứa H2 database file nexus.mv.db. Database write access bị tạm đình chỉ trong quá trình task tạo backup; Sonatype khuyến nghị schedule task vào off-hours khi thích hợp. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
+Nexus provides the **Admin - Backup H2 Database** task. Configure the Location field with a relative path where Nexus should store the backup. When the task runs, Nexus exports backup data and creates a ZIP containing the H2 database file `nexus.mv.db`. Database write access is temporarily suspended while the task creates the backup; Sonatype recommends scheduling the task during off-hours when appropriate. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
 
-### 6.2. Thiết lập task
+### 6.2. Configuring the Task
 
-Trong Nexus UI:
+In the Nexus UI:
 
-1. Mở **System → Tasks** (menu có thể đổi theo UI/version).
-2. Chọn **Create task**.
-3. Chọn **Admin - Backup H2 Database**.
-4. Đặt task name và relative Location.
-5. Chọn schedule phù hợp; ưu tiên giờ tải thấp.
-6. Save và chạy thử trong staging.
-7. Theo dõi task state/log cho tới khi hoàn tất.
-8. Xác nhận ZIP được tạo, kích thước hợp lý và checksum.
-9. Copy backup ZIP ra storage độc lập; không chỉ giữ trên cùng volume Nexus.
-10. Backup Blob Store và filesystem/Node ID theo cùng recovery point.
+1. Open **System → Tasks** (menu names may vary by UI/version).
+2. Click **Create task**.
+3. Select **Admin - Backup H2 Database**.
+4. Set a task name and a relative Location.
+5. Choose an appropriate schedule; prefer low-traffic hours.
+6. Save and test-run in staging.
+7. Monitor task state/logs until completion.
+8. Confirm the ZIP is created, has a reasonable size, and passes checksum verification.
+9. Copy the backup ZIP to independent storage; do not keep it solely on the same Nexus volume.
+10. Back up the Blob Stores and filesystem/Node ID at the same recovery point.
 
-Không đặt backup directory trên cùng filesystem duy nhất mà Nexus đang dùng nếu sự cố disk có thể làm mất cả source lẫn backup.
+Do not place the backup directory on the same single filesystem used by Nexus if a disk failure could wipe out both the source and the backup.
 
-### 6.3. Tác động của write suspension
+### 6.3. Impact of Write Suspension
 
-Trong lúc task export, database writes tạm dừng. Các thao tác tạo/cập nhật metadata có thể chờ; do đó task nên chạy khi ít build/publish. Không kết luận task đã hoàn tất chỉ từ việc ZIP xuất hiện; kiểm task result/log và verify archive integrity.
+During the task export, database writes are paused. Operations that create or update metadata may wait; therefore, the task should run when build/publish activity is low. Do not assume the task has completed simply because the ZIP file appears; check the task result/log and verify archive integrity.
 
-### 6.4. Restore H2 task backup
+### 6.4. Restoring an H2 Task Backup
 
 1. Stop Nexus.
-2. Tìm backup directory đã cấu hình và xác định ZIP timestamp cần phục hồi.
-3. Extract ZIP.
-4. Thay files trong $data-dir/db bằng database files từ backup package.
-5. Restore corresponding Blob Store backup được tạo cùng thời điểm.
-6. Restore Node ID và filesystem configuration cần thiết.
+2. Locate the configured backup directory and identify the ZIP timestamp to restore.
+3. Extract the ZIP.
+4. Replace the files in `$data-dir/db` with the database files from the backup package.
+5. Restore the corresponding Blob Store backup created at the same time.
+6. Restore the Node ID and required filesystem configuration.
 7. Start Nexus.
-8. Kiểm startup log, repository/component browse và download artifact.
-9. Nếu DB/blob recovery points lệch nhau, chạy quy trình reconciliation được hỗ trợ.
+8. Check startup logs, repository/component browsing, and artifact downloads.
+9. If DB/blob recovery points are out of sync, run a supported reconciliation procedure.
 
-Không chỉ restore ZIP H2 mà bỏ qua Blob Store. Database backup phải đi với đúng Blob Store recovery point. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
+Do not restore only the H2 ZIP while skipping the Blob Store. The database backup must be paired with the matching Blob Store recovery point. (https://help.sonatype.com/en/configure-and-run-the-backup-task.html)
 
-## 7. Phương án PostgreSQL: backup bằng công cụ native/provider
+## 7. PostgreSQL Strategy: Native and Provider Tools
 
-### 7.1. Nguyên tắc
+### 7.1. Principles
 
-Với PostgreSQL-backed Nexus, backup database được quản lý bên ngoài Nexus bằng PostgreSQL-native tools hoặc backup capability của infrastructure provider. Không có task Nexus tương đương Admin - Backup H2 Database cho PostgreSQL.
+For PostgreSQL-backed Nexus, database backups are managed outside Nexus using PostgreSQL-native tools or the infrastructure provider's backup capabilities. There is no Nexus task equivalent to Admin - Backup H2 Database for PostgreSQL.
 
-Nexus Repository không hỗ trợ global read-only mode cho PostgreSQL deployments; hoạt động bình thường, kể cả một số download requests, vẫn có thể cập nhật metadata database. Nếu cần consistency mạnh nhất giữa PostgreSQL database và Blob Store, Sonatype khuyến nghị dừng Nexus trong backup window. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
+Nexus Repository does not support a global read-only mode for PostgreSQL deployments; normal operations, including certain download requests, can still update the metadata database. For the strongest consistency between the PostgreSQL database and Blob Stores, Sonatype recommends stopping Nexus during the backup window. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
 
-### 7.2. Chọn phương thức PostgreSQL backup
+### 7.2. Choosing a PostgreSQL Backup Method
 
-| Phương thức | Mục đích | Cần lưu ý |
+| Method | Purpose | Considerations |
 |---|---|---|
-| pg_dump logical backup | Export database/schema thành file logical | Restore có thể lâu với database lớn; chọn format phù hợp |
-| pg_basebackup physical backup | Backup toàn bộ PostgreSQL cluster/data directory | Cần tuân theo PostgreSQL version/replication requirements |
-| Continuous archiving + WAL/PITR | Khôi phục tới point-in-time | Phải bảo vệ base backup và WAL liên tục, test replay |
-| Managed database snapshots/PITR | Dùng backup service của cloud provider | Kiểm retention, region, encryption, cross-account và restore permissions |
+| pg_dump logical backup | Exports database/schema to a logical file | Restore can take a long time on large databases; choose an appropriate format |
+| pg_basebackup physical backup | Backs up the entire PostgreSQL cluster/data directory | Must satisfy PostgreSQL version/replication requirements |
+| Continuous archiving + WAL/PITR | Recovers to a point in time | Must protect base backups and continuous WAL, and test replay |
+| Managed database snapshots/PITR | Uses the cloud provider's backup service | Check retention, region, encryption, cross-account, and restore permissions |
 
-Chọn công cụ theo quy mô, RPO/RTO, PostgreSQL version và provider. Backup custom-format từ pg_dump đã được nén; không gzip/unzip file custom-format thêm theo kiểu tùy tiện.
+Choose tools based on scale, RPO/RTO, PostgreSQL version, and provider. Custom-format backups from `pg_dump` are already compressed; do not arbitrarily gzip/unzip custom-format files afterward.
 
-### 7.3. Ví dụ pg_dump
+### 7.3. pg_dump Example
 
-Ví dụ logical backup với custom format:
+Example logical backup using custom format:
 
 ~~~bash
 export PGHOST="postgres.example.org"
@@ -352,13 +352,13 @@ pg_dump --format=custom \
   --file="/mnt/backup/nexus/nexus-20261130.dump"
 ~~~
 
-Dùng password file/secret manager theo policy PostgreSQL; không đặt password trực tiếp trong command line hoặc commit vào script. Đảm bảo backup role có privilege phù hợp và database/schema/extensions được bao gồm.
+Use a password file or secret manager per your PostgreSQL policy; never put passwords directly on the command line or commit them into scripts. Ensure the backup role has appropriate privileges and that the database, schema, and extensions are included.
 
-Lệnh là minh họa. Tên database, schema, user, TLS, network và options phải lấy từ deployment thực tế. Đọc pg_dump docs theo đúng PostgreSQL version.
+Commands are illustrative. Database names, schemas, users, TLS, network settings, and options must come from your actual deployment. Consult the `pg_dump` documentation for your exact PostgreSQL version.
 
-### 7.4. Ví dụ pg_basebackup
+### 7.4. pg_basebackup Example
 
-Sonatype đưa ví dụ:
+Sonatype provides the following example:
 
 ~~~bash
 pg_basebackup \
@@ -368,43 +368,43 @@ pg_basebackup \
   -P -v -Xs -R
 ~~~
 
-Trong đó -h là PostgreSQL host, -U là backup user, -D là thư mục backup; thư mục đích phải trống hoặc chưa tồn tại. Các option -P/-v hiển thị progress/verbose, -Xs stream WAL, -R tạo standby configuration trong những trường hợp phù hợp. Kiểm tra PostgreSQL documentation về replication privilege, WAL method và compatibility trước khi sử dụng. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
+Here, `-h` is the PostgreSQL host, `-U` is the backup user, and `-D` is the backup directory; the target directory must be empty or not yet exist. The `-P`/`-v` options display progress/verbose output, `-Xs` streams WAL, and `-R` creates standby configuration where appropriate. Check PostgreSQL documentation regarding replication privileges, WAL methods, and compatibility before use. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
 
-### 7.5. WAL và Point-in-Time Recovery
+### 7.5. WAL and Point-in-Time Recovery
 
-Nếu yêu cầu RPO nhỏ hơn khoảng cách giữa full backups, thiết kế continuous archiving/WAL hoặc managed PITR:
+If your required RPO is smaller than the interval between full backups, design continuous archiving/WAL or managed PITR:
 
-- Bảo vệ base backup và WAL liên tục.
-- Theo dõi WAL archive lag/failure.
-- Test restore tới timestamp/LSN mong muốn.
-- Giữ database recovery point tương thích với Blob Store recovery point.
-- Mã hóa và replicate WAL tới failure domain độc lập.
-- Định kỳ test restore khi WAL thiếu hoặc archive gián đoạn để chứng minh alert hoạt động.
+- Protect base backups and continuous WAL streams.
+- Monitor WAL archive lag and failures.
+- Test restoring to a target timestamp/LSN.
+- Keep the database recovery point compatible with the Blob Store recovery point.
+- Encrypt and replicate WAL to an independent failure domain.
+- Periodically test restores when WAL is missing or archiving is interrupted to prove alerts work.
 
-PITR chỉ phục hồi database tới thời điểm chọn. Nó không tự đưa Blob Store về cùng thời điểm; phải điều phối object/file snapshot hoặc dùng data repair sau restore khi cần.
+PITR only recovers the database to the chosen point in time. It does not automatically bring the Blob Store to the same point in time; you must coordinate object/file snapshots or run post-restore data repair when necessary.
 
-### 7.6. Backup PostgreSQL khi Nexus vẫn chạy?
+### 7.6. Backing Up PostgreSQL While Nexus Is Running?
 
-Về mặt PostgreSQL, công cụ online backup có thể tạo consistent database backup theo cơ chế của PostgreSQL. Tuy nhiên Nexus và Blob Store là hai hệ thống dữ liệu riêng. Nexus không có global read-only mode trong PostgreSQL deployment; request hoạt động có thể cập nhật metadata trong database. Để có consistency mạnh nhất giữa DB và blobs, dừng Nexus trong cửa sổ backup. Nếu business không chấp nhận downtime, cần thiết kế snapshot/replication + Recovery Mode/Data Repair, xác định RPO chấp nhận và thử restore nhiều tình huống; không tuyên bố đây là snapshot nguyên tử chỉ vì từng dịch vụ báo backup thành công. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
+From PostgreSQL's perspective, online backup tools can produce a consistent database backup using PostgreSQL mechanisms. However, Nexus and the Blob Store are two separate data systems. Nexus does not have a global read-only mode in a PostgreSQL deployment; active requests can update metadata in the database. For the strongest consistency between the DB and blobs, stop Nexus during the backup window. If the business cannot tolerate downtime, you must design snapshots/replication + Recovery Mode/Data Repair, define an acceptable RPO, and test multiple restore scenarios; do not claim this is an atomic snapshot simply because each service individually reports backup success. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html)
 
-## 8. Restore PostgreSQL-backed Nexus
+## 8. Restoring PostgreSQL-Backed Nexus
 
-### 8.1. Thứ tự khôi phục
+### 8.1. Restoration Order
 
-Runbook tổng quát của Sonatype:
+Sonatype's general runbook:
 
-1. Restore PostgreSQL bằng native/provider recovery tương ứng với backup method.
-2. Restore Blob Store tương ứng.
-3. Restore filesystem data cần thiết của Nexus.
-4. Start/reconnect Nexus theo kế hoạch.
-5. Validate environment.
-6. Nếu database và Blob Store không đồng bộ, chạy quy trình reconcile được hỗ trợ.
+1. Restore PostgreSQL using the native/provider recovery matching your backup method.
+2. Restore the corresponding Blob Stores.
+3. Restore required Nexus filesystem data.
+4. Start/reconnect Nexus as planned.
+5. Validate the environment.
+6. If the database and Blob Store are out of sync, run the supported reconciliation procedure.
 
-Trước khi start production traffic, khôi phục version/configuration/Node ID phù hợp. Nếu restore vào server mới, bảo đảm Node ID từ backup được đặt vào đúng vị trí theo hướng dẫn Prepare a Backup. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html; https://help.sonatype.com/en/prepare-a-backup.html)
+Before enabling production traffic, restore the matching version, configuration, and Node ID. When restoring to a new server, ensure the Node ID from the backup is placed in the exact location specified by the Prepare a Backup guide. (https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html; https://help.sonatype.com/en/prepare-a-backup.html)
 
-### 8.2. Restore logical dump (mẫu)
+### 8.2. Restoring a Logical Dump (Example)
 
-Ví dụ restore PostgreSQL custom dump trong database đã chuẩn bị:
+Example of restoring a PostgreSQL custom dump into a prepared database:
 
 ~~~bash
 pg_restore \
@@ -416,292 +416,292 @@ pg_restore \
   "/mnt/backup/nexus/nexus-20261130.dump"
 ~~~
 
-Tùy schema, owner, extension, quyền và phương án restore, cần chuẩn bị database trống hoặc chạy đúng quy trình restore của DBA/provider. Không chạy đè lên database Nexus đang hoạt động. Với production, dùng change window, kiểm tra database target và snapshot trước khi restore.
+Depending on schemas, owners, extensions, privileges, and your restore strategy, you must prepare an empty database or follow your DBA/provider's exact restore procedure. Never overwrite an active Nexus database. For production, use a change window, verify the target database, and take a snapshot before restoring.
 
-### 8.3. Restore physical backup/PITR
+### 8.3. Restoring a Physical Backup/PITR
 
-Dùng PostgreSQL-native recovery tương ứng:
+Use the corresponding PostgreSQL-native recovery:
 
-- Dừng Nexus để ngăn application writes.
-- Khôi phục cluster/data directory hoặc tạo managed DB instance từ snapshot/PITR.
-- Xác nhận PostgreSQL version, ownership, extension và connectivity.
-- Kiểm tra thời điểm recovery point.
-- Khôi phục Blob Store và filesystem tương ứng.
-- Chỉ sau khi DB/storage pair được kiểm chứng mới cho Nexus khởi động.
+- Stop Nexus to prevent application writes.
+- Restore the cluster/data directory or provision a managed DB instance from the snapshot/PITR.
+- Verify the PostgreSQL version, ownership, extensions, and connectivity.
+- Verify the recovery point timestamp.
+- Restore the corresponding Blob Stores and filesystem data.
+- Only after the DB/storage pair is verified should Nexus be started.
 
-Không trộn lệnh pg_restore cho logical backup với quy trình physical base backup; chúng là hai loại backup khác nhau.
+Do not mix `pg_restore` commands for logical backups with physical base backup procedures; they are two different backup types.
 
-## 9. Database và Blob Store không đồng bộ: Recovery Mode và Data Repair
+## 9. Database and Blob Store Out of Sync: Recovery Mode and Data Repair
 
-### 9.1. Vì sao mismatch xảy ra?
+### 9.1. Why Do Mismatches Occur?
 
-Các thao tác thêm artifact bao gồm nhiều bước: binary được ghi vào storage, metadata file được ghi cùng artifact, và database row được tạo. Nếu DB backup và Blob Store snapshot diễn ra ở hai thời điểm khác nhau, có thể có khác biệt giữa ba nguồn dữ liệu:
+Adding an artifact involves multiple steps: the binary is written to storage, a metadata file is written alongside the artifact, and a database row is created. If the DB backup and Blob Store snapshot occur at two different times, discrepancies can arise across these three data sources:
 
-- Database row tồn tại nhưng blob/metadata file không có.
-- Blob và metadata file tồn tại nhưng database row thiếu.
-- Metadata file và database row không nhất quán.
-- Artifact bị xóa/restore tại một recovery point nhưng phần còn lại không theo cùng thời điểm.
+- A database row exists, but the blob/metadata file is missing.
+- The blob and metadata file exist, but the database row is missing.
+- The metadata file and database row are inconsistent.
+- An artifact was deleted/restored at one recovery point, while the rest did not align with the same point in time.
 
-Sonatype Data Repair Tasks được thiết kế để so sánh và reconcile những khác biệt này. (https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html)
+Sonatype Data Repair Tasks are designed to compare and reconcile these differences. (https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html)
 
-### 9.2. Task name từ Nexus 3.84+
+### 9.2. Task Names from Nexus 3.84+
 
-Trong Nexus Repository 3.84.0, tên task trên UI đã đổi:
+In Nexus Repository 3.84.0, the UI task names changed:
 
-| Tên cũ | Tên mới ở UI từ 3.84.0 |
+| Old Name | New UI Name from 3.84.0 |
 |---|---|
 | Verify and Repair Data Consistency | Repair - Data Repair Plan |
 | Execute Plan Data Repair | Repair - Execute Data Repair Plan |
 
-Các task mới thay thế Reconcile Component Database From Blob Store cho các recovery scenario được tài liệu mô tả. Chúng cho phép chọn time range, Blob Store và repository ưu tiên. Tên API/task ID có thể khác UI label; xác minh trong instance. (https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html)
+These new tasks replace Reconcile Component Database From Blob Store for documented recovery scenarios. They allow selecting a time range, Blob Store, and preferred repositories. API/task IDs may differ from UI labels; verify in your instance. (https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html)
 
-### 9.3. Quy trình repair an toàn
+### 9.3. Safe Repair Procedure
 
-1. Giữ nguyên bản backup gốc, không ghi đè.
-2. Dựng Nexus trong môi trường recovery/cô lập.
-3. Xác định DB và Blob Store recovery point, vùng lệch và khoảng thời gian thiếu.
-4. Bật Recovery Mode theo hướng dẫn Sonatype khi tình huống yêu cầu.
-5. Chạy Repair - Data Repair Plan để xem dự kiến thay đổi.
-6. Review plan, repository, Blob Store, time range và hướng reconcile.
-7. Chỉ chạy Repair - Execute Data Repair Plan sau khi được phê duyệt.
-8. Đọc task log và kết quả.
-9. Verify component/asset browse, download sample và checksum.
-10. Khi đã nhất quán, thực hiện post-recovery checks và mới mở traffic.
+1. Preserve the original backups untouched; do not overwrite them.
+2. Stand up Nexus in a recovery/isolated environment.
+3. Identify the DB and Blob Store recovery points, the drift window, and the missing time span.
+4. Enable Recovery Mode per Sonatype guidance when the scenario requires it.
+5. Run Repair - Data Repair Plan to preview proposed changes.
+6. Review the plan, repositories, Blob Stores, time range, and reconciliation direction.
+7. Only run Repair - Execute Data Repair Plan after approval.
+8. Inspect task logs and results.
+9. Verify component/asset browsing, sample downloads, and checksums.
+10. Once consistent, perform post-recovery checks before opening traffic.
 
-Không chạy execute repair mù quáng trên production khi chưa hiểu plan. Nếu DB row đang trỏ tới blob không tồn tại, repair có thể không tạo lại được binary; cần backup hoặc upstream/source artifact.
+Never run execute repair blindly in production without understanding the plan. If a DB row points to a non-existent blob, repair may not be able to recreate the binary; you will need another backup or the upstream/source artifact.
 
-### 9.4. Không chỉnh database hoặc blob trực tiếp
+### 9.4. Never Edit the Database or Blobs Directly
 
-Không dùng SQL DELETE/INSERT để sửa component metadata, không xóa/copy file trong blob directory bằng shell để “sửa” repository. Dùng Recovery Mode, Data Repair Tasks, support runbook và công cụ được Sonatype hỗ trợ. Thao tác trực tiếp có thể phá tham chiếu giữa database, metadata và blob.
+Do not use SQL DELETE/INSERT to fix component metadata, and do not delete or copy files inside the blob directory via shell to "repair" a repository. Use Recovery Mode, Data Repair Tasks, support runbooks, and Sonatype-supported tools. Direct manipulation can break references across the database, metadata, and blobs.
 
-## 10. Bảo vệ backup và chống mất bản backup cùng sự cố
+## 10. Protecting Backups Against Co-Located Failure
 
-### 10.1. Tách failure domain
+### 10.1. Separate Failure Domains
 
-Backup không nên chỉ nằm trên cùng disk, VM, account hoặc region với Nexus:
+Backups should not reside solely on the same disk, VM, account, or region as Nexus:
 
-- File backup: copy sang storage khác, account khác hoặc immutable backup vault.
-- Object storage: replication sang account/region khác, có versioning/object lock phù hợp.
-- PostgreSQL: base backup + WAL/PITR ra storage độc lập.
-- Secrets/encryption keys: giữ trong KMS/vault với recovery process riêng.
-- Backup manifest/checksum: lưu cùng backup và hệ thống quản lý runbook.
-- Access: tách người tạo backup, người xóa backup và người restore.
+- File backups: copy to separate storage, a different account, or an immutable backup vault.
+- Object storage: replicate to a different account/region with appropriate versioning/object lock.
+- PostgreSQL: store base backups + WAL/PITR on independent storage.
+- Secrets/encryption keys: keep in a KMS/vault with a separate recovery process.
+- Backup manifests/checksums: store alongside the backup and in your runbook management system.
+- Access: separate the roles that create backups, delete backups, and perform restores.
 
-### 10.2. Encryption và quyền
+### 10.2. Encryption and Permissions
 
-- Mã hóa backup at rest và in transit.
-- Dùng service identity chuyên biệt, quyền tối thiểu.
-- Bật audit cho backup read/delete/restore.
-- Chặn immutable backup khỏi credential production thông thường.
-- Không lưu plaintext database password/private signing key trong archive không mã hóa.
-- Quản lý key recovery; backup bị mã hóa nhưng mất key cũng tương đương mất backup.
+- Encrypt backups at rest and in transit.
+- Use dedicated service identities with least privilege.
+- Enable auditing for backup read/delete/restore operations.
+- Isolate immutable backups from standard production credentials.
+- Never store plaintext database passwords or private signing keys inside unencrypted archives.
+- Manage key recovery; encrypted backups with lost keys are equivalent to lost backups.
 
 ### 10.3. Retention
 
-Giữ nhiều recovery point:
+Retain multiple recovery points:
 
-- Daily/weekly snapshots theo RPO/RTO.
-- Monthly/quarterly archive cho audit hoặc release recovery.
-- PITR/WAL retention theo cửa sổ phục hồi.
-- Immutable copy theo ransomware policy.
-- Bản trước upgrade/migration quan trọng.
+- Daily/weekly snapshots aligned with RPO/RTO.
+- Monthly/quarterly archives for audit or release recovery.
+- PITR/WAL retention covering the recovery window.
+- Immutable copies per ransomware policy.
+- Pre-upgrade/pre-migration snapshots.
 
-Retention phải bao phủ cả database và Blob Store. Giữ database backup 90 ngày nhưng chỉ giữ Blob Store 7 ngày có thể khiến recovery point cũ không còn dữ liệu tương ứng.
+Retention must cover both the database and the Blob Store. Keeping database backups for 90 days while retaining Blob Store data for only 7 days can leave older recovery points without corresponding binary data.
 
-## 11. Kiểm thử backup và restore drill
+## 11. Testing Backups and Restore Drills
 
-### 11.1. Backup job xanh chưa chứng minh phục hồi được
+### 11.1. A Green Backup Job Does Not Prove Recoverability
 
-Restore drill phải kiểm chứng:
+A restore drill must verify:
 
-1. File/archive được đọc, giải nén hoặc restore không lỗi.
-2. PostgreSQL/H2 database mở được.
-3. Nexus start và load repository configuration.
-4. Component/asset metadata xuất hiện.
-5. Artifact tải được từ repository endpoint.
-6. Digest/size khớp manifest.
-7. Security/users/roles và TLS hoạt động.
-8. Node ID và blob metrics hợp lệ.
-9. Proxy/hosted/group repository smoke test pass.
-10. RTO/RPO đạt mục tiêu.
+1. Files/archives can be read, extracted, or restored without error.
+2. The PostgreSQL/H2 database opens cleanly.
+3. Nexus starts and loads repository configuration.
+4. Component/asset metadata appears.
+5. Artifacts can be downloaded from repository endpoints.
+6. Digests/sizes match the manifest.
+7. Security/users/roles and TLS work.
+8. Node ID and blob metrics are valid.
+9. Proxy/hosted/group repository smoke tests pass.
+10. RTO/RPO targets are met.
 
-### 11.2. Lập test set đại diện
+### 11.2. Building a Representative Test Set
 
-| Loại repository | Test cần thực hiện |
+| Repository Type | Required Test |
 |---|---|
-| Maven hosted | Download release JAR/POM và verify SHA-256 |
-| Maven proxy | Resolve cached artifact; nếu test upstream, kiểm cache/reachability |
-| npm hosted/proxy | Query package/version, download tarball và check integrity |
-| Docker | Pull image theo tag/digest, verify manifest/layer |
+| Maven hosted | Download a release JAR/POM and verify SHA-256 |
+| Maven proxy | Resolve a cached artifact; if testing upstream, verify cache/reachability |
+| npm hosted/proxy | Query package/version, download tarball, and check integrity |
+| Docker | Pull image by tag/digest, verify manifest/layers |
 | Raw | GET file, compare size/checksum |
-| Security | Login bằng test user, xác minh role/privilege |
-| Group | Resolve/download qua group URL |
-| Task | Kiểm tra task list/log sau restore |
+| Security | Log in with a test user, verify roles/privileges |
+| Group | Resolve/download via group URL |
+| Task | Check task list/logs after restore |
 
-Không chỉ kiểm tra UI đăng nhập thành công; repository có thể hiển thị nhưng Blob Store hoặc database pointers vẫn lỗi.
+Do not merely confirm that the UI login succeeds; repositories may appear in the UI while Blob Store or database pointers remain broken.
 
-### 11.3. Kiểm tra checksum backup
+### 11.3. Verifying Backup Checksums
 
-Sau khi tạo archive:
+After creating archives:
 
 ~~~bash
 sha256sum nexus-backup-*.tar.gz > SHA256SUMS
 sha256sum --check SHA256SUMS
 ~~~
 
-Với object storage, dùng checksum/provider validation phù hợp; ETag không luôn là MD5 của object khi multipart upload/encryption được dùng. Giữ checksum manifest ngoài cùng failure domain với backup hoặc ký manifest.
+For object storage, use appropriate checksum/provider validation; ETag is not always the object's MD5 when multipart upload or encryption is used. Store checksum manifests outside the same failure domain as the backup, or sign the manifest.
 
-### 11.4. Restore drill và báo cáo
+### 11.4. Restore Drills and Reporting
 
-Ghi:
+Record:
 
 - Backup ID/recovery timestamp.
 - Database engine/version/method.
 - Blob Store snapshots.
 - Nexus version/Node ID.
-- Start/end duration từng bước.
-- Số component/asset trước và sau.
+- Start/end duration for each step.
+- Component/asset counts before and after.
 - Sample digest validation.
-- RPO/RTO đạt hay không.
-- Repair tasks đã chạy và kế hoạch follow-up.
-- Người thực hiện/reviewer/approval.
+- Whether RPO/RTO targets were met.
+- Repair tasks executed and follow-up plans.
+- Operator/reviewer/approval.
 
-## 12. Same-site restore, DR và HA không giống nhau
+## 12. Same-Site Restore, DR, and HA Are Not the Same
 
-### 12.1. Same-site restore
+### 12.1. Same-Site Restore
 
-Đây là pattern cơ bản nhất: backup Nexus định kỳ và restore tại cùng site khi có corruption hoặc data loss. Cần storage đủ lớn, RPO phù hợp và restore test. Sonatype xem đây là pattern nền tảng trước khi triển khai DR phức tạp hơn. (https://help.sonatype.com/en/backup-same-site-restore.html)
+This is the foundational pattern: back up Nexus periodically and restore at the same site when corruption or data loss occurs. It requires sufficient storage, an appropriate RPO, and restore testing. Sonatype considers this the baseline pattern before implementing more complex DR. (https://help.sonatype.com/en/backup-same-site-restore.html)
 
-### 12.2. Disaster recovery site
+### 12.2. Disaster Recovery Site
 
-DR cần bảo vệ database, Blob Store và filesystem tại một failure domain khác. Replication lag quyết định RPO; provisioning/startup/network/validation quyết định RTO. Cần diễn tập failover và failback, không chỉ tạo bản sao bucket/database.
+DR requires protecting the database, Blob Store, and filesystem in a different failure domain. Replication lag determines RPO; provisioning, startup, networking, and validation determine RTO. You must rehearse both failover and failback, not simply create bucket/database replicas.
 
 ### 12.3. High Availability
 
-HA giữ service hoạt động khi một node gặp sự cố; backup bảo vệ khỏi xóa nhầm, corruption hoặc mất dữ liệu logic. Replica không tự thay thế backup vì deletion/corruption có thể lan tới mọi node/replica. Database HA/standby cũng cần backup/PITR và restore plan riêng.
+HA keeps the service running when a node fails; backups protect against accidental deletion, corruption, or logical data loss. Replicas do not automatically replace backups because deletion or corruption can propagate to all nodes/replicas. HA/standby databases also need their own backup/PITR and restore plans.
 
-Sonatype không hỗ trợ PostgreSQL active/active cluster trong yêu cầu hiện hành; mô hình hai node trong sizing tham chiếu là active writer và read node để failover/backup, không phải hai writer đồng thời. (https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
+Sonatype does not support an active/active PostgreSQL cluster under current requirements; the two-node model referenced in sizing is an active writer and a read node for failover/backup, not two simultaneous writers. (https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html)
 
-## 13. Nâng cấp và migration: backup trước khi thay đổi
+## 13. Upgrades and Migrations: Back Up Before Changing
 
-Trước upgrade Nexus hoặc database migration:
+Before a Nexus upgrade or database migration:
 
-1. Đọc upgrade path và compatibility matrix.
-2. Xác định Nexus/Java/PostgreSQL versions.
-3. Backup database, Blob Store và filesystem theo cùng recovery point.
-4. Nếu PostgreSQL, bảo đảm backup hoặc PITR được cấu hình và kiểm chứng.
-5. Ghi lại cấu hình và Node ID.
-6. Thực hiện upgrade/migration trên staging hoặc theo runbook.
-7. Validate repositories, downloads, uploads và task.
-8. Chỉ mở traffic production sau smoke tests.
+1. Review the upgrade path and compatibility matrix.
+2. Identify Nexus/Java/PostgreSQL versions.
+3. Back up the database, Blob Store, and filesystem at the same recovery point.
+4. For PostgreSQL, ensure backups or PITR are configured and verified.
+5. Record configuration and the Node ID.
+6. Perform the upgrade/migration in staging or according to the runbook.
+7. Validate repositories, downloads, uploads, and tasks.
+8. Only open production traffic after smoke tests pass.
 
-Sonatype yêu cầu trước upgrade phải có PostgreSQL database backup hoặc PITR đã được cấu hình và xác minh. Downgrade Nexus version không được hỗ trợ như thao tác đảo ngược đơn giản; khi cần rollback version phải restore instance từ backup theo hướng dẫn. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
+Sonatype requires a configured and verified PostgreSQL database backup or PITR prior to upgrading. Downgrading a Nexus version is not supported as a simple reverse operation; to roll back a version, you must restore the instance from backup according to the documentation. (https://help.sonatype.com/en/upgrade-nexus-repository.html)
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| H2 backup task lâu | Database lớn hoặc task chạy lúc cao điểm | Xem task log, schedule off-hours, dung lượng destination |
-| H2 backup ZIP tồn tại nhưng restore fail | Archive thiếu file, copy lỗi hoặc restore sai timestamp | Kiểm checksum, dùng toàn bộ package cùng timestamp |
-| H2 DB restored nhưng component không tải | Blob Store không cùng recovery point | Restore matching Blob Store; chạy repair plan nếu cần |
-| PostgreSQL restored nhưng Nexus lỗi schema/permission | Version, owner, extension hoặc schema sai | Kiểm PostgreSQL logs, owner/extension và Nexus version |
-| Database có component nhưng blob missing | DB backup mới hơn Blob Store | Data Repair/recovery workflow; phục hồi binary từ backup/upstream |
-| Blob có file nhưng không browse được | Blob snapshot mới hơn DB | Repair plan để recover metadata nếu khả thi |
-| Restore vào server mới, metrics sai | Node ID không khôi phục đúng | Restore files từ keystores/node đúng location |
-| WAL/PITR không tới thời điểm mong muốn | WAL archive gap hoặc retention thiếu | Kiểm archive status, base backup và WAL chain |
-| Backup xanh nhưng checksum sai | Copy/storage corruption hoặc manifest không khớp | Cách ly backup, dùng recovery point khác, kiểm storage |
-| Restore đạt nhưng RTO vượt mục tiêu | Blob volume lớn, restore network chậm hoặc DB recovery lâu | Tối ưu throughput, parallelism và test plan |
-| H2 bị chọn cho container | H2 không được hỗ trợ container deployment | Chuyển sang PostgreSQL theo migration path hỗ trợ |
-| Data repair task name không khớp UI | Nexus version từ 3.84 đổi tên | Dùng Repair - Data Repair Plan/Execute Plan theo phiên bản |
+| H2 backup task takes a long time | Large database or task running during peak hours | Check task logs, schedule off-hours, check destination capacity |
+| H2 backup ZIP exists but restore fails | Archive missing files, copy error, or mismatched timestamp restore | Verify checksums, use the complete package from the same timestamp |
+| H2 DB restored but components fail to download | Blob Store not from the same recovery point | Restore matching Blob Store; run repair plan if needed |
+| PostgreSQL restored but Nexus throws schema/permission errors | Wrong version, owner, extensions, or schema | Check PostgreSQL logs, owner/extensions, and Nexus version |
+| Database has component but blob is missing | DB backup is newer than Blob Store | Data Repair/recovery workflow; recover binary from backup/upstream |
+| Blob has files but cannot be browsed | Blob snapshot is newer than DB | Repair plan to recover metadata if feasible |
+| Restored to new server, metrics are wrong | Node ID was not restored properly | Restore files from `keystores/node` to the exact location |
+| WAL/PITR cannot reach target timestamp | WAL archive gap or insufficient retention | Check archive status, base backups, and WAL chain |
+| Backup job green but checksum fails | Copy/storage corruption or mismatched manifest | Quarantine backup, use another recovery point, inspect storage |
+| Restore succeeds but RTO exceeds target | Large blob volume, slow restore network, or slow DB recovery | Optimize throughput, parallelism, and test plan |
+| H2 chosen for container | H2 is unsupported for container deployments | Migrate to PostgreSQL following the supported migration path |
+| Data repair task name does not match UI | Renamed starting in Nexus version 3.84 | Use Repair - Data Repair Plan/Execute Plan per your version |
 
-### 14.1. Khi nào cần dừng và gọi Sonatype Support?
+### 14.1. When to Stop and Call Sonatype Support?
 
-- PostgreSQL database corruption hoặc không thể start.
-- Recovery Mode/Data Repair báo lỗi không rõ.
-- Blob Store/database lệch lớn và có nguy cơ mất metadata.
-- Restore có thể làm mất artifact production hoặc ảnh hưởng nhiều repository.
-- Migration/upgrade backup không tương thích.
-- Không xác định được recovery point an toàn.
+- PostgreSQL database corruption or inability to start.
+- Recovery Mode/Data Repair reports unclear errors.
+- Large Blob Store/database mismatch with risk of metadata loss.
+- Restoring could cause production artifact loss or affect multiple repositories.
+- Incompatible migration/upgrade backup.
+- Unable to identify a safe recovery point.
 
-Giữ nguyên backup gốc, task logs, Nexus logs, PostgreSQL logs, manifest và timeline. Không thử nhiều thao tác sửa phá hủy lên bản restore duy nhất.
+Preserve the original backups, task logs, Nexus logs, PostgreSQL logs, manifests, and timeline. Do not run multiple destructive repair attempts against your only restored copy.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Xác định database và backup scope
+### Exercise 1 — Identify Database and Backup Scope
 
-Trên một Nexus staging, xác định H2 hay PostgreSQL, data directory, Blob Store types, Node ID và filesystem config. Tạo inventory, RPO/RTO, retention và người phụ trách.
+On a staging Nexus instance, identify H2 vs. PostgreSQL, data directory, Blob Store types, Node ID, and filesystem configuration. Create an inventory, RPO/RTO, retention policy, and owner assignments.
 
-### Bài 2 — H2 offline backup/restore
+### Exercise 2 — H2 Offline Backup/Restore
 
-1. Dừng Nexus staging.
-2. Backup toàn bộ data-dir/db, Blob Store và Node ID.
-3. Tạo SHA256SUMS và copy ra storage độc lập.
-4. Dựng môi trường restore riêng.
-5. Khôi phục đúng toàn bộ DB files và Blob Store cùng recovery point.
-6. Start Nexus, download Maven/Raw sample và verify checksum.
+1. Stop staging Nexus.
+2. Back up the full `data-dir/db`, Blob Store, and Node ID.
+3. Generate `SHA256SUMS` and copy to independent storage.
+4. Stand up a separate restore environment.
+5. Restore the exact full DB files and Blob Store from the same recovery point.
+6. Start Nexus, download a Maven/Raw sample, and verify its checksum.
 
-### Bài 3 — H2 Backup Task
+### Exercise 3 — H2 Backup Task
 
-Tạo Admin - Backup H2 Database task trong staging. Theo dõi write suspension và task result, kiểm tra ZIP, restore trên môi trường riêng cùng Blob Store backup và so số component trước/sau.
+Create an Admin - Backup H2 Database task in staging. Observe write suspension and task results, inspect the ZIP, restore in a separate environment alongside a Blob Store backup, and compare component counts before and after.
 
-### Bài 4 — PostgreSQL native backup
+### Exercise 4 — PostgreSQL Native Backup
 
-Trong staging dùng PostgreSQL:
+In staging using PostgreSQL:
 
-1. Xác định DB owner, version, schema, extension và backup role.
-2. Tạo pg_dump custom hoặc pg_basebackup theo phương án DBA chọn.
-3. Đồng bộ backup với Blob Store snapshot.
-4. Ghi recovery point và checksum.
-5. Restore DB + Blob Store + filesystem vào môi trường cô lập.
-6. Chạy consumer smoke tests.
+1. Identify the DB owner, version, schema, extensions, and backup role.
+2. Create a `pg_dump` custom backup or `pg_basebackup` per your DBA's chosen method.
+3. Coordinate the backup with a Blob Store snapshot.
+4. Record the recovery point and checksums.
+5. Restore DB + Blob Store + filesystem into an isolated environment.
+6. Run consumer smoke tests.
 
-### Bài 5 — Mô phỏng DB/blob mismatch
+### Exercise 5 — Simulate DB/Blob Mismatch
 
-Dùng bản staging disposable: tạo một recovery point DB và một Blob Store point có thời gian lệch, sau đó restore. Chạy Repair - Data Repair Plan, review plan rồi Execute Data Repair Plan. Xác minh artifact/metadata được reconcile và ghi rõ phần không thể phục hồi.
+Using a disposable staging instance: create a DB recovery point and a Blob Store point with timestamp drift, then restore them. Run Repair - Data Repair Plan, review the plan, and then Execute Data Repair Plan. Verify which artifacts/metadata are reconciled and document what cannot be recovered.
 
-### Bài 6 — Kiểm thử RPO/RTO
+### Exercise 6 — RPO/RTO Testing
 
-Đo tổng thời gian backup, copy offsite, PostgreSQL restore, Blob Store restore, Nexus startup và validation. So với mục tiêu; điều chỉnh frequency, storage throughput và automation để đạt RPO/RTO.
+Measure total time for backup, offsite copy, PostgreSQL restore, Blob Store restore, Nexus startup, and validation. Compare against targets; adjust frequency, storage throughput, and automation to meet RPO/RTO.
 
-### Bài 7 — Backup trước upgrade
+### Exercise 7 — Pre-Upgrade Backup
 
-Lập checklist pre-upgrade có PostgreSQL backup/PITR verification, Blob Store snapshot, Node ID, config, version inventory và restore test. Tạo quyết định go/no-go dựa trên bằng chứng.
+Create a pre-upgrade checklist including PostgreSQL backup/PITR verification, Blob Store snapshot, Node ID, configuration, version inventory, and restore test. Make a go/no-go decision based on evidence.
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] Đã xác định chính xác database engine/version và deployment topology.
-- [ ] Đã đánh giá H2 theo request/component limit và container support.
-- [ ] Có quyết định dùng H2 hay PostgreSQL phù hợp workload; production ưu tiên PostgreSQL theo khuyến nghị Sonatype.
-- [ ] Database backup và Blob Store backup có recovery point tương ứng.
-- [ ] Đã backup mọi Blob Store, gồm external file/object storage.
-- [ ] Đã backup Node ID trong data-dir/keystores/node.
-- [ ] Đã xác định filesystem config/certificate/keystore cần phục hồi.
-- [ ] H2 offline backup dừng Nexus và copy toàn bộ data-dir/db.
-- [ ] H2 Backup Task có schedule off-hours và kiểm tra write suspension.
-- [ ] H2 restore dùng toàn bộ file cùng timestamp, không ghép file rời.
-- [ ] PostgreSQL backup dùng native/provider tool, không tìm task backup H2 thay thế.
-- [ ] PostgreSQL consistency plan tính tới việc Nexus không có global read-only mode.
-- [ ] Nếu cần consistency mạnh, đã có backup window dừng Nexus.
-- [ ] PITR/WAL chain được giám sát và thử restore nếu dùng.
-- [ ] Backup được mã hóa, checksum, lưu ngoài failure domain và có immutable copy phù hợp.
-- [ ] Encryption keys/secret recovery có owner và quy trình độc lập.
-- [ ] Có RPO/RTO và retention được business/security phê duyệt.
-- [ ] Có restore drill định kỳ, đo thời gian và validate artifact checksum.
-- [ ] Đã biết Recovery Mode/Data Repair task naming theo Nexus version.
-- [ ] Không chạy execute repair nếu chưa review plan và không có backup gốc.
-- [ ] Không sửa trực tiếp SQL/database tables hoặc blob directories.
-- [ ] Có backup trước upgrade/migration và restore path đã kiểm chứng.
-- [ ] Same-site restore, DR và HA có runbook riêng.
-- [ ] Có owner, approval, log, checksum manifest và chain of custody cho mỗi recovery point.
+- [ ] Database engine/version and deployment topology are accurately identified.
+- [ ] H2 has been evaluated against request/component limits and container support.
+- [ ] A workload-appropriate decision between H2 and PostgreSQL has been made; production prioritizes PostgreSQL per Sonatype guidance.
+- [ ] Database backups and Blob Store backups have corresponding recovery points.
+- [ ] All Blob Stores are backed up, including external file/object storage.
+- [ ] Node ID in `data-dir/keystores/node` is backed up.
+- [ ] Filesystem configuration/certificates/keystores needed for recovery are identified.
+- [ ] H2 offline backup stops Nexus and copies the entire `data-dir/db`.
+- [ ] H2 Backup Task is scheduled off-hours and write suspension is verified.
+- [ ] H2 restore uses all files from the same timestamp without mixing partial files.
+- [ ] PostgreSQL backup uses native/provider tools rather than looking for an H2 backup task equivalent.
+- [ ] PostgreSQL consistency plan accounts for Nexus lacking a global read-only mode.
+- [ ] If strong consistency is required, a backup window that stops Nexus is established.
+- [ ] PITR/WAL chain is monitored and restore-tested if used.
+- [ ] Backups are encrypted, checksummed, stored outside the failure domain, and have appropriate immutable copies.
+- [ ] Encryption keys/secret recovery has an owner and an independent procedure.
+- [ ] RPO/RTO and retention are approved by business/security.
+- [ ] Periodic restore drills are conducted, timed, and validate artifact checksums.
+- [ ] Recovery Mode/Data Repair task naming is known for your Nexus version.
+- [ ] Execute repair is never run without reviewing the plan and keeping original backups.
+- [ ] SQL/database tables and blob directories are never modified directly.
+- [ ] Pre-upgrade/pre-migration backups and verified restore paths exist.
+- [ ] Same-site restore, DR, and HA have separate runbooks.
+- [ ] Each recovery point has an owner, approval, logs, checksum manifest, and chain of custody.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): tổng quan chiến lược backup theo H2/PostgreSQL và Blob Store.
-2. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): Blob Store, Node ID, filesystem và database backup scope.
-3. [Sonatype — Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html): offline H2 backup, Admin - Backup H2 Database và restore.
-4. [Sonatype — Backup and Restore a PostgreSQL-Backed Deployment](https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html): native/provider backup, consistency, restore và reconciliation.
-5. [Sonatype — Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): Recovery Mode, data repair plan/execute và tên task từ Nexus 3.84.0.
-6. [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): H2 limits, PostgreSQL recommendation và database requirements.
-7. [Sonatype — Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html): pattern backup/restore cơ bản và RPO/RTO.
-8. [Sonatype — Resiliency and High Availability](https://help.sonatype.com/en/resiliency-and-high-availability.html): database/blob consistency, recovery và HA considerations.
-9. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): backup/PITR prerequisite và post-upgrade validation.
+1. [Sonatype — Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): overview of backup strategies by H2/PostgreSQL and Blob Store.
+2. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): Blob Store, Node ID, filesystem, and database backup scope.
+3. [Sonatype — Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html): offline H2 backup, Admin - Backup H2 Database, and restore.
+4. [Sonatype — Backup and Restore a PostgreSQL-Backed Deployment](https://help.sonatype.com/en/back-up-and-restore-postgresql-backed-deployments.html): native/provider backup, consistency, restore, and reconciliation.
+5. [Sonatype — Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): Recovery Mode, data repair plan/execute, and task names from Nexus 3.84.0.
+6. [Sonatype — Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): H2 limits, PostgreSQL recommendation, and database requirements.
+7. [Sonatype — Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html): foundational backup/restore pattern and RPO/RTO.
+8. [Sonatype — Resiliency and High Availability](https://help.sonatype.com/en/resiliency-and-high-availability.html): database/blob consistency, recovery, and HA considerations.
+9. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): backup/PITR prerequisites and post-upgrade validation.

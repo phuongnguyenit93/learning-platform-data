@@ -1,47 +1,47 @@
-# Phân biệt cơ sở dữ liệu khởi động xong với đã sẵn sàng nhận truy vấn
+# Distinguishing a Started Database from One Ready to Accept Queries
 
-> **Chương:** Cơ sở dữ liệu và khởi tạo  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Database and Initialization  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; practicing reproducible development or integration-test stacks, handling dependencies, secrets, persistent data, and runtime failures.
 
-Bạn chạy `docker compose up -d`. Service `db` xuất hiện với trạng thái `running`, nhưng API lập tức báo `connection refused`, `password authentication failed` hoặc `relation "orders" does not exist`. Điều này không nhất thiết mâu thuẫn: **container đã khởi động**, **database chấp nhận kết nối**, **truy vấn SQL có xác thực thành công** và **schema mà ứng dụng cần đã sẵn sàng** là những mốc khác nhau.
+You run `docker compose up -d`. The `db` service appears with status `running`, yet the API immediately reports `connection refused`, `password authentication failed`, or `relation "orders" does not exist`. This is not necessarily contradictory: **the container has started**, **the database is accepting connections**, **authenticated SQL queries succeed**, and **the schema required by the application is ready** are distinct milestones.
 
-Đối với PostgreSQL trong Docker Compose, còn một chi tiết quan trọng: trong **lần đầu tạo cluster trên data directory trống**, official image phải chạy `initdb`, cấu hình người dùng/database, thực thi các script tại `/docker-entrypoint-initdb.d` nếu có, dừng server tạm rồi mới chạy server chính. Một healthcheck viết thiếu chặt chẽ có thể khiến bạn hiểu nhầm quá trình này. Ngược lại, ngay cả một healthcheck `pg_isready` đúng cũng **chỉ xác nhận server đang chấp nhận kết nối ở mức nhất định**, không chứng minh bảng do migration tạo đã tồn tại.
+For PostgreSQL in Docker Compose, there is another important detail: during **the first time creating a cluster on an empty data directory**, the official image must run `initdb`, configure users/databases, execute scripts in `/docker-entrypoint-initdb.d` if present, stop the temporary server, and only then start the main server. A loosely written healthcheck can cause you to misinterpret this process. Conversely, even a proper `pg_isready` healthcheck **only confirms the server is accepting connections at a basic level**; it does not prove migration-created tables exist.
 
-Bài này hướng dẫn cách đánh giá từng mốc, sử dụng `depends_on: condition: service_healthy` đúng phạm vi, xây dựng **công việc bootstrap/migration hữu hạn** với `service_completed_successfully` và vẫn chuẩn bị retry ở phía ứng dụng sau khi stack đã khởi động.
+This lesson guides you through evaluating each milestone, using `depends_on: condition: service_healthy` within its proper scope, building a **finite bootstrap/migration job** with `service_completed_successfully`, and still preparing application-side retries after the stack starts.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Docker container state**, **database process readiness**, **authenticated SQL readiness**, **schema/data readiness** và **application readiness**.
-2. Hiểu vì sao `depends_on` dạng ngắn, `service_started` và `service_healthy` không có cùng ý nghĩa.
-3. Dùng `pg_isready` một cách đúng đắn, biết giới hạn của nó và khi nào cần `psql` thực thi truy vấn có xác thực.
-4. Giải thích quá trình bootstrap của official PostgreSQL image, tác dụng của `/docker-entrypoint-initdb.d` và vòng đời named volume.
-5. Thiết kế luồng **db healthy → bootstrap job exit 0 → app chạy truy vấn** bằng Docker Compose.
-6. Chạy một lab mà giai đoạn đầu **DB đã healthy nhưng truy vấn bảng chưa tồn tại thất bại**, giai đoạn sau bootstrap xong thì cùng truy vấn thành công.
-7. Chẩn đoán các lỗi `connection refused`, `authentication failed`, `database does not exist`, `relation does not exist`, timeout healthcheck và lỗi do volume đã có sẵn.
-8. Lập kế hoạch startup timeout, retry/backoff, migration idempotency và quan sát hệ thống khi database mất kết nối **sau** lúc khởi động.
+1. Distinguish **Docker container state**, **database process readiness**, **authenticated SQL readiness**, **schema/data readiness**, and **application readiness**.
+2. Explain why short-form `depends_on`, `service_started`, and `service_healthy` do not carry the same meaning.
+3. Use `pg_isready` correctly, recognize its limitations, and know when `psql` is needed to run authenticated queries.
+4. Explain the bootstrap process of the official PostgreSQL image, the role of `/docker-entrypoint-initdb.d`, and named volume lifecycles.
+5. Design a **db healthy → bootstrap job exit 0 → app runs queries** workflow in Docker Compose.
+6. Run a lab where initially **the DB is healthy yet querying a non-existent table fails**, and afterward, once bootstrap completes, the same query succeeds.
+7. Diagnose `connection refused`, `authentication failed`, `database does not exist`, `relation does not exist`, healthcheck timeouts, and errors caused by pre-existing volumes.
+8. Plan startup timeouts, retry/backoff, migration idempotency, and observability when the database loses connectivity **after** startup.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop đang chạy và Docker Compose V2 khả dụng. Lab dùng Linux image `postgres:16-alpine`:
+**Prerequisites:** Docker Engine or Docker Desktop running with Docker Compose V2 available. The lab uses the Linux image `postgres:16-alpine`:
 
 ```bash
 docker compose version
 docker version
 ```
 
-Cần có quyền sử dụng Docker CLI. Image có thể phải được tải từ registry ở lần đầu. Bài lab không publish port PostgreSQL ra host và sử dụng tài khoản/mật khẩu **giả cho môi trường học tập**; không sao chép credential demo vào production.
+Permission to use the Docker CLI is required. The image may need to be pulled from the registry on the first run. The lab does not publish the PostgreSQL port to the host and uses **dummy learning credentials**; never copy demo credentials to production.
 
-## 2. Năm mốc sẵn sàng không nên đánh đồng
+## 2. Five Readiness Milestones That Should Not Be Conflated
 
-Khi triển khai database phục vụ API, hãy chia tình trạng hệ thống thành các mức:
+When deploying a database for an API, separate system readiness into levels:
 
-| Mốc | Tín hiệu điển hình | Điều đã biết | Điều **chưa được** bảo đảm |
+| Milestone | Typical Signal | What Is Known | What Is **Not Yet** Guaranteed |
 |---|---|---|---|
-| **M1 — Container started** | `docker compose ps` báo `running` | Tiến trình chính của container đã bắt đầu | Cổng DB đang nhận kết nối; DB đã khởi tạo xong |
-| **M2 — Server accepting connections** | `pg_isready` trả thành công ở đúng host/port | PostgreSQL trên endpoint đó đang nhận yêu cầu kết nối | User/password đúng, query được phép, schema tồn tại |
-| **M3 — Authenticated SQL works** | `psql` đăng nhập với đúng role/database rồi `SELECT 1` thành công | Kết nối, xác thực và truy vấn cơ bản hoạt động | Migration đã chạy, bảng/extension/index cần thiết tồn tại |
-| **M4 — Schema/data contract ready** | Truy vấn kiểm tra version/table/record hoặc init job thành công | Các điều kiện dữ liệu cụ thể của release được đáp ứng | App HTTP/worker đã phục vụ, DB sẽ luôn sẵn sàng về sau |
-| **M5 — Application ready** | Healthcheck/readiness endpoint của app và kiểm thử chức năng | Một chức năng đầu-cuối đã hoạt động tại thời điểm kiểm tra | Không đồng nghĩa đảm bảo HA, zero downtime hoặc không thể lỗi sau đó |
+| **M1 — Container started** | `docker compose ps` reports `running` | The container's main process has started | DB port is accepting connections; DB finished initializing |
+| **M2 — Server accepting connections** | `pg_isready` succeeds on the right host/port | PostgreSQL on that endpoint is accepting connection attempts | User/password is valid, queries are allowed, schema exists |
+| **M3 — Authenticated SQL works** | `psql` logs in with the right role/database and `SELECT 1` succeeds | Connection, authentication, and basic queries work | Migrations have run; required tables/extensions/indexes exist |
+| **M4 — Schema/data contract ready** | Queries checking version/table/records or init job succeed | Release-specific data requirements are met | HTTP app/worker is serving; DB will stay available later |
+| **M5 — Application ready** | App healthcheck/readiness endpoint and functional tests | An end-to-end capability worked at check time | Does not guarantee HA, zero downtime, or immunity to future errors |
 
 ```text
 Docker Engine
@@ -49,39 +49,39 @@ Docker Engine
     v
 [M1] Container "running"
     |
-    | DB còn đang khởi tạo hoặc khôi phục
+    | DB may still be initializing or recovering
     v
-[M2] PostgreSQL chấp nhận kết nối TCP
+[M2] PostgreSQL accepts TCP connections
     |
-    | User/password/database/quyền có thể sai
+    | User/password/database/privileges may be wrong
     v
-[M3] Authenticated query SELECT 1 thành công
+[M3] Authenticated query SELECT 1 succeeds
     |
-    | Bảng ứng dụng có thể vẫn chưa tồn tại
+    | Application tables may still not exist
     v
-[M4] Schema version + dữ liệu/đối tượng bắt buộc đúng
+[M4] Schema version + required objects/data are valid
     |
-    | App có thể còn load config, mở listener, tạo connection pool
+    | App may still be loading config, opening listeners, building connection pools
     v
-[M5] API/worker thực sự sẵn sàng phục vụ
+[M5] API/worker is genuinely ready to serve
 ```
 
-**Quan trọng:** Những mốc trên là **mô hình tư duy**, không phải năm trạng thái chuẩn sẵn có trong Docker. Docker thường biết container đang chạy và healthcheck trả trạng thái gì. Các mức sâu hơn cần **truy vấn/kiểm tra do bạn thiết kế**.
+**Important:** These milestones are a **mental model**, not five built-in standard Docker states. Docker generally knows whether a container is running and what the healthcheck returns. Deeper levels require **queries/checks you design yourself**.
 
-### 2.1. Ví dụ lỗi theo mốc
+### 2.1. Example Errors by Milestone
 
-- `connection refused`: có thể DB chưa lắng nghe endpoint, đang boot/recovery, sai host/port hoặc network.
-- `password authentication failed`: đường tới PostgreSQL có thể đã thông nhưng credential không hợp lệ.
-- `database "appdb" does not exist`: server hoạt động nhưng database mục tiêu chưa được tạo hoặc tên cấu hình sai.
-- `permission denied for table ...`: đăng nhập được nhưng role thiếu quyền truy vấn đối tượng.
-- `relation "orders" does not exist`: role kết nối được, nhưng schema/table mà SQL tham chiếu chưa tồn tại trong database/search_path đang dùng.
-- API báo `503 Not Ready`: có thể database khỏe nhưng bản thân ứng dụng còn khởi tạo hoặc dependency khác chưa sẵn sàng.
+- `connection refused`: the DB may not be listening on the endpoint yet, may be booting/recovering, or host/port/network may be wrong.
+- `password authentication failed`: the path to PostgreSQL may be open, but credentials are invalid.
+- `database "appdb" does not exist`: the server is running, but the target database has not been created or its configured name is wrong.
+- `permission denied for table ...`: login succeeded, but the role lacks permission to query the object.
+- `relation "orders" does not exist`: the role can connect, but the schema/table referenced by SQL does not exist in the active database/`search_path`.
+- API returns `503 Not Ready`: the database may be healthy while the application itself is still initializing or another dependency is not ready.
 
-Đừng “sửa” mọi lỗi bằng `sleep 30` hoặc `restart: always`. Trước hết phải xác định **đang thiếu mốc sẵn sàng nào**.
+Do not "fix" every error with `sleep 30` or `restart: always`. First identify **which readiness milestone is missing**.
 
-## 3. Tại sao `running` không đồng nghĩa database đã sẵn sàng?
+## 3. Why `running` Does Not Mean the Database Is Ready
 
-### 3.1. Docker chỉ biết tiến trình container đã chạy
+### 3.1. Docker Only Knows the Container Process Started
 
 ```yaml
 services:
@@ -94,22 +94,22 @@ services:
       - db
 ```
 
-Đây là **ví dụ khái niệm**, chưa đủ biến môi trường để chạy PostgreSQL lần đầu và dùng image `example/api:demo` không được cung cấp. Khi `depends_on` chỉ là danh sách ngắn, Compose sắp xếp startup theo quan hệ phụ thuộc; nó **không chờ database có thể nhận query**.
+This is a **conceptual example** lacking required environment variables to run PostgreSQL on first boot and referencing an unprovided image `example/api:demo`. When `depends_on` is a short list, Compose orders startup by dependency; it **does not wait until the database can accept queries**.
 
-Thực tế PostgreSQL có thể còn:
+In reality, PostgreSQL may still be:
 
-1. Tạo dữ liệu cluster lần đầu nếu `PGDATA` trống.
-2. Ghi cấu hình, tạo database/user ban đầu.
-3. Khôi phục WAL sau lần dừng không sạch.
-4. Chạy các script bootstrap trong image official.
-5. Chuyển từ server khởi tạo tạm sang server chính.
-6. Mở listener TCP và chấp nhận kết nối ứng dụng.
+1. Creating cluster data for the first time if `PGDATA` is empty.
+2. Writing config and creating the initial database/user.
+3. Replaying WAL recovery after an unclean shutdown.
+4. Running bootstrap scripts in the official image.
+5. Switching from the temporary initialization server to the main server.
+6. Opening the TCP listener and accepting application connections.
 
-Container process bắt đầu **trước** khi chuỗi trên hoàn tất. Vì vậy kiểm tra `docker compose ps` chỉ trả lời câu hỏi về container, không trả lời toàn bộ câu hỏi database readiness.
+The container process starts **before** this sequence completes. Therefore, `docker compose ps` only answers a question about the container, not the full question of database readiness.
 
-### 3.2. Lỗi “sleep đủ lâu là chạy được” là lỗi thiết kế
+### 3.2. "Sleep Long Enough and It Works" Is a Design Flaw
 
-Một cách giải quyết tạm:
+A common workaround:
 
 ```yaml
 services:
@@ -118,52 +118,52 @@ services:
     command: ["/bin/sh", "-c", "sleep 15; exec /app/server"]
 ```
 
-Cấu hình này **không runnable** nếu thiếu image/`/app/server`; nó minh họa một cách làm kém tin cậy. Trên laptop mạnh, database có thể ready sau 2 giây, khiến API chờ thừa. Trên CI chậm hoặc DB phải recovery, 15 giây vẫn thiếu.
+This configuration is **not runnable** without a real image/`/app/server`; it illustrates an unreliable pattern. On a fast laptop, the database may be ready in 2 seconds, leaving the API waiting needlessly. On slow CI or when the DB needs recovery, 15 seconds is still not enough.
 
-Thay vì đợi **thời gian bất kỳ**, hãy đợi **điều kiện có thể kiểm tra**, với timeout hợp lý và báo lỗi đủ rõ để chẩn đoán.
+Instead of waiting an **arbitrary duration**, wait for a **verifiable condition**, with a sensible timeout and clear error reporting for diagnosis.
 
-## 4. Hiểu đúng `pg_isready`
+## 4. Understanding `pg_isready` Properly
 
-`pg_isready` là công cụ PostgreSQL kiểm tra server **có đang chấp nhận kết nối hay không**. Nó hữu ích cho healthcheck ở mức process/database listener.
+`pg_isready` is a PostgreSQL utility that checks **whether a server is accepting connections**. It is useful for process/database-listener-level healthchecks.
 
-### 4.1. Kiểm tra đúng endpoint
+### 4.1. Checking the Right Endpoint
 
 ```bash
 pg_isready -h 127.0.0.1 -p 5432 -U lab -d labdb
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `-h 127.0.0.1`: kết nối TCP tới PostgreSQL **bên trong container đang chạy lệnh này**; khác với socket local khi bỏ `-h`.
-- `-p 5432`: port server PostgreSQL trong container.
-- `-U lab` và `-d labdb`: thông tin kết nối/định tuyến để thử trạng thái; **không phải phép chứng minh mật khẩu đúng**.
+- `-h 127.0.0.1`: TCP connection to PostgreSQL **inside the container running this command**; differs from local socket when `-h` is omitted.
+- `-p 5432`: PostgreSQL server port inside the container.
+- `-U lab` and `-d labdb`: connection/routing parameters to probe status; **not proof that the password is correct**.
 
-Trong `db` container, `127.0.0.1` là chính container `db`. Trong container `api`, `127.0.0.1` lại là container `api` — muốn kết nối đến PostgreSQL trong network Compose thường dùng hostname service `db`:
+Inside the `db` container, `127.0.0.1` is the `db` container itself. Inside the `api` container, `127.0.0.1` is the `api` container — to reach PostgreSQL on the Compose network, normally use service hostname `db`:
 
 ```bash
 pg_isready -h db -p 5432 -U lab -d labdb
 ```
 
-Không dùng `localhost` từ bên trong app container để truy cập DB ở một container khác, trừ khi có mô hình network đặc biệt được cấu hình có chủ đích.
+Do not use `localhost` from inside an app container to reach a DB in another container, unless an explicit specialized network setup is intended.
 
-### 4.2. Exit code của pg_isready
+### 4.2. Exit Codes of `pg_isready`
 
-| Exit code | Diễn giải |
+| Exit Code | Interpretation |
 |---|---|
-| `0` | Server đang chấp nhận kết nối bình thường |
-| `1` | Server đang từ chối kết nối, ví dụ trong một giai đoạn khởi động |
-| `2` | Không có phản hồi từ endpoint |
-| `3` | Tham số/attempt không hợp lệ hoặc tình huống không thể thực hiện phép thử đúng cách |
+| `0` | Server is accepting connections normally |
+| `1` | Server is rejecting connections, e.g., during a startup phase |
+| `2` | No response from endpoint |
+| `3` | Invalid arguments/attempt or unable to perform the check properly |
 
-Vì healthcheck Docker dùng **exit code 0 để tính thành công**, `pg_isready` kết hợp tốt với `healthcheck.test`.
+Because Docker healthchecks use **exit code 0 for success**, `pg_isready` pairs well with `healthcheck.test`.
 
-**Giới hạn cực kỳ quan trọng:** Theo tài liệu PostgreSQL, `pg_isready` **không yêu cầu người dùng, mật khẩu hay database hợp lệ để xác định server có chấp nhận kết nối hay không**. Nếu thử user/database sai, server vẫn có thể trả tín hiệu sẵn sàng ở mức kết nối và ghi một lần thử kết nối thất bại vào log. Không dùng `pg_isready` làm bằng chứng role ứng dụng đã đăng nhập thành công.
+**Critical limitation:** Per PostgreSQL documentation, `pg_isready` **does not require a valid user, password, or database to determine whether the server is accepting connections**. If you pass a wrong user/database, the server can still return ready at the connection level and log a failed connection attempt. Never use `pg_isready` as proof that the application role can log in successfully.
 
-### 4.3. Vì sao nên chỉ rõ TCP trong healthcheck PostgreSQL official image?
+### 4.3. Why Specify TCP in the Official PostgreSQL Image Healthcheck?
 
-Khi data directory trống, entrypoint của official PostgreSQL image có thể chạy một **server tạm chỉ lắng nghe Unix-domain socket** để tạo database và thực thi init scripts. Một `pg_isready` mặc định kết nối qua socket có thể nhìn thấy server tạm đó, dù các bước bootstrap vẫn chưa hoàn tất.
+When the data directory is empty, the official PostgreSQL image entrypoint may start a **temporary server listening only on a Unix-domain socket** to create databases and run init scripts. A default `pg_isready` connecting over a socket might observe that temporary server even before bootstrap steps finish.
 
-Trong môi trường này, healthcheck:
+In this context, the healthcheck:
 
 ```yaml
 healthcheck:
@@ -174,17 +174,17 @@ healthcheck:
   start_period: 5s
 ```
 
-tránh đánh đồng kết nối tới **socket của server tạm** với listener TCP của server chính. Đây là cách giảm nguy cơ healthcheck báo sớm trên đường khởi tạo official image; **không phải chứng minh** schema ứng dụng đã xong hoặc credential có quyền truy vấn.
+avoids mistaking the **temporary server's socket** for the main server's TCP listener. This reduces the risk of premature healthcheck success along the official image's init path; **it does not prove** that the application schema is ready or that credentials have query privileges.
 
-### 4.4. `pg_isready` chỉ là một lớp của healthcheck
+### 4.4. `pg_isready` Is Only One Layer of Healthchecking
 
-Nếu API cần bảng `public.orders`, một healthcheck `pg_isready` thành công vẫn chưa chứng minh bảng đó có tồn tại. Với job migration được chạy **sau** khi PostgreSQL ready, việc DB báo healthy trước migration là chuyện bình thường. Không nên ép mọi DB healthcheck phải chờ mọi bảng của mọi ứng dụng: đó là **hợp đồng ở tầng ứng dụng/migration**.
+If the API needs table `public.orders`, a passing `pg_isready` healthcheck does not prove that table exists. When a migration job runs **after** PostgreSQL is ready, it is completely normal for the DB to report healthy before migration runs. Do not force every DB healthcheck to wait on every application's tables: that is an **application/migration-layer contract**.
 
-## 5. Khi nào cần kiểm tra truy vấn SQL thật?
+## 5. When Do You Need Real SQL Query Checks?
 
-### 5.1. `SELECT 1` xác minh sâu hơn pg_isready
+### 5.1. `SELECT 1` Verifies Deeper Than `pg_isready`
 
-Từ container có công cụ `psql`:
+From a container with `psql`:
 
 ```bash
 psql -h db -p 5432 -U lab -d labdb \
@@ -192,13 +192,13 @@ psql -h db -p 5432 -U lab -d labdb \
   -c "SELECT 1;"
 ```
 
-Lệnh này xác nhận client có thể kết nối qua network tới `db`, đăng nhập với thông tin xác thực đang dùng và thực hiện một câu SQL đơn giản. Trong kịch bản thực tế, credential được cấp qua secrets/identity; không gõ mật khẩu thật vào command line hoặc đưa vào log.
+This command confirms the client can reach `db` over the network, authenticate with the configured credentials, and execute a simple SQL statement. In real scenarios, credentials come from secrets/identity mechanisms; never type real passwords on the command line or print them to logs.
 
-**Tại sao `ON_ERROR_STOP=1`?** Với `psql` chạy script, tùy chọn này giúp dừng và trả mã khác 0 nếu câu SQL bị lỗi, thay vì chỉ in lỗi rồi tiếp tục như thể thành công. Nếu kết quả là input của gate khởi động, phải để lỗi truyền ra **exit code**.
+**Why `ON_ERROR_STOP=1`?** When `psql` runs scripts, this option ensures it stops and returns a non-zero code on SQL errors instead of printing an error and continuing as if it succeeded. If the outcome gates startup, errors must propagate to the **exit code**.
 
-### 5.2. `SELECT 1` cũng chưa đủ nếu ứng dụng cần bảng
+### 5.2. Even `SELECT 1` Is Not Enough If the App Needs Tables
 
-Giả sử API phải đọc bảng `public.ready_marker`:
+Suppose the API must read table `public.ready_marker`:
 
 ```sql
 SELECT note
@@ -206,9 +206,9 @@ FROM public.ready_marker
 WHERE id = 1;
 ```
 
-Truy vấn này **thất bại** nếu bảng không tồn tại, dù `SELECT 1` thành công. Nó cũng có thể trả không có dòng nếu bảng tồn tại nhưng dữ liệu cần thiết chưa có. Một readiness check đầy đủ phải mô tả rõ ứng dụng cần **object nào, version nào và dữ liệu tối thiểu nào**.
+This query **fails** if the table does not exist, even though `SELECT 1` passes. It can also return zero rows if the table exists without the required data. A thorough readiness check must explicitly describe **which objects, which version, and what minimum data** the application expects.
 
-Ví dụ một probe **không gây lỗi SQL khi bảng chưa tồn tại**:
+Example of a probe that **does not throw an SQL error when the table is missing**:
 
 ```sql
 SELECT CASE
@@ -218,17 +218,17 @@ SELECT CASE
        END;
 ```
 
-Tuy nhiên, phép thử trên chỉ kiểm tra **tên đối tượng có thể phân giải**, không xác minh cấu trúc cột, quyền đọc hay hàng dữ liệu. Với migration thật, ưu tiên bảng phiên bản schema và kiểm tra tương thích ứng dụng.
+However, that check only verifies **whether the object name resolves**; it does not validate column structures, read permissions, or data rows. For real migrations, prefer a schema version table and application compatibility checks.
 
-### 5.3. Vai trò/permission phải giống ứng dụng
+### 5.3. Role/Permissions Must Match the Application
 
-Nếu chạy `psql` bằng superuser PostgreSQL để “test thành công”, bạn chưa chứng minh role `app_readonly` có quyền đọc bảng. Với hệ thống thật, chạy functional probe bằng **đúng database, role, phương thức kết nối/TLS và quyền mà app sử dụng**, ở mức có thể mà không làm lộ bí mật.
+If you run `psql` as a PostgreSQL superuser to "test success," you have not proven that role `app_readonly` has read access to the table. In real systems, run functional probes using the **exact database, role, connection/TLS method, and permissions the app uses**, as closely as possible without exposing secrets.
 
-Tránh sử dụng superuser cho healthcheck ứng dụng chỉ vì nó tiện; nguyên tắc least privilege giúp phép thử sát thực tế hơn và giảm rủi ro.
+Avoid using a superuser for application healthchecks merely for convenience; the principle of least privilege makes probes realistic and reduces risk.
 
-## 6. Thứ tự startup trong Compose và giới hạn của `depends_on`
+## 6. Startup Ordering in Compose and Limits of `depends_on`
 
-### 6.1. `service_started` khác `service_healthy`
+### 6.1. `service_started` Differs from `service_healthy`
 
 ```yaml
 services:
@@ -239,9 +239,9 @@ services:
         condition: service_started
 ```
 
-`service_started` về cơ bản là ràng buộc thứ tự **start service**, không chờ healthcheck DB đạt healthy. Nếu database còn init/recovery, app có thể gặp lỗi kết nối.
+`service_started` is essentially a **service start** ordering constraint, without waiting for the DB healthcheck to pass. If the database is still initializing or recovering, the app may fail to connect.
 
-Thay bằng:
+Replace with:
 
 ```yaml
 services:
@@ -252,9 +252,9 @@ services:
         condition: service_healthy
 ```
 
-Compose chờ `db` có healthcheck đạt `healthy` trước khi khởi động app trong luồng startup đang xử lý. Nhưng **healthy nghĩa là điều mà healthcheck của `db` kiểm tra**, không tự nâng thành “mọi SQL nghiệp vụ của app đều thành công”.
+Compose waits for `db`'s healthcheck to reach `healthy` before starting `app` within the coordinated startup flow. However, **healthy means whatever `db`'s healthcheck tests**, not automatically "every business SQL query of the app will succeed."
 
-### 6.2. Nếu cần migration/seed: chờ job **kết thúc thành công**
+### 6.2. If Migration/Seed Is Needed: Wait for the Job to **Complete Successfully**
 
 ```yaml
 services:
@@ -273,62 +273,62 @@ services:
         condition: service_completed_successfully
 ```
 
-Đây là **đoạn minh họa cấu trúc**, không chạy được nếu chưa có image/app thật. Ý nghĩa:
+This is a **structural illustration**, not runnable without a real image/app. Meaning:
 
-1. `bootstrap` chờ database healthy trước khi chạy migration.
-2. Migration thực hiện SQL và **thoát với exit code 0** nếu thành công; lỗi phải thoát khác 0.
-3. `app` đợi `bootstrap` **hoàn tất thành công**, không chỉ đợi job bắt đầu.
+1. `bootstrap` waits for the database to be healthy before running migrations.
+2. Migrations run SQL and **exit with code 0** on success; errors must exit non-zero.
+3. `app` waits for `bootstrap` to **finish successfully**, not merely start.
 
-Đây là cách biểu diễn rõ ràng **db ready ở mức listener → bootstrap schema ready → app start**. Nếu migration fail và trả mã khác 0, Compose không được coi `service_completed_successfully` đã đạt.
+This cleanly expresses **DB ready at listener level → bootstrap schema ready → app starts**. If migration fails and returns non-zero, Compose will not treat `service_completed_successfully` as satisfied.
 
-### 6.3. Không có guarantee “ready forever”
+### 6.3. No "Ready Forever" Guarantee
 
-Các điều kiện `depends_on` chủ yếu hỗ trợ việc điều phối **khởi tạo service**. Khi app đã chạy:
+`depends_on` conditions primarily coordinate **service startup**. Once the app is running:
 
-- PostgreSQL có thể restart, mất kết nối hoặc bị chuyển `unhealthy`.
-- Mạng có thể đứt, credential có thể hết hạn hoặc bị thu hồi.
-- Một migration khác có thể thay schema.
-- App có thể vẫn giữ connection pool với kết nối cũ.
+- PostgreSQL can restart, lose connectivity, or turn `unhealthy`.
+- The network can drop, or credentials can expire/be revoked.
+- Another migration might alter the schema.
+- The app may still hold a connection pool with stale connections.
 
-Compose **không tự chạy lại toàn bộ graph** mỗi khi DB đổi trạng thái health. Bởi vậy app vẫn phải có timeout, reconnect/retry theo backoff, readiness riêng và logic xử lý transaction bị ngắt.
+Compose **does not re-run the entire dependency graph** whenever the DB changes health state. Therefore, the app still needs timeouts, backoff retry/reconnect logic, its own readiness check, and handling for interrupted transactions.
 
-### 6.4. Healthcheck failure không tự restart container
+### 6.4. Healthcheck Failure Does Not Automatically Restart a Container
 
-Ngay cả khi đặt `restart: unless-stopped`, một container `db` có trạng thái `running (unhealthy)` vẫn có thể **tiếp tục chạy**. Restart policy của Docker Engine chủ yếu phản ứng khi **tiến trình chính kết thúc**; nó không mặc nhiên restart chỉ vì healthcheck thất bại. Muốn phục hồi ứng dụng phải dựa vào chẩn đoán, sửa root cause và cơ chế quản lý phù hợp.
+Even with `restart: unless-stopped`, a `db` container in `running (unhealthy)` state can **keep running**. Docker Engine's restart policy mainly reacts when the **main process exits**; it does not automatically restart merely because a healthcheck fails. Application recovery must rely on diagnosis, fixing root causes, and appropriate management mechanisms.
 
-## 7. Official PostgreSQL image: database đã khởi tạo chưa?
+## 7. Official PostgreSQL Image: Is the Database Initialized Yet?
 
-### 7.1. Chuỗi khởi tạo lần đầu
+### 7.1. First-Time Initialization Sequence
 
-Với official PostgreSQL image và data directory **chưa chứa cluster hợp lệ**, entrypoint thường thực hiện:
+With the official PostgreSQL image and a data directory **not yet containing a valid cluster**, the entrypoint typically executes:
 
 ```text
 Container started
        |
        v
-Data directory có cluster PostgreSQL chưa?
+Does data directory contain a PostgreSQL cluster?
        |
-       +-- Chưa:
+       +-- No:
        |     initdb
        |       |
-       |       +-- Cấu hình role/database qua POSTGRES_*
-       |       +-- Khởi chạy server tạm để tạo database/init
-       |       +-- Thực thi /docker-entrypoint-initdb.d/*
-       |       +-- Dừng server tạm
-       |       +-- Exec server PostgreSQL chính
+       |       +-- Configure role/database via POSTGRES_*
+       |       +-- Start temporary server to create database/init
+       |       +-- Execute /docker-entrypoint-initdb.d/*
+       |       +-- Stop temporary server
+       |       +-- Exec main PostgreSQL server
        |
-       +-- Đã có:
-             Bỏ qua bootstrap lần đầu
-             Exec server PostgreSQL với dữ liệu hiện có
+       +-- Yes:
+             Skip first-time bootstrap
+             Exec PostgreSQL server with existing data
 ```
 
-Các biến `POSTGRES_USER`, `POSTGRES_PASSWORD` và `POSTGRES_DB` phục vụ **bootstrap lần đầu** trên cluster chưa được tạo. Nếu volume đã có database, đổi các giá trị này trong `compose.yaml` **không tự đổi role/password/database đã lưu trong PostgreSQL**.
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` serve **first-time bootstrap** on an uncreated cluster. If the volume already holds a database, changing these values in `compose.yaml` **does not automatically alter roles/passwords/databases already stored in PostgreSQL**.
 
-### 7.2. `/docker-entrypoint-initdb.d` chỉ dành cho giai đoạn cluster trống
+### 7.2. `/docker-entrypoint-initdb.d` Is Only for the Empty Cluster Phase
 
-Official image hỗ trợ các script và file SQL đặt trong `/docker-entrypoint-initdb.d` theo các dạng được hỗ trợ. Chúng chạy **trong quá trình init lần đầu** khi cluster mới được tạo, không tự chạy ở mỗi lần container khởi động.
+The official image supports scripts and SQL files placed in `/docker-entrypoint-initdb.d` in supported formats. They run **during first-time initialization** when a new cluster is created, not on every container startup.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -342,59 +342,59 @@ volumes:
   db_data: {}
 ```
 
-Đây là **minh họa** về mount script; cần cấu hình môi trường PostgreSQL và file SQL thật mới chạy lần đầu được. Khi `db_data` đã chứa cluster:
+This **illustrates** script mounting; real PostgreSQL environment configuration and an actual SQL file are required for first-run execution. Once `db_data` holds a cluster:
 
-- Thay nội dung `./sql/bootstrap.sql` **không** khiến script tự chạy lại sau `restart`.
-- `docker compose down` rồi `up` thường giữ named volume, nên script cũng **không** được chạy lại.
-- `docker compose down -v` có thể xóa volume dữ liệu, **không phải** cách an toàn để “chạy lại bootstrap” trong môi trường có dữ liệu cần giữ.
+- Changing `./sql/bootstrap.sql` **does not** cause the script to re-run after `restart`.
+- `docker compose down` then `up` preserves named volumes by default, so the script **does not** re-run either.
+- `docker compose down -v` can delete data volumes, which is **not** a safe way to "re-run bootstrap" in environments with data worth keeping.
 
-### 7.3. Script khởi tạo lỗi có thể để lại trạng thái chưa hoàn tất
+### 7.3. Failing Init Scripts Can Leave an Incomplete State
 
-Một số thao tác tạo cluster/database có thể đã xảy ra trước khi một script trong `/docker-entrypoint-initdb.d` lỗi. Nếu entrypoint dừng và bạn restart với data directory đã có cluster, **không nên giả định các script còn thiếu sẽ được tự thực thi tiếp**.
+Some cluster/database creation steps may already have occurred before a script in `/docker-entrypoint-initdb.d` fails. If the entrypoint exits and you restart with a data directory that already has a cluster, **do not assume remaining scripts will automatically resume**.
 
-Hãy kiểm tra log lỗi, trạng thái dữ liệu thực, backup và cách sửa idempotent. Với hệ thống đã có dữ liệu, ưu tiên công cụ migration riêng có **version ledger, transaction/lock và kiểm soát retry**.
+Inspect error logs, actual data state, backups, and idempotent fixes. For systems with existing data, prefer a dedicated migration tool with a **version ledger, transactions/locks, and retry controls**.
 
-### 7.4. Data directory và volume quyết định vòng đời
+### 7.4. Data Directory and Volume Determine the Lifecycle
 
-Ví dụ official `postgres:16-alpine` trong bài:
+Example with official `postgres:16-alpine` in this lesson:
 
 ```yaml
 volumes:
   - db_data:/var/lib/postgresql/data
 ```
 
-Đường dẫn trên dành cho PostgreSQL 16 theo cấu hình image được sử dụng. Các dòng image hoặc phiên bản PostgreSQL khác có thể có yêu cầu bố trí PGDATA khác; phải kiểm tra tài liệu version/image trước khi thay.
+That path is for PostgreSQL 16 per the image configuration used. Other image lines or PostgreSQL versions may have different `PGDATA` layout requirements; check version/image docs before switching.
 
-**Named volume** bảo tồn file database qua recreate container khi bạn gắn lại đúng volume, nhưng không tự tạo bản backup, bảo đảm giao dịch nghiệp vụ hợp lệ hay phục hồi nếu host/storage bị hỏng.
+A **named volume** preserves database files across container recreation when you reattach the same volume, but it does not create backups, guarantee valid business transactions, or recover from host/storage loss.
 
-## 8. Bài lab có kiểm soát: DB healthy nhưng chưa có bảng
+## 8. Controlled Lab: DB Healthy Yet Table Not Present
 
-Bài thực hành chia **hai giai đoạn độc lập** nhằm tránh một race khó tái tạo:
+The hands-on lab splits into **two independent phases** to avoid hard-to-reproduce race timing:
 
-- **Giai đoạn A:** chỉ khởi động `db` rồi chạy `early_probe`. Database đã healthy, nhưng chưa có bootstrap/migration nên truy vấn bảng ứng dụng **thất bại có chủ đích**.
-- **Giai đoạn B:** bật profile `safe` để chạy `bootstrap` rồi `app_probe`. App chỉ được start sau khi job tạo bảng **exit 0**, nên truy vấn thành công.
+- **Phase A:** start only `db`, then run `early_probe`. The database is healthy, but no bootstrap/migration has run yet, so querying the application table **fails intentionally**.
+- **Phase B:** enable the `safe` profile to run `bootstrap` and then `app_probe`. The app starts only after the table-creation job **exits 0**, so the query succeeds.
 
-Ta dùng Compose profiles ở đây **chỉ để tách hai phép thử**, không xem profile là readiness check. Không dùng dữ liệu hoặc mật khẩu thật.
+We use Compose profiles here **solely to separate the two tests**, not as a readiness mechanism. Do not use real data or real passwords.
 
-### 8.1. Tạo thư mục lab
+### 8.1. Create the Lab Directory
 
 ```text
 compose-db-readiness-lab/
   compose.yaml
 ```
 
-Trên Bash/WSL:
+On Bash/WSL:
 
 ```bash
 mkdir -p compose-db-readiness-lab
 cd compose-db-readiness-lab
 ```
 
-Trên PowerShell, có thể dùng `New-Item -ItemType Directory -Force compose-db-readiness-lab`, sau đó `Set-Location compose-db-readiness-lab`.
+On PowerShell, you can use `New-Item -ItemType Directory -Force compose-db-readiness-lab`, then `Set-Location compose-db-readiness-lab`.
 
-**Quan trọng:** Lab cần một **project/volume mới, chưa có bảng `ready_marker`**. Hãy đặt trong thư mục riêng và xác minh không có project dữ liệu thật trùng tên. Không xóa volume bất kỳ chỉ để chạy ví dụ.
+**Important:** The lab requires a **new project/volume without the `ready_marker` table**. Place it in a dedicated directory and confirm no real-data project shares the name. Do not delete any existing volume just to run an example.
 
-### 8.2. File `compose.yaml` đầy đủ
+### 8.2. Complete `compose.yaml` File
 
 ```yaml
 name: compose-db-readiness-lab
@@ -478,24 +478,24 @@ volumes:
   db_data: {}
 ```
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-| Service | Profile | Cần chờ gì? | Hành vi |
+| Service | Profile | Waits For | Behavior |
 |---|---|---|---|
-| `db` | Không có | Không phụ thuộc | PostgreSQL lưu trên named volume, báo healthy qua TCP `pg_isready` |
-| `early_probe` | `race` | `db: service_healthy` | Thử query bảng **trước bootstrap**, trả lỗi nếu bảng chưa có |
-| `bootstrap` | `safe` | `db: service_healthy` | Đợi minh họa 8 giây, tạo bảng/marker và **exit 0** |
-| `app_probe` | `safe` | `db: service_healthy` và `bootstrap: service_completed_successfully` | Query marker sau bootstrap rồi giữ container chạy |
+| `db` | None | No dependency | PostgreSQL stored on named volume, reports healthy via TCP `pg_isready` |
+| `early_probe` | `race` | `db: service_healthy` | Attempts to query table **before bootstrap**, fails if table missing |
+| `bootstrap` | `safe` | `db: service_healthy` | Waits an illustrative 8 seconds, creates table/marker, and **exits 0** |
+| `app_probe` | `safe` | `db: service_healthy` and `bootstrap: service_completed_successfully` | Queries marker after bootstrap, then stays running |
 
-`early_probe` và `bootstrap` dùng cùng image `postgres:16-alpine` để có công cụ `psql`. `app_probe` đóng vai **client mô phỏng ứng dụng**, không phải một HTTP API thực tế. Dữ liệu `ready_marker` là bảng học tập đơn giản, không đại diện schema production.
+`early_probe` and `bootstrap` use the same `postgres:16-alpine` image to have `psql` available. `app_probe` acts as an **application-simulating client**, not a real HTTP API. The `ready_marker` data is a simple learning table, not representative of a production schema.
 
-**Tại sao có `sleep 8` trong bootstrap?** Chỉ để tạo một khoảng thời gian dễ quan sát trong lab. Trong production, không dùng sleep cố định như điều kiện readiness; job phải thực hiện và xác minh công việc thật.
+**Why `sleep 8` in `bootstrap`?** Solely to create an easily observable window in the lab. In production, do not use fixed sleeps as readiness conditions; the job must perform and verify actual work.
 
-**Tại sao dùng `PGPASSWORD`?** Để lab tự chứa, giá trị chỉ là token giả công khai. Đối với production, cấp credential qua secret manager/Compose secrets hoặc cơ chế identity phù hợp; tránh đưa password thật vào YAML, process environment hoặc log.
+**Why `PGPASSWORD`?** To keep the lab self-contained, the value is only a public dummy token. For production, supply credentials via a secret manager/Compose secrets or suitable identity mechanism; avoid putting real passwords in YAML, process environments, or logs.
 
-**Tại sao không publish `ports: 5432:5432`?** Các container giao tiếp qua Docker Compose network bằng hostname `db`. Không cần mở cổng database ra host để test service nội bộ.
+**Why not publish `ports: 5432:5432`?** Containers communicate over the Docker Compose network via hostname `db`. There is no need to expose the database port to the host to test internal services.
 
-### 8.3. Kiểm tra cấu trúc
+### 8.3. Checking Structure
 
 ```bash
 docker compose config --quiet
@@ -505,11 +505,11 @@ docker compose --profile race config --services
 docker compose --profile safe config --services
 ```
 
-Kỳ vọng các lệnh `config --quiet` không báo lỗi. Profile `race` chọn `db` và `early_probe`; profile `safe` chọn `db`, `bootstrap` và `app_probe`.
+Expected: `config --quiet` commands report no errors. Profile `race` selects `db` and `early_probe`; profile `safe` selects `db`, `bootstrap`, and `app_probe`.
 
-Lưu ý `docker compose config` hiển thị mô hình sau xử lý/nội suy; với project thật, output có thể chứa biến môi trường hoặc config nhạy cảm. Không đưa nguyên output vào log/ticket công khai.
+Note that `docker compose config` prints the parsed/interpolated model; on real projects, output may contain sensitive environment variables or configs. Do not paste full output into public logs/tickets.
 
-### 8.4. Giai đoạn A — chỉ khởi động database
+### 8.4. Phase A — Start Only the Database
 
 ```bash
 docker compose up -d db
@@ -517,19 +517,19 @@ docker compose ps -a db
 docker compose logs --no-color --tail=50 db
 ```
 
-Ban đầu `db` có thể là `running (health: starting)`. Chờ healthcheck đạt `healthy` trước khi kết luận server TCP đã sẵn sàng. Trạng thái có thể thay đổi theo tốc độ host, image và lần tạo volume.
+Initially `db` may show `running (health: starting)`. Wait until the healthcheck reaches `healthy` before concluding the TCP server is ready. Timing varies by host speed, image caching, and volume initialization.
 
-Bạn có thể kiểm tra thủ công từ chính container DB:
+You can manually test from inside the DB container:
 
 ```bash
 docker compose exec -T db pg_isready -h 127.0.0.1 -p 5432 -U lab -d labdb
 ```
 
-Kỳ vọng công cụ báo server **accepting connections** khi đạt M2. Nếu command chạy quá sớm, thử lại sau khi kiểm tra logs/healthcheck.
+Expect the tool to report the server is **accepting connections** once M2 is reached. If the command runs too early, retry after checking logs/healthcheck.
 
-### 8.5. Kiểm tra DB có nhận truy vấn đơn giản hay không
+### 8.5. Checking Whether the DB Accepts Simple Queries
 
-Với `db` đang chạy:
+With `db` running:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -537,9 +537,9 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT 1 AS basic_sql_ok;"
 ```
 
-Kỳ vọng một dòng `basic_sql_ok = 1`. Phép thử dùng client `psql` trong container `db`, thường kết nối qua Unix socket local. Nó hữu ích để biết SQL engine hoạt động, nhưng **chưa thay thế** phép thử qua network từ container app với credential app.
+Expect one row `basic_sql_ok = 1`. This check uses `psql` inside the `db` container, typically over a local Unix socket. It helps confirm the SQL engine works, **but does not replace** network tests from an app container using app credentials.
 
-Để thấy bảng chưa được tạo, thử:
+To observe that the table has not been created yet, try:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -547,11 +547,11 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT COALESCE(to_regclass('public.ready_marker')::text, 'not-created');"
 ```
 
-Trong project/volume mới, kỳ vọng kết quả `not-created`. Nếu trả `ready_marker`, dữ liệu từ lần thực hành trước vẫn tồn tại; phép thử “chưa có bảng” không còn đúng. Không xóa volume mù quáng trên một Docker Engine dùng chung.
+In a fresh project/volume, expect `not-created`. If it returns `ready_marker`, data from a previous lab run still exists; the "missing table" test will no longer hold. Do not blindly delete volumes on a shared Docker Engine.
 
-### 8.6. Giai đoạn A — probe kết nối thật nhưng query thất bại
+### 8.6. Phase A — Probe Connects Successfully Yet Query Fails
 
-Khi database đã `healthy`, khởi động **chỉ** `early_probe`:
+Once the database is `healthy`, start **only** `early_probe`:
 
 ```bash
 docker compose --profile race up -d early_probe
@@ -559,87 +559,87 @@ docker compose --profile race ps -a
 docker compose --profile race logs --no-color early_probe
 ```
 
-Đây là lệnh **được dự kiến có service probe thất bại**. Phép thử `early_probe` sử dụng TCP hostname `db` và credential demo, sau đó thực hiện:
+This command **is expected to have the probe service fail**. `early_probe` uses TCP hostname `db` and demo credentials, then runs:
 
 ```sql
 SELECT note FROM public.ready_marker WHERE id = 1;
 ```
 
-Trên database mới chưa bootstrap, PostgreSQL trả lỗi tương tự:
+On an unbootstrapped new database, PostgreSQL returns an error similar to:
 
 ```text
 ERROR: relation "public.ready_marker" does not exist
 ```
 
-`psql` với `ON_ERROR_STOP=1` trả mã khác 0, khiến `early_probe` ở trạng thái `exited (nonzero)`. Lỗi đó là **kết quả mong muốn của bài thử**: PostgreSQL đã healthy ở mức listener, nhưng điều kiện schema của ứng dụng **chưa thỏa**.
+`psql` with `ON_ERROR_STOP=1` returns a non-zero code, leaving `early_probe` in `exited (nonzero)` state. That error is the **intended outcome of this test**: PostgreSQL is already healthy at the listener level, yet the application's schema condition **is not met**.
 
-**Đừng đánh giá chỉ bằng exit code của `docker compose up -d`:** chế độ detached có thể báo rằng thao tác tạo/start container đã hoàn thành, dù một one-shot service sau đó thoát với lỗi SQL. Hãy xem `ps -a`, logs và exit code của **container probe**.
+**Do not judge solely by the exit code of `docker compose up -d`:** detached mode can report that container creation/startup succeeded even if a one-shot service exits shortly after with an SQL error. Always check `ps -a`, logs, and the exit code of the **probe container**.
 
-Để xem exit code rõ ràng, lấy ID:
+To see the exact exit code, get the ID:
 
 ```bash
 docker compose --profile race ps -a -q early_probe
 ```
 
-Thay `CONTAINER_ID` bằng giá trị nhận được:
+Replace `CONTAINER_ID` with the returned value:
 
 ```bash
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}}' CONTAINER_ID
 ```
 
-Không suy rằng PostgreSQL bị hỏng chỉ vì một truy vấn bảng chưa tồn tại thất bại. Server vẫn có thể đang healthy; lỗi nằm ở **mức schema readiness**.
+Do not assume PostgreSQL is broken just because querying a non-existent table fails. The server can still be healthy; the failure lies at the **schema readiness level**.
 
-## 9. Giai đoạn B — khởi tạo schema rồi mới cho app query
+## 9. Phase B — Initialize Schema Before Letting the App Query
 
-### 9.1. Kích hoạt nhóm safe
+### 9.1. Activate the `safe` Group
 
-Giữ `db` và named volume hiện tại, chạy:
+Keeping `db` and the existing named volume, run:
 
 ```bash
 docker compose --profile safe up -d
 docker compose --profile safe ps -a
 ```
 
-Compose xử lý dependency graph:
+Compose processes the dependency graph:
 
 ```text
-db (server nhận kết nối TCP, healthy)
+db (server accepts TCP connections, healthy)
    |
    | condition: service_healthy
    v
-bootstrap (chạy SQL tạo bảng, upsert marker)
+bootstrap (runs SQL to create table, upsert marker)
    |
-   +-- exit 0 ------------------------+
+   +-- exit 0 -----------------------+
    |                                 |
-   +-- exit nonzero --> gate không đạt
+   +-- exit nonzero --> gate unmet   |
                                      |
                  condition: service_completed_successfully
                                      |
                                      v
-                          app_probe được start
+                          app_probe is started
                                      |
-                                     +-- Query bảng marker qua TCP
+                                     +-- Queries marker table over TCP
                                      +-- APP_QUERY_SUCCEEDED_AFTER_BOOTSTRAP
 ```
 
-Vì `bootstrap` có `sleep 8` để minh họa, bạn có thể quan sát `app_probe` chưa được start ngay trong khoảng đó. Kết quả log/thời điểm thực tế phụ thuộc tốc độ Docker Compose và thời điểm gọi lệnh.
+Because `bootstrap` has an illustrative `sleep 8`, you can observe `app_probe` waiting before starting during that window. Exact log output/timing depends on Docker Compose speed and when commands are run.
 
-### 9.2. Đọc logs và xác nhận kết quả
+### 9.2. Read Logs and Confirm Results
 
 ```bash
 docker compose --profile safe logs --no-color bootstrap app_probe
 docker compose --profile safe ps -a
 ```
 
-Kỳ vọng:
+Expected:
 
-- `bootstrap` in `BOOTSTRAP_STARTED`, chạy hai câu SQL và `BOOTSTRAP_COMPLETED`, rồi kết thúc với **exit code 0**.
-- `app_probe` chỉ chạy sau đó, có `APP_QUERY_SUCCEEDED_AFTER_BOOTSTRAP`, rồi tiếp tục `sleep 3600`.
-- `db` giữ trạng thái healthy khi không có sự cố.
+- `bootstrap` prints `BOOTSTRAP_STARTED`, executes both SQL statements, prints `BOOTSTRAP_COMPLETED`, and exits with **exit code 0**.
+- `app_probe` starts only afterward, logs `APP_QUERY_SUCCEEDED_AFTER_BOOTSTRAP`, and continues `sleep 3600`.
+- `db` remains healthy unless an error occurred.
 
-Nếu `bootstrap` trả lỗi, **không** bỏ điều kiện `service_completed_successfully` chỉ để app chạy. Cần chẩn đoán SQL, credential, quyền, transaction và trạng thái dữ liệu.
+If `bootstrap` returns an error, **do not** remove `service_completed_successfully` just to let the app run. Diagnose SQL, credentials, privileges, transactions, and data state.
 
-### 9.3. Xác minh bảng bằng SQL
+### 9.3. Verify the Table with SQL
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
@@ -647,7 +647,7 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT id, note FROM public.ready_marker ORDER BY id;"
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
  id | note
@@ -655,17 +655,17 @@ Kỳ vọng:
   1 | ready
 ```
 
-Điều này chứng minh bảng và marker demo hiện có. Nó **không phải phép thử end-to-end** của một ứng dụng production; ở môi trường thật, phải kiểm tra schema version, quyền ứng dụng, dữ liệu cần thiết và hành vi phục vụ request.
+This proves the demo table and marker are present. It is **not an end-to-end test** of a production application; in real environments, check schema versions, app permissions, required data, and request-serving behavior.
 
-### 9.4. Chạy lại cùng probe sau bootstrap
+### 9.4. Re-Run the Same Probe After Bootstrap
 
-Trước đó, `early_probe` thất bại vì bảng chưa tồn tại. Bây giờ thử **one-off container mới** của cùng service:
+Earlier, `early_probe` failed because the table did not exist. Now run a **new one-off container** of the same service:
 
 ```bash
 docker compose --profile race run --rm early_probe
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 EARLY_PROBE_STARTED_AFTER_DB_HEALTHY
@@ -675,36 +675,36 @@ EARLY_PROBE_STARTED_AFTER_DB_HEALTHY
 EARLY_PROBE_SQL_SUCCEEDED
 ```
 
-Đây là so sánh hữu ích: **cùng database endpoint, cùng tài khoản và cùng SQL**, nhưng trước bootstrap lỗi, sau bootstrap thành công. Tên `early_probe` chỉ là tên service trong lab; khi chạy lại sau bootstrap, nó không còn “sớm” theo thời gian.
+This is a useful comparison: **same database endpoint, same account, and same SQL**, yet failing before bootstrap and succeeding afterward. The name `early_probe` is merely the service name in the lab; when run after bootstrap, it is no longer "early" in time.
 
-Lệnh `run --rm` dùng one-off container và xóa nó sau khi hoàn thành; không làm container `early_probe` đã bị exited từ giai đoạn A tự biến mất. Có thể kiểm tra các container hiện có bằng `ps -a` với profile phù hợp.
+`run --rm` creates a one-off container and removes it when finished; it does not remove the exited `early_probe` container from Phase A. You can check existing containers with `ps -a` and the appropriate profile.
 
-## 10. Vì sao volume khiến lần thử sau có kết quả khác?
+## 10. Why Does the Volume Change Subsequent Runs?
 
-### 10.1. `down` mặc định không xóa named volume
+### 10.1. `down` Keeps Named Volumes by Default
 
 ```bash
 docker compose --profile safe --profile race down
 ```
 
-Lệnh dừng/xóa các container thuộc project và network liên quan, nhưng **named volume `db_data` được giữ** nếu không dùng `--volumes`. Khi chạy `docker compose up -d db` lần sau, PostgreSQL có thể thấy cluster cũ với bảng `ready_marker` đã tồn tại.
+This stops/removes project containers and related networks, while **named volume `db_data` is kept** unless `--volumes` is passed. When you run `docker compose up -d db` next time, PostgreSQL sees the old cluster with `ready_marker` already present.
 
-Do đó **giai đoạn A không còn là “DB có schema trống”**. `early_probe` có thể thành công ngay, dù chưa chạy bootstrap của lượt mới. Đây là hệ quả của **dữ liệu bền vững**, không phải Compose tự “nhớ” hay tự đảm bảo migration chỉ chạy một lần vĩnh viễn.
+Consequently, **Phase A is no longer a "DB with an empty schema."** `early_probe` can succeed immediately, even without running the new run's bootstrap. This is an effect of **persistent data**, not Compose "remembering" or permanently ensuring migrations run only once.
 
-### 10.2. Đừng dùng `down -v` như giải pháp mặc định
+### 10.2. Do Not Use `down -v` as a Default Fix
 
-Lệnh sau có thể xóa named volume của project:
+The following command can delete the project's named volume:
 
 ```bash
-# CẢNH BÁO: LỆNH CÓ THỂ XÓA DỮ LIỆU; không chạy trên stack thật.
+# WARNING: COMMAND CAN DELETE DATA; do not run on a real stack.
 docker compose down --volumes
 ```
 
-Nếu muốn làm lại lab từ trạng thái sạch, hãy **xác minh đó chỉ là project lab cô lập**, biết volume nào sẽ bị xóa và không có dữ liệu cần giữ. Không thực hiện `down -v`/`docker volume prune` trên Docker Engine dùng chung để sửa một lỗi readiness.
+If you want to redo the lab from a clean state, **confirm it is strictly an isolated lab project**, know which volume will be deleted, and ensure no data needs to be preserved. Never run `down -v`/`docker volume prune` on a shared Docker Engine to fix a readiness error.
 
-### 10.3. Bootstrap có thể được chạy lại
+### 10.3. Bootstrap Can Be Re-Run
 
-Một one-shot service như `bootstrap` có thể chạy lại khi container của nó bị remove/recreate. Trong bài này SQL dùng:
+A one-shot service like `bootstrap` can run again when its container is removed/recreated. Here the SQL uses:
 
 ```sql
 CREATE TABLE IF NOT EXISTS public.ready_marker (
@@ -718,13 +718,13 @@ ON CONFLICT (id)
 DO UPDATE SET note = EXCLUDED.note;
 ```
 
-Nên chạy lặp lại **không tạo bản ghi trùng** đối với marker demo. Nhưng sản phẩm thật cần migration framework, version ledger, transaction/locking và khả năng hồi phục khi migration một phần. `service_completed_successfully` chỉ quan sát **exit code của job**, không cung cấp exactly-once hay database transaction.
+So repeated runs **do not create duplicate records** for the demo marker. Real products, however, require a migration framework, version ledger, transaction/locking, and recovery from partial migrations. `service_completed_successfully` only inspects the **job's exit code**; it does not provide exactly-once guarantees or database transactions.
 
-## 11. Thiết kế healthcheck theo mục đích sử dụng
+## 11. Designing Healthchecks by Purpose
 
-Không có một healthcheck duy nhất luôn phù hợp với mọi tình huống. Nên quyết định **mục tiêu của probe** trước.
+No single healthcheck fits every scenario. Decide the **purpose of the probe** first.
 
-### 11.1. Mục tiêu: database server có lắng nghe TCP chưa?
+### 11.1. Goal: Is the Database Server Listening on TCP?
 
 ```yaml
 healthcheck:
@@ -735,11 +735,11 @@ healthcheck:
   start_period: 5s
 ```
 
-Phù hợp để service phụ thuộc chờ M2 trước khi tiến hành xác thực/truy vấn sâu hơn.
+Suitable for dependent services waiting for M2 before proceeding to authentication/deeper queries.
 
-### 11.2. Mục tiêu: app role truy vấn SQL cơ bản được chưa?
+### 11.2. Goal: Can the App Role Execute a Basic SQL Query?
 
-Ví dụ ở mức **client probe** (không cần biến nó thành healthcheck của DB container):
+Example as a **client probe** (no need to make it the DB container's healthcheck):
 
 ```bash
 psql -h db -U app_readonly -d appdb \
@@ -747,11 +747,11 @@ psql -h db -U app_readonly -d appdb \
   -c "SELECT 1;"
 ```
 
-Lệnh chỉ chạy được nếu role/database/credential và quyền thật sự đã được cấp. Trong production, nhận secret qua cơ chế bảo mật phù hợp, không để plaintext trong Compose YAML hoặc shell history. Đưa phép thử này vào **app readiness** hoặc một **job kiểm tra** nếu mục tiêu là xác minh đúng đường đi của ứng dụng.
+This only succeeds if the role/database/credentials and privileges are genuinely granted. In production, supply secrets securely without leaving plaintext in Compose YAML or shell history. Place this check in **app readiness** or a **verification job** when the goal is validating the application's actual path.
 
-### 11.3. Mục tiêu: schema của một release đã đạt version mong muốn?
+### 11.3. Goal: Has a Release's Schema Reached the Expected Version?
 
-Ứng dụng có thể dùng bảng lịch sử migration, ví dụ dạng khái niệm:
+An application may use a migration history table, conceptually:
 
 ```sql
 SELECT version
@@ -760,11 +760,11 @@ ORDER BY applied_at DESC
 LIMIT 1;
 ```
 
-Bảng và cột này chỉ là **minh họa**; mỗi migration framework có cấu trúc ledger riêng. Một phép kiểm tra đúng có thể cần so sánh version, checksum và trạng thái migration, chứ không chỉ xem một bảng bất kỳ có tồn tại.
+This table and column are **illustrative only**; each migration framework has its own ledger structure. A proper check may need to verify version, checksum, and migration status, not just whether some table exists.
 
-### 11.4. Mục tiêu: ứng dụng đã sẵn sàng phục vụ người dùng?
+### 11.4. Goal: Is the Application Ready to Serve Users?
 
-Đó thường là healthcheck của chính **ứng dụng**, ví dụ một endpoint readiness:
+That is usually the **application's** own healthcheck, such as a readiness endpoint:
 
 ```yaml
 services:
@@ -778,84 +778,84 @@ services:
       start_period: 10s
 ```
 
-Đây là ví dụ **khái niệm**: image demo không được cung cấp; cần binary `wget` và endpoint `/ready` thực sự tồn tại trong image/app. Readiness endpoint nên xác minh những dependency cần thiết với timeout và tần suất vừa đủ, không chạy truy vấn nặng hoặc sửa dữ liệu mỗi vài giây.
+This is a **conceptual** example: the demo image is not provided; `wget` and `/ready` must actually exist in your image/app. A readiness endpoint should verify essential dependencies with reasonable timeout and frequency, avoiding heavy queries or write mutations every few seconds.
 
-### 11.5. Chọn mức kiểm tra tương xứng
+### 11.5. Choosing Proportional Checks
 
-| Điều cần bảo đảm | Probe thường dùng | Nên chạy ở đâu? |
+| What Must Be Guaranteed | Typical Probe | Where Should It Run? |
 |---|---|---|
-| PostgreSQL đã mở listener | `pg_isready` TCP | DB healthcheck |
-| Role ứng dụng đăng nhập và SELECT được | `psql`/driver client với credential app | App/client test hoặc init/preflight job |
-| Schema migration xong | Migration job + version ledger | Job one-shot và app startup validation |
-| API xử lý request thành công | HTTP readiness/functional query | Healthcheck hoặc external monitoring của API |
-| DB không lỗi trong vận hành lâu dài | Metrics/logs/alert/reconnect | Monitoring + tầng ứng dụng, không chỉ startup gate |
+| PostgreSQL opened listener | TCP `pg_isready` | DB healthcheck |
+| App role logs in and can SELECT | `psql`/driver client with app credentials | App/client test or init/preflight job |
+| Schema migration finished | Migration job + version ledger | One-shot job and app startup validation |
+| API handles requests successfully | HTTP readiness/functional query | API healthcheck or external monitoring |
+| DB stays healthy long-term | Metrics/logs/alerts/reconnect | Monitoring + app layer, not only startup gates |
 
-## 12. Timeout, retry và sự cố sau khi startup
+## 12. Timeouts, Retries, and Post-Startup Failures
 
-### 12.1. Hiểu các tham số healthcheck
+### 12.1. Understanding Healthcheck Parameters
 
-| Tham số | Công dụng | Hệ quả vận hành |
+| Parameter | Purpose | Operational Impact |
 |---|---|---|
-| `test` | Lệnh xác định pass/fail | Lệnh sai khiến DB bị đánh dấu unhealthy dù DB vẫn tốt |
-| `interval` | Khoảng cách chạy probe định kỳ | Quá ngắn tăng tải/ồn log |
-| `timeout` | Thời gian tối đa của một lần probe | Quá ngắn gây false negative khi host chậm |
-| `retries` | Số lần probe liên tiếp thất bại trước khi chuyển unhealthy | Quá ít dễ đánh dấu unhealthy trong giai đoạn boot |
-| `start_period` | Khoảng ân hạn khi mới khởi động trước khi tính các lần thất bại theo quy tắc Docker | Cần cân bằng giữa DB bootstrap chậm và phát hiện lỗi thật |
-| `start_interval` | Nhịp probe trong giai đoạn đầu nếu phiên bản Compose/Engine hỗ trợ | Hữu ích để giảm độ trễ phát hiện ready; phải kiểm tra version |
+| `test` | Command determining pass/fail | Wrong command marks DB unhealthy even when DB is fine |
+| `interval` | Interval between periodic probes | Too short increases load/log noise |
+| `timeout` | Max duration for one probe | Too short causes false negatives on slow hosts |
+| `retries` | Consecutive failed probes before unhealthy | Too low marks unhealthy prematurely during boot |
+| `start_period` | Startup grace period before counting failures per Docker rules | Balances slow DB bootstrap against detecting real errors |
+| `start_interval` | Probe cadence during startup if Compose/Engine version supports it | Reduces ready-detection latency; verify version support |
 
-Không suy thời gian “chờ tối đa” đơn giản bằng đúng `interval × retries` trong mọi trường hợp: còn `start_period`, `timeout`, thời điểm scheduling và hành vi healthcheck. Nếu DB cần recovery dài, đặt timeout/retries đủ thực tế, đồng thời có cảnh báo nếu lâu không healthy.
+Do not always compute "maximum wait" simply as `interval × retries`: `start_period`, `timeout`, scheduling jitter, and healthcheck behavior all affect it. If the DB needs long recovery, set realistic timeouts/retries while alerting if it takes too long to turn healthy.
 
-### 12.2. Retry ở ứng dụng vẫn bắt buộc
+### 12.2. Application-Side Retries Remain Mandatory
 
-Một API có thể:
+An API might:
 
-1. Chờ DB healthy và migration xong trong lúc Compose startup.
-2. Mở connection pool và phục vụ request.
-3. Vài phút sau DB restart hoặc failover.
-4. Những kết nối cũ bị đóng; API phải tạo lại kết nối.
+1. Wait for DB healthy and migrations to finish during Compose startup.
+2. Open a connection pool and serve requests.
+3. Minutes later, experience a DB restart or failover.
+4. Existing connections close; the API must establish new connections.
 
-`depends_on` **không** giúp API tự xử lý bước 3–4. Một chiến lược retry tốt thường có:
+`depends_on` **does not** help the API handle steps 3–4. A solid retry strategy typically includes:
 
-- **Timeout** rõ cho mỗi lần connect/query.
-- **Backoff có giới hạn** (và jitter nếu nhiều client cùng retry).
-- Phân loại lỗi **transient** với lỗi cố định như mật khẩu sai/permission denied.
-- Không retry vô hạn các transaction có tác động nghiệp vụ khó đảo ngược.
-- Circuit breaker và trạng thái readiness phù hợp khi dependency không sẵn sàng.
-- Log đủ metadata để chẩn đoán nhưng **không in credential**.
+- Explicit **timeouts** on every connect/query.
+- **Bounded backoff** (with jitter if many clients retry simultaneously).
+- Separating **transient** errors from permanent errors like wrong password or permission denied.
+- Not blindly retrying transactions with hard-to-reverse side effects.
+- Circuit breakers and appropriate readiness status when dependencies are unavailable.
+- Logging enough metadata for diagnosis **without printing credentials**.
 
-### 12.3. Không biến healthcheck thành một truy vấn đắt đỏ
+### 12.3. Do Not Turn Healthchecks into Expensive Queries
 
-Một healthcheck chạy mỗi vài giây không nên quét toàn bộ bảng, tạo record mới hoặc thực hiện migration. Những phép thử nặng có thể làm database quá tải, tạo lock contention và vô tình biến việc giám sát thành nguồn gây lỗi.
+A healthcheck running every few seconds should not scan full tables, insert new rows, or run migrations. Heavy probes can overload the database, cause lock contention, and accidentally turn monitoring into a source of outages.
 
-Với schema readiness, nếu kiểm tra cần dữ liệu/logic phức tạp, hãy dùng job one-shot hoặc phép kiểm tra bên ứng dụng theo chu kỳ hợp lý, không nhét toàn bộ vào DB liveness probe.
+For schema readiness involving complex data/logic checks, use a one-shot job or periodic app-level checks rather than stuffing everything into the DB liveness probe.
 
-### 12.4. Tránh nhầm job bootstrap với init lần đầu
+### 12.4. Avoid Confusing Bootstrap Jobs with First-Time Init
 
-`/docker-entrypoint-initdb.d` chỉ chạy khi cluster mới; job `bootstrap` riêng có thể chạy **mỗi khi job container được tạo lại**. Nếu thay schema theo release, dùng migration tool có version ledger; đừng chờ restart database để tự áp script mới, cũng đừng xóa dữ liệu volume chỉ để lặp lại init.
+`/docker-entrypoint-initdb.d` only runs for fresh clusters; a separate `bootstrap` job can run **whenever its job container is recreated**. For per-release schema changes, use a migration tool with a version ledger; do not expect a database restart to apply new scripts, and do not delete volume data just to repeat init.
 
-## 13. Tình huống phát triển, CI và production
+## 13. Development, CI, and Production Scenarios
 
 ### 13.1. Development
 
-Dev cần stack tái tạo được, nhưng có thể chấp nhận dữ liệu giả và volume local:
+Dev needs a reproducible stack, while tolerating dummy data and local volumes:
 
-- Dùng database với named volume rõ ràng; tách project name để tránh ghi nhầm dữ liệu.
-- Đặt healthcheck PostgreSQL theo TCP.
-- Dùng migration/seed job hoặc lệnh migration có kiểm tra exit code.
-- Kiểm tra app có truy vấn đúng schema sau init.
-- Khi reset lab, xác nhận volume chứa **chỉ dữ liệu giả** trước khi chủ động xóa.
+- Use a database with an explicit named volume; isolate project names to avoid overwriting wrong data.
+- Configure PostgreSQL TCP healthchecks.
+- Use migration/seed jobs or commands that check exit codes.
+- Verify the app queries the expected schema after init.
+- When resetting a lab, confirm the volume contains **only dummy data** before intentionally deleting it.
 
-Không lấy việc `pg_isready` trả 0 làm kết luận “mọi bảng đã sẵn sàng”.
+Never take `pg_isready` returning 0 as proof that "all tables are ready."
 
-### 13.2. CI integration test
+### 13.2. CI Integration Tests
 
-Một pipeline thường cần:
+A pipeline typically needs:
 
 ```text
-Checkout đúng commit
+Checkout exact commit
       |
       v
-Build/pull image & Compose config --quiet
+Build/pull images & Compose config --quiet
       |
       v
 Start DB -> wait healthy
@@ -870,44 +870,44 @@ Start app/test runner -> functional SQL/HTTP tests
 Collect logs, exit codes, test artifacts
       |
       v
-Cleanup project/volume theo chính sách
+Cleanup project/volume per policy
 ```
 
-Mỗi CI job nên có project name/volume riêng nếu chạy song song, tránh hai pipeline migration cùng một database. Không để credential thật trong image hoặc log. `docker compose up -d` chỉ báo một số thao tác start; muốn CI chứng minh test/migration hoàn tất thành công, hãy kiểm tra **exit code của job** và kết quả test riêng.
+Each CI job should have its own project name/volume if running in parallel, preventing two migration pipelines from targeting the same database. Keep real credentials out of images and logs. `docker compose up -d` only reports container start actions; for CI to prove tests/migrations passed, inspect **job exit codes** and dedicated test results.
 
 ### 13.3. Production
 
-Ở môi trường production, schema migration có thể cần rollout tương thích tiến/lùi, khóa migration, backup/restore và thời gian bảo trì. Không tự động chạy một migration phá dữ liệu vào mỗi lần `docker compose up` nếu chưa đánh giá:
+In production, schema migrations may require forward/backward-compatible rollouts, migration locks, backups/restores, and maintenance windows. Do not automatically run destructive migrations on every `docker compose up` without assessing:
 
-- Một container job có thể bị recreate và thực hiện lại.
-- Nhiều instance/nhóm có thể triển khai cùng lúc.
-- Cột/bảng cũ có thể vẫn đang được service phiên bản trước sử dụng.
-- Một migration thành công ở DB không đảm bảo app mới đã healthy.
-- Một lần healthcheck healthy không đảm bảo future availability.
+- A job container could be recreated and re-executed.
+- Multiple instances/groups might deploy simultaneously.
+- Old columns/tables might still be used by previous-version services.
+- A successful DB migration does not guarantee the new app is healthy.
+- A healthy check once does not guarantee future availability.
 
-Hãy triển khai theo quy trình được quản lý, với kiểm chứng read/write chức năng, cảnh báo và phương án rollback. Compose local không thay thế HA, database backup hay công cụ quản trị migration.
+Deploy via a managed workflow with functional read/write verification, alerting, and a rollback plan. Local Compose does not replace HA, database backups, or migration management tooling.
 
-## 14. Chẩn đoán lỗi theo đúng tầng
+## 14. Diagnosing Errors at the Right Layer
 
-| Triệu chứng | Tầng có thể gặp vấn đề | Hướng kiểm tra có kiểm soát |
+| Symptom | Likely Layer with Issue | Controlled Diagnostic Action |
 |---|---|---|
-| `db` hiện `running`, API báo `connection refused` | M1 chưa đạt M2, sai host/port/network | Xem DB logs, healthcheck, host `db` từ container client và endpoint TCP |
-| `pg_isready` báo accepting nhưng `psql` auth fail | M2 đạt, M3 chưa đạt | Kiểm tra role/database/password/`pg_hba.conf`/TLS và quyền |
-| `SELECT 1` thành công nhưng truy vấn bảng lỗi | M3 đạt, M4 chưa đạt | Kiểm tra migration, schema, search_path, role/table và dữ liệu |
-| `docker compose up` báo DB chạy mà app vẫn fail | Dùng short `depends_on`/`service_started` | Chờ `service_healthy` và bootstrap job exit 0 khi cần |
-| DB healthcheck unhealthy trong lần init đầu | Init/recovery lâu hoặc probe sai | Xem startup logs, TCP host, timeout, start_period |
-| `pg_isready` qua socket báo sớm | Server tạm đang chạy trong official entrypoint | Sử dụng endpoint TCP rõ ràng cho probe phù hợp |
-| `bootstrap` exit khác 0 | SQL/permission/credential/script lỗi | Xem logs và exit code, không chạy app bỏ qua gate |
-| `bootstrap` báo exit 0 nhưng schema sai | Script nuốt lỗi/điều kiện kiểm chứng thiếu | Dùng `ON_ERROR_STOP=1`, migration framework, functional SQL test |
-| Đổi `POSTGRES_PASSWORD` nhưng DB vẫn dùng mật khẩu cũ | Volume đã có cluster | Đổi mật khẩu bằng quy trình SQL/secret rotation, không kỳ vọng env bootstrap đổi DB |
-| Sửa file trong `initdb.d` nhưng script không chạy | Cluster đã tồn tại | Dùng migration có version, không xóa volume thật |
-| App từng kết nối được nhưng lỗi sau DB restart | Startup gate không bảo vệ runtime | Reconnect/retry, readiness app, timeout và monitoring |
-| Healthcheck `unhealthy` nhưng DB process vẫn running | Health khác process state | Không kỳ vọng restart policy tự restart chỉ vì unhealthy |
-| Local pass nhưng CI fail | Khác startup timing/volume/context/credentials | Tách project CI, kiểm tra volume sạch, wait conditions và logs |
-| SQL sai ở database khác | `POSTGRES_DB`, connection string hoặc service host sai | Kiểm tra client kết nối đúng endpoint, DB, role/schema |
-| Chạy lại lab mà `early_probe` không thất bại | Named volume đã giữ bảng từ lần trước | Đọc marker/schema, không diễn giải đó là DB tự migration |
+| `db` shows `running`, API reports `connection refused` | M1 without M2, wrong host/port/network | Check DB logs, healthcheck, host `db` from client container, TCP endpoint |
+| `pg_isready` reports accepting, `psql` auth fails | M2 met, M3 unmet | Check role/database/password/`pg_hba.conf`/TLS and privileges |
+| `SELECT 1` succeeds, table query fails | M3 met, M4 unmet | Check migrations, schema, `search_path`, role/table, and data |
+| `docker compose up` reports DB running yet app fails | Used short `depends_on`/`service_started` | Wait for `service_healthy` and bootstrap job exit 0 when needed |
+| DB healthcheck unhealthy on first init | Slow init/recovery or wrong probe | Inspect startup logs, TCP host, timeout, `start_period` |
+| `pg_isready` via socket passes prematurely | Temporary server running in official entrypoint | Use an explicit TCP endpoint for the probe |
+| `bootstrap` exits non-zero | SQL/permission/credential/script error | Read logs and exit code; do not bypass gate to start app |
+| `bootstrap` exits 0 yet schema is wrong | Script swallowed errors/missing assertions | Use `ON_ERROR_STOP=1`, migration framework, functional SQL tests |
+| Changed `POSTGRES_PASSWORD` yet DB keeps old password | Volume already has a cluster | Rotate password via SQL/secret rotation workflow, do not expect bootstrap env to alter DB |
+| Edited file in `initdb.d` yet script did not run | Cluster already exists | Use versioned migrations; do not delete real volumes |
+| App connected earlier, fails after DB restart | Startup gate does not protect runtime | Add reconnect/retry, app readiness, timeouts, and monitoring |
+| Healthcheck `unhealthy` while DB process keeps running | Health differs from process state | Do not expect restart policy to restart merely on unhealthy |
+| Passes locally, fails in CI | Different timing/volume/context/credentials | Isolate CI projects, verify clean volumes, wait conditions, and logs |
+| Wrong SQL against wrong database | Wrong `POSTGRES_DB`, connection string, or service host | Verify client connects to exact endpoint, DB, role/schema |
+| Re-ran lab and `early_probe` did not fail | Named volume retained table from earlier run | Read markers/schema; do not interpret it as DB auto-migrating |
 
-### 14.1. Bộ lệnh quan sát cơ bản
+### 14.1. Basic Observation Commands
 
 ```bash
 docker compose version
@@ -917,79 +917,79 @@ docker compose logs --no-color --tail=100 db
 docker compose exec -T db pg_isready -h 127.0.0.1 -U lab -d labdb
 ```
 
-Để xem health status/exit code theo ID:
+To view health status/exit code by ID:
 
 ```bash
 docker compose ps -a -q db
 docker inspect --format 'state={{.State.Status}} health={{.State.Health.Status}} exit={{.State.ExitCode}}' CONTAINER_ID
 ```
 
-Thay `CONTAINER_ID` bằng ID của `db`. Chỉ dùng `.State.Health.Status` cho container có healthcheck; với container khác trường Health có thể không tồn tại. Khi điều tra một service bị lỗi, xem thêm logs và exit code của **chính service đó**, không chỉ DB.
+Replace `CONTAINER_ID` with the ID of `db`. Only query `.State.Health.Status` on containers with a healthcheck; on other containers the Health field may not exist. When investigating a failing service, also inspect logs and exit codes of **that service itself**, not only the DB.
 
-### 14.2. Cây quyết định khi API báo “database chưa sẵn sàng”
+### 14.2. Decision Tree When the API Reports "Database Not Ready"
 
 ```text
-API chưa query được?
+API cannot query?
   |
-  +-- DB container có RUNNING không?
+  +-- Is DB container RUNNING?
   |      |
-  |      +-- Không --> Docker/image/volume/entrypoint/logs
+  |      +-- No --> Docker/image/volume/entrypoint/logs
   |      |
-  |      +-- Có --> DB nhận TCP tại endpoint đúng chưa?
+  |      +-- Yes --> Does DB accept TCP at the right endpoint?
   |                   |
-  |                   +-- Chưa --> pg_isready/network/startup/recovery
+  |                   +-- No --> pg_isready/network/startup/recovery
   |                   |
-  |                   +-- Rồi --> Đăng nhập & SELECT 1 với role app?
+  |                   +-- Yes --> Can app role log in & SELECT 1?
   |                                |
-  |                                +-- Không --> credentials/pg_hba/TLS/DB
+  |                                +-- No --> credentials/pg_hba/TLS/DB
   |                                |
-  |                                +-- Có --> Schema/data contract đạt?
+  |                                +-- Yes --> Schema/data contract met?
   |                                             |
-  |                                             +-- Không --> migration/seed/version
+  |                                             +-- No --> migration/seed/version
   |                                             |
-  |                                             +-- Có --> App readiness/connection pool/
+  |                                             +-- Yes --> App readiness/connection pool/
   |                                                         query logic, timeout, runtime
   |
-  +-- Không in mật khẩu hoặc xóa volume để "thử"
+  +-- Never print passwords or delete volumes just to "test"
 ```
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Tôi phân biệt container **running**, DB **accepting connections**, SQL có xác thực, schema/migration và app readiness.
-- [ ] Tôi hiểu `depends_on` ngắn/`service_started` không đợi database thực sự ready.
-- [ ] Tôi biết `service_healthy` chỉ chờ **healthcheck mà tôi đã khai báo**, không tự suy schema đã xong.
-- [ ] PostgreSQL healthcheck kiểm tra **endpoint TCP đúng**; không vô tình nhận server bootstrap tạm qua Unix socket.
-- [ ] Tôi không sử dụng `pg_isready` để chứng minh mật khẩu, database và quyền app chính xác.
-- [ ] Tôi có phép thử `psql`/driver với đúng role/database/app endpoint, xác nhận SQL và schema cần thiết.
-- [ ] Các script SQL báo lỗi qua exit code; `psql` dùng `ON_ERROR_STOP=1` khi thích hợp.
-- [ ] Nếu cần migration/seed, tôi dùng job hữu hạn với `service_completed_successfully` hoặc workflow CI tương đương.
-- [ ] Tôi không dựa vào `sleep 15` cố định như readiness check duy nhất.
-- [ ] Tôi hiểu `/docker-entrypoint-initdb.d` và `POSTGRES_*` chủ yếu áp dụng khi cluster **mới**.
-- [ ] Named volume đúng data directory; không xóa volume để chữa readiness nếu chứa dữ liệu cần giữ.
-- [ ] Migration idempotent/versioned, có lock/transaction/backup khi rủi ro, không kỳ vọng Compose exactly-once.
-- [ ] Healthcheck có timeout, interval, retries và start_period phù hợp với tốc độ startup/recovery.
-- [ ] App có timeout/reconnect/backoff và xử lý lỗi runtime khi DB mất kết nối sau startup.
-- [ ] Healthcheck không chạy truy vấn nặng, không tạo tác động ghi, không dùng superuser nếu không cần.
-- [ ] Không lộ credential thật trong `compose.yaml`, logs, CI hoặc image; dùng secrets/identity và least privilege.
-- [ ] Khi CI chạy song song, các job dùng project/volume/backend tách biệt theo yêu cầu.
-- [ ] Tôi xác minh `ps -a`, logs, exit code, health status và **functional query**, không chỉ nhìn “container xanh”.
+- [ ] I distinguish container **running**, DB **accepting connections**, authenticated SQL, schema/migrations, and app readiness.
+- [ ] I understand short `depends_on`/`service_started` does not wait for the database to be genuinely ready.
+- [ ] I know `service_healthy` only waits for **the healthcheck I declared**, not automatically assuming schemas are finished.
+- [ ] The PostgreSQL healthcheck checks the **right TCP endpoint**; it does not mistakenly hit the temporary bootstrap server over Unix socket.
+- [ ] I do not use `pg_isready` to prove application passwords, databases, and privileges are valid.
+- [ ] I have a `psql`/driver check with the exact role/database/app endpoint verifying SQL and required schema.
+- [ ] SQL scripts report errors via exit codes; `psql` uses `ON_ERROR_STOP=1` where appropriate.
+- [ ] When migration/seed is needed, I use a finite job with `service_completed_successfully` or an equivalent CI workflow.
+- [ ] I do not rely on a fixed `sleep 15` as the sole readiness check.
+- [ ] I understand `/docker-entrypoint-initdb.d` and `POSTGRES_*` primarily apply to **new** clusters.
+- [ ] Named volume matches the data directory; never delete volumes to fix readiness if they hold data worth keeping.
+- [ ] Migrations are idempotent/versioned, with locking/transactions/backups when risky, without assuming Compose provides exactly-once execution.
+- [ ] Healthcheck `timeout`, `interval`, `retries`, and `start_period` match startup/recovery speeds.
+- [ ] App implements timeouts/reconnect/backoff and runtime error handling if the DB drops after startup.
+- [ ] Healthchecks do not run heavy queries, perform writes, or use superusers unnecessarily.
+- [ ] Real credentials are never leaked in `compose.yaml`, logs, CI, or images; use secrets/identity and least privilege.
+- [ ] When CI runs in parallel, jobs use isolated projects/volumes/backends as required.
+- [ ] I verify `ps -a`, logs, exit codes, health status, and **functional queries**, not just "green containers."
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `docker compose ps` báo `db running` chưa đủ để biết PostgreSQL sẵn sàng nhận kết nối TCP?
-2. `pg_isready -h 127.0.0.1` trong container DB khác thế nào với `pg_isready -h db` từ container client?
-3. Tại sao `pg_isready` có thể trả 0 dù bạn chưa chứng minh credential hoặc database của ứng dụng là hợp lệ?
-4. Vai trò của `ON_ERROR_STOP=1` trong một SQL bootstrap job dùng làm startup gate là gì?
-5. Nếu `SELECT 1` thành công nhưng `SELECT * FROM public.orders` lỗi, bạn đang gặp vấn đề ở mốc M3 hay M4?
-6. Vì sao dùng `pg_isready` qua Unix socket trên official PostgreSQL image có thể khiến healthcheck báo sớm trong lần init đầu?
-7. Khi nào nên dùng `service_healthy`, khi nào nên dùng `service_completed_successfully`?
-8. Tại sao `POSTGRES_DB` hoặc script trong `/docker-entrypoint-initdb.d` không tự chạy lại khi named volume đã chứa cluster?
-9. Trong bài lab, tại sao `early_probe` thất bại trước bootstrap nhưng cùng query lại thành công khi gọi `run --rm` sau bootstrap?
-10. Nếu app đã startup thành công nhưng mất kết nối sau khi DB restart, cơ chế nào ở tầng app phải xử lý?
-11. Vì sao `docker compose down -v` không phải cách chấp nhận được để giải quyết “schema không đúng” trên database thật?
-12. Nếu healthcheck chỉ `SELECT 1`, liệu nó có chứng minh một migration release đã hoàn tất hay không?
+1. Why is `docker compose ps` reporting `db running` insufficient to know PostgreSQL is ready for TCP connections?
+2. How does `pg_isready -h 127.0.0.1` inside the DB container differ from `pg_isready -h db` from a client container?
+3. Why can `pg_isready` return 0 even when you have not verified valid application credentials or database?
+4. What is the role of `ON_ERROR_STOP=1` in an SQL bootstrap job acting as a startup gate?
+5. If `SELECT 1` succeeds yet `SELECT * FROM public.orders` fails, is your issue at M3 or M4?
+6. Why can using `pg_isready` over a Unix socket on the official PostgreSQL image cause a healthcheck to pass prematurely during first init?
+7. When should you use `service_healthy`, and when should you use `service_completed_successfully`?
+8. Why do `POSTGRES_DB` or scripts in `/docker-entrypoint-initdb.d` not automatically re-run when a named volume already holds a cluster?
+9. In the lab, why did `early_probe` fail before bootstrap yet succeed with the same query via `run --rm` after bootstrap?
+10. If the app started successfully but lost connectivity after a DB restart, which layer must handle recovery?
+11. Why is `docker compose down -v` unacceptable for fixing an "incorrect schema" on a real database?
+12. If a healthcheck only runs `SELECT 1`, does it prove a release migration has completed?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker Compose — Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/)
 - [Compose file reference — depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on)
@@ -1007,4 +1007,4 @@ API chưa query được?
 - [PostgreSQL Docker Official Image — Docker Library entrypoint and docs](https://github.com/docker-library/postgres)
 - [Docker Engine — Volumes](https://docs.docker.com/engine/storage/volumes/)
 
-**Ghi nhớ:** **`running` chỉ nói container đã chạy; `pg_isready` chủ yếu nói PostgreSQL đang chấp nhận kết nối; truy vấn SQL bằng đúng role/app mới kiểm tra được xác thực và quyền; migration/schema contract mới chứng minh database sẵn sàng cho nghiệp vụ.** Trong Compose, dùng `service_healthy` để chờ listener và `service_completed_successfully` để chờ bootstrap hữu hạn thành công, rồi vẫn kiểm tra chức năng và có retry/reconnect ở runtime. Không dùng một dòng `sleep`, một chấm xanh trong `ps` hoặc thao tác xóa volume để thay thế kiểm tra readiness chính xác.
+**Key Takeaways:** **`running` only means the container started; `pg_isready` primarily says PostgreSQL is accepting connections; SQL queries using the right app role test authentication and privileges; and migration/schema contracts prove the database is ready for business logic.** In Compose, use `service_healthy` to wait for the listener and `service_completed_successfully` to wait for finite bootstrap completion, then still run functional verification and implement runtime retry/reconnect. Never replace accurate readiness checks with a `sleep` line, a green dot in `ps`, or deleting volumes.

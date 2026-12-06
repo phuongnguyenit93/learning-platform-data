@@ -1,79 +1,79 @@
-# Quy tắc giữ hoặc loại dữ liệu vượt độ trễ cho phép
+# Rules for Retaining or Dropping Data Beyond Allowed Lateness
 
-## 1. Vì sao dữ liệu đến muộn cần chính sách riêng?
+## 1. Why Does Late-Arriving Data Need Its Own Policy?
 
-Trong module **DATA_PROCESSING**, dữ liệu được đọc từ Java Collections, tệp, truy vấn hoặc sự kiện; sau đó chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Stream API, batch hoặc hệ thống streaming phân tán. Khi xử lý sự kiện theo thời gian nghiệp vụ, **thứ tự phát sinh** thường không trùng với **thứ tự nhận và xử lý**.
+In the **DATA_PROCESSING** module, data is read from Java Collections, files, queries, or event streams, then normalized, filtered, transformed, grouped, joined, and aggregated via the Java Stream API, batch, or distributed streaming systems. When processing events by business occurrence time, **generation order** frequently diverges from **receipt and processing order**.
 
-Một giao dịch xảy ra lúc **10:04:00 UTC** nhưng mạng chậm khiến worker chỉ nhận nó lúc **10:06:20 UTC**. Nếu báo cáo doanh thu sử dụng cửa sổ event time **[10:00,10:05)**, giao dịch vẫn thuộc cửa sổ đó. Việc đưa nó sang cửa sổ 10:05–10:10 vì đến muộn sẽ làm thay đổi ý nghĩa báo cáo.
+A transaction occurs at **10:04:00 UTC**, yet network delays deliver it to the worker at **10:06:20 UTC**. If the revenue report uses event-time windows `[10:00,10:05)`, the transaction still belongs to that window. Shifting it to 10:05–10:10 merely because it arrived late alters the report's meaning.
 
-Tuy nhiên, cửa sổ cũ có thể đã được công bố hoặc state đã được giải phóng. Do đó hệ thống phải quyết định:
+However, the older window may already be published or its state purged. Thus the system must decide:
 
-1. **Giữ trong kết quả đang mở** khi window chưa đạt ngưỡng đóng.
-2. **Chấp nhận trong khoảng trễ cho phép** và phát một bản sửa kết quả nếu đã có output sơ bộ.
-3. **Không cập nhật trực tiếp** khi đã vượt hạn cuối, nhưng có thể chuyển sang side output, quarantine hoặc một workflow repair.
-4. **Loại khỏi báo cáo realtime kèm chứng cứ** nếu nghiệp vụ cho phép mức mất dữ liệu được công bố.
+1. **Keep in open results** while the window has not reached its closing threshold.
+2. **Accept within allowed lateness** and emit a revised result if a preliminary output was already published.
+3. **Stop updating directly** once past the hard deadline, routing instead to side output, quarantine, or a repair workflow.
+4. **Drop from real-time reporting with evidence** if the business tolerates a disclosed loss level.
 
-Không có quy tắc chung “cứ trễ hơn hai phút là xóa”. **Ngưỡng kỹ thuật** phải gắn với watermark, thời hạn cửa sổ, khả năng cập nhật kết quả và yêu cầu nghiệp vụ.
+There is no universal rule saying "delete anything over two minutes late." **Technical thresholds** must tie to watermarks, window lifetimes, result updatability, and business requirements.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Người học sẽ:
+Learners will:
 
-- Phân biệt out-of-order, trễ khi nhận và too-late theo event-time window.
-- Hiểu watermark, window end, allowed lateness, cutoff, state TTL và replay horizon.
-- Định nghĩa điều kiện đúng ngay tại cận thời gian, kể cả allowed lateness bằng 0.
-- Thiết kế các tuyến WINDOW_OPEN, LATE_CORRECTION, TOO_LATE, DUPLICATE, INVALID.
-- Viết ví dụ Java 17 với Instant, Duration, BigDecimal, Map và Stream API.
-- Đảm bảo idempotency khi xử lý lại sự kiện, UPDATE/DELETE và correction.
-- Xây dựng chiến lược batch repair, streaming side output và đối soát.
-- Kiểm chứng tính đầy đủ kết quả cùng chi phí state, checkpoint và backpressure.
+- Distinguish out-of-order, receipt lag, and too-late relative to event-time windows.
+- Understand watermarks, window end, allowed lateness, cutoffs, state TTL, and replay horizons.
+- Define exact conditions at time boundaries, including zero allowed lateness.
+- Design routing across `WINDOW_OPEN`, `LATE_CORRECTION`, `TOO_LATE`, `DUPLICATE`, and `INVALID`.
+- Write Java 17 examples using `Instant`, `Duration`, `BigDecimal`, `Map`, and the Stream API.
+- Guarantee idempotency across retries, `UPDATE/DELETE`, and corrections.
+- Build batch repair, streaming side-output, and reconciliation strategies.
+- Verify result completeness alongside state cost, checkpoints, and backpressure.
 
-## 2. Các thời điểm và trạng thái không được trộn lẫn
+## 2. Times and States That Must Not Be Mixed
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Event time** | Giao dịch xảy ra khi nào? | 10:04:00Z |
-| **Ingestion/received time** | Gateway/broker nhận khi nào? | 10:06:20Z |
-| **Processing time** | Worker thực hiện phép tính khi nào? | 10:06:21Z |
-| **Window** | Sự kiện thuộc khoảng thời gian nghiệp vụ nào? | [10:00,10:05) |
-| **Watermark** | Engine đã tiến tới mốc thời gian sự kiện nào? | 10:05:30Z |
-| **Allowed lateness / grace** | Còn cho phép cập nhật sau ngưỡng đóng bao lâu? | 2 phút |
-| **State TTL** | Keyed/window state được lưu tới khi nào? | Theo window và recovery policy |
-| **Business correction horizon** | Kết quả đã chốt còn được điều chỉnh trong bao lâu? | Đến ngày khóa sổ |
+| **Event time** | When did the transaction occur? | 10:04:00Z |
+| **Ingestion/received time** | When did the gateway/broker receive it? | 10:06:20Z |
+| **Processing time** | When did the worker execute the math? | 10:06:21Z |
+| **Window** | Which business time span does it belong to? | [10:00,10:05) |
+| **Watermark** | Which event-time point has the engine reached? | 10:05:30Z |
+| **Allowed lateness / grace** | How long after closing threshold are updates still permitted? | 2 minutes |
+| **State TTL** | Until when is keyed/window state kept? | Per window and recovery policy |
+| **Business correction horizon** | How long can finalized figures still be adjusted? | Until period accounting close |
 
-**Khoảng nhận trễ** = receivedAt − eventTime, nếu đồng hồ có thể so sánh đáng tin. Với ví dụ, con số là **2 phút 20 giây**. Con số này **không tự quyết định** liệu cửa sổ có còn được cập nhật hay không.
+**Receipt delay** = `receivedAt − eventTime`, assuming clocks are reliably comparable. In the example, that is **2 minutes 20 seconds**. That figure **does not itself decide** whether the window remains updatable.
 
-### 2.1. Out-of-order chưa chắc là too-late
+### 2.1. Out-of-Order Is Not Necessarily Too-Late
 
 ~~~text
-Dòng đến:      A        B        C
-Event time:  10:02    10:04    10:03
-Nhận thứ tự:   1        2        3
+Arrival stream:  A        B        C
+Event time:    10:02    10:04    10:03
+Receipt seq:     1        2        3
 ~~~
 
-C đến sau B nhưng có event time cũ hơn. Nó **out-of-order**. Nếu watermark của cửa sổ [10:00,10:05) vẫn thấp hơn windowEnd, C có thể được áp dụng bình thường. Không lấy việc eventTime nhỏ hơn eventTime lớn nhất đã thấy để tự kết luận quá hạn.
+C arrives after B yet has an older event time. It is **out-of-order**. While the watermark for `[10:00,10:05)` remains below `windowEnd`, C applies normally. Never conclude an event is overdue simply because its `eventTime` is smaller than the highest `eventTime` seen so far.
 
-### 2.2. Watermark không phải Instant.now()
+### 2.2. Watermark Is Not `Instant.now()`
 
-Watermark là một cơ chế tiến độ event time theo hợp đồng engine. Một số hệ thống ước tính nó từ timestamp lớn nhất đã quan sát trừ khoảng không theo thứ tự được cho phép; một số connector có cơ chế riêng. Watermark có thể chịu ảnh hưởng của partition chậm, nguồn idle, dữ liệu tương lai bị sai timestamp và backpressure.
+A watermark is an event-time progress mechanism governed by the engine contract. Some systems estimate it from the highest observed timestamp minus an out-of-order allowance; some connectors supply it directly. Watermarks are influenced by slow partitions, idle sources, corrupted future timestamps, and backpressure.
 
-Không thay watermark bằng processing time hoặc nhận định “đã qua giờ đồng hồ nên cửa sổ chắc chắn đóng”. Một job batch backfill sáu tháng trước không tự coi mọi event là quá hạn chỉ vì chạy ở thời điểm hiện tại.
+Never substitute processing time for watermarks or say "wall clock moved past the hour so the window is definitely closed." A batch backfill job replaying data from six months ago does not treat every event as overdue merely because it runs today.
 
-## 3. Mô hình ngưỡng: window end, grace và cutoff
+## 3. Threshold Model: Window End, Grace, and Cutoff
 
-Giả sử dùng **tumbling event-time window** nửa mở:
+Assume a half-open **tumbling event-time window**:
 
 \[
 W=[start,end).
 \]
 
-Đặt G là khoảng grace không âm, đo bằng Duration. Với bài học này, quy tắc minh họa xác định:
+Let `G` be a non-negative grace `Duration`. For this lesson, the illustrative rule defines:
 
 \[
 cutoff = end + G.
 \]
 
-Khi engine cung cấp watermark hiện hành **wm**, bộ phân loại dùng:
+When the engine supplies current watermark **wm**, the classifier routes by:
 
 \[
 Route(wm,end,G)=
@@ -84,118 +84,118 @@ TOO\_LATE & wm \ge cutoff.
 \end{cases}
 \]
 
-**Quy ước cận trên:** watermark đúng bằng cutoff được coi là quá hạn. Đây là một chính sách minh họa tường minh, **không phải tuyên bố mọi framework có cùng timer/trigger**. Có engine định nghĩa firing tại windowEnd − 1ms hoặc quản lý allowed lateness khác; cần kiểm chứng semantics cụ thể trước khi triển khai.
+**Upper-bound convention:** a watermark equal to `cutoff` is already overdue. This is an explicit illustrative policy, **not a claim that every framework shares identical timers/triggers**. Some engines fire at `windowEnd − 1ms` or manage allowed lateness differently; check actual semantics before implementing.
 
-### 3.1. Bảng ranh giới với grace hai phút
+### 3.1. Boundary Table with Two-Minute Grace
 
-Window là **[10:00,10:05)**; grace=2 phút; cutoff=10:07.
+Window is **[10:00,10:05)**; `grace=2 minutes`; `cutoff=10:07`.
 
-| Watermark hiện hành | Route | Ý nghĩa |
+| Current watermark | Route | Meaning |
 | --- | --- | --- |
-| 10:04:59.999Z | WINDOW_OPEN | Chưa đạt ngưỡng đóng ban đầu |
-| 10:05:00Z | LATE_CORRECTION | Đã qua end, vẫn trong grace |
-| 10:05:30Z | LATE_CORRECTION | Được phép sửa nếu state/sink hỗ trợ |
-| 10:06:59.999Z | LATE_CORRECTION | Ngay trước cutoff vẫn cho sửa |
-| **10:07:00Z** | **TOO_LATE** | Chạm cutoff đã quá hạn |
-| 10:10:00Z | TOO_LATE | Gửi tới đường xử lý quá hạn |
+| 10:04:59.999Z | WINDOW_OPEN | Initial closing threshold not yet reached |
+| 10:05:00Z | LATE_CORRECTION | Past end, still inside grace |
+| 10:05:30Z | LATE_CORRECTION | Revisions allowed if state/sink support it |
+| 10:06:59.999Z | LATE_CORRECTION | Just before cutoff, revisions still allowed |
+| **10:07:00Z** | **TOO_LATE** | Reached cutoff; overdue |
+| 10:10:00Z | TOO_LATE | Sent to overdue processing path |
 
-Nếu G bằng 0, cutoff trùng end; theo chính sách này watermark **>= end** đã quá hạn. Nếu một event có eventTime **đúng 10:05:00**, nó thuộc cửa sổ **[10:05,10:10)** — không phải late event của cửa sổ trước.
+When `G=0`, `cutoff` equals `end`; under this policy `wm >= end` is already overdue. An event with `eventTime` at **exact 10:05:00** belongs to **[10:05,10:10)** — not as a late event of the prior window.
 
-### 3.2. Tên WINDOW_OPEN không khẳng định dữ liệu đến đúng giờ
+### 3.2. `WINDOW_OPEN` Does Not Certify On-Time Arrival
 
-Có thể có eventTime nhỏ hơn watermark nhưng windowEnd vẫn lớn hơn watermark. Khi đó WINDOW_OPEN chỉ có nghĩa **cửa sổ vẫn mở theo quy tắc xử lý**, không khẳng định đồng hồ producer đúng hay không có độ trễ truyền.
+An event can have `eventTime < watermark` while `windowEnd > watermark`. `WINDOW_OPEN` then means only **the window remains open under processing rules**, not that the producer's clock is accurate or free of transport lag.
 
-### 3.3. Đừng đồng nhất grace với receivedAt − eventTime
+### 3.3. Never Equate Grace with `receivedAt − eventTime`
 
-Một bản ghi nhận trễ 20 phút vẫn có thể được chấp nhận trong một batch repair của ngày trước; ngược lại, một bản ghi chỉ nhận trễ vài giây vẫn có thể quá hạn nếu watermark đã vượt cutoff do tiến độ của luồng hoặc do dữ liệu timestamp sai.
+A record received 20 minutes late can still be accepted in a prior-day batch repair; conversely, a record received just seconds late can be overdue if the watermark already passed `cutoff` due to stream progress or bad timestamps.
 
-## 4. Chọn hành động cho từng nhánh
+## 4. Choosing Actions for Each Branch
 
-| Route/chính sách | Hành vi | Điều kiện |
+| Route/policy | Behavior | Preconditions |
 | --- | --- | --- |
-| **WINDOW_OPEN** | Áp dụng vào state, đợi trigger hoặc phát kết quả tạm | Key/window state hợp lệ |
-| **LATE_CORRECTION** | Cập nhật window và phát revision/retraction/upsert | Trong grace, còn state, sink hỗ trợ |
-| **TOO_LATE_SIDE_OUTPUT** | Ghi sang luồng sửa sai có idempotency | Quan trọng về nghiệp vụ, quá cutoff |
-| **QUARANTINE_FOR_REVIEW** | Cách ly kèm reason và metadata nguồn | Cần kiểm chứng hoặc xét duyệt |
-| **BATCH_RECOMPUTE** | Tính lại window từ snapshot có thẩm quyền | Đã hết state nhưng cần sửa báo cáo |
-| **POST_ADJUSTMENT** | Ghi bản điều chỉnh vào kỳ được phép | Kỳ kế toán cũ đã khóa |
-| **DROP_WITH_AUDIT** | Không cập nhật kết quả realtime; ghi metric/chứng cứ tối thiểu | Mất dữ liệu được hợp đồng chấp nhận |
-| **INVALID_TIME** | Báo lỗi parse/schema/time quality | Thiếu hoặc sai eventTime, không phải late |
+| **WINDOW_OPEN** | Apply to state, await trigger or emit provisional | Valid key/window state |
+| **LATE_CORRECTION** | Update window and emit revision/retraction/upsert | Inside grace, state intact, sink supports updates |
+| **TOO_LATE_SIDE_OUTPUT** | Write idempotently to a repair stream | Business-critical, past cutoff |
+| **QUARANTINE_FOR_REVIEW** | Isolate with reason and source metadata | Needs verification or manual review |
+| **BATCH_RECOMPUTE** | Recompute window from authoritative snapshot | State expired yet report must be fixed |
+| **POST_ADJUSTMENT** | Book adjustment entry in an allowed period | Prior accounting period locked |
+| **DROP_WITH_AUDIT** | Skip real-time update; record metrics/minimal evidence | Loss permitted by business contract |
+| **INVALID_TIME** | Flag parse/schema/time-quality error | Missing or malformed `eventTime`, not lateness |
 
-**TOO_LATE không có nghĩa dữ liệu sai**. Một khoản thanh toán hợp lệ có thể quá hạn cho dashboard realtime, nhưng vẫn cần được bảo toàn để xử lý hạch toán. Việc **drop khỏi một phép aggregate** khác việc xóa dấu vết nghiệp vụ.
+**`TOO_LATE` does not mean corrupt data.** A valid payment may be overdue for a real-time dashboard yet must still be preserved for accounting. **Dropping from an aggregate** is not deleting the business audit trail.
 
-### 4.1. Flow xử lý minh họa
+### 4.1. Illustrative Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận record + source metadata"] --> B{"Schema/event time hợp lệ?"}
-    B -->|Không| X["INVALID -> quarantine"]
-    B -->|Có| C["Xác định event identity / dedup"]
-    C -->|Đã quyết định trước| D["DUPLICATE -> không apply lại"]
-    C -->|Lần đầu| E["Tính window từ eventTime"]
-    E --> F["Lấy watermark + grace policy"]
+    A["Receive record + source metadata"] --> B{"Schema / event time valid?"}
+    B -->|No| X["INVALID -> quarantine"]
+    B -->|Yes| C["Resolve event identity / dedup"]
+    C -->|Already decided| D["DUPLICATE -> do not reapply"]
+    C -->|First seen| E["Compute window from eventTime"]
+    E --> F["Get watermark + grace policy"]
     F --> G{"wm < windowEnd?"}
-    G -->|Có| H["WINDOW_OPEN -> update state"]
-    G -->|Không| I{"wm < cutoff?"}
-    I -->|Có| J["LATE_CORRECTION -> update + revision"]
-    I -->|Không| K["TOO_LATE -> side output / review / drop"]
+    G -->|Yes| H["WINDOW_OPEN -> update state"]
+    G -->|No| I{"wm < cutoff?"}
+    I -->|Yes| J["LATE_CORRECTION -> update + revision"]
+    I -->|No| K["TOO_LATE -> side output / review / drop"]
     H --> L["Durable result + checkpoint"]
     J --> L
     K --> M["Durable route/audit decision"]
     M --> L
 ~~~
 
-Nếu invalid record, eventId conflict hoặc side output sink bị lỗi, phải có trạng thái riêng; không trộn mọi trường hợp vào TOO_LATE rồi retry vô hạn.
+Invalid records, `eventId` conflicts, or failed side-output sinks need separate error states; never lump everything into `TOO_LATE` and retry infinitely.
 
-### 4.2. Lược đồ audit tối thiểu
+### 4.2. Minimal Audit Schema
 
 ~~~text
-sourceSystem, topic/partition/offset hoặc sourcePosition
+sourceSystem, topic/partition/offset or sourcePosition
 eventId / idempotency key
 eventTime, receivedAt, windowStart, windowEnd
 watermarkAtDecision, allowedLateness, cutoff
 route, reasonCode, policyVersion
-outputRevision hoặc repairCaseId
+outputRevision or repairCaseId
 decisionCommittedAt, transaction/checkpointRef
 ~~~
 
-Metadata này giúp trả lời **vì sao sự kiện bị loại khỏi báo cáo** và kiểm chứng một replay sau crash có được xử lý nhất quán không. Không lưu payload nhạy cảm vô hạn chỉ để phục vụ một dashboard.
+This metadata explains **why an event was excluded from a report** and verifies whether post-crash replays reached consistent decisions. Do not retain sensitive payloads forever merely to back a dashboard.
 
-## 5. Dữ liệu mẫu xuyên suốt
+## 5. Running Sample Data
 
-Bài toán: tổng hợp giao dịch USD theo **(customerId, windowStart, currency)**, dùng event-time tumbling window 5 phút, grace=2 phút. Watermark được **đưa vào từ engine/test**, không được tính từ đồng hồ hiện tại của worker.
+Task: aggregate USD transactions by **(customerId, windowStart, currency)** using 5-minute event-time tumbling windows with `grace=2 minutes`. Watermarks are **injected by engine/test**, never computed from the worker's wall clock.
 
-| Lượt | eventId | eventTime | Watermark khi xử lý | Amount USD | Quyết định |
+| Arrival | eventId | eventTime | Watermark at processing | Amount USD | Decision |
 | ---: | --- | --- | --- | ---: | --- |
 | 1 | e-1 | 10:01:00 | 10:03:00 | 10.00 | WINDOW_OPEN |
 | 2 | e-2 | 10:04:00 | 10:05:30 | 5.00 | LATE_CORRECTION |
 | 3 | e-3 | 10:02:00 | 10:07:00 | 2.50 | TOO_LATE |
-| 4 | e-4 | 10:05:00 | 10:07:00 | 7.00 | WINDOW_OPEN, cửa sổ kế |
+| 4 | e-4 | 10:05:00 | 10:07:00 | 7.00 | WINDOW_OPEN, next window |
 | 5 | e-2 replay | 10:04:00 | 10:07:10 | 5.00 | DUPLICATE |
 
-Tất cả timestamp trên thuộc ngày **29/11/2026, UTC**. Kết quả logic:
+All timestamps are **29/11/2026 UTC**. Logical outcomes:
 
 - Window **[10:00,10:05)**: A = 10.00 + 5.00 = **15.00 USD**, count=2.
 - Window **[10:05,10:10)**: A = **7.00 USD**, count=1.
-- e-3 quá hạn kỹ thuật, được ghi riêng vào nhánh too-late với **2.50 USD**.
-- e-2 replay không cộng thêm, dù watermark lần replay đã vượt cutoff.
-- Tổng đã được áp dụng trực tiếp = **22.00 USD** (3 unique events).
-- Nếu nghiệp vụ phải công nhận cả bốn eventId hợp lệ, tổng authoritative = **24.50 USD**; phần chênh **2.50 USD** cần workflow repair/adjustment.
+- `e-3` is technically overdue, recorded separately in the too-late branch with **2.50 USD**.
+- `e-2 replay` is not added again, even though the watermark at replay passed `cutoff`.
+- Directly applied total = **22.00 USD** (3 unique events).
+- If the business must recognize all four valid `eventId`s, authoritative total = **24.50 USD**; the **2.50 USD** difference requires a repair/adjustment workflow.
 
-Định nghĩa count ở đây theo **lần xuất hiện nguồn** khi phân loại: **5 = 2 window-open + 1 late accepted + 1 too late + 1 duplicate**.
+Counts here track **source delivery occurrences** during classification: **5 = 2 window-open + 1 late accepted + 1 too late + 1 duplicate**.
 
-## 6. Java 17: phân loại theo watermark và cập nhật state
+## 6. Java 17: Classifying by Watermark and Updating State
 
-Ví dụ bên dưới là mô phỏng trong RAM có thể chạy với Java 17 trở lên. Nó cố ý tách **watermark được cung cấp** khỏi eventTime; không giả vờ triển khai engine streaming, state store hay distributed transaction.
+The example below is an in-RAM simulation runnable on Java 17+. It intentionally separates **supplied watermarks** from `eventTime`; it does not implement source watermarks, state stores, or distributed transactions.
 
-Hợp đồng:
+Contract:
 
-- Event đã parse được eventTime dưới dạng Instant và amount USD dạng BigDecimal chính xác scale 2.
-- Mỗi eventId là duy nhất về nghiệp vụ; cùng ID cùng payload là duplicate, cùng ID khác payload là conflict.
-- Watermark trong bộ test không giảm.
-- Window cố định 5 phút căn theo Unix epoch, grace 2 phút.
-- Sự kiện quá hạn chỉ ghi vào tooLate map, không cộng vào totals.
-- Dedup đặt trước xét lateness để replay không thay đổi quyết định đã có.
+- Events have parsed `eventTime` as `Instant` and exact scale-2 `BigDecimal` USD amounts.
+- Each `eventId` is business-unique; same ID and payload is duplicate, same ID and different payload is conflict.
+- Watermarks in tests never decrease.
+- Fixed 5-minute windows aligned to Unix epoch, 2-minute grace.
+- Overdue events go only to the `tooLate` map, excluded from `totals`.
+- Deduplication runs before lateness checks so replays do not alter prior decisions.
 
 ~~~java
 import java.math.BigDecimal;
@@ -322,7 +322,7 @@ public class LateWindowExample {
                     : state.add(e.amount()));
             }
 
-            // Ghi ledger quyết định sau thao tác state trong RAM.
+            // Record decision ledger after RAM state operations.
             seen.put(e.id(), e);
             return route;
         }
@@ -396,32 +396,32 @@ public class LateWindowExample {
 }
 ~~~
 
-### 6.1. Vì sao dùng Math.floorDiv?
+### 6.1. Why Use `Math.floorDiv`?
 
-Với event-time tumbling window dựa trên Unix epoch:
+For event-time tumbling windows aligned to Unix epoch:
 
 \[
 start=\left\lfloor\frac{epochSeconds}{windowSeconds}\right\rfloor
 \times windowSeconds.
 \]
 
-Math.floorDiv xử lý timestamp âm trước 1970 đúng theo phép làm tròn xuống. Với thời điểm có nanosecond, dùng epochSecond vẫn đưa bản ghi vào window nguyên giây phù hợp; một event đúng tại end thuộc cửa sổ mới.
+`Math.floorDiv` floors negative pre-1970 timestamps accurately. For timestamps carrying nanoseconds, using `epochSecond` places records into the proper whole-second window; an event at exact `end` enters the new window.
 
-### 6.2. Vì sao dedup trước xét quá hạn?
+### 6.2. Why Deduplicate Before Checking Overdue Status?
 
-e-2 được chấp nhận khi watermark=10:05:30, sau đó broker phát lại khi watermark=10:07:10. Quyết định đã được ghi cho **cùng eventId và payload**, nên replay không tạo lần cộng mới và cũng không đẩy e-2 vào side output quá hạn.
+`e-2` was accepted at `watermark=10:05:30`, and later redelivered by the broker at `watermark=10:07:10`. A decision was already recorded for **the same `eventId` and payload**, so the replay neither re-adds the event nor pushes `e-2` into the overdue side output.
 
-Ngược lại, **cùng eventId nhưng payload khác** là conflict chứ không được coi là duplicate. Trong production cần fingerprint ổn định của payload nghiệp vụ, không dựa vào trường receivedAt vốn có thể đổi qua các lần chuyển tiếp.
+Conversely, **same `eventId` with different payload** is a conflict, not a duplicate. Production needs a stable fingerprint of the business payload, excluding fields like `receivedAt` that change across redeliveries.
 
-### 6.3. Giới hạn của ví dụ Java
+### 6.3. Limitations of the Java Example
 
-Map và ledger quyết định nằm **trong RAM**, mất khi JVM crash. Ví dụ không triển khai watermark nguồn, out-of-order handling của engine, state TTL, checkpoint, atomicity giữa aggregate và side output, versioned sink hoặc nhiều JVM. Khi dùng thực tế phải lưu state và bằng chứng commit bền vững, có idempotent side effects và xử lý race condition.
+Maps and decision ledgers live **in RAM** and vanish on JVM crash. The example lacks source watermarks, engine out-of-order handling, state TTL, checkpoints, atomicity between aggregates and side outputs, versioned sinks, and multi-JVM coordination. Real deployments must persist state and commit evidence durably with idempotent side effects and race-condition guards.
 
-Code cũng không phát bản correction ra sink. Route LATE_CORRECTION chỉ thể hiện **cần cập nhật và phát phiên bản mới nếu đã có output**, chứ không tự bảo đảm dashboard thấy bản sửa.
+The code also does not emit correction payloads to a sink. Route `LATE_CORRECTION` merely indicates **state updated and a new version should emit if prior output existed**, rather than guaranteeing dashboards already see the revision.
 
-### 6.4. Đối soát bằng Stream API
+### 6.4. Reconciliation Using Stream API
 
-Trong phạm vi ví dụ có đối tượng p và các record đã định nghĩa, có thể dùng:
+Within the scope of `p` and the defined records above, you can run:
 
 ~~~java
 Map<WindowKey, Summary> snapshots = p.totals();
@@ -438,21 +438,21 @@ System.out.println(accepted); // 3
 System.out.println(usdTotal); // 22.00
 ~~~
 
-Dữ liệu này chỉ gồm **accepted window contributions**, không bao gồm e-3 quá hạn. Với hopping windows, một event có thể đóng góp vào nhiều window nên tổng count của các windows không nhất thiết bằng số logical events.
+This includes only **accepted window contributions**, excluding overdue `e-3`. With hopping windows, one event can enter multiple windows, so summed window counts need not equal unique logical events.
 
-## 7. Kết quả sơ bộ, correction và final-by-policy
+## 7. Preliminary, Correction, and Final-by-Policy
 
-Một window có thể đi qua các mốc:
+A window can transition across:
 
 ~~~text
 OPEN
   -> INITIAL_RESULT / PRELIMINARY
   -> GRACE_OPEN
   -> FINAL_BY_TECHNICAL_POLICY
-  -> (nếu cần) REPAIRED_BY_NEW_REPORT_VERSION
+  -> (if needed) REPAIRED_BY_NEW_REPORT_VERSION
 ~~~
 
-Bản kết quả sơ bộ không phải kết quả không bao giờ thay đổi. Khi nhận late event trong grace, có thể phát **bản revision**:
+A preliminary output is not immutable. When a late event arrives within grace, emit a **revision**:
 
 ~~~text
 window = [10:00,10:05), customer=A, currency=USD
@@ -462,163 +462,163 @@ reason: LATE_CORRECTION
 supersedes: revision 1
 ~~~
 
-Nếu sink dùng upsert keyed theo window, revision 2 thay revision 1. Nếu sink append hai snapshots và consumer cộng cả 10.00 lẫn 15.00, kết quả sẽ sai **25.00**. Với append-only, cần dùng retraction, delta có idempotency key, hoặc consumer chọn revision hiện hành.
+If the sink performs keyed upserts per window, revision 2 replaces revision 1. If the sink appends two snapshots and a consumer sums both 10.00 and 15.00, the output becomes an erroneous **25.00**. Append-only sinks require retractions, deltas with idempotency keys, or consumer logic selecting the active revision.
 
-**Final-by-policy** chỉ nghĩa kết quả đã đóng theo quy tắc kỹ thuật; doanh nghiệp vẫn có thể yêu cầu đính chính sau đó. Không tuyên bố “đầy đủ tuyệt đối” nếu có nhánh too-late hoặc khả năng correction.
+**Final-by-policy** means only that the window closed per technical rules; business rules may still mandate revisions afterward. Never claim "100% complete" when a `TOO_LATE` branch or revision flow exists.
 
-## 8. State TTL và thời hạn sửa không phải cùng một thứ
+## 8. State TTL and Correction Horizons Are Not the Same Thing
 
-| Loại state/retention | Khóa ví dụ | Mục tiêu |
+| State/retention type | Example key | Goal |
 | --- | --- | --- |
-| Window state | (customerId,currency,windowStart) | Giữ summary đến khi an toàn để đóng |
-| Dedup state | eventId → fingerprint/decision | Ngăn replay và xử lý lại hai lần |
-| Correction ledger | (windowKey,revision) | Ngăn ghi trùng phiên bản kết quả |
-| Side-output queue | eventId → reason/sourceRef | Giữ too-late chờ xử lý |
-| Source retention | topic/partition/offset hoặc log | Cho phép replay nguồn |
-| Audit retention | decisionId/policyVersion | Truy vết việc loại/giữ |
-| Business correction horizon | reportingDate/accountingPeriod | Quyết định được sửa kỳ nào |
+| Window state | `(customerId,currency,windowStart)` | Keep summary until safe to close |
+| Dedup state | `eventId → fingerprint/decision` | Prevent replays and double processing |
+| Correction ledger | `(windowKey,revision)` | Prevent duplicate writes of output versions |
+| Side-output queue | `eventId → reason/sourceRef` | Hold too-late records awaiting repair |
+| Source retention | `topic/partition/offset` or log | Enable source replay |
+| Audit retention | `decisionId/policyVersion` | Trace drop/retain decisions |
+| Business correction horizon | `reportingDate/accountingPeriod` | Govern which periods remain editable |
 
-Nếu grace=10 phút mà window state bị xóa sau 2 phút, hệ không thể áp dụng correction đúng như cam kết. Nếu dedup TTL chỉ 1 phút nhưng broker có thể replay sau một ngày, sự kiện có thể bị cộng lại dù window state vẫn mở.
+If `grace=10 minutes` yet window state expires after 2 minutes, the system cannot apply corrections as promised. If dedup TTL is 1 minute while brokers can replay a day later, events get double-counted even while window state stays open.
 
-### 8.1. Khi state window đã bị xóa
+### 8.1. When Window State Has Already Been Deleted
 
-Không tạo state mới bằng **sum=0 rồi cộng late event** và gọi đó là tổng đầy đủ. Phải xem xét:
+Never create fresh state starting at **sum=0, add the late event**, and publish that as the complete total. Consider instead:
 
-- Khôi phục snapshot/checkpoint của window.
-- Tra phiên bản summary đã commit.
-- Recompute từ nguồn có thẩm quyền.
-- Ghi adjustment có version và liên kết giao dịch gốc.
-- Quarantine nếu không thể xác minh dữ liệu cần sửa.
+- Restoring window snapshot/checkpoint.
+- Looking up the committed summary version.
+- Recomputing from an authoritative source.
+- Recording a versioned adjustment linked to the original transaction.
+- Quarantining if the data needed for editing cannot be verified.
 
-Trường hợp này khác lỗi parse. Có thể dùng reason **STATE_EXPIRED_FOR_CORRECTION** để tìm đường xử lý riêng.
+This differs from parse errors. Use a reason such as **`STATE_EXPIRED_FOR_CORRECTION`** to trigger dedicated repair handling.
 
-### 8.2. Điều kiện giải phóng state
+### 8.2. Conditions for Releasing State
 
-Ngoài watermark >= cutoff, cần kiểm tra không còn update inflight chưa commit, output cần thiết đã durable, side-output được lưu, checkpoint phục hồi được và có quy trình repair nếu nghiệp vụ yêu cầu.
+Beyond `watermark >= cutoff`, ensure no uncommitted in-flight updates remain, required outputs persisted durably, side outputs saved, checkpoints are recoverable, and a repair process exists if business rules require it.
 
-Không xóa source/dedup ledger chỉ dựa trên một timer wall-clock khi vẫn còn replay/correction horizon chưa hết.
+Never purge source/dedup ledgers on a wall-clock timer while replay or correction horizons remain active.
 
-## 9. Quyết định nghiệp vụ: thời gian thực và nguồn authoritative
+## 9. Business Decisions: Real-Time Speed vs. Authoritative Source
 
-Không phải mọi dòng dữ liệu quá hạn đều nên bị xử lý như nhau.
+Not all overdue records should be treated identically.
 
-| Tình huống | Lựa chọn sau grace | Vì sao |
+| Scenario | Post-grace choice | Why |
 | --- | --- | --- |
-| Dashboard xu hướng doanh thu | Side output + hourly repair | Cần hiển thị nhanh nhưng vẫn đối soát |
-| Hạch toán thanh toán | Sổ giao dịch và correction bắt buộc | Không mất giao dịch chỉ vì realtime window đóng |
-| Cảnh báo an ninh | Không tạo alert cũ, vẫn lưu forensic | Giữ ý nghĩa điều tra |
-| Telemetry best effort | Drop-with-audit nếu SLA cho phép | Giảm state/chi phí |
-| Giám sát thiết bị quan trọng | Quarantine và liên hệ nguồn | Số đo quá hạn vẫn có giá trị |
-| Báo cáo đã khóa sổ | Điều chỉnh trong kỳ phù hợp | Không sửa lén kỳ đã công bố |
+| Revenue trend dashboard | Side output + hourly repair | Needs fast display while still reconciling |
+| Payment settlement | Transaction ledger + mandatory correction | Never drop payments just because real-time window closed |
+| Security alerting | Suppress stale alerts; keep forensics | Preserves investigation trail |
+| Best-effort telemetry | Drop with audit if SLA permits | Saves state/cost |
+| Critical device monitoring | Quarantine and notify source owner | Overdue readings still hold value |
+| Closed accounting report | Adjustment in appropriate period | Never silently rewrite locked periods |
 
-Nếu có quyết định DROP, cần có số lượng, nguyên nhân, khoảng thời gian và tỷ lệ thiếu. **Không xuất báo cáo đã loại nhiều sự kiện hợp lệ như thể là tập dữ liệu hoàn chỉnh**.
+Whenever dropping, track counts, reasons, time spans, and missing ratios. **Never publish a report that dropped valid events as if it were the complete dataset.**
 
-## 10. Watermark khi có nhiều partition và dữ liệu đến không đều
+## 10. Watermarks with Multiple Partitions and Skewed Data
 
-Trong streaming phân tán, các partition có thể tiến ở tốc độ khác nhau:
+In distributed streaming, partitions advance at different rates:
 
 ~~~text
 partition-0 watermark = 10:10
 partition-1 watermark = 10:04
 ~~~
 
-Nếu window operator nhận dữ liệu từ cả hai partition, không thể xem tiến độ toàn cục đã là 10:10 chỉ vì partition-0 nhanh hơn. Nhiều engine phối hợp watermark theo **tiến độ thấp nhất của các input còn hoạt động**, với cơ chế đánh dấu nguồn idle riêng.
+If a window operator consumes both partitions, global progress is not 10:10 just because partition-0 is ahead. Many engines combine watermarks using the **slowest active input**, paired with dedicated idle-source detection.
 
-### 10.1. Partition idle
+### 10.1. Idle Partitions
 
-Khi partition-1 không phát dữ liệu trong thời gian dài, watermark của nó có thể đứng yên và khiến window chưa đóng. Cơ chế **idle-source detection** có thể cho phép bỏ qua tạm thời partition đó để tiến độ hệ thống không bị đình trệ.
+When partition-1 emits no events for a long period, its watermark stalls and prevents windows from closing. **Idle-source detection** temporarily bypasses quiet partitions so pipeline progress doesn't hang.
 
-Nhưng nếu partition này hoạt động lại và phát event có eventTime cũ, event đó có thể bị xem là late. Cần thiết kế:
+However, if that partition later resumes with older `eventTime`s, those events may be classified late. Design:
 
-- Điều kiện đánh dấu idle, ngưỡng timeout và lúc phục hồi hoạt động.
-- Quy tắc tiếp nhận event cũ sau khi nguồn hoạt động lại.
-- Metric per-partition watermark lag và watermark stall.
-- Không dùng watermark của partition nhanh nhất để ép đóng mọi window.
-- Giữ side output/repair để xử lý các bản ghi hợp lệ quá hạn kỹ thuật.
+- Idleness criteria, timeout threshold, and resumption behavior.
+- Rules for handling old events once a source resumes.
+- Per-partition watermark-lag and watermark-stall metrics.
+- Never using the fastest partition's watermark to force-close all windows.
+- Retaining side outputs/repairs for technically overdue valid records.
 
-### 10.2. Future timestamp gây đóng cửa sổ quá sớm
+### 10.2. Future Timestamps Causing Premature Closure
 
-Một producer gửi nhầm eventTime năm 2099. Nếu watermark được tính từ timestamp lớn nhất quan sát, mốc sai này có thể đẩy watermark vượt xa, khiến hàng loạt event đúng bị loại.
+A producer accidentally sends `eventTime` in year 2099. If watermarks derive from max observed timestamps, that bad timestamp shoots the watermark forward and drops normal traffic en masse.
 
-Cần kiểm tra **timestamp range, clock skew và chất lượng nguồn** trước khi cho tác động lên watermark. Timestamp tương lai lỗi là **INVALID/FUTURE_EVENT_TIME**, khác với quá hạn của window. Không tự cho watermark lùi lại sau khi đã phát trong engine yêu cầu watermark đơn điệu; cần workflow phục hồi/khởi tạo lại phù hợp.
+Validate **timestamp ranges, clock skew, and source quality** before letting timestamps drive watermarks. Erroneous future timestamps are **`INVALID/FUTURE_EVENT_TIME`**, distinct from window lateness. Never push watermarks backward in engines requiring monotonicity; use appropriate recovery/re-initialization workflows instead.
 
-### 10.3. Backpressure và watermark
+### 10.3. Backpressure and Watermarks
 
-Sink chậm có thể tạo hàng đợi nhiều batch; sự kiện vẫn có eventTime cũ, trong khi thời gian chờ xử lý tăng. Cần kiểm soát queue bounded, số thao tác inflight, checkpoint và source commit để không đánh dấu message hoàn thành chỉ vì đã đưa vào buffer.
+A slow sink queues up batches; events still hold older `eventTime`s while processing wait climbs. Use bounded queues, cap in-flight work, and align checkpoints with source commits so messages are not marked complete merely upon entering a buffer.
 
-Tăng grace không nhất thiết giải quyết được sink bottleneck; cần đo latency, queue depth, watermark lag và throughput committed.
+Raising grace does not fix a sink bottleneck; measure latency, queue depth, watermark lag, and committed throughput.
 
-## 11. Late UPDATE và DELETE không phải chỉ cộng thêm amount
+## 11. Late UPDATE and DELETE Are Not Simple Additions
 
-Một bản cập nhật CDC có thể đổi customerId, amount hoặc eventTime của thực thể:
+A CDC update can modify `customerId`, `amount`, or `eventTime` of an entity:
 
 ~~~text
 before: order-17, customer=A, 10.00 USD, eventTime=10:04
 after:  order-17, customer=B, 12.00 USD, eventTime=10:06
 ~~~
 
-Nếu revision mới được nguồn xác nhận:
+Once the new revision is source-confirmed:
 
-1. Retract old contribution khỏi A/window [10:00,10:05).
-2. Apply new contribution vào B/window [10:05,10:10).
-3. Ghi correction hoặc output version cho cả hai nhóm.
-4. Commit entity state, aggregate state và source progress nhất quán.
+1. Retract old contribution from `A / window [10:00,10:05)`.
+2. Apply new contribution to `B / window [10:05,10:10)`.
+3. Emit corrections or output versions for both groups.
+4. Commit entity state, aggregate state, and source progress consistently.
 
-Nếu window cũ đã vượt grace nhưng nghiệp vụ vẫn phải sửa, không được bỏ phép retract rồi chỉ cộng phần mới. Cần một **repair run/compensation** có phiên bản và đối soát.
+If the old window already passed grace yet business rules mandate correction, never skip retracting and add only the new side. Run a versioned, reconciled **repair/compensation**.
 
-### 11.1. Event time khác thứ tự cập nhật
+### 11.1. Event Time Differs from Update Order
 
-Một CDC UPDATE mới hôm nay có thể sửa giao dịch xảy ra hôm qua. Dùng **MAX(eventTime)** để xác định revision mới nhất có thể loại nhầm update mới. Hãy dựa vào source revision, log position hoặc transaction sequence trong phạm vi nguồn cho phép; dùng event time/effective time để gán group và window.
+A fresh CDC UPDATE today can revise a transaction that occurred yesterday. Using **`MAX(eventTime)`** to pick the latest revision can mistakenly drop the newer update. Rely on source revision, log position, or transaction sequence within source bounds; use event time / effective time to assign groups and windows.
 
-Với dữ liệu bitemporal, còn phải phân biệt **valid time** (giá/quy tắc có hiệu lực khi nào) và **system time** (hệ thống biết thay đổi khi nào). Sửa quá khứ sau grace có thể cần giữ cả lịch sử đã công bố và bản đính chính mới.
+With bitemporal data, also separate **valid time** (when price/rule took effect) from **system time** (when the system learned of the change). Past-grace edits may require retaining both published history and new amendments.
 
-## 12. Sink output: upsert, retraction và phiên bản
+## 12. Sink Outputs: Upsert, Retraction, and Versioning
 
-Chấp nhận late event chưa có nghĩa người dùng sẽ nhìn thấy số đúng nếu sink/consumer không hiểu correction.
+Accepting a late event does not guarantee users see right numbers unless sinks/consumers understand corrections.
 
-| Sink semantics | Hai lần công bố 10.00 rồi 15.00 | Cách dùng đúng |
+| Sink semantics | Two emissions: 10.00 then 15.00 | Proper usage |
 | --- | --- | --- |
-| Upsert snapshot | Revision 1 → revision 2 | Chỉ revision mới nhất có hiệu lực |
-| Retract + insert | REMOVE 10.00, ADD 15.00 | Áp dụng cặp thay đổi một lần |
-| Delta | +5.00, correctionId riêng | Cộng delta idempotent |
-| Append-only snapshots | Hai record 10.00 và 15.00 | Chọn bản hiện hành, không cộng hai snapshot |
-| Versioned report files | report-v1 và report-v2 | Công bố manifest/con trỏ version mới |
-| Accounting adjustment | Bút toán +5.00 có tham chiếu | Không âm thầm viết đè kỳ đã chốt |
+| Upsert snapshot | Revision 1 → revision 2 | Only latest revision takes effect |
+| Retract + insert | REMOVE 10.00, ADD 15.00 | Apply change pair once |
+| Delta | +5.00 with unique `correctionId` | Idempotent delta addition |
+| Append-only snapshots | Two records 10.00 and 15.00 | Select latest version; never add snapshots |
+| Versioned report files | `report-v1` and `report-v2` | Publish manifest/pointer to new version |
+| Accounting adjustment | Entry `+5.00` with reference | Never silently overwrite closed period |
 
-### 12.1. Crash ngay sau khi sink đã ghi
-
-~~~text
-t0  e-2 tới trong grace
-t1  Aggregate A/window10:00 tăng từ 10.00 lên 15.00
-t2  Sink ghi revision 2 thành công
-t3  Worker crash trước khi checkpoint nguồn
-t4  Broker replay e-2; watermark lúc này đã quá cutoff
-~~~
-
-Nếu chỉ xét watermark tại t4, worker có thể đưa e-2 vào too-late mặc dù nó **đã được cộng** ở t2. Cần dedup/decision ledger bền vững, idempotent sink hoặc transaction/checkpoint có phối hợp để không tạo hai tác dụng phụ mâu thuẫn.
-
-### 12.2. Timeout không chứng minh đã rollback
-
-Khi sink timeout, transaction có thể đã commit nhưng phản hồi mất. Trước retry, tra cứu theo **windowKey, revision, correctionId và checksum**. Nếu kết quả đã tồn tại và khớp, ghi nhận thành công. Nếu cùng key/revision có payload khác, xử lý **OUTPUT_CONFLICT**, không âm thầm ghi đè.
-
-### 12.3. Một event có thể tác động nhiều cửa sổ
-
-Trong hopping windows, một sự kiện có thể thuộc nhiều cửa sổ. Nếu UPDATE/DELETE sửa sự kiện đó, phải retract/apply đúng **tất cả cửa sổ bị ảnh hưởng**. Với session windows, late event có thể nối hai session và yêu cầu merge/retraction, không chỉ thêm một phần tử.
-
-## 13. Ngày nghiệp vụ và timezone
-
-Với báo cáo doanh thu theo ngày, cửa sổ phải gắn với **ngày kinh doanh** và múi giờ, không chỉ UTC calendar date.
+### 12.1. Crash Immediately After Sink Write
 
 ~~~text
-2026-11-29T16:59:59Z -> 23:59:59 ngày 29/11 tại Việt Nam
-2026-11-29T17:00:00Z -> 00:00:00 ngày 30/11 tại Việt Nam
+t0  e-2 arrives within grace
+t1  Aggregate A/window 10:00 rises from 10.00 to 15.00
+t2  Sink writes revision 2 successfully
+t3  Worker crashes before source checkpoint
+t4  Broker replays e-2; watermark is now past cutoff
 ~~~
 
-Nếu báo cáo theo Asia/Ho_Chi_Minh với cutoff nửa đêm, hai sự kiện thuộc hai ngày khác nhau. Một record phát sinh trước nửa đêm mà được xử lý ngày hôm sau vẫn thuộc ngày phát sinh nếu hợp đồng là event-time revenue.
+Checking only the watermark at `t4` shunts `e-2` into too-late even though it was **already counted** at `t2`. Durable dedup/decision ledgers, idempotent sinks, or coordinated transactions/checkpoints are required to prevent conflicting side effects.
 
-### 13.1. Calendar window khác cửa sổ cố định 24 giờ
+### 12.2. Timeout Does Not Prove Rollback
 
-Ở vùng có DST, ngày lịch có thể dài 23 hoặc 25 giờ. Ví dụ:
+On a sink timeout, the transaction may have committed while the response got lost. Before retrying, query by **`windowKey`, `revision`, `correctionId`, and checksum**. If the exact result already exists, record success. If the same key/revision holds a different payload, raise **`OUTPUT_CONFLICT`** instead of silently overwriting.
+
+### 12.3. One Event Can Impact Multiple Windows
+
+In hopping windows, a single event spans multiple windows. When `UPDATE/DELETE` modifies that event, retract/reapply across **all affected windows**. In session windows, late events can bridge two sessions requiring merges/retractions rather than simple appends.
+
+## 13. Business Dates and Timezones
+
+For daily revenue reports, windows must match **business days** and timezones, not just UTC calendar dates.
+
+~~~text
+2026-11-29T16:59:59Z -> 23:59:59 on 29/11 in Vietnam
+2026-11-29T17:00:00Z -> 00:00:00 on 30/11 in Vietnam
+~~~
+
+Under `Asia/Ho_Chi_Minh` with midnight cutoff, those two events belong to two different dates. A record occurring before midnight yet processed the next day stays on its occurrence date under event-time revenue contracts.
+
+### 13.1. Calendar Windows Differ from Fixed 24-Hour Windows
+
+In DST regions, calendar days can span 23 or 25 hours:
 
 ~~~java
 import java.time.Duration;
@@ -632,95 +632,95 @@ Instant start = day.atStartOfDay(zone).toInstant();
 Instant end = day.plusDays(1).atStartOfDay(zone).toInstant();
 
 System.out.println(Duration.between(start, end).toHours());
-// 25 trong ngày DST kết thúc ở New York.
+// 25 on the DST fall-back day in New York.
 ~~~
 
-Duration.ofDays(1) luôn là 24 giờ, không tự đại diện một ngày địa phương có DST. Với business cutoff 06:00 hoặc lịch ca đặc biệt, phải dùng **business calendar** và policy version riêng.
+`Duration.ofDays(1)` is always 24 hours and cannot represent local DST days automatically. For 06:00 cutoffs or special shift schedules, use a versioned **business calendar** and policy.
 
-### 13.2. Ngày giao dịch khác ngày kế toán
+### 13.2. Transaction Date Differs from Accounting Date
 
-Một giao dịch hợp lệ có thể phát sinh ngày 29/11 nhưng ghi sổ ngày 30/11. Báo cáo ngày giao dịch có thể dùng paidAt/occurredAt, còn báo cáo kế toán dùng posting date theo nguồn có thẩm quyền. Late-data cutoff của stream không tự quyết định được phép sửa kỳ kế toán đã khóa.
+A valid transaction can occur on 29/11 yet post on 30/11. Transaction-date reports use `paidAt/occurredAt`, whereas accounting reports use authoritative posting dates. Stream late-data cutoffs do not determine whether locked accounting periods may be edited.
 
-## 14. Batch backfill, repair và full recomputation
+## 14. Batch Backfill, Repair, and Full Recomputation
 
-Một batch lịch sử có thể xử lý dữ liệu sáu tháng trước theo **snapshot và kỳ dữ liệu được chỉ định**. Không nên coi toàn bộ dữ liệu là quá hạn chỉ vì Instant.now() cách eventTime sáu tháng.
+A historical batch job may process data from six months ago for a **specified snapshot and period**. Never mark the whole batch overdue merely because `Instant.now()` is six months ahead of `eventTime`.
 
-### 14.1. Quy trình sửa dữ liệu quá hạn
+### 14.1. Overdue Data Repair Workflow
 
 ~~~mermaid
 flowchart LR
-    A["Too-late side output"] --> B["Repair queue bền vững"]
-    B --> C["Truy authoritative snapshot + dedup"]
-    C --> D["Recompute affected window / chứng minh delta"]
-    D --> E["Đối soát count, sum, currency"]
+    A["Too-late side output"] --> B["Durable repair queue"]
+    B --> C["Fetch authoritative snapshot + dedup"]
+    C --> D["Recompute affected window / prove delta"]
+    D --> E["Reconcile count, sum, currency"]
     E --> F["Publish version / adjustment"]
-    F --> G["Đánh dấu repair committed"]
+    F --> G["Mark repair committed"]
 ~~~
 
-Một repair run nên lưu event identity, source position, window/key/currency, policyVersion, sourceSnapshotId, runId, outputVersion và cơ chế xác định lại kết quả khi retry.
+A repair run should persist event identities, source positions, window/key/currency, `policyVersion`, `sourceSnapshotId`, `runId`, `outputVersion`, and deterministic replay metadata.
 
-### 14.2. Replacement khác delta
+### 14.2. Replacement Differs from Delta
 
-Báo cáo realtime có tổng 22.00 USD; sau đối soát batch authoritative, tổng đúng là 24.50 USD.
+Real-time reports showed `22.00 USD`; after authoritative batch reconciliation, the true figure is `24.50 USD`.
 
-- **Full replacement:** công bố snapshot 24.50 thay snapshot 22.00.
-- **Delta có chứng minh:** phát correction +2.50 với idempotency key nếu không có thay đổi khác.
+- **Full replacement:** publish snapshot `24.50` superseding `22.00`.
+- **Proven delta:** emit correction `+2.50` with an idempotency key when no other changes occurred.
 
-Không cộng 22.00 + 24.50 thành 46.50. Với UPDATE/DELETE/chuyển nhóm phải tính delta từ before/after hoặc recompute đầy đủ theo snapshot.
+Never add `22.00 + 24.50 = 46.50`. For `UPDATE/DELETE`/group changes, derive deltas from before/after images or recompute fully from snapshots.
 
-### 14.3. Side-output sink bị lỗi
+### 14.3. Side-Output Sink Failures
 
-Một sự kiện too-late đã được chọn chuyển repair nhưng ghi vào queue thất bại thì chưa thể coi là đã giải quyết. Cần retry/idempotency, transaction/outbox hoặc checkpoint phù hợp; không commit nguồn vượt qua bản ghi cần bảo toàn.
+A too-late event routed to repair whose queue write fails is not resolved. Use retries/idempotency, transactional outboxes, or aligned checkpoints; never commit source progress past a record that failed to persist.
 
-## 15. Cách chọn grace dựa trên dữ liệu và SLO
+## 15. Choosing Grace from Data and SLOs, Not Gut Feeling
 
-Không có một con số 2, 10 hay 30 phút dùng cho mọi hệ thống. Cần đo độ trễ thực tế và mô phỏng watermark trên dữ liệu đại diện.
+No magic 2, 10, or 30 minutes works everywhere. Measure real latency and simulate watermarks on representative traces.
 
-### 15.1. Đo gì?
+### 15.1. What to Measure?
 
-- receivedAt − eventTime với nguồn có đồng hồ đáng tin: p50/p95/p99/p99.9.
-- Watermark lag, watermark stall và chênh giữa các partition.
-- Tỷ lệ WINDOW_OPEN, LATE_CORRECTION, TOO_LATE, DUPLICATE.
-- Active key-windows, state bytes, checkpoint size và restore duration.
-- Tải correction lên sink và số output revisions/window.
-- Repair backlog, oldest pending event và thời gian xử lý repair.
-- Mức lệch giữa realtime results với authoritative batch.
+- `receivedAt − eventTime` for trustworthy source clocks: p50/p95/p99/p99.9.
+- Watermark lag, watermark stalls, and inter-partition skew.
+- Shares of `WINDOW_OPEN`, `LATE_CORRECTION`, `TOO_LATE`, `DUPLICATE`.
+- Active key-windows, state bytes, checkpoint sizes, and restore durations.
+- Correction write load on sinks and output revisions per window.
+- Repair backlog, oldest pending event, and repair turnaround time.
+- Divergence between real-time outputs and authoritative batch.
 
-Nếu p99 độ trễ nguồn→nhận là sáu phút, grace một phút có thể tạo nhiều record quá hạn. Tuy nhiên, **không thể suy chính xác tỷ lệ TOO_LATE chỉ từ p99 lag**, vì quyết định còn phụ thuộc watermark, windowEnd và tiến độ từng partition.
+If p99 source→receipt lag is six minutes, a one-minute grace yields many overdue records. However, **you cannot deduce the exact `TOO_LATE` rate from p99 lag alone**, since outcomes depend on watermarks, `windowEnd`, and per-partition progress.
 
-### 15.2. Chi phí tăng grace
+### 15.2. Cost of Increasing Grace
 
-Grace lớn hơn làm window state tồn tại lâu, có thể tăng RAM/disk, số checkpoint bytes, restore time và lượng correction. Nếu số key lớn hoặc hot key skew, chi phí có thể tăng đáng kể.
+Larger grace keeps window state alive longer, raising RAM/disk usage, checkpoint bytes, restore times, and correction volume. With high key cardinality or hot-key skew, costs climb sharply.
 
-Cần cân bằng **latency SLO, completeness, state budget, sink capability, correction cost và business correction horizon**. Không tăng grace chỉ để metric dropped giảm trong khi state store mất ổn định.
+Balance **latency SLOs, completeness, state budgets, sink capabilities, correction costs, and business correction horizons**. Never hike grace just to make drop metrics look smaller if doing so destabilizes the state store.
 
-### 15.3. Thay đổi chính sách phải có phiên bản
+### 15.3. Policy Changes Must Be Versioned
 
-Nếu một run dùng grace=2 phút và run khác dùng 20 phút, chúng có thể phân loại cùng nguồn thành những tập khác nhau. Hãy lưu **latePolicyVersion**, window definition, timezone/cutoff và watermark strategy. Backfill hay đổi policy cần provenance và đối soát; không âm thầm sửa kết quả đã công bố.
+If one run uses `grace=2 minutes` and another uses 20 minutes, they classify the same source into different sets. Store **`latePolicyVersion`**, window definitions, timezone/cutoffs, and watermark strategies. Backfills or policy updates need provenance and reconciliation—never silent mutations of published outputs.
 
-## 16. Quan sát, chỉ số và bất biến
+## 16. Observability, Metrics, and Invariants
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| events_received_total | Số occurrence nguồn nhận được |
-| events_invalid_time_total | Timestamp không hợp lệ |
-| events_window_open_total | Được áp dụng khi cửa sổ còn mở |
-| events_late_accepted_total | Được áp dụng trong grace |
-| events_too_late_total | Vượt cutoff kỹ thuật |
-| events_duplicate_total | Replay trùng được nhận diện |
-| events_dropped_total | Bị loại theo chính sách |
-| events_quarantined_total | Cách ly chờ kiểm tra |
-| corrections_committed_total | Output revision đã commit |
-| repair_queue_size / oldest_repair_age | Backlog và độ tuổi pending |
-| watermark_lag_seconds | Tiến độ watermark theo engine |
-| active_window_state_bytes | Dung lượng keyed/window state |
-| checkpoint_age_seconds | Tuổi checkpoint bền vững |
-| state_expired_for_correction_total | State cũ không còn khi cần sửa |
-| future_event_clock_skew_total | Timestamp tương lai bất thường |
+| `events_received_total` | Source occurrences received |
+| `events_invalid_time_total` | Invalid timestamps |
+| `events_window_open_total` | Applied while window open |
+| `events_late_accepted_total` | Applied within grace |
+| `events_too_late_total` | Exceeded technical cutoff |
+| `events_duplicate_total` | Recognized duplicate replays |
+| `events_dropped_total` | Dropped per policy |
+| `events_quarantined_total` | Isolated awaiting inspection |
+| `corrections_committed_total` | Committed output revisions |
+| `repair_queue_size` / `oldest_repair_age` | Backlog and pending age |
+| `watermark_lag_seconds` | Watermark progress lag per engine |
+| `active_window_state_bytes` | Keyed/window state footprint |
+| `checkpoint_age_seconds` | Age of durable checkpoint |
+| `state_expired_for_correction_total` | Old state missing when correction arrived |
+| `future_event_clock_skew_total` | Anomalous future timestamps |
 
-### 16.1. Bất biến số occurrence
+### 16.1. Occurrence Conservation Invariant
 
-Khi một occurrence chỉ thuộc một nhánh, và không có pending:
+When each occurrence takes exactly one branch and none remain pending:
 
 \[
 N_{\mathrm{received}} =
@@ -731,166 +731,166 @@ N_{\mathrm{duplicate}}+
 N_{\mathrm{invalid}}.
 \]
 
-Trong ví dụ:
+In the example:
 
 \[
 5=2+1+1+1+0.
 \]
 
-Count của các tumbling windows đã áp dụng:
+Count across applied tumbling windows:
 
 \[
 N_{\mathrm{applied}}
 =\sum_{window,key}count(window,key)=3.
 \]
 
-Amount đã áp dụng = **22.00 USD**, trong khi tổng bốn sự kiện unique hợp lệ = **24.50 USD**. Chênh **2.50 USD** phải được giải thích bởi e-3 quá hạn và tình trạng repair. Không tự công bố số 22.00 như số liệu toàn bộ khi nguồn authoritative yêu cầu đầy đủ.
+Applied amount = **22.00 USD**, whereas total across four unique valid events = **24.50 USD**. The **2.50 USD** gap must be accounted for by overdue `e-3` and repair status. Never publish 22.00 as full figures when authoritative rules require completeness.
 
-### 16.2. Đối soát theo cửa sổ
+### 16.2. Window-Level Reconciliation
 
-Grand total bằng nhau không chứng minh từng cửa sổ đúng, nhất là khi nhầm receivedAt với eventTime. Cần so **(windowStart,groupKey,currency,policyVersion)** và số correction. Với hopping windows, một event có thể được gán vào nhiều cửa sổ; tổng count theo windows phải so với **số lần gán event–window**, không phải unique event count.
+Matching grand totals never prove individual windows right, especially if `receivedAt` and `eventTime` were confused. Compare **(windowStart, groupKey, currency, policyVersion)** and correction counts. For hopping windows, one event maps to multiple windows; summed window counts match **event–window assignments**, not unique event counts.
 
-Metric không nên mang raw eventId/customerId làm nhãn cho mọi record vì cardinality và dữ liệu nhạy cảm; giữ trace chi tiết trong audit có phân quyền.
+Avoid attaching raw `eventId`/`customerId` as metric labels due to high cardinality and sensitive data; keep detailed traces in access-controlled audit logs.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-**Lấy receivedAt − eventTime > grace làm tiêu chí duy nhất.** Đây là độ trễ thu nhận, không phải thuật toán watermark/window.
+**Using `receivedAt − eventTime > grace` as the sole criterion.** That is ingest delay, not watermark/window progress.
 
-**Dùng processingTime thay eventTime.** Retry cùng event làm đổi window.
+**Using `processingTime` instead of `eventTime`.** Retrying the same event moves it to a different window.
 
-**Coi out-of-order là too-late.** Window vẫn có thể mở dù nhận thứ tự đảo.
+**Equating out-of-order with too-late.** Windows can still be open despite reordered arrivals.
 
-**Nhầm cận [start,end).** Event đúng tại end thuộc window mới.
+**Confusing `[start,end)` boundaries.** Events at exact `end` enter the new window.
 
-**Không định nghĩa watermark đúng cutoff.** Hai worker có thể phân loại khác nhau.
+**Failing to define exact watermark cutoff inequality.** Two workers can classify boundary events differently.
 
-**Trộn INVALID_EVENT_TIME với TOO_LATE.** Không phân biệt lỗi nguồn với quá hạn.
+**Mixing `INVALID_EVENT_TIME` with `TOO_LATE`.** Blurs source data bugs with lateness.
 
-**Drop không audit.** Dashboard báo đầy đủ dù loại dữ liệu hợp lệ.
+**Dropping without auditing.** Dashboards claim completeness while omitting valid transactions.
 
-**Chấp nhận correction nhưng consumer cộng nhiều snapshot.** 10.00 + 15.00 bị hiểu thành 25.00.
+**Accepting corrections while consumers sum snapshots.** 10.00 + 15.00 becomes 25.00.
 
-**Dedup TTL hết trước replay horizon.** Cùng event được áp dụng lại.
+**Dedup TTL expiring before replay horizon.** Same event gets applied twice.
 
-**Xóa state khi còn correction inflight.** Kết quả và checkpoint không nhất quán.
+**Deleting state while corrections are in flight.** Leaves state and checkpoints inconsistent.
 
-**Xử lý UPDATE như INSERT.** Quên retract nhóm/window cũ.
+**Handling `UPDATE` as `INSERT`.** Forgets to retract prior group/window.
 
-**Ép watermark theo partition nhanh nhất.** Partition chậm bị loại hàng loạt.
+**Driving watermarks by the fastest partition.** Drops slow-partition data en masse.
 
-**Không kiểm soát future timestamp.** Một record sai đẩy watermark quá xa.
+**Not guarding against future timestamps.** One bad record pushes watermarks too far ahead.
 
-**Không đo state sau khi tăng grace.** Checkpoint và restore kéo dài.
+**Not re-measuring state after increasing grace.** Checkpoints and recovery times balloon.
 
-**Quên timezone/cutoff.** Doanh thu bị chuyển sang ngày khác.
+**Forgetting timezone/cutoff.** Revenue shifts onto the wrong business day.
 
-**Không có owner cho side-output backlog.** Event không bị drop nhưng cũng không bao giờ được repair.
+**Having no owner for side-output backlogs.** Events aren't dropped, yet never get repaired either.
 
-## 18. Ma trận kiểm thử và fault injection
+## 18. Test Matrix and Fault Injection
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected |
 | --- | --- | --- |
-| T01 | Window [10:00,10:05), wm=10:04:59.999 | WINDOW_OPEN |
-| T02 | wm đúng 10:05, grace 2 phút | LATE_CORRECTION theo quy tắc bài |
-| T03 | wm=10:06:59.999, grace 2 phút | LATE_CORRECTION |
-| T04 | wm đúng cutoff 10:07 | TOO_LATE |
-| T05 | Grace=0, wm đúng end | TOO_LATE |
-| T06 | EventTime đúng 10:05:00 | Thuộc window [10:05,10:10) |
-| T07 | Out-of-order nhưng window còn mở | Được áp dụng |
-| T08 | Received lag lớn, wm vẫn trước end | Không tự drop |
-| T09 | Event time null/invalid | INVALID_EVENT_TIME |
-| T10 | Future timestamp cực xa | Clock-skew check, không đẩy watermark |
-| T11 | Replay e-2 sau cutoff | DUPLICATE, không double count |
-| T12 | Cùng ID, amount khác | EVENT_ID_CONFLICT |
-| T13 | Replay e-3 too-late | Không tạo hai repair cases |
-| T14 | Late correction version 2 gửi hai lần | Idempotent sink |
-| T15 | Sink timeout sau commit | Reconcile bằng revision/correctionId |
-| T16 | Window state mất trước correction | STATE_EXPIRED, repair |
-| T17 | Dedup TTL ngắn hơn replay horizon | Phát hiện double-apply risk |
-| T18 | Watermark nhiều partition khác nhau | Không lấy watermark lớn nhất |
-| T19 | Idle partition trở lại | Theo chính sách idleness |
-| T20 | Watermark giảm trong Java demo | Từ chối regression |
-| T21 | Hopping window | Đối soát assignment count |
-| T22 | UPDATE chuyển customer/window | Retract old, apply new |
-| T23 | DELETE sau kỳ đã chốt | Adjustment/repair hợp đồng |
-| T24 | Ranh giới ngày VN tại UTC 17:00 | Đúng business date |
-| T25 | Ngày DST dài 25 giờ | Calendar window không giả 24 giờ |
-| T26 | Batch backfill event sáu tháng trước | Không tự drop do now |
-| T27 | Thay grace/timezone giữa runs | Policy version và đối soát |
-| T28 | 5 occurrences mẫu | Routes 2/1/1/1, accepted amount 22.00 |
-| T29 | 4 logical events | Source total 24.50, chênh 2.50 |
-| T30 | Side-output write lỗi | Không checkpoint giả hoàn tất |
-| T31 | Crash sau sink write trước source commit | Replay không double apply |
-| T32 | Backpressure tạo queue lớn | Bounded queue và tiến độ đúng |
-| T33 | Hai correction cùng revision khác payload | OUTPUT_CONFLICT |
-| T34 | Tăng grace khi cardinality cao | Benchmark resource và recovery |
-| T35 | Repair backlog vượt SLA | Alert và escalation |
+| T01 | Window `[10:00,10:05)`, `wm=10:04:59.999` | `WINDOW_OPEN` |
+| T02 | `wm` exact `10:05`, grace 2m | `LATE_CORRECTION` per lesson rules |
+| T03 | `wm=10:06:59.999`, grace 2m | `LATE_CORRECTION` |
+| T04 | `wm` exact cutoff `10:07` | `TOO_LATE` |
+| T05 | `Grace=0`, `wm` exact `end` | `TOO_LATE` |
+| T06 | `EventTime` exact `10:05:00` | Belongs to `[10:05,10:10)` |
+| T07 | Out-of-order yet window still open | Applied normally |
+| T08 | High receipt lag, `wm` still before `end` | Not dropped |
+| T09 | Null/invalid event time | `INVALID_EVENT_TIME` |
+| T10 | Far-future timestamp | Clock-skew check; does not advance watermark |
+| T11 | Replay `e-2` past cutoff | `DUPLICATE`, no double-count |
+| T12 | Same ID, different amount | `EVENT_ID_CONFLICT` |
+| T13 | Replay too-late `e-3` | Does not create two repair cases |
+| T14 | Late correction v2 delivered twice | Idempotent sink |
+| T15 | Sink timeout after commit | Reconcile via revision/`correctionId` |
+| T16 | Window state lost before correction | `STATE_EXPIRED`, repair |
+| T17 | Dedup TTL shorter than replay horizon | Catches double-apply risk |
+| T18 | Multi-partition skewed watermarks | Does not pick max watermark |
+| T19 | Idle partition resumes | Follows idleness policy |
+| T20 | Decreasing watermark in Java demo | Rejects regression |
+| T21 | Hopping window | Reconciles assignment counts |
+| T22 | `UPDATE` changes customer/window | Retract old, apply new |
+| T23 | `DELETE` past closed period | Adjustment/repair per contract |
+| T24 | Vietnam day boundary at 17:00 UTC | Correct business date |
+| T25 | 25-hour DST day | Calendar window does not assume 24h |
+| T26 | Batch backfill six months prior | Never auto-dropped against `now` |
+| T27 | Changing grace/timezone across runs | Policy versioning and reconciliation |
+| T28 | 5 sample occurrences | Routes 2/1/1/1, accepted amount 22.00 |
+| T29 | 4 logical events | Source total 24.50, gap 2.50 |
+| T30 | Side-output write failure | No false completion checkpoint |
+| T31 | Crash after sink write before source commit | Replay does not double-apply |
+| T32 | Backpressure builds deep queue | Bounded queues and proper progress |
+| T33 | Two corrections share revision, differ in payload | `OUTPUT_CONFLICT` |
+| T34 | Raising grace under high cardinality | Benchmark resources and recovery |
+| T35 | Repair backlog breaches SLA | Alert and escalation |
 
-### 18.1. Kiểm thử đúng các cận
+### 18.1. Testing Exact Boundaries
 
-Ngoài dữ liệu thường, cần kiểm thử **wm=end−1ns**, **wm=end**, **wm=cutoff−1ns**, **wm=cutoff**, cùng event đúng tại windowEnd. Nếu engine chỉ hỗ trợ millisecond, kiểm thử ở precision thật và không tự kỳ vọng nanosecond được bảo toàn mọi nơi.
+Beyond normal records, test **`wm=end−1ns`**, **`wm=end`**, **`wm=cutoff−1ns`**, **`wm=cutoff`**, plus events right at `windowEnd`. If the engine supports only milliseconds, test at true precision without assuming nanoseconds survive everywhere.
 
-## 19. Bài tập vận dụng: giao dịch quá hạn nhưng không mất tiền
+## 19. Practice Exercise: Overdue Transactions Without Losing Money
 
-Một pipeline:
+Pipeline:
 
 ~~~text
 Kafka -> validate/normalize -> dedup eventId
-      -> event-time window 5 phút + grace 2 phút
-      -> sum BigDecimal theo (customerId,currency,window)
+      -> 5-minute event-time window + 2-minute grace
+      -> BigDecimal sum by (customerId,currency,window)
       -> upsert dashboard
       -> too-late side output -> repair batch
 ~~~
 
-Giả định paidAt là event time có thẩm quyền; receivedAt chỉ dùng cho metric. Dashboard realtime chấp nhận kết quả sơ bộ, nhưng báo cáo tài chính cuối cùng phải bao gồm mọi giao dịch hợp lệ.
+Assume `paidAt` is the authoritative event time; `receivedAt` is for metrics only. The real-time dashboard accepts preliminary outputs, while final financial reports must include every valid transaction.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thiết kế schema event gồm eventId, source position, paidAt, receivedAt, currency, amount, schemaVersion.
-2. Xác định ngưỡng WINDOW_OPEN, LATE_CORRECTION, TOO_LATE với phép so sánh chính xác.
-3. Định nghĩa sink hỗ trợ upsert/retraction theo window revision.
-4. Giải thích replay e-2 sau cutoff phải là DUPLICATE, không apply lại hay tạo side output mới.
-5. Chọn side output, quarantine hay repair cho e-3 quá hạn, dựa trên yêu cầu tài chính.
-6. Định nghĩa state TTL, dedup TTL, broker retention và audit retention tách nhau.
-7. Mô tả partition idle, future timestamp, backpressure và watermark skew.
-8. Với CDC UPDATE thay paidAt/customerId, thiết kế retract old và apply new.
-9. Đưa ra checkpoint/transaction hoặc idempotent sink cho crash sau write trước commit.
-10. Thiết kế batch repair với runId, snapshot, policyVersion, outputVersion và đối soát.
-11. Đo late accepted, too late, dropped, correction count và repair backlog.
-12. Đánh giá khi grace tăng từ 2 lên 20 phút: tài nguyên, completeness và latency.
-13. Viết test cho grace=0 và watermark đúng cutoff.
-14. So kết quả realtime 22.00 với authoritative 24.50 USD trên cùng snapshot.
+1. Design the event schema including `eventId`, source position, `paidAt`, `receivedAt`, `currency`, `amount`, `schemaVersion`.
+2. Specify `WINDOW_OPEN`, `LATE_CORRECTION`, and `TOO_LATE` thresholds with exact inequalities.
+3. Define a sink supporting upserts/retractions by window revision.
+4. Explain why replaying `e-2` past cutoff must yield `DUPLICATE` rather than re-applying or spawning a side-output entry.
+5. Choose among side output, quarantine, or repair for overdue `e-3` given financial accuracy rules.
+6. Define separate state TTL, dedup TTL, broker retention, and audit retention.
+7. Describe idle partitions, future timestamps, backpressure, and watermark skew.
+8. For CDC `UPDATE` changing `paidAt`/`customerId`, design retract-old and apply-new.
+9. Provide checkpoints/transactions or idempotent sinks covering crashes after write before commit.
+10. Design batch repair with `runId`, snapshot, `policyVersion`, `outputVersion`, and reconciliation.
+11. Instrument late accepted, too late, dropped, correction count, and repair backlog.
+12. Evaluate increasing grace from 2 to 20 minutes across resources, completeness, and latency.
+13. Write tests for `grace=0` and watermark at exact `cutoff`.
+14. Reconcile real-time `22.00` against authoritative `24.50 USD` on the same snapshot.
 
-### 19.1. Bài tập Java mở rộng
+### 19.1. Extended Java Practice
 
-Từ LateWindowExample:
+Building on `LateWindowExample`:
 
-- Bổ sung reasonCode và latePolicyVersion vào Decision.
-- Viết side-output sink idempotent theo eventId.
-- Lưu seen/tooLate qua một interface state store bền vững.
-- Tạo output revisions trong nhánh LATE_CORRECTION.
-- Thêm test wm=end, wm=cutoff và epoch âm.
-- Thử ID conflict và replay sau restore.
-- Thêm nhiều currency vào dữ liệu nhưng không trộn currency khi đối soát.
-- Xây dựng batch recompute cửa sổ 10:00 từ nguồn authoritative.
+- Add `reasonCode` and `latePolicyVersion` to `Decision`.
+- Implement an idempotent side-output sink keyed by `eventId`.
+- Persist `seen`/`tooLate` behind a durable state-store interface.
+- Emit output revisions inside the `LATE_CORRECTION` branch.
+- Add tests for `wm=end`, `wm=cutoff`, and negative pre-epoch timestamps.
+- Test ID conflicts and replays after restore.
+- Add multiple currencies without ever mixing currencies during reconciliation.
+- Implement a batch recomputation for the 10:00 window from an authoritative source.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-- [ ] Phân biệt event time, ingestion time, processing time.
-- [ ] Cửa sổ [start,end), grace, cutoff và phép so sánh ranh giới đã được công bố.
-- [ ] Đã kiểm tra watermark/allowed lateness thực tế của framework.
-- [ ] Có route tách WINDOW_OPEN, LATE_CORRECTION, TOO_LATE, DUPLICATE, INVALID.
-- [ ] Chủ nghiệp vụ chấp thuận KEEP, CORRECT, SIDE_OUTPUT, QUARANTINE hoặc DROP.
-- [ ] Không đánh mất giao dịch quan trọng chỉ vì realtime window đóng.
-- [ ] Sink hỗ trợ revision/upsert/retraction hoặc workflow repair tương đương.
-- [ ] Dedup/correction ledger chịu được retry qua ranh giới cutoff.
-- [ ] State TTL tương thích với grace, replay horizon và correction horizon.
-- [ ] Source/state/sink/side-output commit có recovery và idempotency.
-- [ ] Đã xử lý clock skew, future timestamps, watermark stalls, partition idle và backpressure.
-- [ ] Có timezone, business cutoff và policy version nếu dùng business calendar.
-- [ ] Batch backfill không phân loại theo wall-clock của worker.
-- [ ] Có metric, audit, repair owner và alert backlog.
-- [ ] Đối soát theo window, key, currency và authoritative snapshot.
-- [ ] Đã test cutoff equality, zero grace, UPDATE/DELETE, crash và nhiều partition.
+- [ ] Separated event time, ingestion time, and processing time.
+- [ ] Published `[start,end)` windows, grace, cutoff, and boundary inequalities.
+- [ ] Verified actual framework watermark and allowed-lateness semantics.
+- [ ] Separated routes for `WINDOW_OPEN`, `LATE_CORRECTION`, `TOO_LATE`, `DUPLICATE`, and `INVALID`.
+- [ ] Business owners approved `KEEP`, `CORRECT`, `SIDE_OUTPUT`, `QUARANTINE`, or `DROP`.
+- [ ] No critical transactions are silently lost when real-time windows close.
+- [ ] Sink supports revisions/upserts/retractions or an equivalent repair workflow.
+- [ ] Dedup/correction ledgers withstand retries across the cutoff boundary.
+- [ ] State TTL aligns with grace, replay horizon, and correction horizon.
+- [ ] Source/state/sink/side-output commits support recovery and idempotency.
+- [ ] Handled clock skew, future timestamps, watermark stalls, idle partitions, and backpressure.
+- [ ] Defined timezone, business cutoff, and policy version if using a business calendar.
+- [ ] Batch backfills never classify by worker wall clock.
+- [ ] Metrics, audits, repair owners, and backlog alerts are in place.
+- [ ] Reconciled by window, key, currency, and authoritative snapshot.
+- [ ] Tested cutoff equality, zero grace, `UPDATE/DELETE`, crashes, and multiple partitions.
 
-**Kết luận:** Quy tắc giữ hoặc loại dữ liệu vượt độ trễ cho phép phải dựa trên **ngữ nghĩa nghiệp vụ**, **event-time window**, **watermark** và **grace/cutoff có quy ước rõ**, không chỉ lấy thời gian nhận trừ thời gian phát sinh. Sự kiện còn trong grace có thể tạo correction; sự kiện quá cutoff có thể cần side output, batch repair hoặc điều chỉnh có audit. Trong DATA_PROCESSING, kết hợp Java Instant/Duration, Collections, Stream API với state TTL, dedup, checkpoint, idempotent sink và đối soát giúp pipeline batch, streaming và phân tán giữ đúng dữ liệu khi có late events.
+**Conclusion:** Rules for retaining or dropping data past allowed lateness must rest on **business semantics**, **event-time windows**, **watermarks**, and **explicitly contracted grace/cutoffs**—not simply receipt time minus occurrence time. Events within grace can emit corrections; events past cutoff may need side outputs, batch repairs, or audited adjustments. In DATA_PROCESSING, combining Java `Instant`/`Duration`, Collections, and Stream API with state TTL, deduplication, checkpoints, idempotent sinks, and reconciliation keeps batch, streaming, and distributed pipelines accurate when late events occur.

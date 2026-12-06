@@ -1,10 +1,10 @@
-# Ánh xạ khóa chính đơn bằng `@Id`
+# Mapping a Single Primary Key with `@Id`
 
-## 1. Khóa chính đơn trong JPA là gì?
+## 1. What Is a Single Primary Key in JPA?
 
-Trong cơ sở dữ liệu quan hệ, **khóa chính (primary key)** định danh duy nhất một hàng trong bảng. Khóa chính đơn là khóa chỉ gồm **một cột**, chẳng hạn `products.id`. Trong Jakarta Persistence (JPA), thuộc tính ánh xạ tới khóa chính của một entity được đánh dấu bằng annotation **`@Id`**.
+In a relational database, a **primary key** uniquely identifies a row in a table. A single primary key is a key consisting of only **one column**, such as `products.id`. In Jakarta Persistence (JPA), the property mapped to an entity's primary key is marked with the **`@Id`** annotation.
 
-Ví dụ, mỗi bản ghi sản phẩm có một mã số nội bộ:
+For example, each product record has an internal numeric code:
 
 ```text
 products
@@ -19,7 +19,7 @@ products
 PRIMARY KEY: id
 ```
 
-Entity Java tương ứng:
+Corresponding Java entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -49,28 +49,28 @@ public class Product {
 }
 ```
 
-Ở ví dụ này, `@Id` tuyên bố `id` là thuộc tính định danh của `Product`. JPA có thể dùng giá trị đó để tìm entity bằng `EntityManager.find(Product.class, 1L)`, quản lý các bản thể hiện trong persistence context và sinh câu SQL đọc/ghi tương ứng.
+In this example, `@Id` declares `id` as the identifier property of `Product`. JPA can use that value to look up the entity via `EntityManager.find(Product.class, 1L)`, manage instances within the persistence context, and generate corresponding SQL read/write statements.
 
-**`@Id` chỉ xác định thuộc tính định danh; bản thân nó không quy định giá trị ID được sinh như thế nào.** Nếu muốn ORM tạo ID, thông thường cần kết hợp `@GeneratedValue` hoặc một cơ chế tạo ID được cấu hình phù hợp. Nếu ứng dụng tự cấp ID, có thể chỉ dùng `@Id`.
+**`@Id` only identifies the identifier property; by itself, it does not dictate how the ID value is generated.** If you want the ORM to generate the ID, you typically need to combine it with `@GeneratedValue` or another configured ID generation mechanism. If the application supplies the ID itself, `@Id` alone can be used.
 
-### Khóa chính ở database khác gì định danh ở Java?
+### How Does a Database Primary Key Differ from a Java Identifier?
 
-| Khía cạnh | Database | JPA |
+| Aspect | Database | JPA |
 |---|---|---|
-| Đơn vị định danh | Một hàng trong bảng | Một entity trong phạm vi persistence unit |
-| Khai báo | `PRIMARY KEY (id)` | `@Id` trên field hoặc getter |
-| Bảo đảm duy nhất | Constraint/unique index do database thực thi | Mapping xác định định danh để ORM quản lý object |
-| Kiểu giá trị | `BIGINT`, `UUID`, `VARCHAR`... tùy hệ CSDL | `Long`, `UUID`, `String`... theo hỗ trợ JPA/provider |
-| Tạo giá trị | Identity, sequence, trigger, ứng dụng... | Assigned ID hoặc `@GeneratedValue` với chiến lược phù hợp |
-| Khi cập nhật | Cột khóa chính thường không nên đổi | Identity của managed entity được kỳ vọng ổn định |
+| Unit of identification | A row in a table | An entity within a persistence unit scope |
+| Declaration | `PRIMARY KEY (id)` | `@Id` on a field or getter |
+| Uniqueness guarantee | Constraint / unique index enforced by the database | Mapping defines the identifier for the ORM to manage objects |
+| Value type | `BIGINT`, `UUID`, `VARCHAR`, etc. depending on DBMS | `Long`, `UUID`, `String`, etc. per JPA/provider support |
+| Value creation | Identity, sequence, trigger, application, etc. | Assigned ID or `@GeneratedValue` with an appropriate strategy |
+| On update | Primary key columns generally should not change | A managed entity's identity is expected to remain stable |
 
-Annotation giúp JPA hiểu cách làm việc với bảng, nhưng **không thay thế constraint `PRIMARY KEY` ở database**. Một cơ sở dữ liệu đã có schema cần được kiểm tra để bảo đảm cột thật sự duy nhất, không null và khớp loại dữ liệu JPA ánh xạ.
+Annotations help JPA understand how to work with a table, but **do not replace the database `PRIMARY KEY` constraint**. A database with an existing schema should be verified to ensure the column is genuinely unique, non-null, and matches the data type mapped by JPA.
 
-## 2. Ánh xạ khóa đơn cơ bản bằng `@Id`
+## 2. Basic Single-Key Mapping with `@Id`
 
-### 2.1. Đặt `@Id` lên field
+### 2.1. Placing `@Id` on a Field
 
-Một entity quản lý khóa số nguyên kiểu `Long`:
+An entity managing an integer key of type `Long`:
 
 ```java
 package com.example.shop.domain;
@@ -92,7 +92,7 @@ public class Customer {
     private String fullName;
 
     protected Customer() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Customer(Long id, String fullName) {
@@ -114,7 +114,7 @@ public class Customer {
 }
 ```
 
-Tương ứng với schema có sẵn:
+Corresponding to an existing schema:
 
 ```sql
 CREATE TABLE customers (
@@ -123,23 +123,23 @@ CREATE TABLE customers (
 );
 ```
 
-Ý nghĩa từng annotation:
+Meaning of each annotation:
 
-- **`@Entity`**: lớp được JPA quản lý như một entity.
-- **`@Table(name = "customers")`**: chỉ định bảng chứa entity.
-- **`@Id`**: đánh dấu duy nhất thuộc tính ID của entity sử dụng khóa chính đơn.
-- **`@Column(name = "customer_id")`**: ánh xạ field `id` tới cột `customer_id`. Nếu tên cột trùng quy ước mặc định và không cần tùy chỉnh, có thể bỏ `@Column`.
-- **`nullable = false`**: metadata cột không cho phép null khi DDL được provider sinh; ràng buộc PRIMARY KEY của database mới là nơi bảo vệ dữ liệu cuối cùng.
-- **`updatable = false`**: đề nghị ORM không đưa cột ID vào SQL UPDATE do ORM sinh. Đây không phải cơ chế bảo vệ duy nhất trước việc đổi khóa.
-- **Constructor `protected` không tham số**: cho phép JPA khởi tạo entity trong quá trình đọc dữ liệu.
-  
-Ví dụ trên dùng **ID do ứng dụng cấp**: constructor nhận `Long id`, không có `@GeneratedValue`. Ứng dụng phải bảo đảm ID đã có giá trị và duy nhất **trước khi gọi `persist`**.
+- **`@Entity`**: class managed by JPA as an entity.
+- **`@Table(name = "customers")`**: specifies the table holding the entity.
+- **`@Id`**: marks the sole ID property of an entity using a single primary key.
+- **`@Column(name = "customer_id")`**: maps the `id` field to the `customer_id` column. If the column name matches the default convention and no customization is needed, `@Column` can be omitted.
+- **`nullable = false`**: column metadata disallowing null when DDL is generated by the provider; the database PRIMARY KEY constraint remains the final safeguard for data integrity.
+- **`updatable = false`**: instructs the ORM not to include the ID column in ORM-generated SQL UPDATE statements. This is not the sole defense against key modification.
+- **`protected` no-arg constructor**: allows JPA to instantiate the entity while loading data.
 
-### 2.2. Đặt `@Id` lên getter: property access
+The example above uses an **application-assigned ID**: the constructor takes `Long id`, and there is no `@GeneratedValue`. The application must ensure the ID is populated and unique **before calling `persist`**.
 
-JPA có thể truy cập trạng thái entity qua field hoặc JavaBean property. Vị trí đặt `@Id` là yếu tố quan trọng khi xác định **access type mặc định** của entity.
+### 2.2. Placing `@Id` on a Getter: Property Access
 
-Một entity sử dụng property access:
+JPA can access entity state via fields or JavaBean properties. Where `@Id` is placed is a key factor in determining the entity's **default access type**.
+
+An entity using property access:
 
 ```java
 package com.example.shop.domain;
@@ -185,53 +185,53 @@ public class Department {
 }
 ```
 
-Ở đây `@Id` gắn với **getter** và JPA truy cập thuộc tính qua accessor tương ứng theo quy tắc property access. Một số provider cần setter có khả năng truy cập phù hợp để hydrate dữ liệu. Không nên tự ý xóa setter chỉ vì mã nghiệp vụ không gọi nó.
+Here `@Id` is attached to the **getter**, and JPA accesses properties through their corresponding accessors according to property access rules. Some providers require a setter with suitable visibility to hydrate data. Do not arbitrarily delete setters just because business code does not invoke them.
 
-**Không đặt `@Id` ở field nhưng đặt phần lớn annotation ánh xạ còn lại trên getter một cách lẫn lộn** nếu chưa cấu hình rõ `@Access`: JPA có thể bỏ qua metadata hoặc đưa ra kết quả không mong muốn. Nếu bắt buộc trộn cách truy cập, chỉ định `@Access(AccessType.FIELD)` hoặc `@Access(AccessType.PROPERTY)` ở phạm vi phù hợp và hiểu cách override theo đặc tả.
+**Do not mix placing `@Id` on a field while placing most other mapping annotations on getters** without explicitly configuring `@Access`: JPA may ignore metadata or produce unexpected results. If mixing access modes is unavoidable, specify `@Access(AccessType.FIELD)` or `@Access(AccessType.PROPERTY)` at the appropriate scope and understand override rules per the specification.
 
-### 2.3. Những kiểu khóa phù hợp
+### 2.3. Suitable Key Types
 
-JPA hỗ trợ một nhóm kiểu khóa đơn thường gặp, ví dụ:
+JPA supports a common group of single key types, for example:
 
-| Kiểu Java | Cột SQL thường gặp | Ghi chú |
+| Java Type | Common SQL Column | Notes |
 |---|---|---|
-| `Long` / `long` | `BIGINT` | Phổ biến cho ID số nguyên, dễ index/JOIN |
-| `Integer` / `int` | `INTEGER` | Phù hợp phạm vi nhỏ, cần tính nguy cơ tràn |
-| `String` | `VARCHAR` / `CHAR` | Hữu ích cho mã đã ổn định và duy nhất; cần chuẩn hóa |
-| `UUID` | `UUID`, binary hoặc char | Tùy database, JDBC driver và JPA/provider/version |
-| Các kiểu số nguyên phù hợp khác | Kiểu số tương ứng | Cần đối chiếu đặc tả/provider và schema |
-| `BigInteger` / `BigDecimal` | Kiểu số lớn/phù hợp | Chỉ dùng khi có lý do rõ và provider hỗ trợ đúng kiểu khóa |
+| `Long` / `long` | `BIGINT` | Popular for integer IDs, efficient for indexing/JOINs |
+| `Integer` / `int` | `INTEGER` | Suitable for small ranges; consider overflow risks |
+| `String` | `VARCHAR` / `CHAR` | Useful for stable, unique codes; requires normalization |
+| `UUID` | `UUID`, binary, or char | Depends on database, JDBC driver, and JPA/provider/version |
+| Other suitable integer types | Corresponding numeric types | Verify against spec/provider and schema |
+| `BigInteger` / `BigDecimal` | Large/appropriate numeric types | Use only with clear justification and proper provider key support |
 
-Những lựa chọn thực tế phổ biến là `Long`, `UUID` hoặc `String` bất biến. **Đừng coi mọi class Java đều là kiểu khóa đơn di động**: custom object, JSON, mutable collection, quan hệ entity khác hoặc các kiểu database đặc thù có thể cần thiết kế khác và không thích hợp làm `@Id` đơn giản.
+Common practical choices are `Long`, `UUID`, or immutable `String`. **Do not assume every Java class is a portable single key type**: custom objects, JSON, mutable collections, other entity associations, or specialized database types may require different designs and are unsuitable as a simple `@Id`.
 
-Nếu sinh ID tại database, **wrapper type `Long` hoặc `Integer` thường dễ hiểu hơn primitive**: trước khi có ID, giá trị `null` thể hiện “chưa được gán”; `long` có giá trị mặc định `0`, dễ gây nhầm lẫn giữa chưa có ID và một ID hợp lệ.
+If IDs are generated at the database, **wrapper types `Long` or `Integer` are usually clearer than primitives**: before receiving an ID, `null` clearly represents "unassigned"; `long` defaults to `0`, which can easily confuse an unassigned ID with a valid ID.
 
-## 3. `@Id` không đồng nghĩa với `@GeneratedValue`
+## 3. `@Id` Is Not Synonymous with `@GeneratedValue`
 
-Hai kiểu thiết kế khóa cơ bản:
+Two basic key design styles:
 
-1. **Assigned identifier:** ứng dụng hoặc hệ thống bên ngoài tự cung cấp khóa. Field được gắn `@Id` nhưng không cần `@GeneratedValue`.
-2. **Generated identifier:** ORM/database cấp khóa theo một chiến lược đã chọn. Thường dùng `@Id` kết hợp `@GeneratedValue`.
+1. **Assigned identifier:** the application or an external system provides the key. The field has `@Id` without `@GeneratedValue`.
+2. **Generated identifier:** the ORM/database issues the key using a chosen strategy. Usually uses `@Id` combined with `@GeneratedValue`.
 
-So sánh:
+Comparison:
 
 ```java
-// Ứng dụng tự cấp ID.
+// Application assigns the ID.
 @Id
 @Column(name = "sku", nullable = false, updatable = false)
 private String sku;
 ```
 
 ```java
-// JPA và database phối hợp cấp khóa số.
+// JPA and the database coordinate issuing a numeric key.
 @Id
 @GeneratedValue(strategy = GenerationType.IDENTITY)
 private Long id;
 ```
 
-Trong trường hợp tự cấp ID, nếu quên gán ID trước khi persist, provider có thể báo lỗi định danh chưa được cung cấp. Trong trường hợp ID sinh tự động, **không nên tự điền ID tùy ý** vào entity mới: hành vi phát hiện entity mới/cũ, sinh ID và SQL có thể phụ thuộc provider và ngữ cảnh sử dụng.
+With an assigned ID, if you forget to assign the ID before persisting, the provider may report an error that the identifier was not provided. With an auto-generated ID, **you should not arbitrarily pre-fill the ID** on a new entity: new/existing entity detection, ID generation, and SQL behavior can depend on the provider and usage context.
 
-### 3.1. Ví dụ assigned ID: mã kho hàng
+### 3.1. Assigned ID Example: Warehouse Code
 
 ```java
 @Entity
@@ -250,7 +250,7 @@ public class Warehouse {
 
     public Warehouse(String code, String displayName) {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("Mã kho không được trống");
+            throw new IllegalArgumentException("Warehouse code must not be blank");
         }
         this.code = code;
         this.displayName = displayName;
@@ -271,27 +271,27 @@ CREATE TABLE warehouses (
 );
 ```
 
-Ứng dụng cấp `"HCM01"` trước khi gọi `persist`. Điều này phù hợp nếu mã kho là **khóa nghiệp vụ duy nhất, ổn định**, không bị tái sử dụng hay đổi tên. Nếu mã kho có thể thay đổi, nên tách một surrogate key (ví dụ `Long id`) khỏi `warehouse_code` có unique constraint.
+The application supplies `"HCM01"` before calling `persist`. This works well if the warehouse code is a **unique, stable business key** that will not be reused or renamed. If the warehouse code can change, you should separate a surrogate key (e.g., `Long id`) from a uniquely constrained `warehouse_code`.
 
-**Một khóa chính phải ổn định.** Dùng một trường nghiệp vụ dễ thay đổi như tên hiển thị, email, địa chỉ hay trạng thái làm `@Id` thường gây khó khăn cho quan hệ khóa ngoại, cache và đồng bộ object.
+**A primary key must be stable.** Using a mutable business field such as display name, email, address, or status as `@Id` often causes problems for foreign key relationships, caching, and object synchronization.
 
-## 4. Sinh khóa chính đơn với `@GeneratedValue`
+## 4. Generating a Single Primary Key with `@GeneratedValue`
 
-JPA cho phép chọn chiến lược tạo ID qua `@GeneratedValue(strategy = ...)`. Tên enum là `GenerationType`; cách thực thi phụ thuộc provider, database dialect và phiên bản.
+JPA lets you choose an ID generation strategy via `@GeneratedValue(strategy = ...)`. The enum name is `GenerationType`; actual execution depends on the provider, database dialect, and version.
 
-| Chiến lược | Ý tưởng | Phù hợp khi | Điểm cần chú ý |
+| Strategy | Idea | Suitable When | Points to Watch |
 |---|---|---|---|
-| `AUTO` | Provider tự chọn cơ chế sinh khóa | Ứng dụng muốn để provider quyết định mặc định | SQL/sequence/hiệu năng có thể thay đổi theo database và phiên bản |
-| `IDENTITY` | Database cấp giá trị khi INSERT vào cột identity | Database hỗ trợ identity/auto increment | ORM thường cần INSERT để lấy ID; một số tối ưu batch INSERT có thể bị hạn chế |
-| `SEQUENCE` | Lấy ID từ sequence của database | PostgreSQL, Oracle, H2 hoặc database hỗ trợ sequence | Cần sequence tồn tại, tên/`allocationSize` tương thích với cấu hình |
-| `TABLE` | Dùng bảng riêng giữ giá trị cấp phát ID | Khi không có native sequence/identity phù hợp | Có thêm thao tác và cạnh tranh cập nhật bảng cấp ID |
-| `UUID` | Sinh định danh dạng UUID | Jakarta Persistence 3.1+ với provider hỗ trợ | Dùng kiểu `UUID` phù hợp, xem cách lưu cột và ảnh hưởng index |
+| `AUTO` | Provider chooses the key generation mechanism | App prefers leaving the default decision to the provider | SQL/sequence/performance may change by database and version |
+| `IDENTITY` | Database issues value upon INSERT into an identity column | Database supports identity/auto-increment | ORM usually must INSERT to get ID; some batch INSERT optimizations may be limited |
+| `SEQUENCE` | Retrieves ID from a database sequence | PostgreSQL, Oracle, H2, or sequence-supporting databases | Requires existing sequence and compatible name/`allocationSize` configuration |
+| `TABLE` | Uses a dedicated table to hold ID allocation values | When suitable native sequence/identity is unavailable | Adds extra operations and update contention on the ID allocation table |
+| `UUID` | Generates UUID-format identifiers | Jakarta Persistence 3.1+ with a supporting provider | Use proper `UUID` type; check column storage and index impact |
 
-Không phải mọi chiến lược đều được hỗ trợ như nhau trên mọi kiểu ID và hệ CSDL. Ví dụ `UUID` là một giá trị định danh khác với sequence số; không nên chọn `SEQUENCE` cho `UUID` chỉ vì JPA cho phép viết annotation về mặt cú pháp.
+Not all strategies are equally supported across all ID types and DBMSs. For example, `UUID` is a different kind of identifier from a numeric sequence; do not choose `SEQUENCE` for a `UUID` simply because JPA syntactically permits the annotation.
 
 ### 4.1. `GenerationType.IDENTITY`
 
-Ví dụ với bảng `products` có cột ID tự tăng do database cấp:
+Example with a `products` table having a database-generated auto-increment ID column:
 
 ```java
 package com.example.shop.domain;
@@ -325,7 +325,7 @@ public class Product {
 }
 ```
 
-Ví dụ lược đồ PostgreSQL:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE products (
@@ -334,7 +334,7 @@ CREATE TABLE products (
 );
 ```
 
-Thao tác lưu:
+Save operation:
 
 ```java
 EntityTransaction transaction = em.getTransaction();
@@ -349,13 +349,13 @@ Long generatedId = product.getId();
 System.out.println(generatedId);
 ```
 
-Mã trên giả định `em` là một `EntityManager` đang mở và cấu hình với giao dịch `RESOURCE_LOCAL`. Sau commit thành công, ID phải có để nhận diện bản ghi vừa lưu. Nhưng **thời điểm chính xác ID xuất hiện và câu INSERT được gửi đi** phụ thuộc chiến lược sinh ID và provider. Với `IDENTITY`, ORM thường phải thực hiện INSERT để nhận khóa do database tạo; không nên kỳ vọng mọi trường hợp ID được cấp ngay ở lệnh `new` hay ngay trước commit theo một quy tắc cố định.
+The code above assumes `em` is an open `EntityManager` configured with `RESOURCE_LOCAL` transactions. After a successful commit, the ID must exist to identify the saved record. However, **the exact moment the ID appears and the INSERT statement is sent** depends on the ID generation strategy and provider. With `IDENTITY`, the ORM typically has to execute the INSERT to receive the database-generated key; do not expect the ID to always be assigned right at `new` or right before commit according to a fixed rule.
 
-Một chi tiết vận hành: khi phải INSERT sớm để lấy khóa, provider có thể gặp hạn chế tối ưu batch INSERT so với chiến lược cấp ID trước bằng sequence. Cần quan sát SQL và throughput thật nếu ứng dụng ghi nhiều hàng.
+An operational detail: when an early INSERT is required to obtain the key, the provider may face limitations optimizing batch INSERTs compared to pre-allocating IDs via a sequence. Observe real SQL and throughput if the application writes many rows.
 
 ### 4.2. `GenerationType.SEQUENCE`
 
-Với database hỗ trợ sequence, ta có thể khai báo sequence tường minh:
+With databases supporting sequences, you can explicitly declare a sequence:
 
 ```java
 @Entity
@@ -390,7 +390,7 @@ public class Invoice {
 }
 ```
 
-Ví dụ SQL PostgreSQL:
+PostgreSQL SQL example:
 
 ```sql
 CREATE SEQUENCE invoice_id_seq START WITH 1 INCREMENT BY 1;
@@ -401,20 +401,20 @@ CREATE TABLE invoices (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `@SequenceGenerator(name = "invoice_id_generator")` đặt tên generator phía JPA.
-- `sequenceName = "invoice_id_seq"` là tên sequence thật trong database.
-- `@GeneratedValue(generator = "invoice_id_generator")` tham chiếu đúng generator phía JPA.
-- `allocationSize = 1` minh họa cấu hình dễ đối chiếu với sequence increment bằng 1.
+- `@SequenceGenerator(name = "invoice_id_generator")` sets the generator name on the JPA side.
+- `sequenceName = "invoice_id_seq"` is the actual sequence name in the database.
+- `@GeneratedValue(generator = "invoice_id_generator")` references the exact JPA-side generator.
+- `allocationSize = 1` illustrates a configuration easy to match with a sequence incrementing by 1.
 
-Trong ứng dụng ghi nhiều dữ liệu, `allocationSize` lớn hơn có thể giảm số lần hỏi database để lấy giá trị sequence. Tuy nhiên, cơ chế tối ưu/hi-lo và yêu cầu đồng bộ tăng giá trị sequence **phụ thuộc provider và cấu hình**; không tự ý đổi `allocationSize` mà bỏ qua migration/cơ chế cấp phát hiện tại.
+In write-heavy applications, a larger `allocationSize` can reduce round trips to the database for sequence values. However, optimizer/hi-lo mechanics and sequence increment synchronization requirements **depend on the provider and configuration**; do not arbitrarily change `allocationSize` while ignoring migrations or current allocation mechanisms.
 
-Sequence cấp ID thường **trước câu INSERT**, cho phép ORM biết khóa sớm hơn trong luồng persist và có thể thuận lợi cho batch insert. Sequence cũng có thể tạo “lỗ hổng” số thứ tự sau rollback, cache hoặc phân bổ trước. **Khóa chính chỉ cần duy nhất, không phải dãy số liên tục không thiếu số.**
+Sequences typically issue IDs **before the INSERT statement**, allowing the ORM to know the key earlier in the persist flow and favoring batch inserts. Sequences can also create numbering "gaps" after rollbacks, caching, or pre-allocation. **A primary key only needs to be unique, not a gapless consecutive sequence.**
 
 ### 4.3. `GenerationType.AUTO`
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 @Id
@@ -422,15 +422,15 @@ Ví dụ ngắn:
 private Long id;
 ```
 
-`AUTO` để provider quyết định cách sinh ID dựa trên kiểu thuộc tính, dialect, cấu hình và hỗ trợ của database. Điều này tiện cho ví dụ hoặc ứng dụng không muốn kiểm soát cụ thể cách sinh khóa.
+`AUTO` lets the provider decide how to generate IDs based on the property type, dialect, configuration, and database support. This is convenient for examples or applications that do not need fine-grained control over key generation.
 
-Nhưng khi di chuyển môi trường hoặc nâng cấp Hibernate, provider có thể chọn sequence, bảng cấp ID hay cơ chế khác. Nếu việc truy cập DB, cấu hình DDL, throughput hoặc thứ tự cấp ID là yếu tố quan trọng, nên **chỉ định chiến lược có chủ đích và quản lý schema tương ứng**.
+However, when switching environments or upgrading Hibernate, the provider might choose a sequence, an ID table, or another mechanism. If database access, DDL configuration, throughput, or ID allocation order matters, you should **specify an intentional strategy and manage the schema accordingly**.
 
-`@GeneratedValue` không có `strategy` thường tương đương chọn giá trị mặc định `AUTO` theo annotation JPA.
+`@GeneratedValue` without `strategy` typically defaults to selecting `AUTO` per the JPA annotation.
 
 ### 4.4. `GenerationType.TABLE`
 
-Khi cần bảng lưu trạng thái cấp ID, JPA có `@TableGenerator`. Ý tưởng là lưu cặp tên generator và giá trị hiện hành:
+When a table is needed to store ID allocation state, JPA provides `@TableGenerator`. The idea is storing pairs of generator name and current value:
 
 ```text
 id_generator
@@ -441,7 +441,7 @@ id_generator
 +-------------+-----------+
 ```
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Id
@@ -460,13 +460,13 @@ Ví dụ cấu hình:
 private Long id;
 ```
 
-Lúc tạo khóa, provider thao tác với bảng cấp số theo giao dịch/locking phù hợp. Phương án này có thể kém hiệu quả hơn native sequence và tạo điểm tranh chấp nếu nhiều luồng cấp ID đồng thời. Cấu trúc bảng, giá trị ban đầu và cách cấp phát phải tương thích provider/dialect.
+When generating a key, the provider interacts with the numbering table using appropriate transactions/locking. This approach can be less efficient than native sequences and creates a contention hotspot if many threads allocate IDs concurrently. Table structure, initial values, and allocation behavior must be compatible with the provider/dialect.
 
-`TABLE` vẫn có giá trị khi hệ quản trị không hỗ trợ các chiến lược native mong muốn, nhưng không nên dùng như lựa chọn mặc định chỉ vì không phải tự viết SQL sinh ID.
+`TABLE` remains useful when the DBMS lacks desired native strategies, but should not be used as a default just to avoid writing ID-generation SQL.
 
 ### 4.5. `GenerationType.UUID`
 
-Jakarta Persistence 3.1 chuẩn hóa `GenerationType.UUID`:
+Jakarta Persistence 3.1 standardized `GenerationType.UUID`:
 
 ```java
 import java.util.UUID;
@@ -491,13 +491,13 @@ public class UploadJob {
 }
 ```
 
-UUID hữu ích khi ID được tạo mà không cần một bộ đếm số tăng tập trung, ví dụ các ứng dụng đa node hoặc hệ thống import dữ liệu. Nhưng cần xác định loại UUID/provider sử dụng và cách lưu ở database: `uuid` native (PostgreSQL), `BINARY` hay `CHAR` tùy khả năng. UUID có thể chiếm nhiều byte hơn khóa số và ảnh hưởng kích thước index cũng như tính cục bộ của insert.
+UUIDs are useful when IDs are generated without needing a centralized incrementing counter, such as in multi-node applications or data import systems. However, you must determine the UUID variant/provider behavior and how it is stored in the database: native `uuid` (PostgreSQL), `BINARY`, or `CHAR` depending on support. UUIDs can take more bytes than numeric keys and affect index size as well as insert locality.
 
-**Đừng đồng nhất `UUID` với bí mật bảo mật**: ID khó đoán không thay thế kiểm tra quyền. Ngoài ra, `GenerationType.UUID` được provider thực hiện trong vòng đời persistence, không bảo đảm ID đã tồn tại ngay khi constructor ứng dụng hoàn thành.
+**Do not equate `UUID` with security secrets**: hard-to-guess IDs do not replace authorization checks. Additionally, `GenerationType.UUID` is executed by the provider within the persistence lifecycle, without guaranteeing the ID exists immediately when the application constructor finishes.
 
-## 5. Tự cấp UUID: phân biệt với generated UUID
+## 5. Self-Assigned UUIDs: Distinguishing from Generated UUIDs
 
-Nếu ứng dụng muốn ID có giá trị **trước khi gọi `persist`**, có thể dùng assigned UUID:
+If the application wants the ID to have a value **before calling `persist`**, an assigned UUID can be used:
 
 ```java
 @Entity
@@ -525,25 +525,25 @@ public class ExportTask {
 }
 ```
 
-Ở đây **không dùng `@GeneratedValue`**; constructor nghiệp vụ tự cấp giá trị. Khi entity mới đi vào collection hoặc được gửi qua API trước khi lưu, ID đã sẵn có.
+Here **`@GeneratedValue` is not used**; the business constructor assigns the value itself. When the new entity enters a collection or is passed through an API prior to saving, the ID is already available.
 
-Khác biệt cần nhớ:
+Differences to remember:
 
-| Tình huống | ID xuất hiện khi nào? | Ai chịu trách nhiệm? |
+| Scenario | When does the ID appear? | Who is responsible? |
 |---|---|---|
-| `@Id`, assigned `Long` | Khi ứng dụng tự gán | Mã nghiệp vụ/hệ cấp khóa |
-| `@Id`, UUID tạo trong constructor | Khi tạo object bằng constructor nghiệp vụ | Ứng dụng |
-| `@Id` + `GenerationType.UUID` | Trong cơ chế sinh ID của JPA/provider | Provider |
-| `@Id` + `IDENTITY` | Khi database xử lý INSERT/ORM nhận khóa | Database và provider |
-| `@Id` + `SEQUENCE` | Khi ORM lấy giá trị sequence | Database và provider |
+| `@Id`, assigned `Long` | When the application assigns it | Business code / key-issuing system |
+| `@Id`, UUID created in constructor | When creating the object via the business constructor | Application |
+| `@Id` + `GenerationType.UUID` | During JPA/provider ID generation | Provider |
+| `@Id` + `IDENTITY` | When the database processes INSERT / ORM retrieves key | Database and provider |
+| `@Id` + `SEQUENCE` | When the ORM retrieves the sequence value | Database and provider |
 
-Assigned UUID cần ràng buộc PRIMARY KEY trong database và xử lý xung đột nếu có. Nếu một hệ thống có cách import tạo ID riêng, cần tránh vô tình tạo trùng hoặc tự đổi ID của một đối tượng đã tồn tại.
+Assigned UUIDs require a `PRIMARY KEY` constraint in the database and conflict handling if collisions occur. If a system has an import process that creates its own IDs, take care not to accidentally create duplicates or overwrite an existing object's ID.
 
-## 6. `@Id` và vòng đời entity
+## 6. `@Id` and the Entity Lifecycle
 
-### 6.1. New, managed, detached và removed
+### 6.1. New, Managed, Detached, and Removed
 
-Entity trong JPA có trạng thái liên quan persistence context:
+An entity in JPA has states relative to the persistence context:
 
 ```text
     new Product(...)                      em.persist(...)
@@ -557,64 +557,64 @@ Entity trong JPA có trạng thái liên quan persistence context:
                                                |
                                                | em.merge(detached)
                                                v
-                                      MANAGED instance mới/đã có
+                                      new/existing MANAGED instance
 
-    MANAGED -- em.remove() --> REMOVED -- flush/commit --> xóa bản ghi
+    MANAGED -- em.remove() --> REMOVED -- flush/commit --> delete record
 ```
 
-Khóa chính đơn có vai trò xuyên suốt:
+The single primary key plays a central role throughout:
 
-- **Transient:** entity mới có thể chưa có ID nếu ORM/database sinh khóa.
-- **Managed:** persistence context theo dõi entity dựa trên loại entity và định danh. Khi ID đã được cấp, mọi thao tác cập nhật dùng cùng identity đó.
-- **Detached:** object không còn được quản lý nhưng ID thường vẫn giữ nguyên.
-- **Merged:** `merge` trả về managed instance tương ứng. Object truyền vào không tự biến thành managed.
-- **Removed:** ID trên Java object không bắt buộc tự bị xóa; entity đã bị đánh dấu xóa khỏi database theo vòng đời transaction.
+- **Transient:** a new entity may not yet have an ID if the ORM/database generates keys.
+- **Managed:** the persistence context tracks the entity by entity type and identifier. Once the ID is assigned, all updates use that same identity.
+- **Detached:** the object is no longer managed, though its ID typically remains intact.
+- **Merged:** `merge` returns the corresponding managed instance. The passed-in argument does not itself become managed.
+- **Removed:** the ID on the Java object is not necessarily cleared; the entity is marked for deletion from the database according to the transaction lifecycle.
 
-Không nên thay đổi `id` của một managed entity. Việc đổi ID có thể gây ngoại lệ khi flush, nhầm lẫn trong persistence context hoặc làm hỏng tham chiếu khóa ngoại. Muốn đổi một mã nghiệp vụ, **tách mã đó khỏi khóa chính** nếu có khả năng đổi.
+Do not change the `id` of a managed entity. Changing the ID can throw an exception on flush, cause confusion in the persistence context, or corrupt foreign key references. If you need to change a business code, **separate that code from the primary key** whenever change is possible.
 
-### 6.2. Tìm entity theo khóa
+### 6.2. Finding an Entity by Key
 
-Sử dụng `find` với một ID cùng kiểu:
+Use `find` with an ID of matching type:
 
 ```java
 Product product = entityManager.find(Product.class, 42L);
 
 if (product == null) {
-    System.out.println("Không tìm thấy sản phẩm");
+    System.out.println("Product not found");
 } else {
     System.out.println(product.getName());
 }
 ```
 
-`find` trả về entity hoặc `null` nếu không tìm thấy (nếu không có lỗi khác). Việc truy vấn database có thể được tối ưu qua persistence context và cache; không nên giả định lần gọi nào cũng phát ra SQL.
+`find` returns the entity or `null` if not found (assuming no other errors). Database querying may be optimized via the persistence context and cache; do not assume every call emits SQL.
 
-Với entity dùng `@Id private String sku`, tham số `find` phải là giá trị `String` tương ứng:
+For an entity using `@Id private String sku`, the `find` argument must be the corresponding `String` value:
 
 ```java
 Warehouse warehouse =
     entityManager.find(Warehouse.class, "HCM01");
 ```
 
-Sai kiểu khóa hoặc metadata không phù hợp có thể dẫn đến lỗi trước hoặc trong truy vấn.
+An incorrect key type or mismatched metadata can cause errors before or during the query.
 
-### 6.3. Hai object Java có thể cùng một khóa
+### 6.3. Two Java Objects Can Share the Same Key
 
 ```java
 Product first = em1.find(Product.class, 42L);
 Product second = em2.find(Product.class, 42L);
 
-System.out.println(first == second); // Thường false nếu 2 context riêng
+System.out.println(first == second); // Usually false across 2 separate contexts
 ```
 
-Cả hai có thể đại diện cùng hàng trong database dù là hai Java object khác nhau. `@Id` cung cấp **persistence identity** để ORM hiểu, nhưng không tự override `equals` và `hashCode` của Java.
+Both can represent the same database row despite being two distinct Java objects. `@Id` provides **persistence identity** for the ORM, but does not automatically override Java's `equals` and `hashCode`.
 
-Nếu entity có thể xuất hiện trong `HashSet` trước khi có ID, viết `hashCode()` trực tiếp theo generated ID dễ gây lỗi khi ID thay đổi từ `null` sang giá trị. Một chính sách bình thường là chỉ xem hai entity khác tham chiếu là bằng nhau khi cùng loại và ID **khác null**, với hash ổn định trong vòng đời; tuy nhiên proxy, entity inheritance và multi-tenancy làm thiết kế này phức tạp hơn.
+If an entity might be placed into a `HashSet` before receiving an ID, writing `hashCode()` directly against the generated ID easily causes bugs when the ID changes from `null` to a value. A standard policy is considering two distinct entity references equal only when they share the same type and a **non-null ID**, with a hash stable across the lifecycle; however, proxies, entity inheritance, and multi-tenancy complicate this design.
 
-**`@Id` không sinh tự động `equals`/`hashCode`**. Hãy quyết định độc lập hai vấn đề: cách ánh xạ identity cho persistence và quy tắc so sánh object khi nghiệp vụ thực sự cần.
+**`@Id` does not automatically generate `equals`/`hashCode`**. Decide these two issues independently: how to map identity for persistence and what object equality rules the business logic actually needs.
 
-## 7. Khóa chính đơn và quan hệ với các bảng khác
+## 7. Single Primary Keys and Relationships with Other Tables
 
-Khóa chính đơn thường được bảng khác tham chiếu qua **foreign key**:
+A single primary key is typically referenced by other tables via a **foreign key**:
 
 ```text
 customers
@@ -634,7 +634,7 @@ orders
 +----+-------------+---------+
 ```
 
-Mapping quan hệ từ `Order` sang `Customer`:
+Relationship mapping from `Order` to `Customer`:
 
 ```java
 @Entity
@@ -658,18 +658,18 @@ public class Order {
 }
 ```
 
-Ở đây:
+Here:
 
-- `orders.id` là **khóa chính đơn** của `Order`.
-- `orders.customer_id` là **khóa ngoại** tham chiếu `Customer`; nó **không phải `@Id` của Order** trong mapping này.
-- `@JoinColumn` ánh xạ cột quan hệ; giá trị khóa ngoại thông thường được ORM lấy từ ID của `Customer`.
-- Database phải có ràng buộc foreign key nếu muốn bảo đảm tính toàn vẹn khi dữ liệu bị thao tác từ mọi nguồn.
+- `orders.id` is the **single primary key** of `Order`.
+- `orders.customer_id` is the **foreign key** referencing `Customer`; it is **not `@Id` of Order** in this mapping.
+- `@JoinColumn` maps the association column; the foreign key value is normally obtained by the ORM from `Customer`'s ID.
+- The database must enforce a foreign key constraint to guarantee referential integrity when data is modified from any source.
 
-Nếu `Order` phải dùng một khóa có nhiều cột, sẽ chuyển sang thiết kế `@EmbeddedId`, `@IdClass` hoặc cấu trúc liên quan. Bài này tập trung vào **khóa chính đơn**, nên không thay thế một mô hình khóa ghép bằng cách ngẫu nhiên chọn một thành phần làm `@Id`.
+If `Order` must use a multi-column key, you would switch to `@EmbeddedId`, `@IdClass`, or a related structure. This lesson focuses on **single primary keys**, so never replace a composite key model by arbitrarily picking one component as `@Id`.
 
-## 8. Tổ chức mã JPA với một khóa chính đơn
+## 8. Organizing JPA Code with a Single Primary Key
 
-Một mẫu đầy đủ cho ứng dụng Java dùng sequence:
+A complete pattern for a Java application using a sequence:
 
 ```java
 package com.example.shop.domain;
@@ -729,14 +729,14 @@ public class CatalogItem {
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá phải không âm");
+            throw new IllegalArgumentException("Price must be non-negative");
         }
         this.price = newPrice;
     }
 }
 ```
 
-Tạo schema bằng migration được kiểm soát (ví dụ PostgreSQL):
+Create the schema via controlled migrations (e.g., PostgreSQL):
 
 ```sql
 CREATE SEQUENCE catalog_item_id_seq
@@ -749,7 +749,7 @@ CREATE TABLE catalog_items (
 );
 ```
 
-Tầng service truy cập qua `EntityManager` với một transaction phù hợp:
+Service layer accessing via `EntityManager` with an appropriate transaction:
 
 ```java
 public Long createItem(
@@ -762,7 +762,7 @@ public Long createItem(
     try {
         CatalogItem item = new CatalogItem(name, price);
         em.persist(item);
-        em.flush(); // Bảo đảm các thay đổi dự kiến được đồng bộ trước khi đọc ID.
+        em.flush(); // Ensure pending changes are synchronized before reading ID.
 
         Long id = item.getId();
         tx.commit();
@@ -776,31 +776,31 @@ public Long createItem(
 }
 ```
 
-Đây là mẫu minh họa cho **`RESOURCE_LOCAL`**. Với Jakarta EE/JTA hoặc Spring quản lý transaction, ranh giới giao dịch thường được điều khiển bởi container/framework, không gọi `getTransaction()` theo cách trên. Với `SEQUENCE`, ID có thể đã được cấp trước `flush()`; dòng `em.flush()` giúp quan sát hành vi đồng bộ trong ví dụ, không phải yêu cầu bắt buộc để gọi `getId()` ở mọi nhà cung cấp.
+This is an illustrative pattern for **`RESOURCE_LOCAL`**. In Jakarta EE/JTA or Spring-managed transactions, transaction boundaries are typically controlled by the container/framework rather than calling `getTransaction()` as shown above. With `SEQUENCE`, the ID may already be allocated prior to `flush()`; the `em.flush()` line helps observe synchronization behavior in the example, and is not a mandatory prerequisite to call `getId()` across all providers.
 
-Đối tượng tạo mới không cần setter cho ID: ứng dụng không có trách nhiệm đổi ID sau khi lưu. Các thuộc tính nghiệp vụ có thể có method thay đổi với validation, còn khóa chính nên được đối xử như thông tin định danh bất biến.
+Newly created objects do not need an ID setter: the application is not responsible for changing the ID after saving. Business attributes can have mutator methods with validation, whereas the primary key should be treated as immutable identity information.
 
-## 9. Thiết kế khóa chính đơn: lựa chọn natural hay surrogate key?
+## 9. Single Primary Key Design: Natural or Surrogate Key?
 
-**Natural key** có ý nghĩa nghiệp vụ, ví dụ mã quốc gia `"VN"`. **Surrogate key** là ID kỹ thuật, ví dụ `Long id` hoặc `UUID id`, được dùng để định danh bản ghi độc lập với thuộc tính nghiệp vụ.
+A **natural key** has business meaning, such as country code `"VN"`. A **surrogate key** is a technical ID, such as `Long id` or `UUID id`, used to identify the record independently of business attributes.
 
-| Tiêu chí | Natural key làm `@Id` | Surrogate key làm `@Id` |
+| Criterion | Natural Key as `@Id` | Surrogate Key as `@Id` |
 |---|---|---|
-| Dễ giải thích với nghiệp vụ | Có, nếu mã có ý nghĩa thực | Không trực tiếp; cần field nghiệp vụ riêng |
-| Khả năng thay đổi | Rủi ro cao nếu nghiệp vụ cho phép sửa mã | Thường rất ổn định |
-| Kích thước khóa ngoại | Có thể lớn nếu dùng chuỗi dài | `BIGINT`/UUID tương đối ổn định |
-| Mức ràng buộc | Cần UNIQUE/PRIMARY KEY trên mã | Cần UNIQUE riêng nếu mã nghiệp vụ vẫn phải duy nhất |
-| Tích hợp với hệ bên ngoài | Thuận tiện nếu mã thống nhất toàn hệ thống | Có thể cần mapping sang external ID |
-| Di chuyển dữ liệu | Cần xác định va chạm/thay mã nghiệp vụ | Cần chiến lược tránh trùng ID khi hợp nhất nguồn |
+| Easy to explain to business | Yes, if the code has real meaning | Not directly; requires a separate business field |
+| Mutability | High risk if business allows editing codes | Usually very stable |
+| Foreign key size | Can be large if using long strings | `BIGINT`/UUID is relatively consistent |
+| Constraint level | Needs UNIQUE/PRIMARY KEY on the code | Needs a separate UNIQUE if the business code must stay unique |
+| Integration with external systems | Convenient if codes are unified across systems | May require mapping to external IDs |
+| Data migration | Must resolve collisions/business code changes | Needs strategy to avoid ID collisions when merging sources |
 
-Ví dụ sản phẩm có mã SKU có thể thay đổi do chuẩn mới. Thay vì:
+For example, a product has an SKU code that may change due to a new standard. Instead of:
 
 ```java
 @Id
 private String sku;
 ```
 
-thường nên cân nhắc:
+you should usually consider:
 
 ```java
 @Id
@@ -811,35 +811,35 @@ private Long id;
 private String sku;
 ```
 
-Khi SKU đổi, khóa ngoại của đơn hàng vẫn tham chiếu ID ổn định. `unique = true` là metadata ánh xạ; trong production cần có **unique constraint** ở database để thực sự chặn trùng mã.
+When the SKU changes, order foreign keys still reference the stable ID. `unique = true` is mapping metadata; in production, a **unique constraint** in the database is needed to actually prevent duplicate codes.
 
-Tuy nhiên, nếu hệ thống có khóa tự nhiên ngắn, bất biến và đã được chuẩn hóa toàn cầu, dùng natural key làm `@Id` vẫn có thể hợp lý. Mấu chốt là **bảo đảm không đổi theo vòng đời thực thể**.
+However, if the system has a short, immutable, and globally standardized natural key, using the natural key as `@Id` can still be reasonable. The key is **guaranteeing immutability over the entity's lifecycle**.
 
-## 10. Những quyết định cần đưa ra khi dùng khóa số
+## 10. Decisions to Make When Using Numeric Keys
 
-### 10.1. `Long` hay `Integer`?
+### 10.1. `Long` or `Integer`?
 
-`Long` cung cấp không gian giá trị lớn hơn `Integer` và thường là lựa chọn an toàn cho bảng có thể tăng quy mô. Nhưng độ rộng cột và index khác nhau ảnh hưởng lưu trữ. Chọn `Long` còn cần kết hợp cột `BIGINT` thực trong database, không chỉ đổi kiểu Java mà quên migrate schema.
+`Long` provides a much larger value space than `Integer` and is usually a safe choice for tables that may scale. However, column width and index size differ, impacting storage. Choosing `Long` also requires pairing it with an actual `BIGINT` column in the database, not just changing the Java type and forgetting to migrate the schema.
 
-Dùng `Integer` cho tập dữ liệu rất nhỏ có thể đủ, nhưng cần nghĩ tới khả năng số bản ghi tăng về lâu dài và các ID có thể bị tiêu hao bởi rollback hay cấp phát trước.
+Using `Integer` for very small datasets may suffice, but you must account for long-term record growth and IDs consumed by rollbacks or pre-allocation.
 
-### 10.2. ID có phải thứ tự nghiệp vụ không?
+### 10.2. Is the ID a Business Sequence Order?
 
-**Không.** Một ID tăng dần không bảo đảm thứ tự tạo đơn hàng tuyệt đối, thứ tự commit hay thời gian xảy ra sự kiện. Sequence và identity có thể sinh khoảng trống hoặc cấp trước trong transaction chưa commit.
+**No.** An incrementing ID does not guarantee exact order creation sequence, commit order, or event occurrence time. Sequences and identities can produce gaps or pre-allocate inside uncommitted transactions.
 
-Nếu cần số hóa đơn liên tục theo năm, ngày hay đơn vị pháp lý, phải thiết kế một cơ chế **business numbering** riêng với ràng buộc và quy tắc cạnh tranh phù hợp; không nên coi `@Id` tự sinh là số thứ tự nghiệp vụ.
+If consecutive invoice numbers by year, day, or legal entity are needed, a separate **business numbering** mechanism with appropriate constraints and concurrency rules must be designed; an auto-generated `@Id` should not be treated as a business sequence number.
 
-### 10.3. ID có được lộ ra API không?
+### 10.3. Should the ID Be Exposed in APIs?
 
-Có thể gửi ID qua URL hoặc response nếu phù hợp kiến trúc, nhưng việc biết ID **không phải bằng chứng được phép truy cập bản ghi**. Ví dụ API `GET /orders/42` vẫn cần kiểm tra quyền theo người dùng/tenant. Nếu không muốn lộ ID nội bộ, có thể dùng external reference hoặc public identifier riêng, nhưng không thay thế kiểm tra phân quyền.
+IDs can be sent in URLs or responses if it fits the architecture, but knowing an ID **is not proof of permission to access a record**. For instance, `GET /orders/42` still requires user/tenant authorization checks. If you do not want to expose internal IDs, a separate external reference or public identifier can be used, though this still does not replace authorization checks.
 
-### 10.4. ID trong môi trường đa tenant
+### 10.4. IDs in a Multi-Tenant Environment
 
-Nếu mỗi tenant có database hoặc schema riêng đều chứa `Product(id=1)`, cùng một giá trị ID **không phân biệt hai bản ghi ở hai tenant**. Cần xem phạm vi định danh của entity, cách định tuyến kết nối và khóa ứng dụng. Trong một schema chia sẻ dữ liệu, có thể cần kết hợp `tenant_id` trong unique key hoặc thiết kế ID toàn cục phù hợp. Không tự giả định `@Id Long id` duy nhất trên mọi database được kết nối bởi hệ thống phân tán.
+If each tenant has a separate database or schema containing `Product(id=1)`, the same ID value **does not distinguish two records across two tenants**. Consider entity identifier scope, connection routing, and application keys. In a shared-schema model, you may need to combine `tenant_id` in unique keys or design globally unique IDs appropriately. Do not assume `@Id Long id` is unique across all databases connected by a distributed system.
 
-## 11. Những lỗi thường gặp với `@Id`
+## 11. Common Mistakes with `@Id`
 
-### 11.1. Quên khai báo ID
+### 11.1. Forgetting to Declare an ID
 
 ```java
 @Entity
@@ -849,11 +849,11 @@ class Product {
 }
 ```
 
-Một JPA entity hợp lệ cần có định danh được ánh xạ. Thiếu `@Id` hoặc metadata XML tương ứng thường gây lỗi khi provider khởi tạo persistence unit, chẳng hạn thông báo entity không có identifier.
+A valid JPA entity needs a mapped identifier. Missing `@Id` or corresponding XML metadata usually causes an error when the provider initializes the persistence unit, such as reporting that the entity has no identifier.
 
-Cách khắc phục: xác định thuộc tính khóa đúng và đánh dấu `@Id` tại vị trí access type phù hợp.
+Fix: identify the proper key property and mark `@Id` at the location matching the access type.
 
-### 11.2. Nhầm khóa chính đơn với khóa chính ghép
+### 11.2. Confusing a Single Primary Key with a Composite Primary Key
 
 ```java
 @Id
@@ -863,9 +863,9 @@ private Long orderId;
 private Integer lineNumber;
 ```
 
-Đây không còn là **khóa đơn**; hai trường định danh đòi hỏi cấu hình khóa ghép phù hợp như `@IdClass` hoặc `@EmbeddedId`. Không nên rải nhiều `@Id` rồi nghĩ provider tự hiểu đầy đủ cấu trúc mà không định nghĩa lớp khóa cần thiết.
+This is no longer a **single key**; two identifier fields require proper composite key configuration such as `@IdClass` or `@EmbeddedId`. Do not scatter multiple `@Id` annotations expecting the provider to infer the full structure without defining the required key class.
 
-### 11.3. Khai báo generated ID nhưng schema không hỗ trợ
+### 11.3. Declaring a Generated ID Without Schema Support
 
 ```java
 @Id
@@ -873,21 +873,21 @@ private Integer lineNumber;
 private Long id;
 ```
 
-Nếu cột `id` ở database chỉ là `BIGINT NOT NULL PRIMARY KEY` mà **không có cơ chế identity/auto increment**, INSERT không cung cấp ID có thể thất bại. Điều chỉnh migration và mapping phải đồng bộ.
+If the `id` column in the database is only `BIGINT NOT NULL PRIMARY KEY` without an **identity/auto-increment mechanism**, INSERTs without a supplied ID will fail. Migrations and mappings must stay synchronized.
 
-Tương tự, `SEQUENCE` sẽ thất bại nếu provider truy cập sequence sai tên, thiếu quyền, thiếu sequence, hoặc cấu hình cấp phát không tương thích cơ chế database đang dùng.
+Similarly, `SEQUENCE` will fail if the provider accesses a misspelled sequence, lacks permissions, lacks the sequence object, or uses an allocation setting incompatible with the current database configuration.
 
-### 11.4. Gán lại ID đã tồn tại
+### 11.4. Reassigning an Existing ID
 
 ```java
 Product product = em.find(Product.class, 42L);
-// Ví dụ không nên làm:
+// Example of what not to do:
 product.setId(99L);
 ```
 
-Thay ID của managed entity có thể bị JPA phát hiện như thay identity và sinh lỗi, hoặc làm ngữ nghĩa object và các quan hệ không còn nhất quán. Không nên công khai setter ID cho luồng nghiệp vụ sửa dữ liệu.
+Changing the ID of a managed entity can be detected by JPA as an identity change and throw an error, or leave object semantics and associations inconsistent. Do not expose an ID setter for business data-modification workflows.
 
-### 11.5. Dùng primitive ID và suy đoán sai trạng thái
+### 11.5. Using a Primitive ID and Misinterpreting State
 
 ```java
 @Id
@@ -895,59 +895,59 @@ Thay ID của managed entity có thể bị JPA phát hiện như thay identity 
 private long id;
 ```
 
-Giá trị `0` có thể biểu thị trạng thái chưa được cấp ID nhưng không phải `null`. Trong mã ứng dụng, `Long` giúp phân biệt rõ hơn entity chưa được nhận ID. Tuy nhiên, phát hiện object mới/cũ của provider không chỉ dựa vào phép so sánh này; còn phụ thuộc chiến lược, trạng thái entity, provider và framework phía trên.
+The value `0` may represent an unassigned ID state rather than `null`. In application code, `Long` more clearly distinguishes entities that have not received an ID yet. However, how a provider detects new vs. existing objects does not rely solely on this comparison; it also depends on strategy, entity state, provider, and higher-level frameworks.
 
-### 11.6. Bỏ qua ràng buộc khóa chính ở database
+### 11.6. Omitting Database Primary Key Constraints
 
-`@Id` chỉ có ý nghĩa trong ORM metadata. Nếu database bị ghi từ SQL khác hoặc một dịch vụ khác, **PRIMARY KEY ở database** mới bảo đảm dữ liệu không có hai hàng trùng ID. Đừng để chỉ có chú thích Java mà schema thực lại không khóa duy nhất.
+`@Id` only has meaning in ORM metadata. If the database is written to by other SQL scripts or services, **the `PRIMARY KEY` in the database** is what guarantees no two rows share the same ID. Never leave just a Java annotation without a real uniqueness constraint in the schema.
 
-### 11.7. Giả định ID được tạo ngay tại mọi bước
+### 11.7. Assuming the ID Is Created Immediately at Every Step
 
 ```java
 Product p = new Product("New");
-System.out.println(p.getId()); // null nếu generated Long ID
+System.out.println(p.getId()); // null if generated Long ID
 
 em.persist(p);
-// Tại đây ID có thể đã có hoặc chưa, tùy generator/provider.
+// At this point, the ID may or may not exist, depending on generator/provider.
 ```
 
-Với một số chiến lược, thời điểm INSERT/flush quyết định khi nhận được khóa; với sequence, khóa thường được cấp trước INSERT. Không nên viết logic phụ thuộc vào đúng thời điểm nếu chưa xác định chiến lược sinh và môi trường.
+With some strategies, INSERT/flush timing determines when the key is received; with sequences, the key is usually allocated before INSERT. Do not write logic dependent on exact timing without verifying the generation strategy and environment.
 
-### 11.8. Dùng generated ID làm hash thay đổi
+### 11.8. Using a Generated ID in a Mutable Hash
 
-Một entity có `hashCode() = Objects.hashCode(id)` nếu được thêm vào `HashSet` trước `persist` có thể không được `contains` tìm thấy sau khi ID được sinh. Đây là vấn đề hợp đồng Java và vòng đời định danh, **không phải lỗi của annotation `@Id`**. Lựa chọn quy tắc equality/hash ổn định khi entity cần dùng trong collection băm.
+An entity whose `hashCode() = Objects.hashCode(id)` added to a `HashSet` before `persist` may not be found by `contains` after the ID is generated. This is a Java contract and identifier lifecycle issue, **not a bug in `@Id`**. Choose a stable equality/hash policy when entities must reside in hash-based collections.
 
-## 12. Cách kiểm tra một ánh xạ khóa đơn có đúng ý nghĩa
+## 12. How to Verify a Single-Key Mapping Makes Sense
 
-Khi đọc một entity JPA, lần lượt đặt các câu hỏi:
+When reviewing a JPA entity, ask these questions in order:
 
-1. **Thuộc tính nào là ID?** Chỉ có một field/getter `@Id`, hay entity cần khóa ghép?
-2. **Tên cột là gì?** Quy ước mặc định hay `@Column(name = ...)`? Có đúng với schema hiện hữu không?
-3. **ID thuộc kiểu nào?** Java type, JDBC binding và SQL type có tương thích không?
-4. **Ai tạo ID?** Ứng dụng, sequence, identity, table generator hay UUID do provider sinh?
-5. **Khi nào ID có giá trị?** Trước persist, tại persist, lúc flush/INSERT hay khi commit?
-6. **ID có được giữ ổn định không?** Có trường hợp nghiệp vụ sửa ID, đổi mã hoặc di chuyển tenant?
-7. **Database ràng buộc gì?** Có PRIMARY KEY thực, các khóa ngoại tham chiếu và quyền trên generator?
-8. **Có dùng ID để làm business number không?** Nếu có, quy tắc yêu cầu liên tục/thứ tự có nên tách riêng?
-9. **Entity có đi qua nhiều persistence context không?** Nếu có, đã hiểu `merge` và quy tắc Java `equals`/`hashCode` chưa?
-10. **Có yêu cầu tải lớn hoặc ghi theo lô?** Chiến lược `IDENTITY`/`SEQUENCE` có ảnh hưởng đến batching hay không?
+1. **Which property is the ID?** Is there only one `@Id` field/getter, or does the entity need a composite key?
+2. **What is the column name?** Default naming convention or `@Column(name = ...)`? Does it match the existing schema?
+3. **What type is the ID?** Are the Java type, JDBC binding, and SQL type compatible?
+4. **Who creates the ID?** Application, sequence, identity, table generator, or provider-generated UUID?
+5. **When does the ID get its value?** Before persist, at persist, at flush/INSERT, or at commit?
+6. **Is the ID kept stable?** Are there business scenarios that edit the ID, change codes, or move tenants?
+7. **What does the database enforce?** Is there a real PRIMARY KEY, referencing foreign keys, and generator permissions?
+8. **Is the ID being used as a business number?** If so, should continuity/ordering rules be separated?
+9. **Does the entity cross multiple persistence contexts?** If so, are `merge` and Java `equals`/`hashCode` rules understood?
+10. **Are there high-load or batch-write requirements?** Does the `IDENTITY`/`SEQUENCE` strategy affect batching?
 
-Một bảng đối chiếu giúp hình dung các giải pháp:
+A reference table helps visualize solutions:
 
-| Trường hợp | Khai báo khóa khởi đầu | Rủi ro nên xem xét |
+| Case | Initial Key Declaration | Risks to Consider |
 |---|---|---|
-| Bảng CRUD cần khóa số tự tăng, PostgreSQL/MySQL | `@Id` + `@GeneratedValue(IDENTITY)` | Cột identity thật, batch INSERT |
-| Dịch vụ ghi số lượng lớn trên DB có sequence | `@Id` + `@SequenceGenerator` + `SEQUENCE` | Sequence, allocation, batch |
-| Entity có mã ngoài bất biến | `@Id` trên `String` và ứng dụng cấp | Chuẩn hóa, duplicate, khả năng đổi mã |
-| ID toàn cục tạo tại ứng dụng trước lưu | `@Id UUID`, tự cấp UUID | Phạm vi unique, kích thước index, UUID type |
-| UUID để JPA cấp khi persist | `@Id` + `@GeneratedValue(UUID)` (JPA 3.1+) | Phiên bản, SQL representation |
-| Dữ liệu chỉ vài ngàn hàng nhưng cần ít phụ thuộc | Khóa `Long` hoặc `String` phù hợp | Không chọn generator phức tạp thiếu lý do |
+| CRUD table needing auto-increment numeric keys, PostgreSQL/MySQL | `@Id` + `@GeneratedValue(IDENTITY)` | Real identity column, batch INSERT |
+| High-volume write service on a DB with sequences | `@Id` + `@SequenceGenerator` + `SEQUENCE` | Sequence, allocation, batching |
+| Entity with an immutable external code | `@Id` on `String`, application-assigned | Normalization, duplicates, possibility of code changes |
+| Global ID created in application before saving | `@Id UUID`, self-assigned UUID | Uniqueness scope, index size, UUID type |
+| UUID generated by JPA at persist time | `@Id` + `@GeneratedValue(UUID)` (JPA 3.1+) | Version, SQL representation |
+| Only a few thousand rows needing minimal dependencies | Appropriate `Long` or `String` key | Avoid complex generators without reason |
 
-## 13. Thực hành: ánh xạ một khóa đơn và quan sát ID
+## 13. Practice: Mapping a Single Key and Observing IDs
 
-**Bài 1 — Assigned ID**
+**Exercise 1 — Assigned ID**
 
-Tạo bảng:
+Create the table:
 
 ```sql
 CREATE TABLE departments (
@@ -956,36 +956,36 @@ CREATE TABLE departments (
 );
 ```
 
-Viết entity `Department` dùng `@Id` và `@Column(name = "department_id")`, không dùng `@GeneratedValue`. Tạo một `Department(10L, "Engineering")`, gọi `persist` trong transaction và tải lại bằng `find(Department.class, 10L)`.
+Write a `Department` entity using `@Id` and `@Column(name = "department_id")`, without `@GeneratedValue`. Create a `Department(10L, "Engineering")`, call `persist` inside a transaction, and reload it with `find(Department.class, 10L)`.
 
-Tự trả lời: Nếu tạo thêm `Department(10L, "Finance")` và INSERT, thành phần nào bảo vệ dữ liệu cuối cùng trước ID trùng? Tại sao khóa của entity lại không nên là tên phòng ban?
+Self-check: If you create another `Department(10L, "Finance")` and INSERT it, which component ultimately protects data against duplicate IDs? Why shouldn't the entity's key be the department name?
 
-**Bài 2 — IDENTITY**
+**Exercise 2 — IDENTITY**
 
-Tạo `Product` có `@GeneratedValue(IDENTITY)` và schema tương ứng. In `getId()` ở ba thời điểm: sau constructor, sau `persist` và sau `flush`/commit. Quan sát log SQL để hiểu thực tế provider và database đang dùng.
+Create `Product` with `@GeneratedValue(IDENTITY)` and its corresponding schema. Print `getId()` at three points: after the constructor, after `persist`, and after `flush`/commit. Inspect SQL logs to understand the real behavior of your provider and database.
 
-Tự trả lời: IDENTITY cần database hỗ trợ điều gì? Thao tác nào khiến ORM biết giá trị ID thực?
+Self-check: What database support does IDENTITY require? Which operation informs the ORM of the actual ID value?
 
-**Bài 3 — SEQUENCE**
+**Exercise 3 — SEQUENCE**
 
-Tạo `Invoice` dùng `@SequenceGenerator` và sequence trong database. So sánh thời điểm ID xuất hiện với IDENTITY, theo dõi lượt lấy sequence và INSERT. Đổi `allocationSize` trong một môi trường thử nghiệm độc lập, tìm hiểu sự khác biệt của cơ chế cấp phát và yêu cầu tương thích với migration.
+Create `Invoice` using `@SequenceGenerator` and a database sequence. Compare when the ID appears against IDENTITY, tracking sequence fetches and INSERTs. Change `allocationSize` in an isolated test environment to explore differences in allocation mechanics and migration compatibility requirements.
 
-Tự trả lời: Vì sao số ID có thể thiếu sau rollback mà vẫn không làm sai ràng buộc PRIMARY KEY?
+Self-check: Why can IDs have gaps after a rollback without violating the PRIMARY KEY constraint?
 
-**Bài 4 — UUID**
+**Exercise 4 — UUID**
 
-Tạo hai entity: một entity cấp `UUID.randomUUID()` trong constructor, một entity để provider tạo bằng `GenerationType.UUID`. So sánh ID trước và sau `persist`. Kiểm tra kiểu cột thật do migration hoặc DDL tạo ra.
+Create two entities: one assigning `UUID.randomUUID()` in the constructor, and one generated by the provider via `GenerationType.UUID`. Compare the IDs before and after `persist`. Inspect the actual column type created by migrations or DDL.
 
-Tự trả lời: Hai cách này khác nhau ở **thời điểm và người chịu trách nhiệm tạo ID** ra sao?
+Self-check: How do these two approaches differ in **timing and responsibility for creating the ID**?
 
-**Bài 5 — Tách business key và primary key**
+**Exercise 5 — Separating Business Key and Primary Key**
 
-Một sản phẩm có SKU nhưng bộ phận kinh doanh đôi khi thay SKU. Thiết kế entity với `Long id` làm `@Id` và `String sku` có unique constraint. Mô tả ảnh hưởng đến các bảng tham chiếu khi SKU đổi, so với việc đặt thẳng SKU làm primary key.
+A product has an SKU, but the business team occasionally changes SKUs. Design an entity with `Long id` as `@Id` and `String sku` with a unique constraint. Describe the impact on referencing tables when an SKU changes, compared to making the SKU directly the primary key.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Một entity có **khóa chính đơn** cần một thuộc tính định danh được ánh xạ bằng **`@Id`**. Annotation này đánh dấu identity cho JPA; cách cấp giá trị là một quyết định riêng: ứng dụng tự cấp hoặc sử dụng `@GeneratedValue` với chiến lược tương thích database và provider.
+An entity with a **single primary key** requires one identifier property mapped with **`@Id`**. This annotation marks identity for JPA; how the value is supplied is a separate decision: application-assigned or using `@GeneratedValue` with a strategy compatible with the database and provider.
 
-Khi thiết kế, ưu tiên **ID ổn định, kiểu Java–SQL khớp nhau, ràng buộc PRIMARY KEY tại database và vòng đời ID rõ ràng**. `@Column` làm rõ tên cột, `@GeneratedValue` điều phối sinh khóa, còn `EntityManager` dùng ID để quản lý và truy xuất entity. Chọn `IDENTITY`, `SEQUENCE`, `TABLE`, `AUTO` hay `UUID` phải dựa trên cách database cấp khóa và nhu cầu của ứng dụng, không chỉ để giảm vài dòng code.
+When designing, prioritize **stable IDs, matching Java–SQL types, database-level PRIMARY KEY constraints, and clear ID lifecycles**. `@Column` specifies the column name, `@GeneratedValue` coordinates key generation, and `EntityManager` uses the ID to manage and retrieve entities. Choosing `IDENTITY`, `SEQUENCE`, `TABLE`, `AUTO`, or `UUID` must be based on how the database allocates keys and the application's needs, not merely to save a few lines of code.
 
-Hiểu đúng `@Id` là nền tảng để bước tiếp theo về sinh khóa, quan hệ khóa ngoại, khóa ghép và quản lý vòng đời entity hoạt động nhất quán.
+Understanding `@Id` properly lays the groundwork for the next steps on key generation, foreign key relationships, composite keys, and consistent entity lifecycle management.

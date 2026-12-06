@@ -1,209 +1,209 @@
-# Xác định thời gian giữ môi trường cũ trước khi thu hồi tài nguyên
+# Determining How Long to Retain the Old Environment Before Reclaiming Resources
 
-> **Phạm vi bài học:** Triển khai Blue-Green trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học giúp xác định thời điểm an toàn để giữ, thu nhỏ hoặc thu hồi môi trường Blue sau khi Green nhận traffic. Trọng tâm là thời hạn rollback, cửa sổ quan sát, drain kết nối, tương thích dữ liệu, tác vụ nền, chi phí tài nguyên và bằng chứng cần có trước khi giải phóng môi trường cũ trên Kubernetes hoặc cloud.
+> **Lesson scope:** Blue-Green Deployment in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson helps determine when it is safe to retain, scale down, or decommission the Blue environment after Green receives traffic. The focus is on rollback retention periods, observation windows, connection draining, data compatibility, background tasks, resource costs, and evidence required before releasing the old environment on Kubernetes or cloud platforms.
 
-## 1. Vì sao không nên thu hồi Blue ngay sau khi chuyển traffic?
+## 1. Why Should Blue Not Be Decommissioned Immediately After Switching Traffic?
 
-Trong Blue-Green, hai môi trường được duy trì song song. Blue là phiên bản đang phục vụ trước release; Green là phiên bản mới được dựng và kiểm tra riêng. Khi Green đạt điều kiện, lớp định tuyến chuyển request mới từ Blue sang Green.
+In Blue-Green, two environments are maintained in parallel. Blue is the version serving prior to the release; Green is the new version provisioned and verified separately. When Green meets criteria, the routing layer shifts new requests from Blue to Green.
 
-Việc chuyển route thành công chỉ xác nhận điểm đến mới đã được thay đổi. Nó chưa chứng minh mọi request, kết nối dài, job nền, message hoặc tác vụ nghiệp vụ đã rời Blue; cũng chưa chứng minh Green đã ổn định qua các chu kỳ tải và nghiệp vụ quan trọng.
+A successful route switch only confirms the new destination has changed. It does not prove all requests, long-lived connections, background jobs, messages, or business tasks have left Blue; nor does it prove Green is stable across critical load and business cycles.
 
-Ví dụ dịch vụ checkout chuyển từ Blue v1 sang Green v2:
+Example checkout service shifting from Blue `v1` to Green `v2`:
 
 ~~~text
-Trước chuyển đổi:
-Client ──> Gateway / Service ──> Blue v1 (3 Pod)
-                                Green v2 (3 Pod, kiểm tra riêng)
+Before switchover:
+Client ──> Gateway / Service ──> Blue v1 (3 Pods)
+                                Green v2 (3 Pods, tested separately)
 
-Ngay sau khi chuyển:
-Client ──> Gateway / Service ──> Green v2 (3 Pod)
-                                Blue v1 (3 Pod, giữ để rollback)
+Right after switchover:
+Client ──> Gateway / Service ──> Green v2 (3 Pods)
+                                Blue v1 (3 Pods, kept for rollback)
 
-Sau khi drain:
+After draining:
 Client ──> Gateway / Service ──> Green v2
-                                Blue v1 (không còn request mới,
-                                         đã hết kết nối/job cần giữ)
+                                Blue v1 (no new requests,
+                                         remaining connections/jobs finished)
 
-Sau thời hạn rollback và đủ điều kiện:
+After rollback retention and criteria met:
 Client ──> Gateway / Service ──> Green v2
-                                Blue v1 (được scale down hoặc thu hồi)
+                                Blue v1 (scaled down or decommissioned)
 ~~~
 
-Nếu xóa Blue quá sớm, một lỗi chỉ xuất hiện sau peak traffic, batch job, đối soát hoặc một chu kỳ nghiệp vụ có thể khiến nhóm không còn đường quay lại nhanh. Nếu giữ Blue vô thời hạn, tổ chức phải trả thêm chi phí compute, IP, load balancer, cache, storage, license và vận hành hai môi trường.
+Deleting Blue too early means a bug that only surfaces during peak traffic, batch jobs, reconciliation, or a business cycle may leave the team without a fast fallback path. Keeping Blue indefinitely forces the organization to pay ongoing costs for compute, IPs, load balancers, caches, storage, licenses, and operating two environments.
 
-Bài toán là chọn **thời gian giữ đủ dài để phát hiện và xử lý lỗi**, đồng thời xác định **các điều kiện kỹ thuật và dữ liệu** cần đạt trước khi giải phóng tài nguyên.
+The challenge is picking a **retention duration long enough to detect and handle faults**, while defining **technical and data conditions** that must pass before freeing resources.
 
-## 2. Phân biệt bốn khoảng thời gian thường bị nhầm lẫn
+## 2. Distinguishing Four Frequently Confused Windows
 
-Không nên dùng một con số duy nhất cho mọi hoạt động sau chuyển đổi. Có ít nhất bốn khoảng thời gian khác nhau:
+Do not use a single number for every post-switch activity. There are at least four distinct periods:
 
-| Khoảng thời gian | Bắt đầu và kết thúc | Mục đích |
+| Period | Start and end | Purpose |
 | --- | --- | --- |
-| **Traffic switch / propagation** | Từ lúc đổi route đến khi thành phần định tuyến và client áp dụng thay đổi | Xác minh request mới đi đến Green, hiểu độ trễ đồng bộ và kết nối cũ |
-| **Drain window** | Từ lúc Blue ngừng nhận request mới đến khi request/kết nối/job cần thiết đã hoàn tất hoặc được bàn giao | Đảm bảo không cắt ngang công việc đang chạy |
-| **Soak / observation window** | Sau khi Green nhận traffic, trong thời gian theo dõi metric và nghiệp vụ | Phát hiện lỗi runtime, tải thực, dữ liệu hoặc chu kỳ nghiệp vụ |
-| **Rollback retention window** | Khoảng thời gian Blue và các artifact/cấu hình liên quan phải còn khả dụng để quay lại | Duy trì phương án phục hồi khi lỗi xuất hiện muộn |
+| **Traffic switch / propagation** | From initiating route change until routing components and clients apply it | Verify new requests reach Green, understand sync latency and old connections |
+| **Drain window** | From Blue stopping new requests until required requests/connections/jobs finish or hand off | Ensure active work is not cut off mid-flight |
+| **Soak / observation window** | After Green takes traffic, while monitoring metrics and business flows | Detect runtime, real-load, data, or business-cycle faults |
+| **Rollback retention window** | Period during which Blue and related artifacts/configs must remain available for fallback | Maintain recovery path when faults appear late |
 
-Các khoảng này có thể chồng lấp nhưng không thay thế nhau. Ví dụ, drain Blue có thể hoàn thành trong vài phút, soak có thể kéo dài vài giờ, còn rollback retention có thể phải kéo dài qua một chu kỳ batch hoặc đối soát.
+These windows can overlap, but do not replace each other. For example, draining Blue might finish in minutes, soak might last hours, while rollback retention may need to span a batch or reconciliation cycle.
 
-Cũng cần phân biệt **giữ môi trường Blue** với **giữ artifact và bằng chứng release**. Sau khi xóa Pod hoặc VM Blue, nhóm vẫn nên giữ image digest, manifest, cấu hình đã version hóa, log, trace, migration record và release metadata theo chính sách lưu trữ. Giữ image không đồng nghĩa với có thể rollback nhanh nếu không còn capacity, secret, network hoặc cấu hình cần thiết để dựng lại môi trường.
+Also distinguish **retaining the Blue environment** from **retaining release artifacts and evidence**. Even after deleting Blue Pods or VMs, keep image digests, manifests, versioned configs, logs, traces, migration records, and release metadata per retention policy. Keeping an image does not equal fast rollback if capacity, secrets, networking, or configs needed to rebuild the environment are gone.
 
-## 3. Mô hình giữ Blue sau khi chuyển Green
+## 3. Models for Retaining Blue After Shifting to Green
 
-Có thể chia giai đoạn sau chuyển đổi thành các mức vận hành:
+Post-switch phases can be structured into operational stages:
 
 ~~~text
-                    CHUYỂN TRAFFIC
-                          |
-                          v
-             Green nhận traffic mục tiêu
-                          |
-                          v
-                 GIAI ĐOẠN WARM
-        Blue vẫn chạy, Ready, đã rời public route
-                          |
-                 đủ điều kiện drain
-                          v
-                 GIAI ĐOẠN DRAINED
-        Không request mới; kết nối/job đã kết thúc
-                          |
-                qua soak + guardrail
-                          v
-                 GIAI ĐOẠN COLD
-        Blue scale down, artifact/config vẫn giữ
-                          |
-              hết rollback retention window
-                          v
-                 DECOMMISSION
-        Thu hồi compute/network/storage theo kế hoạch
+                     TRAFFIC SWITCH
+                           |
+                           v
+              Green receives target traffic
+                           |
+                           v
+                      WARM PHASE
+        Blue stays running, Ready, off public route
+                           |
+                  drain criteria met
+                           v
+                     DRAINED PHASE
+       No new requests; connections/jobs finished
+                           |
+               soak + guardrails passed
+                           v
+                      COLD PHASE
+        Blue scaled down, artifacts/configs kept
+                           |
+             rollback retention expired
+                           v
+                     DECOMMISSION
+       Reclaim compute/network/storage per plan
 ~~~
 
-### 3.1. Warm standby — giữ Blue nóng
+### 3.1. Warm Standby — Keeping Blue Warm
 
-Blue vẫn chạy với đủ replica cần thiết, health check đạt và có thể nhận traffic nhanh nếu cần rollback.
+Blue stays running with required replicas, passing health checks, able to take traffic quickly if rollback is needed.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Thời gian quay lại nhanh vì không cần khởi động lại toàn bộ môi trường.
-- Có thể chuyển route về Blue sau khi xác nhận tương thích dữ liệu.
-- Dễ kiểm tra Blue còn khỏe và có đủ capacity.
-- Phù hợp dịch vụ có RTO rollback ngắn hoặc mức độ quan trọng cao.
+- Fast recovery time because the environment does not need a full cold restart.
+- Route can shift back to Blue after confirming data compatibility.
+- Easy to verify Blue remains healthy with sufficient capacity.
+- Suits services with short rollback RTOs or high criticality.
 
-**Chi phí và hạn chế:**
+**Costs and limitations:**
 
-- Tiếp tục trả compute, memory, network và một phần chi phí phụ trợ.
-- Cần tránh Blue tiếp tục chạy worker hoặc scheduler gây side effect.
-- Blue vẫn có thể trở nên lỗi thời về cấu hình, certificate hoặc dependency nếu giữ quá lâu mà không kiểm tra.
+- Continues incurring compute, memory, network, and partial supporting costs.
+- Must prevent Blue from still running workers or schedulers causing side effects.
+- Blue can still go stale in configuration, certificates, or dependencies if kept too long without checks.
 
-Warm không có nghĩa là Blue tiếp tục xử lý nghiệp vụ. Một số thành phần có thể phải tắt job nền, consumer hoặc ghi dữ liệu trong khi vẫn giữ API Pod sẵn sàng để rollback. Cần thiết kế riêng cho từng loại workload.
+Warm does not mean Blue continues executing business work. Some components may need background jobs, consumers, or data writes disabled while keeping API Pods ready for rollback. Design explicitly per workload type.
 
-### 3.2. Cold standby — scale down nhưng giữ khả năng dựng lại
+### 3.2. Cold Standby — Scaled Down While Retaining Rebuild Capability
 
-Blue được scale về 0 hoặc dừng VM/instance sau khi đã drain. Artifact, manifest, cấu hình và dữ liệu cần thiết vẫn được lưu để có thể khởi tạo lại.
+Blue is scaled to 0 or its VMs/instances stopped after draining. Artifacts, manifests, configs, and required data remain stored so it can be re-created.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Giảm chi phí compute trong thời gian chờ.
-- Giảm rủi ro hai phiên bản cùng chạy job hoặc xử lý side effect.
-- Vẫn có thể phục hồi nếu artifact và môi trường phụ thuộc còn sẵn sàng.
+- Reduces compute cost while waiting.
+- Lowers the risk of both versions running jobs or triggering side effects simultaneously.
+- Still recoverable if artifacts and supporting environments remain available.
 
-**Chi phí và hạn chế:**
+**Costs and limitations:**
 
-- Rollback lâu hơn vì phải cấp tài nguyên, schedule, pull image, khởi động và chờ readiness.
-- Node/cluster có thể không còn capacity khi cần scale lại.
-- Certificate, secret, IP hoặc dependency có thể đã thay đổi.
-- Không phù hợp nếu RTO yêu cầu chuyển route gần như tức thời.
+- Longer rollback due to provisioning resources, scheduling, pulling images, booting, and waiting for readiness.
+- Nodes/clusters may lack capacity when scaling back up.
+- Certificates, secrets, IPs, or dependencies may have changed.
+- Unsuitable if RTO demands near-instant route switching.
 
-Cold standby cần được thử nghiệm phục hồi định kỳ. Một Deployment scale về 0 nhưng chưa từng được dựng lại trong môi trường hiện tại không phải bằng chứng đủ mạnh rằng rollback sẽ thành công.
+Cold standby requires periodic recovery testing. A Deployment scaled to 0 that has never been re-initialized in the current environment is weak evidence that rollback will succeed.
 
-### 3.3. Decommission — thu hồi hoàn toàn
+### 3.3. Decommission — Full Reclamation
 
-Sau khi hết thời hạn rollback và đạt các gate, nhóm xóa Deployment/VM Blue, network rule, load balancer target, cache, storage tạm hoặc tài nguyên liên quan theo kế hoạch.
+After the rollback window expires and gates pass, delete Blue Deployments/VMs, network rules, load balancer targets, temporary caches, temporary storage, or related resources per plan.
 
-Trước khi xóa phải xác nhận:
+Before deleting, confirm:
 
-- Blue không còn nhận request, kết nối, queue message hoặc job cần thiết.
-- Không có cron, worker, scheduler hay webhook nào còn trỏ tới Blue.
-- Không còn consumer/producer hoặc integration phụ thuộc vào hostname, IP hay certificate của Blue.
-- Dữ liệu cần giữ đã được đồng bộ, sao lưu hoặc lưu ở hệ thống chính thức.
-- Artifact, manifest, config, image digest và release record đã được lưu.
-- Người sở hữu dịch vụ chấp thuận kết thúc đường rollback nhanh.
-- Có phương án phục hồi khác được xác nhận nếu sự cố xuất hiện sau khi Blue bị xóa.
+- Blue no longer receives required requests, connections, queue messages, or jobs.
+- No crons, workers, schedulers, or webhooks still point to Blue.
+- No consumers/producers or integrations depend on Blue's hostnames, IPs, or certificates.
+- Data worth keeping has been synced, backed up, or stored in an authoritative system.
+- Artifacts, manifests, configs, image digests, and release records are archived.
+- Service owner approves closing the fast rollback path.
+- Alternative recovery plans are confirmed if an incident occurs after Blue is deleted.
 
-## 4. Xác định thời gian giữ Blue theo rủi ro
+## 4. Determining Blue Retention Duration by Risk
 
-Không có một thời gian giữ Blue đúng cho mọi dịch vụ. Mốc 15 phút, 1 giờ, 24 giờ hay 7 ngày đều chỉ có ý nghĩa khi gắn với tải, chu kỳ nghiệp vụ, thời gian phát hiện lỗi và RTO của hệ thống.
+There is no universal retention period valid for every service. Milestones like 15 minutes, 1 hour, 24 hours, or 7 days only make sense when tied to load, business cycles, fault-detection time, and system RTO.
 
-### 4.1. Những yếu tố quyết định
+### 4.1. Deciding Factors
 
-**Mức độ quan trọng của dịch vụ**
+**Service criticality**
 
-- Dịch vụ thanh toán, đặt hàng, xác thực hoặc dữ liệu lõi thường cần khả năng rollback nhanh và thời gian quan sát kỹ.
-- Dịch vụ nội bộ ít người dùng có thể chấp nhận thời gian phục hồi dài hơn nếu downtime được phê duyệt.
-- Hệ thống có tác động tài chính hoặc dữ liệu không thể đảo ngược cần giữ phương án phục hồi tương ứng với rủi ro nghiệp vụ.
+- Payment, ordering, authentication, or core data services usually need fast rollback capability and thorough observation windows.
+- Low-traffic internal services may accept longer recovery times if downtime is approved.
+- Systems with financial impact or irreversible data must retain recovery capabilities proportional to business risk.
 
-**Thời gian phát hiện lỗi**
+**Fault detection time**
 
-Một lỗi có thể chỉ xuất hiện khi đạt tải cao, khi một tenant đặc biệt sử dụng tính năng mới, khi cache hết hạn hoặc khi một batch job chạy. Thời gian giữ cần bao phủ khoảng thời gian có khả năng phát hiện các lỗi quan trọng đó.
+A bug may only appear at peak load, when a particular tenant uses a new feature, when caches expire, or when a batch job runs. Retention must cover the period likely to reveal those critical failures.
 
-**Chu kỳ nghiệp vụ**
+**Business cycles**
 
-- Dịch vụ có traffic liên tục: cần đủ request và peak period đại diện.
-- Dịch vụ chạy batch theo giờ: cần quan sát ít nhất một chu kỳ batch liên quan.
-- Dịch vụ đối soát cuối ngày: cần chờ kết quả đối soát.
-- Hệ thống theo tuần/tháng: có thể cần một gate bổ sung hoặc giữ rollback lâu hơn.
-- Consumer xử lý message chậm: cần chờ queue backlog và retry window đạt điều kiện.
+- Continuous-traffic services: need enough requests and a representative peak period.
+- Hourly batch services: need to observe at least one relevant batch cycle.
+- End-of-day reconciliation services: need to wait for reconciliation results.
+- Weekly/monthly systems: may need an extra gate or longer rollback retention.
+- Slow message consumers: need to wait for queue backlogs and retry windows to clear.
 
-**Khả năng tương thích dữ liệu**
+**Data compatibility**
 
-Nếu Green ghi dữ liệu mà Blue không đọc được, giữ Blue nóng cũng không tạo ra rollback an toàn. Thời gian giữ chỉ có giá trị khi khả năng quay lại đã được chứng minh hoặc có chiến lược forward fix/restore được chấp thuận.
+If Green writes data Blue cannot read, keeping Blue warm still does not create a safe rollback. Retention has value only when falling back is proven or an approved forward-fix/restore strategy exists.
 
-**RTO và chi phí**
+**RTO and cost**
 
-Nếu RTO yêu cầu phục hồi trong vài phút, warm standby có thể cần được giữ đủ capacity. Nếu RTO cho phép hàng giờ, cold standby có thể phù hợp hơn. Quyết định cần tính cả thời gian phát hiện, phê duyệt, khởi động, readiness, chuyển route và xác minh nghiệp vụ.
+If RTO demands recovery within minutes, warm standby may need full capacity kept. If RTO allows hours, cold standby may fit better. The decision must include time for detection, approval, startup, readiness, route switching, and business verification.
 
-### 4.2. Cách xây dựng thời hạn
+### 4.2. Structuring the Retention Period
 
-Có thể dùng mô hình sau để lập kế hoạch:
+Use the following model for planning:
 
 ```
-Thời hạn giữ Blue tối thiểu =
+Minimum Blue retention period =
 max(
-  thời gian quan sát cần thiết,
-  chu kỳ nghiệp vụ quan trọng cần kiểm chứng,
-  thời gian phát hiện lỗi muộn đã biết,
-  thời hạn rollback được service owner phê duyệt
+  required observation window,
+  critical business cycle to verify,
+  known late-fault detection time,
+  rollback window approved by service owner
 )
 ```
 
-Sau đó xác định mức giữ tài nguyên (warm hay cold) theo RTO và chi phí.
+Then choose the resource retention level (warm or cold) based on RTO and cost.
 
-Đây là mô hình ra quyết định, không phải công thức toán học tự động. Ví dụ, nếu soak cần 2 giờ nhưng batch đối soát chỉ chạy cuối ngày, hoàn thành 2 giờ soak không đủ để kết luận release đã qua chu kỳ nghiệp vụ quan trọng. Có thể giữ Blue warm qua thời điểm đối soát, hoặc dùng một gate sau batch trong khi đã giảm bớt tài nguyên Blue theo phương án phục hồi được phê duyệt.
+This is a decision model, not an automated mathematical formula. For instance, if soak needs 2 hours yet end-of-day reconciliation runs at night, completing a 2-hour soak is insufficient to declare the release past critical business cycles. You might keep Blue warm past reconciliation, or run a post-batch gate while reducing Blue compute under an approved recovery plan.
 
-### 4.3. Ví dụ chính sách theo loại dịch vụ
+### 4.3. Sample Policy by Service Type
 
-| Loại dịch vụ | Cửa sổ quan sát gợi ý để lập kế hoạch | Cách giữ Blue có thể cân nhắc | Điều kiện trước decommission |
+| Service type | Suggested planning observation window | Blue retention option to consider | Conditions before decommission |
 | --- | --- | --- | --- |
-| API stateless, traffic đều | Bao phủ peak và đủ request đại diện | Warm ngắn, sau đó cold | SLI ổn định, không lỗi theo version, rollback cold đã thử |
-| Checkout/thanh toán | Bao phủ peak, luồng giao dịch và đối soát liên quan | Warm theo mức RTO | Giao dịch đúng, đối soát đạt, dữ liệu tương thích |
-| Worker/queue consumer | Qua backlog, retry và ít nhất chu kỳ xử lý liên quan | Giữ image/config; tắt worker Blue nếu không cần | Queue lag bình thường, không message lỗi hoặc side effect chưa xử lý |
-| Batch theo ngày | Qua ít nhất một chu kỳ batch quan trọng | Có thể cold compute nhưng giữ artifact và dữ liệu phục hồi | Batch hoàn tất, đối chiếu kết quả và xác nhận owner |
-| Hệ thống ít quan trọng, có maintenance | Theo thời gian kiểm chứng được phê duyệt | Cold standby | RTO chấp nhận được, dựng lại đã thử và không còn phụ thuộc Blue |
+| Stateless API, steady traffic | Covers peak and enough representative requests | Short warm, then cold | SLIs stable, no per-version errors, cold rollback tested |
+| Checkout / payments | Covers peak, transaction flows, and related reconciliation | Warm matching RTO | Transactions accurate, reconciliation passes, data compatible |
+| Workers / queue consumers | Through backlog, retries, and at least the relevant processing cycle | Keep images/configs; stop Blue workers if unneeded | Queue lag normal, no failed messages or unhandled side effects |
+| Daily batch | Through at least one critical batch cycle | Compute can go cold while keeping artifacts and recovery data | Batch completes, output reconciled, owner confirms |
+| Low-criticality, maintenance allowed | Per approved verification duration | Cold standby | RTO acceptable, rebuild tested, no dependencies on Blue |
 
-Các khoảng thời gian trong chính sách release cần được xác định bằng dữ liệu thực tế của dịch vụ. Không áp dụng máy móc số giờ trong bảng cho production.
+Durations in release policies must be grounded in actual service data. Do not mechanically apply hour counts from a table to production.
 
-## 5. Xác định thời điểm bắt đầu tính retention
+## 5. Defining When Retention Starts
 
-Mốc bắt đầu cần được ghi rõ để mọi người tính cùng một cách. Có thể chọn thời điểm **Green nhận 100% traffic mới** hoặc thời điểm release được xác nhận đã hoàn tất chuyển đổi. Không nên tính từ lúc bắt đầu deploy Green, vì khi đó Green có thể chưa nhận request thực tế.
+The starting milestone must be documented explicitly so everyone measures consistently. You can choose **when Green receives 100% of new traffic** or **when the release is confirmed switched over**. Do not start counting from when Green deployment begins, because Green is not yet serving live requests then.
 
-Một quy ước rõ ràng:
+A clear convention:
 
-- **T0 — Route switch initiated:** bắt đầu thay đổi route.
-- **T1 — Traffic converged:** Gateway/Service/load balancer đã áp dụng route mới và request mới quan sát được đi đến Green.
-- **T2 — Drain complete:** Blue không còn request/kết nối/job cần tiếp tục.
-- **T3 — Soak passed:** Green qua cửa sổ quan sát và các gate nghiệp vụ.
-- **T4 — Rollback retention expired:** hết thời hạn giữ rollback được phê duyệt.
-- **T5 — Decommission approved:** owner chấp thuận thu hồi Blue.
+- **T0 — Route switch initiated:** route change begins.
+- **T1 — Traffic converged:** Gateway/Service/load balancer applied the new route and observed new requests reaching Green.
+- **T2 — Drain complete:** Blue has no remaining requests/connections/jobs to finish.
+- **T3 — Soak passed:** Green passes the observation window and business gates.
+- **T4 — Rollback retention expired:** approved rollback retention period ends.
+- **T5 — Decommission approved:** owner approves reclaiming Blue.
 
 ~~~text
 T0              T1              T2              T3              T4          T5
@@ -211,87 +211,87 @@ T0              T1              T2              T3              T4          T5
 Route switch    Traffic         Drain           Soak passed     Retention   Decommission
 initiated       converged       complete                        expired     approved
                     <--- Blue warm / rollback-ready --->
-                                                    <--- warm hoặc cold --->
+                                                    <--- warm or cold --->
 ~~~
 
-Trong thực tế, T1 không nhất thiết trùng với một lệnh patch thành công. EndpointSlice, proxy, load balancer, DNS cache, connection pool và client có thể cập nhật theo thời gian khác nhau. Phải dùng telemetry và request thực tế để xác định traffic đã hội tụ.
+In practice, `T1` does not necessarily coincide with a successful `patch` command. EndpointSlices, proxies, load balancers, DNS caches, connection pools, and clients update on different timelines. Use telemetry and live requests to verify traffic has converged.
 
-Nếu có nhiều region hoặc tenant chuyển route theo từng đợt, có thể cần mốc T1 riêng cho từng cohort và chỉ bắt đầu retention toàn cục khi nhóm cuối cùng đã chuyển đổi, hoặc quản lý retention theo cohort.
+If multiple regions or tenants switch routes in waves, you may need separate `T1` milestones per cohort and only begin global retention once the last cohort switches, or manage retention per cohort.
 
-## 6. Drain Blue trước khi thu nhỏ hoặc xóa
+## 6. Draining Blue Before Scaling Down or Deleting
 
-### 6.1. Ngừng nhận request mới
+### 6.1. Stop Receiving New Requests
 
-Sau khi route chuyển sang Green, kiểm tra Blue không còn là backend nhận request mới. Có thể quan sát access log, metric request rate theo version, EndpointSlice, target group health và proxy telemetry.
+After routing shifts to Green, verify Blue is no longer a backend receiving new requests. Check access logs, per-version request rate metrics, EndpointSlices, target group health, and proxy telemetry.
 
-Không dựa riêng vào selector hoặc trạng thái route. Kết nối keep-alive, WebSocket, gRPC stream, sticky session và client cache có thể vẫn giữ đường tới Blue.
+Do not rely solely on selector or route status. Keep-alive connections, WebSockets, gRPC streams, sticky sessions, and client caches can still keep paths open to Blue.
 
-### 6.2. Xử lý kết nối đang mở
+### 6.2. Handle Open Connections
 
-- Đặt thời gian drain phù hợp với timeout và thời lượng request tối đa.
-- Cho phép request đang chạy hoàn tất khi an toàn.
-- Đóng hoặc chuyển kết nối dài theo giao thức ứng dụng.
-- Theo dõi số active connections và request đang xử lý.
-- Nếu có timeout, xác định cách client retry để tránh tạo giao dịch trùng.
+- Set drain duration to match timeouts and maximum request duration.
+- Let in-flight requests finish when safe.
+- Close or migrate long-lived connections per application protocol.
+- Monitor active connections and in-flight requests.
+- On timeout, define how clients retry to avoid creating duplicate transactions.
 
-Không dừng Pod hoặc VM chỉ vì metric request rate gần 0 trong một cửa sổ ngắn. Một kết nối dài hoặc tác vụ hiếm có thể vẫn tồn tại.
+Do not stop Pods or VMs merely because request-rate metrics look near zero over a brief interval. A long connection or infrequent task may still be active.
 
-### 6.3. Dừng worker và scheduler
+### 6.3. Stop Workers and Schedulers
 
-Blue có thể không nhận HTTP traffic nhưng vẫn chạy background worker, cron hoặc scheduler. Nếu Blue và Green cùng thực hiện side effect, có thể xảy ra:
+Blue may receive zero HTTP traffic yet still run background workers, crons, or schedulers. If Blue and Green both execute side effects, you can see:
 
-- Gửi email hoặc webhook hai lần.
-- Xử lý cùng một message hai lần.
-- Tạo giao dịch hoặc cập nhật trạng thái trùng.
-- Chạy cùng một batch job ở hai môi trường.
-- Ghi đè dữ liệu bởi hai phiên bản với logic khác nhau.
+- Emails or webhooks sent twice.
+- The same message processed twice.
+- Duplicate transactions or state updates.
+- The same batch job running in both environments.
+- Data overwritten by two versions with differing logic.
 
-Cần có một trong các cơ chế: leader election, distributed lock, queue consumer ownership, idempotency, scheduler singleton hoặc quy trình tắt worker cũ trước khi bật worker mới. Kiểm tra trạng thái thực tế và log, không chỉ xem Pod còn Running hay không.
+Use one of these mechanisms: leader election, distributed locks, queue consumer ownership, idempotency, scheduler singletons, or a workflow stopping old workers before starting new ones. Check actual status and logs, not merely whether Pods are Running.
 
-### 6.4. Xác minh dependency không còn trỏ về Blue
+### 6.4. Verify Dependencies No Longer Point to Blue
 
-Kiểm tra DNS, callback URL, webhook target, service discovery, firewall rule, allowlist, database connection, object storage và các hệ thống bên ngoài. Một dependency có thể gọi trực tiếp IP/hostname cũ mà không đi qua public Gateway.
+Check DNS, callback URLs, webhook targets, service discovery, firewall rules, allowlists, database connections, object storage, and external systems. A dependency might call an old IP/hostname directly without passing through the public Gateway.
 
-## 7. Dữ liệu quyết định rollback có còn an toàn không
+## 7. Data Determines Whether Rollback Remains Safe
 
-Giữ Blue là hữu ích khi có thể đưa request trở lại phiên bản cũ. Nhưng trong thời gian Green phục vụ, dữ liệu có thể thay đổi theo schema hoặc logic mới.
+Keeping Blue is useful when requests can return to the old version. Yet while Green serves, data may change under new schemas or logic.
 
-### 7.1. Ma trận tương thích
+### 7.1. Compatibility Matrix
 
-| Thành phần | Câu hỏi trước khi giữ rollback | Điều kiện để chuyển Blue sang cold/decommission |
+| Component | Question before retaining rollback | Condition to move Blue to cold/decommission |
 | --- | --- | --- |
-| Database schema | Blue có đọc/ghi được schema hiện tại không? | Hết nhu cầu quay lại Blue hoặc có phương án phục hồi khác |
-| Dữ liệu mới | Green đã ghi giá trị Blue không hiểu chưa? | Đã xác minh tương thích, chuyển đổi hoặc chấp nhận forward fix |
-| API/event | Message mới có thể được consumer Blue xử lý không? | Không còn message hoặc producer phụ thuộc vào Blue |
-| Cache/session | Blue có hiểu key, serialization và token mới không? | State đã hết hạn/chuyển đổi hoặc có cách khởi tạo an toàn |
-| Queue/job | Blue có thể tiếp tục message đang xử lý dở không? | Không còn job phụ thuộc và side effect đã đối soát |
-| File/object | Blue có đọc được định dạng file Green tạo không? | File đã chuyển đổi hoặc Blue không còn cần truy cập |
-| External side effect | Giao dịch, email, webhook đã phát có thể bù trừ không? | Tác động đã đối soát và có owner chấp thuận |
+| Database schema | Can Blue read/write the current schema? | No longer need to revert to Blue or alternative recovery exists |
+| New data | Has Green written values Blue cannot understand? | Compatibility verified, converted, or forward-fix accepted |
+| API/events | Can new messages be processed by Blue consumers? | No messages or producers depend on Blue |
+| Cache/sessions | Does Blue understand new keys, serialization, and tokens? | State expired/converted or safe re-initialization exists |
+| Queues/jobs | Can Blue resume partially processed messages? | No dependent jobs remain and side effects are reconciled |
+| Files/objects | Can Blue read file formats created by Green? | Files converted or Blue no longer needs access |
+| External side effects | Can emitted transactions, emails, webhooks be compensated? | Impacts reconciled and owner approves |
 
 ### 7.2. Expand – Migrate – Contract
 
-Ví dụ Green đổi cấu trúc cột `account_status`:
+Example: Green alters the structure of column `account_status`:
 
-1. **Expand:** thêm cấu trúc mới mà không xóa cột cũ; Blue tiếp tục hoạt động.
-2. **Migrate:** Green đọc/ghi theo quy tắc tương thích; backfill có checkpoint và khả năng chạy lại.
-3. **Observe:** xác nhận Blue vẫn đọc được dữ liệu mới trong môi trường kiểm thử hoặc bản sao dữ liệu phù hợp.
-4. **Contract:** chỉ loại bỏ cột cũ sau khi hết thời hạn rollback và mọi consumer đã chuyển đổi.
+1. **Expand:** add new structures without removing old columns; Blue keeps running.
+2. **Migrate:** Green reads/writes under compatible rules; backfills use checkpoints and are re-runnable.
+3. **Observe:** verify Blue still reads new data in a test environment or appropriate data copy.
+4. **Contract:** drop old columns only after the rollback window closes and all consumers have migrated.
 
-Nếu Green ghi dữ liệu không tương thích Blue, không được tuyên bố rollback an toàn chỉ vì Blue còn chạy. Có thể cần forward fix, data repair, compensation hoặc restore theo kế hoạch. Việc chuyển route về Blue mà không kiểm tra dữ liệu có thể gây lỗi hoặc làm hỏng thêm dữ liệu.
+If Green writes data incompatible with Blue, never claim rollback is safe merely because Blue is still running. You may need a forward-fix, data repair, compensation, or restore per plan. Switching the route back to Blue without checking data can trigger errors or corrupt more data.
 
-### 7.3. Khi nào Blue còn sống nhưng không còn là rollback hợp lệ?
+### 7.3. When Is Blue Alive Yet No Longer a Valid Rollback?
 
-Ví dụ Green đã hoàn tất migration phá hủy và bắt đầu ghi schema mới. Blue vẫn Ready và route có thể chuyển về, nhưng code Blue không thể đọc schema mới. Khi đó Blue chỉ còn là một môi trường cũ để tham chiếu hoặc phục vụ mục đích điều tra, không phải đường phục hồi production an toàn.
+Suppose Green completed a destructive migration and began writing the new schema. Blue is still Ready and the route can switch back, yet Blue's code cannot read the new schema. At that point, Blue is only a legacy environment for reference or investigation, not a safe production recovery path.
 
-Cần cập nhật trạng thái release/runbook: rollback application không còn được hỗ trợ; nếu phát hiện lỗi phải dùng forward fix hoặc phương án phục hồi dữ liệu đã phê duyệt.
+Update release/runbook status: application rollback is no longer supported; if a fault occurs, use forward-fix or an approved data-recovery procedure.
 
-## 8. Triển khai Blue-Green trên Kubernetes
+## 8. Implementing Blue-Green on Kubernetes
 
-Kubernetes Deployment không có trường `strategy.type: BlueGreen` tích hợp sẵn. Mô hình thường dùng hai Deployment riêng và một Service hoặc Gateway route để chuyển traffic.
+Kubernetes Deployments do not have a built-in `strategy.type: BlueGreen` field. A common pattern uses two separate Deployments and one Service or Gateway route to shift traffic.
 
-### 8.1. Hai Deployment và một Service
+### 8.1. Two Deployments and One Service
 
-Ví dụ dưới đây giả định namespace `demo-bg`, Blue v1 và Green v2 đều có ba Pod. Service `checkout` ban đầu chọn Blue. Các image là placeholder, cần thay bằng artifact thực tế.
+The example below assumes namespace `demo-bg`, with Blue `v1` and Green `v2` each running three Pods. The `checkout` Service initially selects Blue. Images are placeholders and must be replaced with real artifacts.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -382,11 +382,11 @@ spec:
       targetPort: http
 ~~~
 
-Blue và Green có selector Deployment riêng để controller không quản lý nhầm Pod của màu còn lại. Service public chọn đúng một màu tại một thời điểm. Manifest cũng tạo Service `checkout-green-test` kiểu ClusterIP để kiểm tra Green bên trong cluster trước khi chuyển route; nếu cần giới hạn pod nào được gọi Service này, bổ sung NetworkPolicy phù hợp.
+Blue and Green have distinct Deployment selectors so controllers do not manage Pods from the opposite color. The public Service selects exactly one color at a time. The manifest also creates a `ClusterIP` Service `checkout-green-test` to verify Green inside the cluster before switching routes; if you need to restrict which Pods can call this Service, add an appropriate `NetworkPolicy`.
 
-### 8.2. Chuyển route sang Green
+### 8.2. Switching the Route to Green
 
-Sau khi Green Ready và smoke test đạt:
+Once Green is Ready and smoke tests pass:
 
 ~~~bash
 kubectl -n demo-bg get deployments
@@ -394,270 +394,270 @@ kubectl -n demo-bg get pods -l app=checkout,color=green
 kubectl -n demo-bg get endpointslices \
   -l kubernetes.io/service-name=checkout-green-test
 
-# Chuyển Service public sang Green
+# Switch public Service to Green
 kubectl -n demo-bg patch service checkout --type=merge \
   -p '{"spec":{"selector":{"app":"checkout","color":"green"}}}'
 
-# Kiểm tra endpoint sau khi đổi selector
+# Verify endpoints after changing selector
 kubectl -n demo-bg get endpointslices \
   -l kubernetes.io/service-name=checkout
 ~~~
 
-Sau khi chuyển, xác minh request thực tế trả version v2, error rate và latency bình thường. Service selector thay đổi trong Kubernetes API; EndpointSlice và dataplane cần thời gian đồng bộ. Kết nối đang mở có thể vẫn dùng backend cũ, vì vậy cần drain Blue.
+After switching, verify live requests return version `v2` and error rates and latency are normal. The Service selector updates in the Kubernetes API; EndpointSlices and the dataplane take time to sync. Open connections may still use the old backend, so Blue must be drained.
 
-### 8.3. Giữ Blue để rollback
+### 8.3. Retaining Blue for Rollback
 
-Trong rollback retention window, giữ Deployment Blue ở trạng thái đủ năng lực theo RTO đã chọn. Nếu warm standby, giữ replicas và health check hoạt động; nếu muốn giảm chi phí, có thể scale xuống sau khi đã qua các gate và chấp nhận thời gian dựng lại lâu hơn.
+During the rollback retention window, keep the Blue Deployment at sufficient capacity for the chosen RTO. For warm standby, keep replicas and health checks running; to save cost, scale down only after gates pass and when accepting longer rebuild times.
 
-Không scale Blue về 0 ngay khi patch Service thành công. Đầu tiên cần xác nhận Green thực sự nhận traffic, Blue đã drain và quyết định giữ warm/cold đã được owner phê duyệt.
+Do not scale Blue to 0 the moment the Service patch succeeds. First confirm Green truly receives traffic, Blue has drained, and the warm/cold decision is approved by the owner.
 
-### 8.4. Rollback route về Blue
+### 8.4. Rolling Back the Route to Blue
 
-Nếu Green có lỗi và Blue vẫn tương thích dữ liệu:
+If Green fails and Blue remains data-compatible:
 
 ~~~bash
-# Đảm bảo Blue đang có đủ Pod Ready trước khi chuyển route
+# Ensure Blue has enough Ready Pods before switching routes
 kubectl -n demo-bg get deployment checkout-blue
 kubectl -n demo-bg get pods -l app=checkout,color=blue
 
-# Chuyển Service về Blue
+# Switch Service back to Blue
 kubectl -n demo-bg patch service checkout --type=merge \
   -p '{"spec":{"selector":{"app":"checkout","color":"blue"}}}'
 
-# Xác minh EndpointSlice và request thực tế
+# Verify EndpointSlice and live requests
 kubectl -n demo-bg get endpointslices \
   -l kubernetes.io/service-name=checkout
 ~~~
 
-Nếu Blue đã scale về 0, scale lên và chờ readiness trước khi đổi selector:
+If Blue was scaled to 0, scale up and wait for readiness before changing the selector:
 
 ~~~bash
 kubectl -n demo-bg scale deployment/checkout-blue --replicas=3
 kubectl -n demo-bg rollout status deployment/checkout-blue --timeout=300s
 ~~~
 
-Chỉ chuyển route sau khi Blue Ready, đủ capacity và dữ liệu tương thích. Nếu không, giữ maintenance hoặc dùng forward fix theo incident runbook.
+Switch routes only after Blue is Ready, adequately sized, and data-compatible. Otherwise, hold in maintenance or apply a forward-fix per the incident runbook.
 
-### 8.5. Scale down Blue sau khi hết thời hạn giữ nóng
+### 8.5. Scaling Down Blue After Warm Retention Expires
 
-Sau khi drain hoàn tất, soak đạt và owner đồng ý chuyển sang cold standby:
+Once draining is complete, soak passes, and the owner agrees to transition to cold standby:
 
 ~~~bash
 kubectl -n demo-bg scale deployment/checkout-blue --replicas=0
 kubectl -n demo-bg get deployment checkout-blue
 ~~~
 
-Scale về 0 vẫn giữ Deployment, Pod template và lịch sử ReplicaSet theo cấu hình. Đây là bước có thể đảo ngược bằng cách scale lên nếu artifact, config, capacity và dữ liệu vẫn sẵn sàng. Tuy nhiên, thời gian rollback sẽ dài hơn warm standby.
+Scaling to 0 retains the Deployment, Pod template, and configured ReplicaSet history. This step is reversible by scaling back up if artifacts, configs, capacity, and data remain ready. However, rollback time will exceed warm standby.
 
-Chỉ xóa Deployment Blue sau khi hết rollback retention window và có phê duyệt decommission. Trước khi xóa, lưu release manifest, image digest, cấu hình version hóa và bằng chứng kiểm chứng cần thiết.
+Delete the Blue Deployment only after the rollback retention window expires and decommission approval is granted. Before deleting, archive the release manifest, image digest, versioned configs, and required verification evidence.
 
-Ví dụ thao tác thu hồi sau khi gate decommission đã được phê duyệt:
+Example reclamation commands after the decommission gate is approved:
 
 ~~~bash
-# Kiểm tra lại public Service vẫn chọn Green
+# Re-verify public Service still selects Green
 kubectl -n demo-bg get service checkout -o yaml
 kubectl -n demo-bg get endpointslices -l kubernetes.io/service-name=checkout
 
-# Chỉ xóa Deployment Blue và Service kiểm tra riêng của Green
+# Delete only Blue Deployment and Green's dedicated test Service
 kubectl -n demo-bg delete deployment checkout-blue
 kubectl -n demo-bg delete service checkout-green-test
 
-# Xác nhận Green tiếp tục phục vụ
+# Confirm Green continues serving
 kubectl -n demo-bg get deployment checkout-green
 kubectl -n demo-bg get endpointslices -l kubernetes.io/service-name=checkout
 ~~~
 
-Đây là ví dụ cho lab. Trước khi chạy trên môi trường thật, rà soát toàn bộ tài nguyên phụ thuộc và xác nhận các lệnh chỉ nhắm tới tài nguyên Blue/candidate đã được phê duyệt. Không xóa namespace hoặc Service public dùng chung trong bước này.
+This is a lab example. Before running in production, review all dependent resources and verify commands target only approved Blue/candidate resources. Do not delete the namespace or shared public Service in this step.
 
-## 9. Thu hồi tài nguyên trên cloud
+## 9. Reclaiming Resources on Cloud Platforms
 
-Với cloud load balancer, VM scale set, container service hoặc managed deployment, thao tác cụ thể tùy nền tảng. Các nguyên tắc chung:
+With cloud load balancers, VM scale sets, container services, or managed deployments, exact steps vary by platform. General principles:
 
-- Xác minh target Blue không còn nhận request mới.
-- Chờ connection draining hoặc deregistration delay hoàn tất.
-- Xác minh session affinity, long-lived connection và client retry.
-- Dừng background worker/scheduler theo runbook.
-- Giữ target group, instance hoặc service Blue ở mức cần thiết trong retention window.
-- Khi chuyển sang cold, giảm desired capacity hoặc dừng compute nhưng giữ image, config và thông tin dựng lại.
-- Khi decommission, xóa target, VM/instance, network rule, IP, volume tạm và tài nguyên phụ trợ theo danh sách đã review.
+- Verify Blue targets no longer receive new requests.
+- Wait for connection draining or deregistration delay to finish.
+- Check session affinity, long-lived connections, and client retries.
+- Stop background workers/schedulers per runbook.
+- Retain Blue target groups, instances, or services at needed levels during the retention window.
+- When moving to cold, lower desired capacity or stop compute while retaining images, configs, and rebuild specs.
+- At decommission, delete targets, VMs/instances, network rules, IPs, temporary volumes, and auxiliary resources per a reviewed list.
 
-Không xóa load balancer target group hoặc network rule trước khi xác nhận không còn DNS, webhook, callback hoặc client nào gọi trực tiếp Blue. Nếu IP hoặc hostname được dùng trong allowlist của đối tác, phải cập nhật và xác nhận trước khi thu hồi.
+Do not delete load balancer target groups or network rules before confirming no DNS records, webhooks, callbacks, or clients call Blue directly. If IPs or hostnames appear on partner allowlists, update and verify them before reclaiming.
 
-## 10. Điều kiện chuyển từ warm sang cold
+## 10. Criteria for Moving from Warm to Cold
 
-Không nên scale down Blue chỉ dựa trên thời gian đã trôi qua. Cần có các điều kiện kỹ thuật và vận hành đồng thời.
+Do not scale down Blue based solely on elapsed time. Require concurrent technical and operational conditions.
 
-### Gate warm-to-cold
+### Warm-to-Cold Gate
 
-| Gate | Bằng chứng cần có | Nếu chưa đạt |
+| Gate | Required evidence | If unmet |
 | --- | --- | --- |
-| Traffic | Request mới đã hội tụ về Green; Blue không còn traffic ngoài dự kiến | Giữ Blue warm, điều tra route/client |
-| Drain | Active request/connection/job đã kết thúc hoặc được bàn giao | Tiếp tục drain |
-| Health Green | Replica/target Ready, không restart bất thường | Giữ nguyên và xử lý lỗi |
-| SLI | Error rate, latency, saturation trong ngưỡng suốt soak | HOLD, chưa scale down |
-| Nghiệp vụ | Luồng quan trọng, batch/đối soát và dữ liệu đạt | Giữ rollback capacity |
-| Data compatibility | Rollback về Blue vẫn an toàn hoặc đã chấp nhận forward-fix-only | Không tuyên bố rollback-ready; quyết định riêng |
-| Background work | Blue không còn worker/scheduler gây side effect | Dừng hoặc chuyển ownership |
-| Observability | Dashboard, alert, log và trace hoạt động | Khôi phục quan sát trước |
-| Recovery | Blue có thể được dựng lại trong RTO nếu chuyển cold | Giữ warm hoặc bổ sung năng lực |
-| Approval | Service owner/release owner chấp thuận | Không scale down |
+| Traffic | New requests converged to Green; Blue receives no unexpected traffic | Keep Blue warm, investigate routes/clients |
+| Drain | Active requests/connections/jobs finished or handed off | Continue draining |
+| Green health | Replicas/targets Ready, no abnormal restarts | Hold and remediate faults |
+| SLIs | Error rate, latency, saturation within thresholds throughout soak | HOLD, do not scale down |
+| Business | Critical flows, batch/reconciliation, and data pass | Retain rollback capacity |
+| Data compatibility | Rollback to Blue remains safe or forward-fix-only accepted | Do not claim rollback-ready; decide separately |
+| Background work | Blue has no workers/schedulers causing side effects | Stop or transfer ownership |
+| Observability | Dashboards, alerts, logs, and traces functioning | Restore observability first |
+| Recovery | Blue can rebuild within RTO if moved to cold | Keep warm or add capacity |
+| Approval | Service owner / release owner approves | Do not scale down |
 
-Nếu một gate bắt buộc chưa đạt, Blue tiếp tục được giữ ở mức tài nguyên đã chọn. Nếu chỉ một số chức năng Blue còn cần để đối soát hoặc truy cập dữ liệu, có thể tách riêng chúng khỏi compute phục vụ API và ghi rõ mục đích.
+If a mandatory gate fails, keep Blue at its selected resource level. If only certain Blue functions remain needed for reconciliation or data access, separate them from API-serving compute and document their purpose clearly.
 
-## 11. Điều kiện decommission hoàn toàn
+## 11. Criteria for Full Decommission
 
-Sau khi Blue đã ở trạng thái cold và hết retention window, cần một gate cuối trước khi xóa:
+Once Blue is cold and the retention window expires, require a final gate before deletion:
 
-1. Green đã phục vụ ổn định qua cửa sổ quan sát và chu kỳ nghiệp vụ cần thiết.
-2. Không có lỗi mở hoặc incident cần Blue để điều tra/phục hồi.
-3. Không có traffic, kết nối, worker, scheduler hoặc integration phụ thuộc Blue.
-4. Data owner xác nhận migration, backfill và đối soát đạt.
-5. Backup/restore và phương án phục hồi sau decommission được xác định.
-6. Artifact, image digest, manifest, config, secret reference và release metadata được lưu theo chính sách.
-7. Owner chấp thuận rằng rollback nhanh về Blue kết thúc; phương án thay thế đã rõ.
-8. Danh sách tài nguyên cần xóa được review để tránh xóa nhầm dữ liệu hoặc tài nguyên dùng chung.
+1. Green served stably across the observation window and required business cycles.
+2. No open errors or incidents requiring Blue for investigation/recovery.
+3. No traffic, connections, workers, schedulers, or integrations depend on Blue.
+4. Data owner confirms migrations, backfills, and reconciliations passed.
+5. Post-decommission backup/restore and recovery plans are defined.
+6. Artifacts, image digests, manifests, configs, secret references, and release metadata are archived per policy.
+7. Owner accepts that fast rollback to Blue is closed; alternative plans are clear.
+8. Resource deletion list reviewed to avoid deleting shared data or shared resources.
 
-### Danh sách tài nguyên cần rà soát
+### Resource Checklist to Review
 
-| Nhóm tài nguyên | Ví dụ | Kiểm tra trước khi thu hồi |
+| Resource group | Examples | Check before reclaiming |
 | --- | --- | --- |
-| Compute | Deployment, Pod, VM, instance group, autoscaling group | Không còn request/job; biết cách dựng lại nếu cần |
-| Routing | Service, target group, listener rule, Ingress/Gateway route | Không còn consumer hoặc route phụ thuộc |
-| Network | IP, security group, firewall, DNS record | Không còn allowlist/callback dùng địa chỉ cũ |
-| Storage | Volume, cache, object bucket tạm | Dữ liệu cần giữ đã backup/di chuyển và owner xác nhận |
-| Identity | Service account, IAM role, certificate, secret | Không xóa quyền/secret còn được Green hoặc hệ thống khác dùng |
-| Observability | Dashboard, alert, log stream, trace label | Lưu bằng chứng release và giữ monitoring cần thiết |
-| Automation | CronJob, scheduler, pipeline, webhook | Không còn job tự khởi động lại Blue |
+| Compute | Deployments, Pods, VMs, instance groups, autoscaling groups | No remaining requests/jobs; rebuild path known if needed |
+| Routing | Services, target groups, listener rules, Ingress/Gateway routes | No dependent consumers or routes |
+| Network | IPs, security groups, firewalls, DNS records | No allowlists/callbacks using old addresses |
+| Storage | Volumes, caches, temporary object buckets | Required data backed up/migrated and owner confirmed |
+| Identity | Service accounts, IAM roles, certificates, secrets | Do not delete permissions/secrets still used by Green or other systems |
+| Observability | Dashboards, alerts, log streams, trace labels | Release evidence archived and needed monitoring kept |
+| Automation | CronJobs, schedulers, pipelines, webhooks | No jobs that auto-restart Blue |
 
-Không phải mọi tài nguyên mang tên Blue đều chỉ phục vụ Blue. Trước khi xóa phải kiểm tra quan hệ phụ thuộc và ownership; tránh xóa network, secret hoặc storage dùng chung.
+Not every resource carrying "Blue" in its name serves only Blue. Check dependencies and ownership before deleting; avoid deleting shared networking, secrets, or storage.
 
-## 12. Mẫu chính sách retention cho một release
+## 12. Sample Retention Policy for a Release
 
-Có thể ghi chính sách ở cấp service như sau:
+Policy can be recorded at the service level as follows:
 
-| Trường | Giá trị ví dụ | Ý nghĩa |
+| Field | Example value | Meaning |
 | --- | --- | --- |
-| Release ID | checkout-2026.11.30 | Định danh release |
-| Blue version | v1 / digest cũ | Phiên bản trước |
-| Green version | v2 / digest mới | Phiên bản mới |
-| T0 | 09:00 | Bắt đầu chuyển route |
-| T1 | 09:05 | Traffic hội tụ về Green |
-| T2 | 09:12 | Drain Blue hoàn tất |
-| Soak | 2 giờ | Cửa sổ quan sát tối thiểu của ví dụ |
-| Business gate | Đối soát cuối ngày | Chu kỳ nghiệp vụ phải qua |
-| Warm retention | Đến khi soak và business gate đạt | Giữ Blue chạy đủ capacity |
-| Cold retention | Theo chính sách service owner | Giữ artifact/config, compute scale down |
-| Decommission | Sau phê duyệt và hết retention | Thu hồi Blue |
-| Rollback RTO | Ví dụ 10 phút khi warm | Mục tiêu phục hồi |
-| Owner | Service owner / release owner | Người phê duyệt |
+| Release ID | checkout-2026.11.30 | Release identifier |
+| Blue version | v1 / old digest | Previous version |
+| Green version | v2 / new digest | New version |
+| T0 | 09:00 | Route switch initiated |
+| T1 | 09:05 | Traffic converged on Green |
+| T2 | 09:12 | Blue drain complete |
+| Soak | 2 hours | Example minimum observation window |
+| Business gate | End-of-day reconciliation | Business cycle that must pass |
+| Warm retention | Until soak and business gate pass | Keep Blue running at sufficient capacity |
+| Cold retention | Per service owner policy | Keep artifacts/configs, scale compute down |
+| Decommission | After approval and retention expiry | Reclaim Blue |
+| Rollback RTO | e.g., 10 minutes while warm | Recovery target |
+| Owner | Service owner / release owner | Approver |
 
-Các mốc trong bảng chỉ minh họa cách ghi. Nếu batch đối soát chạy cuối ngày, thời gian 2 giờ không đủ để vượt business gate; Blue có thể cần tiếp tục warm đến khi đối soát đạt hoặc phải có phương án cold rollback đã thử và được chấp nhận.
+The timestamps in the table only illustrate how to record them. If reconciliation batch runs at end of day, 2 hours is insufficient to pass the business gate; Blue may need to remain warm until reconciliation passes or have a tested and approved cold-rollback plan.
 
-### Ví dụ quyết định
+### Decision Example
 
-Dịch vụ checkout chuyển Green lúc 09:05. Sau 2 giờ, error rate và latency ổn định, nhưng đối soát giao dịch chạy lúc 23:00. Nhóm có ba lựa chọn cần đánh giá:
+The checkout service switched to Green at 09:05. After 2 hours, error rate and latency are stable, yet transaction reconciliation runs at 23:00. The team evaluates three options:
 
-- Giữ Blue warm qua thời điểm đối soát để có rollback nhanh.
-- Scale Blue về cold sau khi chứng minh dựng lại trong RTO chấp nhận được, giữ artifact/config và đảm bảo dữ liệu tương thích.
-- Nếu migration đã khiến Blue không còn tương thích, ghi nhận rollback về Blue không còn khả dụng và yêu cầu forward fix/restore plan trước khi decommission.
+- Keep Blue warm past reconciliation for fast rollback.
+- Scale Blue to cold after proving rebuild within acceptable RTO, keeping artifacts/configs and ensuring data compatibility.
+- If a migration rendered Blue incompatible, record that rollback to Blue is no longer available and require a forward-fix/restore plan prior to decommission.
 
-Quyết định cần dựa vào RTO, chi phí, dữ liệu và mức rủi ro được owner chấp nhận, không chỉ vì đã hết một số giờ cố định.
+The decision must rest on RTO, cost, data, and owner-accepted risk—not merely because a fixed number of hours elapsed.
 
-## 13. Bài thực hành Kubernetes: chuyển Green, giữ Blue, rồi thu hồi
+## 13. Kubernetes Practice Lab: Switch to Green, Retain Blue, Then Reclaim
 
-### Mục tiêu
+### Objective
 
-- Dựng Blue và Green song song.
-- Chuyển Service sang Green.
-- Theo dõi traffic và drain Blue.
-- Mô phỏng rollback trong thời gian retention.
-- Chuyển Blue sang cold standby và kiểm tra khả năng scale lại.
-- Chỉ decommission khi đủ gate.
+- Deploy Blue and Green in parallel.
+- Switch the Service to Green.
+- Monitor traffic and drain Blue.
+- Simulate rollback during the retention window.
+- Transition Blue to cold standby and test scaling back up.
+- Decommission only once gates pass.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster thử nghiệm và `kubectl`.
+- Test Kubernetes cluster and `kubectl`.
 - Namespace `demo-bg`.
-- Image v1/v2 của ứng dụng demo.
-- Hai Deployment `checkout-blue` và `checkout-green`.
-- Service public `checkout` và Service nội bộ kiểm tra Green.
-- Endpoint `/readyz`, `/version` và dashboard/log theo version.
-- Không chạy thử xóa tài nguyên trên production.
+- `v1`/`v2` images of a demo application.
+- Two Deployments `checkout-blue` and `checkout-green`.
+- Public Service `checkout` and internal Green-testing Service.
+- `/readyz`, `/version` endpoints and per-version dashboards/logs.
+- Never test deleting resources in production.
 
-### Thực hành A — Chuyển traffic và giữ Blue warm
+### Exercise A — Switch Traffic and Keep Blue Warm
 
-1. Apply hai Deployment và các Service trong mục 8.
-2. Xác nhận Blue và Green đều có ba Pod Ready.
-3. Gửi request qua public Service và xác nhận version v1.
-4. Kiểm tra Green qua Service test nội bộ, xác nhận version v2 và smoke test đạt.
-5. Patch public Service selector sang Green.
-6. Quan sát EndpointSlice, request log và metric để xác nhận traffic mới đến Green.
-7. Kiểm tra Blue không còn request mới; chờ kết nối và tác vụ cần thiết drain.
-8. Giữ Blue ở ba replica trong cửa sổ warm retention.
-9. Mô phỏng lỗi Green và chuyển route về Blue; xác minh Blue Ready và dữ liệu thử tương thích.
+1. Apply both Deployments and the Services from Section 8.
+2. Confirm both Blue and Green have three Ready Pods.
+3. Send requests via the public Service and confirm version `v1`.
+4. Test Green via the internal test Service, confirm version `v2` and passing smoke tests.
+5. Patch the public Service selector to Green.
+6. Observe EndpointSlices, request logs, and metrics to confirm new traffic arrives at Green.
+7. Confirm Blue receives no new requests; wait for required connections and tasks to drain.
+8. Retain Blue at three replicas during the warm retention window.
+9. Simulate a Green fault and switch the route back to Blue; confirm Blue is Ready and test data is compatible.
 
-### Thực hành B — Chuyển Blue sang cold standby
+### Exercise B — Transition Blue to Cold Standby
 
-1. Chuyển route lại Green sau khi lab rollback đã được xác nhận.
-2. Theo dõi soak và ghi error rate, p95, restart, nghiệp vụ.
-3. Giả lập một chu kỳ job hoặc batch; xác nhận kết quả Green đúng và Blue không chạy trùng.
-4. Khi gate warm-to-cold đạt, scale Blue về 0.
-5. Đo thời gian scale Blue lên lại, pull image nếu cần, chờ Ready và smoke test.
-6. So sánh RTO cold với mục tiêu đã đặt.
-7. Scale Blue về 0 lần nữa nếu lab tiếp tục kiểm tra decommission.
+1. Switch the route back to Green after confirming the lab rollback.
+2. Monitor soak and record error rate, p95, restarts, and business checks.
+3. Simulate a job or batch cycle; confirm Green results are accurate and Blue does not duplicate runs.
+4. Once the warm-to-cold gate passes, scale Blue to 0.
+5. Measure time to scale Blue back up, pull images if needed, wait for Ready, and smoke-test.
+6. Compare cold RTO against the defined target.
+7. Scale Blue back to 0 if the lab proceeds to test decommission.
 
-### Thực hành C — Decommission có kiểm soát
+### Exercise C — Controlled Decommission
 
-1. Xác nhận hết retention window và không còn lỗi cần rollback.
-2. Lưu manifest, image digest, config version, log và release record.
-3. Kiểm tra không còn route, DNS, job, webhook hoặc dependency trỏ Blue.
-4. Xin xác nhận owner trong bài lab mô phỏng.
-5. Xóa Deployment Blue và Service test chỉ khi không còn nhu cầu sử dụng.
-6. Xác nhận public Service vẫn chọn Green và request thật hoạt động.
-7. Ghi lại thời gian, tài nguyên đã thu hồi và phương án phục hồi sau decommission.
+1. Confirm retention expired and no errors require rollback.
+2. Archive manifests, image digests, config versions, logs, and the release record.
+3. Verify no routes, DNS, jobs, webhooks, or dependencies point to Blue.
+4. Obtain simulated owner approval in the lab.
+5. Delete the Blue Deployment and test Service only when no longer needed.
+6. Confirm the public Service still selects Green and live requests work.
+7. Record timestamps, reclaimed resources, and the post-decommission recovery plan.
 
-### Nhật ký thực hành
+### Lab Log
 
-| Mốc | Blue replicas | Green replicas | Route | Kết quả |
+| Milestone | Blue replicas | Green replicas | Route | Outcome |
 | --- | ---: | ---: | --- | --- |
-| Baseline | 3 | 3 | Blue | v1 phục vụ |
-| Green validated | 3 | 3 | Blue | v2 test pass |
-| Switched | 3 | 3 | Green | Traffic hội tụ |
-| Drain complete | 3 | 3 | Green | Blue không còn request/job |
-| Warm retention | 3 | 3 | Green | Theo dõi soak |
-| Cold standby | 0 | 3 | Green | Rollback đã thử |
-| Decommission | 0 / đã xóa | 3 | Green | Owner phê duyệt, route ổn định |
+| Baseline | 3 | 3 | Blue | v1 serving |
+| Green validated | 3 | 3 | Blue | v2 tests pass |
+| Switched | 3 | 3 | Green | Traffic converged |
+| Drain complete | 3 | 3 | Green | Blue has zero requests/jobs |
+| Warm retention | 3 | 3 | Green | Monitoring soak |
+| Cold standby | 0 | 3 | Green | Rollback tested |
+| Decommission | 0 / deleted | 3 | Green | Owner approved, route stable |
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Xóa Blue ngay khi patch Service thành công | Mất đường rollback khi lỗi xuất hiện muộn hoặc kết nối chưa drain | Xác minh traffic, drain, soak và retention |
-| Chọn retention cố định cho mọi service | Bỏ sót batch/peak hoặc giữ tài nguyên quá lâu | Gắn thời hạn với SLO, RTO và chu kỳ nghiệp vụ |
-| Coi Blue Ready là rollback an toàn | Schema hoặc dữ liệu Green có thể không tương thích Blue | Kiểm tra data compatibility và side effect |
-| Giữ Blue chạy cả worker/scheduler | Xử lý trùng job hoặc message | Tách API khỏi worker, ownership và idempotency |
-| Scale Blue về 0 mà chưa thử dựng lại | Cold rollback có thể vượt RTO hoặc thất bại do thiếu capacity | Diễn tập scale-up và smoke test |
-| Dựa vào metric tổng | Lỗi Green bị che bởi dữ liệu lịch sử hoặc nhóm khác | Phân tách metric theo version/cohort |
-| Cắt kết nối Blue ngay sau chuyển route | Request dài hoặc giao dịch bị gián đoạn | Drain theo timeout và giao thức |
-| Thu hồi DNS/IP/secret không kiểm tra dependency | Callback hoặc hệ thống bên ngoài bị lỗi | Rà soát integration, allowlist và ownership |
-| Xóa mọi tài nguyên có tên Blue | Có thể xóa storage/network/secret dùng chung | Review danh sách tài nguyên và quan hệ phụ thuộc |
-| Nhầm soak với rollback retention | Kết thúc quan sát nhưng không còn đủ năng lực phục hồi | Quản lý hai mốc riêng biệt |
+| Deleting Blue right when Service patch succeeds | Losing rollback path when late errors appear or connections are undrained | Verify traffic, drain, soak, and retention |
+| Picking a fixed retention for all services | Missing batch/peak cycles or over-retaining resources | Tie duration to SLOs, RTO, and business cycles |
+| Treating Blue Ready as safe rollback | Green schemas or data may be incompatible with Blue | Verify data compatibility and side effects |
+| Keeping Blue workers/schedulers running | Duplicate jobs or message processing | Separate API from workers, enforce ownership and idempotency |
+| Scaling Blue to 0 without testing rebuild | Cold rollback may exceed RTO or fail from lack of capacity | Rehearse scale-up and smoke tests |
+| Relying on aggregated metrics | Green errors masked by historical data or other groups | Split metrics by version/cohort |
+| Cutting Blue connections right after route switch | Long requests or transactions interrupted | Drain per timeouts and protocols |
+| Reclaiming DNS/IPs/secrets without checking dependencies | Callbacks or external systems break | Review integrations, allowlists, and ownership |
+| Deleting every resource named Blue | May delete shared storage/network/secrets | Review resource list and dependency graph |
+| Confusing soak with rollback retention | Observation ends while lacking recovery capability | Manage the two milestones separately |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. Vì sao chuyển Service sang Green thành công chưa đủ để xóa Blue?
-2. Phân biệt traffic propagation, drain window, soak window và rollback retention window.
-3. Một API đã qua soak 2 giờ nhưng batch đối soát chạy mỗi ngày. Có thể decommission Blue ngay không? Cần thêm bằng chứng gì?
-4. Warm standby và cold standby khác nhau như thế nào về chi phí và RTO?
-5. Vì sao Blue có thể Ready nhưng không còn là rollback hợp lệ?
-6. Những kết nối và tác vụ nào cần drain hoặc bàn giao trước khi scale down Blue?
-7. Nếu Green đã ghi schema mới mà Blue không đọc được, hành động nào phù hợp hơn: route về Blue hay forward fix?
-8. Khi nào có thể bắt đầu tính rollback retention window?
-9. Trước khi scale Blue về 0, cần kiểm tra những gate nào?
-10. Trước khi xóa hoàn toàn Blue, cần rà soát các nhóm tài nguyên nào?
+1. Why is successfully switching a Service to Green insufficient reason to delete Blue?
+2. Distinguish traffic propagation, drain window, soak window, and rollback retention window.
+3. An API passed a 2-hour soak, yet daily reconciliation runs once a day. Can Blue be decommissioned immediately? What extra evidence is needed?
+4. How do warm standby and cold standby differ in cost and RTO?
+5. Why can Blue be Ready yet no longer be a valid rollback?
+6. Which connections and tasks must drain or hand off before scaling down Blue?
+7. If Green wrote a new schema Blue cannot read, which action fits better: routing back to Blue or forward-fix?
+8. When should the rollback retention window start counting?
+9. Before scaling Blue to 0, which gates must be checked?
+10. Before deleting Blue completely, which resource groups must be reviewed?
 
-**Gợi ý đối chiếu:** (1) còn kết nối, job, lỗi muộn và tương thích dữ liệu; (2) lần lượt là hội tụ route, kết thúc công việc đang chạy, quan sát hành vi và duy trì khả năng phục hồi; (3) chưa, cần qua chu kỳ đối soát hoặc có gate/phương án phục hồi thay thế; (4) warm có capacity sẵn và rollback nhanh nhưng tốn tài nguyên, cold tiết kiệm nhưng cần dựng lại; (5) dữ liệu/schema/event mới có thể không tương thích; (6) request dài, WebSocket/gRPC, queue consumer, cron, worker, scheduler; (7) forward fix hoặc phương án phục hồi dữ liệu đã duyệt; (8) theo mốc traffic hội tụ được định nghĩa và ghi nhận; (9) traffic, drain, SLI, nghiệp vụ, dữ liệu, background work, observability, recovery và approval; (10) compute, routing, network, storage, identity, observability và automation.
+**Reference check:** (1) remaining connections, jobs, late faults, and data compatibility; (2) route convergence, finishing active work, observing behavior, and keeping recovery capability respectively; (3) no, must pass reconciliation or have an alternative gate/recovery plan; (4) warm has ready capacity and fast rollback at higher cost, cold saves money but needs rebuild time; (5) new data/schema/events may be incompatible; (6) long requests, WebSockets/gRPC, queue consumers, crons, workers, schedulers; (7) forward-fix or an approved data-recovery plan; (8) from the defined and recorded traffic-convergence milestone; (9) traffic, drain, SLIs, business checks, data, background work, observability, recovery, and approval; (10) compute, routing, network, storage, identity, observability, and automation.
 
 ---
 
-**Nguyên tắc vận hành:** giữ Blue đủ lâu theo rủi ro và RTO, không theo một con số mặc định. Chỉ scale down khi Green đã ổn định, traffic và tác vụ cũ đã drain, dữ liệu và chu kỳ nghiệp vụ được xác minh, đồng thời rollback cold đã được đánh giá. Chỉ decommission sau khi hết retention, lưu đủ artifact/bằng chứng và owner chấp thuận kết thúc đường rollback về Blue.
+**Operational principle:** retain Blue long enough based on risk and RTO, not a default fixed number. Scale down only once Green is stable, old traffic and tasks have drained, data and business cycles are verified, and cold rollback has been evaluated. Decommission only after retention expires, artifacts/evidence are archived, and the owner approves closing the Blue rollback path.

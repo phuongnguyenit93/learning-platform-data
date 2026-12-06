@@ -1,14 +1,14 @@
-# Truyền tín hiệu hủy xuống nguồn dữ liệu và tác vụ nền
+# Propagating Cancellation to Data Sources and Background Tasks
 
-Trong ứng dụng realtime, client có thể rời màn hình, đóng phiên cộng tác hoặc không còn cần một luồng dữ liệu đang chạy. Khi đó, việc ngừng gửi dữ liệu về client mới chỉ là một nửa công việc. Server còn cần dừng query, đóng cursor, hủy timer và ngăn các tác vụ nền tiếp tục tiêu thụ CPU hoặc kết nối.
+In realtime applications, a client may leave a screen, close a collaborative session, or no longer need an ongoing data stream. When that happens, stopping data transmission to the client is only half the work. The server also needs to stop queries, close cursors, cancel timers, and prevent background tasks from continuing to consume CPU or connections.
 
-RSocket có frame `CANCEL` để requester hủy một stream đang hoạt động. Trong ứng dụng Java reactive, tín hiệu này cần được truyền tiếp thành `cancel()` qua publisher, service, repository và nguồn dữ liệu. Bài học này tập trung vào cách giữ vòng đời của công việc gắn với vòng đời request, giải phóng tài nguyên đúng cách và nhận biết những loại công việc không thể dừng tức thời.
+RSocket provides the `CANCEL` frame for a requester to cancel an active stream. In a reactive Java application, this signal must be propagated as `cancel()` through publishers, services, repositories, and data sources. This lesson focuses on keeping work lifecycles bound to the request lifecycle, releasing resources properly, and recognizing which kinds of work cannot stop instantaneously.
 
-## 1. Hủy stream ở cấp RSocket
+## 1. Stream Cancellation at the RSocket Layer
 
-Khi requester không còn quan tâm đến một tương tác đang hoạt động, nó có thể hủy subscription. Ở cấp giao thức, RSocket biểu diễn thao tác này bằng frame **`CANCEL`**, Frame Type `0x09`, mang Stream ID của tương tác cần hủy.
+When a requester is no longer interested in an active interaction, it can cancel the subscription. At the protocol level, RSocket represents this operation with the **`CANCEL`** frame, Frame Type `0x09`, carrying the Stream ID of the interaction to cancel.
 
-Ví dụ, client đang nhận luồng dữ liệu cảm biến từ server:
+For example, a client is receiving a stream of sensor data from the server:
 
 ```text
 Client                                      Server
@@ -20,17 +20,17 @@ Client                                      Server
   |<------------- PAYLOAD ---------------------|
   |                                            |
   |------------- CANCEL --------------------->|
-  |                                            | dừng publisher
-  |                                            | giải phóng tài nguyên
+  |                                            | stop publisher
+  |                                            | release resources
 ```
 
-`CANCEL` hủy stream tương ứng. Với Request-Stream, requester thường gửi frame này khi subscriber hủy. Với Request-Channel, requester hủy toàn bộ tương tác channel đang mở; việc hoàn tất một hướng gửi bằng cờ `C` trong `PAYLOAD` là half-close, không giống hủy toàn bộ stream.
+`CANCEL` cancels the corresponding stream. With Request-Stream, the requester typically sends this frame when the subscriber cancels. With Request-Channel, the requester cancels the entire open channel interaction; completing one sending direction using the `C` flag in `PAYLOAD` is a half-close, not the same as cancelling the entire stream.
 
-Ở phía ứng dụng reactive, `cancel()` là tín hiệu điều khiển vòng đời của subscription. Nó không phải `onComplete` hay `onError`, và subscriber không nhận một tín hiệu terminal mới để thông báo rằng việc hủy đã xảy ra. Vì vậy, không nên chỉ dùng `doOnComplete` để dọn tài nguyên khi stream có thể bị hủy.
+In reactive applications, `cancel()` is a subscription lifecycle control signal. It is neither `onComplete` nor `onError`, and the subscriber does not receive a new terminal signal notifying that cancellation occurred. Therefore, do not rely solely on `doOnComplete` to clean up resources when a stream can be cancelled.
 
-## 2. Tín hiệu hủy phải đi xuyên qua các tầng
+## 2. Cancellation Must Flow Across All Layers
 
-Một pipeline reactive có thể truyền cancellation ngược từ subscriber tới publisher upstream nếu mỗi tầng giữ và kết hợp publisher đúng cách:
+A reactive pipeline can propagate cancellation upstream from the subscriber to the upstream publisher if every layer preserves and composes publishers properly:
 
 ```text
 Client UI / Subscriber
@@ -56,7 +56,7 @@ Repository / driver
 Database cursor / query
 ```
 
-Ví dụ, handler phát luồng telemetry:
+For example, a handler emitting a telemetry stream:
 
 ```java
 @Controller
@@ -77,7 +77,7 @@ public class TelemetrySocketController {
 }
 ```
 
-Service giữ publisher từ repository:
+The service preserves the publisher from the repository:
 
 ```java
 public Flux<Reading> stream(String deviceId) {
@@ -86,34 +86,34 @@ public Flux<Reading> stream(String deviceId) {
 }
 ```
 
-Khi client hủy subscription, responder nhận `CANCEL`; cancellation đi qua handler và service tới publisher của repository. Driver có thể dùng tín hiệu này để dừng đọc hoặc đóng cursor nếu hỗ trợ. `doOnCancel` chỉ ghi nhận sự kiện; nó không tự hủy một công việc độc lập mà service đã tạo ra bên ngoài publisher.
+When the client cancels the subscription, the responder receives `CANCEL`; cancellation travels through the handler and service to the repository publisher. The driver can use this signal to stop reading or close the cursor if supported. `doOnCancel` only observes the event; it does not automatically cancel an independent task that the service started outside the publisher.
 
-Để propagation hoạt động, các tầng nên trả `Mono`/`Flux` cho tầng gọi và kết hợp bằng toán tử reactive. Nếu service gọi `.subscribe()` riêng rồi trả về một publisher khác, subscription độc lập đó không tự động bị hủy khi client hủy stream.
+For propagation to work, layers should return `Mono`/`Flux` to callers and compose using reactive operators. If a service calls `.subscribe()` separately and returns another publisher, that independent subscription will not be cancelled automatically when the client cancels the stream.
 
-## 3. Phân biệt giảm demand và hủy subscription
+## 3. Distinguishing Demand Reduction from Subscription Cancellation
 
-Hai trạng thái này có ý nghĩa khác nhau:
+These two states have different meanings:
 
-| Trạng thái | Ý nghĩa | Hành vi mong đợi |
+| State | Meaning | Expected behavior |
 |---|---|---|
-| Demand tạm thời bằng `0` | Subscriber hiện chưa yêu cầu thêm phần tử. | Publisher giữ trạng thái và chờ demand mới; stream vẫn còn sống. |
-| `cancel()` | Subscriber không còn quan tâm đến subscription. | Publisher dừng phát, giải phóng công việc và không phát thêm phần tử cho subscriber đó. |
-| `onComplete` | Publisher đã phát xong dữ liệu bình thường. | Dọn tài nguyên theo nhánh hoàn tất. |
-| `onError` | Publisher kết thúc do lỗi. | Dọn tài nguyên theo nhánh lỗi và truyền lỗi đến subscriber. |
+| Demand temporarily `0` | Subscriber is not currently requesting more items. | Publisher holds state and waits for new demand; stream remains alive. |
+| `cancel()` | Subscriber is no longer interested in the subscription. | Publisher stops emitting, releases work, and emits no more items to that subscriber. |
+| `onComplete` | Publisher finished emitting data normally. | Clean up resources along the completion path. |
+| `onError` | Publisher terminated due to an error. | Clean up resources along the error path and propagate error to subscriber. |
 
-Ví dụ, một giao diện tạm thời không cần thêm dữ liệu vì đang xử lý frame trước có thể giảm demand; không nên hủy stream nếu nó vẫn cần nhận dữ liệu sau đó. Ngược lại, khi người dùng đóng màn hình, hủy subscription giúp server dừng công việc gắn với màn hình đó.
+For example, a UI that temporarily needs no more data while rendering a previous frame can reduce demand; it should not cancel the stream if it still needs data afterward. Conversely, when the user closes the screen, cancelling the subscription helps the server stop work tied to that screen.
 
-## 4. Dọn tài nguyên theo mọi đường kết thúc
+## 4. Cleaning Up Resources Across All Termination Paths
 
-Một publisher có thể kết thúc bằng hoàn tất, lỗi hoặc cancellation. Các hook Reactor có mục đích khác nhau:
+A publisher can terminate via completion, error, or cancellation. Reactor hooks serve different purposes:
 
-- `doOnCancel(...)` chạy khi subscription bị hủy.
-- `doFinally(...)` chạy sau khi kết thúc bằng complete, error hoặc cancel; có thể kiểm tra `SignalType` để phân biệt.
-- `doOnError(...)` quan sát lỗi nhưng không thay thế việc giải phóng tài nguyên.
-- `using(...)` phù hợp với tài nguyên có thao tác đóng đồng bộ.
-- `usingWhen(...)` phù hợp khi việc acquire/release tài nguyên là bất đồng bộ và cần xử lý riêng complete, error, cancel.
+- `doOnCancel(...)` runs when the subscription is cancelled.
+- `doFinally(...)` runs after termination by complete, error, or cancel; you can inspect `SignalType` to distinguish them.
+- `doOnError(...)` observes errors but does not replace resource release.
+- `using(...)` fits resources with synchronous close operations.
+- `usingWhen(...)` fits when acquiring/releasing resources is asynchronous and complete, error, and cancel need separate handling.
 
-Ví dụ ghi nhận lý do kết thúc:
+Example of recording the termination reason:
 
 ```java
 Flux<Reading> stream(String deviceId) {
@@ -124,11 +124,11 @@ Flux<Reading> stream(String deviceId) {
 }
 ```
 
-`doFinally` giúp quan sát cả ba đường kết thúc. Nếu chỉ cần hành động khi cancel, dùng `doOnCancel`. Callback của các hook nên ngắn và không blocking; không nên gọi thao tác I/O đồng bộ hoặc chờ một tác vụ khác hoàn tất ngay trên callback hủy.
+`doFinally` observes all three termination paths. If you only need an action on cancel, use `doOnCancel`. Callbacks of these hooks should be short and non-blocking; do not perform synchronous I/O or wait for another task to finish inside a cancellation callback.
 
-### 4.1. Tài nguyên cần đóng bất đồng bộ
+### 4.1. Resources Requiring Asynchronous Closing
 
-Giả sử một publisher tự mở cursor và cursor có phương thức `close()` trả về `Mono<Void>`. Có thể gắn vòng đời cursor với publisher bằng `usingWhen`:
+Suppose a publisher opens a cursor itself and the cursor has a `close()` method returning `Mono<Void>`. You can bind the cursor lifecycle to the publisher using `usingWhen`:
 
 ```java
 Flux<Row> rows = Flux.usingWhen(
@@ -140,33 +140,33 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ```
 
-Trong ví dụ, `usingWhen` dùng nhánh cleanup tương ứng khi nguồn hoàn tất, phát lỗi hoặc bị hủy. `Cursor` và `cursorFactory` là kiểu minh họa của ứng dụng; API thực tế phụ thuộc thư viện truy cập dữ liệu. Cần ghi nhận lỗi cleanup và kiểm tra driver có thực sự hủy truy vấn/đóng cursor khi subscription bị cancel hay không.
+In the example, `usingWhen` uses the corresponding cleanup branch when the source completes, errors, or is cancelled. `Cursor` and `cursorFactory` are illustrative application types; actual APIs depend on the data access library. Log cleanup errors and verify whether the driver actually cancels the query/closes the cursor when the subscription is cancelled.
 
-Không phải mọi tài nguyên đều được giải phóng chỉ bằng `doFinally`. Hook này quan sát tín hiệu; `usingWhen` hoặc cơ chế quản lý tài nguyên tương ứng mới gắn thao tác acquire/release với vòng đời publisher.
+Not every resource is released merely by `doFinally`. That hook observes signals; `usingWhen` or an equivalent resource-management mechanism binds acquire/release operations to the publisher lifecycle.
 
-## 5. Hủy query và công việc ở tầng dữ liệu
+## 5. Cancelling Queries and Work at the Data Layer
 
-### 5.1. Database reactive
+### 5.1. Reactive Databases
 
-Với R2DBC, repository có thể trả `Flux` để driver đọc dữ liệu theo demand. Khi downstream hủy, driver có cơ hội hủy việc đọc kết quả, dừng query hoặc giải phóng cursor/connection. Mức độ hỗ trợ phụ thuộc driver và database; không nên giả định tất cả truy vấn đều dừng ngay lập tức.
+With R2DBC, repositories can return `Flux` so the driver reads data on demand. When downstream cancels, the driver has an opportunity to cancel reading results, stop the query, or release the cursor/connection. The level of support depends on the driver and database; do not assume all queries stop instantaneously.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Query đang chạy có nhận cancellation từ driver hay không.
-- Cursor hoặc result publisher có được đóng khi subscription bị hủy hay không.
-- Connection có được trả lại pool sau khi cleanup hoàn tất hay không.
-- Query có đang thực hiện thao tác ghi hoặc commit hay không; cancellation không tự động hoàn tác tác động đã commit.
-- Timeout ở database và timeout ở RSocket có được cấu hình nhất quán hay không.
+- Does the running query receive cancellation from the driver?
+- Is the cursor or result publisher closed when the subscription is cancelled?
+- Is the connection returned to the pool after cleanup finishes?
+- Is the query performing writes or commits? Cancellation does not automatically undo committed effects.
+- Are database timeouts and RSocket timeouts configured consistently?
 
-Với JDBC, thao tác blocking không tự hỗ trợ Reactive Streams cancellation. Nếu cần dùng JDBC cũ, cô lập nó trên scheduler phù hợp, đọc theo trang hữu hạn và dùng cơ chế cancel của driver nếu driver hỗ trợ. Việc hủy một `Future` không đảm bảo câu lệnh SQL đã dừng; phải kiểm tra hành vi thực tế của JDBC driver và database.
+With JDBC, blocking operations do not natively support Reactive Streams cancellation. If legacy JDBC must be used, isolate it on an appropriate scheduler, read in bounded pages, and use the driver's cancel mechanism if supported. Cancelling a `Future` does not guarantee the SQL statement stopped; verify actual behavior of the JDBC driver and database.
 
-### 5.2. HTTP request và kết nối tới dịch vụ khác
+### 5.2. HTTP Requests and Connections to Other Services
 
-Nếu service gọi một reactive HTTP client và trả publisher đó về handler, cancellation có thể truyền tới HTTP client để hủy request hoặc ngừng đọc response body. Điều này phụ thuộc connector và trạng thái request; nếu server downstream đã thực hiện tác động nghiệp vụ, việc client hủy response không có nghĩa tác động đó đã được rollback.
+If a service calls a reactive HTTP client and returns that publisher to the handler, cancellation can propagate to the HTTP client to abort the request or stop reading the response body. This depends on the connector and request state; if the downstream server already executed a business effect, the client cancelling the response does not mean that effect was rolled back.
 
-### 5.3. Timer và nguồn sự kiện
+### 5.3. Timers and Event Sources
 
-Các nguồn như `Flux.interval`, `Flux.create` hoặc callback SDK cần được quản lý vòng đời. Khi publisher bị hủy, timer nên bị dispose và callback listener nên được unregister. Ví dụ adapter cho SDK có thể dùng `Flux.create` và đăng ký cleanup:
+Sources such as `Flux.interval`, `Flux.create`, or SDK callbacks must have their lifecycles managed. When the publisher is cancelled, timers should be disposed and callback listeners should be unregistered. For example, an SDK adapter can use `Flux.create` and register cleanup:
 
 ```java
 Flux<DeviceEvent> events = Flux.create(sink -> {
@@ -177,13 +177,13 @@ Flux<DeviceEvent> events = Flux.create(sink -> {
 });
 ```
 
-`onDispose` chạy khi sink bị hủy hoặc kết thúc; nhờ đó listener được gỡ khỏi SDK khi subscription không còn hoạt động. API callback thực tế cần đảm bảo `removeListener` an toàn khi được gọi đồng thời với callback đang phát sự kiện. Nếu nguồn có thể phát đồng thời, cần chọn cách serialize hoặc đồng bộ phù hợp.
+`onDispose` runs when the sink is cancelled or terminated; as a result, the listener is removed from the SDK when the subscription is no longer active. The actual callback API must ensure `removeListener` is safe when called concurrently with callbacks emitting events. If the source can emit concurrently, choose appropriate serialization or synchronization.
 
-## 6. Hủy tác vụ nền và giới hạn của interrupt
+## 6. Cancelling Background Tasks and the Limits of Interrupts
 
-Một tác vụ chạy trên `ExecutorService`, `Future` hoặc API blocking không tự động dừng chỉ vì RSocket stream bị hủy. Ứng dụng phải giữ handle của tác vụ và nối cancellation với thao tác hủy tương ứng.
+A task running on an `ExecutorService`, `Future`, or blocking API does not automatically stop just because the RSocket stream was cancelled. The application must retain a handle to the task and wire cancellation to the corresponding cancel operation.
 
-Ví dụ minh họa với `Future`:
+Illustrative example with `Future`:
 
 ```java
 Mono<Report> generateReport(String deviceId) {
@@ -205,60 +205,60 @@ Mono<Report> generateReport(String deviceId) {
 }
 ```
 
-Khi subscriber hủy, `task.cancel(true)` yêu cầu hủy tác vụ và có thể gửi interrupt tới thread đang chạy. Tác vụ chỉ dừng kịp thời nếu code bên trong thường xuyên kiểm tra interrupt hoặc gọi API có hỗ trợ interrupt. Nếu đang ở thư viện native, I/O blocking không hỗ trợ interrupt hoặc đoạn code bỏ qua interrupt, công việc có thể tiếp tục chạy.
+When the subscriber cancels, `task.cancel(true)` requests cancelling the task and may send an interrupt to the running thread. The task stops promptly only if the code inside regularly checks for interrupts or calls interrupt-aware APIs. If execution is inside a native library, non-interruptible blocking I/O, or code ignoring interrupts, the work may continue running.
 
-Với tác vụ dài, hãy chia công việc thành các bước có thể kiểm tra cancellation, đặt timeout, giới hạn số worker và giải phóng tài nguyên trong `finally`. Không được nuốt `InterruptedException` rồi tiếp tục chạy; thường cần khôi phục cờ interrupt như ví dụ.
+For long tasks, split work into steps that check cancellation, set timeouts, limit worker counts, and release resources in `finally`. Never swallow `InterruptedException` and keep running; usually restore the interrupt flag as shown in the example.
 
-Nếu dùng `CompletableFuture`, hủy future cũng không bảo đảm computation nền đã dừng. Hành vi phụ thuộc executor và cách computation được triển khai. Nếu cần dừng thật sự, giữ `Future` từ executor hoặc một cancellation token mà tác vụ chủ động kiểm tra.
+If using `CompletableFuture`, cancelling the future also does not guarantee the background computation stopped. Behavior depends on the executor and how the computation is implemented. If real stopping is needed, retain the executor's `Future` or a cancellation token that the task actively checks.
 
-## 7. Công việc gắn với request và công việc phải tiếp tục sau khi client rời đi
+## 7. Request-Bound Work vs. Work That Must Continue After Client Departure
 
-Không phải mọi tác vụ bắt đầu từ một request đều nên bị hủy khi client ngắt kết nối. Cần phân biệt hai loại:
+Not every task started from a request should be cancelled when the client disconnects. Distinguish two kinds:
 
-| Loại công việc | Vòng đời | Cách xử lý khi client hủy |
+| Kind of work | Lifecycle | Handling when client cancels |
 |---|---|---|
-| Truy vấn dữ liệu cho màn hình đang mở | Gắn với subscription của màn hình | Hủy query, đóng cursor và dừng phép biến đổi không còn cần thiết. |
-| Theo dõi telemetry trực tiếp | Gắn với phiên theo dõi | Unsubscribe khỏi nguồn và gỡ listener. |
-| Tính toán preview hoặc gợi ý tạm thời | Thường gắn với request | Hủy nếu không còn người nhận và có thể dừng an toàn. |
-| Tạo báo cáo đã được người dùng đặt hàng | Có thể cần hoàn tất độc lập | Ghi job bền vững, trả job ID/trạng thái rồi xử lý qua worker riêng. |
-| Thanh toán hoặc cập nhật nghiệp vụ đã được chấp nhận | Theo vòng đời giao dịch nghiệp vụ | Không dùng disconnect làm tín hiệu rollback; quản lý giao dịch và trạng thái rõ ràng. |
+| Querying data for an open screen | Tied to the screen's subscription | Cancel query, close cursor, and stop unnecessary transformations. |
+| Watching live telemetry | Tied to the monitoring session | Unsubscribe from source and remove listener. |
+| Computing temporary previews or suggestions | Usually tied to the request | Cancel if no receiver remains and it can stop safely. |
+| Generating a user-ordered report | May need to complete independently | Persist durable job, return job ID/status, and process via separate worker. |
+| Payment or accepted business update | Follows business transaction lifecycle | Do not use disconnect as a rollback signal; manage transactions and state explicitly. |
 
-Với công việc phải tiếp tục sau khi client rời đi, hãy tách nó khỏi subscription của request. Một quy trình thường dùng:
+For work that must continue after the client leaves, decouple it from the request subscription. A common workflow:
 
-1. Xác thực và kiểm tra yêu cầu.
-2. Lưu job hoặc sự kiện vào database/outbox hay hàng đợi bền vững.
-3. Chỉ sau khi lưu thành công, trả xác nhận hoặc job ID cho client bằng Request-Response.
-4. Worker độc lập đọc job, xử lý, cập nhật trạng thái và retry theo chính sách.
-5. Client có thể truy vấn trạng thái hoặc đăng ký nhận cập nhật qua Request-Stream.
+1. Authenticate and validate the request.
+2. Persist the job or event to a database/outbox or durable queue.
+3. Only after saving succeeds, return acknowledgment or job ID to the client via Request-Response.
+4. An independent worker reads the job, processes it, updates status, and retries per policy.
+5. The client can query status or subscribe to updates via Request-Stream.
 
-Nhờ vậy, vòng đời của công việc được quản lý bởi hàng đợi và trạng thái job, không phụ thuộc vào việc socket của người dùng còn mở hay không. Nếu nghiệp vụ không cần phản hồi xác nhận, vẫn cần ghi rõ mức độ bền vững và cách người dùng kiểm tra kết quả.
+Thus, the job's lifecycle is managed by the queue and job state, independent of whether the user's socket remains open. Even if the business flow does not require an acknowledgment response, document durability guarantees and how users check results.
 
-## 8. Race condition và tính an toàn khi cleanup
+## 8. Race Conditions and Cleanup Safety
 
-Cancellation có thể đến gần cùng thời điểm publisher hoàn tất hoặc phát lỗi. Vì vậy, cleanup cần an toàn khi được kích hoạt trong các tình huống cạnh tranh:
+Cancellation can arrive around the same time the publisher completes or emits an error. Therefore, cleanup must be safe when triggered under racing conditions:
 
-- **Idempotent cleanup:** đóng cursor, unregister listener hoặc release permit nhiều lần không gây lỗi hoặc giải phóng nhầm tài nguyên.
-- **Không phát dữ liệu sau cancel:** publisher và callback cần kiểm tra trạng thái hủy trước khi tiếp tục phát hoặc lập lịch công việc mới.
-- **Không chặn event loop:** cleanup đồng bộ phải ngắn; cleanup I/O nên dùng cơ chế bất đồng bộ như `usingWhen` hoặc scheduler phù hợp.
-- **Không giả định rollback:** hủy subscription chỉ dừng việc truyền/tiêu thụ dữ liệu; transaction đã commit hoặc side effect bên ngoài cần cơ chế bù trừ riêng.
-- **Giới hạn thời gian cleanup:** tránh để việc đóng một tài nguyên treo vô hạn; theo dõi lỗi và timeout cleanup.
+- **Idempotent cleanup:** closing a cursor, unregistering a listener, or releasing a permit multiple times must not throw errors or release the wrong resource.
+- **No emission after cancel:** publishers and callbacks should check cancellation state before continuing to emit or scheduling new work.
+- **Do not block the event loop:** synchronous cleanup must be brief; I/O cleanup should use asynchronous mechanisms like `usingWhen` or an appropriate scheduler.
+- **Do not assume rollback:** cancelling a subscription only stops transmitting/consuming data; committed transactions or external side effects need separate compensation mechanisms.
+- **Bound cleanup duration:** prevent closing a resource from hanging indefinitely; monitor cleanup errors and timeouts.
 
-Khi một tác vụ đã thực hiện side effect, hủy phần còn lại không xóa được tác động đã xảy ra. Với thao tác không thể lặp hoặc không thể đảo ngược, hãy dùng idempotency key, trạng thái giao dịch và quy trình bù trừ.
+Once a task has executed side effects, cancelling the remainder does not erase effects that already occurred. For non-repeatable or irreversible operations, use idempotency keys, transaction states, and compensation workflows.
 
-## 9. Kiểm thử cancellation end-to-end
+## 9. Testing Cancellation End-to-End
 
-Không chỉ kiểm tra rằng client ngừng nhận dữ liệu. Cần kiểm tra nguồn và công việc phía server cũng dừng hoặc được giải phóng:
+It is not enough to test only that the client stops receiving data. Verify that the server-side source and work also stop or are released:
 
-1. Tạo publisher test có thể ghi nhận khi `cancel()` được gọi.
-2. Mở Request-Stream từ client, nhận một vài payload rồi hủy subscription.
-3. Xác nhận responder nhận `CANCEL` và publisher upstream nhận cancellation.
-4. Với R2DBC, kiểm tra query/cursor kết thúc và connection được trả lại pool.
-5. Với callback SDK, xác nhận listener được unregister đúng một lần.
-6. Với `Future`, xác nhận interrupt/cancel được gửi và tác vụ hợp tác dừng trong thời gian giới hạn.
-7. Giả lập cancel đồng thời với complete/error; xác nhận cleanup không chạy lặp gây lỗi hoặc rò rỉ tài nguyên.
-8. Với durable job, ngắt kết nối sau khi job được lưu; xác nhận worker vẫn xử lý và trạng thái job có thể truy vấn.
+1. Create a test publisher that records when `cancel()` is invoked.
+2. Open a Request-Stream from the client, receive a few payloads, then cancel the subscription.
+3. Verify the responder receives `CANCEL` and the upstream publisher receives cancellation.
+4. For R2DBC, check that the query/cursor ends and the connection returns to the pool.
+5. For SDK callbacks, verify the listener is unregistered exactly once.
+6. For `Future`, verify interrupt/cancel is sent and cooperative tasks stop within a bounded time.
+7. Simulate cancel concurrently with complete/error; verify cleanup does not run twice causing errors or resource leaks.
+8. For durable jobs, disconnect after the job is saved; verify the worker still processes it and job status can be queried.
 
-Trong Reactor, `StepVerifier` có thể kiểm tra cancellation ở cấp publisher:
+In Reactor, `StepVerifier` can verify cancellation at the publisher level:
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -274,18 +274,18 @@ StepVerifier.create(source)
 assertThat(cancelled).isTrue();
 ```
 
-Đây là unit test cho publisher. Integration test vẫn cần xác nhận frame CANCEL, hành vi driver, listener và tài nguyên thật được giải phóng trên transport đang triển khai.
+This is a unit test for the publisher. Integration tests are still needed to verify CANCEL frames, driver behavior, listeners, and real resources being released on the deployed transport.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Chỉ dừng gửi dữ liệu mà không hủy nguồn:** query, timer hoặc listener vẫn tiếp tục hoạt động.
-- **Chỉ dùng `doOnComplete` để cleanup:** cancellation không phát `onComplete`, nên cleanup bị bỏ qua.
-- **Tự gọi `.subscribe()` trong service:** tạo công việc độc lập không gắn với vòng đời request.
-- **Cho rằng `Future.cancel(true)` luôn dừng code:** interrupt là yêu cầu hợp tác; code blocking hoặc bỏ qua interrupt có thể tiếp tục chạy.
-- **Dùng disconnect để rollback nghiệp vụ:** tác động đã commit hoặc side effect ngoài hệ thống không tự được hoàn tác.
-- **Dùng cancellation cho job cần hoàn tất:** client đóng màn hình khiến công việc quan trọng bị dừng giữa chừng; cần durable job/queue.
-- **Cleanup không idempotent:** race giữa cancel và complete có thể đóng tài nguyên nhiều lần hoặc gây lỗi thứ cấp.
+- **Stopping data transmission without cancelling the source:** queries, timers, or listeners keep running.
+- **Using only `doOnComplete` for cleanup:** cancellation does not emit `onComplete`, so cleanup is skipped.
+- **Calling `.subscribe()` manually inside a service:** creates independent work decoupled from the request lifecycle.
+- **Assuming `Future.cancel(true)` always stops code:** interruption is cooperative; blocking code or code ignoring interrupts can keep running.
+- **Using disconnect to roll back business work:** committed effects or external side effects are not automatically undone.
+- **Using cancellation for jobs that must finish:** client closing the screen interrupts critical work mid-way; use durable jobs/queues.
+- **Non-idempotent cleanup:** a race between cancel and complete can close resources multiple times or cause secondary errors.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`CANCEL` ở RSocket cần được nối với `cancel()` của Reactive Streams và truyền qua handler, service, repository tới query, cursor, timer, listener hoặc tác vụ nền. Giữ publisher trong cùng chuỗi reactive, dùng `doOnCancel`/`doFinally` để quan sát và `usingWhen` để quản lý tài nguyên bất đồng bộ. Với công việc blocking, interrupt chỉ có tác dụng khi tác vụ hợp tác; với công việc cần tiếp tục sau khi client rời đi, hãy lưu thành durable job và quản lý vòng đời độc lập. Kiểm thử cả tín hiệu hủy lẫn việc tài nguyên thực sự được giải phóng để tránh rò rỉ và công việc chạy vô ích.
+`CANCEL` in RSocket must be wired to Reactive Streams `cancel()` and propagated through handlers, services, and repositories to queries, cursors, timers, listeners, or background tasks. Keep publishers in the same reactive chain, use `doOnCancel`/`doFinally` to observe, and `usingWhen` to manage asynchronous resources. For blocking work, interrupts only work when tasks cooperate; for work that must continue after the client leaves, persist it as a durable job and manage its lifecycle independently. Test both the cancel signal and actual resource release to prevent leaks and wasted work.

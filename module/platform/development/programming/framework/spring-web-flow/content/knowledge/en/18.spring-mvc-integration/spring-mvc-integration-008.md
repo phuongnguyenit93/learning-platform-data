@@ -1,30 +1,30 @@
-# MvcViewFactoryCreator và chuỗi ViewResolver
+# MvcViewFactoryCreator and the ViewResolver Chain
 
-Trong Spring Web Flow, `view-state` mô tả thời điểm hành trình cần hiển thị một màn hình. Nhưng state chỉ cần biết tên logic của view; nó không nên phụ thuộc vào đường dẫn vật lý của JSP, template Thymeleaf hay một view được tạo sẵn. Khi tích hợp với Spring MVC, `MvcViewFactoryCreator` kết nối view của flow với cơ chế `ViewResolver` để chuyển tên logic thành đối tượng `View` có thể render response.
+In Spring Web Flow, a `view-state` defines when a journey needs to display a screen. However, the state only needs to know a logical view name; it should not depend on physical paths of JSPs, Thymeleaf templates, or prebuilt views. When integrating with Spring MVC, `MvcViewFactoryCreator` connects flow views with the `ViewResolver` mechanism to turn a logical name into a `View` object capable of rendering a response.
 
-Hiểu đúng mối quan hệ này giúp tổ chức view theo công nghệ giao diện, thay đổi prefix/suffix mà không phải sửa flow definition và phối hợp nhiều resolver theo thứ tự rõ ràng. Đây là một phần của tích hợp Spring MVC trong Spring Web Flow: flow điều phối state, còn Spring MVC đảm nhiệm việc phân giải và render view.
+Understanding this relationship helps you organize views by UI technology, change prefixes/suffixes without modifying flow definitions, and coordinate multiple resolvers in a clear order. This is part of Spring MVC integration in Spring Web Flow: the flow orchestrates states, while Spring MVC handles resolving and rendering views.
 
-## 1. Phân biệt các thành phần trong quá trình render
+## 1. Distinguishing Components in the Rendering Process
 
-Các thành phần tham gia có trách nhiệm riêng:
+Participating components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `view-state` | Khai báo màn hình cần hiển thị trong flow và các event có thể phát ra | State `enterCustomer` hiển thị form khách hàng |
-| `MvcViewFactoryCreator` | Tạo view factory cho Spring MVC từ cấu hình các `ViewResolver` | Kết nối flow với JSP hoặc template resolver |
-| `ViewResolver` | Nhận tên view logic và locale, trả về một `View` phù hợp hoặc không nhận xử lý | Phân giải `booking/customer` thành JSP view |
-| `View` | Render nội dung thực tế vào response bằng model được cung cấp | Render `/WEB-INF/views/booking/customer.jsp` |
-| `FlowHandlerAdapter` và `FlowExecutor` | Tiếp nhận request flow, khởi chạy hoặc tiếp tục execution | Xử lý event `continue` của flow đặt phòng |
+| `view-state` | Declares a screen to show in the flow and the events it can emit | State `enterCustomer` renders the customer form |
+| `MvcViewFactoryCreator` | Creates a view factory for Spring MVC from configured `ViewResolver` beans | Connects the flow to JSP or template resolvers |
+| `ViewResolver` | Receives a logical view name and locale, returns a matching `View` or declines | Resolves `booking/customer` into a JSP view |
+| `View` | Renders actual content to the response using the provided model | Renders `/WEB-INF/views/booking/customer.jsp` |
+| `FlowHandlerAdapter` and `FlowExecutor` | Receive flow requests, launch or resume executions | Handles the `continue` event of the booking flow |
 
-`FlowHandlerMapping` và `FlowHandlerAdapter` xử lý việc định tuyến request đến flow. `MvcViewFactoryCreator` xử lý việc tạo view factory để flow hiển thị màn hình. `ViewResolver` phân giải tên view thành đối tượng view. Ba công việc này liên kết với nhau nhưng không thay thế nhau.
+`FlowHandlerMapping` and `FlowHandlerAdapter` handle routing requests to the flow. `MvcViewFactoryCreator` handles creating the view factory so the flow can display screens. `ViewResolver` resolves view names into view objects. These three roles are connected yet never replace one another.
 
-## 2. Vị trí của MvcViewFactoryCreator trong kiến trúc
+## 2. Where MvcViewFactoryCreator Fits in the Architecture
 
-Khi người dùng mở một URL thuộc flow, Spring MVC tìm handler phù hợp. Flow handler adapter chuyển request cho `FlowExecutor`. Flow chạy đến một `view-state`; tại thời điểm cần render, view factory creator tạo view dựa trên tên view và các resolver đã cấu hình. View được phân giải sau đó render nội dung ra response.
+When a user opens a flow URL, Spring MVC finds the appropriate handler. The flow handler adapter passes the request to `FlowExecutor`. The flow advances to a `view-state`; at render time, the view factory creator creates the view based on the view name and configured resolvers. The resolved view then renders content to the response.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant M as Spring MVC
     participant H as FlowHandlerAdapter
     participant E as FlowExecutor
@@ -33,22 +33,22 @@ sequenceDiagram
     participant R as ViewResolver chain
     participant V as View
 
-    B->>M: Request URL của flow
-    M->>H: Chuyển request cho flow handler
-    H->>E: Launch hoặc resume execution
-    E->>F: Chạy state và event
-    F->>C: Yêu cầu tạo view cho view-state
-    C->>R: Phân giải tên view logic và locale
-    R-->>C: Trả về View phù hợp
-    C->>V: Tạo view factory / render view
-    V-->>B: HTML hoặc response tương ứng
+    B->>M: Flow URL request
+    M->>H: Forward request to flow handler
+    H->>E: Launch or resume execution
+    E->>F: Run state and event
+    F->>C: Request view creation for view-state
+    C->>R: Resolve logical view name and locale
+    R-->>C: Return matching View
+    C->>V: Build view factory / render view
+    V-->>B: HTML or matching response
 ```
 
-Ví dụ, flow có thể yêu cầu view tên `booking/customer`. Nó không cần biết view này được triển khai bằng JSP ở `/WEB-INF/views/booking/customer.jsp` hay bằng một template engine khác. Việc ánh xạ tên logic sang tài nguyên cụ thể thuộc cấu hình resolver.
+For instance, a flow can request view name `booking/customer`. It does not need to know whether this view is implemented as a JSP at `/WEB-INF/views/booking/customer.jsp` or via another template engine. Mapping logical names to concrete resources belongs to resolver configuration.
 
-## 3. Cấu hình MvcViewFactoryCreator
+## 3. Configuring MvcViewFactoryCreator
 
-Với cấu hình XML, khai báo `MvcViewFactoryCreator`, cung cấp danh sách view resolver và gắn creator vào `flow-builder-services`:
+In XML configuration, declare `MvcViewFactoryCreator`, provide a list of view resolvers, and attach the creator to `flow-builder-services`:
 
 ```xml
 <bean id="mvcViewFactoryCreator"
@@ -66,15 +66,15 @@ Với cấu hình XML, khai báo `MvcViewFactoryCreator`, cung cấp danh sách 
         view-factory-creator="mvcViewFactoryCreator" />
 ```
 
-Điểm quan trọng là `flow-builder-services` phải sử dụng creator này. Nếu creator chỉ được khai báo như một bean nhưng không được đưa vào dịch vụ xây dựng flow, các flow có thể vẫn dùng cơ chế tạo view mặc định thay vì chuỗi resolver mong muốn.
+Crucially, `flow-builder-services` must reference this creator. If the creator is declared as a bean but not wired into flow builder services, flows may continue using the default view creation mechanism instead of your resolver chain.
 
-Thuộc tính `viewResolvers` nhận các resolver mà creator sẽ sử dụng. Có thể cấu hình resolver cho nhiều loại view, nhưng cần xác định rõ thứ tự để tên view không bị một resolver tổng quát nhận trước khi resolver chuyên biệt có cơ hội xử lý.
+The `viewResolvers` property accepts the resolvers that the creator will consult. You can configure resolvers for multiple view types, but specify their order clearly so a general-purpose resolver does not intercept view names before a specialized resolver gets a chance.
 
-## 4. Cấu hình một chuỗi ViewResolver
+## 4. Configuring a ViewResolver Chain
 
-Một `ViewResolver` nhận tên view logic cùng locale và trả về một đối tượng `View`. Nếu resolver không xử lý tên đó, nó có thể trả `null` để resolver tiếp theo thử. Vì vậy, một chuỗi resolver có thể phối hợp nhiều cơ chế hiển thị.
+A `ViewResolver` accepts a logical view name and locale and returns a `View` object. If the resolver does not handle that name, it can return `null` so the next resolver can try. Thus, a chain of resolvers can combine multiple rendering technologies.
 
-Ví dụ cấu hình `BeanNameViewResolver` và `InternalResourceViewResolver`:
+Example configuring `BeanNameViewResolver` and `InternalResourceViewResolver`:
 
 ```xml
 <bean id="beanNameViewResolver"
@@ -90,21 +90,21 @@ Ví dụ cấu hình `BeanNameViewResolver` và `InternalResourceViewResolver`:
 </bean>
 ```
 
-`BeanNameViewResolver` tìm một Spring bean có tên trùng với view name. Nếu ứng dụng có bean view tên `booking/customer`, resolver này có thể trả về view đó. Nếu không tìm thấy bean phù hợp, resolver tiếp theo có thể xử lý.
+`BeanNameViewResolver` looks up a Spring bean whose name matches the view name. If the application defines a view bean named `booking/customer`, this resolver returns that view. If no matching bean exists, the next resolver handles it.
 
-`InternalResourceViewResolver` ghép prefix, tên view và suffix để tạo đường dẫn JSP. Với tên `booking/customer`, cấu hình trên tạo đường dẫn:
+`InternalResourceViewResolver` combines prefix, view name, and suffix to build the JSP path. For `booking/customer`, the configuration above produces:
 
 ```text
 /WEB-INF/views/booking/customer.jsp
 ```
 
-`InternalResourceViewResolver` thường có thể tạo một `InternalResourceView` cho tên được yêu cầu mà không xác minh trước rằng tài nguyên JSP thực sự tồn tại. Vì vậy, cần đặt resolver này sau các resolver có khả năng từ chối tên view không thuộc phạm vi của chúng. Nếu đặt quá sớm, nó có thể nhận mọi tên và ngăn resolver khác được thử.
+`InternalResourceViewResolver` typically constructs an `InternalResourceView` for the requested name without verifying upfront whether the JSP file actually exists. Therefore, place this resolver after resolvers capable of rejecting view names outside their scope. If placed too early, it can accept every name and block downstream resolvers from being tried.
 
-Thứ tự trong danh sách `viewResolvers` truyền cho `MvcViewFactoryCreator` cần phản ánh thứ tự ưu tiên mong muốn. Thuộc tính `order` cũng nên được cấu hình nhất quán khi các resolver được quản lý hoặc sắp xếp trong cùng ngữ cảnh Spring MVC. Không nên dựa vào thứ tự ngẫu nhiên của bean.
+The order in the `viewResolvers` list passed to `MvcViewFactoryCreator` must reflect your intended priority. The `order` property should also be configured consistently when resolvers are managed or sorted in the same Spring MVC context. Never rely on arbitrary bean ordering.
 
-## 5. Kết nối tên view trong flow với resolver
+## 5. Connecting View Names in Flows with Resolvers
 
-Trong flow definition, `view-state` có thể khai báo tên view logic rõ ràng:
+In a flow definition, a `view-state` can declare an explicit logical view name:
 
 ```xml
 <view-state id="enterCustomer" view="booking/customer">
@@ -113,38 +113,38 @@ Trong flow definition, `view-state` có thể khai báo tên view logic rõ ràn
 </view-state>
 ```
 
-Ở đây, `booking/customer` là tên logic được chuyển đến view factory. Resolver JSP ghép tên này thành `/WEB-INF/views/booking/customer.jsp`. Flow không ghi prefix `/WEB-INF/views/` hoặc suffix `.jsp`, do đó có thể chuyển sang template engine khác bằng cách thay cấu hình resolver mà không đổi tên view trong flow.
+Here, `booking/customer` is the logical name passed to the view factory. The JSP resolver turns this name into `/WEB-INF/views/booking/customer.jsp`. The flow does not embed the `/WEB-INF/views/` prefix or `.jsp` suffix, making it possible to switch to another template engine by changing resolver config without touching view names in the flow.
 
-Nếu không khai báo thuộc tính `view`, Spring Web Flow có thể dùng quy ước tên state làm tên view. Cách này tiện khi tên state và tên template tương ứng, nhưng nên khai báo `view` tường minh khi muốn tách tên điều hướng khỏi cấu trúc giao diện hoặc khi có nhiều flow dùng chung một view.
+If the `view` attribute is omitted, Spring Web Flow can derive the view name from the state name by convention. This is handy when state names and template names match, though declaring `view` explicitly is preferable when decoupling navigation names from UI structure or sharing a view across flows.
 
-Tên view nên là tên logic, không phải đường dẫn filesystem. Tránh ghi trực tiếp phần mở rộng `.jsp` hoặc đường dẫn vật lý vào flow definition, trừ khi có một quy ước resolver riêng yêu cầu điều đó. Giữ tên logic ổn định giúp flow ít phụ thuộc công nghệ giao diện.
+View names should be logical names, not filesystem paths. Avoid writing `.jsp` extensions or physical paths directly into flow definitions unless a custom resolver convention explicitly requires it. Keeping logical names stable reduces the flow's coupling to UI technologies.
 
-## 6. Phối hợp nhiều công nghệ view
+## 6. Combining Multiple View Technologies
 
-Một ứng dụng có thể dùng nhiều resolver: view bean dựng sẵn cho một số màn hình, template engine cho giao diện mới và JSP cho phần còn lại. `MvcViewFactoryCreator` có thể nhận danh sách các resolver cần dùng để phân giải view của flow.
+An application can use multiple resolvers: prebuilt view beans for certain screens, a template engine for new UIs, and JSPs for the rest. `MvcViewFactoryCreator` accepts the list of resolvers to resolve flow views.
 
-Ví dụ thứ tự xử lý có thể là:
+An example resolution order:
 
-| Ưu tiên | Resolver | Phạm vi phù hợp |
+| Priority | Resolver | Suitable scope |
 |---:|---|---|
-| 1 | `BeanNameViewResolver` | View đã được khai báo thành Spring bean |
-| 2 | Resolver của template engine | Tên view thuộc các template mới |
-| 3 | `InternalResourceViewResolver` | Các JSP truyền thống làm fallback |
+| 1 | `BeanNameViewResolver` | Views declared as Spring beans |
+| 2 | Template engine resolver | View names belonging to newer templates |
+| 3 | `InternalResourceViewResolver` | Traditional JSPs as fallback |
 
-Tên lớp cụ thể của resolver template phụ thuộc phiên bản Spring và template engine được ứng dụng sử dụng. Dù dùng Thymeleaf, FreeMarker hay một công nghệ khác, nguyên tắc vẫn là resolver chuyên biệt nên có cơ hội xử lý trước resolver tổng quát có thể nhận mọi tên.
+The exact template resolver class depends on the Spring version and template engine in use. Whether using Thymeleaf, FreeMarker, or another technology, the principle holds that specialized resolvers must run before general-purpose resolvers that match any name.
 
-Không phải mọi `ViewResolver` có mặt trong Spring MVC context đều mặc nhiên nằm trong danh sách mà `MvcViewFactoryCreator` sử dụng. Hãy cấu hình danh sách `viewResolvers` rõ ràng cho creator và xác minh cấu hình thực tế trong application context. Nếu ứng dụng dùng cùng resolver cho controller MVC và flow, có thể chia sẻ các bean resolver để tránh hai bộ cấu hình khác nhau.
+Not every `ViewResolver` present in the Spring MVC context automatically enters the list used by `MvcViewFactoryCreator`. Explicitly configure the `viewResolvers` list on the creator and verify the active configuration in the application context. If the application uses the same resolvers for MVC controllers and flows, share the resolver beans to avoid maintaining two separate configurations.
 
-## 7. Quan hệ với FlowHandlerMapping và FlowHandlerAdapter
+## 7. Relationship with FlowHandlerMapping and FlowHandlerAdapter
 
-Trong tích hợp servlet, luồng xử lý request và luồng phân giải view là hai nhánh cấu hình khác nhau:
+In servlet integration, request handling and view resolution are two distinct configuration branches:
 
-- `FlowHandlerMapping` ánh xạ URL đến flow handler hoặc flow id.
-- `FlowHandlerAdapter` nhận request đã được ánh xạ và làm việc với `FlowExecutor` để launch/resume flow.
-- `MvcViewFactoryCreator` tạo view factory dùng Spring MVC cho các view-state.
-- `ViewResolver` biến tên view logic thành đối tượng view để render.
+- `FlowHandlerMapping` maps URLs to a flow handler or flow ID.
+- `FlowHandlerAdapter` receives mapped requests and works with `FlowExecutor` to launch/resume the flow.
+- `MvcViewFactoryCreator` creates the view factory using Spring MVC for view-states.
+- `ViewResolver` turns logical view names into `View` objects for rendering.
 
-Ví dụ cấu hình handler adapter tối giản thường có dạng:
+A minimal handler adapter configuration typically looks like:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -157,13 +157,13 @@ Ví dụ cấu hình handler adapter tối giản thường có dạng:
 </bean>
 ```
 
-Đây là phần định tuyến và thực thi flow. Nó không thay thế cấu hình `MvcViewFactoryCreator` và không quyết định JSP hay template nào được render. Khi URL không vào được flow, hãy kiểm tra handler mapping và adapter; khi flow chạy đến đúng state nhưng không render được view, hãy kiểm tra view factory creator và chuỗi resolver.
+This is the routing and execution side. It does not replace `MvcViewFactoryCreator` configuration and does not decide which JSP or template gets rendered. When a URL fails to enter the flow, inspect the handler mapping and adapter; when the flow enters the right state but fails to render a view, inspect the view factory creator and resolver chain.
 
-Trong ứng dụng có nhiều controller annotation, thứ tự của handler mapping cũng cần tránh xung đột URL. Ví dụ, một controller MVC không nên chiếm trước URL dành cho flow nếu yêu cầu là để `FlowHandlerMapping` xử lý URL đó.
+In applications with annotated controllers, handler mapping order must also prevent URL conflicts. For instance, an MVC controller should not capture a URL meant for a flow if the requirement is for `FlowHandlerMapping` to handle it.
 
-## 8. Ví dụ cấu hình tích hợp hoàn chỉnh
+## 8. Complete Integration Configuration Example
 
-Đoạn cấu hình sau ghép registry, executor, handler adapter và view factory creator để minh họa các điểm nối chính. Các bean `flowRegistry`, resolver và view cần được khai báo phù hợp với ứng dụng.
+The following snippet connects registry, executor, handler adapter, and view factory creator to illustrate the main wiring points. `flowRegistry`, resolvers, and views must be declared to fit your application.
 
 ```xml
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
@@ -208,11 +208,11 @@ Trong ứng dụng có nhiều controller annotation, thứ tự của handler m
 </bean>
 ```
 
-Trong ví dụ, `flowRegistry` tìm flow definition, `flowExecutor` quản lý execution, handler mapping/adapter nối HTTP với flow, còn `mvcViewFactoryCreator` dùng resolver list để render view-state. Nếu dự án dùng namespace hoặc Java configuration để đăng ký handler mapping và adapter, hãy tránh đăng ký trùng các bean tương đương.
+In this example, `flowRegistry` locates flow definitions, `flowExecutor` manages executions, handler mapping/adapter bridge HTTP to the flow, and `mvcViewFactoryCreator` uses the resolver list to render view-states. If your project uses namespaces or Java config to register handler mappings and adapters, avoid registering duplicate equivalent beans.
 
-## 9. Chọn view name và tổ chức tài nguyên
+## 9. Choosing View Names and Organizing Resources
 
-Nên thống nhất quy ước đặt tên view trong flow và cấu trúc thư mục giao diện. Ví dụ:
+Adopt a consistent convention for flow view names and UI directory structure. For example:
 
 ```text
 Flow definition:
@@ -226,54 +226,54 @@ JSP resources:
   /WEB-INF/views/booking/confirmation.jsp
 ```
 
-Các tên view logic phản ánh mục đích màn hình, còn đường dẫn vật lý do resolver quyết định. Cấu trúc này giúp nhóm giao diện tổ chức template theo feature và giúp người đọc flow hiểu được màn hình mà không phải lần theo đường dẫn tài nguyên.
+Logical view names reflect screen purpose, while physical paths are determined by resolvers. This structure lets the UI team organize templates by feature and lets readers of the flow understand screens without hunting down resource paths.
 
-Đặt JSP dưới `/WEB-INF` thường giúp ngăn truy cập trực tiếp từ trình duyệt; view được render thông qua cơ chế forward của Spring MVC. Khi dùng template engine khác, vị trí và quy tắc đóng gói tài nguyên phụ thuộc engine đó.
+Placing JSPs under `/WEB-INF` generally prevents direct browser access; views are rendered through Spring MVC's forward mechanism. With other template engines, resource locations and packaging rules depend on that engine.
 
-Nếu nhiều flow chia sẻ một màn hình, có thể dùng cùng view name hoặc cùng bean view, nhưng cần bảo đảm model mà từng flow cung cấp tương thích với yêu cầu của view. Resolver chỉ tìm và trả view; nó không tự chuyển đổi một model flow bất kỳ thành model nghiệp vụ phù hợp.
+If multiple flows share a screen, they can share the same view name or view bean, provided the model supplied by each flow matches what the view expects. The resolver only locates and returns the view; it does not automatically convert an arbitrary flow model into a compatible business model.
 
-## 10. Locale và nội dung hiển thị
+## 10. Locale and Displayed Content
 
-Phương thức `ViewResolver` nhận locale cùng view name. Điều này cho phép resolver hoặc view sử dụng locale để chọn tài nguyên phù hợp khi công nghệ view hỗ trợ. Cấu hình locale của Spring MVC cần nhất quán giữa các request của flow, đặc biệt khi người dùng chuyển ngôn ngữ giữa hành trình.
+`ViewResolver` receives the locale alongside the view name. This lets resolvers or views use the locale to pick appropriate resources when supported by the view technology. Spring MVC's locale configuration must remain consistent across flow requests, especially if the user switches languages mid-journey.
 
-Không nên mã hóa ngôn ngữ trong tên view, chẳng hạn `booking/customer_vi` và `booking/customer_en`, nếu mục đích chỉ là thay đổi nội dung. Hãy để message source, locale resolver và template xử lý bản địa hóa. Chỉ dùng các view name khác nhau khi cấu trúc giao diện thực sự khác nhau.
+Do not encode language into view names, such as `booking/customer_vi` and `booking/customer_en`, if the sole goal is translating text. Let the message source, locale resolver, and templates handle localization. Use distinct view names only when UI layouts genuinely differ.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Issues and Diagnosis
 
-**Flow chạy đúng state nhưng báo không tìm thấy view:** kiểm tra `view` trong `view-state`, tên state nếu đang dùng quy ước mặc định, bean `MvcViewFactoryCreator` và thuộc tính `viewResolvers`. Xác nhận creator đã được gắn vào `flow-builder-services`.
+**Flow reaches the right state but reports view not found:** inspect `view` on `view-state`, state name if using defaults, the `MvcViewFactoryCreator` bean, and its `viewResolvers` property. Confirm the creator is wired into `flow-builder-services`.
 
-**Resolver không tìm thấy JSP:** kiểm tra prefix, suffix, tên view logic, chữ hoa/thường và vị trí đóng gói tài nguyên. Với ví dụ JSP ở trên, `booking/customer` phải ánh xạ đến `/WEB-INF/views/booking/customer.jsp`.
+**Resolver cannot find the JSP:** check prefix, suffix, logical view name, case sensitivity, and packaging location. In the JSP example above, `booking/customer` must map to `/WEB-INF/views/booking/customer.jsp`.
 
-**Resolver sai nhận view:** kiểm tra thứ tự resolver. Một resolver tổng quát như `InternalResourceViewResolver` thường phải ở cuối vì nó có thể tạo view cho hầu hết tên được yêu cầu.
+**Wrong resolver picks up the view:** check resolver order. A general-purpose resolver such as `InternalResourceViewResolver` usually belongs at the end because it creates views for almost any requested name.
 
-**Controller MVC nhận URL đáng lẽ thuộc flow:** kiểm tra `FlowHandlerMapping`, URL mapping và thứ tự handler mapping. Đây là vấn đề định tuyến request, không phải lỗi `ViewResolver`.
+**MVC controller receives a URL meant for the flow:** check `FlowHandlerMapping`, URL mappings, and handler mapping order. This is a request routing issue, not a `ViewResolver` bug.
 
-**View render nhưng thiếu dữ liệu:** kiểm tra model được đưa vào view-state, dữ liệu flow scope và hợp đồng mà template mong đợi. `ViewResolver` chỉ giải quyết view name; nó không tự nạp dữ liệu nghiệp vụ.
+**View renders but misses data:** check the model passed into `view-state`, flow scope data, and the contract expected by the template. `ViewResolver` only resolves view names; it does not populate business data automatically.
 
-**Thay đổi resolver nhưng flow không phản ánh:** xác minh `MvcViewFactoryCreator` thực sự sử dụng danh sách resolver mới và flow builder đang dùng đúng `flow-builder-services`. Nếu cấu hình có nhiều application context, kiểm tra bean nằm trong context mà flow builder sử dụng.
+**Updated resolver not reflected in flow:** verify `MvcViewFactoryCreator` actually references the updated resolver list and the flow builder uses the right `flow-builder-services`. When multiple application contexts exist, ensure the beans live in the context used by the flow builder.
 
-## 12. Kiểm thử chuỗi ViewResolver
+## 12. Testing the ViewResolver Chain
 
-Nên kiểm tra việc phân giải view bằng kiểm thử tích hợp với cấu hình Spring MVC/Web Flow của ứng dụng. Một số trường hợp quan trọng:
+Verify view resolution using integration tests against the application's Spring MVC/Web Flow configuration. Key test cases:
 
-1. Khởi chạy flow và đi đến từng `view-state`; xác minh view name được chọn đúng.
-2. Kiểm tra tên view được `BeanNameViewResolver` xử lý trả về bean view mong muốn.
-3. Kiểm tra tên không được resolver chuyên biệt nhận sẽ chuyển đến resolver tiếp theo.
-4. Xác minh JSP name được ghép đúng prefix/suffix và tài nguyên có thể render.
-5. Kiểm tra một view name không tồn tại để xác minh lỗi được phát hiện rõ ràng, không bị resolver tổng quát che giấu.
-6. Kiểm tra locale khi view hoặc resolver hỗ trợ nội dung theo ngôn ngữ.
-7. Xác minh URL flow vẫn được `FlowHandlerMapping` xử lý khi ứng dụng có controller MVC khác.
+1. Launch the flow and walk through each `view-state`; confirm the right view name is selected.
+2. Verify a view name handled by `BeanNameViewResolver` returns the expected view bean.
+3. Verify a view name declined by a specialized resolver falls through to the next resolver.
+4. Verify JSP names combine properly with prefix/suffix and the resource renders.
+5. Test a non-existent view name to confirm errors are surfaced clearly rather than masked by a catch-all resolver.
+6. Test locale handling when views or resolvers support localized content.
+7. Verify flow URLs are still handled by `FlowHandlerMapping` when other MVC controllers exist.
 
-Khi dùng nhiều resolver, nên có kiểm thử cho cả thứ tự ưu tiên. Một cấu hình có thể khởi động thành công nhưng vẫn trả nhầm loại view khi resolver tổng quát đứng trước resolver chuyên biệt.
+When using multiple resolvers, include tests for priority ordering. A configuration can start up cleanly yet return the wrong view type if a general-purpose resolver precedes a specialized one.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-1. Dùng tên view logic trong `view-state`; để resolver quyết định đường dẫn và công nghệ render.
-2. Cấu hình `MvcViewFactoryCreator` với danh sách `ViewResolver` rõ ràng.
-3. Gắn creator vào `flow-builder-services` để các flow dùng đúng cơ chế tạo view.
-4. Sắp xếp resolver chuyên biệt trước resolver tổng quát; đặt `InternalResourceViewResolver` ở cuối chuỗi JSP khi phù hợp.
-5. Phân biệt định tuyến URL đến flow với phân giải view name thành `View`.
-6. Giữ quy ước tên view và cấu trúc tài nguyên nhất quán giữa flow definition và view layer.
-7. Kiểm thử cả view được chọn, thứ tự resolver, tài nguyên thiếu và tương tác với handler mapping.
+1. Use logical view names in `view-state`; let resolvers decide paths and rendering technologies.
+2. Configure `MvcViewFactoryCreator` with an explicit `ViewResolver` list.
+3. Wire the creator into `flow-builder-services` so flows use the intended view creation mechanism.
+4. Order specialized resolvers before general-purpose resolvers; place `InternalResourceViewResolver` at the end of the JSP chain when appropriate.
+5. Keep URL routing to flows separate from resolving view names into `View` objects.
+6. Maintain consistent view naming conventions and resource layouts between flow definitions and the view layer.
+7. Test selected views, resolver order, missing resources, and interactions with handler mappings.
 
-`MvcViewFactoryCreator` là cầu nối giữa view-state của Spring Web Flow và hệ thống view của Spring MVC. Khi flow chỉ sử dụng tên view logic, creator được cấu hình với chuỗi resolver có thứ tự rõ ràng và handler mapping được phân biệt với view resolution, ứng dụng có thể thay đổi công nghệ giao diện mà vẫn giữ nguyên hành trình nghiệp vụ.
+`MvcViewFactoryCreator` is the bridge between Spring Web Flow's `view-state` and Spring MVC's view system. When flows rely solely on logical view names, the creator is configured with a clearly ordered resolver chain, and handler mapping is kept distinct from view resolution, an application can change UI technologies while keeping its business journeys intact.

@@ -1,32 +1,32 @@
-# Xử lý tăng dần để tránh giữ toàn bộ đầu vào
+# Incremental Processing to Avoid Retaining the Entire Input
 
-> **Chương:** Thuật toán và tài nguyên  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán và quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi cùng kiểm chứng kết quả.
+> **Chapter:** Algorithms and Resources  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Giải thích vì sao **đọc theo từng bản ghi** và **tính tăng dần** giúp giảm bộ nhớ so với giữ toàn bộ dữ liệu trong `List`, nhưng **không mặc nhiên** khiến mọi phép tính dùng bộ nhớ hằng số.
-2. Phân biệt **xử lý từng phần tử trong một lượt quét** với **cập nhật kết quả từ dữ liệu thay đổi giữa nhiều lần chạy**; xác định state cần giữ trong mỗi trường hợp.
-3. Thiết kế các phép **count, sum, min, max, average** theo accumulator, lựa chọn kiểu số, phát hiện overflow và quản lý đầu vào không hợp lệ.
-4. Nhận diện các thuật toán cần giữ thêm dữ liệu: **exact distinct, group-by nhiều khóa, sort, exact median, Top-K có đồng hạng, join và cửa sổ streaming**.
-5. Dùng Java 17, `BufferedReader`, `Map`, `record` và Stream API để đọc/biến đổi/ghi kết quả theo từng phần, không `collect(toList())` cả tập nguồn.
-6. Xử lý nhóm đã **sắp xếp theo khóa** với trạng thái nhỏ, hiểu điều kiện để chuyển sang **external sort, hash partition, spill hoặc state store** nếu đầu vào chưa sắp xếp.
-7. Tính ngân sách **heap, off-heap, buffer, state, queue và checkpoint**, áp dụng backpressure và đo bộ nhớ ở điều kiện tải thực.
-8. Thiết kế phép thử **đúng kết quả, dữ liệu lớn hơn heap, sai thứ tự, trùng dữ liệu, crash, replay và dữ liệu đến muộn**.
+1. Explain why **reading record-by-record** and **incremental computation** reduce memory compared to holding all data in a `List`, yet **do not automatically** give every operation constant memory.
+2. Distinguish **per-element processing in a single scan** from **incremental updates across changed datasets between runs**; identify required state in each case.
+3. Design **count, sum, min, max, and average** using accumulators, choose numeric types, detect overflow, and manage invalid inputs.
+4. Recognize operations that require retaining additional data: **exact distinct, multi-key group-by, sorting, exact median, Top-K with ties, joins, and streaming windows**.
+5. Use Java 17, `BufferedReader`, `Map`, `record`, and the Stream API to read, transform, and write results incrementally without calling `collect(toList())` on the entire source.
+6. Process groups already **sorted by key** with tiny state, and know when to switch to **external sort, hash partitioning, spill, or state stores** if input is unsorted.
+7. Budget **heap, off-heap, buffers, state, queues, and checkpoints**, apply backpressure, and measure memory under realistic load.
+8. Design tests for **result correctness, data larger than heap, out-of-order input, duplicates, crashes, replays, and late data**.
 
-## 2. Bài toán: dữ liệu lớn hơn bộ nhớ có sẵn
+## 2. Problem Statement: Data Larger Than Available Memory
 
-Giả sử một job Java cần đọc tệp sự kiện thanh toán **80 GiB**, trong khi ứng dụng được cấp **heap 512 MiB**. Sau khi kiểm tra hợp đồng, yêu cầu là:
+Suppose a Java job must read an **80 GiB** payment events file while the application is allocated a **512 MiB heap**. After checking the contract, the requirements are:
 
-- Chỉ tính khoản thu hợp lệ (`CAPTURED` đã được xác nhận, đơn vị VND).
-- Tính tổng tiền và số giao dịch theo **(accountId, phút theo UTC)**.
-- Ghi kết quả thành các dòng tổng hợp để downstream đối soát.
-- Không giữ toàn bộ sự kiện trong JVM.
-- Nếu chương trình thất bại, không công bố tệp kết quả chưa hoàn chỉnh như bản cuối.
+- Count only valid revenue (`CAPTURED` confirmed, in VND).
+- Compute total amount and transaction count by **(accountId, UTC minute)**.
+- Write aggregated rows for downstream reconciliation.
+- Do not retain all events in the JVM.
+- On failure, never publish an incomplete output file as final.
 
-Một cách dễ viết nhưng không phù hợp:
+An easy-to-write but unsuitable implementation:
 
 ~~~java
 List<String> rows = Files.readAllLines(inputPath);
@@ -39,60 +39,60 @@ Map<GroupKey, List<Payment>> groups = payments.stream()
     .collect(Collectors.groupingBy(MyParser::groupKey));
 ~~~
 
-Ở ví dụ khái niệm trên, `MyParser` là parser ứng dụng chưa được định nghĩa. Vấn đề cốt lõi:
+In this conceptual snippet, `MyParser` is an undefined application parser. The core issues are:
 
-1. `Files.readAllLines` giữ mọi dòng nguồn trong bộ nhớ.
-2. `toList` giữ thêm các object `Payment`.
-3. `groupingBy` mặc định giữ một danh sách `Payment` trong mỗi nhóm.
-4. Chuỗi, object, bảng băm, tham chiếu và buffer có overhead vượt xa **kích thước dữ liệu thô trên đĩa**.
-5. Heap 512 MiB không thể chứa một dataset 80 GiB chỉ nhờ thay đổi mức song song.
+1. `Files.readAllLines` retains every source line in memory.
+2. `toList` retains every `Payment` object as well.
+3. Default `groupingBy` retains a list of `Payment` objects inside each group.
+4. Strings, objects, hash tables, references, and buffers add overhead far beyond the **raw file size on disk**.
+5. A 512 MiB heap cannot hold an 80 GiB dataset simply by tweaking parallelism.
 
-Thiết kế thay thế phải nhìn vào **phép tính cần làm**:
+An alternative design must examine **the calculation required**:
 
-- Nếu chỉ cần **một tổng chung**, có thể cập nhật một `long sum` trong mỗi lượt đọc.
-- Nếu cần **một tổng cho mỗi nhóm**, có thể lưu accumulator theo từng nhóm, **không cần giữ mọi sự kiện**.
-- Nhưng nếu số nhóm phân biệt quá lớn, chính **bảng trạng thái nhóm** cũng vượt heap.
-- Nếu đầu vào đã **sắp theo khóa nhóm**, có thể hoàn thành và ghi **từng nhóm** rồi giải phóng trạng thái đó.
-- Nếu chưa sắp, có thể cần **external sort hoặc phân hoạch trên đĩa**, thay vì giả vờ map sẽ luôn nhỏ.
+- If only **one global total** is needed, update a single `long sum` per read.
+- If **one total per group** is needed, store a per-key accumulator **without keeping every event**.
+- Yet if the number of distinct groups is huge, the **group state table itself** can exceed heap.
+- If the input is already **sorted by group key**, you can finalize and write **one group at a time** and free its state.
+- If unsorted, you may need **external sort or disk partitioning**, rather than pretending a map will always stay small.
 
-Mục tiêu không phải “không cấp phát bộ nhớ”, mà là **giới hạn lượng dữ liệu cần còn sống cùng lúc**, trong khi vẫn giữ được kết quả chính xác theo hợp đồng.
+The goal is not "zero memory allocations," but **bounding the amount of live data held at any instant** while preserving exact contractual results.
 
-## 3. “Tăng dần” có hai nghĩa cần phân biệt
+## 3. Two Meanings of "Incremental" That Must Be Distinguished
 
-### 3.1. Tích lũy tăng dần trong một lần quét
+### 3.1. Incremental Accumulation in a Single Scan
 
-Đây là nghĩa trọng tâm của bài về **thuật toán và tài nguyên**. Với một dãy \(x_1,\ldots,x_N\), thay vì lưu cả dãy rồi tính tổng:
+This is the primary meaning for **algorithms and resources**. Given a sequence \(x_1,\ldots,x_N\), instead of buffering the entire sequence to compute the sum:
 
 \[
 S_N=\sum_{i=1}^{N}x_i,
 \]
 
-ta giữ trạng thái:
+we maintain state:
 
 \[
 S_0=0,\qquad S_i=S_{i-1}+x_i.
 \]
 
-Mỗi lần nhận một phần tử, ta **cập nhật và bỏ qua phần tử sau khi không còn cần**. Bộ nhớ bổ sung cho một tổng là \(O(1)\), không tính bộ đọc, record hiện tại và sink.
+As each element arrives, we **update state and discard the element once no longer needed**. Auxiliary memory for one sum is \(O(1)\), excluding reader buffers, the current record, and the sink.
 
-Ví dụ:
+Example:
 
 ~~~text
-Đọc 100000  -> sum=100000
-Đọc 50000   -> sum=150000
-Đọc 70000   -> sum=220000
-Đọc 30000   -> sum=250000
-Đọc 40000   -> sum=290000
+Read 100000 -> sum=100000
+Read 50000  -> sum=150000
+Read 70000  -> sum=220000
+Read 30000  -> sum=250000
+Read 40000  -> sum=290000
 
-Đầu ra: sum=290000
-Không cần giữ danh sách [100000,50000,...].
+Output: sum=290000
+No need to retain list [100000,50000,...].
 ~~~
 
-Với nhiều nhóm, trạng thái thay bằng `Map<GroupKey,Accumulator>`. Bộ nhớ lúc đó phụ thuộc **số khóa còn phải giữ**, không chỉ số dòng đã đọc.
+With multiple groups, state becomes `Map<GroupKey,Accumulator>`. Memory then depends on **the number of keys still needing retention**, not merely the number of rows read.
 
-### 3.2. Incremental recomputation giữa nhiều lần chạy
+### 3.2. Incremental Recomputation Across Multiple Runs
 
-Một hệ thống báo cáo đã tính kết quả trên snapshot S1. Khi S2 có thay đổi, nó có thể cập nhật kết quả cũ từ **INSERT/UPDATE/DELETE**, thay vì tính lại toàn S2.
+Suppose a reporting system computed results over snapshot S1. When S2 arrives with changes, it can update prior outputs from **INSERT/UPDATE/DELETE** deltas rather than recomputing all of S2.
 
 ~~~text
 S1: P1=100000, P2=50000 -> sum=150000
@@ -100,92 +100,92 @@ UPDATE P2: 50000 -> 80000
 S2: sum=150000 - 50000 + 80000 = 180000
 ~~~
 
-Cách này cần thêm:
+This approach additionally requires:
 
-- Snapshot/cut nguồn và **trạng thái đã công bố**.
-- Before/after image hoặc khả năng tìm **đóng góp cũ**.
-- Change ID/sequence, checkpoint, replay/idempotency.
-- Cơ chế ghi output theo version.
+- Source snapshots/cuts and **previously published state**.
+- Before/after images or a way to look up **prior contributions**.
+- Change IDs/sequences, checkpoints, and replay/idempotency.
+- Versioned output writing.
 
-Nó có thể tiết kiệm CPU/I/O giữa các lần chạy, nhưng **có thể giữ nhiều state hơn** một phép full scan tuần tự. Không được suy ra “incremental giữa các lần chạy” luôn ít RAM hơn “full recompute”.
+This can save CPU/I/O between runs, yet **may hold far more state** than a sequential full scan. Never assume "incremental across runs" always uses less RAM than "full recompute."
 
-### 3.3. Ma trận quyết định
+### 3.3. Decision Matrix
 
-| Câu hỏi | Tích lũy một lượt quét | Cập nhật theo thay đổi |
+| Question | Single-Scan Accumulation | Delta-Based Incremental Update |
 | --- | --- | --- |
-| Đầu vào | Một snapshot/luồng cần duyệt | Snapshot trước + delta mới |
-| Lợi ích chính | Không giữ toàn bộ hàng trong RAM | Không đọc/tính lại mọi hàng không thay đổi |
-| State | Accumulator, group key, buffer | State trước, before image, revision, offset |
-| UPDATE/DELETE | Có thể quét snapshot cuối rồi tính lại | Phải rút đóng góp cũ/cập nhật state |
-| Phụ thuộc order | Tùy phép tính và thứ tự nguồn | Phụ thuộc version và thứ tự thay đổi |
-| Khả năng replay | Đọc lại snapshot và ghi kết quả | Restore state rồi replay delta |
-| Kết luận về bộ nhớ | \(O(1)\) hoặc \(O(K)\) cho phép cụ thể | Phụ thuộc toàn bộ state để áp dụng delta |
+| Input | One snapshot/stream to scan | Prior snapshot + new delta |
+| Primary benefit | Avoids holding all rows in RAM | Avoids re-reading/recomputing unchanged rows |
+| State | Accumulators, group keys, buffers | Prior state, before-images, revisions, offsets |
+| UPDATE/DELETE | Can scan latest snapshot and recompute | Must retract old contributions and update state |
+| Order dependency | Depends on operator and source order | Depends on versions and change ordering |
+| Replayability | Re-read snapshot and rewrite output | Restore state then replay deltas |
+| Memory conclusion | \(O(1)\) or \(O(K)\) for specific operators | Depends on total state needed to apply deltas |
 
-Trong cả hai trường hợp, câu hỏi cần trả lời vẫn là: **“Tôi phải giữ gì, bao lâu, tối đa bao nhiêu và lúc nào có thể giải phóng?”**
+In both cases, the core question remains: **"What must I retain, for how long, at what maximum size, and when can it be freed?"**
 
-## 4. Lập ngân sách bộ nhớ trước khi chọn thuật toán
+## 4. Memory Budgeting Before Choosing an Algorithm
 
-### 4.1. Không chỉ có Java heap
+### 4.1. It Is Not Only the Java Heap
 
-Một ứng dụng Java có các vùng tài nguyên:
+A Java application has multiple resource regions:
 
-| Thành phần | Ví dụ | Cách gây áp lực |
+| Component | Examples | How It Causes Pressure |
 | --- | --- | --- |
-| **Heap** | `String`, `HashMap`, `List`, accumulator | Object sống lâu, GC, OOM |
-| **Direct/off-heap** | ByteBuffer, thư viện nén, state backend | RSS tăng dù heap còn trống |
-| **Thread stacks** | Nhiều worker/thread | Bộ nhớ theo số thread |
-| **I/O buffers** | Input/output stream, codec, parser | Buffer tăng theo số reader/record |
-| **Queue & in-flight** | Bản ghi đang chờ giữa các công đoạn | Consumer chậm làm backlog tăng |
-| **State/checkpoint** | Map theo khóa, snapshot, spill metadata | Số khóa/window/ID tích lũy |
-| **Hệ điều hành/page cache** | Cache tệp và ghi đĩa | Cạnh tranh RAM với JVM/container |
+| **Heap** | `String`, `HashMap`, `List`, accumulators | Long-lived objects, GC, OOM |
+| **Direct/off-heap** | ByteBuffers, compression libraries, state backends | RSS grows even with free heap |
+| **Thread stacks** | Many workers/threads | Memory scales with thread count |
+| **I/O buffers** | Input/output streams, codecs, parsers | Buffers grow with readers/record sizes |
+| **Queues & in-flight** | Records buffered between stages | Slow consumers expand backlog |
+| **State/checkpoints** | Keyed maps, snapshots, spill metadata | Accumulated keys/windows/IDs |
+| **OS/page cache** | File caching and disk writes | Competes for RAM with JVM/container |
 
-**Heap 512 MiB không có nghĩa giới hạn RSS là 512 MiB**, và ngược lại giới hạn container có thể làm tiến trình bị kết thúc trước khi Java ném `OutOfMemoryError`. Cần theo dõi cả heap, RSS, GC và state ngoài heap.
+**A 512 MiB heap does not mean a 512 MiB RSS limit**; conversely, container memory limits can OOM-kill the process before Java throws `OutOfMemoryError`. Monitor heap, RSS, GC, and off-heap state together.
 
-### 4.2. Công thức ước lượng trạng thái
+### 4.2. State Estimation Formula
 
-Gọi:
+Let:
 
-- \(B\): kích thước bộ đệm một lô/tệp đang đọc;
-- \(K\): số khóa nhóm đang giữ;
-- \(W\): số cửa sổ đang hoạt động;
-- \(D\): số event ID lưu để dedup;
-- \(Q\): số bản ghi trong hàng đợi;
-- \(s_k,s_w,s_d,s_q\): chi phí trung bình cho mỗi mục tương ứng.
+- \(B\): buffer size of a chunk/file currently being read;
+- \(K\): number of retained group keys;
+- \(W\): number of active windows;
+- \(D\): number of event IDs retained for deduplication;
+- \(Q\): number of records in queues;
+- \(s_k,s_w,s_d,s_q\): average per-item cost for each category.
 
-Ước lượng khái niệm:
+Conceptual estimate:
 
 \[
 M_{\text{working}}\approx M_{\text{runtime}}+M_{\text{buffers}}(B)
  +K\,s_k+W\,s_w+D\,s_d+Q\,s_q.
 \]
 
-Đây **không phải phép dự báo byte chính xác**; Java object headers, kích thước chuỗi, cấu trúc hash, số partition, serialization và GC khác nhau tùy runtime. Công thức giúp phát hiện đại lượng nào **không có cận trên**.
+This is **not an exact byte predictor**; Java object headers, string sizes, hash structures, partition counts, serialization, and GC vary by runtime. The formula helps spot which quantity lacks an **upper bound**.
 
-Một batch 1.000 dòng có thể nhỏ, nhưng nếu qua 100.000 batch tạo ra 10 triệu khóa mới mà map không evict/spill, heap vẫn tăng tới khi lỗi. **Chunk size nhỏ không tự giới hạn state tích lũy**.
+A 1,000-row batch is small, yet across 100,000 batches creating 10 million new keys without eviction or spill, heap still climbs until failure. **Small chunk size does not bound accumulated state.**
 
-### 4.3. Lựa chọn cận trên có thể kiểm chứng
+### 4.3. Choosing Verifiable Upper Bounds
 
-Một thiết kế thường cần:
+A sound design usually needs:
 
-- Cận trên cho **độ dài record**, batch size, số batch đang xử lý.
-- Cận trên cho **queue capacity và số worker**; giới hạn byte nếu record có kích thước biến thiên lớn.
-- Cơ chế **flush/evict/spill** khi số khóa hoặc dung lượng state vượt ngưỡng.
-- Thời hạn giữ **dedup ID và window state** phù hợp replay/late-event horizon.
-- Dự trù bộ nhớ dự phòng cho **GC, checkpoint, transient allocations và phục hồi**.
+- Upper bounds on **record length**, batch size, and concurrent batches.
+- Upper bounds on **queue capacity and worker count**; byte limits when record sizes vary widely.
+- **Flush/evict/spill** mechanisms when key counts or state size cross thresholds.
+- Retention horizons for **dedup IDs and window state** matching replay/late-event contracts.
+- Headroom reserved for **GC, checkpoints, transient allocations, and recovery**.
 
-Không thể chỉ tuyên bố `O(1)` từ một vòng `while` nếu hàm xử lý bên trong âm thầm giữ mọi bản ghi hoặc cache vô hạn.
+You cannot claim `O(1)` from a `while` loop if the body inside silently accumulates every record or grows an unbounded cache.
 
-## 5. Các phép tính online và accumulator nhỏ
+## 5. Online Computations and Small Accumulators
 
-### 5.1. Count và sum
+### 5.1. Count and Sum
 
-Một lượt đọc:
+Single scan:
 
 ~~~java
 long count = 0L;
 long sum = 0L;
 
-for (long amount : amounts) { // amounts: dữ liệu minh họa
+for (long amount : amounts) { // amounts: illustrative input
     if (amount < 0) {
         throw new IllegalArgumentException("Negative amount");
     }
@@ -194,40 +194,40 @@ for (long amount : amounts) { // amounts: dữ liệu minh họa
 }
 ~~~
 
-Trong ví dụ này, `amounts` là một nguồn `Iterable<Long>` giả định; nếu nguồn thật được đọc tuần tự, loop không yêu cầu lưu toàn bộ giá trị.
+In this example, `amounts` is an assumed `Iterable<Long>`; when reading sequentially from an external source, the loop never materializes all values.
 
-Với tiền nguyên VND, `Math.addExact` giúp phát hiện **tràn `long`**. Nếu số tiền có phần thập phân, cân nhắc đơn vị nhỏ nhất hoặc `BigDecimal` cùng hợp đồng precision/scale. Đừng dùng `double` cho khoản tiền cần chính xác tuyệt đối.
+For integer VND amounts, `Math.addExact` detects **`long` overflow**. If amounts have fractional units, consider minor units or `BigDecimal` with an explicit precision/scale contract. Never use `double` for money requiring exact precision.
 
-### 5.2. Min, max và trung bình
+### 5.2. Min, Max, and Average
 
-Nếu chỉ cần min/max toàn tập, ta có thể giữ hai giá trị:
+If only global min/max are needed, keep two values:
 
 ~~~text
-min = giá trị đầu tiên hợp lệ
-max = giá trị đầu tiên hợp lệ
+min = first valid value
+max = first valid value
 
-với mỗi giá trị x tiếp theo:
+for each subsequent value x:
     min = smaller(min, x)
     max = larger(max, x)
 ~~~
 
-Cần phân biệt trường hợp **không có bản ghi hợp lệ**: min/max không được tự động là 0 nếu nghiệp vụ không định nghĩa thế. Có thể dùng `OptionalLong`, flag `hasValue` hoặc kết quả rỗng có kiểu.
+Distinguish the case of **zero valid records**: min/max must not default to 0 unless the business contract defines it so. Use `OptionalLong`, a `hasValue` flag, or a typed empty result.
 
-Trung bình không cần giữ mọi giá trị nếu chỉ cần \( \bar{x}=sum/count \). Tuy nhiên, khi gộp nhiều partition, phải merge **sum và count**, không lấy trung bình không trọng số của các average cục bộ.
+Averaging does not require keeping all values if only \( \bar{x}=sum/count \) is needed. However, when merging partitions, merge **sum and count** rather than taking an unweighted average of local averages.
 
-Ví dụ:
+Example:
 
 ~~~text
 Worker 1: sum=300, count=2 -> average=150
 Worker 2: sum=100, count=1 -> average=100
 
-Sai:  (150 + 100)/2 = 125
-Đúng: (300 + 100)/(2 + 1) = 133.333...
+Wrong: (150 + 100)/2 = 125
+Right: (300 + 100)/(2 + 1) = 133.333...
 ~~~
 
-### 5.3. Đếm theo nhóm
+### 5.3. Counting by Group
 
-Nếu chỉ cần số giao dịch từng tài khoản:
+If only transaction counts per account are needed:
 
 ~~~java
 Map<String, Long> countByAccount = new HashMap<>();
@@ -239,43 +239,43 @@ for (Payment p : payments) {
 }
 ~~~
 
-Đây là đoạn minh họa trong phạm vi có `Payment` và `payments`; nó giữ **một bộ đếm cho mỗi account** thay vì một danh sách mọi `Payment`. Nhưng bộ nhớ vẫn là \(O(K)\) với \(K\) account phân biệt, chưa tính overhead.
+This snippet illustrates the pattern assuming `Payment` and `payments`; it keeps **one counter per account** rather than a list of all `Payment` objects. Still, memory is \(O(K)\) for \(K\) distinct accounts, excluding overhead.
 
-### 5.4. Thống kê online nâng cao: phương sai
+### 5.4. Advanced Online Statistics: Variance
 
-Tính phương sai bằng cách lưu `sum(x*x)` và `sum(x)` có thể gặp **mất chính xác số học** khi các số lớn và gần nhau. Với dữ liệu đo lường `double`, thuật toán **Welford** giữ `count, mean, M2`:
+Computing variance by accumulating `sum(x*x)` and `sum(x)` can suffer **catastrophic numerical cancellation** when numbers are large and closely clustered. For `double` measurements, **Welford's algorithm** tracks `count, mean, M2`:
 
 ~~~text
 count = 0
 mean = 0
 M2 = 0
 
-với mỗi số x:
+for each number x:
     count = count + 1
     delta = x - mean
     mean = mean + delta/count
     delta2 = x - mean
     M2 = M2 + delta*delta2
 
-nếu count > 1:
+if count > 1:
     sampleVariance = M2/(count-1)
 ~~~
 
-Đây là ví dụ **thống kê số thực**, không phải cách lưu tiền VND. Nó cho thấy nhiều đại lượng có thuật toán **online với state hằng số**, nhưng vẫn cần xem xét sai số, overflow của count và việc có thể merge state giữa các partition.
+This is an example of **floating-point statistics**, not how to store VND currency. It demonstrates that many quantities admit **online algorithms with constant state**, though you must still watch precision, count overflow, and cross-partition merging rules.
 
-## 6. Ví dụ Java 17: nhóm từng đoạn và ghi ngay khi khóa đổi
+## 6. Java 17 Example: Streaming Groups and Flushing on Key Change
 
-### 6.1. Hợp đồng đầu vào của ví dụ
+### 6.1. Input Contract of the Example
 
-Ta muốn tổng tiền theo `(accountId, minuteStartUtc)` từ tệp CSV nhỏ hoặc lớn. Để tránh giữ `Map` của mọi nhóm, ví dụ **yêu cầu đầu vào đã sắp xếp** theo:
+We want total amounts by `(accountId, minuteStartUtc)` from a small or massive CSV file. To avoid keeping a `Map` of all groups, the example **requires input pre-sorted** by:
 
 ~~~text
 (accountId ASC, minuteStartUtc ASC)
 ~~~
 
-Mọi dòng trong cùng nhóm vì vậy phải **nằm liền nhau**.
+All rows belonging to the same group must therefore **appear contiguously**.
 
-Đầu vào mẫu `payments.csv`:
+Sample input `payments.csv`:
 
 ~~~csv
 eventId,accountId,eventTime,amountVnd
@@ -286,40 +286,40 @@ P3,B,2026-11-29T10:00:20Z,70000
 P5,B,2026-11-29T10:01:10Z,40000
 ~~~
 
-**Giả định quan trọng:**
+**Key assumptions:**
 
-1. Input chỉ gồm các **khoản CAPTURED đã xác thực**; phạm vi demo không gồm FAILED/REFUNDED hoặc đa tiền tệ.
-2. Một dòng là **một khoản thu hiện hành** và `eventId` đã được dedup ở upstream; ví dụ **không tự phát hiện bản trùng ID trên toàn file**.
-3. `accountId` và `eventId` chỉ gồm `[A-Za-z0-9_-]`; đây là CSV giản lược **không có dấu phẩy hoặc dấu nháy trong trường**.
-4. `eventTime` là ISO-8601 instant UTC có `Z`; nhóm theo `Instant.truncatedTo(MINUTES)`.
-5. `amountVnd` là số nguyên `long` **dương**, mỗi bản ghi theo đúng một khoản thu.
-6. Nếu input chưa được sắp theo **cặp khóa**, phải có bước **external sort** hoặc thuật toán khác. Đừng chỉ dùng `sorted()` trong heap với file 80 GiB.
+1. Input contains only **validated CAPTURED payments**; demo scope excludes FAILED/REFUNDED or multi-currency.
+2. Each line represents **one active payment** and `eventId` is already deduplicated upstream; the example **does not detect duplicate IDs across the whole file**.
+3. `accountId` and `eventId` match `[A-Za-z0-9_-]`; this is a simplified CSV **without commas or quotes inside fields**.
+4. `eventTime` is an ISO-8601 UTC instant ending in `Z`; grouped via `Instant.truncatedTo(MINUTES)`.
+5. `amountVnd` is a **positive** `long` integer, one record per payment.
+6. If input is not sorted by **the key pair**, an **external sort** or different algorithm is required. Never simply call in-heap `sorted()` on an 80 GiB file.
 
-### 6.2. Thuật toán
+### 6.2. Algorithm
 
 ~~~text
-currentKey  = none
+currentKey   = none
 currentCount = 0
 currentSum   = 0
 
-đọc từng dòng:
-    validate, parse, tạo GroupKey(account, UTC minute)
-    nếu key < currentKey: FAIL (input không đúng thứ tự)
-    nếu key khác currentKey:
-        ghi kết quả nhóm cũ
+read line by line:
+    validate, parse, build GroupKey(account, UTC minute)
+    if key < currentKey: FAIL (input out of order)
+    if key != currentKey:
+        write previous group result
         reset count/sum
         currentKey = key
-    cộng giá trị của dòng hiện tại vào nhóm
+    add current row value to group
 
-hết file:
-    ghi nhóm cuối, nếu có
+at EOF:
+    write final group, if present
 
-chỉ công bố output sau khi đọc/ghi thành công.
+publish output only after read/write succeeds.
 ~~~
 
-Bộ nhớ trạng thái nghiệp vụ lúc duyệt chỉ gồm **một khóa và một accumulator**, tức gần \(O(1)\) theo số dòng; bộ nhớ thực còn gồm reader/writer buffer và bản ghi đang parse. Nếu mỗi dòng dài không giới hạn, `readLine` vẫn có thể cấp phát chuỗi rất lớn: production phải kiểm soát **giới hạn byte/dòng**.
+Business state while scanning consists of **one key and one accumulator**, i.e., near \(O(1)\) with respect to row count; actual memory includes reader/writer buffers and the currently parsed record. If individual lines are unbounded in length, `readLine` could allocate huge strings: production systems must enforce **byte/line length limits**.
 
-### 6.3. Chương trình Java 17 đầy đủ
+### 6.3. Complete Java 17 Program
 
 ~~~java
 import java.io.BufferedReader;
@@ -336,7 +336,7 @@ import java.util.regex.Pattern;
 
 public class SortedStreamingAggregation {
 
-    // Phạm vi CSV demo: ID không có dấu phẩy/quote/newline.
+    // Demo CSV scope: IDs contain no commas/quotes/newlines.
     private static final Pattern ID = Pattern.compile(
         "[A-Za-z0-9_-]+"
     );
@@ -363,7 +363,7 @@ public class SortedStreamingAggregation {
     }
 
     static Payment parse(String line, long lineNumber) {
-        // CSV giản lược, KHÔNG hỗ trợ quoted fields.
+        // Simplified CSV, does NOT support quoted fields.
         String[] parts = line.split(",", -1);
         if (parts.length != 4
                 || !ID.matcher(parts[0]).matches()
@@ -375,7 +375,7 @@ public class SortedStreamingAggregation {
 
         try {
             Instant time = Instant.parse(parts[2]);
-            // Chỉ chấp nhận định dạng UTC có Z trong ví dụ.
+            // Only accept UTC Z format in this example.
             if (!parts[2].endsWith("Z")) {
                 throw new IllegalArgumentException(
                     "Time must use UTC Z"
@@ -504,15 +504,15 @@ public class SortedStreamingAggregation {
             );
         }
 
-        // Staging cùng thư mục để có thể publish bằng rename.
+        // Stage in the same directory to allow publish via rename.
         Path temp = Files.createTempFile(
             directory, "aggregate-", ".tmp"
         );
         try {
             aggregate(input, temp);
 
-            // Nếu filesystem không hỗ trợ atomic move, FAIL;
-            // không âm thầm công bố file đã ghi dở.
+            // If filesystem does not support atomic move, FAIL;
+            // never silently publish a partially written file.
             Files.move(
                 temp, output,
                 StandardCopyOption.ATOMIC_MOVE,
@@ -529,14 +529,14 @@ public class SortedStreamingAggregation {
 }
 ~~~
 
-Chạy ví dụ sau khi tạo `payments.csv`:
+Run after creating `payments.csv`:
 
 ~~~text
 javac SortedStreamingAggregation.java
 java SortedStreamingAggregation payments.csv totals.csv
 ~~~
 
-Kết quả tệp `totals.csv`:
+Resulting `totals.csv`:
 
 ~~~csv
 accountId,minuteStartUtc,count,totalVnd
@@ -546,23 +546,23 @@ B,2026-11-29T10:00:00Z,1,70000
 B,2026-11-29T10:01:00Z,1,40000
 ~~~
 
-Kiểm tra: `count=2+1+1+1=5` khoản thu và `total=150000+30000+70000+40000=290000 VND`.
+Verification: `count=2+1+1+1=5` payments and `total=150000+30000+70000+40000=290000 VND`.
 
-### 6.4. Vì sao bộ nhớ của ví dụ có giới hạn?
+### 6.4. Why Is the Example's Memory Bounded?
 
-- `BufferedReader` đọc tuần tự, không nạp cả file thành `List<String>`.
-- `parse` tạo một object `Payment` cho dòng hiện tại.
-- Chỉ giữ **một `currentKey`, `count` và `sum`**; gặp khóa mới thì ghi nhóm cũ.
-- `BufferedWriter` ghi từng dòng tổng ra tệp tạm; không giữ toàn bộ kết quả.
-- Khi gặp khóa **nhỏ hơn khóa trước**, báo lỗi thay vì im lặng tạo nhiều nhóm sai thứ tự.
-- Output tạm chỉ được đổi sang tên cuối sau khi toàn bộ input xử lý thành công.
-- Không cần một `Map` theo mọi tài khoản/cửa sổ, vì **đầu vào đã được sắp theo khóa**.
+- `BufferedReader` reads sequentially instead of loading the entire file into `List<String>`.
+- `parse` allocates one `Payment` object for the current line.
+- Retains only **one `currentKey`, `count`, and `sum`**; emits the prior group whenever the key changes.
+- `BufferedWriter` writes each summary row to the temporary file rather than buffering the entire output.
+- On encountering a key **smaller than the previous key**, throws an error instead of silently emitting duplicate out-of-order group rows.
+- The temporary output is moved to the final path only after all input processing succeeds.
+- No `Map` across all accounts/windows is required because **input is already sorted by key**.
 
-**Giới hạn của chương trình minh họa:** `BufferedReader.readLine` vẫn có thể giữ một dòng rất lớn; parser chỉ hỗ trợ CSV đơn giản; input phải đã dedup; không có checkpoint để tiếp tục giữa file; thao tác rename atomic phụ thuộc filesystem, và output ở môi trường production có thể cần manifest, fsync, kiểm tra digest và bảo đảm không có hai writer cùng công bố. `ATOMIC_MOVE` không thay thế chính sách **versioning/transaction** giữa nhiều tệp hoặc nhiều sink.
+**Limitations of this illustrative program:** `BufferedReader.readLine` can still buffer a huge single line; the parser handles only simple CSV; input must already be deduplicated; there is no mid-file resume checkpoint; atomic rename depends on filesystem support, and production output may need manifests, fsync, digest checks, and protection against concurrent writers. `ATOMIC_MOVE` does not replace **versioning/transaction** policies across multiple files or sinks.
 
-### 6.5. Trường hợp dữ liệu chưa sắp xếp
+### 6.5. When Data Is Unsorted
 
-Nếu bản ghi tới theo thứ tự:
+If records arrive in the order:
 
 ~~~text
 A@10:00 -> 100000
@@ -570,23 +570,23 @@ B@10:00 -> 70000
 A@10:00 -> 50000
 ~~~
 
-Thuật toán ghi nhóm khi khóa đổi sẽ tạo **hai dòng riêng cho A@10:00** nếu bỏ kiểm tra thứ tự. Code ở trên **từ chối** dữ liệu này; nó không tự sort.
+The flush-on-key-change algorithm would emit **two separate rows for A@10:00** if order validation were omitted. The code above **rejects** this input; it does not sort on its own.
 
-Các lựa chọn thay thế:
+Alternatives:
 
-1. **Hash aggregate trong RAM** nếu số khóa phân biệt đủ nhỏ.
-2. **External merge sort** theo khóa, rồi quét nhóm một lần như ví dụ.
-3. **Hash partition** ra các tệp trung gian theo khóa, aggregate từng partition với giới hạn bộ nhớ và hợp nhất khi cần.
-4. **State store** bên ngoài heap cho keyed aggregation liên tục.
-5. **Hai giai đoạn local combine → shuffle/merge** khi xử lý phân tán.
+1. **In-memory hash aggregation** if the number of distinct keys is small enough.
+2. **External merge sort** by key, followed by the single-pass group scan shown above.
+3. **Hash partitioning** into intermediate partition files by key, aggregating each partition within memory bounds, and combining if needed.
+4. **External-heap state store** for continuous keyed aggregation.
+5. **Two-phase local combine → shuffle/merge** in distributed processing.
 
-Nếu một partition vẫn quá lớn, cần **chia tiếp, spill hoặc external sort**; không được coi hash partition là cam kết rằng mỗi partition chắc chắn vừa bộ nhớ.
+If a partition is still too large, **sub-partition, spill, or external-sort it**; never treat hash partitioning as a guarantee that every partition will fit in memory.
 
-## 7. Hash aggregation, external sort và phân hoạch
+## 7. Hash Aggregation, External Sort, and Partitioning
 
-### 7.1. Hash aggregate: state tăng theo số khóa
+### 7.1. Hash Aggregate: State Scales with Key Count
 
-Một pipeline có thể đọc từng sự kiện rồi cập nhật:
+A pipeline can read each event and update:
 
 ~~~text
 for each payment p:
@@ -595,30 +595,30 @@ for each payment p:
     state[key].sum += p.amountVnd
 ~~~
 
-Bộ nhớ gần \(O(K)\) nếu mỗi khóa chỉ giữ count và sum, với \(K\) là **số khóa phân biệt đang mở**. Nếu có 1.000 tài khoản và 60 cửa sổ/phút, \(K\) có thể tới 60.000; nếu mỗi sự kiện tạo khóa mới thì \(K\) có thể tiến gần \(N\).
+Memory is near \(O(K)\) when each key holds only count and sum, where \(K\) is **the number of distinct open keys**. With 1,000 accounts and 60 minute windows, \(K\) can reach 60,000; if every event creates a new key, \(K\) can approach \(N\).
 
-Đây vẫn là **xử lý tăng dần** theo từng record, nhưng không phải **bộ nhớ hằng số**. Khi số khóa không giới hạn, cần giới hạn phạm vi, window retention, spill hoặc state store.
+This is still **incremental processing** record-by-record, yet not **constant memory**. When key counts are unbounded, bound scope, window retention, spill, or use a state store.
 
-### 7.2. External merge sort
+### 7.2. External Merge Sort
 
-Khi input không được sắp:
+When input is unsorted:
 
-1. Đọc **chunk** vừa ngân sách bộ nhớ.
-2. Parse/validate và sort chunk theo khóa.
-3. Ghi chunk đã sort thành một **run** trên đĩa.
-4. Lặp tới hết input.
-5. **K-way merge** các run với heap chỉ giữ bản ghi hiện tại từ mỗi run.
-6. Ghi nhóm đã hoàn thành bằng thuật toán ở mục 6.
+1. Read a **chunk** fitting the memory budget.
+2. Parse/validate and sort the chunk by key.
+3. Write the sorted chunk as a **run** on disk.
+4. Repeat until EOF.
+5. **K-way merge** runs using a heap holding only the current head record from each run.
+6. Emit finalized groups using the Section 6 scan algorithm.
 
-Thông thường, sort toàn tập có chi phí thời gian \(O(N\log N)\) xét theo số phép so sánh, thêm chi phí I/O đĩa; bộ nhớ có thể giới hạn theo **chunk và số run mở cùng lúc**. Nếu số run vượt giới hạn file descriptor/buffer, dùng **merge nhiều pha**.
+Full sorting typically takes \(O(N\log N)\) comparison time plus disk I/O; memory can be bounded by **chunk size and concurrently open runs**. If the run count exceeds file descriptor/buffer limits, perform **multi-pass merging**.
 
-**Chú ý:** việc tạo tệp trung gian và xóa sau hoàn thành cần kế hoạch dung lượng đĩa, retry và publish an toàn. Dữ liệu thô nhạy cảm trong spill cũng cần quyền truy cập/mã hóa/thời hạn lưu phù hợp.
+**Caution:** creating and cleaning up temp files requires disk-space budgeting, retry handling, and safe publishing. Sensitive raw data in spill files also requires access controls, encryption, and retention limits.
 
-### 7.3. Hash partition và partial aggregation
+### 7.3. Hash Partitioning and Partial Aggregation
 
-Một cách khác là tính `partition = stableHash(key) mod P` và đưa mọi bản ghi cùng khóa vào **cùng partition**. Sau đó aggregate từng partition, có thể dùng map nếu số khóa partition đủ nhỏ hoặc external sort nếu không.
+Another approach computes `partition = stableHash(key) mod P` and routes all records with the same key to the **same partition**. Each partition is then aggregated—using an in-memory map if its keys fit, or external sort otherwise.
 
-Với xử lý phân tán, có thể gộp cục bộ trước:
+In distributed execution, local pre-aggregation comes first:
 
 ~~~text
 Worker 1:
@@ -627,62 +627,62 @@ Worker 1:
 Worker 2:
     A@10:00 -> (count=1, sum=30000)
 
-Merge theo khóa:
+Merge by key:
     A@10:00 -> (count=3, sum=180000)
 ~~~
 
-Không công bố **hai tổng bộ phận** như hai tổng cuối cùng của cùng khóa. Phép merge của `count/sum` có thể kết hợp được khi cùng đơn vị và không có đóng góp bị lặp. Với **average**, merge `(sum,count)` rồi mới chia.
+Never publish **two partial sums** as two final totals for the same key. Merging `count/sum` is associative when units match and contributions are not duplicated. For **averages**, merge `(sum,count)` before dividing.
 
-### 7.4. Nhóm nóng và lệch tải
+### 7.4. Hot Groups and Skew
 
-Một tài khoản tạo 80% sự kiện có thể khiến một partition xử lý chậm, dù số partition còn lại nhàn rỗi. Thay đổi số partition không tự giải quyết một khóa nóng nếu tất cả dòng của khóa đó vẫn tập trung ở một worker.
+One account generating 80% of events can bog down one partition while all others sit idle. Changing partition count alone will not fix a hot key if all of its rows still hash to one worker.
 
-Có thể dùng **local combine**, hai tầng aggregate hoặc chia theo subkey rồi merge cuối, nhưng phải giữ đúng **grain, ordering, idempotency và window semantics**. Ví dụ nếu trạng thái dedup theo eventId được tách không nhất quán, cùng sự kiện có thể bị cộng ở nhiều nhánh.
+You can use **local combining**, two-level aggregation, or sub-key splitting followed by final merge, provided **grain, ordering, idempotency, and window semantics** remain intact. For example, if eventId deduplication state is split inconsistently, the same event could be summed across multiple branches.
 
-## 8. Không phải phép nào cũng giảm xuống một accumulator nhỏ
+## 8. Not Every Operation Reduces to a Tiny Accumulator
 
-| Phép xử lý | Có thể xử lý tuần tự không? | State/tài nguyên cần chú ý |
+| Operation | Streamable Incrementally? | State/Resource Considerations |
 | --- | --- | --- |
-| Filter/normalize từng dòng | Có | Record hiện tại, parser/buffer |
-| Count/sum toàn tập | Có | \(O(1)\) accumulator |
-| Min/max toàn tập, append-only | Có | \(O(1)\) ngoài dữ liệu đầu vào |
-| Average | Có | `sum + count` hoặc thuật toán online phù hợp |
-| Group-by, một khóa | Có | \(O(K)\) nếu chưa sort; có thể quét từng nhóm khi đã sort |
-| Group-by khóa ghép/window | Có | Cardinality của `(key, window)` |
-| Exact distinct | Có thể nhận dần | Thường cần giữ tập giá trị/ID phân biệt, hoặc xử lý ngoài RAM |
-| Bloom filter/approx distinct | Có, nếu được phép xấp xỉ | Sai số/false positive, phạm vi reset |
-| Sort toàn tập | Không xuất được thứ tự cuối tùy ý ngay | Buffer, external sort, merge |
-| Exact median/percentile | Có kỹ thuật online/stateful | Không mặc nhiên \(O(1)\) chính xác trên miền bất kỳ |
-| Top-K đúng K phần tử append-only | Có | Min-heap \(O(K)\) |
-| Top-K gồm tất cả hòa ranh giới | Có điều kiện | Output và ứng viên bằng ngưỡng có thể lớn hơn K nhiều |
-| Hash join với bảng tham chiếu nhỏ | Có thể quét phía fact | Giữ/index phía dimension |
-| Join hai stream | Có | State chờ hai phía, window/TTL |
-| Dedup chính xác toàn lịch sử | Có thể nhận dần | Phải nhớ ID đã xử lý hoặc có kho bền vững |
-| Cập nhật/xóa trong state | Có | Before image, revision, khả năng rút đóng góp |
+| Per-row filter/normalize | Yes | Current record, parser/buffers |
+| Global count/sum | Yes | \(O(1)\) accumulator |
+| Global min/max, append-only | Yes | \(O(1)\) beyond input data |
+| Average | Yes | `sum + count` or suitable online algorithm |
+| Single-key group-by | Yes | \(O(K)\) if unsorted; single-group scan when sorted |
+| Composite-key / windowed group-by | Yes | Cardinality of `(key, window)` |
+| Exact distinct | Can ingest incrementally | Usually requires storing distinct values/IDs or external storage |
+| Bloom filter / approx distinct | Yes, if approximation allowed | Error rate / false positives, reset scope |
+| Full sort | Cannot immediately emit final arbitrary order | Buffers, external sort, merge |
+| Exact median/percentile | Stateful/online techniques exist | Not inherently \(O(1)\) exact over arbitrary domains |
+| Exact-K Top-K append-only | Yes | Min-heap \(O(K)\) |
+| Top-K including boundary ties | Conditionally | Output and tied candidates may far exceed K |
+| Hash join with small reference table | Can scan fact side | Retain/index dimension side |
+| Join two streams | Yes | Two-sided waiting state, windows/TTL |
+| Full-history exact dedup | Can ingest incrementally | Must remember seen IDs or use durable store |
+| Stateful updates/deletes | Yes | Before-images, revisions, contribution retraction |
 
-**Phát biểu quan trọng:** “online” hay “streaming” **không đồng nghĩa** “bộ nhớ không đổi”. Một thuật toán có thể xử lý input từng phần tử nhưng vẫn tích lũy một tập `HashSet` lớn theo thời gian.
+**Key statement:** "online" or "streaming" **does not mean** "constant memory." An algorithm can process input one element at a time while growing a massive `HashSet` over time.
 
-### 8.1. Top-K không cần sort mọi bản ghi
+### 8.1. Top-K Without Sorting Everything
 
-Nếu chỉ cần **đúng K bản ghi có giá trị lớn nhất** và có comparator tổng xác định, min-heap kích thước K có thể duyệt N dòng, thường với \(O(N\log K)\) thời gian và \(O(K)\) bộ nhớ cho heap.
+If you need **exactly K largest records** under a total deterministic comparator, a size-K min-heap traverses N rows typically in \(O(N\log K)\) time and \(O(K)\) heap memory.
 
-Nhưng nếu yêu cầu **trả tất cả bản ghi bằng giá trị của người ở vị trí K**, output có thể lớn hơn K rất nhiều. Khi nguồn cho phép đọc lại, có thể tính ngưỡng K ở lượt một rồi quét lượt hai để **phát mọi bản ghi đạt ngưỡng**, không giữ tất cả trong heap.
+However, if the requirement is **returning every record tied with the K-th place value**, output can far exceed K. When the source is re-readable, pass 1 can determine the K-th threshold and pass 2 can **emit all records meeting the threshold**, avoiding retaining them all in the heap.
 
-Nếu điểm/các bản ghi **có thể bị cập nhật hoặc xóa**, min-heap chỉ chứa K mục hiện tại không đủ để tìm mục thay thế tốt nhất khi một mục bị xóa; cần state hỗ trợ nhiều ứng viên hoặc tái tính phạm vi.
+If scores/records **can be updated or deleted**, a min-heap holding only K items lacks information to find the next-best replacement when a top item is deleted; richer candidate state or scoped recomputation is required.
 
-### 8.2. Distinct chính xác và xấp xỉ
+### 8.2. Exact vs Approximate Distinct
 
-Đếm số `customerId` khác nhau bằng `HashSet` có bộ nhớ tăng theo số ID phân biệt. Nếu chỉ cần ước lượng cardinality, các cấu trúc như **HyperLogLog** có thể dùng bộ nhớ giới hạn với **sai số thống kê**, nhưng không trả lại danh sách ID và không được dùng như đếm chính xác khi hợp đồng yêu cầu tuyệt đối.
+Counting distinct `customerId` values with a `HashSet` scales memory with distinct ID count. When only a cardinality estimate is needed, sketches like **HyperLogLog** use bounded memory with **statistical error**, yet cannot return the ID list and must not replace exact counts when contracts require exactness.
 
-**Bloom filter** trả lời câu hỏi “có thể đã thấy ID này hay chưa” với khả năng **false positive** (khẳng định có thể đã thấy dù thực tế chưa), nên **không nên thay thế dedup chính xác cho khoản thu tài chính** nếu false positive khiến bỏ mất sự kiện hợp lệ.
+**Bloom filters** answer "might this ID have been seen?" with possible **false positives** (claiming an unseen ID may have been seen), so **never replace exact financial payment deduplication** with a Bloom filter if false positives drop valid revenue.
 
-Chọn xấp xỉ phải ghi rõ **sai số, tỷ lệ false positive, kích thước, cách hợp nhất và điều kiện reset**, đồng thời xác nhận nghiệp vụ chấp nhận được.
+Choosing approximation requires stating **error bounds, false-positive rate, sizing, merge rules, and reset conditions**, plus business sign-off.
 
-## 9. Java Stream API: lazy không có nghĩa memory-bounded
+## 9. Java Stream API: Lazy Does Not Mean Memory-Bounded
 
-### 9.1. Những phép thường dùng ít trạng thái liên phần tử
+### 9.1. Operations Typically Using Minimal Cross-Element State
 
-Các phép như `map`, `filter`, `peek` (khi dùng quan sát đúng cách) và một số `flatMap` có thể chạy từng phần tử. `Files.lines(path)` cũng cung cấp nguồn dòng **lười**; bản thân nó không có nghĩa nạp toàn file.
+Operations such as `map`, `filter`, `peek` (when used properly for observation), and certain `flatMap` chains can run element-by-element. `Files.lines(path)` also supplies lines **lazily**; by itself it does not load the entire file.
 
 ~~~java
 try (var lines = java.nio.file.Files.lines(path)) {
@@ -692,52 +692,52 @@ try (var lines = java.nio.file.Files.lines(path)) {
 }
 ~~~
 
-Đây là đoạn minh họa có `path`, không phải chương trình độc lập. `count` là terminal reduction với bộ đếm, không cần `toList`. Cần **đóng stream** như trong try-with-resources.
+This illustrative snippet assumes `path` exists; it is not a standalone program. `count` is a terminal reduction using a counter without `toList`. You must **close the stream**, as done via `try-with-resources`.
 
-### 9.2. Những phép có thể tích lũy nhiều dữ liệu
+### 9.2. Operations That Can Accumulate Large Data
 
 ~~~java
-// Có thể giữ toàn bộ kết quả.
+// Can retain the entire result.
 var all = lines.toList();
 
-// Sắp xếp toàn tập thường cần giữ nhiều dữ liệu.
+// Full sort typically needs to buffer data.
 var sorted = lines.sorted().toList();
 
-// Distinct thường giữ set giá trị đã thấy.
+// Distinct typically retains a set of seen values.
 var unique = lines.distinct().count();
 
-// groupingBy mặc định tạo list cho mỗi khóa.
+// Default groupingBy creates a list per key.
 var groups = payments.stream()
     .collect(Collectors.groupingBy(Payment::accountId));
 ~~~
 
-Các dòng trên chỉ **minh họa độc lập**, không dùng cùng một stream `lines` đã bị tiêu thụ: Java Stream là nguồn một-lần, gọi hai terminal operation trên cùng instance sẽ lỗi. Vấn đề cần rút ra là **nguồn lazy không vô hiệu hóa bộ nhớ của thao tác downstream**.
+These lines are **independent illustrations**—never call multiple terminal operations on the same consumed `lines` stream, as Java Streams are single-use. The lesson is that **a lazy source does not eliminate downstream operator memory**.
 
-`Collectors.groupingBy(key, counting())` hoặc `toMap(key, value, merge)` giảm bộ nhớ so với `groupingBy(key)` giữ list, nhưng vẫn giữ một mục cho mỗi khóa phân biệt. `sorted` trên file rất lớn phải được thay bằng **external sort** hoặc công cụ có spill/state backend rõ ràng.
+`Collectors.groupingBy(key, counting())` or `toMap(key, value, merge)` uses less memory than `groupingBy(key)` keeping lists, yet still holds one entry per distinct key. `sorted` on huge files must be replaced by **external sort** or an engine with explicit spill/state backends.
 
-### 9.3. Parallel stream và trạng thái chia sẻ
+### 9.3. Parallel Streams and Shared State
 
-Không viết `parallelStream().forEach(x -> sharedHashMap.put(...))` rồi kỳ vọng kết quả đúng khi nhiều thread cập nhật cùng map. Bộ tổng hợp song song cần **collector với đặc tính phù hợp**, phép combine hợp lệ và trạng thái được phân chia/an toàn; với join/stateful streaming, chọn engine hỗ trợ keyed state và checkpoint.
+Never write `parallelStream().forEach(x -> sharedHashMap.put(...))` expecting safe concurrent updates to a plain map. Parallel aggregation needs **collectors with proper characteristics**, valid combiners, and partitioned/safe state; for joins and stateful streaming, choose an engine supporting keyed state and checkpoints.
 
-Ngay cả khi parallelism cải thiện throughput, **nhiều buffer/task đồng thời có thể tăng peak memory**. Cần benchmark heap/RSS và số worker thực tế thay vì tăng thread không giới hạn.
+Even when parallelism raises throughput, **multiple concurrent buffers/tasks can increase peak memory**. Benchmark heap/RSS and real worker counts instead of scaling threads blindly.
 
-## 10. Batch, micro-batch và streaming liên tục
+## 10. Batch, Micro-Batch, and Continuous Streaming
 
-### 10.1. Batch theo tệp lớn
+### 10.1. Large-File Batch
 
-Với batch, ta thường có **tập dữ liệu hữu hạn** và mốc kết thúc rõ. Có thể:
+In batch processing, you generally have a **bounded dataset** and a clear completion point. You can:
 
-- Quét tuần tự rồi aggregate nhỏ.
-- Sort ngoài bộ nhớ để gộp nhóm chính xác.
-- Partition tệp rồi xử lý từng phần với merge.
-- Ghi output tạm, kiểm tra manifest/count/sum rồi publish.
-- Khi thất bại, chạy lại từ immutable snapshot theo run ID.
+- Scan sequentially into small aggregates.
+- External-sort to group accurately.
+- Partition files, process parts, and merge.
+- Write temporary output, verify manifests/counts/sums, then publish.
+- On failure, rerun from an immutable snapshot by run ID.
 
-Nếu batch đã ghi một nửa output rồi chết, không được coi file đó là kết quả cuối. Thiết kế **staging → validation → publish** giúp tránh công bố dữ liệu chưa hoàn thành; với nhiều file/partition cần một **manifest/commit marker** nhất quán, không chỉ rename một tệp.
+If a batch writes half its output and crashes, that file must never be treated as final. A **staging → validation → publish** pipeline prevents exposing partial results; across multiple files/partitions, use an atomic **manifest/commit marker**, not just a single file rename.
 
-### 10.2. Micro-batch
+### 10.2. Micro-Batch
 
-Với micro-batch, dữ liệu của một nhóm có thể rải trên nhiều lô:
+In micro-batching, records for one group can span multiple batches:
 
 ~~~text
 batch-001: A@10:00 += 100000
@@ -745,210 +745,210 @@ batch-002: A@10:00 += 50000
 batch-003: replay batch-002
 ~~~
 
-Không thể coi tổng mỗi micro-batch là tổng cuối của nhóm mà không **merge state xuyên batch**. Khi batch bị replay, phải có batch ID/offset/idempotency để không cộng thêm một lần.
+You cannot treat each micro-batch's total as the final group total without **merging state across batches**. When a batch replays, batch IDs/offsets/idempotency are required so it is not added twice.
 
-Giới hạn batch size giúp hạn chế lượng bản ghi **đang xử lý**, nhưng state xuyên batch và số batch **đang đợi ghi** vẫn phải có cận hoặc backend phù hợp.
+Capping batch size limits **in-flight** records, yet cross-batch state and **queued batches waiting to write** still need bounds or proper state backends.
 
-### 10.3. Streaming: không biết khi nào input kết thúc
+### 10.3. Streaming: Unknown Input Termination
 
-Trong một stream chạy liên tục, state theo `(accountId, minuteStartUtc)` có thể tăng theo:
+In a continuous stream, state for `(accountId, minuteStartUtc)` can grow with:
 
-- Số tài khoản đang hoạt động.
-- Số cửa sổ còn được giữ.
-- Sự kiện đến muộn.
-- ID dedup còn trong retention.
-- Bản ghi hai phía đang chờ join.
+- Active account count.
+- Number of retained open windows.
+- Late events.
+- Dedup IDs within retention.
+- Two-sided pending join records.
 
-Cần định nghĩa **event time, window, watermark, allowed lateness, state retention/TTL và output correction**. Nếu chỉ dùng `processedAt` thay vì `eventTime`, sự kiện đến muộn có thể bị gán vào phút sai.
+Define **event time, windows, watermarks, allowed lateness, state retention/TTL, and output corrections**. Using `processedAt` instead of `eventTime` assigns late events to the wrong minute.
 
-**Watermark không chứng minh tuyệt đối mọi sự kiện cũ đã tới.** Khi evict state, phải có chính sách đối với dữ liệu đến sau: sửa output, đưa vào backfill/quarantine hay loại theo hợp đồng đã công bố. Tránh mô tả TTL như một bảo đảm nghiệp vụ tự động.
+**Watermarks do not prove no older events remain.** When evicting state, define a policy for late arrivals: revise output, route to backfill/quarantine, or drop per published contract. Never treat TTL as an automatic business guarantee.
 
-### 10.4. Xử lý phân tán
+### 10.4. Distributed Processing
 
-Trong hệ phân tán, mỗi worker có thể aggregate **cục bộ**, sau đó shuffle/merge trạng thái theo khóa. Cần bảo đảm:
+In distributed systems, each worker can aggregate **locally**, then shuffle/merge state by key. Ensure:
 
-1. Cùng một khóa logic có **một kết quả cuối nhất quán**, dù có nhiều partial aggregates.
-2. Phép merge phù hợp với **kiểu state**; average cần `(sum,count)`.
-3. Một thay đổi UPDATE chuyển khóa cần **rút đóng góp cũ và thêm vào nhóm mới**.
-4. **Checkpoint và source progress** được khôi phục nhất quán khi worker fail/rebalance.
-5. **Hot key/skew** không làm một worker hoặc sink quá tải không kiểm soát.
-6. Bộ nhớ được theo dõi trên **từng worker**, không chỉ tổng cluster.
+1. One logical key yields **one consistent final result**, despite multiple partial aggregates.
+2. Merge functions match **state types**; averages require `(sum,count)`.
+3. An UPDATE changing a key must **retract the old contribution and add to the new group**.
+4. **Checkpoints and source progress** restore consistently on worker failure/rebalance.
+5. **Hot keys/skew** do not overwhelm one worker or sink unchecked.
+6. Memory is monitored **per worker**, not just cluster-wide totals.
 
-Không nên gọi một `java.util.stream.Stream` trên `List` là “distributed streaming”: nó không cung cấp watermark, state backend, transactional sink hay rescaling.
+Do not call a `java.util.stream.Stream` over a `List` "distributed streaming": it lacks watermarks, state backends, transactional sinks, and rescaling.
 
-## 11. Backpressure: giới hạn dữ liệu đang bay
+## 11. Backpressure: Bounding In-Flight Data
 
-Ngay cả khi mỗi phép biến đổi chỉ dùng state nhỏ, pipeline vẫn có thể đầy RAM nếu **producer nhanh hơn consumer**.
+Even if each transform uses minimal state, a pipeline can still exhaust RAM when **producers outpace consumers**.
 
-Giả sử nguồn tạo 12.000 bản ghi/giây, sink chỉ ghi được 9.000 bản ghi/giây. Backlog tăng khoảng:
+Suppose the source emits 12,000 records/sec while the sink writes only 9,000 records/sec. Backlog grows at roughly:
 
 \[
-12000-9000=3000\ \text{bản ghi/giây}.
+12000-9000=3000\ \text{records/second}.
 \]
 
-Sau một phút là **180.000 bản ghi chờ** nếu không có điều tiết. Nếu mỗi bản ghi chiếm trung bình 1 KiB payload, riêng payload chờ đã xấp xỉ **176 MiB**; object overhead và các buffer còn chưa tính.
+After one minute, **180,000 records are queued** if unthrottled. At 1 KiB average payload per record, queued payloads alone consume roughly **176 MiB**, excluding object overhead and buffers.
 
-### 11.1. Bộ đệm có giới hạn
+### 11.1. Bounded Buffers
 
-Một ví dụ queue giữa hai stage:
+A queue between two stages:
 
 ~~~java
 java.util.concurrent.BlockingQueue<Payment> queue =
     new java.util.concurrent.ArrayBlockingQueue<>(2000);
 
-// Producer: có thể bị chặn khi queue đầy.
+// Producer: blocks when the queue is full.
 queue.put(payment);
 
-// Consumer: chờ đến khi có phần tử.
+// Consumer: waits until an element is available.
 Payment next = queue.take();
 ~~~
 
-Đoạn mã này chỉ minh họa khi đã có `Payment`, xử lý interruption, shutdown, retry, nhiều thread và record size vẫn cần thiết kế riêng. Queue giới hạn **số phần tử**, không giới hạn byte khi một bản ghi có thể cực lớn.
+This snippet illustrates usage given `Payment`; interruption, shutdown, retries, multi-threading, and record sizes still require explicit handling. The queue bounds **element count**, not byte size when individual records can be huge.
 
-### 11.2. Phương án điều tiết
+### 11.2. Throttling Strategies
 
-- **Pull-based:** chỉ đọc nguồn tiếp khi downstream có khả năng xử lý.
-- **Bounded queue:** chặn hoặc chậm producer thay vì tích lũy vô hạn trong heap.
-- **Batch size và in-flight limit:** giới hạn đồng thời, số request lookup, số writer.
-- **Durable broker/spool:** giữ backlog trên đĩa/hạ tầng phù hợp khi nguồn không thể pause.
-- **Scale-out có kiểm chứng:** thêm consumer khi partition/state cho phép, vẫn chú ý hot key và sink bottleneck.
-- **Admission control/dead-letter theo hợp đồng:** bản ghi sai có thể cách ly; không được im lặng bỏ bản ghi tài chính hợp lệ chỉ vì đầy hàng đợi.
+- **Pull-based:** fetch more source data only when downstream has capacity.
+- **Bounded queues:** block or slow producers rather than accumulating unboundedly in heap.
+- **Batch size and in-flight limits:** cap concurrency, lookup requests, and writers.
+- **Durable brokers/spools:** buffer backlogs on disk/infrastructure when live sources cannot pause.
+- **Verified scale-out:** add consumers when partitions/state permit, watching hot keys and sink bottlenecks.
+- **Contractual admission control / dead-letter:** bad records can be quarantined; never silently drop valid financial records just because a queue is full.
 
-Chỉ đo `average throughput` là chưa đủ; cần **p95/p99 latency, queue depth, lag, state size, RSS, GC, lỗi retry và thời gian phục hồi**.
+Measuring `average throughput` alone is insufficient; track **p95/p99 latency, queue depth, lag, state size, RSS, GC, retry failures, and recovery time**.
 
-## 12. Dedup, UPDATE/DELETE và lưu trạng thái ít nhưng đủ
+## 12. Dedup, UPDATE/DELETE, and Minimal Sufficient State
 
-### 12.1. Xử lý một lượt không tự chống phát lại
+### 12.1. Single-Pass Processing Does Not Automatically Prevent Replays
 
-Trong ví dụ tệp mục 6, mỗi dòng được cộng một lần **theo vị trí vật lý trong file**. Nếu `P2` xuất hiện hai lần do retry, kết quả sẽ cộng hai lần. Thuật toán dùng một accumulator không có khả năng phát hiện điều đó.
+In the file example in Section 6, each line is summed once **by its physical position in the file**. If `P2` appears twice due to a retry, the sum counts it twice. An accumulator alone cannot detect duplicates.
 
-Cần quyết định:
+Decide:
 
-- Dữ liệu nguồn là **snapshot đã dedup** hay event log có thể phát lại?
-- Khóa sự kiện là `eventId`, còn khóa trạng thái nghiệp vụ có thể là `paymentId + revision`?
-- Trong bao lâu một ID phải được nhớ để ngăn duplicate?
-- Nếu cần dedup chính xác qua hàng tỷ ID, có kho/partition/sort nào ngoài RAM?
-- Nếu cùng ID nhưng payload mâu thuẫn, có báo lỗi thay vì lặng lẽ bỏ?
+- Is the source a **deduplicated snapshot** or a replayable event log?
+- Is the event key `eventId`, while business entity state is keyed by `paymentId + revision`?
+- How long must an ID be remembered to prevent duplicates?
+- If exact deduplication spans billions of IDs, what out-of-RAM store/partitioning/sorting exists?
+- When the same ID carries conflicting payloads, do you raise an error instead of dropping silently?
 
-Không nên thay dedup chính xác bằng Bloom filter rồi coi false positive là chấp nhận được nếu có thể làm rơi khoản thu hợp lệ.
+Do not replace exact deduplication with a Bloom filter and accept false positives if that can drop valid financial payments.
 
-### 12.2. Cập nhật thay thế cần rút đóng góp cũ
+### 12.2. Mutating Updates Require Retracting Old Contributions
 
-Nếu một khoản thu P2 ban đầu là 50000 VND, sau sửa thành 80000 VND, có hai lựa chọn:
+If payment P2 was initially 50,000 VND and is later updated to 80,000 VND, there are two choices:
 
-- Quét **snapshot mới** đã chốt rồi tính lại, không giữ lịch sử ở bước tổng.
-- Duy trì **state theo paymentId**; khi nhận revision mới, rút 50000 rồi cộng 80000, cùng cơ chế dedup/version/transaction.
+- Scan the finalized **new snapshot** and recompute without keeping per-payment history at the aggregation stage.
+- Maintain **state by paymentId**; on a new revision, subtract 50,000 and add 80,000 alongside dedup/version/transaction checks.
 
-Tính sai:
+Wrong calculation:
 
 ~~~text
 old sum = 150000
 UPDATE P2 afterAmount = 80000
-Sai: new sum = 150000 + 80000 = 230000
-Đúng: new sum = 150000 - 50000 + 80000 = 180000
+Wrong: new sum = 150000 + 80000 = 230000
+Right: new sum = 150000 - 50000 + 80000 = 180000
 ~~~
 
-Nếu UPDATE đổi `accountId` hoặc `eventTime`, cần rút khỏi **khóa cũ** và thêm vào **khóa mới**. Nếu hệ thống chỉ giữ aggregate theo khóa mà không giữ đóng góp theo paymentId hoặc before image, không thể luôn sửa chính xác mà không đọc lại nguồn.
+If an UPDATE changes `accountId` or `eventTime`, retract from the **old key** and add to the **new key**. If the system only stores per-key aggregates without per-payment contributions or before-images, it cannot always update accurately without re-reading the source.
 
-### 12.3. Trạng thái nhỏ có thể không đủ cho phép không đảo ngược
+### 12.3. Small State May Not Suffice for Non-Invertible Operations
 
-Với `MIN`, nếu đã giữ min=3 trong nhóm [3,5,8] rồi DELETE bản ghi 3, không thể suy ra min mới là 5 chỉ từ min cũ và thao tác DELETE. Cần multiset/index, ứng viên còn lại hoặc **recompute nhóm**.
+For `MIN`, if you stored min=3 over `[3,5,8]` and then DELETE record 3, you cannot deduce the new min=5 solely from the old min and the DELETE. You need a multiset/index, remaining candidates, or **group recomputation**.
 
-Tương tự, Top-K thay đổi/xóa hoặc exact distinct có thể cần trạng thái lớn hơn accumulator count/sum. Khi giới hạn RAM, một chiến lược hợp lý là **tính tăng dần những phần dễ cập nhật**, còn **recompute các nhóm/partition khó** theo nguồn có thẩm quyền.
+Similarly, mutable/deletable Top-K or exact distinct counts often require more state than count/sum accumulators. Under tight RAM limits, a sound strategy is **incrementally updating invertible metrics** while **recomputing non-invertible groups/partitions** from an authoritative source.
 
-## 13. Checkpoint, replay và công bố đầu ra
+## 13. Checkpoints, Replays, and Publishing Output
 
-### 13.1. Khi nào có thể đọc lại từ đầu?
+### 13.1. When Can You Restart from the Beginning?
 
-Nếu job batch đọc một immutable snapshot và chỉ xuất một tệp versioned, cách phục hồi đơn giản có thể là **xóa staging file chưa công bố và chạy lại cả snapshot**. Không nhất thiết phải checkpoint sau mỗi dòng.
+If a batch job reads an immutable snapshot and emits a single versioned file, simple recovery is **deleting the unpublished staging file and rerunning the whole snapshot**. Mid-file checkpoints are not always necessary.
 
-Với tệp 80 GiB và thời gian xử lý dài, có thể cần checkpoint để tiết kiệm thời gian retry. Nhưng checkpoint một chương trình chỉ giữ một accumulator **không đơn giản chỉ lưu sum**:
+For an 80 GiB file with long runtime, checkpointing saves retry time. Yet checkpointing an accumulator program **is more than saving `sum`**:
 
-- Cần vị trí đọc **đáng tin cậy** (offset, file fingerprint/version, decoder state).
-- Cần khóa nhóm hiện tại, count và sum, phiên bản code/rule.
-- Cần vị trí output đã ghi và cách **truncate/rollback hoặc ghi idempotent**.
-- Nếu nguồn đổi giữa chừng, vị trí đọc cũ có thể không còn đúng.
+- You need a **reliable read position** (offset, file fingerprint/version, decoder state).
+- You need the current group key, count, sum, and code/rule versions.
+- You need the output write position and a way to **truncate/rollback or write idempotently**.
+- If the source mutates mid-way, saved read positions become invalid.
 
-Nếu lưu state nhưng đã ghi kết quả nhóm ra output mà checkpoint chưa xác nhận, replay có thể **ghi trùng nhóm**. Cần checkpoint/commit và cơ chế publish nhất quán.
+If state is saved and a group was written to output before the checkpoint confirmed, replay can **write duplicate groups**. Checkpoints/commits and publishing must align consistently.
 
-### 13.2. Exactly-once là thuộc tính toàn chuỗi
+### 13.2. Exactly-Once Is an End-to-End Property
 
-Một bộ xử lý có state backend và checkpoint chưa chắc bảo đảm API hoặc database sink nhận kết quả **đúng một lần**. Phải làm rõ:
+Having a stateful engine with checkpoints does not guarantee an external API or database sink receives results **exactly once**. Clarify:
 
 ~~~text
 Source position / snapshot version
     + processing state
     + dedup/change IDs
     + output version / commit
-    = ranh giới có thể khôi phục nhất quán
+    = consistently recoverable boundary
 ~~~
 
-Một lựa chọn là ghi kết quả dưới **khóa đầu ra ổn định**, ví dụ `(accountId, minuteStartUtc, reportVersion)` và dùng upsert/snapshot replacement thay vì append vô điều kiện. Khi engine gửi lại cùng kết quả sau crash, sink không tạo hai bản tổng độc lập.
+One approach writes outputs under **stable output keys**, e.g., `(accountId, minuteStartUtc, reportVersion)`, using upserts or snapshot replacement instead of blind appends. When replayed after a crash, the sink does not create duplicate summary rows.
 
-Nếu output là **delta** cần cộng, idempotency phải ở cấp **change/delta ID**; consumer không được cộng lại một delta do retry. Nếu output là **giá trị tổng mới**, consumer phải **thay thế**, không cộng tổng mới vào tổng cũ.
+If output consists of additive **deltas**, idempotency must operate at the **change/delta ID** level so consumers never reapply retried deltas. If output consists of **full new totals**, consumers must **replace**, not add the new total onto the old total.
 
-### 13.3. Dữ liệu đến muộn và revision
+### 13.3. Late Data and Revisions
 
-Với window theo event time, một bản ghi xảy ra lúc 10:00 có thể tới lúc 10:03. Nếu window 10:00 đã công bố, cần:
+With event-time windows, a record occurring at 10:00 might arrive at 10:03. If the 10:00 window was already published, you must:
 
-1. Kiểm tra chính sách allowed lateness hoặc correction.
-2. Khôi phục/tìm state đủ để cập nhật nhóm cũ.
-3. Phát **output revision** hoặc adjustment rõ ngữ nghĩa.
-4. Giữ lineage, version và dấu vết để downstream biết bản cũ đã bị thay thế.
-5. Đối soát tổng theo khóa, không chỉ tổng tất cả thời gian.
+1. Check allowed lateness or correction policies.
+2. Locate/restore sufficient state to update the prior group.
+3. Emit a clearly semantic **output revision** or adjustment.
+4. Preserve lineage, versions, and audit trails so downstream knows old versions were superseded.
+5. Reconcile totals by key, not just grand all-time totals.
 
-Không nên lặng lẽ phân sự kiện muộn vào phút xử lý để tránh phải lưu state: cách đó **đổi ý nghĩa báo cáo**.
+Never silently assign late events to processing-time minutes just to avoid retaining state: doing so **alters the business meaning of the report**.
 
-## 14. Chọn chiến lược theo bài toán
+## 14. Choosing a Strategy by Problem Type
 
-| Yêu cầu | Thuật toán/kiến trúc gợi ý | Kiểm chứng bắt buộc |
+| Requirement | Recommended Algorithm/Architecture | Mandatory Verification |
 | --- | --- | --- |
-| Tổng mọi số tiền trên file lớn | Quét một lần, `long`/`BigDecimal` accumulator | Count, total, overflow, currency |
-| Tổng theo khóa, K nhỏ | Hash aggregate map trạng thái nhỏ | Cardinality, memory budget, count/sum |
-| Tổng theo khóa, input đã sort | Quét theo nhóm, flush khi khóa đổi | Thứ tự khóa, nhóm cuối, record dài |
-| Tổng theo khóa, input chưa sort và K lớn | External sort hoặc partition/spill | Disk budget, merge, mất/nhân hàng |
-| Top-K đúng K append-only | Min-heap kích thước K | Comparator ổn định, tie policy |
-| Distinct exact với ID rất nhiều | External sort, partition hoặc state store | Dedup horizon, ID conflict |
-| Join fact lớn, dimension nhỏ | Giữ dimension map, quét fact | Uniqueness, reference version |
-| Join hai bảng lớn | Sort-merge/partitioned hash join | Cardinality, skew, memory/I/O |
-| Window streaming | Keyed/window state có TTL/checkpoint | Event time, late/correction |
-| Incremental UPDATE/DELETE | Before/after, state theo business key | Revision, retract, replay |
-| Độ chính xác không cần tuyệt đối | Sketch xấp xỉ đã được phê duyệt | Sai số, bias, false positive |
-| Nguồn không thể tạm dừng, sink chậm | Broker bền vững, in-flight limit | Backpressure, lag, disk capacity |
+| Total all amounts in huge file | Single scan, `long`/`BigDecimal` accumulator | Count, total, overflow, currency |
+| Totals by key, small K | Small-state hash aggregation map | Cardinality, memory budget, count/sum |
+| Totals by key, pre-sorted input | Group scan, flush on key change | Key ordering, final group, max line length |
+| Totals by key, unsorted & large K | External sort or partitioning/spill | Disk budget, merge, no lost/dup rows |
+| Exact-K Top-K append-only | Size-K min-heap | Deterministic comparator, tie policy |
+| Exact distinct with huge IDs | External sort, partitioning, or state store | Dedup horizon, ID conflicts |
+| Join large fact, small dimension | Map dimension, scan fact | Uniqueness, reference version |
+| Join two large tables | Sort-merge / partitioned hash join | Cardinality, skew, memory/I/O |
+| Streaming windows | Keyed/window state with TTL/checkpoints | Event time, late data/corrections |
+| Incremental UPDATE/DELETE | Before/after images, state by business key | Revisions, retractions, replay |
+| Approximate accuracy acceptable | Approved sketch structure | Error bounds, bias, false positives |
+| Unpausable source, slow sink | Durable broker, in-flight limits | Backpressure, lag, disk capacity |
 
-**Không có “một thuật toán incremental” phù hợp mọi phép toán.** Cần chọn thiết kế dựa trên **grain, thứ tự đầu vào, tính chính xác, loại thay đổi, kích thước state và khả năng phát lại**.
+**There is no single "incremental algorithm" fitting all operations.** Choose designs based on **grain, input ordering, accuracy, mutation patterns, state size, and replayability**.
 
-## 15. Kiểm thử và đối soát
+## 15. Testing and Reconciliation
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần phát hiện |
+| Scenario | Expected Outcome | Bug to Catch |
 | --- | --- | --- |
-| Năm khoản thu mẫu đã sort | 4 nhóm, count=5, total=290000 | Sai khóa hoặc mất bản ghi |
-| Nhóm cuối chỉ có một dòng | Nhóm vẫn được flush khi EOF | Quên ghi nhóm cuối |
-| Hai bản ghi cùng account và phút | Sum/count được gộp | Viết một dòng output mỗi input |
-| A@10:00 xuất hiện sau B@10:00 | Báo input không sort | Xuất hai tổng A@10:00 sai |
-| Timestamp cùng phút nhưng khác giây | Cùng minuteStartUtc | Group theo toàn timestamp |
-| Cùng instant có offset khác nhau | Cùng nhóm UTC nếu hợp đồng cho phép | So chuỗi thời gian thay vì Instant |
-| CSV có quoted commas | Parser đơn giản phải từ chối/đổi parser | Chia sai cột |
-| Dòng rất dài | Bị giới hạn theo chính sách | `readLine` cấp phát vô hạn |
-| Số tiền âm/0 ngoài hợp đồng | Báo lỗi, không mặc định | Tổng sai hoặc âm |
-| Tổng vượt `Long.MAX_VALUE` | Báo overflow | Wrap số nguyên |
-| Input rất lớn hơn heap | Peak memory nằm trong budget | `toList` hoặc map state tăng mãi |
-| K gần N | Spill/partition/state store | Tin rằng groupingBy luôn nhỏ |
-| Duplicate eventId | Loại trùng ở upstream hoặc phát hiện theo thiết kế | Cộng hai lần |
-| UPDATE/DELETE | Rút cũ, thêm mới hoặc full recompute | Cộng after image như INSERT |
-| Producer nhanh hơn consumer | Queue giới hạn, backpressure hoạt động | Tích lũy RAM vô hạn |
-| Crash trước publish | Output cũ nguyên vẹn, staging dọn/khôi phục | Công bố file dở |
-| Replay từ checkpoint | Không mất/nhân bản nhóm | Offset/state/output lệch |
-| Window nhận sự kiện muộn | Correction/late policy đúng | Gán theo giờ xử lý |
-| Parallelism tăng | Kết quả đúng và memory peak được đo | Race, nhiều buffer vượt budget |
+| Five sorted sample payments | 4 groups, count=5, total=290000 | Wrong key or dropped record |
+| Final group has one row | Group flushed at EOF | Forgot to emit final group |
+| Two records same account & minute | Sum/count merged | Emitting one output row per input |
+| A@10:00 appears after B@10:00 | Reports unsorted input | Emitting two wrong A@10:00 totals |
+| Same minute, different seconds | Same minuteStartUtc | Grouping by full timestamp |
+| Same instant, different offsets | Same UTC group if contracted | Comparing strings instead of Instants |
+| CSV with quoted commas | Simple parser rejects or proper parser used | Column misalignment |
+| Very long line | Bounded per policy | Unbounded `readLine` allocation |
+| Negative/zero amount outside contract | Raises error, no default | Wrong or negative totals |
+| Sum exceeds `Long.MAX_VALUE` | Detects overflow | Silent integer wrap-around |
+| Input vastly larger than heap | Peak memory stays within budget | `toList` or unbounded map growth |
+| K near N | Spill/partition/state store used | Assuming `groupingBy` is always tiny |
+| Duplicate eventId | Deduplicated upstream or caught per design | Double counting |
+| UPDATE/DELETE | Retracts old, adds new, or full recompute | Adding after-image like INSERT |
+| Producer faster than consumer | Bounded queue activates backpressure | Unbounded RAM growth |
+| Crash before publish | Prior output intact, staging cleaned/recovered | Exposing incomplete file |
+| Checkpoint replay | No lost or duplicated groups | Offset/state/output mismatch |
+| Window receives late event | Handled per correction/late policy | Bucketed by processing time |
+| Increased parallelism | Correct output and measured peak memory | Races, multiple buffers exceeding budget |
 
-### 15.2. Bất biến chính
+### 15.2. Core Invariants
 
-**Bất biến 1 — Bảo toàn count.** Với đầu vào là **năm khoản thu hợp lệ, đã dedup**, tổng count nhóm phải bằng 5.
+**Invariant 1 — Count conservation.** Given **five valid, deduplicated payments**, the sum of group counts must equal 5.
 
-**Bất biến 2 — Bảo toàn sum.** Với cùng đơn vị, không có filter hoặc chỉnh sửa khác:
+**Invariant 2 — Sum conservation.** Within one unit, with no further filtering or adjustment:
 
 \[
 \sum_{\text{input}} amountVnd
@@ -956,22 +956,22 @@ Không nên lặng lẽ phân sự kiện muộn vào phút xử lý để trán
 =290000.
 \]
 
-**Bất biến 3 — Một kết quả mỗi khóa.** Với thuật toán sorted scan, mỗi `(accountId, minuteStartUtc)` chỉ được phát **một kết quả cuối** trong một output version; dữ liệu không sort phải bị phát hiện.
+**Invariant 3 — One result per key.** In the sorted scan algorithm, each `(accountId, minuteStartUtc)` must emit **one final row** per output version; unsorted input must be detected.
 
-**Bất biến 4 — Kết quả không phụ thuộc kích thước chunk.** Với cùng snapshot, hợp đồng và cách merge đúng, dùng buffer 100 dòng hay 10.000 dòng phải cho cùng count/sum, dù hiệu năng thay đổi.
+**Invariant 4 — Result independent of chunk size.** Under the same snapshot, contract, and proper merging, 100-row buffers vs 10,000-row buffers must produce identical counts/sums even if performance differs.
 
-**Bất biến 5 — Không cộng trùng khi replay.** Một event đã có hiệu ứng không được đóng góp lần hai, nếu hợp đồng nguồn cho phép phát lại; cần dedup hoặc sink idempotent phù hợp.
+**Invariant 5 — No double-counting on replay.** An event whose effect is already recorded must not contribute a second time when sources replay; require deduplication or idempotent sinks.
 
-**Bất biến 6 — Đúng grain và thời gian.** Nhóm A/10:00 khác A/10:01; timestamp được chuẩn hóa đúng UTC trước khi tạo khóa.
+**Invariant 6 — Correct grain and time.** Group A/10:00 differs from A/10:01; timestamps are normalized to UTC before constructing keys.
 
-**Bất biến 7 — Cận tài nguyên được đo.** Kiểm thử với input lớn hơn heap phải xác nhận **RSS/heap/queue/state/disk** nằm trong giới hạn đã thiết kế. Một bài test chỉ có 100 dòng không chứng minh memory-bounded behavior.
+**Invariant 7 — Measured resource bounds.** Tests with inputs larger than heap must verify **RSS/heap/queues/state/disk** stay within budgeted bounds. A 100-row test does not prove memory-bounded behavior.
 
-**Bất biến 8 — Chỉ publish kết quả đã xác minh.** Khi parse lỗi, thiếu đĩa hoặc crash, consumer không được coi staging file là output đã hoàn tất.
+**Invariant 8 — Publish only verified results.** On parse failure, disk full, or crash, consumers must never treat staging files as completed output.
 
-### 15.3. Số liệu đối soát ví dụ
+### 15.3. Sample Reconciliation Figures
 
 ~~~text
-Input hợp lệ:
+Valid input:
     P1 A@10:00 100000
     P2 A@10:00  50000
     P4 A@10:01  30000
@@ -989,75 +989,75 @@ Total:
     sum   = 150000+30000+70000+40000
           = 290000 VND
 
-Trạng thái chính của sorted scan:
+Primary state of sorted scan:
     currentKey, currentCount, currentSum
-    không có List chứa mọi event
-    không có Map chứa mọi group
+    no List holding all events
+    no Map holding all groups
 ~~~
 
-### 15.4. Các metric vận hành
+### 15.4. Operational Metrics
 
-Nên theo dõi:
+Track:
 
-- **Input:** records/bytes đọc, records sai schema, độ dài record cực đại, tốc độ đọc.
-- **Thuật toán:** số nhóm, cardinality hiện hành, spill bytes/runs, thời gian sort/merge, lệch tải khóa.
-- **Bộ nhớ:** heap live/peak, RSS, GC pause, direct memory, state size, checkpoint bytes.
-- **Điều tiết:** input/output rate, queue depth, in-flight count, consumer lag, p95/p99 latency.
-- **Đúng đắn:** duplicate IDs, late events, sum/count trước–sau, mismatch theo khóa, retry/replay.
-- **Công bố:** run ID, source snapshot/checksum, rule/schema version, staging/final status, publish latency.
+- **Input:** records/bytes read, schema-invalid records, max record length, read rate.
+- **Algorithm:** group count, active cardinality, spill bytes/runs, sort/merge time, key skew.
+- **Memory:** live/peak heap, RSS, GC pauses, direct memory, state size, checkpoint bytes.
+- **Throttling:** input/output rates, queue depth, in-flight count, consumer lag, p95/p99 latency.
+- **Correctness:** duplicate IDs, late events, before/after sums/counts, per-key mismatches, retries/replays.
+- **Publishing:** run ID, source snapshot/checksum, rule/schema version, staging/final status, publish latency.
 
-Dữ liệu tài chính hoặc thông tin cá nhân trong staging/spill/log phải được bảo vệ theo quyền truy cập và chính sách lưu giữ; **không cần ghi nguyên payload** để chứng minh accumulator đã chạy đúng.
+Financial or personal data in staging/spill/logs must follow access control and retention policies; **there is no need to log raw payloads** to prove accumulators ran correctly.
 
-## 16. Bài tập vận dụng
+## 16. Applied Exercises
 
-**Bài 1 — Bộ nhớ hằng số.** Bạn chỉ cần tổng của 200 triệu số nguyên. Có cần đọc tất cả vào `List<Long>` không?
+**Exercise 1 — Constant memory.** You only need the sum of 200 million integers. Do you need to read them all into a `List<Long>`?
 
-**Đáp án:** Không. Duyệt nguồn tuần tự, giữ một accumulator phù hợp và kiểm tra overflow; bộ nhớ cho tổng là gần \(O(1)\) ngoài buffer và bản ghi hiện tại.
+**Answer:** No. Stream the source sequentially, maintain an appropriate accumulator, and check for overflow; memory for the sum is near \(O(1)\) aside from I/O buffers and the current record.
 
-**Bài 2 — Nhiều khóa.** Nguồn có 200 triệu dòng nhưng mỗi dòng dùng một khóa khác nhau. `groupingBy(key, counting())` có bảo đảm heap nhỏ không?
+**Exercise 2 — Many keys.** A source has 200 million rows, each with a distinct key. Does `groupingBy(key, counting())` guarantee a small heap?
 
-**Đáp án:** Không. Nó có thể giữ khoảng 200 triệu mục state. Cần external sort, partition/spill, state backend hoặc thay đổi phạm vi bài toán.
+**Answer:** No. It could retain roughly 200 million state entries. You need external sort, partitioning/spill, a state backend, or a narrowed problem scope.
 
-**Bài 3 — Thứ tự nguồn.** Tệp có khóa [A, B, A]. Vì sao thuật toán flush nhóm khi khóa đổi không đủ nếu bỏ kiểm tra?
+**Exercise 3 — Source order.** A file has keys `[A, B, A]`. Why is flushing groups on key change insufficient if order validation is omitted?
 
-**Đáp án:** Nó xuất hai nhóm A riêng biệt, khiến output không còn một dòng cuối cho mỗi khóa. Cần sort đúng khóa trước, hoặc dùng hash aggregate/merge các kết quả bộ phận.
+**Answer:** It emits two separate A groups, violating one final row per key. Sort properly by key first, or use hash aggregation / partial aggregate merging.
 
-**Bài 4 — UPDATE.** Tổng cũ 150000, một payment thay đổi 50000 → 80000. Nếu dùng incremental recomputation, tổng đúng là bao nhiêu?
+**Exercise 4 — UPDATE.** Prior sum is 150,000; one payment changes from 50,000 → 80,000. Using incremental recomputation, what is the correct new sum?
 
-**Đáp án:** \(150000-50000+80000=180000\). Phải có before image hoặc trạng thái cũ đáng tin, không cộng after image như sự kiện mới.
+**Answer:** \(150000-50000+80000=180000\). Requires a reliable before-image or prior state, never adding the after-image as a new event.
 
-**Bài 5 — Trung bình phân tán.** Worker 1 có `sum=300,count=2`, worker 2 có `sum=100,count=1`. Trung bình cuối là bao nhiêu?
+**Exercise 5 — Distributed average.** Worker 1 has `sum=300,count=2`, worker 2 has `sum=100,count=1`. What is the final average?
 
-**Đáp án:** \((300+100)/(2+1)=133{,}333\ldots\), không phải trung bình hai average của worker.
+**Answer:** \((300+100)/(2+1)=133{.}333\ldots\), not the unweighted average of the two worker averages.
 
-**Bài 6 — Distinct.** Dùng Bloom filter để bỏ bản ghi có vẻ trùng trong một báo cáo tiền thu chính xác có rủi ro gì?
+**Exercise 6 — Distinct.** What is the risk of using a Bloom filter to drop apparently duplicate records in an exact revenue report?
 
-**Đáp án:** False positive có thể khiến bỏ bản ghi **chưa từng thấy**, dẫn đến thiếu khoản thu. Dùng dedup chính xác hoặc cơ chế bền vững khác nếu nghiệp vụ không chấp nhận sai số.
+**Answer:** False positives can drop **never-before-seen** valid records, causing missing revenue. Use exact deduplication or durable unique checks if errors are unacceptable.
 
-**Bài 7 — Streaming window.** Event phát sinh 10:00 nhưng nhận 10:03. Vì sao không được tự gắn vào phút 10:03 khi báo cáo theo event time?
+**Exercise 7 — Streaming window.** An event occurs at 10:00 but arrives at 10:03. Why must you not bucket it into 10:03 when reporting by event time?
 
-**Đáp án:** Vì làm đổi grain thời gian và sai kết quả phút 10:00. Cần chính sách late event/correction và state hoặc backfill phù hợp.
+**Answer:** Doing so alters the time grain and falsifies the 10:00 minute's result. Apply a late-event/correction policy with appropriate state or backfill.
 
-**Bài 8 — Backpressure.** Producer tạo 12.000 record/giây, consumer chỉ xử lý 9.000. Sau 60 giây backlog tăng khoảng bao nhiêu nếu không điều tiết?
+**Exercise 8 — Backpressure.** A producer generates 12,000 records/sec while the consumer handles 9,000. After 60 seconds without throttling, roughly how much does the backlog grow?
 
-**Đáp án:** Khoảng \(3000\times60=180000\) record. Cần queue có giới hạn, giảm tốc nguồn hoặc broker bền vững và theo dõi byte/record.
+**Answer:** Roughly \(3000\times60=180000\) records. Use bounded queues, slow the source, or buffer in a durable broker while tracking bytes and record counts.
 
-**Bài 9 — Top-K có đồng hạng.** Yêu cầu Top 10 nhưng tất cả 50.000 người có cùng điểm ở vị trí thứ 10. Heap K=10 có đủ để xuất toàn bộ người đồng hạng không?
+**Exercise 9 — Top-K with ties.** You need the Top 10, yet 50,000 people tie for 10th place. Is a K=10 heap enough to emit everyone tied at that rank?
 
-**Đáp án:** Không. Có thể cần xác định ngưỡng ở lượt đầu và quét lại nguồn để ghi mọi người đạt ngưỡng, hoặc giữ ứng viên trong state/đĩa.
+**Answer:** No. You may need a first pass to find the threshold and a second pass to emit everyone meeting it, or hold tied candidates in state/disk.
 
-**Bài 10 — Crash khi ghi file.** Job đã ghi 80% output rồi parser gặp record sai. Vì sao staging file không nên được coi là báo cáo hoàn tất?
+**Exercise 10 — Crash while writing.** A job wrote 80% of output before the parser hit an invalid record. Why must the staging file not be treated as a finished report?
 
-**Đáp án:** Vì 20% còn lại chưa xử lý và các nhóm cuối chưa chắc đã flush. Chỉ publish sau khi xử lý, đóng file, kiểm tra đối soát và commit thành công.
+**Answer:** Because the remaining 20% was not processed and trailing groups may not be flushed. Publish only after processing, closing, reconciling, and committing succeed.
 
-**Bài 11 — Lựa chọn chiến lược.** Dữ liệu chưa sort, có vài triệu khóa và chỉ 256 MiB heap. Nên gọi `Files.lines(...).collect(groupingBy(...))` không?
+**Exercise 11 — Strategy selection.** Unsorted data has several million keys and only a 256 MiB heap. Should you run `Files.lines(...).collect(groupingBy(...))`?
 
-**Đáp án:** Không nên nếu cardinality vượt budget. Cân nhắc external sort + group scan, hash partition/spill hoặc state store phù hợp; kiểm tra disk, file descriptors, memory và các nhóm nóng.
+**Answer:** No, if cardinality exceeds budget. Consider external sort + group scan, hash partitioning/spill, or a suitable state store; verify disk, file descriptors, memory, and hot groups.
 
-**Bài 12 — Khởi động lại.** Sau checkpoint, nguồn gửi lại một đoạn đã xử lý và sink có kết quả cũ. Điều gì phải nhất quán để tránh cộng trùng?
+**Exercise 12 — Restart.** After a checkpoint, the source replays an already-processed segment while the sink holds old results. What must stay consistent to prevent double-counting?
 
-**Đáp án:** Source position/snapshot version, accumulator/keyed state, dedup/replay progress và output commit hoặc idempotent key. Checkpoint chỉ lưu `sum` trong RAM không đủ bảo đảm end-to-end.
+**Answer:** Source position/snapshot version, accumulators/keyed state, dedup/replay progress, and output commits or idempotent keys. Checkpointing `sum` in RAM alone does not guarantee end-to-end safety.
 
 ---
 
-**Ghi nhớ:** **Xử lý tăng dần để tránh giữ toàn bộ đầu vào** là thay việc tích trữ bản ghi bằng **duyệt tuần tự + trạng thái tối thiểu + xuất kết quả đúng lúc**. Với count/sum toàn tập có thể gần \(O(1)\) bộ nhớ; với group-by chưa sắp là \(O(K)\) state; với exact distinct, sort, join, Top-K có đồng hạng hoặc streaming window, cần thêm **sort ngoài bộ nhớ, phân hoạch, state store hoặc cơ chế phát lại**. Thiết kế đúng phải xét **ngữ nghĩa đầu vào, khóa, độ chính xác, bộ nhớ/RSS, backpressure, checkpoint và đối soát**, không chỉ việc code có sử dụng `Stream` hay đọc từng dòng.
+**Takeaway:** **Incremental processing to avoid retaining the entire input** replaces hoarding records with **sequential scanning + minimal state + timely emission**. Global count/sum can approach \(O(1)\) memory; unsorted group-by takes \(O(K)\) state; exact distinct, sorting, joins, Top-K with ties, and streaming windows additionally require **external sorting, partitioning, state stores, or replay mechanisms**. Sound designs account for **input semantics, keys, precision, heap/RSS memory, backpressure, checkpoints, and reconciliation**, not merely whether code uses a `Stream` or reads line-by-line.

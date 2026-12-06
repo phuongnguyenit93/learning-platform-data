@@ -1,16 +1,16 @@
-# Quản lý thư mục làm việc, biến môi trường và tham số CLI trong script
+# Managing Working Directories, Environment Variables, and CLI Flags in Scripts
 
-Terraform CLI thường được gọi nhiều lần trong một quy trình: khởi tạo thư mục làm việc, kiểm tra cấu hình, tạo plan, review thay đổi rồi apply. Khi đưa các lệnh này vào script hoặc CI/CD, cần bảo đảm mỗi lệnh chạy đúng root module, nhận đúng biến đầu vào và dùng cùng ngữ cảnh backend, workspace cùng dependency đã khóa.
+The Terraform CLI is typically invoked multiple times in a workflow: initializing the working directory, validating configuration, generating a plan, reviewing changes, and applying. When placing these commands into scripts or CI/CD, you must ensure each command runs against the right root module, receives the right input variables, and uses the same backend context, workspace, and locked dependencies.
 
-Một script Terraform đáng tin cậy phải làm rõ ba điều: lệnh đang chạy ở thư mục nào, giá trị cấu hình đến từ đâu và tham số nào được truyền cho từng lệnh. Bài này thuộc module Terraform về quản lý hạ tầng bằng HCL, provider, resource, state và quy trình triển khai có kiểm soát; các ví dụ dưới đây minh họa cách tổ chức CLI cho môi trường phát triển và pipeline.
+A reliable Terraform script must make three things explicit: which directory the command runs in, where configuration values come from, and which flags are passed to each command. This lesson belongs to the Terraform module on managing infrastructure with HCL, providers, resources, state, and controlled deployment workflows; the examples below illustrate how to organize CLI usage for development environments and pipelines.
 
-Các đoạn HCL và lệnh CLI trong bài là ví dụ theo từng tình huống, không phải một dự án hoàn chỉnh có thể ghép nguyên trạng. Những tên root path, biến runner, module con và resource provider cần được thay bằng cấu trúc thực tế của repository.
+The HCL snippets and CLI commands in this lesson are scenario-based examples rather than a complete project to copy verbatim. Replace root paths, runner variables, child modules, and provider resources with your repository's actual structure.
 
-## 1. Root module và thư mục làm việc
+## 1. Root Modules and Working Directories
 
-Terraform đọc các tệp cấu hình `.tf` và `.tf.json` trong một thư mục làm việc. Thư mục chứa cấu hình gốc được gọi là root module. Terraform không tự động tìm cấu hình trong mọi thư mục con, vì vậy việc chọn sai thư mục có thể khiến lệnh chạy trên một module khác hoặc báo không tìm thấy cấu hình.
+Terraform reads `.tf` and `.tf.json` configuration files in a single working directory. The directory holding the top-level configuration is called the root module. Terraform does not automatically search subdirectories for configuration, so choosing the wrong directory can run commands against a different module or fail to find any configuration.
 
-Ví dụ một repository có thể tổ chức nhiều root module:
+For example, a repository may organize multiple root modules:
 
 ```text
 infrastructure/
@@ -33,9 +33,9 @@ infrastructure/
     monitoring/
 ```
 
-Các thư mục `development`, `staging` và `production` là những root module độc lập. Mỗi thư mục có thể có backend, biến đầu vào và vòng đời triển khai riêng, đồng thời gọi các module dùng chung trong thư mục `modules`.
+The `development`, `staging`, and `production` directories are independent root modules. Each can have its own backend, input variables, and deployment lifecycle while calling shared modules inside `modules`.
 
-Khi chạy Terraform, thư mục hiện tại của shell thường là root module. Có thể chuyển thư mục trước khi gọi lệnh:
+When running Terraform, the shell's current directory is typically the root module. You can change directories before invoking commands:
 
 ```bash
 cd infrastructure/environments/staging
@@ -43,18 +43,18 @@ terraform init
 terraform plan
 ```
 
-Trong script, việc dùng `cd` làm thay đổi working directory của toàn bộ tiến trình shell. Nếu script còn chạy các lệnh khác, đường dẫn tương đối của những lệnh đó cũng có thể thay đổi. Hãy xác định root module rõ ràng trước khi thực hiện các thao tác Terraform.
+In scripts, calling `cd` changes the working directory of the entire shell process. If the script runs other commands afterward, their relative paths can also shift. Always identify the root module explicitly before performing Terraform operations.
 
-## 2. Dùng -chdir để chọn root module
+## 2. Using -chdir to Select the Root Module
 
-Terraform cung cấp global option `-chdir` để chỉ định thư mục làm việc cho một lệnh mà không cần đổi thư mục của shell. Tùy chọn này phải đặt trước subcommand:
+Terraform provides the global `-chdir` option to specify the working directory for a command without changing the shell's directory. This option must appear before the subcommand:
 
 ```bash
 terraform -chdir=infrastructure/environments/staging init
 terraform -chdir=infrastructure/environments/staging plan
 ```
 
-Có thể dùng đường dẫn tuyệt đối trong script để tránh phụ thuộc vào thư mục mà runner khởi chạy:
+You can use an absolute path in scripts to avoid depending on whichever directory the runner starts in:
 
 ```bash
 TF_ROOT="/workspace/repository/infrastructure/environments/staging"
@@ -64,7 +64,7 @@ terraform -chdir="$TF_ROOT" validate
 terraform -chdir="$TF_ROOT" plan -input=false
 ```
 
-Với PowerShell:
+In PowerShell:
 
 ```powershell
 $TerraformRoot = (Resolve-Path ".\infrastructure\environments\staging").Path
@@ -80,21 +80,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-`-chdir` giúp mỗi lệnh Terraform chỉ rõ root module cần xử lý. Đường dẫn của `-var-file`, file plan và các file được cấu hình bằng đường dẫn tương đối cần được hiểu theo thư mục Terraform đang làm việc sau khi áp dụng `-chdir`.
+`-chdir` makes every Terraform command explicit about the root module it operates on. Relative paths for `-var-file`, plan files, and configured file paths are resolved relative to the directory Terraform works in after `-chdir` is applied.
 
-### Phân biệt path.root, path.module và path.cwd
+### Distinguishing path.root, path.module, and path.cwd
 
-Trong HCL, các biểu thức đường dẫn có ý nghĩa khác nhau:
+In HCL, path expressions have distinct meanings:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `path.root` | Đường dẫn thư mục root module |
-| `path.module` | Đường dẫn thư mục chứa module hiện tại |
-| `path.cwd` | Thư mục làm việc ban đầu của tiến trình Terraform |
+| `path.root` | Path to the root module directory |
+| `path.module` | Path to the directory containing the current module |
+| `path.cwd` | Original working directory where the Terraform process was invoked |
 
-Khi dùng `-chdir`, `path.cwd` vẫn phản ánh thư mục ban đầu nơi lệnh được gọi, còn `path.root` phản ánh root module Terraform đang xử lý. Với file nằm cạnh cấu hình module, ưu tiên `path.module`; với file thuộc root module, dùng `path.root`. Điều này giúp cấu hình ít phụ thuộc vào vị trí gọi lệnh từ shell.
+When using `-chdir`, `path.cwd` still reflects the original directory from which the command was called, whereas `path.root` reflects the root module Terraform is processing. For files located next to module configuration, prefer `path.module`; for files belonging to the root module, use `path.root`. This keeps configuration independent of where scripts invoke the CLI.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -103,13 +103,13 @@ locals {
 }
 ```
 
-Tránh dùng `path.cwd` làm cơ sở cho file đầu vào của module nếu script có thể được gọi từ nhiều thư mục khác nhau.
+Avoid using `path.cwd` as a base for module input files if scripts may be invoked from different directories.
 
-## 3. Tách root module theo môi trường
+## 3. Separating Root Modules by Environment
 
-Có thể tách môi trường bằng thư mục root module, workspace hoặc cách kết hợp hai phương pháp. Dù chọn cách nào, script cần xác định rõ môi trường trước khi gọi `init`, `plan` hoặc `apply`.
+Environments can be separated by root module directories, workspaces, or a combination of both. Whichever approach you choose, scripts must explicitly identify the environment before calling `init`, `plan`, or `apply`.
 
-Với root module riêng cho từng môi trường:
+With separate root modules per environment:
 
 ```bash
 ENVIRONMENT="staging"
@@ -120,39 +120,39 @@ terraform -chdir="$TF_ROOT" plan -input=false \
   -var-file="terraform.tfvars"
 ```
 
-Với workspace, có thể chọn workspace bằng lệnh CLI:
+With workspaces, you can select the workspace via CLI:
 
 ```bash
 terraform -chdir="$TF_ROOT" workspace select staging
 ```
 
-Hoặc đặt biến môi trường `TF_WORKSPACE` để chỉ định workspace cho các lệnh Terraform trong tiến trình:
+Or set the `TF_WORKSPACE` environment variable to specify the workspace for Terraform commands in the process:
 
 ```bash
 export TF_WORKSPACE="staging"
 terraform -chdir="$TF_ROOT" plan -input=false
 ```
 
-Workspace tách state theo workspace trong cùng cấu hình/backend có hỗ trợ workspace. Nó không tự tạo ranh giới bảo mật, tài khoản cloud, quyền truy cập hay chính sách phê duyệt. Với môi trường production có yêu cầu cô lập cao, hãy cân nhắc root module, backend, thông tin xác thực và quyền triển khai riêng. Không chọn workspace production chỉ bằng một giá trị mặc định dễ bị kế thừa từ shell.
+Workspaces separate state by workspace name within the same configuration/backend that supports workspaces. They do not automatically provide security boundaries, separate cloud accounts, access controls, or approval policies. For production environments requiring strict isolation, consider separate root modules, backends, credentials, and deployment permissions. Never select the production workspace via an implicit default inherited from the shell.
 
-## 4. Truyền input variable qua biến môi trường
+## 4. Passing Input Variables via Environment Variables
 
-Terraform hỗ trợ quy ước `TF_VAR_name` để cung cấp giá trị cho input variable tên `name`. Cách này hữu ích khi script nhận thông tin từ hệ thống CI/CD hoặc secret manager:
+Terraform supports the `TF_VAR_name` convention to supply a value for an input variable named `name`. This is useful when scripts receive values from a CI/CD system or secret manager:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại máy chủ ứng dụng"
+  description = "Application server instance type"
   type        = string
   default     = "t3.small"
 }
 ```
 
-Trong Bash hoặc shell tương thích POSIX:
+In Bash or POSIX-compatible shells:
 
 ```bash
 export TF_VAR_environment="staging"
@@ -161,7 +161,7 @@ export TF_VAR_instance_type="t3.medium"
 terraform -chdir="$TF_ROOT" plan -input=false
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:TF_VAR_environment = "staging"
@@ -170,52 +170,52 @@ $env:TF_VAR_instance_type = "t3.medium"
 terraform "-chdir=$TerraformRoot" plan -input=false
 ```
 
-Các biến môi trường chỉ có hiệu lực trong tiến trình và tiến trình con được kế thừa chúng. Để bỏ biến trong PowerShell:
+Environment variables remain effective only for the current process and child processes that inherit them. To clear variables in PowerShell:
 
 ```powershell
 Remove-Item Env:TF_VAR_environment
 Remove-Item Env:TF_VAR_instance_type
 ```
 
-Với biến phức tạp như list, map hoặc object, Terraform có thể chuyển đổi chuỗi môi trường sang kiểu khai báo nếu biểu diễn đúng cú pháp. Tuy nhiên, nên dùng `-var-file` cho cấu trúc lớn hoặc cấu hình nhiều giá trị để dễ review và quản lý hơn.
+For complex variables like lists, maps, or objects, Terraform can parse the environment string into the declared type if formatted syntactically. However, prefer `-var-file` for large structures or multi-value configurations so they are easier to review and manage.
 
-### Thứ tự ưu tiên của nguồn giá trị biến
+### Variable Value Precedence
 
-Terraform có nhiều nguồn cung cấp input variable. Khi một biến được đặt ở nhiều nơi, nguồn có độ ưu tiên cao hơn sẽ được dùng. Theo thứ tự tổng quát từ thấp đến cao:
+Terraform has several sources for input variables. When a variable is set in multiple places, the higher-precedence source wins. In general order from lowest to highest:
 
-1. Giá trị `default` trong khai báo variable.
-2. Biến môi trường `TF_VAR_name`.
-3. File `terraform.tfvars` hoặc `terraform.tfvars.json`.
-4. Các file `*.auto.tfvars` hoặc `*.auto.tfvars.json`; nếu có nhiều file, Terraform xử lý theo thứ tự tên.
-5. Tham số `-var` và `-var-file` trên dòng lệnh; các tham số được xử lý theo thứ tự truyền.
+1. `default` value in the variable declaration.
+2. `TF_VAR_name` environment variables.
+3. `terraform.tfvars` or `terraform.tfvars.json` files.
+4. `*.auto.tfvars` or `*.auto.tfvars.json` files; if multiple exist, Terraform processes them in lexical filename order.
+5. `-var` and `-var-file` flags on the command line; processed in the order passed.
 
-Không nên khai báo cùng một giá trị ở nhiều nguồn nếu không có chủ đích. Với pipeline, hãy xác định một nguồn đầu vào chính cho mỗi loại cấu hình, ghi rõ file biến nào được dùng và giữ các giá trị môi trường khác nhau tách biệt.
+Avoid declaring the same variable across multiple sources without good reason. In pipelines, establish one primary input source per configuration category, explicitly record which variable files are used, and keep environment values strictly separated.
 
-## 5. Những biến môi trường Terraform thường dùng
+## 5. Commonly Used Terraform Environment Variables
 
-Terraform CLI nhận nhiều biến môi trường để điều khiển input, workspace, logging, vị trí dữ liệu cục bộ và cách xử lý tham số:
+The Terraform CLI recognizes several environment variables to control inputs, workspaces, logging, local data paths, and argument handling:
 
-| Biến môi trường | Công dụng | Lưu ý |
+| Environment Variable | Purpose | Notes |
 | --- | --- | --- |
-| `TF_VAR_name` | Cung cấp input variable tên `name` | Kiểu dữ liệu phải tương thích với khai báo variable |
-| `TF_WORKSPACE` | Chọn workspace cho lệnh CLI | Phải kiểm tra đúng workspace trước plan/apply |
-| `TF_INPUT` | Bật/tắt prompt tương tác | Đặt `0` để không hỏi input trong automation |
-| `TF_IN_AUTOMATION` | Báo Terraform đang chạy trong automation | Điều chỉnh một số thông báo đầu ra; không thay thế kiểm soát phê duyệt |
-| `TF_CLI_CONFIG_FILE` | Chỉ định file CLI configuration | Có thể chứa cấu hình mirror và plugin cache |
-| `TF_DATA_DIR` | Chỉ định thư mục dữ liệu Terraform theo working directory | Phải nhất quán giữa các lệnh của cùng working directory |
-| `TF_PLUGIN_CACHE_DIR` | Chỉ định thư mục cache provider plugin | Cần tạo thư mục và quản lý quyền truy cập phù hợp |
-| `TF_LOG` | Bật log chẩn đoán theo cấp độ | Có thể làm lộ dữ liệu nhạy cảm trong log |
-| `TF_LOG_PATH` | Ghi log chẩn đoán vào file | Có hiệu lực khi logging được bật |
-| `TF_CLI_ARGS` | Thêm tham số mặc định cho các subcommand | Dễ gây tác động ngầm nếu áp dụng toàn cục |
-| `TF_CLI_ARGS_name` | Thêm tham số mặc định cho subcommand cụ thể | Ví dụ `TF_CLI_ARGS_plan` chỉ áp dụng cho `plan` |
+| `TF_VAR_name` | Supply input variable `name` | Data type must match variable declaration |
+| `TF_WORKSPACE` | Select workspace for CLI commands | Must verify target workspace before plan/apply |
+| `TF_INPUT` | Enable/disable interactive prompts | Set to `0` to suppress input prompts in automation |
+| `TF_IN_AUTOMATION` | Inform Terraform it is running in automation | Adjusts certain output messages; does not replace approval controls |
+| `TF_CLI_CONFIG_FILE` | Specify CLI configuration file | Can contain mirror settings and plugin cache config |
+| `TF_DATA_DIR` | Specify Terraform working data directory | Must remain consistent across commands for the same working directory |
+| `TF_PLUGIN_CACHE_DIR` | Specify provider plugin cache directory | Directory must exist with proper access permissions |
+| `TF_LOG` | Enable diagnostic logging by level | Can expose sensitive data in logs |
+| `TF_LOG_PATH` | Write diagnostic logs to a file | Takes effect when logging is enabled |
+| `TF_CLI_ARGS` | Add default arguments for subcommands | Can cause hidden side effects if applied globally |
+| `TF_CLI_ARGS_name` | Add default arguments for a specific subcommand | E.g., `TF_CLI_ARGS_plan` applies only to `plan` |
 
-### Điều khiển prompt và đầu ra automation
+### Controlling Prompts and Automation Output
 
-`TF_INPUT=0` tương đương việc tắt các prompt yêu cầu nhập giá trị. Trong script, vẫn phải cung cấp đầy đủ biến bắt buộc; tắt prompt không làm cho biến thiếu tự có giá trị.
+`TF_INPUT=0` disables prompts asking for variable values. Scripts must still supply all required variables; disabling prompts does not populate missing values automatically.
 
-`TF_IN_AUTOMATION=1` giúp Terraform nhận biết ngữ cảnh tự động hóa và điều chỉnh cách hiển thị thông báo. Biến này không tự động phê duyệt thay đổi và không thay thế các tham số như `-input=false`.
+`TF_IN_AUTOMATION=1` tells Terraform it is running in an automated context and adjusts terminal guidance messages. This variable does not auto-approve changes and does not replace flags like `-input=false`.
 
-Ví dụ:
+Example:
 
 ```bash
 export TF_INPUT=0
@@ -224,9 +224,9 @@ export TF_IN_AUTOMATION=1
 terraform -chdir="$TF_ROOT" init -input=false -no-color
 ```
 
-### Quản lý thư mục dữ liệu Terraform
+### Managing Terraform Data Directories
 
-Mặc định, Terraform lưu dữ liệu làm việc cục bộ trong thư mục `.terraform` của root module. Có thể đặt `TF_DATA_DIR` để chuyển dữ liệu này sang thư mục khác:
+By default, Terraform stores local working data in the `.terraform` directory inside the root module. You can set `TF_DATA_DIR` to redirect this data elsewhere:
 
 ```bash
 export TF_DATA_DIR="$RUNNER_TEMP/terraform-data/staging"
@@ -234,15 +234,15 @@ terraform -chdir="$TF_ROOT" init -input=false
 terraform -chdir="$TF_ROOT" plan -input=false
 ```
 
-Phải dùng cùng giá trị `TF_DATA_DIR` cho các lệnh tiếp theo trong cùng một working directory. Nếu mỗi lệnh trỏ đến một thư mục dữ liệu khác, Terraform có thể không tìm thấy metadata backend hoặc provider đã khởi tạo. `TF_DATA_DIR` không phải cách cấu hình backend để lưu state từ xa; backend vẫn quyết định nơi state được lưu.
+You must use the same `TF_DATA_DIR` value for subsequent commands on the same working directory. If each command points to a different data directory, Terraform will fail to find initialized backend metadata or providers. `TF_DATA_DIR` is not how you configure remote state storage; the backend block still determines where state is stored.
 
-`TF_PLUGIN_CACHE_DIR` có mục đích khác: lưu bản sao provider package để giảm tải lại plugin. Không nhầm cache provider với thư mục dữ liệu của một root module.
+`TF_PLUGIN_CACHE_DIR` serves a different purpose: caching copies of provider packages to reduce repeated plugin downloads. Do not confuse the provider cache with a root module's working data directory.
 
-Thư mục cache cần tồn tại và có quyền truy cập phù hợp. Tránh để nhiều tiến trình Terraform đồng thời ghi vào cùng một plugin cache dùng chung nếu môi trường không bảo đảm an toàn đồng thời; có thể dùng cache riêng theo runner hoặc chuẩn bị cache theo quy trình quản trị của CI.
+The cache directory must exist and have proper permissions. Avoid letting multiple concurrent Terraform processes write to a shared plugin cache if concurrency safety is not guaranteed; use per-runner caches or pre-populate caches via CI administrative workflows.
 
-### Logging và chẩn đoán
+### Logging and Diagnostics
 
-Khi cần điều tra lỗi, có thể bật logging:
+When troubleshooting errors, you can enable logging:
 
 ```bash
 export TF_LOG="INFO"
@@ -251,59 +251,59 @@ export TF_LOG_PATH="$RUNNER_TEMP/terraform.log"
 terraform -chdir="$TF_ROOT" plan -input=false -no-color
 ```
 
-Các mức thường dùng gồm `TRACE`, `DEBUG`, `INFO`, `WARN` và `ERROR`. Log chi tiết có thể chứa đường dẫn, cấu hình, thông tin request hoặc dữ liệu nhạy cảm tùy provider. Chỉ bật trong thời gian điều tra, giới hạn quyền đọc file log và xóa/luân chuyển log theo chính sách bảo mật. Không lưu log debug vào artifact công khai.
+Common levels are `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR`. Detailed logs can contain paths, configurations, request payloads, or sensitive data depending on the provider. Enable logging only while investigating, restrict read access to log files, and delete or rotate logs per security policy. Never store debug logs in public artifacts.
 
-## 6. Thêm tham số mặc định bằng TF_CLI_ARGS
+## 6. Adding Default Arguments with TF_CLI_ARGS
 
-`TF_CLI_ARGS` cho phép thêm tham số mặc định cho các lệnh Terraform. Terraform chèn các tham số này sau tên subcommand và trước những tham số được ghi rõ trên dòng lệnh.
+`TF_CLI_ARGS` lets you inject default arguments into Terraform commands. Terraform inserts these arguments after the subcommand name and before arguments passed directly on the command line.
 
-Ví dụ:
+Example:
 
 ```bash
 export TF_CLI_ARGS="-input=false -no-color"
 terraform -chdir="$TF_ROOT" plan
 ```
 
-Chỉ riêng lệnh `plan` có thể nhận tham số mặc định:
+You can target just the `plan` command with default arguments:
 
 ```bash
 export TF_CLI_ARGS_plan="-lock-timeout=5m -parallelism=10"
 terraform -chdir="$TF_ROOT" plan -var-file="terraform.tfvars"
 ```
 
-Có thể hình dung lệnh thứ hai nhận các tham số trong `TF_CLI_ARGS_plan` trước tham số được truyền trực tiếp. Vì vậy, tham số ghi rõ trên command line có thể ghi đè giá trị mặc định trùng tên. Cơ chế này tiện dụng nhưng dễ tạo hành vi khó thấy khi người khác đọc script.
+Conceptually, the second command receives the arguments from `TF_CLI_ARGS_plan` before the explicit command-line arguments. Therefore, flags written directly on the command line can override identically named defaults. While convenient, this mechanism can create subtle behavior for anyone reading the script later.
 
-Chính sách thực hành:
+Best practices:
 
-- Dùng tham số trực tiếp trong script cho những lựa chọn quan trọng như root module, workspace, var file và plan output.
-- Chỉ dùng `TF_CLI_ARGS` cho các mặc định chung, ổn định và được ghi rõ trong tài liệu môi trường.
-- Hạn chế đặt `-target`, `-destroy` hoặc `-auto-approve` trong biến mặc định vì có thể ảnh hưởng ngoài dự kiến đến nhiều lệnh.
-- In hoặc ghi nhận các thiết lập không nhạy cảm để người review biết ngữ cảnh chạy.
-- Xóa các biến tạm sau khi hoàn tất nếu shell tiếp tục được dùng cho công việc khác.
+- Pass explicit flags directly in scripts for critical settings like root module, workspace, var file, and plan output.
+- Use `TF_CLI_ARGS` only for broad, stable defaults documented in the environment configuration.
+- Avoid putting `-target`, `-destroy`, or `-auto-approve` in default argument variables because they can cause unexpected side effects across commands.
+- Print or log non-sensitive settings so reviewers can see the execution context.
+- Unset temporary variables once finished if the shell session will be reused for other tasks.
 
-## 7. Các tham số CLI thường dùng trong script
+## 7. Common CLI Flags in Scripts
 
-Các tham số nên được chọn theo mục tiêu từng subcommand:
+Flags should be chosen based on each subcommand's purpose:
 
-| Tham số | Subcommand thường dùng | Mục đích |
+| Flag | Common Subcommands | Purpose |
 | --- | --- | --- |
-| `-input=false` | init, plan, apply | Không chờ prompt nhập dữ liệu |
-| `-no-color` | Nhiều subcommand | Đầu ra không có mã màu, phù hợp log CI |
-| `-var-file=FILE` | plan, apply và một số lệnh liên quan | Nạp input variable từ file |
-| `-var="name=value"` | plan, apply | Truyền một input variable |
-| `-out=FILE` | plan | Lưu execution plan |
-| `-detailed-exitcode` | plan | Phân biệt không thay đổi, có thay đổi và lỗi |
-| `-lock-timeout=5m` | plan, apply | Chờ state lock trong thời gian chỉ định |
-| `-parallelism=N` | plan, apply | Giới hạn số thao tác đồng thời |
-| `-lock=false` | Một số lệnh thao tác state | Tắt khóa state; chỉ dùng khi có lý do rõ ràng và kiểm soát độc quyền |
-| `-upgrade` | init | Tìm dependency provider mới hơn trong constraint |
-| `-lockfile=readonly` | init | Không cập nhật provider lock file |
+| `-input=false` | init, plan, apply | Do not wait for interactive input prompts |
+| `-no-color` | Many subcommands | Output without ANSI color codes, suited for CI logs |
+| `-var-file=FILE` | plan, apply, and related commands | Load input variables from a file |
+| `-var="name=value"` | plan, apply | Pass a single input variable |
+| `-out=FILE` | plan | Save the execution plan |
+| `-detailed-exitcode` | plan | Distinguish no changes, changes present, and errors |
+| `-lock-timeout=5m` | plan, apply | Wait for state lock for the specified duration |
+| `-parallelism=N` | plan, apply | Limit concurrent resource operations |
+| `-lock=false` | Certain state commands | Disable state locking; use only with clear justification and exclusive control |
+| `-upgrade` | init | Search for newer provider dependencies within constraints |
+| `-lockfile=readonly` | init | Do not update the provider lock file |
 
-Không cần truyền mọi tham số cho mọi lệnh. Ví dụ, `-out` thuộc `plan`; plan đã lưu được đưa vào `apply` dưới dạng đối số positional.
+Not every flag applies to every command. For example, `-out` belongs to `plan`; a saved plan is passed to `apply` as a positional argument.
 
-### Nạp file biến
+### Loading Variable Files
 
-Có thể chỉ định file biến theo môi trường:
+Specify environment-specific variable files explicitly:
 
 ```bash
 terraform -chdir="$TF_ROOT" plan \
@@ -311,11 +311,11 @@ terraform -chdir="$TF_ROOT" plan \
   -var-file="config/staging.tfvars"
 ```
 
-File biến cần nằm trong phạm vi đường dẫn mà runner có thể đọc. Không đưa file chứa secret vào repository công khai; dùng secret manager hoặc file tạm được bảo vệ nếu cần truyền dữ liệu nhạy cảm.
+The variable file must reside on a path readable by the runner. Never store files containing secrets in public repositories; use a secret manager or secured temporary files if sensitive data must be passed.
 
-### Giới hạn thời gian chờ khóa và mức song song
+### Lock Timeout and Parallelism Limits
 
-Với backend hỗ trợ locking, `-lock-timeout` yêu cầu Terraform chờ khóa state trong khoảng thời gian nhất định trước khi thất bại:
+With locking backends, `-lock-timeout` tells Terraform to wait for a state lock for a specified duration before failing:
 
 ```bash
 terraform -chdir="$TF_ROOT" plan \
@@ -324,23 +324,23 @@ terraform -chdir="$TF_ROOT" plan \
   -parallelism=10
 ```
 
-`-parallelism` giới hạn số thao tác resource Terraform thực hiện đồng thời. Giảm giá trị này có thể giúp tránh quá tải API hoặc hạn chế rate limit; tăng giá trị không bảo đảm triển khai nhanh hơn nếu provider hoặc dịch vụ đích bị giới hạn.
+`-parallelism` caps the number of concurrent resource operations Terraform executes. Lowering it helps avoid API throttling or rate limits; raising it does not guarantee faster deployments if providers or target services impose limits.
 
-Không dùng `-lock=false` để giải quyết tranh chấp state trong pipeline thông thường. Tắt khóa khi có nhiều tiến trình cùng sửa state có thể dẫn đến ghi đè hoặc hỏng state.
+Never use `-lock=false` to bypass lock contention in normal pipelines. Disabling locking when multiple processes modify state risks overwrites or state corruption.
 
-## 8. Hiểu exit code của terraform plan
+## 8. Understanding terraform plan Exit Codes
 
-Khi dùng `-detailed-exitcode`, lệnh `terraform plan` trả về ba trạng thái:
+When `-detailed-exitcode` is used, `terraform plan` returns three states:
 
-| Exit code | Ý nghĩa | Cách xử lý thường gặp |
+| Exit Code | Meaning | Common Handling |
 | --- | --- | --- |
-| `0` | Plan thành công, không có thay đổi | Kết thúc bước plan thành công |
-| `1` | Lỗi khi tạo plan | Dừng pipeline và xử lý lỗi |
-| `2` | Plan thành công, có thay đổi | Lưu plan để review hoặc chuyển sang bước phê duyệt |
+| `0` | Plan succeeded, no changes | End the plan step successfully |
+| `1` | Error creating plan | Stop pipeline and handle error |
+| `2` | Plan succeeded, changes present | Save plan for review or advance to approval step |
 
-Nếu script chỉ kiểm tra exit code khác 0 là thất bại, nó sẽ hiểu nhầm mã `2` là lỗi. Hãy xử lý riêng trường hợp này.
+If a script simply treats any non-zero exit code as a failure, it will mistake code `2` for an error. Handle this case explicitly.
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 set +e
@@ -354,24 +354,24 @@ set -e
 
 case "$PLAN_EXIT_CODE" in
   0)
-    echo "Không có thay đổi."
+    echo "No changes."
     exit 0
     ;;
   2)
-    echo "Có thay đổi; plan cần được review."
+    echo "Changes present; plan requires review."
     ;;
   *)
-    echo "Terraform plan thất bại."
+    echo "Terraform plan failed."
     exit "$PLAN_EXIT_CODE"
     ;;
 esac
 ```
 
-Script chỉ phân loại kết quả plan; việc có apply hay không phải tuân theo bước review và phê duyệt của pipeline.
+The script only classifies the plan result; whether apply proceeds must follow the pipeline's review and approval workflow.
 
-## 9. Tạo plan đã lưu và apply đúng plan đó
+## 9. Creating a Saved Plan and Applying That Exact Plan
 
-Trong pipeline có review, nên tách bước tạo plan khỏi bước apply. Dùng `-out` để lưu plan:
+In pipelines with review gates, separate planning from applying. Use `-out` to save the plan:
 
 ```bash
 terraform -chdir="$TF_ROOT" plan \
@@ -381,7 +381,7 @@ terraform -chdir="$TF_ROOT" plan \
   -out="$PLAN_PATH"
 ```
 
-Sau khi plan được review và phê duyệt, apply đúng file plan đó:
+After the plan is reviewed and approved, apply that exact plan file:
 
 ```bash
 terraform -chdir="$TF_ROOT" apply \
@@ -390,15 +390,15 @@ terraform -chdir="$TF_ROOT" apply \
   "$PLAN_PATH"
 ```
 
-Khi truyền file plan đã lưu, Terraform áp dụng các hành động trong plan đó mà không tạo một plan mới tương tác. Không cần thêm `-auto-approve` cho cách gọi này.
+When passed a saved plan file, Terraform executes the actions in that plan without generating a new interactive plan. There is no need to add `-auto-approve` for this invocation.
 
-Plan file có thể chứa giá trị cấu hình nhạy cảm và thông tin đủ để thực hiện thay đổi hạ tầng. Hãy lưu artifact trong vùng được kiểm soát quyền truy cập, đặt thời hạn lưu hợp lý, không đính kèm vào log công khai và bảo đảm bước apply sử dụng đúng artifact đã review. Nếu cấu hình hoặc state thay đổi khiến plan không còn phù hợp, hãy tạo plan mới và review lại.
+Plan files can contain sensitive configuration values and enough information to modify infrastructure. Store artifacts in an access-controlled location, set reasonable retention limits, never attach them to public logs, and ensure the apply step consumes the exact reviewed artifact. If configuration or state changes such that the plan is no longer valid, generate a new plan and review it again.
 
-`-auto-approve` bỏ qua bước xác nhận tương tác khi apply một plan mới. Không dùng nó như cách thay thế review; trong pipeline sản xuất, hãy dùng saved plan cùng một cổng phê duyệt phù hợp.
+`-auto-approve` skips interactive confirmation when applying a fresh plan. Do not use it as a substitute for review; in production pipelines, use saved plans behind an appropriate approval gate.
 
-## 10. Ví dụ script Bash cho quy trình plan
+## 10. Example Bash Script for a Plan Workflow
 
-Ví dụ sau chọn root module, nạp biến môi trường, khởi tạo dependency ở chế độ lock file chỉ đọc và tạo plan. Script xử lý riêng exit code `0`, `1` và `2`:
+The following example selects the root module, loads environment variables, initializes dependencies in read-only lock file mode, and generates a plan. The script handles exit codes `0`, `1`, and `2` separately:
 
 ```bash
 #!/usr/bin/env bash
@@ -431,24 +431,24 @@ set -e
 
 case "$PLAN_EXIT_CODE" in
   0)
-    echo "Không có thay đổi."
+    echo "No changes."
     ;;
   2)
-    echo "Plan đã được tạo: $PLAN_PATH"
-    echo "Chuyển artifact sang bước review."
+    echo "Plan created: $PLAN_PATH"
+    echo "Pass artifact to review step."
     ;;
   *)
-    echo "Plan thất bại với exit code $PLAN_EXIT_CODE."
+    echo "Plan failed with exit code $PLAN_EXIT_CODE."
     exit "$PLAN_EXIT_CODE"
     ;;
 esac
 ```
 
-Các biến `REPOSITORY_ROOT` và `RUNNER_TEMP` cần được runner hoặc bước gọi script cung cấp. Script chỉ tạo plan và phân loại kết quả; bước apply là một job riêng sau review.
+`REPOSITORY_ROOT` and `RUNNER_TEMP` must be provided by the runner or calling step. The script only creates and classifies the plan; the apply step runs in a separate job after review.
 
-## 11. Ví dụ PowerShell cho quy trình plan
+## 11. Example PowerShell Script for a Plan Workflow
 
-Với runner Windows, có thể dùng `$env:` để đặt biến môi trường và kiểm tra `$LASTEXITCODE` sau mỗi lệnh Terraform:
+On Windows runners, use `$env:` to set environment variables and check `$LASTEXITCODE` after each Terraform command:
 
 ```powershell
 $TerraformRoot = (Resolve-Path ".\infrastructure\environments\staging").Path
@@ -473,20 +473,20 @@ $PlanExitCode = $LASTEXITCODE
 
 switch ($PlanExitCode) {
     0 {
-        Write-Output "Không có thay đổi."
+        Write-Output "No changes."
         exit 0
     }
     2 {
-        Write-Output "Plan đã được tạo: $PlanPath"
+        Write-Output "Plan created: $PlanPath"
     }
     default {
-        Write-Error "Terraform plan thất bại với exit code $PlanExitCode."
+        Write-Error "Terraform plan failed with exit code $PlanExitCode."
         exit $PlanExitCode
     }
 }
 ```
 
-Nếu bước apply nằm ở job khác, hãy chuyển plan artifact qua kênh lưu trữ an toàn rồi kiểm tra artifact tồn tại trước khi gọi:
+If the apply step lives in another job, transfer the plan artifact through secure storage and verify the file exists before invoking:
 
 ```powershell
 terraform "-chdir=$TerraformRoot" apply -input=false -no-color $PlanPath
@@ -495,124 +495,124 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Đường dẫn plan trong ví dụ phải trỏ tới đúng file đã được review. Không tạo lại plan giữa bước phê duyệt và apply rồi coi đó là cùng một thay đổi.
+The plan path in the example must point to the exact reviewed file. Do not regenerate a plan between approval and apply and treat it as the same change.
 
-## 12. Quản lý secret và dữ liệu nhạy cảm
+## 12. Managing Secrets and Sensitive Data
 
-Có thể truyền secret qua biến môi trường `TF_VAR_name` do hệ thống quản lý secret cấp cho tiến trình. Không ghi secret trực tiếp vào script, file biến được commit, tham số dòng lệnh hoặc log.
+Secrets can be passed via `TF_VAR_name` environment variables supplied by a secret management system to the process. Never write secrets directly into scripts, committed variable files, command-line arguments, or logs.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng secret store của CI/CD để cấp giá trị cho job tại thời điểm chạy.
-- Giới hạn quyền đọc biến môi trường và artifact của runner.
-- Tránh đưa secret vào `-var="password=..."` vì tham số dòng lệnh có thể xuất hiện trong log hoặc danh sách tiến trình.
-- Đặt `sensitive = true` cho input variable để Terraform hạn chế hiển thị giá trị trong đầu ra thông thường.
-- Hiểu rằng `sensitive` chỉ kiểm soát việc hiển thị; giá trị vẫn có thể được lưu trong state hoặc plan nếu được sử dụng trong resource.
-- Bảo vệ remote state, plan file, log và file tạm theo cùng mức độ nhạy cảm phù hợp.
+- Use the CI/CD secret store to inject values into the job at runtime.
+- Restrict read access to runner environment variables and artifacts.
+- Avoid passing secrets in `-var="password=..."` because command lines can show up in logs or process listings.
+- Set `sensitive = true` on input variables so Terraform redacts values in standard output.
+- Understand that `sensitive` only controls display; values can still be stored in state or plans if used in resources.
+- Protect remote state, plan files, logs, and temporary files at the appropriate sensitivity level.
 
-Ví dụ khai báo:
+Example declaration:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu database do secret store cung cấp"
+  description = "Database password provided by secret store"
   type        = string
   sensitive   = true
 }
 ```
 
-Trong pipeline, secret store có thể đặt `TF_VAR_database_password` cho tiến trình Terraform. Sau khi job kết thúc, cần bảo đảm runner không giữ lại biến hoặc file tạm ngoài chính sách lưu trữ.
+In a pipeline, the secret store can set `TF_VAR_database_password` for the Terraform process. After the job finishes, ensure the runner does not retain variables or temporary files beyond retention policies.
 
-## 13. Quản lý nhiều tiến trình và thư mục làm việc trong CI
+## 13. Managing Concurrent Processes and Working Directories in CI
 
-Không nên để nhiều job cùng thao tác trong một working directory Terraform đang được sử dụng đồng thời. Các lệnh init có thể cập nhật metadata cục bộ; các lệnh plan/apply có thể tranh chấp backend lock hoặc dùng artifact chung ngoài dự kiến.
+Never allow multiple jobs to operate concurrently inside the same Terraform working directory. Concurrent `init` runs can overwrite local metadata; `plan`/`apply` runs can contend for backend locks or overwrite shared artifacts unexpectedly.
 
-Một số cách tổ chức:
+Organizational practices:
 
-- Mỗi job có checkout hoặc workspace thư mục riêng.
-- Mỗi môi trường có root module và file biến được xác định rõ.
-- Dùng plan artifact riêng cho từng lần chạy, không tái sử dụng tên file chung giữa các job song song.
-- Dùng backend locking để bảo vệ state khi nhiều tiến trình có thể tác động cùng một state.
-- Dùng thư mục dữ liệu Terraform riêng cho từng job nếu đặt `TF_DATA_DIR`.
-- Không chia sẻ biến `TF_WORKSPACE` hoặc secret giữa các job có môi trường khác nhau.
+- Give each job its own checkout or directory workspace.
+- Give each environment an explicitly defined root module and variable files.
+- Use unique plan artifact paths per run; never reuse shared filenames across parallel jobs.
+- Use backend locking to protect state when multiple processes may touch the same state.
+- Use a dedicated Terraform data directory per job if setting `TF_DATA_DIR`.
+- Do not share `TF_WORKSPACE` or secrets across jobs targeting different environments.
 
-Backend lock giúp điều phối thao tác trên state; nó không bảo vệ các file cấu hình cục bộ hoặc plan artifact khỏi bị ghi đè. Pipeline cần quản lý cả hai lớp.
+Backend locks coordinate operations on state; they do not protect local configuration files or plan artifacts from being overwritten. Pipelines must manage both layers.
 
-## 14. Chẩn đoán lỗi thường gặp trong script
+## 14. Diagnosing Common Errors in Scripts
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Terraform không tìm thấy cấu hình | Sai working directory hoặc sai `-chdir` | In root path, xác minh thư mục chứa file cấu hình |
-| Không tìm thấy var file | Đường dẫn tương đối được tính từ root module khác dự kiến | Kiểm tra đường dẫn sau khi áp dụng `-chdir` |
-| Terraform hỏi giá trị trong CI | Thiếu input variable hoặc chưa tắt prompt | Kiểm tra `TF_VAR_*`, var file và `-input=false` |
-| Provider/backend không được khởi tạo | `TF_DATA_DIR` thay đổi giữa init và plan | Dùng cùng thư mục dữ liệu trong mọi lệnh của root module |
-| Workspace sai | Biến `TF_WORKSPACE` được kế thừa từ môi trường | In workspace hiện tại và chọn đúng workspace rõ ràng |
-| Pipeline báo plan thất bại dù có thay đổi | Chưa xử lý exit code `2` của `-detailed-exitcode` | Phân biệt mã 0, 1 và 2 |
-| Apply khác plan đã review | Pipeline tạo plan mới hoặc dùng nhầm artifact | Apply đúng file plan đã được phê duyệt |
-| State lock timeout | Job khác đang giữ khóa hoặc tiến trình cũ chưa kết thúc | Kiểm tra job đang chạy và backend lock; không tắt khóa tùy tiện |
-| Log có dữ liệu nhạy cảm | Logging quá chi tiết hoặc artifact mở quyền | Giảm mức log, giới hạn quyền và xử lý artifact |
+| Terraform cannot find configuration | Wrong working directory or wrong `-chdir` | Print root path, verify directory contains config files |
+| Var file not found | Relative path evaluated from unexpected root module | Check path resolution after applying `-chdir` |
+| Terraform prompts for values in CI | Missing input variable or prompt not disabled | Check `TF_VAR_*`, var files, and `-input=false` |
+| Providers/backend uninitialized | `TF_DATA_DIR` changed between init and plan | Use the exact same data directory across all commands for a root module |
+| Wrong workspace | `TF_WORKSPACE` variable inherited from environment | Print active workspace and select the right workspace explicitly |
+| Pipeline fails plan despite changes | Exit code `2` from `-detailed-exitcode` unhandled | Distinguish codes 0, 1, and 2 |
+| Apply differs from reviewed plan | Pipeline generated a new plan or used wrong artifact | Apply the exact approved plan file |
+| State lock timeout | Another job holds the lock or old process hasn't finished | Check running jobs and backend lock; do not disable locks arbitrarily |
+| Logs contain sensitive data | Overly verbose logging or permissive artifact access | Lower log level, restrict permissions, and scrub artifacts |
 
-Khi debug, ghi nhận root module, workspace, backend context, phiên bản Terraform và nguồn biến đầu vào. Không ghi secret vào log để giúp tái hiện lỗi.
+When debugging, log the root module, workspace, backend context, Terraform version, and input variable sources. Never print secrets to logs just to reproduce an error.
 
-## 15. Quy trình chuẩn cho một lần chạy Terraform tự động
+## 15. Standard Workflow for an Automated Terraform Run
 
-Một quy trình script có thể tổ chức theo thứ tự:
+A script workflow can follow this sequence:
 
-1. Xác định repository root và root module bằng đường dẫn rõ ràng.
-2. Chọn môi trường và workspace; xác minh chúng phù hợp với job hiện tại.
-3. Nạp biến môi trường từ cấu hình và secret store.
-4. Chạy `terraform init` với lock file phù hợp với chính sách.
-5. Chạy `terraform validate` để kiểm tra cấu hình.
-6. Chạy `terraform plan` với var file, lock timeout và output plan riêng.
-7. Xử lý exit code của plan; dừng nếu có lỗi, kết thúc nếu không có thay đổi.
-8. Lưu plan artifact ở nơi bảo vệ và chuyển qua bước review/phê duyệt.
-9. Apply đúng plan artifact đã được phê duyệt.
-10. Lưu kết quả thực thi và dọn dữ liệu tạm theo chính sách.
+1. Determine the repository root and root module using explicit paths.
+2. Select the environment and workspace; verify they match the current job.
+3. Load environment variables from configuration and secret stores.
+4. Run `terraform init` with lock file handling matching policy.
+5. Run `terraform validate` to check configuration validity.
+6. Run `terraform plan` with variable files, lock timeout, and a dedicated plan output path.
+7. Handle the plan exit code; stop on error, exit cleanly if no changes.
+8. Store the plan artifact securely and pass it to the review/approval stage.
+9. Apply the exact approved plan artifact.
+10. Record execution results and clean up temporary data per policy.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-  A[Chọn root module và môi trường] --> B[Nạp biến môi trường và secret]
+  A[Select root module and environment] --> B[Load environment variables and secrets]
   B --> C[terraform init]
   C --> D[terraform validate]
   D --> E[terraform plan -out]
   E --> F{Exit code}
-  F -->|0: Không thay đổi| G[Kết thúc thành công]
-  F -->|1: Lỗi| H[Dừng và chẩn đoán]
-  F -->|2: Có thay đổi| I[Lưu plan artifact]
-  I --> J[Review và phê duyệt]
-  J --> K[Apply đúng plan đã duyệt]
+  F -->|0: No changes| G[Finish successfully]
+  F -->|1: Error| H[Stop and diagnose]
+  F -->|2: Changes present| I[Store plan artifact]
+  I --> J[Review and approve]
+  J --> K[Apply exact approved plan]
 ```
 
-Quy trình này giúp mỗi lần chạy có thể truy vết được cấu hình, môi trường, biến đầu vào và plan đã được phê duyệt. Cổng phê duyệt và quyền apply cần được cấu hình ở hệ thống CI/CD theo mức độ rủi ro của môi trường.
+This workflow ensures every run is traceable to its configuration, environment, input variables, and approved plan. Approval gates and apply permissions must be configured in the CI/CD system according to environment risk level.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-**"Terraform chạy tất cả file trong repository."** Không đúng. Terraform xử lý cấu hình của root module trong working directory đã chọn; module con được nạp thông qua khai báo module.
+**"Terraform runs every file in the repository."** False. Terraform processes the configuration of the root module in the chosen working directory; child modules are loaded only via module calls.
 
-**"Đặt `TF_VAR_name` là cách duy nhất để truyền biến."** Không đúng. Có thể dùng var file hoặc tham số `-var`; cần chọn một nguồn rõ ràng và hiểu thứ tự ưu tiên.
+**"Setting `TF_VAR_name` is the only way to pass variables."** False. You can use variable files or `-var` flags; pick one clear source and understand precedence rules.
 
-**"`TF_IN_AUTOMATION=1` tự phê duyệt apply."** Không đúng. Biến này chỉ báo ngữ cảnh automation; nó không thay thế quy trình review hoặc tham số điều khiển prompt.
+**"`TF_IN_AUTOMATION=1` auto-approves apply."** False. This variable only signals automation context; it does not replace review workflows or prompt-control flags.
 
-**"`TF_DATA_DIR` là nơi lưu remote state."** Không đúng. Nó điều khiển dữ liệu làm việc cục bộ của Terraform; backend quyết định nơi state được lưu.
+**"`TF_DATA_DIR` is where remote state is stored."** False. It controls Terraform's local working data; the backend determines where state is stored.
 
-**"Mã exit 2 của plan là lỗi."** Không đúng khi dùng `-detailed-exitcode`; mã 2 có nghĩa plan thành công và có thay đổi.
+**"Plan exit code 2 is an error."** False when using `-detailed-exitcode`; code 2 means the plan succeeded and changes are present.
 
-**"Có thể apply lại plan artifact cũ bất cứ lúc nào."** Không đúng. Plan gắn với trạng thái và cấu hình tại thời điểm tạo; nếu state hoặc điều kiện liên quan thay đổi, Terraform có thể từ chối hoặc plan không còn phản ánh ý định mới.
+**"You can re-apply an old plan artifact anytime."** False. Plans are tied to state and configuration at creation time; if state or relevant conditions change, Terraform may reject it or the plan may no longer reflect current intent.
 
-**"Đặt `-auto-approve` trong biến môi trường giúp pipeline đơn giản hơn."** Điều đó có thể bỏ qua điểm kiểm soát cần thiết. Hãy dùng plan artifact đã review và cổng phê duyệt phù hợp.
+**"Setting `-auto-approve` in an environment variable makes pipelines simpler."** Doing so can bypass essential controls. Use reviewed plan artifacts and an appropriate approval gate instead.
 
-## 17. Tự kiểm tra mức độ hiểu bài
+## 17. Self-Assessment Check
 
-1. Root module là gì và Terraform xác định cấu hình từ thư mục nào?
-2. `-chdir` được đặt ở vị trí nào trong lệnh Terraform?
-3. Phân biệt `path.root`, `path.module` và `path.cwd`.
-4. `TF_VAR_name` cung cấp input variable như thế nào, và các nguồn biến có thứ tự ưu tiên ra sao?
-5. `TF_WORKSPACE`, `TF_INPUT` và `TF_IN_AUTOMATION` giải quyết những vấn đề nào?
-6. Phân biệt `TF_DATA_DIR` với backend state và `TF_PLUGIN_CACHE_DIR`.
-7. `TF_CLI_ARGS_plan` ảnh hưởng đến lệnh plan ra sao?
-8. Vì sao script dùng `-detailed-exitcode` phải xử lý riêng exit code 2?
-9. Vì sao nên apply đúng saved plan đã được review?
-10. Những dữ liệu nào trong quy trình CLI cần được bảo vệ như secret?
+1. What is a root module, and from which directory does Terraform determine its configuration?
+2. Where must `-chdir` appear in a Terraform command?
+3. Distinguish `path.root`, `path.module`, and `path.cwd`.
+4. How does `TF_VAR_name` supply input variables, and what is the precedence order of variable sources?
+5. What problems do `TF_WORKSPACE`, `TF_INPUT`, and `TF_IN_AUTOMATION` address?
+6. Distinguish `TF_DATA_DIR` from backend state and `TF_PLUGIN_CACHE_DIR`.
+7. How does `TF_CLI_ARGS_plan` affect the plan command?
+8. Why must scripts using `-detailed-exitcode` handle exit code 2 separately?
+9. Why should you apply the exact saved plan that was reviewed?
+10. Which data in the CLI workflow must be protected like secrets?
 
-Khi trả lời được các câu hỏi này, người học có thể tổ chức root module theo môi trường, điều khiển Terraform bằng biến môi trường và tham số CLI, viết script xử lý lỗi rõ ràng và kết nối plan/apply với quy trình review an toàn.
+Once able to answer these questions, learners can organize root modules by environment, control Terraform via environment variables and CLI flags, write scripts with clear error handling, and connect `plan`/`apply` with a safe review workflow.

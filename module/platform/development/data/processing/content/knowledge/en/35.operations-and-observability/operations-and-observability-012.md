@@ -1,126 +1,126 @@
-# Đánh giá chi phí tài nguyên theo khối lượng dữ liệu thực tế
+# Estimating Resource Costs Based on Actual Data Volume
 
-## 1. Bài toán: xử lý được dữ liệu chưa đồng nghĩa với vận hành hiệu quả
+## 1. The Problem: Being Able to Process Data Does Not Mean Operating Efficiently
 
-Trong **DATA_PROCESSING**, pipeline có thể thực hiện chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API; hoặc chạy dưới dạng batch, streaming, xử lý phân tán. Khi dữ liệu tăng, chi phí không chỉ đến từ CPU. Hệ thống còn dùng RAM, hàng đợi, ổ đĩa, lưu trữ trạng thái, băng thông mạng, dịch vụ nguồn/đích, checkpoint và hạ tầng giám sát.
+In **DATA_PROCESSING**, pipelines perform normalization, filtering, transformation, grouping, joins, and aggregation using Java Collections and the Stream API, or run as batch, streaming, or distributed jobs. As data grows, costs come from more than CPU. Systems also consume RAM, queues, disk, state storage, network bandwidth, source/sink services, checkpoints, and observability infrastructure.
 
-Hai pipeline cùng đọc 100 GB mỗi ngày có thể có chi phí rất khác nhau. Pipeline A lọc sớm 90% bản ghi rồi tổng hợp theo vài chục khóa; pipeline B phải join nhiều-nhiều, giữ hàng triệu nhóm trong state và gửi dữ liệu sang một vùng mạng khác. Dù cùng số byte đầu vào, chi phí CPU, bộ nhớ, I/O và truyền dữ liệu của B có thể lớn hơn nhiều lần.
+Two pipelines both reading 100 GB per day can have vastly different costs. Pipeline A filters out 90% of records early and aggregates across a few dozen keys; Pipeline B performs many-to-many joins, retains millions of groups in state, and ships data across network zones. Despite identical input bytes, B's CPU, memory, I/O, and transfer costs can be many times higher.
 
-Bài học thuộc chương **Quan sát và vận hành** nhằm trả lời ba câu hỏi:
+This lesson in **Operations and Observability** answers three questions:
 
-1. **Dữ liệu thực tế lớn và phức tạp đến mức nào?** Phân biệt byte đầu vào, bản ghi, cardinality khóa, hệ số nở sau join, kích thước state và lượng dữ liệu cần truyền.
-2. **Mỗi đơn vị dữ liệu tiêu tốn bao nhiêu tài nguyên và tiền vận hành?** Đo CPU, RAM, storage, I/O, network, dịch vụ phụ thuộc; chuẩn hóa thành chi phí trên GB hoặc triệu bản ghi.
-3. **Chi phí thay đổi ra sao khi tải, SLA và cách triển khai thay đổi?** Kiểm tra batch/streaming, autoscaling, peak, retry, replay, retention và độ trễ.
+1. **How large and complex is the actual data?** Distinguish input bytes, record counts, key cardinality, join fan-out, state size, and transferred bytes.
+2. **How many resources and dollars does each unit of data consume?** Measure CPU, RAM, storage, I/O, network, and dependent services; normalize into cost per GB or per million records.
+3. **How does cost change as load, SLAs, and deployment modes change?** Evaluate batch vs. streaming, autoscaling, peaks, retries, replays, retention, and latency.
 
-Mục tiêu không phải tìm con số “giá mỗi GB” chung cho mọi hệ thống. Mục tiêu là tạo được **mô hình có đơn vị đúng, số liệu đo được, giả định minh bạch và khả năng kiểm chứng** trước khi tối ưu hoặc mở rộng.
+The goal is not finding a single universal "price per GB." The goal is building **a model with accurate units, measurable metrics, transparent assumptions, and verifiability** before optimizing or scaling.
 
-## 2. Đặt ranh giới tính chi phí trước khi đo
+## 2. Define Cost Boundaries Before Measuring
 
-Một đơn vị công việc đi qua nhiều bước:
+A unit of work traverses multiple steps:
 
 ```mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["Read / Decode"]
+    A["Data source"] --> B["Read / Decode"]
     B --> C["Normalize / Filter"]
     C --> D["Transform / Join"]
     D --> E["Group / Aggregate"]
     E --> F["Write / Commit"]
-    F --> G["Kết quả khả dụng"]
+    F --> G["Result visible"]
     D --> H["Intermediate / Shuffle"]
     H --> E
     E --> I["State / Checkpoint"]
     I --> E
 ```
 
-Chi phí phát sinh ở cả đường chính lẫn các nhánh lưu tạm, trao đổi dữ liệu và phục hồi. Có thể chia ranh giới:
+Costs arise along both the main path and auxiliary storage, data movement, and recovery branches. Define boundaries explicitly:
 
-| Phạm vi | Thành phần | Khi nào cần tính? |
+| Scope | Components | When to include? |
 | --- | --- | --- |
-| **Chỉ xử lý** | CPU và RAM của worker, runtime JVM, tài nguyên container | So sánh thuật toán hoặc cấu hình thực thi. |
-| **Pipeline hoàn chỉnh** | Worker, queue/broker, storage trung gian, state, checkpoint, network, sink | Đánh giá chi phí thật để tạo kết quả dữ liệu. |
-| **Toàn vòng đời dữ liệu** | Pipeline, lưu trữ lâu dài, truy vấn downstream, logging, backup, retention, vận hành | Xây dựng ngân sách và quyết định kiến trúc. |
+| **Compute only** | Worker CPU and RAM, JVM runtime, container resources | Comparing algorithms or execution configs |
+| **Full pipeline** | Workers, queues/brokers, intermediate storage, state, checkpoints, network, sinks | Evaluating true cost to produce the dataset |
+| **Full data lifecycle** | Pipeline, long-term storage, downstream queries, logging, backups, retention, operations | Budgeting and architectural decisions |
 
-Nếu chỉ đo worker CPU mà bỏ phí database, Kafka, object storage, egress hoặc kho log, kết quả chỉ là **chi phí tính toán cục bộ**. Hãy ghi tên ranh giới trong báo cáo, ví dụ `compute_cost_per_GB` khác với `end_to_end_cost_per_GB`.
+Measuring only worker CPU while omitting databases, Kafka, object storage, egress, or log stores yields only **local compute cost**. Label boundaries explicitly in reports—for example, `compute_cost_per_GB` differs from `end_to_end_cost_per_GB`.
 
-Cũng cần thống nhất giai đoạn tính chi phí: theo lần chạy batch, theo giờ streaming, theo ngày, theo tháng hoặc theo một đợt backfill. Một job batch 20 phút và một dịch vụ streaming chạy 24 giờ có mô hình thanh toán khác nhau dù xử lý số GB tương đương.
+Also align on billing/measurement periods: per batch run, per streaming hour, per day, per month, or per backfill event. A 20-minute batch job and a 24-hour streaming service have different billing dynamics even when processing similar GB counts.
 
-## 3. Định nghĩa khối lượng dữ liệu cho nhất quán
+## 3. Define Data Volume Consistently
 
-“Xử lý 1 GB” có thể mang ít nhất năm nghĩa:
+"Processing 1 GB" can mean at least five distinct quantities:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 | --- | --- | --- |
-| **Raw input bytes** | Số byte thực tế đọc từ nguồn, có thể đang nén | File 1 GB truyền từ object storage. |
-| **Decoded/logical bytes** | Kích thước dữ liệu sau giải nén hoặc chuyển format | 1 GB Parquet có thể thành nhiều GB đối tượng trung gian trong JVM. |
-| **Processed bytes** | Tổng byte đi qua các công đoạn, có thể tính nhiều lần do join/retry | Một bản ghi được quét ba lượt có thể làm I/O tăng. |
-| **Output bytes** | Dữ liệu kết quả ghi vào sink | Sau lọc và tổng hợp có thể chỉ còn vài MB. |
-| **Stored bytes** | Dung lượng lưu giữ theo thời gian, gồm state, index, bản sao, checkpoint, retention | Snapshot, partition replica và metadata phát sinh thêm. |
+| **Raw input bytes** | Bytes physically read from source, possibly compressed | 1 GB file transferred from object storage |
+| **Decoded/logical bytes** | Size after decompression or format parsing | 1 GB of Parquet can expand into many GB of JVM intermediate objects |
+| **Processed bytes** | Total bytes traversing stages, possibly counted multiple times across joins/retries | Scanning a record three times multiplies I/O |
+| **Output bytes** | Result data written to the sink | After filtering and aggregation, only a few MB may remain |
+| **Stored bytes** | Capacity retained over time, including state, indexes, replicas, checkpoints, retention | Snapshots, partition replicas, and metadata add overhead |
 
-Dùng đơn vị rõ ràng:
+Use unambiguous units:
 
-- **GB** (decimal) = 1.000.000.000 byte; **TB** = 1.000 GB.
-- **GiB** (binary) = 1.073.741.824 byte; **TiB** = 1.024 GiB.
-- **GB-tháng** là dung lượng lưu trung bình theo thời gian; khác với GB đọc hoặc GB ghi.
-- **Record/s** và **MB/s** là tốc độ; không thay thế được nhau khi kích thước record biến động.
+- **GB** (decimal) = 1,000,000,000 bytes; **TB** = 1,000 GB.
+- **GiB** (binary) = 1,073,741,824 bytes; **TiB** = 1,024 GiB.
+- **GB-month** is average stored capacity over time, distinct from GB read or GB written.
+- **Records/s** and **MB/s** measure rates; they cannot substitute for one another when record sizes vary.
 
-Nếu giá nhà cung cấp ghi theo GB còn bộ đo dùng GiB, phải chuyển đổi trước khi nhân giá. Ví dụ 100 GiB ≈ 107,37 GB. Tỷ lệ nén cũng cần nói theo hướng nào: nếu đầu vào 100 GB, đầu ra 25 GB thì `output/input = 0,25`; không gọi đó là “giảm 25%” vì thực tế giảm 75%.
+If vendor pricing uses GB while telemetry reports GiB, convert before multiplying rates (e.g., 100 GiB ≈ 107.37 GB). Compression ratios must also state direction clearly: if 100 GB input compresses to 25 GB output, `output/input = 0.25`; do not call that a "25% reduction" when it is actually a 75% reduction.
 
-### Định nghĩa mẫu số cho cost/GB
+### Defining the Denominator for Cost/GB
 
-Một pipeline có lọc và tổng hợp nên dùng `raw_source_GB` hoặc `accepted_logical_GB` làm mẫu số theo câu hỏi kinh doanh. Không đổi mẫu số giữa hai phiên bản chỉ để con số đẹp hơn.
+Pipelines that filter and aggregate should standardize on `raw_source_GB` or `accepted_logical_GB` depending on the business question. Never swap denominators across releases just to make numbers look prettier.
 
 ```text
 cost_per_input_GB  = total_attributed_cost / source_input_GB
 cost_per_million   = total_attributed_cost / (accepted_records / 1_000_000)
-storage_GB_month   = trung bình dung lượng lưu trong tháng (GB)
+storage_GB_month   = average stored capacity during the month (GB)
 ```
 
-Nếu batch không nhận được bản ghi nào, `cost_per_GB` là **không xác định** chứ không phải 0; vẫn phải báo chi phí cố định của job hoặc cluster và tình trạng không có dữ liệu.
+If a batch receives zero records, `cost_per_GB` is **undefined**, not 0; still report fixed job/cluster costs and the no-data condition.
 
-## 4. Profiling dữ liệu thực tế trước khi dự toán
+## 4. Profile Real Data Before Estimating
 
-Cần thu thập phân bố, không chỉ tổng số byte. Với bước `normalize`, `filter`, `transform`, `groupingBy`, `join` và `aggregate`, những chỉ số sau ảnh hưởng lớn tới tài nguyên:
+Collect distributions, not just byte totals. Across `normalize`, `filter`, `transform`, `groupingBy`, `join`, and `aggregate`, the following properties heavily drive resource usage:
 
-| Thuộc tính đầu vào | Vì sao ảnh hưởng tới chi phí? |
+| Input property | Why does it impact cost? |
 | --- | --- |
-| Số byte và số record | Tạo khối lượng đọc, parse, ghi và thông lượng cần phục vụ. |
-| Trung bình, p95, p99 kích thước record | Payload cực lớn làm tăng heap, batch memory và network tail. |
-| Tỷ lệ lọc/reject/null/sai schema | Quyết định số bản ghi đi tiếp; dữ liệu lỗi vẫn tiêu tốn parse, log, DLQ. |
-| Số khóa phân biệt | `groupingBy` và stateful aggregation cần lưu map/state theo cardinality. |
-| Phân bố khóa/hot key | Một partition quá tải dù CPU trung bình toàn cụm còn thấp. |
-| Cardinality và fan-out của join | Join 1:N hoặc N:M có thể nhân số dòng trung gian. |
-| Cửa sổ thời gian và retention | Window lớn, late-event allowance và TTL làm tăng state/checkpoint. |
-| Tỷ lệ retry, replay và duplicate | Làm tăng tổng byte/record phải xử lý dù sản lượng hữu ích không tăng. |
-| Tỷ lệ nén, format, encoding | Gây khác biệt giữa I/O, CPU giải nén và dung lượng lưu. |
-| Burst, đỉnh theo giờ/ngày | Quyết định công suất phải dự phòng để giữ SLA hoặc chịu tải N-1. |
+| Bytes and record count | Drives read, parse, write volume, and required throughput |
+| Mean, p95, p99 record size | Huge payloads inflate heap, batch memory, and network tails |
+| Filter/reject/null/bad-schema rates | Governs downstream volume; invalid data still consumes parse, logs, and DLQ |
+| Distinct key count | `groupingBy` and stateful aggregations retain map/state proportional to cardinality |
+| Key distribution / hot keys | One overloaded partition while cluster average CPU stays low |
+| Join cardinality and fan-out | 1:N or N:M joins multiply intermediate row counts |
+| Time windows and retention | Wide windows, late-event allowances, and TTLs expand state/checkpoints |
+| Retry, replay, and duplicate rates | Multiply processed bytes/records without increasing useful output |
+| Compression ratio, format, encoding | Drives trade-offs between I/O, decompression CPU, and storage |
+| Bursts, hourly/daily peaks | Dictates provisioned headroom to protect SLAs or survive N-1 capacity |
 
-Một bộ mẫu đo cần bao gồm giờ thấp điểm, giờ cao điểm, ngày có backfill, payload lớn, sự kiện trễ, khóa nóng và tỷ lệ lỗi thực tế. Nếu chỉ lấy 100 dòng đầu tiên của một file đã sắp xếp, rất dễ đánh giá sai phân bố khóa hoặc record size.
+A profiling sample must include off-peak hours, peak hours, backfill days, oversized payloads, late events, hot keys, and realistic error rates. Sampling just the first 100 rows of a sorted file easily misrepresents key skew and record sizes.
 
-Cần gắn profile dữ liệu với `dataset_version`, `schema_version`, khoảng thời gian lấy mẫu, số record, số byte, nguồn, vị trí lưu, thời gian chạy và commit build. Giữ dữ liệu nhạy cảm ở dạng tổng hợp hoặc đã ẩn danh; không thu thập payload người dùng chỉ để tối ưu chi phí.
+Tag data profiles with `dataset_version`, `schema_version`, sample window, record count, bytes, source, storage path, runtime, and build commit. Keep sensitive data aggregated or anonymized; never harvest raw user payloads just for cost tuning.
 
-## 5. Định lượng tài nguyên theo từng công đoạn
+## 5. Quantifying Resources per Pipeline Stage
 
-Mỗi công đoạn có chi phí đặc trưng:
+Each stage carries distinct resource profiles:
 
-| Công đoạn | Metric tài nguyên quan trọng | Trường hợp làm chi phí tăng |
+| Stage | Key resource metrics | What drives costs up |
 | --- | --- | --- |
-| **Read/decode** | Byte đọc, request I/O, CPU parse/decompress, lỗi format | Nhiều file nhỏ, codec chậm, mở kết nối liên tục. |
-| **Normalize** | CPU-seconds, allocation bytes, record/s | Regex nặng, biến đổi chuỗi nhiều lần, tạo object không cần thiết. |
-| **Filter** | Tỷ lệ bản ghi giữ lại, CPU/record, output bytes | Lọc muộn sau khi đã join hoặc chuyển mạng. |
-| **Transform/map** | CPU/record, cấp phát, serialized size | Object graph lớn, reflection, parse lặp. |
-| **Join** | Fan-out, shuffle/network bytes, DB lookup, cache hit, state size | Thiếu index, join 1:N, cross-partition shuffle. |
-| **Group/aggregate** | Số nhóm, heap/state, spill bytes, CPU-seconds | High cardinality, state không TTL, key nóng. |
-| **Sink/commit** | Write bytes, request/transaction, batch size, retry, replication | Ghi từng dòng, index cập nhật nhiều, quota/429. |
-| **State/checkpoint** | Snapshot bytes, checkpoint interval/duration, restore I/O | Full snapshot dày, nhiều phiên bản, retention dài. |
-| **Observability** | Log/trace/metric ingestion bytes, lưu trữ, cardinality | Log từng event, nhãn chứa eventId/customerId. |
+| **Read/decode** | Bytes read, I/O requests, parse/decompress CPU, format errors | Many small files, slow codecs, frequent connection setup |
+| **Normalize** | CPU-seconds, allocation bytes, records/s | Heavy regex, repeated string allocations, unnecessary objects |
+| **Filter** | Pass-through rate, CPU/record, output bytes | Filtering late after joins or network shuffles |
+| **Transform/map** | CPU/record, allocations, serialized size | Deep object graphs, reflection, redundant parsing |
+| **Join** | Fan-out, shuffle/network bytes, DB lookups, cache hits, state size | Missing indexes, 1:N joins, cross-partition shuffles |
+| **Group/aggregate** | Group count, heap/state, spill bytes, CPU-seconds | High cardinality, missing state TTL, hot keys |
+| **Sink/commit** | Write bytes, requests/transactions, batch size, retries, replication | Row-by-row writes, heavy index updates, quota/429s |
+| **State/checkpoint** | Snapshot bytes, checkpoint interval/duration, restore I/O | Frequent full snapshots, multi-version retention, long TTLs |
+| **Observability** | Log/trace/metric ingestion bytes, storage, cardinality | Per-event logs, labels containing eventId/customerId |
 
-**Cẩn thận cộng dồn:** Nếu `stage_read_bytes` và `stage_join_bytes` đều tính cùng một byte đã đi qua hai bước, không được cộng lại rồi gọi là “source input bytes”. Có thể cộng để đo **tổng byte công đoạn xử lý/di chuyển**, nhưng phải dùng tên riêng và giải thích rõ cơ chế đếm.
+**Beware double-counting:** if `stage_read_bytes` and `stage_join_bytes` both count bytes passing through two steps, never sum them and call the sum "source input bytes." You may sum them to measure **total bytes processed/moved across stages**, provided you name it distinctly and explain the accounting.
 
-Giá trị `CPU utilization = 50%` chưa đủ tính CPU-hours nếu không biết số core được cấp và khoảng thời gian. Bộ nhớ cũng vậy: heap hiện tại 2 GB không trực tiếp cho biết hóa đơn nếu nhà cung cấp tính theo container 4 GiB được cấp trong 24 giờ.
+`CPU utilization = 50%` alone cannot yield CPU-hours without knowing allocated cores and duration. Likewise, 2 GB of live heap does not directly dictate your bill if your provider bills for a 4 GiB container provisioned for 24 hours.
 
-## 6. Xây dựng mô hình chi phí có đơn vị đúng
+## 6. Building a Cost Model with Accurate Units
 
-Một mô hình ước lượng chi phí trong một khoảng `T`:
+A general cost estimate over period `T`:
 
 ```text
 C_total = C_compute
@@ -134,124 +134,124 @@ C_total = C_compute
 
 C_compute = billable_vCPU_hours × price_per_vCPU_hour
 C_memory  = billable_GB_hours × price_per_GB_hour
-C_storage = average_stored_GB × price_per_GB_month × (T / 1 tháng)
+C_storage = average_stored_GB × price_per_GB_month × (T / 1 month)
 C_network = billable_egress_GB × price_per_egress_GB
 ```
 
-Đây là biểu thức tổng quát. **Không phải nhà cung cấp nào cũng có mọi dòng phí độc lập.** Một VM có giá trọn gói đã gồm CPU và RAM; nếu đã tính phí VM-hours thì không cộng riêng vCPU-hours và RAM-hours lần nữa. Có dịch vụ tính theo worker-hour, task-hour, request, read/write unit, shard-hour, throughput tier, provisioned capacity, minimum billable duration hoặc phí cố định.
+This is a general formulation. **Not every provider bills every line item independently.** A VM with bundled pricing includes CPU and RAM; if you bill VM-hours, do not add separate vCPU-hours and RAM-hours again. Services may charge per worker-hour, task-hour, request, read/write unit, shard-hour, throughput tier, provisioned capacity, minimum billable duration, or flat fees.
 
-Phân loại các khoản:
+Classify line items:
 
-- **Chi phí cố định trong khoảng đo:** cluster chạy rảnh, license, base instance, khả năng dự phòng.
-- **Chi phí biến đổi theo tải:** I/O request, bytes scan, egress, read/write units, lượng log, compute tự scale theo workload.
-- **Chi phí lưu giữ theo thời gian:** state, checkpoint, backup, object, index và nhiều bản sao dữ liệu.
-- **Chi phí vận hành gián tiếp:** quan sát, cảnh báo, hỗ trợ, quản trị, phát triển và sự cố nếu phạm vi phân tích yêu cầu.
+- **Fixed costs per period:** idle cluster baseline, licenses, base instances, standby capacity.
+- **Load-variable costs:** I/O requests, bytes scanned, egress, read/write units, log ingestion, autoscaled compute.
+- **Time-retained storage costs:** state, checkpoints, backups, objects, indexes, and replicas.
+- **Indirect operational costs:** observability, alerting, support, administration, engineering, and incident response where in scope.
 
-Dùng **đơn giá thực tại khu vực, hạng dịch vụ và kỳ thanh toán đang áp dụng** khi tính ngân sách thật. Quy đổi tiền tệ, mức miễn phí, commit discount, reserved capacity, autoscale billing, thuế và chiết khấu phải được ghi rõ trong mô hình, tránh nhầm ước tính với invoice.
+Use **actual regional unit prices, service tiers, and billing terms** for real budgets. Currency conversion, free tiers, committed-use discounts, reserved capacity, autoscale minimums, taxes, and discounts must be explicit in the model so estimates are not confused with invoices.
 
-### Chi phí cấp phát so với mức tiêu thụ thực
+### Allocated Cost vs. Actual Measured Usage
 
 ```text
 Allocated/billable resources != measured resource usage
 ```
 
-Ví dụ một container được cấp 4 vCPU và 8 GiB RAM trong 2 giờ nhưng CPU thực dùng trung bình 20%. Dịch vụ tính theo resource allocation có thể tính 8 vCPU-giờ và 16 GiB-giờ dù CPU dùng thực tương đương khoảng 1,6 core-hour. Metric CPU thật giúp chỉ ra dư địa tối ưu, nhưng không tự làm giảm hóa đơn nếu không giảm tài nguyên được cấp.
+For instance, a container provisioned with 4 vCPUs and 8 GiB RAM for 2 hours might average 20% CPU usage. Allocation-based billing still charges 8 vCPU-hours and 16 GiB-hours even though actual CPU work corresponds to ~1.6 core-hours. Measured CPU metrics reveal optimization headroom, yet they do not shrink your bill until allocated resources are actually reduced.
 
-## 7. Ví dụ tính ngân sách theo GB/tháng
+## 7. Example: Monthly Budget Calculation per GB
 
-**Tình huống giả định**, không phải đơn giá thị trường: mỗi ngày pipeline xử lý **200 GB đầu vào**, tạo **60 GB kết quả**. Hệ thống hoạt động 30 ngày/tháng; vùng staging giữ dữ liệu đầu vào 7 ngày; vùng kết quả giữ 30 ngày. Dịch vụ compute tính theo worker-hour; chỉ 30% output được gửi qua tuyến mạng có tính phí egress.
+**Hypothetical scenario**, not market pricing: a pipeline processes **200 GB input/day** and produces **60 GB output/day**. It runs 30 days/month; staging retains inputs for 7 days; outputs are retained for 30 days. Compute bills by worker-hour; 30% of outputs cross a billed network egress link.
 
-| Dữ liệu/giả định | Giá trị |
+| Data / assumption | Value |
 | --- | ---: |
-| Input | 200 GB/ngày × 30 = **6.000 GB/tháng** |
-| Output | 60 GB/ngày × 30 = 1.800 GB/tháng |
-| Compute | 4 worker × 3 giờ/ngày × 30 ngày |
-| Giá compute giả định | 0,15 USD/worker-giờ |
-| Storage staging ổn định | 200 GB/ngày × 7 ngày = 1.400 GB |
-| Storage output ổn định | 60 GB/ngày × 30 ngày = 1.800 GB |
-| Giá lưu trữ giả định | 0,02 USD/GB-tháng |
-| Egress tính phí | 60 GB/ngày × 30 × 30% = 540 GB |
-| Giá egress giả định | 0,09 USD/GB |
-| Observability | 12 USD/tháng |
+| Input | 200 GB/day × 30 = **6,000 GB/month** |
+| Output | 60 GB/day × 30 = 1,800 GB/month |
+| Compute | 4 workers × 3 hours/day × 30 days |
+| Assumed compute rate | 0.15 USD/worker-hour |
+| Steady-state staging storage | 200 GB/day × 7 days = 1,400 GB |
+| Steady-state output storage | 60 GB/day × 30 days = 1,800 GB |
+| Assumed storage rate | 0.02 USD/GB-month |
+| Billed egress | 60 GB/day × 30 × 30% = 540 GB |
+| Assumed egress rate | 0.09 USD/GB |
+| Observability | 12 USD/month |
 
-Giả sử hệ thống đã ở trạng thái **ổn định với đủ dữ liệu trong retention**, không có bản sao khác, tiering, read/write request, database/broker, thuế hoặc phí tối thiểu. Tính:
+Assuming the system is in **steady state with full retention**, with zero extra replicas, storage tiering, read/write request fees, database/broker charges, taxes, or minimums:
 
 ```text
-Compute       = 4 × 3 × 30 × 0,15 = 54,00 USD
-Storage       = (1.400 + 1.800) × 0,02 = 64,00 USD
-Egress        = 540 × 0,09 = 48,60 USD
-Observability = 12,00 USD
+Compute       = 4 × 3 × 30 × 0.15 = 54.00 USD
+Storage       = (1,400 + 1,800) × 0.02 = 64.00 USD
+Egress        = 540 × 0.09 = 48.60 USD
+Observability = 12.00 USD
 ---------------------------------------
-Tổng          = 178,60 USD / tháng
+Total         = 178.60 USD / month
 
-Chi phí / GB input = 178,60 / 6.000
-                    ≈ 0,02977 USD/GB
-Chi phí / TB input = 178,60 / 6
-                    ≈ 29,77 USD/TB  (TB hệ decimal)
+Cost / input GB = 178.60 / 6,000
+                ≈ 0.02977 USD/GB
+Cost / input TB = 178.60 / 6
+                ≈ 29.77 USD/TB  (decimal TB)
 ```
 
-Đây là **ước lượng từng phần**, hữu ích để học cách gắn đơn vị và so sánh kịch bản. Nếu kho kết quả giữ 30 ngày và dữ liệu vừa mới bắt đầu phát sinh, dung lượng trung bình tháng đầu thấp hơn trạng thái ổn định. Nếu input hoặc output bị sao lưu thêm hai bản, phí lưu trữ có thể cao hơn. Nếu broker, DB hoặc object storage tính phí request, số này chưa đủ phản ánh toàn bộ chi phí.
+This is a **partial estimate**, useful for learning unit attribution and comparing scenarios. If output retention is 30 days and the pipeline just launched, month-1 average stored GB is lower than steady state. If inputs or outputs replicate across three copies, storage climbs. If brokers, DBs, or object stores bill per request, these lines alone understate total cost.
 
-Điều quan trọng nhất: báo cáo phải nói rõ **đã tính những gì, chưa tính những gì, đơn giá nào và retention ở trạng thái nào**.
+Above all: reports must state **what is included, what is excluded, which unit rates apply, and which retention state is modeled**.
 
-## 8. Ví dụ thay đổi tải: chi phí không luôn tăng tuyến tính
+## 8. Load Changes: Costs Do Not Always Scale Linearly
 
-Dữ liệu đầu vào tăng gấp đôi từ 200 lên 400 GB/ngày không có nghĩa tất cả dòng phí sẽ tăng chính xác gấp đôi.
+Doubling input from 200 to 400 GB/day does not mean every cost line doubles cleanly.
 
-| Khoản phí | Khả năng thay đổi | Vì sao? |
+| Cost item | Likely scaling behavior | Why? |
 | --- | --- | --- |
-| Input read / requests | Có thể gần gấp đôi hoặc tăng khác tỷ lệ | File nhỏ nhiều hơn, request overhead và codec. |
-| CPU xử lý | Phụ thuộc bản ghi, schema, thuật toán và cache | Parse tuyến tính, sort/join/group có thể tăng nhanh hơn. |
-| State/heap | Có thể tăng không tuyến tính | Cardinality khóa, window và hot key thay đổi. |
-| Compute đã cấp phát | Có thể giữ nguyên rồi nhảy bậc | Worker tier/autoscaling thường tăng theo nấc. |
-| Storage staging | Gần tỷ lệ input × retention nếu chính sách giữ nguyên | Nén, dedup và sao chép có thể thay đổi. |
-| Output/egress | Phụ thuộc tỷ lệ lọc và aggregation | Input tăng nhưng output có thể gần như giữ nguyên. |
-| Database/broker | Có thể chạm quota, cần tăng tier | Connection, IOPS, partition, read/write unit. |
-| Logging/observability | Tăng theo số event/trace được ghi | Sampling và retention quyết định nhiều. |
+| Input reads / requests | Near 2x or disproportionate | More small files, request overhead, codecs |
+| Processing CPU | Depends on records, schema, algorithm, cache | Parsing is linear; sorting/joining/grouping can grow faster |
+| State/heap | Can grow non-linearly | Distinct keys, windows, and hot keys shift |
+| Provisioned compute | May stay flat then step up | Worker tiers/autoscaling grow in discrete steps |
+| Staging storage | Roughly proportional to input × retention if unchanged | Compression, dedup, and replication can shift |
+| Output/egress | Depends on filter rate and aggregation | Input doubles while output may barely move |
+| Database/broker | Can hit quotas, forcing tier upgrades | Connections, IOPS, partitions, read/write units |
+| Logging/observability | Grows with emitted events/traces | Sampling and retention govern volume |
 
-Giả sử dữ liệu mới có 90% record trùng khóa, phép aggregation có thể nén thành ít nhóm nhưng lại xuất hiện **hot key** làm một partition nghẽn. Ngược lại, dữ liệu mới có 10 lần số khóa phân biệt có thể làm memory/state và checkpoint tăng mạnh mặc dù byte input chỉ tăng 20%.
+Suppose new data has 90% duplicate keys: aggregation collapses into fewer groups, yet creates a **hot key** saturating one partition. Conversely, 10x more distinct keys can spike memory/state and checkpoints sharply even if raw input bytes rise only 20%.
 
-Do đó phải đo **nhiều mức tải và nhiều phân bố dữ liệu**, không ngoại suy một con số `USD/GB` từ một file nhỏ cho mọi mức tải.
+Therefore benchmark across **multiple load levels and data distributions** rather than extrapolating one `USD/GB` number from one small file to every workload.
 
-## 9. Batch và streaming có cấu trúc chi phí khác nhau
+## 9. Batch and Streaming Have Different Cost Structures
 
-Batch có thể chạy tập trung vào một khoảng thời gian rồi tắt worker. Streaming thường giữ worker và state chạy liên tục để đạt độ trễ thấp.
+Batch can concentrate work into a short run and shut workers down. Streaming typically keeps workers and state running continuously for low latency.
 
-Ví dụ giả định cùng giá 0,15 USD/worker-giờ:
+Hypothetical example at identical 0.15 USD/worker-hour:
 
-| Cấu hình minh họa | Thời gian được tính tiền | Chi phí compute 30 ngày |
+| Illustrative setup | Billable time | 30-day compute cost |
 | --- | --- | ---: |
-| Batch: 4 worker × 3 giờ/ngày | 360 worker-giờ | 54 USD |
-| Streaming: 2 worker × 24 giờ/ngày | 1.440 worker-giờ | 216 USD |
+| Batch: 4 workers × 3 hours/day | 360 worker-hours | 54 USD |
+| Streaming: 2 workers × 24 hours/day | 1,440 worker-hours | 216 USD |
 
-**Không kết luận batch luôn rẻ hơn bốn lần:** bảng mới tính compute, chưa chứng minh hai hệ thống cùng xử lý đủ dữ liệu, cùng SLA, cùng lượng state, cùng lỗi/retry hoặc cùng mức tải đỉnh. Streaming có thể tránh quét lại toàn bộ dữ liệu, phát kết quả nhanh, giảm batch staging và tận dụng cập nhật tăng dần. Batch có thể thêm chi phí scheduler, startup, checkpoint, cold cache hoặc trì hoãn kết quả.
+**Do not conclude batch is always four times cheaper:** the table counts compute only, without proving equivalence in processed completeness, SLAs, state volumes, failures/retries, or peak capacity. Streaming can avoid full re-scans, emit fast results, cut batch staging, and update incrementally. Batch can add scheduler, startup, checkpoint, cold-cache, and staleness costs.
 
-Cần so sánh với **cùng tập dữ liệu hữu ích và cùng tiêu chuẩn chất lượng**:
+Compare on **matching useful datasets and quality standards**:
 
-- Thời gian dữ liệu được phép cũ (data freshness/SLO) và deadline batch.
-- Kết quả sau chuẩn hóa, lọc, join, group và tổng hợp có tương đương không.
-- Tài nguyên nền khi hệ thống rảnh, khối lượng tính toán lặp, số lần quét và kích thước state.
-- Chi phí xử lý replay, late event, schema evolution và khôi phục khi lỗi.
-- Phí broker, database, checkpoint, object storage, egress và giám sát.
+- Allowed staleness (data freshness/SLO) and batch deadlines.
+- Equivalence of outputs after normalization, filtering, joins, grouping, and aggregation.
+- Idle baseline resources, repeated work, scan amplification, and state size.
+- Costs of replays, late events, schema evolution, and failure recovery.
+- Broker, database, checkpoint, object storage, egress, and monitoring charges.
 
-Nếu yêu cầu trả kết quả trong 2 giây, giải pháp batch chạy mỗi đêm không đáp ứng mục tiêu dù có `cost_per_GB` thấp. Tối ưu chi phí chỉ có giá trị trong **tập phương án đáp ứng ràng buộc nghiệp vụ**.
+If results are required within 2 seconds, a nightly batch fails requirements regardless of low `cost_per_GB`. Cost optimization only matters within **the set of architectures meeting business constraints**.
 
-## 10. Bộ nhớ, Java Collections, Stream API và state
+## 10. Memory, Java Collections, the Stream API, and State
 
-Đối với Java, kích thước file không tương đương với bộ nhớ cần thiết. Một bản ghi nén 100 byte có thể chuyển thành nhiều đối tượng gồm `String`, `List`, `Map.Entry` và metadata. `Collectors.groupingBy` có thể giữ rất nhiều nhóm; `Collectors.toList()` có thể giữ toàn bộ intermediate result.
+In Java, file size does not equal memory footprint. A 100-byte compressed record can inflate into many objects: `String`, `List`, `Map.Entry`, and metadata. `Collectors.groupingBy` can hold huge group counts; `Collectors.toList()` can retain entire intermediate collections.
 
-Các lỗi thiết kế thường làm chi phí tăng:
+Common design mistakes inflating cost:
 
-1. Đọc toàn bộ file thành `List`, lọc sau đó mới join, khiến RAM dùng theo kích thước input.
-2. Join bằng vòng lặp lồng nhau dẫn tới nhiều phép so sánh khi dữ liệu lớn; phù hợp hơn có thể là xây index/hash map cho phía nhỏ hoặc đẩy join tới engine/storage có thuật toán thích hợp.
-3. `parallelStream()` tạo nhiều tác vụ và cấp phát, tranh chấp memory/CPU, nhưng không chắc nhanh hơn khi join có I/O chặn, dữ liệu nhỏ hoặc collector không thích hợp.
-4. Tạo nhiều intermediate collections từ `map().toList()`, `filter().toList()`, `groupingBy()`; có thể tăng peak heap và GC pause.
-5. Giữ state streaming không TTL hoặc checkpoint quá dày, khiến lưu trữ và thời gian restore tăng theo số khóa.
+1. Loading an entire file into a `List` and filtering only after joining, tying RAM usage to full input size.
+2. Nested-loop joins causing quadratic comparisons on large datasets; indexing/hashing the smaller side or delegating joins to appropriate engines/storage works better.
+3. `parallelStream()` creating tasks, allocations, and memory/CPU contention without speeding up blocking-I/O joins, small inputs, or poor collectors.
+4. Creating multiple intermediate collections via `map().toList()`, `filter().toList()`, and `groupingBy()`, inflating peak heap and GC pauses.
+5. Retaining unbounded streaming state without TTLs or checkpointing too frequently, growing storage and restore times with key count.
 
-Ví dụ xử lý chuỗi lớn:
+Example processing large chains:
 
 ```java
-// Mỗi lần toList() tạo một collection trung gian.
+// Each toList() allocates an intermediate collection.
 var normalized = records.stream().map(this::normalize).toList();
 var valid = normalized.stream().filter(this::isValid).toList();
 var totals = valid.stream()
@@ -260,7 +260,7 @@ var totals = valid.stream()
                 Collectors.summingLong(Record::amountCents)));
 ```
 
-Tùy định nghĩa phép biến đổi và tính an toàn side effect, có thể gộp các thao tác:
+Depending on transform semantics and side-effect safety, fuse operations:
 
 ```java
 var totals = records.stream()
@@ -271,15 +271,15 @@ var totals = records.stream()
                 Collectors.summingLong(Record::amountCents)));
 ```
 
-Cách sau có thể giảm intermediate list, nhưng **không xóa bỏ nhu cầu lưu nhóm** trong collector. `records` vẫn đang là collection có sẵn trong RAM; nếu nguồn rất lớn, nên xem xét đọc theo lô, streaming reader, aggregation tăng dần hoặc engine phân tán. Không coi gộp stream là tối ưu mặc định trước khi đo.
+The second version avoids intermediate lists, yet **still retains all groups** in the collector. `records` is also already a collection in RAM; for very large sources, prefer chunked reading, streaming readers, incremental aggregation, or distributed engines. Never assume stream fusion optimizes away bottlenecks without measuring.
 
-Khi ước lượng memory cần theo dõi peak resident set (RSS), heap used, GC, off-heap/direct buffer, retained state và giới hạn container. Giá RAM có thể tính theo **memory được cấp × thời gian**, nên giảm peak đủ để hạ size container mới có thể giảm hóa đơn.
+When estimating memory, track peak resident set size (RSS), used heap, GC overhead, off-heap/direct buffers, retained state, and container limits. RAM often bills by **provisioned memory × duration**, so reducing peak memory only cuts bills once container sizes actually shrink.
 
-## 11. Ví dụ Java 17: đo input bytes, CPU và kết quả xử lý
+## 11. Java 17 Example: Measuring Input Bytes, CPU, and Processing Output
 
-Chương trình minh họa sau đọc một file UTF-8 dạng `region,amountCents`; mỗi dòng dữ liệu hợp lệ có vùng và số tiền không âm. Nó nhóm tổng tiền theo vùng bằng `HashMap`, đếm input/accepted/rejected, đo wall time và CPU time của **thread hiện tại** (nếu JVM cho phép), đồng thời lấy hai snapshot heap.
+This illustrative program reads a UTF-8 file formatted as `region,amountCents`, where valid rows carry a region and non-negative amount. It sums amounts per region using `HashMap`, counts input/accepted/rejected rows, measures wall time and **current-thread** CPU time (when supported by the JVM), and takes two heap snapshots.
 
-Mã được thiết kế để **quan sát một lần chạy**, không tự tính giá tiền. Các giá trị giá thuê CPU, RAM hoặc instance chỉ có thể ghép sau khi biết billing thực tế.
+The code **observes a single run**; it does not compute dollar bills itself. Unit prices for CPU, RAM, or instances apply only after matching real billing models.
 
 ```java
 import java.io.BufferedReader;
@@ -364,7 +364,7 @@ public class ResourceCostProbe {
                                 elapsedCpu / 1_000_000_000.0) : "unsupported",
                 heapBefore, heapAfter);
 
-        // Đối soát có ý nghĩa hơn in timing đơn lẻ.
+        // Accounting reconciliation matters more than isolated timings.
         if (inputRows != acceptedRows + rejectedRows) {
             throw new IllegalStateException("Input accounting mismatch");
         }
@@ -373,7 +373,7 @@ public class ResourceCostProbe {
 }
 ```
 
-Ví dụ file `sample.csv`:
+Example `sample.csv`:
 
 ```csv
 NORTH,100
@@ -382,225 +382,225 @@ NORTH,50
 UNKNOWN,not-a-number
 ```
 
-Kết quả nghiệp vụ là `NORTH=150`, `SOUTH=200`, 4 dòng đọc, 3 dòng được nhận và 1 dòng bị loại. Thời gian CPU và bộ nhớ thay đổi theo JDK, OS, máy và cách JVM tối ưu; **không** cần khớp một con số cố định.
+Business results are `NORTH=150`, `SOUTH=200`, 4 rows read, 3 accepted, and 1 rejected. CPU and memory numbers vary by JDK, OS, hardware, and JVM optimizations; they do **not** need to match fixed values.
 
-Đoạn mã cố ý giới hạn:
+Intentional limitations of the snippet:
 
-- `Files.size` là dung lượng file vật lý, không phải tổng byte đối tượng sau parse; nếu file nén, quy đổi khác nữa.
-- `BufferedReader.readLine` và phép cộng `totals.merge` là một lần xử lý đơn luồng; timestamp CPU chỉ đo **thread đang chạy**, không cộng CPU của các thread/worker khác. JVM có thể không bật thread CPU time.
-- `heapAfter - heapBefore` là **chênh lệch hai snapshot**, không phải peak heap, allocation rate hay phí memory. Để đo peak/GC/allocations cần công cụ JVM và hạ tầng phù hợp.
-- Không tính thời gian khởi động JVM, `Files.size`, output sink, logging, network, lưu trữ, broker, checkpoint hoặc chi phí hạ tầng dùng chung.
-- Bộ phân tích CSV chỉ minh họa hai cột đơn giản; CSV thực tế có trường trích dẫn, delimiter đặc biệt hoặc schema phức tạp cần parser đáng tin cậy.
-- `Math.addExact` cố ý báo lỗi khi tổng tiền bị overflow; không được tối ưu bằng cách bỏ kiểm tra và làm sai kết quả.
+- `Files.size` is physical file size, not parsed in-memory object bytes; compressed files differ further.
+- `BufferedReader.readLine` and `totals.merge` run single-threaded; CPU timing captures only **the current thread**, excluding other threads/workers. JVMs may also disable thread CPU timing.
+- `heapAfter - heapBefore` is just the **difference between two snapshots**, not peak heap, allocation rate, or memory billing. Measuring peaks/GC/allocations requires proper JVM and infrastructure tooling.
+- Excludes JVM startup, `Files.size`, output sinks, logging, network, storage, brokers, checkpoints, and shared infra overhead.
+- CSV parsing illustrates only two simple columns; real CSVs with quoted fields, escaped delimiters, or complex schemas require robust parsers.
+- `Math.addExact` intentionally fails on monetary overflow; never "optimize" by dropping overflow checks and corrupting totals.
 
-Để quy đổi sang billing thật, lấy số đo CPU/heap và **allocated resource-hours** từ process/container metrics, metadata của job và hóa đơn/resource pricing. Không nhân trực tiếp `elapsed_seconds` với giá vCPU-hour rồi giả định đó là tiền, vì số core cấp phát và mô hình thanh toán quyết định chi phí.
+To map measurements to real billing, combine CPU/heap stats with **allocated resource-hours** from process/container metrics, job metadata, and actual rate cards. Never multiply `elapsed_seconds` directly by vCPU-hour rates assuming that equals cost, because provisioned core counts and billing models determine invoices.
 
-## 12. Chuẩn hóa kết quả đo thành chỉ số so sánh
+## 12. Standardizing Measurements into Comparable Metrics
 
-Sau khi đã biết đúng ranh giới và mẫu dữ liệu, mỗi lần benchmark nên xuất một biên bản tương tự:
+Once boundaries and datasets are fixed, each benchmark should emit a structured summary:
 
-| Metric | Công thức hoặc nguồn | Ý nghĩa |
+| Metric | Formula or source | Meaning |
 | --- | --- | --- |
-| Input GB | Raw bytes đọc / 10^9 | Mẫu số cố định cho dữ liệu đầu vào. |
-| Accepted records | Đếm sau validation/filter | Sản lượng hữu ích, tùy hợp đồng. |
-| CPU-seconds/GB | Tổng CPU-seconds của công việc / input GB | Cường độ tính toán; không trực tiếp là phí billed. |
-| Allocated vCPU-hours/GB | vCPU × giờ cấp phát / input GB | Có ích nếu dịch vụ tính tiền theo tài nguyên cấp phát. |
-| Allocated GB-hours/GB | RAM cấp phát × giờ / input GB | Cường độ bộ nhớ billable. |
-| Read + write GB/GB input | I/O hoặc byte ghi đọc có phân loại / input GB | Mức khuếch đại I/O; tránh trộn byte nguồn và byte trung gian. |
-| Shuffle/network GB/GB | Byte thực sự truyền / input GB | Chi phí phân tán, cross-zone hoặc egress. |
-| State size GB | Tổng dữ liệu state/checkpoint | Retention và khả năng restore. |
-| Retry amplification | Tổng attempts công việc / attempts hữu ích | Chi phí retry; phải thống nhất đơn vị công việc. |
-| Cost/GB input | Tổng chi phí gán cho job/kỳ / input GB | Unit economics theo dữ liệu. |
-| Cost/million accepted | Tổng chi phí / (accepted records / 10^6) | Unit economics theo sản lượng nghiệp vụ. |
-| p95/p99 latency, errors | Histogram và outcome | Ràng buộc hiệu năng và chất lượng phải đạt. |
+| Input GB | Raw bytes read / 10^9 | Fixed input denominator |
+| Accepted records | Count after validation/filter | Useful yield per contract |
+| CPU-seconds/GB | Total job CPU-seconds / input GB | Compute intensity; not directly billed cost |
+| Allocated vCPU-hours/GB | Allocated vCPUs × hours / input GB | Useful when billed by allocated compute |
+| Allocated GB-hours/GB | Allocated RAM GB × hours / input GB | Billable memory intensity |
+| Read + write GB/GB input | Classified read/write I/O bytes / input GB | I/O amplification; never mix source and temp bytes |
+| Shuffle/network GB/GB | Bytes actually transferred / input GB | Distributed shuffle, cross-zone, or egress cost |
+| State size GB | Total state/checkpoint bytes | Retention and restore footprint |
+| Retry amplification | Total task attempts / useful attempts | Retry overhead; unify work units |
+| Cost/GB input | Total attributed job/period cost / input GB | Data-normalized unit economics |
+| Cost/million accepted | Total cost / (accepted records / 10^6) | Business-yield unit economics |
+| p95/p99 latency, errors | Histograms and outcomes | Performance and quality constraints that must still hold |
 
-Trong pipeline nhiều stage, nên có thêm `stage_cpu_seconds`, `stage_input_bytes`, `stage_output_bytes`, `stage_error_total`, `stage_latency_seconds`, `join_fanout_ratio` và `state_keys`. Khi so hai lần chạy, phải lưu cả profile dữ liệu: record size, tỷ lệ filter, số khóa, skew, join cardinality, late-event rate.
+In multi-stage pipelines, also record `stage_cpu_seconds`, `stage_input_bytes`, `stage_output_bytes`, `stage_error_total`, `stage_latency_seconds`, `join_fanout_ratio`, and `state_keys`. When comparing two runs, retain data profiles: record size, filter rate, key count, skew, join cardinality, and late-event rate.
 
-Một kết quả “CPU-seconds/GB thấp hơn” có thể do filter nhầm và bỏ mất dữ liệu. Luôn kiểm tra dữ liệu vàng, tổng, count, key set, duplicate, rejected, window output và reconciliation.
+Lower "CPU-seconds/GB" can result from a buggy filter dropping valid data. Always reconcile golden datasets, totals, counts, key sets, duplicates, rejects, and window outputs.
 
-## 13. Retry, replay, backfill và chi phí khuếch đại
+## 13. Retries, Replays, Backfills, and Amplification Costs
 
-Chi phí có thể tăng mà số bản ghi hữu ích không tăng.
+Costs can rise even while useful record output stays flat.
 
-Ví dụ nguồn có 1.000 GB dữ liệu duy nhất, nhưng lỗi downstream khiến tổng lượng byte phải xử lý lại thành 1.200 GB trong kỳ. Nếu đo trên cùng ranh giới:
+Suppose a source contains 1,000 GB of unique data, yet downstream errors force reprocessing 1,200 GB total in the period. Measured at the same boundary:
 
 ```text
-Processing amplification = 1.200 / 1.000 = 1,20
-Overhead xử lý thêm so với dữ liệu hữu ích = 20%
+Processing amplification = 1,200 / 1,000 = 1.20
+Extra processing overhead relative to useful data = 20%
 ```
 
-Tỷ lệ 20% này **chưa có nghĩa hóa đơn tăng đúng 20%**: retry có thể dùng cache, ghi log thêm, tạo kết nối mới, kích hoạt request billing, giữ worker lâu hoặc chặn phần việc khác. Cần đo riêng CPU, I/O, network, số attempt, hàng đợi và chi phí billable.
+This 20% ratio **does not mean the invoice rises by exactly 20%**: retries may hit caches, emit extra logs, open new connections, trigger per-request charges, hold workers longer, or block other jobs. Measure CPU, I/O, network, attempts, queues, and billable usage separately.
 
-Trong streaming có trạng thái:
+In stateful streaming:
 
-- Duplicate message có thể bị dedup và không ghi ra sink nhưng vẫn tốn nhận/deserialize/lookup state.
-- Checkpoint thường xuyên có thể giảm lượng replay sau lỗi nhưng tăng I/O, storage, CPU và latency trong điều kiện nhất định.
-- Checkpoint thưa có thể giảm overhead bình thường nhưng khiến phục hồi tốn nhiều thời gian và xử lý lại.
-- Late event có thể cập nhật lại window, sinh thêm ghi sink và giữ state lâu hơn.
-- Backfill có thể chạy chung cluster với realtime, gây ảnh hưởng SLO và phải tính theo ngân sách/cấp phát riêng.
+- Duplicate messages deduped before sink writes still consume receipt, deserialization, and state-lookup resources.
+- Frequent checkpoints shrink post-crash replay volume yet raise normal I/O, storage, CPU, and latency overhead.
+- Infrequent checkpoints trim steady-state overhead yet make recovery slow and replay heavy.
+- Late events reopen/update windows, add sink writes, and extend state retention.
+- Backfills sharing clusters with live streams can threaten SLOs and require separate budgets/allocations.
 
-Một quyết định checkpoint interval/TTL chỉ nên đưa ra sau khi đo **chi phí vận hành thường ngày + chi phí phục hồi kỳ vọng + rủi ro mất/đếm trùng dữ liệu**. Không hy sinh bảo đảm đúng dữ liệu chỉ để giảm một khoản I/O nhỏ.
+Choose checkpoint intervals and TTLs only after weighing **steady-state cost + expected recovery cost + data-loss/double-count risk**. Never compromise correctness just to shave minor I/O overhead.
 
-## 14. Tải đỉnh và tài nguyên dự phòng làm thay đổi đơn giá hiệu dụng
+## 14. Peak Loads and Headroom Change Effective Unit Prices
 
-Công suất phải đủ cho peak và các tình huống suy giảm được yêu cầu. Một pipeline trung bình 2 GB/giờ nhưng có đợt dồn 50 GB trong 10 phút cần xử lý khác pipeline đều 2 GB/giờ.
+Capacity must absorb peaks and required degraded states. A pipeline averaging 2 GB/hour that bursts 50 GB in 10 minutes requires very different provisioning than a steady 2 GB/hour stream.
 
-Có thể đo:
+Measure:
 
 ```text
 Capacity utilization = offered_load / sustainable_capacity
 
-Headroom (theo capacity)
+Headroom (by capacity)
     = (sustainable_capacity - expected_peak_load)
       / sustainable_capacity
 ```
 
-Các giá trị phải cùng đơn vị như GB/giờ hoặc records/s, và `sustainable_capacity` phải đạt **SLO, error budget và correctness**. Nếu chỉ đạt throughput cao bằng cách bỏ record, capacity ấy không hợp lệ.
+Both numerator and denominator must share units (such as GB/hour or records/s), and `sustainable_capacity` must meet **SLOs, error budgets, and correctness**. High throughput achieved by dropping records is invalid capacity.
 
-Dự phòng N-1: với 3 worker cùng năng lực chạy đều ở 60%, khi mất một worker và dồn tải hoàn hảo lên 2 worker còn lại, mỗi worker sẽ chạy gần 90%. Thực tế còn thời gian rebalance, restore state, warm-up và giới hạn sink. Do đó chi phí “worker nhàn rỗi” có thể là khoản cần thiết để giữ SLA, không mặc định là lãng phí.
+N-1 redundancy: with 3 equal workers running at 60% load, losing one worker shifts load onto 2 survivors at nearly 90% each—plus rebalance pauses, state restores, warm-up, and sink limits. "Idle worker" cost can thus be necessary SLA insurance rather than waste.
 
-Đối với autoscaling, theo dõi:
+For autoscaling, monitor:
 
-- Thời gian đo tải → quyết định scale → worker mới thật sự xử lý.
-- Chi phí do instance/pod khởi động, CPU/memory trong thời gian warm-up và resource minimum.
-- Năng lực mở rộng thực tế khi number of partitions hoặc hot key giới hạn parallelism.
-- Hóa đơn tăng do node mới, và có chuyển bottleneck sang database/broker không.
-- Giá trị của backlog/queue và thời gian phục hồi p95/p99.
+- Time from load detection → scaling decision → new workers actually processing.
+- Startup/pod-boot costs, warm-up CPU/memory, and minimum provisioned baselines.
+- Actual scaling ceiling when partition counts or hot keys cap parallelism.
+- Added node costs, and whether bottlenecks simply move to databases/brokers.
+- Queue/backlog behavior and p95/p99 recovery latency.
 
-Nên đánh giá **chi phí/GB trong từng mức tải**, cùng p99, tỷ lệ lỗi và backlog, thay vì chỉ so đơn giá lúc cluster không tải.
+Evaluate **cost/GB across load tiers** alongside p99, error rates, and backlogs rather than quoting unit cost solely on an unloaded cluster.
 
-## 15. Logging, metrics và tracing cũng có chi phí
+## 15. Logging, Metrics, and Tracing Also Cost Money
 
-Quan sát vận hành giúp tìm bottleneck và sự cố dữ liệu, nhưng chính hệ thống đo có thể tiêu thụ đáng kể tài nguyên.
+Observability finds bottlenecks and data bugs, yet telemetry itself can consume substantial resources.
 
-Một bộ chỉ số minh họa:
+Illustrative metric set:
 
-| Metric | Loại | Mục đích |
+| Metric | Type | Purpose |
 | --- | --- | --- |
-| `data_processing_input_bytes_total` | Counter | Byte nguồn vào theo pipeline và source type. |
-| `data_processing_output_bytes_total` | Counter | Byte đã ghi ra sau xử lý. |
-| `data_processing_records_total` | Counter | Số record theo stage và outcome hữu hạn. |
-| `data_processing_stage_duration_seconds` | Histogram | Độ trễ công đoạn để tìm bottleneck. |
-| `data_processing_state_bytes` | Gauge | Dung lượng state hiện có. |
-| `data_processing_checkpoint_bytes_total` | Counter | Byte checkpoint ghi qua thời gian. |
-| `data_processing_queue_depth` | Gauge | Backpressure/tồn đọng. |
-| `data_processing_billed_resource_hours` | Counter hoặc dữ liệu billing | Resource-hours có thể đối chiếu hóa đơn. |
-| `data_processing_cost_estimate_usd` | Metric/bảng ước tính tách biệt | Chi phí ước lượng theo bảng giá và phân bổ. |
+| `data_processing_input_bytes_total` | Counter | Source bytes in by pipeline and source type |
+| `data_processing_output_bytes_total` | Counter | Output bytes written after processing |
+| `data_processing_records_total` | Counter | Record counts by stage and finite outcome |
+| `data_processing_stage_duration_seconds` | Histogram | Stage latency for bottleneck analysis |
+| `data_processing_state_bytes` | Gauge | Current retained state size |
+| `data_processing_checkpoint_bytes_total` | Counter | Checkpoint bytes written over time |
+| `data_processing_queue_depth` | Gauge | Backpressure/backlog depth |
+| `data_processing_billed_resource_hours` | Counter or billing data | Resource-hours reconcilable with invoices |
+| `data_processing_cost_estimate_usd` | Separate metric/table | Estimated cost per rate card and allocation |
 
-Các tên trên chỉ là ví dụ, cần điều chỉnh theo quy ước metric thực tế. Với Prometheus hay hệ tương tự, **không** dùng `eventId`, `orderId`, `customerId`, timestamp chính xác hoặc payload làm metric labels: cardinality tăng theo số record, gây tốn RAM, network và storage của hệ quan sát. Có thể gắn `job_type`, `stage`, `outcome`, `environment` với tập giá trị hữu hạn.
+These names are examples; adapt to your metric naming conventions. With Prometheus or similar tools, **never** put `eventId`, `orderId`, `customerId`, exact timestamps, or payloads in metric labels: cardinality scales with record count, exhausting observability RAM, network, and storage. Use bounded labels like `job_type`, `stage`, `outcome`, and `environment`.
 
-Báo cáo cost nên tách:
+Split cost reporting into:
 
-1. **Phí ứng dụng xử lý**: compute/resource allocation.
-2. **Phí dữ liệu**: lưu, request, băng thông, sao lưu, state.
-3. **Phí quan sát**: metric/log/trace ingestion, retention và query.
-4. **Phần hạ tầng dùng chung**: cần nguyên tắc phân bổ minh bạch theo tenant/team/job.
+1. **Compute processing fees:** compute/resource allocation.
+2. **Data fees:** storage, requests, bandwidth, backups, state.
+3. **Observability fees:** metric/log/trace ingestion, retention, and queries.
+4. **Shared infrastructure:** transparent allocation rules across tenants/teams/jobs.
 
-Không giả định mỗi GB dữ liệu nguồn dẫn tới một số GB log cố định: thay đổi log level, sampling, stack trace lỗi hoặc dữ liệu trùng có thể làm số log tăng mạnh.
+Never assume 1 GB of input produces a constant GB of logs: changing log levels, sampling, error stack traces, or duplicate retries can multiply log volume rapidly.
 
-## 16. Phân bổ chi phí theo job, pipeline và nhóm sử dụng
+## 16. Attributing Costs by Job, Pipeline, and Team
 
-Để ra quyết định vận hành, cần gắn chi phí với **chủ sở hữu** và **đơn vị công việc**. Gợi ý xây dựng bảng thống kê theo ngày/giờ:
+Operational decisions require tying costs to **owners** and **units of work**. Maintain a daily/hourly attribution table:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `pipelineId`, `jobId`, `runId` | Định danh công việc để nối kết với metric và kết quả. |
-| `environment`, `ownerTeam`, `serviceTier` | Phân bổ chi phí và ràng buộc SLA. |
-| `startAt`, `endAt` | Khoảng thời gian cấp phát và xử lý. |
-| `sourceInputBytes`, `acceptedRecords`, `outputBytes` | Khối lượng thực và sản lượng hữu ích. |
-| `allocatedCpuHours`, `allocatedMemoryGBHours` | Resource-hours nếu mô hình billing dùng tài nguyên cấp. |
-| `cpuTimeSeconds`, `peakRssBytes` | Đo hiệu suất thực, chỉ để phân tích khi không phải billing basis. |
-| `storageGBMonth`, `ioRequests`, `egressGB` | Các dòng phí liên quan đến dữ liệu. |
-| `retries`, `errors`, `backfillBytes` | Overhead và phân loại bất thường. |
-| `pricingVersion`, `currency` | Giá nào được dùng cho ước tính; dễ đối soát. |
-| `estimatedCost`, `actualAllocatedCost` | Chênh lệch mô hình và chi phí đã phân bổ từ billing. |
+| `pipelineId`, `jobId`, `runId` | Work identity linking to metrics and outputs |
+| `environment`, `ownerTeam`, `serviceTier` | Cost allocation and SLA obligations |
+| `startAt`, `endAt` | Allocation and execution interval |
+| `sourceInputBytes`, `acceptedRecords`, `outputBytes` | Real volume and useful output |
+| `allocatedCpuHours`, `allocatedMemoryGBHours` | Resource-hours under allocation-based billing |
+| `cpuTimeSeconds`, `peakRssBytes` | Actual efficiency metrics, analytical when not billing basis |
+| `storageGBMonth`, `ioRequests`, `egressGB` | Data-related cost drivers |
+| `retries`, `errors`, `backfillBytes` | Overhead and anomaly breakdown |
+| `pricingVersion`, `currency` | Rate card used for estimates; aids reconciliation |
+| `estimatedCost`, `actualAllocatedCost` | Variance between model and invoice-allocated spend |
 
-Khi nhiều pipeline chung một cluster, không thể nhân thời gian chạy mỗi job với toàn bộ hóa đơn cluster rồi cộng lại: sẽ đếm trùng. Cần cơ chế **allocation** dựa trên resource usage, reservation, thời gian cấp phát, hoặc quy tắc phân bổ có sự đồng thuận. Phần shared idle/baseline cần xuất hiện rõ và được phân bổ theo chính sách, thay vì biến mất khỏi báo cáo.
+When multiple pipelines share a cluster, never multiply each job's runtime by the whole cluster invoice and sum them: you will double-count. Allocate proportionally by resource usage, reservations, provisioned duration, or agreed rules. Keep shared idle/baseline costs visible and explicitly allocated rather than omitting them from reports.
 
-Thực hiện đối soát định kỳ:
+Reconcile periodically:
 
 ```text
-Hóa đơn thực tế
-  ≈ chi phí đã phân bổ cho các pipeline
-    + chi phí dùng chung chưa phân bổ
-    + phí khác/tax/adjustments
+Actual invoice
+  ≈ costs allocated to pipelines
+    + unallocated shared costs
+    + other fees / taxes / adjustments
 ```
 
-Sai lệch lớn có thể đến từ giá vùng, reservation, thời gian tối thiểu, truy cập liên vùng, bản sao storage, egress, query, log retention hoặc metric thiếu dữ liệu. Luôn hiển thị chênh lệch để cải thiện mô hình.
+Large variances often trace to regional pricing, reservations, minimum billing durations, cross-AZ transfers, storage replicas, egress, queries, log retention, or missing telemetry. Always surface the variance to refine the model.
 
-## 17. Thiết kế thí nghiệm tối ưu chi phí có kiểm chứng
+## 17. Designing Verifiable Cost-Optimization Experiments
 
-Quy trình nên có những bước có thể lặp lại:
+Follow a repeatable procedure:
 
-1. **Chụp baseline:** cùng commit, JDK, framework/connector, cấu hình JVM/GC, instance/container, resource requests/limits, khối lượng và cấu trúc dữ liệu.
-2. **Chốt kỳ đo:** ví dụ một ngày bình thường + một cửa sổ peak + một lần backfill. Ghi giai đoạn warm-up, trạng thái cache và thời gian chạy.
-3. **Đo dữ liệu đầu vào:** GB, records, schema, cardinality, skew, join fan-out, late event, duplicate và tỷ lệ filter.
-4. **Đo tài nguyên và hóa đơn:** allocated/billable worker-hours, CPU time, peak RSS, state/checkpoint, storage, I/O, network, broker/DB, observability.
-5. **Đối soát kết quả:** count, tổng, key set, phiên bản, window, replay và số record reject theo hợp đồng.
-6. **Thử một thay đổi có kiểm soát:** lọc sớm, giảm intermediate list, tăng batch size, sửa join index, đổi partitioning, tối ưu serializer hoặc retention.
-7. **Chạy lại cùng dataset và profile:** so cost/GB, p95/p99, throughput, error và freshness; thêm tải đỉnh khi thay đổi concurrency/state.
-8. **Dự đoán tác động tài chính:** quy đổi tiết kiệm theo khối lượng tháng, kiểm tra tier và chi phí cố định; rồi đối soát invoice sau khi áp dụng.
+1. **Capture baseline:** identical commit, JDK, framework/connectors, JVM/GC flags, instance/container shapes, resource requests/limits, data volume, and data structure.
+2. **Fix measurement window:** e.g., a normal day + a peak window + a backfill. Document warm-up phases, cache states, and runtimes.
+3. **Measure input data:** GB, records, schema, cardinality, skew, join fan-out, late events, duplicates, and filter rates.
+4. **Measure resources and bills:** allocated/billable worker-hours, CPU time, peak RSS, state/checkpoints, storage, I/O, network, broker/DB, observability.
+5. **Reconcile outputs:** counts, totals, key sets, versions, windows, replays, and contractually rejected records.
+6. **Apply one controlled change:** early filtering, eliminating intermediate lists, tuning batch sizes, fixing join indexes, repartitioning, optimizing serializers, or adjusting retention.
+7. **Rerun on identical dataset and profile:** compare cost/GB, p95/p99, throughput, errors, and freshness; test peak load whenever concurrency/state changes.
+8. **Project financial impact:** extrapolate monthly savings by volume, verify pricing tiers and fixed floors, then reconcile actual invoices post-rollout.
 
-### Ví dụ giả định về tối ưu lọc sớm
+### Hypothetical Example of Early-Filter Optimization
 
-Hai biến thể đều đọc 100 GB dữ liệu. Biến thể A chuyển toàn bộ dữ liệu sang remote join rồi mới lọc; biến thể B lọc 80% record **trước** khi chuyển mạng, nếu phép lọc có thể thực hiện an toàn theo hợp đồng.
+Both variants read 100 GB of data. Variant A sends all data across a remote join before filtering; Variant B filters 80% of records **before** network transfer, assuming filtering early obeys contractual semantics.
 
-Nếu giá trị byte giảm tương ứng, dữ liệu đi qua join/network có thể giảm từ 100 GB xuống khoảng 20 GB. Nhưng **không mặc định tổng chi phí giảm 80%**: vẫn phải đọc 100 GB nguồn; CPU filter còn tồn tại; fixed worker, DB tier và storage có thể chưa giảm. Cần đo thực tế network bytes, join requests, CPU, kết quả nghiệp vụ và billable charges trước khi kết luận.
+If byte sizes scale proportionately, data hitting the join/network drops from 100 GB to roughly 20 GB. Yet **do not assume total cost drops 80%**: 100 GB still reads from source; filter CPU remains; fixed workers, DB tiers, and storage may stay unchanged. Measure actual network bytes, join calls, CPU, business outputs, and billable charges before concluding.
 
-## 18. Phép thử tình huống: phân bổ và chọn tối ưu
+## 18. Scenario Check: Attribution and Choosing an Optimization
 
-Một pipeline batch xử lý **500 GB input/ngày** trong 30 ngày. Sau lọc còn 200 GB/ngày; một phép join làm trung gian tăng lên 300 GB/ngày; kết quả aggregate 20 GB/ngày. Có hai phương án:
+A batch pipeline processes **500 GB input/day** for 30 days. Filtering leaves 200 GB/day; a join expands intermediate data to 300 GB/day; aggregated output is 20 GB/day. Two options exist:
 
-- **Phương án A:** 8 worker × 2 giờ/ngày, giá giả định 0,20 USD/worker-hour; lưu kết quả 30 ngày với giá 0,025 USD/GB-tháng.
-- **Phương án B:** 4 worker × 3 giờ/ngày, cùng giá; các phần khác như nhau. Theo benchmark, cả hai đều tạo output đúng và đạt deadline batch.
+- **Option A:** 8 workers × 2 hours/day at an assumed rate of 0.20 USD/worker-hour; retain outputs 30 days at 0.025 USD/GB-month.
+- **Option B:** 4 workers × 3 hours/day at the same rate; all else equal. Benchmarks show both produce accurate outputs and meet the batch deadline.
 
-Bỏ qua phí chung và phí đầu vào, và giả định kho kết quả đã ở trạng thái ổn định 30 ngày:
+Ignoring shared fees and source ingress fees, assuming steady-state 30-day output retention:
 
 ```text
-Input/tháng = 500 × 30 = 15.000 GB = 15 TB
+Input/month = 500 × 30 = 15,000 GB = 15 TB
 Output stored = 20 × 30 = 600 GB
 
-Compute A = 8 × 2 × 30 × 0,20 = 96 USD/tháng
-Compute B = 4 × 3 × 30 × 0,20 = 72 USD/tháng
-Storage output = 600 × 0,025 = 15 USD/tháng
+Compute A = 8 × 2 × 30 × 0.20 = 96 USD/month
+Compute B = 4 × 3 × 30 × 0.20 = 72 USD/month
+Storage output = 600 × 0.025 = 15 USD/month
 
-Partial cost A = 111 USD/tháng
-Partial cost B =  87 USD/tháng
+Partial cost A = 111 USD/month
+Partial cost B =  87 USD/month
 
-Partial cost/input TB A = 111 / 15 = 7,40 USD/TB
-Partial cost/input TB B =  87 / 15 = 5,80 USD/TB
+Partial cost/input TB A = 111 / 15 = 7.40 USD/TB
+Partial cost/input TB B =  87 / 15 = 5.80 USD/TB
 ```
 
-Nếu các tài nguyên và phí khác tương đương, B tiết kiệm 24 USD/tháng trong phạm vi phép tính. Nhưng nếu B không thể hoàn thành job trước deadline khi tải gấp đôi hoặc khi một worker bị lỗi, quyết định cần xem lại.
+With other resources and fees equal, B saves 24 USD/month within this scope. Yet if B misses the deadline when volume doubles or one worker fails, revisit the choice.
 
-**Câu hỏi thực hành:**
+**Practice questions:**
 
-1. Vì sao không được lấy 300 GB sau join làm input mẫu số của `cost_per_input_GB`?
-2. Nếu kết quả lưu thêm 2 bản sao, chi phí storage trong mô hình đổi thế nào?
-3. Nếu phương án B tạo thêm 100 GB/ngày egress do remote join, giá giả định 0,09 USD/GB, chi phí tăng thêm theo tháng là bao nhiêu?
-4. Nếu 10% record phải retry, chi phí compute chắc chắn tăng 10% không?
-5. Khi chạy streaming thay batch, những khoản phí và SLO nào phải đo lại?
-6. Nếu p99 sink tăng, duplicate không bị phát hiện và output tổng hợp sai, có được chấp nhận B do phí thấp hơn không?
+1. Why should 300 GB post-join not be used as the input denominator of `cost_per_input_GB`?
+2. If outputs are stored with 2 extra replicas, how does storage cost change in this model?
+3. If Option B incurs an extra 100 GB/day of egress due to a remote join at an assumed 0.09 USD/GB, how much does monthly cost rise?
+4. If 10% of records require retries, does compute cost necessarily rise by exactly 10%?
+5. When switching from batch to streaming, which cost items and SLOs must be re-measured?
+6. If sink p99 rises, duplicates go undetected, and aggregated totals turn wrong, is Option B acceptable because it costs less?
 
-**Đối chiếu:** Sau join, 300 GB là dữ liệu trung gian, không phải source input. Nếu lưu 3 bản tổng cộng (bản chính + 2 bản sao) và giá/retention ngang nhau, chi phí lưu output trong ví dụ tăng từ 15 lên 45 USD/tháng. Egress tăng thêm 100 × 30 × 0,09 = **270 USD/tháng**, lớn hơn phần tiết kiệm compute. Retry tăng số attempt nhưng tác động tiền phụ thuộc tài nguyên cấp phát, thời gian, tier và I/O. Việc làm sai dữ liệu hoặc vi phạm deadline khiến phương án không đáp ứng yêu cầu bất kể giá thấp.
+**Reference check:** 300 GB post-join is intermediate data, not source input. Storing 3 total copies (primary + 2 replicas) at equal rates/retention triples output storage in the example from 15 to 45 USD/month. Extra egress adds 100 × 30 × 0.09 = **270 USD/month**, outweighing compute savings. Retries increase attempts, yet dollar impact depends on provisioned resources, runtime, tiers, and I/O. Corrupting data or missing deadlines disqualifies an option regardless of lower price.
 
-## 19. Checklist dành cho vận hành và báo cáo ngân sách
+## 19. Operations and Budget Reporting Checklist
 
-Trước khi dùng một phép đo để ra quyết định triển khai, xác minh:
+Before using measurements to make deployment decisions, verify:
 
-- [ ] Ranh giới cost đầy đủ: compute, RAM, storage, I/O, network, broker/DB, log/metric/trace và phí dùng chung được ghi rõ.
-- [ ] Đã thống nhất GB/TB với GiB/TiB, thời gian tính phí, retention và kỳ đối soát.
-- [ ] Input GB, decoded bytes, stage bytes, output bytes, stored GB không bị trộn hoặc cộng trùng.
-- [ ] Workload có tỷ lệ filter, kích thước record, distinct keys, skew, fan-out join, state và late/duplicate.
-- [ ] Đã đo cả mức tải thường, peak, burst, backfill/replay và trường hợp N-1 khi có yêu cầu.
-- [ ] Resource allocation/billing basis khác usage metrics được thể hiện minh bạch.
-- [ ] Có metric về CPU, GC, heap, off-heap, state, checkpoint, network, storage, queue và sink.
-- [ ] Có `jobId`/`pipelineId` cùng `pricingVersion`, owner, currency và quy tắc phân bổ chi phí dùng chung.
-- [ ] Đã đối soát correctness: số record, tổng, khóa, join/window/duplicate, rejected, output commit.
-- [ ] Đã so cost/GB và cost/million với p95/p99, throughput, error, freshness cùng điều kiện chạy.
-- [ ] Đã phân biệt ước lượng giá với invoice và ghi rõ các dòng phí chưa đo được.
-- [ ] Có kế hoạch giám sát biến động chi phí sau triển khai và phương án rollback khi chất lượng giảm.
+- [ ] Full cost boundaries: compute, RAM, storage, I/O, network, brokers/DBs, logs/metrics/traces, and shared fees explicitly documented.
+- [ ] Agreed on GB/TB vs. GiB/TiB, billing windows, retention, and reconciliation periods.
+- [ ] Input GB, decoded bytes, stage bytes, output bytes, and stored GB are never conflated or double-counted.
+- [ ] Workload profiles capture filter rates, record sizes, distinct keys, skew, join fan-out, state, and late/duplicate rates.
+- [ ] Measured steady state, peaks, bursts, backfills/replays, and N-1 failures where required.
+- [ ] Allocated/billable resources are clearly distinguished from measured usage metrics.
+- [ ] Metrics cover CPU, GC, heap, off-heap, state, checkpoints, network, storage, queues, and sinks.
+- [ ] Attribution includes `jobId`/`pipelineId`, `pricingVersion`, owner, currency, and shared-cost allocation rules.
+- [ ] Correctness reconciled: record counts, totals, keys, join/window/duplicate behavior, rejections, and output commits.
+- [ ] Evaluated cost/GB and cost/million alongside p95/p99, throughput, errors, and freshness under matching conditions.
+- [ ] Distinguished cost estimates from actual invoices and documented unmeasured fee items.
+- [ ] Established post-deployment cost-drift monitoring and rollback plans if quality degrades.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Đánh giá chi phí tài nguyên theo khối lượng dữ liệu thực tế** là nối ba nguồn thông tin: **profile dữ liệu thật**, **tài nguyên và phí phát sinh trên toàn pipeline**, **kết quả nghiệp vụ cùng SLO cần đạt**. Với **DATA_PROCESSING**, cùng một GB input có thể dẫn đến lượng CPU, heap, state, shuffle, storage và egress khác nhau do cách chuẩn hóa, lọc, join, grouping, window và retry. Đo đúng ranh giới, đơn vị và kỳ tính phí; chuẩn hóa về cost/GB hoặc cost/triệu bản ghi; xác minh dữ liệu không bị bỏ hoặc tính sai; rồi mới đánh giá liệu thay đổi thực sự tiết kiệm được tiền ở hóa đơn và vẫn đủ năng lực khi tải tăng.
+**Estimating resource costs from actual data volume** connects three sources of truth: **real data profiles**, **pipeline-wide resource consumption and fees**, and **business outputs plus target SLOs**. In **DATA_PROCESSING**, the same 1 GB of input can yield vastly different CPU, heap, state, shuffle, storage, and egress footprints depending on normalization, filtering, joins, grouping, windows, and retries. Measure across accurate boundaries, units, and billing periods; normalize to cost/GB or cost/million records; verify zero dropped or miscalculated data; and only then judge whether a change truly lowers the bill while maintaining capacity under load.

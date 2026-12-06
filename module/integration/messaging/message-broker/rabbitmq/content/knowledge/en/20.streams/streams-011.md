@@ -1,36 +1,36 @@
-# Kết nối tới replica của stream và khám phá topology
+# Connecting to Stream Replicas and Topology Discovery
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **leader**, **follower/replica**, **node đầu mối** và **topology** của một RabbitMQ Stream.
-2. Giải thích cách RabbitMQ Stream Protocol dùng lệnh `metadata` để tìm node phù hợp cho publisher và consumer.
-3. Cấu hình Java Stream Client kết nối nhiều node, ưu tiên đọc từ replica và tự phục hồi khi leader hoặc replica thay đổi.
-4. Xử lý lỗi `advertised_host`/`advertised_port` trong Docker, Kubernetes, mạng riêng, TLS và load balancer.
-5. Kiểm tra trạng thái replication thực tế và nhận biết trường hợp mất quorum, replica không sẵn sàng hoặc dữ liệu không còn trong retention.
+1. Distinguish **leader**, **follower/replica**, **seed node**, and **topology** in a RabbitMQ Stream.
+2. Explain how the RabbitMQ Stream Protocol uses the `metadata` command to locate the right nodes for publishers and consumers.
+3. Configure the Java Stream Client to connect to multiple nodes, prefer reading from replicas, and recover automatically when leaders or replicas change.
+4. Troubleshoot `advertised_host`/`advertised_port` issues in Docker, Kubernetes, private networks, TLS, and load balancers.
+5. Inspect real replication status and recognize quorum loss, unavailable replicas, or data expired past retention.
 
-Chương **Streams** thuộc module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, kết hợp kiến thức exchange–queue–binding–routing, producer confirm, consumer acknowledgement, retry và vận hành cụm. Bài này tập trung vào **đường đi của kết nối Stream Protocol trong cluster**; cách kết nối trực tiếp với node chứa dữ liệu ảnh hưởng lớn đến throughput và khả năng phục hồi.
+The **Streams** chapter belongs to the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module: building asynchronous messaging systems with RabbitMQ, combining exchange–queue–binding–routing, producer confirms, consumer acknowledgements, retries, and cluster operations. This lesson focuses on **how Stream Protocol connections traverse a cluster**; connecting directly to nodes holding the data strongly impacts throughput and resilience.
 
-## 1. Một stream có leader và các replica
+## 1. A Stream Has a Leader and Replicas
 
-RabbitMQ Stream là một nhật ký ghi nối tiếp (append-only log) được lưu bền vững. Với stream có replication, broker duy trì một **leader** và các **follower** (replica) ở những node được chọn. Thuật ngữ `replica` đôi khi bao gồm cả leader như một “thành viên” của stream; trong bài này, khi nói **đọc từ replica** nghĩa là ưu tiên một **follower**, còn **thành viên stream** có thể là leader hoặc follower.
+A RabbitMQ Stream is a durable append-only log. For a replicated stream, the broker maintains one **leader** and **followers** (replicas) on selected nodes. The term `replica` sometimes includes the leader as a stream "member"; in this lesson, **reading from a replica** means preferring a **follower**, whereas a **stream member** can be either the leader or a follower.
 
-Ví dụ minh họa cluster ba node:
+Illustrative three-node cluster example:
 
-| Node | Thành viên của stream `orders.events`? | Vai trò hiện tại |
+| Node | Member of stream `orders.events`? | Current Role |
 | --- | --- | --- |
-| `rmq-a.internal` | Có | Follower |
-| `rmq-b.internal` | Có | Leader |
-| `rmq-c.internal` | Có | Follower |
+| `rmq-a.internal` | Yes | Follower |
+| `rmq-b.internal` | Yes | Leader |
+| `rmq-c.internal` | Yes | Follower |
 
 ~~~mermaid
 flowchart LR
-    P["Order Service<br/>Producer"] -->|ghi vào leader| B["rmq-b<br/>LEADER"]
-    B -->|replicate| A["rmq-a<br/>FOLLOWER"]
-    B -->|replicate| C["rmq-c<br/>FOLLOWER"]
-    A -->|đọc| R1["Analytics Consumer"]
-    C -->|đọc| R2["Audit Consumer"]
+    P["Order Service<br/>Producer"] -->|writes to leader| B["rmq-b<br/>LEADER"]
+    B -->|replicates| A["rmq-a<br/>FOLLOWER"]
+    B -->|replicates| C["rmq-c<br/>FOLLOWER"]
+    A -->|reads| R1["Analytics Consumer"]
+    C -->|reads| R2["Audit Consumer"]
     subgraph cluster["RabbitMQ cluster: orders.events"]
         A
         B
@@ -38,31 +38,31 @@ flowchart LR
     end
 ~~~
 
-Quy tắc:
+Rules:
 
-- **Ghi:** chỉ leader thực hiện ghi chính thức vào stream. Producer đi vào node khác vẫn có thể được chuyển tiếp nội bộ đến leader, nhưng sẽ tốn thêm một chặng mạng.
-- **Đọc bằng Stream Protocol:** node phục vụ trực tiếp consumer phải chứa **một thành viên** của stream đó. Đọc từ follower thường giúp giảm tải cho leader. Nếu không có follower sẵn sàng, client có thể đọc từ leader.
-- **Replica không đồng nghĩa consumer group:** hai consumer đọc từ hai follower vẫn có offset độc lập và có thể đọc lại cùng sự kiện. Việc giữ/xóa dữ liệu tuân theo **retention**, không phụ thuộc consumer đã đọc xong hay chưa.
-- **Replication factor** quyết định số thành viên của stream; không phải “số consumer”, “số partition” hay “số bản sao thêm ngoài leader”. Ví dụ stream có ba thành viên thường gồm một leader và hai follower.
+- **Writes:** only the leader performs authoritative appends to the stream. A producer connecting to another node can still be forwarded internally to the leader, at the cost of an extra network hop.
+- **Reads over Stream Protocol:** the node serving a consumer directly must host **a member** of that stream. Reading from a follower typically offloads the leader. If no follower is available, the client can read from the leader.
+- **Replicas are not consumer groups:** two consumers reading from two different followers still maintain independent offsets and can replay the same events. Data retention/deletion follows **retention**, regardless of whether consumers finished reading.
+- **Replication factor** sets the number of stream members; it is not "number of consumers", "number of partitions", or "extra copies beyond the leader". For instance, a three-member stream usually consists of one leader and two followers.
 
-Trong cluster năm node, một stream có ba thành viên chỉ nằm trên **ba node đã được chọn**, không nhất thiết trên cả năm. Vì thế một địa chỉ node bất kỳ trong cluster có thể dùng làm **điểm vào để khám phá topology**, nhưng không mặc nhiên là điểm hợp lệ để stream consumer nhận dữ liệu.
+In a five-node cluster, a three-member stream resides on **three chosen nodes**, not necessarily all five. Thus, any cluster node address can act as an **entry point for topology discovery**, yet it is not automatically a valid endpoint for a stream consumer to receive data directly.
 
-### Vì sao nên đọc từ follower?
+### Why Prefer Reading From a Follower?
 
-RabbitMQ Stream Protocol có thể chuyển dữ liệu dưới dạng chunk trực tiếp từ file trên node chứa thành viên stream đến socket của consumer (tối ưu `sendfile`). Nếu consumer kết nối tới node không có bản sao của stream, node đó không có dữ liệu cục bộ để phục vụ theo cơ chế này. Nếu mọi consumer đổ vào leader, tải đọc còn cạnh tranh với việc ghi và replication.
+The RabbitMQ Stream Protocol can stream chunks directly from files on a stream-member node to the consumer's socket (`sendfile` optimization). If a consumer connects to a node without a stream copy, that node lacks local data to serve directly. If all consumers hit the leader, read load competes with writes and replication.
 
-Ví dụ hệ thống bán hàng: `orders.events` nhận sự kiện liên tục; dịch vụ dashboard có thể đọc trên `rmq-a`, dịch vụ audit đọc trên `rmq-c`, còn `rmq-b` chuyên xử lý ghi. Cấu hình này giảm traffic chuyển tiếp và tránh đặt toàn bộ I/O lên leader. Đây là **ưu tiên tối ưu**, không phải cam kết consumer luôn ở follower trong mọi thời điểm.
+Example e-commerce workload: `orders.events` receives continuous events; the dashboard service can read from `rmq-a`, the audit service from `rmq-c`, while `rmq-b` focuses on writes. This reduces forwarding traffic and avoids concentrating all I/O on the leader. This is an **optimization preference**, not a promise that consumers stay on followers at every instant.
 
-## 2. Khám phá topology bằng lệnh `metadata`
+## 2. Topology Discovery via the `metadata` Command
 
-Stream Protocol cung cấp lệnh `metadata` để truy vấn vị trí leader và các replica của **một hoặc nhiều stream**. Cơ chế thường gặp ở thư viện client:
+The Stream Protocol provides a `metadata` command to query the leader and replica locations for **one or more streams**. Typical client library flow:
 
-1. Ứng dụng có một hoặc nhiều **seed endpoints** (node đầu mối), ví dụ `rmq-a.internal:5552`, `rmq-b.internal:5552` và `rmq-c.internal:5552`.
-2. Client thiết lập kết nối đến một seed node và xác thực vào vhost.
-3. Client gửi yêu cầu `metadata` cho `orders.events`.
-4. Broker trả về địa chỉ host/port của leader và các replica của stream này.
-5. Thư viện chọn endpoint thích hợp: **leader cho publisher**; ưu tiên **follower cho consumer**, hoặc leader khi cần.
-6. Khi topology thay đổi, thư viện xử lý sự kiện mất kết nối/di chuyển thành viên, tra cứu lại metadata và tạo hoặc tái sử dụng kết nối phù hợp.
+1. The application has one or more **seed endpoints**, e.g., `rmq-a.internal:5552`, `rmq-b.internal:5552`, and `rmq-c.internal:5552`.
+2. The client connects to a seed node and authenticates to the vhost.
+3. The client sends a `metadata` request for `orders.events`.
+4. The broker returns the host/port addresses of the leader and replicas for that stream.
+5. The library picks the right endpoint: **the leader for publishers**; preferring **a follower for consumers**, or the leader when needed.
+6. When topology changes, the library handles disconnects/member moves, re-queries metadata, and opens or reuses appropriate connections.
 
 ~~~mermaid
 sequenceDiagram
@@ -70,16 +70,16 @@ sequenceDiagram
     participant S as Seed node rmq-a
     participant L as rmq-b (leader)
     participant F as rmq-c (follower)
-    C->>S: Kết nối Stream Protocol :5552
+    C->>S: Connect Stream Protocol :5552
     C->>S: metadata("orders.events")
     S-->>C: leader=rmq-b; replicas=rmq-a,rmq-c
-    C->>L: Mở kết nối publisher
-    C->>F: Mở kết nối consumer
-    L-->>F: Replication của stream
+    C->>L: Open publisher connection
+    C->>F: Open consumer connection
+    L-->>F: Stream replication
     F-->>C: Deliver chunks (read)
 ~~~
 
-Ví dụ dữ liệu metadata **đã giản lược để dễ hình dung**:
+Simplified **illustrative** metadata structure:
 
 ~~~text
 stream: orders.events
@@ -87,36 +87,36 @@ leader:   rmq-b.internal:5552
 replicas: [rmq-a.internal:5552, rmq-c.internal:5552]
 ~~~
 
-Đây **không phải** JSON hoặc wire format chính thức của `metadata`. Ứng dụng thông thường dùng `Environment` của Java Stream Client; chính thư viện thực hiện truy vấn và chọn node. Không cần tự định nghĩa giao thức hay tự hard-code bảng leader/follower vào business code.
+This is **not** JSON or the official wire format of `metadata`. Applications normally use the Java Stream Client's `Environment`; the library performs discovery and node selection automatically. Never reinvent the protocol or hard-code leader/follower tables in business code.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Seed endpoint | Địa chỉ ban đầu để mở kết nối khám phá; không nhất thiết chứa stream hoặc là leader. |
-| Metadata endpoint | Host và port node trả về từ topology của một stream tại thời điểm truy vấn. |
-| Leader | Thành viên nhận ghi; có thể thay đổi sau bầu chọn. |
-| Follower | Thành viên khác chứa dữ liệu replica và có thể phục vụ consumer. |
-| Locator connection | Kết nối mà Java Stream Client sử dụng cho các thao tác hạ tầng như lấy metadata. |
-| Data connection | Kết nối dành cho publisher hoặc consumer đến node được chọn. |
+| Seed endpoint | Initial address for opening discovery connections; does not have to host the stream or be the leader. |
+| Metadata endpoint | Node host and port returned for a stream's topology at query time. |
+| Leader | Member accepting writes; can change after an election. |
+| Follower | Other member holding replicated data and able to serve consumers. |
+| Locator connection | Connection used by the Java Stream Client for infrastructure tasks such as fetching metadata. |
+| Data connection | Connection dedicated to a publisher or consumer to the chosen node. |
 
-**Ranh giới quan trọng:** metadata là **ảnh chụp topology tại thời điểm truy vấn**, không phải danh sách vĩnh viễn. Không cache kết quả này vô hạn hoặc giả định leader luôn nằm trên một node.
+**Important boundary:** metadata is a **point-in-time snapshot of topology**, not a permanent directory. Never cache it indefinitely or assume the leader always stays on one node.
 
-### Phân biệt với AMQP 0-9-1
+### Difference From AMQP 0-9-1
 
-Với AMQP 0-9-1, ứng dụng làm việc qua queue/exchange và broker có cơ chế định tuyến riêng; không dùng Stream Protocol `metadata` theo cách trên. Bài này nói về **đường kết nối của client dùng RabbitMQ Stream Protocol**, mặc dù hai giao thức có thể cùng truy cập một RabbitMQ Stream. Không lấy nguyên logic mở một TCP connection AMQP cho tất cả queue để suy ra cách đọc stream native trong cluster.
+With AMQP 0-9-1, applications work through queues/exchanges and the broker routes internally; it does not use Stream Protocol `metadata` discovery in this way. This lesson covers **connection paths for clients using the RabbitMQ Stream Protocol**, even though both protocols can access the same RabbitMQ Stream. Do not extrapolate from opening a single AMQP TCP connection for all queues to how native stream reading works in a cluster.
 
-## 3. Java Stream Client: kết nối nhiều node và chọn replica
+## 3. Java Stream Client: Multi-Node Connections and Replica Selection
 
-### Điều kiện trước khi chạy
+### Prerequisites Before Running
 
-- Cụm RabbitMQ có ít nhất ba node, plugin `rabbitmq_stream` đã bật và listener Stream Protocol đang sẵn sàng (cổng TCP mặc định `5552`).
-- Đã khai báo stream `orders.events.lab` và kiểm tra nó có thành viên trên ba node. Có thể tạo stream test từ Management UI với loại `stream` và cấu hình replication thích hợp, hoặc dùng AMQP 0-9-1 với `x-queue-type=stream` và `x-initial-cluster-size=3` **lúc khai báo** (không áp dụng ngược cho stream đã tạo).
-- DNS `rmq-a.internal`, `rmq-b.internal`, `rmq-c.internal` phân giải được **từ máy chạy ứng dụng**, cổng metadata trả về truy cập được.
-- Java 17+ và dependency `com.rabbitmq:stream-client` phiên bản tương thích với broker. Ví dụ API dưới đây theo Java Stream Client 1.x; không cần `amqp-client` cho kết nối native.
-- Tài khoản ứng dụng có quyền truy cập vhost và quyền đọc/ghi stream tương ứng. Dùng biến môi trường để cung cấp mật khẩu, không ghi password thật vào code.
+- A RabbitMQ cluster of at least three nodes, with `rabbitmq_stream` enabled and the Stream Protocol listener ready (default TCP port `5552`).
+- Stream `orders.events.lab` declared and verified to have members on three nodes. You can create the test stream via the Management UI with type `stream` and proper replication settings, or via AMQP 0-9-1 with `x-queue-type=stream` and `x-initial-cluster-size=3` **at declaration time** (cannot be applied retroactively to an existing stream).
+- DNS names `rmq-a.internal`, `rmq-b.internal`, `rmq-c.internal` resolve **from the application machine**, and the ports returned by metadata are reachable.
+- Java 17+ and a `com.rabbitmq:stream-client` dependency compatible with the broker. API examples below follow Java Stream Client 1.x; `amqp-client` is not needed for native connections.
+- An application user with permissions on the vhost and read/write permissions on the stream. Supply passwords via environment variables; never hard-code real passwords.
 
-### Ví dụ Java: producer và consumer dùng chung một `Environment`
+### Java Example: Producer and Consumer Sharing One `Environment`
 
-Tạo lớp `StreamTopologyDemo.java`. Chương trình dùng **ba seed URI** và một sự kiện có ID duy nhất để đảm bảo consumer xác nhận đúng message của lần chạy này. Stream phải được tạo sẵn.
+Create `StreamTopologyDemo.java`. The program uses **three seed URIs** and a unique event ID so the consumer verifies it reads the message from this run. The stream must exist beforehand.
 
 ~~~java
 import com.rabbitmq.stream.Consumer;
@@ -139,11 +139,11 @@ public class StreamTopologyDemo {
         String password = System.getenv("RMQ_PASSWORD");
         if (username == null || password == null) {
             throw new IllegalArgumentException(
-                "Thiếu biến môi trường RMQ_USER / RMQ_PASSWORD");
+                "Missing environment variables RMQ_USER / RMQ_PASSWORD");
         }
 
-        // Seed nodes: đây là điểm truy cập metadata, KHÔNG phải
-        // danh sách leader/follower được hard-code.
+        // Seed nodes: metadata entry points, NOT a hard-coded
+        // list of leaders/followers.
         List<String> seeds = List.of(
             "rabbitmq-stream://rmq-a.internal:5552/%2f",
             "rabbitmq-stream://rmq-b.internal:5552/%2f",
@@ -161,7 +161,7 @@ public class StreamTopologyDemo {
             CountDownLatch published = new CountDownLatch(1);
             AtomicBoolean publishConfirmed = new AtomicBoolean(false);
 
-            // Mặc định client sẽ tìm topology rồi ưu tiên follower để đọc.
+            // By default the client discovers topology and prefers a follower to read.
             Consumer consumer = environment.consumerBuilder()
                 .stream(stream)
                 .offset(OffsetSpecification.first())
@@ -177,7 +177,7 @@ public class StreamTopologyDemo {
                 })
                 .build();
 
-            // Mặc định client sẽ tìm và dùng leader để publish.
+            // By default the client discovers and uses the leader to publish.
             Producer producer = environment.producerBuilder()
                 .stream(stream)
                 .build();
@@ -196,11 +196,11 @@ public class StreamTopologyDemo {
                 if (!published.await(20, TimeUnit.SECONDS)
                         || !publishConfirmed.get()) {
                     throw new IllegalStateException(
-                        "Broker chưa confirm message được publish");
+                        "Broker did not confirm the published message");
                 }
                 if (!received.await(20, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
-                        "Consumer chưa đọc được event của lần chạy này");
+                        "Consumer did not read this run's event in time");
                 }
             } finally {
                 producer.close();
@@ -211,18 +211,18 @@ public class StreamTopologyDemo {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `.uris(seeds)` cho thư viện nhiều lựa chọn kết nối đầu mối. Nó **không** buộc producer gửi đến seed URI đầu tiên, cũng không khiến consumer chỉ đọc ở node đó.
-- Khi tạo `Producer`/`Consumer`, thư viện lấy thông tin topology và mở kết nối phù hợp. `forceLeaderForProducers` mặc định bật; consumer ưu tiên follower nhưng có thể fallback về leader.
-- `OffsetSpecification.first()` phục vụ bài lab bằng cách đọc từ dữ liệu đầu tiên **còn giữ**; code lọc theo `eventId` để không nhầm với message cũ. Trong hệ thống có stream lớn, dùng offset tracking hoặc `next()` theo đúng nhu cầu thay cho replay toàn bộ mỗi lần khởi động.
-- `publishConfirmed` là publisher confirm, liên quan tới việc broker nhận/persist dữ liệu; nó **khác** tín hiệu `received` báo callback consumer đã đọc một sự kiện. Hai thao tác không phải một giao dịch end-to-end.
-- Chương trình cố tình **không ghi tên node** trong dòng `Received`: callback xử lý message không phải API để suy đoán node TCP đang được sử dụng. Muốn xác nhận consumer đang đọc từ follower nào, đối chiếu connection trong Management UI/metrics/log và lệnh kiểm tra topology trên broker.
-- Thư viện xử lý connection recovery và topology update, nhưng ứng dụng vẫn phải quản lý idempotency, offset/checkpoint, timeout và ngừng chạy an toàn cho tác vụ thực tế.
+- `.uris(seeds)` gives the library multiple discovery entry options. It **does not** force the producer to send to the first seed URI, nor does it force the consumer to read only from that node.
+- When building `Producer`/`Consumer`, the library queries topology and opens the appropriate connections. `forceLeaderForProducers` is enabled by default; consumers prefer followers yet can fall back to the leader.
+- `OffsetSpecification.first()` supports this lab by reading from the earliest **still-retained** data; the code filters by `eventId` to ignore older messages. In large streams, use offset tracking or `next()` as needed instead of replaying from the beginning on every startup.
+- `publishConfirmed` is the publisher confirm indicating the broker received/persisted the data; it is **distinct from** the `received` signal indicating the consumer callback read an event. The two are not a single end-to-end transaction.
+- The program intentionally **does not print a node name** on the `Received` line: the message handler is not an API for guessing which TCP node is connected. To confirm which follower a consumer reads from, inspect connections in the Management UI, metrics, logs, and broker topology commands.
+- The library handles connection recovery and topology updates, while the application still owns idempotency, offsets/checkpoints, timeouts, and clean shutdown for real workloads.
 
-### Khi nào dùng `forceReplicaForConsumers(true)`?
+### When to Use `forceReplicaForConsumers(true)`?
 
-Java Stream Client bình thường **ưu tiên follower** nhưng cho phép đọc leader nếu follower không sẵn sàng. Nếu ứng dụng có rất nhiều consumer và muốn giảm tải đọc lên leader trong một cluster có follower khỏe mạnh, có thể cấu hình:
+The Java Stream Client normally **prefers followers** yet allows reading from the leader if no follower is available. If an application has many consumers and wants to reduce read load on the leader in a cluster with healthy followers, you can configure:
 
 ~~~java
 Environment environment = Environment.builder()
@@ -233,56 +233,56 @@ Environment environment = Environment.builder()
     .build();
 ~~~
 
-Cờ này khiến client **thử tìm follower trước khi fallback**, có thể làm chậm tạo/khôi phục consumer. Tùy phiên bản thư viện, client thử tìm replica một số lần rồi vẫn có thể dùng leader; đây **không phải cam kết vĩnh viễn cấm dùng leader**. Không bật cờ trong cluster **một node** vì stream chỉ có leader. Chỉ bật khi tải đọc và mục tiêu phân tán I/O thực sự cần thiết.
+This flag makes the client **try harder to find a follower before falling back**, which may slightly slow consumer creation or recovery. Depending on the library version, the client retries finding a replica several times before still potentially using the leader; it is **not an absolute permanent ban on using the leader**. Do not enable this flag on a **single-node** cluster where a stream has only a leader. Enable it only when read load and I/O distribution genuinely require it.
 
-### Không áp dụng nhầm cho mọi stream cùng một node
+### Do Not Assume All Streams Share the Same Node
 
-Ví dụ `orders.events` có leader trên `rmq-b`, nhưng `payments.events` có leader trên `rmq-a`. Cùng một Java `Environment` có thể tạo nhiều producer/consumer; **mỗi stream cần metadata riêng**. Việc seed URI đầu tiên trỏ `rmq-a` không có nghĩa mọi stream đều ghi vào `rmq-a`.
+For example, `orders.events` might have its leader on `rmq-b`, while `payments.events` has its leader on `rmq-a`. A single Java `Environment` can create multiple producers/consumers; **each stream requires its own metadata lookup**. Pointing the first seed URI at `rmq-a` does not mean every stream writes to `rmq-a`.
 
-## 4. Địa chỉ mà broker trả về: `advertised_host` và `advertised_port`
+## 4. Addresses Returned by the Broker: `advertised_host` and `advertised_port`
 
-Trong một cluster triển khai Docker/Kubernetes, máy ứng dụng có thể kết nối seed node nhưng **không thể kết nối node đích** được metadata trả về. Đây là lỗi hay gặp nhất khi code chạy tốt trên máy local và lỗi ở môi trường thật.
+In a Docker or Kubernetes cluster, the application may reach a seed node yet **fail to connect to the target node** returned in metadata. This is the single most common bug when code runs fine locally and fails in real environments.
 
-### Ví dụ lỗi
+### Failure Example
 
-- Từ bên ngoài container, ứng dụng kết nối được `stream-entry.example.net:5552`.
-- Broker trả về follower `rabbit@rabbitmq-2` dưới dạng host `rabbitmq-2` và cổng `5552`.
-- Máy ứng dụng không biết DNS `rabbitmq-2` vì đó là tên container chỉ dùng trong mạng Docker.
-- Metadata đã được trả về, nhưng kết nối đọc trực tiếp đến follower lại lỗi `UnknownHostException`/`ConnectException`.
+- Outside containers, the application reaches `stream-entry.example.net:5552`.
+- The broker returns follower `rabbit@rabbitmq-2` as host `rabbitmq-2` and port `5552`.
+- The application host cannot resolve `rabbitmq-2` because it is an internal Docker network name.
+- Metadata succeeded, yet the direct read connection to the follower fails with `UnknownHostException` or `ConnectException`.
 
-Broker mặc định quảng bá hostname liên quan đến node name. **Tên node hợp lệ trong cluster chưa chắc là tên truy cập được từ client.** Để sửa khi client kết nối trực tiếp từng broker node, cấu hình trên từng node `rabbitmq.conf`:
+By default, brokers advertise a hostname derived from the node name. **A valid cluster-internal node name is not necessarily reachable from clients.** To fix direct client-to-node connectivity, configure each node's `rabbitmq.conf`:
 
 ~~~ini
-# Cấu hình trên node rmq-a, giá trị ví dụ
+# Example config on node rmq-a
 stream.listeners.tcp.1 = 5552
 stream.advertised_host = rmq-a.example.net
 stream.advertised_port = 5552
 ~~~
 
-Node `rmq-b` phải có host **riêng**, chẳng hạn `rmq-b.example.net`; node `rmq-c` là `rmq-c.example.net`. Đảm bảo DNS, firewall, network policy và mapping port thực sự cho phép ứng dụng kết nối đến các giá trị mà metadata trả về. Broker không tự kiểm tra hostname quảng bá có truy cập được từ máy ứng dụng.
+Node `rmq-b` must have its **own** host, such as `rmq-b.example.net`; node `rmq-c` must have `rmq-c.example.net`. Verify DNS, firewalls, network policies, and port mappings actually allow the app to reach the advertised metadata values. The broker does not verify on its own whether the advertised hostname is reachable from your clients.
 
-Nếu dùng TLS, Stream Plugin hỗ trợ cấu hình endpoint TLS được quảng bá (`stream.advertised_tls_host`, `stream.advertised_tls_port`) bên cạnh listener TLS (cổng thông dụng `5551`). Certificate phải hợp lệ cho tên host mà client dùng sau khi discovery:
+When using TLS, the Stream Plugin supports advertised TLS endpoints (`stream.advertised_tls_host`, `stream.advertised_tls_port`) alongside the TLS listener (commonly port `5551`). Certificates must be valid for the hostname the client connects to after discovery:
 
 ~~~ini
-# Minh họa khi tổ chức triển khai TLS riêng cho Stream Protocol
+# Illustration when deploying dedicated TLS for Stream Protocol
 stream.listeners.ssl.1 = 5551
 stream.advertised_tls_host = rmq-a.example.net
 stream.advertised_tls_port = 5551
 ~~~
 
-Client Java dùng URI có scheme `rabbitmq-stream+tls` và cấu hình trust material phù hợp. Không vô hiệu hóa xác thực hostname trong production để che lỗi metadata/DNS.
+Java clients use a `rabbitmq-stream+tls` URI scheme and proper trust material. Never disable hostname verification in production to mask metadata/DNS misconfigurations.
 
-### Điểm đặc biệt khi thử với `localhost`
+### Special Behavior When Testing With `localhost`
 
-Java Stream Client có ngoại lệ tiện lợi cho môi trường phát triển: khi bootstrap host là `localhost`, username `guest` và không cấu hình custom address resolver, client có thể **tiếp tục sử dụng localhost** khi mở các kết nối tiếp theo. Vì vậy bài lab trên một broker local có thể chạy dù hostname được quảng bá chưa đúng. Muốn kiểm tra thật sự cơ chế metadata, dùng địa chỉ, tài khoản và mạng tương đương production; hoặc chủ động đặt `.addressResolver(address -> address)` để giữ nguyên kết quả discovery.
+The Java Stream Client includes a convenience exception for local development: when the bootstrap host is `localhost`, the username is `guest`, and no custom address resolver is set, the client may **continue using localhost** for subsequent connections. Consequently, a lab on a single local broker can pass even if advertised hostnames are misconfigured. To genuinely test metadata discovery, use production-like addresses, accounts, and networking—or explicitly set `.addressResolver(address -> address)` to preserve discovered addresses verbatim.
 
-## 5. Khi có load balancer ở phía trước cluster
+## 5. When a Load Balancer Sits in Front of the Cluster
 
-Giả sử ba node chỉ truy cập được thông qua một TCP load balancer `stream-gateway.internal:5552`.
+Suppose three nodes are reachable only through a TCP load balancer `stream-gateway.internal:5552`.
 
-**Vấn đề:** client kết nối vào load balancer để truy vấn metadata, sau đó muốn mở kết nối đến node follower đã khám phá; nếu client dùng trực tiếp hostname node đó, kết nối có thể bị firewall chặn. Cấu hình `stream.advertised_host` của **mọi node** cùng trỏ về load balancer là cách xử lý dễ nghĩ tới nhưng **không phù hợp**: client sẽ không nhận diện được node thực tế, và không thể bảo đảm consumer luôn tới node có thành viên stream.
+**Problem:** the client connects to the load balancer for metadata, then tries to connect to the discovered follower; if it connects directly to that node's hostname, firewalls may block it. Pointing every node's `stream.advertised_host` at the load balancer is a tempting workaround that **does not work well**: the client loses the ability to distinguish real backend nodes and cannot ensure consumers reach a node hosting a stream member.
 
-Java Stream Client cung cấp `AddressResolver` để kiểm soát địa chỉ TCP thực sự được kết nối. Với load balancer, có thể đưa **mọi lần mở kết nối** qua load balancer, đồng thời để thư viện so khớp danh tính broker sau kết nối với topology và thử lại nếu được node không phù hợp:
+The Java Stream Client provides `AddressResolver` to control the actual TCP endpoint connected to. With a load balancer, you can route **every connection attempt** through the load balancer while letting the library verify the broker's identity against topology after connecting and retry if it landed on the wrong node:
 
 ~~~java
 import com.rabbitmq.stream.Address;
@@ -299,121 +299,121 @@ Environment environment = Environment.builder()
     .locatorConnectionCount(3)
     .build();
 
-// Từ environment trên, tạo Producer/Consumer như ví dụ trước.
-// Đóng environment khi ứng dụng dừng.
+// From this environment, create Producer/Consumer as in earlier examples.
+// Close environment when the application shuts down.
 ~~~
 
-Ở đây `discoveredNode` vẫn có ý nghĩa cho **việc kiểm tra node đích đúng topology**, còn `gateway` là địa chỉ **TCP kết nối thực tế**. Thư viện có thể đóng kết nối sai node và mở lại qua load balancer cho tới khi kết nối được node thích hợp.
+Here `discoveredNode` still serves **to check whether the connected node matches the target topology**, while `gateway` is the **actual TCP destination**. The library can close connections landing on the wrong node and reconnect via the load balancer until it reaches the right backend.
 
-Các điều kiện vận hành:
+Operational requirements:
 
-1. Load balancer phải phân phối kết nối TCP **đến các backend broker khác nhau** (ví dụ round-robin), không pin mọi connection mới vào một node cố định. Nếu cứ nhận node sai, client sẽ retry không đạt mục tiêu.
-2. Mỗi broker phải duy trì danh tính node khác nhau trong metadata để client có thể phân biệt backend thực tế. **Không cấu hình mọi node cùng quảng bá hostname của load balancer**.
-3. `.locatorConnectionCount(3)` duy trì nhiều locator connection cho cluster; chỉ một gateway URI thường dẫn tới mặc định ít locator hơn.
-4. Listener, firewall, health check và timeouts của load balancer phải hỗ trợ các kết nối Stream Protocol **dài hạn**. Kiểm tra idle timeout và TCP keepalive/heartbeat phù hợp.
-5. Đánh giá phiên bản thư viện và cấu hình `forceLeaderForProducers`: mặc định cố gắng tìm đúng leader để tối ưu locality. Nếu ứng dụng publish rất ít và việc kết nối phải retry quá nhiều, có thể cân nhắc `forceLeaderForProducers(false)`, chấp nhận thêm bước chuyển tiếp bên trong cluster.
+1. The load balancer must distribute TCP connections **across different backend brokers** (e.g., round-robin), not pin every new connection to a single fixed node. Otherwise, the client keeps hitting the wrong node and retrying fruitlessly.
+2. Each broker must keep a distinct node identity in metadata so the client can distinguish real backends. **Do not configure every node to advertise the load balancer's hostname.**
+3. `.locatorConnectionCount(3)` maintains multiple locator connections to the cluster; a single gateway URI otherwise defaults to fewer locators.
+4. Load balancer listeners, firewalls, health checks, and timeouts must support **long-lived** Stream Protocol connections. Verify idle timeouts and TCP keepalive/heartbeats.
+5. Check your library version and `forceLeaderForProducers`: by default it seeks the leader for locality. If the app publishes rarely and connection retries are excessive, consider `forceLeaderForProducers(false)`, accepting an extra internal cluster hop.
 
-Mẫu load balancer này là **phương án cho hạ tầng bắt buộc qua gateway**. Nếu các node có hostname/port riêng truy cập được từ ứng dụng, cấu hình DNS và `advertised_host` hợp lệ để client kết nối trực tiếp sẽ đơn giản và tối ưu hơn.
+This load balancer pattern is a **workaround for infrastructures requiring a gateway**. Whenever nodes can expose reachable hostnames/ports directly to applications, configuring proper DNS and `advertised_host` for direct client connections is simpler and more optimal.
 
-## 6. Khi leader thay đổi hoặc replica bị lỗi
+## 6. When Leaders Change or Replicas Fail
 
-Topology động vì broker có thể bảo trì, mạng gián đoạn, hoặc leader bị lỗi. Stream dùng cơ chế quorum: cần đủ thành viên còn hoạt động theo quorum để tiếp tục vận hành an toàn. Khi leader mất và vẫn còn quorum, một replica đủ điều kiện có thể được bầu thành leader mới; một follower trở lại sẽ bắt kịp dữ liệu. Nếu **mất quorum**, stream có thể không phục vụ bình thường đến khi đủ thành viên quay lại.
+Topology is dynamic because brokers undergo maintenance, networks blip, or leaders crash. Streams rely on quorum: enough healthy members must remain to form a quorum and operate safely. If a leader is lost while quorum holds, an eligible replica can be elected as the new leader; a returning follower catches up on data. If **quorum is lost**, the stream cannot serve normally until enough members return.
 
 ~~~mermaid
 flowchart TD
-    A["Consumer đang đọc từ follower rmq-c"] --> B{"rmq-c mất kết nối?"}
-    B -->|Không| C["Tiếp tục xử lý và checkpoint"]
-    B -->|Có| D["Client tái kết nối và khám phá topology"]
-    D --> E{"Có member stream khả dụng?"}
-    E -->|Có| F["Kết nối follower/leader phù hợp"]
-    F --> G["Resume theo offset/checkpoint"]
-    E -->|Không hoặc mất quorum| H["Backoff, theo dõi lỗi và chờ cluster phục hồi"]
+    A["Consumer reading from follower rmq-c"] --> B{"rmq-c disconnected?"}
+    B -->|No| C["Continue processing and checkpointing"]
+    B -->|Yes| D["Client reconnects and discovers topology"]
+    D --> E{"Any stream member available?"}
+    E -->|Yes| F["Connect to suitable follower/leader"]
+    F --> G["Resume from offset/checkpoint"]
+    E -->|No or quorum lost| H["Back off, monitor errors, wait for cluster recovery"]
 ~~~
 
-Hành vi thực tiễn cần hiểu:
+Practical behaviors to understand:
 
-- Thư viện Stream Java xử lý phục hồi kết nối, cập nhật topology và subscribe lại consumer. `EnvironmentBuilder` có các chính sách backoff như `recoveryBackOffDelayPolicy` và `topologyUpdateBackOffDelayPolicy`.
-- Việc chuyển sang replica khác có thể làm consumer nhận **lại** một số message trước checkpoint. Offset tracking và xử lý idempotent quyết định kết quả nghiệp vụ; topology recovery **không đồng nghĩa exactly-once**.
-- Producer cần theo dõi publisher confirmations. Nếu leader đổi khi đang publish, có thể có message chưa được confirm hoặc confirm bị mất trên đường về. Ứng dụng phải có chính sách retry và chống trùng (ví dụ producer deduplication hoặc khóa nghiệp vụ).
-- Khả năng đọc lại dữ liệu còn bị giới hạn bởi retention. Sau một khoảng offline dài, consumer không thể yêu cầu broker khôi phục segment đã xóa chỉ bằng đổi replica.
-- Không giữ kết quả `metadata` cố định bên ngoài thư viện. Khi cần log/quản trị, tra cứu lại topology sau mỗi sự kiện lớn và so sánh với trạng thái thực tế của cluster.
+- The Java Stream library handles connection recovery, topology refreshes, and consumer re-subscription. `EnvironmentBuilder` exposes backoff policies such as `recoveryBackOffDelayPolicy` and `topologyUpdateBackOffDelayPolicy`.
+- Switching to another replica can cause a consumer to **re-receive** some messages prior to its last checkpoint. Offset tracking and idempotent handling govern business correctness; topology recovery **does not mean exactly-once**.
+- Producers must monitor publisher confirmations. If a leader changes mid-publish, some messages may go unconfirmed or lose confirmations in transit. Applications need retry policies and duplicate protection (such as producer deduplication or business keys).
+- Replayability remains bounded by retention. After a prolonged outage, a consumer cannot ask the broker to recover expired segments merely by switching replicas.
+- Do not persist `metadata` snapshots outside the library. For admin/logging needs, re-query topology after major events and compare against actual cluster state.
 
-### Quorum và replication factor
+### Quorum and Replication Factor
 
-| Thành viên stream | Một cấu hình ví dụ | Tính sẵn sàng cần lưu ý |
+| Stream Members | Example Configuration | Availability Notes |
 | --- | --- | --- |
-| 1 | 1 leader, không follower | Không có nơi khác để đọc nếu node duy nhất lỗi. |
-| 3 | 1 leader + 2 follower | Có thể tiếp tục khi một node hỏng nếu hai thành viên còn lại đủ quorum. |
-| 5 | 1 leader + 4 follower | Chịu lỗi nhiều thành viên hơn nhưng tăng chi phí lưu trữ, I/O và replication. |
+| 1 | 1 leader, 0 followers | Nowhere else to read if the sole node fails. |
+| 3 | 1 leader + 2 followers | Can continue if one node fails as long as the remaining two form quorum. |
+| 5 | 1 leader + 4 followers | Tolerates more member failures at higher storage, I/O, and replication cost. |
 
-Không tự thêm/xóa replica như một phần xử lý reconnect của ứng dụng. Thay đổi membership là **thao tác vận hành cluster** và phải giữ quorum. Việc thêm node vào cluster **không tự động** đưa node đó vào mọi tập replica của stream hiện có.
+Never add or remove replicas inside application reconnect logic. Membership changes are **cluster operational actions** that must preserve quorum. Adding a node to the cluster **does not automatically** add that node to existing streams' replica sets.
 
-## 7. Kiểm tra topology và chẩn đoán kết nối
+## 7. Inspecting Topology and Diagnosing Connectivity
 
-### 7.1. Quan sát từ broker
+### 7.1. Observing From the Broker
 
-Trên máy hoặc container có RabbitMQ CLI, dùng các lệnh sau với đúng vhost và tên stream:
+On a host or container with RabbitMQ CLI tools, run these commands for the right vhost and stream name:
 
 ~~~bash
-# Xem trạng thái cluster, node nào đang online
+# View cluster status and which nodes are online
 rabbitmq-diagnostics cluster_status
 
-# Xác nhận listener Stream Protocol đã mở
+# Confirm the Stream Protocol listener is open
 rabbitmq-diagnostics listeners
 
-# Xem leader, replica và trạng thái replication của một stream
+# View leader, replicas, and replication status for a stream
 rabbitmq-streams stream_status -p / orders.events.lab
 ~~~
 
-Tên node và nội dung bảng phụ thuộc phiên bản RabbitMQ; tập trung đối chiếu **leader hiện tại**, các **thành viên/follower**, trạng thái đồng bộ và node không khả dụng. Từ phía ứng dụng, kiểm tra kết nối TCP tới **tất cả hostname:port** mà broker quảng bá, không chỉ seed endpoint. Với TLS, thêm kiểm tra chuỗi chứng chỉ và tên host khớp SAN.
+Exact node names and columns depend on RabbitMQ version; focus on verifying the **current leader**, **members/followers**, synchronization status, and any unavailable nodes. From the application host, test TCP connectivity to **every advertised `hostname:port`**, not just the seed endpoint. With TLS, also verify certificate chains and SAN host matching.
 
-CLI `rabbitmq-streams` còn có `add_replica` và `delete_replica` dành cho người vận hành; **không thực hiện thử trên stream production** chỉ để khắc phục lỗi kết nối. Bài lab chỉ cần xem `stream_status`.
+The `rabbitmq-streams` CLI also has `add_replica` and `delete_replica` for operators; **do not run them experimentally on production streams** just to work around a client connection error. This lab only needs `stream_status`.
 
-### 7.2. Bảng xử lý sự cố
+### 7.2. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khoanh vùng |
+| Symptom | Common Cause | How to Isolate |
 | --- | --- | --- |
-| Kết nối seed thành công, tạo consumer thất bại | Node được metadata chọn không truy cập được; follower vắng mặt hoặc DNS sai | Kiểm tra `stream_status` và hostname/port quảng bá của từng node |
-| `UnknownHostException` sau khi tạo `Environment` | Hostname container/internal trả về trong `metadata` | Cấu hình `stream.advertised_host` khác nhau trên từng node; kiểm tra DNS từ ứng dụng |
-| `Connection refused` tới cổng `5552` | Plugin/listener chưa bật, port mapping/firewall sai | Kiểm tra `rabbitmq_stream`, `rabbitmq-diagnostics listeners` và đường TCP |
-| Publisher chạy nhưng throughput thấp | Kết nối đi qua node không phải leader; tốn hop chuyển tiếp | Đối chiếu leader, topology, load balancer và `forceLeaderForProducers` |
-| Consumer chỉ chạy ở một node / leader quá tải | Chưa phân tán consumer, replica chưa có hoặc client fallback về leader | Kiểm tra số thành viên và vị trí connection, cân nhắc `forceReplicaForConsumers` |
-| Lỗi khi dùng load balancer | Client bỏ qua gateway để kết nối trực tiếp, hoặc LB pin vào sai backend | Dùng `AddressResolver`, nhiều locator connection; đảm bảo LB phân phối backend |
-| TLS handshake hoặc hostname verification lỗi | Certificate không khớp host trả về sau discovery | Sửa SAN, CA/trust store và `advertised_tls_host`/`advertised_tls_port` |
-| Sau failover consumer xử lý lại message | Checkpoint chưa được lưu hoặc subscriber bắt đầu ở offset cũ | Kiểm tra offset tracking, database idempotency và logic resume |
-| Stream không phục vụ sau khi mất nhiều node | Không đủ quorum hoặc follower chưa đồng bộ | Khôi phục node theo quy trình vận hành, quan sát `stream_status` |
-| Replay từ `first` nhưng không thấy dữ liệu cũ | Retention đã xóa segment | Kiểm tra `x-max-age`, `x-max-length-bytes` và độ trễ consumer |
+| Seed connects, consumer creation fails | Node selected by metadata is unreachable; follower missing or bad DNS | Run `stream_status` and inspect advertised host/port on every node |
+| `UnknownHostException` after creating `Environment` | Internal/container hostname returned in `metadata` | Configure distinct `stream.advertised_host` per node; test DNS from app |
+| `Connection refused` on port `5552` | Plugin/listener disabled, wrong port mapping or firewall | Check `rabbitmq_stream`, `rabbitmq-diagnostics listeners`, and TCP reachability |
+| Publisher runs with low throughput | Connecting via a non-leader node; extra forwarding hop | Check leader, topology, load balancer, and `forceLeaderForProducers` |
+| Consumers hit only one node / leader overloaded | Consumers not spread, replicas missing, or client falling back to leader | Inspect stream members and active connections; consider `forceReplicaForConsumers` |
+| Failures behind a load balancer | Client bypassing gateway for direct connect, or LB pinning to wrong backend | Use `AddressResolver`, multiple locator connections; ensure LB distributes backends |
+| TLS handshake or hostname verification failure | Certificate does not match discovered host | Fix SANs, CA/trust store, and `advertised_tls_host`/`advertised_tls_port` |
+| Consumer reprocesses messages after failover | Checkpoint not yet stored or subscriber started at older offset | Inspect offset tracking, database idempotency, and resume logic |
+| Stream unavailable after losing multiple nodes | Lost quorum or followers out of sync | Restore nodes per ops runbook; check `stream_status` |
+| Replay from `first` misses old data | Retention deleted older segments | Inspect `x-max-age`, `x-max-length-bytes`, and consumer lag |
 
-### 7.3. Những điều không nên suy đoán
+### 7.3. Things You Should Not Assume
 
-**Không suy ra replica được chọn từ thứ tự seed URI.** Thư viện dùng metadata riêng cho từng stream.
+**Do not infer which replica is chosen from seed URI order.** The library resolves metadata per stream independently.
 
-**Không suy ra lỗi replica chỉ vì consumer tạm thời chuyển sang leader.** Đó có thể là fallback hợp lệ khi follower không sẵn sàng.
+**Do not assume a replica is broken merely because a consumer temporarily reads from the leader.** That can be valid fallback behavior when followers are not ready.
 
-**Không suy ra replication factor bằng số node trong RabbitMQ cluster.** Stream chỉ có bản sao trên những node thuộc membership của chính nó.
+**Do not assume replication factor equals the total node count in the RabbitMQ cluster.** A stream only replicates onto nodes in its own member list.
 
-**Không suy ra producer confirm là consumer đã xử lý sự kiện.** Confirm, offset tracking và trạng thái replica giải quyết các khâu khác nhau của pipeline.
+**Do not assume a publisher confirm means a consumer has processed the event.** Confirms, offset tracking, and replica health govern different stages of the pipeline.
 
-## 8. Bài lab kiểm chứng trên cluster
+## 8. Cluster Verification Lab
 
-Giả sử có ba node `rmq-a`, `rmq-b`, `rmq-c` được cấu hình DNS, plugin và Stream Protocol listener. Tiến hành trong môi trường test:
+Assume three nodes `rmq-a`, `rmq-b`, `rmq-c` configured with DNS, plugins, and Stream Protocol listeners. In a test environment:
 
-1. Tạo stream mới `orders.events.lab` với ba thành viên. Dùng `rabbitmq-streams stream_status -p / orders.events.lab` ghi lại node leader và follower trước khi chạy app.
-2. Cấu hình `RMQ_USER`, `RMQ_PASSWORD`; sửa ba seed URI trong `StreamTopologyDemo` thành host thực tế, chạy app. Xác nhận producer nhận confirm và consumer đọc được `eventId` tương ứng.
-3. Mở kết nối/metrics trong Management UI để xác định publisher và consumer đang gắn vào broker node nào. Đối chiếu với leader/follower ở bước 1; đừng chỉ dựa vào dòng `Received`.
-4. Dừng riêng một follower **trong môi trường test**, quan sát app phục hồi hoặc chuyển reader sang thành viên khác. Khởi động lại và xác nhận replica bắt kịp theo `stream_status`.
-5. Đổi thứ tự seed URI, chạy lại app và kiểm tra publisher vẫn ưu tiên leader của stream, consumer vẫn ưu tiên follower theo topology. Không kỳ vọng thứ tự seed quyết định node nhận dữ liệu.
-6. Mô phỏng DNS metadata sai trong một cluster test container, ví dụ advertised host chỉ phân giải được bên trong container. Xác nhận lỗi và sửa `stream.advertised_host` theo địa chỉ phía client truy cập được.
-7. Nếu có TCP load balancer, chạy biến thể `AddressResolver` và quan sát các lượt kết nối thử lại. Kiểm tra rằng mỗi backend có hostname định danh riêng và gateway không pin toàn bộ kết nối về cùng một node.
+1. Create a new stream `orders.events.lab` with three members. Run `rabbitmq-streams stream_status -p / orders.events.lab` and record the leader and followers before running the app.
+2. Set `RMQ_USER` and `RMQ_PASSWORD`; update the three seed URIs in `StreamTopologyDemo` to your real hosts and run the app. Verify the producer gets confirmed and the consumer reads the matching `eventId`.
+3. Open connections/metrics in the Management UI to see which broker node the publisher and consumer actually connected to. Cross-check with step 1's leader/followers; do not rely solely on the printed `Received` line.
+4. Stop a single follower **in the test environment** and observe the app recover or move the reader to another member. Restart it and verify the replica catches up via `stream_status`.
+5. Reorder the seed URIs, re-run the app, and confirm the publisher still targets the stream leader and the consumer still prefers a follower per topology. Do not expect seed order to dictate data placement.
+6. Simulate broken metadata DNS in an isolated container test cluster, e.g., an advertised host only resolvable inside containers. Observe the failure and fix `stream.advertised_host` to a client-reachable address.
+7. If using a TCP load balancer, run the `AddressResolver` variant and observe connection retries. Verify each backend has a distinct hostname and the gateway does not pin all connections to one node.
 
-**Tiêu chí hoàn thành:** mô tả chính xác đường đi `seed → metadata → leader/follower → data connection`; giải thích được tại sao consumer cần node có thành viên stream, tại sao publisher nên kết nối leader và cách xử lý hai nguyên nhân phổ biến của lỗi topology discovery là DNS quảng bá sai và load balancer.
+**Completion criteria:** accurately describe the `seed → metadata → leader/follower → data connection` path; explain why consumers need a stream-member node, why publishers should connect to the leader, and how to resolve the two most common topology discovery failures: misconfigured advertised DNS and load balancers.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): cấu trúc leader/replica, metadata, locality, Docker và load balancer.
-- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): cấu hình listener, advertised host/port và TLS.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): replication factor, leader election, quorum và `rabbitmq-streams stream_status`.
-- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, `uris`, `AddressResolver`, producer/consumer, topology recovery.
-- [RabbitMQ Stream Java Client — EnvironmentBuilder API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/EnvironmentBuilder.html): lựa chọn `forceReplicaForConsumers`, `forceLeaderForProducers` và `locatorConnectionCount`.
+- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): leader/replica layout, metadata, locality, Docker, and load balancers.
+- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): listener config, advertised host/port, and TLS.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): replication factor, leader election, quorum, and `rabbitmq-streams stream_status`.
+- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, `uris`, `AddressResolver`, producers/consumers, topology recovery.
+- [RabbitMQ Stream Java Client — EnvironmentBuilder API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/EnvironmentBuilder.html): options `forceReplicaForConsumers`, `forceLeaderForProducers`, and `locatorConnectionCount`.
 
-> **Ghi nhớ:** Với RabbitMQ Stream Protocol, kết nối thành công đến **một** broker chỉ là bước đầu. Client còn phải **khám phá topology** và đi tới **node có thành viên của stream**: leader cho đường ghi hiệu quả, follower hoặc leader cho đường đọc. Metadata phải chứa địa chỉ mà ứng dụng có thể truy cập, và phải được cập nhật khi vai trò cluster thay đổi.
+> **Remember:** With the RabbitMQ Stream Protocol, connecting to **one** broker is only the first step. The client must also **discover topology** and connect to **a node hosting a stream member**: the leader for efficient writes, and a follower or leader for reads. Metadata must advertise addresses reachable by your applications and stay updated as cluster roles change.

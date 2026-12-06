@@ -1,36 +1,36 @@
-# Thử nghiệm mất mạng, tiếp tục phiên và chống xử lý lặp
+# Testing Network Loss, Session Resumption, and Idempotent Execution
 
-Trong dự án này, bạn xây dựng một client và server RSocket Java, chủ động làm đứt đường truyền TCP, khôi phục connection trong khi phiên RSocket vẫn còn hiệu lực, rồi kiểm chứng rằng một command nghiệp vụ không bị thực thi hai lần khi client không nhận được response.
+In this project, you build a Java RSocket client and server, intentionally sever the TCP link, restore the connection while the RSocket session is still valid, and verify that a business command does not execute twice when the client misses the response.
 
-Bài thực hành ghép ba cơ chế có vai trò khác nhau:
+The lab combines three distinct mechanisms with separate roles:
 
-1. **RSocket Resume:** tiếp tục một phiên và các interaction đang chạy sau khi transport bị ngắt tạm thời.
-2. **Application replay:** mở phiên mới và đọc lại dữ liệu từ cursor bền vững khi phiên cũ đã hết hạn hoặc không thể resume.
-3. **Idempotency/Deduplication:** nhận diện command hoặc event đã xử lý để retry không lặp tác dụng phụ.
+1. **RSocket Resume:** continues an active session and its running interactions after a temporary transport interruption.
+2. **Application replay:** opens a new session and re-reads data from a durable cursor when the old session has expired or cannot resume.
+3. **Idempotency/Deduplication:** detects previously processed commands or events so retries do not duplicate side effects.
 
-RSocket Resume không thay thế inbox, transaction hoặc cursor nghiệp vụ. Nó phục hồi luồng frame của một phiên đang được giữ lại; ứng dụng vẫn phải xử lý trường hợp client không biết transaction đã commit hay chưa, server khởi động lại, hoặc client chủ động gửi lại một command trong phiên mới.
+RSocket Resume does not replace an inbox, database transactions, or business cursors. It recovers the frame stream of a retained session; the application must still handle cases where the client does not know whether a transaction committed, the server restarted, or the client re-sends a command on a new session.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Khi hoàn thành lab, bạn có thể:
+Upon completing the lab, you will be able to:
 
-- Chạy RSocket server trên TCP và client kết nối qua một TCP proxy.
-- Bật Resume ở cả client và server.
-- Dùng Toxiproxy để ngắt và mở lại đường truyền mà không dừng hai process.
-- Theo dõi một request-stream tiếp tục sau khi transport được khôi phục.
-- Tạo tình huống server đã commit command nhưng response không đến client.
-- Retry cùng command ID và nhận lại kết quả đã lưu.
-- Chứng minh một command chỉ tạo một business effect.
-- Phân biệt Resume thành công, Resume bị từ chối và application replay bằng cursor.
-- Kiểm tra duplicate event, sequence gap và request dùng lại idempotency key với payload khác.
+- Run an RSocket server over TCP and connect a client through a TCP proxy.
+- Enable Resume on both client and server.
+- Use Toxiproxy to disable and re-enable the network link without stopping either process.
+- Observe a request-stream continuing after transport recovery.
+- Simulate a scenario where the server commits a command but the response never reaches the client.
+- Retry with the same command ID and receive the previously stored result.
+- Prove that a command produces only one business effect.
+- Distinguish successful Resume, rejected Resume, and cursor-based application replay.
+- Test duplicate events, sequence gaps, and reuse of an idempotency key with a different payload.
 
-**Mục tiêu kiểm chứng**
+**Verification Goal**
 
-Một command có thể được gửi nhiều lần, nhưng trong cùng một hợp đồng idempotency, business effect chỉ được commit một lần và các lần retry nhận cùng kết quả đã lưu.
+A command may be transmitted multiple times, yet within the same idempotency contract, its business effect is committed only once and retries receive the exact stored outcome.
 
-## 2. Kiến trúc lab
+## 2. Lab Architecture
 
-Client kết nối đến TCP proxy. Proxy chuyển tiếp tới RSocket server. Khi proxy bị tắt, socket bị đóng trong khi client và server vẫn còn chạy. Resume policy thử thiết lập lại transport và tiếp tục phiên bằng resume token cùng frame positions.
+The client connects to a TCP proxy. The proxy forwards traffic to the RSocket server. When the proxy is disabled, the socket closes while both client and server remain running. The Resume policy attempts to re-establish the transport and continue the session using the resume token and frame positions.
 
 ~~~mermaid
 flowchart LR
@@ -44,28 +44,28 @@ flowchart LR
     CI --> CU[Committed Cursor]
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| RSocket server | Xử lý request-response và request-stream, bật Resume |
-| RSocket client | Giữ RSocket session và subscription, bật Resume |
-| Toxiproxy | Ngắt/mở đường TCP để tạo network fault có thể lặp lại |
-| Command inbox | Lưu idempotency key, request hash và response đã commit |
-| Business ledger | Ghi tác dụng phụ nghiệp vụ với unique key |
-| Event log | Lưu event theo partition và sequence để replay |
-| Client inbox/cursor | Ghi event đã commit và vị trí liên tục cuối cùng đã xử lý |
+| RSocket server | Handles request-response and request-stream with Resume enabled |
+| RSocket client | Maintains RSocket session and subscriptions with Resume enabled |
+| Toxiproxy | Interrupts/restores TCP traffic for repeatable network fault injection |
+| Command inbox | Stores idempotency key, request hash, and committed response |
+| Business ledger | Records business side effects with a unique key |
+| Event log | Stores events by partition and sequence for replay |
+| Client inbox/cursor | Records committed events and last contiguous processed position |
 
-Trong lab, server và database tiếp tục hoạt động khi proxy bị tắt. Đây là điều kiện để kiểm tra resumption của một phiên còn tồn tại. Khởi động lại server là một bài thử khác vì state Resume trong bộ nhớ của process có thể mất.
+In the lab, both the server and database stay running while the proxy is disabled. This satisfies the condition for testing resumption of a living session. Restarting the server is a separate test because in-memory Resume state inside the process can be lost.
 
-## 3. Chuẩn bị project Java
+## 3. Setting Up the Java Project
 
-Tạo hai ứng dụng hoặc hai main class:
+Create two applications or two main classes:
 
-- rsocket-resume-server: TCP server ở cổng 7000.
-- rsocket-resume-client: kết nối qua proxy ở cổng 8666.
+- `rsocket-resume-server`: TCP server on port 7000.
+- `rsocket-resume-client`: connects via proxy on port 8666.
 
-Ví dụ Maven dependencies cho phần RSocket Java:
+Example Maven dependencies for RSocket Java:
 
 ~~~xml
 <dependencies>
@@ -86,15 +86,15 @@ Ví dụ Maven dependencies cho phần RSocket Java:
 </dependencies>
 ~~~
 
-Nếu project dùng Spring Boot, hãy để dependency management quản lý Reactor và Spring versions; giữ rsocket-core và rsocket-transport-netty cùng một phiên bản tương thích. Nếu dùng R2DBC/PostgreSQL cho inbox và event log, bổ sung spring-boot-starter-data-r2dbc cùng driver R2DBC tương ứng.
+If the project uses Spring Boot, let its dependency management align Reactor and Spring versions; keep `rsocket-core` and `rsocket-transport-netty` on matching versions. If using R2DBC/PostgreSQL for the inbox and event log, add `spring-boot-starter-data-r2dbc` and the corresponding R2DBC driver.
 
-Các ví dụ dưới đây dùng raw RSocket Java để thấy rõ cấu hình Resume. Trong ứng dụng Spring, có thể giữ nguyên RSocketServer/RSocketConnector ở tầng transport hoặc cấu hình tương đương qua bean/factory của ứng dụng.
+The examples below use raw RSocket Java so Resume configuration is explicit. In a Spring application, you can configure `RSocketServer`/`RSocketConnector` at the transport layer or via equivalent application beans/factories.
 
-## 4. Cấu hình Resume ở hai đầu
+## 4. Configuring Resume on Both Ends
 
-RSocket Resume là tính năng tùy chọn. Client phải yêu cầu Resume trong SETUP và server phải bật hỗ trợ Resume. Chỉ cấu hình một phía là chưa đủ.
+RSocket Resume is an optional feature. The client must request Resume during SETUP and the server must enable Resume support. Configuring only one side is insufficient.
 
-Với RSocket Java 1.1.x, Resume có thể được cấu hình bằng session duration và retry policy:
+With RSocket Java 1.1.x, Resume is configured with a session duration and retry policy:
 
 ~~~java
 import io.rsocket.core.Resume;
@@ -117,15 +117,15 @@ public final class ResumePolicies {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- sessionDuration: khoảng thời gian server giữ state cần thiết để client có thể resume sau khi transport bị mất.
-- retry: chính sách thử kết nối lại trong quá trình resume.
-- Khoảng retry ngắn giúp lab phản hồi nhanh; production cần chọn backoff, giới hạn retry và session duration theo mạng, tải và SLO.
+- `sessionDuration`: how long the server retains state needed for the client to resume after transport loss.
+- `retry`: reconnection retry policy during resumption.
+- Short retry intervals give fast lab feedback; production requires tuning backoff, retry limits, and session duration to network conditions, load, and SLOs.
 
-Không bật đồng thời resume(...) và reconnect(...) trên cùng một connector. Hai chế độ này có semantics khác nhau và RSocket Java mô tả chúng là loại trừ lẫn nhau; Resume được ưu tiên nếu cả hai cùng được cấu hình.
+Do not enable both `resume(...)` and `reconnect(...)` on the same connector. The two modes have different semantics, and RSocket Java treats them as mutually exclusive; Resume takes precedence if both are configured.
 
-### Cấu hình server
+### Server Configuration
 
 ~~~java
 import io.rsocket.SocketAcceptor;
@@ -150,9 +150,9 @@ public final class ResumeServer {
 }
 ~~~
 
-CommandAndEventResponder là handler của lab, được triển khai ở các phần sau. Trong Spring Boot, hãy khởi động server trong lifecycle bean và giữ handle trả về từ bind(...) để đóng server khi application context shutdown.
+`CommandAndEventResponder` is the lab handler implemented in the following sections. In Spring Boot, start the server in a lifecycle bean and retain the handle returned by `bind(...)` to dispose of the server on application context shutdown.
 
-### Cấu hình client
+### Client Configuration
 
 ~~~java
 import io.rsocket.RSocket;
@@ -168,53 +168,53 @@ RSocket socket = RSocketConnector.create()
     .block(Duration.ofSeconds(10));
 ~~~
 
-Trong lab, keepalive ngắn giúp phát hiện đường truyền bị ngắt nhanh. keepAlive(interval, maxLifeTime) khai báo nhịp KEEPALIVE và thời gian tối đa chờ peer. Đây là tham số phát hiện peer mất kết nối, không phải thời gian lưu Resume session. sessionDuration và keepalive có mục đích khác nhau.
+In the lab, short keepalives speed up transport-loss detection. `keepAlive(interval, maxLifeTime)` sets the `KEEPALIVE` cadence and maximum peer timeout. This detects dead peers; it is not the Resume session retention window. `sessionDuration` and `keepalive` serve separate purposes.
 
-Giữ socket đang sống trong suốt bài thực hành. Không gọi socket.dispose() để mô phỏng lỗi mạng; thao tác đó đóng RSocket ở phía client một cách chủ động. Ta sẽ cắt transport ở Toxiproxy để cả hai process giữ nguyên state của phiên.
+Keep the socket alive throughout the lab. Never call `socket.dispose()` to simulate a network outage; that intentionally closes the RSocket on the client side. Instead, we sever the transport via Toxiproxy so both processes preserve their session state.
 
-## 5. Tạo TCP fault proxy bằng Toxiproxy
+## 5. Creating a TCP Fault Proxy with Toxiproxy
 
-Toxiproxy là TCP proxy có API để bật/tắt proxy và thêm các network toxic. Nó giúp mô phỏng lỗi có thể lặp lại mà không cần thay đổi code RSocket.
+Toxiproxy is a TCP proxy with an HTTP API to toggle proxies and inject network toxics. It allows repeatable fault simulation without changing RSocket code.
 
-Chạy Toxiproxy bằng Docker Desktop:
+Start Toxiproxy with Docker Desktop:
 
 ~~~powershell
 docker run --rm -d --name toxiproxy -p 127.0.0.1:8474:8474 -p 127.0.0.1:8666:8666 ghcr.io/shopify/toxiproxy
 ~~~
 
-Tạo proxy rsocket lắng nghe cổng 8666, chuyển tiếp đến server ở cổng 7000:
+Create the `rsocket` proxy listening on port 8666 and forwarding to the server on port 7000:
 
 ~~~powershell
 curl.exe -X POST http://127.0.0.1:8474/proxies -H "Content-Type: application/json" --data-raw '{"name":"rsocket","listen":"0.0.0.0:8666","upstream":"host.docker.internal:7000","enabled":true}'
 ~~~
 
-host.docker.internal cho phép container Docker Desktop truy cập service đang chạy trên máy host. Nếu server chạy trong một container khác, dùng tên service/container trên network Docker thay cho địa chỉ host này.
+`host.docker.internal` lets the Docker Desktop container reach services running on the host machine. If the server runs in another container, use its service/container name on the Docker network instead.
 
-Kiểm tra proxy:
+Check the proxy:
 
 ~~~powershell
 curl.exe http://127.0.0.1:8474/proxies/rsocket
 ~~~
 
-Tắt đường truyền:
+Disable the link:
 
 ~~~powershell
 curl.exe -X POST http://127.0.0.1:8474/proxies/rsocket -H "Content-Type: application/json" --data-raw '{"enabled":false}'
 ~~~
 
-Mở lại đường truyền:
+Re-enable the link:
 
 ~~~powershell
 curl.exe -X POST http://127.0.0.1:8474/proxies/rsocket -H "Content-Type: application/json" --data-raw '{"enabled":true}'
 ~~~
 
-Toxiproxy admin API không có authentication mặc định. Lab bind cổng quản trị vào loopback 127.0.0.1; không expose cổng 8474 ra mạng không tin cậy.
+Toxiproxy's admin API has no authentication by default. The lab binds the admin port to loopback `127.0.0.1`; never expose port 8474 to untrusted networks.
 
-## 6. Tạo request-stream có sequence
+## 6. Creating a Sequenced Request-Stream
 
-Server phát event theo partition và sequence. Nguồn event nên là event log bền vững hoặc broker có khả năng đọc lại; Flux.interval chỉ thích hợp để thử stream đơn giản, không đủ cho application replay sau khi process restart.
+The server emits events ordered by partition and sequence. The event source should be a durable event log or replayable broker; `Flux.interval` suffices only for simple stream tests, not for application replay across process restarts.
 
-Ví dụ model:
+Example models:
 
 ~~~java
 public record Event(
@@ -231,7 +231,7 @@ public record WatchRequest(
 ) {}
 ~~~
 
-Repository cung cấp luồng event bắt đầu sau một sequence:
+The repository provides an event stream starting after a sequence:
 
 ~~~java
 public interface EventRepository {
@@ -243,7 +243,7 @@ public interface EventRepository {
 }
 ~~~
 
-Responder xử lý request-stream:
+Responder handling request-stream:
 
 ~~~java
 @Override
@@ -261,7 +261,7 @@ public Flux<Payload> requestStream(Payload payload) {
 }
 ~~~
 
-Trong lab, có thể dùng RSocket.requestStream(...) ở client:
+In the lab, the client can use `RSocket.requestStream(...)`:
 
 ~~~java
 Flux<Event> events = socket
@@ -273,20 +273,20 @@ Flux<Event> events = socket
     .map(payload -> decodeEvent(payload.getDataUtf8()));
 ~~~
 
-Khi Resume thành công, client giữ subscription hiện tại; RSocket Java phục hồi stream đã bị gián đoạn bằng frame resumption. Không tạo subscription mới ngay khi proxy vừa bị tắt, vì điều đó sẽ biến thử nghiệm thành một request mới thay vì kiểm tra stream đang được resume.
+When Resume succeeds, the client retains its existing subscription; RSocket Java recovers the interrupted stream via frame resumption. Do not create a new subscription immediately when the proxy goes down, or the test becomes a brand-new request rather than verifying stream resumption.
 
-## 7. Thử ngắt mạng và tiếp tục stream
+## 7. Testing Network Loss and Stream Resumption
 
-Thực hiện theo thứ tự:
+Follow this sequence:
 
-1. Khởi động database, RSocket server và Toxiproxy.
-2. Khởi động client, kết nối qua localhost:8666.
-3. Mở request-stream cho partition orders-01.
-4. Chờ client nhận một số event liên tiếp, ví dụ sequence 1 đến 5.
-5. Tắt proxy bằng API ở phần 5.
-6. Giữ proxy tắt khoảng 8 giây, lâu hơn keepalive detection trong cấu hình lab.
-7. Mở lại proxy trong khi session vẫn nằm trong session duration hai phút.
-8. Quan sát log client/server và kiểm tra stream tiếp tục nhận event.
+1. Start the database, RSocket server, and Toxiproxy.
+2. Start the client, connecting through `localhost:8666`.
+3. Open a request-stream for partition `orders-01`.
+4. Wait for the client to receive several consecutive events, such as sequences 1 through 5.
+5. Disable the proxy using the API from Section 5.
+6. Keep the proxy disabled for roughly 8 seconds, exceeding the lab's keepalive detection window.
+7. Re-enable the proxy while still within the two-minute session duration.
+8. Inspect client/server logs and verify the stream continues receiving events.
 
 ~~~mermaid
 sequenceDiagram
@@ -313,33 +313,33 @@ sequenceDiagram
     S-->>C: Resume interrupted stream
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Client phát hiện transport không còn phản hồi.
-- Client thử kết nối lại theo Resume retry policy.
-- Khi proxy mở lại, client gửi RESUME thay vì bắt đầu SETUP session mới.
-- Server chấp nhận session token và trả RESUME_OK nếu session/frame state còn khả dụng.
-- Request-stream đang hoạt động tiếp tục.
+- The client detects that the transport is no longer responsive.
+- The client attempts to reconnect according to the Resume retry policy.
+- When the proxy re-enables, the client sends `RESUME` instead of starting a new `SETUP` session.
+- The server accepts the session token and returns `RESUME_OK` if session/frame state is still available.
+- The active request-stream continues.
 
-Ghi log theo connection label ở mức chẩn đoán, partitionKey, sequence, số lần resume attempt, resume success/rejected và thời gian phục hồi. Không dùng RSocket Stream ID làm cursor nghiệp vụ; Stream ID chỉ định danh interaction trong connection/session.
+Log diagnostic connection labels, `partitionKey`, `sequence`, resume attempt count, resume success/rejected status, and recovery duration. Never use RSocket Stream ID as a business cursor; Stream ID identifies an interaction only within a connection/session.
 
-## 8. Phân biệt Resume với reconnect và replay
+## 8. Distinguishing Resume, Reconnect, and Replay
 
-Ba cơ chế xử lý ba tình huống khác nhau:
+These three mechanisms address three different situations:
 
-| Cơ chế | Điều kiện | Hành vi | State cần có |
+| Mechanism | Precondition | Behavior | Required State |
 |---|---|---|---|
-| RSocket Resume | Server còn giữ session và frame store liên tục | Tiếp tục session/stream đang chạy | Resume token, frame positions và frame store |
-| Reconnect | Tạo connection RSocket mới | SETUP session mới; interaction cũ không tự tiếp tục | Client tự quyết định request nào cần gửi lại |
-| Application replay | Session cũ không resume được hoặc ứng dụng cần khôi phục dữ liệu | Subscribe/đọc lại event sau cursor đã commit | Event log bền vững, event ID, sequence và cursor |
+| RSocket Resume | Server still retains session and contiguous frame store | Continues active session and running streams | Resume token, frame positions, and frame store |
+| Reconnect | Establishes a new RSocket connection | Starts new `SETUP` session; old interactions do not auto-resume | Client decides which requests to reissue |
+| Application replay | Old session cannot resume or application needs data recovery | Subscribes/re-reads events after committed cursor | Durable event log, event ID, sequence, and cursor |
 
-RSocket Resume là cơ chế protocol. Nó không biến một Flux trong bộ nhớ thành event log bền vững. Nếu server process khởi động lại và frame/session store chỉ nằm trong RAM, session cũ có thể không còn để resume.
+RSocket Resume is a protocol mechanism. It does not turn an in-memory `Flux` into a durable event log. If the server process restarts and its frame/session store resides only in RAM, the old session may no longer exist to resume.
 
-Trong trường hợp đó, client cần tạo connection mới, gửi SETUP mới và đọc lại event từ cursor nghiệp vụ. Không bật reconnect() cùng resume() trên một connector để thay cho quyết định replay ở application layer.
+In that case, the client must create a new connection, send a fresh `SETUP`, and re-read events from a business cursor. Never combine `reconnect()` with `resume()` on one connector as a substitute for application-layer replay decisions.
 
-## 9. Tạo command có idempotency key
+## 9. Creating Commands with Idempotency Keys
 
-Một command phải có ID ổn định được tạo ở client trước lần gửi đầu tiên. Mọi lần retry của cùng một ý định nghiệp vụ phải dùng lại ID đó.
+A command must carry a stable ID generated by the client before the first send attempt. Every retry of the same business intent must reuse that exact ID.
 
 ~~~java
 public record CreditCommand(
@@ -356,7 +356,7 @@ public record CreditResult(
 ) {}
 ~~~
 
-Ví dụ client tạo command một lần:
+Example client creating a command once:
 
 ~~~java
 CreditCommand command = new CreditCommand(
@@ -369,13 +369,13 @@ CreditCommand command = new CreditCommand(
 String encodedCommand = encodeCommand(command);
 ~~~
 
-Giữ commandId và nội dung command cho đến khi có kết quả xác định. Không tạo UUID mới trong mỗi lần retry; nếu làm vậy, server sẽ xem đó là hai command độc lập.
+Retain the `commandId` and command payload until a deterministic outcome is obtained. Never generate a fresh UUID on each retry; doing so causes the server to treat retries as separate commands.
 
-Request-response là lựa chọn phù hợp cho command cần kết quả. Fire-and-forget không trả response payload, vì vậy client không thể dựa vào completion của thao tác gửi để biết business transaction đã commit hay chưa.
+Request-response is appropriate for commands needing a result. Fire-and-forget returns no response payload, so the client cannot rely on send completion to know whether the business transaction committed.
 
-## 10. Tạo command inbox trong database
+## 10. Creating a Command Inbox in the Database
 
-Dùng unique constraint ở database để bảo vệ trước retry đồng thời từ nhiều request hoặc nhiều client instance.
+Use database unique constraints to protect against concurrent retries from multiple requests or client instances.
 
 ~~~sql
 CREATE TABLE command_inbox (
@@ -401,28 +401,28 @@ CREATE TABLE account_ledger (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- command_id là idempotency key; primary key ngăn cùng command được tạo hai inbox row.
-- request_hash ràng buộc ID với nội dung command cụ thể.
-- response_json lưu kết quả để trả lại cho retry.
-- account_ledger.command_id là unique business effect key thứ hai.
-- state chỉ được commit ở trạng thái COMPLETED; row PROCESSING phải được hoàn tất trong cùng transaction trước commit.
+- `command_id` is the idempotency key; the primary key prevents creating two inbox rows for the same command.
+- `request_hash` binds the ID to the specific command contents.
+- `response_json` caches the outcome to return on retries.
+- `account_ledger.command_id` acts as a second unique key for the business effect.
+- `state` is committed only as `COMPLETED`; `PROCESSING` rows must finish within the same transaction before commit.
 
-Hash phải được tính trên biểu diễn command đã chuẩn hóa, bao gồm các trường nghiệp vụ quan trọng. Không hash trực tiếp JSON byte nếu serializer có thể thay đổi thứ tự property nhưng giữ nguyên dữ liệu logic.
+Compute the hash over a canonical representation of the command covering all significant business fields. Do not hash raw JSON bytes if the serializer may reorder properties without changing logical data.
 
-### Ghi inbox và business effect trong cùng transaction
+### Writing Inbox and Business Effect in One Transaction
 
-Trình tự trong một transaction:
+Transaction sequence:
 
-1. Thử insert command_id và request_hash.
-2. Nếu insert thành công, thực hiện business effect.
-3. Ghi ledger và tính kết quả.
-4. Lưu response_json, chuyển inbox sang COMPLETED.
-5. Commit transaction.
-6. Chỉ sau khi transaction hoàn tất, handler mới phát response.
+1. Attempt to insert `command_id` and `request_hash`.
+2. If insert succeeds, execute the business effect.
+3. Insert the ledger entry and compute the new balance/result.
+4. Save `response_json` and update inbox state to `COMPLETED`.
+5. Commit the transaction.
+6. Emit the response from the handler only after the transaction commits.
 
-SQL insert có thể dùng:
+SQL insert example:
 
 ~~~sql
 INSERT INTO command_inbox (
@@ -439,7 +439,7 @@ ON CONFLICT (command_id) DO NOTHING
 RETURNING command_id;
 ~~~
 
-Nếu câu lệnh trả về một row, request này sở hữu lần xử lý mới. Nếu không có row trả về, đọc inbox hiện có:
+If the statement returns a row, this request owns the new execution. If no row returns, read the existing inbox entry:
 
 ~~~sql
 SELECT command_id, request_hash, state, response_json
@@ -448,15 +448,15 @@ WHERE command_id = :commandId
 FOR UPDATE;
 ~~~
 
-- Nếu hash trùng và state là COMPLETED, trả lại response đã lưu.
-- Nếu hash khác, trả lỗi idempotency conflict vì cùng ID đang được dùng cho nội dung khác.
-- Không chạy lại business effect khi đã có kết quả hoàn tất.
+- If the hash matches and state is `COMPLETED`, return the stored response.
+- If the hash differs, return an idempotency conflict error because the same ID was reused with different contents.
+- Do not re-execute the business effect when a completed result already exists.
 
-Với PostgreSQL, thao tác insert có thể phải chờ transaction đang giữ cùng unique key commit hoặc rollback. Sau khi transaction đầu commit, transaction sau đọc được row hoàn chỉnh. Giữ inbox, ledger, balance update và response trong cùng transaction để tránh row PROCESSING bị commit dở dang.
+In PostgreSQL, the insert may wait for an in-flight transaction holding the same unique key to commit or roll back. Once the first transaction commits, the second reads the completed row. Keep inbox, ledger, balance updates, and response storage inside the same transaction to avoid leaving partially committed `PROCESSING` rows.
 
-### Service reactive minh họa
+### Illustrative Reactive Service
 
-Các method repository trong ví dụ đại diện cho thao tác R2DBC. TransactionalOperator bao toàn bộ luồng để inbox và business update cùng commit hoặc rollback.
+Repository methods below represent R2DBC operations. `TransactionalOperator` wraps the entire flow so inbox and business updates commit or roll back atomically.
 
 ~~~java
 public Mono<CommandOutcome> executeOnce(CreditCommand command) {
@@ -509,20 +509,20 @@ public Mono<CommandOutcome> executeOnce(CreditCommand command) {
 }
 ~~~
 
-Đây là skeleton để triển khai với repository của dự án. Cần bảo đảm insertIfAbsent, findForUpdate, ledger, balance và complete dùng cùng connection/transaction do TransactionalOperator quản lý.
+This serves as a skeleton for your project's repositories. Ensure `insertIfAbsent`, `findForUpdate`, `ledger`, `balance`, and `complete` participate in the same connection/transaction managed by `TransactionalOperator`.
 
-## 11. Tạo tình huống server commit nhưng response bị mất
+## 11. Simulating Server Commit Followed by Lost Response
 
-Đây là tình huống quan trọng nhất để kiểm chứng idempotency:
+This is the core scenario to verify idempotency:
 
-- Client gửi command C1.
-- Server ghi inbox, ghi ledger, cập nhật balance và commit.
-- Server cố tình trì hoãn response để tạo khoảng thời gian lỗi.
-- Client timeout hoặc proxy bị ngắt trước khi nhận response.
-- Client gửi lại đúng command C1 với cùng commandId.
-- Server phát hiện inbox đã hoàn tất và trả lại response cũ.
+- Client sends command `C1`.
+- Server writes the inbox, writes the ledger, updates the balance, and commits.
+- Server intentionally delays the response to create a failure window.
+- Client times out or the proxy disconnects before receiving the response.
+- Client re-sends the exact command `C1` with the same `commandId`.
+- Server detects the completed inbox entry and returns the stored response.
 
-Trong handler, trì hoãn response sau khi service đã hoàn tất transaction:
+In the handler, delay the response after the service finishes its transaction:
 
 ~~~java
 @Override
@@ -542,11 +542,11 @@ public Mono<Payload> requestResponse(Payload payload) {
 }
 ~~~
 
-executeOnce hoàn tất transaction trước khi delayUntil bắt đầu chờ. Nếu client timeout trong hai giây này, command có thể đã commit dù response chưa đến client. Lần retry có newlyCommitted=false, vì vậy không cần lặp lại khoảng delay mô phỏng.
+`executeOnce` completes the transaction before `delayUntil` begins waiting. If the client times out during this two-second window, the command has already committed even though the response never reached the client. On retry, `newlyCommitted=false`, so the simulated delay is skipped.
 
-Đây là fault injection dành cho lab. Xóa delay khi chạy workload thật.
+This is lab fault injection. Remove the delay in real workloads.
 
-### Retry cùng command ID
+### Retrying with the Same Command ID
 
 ~~~java
 Mono<CreditResult> sendCredit(
@@ -562,7 +562,7 @@ Mono<CreditResult> sendCredit(
 }
 ~~~
 
-Ví dụ lần đầu với timeout ngắn:
+First attempt with a short timeout:
 
 ~~~java
 Mono<CreditResult> firstAttempt =
@@ -570,7 +570,7 @@ Mono<CreditResult> firstAttempt =
         .timeout(Duration.ofMillis(500));
 ~~~
 
-Khi nhận TimeoutException, chờ đường truyền hoạt động lại nếu đang dùng Toxiproxy, sau đó gọi sendCredit(socket, command) lần nữa với chính object command đã tạo từ đầu. Ví dụ retry có delay để chờ proxy được mở lại:
+On `TimeoutException`, wait for the network link to recover if using Toxiproxy, then invoke `sendCredit(socket, command)` again with the original `command` object. Example retry with delay waiting for the proxy to reopen:
 
 ~~~java
 Mono<CreditResult> retried = firstAttempt.onErrorResume(
@@ -580,35 +580,35 @@ Mono<CreditResult> retried = firstAttempt.onErrorResume(
 );
 ~~~
 
-Đoạn này giả định socket hiện tại vẫn resume được. Nếu server từ chối Resume hoặc session đã hết hạn, hãy tạo RSocket connection mới trước rồi gửi lại cùng command ID và nội dung. Không sinh command ID mới cho lần retry.
+This assumes the existing socket can still resume. If the server rejects Resume or the session expired, open a fresh RSocket connection first and then resend the same command ID and payload. Never generate a new command ID for retries.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Lần đầu có thể timeout ở client.
-- Server vẫn có thể đã commit ledger và balance.
-- Lần thứ hai đọc inbox đã hoàn tất.
-- Response lần hai có cùng command ID và kết quả đã lưu.
-- Ledger chỉ có một row cho command ID đó.
+- The first attempt may time out on the client.
+- The server still committed the ledger and balance update.
+- The second attempt reads the completed inbox row.
+- The second response returns the same command ID and stored outcome.
+- The ledger contains only a single row for that command ID.
 
-Không retry vô hạn mọi lỗi. Chỉ retry lỗi tạm thời/không xác định theo policy; lỗi validation, authorization hoặc idempotency conflict cần trả về cho caller.
+Do not retry all errors indefinitely. Retry only transient or indeterminate errors per policy; validation, authorization, or idempotency conflict errors should propagate directly to the caller.
 
-## 12. Chống dùng lại idempotency key với payload khác
+## 12. Preventing Idempotency Key Reuse with Different Payloads
 
-Một client lỗi có thể gửi lại cùng commandId nhưng thay amount hoặc account. Không được trả response cũ một cách mù quáng.
+A buggy client might reuse the same `commandId` while changing the amount or account. Never blindly return the old response.
 
-Thêm test:
+Add a test:
 
-1. Gửi commandId = X, amount 5000.
-2. Gửi lại commandId = X, amount 9000.
-3. Server tính request hash khác.
-4. Server trả IdempotencyConflictException.
-5. Balance và ledger không thay đổi.
+1. Send `commandId = X`, amount `5000`.
+2. Resend `commandId = X`, amount `9000`.
+3. Server computes a different request hash.
+4. Server returns `IdempotencyConflictException`.
+5. Balance and ledger remain unchanged.
 
-Đây là lỗi hợp đồng của client, không phải duplicate hợp lệ. Ghi metric commands.idempotency_conflict và log command ID đã được hash/tokenize theo policy bảo vệ dữ liệu.
+This is a client contract violation, not a legitimate duplicate. Record a `commands.idempotency_conflict` metric and log a hashed/tokenized command ID according to data protection policies.
 
-## 13. Lưu cursor và chống xử lý lặp cho event stream
+## 13. Storing Cursors and Deduplicating Event Streams
 
-Resume giữ interaction đang chạy, nhưng khi phải mở session mới, client cần biết event nào đã được xử lý bền vững. Lưu cursor theo consumer và partition.
+Resume keeps active interactions running, but when a new session must be opened, the client needs to know which events were durably processed. Store cursors per consumer and partition.
 
 ~~~sql
 CREATE TABLE event_inbox (
@@ -628,28 +628,28 @@ CREATE TABLE consumer_cursor (
 );
 ~~~
 
-Khi xử lý một event:
+When processing an event:
 
-1. Mở transaction.
-2. Insert event_id, partition, sequence và payload hash.
-3. Nếu event đã tồn tại với cùng hash, coi là duplicate và không chạy side effect.
-4. Nếu cùng ID hoặc cùng sequence nhưng hash khác, ghi nhận conflict.
-5. Kiểm tra sequence tiếp theo đúng bằng last_committed_sequence + 1.
-6. Thực hiện business effect.
-7. Cập nhật cursor.
-8. Commit inbox, business effect và cursor cùng transaction.
+1. Open a transaction.
+2. Insert `event_id`, partition, sequence, and payload hash.
+3. If the event already exists with the same hash, treat it as a duplicate and skip side effects.
+4. If the same ID or sequence exists with a different hash, record a conflict.
+5. Verify that the next sequence equals `last_committed_sequence + 1`.
+6. Execute the business effect.
+7. Update the cursor.
+8. Commit inbox, business effect, and cursor in the same transaction.
 
-Nếu nhận sequence 12 trong khi cursor là 10, không được cập nhật cursor thành 12 ngay. Phải phát hiện gap 11, buffer hoặc yêu cầu replay event còn thiếu theo policy. Cursor luôn là sequence liên tục cuối cùng đã commit, không phải sequence lớn nhất vừa nhận.
+If sequence 12 arrives while the cursor is at 10, do not advance the cursor to 12 immediately. Detect the gap at 11, buffer, or request replay of the missing event by policy. The cursor always represents the last contiguous committed sequence, not the highest sequence seen.
 
-### Vì sao lưu last committed thay vì last received?
+### Why Store Last Committed Instead of Last Received?
 
-Giả sử client nhận event sequence 25, sau đó process crash trước khi commit database. Nếu cursor đã tăng lên 25 ngay lúc nhận, reconnect sẽ bắt đầu từ 26 và bỏ mất event chưa xử lý.
+Suppose the client receives event sequence 25, then crashes before committing to the database. If the cursor had been incremented to 25 upon receipt, reconnecting would start from 26 and permanently skip the unprocessed event.
 
-Cursor chỉ được tăng sau khi event và tác dụng phụ nghiệp vụ commit trong cùng transaction. Khi replay, event chưa commit sẽ được gửi lại; inbox loại bỏ duplicate nếu event đã commit trước đó.
+The cursor must advance only after the event and its business side effect commit in the same transaction. During replay, uncommitted events are redelivered; the inbox filters out duplicates for events that already committed.
 
-## 14. Kết hợp Resume với application replay
+## 14. Combining Resume with Application Replay
 
-Luồng khôi phục nên có hai nhánh:
+Recovery flow should have two branches:
 
 ~~~mermaid
 flowchart TD
@@ -664,18 +664,18 @@ flowchart TD
     I --> G
 ~~~
 
-Khi Resume thành công, stream cũ tiếp tục. Không tự mở một stream mới từ cursor đồng thời với stream đang được resume, nếu không client có thể xử lý cùng event qua hai subscription.
+When Resume succeeds, the existing stream continues. Never open a second stream from the cursor alongside a resumed stream, or the client may process the same events across two subscriptions.
 
-Khi Resume bị từ chối, session hết hạn hoặc server mất state:
+When Resume is rejected, the session expires, or the server loses state:
 
-1. Tạo connection mới với SETUP mới.
-2. Đọc last_committed_sequence từ database của consumer.
-3. Gửi request-stream với afterSequence bằng cursor đã commit.
-4. Nhận lại event chưa commit.
-5. Inbox xử lý duplicate và sequence gap.
-6. Tiếp tục cập nhật cursor sau mỗi transaction thành công.
+1. Open a new connection with a fresh `SETUP`.
+2. Read `last_committed_sequence` from the consumer database.
+3. Send `request-stream` with `afterSequence` set to the committed cursor.
+4. Receive uncommitted events again.
+5. Let the inbox handle duplicates and sequence gaps.
+6. Continue advancing the cursor after each successful transaction.
 
-Ví dụ mở một RSocket session mới sau khi session cũ không thể resume:
+Example opening a new RSocket session when the old one cannot resume:
 
 ~~~java
 long cursor = cursorRepository
@@ -692,34 +692,34 @@ Flux<Payload> replay = newSocket.requestStream(
         encodeWatchRequest(new WatchRequest("orders-01", cursor))));
 ~~~
 
-Connector mới bắt đầu bằng SETUP và tạo một session mới có bật Resume cho những lần gián đoạn tiếp theo. Ứng dụng phải tự mở stream từ cursor đã commit; session mới không thể khôi phục interaction state của phiên cũ.
+The new connector starts with `SETUP` and establishes a fresh session with Resume enabled for future interruptions. The application must explicitly re-open the stream from the committed cursor; a new session cannot restore interaction state from an expired session.
 
-RSocket Resume có thể lưu frame state trong bộ nhớ của process. Muốn resume xuyên qua server restart cần triển khai persistent frame store/session management tương thích và xử lý khôi phục session; đó là phần nâng cao. Lab này dùng in-memory session và kiểm tra application replay khi phiên không còn.
+RSocket Resume may store frame state in process memory. Resuming across server restarts requires implementing a compatible persistent frame store/session manager and session recovery logic; that is an advanced topic. This lab uses an in-memory session and tests application replay when the session is gone.
 
-## 15. Thực hiện fault test với Toxiproxy
+## 15. Running Fault Tests with Toxiproxy
 
-### Test A — Resume một stream đang chạy
+### Test A — Resuming an Active Stream
 
-1. Khởi động server và client.
-2. Mở stream orders-01.
-3. Chờ nhận sequence 1 đến 5.
-4. Gọi API tắt proxy.
-5. Chờ client ghi nhận transport interruption.
-6. Mở lại proxy sau khoảng 8 giây, vẫn trong session duration hai phút.
-7. Xác minh stream hiện tại tiếp tục mà không tạo subscription mới.
+1. Start the server and client.
+2. Open the `orders-01` stream.
+3. Wait to receive sequences 1 through 5.
+4. Call the API to disable the proxy.
+5. Wait for the client to log transport interruption.
+6. Re-enable the proxy after about 8 seconds, still within the two-minute session duration.
+7. Verify the existing stream continues without creating a new subscription.
 
-### Test B — Response bị mất sau commit
+### Test B — Response Lost After Commit
 
-1. Tạo command với một commandId.
-2. Gửi command tới server.
-3. Xác minh server log COMMITTED cho command ID.
-4. Trong khoảng delay hai giây trước response, tắt proxy.
-5. Client timeout vì không nhận response.
-6. Mở lại proxy.
-7. Gửi lại cùng command ID và cùng nội dung.
-8. Xác minh server trả kết quả inbox đã lưu.
+1. Construct a command with a `commandId`.
+2. Send the command to the server.
+3. Verify the server logs `COMMITTED` for that command ID.
+4. During the two-second delay before the response, disable the proxy.
+5. Client times out waiting for the response.
+6. Re-enable the proxy.
+7. Resend the exact same command ID and payload.
+8. Verify the server returns the stored inbox result.
 
-Truy vấn kiểm tra:
+Verification queries:
 
 ~~~sql
 SELECT command_id, COUNT(*)
@@ -728,7 +728,7 @@ GROUP BY command_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Kết quả mong đợi là không có row nào. Kiểm tra command cụ thể:
+Expected result: zero rows. Inspect the specific command:
 
 ~~~sql
 SELECT
@@ -743,31 +743,31 @@ WHERE i.command_id = :commandId
 GROUP BY i.command_id, i.state, i.response_json;
 ~~~
 
-Kết quả mong đợi: state = COMPLETED, response tồn tại và ledger_rows = 1.
+Expected result: `state = COMPLETED`, `response_json` populated, and `ledger_rows = 1`.
 
-### Test C — Resume hết hạn hoặc server restart
+### Test C — Expired Resume or Server Restart
 
-1. Tắt proxy lâu hơn sessionDuration, hoặc dừng rồi khởi động lại server.
-2. Client thử Resume nhưng server không còn session state tương ứng.
-3. Ứng dụng tạo connection mới.
-4. Client đọc cursor đã commit.
-5. Client mở lại stream từ cursor đó.
-6. Xác minh event đã commit không tạo business effect lần thứ hai.
+1. Disable the proxy longer than `sessionDuration`, or stop and restart the server.
+2. Client attempts Resume, but the server no longer has matching session state.
+3. Application creates a new connection.
+4. Client loads its committed cursor.
+5. Client re-opens the stream from that cursor.
+6. Verify already-committed events do not trigger a second business effect.
 
-## 16. Ma trận kết quả cần quan sát
+## 16. Observable Outcome Matrix
 
-| Tình huống | Resume | Application replay | Dedup |
+| Scenario | Resume | Application Replay | Dedup |
 |---|---|---|---|
-| Transport mất ngắn, server còn sống | Thành công | Không cần mở stream mới | Bảo vệ retry command nếu có |
-| Transport mất lâu hơn session duration | Có thể bị từ chối | Bắt đầu từ committed cursor | Loại event/command trùng |
-| Server restart, store trong RAM mất | Thường không khôi phục được session cũ | Bắt buộc nếu cần tiếp tục dữ liệu | Ngăn tác dụng phụ lặp |
-| Client timeout sau business commit | Có thể connection vẫn còn hoặc được resume | Không phải lúc nào cũng cần | Retry cùng command ID trả kết quả cũ |
-| Client gửi cùng ID với payload khác | Không liên quan | Không liên quan | Từ chối conflict |
-| Event sequence bị thiếu | Resume không tự tạo event nghiệp vụ đã mất | Replay sequence còn thiếu | Inbox giữ tính duy nhất |
+| Brief transport loss, server alive | Succeeds | No new stream needed | Protects command retries if any |
+| Transport lost longer than session duration | May be rejected | Starts from committed cursor | Filters duplicate events/commands |
+| Server restarts, RAM store lost | Usually cannot restore old session | Required to resume data flow | Prevents duplicate side effects |
+| Client times out after business commit | Connection may stay up or resume | Not always needed | Retrying same command ID returns stored result |
+| Client sends same ID with different payload | N/A | N/A | Rejects conflict |
+| Missing event sequence | Resume does not recreate lost business events | Replays missing sequence | Inbox preserves uniqueness |
 
-## 17. Quan sát và log khi thử nghiệm
+## 17. Observability and Logging During Tests
 
-Ghi structured log với các trường có thể đối chiếu:
+Emit structured logs with fields suitable for correlation:
 
 ~~~json
 {
@@ -780,7 +780,7 @@ Ghi structured log với các trường có thể đối chiếu:
 }
 ~~~
 
-Với command:
+For commands:
 
 ~~~json
 {
@@ -792,82 +792,81 @@ Với command:
 }
 ~~~
 
-Các metric nên có:
+Recommended metrics:
 
-- rsocket.resume.attempts
-- rsocket.resume.success
-- rsocket.resume.rejected
-- rsocket.resume.duration
-- rsocket.connection.interruptions
-- commands.completed
-- commands.duplicate
-- commands.idempotency_conflict
-- events.duplicate
-- events.sequence_gap
-- events.replay.count
-- consumer.last_committed_sequence
+- `rsocket.resume.attempts`
+- `rsocket.resume.success`
+- `rsocket.resume.rejected`
+- `rsocket.resume.duration`
+- `rsocket.connection.interruptions`
+- `commands.completed`
+- `commands.duplicate`
+- `commands.idempotency_conflict`
+- `events.duplicate`
+- `events.sequence_gap`
+- `events.replay.count`
+- `consumer.last_committed_sequence`
 
-Không dùng command ID, event ID, user ID hoặc stream ID làm metric tag vì cardinality có thể tăng không giới hạn. ID cụ thể phù hợp hơn với log/trace có kiểm soát.
+Do not use `command_id`, `event_id`, `user_id`, or `stream_id` as metric tags because cardinality can grow without bound. Specific IDs belong in controlled logs/traces.
 
-## 18. Những lỗi cần tránh
+## 18. Mistakes to Avoid
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ bật Resume ở client | Server từ chối hoặc không thể tiếp tục phiên | Bật ở cả hai đầu |
-| Tắt server để giả lập network loss | Làm mất luôn in-memory session state | Tắt proxy, giữ server sống |
-| Coi Resume là exactly-once business processing | Retry application vẫn có thể lặp tác dụng phụ | Dùng inbox/idempotency key |
-| Tạo UUID mới mỗi lần retry | Server xem retry là command mới | Tạo ID trước lần gửi đầu |
-| ACK trước khi database commit | Client nghĩ command thành công nhưng dữ liệu chưa bền vững | Chỉ trả response sau transaction |
-| Kiểm tra tồn tại rồi insert không có unique constraint | Race condition cho hai request đồng thời | Dùng primary key/unique constraint |
-| Dùng cùng ID cho payload khác | Trả nhầm response cũ | So sánh canonical request hash |
-| Lưu cursor ngay khi nhận event | Bỏ mất event chưa commit sau crash | Cập nhật cursor trong transaction |
-| Resume thành công nhưng mở thêm subscription mới | Hai stream có thể cùng xử lý event | Tiếp tục subscription hiện tại |
-| Resume hết hạn nhưng không replay | Mất phần dữ liệu chưa nhận | Mở session mới từ durable cursor |
-| Dùng frame store RAM cho yêu cầu sống qua server restart | Không có state để khôi phục session | Dùng persistent store hoặc application replay |
+| Enabling Resume only on the client | Server rejects or cannot resume session | Enable on both sides |
+| Killing the server to simulate network loss | Wipes in-memory session state too | Disable proxy while keeping server alive |
+| Treating Resume as business exactly-once | Application retries can still duplicate side effects | Use inbox/idempotency keys |
+| Generating a new UUID on every retry | Server treats retries as new commands | Generate ID once before first attempt |
+| ACKing before database commit | Client believes command succeeded before data is durable | Respond only after transaction commits |
+| Check-then-insert without unique constraint | Race condition under concurrent requests | Use primary key/unique constraint |
+| Reusing same ID for different payloads | Incorrectly returns stale response | Compare canonical request hashes |
+| Saving cursor immediately upon receipt | Loses uncommitted events on crash | Update cursor inside the transaction |
+| Opening a new subscription after Resume succeeds | Two streams may process the same events | Continue using existing subscription |
+| Skipping replay after Resume expires | Misses unreceived data | Open new session from durable cursor |
+| Using RAM frame store when restart survival is needed | No state left to resume session | Use persistent store or application replay |
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-Sau khi lab cơ bản chạy ổn định, thử các thay đổi sau:
+Once the baseline lab runs reliably, try these extensions:
 
-1. **Mất mạng hai chiều:** tạo latency toxic cho cả upstream và downstream, rồi quan sát keepalive detection.
-2. **Mất response:** chỉ cắt downstream để server có thể nhận request và commit nhưng client không nhận response.
-3. **Mất request:** chỉ cắt upstream để kiểm tra command có đến server hay chưa.
-4. **Duplicate đồng thời:** gửi cùng command ID từ hai client song song; xác minh chỉ một transaction tạo ledger effect.
-5. **Payload conflict:** dùng cùng command ID nhưng thay amount; xác minh conflict.
-6. **Sequence gap:** bỏ một event trong test fixture, phát event sequence kế tiếp và kiểm tra consumer không vượt cursor.
-7. **Session expiry:** giữ proxy tắt quá session duration, sau đó kiểm tra application replay.
-8. **Server restart:** restart server và xác minh client dùng cursor bền vững để mở stream mới.
-9. **Outbox:** thay side effect gọi service ngoài bằng transactional outbox; worker gửi event với event ID ổn định và downstream cũng deduplicate.
-10. **Bounded frame storage:** tạo traffic lớn trong lúc transport mất để đánh giá dung lượng frame store, memory và thời điểm Resume không còn khả thi.
+1. **Bidirectional network degradation:** inject latency toxics on both upstream and downstream and observe keepalive detection.
+2. **Dropped response:** sever only downstream so the server receives and commits the request while the client misses the response.
+3. **Dropped request:** sever only upstream to verify whether the command ever reached the server.
+4. **Concurrent duplicates:** send the same command ID from two clients in parallel; verify only one transaction creates a ledger effect.
+5. **Payload conflict:** reuse the same command ID with a different amount; verify conflict rejection.
+6. **Sequence gap:** omit one event in a test fixture, emit the next sequence, and verify the consumer does not advance its cursor past the gap.
+7. **Session expiry:** keep the proxy disabled past `sessionDuration`, then test application replay.
+8. **Server restart:** restart the server and verify the client uses its durable cursor to open a new stream.
+9. **Outbox:** replace an external service side effect with a transactional outbox; worker emits events with stable event IDs and downstream deduplicates too.
+10. **Bounded frame storage:** generate high traffic while transport is interrupted to evaluate frame store capacity, memory usage, and when Resume becomes unviable.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-- [ ] Client và server cùng bật RSocket Resume.
-- [ ] Client kết nối qua Toxiproxy tới TCP server.
-- [ ] Request-stream tiếp tục sau một lần ngắt mạng ngắn.
-- [ ] Log phân biệt resume attempt, success và rejected.
-- [ ] Command có idempotency key ổn định.
-- [ ] Inbox có unique key và request hash.
-- [ ] Inbox, business effect và response được commit trong cùng transaction.
-- [ ] Retry sau timeout trả lại kết quả đã lưu.
-- [ ] Một command chỉ tạo một ledger effect.
-- [ ] Dùng lại command ID với payload khác bị từ chối.
-- [ ] Event inbox và cursor được commit cùng business effect.
-- [ ] Resume thất bại dẫn tới session mới và replay từ committed cursor.
-- [ ] Không dùng RSocket Stream ID làm cursor nghiệp vụ.
-- [ ] Test server restart và session expiry không làm mất event đã commit.
+- [ ] Both client and server enable RSocket Resume.
+- [ ] Client connects through Toxiproxy to the TCP server.
+- [ ] Request-stream continues after a brief network interruption.
+- [ ] Logs distinguish resume attempts, successes, and rejections.
+- [ ] Commands carry a stable idempotency key.
+- [ ] Inbox enforces a unique key and canonical request hash.
+- [ ] Inbox, business effect, and response commit in the same transaction.
+- [ ] Retries after timeout return the previously stored result.
+- [ ] One command creates at most one ledger effect.
+- [ ] Reusing a command ID with a different payload is rejected.
+- [ ] Event inbox and cursor commit alongside business effects.
+- [ ] Failed Resume triggers a new session and replays from the committed cursor.
+- [ ] RSocket Stream ID is never used as a business cursor.
+- [ ] Server restart and session expiry tests lose zero committed events.
 
-## 21. Tổng kết
+## 21. Summary
 
-Lab này chứng minh ba lớp phục hồi cần phối hợp. RSocket Resume giúp tiếp tục session và stream khi transport mất trong thời gian session state còn được giữ. Application replay khôi phục dữ liệu từ event log khi cần tạo session mới. Inbox và idempotency key bảo vệ business effect khi request được gửi lại hoặc response bị mất sau commit.
+This lab demonstrates three recovery layers working together. RSocket Resume continues sessions and streams across brief transport interruptions while session state remains intact. Application replay recovers data from an event log when a new session is needed. Inbox tables and idempotency keys protect business effects when requests are retried or responses are lost after commit.
 
-Điểm cần giữ xuyên suốt là **transport resume không phải bảo đảm exactly-once cho nghiệp vụ**. Hãy dùng Resume để giữ trải nghiệm stream liên tục, dùng cursor bền vững để phát lại dữ liệu, và dùng transaction cùng unique key để biến retry thành thao tác an toàn.
+The overarching takeaway is that **transport resumption does not guarantee business exactly-once processing**. Use Resume to maintain seamless stream continuity, durable cursors for data replay, and transactions with unique keys to make retries safe.
 
-Tài liệu tham khảo:
+References:
 - [RSocket Java — RSocketServer Javadoc 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [RSocket Java — RSocketConnector Javadoc 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [RSocket Protocol — Resume Operation](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
 - [RSocket Java — Resume configuration example](https://github.com/rsocket/rsocket-java/issues/1009)
 - [Spring Framework — RSocket Reference](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Shopify Toxiproxy — README and HTTP API](https://github.com/Shopify/toxiproxy)
-

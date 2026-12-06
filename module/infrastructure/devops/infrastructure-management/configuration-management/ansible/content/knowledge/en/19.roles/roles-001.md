@@ -1,21 +1,21 @@
-# Cấu trúc `tasks`, `handlers`, `templates`, `files`, `defaults`, `vars` và `meta` trong Ansible Roles
+# Structure of `tasks`, `handlers`, `templates`, `files`, `defaults`, `vars`, and `meta` in Ansible Roles
 
-## 1. Vì sao cần tổ chức cấu hình thành role?
+## 1. Why Organize Configuration into Roles?
 
-Khi một playbook phải cài đặt gói, tạo thư mục, triển khai tệp cấu hình, khởi động dịch vụ và duy trì cấu hình trên nhiều máy, viết mọi thao tác trong một tệp YAML sẽ nhanh chóng gây khó đọc và khó tái sử dụng. **Ansible role** gom các thành phần của một trách nhiệm hạ tầng vào một cấu trúc thư mục có quy ước. Chẳng hạn, role `webapp` chịu trách nhiệm chuẩn bị máy chủ web; playbook chỉ cần khai báo máy đích và gọi role đó.
+When a playbook must install packages, create directories, deploy configuration files, start services, and maintain configuration across multiple machines, writing every operation in a single YAML file quickly becomes hard to read and hard to reuse. An **Ansible role** groups the components of a single infrastructure responsibility into a conventional directory structure. For example, a `webapp` role is responsible for preparing a web server; the playbook only needs to declare the target hosts and call that role.
 
-Trong quản lý cấu hình hạ tầng bằng Ansible, cấu trúc role giúp:
+In infrastructure configuration management with Ansible, the role structure helps:
 
-- **Tách trách nhiệm:** tác vụ thi hành, thao tác phản ứng với thay đổi, tệp mẫu, tệp tĩnh và biến cấu hình có vị trí riêng.
-- **Tái sử dụng:** cùng một role áp dụng cho môi trường thử nghiệm và sản xuất thông qua các giá trị cấu hình khác nhau.
-- **Duy trì tính nhất quán:** mọi máy cùng nhóm được đưa về trạng thái mong muốn bằng các module Ansible có tính idempotent.
-- **Kiểm soát thay đổi:** có thể kiểm tra cú pháp, chạy chế độ dự báo (`--check`) và xem khác biệt (`--diff`) trước khi áp dụng trên nhiều máy.
+- **Separate responsibilities:** execution tasks, change-reactive actions, templates, static files, and configuration variables each have their own place.
+- **Enable reuse:** the same role can be applied to staging and production environments through different configuration values.
+- **Maintain consistency:** every machine in the same group is brought to the desired state using idempotent Ansible modules.
+- **Control changes:** you can run syntax checks, dry-run predictions (`--check`), and view diffs (`--diff`) before applying changes across multiple machines.
 
-Sau bài này, bạn có thể đọc một role đang có, chọn đúng thư mục để thêm một thay đổi và tạo một role nhỏ từ đầu với `tasks`, `handlers`, `templates`, `files`, `defaults`, `vars` và `meta`.
+After this lesson, you will be able to read an existing role, choose the right directory to add a change, and build a small role from scratch with `tasks`, `handlers`, `templates`, `files`, `defaults`, `vars`, and `meta`.
 
-## 2. Cây thư mục chuẩn và vai trò của từng thành phần
+## 2. Standard Directory Tree and the Role of Each Component
 
-Ví dụ một dự án có playbook `site.yml` và role `webapp`:
+Consider a project with a `site.yml` playbook and a `webapp` role:
 
 ```text
 ansible-project/
@@ -39,23 +39,23 @@ ansible-project/
             └── main.yml
 ```
 
-| Thành phần | Chứa nội dung gì? | Quy tắc cần nhớ |
+| Component | What Does It Contain? | Key Rules to Remember |
 |---|---|---|
-| `tasks/main.yml` | Danh sách task cài đặt và cấu hình tài nguyên | Điểm vào mặc định của các task trong role, thực thi theo thứ tự |
-| `handlers/main.yml` | Các task xử lý sự kiện thay đổi, thường reload/restart dịch vụ | Task thông thường dùng `notify` để yêu cầu handler chạy khi có thay đổi |
-| `templates/` | Tệp mẫu Jinja2, thường có đuôi `.j2` | Module `ansible.builtin.template` dựng nội dung từ biến trước khi ghi vào máy đích |
-| `files/` | Tệp tĩnh cần sao chép nguyên nội dung | Module `ansible.builtin.copy` có thể lấy tệp tương đối từ thư mục này |
-| `defaults/main.yml` | Giá trị cấu hình mặc định của role | Có độ ưu tiên biến thấp, phù hợp làm giao diện tùy chỉnh cho người dùng role |
-| `vars/main.yml` | Biến của role có độ ưu tiên cao hơn `defaults` | Phù hợp với giá trị nội bộ; tránh đặt ở đây những tham số cần ghi đè linh hoạt |
-| `meta/main.yml` | Metadata và danh sách role phụ thuộc | Dùng `dependencies` khi role phải chạy sau role phụ thuộc; metadata còn phục vụ phân phối role |
+| `tasks/main.yml` | List of tasks to install and configure resources | Default entry point for tasks in the role, executed in order |
+| `handlers/main.yml` | Tasks that handle change events, usually service reload/restart | Regular tasks use `notify` to request a handler run when a change occurs |
+| `templates/` | Jinja2 template files, typically ending in `.j2` | The `ansible.builtin.template` module renders content from variables before writing to the target host |
+| `files/` | Static files to copy verbatim | The `ansible.builtin.copy` module can source files relative to this directory |
+| `defaults/main.yml` | Default configuration values for the role | Low variable precedence, suitable as a customization interface for role consumers |
+| `vars/main.yml` | Role variables with higher precedence than `defaults` | Suitable for internal values; avoid placing parameters here that need flexible overrides |
+| `meta/main.yml` | Metadata and list of role dependencies | Use `dependencies` when a role must run after dependent roles; metadata also supports role distribution |
 
-Đây là **quy ước thư mục** mà Ansible tự nhận diện khi nạp role; không cần khai báo đường dẫn đến từng tệp `main.yml`. Các thư mục không dùng có thể được bỏ qua. Role cũng có thể thêm `tasks/install.yml`, `tasks/configure.yml` hay nhiều template khác và gọi chúng từ `tasks/main.yml`.
+This is a **directory convention** that Ansible automatically recognizes when loading a role; you do not need to declare paths to each `main.yml` file. Unused directories can be omitted. A role can also include additional files such as `tasks/install.yml`, `tasks/configure.yml`, or multiple templates and invoke them from `tasks/main.yml`.
 
-Một role có thể nằm trong `roles/` của dự án, trong đường dẫn cấu hình bởi `roles_path`, hoặc trong một Ansible collection. Cấu trúc bên trong role vẫn tuân theo nguyên tắc tương tự.
+A role can reside in the project's `roles/` directory, in a path configured via `roles_path`, or inside an Ansible collection. The internal structure of a role follows the same principles.
 
-## 3. Luồng thực thi: từ playbook đến handler
+## 3. Execution Flow: From Playbook to Handler
 
-Ví dụ playbook gọi một role:
+Example of a playbook calling a role:
 
 ```yaml
 # site.yml
@@ -68,27 +68,27 @@ Ví dụ playbook gọi một role:
       webapp_listen_port: 8080
 ```
 
-Khi play này chạy, Ansible nạp role và các biến liên quan, thực thi task trong `tasks/main.yml` theo thứ tự, đồng thời ghi nhận các handler được thông báo bởi task có trạng thái `changed`. Handler thường được chạy tại các điểm đồng bộ handler của play, trong đó có cuối phần task của play. Có thể yêu cầu chạy sớm hơn bằng `meta: flush_handlers` khi thật sự cần.
+When this play runs, Ansible loads the role and related variables, executes the tasks in `tasks/main.yml` sequentially, and records handlers notified by tasks with a `changed` status. Handlers usually run at the play's handler synchronization points, including at the end of the play's task section. You can force them to run earlier with `meta: flush_handlers` when genuinely needed.
 
 ```mermaid
 flowchart TD
-    A[Playbook khai báo role webapp] --> B[Nạp defaults, vars và metadata]
-    B --> C[Chạy tasks/main.yml]
-    C --> D{Task có changed và notify?}
-    D -- Có --> E[Đưa handler vào hàng đợi]
-    D -- Không --> F[Chạy task tiếp theo]
+    A[Playbook declares role webapp] --> B[Load defaults, vars, and metadata]
+    B --> C[Run tasks/main.yml]
+    C --> D{Task changed and notify?}
+    D -- Yes --> E[Queue handler]
+    D -- No --> F[Run next task]
     E --> F
-    F --> G[Đến điểm chạy handlers]
-    G --> H[Thực thi mỗi handler được thông báo]
+    F --> G[Reach handler execution point]
+    G --> H[Execute each notified handler]
 ```
 
-**Điểm phân biệt quan trọng:** `tasks` là các bước cần kiểm tra, duy trì trạng thái trên mỗi lần chạy; `handlers` là các bước phản ứng với những thay đổi thực tế. Ví dụ sửa tệp cấu hình Nginx có thể yêu cầu reload Nginx, nhưng không nên reload nếu tệp vẫn y nguyên.
+**Important distinction:** `tasks` are steps that check and maintain state on every run; `handlers` are steps that react to actual changes. For example, modifying an Nginx configuration file can trigger an Nginx reload, but Nginx should not be reloaded if the file remains unchanged.
 
-## 4. Ví dụ hoàn chỉnh: role cấu hình Nginx trên Ubuntu/Debian
+## 4. Complete Example: An Nginx Configuration Role on Ubuntu/Debian
 
-Ta sẽ xây một role `webapp` cài Nginx, tạo thư mục web, đưa trang HTML tĩnh lên máy chủ, sinh cấu hình virtual host từ Jinja2 và reload Nginx khi cấu hình đổi. Ví dụ dùng `apt` và bố cục `sites-available`/`sites-enabled`, nên **nhắm đến Ubuntu/Debian có Nginx**, có quyền `become`, và có hệ quản lý dịch vụ tương thích. Hệ điều hành khác cần điều chỉnh package manager và đường dẫn cấu hình.
+We will build a `webapp` role that installs Nginx, creates the web directory, uploads a static HTML page, generates a virtual host configuration from Jinja2, and reloads Nginx when the configuration changes. The example uses `apt` and the `sites-available`/`sites-enabled` layout, so it **targets Ubuntu/Debian with Nginx**, `become` privileges, and a compatible service manager. Other operating systems require adjusting the package manager and configuration paths.
 
-### 4.1. `defaults/main.yml`: biến có thể tùy chỉnh
+### 4.1. `defaults/main.yml`: Customizable Variables
 
 ```yaml
 # roles/webapp/defaults/main.yml
@@ -98,9 +98,9 @@ webapp_site_name: ansible-demo
 webapp_document_root: /var/www/ansible-demo
 ```
 
-Đây là những **giá trị mặc định công khai** của role. Playbook ở phần trước thay `webapp_listen_port` thành `8080` (trùng mặc định để dễ nhìn); môi trường khác có thể dùng `9090` mà không sửa code role.
+These are the **public default values** of the role. The playbook in the previous section sets `webapp_listen_port` to `8080` (matching the default for clarity); another environment can use `9090` without modifying the role code.
 
-### 4.2. `vars/main.yml`: giá trị nội bộ của role
+### 4.2. `vars/main.yml`: Internal Role Values
 
 ```yaml
 # roles/webapp/vars/main.yml
@@ -110,9 +110,9 @@ webapp_service_name: nginx
 webapp_site_config: "/etc/nginx/sites-available/{{ webapp_site_name }}.conf"
 ```
 
-Các giá trị này mô tả cách role tương tác với Nginx trên hệ điều hành đã chọn. Biến trong `vars/main.yml` thường có độ ưu tiên cao hơn biến inventory; nếu muốn người triển khai dễ thay tên package hoặc dịch vụ, hãy chuyển những biến đó sang `defaults/main.yml`.
+These values describe how the role interacts with Nginx on the chosen operating system. Variables in `vars/main.yml` generally have higher precedence than inventory variables; if you want operators to easily override the package or service name, move those variables to `defaults/main.yml`.
 
-### 4.3. `files/index.html`: nội dung tĩnh
+### 4.3. `files/index.html`: Static Content
 
 ```html
 <!doctype html>
@@ -122,9 +122,9 @@ Các giá trị này mô tả cách role tương tác với Nginx trên hệ đi
 </html>
 ```
 
-Tệp nằm trong `files/` được sao chép dưới dạng nguyên bản. Nếu HTML cần thay đổi theo inventory, ví dụ hiển thị tên môi trường, hãy đặt nó trong `templates/` và dùng module `template`.
+Files placed in `files/` are copied verbatim. If the HTML needs to vary by inventory—for example, displaying an environment name—place it in `templates/` and use the `template` module.
 
-### 4.4. `templates/site.conf.j2`: cấu hình từ biến Jinja2
+### 4.4. `templates/site.conf.j2`: Configuration from Jinja2 Variables
 
 ```nginx
 # roles/webapp/templates/site.conf.j2
@@ -141,9 +141,9 @@ server {
 }
 ```
 
-Ansible kết xuất các biểu thức `{{ ... }}` trên **máy điều khiển** rồi module `template` chuyển nội dung đã kết xuất tới máy đích. Với `webapp_listen_port: 8080`, dòng `listen` nhận giá trị `8080`. Đừng dùng `copy` nếu cần xử lý Jinja2; `copy` không tự diễn giải biểu thức trong nội dung tệp nguồn.
+Ansible renders `{{ ... }}` expressions on the **control node**, and then the `template` module transfers the rendered content to the target host. With `webapp_listen_port: 8080`, the `listen` directive receives the value `8080`. Do not use `copy` if Jinja2 processing is needed; `copy` does not interpret expressions inside source files.
 
-### 4.5. `tasks/main.yml`: chuỗi thao tác đạt trạng thái mong muốn
+### 4.5. `tasks/main.yml`: Sequence of Actions to Reach Desired State
 
 ```yaml
 # roles/webapp/tasks/main.yml
@@ -194,11 +194,11 @@ Ansible kết xuất các biểu thức `{{ ... }}` trên **máy điều khiển
     state: started
 ```
 
-Ansible tự tìm `index.html` trong `roles/webapp/files/` và `site.conf.j2` trong `roles/webapp/templates/` khi role sử dụng các đường dẫn `src` tương đối như trên. `cache_valid_time: 3600` cho phép tái sử dụng cache APT còn mới trong một giờ; sau khoảng đó, việc cập nhật cache có thể được ghi nhận là thay đổi hợp lệ. Các module `apt`, `file`, `copy`, `template` và `service` kiểm tra trạng thái tài nguyên trước khi thực hiện thay đổi; nhờ đó việc chạy lặp lại thường không tạo thay đổi ở tài nguyên đã đúng trạng thái.
+Ansible automatically looks for `index.html` in `roles/webapp/files/` and `site.conf.j2` in `roles/webapp/templates/` when the role uses relative `src` paths as shown above. `cache_valid_time: 3600` allows reusing a fresh APT cache for one hour; after that window, updating the cache may be reported as a valid change. The `apt`, `file`, `copy`, `template`, and `service` modules inspect resource state before making changes; as a result, repeated runs generally produce no changes on resources already in the desired state.
 
-Hai task cấu hình virtual host đều `notify` cùng tên handler. Nếu cả hai thay đổi trong một lượt chạy, handler đó vẫn được xếp chạy **một lần** tại điểm chạy handlers; nếu không có task nào báo `changed`, nó không chạy.
+Both virtual host configuration tasks `notify` the same handler name. If both change during a single run, that handler is still queued to run **once** at the handler execution point; if neither task reports `changed`, it does not run.
 
-### 4.6. `handlers/main.yml`: chỉ reload khi có thay đổi
+### 4.6. `handlers/main.yml`: Reload Only When Changes Occur
 
 ```yaml
 # roles/webapp/handlers/main.yml
@@ -209,9 +209,9 @@ Hai task cấu hình virtual host đều `notify` cùng tên handler. Nếu cả
     state: reloaded
 ```
 
-`notify: Reload webapp nginx` phải khớp tên handler. `state: reloaded` yêu cầu nạp lại cấu hình dịch vụ; `state: restarted` khởi động lại dịch vụ. Chọn thao tác phù hợp với phần mềm và loại thay đổi. Handler không phải cơ chế kiểm thử cấu hình: trong môi trường sản xuất, nên bổ sung bước xác thực cấu hình Nginx (`nginx -t`) và cơ chế triển khai an toàn trước khi cho phép reload.
+`notify: Reload webapp nginx` must match the handler name. `state: reloaded` reloads the service configuration; `state: restarted` restarts the service. Choose the action appropriate for the software and type of change. A handler is not a configuration testing mechanism: in production environments, add an Nginx configuration validation step (`nginx -t`) and a safe deployment strategy before allowing a reload.
 
-### 4.7. `meta/main.yml`: metadata và dependencies
+### 4.7. `meta/main.yml`: Metadata and Dependencies
 
 ```yaml
 # roles/webapp/meta/main.yml
@@ -219,7 +219,7 @@ Hai task cấu hình virtual host đều `notify` cùng tên handler. Nếu cả
 dependencies: []
 ```
 
-`dependencies: []` nghĩa là ví dụ này không yêu cầu role khác chạy trước. Khi role thực sự phụ thuộc vào một role khác, có thể khai báo:
+`dependencies: []` means this example does not require another role to run beforehand. When a role genuinely depends on another role, you can declare:
 
 ```yaml
 # Minh hoa cho role co dependency, khong phai cau hinh bat buoc cua vi du.
@@ -227,9 +227,9 @@ dependencies:
   - role: common
 ```
 
-Khi có dependency, role `common` phải tồn tại trong đường dẫn role/collection mà Ansible tìm được và phải đáp ứng môi trường chạy. `meta/main.yml` cũng có thể khai báo `galaxy_info` như mô tả, tác giả, giấy phép và nền tảng hỗ trợ khi đóng gói, chia sẻ role qua Ansible Galaxy. Không nên thêm dependency chỉ để tổ chức các task cùng một trách nhiệm; có thể chia task thành các tệp con ngay trong một role.
+When a dependency is declared, the `common` role must exist in a role/collection path searchable by Ansible and must match the runtime environment. `meta/main.yml` can also declare `galaxy_info` such as description, author, license, and supported platforms when packaging and sharing roles via Ansible Galaxy. Do not add a dependency merely to organize tasks within a single responsibility; you can split tasks into sub-files directly within one role.
 
-### 4.8. Playbook gọi role và truyền tham số
+### 4.8. Playbook Calling the Role and Passing Parameters
 
 ```yaml
 # site.yml
@@ -244,13 +244,13 @@ Khi có dependency, role `common` phải tồn tại trong đường dẫn role/
       webapp_document_root: /var/www/training
 ```
 
-Với khai báo này, role dựng trang trong `/var/www/training` và cấu hình Nginx lắng nghe cổng `9090`. Cần bảo đảm cổng được phép trong tường lửa và không xung đột với dịch vụ hiện có. Nếu máy chạy nhiều virtual host, `server_name _` trong ví dụ chỉ là cấu hình minh họa; cần thiết kế tên miền, cổng và default server phù hợp trước khi dùng thực tế.
+With this declaration, the role builds the site under `/var/www/training` and configures Nginx to listen on port `9090`. Ensure the port is allowed in the firewall and does not conflict with an existing service. If a host runs multiple virtual hosts, `server_name _` in the example is purely illustrative; design appropriate domains, ports, and default servers before real-world use.
 
-## 5. Quy tắc chi tiết của từng thư mục
+## 5. Detailed Rules for Each Directory
 
-### `tasks/`: thực thi và chia nhỏ công việc
+### `tasks/`: Execution and Splitting Work
 
-`tasks/main.yml` là điểm vào mặc định. Khi số task tăng, chia thành các tệp theo giai đoạn và gọi từ `main.yml`:
+`tasks/main.yml` is the default entry point. As the number of tasks grows, split them into files by phase and call them from `main.yml`:
 
 ```yaml
 # roles/webapp/tasks/main.yml
@@ -262,30 +262,30 @@ Với khai báo này, role dựng trang trong `/var/www/training` và cấu hìn
   ansible.builtin.import_tasks: configure.yml
 ```
 
-`import_tasks` nạp task tĩnh trong lúc phân tích playbook; `include_tasks` nạp động khi chạy và hữu ích nếu đường dẫn hoặc điều kiện cần quyết định ở runtime. Các tệp `install.yml` và `configure.yml` là **danh sách task**, không phải playbook chứa `hosts` ở cấp cao nhất. Những tệp này chỉ là ví dụ mở rộng, không cần tạo để chạy mẫu một tệp ở mục 4.
+`import_tasks` loads tasks statically during playbook parsing; `include_tasks` loads them dynamically at runtime and is useful if the path or condition must be determined at runtime. The files `install.yml` and `configure.yml` are **task lists**, not playbooks containing top-level `hosts`. These files are only an extension example and do not need to be created to run the single-file example in section 4.
 
-### `handlers/`: liên kết `changed` và `notify`
+### `handlers/`: Linking `changed` and `notify`
 
-Handler đặc biệt phù hợp với reload dịch vụ sau khi sửa cấu hình. Một số đặc tính quan trọng:
+Handlers are especially suited for reloading services after modifying configurations. Some key behaviors:
 
-- Task chỉ gửi thông báo khi kết quả là `changed`, trừ khi chủ động điều chỉnh bằng `changed_when` hoặc cơ chế khác.
-- Nhiều thông báo đến cùng handler trong một chu kỳ khiến handler chạy một lần; thứ tự chạy handler tuân theo thứ tự định nghĩa handler, không phải thứ tự các thông báo.
-- Handler thường được xử lý sau mỗi phần thực thi task tương ứng của play; có thể dùng `ansible.builtin.meta: flush_handlers` nếu bắt buộc áp dụng sớm trước task kế tiếp.
-- Nếu play lỗi trước điểm chạy handler, handler đã thông báo có thể không được thực thi; cần thiết kế xử lý lỗi và `force_handlers` khi quy trình yêu cầu.
+- A task only sends a notification when its result is `changed`, unless intentionally adjusted with `changed_when` or another mechanism.
+- Multiple notifications to the same handler within one cycle cause the handler to run once; handler execution order follows the order in which handlers are defined, not the order of notifications.
+- Handlers are typically processed after each corresponding task section of a play; you can use `ansible.builtin.meta: flush_handlers` if it is mandatory to apply them early before the next task.
+- If a play fails before reaching the handler execution point, notified handlers may not execute; design error handling and `force_handlers` when the workflow requires it.
 
-Không đặt lệnh reload sau *mọi* task bằng `command` nếu chỉ cần reload khi cấu hình đổi, vì điều đó tạo tác động không cần thiết và làm mất lợi ích idempotency.
+Do not place a reload command after *every* task using `command` if you only need to reload when configuration changes, because doing so causes unnecessary side effects and defeats idempotency.
 
-### `templates/` và `files/`: tệp sinh động so với tệp nguyên bản
+### `templates/` and `files/`: Dynamically Generated vs. Verbatim Files
 
-| Nhu cầu | Đặt ở đâu? | Module thường dùng | Kết quả |
+| Need | Where to Place? | Common Module | Result |
 |---|---|---|---|
-| Cấu hình theo cổng, host, môi trường | `templates/nginx.conf.j2` | `ansible.builtin.template` | Kết xuất Jinja2 rồi triển khai |
-| Trang HTML, script hoặc chứng chỉ công khai cố định | `files/` | `ansible.builtin.copy` | Sao chép nguyên nội dung |
-| Tạo thư mục, liên kết hoặc quyền | Không bắt buộc có tệp nguồn | `ansible.builtin.file` | Duy trì trạng thái filesystem |
+| Configuration per port, host, or environment | `templates/nginx.conf.j2` | `ansible.builtin.template` | Renders Jinja2 and deploys |
+| Fixed HTML pages, scripts, or public certificates | `files/` | `ansible.builtin.copy` | Copies content verbatim |
+| Creating directories, symlinks, or permissions | No source file required | `ansible.builtin.file` | Maintains filesystem state |
 
-Trong Jinja2, `{{ variable }}` chèn giá trị, `{% if ... %}` và `{% for ... %}` hỗ trợ điều kiện, vòng lặp. Cần đặc biệt chú ý escape, dấu nháy và định dạng đích (Nginx, YAML, JSON); nội dung được kết xuất vẫn phải hợp lệ theo ứng dụng nhận cấu hình. Không đưa mật khẩu hoặc khóa bí mật thẳng vào tệp mẫu/tệp tĩnh đã commit; sử dụng Ansible Vault hoặc một hệ quản lý bí mật phù hợp và hạn chế hiển thị dữ liệu nhạy cảm trong log.
+In Jinja2, `{{ variable }}` inserts values, while `{% if ... %}` and `{% for ... %}` support conditionals and loops. Pay close attention to escaping, quotes, and the target format (Nginx, YAML, JSON); the rendered output must remain valid for the consuming application. Do not place passwords or secret keys directly into committed template or static files; use Ansible Vault or an appropriate secret management system and limit exposing sensitive data in logs.
 
-### `defaults/` và `vars/`: khác nhau ở khả năng ghi đè
+### `defaults/` and `vars/`: Differences in Overridability
 
 ```yaml
 # roles/webapp/defaults/main.yml
@@ -297,22 +297,22 @@ webapp_listen_port: 8080
 webapp_listen_port: 9090
 ```
 
-Trong trường hợp thông thường, giá trị `9090` từ inventory/group variables ghi đè mặc định `8080`. Ngược lại, nếu role đặt `webapp_listen_port` trong `vars/main.yml`, biến role có độ ưu tiên cao hơn nhiều loại biến inventory và giá trị cấu hình bên ngoài có thể không còn tác dụng như mong đợi. Thứ tự ưu tiên đầy đủ của Ansible còn phụ thuộc loại biến, vị trí khai báo và phiên bản sử dụng; **đừng mặc định mọi biến đều có thể ghi đè lẫn nhau**.
+Under normal circumstances, the value `9090` from inventory/group variables overrides the default `8080`. Conversely, if the role places `webapp_listen_port` in `vars/main.yml`, the role variable has higher precedence than many inventory variable types, and external configuration values may no longer take effect as expected. Ansible's full precedence order also depends on variable type, declaration location, and Ansible version; **do not assume all variables can override one another**.
 
-Nguyên tắc thực hành:
+Practical guidelines:
 
-- Đưa cổng, tên thư mục đích, tính năng bật/tắt và tham số môi trường vào `defaults/main.yml`.
-- Đưa các hằng số nội bộ ít cần thay đổi vào `vars/main.yml`, hoặc dùng `defaults` nếu người vận hành vẫn cần tùy chỉnh.
-- Đặt biến theo tiền tố của role (`webapp_...`) để giảm đụng tên giữa nhiều role.
-- Giữ bí mật ngoài mã nguồn không mã hóa; role có thể nhận giá trị bí mật qua biến đã được bảo vệ, thay vì lưu trực tiếp trong `defaults` hay `vars`.
+- Put ports, target directory names, feature toggles, and environment parameters in `defaults/main.yml`.
+- Put internal constants that rarely need changing in `vars/main.yml`, or use `defaults` if operators still need customization.
+- Prefix variables with the role name (`webapp_...`) to reduce name collisions across multiple roles.
+- Keep secrets out of unencrypted source code; a role can receive secret values through protected variables instead of storing them directly in `defaults` or `vars`.
 
-### `meta/`: phụ thuộc và phân phối role
+### `meta/`: Role Dependencies and Distribution
 
-Metadata cho phép role khai báo danh sách role cần chạy trước và thông tin phục vụ quản lý/phân phối. Dependencies là **quan hệ giữa các role**; chúng không thay thế việc chia nhỏ task hay cài đặt package bằng module. Khi role phụ thuộc `common`, cần chắc chắn `common` đã sẵn sàng và không tạo vòng phụ thuộc. Đối với role dùng trong collection, cách đóng gói và tham chiếu role tuân theo quy ước collection tương ứng.
+Metadata allows a role to declare a list of roles that must run beforehand as well as information for management and distribution. Dependencies represent **relationships between roles**; they do not replace splitting tasks or installing packages via modules. When a role depends on `common`, ensure `common` is available and avoid creating circular dependencies. For roles used inside a collection, packaging and role referencing follow the corresponding collection conventions.
 
-## 6. Kiểm tra role trước khi triển khai hàng loạt
+## 6. Validating a Role Before Fleet Rollout
 
-Từ thư mục `ansible-project/`, với inventory chứa nhóm `webservers` và máy đích có quyền phù hợp, lần lượt thực hiện:
+From the `ansible-project/` directory, with an inventory containing the `webservers` group and target hosts having appropriate permissions, run in sequence:
 
 ```bash
 # Kiem tra cu phap va kha nang phan tich playbook.
@@ -328,44 +328,44 @@ ansible-playbook -i inventory.ini site.yml
 ansible-playbook -i inventory.ini site.yml --check --diff
 ```
 
-`--check` dự báo kết quả với các module có hỗ trợ check mode; nó **không bảo đảm** mô phỏng hoàn toàn mọi tác vụ và cũng không xác nhận Nginx sẽ chấp nhận cấu hình mới. `--diff` có thể hiển thị nội dung thay đổi, nên tránh để lộ thông tin nhạy cảm trong output. Với cấu hình dịch vụ quan trọng, cần có bước kiểm tra cú pháp của dịch vụ, kiểm thử trên một máy đại diện và chiến lược triển khai theo nhóm nhỏ trước khi mở rộng.
+`--check` predicts outcomes for modules that support check mode; it **does not guarantee** full simulation of every action and does not confirm whether Nginx will accept the new configuration. `--diff` can display changed content, so avoid exposing sensitive information in output. For critical service configurations, include a service configuration syntax check step, test on a representative host, and follow a phased rollout strategy on small groups before scaling out.
 
-Để rà soát thêm quy ước triển khai, có thể chạy `ansible-lint` nếu công cụ này đã được cài trên máy điều khiển. Sau lần triển khai thành công đầu tiên, chạy lặp lại trong cùng trạng thái thường cho `changed=0` ở các task duy trì cấu hình và không kích hoạt handler reload. Nếu vẫn có task liên tục báo thay đổi, hãy điều tra task đó trước khi nhân rộng.
+To further review deployment conventions, you can run `ansible-lint` if it is installed on the control node. After the first successful deployment, running the playbook again in the same state should typically yield `changed=0` on state-maintaining tasks and avoid triggering the reload handler. If any task continues to report changes, investigate that task before expanding the rollout.
 
-## 7. Lỗi thường gặp và cách nhận diện
+## 7. Common Errors and How to Identify Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Role không tìm thấy | Chưa đặt role tại `roles/`, `roles_path` hoặc collection phù hợp | Kiểm tra nơi lưu role và tên gọi trong playbook |
-| Task báo không tìm được `src` | Tệp không nằm đúng `files/`/`templates/`, hoặc sai đường dẫn tương đối | Kiểm tra tên tệp, chữ hoa/thường và module sử dụng |
-| Biến thay đổi ở inventory nhưng role không nhận | Giá trị cùng tên nằm trong `vars/main.yml` với độ ưu tiên cao | Chuyển tham số cần tùy chỉnh vào `defaults/main.yml` |
-| Handler không chạy | Task không báo `changed`, sai tên `notify`, hoặc play thất bại trước điểm xử lý | Xem output task, tên handler và luồng lỗi |
-| Nginx reload thất bại | Tệp mẫu sinh ra cấu hình sai hoặc xung đột cổng/server block | Kiểm tra tệp đã kết xuất và chạy kiểm tra cấu hình dịch vụ |
-| Mỗi lượt chạy đều có thay đổi | Task sử dụng lệnh không có kiểm soát trạng thái hoặc tệp sinh ra không ổn định | Ưu tiên module chuyên dụng, kiểm tra `changed_when` và nguồn template |
-| Role chạy sai thứ tự | Hiểu nhầm dependencies và thứ tự tasks | Kiểm tra `meta/main.yml`, thứ tự role và điểm chạy handler |
+| Role not found | Role not placed in `roles/`, `roles_path`, or appropriate collection | Check where the role is stored and its name in the playbook |
+| Task reports `src` not found | File is not in `files/`/`templates/`, or relative path is incorrect | Check filename, case sensitivity, and module being used |
+| Variable changed in inventory but role does not pick it up | A variable with the same name sits in `vars/main.yml` with higher precedence | Move customizable parameters into `defaults/main.yml` |
+| Handler does not run | Task did not report `changed`, wrong `notify` name, or play failed before handler flush | Inspect task output, handler name, and error flow |
+| Nginx reload fails | Template produced invalid configuration or port/server block conflict | Inspect the rendered file and run the service's config test |
+| Changes reported on every run | Task runs a command without state tracking or generates non-deterministic files | Prefer dedicated modules, check `changed_when` and template sources |
+| Role runs in wrong order | Misunderstanding dependencies and task ordering | Check `meta/main.yml`, role order, and handler execution points |
 
-## 8. Checklist thiết kế một role dễ vận hành
+## 8. Checklist for Designing an Operable Role
 
-1. **Xác định một trách nhiệm rõ ràng** cho role: ví dụ cài và cấu hình Nginx, thay vì gộp nhiều dịch vụ không liên quan.
-2. **Đặt công việc ở `tasks/main.yml`**, chia tệp con khi cần, dùng module có khả năng kiểm tra trạng thái.
-3. **Chỉ dùng `notify` cho phản ứng cần thiết**, ví dụ reload sau khi cấu hình hoặc liên kết virtual host thay đổi.
-4. **Chọn đúng `templates/` hoặc `files/`** tùy nội dung cần kết xuất Jinja2 hay sao chép nguyên bản.
-5. **Đặt biến có thể tùy chỉnh trong `defaults`**, giữ `vars` cho những quyết định nội bộ thực sự cần độ ưu tiên cao.
-6. **Khai báo `meta/dependencies` có chủ đích**, tránh phụ thuộc vòng và ghi rõ điều kiện môi trường.
-7. **Kiểm tra trước khi chạy diện rộng**, bao gồm cú pháp, check/diff, kiểm thử cấu hình dịch vụ và lần chạy lặp lại.
+1. **Define a single clear responsibility** for the role: for example, installing and configuring Nginx rather than bundling unrelated services.
+2. **Place work in `tasks/main.yml`**, split into sub-files when needed, and use state-aware modules.
+3. **Only use `notify` for necessary reactions**, such as reloading after a configuration or virtual host symlink changes.
+4. **Choose `templates/` or `files/` accurately** depending on whether content needs Jinja2 rendering or verbatim copying.
+5. **Place customizable variables in `defaults`**, reserving `vars` for internal decisions that genuinely require high precedence.
+6. **Declare `meta/dependencies` intentionally**, avoiding circular dependencies and documenting environmental prerequisites.
+7. **Test before wide rollout**, including syntax checks, check/diff, service config validation, and idempotency reruns.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-**Tình huống A:** Một tệp `nginx.conf.j2` dùng `{{ webapp_listen_port }}` cần triển khai theo từng môi trường. Bạn đặt nó ở đâu, dùng module nào và đặt biến cổng ở đâu để dễ ghi đè?  
-**Gợi ý đáp án:** `templates/`, module `ansible.builtin.template`, biến cổng trong `defaults/main.yml`.
+**Scenario A:** A `nginx.conf.j2` file using `{{ webapp_listen_port }}` needs to be deployed per environment. Where do you place it, which module do you use, and where do you put the port variable so it is easy to override?  
+**Suggested answer:** `templates/`, the `ansible.builtin.template` module, and the port variable in `defaults/main.yml`.
 
-**Tình huống B:** Một lượt chạy sửa cả template và symlink, hai task cùng `notify` handler reload. Handler chạy mấy lần?  
-**Gợi ý đáp án:** Một lần tại điểm xử lý handler tương ứng, trừ trường hợp có thêm chu kỳ thông báo sau khi đã flush handler.
+**Scenario B:** A single run modifies both the template and the symlink, and both tasks `notify` the reload handler. How many times does the handler run?  
+**Suggested answer:** Once at the corresponding handler execution point, unless there is another notification cycle after handlers have already been flushed.
 
-**Tình huống C:** Đội vận hành sửa `webapp_listen_port` ở `group_vars` nhưng kết quả không đổi vì role cũng đặt biến đó trong `vars/main.yml`. Cần chỉnh thiết kế thế nào?  
-**Gợi ý đáp án:** Chuyển biến có mục đích tùy chỉnh sang `defaults/main.yml`; chỉ giữ biến nội bộ ở `vars/main.yml`.
+**Scenario C:** The operations team changes `webapp_listen_port` in `group_vars`, but the result does not change because the role also defines that variable in `vars/main.yml`. How should the design be adjusted?  
+**Suggested answer:** Move variables intended for customization into `defaults/main.yml`; keep only internal variables in `vars/main.yml`.
 
-**Tình huống D:** Sau lần chạy đầu, playbook liên tục restart dịch vụ dù không có cấu hình mới. Bạn sẽ xem ở đâu trước?  
-**Gợi ý đáp án:** Xem task nào báo `changed`, cách task phát `notify`, và liệu có lệnh hoặc template tạo khác biệt không ổn định. Chỉ reload/restart khi tài nguyên liên quan thật sự thay đổi.
+**Scenario D:** After the first run, the playbook keeps restarting the service even though there is no new configuration. Where do you look first?  
+**Suggested answer:** Check which task reports `changed`, how tasks emit `notify`, and whether any command or template produces unstable diffs. Only reload/restart when the relevant resource actually changes.
 
-Một role tốt kết hợp **task idempotent**, **handler có điều kiện**, **nguồn tệp đúng loại**, **biến có giao diện tùy chỉnh rõ ràng** và **metadata phụ thuộc minh bạch**. Nắm được vai trò từng thư mục giúp bạn xây playbook ngắn hơn, kiểm soát thay đổi dễ hơn và triển khai cấu hình nhất quán lên nhiều máy.
+A well-designed role combines **idempotent tasks**, **conditional handlers**, **properly typed file sources**, **variables with a clear customization interface**, and **transparent dependency metadata**. Understanding the role of each directory helps you write shorter playbooks, control changes more easily, and deploy consistent configurations across many machines.

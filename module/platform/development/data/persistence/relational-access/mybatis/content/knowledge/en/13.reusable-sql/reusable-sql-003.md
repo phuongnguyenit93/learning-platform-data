@@ -1,25 +1,25 @@
-# Truyền thuộc tính tĩnh vào đoạn SQL dùng chung
+# Passing Static Properties into Shared SQL Segments
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về Java. Những truy vấn có cùng danh sách cột hoặc cùng một phần cấu trúc có thể dùng chung fragment `<sql>`. Khi nơi sử dụng có alias bảng khác nhau, thuộc tính tĩnh trong `<include>` giúp điều chỉnh fragment mà vẫn giữ phần dùng chung dễ đọc.
+In MYBATIS, the application takes full control of writing SQL and declaring how parameters and results map to Java. Queries that share the same column list or structural segment can reuse a `<sql>` fragment. When usage sites have different table aliases, static properties inside `<include>` help adjust the fragment while keeping the shared part easy to read.
 
-Bài học thuộc chương **Tái sử dụng SQL**, tập trung vào `<include>`, `<property>` và sự thay thế cấu hình trong fragment. Cần phân biệt cơ chế này với tham số dữ liệu của Mapper: alias và tiền tố nhãn được chọn trong cấu hình, còn id, trạng thái hoặc chuỗi tìm kiếm vẫn được ràng buộc bằng `#{...}` khi thực thi.
+This lesson belongs to the **Reusable SQL** chapter and focuses on `<include>`, `<property>`, and configuration substitution inside fragments. This mechanism must be distinguished from Mapper data parameters: aliases and label prefixes are chosen in configuration, whereas id, status, or search strings are still bound using `#{...}` at execution time.
 
-Cách phân biệt đó giúp giữ Mapper, resultMap và hợp đồng truy vấn nhất quán khi dùng SqlSession, SQL động hoặc tích hợp MyBatis vào ứng dụng Spring Boot.
+Maintaining that distinction keeps the Mapper, resultMap, and query contracts consistent when using SqlSession, dynamic SQL, or integrating MyBatis into a Spring Boot application.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo fragment có những chỗ cần thay thế tĩnh.
-- Truyền giá trị bằng `<property>` trong từng `<include>`.
-- Phân biệt thuộc tính cấu hình với tham số JDBC runtime.
-- Dùng alias nguồn và tiền tố nhãn kết quả độc lập.
-- Truyền tiếp thuộc tính qua một include lồng nhau khi có nhu cầu rõ ràng.
-- Kiểm chứng SQL đã mở rộng và dữ liệu được ánh xạ đúng ở các nơi dùng chung.
+- Declare a fragment with placeholders that require static substitution.
+- Pass values using `<property>` inside each `<include>`.
+- Distinguish configuration properties from runtime JDBC parameters.
+- Use source aliases and result label prefixes independently.
+- Forward properties through a nested include when there is a clear need.
+- Verify the expanded SQL and ensure data maps properly across shared usage sites.
 
-## 2. Fragment SQL là một phần cấu trúc được ghép vào statement
+## 2. An SQL fragment is a structural part assembled into a statement
 
-Fragment đơn giản:
+A simple fragment:
 
 ```xml
 <sql id="productColumns">
@@ -30,7 +30,7 @@ Fragment đơn giản:
 </sql>
 ```
 
-Nơi sử dụng:
+Usage site:
 
 ```xml
 SELECT
@@ -38,9 +38,9 @@ SELECT
 FROM product p
 ```
 
-Cách này dùng được nếu mọi nơi đều dùng alias `p`. Nếu một truy vấn dùng alias `item`, fragment vẫn chứa `p.id` và có thể không còn hợp lệ.
+This works if every usage site uses the alias `p`. If a query uses the alias `item`, the fragment still contains `p.id` and may no longer be valid.
 
-Một lựa chọn là cố định alias chung theo quy ước. Khi thật sự cần dùng nhiều alias, có thể khai báo một chỗ thay thế tĩnh:
+One option is to standardize on a single shared alias by convention. When multiple aliases are genuinely needed, a static substitution placeholder can be declared:
 
 ```xml
 <sql id="productColumns">
@@ -51,7 +51,7 @@ Một lựa chọn là cố định alias chung theo quy ước. Khi thật sự
 </sql>
 ```
 
-Và tại nơi include:
+And at the include site:
 
 ```xml
 <include refid="productColumns">
@@ -59,24 +59,24 @@ Và tại nơi include:
 </include>
 ```
 
-Giá trị `p` được viết trong Mapper. Mục tiêu là mở rộng fragment thành `p.id`, `p.sku`, ... khi xử lý cấu hình Mapper, không phải chờ người dùng truyền alias ở mỗi lần gọi.
+The value `p` is written in the Mapper. The goal is to expand the fragment into `p.id`, `p.sku`, ... when processing the Mapper configuration, not to wait for the caller to pass an alias on every invocation.
 
-## 3. Hai thời điểm và hai loại giá trị khác nhau
+## 3. Two different moments and two different kinds of values
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Khi xây dựng cấu hình Mapper
+When building the Mapper configuration
     fragment + include property
-        → SQL có alias và nhãn cụ thể
+        → SQL with concrete aliases and labels
 
-Khi gọi Mapper
-    tham số Java + SQL động nếu có
-        → BoundSql và các giá trị liên kết JDBC
-        → thực thi trên cơ sở dữ liệu
+When calling the Mapper
+    Java parameters + dynamic SQL if present
+        → BoundSql and JDBC bound values
+        → execution on the database
 ```
 
-Ví dụ:
+For example:
 
 ```xml
 <sql id="idCondition">
@@ -84,26 +84,26 @@ Ví dụ:
 </sql>
 ```
 
-với `sourceAlias = p` tĩnh sẽ thành:
+with static `sourceAlias = p` becomes:
 
 ```sql
 p.id = ?
 ```
 
-khi dùng tham số id ở runtime.
+when using the id parameter at runtime.
 
-| Cấu hình/biểu thức | Đầu vào đến từ đâu? | Vai trò |
+| Configuration/expression | Where does the input come from? | Role |
 | --- | --- | --- |
-| `<property name="sourceAlias" value="p" />` | Nội dung cấu hình include | Chọn alias cố định cho nơi dùng fragment |
-| `${sourceAlias}` trong fragment đã có property tương ứng | Cơ chế thay thế cấu hình | Chèn phần cấu trúc đã chọn vào fragment |
-| `#{id}` | Tham số Java của lần gọi | Ràng buộc một giá trị JDBC |
-| `#{status}` | Tham số Java của lần gọi | Ràng buộc trạng thái tìm kiếm |
+| `<property name="sourceAlias" value="p" />` | Include configuration content | Selects a fixed alias for the fragment usage site |
+| `${sourceAlias}` in a fragment with a matching property | Configuration substitution mechanism | Inserts the selected structural part into the fragment |
+| `#{id}` | Java parameter of the invocation | Binds a JDBC value |
+| `#{status}` | Java parameter of the invocation | Binds a search status |
 
-Không chọn cú pháp chỉ theo cảm giác “cả hai đều là biến”. Chúng có thời điểm và mục đích khác nhau.
+Do not choose syntax simply based on the feeling that "both are variables." They have different timings and purposes.
 
-## 4. Ví dụ hoàn chỉnh: dùng chung danh sách cột với alias khác nhau
+## 4. Complete example: sharing a column list with different aliases
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ```sql
 CREATE TABLE product (
@@ -116,18 +116,18 @@ CREATE TABLE product (
 );
 ```
 
-Ta muốn hai phương thức:
+We want two methods:
 
 ```text
-findById: dùng alias p, tìm theo id.
-findBySku: dùng alias item, tìm theo SKU trong tenant.
+findById: uses alias p, finds by id.
+findBySku: uses alias item, finds by SKU within the tenant.
 
-Cả hai trả ProductView với cùng hợp đồng kết quả.
+Both return ProductView with the same result contract.
 ```
 
-Việc dùng hai alias ở đây để minh họa cơ chế cấu hình; với Mapper nhỏ, một alias thống nhất cũng là một lựa chọn đơn giản.
+Using two aliases here illustrates the configuration mechanism; for a small Mapper, a single unified alias is also a simple option.
 
-### 4.2. JavaBean kết quả
+### 4.2. Result JavaBean
 
 ```java
 package com.example.product;
@@ -174,7 +174,7 @@ public interface ProductMapper {
 }
 ```
 
-Interface không có tham số `sourceAlias` hoặc `outputPrefix`. Những tên này thuộc cấu hình include, không thuộc hợp đồng dữ liệu của lần gọi Mapper.
+The interface does not have `sourceAlias` or `outputPrefix` parameters. Those names belong to the include configuration, not to the data contract of a Mapper invocation.
 
 ### 4.4. Mapper XML
 
@@ -227,11 +227,11 @@ Interface không có tham số `sourceAlias` hoặc `outputPrefix`. Những tên
 </mapper>
 ```
 
-Cấu hình giả định MyBatis/JDBC sử dụng nhãn cột theo hợp đồng alias của truy vấn. Nếu dự án thay đổi chính sách `useColumnLabel`, cần xác nhận ánh xạ vẫn đọc được các nhãn như dự kiến.
+This configuration assumes MyBatis/JDBC uses column labels according to the query's alias contract. If the project changes the `useColumnLabel` policy, verify that the mapping can still read the expected labels.
 
-### 4.5. SQL sau khi mở rộng fragment
+### 4.5. SQL after fragment expansion
 
-Với `findById`:
+For `findById`:
 
 ```sql
 SELECT
@@ -244,7 +244,7 @@ WHERE p.tenant_id = ?
   AND p.id = ?;
 ```
 
-Với `findBySku`:
+For `findBySku`:
 
 ```sql
 SELECT
@@ -257,42 +257,42 @@ WHERE item.tenant_id = ?
   AND item.sku = ?;
 ```
 
-Alias nguồn thay đổi, nhưng nhãn kết quả vẫn giống nhau nên hai statement có thể dùng cùng `productViewMap`.
+The source alias changes, yet the result labels stay the same so both statements can use the same `productViewMap`.
 
-`tenantId`, `id`, `sku` tiếp tục là giá trị ràng buộc. Việc nạp cấu hình không biết hoặc không cần biết id cụ thể mà người dùng sẽ tìm sau này.
+`tenantId`, `id`, and `sku` remain bound values. Loading the configuration does not know and does not need to know the specific id the user will look up later.
 
-## 5. Alias nguồn và prefix kết quả không cùng nhiệm vụ
+## 5. Source alias and result prefix do not share the same job
 
-Hai thuộc tính trong ví dụ giải quyết hai phía của truy vấn:
+The two properties in the example solve two different sides of the query:
 
 ```text
 sourceAlias
-    → đọc cột từ nguồn nào trong SQL?
+    → which source in SQL do we read columns from?
 
 outputPrefix
-    → dữ liệu được công bố dưới nhãn gì trong ResultSet?
+    → under what label is the data exposed in the ResultSet?
 ```
 
-Ví dụ:
+For example:
 
 ```xml
 <property name="sourceAlias" value="item" />
 <property name="outputPrefix" value="product_" />
 ```
 
-tạo:
+produces:
 
 ```sql
 item.id AS product_id
 ```
 
-Không nhất thiết alias bảng và tiền tố nhãn phải giống nhau. Giữ chúng độc lập giúp một fragment phục vụ nhiều vai trò mà không buộc DTO phải đổi tên theo alias ngắn của SQL.
+The table alias and label prefix do not have to be identical. Keeping them independent allows one fragment to serve multiple roles without forcing the DTO to rename fields after short SQL aliases.
 
-Tuy nhiên, thêm nhiều thuộc tính chỉ có ích khi mỗi thuộc tính có ý nghĩa ổn định. Nếu mọi nơi đều dùng nhãn cố định `product_id`, có thể viết nhãn cố định trong fragment và chỉ tham số hóa alias nguồn.
+However, adding multiple properties is only useful when each property has a stable meaning. If every place uses the fixed label `product_id`, you can write the fixed label directly in the fragment and parameterize only the source alias.
 
-## 6. Dùng cùng fragment cho hai vai trò trong một JOIN
+## 6. Using the same fragment for two roles in a JOIN
 
-Giả sử một truy vấn so sánh hai sản phẩm, dùng alias `left_product` và `right_product`. Hai lần include có thể là:
+Suppose a query compares two products, using aliases `left_product` and `right_product`. The two includes can be:
 
 ```xml
 SELECT
@@ -312,16 +312,16 @@ WHERE left_product.tenant_id = #{tenantId}
   AND right_product.id = #{rightId}
 ```
 
-Đây là phần mở rộng minh họa, cần một statement/interface và kiểu kết quả tương ứng nếu đưa vào ứng dụng.
+This is an illustrative extension; it requires a corresponding statement/interface and result type if added to an application.
 
-Hai vùng nhãn không trùng:
+The two label namespaces do not collide:
 
 ```text
 left_id, left_sku, left_name, left_price
 right_id, right_sku, right_name, right_price
 ```
 
-Có thể dùng một DTO phẳng, hoặc hai association tham chiếu một map con:
+You can use a flat DTO, or two associations referencing a child map:
 
 ```xml
 <resultMap id="productPartMap"
@@ -334,7 +334,7 @@ Có thể dùng một DTO phẳng, hoặc hai association tham chiếu một map
 </resultMap>
 ```
 
-Trong một map ngoài có các thuộc tính `leftProduct`, `rightProduct`:
+Inside an outer map that has properties `leftProduct` and `rightProduct`:
 
 ```xml
 <association property="leftProduct"
@@ -348,13 +348,13 @@ Trong một map ngoài có các thuộc tính `leftProduct`, `rightProduct`:
              notNullColumn="id" />
 ```
 
-`outputPrefix` của fragment tạo các nhãn trong SQL. `columnPrefix` của association nói cho MyBatis cách tìm các nhãn đó. Hai cấu hình cần khớp nhau; chúng không tự đồng bộ vì có cùng chữ prefix.
+The fragment's `outputPrefix` creates the labels in SQL. The association's `columnPrefix` tells MyBatis how to find those labels. Both configurations must match; they do not synchronize automatically just because both use the word prefix.
 
-Dấu phẩy giữa hai `<include>` do statement ngoài sở hữu. Fragment ví dụ không có dấu phẩy cuối, giúp mỗi nơi dùng biết rõ trách nhiệm phân cách của mình.
+The comma between the two `<include>` elements is owned by the outer statement. The example fragment has no trailing comma, helping each usage site take clear responsibility for its own separator.
 
-## 7. Phạm vi của thuộc tính include
+## 7. Scope of include properties
 
-Thuộc tính được truyền ở một lần include phục vụ việc mở rộng fragment ở ngữ cảnh đó. Hai lần include không phải hai lời gọi hàm runtime làm thay đổi trạng thái của một biến dùng chung.
+Properties passed in an include serve to expand the fragment in that context. Two includes are not two runtime function calls mutating the state of a shared variable.
 
 ```xml
 <include refid="productColumns">
@@ -363,7 +363,7 @@ Thuộc tính được truyền ở một lần include phục vụ việc mở 
 </include>
 ```
 
-và:
+and:
 
 ```xml
 <include refid="productColumns">
@@ -372,17 +372,17 @@ và:
 </include>
 ```
 
-có những bộ giá trị cấu hình riêng cho từng nơi dùng.
+have separate sets of configuration values for each usage site.
 
-Các biến cấu hình ở ngữ cảnh ngoài có thể được kế thừa khi xử lý include, còn thuộc tính cục bộ cho phép chỉ rõ giá trị ở nơi sử dụng. Để một fragment dễ đọc, nên công bố những thuộc tính mà nó cần ngay cạnh định nghĩa hoặc qua cách đặt tên nhất quán, thay vì buộc người bảo trì đoán một giá trị toàn cục đang ngầm cung cấp.
+Configuration variables from an outer context can be inherited when processing an include, while local properties let you specify values right at the usage site. To keep a fragment readable, declare the properties it requires next to its definition or follow consistent naming conventions, rather than forcing maintainers to guess an implicitly supplied global value.
 
-Không khai báo trùng cùng tên property trong một include như một cách tạo thứ tự ghi đè tùy ý. Hãy dùng một giá trị rõ ràng cho mỗi tên trong ngữ cảnh đó.
+Do not declare duplicate property names within the same include as a way to create an arbitrary override order. Use a single clear value for each name in that context.
 
-Cũng không dựa vào thứ tự các property cùng một include để thiết kế một chuỗi tính giá trị tuần tự. Nếu cần truyền tiếp qua các tầng, nên tạo ranh giới include rõ ràng và kiểm chứng kết quả mở rộng.
+Also do not rely on the ordering of properties within the same include to design a sequential evaluation chain. If forwarding across layers is needed, establish clear include boundaries and verify the expanded output.
 
-## 8. Truyền tiếp thuộc tính qua include lồng nhau
+## 8. Forwarding properties through a nested include
 
-Khi có một fragment bọc ngoài thật sự hữu ích, nó có thể nhận thuộc tính rồi chuyển tiếp cho fragment con:
+When an outer wrapper fragment is genuinely useful, it can accept properties and forward them to a child fragment:
 
 ```xml
 <sql id="productProjection">
@@ -393,7 +393,7 @@ Khi có một fragment bọc ngoài thật sự hữu ích, nó có thể nhận
 </sql>
 ```
 
-Nơi dùng:
+Usage site:
 
 ```xml
 <include refid="productProjection">
@@ -402,32 +402,32 @@ Nơi dùng:
 </include>
 ```
 
-Đường đi cấu hình:
+Configuration flow:
 
 ```text
-Nơi dùng:
+Usage site:
     tableAlias = p
     resultPrefix = product_
           |
           v
-Fragment bọc:
+Wrapper fragment:
     sourceAlias = p
     outputPrefix = product_
           |
           v
-Fragment cột:
+Column fragment:
     p.id AS product_id, ...
 ```
 
-Các giá trị tiếp tục đến từ cấu hình include, không từ tham số Java của lời gọi Mapper.
+The values still come from the include configuration, not from Java parameters of the Mapper call.
 
-Ví dụ này minh họa cơ chế truyền tiếp, không có nghĩa cần thêm một tầng chỉ để đổi tên hai property. Mỗi tầng phải có lý do tổ chức rõ ràng. Một chuỗi include dài làm người đọc khó tìm SQL thật và tăng những hợp đồng tên cần duy trì.
+This example illustrates the forwarding mechanism; it does not mean you need to add a layer just to rename two properties. Every layer must have a clear organizational reason. A long include chain makes it harder for readers to locate the real SQL and increases the number of naming contracts to maintain.
 
-Nếu dùng fragment ở namespace khác, có thể tham chiếu bằng tên đầy đủ như `com.example.shared.CatalogSql.productColumns`, với điều kiện cấu hình chứa fragment được nạp và các thuộc tính cần thiết được cung cấp đúng. Việc đặt fragment ở nơi dùng chung không tự loại các phụ thuộc đó.
+If using a fragment in another namespace, you can reference it by its fully qualified name such as `com.example.shared.CatalogSql.productColumns`, provided the configuration containing the fragment is loaded and the required properties are supplied properly. Placing a fragment in a shared location does not automatically remove those dependencies.
 
-## 9. Fragment có thể chứa SQL động nhưng hai cơ chế vẫn khác nhau
+## 9. A fragment can contain dynamic SQL, yet the two mechanisms remain distinct
 
-Một fragment có cả phần cấu trúc tĩnh và nhánh runtime:
+A fragment with both a static structural part and a runtime branch:
 
 ```xml
 <sql id="optionalStatusCondition">
@@ -437,7 +437,7 @@ Một fragment có cả phần cấu trúc tĩnh và nhánh runtime:
 </sql>
 ```
 
-Nơi include:
+Include site:
 
 ```xml
 <include refid="optionalStatusCondition">
@@ -445,20 +445,20 @@ Nơi include:
 </include>
 ```
 
-Giả định statement và phương thức Mapper có tham số `status` tương ứng, còn bảng nguồn có cột này.
+Assume the statement and Mapper method have a corresponding `status` parameter, and the source table has this column.
 
-Có hai giai đoạn:
+There are two phases:
 
-1. Mở rộng cấu hình: `${sourceAlias}` được thay bằng `p` trong fragment.
-2. Khi gọi Mapper: `test="status != null"` quyết định có thêm `AND p.status = #{status}` hay không; giá trị status được liên kết ở runtime.
+1. Configuration expansion: `${sourceAlias}` is replaced with `p` in the fragment.
+2. When calling the Mapper: `test="status != null"` decides whether to append `AND p.status = #{status}`; the status value is bound at runtime.
 
-`<property name="status" value="ACTIVE" />` không tự tạo một tham số Java `status` cho `#{status}` hoặc cho OGNL `test="status != null"`.
+`<property name="status" value="ACTIVE" />` does not automatically create a Java parameter `status` for `#{status}` or for the OGNL `test="status != null"`.
 
-Nếu muốn một trạng thái là điều kiện cố định của statement, cần viết hợp đồng đó rõ ràng trong SQL/cấu hình. Nếu muốn trạng thái thay đổi theo yêu cầu, dùng tham số Mapper. Không trộn hai cơ chế chỉ vì cùng dùng một tên.
+If you want a status to be a fixed condition of the statement, write that contract explicitly in SQL/configuration. If you want the status to vary per request, use a Mapper parameter. Do not mix the two mechanisms merely because they share the same name.
 
-## 10. Những cách dùng sai thường gặp
+## 10. Common mistakes
 
-### 10.1. Dùng placeholder giá trị cho alias SQL
+### 10.1. Using a value placeholder for an SQL alias
 
 ```xml
 <sql id="wrongColumns">
@@ -466,73 +466,73 @@ Nếu muốn một trạng thái là điều kiện cố định của statement
 </sql>
 ```
 
-Placeholder JDBC không đại diện cho tên bảng hay alias. Nó có thể tạo một dấu `?` ở nơi SQL cần identifier, không phải câu `p.id` mà người viết muốn.
+A JDBC placeholder does not represent a table name or alias. It can produce a `?` where SQL expects an identifier, not the `p.id` the author intended.
 
-Tên cấu trúc được chọn trong Mapper cần được mở rộng theo cơ chế cấu hình phù hợp. Giá trị dữ liệu của điều kiện tiếp tục dùng `#{...}`.
+Structural names chosen in the Mapper must be expanded using the appropriate configuration mechanism. Data values in conditions continue to use `#{...}`.
 
-### 10.2. Truyền biểu thức runtime như thể property là đối số hàm
+### 10.2. Passing a runtime expression as though property were a function argument
 
 ```xml
 <property name="sourceAlias" value="#{aliasFromRequest}" />
 ```
 
-không yêu cầu MyBatis lấy giá trị tham số rồi biến nó thành một alias hợp lệ trước khi tạo SQL. Hai giai đoạn đã bị nhầm lẫn.
+does not ask MyBatis to take a parameter value and turn it into a valid alias before building SQL. The two phases have been confused.
 
-Với ví dụ trong bài, alias là chuỗi cố định `p`, `item`, `left_product`, ... do người viết Mapper lựa chọn.
+In this lesson's examples, aliases are fixed strings such as `p`, `item`, `left_product`, ... chosen by the Mapper author.
 
-### 10.3. Cho dữ liệu người dùng quyết định văn bản SQL
+### 10.3. Letting user data determine SQL text
 
-Cùng cú pháp `${...}` còn có thể được dùng trong SQL động runtime để chèn văn bản. Ngữ cảnh đó khác với một include property có giá trị tĩnh đã được cung cấp trong cấu hình.
+The same `${...}` syntax can also be used in runtime dynamic SQL for text interpolation. That context differs from an include property whose static value is already supplied in configuration.
 
-Không suy ra rằng vì `${sourceAlias}` dùng được trong fragment tĩnh thì có thể truyền mọi chuỗi từ request làm tên bảng, alias hoặc mệnh đề sắp xếp.
+Do not conclude that because `${sourceAlias}` works in a static fragment, you can pass any string from a request as a table name, alias, or sort clause.
 
-Khi cần nhiều lựa chọn cấu trúc, xác định các lựa chọn hợp lệ và ánh xạ sang các fragment/nhánh đã kiểm soát. Liên kết giá trị bằng JDBC không thể thay thế kiểm soát identifier; ngược lại, chèn văn bản không thay cho liên kết giá trị.
+When multiple structural choices are needed, define the valid options and map them to controlled fragments or branches. JDBC value binding cannot replace identifier validation; conversely, text interpolation is no substitute for value binding.
 
-### 10.4. Quên cung cấp property
+### 10.4. Forgetting to supply a property
 
-Nếu fragment cần `sourceAlias` nhưng nơi dùng không truyền đúng tên, không nên mặc định mọi token chưa được thay sẽ luôn bị bắt ngay ở thời điểm nạp Mapper.
+If a fragment requires `sourceAlias` but a usage site omits or misspells the name, do not assume every unreplaced token will always be caught immediately when loading the Mapper.
 
-Một token chưa được giải quyết có thể còn lại ở bước xử lý sau và dẫn đến lỗi hoặc cách hiểu runtime ngoài ý định. Vì vậy, cần kiểm chứng SQL cuối cùng và không để tham số runtime tình cờ bù cho một thuộc tính tĩnh bị thiếu.
+An unresolved token can remain until a later processing step and lead to errors or unintended runtime interpretation. Therefore, verify the final SQL and do not let a runtime parameter accidentally compensate for a missing static property.
 
-### 10.5. Đổi prefix kết quả nhưng giữ resultMap cũ
+### 10.5. Changing the result prefix while keeping the old resultMap
 
-Đổi `outputPrefix` thành `item_` tạo nhãn `item_id`, trong khi `productViewMap` vẫn đọc `product_id`. SQL có thể chạy nhưng đối tượng không còn được điền như hợp đồng.
+Changing `outputPrefix` to `item_` creates the label `item_id`, while `productViewMap` still reads `product_id`. The SQL may execute, yet the object is no longer populated according to the contract.
 
-Include không tự sửa `resultMap`, `columnPrefix` hoặc DTO khi giá trị prefix thay đổi.
+Include does not automatically update `resultMap`, `columnPrefix`, or the DTO when the prefix value changes.
 
-## 11. Thiết kế hợp đồng fragment đủ nhỏ và rõ
+## 11. Designing a small and clear fragment contract
 
-Một fragment nên công bố những thông tin cần biết khi dùng:
+A fragment should advertise the information needed when using it:
 
 ```text
 Fragment: productColumns
-Cần:
-    sourceAlias: alias bảng product đã được khai báo ở FROM/JOIN.
-    outputPrefix: tiền tố nhãn kết quả, ví dụ product_.
-Trả:
-    một danh sách id, sku, name, price.
-Quy ước:
-    không có dấu phẩy cuối.
-    không có SELECT hoặc FROM.
+Requires:
+    sourceAlias: product table alias already declared in FROM/JOIN.
+    outputPrefix: result label prefix, e.g. product_.
+Returns:
+    a list of id, sku, name, price.
+Conventions:
+    no trailing comma.
+    no SELECT or FROM.
 ```
 
-Những quy tắc này có thể thể hiện qua tên, comment ngắn trong XML hoặc tài liệu theo quy ước dự án.
+These rules can be expressed through naming, short XML comments, or documentation following project conventions.
 
-Không làm fragment thành một bộ dựng mọi truy vấn bằng hàng chục property như tên bảng, tên cột, toán tử, kiểu join và điều kiện nguyên chuỗi. Cách đó có thể giảm lặp văn bản nhưng làm hợp đồng khó kiểm tra và tăng khả năng ghép cấu trúc không hợp lệ.
+Do not turn a fragment into an all-purpose query builder with dozens of properties such as table name, column name, operator, join type, and raw condition strings. That approach may reduce text duplication, yet it makes the contract hard to verify and increases the chance of assembling invalid SQL structures.
 
-Các câu hỏi trước khi tham số hóa một phần:
+Questions to ask before parameterizing a part:
 
-1. Phần đó thay đổi có cùng ý nghĩa ở mọi nơi dùng không?
-2. Giá trị có được chọn cố định trong cấu hình không?
-3. Những tên nhãn và kiểu kết quả có giữ nhất quán không?
-4. Người đọc có thể mở rộng fragment bằng mắt mà không phải lần qua quá nhiều tầng không?
-5. Khi sửa fragment, những statement nào chịu ảnh hưởng?
+1. Does the varying part have the same meaning at every usage site?
+2. Is the value statically chosen in configuration?
+3. Do the label names and result types remain consistent?
+4. Can a reader mentally expand the fragment without tracing through too many layers?
+5. When editing the fragment, which statements are affected?
 
-Với một danh sách chỉ dùng một lần, viết trực tiếp có thể rõ hơn tạo fragment và hai thuộc tính không có nơi tái sử dụng thực tế.
+For a list used only once, writing it inline can be clearer than creating a fragment and two properties with no actual reuse.
 
-## 12. Kiểm chứng SQL sau khi include được mở rộng
+## 12. Verifying SQL after includes are expanded
 
-Trong ứng dụng thực hành, có thể quan sát BoundSql của đúng statement đã nạp:
+In practice, you can inspect the `BoundSql` of the exact loaded statement:
 
 ```java
 java.util.Map<String, Object> parameters = java.util.Map.of(
@@ -548,28 +548,28 @@ String sql = boundSql.getSql();
 int parameterCount = boundSql.getParameterMappings().size();
 ```
 
-Ví dụ giả định `configuration` chứa Mapper của bài và môi trường kiểm thử đã được chuẩn bị.
+This example assumes `configuration` contains the lesson's Mapper and the test environment has been prepared.
 
-Các kỳ vọng cấu trúc có ý nghĩa:
+Meaningful structural expectations:
 
 ```text
-Có p.id AS product_id.
-Có p.product_name AS product_name.
-Không còn token sourceAlias/outputPrefix chưa được thay.
-Alias p đã được khai báo ở FROM.
-Có hai ánh xạ tham số: tenantId và id.
-Không có tham số runtime sourceAlias hoặc outputPrefix.
+Contains p.id AS product_id.
+Contains p.product_name AS product_name.
+No unresolved sourceAlias/outputPrefix tokens remain.
+Alias p is declared in FROM.
+Has two parameter mappings: tenantId and id.
+No runtime parameters named sourceAlias or outputPrefix.
 ```
 
-Với `findBySku`, kiểm tra nguồn đổi thành `item` nhưng các nhãn vẫn là `product_*`, số tham số là tenantId và sku.
+For `findBySku`, check that the source changes to `item` while the labels remain `product_*`, and the parameters are `tenantId` and `sku`.
 
-Kiểm tra không có token chưa thay chỉ là một phần. Một alias tĩnh sai như `unknown_alias` vẫn có thể được thay hoàn toàn nhưng SQL không có nguồn tương ứng. Cần thực thi qua Mapper thật để kiểm tra với cơ sở dữ liệu.
+Checking that no unresolved tokens remain is only part of verification. An incorrect static alias such as `unknown_alias` can still be completely substituted while the SQL lacks a matching source. You must execute through the real Mapper to test against the database.
 
-Không so sánh mọi khoảng trắng như một hợp đồng bắt buộc nếu mục tiêu chỉ là xác nhận tên nguồn, nhãn và tham số. Việc quan sát cấu trúc nên bổ sung cho kiểm tra dữ liệu cụ thể.
+Do not compare every whitespace character as a strict contract if the goal is merely to confirm source names, labels, and parameters. Structural inspection should complement concrete data tests.
 
-## 13. Kiểm thử ánh xạ và các nơi dùng chung
+## 13. Testing mapping and shared usage sites
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ```sql
 INSERT INTO product (id, tenant_id, sku, product_name, price)
@@ -579,7 +579,7 @@ INSERT INTO product (id, tenant_id, sku, product_name, price)
 VALUES (20, 8, 'KB-001', 'Sản phẩm tenant khác', 900000.00);
 ```
 
-Các kỳ vọng qua Mapper:
+Expectations through the Mapper:
 
 ```java
 ProductView byId = mapper.findById(7L, 10L);
@@ -598,62 +598,62 @@ assertEquals(
 );
 ```
 
-Các hàm assert thuộc framework kiểm thử của ứng dụng. Kiểm tra này giả định schema/fixture được chuẩn bị và tham số bắt buộc đã được lớp gọi xác thực.
+The assert methods belong to the application's testing framework. This test assumes the schema/fixture is prepared and required parameters have been validated by the calling layer.
 
-Cần kiểm tra nhiều nơi include vì mỗi nơi có thể truyền một bộ property khác nhau. Một ca `findById` thành công không chứng minh `findBySku` đã dùng đúng alias `item`.
+Multiple include sites must be tested because each site can pass a different set of properties. A passing `findById` case does not prove `findBySku` used the `item` alias correctly.
 
-Với truy vấn hai vai trò, dùng hai sản phẩm có id, SKU và giá khác nhau. Xác nhận từng association nhận đúng dữ liệu, không chỉ xác nhận hai đối tượng đều khác null.
+For a dual-role query, use two products with different ids, SKUs, and prices. Confirm each association receives the right data rather than only checking that both objects are non-null.
 
-Khi sửa fragment dùng chung:
+When modifying a shared fragment:
 
-- Xác định những statement phụ thuộc và các bộ property đang được truyền.
-- Kiểm tra dấu phẩy, alias nguồn và nhãn đầu ra ở từng ngữ cảnh có hình dạng khác nhau.
-- Kiểm tra map kết quả hoặc map con nhận prefix tương ứng.
-- Nếu fragment có thẻ động, thêm ca nhánh runtime có/không như hợp đồng.
+- Identify dependent statements and the property sets being passed.
+- Check commas, source aliases, and output labels in each context with a different shape.
+- Check the result map or child map receiving the corresponding prefix.
+- If the fragment contains dynamic tags, add test cases for runtime branches present/absent per the contract.
 
-Đây là hướng dẫn kiểm thử cho người học; khả năng mở rộng đúng cấu hình và khả năng thực thi đúng SQL là hai lớp cần được xác nhận trong ứng dụng.
+This serves as testing guidance for learners; proper configuration expansion and proper SQL execution are two layers that must be verified in the application.
 
-## 14. Bảng chẩn đoán nhanh
+## 14. Quick diagnostic table
 
-| Hiện tượng | Nguyên nhân cần xem |
+| Symptom | Cause to check |
 | --- | --- |
-| SQL còn token alias chưa thay | Thiếu property, sai tên hoặc sai phạm vi include |
-| SQL đọc p.id nhưng FROM chỉ có item | Giá trị sourceAlias không khớp nơi dùng |
-| Có ? ở vị trí tên cột/alias | Dùng placeholder giá trị cho identifier |
-| Mapper yêu cầu tham số alias ngoài ý định | Thuộc tính tĩnh chưa được giải quyết, đang bị hiểu ở bước runtime |
-| DTO có trường null dù SQL có dữ liệu | Nhãn outputPrefix không khớp resultMap |
-| Hai vai trò nhận nhầm dữ liệu | Prefix kết quả trùng hoặc map con/prefix không đúng |
-| Dấu phẩy thừa giữa fragment | Chưa thống nhất nơi sở hữu dấu phân cách |
-| Một thay đổi fragment ảnh hưởng nhiều truy vấn | Hợp đồng dùng chung và phụ thuộc chưa được kiểm tra |
-| Property status có giá trị nhưng #{status} không nhận | Nhầm thuộc tính include với tham số Java |
-| Khó hiểu SQL thật | Quá nhiều tầng include hoặc quá nhiều thuộc tính cấu trúc |
+| SQL still contains unresolved alias token | Missing property, wrong name, or wrong include scope |
+| SQL reads p.id but FROM only has item | `sourceAlias` value does not match the usage site |
+| `?` appears in a column/alias position | Used a value placeholder for an identifier |
+| Mapper unexpectedly requires an alias parameter | Static property was not resolved and is being interpreted at runtime |
+| DTO has null fields even though SQL returns data | `outputPrefix` label does not match `resultMap` |
+| Two roles receive mixed-up data | Colliding result prefixes or incorrect child map/prefix |
+| Extra comma between fragments | Separator ownership not agreed upon |
+| A fragment change affects multiple queries | Shared contract and dependencies not checked |
+| `status` property has a value yet `#{status}` does not receive it | Confused include property with Java parameter |
+| Real SQL is hard to understand | Too many include layers or too many structural properties |
 
-Sửa đúng giai đoạn: lỗi cấu trúc include cần xem cấu hình và cách mở rộng; lỗi giá trị đầu vào cần xem Mapper parameter và placeholder. Đừng đổi qua lại `${...}` với `#{...}` mà chưa xác định phần đó là identifier hay dữ liệu.
+Fix at the right phase: include structural errors require checking configuration and expansion; input value errors require checking Mapper parameters and placeholders. Do not swap `${...}` and `#{...}` without first determining whether that part is an identifier or data.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1: alias nguồn thay đổi
+### Exercise 1: varying source alias
 
-Tạo fragment cột nhân viên có `sourceAlias`. Dùng nó trong hai truy vấn với alias `e` và `employee_row`, giữ nhãn đầu ra ổn định để dùng cùng resultMap.
+Create an employee column fragment that takes `sourceAlias`. Use it in two queries with aliases `e` and `employee_row`, keeping output labels stable to share the same `resultMap`.
 
-### Bài tập 2: hai vai trò trong một kết quả
+### Exercise 2: two roles in one result
 
-Một đơn hàng có người mua và người bán từ cùng bảng. Tạo fragment nhận alias và outputPrefix, rồi lập bảng các nhãn cần có cho hai association dùng prefix khác nhau.
+An order has a buyer and a seller from the same table. Create a fragment accepting an alias and `outputPrefix`, then tabulate the required labels for two associations using different prefixes.
 
-### Bài tập 3: phân biệt hai loại tham số
+### Exercise 3: distinguishing two kinds of parameters
 
-Cho fragment `${sourceAlias}.status = #{status}`. Xác định giá trị nào thuộc include property, giá trị nào thuộc phương thức Mapper và vì sao truyền `<property name="status" value="ACTIVE" />` chưa tạo được một tham số Java cùng tên.
+Given the fragment `${sourceAlias}.status = #{status}`. Identify which value belongs to an include property, which belongs to a Mapper method, and why passing `<property name="status" value="ACTIVE" />` does not create a Java parameter of the same name.
 
-### Bài tập 4: truyền tiếp thuộc tính
+### Exercise 4: forwarding properties
 
-Viết một include bọc ngoài nhận `tableAlias`, sau đó chuyển thành `sourceAlias` cho fragment con. Vẽ đường đi của giá trị và giải thích thời điểm từng bước được giải quyết.
+Write an outer wrapper include receiving `tableAlias`, then forwarding it as `sourceAlias` to a child fragment. Draw the value flow and explain when each step is resolved.
 
-### Bài tập 5: tìm lỗi hợp đồng
+### Exercise 5: finding a contract error
 
-Một nơi include đổi outputPrefix từ `product_` thành `item_` nhưng giữ nguyên resultMap. Viết các kỳ vọng cấu trúc và dữ liệu giúp phát hiện lỗi dù truy vấn SQL vẫn trả một dòng.
+An include site changes `outputPrefix` from `product_` to `item_` while keeping the same `resultMap`. Write structural and data expectations that detect the error even though the SQL query still returns one row.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Thuộc tính trong `<include>` dùng để điều chỉnh fragment bằng những giá trị cấu hình tĩnh, chẳng hạn alias nguồn và tiền tố nhãn. Chúng không phải đối số JDBC và không tự xuất hiện như thuộc tính của đối tượng tham số runtime.
+Properties inside `<include>` adjust a fragment using static configuration values such as source aliases and label prefixes. They are not JDBC arguments and do not automatically appear as properties of the runtime parameter object.
 
-Giữ phần cấu trúc có chủ sở hữu rõ trong Mapper, tiếp tục dùng `#{...}` cho dữ liệu của mỗi lần gọi và kiểm chứng cả SQL mở rộng lẫn kết quả ở các nơi dùng chung. Tái sử dụng có ích khi nó giữ hợp đồng dễ hiểu, dễ đối chiếu và ít phụ thuộc ngầm.
+Keep structural parts clearly owned within the Mapper, continue using `#{...}` for per-call data, and verify both the expanded SQL and the results across shared usage sites. Reuse is valuable when it keeps contracts easy to understand, easy to cross-check, and low in implicit dependencies.

@@ -1,35 +1,35 @@
-# Mã thông báo, tham số và nội dung dự phòng
+# Message Codes, Arguments, and Fallback Content
 
-Trong một ứng dụng **Spring Web Flow (SWF)**, người dùng có thể nhập form, gặp lỗi chuyển kiểu, quay lại một `view-state`, nhận cảnh báo hết chỗ rồi xác nhận đặt lịch. Các màn hình phải hiển thị thông báo có ý nghĩa bằng **ngôn ngữ của người dùng**, kể cả khi thiếu bản dịch của một mã. Viết thẳng một chuỗi tiếng Việt trong service khiến việc mở rộng sang tiếng Anh, chỉnh nội dung hay kiểm thử trở nên khó khăn. Giải pháp là tạo **mã thông báo** (message code), **tham số** (arguments) và **nội dung dự phòng** (fallback/default text).
+In a **Spring Web Flow (SWF)** application, a user can fill out a form, hit a type conversion error, return to a `view-state`, receive a low-capacity warning, and then confirm a booking. Screens must display meaningful messages in the **user's language**, even when a translation for a specific key is missing. Hardcoding a Vietnamese string in a service makes expanding to English, editing copy, or testing difficult. The solution is to use **message codes**, **arguments**, and **fallback/default text**.
 
-Bài thuộc chương **Thông báo và ngôn ngữ** của module `SPRING_WEB_FLOW`. Trọng tâm là API `MessageContext` và `MessageBuilder` của Web Flow, tích hợp `MessageSource` của Spring, cách tổ chức `messages.properties` cho một flow và cách kiểm chứng thông báo sau validation, redirect, đổi locale hay thiếu key. Ví dụ giả định **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC**; với SWF 2.5 hoặc 4.x, đối chiếu Javadoc của đúng phiên bản khi áp dụng.
+This lesson belongs to the **Messages and Internationalization** chapter of the `SPRING_WEB_FLOW` module. The focus is on Web Flow's `MessageContext` and `MessageBuilder` APIs, Spring `MessageSource` integration, organizing `messages.properties` for a flow, and verifying messages after validation, redirects, locale switches, or missing keys. Examples assume **Java 17 + Spring Framework 6.x + Spring Web Flow 3.x + Spring MVC**; for SWF 2.5 or 4.x, check the Javadoc for your exact version when applying.
 
-> Trong bài, “mã thông báo” có nghĩa là **key tra cứu bản dịch**, chẳng hạn `booking.visitDate.required`. Nó không phải token xác thực, CSRF token, session ID hay execution key.
+> In this lesson, "message code" means a **translation lookup key**, such as `booking.visitDate.required`. It is not an auth token, CSRF token, session ID, or execution key.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **message code, message arguments, locale và default text**.
-2. Ghi thông báo có severity `info`, `warning`, `error` và gắn với field thông qua `MessageContext`.
-3. Sử dụng `MessageBuilder.code`, `codes`, `arg`, `resolvableArg` và `defaultText`.
-4. Tổ chức bundle theo `messages.properties`, `messages_vi.properties` và `messages_en.properties` cho từng flow hoặc dùng `MessageSource` chung của ứng dụng.
-5. Hiểu thứ tự fallback của mã cụ thể, mã tổng quát, bản dịch theo locale và nội dung dự phòng, đồng thời nhận diện các điểm phụ thuộc cấu hình.
-6. Cấu hình và kiểm thử lỗi `typeMismatch` sinh tự động khi bind form.
-7. Đảm bảo thông báo đúng ngôn ngữ sau redirect, khi người dùng đổi locale, mở nhiều tab hoặc gặp lỗi nghiệp vụ.
+1. Explain the roles of **message codes, message arguments, locale, and default text**.
+2. Record messages with `info`, `warning`, and `error` severities and attach them to fields via `MessageContext`.
+3. Use `MessageBuilder.code`, `codes`, `arg`, `resolvableArg`, and `defaultText`.
+4. Organize bundles into `messages.properties`, `messages_vi.properties`, and `messages_en.properties` per flow or using a shared application `MessageSource`.
+5. Understand fallback ordering across specific codes, generic codes, locale translations, and default text, while identifying configuration-dependent aspects.
+6. Configure and test `typeMismatch` errors automatically generated during form binding.
+7. Ensure messages appear in the right language after redirects, when users switch locales, open multiple tabs, or encounter business errors.
 
-## 2. Bốn thành phần của một thông báo được bản địa hóa
+## 2. Four Components of a Localized Message
 
-Xét thông báo khi người dùng chọn ngày `2026-02-28` đã qua:
+Consider the message when a user selects a past date `2026-02-28`:
 
-| Thành phần | Giá trị ví dụ | Nhiệm vụ |
+| Component | Example value | Responsibility |
 | --- | --- | --- |
-| **Code** | `booking.visitDate.notFuture` | Khóa ổn định để tra bản dịch |
-| **Arguments** | `"2026-02-28"` | Dữ liệu thay đổi theo request, gán vào `{0}` |
-| **Locale** | `vi-VN` hoặc `en-US` | Xác định ngôn ngữ/cách định dạng |
-| **Default text** | `Ngày đã chọn không hợp lệ.` | Nội dung dùng khi không tìm thấy code trong nguồn thông báo |
+| **Code** | `booking.visitDate.notFuture` | Stable key for looking up translations |
+| **Arguments** | `"2026-02-28"` | Request-specific data, inserted into `{0}` |
+| **Locale** | `vi-VN` or `en-US` | Determines language and formatting |
+| **Default text** | `The selected date is invalid.` | Content used when the code is not found in the message source |
 
-Một mã có thể cho ra các câu khác nhau:
+One code can produce different sentences:
 
 ~~~properties
 # messages_vi.properties
@@ -41,73 +41,73 @@ booking.visitDate.notFuture=Ngày {0} phải sau hôm nay.
 booking.visitDate.notFuture=The date {0} must be after today.
 ~~~
 
-Tham số `{0}` được chèn vào bản dịch theo chỉ số, không cần nối chuỗi cứng trong Java. Với cùng mã và giá trị, đầu ra phụ thuộc locale:
+Placeholder `{0}` is substituted into the translation by index, without hardcoding string concatenation in Java. With the same code and value, the output depends on the locale:
 
-| Locale | Kết quả minh họa |
+| Locale | Illustrative output |
 | --- | --- |
 | `vi-VN` | Ngày 2026-02-28 phải sau hôm nay. |
 | `en-US` | The date 2026-02-28 must be after today. |
 
-Ví dụ chỉ minh họa kỹ thuật thay tham số; ngày cụ thể có hợp lệ hay không do **validator tại thời điểm request** quyết định. Thông báo không thực hiện validation.
+This example only illustrates parameter substitution; whether a specific date is valid is decided by the **validator at request time**. Messages do not perform validation.
 
-## 3. Đường đi của một thông báo trong Web Flow
+## 3. Path of a Message in Web Flow
 
 ~~~mermaid
 flowchart LR
     A["HTTP request / event next"] --> B["View-state binding"]
     B --> C["Validator / Action"]
     C --> D["MessageBuilder: code + args + defaultText"]
-    D --> E["MessageContext của flow"]
-    E --> F["MessageSource / bundle theo Locale"]
-    F --> G["Message đã resolve"]
-    G --> H["Render lỗi field, cảnh báo hoặc thông tin"]
+    D --> E["Flow MessageContext"]
+    E --> F["MessageSource / bundle by Locale"]
+    F --> G["Resolved Message"]
+    G --> H["Render field error, warning, or info"]
 ~~~
 
-**`MessageContext`** là vùng ghi nhận các thông báo phát sinh trong quá trình flow execution. Nó có thể chứa thông báo từ validator, action và lỗi binding do framework tạo. Theo tài liệu Web Flow, thông báo trong context **được giữ qua redirect của flow** để view đích render; tuy vậy đây không phải kho lưu thông báo vĩnh viễn. Khi execution kết thúc, hết hạn hoặc view không còn phù hợp, ứng dụng cần thiết kế đường hiển thị kết quả khác.
+**`MessageContext`** is the area recording messages emitted during a flow execution. It can hold messages from validators, actions, and binding errors produced by the framework. According to Web Flow documentation, messages in the context **are preserved across flow redirects** so the target view can render them; however, it is not a permanent message store. When the execution ends, expires, or the view is no longer applicable, the application needs another way to present results.
 
-**`MessageBuilder`** chỉ mô tả cách tạo thông báo; khi thêm vào `MessageContext`, thông báo được resolve bằng `MessageSource` được cấu hình. Điều này tách **logic nghiệp vụ quyết định lỗi** khỏi **nội dung ngôn ngữ**.
+**`MessageBuilder`** only describes how to construct a message; once added to `MessageContext`, the message is resolved using the configured `MessageSource`. This separates **business logic deciding errors** from **language content**.
 
-### 3.1. Phân biệt các cơ chế dễ nhầm
+### 3.1. Distinguishing Easily Confused Mechanisms
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 | --- | --- | --- |
-| `MessageContext` (Web Flow) | Tập thông báo trong quá trình xử lý flow | “Ngày nhận phòng không hợp lệ” gắn với field |
-| `MessageSource` (Spring) | Tra nội dung theo code/arguments/locale | `booking.visitDate.required` → câu tiếng Việt |
-| `resourceBundle` (EL của Web Flow) | Truy cập bundle từ flow/view | Tra tiêu đề, nhãn hoặc thông báo tĩnh |
-| `flashScope` (Web Flow) | Scope ngắn hạn cho dữ liệu qua lần render | Một chuỗi trạng thái được lưu cho view kế tiếp |
-| Flash attributes (Spring MVC) | Chuyển model attributes qua redirect MVC | Thông báo sau POST controller |
-| `BindingResult` (Spring MVC) | Kết quả binding/validation model | `typeMismatch` hoặc `NotBlank` |
+| `MessageContext` (Web Flow) | Message collection during flow processing | "Invalid check-in date" attached to a field |
+| `MessageSource` (Spring) | Resolves content by code/arguments/locale | `booking.visitDate.required` → English/Vietnamese sentence |
+| `resourceBundle` (Web Flow EL) | Access bundles from flow/view | Look up titles, labels, or static messages |
+| `flashScope` (Web Flow) | Short-lived scope for data across a render | A status string stored for the next view |
+| Flash attributes (Spring MVC) | Pass model attributes across an MVC redirect | Message after a controller POST |
+| `BindingResult` (Spring MVC) | Model binding/validation results | `typeMismatch` or `NotBlank` |
 
-Không coi chúng là một object. `MessageContext` có hành vi sống qua redirect riêng của Web Flow; không cần phải sao chép mọi message sang `HttpSession` hay MVC flash attributes.
+Do not treat these as the same object. `MessageContext` has Web Flow's own redirect-preservation behavior; you do not need to copy every message into `HttpSession` or MVC flash attributes.
 
-## 4. Severity và vị trí hiển thị
+## 4. Severity and Display Location
 
-Web Flow chủ yếu dùng ba nhóm mức độ cho thông báo giao diện:
+Web Flow primarily uses three severity groups for UI messages:
 
-| Severity | Builder API | Khi nào dùng | Trình bày gợi ý |
+| Severity | Builder API | When to use | Suggested presentation |
 | --- | --- | --- | --- |
-| Thông tin | `info()` | Đã tiếp nhận yêu cầu, lưu nháp thành công | Thông báo trạng thái thông thường |
-| Cảnh báo | `warning()` | Dịch vụ sắp hết chỗ, giá có thể thay đổi | Nêu rủi ro và bước tiếp theo |
-| Lỗi | `error()` | Ngày sai định dạng, trường bắt buộc trống | Đặt cạnh field và tóm tắt lỗi |
+| Info | `info()` | Request received, draft saved successfully | Normal status notice |
+| Warning | `warning()` | Service nearly full, price may change | Highlight risk and next step |
+| Error | `error()` | Malformed date, required field blank | Place near field and error summary |
 
-Javadoc `MessageBuilder` cũng có `fatal()`; hãy kiểm tra API và chiến lược hiển thị của phiên bản SWF đang dùng trước khi triển khai mức severity đặc biệt này. Trong những flow form thông thường, ba mức trên là đủ.
+The `MessageBuilder` Javadoc also includes `fatal()`; check the API and rendering strategy of your SWF version before adopting this special severity level. In typical form flows, the three levels above suffice.
 
-**Gắn nguồn (source)** để lỗi xuất hiện đúng vị trí. Ví dụ `source("visitDate")` cho phép view tìm các lỗi của trường `visitDate`, còn thông báo không có source thường phù hợp làm banner tổng quát. Source là **định danh field hoặc object**, không phải mã i18n; `source("visitDate")` và `code("booking.visitDate.required")` có vai trò khác nhau.
+**Attach a source** so errors appear in the right place. For example, `source("visitDate")` lets the view find errors for the `visitDate` field, while messages without a source usually fit a general banner. Source is a **field or object identifier**, not an i18n code; `source("visitDate")` and `code("booking.visitDate.required")` serve different roles.
 
-## 5. Các phương thức trọng tâm của MessageBuilder
+## 5. Core Methods of MessageBuilder
 
-| API | Ý nghĩa | Ví dụ |
+| API | Meaning | Example |
 | --- | --- | --- |
-| `code("booking.required")` | Thêm một mã để tra cứu | Thông báo thiếu dữ liệu |
-| `codes("booking.date.required", "booking.required")` | Thêm nhiều mã theo thứ tự ưu tiên | Cụ thể trước, tổng quát sau |
-| `arg(value)` / `args(values...)` | Truyền dữ liệu thường vào `{0}`, `{1}` | Ngày, số suất, mã booking |
-| `resolvableArg("booking.field.visitDate")` | Tham số cũng được tra như mã bản dịch | Tên trường “ngày tham gia” |
-| `defaultText("...")` | Văn bản dự phòng nếu không resolve được mã | Câu có ý nghĩa khi thiếu bản dịch |
-| `source("visitDate")` | Gắn message với field | Lỗi hiển thị bên cạnh input |
-| `info()` / `warning()` / `error()` | Chọn mức độ | Banner/lỗi field |
-| `build()` | Tạo `MessageResolver` để thêm vào context | `messageContext.addMessage(...)` |
+| `code("booking.required")` | Adds a single lookup code | Missing data error |
+| `codes("booking.date.required", "booking.required")` | Adds multiple codes in priority order | Specific first, generic second |
+| `arg(value)` / `args(values...)` | Passes regular data into `{0}`, `{1}` | Date, seat count, booking code |
+| `resolvableArg("booking.field.visitDate")` | Argument is also resolved as a translation code | Field name "visit date" |
+| `defaultText("...")` | Fallback text if codes cannot be resolved | Meaningful sentence when translation is missing |
+| `source("visitDate")` | Attaches message to a field | Error shown next to input |
+| `info()` / `warning()` / `error()` | Selects severity | Banner/field error |
+| `build()` | Produces a `MessageResolver` to add to context | `messageContext.addMessage(...)` |
 
-Một đoạn Java hợp lệ về API, giả định nằm trong method có đối tượng `MessageContext messages`:
+A valid Java snippet using the API, assuming it sits inside a method receiving `MessageContext messages`:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -118,34 +118,34 @@ messages.addMessage(new MessageBuilder()
     .source("visitDate")
     .codes("booking.visitDate.required", "booking.form.required")
     .resolvableArg("booking.field.visitDate")
-    .defaultText("Vui lòng nhập ngày tham gia.")
+    .defaultText("Please enter a visit date.")
     .build());
 ~~~
 
-Trong ví dụ này, resolver thử mã `booking.visitDate.required` trước; nếu không tìm thấy, thử `booking.form.required`. Tham số đầu tiên được resolve từ `booking.field.visitDate` khi cần, để bản dịch tổng quát có thể nói “Trường ngày tham gia là bắt buộc”. Nếu không giải quyết được các mã, `defaultText` là phương án cuối cùng.
+In this example, the resolver tries `booking.visitDate.required` first; if missing, it tries `booking.form.required`. The first argument is resolved from `booking.field.visitDate` when needed, so the generic translation can say "The visit date field is required". If none of the codes resolve, `defaultText` is the last resort.
 
-### 5.1. `arg` khác `resolvableArg` thế nào?
+### 5.1. How Does `arg` Differ from `resolvableArg`?
 
-Khi truyền:
+When passing:
 
 ~~~java
 .arg("booking.field.visitDate")
 ~~~
 
-thì `{0}` thường là **chuỗi literal** `booking.field.visitDate`. Nhưng với:
+then `{0}` is normally the **literal string** `booking.field.visitDate`. But with:
 
 ~~~java
 .resolvableArg("booking.field.visitDate")
 ~~~
 
-Spring có thể tra chính mã này qua `MessageSource` để lấy “ngày tham gia” hoặc “visit date”. Kỹ thuật này hữu ích khi muốn viết **một thông báo chung cho nhiều field**.
+Spring can look up that key itself via `MessageSource` to get "visit date" or "ngày tham gia". This technique is useful when writing **one generic message shared across multiple fields**.
 
-Nếu đối số là số lượng `2` hoặc mã đơn hàng đã tạo, hãy dùng `arg(2)` hay `arg(bookingCode)`. Không dùng `resolvableArg` cho mọi chuỗi đầu vào người dùng: các giá trị tùy ý không phải message code và có thể tạo kết quả khó đoán.
+If the argument is a count `2` or a generated order code, use `arg(2)` or `arg(bookingCode)`. Do not use `resolvableArg` for arbitrary user input strings: arbitrary values are not message codes and can produce unpredictable results.
 
-### 5.2. Nhiều tham số có thứ tự
+### 5.2. Multiple Ordered Arguments
 
 ~~~properties
-booking.capacity.limit=Tối đa {0,number,integer} khách cho dịch vụ {1}.
+booking.capacity.limit=At most {0,number,integer} guests can join {1}.
 ~~~
 
 ~~~java
@@ -154,36 +154,36 @@ messages.addMessage(new MessageBuilder()
     .code("booking.capacity.limit")
     .arg(4)
     .arg("Workshop A")
-    .defaultText("Số lượng khách vượt giới hạn.")
+    .defaultText("Guest count exceeds the limit.")
     .build());
 ~~~
 
-`{0}` là số `4`, `{1}` là tên dịch vụ. Việc đổi thứ tự trong bản dịch phải giữ đúng ý nghĩa tham số; nên ghi rõ “argument contract” trong tài liệu của mỗi code có tham số.
+`{0}` is the number `4`, and `{1}` is the service name. Reordering placeholders in translations must preserve each argument's meaning; document the "argument contract" for every parameterized code.
 
-## 6. Quy ước đặt mã thông báo
+## 6. Message Code Naming Conventions
 
-Nên dùng các key có **ngữ nghĩa ổn định**, chẳng hạn:
+Use keys with **stable semantics**, for example:
 
-| Nhóm | Ví dụ | Ngữ cảnh |
+| Category | Example | Context |
 | --- | --- | --- |
-| Nhãn và tiêu đề | `booking.review.title` | Tiêu đề màn hình review |
-| Field label | `booking.field.visitDate` | Tên trường ngày tham gia |
-| Validation cụ thể | `booking.visitDate.required` | Bắt buộc nhập ngày |
-| Validation chung | `booking.form.required` | Một field bất kỳ bị thiếu |
-| Lỗi binding | `booking.visitDate.typeMismatch` | Không parse được ngày |
-| Nghiệp vụ | `booking.slot.unavailable` | Dịch vụ hết chỗ |
-| Thành công | `booking.confirmed` | Đặt chỗ được xác nhận |
-| Hệ thống | `common.error.unexpected` | Lỗi chung có thể thử lại |
+| Labels and titles | `booking.review.title` | Review screen heading |
+| Field label | `booking.field.visitDate` | Name of the visit date field |
+| Specific validation | `booking.visitDate.required` | Date is required |
+| Generic validation | `booking.form.required` | Any field is missing |
+| Binding error | `booking.visitDate.typeMismatch` | Cannot parse date |
+| Business rule | `booking.slot.unavailable` | Service is out of capacity |
+| Success | `booking.confirmed` | Reservation confirmed |
+| System | `common.error.unexpected` | General retryable error |
 
-Đặt code theo **module/feature + ngữ nghĩa + loại**, không đặt theo câu đang dịch. Ví dụ `booking.confirmed` vẫn đúng nếu biên tập nội dung tiếng Việt từ “Đã xác nhận” sang “Đặt chỗ thành công”.
+Name codes by **module/feature + meaning + kind**, not by the translated wording. For example, `booking.confirmed` remains valid even if copy editors change the wording from "Confirmed" to "Reservation successful".
 
-Những mã gắn với field cần khớp naming của binder hoặc được adapter chuyển đổi có chủ đích. Mã tổng quát nên được tái sử dụng có kiểm soát, tránh một code `error` cho mọi sự cố khiến nội dung không rõ ràng.
+Field-attached codes should match binder naming or be intentionally mapped by an adapter. Generic codes should be reused carefully, avoiding a single `error` code for everything that leaves users confused.
 
-Không dùng dữ liệu tùy ý từ request làm message code: một key phải đến từ **mã được xác định trong source code hoặc policy đã kiểm soát**, còn dữ liệu động đi qua arguments.
+Never use arbitrary request data as a message code: a key must come from **codes defined in source code or controlled policy**, while dynamic data passes through arguments.
 
-## 7. Tổ chức message bundles theo flow và ứng dụng
+## 7. Organizing Message Bundles by Flow and Application
 
-Spring Web Flow hỗ trợ **bundle riêng cho một flow**: đặt các file `messages.properties` cạnh file định nghĩa flow, ví dụ:
+Spring Web Flow supports **per-flow bundles**: place `messages.properties` files next to the flow definition file, for example:
 
 ~~~text
 src/main/resources/
@@ -198,11 +198,11 @@ src/main/resources/
   messages_en.properties
 ~~~
 
-Nhóm ở `flows/booking/` là **bundle của flow**, được Web Flow tìm theo convention nêu trong reference. Nhóm ở root classpath thường là **bundle chung của ứng dụng** do Spring Boot/Spring MVC cấu hình. Khi cần tra key từ nhiều nguồn, thứ tự tìm và cơ chế fallback cụ thể phụ thuộc việc registry, `MessageSource` và các parent sources được cấu hình thế nào; nên viết test cho từng key đang dùng thay vì phỏng đoán precedence.
+The group in `flows/booking/` is the **flow bundle**, discovered by Web Flow by the convention described in the reference guide. The group at the classpath root is typically the **application-wide bundle** configured by Spring Boot/Spring MVC. When keys can come from multiple sources, exact lookup order and fallback depend on how the registry, `MessageSource`, and parent sources are configured; write tests for your keys rather than guessing precedence.
 
-### 7.1. Bundle gốc — `flows/booking/messages.properties`
+### 7.1. Root Bundle — `flows/booking/messages.properties`
 
-Bundle gốc có thể chứa nội dung dự phòng theo ngôn ngữ mặc định của sản phẩm. Trong ví dụ chọn **tiếng Anh** để thể hiện rõ khi thiếu một key tiếng Việt:
+The root bundle can hold fallback content in the product's default language. This example chooses **English** to make it obvious when a Vietnamese key is missing:
 
 ~~~properties
 booking.review.title=Review reservation
@@ -220,7 +220,7 @@ typeMismatch=The {0} field has an invalid value.
 common.error.unexpected=We could not finish the request. Please try again.
 ~~~
 
-### 7.2. Tiếng Việt — `flows/booking/messages_vi.properties`
+### 7.2. Vietnamese — `flows/booking/messages_vi.properties`
 
 ~~~properties
 booking.review.title=Xem lại đặt chỗ
@@ -238,15 +238,15 @@ typeMismatch=Giá trị của trường {0} không đúng định dạng.
 common.error.unexpected=Không thể hoàn tất yêu cầu. Hãy thử lại.
 ~~~
 
-### 7.3. Tiếng Anh — `flows/booking/messages_en.properties`
+### 7.3. English — `flows/booking/messages_en.properties`
 
-Nếu sản phẩm có phương ngữ tiếng Anh cần tùy biến, thêm file `messages_en.properties` (ví dụ thay “reservation” bằng “booking”). Nếu không cần biến thể, **bundle gốc bằng tiếng Anh đã đủ cho fallback cơ bản**. Có thể thêm `messages_en_US.properties` hoặc `messages_vi_VN.properties` cho cách diễn đạt riêng theo vùng, nhưng chỉ khi có nhu cầu.
+If your product has English regional variants that need customization, add `messages_en.properties` (for instance, replacing "reservation" with "booking"). If no variant is needed, **an English root bundle suffices for basic fallback**. You can add `messages_en_US.properties` or `messages_vi_VN.properties` for regional phrasing, but only when needed.
 
-**Luôn có `messages.properties`**, kể cả khi phần lớn nội dung nằm trong file ngôn ngữ. Spring Boot chỉ tự cấu hình global message source khi tìm thấy default bundle theo các basename đã chỉ định; Web Flow cũng khuyến nghị bundle mặc định cho flow.
+**Always include `messages.properties`**, even if most text lives in language-specific files. Spring Boot auto-configures the global message source only when it finds a default bundle at the specified basenames; Web Flow also recommends a default bundle per flow.
 
-### 7.4. Bundle chung với Spring Boot
+### 7.4. Shared Bundles with Spring Boot
 
-Ví dụ `application.properties`:
+Example `application.properties`:
 
 ~~~properties
 spring.messages.basename=messages
@@ -254,30 +254,30 @@ spring.messages.encoding=UTF-8
 spring.messages.fallback-to-system-locale=false
 ~~~
 
-`spring.messages.basename` áp dụng cho message source do **Spring Boot** tự cấu hình, không phải đường dẫn bắt buộc để Web Flow tìm bundle đặt cạnh flow XML. Nếu ứng dụng sử dụng đồng thời hai loại, kiểm tra nơi key được tìm khi có trùng tên và nơi defaultText được áp dụng.
+`spring.messages.basename` applies to the message source auto-configured by **Spring Boot**, not a required path for Web Flow to find bundles placed beside flow XML. If the application uses both, check where keys are resolved on name collisions and where `defaultText` applies.
 
-Tắt `fallback-to-system-locale` giúp tránh máy chủ production tình cờ dùng ngôn ngữ hệ điều hành khác với chính sách ứng dụng. Cấu hình này tác động tới message source do Boot quản lý; kiểm tra riêng nếu flow tạo hierarchy message source khác.
+Disabling `fallback-to-system-locale` prevents production servers from accidentally using an OS locale that differs from application policy. This setting affects the Boot-managed message source; verify separately if a flow builds another message source hierarchy.
 
-## 8. Hiểu chính xác các tầng fallback
+## 8. Understanding Fallback Layers Accurately
 
-“Fallback” có thể xảy ra ở **hai chiều khác nhau**: thử **mã thay thế** và thử **bundle/locale thay thế**. Sau đó mới đến nội dung `defaultText` nếu không resolve được mã.
+"Fallback" can occur along **two distinct axes**: trying **alternative codes** and trying **alternative bundles/locales**. Only after code lookup fails does `defaultText` apply.
 
 ~~~mermaid
 flowchart TD
-    A["MessageBuilder.codes(codeCụThể, codeChung)"] --> B{"Code cụ thể có trong nguồn thông báo?"}
-    B -->|"Có"| C["Resolve theo Locale rồi thay tham số"]
-    B -->|"Không"| D{"Code chung có trong nguồn thông báo?"}
-    D -->|"Có"| C
-    D -->|"Không"| E{"Có defaultText?"}
-    E -->|"Có"| F["Hiển thị defaultText"]
-    E -->|"Không"| G["Phụ thuộc MessageSource/config: lỗi thiếu message hoặc lộ key"]
-    C --> H["Render thông báo"]
+    A["MessageBuilder.codes(specificCode, genericCode)"] --> B{"Specific code in message source?"}
+    B -->|"Yes"| C["Resolve by Locale and substitute args"]
+    B -->|"No"| D{"Generic code in message source?"}
+    D -->|"Yes"| C
+    D -->|"No"| E{"defaultText provided?"}
+    E -->|"Yes"| F["Display defaultText"]
+    E -->|"No"| G["Depends on MessageSource/config: missing message error or raw key"]
+    C --> H["Render message"]
     F --> H
 ~~~
 
-Sơ đồ chỉ đơn giản hóa mức code. Với **mỗi code**, `MessageSource` có thể tìm bản dịch qua thứ tự locale cụ thể, locale ít cụ thể hơn và bundle mặc định theo implementation/configuration. Do đó thứ tự tìm thực tế là sự kết hợp giữa **danh sách code** và **chuỗi locale fallback**, cùng hierarchy nguồn thông báo nếu có.
+This diagram simplifies code-level lookup. For **each code**, `MessageSource` may look up translations through a specific locale, a less specific locale, and the default bundle depending on its implementation/configuration. Thus the actual lookup order is a combination of the **code list**, the **locale fallback chain**, and any **message source hierarchy**.
 
-### 8.1. Fallback theo mức cụ thể của code
+### 8.1. Fallback by Code Specificity
 
 ~~~java
 new MessageBuilder()
@@ -285,68 +285,68 @@ new MessageBuilder()
     .source("visitDate")
     .codes("booking.visitDate.required", "booking.form.required")
     .resolvableArg("booking.field.visitDate")
-    .defaultText("Vui lòng nhập ngày tham gia.")
+    .defaultText("Please enter a visit date.")
     .build();
 ~~~
 
-Nếu `booking.visitDate.required` có mặt, thông báo riêng được chọn. Nếu key riêng bị thiếu nhưng `booking.form.required` có mặt, dùng câu tổng quát với tên field truyền vào. Chỉ khi **cả hai code đều không resolve được** mới dùng `defaultText`.
+If `booking.visitDate.required` exists, the specific message is chosen. If the specific key is missing but `booking.form.required` exists, the generic sentence with the resolved field name is used. Only when **both codes fail to resolve** is `defaultText` used.
 
-**Cảnh báo:** nếu code chung đang tồn tại trong bundle gốc bằng tiếng Anh mà code riêng thiếu ở `messages_vi.properties`, việc hiển thị có thể fallback sang tiếng Anh ở code riêng trước khi tới mã chung tiếng Việt tùy cách nguồn hợp nhất bundle và resolve locale. Vì vậy cần **kiểm thử thứ tự precedence cụ thể**, nhất là khi có nhiều basename/parent message source.
+**Warning:** if the generic code exists in the English root bundle while the specific code is missing from `messages_vi.properties`, rendering may fall back to English on the specific code before reaching the Vietnamese generic code, depending on how the source merges bundles and resolves locales. Therefore, **test the exact precedence order**, especially with multiple basenames or parent message sources.
 
-### 8.2. Fallback theo locale
+### 8.2. Fallback by Locale
 
-Với locale `vi-VN`, nguồn bundle theo convention có thể tìm:
+For locale `vi-VN`, bundle sources by convention may search:
 
 ~~~text
-messages_vi_VN.properties   (nếu có)
-messages_vi.properties      (nếu có)
-messages.properties         (bundle gốc)
+messages_vi_VN.properties   (if present)
+messages_vi.properties      (if present)
+messages.properties         (root bundle)
 ~~~
 
-Các biến thể ngôn ngữ khác như `en-GB` hoặc `en-US` có chuỗi fallback tương ứng. Việc rơi về locale mặc định của JVM, parent message source hoặc một basename khác còn phụ thuộc cấu hình; không nên mô tả một thứ tự duy nhất như thể áp dụng cho mọi ứng dụng.
+Other regional variants like `en-GB` or `en-US` follow analogous fallback chains. Whether lookup falls back to the JVM default locale, a parent message source, or another basename depends on configuration; do not assume one universal order applies to every application.
 
-Ví dụ `booking.confirmed` có trong bundle tiếng Việt thì người dùng `vi-VN` thấy câu tiếng Việt. Nếu chưa dịch một key, hệ thống có thể dùng câu tiếng Anh từ bundle gốc. Đây là **dự phòng để không mất thông tin**; mục tiêu sản phẩm vẫn là dịch đủ các key xuất hiện trong hành trình quan trọng.
+For example, when `booking.confirmed` is present in the Vietnamese bundle, `vi-VN` users see the Vietnamese sentence. If a key has not been translated yet, the system can fall back to the English text in the root bundle. This is a **safety fallback to avoid blank output**; the product goal remains translating all keys shown in critical journeys.
 
-### 8.3. `defaultText` và `MessageSource.getMessage`
+### 8.3. `defaultText` and `MessageSource.getMessage`
 
-Trong Spring `MessageSource` có hai dạng quan trọng:
+Spring's `MessageSource` provides two important forms:
 
 ~~~java
 import java.util.Locale;
 import org.springframework.context.MessageSource;
 
-// Trả fallback đã cung cấp nếu key không tìm được.
+// Returns the supplied fallback if the key is not found.
 String label = messageSource.getMessage(
-    "booking.field.unknown", null, "Trường dữ liệu", Locale.forLanguageTag("vi-VN"));
+    "booking.field.unknown", null, "Data field", Locale.forLanguageTag("vi-VN"));
 
-// Dạng không có fallback: có thể ném NoSuchMessageException.
+// Form without fallback: may throw NoSuchMessageException.
 String title = messageSource.getMessage(
     "booking.review.title", null, Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Trong Web Flow, `MessageBuilder.defaultText` làm vai trò fallback cho một message resolver. Nếu không có `defaultText` và key không thể resolve, hành vi có thể dẫn đến lỗi không tìm thấy message hoặc lộ raw code, phụ thuộc cấu hình `MessageSource`. Không để thông báo quan trọng dựa vào may rủi.
+In Web Flow, `MessageBuilder.defaultText` acts as the fallback for a message resolver. Without `defaultText`, if a key cannot be resolved, behavior can result in a missing-message exception or an exposed raw code depending on `MessageSource` configuration. Do not leave critical messages up to chance.
 
-### 8.4. Không xem raw code là thông báo người dùng
+### 8.4. Never Treat Raw Codes as End-User Messages
 
-Cấu hình `useCodeAsDefaultMessage` của Spring message source có thể dùng code làm văn bản thay thế. Chế độ đó tiện lúc phát triển để nhìn thấy key thiếu, nhưng production nên có bản dịch hoặc fallback rõ ràng. Một thông báo như `booking.slot.unavailable` không giúp người dùng hiểu phải làm gì.
+Spring message source's `useCodeAsDefaultMessage` setting uses the code itself as fallback text. That mode is helpful during development to spot missing keys, but production should have proper translations or clear fallback messages. Showing `booking.slot.unavailable` does not tell users what to do.
 
-## 9. Tham số, MessageFormat và lỗi dấu nháy
+## 9. Arguments, MessageFormat, and Quote Pitfalls
 
-Spring thường sử dụng cú pháp `java.text.MessageFormat` khi format message có arguments:
+Spring commonly uses `java.text.MessageFormat` syntax when formatting messages with arguments:
 
-| Cú pháp | Ý nghĩa | Ví dụ |
+| Syntax | Meaning | Example |
 | --- | --- | --- |
-| `{0}` | Tham số thứ nhất | `bookingCode` |
-| `{1}` | Tham số thứ hai | `serviceName` |
-| `{0,number,integer}` | Số nguyên theo locale | `2` |
-| `{0,number,#,##0.00}` | Số có pattern | `1250.5` |
-| `{0,date,short}` | Ngày theo locale (với kiểu ngày phù hợp) | `java.util.Date` |
+| `{0}` | First argument | `bookingCode` |
+| `{1}` | Second argument | `serviceName` |
+| `{0,number,integer}` | Locale-formatted integer | `2` |
+| `{0,number,#,##0.00}` | Number with pattern | `1250.5` |
+| `{0,date,short}` | Locale-formatted date (with compatible date type) | `java.util.Date` |
 
-### 9.1. Ví dụ parameter contract ổn định
+### 9.1. Example of a Stable Parameter Contract
 
 ~~~properties
-booking.confirmed=Đã xác nhận đặt chỗ {0}.
-booking.capacity.limit=Tối đa {0,number,integer} khách được tham gia {1}.
+booking.confirmed=Reservation {0} was confirmed.
+booking.capacity.limit=At most {0,number,integer} guests can join {1}.
 ~~~
 
 ~~~java
@@ -354,11 +354,11 @@ messages.addMessage(new MessageBuilder()
     .info()
     .code("booking.confirmed")
     .arg("BK-2027-001")
-    .defaultText("Đặt chỗ đã được xác nhận.")
+    .defaultText("Reservation has been confirmed.")
     .build());
 ~~~
 
-Nếu thay mã `BK-2027-001` bằng ID khác, chỉ cần thay argument; các bản dịch không phải sửa. Khi có nhiều tham số, tài liệu API phải ghi rõ thứ tự và kiểu. Ví dụ:
+If `BK-2027-001` changes to another ID, only the argument changes; translations stay untouched. When there are multiple arguments, API docs must clearly state their order and types. For example:
 
 ~~~text
 booking.capacity.limit:
@@ -366,63 +366,63 @@ booking.capacity.limit:
   {1} = serviceTitle  (String)
 ~~~
 
-Không truyền `LocalDate` trực tiếp cho pattern `{0,date}` rồi mặc định rằng `MessageFormat` biết xử lý: một số cách format yêu cầu kiểu ngày tương thích với `java.util.Date`. Với `java.time`, có thể format bằng `DateTimeFormatter`/Spring Formatter trước khi truyền, hoặc dùng cơ chế format thích hợp cho loại đối tượng trong cấu hình đang dùng. Nhớ dùng cùng locale dự kiến khi format.
+Do not pass `LocalDate` directly to a `{0,date}` pattern and assume `MessageFormat` can handle it: some formatters require types compatible with `java.util.Date`. With `java.time`, format with `DateTimeFormatter`/Spring Formatter before passing, or use a formatter configured for that object type. Always use the expected locale when formatting.
 
-### 9.2. Dấu nháy đơn, ngoặc nhọn và nội dung không cố định
+### 9.2. Single Quotes, Braces, and Dynamic Content
 
-`MessageFormat` xem dấu nháy đơn `'` là ký hiệu escape ở nhiều vị trí. Nếu câu có dấu nháy đơn, đôi khi phải viết **hai dấu nháy đơn liên tiếp** trong pattern:
+`MessageFormat` treats a single quote `'` as an escape character in many places. If a sentence contains an apostrophe, you sometimes must write **two consecutive single quotes** in the pattern:
 
 ~~~properties
-# Khi MessageFormat xử lý pattern với tham số:
+# When MessageFormat processes a pattern with arguments:
 booking.example=It''s time to confirm {0}.
 ~~~
 
-Thông điệp ở mã trên sẽ hiển thị theo ý “It's time to confirm ...” khi được format. Với một message không có arguments, tùy thiết lập `alwaysUseMessageFormat` mà quá trình parse pattern có thể khác; hãy kiểm thử đúng cách `MessageSource` được cấu hình. Khi cần in dấu ngoặc nhọn literal, dùng quy tắc escape của `MessageFormat`, không giả định `{` và `}` luôn được giữ nguyên.
+That message renders as "It's time to confirm ..." when formatted. For a message without arguments, pattern parsing can vary depending on `alwaysUseMessageFormat`; test with your actual `MessageSource` configuration. When literal curly braces are needed, follow `MessageFormat` escaping rules rather than assuming `{` and `}` are always preserved verbatim.
 
-Nếu bản dịch dùng chuỗi có dấu nháy, số, phần trăm hoặc đơn vị tiền tệ, test **sau khi được resolve** để không chỉ so sánh chuỗi trong file properties.
+If translations contain apostrophes, numbers, percentages, or currencies, test them **after resolution** rather than merely comparing strings inside properties files.
 
-### 9.3. Phân biệt dữ liệu để format và nội dung cần bảo vệ
+### 9.3. Separating Formatting Data from Untrusted Content
 
-Các arguments có thể đến từ người dùng, ví dụ tên dịch vụ do họ tạo. Bản dịch là **template đáng tin cậy** trong source code; arguments là **dữ liệu không tin cậy** và phải được escape khi chèn vào HTML, attribute, JavaScript hoặc URL. Không tự nối HTML từ `message.text` và các input rồi render bằng cơ chế không escape.
+Arguments may come from users, such as a service name they created. Translations are **trusted templates** in source code; arguments are **untrusted data** and must be escaped when inserted into HTML, attributes, JavaScript, or URLs. Do not build raw HTML from `message.text` and inputs and render it unescaped.
 
-Không đưa mật khẩu, session ID, access token, địa chỉ hoặc thông tin nhạy cảm không cần thiết làm argument. Với thông báo về quyền truy cập, tránh hiển thị chi tiết bản ghi của người khác.
+Never pass passwords, session IDs, access tokens, addresses, or unnecessary sensitive details as arguments. For permission errors, avoid exposing details of someone else's record.
 
-## 10. Mã thông báo cho lỗi binding được Web Flow sinh tự động
+## 10. Message Codes for Auto-Generated Web Flow Binding Errors
 
-Web Flow có thể tự tạo lỗi khi dữ liệu từ form không thể bind vào property Java, ví dụ người dùng nhập `"abc"` cho số khách hoặc `"ngay-mai"` cho `LocalDate`. Với lỗi chuyển kiểu `typeMismatch`, reference mô tả cơ chế ưu tiên key gắn với **tên model và property**, sau đó có thể thử key tổng quát.
+Web Flow can automatically generate errors when form data cannot bind to a Java property, such as entering `"abc"` for guest count or `"tomorrow"` for a `LocalDate`. For `typeMismatch` conversion errors, the reference describes a lookup strategy prioritizing keys tied to **model name and property**, then falling back to generic keys.
 
-Ví dụ với class `Booking` có property `visitDate`:
+For example, with class `Booking` having property `visitDate`:
 
 ~~~properties
-# Lỗi cụ thể của một field/model:
-booking.visitDate.typeMismatch=Ngày phải theo dạng yyyy-MM-dd.
+# Specific error for a field/model:
+booking.visitDate.typeMismatch=Enter the date using yyyy-MM-dd.
 
-# Lỗi chung; tên field được truyền vào như argument {0}:
-typeMismatch=Giá trị của trường {0} không đúng định dạng.
+# Generic error; field name is passed as argument {0}:
+typeMismatch=The {0} field has an invalid value.
 ~~~
 
-| Khi nào | Key thường được thử | Nội dung dự kiến |
+| When | Key typically tried | Expected content |
 | --- | --- | --- |
-| `Booking.visitDate` nhận chuỗi sai kiểu | `booking.visitDate.typeMismatch` | Ngày phải theo dạng yyyy-MM-dd. |
-| Không có key riêng | `typeMismatch` | Giá trị của trường [tên field] không đúng định dạng. |
+| `Booking.visitDate` receives invalid type string | `booking.visitDate.typeMismatch` | Enter the date using yyyy-MM-dd. |
+| No specific key present | `typeMismatch` | The [field name] field has an invalid value. |
 
-**Tên key phải khớp cơ chế tạo error codes của phiên bản/mô hình thực tế.** Nếu class là `BookingForm`, tên object/model có thể khác `booking`; khi đó key cụ thể sẽ khác. Ngoài Web Flow error code resolver, Spring MVC Bean Validation có thể sinh các code theo thứ tự từ cụ thể đến tổng quát dựa trên `MessageCodesResolver`. Hãy quan sát code thực tế trong `BindingResult`/`MessageContext` trước khi “sửa” file properties bằng cách đoán tên.
+**Key names must match the error code generation mechanism of your actual version/model.** If the class is `BookingForm`, the object/model short name may differ from `booking`, changing the specific key. Beyond Web Flow's error code resolver, Spring MVC Bean Validation can also emit codes from specific to generic via `MessageCodesResolver`. Inspect the actual codes in `BindingResult`/`MessageContext` rather than guessing key names in properties files.
 
-### 10.1. Conversion error khác business validation error
+### 10.1. Conversion Errors vs. Business Validation Errors
 
-| Lỗi | Nơi phát hiện | Ví dụ message code |
+| Error | Where detected | Example message code |
 | --- | --- | --- |
-| Không parse được ngày | Binder/conversion | `booking.visitDate.typeMismatch` |
-| Ngày có kiểu hợp lệ nhưng đã qua | Validator | `booking.visitDate.notFuture` |
-| Số khách bằng 0 | Bean/business validation | `booking.guests.minimum` |
-| Slot vừa hết chỗ | Service | `booking.slot.unavailable` |
-| Không có quyền xem bản nháp | Authorization | `common.error.accessDenied` |
+| Date cannot be parsed | Binder/conversion | `booking.visitDate.typeMismatch` |
+| Date has valid type but is in the past | Validator | `booking.visitDate.notFuture` |
+| Guest count is 0 | Bean/business validation | `booking.guests.minimum` |
+| Slot just ran out of space | Service | `booking.slot.unavailable` |
+| No permission to view draft | Authorization | `common.error.accessDenied` |
 
-Không cần ép tất cả lỗi thành `typeMismatch`. Mỗi loại cần thông điệp phù hợp để người dùng biết **sửa dữ liệu**, **chọn lại dịch vụ** hay **đăng nhập/làm lại**.
+Do not force every error into `typeMismatch`. Each category needs an appropriate message so users know whether to **fix input format**, **pick another service**, or **sign in/retry**.
 
-### 10.2. Required binding và Bean Validation
+### 10.2. Required Binding and Bean Validation
 
-Trong XML:
+In XML:
 
 ~~~xml
 <view-state id="details" view="booking/details" model="booking">
@@ -433,13 +433,13 @@ Trong XML:
 </view-state>
 ~~~
 
-`required="true"` là yêu cầu của binder cho field; bên cạnh đó, `@NotNull` hoặc validator riêng có thể có code và thông báo riêng. Không suy rằng lỗi required luôn có key giống `typeMismatch` hoặc luôn là `NotNull`. Kiểm tra thực tế error code được tạo để chọn key đúng và tránh hiển thị **hai lỗi giống nhau** cho cùng một vấn đề.
+`required="true"` is a binder constraint on the field; alongside it, `@NotNull` or a custom validator may produce its own codes and messages. Do not assume required errors always share the same key as `typeMismatch` or always use `NotNull`. Check the actual generated error codes to configure the right keys and avoid showing **two identical errors** for the same issue.
 
-## 11. Ví dụ hoàn chỉnh về luồng và Action phát thông báo
+## 11. Complete Example of a Flow and Message-Emitting Action
 
-Giả sử một flow đặt lịch có model `Booking` với `LocalDate visitDate` và `String confirmationCode`. Validator phải kiểm tra ngày và service mới quyết định còn suất hay không.
+Suppose a booking flow has model `Booking` with `LocalDate visitDate` and `String confirmationCode`. A validator checks the date, and a service decides whether capacity remains.
 
-### 11.1. Java action tạo message code và fallback
+### 11.1. Java Action Creating Message Codes and Fallbacks
 
 ~~~java
 package com.example.booking.flow;
@@ -466,7 +466,7 @@ public class BookingMessageActions {
                 .source("visitDate")
                 .codes("booking.visitDate.required", "booking.form.required")
                 .resolvableArg("booking.field.visitDate")
-                .defaultText("Vui lòng nhập ngày tham gia.")
+                .defaultText("Please enter a visit date.")
                 .build());
             return false;
         }
@@ -477,7 +477,7 @@ public class BookingMessageActions {
                 .source("visitDate")
                 .code("booking.visitDate.notFuture")
                 .arg(date.toString())
-                .defaultText("Ngày đã chọn không hợp lệ.")
+                .defaultText("The selected date is invalid.")
                 .build());
             return false;
         }
@@ -489,7 +489,7 @@ public class BookingMessageActions {
             .warning()
             .code("booking.slot.unavailable")
             .arg(serviceName)
-            .defaultText("Dịch vụ tạm thời không còn chỗ.")
+            .defaultText("The service is temporarily unavailable.")
             .build());
     }
 
@@ -498,15 +498,15 @@ public class BookingMessageActions {
             .info()
             .code("booking.confirmed")
             .arg(bookingCode)
-            .defaultText("Đã xác nhận đặt chỗ.")
+            .defaultText("Reservation confirmed.")
             .build());
     }
 }
 ~~~
 
-Đây là class minh họa có thể đưa vào một ứng dụng khi đã định nghĩa `Booking` và bean `Clock`. Nó dùng `date.toString()` để đưa giá trị ISO thành argument String, tránh ngộ nhận rằng `MessageFormat` sẽ tự định dạng mọi kiểu `java.time`. Ở production, validator còn phải xem múi giờ của dịch vụ, quy tắc đặt lịch và giới hạn ngày.
+This illustrative class can be dropped into an application once `Booking` and a `Clock` bean are defined. It uses `date.toString()` to pass an ISO string argument, avoiding the misconception that `MessageFormat` automatically formats every `java.time` type. In production, the validator must also account for the service's time zone, booking rules, and date limits.
 
-Ví dụ bean `Clock`:
+Example `Clock` bean:
 
 ~~~java
 @Bean
@@ -515,9 +515,9 @@ Clock bookingClock() {
 }
 ~~~
 
-Nếu “hôm nay” được định nghĩa theo múi giờ Việt Nam, thay bằng `Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"))` và test bằng `Clock.fixed(...)`; không để hai tầng validation dùng múi giờ khác nhau.
+If "today" is defined in the Vietnam time zone, replace this with `Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"))` and test with `Clock.fixed(...)`; never let two validation layers use different time zones.
 
-### 11.2. Flow XML sử dụng biến đặc biệt `messageContext`
+### 11.2. Flow XML Using the Special Variable `messageContext`
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -543,13 +543,13 @@ Nếu “hôm nay” được định nghĩa theo múi giờ Việt Nam, thay b�
 </flow>
 ~~~
 
-Đây là một flow minh họa **điều hướng và thông báo**, chưa đủ logic commit thực tế. `Booking`, Spring MVC integration, view templates và validation rules phải được ứng dụng cung cấp. Kết quả đặt chỗ thật cần service kiểm tra quyền, tình trạng slot, transaction và idempotency.
+This flow illustrates **navigation and messaging**, not full commit logic. `Booking`, Spring MVC integration, view templates, and validation rules must be supplied by the application. A real booking outcome needs a service checking permissions, slot availability, transactions, and idempotency.
 
-Khi `validateVisitDate` trả `false`, action trên transition không cho flow chuyển thành công sang `review`; thông báo đã ghi ở `messageContext` phục vụ render lại `details`. Lỗi parse `visitDate` có thể phát sinh trước khi action chạy, khi đó framework phát message binding tương ứng.
+When `validateVisitDate` returns `false`, the transition action prevents the flow from moving to `review`; messages recorded in `messageContext` remain available when re-rendering `details`. Parse errors on `visitDate` can occur before the action runs, in which case the framework emits the corresponding binding message.
 
-### 11.3. Đọc thông báo theo source
+### 11.3. Reading Messages by Source
 
-`MessageContext` hỗ trợ:
+`MessageContext` supports:
 
 ~~~java
 org.springframework.binding.message.Message[] all =
@@ -561,11 +561,11 @@ org.springframework.binding.message.Message[] dateMessages =
 boolean hasErrors = messages.hasErrorMessages();
 ~~~
 
-`getAllMessages()` dùng cho một danh sách thông báo tổng quan; `getMessagesBySource("visitDate")` dùng để hiển thị lỗi bên cạnh field. Hãy phân biệt **thông báo field** với **thông báo global**, tránh mất lỗi global khi view chỉ render các field error.
+`getAllMessages()` serves an overall message list; `getMessagesBySource("visitDate")` displays errors next to a field. Distinguish **field messages** from **global messages** so global errors are not lost when a view only renders field errors.
 
-### 11.4. Resource bundle trong biểu thức flow
+### 11.4. Resource Bundle in Flow Expressions
 
-Web Flow cung cấp biến EL `resourceBundle` để đọc message resource, ví dụ:
+Web Flow exposes the EL variable `resourceBundle` to read message resources, for example:
 
 ~~~xml
 <on-entry>
@@ -574,188 +574,188 @@ Web Flow cung cấp biến EL `resourceBundle` để đọc message resource, v�
 </on-entry>
 ~~~
 
-Đây là **trích đoạn** trong một state có `<on-entry>`; cú pháp và phạm vi biến có thể được kiểm thử theo expression parser/config thực tế. Với nội dung tĩnh cần luôn theo locale hiện tại, ưu tiên tra code khi render view thay vì lưu sẵn chuỗi đã dịch vào `flowScope` trong thời gian dài.
+This is a **snippet** inside a state with `<on-entry>`; syntax and variable scope can be verified against your actual expression parser/config. For static copy that must always follow the current locale, prefer resolving codes when rendering the view rather than caching translated strings in `flowScope` long-term.
 
-## 12. Hiển thị thông báo bằng Spring MVC/Thymeleaf hoặc JSF
+## 12. Displaying Messages with Spring MVC/Thymeleaf or JSF
 
-Mã nguồn action đã ghi message, nhưng người dùng chỉ nhìn thấy khi **view render đúng phần chứa thông báo**. Cần kiểm tra cả lỗi field, cảnh báo global và thông tin xác nhận, đặc biệt khi flow render lại cùng state vì validation thất bại.
+Action code writes messages, but users only see them when **the view renders the message section properly**. Check field errors, global warnings, and confirmation notices, especially when the flow re-renders the same state after validation failure.
 
-### 12.1. Thông báo tĩnh trong Thymeleaf
+### 12.1. Static Messages in Thymeleaf
 
-Trong template Thymeleaf tích hợp Spring MVC, message expression tham chiếu code:
+In a Thymeleaf template integrated with Spring MVC, message expressions reference codes:
 
 ~~~html
-<h1 th:text="#{booking.review.title}">Xem lại đặt chỗ</h1>
+<h1 th:text="#{booking.review.title}">Review reservation</h1>
 <label for="visitDate" th:text="#{booking.field.visitDate}">
-    Ngày tham gia
+    Visit date
 </label>
 ~~~
 
-Đây là việc tra **message của view** theo locale và message source mà Thymeleaf dùng. Nó khác với việc thêm message resolver vào `MessageContext` của Web Flow. Hai cơ chế nên sử dụng **cùng mã/bản dịch hoặc bộ tài nguyên đã đồng bộ**, nhưng không tự mặc định chúng chia sẻ cùng một instance `MessageSource` khi ứng dụng cấu hình nhiều source.
+This looks up **view messages** via the locale and message source used by Thymeleaf. It differs from adding message resolvers to Web Flow's `MessageContext`. Both mechanisms should use **the same codes/translations or synchronized resource sets**, without assuming they automatically share the same `MessageSource` instance when an application configures multiple sources.
 
-### 12.2. Lỗi gắn với field của flow
+### 12.2. Flow Field Errors
 
-Một mẫu form dùng Spring binding trong Thymeleaf:
+A Thymeleaf form template using Spring binding:
 
 ~~~html
 <form method="post" th:action="${flowExecutionUrl}"
       th:object="${booking}">
     <label for="visitDate" th:text="#{booking.field.visitDate}">
-        Ngày tham gia
+        Visit date
     </label>
     <input id="visitDate" type="date" th:field="*{visitDate}">
 
     <p class="field-error" role="alert"
        th:if="${#fields.hasErrors('visitDate')}"
        th:errors="*{visitDate}">
-        Ngày không hợp lệ
+        Invalid date
     </p>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form>
 ~~~
 
-Đoạn mẫu giả định `MvcViewFactoryCreator` và cơ chế Spring Bean Binding/Thymeleaf được cấu hình để expose các lỗi field qua binding API của Spring. **Cần kiểm tra việc bridge từ Web Flow `MessageContext` tới view thực tế**: không phải mọi cấu hình ViewResolver đều tự đưa mọi loại message vào `#fields`.
+This sample assumes `MvcViewFactoryCreator` and Spring Bean Binding/Thymeleaf are configured to expose field errors through Spring's binding API. **Verify the bridge from Web Flow's `MessageContext` to your actual view**: not every `ViewResolver` configuration automatically propagates all message types into `#fields`.
 
-Nếu cần render message trực tiếp từ `MessageContext`, có thể dùng API `getAllMessages()` hoặc `getMessagesBySource("visitDate")` tại lớp view/adapter. Thiết kế CSS/HTML cần phân biệt error, warning và info; đảm bảo văn bản hiện được với người dùng bàn phím và công nghệ hỗ trợ, không chỉ đổi màu viền input.
+If you need to render messages directly from `MessageContext`, use `getAllMessages()` or `getMessagesBySource("visitDate")` at the view/adapter layer. CSS/HTML design should distinguish errors, warnings, and info; ensure text is accessible to keyboard users and assistive technologies rather than only changing an input border color.
 
-### 12.3. Hiển thị trong JSF
+### 12.3. Displaying in JSF
 
-Với Spring Faces/JSF, tài liệu Web Flow mô tả biến EL `resourceBundle`:
+With Spring Faces/JSF, Web Flow documentation describes the `resourceBundle` EL variable:
 
 ~~~xml
 <h:outputText value="#{resourceBundle.bookingConfirmed}"/>
 ~~~
 
-Nếu dùng JSF, xem cấu hình `FacesMessage`, component library, `spring-faces` và JSF version phù hợp với SWF đang chạy. Web Flow 3.x nằm trên Spring 6/Jakarta với JSF 4.0+, còn Web Flow 4.x cần thế hệ JSF mới hơn theo reference của dòng đó. Không lấy nguyên cách render của JSP/JSF gắn vào Thymeleaf mà không kiểm tra tích hợp tương ứng.
+When using JSF, check `FacesMessage`, your component library, `spring-faces`, and the JSF version compatible with your SWF release. Web Flow 3.x targets Spring 6/Jakarta with JSF 4.0+, while Web Flow 4.x requires a newer JSF generation per that branch's reference guide. Do not copy JSP/JSF rendering syntax directly into Thymeleaf without checking the corresponding integration.
 
-### 12.4. Thông báo lỗi ở cấp form
+### 12.4. Form-Level Error Messages
 
-Ngoài lỗi cụ thể `source("visitDate")`, flow có thể phát cảnh báo chung:
+Beyond field-specific errors like `source("visitDate")`, a flow can emit a general warning or error:
 
 ~~~java
 messages.addMessage(new MessageBuilder()
     .error()
     .code("common.error.unexpected")
-    .defaultText("Không thể hoàn tất yêu cầu. Hãy thử lại.")
+    .defaultText("We could not finish the request. Please try again.")
     .build());
 ~~~
 
-Thông báo trên không gắn `source`, phù hợp cho banner đầu form hoặc vùng lỗi chung. Trong UI, có thể hiển thị một bản tóm tắt lỗi kèm liên kết đến field bị sai. Không giấu thông báo global chỉ vì view đang tập trung render thông báo theo từng property.
+That message has no `source`, fitting a banner at the top of the form or a general error region. In the UI, you can show an error summary with links to invalid fields. Never hide global messages simply because a view focuses on per-property rendering.
 
-## 13. Locale, thay ngôn ngữ trong khi flow đang chạy và redirect
+## 13. Locale, Switching Languages Mid-Flow, and Redirects
 
-**Locale** là bối cảnh ngôn ngữ/khu vực được chọn cho request. Spring MVC có `LocaleResolver`/`LocaleContextResolver`, có thể dựa trên `Accept-Language`, cookie, session hoặc chính sách do ứng dụng cấu hình. Spring Web Flow dựa trên MVC/Servlet ở lớp web, nên cần kiểm tra locale được đưa vào message resolution trong từng request của execution.
+**Locale** is the language/region context selected for a request. Spring MVC provides `LocaleResolver`/`LocaleContextResolver`, which can rely on `Accept-Language`, cookies, session, or an application-configured policy. Since Spring Web Flow sits atop MVC/Servlet at the web layer, verify that the locale reaches message resolution on every request of an execution.
 
-### 13.1. Ba cách xác định locale thường gặp
+### 13.1. Three Common Locale Resolution Strategies
 
-| Cách | Nguồn | Cần lưu ý |
+| Strategy | Source | Watch out for |
 | --- | --- | --- |
-| `AcceptHeaderLocaleResolver` | Header `Accept-Language` của trình duyệt | Không phải nơi lưu lựa chọn ngôn ngữ tùy ý của người dùng |
-| `CookieLocaleResolver` | Cookie có locale do ứng dụng thiết lập | Cần chính sách cookie và HTTPS phù hợp |
-| `SessionLocaleResolver` | Thuộc tính trong HTTP session | Mất khi session kết thúc; cần xử lý khi người dùng logout |
+| `AcceptHeaderLocaleResolver` | Browser `Accept-Language` header | Does not store an explicit user language selection |
+| `CookieLocaleResolver` | Application-set locale cookie | Needs proper cookie policy and HTTPS |
+| `SessionLocaleResolver` | HTTP session attribute | Lost on session end; handle on logout |
 
-Nếu sử dụng `LocaleChangeInterceptor` với tham số như `lang=vi`, phải chọn resolver **có thể thay locale** và đảm bảo interceptor áp dụng cho các URL được Web Flow xử lý; resolver chỉ đọc header có thể không hỗ trợ `setLocale` theo cách mong đợi.
+If using `LocaleChangeInterceptor` with a parameter such as `lang=vi`, choose a resolver **that supports changing the locale** and ensure the interceptor applies to URLs handled by Web Flow; header-only resolvers may not support `setLocale` as expected.
 
-Ngôn ngữ giao diện không phải một kiểm tra phân quyền. Người dùng có thể thay query parameter `lang`, nhưng điều đó không được làm thay đổi danh tính, quyền sở hữu bản nháp hay kết quả giao dịch.
+Interface language is not an authorization check. Users can change the `lang` query parameter, but that must never alter identity, draft ownership, or transaction outcomes.
 
-### 13.2. Điều gì xảy ra khi người dùng đổi từ tiếng Việt sang tiếng Anh?
+### 13.2. What Happens When a User Switches from Vietnamese to English?
 
-Giả sử:
+Suppose:
 
-1. Người dùng mở `details` với locale `vi-VN`.
-2. Validation ghi code `booking.visitDate.required`, view hiển thị tiếng Việt.
-3. Người dùng đổi ngôn ngữ sang `en-US` rồi gửi lại form.
-4. Request mới phải resolve key theo locale được chọn và hiển thị tiếng Anh.
+1. The user opens `details` with locale `vi-VN`.
+2. Validation emits `booking.visitDate.required`; the view renders Vietnamese.
+3. The user switches language to `en-US` and submits the form again.
+4. The new request must resolve keys under the chosen locale and display English.
 
-Nếu ứng dụng **lưu chuỗi đã dịch** vào `flowScope` lúc bước 1, chuỗi đó có thể tiếp tục xuất hiện bằng tiếng Việt ở bước 4. Ưu tiên lưu **code + dữ liệu nghiệp vụ**, hoặc để `MessageContext` quản lý resolver theo semantics của Web Flow, rồi xác minh hành vi qua redirect và khi locale đổi.
+If the application **stored already-translated strings** in `flowScope` during step 1, that string may continue appearing in Vietnamese at step 4. Prefer storing **codes + domain data**, or letting `MessageContext` manage resolvers per Web Flow's semantics, then verify behavior across redirects and locale switches.
 
-Tài liệu SWF nói `MessageContext` giữ message qua redirect, nhưng điều đó **không cam kết mọi implementation sẽ dịch lại đã-resolve message khi đổi locale**. Trong test cần quan sát kết quả thực tế và quyết định có làm mới, clear hoặc tạo lại message theo request ngôn ngữ mới hay không.
+SWF docs state that `MessageContext` preserves messages across redirects, but that **does not guarantee every implementation re-translates already-resolved messages on a locale change**. In tests, observe actual behavior and decide whether to refresh, clear, or re-create messages upon a new language request.
 
-### 13.3. Locale không đồng nghĩa múi giờ
+### 13.3. Locale Is Not Time Zone
 
-`vi-VN` có thể là locale, còn `Asia/Ho_Chi_Minh` là time zone. Ngày tham gia là `LocalDate`, thời điểm thanh toán có thể là `Instant` hoặc `ZonedDateTime`. Nếu message có ngày/giờ động, phải biết giá trị đang là ngày lịch hay thời điểm tuyệt đối, format cho đúng locale **và** timezone.
+`vi-VN` is a locale, whereas `Asia/Ho_Chi_Minh` is a time zone. A visit date is a `LocalDate`, while a payment timestamp may be an `Instant` or `ZonedDateTime`. If a message includes dynamic dates/times, know whether the value is a calendar date or an absolute instant, and format for both the right locale **and** time zone.
 
-Đừng lấy ngày đã format để quyết định điều kiện nghiệp vụ; validation nên dùng object ngày/giờ đã được chuyển kiểu. Chỉ ở bước render mới đổi giá trị thành chuỗi phù hợp người dùng.
+Never use formatted date strings to evaluate business rules; validation must operate on parsed date/time objects. Convert values to user-facing strings only at render time.
 
-### 13.4. Fallback cho mã xác nhận sau khi flow kết thúc
+### 13.4. Fallback for Confirmation Codes After the Flow Ends
 
-Nếu người dùng xác nhận thành công, rồi execution kết thúc, việc quay lại URL cũ có thể không còn `MessageContext`. Do đó:
+If the user confirms successfully and the execution ends, revisiting the old URL may no longer have a `MessageContext`. Therefore:
 
-- Trang kết quả ngay sau flow có thể render mã `booking.confirmed` với confirmation code.
-- Với biên lai xem lại sau này, server đọc booking từ database và **tạo message theo locale của request hiện tại**.
-- Không lưu nguyên văn “Đã xác nhận...” như dữ liệu nghiệp vụ dài hạn; lưu mã/loại trạng thái và các giá trị cần thiết.
+- The result page right after the flow can render `booking.confirmed` with the confirmation code.
+- For viewing a receipt later, the server loads the booking from the database and **builds the message in the current request's locale**.
+- Do not persist raw translated text like "Đã xác nhận..." as long-term business data; store status codes/types and required values.
 
-Điều này cũng giúp người dùng xem lại một booking bằng ngôn ngữ mới sau khi flow đã kết thúc.
+This also lets users review a past booking in a newly selected language long after the flow finished.
 
-## 14. Thiết kế nội dung dự phòng có trách nhiệm
+## 14. Designing Fallback Text Responsibly
 
-`defaultText` có ích nhưng nên có **quy tắc sử dụng rõ ràng**. Mục tiêu là không để người dùng gặp key kỹ thuật hoặc trang lỗi trắng khi một bản dịch bị thiếu.
+`defaultText` is helpful, but it should follow **clear usage rules**. The goal is never showing raw technical keys or blank error pages when a translation is missing.
 
-| Loại thông báo | Default text nên làm gì? | Ví dụ |
+| Message type | What should defaultText do? | Example |
 | --- | --- | --- |
-| Validation field | Chỉ cách sửa dữ liệu, không yêu cầu kiến thức kỹ thuật | “Vui lòng nhập ngày tham gia.” |
-| Hết chỗ/giá đổi | Giải thích điều vừa thay đổi và hành động tiếp theo | “Dịch vụ đã hết chỗ, hãy chọn lại.” |
-| Thành công | Nêu kết quả đã được xác nhận, tránh tiết lộ dữ liệu dư | “Đặt chỗ đã được xác nhận.” |
-| Lỗi hệ thống | Câu chung, có bước phục hồi | “Không thể hoàn tất. Hãy thử lại.” |
-| Từ chối quyền | Không tiết lộ thông tin của tài nguyên khác | “Bạn không có quyền thực hiện thao tác.” |
+| Field validation | Show how to fix input, requiring no technical knowledge | "Please enter a visit date." |
+| Sold out / price changed | Explain what changed and the next action | "This service is full, please choose another." |
+| Success | State the confirmed outcome without leaking extra data | "Reservation confirmed." |
+| System error | General sentence with recovery step | "Unable to complete. Please try again." |
+| Permission denied | Do not leak info about other resources | "You do not have permission to perform this action." |
 
-### 14.1. Ba mức fallback nên thiết kế
+### 14.1. Three Fallback Tiers to Design
 
-1. **Bản dịch cụ thể** cho thông báo/field.
-2. **Bản dịch chung** nếu nội dung có thể dùng lại an toàn.
-3. **Default text** ngắn gọn, không rò chi tiết kỹ thuật.
+1. **Specific translation** for the message/field.
+2. **Generic translation** if wording can be safely reused.
+3. **Concise default text** without leaking technical details.
 
-Như vậy, khi thiếu `booking.visitDate.required` vẫn có thể dùng `booking.form.required` để người dùng hiểu nguyên nhân, trước khi tới câu mặc định.
+That way, when `booking.visitDate.required` is missing, `booking.form.required` can still inform the user before hitting the default sentence.
 
-### 14.2. Không lạm dụng fallback
+### 14.2. Do Not Overuse Fallback
 
-Nếu mọi message đều có `defaultText` tiếng Việt, bản tiếng Anh có thể âm thầm hiển thị lẫn hai ngôn ngữ khi thiếu key. Vì vậy:
+If every message has Vietnamese `defaultText`, the English version can silently mix two languages whenever a key is missing. Therefore:
 
-- Bổ sung kiểm thử hoặc công cụ so khớp key để tìm bản dịch thiếu.
-- Ghi nhận missing code ở mức **observability**, không đưa raw key/stack trace ra UI.
-- Định nghĩa ngôn ngữ mặc định của sản phẩm rõ ràng, nhất quán giữa Boot global bundle và flow bundle.
-- Với thao tác quan trọng như thanh toán, quyền hoặc thông báo pháp lý, không coi một câu dự phòng quá chung là thay thế bản dịch đã được kiểm duyệt.
+- Add tests or key-diffing tools to catch missing translations.
+- Log missing codes for **observability**, never exposing raw keys or stack traces to the UI.
+- Define the product's default language clearly and consistently across Boot's global bundle and flow bundles.
+- For critical flows like payments, permissions, or legal notices, never treat an overly generic fallback as a substitute for reviewed translations.
 
-Không nên dùng `useCodeAsDefaultMessage=true` như một chiến lược UX production; chế độ này phù hợp để phát hiện key thiếu trong phát triển.
+Do not use `useCodeAsDefaultMessage=true` as a production UX strategy; that mode is meant for spotting missing keys during development.
 
-## 15. Những lỗi thường gặp và cách kiểm tra
+## 15. Common Pitfalls and How to Investigate
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| UI hiển thị `booking.confirmed` thay vì câu chữ | Thiếu key, message source trả code | Bundle, mã được gọi, cấu hình fallback |
-| UI chỉ hiển thị `???key???` hoặc lỗi lookup | Không có key/default, view resolver xử lý thiếu message | MessageSource và view engine |
-| Bản tiếng Việt không được dùng | Locale request sai, file đặt sai tên, source không nạp | `LocaleResolver`, `messages_vi.properties`, classpath |
-| Một số thông báo nằm tiếng Anh dù `vi-VN` | Key thiếu ở vi, fallback sang root bundle | So khớp key hai bundle |
-| `{0}` hiện nguyên văn | Message chưa được format hoặc không có argument | `MessageBuilder.arg`, pattern và source |
-| Thứ tự dịch vụ/số lượng bị hoán đổi | Dịch sai vị trí `{0}`/`{1}` | Argument contract và test |
-| Dấu nháy đơn bị mất/hiển thị sai | `MessageFormat` diễn giải `'` | Escape dấu nháy, `alwaysUseMessageFormat` |
-| Lỗi trường ngày không dùng key riêng | Model short name/property không khớp | Code thực tế của `typeMismatch` |
-| Đổi ngôn ngữ nhưng message cũ vẫn bằng tiếng Việt | Đã lưu sẵn chuỗi vào scope hoặc message snapshot | Locale mỗi request và lúc resolve |
-| Form bị lỗi nhưng không có thông báo | View không render `MessageContext`/`BindingResult` | View adapter, source field, HTML render |
-| Thông báo success xuất hiện khi transaction lỗi | Message được phát quá sớm | Chỉ phát success sau commit xác định |
-| Lỗi xuất hiện lặp nhiều lần khi Back | Thêm message nhiều lần mà không dọn theo vòng đời | Điểm tạo message, messageContext lifecycle |
-| File tiếng Việt hiển thị lỗi dấu | Sai encoding giữa file/bundle/runtime | UTF-8, Spring message source encoding |
-| Thông báo lỗi tiết lộ mã bí mật | Cho dữ liệu nhạy cảm vào arguments/log | Chính sách dữ liệu, output encoding |
+| UI displays `booking.confirmed` instead of prose | Missing key, message source returns code | Bundles, emitted code, fallback config |
+| UI shows `???key???` or lookup error | Missing key/default, view resolver handles missing message | MessageSource and view engine |
+| Vietnamese bundle not used | Wrong request locale, misnamed file, source not loaded | `LocaleResolver`, `messages_vi.properties`, classpath |
+| Some messages stay English under `vi-VN` | Key missing in vi, falling back to root bundle | Diff keys across both bundles |
+| `{0}` appears literally | Message not formatted or no arguments supplied | `MessageBuilder.arg`, pattern, and source |
+| Service name and count swapped | Swapped `{0}`/`{1}` in translation | Argument contract and tests |
+| Single quote missing/corrupted | `MessageFormat` interprets `'` | Escape quotes, `alwaysUseMessageFormat` |
+| Date field error ignores specific key | Model short name/property mismatch | Actual `typeMismatch` codes emitted |
+| Language changed but old message stays Vietnamese | String cached in scope or message snapshot | Per-request locale and resolution timing |
+| Form errored with no visible message | View does not render `MessageContext`/`BindingResult` | View adapter, field source, HTML output |
+| Success message shown when transaction failed | Message emitted too early | Emit success only after confirmed commit |
+| Error duplicates repeatedly on Back | Message added multiple times without lifecycle cleanup | Message creation site, `messageContext` lifecycle |
+| Garbled Vietnamese accents | Encoding mismatch across file/bundle/runtime | UTF-8, Spring message source encoding |
+| Error message leaks secret code | Sensitive data passed to arguments/logs | Data handling policy, output encoding |
 
-### 15.1. Cách chẩn đoán có thứ tự
+### 15.1. Systematic Troubleshooting Steps
 
-Với hiện tượng **chỉ thấy key thô**:
+For **raw keys appearing in UI**:
 
-1. Ghi code được action/validator tạo và locale ở request đó.
-2. Kiểm tra chính xác file bundle đã được đóng gói vào classpath cạnh flow XML hoặc trong basename global.
-3. Xác nhận key không bị sai chữ hoa/thường, dấu chấm, prefix hoặc model short name.
-4. Kiểm tra message source thực sự được view/flow sử dụng và fallback hierarchy.
-5. Gọi `MessageSource.getMessage` trực tiếp trong unit test với cùng code/args/locale.
-6. Kiểm tra HTML sau render nếu unit test tra message đúng nhưng UI vẫn sai.
+1. Record the exact code emitted by the action/validator and the request's locale.
+2. Verify the bundle file is packaged on the classpath next to the flow XML or under the global basename.
+3. Confirm there are no case, dot, prefix, or model short-name typos in the key.
+4. Check which message source the view/flow actually uses and its fallback hierarchy.
+5. Call `MessageSource.getMessage` directly in a unit test with the same code/args/locale.
+6. Inspect rendered HTML if the unit test resolves fine while the UI remains wrong.
 
-Với hiện tượng **mã đúng nhưng tham số sai**, tập trung vào `arg`/`resolvableArg`, thứ tự `{0}`/`{1}`, `MessageFormat` và locale. Với hiện tượng **field error không hiện**, kiểm tra `source` và view integration trước khi thay nội dung properties.
+For **right code but wrong arguments**, focus on `arg`/`resolvableArg`, `{0}`/`{1}` ordering, `MessageFormat`, and locale. For **missing field errors**, inspect `source` and view integration before editing properties files.
 
-## 16. Bộ kiểm thử tối thiểu cho mã, tham số và fallback
+## 16. Minimal Test Suite for Codes, Arguments, and Fallbacks
 
-### 16.1. Unit test Spring MessageSource với hai locale
+### 16.1. Unit Testing Spring MessageSource Across Two Locales
 
-Ví dụ JUnit Jupiter với `ResourceBundleMessageSource`, giả định các file trong phần 7 được đặt ở `src/main/resources/flows/booking/`:
+JUnit Jupiter example with `ResourceBundleMessageSource`, assuming the files from section 7 live under `src/main/resources/flows/booking/`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -794,10 +794,10 @@ class BookingMessagesTest {
     void unknownCodeCanHaveExplicitFallback() {
         String text = source().getMessage(
             "booking.future.key", null,
-            "Thông báo đang được cập nhật.",
+            "Message is being updated.",
             Locale.forLanguageTag("vi-VN"));
 
-        assertEquals("Thông báo đang được cập nhật.", text);
+        assertEquals("Message is being updated.", text);
     }
 
     @Test
@@ -808,11 +808,11 @@ class BookingMessagesTest {
 }
 ~~~
 
-Test tiếng Anh dùng bundle mặc định vì ví dụ `messages_en.properties` là tùy chọn; nếu tạo file en có cùng key, kiểm chứng nội dung thật theo source. Những unit test này chứng minh **Spring MessageSource** tra được code và format arguments; chúng **không tự chứng minh Web Flow đã nối đúng message source**.
+The English test uses the default bundle because `messages_en.properties` was optional in the example; if you create an `en` file with that key, verify the actual content from that source. These unit tests prove **Spring `MessageSource`** resolves codes and formats arguments; they **do not by themselves prove Web Flow is wired to the right message source**.
 
-### 16.2. Test riêng MessageBuilder và MessageContext
+### 16.2. Testing MessageBuilder and MessageContext Directly
 
-Tạo một `DefaultMessageContext` với `MessageSource` đã chuẩn bị; ghi resolver bằng:
+Create a `DefaultMessageContext` with the prepared `MessageSource`; record a resolver with:
 
 ~~~java
 MessageContext messages = new DefaultMessageContext(source);
@@ -821,60 +821,60 @@ messages.addMessage(new MessageBuilder()
     .error()
     .source("visitDate")
     .code("booking.visitDate.required")
-    .defaultText("Vui lòng nhập ngày tham gia.")
+    .defaultText("Please enter a visit date.")
     .build());
 
 assertTrue(messages.hasErrorMessages());
 assertEquals(1, messages.getMessagesBySource("visitDate").length);
 ~~~
 
-Đoạn test giả định có import của `MessageContext`, `DefaultMessageContext`, `MessageBuilder` và một biến `source` kiểu `MessageSource`. Nếu cần kiểm chứng **text đã resolve** theo locale, hãy dùng đúng locale context/test infrastructure của phiên bản SWF đang dùng; không chỉ nhìn số lượng message rồi kết luận đã dịch đúng.
+This snippet assumes imports for `MessageContext`, `DefaultMessageContext`, `MessageBuilder`, and a `MessageSource` variable `source`. When you need to verify **resolved text** by locale, use the locale context/test infrastructure of your SWF version rather than counting messages and assuming translation succeeded.
 
-### 16.3. Test tích hợp theo state và locale
+### 16.3. Integration Tests by State and Locale
 
-| ID | Bối cảnh | Thao tác | Kỳ vọng |
+| ID | Context | Action | Expectation |
 | --- | --- | --- | --- |
-| M01 | `vi-VN`, thiếu `visitDate` | Event `next` | Ở lại form, hiển thị câu tiếng Việt |
-| M02 | `en-US`, thiếu `visitDate` | Event `next` | Cùng code, câu tiếng Anh |
-| M03 | `vi-VN`, ngày sai kiểu | POST `visitDate=abc` | Thông báo `typeMismatch` cụ thể theo field |
-| M04 | Thiếu key riêng nhưng có key chung | Ghi message bằng `codes` | Hiển thị nội dung chung có tên field |
-| M05 | Không có cả hai key | Ghi message có `defaultText` | Câu dự phòng được hiển thị |
-| M06 | Không có key và không có fallback | Test lookup | Phát hiện lỗi rõ ràng, không âm thầm bỏ qua |
-| M07 | Hai arguments | Thử `booking.capacity.limit` | Số khách và tên dịch vụ đúng vị trí |
-| M08 | `resolvableArg` | Dùng `booking.field.visitDate` | Dịch tên field, không in raw code |
-| M09 | Message có dấu nháy | Resolve pattern `It''s...` | Không mất dấu nháy và tham số |
-| M10 | Chuyển state có redirect | Ghi lỗi/thông báo rồi render | Message đến view đích đúng theo flow |
-| M11 | Back sau lỗi validation | Quay lại view | Không lặp vô hạn thông báo cũ |
-| M12 | Đổi locale giữa execution | `vi-VN` rồi `en-US` | Nội dung theo chính sách locale mới |
-| M13 | Hai flow khác nhau trong một session | Gây lỗi ở flow A | Flow B không nhận message riêng của A |
-| M14 | Flow timeout | Gửi execution URL cũ | Không làm lộ message/dữ liệu của người khác |
-| M15 | Validation thất bại | Bấm `confirm` | Không commit nghiệp vụ |
-| M16 | Service báo hết chỗ | Phát `booking.slot.unavailable` | Cảnh báo có bước chọn lại |
-| M17 | Commit thành công | Phát `booking.confirmed` sau commit | Mã booking đúng, không báo success sai |
-| M18 | Bản dịch không có dấu tiếng Việt đúng | Test resources UTF-8 | Không có ký tự lỗi encoding |
-| M19 | Form lỗi + global banner cùng lúc | Render view | Cả lỗi field và message global đều hiện |
-| M20 | Truy cập lại biên lai sau flow kết thúc | GET receipt có quyền | Tạo nội dung theo locale hiện tại từ DB |
+| M01 | `vi-VN`, missing `visitDate` | Event `next` | Stay on form, display Vietnamese sentence |
+| M02 | `en-US`, missing `visitDate` | Event `next` | Same code, English sentence |
+| M03 | `vi-VN`, invalid date type | POST `visitDate=abc` | Field-specific `typeMismatch` message |
+| M04 | Specific key missing, generic key present | Record message via `codes` | Displays generic text with resolved field name |
+| M05 | Both keys missing | Record message with `defaultText` | Fallback sentence displayed |
+| M06 | No key and no fallback | Test lookup | Clear error detected, not silently ignored |
+| M07 | Two arguments | Test `booking.capacity.limit` | Guest count and service name in right positions |
+| M08 | `resolvableArg` | Use `booking.field.visitDate` | Field name translated, not raw code |
+| M09 | Message with apostrophe | Resolve `It''s...` pattern | Apostrophe and arguments preserved |
+| M10 | State transition with redirect | Record error/notice and render | Message reaches target view per flow |
+| M11 | Back after validation error | Return to view | Old messages do not duplicate endlessly |
+| M12 | Switch locale mid-execution | `vi-VN` then `en-US` | Content follows new locale policy |
+| M13 | Two separate flows in one session | Trigger error in flow A | Flow B does not receive A's messages |
+| M14 | Flow timeout | Submit stale execution URL | Does not leak another user's messages/data |
+| M15 | Validation fails | Click `confirm` | Business action does not commit |
+| M16 | Service reports sold out | Emit `booking.slot.unavailable` | Warning with step to re-select |
+| M17 | Commit succeeds | Emit `booking.confirmed` after commit | Correct booking code, no false success |
+| M18 | Encoding check on Vietnamese diacritics | Test UTF-8 resources | No garbled encoding characters |
+| M19 | Field error + global banner together | Render view | Both field errors and global messages appear |
+| M20 | Revisit receipt after flow ends | Authorized GET receipt | Generates content from DB in current locale |
 
-### 16.4. Chia lớp test
+### 16.4. Separating Test Layers
 
-**Unit test** kiểm tra code/arguments/defaultText và bundle cho từng locale. **Flow test** xác minh validator action tạo message, giữ đúng state và tồn tại qua redirect. **MVC integration test** kiểm tra `LocaleResolver`, view resolver, HTML và binding errors. **Service test** bảo đảm success chỉ phát khi transaction đã commit, còn lỗi nghiệp vụ trả đúng code và không để lại dữ liệu ghi dở.
+**Unit tests** check codes/arguments/defaultText and per-locale bundles. **Flow tests** verify validator actions emit messages, preserve state, and survive redirects. **MVC integration tests** verify `LocaleResolver`, view resolvers, HTML output, and binding errors. **Service tests** ensure success is emitted only after transaction commit, while business errors return proper codes and leave no partial writes.
 
-Đừng coi việc một code resolve đúng trong unit test là bằng chứng giao diện sẽ hiển thị đúng khi `MessageContext` đang dùng một message source khác.
+Do not treat a code resolving in a unit test as proof the UI will display correctly when `MessageContext` uses a different message source.
 
-## 17. Bài tập và đáp án
+## 17. Exercises and Solutions
 
-### Bài A — chọn `arg` hay `resolvableArg`
+### Exercise A — Choosing `arg` vs. `resolvableArg`
 
-Cho message:
+Given messages:
 
 ~~~properties
-booking.form.required=Trường {0} là bắt buộc.
-booking.field.visitDate=ngày tham gia
+booking.form.required=The {0} field is required.
+booking.field.visitDate=visit date
 ~~~
 
-**Yêu cầu:** Viết `MessageBuilder` dùng key chung để hiển thị “Trường ngày tham gia là bắt buộc.”
+**Task:** Write a `MessageBuilder` using the generic key to display "The visit date field is required."
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~java
 new MessageBuilder()
@@ -882,68 +882,68 @@ new MessageBuilder()
     .source("visitDate")
     .code("booking.form.required")
     .resolvableArg("booking.field.visitDate")
-    .defaultText("Vui lòng nhập ngày tham gia.")
+    .defaultText("Please enter a visit date.")
     .build();
 ~~~
 
-Nếu thay `resolvableArg` bằng `arg` với cùng chuỗi, output có thể chứa literal `booking.field.visitDate` thay vì tên field đã dịch.
+If you replace `resolvableArg` with `arg` using the same string, the output may contain the literal `booking.field.visitDate` instead of the translated field name.
 
-### Bài B — thiết kế mã chung và riêng
+### Exercise B — Designing Generic and Specific Codes
 
-Một form có `visitDate`, `email` và `numberOfGuests`. Hãy định nghĩa mã thông báo cho lỗi thiếu dữ liệu của từng field, một mã tổng quát, bản dịch tiếng Việt/Anh và nội dung dự phòng. Với lỗi số khách nhỏ hơn 1, phải dùng code validation riêng thay vì `typeMismatch` vì kiểu số vẫn parse được.
+A form has `visitDate`, `email`, and `numberOfGuests`. Define message codes for missing-value errors on each field, one generic code, Vietnamese/English translations, and fallback text. For guest count less than 1, use a dedicated validation code rather than `typeMismatch` because the integer still parses.
 
-**Tiêu chí đạt:** có danh sách code rõ ràng, argument contract nếu có `{0}`, field source đúng tên, fallback theo thứ tự và test cho cả hai locale.
+**Acceptance criteria:** clear code list, argument contracts when `{0}` is used, exact field sources, ordered fallback, and tests for both locales.
 
-### Bài C — thiếu bản dịch tiếng Việt
+### Exercise C — Missing Vietnamese Translation
 
-Trong `messages.properties` có `booking.slot.unavailable` nhưng trong `messages_vi.properties` không có. Locale của request là `vi-VN`.
+`booking.slot.unavailable` exists in `messages.properties` but is absent from `messages_vi.properties`. The request locale is `vi-VN`.
 
-**Trả lời:** hệ thống có thể lấy câu từ bundle gốc tiếng Anh, tùy hierarchy message source và thứ tự lookup. Viết test chứng minh hành vi thực tế, sau đó bổ sung bản dịch tiếng Việt; không chấp nhận “chắc chắn sẽ dùng câu tiếng Anh” khi chưa kiểm tra cấu hình.
+**Answer:** the system may pull the sentence from the English root bundle, depending on the message source hierarchy and lookup order. Write a test proving actual behavior, then add the Vietnamese translation; never assume "it will definitely show English" without verifying configuration.
 
-### Bài D — chuyển ngôn ngữ khi flow đang dở
+### Exercise D — Switching Languages Mid-Flow
 
-Người dùng ở `details`, nhập sai ngày, nhận lỗi tiếng Việt; sau đó chuyển ngôn ngữ sang tiếng Anh và bấm `next` một lần nữa.
+A user on `details` enters an invalid date and sees a Vietnamese error; then switches language to English and clicks `next` again.
 
-**Yêu cầu:** giải thích vì sao lưu **code và dữ liệu** có lợi hơn lưu nguyên văn câu đã dịch vào `flowScope`; viết test cho request trước/sau đổi locale. Cần phân biệt message đã được resolve ở execution snapshot với việc tạo message mới trong request mới.
+**Task:** explain why storing **codes and data** is better than storing already-translated sentences in `flowScope`; write tests for requests before and after switching locales. Distinguish messages already resolved in an execution snapshot from newly generated messages in a fresh request.
 
-### Bài E — tìm lỗi trong properties
+### Exercise E — Finding Bugs in Properties
 
 ~~~properties
 booking.confirmed=It's confirmed: {0}
-booking.capacity.limit=Đã đăng ký {1} khách cho {0}.
+booking.capacity.limit=Registered {1} guests for {0}.
 ~~~
 
-**Yêu cầu:** rà soát dấu nháy `'` khi chạy `MessageFormat`, kiểm tra thứ tự `{0}`/`{1}` so với mã Java gọi, và thêm unit test để thấy output thật. Không thay dữ liệu bằng cách nối chuỗi trực tiếp trong controller.
+**Task:** check the single quote `'` under `MessageFormat`, verify `{0}`/`{1}` ordering against the Java call site, and add unit tests to observe actual output. Do not substitute values via manual string concatenation in a controller.
 
-## 18. Checklist khi đưa message code vào production
+## 18. Production Readiness Checklist for Message Codes
 
-- [ ] Mỗi lỗi nghiệp vụ có **mã ổn định**, không phụ thuộc ngôn ngữ.
-- [ ] Mã được đặt theo feature và ngữ nghĩa, không dùng một `error` chung cho mọi tình huống.
-- [ ] `source` của lỗi field khớp property trong model/binder.
-- [ ] Mức `info`/`warning`/`error` phù hợp hậu quả và cách khắc phục.
-- [ ] `codes` đặt từ cụ thể đến tổng quát; `defaultText` có nội dung có thể hiểu.
-- [ ] Có `messages.properties` mặc định và bundle cho các locale được hỗ trợ.
-- [ ] Spring Boot global messages và flow-specific messages được kiểm tra precedence rõ.
-- [ ] Mọi placeholder `{0}`/`{1}` có argument contract và test parse/format.
-- [ ] Tên field được dịch bằng `resolvableArg` khi dùng thông báo chung.
-- [ ] Test `MessageFormat` với dấu nháy, số, locale và format ngày/giờ.
-- [ ] Lỗi `typeMismatch` dùng key đúng theo model short name/property thật.
-- [ ] View hiển thị cả lỗi field lẫn thông báo global.
-- [ ] Redirect, back, đổi locale và session expiration không làm sai nội dung.
-- [ ] Không lưu chuỗi đã dịch thành dữ liệu nghiệp vụ lâu dài nếu còn cần đổi locale.
-- [ ] Không có raw code, stack trace, secret hoặc thông tin cá nhân quá mức trong UI/log.
-- [ ] Message success chỉ phát sau khi trạng thái nghiệp vụ đã được xác nhận.
-- [ ] Có automated test phát hiện key thiếu và hồi quy của bundle tiếng Việt/Anh.
+- [ ] Every business error has a **stable, language-independent code**.
+- [ ] Codes are named by feature and semantics, avoiding a single generic `error` for every case.
+- [ ] `source` on field errors matches the model/binder property path.
+- [ ] `info`/`warning`/`error` levels match impact and user remediation.
+- [ ] `codes` are ordered from specific to generic; `defaultText` is understandable.
+- [ ] A default `messages.properties` exists alongside bundles for all supported locales.
+- [ ] Precedence between Spring Boot global messages and flow-specific messages is clearly tested.
+- [ ] Every `{0}`/`{1}` placeholder has an argument contract and parse/format tests.
+- [ ] Field names are translated via `resolvableArg` when using generic messages.
+- [ ] `MessageFormat` is tested with quotes, numbers, locales, and date/time formatting.
+- [ ] `typeMismatch` errors use keys matching the actual model short name and property.
+- [ ] Views render both field errors and global messages.
+- [ ] Redirects, back navigation, locale changes, and session expiration do not corrupt content.
+- [ ] Translated strings are not persisted as long-term business data if locale switching is needed.
+- [ ] No raw codes, stack traces, secrets, or excessive personal data appear in UI/logs.
+- [ ] Success messages are emitted only after business state is confirmed.
+- [ ] Automated tests detect missing keys and regressions across Vietnamese/English bundles.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [Spring Web Flow 3.x Reference — Working with Messages](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — mục **13.12**, bao gồm `MessageContext`, plain/internationalized messages, bundle theo flow và key `typeMismatch`.
-2. [Spring Web Flow — MessageBuilder Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageBuilder.html) — `code`, `codes`, `arg`, `resolvableArg`, `defaultText`, `source` và mức độ.
-3. [Spring Web Flow — MessageContext Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageContext.html) — quản lý và truy vấn message trong flow.
-4. [Spring Framework — MessageSource API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/context/MessageSource.html) — tra code, arguments, locale, default message và `NoSuchMessageException`.
-5. [Spring Framework — ApplicationContext internationalization](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html) — `MessageSource`, `ResourceBundleMessageSource` và parent context.
-6. [Spring Boot — Internationalization](https://docs.spring.io/spring-boot/reference/features/internationalization.html) — cấu hình `spring.messages.basename`, root bundle và fallback.
-7. [Spring MVC — Locale](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/localeresolver.html) — `LocaleResolver`, `LocaleChangeInterceptor` và thông tin time zone.
-8. [Java SE — MessageFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/MessageFormat.html) — cú pháp `{0}`, định dạng số/ngày và dấu nháy.
+1. [Spring Web Flow 3.x Reference — Working with Messages](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — section **13.12**, covering `MessageContext`, plain/internationalized messages, flow bundles, and `typeMismatch` keys.
+2. [Spring Web Flow — MessageBuilder Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageBuilder.html) — `code`, `codes`, `arg`, `resolvableArg`, `defaultText`, `source`, and severities.
+3. [Spring Web Flow — MessageContext Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageContext.html) — managing and querying messages in a flow.
+4. [Spring Framework — MessageSource API](https://docs.spring.io/spring-framework/docs/6.1.x/javadoc-api/org/springframework/context/MessageSource.html) — resolving codes, arguments, locales, default messages, and `NoSuchMessageException`.
+5. [Spring Framework — ApplicationContext internationalization](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html) — `MessageSource`, `ResourceBundleMessageSource`, and parent contexts.
+6. [Spring Boot — Internationalization](https://docs.spring.io/spring-boot/reference/features/internationalization.html) — configuring `spring.messages.basename`, root bundles, and fallbacks.
+7. [Spring MVC — Locale](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/localeresolver.html) — `LocaleResolver`, `LocaleChangeInterceptor`, and time zone info.
+8. [Java SE — MessageFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/MessageFormat.html) — `{0}` syntax, number/date formatting, and quoting rules.
 
-**Điểm cần nhớ:** Trong Spring Web Flow, logic ghi **mã thông báo và tham số**, `MessageSource` chọn **bản dịch theo locale**, còn `defaultText` giúp có nội dung **dự phòng** nếu tra mã không thành công. Hãy thiết kế thứ tự key cụ thể → key chung → fallback, kiểm thử cả bundle và giao diện thực tế, đồng thời giữ các thông báo nghiệp vụ nhất quán với state, validation, redirect và kết quả transaction.
+**Key takeaway:** In Spring Web Flow, application logic records **message codes and arguments**, `MessageSource` selects **locale translations**, and `defaultText` supplies **fallback text** when lookup fails. Design the progression specific key → generic key → fallback, test both bundles and real UI rendering, and keep business messages consistent with states, validation, redirects, and transaction outcomes.

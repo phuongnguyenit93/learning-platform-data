@@ -1,120 +1,120 @@
-# Ngăn tràn số trong tổng hợp và chuyển kiểu
+# Preventing Numeric Overflow in Aggregation and Type Conversion
 
-> **Chương:** Số và thời gian  
+> **Chapter:** Numbers and Time  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Chọn kiểu số và đơn vị đúng, phát hiện tràn số ở ranh giới chuyển kiểu và phép tổng hợp, bảo toàn ý nghĩa dữ liệu khi xử lý batch, streaming hoặc phân tán.
+> **Focus:** Choosing the right numeric type and unit, detecting overflow at type-conversion and aggregation boundaries, and preserving data meaning across batch, streaming, and distributed processing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện **tràn số nguyên (integer overflow)**, **ép kiểu thu hẹp (narrowing conversion)**, **mất độ chính xác dấu phẩy động** và **nhầm đơn vị số/thời gian**.
-2. Giải thích cách Java xử lý phép toán `int`/`long`, numeric promotion, cast, `Stream.sum()` và các phép tổng hợp không kiểm tra overflow.
-3. Sử dụng `Math.addExact`, `subtractExact`, `multiplyExact`, `negateExact`, `toIntExact` và kiểm tra miền trước khi chuyển kiểu.
-4. Quyết định khi nào dùng `long` với đơn vị nhỏ nhất, `BigInteger`, `BigDecimal`, hoặc một chính sách làm tròn được công bố.
-5. Tách **lỗi từng bản ghi** khỏi **lỗi tổng hợp toàn nhóm**, không biến dữ liệu hỏng thành số 0 và không công bố kết quả đã overflow.
-6. Xây dựng chương trình **Java 17 với Collections và Stream API** có kiểm tra, loại trùng, tổng hợp an toàn và đối soát.
-7. Mở rộng các nguyên tắc này cho epoch timestamp, `Duration`, cửa sổ thời gian, batch, streaming và xử lý phân tán.
+1. Recognize **integer overflow**, **narrowing conversion**, **floating-point precision loss**, and **numeric/time unit confusion**.
+2. Explain how Java handles `int`/`long` arithmetic, numeric promotion, casts, `Stream.sum()`, and unchecked aggregations.
+3. Use `Math.addExact`, `subtractExact`, `multiplyExact`, `negateExact`, `toIntExact`, and range checks before type conversion.
+4. Decide when to use `long` with minor units, `BigInteger`, `BigDecimal`, or a published rounding policy.
+5. Separate **per-record errors** from **group-level aggregation errors**, avoiding turning corrupted data into 0 or publishing overflowed results.
+6. Build a **Java 17 program with Collections and the Stream API** featuring validation, deduplication, safe aggregation, and reconciliation.
+7. Extend these principles to epoch timestamps, `Duration`, time windows, batch, streaming, and distributed processing.
 
-## 1. Vì sao một pipeline “chạy được” vẫn có thể cộng sai?
+## 1. Why Can a "Working" Pipeline Still Add Incorrectly?
 
-Hãy xem một pipeline tính doanh thu:
+Consider a revenue calculation pipeline:
 
 ~~~text
-Đọc giao dịch
-  → Giải mã và chuyển kiểu
-  → Chuẩn hóa, kiểm tra số lượng/giá
-  → Lọc và khử trùng lặp
+Read transactions
+  → Decode and convert types
+  → Normalize, validate quantity/price
+  → Filter and deduplicate
   → amount = quantity × unitPrice
-  → Gom theo SKU
-  → Cộng doanh thu
-  → Xuất báo cáo
+  → Group by SKU
+  → Sum revenue
+  → Export report
 ~~~
 
-Giả sử một bản ghi có `quantity=50_000` và `unitPrice=50_000` VND. Tích đúng là:
+Suppose a record has `quantity=50_000` and `unitPrice=50_000` VND. The exact product is:
 
 \[
 50000 \times 50000 = 2500000000\ \text{VND}
 \]
 
-Giá trị này **vượt `Integer.MAX_VALUE`**, dù cả hai toán hạng đều nằm trong phạm vi `int`. Nếu Java nhân bằng phép toán `int`, kết quả có thể quay vòng thành số âm **mà không ném ngoại lệ**.
+This value **exceeds `Integer.MAX_VALUE`**, even though both operands are within `int` range. If Java multiplies using `int` arithmetic, the result can wrap around to a negative number **without throwing an exception**.
 
-Một tình huống khác: từng giao dịch đều có số tiền nằm trong `long`, nhưng **tổng của nhiều giao dịch** có thể vượt `Long.MAX_VALUE`. Chỉ kiểm tra phép nhân từng bản ghi là **chưa đủ** để bảo vệ bước `groupingBy`, `reduce` hoặc ghi kết quả.
+Another scenario: every individual transaction has an amount fitting in `long`, yet **the sum of many transactions** can exceed `Long.MAX_VALUE`. Checking per-record multiplication alone is **not enough** to protect `groupingBy`, `reduce`, or writing results.
 
-Tràn số không chỉ khiến con số “hơi lệch”: nó có thể làm sai doanh thu, tồn kho, số lượng, bộ đếm, độ trễ, phân vị, hoặc mốc thời gian, và dữ liệu sai có thể lan qua nhiều sink.
+Overflow does not merely make numbers "slightly off": it can corrupt revenue, inventory, quantities, counters, latency, percentiles, or timestamps, and erroneous data can propagate across multiple sinks.
 
-**Nguyên tắc:** Mỗi ranh giới tính toán phải có **kiểu số, đơn vị, miền giá trị, quy tắc làm tròn và hành vi khi vượt miền** được xác nhận. Với dữ liệu tài chính hoặc bất biến nghiệp vụ, phát hiện lỗi và dừng công bố thường an toàn hơn âm thầm giữ một giá trị đã quay vòng.
+**Principle:** Every computation boundary must have a confirmed **numeric type, unit, value domain, rounding rule, and out-of-range behavior**. For financial data or business invariants, detecting errors and halting publication is usually safer than silently keeping a wrapped-around value.
 
-## 2. Miền của kiểu nguyên Java và numeric promotion
+## 2. Java Integer Domains and Numeric Promotion
 
-| Kiểu | Số bit | Miền giá trị | Lưu ý |
+| Type | Bits | Value Domain | Notes |
 | --- | ---: | --- | --- |
-| `byte` | 8 | −128 … 127 | Ít dùng làm đơn vị tổng hợp |
-| `short` | 16 | −32.768 … 32.767 | Phép tính số học thường được nâng lên `int` |
-| `int` | 32 | −2.147.483.648 … 2.147.483.647 | Dễ overflow khi đếm hoặc nhân |
-| `long` | 64 | −9.223.372.036.854.775.808 … 9.223.372.036.854.775.807 | Rộng hơn `int` nhưng **không vô hạn** |
-| `BigInteger` | Độ lớn tùy tài nguyên | Không có miền cố định theo 32/64 bit | Số nguyên chính xác, tốn bộ nhớ/CPU hơn |
+| `byte` | 8 | −128 … 127 | Rarely used as an aggregation unit |
+| `short` | 16 | −32,768 … 32,767 | Arithmetic operations are normally promoted to `int` |
+| `int` | 32 | −2,147,483,648 … 2,147,483,647 | Easy to overflow when counting or multiplying |
+| `long` | 64 | −9,223,372,036,854,775,808 … 9,223,372,036,854,775,807 | Wider than `int` but **not infinite** |
+| `BigInteger` | Resource-bounded magnitude | No fixed 32/64-bit limit | Exact integers, higher memory/CPU overhead |
 
-### 2.1. Vì sao `long result = intA * intB` vẫn sai?
+### 2.1. Why Is `long result = intA * intB` Still Wrong?
 
-Trong Java, **kiểu của phép nhân được xác định trước khi gán** vào biến kết quả:
+In Java, **the type of multiplication is determined before assignment** to the result variable:
 
 ~~~java
 int quantity = 50_000;
 int unitPrice = 50_000;
 
-long wrong = quantity * unitPrice; // Phep nhan int da overflow.
+long wrong = quantity * unitPrice; // int multiplication already overflowed.
 long right = Math.multiplyExact((long) quantity, unitPrice);
 
 System.out.println(wrong); // -1794967296
 System.out.println(right); // 2500000000
 ~~~
 
-Vế phải `quantity * unitPrice` có hai toán hạng `int`, nên thực hiện nhân `int` và **quay vòng theo 32 bit**. Việc gán kết quả đã sai vào `long` không thể sửa lại giá trị.
+The right-hand side `quantity * unitPrice` has two `int` operands, so it performs `int` multiplication and **wraps around at 32 bits**. Assigning the already-wrong result to `long` cannot fix the value.
 
-Để tính bằng `long`, cần **nâng kiểu trước khi nhân**, ví dụ `(long) quantity * unitPrice`. Dùng `Math.multiplyExact((long) quantity, unitPrice)` còn giúp báo lỗi nếu tích vượt `long`.
+To compute in `long`, **widen before multiplying**, such as `(long) quantity * unitPrice`. Using `Math.multiplyExact((long) quantity, unitPrice)` also raises an error if the product exceeds `long`.
 
-### 2.2. Overflow số nguyên mặc định không ném lỗi
+### 2.2. Integer Overflow Does Not Throw Errors by Default
 
 ~~~java
 int wrappedInt = Integer.MAX_VALUE + 1;  // Integer.MIN_VALUE
 long wrappedLong = Long.MAX_VALUE + 1L;  // Long.MIN_VALUE
 ~~~
 
-Với phép cộng, trừ, nhân số nguyên nguyên thủy, Java thường cho kết quả theo biểu diễn bit với wraparound; **không có tự động phát hiện overflow**. Không nên dựa vào hành vi đó trong tính toán nghiệp vụ, trừ khi thuật toán cố ý sử dụng số học modulo và được tài liệu hóa.
+For primitive integer addition, subtraction, and multiplication, Java generally produces bit-width wraparound results; there is **no automatic overflow detection**. Do not rely on this behavior in business calculations unless the algorithm intentionally uses modular arithmetic and documents it.
 
-Đặc biệt:
+In particular:
 
-- `-Long.MIN_VALUE` không biểu diễn được dưới dạng số dương `long`; phép đổi dấu thông thường cũng có thể quay vòng.
-- `Long.MIN_VALUE / -1L` không biểu diễn được kết quả toán học trong `long`; phép chia số nguyên có quy tắc riêng, **không tự ném lỗi overflow**.
-- Chia cho **0** với số nguyên ném `ArithmeticException`, nhưng điều đó **không có nghĩa** mọi phép toán sai phạm vi đều tự ném lỗi.
+- `-Long.MIN_VALUE` cannot be represented as a positive `long`; ordinary negation also wraps around.
+- `Long.MIN_VALUE / -1L` cannot represent the mathematical quotient in `long`; integer division has its own rules and **does not automatically throw an overflow error**.
+- Dividing by **0** for integers throws `ArithmeticException`, but that **does not mean** all out-of-range operations throw automatically.
 
-Muốn chặn đổi dấu sai, dùng `Math.negateExact`; muốn kiểm tra các phép toán khác, dùng API `Math.*Exact` hoặc kiểu số phù hợp.
+To prevent bad negation, use `Math.negateExact`; to check other operations, use the `Math.*Exact` APIs or a suitable numeric type.
 
-### 2.3. Ép kiểu thu hẹp có thể làm mất dữ liệu
+### 2.3. Narrowing Conversions Can Lose Data
 
 ~~~java
 long count = 3_000_000_000L;
-int wrong = (int) count; // Gia tri bi cat bot bit.
+int wrong = (int) count; // Value is bit-truncated.
 
-int safe = Math.toIntExact(count); // Nem ArithmeticException.
+int safe = Math.toIntExact(count); // Throws ArithmeticException.
 ~~~
 
-`Math.toIntExact(long)` chỉ trả `int` nếu giá trị nằm trong miền `int`; ngoài miền sẽ ném `ArithmeticException`. Dùng cast thông thường có thể làm thay đổi ý nghĩa số lượng hoặc timestamp.
+`Math.toIntExact(long)` returns an `int` only if the value is within the `int` domain; outside that range it throws `ArithmeticException`. Using an ordinary cast can alter the meaning of a quantity or timestamp.
 
-**Không dùng `Math.toIntExact` như cách chuyển giá trị bất kỳ về int**; đây là phép chuyển **có kiểm tra miền**. Nếu nghiệp vụ cần số lượng lớn hơn, giữ kiểu `long` hoặc dùng mô hình rộng hơn thay vì ép xuống `int`.
+**Do not use `Math.toIntExact` as a blanket way to force arbitrary values into `int`**; it is a **range-checked** conversion. If business logic requires larger quantities, keep `long` or use a wider model instead of narrowing to `int`.
 
-## 3. Chuyển chuỗi thành số: tách lỗi cú pháp khỏi vượt miền
+## 3. Parsing Strings to Numbers: Separating Syntax Errors from Out-of-Range
 
-Đầu vào thực tế thường là JSON, CSV, API hoặc message với giá trị số đang ở dạng text. Hai chuỗi dưới đây có lỗi khác nhau:
+Real-world inputs often arrive from JSON, CSV, APIs, or messages with numeric values as text. The two strings below represent different errors:
 
 ~~~text
-quantity = "hai"                 # Sai cu phap so.
-quantity = "9223372036854775808" # La so nguyen hop le ve cu phap,
-                                 # nhung vuot Long.MAX_VALUE.
+quantity = "hai"                 # Invalid numeric syntax.
+quantity = "9223372036854775808" # Syntactically valid integer,
+                                 # but exceeds Long.MAX_VALUE.
 ~~~
 
-`Long.parseLong()` ném `NumberFormatException` cho cả trường hợp sai cú pháp và vượt miền. Nếu muốn mã lỗi chính xác, có thể kiểm tra grammar trước, sau đó bắt overflow do parse:
+`Long.parseLong()` throws `NumberFormatException` for both syntax errors and range overflow. If you want exact error codes, validate grammar first, then catch parse overflow:
 
 ~~~java
 static long parseSignedLong(
@@ -136,34 +136,34 @@ static long parseSignedLong(
 }
 ~~~
 
-Đây là **grammar minh họa**: cho phép một dấu trừ tùy chọn, sau đó là một hoặc nhiều chữ số ASCII. Nó không nhận dấu `+`, dấu phẩy hàng nghìn, ký hiệu thập phân hay chữ số không phải ASCII. Hợp đồng thật cần xác định các biểu diễn được phép. Ví dụ `"-1"` parse thành công nhưng có thể bị **từ chối ở bước kiểm tra miền nghiệp vụ** nếu `quantity` phải dương.
+This is an **illustrative grammar**: it allows an optional minus sign followed by one or more ASCII digits. It does not accept `+`, thousands commas, decimal points, or non-ASCII digits. A real contract must specify which representations are allowed. For example, `"-1"` parses cleanly but can be **rejected in business domain validation** if `quantity` must be positive.
 
-**Không dùng `catch (Exception) { return 0; }`.** Cách này biến một bản ghi sai hoặc số vượt miền thành giá trị 0 có vẻ hợp lệ, có thể làm lệch tổng và đánh mất thông tin truy vết.
+**Do not write `catch (Exception) { return 0; }`.** That turns a malformed or out-of-range record into an apparently valid `0`, skewing totals and losing traceability.
 
-### 3.1. Các nhóm lỗi chuyển kiểu cần tách
+### 3.1. Type Conversion Error Categories to Separate
 
-| Mã lỗi | Ví dụ | Hành vi gợi ý |
+| Error Code | Example | Recommended Handling |
 | --- | --- | --- |
-| `MISSING_QUANTITY` | `null`, chuỗi rỗng | Cách ly bản ghi hoặc từ chối tại nguồn |
-| `INVALID_QUANTITY_FORMAT` | `"hai"`, `"1.5"` nếu chỉ nhận số nguyên | Báo lỗi cú pháp theo hợp đồng |
-| `QUANTITY_OUT_OF_RANGE` | Chuỗi số vượt miền `long` | Cách ly hoặc đổi mô hình dữ liệu nếu nghiệp vụ cho phép |
-| `INVALID_QUANTITY` | `0` hoặc số âm trong một giao dịch SALE | Báo lỗi miền nghiệp vụ |
-| `AMOUNT_OVERFLOW` | `quantity × unitPrice` vượt `long` | Cách ly/dừng theo chính sách, không ghi số âm giả |
-| `AGGREGATE_OVERFLOW` | Tổng nhóm vượt `long` dù từng bản ghi hợp lệ | Không công bố kết quả thiếu/sai; dùng kiểu rộng hơn |
+| `MISSING_QUANTITY` | `null`, empty string | Quarantine record or reject at source |
+| `INVALID_QUANTITY_FORMAT` | `"hai"`, `"1.5"` if integer-only | Report syntax error per contract |
+| `QUANTITY_OUT_OF_RANGE` | Digit string exceeding `long` domain | Quarantine or widen data model if business permits |
+| `INVALID_QUANTITY` | `0` or negative number in a SALE transaction | Report business domain violation |
+| `AMOUNT_OVERFLOW` | `quantity × unitPrice` exceeds `long` | Quarantine/halt per policy, do not record fake negative |
+| `AGGREGATE_OVERFLOW` | Group sum exceeds `long` though each record is valid | Do not publish partial/wrong result; use wider type |
 
-Lỗi ở **từng bản ghi** và lỗi ở **tổng hợp của nhiều bản ghi** khác nhau: lỗi tổng hợp không nhất thiết quy trách nhiệm cho một bản ghi cụ thể nếu mọi bản ghi riêng lẻ đều hợp lệ.
+**Per-record errors** differ from **multi-record aggregation errors**: an aggregation error should not necessarily be blamed on a single specific record if every individual record is valid.
 
-## 4. Phép toán có kiểm tra: `Math.*Exact`
+## 4. Checked Operations: `Math.*Exact`
 
-Java cung cấp các phép toán ném `ArithmeticException` khi kết quả không biểu diễn được trong kiểu nguyên đích.
+Java provides operations that throw `ArithmeticException` when the result cannot be represented in the target integer type.
 
-| Phép toán | API | Dùng để |
+| Operation | API | Used For |
 | --- | --- | --- |
-| Cộng | `Math.addExact(a, b)` | Tổng số lượng, doanh thu, bộ đếm |
-| Trừ | `Math.subtractExact(a, b)` | Chênh lệch tồn kho, điều chỉnh |
-| Nhân | `Math.multiplyExact(a, b)` | Số lượng × đơn giá, chuyển đơn vị |
-| Đổi dấu | `Math.negateExact(value)` | Phát hiện `-Long.MIN_VALUE` |
-| Chuyển `long` sang `int` | `Math.toIntExact(value)` | Kiểm tra range khi gọi API nhận `int` |
+| Add | `Math.addExact(a, b)` | Total quantity, revenue, counters |
+| Subtract | `Math.subtractExact(a, b)` | Inventory delta, adjustments |
+| Multiply | `Math.multiplyExact(a, b)` | Quantity × unit price, unit conversions |
+| Negate | `Math.negateExact(value)` | Catching `-Long.MIN_VALUE` |
+| Convert `long` to `int` | `Math.toIntExact(value)` | Range check when calling an `int` API |
 
 ~~~java
 long amount = Math.multiplyExact(quantity, unitPriceVnd);
@@ -171,42 +171,42 @@ long nextTotal = Math.addExact(currentTotal, amount);
 long remaining = Math.subtractExact(available, requested);
 ~~~
 
-`Math.addExact()` bảo vệ **phép cộng đang thực hiện**, không tự chứng minh dữ liệu hợp lệ hay đúng đơn vị. Ví dụ tổng VND với USD có thể không overflow nhưng vẫn **sai nghiệp vụ**.
+`Math.addExact()` protects the **addition being performed**, but does not prove the data is valid or shares the same unit. For instance, adding VND to USD may not overflow yet is still **wrong in business terms**.
 
-### 4.1. Kiểm tra cả các bước trung gian
+### 4.1. Check Intermediate Steps as Well
 
-Giả sử chuyển `seconds` sang `milliseconds`:
+Suppose converting `seconds` to `milliseconds`:
 
 ~~~java
 long millis = Math.multiplyExact(seconds, 1_000L);
 ~~~
 
-Nếu `seconds` quá lớn, `Math.multiplyExact()` sẽ báo lỗi thay vì âm thầm tạo giá trị sai. Tương tự, các phép biến đổi tiền từ đơn vị lớn sang đơn vị nhỏ phải có quy tắc làm tròn và kiểm tra miền ở từng ranh giới.
+If `seconds` is too large, `Math.multiplyExact()` raises an error instead of silently producing a wrong value. Likewise, converting money from major to minor units requires explicit rounding rules and range checks at every boundary.
 
-**Cẩn trọng với biểu thức trung gian:** viết `Math.addExact(a * b, c)` vẫn để `a * b` có thể overflow **trước** khi `addExact()` nhận toán hạng. Hãy viết:
+**Beware of intermediate expressions:** writing `Math.addExact(a * b, c)` still lets `a * b` overflow **before** `addExact()` receives the operand. Write:
 
 ~~~java
 long lineAmount = Math.multiplyExact(a, b);
 long total = Math.addExact(lineAmount, c);
 ~~~
 
-### 4.2. Phép cộng có kiểm tra và phép cộng nguyên thủy khác nhau
+### 4.2. Checked Addition vs. Primitive Addition
 
 ~~~java
 long unchecked = java.util.stream.LongStream
     .of(Long.MAX_VALUE, 1L)
-    .sum(); // Co the quay vong thanh Long.MIN_VALUE.
+    .sum(); // Can wrap around to Long.MIN_VALUE.
 
 long checked = java.util.stream.LongStream
     .of(Long.MAX_VALUE, 1L)
-    .reduce(0L, Math::addExact); // Nem ArithmeticException.
+    .reduce(0L, Math::addExact); // Throws ArithmeticException.
 ~~~
 
-`LongStream.sum()`, `IntStream.sum()`, các phép cộng `long` trong một collector và `Collectors.summingLong(...)` **không mặc nhiên cung cấp bảo đảm kiểm tra overflow**. Nếu miền có thể vượt giới hạn, dùng phép gộp có kiểm tra hoặc kiểu số rộng hơn.
+`LongStream.sum()`, `IntStream.sum()`, `long` additions inside collectors, and `Collectors.summingLong(...)` **do not by default provide overflow checking**. If the domain may exceed limits, use a checked reduction or a wider numeric type.
 
-## 5. Tổng hợp theo nhóm: overflow có thể xuất hiện sau bước lọc
+## 5. Grouped Aggregation: Overflow Can Appear After Filtering
 
-Trong Java Collections và Stream API, một pipeline phổ biến:
+In Java Collections and the Stream API, a common pipeline looks like:
 
 ~~~java
 Map<String, Long> amountBySku = acceptedSales.stream()
@@ -223,17 +223,17 @@ long grandTotal = amountBySku.values().stream()
     .reduce(0L, Math::addExact);
 ~~~
 
-Đây là **đoạn minh họa**, với `Sale` đã được kiểm tra hợp đồng và khai báo `sku`, `quantity`, `unitPriceVnd`. Nó bảo vệ cả:
+This is an **illustrative snippet**, assuming `Sale` is contract-validated and exposes `sku`, `quantity`, and `unitPriceVnd`. It protects:
 
-1. **Phép nhân** tiền của từng bản ghi.
-2. **Phép cộng** khi nhiều bản ghi thuộc cùng SKU.
-3. **Phép cộng** các tổng SKU thành tổng toàn batch.
+1. **Multiplication** of each record's amount.
+2. **Addition** when multiple records belong to the same SKU.
+3. **Addition** of SKU totals into the batch grand total.
 
-Nếu bất kỳ phép toán nào overflow, phép tính phải báo lỗi; không được công bố kết quả trung gian như tổng chính thức. Trong hệ thống thực cần **ghi sink sau khi tính và đối soát xong**, hoặc dùng transaction/staging có rollback phù hợp.
+If any operation overflows, computation must fail; intermediate results must not be published as official totals. In real systems, **write to the sink only after computation and reconciliation complete**, or use appropriate transactions/staging with rollback.
 
-### 5.1. Từng bản ghi hợp lệ không có nghĩa tổng sẽ vừa `long`
+### 5.1. Valid Individual Records Do Not Guarantee the Sum Fits in `long`
 
-Hai giá trị đều hợp lệ riêng lẻ:
+Two values are each individually valid:
 
 ~~~text
 record A: 9223372036854775807
@@ -242,29 +242,29 @@ record B:                   1
 total:    9223372036854775808
 ~~~
 
-Tổng toán học vượt `Long.MAX_VALUE`. `Math.addExact(Long.MAX_VALUE, 1L)` ném `ArithmeticException`. **Đây là lỗi biểu diễn của phép tổng**, không phải bằng chứng rằng bản ghi B có giá trị sai.
+The mathematical sum exceeds `Long.MAX_VALUE`. `Math.addExact(Long.MAX_VALUE, 1L)` throws `ArithmeticException`. **This is a representation failure of the sum**, not evidence that record B contains an invalid value.
 
-### 5.2. Quy tắc gộp khi chạy song song
+### 5.2. Merge Rules Under Parallel Execution
 
-Với `parallelStream()` hoặc fan-in từ nhiều worker, phép gộp cần **kết hợp được** và có một định nghĩa số học thống nhất.
+With `parallelStream()` or fan-in from multiple workers, the merge operation must be **associative** and have a consistent arithmetic definition.
 
-Về mặt toán học, phép cộng số nguyên chính xác có tính kết hợp:
+Mathematically, exact integer addition is associative:
 
 \[
 (a+b)+c=a+(b+c)
 \]
 
-Nhưng với kiểu `long` có miền hữu hạn, **một tổng trung gian có thể overflow** ngay cả khi tổng cuối cùng vừa miền, đặc biệt nếu cho phép số âm/dương bù trừ. Vì vậy:
+However, with a bounded `long` type, **an intermediate sum can overflow** even when the final total fits, especially if offsetting positive and negative numbers are allowed. Therefore:
 
-- Nếu tất cả đóng góp **không âm**, bất kỳ tổng từng phần nào cũng không lớn hơn tổng cuối cùng; kiểm tra overflow là cách hợp lý để bảo vệ toàn bộ phép cộng.
-- Nếu đóng góp có thể **âm hoặc dương**, một thứ tự cộng có thể overflow dù tổng sau cùng vừa `long`. Muốn kết quả độc lập thứ tự, cân nhắc **`BigInteger`** cho toàn bộ bước gộp, rồi chỉ thu hẹp ở đầu ra khi đã kiểm tra.
-- Không nên ghi tác động phụ ngay trong accumulator của `Stream` song song. Một phép gộp ném lỗi có thể xảy ra sau khi công đoạn khác đã tạo dữ liệu tạm; sink cần bảo đảm **không công bố một phần**.
+- If all contributions are **non-negative**, no partial sum exceeds the final total; overflow checking safely guards the entire summation.
+- If contributions can be **negative or positive**, one summation order may overflow even though the final sum fits in `long`. For order-independent results, consider **`BigInteger`** across the entire merge step, narrowing at the output only after validation.
+- Do not perform side effects inside a parallel `Stream` accumulator. An error thrown by one merge may happen after another branch already created temporary output; sinks must ensure **no partial publication**.
 
-Ví dụ khi có hoàn tiền hoặc điều chỉnh âm, không nên chỉ “tắt exact” cho tiện chạy. Cần định nghĩa rõ dấu của từng event và quyết định kiểu số cho toàn bộ phép tổng.
+For example, when refunds or negative adjustments exist, do not merely "disable exact checks" for convenience. Explicitly define the sign of each event and select the numeric type for the entire summation.
 
-## 6. Khi nào dùng `BigInteger` hoặc `BigDecimal`?
+## 6. When to Use `BigInteger` or `BigDecimal`?
 
-### 6.1. `BigInteger` cho tổng số nguyên vượt `long`
+### 6.1. `BigInteger` for Integer Totals Exceeding `long`
 
 ~~~java
 BigInteger bigTotal = List.of(Long.MAX_VALUE, 1L).stream()
@@ -274,27 +274,27 @@ BigInteger bigTotal = List.of(Long.MAX_VALUE, 1L).stream()
 System.out.println(bigTotal); // 9223372036854775808
 ~~~
 
-`BigInteger` biểu diễn số nguyên chính xác với độ lớn bị giới hạn chủ yếu bởi tài nguyên. Đổi lại, chi phí đối tượng, CPU, bộ nhớ và truyền dữ liệu thường lớn hơn `long`.
+`BigInteger` represents exact integers bounded mainly by resources. In return, object, CPU, memory, and transport overhead are usually higher than `long`.
 
-Nếu downstream chỉ nhận `long`, đừng viết `bigTotal.longValue()` vì phép này **có thể mất thông tin**. Dùng:
+If downstream only accepts `long`, do not write `bigTotal.longValue()` because it **can silently lose data**. Use:
 
 ~~~java
 long checked = bigTotal.longValueExact();
-// Nem ArithmeticException neu ngoai mien long.
+// Throws ArithmeticException if outside long range.
 ~~~
 
-Các ranh giới với DB/schema/JSON/sink cũng phải đồng thuận về kiểu đủ rộng; nếu DB vẫn dùng `BIGINT` 64 bit, chỉ đổi aggregator thành BigInteger **chưa giải quyết được việc ghi kết quả**.
+Boundaries with DB/schema/JSON/sinks must also agree on sufficiently wide types; if the DB still uses a 64-bit `BIGINT`, changing only the aggregator to `BigInteger` **will not solve writing the result**.
 
-### 6.2. `BigDecimal` cho số thập phân và tiền
+### 6.2. `BigDecimal` for Decimals and Money
 
-`double` sử dụng dấu phẩy động nhị phân và **không biểu diễn chính xác mọi số thập phân**, chẳng hạn 0,1. Ví dụ:
+`double` uses binary floating point and **does not exactly represent all decimals**, such as 0.1. For example:
 
 ~~~java
 double x = 0.1 + 0.2;
-System.out.println(x); // Thong thuong: 0.30000000000000004
+System.out.println(x); // Typically: 0.30000000000000004
 ~~~
 
-Để biểu diễn số tiền thập phân, có thể dùng `BigDecimal` từ **chuỗi thập phân**:
+To represent decimal monetary amounts, construct `BigDecimal` from **decimal strings**:
 
 ~~~java
 BigDecimal price = new BigDecimal("12.34");
@@ -302,11 +302,11 @@ BigDecimal qty = new BigDecimal("3");
 BigDecimal total = price.multiply(qty); // 37.02
 ~~~
 
-Tránh `new BigDecimal(0.1)` nếu muốn chính xác giá trị thập phân **0,1**, vì nó lấy chính xác giá trị nhị phân của `double` vốn không bằng 0,1. Với một `double` đã tồn tại, `BigDecimal.valueOf(double)` dùng biểu diễn thập phân chuẩn của giá trị đó, nhưng **không thể khôi phục dữ liệu đã bị làm tròn ở nguồn**.
+Avoid `new BigDecimal(0.1)` when you want the exact decimal value **0.1**, because it captures the exact binary value of `double`, which is not 0.1. Given an existing `double`, `BigDecimal.valueOf(double)` uses the canonical decimal string produced by `Double.toString(double)`, but it **cannot recover precision already rounded away at the source**.
 
-### 6.3. Chuyển tiền về đơn vị nhỏ nhất, không làm tròn ngầm
+### 6.3. Converting Money to Minor Units Without Implicit Rounding
 
-Nếu đơn vị tiền có **2 chữ số thập phân** và ta muốn lưu bằng số nguyên đơn vị nhỏ nhất:
+If a currency has **2 decimal places** and you want to store integer minor units:
 
 ~~~java
 static long toMinorUnitsExact(String majorUnitsText, int scale) {
@@ -319,7 +319,7 @@ static long toMinorUnitsExact(String majorUnitsText, int scale) {
 long cents = toMinorUnitsExact("12.34", 2); // 1234
 ~~~
 
-Đầu vào `"12.345"` với `scale=2` không thể chuyển **chính xác** sang cents: `toBigIntegerExact()` sẽ ném `ArithmeticException`. Nếu nghiệp vụ cho phép làm tròn, phải xác nhận chính sách rõ ràng:
+Input `"12.345"` with `scale=2` cannot be converted **exactly** to cents: `toBigIntegerExact()` throws `ArithmeticException`. If business rules allow rounding, confirm the policy explicitly:
 
 ~~~java
 BigDecimal rounded =
@@ -327,13 +327,13 @@ BigDecimal rounded =
 // rounded = 12.34
 ~~~
 
-`HALF_EVEN`, `HALF_UP`, `DOWN` hoặc `UNNECESSARY` cho kết quả khác trong một số trường hợp. Không được tự chọn chính sách làm tròn khi báo cáo tiền hoặc tỷ lệ có quy định nghiệp vụ.
+`HALF_EVEN`, `HALF_UP`, `DOWN`, or `UNNECESSARY` yield different results in boundary cases. Never choose a rounding policy on your own when monetary reports or rates have business specifications.
 
-Đối với VND trong ví dụ chính, ta dùng **`long` đơn vị VND nguyên**, không dùng số thực. Nếu một nguồn cung cấp giá có phần lẻ hoặc currency khác, phải mở rộng hợp đồng thay vì tự bỏ phần thập phân.
+For VND in the main example, we use **`long` whole VND units**, not floating-point numbers. If a source supplies fractional prices or another currency, expand the contract instead of silently dropping decimals.
 
-### 6.4. `double`: vừa có mất chính xác, vừa có vô cực/NaN
+### 6.4. `double`: Both Precision Loss and Infinity/NaN
 
-Không phải mọi vấn đề số đều là **integer overflow**. Với dấu phẩy động:
+Not every numeric bug is **integer overflow**. With floating-point numbers:
 
 ~~~java
 double tooLarge = Double.MAX_VALUE * 2.0; // Infinity
@@ -342,20 +342,20 @@ double notANumber = 0.0 / 0.0;            // NaN
 boolean finite = Double.isFinite(tooLarge); // false
 ~~~
 
-`double` có thể sinh `Infinity` hoặc `NaN` mà không ném `ArithmeticException` như phép `Math.addExact` cho số nguyên. Ngoài ra, cast từ `double` sang `long` **không phải chuyển đổi chính xác có kiểm tra**: phần lẻ bị bỏ và giá trị không hữu hạn/ngoài miền có quy tắc chuyển riêng.
+`double` can produce `Infinity` or `NaN` without throwing `ArithmeticException` like `Math.addExact` does for integers. Furthermore, casting `double` to `long` is **not a range-checked exact conversion**: fractions are truncated, and non-finite or out-of-range values follow specific conversion rules.
 
-Với dữ liệu cần chính xác số nguyên, hãy **kiểm tra hữu hạn, tính nguyên vẹn và miền giá trị** hoặc parse trực tiếp thành kiểu nguyên/decimal từ nguồn. Không dùng `Math.round()` để âm thầm biến một giá trị tiền không hợp đồng thành số nguyên.
+When data requires integer exactness, **verify finiteness, integrality, and value domain**, or parse directly into integer/decimal types from the source. Do not use `Math.round()` to silently coerce a non-contract monetary value into an integer.
 
-## 7. Số và thời gian: sai đơn vị còn nguy hiểm hơn overflow
+## 7. Numbers and Time: Wrong Units Are Even More Dangerous Than Overflow
 
-Thời gian trong pipeline thường được biểu diễn bằng:
+Time in pipelines is commonly represented by:
 
-- `Instant`: một thời điểm trên trục thời gian.
-- `Duration`: khoảng thời gian giữa hai thời điểm.
-- Epoch **seconds**, **milliseconds** hoặc **microseconds** dạng số nguyên.
-- `LocalDateTime`, `ZonedDateTime`: biểu diễn thời gian địa phương có hoặc không có timezone.
+- `Instant`: a point on the timeline.
+- `Duration`: an elapsed amount of time between two instants.
+- Epoch **seconds**, **milliseconds**, or **microseconds** as integers.
+- `LocalDateTime`, `ZonedDateTime`: local date-time representations with or without timezone.
 
-### 7.1. Epoch seconds không phải epoch milliseconds
+### 7.1. Epoch Seconds Are Not Epoch Milliseconds
 
 ~~~java
 long epochSeconds = 1_762_000_000L;
@@ -364,9 +364,9 @@ Instant correct = Instant.ofEpochSecond(epochSeconds);
 Instant wrong = Instant.ofEpochMilli(epochSeconds);
 ~~~
 
-Cùng số `1_762_000_000` nhưng hai phương thức hiểu khác **đơn vị theo hệ số 1.000**, dẫn đến hai thời điểm rất khác. Số không overflow nhưng **ý nghĩa thời gian đã sai**.
+The same number `1_762_000_000` is interpreted by the two methods with **units differing by a factor of 1,000**, producing vastly different points in time. No numeric overflow occurred, yet **the temporal meaning is wrong**.
 
-Nếu bắt buộc chuyển số:
+If numeric conversion is mandatory:
 
 ~~~java
 long epochMillis = Math.multiplyExact(epochSeconds, 1_000L);
@@ -376,88 +376,88 @@ if (!correct.equals(sameInstant)) {
 }
 ~~~
 
-Trong code production, ưu tiên đặt tên `epochSeconds`, `epochMillis`, `durationNanos` thay vì `time` hoặc `timestamp` chung chung. Nếu có thể, truyền `Instant`/`Duration` qua các công đoạn thay vì nhiều số `long` không ghi đơn vị.
+In production code, prefer names like `epochSeconds`, `epochMillis`, `durationNanos` over generic `time` or `timestamp`. Whenever possible, pass `Instant`/`Duration` between stages rather than raw `long` numbers without units.
 
-### 7.2. Chuyển `Duration` sang millis có thể vượt miền
+### 7.2. Converting `Duration` to Millis Can Overflow
 
 ~~~java
 Duration elapsed = Duration.between(start, end);
 long elapsedMillis = elapsed.toMillis();
 ~~~
 
-`Duration.toMillis()` có thể ném `ArithmeticException` khi độ lớn vượt phạm vi `long` mili giây. `Instant.toEpochMilli()` cũng có thể không biểu diễn được một `Instant` ở giới hạn xa dưới dạng epoch milliseconds.
+`Duration.toMillis()` can throw `ArithmeticException` when the magnitude exceeds the `long` millisecond range. `Instant.toEpochMilli()` can also fail to represent a far-future or far-past `Instant` as epoch milliseconds.
 
-Vì vậy, **không ép một `Duration` lớn thành `int` milliseconds** trước khi đo đạc hoặc cộng tổng:
+Therefore, **do not narrow a large `Duration` into `int` milliseconds** before measuring or summing:
 
 ~~~java
 long ms = elapsed.toMillis();
 int msForLegacyApi = Math.toIntExact(ms);
 ~~~
 
-Khi cần tổng thời gian xử lý trên hàng triệu sự kiện, tổng các `durationMs` có thể vượt `long` dù mỗi duration là hợp lệ. Hãy xem xét `BigInteger` cho **tổng thời lượng rất lớn**, hoặc giữ đại lượng đủ chính xác và giới hạn phạm vi window.
+When summing processing times across millions of events, the total `durationMs` can overflow `long` even when every individual duration is valid. Consider `BigInteger` for **very large total durations**, or maintain sufficient precision and bounded window scopes.
 
-### 7.3. Thời gian cần hợp đồng timezone và cửa sổ
+### 7.3. Time Requires Timezone and Window Contracts
 
-Nếu dữ liệu có `occurredAt = "2026-11-01T10:00:00Z"`, parse thành `Instant` là một cách giữ thời điểm tuyệt đối. Với chuỗi có offset khác `Z`, có thể dùng `OffsetDateTime.parse(text).toInstant()` theo định dạng được hỗ trợ.
+If data has `occurredAt = "2026-11-01T10:00:00Z"`, parsing to `Instant` preserves the absolute point in time. For strings with non-`Z` offsets, `OffsetDateTime.parse(text).toInstant()` can be used per supported format.
 
-Không tự suy một chuỗi **không có timezone** là UTC nếu producer chưa xác nhận. Với báo cáo ngày theo Việt Nam, xác định biên theo `Asia/Ho_Chi_Minh` rồi chuyển sang `Instant` để so sánh; không gộp nhầm ngày địa phương với ngày UTC.
+Do not assume a string **without a timezone** is UTC unless the producer confirms it. For daily reports in Vietnam, compute boundaries in `Asia/Ho_Chi_Minh` and convert to `Instant` for comparisons; do not confuse local days with UTC days.
 
-Một cửa sổ event time thường được biểu diễn là **`[startInclusive, endExclusive)`**, tránh tính một sự kiện ở đúng mốc kết thúc vào cả hai cửa sổ liền kề.
+An event-time window is typically represented as **`[startInclusive, endExclusive)`**, avoiding counting an event right on the boundary in both adjacent windows.
 
-### 7.4. Timestamp lỗi, duration âm và dữ liệu đến muộn
+### 7.4. Malformed Timestamps, Negative Durations, and Late Data
 
-Không đánh đồng:
+Do not conflate:
 
-| Tình huống | Loại vấn đề | Hướng xử lý |
+| Scenario | Problem Category | Handling Direction |
 | --- | --- | --- |
-| Timestamp sai cú pháp | Lỗi parse/contract | Quarantine có mã lý do |
-| Timestamp thiếu múi giờ | Không rõ ngữ nghĩa thời điểm | Yêu cầu hợp đồng, không tự đoán |
-| `end` sớm hơn `start` | Có thể lỗi clock hoặc nguồn | Xác minh hợp đồng; không tự `abs()` |
-| Event đến muộn nhưng timestamp hợp lệ | Tình huống vận hành streaming | Watermark và allowed lateness |
-| `Duration`/epoch conversion overflow | Lỗi miền biểu diễn | Báo lỗi hoặc dùng kiểu biểu diễn khác |
+| Syntactically invalid timestamp | Parse/contract error | Quarantine with reason code |
+| Timestamp missing timezone | Ambiguous instant semantics | Enforce contract, do not guess |
+| `end` earlier than `start` | Possible clock skew or source bug | Verify against contract; do not blindly `abs()` |
+| Late-arriving event with valid timestamp | Streaming operational condition | Watermark and allowed lateness |
+| `Duration`/epoch conversion overflow | Representation domain error | Raise error or use wider representation |
 
-Đặc biệt, không dùng giá trị âm của `Duration` làm **giá trị tuyệt đối** theo thói quen: như vậy có thể che giấu lỗi thứ tự thời gian hoặc đồng hồ nguồn.
+In particular, never take the **absolute value** of a negative `Duration` out of habit: doing so can mask time-ordering bugs or source clock issues.
 
-## 8. Thiết kế đường lỗi cho phép tính có kiểm tra
+## 8. Designing Error Paths for Checked Arithmetic
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn / decode"] --> B["Parse và kiểm tra miền số"]
-    B -->|Sai kiểu / vượt miền| Q["Quarantine + reason"]
-    B -->|Hợp lệ| C["Chuẩn hóa + dedup"]
-    C -->|Replay nguyên vẹn| D["DUPLICATE, không cộng lại"]
-    C -->|Xung đột| Q
-    C -->|Sự kiện mới| E["Math.multiplyExact"]
-    E -->|Overflow bản ghi| Q
-    E -->|Hợp lệ| F["Group / Math.addExact"]
-    F -->|Overflow tổng| X["Fail aggregate / không publish"]
-    F -->|Tổng hợp hợp lệ| G["Đối soát"]
-    G -->|Đạt| H["Ghi sink có version"]
+    A["Source / decode"] --> B["Parse and check numeric domain"]
+    B -->|Bad type / out of range| Q["Quarantine + reason"]
+    B -->|Valid| C["Normalize + dedup"]
+    C -->|Exact replay| D["DUPLICATE, do not add again"]
+    C -->|Conflict| Q
+    C -->|New event| E["Math.multiplyExact"]
+    E -->|Record overflow| Q
+    E -->|Valid| F["Group / Math.addExact"]
+    F -->|Total overflow| X["Fail aggregate / do not publish"]
+    F -->|Valid aggregate| G["Reconcile"]
+    G -->|Pass| H["Write versioned sink"]
 ~~~
 
-### 8.1. Phân biệt hai loại lỗi
+### 8.1. Distinguishing Two Error Classes
 
-**Lỗi bản ghi:** giá trị vượt miền trong lúc parse hoặc `quantity × unitPrice` overflow. Hợp đồng có thể cho phép **cách ly bản ghi** và tiếp tục tổng hợp các sự kiện hợp lệ còn lại, nhưng phải công bố rằng kết quả **chỉ phản ánh tập accepted**.
+**Record-level error:** a value is out of range during parsing or `quantity × unitPrice` overflows. The contract may allow **quarantining the record** and continuing to aggregate remaining valid events, provided it clearly states that the result **reflects only the accepted set**.
 
-**Lỗi tổng hợp:** mọi bản ghi riêng lẻ có thể hợp lệ nhưng `sum` của một nhóm vượt kiểu đích. Khi ấy không thể tiếp tục và âm thầm bỏ một bản ghi để vừa miền. Cần **fail aggregate**, chuyển sang kiểu rộng hơn hoặc cơ chế chia nhỏ hợp lệ theo nghiệp vụ rồi mới công bố.
+**Aggregation-level error:** every individual record may be valid, yet the group `sum` exceeds the target type. In that case, you cannot continue by silently dropping a record to fit the range. You must **fail the aggregate**, switch to a wider type, or split legally by business rules before publishing.
 
-### 8.2. Retry không sửa được overflow dữ liệu
+### 8.2. Retries Do Not Fix Data Overflow
 
-Retry cùng một bản ghi `"9223372036854775808"` vào `Long.parseLong` không làm giá trị trở nên vừa `long`. Hãy sửa **schema/kiểu đích hoặc dữ liệu nguồn theo thẩm quyền**, không retry vô hạn.
+Retrying the same record `"9223372036854775808"` into `Long.parseLong` will never make the value fit in `long`. Fix the **schema/target type or the source data with proper authority** rather than retrying indefinitely.
 
-Trong batch, một lỗi tổng có thể làm lô thất bại. Trong streaming, lỗi tổng có thể làm một window/partition thất bại; hệ thống cần chính sách xử lý trạng thái, cảnh báo, backpressure và replay. **Không đánh dấu đã xử lý thành công ở sink khi còn lỗi số học chưa giải quyết.**
+In batch, a total overflow can fail the batch. In streaming, a total overflow can fail a window/partition; the system needs policies for state handling, alerting, backpressure, and replay. **Never mark processing as succeeded at the sink while unresolved arithmetic errors remain.**
 
-## 9. Ví dụ Java 17 hoàn chỉnh: từ chuỗi đến doanh thu đúng
+## 9. Complete Java 17 Example: From Strings to Accurate Revenue
 
-### 9.1. Dữ liệu và quy tắc
+### 9.1. Data and Rules
 
-Giả sử batch `SALE_V1` gồm 10 lần nhận bản ghi. Các trường số ở dạng chuỗi thập phân; tiền dùng **VND nguyên**; `eventId` định danh duy nhất sự kiện SALE đã hoàn tất.
+Suppose batch `SALE_V1` contains 10 received records. Numeric fields are decimal strings; money uses **integer VND**; `eventId` uniquely identifies a completed `SALE` event.
 
-| Row | Event ID | SKU | Số lượng | Đơn giá VND | Kết quả |
+| Row | Event ID | SKU | Quantity | Unit Price VND | Outcome |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | E-01 | ` pen ` | `2` | `5000` | Accepted → 10.000 VND |
-| R-02 | E-02 | BOOK | `1` | `20000` | Accepted → 20.000 VND |
-| R-03 | E-03 | PEN | `3` | `5000` | Accepted → 15.000 VND |
+| R-01 | E-01 | ` pen ` | `2` | `5000` | Accepted → 10,000 VND |
+| R-02 | E-02 | BOOK | `1` | `20000` | Accepted → 20,000 VND |
+| R-03 | E-03 | PEN | `3` | `5000` | Accepted → 15,000 VND |
 | R-04 | E-04 | PEN | `9223372036854775808` | `5000` | `QUANTITY_OUT_OF_RANGE` |
 | R-05 | E-05 | PEN | `2` | `9223372036854775807` | `AMOUNT_OVERFLOW` |
 | R-06 | E-06 | BOOK | `-1` | `20000` | `INVALID_QUANTITY` |
@@ -466,19 +466,19 @@ Giả sử batch `SALE_V1` gồm 10 lần nhận bản ghi. Các trường số 
 | R-09 | E-01 | PEN | `4` | `5000` | `EVENT_ID_CONFLICT` |
 | R-10 | E-08 | BOOK | `1` | `5000` | `INVALID_EVENT_TIME` |
 
-R-01 tới R-09 có timestamp hợp lệ, R-10 có timestamp `"bad-time"`. `eventId` được giữ **phân biệt hoa/thường**; `sku` được cắt khoảng trắng và viết hoa bằng `Locale.ROOT`. Cùng ID và cùng nội dung nghiệp vụ chuẩn hóa là duplicate; cùng ID nhưng nội dung khác là xung đột.
+R-01 through R-09 have valid timestamps; R-10 has timestamp `"bad-time"`. `eventId` is kept **case-sensitive**; `sku` is trimmed and uppercased with `Locale.ROOT`. Same ID and identical normalized business payload is a duplicate; same ID with different payload is a conflict.
 
-| Chỉ số sau xử lý | Giá trị |
+| Post-Processing Metric | Value |
 | --- | ---: |
-| Bản ghi đầu vào | **10** |
-| Sự kiện hợp lệ duy nhất | **3** |
+| Input records | **10** |
+| Unique valid events | **3** |
 | Duplicate | **1** |
-| Quarantine | **6** |
-| Doanh thu PEN | **25.000 VND** |
-| Doanh thu BOOK | **20.000 VND** |
-| **Tổng doanh thu** | **45.000 VND** |
+| Quarantined | **6** |
+| PEN revenue | **25,000 VND** |
+| BOOK revenue | **20,000 VND** |
+| **Total revenue** | **45,000 VND** |
 
-Bất biến:
+Invariants:
 
 \[
 10 = 3_{\mathrm{accepted}}+1_{\mathrm{duplicate}}+6_{\mathrm{quarantined}}
@@ -488,11 +488,11 @@ Bất biến:
 45000 = 10000+20000+15000 = 25000_{\mathrm{PEN}}+20000_{\mathrm{BOOK}}
 \]
 
-Chương trình còn thử một phép cộng `Long.MAX_VALUE + 1` để chứng minh overflow bị phát hiện và `BigInteger` vẫn giữ tổng toán học chính xác.
+The program also tests a `Long.MAX_VALUE + 1` addition to demonstrate overflow detection while `BigInteger` preserves the exact mathematical sum.
 
-### 9.2. Mã Java 17 có thể chạy độc lập
+### 9.2. Standalone Runnable Java 17 Code
 
-Lưu thành **OverflowSafeAggregationDemo.java**:
+Save as **OverflowSafeAggregationDemo.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -542,7 +542,7 @@ public class OverflowSafeAggregationDemo {
         }
     }
 
-    // Chi tra ve Sale da co kieu va duoc kiem tra hop dong.
+    // Returns only a typed and contract-validated Sale.
     static Sale validateAndNormalize(RawRow raw) {
         if (raw == null) {
             throw new IllegalArgumentException("NULL_RECORD");
@@ -598,7 +598,7 @@ public class OverflowSafeAggregationDemo {
         );
     }
 
-    // Chuyen tu don vi lon sang don vi nho nhat KHONG lam tron ngam.
+    // Converts from major units to minor units WITHOUT implicit rounding.
     static long toMinorUnitsExact(String decimalText, int scale) {
         return new BigDecimal(decimalText)
             .movePointRight(scale)
@@ -655,8 +655,8 @@ public class OverflowSafeAggregationDemo {
             }
         }
 
-        // Tong hop CHI sau khi validate va dedup.
-        // Overflow o cap nhom se nem ArithmeticException.
+        // Aggregate ONLY after validation and deduplication.
+        // Group-level overflow throws ArithmeticException.
         Map<String, Long> bySku = accepted.stream()
             .collect(Collectors.toMap(
                 Sale::sku,
@@ -690,7 +690,7 @@ public class OverflowSafeAggregationDemo {
         reasonCounts.forEach((code, count) ->
             System.out.printf("quarantine.%s=%d%n", code, count));
 
-        // Hai so long hop le rieng le; tong vuot Long.MAX_VALUE.
+        // Two individually valid longs; sum exceeds Long.MAX_VALUE.
         boolean checkedOverflow = false;
         try {
             Math.addExact(Long.MAX_VALUE, 1L);
@@ -721,14 +721,14 @@ public class OverflowSafeAggregationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac OverflowSafeAggregationDemo.java
 java OverflowSafeAggregationDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 BOOK=20000 VND
@@ -746,109 +746,109 @@ usdCents=1234
 checkedOverflow=true
 ~~~
 
-### 9.3. Vì sao phân chia như vậy?
+### 9.3. Why Structure It This Way?
 
-| Bước | Việc thực hiện | Điều được bảo vệ |
+| Step | Action | What Is Protected |
 | --- | --- | --- |
-| `RawRow` | Giữ chuỗi đầu vào và `rowId` | Truy được bản ghi gây lỗi |
-| `parseWholeNumber` | Phân biệt lỗi grammar và vượt miền `long` | Không đánh đồng sai kiểu với overflow |
-| `validateAndNormalize` | Kiểm tra giá, lượng, SKU, thời gian; nhân có kiểm tra | Không đưa amount overflow vào bước tổng |
-| `seen` | So cùng ID và payload nghiệp vụ | Replay không làm tăng doanh thu |
-| `bySku` | Gộp theo SKU bằng `Math.addExact` | Ngăn overflow tổng từng nhóm |
-| `grandTotal` | Tổng các nhóm bằng `Math.addExact` | Ngăn overflow tổng toàn batch |
-| `reasonCounts` | Đếm bản ghi bị cách ly theo nguyên nhân | Không làm biến mất dòng lỗi |
-| `wideSum` | Dùng `BigInteger` cho kết quả quá `long` | Không thu hẹp mất dữ liệu |
-| `toMinorUnitsExact` | Chuyển tiền decimal sang đơn vị nhỏ nhất | Không làm tròn hoặc ép kiểu âm thầm |
+| `RawRow` | Retains input strings and `rowId` | Traceability back to failing record |
+| `parseWholeNumber` | Separates grammar error from `long` overflow | Prevents conflating bad syntax with overflow |
+| `validateAndNormalize` | Validates price, quantity, SKU, time; checked multiply | Prevents overflowing amount from entering sums |
+| `seen` | Compares same ID and business payload | Replay does not inflate revenue |
+| `bySku` | Groups by SKU using `Math.addExact` | Prevents per-group sum overflow |
+| `grandTotal` | Sums groups using `Math.addExact` | Prevents batch grand-total overflow |
+| `reasonCounts` | Counts quarantined records by reason | Error rows do not vanish |
+| `wideSum` | Uses `BigInteger` for results exceeding `long` | Prevents data loss via narrowing |
+| `toMinorUnitsExact` | Converts decimal money to minor units | No silent rounding or casting |
 
-**Giới hạn ví dụ:** Đây là batch trong bộ nhớ, **không có transaction/sink thực tế**, chưa ghi quarantine bền vững, chưa xử lý cập nhật/hoàn tiền và chưa cung cấp state dedup xuyên restart. Chương trình minh họa nguyên tắc phát hiện overflow và kiểm tra kết quả; hệ thống thật cần test thêm schema, phép gộp lớn, concurrent writes, dữ liệu tham chiếu, bảo mật và chính sách công bố báo cáo.
+**Example limitations:** This is an in-memory batch, **with no real transaction/sink**, no durable quarantine storage, no updates/refunds handling, and no cross-restart dedup state. The program demonstrates overflow detection and result checking; production systems must additionally test schemas, large aggregations, concurrent writes, reference data, security, and report publication policies.
 
-Trong ví dụ, cùng `eventId` với số lượng khác được coi là **xung đột**, không phải chỉnh sửa hợp lệ. Nếu nghiệp vụ cho phép correction, phải thiết kế `revision` hoặc `correctionOf` và quy tắc điều chỉnh tổng, thay vì dùng dedup giữ bản đầu một cách tùy tiện.
+In the example, the same `eventId` with a different quantity is treated as a **conflict**, not a valid edit. If business rules allow corrections, you must design `revision` or `correctionOf` and rules for adjusting totals rather than arbitrarily keeping the first record via dedup.
 
-## 10. Batch, streaming và xử lý phân tán
+## 10. Batch, Streaming, and Distributed Processing
 
 ### 10.1. Batch
 
-Batch hữu hạn thuận lợi cho việc **biết trước tập bản ghi và đối soát**:
+Bounded batches make it straightforward to **know the input set upfront and reconcile**:
 
-1. Khóa phiên bản schema, đơn vị và snapshot nguồn.
-2. Parse/validate; đếm bản ghi hỏng theo nguyên nhân.
-3. Dedup theo khóa và trạng thái hợp đồng.
-4. Cộng bằng phép toán exact, hoặc dùng `BigInteger`/`BigDecimal` theo miền giá trị dự kiến.
-5. Đối soát `accepted + duplicate + invalid` với đầu vào, và tổng theo nhóm với tổng chung.
-6. Chỉ sau khi thành công mới ghi kết quả có `batchId`/`version`, theo cơ chế thay thế/upsert hoặc transaction phù hợp.
+1. Lock schema version, units, and source snapshot.
+2. Parse/validate; count malformed records by reason.
+3. Deduplicate by key and contract state.
+4. Sum using exact operations, or `BigInteger`/`BigDecimal` based on expected domain.
+5. Reconcile `accepted + duplicate + invalid` against input, and group sums against grand total.
+6. Only upon success write results tagged with `batchId`/`version` using appropriate replace/upsert or transactions.
 
-Đừng dựa vào việc “lần trước chạy không overflow” để bỏ kiểm tra. Dữ liệu mới, khối lượng cao hơn hoặc thay đổi phạm vi lọc có thể làm tổng vượt miền trong batch tiếp theo.
+Do not skip checks simply because "it didn't overflow on the last run." New data, higher volume, or changed filter scopes can push sums past limits in the next batch.
 
 ### 10.2. Streaming
 
-Trong streaming, kết quả được cập nhật liên tục theo thời gian và khóa:
+In streaming, results are updated continuously over time and keys:
 
-| Yếu tố | Thiết kế cần làm rõ |
+| Aspect | Design Decisions to Clarify |
 | --- | --- |
-| **Số học** | Số tiền và count dùng kiểu nào? Overflow giữa cửa sổ xử lý thế nào? |
-| **Thời gian** | Epoch đơn vị nào, event time hay processing time? |
-| **Window** | Tumbling/sliding/session; biên và timezone |
-| **State** | Tổng nhóm hiện tại, state dedup và thời gian giữ |
-| **Late events** | Kết quả cửa sổ đã công bố có được điều chỉnh không? |
-| **Checkpoint** | Khôi phục state và offset, không nhân đôi phép cộng |
-| **Backpressure** | Nếu một window lỗi hoặc sink chậm, source và buffer ra sao? |
-| **Retry** | Không retry vô hạn lỗi dữ liệu/overflow; tránh ghi trùng sau crash |
+| **Arithmetic** | Which type do amounts and counts use? How is mid-window overflow handled? |
+| **Time** | Which epoch unit, event time or processing time? |
+| **Window** | Tumbling/sliding/session; boundaries and timezone |
+| **State** | Current group totals, dedup state, and retention duration |
+| **Late events** | Can already-published window results be adjusted? |
+| **Checkpoint** | Recover state and offsets without double-applying additions |
+| **Backpressure** | If a window fails or sink slows down, how do sources and buffers react? |
+| **Retry** | Do not infinitely retry data/overflow errors; prevent duplicate writes after crashes |
 
-Ví dụ một cửa sổ doanh thu `[10:00,10:05)` dùng event time. Sự kiện xảy ra 10:04 nhưng đến 10:08 có thể vẫn thuộc cửa sổ đó theo chính sách lateness. Nếu thêm nó khiến tổng vượt `long`, không được ghi đè báo cáo cũ bằng số đã quay vòng. Cần **báo lỗi tổng hợp hoặc chuyển sang kiểu rộng** và phát bản sửa đổi có version theo hợp đồng.
+Consider a revenue window `[10:00,10:05)` using event time. An event occurring at 10:04 but arriving at 10:08 may still belong to that window per lateness policy. If adding it pushes the sum past `long`, you must not overwrite the old report with a wrapped value. You must **fail the aggregate or move to a wider type** and emit a versioned revision per contract.
 
-### 10.3. Phân tán
+### 10.3. Distributed
 
-Khi dữ liệu được chia cho nhiều worker:
+When data is split across multiple workers:
 
-- Mỗi worker phải dùng cùng kiểu số, currency/đơn vị, thời gian và contract version.
-- Tổng từng partition có thể **vừa `long`**, nhưng fan-in của các partition **vẫn overflow**.
-- Nếu có dòng điều chỉnh âm/dương, thứ tự gộp khác nhau có thể khiến một tổng trung gian overflow; muốn độc lập thứ tự có thể gộp bằng `BigInteger` trước.
-- Không được dùng `Collectors.summingLong()` vì ngắn gọn rồi bỏ qua nhu cầu phát hiện tràn số.
-- Sink phải ghi theo khóa idempotency và version/transaction phù hợp để retry không nhân đôi tác động.
-- Tính toán có kiểm tra có thể tốn CPU và làm giảm throughput so với phép toán nguyên thủy; hãy đo, nhưng không đánh đổi tính đúng đắn một cách ngầm định.
+- Every worker must use the same numeric type, currency/unit, time semantics, and contract version.
+- Each partition's total may **fit in `long`**, yet fan-in across partitions **can still overflow**.
+- If positive/negative adjustments exist, different merge orders can cause an intermediate sum to overflow; for order independence, merge with `BigInteger` first.
+- Do not choose `Collectors.summingLong()` for brevity and neglect overflow detection.
+- Sinks must write with idempotency keys and appropriate versioning/transactions so retries do not duplicate effects.
+- Checked arithmetic can cost more CPU and reduce throughput compared to primitive ops; measure it, but never silently trade correctness away.
 
-### 10.4. Khác biệt giữa overflow và quá tải tài nguyên
+### 10.4. Difference Between Overflow and Resource Overload
 
-**Numeric overflow** là kết quả không biểu diễn được trong kiểu số đã chọn. **Backpressure/quá tải** là hệ thống không xử lý kịp dữ liệu với tài nguyên hiện có. Chúng có thể xảy ra cùng lúc nhưng cần cách xử lý riêng:
+**Numeric overflow** means a result cannot be represented in the chosen numeric type. **Backpressure/overload** means the system cannot keep up with incoming data using current resources. Both can happen together, yet require separate remedies:
 
-- Tăng RAM hoặc số worker **không làm `long` rộng hơn**.
-- Chuyển sang `BigInteger` có thể khắc phục giới hạn biểu diễn nhưng **tăng chi phí CPU, heap, serialization và checkpoint**.
-- Thu hẹp window hoặc chia nhóm có thể giảm tổng từng phần, nhưng chỉ hợp lệ nếu không làm mất khả năng tổng hợp toàn bộ kết quả yêu cầu.
+- Adding RAM or workers **does not make `long` wider**.
+- Switching to `BigInteger` overcomes representation limits, but **increases CPU, heap, serialization, and checkpoint overhead**.
+- Narrowing windows or splitting groups can reduce partial totals, but is valid only if it does not break the ability to compute the required overall aggregate.
 
-## 11. Kiểm thử và giám sát
+## 11. Testing and Monitoring
 
-### 11.1. Bộ kiểm thử biên
+### 11.1. Boundary Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| `int × int` vượt 32 bit nhưng vừa `long` | Nâng kiểu trước khi nhân; kết quả đúng |
-| `Long.MAX_VALUE + 1` | `Math.addExact` ném `ArithmeticException` |
-| `Long.MIN_VALUE - 1` | `Math.subtractExact` phát hiện overflow |
-| `-Long.MIN_VALUE` | `Math.negateExact` phát hiện overflow |
-| `Math.toIntExact(3_000_000_000L)` | Ném `ArithmeticException` |
-| Chuỗi số vượt miền `long` | `QUANTITY_OUT_OF_RANGE`/`PRICE_OUT_OF_RANGE` |
-| Chuỗi `"abc"` | `INVALID_*_FORMAT` |
-| `quantity=0` hoặc âm trong SALE | `INVALID_QUANTITY` |
-| `quantity × unitPrice` vượt `long` | `AMOUNT_OVERFLOW`, không cộng vào doanh thu |
-| Từng line amount vừa `long`, nhưng tổng nhóm vượt | `AGGREGATE_OVERFLOW` hoặc dùng `BigInteger` |
-| Chuyển `"12.34"` thành cents | Trả 1234 đơn vị nhỏ nhất |
-| Chuyển `"12.345"` thành cents không làm tròn | Ném `ArithmeticException` |
-| `Double.NaN`, `Infinity` | Từ chối khi hợp đồng yêu cầu giá trị hữu hạn |
-| Epoch seconds bị hiểu thành millis | Kiểm thử phát hiện sai đơn vị và ngày |
-| `Duration` quá miền `long millis` | Không cast âm thầm; báo lỗi khi chuyển |
-| Replay nguyên vẹn | Không cộng tiền lần thứ hai |
-| Hai worker cùng cộng một sự kiện | Sink/idempotency ngăn tính trùng |
-| Kết quả tổng overflow ở một partition | Không công bố bản tổng thiếu/không hợp lệ |
+| `int × int` exceeding 32 bits but fitting in `long` | Widen before multiplying; exact result |
+| `Long.MAX_VALUE + 1` | `Math.addExact` throws `ArithmeticException` |
+| `Long.MIN_VALUE - 1` | `Math.subtractExact` detects overflow |
+| `-Long.MIN_VALUE` | `Math.negateExact` detects overflow |
+| `Math.toIntExact(3_000_000_000L)` | Throws `ArithmeticException` |
+| Digit string exceeding `long` domain | `QUANTITY_OUT_OF_RANGE`/`PRICE_OUT_OF_RANGE` |
+| String `"abc"` | `INVALID_*_FORMAT` |
+| `quantity=0` or negative in SALE | `INVALID_QUANTITY` |
+| `quantity × unitPrice` exceeds `long` | `AMOUNT_OVERFLOW`, not added to revenue |
+| Individual line amounts fit in `long`, group sum overflows | `AGGREGATE_OVERFLOW` or use `BigInteger` |
+| Convert `"12.34"` to cents | Returns 1234 minor units |
+| Convert `"12.345"` to cents without rounding | Throws `ArithmeticException` |
+| `Double.NaN`, `Infinity` | Rejected when contract requires finite values |
+| Epoch seconds misread as millis | Test catches wrong unit and date |
+| `Duration` exceeding `long millis` range | No silent cast; error raised on conversion |
+| Exact replay | Money not added a second time |
+| Two workers both process same event | Sink/idempotency prevents double counting |
+| Aggregate overflow on one partition | Incomplete/invalid total not published |
 
-### 11.2. Các bất biến đối soát
+### 11.2. Reconciliation Invariants
 
-Với batch minh họa:
+For the illustrative batch:
 
 \[
 10 = 3_{\mathrm{accepted}}+1_{\mathrm{duplicate}}+6_{\mathrm{quarantined}}
 \]
 
-Nếu có lớp lọc theo phạm vi hoặc pending, phải thêm các nhóm đó để vẫn **đầy đủ và không chồng lấn**. Đồng thời:
+If there are range-filtered or pending classes, include those groups so partitioning remains **exhaustive and non-overlapping**. Also:
 
 \[
 \sum_{\mathrm{accepted}}(\mathrm{quantity}\times\mathrm{unitPrice})
@@ -856,86 +856,86 @@ Nếu có lớp lọc theo phạm vi hoặc pending, phải thêm các nhóm đ�
 =\mathrm{grandTotal}
 \]
 
-Đây là đối soát **trên tập accepted**; nó không chứng minh tất cả sự kiện của nguồn đã được xử lý nếu dữ liệu còn trong quarantine hoặc chưa đến.
+This reconciles **over the accepted set**; it does not prove all source events were processed if data remains in quarantine or has not yet arrived.
 
-### 11.3. Chỉ số vận hành
+### 11.3. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `parse_error_count_by_field` | Tần suất sai định dạng hoặc giá trị thiếu |
-| `out_of_range_count` | Dữ liệu vượt miền của kiểu đã chọn |
-| `line_amount_overflow_count` | Bản ghi có phép nhân vượt miền |
-| `aggregate_overflow_count` | Số nhóm/batch/window không thể tổng hợp bằng kiểu hiện tại |
-| `checked_arithmetic_failure_count` | Tổng số lần kiểm tra exact thất bại |
-| `quarantine_count`, `quarantine_oldest_age` | Dữ liệu lỗi còn chờ xử lý |
-| `duplicate_count`, `reconciliation_mismatch_count` | Tác động replay và tính đầy đủ |
-| `window_lag`, `event_to_publish_latency` | Độ mới của báo cáo theo thời gian |
-| `cpu`, `heap`, `state_bytes`, `checkpoint_duration` | Chi phí khi dùng kiểu số và state rộng hơn |
-| `schema_version`, `currency`, `numeric_unit` | Truy vết nguyên nhân thay đổi miền số liệu |
+| `parse_error_count_by_field` | Frequency of bad formats or missing values |
+| `out_of_range_count` | Data exceeding chosen type's domain |
+| `line_amount_overflow_count` | Records whose multiplication overflowed |
+| `aggregate_overflow_count` | Groups/batches/windows unable to aggregate in current type |
+| `checked_arithmetic_failure_count` | Total failed exact arithmetic checks |
+| `quarantine_count`, `quarantine_oldest_age` | Erroneous data awaiting handling |
+| `duplicate_count`, `reconciliation_mismatch_count` | Impact of replays and completeness |
+| `window_lag`, `event_to_publish_latency` | Timeliness of reports over time |
+| `cpu`, `heap`, `state_bytes`, `checkpoint_duration` | Overhead from wider numeric types and state |
+| `schema_version`, `currency`, `numeric_unit` | Tracing causes of numeric domain shifts |
 
-Không đưa số tiền hoặc ID nhạy cảm vào nhãn metric có cardinality cao. Lưu lý do và tham chiếu lỗi tại nơi có kiểm soát truy cập.
+Do not put monetary amounts or sensitive IDs into high-cardinality metric labels. Store error reasons and references in access-controlled locations.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Gán kết quả vào `long` là đủ tránh tràn số.” | Phép `int * int` có thể overflow trước phép gán. |
-| “Java tự ném lỗi khi cộng `int` hoặc `long` vượt miền.” | Phép toán nguyên thủy thường wraparound; dùng `Math.*Exact`. |
-| “`LongStream.sum()` chắc chắn kiểm tra overflow.” | Không; cần reduce exact hoặc kiểu rộng. |
-| “Từng record hợp lệ thì tổng group không bao giờ overflow.” | Tổng nhiều giá trị có thể vượt `long`. |
-| “`Math.addExact(a * b,c)` kiểm tra cả phép nhân.” | Không; `a*b` được tính trước, cần `multiplyExact`. |
-| “`BigInteger.longValue()` luôn trả kết quả đúng.” | Có thể thu hẹp mất dữ liệu; dùng `longValueExact()`. |
-| “Dùng `double` sẽ tự đủ chính xác cho tiền.” | Dấu phẩy động nhị phân có thể làm tròn; dùng decimal hoặc minor units. |
-| “`new BigDecimal(0.1)` biểu diễn đúng thập phân 0,1.” | Lấy giá trị nhị phân của double; dùng chuỗi `"0.1"` khi có thể. |
-| “Chuyển sang `BigDecimal` luôn khỏi cần rounding policy.” | Phép chia/chuyển scale vẫn cần quy tắc làm tròn khi không biểu diễn được chính xác. |
-| “Timestamp là `long` nên không thể nhầm đơn vị.” | Epoch seconds/millis/micros là các đơn vị khác nhau. |
-| “`Duration.toMillis()` không thể overflow.” | Có thể ném `ArithmeticException` với duration quá lớn. |
-| “Retry sẽ sửa `Long.parseLong` bị out-of-range.” | Không; phải sửa kiểu/giá trị theo hợp đồng. |
-| “Một worker tính tổng đúng thì fan-in toàn hệ thống cũng đúng.” | Tổng các partition có thể overflow hoặc bị đếm trùng. |
-| “Tăng RAM giúp tổng `long` chứa được số lớn hơn.” | Giới hạn bit của kiểu không thay đổi. |
+| "Assigning the result to `long` is enough to avoid overflow." | `int * int` can overflow prior to assignment. |
+| "Java automatically throws an error when `int` or `long` addition overflows." | Primitive ops typically wrap around; use `Math.*Exact`. |
+| "`LongStream.sum()` definitely checks overflow." | No; use exact reduce or wider types. |
+| "If every record is valid, the group sum will never overflow." | Summing many valid values can exceed `long`. |
+| "`Math.addExact(a * b,c)` checks the multiplication too." | No; `a*b` runs first, use `multiplyExact`. |
+| "`BigInteger.longValue()` always returns the right result." | It can truncate bits; use `longValueExact()`. |
+| "Using `double` is accurate enough for money." | Binary floating point can round; use decimals or minor units. |
+| "`new BigDecimal(0.1)` represents decimal 0.1 accurately." | It takes the binary value of `double`; use `"0.1"` string when possible. |
+| "Switching to `BigDecimal` eliminates needing a rounding policy." | Division/scale changes still need rounding rules when not exact. |
+| "Timestamps are `long`, so units can't be confused." | Epoch seconds/millis/micros are different units. |
+| "`Duration.toMillis()` can't overflow." | It can throw `ArithmeticException` for very large durations. |
+| "Retrying fixes `Long.parseLong` out-of-range failures." | No; fix the type/value per contract. |
+| "If each worker sums accurately, system-wide fan-in is accurate." | Summing partitions can overflow or double-count. |
+| "Adding RAM lets `long` totals hold bigger numbers." | Bit limits of a fixed-width type do not change. |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Vì sao `long total = quantity * price;` có thể sai nếu `quantity` và `price` đều là `int`?
-2. Với `quantity=50_000`, `price=50_000`, kết quả đúng là bao nhiêu VND? Sử dụng API Java nào để vừa tính đúng vừa phát hiện overflow ở mức `long`?
-3. `Long.parseLong("9223372036854775808")` và `Long.parseLong("abc")` cùng ném `NumberFormatException`. Làm sao phân biệt mã lỗi nghiệp vụ?
-4. Khi nào nên dùng `Math.addExact`, khi nào nên dùng `BigInteger`?
-5. Hai line amount đều vừa `long`, nhưng tổng vượt `Long.MAX_VALUE`. Có nên cách ly bản ghi thứ hai như dữ liệu sai không?
-6. Một pipeline có hoàn tiền âm và doanh thu dương. Vì sao kết quả phép cộng checked có thể phụ thuộc thứ tự trong khi tổng toán học cuối vẫn vừa `long`?
-7. Tại sao không nên dùng `BigInteger.longValue()` để đưa tổng vào API downstream nhận `long`?
-8. Chuyển số tiền `"12.345"` đơn vị lớn thành đơn vị nhỏ nhất với hai chữ số thập phân và **không cho làm tròn** sẽ xảy ra điều gì?
-9. Một timestamp số `1_762_000_000` được producer mô tả là epoch seconds. Nên dùng `Instant.ofEpochSecond` hay `ofEpochMilli`? Nếu đổi thành milliseconds cần thao tác nào?
-10. Event time 10:04 được nhận lúc 10:08. Nó có mặc nhiên sai hoặc trùng không? Cần quy định gì khi tính cửa sổ 10:00–10:05?
-11. Pipeline có 10 bản ghi: 3 accepted, 1 duplicate, 5 quarantined. Phép đối soát có đạt không?
-12. Vì sao phải kiểm tra tràn số cả ở giai đoạn **fan-in các tổng từ nhiều worker**?
-13. Khi bảng thống kê có `count` vượt `int` nhưng vẫn vừa `long`, nên xử lý ranh giới chuyển kiểu như thế nào?
+1. Why can `long total = quantity * price;` be wrong if both `quantity` and `price` are `int`?
+2. With `quantity=50_000` and `price=50_000`, what is the exact VND result? Which Java API both computes it accurately and detects `long`-level overflow?
+3. `Long.parseLong("9223372036854775808")` and `Long.parseLong("abc")` both throw `NumberFormatException`. How do you distinguish the business error codes?
+4. When should you use `Math.addExact`, and when `BigInteger`?
+5. Both line amounts fit in `long`, yet their sum exceeds `Long.MAX_VALUE`. Should the second record be quarantined as invalid data?
+6. A pipeline has negative refunds and positive revenue. Why might checked addition depend on evaluation order even when the final mathematical sum fits in `long`?
+7. Why shouldn't `BigInteger.longValue()` be used to pass a total into a downstream API expecting `long`?
+8. What happens when converting `"12.345"` major currency units into minor units with two decimal digits and **no rounding allowed**?
+9. A numeric timestamp `1_762_000_000` is described by the producer as epoch seconds. Should you use `Instant.ofEpochSecond` or `ofEpochMilli`? If converting to milliseconds, what operation is needed?
+10. Event time 10:04 arrives at 10:08. Is it automatically invalid or duplicate? What must be specified for the 10:00–10:05 window?
+11. A pipeline receives 10 records: 3 accepted, 1 duplicate, 5 quarantined. Does reconciliation pass?
+12. Why must overflow be checked during **fan-in of totals from multiple workers** as well?
+13. When a statistics table has a `count` exceeding `int` yet fitting in `long`, how should the conversion boundary be handled?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Hai toán hạng `int` được nhân bằng `int` trước khi gán; phép nhân đã overflow thì gán vào `long` không sửa được.
-2. **2.500.000.000 VND**; dùng `Math.multiplyExact((long) quantity, price)`.
-3. Định nghĩa grammar rõ để kiểm tra **sai cú pháp**, sau đó parse và bắt lỗi **vượt miền**, phát mã riêng.
-4. Dùng `Math.addExact` khi hợp đồng cho phép miền `long` và overflow phải dừng; dùng `BigInteger` khi tổng hợp lệ có thể vượt `long` hoặc cần kết quả độc lập thứ tự cộng của các số âm/dương lớn.
-5. **Không tự quy trách nhiệm cho bản ghi thứ hai.** Đó là lỗi **miền của bộ tổng hợp**; cần dùng kiểu rộng hơn hoặc dừng công bố theo hợp đồng.
-6. Vì tổng trung gian theo một thứ tự có thể vượt giới hạn `long` trước khi được bù trừ; dùng `BigInteger` cho bước gộp nếu muốn tránh phụ thuộc thứ tự.
-7. Vì có thể cắt mất bit; `longValueExact()` kiểm tra miền và báo lỗi nếu không thể biểu diễn.
-8. Phép chuyển chính xác như `toBigIntegerExact()` **ném `ArithmeticException`**; làm tròn chỉ khi chính sách đã xác nhận.
-9. Dùng `Instant.ofEpochSecond`. Nếu cần đổi sang millis dùng `Math.multiplyExact(seconds,1000L)` và kiểm tra tính đúng đơn vị.
-10. **Không.** Có thể là sự kiện hợp lệ đến muộn; cần quy định event time, watermark, allowed lateness, cập nhật kết quả và dedup.
-11. **Không đạt:** 3 + 1 + 5 = 9, còn một bản ghi chưa có trạng thái.
-12. Vì tổng cộng nhiều partition có thể vượt `long` dù từng partition nhỏ; còn cần bảo đảm không gộp trùng do retry.
-13. Giữ `long` qua các công đoạn nếu downstream hỗ trợ; nếu buộc phải chuyển về `int`, dùng `Math.toIntExact` và xử lý lỗi miền thay vì cast.
+1. Two `int` operands are multiplied as `int` before assignment; once the product overflows, assigning to `long` cannot repair it.
+2. **2,500,000,000 VND**; use `Math.multiplyExact((long) quantity, price)`.
+3. Define an explicit grammar to check **syntax errors**, then parse and catch **out-of-range** errors, emitting distinct codes.
+4. Use `Math.addExact` when the contract restricts sums to `long` and overflow must halt; use `BigInteger` when valid sums may exceed `long` or you need order-independent results across large positive/negative values.
+5. **Do not blame the second record.** It is an **aggregator domain failure**; use a wider type or halt publication per contract.
+6. Because intermediate sums in one order can exceed `long` bounds before cancelling out; use `BigInteger` in the merge step to avoid order dependence.
+7. Because it can truncate bits; `longValueExact()` checks the range and fails if unrepresentable.
+8. An exact conversion such as `toBigIntegerExact()` **throws `ArithmeticException`**; round only when policy explicitly permits.
+9. Use `Instant.ofEpochSecond`. If converting to millis, use `Math.multiplyExact(seconds,1000L)` and verify unit consistency.
+10. **No.** It can be a valid late-arriving event; specify event time, watermark, allowed lateness, result updates, and dedup.
+11. **Does not pass:** 3 + 1 + 5 = 9, leaving one record unaccounted for.
+12. Because summing across partitions can exceed `long` even when each partition is small; you must also prevent duplicate merging on retries.
+13. Keep `long` across stages if downstream supports it; if forced to narrow to `int`, use `Math.toIntExact` and handle range errors instead of casting.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tràn số có thể xảy ra trước phép gán**, ở ranh giới parse/cast, trong phép nhân từng dòng hoặc phép cộng tổng nhóm.
-- **`Math.*Exact` phát hiện overflow**, nhưng **không tự bảo đảm** đúng đơn vị, kiểu nghiệp vụ, khóa trùng hay tính đầy đủ dữ liệu.
-- **`BigInteger` và `BigDecimal`** giúp biểu diễn số lớn/thập phân chính xác hơn theo hợp đồng, đổi lại chi phí tài nguyên và yêu cầu schema downstream.
-- **`double` không phù hợp để tự coi là biểu diễn tiền chính xác**; số học dấu phẩy động còn có Infinity/NaN và sai số làm tròn.
-- **Epoch seconds, milliseconds và thời gian địa phương** cần đơn vị/múi giờ rõ ràng; `Duration` cũng có giới hạn khi chuyển sang kiểu nguyên.
-- **Chỉ tổng hợp sự kiện đã validate và dedup**; đối soát tất cả nhánh, dừng công bố khi tổng overflow, và có version/idempotency khi ghi kết quả.
-- Trong **batch, streaming và xử lý phân tán**, phải kiểm soát overflow cả ở partial aggregate, fan-in, state, cửa sổ, retry, checkpoint và sink.
+- **Overflow can happen before assignment**, at parse/cast boundaries, in per-row multiplication, or in group sums.
+- **`Math.*Exact` detects overflow**, but **does not guarantee** correct units, business types, unique keys, or data completeness.
+- **`BigInteger` and `BigDecimal`** represent large integers and decimals accurately per contract, at the expense of resource overhead and downstream schema alignment.
+- **`double` is unsuitable as an exact representation of money**; floating-point arithmetic also brings `Infinity`/`NaN` and rounding drift.
+- **Epoch seconds, milliseconds, and local times** require explicit units/timezones; `Duration` also has bounds when converted to integer primitives.
+- **Aggregate only validated and deduplicated events**; reconcile all branches, halt publication on aggregate overflow, and use versioning/idempotency when writing results.
+- In **batch, streaming, and distributed processing**, control overflow across partial aggregates, fan-in, state, windows, retries, checkpoints, and sinks.
 
-Trong **DATA_PROCESSING**, một pipeline chỉ thật sự đúng khi các công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** giữ nguyên **ý nghĩa số và thời gian** từ nguồn đến kết quả. Hãy kiểm tra **kiểu, miền giá trị, đơn vị, phép toán trung gian và tổng hợp cuối** trước khi tối ưu thông lượng hoặc công bố số liệu.
+In **DATA_PROCESSING**, a pipeline is truly correct only when **normalization, filtering, transformation, joining, grouping, and aggregation** preserve **numeric and temporal meaning** from source to output. Verify **types, value domains, units, intermediate operations, and final aggregations** before optimizing throughput or publishing metrics.

@@ -1,29 +1,29 @@
-# Phân biệt đăng ký tường minh và tự phát hiện module
+# Distinguishing Explicit Registration from Module Auto-Discovery
 
-## 1. Module trong Jackson dùng để làm gì?
+## 1. What Are Modules Used for in Jackson?
 
-Jackson Databind có thể ánh xạ nhiều kiểu Java phổ biến mà không cần cấu hình thêm. Tuy nhiên, một số kiểu dữ liệu hoặc quy tắc ánh xạ cần phần mở rộng riêng. **Module** là cơ chế để bổ sung serializer, deserializer, type resolver, mix-in hoặc các thành phần cấu hình khác vào ObjectMapper.
+Jackson Databind can map many common Java types without extra configuration. However, certain data types or mapping rules require dedicated extensions. A **module** is the mechanism for adding serializers, deserializers, type resolvers, mix-ins, or other configuration components to an `ObjectMapper`.
 
-Một số module thường gặp:
+Some common modules:
 
-| Module | Mục đích |
+| Module | Purpose |
 |---|---|
-| jackson-datatype-jsr310 | Hỗ trợ các kiểu ngày giờ trong java.time, như Instant, LocalDate, LocalDateTime |
-| jackson-datatype-jdk8 | Hỗ trợ các kiểu JDK 8 như Optional |
-| jackson-module-parameter-names | Hỗ trợ lấy tên tham số constructor từ metadata biên dịch |
-| jackson-module-kotlin | Hỗ trợ các tính năng Kotlin như constructor, nullability và data class |
-| Module tùy chỉnh | Đăng ký serializer/deserializer và quy tắc riêng của ứng dụng |
+| jackson-datatype-jsr310 | Supports date/time types in `java.time`, such as `Instant`, `LocalDate`, `LocalDateTime` |
+| jackson-datatype-jdk8 | Supports JDK 8 types such as `Optional` |
+| jackson-module-parameter-names | Supports reading constructor parameter names from compiled metadata |
+| jackson-module-kotlin | Supports Kotlin features such as constructors, nullability, and data classes |
+| Custom module | Registers application-specific serializers/deserializers and rules |
 
-Có hai cách chính để đưa module vào mapper:
+There are two main ways to add modules to a mapper:
 
-1. **Đăng ký tường minh:** ứng dụng tạo module rồi gọi registerModule(...), registerModules(...) hoặc thêm module qua builder.
-2. **Tự phát hiện:** ứng dụng gọi findAndRegisterModules(). Jackson dùng Java ServiceLoader để tìm các module đã khai báo theo cơ chế Service Provider Interface (SPI) trên classpath hoặc module path.
+1. **Explicit registration:** the application instantiates the module and calls `registerModule(...)`, `registerModules(...)`, or adds the module through a builder.
+2. **Auto-discovery:** the application calls `findAndRegisterModules()`. Jackson uses Java `ServiceLoader` to locate modules declared via the Service Provider Interface (SPI) mechanism on the classpath or module path.
 
-Hai cách đều có thể tạo ra mapper hỗ trợ cùng một kiểu dữ liệu, nhưng khác nhau về tính minh bạch, khả năng kiểm soát và yêu cầu đóng gói.
+Both approaches can produce a mapper supporting the same data types, but they differ in transparency, controllability, and packaging requirements.
 
-## 2. Đăng ký tường minh bằng registerModule
+## 2. Explicit Registration Using registerModule
 
-Cách trực tiếp nhất là tạo ObjectMapper, sau đó đăng ký từng module cần dùng:
+The most direct approach is creating an `ObjectMapper` and registering each required module:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -33,9 +33,9 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JavaTimeModule());
 ~~~
 
-Sau khi đăng ký, mapper có thể dùng serializer/deserializer của module để xử lý các kiểu java.time.
+After registration, the mapper can use the module's serializers/deserializers to handle `java.time` types.
 
-Có thể đăng ký nhiều module:
+Multiple modules can be registered:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -45,13 +45,13 @@ mapper.registerModule(new Jdk8Module());
 mapper.registerModule(new ParameterNamesModule());
 ~~~
 
-Các lớp module phải có dependency tương ứng trên classpath. Đoạn mã trên chỉ minh họa các module được chọn; ứng dụng không cần thêm cả ba nếu không dùng những kiểu dữ liệu đó.
+The module classes must have corresponding dependencies on the classpath. The snippet above merely illustrates selected modules; an application does not need all three if it does not use those data types.
 
-Đăng ký tường minh giúp người đọc mã nguồn biết mapper được cấu hình với những phần mở rộng nào. Nó cũng giúp kiểm soát chính xác module nào được dùng trong từng ứng dụng hoặc từng ranh giới dữ liệu.
+Explicit registration lets readers of the source code see which extensions the mapper is configured with. It also enables precise control over which modules are used in each application or data boundary.
 
-## 3. Đăng ký nhiều module bằng registerModules hoặc builder
+## 3. Registering Multiple Modules Using registerModules or a Builder
 
-Nếu đã có danh sách module, có thể đăng ký theo một lời gọi:
+If you already have a list of modules, you can register them in a single call:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -61,7 +61,7 @@ mapper.registerModules(
 );
 ~~~
 
-Với JsonMapper, có thể cấu hình ngay trong builder:
+With `JsonMapper`, you can configure directly in the builder:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -74,9 +74,9 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Builder hữu ích khi muốn hoàn tất cấu hình trước khi mapper được sử dụng. Một ObjectMapper nên được cấu hình xong rồi mới chia sẻ cho nhiều thread; không nên thay đổi cấu hình trong lúc các request đang serialize hoặc deserialize.
+The builder is useful when you want to finish configuration before the mapper is used. An `ObjectMapper` should be completely configured before being shared across multiple threads; do not modify configuration while requests are serializing or deserializing.
 
-Có thể dùng JsonMapper.builder() để đồng thời thiết lập feature:
+You can use `JsonMapper.builder()` to set features at the same time:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -86,20 +86,20 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Ở đây, module cung cấp hỗ trợ kiểu thời gian; các feature điều khiển hành vi serialize và deserialize. Đăng ký module không tự quyết định toàn bộ chính sách ngày giờ hoặc validation của ứng dụng.
+Here, the module provides support for time types; the features govern serialization and deserialization behavior. Registering a module does not by itself decide the application's entire date/time or validation policy.
 
-## 4. Tự phát hiện bằng findAndRegisterModules
+## 4. Auto-Discovery Using findAndRegisterModules
 
-Jackson có phương thức tiện ích:
+Jackson provides a convenience method:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .findAndRegisterModules();
 ~~~
 
-Phương thức này tìm các implementation của com.fasterxml.jackson.databind.Module được khai báo qua Java ServiceLoader rồi đăng ký chúng vào mapper.
+This method discovers implementations of `com.fasterxml.jackson.databind.Module` declared via Java `ServiceLoader` and registers them on the mapper.
 
-Có thể hình dung quy trình:
+You can visualize the process:
 
 ~~~text
 ObjectMapper.findAndRegisterModules()
@@ -108,43 +108,43 @@ ObjectMapper.findAndRegisterModules()
        ServiceLoader.load(Module)
                  |
                  v
-    Tìm provider được khai báo trong SPI
+    Find providers declared in SPI
                  |
                  v
-       Tạo các module tìm được
+       Instantiate discovered modules
                  |
                  v
-       Đăng ký module vào mapper
+       Register modules into mapper
 ~~~
 
-Tự phát hiện không có nghĩa Jackson quét mọi JAR rồi đoán module nào cần dùng. Module phải được công bố đúng theo cơ chế ServiceLoader và phải nằm trong phạm vi classloader/module layer có thể nhìn thấy.
+Auto-discovery does not mean Jackson scans every JAR and guesses which modules are needed. A module must be properly advertised via the `ServiceLoader` mechanism and must be visible within the active classloader/module layer.
 
-Nếu một thư viện chỉ cung cấp lớp SomeModule nhưng không khai báo provider SPI, findAndRegisterModules() không tự biết lớp đó để tạo và đăng ký. Trong trường hợp này, ứng dụng cần đăng ký tường minh hoặc bổ sung metadata SPI phù hợp nếu đó là thư viện do ứng dụng quản lý.
+If a library only provides a `SomeModule` class without declaring an SPI provider, `findAndRegisterModules()` does not automatically know to instantiate and register that class. In that case, the application must register it explicitly or add appropriate SPI metadata if it is an application-managed library.
 
-## 5. Java ServiceLoader và file META-INF/services
+## 5. Java ServiceLoader and META-INF/services Files
 
-Trên classpath, Java ServiceLoader thường tìm provider thông qua file trong thư mục:
+On the classpath, Java `ServiceLoader` typically looks for providers through files in the directory:
 
 ~~~text
 META-INF/services/
 ~~~
 
-Với Jackson Module, tên file service là:
+For Jackson `Module`, the service file name is:
 
 ~~~text
 META-INF/services/com.fasterxml.jackson.databind.Module
 ~~~
 
-Nội dung file liệt kê tên đầy đủ của từng lớp module provider, mỗi provider trên một dòng:
+The file lists the fully qualified class name of each module provider, one provider per line:
 
 ~~~text
 com.example.jackson.AuditModule
 com.example.jackson.LegacyFormatModule
 ~~~
 
-Các lớp được liệt kê phải đáp ứng quy tắc khởi tạo provider của ServiceLoader, thường là lớp public có constructor không tham số trong cách khai báo provider bằng tên lớp.
+Listed classes must satisfy `ServiceLoader` provider instantiation rules, typically a public class with a no-argument constructor when declaring providers by class name.
 
-Ví dụ module tùy chỉnh:
+Example custom module:
 
 ~~~java
 package com.example.jackson;
@@ -162,22 +162,22 @@ public class AuditModule extends SimpleModule {
 }
 ~~~
 
-Khi JAR chứa AuditModule được đóng gói cùng file service nói trên, ứng dụng có thể tìm thấy module bằng findAndRegisterModules() mà không cần viết trực tiếp new AuditModule() trong cấu hình mapper.
+When the JAR containing `AuditModule` is packaged with the service file above, the application can discover the module via `findAndRegisterModules()` without directly writing `new AuditModule()` in mapper configuration.
 
-Nếu provider nằm trong một module Java Platform Module System (JPMS), module có thể công bố service bằng chỉ thị provides trong module-info.java, ví dụ:
+If the provider lives inside a Java Platform Module System (JPMS) module, the module can advertise the service using a `provides` directive in `module-info.java`, for example:
 
 ~~~java
 provides com.fasterxml.jackson.databind.Module
         with com.example.jackson.AuditModule;
 ~~~
 
-ServiceLoader vẫn phải nhìn thấy module provider trong module layer đang dùng. Chỉ viết provides trong source nhưng đóng gói hoặc chạy sai module path thì discovery vẫn có thể thất bại.
+`ServiceLoader` must still see the provider module in the active module layer. Merely writing `provides` in source while packaging or running with the wrong module path can still cause discovery to fail.
 
-## 6. Viết module tùy chỉnh để đăng ký serializer
+## 6. Writing a Custom Module to Register a Serializer
 
-SimpleModule là lớp tiện lợi khi module chủ yếu cần thêm serializer/deserializer cho một số kiểu cụ thể.
+`SimpleModule` is a convenient class when a module primarily needs to add serializers/deserializers for specific types.
 
-Serializer ví dụ:
+Example serializer:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -201,7 +201,7 @@ public class AuditEventSerializer extends JsonSerializer<AuditEvent> {
 }
 ~~~
 
-Module đăng ký serializer:
+Module registering the serializer:
 
 ~~~java
 public class AuditModule extends SimpleModule {
@@ -215,43 +215,43 @@ public class AuditModule extends SimpleModule {
 }
 ~~~
 
-Đăng ký tường minh:
+Explicit registration:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new AuditModule());
 ~~~
 
-Hoặc đăng ký tự động nếu JAR của module có SPI metadata:
+Or automatic registration if the module's JAR has SPI metadata:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .findAndRegisterModules();
 ~~~
 
-Hai mapper có thể dùng cùng AuditEventSerializer. Điểm khác biệt nằm ở cách ứng dụng tìm và tạo AuditModule, không nằm ở cách serializer ghi JSON.
+Both mappers can use the same `AuditEventSerializer`. The difference lies in how the application locates and instantiates `AuditModule`, not in how the serializer writes JSON.
 
-Nếu module cần tùy biến nhiều hơn, có thể kế thừa Module và cài đặt setupModule(...). SimpleModule phù hợp với các đăng ký serializer/deserializer phổ biến; module phức tạp có thể dùng SetupContext để tích hợp các thành phần khác của Jackson.
+If the module requires deeper customization, you can extend `Module` and implement `setupModule(...)`. `SimpleModule` suits common serializer/deserializer registrations; complex modules can use `SetupContext` to integrate other Jackson components.
 
-## 7. So sánh hai cách đăng ký
+## 7. Comparing the Two Registration Approaches
 
-| Tiêu chí | Đăng ký tường minh | Tự phát hiện |
+| Criterion | Explicit Registration | Auto-Discovery |
 |---|---|---|
-| Cách gọi | registerModule, registerModules, builder addModule | findAndRegisterModules |
-| Nguồn module | Mã cấu hình ứng dụng tạo/chọn module | ServiceLoader và SPI metadata |
-| Khả năng nhìn thấy trong code | Cao; danh sách module hiện ngay trong cấu hình | Thấp hơn; phải kiểm tra dependency và service metadata |
-| Kiểm soát tập module | Chính xác, dễ giới hạn | Phụ thuộc các provider nhìn thấy trong runtime |
-| Thứ tự | Ứng dụng chủ động sắp xếp lời gọi | Phụ thuộc quá trình discovery và thứ tự provider |
-| Đóng gói | Không cần service descriptor cho module được tạo trực tiếp | Cần khai báo provider đúng |
-| Phù hợp | Ứng dụng cần cấu hình ổn định, rõ ràng | Ứng dụng/plugin muốn tự tìm các module được cài đặt |
+| Invocation | `registerModule`, `registerModules`, builder `addModule` | `findAndRegisterModules` |
+| Module source | Application configuration code creates/selects modules | `ServiceLoader` and SPI metadata |
+| Code visibility | High; the module list appears directly in configuration | Lower; must inspect dependencies and service metadata |
+| Control over module set | Precise, easy to restrict | Depends on providers visible at runtime |
+| Ordering | Application actively orders the calls | Depends on discovery process and provider ordering |
+| Packaging | No service descriptor needed for directly instantiated modules | Requires proper provider declaration |
+| Best suited for | Applications needing stable, explicit configuration | Applications/plugins wanting to auto-detect installed modules |
 
-Không có một cách luôn đúng cho mọi hệ thống. Nếu mapper là một phần quan trọng của hợp đồng API, đăng ký tường minh thường giúp cấu hình dễ đọc và dễ tái lập. Nếu ứng dụng được thiết kế như một nền tảng plugin, discovery có thể giảm việc phải sửa mã cấu hình mỗi khi thêm provider.
+Neither approach is universally right for every system. If the mapper is a critical part of the API contract, explicit registration usually keeps configuration readable and reproducible. If the application is designed as a plugin platform, discovery can reduce configuration edits whenever a new provider is added.
 
-## 8. Thứ tự đăng ký và xung đột module
+## 8. Registration Order and Module Conflicts
 
-Module có thể đăng ký serializer, deserializer, modifier hoặc cấu hình có ảnh hưởng đến cùng một kiểu Java. Nếu hai module cùng tùy biến một kiểu, thứ tự đăng ký có thể ảnh hưởng đến thành phần được sử dụng.
+Modules can register serializers, deserializers, modifiers, or configurations affecting the same Java type. If two modules both customize one type, registration order can affect which component is used.
 
-Với đăng ký tường minh, thứ tự thể hiện trực tiếp:
+With explicit registration, order is directly visible:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -259,34 +259,34 @@ mapper.registerModule(new BaseFormatModule());
 mapper.registerModule(new ApplicationOverrideModule());
 ~~~
 
-Nếu ApplicationOverrideModule được thiết kế để thay thế một serializer đã đăng ký trước đó, hãy xác nhận hành vi precedence của loại extension đang dùng và kiểm thử kết quả. Không nên giả định mọi loại module đều có cùng quy tắc ghi đè.
+If `ApplicationOverrideModule` is intended to replace a previously registered serializer, verify the precedence behavior of the extension kind in use and test the result. Do not assume every module type follows the same override rules.
 
-Với tự phát hiện, không nên dựa vào một thứ tự không được tài liệu hóa để giải quyết xung đột. Nếu hai module phải được áp dụng theo thứ tự cụ thể, đăng ký tường minh sẽ dễ kiểm soát hơn.
+With auto-discovery, do not rely on an undocumented order to resolve conflicts. If two modules must be applied in a specific order, explicit registration is easier to control.
 
-Jackson có cơ chế nhận diện một số lần đăng ký module trùng dựa trên type id của module và cấu hình MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS. Việc một lần đăng ký trùng có bị bỏ qua hay không còn phụ thuộc module có cung cấp type id phù hợp. Vì vậy, không nên gọi registerModule lặp lại với kỳ vọng lần sau chắc chắn thay thế cấu hình lần trước.
+Jackson includes detection for some duplicate module registrations based on the module's type ID and the `MapperFeature.IGNORE_DUPLICATE_MODULE_REGISTRATIONS` setting. Whether a duplicate registration is skipped also depends on whether the module provides an appropriate type ID. Therefore, do not call `registerModule` repeatedly expecting the later call to always replace the earlier configuration.
 
-Một mapper nên có một cấu hình module rõ ràng. Nếu cần một hành vi khác cho một API hoặc một loại payload, cân nhắc tạo mapper riêng đã cấu hình xong thay vì thay đổi mapper dùng chung sau khi ứng dụng bắt đầu xử lý request.
+A mapper should have a single clear module configuration. If different behavior is needed for an API or payload type, consider creating a separate fully configured mapper rather than mutating the shared mapper after the application starts handling requests.
 
-## 9. Lưu ý riêng với JavaTimeModule
+## 9. Special Note Regarding JavaTimeModule
 
-JavaTimeModule là module phổ biến để xử lý các kiểu java.time. Hãy đăng ký tường minh:
+`JavaTimeModule` is the standard module for handling `java.time` types. Register it explicitly:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .registerModule(new JavaTimeModule());
 ~~~
 
-Không nên mặc định rằng findAndRegisterModules() chắc chắn sẽ phát hiện JavaTimeModule. Tài liệu của JavaTimeModule lưu ý module này không hỗ trợ auto-registration theo cách thông thường từ Jackson 2.10 do tồn tại module cũ JSR310Module; explicit registration được khuyến nghị.
+Do not assume `findAndRegisterModules()` will reliably auto-discover `JavaTimeModule`. `JavaTimeModule` documentation notes that this module does not support auto-registration in the usual way since Jackson 2.10 due to the legacy `JSR310Module`; explicit registration is recommended.
 
-Điều này minh họa một nguyên tắc quan trọng: có dependency trên classpath không đồng nghĩa mọi module đều được ServiceLoader tự phát hiện. Hãy kiểm tra tài liệu của module cụ thể và kiểm thử mapper trong môi trường runtime thực tế.
+This illustrates an important principle: having a dependency on the classpath does not guarantee every module is automatically discovered by `ServiceLoader`. Check the documentation of the specific module and test the mapper in the actual runtime environment.
 
-Sau khi đăng ký, các feature như WRITE_DATES_AS_TIMESTAMPS vẫn quyết định dạng đầu ra ngày giờ. Module cung cấp khả năng ánh xạ kiểu; mapper feature và annotation quyết định chính sách cụ thể.
+After registration, features such as `WRITE_DATES_AS_TIMESTAMPS` still determine the date/time output format. The module provides type mapping capability; mapper features and annotations decide the specific policy.
 
-## 10. Căn chỉnh phiên bản module và Jackson Databind
+## 10. Aligning Module Versions with Jackson Databind
 
-Các module Jackson thường được phát hành theo dòng phiên bản tương ứng với Jackson Core và Databind. Trộn các phiên bản không đồng bộ có thể gây lỗi liên kết binary, NoSuchMethodError, NoClassDefFoundError hoặc hành vi không tương thích.
+Jackson modules are typically released in version lines aligned with Jackson Core and Databind. Mixing mismatched versions can cause binary linkage errors, `NoSuchMethodError`, `NoClassDefFoundError`, or incompatible behavior.
 
-Với Maven, có thể dùng Jackson BOM để quản lý phiên bản thống nhất:
+With Maven, you can use the Jackson BOM to manage versions consistently:
 
 ~~~xml
 <properties>
@@ -317,9 +317,9 @@ Với Maven, có thể dùng Jackson BOM để quản lý phiên bản thống n
 </dependencies>
 ~~~
 
-Phiên bản trong ví dụ chỉ minh họa cách dùng BOM, không phải khuyến nghị phiên bản mới nhất. Hãy dùng dòng phiên bản đã được dự án chọn và bảo đảm các module Jackson tương thích với nhau.
+The version in the example only illustrates how to use the BOM, not a recommendation for the latest version. Use the version line selected by your project and ensure Jackson modules are compatible with one another.
 
-Trong Gradle, có thể dùng platform BOM:
+In Gradle, you can use the platform BOM:
 
 ~~~kotlin
 dependencies {
@@ -329,35 +329,35 @@ dependencies {
 }
 ~~~
 
-Nếu một framework đã quản lý phiên bản Jackson, hãy theo BOM hoặc dependency management của framework đó. Không thêm một phiên bản module riêng lẻ làm lệch các artifact mà framework đang sử dụng.
+If a framework already manages Jackson versions, follow that framework's BOM or dependency management. Do not add a separate module version that skews the artifacts the framework uses.
 
-## 11. Những nguyên nhân khiến auto-discovery không tìm thấy module
+## 11. Reasons Auto-Discovery May Fail to Find a Module
 
-Nếu gọi findAndRegisterModules() nhưng module không hoạt động như mong đợi, kiểm tra lần lượt:
+If you call `findAndRegisterModules()` but a module does not behave as expected, check in order:
 
-1. **Thiếu dependency:** JAR của module không có trong runtime classpath hoặc module path.
-2. **Thiếu SPI descriptor:** module tùy chỉnh không có file META-INF/services/com.fasterxml.jackson.databind.Module.
-3. **Sai tên provider:** dòng trong service file không phải tên lớp đầy đủ hoặc lớp không tồn tại.
-4. **Không khởi tạo được provider:** provider không đáp ứng quy tắc ServiceLoader hoặc constructor phát sinh lỗi.
-5. **Classloader không nhìn thấy provider:** môi trường plugin, application server hoặc container dùng classloader riêng.
-6. **Metadata bị mất khi đóng gói:** công cụ shading/uber-JAR ghi đè hoặc không hợp nhất các file service descriptor.
-7. **Module không hỗ trợ discovery:** một số module yêu cầu đăng ký tường minh.
-8. **Mapper không phải mapper đang được sử dụng:** framework có thể tạo và quản lý một ObjectMapper khác với instance mà ứng dụng vừa cấu hình.
+1. **Missing dependency:** the module JAR is absent from the runtime classpath or module path.
+2. **Missing SPI descriptor:** the custom module lacks `META-INF/services/com.fasterxml.jackson.databind.Module`.
+3. **Wrong provider name:** the line in the service file is not the fully qualified class name or the class does not exist.
+4. **Provider instantiation failure:** the provider fails `ServiceLoader` rules or its constructor throws an error.
+5. **Classloader cannot see provider:** a plugin environment, application server, or container uses a separate classloader.
+6. **Metadata lost during packaging:** shading/uber-JAR tools overwrite or fail to merge service descriptor files.
+7. **Module does not support discovery:** some modules require explicit registration.
+8. **Mapper is not the one actually used:** the framework may create and manage a different `ObjectMapper` instance than the one the application just configured.
 
-Đặc biệt với shaded JAR, nhiều dependency có thể cùng đóng góp nội dung vào một service file. Cấu hình build cần hợp nhất các service descriptor thay vì chỉ giữ file cuối cùng. Nếu descriptor của một provider bị mất, auto-discovery sẽ không thể tìm thấy provider đó.
+Especially with shaded JARs, multiple dependencies can contribute content to the same service file. Build configuration must merge service descriptors rather than keeping only the last file. If a provider's descriptor is lost, auto-discovery cannot find that provider.
 
-## 12. Khi nào nên chọn đăng ký tường minh?
+## 12. When Should You Choose Explicit Registration?
 
-Đăng ký tường minh phù hợp khi:
+Explicit registration is suitable when:
 
-- API cần cấu hình mapper có thể đọc và tái lập.
-- Chỉ một tập module đã được phê duyệt được phép tham gia deserialization.
-- Thứ tự áp dụng module có ảnh hưởng đến serializer/deserializer.
-- Một module không công bố SPI hoặc yêu cầu cấu hình tham số riêng.
-- Ứng dụng cần kiểm soát rõ module nào được bật trong từng môi trường.
-- Cần tránh việc một dependency mới vô tình đưa thêm module vào mapper dùng chung.
+- The API needs readable and reproducible mapper configuration.
+- Only an approved set of modules is allowed to participate in deserialization.
+- Module application order affects serializers/deserializers.
+- A module does not advertise SPI or requires custom constructor parameters.
+- The application needs clear control over which modules are enabled in each environment.
+- You need to prevent a new dependency from accidentally adding modules to a shared mapper.
 
-Ví dụ cấu hình tập trung:
+Centralized configuration example:
 
 ~~~java
 public final class JsonConfiguration {
@@ -373,37 +373,37 @@ public final class JsonConfiguration {
 }
 ~~~
 
-Danh sách module trở thành một phần rõ ràng của cấu hình ứng dụng. Khi nâng cấp hoặc thêm module, thay đổi được xem xét ngay tại một vị trí.
+The module list becomes an explicit part of application configuration. When upgrading or adding a module, changes are reviewed in a single place.
 
-## 13. Khi nào nên chọn tự phát hiện?
+## 13. When Should You Choose Auto-Discovery?
 
-Auto-discovery phù hợp khi ứng dụng được thiết kế để mở rộng bằng plugin hoặc module provider:
+Auto-discovery is suitable when the application is designed to be extended via plugins or module providers:
 
-- Ứng dụng không biết trước toàn bộ module sẽ được cài đặt khi build.
-- Các plugin tự đóng gói module và SPI descriptor của mình.
-- Runtime classloader/module layer được quản lý rõ ràng.
-- Không có xung đột thứ tự giữa các module được phát hiện.
-- Việc thêm một provider mới là một phần được hỗ trợ của kiến trúc.
+- The application does not know all installed modules at build time.
+- Plugins package their own modules and SPI descriptors.
+- Runtime classloader/module layers are explicitly managed.
+- There are no ordering conflicts among discovered modules.
+- Adding a new provider is a supported part of the architecture.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .findAndRegisterModules();
 ~~~
 
-Nếu hệ thống cần ghi nhận chính xác module nào đã được phát hiện, có thể kiểm tra danh sách provider qua ObjectMapper.findModules() trong một công cụ chẩn đoán. Đây là thao tác discovery; sau đó ứng dụng có thể đăng ký danh sách đã kiểm tra theo cách tường minh nếu cần kiểm soát thứ tự.
+If the system needs to record exactly which modules were discovered, you can inspect the provider list via `ObjectMapper.findModules()` in a diagnostic tool. This is a discovery operation; the application can then explicitly register the inspected list if ordering control is needed.
 
-Không nên dùng auto-discovery chỉ vì lời gọi ngắn hơn. Cần biết những JAR nào có quyền cung cấp module và những module đó có ảnh hưởng gì đến cách ứng dụng đọc dữ liệu.
+Do not use auto-discovery merely because the call is shorter. You need to know which JARs are allowed to supply modules and how those modules affect how the application reads data.
 
-## 14. Mix-in có phải là module không?
+## 14. Is a Mix-in a Module?
 
-Mix-in và module liên quan nhưng không phải cùng một khái niệm:
+Mix-ins and modules are related but are not the same concept:
 
-- **Mix-in:** cung cấp annotation từ một lớp khác để Jackson áp dụng lên một kiểu đích mà không phải sửa lớp đích.
-- **Module:** một đơn vị cấu hình có thể đăng ký serializer, deserializer, mix-in và các thành phần mở rộng khác vào mapper.
+- **Mix-in:** supplies annotations from another class so Jackson applies them to a target type without modifying the target class.
+- **Module:** a configuration unit that can register serializers, deserializers, mix-ins, and other extension components with a mapper.
 
-Có thể đăng ký mix-in trực tiếp:
+Mix-ins can be registered directly:
 
 ~~~java
 mapper.addMixIn(
@@ -412,9 +412,9 @@ mapper.addMixIn(
 );
 ~~~
 
-Lời gọi này là cấu hình tường minh trên mapper. Jackson không tự quét classpath để tìm mọi lớp có tên kết thúc bằng Mixin. Nếu muốn một module cung cấp mix-in, module cần thực hiện đăng ký đó trong quá trình cấu hình module.
+This call is explicit configuration on the mapper. Jackson does not scan the classpath for every class whose name ends with `Mixin`. If you want a module to provide a mix-in, the module must perform that registration during module setup.
 
-Ví dụ mix-in:
+Example mix-in:
 
 ~~~java
 abstract class ThirdPartyUserMixin {
@@ -423,13 +423,13 @@ abstract class ThirdPartyUserMixin {
 }
 ~~~
 
-Sau khi đăng ký, Jackson dùng annotation trên mix-in như metadata bổ sung cho ThirdPartyUser, trong khi mã nguồn của lớp thư viện bên ngoài vẫn giữ nguyên.
+After registration, Jackson uses annotations on the mix-in as additional metadata for `ThirdPartyUser`, while the external library class source code remains untouched.
 
-## 15. Kiểm thử mapper sau khi đăng ký module
+## 15. Testing the Mapper After Module Registration
 
-Không nên chỉ kiểm tra rằng lệnh registerModule hoặc findAndRegisterModules chạy không ném lỗi. Hãy kiểm tra hành vi thực tế mà module cung cấp.
+Do not only test that `registerModule` or `findAndRegisterModules` runs without throwing an exception. Verify the actual behavior provided by the module.
 
-Ví dụ kiểm thử Java Time:
+Java Time test example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -457,7 +457,7 @@ class ModuleRegistrationTest {
 }
 ~~~
 
-Với module tùy chỉnh, kiểm tra serializer hoặc deserializer đã đăng ký:
+For a custom module, verify the registered serializer or deserializer:
 
 ~~~java
 @Test
@@ -475,65 +475,65 @@ void customModuleUsesRegisteredSerializer() throws Exception {
 }
 ~~~
 
-Với auto-discovery, test phải chạy trong đúng artifact/runtime mà ứng dụng triển khai. Nếu test chỉ chạy từ IDE nhưng JAR đóng gói bị mất service descriptor, kết quả ở production có thể khác.
+With auto-discovery, tests must run against the actual artifact/runtime the application deploys. If tests only run in the IDE while the packaged JAR loses service descriptors, production behavior can differ.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-| Ca | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Đăng ký tường minh | Module được chọn thực sự thay đổi hành vi mapper |
-| Tự phát hiện | ServiceLoader nhìn thấy provider trong runtime |
-| Thiếu SPI descriptor | Module không bị giả định là tự động được tìm thấy |
-| Hai module cùng tùy biến một kiểu | Kết quả theo thứ tự đăng ký đã thiết kế |
-| Nâng cấp phiên bản module | Mapper vẫn serialize/deserialize đúng |
-| Mix-in | Annotation trên mix-in được áp dụng cho kiểu đích |
-| Framework-managed mapper | Mapper được cấu hình là mapper mà ứng dụng thực sự dùng |
+| Explicit registration | The selected module actually changes mapper behavior |
+| Auto-discovery | `ServiceLoader` sees the provider at runtime |
+| Missing SPI descriptor | The module is not assumed to be auto-discovered |
+| Two modules customizing the same type | Output matches the designed registration order |
+| Module version upgrade | Mapper still serializes/deserializes properly |
+| Mix-in | Annotations on the mix-in are applied to the target type |
+| Framework-managed mapper | The configured mapper is the mapper the application actually uses |
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-### Nghĩ rằng thêm dependency là đủ
+### Thinking Adding a Dependency Is Enough
 
-Dependency chỉ đưa lớp module vào runtime. Auto-discovery còn cần provider metadata; đăng ký tường minh cần lời gọi cấu hình. Một số module cũng yêu cầu đăng ký tường minh theo tài liệu riêng.
+A dependency only places the module classes on the runtime classpath. Auto-discovery also needs provider metadata; explicit registration needs a configuration call. Some modules also require explicit registration according to their own documentation.
 
-### Dùng findAndRegisterModules nhưng không kiểm tra provider
+### Using findAndRegisterModules Without Checking Providers
 
-Phương thức này chỉ tìm những module mà ServiceLoader có thể nhìn thấy và đã khai báo. Module không có SPI descriptor sẽ không được tự động thêm vào mapper.
+This method only finds modules that `ServiceLoader` can see and that have been declared. Modules lacking an SPI descriptor will not be automatically added to the mapper.
 
-### Đăng ký module sau khi mapper đã được dùng
+### Registering Modules After the Mapper Has Been Used
 
-Nên cấu hình mapper trước khi chia sẻ cho các thread hoặc bắt đầu xử lý request. Thay đổi cấu hình sau khi mapper đã hoạt động có thể làm hành vi giữa các request khó dự đoán.
+Configure the mapper before sharing it across threads or starting to process requests. Changing configuration after the mapper is active can make behavior between requests unpredictable.
 
-### Trộn phiên bản Jackson
+### Mixing Jackson Versions
 
-Module không tương thích với phiên bản Databind/Core có thể gây lỗi runtime. Dùng BOM hoặc dependency management của framework để căn chỉnh phiên bản.
+A module incompatible with the Databind/Core version can cause runtime errors. Use a BOM or the framework's dependency management to align versions.
 
-### Giả định mọi module đều có thể tự phát hiện
+### Assuming Every Module Can Be Auto-Discovered
 
-Kiểm tra tài liệu module. JavaTimeModule là ví dụ cần đăng ký tường minh theo khuyến nghị của module từ Jackson 2.10.
+Check the module documentation. `JavaTimeModule` is an example where explicit registration is recommended by the module since Jackson 2.10.
 
-### Cho phép module không cần thiết tham gia mapper
+### Allowing Unnecessary Modules into the Mapper
 
-Auto-discovery có thể làm tập module phụ thuộc các dependency runtime. Với dữ liệu không đáng tin cậy, hãy kiểm soát serializer/deserializer và subtype mà mapper được phép sử dụng.
+Auto-discovery can make the module set depend on runtime dependencies. With untrusted data, control which serializers/deserializers and subtypes the mapper is permitted to use.
 
-### Nhầm mix-in với service provider
+### Confusing Mix-ins with Service Providers
 
-Một lớp mix-in không tự được ServiceLoader tìm thấy chỉ vì nó nằm trên classpath. Nó cần được đăng ký trực tiếp hoặc được một module đăng ký.
+A mix-in class is not automatically discovered by `ServiceLoader` simply by being on the classpath. It must be registered directly or registered by a module.
 
-## 17. Quy trình lựa chọn và chẩn đoán
+## 17. Selection and Troubleshooting Workflow
 
-Khi cấu hình mapper, có thể đi theo trình tự:
+When configuring a mapper, you can follow this sequence:
 
-1. Liệt kê các kiểu Java mà ứng dụng cần serialize/deserialize.
-2. Xác định module nào cung cấp hỗ trợ cho từng kiểu.
-3. Đọc tài liệu của module để biết có hỗ trợ auto-registration hay yêu cầu explicit registration.
-4. Nếu cần cấu hình xác định, đăng ký tường minh theo thứ tự đã chọn.
-5. Nếu dùng plugin discovery, kiểm tra SPI descriptor hoặc JPMS provides trong artifact runtime.
-6. Căn chỉnh phiên bản Jackson bằng BOM hoặc dependency management.
-7. Viết test xác nhận hành vi serializer/deserializer, không chỉ xác nhận mapper khởi tạo thành công.
-8. Kiểm tra mapper thực tế được framework hoặc ứng dụng sử dụng.
+1. List the Java types the application needs to serialize/deserialize.
+2. Identify which module provides support for each type.
+3. Read each module's documentation to see whether it supports auto-registration or requires explicit registration.
+4. If deterministic configuration is required, register explicitly in the chosen order.
+5. If using plugin discovery, verify SPI descriptors or JPMS `provides` in the runtime artifact.
+6. Align Jackson versions using a BOM or dependency management.
+7. Write tests confirming serializer/deserializer behavior, not just that mapper initialization succeeds.
+8. Verify the actual mapper used by the framework or application.
 
-Nếu auto-discovery không tìm thấy module, trước hết xác nhận dependency có mặt ở runtime, sau đó kiểm tra service metadata và classloader. Nếu mapper có module nhưng kết quả không đúng, kiểm tra xung đột serializer/deserializer, thứ tự đăng ký và phiên bản.
+If auto-discovery does not find a module, first verify the dependency is present at runtime, then check service metadata and classloaders. If the mapper has the module but produces wrong results, inspect serializer/deserializer conflicts, registration order, and versions.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Đăng ký tường minh dùng registerModule, registerModules hoặc builder addModule để ứng dụng chủ động chọn và sắp xếp các phần mở rộng của Jackson. Tự phát hiện dùng findAndRegisterModules() dựa trên Java ServiceLoader, vì vậy module phải công bố provider bằng META-INF/services/com.fasterxml.jackson.databind.Module hoặc JPMS service declaration và phải được classloader nhìn thấy. Đăng ký tường minh phù hợp khi cần cấu hình dễ đọc, thứ tự ổn định và tập module được kiểm soát; auto-discovery phù hợp với kiến trúc plugin có SPI được quản lý. Luôn căn chỉnh phiên bản module với Databind/Core, kiểm tra yêu cầu riêng của từng module như JavaTimeModule, và kiểm thử hành vi thực tế của mapper. Mix-in là metadata bổ sung cho kiểu đích; bản thân một lớp mix-in không tự trở thành module hay tự được phát hiện.
+Explicit registration uses `registerModule`, `registerModules`, or builder `addModule` so the application actively selects and orders Jackson extensions. Auto-discovery uses `findAndRegisterModules()` based on Java `ServiceLoader`, so modules must advertise providers via `META-INF/services/com.fasterxml.jackson.databind.Module` or JPMS service declarations and be visible to the classloader. Explicit registration fits when readable configuration, stable ordering, and a controlled module set are needed; auto-discovery fits plugin architectures with managed SPI. Always align module versions with Databind/Core, check module-specific requirements like `JavaTimeModule`, and test actual mapper behavior. Mix-ins are supplementary metadata for target types; a mix-in class itself does not automatically become a module or get auto-discovered.

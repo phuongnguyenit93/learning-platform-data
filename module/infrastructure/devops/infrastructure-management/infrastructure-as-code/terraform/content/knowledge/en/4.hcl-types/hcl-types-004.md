@@ -1,61 +1,61 @@
-# Khai báo kiểu dữ liệu lồng nhau cho cấu hình hạ tầng
+# Declaring Nested Data Types for Infrastructure Configurations
 
-## 1. Vì sao cấu hình hạ tầng cần kiểu dữ liệu lồng nhau?
+## 1. Why Infrastructure Configurations Need Nested Data Types
 
-Một tài nguyên hạ tầng thường có nhiều nhóm thuộc tính liên quan với nhau. Một mạng ảo có thể gồm tên, dải địa chỉ, các subnet, thẻ quản lý và danh sách quy tắc truy cập. Mỗi subnet lại có dải địa chỉ, vùng khả dụng, chế độ công khai và thẻ riêng. Nếu khai báo từng thuộc tính thành một biến độc lập, cấu hình nhanh chóng có nhiều biến rời rạc, khó đọc và khó bảo đảm chúng luôn đi cùng nhau.
+An infrastructure resource often has multiple groups of related attributes. A virtual network may include a name, address range, subnets, management tags, and a list of access rules. Each subnet in turn has an address range, availability zone, public/private mode, and its own tags. If every attribute is declared as an independent variable, the configuration quickly accumulates scattered variables that are hard to read and hard to keep consistent.
 
-HCL cho phép ghép các kiểu dữ liệu thành cấu trúc lồng nhau. Ta có thể mô tả một đối tượng mạng bằng `object`, danh sách subnet bằng `map(object(...))`, danh sách máy chủ bằng `list(object(...))` hoặc tập hợp vùng triển khai bằng `set(string)`. Kiểu dữ liệu cho biết hình dạng và loại giá trị mà cấu hình mong đợi, giúp Terraform kiểm tra đầu vào trước khi tạo hoặc thay đổi tài nguyên.
+HCL lets you compose data types into nested structures. You can model a network with an `object`, a collection of subnets with `map(object(...))`, a list of servers with `list(object(...))`, or a collection of deployment zones with `set(string)`. Data types specify the shape and value types expected by the configuration, allowing Terraform to validate inputs before creating or modifying resources.
 
-Trong module Terraform, kiểu dữ liệu lồng nhau giúp:
+In Terraform modules, nested data types help:
 
-- Gom các thuộc tính thuộc cùng một khái niệm vào một biến có cấu trúc.
-- Mô tả rõ ràng đầu vào của module và hợp đồng giữa module gọi với module được gọi.
-- Kiểm tra kiểu và thuộc tính bắt buộc, giảm lỗi do truyền thiếu hoặc truyền sai dữ liệu.
-- Lặp qua các phần tử để tạo nhiều tài nguyên có cùng mẫu cấu hình.
-- Cho phép bổ sung thuộc tính tùy chọn mà vẫn giữ giao diện module ổn định.
+- Group attributes belonging to the same concept into a single structured variable.
+- Clearly document module inputs and the contract between the calling module and the called module.
+- Validate types and required attributes, reducing errors from missing or malformed data.
+- Iterate over elements to create multiple resources following a shared configuration template.
+- Add optional attributes while keeping the module interface stable.
 
-Kiểu dữ liệu không tự xác nhận rằng một cấu hình an toàn hay phù hợp với kiến trúc. Ví dụ, `string` xác nhận một giá trị là chuỗi nhưng không đảm bảo chuỗi đó là CIDR hợp lệ hoặc không mở cổng quản trị ra Internet. Cần kết hợp ràng buộc kiểu với validation và đánh giá kế hoạch triển khai.
+Data types alone do not guarantee that a configuration is secure or architecturally sound. For example, `string` verifies that a value is text, not that it is a valid CIDR block or that it avoids exposing administrative ports to the Internet. Combine type constraints with validations and deployment plan reviews.
 
-## 2. Các nhóm kiểu dữ liệu trong HCL
+## 2. Data Type Categories in HCL
 
-Terraform sử dụng các kiểu nguyên thủy, kiểu tập hợp và kiểu cấu trúc. Các kiểu phức hợp có thể chứa kiểu khác, do đó có thể tạo ra nhiều cấp lồng nhau.
+Terraform uses primitive types, collection types, and structural types. Complex types can contain other types, enabling multiple levels of nesting.
 
-| Nhóm | Cú pháp | Ý nghĩa |
+| Category | Syntax | Meaning |
 | --- | --- | --- |
-| Chuỗi | `string` | Văn bản, tên, vùng triển khai hoặc CIDR được biểu diễn dưới dạng chuỗi |
-| Số | `number` | Số nguyên hoặc số thập phân, ví dụ cổng và dung lượng |
-| Boolean | `bool` | Giá trị đúng hoặc sai |
-| Danh sách | `list(T)` | Một dãy có thứ tự, các phần tử cùng kiểu `T` |
-| Tập hợp | `set(T)` | Các phần tử cùng kiểu `T`, không trùng lặp và không có thứ tự ổn định |
-| Ánh xạ | `map(T)` | Các cặp khóa chuỗi và giá trị cùng kiểu `T` |
-| Đối tượng | `object({ ... })` | Tập thuộc tính có tên, mỗi thuộc tính có thể có kiểu riêng |
-| Bộ giá trị | `tuple([ ... ])` | Dãy có vị trí cố định, mỗi vị trí có thể có kiểu riêng |
+| String | `string` | Text, names, deployment regions, or CIDRs represented as strings |
+| Number | `number` | Integers or decimals, such as ports and capacities |
+| Boolean | `bool` | True or false values |
+| List | `list(T)` | Ordered sequence of elements sharing the same type `T` |
+| Set | `set(T)` | Unique elements sharing the same type `T`, with no stable order |
+| Map | `map(T)` | String keys paired with values sharing the same type `T` |
+| Object | `object({ ... })` | Named attributes, where each attribute can have its own type |
+| Tuple | `tuple([ ... ])` | Sequence with fixed positions, where each position can have its own type |
 
-`any` là một kiểu ràng buộc đặc biệt cho phép Terraform suy luận kiểu cụ thể từ giá trị được truyền vào. Nó hữu ích khi module thực sự cần chấp nhận nhiều hình dạng dữ liệu, nhưng nếu biết trước cấu trúc đầu vào thì nên khai báo kiểu cụ thể để người dùng module nhận được kiểm tra rõ ràng hơn.
+`any` is a special type constraint that lets Terraform infer a concrete type from the supplied value. It is useful when a module genuinely needs to accept multiple data shapes, but when input structure is known ahead of time, declaring explicit types gives module consumers clearer validation.
 
-Giá trị `null` biểu thị sự vắng mặt của một giá trị. Nó khác với chuỗi rỗng `""`, số `0`, danh sách rỗng `[]` hoặc bản đồ rỗng `{}`. Khi truyền `null` cho một thuộc tính tài nguyên, Terraform thường xem thuộc tính đó như chưa được cung cấp và để provider áp dụng hành vi mặc định nếu có.
+`null` represents the absence of a value. It differs from an empty string `""`, the number `0`, an empty list `[]`, or an empty map `{}`. When `null` is passed to a resource attribute, Terraform generally treats the attribute as unset and lets the provider apply default behavior if available.
 
-## 3. Kiểu tập hợp: list, set và map
+## 3. Collection Types: list, set, and map
 
-Ba kiểu tập hợp thường dùng để mô tả nhiều giá trị cùng loại. Chọn đúng kiểu giúp thể hiện ý nghĩa dữ liệu và cách Terraform xử lý phần tử.
+These three collection types are commonly used to describe multiple values of the same kind. Choosing the right one clarifies data intent and how Terraform handles elements.
 
-### 3.1. `list(T)` — danh sách có thứ tự
+### 3.1. `list(T)` — Ordered List
 
-Danh sách phù hợp khi thứ tự phần tử có ý nghĩa hoặc khi cần lưu một dãy phần tử cùng kiểu. Ví dụ, danh sách CIDR được phép truy cập, danh sách tên máy chủ hoặc danh sách cổng.
+A list fits when element order matters or when storing a sequence of same-typed items—for example, allowed CIDRs, hostnames, or port lists.
 
 ```hcl
 variable "allowed_cidrs" {
-  description = "Các dải địa chỉ được phép truy cập"
+  description = "Address ranges permitted to access"
   type        = list(string)
   default     = ["203.0.113.0/24", "198.51.100.0/24"]
 }
 ```
 
-Có thể truy cập phần tử theo chỉ số bắt đầu từ `0`, dùng `length` để lấy số phần tử và dùng biểu thức `for` để biến đổi danh sách. Phần tử trùng lặp vẫn có thể tồn tại trong list.
+Elements can be accessed by zero-based index, `length` returns the element count, and `for` expressions transform lists. Duplicate elements can exist in a list.
 
-### 3.2. `set(T)` — tập hợp không trùng lặp
+### 3.2. `set(T)` — Unordered Set of Unique Elements
 
-Set phù hợp khi thứ tự không quan trọng và mỗi giá trị chỉ nên xuất hiện một lần, chẳng hạn danh sách vùng triển khai hoặc tập giao thức được hỗ trợ.
+A set fits when order does not matter and each value should appear only once, such as deployment zones or supported protocols.
 
 ```hcl
 variable "availability_zones" {
@@ -64,11 +64,11 @@ variable "availability_zones" {
 }
 ```
 
-Set không giữ thứ tự phần tử như list. Khi chuyển list sang set, các phần tử trùng nhau bị loại bỏ. Không nên dựa vào vị trí của một phần tử trong set. Nếu cần thứ tự xác định để hiển thị, có thể chuyển đổi bằng `tolist` và sắp xếp với `sort`.
+Sets do not preserve element order like lists. Converting a list to a set removes duplicate items. Do not rely on the position of an element in a set. If a deterministic order is needed for display, convert with `tolist` and sort with `sort`.
 
-### 3.3. `map(T)` — ánh xạ khóa và giá trị
+### 3.3. `map(T)` — Key-Value Mapping
 
-Map phù hợp khi mỗi phần tử có một tên định danh ổn định, ví dụ subnet `public-a`, `private-a`, hoặc môi trường `dev`, `test`, `prod`.
+A map fits when each element has a stable identifier name, such as subnets `public-a` and `private-a`, or environments `dev`, `test`, and `prod`.
 
 ```hcl
 variable "instance_sizes" {
@@ -80,13 +80,13 @@ variable "instance_sizes" {
 }
 ```
 
-Có thể truy cập giá trị bằng khóa như `var.instance_sizes["web"]`. Khi dùng `for_each`, map giúp Terraform tạo địa chỉ tài nguyên theo khóa có ý nghĩa. Khi cần thêm một phần tử mới, các địa chỉ hiện có thường vẫn ổn định nếu khóa của chúng không đổi.
+Values are accessed by key, such as `var.instance_sizes["web"]`. With `for_each`, maps help Terraform generate resource addresses using meaningful keys. When adding a new item, existing resource addresses remain stable as long as their keys do not change.
 
-## 4. Kiểu cấu trúc: object và tuple
+## 4. Structural Types: object and tuple
 
-### 4.1. `object({...})` — đối tượng có thuộc tính được định nghĩa
+### 4.1. `object({...})` — Object with Defined Attributes
 
-Object mô tả một thực thể có nhiều thuộc tính mang tên. Các thuộc tính có thể dùng các kiểu khác nhau và bản thân mỗi thuộc tính có thể là một kiểu phức hợp.
+An object describes an entity with named attributes. Attributes can have different types, and each attribute itself can be a complex type.
 
 ```hcl
 variable "database" {
@@ -100,11 +100,11 @@ variable "database" {
 }
 ```
 
-Giá trị truyền vào phải có các thuộc tính tương thích với cấu trúc object đã khai báo. Object phù hợp với cấu hình có hình dạng xác định như máy chủ, cơ sở dữ liệu, mạng hoặc chính sách truy cập.
+The passed value must contain attributes compatible with the declared object structure. Objects fit configurations with defined shapes such as servers, databases, networks, or access policies.
 
-### 4.2. `tuple([...])` — bộ giá trị theo vị trí
+### 4.2. `tuple([...])` — Positional Value Tuple
 
-Tuple là một dãy có số vị trí và kiểu của từng vị trí được xác định trước. Ví dụ:
+A tuple is a sequence with a fixed number of positions and predefined types per position. Example:
 
 ```hcl
 variable "maintenance_window" {
@@ -113,27 +113,27 @@ variable "maintenance_window" {
 }
 ```
 
-Tuple trên biểu diễn ngày trong tuần, giờ bắt đầu và thời lượng. Truy cập bằng chỉ số như `var.maintenance_window[0]`. Tuple phù hợp với dữ liệu có số vị trí cố định, nhưng với cấu hình hạ tầng cần dễ đọc và dễ mở rộng, object thường rõ nghĩa hơn vì dùng tên thuộc tính thay cho vị trí.
+This tuple represents day of week, start hour, and duration. Elements are accessed by index such as `var.maintenance_window[0]`. Tuples fit data with fixed positional slots, though for readable and extensible infrastructure configurations, objects are usually clearer because attribute names replace positional indices.
 
-### 4.3. Phân biệt object với map, tuple với list
+### 4.3. Distinguishing object from map, and tuple from list
 
-Map yêu cầu các giá trị có cùng kiểu phần tử, còn object cho phép từng thuộc tính có kiểu riêng và tên thuộc tính được xác định trong cấu trúc. List là dãy các phần tử cùng kiểu; tuple là dãy có kiểu riêng theo từng vị trí.
+Maps require all values to share one element type, whereas objects allow each attribute to have its own type and define attribute names in the schema. Lists are sequences of uniformly typed elements; tuples are sequences with per-position types.
 
-Ví dụ, danh sách các máy ảo có cùng cấu trúc nên dùng `list(object({...}))` hoặc `map(object({...}))`. Một thông tin tọa độ cố định gồm tên, vĩ độ và kinh độ có thể biểu diễn bằng object để các trường có tên rõ ràng. Chỉ dùng tuple khi thứ tự vị trí là một phần tự nhiên của dữ liệu.
+For example, a collection of VMs with the same structure should use `list(object({...}))` or `map(object({...}))`. Coordinate data containing name, latitude, and longitude can be modeled as an object so fields have clear names. Use tuples only when positional order is an inherent part of the data.
 
-## 5. Kết hợp kiểu dữ liệu để tạo cấu trúc lồng nhau
+## 5. Combining Data Types to Build Nested Structures
 
-Các constructor có thể lồng vào nhau ở nhiều cấp. Một số kiểu thường gặp trong module hạ tầng:
+Type constructors can be nested across multiple levels. Some common patterns in infrastructure modules:
 
 ```hcl
-# Mỗi subnet có các thuộc tính riêng.
+# Each subnet has its own attributes.
 map(object({
   cidr_block        = string
   availability_zone = string
   public            = bool
 }))
 
-# Một danh sách máy chủ, mỗi máy chủ có danh sách ổ đĩa.
+# A list of servers, each with a list of disks.
 list(object({
   name = string
   size = string
@@ -144,22 +144,22 @@ list(object({
   }))
 }))
 
-# Các môi trường, mỗi môi trường có map thẻ và set vùng.
+# Environments, each with a map of tags and a set of zones.
 map(object({
   tags = map(string)
   zones = set(string)
 }))
 ```
 
-Đọc kiểu từ ngoài vào trong sẽ dễ hiểu hơn: `map(...)` là một ánh xạ; giá trị của mỗi khóa là một `object`; object lại có các thuộc tính con. Với `list(object(...))`, mỗi phần tử trong danh sách là một object có cùng hình dạng.
+Reading types from the outside in makes them easier to understand: `map(...)` is a mapping; each key's value is an `object`; the object in turn has nested attributes. With `list(object(...))`, each item in the list is an object sharing the same shape.
 
-## 6. Ví dụ thực tế: mô tả một mạng và các subnet
+## 6. Practical Example: Describing a Network and Its Subnets
 
-Giả sử module cần tạo một mạng ảo, nhiều subnet và các quy tắc truy cập. Thay vì tạo một biến riêng cho từng subnet hoặc từng thuộc tính của quy tắc, ta gom dữ liệu vào một object cấp cao.
+Suppose a module needs to create a virtual network, multiple subnets, and access rules. Rather than declaring separate variables for each subnet or rule attribute, we group the data into a top-level object.
 
 ```hcl
 variable "network" {
-  description = "Cấu hình mạng và các subnet của môi trường"
+  description = "Network and subnet configuration for the environment"
 
   type = object({
     name       = string
@@ -184,7 +184,7 @@ variable "network" {
 
   validation {
     condition     = can(cidrhost(var.network.cidr_block, 0))
-    error_message = "network.cidr_block phải là một dải CIDR hợp lệ."
+    error_message = "network.cidr_block must be a valid CIDR range."
   }
 
   validation {
@@ -192,7 +192,7 @@ variable "network" {
       for subnet in values(var.network.subnets) :
       can(cidrhost(subnet.cidr_block, 0))
     ])
-    error_message = "cidr_block của từng subnet phải là một dải CIDR hợp lệ."
+    error_message = "Each subnet's cidr_block must be a valid CIDR range."
   }
 
   validation {
@@ -202,23 +202,23 @@ variable "network" {
       rule.to_port <= 65535 &&
       rule.from_port <= rule.to_port
     ])
-    error_message = "Cổng của mỗi ingress rule phải nằm trong khoảng 0 đến 65535 và from_port không lớn hơn to_port."
+    error_message = "Ports for each ingress rule must be between 0 and 65535, and from_port must not exceed to_port."
   }
 }
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `network` là object cấp cao với tên, CIDR, thẻ, subnet và quy tắc truy cập.
-- `subnets` là map, trong đó mỗi khóa như `public-a` hoặc `private-a` định danh một subnet.
-- Giá trị của mỗi khóa `subnets` là object có CIDR, vùng khả dụng và các thuộc tính tùy chọn.
-- `ingress_rules` là map các object quy tắc; mỗi quy tắc chứa giao thức, khoảng cổng và danh sách CIDR.
-- `optional(map(string), {})` cho phép bỏ qua thẻ và dùng map rỗng làm mặc định.
-- `optional(bool, false)` cho phép bỏ qua `public`; khi đó subnet mặc định không công khai.
+- `network` is the top-level object with name, CIDR, tags, subnets, and access rules.
+- `subnets` is a map where each key such as `public-a` or `private-a` identifies a subnet.
+- Each value in `subnets` is an object with CIDR, availability zone, and optional attributes.
+- `ingress_rules` is a map of rule objects; each rule contains protocol, port range, and CIDR list.
+- `optional(map(string), {})` allows omitting tags and defaults to an empty map.
+- `optional(bool, false)` allows omitting `public`, making subnets non-public by default.
 
-Các thuộc tính `optional(...)` trong object type constraint được hỗ trợ từ Terraform 1.3. Nếu module sử dụng cú pháp này, cần khai báo `required_version` phù hợp để người dùng không chạy module bằng phiên bản Terraform quá cũ.
+`optional(...)` attributes in object type constraints are supported starting in Terraform 1.3. If a module uses this syntax, declare an appropriate `required_version` so consumers do not run the module with an older Terraform version.
 
-Một giá trị đầu vào có thể được cung cấp trong tệp `terraform.tfvars`:
+Input values can be supplied in `terraform.tfvars`:
 
 ```hcl
 network = {
@@ -245,7 +245,7 @@ network = {
 
   ingress_rules = {
     https = {
-      description = "HTTPS từ dải mạng văn phòng"
+      description = "HTTPS from office network range"
       protocol    = "tcp"
       from_port   = 443
       to_port     = 443
@@ -255,11 +255,11 @@ network = {
 }
 ```
 
-Ở đây, `private-a` không khai báo `public`, nên Terraform sử dụng giá trị mặc định `false`. Tương tự, các subnet không khai báo `tags` sẽ nhận map rỗng. `ingress_rules` là thuộc tính tùy chọn; nếu bỏ qua hoàn toàn thì module nhận map rỗng và không tạo các khối ingress tương ứng.
+Here, `private-a` does not specify `public`, so Terraform uses the default `false`. Likewise, subnets without `tags` receive an empty map. `ingress_rules` is optional; if omitted entirely, the module receives an empty map and creates no corresponding ingress blocks.
 
-## 7. Dùng dữ liệu lồng nhau để tạo tài nguyên
+## 7. Using Nested Data to Create Resources
 
-Sau khi khai báo đầu vào, có thể dùng các biểu thức tham chiếu để đưa dữ liệu vào resource. Ví dụ sau sử dụng AWS provider và minh họa cách tạo VPC cùng các subnet từ map lồng nhau:
+Once inputs are declared, reference expressions feed data into resources. The following example uses the AWS provider to illustrate creating a VPC and subnets from a nested map:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -284,13 +284,13 @@ resource "aws_subnet" "this" {
 }
 ```
 
-`for_each` lặp qua từng cặp khóa và giá trị trong map `subnets`. `each.key` là tên subnet; `each.value` là object chứa các thuộc tính của subnet đó. Nhờ khóa ổn định, địa chỉ tài nguyên có dạng `aws_subnet.this["public-a"]` và `aws_subnet.this["private-a"]`. Khi thêm subnet mới với một khóa mới, các địa chỉ hiện có không phải dịch chuyển như khi dựa vào chỉ số của danh sách.
+`for_each` iterates over each key-value pair in the `subnets` map. `each.key` is the subnet name; `each.value` is the object holding that subnet's attributes. Thanks to stable keys, resource addresses take forms like `aws_subnet.this["public-a"]` and `aws_subnet.this["private-a"]`. Adding a new subnet with a new key does not shift existing resource addresses as list indices would.
 
-Map đầu vào giúp thể hiện rõ danh tính của từng phần tử. `for_each` của resource chấp nhận map hoặc set(string), không nhận list trực tiếp. Nếu dữ liệu ban đầu là list, cần cân nhắc cách tạo khóa ổn định trước khi chuyển thành map; tránh lấy một thuộc tính có thể thay đổi làm khóa nếu điều đó khiến Terraform coi tài nguyên cũ là tài nguyên khác.
+An input map clearly expresses each item's identity. Resource `for_each` accepts a map or `set(string)`, not a list directly. If the initial data is a list, decide how to derive stable keys before converting to a map; avoid using an attribute that can change as the key if doing so would cause Terraform to treat an existing resource as a different resource.
 
-## 8. Biểu thức for và lọc cấu trúc lồng nhau
+## 8. `for` Expressions and Filtering Nested Structures
 
-Biểu thức `for` cho phép duyệt một collection, tạo collection mới hoặc lọc phần tử theo điều kiện. Nó hữu ích khi module cần phân loại subnet, tạo map đầu ra hoặc chuẩn hóa dữ liệu.
+`for` expressions let you iterate over a collection, build a new collection, or filter elements conditionally. This is useful when a module needs to categorize subnets, construct output maps, or normalize data.
 
 ```hcl
 locals {
@@ -306,13 +306,13 @@ locals {
 }
 ```
 
-`public_subnets` giữ lại các phần tử có `public = true`. `subnet_names` tạo một list tên subnet. Biểu thức `for` có thể lồng nhau khi dữ liệu có nhiều cấp, nhưng nên tách thành các local có tên dễ hiểu để tránh biểu thức dài khó kiểm tra.
+`public_subnets` keeps items where `public = true`. `subnet_names` builds a list of subnet names. `for` expressions can be nested for multi-level data, though splitting them into well-named locals avoids long, hard-to-inspect expressions.
 
-Có thể dùng `for` để biến đổi dữ liệu trước khi truyền vào resource hoặc output. Cần chú ý kiểu kết quả: dấu ngoặc vuông tạo tuple/list-like result; dấu ngoặc nhọn tạo object/map-like result. Khi cần kiểu collection cụ thể, có thể dùng `tolist`, `toset` hoặc `tomap` để chuyển đổi rõ ràng.
+You can use `for` to transform data before passing it to resources or outputs. Pay attention to the result type: square brackets produce a tuple/list-like result; curly braces produce an object/map-like result. When a specific collection type is required, use `tolist`, `toset`, or `tomap` for explicit conversion.
 
-## 9. Dynamic block cho các khối lồng nhau của resource
+## 9. Dynamic Blocks for Nested Resource Blocks
 
-Một số resource có các khối lồng nhau lặp lại, chẳng hạn nhiều quy tắc ingress trong một security group. `dynamic` block cho phép tạo các khối con dựa trên collection đầu vào.
+Some resources have repeated nested blocks, such as multiple ingress rules in a security group. A `dynamic` block generates nested blocks based on an input collection.
 
 ```hcl
 resource "aws_security_group" "app" {
@@ -336,13 +336,13 @@ resource "aws_security_group" "app" {
 }
 ```
 
-`dynamic "ingress"` sinh một khối `ingress` cho mỗi phần tử trong map `ingress_rules`. `iterator = rule` đặt tên biến lặp để nội dung dễ đọc; `rule.key` là khóa và `rule.value` là object của quy tắc.
+`dynamic "ingress"` generates one `ingress` block for each item in the `ingress_rules` map. `iterator = rule` names the loop variable for readability; `rule.key` is the key and `rule.value` is the rule object.
 
-Dynamic block chỉ sinh các khối lồng nhau bên trong một resource hoặc data source. Nó không tạo ra nhiều resource độc lập. Khi cần tạo nhiều resource, dùng `for_each` hoặc `count` ở cấp resource. Không nên dùng dynamic block nếu chỉ có một hoặc hai khối cố định, vì cấu hình tường minh đôi khi dễ đọc hơn.
+Dynamic blocks only generate nested blocks within a single resource or data source. They do not create multiple independent resources. To create multiple resources, use `for_each` or `count` at the resource level. Avoid dynamic blocks when there are only one or two fixed blocks, as explicit configuration is often easier to read.
 
-## 10. Thuộc tính tùy chọn, giá trị mặc định và null
+## 10. Optional Attributes, Default Values, and null
 
-Trong object type constraint, có thể khai báo thuộc tính bắt buộc hoặc tùy chọn. Cú pháp `optional(T)` cho phép thuộc tính vắng mặt; nếu không chỉ định giá trị mặc định, Terraform sử dụng giá trị `null` có kiểu tương ứng. Cú pháp `optional(T, default)` cung cấp mặc định khi người gọi bỏ qua thuộc tính hoặc truyền `null`.
+In an object type constraint, attributes can be declared as required or optional. `optional(T)` allows an attribute to be absent; if no default is specified, Terraform uses a `null` value of the corresponding type. `optional(T, default)` supplies a default when the caller omits the attribute or passes `null`.
 
 ```hcl
 variable "instance" {
@@ -355,32 +355,32 @@ variable "instance" {
 }
 ```
 
-Trong ví dụ, `name` là bắt buộc. Ba thuộc tính còn lại có mặc định, nên người gọi không cần cung cấp nếu chấp nhận giá trị chuẩn. Dùng mặc định có chủ đích giúp module dễ sử dụng và giảm số lượng giá trị phải truyền.
+In this example, `name` is required. The other three attributes have defaults, so callers do not need to supply them if standard values are acceptable. Deliberate defaults make modules easier to use and reduce boilerplate inputs.
 
-Không nên dùng một giá trị mặc định tùy tiện cho thuộc tính có ảnh hưởng lớn đến bảo mật hoặc chi phí. Ví dụ, việc mở truy cập công khai hoặc chọn loại máy chủ lớn không nên được ẩn sau mặc định khó nhận biết. Mặc định cần được mô tả trong tài liệu module và phản ánh chính sách của môi trường.
+Do not set arbitrary defaults on attributes with significant security or cost impact. For example, enabling public access or selecting large instance types should not be hidden behind non-obvious defaults. Defaults should be documented in the module documentation and reflect environment policies.
 
-`null` không giống với giá trị rỗng. Một map rỗng nghĩa là có map nhưng không chứa phần tử; `null` nghĩa là không có giá trị. Với các thuộc tính tùy chọn, dùng `optional` để mô tả rõ ý định thay vì tự xử lý nhiều trường hợp thiếu thuộc tính bằng các biểu thức phức tạp.
+`null` is not the same as an empty value. An empty map means a map exists with zero entries; `null` means no value is present. For optional attributes, use `optional` to express intent clearly instead of manually handling missing-attribute cases with complex expressions.
 
-## 11. Kiểm tra dữ liệu lồng nhau
+## 11. Validating Nested Data
 
-Khai báo type constraint là lớp kiểm tra đầu tiên. Terraform xác nhận các thuộc tính bắt buộc có mặt và giá trị có thể chuyển đổi về kiểu yêu cầu. Để kiểm tra quy tắc nghiệp vụ, dùng các khối `validation` trong variable.
+Declaring type constraints is the first layer of validation. Terraform verifies that required attributes are present and values can convert to the expected types. To enforce business rules, use `validation` blocks inside variables.
 
-Ví dụ ở phần mạng đã kiểm tra cú pháp CIDR bằng `can(cidrhost(...))` và kiểm tra khoảng cổng bằng `alltrue`. Một số hàm hữu ích khác gồm:
+The network example earlier validated CIDR syntax with `can(cidrhost(...))` and port ranges with `alltrue`. Other useful functions include:
 
-- `length(value)` kiểm tra số lượng phần tử hoặc độ dài chuỗi.
-- `contains(collection, value)` kiểm tra một giá trị có thuộc collection.
-- `alltrue(list)` yêu cầu mọi biểu thức trong list đều đúng.
-- `anytrue(list)` yêu cầu ít nhất một biểu thức đúng.
-- `can(expression)` kiểm tra biểu thức có thể được đánh giá mà không phát sinh lỗi.
-- `try(expr1, expr2, ...)` trả về biểu thức đầu tiên không lỗi, hữu ích khi đọc dữ liệu có cấu trúc thay đổi nhưng không nên dùng để che giấu đầu vào sai.
+- `length(value)` checks element count or string length.
+- `contains(collection, value)` checks whether a value exists in a collection.
+- `alltrue(list)` requires every expression in the list to be true.
+- `anytrue(list)` requires at least one expression to be true.
+- `can(expression)` checks whether an expression evaluates without errors.
+- `try(expr1, expr2, ...)` returns the first expression that succeeds without error, useful for reading varying data shapes but should not be used to hide invalid inputs.
 
-Validation nên đưa ra thông báo cụ thể về trường dữ liệu và điều kiện không đạt. Nếu quy tắc liên quan đến tài nguyên được tạo, có thể bổ sung precondition hoặc postcondition ở nơi phù hợp để kiểm tra điều kiện trước hoặc sau thao tác. Các kiểm tra cấu trúc vẫn cần đi cùng đánh giá plan, vì một CIDR đúng cú pháp vẫn có thể xung đột với mạng hiện hữu.
+Validations should return specific error messages naming the field and the failed rule. For rules tied to created resources, add `precondition` or `postcondition` checks where appropriate to validate conditions before or after operations. Structural checks still complement plan reviews, since a syntactically valid CIDR might still conflict with an existing network.
 
-## 12. Chuyển đổi kiểu và chuẩn hóa dữ liệu
+## 12. Type Conversion and Data Normalization
 
-Terraform có thể tự chuyển đổi một số giá trị tương thích khi gán vào biến có type constraint. Ví dụ, một list có thể được chuyển thành set hoặc một object có thể được chuyển về cấu trúc object được yêu cầu nếu các thuộc tính cần thiết phù hợp. Quá trình chuyển đổi giúp cấu hình linh hoạt, nhưng cũng có thể làm mất thông tin như thứ tự hoặc phần tử trùng lặp khi đổi list sang set.
+Terraform can automatically convert compatible values when assigned to a variable with a type constraint. For example, a list can convert to a set, or an object can convert to a target object structure if the required attributes match. Conversion adds flexibility, though it can also discard details such as order or duplicate entries when converting a list to a set.
 
-Các hàm chuyển đổi tường minh thường dùng gồm:
+Common explicit conversion functions:
 
 ```hcl
 locals {
@@ -392,29 +392,29 @@ locals {
 }
 ```
 
-Chỉ chuyển đổi khi hiểu rõ ý nghĩa dữ liệu. `toset` loại bỏ phần tử trùng và không bảo toàn thứ tự; `tolist` từ set không tạo ra một thứ tự ngữ nghĩa đáng tin cậy nếu không sắp xếp; `tomap` yêu cầu các giá trị có thể quy về một kiểu chung. Với dữ liệu đến từ YAML hoặc JSON, có thể dùng `yamldecode` hoặc `jsondecode`, sau đó đưa kết quả qua biến có type constraint để kiểm tra cấu trúc mong đợi.
+Only convert when you understand the data semantics. `toset` removes duplicates and does not preserve order; `tolist` from a set does not produce a reliable semantic order without sorting; `tomap` requires values to unify to a common type. For data coming from YAML or JSON, use `yamldecode` or `jsondecode`, then pass the result through a typed variable to verify the expected structure.
 
-Khi cần xử lý dữ liệu không chắc chắn, hãy xác định rõ giá trị thiếu, kiểu dữ liệu và trường hợp lỗi. Tránh dùng `try` hoặc ép kiểu liên tục để biến một cấu trúc sai thành cấu trúc có vẻ hợp lệ mà không thông báo cho người gọi module.
+When handling uncertain data, explicitly define missing values, data types, and error cases. Avoid chaining `try` or casts to coerce an invalid structure into something that looks valid without notifying the module caller.
 
-## 13. Tổ chức biến phức hợp trong module
+## 13. Organizing Complex Variables in Modules
 
-Một module dễ bảo trì nên có giao diện đầu vào thể hiện đúng mô hình hạ tầng. Có thể đặt các biến có cấu trúc theo nhóm trách nhiệm, chẳng hạn `network`, `compute`, `database` và `monitoring`, thay vì gom toàn bộ hệ thống vào một object khổng lồ.
+A maintainable module should expose an input interface reflecting the infrastructure model. Group structured variables by responsibility—such as `network`, `compute`, `database`, and `monitoring`—rather than stuffing the entire system into one giant object.
 
-Một số nguyên tắc tổ chức:
+Some organization guidelines:
 
-- Chọn `object` cho một thực thể có tập thuộc tính được biết trước.
-- Chọn `map(object(...))` khi từng thực thể cần khóa định danh ổn định để dùng với `for_each`.
-- Chọn `list(object(...))` khi thứ tự phần tử có ý nghĩa hoặc đầu vào tự nhiên là một dãy.
-- Chọn `set(string)` cho tập giá trị duy nhất, không phụ thuộc thứ tự.
-- Dùng `optional` cho thuộc tính thật sự không bắt buộc và cung cấp mặc định an toàn, có tài liệu.
-- Dùng validation để diễn đạt điều kiện nghiệp vụ mà type constraint không thể thể hiện.
-- Đặt tên thuộc tính rõ ràng và giữ cấu trúc nhất quán giữa các module.
+- Choose `object` for a single entity with a known set of attributes.
+- Choose `map(object(...))` when each entity needs a stable identifier key for `for_each`.
+- Choose `list(object(...))` when element order matters or the input is naturally a sequence.
+- Choose `set(string)` for unique, order-independent values.
+- Use `optional` for genuinely non-required attributes and provide safe, documented defaults.
+- Use `validation` to express business rules that type constraints cannot capture.
+- Name attributes clearly and keep structures consistent across modules.
 
-Tránh lồng quá nhiều cấp chỉ để gom nhóm hình thức. Một cấu trúc sâu khiến người dùng phải truyền nhiều dấu ngoặc và làm biểu thức tham chiếu khó đọc. Chia module hoặc tách biến theo miền trách nhiệm khi các nhóm dữ liệu có vòng đời, quyền truy cập hoặc mục đích sử dụng khác nhau.
+Avoid excessive nesting solely for cosmetic grouping. Deeply nested structures force consumers to write many nested braces and make reference expressions hard to read. Split modules or separate variables by domain of responsibility when groups of data differ in lifecycle, permissions, or purpose.
 
-## 14. Kiểm tra và gỡ lỗi kiểu dữ liệu
+## 14. Testing and Debugging Data Types
 
-Quy trình kiểm tra cơ bản cho module có kiểu dữ liệu lồng nhau:
+Basic verification workflow for modules with nested data types:
 
 ```bash
 terraform fmt -check
@@ -423,15 +423,15 @@ terraform validate
 terraform plan
 ```
 
-`terraform fmt -check` kiểm tra định dạng; `terraform init` chuẩn bị provider và module; `terraform validate` kiểm tra cú pháp và cấu trúc cấu hình; `terraform plan` đánh giá các biểu thức với giá trị đầu vào thực tế và cho biết thay đổi dự kiến. Các bước này không thay thế việc xem xét quyền truy cập, chi phí và tác động của tài nguyên.
+`terraform fmt -check` checks formatting; `terraform init` prepares providers and modules; `terraform validate` validates syntax and configuration structure; `terraform plan` evaluates expressions with actual inputs and reports planned changes. These steps do not replace reviewing permissions, costs, and resource impact.
 
-Khi cần xem kiểu của một biểu thức hoặc giá trị, mở Terraform console:
+When you need to inspect the type of an expression or value, open the Terraform console:
 
 ```bash
 terraform console
 ```
 
-Trong console, có thể nhập:
+In the console, you can enter:
 
 ```hcl
 type(var.network)
@@ -440,21 +440,21 @@ keys(var.network.subnets)
 values(var.network.subnets)
 ```
 
-Hàm `type` phục vụ việc kiểm tra kiểu trong Terraform console. Nó giúp xác nhận một giá trị được suy luận thành object, map, list hoặc kiểu khác như mong đợi. Các hàm `keys` và `values` giúp quan sát khóa và giá trị của map.
+The `type` function is meant for inspecting types inside the Terraform console. It confirms whether a value is inferred as an object, map, list, or another expected type. `keys` and `values` help inspect map keys and values.
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | Troubleshooting |
 | --- | --- | --- |
-| Thiếu thuộc tính bắt buộc | Object đầu vào không có trường được khai báo trong type constraint | Bổ sung trường hoặc chuyển nó thành `optional` nếu thực sự không bắt buộc |
-| Sai kiểu phần tử | Một phần tử trong list hoặc map không tương thích với kiểu yêu cầu | Kiểm tra dữ liệu đầu vào và chuẩn hóa kiểu nhất quán |
-| Truy cập khóa không tồn tại | Dùng khóa không có trong map | Dùng `keys`, kiểm tra đầu vào hoặc dùng `lookup` khi có giá trị dự phòng hợp lý |
-| Dùng list trực tiếp cho `for_each` | `for_each` của resource cần map hoặc set(string) | Chọn map có khóa ổn định hoặc chuyển đổi dữ liệu có chủ đích |
-| Giá trị null ở nơi không chấp nhận null | Thuộc tính tùy chọn không có mặc định nhưng được dùng như giá trị bắt buộc | Dùng `optional(T, default)` hoặc kiểm tra null trước khi tham chiếu |
-| Set làm thay đổi thứ tự hiển thị | Set không bảo đảm thứ tự như list | Chuyển sang list và dùng `sort` nếu thứ tự cần xác định |
+| Missing required attribute | Input object lacks a field declared in the type constraint | Add the field or mark it `optional` if truly non-required |
+| Wrong element type | An element in a list or map is incompatible with the required type | Inspect input data and normalize types consistently |
+| Accessing a nonexistent key | Using a key not present in the map | Check `keys`, inspect input data, or use `lookup` when a sensible fallback exists |
+| Passing a list directly to `for_each` | Resource `for_each` requires a map or `set(string)` | Use a map with stable keys or convert intentionally |
+| `null` where non-null is expected | Optional attribute without default used as a required value | Use `optional(T, default)` or check for null before referencing |
+| Set changes display order | Sets do not guarantee order like lists | Convert to a list and use `sort` if deterministic ordering is needed |
 
-## 15. Kết luận
+## 15. Conclusion
 
-Kiểu dữ liệu lồng nhau cho phép HCL mô tả cấu hình hạ tầng theo cấu trúc gần với các thực thể thực tế. Các kiểu `list`, `set`, `map`, `object` và `tuple` giải quyết những nhu cầu khác nhau về thứ tự, khóa định danh và hình dạng thuộc tính. Kết hợp chúng thành các kiểu như `map(object({...}))` hoặc `list(object({...}))` giúp module nhận dữ liệu có tổ chức và dễ tái sử dụng.
+Nested data types allow HCL to model infrastructure configurations closely matching real-world entities. `list`, `set`, `map`, `object`, and `tuple` address distinct needs around ordering, identifier keys, and attribute shapes. Combining them into types like `map(object({...}))` or `list(object({...}))` helps modules accept organized, reusable inputs.
 
-Khi thiết kế module Terraform, hãy chọn kiểu phản ánh đúng ý nghĩa dữ liệu, dùng `optional` và mặc định có chủ đích, thêm validation cho quy tắc nghiệp vụ, rồi kiểm tra cấu hình bằng `fmt`, `validate`, `plan` và Terraform console. Cấu trúc rõ ràng giúp người dùng hiểu module cần gì, giúp Terraform phát hiện lỗi đầu vào sớm và giúp quá trình triển khai hạ tầng dễ kiểm soát hơn.
+When designing Terraform modules, choose types that reflect data semantics, use `optional` and defaults deliberately, add validations for business rules, and verify configurations with `fmt`, `validate`, `plan`, and the Terraform console. Clear structures help users understand what a module expects, help Terraform detect input errors early, and keep infrastructure deployments predictable.

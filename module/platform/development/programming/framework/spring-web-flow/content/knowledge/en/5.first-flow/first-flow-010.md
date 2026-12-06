@@ -1,35 +1,35 @@
-# Khởi chạy, tiếp tục và quan sát execution key
+# Launching, Resuming, and Observing the Execution Key
 
-Trong chương **Flow đầu tiên**, ta sẽ theo dõi một flow từ lúc trình duyệt mở URL lần đầu đến khi người dùng gửi sự kiện để chuyển sang state kế tiếp. Đây là bước nền tảng khi làm việc với **SPRING_WEB_FLOW**: Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, giúp trạng thái điều hướng được quản lý trong flow thay vì phân tán trong controller.
+In the **First Flow** chapter, we follow a flow from the moment the browser first opens the URL until the user submits an event to advance to the next state. This is a foundational step when working with **SPRING_WEB_FLOW**: Spring Web Flow models multi-step web journeys using states, events, transitions, and subflows, keeping navigation state managed inside the flow rather than scattered across controllers.
 
-Bài học này giải thích cách Spring MVC tìm flow, cách một flow execution được tạo và khôi phục giữa các request, ý nghĩa của execution key, và cách quan sát những thay đổi đó khi chạy ứng dụng.
+This lesson explains how Spring MVC locates a flow, how a flow execution is created and restored across requests, what the execution key means, and how to observe these changes while running the application.
 
-## 1. Phân biệt flow ID, flow execution và execution key
+## 1. Distinguishing flow ID, flow execution, and execution key
 
-Ba khái niệm này liên quan với nhau nhưng đại diện cho ba thứ khác nhau:
+These three concepts are related yet represent three distinct things:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Flow ID | Định danh của bản định nghĩa flow đã đăng ký trong flow registry | `greeting` |
-| Flow execution | Một lần chạy cụ thể của flow cho một hành trình người dùng | Một người dùng đang đi từ màn hình chào đến màn hình xác nhận |
-| Execution key | Khóa do Spring Web Flow cấp để tìm lại flow execution khi request tiếp theo được gửi đến | `e1s1` |
+| Flow ID | Identifier of a flow definition registered in the flow registry | `greeting` |
+| Flow execution | One specific run of a flow for a user journey | A user moving from the welcome screen to the confirmation screen |
+| Execution key | Key issued by Spring Web Flow to look up the flow execution when the next request arrives | `e1s1` |
 
-Flow ID trả lời câu hỏi **đang chạy loại quy trình nào?** Execution trả lời **đây là lần chạy cụ thể nào?** Execution key giúp framework tìm lại lần chạy đó ở request tiếp theo.
+The Flow ID answers **which kind of workflow is running?** The execution answers **which specific run is this?** The execution key lets the framework locate that run again on the next request.
 
-Một flow có thể được nhiều người dùng khởi chạy cùng lúc. Mỗi lần khởi chạy tạo một execution riêng, dù tất cả cùng sử dụng một Flow ID. Vì vậy, không được dùng Flow ID thay cho execution key hoặc lưu một execution key dùng chung cho mọi người dùng.
+A flow can be launched concurrently by many users. Each launch creates its own execution, even though all share the same Flow ID. Therefore, never substitute the Flow ID for an execution key, and never store a single execution key shared across all users.
 
-Execution key là giá trị định danh do framework quản lý. Hãy xem nó như một khóa tham chiếu opaque: ứng dụng chuyển tiếp giá trị do framework tạo ra và không tự phân tích cấu trúc bên trong. Ví dụ `e1s1` chỉ minh họa hình dạng một khóa; mã thực tế phụ thuộc repository và chính sách snapshot. Execution key cũng không thay thế cơ chế đăng nhập, phân quyền hoặc kiểm tra quyền truy cập dữ liệu.
+The execution key is an identifier managed by the framework. Treat it as an opaque reference token: the application forwards the value produced by the framework and does not parse its internal structure. Examples like `e1s1` merely illustrate the shape of a key; actual tokens depend on the repository and snapshot policy. Nor does the execution key replace authentication, authorization, or data access checks.
 
-## 2. Spring MVC tìm và khởi chạy flow như thế nào?
+## 2. How does Spring MVC find and launch a flow?
 
-Trong ứng dụng Spring MVC tích hợp Spring Web Flow, request đi qua các thành phần chính sau:
+In a Spring MVC application integrated with Spring Web Flow, requests pass through these primary components:
 
-- **Flow registry** lưu các định nghĩa flow và ánh xạ chúng với Flow ID.
-- **Flow executor** điều phối việc khởi chạy hoặc tiếp tục một flow execution.
-- **FlowHandlerMapping** nhận diện URL thuộc về flow nào.
-- **FlowHandlerAdapter** chuyển request đã được ánh xạ đến flow executor.
+- **Flow registry** stores flow definitions and maps them to Flow IDs.
+- **Flow executor** coordinates launching or resuming a flow execution.
+- **FlowHandlerMapping** identifies which flow a URL belongs to.
+- **FlowHandlerAdapter** dispatches the mapped request to the flow executor.
 
-Một cấu hình XML điển hình có thể đăng ký flow và executor như sau:
+A typical XML configuration can register the flow and executor as follows:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry" base-path="/WEB-INF/flows">
@@ -43,7 +43,7 @@ Một cấu hình XML điển hình có thể đăng ký flow và executor như 
     flow-registry="flowRegistry" />
 ~~~
 
-Để request được xử lý bởi Spring Web Flow, ứng dụng còn cần đăng ký các thành phần MVC mapping và adapter:
+For requests to be handled by Spring Web Flow, the application must also register the MVC mapping and adapter beans:
 
 ~~~xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -56,13 +56,13 @@ Một cấu hình XML điển hình có thể đăng ký flow và executor như 
 </bean>
 ~~~
 
-Các bean trên phối hợp với DispatcherServlet. FlowHandlerMapping xác định request thuộc flow nào; FlowHandlerAdapter nhận request và gọi flow executor. Cấu hình thực tế cần thống nhất với phiên bản Spring Web Flow, Spring MVC, view resolver và cách tổ chức tài nguyên của ứng dụng.
+These beans collaborate with `DispatcherServlet`. `FlowHandlerMapping` determines which flow handles the request; `FlowHandlerAdapter` receives the request and invokes the flow executor. Actual configuration must align with your Spring Web Flow version, Spring MVC version, view resolver, and application resource layout.
 
-Trong ví dụ, Flow ID được đăng ký là `greeting`. Ứng dụng có thể ánh xạ URL như `/greeting` đến flow này. Khi người dùng truy cập URL đó lần đầu mà chưa gửi execution key, framework hiểu đây là yêu cầu khởi chạy một execution mới.
+In the example, the registered Flow ID is `greeting`. The application can map a URL such as `/greeting` to this flow. When a user visits that URL for the first time without sending an execution key, the framework interprets it as a request to start a new execution.
 
-## 3. Tạo flow đầu tiên để quan sát vòng đời
+## 3. Creating a first flow to observe the lifecycle
 
-Ta dùng một flow ngắn gồm hai view-state và một end-state:
+We use a short flow with two view-states and one end-state:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,62 +85,62 @@ Ta dùng một flow ngắn gồm hai view-state và một end-state:
 </flow>
 ~~~
 
-Ý nghĩa của từng state:
+Meaning of each state:
 
-- `welcome` hiển thị màn hình đầu tiên. Khi nhận event `continue`, flow chuyển sang `details`.
-- `details` hiển thị màn hình tiếp theo. Khi nhận event `finish`, flow chuyển sang `completed`.
-- `completed` kết thúc flow execution và hiển thị kết quả cuối cùng.
+- `welcome` renders the first screen. When event `continue` is received, the flow moves to `details`.
+- `details` renders the next screen. When event `finish` is received, the flow moves to `completed`.
+- `completed` terminates the flow execution and displays the final outcome.
 
-Các giá trị trong thuộc tính `view` là tên view được Spring MVC phân giải theo cấu hình view resolver. Các file view tương ứng cần tồn tại trong ứng dụng.
+Values in the `view` attribute are logical view names resolved by Spring MVC according to the view resolver configuration. The corresponding view files must exist in the application.
 
-Trong view `welcome`, một nút gửi event có thể được viết như sau:
+In the `welcome` view, a button sending an event can be written as:
 
 ~~~html
 <form method="post">
     <button type="submit" name="_eventId_continue">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ~~~
 
-Quy ước tên `_eventId_continue` tạo event có ID là `continue`. Spring Web Flow dùng event này để tìm transition có thuộc tính `on="continue"` trong state hiện tại.
+The naming convention `_eventId_continue` emits an event with ID `continue`. Spring Web Flow uses this event to match a transition with `on="continue"` in the current state.
 
-Form phải gửi request về URL của flow execution hiện tại để framework nhận diện đúng execution. Khi dùng view và URL được Spring Web Flow quản lý, framework có thể đưa thông tin execution vào URL hoặc dữ liệu form được render. Nếu tự tạo form action hoặc URL bằng mã thủ công, cần bảo toàn execution key theo cơ chế URL của flow.
+The form must submit to the current flow execution URL so the framework recognizes the right execution. When using views and URLs managed by Spring Web Flow, the framework can inject execution info into the URL or rendered form data. If constructing form actions or URLs manually, preserve the execution key according to the flow's URL mechanism.
 
-## 4. Khởi chạy một execution mới
+## 4. Launching a new execution
 
-Giả sử ứng dụng chạy dưới context path `/app` và flow được ánh xạ tại `/greeting`. Người dùng mở:
+Suppose the application runs under context path `/app` and the flow is mapped at `/greeting`. The user opens:
 
 ~~~http
 GET /app/greeting HTTP/1.1
 Host: localhost:8080
 ~~~
 
-Request chưa có execution key. Luồng xử lý diễn ra như sau:
+The request has no execution key yet. Processing proceeds as follows:
 
-1. DispatcherServlet nhận request.
-2. FlowHandlerMapping nhận diện URL và tìm Flow ID `greeting` trong flow registry.
-3. FlowHandlerAdapter chuyển request đến flow executor.
-4. Flow executor khởi chạy flow definition và tạo một flow execution mới.
-5. Flow bắt đầu tại state `welcome`.
-6. Flow execution repository quản lý việc lưu và tìm lại execution.
-7. View của state `welcome` được render để trả về trình duyệt.
+1. `DispatcherServlet` receives the request.
+2. `FlowHandlerMapping` recognizes the URL and looks up Flow ID `greeting` in the flow registry.
+3. `FlowHandlerAdapter` forwards the request to the flow executor.
+4. The flow executor launches the flow definition and creates a new flow execution.
+5. The flow starts at state `welcome`.
+6. The flow execution repository manages storing and retrieving the execution.
+7. The view for state `welcome` is rendered and returned to the browser.
 
-Sau khi khởi chạy, Spring Web Flow cấp execution key và sử dụng nó trong URL tiếp tục flow. Một URL minh họa có thể trông như sau:
+After launching, Spring Web Flow issues an execution key and includes it in the flow continuation URL. An illustrative URL might look like:
 
 ~~~text
 /app/greeting?execution=e1s1
 ~~~
 
-Tên tham số mặc định thường dùng để truyền execution key là `execution`. Khóa thực tế do framework tạo ra; không được tự đặt thành `e1s1`, tăng số bằng tay hoặc suy ra khóa từ Flow ID.
+The default parameter name typically used to pass the execution key is `execution`. The actual key is generated by the framework; never hardcode it to `e1s1`, increment numbers manually, or infer keys from the Flow ID.
 
-Điểm cần nhớ: request đầu tiên xác định flow cần khởi chạy, còn execution key được cấp cho lần chạy vừa tạo để các request sau có thể tiếp tục đúng hành trình.
+Key takeaway: the initial request identifies which flow to launch, while the execution key is assigned to that newly created run so subsequent requests can resume the right journey.
 
-## 5. Gửi event để tiếp tục execution
+## 5. Sending events to resume an execution
 
-Khi người dùng bấm nút Tiếp tục trên view `welcome`, trình duyệt gửi request tiếp theo. Request phải mang theo execution key của lần chạy đang hoạt động và event cần xử lý.
+When the user clicks Continue on the `welcome` view, the browser sends the next request. That request must carry both the active run's execution key and the event to process.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 POST /app/greeting?execution=e1s1 HTTP/1.1
@@ -150,132 +150,132 @@ Content-Type: application/x-www-form-urlencoded
 _eventId_continue=
 ~~~
 
-Trong request này có hai thông tin mang ý nghĩa khác nhau:
+This request carries two distinct pieces of information:
 
-- `execution=e1s1` cho biết flow execution nào cần được tiếp tục.
-- `_eventId_continue` cho biết người dùng vừa phát ra event `continue`.
+- `execution=e1s1` identifies which flow execution to resume.
+- `_eventId_continue` indicates the user emitted the `continue` event.
 
-Framework sử dụng execution key để tìm execution trong repository, khôi phục trạng thái của nó và xử lý event trong state hiện tại. Transition có `on="continue"` được chọn, nên flow chuyển từ `welcome` sang `details`. View của state mới được render và trả về trình duyệt.
+The framework uses the execution key to locate the execution in the repository, restores its state, and handles the event in the current state. The transition with `on="continue"` is selected, moving the flow from `welcome` to `details`. The new state's view is rendered and returned to the browser.
 
-Khi người dùng gửi event `finish` từ view `details`, flow chuyển sang end-state `completed`. Execution kết thúc theo định nghĩa flow. Muốn bắt đầu một hành trình mới, người dùng truy cập URL khởi chạy flow mà không mang execution key của execution đã kết thúc.
+When the user sends event `finish` from `details`, the flow transitions to end-state `completed`. The execution ends as defined by the flow. To start a new journey, the user visits the flow launch URL without carrying the finished execution's key.
 
-### Sơ đồ vòng đời request
+### Request lifecycle diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant M as Spring MVC
     participant A as FlowHandlerAdapter
     participant E as Flow Executor
     participant R as Flow Execution Repository
 
-    B->>M: GET /greeting (chưa có execution key)
-    M->>A: Ánh xạ request đến flow greeting
-    A->>E: Khởi chạy flow
-    E->>R: Tạo và lưu execution
+    B->>M: GET /greeting (no execution key)
+    M->>A: Map request to greeting flow
+    A->>E: Launch flow
+    E->>R: Create and store execution
     R-->>E: Execution key
-    E-->>A: Render state welcome
-    A-->>B: View welcome + URL tiếp tục
+    E-->>A: Render welcome state
+    A-->>B: Welcome view + continuation URL
 
-    B->>M: POST execution key + event continue
-    M->>A: Ánh xạ request đến flow greeting
-    A->>E: Tiếp tục execution theo key
-    E->>R: Tìm và khôi phục execution
-    R-->>E: Trạng thái execution
-    E->>E: Xử lý event và transition
-    E->>R: Lưu trạng thái tiếp theo
-    R-->>E: Khóa tiếp tục
-    E-->>A: Render state details
-    A-->>B: View details + URL tiếp tục
+    B->>M: POST execution key + continue event
+    M->>A: Map request to greeting flow
+    A->>E: Resume execution by key
+    E->>R: Find and restore execution
+    R-->>E: Execution state
+    E->>E: Process event and transition
+    E->>R: Store next state
+    R-->>E: Continuation key
+    E-->>A: Render details state
+    A-->>B: Details view + continuation URL
 ~~~
 
-Sơ đồ tập trung vào vai trò của các thành phần. Chi tiết lưu snapshot, khôi phục trạng thái và cách tạo khóa có thể khác nhau theo cấu hình repository.
+The diagram focuses on each component's role. Snapshot storage details, state restoration, and key generation vary depending on repository configuration.
 
-## 6. Execution key được quản lý ở đâu?
+## 6. Where is the execution key managed?
 
-Flow execution repository là thành phần chịu trách nhiệm lưu trữ và tìm lại flow execution thông qua execution key. Khi request tiếp theo được gửi đến, flow executor dùng key để yêu cầu repository khôi phục đúng execution.
+The flow execution repository is the component responsible for storing and retrieving flow executions by execution key. When the next request arrives, the flow executor uses the key to ask the repository to restore the matching execution.
 
-Trong cấu hình thông dụng, trạng thái execution được quản lý phía server và trình duyệt chỉ gửi khóa tham chiếu. Repository có thể quản lý các snapshot để hỗ trợ việc khôi phục trạng thái tại những điểm khác nhau của flow. Cách tổ chức cụ thể phụ thuộc loại repository và cấu hình ứng dụng.
+In typical configurations, execution state is managed server-side and the browser only sends the reference key. The repository may manage snapshots to support restoring state at different points in the flow. Exact organization depends on repository type and application configuration.
 
-Một số điểm cần lưu ý:
+Several important points:
 
-- Mỗi lần khởi chạy flow tạo một execution độc lập. Hai tab cùng mở flow có thể đại diện cho hai execution khác nhau.
-- Execution key do framework quản lý. Không lưu nó vào biến static hoặc singleton dùng chung cho tất cả người dùng.
-- Không giả định khóa luôn có một định dạng cố định hoặc luôn tăng theo một quy luật mà ứng dụng tự định nghĩa.
-- Không dùng execution key để quyết định người dùng có quyền xem hoặc sửa dữ liệu nghiệp vụ hay không. Các kiểm tra xác thực và phân quyền vẫn phải được thực hiện ở tầng phù hợp.
-- Khi session hoặc execution hết hạn, key cũ có thể không còn khôi phục được execution. Ứng dụng cần có cách thông báo và hướng dẫn người dùng bắt đầu lại quy trình.
+- Every flow launch creates an independent execution. Two tabs opening the same flow can represent two distinct executions.
+- The execution key is managed by the framework. Never store it in a static field or singleton shared across all users.
+- Never assume keys follow a fixed format or increment according to an application-defined rule.
+- Never use the execution key to decide whether a user is authorized to view or modify business data. Authentication and authorization checks must still occur at the appropriate layer.
+- When a session or execution expires, an old key may no longer restore the execution. The application needs a clear way to notify the user and guide them to restart the process.
 
-Execution key giúp nối các request HTTP vốn độc lập thành một hành trình có trạng thái. Nó không làm cho HTTP trở thành một kết nối liên tục; mỗi request vẫn được gửi riêng và được framework liên kết với execution thông qua khóa.
+The execution key links otherwise independent HTTP requests into a stateful journey. It does not turn HTTP into a persistent connection; each request is still sent individually and associated with its execution by the framework via the key.
 
-## 7. Quan sát execution key khi ứng dụng chạy
+## 7. Observing the execution key while running
 
-Có thể quan sát vòng đời flow bằng công cụ Network của trình duyệt và log của ứng dụng.
+You can observe the flow lifecycle using browser Network tools and application logs.
 
-### Quan sát trong Network
+### Observing in the Network tab
 
-Thực hiện các bước sau:
+Follow these steps:
 
-1. Mở DevTools của trình duyệt và chọn thẻ Network.
-2. Xóa danh sách request cũ để dễ theo dõi.
-3. Truy cập URL khởi chạy flow, chẳng hạn `/app/greeting`.
-4. Mở request GET và xác nhận URL ban đầu chưa có tham số `execution`.
-5. Kiểm tra response và URL của form trong view được render. Tìm execution key mà framework cấp.
-6. Bấm Tiếp tục và mở request POST tương ứng.
-7. Xác nhận request mang execution key của flow đang chạy và event `_eventId_continue`.
-8. Quan sát response tiếp theo để xác nhận view `details` được hiển thị.
+1. Open browser DevTools and select the Network tab.
+2. Clear old requests for easier tracking.
+3. Visit the flow launch URL, such as `/app/greeting`.
+4. Inspect the GET request and confirm the initial URL lacks an `execution` parameter.
+5. Inspect the response and the form action URL in the rendered view. Locate the execution key issued by the framework.
+6. Click Continue and inspect the corresponding POST request.
+7. Confirm the request carries the active flow's execution key and `_eventId_continue`.
+8. Inspect the next response to confirm the `details` view is rendered.
 
-Tên request, vị trí tham số và cách render form có thể khác nhau theo view technology và cấu hình URL. Điều cần kiểm tra là request tiếp tục phải mang đúng khóa execution và event phù hợp với transition của state hiện tại.
+Request names, parameter placement, and form rendering vary by view technology and URL configuration. What to verify is that continuation requests carry the right execution key and an event matching a transition on the current state.
 
-### Quan sát bằng log
+### Observing via logs
 
-Trong môi trường phát triển, có thể bật log DEBUG cho các package Spring Web Flow:
+In development, enable DEBUG logging for Spring Web Flow packages:
 
 ~~~xml
 <logger name="org.springframework.webflow" level="DEBUG" />
 <logger name="org.springframework.webflow.mvc.servlet" level="DEBUG" />
 ~~~
 
-Cú pháp cấu hình logger phụ thuộc hệ thống logging đang dùng, chẳng hạn Logback hoặc Log4j. Log giúp theo dõi request được xử lý, flow được chọn, state được kích hoạt và transition được thực thi.
+Logger configuration syntax depends on your logging framework, such as Logback or Log4j. Logs trace incoming requests, selected flows, activated states, and executed transitions.
 
-Khi cần theo dõi sâu hơn, có thể tích hợp FlowExecutionListener với flow executor để quan sát các mốc trong vòng đời execution như bắt đầu session, phát event, đi vào state, thực hiện transition và kết thúc session. Listener phù hợp để ghi nhận thông tin vận hành có chọn lọc, ví dụ Flow ID, state ID, event ID và thời gian xử lý.
+When deeper tracing is needed, attach a `FlowExecutionListener` to the flow executor to observe execution lifecycle milestones such as session start, event signaling, state entry, transitions, and session end. Listeners work well for recording selective operational telemetry such as Flow ID, state ID, event ID, and processing duration.
 
-Không ghi dữ liệu biểu mẫu nhạy cảm hoặc thông tin cá nhân vào log chỉ để theo dõi flow. Nếu cần tương quan các request, hãy dùng mã tương quan phù hợp với chính sách logging của ứng dụng và xử lý execution key như một giá trị định danh do framework quản lý.
+Never log sensitive form data or personal information solely to trace a flow. If request correlation is needed, use correlation IDs compliant with your application's logging policy and treat execution keys as framework-managed identifiers.
 
-## 8. Xử lý các tình huống thường gặp
+## 8. Handling common situations
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | How to inspect |
 |---|---|---|
-| Truy cập URL nhưng không tìm thấy flow | Flow chưa được đăng ký hoặc URL không ánh xạ đến Flow ID | Kiểm tra flow registry, FlowHandlerMapping và đường dẫn request |
-| Màn hình đầu tiên hiển thị nhưng bấm Tiếp tục không chạy | Form làm mất execution key hoặc không gửi event | Kiểm tra request POST trong Network, URL form và tên trường `_eventId_continue` |
-| Request có key nhưng execution không được tìm thấy | Key không hợp lệ, execution đã kết thúc hoặc session/repository không còn dữ liệu | Kiểm tra session, repository và thời điểm key được cấp |
-| Event được gửi nhưng không chuyển state | Event ID không khớp transition của state hiện tại | Đối chiếu `_eventId_...` với thuộc tính `on` trong flow definition |
-| Hai tab ảnh hưởng nhầm hành trình | Ứng dụng tự lưu execution key vào trạng thái dùng chung | Để framework quản lý key theo từng request và execution riêng |
-| Người dùng quay lại flow đã hết hạn | Execution hoặc session đã hết thời gian tồn tại | Hiển thị thông báo phù hợp và cung cấp đường dẫn khởi chạy flow mới |
+| Visiting URL reports flow not found | Flow not registered or URL not mapped to Flow ID | Check flow registry, `FlowHandlerMapping`, and request path |
+| First screen renders, but clicking Continue fails | Form lost the execution key or did not send an event | Check POST request in Network tab, form URL, and `_eventId_continue` field name |
+| Request carries key, but execution not found | Invalid key, finished execution, or session/repository lost data | Check session, repository, and when the key was issued |
+| Event sent, but state does not change | Event ID does not match transitions in the current state | Compare `_eventId_...` against `on` attributes in the flow definition |
+| Two tabs corrupt each other's journey | Application stored an execution key in shared state | Let the framework manage keys per request and per execution |
+| User returns to an expired flow | Execution or session timed out | Show an appropriate message and provide a link to launch a new flow |
 
-Khi gặp lỗi, hãy kiểm tra theo thứ tự: URL và Flow ID, execution key, event ID, state hiện tại, sau đó mới kiểm tra repository và session. Thứ tự này giúp xác định lỗi nằm ở bước định tuyến, tiếp tục execution hay xử lý transition.
+When troubleshooting, inspect in order: URL and Flow ID, execution key, event ID, current state, and only then repository and session. This order pinpoints whether the failure is in routing, execution resumption, or transition handling.
 
-## 9. Thực hành: theo dõi một flow qua hai request
+## 9. Practice: tracing a flow across two requests
 
-Dùng flow `greeting` ở trên và thực hiện bài tập:
+Using the `greeting` flow above, complete this exercise:
 
-1. Khởi chạy flow bằng cách mở URL chưa có execution key.
-2. Ghi nhận Flow ID, state đầu tiên và execution key xuất hiện sau khi flow được khởi chạy.
-3. Gửi event `continue` từ view `welcome`.
-4. Trong Network, kiểm tra request tiếp tục có mang execution key và event ID chính xác hay không.
-5. Xác nhận flow chuyển sang state `details`.
-6. Gửi event `finish` và xác nhận flow kết thúc.
-7. Mở lại URL khởi chạy flow để tạo một execution mới.
-8. Mở flow ở hai tab và quan sát hai lần chạy độc lập.
+1. Launch the flow by opening the URL without an execution key.
+2. Note the Flow ID, initial state, and execution key that appears after the flow starts.
+3. Submit event `continue` from the `welcome` view.
+4. In the Network tab, verify the continuation request carries the right execution key and event ID.
+5. Verify the flow transitions to state `details`.
+6. Submit event `finish` and confirm the flow terminates.
+7. Reopen the flow launch URL to create a fresh execution.
+8. Open the flow in two tabs and observe two independent runs.
 
-Sau khi hoàn thành, hãy tự trả lời:
+After finishing, answer these questions for yourself:
 
-- Flow ID có thay đổi khi cùng một flow được khởi chạy ở hai tab không?
-- Execution key giúp framework xác định điều gì trong request tiếp theo?
-- Vì sao event ID và execution key không thể thay thế cho nhau?
-- Khi execution hết hạn, người dùng cần làm gì để tiếp tục sử dụng chức năng?
+- Does the Flow ID change when the same flow is launched in two tabs?
+- What does the execution key let the framework identify on the next request?
+- Why cannot an event ID and an execution key substitute for each other?
+- When an execution expires, what must the user do to continue using the feature?
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Một request không có execution key thường là điểm bắt đầu của một flow execution mới. Spring Web Flow dùng flow registry để tìm định nghĩa flow, flow executor để điều phối và execution repository để quản lý trạng thái của lần chạy. Sau khi khởi chạy, framework cấp execution key để request tiếp theo có thể khôi phục đúng execution. Event được gửi cùng request quyết định transition nào sẽ được thực hiện trong state hiện tại.
+A request without an execution key typically marks the start of a new flow execution. Spring Web Flow uses the flow registry to find the flow definition, the flow executor to coordinate execution, and the execution repository to manage run state. After launching, the framework issues an execution key so the next request can restore the exact execution. The event sent with the request determines which transition runs in the current state.
 
-Khi đã hiểu vòng đời này, bạn có thể mở rộng flow bằng form binding, validation, scope, subflow và xử lý lỗi mà vẫn giữ được một mô hình điều hướng nhiều bước rõ ràng, phù hợp với mục tiêu của module SPRING_WEB_FLOW.
+Once you understand this lifecycle, you can extend flows with form binding, validation, scopes, subflows, and error handling while preserving a clear multi-step navigation model aligned with the goals of the `SPRING_WEB_FLOW` module.

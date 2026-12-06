@@ -1,47 +1,47 @@
-# Terraform là gì và giải quyết bài toán quản lý hạ tầng như thế nào
+# What Terraform Is and How It Solves Infrastructure Management Challenges
 
-## 1. Vì sao cần quản lý hạ tầng bằng mã nguồn?
+## 1. Why Manage Infrastructure as Code?
 
-Một hệ thống phần mềm thường cần nhiều thành phần hạ tầng cùng hoạt động: mạng, máy chủ, cơ sở dữ liệu, lưu trữ, quyền truy cập và các dịch vụ phụ trợ. Khi tạo những thành phần này bằng giao diện quản trị hoặc lệnh thủ công, nhóm vận hành phải ghi nhớ nhiều bước và tự bảo đảm mọi môi trường được cấu hình giống nhau.
+A software system typically requires multiple infrastructure components working together: networks, servers, databases, storage, access permissions, and supporting services. When creating these components through an administrative console or manual commands, the operations team must remember many steps and manually ensure every environment is configured consistently.
 
-Cách làm thủ công dễ phát sinh sai lệch. Một môi trường có thể thiếu quy tắc tường lửa, môi trường khác dùng cấu hình máy chủ khác phiên bản, hoặc một thay đổi được thực hiện trực tiếp trên hệ thống mà không được ghi lại. Khi cần tạo lại môi trường kiểm thử, mở rộng hệ thống hay điều tra sự cố, nhóm vận hành khó biết chính xác trạng thái hạ tầng được hình thành từ những thao tác nào.
+Manual approaches are prone to configuration drift and discrepancies. One environment might be missing a firewall rule, another might run a different server version or configuration, or a change might be applied directly to the live system without being recorded. When it becomes necessary to recreate a testing environment, scale the system, or investigate an incident, the operations team struggles to know the exact sequence of actions that produced the current infrastructure state.
 
-Infrastructure as Code (IaC), hay quản lý hạ tầng bằng mã nguồn, giải quyết vấn đề này bằng cách mô tả hạ tầng trong các tệp có thể lưu trữ và quản lý phiên bản. Cấu hình trở thành một phần của quy trình phát triển: có thể xem lịch sử thay đổi, yêu cầu đánh giá trước khi áp dụng, tái sử dụng cho nhiều môi trường và tự động hóa việc triển khai.
+Infrastructure as Code (IaC) solves this problem by describing infrastructure in files that can be stored and version-controlled. Configuration becomes part of the development workflow: teams can inspect change history, require reviews before applying changes, reuse definitions across multiple environments, and automate deployments.
 
-IaC giúp nhóm vận hành:
+IaC helps operations teams:
 
-- Tạo lại môi trường theo một cấu hình đã được kiểm soát.
-- Giảm khác biệt giữa môi trường phát triển, kiểm thử và sản xuất.
-- Xem trước tác động của thay đổi trước khi tác động đến hạ tầng thật.
-- Theo dõi ai đã đề xuất và phê duyệt thay đổi thông qua hệ thống quản lý mã nguồn và CI/CD.
-- Mở rộng hoặc thay thế tài nguyên theo quy trình có thể lặp lại.
+- Recreate environments from a controlled configuration.
+- Reduce differences between development, testing, and production environments.
+- Preview the impact of changes before affecting real infrastructure.
+- Track who proposed and approved changes through source control and CI/CD systems.
+- Scale or replace resources using repeatable processes.
 
-IaC không tự động làm cho mọi thay đổi trở nên an toàn. Cấu hình sai vẫn có thể tạo ra hạ tầng sai hoặc xóa tài nguyên quan trọng. Giá trị của IaC đến từ việc kết hợp mô tả bằng mã với quy trình xem xét, kiểm thử, phân quyền và kiểm soát triển khai.
+IaC does not automatically make every change safe. A misconfiguration can still provision faulty infrastructure or delete critical resources. The value of IaC comes from combining code-based definitions with review, testing, access control, and deployment governance processes.
 
-## 2. Terraform là gì?
+## 2. What Is Terraform?
 
-Terraform là công cụ IaC của HashiCorp. Công cụ này đọc cấu hình mô tả trạng thái hạ tầng mong muốn, so sánh với trạng thái đã biết và với các tài nguyên thực tế mà provider có thể truy vấn, sau đó đề xuất những thao tác cần thực hiện để đưa hệ thống về trạng thái mong muốn.
+Terraform is an IaC tool created by HashiCorp. It reads configurations describing the desired infrastructure state, compares them with the known state and with real-world resources that providers can query, and then proposes the actions needed to bring the system to the desired state.
 
-Terraform sử dụng cách tiếp cận khai báo (declarative). Người viết cấu hình nêu rõ cần có những tài nguyên nào và các thuộc tính quan trọng của chúng. Terraform tính toán thứ tự thao tác để tạo, cập nhật hoặc xóa tài nguyên. Người dùng không cần tự viết toàn bộ chuỗi lệnh theo thứ tự thủ công cho từng lần triển khai.
+Terraform uses a declarative approach. Configuration authors specify which resources are needed and their important attributes. Terraform computes the order of operations to create, update, or delete resources. Users do not need to manually script the full sequence of imperative commands for each deployment.
 
-Ví dụ, thay vì viết một quy trình riêng để tạo vùng lưu trữ, bật phiên bản hóa và gắn nhãn cho vùng lưu trữ đó, ta mô tả các tài nguyên và mối quan hệ của chúng trong cấu hình. Terraform xác định tài nguyên nào cần được tạo trước, tài nguyên nào phụ thuộc vào kết quả của tài nguyên khác và thay đổi nào cần thực hiện ở lần chạy hiện tại.
+For example, instead of writing a custom procedure to create a storage bucket, enable versioning, and attach tags to it, you describe those resources and their relationships in configuration. Terraform determines which resource must be created first, which resource depends on the output of another, and which changes need to be made in the current run.
 
-Terraform không gắn với riêng một nhà cung cấp đám mây. Provider mở rộng khả năng làm việc với API của nhiều nền tảng và dịch vụ, chẳng hạn AWS, Azure, Google Cloud, Kubernetes, GitHub hoặc các hệ thống có provider tương ứng. Vì vậy, cùng một quy trình Terraform có thể được dùng để quản lý nhiều lớp hạ tầng, tùy theo khả năng của từng provider.
+Terraform is not tied to a single cloud provider. Providers extend its ability to interact with the APIs of many platforms and services, such as AWS, Azure, Google Cloud, Kubernetes, GitHub, or any system with a corresponding provider. Therefore, the same Terraform workflow can be used to manage multiple layers of infrastructure, depending on the capabilities of each provider.
 
-Ở mức khái quát, Terraform gồm các phần sau:
+At a high level, Terraform consists of the following components:
 
-1. **Terraform Core** đọc cấu hình, kiểm tra biểu thức, xây dựng đồ thị phụ thuộc, tạo kế hoạch và điều phối quá trình thực thi.
-2. **Provider** là plugin giao tiếp với API của một nền tảng hoặc dịch vụ. Provider định nghĩa những loại tài nguyên và nguồn dữ liệu mà Terraform có thể sử dụng.
-3. **Configuration** là tập hợp các tệp `.tf` mô tả tài nguyên, biến, đầu ra, module và các thiết lập khác.
-4. **State** ghi nhận mối liên hệ giữa các đối tượng được khai báo trong cấu hình và tài nguyên mà Terraform quản lý.
+1. **Terraform Core** reads configurations, evaluates expressions, builds the dependency graph, generates plans, and orchestrates execution.
+2. **Provider** is a plugin that communicates with the API of a platform or service. Providers define the resource types and data sources Terraform can use.
+3. **Configuration** is the collection of `.tf` files describing resources, variables, outputs, modules, and other settings.
+4. **State** records the mapping between objects declared in configuration and the real-world resources managed by Terraform.
 
-Terraform quản lý vòng đời hạ tầng thông qua các thao tác có kế hoạch. Công cụ không thay thế hoàn toàn hệ thống giám sát, sao lưu, quản lý cấu hình bên trong máy chủ hay quy trình vận hành ứng dụng. Nó tập trung vào việc mô tả và điều phối các tài nguyên mà provider hỗ trợ.
+Terraform manages the infrastructure lifecycle through planned operations. It does not completely replace monitoring systems, backups, in-server configuration management, or application operations workflows. It focuses on describing and orchestrating the resources supported by providers.
 
-## 3. HCL và cấu hình Terraform
+## 3. HCL and Terraform Configuration
 
-Terraform thường sử dụng HashiCorp Configuration Language (HCL). HCL là ngôn ngữ cấu hình có cú pháp dễ đọc, hỗ trợ khối (block), thuộc tính (argument), biểu thức, biến, điều kiện, vòng lặp và tham chiếu giữa các giá trị.
+Terraform typically uses HashiCorp Configuration Language (HCL). HCL is a human-readable configuration language supporting blocks, arguments, expressions, variables, conditionals, loops, and references between values.
 
-Một khối thường có dạng:
+A block typically looks like this:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -54,13 +54,13 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Trong ví dụ này, `resource` là loại khối; `aws_s3_bucket` là loại tài nguyên do AWS provider cung cấp; `artifacts` là tên định danh cục bộ trong cấu hình. `bucket` và `tags` là các thuộc tính. Biểu thức `var.bucket_name` tham chiếu đến một biến đầu vào.
+In this example, `resource` is the block type; `aws_s3_bucket` is the resource type provided by the AWS provider; `artifacts` is the local identifier name in the configuration. `bucket` and `tags` are arguments. The expression `var.bucket_name` references an input variable.
 
-Terraform thường tự động nạp các tệp có phần mở rộng `.tf` trong cùng thư mục làm việc. Có thể chia cấu hình thành nhiều tệp như `providers.tf`, `variables.tf`, `main.tf` và `outputs.tf` để dễ đọc, nhưng Terraform xử lý chúng như một cấu hình thống nhất trong thư mục đó.
+Terraform automatically loads files with the `.tf` extension in the same working directory. You can split a configuration into multiple files such as `providers.tf`, `variables.tf`, `main.tf`, and `outputs.tf` for readability, and Terraform treats them as a unified configuration within that directory.
 
-### Ví dụ: khai báo một bucket lưu trữ
+### Example: Declaring a Storage Bucket
 
-Ví dụ dưới đây khai báo một bucket S3 và bật versioning. Cấu hình giả định thông tin xác thực AWS đã được cung cấp thông qua cơ chế phù hợp như hồ sơ CLI, biến môi trường hoặc danh tính workload của CI/CD. Tên bucket phải đáp ứng quy tắc đặt tên của S3 và chưa được tài khoản khác sử dụng.
+The example below declares an S3 bucket and enables versioning. The configuration assumes AWS credentials have already been supplied through an appropriate mechanism such as a CLI profile, environment variables, or a CI/CD workload identity. The bucket name must comply with S3 naming rules and not already be used by another account.
 
 ```hcl
 terraform {
@@ -81,7 +81,7 @@ variable "aws_region" {
 
 variable "bucket_name" {
   type        = string
-  description = "Tên duy nhất của bucket lưu trữ"
+  description = "Unique name of the storage bucket"
 }
 
 provider "aws" {
@@ -106,148 +106,148 @@ resource "aws_s3_bucket_versioning" "artifacts" {
 }
 ```
 
-Để chạy ví dụ, có thể truyền tên bucket qua tệp biến riêng hoặc tham số dòng lệnh, chẳng hạn:
+To run this example, you can pass the bucket name via a separate variable file or command-line flags, for instance:
 
 ```bash
 terraform init
 terraform fmt -check
 terraform validate
-terraform plan -var="bucket_name=ten-bucket-duy-nhat-cua-ban" -out=tfplan
+terraform plan -var="bucket_name=your-unique-bucket-name" -out=tfplan
 terraform apply tfplan
 ```
 
-Đây là ví dụ tối giản để minh họa cấu trúc và quan hệ phụ thuộc. Khi dùng trong môi trường thật, cần bổ sung các thiết lập bảo mật và vận hành phù hợp, như chặn truy cập công khai, mã hóa, chính sách lưu trữ, giám sát và quy tắc sao lưu.
+This is a minimal example to illustrate structure and dependency relationships. In real-world environments, you must add appropriate security and operational settings, such as blocking public access, encryption, retention policies, monitoring, and backup rules.
 
-## 4. Những thành phần cơ bản của cấu hình
+## 4. Basic Components of a Configuration
 
-Các khối HCL có vai trò khác nhau trong việc mô tả hạ tầng:
+HCL blocks serve different roles in describing infrastructure:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `terraform` | Khai báo phiên bản Terraform, provider cần dùng và backend quản lý state | `required_version`, `required_providers` |
-| `provider` | Cấu hình plugin kết nối với nền tảng hoặc dịch vụ | `provider "aws"` |
-| `resource` | Khai báo một đối tượng mà Terraform quản lý vòng đời | `resource "aws_s3_bucket" "artifacts"` |
-| `data` | Đọc thông tin về một đối tượng có sẵn mà cấu hình cần tham chiếu | `data "aws_caller_identity" "current"` |
-| `variable` | Nhận giá trị đầu vào để tái sử dụng cấu hình | `variable "aws_region"` |
-| `output` | Công bố giá trị đầu ra sau khi áp dụng cấu hình | `output "bucket_id"` |
-| `locals` | Đặt tên cho biểu thức hoặc giá trị dùng lại bên trong module | `locals { common_tags = ... }` |
-| `module` | Gọi một nhóm cấu hình Terraform có thể tái sử dụng | `module "network"` |
+| `terraform` | Declares the Terraform version, required providers, and state management backend | `required_version`, `required_providers` |
+| `provider` | Configures the plugin connecting to a platform or service | `provider "aws"` |
+| `resource` | Declares an object whose lifecycle Terraform manages | `resource "aws_s3_bucket" "artifacts"` |
+| `data` | Reads information about an existing object that the configuration needs to reference | `data "aws_caller_identity" "current"` |
+| `variable` | Accepts input values to make configurations reusable | `variable "aws_region"` |
+| `output` | Exposes output values after applying the configuration | `output "bucket_id"` |
+| `locals` | Assigns names to expressions or values reused within a module | `locals { common_tags = ... }` |
+| `module` | Calls a reusable group of Terraform configurations | `module "network"` |
 
-**Provider** quyết định Terraform có thể giao tiếp với hệ thống nào và hỗ trợ những loại tài nguyên nào. Khối `required_providers` xác định nguồn và ràng buộc phiên bản provider. Tệp `.terraform.lock.hcl` ghi lại phiên bản provider đã được chọn cùng thông tin kiểm tra, giúp các lần khởi tạo sau nhất quán hơn. Tệp khóa này thường cần được đưa vào hệ thống quản lý phiên bản.
+**Provider** determines which systems Terraform can communicate with and which resource types are supported. The `required_providers` block specifies the source and version constraints of providers. The `.terraform.lock.hcl` file records the selected provider versions along with checksums, making subsequent initializations more consistent. This lock file should normally be committed to version control.
 
-**Resource** đại diện cho một đối tượng được quản lý, ví dụ mạng ảo, máy ảo, bucket, cơ sở dữ liệu hoặc bản ghi DNS. Địa chỉ như `aws_s3_bucket.artifacts` xác định resource trong cấu hình. Khi thuộc tính thay đổi, provider cho Terraform biết thay đổi đó có thể cập nhật tại chỗ hay cần thay thế tài nguyên.
+**Resource** represents a managed object, such as a virtual network, virtual machine, bucket, database, or DNS record. An address like `aws_s3_bucket.artifacts` identifies the resource within the configuration. When attributes change, the provider informs Terraform whether the change can be updated in place or requires replacing the resource.
 
-**Data source** dùng để truy vấn thông tin. Nó hữu ích khi cấu hình cần biết ID của một mạng đã tồn tại, thông tin tài khoản hiện tại hoặc một hình ảnh máy ảo được công bố sẵn. Data source không có vai trò tạo và quản lý vòng đời đối tượng được truy vấn như resource.
+**Data source** is used to query information. It is useful when a configuration needs to know the ID of an existing network, current account details, or a published virtual machine image. A data source does not create or manage the lifecycle of the queried object like a resource does.
 
-**Module** đóng gói một nhóm tài nguyên và logic liên quan thành đơn vị có thể gọi lại. Một module thường nhận đầu vào qua biến và công bố kết quả qua output. Có thể tổ chức module cho mạng, cụm máy chủ, cơ sở dữ liệu hoặc một mẫu triển khai ứng dụng. Module giúp chuẩn hóa cách tạo hạ tầng, nhưng cần thiết kế giao diện đầu vào, đầu ra và phiên bản rõ ràng để tránh phụ thuộc khó kiểm soát.
+**Module** packages a group of resources and related logic into a callable unit. A module typically accepts inputs via variables and exposes results via outputs. You can organize modules for networking, server clusters, databases, or an application deployment pattern. Modules help standardize infrastructure provisioning, but require well-designed input interfaces, outputs, and versioning to avoid hard-to-manage dependencies.
 
-## 5. Quy trình làm việc: init, plan và apply
+## 5. Workflow: init, plan, and apply
 
-Một vòng đời Terraform thường đi qua các bước sau:
+A typical Terraform lifecycle goes through the following steps:
 
-1. **Viết cấu hình:** mô tả tài nguyên, thuộc tính, biến, module và các ràng buộc cần thiết trong tệp HCL.
-2. **Khởi tạo thư mục:** chạy `terraform init` để tải provider, chuẩn bị module và kết nối backend đã khai báo. Khi thay đổi nguồn module hoặc cấu hình backend, có thể cần chạy lại lệnh này.
-3. **Định dạng và kiểm tra:** chạy `terraform fmt` để chuẩn hóa định dạng và `terraform validate` để kiểm tra tính hợp lệ của cấu hình sau khi đã khởi tạo các dependency cần thiết.
-4. **Lập kế hoạch:** chạy `terraform plan` để xem Terraform dự định tạo, cập nhật, thay thế hoặc xóa những tài nguyên nào.
-5. **Đánh giá kế hoạch:** đọc kỹ các thay đổi, đặc biệt là thao tác thay thế hoặc xóa tài nguyên, thay đổi quyền truy cập, mạng và dữ liệu lưu trữ.
-6. **Áp dụng:** chạy `terraform apply` sau khi kế hoạch được chấp thuận. Có thể lưu kế hoạch bằng `terraform plan -out=tfplan`, kiểm tra bằng `terraform show tfplan`, rồi áp dụng đúng tệp đã lưu bằng `terraform apply tfplan`.
-7. **Theo dõi kết quả:** kiểm tra trạng thái tài nguyên, ứng dụng và hệ thống giám sát để xác nhận thay đổi đáp ứng mục tiêu.
+1. **Write configuration:** describe resources, attributes, variables, modules, and required constraints in HCL files.
+2. **Initialize directory:** run `terraform init` to download providers, prepare modules, and connect the configured backend. When changing module sources or backend configuration, you may need to re-run this command.
+3. **Format and validate:** run `terraform fmt` to standardize formatting and `terraform validate` to check configuration validity after required dependencies have been initialized.
+4. **Create a plan:** run `terraform plan` to inspect which resources Terraform intends to create, update, replace, or delete.
+5. **Review the plan:** carefully read the changes, especially resource replacements or deletions, and changes to access permissions, networking, and stored data.
+6. **Apply:** run `terraform apply` after the plan is approved. You can save a plan using `terraform plan -out=tfplan`, inspect it with `terraform show tfplan`, and then apply that exact saved file with `terraform apply tfplan`.
+7. **Monitor results:** check resource status, applications, and monitoring systems to confirm the changes meet the intended goal.
 
-`terraform init` chuẩn bị môi trường làm việc. `terraform plan` tính toán và trình bày các thay đổi dự kiến; bản thân lệnh plan không triển khai các thay đổi đó. `terraform apply` thực hiện các thao tác cần thiết theo kế hoạch. Với quy trình cần phê duyệt, việc lưu và áp dụng cùng một tệp kế hoạch giúp người phê duyệt xem xét đúng tập thay đổi sẽ được thực thi. Tệp kế hoạch có thể chứa dữ liệu nhạy cảm, vì vậy phải bảo vệ nó như một hiện vật triển khai.
+`terraform init` prepares the working environment. `terraform plan` calculates and presents proposed changes; the plan command itself does not deploy those changes. `terraform apply` executes the required actions according to the plan. In workflows requiring approval, saving and applying the same plan file ensures approvers review the exact set of changes that will be executed. A plan file can contain sensitive data, so it must be protected like a deployment artifact.
 
-Khi cần ngừng quản lý và xóa các tài nguyên thuộc cấu hình, `terraform destroy` tạo kế hoạch xóa rồi yêu cầu xác nhận trước khi thực hiện. Đây là thao tác có thể gây mất dịch vụ hoặc dữ liệu; cần kiểm tra kỹ phạm vi và chính sách sao lưu trước khi chạy.
+When you need to stop managing and delete resources belonging to a configuration, `terraform destroy` generates a destruction plan and asks for confirmation before executing. This operation can cause service outages or data loss; carefully verify the scope and backup policies before running it.
 
-## 6. Đồ thị phụ thuộc và thứ tự triển khai
+## 6. Dependency Graph and Deployment Order
 
-Terraform xây dựng đồ thị phụ thuộc (dependency graph) từ các tham chiếu trong cấu hình. Nếu một resource sử dụng giá trị đầu ra của resource khác, Terraform hiểu rằng resource cung cấp giá trị phải sẵn sàng trước.
+Terraform builds a dependency graph from references in the configuration. If one resource uses an output value from another resource, Terraform understands that the resource providing the value must be ready first.
 
-Trong ví dụ bucket ở trên, `aws_s3_bucket_versioning.artifacts` tham chiếu `aws_s3_bucket.artifacts.id`. Tham chiếu này tạo ra phụ thuộc ngầm: bucket phải được tạo trước khi Terraform cấu hình versioning cho bucket. Khi xóa, thứ tự thường được đảo lại để gỡ phần phụ thuộc trước.
+In the bucket example above, `aws_s3_bucket_versioning.artifacts` references `aws_s3_bucket.artifacts.id`. This reference creates an implicit dependency: the bucket must be created before Terraform configures versioning for it. During deletion, the order is typically reversed to remove dependent resources first.
 
-Đồ thị giúp Terraform thực hiện song song các thao tác độc lập và sắp xếp các thao tác có quan hệ phụ thuộc. Nhờ đó, người viết cấu hình mô tả mối quan hệ giữa tài nguyên thay vì tự duy trì một danh sách lệnh tuyến tính.
+The graph enables Terraform to execute independent operations in parallel while ordering operations that have dependency relationships. As a result, configuration authors describe relationships between resources rather than manually maintaining a linear list of commands.
 
-Trong một số trường hợp, quan hệ phụ thuộc không thể hiện qua tham chiếu giá trị. Khi đó có thể dùng `depends_on` để khai báo phụ thuộc tường minh. Chỉ nên dùng khi có quan hệ thực sự cần thiết nhưng Terraform không thể suy ra từ cấu hình. Khai báo phụ thuộc quá rộng làm giảm khả năng chạy song song và khiến kế hoạch khó hiểu hơn.
+In some cases, a dependency relationship is not expressed through a value reference. In those situations, you can use `depends_on` to declare an explicit dependency. It should only be used when there is a genuine dependency that Terraform cannot infer from the configuration. Overly broad explicit dependencies reduce parallelism and make plans harder to understand.
 
-Nếu các phụ thuộc tạo thành vòng lặp, Terraform không thể xác định thứ tự thực hiện và sẽ báo lỗi chu trình. Cần xem lại thiết kế tài nguyên, tách các bước hoặc điều chỉnh cách truyền thông tin để loại bỏ vòng lặp.
+If dependencies form a cycle, Terraform cannot determine an execution order and will report a cycle error. You will need to review the resource design, split steps, or adjust how information is passed to eliminate the loop.
 
-## 7. State: Terraform biết mình đang quản lý tài nguyên nào bằng cách nào?
+## 7. State: How Does Terraform Know Which Resources It Manages?
 
-State là dữ liệu quan trọng của Terraform. Nó lưu ánh xạ giữa địa chỉ resource trong cấu hình và định danh của đối tượng thực tế, cùng một số thông tin cần thiết để Terraform lập kế hoạch cho lần chạy tiếp theo. Ví dụ, state cho biết `aws_s3_bucket.artifacts` tương ứng với bucket có ID nào trên AWS.
+State is critical data for Terraform. It stores the mapping between resource addresses in the configuration and the identifiers of real-world objects, along with information Terraform needs to plan subsequent runs. For example, state tells Terraform which AWS bucket ID corresponds to `aws_s3_bucket.artifacts`.
 
-Nếu không có state phù hợp, Terraform khó xác định chính xác tài nguyên nào thuộc quyền quản lý của cấu hình. Vì vậy, state không đơn thuần là tệp kết quả có thể tùy ý xóa hoặc tạo lại. Mất state có thể khiến việc quản lý tài nguyên hiện hữu trở nên phức tạp, thậm chí dẫn đến tạo trùng hoặc thao tác sai nếu không khôi phục và đối chiếu cẩn thận.
+Without an appropriate state, Terraform struggles to accurately determine which resources belong to the configuration's management scope. Therefore, state is not merely an output file that can be arbitrarily deleted or regenerated. Losing state can make managing existing resources complicated, or even lead to duplicate creations or unintended actions if not carefully recovered and reconciled.
 
-Mặc định, Terraform có thể lưu state cục bộ trong `terraform.tfstate`. Cách này phù hợp cho thử nghiệm cá nhân, nhưng không đáp ứng tốt nhu cầu cộng tác của một nhóm: nhiều người có thể làm việc với các bản state khác nhau, khó kiểm soát quyền truy cập và không có cơ chế khóa dùng chung đáng tin cậy.
+By default, Terraform can store state locally in `terraform.tfstate`. This approach works for individual experimentation, but does not meet team collaboration needs well: multiple people might work with different state copies, access control is difficult, and there is no reliable shared locking mechanism.
 
-Với môi trường dùng chung, nên cấu hình **remote backend** để lưu state ở nơi tập trung. Tùy backend, hệ thống có thể cung cấp mã hóa, phân quyền, lịch sử phiên bản, sao lưu và khóa state. Ví dụ về lựa chọn gồm HCP Terraform hoặc backend lưu trữ từ xa được Terraform hỗ trợ. Cần kiểm tra khả năng và cách cấu hình cụ thể của backend đang dùng.
+For shared environments, you should configure a **remote backend** to store state centrally. Depending on the backend, the system can provide encryption, access control, version history, backups, and state locking. Examples of options include HCP Terraform or remote storage backends supported by Terraform. You should verify the capabilities and specific configuration of the backend being used.
 
-### Bảo vệ state và khóa thao tác
+### Protecting State and Operation Locking
 
-State có thể chứa thông tin nhạy cảm được provider trả về, chẳng hạn thuộc tính cấu hình, thông tin kết nối hoặc giá trị bí mật. Đánh dấu một biến hay output là `sensitive` chủ yếu giúp hạn chế hiển thị giá trị trong đầu ra; điều đó không đồng nghĩa dữ liệu đã được mã hóa trong state hoặc tệp kế hoạch.
+State can contain sensitive information returned by providers, such as configuration attributes, connection details, or secret values. Marking a variable or output as `sensitive` primarily restricts displaying the value in console output; it does not mean the data is encrypted in state or plan files.
 
-Các biện pháp bảo vệ cần có gồm:
+Required safeguards include:
 
-- Lưu state ở backend có mã hóa khi lưu trữ và khi truyền, nếu backend hỗ trợ.
-- Giới hạn quyền đọc và ghi state theo nguyên tắc đặc quyền tối thiểu. Quyền đọc state cũng cần được xem là quyền nhạy cảm.
-- Bật lịch sử phiên bản hoặc cơ chế sao lưu để có thể phục hồi khi state bị hỏng hay ghi nhầm.
-- Không commit `terraform.tfstate`, các bản sao state hoặc tệp kế hoạch vào kho mã nguồn công khai.
-- Không ghi bí mật trực tiếp vào mã nguồn hoặc tệp biến được commit. Ưu tiên secret manager và cơ chế cấp danh tính ngắn hạn.
-- Chỉ cho phép những pipeline hoặc người vận hành được ủy quyền thực hiện thao tác ghi state.
+- Store state in a backend with encryption at rest and in transit, if supported by the backend.
+- Restrict read and write permissions on state according to the principle of least privilege. State read access must also be treated as a sensitive permission.
+- Enable version history or backup mechanisms so state can be recovered if corrupted or overwritten by mistake.
+- Never commit `terraform.tfstate`, state backups, or plan files to public source repositories.
+- Never hardcode secrets directly into source code or committed variable files. Prefer secret managers and short-lived identity mechanisms.
+- Only allow authorized pipelines or operators to perform state-writing operations.
 
-**State locking** ngăn hai tiến trình cùng lúc ghi vào một state dùng chung. Khi một thao tác cần khóa bắt đầu, backend hỗ trợ locking sẽ cấp khóa; tiến trình khác phải chờ hoặc dừng thay vì ghi đè thay đổi của tiến trình đang chạy. Khả năng khóa và cách triển khai phụ thuộc backend. Không nên tùy tiện dùng lệnh `force-unlock`: chỉ thực hiện sau khi đã xác minh tiến trình giữ khóa thực sự không còn hoạt động và đã hiểu rủi ro.
+**State locking** prevents two processes from writing to a shared state at the same time. When an operation requiring a lock starts, a locking-capable backend acquires the lock; other processes must wait or abort rather than overwriting the running process's changes. Locking support and implementation depend on the backend. You should not arbitrarily use the `force-unlock` command: only run it after verifying that the process holding the lock is truly no longer active and after understanding the risks.
 
-## 8. Phát hiện và xử lý drift
+## 8. Detecting and Handling Drift
 
-Drift là sự khác biệt giữa cấu hình mong muốn, state Terraform đang lưu và trạng thái thực tế của tài nguyên. Drift có thể xảy ra khi một người thay đổi tài nguyên trực tiếp trên giao diện đám mây, một hệ thống tự động khác cập nhật tài nguyên, hoặc một thuộc tính bị thay đổi ngoài quy trình Terraform.
+Drift is the discrepancy between the desired configuration, the state Terraform has recorded, and the actual state of resources. Drift can occur when someone modifies a resource directly in the cloud console, another automated system updates the resource, or an attribute changes outside the Terraform workflow.
 
-Trong lần lập kế hoạch thông thường, Terraform có thể làm mới thông tin từ provider để đối chiếu tài nguyên thực tế với state và cấu hình. Nếu phát hiện khác biệt, `terraform plan` sẽ trình bày những thay đổi mà Terraform dự định thực hiện để đạt trạng thái mong muốn. Ví dụ, nếu ai đó thay đổi một thẻ quản lý ngoài Terraform, kế hoạch có thể đề xuất khôi phục giá trị được khai báo.
+During a normal plan run, Terraform can refresh information from providers to compare actual resources against state and configuration. If differences are found, `terraform plan` presents the changes Terraform intends to make to reach the desired state. For example, if someone modifies a managed tag outside Terraform, the plan may propose restoring the declared value.
 
-Khi phát hiện drift, nhóm vận hành cần xác định thay đổi bên ngoài có chủ đích hay là sai lệch ngoài quy trình:
+When drift is detected, the operations team needs to determine whether the external change was intentional or an out-of-band discrepancy:
 
-- Nếu thay đổi bên ngoài là không mong muốn, cập nhật hạ tầng bằng một kế hoạch Terraform đã được xem xét để đưa tài nguyên về cấu hình chuẩn.
-- Nếu thay đổi là quyết định hợp lệ, cập nhật mã nguồn để phản ánh trạng thái mong muốn mới, rồi lập kế hoạch và áp dụng theo quy trình bình thường.
-- Nếu cần ghi nhận trạng thái thực tế vào state mà không thay đổi hạ tầng, có thể xem xét `terraform plan -refresh-only` và chỉ áp dụng sau khi hiểu rõ tác động. Thao tác này cập nhật nhận thức của Terraform về tài nguyên; nó không tự sửa cấu hình HCL.
+- If the external change is unwanted, update the infrastructure using a reviewed Terraform plan to bring the resource back to the standard configuration.
+- If the change is a valid decision, update the source code to reflect the new desired state, then plan and apply following the standard workflow.
+- If you need to record the actual state into state without changing infrastructure, consider `terraform plan -refresh-only` and apply only after clearly understanding the impact. This updates Terraform's understanding of the resource; it does not automatically modify the HCL configuration.
 
-Terraform không tự giám sát liên tục mọi tài nguyên. Muốn phát hiện drift thường xuyên, nhóm có thể lên lịch chạy plan trong CI/CD hoặc dùng dịch vụ quản lý Terraform có khả năng kiểm tra định kỳ. Kết quả cần được chuyển thành cảnh báo hoặc quy trình xử lý để sai lệch không bị bỏ qua.
+Terraform does not continuously monitor every resource on its own. To detect drift regularly, teams can schedule plan runs in CI/CD or use a Terraform management service with periodic check capabilities. Results should be routed into alerts or remediation workflows so discrepancies are not ignored.
 
-## 9. Tổ chức module và môi trường
+## 9. Organizing Modules and Environments
 
-Khi số lượng tài nguyên tăng, đặt toàn bộ cấu hình trong một thư mục lớn sẽ khó bảo trì. Module giúp chia cấu hình thành các phần có trách nhiệm rõ ràng và tái sử dụng được. Chẳng hạn, module mạng có thể nhận CIDR, vùng triển khai và các tùy chọn subnet; module ứng dụng nhận thông tin mạng và cấu hình máy chủ; module cơ sở dữ liệu nhận thông số lưu trữ và quyền truy cập.
+As the number of resources grows, placing the entire configuration in one large directory becomes hard to maintain. Modules help divide configuration into parts with clear responsibilities that can be reused. For example, a network module can take CIDR blocks, deployment regions, and subnet options; an application module takes network information and server settings; a database module takes storage parameters and access permissions.
 
-Một module tốt có giao diện đơn giản, tài liệu đầu vào và đầu ra rõ ràng, giá trị mặc định an toàn và không giả định quá nhiều về môi trường gọi nó. Khi dùng module từ registry hoặc kho mã nguồn khác, nên kiểm soát phiên bản để thay đổi của module không âm thầm làm thay đổi hạ tầng.
+A good module has a simple interface, clear input and output documentation, safe default values, and does not make excessive assumptions about the calling environment. When using modules from a registry or another repository, you should pin or constrain versions so module changes do not silently alter infrastructure.
 
-Các môi trường phát triển, kiểm thử và sản xuất có thể dùng chung module nhưng cần tách biệt dữ liệu và quyền triển khai. Có thể tổ chức bằng các thư mục cấu hình gốc riêng, backend key riêng, tài khoản hoặc subscription riêng và quyền truy cập tương ứng. Terraform workspaces cung cấp nhiều state cho cùng một cấu hình, nhưng workspace không phải ranh giới bảo mật. Với môi trường có mức độ quan trọng hoặc quyền truy cập khác nhau, nên thiết kế sự cô lập ở backend và nền tảng hạ tầng thay vì dựa vào workspace đơn lẻ.
+Development, testing, and production environments can share modules, but must keep data and deployment permissions isolated. They can be organized using separate root configuration directories, separate backend keys, separate accounts or subscriptions, and corresponding access controls. Terraform workspaces provide multiple states for the same configuration, but workspaces are not security boundaries. For environments with different criticality levels or access requirements, design isolation at the backend and infrastructure platform level rather than relying solely on workspaces.
 
-## 10. Kiểm thử và tích hợp CI/CD
+## 10. Testing and CI/CD Integration
 
-Kiểm thử cấu hình Terraform cần diễn ra trước khi thay đổi được áp dụng lên môi trường dùng chung. Một pipeline có thể kiểm tra định dạng, cú pháp, tính hợp lệ, kết quả plan và các chính sách bảo mật. Với phiên bản Terraform hỗ trợ, `terraform test` có thể chạy các bài kiểm thử được mô tả trong tệp `.tftest.hcl`; cần thiết kế test và môi trường thực thi phù hợp vì một số bài kiểm thử có thể tạo tài nguyên thật.
+Testing Terraform configurations should happen before changes are applied to shared environments. A pipeline can check formatting, syntax, validity, plan output, and security policies. With supported Terraform versions, `terraform test` can run tests defined in `.tftest.hcl` files; tests and execution environments must be carefully designed because some tests may create real resources.
 
-Một quy trình CI/CD thường được tổ chức như sau:
+A CI/CD workflow is typically organized as follows:
 
-1. Khi tạo pull request, pipeline kiểm tra định dạng bằng `terraform fmt -check`, khởi tạo dependency, chạy `terraform validate` và các kiểm tra tĩnh hoặc kiểm tra chính sách của nhóm.
-2. Pipeline tạo `terraform plan` cho môi trường mục tiêu. Kết quả plan được lưu để người đánh giá xem các thao tác tạo, cập nhật, thay thế và xóa.
-3. Người có thẩm quyền xem xét thay đổi, xác nhận phạm vi tác động và phê duyệt pull request hoặc bước triển khai theo chính sách.
-4. Sau khi thay đổi được hợp nhất, pipeline triển khai dùng đúng cấu hình, phiên bản provider và kế hoạch đã được phê duyệt theo quy trình của nhóm. Với quy trình dùng saved plan, cần bảo đảm pipeline áp dụng đúng tệp plan đã được kiểm tra.
-5. Pipeline hoặc lịch kiểm tra định kỳ có thể chạy plan để phát hiện drift và thông báo khi trạng thái thực tế thay đổi ngoài dự kiến.
+1. When a pull request is opened, the pipeline checks formatting with `terraform fmt -check`, initializes dependencies, runs `terraform validate`, and executes static or team policy checks.
+2. The pipeline generates a `terraform plan` for the target environment. The plan output is saved so reviewers can inspect create, update, replace, and delete operations.
+3. Authorized reviewers examine the changes, confirm the impact scope, and approve the pull request or deployment step per policy.
+4. After the change is merged, the deployment pipeline uses the exact configuration, provider versions, and approved plan according to the team's workflow. In workflows using saved plans, ensure the pipeline applies the exact plan file that was reviewed.
+5. A pipeline or periodic schedule can run plans to detect drift and send notifications when actual state changes unexpectedly.
 
-Để pipeline an toàn, nên cấp quyền theo môi trường và theo tác vụ, ưu tiên danh tính workload hoặc thông tin xác thực ngắn hạn thay cho khóa dài hạn. State backend phải có phân quyền và locking phù hợp. Tệp plan, log và artifact có thể chứa dữ liệu nhạy cảm nên cần giới hạn người truy cập và thời gian lưu giữ. Những thay đổi có khả năng gây gián đoạn hoặc xóa dữ liệu nên có bước phê duyệt bổ sung và kế hoạch khôi phục.
+To keep pipelines secure, grant permissions per environment and per task, preferring workload identities or short-lived credentials over long-lived keys. The state backend must have proper access control and locking. Plan files, logs, and artifacts can contain sensitive data, so access and retention periods must be restricted. Changes that could cause disruption or data deletion should require additional approvals and a recovery plan.
 
-## 11. Thực hành tốt và giới hạn cần hiểu
+## 11. Best Practices and Limitations to Understand
 
-Khi xây dựng quy trình Terraform, nên áp dụng một số nguyên tắc sau:
+When building a Terraform workflow, apply the following principles:
 
-- Lưu cấu hình trong hệ thống quản lý phiên bản và yêu cầu review cho thay đổi hạ tầng quan trọng.
-- Khai báo ràng buộc phiên bản Terraform và provider phù hợp; commit `.terraform.lock.hcl` để giữ lựa chọn provider nhất quán.
-- Tách cấu hình, biến và module theo trách nhiệm; đặt tên resource, biến và output có ý nghĩa.
-- Dùng `terraform plan` để xem xét thay đổi trước khi apply, đặc biệt với tài nguyên có dữ liệu hoặc ảnh hưởng mạng và quyền truy cập.
-- Quản lý state bằng backend phù hợp, khóa thao tác, phân quyền tối thiểu và sao lưu có thể phục hồi.
-- Không dùng cùng một state cho các nhóm môi trường cần quyền truy cập hoặc vòng đời triển khai độc lập.
-- Hạn chế thay đổi tài nguyên trực tiếp ngoài Terraform. Khi buộc phải thay đổi khẩn cấp, cần ghi nhận và đồng bộ lại mã nguồn, state theo quy trình.
-- Tránh dùng `-target` như cách triển khai thông thường vì có thể bỏ qua một phần quan hệ phụ thuộc và tạo trạng thái khó hiểu.
-- Không chỉnh sửa thủ công state trừ khi có quy trình phục hồi chuyên biệt và người thực hiện hiểu rõ cấu trúc của nó.
+- Store configurations in version control and require reviews for critical infrastructure changes.
+- Declare appropriate Terraform and provider version constraints; commit `.terraform.lock.hcl` to keep provider selections consistent.
+- Separate configurations, variables, and modules by responsibility; give resources, variables, and outputs meaningful names.
+- Use `terraform plan` to review changes before applying, especially for resources holding data or affecting networking and access permissions.
+- Manage state with an appropriate backend, operation locking, least-privilege access, and recoverable backups.
+- Do not share a single state across environment groups that require independent access permissions or deployment lifecycles.
+- Minimize direct resource changes outside Terraform. When emergency changes are unavoidable, document them and resynchronize source code and state according to process.
+- Avoid using `-target` as a routine deployment method because it can skip parts of dependency relationships and leave hard-to-reason-about state.
+- Do not manually edit state unless following a dedicated recovery procedure where the operator thoroughly understands its structure.
 
-Terraform cũng có giới hạn. Kết quả phụ thuộc vào chất lượng provider, API của nền tảng và trạng thái tài nguyên tại thời điểm lập kế hoạch. Một kế hoạch hợp lệ không bảo đảm dịch vụ ứng dụng sẽ hoạt động đúng sau triển khai; vẫn cần kiểm thử tích hợp, giám sát và xác minh ở cấp hệ thống. Những thay đổi ngoài Terraform có thể tạo drift, còn một số thuộc tính khi thay đổi buộc provider phải thay thế tài nguyên. Vì vậy, người vận hành cần hiểu ý nghĩa của từng thay đổi trong plan và tác động lên dữ liệu, khả năng sẵn sàng cũng như chi phí.
+Terraform also has limitations. Results depend on provider quality, platform APIs, and resource state at planning time. A valid plan does not guarantee that application services will work properly after deployment; integration testing, monitoring, and system-level verification are still required. Out-of-band changes can cause drift, and changing certain attributes forces providers to replace resources. Therefore, operators must understand the meaning of each change in a plan and its impact on data, availability, and cost.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Terraform biến mô tả hạ tầng thành cấu hình có thể đọc, quản lý phiên bản, xem xét và triển khai lặp lại. HCL mô tả trạng thái mong muốn; provider kết nối Terraform với nền tảng; resource và module tổ chức các thành phần hạ tầng; dependency graph xác định thứ tự thao tác; plan cho biết thay đổi dự kiến; apply thực hiện thay đổi; state giúp Terraform theo dõi các tài nguyên đang quản lý.
+Terraform turns infrastructure descriptions into configurations that can be read, version-controlled, reviewed, and repeatedly deployed. HCL describes the desired state; providers connect Terraform to platforms; resources and modules organize infrastructure components; the dependency graph determines operation order; plans reveal expected changes; apply executes changes; and state helps Terraform track managed resources.
 
-Để sử dụng Terraform trong nhóm một cách có kiểm soát, cần bảo vệ state, dùng backend và khóa phù hợp, phát hiện drift, kiểm thử cấu hình và tích hợp bước plan, review, apply vào CI/CD. Khi những thành phần này được tổ chức thành một quy trình nhất quán, hạ tầng có thể được tạo lại, thay đổi và kiểm toán với mức độ tin cậy cao hơn.
+To use Terraform in a team in a controlled manner, protect state, use proper backends and locking, detect drift, test configurations, and integrate plan, review, and apply steps into CI/CD. When these pieces are organized into a consistent workflow, infrastructure can be recreated, modified, and audited with higher confidence.

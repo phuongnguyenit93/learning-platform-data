@@ -1,12 +1,12 @@
-# Duyệt bản ghi bằng next() và xử lý tập kết quả rỗng trong JDBC
+# Iterating Rows with next() and Handling Empty Result Sets in JDBC
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java truy vấn cơ sở dữ liệu quan hệ thường nhận dữ liệu qua **ResultSet**. Khác với danh sách Java có thể truy cập ngay phần tử đầu tiên, ResultSet sử dụng **con trỏ (cursor)** để định vị dòng dữ liệu hiện tại. Trước khi đọc giá trị một dòng, chương trình thường phải gọi **next()**.
+In **JDBC (Java Database Connectivity)**, Java applications querying relational databases typically receive data through a **ResultSet**. Unlike a Java list where the first element can be accessed immediately, ResultSet uses a **cursor** to locate the current data row. Before reading values from a row, the program usually must call **next()**.
 
-Hiểu đúng **ResultSet.next()** giúp giải quyết hai tình huống rất phổ biến: **duyệt nhiều bản ghi** và **xử lý truy vấn không trả về bản ghi nào**. Nếu viết sai, ứng dụng có thể bỏ qua dòng đầu tiên, đọc dữ liệu khi con trỏ chưa hợp lệ hoặc nhầm “không tìm thấy dữ liệu” với “truy vấn thất bại”.
+Understanding **ResultSet.next()** properly solves two very common scenarios: **iterating over multiple records** and **handling queries that return no records**. If written incorrectly, an application may skip the first row, read data when the cursor is not valid, or confuse "no data found" with "query failed".
 
-## 1. ResultSet là gì và nằm ở đâu trong luồng JDBC?
+## 1. What Is ResultSet and Where Does It Fit in the JDBC Flow?
 
-Với một truy vấn SELECT, luồng làm việc điển hình là:
+For a SELECT query, the typical workflow is:
 
 ~~~mermaid
 flowchart LR
@@ -14,13 +14,13 @@ flowchart LR
     B --> C[executeQuery]
     C --> D[ResultSet]
     D --> E[next]
-    E --> F{Có dòng tiếp theo?}
-    F -- Có --> G[Đọc các cột bằng getXxx]
+    E --> F{Is there a next row?}
+    F -- Yes --> G[Read columns using getXxx]
     G --> E
-    F -- Không --> H[Hoàn tất và đóng tài nguyên]
+    F -- No --> H[Finish and close resources]
 ~~~
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT id, name, price
@@ -29,7 +29,7 @@ WHERE active = ?
 ORDER BY id
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 String sql = "SELECT id, name, price " +
@@ -49,46 +49,46 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Ví dụ giả định biến **connection** là một Connection còn mở và bảng **products** có các cột được dùng trong truy vấn. Ở đây, **PreparedStatement** và **ResultSet** do đoạn mã tạo sẽ được tự động đóng nhờ **try-with-resources**. Quyền đóng Connection phụ thuộc nơi quản lý nó; nếu Connection được truyền từ bên ngoài, đoạn mã không tự đóng Connection.
+The example assumes the **connection** variable is an open Connection and the **products** table has the columns used in the query. Here, the **PreparedStatement** and **ResultSet** created by the code are closed automatically via **try-with-resources**. Ownership of closing the Connection depends on where it is managed; if the Connection is passed in from outside, the code does not close the Connection itself.
 
-Phương thức **executeQuery()** thực thi truy vấn và trả về một ResultSet để đọc. Tập kết quả có thể có **0, 1 hoặc nhiều dòng**. Khi SELECT khớp 0 dòng, phương thức thông thường vẫn trả về một ResultSet hợp lệ, nhưng lần gọi **next()** đầu tiên cho kết quả **false**.
+The **executeQuery()** method executes the query and returns a ResultSet to read. The result set may have **0, 1, or many rows**. When SELECT matches 0 rows, the method normally still returns a valid ResultSet, but the first call to **next()** returns **false**.
 
-## 2. Vị trí con trỏ trước và sau mỗi lần next()
+## 2. Cursor Position Before and After Each Call to next()
 
-Với ResultSet thông dụng chỉ đọc tiến về phía trước (**TYPE_FORWARD_ONLY**), con trỏ bắt đầu ở vị trí **trước dòng đầu tiên**. Mỗi lần gọi **next()**, JDBC cố chuyển con trỏ sang dòng tiếp theo.
+With the commonly used forward-only ResultSet (**TYPE_FORWARD_ONLY**), the cursor starts at the position **before the first row**. Each time **next()** is called, JDBC attempts to move the cursor to the next row.
 
-Giả sử truy vấn trả về ba dòng theo thứ tự id = 10, 20, 30:
+Suppose the query returns three rows ordered by id = 10, 20, 30:
 
 ~~~text
-Lúc vừa có ResultSet:
-  [con trỏ ở trước dòng đầu]  [id=10]  [id=20]  [id=30]
+Right when ResultSet is obtained:
+  [cursor before first row]  [id=10]  [id=20]  [id=30]
 
-Gọi next() lần 1 -> true:   [id=10]  <-- con trỏ
-Gọi next() lần 2 -> true:   [id=20]  <-- con trỏ
-Gọi next() lần 3 -> true:   [id=30]  <-- con trỏ
-Gọi next() lần 4 -> false:  [sau dòng cuối]
+1st next() call -> true:   [id=10]  <-- cursor
+2nd next() call -> true:   [id=20]  <-- cursor
+3rd next() call -> true:   [id=30]  <-- cursor
+4th next() call -> false:  [after last row]
 ~~~
 
-Ý nghĩa của giá trị trả về:
+Meaning of the return value:
 
-| Giá trị từ next() | Trạng thái con trỏ | Được đọc cột bằng getXxx() không? |
+| Value from next() | Cursor state | Can columns be read with getXxx()? |
 | --- | --- | --- |
-| **true** | Đang ở một dòng dữ liệu hợp lệ | **Có**. |
-| **false** ngay lần đầu | Không có dòng nào trong kết quả | **Không**. |
-| **false** sau khi đọc hết | Không còn dòng tiếp theo | **Không**. |
+| **true** | Positioned on a valid data row | **Yes**. |
+| **false** on the very first call | No rows in the result | **No**. |
+| **false** after reading all rows | No next row remains | **No**. |
 
-Phương thức **next()** có thể ném **SQLException** khi JDBC gặp lỗi. Ngoại lệ này là **lỗi truy vấn/đọc dữ liệu**, khác hoàn toàn với việc trả về **false** vì không còn dòng.
+The **next()** method can throw **SQLException** when JDBC encounters an error. This exception is a **query/data-reading error**, completely different from returning **false** because no rows remain.
 
-Khi vừa nhận được ResultSet, chưa có “dòng hiện tại” để đọc. Ví dụ sau sai:
+Right after receiving a ResultSet, there is no "current row" to read yet. The following example is wrong:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
-    // SAI: con trỏ chưa được next() đưa vào một dòng.
+    // WRONG: the cursor has not been moved onto a row by next().
     String name = resultSet.getString("name");
 }
 ~~~
 
-Cách đúng:
+The right way:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
@@ -99,35 +99,35 @@ try (ResultSet resultSet = statement.executeQuery()) {
 }
 ~~~
 
-Sau khi **next()** trả về **false**, cũng không được tiếp tục gọi **getString()**, **getLong()** hoặc những phương thức lấy cột trên một “dòng hiện tại” không còn hợp lệ.
+After **next()** returns **false**, you must also not continue calling **getString()**, **getLong()**, or other column getters on a "current row" that is no longer valid.
 
-## 3. Duyệt toàn bộ dòng với while (resultSet.next())
+## 3. Iterating All Rows with while (resultSet.next())
 
-Nếu truy vấn có thể trả về nhiều bản ghi, mẫu thường dùng là:
+If a query can return multiple records, the standard pattern is:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     while (resultSet.next()) {
-        // Mỗi lượt lặp đang đứng trên một dòng hợp lệ.
+        // Each iteration is positioned on a valid row.
         long id = resultSet.getLong("id");
         String name = resultSet.getString("name");
-        // Xử lý dòng hiện tại.
+        // Process the current row.
     }
 }
 ~~~
 
-Lý do dùng **while**:
+Why use **while**:
 
-1. **next()** vừa kiểm tra có dòng tiếp theo hay không, vừa **di chuyển** con trỏ.
-2. Nếu còn dòng, khối thân vòng lặp xử lý chính dòng đó.
-3. Khi hết dòng, next() trả về false và vòng lặp dừng.
-4. Nếu kết quả rỗng, thân vòng lặp **không chạy lần nào**, không gây lỗi truy cập dòng.
+1. **next()** both checks whether a next row exists and **moves** the cursor.
+2. If a row exists, the loop body processes that exact row.
+3. When rows are exhausted, next() returns false and the loop stops.
+4. If the result is empty, the loop body **runs zero times**, causing no row-access errors.
 
-Với tập dữ liệu lớn, có thể xử lý từng dòng khi duyệt thay vì đưa tất cả vào List. Tuy nhiên, khả năng stream thực tế, việc tải trước dữ liệu và kích thước fetch phụ thuộc JDBC driver, câu SQL và cách cấu hình kết nối.
+For large datasets, rows can be processed one by one during iteration instead of loading everything into a List. However, actual streaming capability, data prefetching, and fetch size depend on the JDBC driver, SQL statement, and connection configuration.
 
-### Ví dụ: lấy danh sách sản phẩm thành List
+### Example: Fetching a Product List into a List
 
-Trong ứng dụng có trang danh sách sản phẩm, thường cần ánh xạ ResultSet sang các đối tượng Java để trả về tầng nghiệp vụ:
+In an application with a product listing page, it is often necessary to map a ResultSet to Java objects to return to the business layer:
 
 ~~~java
 import java.math.BigDecimal;
@@ -175,20 +175,20 @@ public final class ProductReader {
 }
 ~~~
 
-Nếu không có sản phẩm đang hoạt động, phương thức trả về **List rỗng**, không phải null. Bên gọi có thể kiểm tra **products.isEmpty()**. Nếu có nhiều dòng, mỗi dòng được chuyển thành một Product. Việc đóng ResultSet không ảnh hưởng đến các đối tượng Product đã tạo.
+If there are no active products, the method returns an **empty List**, not null. The caller can check **products.isEmpty()**. If there are multiple rows, each row is converted into a Product. Closing the ResultSet does not affect the Product objects already created.
 
-Nếu khối lượng dữ liệu cực lớn, trả về toàn bộ List có thể tốn bộ nhớ; khi đó nên cân nhắc **phân trang**, **giới hạn số dòng** hoặc xử lý từng dòng thông qua callback khi ResultSet còn mở.
+If the data volume is huge, returning the entire List can consume a lot of memory; in that case consider **pagination**, **row limiting**, or row-by-row processing via a callback while the ResultSet remains open.
 
-## 4. Xử lý kết quả rỗng bằng lần gọi next() đầu tiên
+## 4. Handling Empty Results with the First Call to next()
 
-Kết quả rỗng nghĩa là **câu SELECT được thực thi nhưng không tìm được dòng thỏa điều kiện**. Đây thường là tình huống nghiệp vụ bình thường, chẳng hạn:
+An empty result means **the SELECT statement executed but found no rows matching the condition**. This is usually a normal business scenario, such as:
 
-- Tìm sản phẩm theo ID không tồn tại.
-- Lọc đơn hàng của khách hàng chưa từng đặt hàng.
-- Tìm bản ghi trong khoảng thời gian không có dữ liệu.
-- Tra cứu email chưa được đăng ký.
+- Looking up a product by a non-existent ID.
+- Filtering orders for a customer who has never placed an order.
+- Searching for records in a time range with no data.
+- Looking up an unregistered email address.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, email
@@ -196,34 +196,34 @@ FROM customers
 WHERE id = 999999
 ~~~
 
-Nếu không có customer nào phù hợp, biểu diễn khái niệm:
+If no customer matches, conceptual representation:
 
 ~~~text
-ResultSet có số dòng = 0
+ResultSet with row count = 0
     |
     +-- resultSet.next() -> false
     |
-    +-- Không gọi getLong("id") hoặc getString("email")
+    +-- Do not call getLong("id") or getString("email")
 ~~~
 
-Mẫu kiểm tra kết quả rỗng:
+Pattern for checking an empty result:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     if (!resultSet.next()) {
-        System.out.println("Không tìm thấy bản ghi nào.");
+        System.out.println("No records found.");
     } else {
-        System.out.println("Bản ghi đầu tiên: " +
+        System.out.println("First record: " +
                            resultSet.getString("email"));
     }
 }
 ~~~
 
-Trong nhánh **else**, con trỏ đã nằm trên dòng đầu tiên nên có thể đọc các cột ngay. Nếu truy vấn có nhiều dòng, ví dụ này chỉ đọc **dòng đầu**, vì chưa gọi next() thêm lần nữa.
+In the **else** branch, the cursor is already on the first row, so columns can be read immediately. If the query has multiple rows, this example reads only the **first row**, since next() has not been called again.
 
-### Khi tìm theo khóa duy nhất, Optional là một lựa chọn tốt
+### When Looking Up by Unique Key, Optional Is a Good Choice
 
-Nếu truy vấn theo khóa chính và mong đợi tối đa một dòng, có thể trả về **Optional**:
+If querying by primary key and expecting at most one row, you can return an **Optional**:
 
 ~~~java
 import java.sql.Connection;
@@ -248,19 +248,19 @@ public Optional<String> findEmailById(Connection connection, long id)
 }
 ~~~
 
-Giả định cột **id** là khóa duy nhất và **email** có thể NULL. Chú ý **Optional.empty()** trong ví dụ có thể mang **hai ý nghĩa**: không có khách hàng, hoặc có khách hàng nhưng email là SQL NULL. Nếu ứng dụng phải phân biệt hai trường hợp, hãy trả về **Optional<Customer>** (một đối tượng biểu diễn cả bản ghi) thay vì Optional của một cột có thể null.
+This assumes the **id** column is a unique key and **email** can be NULL. Note that **Optional.empty()** in this example can carry **two meanings**: either the customer does not exist, or the customer exists but email is SQL NULL. If the application must distinguish between these two cases, return **Optional<Customer>** (an object representing the whole record) rather than an Optional of a nullable column.
 
-Với điều kiện bảo đảm duy nhất và cột được chọn có ràng buộc **NOT NULL**, Optional của giá trị cột có thể đủ rõ ràng.
+When uniqueness is guaranteed and the selected column has a **NOT NULL** constraint, an Optional of the column value can be clear enough.
 
-## 5. Muốn kiểm tra rỗng rồi vẫn duyệt tất cả các dòng?
+## 5. Want to Check for Empty and Still Iterate All Rows?
 
-Một lỗi thường gặp là gọi **next()** để “kiểm tra có dòng” rồi mới gọi vòng **while (next())**:
+A common mistake is calling **next()** to "check if rows exist" and then running a **while (next())** loop:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     if (resultSet.next()) {
-        // SAI: lần next() ở if đã chuyển con trỏ tới dòng đầu.
-        // Vòng while dưới đây bắt đầu từ dòng THỨ HAI.
+        // WRONG: the next() in if already moved the cursor to the first row.
+        // The while loop below starts from the SECOND row.
         while (resultSet.next()) {
             System.out.println(resultSet.getLong("id"));
         }
@@ -268,11 +268,11 @@ try (ResultSet resultSet = statement.executeQuery()) {
 }
 ~~~
 
-Với kết quả chỉ có một dòng, đoạn này **không in dòng nào**. Với ba dòng, nó chỉ in dòng thứ hai và thứ ba.
+For a single-row result, this snippet **prints no rows**. For three rows, it prints only the second and third rows.
 
-Có hai cách sửa:
+There are two ways to fix this:
 
-**Cách A — Để vòng while tự xử lý rỗng, dùng biến đánh dấu:**
+**Approach A — Let the while loop handle empty results itself, using a flag variable:**
 
 ~~~java
 boolean found = false;
@@ -285,16 +285,16 @@ try (ResultSet resultSet = statement.executeQuery()) {
 }
 
 if (!found) {
-    System.out.println("Không có bản ghi phù hợp.");
+    System.out.println("No matching records.");
 }
 ~~~
 
-**Cách B — Dùng if để kiểm tra dòng đầu, rồi do-while để không bỏ dòng đầu:**
+**Approach B — Use if to check the first row, then do-while so the first row is not skipped:**
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     if (!resultSet.next()) {
-        System.out.println("Kết quả rỗng.");
+        System.out.println("Empty result.");
     } else {
         do {
             System.out.println(resultSet.getLong("id"));
@@ -303,18 +303,18 @@ try (ResultSet resultSet = statement.executeQuery()) {
 }
 ~~~
 
-Ở **Cách B**, khi vào nhánh else, con trỏ đang ở dòng đầu tiên. **do-while** xử lý dòng này trước, rồi mới gọi next() để chuyển sang dòng tiếp theo. Hai cách đều hoạt động với kết quả 0, 1 và nhiều dòng.
+In **Approach B**, upon entering the else branch, the cursor is on the first row. **do-while** processes this row first, and only then calls next() to move to the next row. Both approaches work for 0, 1, and multiple rows.
 
-Trong hầu hết trường hợp chỉ cần đọc toàn bộ dòng, **while (resultSet.next())** là phương án ngắn gọn và dễ hiểu nhất. Chỉ thêm biến **found** hoặc nhánh kiểm tra rỗng khi nghiệp vụ cần thông báo riêng.
+In most cases where you simply need to read all rows, **while (resultSet.next())** is the most concise and readable option. Only add a **found** variable or an empty-check branch when business logic needs a separate notification.
 
-## 6. Không nhầm tập kết quả rỗng với cột có giá trị SQL NULL
+## 6. Do Not Confuse an Empty Result Set with a Column Having SQL NULL
 
-Hai tình huống rất khác nhau:
+These two situations are very different:
 
-1. **Không có dòng:** next() đầu tiên trả về false.
-2. **Có dòng, nhưng một cột có SQL NULL:** next() trả về true, nhưng getter của cột tương ứng trả về null hoặc giá trị mặc định của kiểu nguyên thủy.
+1. **No rows:** the first next() returns false.
+2. **Row exists, but a column has SQL NULL:** next() returns true, while the corresponding column getter returns null or the primitive type's default value.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT id, phone
@@ -322,56 +322,56 @@ FROM customers
 WHERE id = ?
 ~~~
 
-Giả sử có khách hàng với id = 7 nhưng **phone IS NULL**. Khi đó:
+Suppose there is a customer with id = 7, but **phone IS NULL**. Then:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     if (resultSet.next()) {
-        // Có dòng, dù giá trị phone có thể NULL.
+        // Row exists, even though phone may be NULL.
         long id = resultSet.getLong("id");
         String phone = resultSet.getString("phone");
 
         if (phone == null) {
-            System.out.println("Khách hàng " + id +
-                               " chưa cung cấp số điện thoại.");
+            System.out.println("Customer " + id +
+                               " has not provided a phone number.");
         }
     } else {
-        System.out.println("Không tồn tại khách hàng.");
+        System.out.println("Customer does not exist.");
     }
 }
 ~~~
 
-Nếu cột mang kiểu SQL số nguyên mà ứng dụng đọc bằng **getInt()** hoặc **getLong()**, JDBC trả về **0** khi giá trị cột là NULL; cần gọi **wasNull()** ngay sau getter để phân biệt SQL NULL với số 0 thật:
+If a column has an integer SQL type and the application reads it with **getInt()** or **getLong()**, JDBC returns **0** when the column value is NULL; you need to call **wasNull()** immediately after the getter to distinguish SQL NULL from an actual 0:
 
 ~~~java
 int rewardPoints = resultSet.getInt("reward_points");
 boolean missingPoints = resultSet.wasNull();
 
 if (missingPoints) {
-    System.out.println("Số điểm chưa có dữ liệu (SQL NULL).");
+    System.out.println("Points have no data yet (SQL NULL).");
 } else {
-    System.out.println("Điểm: " + rewardPoints);
+    System.out.println("Points: " + rewardPoints);
 }
 ~~~
 
-**wasNull()** cho biết *giá trị của cột vừa được đọc* có phải SQL NULL hay không; nếu đọc cột khác giữa getInt() và wasNull(), phép kiểm tra có thể không còn phản ánh cột ban đầu.
+**wasNull()** indicates whether *the value of the column just read* was SQL NULL; if another column is read between getInt() and wasNull(), the check may no longer reflect the original column.
 
-Phương thức **getString()** trả về **null** cho SQL NULL nên có thể kiểm tra trực tiếp. Với một số driver hỗ trợ ánh xạ kiểu phù hợp, **getObject()** có thể trả về đối tượng Java nullable; phải xem kiểu SQL, kiểu Java yêu cầu và khả năng của driver.
+The **getString()** method returns **null** for SQL NULL, so it can be checked directly. With some drivers supporting appropriate type mapping, **getObject()** can return a nullable Java object; you must check the SQL type, requested Java type, and driver capabilities.
 
-## 7. Kết quả rỗng không đồng nghĩa câu SQL bị lỗi
+## 7. An Empty Result Does Not Mean the SQL Statement Failed
 
-Đây là ba loại kết quả cần tách biệt trong tầng truy cập dữ liệu:
+These are three outcome categories to separate in the data access layer:
 
-| Tình huống | Dấu hiệu | Ứng dụng nên xử lý thế nào? |
+| Situation | Sign | How should the application handle it? |
 | --- | --- | --- |
-| Có dòng khớp | next() trả **true** | Đọc dữ liệu và chuyển thành kết quả nghiệp vụ. |
-| Không có dòng khớp | next() đầu tiên trả **false** | Trả **Optional.empty()**, List rỗng, hoặc thông báo không tìm thấy tùy API. |
-| Lỗi SQL/kết nối/driver | executeQuery(), next() hoặc getter ném **SQLException** | Ghi nhận/chuyển tiếp lỗi thích hợp, có thể rollback transaction. |
+| Matching rows exist | next() returns **true** | Read data and convert into business results. |
+| No matching rows | First next() returns **false** | Return **Optional.empty()**, an empty List, or a not-found message depending on the API. |
+| SQL/connection/driver error | executeQuery(), next(), or getter throws **SQLException** | Log/propagate the error appropriately, possibly rolling back the transaction. |
 
-Không nên bắt mọi SQLException rồi trả về List rỗng:
+Do not catch every SQLException and return an empty List:
 
 ~~~java
-// KHÔNG NÊN: che giấu sự cố như thể cơ sở dữ liệu không có dữ liệu.
+// DO NOT DO THIS: hides failures as if the database had no data.
 try {
     return loadProducts(connection);
 } catch (SQLException error) {
@@ -379,13 +379,13 @@ try {
 }
 ~~~
 
-Nếu đường truyền đến cơ sở dữ liệu bị mất hoặc tên cột trong SQL sai, **trả List rỗng** sẽ khiến tầng gọi hiểu nhầm rằng việc truy vấn thành công và không có sản phẩm.
+If the database connection drops or a column name in SQL is wrong, **returning an empty List** misleads the caller into thinking the query succeeded and there are no products.
 
-Thay vào đó, để **SQLException** được chuyển lên tầng có trách nhiệm xử lý, hoặc ánh xạ nó sang lỗi ứng dụng có ngữ nghĩa rõ ràng mà vẫn giữ nguyên nguyên nhân.
+Instead, let **SQLException** propagate to the layer responsible for handling it, or map it to a semantically clear application exception while preserving the cause.
 
-### Lưu ý với COUNT(*)
+### Note on COUNT(*)
 
-Một câu **SELECT COUNT(*)** không có GROUP BY thường trả về **một dòng** chứa tổng số, ngay cả khi không có bản ghi nào thỏa điều kiện:
+A **SELECT COUNT(*)** without GROUP BY usually returns **one row** containing the total count, even when no records match the condition:
 
 ~~~sql
 SELECT COUNT(*) AS total
@@ -393,28 +393,28 @@ FROM products
 WHERE active = ?
 ~~~
 
-Khi không có sản phẩm đang hoạt động:
+When there are no active products:
 
 ~~~text
 resultSet.next() -> true
 resultSet.getLong("total") -> 0
 ~~~
 
-Do đó, **số lượng bằng 0** không phải lúc nào cũng là **ResultSet rỗng**. Với truy vấn GROUP BY, tập kết quả có thể rỗng khi không có nhóm phù hợp. Cần hiểu **hình dạng kết quả của SQL** trước khi quyết định cách xử lý.
+Therefore, **a count of 0** is not always an **empty ResultSet**. With a GROUP BY query, the result set can be empty when no groups match. You need to understand **the shape of the SQL result** before deciding how to handle it.
 
-## 8. Đọc một dòng hay nhiều dòng: chọn mẫu phù hợp
+## 8. Reading One Row vs. Multiple Rows: Choosing the Right Pattern
 
-| Nhu cầu truy vấn | Mẫu duyệt | Giá trị trả về gợi ý |
+| Query need | Iteration pattern | Suggested return value |
 | --- | --- | --- |
-| Tra một bản ghi theo khóa chính | **if (rs.next())** | **Optional<Entity>** |
-| Lấy toàn bộ sản phẩm theo điều kiện | **while (rs.next())** | **List<Entity>**, có thể rỗng |
-| Duyệt và xử lý từng dòng theo luồng | **while (rs.next())** | Gọi callback/consumer trong khi tài nguyên còn mở |
-| Phát hiện rỗng và duyệt tất cả | **while** + biến found; hoặc **if** + **do-while** | Trả kết quả và trạng thái có dữ liệu |
-| Đọc một số tổng hợp từ COUNT(*) | Kiểm tra **rs.next()**, đọc cột total | Số nguyên, có thể là 0 |
+| Look up one record by primary key | **if (rs.next())** | **Optional<Entity>** |
+| Fetch all products matching a condition | **while (rs.next())** | **List<Entity>**, possibly empty |
+| Iterate and stream-process row by row | **while (rs.next())** | Invoke callback/consumer while resources are open |
+| Detect empty and iterate all rows | **while** + found variable; or **if** + **do-while** | Return results and whether data existed |
+| Read an aggregate count from COUNT(*) | Check **rs.next()**, read total column | Integer, possibly 0 |
 
-### Mong đợi một dòng duy nhất thì sao?
+### What If Exactly One Row Is Expected?
 
-Nếu nghiệp vụ yêu cầu **tối đa một bản ghi** mà SQL không được bảo đảm bằng khóa duy nhất, có thể kiểm tra dòng thứ hai để phát hiện kết quả bất thường:
+If business logic requires **at most one record** and the SQL is not guaranteed by a unique key, you can check for a second row to detect an unexpected result:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
@@ -425,23 +425,23 @@ try (ResultSet resultSet = statement.executeQuery()) {
     String email = resultSet.getString("email");
 
     if (resultSet.next()) {
-        throw new SQLException("Có nhiều bản ghi, nhưng chỉ mong đợi một.");
+        throw new SQLException("Multiple records found, but only one was expected.");
     }
 
     return java.util.Optional.ofNullable(email);
 }
 ~~~
 
-Mẫu này phù hợp khi cần kiểm tra tính duy nhất và **email** có ràng buộc NOT NULL, hoặc chấp nhận việc giá trị null trở thành Optional.empty(). Nếu muốn phân biệt đầy đủ một dòng có cột null với không có dòng, hãy trả một đối tượng bao gồm trường định danh.
+This pattern is suitable when uniqueness needs to be verified and **email** has a NOT NULL constraint, or when turning a null value into Optional.empty() is acceptable. If you want to fully distinguish a row with a null column from no row, return an object that includes the identifier field.
 
-**ORDER BY** cần thiết nếu ứng dụng quan tâm đến thứ tự bản ghi. Không có ORDER BY, thứ tự dòng SQL trả về thường không được bảo đảm; việc “lấy dòng đầu tiên” không thể coi là lấy dòng mới nhất hoặc nhỏ nhất.
+**ORDER BY** is necessary if the application cares about record order. Without ORDER BY, the order of rows returned by SQL is generally not guaranteed; "taking the first row" cannot be treated as taking the newest or smallest row.
 
-## 9. Vòng đời tài nguyên trong khi duyệt ResultSet
+## 9. Resource Lifecycle While Iterating a ResultSet
 
-ResultSet thường phụ thuộc vào **Statement** đã tạo ra nó và **Connection** tương ứng. Khi đóng Statement, ResultSet hiện hành liên quan tới Statement cũng bị đóng. Vì thế, không được trả ResultSet ra khỏi phương thức sau khi đã đóng Statement:
+A ResultSet typically depends on the **Statement** that created it and the corresponding **Connection**. When a Statement is closed, the current ResultSet associated with that Statement is also closed. Therefore, never return a ResultSet from a method after closing the Statement:
 
 ~~~java
-// SAI: statement bị đóng trước khi bên gọi đọc ResultSet.
+// WRONG: statement is closed before the caller reads the ResultSet.
 public ResultSet findAll(Connection connection) throws SQLException {
     try (PreparedStatement statement = connection.prepareStatement(
             "SELECT id, name FROM products")) {
@@ -450,7 +450,7 @@ public ResultSet findAll(Connection connection) throws SQLException {
 }
 ~~~
 
-Thay vào đó, **đọc và ánh xạ dữ liệu trong phạm vi ResultSet còn mở**:
+Instead, **read and map the data while the ResultSet is still open**:
 
 ~~~java
 public java.util.List<String> findNames(Connection connection)
@@ -469,48 +469,48 @@ public java.util.List<String> findNames(Connection connection)
 }
 ~~~
 
-Trong **try-with-resources**, các tài nguyên được đóng theo thứ tự ngược với khai báo: ResultSet rồi PreparedStatement. Nếu Connection do phương thức tự lấy qua **DataSource.getConnection()**, cần đóng Connection sau khi đã dùng xong Statement và ResultSet; nếu Connection do tầng gọi truyền vào, phương thức chỉ mượn Connection và không tự đóng nó.
+In **try-with-resources**, resources are closed in the reverse order of declaration: ResultSet, then PreparedStatement. If the method acquires the Connection itself via **DataSource.getConnection()**, it must close the Connection after finishing with the Statement and ResultSet; if the Connection is passed in by the caller, the method only borrows the Connection and does not close it.
 
-Khi xử lý tập dữ liệu rất lớn, việc giữ ResultSet mở lâu có thể làm tăng thời gian chiếm dụng kết nối/cursor hoặc các tài nguyên DB. Có thể cân nhắc **phân trang**, **fetch size** (gợi ý driver, không phải cam kết xử lý thành các đợt đúng số dòng) và đóng tài nguyên ngay khi xong.
+When processing very large datasets, keeping a ResultSet open for a long time can increase the duration for which connections/cursors or DB resources are held. Consider **pagination**, **fetch size** (a hint to the driver, not a guarantee of processing in exact row batches), and closing resources as soon as work is done.
 
-## 10. Những lỗi thường gặp khi gọi next()
+## 10. Common Mistakes When Calling next()
 
-| Lỗi | Vì sao xảy ra | Cách sửa |
+| Mistake | Why it happens | Fix |
 | --- | --- | --- |
-| Đọc getString() ngay sau executeQuery() | Con trỏ đang ở trước dòng đầu tiên. | Gọi next() và chỉ đọc khi true. |
-| Dùng if (rs.next()) rồi while (rs.next()) | Dòng đầu tiên đã bị bỏ qua. | Dùng **while** trực tiếp, hoặc **if + do-while**. |
-| Mong next() trả về số dòng | next() trả **boolean**, không phải số lượng. | Dùng COUNT(*) nếu cần đếm tại DB, hoặc đếm trong quá trình duyệt. |
-| Xem false từ next() là lỗi SQL | False chỉ báo hết dòng hoặc tập rỗng. | Xử lý false như trường hợp bình thường, SQLException như lỗi. |
-| Gọi getter sau khi next() là false | Không có dòng hiện tại hợp lệ. | Chỉ đọc khi next() là true. |
-| Trả null thay List rỗng mà không có hợp đồng | Buộc bên gọi kiểm tra null và dễ xảy ra NullPointerException. | Với API trả danh sách, ưu tiên List rỗng. |
-| Nhầm SQL NULL với không có bản ghi | next() true vẫn có thể có cột NULL. | Kiểm tra giá trị getter và wasNull() khi phù hợp. |
-| Đóng ResultSet hoặc Statement trước khi duyệt xong | Con trỏ/tài nguyên không còn hợp lệ. | Duyệt trong khối try-with-resources. |
-| Dùng lại cùng ResultSet sau khi đã duyệt đến cuối | TYPE_FORWARD_ONLY thường không quay lại đầu. | Thực thi lại truy vấn hoặc sử dụng cursor cuộn nếu driver/DB hỗ trợ và thực sự cần. |
-| Dựa vào “dòng đầu” mà không ORDER BY | DB không bảo đảm thứ tự kết quả. | Chỉ định ORDER BY theo yêu cầu nghiệp vụ. |
+| Reading getString() right after executeQuery() | Cursor is before the first row. | Call next() and read only when true. |
+| Using if (rs.next()) followed by while (rs.next()) | The first row has already been skipped. | Use **while** directly, or **if + do-while**. |
+| Expecting next() to return row count | next() returns **boolean**, not a count. | Use COUNT(*) if counting in DB, or count during iteration. |
+| Treating false from next() as an SQL error | False only means end of rows or empty set. | Handle false as a normal case, SQLException as an error. |
+| Calling getters after next() returns false | No valid current row exists. | Only read when next() is true. |
+| Returning null instead of an empty List without a contract | Forces caller null checks and risks NullPointerException. | For list-returning APIs, prefer an empty List. |
+| Confusing SQL NULL with no record | next() true can still have NULL columns. | Check getter values and wasNull() where appropriate. |
+| Closing ResultSet or Statement before finishing iteration | Cursor/resources are no longer valid. | Iterate within a try-with-resources block. |
+| Reusing the same ResultSet after iterating to the end | TYPE_FORWARD_ONLY usually cannot rewind. | Re-execute the query or use a scrollable cursor if supported by driver/DB and truly needed. |
+| Relying on "the first row" without ORDER BY | DB does not guarantee result order. | Specify ORDER BY according to business requirements. |
 
-## 11. Kiểm tra bằng các trường hợp 0, 1 và nhiều dòng
+## 11. Testing with 0, 1, and Multiple Rows
 
-Khi thiết kế một phương thức đọc dữ liệu qua ResultSet, nên xem xét ba ca sau:
+When designing a method that reads data through a ResultSet, consider the following three cases:
 
-| Số dòng truy vấn trả về | while (rs.next()) | if (rs.next()) | Kỳ vọng |
+| Rows returned by query | while (rs.next()) | if (rs.next()) | Expected behavior |
 | --- | --- | --- | --- |
-| **0** | Chạy **0** lượt | **false** | Trả rỗng hoặc không tìm thấy, không đọc getter. |
-| **1** | Chạy **1** lượt | **true** một lần | Đọc đúng dòng duy nhất. |
-| **3** | Chạy **3** lượt | **true** lần đầu | while đọc đủ 3; if đơn lẻ chỉ xử lý dòng đầu. |
+| **0** | Runs **0** times | **false** | Return empty or not found; do not call getters. |
+| **1** | Runs **1** time | **true** once | Read the single row accurately. |
+| **3** | Runs **3** times | **true** first time | while reads all 3; a single if processes only the first row. |
 
-Một kiểm tra bổ sung rất có ích là **dòng có cột NULL**: ResultSet có thể có dòng nhưng getter trả về null, hoặc getter kiểu nguyên thủy cần kiểm tra wasNull().
+A very useful additional test is a **row with a NULL column**: the ResultSet may have a row, yet a reference getter returns null, or a primitive getter requires checking wasNull().
 
-Khi duyệt bản ghi, tránh gọi next() một cách “thăm dò” từ nhiều helper khác nhau. Mỗi lần next() làm thay đổi vị trí con trỏ; nếu một helper lén di chuyển con trỏ, helper tiếp theo có thể bỏ qua dữ liệu. Nên để **một vòng lặp hoặc một hàm điều phối** chịu trách nhiệm di chuyển con trỏ, còn các hàm ánh xạ dòng chỉ gọi getter trên dòng hiện tại.
+When iterating records, avoid calling next() "speculatively" from multiple different helpers. Each call to next() changes the cursor position; if one helper silently moves the cursor, the next helper may skip data. Let **a single loop or coordinator function** be responsible for advancing the cursor, while row-mapping functions only call getters on the current row.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Ngay sau executeQuery(), con trỏ ResultSet nằm ở đâu và vì sao chưa được gọi getString()?
-2. Nếu truy vấn trả về **0 dòng**, lần gọi next() đầu tiên trả về giá trị gì? Có ném lỗi không?
-3. Vì sao **if (rs.next())** rồi **while (rs.next())** có thể bỏ qua dòng đầu tiên?
-4. Nếu muốn tìm một khách hàng theo ID, nên dùng **if (rs.next())** hay **while (rs.next())**? Khi nào cần kiểm tra có dòng thứ hai?
-5. Kết quả **SELECT COUNT(*)** cho 0 bản ghi có phải ResultSet rỗng không?
-6. Một cột số trả về **0** từ getInt() có chắc giá trị trong DB là 0 không?
-7. Tại sao không được trả ResultSet ra ngoài khối try-with-resources đóng Statement?
-8. Với kết quả 10.000 dòng, việc trả List 10.000 phần tử có luôn là lựa chọn phù hợp không?
+1. Right after executeQuery(), where is the ResultSet cursor positioned, and why can't getString() be called yet?
+2. If the query returns **0 rows**, what does the first call to next() return? Does it throw an error?
+3. Why can **if (rs.next())** followed by **while (rs.next())** skip the first row?
+4. If looking up one customer by ID, should you use **if (rs.next())** or **while (rs.next())**? When should you check whether a second row exists?
+5. Is the result of **SELECT COUNT(*)** for 0 records an empty ResultSet?
+6. Does a numeric column returning **0** from getInt() guarantee that the value in the DB is 0?
+7. Why should you not return a ResultSet outside the try-with-resources block that closes the Statement?
+8. With a 10,000-row result, is returning a List of 10,000 elements always the best option?
 
-**Ghi nhớ:** Trong JDBC, **next()** là thao tác vừa **di chuyển con trỏ** vừa **xác nhận có dòng để đọc**. Dùng **while (resultSet.next())** khi muốn xử lý mọi bản ghi, dùng **if (resultSet.next())** khi cần kiểm tra sự tồn tại hoặc đọc một dòng. **False** ở lần next() đầu tiên là tập kết quả rỗng, khác với **SQLException** và khác với một dòng có cột SQL NULL. Luôn đọc dữ liệu khi ResultSet còn mở, xử lý rõ trường hợp 0 dòng và tránh gọi next() thừa làm bỏ sót bản ghi.
+**Key takeaway:** In JDBC, **next()** is the operation that both **moves the cursor** and **confirms there is a row to read**. Use **while (resultSet.next())** when you want to process every record, and **if (resultSet.next())** when you need to check existence or read a single row. **False** on the first next() means an empty result set, which is different from **SQLException** and different from a row with an SQL NULL column. Always read data while the ResultSet is still open, handle the 0-row case explicitly, and avoid extra next() calls that skip records.

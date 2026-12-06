@@ -1,126 +1,126 @@
-# Thời gian chờ phân giải tên, kết nối, bắt tay TLS và phản hồi
+# Waiting Time for Name Resolution, Connection, TLS Handshake, and Response
 
-Khi client gọi `https://api.example.test/orders/42`, việc server xử lý nghiệp vụ nhanh **không đảm bảo** người dùng nhận kết quả nhanh. Client có thể bị chặn từ lúc chưa biết địa chỉ IP của host, chưa mở được kết nối, chưa hoàn tất bắt tay TLS, hoặc đã gửi request nhưng vẫn chưa nhận được response. Các giai đoạn này tạo ra **những loại thời gian chờ khác nhau**. Nếu gom tất cả vào một thông báo “Request timeout”, kỹ sư dễ chẩn đoán sai và điều chỉnh nhầm cấu hình.
+When a client calls `https://api.example.test/orders/42`, fast business processing on the server **does not guarantee** the user receives a result quickly. The client can be blocked before knowing the host's IP address, before opening a connection, before finishing the TLS handshake, or after sending the request while waiting for a response. These phases produce **different kinds of wait times**. Lumping them all under a single "Request timeout" message leads engineers to misdiagnose the problem and tune the wrong configuration.
 
-Bài thuộc chương **Thời gian và lỗi** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mục tiêu là hiểu hành trình HTTP request–response qua URL, method, status, header, body, phiên bản giao thức và kết nối; đo được thời gian **DNS**, **TCP/QUIC**, **TLS** và **phản hồi**, phân biệt timeout với lỗi ngay lập tức, triển khai giới hạn phù hợp và xử lý retry, redirect, cache và kết nối tái sử dụng. Ví dụ dùng Java HttpClient, JavaScript và `curl`.
+This lesson belongs to the **Timeouts and Errors** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Its goal is to understand the HTTP request–response journey across URL, method, status, headers, body, protocol versions, and connections; measure **DNS**, **TCP/QUIC**, **TLS**, and **response** times; distinguish timeouts from immediate failures; apply appropriate limits; and handle retries, redirects, caching, and reused connections. Examples use Java HttpClient, JavaScript, and `curl`.
 
-## 1. Trước khi server xử lý, client đã phải chờ những gì?
+## 1. Before the Server Processes Anything, What Does the Client Wait For?
 
-Với một yêu cầu HTTPS qua HTTP/1.1 trên TCP, một hành trình điển hình khi **chưa có kết nối tái sử dụng** là:
+For an HTTPS request over HTTP/1.1 on TCP, a typical journey when **no reused connection exists** is:
 
 ```text
-Ứng dụng bắt đầu gọi HTTP
+Application starts HTTP call
     │
-    ├─ Chờ slot/connection pool (nếu có)
-    ├─ Phân giải DNS: api.example.test → địa chỉ IP
-    ├─ TCP handshake: thiết lập kết nối tới địa chỉ/port
-    ├─ TLS handshake: xác thực máy chủ, thỏa thuận bảo vệ kênh
-    ├─ Gửi HTTP request line/headers/body
-    ├─ Chờ proxy/server xử lý và response headers
-    ├─ Đọc response body
-    └─ Giải nén/giải mã/parse → dữ liệu ứng dụng
+    ├─ Wait for slot/connection pool (if applicable)
+    ├─ DNS resolution: api.example.test → IP address
+    ├─ TCP handshake: establish connection to address/port
+    ├─ TLS handshake: authenticate server, negotiate channel protection
+    ├─ Send HTTP request line/headers/body
+    ├─ Wait for proxy/server processing and response headers
+    ├─ Read response body
+    └─ Decompress/decode/parse → application data
 ```
 
-Không phải mọi request đều đi đủ các bước: DNS có thể đã cache, TCP/TLS có thể được tái sử dụng, HTTP/2 cho phép nhiều stream trên một connection, còn HTTP/3 dùng QUIC với TLS 1.3 tích hợp thay cho trình tự TCP rồi TLS độc lập.
+Not every request goes through all steps: DNS may be cached, TCP/TLS may be reused, HTTP/2 allows multiple streams on one connection, and HTTP/3 uses QUIC with integrated TLS 1.3 instead of a separate TCP-then-TLS sequence.
 
-| Giai đoạn | Câu hỏi cần trả lời | Khi lỗi có thể nhìn thấy |
+| Stage | Question to answer | What may appear on failure |
 |---|---|---|
-| **DNS lookup** | Hostname có được phân giải ra địa chỉ để kết nối? | Không phân giải được tên, DNS quá chậm |
-| **Connect** | Có thiết lập được transport connection tới đích? | Connection refused, không route, connect timeout |
-| **TLS handshake** | Có thiết lập kênh mã hóa và xác minh danh tính máy chủ? | Chứng chỉ không tin cậy, hostname mismatch, handshake timeout |
-| **Request send** | Headers/body có tới được bên nhận? | Upload stall, socket reset |
-| **Response wait** | Sau khi gửi, có nhận được response headers/first byte? | Server/proxy/DB chậm, response timeout |
-| **Response body read** | Có nhận đủ body để dùng được? | Read idle timeout, stream bị cắt, tải rất chậm |
+| **DNS lookup** | Was the hostname resolved to an address to connect to? | Name cannot be resolved, DNS too slow or failed |
+| **Connect** | Was a transport connection established to the destination? | Connection refused, no route, connect timeout |
+| **TLS handshake** | Was an encrypted channel established and server identity verified? | Untrusted certificate, hostname mismatch, handshake timeout |
+| **Request send** | Did headers/body reach the receiver? | Upload stall, socket reset |
+| **Response wait** | After sending, were response headers/first byte received? | Slow server/proxy/DB, response timeout |
+| **Response body read** | Was enough of the body received to be usable? | Read idle timeout, truncated stream, very slow download |
 
-**Điểm mấu chốt:** một `connect timeout` không nhất thiết giới hạn thời gian chờ response, và một `read timeout` không nhất thiết giới hạn thời gian DNS. Cần xác định **phạm vi đo của từng timeout trong thư viện thực tế**.
+**Key takeaway:** a `connect timeout` does not necessarily limit response wait time, and a `read timeout` does not necessarily limit DNS time. You must identify the **measurement scope of each timeout in the actual library**.
 
-## 2. Sơ đồ giai đoạn và những điểm có thể timeout
+## 2. Stage Diagram and Possible Timeout Points
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu HTTP operation"] --> B{"Có connection tái sử dụng?"}
-    B -->|Có| F["Gửi request trên connection/stream sẵn có"]
-    B -->|Không| C["DNS lookup (nếu cần)"]
-    C --> D["TCP connect hoặc QUIC establishment"]
+    A["Start HTTP operation"] --> B{"Reused connection available?"}
+    B -->|Yes| F["Send request on existing connection/stream"]
+    B -->|No| C["DNS lookup (if needed)"]
+    C --> D["TCP connect or QUIC establishment"]
     D --> E["TLS handshake / security establishment"]
     E --> F
-    F --> G["Chờ response headers / first byte"]
-    G --> H["Đọc đủ response body"]
-    H --> I["Decode, parse và hoàn tất thao tác"]
-    C -.->|lỗi DNS| X["Lỗi trước HTTP response"]
-    D -.->|lỗi connect| X
-    E -.->|lỗi TLS| X
-    G -.->|timeout| Y["Có thể chưa có status HTTP"]
-    H -.->|body bị cắt| Z["Có thể đã có status nhưng không đủ body"]
+    F --> G["Wait for response headers / first byte"]
+    G --> H["Read full response body"]
+    H --> I["Decode, parse, and complete operation"]
+    C -.->|DNS error| X["Failure before HTTP response"]
+    D -.->|connect error| X
+    E -.->|TLS error| X
+    G -.->|timeout| Y["May not have HTTP status yet"]
+    H -.->|body truncated| Z["May have status but incomplete body"]
 ```
 
-Sơ đồ này **không phải giao thức trên wire**. Với HTTP/3/QUIC, việc thiết lập transport và TLS có thể chồng lắp; với HTTP/2, client có thể mở stream mới trên connection sẵn có. Ở một số HTTP client, request body còn được truyền đồng thời với việc server bắt đầu xử lý, nên thời gian “gửi request” và “chờ response” có thể chồng lên nhau.
+This diagram is **not an on-the-wire protocol specification**. With HTTP/3/QUIC, transport and TLS establishment can overlap; with HTTP/2, the client can open a new stream on an existing connection. In some HTTP clients, the request body is also streamed concurrently as the server begins processing, so "send request" and "wait for response" times may overlap.
 
-### Cần phân biệt mốc thời gian và khoảng thời gian
+### Distinguish Timestamps from Durations
 
-Trong một phép đo, ta có thể ghi các **mốc kể từ lúc bắt đầu**:
+In a measurement, we can record **timestamps from the start**:
 
 ```text
-t0 = 0 ms        bắt đầu thao tác
-t1 = 40 ms       phân giải tên xong
-t2 = 135 ms      kết nối TCP hoàn tất
-t3 = 245 ms      TLS handshake hoàn tất
-t4 = 265 ms      gửi request xong
-t5 = 790 ms      nhận response byte/headers đầu tiên
-t6 = 990 ms      tải body xong
-t7 = 1030 ms     parse/validation xong
+t0 = 0 ms        operation started
+t1 = 40 ms       name resolution finished
+t2 = 135 ms      TCP connection established
+t3 = 245 ms      TLS handshake completed
+t4 = 265 ms      request sent
+t5 = 790 ms      first response byte/headers received
+t6 = 990 ms      body download finished
+t7 = 1030 ms     parse/validation finished
 ```
 
-Trong mô hình tuần tự minh họa:
+In this illustrative sequential model:
 
 - DNS: `40 - 0 = 40 ms`.
 - TCP: `135 - 40 = 95 ms`.
 - TLS: `245 - 135 = 110 ms`.
-- Gửi request: `265 - 245 = 20 ms`.
-- Chờ tới first byte: `790 - 265 = 525 ms`.
-- Đọc body: `990 - 790 = 200 ms`.
+- Send request: `265 - 245 = 20 ms`.
+- Wait to first byte: `790 - 265 = 525 ms`.
+- Read body: `990 - 790 = 200 ms`.
 - Parse: `1030 - 990 = 40 ms`.
-- **End-to-end: 1.030 ms**.
+- **End-to-end: 1,030 ms**.
 
-Trên hệ thống thật, mốc đo phụ thuộc công cụ và có thể **không phân tách hoàn toàn** từng giai đoạn. Không cộng nhiều con số vốn đã đo **tích lũy từ thời điểm bắt đầu**, và không cộng thêm server duration vào TTFB nếu TTFB đã bao gồm việc chờ server.
+In real systems, measurement points depend on the tool and may **not completely separate** every stage. Do not sum multiple numbers that are already measured **cumulatively from the start**, and do not add server duration onto TTFB if TTFB already includes waiting on the server.
 
-## 3. Thời gian chờ DNS: từ hostname tới địa chỉ IP
+## 3. DNS Wait Time: From Hostname to IP Address
 
-Khi URL là `https://api.example.test/orders/42`, client phải biết cách liên hệ tới máy chủ cho `api.example.test`. Thông thường, nó sử dụng DNS hoặc bộ nhớ đệm/kết quả có sẵn để tìm địa chỉ IP phù hợp.
+When the URL is `https://api.example.test/orders/42`, the client must know how to contact the host for `api.example.test`. Typically it uses DNS or a cache/pre-existing result to find an appropriate IP address.
 
-### Các bước có thể xảy ra
+### Steps That May Occur
 
-1. HTTP client kiểm tra connection pool: nếu connection đang dùng lại được thì có thể không cần lookup mới.
-2. Resolver kiểm tra cache ở trình duyệt, hệ điều hành, runtime hoặc tầng DNS theo cấu hình.
-3. Nếu cache miss, resolver truy vấn DNS (có thể thông qua stub resolver, recursive resolver, DoH/DoT hoặc cơ chế khác).
-4. Có thể nhận một hay nhiều địa chỉ IPv4/IPv6.
-5. Client chọn/thử địa chỉ và bắt đầu thiết lập kết nối.
+1. The HTTP client checks the connection pool: if a usable connection already exists, a new lookup may not be needed.
+2. The resolver checks caches in the browser, OS, runtime, or configured DNS layer.
+3. On a cache miss, the resolver queries DNS (possibly through a stub resolver, recursive resolver, DoH/DoT, or another mechanism).
+4. It may receive one or more IPv4/IPv6 addresses.
+5. The client selects/attempts addresses and begins establishing a connection.
 
-**DNS thành công chỉ nói rằng có địa chỉ**, không xác nhận service đang nhận kết nối, chứng chỉ TLS hợp lệ hay endpoint trả JSON đúng schema.
+**DNS success only means an address exists**; it does not confirm the service is accepting connections, the TLS certificate is valid, or the endpoint returns schema-valid JSON.
 
-### Lỗi DNS thường thấy
+### Common DNS Errors
 
-| Hiện tượng | Ý nghĩa có thể | Phân biệt với |
+| Symptom | Possible meaning | Distinguish from |
 |---|---|---|
-| Tên không tồn tại (NXDOMAIN) | DNS xác nhận không tìm thấy tên | Server trả HTTP `404`; đây là hai tầng khác nhau |
-| Resolver không phản hồi đúng hạn | DNS timeout | Connect timeout tới IP đã biết |
-| Lỗi DNS tạm thời / SERVFAIL | Resolver/hệ thống DNS không cung cấp kết quả | API trả `503` |
-| Trả địa chỉ IP cũ/sai | Cache, TTL, cấu hình hay thay đổi hạ tầng | Lỗi JSON parser |
-| IPv6 thất bại, IPv4 hoạt động | Định tuyến/chọn địa chỉ | DNS “không hoạt động” hoàn toàn |
+| Name does not exist (NXDOMAIN) | DNS confirms the queried name was not found | Server returning HTTP `404`; these are two different layers |
+| Resolver fails to respond in time | DNS timeout | Connect timeout to a known IP |
+| Temporary DNS error / SERVFAIL | Resolver/DNS system could not provide an answer | API returning `503` |
+| Stale/wrong IP returned | Cache, TTL, configuration, or infra change | JSON parser error |
+| IPv6 fails, IPv4 works | Routing/address selection | DNS "not working" at all |
 
-Không phải mọi DNS lookup đều phát ra gói DNS ra mạng. **Cache hit** có thể khiến pha DNS gần như bằng 0, và một số công cụ chỉ báo thời gian DNS theo cách riêng cho request mới.
+Not every DNS lookup sends DNS packets onto the network. A **cache hit** can make the DNS phase near zero, and some tools only report DNS timing specifically for fresh requests.
 
-### DNS timeout có tách riêng không?
+### Is DNS Timeout Configured Separately?
 
-Tùy HTTP client: có thư viện cung cấp hạn mức lookup riêng, có thư viện chỉ có **connect timeout bao gồm các công việc thiết lập** trong cách triển khai của nó. Với Java `java.net.http.HttpClient`, API chuẩn không có một setter riêng mang tên `dnsTimeout`. Do đó **không thể khẳng định** chỉ đặt `connectTimeout` là mọi độ trễ DNS đều bị cắt chính xác theo cùng hạn mức trên mọi runtime.
+It depends on the HTTP client: some libraries offer a dedicated lookup limit, while others only have a **connect timeout that covers setup work** in their implementation. In Java's `java.net.http.HttpClient`, the standard API has no separate setter named `dnsTimeout`. Therefore **you cannot assert** that setting `connectTimeout` alone cuts every DNS delay at that exact limit across all runtimes.
 
-Để giới hạn tổng thời gian, vẫn cần **deadline toàn thao tác** bao trùm DNS cùng các pha khác. Với DNS resolver tùy biến, đặt giới hạn thích hợp theo chính thư viện resolver.
+To bound total time, an **overall operation deadline** spanning DNS and all other phases is still required. With custom DNS resolvers, configure appropriate limits in the resolver library itself.
 
-## 4. Kết nối: TCP handshake, IP và port
+## 4. Connection: TCP Handshake, IP, and Port
 
-Sau khi có địa chỉ, HTTP/1.1 và HTTP/2 thường chạy trên TCP. Client cần thiết lập kết nối đến địa chỉ đích và port, ví dụ `443` cho HTTPS.
+Once an address is known, HTTP/1.1 and HTTP/2 typically run over TCP. The client must establish a connection to the target address and port, e.g., `443` for HTTPS.
 
-Mô hình TCP bắt tay ba bước:
+TCP three-way handshake model:
 
 ```text
 Client                       Server
@@ -130,95 +130,95 @@ Client                       Server
   └──── TCP connection ──────┘
 ```
 
-**Thời gian TCP connect** phụ thuộc RTT, khả năng kết nối tới port, mạng và chính sách retry ở tầng TCP. Trong thực tế:
+**TCP connect time** depends on RTT, port reachability, network conditions, and TCP-layer retry policies. In practice:
 
-- **Connection refused:** có phản hồi từ chối kết nối, thường diễn ra tương đối nhanh; không giống chờ tới hết connect timeout.
-- **Connection timed out:** không thiết lập được kết nối trước hạn, ví dụ do packet bị drop hoặc thiết bị không phản hồi.
-- **Network unreachable / no route:** lỗi định tuyến hoặc mạng, có thể được báo ngay.
-- **Firewall/proxy:** có thể drop packet hoặc chặn kết nối; thông tin lỗi phụ thuộc điểm chặn.
+- **Connection refused:** an explicit refusal response is received, usually relatively quickly; unlike waiting until connect timeout expires.
+- **Connection timed out:** unable to establish a connection before the deadline, e.g., due to dropped packets or an unresponsive host.
+- **Network unreachable / no route:** routing or network error, which may be reported immediately.
+- **Firewall/proxy:** may drop packets or block connections; error details depend on the blocking point.
 
-Nếu kết nối TCP đã thành công, **không có nghĩa TLS cũng thành công** và càng không có nghĩa API đã nhận request.
+A successful TCP connection **does not mean TLS will succeed**, much less that the API has received the request.
 
-### IPv4/IPv6 và Happy Eyeballs
+### IPv4/IPv6 and Happy Eyeballs
 
-Một hostname có thể có cả record `AAAA` (IPv6) lẫn `A` (IPv4). Nhiều client áp dụng chiến lược kiểu **Happy Eyeballs**: thử các địa chỉ/transport theo một lịch có độ trễ được kiểm soát để tránh bị kẹt quá lâu ở một họ địa chỉ không hoạt động.
+A hostname can have both `AAAA` (IPv6) and `A` (IPv4) records. Many clients apply a **Happy Eyeballs**-style strategy: racing or trying addresses/transports on a controlled staggered schedule to avoid stalling too long on a non-working address family.
 
-Điều này có nghĩa:
+This means:
 
-- Một thao tác logic có thể liên quan **nhiều kết nối thử** trước khi có kết nối được dùng.
-- `time_connect` hoặc log connect có thể đại diện attempt được chọn hoặc giai đoạn tổng theo công cụ.
-- Timeout nên áp dụng cho **toàn pha kết nối theo hợp đồng client**, không vô hạn cho từng IP rồi cộng dồn.
-- Với mô hình đa địa chỉ, không nên đọc `DNS success` là “đã biết đúng một IP”.
+- A single logical operation may involve **multiple connection attempts** before one is used.
+- `time_connect` or connect logs may represent the winning attempt or the combined stage depending on the tool.
+- Timeouts should apply to the **entire connect phase per client contract**, not unboundedly per IP and summed up.
+- In multi-address setups, do not interpret `DNS success` as "only one IP was returned."
 
-### HTTP/3 dùng QUIC
+### HTTP/3 Uses QUIC
 
-HTTP/3 sử dụng **QUIC qua UDP** và tích hợp TLS 1.3 trong quá trình thiết lập bảo mật của QUIC; không thực hiện TCP three-way handshake riêng như HTTP/1.1/2. Vì vậy biểu đồ “DNS → TCP → TLS → HTTP” là **hình dung phù hợp nhất với HTTPS trên TCP**, không phải chuỗi bắt buộc của mọi phiên bản HTTP.
+HTTP/3 uses **QUIC over UDP** and integrates TLS 1.3 into QUIC's security establishment; it does not perform a separate TCP three-way handshake like HTTP/1.1/2. Thus the "DNS → TCP → TLS → HTTP" flow is **most accurate for HTTPS over TCP**, not a mandatory sequence for every HTTP version.
 
-Khi đo latency cho HTTP/3, cần công cụ hiểu QUIC và semantics của metric; đừng suy rằng `TCP connect timeout` có thể áp dụng y nguyên cho một kết nối UDP/QUIC.
+When measuring latency for HTTP/3, use tools that understand QUIC and its metric semantics; do not assume a `TCP connect timeout` applies identically to a UDP/QUIC connection.
 
-## 5. Bắt tay TLS: kết nối được rồi vẫn có thể thất bại
+## 5. TLS Handshake: Connected Still Does Not Mean Safe from Failure
 
-Với HTTPS trên TCP, sau khi thiết lập transport, client và server thỏa thuận TLS. Một phiên TLS hiện đại thường cần:
+For HTTPS over TCP, after transport establishment, client and server negotiate TLS. A modern TLS session typically needs to:
 
-- Thỏa thuận phiên bản TLS và bộ thuật toán phù hợp.
-- Xác thực danh tính máy chủ qua chuỗi chứng chỉ/tên hostname theo chính sách client.
-- Thiết lập khóa phiên để bảo vệ dữ liệu.
-- Thỏa thuận giao thức ứng dụng, thường thông qua **ALPN** cho HTTP/1.1 hoặc HTTP/2 trên TLS.
+- Negotiate a TLS version and compatible cipher suite.
+- Verify the server's identity via certificate chain/hostname per client policy.
+- Establish session keys to protect data.
+- Negotiate the application protocol, typically via **ALPN** for HTTP/1.1 or HTTP/2 over TLS.
 
-Không phải mọi quá trình TLS đều tốn cùng số lượt đi–về mạng. TLS 1.3, resumption và những điều kiện kết nối khác có thể thay đổi độ trễ; mTLS có thể cần xác thực thêm phía client.
+Not every TLS handshake takes the same number of network round trips. TLS 1.3, session resumption, and connection conditions alter latency; mTLS may require additional client-side authentication.
 
-### Phân biệt TLS error và TLS timeout
+### Distinguish TLS Errors from TLS Timeouts
 
-| Lỗi | Ví dụ nguyên nhân | Có nên tăng timeout? |
+| Error | Example cause | Should you increase timeout? |
 |---|---|---|
-| **Handshake timeout** | Server/mạng không hoàn tất handshake đúng hạn | Chỉ sau khi điều tra RTT, packet loss, tài nguyên và server |
-| **Certificate validation failed** | CA không tin cậy, chuỗi chứng chỉ lỗi | **Không**; sửa trust chain/chứng chỉ |
-| **Hostname mismatch** | Certificate không hợp tên host đang gọi | **Không**; sửa URL/chứng chỉ/cấu hình SNI |
-| **Certificate expired / not yet valid** | Thời hạn chứng chỉ hoặc đồng hồ hệ thống | **Không**; sửa chứng chỉ/thời gian |
-| **TLS protocol/cipher mismatch** | Client/server không thỏa thuận được | **Không**; cấu hình TLS tương thích, an toàn |
-| **Handshake alert từ server** | Chính sách/mTLS/thiết lập không phù hợp | Đọc TLS diagnostic, không mặc định là chậm |
+| **Handshake timeout** | Server/network fails to finish handshake in time | Only after investigating RTT, packet loss, resources, and server |
+| **Certificate validation failed** | Untrusted CA, broken certificate chain | **No**; fix trust chain/certificate |
+| **Hostname mismatch** | Certificate does not match the called hostname | **No**; fix URL/certificate/SNI config |
+| **Certificate expired / not yet valid** | Certificate validity window or system clock | **No**; fix certificate/clock |
+| **TLS protocol/cipher mismatch** | Client/server cannot agree | **No**; configure compatible, secure TLS |
+| **Handshake alert from server** | Policy/mTLS/incompatible setup | Read TLS diagnostics, do not assume slowness |
 
-**Không tắt kiểm tra chứng chỉ TLS** (ví dụ tùy chọn `-k`/`--insecure` của `curl`) chỉ để request “vượt qua lỗi”. Làm vậy có thể khiến client giao tiếp nhầm máy chủ và mất thuộc tính xác thực của HTTPS.
+**Do not disable TLS certificate checks** (such as `curl`'s `-k`/`--insecure` option) just to make a request "get past an error." Doing so can let the client talk to the wrong server and destroys HTTPS authentication guarantees.
 
-### SNI, hostname và proxy
+### SNI, Hostname, and Proxies
 
-Khi kết nối HTTPS, client có thể gửi **SNI** để server chọn cấu hình chứng chỉ cho hostname. Khi đi qua forward proxy, client có thể phải thiết lập **CONNECT tunnel** trước TLS tới origin. Vì vậy:
+When making an HTTPS connection, the client may send **SNI** so the server selects the certificate configuration for the hostname. When going through a forward proxy, the client may first establish a **CONNECT tunnel** before TLS to the origin. Therefore:
 
-- Có thể tồn tại **thời gian kết nối proxy** và **thời gian TLS tới origin**.
-- Nếu proxy trả `407 Proxy Authentication Required`, đó là **HTTP response của proxy**, không phải JSON lỗi của origin API.
-- Khi TLS được termination tại reverse proxy/load balancer, một hop khác từ proxy tới backend có timing và bảo mật riêng.
+- There can be both **proxy connect time** and **origin TLS time**.
+- If the proxy returns `407 Proxy Authentication Required`, that is an **HTTP response from the proxy**, not error JSON from the origin API.
+- When TLS is terminated at a reverse proxy/load balancer, the separate hop from proxy to backend has its own timing and security.
 
-**TLS thành công không đồng nghĩa API xử lý đúng**: server còn có thể trả `401`, `404`, `500` hoặc body không hợp contract.
+**Successful TLS does not mean the API handled the request properly**: the server can still return `401`, `404`, `500`, or a body violating the contract.
 
-## 6. Phản hồi: chờ response headers khác chờ hết body
+## 6. Response: Waiting for Response Headers vs. Waiting for the Full Body
 
-Sau khi client bắt đầu gửi HTTP request, có nhiều mốc cần phân biệt:
+After the client starts sending the HTTP request, several milestones must be distinguished:
 
-| Mốc | Ý nghĩa | Có đủ cho ứng dụng chưa? |
+| Milestone | Meaning | Sufficient for the application? |
 |---|---|---|
-| Gửi request headers xong | Server có thể đã biết method/URL/headers | Chưa chắc body request đã gửi xong |
-| Gửi request body xong | Upload hoàn tất ở phía client | Chưa chứng minh server đã xử lý |
-| Nhận response status/headers | Biết HTTP status và metadata | Thường chưa có đủ body |
-| Nhận byte body đầu tiên | Có tín hiệu nội dung bắt đầu đến | Chưa có JSON/file hoàn chỉnh |
-| Đọc body xong | Đã nhận byte response theo HTTP framing | Còn có thể cần giải nén/parse/validate |
-| Xử lý body xong | Có kết quả sử dụng được | Điểm kết thúc của nhiều thao tác ứng dụng |
+| Request headers sent | Server may know method/URL/headers | Request body may not be finished sending |
+| Request body sent | Upload finished on client side | Does not prove server finished processing |
+| Response status/headers received | HTTP status and metadata known | Usually does not include full body yet |
+| First body byte received | Signal that content has started arriving | Complete JSON/file not yet available |
+| Body read finished | Response bytes received per HTTP framing | May still need decompression/parsing/validation |
+| Body processing finished | Usable result obtained | Completion point for many application operations |
 
-**TTFB** (*time to first byte*) thường được công cụ định nghĩa là thời gian tới lúc bắt đầu nhận response từ server; không phải mọi công cụ đều tách được byte đầu tiên của headers và byte đầu tiên của body theo cùng cách.
+**TTFB** (*time to first byte*) is typically defined by tools as the time until the first response bytes start arriving from the server; not all tools separate the first header byte from the first body byte in the same way.
 
-Một response có status `200 OK` và `Content-Type: application/json` có thể gửi headers sau 200 ms rồi mất 8 giây để tải hết file/JSON. Nếu giao diện cần nội dung đầy đủ, thời gian hữu ích là **tới khi tải và parse xong**, không chỉ tới status.
+A response with `200 OK` and `Content-Type: application/json` can deliver headers in 200 ms and then take 8 seconds to download the whole file/JSON. If the UI needs the full content, the useful duration is **through download and parse completion**, not just until status arrival.
 
-### First-byte timeout, response timeout, read idle timeout
+### First-Byte Timeout, Response Timeout, Read Idle Timeout
 
-- **Response/header timeout:** giới hạn thời gian chờ nhận status/headers theo semantics thư viện.
-- **First-byte timeout:** trong một số thư viện là thời gian chờ byte phản hồi đầu tiên, nhưng mốc cụ thể có thể khác.
-- **Read idle timeout:** giới hạn khoảng **không nhận được dữ liệu** trên stream. Nếu server gửi đều đặn một byte trước hạn, body vẫn có thể mất rất lâu mà không bị idle timeout.
-- **Total request/operation deadline:** giới hạn thời gian từ điểm bắt đầu tới điểm kết thúc đã chọn, kể cả khi stream vẫn có tiến triển.
+- **Response/header timeout:** limits wait time for status/headers per library semantics.
+- **First-byte timeout:** in some libraries, time waiting for the first response byte, though exact milestone definitions vary.
+- **Read idle timeout:** limits intervals **with no data received** on the stream. If the server steadily trickles one byte before the limit expires, the body can still take a very long time without triggering an idle timeout.
+- **Total request/operation deadline:** limits total time from the chosen start point to the chosen end point, even while the stream keeps making progress.
 
-Không nên sử dụng duy nhất `read idle timeout` để bảo đảm file tải xong trong 3 giây; một stream chậm liên tục có thể vượt mục tiêu.
+Never rely solely on `read idle timeout` to guarantee a file finishes downloading in 3 seconds; a continuously slow stream can exceed that target.
 
-## 7. Ví dụ: kết nối nhanh nhưng response chậm
+## 7. Example: Fast Connection, Slow Response
 
-Giả sử client đo:
+Suppose a client measures:
 
 ```text
 DNS resolved:             25 ms
@@ -230,47 +230,47 @@ Response body complete: 2,950 ms
 JSON parsed:            2,970 ms
 ```
 
-Các mốc đều tính từ khi bắt đầu. Giai đoạn **DNS + TCP + TLS** hoàn tất trong 160 ms, trong khi phần lớn thời gian nằm giữa **gửi request** và **nhận response**. Các nguyên nhân khả dĩ gồm:
+All milestones are measured from the start. **DNS + TCP + TLS** completed in 160 ms, while most of the time sits between **sending the request** and **receiving the response**. Possible causes include:
 
-- Request đang xếp hàng ở gateway/server.
-- Server chờ connection pool/lock hoặc truy vấn DB.
-- Downstream service chậm hoặc retry.
-- Proxy áp dụng xử lý thêm trước khi trả headers.
-- Request body chưa được server đọc hết hoặc client chưa gửi hết nếu measurement sai mốc.
+- The request is queuing at the gateway/server.
+- The server is waiting on a connection pool/lock or DB query.
+- A downstream service is slow or retrying.
+- A proxy is performing extra processing before returning headers.
+- The server has not finished reading the request body, or the client has not finished sending it if measured at the wrong milestone.
 
-**Tăng `connect timeout` không cải thiện trường hợp này**, vì kết nối đã thành công. Phải điều tra server-side trace, gateway queue, upstream call và response timing.
+**Increasing `connect timeout` will not improve this case**, because the connection already succeeded. Investigate server-side traces, gateway queues, upstream calls, and response timing.
 
-Ngược lại, nếu `DNS = 2,5 giây` và sau đó TCP/TLS/server đều nhanh, tối ưu DB sẽ không giải quyết nguyên nhân gốc. Cần nhìn vào resolver/cache, network path và cách thiết lập thời gian chờ lookup.
+Conversely, if `DNS = 2.5 seconds` while TCP/TLS/server are all fast, optimizing the DB will not fix the root cause. Look at the resolver/cache, network path, and lookup wait settings.
 
-## 8. Đặt giới hạn theo pha nhưng vẫn có deadline tổng
+## 8. Setting Per-Phase Limits While Keeping an Overall Deadline
 
-Một chính sách minh họa cho **thao tác logic GET** có ngân sách **3 giây**:
+An illustrative policy for a **logical GET operation** with a **3-second** budget:
 
-| Pha | Giới hạn cục bộ ví dụ | Lưu ý |
+| Phase | Example local limit | Note |
 |---|---:|---|
-| Pool acquisition | 200 ms | Không phải tất cả client đều có setter riêng |
-| DNS resolution | 400 ms | Chỉ nếu resolver/client hỗ trợ |
-| Connect + TLS | 700 ms | Một số client gom toàn bộ “connection phase” |
-| Chờ response headers | 1.500 ms | Phải xét thời gian đã tiêu thụ trước đó |
-| Read idle | 500 ms giữa các đợt dữ liệu | **Không** phải hạn hoàn tất body |
-| **Overall operation deadline** | **3.000 ms** | Tính qua mọi pha, retry, redirect và parse |
+| Pool acquisition | 200 ms | Not all clients expose a separate setter |
+| DNS resolution | 400 ms | Only if resolver/client supports it |
+| Connect + TLS | 700 ms | Some clients group the whole "connection phase" |
+| Wait for response headers | 1,500 ms | Must account for previously elapsed time |
+| Read idle | 500 ms between data bursts | **Not** a full-body completion limit |
+| **Overall operation deadline** | **3,000 ms** | Measured across all phases, retries, redirects, and parsing |
 
-Đừng cộng các hạn mức thành 200 + 400 + 700 + 1.500 + ... rồi coi tổng là deadline: timeout từng pha chỉ là **trần tối đa nếu pha xuất hiện**; có pha không xảy ra hoặc chồng nhau. Cách chắc chắn hơn là dùng **deadline chung** làm giới hạn cao nhất.
+Do not add the limits up as 200 + 400 + 700 + 1,500 + ... and treat the sum as the deadline: per-phase timeouts are only **maximum ceilings if a phase occurs**; some phases are skipped or overlap. A safer approach is to enforce a **shared deadline** as the upper bound.
 
-### Ngân sách giảm dần
+### Decreasing Budget
 
 ```text
 remaining = overallBudget - elapsedSinceStart
 phaseTimeout = min(phaseCap, remaining - safetyMargin)
 ```
 
-Nếu phần còn lại không đủ, không nên khởi động pha mới với timeout đầy đủ. Chẳng hạn sau một redirect, 2.600 ms đã trôi qua trong budget 3.000 ms thì **không được lại cấp connect timeout 700 ms cộng response timeout 1.500 ms**.
+If remaining time is insufficient, do not start a new phase with a full timeout. For instance, if 2,600 ms of a 3,000 ms budget has elapsed after a redirect, **do not grant another 700 ms connect timeout plus 1,500 ms response timeout**.
 
-Trong cùng tiến trình, dùng **monotonic clock** để đo elapsed: Java `System.nanoTime()` hoặc JavaScript `performance.now()`. Tránh dùng đồng hồ tường cho elapsed vì đồng hồ hệ thống có thể bị điều chỉnh.
+Within a single process, use a **monotonic clock** to measure elapsed time: Java `System.nanoTime()` or JavaScript `performance.now()`. Avoid wall clocks for elapsed time because the system clock can be adjusted.
 
-## 9. Kết nối tái sử dụng làm thay đổi timeline
+## 9. Connection Reuse Changes the Timeline
 
-Ở một lần gọi GET đầu tiên, client có thể tốn thời gian DNS/TCP/TLS. Với một lần gọi GET thứ hai tới cùng origin, nếu client có kết nối phù hợp chưa bị đóng:
+On a first GET call, the client may pay DNS/TCP/TLS costs. On a second GET call to the same origin, if the client has a suitable open connection:
 
 ```text
 Request A (cold):
@@ -280,53 +280,53 @@ Request B (warm):
   reuse established connection → GET → response
 ```
 
-Do đó **latency cold request** và **warm request** có thể khác đáng kể, dù server xử lý cả hai giống nhau.
+Consequently, **cold request latency** and **warm request latency** can differ substantially, even when the server processes both identically.
 
-Những điều cần nhớ:
+Things to keep in mind:
 
-- HTTP/1.1 có persistent connections; nhiều HTTP client dùng connection pool.
-- HTTP/2 thường multiplex nhiều request/response stream trên một connection.
-- HTTP/3 cũng có multiplexing stream trên QUIC.
-- Connection reuse chịu giới hạn idle timeout, connection lifetime, keepalive, server `GOAWAY` hoặc thay đổi mạng.
-- Connection tưởng còn sống có thể bị server/proxy đóng. Client sẽ phát hiện lỗi khi thử sử dụng; retry có an toàn hay không phụ thuộc request semantics.
-- Client có thể cần DNS/connect/TLS mới sau redirect tới origin khác hoặc khi pool không có connection phù hợp.
+- HTTP/1.1 supports persistent connections; many HTTP clients use connection pools.
+- HTTP/2 commonly multiplexes multiple request/response streams over one connection.
+- HTTP/3 also multiplexes streams over QUIC.
+- Connection reuse is subject to idle timeouts, connection lifetimes, keepalives, server `GOAWAY`, or network changes.
+- A connection believed to be alive may have been closed by the server/proxy. The client discovers the error when attempting to use it; whether retrying is safe depends on request semantics.
+- The client may need fresh DNS/connect/TLS after a redirect to another origin or when the pool lacks a suitable connection.
 
-**Metric gần 0 cho DNS/TCP/TLS không nhất thiết là hệ thống đo lỗi**; nó có thể là kết quả cache/reuse. Khi đo performance, hãy phân biệt cold start, warm call, proxy và HTTP version.
+**Near-zero metrics for DNS/TCP/TLS are not necessarily broken measurements**; they can be the result of caching/reuse. When measuring performance, distinguish cold starts, warm calls, proxies, and HTTP versions.
 
-## 10. So sánh timeout với HTTP status
+## 10. Comparing Timeouts with HTTP Statuses
 
-Đây là ranh giới then chốt: **timeout trước khi nhận response không tự sinh ra HTTP status code**.
+This is a critical boundary: **a timeout before receiving a response does not automatically generate an HTTP status code**.
 
-| Tình huống | Client có HTTP status từ origin không? | Tín hiệu thường thấy |
+| Situation | Does client get an HTTP status from origin? | Typical signal |
 |---|---|---|
-| DNS không phân giải được host | Không | DNS exception / name resolution error |
-| TCP connect thất bại | Không | Connection refused, unreachable hoặc connect timeout |
-| TLS handshake thất bại | Không | TLS/certificate exception |
-| Client hết hạn khi chờ response | Có thể chưa | Local timeout exception/abort |
-| Proxy hết hạn chờ upstream | Có thể có response từ proxy | `504 Gateway Timeout` |
-| Server không nhận đủ request đúng hạn | Có thể nhận response từ server | `408 Request Timeout` |
-| Server quá tải/tạm không phục vụ | Có thể | `503 Service Unavailable` |
-| Gateway nhận response upstream không hợp lệ | Có thể | `502 Bad Gateway` |
-| Response headers đã nhận nhưng body bị cắt | Có status nhưng body không trọn vẹn | I/O stream/framing error |
-| API xử lý thành công | Có | `2xx` theo hợp đồng, nếu response tới client |
+| Host cannot be resolved via DNS | No | DNS exception / name resolution error |
+| TCP connect fails | No | Connection refused, unreachable, or connect timeout |
+| TLS handshake fails | No from origin | TLS/certificate exception |
+| Client expires waiting for response | Possibly none yet | Local timeout exception/abort |
+| Proxy expires waiting for upstream | Possibly response from proxy | `504 Gateway Timeout` |
+| Server did not receive full request in time | Possibly response from server | `408 Request Timeout` |
+| Server overloaded/temporarily unavailable | Possibly | `503 Service Unavailable` |
+| Gateway receives invalid upstream response | Possibly | `502 Bad Gateway` |
+| Response headers received, body truncated | Status exists, body incomplete | I/O stream/framing error |
+| API succeeds | Yes | `2xx` per contract, if response reaches client |
 
 ### `408 Request Timeout`
 
-`408` thường do **server chưa nhận được request đầy đủ** trong thời gian nó sẵn sàng chờ; không phải status được Java HttpClient tự thêm vào khi DNS hoặc connect timeout.
+`408` usually occurs because the **server did not receive a complete request** within the time it was prepared to wait; it is not a status that Java HttpClient synthesizes on a DNS or connect timeout.
 
 ### `504 Gateway Timeout`
 
-`504` là response của gateway/proxy khi nó không nhận được phản hồi từ upstream đúng hạn. Lỗi này **không chứng minh** ứng dụng upstream chưa hoàn tất tác dụng phụ; với POST, request có thể đã được xử lý nhưng response không tới kịp.
+`504` is a response from a gateway/proxy when it did not receive a timely response from upstream. This error **does not prove** the upstream application failed to complete side effects; for a POST, the request may have been processed while the response did not arrive in time.
 
-### `503` và `502`
+### `503` and `502`
 
-`503 Service Unavailable` thường thể hiện tình trạng không sẵn sàng tạm thời, ví dụ quá tải/bảo trì, **không tự đồng nghĩa timeout**. `502 Bad Gateway` là gateway nhận phản hồi không hợp lệ từ upstream; không phải tên gọi chung cho mọi connect/TLS timeout.
+`503 Service Unavailable` typically indicates temporary unavailability, such as overload or maintenance, and is **not automatically synonymous with a timeout**. `502 Bad Gateway` means the gateway received an invalid response from upstream; it is not a generic label for every connect/TLS timeout.
 
-HTTP status `2xx` cũng không bảo đảm body đã tải hoàn chỉnh: kết nối có thể đứt sau headers. Cần kiểm tra đầy đủ byte/body trước khi deserialize và sử dụng.
+Even a `2xx` HTTP status does not guarantee the body downloaded completely: the connection can drop after headers. Verify complete bytes/body before deserializing and using data.
 
-## 11. Đo thực tế bằng `curl`: các mốc DNS, connect, TLS và response
+## 11. Measuring in Practice with `curl`: DNS, Connect, TLS, and Response Milestones
 
-`curl` cung cấp nhóm metric timing phù hợp để **phân tách hiện tượng** trước khi đi sâu vào tracing server. Ví dụ cho một URL minh họa:
+`curl` provides a set of timing metrics well-suited to **isolating symptoms** before diving into server tracing. Example for an illustrative URL:
 
 ```bash
 curl --silent --show-error \
@@ -337,21 +337,21 @@ curl --silent --show-error \
   'https://api.example.test/orders/42'
 ```
 
-Host `api.example.test` không phải endpoint thật để gọi trong ví dụ; thay bằng máy chủ bạn có quyền kiểm thử. Cú pháp `/dev/null` phù hợp môi trường Unix/Bash; trong Windows có thể đổi đích xuất phù hợp (như `NUL`).
+The host `api.example.test` is not a real endpoint to call in this example; replace it with a server you are authorized to test. The `/dev/null` syntax fits Unix/Bash environments; on Windows use an appropriate output target (such as `NUL`).
 
-### Những metric này có nghĩa gì?
+### What Do These Metrics Mean?
 
-| Biến `curl --write-out` | Nội dung đo chủ yếu |
+| `curl --write-out` variable | Primarily measures |
 |---|---|
-| `time_namelookup` | Từ đầu tới lúc hoàn thành bước phân giải tên |
-| `time_connect` | Từ đầu tới lúc hoàn thành thiết lập kết nối transport theo cách curl đo |
-| `time_appconnect` | Từ đầu tới lúc hoàn thành TLS/SSH handshake hoặc kết nối ứng dụng tương ứng; với HTTPS thường dùng để quan sát TLS |
-| `time_pretransfer` | Từ đầu tới thời điểm sắp bắt đầu transfer theo semantics curl |
-| `time_starttransfer` | Từ đầu tới byte phản hồi đầu tiên theo semantics curl (thường gọi TTFB) |
-| `time_total` | Tổng thời gian của transfer mà curl đo |
-| `http_code` | HTTP response code nếu có; không tự hiện status hợp lệ khi DNS/TLS lỗi trước response |
+| `time_namelookup` | From start until name resolution completes |
+| `time_connect` | From start until transport connection establishment completes as curl measures it |
+| `time_appconnect` | From start until TLS/SSH handshake or corresponding app-level connect completes; for HTTPS, typically used to observe TLS |
+| `time_pretransfer` | From start until just before transfer begins per curl semantics |
+| `time_starttransfer` | From start until the first response byte per curl semantics (often called TTFB) |
+| `time_total` | Total duration of the transfer as curl measures it |
+| `http_code` | HTTP response code if available; does not produce a valid status when DNS/TLS fails before a response |
 
-**Các số `time_*` là mốc tích lũy từ đầu**, không phải duration của từng pha riêng để đem cộng tất cả. Khi một kết nối HTTPS mới điển hình không qua proxy và các giai đoạn tuần tự:
+**The `time_*` values are cumulative timestamps from the start**, not standalone phase durations to be summed together. For a typical fresh HTTPS connection without a proxy and with sequential phases:
 
 ```text
 dnsDuration       ≈ time_namelookup
@@ -362,23 +362,23 @@ waitToFirstByte   ≈ time_starttransfer - time_pretransfer
 downloadDuration  ≈ time_total - time_starttransfer
 ```
 
-Đây chỉ là **xấp xỉ khi mốc đo có ý nghĩa theo cấu hình đó**. Với proxy, DNS cache, HTTPS tunnel, QUIC, connection reuse, redirect hay HTTP/2 multiplexing, các phép trừ có thể không phản ánh một pha vật lý tách biệt.
+These are only **approximations when the milestones match that configuration**. With proxies, DNS caching, HTTPS tunnels, QUIC, connection reuse, redirects, or HTTP/2 multiplexing, simple subtractions may not reflect separate physical phases.
 
-### `--connect-timeout` và `--max-time` khác nhau
+### `--connect-timeout` vs. `--max-time`
 
 ```bash
 curl --connect-timeout 1 --max-time 3 \
   'https://api.example.test/orders/42'
 ```
 
-- `--connect-timeout 1` giới hạn **connection phase** theo semantics curl; với HTTPS pha đó thường bao gồm DNS, thiết lập transport và handshake bảo mật cần thiết.
-- `--max-time 3` giới hạn thời gian của **transfer**. Nó rộng hơn connect timeout và bao gồm việc chờ response/tải body trong phạm vi transfer.
-- `curl` thường trả exit code **28** khi chạm timeout; đó là **mã lỗi công cụ**, **không phải HTTP status 28**.
-- Khi dùng `--retry`, phải xem semantics của `--max-time` theo từng attempt/transfer và cơ chế `--retry-max-time`; đừng tự suy rằng tổng nhiều retry chắc chắn dừng trong đúng 3 giây.
+- `--connect-timeout 1` bounds the **connection phase** per curl semantics; for HTTPS this typically covers DNS, transport setup, and the necessary security handshake.
+- `--max-time 3` bounds the duration of the **transfer**. It is broader than connect timeout and covers waiting for the response/downloading the body within the transfer.
+- `curl` typically returns exit code **28** on timeout; that is a **tool error code**, **not HTTP status 28**.
+- When using `--retry`, check the semantics of `--max-time` per attempt/transfer and `--retry-max-time`; do not assume multiple retries are guaranteed to stop in exactly 3 seconds total.
 
-Chỉ tăng `--connect-timeout` không giúp response chậm nếu connect đã thành công. Ngược lại, nếu DNS/chặng TLS chậm hơn một giây, `--connect-timeout 1` có thể cắt request trước khi server nhận HTTP request.
+Simply raising `--connect-timeout` will not help a slow response if connect already succeeded. Conversely, if DNS/TLS takes longer than 1 second, `--connect-timeout 1` can abort the request before the server ever receives the HTTP request.
 
-### Đo first byte so với tải hết body
+### Measuring First Byte vs. Full Body Download
 
 ```bash
 curl --silent --show-error \
@@ -387,15 +387,15 @@ curl --silent --show-error \
   'https://api.example.test/export/large'
 ```
 
-Nếu TTFB ~0,2 giây nhưng total ~8 giây, phần chậm có thể là **download/body streaming**. Nếu TTFB ~7,8 giây và total ~8 giây, hãy ưu tiên điều tra **xử lý trước khi gửi response** (gateway queue, upstream, DB), nhưng vẫn kiểm tra upload và transport.
+If TTFB is ~0.2 s while total is ~8 s, the slow part is likely **download/body streaming**. If TTFB is ~7.8 s and total is ~8 s, prioritize investigating **processing before sending the response** (gateway queue, upstream, DB), while still checking upload and transport.
 
-### Giới hạn tốc độ/idle khác total timeout
+### Speed/Idle Limits Differ from Total Timeout
 
-`curl` hỗ trợ các tùy chọn low-speed như `--speed-limit` và `--speed-time` để phát hiện transfer quá chậm trong một khoảng thời gian, khác **`--max-time`**. Một stream có dữ liệu nhỏ xuất hiện định kỳ vẫn có thể kéo dài lâu nếu không có total deadline.
+`curl` supports low-speed options like `--speed-limit` and `--speed-time` to detect transfers that stay too slow over an interval, which is distinct from **`--max-time`**. A stream sending small amounts of data periodically can still drag on for a long time without a total deadline.
 
-## 12. Thực hành quan sát với HTTP/1.1, HTTP/2 và proxy
+## 12. Observing HTTP/1.1, HTTP/2, and Proxies in Practice
 
-Dùng hai lần gọi nối tiếp có thể giúp so sánh, nhưng cần diễn giải kết quả cẩn thận:
+Running two sequential calls can help compare behavior, though results must be interpreted carefully:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -409,51 +409,51 @@ curl --http2 --silent --show-error \
   'https://api.example.test/orders/42'
 ```
 
-Hai lệnh trên **không phải phép thử kiểm soát hoàn hảo**: DNS cache, TLS resumption, thay đổi tải server và khác biệt connection reuse có thể khiến lần thứ hai nhanh hơn hoặc chậm hơn. `--http2` còn phụ thuộc build curl, ALPN và khả năng server; hãy kiểm tra giao thức **thực sự được thương lượng**, không chỉ cờ đã yêu cầu.
+These two commands are **not a perfectly controlled experiment**: DNS caching, TLS resumption, server load shifts, and connection reuse differences can make the second run faster or slower. `--http2` also depends on the curl build, ALPN, and server capability; check the protocol **actually negotiated**, not just the flag requested.
 
-Để log giao thức và chi tiết kết nối có thể dùng:
+To log protocol and connection details:
 
 ```bash
 curl --verbose \
   'https://api.example.test/orders/42'
 ```
 
-Verbose có thể ghi hostname, proxy, kết nối, chứng chỉ, ALPN và response headers tùy phiên bản/cấu hình. Tránh đưa trace chứa `Authorization`, cookie, token URL hoặc dữ liệu cá nhân vào báo cáo công khai.
+Verbose output may log hostnames, proxies, connections, certificates, ALPN, and response headers depending on version and configuration. Avoid putting traces containing `Authorization`, cookies, URL tokens, or personal data into public reports.
 
-### HTTP/2 có thể tái sử dụng một kết nối
+### HTTP/2 Can Reuse a Single Connection
 
-Một client HTTP/2 gửi nhiều request đồng thời trên một connection có thể không xuất hiện một TLS handshake riêng cho từng request. Điều này không có nghĩa “TLS không được sử dụng”: connection đã được bảo vệ từ trước.
+An HTTP/2 client sending many concurrent requests over one connection may show no separate TLS handshake per request. This does not mean "TLS was not used": the connection was already secured beforehand.
 
-### Khi có proxy, đo lại theo topology
+### With a Proxy, Measure According to Topology
 
-Nếu sử dụng forward proxy, một phép đo có thể gồm:
+If using a forward proxy, a measurement may include:
 
 ```text
 Client
-  ├─ DNS/Connect tới proxy (tùy cấu hình)
-  ├─ CONNECT tunnel tới origin
-  ├─ TLS tới origin qua tunnel
+  ├─ DNS/Connect to proxy (depending on config)
+  ├─ CONNECT tunnel to origin
+  ├─ TLS to origin over tunnel
   └─ HTTP request/response
 ```
 
-Có proxy thực hiện DNS cho origin, có cấu hình client tự phân giải; cách đo và các mã lỗi thay đổi. Với reverse proxy/API gateway, người dùng có thể đã kết nối tốt tới gateway nhưng gateway gặp DNS/connect/TLS timeout khi gọi backend. Khi đó người dùng có thể nhận **`502` hoặc `504`** từ gateway dù pha connect ở client rất nhanh.
+Some proxies perform origin DNS resolution while other setups resolve on the client; measurements and error codes vary. With a reverse proxy/API gateway, the client may connect cleanly to the gateway while the gateway hits a DNS/connect/TLS timeout calling the backend. The user may then receive **`502` or `504`** from the gateway even though client-side connect was very fast.
 
-## 13. Trình duyệt: dùng Network và Resource Timing
+## 13. Browsers: Using Network and Resource Timing
 
-Trong Chrome/Edge/Firefox, **Developer Tools → Network** thường hiển thị một waterfall gồm các khoảng như Queueing/Stalled, DNS, Initial connection, SSL, Request sent, Waiting (TTFB), Content Download. Tên metric và cách tính có thể khác nhau giữa trình duyệt và phiên bản.
+In Chrome/Edge/Firefox, **Developer Tools → Network** typically displays a waterfall containing intervals such as Queueing/Stalled, DNS, Initial connection, SSL, Request sent, Waiting (TTFB), and Content Download. Metric names and calculation rules vary across browsers and versions.
 
-Khi điều tra:
+When investigating:
 
-1. Xác định **URL thật**, method, status cuối và có redirect không.
-2. Xem request có bị **blocked/queued** trước DNS không.
-3. Kiểm tra có phát sinh **DNS lookup** và **connection** mới không; nếu không, có thể cache/reuse.
-4. Nếu TLS chậm/lỗi, kiểm tra chứng chỉ, SNI, proxy, ALPN, handshake và network.
-5. Xem **Waiting/TTFB** so với **Content Download** để tách server wait và tải body.
-6. Xem response `Content-Type` trước khi parse JSON; nếu redirect tới trang đăng nhập HTML, lỗi JSON parser không chứng minh mạng bị timeout.
+1. Identify the **actual URL**, method, final status, and whether redirects occurred.
+2. Check if the request was **blocked/queued** before DNS.
+3. Check whether a fresh **DNS lookup** and **connection** occurred; if not, caching/reuse may apply.
+4. If TLS is slow/failing, inspect certificate, SNI, proxy, ALPN, handshake, and network.
+5. Compare **Waiting/TTFB** against **Content Download** to separate server wait from body download.
+6. Check response `Content-Type` before parsing JSON; if redirected to an HTML login page, a JSON parser error does not prove a network timeout.
 
 ### PerformanceResourceTiming
 
-JavaScript trong trình duyệt có thể truy vấn các mốc thời gian (khi trình duyệt cung cấp đủ quyền quan sát):
+Browser JavaScript can query timing milestones (when the browser grants sufficient observation permissions):
 
 ```javascript
 const url = "/api/orders/42";
@@ -480,40 +480,40 @@ if (timing) {
 console.log(response.status, body.length);
 ```
 
-**Các mốc này không phải lúc nào cũng có đầy đủ hoặc diễn giải như một lần DNS/TCP/TLS mới**:
+**These milestones are not always fully populated or interpretable as a fresh DNS/TCP/TLS cycle**:
 
-- Kết nối tái sử dụng, bộ nhớ cache, service worker hoặc cơ chế preload có thể khiến một số khoảng bằng 0 hoặc không hiện ra.
-- Với tài nguyên **cross-origin**, trình duyệt có thể hạn chế timing chi tiết trừ khi server cung cấp `Timing-Allow-Origin` phù hợp.
-- Quyền riêng tư, độ chính xác timer và policy của browser có thể làm tròn/che metric.
-- `body.length` đếm UTF-16 code unit của JavaScript string, không phải số byte của response trên mạng.
-- `responseStart - requestStart` không chỉ là CPU time của server: nó có thể gồm thời gian truyền request, mạng, proxy, queue và xử lý.
+- Connection reuse, caches, service workers, or preloading can cause some intervals to be 0 or omitted.
+- For **cross-origin** resources, the browser may restrict detailed timing unless the server sends an appropriate `Timing-Allow-Origin`.
+- Privacy policies, timer precision, and browser policies may coarsen or mask metrics.
+- `body.length` counts UTF-16 code units of the JavaScript string, not bytes on the network.
+- `responseStart - requestStart` is not solely server CPU time: it can include request transmission, network, proxy, queuing, and processing.
 
-### Header `Server-Timing` hỗ trợ phân tích
+### The `Server-Timing` Header Aids Breakdown
 
-Một server có thể gửi:
+A server may send:
 
 ```http
 Server-Timing: app;dur=120, db;dur=45
 ```
 
-Đây là telemetry tùy chọn **do server công bố**, không phải các giai đoạn DNS/TCP/TLS được browser tự tính từ header. Nếu có thể truy cập theo policy, nó giúp phân tích latency phía server. Không mặc định mọi server đều trả `Server-Timing`, và không đưa chi tiết nội bộ nhạy cảm không cần thiết vào header công khai.
+This is optional telemetry **advertised by the server**, not DNS/TCP/TLS stages computed by the browser from the header. When accessible under policy, it helps break down server-side latency. Do not assume every server returns `Server-Timing`, and do not expose unnecessary sensitive internal details in public headers.
 
-## 14. Java 11 HttpClient: timeout nào thực sự có sẵn?
+## 14. Java 11 HttpClient: Which Timeouts Actually Exist?
 
-Java `java.net.http.HttpClient` là ví dụ tốt để thấy **sự khác nhau giữa API timeout của thư viện và mọi pha mạng**.
+Java's `java.net.http.HttpClient` is a good example showing **the difference between a library's timeout APIs and every network phase**.
 
-| API Java | Phạm vi liên quan | Điều không nên giả định |
+| Java API | Related scope | What not to assume |
 |---|---|---|
-| `HttpClient.Builder.connectTimeout(Duration)` | Timeout để thiết lập **kết nối mới** theo semantics của Java HttpClient | Không phải giới hạn toàn request, không áp dụng y nguyên cho connection reused |
-| `HttpRequest.Builder.timeout(Duration)` | Giới hạn thời gian xử lý **một HTTP request** theo semantics của API | Không phải deadline chung cho nhiều retry/redirect ở tầng ứng dụng |
-| `HttpConnectTimeoutException` | Timeout khi thiết lập kết nối | Không phải DNS-specific exception phổ quát |
-| `HttpTimeoutException` | Request timeout theo Java HttpClient | Không bảo đảm server đã hủy tác dụng phụ |
-| `SSLHandshakeException` | TLS handshake thất bại | Không phải mọi handshake failure đều là timeout |
-| `IOException`/cause chain | Kết nối bị đóng, DNS/network hoặc stream lỗi | Không được ép mọi IOException thành HTTP `504` |
+| `HttpClient.Builder.connectTimeout(Duration)` | Timeout to establish a **new connection** per Java HttpClient semantics | Not a whole-request limit, does not apply identically to reused connections |
+| `HttpRequest.Builder.timeout(Duration)` | Limits processing time of **one HTTP request** per API semantics | Not a shared deadline across multiple app-level retries/redirects |
+| `HttpConnectTimeoutException` | Timeout during connection establishment | Not a universal DNS-specific exception |
+| `HttpTimeoutException` | Request timeout per Java HttpClient | Does not guarantee the server cancelled side effects |
+| `SSLHandshakeException` | TLS handshake failure | Not every handshake failure is a timeout |
+| `IOException`/cause chain | Closed connection, DNS/network or stream error | Never force every IOException into HTTP `504` |
 
-API Java 11 chuẩn **không có các builder setter công khai riêng** cho tất cả pha: `dnsTimeout`, `tlsHandshakeTimeout`, `firstByteTimeout`, `readIdleTimeout`. Một số pha được giám sát bởi timeout chung/connection timeout theo cách triển khai, nhưng ứng dụng **không nên tự gán semantics mà API không công bố**.
+The standard Java 11 API **does not have separate public builder setters** for every phase: `dnsTimeout`, `tlsHandshakeTimeout`, `firstByteTimeout`, `readIdleTimeout`. Some phases are governed by the overall/connect timeout depending on the implementation, but applications **should not ascribe semantics the API does not declare**.
 
-### Ví dụ gọi GET với giới hạn connect và request
+### Example GET Call with Connect and Request Limits
 
 ```java
 import java.io.IOException;
@@ -576,21 +576,21 @@ public class HttpTimeoutPhasesExample {
 }
 ```
 
-Mã dùng Java 11+ và endpoint minh họa `api.example.test`, không phải dịch vụ thực tế. Để thử trong mạng của bạn, thay URI bằng host hợp lệ. Việc `send` ném exception cũng có thể xảy ra do nguyên nhân mạng mà lớp/cause bên dưới cần được log an toàn.
+This code uses Java 11+ and the illustrative endpoint `api.example.test`, not a live service. To test in your network, replace the URI with a valid host. `send` can also throw exceptions for network causes whose underlying class/cause should be logged safely.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- `HttpConnectTimeoutException` là **subclass** của `HttpTimeoutException`, nên đặt `catch` cụ thể trước.
-- `BodyHandlers.ofByteArray()` thu body vào bộ nhớ và phù hợp response nhỏ; với file lớn nên dùng streaming và giới hạn tài nguyên.
-- Thông số `timeout(Duration.ofSeconds(3))` dành cho **request này**, không tự đếm thời gian một chuỗi retry do ứng dụng tự viết.
-- Nếu dùng `BodyHandlers.ofInputStream()`, phương thức `send` có thể trả về khi input stream còn phải đọc; **deadline đọc stream bên ngoài** vẫn cần được quản lý.
-- `SSLHandshakeException` có thể phản ánh certificate/trust/protocol mismatch; tăng thời gian chờ thường **không sửa được** các lỗi cấu hình này.
-- Trên request tái dùng connection, `connectTimeout` không có lý do phải chạy như khi mở connection mới.
-- Để biết **DNS, TCP, TLS, response** mỗi pha mất bao nhiêu, cần phép đo bổ sung ở tầng client/network/proxy; `HttpClient` không trả sẵn toàn bộ breakdown đó.
+- `HttpConnectTimeoutException` is a **subclass** of `HttpTimeoutException`, so place the specific `catch` first.
+- `BodyHandlers.ofByteArray()` collects the body in memory and suits small responses; for large files use streaming and resource limits.
+- `timeout(Duration.ofSeconds(3))` applies to **this request**, and does not automatically count time across an application-written retry loop.
+- When using `BodyHandlers.ofInputStream()`, `send` may return while the input stream still needs to be read; an **external stream-reading deadline** still needs to be managed.
+- `SSLHandshakeException` may reflect a certificate/trust/protocol mismatch; increasing wait time usually **cannot fix** these configuration errors.
+- On a request reusing a connection, `connectTimeout` has no reason to execute as it would when opening a new connection.
+- To know how long **DNS, TCP, TLS, and response** each took, additional client/network/proxy instrumentation is needed; `HttpClient` does not return that full breakdown out of the box.
 
-### Chặn kết quả muộn bằng deadline tổng
+### Preventing Late Results with an Overall Deadline
 
-Nếu ứng dụng có cả thao tác A rồi B, mỗi request 3 giây, tổng có thể vượt 3 giây. Cách tiếp cận:
+If an application performs operation A then B, each with 3 seconds, the total can exceed 3 seconds. Approach:
 
 ```java
 import java.time.Duration;
@@ -598,7 +598,7 @@ import java.time.Duration;
 long started = System.nanoTime();
 long budgetNanos = Duration.ofSeconds(3).toNanos();
 
-// Trước mỗi request tiếp theo:
+// Before each subsequent request:
 long elapsed = System.nanoTime() - started;
 long remaining = budgetNanos - elapsed;
 
@@ -607,14 +607,14 @@ if (remaining <= 0) {
 }
 
 Duration nextRequestTimeout = Duration.ofNanos(remaining);
-// Đặt request.timeout(nextRequestTimeout) trong builder của attempt sau.
+// Set request.timeout(nextRequestTimeout) in the next attempt's builder.
 ```
 
-Cách này minh họa **deadline chia sẻ**. Để bảo vệ thêm, mỗi pha vẫn cần giới hạn cục bộ và margin; không để phần đọc body bằng stream, parse nặng, backoff hoặc công việc downstream chạy vượt tổng ngân sách.
+This illustrates a **shared deadline**. For additional protection, each phase still needs local limits and margin; do not allow stream body reads, heavy parsing, backoff, or downstream work to overrun the overall budget.
 
-## 15. TLS và DNS lỗi không phải HTTP response: cách log và xử lý
+## 15. TLS and DNS Errors Are Not HTTP Responses: Logging and Handling
 
-Nên ghi **loại thất bại** thay vì gom tất cả thành chuỗi “HTTP 500”. Một cấu trúc log/metric hữu ích:
+Log the **failure kind** rather than collapsing everything into the string "HTTP 500". A useful log/metric structure:
 
 ```text
 operation=loadOrder
@@ -628,46 +628,46 @@ http_status=none
 request_id=...
 ```
 
-Ở đây `http_status=none` là **giá trị minh họa của hệ thống logging**, không phải header/status HTTP thực. Nếu lỗi diễn ra trước khi nhận response, có thể **không có status code nào** để ghi.
+Here `http_status=none` is an **illustrative logging system value**, not an actual HTTP header/status. If failure occurs before receiving a response, there may be **no status code** to record.
 
-### Tách timeout, failure nhanh và lỗi nghiệp vụ
+### Separate Timeouts, Fast Failures, and Business Errors
 
-| Lỗi | Hướng chẩn đoán | Có nên retry nguyên request? |
+| Error | Diagnostic direction | Should you retry the identical request? |
 |---|---|---|
-| DNS timeout tạm | Resolver, network, DNS cache, giới hạn lookup | Có thể khi còn budget và theo chính sách |
-| NXDOMAIN do hostname sai | URL/cấu hình DNS | Thường không; sửa hostname |
-| Connection refused | Service/port/firewall hoặc readiness | Retry giới hạn có thể hữu ích nếu tạm |
-| Connect timeout | IP/route/firewall/packet loss | Có thể thử địa chỉ khác/retry có kiểm soát |
-| Certificate hostname mismatch | URL/certificate/SNI | Không; sửa cấu hình |
-| TLS handshake timeout | RTT/packet loss/proxy/server TLS | Có thể sau khi xác định tính tạm thời |
-| HTTP `401`/`403` | Authentication/authorization | Không retry mù |
-| HTTP `429` | Rate limit | Tôn trọng `Retry-After` và quota |
-| HTTP `504` | Gateway không nhận upstream đúng hạn | Tính idempotency/ambiguous outcome |
-| HTTP `400` | Input sai cú pháp | Không tự retry body y nguyên |
+| Transient DNS timeout | Resolver, network, DNS cache, lookup limits | Possible if budget remains and policy permits |
+| NXDOMAIN due to wrong hostname | URL/DNS configuration | Usually no; fix hostname |
+| Connection refused | Service/port/firewall or readiness | Bounded retry can help if transient |
+| Connect timeout | IP/route/firewall/packet loss | Can try alternate address/controlled retry |
+| Certificate hostname mismatch | URL/certificate/SNI | No; fix configuration |
+| TLS handshake timeout | RTT/packet loss/proxy/TLS server | Possible after determining transience |
+| HTTP `401`/`403` | Authentication/authorization | Do not retry blindly |
+| HTTP `429` | Rate limit | Respect `Retry-After` and quota |
+| HTTP `504` | Gateway did not get upstream in time | Consider idempotency/ambiguous outcome |
+| HTTP `400` | Invalid input syntax | Do not auto-retry identical body |
 
-**Không retry vô hạn** chỉ vì lỗi không có HTTP status. Retry có thể gây tải thêm đúng lúc hệ thống đang bão hòa. Ưu tiên **bounded attempts**, backoff có jitter, remaining deadline và chính sách idempotency.
+**Never retry indefinitely** just because an error lacks an HTTP status. Retries can pile extra load onto a system right when it is saturated. Prefer **bounded attempts**, backoff with jitter, remaining deadlines, and idempotency policies.
 
-### Đừng log bí mật khi debug
+### Do Not Log Secrets While Debugging
 
-Để chẩn đoán timing, thường chỉ cần hostname được phép log, route template, attempt, phase, elapsed, response status và exception class/cause đã lọc. Không cần ghi đầy đủ token trong query, `Authorization`, cookie, response body nhạy cảm hoặc private key.
+To diagnose timing, you usually only need log-safe hostname, route template, attempt, phase, elapsed time, response status, and filtered exception class/cause. Never log full query tokens, `Authorization`, cookies, sensitive response bodies, or private keys.
 
-## 16. Retry và redirect: pha kết nối có thể xuất hiện nhiều lần
+## 16. Retries and Redirects: The Connection Phase Can Occur Multiple Times
 
-Ví dụ một request được redirect:
+Example of a redirected request:
 
 ```http
 GET /downloads/report-42 HTTP/1.1
 Host: api.example.test
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://files.example.test/reports/42
 ```
 
-Client có thể phải:
+The client may have to do:
 
 ```text
 api.example.test:
@@ -677,11 +677,11 @@ files.example.test:
     DNS → connect → TLS → GET → 200 + download
 ```
 
-Nếu hai host không chia sẻ connection phù hợp, phần DNS/connect/TLS **có thể lặp lại**. Vì vậy tổng thời gian của thao tác không chỉ là “thời gian server cuối xử lý”. Retry cũng có thể phát sinh kết nối mới, nhất là khi connection cũ đã lỗi.
+If the two hosts do not share a suitable connection, DNS/connect/TLS **can repeat**. Thus total operation time is not merely "final server processing time." Retries can also trigger new connections, especially when the previous connection failed.
 
-### Retry phải nằm trong ngân sách chung
+### Retries Must Stay Within the Overall Budget
 
-Ví dụ:
+Example:
 
 ```text
 Total budget: 3000 ms
@@ -692,169 +692,169 @@ Attempt 1:
 Backoff: 300 ms
 Remaining = 700 ms
 Attempt 2:
-  chỉ được dùng <=700 ms, trừ margin xử lý cuối
+  may use <=700 ms, minus final processing margin
 ```
 
-Không cấp lại “DNS 500 ms + connect 1 s + response 2 s” cho attempt hai khi tổng deadline chỉ còn 700 ms.
+Do not grant a fresh "500 ms DNS + 1 s connect + 2 s response" to the second attempt when only 700 ms remains before the total deadline.
 
-### Timeout POST có thể để lại kết quả không xác định
+### POST Timeout Can Leave an Uncertain Outcome
 
-Nếu `POST /payments` bị timeout khi chờ response, server có thể đã ghi nhận khoản thanh toán. Không tự coi local timeout là thất bại nghiệp vụ để gửi lại. Cần **idempotency key được server hỗ trợ, truy vấn trạng thái hoặc cơ chế đối soát** theo contract.
+If `POST /payments` times out waiting for a response, the server may already have recorded the payment. Do not treat a local timeout as a business failure to resend immediately. You need a **server-supported idempotency key, status lookup, or reconciliation mechanism** per contract.
 
-Đối với `GET`/`HEAD` có ngữ nghĩa idempotent, retry có thể hợp lý hơn khi lỗi tạm và còn ngân sách. Nhưng vẫn cần kiểm soát rate, jitter và status; **idempotence không có nghĩa retry vô hạn là tốt**.
+For `GET`/`HEAD` with idempotent semantics, retrying can make more sense on transient errors while budget remains. Still control rates, jitter, and statuses; **idempotence does not mean infinite retries are good**.
 
-## 17. Timeout và lỗi ở gateway khác lỗi ở client
+## 17. Gateway Timeouts/Errors Differ from Client-Side Errors
 
-Một hệ thống nhiều hop có thể là:
+A multi-hop system can look like:
 
 ```text
 Browser --HTTPS--> API Gateway --HTTPS--> Orders service --TCP--> DB
   │                  │                 │
   │                  ├─ DNS/backend connect timeout
   │                  ├─ TLS to upstream timeout
-  │                  └─ response upstream timeout
+  │                  └─ upstream response timeout
   │
-  └─ Chỉ thấy response `502`/`504` hoặc lỗi kết nối tới gateway
+  └─ Only sees `502`/`504` response or error connecting to gateway
 ```
 
-Nếu browser nhận `504 Gateway Timeout`:
+If the browser receives `504 Gateway Timeout`:
 
-- DNS/connect/TLS từ browser tới gateway **có thể hoàn toàn bình thường**.
-- Gateway có thể gặp DNS/connect/TLS timeout khi gọi upstream.
-- Hoặc gateway kết nối tới upstream thành công nhưng chờ **response headers/body** quá lâu.
-- Không thể suy chính xác pha bị lỗi chỉ từ `504`. Cần log/tracing **ở gateway**.
+- DNS/connect/TLS from browser to gateway **may be completely healthy**.
+- The gateway may have hit a DNS/connect/TLS timeout calling upstream.
+- Or the gateway connected to upstream cleanly but waited too long for **response headers/body**.
+- You cannot infer the exact failing phase from `504` alone. You need logs/tracing **at the gateway**.
 
-### Deadline giữa các hop
+### Deadlines Across Hops
 
-Nếu browser có deadline 3 giây, gateway nhận request sau 400 ms và tốn 200 ms để xác thực/route, budget còn ~2.400 ms trước khi trừ margin. Gateway không nên cho Orders timeout 10 giây rồi giữ công việc sau khi caller đã bỏ chờ.
+If the browser has a 3-second deadline, the gateway receives the request after 400 ms and spends 200 ms on auth/routing, ~2,400 ms remains before subtracting margin. The gateway should not give Orders a 10-second timeout and keep work running after the caller has stopped waiting.
 
-HTTP không có một **header deadline phổ quát bắt buộc** cho mọi REST API. Nội bộ có thể thỏa thuận một header remaining-budget, ví dụ `X-Request-Timeout-Ms: 2400`, nhưng phải **thực thi theo code/policy**, không chỉ truyền qua header. Service phải đặt giới hạn cục bộ và không tin thời gian tùy ý do client Internet khai báo.
+HTTP has no **mandatory universal deadline header** for all REST APIs. Internally, services can agree on a remaining-budget header such as `X-Request-Timeout-Ms: 2400`, but it must be **enforced in code/policy**, not merely forwarded as a header. Services must enforce local limits and never trust arbitrary durations sent by Internet clients.
 
-### Cancellation là best effort
+### Cancellation Is Best Effort
 
-Khi client hủy request, việc hủy có thể lan đến gateway, HTTP stream, server và downstream tùy công nghệ. **Không có bảo đảm** server đã dừng DB query hoặc rollback transaction. Khi thiết kế thao tác có tác dụng phụ, phải giữ idempotency và khả năng đối chiếu kết quả.
+When a client cancels a request, cancellation may propagate to the gateway, HTTP stream, server, and downstream depending on technology. There is **no guarantee** the server stopped the DB query or rolled back the transaction. When designing operations with side effects, maintain idempotency and outcome reconciliation capabilities.
 
-## 18. Kiểm thử và tìm nguyên nhân theo từng pha
+## 18. Testing and Finding Root Causes by Phase
 
-Để phân biệt lỗi, thực hiện có kiểm soát trên môi trường test:
+To distinguish errors, run controlled tests in a test environment:
 
-| Kịch bản kiểm thử | Cần kiểm chứng |
+| Test scenario | What to verify |
 |---|---|
-| Hostname không tồn tại | Phân loại lỗi DNS, không gán thành HTTP `404` |
-| DNS resolver chậm | Lookup timeout/overall deadline và log pha DNS |
-| TCP port từ chối | Connect failure nhanh khác connect timeout |
-| TCP packet bị drop | Hành vi connect timeout theo cấu hình |
-| Certificate hostname sai | TLS validation failure, không retry liên tục |
-| TLS endpoint không hoàn thành handshake | TLS/connection phase timeout |
-| Server chờ 2 giây trước headers | Response wait/TTFB metric tăng |
-| Server gửi headers sớm nhưng stream body chậm | Body read/idle/total timeout, không chỉ header timeout |
-| Response JSON được gzip | Body đọc/giải nén đúng, giới hạn byte sau giải nén |
-| Redirect sang host mới | DNS/TCP/TLS phát sinh lại, dùng cùng deadline |
-| Retry một lần sau timeout | Backoff và attempt sau dùng remaining budget |
-| Proxy/gateway upstream timeout | Browser nhận status `504` nhưng client connect có thể nhanh |
+| Non-existent hostname | Classified as DNS error, not mapped to HTTP `404` |
+| Slow DNS resolver | Lookup timeout/overall deadline and DNS phase logging |
+| Refused TCP port | Fast connect failure vs. connect timeout |
+| Dropped TCP packets | Configured connect timeout behavior |
+| Wrong certificate hostname | TLS validation failure, no continuous retries |
+| TLS endpoint stalls handshake | TLS/connection phase timeout |
+| Server waits 2 seconds before headers | Response wait/TTFB metric increases |
+| Server sends headers early then streams body slowly | Body read/idle/total timeout, not just header timeout |
+| Gzipped JSON response | Body read/decompressed properly, decompressed byte limit enforced |
+| Redirect to new host | DNS/TCP/TLS incurred again, sharing one deadline |
+| Single retry after timeout | Backoff and second attempt use remaining budget |
+| Proxy/gateway upstream timeout | Browser sees status `504` while client connect can be fast |
 
-**Không cố tình gây mất mạng, drop packet hoặc bắn nhiều request tới dịch vụ production** nếu không được phép. Dùng môi trường phát triển/test, fake server, proxy thử nghiệm hoặc network emulation được kiểm soát.
+**Do not intentionally cause network loss, drop packets, or flood requests against production services** without authorization. Use dev/test environments, mock servers, test proxies, or controlled network emulation.
 
-### Quy trình debug theo thứ tự
+### Ordered Debugging Procedure
 
-1. **Có HTTP response thật không?** Nếu không, đọc exception DNS/connect/TLS/timeout trước khi phân tích status.
-2. **Thao tác nào chậm nhất?** Dùng `curl -w`/DevTools/trace để phân biệt DNS, connect, TLS, TTFB và body download.
-3. **Có kết nối mới không?** Kiểm tra reuse, pool wait, HTTP version, proxy và redirect.
-4. **Chậm ở hop nào?** Nếu có gateway, so sánh client timing với gateway/upstream timing.
-5. **Có request body lớn không?** Kiểm tra upload time, `Expect: 100-continue`, flow control và backpressure.
-6. **Response có được nhận đủ không?** Một status `200` sớm không đảm bảo body hoàn chỉnh.
-7. **Timeout nào thực sự kích hoạt?** Phân biệt connect timeout, request timeout, read idle, gateway timeout và overall deadline.
-8. **Retry có an toàn và còn thời gian không?** Dựa vào method, idempotency semantics, quota, `Retry-After` và remaining budget.
-9. **Sửa đúng nguyên nhân:** DNS/resolver, network/firewall, certificate/proxy, server queue/DB hoặc kích thước response — không tăng mọi timeout cùng lúc.
+1. **Is there an actual HTTP response?** If not, inspect DNS/connect/TLS/timeout exceptions before analyzing status codes.
+2. **Which stage is slowest?** Use `curl -w`/DevTools/traces to separate DNS, connect, TLS, TTFB, and body download.
+3. **Is there a new connection?** Check connection reuse, pool wait, HTTP version, proxy, and redirects.
+4. **Which hop is slow?** If a gateway exists, compare client timing against gateway/upstream timing.
+5. **Is there a large request body?** Check upload time, `Expect: 100-continue`, flow control, and backpressure.
+6. **Was the full response received?** An early `200` status does not guarantee a complete body.
+7. **Which timeout actually fired?** Distinguish connect timeout, request timeout, read idle, gateway timeout, and overall deadline.
+8. **Is a retry safe and within budget?** Base this on method, idempotency semantics, quota, `Retry-After`, and remaining budget.
+9. **Fix the real cause:** DNS/resolver, network/firewall, certificate/proxy, server queue/DB, or response size — do not raise every timeout at once.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| Gọi mọi lỗi mạng là “HTTP 504” | Nhiều lỗi xảy ra trước HTTP response | Ghi exception stage và có/không có status |
-| Dùng connect timeout để giới hạn TTFB | Connect đã xong trước khi chờ response | Có deadline request/response phù hợp |
-| Cộng `time_namelookup + time_connect + time_total` | Metric tích lũy, đếm nhiều lần | Dùng chênh lệch mốc đúng ngữ cảnh |
-| Cho rằng 0 ms DNS nghĩa DNS hỏng | Cache/reuse có thể bỏ lookup | Xác nhận connection reuse và cache |
-| Cho rằng TLS thất bại là do chờ ngắn | Certificate/hostname/cipher có thể sai | Kiểm tra nguyên nhân TLS |
-| Tắt certificate verification để “sửa timeout” | Mất xác thực máy chủ | Sửa chứng chỉ, trust store hoặc URL |
-| Gửi lại POST sau timeout không kiểm tra | Server có thể đã commit | Idempotency/tra cứu kết quả |
-| Chỉ đo tới response headers | Bỏ qua body download và parse | Đo tới kết quả ứng dụng sử dụng được |
-| Đặt per-hop timeout 3 giây ở mỗi service | Tổng có thể vượt deadline người dùng | Truyền remaining deadline có giới hạn |
-| Cấp lại nguyên timeout sau redirect/retry | Tổng thời gian vượt budget | Một deadline chung |
-| Tăng timeout mà không đo các pha | Che lỗi DNS/network/DB/queue | Dùng timing và tracing |
-| Coi HTTP/3 cũng có TCP handshake | HTTP/3 chạy trên QUIC | Đo theo protocol thực |
-| Đánh đồng `408` và `504` | Server chưa nhận request vs gateway chờ upstream | Đọc semantics từng status |
-| Coi read idle timeout là total timeout | Stream vẫn có thể gửi một ít byte mãi | Kết hợp overall deadline |
+| Calling every network error "HTTP 504" | Many errors happen before any HTTP response | Log exception stage and presence/absence of status |
+| Using connect timeout to limit TTFB | Connect already finished before waiting on response | Have an appropriate request/response deadline |
+| Summing `time_namelookup + time_connect + time_total` | Cumulative metrics get double-counted | Use milestone differences in the right context |
+| Assuming 0 ms DNS means broken DNS | Cache/reuse can skip lookup | Confirm connection reuse and caching |
+| Assuming TLS failure means short wait | Certificate/hostname/cipher may be wrong | Inspect TLS failure cause |
+| Disabling certificate verification to "fix timeout" | Breaks server authentication | Fix certificate, trust store, or URL |
+| Resending POST after timeout without checking | Server may have committed | Idempotency/outcome lookup |
+| Measuring only to response headers | Ignores body download and parse | Measure to application-usable result |
+| Setting 3-second per-hop timeout on every service | Total can exceed user deadline | Propagate bounded remaining deadline |
+| Granting a fresh full timeout after redirect/retry | Total time exceeds budget | One shared deadline |
+| Increasing timeouts without measuring phases | Hides DNS/network/DB/queue errors | Use timing and tracing |
+| Assuming HTTP/3 also has a TCP handshake | HTTP/3 runs over QUIC | Measure according to actual protocol |
+| Equating `408` and `504` | Server awaiting request vs. gateway awaiting upstream | Read each status's semantics |
+| Treating read idle timeout as total timeout | Stream can trickle small bytes indefinitely | Combine with an overall deadline |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** DNS lookup mất 2 giây, TCP/TLS/server mỗi bước đều nhanh. Cấu hình `read timeout=500ms` có nhất thiết cắt được lookup chậm không?
+**Question 1.** DNS lookup takes 2 seconds while TCP/TLS/server steps are fast. Will `read timeout=500ms` necessarily cut off the slow lookup?
 
-**Đáp án:** Không. Read timeout có semantics riêng và không mặc định bao trùm DNS. Cần giới hạn pha lookup/kết nối theo thư viện và **overall deadline**.
+**Answer:** No. Read timeout has its own semantics and does not cover DNS by default. Bound lookup/connect phases per library capabilities and enforce an **overall deadline**.
 
-**Câu 2.** Server trả `404 Not Found` có nghĩa DNS không tìm thấy hostname?
+**Question 2.** Server returns `404 Not Found` — does that mean DNS failed to find the hostname?
 
-**Đáp án:** Không. `404` là HTTP response từ server sau khi đã giao tiếp ở tầng HTTP; lỗi DNS xảy ra trước đó và thường không có HTTP status.
+**Answer:** No. `404` is an HTTP response from the server after HTTP communication was established; DNS errors happen earlier and usually have no HTTP status.
 
-**Câu 3.** TCP kết nối thành công nhưng HTTPS báo certificate hostname mismatch. Tăng connect timeout có giải quyết không?
+**Question 3.** TCP connects successfully, but HTTPS reports a certificate hostname mismatch. Will increasing connect timeout solve it?
 
-**Đáp án:** Không. Đây là lỗi xác minh danh tính trong TLS. Cần sửa hostname/certificate/SNI hoặc cấu hình trust hợp lệ.
+**Answer:** No. This is a TLS identity verification error. Fix the hostname/certificate/SNI or valid trust configuration.
 
-**Câu 4.** `curl` báo `time_namelookup=0.04`, `time_connect=0.13`, `time_appconnect=0.25` giây. Có nên cộng ra tổng 0,42 giây không?
+**Question 4.** `curl` reports `time_namelookup=0.04`, `time_connect=0.13`, `time_appconnect=0.25` seconds. Should you sum them to 0.42 seconds total?
 
-**Đáp án:** Không. Đây là mốc tích lũy. Với kết nối HTTPS mới điển hình, ước tính DNS ~0,04s, TCP ~0,09s, TLS ~0,12s; kết thúc TLS ở ~0,25s.
+**Answer:** No. These are cumulative timestamps. For a typical fresh HTTPS connection, estimated phases are DNS ~0.04s, TCP ~0.09s, TLS ~0.12s; TLS finished at ~0.25s.
 
-**Câu 5.** TTFB = 0,2 giây, tổng thời gian tải response = 8 giây. Phần nào cần điều tra?
+**Question 5.** TTFB = 0.2 seconds, total response download time = 8 seconds. Which part needs investigation?
 
-**Đáp án:** Chủ yếu là **đọc response body/streaming**, băng thông, flow control, body size và network; không mặc định kết luận server xử lý 8 giây.
+**Answer:** Primarily **response body reading/streaming**, bandwidth, flow control, body size, and network; do not assume 8 seconds of server processing.
 
-**Câu 6.** Client timeout khi chờ response của `POST /orders`. Có chứng minh server không tạo đơn không?
+**Question 6.** Client times out waiting for the response of `POST /orders`. Does this prove the server did not create the order?
 
-**Đáp án:** Không. Server có thể đã commit nhưng response bị mất. Cần idempotency/tra cứu trạng thái trước khi retry tác dụng phụ.
+**Answer:** No. The server may have committed while the response was lost. Use idempotency/status lookup before retrying side effects.
 
-**Câu 7.** Vì sao `HttpClient.connectTimeout` không giúp khi connection HTTP/2 đã được tái sử dụng?
+**Question 7.** Why doesn't `HttpClient.connectTimeout` help when an HTTP/2 connection is already reused?
 
-**Đáp án:** Không có lần thiết lập kết nối mới cho stream ấy; cần request/response timeout hoặc deadline chung để giới hạn thời gian chờ kết quả.
+**Answer:** There is no new connection establishment for that stream; a request/response timeout or shared deadline is needed to bound waiting for the result.
 
-**Câu 8.** HTTP/3 có sử dụng TCP handshake rồi TLS handshake độc lập như HTTP/1.1 không?
+**Question 8.** Does HTTP/3 use a TCP handshake followed by an independent TLS handshake like HTTP/1.1?
 
-**Đáp án:** Không. HTTP/3 chạy trên QUIC/UDP với TLS 1.3 tích hợp vào quá trình thiết lập kết nối.
+**Answer:** No. HTTP/3 runs over QUIC/UDP with TLS 1.3 integrated into connection establishment.
 
-**Câu 9.** Browser nhận `504` nhưng DevTools cho thấy TCP/TLS rất nhanh. Có mâu thuẫn không?
+**Question 9.** Browser receives `504`, yet DevTools shows very fast TCP/TLS. Is that a contradiction?
 
-**Đáp án:** Không. Browser có thể kết nối nhanh tới **gateway**, còn gateway bị timeout khi gọi upstream.
+**Answer:** No. The browser can connect quickly to the **gateway**, while the gateway times out calling upstream.
 
-**Câu 10.** Client có overall budget 3 giây. Sau redirect đã dùng 2,8 giây. Có được cấp connect timeout 1 giây cho host mới không?
+**Question 10.** Client has a 3-second overall budget. After a redirect, 2.8 seconds have elapsed. May the client grant a 1-second connect timeout to the new host?
 
-**Đáp án:** Không nếu muốn giữ deadline 3 giây. Chỉ còn khoảng 200 ms trước margin; thường nên dừng nếu không đủ ngân sách.
+**Answer:** Not if it wants to keep the 3-second deadline. Only ~200 ms remains before margin; usually it should stop if budget is insufficient.
 
-**Câu 11.** Read idle timeout 1 giây có bảo đảm download hoàn tất sau tối đa 1 giây không?
+**Question 11.** Does a 1-second read idle timeout guarantee a download finishes within 1 second?
 
-**Đáp án:** Không. Server có thể đều đặn gửi dữ liệu trước mỗi lần hết 1 giây mà tổng download kéo dài rất lâu. Cần thêm deadline khi nghiệp vụ yêu cầu hoàn tất.
+**Answer:** No. The server can send data regularly before each 1-second expiry so the download drags on very long. Add a deadline when business logic requires completion.
 
-**Câu 12.** `curl` exit code 28 có phải HTTP status code không?
+**Question 12.** Is `curl` exit code 28 an HTTP status code?
 
-**Đáp án:** Không. Đây là mã lỗi timeout của curl, có thể xảy ra trước khi có HTTP response.
+**Answer:** No. It is curl's timeout error code, which can occur before any HTTP response.
 
-**Câu 13.** Vì sao không thể lấy `responseStart - requestStart` trong trình duyệt làm thời gian DB query chính xác?
+**Question 13.** Why can't `responseStart - requestStart` in the browser be used as exact DB query duration?
 
-**Đáp án:** Khoảng đó còn bao gồm network, proxy, upload/queue và những phần xử lý khác. Cần server-side metrics/tracing để biết DB query duration.
+**Answer:** That interval also includes network, proxies, upload/queuing, and other processing. Server-side metrics/tracing are needed for DB query duration.
 
-**Câu 14.** TLS thành công có nghĩa response chắc chắn là JSON đúng schema?
+**Question 14.** Does TLS success mean the response is guaranteed to be schema-valid JSON?
 
-**Đáp án:** Không. TLS bảo vệ kênh, không đảm bảo status, media type hoặc nghiệp vụ. Vẫn phải kiểm tra status, `Content-Type` và parse/validate body.
+**Answer:** No. TLS secures the channel; it does not guarantee status, media type, or business data. You still must check status, `Content-Type`, and parse/validate the body.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **DNS lookup** trả lời câu hỏi hostname được phân giải chưa; **connect** thiết lập transport; **TLS handshake** thiết lập kênh bảo mật/xác thực; **response wait** chờ phản hồi HTTP. Đây là các giai đoạn **khác nhau**.
-- Một lỗi trước HTTP response thường **không có status code**. `408` và `504` là những response cụ thể của server/gateway, không phải tên chung cho mọi timeout.
-- `curl`, DevTools và Java HttpClient đo/cấu hình theo **semantics riêng**. Đặc biệt các mốc `time_*` của curl là **tích lũy**, không cộng thẳng.
-- Connection reuse, HTTP/2 multiplexing và HTTP/3 QUIC làm timeline thay đổi. DNS/TCP/TLS có thể không xuất hiện với mỗi request.
-- **Connect timeout**, **TLS/response timeout**, **read idle timeout** và **overall deadline** không thay thế nhau. Dùng deadline chung qua retry/redirect/nhiều hop.
-- Timeout hoặc hủy request **không chứng minh server chưa xử lý**. Retry có giới hạn và phải xét idempotency.
-- Debug đúng tầng: **DNS/resolver → transport → TLS → gateway/server wait → body download/parse**, kết hợp client timing và tracing server.
+- **DNS lookup** answers whether the hostname resolved; **connect** establishes transport; **TLS handshake** sets up the secure/authenticated channel; **response wait** waits for the HTTP reply. These are **distinct phases**.
+- An error before an HTTP response usually has **no status code**. `408` and `504` are specific server/gateway responses, not generic labels for every timeout.
+- `curl`, DevTools, and Java HttpClient measure/configure with **their own semantics**. Notably, curl's `time_*` milestones are **cumulative**, not directly additive.
+- Connection reuse, HTTP/2 multiplexing, and HTTP/3 QUIC alter the timeline. DNS/TCP/TLS may not appear on every request.
+- **Connect timeout**, **TLS/response timeout**, **read idle timeout**, and **overall deadline** do not replace one another. Share one deadline across retries, redirects, and multiple hops.
+- Timing out or cancelling a request **does not prove the server did not process it**. Bound retries and account for idempotency.
+- Debug at the right layer: **DNS/resolver → transport → TLS → gateway/server wait → body download/parse**, combining client timing with server tracing.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: 408, 502, 503, 504, request/response](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html)
@@ -864,7 +864,7 @@ Khi client hủy request, việc hủy có thể lan đến gateway, HTTP stream
 - [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)
 - [RFC 8305 — Happy Eyeballs Version 2](https://www.rfc-editor.org/rfc/rfc8305.html)
 - [curl — Everything curl: timeouts](https://everything.curl.dev/usingcurl/timeouts.html)
-- [curl — manpage: --connect-timeout, --max-time và --write-out](https://curl.se/docs/manpage.html)
+- [curl — manpage: --connect-timeout, --max-time, and --write-out](https://curl.se/docs/manpage.html)
 - [Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 17 — HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration))
 - [Java SE 17 — HttpTimeoutException](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpTimeoutException.html)

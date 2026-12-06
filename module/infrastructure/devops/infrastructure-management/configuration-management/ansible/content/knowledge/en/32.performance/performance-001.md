@@ -1,198 +1,198 @@
-# Đo thời gian task và xác định điểm nghẽn trước khi tối ưu Ansible
+# Measuring Task Timing and Identifying Bottlenecks Before Optimizing Ansible
 
-Khi một playbook Ansible mất 20 phút để cấu hình 100 máy, phản ứng thường gặp là tăng `forks`, tắt `gather_facts` hoặc chạy nhiều task song song. Nhưng nếu chưa đo đạc, những thay đổi này có thể không làm nhanh hơn, thậm chí khiến SSH quá tải, dịch vụ bị restart đồng thời hoặc làm mất bước kiểm tra quan trọng. **Tối ưu hiệu năng Ansible phải bắt đầu từ bằng chứng về thời gian chạy và điểm nghẽn**, không phải từ một danh sách mẹo cấu hình.
+When an Ansible playbook takes 20 minutes to configure 100 machines, the common reaction is to increase `forks`, disable `gather_facts`, or run more tasks in parallel. However, without measurement first, these changes might not make things faster and could even overload SSH, restart services simultaneously, or skip critical validation steps. **Ansible performance optimization must start from evidence about execution time and bottlenecks**, not from a checklist of configuration tips.
 
-Bài học thuộc chương **Hiệu năng** trong module làm chủ tự động hóa cấu hình hạ tầng bằng Ansible. Những kỹ năng inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Vault và kiểm tra thay đổi trước khi chạy được đặt trong ngữ cảnh đo lường: **cần tối ưu công đoạn nào, với những điều kiện nào và có còn bảo đảm cấu hình nhiều máy nhất quán hay không**.
+This lesson belongs to the **Performance** chapter in the module on mastering infrastructure configuration automation with Ansible. Skills around inventory, connections, playbooks, modules, Jinja2 variables, roles/collections, Vault, and pre-run checks are placed in a measurement context: **which stage needs optimization, under what conditions, and whether multi-host configuration consistency is still guaranteed**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa các thước đo hiệu năng thực tế: **wall-clock time**, thời gian task, thời gian theo phase, số host xử lý, throughput và tỷ lệ lỗi.
-- Bật và đọc kết quả từ callback `ansible.posix.profile_tasks`, `ansible.posix.timer`; hiểu ý nghĩa và giới hạn của phép đo.
-- Thiết kế benchmark có thể lặp lại: cố định inventory, Git revision, Execution Environment, trạng thái host, concurrency và điều kiện mạng.
-- Phân biệt điểm nghẽn do **controller/EE**, **inventory và facts**, **kết nối**, **task/module**, **tải tệp**, **API bên ngoài** và **cơ chế điều phối**.
-- Đưa ra giả thuyết có thể kiểm tra, thay đổi **một yếu tố tại một thời điểm**, so sánh trước–sau và xác nhận không làm mất tính đúng/idempotency.
-- Nhận biết vì sao `forks`, `serial`, `strategy`, `pipelining`, fact caching, handlers và bất đồng bộ chỉ có ích trong một số tình huống.
+- Define practical performance metrics: **wall-clock time**, task duration, per-phase duration, hosts processed, throughput, and error rate.
+- Enable and read output from the `ansible.posix.profile_tasks` and `ansible.posix.timer` callbacks; understand the meaning and limits of the measurements.
+- Design a repeatable benchmark: fix the inventory, Git revision, Execution Environment, host state, concurrency, and network conditions.
+- Distinguish bottlenecks caused by **controller/EE**, **inventory and facts**, **connections**, **tasks/modules**, **file transfers**, **external APIs**, and **orchestration mechanisms**.
+- Formulate testable hypotheses, change **one factor at a time**, compare before and after, and verify that correctness/idempotency is preserved.
+- Recognize why `forks`, `serial`, `strategy`, `pipelining`, fact caching, handlers, and async execution only help in specific situations.
 
-## 2. «Playbook chậm» có nhiều nghĩa
+## 2. "Slow Playbook" Can Mean Many Things
 
-Một job Ansible có thể mất thời gian tại nhiều công đoạn:
+An Ansible job can spend time across multiple stages:
 
 ~~~text
-Yêu cầu chạy / CI / AWX Controller
+Run request / CI / AWX Controller
                  |
                  v
-       Chờ job được cấp slot
+     Waiting for job slot allocation
                  |
                  v
       Project sync / EE image pull
                  |
                  v
-      Inventory và biến đầu vào
+     Inventory and input variables
                  |
                  v
-      Kết nối SSH/WinRM/API
+      SSH/WinRM/API connection
                  |
                  v
-        Gathering facts
+         Gathering facts
                  |
                  v
     Tasks: template, package, copy,
       command, uri, service, ...
                  |
                  v
-       Handlers và post-check
+      Handlers and post-checks
                  |
                  v
-        Kết thúc + ghi kết quả
+      Completion + result logging
 ~~~
 
-Nếu một job trong AWX chờ execution capacity hoặc tải image lâu, tối ưu `ansible.builtin.template` sẽ không giải quyết thời gian chờ đó. Nếu playbook đã chạy nhưng task `apt` mất nhiều phút để cập nhật package index, tăng số forks có thể chỉ khiến nhiều máy đồng loạt gọi mirror. Vì vậy phải tách các lớp thời gian.
+If a job in AWX waits for execution capacity or takes a long time pulling an image, optimizing `ansible.builtin.template` will not solve that wait time. If the playbook is already running but an `apt` task takes several minutes to update the package index, increasing `forks` may only cause more machines to hit the mirror at once. Therefore, you must separate the timing layers.
 
-| Câu hỏi | Dữ liệu cần thu |
+| Question | Data to Collect |
 | --- | --- |
-| Từ lúc bấm Run đến lúc hoàn tất mất bao lâu? | **End-to-end job latency** gồm cả queue/sync khi có |
-| Thực thi Ansible thực sự mất bao lâu? | **Playbook wall-clock time** |
-| Task nào chiếm nhiều thời gian chờ nhất? | Profiling từng task và số host/task |
-| Có một host chậm kéo cả batch không? | Kết quả theo host, batch, timeout, failed/unreachable |
-| Chậm ở controller hay managed node? | CPU/RAM/I/O controller, SSH/API, CPU/disk/lock trên host |
-| Khi tăng số host, thời gian tăng ra sao? | Host count, concurrency, throughput, wall time |
-| Làm nhanh hơn có phá chức năng không? | Post-check, idempotency, số lỗi, ảnh hưởng dịch vụ |
+| How long from clicking Run until completion? | **End-to-end job latency**, including queue/sync when present |
+| How long does Ansible execution itself take? | **Playbook wall-clock time** |
+| Which task takes the most waiting time? | Per-task profiling and hosts per task |
+| Is one slow host holding back the whole batch? | Per-host results, batch, timeouts, failed/unreachable |
+| Is the slowdown on the controller or managed node? | Controller CPU/RAM/I/O, SSH/API, host CPU/disk/locks |
+| As host count grows, how does duration scale? | Host count, concurrency, throughput, wall time |
+| Does making it faster break functionality? | Post-checks, idempotency, error counts, service impact |
 
-Không nên chỉ dùng một con số tổng kết `PLAY RECAP` để kết luận hiệu năng. `PLAY RECAP` chủ yếu tóm tắt trạng thái task theo host (`ok`, `changed`, `failed`...), không phải bộ đo profiling đầy đủ.
+Do not rely solely on the `PLAY RECAP` summary numbers to draw performance conclusions. `PLAY RECAP` mainly summarizes task states per host (`ok`, `changed`, `failed`, etc.), not a complete profiling suite.
 
-## 3. Chọn chỉ số phù hợp trước khi tối ưu
+## 3. Choosing the Right Metrics Before Optimizing
 
-### 3.1. Thời gian tổng (*wall-clock time*)
+### 3.1. Total Time (*wall-clock time*)
 
-**Wall-clock time** là khoảng thời gian thực từ khi playbook bắt đầu đến khi kết thúc. Nó bao gồm thời gian chờ kết nối, task, callbacks, điều phối và xử lý tổng hợp, không chỉ CPU đang thực thi.
+**Wall-clock time** is the real elapsed time from when a playbook starts until it finishes. It includes connection wait time, tasks, callbacks, orchestration, and result aggregation—not just active CPU execution.
 
 ~~~text
 wall_time = timestamp_end - timestamp_start
 ~~~
 
-Với workflow qua CI/AWX, cần ghi riêng:
+For workflows through CI/AWX, record separately:
 
 ~~~text
 job_end_to_end = waiting_time + startup/sync_time
                + execution_time + finalization_time
 ~~~
 
-Đây là **phân rã khái niệm**, không phải cam kết rằng mọi hệ thống luôn ghi chính xác bốn trường như trên. Trong một số nền tảng, phase chồng lấn hoặc được báo bằng các timestamp/loại Job khác nhau. Hãy chọn mốc đo nhất quán.
+This is a **conceptual breakdown**, not a guarantee that every system always logs these exact four fields. On some platforms, phases overlap or are reported with different timestamps/job types. Choose consistent measurement boundaries.
 
-### 3.2. Thời gian một task
+### 3.2. Single-Task Time
 
-Một task có thể mất 30 giây vì thực thi trên 30 host và phải chờ host chậm nhất, dù lệnh trên từng máy chỉ chạy 1–2 giây. Profiling hiển thị thời gian liên quan **bước thực thi ở mức Ansible**, không tự tách được chi phí network, Python interpreter, module startup và thời gian CPU của một process.
+A task can take 30 seconds because it executes across 30 hosts and has to wait for the slowest host, even though the command on each machine only runs for 1–2 seconds. Profiling displays timing related to **Ansible-level execution steps**, and does not automatically separate network overhead, Python interpreter startup, module startup, and single-process CPU time.
 
-**Không cộng các số thời gian task hoặc thời gian của từng host một cách máy móc** để suy ra wall time của một playbook chạy song song. Nhiều host có thể thực thi đồng thời; `serial`, `strategy`, handlers và scheduling tạo ra các khoảng chờ khác nhau.
+**Do not mechanically add up task durations or per-host durations** to infer the wall time of a parallel playbook. Many hosts can execute concurrently; `serial`, `strategy`, handlers, and scheduling create different waiting intervals.
 
-### 3.3. Throughput, tỷ lệ lỗi và số host
+### 3.3. Throughput, Error Rate, and Host Count
 
 ~~~text
-throughput ≈ số host hoàn tất hợp lệ / wall_time
+throughput ≈ valid completed hosts / wall_time
 ~~~
 
-Khi so sánh hai lần chạy, bắt buộc ghi **số host thực sự được xử lý**, số host failed/unreachable và thời gian chờ retry/timeout. Một playbook «nhanh hơn» vì bỏ qua 20 host không phải kết quả tối ưu.
+When comparing two runs, you must record the **actual number of hosts processed**, failed/unreachable hosts, and retry/timeout wait times. A playbook that is "faster" because it skipped 20 hosts is not an optimization result.
 
-### 3.4. Cold run và steady-state run
+### 3.4. Cold Run vs. Steady-State Run
 
-Ansible có hai trạng thái đo rất khác:
+Ansible has two very different measurement states:
 
-- **Cold run/first converge:** host chưa đạt cấu hình mong muốn; package được cài, file được copy và service có thể restart.
-- **Steady-state/idempotent run:** host đã đúng cấu hình; đa số task trả `ok`, không cần cài lại hoặc restart.
+- **Cold run/first converge:** hosts have not yet reached the desired configuration; packages are installed, files are copied, and services may restart.
+- **Steady-state/idempotent run:** hosts already have the right configuration; most tasks return `ok`, with no need to reinstall or restart.
 
-Hai loại đo phục vụ câu hỏi khác nhau. Nếu tối ưu quá trình **phát hành cấu hình lần đầu**, đo cold run; nếu tối ưu tác vụ **kiểm tra/cân bằng trạng thái định kỳ**, đo steady-state. Không so baseline cold run với ứng viên steady-state rồi tuyên bố cải thiện vài lần.
+The two measurement types answer different questions. If optimizing **initial configuration rollout**, measure a cold run; if optimizing **periodic state verification/reconciliation**, measure steady-state. Do not compare a cold-run baseline against a steady-state candidate and claim a multi-fold improvement.
 
-## 4. Chuẩn bị phép đo có thể lặp lại
+## 4. Preparing Repeatable Measurements
 
-Một benchmark tốt cần kiểm soát các biến gây nhiễu:
+A good benchmark needs to control confounding variables:
 
-| Điều kiện | Vì sao ảnh hưởng |
+| Condition | Why It Matters |
 | --- | --- |
-| Git commit/playbook/roles | Mỗi thay đổi task có thể làm kết quả khác |
-| Phiên bản ansible-core và collections | Plugin/module/callback có thể thay hành vi |
-| Execution Environment và Python runtime | Dependency, image và hiệu năng controller khác nhau |
-| Inventory và số host | Thay đổi batch, host chậm nhất và throughput |
-| Connection plugin/SSH/WinRM/PSRP | Handshake, multiplexing, privilege escalation khác |
-| `forks`, `serial`, `strategy`, `throttle` | Quyết định concurrency và cách host chờ nhau |
-| Facts/cache | Cache nóng và gather đầy đủ cho kết quả khác nhau |
-| Trạng thái ban đầu của host | First converge khác idempotent rerun |
-| Độ trễ mạng/API và tải hệ thống | Sự dao động có thể lớn hơn mức tối ưu nhỏ |
-| Verbosity, callbacks và log sink | Ghi quá nhiều output có thể tạo overhead |
+| Git commit/playbook/roles | Any task change can alter results |
+| `ansible-core` and collection versions | Plugins/modules/callbacks may change behavior |
+| Execution Environment and Python runtime | Dependencies, image, and controller performance differ |
+| Inventory and host count | Changes batches, slowest host, and throughput |
+| Connection plugin/SSH/WinRM/PSRP | Handshake, multiplexing, and privilege escalation differ |
+| `forks`, `serial`, `strategy`, `throttle` | Determine concurrency and how hosts wait on each other |
+| Facts/cache | Warm cache vs. full gathering produce different results |
+| Initial host state | First converge differs from idempotent rerun |
+| Network/API latency and system load | Variance can exceed small optimizations |
+| Verbosity, callbacks, and log sinks | Writing excessive output can create overhead |
 
-**Quy trình tối thiểu:**
+**Minimum process:**
 
-1. Chốt mục tiêu, ví dụ «giảm wall time của playbook hậu kiểm trên cùng 40 host, không tăng failed/unreachable».
-2. Khóa Git revision, inventory snapshot, EE/collection, concurrency và trạng thái host.
-3. Chạy nhiều lần, ghi mốc thời gian và kết quả từng run; phân biệt run khởi động nóng/lạnh.
-4. Chọn số đo đại diện như **median** và ghi độ biến thiên/những lần lỗi; đừng chỉ chọn run nhanh nhất.
-5. Quan sát task/phase có tỷ trọng lớn, đặt giả thuyết nguyên nhân và thiết kế một thay đổi nhỏ.
-6. Đo lại trong cùng điều kiện, kiểm tra kết quả chức năng và khả năng rollback trước khi áp dụng rộng.
+1. Lock in the objective, for example: "reduce wall time of the post-check playbook across the same 40 hosts without increasing failed/unreachable."
+2. Pin the Git revision, inventory snapshot, EE/collections, concurrency, and host state.
+3. Run multiple times, recording timestamps and results for each run; distinguish warm-start and cold-start runs.
+4. Pick a representative measure such as the **median** and record variance/failures; do not just pick the fastest run.
+5. Observe tasks/phases with a large share of time, hypothesize the root cause, and design one small change.
+6. Re-measure under the same conditions, verify functional outcomes, and confirm rollback capability before rolling out broadly.
 
-Khi phải thử tối ưu có thể thay đổi production (ví dụ concurrency), ưu tiên môi trường lab/staging có điều kiện tương đương rồi tăng theo từng bước. Không làm benchmark bằng cách tăng tải không kiểm soát lên hạ tầng quan trọng.
+When testing optimizations that could affect production (such as concurrency), prefer a lab/staging environment with equivalent conditions and increase step by step. Do not benchmark by putting uncontrolled load on critical infrastructure.
 
-## 5. Công cụ chính: callback đo thời gian Ansible
+## 5. Primary Tools: Ansible Timing Callbacks
 
 ### 5.1. `ansible.posix.profile_tasks`
 
-Callback `ansible.posix.profile_tasks` bổ sung thông tin thời gian theo task và tổng hợp những task tốn nhiều thời gian. Nó rất hữu ích để tìm **ứng viên nghi vấn** trước khi điều tra sâu. Plugin thuộc collection `ansible.posix`, **không phải thành phần đi kèm riêng ansible-core**; phải có collection tương ứng trong môi trường chạy Ansible.
+The `ansible.posix.profile_tasks` callback adds per-task timing details and summarizes the most time-consuming tasks. It is very useful for spotting **suspect candidates** before investigating deeper. The plugin belongs to the `ansible.posix` collection and **is not bundled with `ansible-core` alone**; the corresponding collection must be present in the Ansible runtime environment.
 
 ~~~bash
-# Kiểm tra collection hiện có trong controller/EE
+# Check installed collections in the controller/EE
 ansible-galaxy collection list
 
-# Cài trong môi trường lab khi chưa có
+# Install in a lab environment if missing
 ansible-galaxy collection install ansible.posix
 
-# Kiểm tra callback và tham số phiên bản đã cài
+# Inspect the callback and parameters for the installed version
 ansible-doc -t callback ansible.posix.profile_tasks
 ~~~
 
-Cách bật theo `ansible.cfg` tham khảo:
+Reference way to enable via `ansible.cfg`:
 
 ~~~ini
 [defaults]
 callbacks_enabled = ansible.posix.profile_tasks, ansible.posix.timer
 ~~~
 
-Để đo cho một lượt chạy trong shell POSIX mà không sửa cấu hình dự án:
+To measure a single run in a POSIX shell without modifying project configuration:
 
 ~~~bash
 ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks,ansible.posix.timer \
   ansible-playbook -i inventories/lab/hosts.yml playbooks/probe.yml
 ~~~
 
-`ANSIBLE_CALLBACKS_ENABLED` là cách cấu hình qua environment cho Ansible phù hợp. Nếu callback không xuất hiện, xác minh `ansible.cfg` thực sự được nạp, phiên bản collection và cách runner/EE cấu hình callback. Không sửa toàn bộ cấu hình production chỉ để bật profiling.
+`ANSIBLE_CALLBACKS_ENABLED` is the appropriate way to configure callbacks via environment variables for Ansible. If callback output does not appear, verify that `ansible.cfg` is actually being loaded, check the collection version, and check how the runner/EE configures callbacks. Do not modify global production configuration just to enable profiling.
 
 ### 5.2. `ansible.posix.timer`
 
-`ansible.posix.timer` bổ sung **thời gian tổng của lượt chạy** vào phần thống kê. Dùng cùng `profile_tasks` để có cả bức tranh tổng thể và các task nổi bật.
+`ansible.posix.timer` adds the **total run duration** to the summary statistics. Use it alongside `profile_tasks` to see both the overall picture and the standout tasks.
 
 ~~~bash
 ansible-doc -t callback ansible.posix.timer
 ~~~
 
-Hai callback trên là loại bổ sung/aggregate, nên có thể hoạt động cùng callback stdout mặc định trong môi trường CLI phù hợp. Mặc dù vậy, **AWX/Automation Controller và một số runner có cách thu thập event/hiển thị log riêng**; phải kiểm tra khả năng và cấu hình callback của đúng môi trường thay vì mặc định output CLI giống hệt UI.
+Both callbacks above are aggregate/supplementary plugins, so they can work alongside the default stdout callback in suitable CLI environments. However, **AWX/Automation Controller and some runners have their own event-collection/log-display mechanisms**; check the capabilities and callback configuration of your specific environment instead of assuming CLI output looks identical to the UI.
 
 ### 5.3. `ansible.posix.profile_roles`
 
-Nếu playbook được đóng gói thành nhiều role, callback `ansible.posix.profile_roles` có thể giúp quan sát chi phí theo role ở những phiên bản hỗ trợ. Dùng nó để xác định role nào cần điều tra tiếp, sau đó quay lại mức task/host.
+If a playbook is packaged into multiple roles, the `ansible.posix.profile_roles` callback can help observe cost per role on supported versions. Use it to identify which role needs further investigation, then drill back down to task/host level.
 
 ~~~bash
 ansible-doc -t callback ansible.posix.profile_roles
 ~~~
 
-Tránh bật quá nhiều callback hoặc log mức `-vvv` trong mọi lần benchmark: output, dữ liệu nhạy cảm và overhead ghi log có thể làm thay đổi kết quả đo.
+Avoid enabling too many callbacks or `-vvv` logging during every benchmark run: output volume, sensitive data exposure, and logging overhead can skew measurement results.
 
-### 5.4. Ví dụ kết quả profiling và cách đọc
+### 5.4. Example Profiling Output and How to Read It
 
-Các con số sau **hoàn toàn giả định**, dùng để luyện phân tích, không phải output thực tế từ hệ thống:
+The following numbers are **completely hypothetical**, used to practice analysis, not actual output from a live system:
 
 ~~~text
 Playbook wall time: 00:04:12
 
-Top tasks (thời gian quan sát được):
+Top tasks (observed durations):
   Gathering Facts                     00:01:28
   Copy application artifact           00:00:56
   Ensure OS packages                  00:00:49
@@ -200,21 +200,21 @@ Top tasks (thời gian quan sát được):
   Render configuration template       00:00:08
 ~~~
 
-Điều rút ra **không phải** «hãy tắt facts» ngay lập tức. Ta cần hỏi:
+The takeaway is **not** "disable facts right away." Instead, ask:
 
-- Task `Gathering Facts` đang chạy trên bao nhiêu host và có host chậm bất thường không?
-- Các task sau có thực sự sử dụng facts nào? Nếu có, cần tập facts nào?
-- Copy artifact truyền dữ liệu từ controller tới host bao nhiêu lần? Kích thước và mạng có phải điểm nghẽn?
-- Package task đang chờ mirror/lock trên máy đích hay chỉ chờ kết nối?
-- Readiness tốn 34 giây vì dịch vụ khởi động thực sự chậm hay vì `retries`/`delay`?
+- Across how many hosts is `Gathering Facts` running, and is there an unusually slow host?
+- Do downstream tasks actually use any facts? If so, which subset of facts?
+- How many times is the artifact copy transferring data from the controller to hosts? Are size and network the bottleneck?
+- Is the package task waiting on a mirror/lock on the target machine or just waiting on connections?
+- Is readiness taking 34 seconds because the service actually starts slowly, or because of `retries`/`delay`?
 
-**Phân tích từng giả thuyết bằng phép đo bổ sung** mới cho phép lựa chọn thay đổi phù hợp.
+**Analyzing each hypothesis with targeted follow-up measurements** is what lets you pick the right change.
 
-## 6. Ví dụ lab: đo một playbook trước khi sửa
+## 6. Lab Example: Measuring a Playbook Before Modifying It
 
-Để tránh ảnh hưởng hệ thống, ta bắt đầu với playbook **chỉ đọc** trên nhóm máy Linux có SSH và Python dùng được cho Ansible, không cài/gỡ package hay restart dịch vụ.
+To avoid impacting systems, start with a **read-only** playbook across a group of Linux hosts with working SSH and Python for Ansible, without installing/removing packages or restarting services.
 
-### 6.1. Inventory lab
+### 6.1. Lab Inventory
 
 ~~~yaml
 # inventories/lab/hosts.yml
@@ -229,45 +229,45 @@ all:
           ansible_host: 192.0.2.52
 ~~~
 
-Các hostname `.invalid` và địa chỉ `192.0.2.0/24` chỉ để minh họa; hãy thay bằng máy lab thật và credential phù hợp. Nếu sử dụng SSH user có quyền hạn chế, các task đọc dưới đây không yêu cầu `become`.
+The `.invalid` hostnames and `192.0.2.0/24` addresses are for illustration only; replace them with real lab machines and appropriate credentials. If using an SSH user with restricted privileges, the read-only tasks below do not require `become`.
 
-### 6.2. Playbook đo baseline
+### 6.2. Baseline Measurement Playbook
 
-Tạo `playbooks/probe.yml`:
+Create `playbooks/probe.yml`:
 
 ~~~yaml
 ---
-- name: Đo các giai đoạn cơ bản của kết nối và facts
+- name: Measure basic connection and fact-gathering stages
   hosts: lab_linux
   gather_facts: true
   strategy: linear
 
   tasks:
-    - name: Kiểm tra module và kết nối SSH/Python
+    - name: Verify module execution and SSH/Python connectivity
       ansible.builtin.ping:
       changed_when: false
 
-    - name: Đọc thông tin service trên host
+    - name: Read service information on the host
       ansible.builtin.service_facts:
 
-    - name: Xác nhận dữ liệu service là dictionary
+    - name: Confirm service data is a dictionary
       ansible.builtin.assert:
         that:
           - ansible_facts.services is mapping
-        fail_msg: "Không có facts dịch vụ như dự kiến"
+        fail_msg: "Service facts not available as expected"
 
-    - name: Đọc metadata của một file hệ thống
+    - name: Read metadata of a system file
       ansible.builtin.stat:
         path: /etc/hosts
       register: hosts_file
 
-    - name: Xác nhận file hệ thống tồn tại
+    - name: Confirm the system file exists
       ansible.builtin.assert:
         that:
           - hosts_file.stat.exists
 ~~~
 
-Lệnh đo:
+Measurement commands:
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -277,198 +277,198 @@ ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks,ansible.posix.timer \
   ansible-playbook -i inventories/lab/hosts.yml playbooks/probe.yml
 ~~~
 
-`ansible.builtin.ping` **không phải ICMP ping**; nó kiểm tra khả năng thực thi module Python trên target và làm phép kiểm tra kết nối cơ bản. `service_facts` thu thập thông tin dịch vụ, có thời gian khác nhau theo service manager/host. `stat` truy vấn metadata trên host.
+`ansible.builtin.ping` **is not an ICMP ping**; it tests Python module execution on the target and serves as a basic connectivity check. `service_facts` collects service information, whose duration varies by service manager/host. `stat` queries file metadata on the host.
 
-Khi chạy `gather_facts: true`, bước thu thập facts có thể xuất hiện như một tác vụ trong output. Chính playbook này giúp tạo một baseline để so sánh ảnh hưởng của facts và số host, chưa nhằm mô phỏng mọi loại workload.
+When `gather_facts: true` is used, the fact-gathering step can appear as a task in the output. This playbook establishes a baseline for comparing the impact of facts and host count, rather than simulating every workload type.
 
-### 6.3. Ghi lại kết quả
+### 6.3. Recording Results
 
-| Trường đo | Giá trị cần điền |
+| Measurement Field | Value to Record |
 | --- | --- |
-| Git revision | SHA của `probe.yml` và inventory/requirements |
-| ansible-core / collection | Phiên bản đã chạy |
-| EE hoặc virtual environment | Tên/tag/digest đã quản lý |
-| Host scope | Số host, số batch, unreachable |
-| `forks` | Concurrency limit của Ansible |
-| `strategy`/`serial` | Cách điều phối task |
-| Điều kiện run | Cold / steady state, tải mạng/host |
-| Tổng wall time | Giá trị `timer` và đồng hồ runner nếu có |
-| Top tasks | Tên task, thời lượng quan sát, số host |
-| Kết quả | `ok`/`changed`/`failed` và hậu kiểm |
+| Git revision | SHA of `probe.yml` and inventory/requirements |
+| `ansible-core` / collections | Versions executed |
+| EE or virtual environment | Managed name/tag/digest |
+| Host scope | Host count, batch count, unreachable |
+| `forks` | Ansible concurrency limit |
+| `strategy`/`serial` | Task orchestration method |
+| Run conditions | Cold / steady state, network/host load |
+| Total wall time | `timer` value and runner clock if available |
+| Top tasks | Task name, observed duration, host count |
+| Outcome | `ok`/`changed`/`failed` and post-checks |
 
-Không chỉ ghi screenshot của callback rồi xóa context. Nếu mất host count, concurrency hoặc điều kiện ban đầu, rất khó giải thích tại sao lần chạy mới nhanh/chậm hơn.
+Do not just capture a screenshot of callback output and discard the context. Without host count, concurrency, or initial conditions, it is very hard to explain why a new run is faster or slower.
 
-## 7. Tách điểm nghẽn bằng câu hỏi chẩn đoán
+## 7. Isolating Bottlenecks with Diagnostic Questions
 
-Một bảng dấu hiệu hữu ích:
+A useful symptom guide:
 
-| Dấu hiệu profiling | Nhóm nguyên nhân có thể | Cách thu hẹp giả thuyết |
+| Profiling Symptom | Possible Root-Cause Group | How to Narrow the Hypothesis |
 | --- | --- | --- |
-| Chậm trước khi task đầu tiên bắt đầu | CI queue, project sync, image pull, inventory plugin | So timestamp queue/start, kiểm tra job phases |
-| `Gathering Facts` chiếm nhiều thời gian | Phạm vi facts quá rộng, SSH/Python startup, host chậm | So facts cần dùng, xem host latency |
-| Nhiều task nhẹ đều tốn vài giây | Kết nối, privilege escalation, controller load | So một task nhỏ trên một host với nhiều host |
-| Một task package kéo dài | Mirror, cache lock, package manager, disk | Kiểm tra log và process/package source trên host |
-| `copy`/`template`/`unarchive` chậm | Kích thước tệp, transfer, template render, disk | Ghi bytes, checksum, số lần copy, tốc độ mạng |
-| `uri`/cloud module chậm | Remote API latency, rate limit, retry | Đo API riêng, status/headers, timeout/backoff |
-| Một host giữ cả nhóm | `strategy: linear`, timeout, host overload | So output host, batch và trạng thái kết nối |
-| Tăng `forks` nhưng không nhanh | Network/API throttling, CPU/RAM controller, `serial`/`throttle` | Theo dõi resource và thực concurrency |
-| Task `wait_for`/`pause`/`async_status` dài | Chờ chủ đích hoặc thiết kế polling | Xác minh timeout, readiness và business SLO |
-| AWX chạy chậm dù CLI nhanh | Queue, EE, sync, topology, event logging | Phân tách thời gian chờ và thời gian thực thi |
+| Slow before the first task starts | CI queue, project sync, image pull, inventory plugin | Compare queue/start timestamps, inspect job phases |
+| `Gathering Facts` takes a large share of time | Fact scope too broad, SSH/Python startup, slow host | Audit required facts, inspect per-host latency |
+| Many lightweight tasks each take several seconds | Connections, privilege escalation, controller load | Compare one small task on one host vs. many hosts |
+| A package task drags on | Mirror, cache lock, package manager, disk | Check logs and processes/package sources on the host |
+| `copy`/`template`/`unarchive` is slow | File size, transfer, template rendering, disk | Record bytes, checksums, copy count, network speed |
+| `uri`/cloud module is slow | Remote API latency, rate limits, retries | Measure API directly, status/headers, timeout/backoff |
+| One host holds back the whole group | `strategy: linear`, timeouts, host overload | Inspect per-host output, batches, and connection state |
+| Increasing `forks` does not speed things up | Network/API throttling, controller CPU/RAM, `serial`/`throttle` | Monitor resources and effective concurrency |
+| `wait_for`/`pause`/`async_status` task is long | Intentional waiting or polling design | Verify timeouts, readiness, and business SLOs |
+| AWX runs slowly even though CLI is fast | Queue, EE, sync, topology, event logging | Separate wait time from execution time |
 
-**Ưu tiên hỏi «thời gian đi đâu?» trước «điều chỉnh tham số nào?»**. Việc tinh chỉnh `forks` không rút ngắn một task đang chờ database lock; tắt facts không giảm thời gian gọi API bên ngoài.
+**Prioritize asking "where did the time go?" before "which parameter should I tune?"** Tuning `forks` will not shorten a task waiting on a database lock; disabling facts will not reduce external API call duration.
 
-## 8. Điểm nghẽn do controller và Execution Environment
+## 8. Bottlenecks from the Controller and Execution Environment
 
-Ansible thường điều phối nhiều kết nối từ controller/EE. Khi concurrency tăng, CPU, RAM, tiến trình, socket, file descriptor, DNS, disk hoặc log sink trên controller có thể trở thành giới hạn.
+Ansible typically orchestrates many connections from the controller/EE. As concurrency rises, CPU, RAM, processes, sockets, file descriptors, DNS, disk, or log sinks on the controller can become the limiting factor.
 
-### 8.1. Nhận biết
+### 8.1. Symptoms
 
-- Máy điều khiển sử dụng CPU cao, RAM tăng và job bị scheduler chờ.
-- Nhiều fork tạo ra nhưng các task không tiến triển nhanh hơn.
-- Thời gian tạo process/module tăng khi tăng số host.
-- Callback/log ở mức verbosity cao hoặc lưu event quá nhiều.
-- Khác biệt lớn giữa laptop và AWX/Automation Controller dù cùng playbook.
+- The control node shows high CPU usage, rising RAM, and jobs waiting in the scheduler.
+- Many forks are spawned, yet tasks do not progress faster.
+- Process/module startup time grows as host count increases.
+- Callbacks/logs run at high verbosity or emit excessive events.
+- Large discrepancy between a laptop and AWX/Automation Controller for the same playbook.
 
-### 8.2. Kiểm tra
+### 8.2. Verification
 
-Trong hệ thống thực, đo CPU/RAM/I/O của **đúng node chạy job**; nếu dùng EE/container, hãy quan sát resource limit và usage của container/worker chứ không chỉ máy người vận hành. Thu thập cả queue time, số job đồng thời, số host và khả năng mạng.
+In real environments, measure CPU/RAM/I/O on the **exact node running the job**; when using an EE/container, observe the container/worker resource limits and usage rather than just the operator's workstation. Collect queue time, concurrent job count, host count, and network capacity as well.
 
-**Đừng suy ra «controller yếu» chỉ từ task chậm.** Nếu remote API trả chậm hoặc managed node đang quá tải, controller có thể chờ I/O và mức CPU thấp.
+**Do not conclude "the controller is weak" solely from a slow task.** If a remote API responds slowly or managed nodes are overloaded, the controller may simply be waiting on I/O with low CPU utilization.
 
-## 9. Điểm nghẽn ở kết nối SSH, WinRM và thiết bị mạng
+## 9. Bottlenecks in SSH, WinRM, and Network Device Connections
 
-### 9.1. SSH tới Linux/Unix
+### 9.1. SSH to Linux/Unix
 
-Chi phí một task có thể gồm handshake, xác thực, chuyển module, tạo process Python, privilege escalation và xử lý output. Những tác vụ nhỏ lặp trên hàng trăm host dễ bị chi phí kết nối chi phối.
+Per-task overhead can include handshake, authentication, module transfer, Python process spawning, privilege escalation, and output handling. Small tasks repeated across hundreds of hosts are easily dominated by connection overhead.
 
-Các giả thuyết có thể thử:
+Hypotheses to test:
 
-- Kết nối có được tái sử dụng qua SSH multiplexing/ControlPersist theo cấu hình connection plugin hiện hành không?
-- DNS và mạng quản trị có độ trễ/chậm bất thường không?
-- `become` có tương tác hoặc policy gây chậm không?
-- Mỗi task có truyền dữ liệu lớn hoặc gọi process tốn chi phí startup không?
-- Có nhiều host unreachable khiến timeout kéo dài không?
+- Are connections reused via SSH multiplexing/`ControlPersist` under the active connection plugin configuration?
+- Do DNS or the management network exhibit unusual latency/slowness?
+- Does `become` involve interactive prompts or policies that slow execution?
+- Does each task transfer large payloads or spawn a process with heavy startup cost?
+- Are unreachable hosts causing long timeouts?
 
-**SSH pipelining** có thể giảm một số round-trip và thao tác truyền module trong những môi trường hỗ trợ. Tuy nhiên không bật mù: nó có điều kiện tương thích với cấu hình privilege escalation, chính sách `requiretty` cũ và từng connection plugin. Kiểm thử trên host lab cùng chính sách trước khi áp dụng.
+**SSH pipelining** can reduce round-trips and module transfer steps in supported environments. However, do not enable it blindly: it has compatibility requirements with privilege escalation settings, legacy `requiretty` policies, and specific connection plugins. Test on lab hosts with matching policies before adopting it.
 
-### 9.2. WinRM/PSRP tới Windows
+### 9.2. WinRM/PSRP to Windows
 
-Chi phí có thể nằm ở phiên WinRM/PSRP, khởi tạo PowerShell, TLS/authentication hoặc chính module Windows. Không áp dụng cách đo «SSH + Python startup» của Linux sang Windows một cách máy móc. Kiểm tra connection plugin, transport, controller dependency, Windows performance và job logs tương ứng.
+Overhead may lie in WinRM/PSRP sessions, PowerShell initialization, TLS/authentication, or the Windows modules themselves. Do not mechanically apply Linux "SSH + Python startup" assumptions to Windows. Inspect the connection plugin, transport, controller dependencies, Windows performance, and corresponding job logs.
 
 ### 9.3. Network CLI/NETCONF/API
 
-Thiết bị mạng có thể giới hạn số phiên quản trị đồng thời, tốc độ thực thi lệnh hoặc API request. Tăng `forks` có thể vượt giới hạn session trên thiết bị, AAA server hoặc bộ điều khiển mạng; hãy đo theo loại platform và đặt concurrency hợp lý theo topology.
+Network devices may limit concurrent management sessions, command execution rates, or API requests. Raising `forks` can exceed session limits on devices, AAA servers, or network controllers; measure per platform type and set concurrency appropriately for the topology.
 
-Khi chạy lệnh `show` nhiều lần trên hàng trăm switch, cần xét liệu có thể thu structured facts một lần và tái sử dụng dữ liệu trong cùng lượt chạy thay vì mở nhiều vòng đọc lặp.
+When running `show` commands repeatedly across hundreds of switches, evaluate whether structured facts can be collected once and reused within the same run instead of opening multiple polling rounds.
 
-## 10. Thu thập facts: đo trước khi quyết định tắt
+## 10. Gathering Facts: Measure Before Deciding to Disable
 
-`gather_facts: true` có ích khi playbook cần OS, interface, distribution, package manager hoặc thông tin hệ thống. Nhưng nếu playbook chỉ gọi một API từ controller và không dùng facts remote, gathering có thể là chi phí không cần thiết.
+`gather_facts: true` is valuable when a playbook needs OS, interfaces, distribution, package manager, or system details. However, if a playbook only calls an API from the controller and does not use remote facts, gathering can be unnecessary overhead.
 
-### 10.1. Playbook không phụ thuộc facts
+### 10.1. Playbook Without Fact Dependencies
 
 ~~~yaml
 ---
-- name: Kiểm tra TCP đơn giản không cần full facts
+- name: Simple connectivity check without full facts
   hosts: lab_linux
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra khả năng thực thi Ansible module
+    - name: Verify Ansible module execution
       ansible.builtin.ping:
       changed_when: false
 ~~~
 
-Với play này, không cần thu facts trước task `ping`. Nhưng việc tắt gather không bỏ đi chi phí kết nối/module của chính `ping`.
+For this play, gathering facts before `ping` is unnecessary. Still, disabling gathering does not eliminate the connection/module overhead of `ping` itself.
 
-### 10.2. Chỉ thu những facts cần thiết
+### 10.2. Collecting Only Required Facts
 
-Nếu một role chỉ cần subset facts, có thể dùng `ansible.builtin.setup` để lấy một phần thay vì toàn bộ:
+If a role only needs a subset of facts, you can use `ansible.builtin.setup` to fetch only part of them instead of everything:
 
 ~~~yaml
-- name: Thu thập tập facts tối thiểu khi cần
+- name: Gather minimal facts subset when needed
   ansible.builtin.setup:
     gather_subset:
       - min
 ~~~
 
-Đây là task minh họa để đặt vào một play Linux có kết nối thích hợp. Đừng dùng `gather_facts: false` rồi truy cập các biến `ansible_facts` chưa được tạo; hãy xác định tập dữ liệu thật sự cần và kiểm tra output của `setup` trên OS/ansible-core đang dùng.
+This is an illustrative task to place inside a Linux play with appropriate connectivity. Do not set `gather_facts: false` and then access unpopulated `ansible_facts` variables; identify the exact dataset needed and inspect `setup` output on your target OS/`ansible-core` version.
 
-### 10.3. Fact caching
+### 10.3. Fact Caching
 
-Fact caching có thể giảm chi phí nếu nhiều play chạy gần nhau và chấp nhận sử dụng dữ liệu đã lưu. Nhưng dữ liệu cache **có tuổi** và có thể sai sau khi host được nâng cấp hoặc đổi địa chỉ/cấu hình.
+Fact caching can reduce overhead when multiple plays run close together and stored data is acceptable. However, cached data **ages** and can become inaccurate after a host is upgraded or changes addresses/configuration.
 
-Không áp dụng fact cache cho dữ liệu phải **mới tuyệt đối** trong hậu kiểm, ví dụ trạng thái service ngay sau deploy hoặc IP mới đổi, nếu chưa có chiến lược refresh/TTL phù hợp. Lợi ích phải được đo bằng một run có cache lạnh và một run cache nóng, không trình bày cache nóng như phép tối ưu hợp lệ cho mọi loại kiểm tra.
+Do not rely on fact caching for data that must be **strictly fresh** during post-checks—such as service status right after deployment or newly changed IPs—without an appropriate refresh/TTL strategy. Benefits must be measured with both a cold-cache run and a warm-cache run; do not present warm-cache timing as a valid optimization for every type of check.
 
-## 11. Hiểu concurrency: `forks`, `serial`, `strategy` và `throttle`
+## 11. Understanding Concurrency: `forks`, `serial`, `strategy`, and `throttle`
 
-Các khái niệm này có mục đích khác nhau:
+These mechanisms serve distinct purposes:
 
-| Cơ chế | Điều khiển | Nhầm lẫn thường gặp |
+| Mechanism | What It Controls | Common Misconception |
 | --- | --- | --- |
-| `forks` | Số lượng worker thực thi tác vụ trên các host có thể hoạt động song song | Tăng luôn nhanh hơn |
-| `strategy: linear` | Các host trong lượt chơi/batch đi qua từng task theo nhịp chung | Không có thời gian chờ host chậm |
-| `strategy: free` | Host có thể tiến sang task tiếp theo độc lập hơn, khi còn slot | Luôn an toàn cho mọi dependency |
-| `serial` | Cỡ batch host của một play, chạy hết batch trước batch tiếp | Chỉ là tham số hiệu năng, không liên quan availability |
-| `throttle` | Giới hạn số worker đồng thời cho task/block | Không cần khi remote API có rate limit |
-| `run_once` | Chạy task một lần trong scope phù hợp | Tự động là một lần trên toàn bộ play bất kể `serial` |
+| `forks` | Number of worker processes Ansible uses to execute tasks across hosts concurrently | Higher is always faster |
+| `strategy: linear` | Hosts in a play/batch step through each task in lockstep | No waiting on slow hosts |
+| `strategy: free` | Hosts can advance to subsequent tasks independently as worker slots free up | Always safe for every dependency |
+| `serial` | Host batch size for a play, finishing one batch before starting the next | Only a performance parameter, unrelated to availability |
+| `throttle` | Limits concurrent workers for a specific task or block | Unnecessary when remote APIs have rate limits |
+| `run_once` | Runs a task once within the applicable scope | Automatically runs once for the entire play regardless of `serial` |
 
-Mặc định playbook Ansible sử dụng strategy `linear`; khi không cấu hình khác, số forks mặc định thông dụng là **5**. Các giá trị này có thể được override bởi `ansible.cfg`, CLI và môi trường chạy; đo trong điều kiện thật trước khi suy luận. (Ví dụ áp dụng `-f 10` không có nghĩa sẽ có 10 remote calls chạy đồng thời nếu play chỉ có 3 host hoặc `serial: 1`.)
+By default, Ansible playbooks use the `linear` strategy; unless configured otherwise, the common default `forks` value is **5**. These values can be overridden by `ansible.cfg`, CLI flags, and the runtime environment; measure under real conditions before drawing conclusions. (For instance, passing `-f 10` does not mean 10 remote calls will execute concurrently if the play only targets 3 hosts or uses `serial: 1`.)
 
-### 11.1. Điều chỉnh forks theo thử nghiệm
+### 11.1. Adjusting `forks` Experimentally
 
 ~~~bash
-# Đo với 5 forks
+# Measure with 5 forks
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/probe.yml -f 5
 
-# Đo với 10 forks trên cùng phạm vi và cùng điều kiện
+# Measure with 10 forks on the same scope and under the same conditions
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/probe.yml -f 10
 ~~~
 
-Nếu inventory chỉ có **hai host** thì so sánh `-f 5` và `-f 10` hầu như không phải phép thử scale hợp lý; muốn đo hiệu ứng concurrency cần **đủ host** và capacity an toàn. Không tăng tới hàng chục/hàng trăm forks mà không có phép thử và giám sát controller/đích.
+If an inventory has only **two hosts**, comparing `-f 5` and `-f 10` is hardly a meaningful scaling test; measuring concurrency effects requires **enough hosts** and safe capacity. Do not jump to dozens or hundreds of forks without testing and monitoring both controller and targets.
 
-### 11.2. `serial` ảnh hưởng tổng wall time
+### 11.2. How `serial` Affects Total Wall Time
 
 ~~~yaml
 ---
-- name: Rolling configuration có giới hạn batch
+- name: Rolling configuration with batch limit
   hosts: web_servers
   serial: 2
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra kết nối Ansible trên từng batch
+    - name: Verify Ansible connectivity per batch
       ansible.builtin.ping:
 ~~~
 
-Giả sử có 20 host, `serial: 2` chia thành nhiều batch và giới hạn số máy trong mỗi đợt. Nó có thể **làm tổng wall time dài hơn** so với triển khai nhiều host đồng thời, nhưng là lựa chọn đúng khi cần duy trì capacity hoặc tránh cùng lúc restart cả cụm. Tối ưu **không có nghĩa giảm mọi guardrail vận hành để lấy số thời gian đẹp**.
+Suppose there are 20 hosts: `serial: 2` divides them into multiple batches and limits how many machines are processed in each wave. It can **increase total wall time** compared to updating many hosts at once, yet it is the right choice when you must preserve capacity or avoid restarting the whole cluster simultaneously. Optimization **does not mean stripping away operational guardrails just to get a nicer timing number**.
 
-### 11.3. `strategy: free` và dependency giữa các host
+### 11.3. `strategy: free` and Cross-Host Dependencies
 
 ~~~yaml
 ---
-- name: Thu thập dữ liệu độc lập từ các host
+- name: Collect independent data from hosts
   hosts: lab_linux
   gather_facts: false
   strategy: free
 
   tasks:
-    - name: Kiểm tra khả năng thực thi module
+    - name: Verify module execution
       ansible.builtin.ping:
 
-    - name: Kiểm tra metadata file
+    - name: Check file metadata
       ansible.builtin.stat:
         path: /etc/hosts
 ~~~
 
-Với các host độc lập, `free` có thể giảm thời gian chờ do một host chậm. Nhưng nếu playbook yêu cầu barrier kiểu «mọi node hoàn tất bước chuẩn bị rồi mới chuyển traffic» hoặc dùng logic đồng bộ giữa nhiều host, strategy này có thể phá thứ tự mong muốn. Một số tính năng như `run_once` cũng cần xem lại khi thay strategy. Hãy ưu tiên **tính đúng của rollout**.
+With independent hosts, `free` can reduce waiting caused by a single slow host. However, if a playbook requires a barrier—such as "all nodes complete preparation before shifting traffic"—or relies on cross-host synchronization logic, `free` can break the intended ordering. Certain features like `run_once` also need review when changing strategies. Prioritize **rollout correctness**.
 
-### 11.4. `throttle` để bảo vệ API phụ thuộc
+### 11.4. `throttle` to Protect Dependent APIs
 
 ~~~yaml
-- name: Truy vấn API nhạy với rate limit
+- name: Query a rate-limit-sensitive API
   ansible.builtin.uri:
     url: "{{ monitoring_api_url }}"
     method: GET
@@ -479,25 +479,25 @@ Với các host độc lập, `free` có thể giảm thời gian chờ do một
   changed_when: false
 ~~~
 
-Đây là một task minh họa; cần đặt trong play có URL và credential được cấu hình hợp lệ. `throttle: 2` có thể **giảm tốc độ tức thời** nhưng tránh HTTP 429, retry hàng loạt hoặc gây tải cho hệ thống giám sát. Đo **thời gian hoàn tất thành công**, không chỉ thời gian một lần request lỗi.
+This is an illustrative task; it must be placed in a play with a valid URL and configured credentials. `throttle: 2` can **lower instantaneous speed** while preventing HTTP 429 errors, mass retries, or overloading the monitoring system. Measure **time to successful completion**, not just the duration of a single failing request.
 
-## 12. Điểm nghẽn từ module, task và lặp Jinja2
+## 12. Bottlenecks from Modules, Tasks, and Jinja2 Loops
 
-Một số task chậm vì chính nội dung công việc:
+Some tasks are slow because of the actual work they perform:
 
-- Cài package phải giải dependency và chờ repo/network hoặc lock package manager.
-- Copy hàng nghìn file nhỏ gây nhiều metadata và I/O hơn so với artifact được đóng gói phù hợp.
-- Render template lớn với nhiều vòng lặp/lookup có thể tốn CPU của controller.
-- Tạo nhiều task nhỏ gọi cùng một API có thể tốn round-trip và quota.
-- Vòng lặp với `include_tasks`/`lookup` hoặc truy vấn dữ liệu lặp lại có thể tạo thêm chi phí.
-- Task shell không idempotent có thể khiến mỗi run làm thay đổi thật, gây restart/đồng bộ lại không cần thiết.
+- Installing packages requires resolving dependencies and waiting on repos/network or package manager locks.
+- Copying thousands of small files creates far more metadata and I/O overhead than a properly packaged artifact.
+- Rendering large templates with many loops/lookups can consume controller CPU.
+- Creating many small tasks calling the same API wastes round-trips and quota.
+- Loops with `include_tasks`/`lookup` or repeated data queries can add overhead.
+- Non-idempotent shell tasks can make every run apply real changes, triggering unnecessary restarts/resyncs.
 
-### 12.1. Giảm round-trip khi có logic tương đương
+### 12.1. Reducing Round-Trips When Logic Is Equivalent
 
-Ví dụ cấu hình ba thư mục bằng một task lặp:
+For example, configuring three directories with a single looped task:
 
 ~~~yaml
-- name: Bảo đảm các thư mục ứng dụng tồn tại
+- name: Ensure application directories exist
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -510,14 +510,14 @@ Ví dụ cấu hình ba thư mục bằng một task lặp:
     - /var/log/widget
 ~~~
 
-Đây là cách **giảm phần lặp về code/maintainability**; không được bảo đảm luôn nhanh hơn ba task riêng, bởi module vẫn phải xử lý từng item và có thể có overhead loop. Đo kết quả và kiểm tra các đường dẫn có khác quyền/hợp đồng cấu hình không trước khi gộp.
+This **reduces code duplication and improves maintainability**; it is not guaranteed to always be faster than three separate tasks, since the module still processes each item and loops carry some overhead. Measure results and verify that paths do not differ in permissions or configuration contracts before combining them.
 
-### 12.2. Đánh giá sao chép artifact
+### 12.2. Evaluating Artifact Transfers
 
-Nếu `copy` truyền một archive lớn tới 100 máy, thời gian có thể do bandwidth từ controller. Cân nhắc thiết kế mà managed node tải artifact bất biến từ kho gần nó bằng `get_url`, kèm checksum và TLS hợp lệ, nếu hạ tầng cho phép.
+If `copy` transfers a large archive to 100 machines, duration may be bottlenecked by bandwidth from the controller. Consider a design where managed nodes download an immutable artifact from a nearby repository using `get_url`, with checksum verification and valid TLS, if the infrastructure permits.
 
 ~~~yaml
-- name: Tải artifact đã phát hành từ repository
+- name: Download released artifact from repository
   ansible.builtin.get_url:
     url: "{{ artifact_url }}"
     dest: /var/tmp/widget.tar.gz
@@ -525,12 +525,12 @@ Nếu `copy` truyền một archive lớn tới 100 máy, thời gian có thể 
     mode: "0644"
 ~~~
 
-Không tự kết luận `get_url` luôn tốt hơn `copy`: có thể kho artifact hạn chế concurrency, mạng từ host đến kho chậm hoặc phần mềm yêu cầu mirror. **Tính nguyên vẹn artifact, secret và kiểm soát nguồn** luôn là điều kiện bắt buộc; không bỏ checksum chỉ để download nhanh.
+Do not assume `get_url` is always better than `copy`: the artifact repository may have concurrency limits, host-to-repo network paths may be slow, or software policies may require an internal mirror. **Artifact integrity, secrets protection, and source control** are mandatory; never drop checksum verification just to download faster.
 
-### 12.3. Tận dụng handlers đúng cách
+### 12.3. Using Handlers Properly
 
 ~~~yaml
-- name: Render cấu hình thay đổi có kiểm soát
+- name: Render configuration with controlled change handling
   ansible.builtin.template:
     src: templates/widget.ini.j2
     dest: /etc/widget/widget.ini
@@ -546,14 +546,14 @@ handlers:
       state: restarted
 ~~~
 
-Đây là đoạn nhiệm vụ/handler bên trong play hoặc role phù hợp, **không phải playbook hoàn chỉnh**. Handler chỉ được thông báo khi task thay đổi và có thể tránh restart ở steady-state run. Nhưng nếu cần hậu kiểm **ngay sau restart**, dùng `meta: flush_handlers` ở vị trí thích hợp trước phép kiểm tra.
+This is a task/handler snippet inside an appropriate play or role, **not a complete playbook**. A handler is only notified when the task reports a change, helping avoid restarts during steady-state runs. However, if post-checks are needed **immediately after restart**, place `meta: flush_handlers` at the appropriate point before running the checks.
 
-## 13. Đọc đúng chi phí chờ, retry và timeout
+## 13. Interpreting Wait, Retry, and Timeout Costs Correctly
 
-Một task có thời lượng lớn không nhất thiết «tốn tài nguyên»; nhiều khi nó đang **chờ trạng thái mong muốn**.
+A task with a long duration is not necessarily "resource-heavy"; often it is simply **waiting for a desired state**.
 
 ~~~yaml
-- name: Chờ ứng dụng sẵn sàng nhận traffic
+- name: Wait for application readiness to serve traffic
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/ready
     method: GET
@@ -566,53 +566,53 @@ Một task có thời lượng lớn không nhất thiết «tốn tài nguyên�
   until: (readiness.status | default(0)) == 200
 ~~~
 
-Phải hỏi:
+You need to ask:
 
-1. Ứng dụng **thực sự cần bao lâu** để sẵn sàng sau khi restart?
-2. Điều kiện readiness có phản ánh dependency cần thiết không, hay chỉ trả 200 mặc định?
-3. Retry có đang che một lỗi cấu hình vĩnh viễn?
-4. Task đang đợi **một host** hay nhiều host trong cùng batch?
-5. Có thể giảm thời gian khởi động ứng dụng thay vì giảm timeout kiểm tra không?
+1. How long does the application **actually need** to become ready after a restart?
+2. Does the readiness check verify required dependencies, or does it just return 200 by default?
+3. Are retries masking a permanent configuration error?
+4. Is the task waiting on **one host** or multiple hosts in the same batch?
+5. Can application startup time be reduced instead of shrinking the check timeout?
 
-**Không giảm `timeout` hoặc `retries` chỉ để số đo nhanh hơn.** Một playbook fail sớm có vẻ «nhanh», nhưng làm giảm tỷ lệ triển khai thành công. Mục tiêu là **thời gian hoàn tất trạng thái đúng**, với sai số/độ ổn định phù hợp SLO.
+**Do not reduce `timeout` or `retries` just to make benchmark numbers look faster.** A playbook that fails early may look "fast," but it reduces deployment success rates. The goal is **time to reach a valid healthy state**, with variance/reliability aligned to your SLO.
 
-## 14. Ví dụ phân tích bảng đo và chọn giả thuyết
+## 14. Example: Analyzing a Benchmark Table and Selecting a Hypothesis
 
-Giả sử một playbook cấu hình trên 40 host có các kết quả benchmark **giả định** dưới đây:
+Suppose a configuration playbook running across 40 hosts produces the following **hypothetical** benchmark results:
 
-| Run | Số host | Trạng thái ban đầu | Forks | Wall time | Failed/unreachable |
+| Run | Host Count | Initial State | Forks | Wall Time | Failed/Unreachable |
 | --- | ---: | --- | ---: | ---: | ---: |
-| Baseline 1 | 40 | Steady-state | 5 | 193 giây | 0 |
-| Baseline 2 | 40 | Steady-state | 5 | 187 giây | 0 |
-| Baseline 3 | 40 | Steady-state | 5 | 190 giây | 0 |
-| Candidate 1 | 40 | Steady-state | 5 | 149 giây | 0 |
-| Candidate 2 | 40 | Steady-state | 5 | 147 giây | 0 |
-| Candidate 3 | 40 | Steady-state | 5 | 152 giây | 0 |
+| Baseline 1 | 40 | Steady-state | 5 | 193s | 0 |
+| Baseline 2 | 40 | Steady-state | 5 | 187s | 0 |
+| Baseline 3 | 40 | Steady-state | 5 | 190s | 0 |
+| Candidate 1 | 40 | Steady-state | 5 | 149s | 0 |
+| Candidate 2 | 40 | Steady-state | 5 | 147s | 0 |
+| Candidate 3 | 40 | Steady-state | 5 | 152s | 0 |
 
-Giả định ứng viên chỉ thay **phạm vi facts thu thập** vì kiểm toán mã nguồn cho thấy các task không dùng facts ngoài subset tối thiểu. Các yếu tố khác gồm Git/EE, inventory, network và số host được giữ tương đương.
+Assume the candidate only changed the **scope of facts gathered**, because a code audit showed tasks did not use facts beyond the minimal subset. All other factors—Git/EE, inventory, network, and host count—were held equivalent.
 
-- **Median baseline:** 190 giây.
-- **Median candidate:** 149 giây.
-- **Mức giảm thời gian median:** 41 giây, tương đương khoảng 21,6%.
-- **Kết luận tạm:** thay đổi đáng xem xét vì các run đều hoàn tất 40 host không lỗi, nhưng còn cần kiểm tra chức năng và tính đúng của các điều kiện dùng facts trên từng OS nhóm host.
+- **Baseline median:** 190s.
+- **Candidate median:** 149s.
+- **Median time reduction:** 41s, or roughly 21.6%.
+- **Tentative conclusion:** the change is worth considering because all runs completed across 40 hosts with zero errors, though functional correctness and fact-dependent conditions still need verification across each OS host group.
 
-Không thể suy ra mọi playbook sẽ nhanh hơn 21,6%: đây là **số liệu giả định cho một workload cụ thể**. Nếu mức dao động giữa các run vượt lợi ích đo được, cần thêm mẫu hoặc kiểm soát nguồn nhiễu trước khi quyết định.
+You cannot extrapolate that every playbook will get 21.6% faster: these are **hypothetical numbers for one specific workload**. If run-to-run variance exceeds the observed gain, gather more samples or control noise sources before deciding.
 
-### 14.1. Vì sao chỉ đổi một yếu tố?
+### 14.1. Why Change Only One Factor?
 
-Nếu cùng lúc tăng forks từ 5 lên 30, bật SSH pipelining, tắt facts và đổi strategy, bạn không biết thay đổi nào thực sự giúp hay hại. Muốn có causal evidence, dùng một dãy thử nghiệm:
+If you simultaneously raise forks from 5 to 30, enable SSH pipelining, disable facts, and switch strategy, you will not know which change helped or hurt. To obtain causal evidence, follow an experimental sequence:
 
 ~~~text
-Baseline (giữ nguyên)
+Baseline (unchanged)
      |
      v
-Giả thuyết A: facts là điểm nghẽn
+Hypothesis A: facts are the bottleneck
      |
      v
-Chỉ đổi gather_subset / gather_facts khi an toàn
+Change only gather_subset / gather_facts when safe
      |
      v
-Đo lại + kiểm tra hậu điều kiện
+Re-measure + verify post-conditions
      |
    +----+
    | OK?|
@@ -621,167 +621,167 @@ Chỉ đổi gather_subset / gather_facts khi an toàn
    No  Yes
    |    |
    v    v
-Revert  Ghi bằng chứng và chọn giả thuyết tiếp theo
+Revert  Record evidence and pick next hypothesis
 ~~~
 
-Khi tìm thấy cải thiện, vẫn cần kiểm tra trên một số trạng thái host đại diện: cold run, steady state, host chậm, host thuộc distribution khác và nhóm có quyền kết nối khác nhau.
+Once an improvement is found, still test across representative host states: cold runs, steady state, slow hosts, hosts on different distributions, and groups with differing connection permissions.
 
-## 15. Profiling theo từng host và từng phase
+## 15. Per-Host and Per-Phase Profiling
 
-Callback `profile_tasks` đặc biệt hữu ích để thấy task nào đang kéo dài ở mức playbook. Tuy nhiên, để biết **host nào chậm**, cần bổ sung dữ liệu theo host (event timestamps trong runner/Controller, log có cấu trúc hoặc phép đo riêng trên host).
+The `profile_tasks` callback is especially useful for seeing which task is taking long at the playbook level. However, to learn **which host is slow**, you need per-host data (event timestamps in the runner/Controller, structured logs, or host-level measurements).
 
-Ví dụ:
+Example:
 
 ~~~text
 Task: Verify package metadata
-  host01 -> 0.6 giây
-  host02 -> 0.7 giây
-  host03 -> 22.4 giây
-  host04 -> 0.8 giây
+  host01 -> 0.6s
+  host02 -> 0.7s
+  host03 -> 22.4s
+  host04 -> 0.8s
 ~~~
 
-Các số này là **ví dụ giả định**. Nếu `strategy: linear`, một host bị chậm có thể khiến phần còn lại chờ trước task tiếp theo. Cần tìm lý do cụ thể của `host03`: network RTT, disk I/O, lock package manager, DNS hoặc repository. Tăng forks không loại bỏ được một host bị lock.
+These numbers are a **hypothetical example**. With `strategy: linear`, one slow host can make the rest wait before advancing to the next task. You need to find the specific cause on `host03`: network RTT, disk I/O, package manager lock, DNS, or repository. Increasing forks will not clear a locked host.
 
-### 15.1. Đo các phase trong pipeline AWX/CI
+### 15.1. Measuring Phases in an AWX/CI Pipeline
 
-Trong AWX/Automation Controller hoặc CI/CD, phân biệt:
+In AWX/Automation Controller or CI/CD, distinguish:
 
-| Phase | Dữ liệu có ích | Biện pháp dựa trên kết quả |
+| Phase | Useful Data | Action Based on Results |
 | --- | --- | --- |
-| Queue | Job queued/start timestamps, capacity | Kiểm tra scheduling/execution capacity |
-| Prepare | Git Project sync, Inventory source sync | Cache/sync policy và thời điểm đồng bộ hợp lệ |
-| EE startup | Image pull, container startup | Quản EE image, registry/network |
-| Execute | Task/role timing, host results | Tối ưu nội dung playbook/connection/concurrency |
-| Verify | Readiness, API và retry | Tối ưu ứng dụng hoặc kỳ vọng hội tụ |
-| Finalize | Event persistence, log output, callback overhead | Logging/retention không làm lộ bí mật |
+| Queue | Job queued/start timestamps, capacity | Inspect scheduling/execution capacity |
+| Prepare | Git Project sync, Inventory source sync | Adjust cache/sync policy and sync timing |
+| EE startup | Image pull, container startup | Manage EE images, registry/network |
+| Execute | Task/role timing, host results | Optimize playbook logic/connections/concurrency |
+| Verify | Readiness, API, and retries | Optimize application or convergence expectations |
+| Finalize | Event persistence, log output, callback overhead | Tune logging/retention without exposing secrets |
 
-Không mặc định một bản AWX hay Controller nào cũng có giao diện báo các phase theo đúng tên/bộ timestamp trong bảng. Nêu rõ **nguồn quan sát** (CI timeline, Job details, event API, logs) của môi trường đang dùng.
+Do not assume every AWX or Controller version displays phases with these exact names or timestamp fields in the UI. State the **observation source** (CI timeline, Job details, event API, logs) for your environment.
 
-## 16. Các tối ưu có thể áp dụng *sau* khi đo
+## 16. Optimizations to Consider *After* Measurement
 
-| Điểm nghẽn đã chứng minh | Ứng viên cải thiện | Rủi ro cần giữ |
+| Proven Bottleneck | Candidate Improvement | Risks to Guard Against |
 | --- | --- | --- |
-| Fact gathering không cần thiết | `gather_facts: false` hoặc subset | Không được dùng facts chưa có |
-| Facts lặp lại, giá trị có thể cũ trong TTL cho phép | Fact caching phù hợp | Cache stale, sai kết quả sau thay đổi |
-| CPU/RAM controller hạn chế, quá nhiều jobs | Điều chỉnh job capacity/EE resources | Resource contention, chi phí |
-| Kết nối có nhiều round-trip | SSH multiplexing/pipelining khi hỗ trợ | Privilege escalation/compatibility |
-| Quá ít concurrency và nhiều host độc lập | Tăng `forks` từng bước, đo lại | Quá tải mạng/API/host |
-| Host chậm cản host độc lập | Cân nhắc `strategy: free` | Phá barrier giữa host |
-| `serial` nhỏ với nhiệm vụ chỉ đọc | Điều chỉnh batch nếu safe | Không phá guardrail availability |
-| API bị rate limit | `throttle`, backoff hợp lý, cache/query batching | Không bỏ dữ liệu bắt buộc |
-| Task copy truyền artifact lớn | Registry/artifact repository + checksum | Nguồn tin cậy, digest, bandwidth |
-| Service restart mỗi run | Task idempotent và handler | Không bỏ restart thực sự cần thiết |
-| Nhiều phép thử `uri` cùng endpoint | Tái sử dụng kết quả trong cùng run | Tránh dữ liệu stale ở hậu kiểm |
-| Nhiều tác vụ chờ dài | Phân tích startup và readiness | Không giảm timeout dẫn đến false negative |
+| Unnecessary fact gathering | `gather_facts: false` or subset | Must not reference ungathered facts |
+| Repeated facts, staleness acceptable within TTL | Appropriate fact caching | Stale cache, wrong decisions after changes |
+| Limited controller CPU/RAM, too many jobs | Tune job capacity/EE resources | Resource contention, cost |
+| Connections with many round-trips | SSH multiplexing/pipelining where supported | Privilege escalation/compatibility |
+| Too little concurrency with many independent hosts | Raise `forks` incrementally, re-measure | Network/API/host overload |
+| Slow host blocking independent hosts | Consider `strategy: free` | Breaks cross-host barriers |
+| Small `serial` on read-only tasks | Adjust batch size if safe | Do not break availability guardrails |
+| Rate-limited API | `throttle`, sensible backoff, caching/query batching | Do not skip required data |
+| `copy` task transferring large artifacts | Registry/artifact repository + checksum | Trusted source, digest, bandwidth |
+| Service restarts every run | Idempotent tasks and handlers | Do not omit truly needed restarts |
+| Multiple `uri` calls to the same endpoint | Reuse result within the same run | Avoid stale data in post-checks |
+| Long-waiting tasks | Analyze startup and readiness | Do not shrink timeouts into false negatives |
 
-**Không chọn tối ưu chỉ vì nó xuất hiện trong bảng.** Mỗi đề xuất là **một giả thuyết** cần chứng minh bằng dữ liệu của hệ thống.
+**Never pick an optimization just because it appears in a table.** Every suggestion is a **hypothesis** that must be proven with data from your system.
 
-## 17. Tối ưu mà vẫn giữ tính đúng và an toàn
+## 17. Optimizing While Preserving Correctness and Safety
 
-Một cải thiện chỉ được chấp nhận nếu vượt đủ các gate:
+An improvement should only be accepted if it passes all gates:
 
-1. **Tính đúng:** tất cả điều kiện cấu hình, trạng thái dịch vụ và post-check quan trọng vẫn đạt.
-2. **Tính idempotent:** chạy lại không tạo thay đổi không cần thiết hoặc restart hàng loạt.
-3. **Số host đầy đủ:** không có host bị bỏ sót, unreachable hoặc lỗi được che bằng `ignore_errors`.
-4. **Bảo mật:** không lộ secret, không tắt TLS verification, không giảm logging/audit bắt buộc chỉ để nhanh hơn.
-5. **Availability:** không đổi rolling deployment thành cập nhật đồng thời toàn bộ cụm khi không đủ capacity.
-6. **Khả năng khôi phục:** snapshot/backup, rollback và monitoring vẫn có.
-7. **Hiệu quả ổn định:** kết quả lặp lại được trong một số lần chạy, không chỉ một lần nhanh bất thường.
+1. **Correctness:** all configuration conditions, service states, and critical post-checks still pass.
+2. **Idempotency:** re-running does not cause unnecessary changes or mass restarts.
+3. **Full host coverage:** no hosts are skipped, unreachable, or have errors masked with `ignore_errors`.
+4. **Security:** no secret exposure, no disabling TLS verification, and no cutting mandatory logging/auditing just for speed.
+5. **Availability:** never turn a rolling deployment into a simultaneous cluster-wide update without sufficient capacity.
+6. **Recoverability:** snapshots/backups, rollback paths, and monitoring remain intact.
+7. **Consistent gains:** results are repeatable across multiple runs, not just one unusually fast outlier.
 
-### 17.1. Không bỏ validation để lấy thời gian đẹp
+### 17.1. Do Not Drop Validation for Prettier Numbers
 
-Các bước như `--syntax-check`, kiểm tra biến đầu vào, xác minh checksum, health check và review diff có thể tăng thời gian pipeline nhưng giảm rủi ro phát hành lỗi. Nếu chỉ số đang tối ưu là **độ trễ đến phiên bản hoạt động an toàn**, việc bỏ kiểm tra có thể làm kết quả tổng thể tệ hơn vì tăng sự cố và rollback.
+Steps like `--syntax-check`, input variable validation, checksum verification, health checks, and diff review may add pipeline time, yet they reduce the risk of faulty releases. If the metric you care about is **latency to a safely running version**, removing checks can worsen overall outcomes by increasing incidents and rollbacks.
 
-### 17.2. Không tối ưu bằng cách che lỗi
+### 17.2. Do Not Optimize by Hiding Errors
 
-Các cách làm sai:
+Bad practices:
 
-- Thêm `ignore_errors: true` cho task chậm đang fail.
-- Giảm `retries`/`timeout` mà không hiểu vì sao dịch vụ cần hội tụ.
-- Bỏ hosts bị chậm khỏi inventory để làm benchmark đẹp.
-- Dùng `changed_when: false` để che việc một lệnh thực sự sửa hệ thống hoặc gây restart.
-- Tắt `no_log` hoặc xuất bí mật ra callback chỉ để dễ debug.
-- Bỏ backup, pre-check hoặc post-check để giảm tổng thời gian.
+- Adding `ignore_errors: true` to a slow failing task.
+- Reducing `retries`/`timeout` without understanding why the service needs time to converge.
+- Removing slow hosts from inventory to make benchmarks look good.
+- Using `changed_when: false` to hide a command that actually modifies the system or triggers restarts.
+- Disabling `no_log` or printing secrets to callbacks just to debug faster.
+- Removing backups, pre-checks, or post-checks to cut total time.
 
-Đối với workload có thao tác nguy hiểm, một phép tối ưu được xem là tốt khi **tăng tỷ lệ hoàn tất đúng trong thời gian chấp nhận được**, không phải chỉ giảm số giây của những run thành công.
+For workloads involving risky operations, a good optimization is one that **increases reliable completion within an acceptable window**, not merely one that shaves seconds off successful runs.
 
-## 18. Tình huống thực tế: tối ưu nhầm nguyên nhân
+## 18. Real-World Scenario: Optimizing the Wrong Cause
 
-Một đội DevOps quản lý 80 host ứng dụng. Job cấu hình trên AWX mất khoảng 12 phút. Người vận hành dự định tăng `forks` từ 5 lên 40 vì cho rằng Ansible quá tuần tự.
+A DevOps team manages 80 application hosts. A configuration job on AWX takes around 12 minutes. An operator plans to raise `forks` from 5 to 40, assuming Ansible is running too sequentially.
 
-Nhóm đo lại và quan sát:
+The team re-measures and observes:
 
-- Một phần thời gian xảy ra **trước khi playbook bắt đầu**, do chờ execution capacity và pull EE image.
-- `Gathering Facts` chiếm thời gian đáng kể nhưng playbook chỉ dùng vài dữ liệu OS.
-- Task tải artifact bị chậm ở nhóm host xa kho nội bộ.
-- Một task kiểm tra readiness chờ ứng dụng khởi động, không phải overhead của Ansible.
-- Playbook dùng `serial: 5` để duy trì capacity khi restart service.
+- Part of the time occurs **before the playbook even starts**, waiting on execution capacity and pulling the EE image.
+- `Gathering Facts` takes substantial time, even though the playbook only uses a couple of OS fields.
+- The artifact download task is slow for a group of hosts far from the internal repository.
+- A readiness check task is waiting for the application to boot, not Ansible overhead.
+- The playbook uses `serial: 5` to maintain capacity during service restarts.
 
-Nếu chỉ tăng `forks`, những vấn đề queue/image pull và startup không được giải quyết; `serial: 5` cũng giới hạn số host trong một batch. Việc tăng concurrency quá mạnh còn có thể khiến artifact server và SSH gateway chịu tải lớn.
+Simply raising `forks` would not solve the queue/image pull or application startup delays; `serial: 5` also caps the number of hosts per batch. Pushing concurrency too high could even overload the artifact server and SSH gateway.
 
-Thay vào đó, đội:
+Instead, the team:
 
-1. Tách thời gian queue/EE startup khỏi thực thi và điều chỉnh capacity theo kế hoạch vận hành.
-2. Thu thập chỉ những facts cần thiết, giữ nguyên các điều kiện sử dụng facts.
-3. Đo đường đi artifact tới từng vùng và thử giải pháp phân phối có checksum.
-4. Xác định readiness timeout và thời gian khởi động thực tế của ứng dụng; không giảm retry vô tội vạ.
-5. Giữ batch size tương thích availability, so sánh nhiều run và kiểm tra dịch vụ sau mỗi batch.
+1. Separates queue/EE startup time from execution time and adjusts capacity according to operational plans.
+2. Collects only the needed facts while keeping all fact-dependent conditions intact.
+3. Measures artifact network paths per region and tests checksummed repository distribution.
+4. Establishes realistic readiness timeouts and actual application boot times; avoids blindly cutting retries.
+5. Keeps batch sizes compatible with availability, compares multiple runs, and verifies services after each batch.
 
-Kết quả mong muốn là **rút ngắn độ trễ triển khai an toàn**, chứ không làm số worker tăng lên mà thiếu bằng chứng.
+The desired result is **safely reducing deployment latency**, not inflating worker counts without evidence.
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-1. **Đo baseline:** tạo inventory lab có ít nhất hai Linux host, chạy `probe.yml` cùng `profile_tasks` và `timer` ba lần, ghi tổng wall time, top tasks, số host và trạng thái.
-2. **Phân biệt run:** đo một playbook cấu hình thử nghiệm ở cold run và steady-state run. Giải thích vì sao không so hai trạng thái như cùng một workload.
-3. **Xác định điểm nghẽn facts:** đo `gather_facts: true` và một phiên bản chỉ lấy tập dữ liệu cần thiết; kiểm tra task downstream vẫn đúng.
-4. **Thử concurrency an toàn:** nếu lab đủ host, đo `-f 5` và `-f 10` cùng số host, không thay đồng thời `serial`/`strategy`; so hiệu quả và resource controller.
-5. **Phân tích host chậm:** tạo một host lab có độ trễ cao bằng cơ chế thử nghiệm an toàn, quan sát ảnh hưởng tới `strategy: linear`; giải thích khi nào `free` phù hợp.
-6. **Kiểm tra throughput:** chạy trên 5, 10 và 20 host thử nghiệm (nếu có), ghi thời gian, throughput và tỷ lệ lỗi. Không so sánh nếu các nhóm host có tốc độ/OS khác biệt lớn chưa được kiểm soát.
-7. **Đo API:** tạo hoặc dùng endpoint lab có response chậm/rate limit, đo task `uri` và thử `throttle`/retry phù hợp; chứng minh kết quả vẫn đúng.
-8. **Bài toán phân phối artifact:** so sánh `copy` từ controller với `get_url` từ một kho lab đáng tin cậy cho một file có checksum; ghi kích thước và thời gian, không bỏ xác thực nội dung.
-9. **Phân tách AWX/CI:** dùng timeline giả định để tách queue, Project sync, EE pull, playbook execution và verify; tìm phase có ích nhất để tối ưu.
-10. **Viết báo cáo:** lập bảng baseline/candidate, giả thuyết, thay đổi duy nhất, điều kiện kiểm soát, số run, median, độ biến thiên, failed hosts và quyết định giữ/revert.
+1. **Measure a baseline:** create a lab inventory with at least two Linux hosts, run `probe.yml` with `profile_tasks` and `timer` three times, and record total wall time, top tasks, host count, and status.
+2. **Distinguish run states:** measure a test configuration playbook in both a cold run and a steady-state run. Explain why the two states cannot be compared as the same workload.
+3. **Identify a facts bottleneck:** measure `gather_facts: true` vs. a version collecting only the needed subset; verify downstream tasks remain accurate.
+4. **Test concurrency safely:** if your lab has enough hosts, measure `-f 5` and `-f 10` on the same host count without simultaneously changing `serial`/`strategy`; compare effectiveness and controller resources.
+5. **Analyze a slow host:** introduce high latency on one lab host through a safe test mechanism and observe its effect on `strategy: linear`; explain when `free` is appropriate.
+6. **Check throughput:** run across 5, 10, and 20 test hosts (if available), recording duration, throughput, and error rate. Do not compare if host groups have uncontrolled differences in speed or OS.
+7. **Measure an API:** create or use a lab endpoint with slow responses or rate limits, measure a `uri` task, and test suitable `throttle`/retry settings; prove results remain correct.
+8. **Artifact distribution problem:** compare `copy` from the controller against `get_url` from a trusted lab repository for a checksummed file; record size and duration without dropping content verification.
+9. **Break down AWX/CI phases:** use a hypothetical timeline to separate queue, Project sync, EE pull, playbook execution, and verification; identify which phase offers the best optimization return.
+10. **Write a report:** build a baseline/candidate table listing the hypothesis, single changed variable, controlled conditions, run count, median, variance, failed hosts, and keep/revert decision.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Hỏi:** Một task hiển thị 45 giây trong `profile_tasks` có chắc module đã dùng 45 giây CPU trên host đích không?
+**Q:** If a task shows 45 seconds in `profile_tasks`, did the module definitely use 45 seconds of CPU on the target host?
 
-**Đáp:** Không. Thời gian ở mức task có thể gồm điều phối, kết nối và chờ nhiều host cùng hoàn tất. Cần đo thêm theo host và hệ thống để tách phần CPU thực.
+**A:** No. Task-level duration can include orchestration, connection setup, and waiting for multiple hosts to finish. Additional host- and system-level metrics are needed to isolate actual CPU time.
 
-**Hỏi:** Vì sao tăng `forks` không luôn làm playbook nhanh?
+**Q:** Why doesn't increasing `forks` always speed up a playbook?
 
-**Đáp:** Vì số host, `serial`, `throttle`, mạng, API rate limit và resource controller/managed nodes có thể giới hạn concurrency. Tăng quá mức có thể gây lỗi hoặc tăng thời gian chờ.
+**A:** Because host count, `serial`, `throttle`, network, API rate limits, and controller/managed-node resources can all cap concurrency. Increasing forks excessively can cause errors or longer wait times.
 
-**Hỏi:** Khi nào có thể dùng `gather_facts: false`?
+**Q:** When can `gather_facts: false` be used?
 
-**Đáp:** Khi các task không cần facts, hoặc khi facts cần thiết được thu theo cách khác đã kiểm chứng. Nếu playbook truy cập `ansible_facts` chưa có, tắt gathering sẽ gây lỗi hoặc sai logic.
+**A:** When tasks do not need facts, or when required facts are gathered via another verified mechanism. If a playbook accesses unpopulated `ansible_facts`, disabling gathering will cause errors or broken logic.
 
-**Hỏi:** Có thể đo với `--check --diff` rồi coi đó là thời gian deploy thật không?
+**Q:** Can you measure with `--check --diff` and treat that as real deployment time?
 
-**Đáp:** Không. Check mode có thể bỏ qua hoặc mô phỏng module khác với apply thật; tải package, restart, network và workflow có thể không xuất hiện tương tự. Cần đo workload thực theo phạm vi cho phép.
+**A:** No. Check mode may skip or simulate modules differently from a real apply; package downloads, restarts, network calls, and workflows may not behave the same way. Measure the real workload within permitted scope.
 
-**Hỏi:** Vì sao nên ghi Git revision, EE, số host và trạng thái ban đầu?
+**Q:** Why should you record Git revision, EE, host count, and initial state?
 
-**Đáp:** Vì các yếu tố đó quyết định khối lượng công việc và môi trường thực thi. Thiếu chúng, không thể kết luận thay đổi mã có thực sự làm nhanh hơn hay phép đo chỉ gặp workload khác.
+**A:** Because those factors determine the workload and execution environment. Without them, you cannot tell whether a code change made things faster or the measurement simply hit a different workload.
 
-**Hỏi:** Tại sao `serial: 1` có thể chậm nhưng vẫn là thiết kế đúng?
+**Q:** Why can `serial: 1` be slow yet still be the right design?
 
-**Đáp:** Vì nó hạn chế số host bị ảnh hưởng cùng lúc, hỗ trợ rolling deployment và bảo đảm capacity/availability khi service cần restart. Không hy sinh an toàn chỉ để giảm wall time.
+**A:** Because it limits the number of hosts affected at once, supports rolling deployments, and preserves capacity/availability when services must restart. Never sacrifice safety just to shrink wall time.
 
-**Hỏi:** Một lần chạy nhanh hơn nhưng có một host `unreachable` thì có phải tối ưu thành công không?
+**Q:** If a run finishes faster but one host is `unreachable`, is that a successful optimization?
 
-**Đáp:** Không. Cần đo kết quả hoàn tất hợp lệ trên toàn bộ host mục tiêu và tỷ lệ lỗi. Một run bỏ sót host không tương đương workload ban đầu.
+**A:** No. You must track valid completions across all target hosts and the error rate. A run that misses hosts is not equivalent to the baseline workload.
 
-**Ghi nhớ:** **Đo trước, xác định điểm nghẽn, nêu giả thuyết, thay một yếu tố, đo lại và kiểm tra tính đúng** là quy trình tối ưu Ansible đáng tin cậy. Dùng `profile_tasks`/`timer` để tìm vị trí chậm, phân biệt queue/EE với execution, kiểm soát facts, connection và concurrency, rồi chỉ giữ tối ưu khi nhiều lần chạy cho thấy hiệu quả **mà không mất idempotency, bảo mật, hậu kiểm và khả năng phục hồi trên nhiều máy**.
+**Remember:** **Measure first, identify the bottleneck, state a hypothesis, change one factor, re-measure, and verify correctness** is the reliable Ansible optimization workflow. Use `profile_tasks`/`timer` to find slow spots, separate queue/EE delays from execution, control facts, connections, and concurrency, and only keep an optimization when repeated runs prove gains **without losing idempotency, security, post-checks, or multi-host recoverability**.
 
-## 21. Tài liệu chính thức để đối chiếu theo phiên bản
+## 21. Official Documentation for Version Reference
 
-Các callback và tham số có thể thay đổi theo ansible-core và collection. Khi áp dụng thực tế, đối chiếu tài liệu đúng phiên bản đã cài:
+Callbacks and parameters can vary across `ansible-core` and collection versions. When applying in practice, check the documentation matching your installed versions:
 
 - [Ansible Community — `ansible.posix.profile_tasks` callback](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/profile_tasks_callback.html)
 - [Ansible Community — `ansible.posix.timer` callback](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/timer_callback.html)
 - [Ansible Community — Callback plugins](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html)
-- [Ansible Community — Playbook strategies, forks, serial và throttle](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
+- [Ansible Community — Playbook strategies, forks, serial, and throttle](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
 - [Ansible Community — Ansible configuration settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html)
 
-Các URL `latest` trỏ tới tài liệu được cập nhật; hãy khớp với phiên bản **ansible-core, collection và Execution Environment** của môi trường học tập/vận hành trước khi dùng một cấu hình cụ thể.
+The `latest` URLs point to up-to-date documentation; match them against the exact **`ansible-core`, collection, and Execution Environment** versions in your learning or operational environment before applying a specific configuration.

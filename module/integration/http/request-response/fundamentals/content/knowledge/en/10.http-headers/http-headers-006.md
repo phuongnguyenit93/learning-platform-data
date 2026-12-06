@@ -1,21 +1,21 @@
-# Content-Type, Content-Encoding và Content-Language
+# Content-Type, Content-Encoding, and Content-Language
 
-Khi client gửi request hoặc server trả response, **body không tự mô tả đầy đủ cách phải hiểu các byte bên trong**. Có những byte là JSON, có byte là ảnh, có content đã được nén bằng gzip, và có biểu diễn được viết cho người đọc tiếng Việt. Ba trường HTTP — `Content-Type`, `Content-Encoding` và `Content-Language` — trả lời **ba câu hỏi khác nhau** về content và biểu diễn (*representation*).
+When a client sends a request or a server returns a response, **the body alone does not fully describe how to interpret the bytes inside**. Some bytes are JSON, some are images, some content has been compressed with gzip, and some representations are written for Vietnamese readers. Three HTTP fields — `Content-Type`, `Content-Encoding`, and `Content-Language` — answer **three distinct questions** about content and *representation*.
 
-Đây là bài thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, với mục tiêu hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối. Nắm vững bộ ba field này giúp xử lý đúng body, thương lượng nội dung, cache, redirect và các lỗi truyền tải khi client, server hoặc proxy không thống nhất ý nghĩa của thông điệp.
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, aimed at understanding the HTTP request–response journey through URLs, methods, status codes, headers, bodies, protocol versions, and connections. Mastering this trio of fields helps properly handle bodies, content negotiation, caching, redirects, and transport errors when clients, servers, or proxies disagree on message meaning.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **media type**, **content coding**, **ngôn ngữ của biểu diễn** và **character encoding (charset)**.
-- Đọc và tạo các giá trị `Content-Type` với media type/subtype và tham số như `charset` hoặc `boundary`.
-- Hiểu thứ tự áp dụng và giải mã `Content-Encoding`, tính `Content-Length` trên byte thực và phân biệt với `Transfer-Encoding`.
-- Phân tích `Content-Language` theo language tag; liên hệ nó với `Accept-Language` và một body có nhiều ngôn ngữ.
-- Kết hợp `Accept`, `Accept-Encoding`, `Accept-Language` với `Vary` và status `406`, `415` khi debug.
-- Viết Java đọc các trường và giải mã một biểu diễn gzip mà không tự đoán định dạng từ URL hoặc tên file.
+- Distinguish **media type**, **content coding**, **representation language**, and **character encoding (charset)**.
+- Read and construct `Content-Type` values with media type/subtype and parameters such as `charset` or `boundary`.
+- Understand application and decoding order for `Content-Encoding`, calculate `Content-Length` over actual bytes, and distinguish it from `Transfer-Encoding`.
+- Interpret `Content-Language` via language tags; relate it to `Accept-Language` and multi-language bodies.
+- Combine `Accept`, `Accept-Encoding`, and `Accept-Language` with `Vary` and status `406` or `415` when debugging.
+- Write Java code to read these fields and decode a gzip representation without guessing formats from URLs or filenames.
 
-## 1. Ba trường, ba câu hỏi độc lập
+## 1. Three Fields, Three Independent Questions
 
-Xem phần header của một response:
+Look at the headers of a response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -25,36 +25,36 @@ Content-Language: vi
 Vary: Accept-Encoding, Accept-Language
 ~~~
 
-Đây chỉ là **status line và header fields** để minh họa; chưa gồm ranh giới kết thúc header, cách đóng khung content và dữ liệu gzip.
+This shows **only the status line and header fields** for illustration; it omits the header-end boundary, content framing, and gzip bytes.
 
-| Trường | Câu hỏi chính | Cách diễn giải ví dụ |
+| Field | Primary Question | Interpretation in Example |
 |---|---|---|
-| `Content-Type` | **Đây là dữ liệu loại gì?** | Nội dung là HTML, văn bản dùng bảng mã UTF-8 |
-| `Content-Encoding` | **Biểu diễn đã được áp dụng content coding nào?** | Byte content được mã hóa/nén bằng gzip; cần giải mã gzip để lấy HTML |
-| `Content-Language` | **Biểu diễn hướng tới người đọc/ngôn ngữ nào?** | Biểu diễn chủ yếu hướng đến đối tượng đọc tiếng Việt |
+| `Content-Type` | **What kind of data is this?** | The content is HTML, with text encoded in UTF-8 |
+| `Content-Encoding` | **What content coding was applied to the representation?** | Content bytes are encoded/compressed with gzip; gzip decoding is needed to obtain the HTML |
+| `Content-Language` | **Which readers/language is the representation intended for?** | The representation is primarily intended for Vietnamese readers |
 
-Ba thông tin này **không thay thế nhau**. `gzip` không nói rằng nội dung là HTML hay JSON. `vi` không nói byte được mã hóa bằng UTF-8. Và `text/html` không tự chứng minh nội dung là tiếng Việt.
+These three pieces of information **do not substitute for one another**. `gzip` does not say the content is HTML or JSON. `vi` does not say bytes are UTF-8 encoded. And `text/html` does not prove the content is in Vietnamese.
 
-Một biểu diễn hoàn toàn có thể là **JSON + gzip + tiếng Anh**, hoặc **HTML không nén + tiếng Việt**. Ngay cả khi không có `Content-Encoding`, request/response vẫn có thể dùng `Content-Type` và `Content-Language`.
+A representation can perfectly well be **JSON + gzip + English**, or **uncompressed HTML + Vietnamese**. Even without `Content-Encoding`, requests/responses can still use `Content-Type` and `Content-Language`.
 
-### 1.1. Các tầng xử lý body
+### 1.1. Body Processing Layers
 
-Về mặt tư duy, quá trình nhận response chứa nội dung có thể hình dung:
+Conceptually, receiving a response containing content can be pictured as:
 
 ~~~text
-Byte đã đến client theo framing của giao thức
-  → xác định ranh giới thông điệp / thu thập content bytes
-  → giải mã Content-Encoding (nếu có)
-  → xác định media type và charset theo Content-Type
-  → diễn giải cấu trúc dữ liệu: HTML, JSON, XML, ảnh...
-  → sử dụng Content-Language như metadata ngôn ngữ
+Bytes arrive at client per protocol framing
+  → determine message boundaries / collect content bytes
+  → decode Content-Encoding (if present)
+  → determine media type and charset from Content-Type
+  → interpret data structure: HTML, JSON, XML, image...
+  → use Content-Language as language metadata
 ~~~
 
-**Thứ tự xử lý không thể đảo tùy tiện.** Ví dụ, cố parse JSON trực tiếp từ byte gzip sẽ thất bại. Ngược lại, không phải cứ thấy `Content-Language: vi` là có thể giải mã byte bằng một “bảng mã tiếng Việt” nào đó; phải xem media type và charset.
+**The processing order cannot be reversed arbitrarily.** For instance, trying to parse JSON directly from gzip bytes will fail. Conversely, seeing `Content-Language: vi` does not mean you decode bytes with some “Vietnamese encoding”; you must check media type and charset.
 
-### 1.2. Bộ ba này thuộc nhóm nào?
+### 1.2. Which Category Does This Trio Belong To?
 
-Theo ngữ nghĩa HTTP, đây là những **representation metadata fields**. Chúng mô tả biểu diễn gắn với content của message trong ngữ cảnh hiện tại và có thể được sử dụng ở **cả request lẫn response**:
+Under HTTP semantics, these are **representation metadata fields**. They describe the representation attached to the message content in the current context and can be used in **both requests and responses**:
 
 ~~~http
 POST /documents HTTP/1.1
@@ -66,19 +66,19 @@ Content-Length: 5
 Chào
 ~~~
 
-Body ví dụ là đúng bốn ký tự `Chào` nhưng dài **5 byte UTF-8** (C: 1, h: 1, à: 2, o: 1), với giả định không gửi thêm byte xuống dòng. Trong request, hai field mô tả **content đang gửi lên server**. Response sau đó có thể có `Content-Type` và `Content-Language` khác để mô tả **content được trả về**.
+The example body is the exact four characters `Chào` yet occupies **5 UTF-8 bytes** (C: 1, h: 1, à: 2, o: 1), assuming no trailing newline bytes are sent. In a request, the two fields describe **the content being sent to the server**. The subsequent response may carry a different `Content-Type` and `Content-Language` to describe **the content returned**.
 
-> **Nguyên tắc:** Đừng gọi cả ba là “response headers”. Chúng mô tả biểu diễn ở chiều đang mang content, dù thông điệp đi từ client sang server hay ngược lại.
+> **Principle:** Do not call all three “response headers”. They describe the representation in whichever direction carries content, whether the message travels from client to server or vice versa.
 
-## 2. Content-Type: media type của biểu diễn
+## 2. Content-Type: Media Type of the Representation
 
-`Content-Type` khai báo **media type** của biểu diễn. Media type thường có cấu trúc:
+`Content-Type` declares the **media type** of the representation. A media type typically has the structure:
 
 ~~~text
 type "/" subtype *( ";" parameter )
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~http
 Content-Type: application/json
@@ -88,74 +88,74 @@ Content-Type: application/problem+json
 Content-Type: multipart/form-data; boundary=----LessonBoundary7
 ~~~
 
-Trong mỗi thông điệp cụ thể, `Content-Type` thông thường chứa **một media type**, không phải danh sách các media type như `Accept`. Nhiều dòng `Content-Type` mâu thuẫn không phải cách hợp lệ để nói rằng một body “vừa là JSON vừa là HTML”.
+Within a specific message, `Content-Type` normally holds **one media type**, not a list of media types like `Accept`. Multiple conflicting `Content-Type` lines are not a valid way to say a body is “both JSON and HTML”.
 
-### 2.1. Type và subtype
+### 2.1. Type and Subtype
 
-| Ví dụ | Loại dữ liệu được khai báo | Gợi ý xử lý |
+| Example | Declared Data Kind | Processing Hint |
 |---|---|---|
-| `text/plain` | Văn bản thuần | Có thể hiển thị như text, cần xét charset |
-| `text/html` | HTML | Parser/render HTML theo chính sách bảo mật |
-| `application/json` | JSON | JSON parser, không dùng HTML parser |
-| `application/xml` | XML | XML parser có cấu hình an toàn |
-| `image/png` | Ảnh PNG | Bộ giải mã ảnh PNG |
-| `application/pdf` | PDF | Bộ đọc PDF |
-| `application/octet-stream` | Chuỗi byte chung | Không tự suy đoán kiểu cụ thể |
-| `application/problem+json` | Chi tiết lỗi dạng JSON theo Problem Details | JSON parser và schema tương ứng |
+| `text/plain` | Plain text | Can be displayed as text; check charset |
+| `text/html` | HTML | HTML parser/renderer under security policies |
+| `application/json` | JSON | JSON parser, not HTML parser |
+| `application/xml` | XML | Securely configured XML parser |
+| `image/png` | PNG image | PNG image decoder |
+| `application/pdf` | PDF | PDF reader |
+| `application/octet-stream` | Generic byte stream | Do not arbitrarily guess a specific type |
+| `application/problem+json` | JSON error details per Problem Details | JSON parser and corresponding schema |
 
-Subtype có thể dùng **structured syntax suffix** như `+json`. Điều này cho phép nhận diện cấu trúc JSON cơ bản của media type `application/problem+json`, nhưng **không** có nghĩa mọi subtype kết thúc `+json` có cùng schema nghiệp vụ.
+A subtype can use a **structured syntax suffix** such as `+json`. This lets you recognize the underlying JSON structure of `application/problem+json`, yet does **not** mean all subtypes ending in `+json` share the same business schema.
 
-Media type không phải định dạng nén: `Content-Type: application/json` có thể cùng xuất hiện với `Content-Encoding: gzip`. Media type vẫn là JSON sau khi giải mã content coding.
+Media type is not a compression format: `Content-Type: application/json` can appear alongside `Content-Encoding: gzip`. The media type remains JSON after decoding the content coding.
 
-### 2.2. Không phân biệt chữ hoa–thường cho tên media type, nhưng phải giữ tham số đúng quy tắc
+### 2.2. Case-Insensitive Media Type Names, Parameter Rules Preserved
 
 ~~~http
 Content-Type: TEXT/HTML; CHARSET=UTF-8
 ~~~
 
-Về media type, `TEXT/HTML` tương đương `text/html`; tên tham số `CHARSET` tương đương `charset`. Với charset, `UTF-8` cũng là cùng tên mã hóa với `utf-8`. Nhưng giá trị tham số của *mọi* media type **không** đồng nhất về cách so sánh; một tham số có thể chứa định danh phân biệt hoa–thường.
+As a media type, `TEXT/HTML` is equivalent to `text/html`; parameter name `CHARSET` is equivalent to `charset`. For charset, `UTF-8` is also the same character encoding name as `utf-8`. However, parameter values across *all* media types are **not** uniform in comparison rules; a parameter may contain a case-sensitive identifier.
 
-Ví dụ `boundary` của multipart:
+Example `boundary` in multipart:
 
 ~~~http
 Content-Type: multipart/form-data; boundary=----LessonBoundary7
 ~~~
 
-Body của multipart phải sử dụng **đúng giá trị boundary** đã khai báo (thêm dấu `--` theo cú pháp multipart khi tạo dòng phân cách). Không chuyển toàn bộ giá trị `Content-Type` sang chữ thường, vì như vậy có thể làm sai boundary và khiến server không thể phân tích các phần.
+The multipart body must use the **exact declared boundary value** (adding `--` per multipart syntax when forming delimiter lines). Do not convert the entire `Content-Type` value to lowercase, as doing so can corrupt the boundary and prevent the server from parsing parts.
 
-### 2.3. Charset là gì? Khác ngôn ngữ như thế nào?
+### 2.3. What Is Charset? How Does It Differ from Language?
 
-`charset` là một tham số của **một số media type** để mô tả cách biểu diễn ký tự thành byte. Nó không phải một HTTP field riêng và **không phải ngôn ngữ**.
+`charset` is a parameter on **certain media types** describing how characters are represented as bytes. It is not a separate HTTP field and **not a language**.
 
 ~~~http
 Content-Type: text/plain; charset=utf-8
 Content-Language: vi
 ~~~
 
-- `charset=utf-8`: byte cần được giải mã theo UTF-8 để nhận được ký tự văn bản.
-- `Content-Language: vi`: văn bản dành cho người đọc tiếng Việt.
+- `charset=utf-8`: bytes must be decoded as UTF-8 to recover text characters.
+- `Content-Language: vi`: text is intended for Vietnamese readers.
 
-Một tài liệu tiếng Việt cũng có thể là ảnh PNG với chữ được vẽ thành pixel, khi đó `charset` không có ý nghĩa cho byte ảnh. Ngược lại, một tài liệu UTF-8 có thể chứa tiếng Anh, tiếng Việt, Nhật hoặc nhiều ngôn ngữ cùng lúc.
+A Vietnamese document could also be a PNG image with text rendered as pixels, where `charset` has no meaning for the image bytes. Conversely, a UTF-8 document can contain English, Vietnamese, Japanese, or multiple languages simultaneously.
 
-Với **`application/json`**, dữ liệu JSON trao đổi giữa các hệ thống cần được mã hóa UTF-8 theo RFC 8259. Không mặc định có thể dùng mọi charset tùy ý cho JSON; định nghĩa media type `application/json` cũng không định nghĩa tham số `charset` làm thay đổi cách hiểu nội dung. Với các media type khác, phải theo quy tắc của chính media type đó.
+For **`application/json`**, JSON exchanged between systems must be UTF-8 encoded per RFC 8259. Do not assume arbitrary charsets can be used for JSON; the `application/json` media type definition also does not define a `charset` parameter that alters content interpretation. For other media types, follow that specific media type's rules.
 
-### 2.4. Content-Type không đủ để bảo đảm content hợp lệ
+### 2.4. Content-Type Alone Does Not Guarantee Valid Content
 
-Một server có thể gửi:
+A server might send:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-nhưng body thực lại là HTML lỗi hoặc byte không phải JSON. Header là **khai báo loại nội dung**, không phải bằng chứng các byte đã hợp lệ theo schema hoặc ngữ pháp. Client vẫn cần kiểm tra status, content coding, parse nội dung và validate dữ liệu đầu vào.
+while the actual body is an HTML error page or non-JSON bytes. The header is a **declaration of content type**, not proof that the bytes conform to a schema or grammar. Clients must still check status, content coding, parse the content, and validate input data.
 
-**Không suy đoán media type chỉ từ đuôi URL.** `/data.json` có thể trả error HTML, `/download` có thể trả PDF, và một response `204 No Content` có thể không có body. Tránh giả định dựa trên filename extension mà bỏ qua header/status và byte thực.
+**Do not guess media type solely from URL suffixes.** `/data.json` can return an error HTML page, `/download` can return a PDF, and a `204 No Content` response can have no body. Avoid assumptions based on filename extensions while ignoring headers/status and actual bytes.
 
-Trong trình duyệt, việc đoán media type (*content sniffing*) có thể gây vấn đề an toàn khi nội dung không đáng tin được xem là HTML/script. Với những response phù hợp, server nên khai báo `Content-Type` chính xác và có thể dùng `X-Content-Type-Options: nosniff` để hạn chế một số hành vi sniffing của browser. Trường `nosniff` không thay thế chính sách kiểm soát dữ liệu và xử lý output.
+In browsers, guessing media types (*content sniffing*) can cause security issues when untrusted content is treated as HTML/script. For appropriate responses, servers should declare an accurate `Content-Type` and can use `X-Content-Type-Options: nosniff` to restrict certain browser sniffing behaviors. `nosniff` does not replace data control and output handling policies.
 
-## 3. Content-Encoding: content coding áp dụng lên biểu diễn
+## 3. Content-Encoding: Content Coding Applied to the Representation
 
-`Content-Encoding` chỉ ra content coding đã được áp dụng cho dữ liệu của biểu diễn. Content coding thường được dùng để **nén** hoặc biến đổi biểu diễn trước khi truyền.
+`Content-Encoding` indicates the content coding(s) applied to the representation data. Content coding is commonly used to **compress** or transform a representation before transmission.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -164,49 +164,49 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-Đây mới là các field ví dụ; nếu có body thực, sau phần header sẽ là byte gzip tương ứng với JSON, **không phải JSON text thô**.
+These are only example fields; if an actual body follows, after the headers will be gzip bytes representing JSON, **not raw JSON text**.
 
-### 3.1. Những content coding thường gặp
+### 3.1. Common Content Codings
 
-| Giá trị | Ý nghĩa | Ghi chú |
+| Value | Meaning | Notes |
 |---|---|---|
-| `gzip` | Định dạng gzip dựa trên DEFLATE | Phổ biến cho nội dung văn bản và API |
-| `br` | Brotli content coding | Thường dùng cho asset web và các client có hỗ trợ |
-| `deflate` | DEFLATE theo định nghĩa content coding HTTP | Không đồng nhất với gzip dù cùng liên quan thuật toán nén |
-| `zstd` | Zstandard content coding | Cần bảo đảm cả bên gửi và nhận hỗ trợ |
+| `gzip` | gzip format based on DEFLATE | Widely used for text content and APIs |
+| `br` | Brotli content coding | Common for web assets and supporting clients |
+| `deflate` | DEFLATE per HTTP content coding definition | Not identical to gzip despite sharing compression roots |
+| `zstd` | Zstandard content coding | Must ensure both sender and receiver support it |
 
-Tên content coding được nhận diện không phân biệt chữ hoa–thường theo định nghĩa HTTP. Tuy nhiên, **byte đã mã hóa** không phải chuỗi text để tự sửa hoa–thường.
+Content coding names are recognized case-insensitively per HTTP definition. However, **encoded bytes** are not text strings whose casing you can alter.
 
-Khi **không áp dụng content coding**, thông thường **không gửi `Content-Encoding`**. `identity` xuất hiện đặc biệt trong ngữ pháp `Accept-Encoding` để biểu thị không mã hóa; không dùng `Content-Encoding: identity` như một lựa chọn mặc định cho mọi response.
+When **no content coding is applied**, normally **omit `Content-Encoding`**. `identity` appears specifically in `Accept-Encoding` grammar to denote no encoding; do not send `Content-Encoding: identity` as a default on every response.
 
-### 3.2. Nếu có nhiều lớp coding, thứ tự rất quan trọng
+### 3.2. With Multiple Coding Layers, Order Is Crucial
 
 ~~~http
 Content-Type: application/json
 Content-Encoding: gzip, br
 ~~~
 
-Theo ngữ nghĩa HTTP, các coding được liệt kê theo **thứ tự áp dụng** lên biểu diễn: trước tiên gzip, sau đó Brotli. Bên nhận phải **giải mã theo thứ tự ngược**:
+Under HTTP semantics, codings are listed in **the order they were applied** to the representation: first gzip, then Brotli. The recipient must **decode in reverse order**:
 
 ~~~text
 JSON bytes
-   └─ áp dụng gzip
-         └─ áp dụng br
-               └─ gửi content bytes qua HTTP
+   └─ apply gzip
+         └─ apply br
+               └─ send content bytes over HTTP
 
-Byte nhận được
-   └─ giải mã br
-         └─ giải mã gzip
-               └─ lấy JSON bytes để parse
+Received bytes
+   └─ decode br
+         └─ decode gzip
+               └─ obtain JSON bytes to parse
 ~~~
 
-Nếu client đọc `gzip, br` rồi giải mã gzip trước, nó sẽ cố giải mã sai lớp ngoài cùng. Hỗ trợ nhiều coding cũng không có nghĩa phải tự ghép các byte hay đảo thứ tự header theo thứ tự ưu tiên yêu thích.
+If a client reads `gzip, br` and decodes gzip first, it will attempt to decode the wrong outer layer. Supporting multiple codings also does not mean blindly concatenating bytes or reordering the header to a preferred order.
 
-Trong thực tế, server thường chọn một coding phù hợp. Ví dụ `gzip, br` ở trên chủ yếu để làm rõ **quy tắc thứ tự**, không phải đề xuất nén lồng nhau trong mọi ứng dụng.
+In practice, servers usually pick one suitable coding. The `gzip, br` example above mainly clarifies the **ordering rule**, not a recommendation to nest compression in every application.
 
-### 3.3. Content-Encoding có thể xuất hiện trong request
+### 3.3. Content-Encoding Can Appear in Requests
 
-Client có thể gửi body đã nén:
+A client can send a compressed body:
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -215,26 +215,26 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 37
 
-[37 byte gzip giả định, không phải dòng chữ này]
+[37 hypothetical gzip bytes, not this literal text]
 ~~~
 
-Đoạn trên là **sơ đồ minh họa, không phải request thô có thể gửi trực tiếp**: phần body trong ngoặc vuông là chú thích, không phải 37 byte gzip thật. Trong triển khai, client phải tạo byte gzip thực, đo độ dài sau nén và chỉ gửi khi server hỗ trợ content coding này.
+The snippet above is an **illustrative diagram, not a raw request you can send directly**: the bracketed body is a comment, not 37 real gzip bytes. In implementation, the client must produce real gzip bytes, measure the compressed length, and send them only when the server supports that content coding.
 
-Nếu server không hỗ trợ media type hoặc content coding của **request content**, nó có thể trả `415 Unsupported Media Type`. Client không nên tự suy luận rằng vì mình chấp nhận gzip response thì endpoint cũng tự động chấp nhận gzip request.
+If the server does not support the media type or content coding of the **request content**, it may return `415 Unsupported Media Type`. Clients should not infer that just because they accept gzip responses, the endpoint automatically accepts gzip requests.
 
-### 3.4. Content-Encoding khác `Transfer-Encoding`
+### 3.4. Content-Encoding Differs from `Transfer-Encoding`
 
-Đây là lỗi rất thường gặp khi đọc HTTP:
+This is a very common mistake when reading HTTP:
 
-| Khía cạnh | `Content-Encoding` | `Transfer-Encoding` |
+| Aspect | `Content-Encoding` | `Transfer-Encoding` |
 |---|---|---|
-| Mô tả | Coding gắn với **biểu diễn** | Transfer coding gắn với **cách truyền thông điệp HTTP/1.1** |
-| Ví dụ | `gzip`, `br` | `chunked` |
-| Vai trò | Client giải mã để lấy dữ liệu biểu diễn | HTTP parser xác định framing/chunk và phục hồi content |
-| Qua proxy | Là metadata của biểu diễn, không mặc nhiên bị bỏ | Transfer coding của từng chặng phải được xử lý theo giao thức |
-| HTTP/2, HTTP/3 | Vẫn có thể có `Content-Encoding` | Không dùng `Transfer-Encoding: chunked` |
+| Describes | Coding bound to the **representation** | Transfer coding bound to **HTTP/1.1 message transmission** |
+| Examples | `gzip`, `br` | `chunked` |
+| Role | Client decodes to obtain representation data | HTTP parser determines framing/chunks and recovers content |
+| Across proxies | Representation metadata; not stripped by default | Hop-specific transfer coding must be handled per protocol |
+| HTTP/2, HTTP/3 | Can still carry `Content-Encoding` | Does not use `Transfer-Encoding: chunked` |
 
-Ví dụ minh họa ở HTTP/1.1:
+Illustrative HTTP/1.1 example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -243,13 +243,13 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 ~~~
 
-Không có mâu thuẫn: **JSON được gzip thành byte**, rồi byte gzip được **đóng khung theo chunked** trên HTTP/1.1. Đoạn trên chưa gồm phần chunk body; một response hoàn chỉnh cần body chunked hợp lệ. Bên nhận phải loại bỏ framing của chunk, giải nén gzip rồi mới parse JSON.
+There is no conflict: **JSON is gzipped into bytes**, and then the gzip bytes are **chunk-framed** over HTTP/1.1. The snippet omits the chunked body; a complete response needs a valid chunked body. The recipient must strip chunk framing, decompress gzip, and only then parse JSON.
 
-`Transfer-Encoding` là cơ chế của HTTP/1.1, không được copy nguyên `Transfer-Encoding: chunked` sang HTTP/2/3; hai giao thức đó dùng DATA frame/stream để vận chuyển content.
+`Transfer-Encoding` is an HTTP/1.1 mechanism and must not be copied verbatim as `Transfer-Encoding: chunked` into HTTP/2/3; those two protocols use DATA frames/streams to transport content.
 
-## 4. Content-Language: ngôn ngữ dự kiến của biểu diễn
+## 4. Content-Language: Intended Language of the Representation
 
-`Content-Language` mô tả **natural language(s) của đối tượng mà biểu diễn hướng tới**. Nó thường dùng **language tag** theo BCP 47, chẳng hạn:
+`Content-Language` describes the **natural language(s) of the intended audience** for the representation. It typically uses BCP 47 **language tags**, such as:
 
 ~~~http
 Content-Language: vi
@@ -258,29 +258,29 @@ Content-Language: en-US
 Content-Language: fr, en
 ~~~
 
-Một giá trị gồm nhiều language tag có thể chỉ rằng biểu diễn hướng tới nhiều nhóm người đọc. **Đừng mặc định** mỗi tag tương ứng một bản dịch riêng biệt đang nằm trong cùng body, cũng đừng cho rằng có một tag thì body không thể chứa câu ở ngôn ngữ khác.
+A value containing multiple language tags may indicate the representation targets multiple reader groups. **Do not assume** each tag corresponds to a separate translation inside the same body, nor assume that having one tag forbids the body from containing phrases in another language.
 
-### 4.1. Mã ngôn ngữ và mã vùng không phải charset
+### 4.1. Language and Region Codes Are Not Charsets
 
-| Giá trị | Cách đọc |
+| Value | Reading |
 |---|---|
-| `vi` | Tiếng Việt nói chung |
-| `vi-VN` | Nhãn tiếng Việt với vùng Việt Nam |
-| `en` | Tiếng Anh nói chung |
-| `en-GB` | Nhãn tiếng Anh vùng Vương quốc Anh |
-| `fr-CA` | Nhãn tiếng Pháp vùng Canada |
+| `vi` | Vietnamese in general |
+| `vi-VN` | Vietnamese tag with Vietnam region |
+| `en` | English in general |
+| `en-GB` | English tag for United Kingdom region |
+| `fr-CA` | French tag for Canada region |
 
-Language tag không phải định dạng byte. Một response có `Content-Language: vi-VN` vẫn có thể dùng `Content-Type: text/html; charset=utf-8`; và byte nội dung vẫn có thể được gzip nén nếu có `Content-Encoding: gzip`.
+A language tag is not a byte format. A response with `Content-Language: vi-VN` can still use `Content-Type: text/html; charset=utf-8`; and the content bytes can still be gzip-compressed if `Content-Encoding: gzip` is present.
 
-Không đoán content language từ host `.vn`, địa chỉ IP người dùng, timezone hay charset; server có thể trả nội dung quốc tế, đa ngữ hoặc theo cấu hình tài khoản.
+Do not guess content language from a `.vn` host, user IP address, timezone, or charset; servers can serve international, multilingual, or account-configured content.
 
-### 4.2. Nếu không có Content-Language?
+### 4.2. What If Content-Language Is Absent?
 
-Sự **vắng mặt** của `Content-Language` không có nghĩa chắc chắn nội dung bằng tiếng Anh. Nó có thể cho thấy tác giả chưa chỉ ra ngôn ngữ đích, hoặc nội dung được thiết kế không gắn với một nhóm ngôn ngữ cụ thể.
+The **absence** of `Content-Language` does not guarantee the content is in English. It may indicate the author did not specify a target language, or the content is designed without being tied to a specific language group.
 
-Đừng tự động tạo `Content-Language: en` chỉ vì client không gửi `Accept-Language`. Ngôn ngữ **server chọn** và ngôn ngữ **client mong muốn** là hai khái niệm khác nhau.
+Do not automatically emit `Content-Language: en` just because the client omitted `Accept-Language`. The language **the server chose** and the language **the client preferred** are two distinct concepts.
 
-### 4.3. Content-Language khác lang trong HTML
+### 4.3. Content-Language Differs from lang in HTML
 
 ~~~http
 Content-Type: text/html; charset=utf-8
@@ -294,20 +294,20 @@ Content-Language: vi
 </html>
 ~~~
 
-Header `Content-Language` mô tả đối tượng/ngôn ngữ dự kiến của **toàn bộ biểu diễn**. Thuộc tính `lang` ở HTML giúp mô tả ngôn ngữ của **nội dung trong cây tài liệu**, có thể chi tiết tới từng phần tử như `<span lang="en">Hello</span>`. Hai cơ chế bổ sung cho nhau, nhưng không nên xem header là công cụ thay thế hoàn toàn các annotation bên trong tài liệu.
+The `Content-Language` header describes the intended audience/language of **the entire representation**. The HTML `lang` attribute helps describe the language of **content inside the document tree**, down to individual elements such as `<span lang="en">Hello</span>`. The two mechanisms complement each other, yet the header should not be treated as a full replacement for in-document annotations.
 
-Đối với API JSON, trường `Content-Language` có thể mô tả một biểu diễn thông điệp bằng tiếng Việt, nhưng **không tự động chuyển tên key** hay dịch mọi string của JSON. Hợp đồng API mới xác định key/schema và các trường dữ liệu địa phương hóa.
+For JSON APIs, `Content-Language` can describe a Vietnamese message representation, yet **does not automatically translate key names** or translate every JSON string. The API contract determines keys/schemas and localized data fields.
 
-## 5. Bốn khái niệm thường bị nhầm
+## 5. Four Frequently Confused Concepts
 
-| Khái niệm | Ví dụ | Câu hỏi |
+| Concept | Example | Question |
 |---|---|---|
-| **Media type** | `application/json` | Dữ liệu là định dạng gì? |
-| **Charset** | `utf-8` | Byte văn bản được chuyển thành ký tự ra sao? |
-| **Content coding** | `gzip` | Biểu diễn đã qua bước mã hóa/nén nào? |
-| **Natural language** | `vi` | Biểu diễn hướng tới ngôn ngữ/người đọc nào? |
+| **Media type** | `application/json` | What format is the data? |
+| **Charset** | `utf-8` | How are text bytes mapped to characters? |
+| **Content coding** | `gzip` | What encoding/compression step was applied to the representation? |
+| **Natural language** | `vi` | Which language/audience is the representation intended for? |
 
-Chúng là các lớp khác nhau. Một body có ký tự `à`:
+These are separate layers. A body containing the character `à`:
 
 ~~~http
 Content-Type: text/plain; charset=utf-8
@@ -315,25 +315,25 @@ Content-Language: vi
 Content-Encoding: gzip
 ~~~
 
-được gửi đi dưới dạng **byte gzip**, không thể nhìn một đoạn byte rồi đếm ký tự UTF-8 trực tiếp. Sau khi giải nén mới giải mã UTF-8 thành text; từ metadata ngôn ngữ, ứng dụng biết biểu diễn được viết cho người đọc tiếng Việt.
+is transmitted as **gzip bytes**, so you cannot inspect raw wire bytes and directly count UTF-8 characters. After decompression, UTF-8 decoding produces text; from the language metadata, the application knows the representation is written for Vietnamese readers.
 
-Nếu ứng dụng đảo ngược trình tự (`UTF-8 decode` trước `gzip decode`) hoặc dùng `Content-Language` để chọn bảng mã, dễ xuất hiện lỗi ký tự, lỗi parser hoặc thông điệp không đọc được.
+If an application reverses the order (`UTF-8 decode` before `gzip decode`) or uses `Content-Language` to pick a character encoding, garbled characters, parser errors, or unreadable messages easily occur.
 
-## 6. Liên hệ với Accept, Accept-Encoding và Accept-Language
+## 6. Relationship with Accept, Accept-Encoding, and Accept-Language
 
-Ba field `Content-*` mô tả **biểu diễn thực tế**. Ba field `Accept*` trong request thường diễn đạt **ưu tiên hoặc khả năng client chấp nhận đối với response**.
+The three `Content-*` fields describe the **actual representation**. The three `Accept*` fields in a request typically express **client preferences or capabilities for the response**.
 
-| Request: mong muốn của client | Response: mô tả server đã chọn |
+| Request: Client Preference | Response: Description of Server Selection |
 |---|---|
 | `Accept: application/json, text/html;q=0.5` | `Content-Type: application/json` |
 | `Accept-Encoding: gzip, br;q=0.8` | `Content-Encoding: gzip` |
 | `Accept-Language: vi, en;q=0.6` | `Content-Language: vi` |
 
-Trong các `Accept*`, `q` thường là **quality value** từ 0 đến 1; `0` chỉ một lựa chọn không được chấp nhận trong phạm vi quy tắc của trường. Server xét loại biểu diễn có sẵn, quy tắc thương lượng và ưu tiên client để lựa chọn. Không có bảo đảm máy chủ sẽ luôn chọn đúng lựa chọn đầu tiên.
+In `Accept*`, `q` is typically a **quality value** from 0 to 1; `0` indicates an unacceptable option within that field's rules. The server considers available representations, negotiation rules, and client preferences to select one. There is no guarantee the server will always pick the first option.
 
-### 6.1. Một vòng content negotiation
+### 6.1. A Content Negotiation Round
 
-Client gửi:
+The client sends:
 
 ~~~http
 GET /guides/7 HTTP/1.1
@@ -344,7 +344,7 @@ Accept-Language: vi, en;q=0.5
 
 ~~~
 
-Giả sử server có HTML tiếng Việt và có thể nén bằng Brotli, nó chọn:
+Suppose the server has Vietnamese HTML and can compress with Brotli; it chooses:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -355,19 +355,19 @@ Vary: Accept, Accept-Encoding, Accept-Language
 Cache-Control: public, max-age=120
 ~~~
 
-Đây là **phần status và header**; response hoàn chỉnh còn cần cơ chế xác định ranh giới và byte Brotli. `Vary` cho cache biết lựa chọn biểu diễn đã phụ thuộc các request field `Accept`, `Accept-Encoding` và `Accept-Language`.
+This is **the status and header section**; a complete response also needs a boundary mechanism and Brotli bytes. `Vary` informs caches that representation selection depended on the `Accept`, `Accept-Encoding`, and `Accept-Language` request fields.
 
-Quan hệ được diễn giải như sau:
+The relationship reads as:
 
-1. Client **chấp nhận** HTML hoặc JSON, với HTML được ưu tiên trong ví dụ.
-2. Client **chấp nhận** Brotli hoặc gzip, với Brotli có mức ưu tiên cao hơn.
-3. Client **ưu tiên** tiếng Việt, chấp nhận tiếng Anh ở mức thấp hơn.
-4. Server **chọn** HTML tiếng Việt và content coding Brotli.
-5. Cache không được dùng lại bản tiếng Việt nén Brotli cho một request không phù hợp mà bỏ qua các điều kiện `Vary`.
+1. Client **accepts** HTML or JSON, with HTML preferred in the example.
+2. Client **accepts** Brotli or gzip, with Brotli having higher priority.
+3. Client **prefers** Vietnamese, accepting English at lower priority.
+4. Server **selects** Vietnamese HTML and Brotli content coding.
+5. Caches must not reuse the Brotli-compressed Vietnamese copy for an incompatible request while ignoring `Vary` conditions.
 
-### 6.2. Nếu server không có lựa chọn đáp ứng?
+### 6.2. What If the Server Has No Matching Option?
 
-Giả sử:
+Suppose:
 
 ~~~http
 GET /reports/7 HTTP/1.1
@@ -376,9 +376,9 @@ Accept: application/xml
 
 ~~~
 
-Nếu server chỉ có biểu diễn JSON và không sẵn sàng cung cấp XML, nó **có thể** trả `406 Not Acceptable` theo ngữ nghĩa negotiation. Không nên khẳng định rằng server luôn bắt buộc trả `406`: HTTP cho phép một số lựa chọn khác tùy ngữ cảnh và khả năng xử lý.
+If the server only has a JSON representation and is unwilling to supply XML, it **may** return `406 Not Acceptable` per negotiation semantics. Do not claim the server is always forced to return `406`: HTTP permits certain other options depending on context and processing capabilities.
 
-Ngược lại, client **gửi lên** một media type hoặc content coding server không hỗ trợ:
+Conversely, when a client **uploads** a media type or content coding the server does not support:
 
 ~~~http
 POST /reports HTTP/1.1
@@ -389,11 +389,11 @@ Content-Length: 3
 abc
 ~~~
 
-Server có thể từ chối bằng `415 Unsupported Media Type`. Đây là lỗi **định dạng/coding của request content**, khác với `406` là không tìm được biểu diễn **response** chấp nhận được.
+The server may reject with `415 Unsupported Media Type`. This is an error with the **request content's format/coding**, distinct from `406`, which is failing to find an acceptable **response** representation.
 
-Nếu request khai báo `application/json` nhưng body là JSON sai cú pháp, lỗi thông dụng có thể là `400 Bad Request` hoặc lỗi validation tương ứng, chứ không mặc nhiên là `415` — vì media type có thể được hỗ trợ dù nội dung bên trong không hợp lệ.
+If a request declares `application/json` yet the body is syntactically invalid JSON, the usual error may be `400 Bad Request` or a corresponding validation error, not automatically `415` — because the media type may be supported even when the inner payload is invalid.
 
-### 6.3. `Accept-Encoding` khác `Content-Encoding` của request
+### 6.3. `Accept-Encoding` Differs from Request `Content-Encoding`
 
 ~~~http
 POST /events HTTP/1.1
@@ -403,19 +403,19 @@ Content-Type: application/json
 Content-Encoding: br
 ~~~
 
-Đây chỉ là **phần header minh họa**, chưa bao gồm framing/body.
+This shows **only illustrative headers**, without framing/body.
 
-`Accept-Encoding: gzip` nói client muốn nhận **gzip response**. `Content-Encoding: br` nói **request content đã được mã hóa Brotli**. Chúng có thể khác nhau vì mô tả **hai chiều và hai loại quyết định**. Server vẫn phải hỗ trợ giải mã Brotli request nếu muốn xử lý body đó.
+`Accept-Encoding: gzip` says the client wants to receive a **gzip response**. `Content-Encoding: br` says **the request content is Brotli-encoded**. They can differ because they describe **two directions and two different decisions**. The server must still support decoding Brotli requests if it intends to process that body.
 
-## 7. Cache, Vary và validator khi có nhiều biến thể
+## 7. Caching, Vary, and Validators with Multiple Variants
 
-Content negotiation ảnh hưởng trực tiếp tới cache. Ví dụ origin có:
+Content negotiation directly affects caching. Suppose an origin has:
 
-- HTML tiếng Việt và HTML tiếng Anh.
-- Mỗi ngôn ngữ có bản không nén, gzip và Brotli.
-- Cùng đường dẫn `/manual` nhưng các biến thể khác metadata và byte.
+- Vietnamese HTML and English HTML.
+- Each language has uncompressed, gzip, and Brotli versions.
+- Same path `/manual`, yet variants differ in metadata and bytes.
 
-Một response có thể là:
+A response might be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -427,24 +427,24 @@ ETag: "manual-vi-gzip-v3"
 Cache-Control: public, max-age=600
 ~~~
 
-Nếu response được tạo khác nhau theo `Accept-Encoding` và `Accept-Language`, cache cần xét các request field này khi tái sử dụng response. `Vary` phải phản ánh **đúng những trường request thực sự ảnh hưởng lựa chọn**; nếu `Accept` cũng ảnh hưởng media type, nên khai báo nó khi phù hợp.
+If responses vary by `Accept-Encoding` and `Accept-Language`, caches need to inspect these request fields when reusing responses. `Vary` must reflect **the exact request fields that actually affected selection**; if `Accept` also affects media type, declare it when appropriate.
 
-### 7.1. ETag của các biến thể nén
+### 7.1. ETag of Compressed Variants
 
-Giả sử một biểu diễn JSON được gửi ở hai hình thức:
+Suppose a JSON representation is sent in two forms:
 
 ~~~text
-Biến thể A: Content-Encoding: gzip
-Biến thể B: không có Content-Encoding
+Variant A: Content-Encoding: gzip
+Variant B: no Content-Encoding
 ~~~
 
-Byte dữ liệu biểu diễn của hai biến thể **khác nhau**. Khi dùng **strong entity tag**, origin phải bảo đảm cùng strong ETag không nhận diện hai representation data khác nhau như vậy. Một triển khai có thể dùng strong ETag riêng cho gzip và không nén, hoặc dùng validator yếu khi phù hợp với ngữ nghĩa của nó.
+The representation data bytes of the two variants **differ**. When using **strong entity tags**, the origin must ensure the same strong ETag does not identify two differing representation data byte sequences like these. An implementation can use distinct strong ETags for gzip and uncompressed copies, or use weak validators when appropriate to their semantics.
 
-Điều này quan trọng cho cache và range request: không được giả định hai biến thể có cùng byte hoặc cùng `Content-Length` chỉ vì sau giải nén cho ra text giống nhau.
+This matters for caching and range requests: never assume two variants share identical bytes or the same `Content-Length` simply because they yield identical text after decompression.
 
-### 7.2. `304 Not Modified` không gửi lại body
+### 7.2. `304 Not Modified` Resends No Body
 
-Client có thể gửi:
+The client may send:
 
 ~~~http
 GET /manual HTTP/1.1
@@ -455,7 +455,7 @@ If-None-Match: "manual-vi-gzip-v3"
 
 ~~~
 
-Nếu điều kiện `If-None-Match` phù hợp theo ngữ nghĩa `GET`, server có thể trả:
+If the `If-None-Match` condition matches per `GET` semantics, the server may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -465,27 +465,27 @@ Vary: Accept-Encoding, Accept-Language
 
 ~~~
 
-`304` **không chứa response content** dù có các field metadata cho cache và validator. Cache có thể cập nhật metadata cho biểu diễn đã lưu theo chuẩn, chứ không phải cố giải nén một body mới từ response `304`.
+`304` **contains no response content** despite carrying cache metadata and validator fields. Caches can update metadata for the stored representation per the standard, rather than trying to decompress a new body from a `304` response.
 
-Tương tự, response của `HEAD` không mang response body, và `204 No Content` không mang content. Chỉ vì nhìn thấy `Content-Type` trong một số response không có body không được kết luận byte đã được gửi; cần xét **method, status và quy tắc HTTP**.
+Likewise, `HEAD` responses carry no response body, and `204 No Content` carries no content. Seeing `Content-Type` in some bodyless responses must not lead you to conclude bytes were sent; check **method, status, and HTTP rules**.
 
-### 7.3. `Content-Language` không thay `Vary`
+### 7.3. `Content-Language` Does Not Replace `Vary`
 
-Nếu server trả `Content-Language: vi`, điều đó mô tả **biểu diễn đã chọn**. Nó **không tự động cho cache biết** rằng response khác nhau theo request `Accept-Language`. Muốn cache phân biệt request dựa trên field ảnh hưởng lựa chọn, hãy khai báo `Vary` phù hợp.
+If a server returns `Content-Language: vi`, that describes **the selected representation**. It **does not automatically tell caches** that the response varies by request `Accept-Language`. For caches to differentiate requests based on fields affecting selection, declare an appropriate `Vary`.
 
-Ngược lại, nếu hệ thống luôn phục vụ một biểu diễn độc lập với `Accept-Language`, không nhất thiết phải đặt `Vary: Accept-Language` chỉ vì response có `Content-Language: vi`. `Vary` phản ánh **cơ chế lựa chọn biến thể**, không đơn thuần liệt kê metadata response.
+Conversely, if the system always serves one representation regardless of `Accept-Language`, it need not emit `Vary: Accept-Language` just because the response has `Content-Language: vi`. `Vary` reflects the **variant selection mechanism**, rather than merely listing response metadata.
 
-## 8. Content-Length và số byte sau nén
+## 8. Content-Length and Compressed Byte Count
 
-`Content-Length` mô tả số byte content trong những ngữ cảnh HTTP cho phép. Khi `Content-Encoding` được áp dụng, cần phân biệt:
+`Content-Length` describes the content byte count in permitted HTTP contexts. When `Content-Encoding` is applied, distinguish:
 
 ~~~text
-Nội dung UTF-8 ban đầu: 1200 byte
-      └─ áp dụng gzip
-Byte gzip thực gửi: 430 byte (số giả định)
+Original UTF-8 content: 1200 bytes
+      └─ apply gzip
+Actual outgoing gzip bytes: 430 bytes (hypothetical number)
 ~~~
 
-Nếu một HTTP/1.1 response gửi 430 byte gzip và dùng `Content-Length` để xác định độ dài, giá trị phù hợp là **430**, không phải 1200:
+If an HTTP/1.1 response sends 430 gzip bytes and uses `Content-Length` to indicate length, the right value is **430**, not 1200:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -494,42 +494,42 @@ Content-Encoding: gzip
 Content-Length: 430
 ~~~
 
-Các con số chỉ minh họa một phép nén giả định; không thể biết kích thước gzip thực của một chuỗi chỉ bằng cách nhìn media type.
+The numbers merely illustrate a hypothetical compression; you cannot know the actual gzip size of a string by looking at the media type.
 
-Nếu HTTP/1.1 truyền bằng `Transfer-Encoding: chunked`, `Content-Length` không được dùng đồng thời để quyết định framing như một lựa chọn ngang hàng. HTTP/2/3 dùng stream framing, nhưng `Content-Length` (nếu có) vẫn phải phù hợp với số byte content theo quy tắc của giao thức.
+If HTTP/1.1 transmits using `Transfer-Encoding: chunked`, `Content-Length` must not be sent alongside it to govern framing as an equal alternative. HTTP/2/3 use stream framing, yet `Content-Length` (if present) must still match content bytes per protocol rules.
 
-**Không nhầm kích thước với độ dài ký tự:** `Chào` có 4 ký tự nhưng là 5 byte UTF-8; nếu tiếp tục gzip thì số byte thực gửi lại thay đổi. Không được tự cộng kích thước header, chunk marker hoặc CRLF của framing vào `Content-Length`.
+**Do not confuse byte size with character length:** `Chào` has 4 characters yet is 5 UTF-8 bytes; if gzipped further, the actual transmitted byte count changes again. Never add header sizes, chunk markers, or framing CRLFs into `Content-Length`.
 
-## 9. Lỗi bảo mật và độ bền liên quan bộ ba field
+## 9. Security and Robustness Bugs Involving the Trio
 
-### 9.1. Media type sai dẫn đến nội dung bị diễn giải nguy hiểm
+### 9.1. Wrong Media Type Causes Dangerous Content Interpretation
 
-Nếu ứng dụng cho người dùng tải một tệp text không tin cậy nhưng trả `Content-Type: text/html`, browser có thể xử lý nội dung dưới dạng HTML thay vì text; tùy bối cảnh, việc này có thể gây rủi ro injection/XSS. Phải chọn media type đúng và escape/sanitize output theo cách nó được sử dụng.
+If an application lets users download an untrusted text file yet returns `Content-Type: text/html`, browsers may treat the content as HTML instead of plain text; depending on context, this can create injection/XSS risks. Choose the right media type and escape/sanitize output for how it is used.
 
-Đừng chỉ thêm `X-Content-Type-Options: nosniff` rồi bỏ qua việc quản lý content không tin cậy. Một endpoint tải xuống có thể cần `Content-Disposition: attachment`, kiểm soát kiểu tệp, giới hạn quyền truy cập và chính sách CSP phù hợp.
+Do not merely add `X-Content-Type-Options: nosniff` and neglect managing untrusted content. A download endpoint may need `Content-Disposition: attachment`, file-type controls, access restrictions, and an appropriate CSP policy.
 
-### 9.2. Giải nén an toàn
+### 9.2. Safe Decompression
 
-Byte gzip/Brotli có thể nhỏ nhưng sau giải nén trở nên rất lớn. Server hoặc client xử lý content từ nguồn không tin cậy cần áp dụng:
+Gzip/Brotli bytes can be small yet expand to massive sizes upon decompression. Servers or clients handling content from untrusted sources should enforce:
 
-- Giới hạn kích thước byte nén, kích thước **sau giải nén** và tỷ lệ nở hợp lý theo nghiệp vụ.
-- Giới hạn thời gian/tài nguyên CPU, bộ nhớ và các tầng nén lồng nhau.
-- Kiểm tra coding hỗ trợ, thứ tự coding và lỗi CRC/định dạng khi áp dụng.
-- Không parse JSON/XML trước khi có dữ liệu đã giải mã đúng.
+- Limits on compressed byte size, **decompressed** size, and reasonable expansion ratios per business needs.
+- Limits on CPU time/resources, memory, and nested compression layers.
+- Validation of supported codings, coding order, and CRC/format errors where applicable.
+- Never parse JSON/XML before obtaining properly decoded data.
 
-Sai khác `Content-Encoding` và byte thực có thể gây lỗi `incorrect header check`, `unsupported content encoding` hoặc thông điệp bị cắt/tràn kích thước. Đây là lỗi **xử lý biểu diễn**, dù người dùng có thể mô tả đơn giản là “request bị lỗi”.
+Mismatches between `Content-Encoding` and actual bytes can trigger `incorrect header check`, `unsupported content encoding`, or truncated/overflowed messages. These are **representation-processing errors**, even if users simply describe them as “the request failed”.
 
-### 9.3. Nén và dữ liệu nhạy cảm
+### 9.3. Compression and Sensitive Data
 
-Trong một số kiểu phản hồi, việc nén chung **bí mật và dữ liệu do kẻ tấn công kiểm soát** có thể tạo kênh rò rỉ thông tin dựa trên kích thước. Không cần tắt gzip cho tất cả website một cách máy móc, nhưng các luồng phản hồi có token/bí mật nhạy cảm và dữ liệu có thể điều khiển cần được đánh giá nguy cơ compression side channel theo bối cảnh.
+In certain response patterns, compressing **secrets together with attacker-controlled data** can create size-based information-leakage side channels. There is no need to disable gzip mechanically across every site, yet response flows mixing sensitive tokens/secrets with controllable data should be evaluated for compression side-channel risks in context.
 
-### 9.4. Language tag không phải chính sách phân quyền
+### 9.4. Language Tags Are Not Authorization Policies
 
-`Content-Language: vi` không chứng minh người nhận là người Việt, không xác thực vùng địa lý và không tạo quyền đọc tài nguyên. Đừng dùng language tag làm bằng chứng pháp lý hoặc làm quy tắc kiểm soát truy cập duy nhất; nó là **metadata của biểu diễn**.
+`Content-Language: vi` does not prove the recipient is Vietnamese, verify geographic region, or grant permission to read a resource. Never use language tags as legal proof or as the sole access-control rule; it is **representation metadata**.
 
-## 10. Ví dụ Java: tạo byte JSON UTF-8, gzip rồi giải mã
+## 10. Java Example: Create UTF-8 JSON Bytes, Gzip, Then Decode
 
-Để thấy rõ ba lớp khác nhau mà không phụ thuộc server thật, ví dụ Java 11+ dưới đây tự tạo JSON UTF-8, nén gzip, rồi mô phỏng header của response. Sau đó chương trình giải nén và decode UTF-8:
+To see the three distinct layers clearly without depending on a live server, the Java 11+ example below creates UTF-8 JSON, gzips it, and simulates response headers. It then decompresses and UTF-8 decodes:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -544,18 +544,18 @@ import java.util.zip.GZIPOutputStream;
 
 public class RepresentationMetadataDemo {
     public static void main(String[] args) throws IOException {
-        // 1) Dữ liệu logic: JSON có ký tự tiếng Việt, mã hóa UTF-8.
+        // 1) Logical data: JSON containing Vietnamese characters, UTF-8 encoded.
         String json = "{\"message\":\"Xin chào\"}";
         byte[] original = json.getBytes(StandardCharsets.UTF_8);
 
-        // 2) Content-Encoding: gzip biến original thành byte nén.
+        // 2) Content-Encoding: gzip turns original into compressed bytes.
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(buffer)) {
             gzip.write(original);
         }
         byte[] transmittedContent = buffer.toByteArray();
 
-        // 3) Metadata đi kèm biểu diễn, không phải nội dung JSON tự thân.
+        // 3) Metadata accompanying the representation, not the JSON content itself.
         HttpHeaders responseHeaders = HttpHeaders.of(
             Map.of(
                 "Content-Type", List.of("application/json"),
@@ -567,7 +567,7 @@ public class RepresentationMetadataDemo {
             (name, value) -> true
         );
 
-        // 4) Tên header tra cứu không phân biệt hoa/thường.
+        // 4) Header name lookup is case-insensitive.
         String mediaType = responseHeaders
             .firstValue("content-type").orElseThrow();
         String coding = responseHeaders
@@ -575,9 +575,9 @@ public class RepresentationMetadataDemo {
         String language = responseHeaders
             .firstValue("content-language").orElse("(unspecified)");
 
-        // 5) Gỡ Content-Encoding trước khi diễn giải JSON text.
+        // 5) Strip Content-Encoding before interpreting JSON text.
         if (!coding.equalsIgnoreCase("gzip")) {
-            throw new IllegalStateException("Ví dụ chỉ hỗ trợ gzip");
+            throw new IllegalStateException("Example only supports gzip");
         }
         byte[] decoded;
         try (GZIPInputStream in = new GZIPInputStream(
@@ -588,24 +588,24 @@ public class RepresentationMetadataDemo {
         String receivedJson = new String(decoded, StandardCharsets.UTF_8);
         System.out.println("Media type: " + mediaType);
         System.out.println("Language: " + language);
-        System.out.println("Byte gốc: " + original.length);
-        System.out.println("Byte gzip: " + transmittedContent.length);
+        System.out.println("Original bytes: " + original.length);
+        System.out.println("Gzip bytes: " + transmittedContent.length);
         System.out.println(receivedJson);
     }
 }
 ~~~
 
-Điểm cần nhận thấy:
+Points to note:
 
-1. `application/json` cho biết cách đọc dữ liệu **sau khi giải mã content coding**.
-2. `gzip` cho biết phải giải nén byte đã truyền; con số `Content-Length` được lấy từ **byte gzip thực tế**, không đoán trước.
-3. `vi` mô tả ngôn ngữ biểu diễn; nó **không** tham gia phép giải nén hay UTF-8 decode.
-4. Chương trình giả lập `HttpHeaders`, **không gửi HTTP request**. Khi dùng `HttpClient` thật, cần đọc hợp đồng của thư viện và tránh giải nén lần hai nếu một tầng đã tự giải mã content.
-5. Ví dụ chỉ chấp nhận gzip và dùng `readAllBytes()` cho dữ liệu nhỏ đáng tin. Với byte không tin cậy, phải **giới hạn dung lượng sau giải nén**, không nạp không giới hạn vào RAM.
+1. `application/json` states how to read the data **after decoding content coding**.
+2. `gzip` states the transmitted bytes must be decompressed; `Content-Length` comes from the **actual gzip bytes**, not an upfront guess.
+3. `vi` describes the representation language; it takes **no part** in decompression or UTF-8 decoding.
+4. The program simulates `HttpHeaders` and **sends no HTTP requests**. When using a real `HttpClient`, read the library's contract and avoid double-decompressing if a layer already decoded content automatically.
+5. The example only accepts gzip and calls `readAllBytes()` for small trusted data. For untrusted bytes, you must **cap decompressed size**, not buffer unboundedly in RAM.
 
-### 10.1. Khi gọi API thật bằng HttpClient
+### 10.1. When Calling Real APIs with HttpClient
 
-Một request có thể dùng:
+A request can use:
 
 ~~~java
 import java.net.URI;
@@ -620,36 +620,36 @@ HttpRequest request = HttpRequest.newBuilder(
     .build();
 ~~~
 
-Đây là đoạn minh họa cách **tạo request**; không thực thi kết nối mạng. Khi nhận `HttpResponse<byte[]>`, cần kiểm tra status, header của response, coding được hỗ trợ và body thực. Việc một client library có tự giải nén hay không cần được xác định theo API/phiên bản và cấu hình; đừng giả định tất cả HTTP client đều có hành vi giống nhau.
+This snippet illustrates **constructing a request**; it executes no network connection. Upon receiving `HttpResponse<byte[]>`, inspect status, response headers, supported codings, and actual body. Whether a client library auto-decompresses must be verified per API/version and config; never assume all HTTP clients behave identically.
 
-## 11. Cách debug theo triệu chứng
+## 11. Debugging by Symptom
 
-| Triệu chứng | Những field cần kiểm tra | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Fields to Check | Possible Cause | Resolution |
 |---|---|---|---|
-| JSON parser báo ký tự lạ ngay byte đầu | `Content-Type`, `Content-Encoding` | Body thực là gzip hoặc HTML error, chưa decode/đọc sai kiểu | Kiểm tra status, decompress đúng, sau đó parse đúng media type |
-| Chữ tiếng Việt thành ký tự lỗi | `Content-Type` với `charset`, byte đã giải nén | Charset sai, decode quá sớm hoặc dữ liệu gốc lỗi | Xác định coding trước, rồi dùng charset theo media type |
-| Browser tải xuống thay vì render | `Content-Type`, `Content-Disposition` | Media type hoặc chính sách tải xuống khác kỳ vọng | Kiểm tra hai field và chính sách browser |
-| Response ghi `gzip` nhưng không giải nén được | `Content-Encoding`, byte body | Body không thực sự là gzip hoặc đã bị giải nén/biến đổi ở proxy | So sánh header với byte tại từng hop; sửa trung gian |
-| API trả `415` | Request `Content-Type`, `Content-Encoding` | Endpoint không hỗ trợ media type hoặc coding của body | Gửi định dạng được chấp nhận hoặc cập nhật khả năng server |
-| API trả `406` | Request `Accept`/`Accept-Encoding`/`Accept-Language` | Không có response chấp nhận được theo lựa chọn/khả năng hiện có | Kiểm tra negotiation và các biến thể |
-| Nội dung tiếng Anh dù đã gửi `Accept-Language: vi` | Request `Accept-Language`; response `Content-Language` | Server không có bản Việt hoặc quy tắc chọn biến thể khác | Kiểm tra tài nguyên, thuật toán matching và `Vary` |
-| Cache trả bản ngôn ngữ hoặc coding sai | `Vary`, `Content-Language`, `Content-Encoding` | Cache key không xét request field ảnh hưởng lựa chọn | Cấu hình cache và `Vary` đúng theo negotiation |
-| `Content-Length` không khớp sau khi nén | `Content-Length`, `Content-Encoding`, framing | Đã dùng kích thước chưa nén hoặc proxy thay body mà không cập nhật metadata | Đo byte thực và xử lý framing đúng phiên bản |
-| `304`/`HEAD` “không có JSON” | Method/status, `ETag`, `Content-Type` | Đây là response không mang content | Không cố đọc body; dùng metadata theo HTTP |
+| JSON parser reports strange bytes at byte 0 | `Content-Type`, `Content-Encoding` | Actual body is gzip or an HTML error, not yet decoded/wrong type read | Check status, decompress properly, then parse per media type |
+| Vietnamese text becomes garbled characters | `Content-Type` with `charset`, decompressed bytes | Wrong charset, decoded too early, or corrupted source data | Resolve coding first, then apply charset per media type |
+| Browser downloads instead of rendering | `Content-Type`, `Content-Disposition` | Media type or download policy differs from expectation | Inspect both fields and browser policy |
+| Response claims `gzip` yet fails decompression | `Content-Encoding`, body bytes | Body is not actually gzip or was decompressed/altered by proxy | Compare headers with bytes at each hop; fix intermediary |
+| API returns `415` | Request `Content-Type`, `Content-Encoding` | Endpoint does not support the body's media type or coding | Send an accepted format or update server capabilities |
+| API returns `406` | Request `Accept`/`Accept-Encoding`/`Accept-Language` | No acceptable response given current choices/capabilities | Inspect negotiation and available variants |
+| English content appears despite `Accept-Language: vi` | Request `Accept-Language`; response `Content-Language` | Server lacks Vietnamese version or matching rules differ | Inspect resources, matching algorithm, and `Vary` |
+| Cache returns wrong language or coding | `Vary`, `Content-Language`, `Content-Encoding` | Cache key ignores request fields affecting selection | Configure cache and `Vary` properly for negotiation |
+| `Content-Length` mismatches after compression | `Content-Length`, `Content-Encoding`, framing | Used uncompressed size or proxy altered body without updating metadata | Measure actual bytes and handle framing per version |
+| `304`/`HEAD` “has no JSON” | Method/status, `ETag`, `Content-Type` | This response carries no content | Do not attempt to read a body; use metadata per HTTP |
 
-Quy trình phân tích đề xuất:
+Recommended analysis workflow:
 
-1. **Đọc method, URL, status code trước.** Xác định body có được phép có mặt hay không.
-2. **Xác định byte content thực nhận** theo giao thức HTTP/1.1, HTTP/2 hoặc HTTP/3; không trộn framing với representation data.
-3. **Kiểm tra `Content-Encoding`** và giải mã các coding theo thứ tự ngược.
-4. **Kiểm tra `Content-Type`**, media type, tham số/charset; parse body theo định dạng đã biết và kiểm tra schema.
-5. **Đối chiếu `Content-Language` với request `Accept-Language`** nếu nghiệp vụ phụ thuộc ngôn ngữ.
-6. **Kiểm tra `Vary`, cache và proxy** nếu cùng URL cho kết quả khác nhau giữa người dùng, trình duyệt hoặc các lần gọi.
-7. **Không tin header một cách mù quáng**: xác thực byte, giới hạn tài nguyên giải nén và không suy quyền truy cập từ language tag.
+1. **Read method, URL, and status code first.** Determine whether a body is permitted to exist.
+2. **Collect the actual received content bytes** per HTTP/1.1, HTTP/2, or HTTP/3; do not mix framing with representation data.
+3. **Check `Content-Encoding`** and decode codings in reverse order.
+4. **Check `Content-Type`**, media type, parameters/charset; parse body per known format and validate schema.
+5. **Compare `Content-Language` against request `Accept-Language`** if business logic depends on language.
+6. **Check `Vary`, cache, and proxies** if the same URL yields different results across users, browsers, or calls.
+7. **Do not trust headers blindly**: validate bytes, cap decompression resources, and do not infer access rights from language tags.
 
-## 12. Bài tập tình huống có lời giải
+## 12. Scenario Exercises with Solutions
 
-### Bài A — JSON hay gzip?
+### Exercise A — JSON or Gzip?
 
 ~~~http
 HTTP/1.1 200 OK
@@ -657,22 +657,22 @@ Content-Type: application/json
 Content-Encoding: gzip
 ~~~
 
-**Câu hỏi:** Byte content đầu tiên chắc chắn phải là dấu `{` hay `[` không?
+**Question:** Must the first content byte definitely be `{` or `[`?
 
-**Lời giải:** Không. Byte content là dữ liệu gzip. Client phải giải nén gzip rồi mới parse nội dung JSON theo `Content-Type`. Hai trường mô tả hai lớp khác nhau.
+**Solution:** No. The content bytes are gzip data. The client must decompress gzip before parsing JSON per `Content-Type`. The two fields describe two different layers.
 
-### Bài B — Tiếng Việt và UTF-8
+### Exercise B — Vietnamese and UTF-8
 
 ~~~http
 Content-Type: text/plain; charset=utf-8
 Content-Language: vi
 ~~~
 
-**Câu hỏi:** Trường nào quyết định giải mã byte thành ký tự, trường nào nói đến ngôn ngữ?
+**Question:** Which field governs decoding bytes into characters, and which speaks about language?
 
-**Lời giải:** `charset=utf-8` trong `Content-Type` liên quan cách giải mã ký tự. `Content-Language: vi` mô tả ngôn ngữ biểu diễn. Không thay thế hai giá trị này cho nhau.
+**Solution:** `charset=utf-8` inside `Content-Type` governs character decoding. `Content-Language: vi` describes the representation's language. Do not swap these two values.
 
-### Bài C — Cùng đường dẫn, hai lựa chọn ngôn ngữ
+### Exercise C — Same Path, Two Language Choices
 
 ~~~http
 GET /help HTTP/1.1
@@ -681,7 +681,7 @@ Accept-Language: vi
 
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -689,37 +689,37 @@ Content-Language: vi
 Vary: Accept-Language
 ~~~
 
-**Câu hỏi:** Vì sao `Vary` cần thiết nếu server chọn bản khác cho request `Accept-Language: en`?
+**Question:** Why is `Vary` necessary if the server chooses a different copy for `Accept-Language: en`?
 
-**Lời giải:** Cache cần biết rằng lựa chọn response phụ thuộc request `Accept-Language`. `Content-Language` chỉ mô tả bản đã chọn; tự nó không thiết lập điều kiện so khớp cache.
+**Solution:** Caches need to know that response selection depended on the request's `Accept-Language`. `Content-Language` merely describes the selected copy; by itself it does not establish a cache-matching condition.
 
-### Bài D — Hai content codings
+### Exercise D — Two Content Codings
 
 ~~~http
 Content-Encoding: gzip, br
 ~~~
 
-**Câu hỏi:** Byte nhận được phải giải mã bằng gzip hay Brotli trước?
+**Question:** Must received bytes be decoded with gzip or Brotli first?
 
-**Lời giải:** **Brotli trước, gzip sau**. Danh sách ghi thứ tự áp dụng, nên giải mã phải đi ngược từ lớp ngoài cùng vào trong.
+**Solution:** **Brotli first, gzip second**. The list records the order of application, so decoding must proceed in reverse from the outermost layer inward.
 
-### Bài E — Tính Content-Length
+### Exercise E — Computing Content-Length
 
-Client gửi body text `Chào` bằng UTF-8, không có byte xuống dòng hoặc content coding khác.
+A client sends the text body `Chào` in UTF-8, with no newline bytes or other content codings.
 
-**Câu hỏi:** `Content-Length` bằng 4 hay 5?
+**Question:** Is `Content-Length` 4 or 5?
 
-**Lời giải:** **5 byte**. `Chào` có 4 ký tự, riêng `à` chiếm 2 byte trong UTF-8. HTTP đếm byte content chứ không đếm số ký tự hiển thị.
+**Solution:** **5 bytes**. `Chào` has 4 characters, with `à` taking 2 bytes in UTF-8. HTTP counts content bytes rather than visible character count.
 
-### Bài F — `415` khác `406`
+### Exercise F — `415` Differs from `406`
 
-**Tình huống 1:** Client `POST` body với `Content-Type: application/x-unknown` nhưng server chỉ chấp nhận JSON.
+**Scenario 1:** A client `POST`s a body with `Content-Type: application/x-unknown`, yet the server only accepts JSON.
 
-**Tình huống 2:** Client `GET` với `Accept: application/xml` nhưng server chỉ có JSON và không cung cấp biểu diễn XML.
+**Scenario 2:** A client `GET`s with `Accept: application/xml`, yet the server only has JSON and provides no XML representation.
 
-**Lời giải:** Tình huống 1 có thể dẫn tới **`415 Unsupported Media Type`** do request content không được hỗ trợ. Tình huống 2 có thể dẫn tới **`406 Not Acceptable`** do không chọn được response theo negotiation. Không lẫn loại body client **gửi** với loại response client **muốn nhận**.
+**Solution:** Scenario 1 can result in **`415 Unsupported Media Type`** because the request content is unsupported. Scenario 2 can result in **`406 Not Acceptable`** because no response could be selected via negotiation. Do not confuse the body type the client **sends** with the response type the client **wants to receive**.
 
-### Bài G — Nhìn thấy metadata trong `304`
+### Exercise G — Seeing Metadata in `304`
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -728,42 +728,42 @@ Vary: Accept-Encoding, Accept-Language
 
 ~~~
 
-**Câu hỏi:** Có thể đọc một body gzip mới từ response này không?
+**Question:** Can a new gzip body be read from this response?
 
-**Lời giải:** Không. `304` không mang content. Nó cho phép xác nhận/cập nhật metadata của một biểu diễn được lưu trong cache theo chuẩn, không gửi lại gzip bytes.
+**Solution:** No. `304` carries no content. It allows confirming/updating metadata for a cached representation per the standard, without resending gzip bytes.
 
-### Bài H — Content-Type có charset nhưng là JSON
+### Exercise H — Content-Type Has Charset on JSON
 
 ~~~http
 Content-Type: application/json; charset=iso-8859-1
 ~~~
 
-**Câu hỏi:** Client có nên mặc định đọc JSON bằng Latin-1 theo chuỗi này không?
+**Question:** Should the client default to reading JSON as Latin-1 because of this string?
 
-**Lời giải:** Không. JSON trao đổi giữa các hệ thống dùng UTF-8 theo RFC 8259; media type `application/json` không định nghĩa tham số charset có hiệu lực như vậy. Parser cần tuân thủ đặc tả JSON, đồng thời xử lý tín hiệu không phù hợp theo chính sách ứng dụng.
+**Solution:** No. JSON exchanged between systems uses UTF-8 per RFC 8259; the `application/json` media type does not define a charset parameter with such effect. Parsers must follow the JSON specification while handling mismatched signals per application policy.
 
-## 13. Các nguyên tắc ghi nhớ
+## 13. Principles to Remember
 
-| Câu hỏi | Trường trả lời | Không nên nhầm với |
+| Question | Answering Field | Do Not Confuse With |
 |---|---|---|
-| “Nội dung là HTML, JSON hay PDF?” | `Content-Type` | `Accept` — loại client muốn nhận |
-| “Byte content đã được gzip/Brotli hóa?” | `Content-Encoding` | `Accept-Encoding` — coding client chấp nhận |
-| “Biểu diễn dành cho người đọc tiếng Việt?” | `Content-Language` | `Accept-Language` — ngôn ngữ client ưu tiên |
-| “Text được giải mã bằng bảng mã nào?” | Tham số `charset` của media type (khi được định nghĩa) | `Content-Language` |
-| “Body HTTP/1.1 dài bao nhiêu byte?” | `Content-Length` hoặc quy tắc message framing áp dụng | Số ký tự hoặc kích thước trước nén |
-| “Response có đổi theo Accept* không?” | `Vary` nêu các request field ảnh hưởng lựa chọn | Chỉ nhìn `Content-*` của một biến thể |
-| “Chunked có phải gzip không?” | **Không**: `Transfer-Encoding` khác `Content-Encoding` | Nhầm framing và content coding |
+| “Is the content HTML, JSON, or PDF?” | `Content-Type` | `Accept` — type the client wants to receive |
+| “Have content bytes been gzip/Brotli encoded?” | `Content-Encoding` | `Accept-Encoding` — codings the client accepts |
+| “Is the representation for Vietnamese readers?” | `Content-Language` | `Accept-Language` — language the client prefers |
+| “Which encoding decodes text bytes?” | `charset` parameter of media type (when defined) | `Content-Language` |
+| “How many bytes long is the HTTP/1.1 body?” | `Content-Length` or applicable message-framing rule | Character count or pre-compression size |
+| “Does the response vary by Accept*?” | `Vary` naming the request fields affecting selection | Looking only at `Content-*` of one variant |
+| “Is chunked the same as gzip?” | **No**: `Transfer-Encoding` differs from `Content-Encoding` | Confusing framing and content coding |
 
-**Công thức tư duy:** Để đọc body đúng, xác định **method/status → byte content/framing → Content-Encoding → Content-Type/charset → ứng dụng xử lý dữ liệu**; song song, dùng **Content-Language** để hiểu ngôn ngữ của biểu diễn và **Accept*/Vary** để hiểu tại sao server chọn biến thể ấy.
+**Mental formula:** To read a body correctly, follow **method/status → content bytes/framing → Content-Encoding → Content-Type/charset → application data handling**; alongside this, use **Content-Language** to understand the representation's language and **Accept*/Vary** to understand why the server picked that variant.
 
-## 14. Tài liệu chuẩn để tra cứu
+## 14. Standards Documents for Reference
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): representation metadata, content, media type, content coding, language, content negotiation, status code và validator.
-- [RFC 9110 — Content-Type, mục 8.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3), [Content-Encoding, mục 8.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4), [Content-Language, mục 8.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
-- [RFC 9110 — Accept, mục 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1), [Accept-Encoding, mục 12.5.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3), [Accept-Language, mục 12.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4).
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Content-Length` và `Transfer-Encoding`.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): field block và stream framing thay cho chunked.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Vary`, cache key, validators và freshness.
-- [RFC 8259 — JSON Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): UTF-8 của JSON trao đổi giữa các hệ thống và định nghĩa media type.
-- [RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646.html): cú pháp và cách dùng language tag (BCP 47).
-- [IANA Media Types Registry](https://www.iana.org/assignments/media-types/media-types.xhtml) và [IANA HTTP Content Coding Registry](https://www.iana.org/assignments/http-parameters/http-parameters.xhtml): tra cứu đăng ký type/subtype và content coding.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): representation metadata, content, media types, content codings, language, content negotiation, status codes, and validators.
+- [RFC 9110 — Content-Type, Section 8.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3), [Content-Encoding, Section 8.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4), [Content-Language, Section 8.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
+- [RFC 9110 — Accept, Section 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1), [Accept-Encoding, Section 12.5.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3), [Accept-Language, Section 12.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4).
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, `Content-Length`, and `Transfer-Encoding`.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): field blocks and stream framing replacing chunked.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Vary`, cache keys, validators, and freshness.
+- [RFC 8259 — JSON Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html): UTF-8 for interchanged JSON and media type definition.
+- [RFC 5646 — Tags for Identifying Languages](https://www.rfc-editor.org/rfc/rfc5646.html): syntax and usage of language tags (BCP 47).
+- [IANA Media Types Registry](https://www.iana.org/assignments/media-types/media-types.xhtml) and [IANA HTTP Content Coding Registry](https://www.iana.org/assignments/http-parameters/http-parameters.xhtml): look up registered types/subtypes and content codings.

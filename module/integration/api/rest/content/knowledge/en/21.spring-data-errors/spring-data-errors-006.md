@@ -1,77 +1,77 @@
-# Tách kiểm tra cấu trúc khỏi kiểm tra có truy cập dữ liệu
+# Separating Structural Validation from Data-Access Validation
 
-**POST /v1/orders** chứa cartId và shippingAddressId. Spring có thể kiểm tra JSON, UUID và độ dài ghi chú, **nhưng chưa biết** giỏ thuộc ai, còn mở, địa chỉ được phép dùng hoặc tồn kho đủ. Đưa mọi kiểm tra vào validator truy vấn DB vừa tăng chi phí, vừa có thể rò dữ liệu và vẫn gặp race.
+**POST /v1/orders** receives a cartId and a shippingAddressId. Spring can validate the JSON, UUID syntax, and note length, **but cannot yet know** who owns the cart, whether it is still open, whether the address is allowed, or whether stock is sufficient. Putting all checks into a DB-querying validator increases cost, risks leaking data, and still suffers from race conditions.
 
-Chương **Dữ liệu và lỗi Spring** của **INTEGRATION_API_REST** kết hợp HTTP, Java/Spring MVC, Spring Data/JPA và xử lý lỗi REST nhất quán.
+The **Spring Data and Errors** chapter of **INTEGRATION_API_REST** brings together HTTP, Java/Spring MVC, Spring Data/JPA, and consistent REST error handling.
 
-## 1. Mục tiêu và nguyên tắc phân tầng
+## 1. Objectives and Layering Principles
 
-Mục tiêu:
+Objectives:
 
-1. Phân biệt **kiểm tra cấu trúc** dựa trên request và **kiểm tra cần dữ liệu** dựa trên trạng thái nghiệp vụ, quyền hoặc repository.
-2. Dùng **Jakarta Bean Validation** với **@Valid**, **@NotNull**, **@Size**, **@Pattern** trên DTO; hiểu ranh giới với JSON deserialization và method validation.
-3. Đặt **data-access/business validation** trong service hoặc domain workflow, với transaction và truy vấn theo quyền.
-4. Chọn HTTP **400, 401, 403, 404, 409, 412, 422, 503** theo nguyên nhân; dùng **Problem Details (RFC 9457)** mà không lộ dữ liệu.
-5. Chống race bằng unique constraint, conditional update và optimistic locking thay vì **SELECT kiểm tra rồi INSERT/UPDATE vô điều kiện**.
-6. Kiểm thử riêng validation không truy cập DB và validation có DB/concurrency/security.
+1. Distinguish **structural validation** based on the request from **data-access validation** based on business state, permissions, or repositories.
+2. Use **Jakarta Bean Validation** with **@Valid**, **@NotNull**, **@Size**, and **@Pattern** on DTOs; understand boundaries with JSON deserialization and method validation.
+3. Place **data-access/business validation** inside services or domain workflows with transactions and permission-scoped queries.
+4. Choose HTTP **400, 401, 403, 404, 409, 412, 422, 503** by cause; use **Problem Details (RFC 9457)** without leaking data.
+5. Prevent races using unique constraints, conditional updates, and optimistic locking instead of **SELECT-to-check followed by unconditional INSERT/UPDATE**.
+6. Test DB-free structural validation separately from DB/concurrency/security validation.
 
-**Nguyên tắc:** cú pháp/kiểu dữ liệu thuộc DTO/MVC; ràng buộc phụ thuộc **quyền, resource, trạng thái hoặc ghi đồng thời** thuộc service/database.
+**Principle:** syntax/data types belong to DTO/MVC; constraints depending on **permissions, resources, state, or concurrent writes** belong to service/database.
 
 ~~~mermaid
 flowchart LR
-    C["Client HTTP"] --> S["Security filters: xác thực"]
-    S --> M["Spring MVC: parse JSON + @Valid DTO"]
-    M --> V["Service: quyền, trạng thái, ràng buộc nghiệp vụ"]
-    V --> D[("DB: khóa, unique, conditional update")]
+    C["HTTP Client"] --> S["Security filters: authentication"]
+    S --> M["Spring MVC: JSON parse + @Valid DTO"]
+    M --> V["Service: permissions, state, business constraints"]
+    V --> D[("DB: locks, unique constraints, conditional update")]
     D --> R["HTTP response / Problem Details"]
     M -. "400" .-> R
     V -. "404 / 409 / 422" .-> R
 ~~~
 
-**Security filter** thường chạy trước MVC, có thể trả 401/403 trước khi DTO được kiểm tra.
+**Security filters** usually run before MVC and can return 401/403 before the DTO is validated.
 
-## 2. Bảng phân loại các loại kiểm tra
+## 2. Validation Classification Table
 
-| Câu hỏi | Ví dụ | Nơi kiểm tra hợp lý | Có cần DB? |
+| Question | Example | Appropriate Check Location | Needs DB? |
 |---|---|---|---|
-| JSON có parse được? | Thiếu dấu ngoặc, UUID không đúng định dạng | Jackson / HTTP message conversion | Không |
-| Thiếu trường bắt buộc? | cartId = null | **@NotNull** ở request DTO | Không |
-| Chuỗi có đúng giới hạn? | note dài 300 ký tự | **@Size(max = 200)** | Không |
-| Định dạng có hợp lệ? | currency = "XYZ?" | DTO validator nếu chỉ là cú pháp/enum | Không |
-| Quan hệ giữa hai trường hợp lệ? | startDate sau endDate | Custom validator thuần dữ liệu hoặc service | Không nhất thiết |
-| Cart có tồn tại? | cartId không có trong DB | Repository qua service | Có |
-| Cart có thuộc user/tenant? | ID của tài khoản khác | **Authorization + scoped lookup** | Có |
-| Cart còn OPEN? | Đã thanh toán | Service/domain state machine | Có |
-| Địa chỉ được dùng cho đơn này? | Address khác owner hoặc vùng không hỗ trợ | Scoped lookup + business policy | Có |
-| Tồn kho có đủ khi commit? | Hai người cùng mua item cuối | **Conditional update/transaction** | Có, phải nguyên tử |
-| Order đã được tạo với idempotency key? | Client retry POST sau timeout | Unique constraint + lưu kết quả operation | Có |
+| Is JSON parseable? | Missing brace, malformed UUID | Jackson / HTTP message conversion | No |
+| Missing required field? | cartId = null | **@NotNull** on request DTO | No |
+| String within bounds? | note is 300 characters | **@Size(max = 200)** | No |
+| Valid format? | currency = "XYZ?" | DTO validator if purely syntax/enum | No |
+| Valid relationship between two fields? | startDate after endDate | Pure-data custom validator or service | Not necessarily |
+| Does Cart exist? | cartId absent from DB | Repository via service | Yes |
+| Does Cart belong to user/tenant? | ID from another account | **Authorization + scoped lookup** | Yes |
+| Is Cart still OPEN? | Already paid | Service/domain state machine | Yes |
+| Can address be used for this order? | Address has different owner or unsupported region | Scoped lookup + business policy | Yes |
+| Sufficient stock at commit time? | Two buyers buy the last item simultaneously | **Conditional update/transaction** | Yes, must be atomic |
+| Order already created with idempotency key? | Client retries POST after timeout | Unique constraint + stored operation result | Yes |
 
-Quy tắc giữa hai trường như **startDate ≤ endDate** có thể dùng class-level validator thuần dữ liệu. Nếu phụ thuộc giá, quyền hay lịch trong DB, dùng service.
+A rule between two fields like **startDate ≤ endDate** can use a pure-data class-level validator. If it depends on prices, permissions, or schedules in the DB, use the service.
 
-### 2.1. Vì sao không đặt kiểm tra tồn tại DB trong annotation?
+### 2.1. Why Not Put DB Existence Checks in Annotations?
 
-Ví dụ không nên lấy làm mặc định:
+Example to avoid as a default:
 
 ~~~java
-// Ví dụ anti-pattern: validator phải truy cập DB để kiểm tra DTO.
+// Anti-pattern example: validator has to query DB to validate DTO.
 @CartExists
 private UUID cartId;
 ~~~
 
-**ConstraintValidator** có thể gọi repository, nhưng cách này gây rủi ro:
+A **ConstraintValidator** can invoke a repository, yet doing so creates risks:
 
-- Truy vấn DB trước khi workflow xác định quyền/transaction, dễ rò ID của người khác.
-- Khó phối hợp cart, địa chỉ và tồn kho trong một transaction; dễ N+1 query.
-- Kiểm tra tại T1 **không chặn** resource thay đổi ở T2.
-- Unit test DTO phải mock repository.
+- Querying the DB before the workflow determines permissions/transactions risks leaking another user's IDs.
+- Hard to coordinate cart, address, and inventory within one transaction; prone to N+1 queries.
+- Checking at T1 **does not stop** the resource from changing at T2.
+- DTO unit tests end up mocking repositories.
 
-Validator truy vấn DB chỉ nên là **ngoại lệ có thiết kế bảo mật/transaction rõ**, không phải bằng chứng dữ liệu còn đúng lúc commit.
+A DB-querying validator should only be a **deliberate exception with clear security/transaction design**, never proof that data remains valid at commit time.
 
-## 3. Tầng cấu trúc: JSON, kiểu dữ liệu và Jakarta Bean Validation
+## 3. Structural Layer: JSON, Types, and Jakarta Bean Validation
 
-### 3.1. DTO chỉ mô tả hợp đồng đầu vào
+### 3.1. DTOs Only Describe the Input Contract
 
-Ví dụ Java 17, Spring Boot 3 và thư viện **spring-boot-starter-validation**:
+Example with Java 17, Spring Boot 3, and **spring-boot-starter-validation**:
 
 ~~~java
 import jakarta.validation.constraints.NotNull;
@@ -85,16 +85,16 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Quy tắc DTO:
+DTO rules:
 
-- Thiếu **cartId/shippingAddressId** thành null rồi bị **@NotNull** từ chối.
-- UUID sai kiểu bị **Jackson** từ chối trước @Valid.
-- **note** cho phép null, tối đa 200 ký tự.
-- DTO **không kiểm tra sự tồn tại của cart**.
+- Missing **cartId/shippingAddressId** becomes null and is rejected by **@NotNull**.
+- Malformed UUID is rejected by **Jackson** before @Valid.
+- **note** allows null, up to 200 characters.
+- DTO **does not check whether the cart exists**.
 
-**@NotBlank** khác @NotNull/@NotEmpty; JSON lồng nhau cần cascade **@Valid** khi phù hợp.
+**@NotBlank** differs from @NotNull/@NotEmpty; nested JSON needs **@Valid** cascading when applicable.
 
-### 3.2. Controller gọi validation trước workflow
+### 3.2. Controller Runs Validation Before Workflow
 
 ~~~java
 import jakarta.validation.Valid;
@@ -129,11 +129,11 @@ public class OrderController {
 }
 ~~~
 
-**@Valid** chạy sau Jackson; input sai thì service không được gọi. **201 + Location** phải trỏ resource thực sự.
+**@Valid** runs after Jackson; if input is invalid, the service is never called. **201 + Location** must point to an actual resource.
 
-**Location tương đối** hợp lệ; nếu cần URI tuyệt đối, dùng public origin đáng tin thay vì Host tùy ý.
+**Relative Location** is valid; if an absolute URI is needed, use a trusted public origin rather than an arbitrary Host header.
 
-### 3.3. Phân biệt lỗi deserialization và lỗi constraint
+### 3.3. Distinguishing Deserialization Errors from Constraint Errors
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -143,33 +143,33 @@ Authorization: Bearer <access-token>
 {"cartId":"not-a-uuid","shippingAddressId":"d5c8a4d8-84b9-4c6d-8cb1-aef95085ef4e"}
 ~~~
 
-Đây là lỗi chuyển kiểu JSON, thường là **400** qua **HttpMessageNotReadableException**, chưa cần DB.
+This is a JSON type conversion error, typically **400** via **HttpMessageNotReadableException**, before touching any DB.
 
-Với JSON đúng kiểu nhưng thiếu cartId:
+With properly typed JSON missing cartId:
 
 ~~~json
 {"shippingAddressId":"d5c8a4d8-84b9-4c6d-8cb1-aef95085ef4e"}
 ~~~
 
-**@NotNull** thường gây **MethodArgumentNotValidException**, cũng map thành 400; handler cần phân loại hai nguồn lỗi mà không phản chiếu raw request.
+**@NotNull** typically causes **MethodArgumentNotValidException**, also mapped to 400; the handler should classify these two error sources without reflecting the raw request.
 
-### 3.4. Validation có phạm vi và giới hạn
+### 3.4. Validation Has Scope and Limits
 
-Annotation không chặn body quá lớn, JSON sâu hoặc rate abuse; dùng giới hạn gateway/server.
+Annotations do not block oversized bodies, deeply nested JSON, or rate abuse; apply gateway/server limits.
 
-**@RequestParam/@PathVariable** có conversion/method validation riêng; kiểm thử type mismatch và **HandlerMethodValidationException** (tùy phiên bản), không mặc định qua MethodArgumentNotValidException.
+**@RequestParam/@PathVariable** have their own conversion/method validation; test type mismatches and **HandlerMethodValidationException** (version-dependent) rather than assuming MethodArgumentNotValidException.
 
-## 4. Tầng truy cập dữ liệu: quyền, tồn tại và trạng thái
+## 4. Data-Access Layer: Permissions, Existence, and State
 
-Giả sử **cartId** là UUID hợp lệ. Client có thể gửi bất kỳ UUID, kể cả ID giỏ hàng của người khác. Nếu chỉ gọi:
+Suppose **cartId** is a valid UUID. A client can send any UUID, including someone else's cart ID. If you simply call:
 
 ~~~java
 cartRepository.findById(request.cartId());
 ~~~
 
-rồi trả thông tin lỗi khác nhau cho “có nhưng không thuộc user” và “không có”, API có thể bị **IDOR/BOLA** hoặc rò khả năng tồn tại của tài nguyên.
+and return different error details for “exists but belongs to another user” versus “does not exist,” the API may suffer from **IDOR/BOLA** or leak resource existence.
 
-Thiết kế tốt hơn là truy vấn theo **phạm vi người gọi đã xác thực**:
+A better design queries within the **authenticated caller's scope**:
 
 ~~~java
 import java.util.Optional;
@@ -187,23 +187,23 @@ interface AddressRepository extends Repository<Address, UUID> {
 }
 ~~~
 
-**Actor** lấy từ authentication đáng tin, không từ JSON. Spring Data có thể dùng derived query, SQL cần scope tương đương.
+**Actor** comes from trusted authentication, not JSON. Spring Data can use derived queries; raw SQL needs equivalent scoping.
 
-### 4.1. Trả 404 hay 403?
+### 4.1. Return 404 or 403?
 
-Resource không tồn tại hoặc không được công bố có thể trả **404**; **403** khi thiếu quyền có thể công bố; **401** khi thiếu xác thực, thường từ Spring Security.
+A non-existent or hidden resource may return **404**; **403** when lack of permission can be disclosed; **401** when unauthenticated, usually from Spring Security.
 
-UUID đúng cú pháp nhưng cart không tồn tại **không phải lỗi 400 cấu trúc**. Không tiết lộ owner khác trong thông báo.
+A syntactically valid UUID whose cart does not exist **is not a 400 structural error**. Never reveal another owner in the error message.
 
-### 4.2. Trạng thái dữ liệu là quy tắc workflow
+### 4.2. Data State Is a Workflow Rule
 
-Cart có tồn tại và thuộc user vẫn có thể đã **CHECKED_OUT** hoặc **CANCELLED**. Khi tạo order, nghiệp vụ có thể yêu cầu cart ở **OPEN** và có item. Đó là kiểm tra **dựa trên trạng thái hiện tại**, không nên thực hiện bằng annotation @NotNull hay @Pattern.
+A cart that exists and belongs to the user can still be **CHECKED_OUT** or **CANCELLED**. Creating an order may require the cart to be **OPEN** and have items. That is a check **based on current state**, not something to enforce with @NotNull or @Pattern.
 
-Với cart đã thanh toán, **409 Conflict** thường diễn đạt xung đột trạng thái hiện tại. Với địa chỉ nằm ngoài vùng hỗ trợ dù đúng owner, API có thể chọn **422 Unprocessable Content** nếu đó là quy tắc semantics của payload, hoặc mã business error khác được contract công bố. Không có một mapping status duy nhất đúng cho mọi domain.
+For an already-checked-out cart, **409 Conflict** clearly expresses a conflict with current state. For an address outside the supported delivery area despite having the right owner, an API may pick **422 Unprocessable Content** if that is a payload semantic rule, or another published business error code. No single status mapping fits every domain.
 
-### 4.3. Phân biệt kiểm tra đọc và điều kiện ghi
+### 4.3. Distinguishing Read Checks from Write Conditions
 
-Giả sử cả hai request đọc thấy **stock=1** rồi cùng tạo order. Nếu chỉ:
+Suppose two requests both read **stock=1** and both proceed to create an order. If you only write:
 
 ~~~text
 if (stock.available >= 1) {
@@ -212,13 +212,13 @@ if (stock.available >= 1) {
 }
 ~~~
 
-trong các transaction không có cơ chế bảo vệ thích hợp, bạn vẫn có thể **bán quá số lượng**. Kiểm tra trước chỉ là **preflight**, không thay được cập nhật nguyên tử tại nơi ghi.
+in transactions without proper protection, you can still **oversell**. Pre-checking is only a **preflight** and cannot replace an atomic update at the write site.
 
-## 5. Service và transaction: kiểm tra theo dữ liệu được phép nhìn thấy
+## 5. Service and Transaction: Checking Within Visible Data
 
-Controller xử lý HTTP/DTO; **OrderService** điều phối nghiệp vụ và repository.
+The controller handles HTTP/DTOs; **OrderService** orchestrates business logic and repositories.
 
-### 5.1. Contract giữa service và repository
+### 5.1. Contract Between Service and Repository
 
 ~~~java
 import java.util.List;
@@ -239,7 +239,7 @@ record CartSnapshot(UUID id, String status, List<CartLine> lines) {}
 interface CartStore {
     Optional<CartSnapshot> findVisible(
             UUID tenant, UUID owner, UUID cartId);
-    // Cập nhật có điều kiện trong DB, trả số hàng bị thay đổi.
+    // Conditional DB update, returning the number of affected rows.
     int claimOpen(UUID tenant, UUID owner, UUID cartId);
 }
 
@@ -248,7 +248,7 @@ interface AddressStore {
 }
 
 interface InventoryStore {
-    // Trừ tồn kho nếu còn đủ; 1 = thành công, 0 = không đủ/không hợp lệ.
+    // Deduct stock if sufficient; 1 = success, 0 = insufficient/invalid.
     int reserveIfAvailable(UUID tenant, UUID productId, long quantity);
 }
 
@@ -261,9 +261,9 @@ interface OutboxStore {
 }
 ~~~
 
-Các interface cần implementation, entity/mapping và transaction thực. **CartSnapshot** phải nhất quán với lần checkout.
+These interfaces need real implementations, entities/mappings, and transactions. **CartSnapshot** must remain consistent during checkout.
 
-### 5.2. Service thực hiện data checks và tạo đơn
+### 5.2. Service Performing Data Checks and Creating the Order
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -303,7 +303,7 @@ public class OrderService {
             throw new DomainConflictException("CART_NOT_OPEN");
         }
 
-        // Database quyết định atomically request nào thắng.
+        // Database atomically decides which request wins.
         int claimed = carts.claimOpen(
                 actor.tenantId(), actor.userId(), request.cartId());
         if (claimed != 1) {
@@ -335,20 +335,20 @@ class DomainConflictException extends RuntimeException {
 }
 ~~~
 
-Điều quan trọng:
+Key points:
 
-- Service nhận **Actor từ security context đáng tin**, không lấy owner do client khai.
-- Tìm giỏ hàng và địa chỉ trong **phạm vi tenant/owner**, tránh lộ resource ngoài quyền.
-- **claimOpen** phải là thao tác cập nhật có điều kiện ở DB; nếu hai request tranh cùng cart, chỉ một request được nhận.
-- **reserveIfAvailable** cũng phải nguyên tử; một lần SELECT thấy đủ hàng không có nghĩa vẫn đủ khi UPDATE.
-- Tạo order, trừ stock, đánh dấu cart và ghi outbox cần thuộc **một transaction DB** nếu sử dụng cùng datasource. Thất bại giữa chừng phải rollback tất cả.
-- Outbox ghi **bản ghi sự kiện** trong transaction; gửi message ra broker từ worker riêng. Không gọi email/PSP trực tiếp rồi giả định cùng transaction DB sẽ rollback tác động bên ngoài.
+- The service receives **Actor from trusted security context**, not an owner declared by the client.
+- Looks up the cart and address within the **tenant/owner scope**, avoiding leaking out-of-scope resources.
+- **claimOpen** must be a conditional DB update; if two requests compete for the same cart, only one succeeds.
+- **reserveIfAvailable** must also be atomic; a SELECT seeing sufficient stock does not guarantee it remains sufficient at UPDATE time.
+- Order creation, stock deduction, marking the cart, and writing outbox must share **one DB transaction** when using the same datasource. Mid-flight failure must roll everything back.
+- Outbox writes an **event record** inside the transaction; a separate worker publishes messages to the broker. Never call email/PSP directly assuming a DB rollback will undo external side effects.
 
-Mã chỉ minh họa, chưa chạy độc lập. Các API sửa cart lines phải dùng cùng quy tắc lock/status, hoặc checkout đọc lines sau claim với isolation phù hợp.
+This code is illustrative and not standalone runnable. Cart-line modification APIs must follow the same locking/status rules, or checkout must read lines after claiming under appropriate isolation.
 
-### 5.3. Conditional update mạnh hơn check-then-act
+### 5.3. Conditional Update Is Stronger Than Check-Then-Act
 
-Ví dụ PostgreSQL cho claim cart:
+PostgreSQL example for claiming a cart:
 
 ~~~sql
 UPDATE carts
@@ -359,7 +359,7 @@ UPDATE carts
    AND status = 'OPEN';
 ~~~
 
-Với stock:
+For stock:
 
 ~~~sql
 UPDATE inventory
@@ -370,59 +370,59 @@ UPDATE inventory
    AND :quantity > 0;
 ~~~
 
-Sau mỗi UPDATE, kiểm tra **affected rows = 1**. Các câu lệnh này cần được triển khai bằng repository/SQL phù hợp database và transaction isolation. Nếu cart lines có thể bị thay đổi cùng lúc, các luồng sửa cart phải phối hợp lock/status để không thêm item sau khi checkout bắt đầu.
+After each UPDATE, check **affected rows = 1**. These statements must be implemented with repository/SQL suitable for your database and transaction isolation. If cart lines can be mutated concurrently, cart-editing flows must coordinate locks/statuses so items cannot be added after checkout begins.
 
-**Unique constraint/FK** bảo vệ dữ liệu khi race; ví dụ mỗi cart chỉ checkout một lần. Chuyển lỗi constraint theo operation, không trả SQL/stack trace.
+**Unique constraints/FKs** protect data under races; e.g., each cart checks out at most once. Translate constraint errors per operation without returning SQL/stack traces.
 
-### 5.4. Data checks không phải ảnh chụp bất biến
+### 5.4. Data Checks Are Not Immutable Snapshots
 
-**@Transactional** không khóa mọi SELECT hay tạo transaction xuyên broker/ERP. Bảo vệ bất biến cụ thể bằng:
+**@Transactional** does not lock every SELECT or span brokers/ERPs. Protect specific invariants with:
 
-- **Constraint/conditional update:** quota, uniqueness, số lượng tồn.
-- **Optimistic locking @Version:** resource được cập nhật khi version còn khớp; client có thể dùng **If-Match** trong HTTP.
-- **Row lock phù hợp:** khi nghiệp vụ cần cô lập sửa cart lines và checkout.
-- **Idempotency record:** POST retry sau timeout không tạo thêm logical order.
-- **Transactional outbox:** side effect sau commit có thể được phát lại và consumer dedupe.
+- **Constraints/conditional updates:** quotas, uniqueness, stock quantities.
+- **Optimistic locking @Version:** resource updates only when version matches; clients can use **If-Match** over HTTP.
+- **Appropriate row locks:** when business rules require isolating cart line edits and checkout.
+- **Idempotency records:** POST retries after timeouts do not create extra logical orders.
+- **Transactional outbox:** post-commit side effects can be replayed with consumer deduplication.
 
-Kiểm tra và ghi là **một workflow**, không phải hai bước không ràng buộc.
+Checking and writing form **one workflow**, not two uncoupled steps.
 
-## 6. Thiết kế status HTTP theo nguồn lỗi
+## 6. Designing HTTP Statuses by Error Source
 
-Hãy phân biệt **request sai** với **tài nguyên không có quyền truy cập**, **trạng thái đã thay đổi** và **hệ thống tạm không sẵn sàng**.
+Distinguish a **bad request** from an **unauthorized resource**, **changed state**, and **temporarily unavailable system**.
 
-| Nguồn lỗi | Status điển hình | Mã ứng dụng | Hành động client |
+| Error Source | Typical Status | Application Code | Client Action |
 |---|---|---|---|
-| JSON sai cú pháp/UUID sai kiểu | **400 Bad Request** | INVALID_JSON | Sửa request |
-| @NotNull/@Size/@Pattern không đạt | **400** (hoặc 422 nếu contract chọn cho validation semantics) | INVALID_REQUEST | Sửa field |
-| Không có xác thực phù hợp | **401 Unauthorized** | AUTH_REQUIRED | Xác thực lại |
-| Có danh tính nhưng thiếu quyền operation | **403 Forbidden** | FORBIDDEN | Không tự retry |
-| Cart/address không tìm thấy trong scope | **404 Not Found** | RESOURCE_NOT_FOUND | Kiểm tra resource/đường dẫn |
-| Cart đã CHECKED_OUT hoặc stock không đủ khi ghi | **409 Conflict** | CART_CHANGED / OUT_OF_STOCK | Đọc lại trạng thái, quyết định mới |
-| Trạng thái payload hợp lệ cú pháp nhưng không thể xử lý về domain | **422 Unprocessable Content** (khi contract chọn) | UNSUPPORTED_SHIPPING_REGION | Chọn dữ liệu hợp lệ |
-| If-Match cũ không còn phù hợp | **412 Precondition Failed** | VERSION_CONFLICT | GET phiên bản mới, giải quyết conflict |
-| Bắt buộc có If-Match nhưng thiếu | **428 Precondition Required** | PRECONDITION_REQUIRED | Gửi điều kiện sau khi đọc resource |
-| Repository/DB không sẵn sàng | **503 Service Unavailable** khi tạm thời | DEPENDENCY_UNAVAILABLE | Retry có giới hạn/backoff |
-| Lỗi code bất ngờ | **500 Internal Server Error** | INTERNAL_ERROR | Thông báo, dùng trace ID để điều tra |
+| Malformed JSON/wrong UUID type | **400 Bad Request** | INVALID_JSON | Fix request |
+| @NotNull/@Size/@Pattern failure | **400** (or 422 if contract chooses it for validation semantics) | INVALID_REQUEST | Fix field |
+| Missing valid authentication | **401 Unauthorized** | AUTH_REQUIRED | Re-authenticate |
+| Authenticated but lacks operation permission | **403 Forbidden** | FORBIDDEN | Do not auto-retry |
+| Cart/address not found in scope | **404 Not Found** | RESOURCE_NOT_FOUND | Check resource/path |
+| Cart already CHECKED_OUT or insufficient stock at write time | **409 Conflict** | CART_CHANGED / OUT_OF_STOCK | Re-read state, make new decision |
+| Syntactically valid payload unprocessable in domain | **422 Unprocessable Content** (when chosen by contract) | UNSUPPORTED_SHIPPING_REGION | Supply valid data |
+| Stale If-Match no longer matches | **412 Precondition Failed** | VERSION_CONFLICT | GET new version, resolve conflict |
+| Required If-Match omitted | **428 Precondition Required** | PRECONDITION_REQUIRED | Send condition after reading resource |
+| Repository/DB unavailable | **503 Service Unavailable** when transient | DEPENDENCY_UNAVAILABLE | Bounded retry/backoff |
+| Unexpected code bug | **500 Internal Server Error** | INTERNAL_ERROR | Report, investigate via trace ID |
 
-**Không phải mọi data validation đều là 409**: địa chỉ ngoài scope có thể 404, vùng giao hàng không hỗ trợ có thể 422, cart đã đóng thường 409.
+**Not every data validation error is 409**: an out-of-scope address can be 404, an unsupported shipping region can be 422, and a closed cart is typically 409.
 
-### 6.1. Đừng đổi lỗi hạ tầng thành lỗi người dùng
+### 6.1. Do Not Turn Infrastructure Errors into User Errors
 
-Database timeout không phải 400/404. Dùng 503 cho outage tạm thời hoặc 500 khi phù hợp; đừng catch mọi **DataAccessException** thành lỗi của client.
+A database timeout is not 400/404. Use 503 for transient outages or 500 where appropriate; do not catch every **DataAccessException** and blame the client.
 
-### 6.2. Không retry mù request ghi sau 503/504
+### 6.2. Do Not Blindly Retry Write Requests After 503/504
 
-Gateway 504 có thể đến **sau commit**. Retry POST cần **Idempotency-Key** với scope/fingerprint hoặc operation ID để đối soát; nếu không có thể tạo order trùng.
+A gateway 504 can arrive **after commit**. Retrying POST requires an **Idempotency-Key** with scope/fingerprint or an operation ID for reconciliation; otherwise duplicate orders may be created.
 
-### 6.3. 412/428 khác 409
+### 6.3. 412/428 Differ from 409
 
-**If-Match** là HTTP precondition: ETag không còn khớp thường được báo bằng **412**; thiếu điều kiện mà API bắt buộc có thể là **428**. **409** dành cho xung đột trạng thái nghiệp vụ không nhất thiết liên quan tới precondition HTTP. Không tự retry 412 bằng cách bỏ If-Match, vì có thể ghi đè cập nhật của người khác.
+**If-Match** is an HTTP precondition: an outdated ETag is typically reported as **412**; omitting a required precondition can be **428**. **409** covers business state conflicts not necessarily tied to HTTP preconditions. Never automatically retry 412 by dropping If-Match, as doing so can overwrite someone else's update.
 
-## 7. Spring @RestControllerAdvice và Problem Details
+## 7. Spring @RestControllerAdvice and Problem Details
 
-**RFC 9457 Problem Details** cung cấp các trường tiêu chuẩn **type, title, status, detail, instance** và cho phép mở rộng bằng mã lỗi ứng dụng. Spring Framework 6 có **ProblemDetail** và **ResponseEntityExceptionHandler** để xử lý lỗi HTTP của MVC. Hãy đưa **status/domain code ổn định** cho client; tránh phơi bày rejected value, SQL, stack trace hoặc tên bảng.
+**RFC 9457 Problem Details** provides standard fields **type, title, status, detail, instance** and allows extensions such as application error codes. Spring Framework 6 includes **ProblemDetail** and **ResponseEntityExceptionHandler** to handle MVC HTTP errors. Provide **stable statuses/domain codes** to clients; avoid exposing rejected values, SQL, stack traces, or table names.
 
-Ví dụ phản hồi validation:
+Example validation response:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -441,7 +441,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Ví dụ service xác định cart không còn OPEN:
+Example when service finds cart is no longer OPEN:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -457,7 +457,7 @@ Cache-Control: no-store
 }
 ~~~
 
-### 7.1. Handler riêng cho lỗi request và domain
+### 7.1. Dedicated Handlers for Request and Domain Errors
 
 ~~~java
 import java.net.URI;
@@ -547,35 +547,35 @@ class ApiErrors extends ResponseEntityExceptionHandler {
 }
 ~~~
 
-**Chú ý khi triển khai:**
+**Implementation notes:**
 
-- `errors` và `code` là extension, không phải member bắt buộc của RFC 9457. Nên lọc **message** theo danh sách an toàn, tránh custom constraint message chèn giá trị nhạy cảm.
-- Trong ví dụ, ex.getMessage() của **DomainConflictException** chỉ chứa **mã lỗi do service kiểm soát** như CART_CHANGED/OUT_OF_STOCK. Không tái sử dụng cách này cho exception có message chứa SQL hoặc thông tin nội bộ.
-- **handleExceptionInternal** cần được cấu hình thêm no-store chung cho lỗi chứa dữ liệu người dùng nếu hợp đồng yêu cầu; đoạn code trên minh họa rõ no-store cho hai domain error, chưa áp dụng cho mọi nhánh MVC.
-- **401/403** thường đến từ Spring Security authentication/authorization handlers **trước controller**, không nên kỳ vọng @RestControllerAdvice bắt tất cả SecurityException.
-- Không catch toàn bộ RuntimeException rồi giả mọi lỗi là 400. Lỗi bất ngờ cần log/tracing an toàn và mã 500 phù hợp.
+- `errors` and `code` are extensions, not required RFC 9457 members. Filter **messages** against a safe allowlist so custom constraint messages cannot inject sensitive values.
+- In this example, `ex.getMessage()` on **DomainConflictException** holds only **service-controlled error codes** like CART_CHANGED/OUT_OF_STOCK. Never reuse this pattern for exceptions whose messages contain SQL or internal details.
+- **handleExceptionInternal** must be configured with general no-store headers for errors containing user data if required by contract; the snippet explicitly illustrates no-store on the two domain errors rather than every MVC branch.
+- **401/403** typically come from Spring Security authentication/authorization handlers **before the controller**; do not expect @RestControllerAdvice to catch every SecurityException.
+- Never catch all RuntimeExceptions assuming everything is 400. Unexpected errors need safe logging/tracing and an appropriate 500 code.
 
-### 7.2. Chuyển lỗi database thành domain error có chọn lọc
+### 7.2. Selectively Translating Database Errors into Domain Errors
 
-Ví dụ một unique constraint của **idempotency key** bị vi phạm khi hai POST đồng thời. Khi **biết chính xác constraint** và operation, backend có thể nạp lại kết quả đã lưu hoặc trả 409 theo hợp đồng. Nhưng **DataIntegrityViolationException** có thể là unique, FK, null, constraint khác hoặc bug mapping: **không map tất cả thành 409** và không trả tên constraint/SQL cho client.
+Consider a unique constraint violation on an **idempotency key** during two concurrent POSTs. When the backend **knows the exact constraint** and operation, it can reload the stored result or return 409 per contract. However, **DataIntegrityViolationException** can stem from unique, FK, null, other constraints, or mapping bugs: **do not map all of them to 409** and never return constraint names/SQL to clients.
 
-Với **OptimisticLockingFailureException**, service phải biết đang bảo vệ version nào và chuyển thành 409 hoặc **412 nếu vi phạm If-Match** theo contract. Một số lỗi database làm transaction hiện tại bị đánh dấu rollback-only; đừng cố tiếp tục ghi trong cùng transaction sau khi bắt exception.
+For **OptimisticLockingFailureException**, the service must know which version is being protected and translate to 409 or **412 if If-Match failed** per contract. Some DB errors mark the current transaction rollback-only; do not try to keep writing in the same transaction after catching the exception.
 
-## 8. Kiểm thử theo đúng ranh giới
+## 8. Testing Along Exact Boundaries
 
-| Test | Cách thực hiện | Kết quả cần chứng minh |
+| Test | How to Run | What Must Be Proven |
 |---|---|---|
-| Sai cú pháp JSON/UUID | Gửi body không parse được | 400, không gọi OrderService |
-| Thiếu cartId / note quá dài | MockMvc gửi DTO vi phạm @Valid | 400 + field error an toàn |
-| Cart không tồn tại trong scope | Service dùng repository fixture | 404, không reserve stock |
-| Cart thuộc tenant khác | Hai principal cùng thử UUID | Không lộ cart, không tạo order |
-| Cart đã CHECKED_OUT | Gửi DTO đúng nhưng cart đóng | 409, transaction không tạo order |
-| Hai request cùng checkout | Concurrent POST trên một cart | Tối đa một claim thành công |
-| Stock chỉ còn một | Hai cart tranh cùng item cuối | Không âm kho; một transaction rollback |
-| DB outage | Repository trả lỗi kết nối | 5xx/503 phù hợp, không trả 400 giả |
-| POST commit rồi mất response | Fault injection sau commit | Đối soát/idempotency tránh tạo đơn trùng |
+| Invalid JSON/UUID syntax | Send unparseable body | 400, OrderService is not invoked |
+| Missing cartId / note too long | MockMvc sends DTO violating @Valid | 400 + safe field error |
+| Cart missing in scope | Service with repository fixture | 404, no stock reserved |
+| Cart belongs to another tenant | Two principals try the same UUID | Cart not leaked, no order created |
+| Cart already CHECKED_OUT | Valid DTO with closed cart | 409, transaction creates no order |
+| Two requests check out together | Concurrent POSTs on one cart | At most one claim succeeds |
+| Stock has only one left | Two carts compete for last item | No negative stock; one transaction rolls back |
+| DB outage | Repository throws connection error | Appropriate 5xx/503, no fake 400 |
+| POST commits then response drops | Fault injection after commit | Reconciliation/idempotency avoids duplicate order |
 
-Ví dụ MockMvc cho **lớp cấu trúc** (cần Spring context, security principal và service fixture):
+MockMvc example for the **structural layer** (requires Spring context, security principal, and service fixture):
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -608,24 +608,24 @@ class OrderValidationTest {
 }
 ~~~
 
-**Test này không tự chứng minh race hoặc quyền**. Phải kiểm tra MockMvc đã đi qua filter bảo mật đúng cấu hình (CSRF nếu dùng cookie/session), còn test integration cho DB dùng transaction thật và barrier để đồng thời hóa hai request. Test ở tầng service có thể dùng fake repository để kiểm tra luồng, nhưng bất biến **không bán quá tồn/unique constraint** cần kiểm chứng trên database thật.
+**This test does not prove concurrency safety or authorization by itself.** Verify MockMvc runs through properly configured security filters (CSRF if using cookies/sessions), while DB integration tests use real transactions and barriers to synchronize two requests. Service-layer tests can use fake repositories to check control flow, but invariants like **no overselling/unique constraints** must be verified against a real database.
 
-## 9. Bài tập: ranh giới nào xử lý?
+## 9. Exercise: Which Boundary Handles It?
 
-Client tạo đơn với cartId hợp lệ, địa chỉ của tenant khác và note dài 300 ký tự. Một giây sau, cart được thanh toán bởi request khác; cùng lúc hai người mua sản phẩm cuối.
+A client creates an order with a valid cartId, an address from another tenant, and a 300-character note. One second later, the cart is paid by another request; simultaneously, two buyers purchase the last item.
 
-**Yêu cầu:** (1) phân loại lỗi cấu trúc và data-access; (2) chọn status cho note dài, địa chỉ không trong scope, cart đã đóng, stock hết; (3) viết một DTO dùng Jakarta Validation; (4) đề xuất repository truy vấn theo tenant; (5) viết điều kiện UPDATE giữ stock không âm; (6) nêu ba test bảo mật/race.
+**Requirements:** (1) classify structural vs data-access errors; (2) pick statuses for long note, out-of-scope address, closed cart, out-of-stock; (3) write a DTO using Jakarta Validation; (4) propose tenant-scoped repository queries; (5) write an UPDATE condition keeping stock non-negative; (6) list three security/race tests.
 
-**Gợi ý:** @Size từ chối note trước service (**400**); địa chỉ ngoài scope có thể được che bằng **404**; cart đóng và hết stock tại lúc commit thường **409**. Tất cả kiểm tra quyền dùng tenant từ authentication; conditional UPDATE stock và cart phải nằm trong transaction. Hai request đồng thời chỉ được tạo kết quả phù hợp với tồn kho, không dựa vào SELECT preflight.
+**Hints:** @Size rejects the note before the service (**400**); an out-of-scope address can be hidden with **404**; closed cart and out-of-stock at commit time are typically **409**. All authorization checks use the tenant from authentication; conditional UPDATEs on stock and cart must execute inside a transaction. Two concurrent requests must produce results matching available stock without relying on SELECT preflights.
 
-## 10. Checklist và tham khảo
+## 10. Checklist and References
 
-- [ ] DTO dùng @Valid cho cấu trúc, không tùy tiện gọi repository từ validator.
-- [ ] Tồn tại/quyền/trạng thái kiểm tra trong service với scoped lookup.
-- [ ] Race được chặn tại database bằng transaction, constraint, conditional update.
-- [ ] Lỗi HTTP phân loại rõ, Problem Details không chứa dữ liệu nội bộ.
-- [ ] Test phân biệt lỗi trước service với lỗi có DB, concurrent write và cross-tenant.
+- [ ] DTO uses @Valid for structure without arbitrarily calling repositories from validators.
+- [ ] Existence/permissions/state are checked in the service with scoped lookups.
+- [ ] Races are prevented at the database via transactions, constraints, and conditional updates.
+- [ ] HTTP errors are clearly categorized; Problem Details hides internal details.
+- [ ] Tests distinguish pre-service errors from DB-backed, concurrent-write, and cross-tenant errors.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring MVC Validation**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html; **Spring Data JPA Repositories**, https://docs.spring.io/spring-data/jpa/reference/repositories.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring MVC Validation**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html; **Spring Data JPA Repositories**, https://docs.spring.io/spring-data/jpa/reference/repositories.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html.
 
-**Kết luận:** **Kiểm tra cấu trúc** quyết định request có đúng định dạng/hợp đồng dữ liệu đầu vào; **kiểm tra có truy cập dữ liệu** quyết định request có hợp lệ với quyền và trạng thái thực tế. Spring @Valid và repository là công cụ cho **hai trách nhiệm khác nhau**. Tính đúng cuối cùng cần thêm **transaction, điều kiện ghi nguyên tử, lỗi HTTP đúng nguyên nhân và kiểm thử cạnh tranh**.
+**Conclusion:** **Structural validation** decides whether a request matches the input format/data contract; **data-access validation** decides whether it is valid against actual permissions and state. Spring @Valid and repositories serve **two distinct responsibilities**. End-to-end correctness also requires **transactions, atomic write conditions, cause-accurate HTTP errors, and concurrency tests**.

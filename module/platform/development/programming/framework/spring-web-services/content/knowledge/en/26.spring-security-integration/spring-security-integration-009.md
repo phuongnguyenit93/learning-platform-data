@@ -1,53 +1,53 @@
-# CSRF, yêu cầu SOAP POST và thiết kế ngoại lệ có phạm vi phù hợp
+# CSRF, SOAP POST Requests, and Designing Appropriately Scoped Exemptions
 
-Khi tích hợp **Spring Security** với **Spring Web Services (Spring-WS)**, một hiện tượng rất thường gặp là client Java/đối tác gửi SOAP qua HTTP `POST` nhưng nhận `403 Forbidden` trước khi method `@Endpoint` được gọi. Một nguyên nhân có thể là **CSRF protection** của Spring Security: request làm thay đổi trạng thái qua HTTP POST không có CSRF token hợp lệ. Cách sửa nhanh `http.csrf(csrf -> csrf.disable())` thường làm SOAP client hoạt động, nhưng cũng có thể vô tình **loại bỏ bảo vệ CSRF của giao diện web và các endpoint dùng cookie session** trên cùng ứng dụng.
+When integrating **Spring Security** with **Spring Web Services (Spring-WS)**, a very common symptom is a Java/partner client sending SOAP via HTTP `POST` and receiving `403 Forbidden` before the `@Endpoint` method is ever invoked. One possible cause is Spring Security's **CSRF protection**: a state-changing HTTP POST request lacks a valid CSRF token. A quick fix like `http.csrf(csrf -> csrf.disable())` often gets the SOAP client working, yet can inadvertently **strip CSRF protection from the web UI and cookie-session endpoints** in the same application.
 
-Bài **“CSRF, yêu cầu SOAP POST và thiết kế ngoại lệ có phạm vi phù hợp”** thuộc chương **Tích hợp Spring Security** của module `SPRING_WEB_SERVICES`. Bối cảnh module là phát triển SOAP **contract-first** với XSD/WSDL, JAXB, `@Endpoint`, `WebServiceTemplate`, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong hệ thống doanh nghiệp. Bài tập trung vào **mô hình đe dọa CSRF ở tầng HTTP**, phân biệt **SOAP client máy–máy** với **người dùng trình duyệt**, cách giới hạn ngoại lệ theo **HTTP method, servlet URL và cơ chế xác thực**, và cách kiểm chứng rằng việc sửa HTTP 403 **không làm suy yếu các endpoint khác**.
+This lesson, **"CSRF, SOAP POST Requests, and Designing Appropriately Scoped Exemptions,"** belongs to the **Spring Security Integration** chapter of the `SPRING_WEB_SERVICES` module. The module context is **contract-first** SOAP development with XSD/WSDL, JAXB, `@Endpoint`, `WebServiceTemplate`, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing. This lesson focuses on the **HTTP-layer CSRF threat model**, distinguishing **machine-to-machine SOAP clients** from **browser users**, scoping exemptions by **HTTP method, servlet URL, and authentication mechanism**, and proving that fixing HTTP 403 **does not weaken other endpoints**.
 
-Các ví dụ nhắm tới **Spring Security Servlet stack 6.x** và cú pháp `SecurityFilterChain`/lambda DSL, trên JDK 17+ và Spring-WS phù hợp. Spring Security 7.x vẫn có các cơ chế tương ứng nhưng có thể thay đổi API/matcher defaults; **kiểm tra phiên bản dependency chính xác** trước khi copy code. Tên đường dẫn, operation, authority, URL và certificate trong bài là giả định; không phải cấu hình production sẵn dùng.
+Examples target **Spring Security Servlet stack 6.x** and `SecurityFilterChain`/lambda DSL syntax on JDK 17+ and compatible Spring-WS. Spring Security 7.x retains equivalent mechanisms though APIs/matcher defaults may differ; **verify your exact dependency version** before copying code. Paths, operations, authorities, URLs, and certificates in this lesson are illustrative—never ready-to-use production configuration.
 
-> **Quy tắc chính:** Không nên hỏi “SOAP có cần tắt CSRF không?” rồi trả lời theo công nghệ. Cần hỏi **ai có thể phát request, trình duyệt có tự đính kèm thông tin xác thực hay không, request có side effect không và cơ chế nào buộc bên gửi chứng minh ý định**. Nếu client máy–máy tự cung cấp credential không được trình duyệt gửi tự động, có thể cân nhắc một **ngoại lệ CSRF thật hẹp**; nếu endpoint dùng cookie session hoặc browser HTTP Basic auto credentials, cần đánh giá CSRF nghiêm túc.
+> **Core rule:** Do not ask "Should CSRF be turned off for SOAP?" and answer solely by technology. Ask **who can issue the request, whether a browser automatically attaches credentials, whether the request has side effects, and what forces the sender to prove intent**. If machine-to-machine clients explicitly supply credentials that browsers do not auto-send, a **narrowly scoped CSRF exemption** may be considered; if the endpoint accepts cookie sessions or browser HTTP Basic ambient credentials, evaluate CSRF seriously.
 
-## 1. CSRF là gì và tại sao Spring Security quan tâm tới HTTP POST?
+## 1. What Is CSRF and Why Does Spring Security Care About HTTP POST?
 
-**Cross-Site Request Forgery (CSRF)** là tình huống một website/trang do attacker kiểm soát khiến trình duyệt của người dùng đang đăng nhập **gửi request đến hệ thống đích**; trình duyệt có thể tự đính kèm thông tin xác thực như session cookie, hoặc một số cơ chế credential ambient khác. Nếu hệ thống chỉ kiểm tra “người dùng đã được xác thực” mà không kiểm tra **request có thực sự xuất phát từ ý định của người dùng hay không**, hành động cập nhật dữ liệu có thể bị thực thi.
+**Cross-Site Request Forgery (CSRF)** occurs when an attacker-controlled website tricks a logged-in user's browser into **sending a request to a target system**; the browser can automatically attach credentials such as session cookies or other ambient credentials. If the system checks only "is the user authenticated?" without verifying **whether the request genuinely originated from the user's intent**, state-changing actions can execute unintendedly.
 
-### 1.1. Minh họa luồng tấn công CSRF
+### 1.1. Illustrating a CSRF Attack Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng đã đăng nhập
-    participant B as Trình duyệt
-    participant A as Trang attacker
-    participant S as Ứng dụng có cookie session
+    participant U as Logged-in user
+    participant B as Browser
+    participant A as Attacker site
+    participant S as App with cookie session
 
-    U->>S: Đăng nhập và nhận session cookie
+    U->>S: Log in and receive session cookie
     S-->>B: Set-Cookie: SESSION=...
-    B->>A: Người dùng mở trang không tin cậy
-    A->>B: HTML form/script kích hoạt request tới S
-    B->>S: POST /account/change với cookie nếu browser policy cho phép
-    S->>S: Xác thực cookie đúng
-    Note over S: Nếu thiếu CSRF protection và request được chấp nhận
-    S-->>B: Hành động được thực hiện trái ý người dùng
+    B->>A: User visits untrusted page
+    A->>B: HTML form/script triggers request to S
+    B->>S: POST /account/change with cookie if browser policy permits
+    S->>S: Cookie authenticates user
+    Note over S: If CSRF protection is missing and request is accepted
+    S-->>B: Action executes against user's intent
 ~~~
 
-Đây là **mô hình khái niệm**. Việc cookie có được gửi thật không còn phụ thuộc thuộc tính `SameSite`, browser policy, top-level navigation, loại request và deployment; khả năng attacker tạo một request có đúng `Content-Type`/SOAP XML cũng cần đánh giá cụ thể. **Không kết luận mọi SOAP endpoint mặc nhiên bị tấn công bằng một HTML form bất kỳ**, nhưng cũng không coi XML/SOAP là bằng chứng chống CSRF đầy đủ.
+This is a **conceptual model**. Whether a cookie is actually sent depends on `SameSite` attributes, browser policies, top-level navigation, request type, and deployment; whether an attacker can craft a matching `Content-Type`/SOAP XML also requires concrete evaluation. **Do not assume every SOAP endpoint is trivially exploitable via any random HTML form**, yet never treat XML/SOAP itself as sufficient CSRF defense.
 
-### 1.2. CSRF khác XSS, SSRF và CORS
+### 1.2. CSRF vs. XSS, SSRF, and CORS
 
-| Vấn đề | Mục tiêu | Tại sao cần phân biệt khi xử lý SOAP? |
+| Issue | Target | Why Distinguish When Working With SOAP? |
 | --- | --- | --- |
-| **CSRF** | Lạm dụng credential mà trình duyệt tự mang sang request không do người dùng chủ động. | Filter có thể chặn SOAP POST khi thiếu token. |
-| **XSS** | Chạy script không tin cậy trong origin của ứng dụng. | Có thể làm mất hiệu quả một số bảo vệ CSRF nếu attacker đã kiểm soát same-origin script. |
-| **SSRF** | Khiến server mở kết nối tới URI do attacker chi phối. | Liên quan WS-Addressing `ReplyTo`, XML resolver, service URL; không được sửa bằng CSRF token. |
-| **CORS** | Chính sách trình duyệt về JavaScript cross-origin access và một số loại request. | Không tự thay thế CSRF; form POST có thể được gửi không cần đọc response. |
-| **WS-Security** | Bảo vệ SOAP message bằng token, chữ ký, timestamp, encryption theo policy. | Không phải Spring Security `CsrfFilter`; HTTP POST vẫn có thể bị chặn trước khi WSS4J chạy. |
+| **CSRF** | Abuses credentials auto-attached by browsers on unintended requests. | Filters may block SOAP POSTs missing a token. |
+| **XSS** | Executes untrusted scripts within the app's origin. | Can defeat CSRF protections if an attacker controls same-origin script. |
+| **SSRF** | Forces the server to open connections to attacker-controlled URIs. | Involves WS-Addressing `ReplyTo`, XML resolvers, service URLs; never fixed by CSRF tokens. |
+| **CORS** | Browser policy governing cross-origin JavaScript access and certain requests. | Does not replace CSRF; form POSTs can still be sent without reading responses. |
+| **WS-Security** | Protects SOAP messages with tokens, signatures, timestamps, and encryption per policy. | Not Spring Security `CsrfFilter`; HTTP POST can still be blocked before WSS4J runs. |
 
-**Authentication** xác định “ai đang gọi”; **authorization** xác định “người gọi được làm gì”; **CSRF protection** bảo vệ một lớp rủi ro khác: request dùng **quyền ambient của trình duyệt** mà không phản ánh ý định người dùng. Không lấy một biện pháp tự động thay thế toàn bộ biện pháp còn lại.
+**Authentication** answers "who is calling?"; **authorization** answers "what may the caller do?"; **CSRF protection** addresses a separate risk: requests exercising **ambient browser credentials** without user intent. Never assume one control replaces the others.
 
-### 1.3. Mặc định của CsrfFilter trên HTTP methods
+### 1.3. Default `CsrfFilter` Behavior on HTTP Methods
 
-Trong Servlet stack, Spring Security mặc định áp dụng CSRF protection cho **các HTTP methods không an toàn**, thông thường loại trừ:
+In the Servlet stack, Spring Security enforces CSRF protection by default on **unsafe HTTP methods**, typically excluding:
 
 ~~~text
 GET
@@ -56,7 +56,7 @@ TRACE
 OPTIONS
 ~~~
 
-và yêu cầu token với các method khác như:
+and requiring a token on other methods such as:
 
 ~~~text
 POST
@@ -65,7 +65,7 @@ PATCH
 DELETE
 ~~~
 
-Điều này dựa vào semantics HTTP safe/unsafe methods, không dựa vào **SOAP Body QName** hay operation name. Một SOAP request thông dụng là:
+This relies on HTTP safe/unsafe method semantics, not **SOAP Body QNames** or operation names. A standard SOAP request looks like:
 
 ~~~http
 POST /ws HTTP/1.1
@@ -75,152 +75,152 @@ SOAPAction: "urn:example:orders:v1/CreateOrder"
 Authorization: Bearer <access-token>
 ~~~
 
-Vì method là **POST**, request có thể bị `CsrfFilter` kiểm tra, cho dù Body chứa XML hợp lệ theo WSDL và có header SOAPAction đúng.
+Because the method is **POST**, `CsrfFilter` checks it even when the Body holds WSDL-valid XML and the right `SOAPAction` header.
 
-**Đừng nhầm mặc định CSRF với mặc định SOAP:** Spring Security chưa parse `<soap:Body>` để quyết định CSRF; nó hoạt động ở tầng **Servlet Filter**, trước các bước endpoint mapping/JAXB thông thường của Spring-WS.
+**Do not confuse CSRF defaults with SOAP defaults:** Spring Security does not parse `<soap:Body>` to decide CSRF; it operates at the **Servlet Filter** layer prior to Spring-WS's endpoint mapping and JAXB steps.
 
-## 2. Vị trí chặn 403 trong pipeline Spring-WS
+## 2. Where 403 Happens in the Spring-WS Pipeline
 
-Một Spring-WS service nhận HTTP request qua `MessageDispatcherServlet`, nhưng `springSecurityFilterChain` có thể xử lý request **trước khi Servlet được gọi**.
+A Spring-WS service receives HTTP requests via `MessageDispatcherServlet`, yet `springSecurityFilterChain` processes requests **before the Servlet is invoked**.
 
 ~~~mermaid
 flowchart TD
     A["HTTP POST /ws: SOAP Envelope"] --> B["Reverse proxy / TLS / gateway"]
     B --> C["Servlet container + Spring Security FilterChainProxy"]
-    C --> D{"CSRF requirement và token hợp lệ?"}
-    D -- "Không" --> E["HTTP 403; chưa vào SOAP dispatcher"]
-    D -- "Có hoặc được loại trừ có phạm vi" --> F["Authentication + Authorization filters"]
-    F --> G{"Có quyền gọi operation/endpoint?"}
-    G -- "Không" --> H["HTTP 401/403 theo security entry point/policy"]
-    G -- "Có" --> I["MessageDispatcherServlet"]
+    C --> D{"CSRF requirement & token valid?"}
+    D -- "No" --> E["HTTP 403; never enters SOAP dispatcher"]
+    D -- "Yes or narrowly exempted" --> F["Authentication + Authorization filters"]
+    F --> G{"Authorized for operation/endpoint?"}
+    G -- "No" --> H["HTTP 401/403 per security entry point/policy"]
+    G -- "Yes" --> I["MessageDispatcherServlet"]
     I --> J["SOAP MessageFactory, EndpointMapping, Interceptors"]
     J --> K["WSS4J / XML validation / JAXB / @Endpoint"]
-    K --> L["SOAP response hoặc SOAP Fault"]
+    K --> L["SOAP response or SOAP Fault"]
 ~~~
 
-Sơ đồ **đơn giản hóa**: thứ tự thực tế của các filters phụ thuộc security configuration và version. `CsrfFilter` thường chạy sớm trong filter chain; không nên giả định mỗi HTTP 403 đều do CSRF. Gateway, method security, authentication/authorization, rate limit hoặc custom filter cũng có thể trả 403.
+This diagram is **simplified**: actual filter ordering depends on security configuration and version. `CsrfFilter` typically runs early in the filter chain; do not assume every HTTP 403 comes from CSRF. Gateways, method security, authentication/authorization, rate limits, or custom filters can also return 403.
 
-### 2.1. HTTP 403 không nhất thiết là SOAP Fault
+### 2.1. HTTP 403 Is Not Necessarily a SOAP Fault
 
-| Hiện tượng | Tầng gây lỗi thường gặp | Client quan sát |
+| Symptom | Common Error Layer | What the Client Sees |
 | --- | --- | --- |
-| CSRF token thiếu/sai | `CsrfFilter` ở HTTP servlet filter chain. | `403` và có thể HTML/JSON/empty body; **không có SOAP Fault chuẩn**. |
-| Token bearer không hợp lệ | Authentication filter/resource server. | `401 Unauthorized` hoặc entry point policy; không có SOAP Fault. |
-| Người gọi xác thực nhưng thiếu authority | HTTP authorization hoặc method security. | `403`; có thể chưa vào `@Endpoint`. |
-| WS-Security Signature sai | WSS4J SOAP interceptor sau khi parse Envelope. | SOAP Fault bảo mật khi pipeline tạo được SOAP response. |
-| XSD payload sai | Spring-WS validation/endpoint adapter. | SOAP Fault hoặc response theo contract/policy. |
-| SOAPAction/Body QName sai | SOAP endpoint mapping. | SOAP Fault/server mapping error hoặc transport-specific status. |
-| HTTPS trust/certificate sai | TLS/JSSE/gateway. | Lỗi handshake **không nhất thiết có HTTP response**. |
+| Missing/invalid CSRF token | `CsrfFilter` in HTTP servlet filter chain. | `403` with possible HTML/JSON/empty body; **no standard SOAP Fault**. |
+| Invalid bearer token | Authentication filter / resource server. | `401 Unauthorized` or entry-point policy; no SOAP Fault. |
+| Authenticated caller missing authority | HTTP authorization or method security. | `403`; may not have reached `@Endpoint`. |
+| Invalid WS-Security Signature | WSS4J SOAP interceptor after parsing Envelope. | Security SOAP Fault when pipeline can construct a SOAP response. |
+| Invalid XSD payload | Spring-WS validation/endpoint adapter. | SOAP Fault or response per contract/policy. |
+| Wrong `SOAPAction`/Body QName | SOAP endpoint mapping. | SOAP Fault/server mapping error or transport-specific status. |
+| Bad HTTPS trust/certificate | TLS/JSSE/gateway. | Handshake failure **without necessarily an HTTP response**. |
 
-Nếu client Java nhận HTTP 403, hãy **kiểm tra Content-Type và response thực tế**, không tự chuyển nó thành `SoapFaultClientException`. Lỗi bị chặn bởi `CsrfFilter` có thể xảy ra trước khi `Wss4jSecurityInterceptor` hoặc `@Endpoint` được gọi.
+If a Java client receives HTTP 403, **inspect `Content-Type` and the raw response** rather than blindly wrapping it as a `SoapFaultClientException`. Rejections from `CsrfFilter` happen before `Wss4jSecurityInterceptor` or `@Endpoint` ever runs.
 
-### 2.2. Vì sao WSDL GET thường hoạt động còn SOAP POST lại lỗi?
+### 2.2. Why WSDL GET Works While SOAP POST Fails
 
-Một WSDL có thể được công bố:
+A WSDL may be published as:
 
 ~~~text
 GET  /ws/orders.wsdl  → 200 OK
 POST /ws              → 403 Forbidden
 ~~~
 
-`GET` thuộc nhóm method được bỏ qua CSRF mặc định. `POST` cần token nếu chain bảo vệ CSRF và không có ngoại lệ. **WSDL tải được không chứng minh SOAP endpoint đã có cấu hình authentication/authorization/CSRF đúng**.
+`GET` belongs to the methods exempted from CSRF by default. `POST` requires a token when the chain enforces CSRF without an exemption. **A working WSDL download does not prove the SOAP endpoint has proper authentication, authorization, or CSRF settings.**
 
-Cũng cần phân biệt URL WSDL và URL thực hiện SOAP: `/ws/orders.wsdl` là điểm tải contract, còn `/ws` là endpoint nhận SOAP POST trong ví dụ. Đừng cấu hình ngoại lệ theo cả `/ws/**` chỉ vì muốn SOAP POST hoạt động; pattern rộng có thể bao gồm các URL không liên quan hoặc được mở rộng sau này.
+Also distinguish the WSDL URL from the SOAP execution URL: `/ws/orders.wsdl` serves the contract, while `/ws` receives SOAP POSTs in this example. Never exempt `/ws/**` broadly just to make SOAP POST work; wide patterns can cover unrelated URLs or future endpoints.
 
-## 3. Quyết định CSRF theo cơ chế xác thực, không chỉ theo SOAP
+## 3. Decide CSRF by Authentication Mechanism, Not Merely "SOAP"
 
-Câu hỏi cốt lõi là: **browser có thể phát một request hợp lệ và tự đính kèm credential của nạn nhân hay không?**
+The core question is: **can a browser issue a valid request that automatically attaches the victim's credentials?**
 
-### 3.1. Ma trận mô hình sử dụng
+### 3.1. Usage Model Matrix
 
-| Kiểu client/credential | Browser tự gửi credential khi attacker kích hoạt request? | CSRF decision |
+| Client / Credential Type | Does a Browser Auto-Send Credentials on Attacker-Triggered Requests? | CSRF Decision |
 | --- | --- | --- |
-| **SOAP máy–máy** qua `Authorization: Bearer` do backend tự chèn, token không lưu dạng cookie | Thông thường **không**. Website attacker không tự lấy bearer token của backend. | Có thể ngoại lệ **hẹp** nếu endpoint chỉ chấp nhận cơ chế này, kèm authn/authz. |
-| SOAP máy–máy dùng **mTLS private client key** được server kiểm tra và ủy quyền | Không phải cookie session; nhưng browser có thể có client certificate và auto-select theo policy trong một số môi trường. | Đánh giá browser reachability/client-cert UX; không coi mTLS tự miễn nhiễm CSRF trong mọi hệ thống. |
-| SOAP máy–máy dùng **WS-Security Signature** bắt buộc trên Body với private key chỉ backend sở hữu | Website attacker thông thường không thể tạo chữ ký hợp lệ. | Có thể ngoại lệ hẹp nếu **mọi request** thực sự được xác minh trước side effect. |
-| SOAP dùng **session cookie** của ứng dụng web | **Có thể**, tùy SameSite/browser policy. | **Giữ CSRF protection** và xác thực token. |
-| SOAP dùng **HTTP Basic** từ browser (cached ambient credentials) | Browser có thể tự đính kèm Basic credentials trong một số ngữ cảnh. | Không coi HTTP Basic là lý do tự động tắt CSRF. |
-| SOAP dùng Bearer token **lưu trong cookie** | Cookie có thể tự đi theo request. | **Đánh giá CSRF như cookie-auth**, dù tên token là Bearer/JWT. |
-| SOAP dùng Bearer token **trong Authorization header do backend gửi**, nhưng vẫn chấp nhận session cookie như fallback | Browser có thể dùng fallback cookie. | **Không miễn CSRF** cho tới khi tách/loại bỏ ambient auth tại SOAP endpoint. |
-| SOAP operation chỉ đọc dữ liệu nhưng vẫn dùng POST | POST vẫn bị CSRF protection theo method mặc định. | Không tự bỏ kiểm tra vì method nghiệp vụ chỉ đọc; cần contract và security policy rõ. |
-| SOAP service không tiếp xúc trình duyệt nhưng chạy chung app có UI form login | UI có CSRF risk riêng. | Ngoại lệ chính xác cho SOAP **không được lan sang UI**. |
+| **M2M SOAP** via backend-injected `Authorization: Bearer`, not stored in cookies | Normally **no**. Attacker sites cannot read backend bearer tokens. | **Narrow** exemption acceptable if endpoint accepts only this mechanism, paired with authn/authz. |
+| M2M SOAP using **mTLS private client key** verified and authorized by server | Not a cookie session; however, browsers can hold client certs and auto-select per policy in some setups. | Evaluate browser reachability/client-cert UX; do not treat mTLS as universally CSRF-immune. |
+| M2M SOAP with mandatory **WS-Security Signature** on Body using backend-owned private key | Attacker sites normally cannot forge a valid signature. | Narrow exemption acceptable if **every request** is verified before side effects. |
+| SOAP using web app **session cookies** | **Yes**, depending on `SameSite`/browser policy. | **Keep CSRF protection** and verify tokens. |
+| SOAP using **HTTP Basic** from a browser (cached ambient credentials) | Browsers may auto-attach cached Basic credentials in some contexts. | Never treat HTTP Basic as an automatic reason to turn off CSRF. |
+| SOAP using Bearer tokens **stored in cookies** | Cookies can be sent automatically with requests. | **Evaluate CSRF like cookie auth**, even though the token is named Bearer/JWT. |
+| SOAP using Bearer tokens in **`Authorization` header**, yet still accepting session cookies as fallback | Browsers can exploit the cookie fallback. | **Do not exempt CSRF** until ambient auth is eliminated from the SOAP endpoint. |
+| Read-only SOAP operation still using POST | POST still triggers default CSRF protection. | Never drop checks merely because the business action is read-only; keep contract/security policies aligned. |
+| Non-browser SOAP service co-hosted with a form-login UI | UI has its own CSRF risk. | Precise SOAP exemptions **must never bleed into the UI**. |
 
-**Quan trọng:** `SessionCreationPolicy.STATELESS` **không tự chứng minh CSRF không cần thiết**. Nó điều chỉnh cách Spring Security dùng/tạo session cho SecurityContext, không ngăn mọi cookie hoặc mọi cơ chế ambient authentication mà ứng dụng/gateway có thể chấp nhận. Một API có JWT **trong cookie** vẫn có thể chịu rủi ro CSRF dù được gọi là “stateless”.
+**Important:** `SessionCreationPolicy.STATELESS` **does not prove CSRF is unnecessary**. It governs how Spring Security uses/creates sessions for `SecurityContext`, not whether cookies or other ambient auth mechanisms are accepted by the app or gateway. An API accepting JWTs **inside cookies** still carries CSRF risk even if labeled "stateless."
 
-### 3.2. SOAP XML/Content-Type không phải bằng chứng đủ để bỏ CSRF
+### 3.2. SOAP XML/Content-Type Is Not Sufficient Proof to Drop CSRF
 
-Một số hệ thống lập luận rằng attacker không thể gửi XML với `Content-Type: text/xml` bằng HTML form thông thường nên không có CSRF. Đây là một yếu tố giảm khả năng khai thác trong cấu hình rất cụ thể, **không phải quyết định bảo mật tổng quát**:
+Some teams argue attackers cannot send `Content-Type: text/xml` via standard HTML forms, so CSRF is impossible. That reduces exploitability in specific setups, **not as a universal security guarantee**:
 
-- Browser có các giới hạn với cross-origin JavaScript và content types yêu cầu CORS preflight, nhưng hành vi phụ thuộc endpoint, CORS/gateway và request encoding.
-- SOAP endpoint hoặc reverse proxy có thể chấp nhận **nhiều Content-Type** hoặc parse payload lỏng lẻo.
-- Một số action có thể được thực hiện qua method/path khác hoặc legacy adapter.
-- Cấu hình browser, proxies và SOAP framework có thể thay đổi khi nâng cấp.
+- Browsers restrict cross-origin JS and content types requiring CORS preflight, yet exact behavior depends on endpoints, CORS/gateways, and request encodings.
+- A SOAP endpoint or reverse proxy may accept **multiple `Content-Type` values** or parse payloads permissively.
+- Certain actions may be reachable via alternate paths, methods, or legacy adapters.
+- Browser, proxy, and SOAP framework behaviors can shift across upgrades.
 
-Do đó, **không dựa duy nhất vào “SOAP POST dùng text/xml” để tắt CSRF**. Hãy yêu cầu một cơ chế authentication không bị browser tự mang từ một origin không tin cậy, và giữ mọi kiểm tra ở tầng SOAP/business theo contract.
+Therefore, **never rely solely on "SOAP POST uses `text/xml`" to disable CSRF**. Require an authentication mechanism browsers never auto-attach from untrusted origins, and keep all SOAP/business checks per contract.
 
-### 3.3. CORS không phải CSRF protection
+### 3.3. CORS Is Not CSRF Protection
 
-CORS chủ yếu giới hạn khả năng JavaScript trên trang khác origin gửi/đọc một số request/response; nhiều dạng form submission vẫn có thể **phát request** dù attacker không đọc response được. `Access-Control-Allow-Origin` được cấu hình chặt chẽ là tốt, nhưng **không thay CSRF token** nếu endpoint dựa vào session cookie.
+CORS mainly restricts cross-origin JavaScript from sending certain requests or reading responses; many form submissions can still **fire requests** even when attackers cannot read the response. A strict `Access-Control-Allow-Origin` is good hygiene, yet **never replaces CSRF tokens** when endpoints accept session cookies.
 
-Cũng không nên tự tin rằng CORS chặn mọi request chỉ vì browser không cho `fetch()` đọc body. Trong CSRF, attacker có thể chỉ cần **hành động được thực hiện**, không cần đọc kết quả.
+Likewise, never assume CORS blocks all impact merely because `fetch()` cannot read the response body. In CSRF, the attacker often needs only **the side effect to execute**, not to see the output.
 
-### 3.4. SameSite cookies cũng không thay thiết kế tổng thể
+### 3.4. SameSite Cookies Do Not Replace Overall Design Either
 
-Thuộc tính cookie `SameSite=Lax/Strict/None` làm giảm một số dạng cross-site cookie attachment; tuy nhiên còn browser compatibility, cross-site vs same-site semantics, subdomain trust, redirects và các luồng login. Kết hợp cookie attributes, Origin/Referer/Sec-Fetch-* checks (khi phù hợp), CSRF token và authorization để phòng vệ nhiều lớp.
+Cookie attributes `SameSite=Lax/Strict/None` mitigate certain cross-site cookie attachments; however, browser compatibility, cross-site vs. same-site semantics, subdomain trust, redirects, and login flows still matter. Layer cookie attributes, `Origin`/`Referer`/`Sec-Fetch-*` checks (where appropriate), CSRF tokens, and authorization for defense in depth.
 
-Không đổi cookie `SameSite=None`/`Secure` chỉ để SOAP browser client vượt CSRF mà không phân tích rủi ro và thử nghiệm.
+Never switch cookies to `SameSite=None`/`Secure` just to help a browser SOAP client bypass CSRF without analyzing risks and testing thoroughly.
 
-## 4. Nguyên tắc thiết kế ngoại lệ CSRF có phạm vi hẹp
+## 4. Principles for Designing a Narrowly Scoped CSRF Exemption
 
-Khi đã chứng minh SOAP endpoint **chỉ** dành cho client máy–máy với credential không bị trình duyệt tự đính kèm, hãy dùng một quy tắc “chỉ request này được bỏ CSRF” thay vì tắt tính năng toàn ứng dụng.
+Once you verify the SOAP endpoint serves **exclusively** M2M clients with credentials browsers never auto-attach, use a "this exact request only" exemption rather than disabling CSRF app-wide.
 
-### 4.1. Một chính sách ngoại lệ cần trả lời đủ năm câu hỏi
+### 4.1. An Exemption Policy Must Answer Five Questions
 
-1. **Method nào?** Chỉ `POST` hay mọi HTTP methods? Đối với SOAP-over-HTTP request-response, ngoại lệ thường nhắm đúng **POST**.
-2. **Servlet URL nào?** `/ws`, `/ws/`, `/services/orders`, hay `/ws/orders.wsdl`? Lấy từ **servlet mapping + endpoint URL thực tế**, không suy từ tên WSDL.
-3. **Ai được gọi?** Client chỉ được xác thực bằng Bearer/mTLS/WS-Security theo policy nào? Có bị nhận session cookie như fallback không?
-4. **Hành động nào được phép?** HTTP authority, SOAP operation authorization, tenant và business permission; ngoại lệ CSRF không phải ngoại lệ authorization.
-5. **Những gì phải giữ nguyên?** CSRF trên UI/admin/session routes, các HTTP methods khác, security headers và đường kiểm tra request bất hợp lệ.
+1. **Which method?** Strictly `POST` or all HTTP methods? For SOAP-over-HTTP request-response, exemptions typically target **`POST`** alone.
+2. **Which servlet URL?** `/ws`, `/ws/`, `/services/orders`, or `/ws/orders.wsdl`? Derive from **actual servlet mapping + endpoint URL**, never guessed from the WSDL name.
+3. **Who may call?** Which Bearer/mTLS/WS-Security mechanism authenticates callers? Is session cookie fallback blocked?
+4. **Which actions are permitted?** HTTP authorities, SOAP operation authorization, tenant and business permissions; a CSRF exemption is not an authorization exemption.
+5. **What must stay intact?** CSRF on UI/admin/session routes, other HTTP methods, security headers, and malformed-request checks.
 
-Một ngoại lệ an toàn có dạng:
+A safe exemption takes the form:
 
 ~~~text
 EXCLUDE CSRF if:
     method = POST
     AND servletPath = "/ws"
     AND pathInfo ∈ {null, "/"}
-    AND request được xử lý bởi machine-to-machine SOAP chain
+    AND request is handled by the machine-to-machine SOAP chain
 
 STILL REQUIRE:
     authentication + authorization
     valid SOAP Envelope + XSD/WSDL contract
-    WS-Security signature/token nếu policy yêu cầu
-    TLS/mTLS/egress controls theo thiết kế
+    WS-Security signature/token if mandated by policy
+    TLS/mTLS/egress controls per design
 ~~~
 
-Chỉ có **hai điều kiện method và đường dẫn** là phần trực tiếp của RequestMatcher; xác thực, phân quyền và WS-Security vẫn phải được thực hiện bởi **các thành phần riêng**. Không cố nhét toàn bộ kiểm tra credential vào CSRF ignore matcher.
+Only the **method and path conditions** belong in the `RequestMatcher`; authentication, authorization, and WS-Security must still be enforced by **dedicated components**. Never try to stuff credential checks inside a CSRF ignore matcher.
 
-### 4.2. Tại sao không dùng ignore "/ws/**" vô điều kiện?
+### 4.2. Why Not Unconditionally Ignore `"/ws/**"`?
 
-Ví dụ dễ gây mở rộng quyền ngoài ý muốn:
+Example risking unintended exposure:
 
 ~~~java
-// Phạm vi quá rộng nếu ứng dụng còn nhiều URL dưới /ws.
+// Too broad if the application exposes multiple URLs under /ws.
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/ws/**"));
 ~~~
 
-Nhược điểm:
+Drawbacks:
 
-- Không ràng buộc method cụ thể. Nếu sau này có endpoint `POST /ws/admin/reset` hoặc `POST /ws/browser/settings`, nó có thể bị bỏ CSRF.
-- Pattern có thể khớp cả endpoint khác hoặc không khớp đường SOAP dự kiến, tùy servlet mapping/matcher semantics.
-- Code không giải thích **tại sao** SOAP POST được ngoại lệ và các authentication mechanisms được phép.
-- Một người đổi servlet mappings sau này có thể làm phạm vi ignore thay đổi mà không được test.
+- Unconstrained by HTTP method. Adding `POST /ws/admin/reset` or `POST /ws/browser/settings` later strips their CSRF protection.
+- The pattern may match extra endpoints or miss the intended SOAP path depending on servlet mapping/matcher semantics.
+- Code fails to document **why** SOAP POST is exempted and which auth mechanisms are permitted.
+- Future servlet mapping edits can silently shift the ignored surface without test failures.
 
-**Thay vào đó, viết matcher chính xác và unit/integration-test rõ từng URL.** Với ứng dụng có nhiều filter chains, phạm vi chain và phạm vi CSRF exception là **hai tầng matching khác nhau**.
+**Instead, write a precise matcher and unit/integration tests for every URL.** In multi-chain apps, chain scope and CSRF exemption scope are **two distinct matching layers**.
 
-### 4.3. Không dùng Header/Content-Type dễ giả mạo làm bằng chứng duy nhất
+### 4.3. Never Rely Solely on Easily Spoofed Headers or `Content-Type`
 
-Các quy tắc sau **không đủ** làm ranh giới bảo mật:
+Rules like these are **insufficient** as security boundaries:
 
 ~~~text
 if (Content-Type contains "text/xml") ignore CSRF
@@ -230,13 +230,13 @@ if (X-Requested-With equals "XMLHttpRequest") ignore CSRF
 if (request body starts with "<soap:Envelope>") ignore CSRF
 ~~~
 
-HTTP headers như `SOAPAction`, `User-Agent` và `X-Requested-With` có thể bị client tự gửi; sự tồn tại của chúng **không chứng minh identity**. `Content-Type` có thể là điều kiện kiểm tra protocol đầu vào nhưng không thay authentication, authorization và threat model CSRF.
+HTTP headers such as `SOAPAction`, `User-Agent`, and `X-Requested-With` are client-supplied; their presence **proves no identity**. `Content-Type` is an input protocol check, not a replacement for authentication, authorization, or CSRF threat modeling.
 
-Cũng không yêu cầu `CsrfFilter` parse XML Body để tìm `SOAPAction` hoặc một phần tử nghiệp vụ: làm vậy có thể tiêu thụ input stream trước Spring-WS, tăng attack surface XXE/DoS và phá streaming/MTOM.
+Also never make `CsrfFilter` parse the XML Body to locate `SOAPAction` or a business element: doing so can consume the input stream before Spring-WS, widen XXE/DoS attack surface, and break streaming/MTOM.
 
-## 5. Một thiết kế Spring Security 6.x: SOAP chain tách với UI chain
+## 5. A Spring Security 6.x Design: Separate SOAP Chain and UI Chain
 
-Giả sử ứng dụng Spring Boot có:
+Suppose a Spring Boot application has:
 
 ~~~text
 Servlet mapping:
@@ -255,9 +255,9 @@ Web UI:
     GET/POST /login
 ~~~
 
-**Giả định bảo mật:** SOAP POST chỉ chấp nhận JWT Bearer do một client backend lấy từ nhà phát hành đáng tin; JWT **không** được đọc từ session cookie hoặc một fallback browser credential. UI dùng form login + session cookie. Các luồng SOAP vẫn có thể yêu cầu WS-Security Signature/mTLS nếu hợp đồng quy định.
+**Security assumption:** SOAP POST accepts only JWT Bearer tokens obtained by a backend client from a trusted issuer; JWTs are **never** read from session cookies or fallback browser credentials. The UI uses form login + session cookies. SOAP flows may still mandate WS-Security Signatures/mTLS per contract.
 
-### 5.1. Code mẫu hai SecurityFilterChain
+### 5.1. Sample Two-`SecurityFilterChain` Configuration
 
 ~~~java
 package com.example.orders.security;
@@ -294,10 +294,10 @@ public class SecurityConfig {
     @Order(1)
     SecurityFilterChain soapChain(HttpSecurity http) throws Exception {
         http
-            // Chỉ các request được servlet /ws/* xử lý.
+            // Only requests handled by the /ws/* servlet.
             .securityMatcher(WS_SERVLET)
             .csrf(csrf -> csrf
-                // Ngoại lệ ĐÚNG SOAP POST, không tắt CSRF toàn ứng dụng.
+                // Exempts ONLY SOAP POST, never disables CSRF app-wide.
                 .ignoringRequestMatchers(SOAP_POST))
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -316,7 +316,7 @@ public class SecurityConfig {
     @Order(2)
     SecurityFilterChain uiChain(HttpSecurity http) throws Exception {
         http
-            // Chain dự phòng cho UI và các đường còn lại.
+            // Fallback chain for UI and all remaining routes.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/public/**").permitAll()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
@@ -329,66 +329,66 @@ public class SecurityConfig {
 }
 ~~~
 
-**Mẫu này chỉ là kiến trúc tham chiếu**, không thể chạy độc lập nếu chưa đăng ký `MessageDispatcherServlet`, JWT decoder/issuer/JWK config, Spring Security OAuth2 Resource Server, JAXB/WSDL, SOAP endpoint mapping và business permissions. Một số imports và API có thể khác trong Spring Security 7.x; luôn đối chiếu dependency đang chạy.
+**This example is a reference architecture only**; it will not run standalone without registering `MessageDispatcherServlet`, JWT decoder/issuer/JWK settings, Spring Security OAuth2 Resource Server, JAXB/WSDL, SOAP endpoint mappings, and business permissions. Some imports and APIs differ in Spring Security 7.x; always check your active dependencies.
 
-**Cực kỳ quan trọng:** `getServletPath()`/`getPathInfo()` trong ví dụ được kiểm soát theo **servlet mapping `/ws/*`**. Nếu ứng dụng dùng `/services/*`, `/ws` exact mapping, default servlet, reverse proxy path rewrite hoặc app context path khác, hai giá trị có thể khác. Trước khi áp dụng, **xác nhận bằng test trên servlet container đang chạy**; không giả định request URI tuyệt đối, servlet path, context path và path info là một.
+**Crucial:** `getServletPath()`/`getPathInfo()` in this example assume the **`/ws/*` servlet mapping**. If your app uses `/services/*`, exact `/ws` mapping, default servlet, reverse-proxy rewrites, or another context path, those two values differ. Always **verify with tests on the running servlet container**—never assume full request URI, servlet path, context path, and path info are interchangeable.
 
-### 5.2. Vì sao phải đặt SOAP chain ở @Order(1)?
+### 5.2. Why Place the SOAP Chain at `@Order(1)`?
 
-Spring Security có thể có **nhiều `SecurityFilterChain`**, và `FilterChainProxy` chọn **chain đầu tiên khớp request** theo thứ tự. Ví dụ:
+Spring Security allows **multiple `SecurityFilterChain` beans**, and `FilterChainProxy` picks the **first matching chain** in order. For example:
 
 ~~~text
 POST /ws
   └── WS_SERVLET matches → soapChain
-        ├── CSRF ignore chỉ SOAP_POST
+        ├── CSRF ignores SOAP_POST only
         ├── Bearer JWT authentication
-        ├── yêu cầu SCOPE_soap.invoke
+        ├── requires SCOPE_soap.invoke
         └── MessageDispatcherServlet / SOAP handler
 
 POST /account/change-email
   └── WS_SERVLET does not match → uiChain
-        ├── CSRF vẫn yêu cầu token
+        ├── CSRF still requires token
         ├── session authentication
         └── UI handler
 ~~~
 
-Nếu UI chain có matcher mặc định khớp tất cả nhưng được ưu tiên **trước** SOAP chain, request `/ws` có thể vào sai chain và nhận CSRF 403. Nếu **không có** catch-all chain phía sau, một số URL có thể hoàn toàn **không được bảo vệ bởi Spring Security**. Vì vậy phải xem **cả chain ordering và final fallback**.
+If the UI chain has a catch-all matcher with higher priority **before** the SOAP chain, `/ws` requests enter the wrong chain and hit CSRF 403. If there is **no** catch-all chain afterward, some URLs can go **completely unprotected by Spring Security**. Always check **both chain ordering and the final fallback**.
 
-### 5.3. Phân biệt securityMatcher và requestMatchers
+### 5.3. Distinguishing `securityMatcher` and `requestMatchers`
 
-| API trong ví dụ | Tác dụng | Hậu quả nếu hiểu sai |
+| API in Example | Effect | Consequence if Misunderstood |
 | --- | --- | --- |
-| `http.securityMatcher(WS_SERVLET)` | Quyết định **toàn bộ filter chain** áp dụng cho request nào. | Nếu không khớp, authn/authz/CSRF của SOAP chain **không chạy**. |
-| `csrf.ignoringRequestMatchers(SOAP_POST)` | Bỏ **chỉ kiểm tra CSRF** cho request khớp; không bypass authentication. | Nếu quá rộng, các unsafe requests khác mất CSRF protection. |
-| `authorizeHttpRequests.requestMatchers(SOAP_POST)` | Quy định **authority cần có** khi SOAP POST khớp. | Nếu matcher khác với CSRF matcher, request có thể bị chặn hoặc mở nhầm. |
-| `anyRequest().denyAll()` của SOAP chain | Từ chối các URL/method khác đã lọt vào WS servlet chain. | Giúp không biến `GET /ws/other` thành public route. |
-| `uiChain` catch-all | Bảo vệ các request còn lại, gồm session UI. | Thiếu chain này có thể để hở đường ngoài SOAP. |
+| `http.securityMatcher(WS_SERVLET)` | Decides which requests enter the **entire filter chain**. | If it misses, SOAP chain authn/authz/CSRF **never run**. |
+| `csrf.ignoringRequestMatchers(SOAP_POST)` | Skips **only CSRF checking** for matched requests; does not skip auth. | If too broad, other unsafe requests lose CSRF protection. |
+| `authorizeHttpRequests.requestMatchers(SOAP_POST)` | Specifies **required authority** when SOAP POST matches. | If different from CSRF matcher, requests get blocked or opened unintentionally. |
+| `anyRequest().denyAll()` in SOAP chain | Denies other URLs/methods entering the WS servlet chain. | Prevents `GET /ws/other` from becoming a public route. |
+| `uiChain` catch-all | Protects all remaining requests, including session UI. | Omitting it leaves non-SOAP routes exposed. |
 
-Khi đọc code review, luôn hỏi **một request cụ thể rơi vào chain nào**, sau đó mới xét nó có được bỏ CSRF hay không.
+In code reviews, always ask **which chain handles a given request**, and only then evaluate whether it is exempted from CSRF.
 
-### 5.4. WSDL có nhất thiết phải public?
+### 5.4. Must the WSDL Be Public?
 
-**Không.** Ví dụ dùng `permitAll()` với `GET /ws/orders.wsdl` để minh họa mô hình một số đối tác tải contract công khai. Trong môi trường doanh nghiệp, WSDL có thể tiết lộ operation names, schema và cấu trúc dữ liệu; có thể cần hạn chế truy cập qua authentication, IP allowlist/VPN, API gateway hoặc chỉ phân phối WSDL ngoài runtime.
+**No.** The example uses `permitAll()` on `GET /ws/orders.wsdl` solely to illustrate a model where partners download contracts publicly. In enterprise environments, WSDLs can expose operation names, schemas, and data structures; access may need authentication, IP allowlists/VPNs, API gateways, or offline distribution.
 
-Nếu WSDL phải được bảo vệ, thay `permitAll()` bằng một điều kiện phù hợp, ví dụ scope riêng dành cho contract retrieval. Việc WSDL dùng GET và mặc định không cần CSRF **không đồng nghĩa mọi người đều có quyền xem WSDL**.
+If the WSDL must be protected, replace `permitAll()` with an appropriate condition such as a dedicated contract-retrieval scope. Using GET and needing no CSRF by default **does not mean everyone should be allowed to read the WSDL**.
 
-### 5.5. Ngoại lệ CSRF không bỏ qua SOAP authorization
+### 5.5. A CSRF Exemption Does Not Bypass SOAP Authorization
 
-`hasAuthority("SCOPE_soap.invoke")` chỉ là **coarse-grained route permission**; một người có scope này không tự được phép gọi mọi SOAP operation/tenant trên URL `/ws`.
+`hasAuthority("SCOPE_soap.invoke")` is only a **coarse-grained route permission**; holding that scope does not grant access to every SOAP operation or tenant on `/ws`.
 
-Các kiểm tra còn cần:
+Remaining required checks:
 
-- Authentication identity: JWT signature/issuer/audience/expiry hoặc mTLS/WS-Security identity theo profile.
-- Authorization theo SOAP operation và business resource: ví dụ `CreateOrder` khác `CancelOrder`.
-- Quyền tenant, subject-organization mapping, idempotency và replay protection.
-- XML parser security/size limits, XSD validation, WS-Security signed parts nếu yêu cầu.
-- Fault mapping và logging an toàn: lỗi phân quyền không nên tiết lộ dữ liệu nhạy cảm.
+- Authentication identity: JWT signature/issuer/audience/expiry, or mTLS/WS-Security identity per profile.
+- Authorization by SOAP operation and business resource: e.g., `CreateOrder` vs. `CancelOrder`.
+- Tenant permissions, subject-organization mappings, idempotency, and replay protection.
+- XML parser security/size limits, XSD validation, and WS-Security signed parts if mandated.
+- Safe Fault mapping and logging: authorization failures must never leak sensitive data.
 
-**Không dùng SOAPAction hoặc Body QName làm bằng chứng có quyền**; chúng hỗ trợ định tuyến, không thay identity/authorization.
+**Never use `SOAPAction` or Body QName as authorization proof**; they aid routing, never identity or authorization.
 
-## 6. Trường hợp chỉ có một filter chain: vẫn ngoại lệ hẹp
+## 6. Single-Filter-Chain Apps: Still Use a Narrow Exemption
 
-Nếu một ứng dụng không có UI và chỉ định nghĩa **một** `SecurityFilterChain`, có thể cấu hình một `RequestMatcher` chính xác:
+If an app has no UI and defines **only one** `SecurityFilterChain`, configure a precise `RequestMatcher`:
 
 ~~~java
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -403,49 +403,49 @@ http.csrf(csrf ->
     csrf.ignoringRequestMatchers(soapPost));
 ~~~
 
-Đây chỉ là **trích đoạn ở bên trong một method có `HttpSecurity http`**, không phải cấu hình đầy đủ. **Vẫn cần** `authorizeHttpRequests`, authentication và default deny/fallback theo threat model.
+This is only an **inline fragment inside a method taking `HttpSecurity http`**, not a full configuration. You **still need** `authorizeHttpRequests`, authentication, and default deny/fallback per threat model.
 
-Nếu sau này tích hợp UI session login vào cùng ứng dụng, quy tắc trên chỉ bỏ CSRF cho SOAP POST có path khớp, còn POST UI vẫn được bảo vệ. Tuy nhiên hãy đánh giá lại khả năng SOAP URL **chấp nhận credential cookie từ UI**; một matcher hẹp vẫn có thể không an toàn nếu chính SOAP POST cho phép session cookie ambient. Khi đó cần **tách authentication mechanisms/chain** hoặc giữ CSRF token cho SOAP.
+If session-login UI is added to the same app later, that rule exempts only matching SOAP POST paths while protecting UI POSTs. Still re-evaluate whether the SOAP URL **accepts UI session cookies**: a narrow matcher remains unsafe if SOAP POST permits ambient session cookies. In that case, **separate authentication mechanisms/chains** or keep CSRF tokens on SOAP.
 
-### 6.1. Một ngoại lệ đủ hẹp về URL nhưng sai về threat model vẫn nguy hiểm
+### 6.1. A URL-Narrow Exemption With the Wrong Threat Model Is Still Dangerous
 
-Hãy xem:
+Consider:
 
 ~~~text
-POST /ws là endpoint duy nhất trong whitelist CSRF
-SOAP POST cho phép session-cookie-auth của UI
-Browser có thể gửi cookie trên cross-origin request
-SOAP endpoint thực hiện thay đổi dữ liệu
+POST /ws is the sole endpoint on the CSRF allowlist
+SOAP POST accepts UI session-cookie auth
+Browsers can attach the cookie on cross-origin requests
+SOAP endpoint modifies data
 ~~~
 
-**Rủi ro vẫn có thể tồn tại ở chính endpoint được ngoại lệ**. Phạm vi URL hẹp chỉ giới hạn diện tích ảnh hưởng; nó **không loại bỏ điều kiện tấn công**. Do đó, điều kiện tiên quyết của cách này là SOAP endpoint máy–máy **không dựa vào credential browser tự đính kèm**, hoặc có các bảo vệ tương đương được thiết kế/kiểm thử khác.
+**The vulnerability persists right on the exempted endpoint.** Narrowing the URL shrinks blast radius; it **does not eliminate the attack condition**. Thus the prerequisite is that the M2M SOAP endpoint **never relies on browser auto-attached credentials**, or enforces equivalent controls designed and tested separately.
 
-## 7. Khi SOAP được gọi từ trình duyệt: giữ CSRF token thay vì miễn trừ
+## 7. When SOAP Is Called From a Browser: Keep CSRF Tokens Instead of Exempting
 
-Không phải SOAP client nào cũng là một process backend. Có hệ thống portal nội bộ/legacy có JavaScript hoặc thành phần browser gọi SOAP gateway cùng origin và sử dụng session cookie. Khi **trình duyệt là một client thực sự**, ngoại lệ CSRF cho SOAP POST có thể mở ra đúng loại rủi ro mà Spring Security đang bảo vệ.
+Not every SOAP client is a backend daemon. Internal/legacy portals may have JavaScript or browser components calling a same-origin SOAP gateway with session cookies. When **browsers are genuine clients**, exempting SOAP POSTs from CSRF opens the exact vulnerability Spring Security prevents.
 
-### 7.1. Cơ chế token nên được giữ nguyên
+### 7.1. Preserving the Token Flow
 
-Một luồng browser/session phù hợp:
+A proper browser/session flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Browser cùng origin
+    participant B as Same-origin browser
     participant S as Spring Security + SOAP service
 
-    B->>S: GET /ui hoặc bootstrap có session
-    S-->>B: CSRF token theo repository + request handler
-    B->>B: Lưu token theo cơ chế ứng dụng đã chọn
-    B->>S: POST /ws với session cookie + HTTP X-CSRF-TOKEN
-    S->>S: So token theo session/repository
+    B->>S: GET /ui or session bootstrap
+    S-->>B: CSRF token per repository + request handler
+    B->>B: Store token per app mechanism
+    B->>S: POST /ws with session cookie + HTTP X-CSRF-TOKEN
+    S->>S: Compare token against session/repository
     S->>S: Authenticate + authorize
     S->>S: Dispatch SOAP XML / WSS4J / @Endpoint
-    S-->>B: SOAP response hoặc SOAP Fault
+    S-->>B: SOAP response or SOAP Fault
 ~~~
 
-Tên header cụ thể thường gặp là `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN` tùy `CsrfTokenRepository` và cấu hình Spring Security; **không phải một SOAP Header chuẩn WS-Security**. CsrfFilter xử lý **HTTP request header/parameter** theo cơ chế của nó, trước khi SOAP Header được giải mã/parse.
+The exact header is typically `X-CSRF-TOKEN` or `X-XSRF-TOKEN` depending on `CsrfTokenRepository` and Spring Security config; **it is not a standard WS-Security SOAP Header**. `CsrfFilter` reads **HTTP request headers/parameters** per its handler before SOAP Headers are parsed.
 
-Nếu client thêm:
+If a client adds:
 
 ~~~xml
 <soap:Header>
@@ -453,161 +453,161 @@ Nếu client thêm:
 </soap:Header>
 ~~~
 
-thì Spring Security **không tự coi** phần tử tùy chỉnh này là CSRF token, trừ khi ứng dụng xây cơ chế giải quyết token riêng và bảo vệ ranh giới một cách chính xác. Tốt nhất giữ CSRF token ở tầng HTTP/browser mà Spring Security đã cung cấp.
+Spring Security **does not automatically treat** this custom element as a CSRF token unless you build a custom token resolver and secure its boundaries properly. Prefer keeping CSRF tokens at the HTTP/browser layer as Spring Security provides out of the box.
 
-### 7.2. Repository và request handler phải cùng thiết kế
+### 7.2. Repository and Request Handler Must Be Designed Together
 
-Spring Security Servlet CSRF support sử dụng `CsrfTokenRepository` và `CsrfTokenRequestHandler` để cung cấp, đọc và xác minh token. Hai mô hình phổ biến:
+Spring Security Servlet CSRF support uses `CsrfTokenRepository` and `CsrfTokenRequestHandler` to issue, read, and verify tokens. Two common setups:
 
-| Trường hợp | Tùy chọn thường dùng | Lưu ý |
+| Case | Typical Option | Notes |
 | --- | --- | --- |
-| Server-rendered form + session | `HttpSessionCsrfTokenRepository` mặc định. | Spring Security tích hợp token qua request/form; POST gửi token đúng session. |
-| SPA/browser JavaScript cần đọc token | `CookieCsrfTokenRepository` với request handler phù hợp, ví dụ hướng dẫn SPA của Spring Security. | `HttpOnly=false` để JS đọc token là **một quyết định bảo mật có đánh đổi**; cần bảo vệ XSS và tuân docs theo version. |
-| SOAP machine-to-machine không có cookie session | Không nhất thiết cần token CSRF nếu threat model đạt điều kiện. | Vẫn phải có authentication/authorization và ngoại lệ chính xác. |
+| Server-rendered form + session | Default `HttpSessionCsrfTokenRepository`. | Spring Security injects tokens into requests/forms; POST submits session-bound token. |
+| SPA / browser JS reading token | `CookieCsrfTokenRepository` with matching request handler per Spring Security's SPA guide. | Setting `HttpOnly=false` so JS reads the token is a **security trade-off**; prevent XSS and follow version-specific docs. |
+| Cookie-free M2M SOAP | CSRF token unnecessary if threat model holds. | Still requires authentication/authorization and precise exemption. |
 
-Khi chọn `CookieCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript có thể đọc cookie CSRF token, nhưng không được hiểu việc đọc cookie là “mở an toàn”. Ở Spring Security 6.5 và 7.x, các thay đổi về deferred CSRF tokens, BREACH/XOR token masking và SPA request handler khiến việc copy một đoạn cấu hình cũ đôi khi gây **403 dù header đã chứa token**. Hãy dùng mẫu SPA đúng version trong tài liệu chính thức, kiểm tra cả logout/login và session regeneration.
+With `CookieCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript can read the CSRF cookie, though readable cookies must not be misread as "unconditionally safe." In Spring Security 6.5 and 7.x, changes around deferred CSRF tokens, BREACH/XOR masking, and SPA request handlers mean copying old snippets often triggers **403 even when the header is present**. Follow the official SPA pattern for your exact version and test login/logout and session regeneration.
 
-**Không tắt CSRF chỉ vì SPA không tìm thấy token sau login.** Nên sửa đường bootstrap/token handler, cookie flags và lifecycle theo tài liệu; test CSRF token thực trong môi trường browser.
+**Never turn off CSRF just because an SPA cannot locate the token after login.** Fix the bootstrap/token handler, cookie flags, and lifecycle per docs, and test real CSRF tokens in a browser environment.
 
-### 7.3. Client SOAP thuần Java gửi token HTTP ra sao?
+### 7.3. How Does a Plain Java SOAP Client Send HTTP Tokens?
 
-Nếu hợp đồng yêu cầu SOAP client dùng **session-cookie authentication** (ví dụ legacy), client phải thực hiện một luồng giống browser được thỏa thuận với server:
+If a legacy contract mandates **session-cookie authentication** from a SOAP client, the client must follow a server-agreed browser-like flow:
 
-1. Có **session** hợp lệ do server phát hành.
-2. Lấy CSRF token qua một endpoint/bootstrap được server chủ động cung cấp và bảo vệ, không tự suy từ WSDL.
-3. Giữ token cùng session cookie đúng lifecycle.
-4. Gửi SOAP POST kèm **HTTP CSRF token header** đúng repository/handler, và cookie/session tương ứng.
-5. Làm mới token khi session/login/CSRF strategy đổi; phân loại HTTP 403 token failure khác SOAP Fault.
+1. Hold a valid server-issued **session**.
+2. Fetch the CSRF token from a dedicated, secured server bootstrap endpoint rather than guessing from the WSDL.
+3. Keep the token paired with the session cookie across its lifecycle.
+4. Send SOAP POST with the **HTTP CSRF token header** expected by the repository/handler plus the session cookie.
+5. Refresh tokens on session/login/CSRF-strategy changes; classify HTTP 403 token errors separately from SOAP Faults.
 
-`WebServiceTemplate` không tự biết một CSRF token được Spring MVC tạo cho browser ở server. Có thể thêm HTTP headers qua transport/callback tùy sender mà dự án dùng, nhưng **cách thực hiện khác nhau giữa HttpURLConnection, Apache HttpClient và JDK HttpClient**; không viết một `SoapActionCallback` rồi nghĩ nó tự gửi HTTP `X-CSRF-TOKEN`.
+`WebServiceTemplate` does not automatically know about Spring MVC browser CSRF tokens. You can attach HTTP headers via the transport/callback of your chosen sender, though **mechanisms vary across `HttpURLConnection`, Apache HttpClient, and JDK HttpClient**; never write a `SoapActionCallback` expecting it to inject HTTP `X-CSRF-TOKEN`.
 
-Để đơn giản hóa B2B SOAP, nếu có thể hãy đổi sang **credential máy–máy riêng** (client credentials JWT, mTLS/WS-Security) và tách URL/chain, thay vì bắt toàn bộ đối tác mô phỏng browser session. Tuy vậy không ép thay kiến trúc ngay nếu hệ thống legacy chưa có lộ trình; trong thời gian đó **giữ CSRF protection**.
+To simplify B2B SOAP where possible, migrate to **dedicated machine credentials** (client-credentials JWT, mTLS/WS-Security) on a separate URL/chain rather than forcing partners to emulate browser sessions. Still, never force an immediate rewrite if a legacy system lacks a migration path—**keep CSRF protection active** in the meantime.
 
-### 7.4. Điều kiện để giữ CSRF trên SOAP có session
+### 7.4. Conditions When Keeping CSRF on Session-Based SOAP
 
-Một endpoint browser-facing với `POST /ws` có thể dùng cùng CSRF policy như UI: **không ignore SOAP POST**. Thêm kiểm thử:
+A browser-facing `POST /ws` endpoint can follow the UI's CSRF policy: **do not ignore SOAP POST**. Add tests:
 
 ~~~text
-Browser đã login + valid session + SOAP POST + thiếu CSRF → 403
-Browser đã login + valid session + SOAP POST + sai CSRF   → 403
-Browser đã login + valid session + SOAP POST + đúng CSRF  → đến authz/SOAP
-Anonymous + SOAP POST + forged CSRF                    → không được cấp quyền
-SOAP payload hợp XSD nhưng thiếu CSRF                    → vẫn bị chặn
+Logged-in browser + valid session + SOAP POST + missing CSRF → 403
+Logged-in browser + valid session + SOAP POST + invalid CSRF → 403
+Logged-in browser + valid session + SOAP POST + valid CSRF   → reaches authz/SOAP
+Anonymous + SOAP POST + forged CSRF                          → never granted permissions
+XSD-valid SOAP payload missing CSRF                          → still blocked
 ~~~
 
-**CSRF token không thay authorization**: request có token đúng vẫn phải bị từ chối nếu người dùng thiếu quyền gọi SOAP operation.
+**CSRF tokens do not replace authorization**: a request with a valid token must still be denied if the user lacks permission for the SOAP operation.
 
-## 8. Những cách cấu hình sai thường gặp
+## 8. Common Misconfigurations
 
-### 8.1. Tắt CSRF toàn bộ ứng dụng chỉ vì SOAP POST bị 403
+### 8.1. Disabling CSRF App-Wide Just Because SOAP POST Returned 403
 
 ~~~java
-// Không khuyến nghị khi ứng dụng có UI/session endpoints.
+// Not recommended when the app also serves UI/session endpoints.
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-Hậu quả: POST đổi email/đổi mật khẩu/admin actions có thể mất CSRF protection, kể cả khi chỉ một SOAP route cần ngoại lệ. Nếu ứng dụng thực sự là **API máy–máy hoàn toàn độc lập**, tắt CSRF **trong chain đó** có thể hợp lý sau threat-model review, nhưng **không** được copy cấu hình sang chain/UI khác và tuyên bố mọi endpoint đều an toàn.
+Consequence: POSTs changing emails, passwords, or admin state lose CSRF protection even though only one SOAP route needed an exemption. If an application is genuinely a **standalone machine-to-machine API**, disabling CSRF **within that chain** can make sense after threat-model review—never copy that setting to UI chains or claim all endpoints are safe.
 
-### 8.2. Bỏ qua toàn bộ Spring Security filter chain
+### 8.2. Bypassing the Entire Spring Security Filter Chain
 
 ~~~java
-// Nguy hiểm: KHÔNG dùng để sửa CSRF SOAP.
+// Dangerous: NEVER use this to fix SOAP CSRF.
 web.ignoring().requestMatchers("/ws/**");
 ~~~
 
-`WebSecurityCustomizer#ignoring` (hoặc cơ chế bỏ qua request của FilterChainProxy) có thể khiến **mọi Spring Security filters** không bảo vệ đường dẫn đó, không chỉ `CsrfFilter`. Điều này rất khác với:
+`WebSecurityCustomizer#ignoring` (or `FilterChainProxy` request ignoring) removes **all Spring Security filters** from that path, not just `CsrfFilter`. That differs sharply from:
 
 ~~~java
 csrf.ignoringRequestMatchers(soapPost);
 ~~~
 
-Cách thứ hai giữ authentication, authorization, security filters và các controls còn lại của chain, chỉ bỏ **một kiểm tra CSRF** cho request khớp. Trong nhiều phiên bản, cú pháp đăng ký `WebSecurityCustomizer` khác nhau; đoạn trên chỉ nhằm **chỉ ra anti-pattern**, không phải một chương trình hoàn chỉnh.
+The second preserves authentication, authorization, security headers, and remaining chain controls, skipping **only the CSRF check** on matched requests. Registration syntax for `WebSecurityCustomizer` varies by version; the snippet above illustrates the **anti-pattern**, not a runnable app.
 
-### 8.3. Dùng permitAll() và tưởng đã miễn CSRF
+### 8.3. Using `permitAll()` Thinking It Exempts CSRF
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/ws/**").permitAll());
 ~~~
 
-`permitAll()` là **quy tắc authorization**, không tắt `CsrfFilter`. Request POST được phép anonymous về mặt authorization **vẫn có thể bị CSRF 403** nếu thiếu token. Ngược lại, nếu vừa permitAll vừa bỏ CSRF cho một SOAP endpoint có side effect, ứng dụng có thể bỏ cả hai lớp kiểm soát.
+`permitAll()` is an **authorization rule**, not a `CsrfFilter` bypass. A POST permitted anonymously by authorization **can still get CSRF 403** if it lacks a token. Conversely, combining `permitAll` with CSRF exemption on a side-effecting SOAP endpoint removes both defenses.
 
-**Không dùng `permitAll()` để xử lý 403** nếu 403 đến từ CSRF hoặc người gọi thiếu quyền. Hãy xác định đúng filter/exception trước.
+**Never use `permitAll()` to "solve" a 403** caused by CSRF or missing permissions. Identify the actual filter/exception first.
 
-### 8.4. Gắn ignore vào sai filter chain
+### 8.4. Attaching the Exemption to the Wrong Filter Chain
 
-Giả sử code có:
+Suppose code defines:
 
 ~~~text
-@Order(1) uiChain:  anyRequest()
+@Order(1) uiChain:   anyRequest()
 @Order(2) soapChain: securityMatcher("/ws/**")
 ~~~
 
-Vì chain thứ nhất khớp mọi request, `soapChain` **không bao giờ được chọn**. Thay đổi `csrf.ignoringRequestMatchers` trong SOAP chain sẽ không có tác dụng. Xem `FilterChainProxy` và thứ tự `@Order`, rồi test request thực sự vào chain nào.
+Because the first chain matches every request, `soapChain` **is never selected**. Tweaking `csrf.ignoringRequestMatchers` inside `soapChain` has zero effect. Inspect `FilterChainProxy` and `@Order`, and test which chain actually receives the request.
 
-### 8.5. Bỏ CSRF theo một Header có thể tự đặt
+### 8.5. Exempting CSRF Based on a Client-Settable Header
 
 ~~~java
 csrf.ignoringRequestMatchers(
     request -> "SOAP".equals(request.getHeader("X-Client-Type")));
 ~~~
 
-Header `X-Client-Type` không chứng minh caller đáng tin, và có thể được gửi từ nhiều clients; nếu endpoint nhận cookie credentials hoặc CORS bị cấu hình sai, quy tắc này có thể bỏ CSRF cho request không mong muốn. Nếu muốn phân tách SOAP và UI, dùng **endpoint URL/path + method + authentication mechanism**, không dùng một header tự khai báo làm căn cứ duy nhất.
+`X-Client-Type` proves nothing about caller trust and can be sent by arbitrary clients; if the endpoint accepts cookie credentials or has permissive CORS, this rule strips CSRF on unwanted requests. To separate SOAP from UI, use **endpoint URL/path + method + authentication mechanism**, never a self-declared header alone.
 
-### 8.6. Chỉ dùng stateless() rồi tin rằng CSRF đã biến mất
+### 8.6. Calling `stateless()` Alone and Assuming CSRF Is Gone
 
 ~~~java
 http.sessionManagement(session -> session
     .sessionCreationPolicy(SessionCreationPolicy.STATELESS));
 ~~~
 
-Thuộc tính này **không disable CsrfFilter**. Nó cũng không tự loại bỏ mọi cookie ambient mà upstream hoặc custom authentication filter chấp nhận. Một người dùng có thể vẫn được xác thực bằng HTTP Basic/cookie nếu các filter khác được bật.
+This setting **does not disable `CsrfFilter`**. Nor does it automatically purge every ambient cookie accepted by upstream proxies or custom auth filters. Users can still be authenticated via HTTP Basic or cookies if other filters permit it.
 
-### 8.7. Coi HTTP 403 là SOAP Fault và sửa sai tầng
+### 8.7. Treating HTTP 403 as a SOAP Fault and Fixing the Wrong Layer
 
-Trong một số SOAP clients, lỗi 403 được wrapper thành transport exception. Nếu kỹ sư chỉ tìm lỗi XSD, `@PayloadRoot` hoặc WSS4J certificate, sẽ không sửa được vì request **chưa tới SOAP dispatcher**.
+Some SOAP clients wrap 403 inside a transport exception. Engineers hunting XSD, `@PayloadRoot`, or WSS4J certificate issues waste time because the request **never reached the SOAP dispatcher**.
 
-Giải pháp: xem HTTP status và response content, filter-chain trace có kiểm soát, CSRF logs và matched servlet path; chỉ sau khi đi qua filter chain mới kiểm tra SOAP/Security.
+Fix: inspect HTTP status, response content, controlled filter-chain traces, CSRF logs, and matched servlet paths; debug SOAP/Security layers only after confirming the request cleared the filter chain.
 
-## 9. Tích hợp với WS-Security, mTLS và authorization theo operation
+## 9. Integrating With WS-Security, mTLS, and Operation Authorization
 
-CSRF là **một lớp kiểm soát HTTP/browser**, còn SOAP B2B thường có WS-Security, TLS và permission riêng.
+CSRF is an **HTTP/browser control**, whereas B2B SOAP also relies on WS-Security, TLS, and dedicated permissions.
 
-### 9.1. Chuỗi kiểm soát máy–máy đề xuất
+### 9.1. Recommended Machine-to-Machine Control Flow
 
 ~~~mermaid
 flowchart TD
-    A["Partner POST SOAP"] --> B["HTTPS / mTLS (nếu yêu cầu)"]
+    A["Partner POST SOAP"] --> B["HTTPS / mTLS (if required)"]
     B --> C["Spring Security FilterChain"]
-    C --> D["Bearer JWT hoặc cơ chế identity máy–máy"]
-    D --> E["Scope/role cho endpoint SOAP"]
-    E --> F["CSRF exemption: đúng POST /ws"]
+    C --> D["Bearer JWT or M2M identity mechanism"]
+    D --> E["Scope/role for SOAP endpoint"]
+    E --> F["CSRF exemption: exact POST /ws"]
     F --> G["SOAP MessageDispatcherServlet"]
     G --> H["WSS4J Signature, Timestamp, Replay checks"]
     H --> I["XSD validation + JAXB"]
-    I --> J["Authorization operation/tenant + business"]
+    I --> J["Operation/tenant + business authorization"]
     J --> K["Response/Fault + audit"]
 ~~~
 
-Đây là mô hình trách nhiệm, không phải thứ tự filter/interceptor chính xác của mọi Spring-WS deployment. Khi WS-Security signature là **cơ chế xác thực chính**, có thể không có HTTP Bearer JWT; tuy nhiên cần một cách chắc chắn để bảo đảm mọi SOAP operation đi qua **WSS4J verification và authorization trước side effect**. Hệ thống có gateway có thể chuyển thông tin identity vào HTTP headers đã ký/được tin cậy, nhưng phải phòng chống header spoofing và kiểm tra trust boundary.
+This is a responsibility model, not a universal filter/interceptor sequence for every Spring-WS deployment. When WS-Security signature is the **primary authentication**, there may be no HTTP Bearer JWT; still guarantee every SOAP operation passes **WSS4J verification and authorization before side effects**. Gateways propagating identity via signed/trusted HTTP headers must prevent header spoofing and verify trust boundaries.
 
-### 9.2. WS-Security token không phải CSRF token
+### 9.2. A WS-Security Token Is Not a CSRF Token
 
-| Security artifact | Tầng | Bảo vệ gì? |
+| Security Artifact | Layer | What It Protects |
 | --- | --- | --- |
-| `X-CSRF-TOKEN`/`X-XSRF-TOKEN` | HTTP Servlet/Web security. | Ý định/nguồn request khi credential do browser tự gửi. |
-| `Authorization: Bearer ...` | HTTP Authentication. | Identity/scope của gọi máy–máy nếu token được validate đúng. |
-| mTLS client certificate | TLS handshake. | Identity của TLS peer khi đã trust và map quyền. |
-| `wsse:UsernameToken` | SOAP Header. | Một phần SOAP authentication; cần bảo vệ transport, password policy, nonce/timestamp và replay. |
-| `ds:Signature` | SOAP/WS-Security. | Tính toàn vẹn + khả năng xác minh signer cho các parts đã ký. |
-| `wsu:Timestamp` | SOAP/WS-Security. | Giới hạn thời gian hiệu lực, góp phần chống replay theo policy. |
-| `wsa:MessageID` | WS-Addressing. | Định danh message/correlation, không phải authorization hoặc CSRF token. |
+| `X-CSRF-TOKEN`/`X-XSRF-TOKEN` | HTTP Servlet / Web security. | Request intent/origin when browsers auto-send credentials. |
+| `Authorization: Bearer ...` | HTTP Authentication. | M2M call identity/scope when token is properly validated. |
+| mTLS client certificate | TLS handshake. | TLS peer identity once trusted and mapped to permissions. |
+| `wsse:UsernameToken` | SOAP Header. | Partial SOAP authentication; needs transport security, password policy, nonce/timestamp, and replay checks. |
+| `ds:Signature` | SOAP / WS-Security. | Integrity + signer verification for covered parts. |
+| `wsu:Timestamp` | SOAP / WS-Security. | Validity window, assisting replay prevention per policy. |
+| `wsa:MessageID` | WS-Addressing. | Message ID/correlation; neither authorization nor a CSRF token. |
 
-Một SOAP message có `wsse:Security` không khiến `CsrfFilter` tự động bỏ qua HTTP POST. Nếu endpoint loại trừ CSRF, phải chứng minh **một kiểm tra riêng thực sự xác thực và phân quyền** trước khi nghiệp vụ chạy. Đặc biệt, chỉ có header `wsse:Security` xuất hiện không chứng minh chữ ký/token được server xác minh.
+Presence of `wsse:Security` does not automatically instruct `CsrfFilter` to skip HTTP POST. When an endpoint exempts CSRF, prove a **separate control genuinely authenticates and authorizes** before business logic runs. Merely seeing a `wsse:Security` header does not prove the server verified signatures or tokens.
 
-### 9.3. Cookie/session không nên là authentication fallback của SOAP chain
+### 9.3. Cookies/Sessions Must Not Act as Fallback Auth on the SOAP Chain
 
-Khi triển khai cùng UI, có thể vô tình cho SOAP chain chấp nhận session cookie vì chia sẻ authentication configuration hoặc custom filter:
+When co-hosted with a UI, a SOAP chain can accidentally accept session cookies through shared auth configs or custom filters:
 
 ~~~text
 SOAP POST with Authorization: Bearer → expected machine identity
@@ -615,67 +615,67 @@ SOAP POST with SESSION cookie       → unexpected browser identity
 SOAP POST without both              → should be unauthenticated
 ~~~
 
-Một ngoại lệ CSRF chỉ hợp lý nếu cấu hình loại bỏ/khống chế những đường browser ambient credentials không chủ đích. **Test request có session cookie nhưng thiếu Bearer** phải không nhận quyền SOAP máy–máy. Tương tự nếu client dùng mTLS, xác minh TLS identity chứ không auto-fallback vào user session.
+A CSRF exemption is justified only when unintended ambient browser credentials are excluded or controlled. **Test that a request carrying a session cookie without a Bearer token** gains zero M2M SOAP access. Likewise with mTLS, verify TLS identity rather than silently falling back to a user session.
 
-### 9.4. Authorization theo operation vẫn cần kiểm tra bên trong SOAP
+### 9.4. Per-Operation Authorization Still Belongs Inside SOAP
 
-Vì nhiều operations chia sẻ cùng endpoint URL, route-level `hasAuthority("SCOPE_soap.invoke")` thường quá rộng để quyết định mọi quyền.
+Because multiple operations share one endpoint URL, route-level `hasAuthority("SCOPE_soap.invoke")` is too coarse to govern all permissions.
 
-Ví dụ:
+For example:
 
 ~~~text
-CreateOrderRequest → phải có quyền ORDER_CREATE của tenant X
-CancelOrderRequest → phải có quyền ORDER_CANCEL của tenant X
-GetOrderRequest    → phải có quyền ORDER_VIEW và sở hữu/được chia sẻ
+CreateOrderRequest → requires ORDER_CREATE for tenant X
+CancelOrderRequest → requires ORDER_CANCEL for tenant X
+GetOrderRequest    → requires ORDER_VIEW and ownership/sharing rights
 ~~~
 
-Các kiểm tra đó có thể nằm ở service layer hoặc method security dùng `@PreAuthorize`/`@EnableMethodSecurity` khi kết nối đúng Authentication/SecurityContext. Với WSS4J identity, việc chuyển principal vào Spring SecurityContext phải được thiết kế và kiểm thử; **không tự giả định mỗi SOAP Signature sẽ sinh một Authentication đã được map quyền**.
+Those checks live in the service layer or method security via `@PreAuthorize`/`@EnableMethodSecurity` once `Authentication`/`SecurityContext` is wired accurately. With WSS4J identities, principal propagation into Spring `SecurityContext` must be designed and tested—**never assume every SOAP Signature generates an authority-mapped `Authentication`**.
 
-### 9.5. CSRF exception không giảm yêu cầu XML và replay protection
+### 9.5. CSRF Exemptions Do Not Relax XML or Replay Protections
 
-Vì SOAP POST không yêu cầu CSRF token **không có nghĩa** ta bỏ:
+Skipping CSRF tokens on SOAP POST **never justifies** dropping:
 
-- Secure XML parser: chặn external entities/DTD/XXE theo policy.
-- XSD validation từ schema đáng tin, không tin `xsi:schemaLocation` do client cung cấp.
-- WS-Security signature, timestamp, nonce/replay controls nếu yêu cầu.
-- Rate limiting, request size/MTOM attachment limits và timeout.
-- Idempotency cho operation có side effect (đặc biệt khi HTTP timeout).
-- TLS trust/cert rotation và secret management.
+- Secure XML parsers: disable external entities/DTD/XXE per policy.
+- XSD validation using trusted schemas, never trusting client-supplied `xsi:schemaLocation`.
+- WS-Security signatures, timestamps, and nonce/replay controls where mandated.
+- Rate limiting, request size/MTOM attachment limits, and timeouts.
+- Idempotency on side-effecting operations (especially after HTTP timeouts).
+- TLS trust/certificate rotation and secret management.
 
-**CSRF, replay và idempotency là ba vấn đề riêng**: CSRF nói về browser ambient credential; replay nói về việc gửi lại một message/credential; idempotency nói về hiệu ứng nghiệp vụ khi request được xử lý lại. Không dùng một biện pháp làm lời giải cho cả ba.
+**CSRF, replay, and idempotency are three distinct problems**: CSRF addresses ambient browser credentials; replay addresses message/credential reuse; idempotency addresses business effects when requests repeat. No single control solves all three.
 
-## 10. Ma trận kiểm thử bắt buộc: kiểm tra cả allow và deny
+## 10. Mandatory Test Matrix: Verify Both Allow and Deny
 
-Một cấu hình bảo mật đúng không chỉ là “SOAP POST có JWT trả `200`”. Phải kiểm thử **request cần hoạt động** và **request bắt buộc bị từ chối**. Việc loại trừ CSRF mà không có negative tests rất dễ mở rộng ngoài phạm vi khi servlet mappings hoặc security chains thay đổi.
+A proper security configuration is never just "SOAP POST with JWT returns `200`." Test **requests that must work** and **requests that must be rejected**. Adding CSRF exemptions without negative tests easily drifts out of scope when servlet mappings or chains evolve.
 
-### 10.1. Trường hợp minh họa /ws/* với JWT và UI session
+### 10.1. Illustrative Cases for `/ws/*` With JWT and UI Sessions
 
-| Ca | HTTP request | Credential/CSRF | Kết quả mong đợi |
+| Case | HTTP Request | Credential / CSRF | Expected Outcome |
 | --- | --- | --- | --- |
-| 1 | `POST /ws` | JWT hợp lệ, `SCOPE_soap.invoke`, **không CSRF** | Vượt qua CSRF/authz để đến SOAP. |
-| 2 | `POST /ws/` | JWT hợp lệ, có scope, **không CSRF** | Nếu URL đó được SOAP servlet chấp nhận, vượt qua filters. |
-| 3 | `POST /ws` | **Không JWT**, không CSRF | Bị từ chối bởi authentication; **không** vì CSRF. |
-| 4 | `POST /ws` | JWT hết hạn/sai chữ ký, không CSRF | Không được xử lý nghiệp vụ. |
-| 5 | `POST /ws` | JWT hợp lệ nhưng **thiếu scope** | `403` authorization; không vào SOAP. |
-| 6 | `POST /ws` | Chỉ có **UI session cookie**, không JWT | Không được coi là machine identity. |
-| 7 | `GET /ws/orders.wsdl` | Không JWT | Theo ví dụ `permitAll`, có thể tải WSDL; cần test contract access policy. |
-| 8 | `POST /ws/orders.wsdl` | JWT hợp lệ, **không CSRF** | **Không** được áp dụng ngoại lệ SOAP POST; bị chặn bởi CSRF/authz. |
-| 9 | `POST /ws/admin/reset` | JWT hợp lệ, không CSRF | Không được coi là SOAP endpoint hợp lệ; bị từ chối. |
-| 10 | `PUT /ws` | JWT hợp lệ, không CSRF | Không được áp dụng ngoại lệ CSRF. |
-| 11 | `DELETE /ws` | JWT hợp lệ, không CSRF | Không được áp dụng ngoại lệ CSRF. |
-| 12 | `POST /account/change-email` | Session user, **không CSRF** | `403` từ CSRF của UI chain. |
-| 13 | `POST /account/change-email` | Session user, **CSRF đúng** | Qua CSRF; authorization/business vẫn quyết định. |
-| 14 | `POST /admin/action` | Session user thiếu admin role, CSRF đúng | `403` authorization. |
-| 15 | `POST /admin/action` | Có admin role nhưng CSRF sai | `403` CSRF. |
-| 16 | `POST /ws` | JWT hợp lệ, SOAP Envelope XML sai | HTTP chain có thể cho qua; SOAP parser/validation từ chối theo contract. |
-| 17 | `POST /ws` | JWT hợp lệ, WS-Security signature sai | HTTP auth pass, nhưng WSS4J **không** cho nghiệp vụ chạy. |
-| 18 | `POST /ws` | JWT hợp lệ, payload có side effect nhưng retry | Chỉ thực thi theo idempotency policy, không tạo duplicate. |
+| 1 | `POST /ws` | Valid JWT, `SCOPE_soap.invoke`, **no CSRF** | Clears CSRF/authz and reaches SOAP. |
+| 2 | `POST /ws/` | Valid JWT, valid scope, **no CSRF** | If handled by the SOAP servlet, clears filters. |
+| 3 | `POST /ws` | **No JWT**, no CSRF | Rejected by authentication, **not** by CSRF. |
+| 4 | `POST /ws` | Expired/invalid-sig JWT, no CSRF | Never executes business logic. |
+| 5 | `POST /ws` | Valid JWT **missing scope** | `403` authorization; never enters SOAP. |
+| 6 | `POST /ws` | **UI session cookie only**, no JWT | Never treated as machine identity. |
+| 7 | `GET /ws/orders.wsdl` | No JWT | Per `permitAll` example, WSDL downloads; test contract access policy. |
+| 8 | `POST /ws/orders.wsdl` | Valid JWT, **no CSRF** | **Must not** match SOAP POST exemption; blocked by CSRF/authz. |
+| 9 | `POST /ws/admin/reset` | Valid JWT, no CSRF | Not a valid SOAP endpoint; rejected. |
+| 10 | `PUT /ws` | Valid JWT, no CSRF | Excluded from CSRF exemption. |
+| 11 | `DELETE /ws` | Valid JWT, no CSRF | Excluded from CSRF exemption. |
+| 12 | `POST /account/change-email` | Session user, **no CSRF** | `403` from UI chain CSRF. |
+| 13 | `POST /account/change-email` | Session user, **valid CSRF** | Clears CSRF; authorization/business logic still decides. |
+| 14 | `POST /admin/action` | Session user lacking admin role, valid CSRF | `403` authorization. |
+| 15 | `POST /admin/action` | Has admin role, invalid CSRF | `403` CSRF. |
+| 16 | `POST /ws` | Valid JWT, malformed SOAP Envelope XML | HTTP chain passes; SOAP parser/validation rejects per contract. |
+| 17 | `POST /ws` | Valid JWT, invalid WS-Security signature | HTTP auth passes; WSS4J **blocks** business execution. |
+| 18 | `POST /ws` | Valid JWT, side-effecting payload retried | Executes per idempotency policy; no duplicates. |
 
-**Lưu ý:** status HTTP cụ thể có thể khác theo `AuthenticationEntryPoint`, `AccessDeniedHandler`, gateway và Spring Security version. Với một request bị CSRF chặn, status mặc định thường là **403**. Với resource-server unauthenticated request, thường là **401**. Test phải ghi lại behavior đã thống nhất, không mã hóa mọi lỗi thành HTTP 500 hoặc SOAP Fault.
+**Note:** exact HTTP status codes can vary by `AuthenticationEntryPoint`, `AccessDeniedHandler`, gateway, and Spring Security version. CSRF blocks typically return **403**; unauthenticated resource-server calls typically return **401**. Tests should assert agreed behavior rather than turning every error into HTTP 500 or a SOAP Fault.
 
-### 10.2. Unit test RequestMatcher theo servlet path và method
+### 10.2. Unit-Testing `RequestMatcher` by Servlet Path and Method
 
-Đây là cách kiểm chứng phần rủi ro nhất của ngoại lệ: **đúng request nào được miễn CSRF**. Một matcher đơn giản cho servlet mapping `/ws/*`:
+This verifies the highest-risk part of an exemption: **which exact requests skip CSRF**. A clean matcher for servlet mapping `/ws/*`:
 
 ~~~java
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -692,7 +692,7 @@ public final class SoapMatchers {
 }
 ~~~
 
-Kiểm thử matcher bằng Spring Test và JUnit 5:
+Test the matcher with Spring Test and JUnit 5:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -734,55 +734,55 @@ class SoapMatchersTest {
 }
 ~~~
 
-**Giới hạn:** `MockHttpServletRequest` được tạo thủ công giúp kiểm tra boolean matcher nhưng **không chứng minh servlet container production thực sự tính `servletPath`/`pathInfo` giống fixture**. Kết hợp thêm integration test qua servlet mapping thật, app context path, reverse proxy, encoded paths/trailing slash khi có. Với Spring Boot test, kiểm tra request filters và servlet dispatch trong môi trường đại diện.
+**Limitation:** hand-crafted `MockHttpServletRequest` instances test boolean matcher logic, yet **do not prove your production servlet container computes `servletPath`/`pathInfo` identically**. Pair with integration tests exercising real servlet mappings, app context paths, reverse proxies, and encoded paths/trailing slashes. In Spring Boot tests, test both request filters and servlet dispatch in a representative environment.
 
-### 10.3. Security integration test phải kiểm tra toàn chain
+### 10.3. Security Integration Tests Must Exercise the Whole Chain
 
-Các công cụ:
+Tools:
 
-- `spring-security-test`: `SecurityMockMvcRequestPostProcessors.csrf()`, `user()`, `jwt()` để mô phỏng điều kiện authentication/CSRF.
-- `MockMvc` hoặc embedded Servlet container để kiểm tra SecurityFilterChain + SOAP servlet mapping.
-- Spring-WS `MockWebServiceClient`/`MockWebServiceServer` cho SOAP Body, Fault và WSS4J client/server logic.
-- Test HTTP thật qua gateway cho TLS/mTLS, CORS/Origin policy, Bearer JWT validation và đường đi end-to-end.
+- `spring-security-test`: `SecurityMockMvcRequestPostProcessors.csrf()`, `user()`, `jwt()` to simulate auth/CSRF states.
+- `MockMvc` or an embedded Servlet container to test `SecurityFilterChain` + SOAP servlet mapping.
+- Spring-WS `MockWebServiceClient`/`MockWebServiceServer` for SOAP Bodies, Faults, and WSS4J client/server logic.
+- Real HTTP tests through the gateway for TLS/mTLS, CORS/Origin policies, Bearer JWT validation, and end-to-end routing.
 
-Ví dụ kiểm tra UI session vẫn được CSRF bảo vệ:
+Example verifying the UI session remains CSRF-protected:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Trong một test đã có MockMvc và Spring Security filter chain:
+// Inside a test wired with MockMvc and the Spring Security filter chain:
 mockMvc.perform(
     post("/account/change-email")
         .with(user("alice")))
     .andExpect(status().isForbidden());
 ~~~
 
-Đây là test ranh giới CSRF (POST thiếu token → 403), không yêu cầu `/account/change-email` đã có controller thực sự khi filter chạy trước handler; nhưng test integration đầy đủ còn phải xác nhận **POST có CSRF đúng đi qua filter** và chịu kiểm tra quyền/logic của controller.
+This is a CSRF boundary test (POST missing token → 403), which does not even require a real controller at `/account/change-email` since the filter runs before the handler; a complete integration test should also verify **POST with a valid CSRF passes the filter** and undergoes controller authorization/logic.
 
-Đối với SOAP machine-to-machine, test có JWT và không CSRF phải chứng minh request **không bị từ chối bởi `CsrfFilter`**, đồng thời kiểm tra XML/WS-Security contract bằng test riêng. Nếu dùng helper `jwt()` của `spring-security-test`, nó có thể **bỏ qua cryptographic JWT decoder**, vì vậy phải có test HTTP integration với JWT hợp lệ/sai chữ ký/hết hạn qua cấu hình decoder thật.
+For M2M SOAP, tests with a JWT and no CSRF must prove requests **are not blocked by `CsrfFilter`**, while separately testing XML/WS-Security contracts. Because `spring-security-test`'s `jwt()` helper can **bypass the cryptographic JWT decoder**, keep HTTP integration tests sending real valid/invalid-signature/expired JWTs through a real decoder config.
 
-### 10.4. Test với dữ liệu browser credential ambient
+### 10.4. Testing Ambient Browser Credentials
 
-Một bộ test đáng có khi ứng dụng chạy chung UI và SOAP:
+A worthwhile test suite when co-hosting UI and SOAP:
 
 ~~~text
-1. POST /ws + only UI session cookie → không được xác thực vào SOAP
-2. POST /ws + valid Bearer token      → xác thực machine identity
-3. POST /ws + expired Bearer token    → từ chối
+1. POST /ws + UI session cookie only → never authenticated into SOAP
+2. POST /ws + valid Bearer token     → authenticates machine identity
+3. POST /ws + expired Bearer token   → rejected
 4. POST /ui/change + session no CSRF → 403
-5. POST /ui/change + correct CSRF    → qua CSRF, vẫn cần quyền
-6. POST /ws/orders.wsdl              → không được xem như SOAP POST
-7. POST /ws/unknown                  → không được hưởng CSRF exemption
-8. OPTIONS /ws                       → CORS/preflight policy, không mở auth tùy tiện
+5. POST /ui/change + valid CSRF      → clears CSRF, still needs authz
+6. POST /ws/orders.wsdl              → never treated as SOAP POST
+7. POST /ws/unknown                  → receives no CSRF exemption
+8. OPTIONS /ws                       → CORS/preflight policy, never loosens auth
 ~~~
 
-Kiểm thử ở đây không chỉ assert HTTP code: cần kiểm tra **không phát sinh side effect** ở DB/queue và không tạo response SOAP mang thông tin nhạy cảm đối với request bị từ chối. Trường hợp authentication bị bỏ qua tại test utility dễ che lấp rủi ro của deployment thật.
+Do not assert HTTP status codes alone: verify **zero side effects** in the DB/queues and no sensitive info in SOAP responses for rejected calls. Bypassing authentication in test helpers easily masks real deployment risks.
 
-### 10.5. Test qua reverse proxy và context path
+### 10.5. Testing Behind Reverse Proxies and Context Paths
 
-Một ứng dụng có context path `/orders` và servlet mapping `/ws/*` có thể nhận:
+An app with context path `/orders` and servlet mapping `/ws/*` may receive:
 
 ~~~text
 Public URL:  https://api.example.test/orders/ws
@@ -792,21 +792,21 @@ ContextPath: /orders
 PathInfo:    null
 ~~~
 
-Tất cả chỉ là ví dụ; reverse proxy có thể strip/rewrite prefix theo nhiều cách. Một matcher tự so:
+Values are illustrative; reverse proxies strip or rewrite prefixes in various ways. A custom matcher checking:
 
 ~~~java
 request.getRequestURI().equals("/ws")
 ~~~
 
-có thể **không khớp** khi app có context path. Matcher dựa `servletPath/pathInfo` cũng cần test thật vì mappings có thể khác. Đặc biệt chú ý URL encoding/double slashes/trailing slashes; đừng tạo logic normalize tùy ý bỏ qua bảo vệ khi gặp path lạ.
+can **fail to match** when an app has a context path. Matchers using `servletPath`/`pathInfo` also need live testing because mappings vary. Pay close attention to URL encoding, double slashes, and trailing slashes—never write ad-hoc normalization that silently waives protection on unusual paths.
 
-**Hãy kiểm chứng dưới đúng container + reverse proxy**, không chỉ dựa vào unit test Java.
+**Verify under your real container + reverse proxy**, not just Java unit tests.
 
-## 11. Kiểm thử HTTP thực tế và phân biệt 401, 403, SOAP Fault
+## 11. Real HTTP Testing and Distinguishing 401, 403, and SOAP Faults
 
-### 11.1. SOAP 1.1 request mẫu
+### 11.1. Sample SOAP 1.1 Request
 
-Trong môi trường test, giả sử WSDL công bố SOAP endpoint `https://orders.example.test/ws` và operation `CreateOrder` dùng SOAP 1.1:
+In a test environment, suppose WSDL publishes SOAP endpoint `https://orders.example.test/ws` and operation `CreateOrder` using SOAP 1.1:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -822,7 +822,7 @@ Trong môi trường test, giả sử WSDL công bố SOAP endpoint `https://ord
 </soap:Envelope>
 ~~~
 
-Lưu vào `create-order.xml`. Gửi bằng một client HTTP đã được phép dùng trong test:
+Save as `create-order.xml`. Send using an authorized test HTTP client:
 
 ~~~bash
 curl --include --request POST \
@@ -833,9 +833,9 @@ curl --include --request POST \
   'https://orders.example.test/ws'
 ~~~
 
-Token được dùng ở đây là **placeholder**, không phải credential. Đừng ghi Bearer token thật vào shell history, log hoặc tài liệu; trong test CI dùng cơ chế secret injection được duyệt. `SOAPAction` và địa chỉ phải lấy từ WSDL thực tế. Lệnh curl này **không tự kiểm tra** CSRF token: nó giúp thử endpoint machine-to-machine giả định có ngoại lệ CSRF.
+The token here is a **placeholder**, not a real credential. Never record real Bearer tokens in shell history, logs, or docs; use approved CI secret injection. `SOAPAction` and URL must come from the live WSDL. This curl command **does not test CSRF tokens itself**: it verifies an M2M endpoint assumed to have a CSRF exemption.
 
-Nếu gửi request **không có Bearer**:
+If sent **without Bearer**:
 
 ~~~bash
 curl --include --request POST \
@@ -844,58 +844,58 @@ curl --include --request POST \
   'https://orders.example.test/ws'
 ~~~
 
-thì SOAP chain mẫu có thể trả `401` từ resource server. Ngược lại, với JWT hợp lệ và thiếu CSRF, request **được phép qua CSRF filter** nhưng vẫn có thể tạo SOAP Fault nếu XML/WSS4J/business không hợp lệ. **Không đồng nhất “không nhận 403 CSRF” với “SOAP operation thành công”.**
+the sample SOAP chain returns `401` from the resource server. Conversely, with a valid JWT and no CSRF, the request **clears the CSRF filter** yet can still produce a SOAP Fault if XML/WSS4J/business logic fails. **Never equate "no CSRF 403" with "SOAP operation succeeded."**
 
-### 11.2. Phân biệt response theo tầng
+### 11.2. Classifying Responses by Layer
 
 ~~~text
-HTTP 401 / 403, Content-Type: application/json hoặc text/html
-  → có thể là authentication/authorization/CSRF/gateway;
-     chưa chắc có SOAP Envelope.
+HTTP 401 / 403, Content-Type: application/json or text/html
+  → likely authentication/authorization/CSRF/gateway;
+     may not contain a SOAP Envelope.
 
-HTTP 500, Content-Type: text/xml, Body có soap:Fault
-  → SOAP 1.1 Fault; đọc faultcode/faultstring/detail.
+HTTP 500, Content-Type: text/xml, Body has soap:Fault
+  → SOAP 1.1 Fault; inspect faultcode/faultstring/detail.
 
-HTTP 200, Body có <CreateOrderResponse> trong SOAP Envelope
-  → SOAP transport thành công; vẫn phải đọc business status.
+HTTP 200, Body has <CreateOrderResponse> inside SOAP Envelope
+  → SOAP transport succeeded; still check business status.
 
-Không có HTTP response, SSLHandshakeException
-  → TLS/transport; không phải CSRF hay SOAP Fault.
+No HTTP response, SSLHandshakeException
+  → TLS/transport failure; neither CSRF nor SOAP Fault.
 ~~~
 
-Ở SOAP 1.2, media type thường là `application/soap+xml` và Fault structure dùng `Code/Reason/Detail`; đừng áp dụng máy móc quy tắc SOAP 1.1 HTTP status cho mọi binding. Cũng cần phân biệt 403 từ API gateway/WAF với 403 do Spring `CsrfFilter`: xem request ID, filter chain logs và response metadata đã được phép.
+In SOAP 1.2, media type is typically `application/soap+xml` and Faults use `Code/Reason/Detail`; do not mechanically apply SOAP 1.1 HTTP status rules to every binding. Also distinguish a 403 from an API gateway/WAF from a 403 from Spring's `CsrfFilter` using request IDs, filter-chain logs, and sanitized response metadata.
 
-### 11.3. Khi nào không cần gọi web search hay kiểm tra docs mới?
+### 11.3. When You Do Not Need Web Searches or Newer Docs
 
-Trong dự án đã pin version và có đủ test, chỉ cần đối chiếu **Javadoc của version đó** và dependency tree. Tài liệu `current` có thể khác `Spring Security 6.0/6.5/7.x` về matcher selection, CSRF token handler hoặc Spring MVC integration. Không copy ví dụ từ một version mới mà không xác nhận version đang chạy.
+In a version-pinned project with solid tests, consult **that exact version's Javadoc** and dependency tree. `current` docs can differ across `Spring Security 6.0/6.5/7.x` regarding matcher selection, CSRF token handlers, or Spring MVC integration. Never copy snippets from a newer release without confirming your running version.
 
-## 12. Troubleshooting: vì sao SOAP POST vẫn 403 dù đã cấu hình ignore?
+## 12. Troubleshooting: Why Does SOAP POST Still Return 403 After Configuring Ignore?
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | Investigation Step |
 | --- | --- | --- |
-| WSDL GET 200, SOAP POST 403 | Mặc định GET không cần CSRF, POST cần token; hoặc POST thiếu quyền. | Xem `CsrfFilter`, `AuthenticationEntryPoint`, matched chain và status/body. |
-| Đã có `ignoringRequestMatchers` nhưng vẫn bị CSRF 403 | Matcher không khớp `servletPath/pathInfo`, request vào chain khác hoặc path bị proxy rewrite. | Log an toàn method/servletPath/pathInfo, inspect filter chain order. |
-| Bỏ CSRF rồi thấy HTTP 401 | CSRF đã không còn chặn, nhưng client thiếu/sai token Bearer. | JWT issuer/audience/signature/expiry, header, resource server configuration. |
-| Bỏ CSRF rồi thấy HTTP 403 | Authorization thiếu scope/role, method security, gateway policy hoặc custom filter. | Xem `AccessDeniedHandler` và authority/principal mapping, không tắt thêm filter tùy tiện. |
-| SOAP POST đến `/ws/` hoạt động, `/ws` không | Servlet mapping hoặc path normalization khác. | Test cả trailing slash, URL WSDL, container behavior và đúng endpoint contract. |
-| GET `/ws/orders.wsdl` nhận 401/403 | WSDL không được `permitAll`, thuộc SOAP chain khác, gateway yêu cầu auth. | Xác định có chủ đích public WSDL hay không; authz policy. |
-| Session UI POST vẫn bị 403 sau khi thêm csrf() | Browser chưa gửi token, token handler/repository mismatch, session/login vừa rotate. | Theo tài liệu SPA/session đúng version; kiểm tra token header/cookie lifecycle. |
-| Browser UI POST **không** còn 403 khi thiếu token | Có thể đã disable CSRF toàn app, ngoại lệ quá rộng hoặc request vào chain khác. | Negative test UI/session; kiểm tra `csrf.disable()` và `web.ignoring()`. |
-| Request với cookie UI nhưng không JWT vẫn gọi được SOAP | SOAP chain cho phép ambient auth fallback hoặc matcher/chains chồng nhau. | Tách identity mechanisms, kiểm tra SecurityContext, session filter, gateway headers. |
-| SOAP WSS4J signature sai nhưng HTTP auth pass | WS-Security và Spring Security HTTP auth là hai tầng khác nhau. | SOAP security interceptor/actions/cert/trust, xác minh không vào nghiệp vụ. |
-| HTTP status 403 là HTML/JSON, không phải SOAP XML | Bị chặn trước dispatcher hoặc bởi gateway. | Content-Type, response body đã lọc, request ID, Servlet filter. |
-| SOAP Fault Sender/Client 500 | SOAP message đã được parse, có thể XML/WSS4J/endpoint error. | SOAP Fault code, detail, WSDL/XSD, security policy. |
-| SOAP 1.2 Content-Type `application/soap+xml` nhận 415 | SOAP version/binding mismatch trước hoặc sau filters. | Message factory/WSDL, HTTP Content-Type, không nhầm với CSRF. |
-| `@Endpoint` không hề được gọi | CSRF, auth, route, XML parser hoặc SOAP mapping từ chối trước endpoint. | Đi theo từng tầng từ FilterChainProxy đến MessageDispatcherServlet. |
-| Backend gọi đúng nhưng browser cũng có thể POST | Endpoint mở tới browser, CORS/cookie/mTLS environment có thể tạo risk. | Threat model browser credentials, SameSite, Origin, strict content type, security chain. |
-| Test MockWebServiceClient pass, HTTP integration vẫn 403 | Mock Spring-WS không nhất thiết chạy `springSecurityFilterChain` và proxy thật. | MockMvc with filters/embedded HTTP container/network tests. |
-| Sau nâng cấp Spring Security, matcher hoạt động khác | RequestMatcher selection, servlet mapping hoặc URL normalization thay đổi. | Javadoc chính xác version, kiểm tra servletPath/pathInfo và negative tests. |
+| WSDL GET 200, SOAP POST 403 | GET skips CSRF by default, POST needs a token; or POST lacks authority. | Inspect `CsrfFilter`, `AuthenticationEntryPoint`, matched chain, and status/body. |
+| `ignoringRequestMatchers` set, yet still CSRF 403 | Matcher misses `servletPath/pathInfo`, request hit another chain, or proxy rewrote path. | Safely log method/`servletPath`/`pathInfo`; inspect filter chain order. |
+| Skipping CSRF reveals HTTP 401 | CSRF stopped blocking, but client lacks or sent bad Bearer token. | Check JWT issuer/audience/signature/expiry, header, resource server config. |
+| Skipping CSRF reveals HTTP 403 | Authorization missing scope/role, method security, gateway policy, or custom filter. | Check `AccessDeniedHandler` and authority/principal mapping; don't disable more filters. |
+| SOAP POST to `/ws/` works, `/ws` fails | Servlet mapping or path normalization differs. | Test trailing slash, WSDL URL, container behavior, and exact endpoint contract. |
+| `GET /ws/orders.wsdl` returns 401/403 | WSDL not `permitAll`, hit another SOAP chain, or gateway requires auth. | Confirm whether WSDL is meant to be public and review authz policy. |
+| Session UI POST still 403 after `csrf()` | Browser omitted token, token handler/repository mismatch, or session rotated. | Follow version-exact SPA/session docs; verify token header/cookie lifecycle. |
+| Browser UI POST **stops** returning 403 when token missing | App-wide `csrf.disable()`, overly broad exemption, or request hit another chain. | Run UI/session negative tests; audit `csrf.disable()` and `web.ignoring()`. |
+| Cookie-only UI request invokes SOAP without JWT | SOAP chain allows ambient auth fallback or chains/matchers overlap. | Isolate identity mechanisms; check `SecurityContext`, session filters, gateway headers. |
+| WSS4J signature fails while HTTP auth passes | WS-Security and Spring Security HTTP auth are two separate layers. | Inspect SOAP security interceptor/actions/certs/trust; verify business logic skipped. |
+| HTTP 403 body is HTML/JSON, not SOAP XML | Blocked before dispatcher or at gateway. | Check `Content-Type`, sanitized response body, request ID, Servlet filters. |
+| SOAP Fault Sender/Client 500 | SOAP message parsed; likely XML/WSS4J/endpoint failure. | Check SOAP Fault code, detail, WSDL/XSD, security policy. |
+| SOAP 1.2 `application/soap+xml` receives 415 | SOAP version/binding mismatch before or after filters. | Check `MessageFactory`/WSDL and HTTP `Content-Type`; do not confuse with CSRF. |
+| `@Endpoint` is never invoked | CSRF, auth, routing, XML parser, or SOAP mapping rejected upfront. | Trace layer by layer from `FilterChainProxy` to `MessageDispatcherServlet`. |
+| Backend works, yet browsers can POST too | Endpoint exposed to browsers where CORS/cookies/mTLS create risk. | Review browser credential threat model, `SameSite`, `Origin`, strict content type, chains. |
+| `MockWebServiceClient` passes, HTTP integration gets 403 | Spring-WS mock skips `springSecurityFilterChain` and real proxies. | Run MockMvc with filters / embedded HTTP container / network tests. |
+| Matcher behaves differently after Spring Security upgrade | `RequestMatcher` selection, servlet mapping, or URL normalization changed. | Check exact version Javadoc, `servletPath/pathInfo`, and negative tests. |
 
-### 12.1. Phân biệt MissingCsrfTokenException và InvalidCsrfTokenException
+### 12.1. `MissingCsrfTokenException` vs. `InvalidCsrfTokenException`
 
-Spring Security có thể dùng `MissingCsrfTokenException` khi không nhận được token cần thiết và `InvalidCsrfTokenException` khi token không hợp lệ. Cách hiển thị ra client có thể chỉ là HTTP 403.
+Spring Security may raise `MissingCsrfTokenException` when no token is supplied and `InvalidCsrfTokenException` when the token fails verification. Client-facing output may simply be HTTP 403.
 
-**Không trả stack trace hoặc token value cho đối tác trong response.** Trong log được phân quyền, chỉ nên ghi metadata như:
+**Never return stack traces or token values to partners.** In access-controlled logs, record only metadata such as:
 
 ~~~text
 event=HTTP_REQUEST_DENIED
@@ -909,143 +909,143 @@ principalType=SESSION_USER
 status=403
 ~~~
 
-Đây là log **minh họa**, không phải output mặc định. Tránh log raw JWT, session cookie, CSRF token, SOAP Body, WS-Security UsernameToken, client private key hay đầy đủ headers chứa bí mật.
+This log is **illustrative**, not default framework output. Never log raw JWTs, session cookies, CSRF tokens, SOAP Bodies, WS-Security UsernameTokens, client private keys, or full secret-bearing headers.
 
-### 12.2. Khi nào dùng security tracing?
+### 12.2. When to Use Security Tracing
 
-Trong môi trường test/staging, cấu hình logger cho Spring Security có thể giúp xác định filter chain được chọn và nguyên nhân từ chối. Tuy nhiên DEBUG/TRACE có thể tạo log khối lượng lớn và chứa metadata nhạy cảm; không bật vô điều kiện trên production.
+In test/staging environments, enabling Spring Security loggers helps pinpoint which filter chain matched and why a request was denied. However, DEBUG/TRACE can emit high log volumes and sensitive metadata; never leave it on unconditionally in production.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Tái hiện bằng **request được phép và request bị từ chối** trong test.
-2. Kiểm tra request method, public URI, contextPath, servletPath, pathInfo.
-3. Xác định `SecurityFilterChain` được chọn và thứ tự của chúng.
-4. Xác định 403 từ `CsrfFilter`, authorization, gateway hay WS-Security.
-5. Kiểm tra token/credential **không log giá trị thực**.
-6. Nếu ngoại lệ không khớp, sửa matcher nhỏ nhất có thể.
-7. Chạy lại negative tests UI/WS endpoints và test thật qua servlet/proxy.
-8. Xác nhận SOAP request đã đến dispatcher và operation đúng business authorization.
+1. Reproduce with both an **allowed request and a denied request** in tests.
+2. Check HTTP method, public URI, `contextPath`, `servletPath`, and `pathInfo`.
+3. Identify which `SecurityFilterChain` was selected and the chain order.
+4. Determine whether 403 came from `CsrfFilter`, authorization, gateway, or WS-Security.
+5. Inspect tokens/credentials **without logging raw secrets**.
+6. If the exemption missed, narrow/fix the matcher as tightly as possible.
+7. Re-run negative tests on UI/WS endpoints and live tests through the servlet/proxy.
+8. Confirm SOAP requests reach the dispatcher and operations enforce business authorization.
 
-### 12.3. Sửa 403 đúng tầng
+### 12.3. Fixing 403 at the Right Layer
 
 ~~~mermaid
 flowchart TD
-    A["SOAP POST nhận lỗi"] --> B{"Có HTTP response?"}
-    B -- "Không" --> C["TLS/DNS/network/sender: không phải CSRF"]
-    B -- "Có" --> D{"HTTP status 403?"}
-    D -- "Không" --> E["Xem status và SOAP response/Fault theo tầng"]
-    D -- "Có" --> F{"CsrfFilter từ chối?"}
-    F -- "Có" --> G{"Client là browser ambient-auth?"}
-    G -- "Có" --> H["Giữ CSRF, cấp token đúng luồng"]
-    G -- "Không; đã kiểm chứng M2M" --> I["Hẹp method + URL + chain; giữ authn/authz"]
-    F -- "Không" --> J["Authorization/gateway/custom filters/WS-Security"]
-    H --> K["Chạy positive + negative tests"]
+    A["SOAP POST fails"] --> B{"HTTP response present?"}
+    B -- "No" --> C["TLS/DNS/network/sender: not CSRF"]
+    B -- "Yes" --> D{"HTTP status 403?"}
+    D -- "No" --> E["Inspect status and SOAP response/Fault per layer"]
+    D -- "Yes" --> F{"Rejected by CsrfFilter?"}
+    F -- "Yes" --> G{"Ambient-auth browser client?"}
+    G -- "Yes" --> H["Keep CSRF, provision token properly"]
+    G -- "No; verified M2M" --> I["Narrow method + URL + chain; keep authn/authz"]
+    F -- "No" --> J["Authorization/gateway/custom filters/WS-Security"]
+    H --> K["Run positive + negative tests"]
     I --> K
     J --> K
 ~~~
 
-**Không đặt `csrf.disable()` làm bước đầu tiên của troubleshooting.** Hãy xác định loại client và nguồn lỗi rồi mới thay cấu hình.
+**Never make `csrf.disable()` your first troubleshooting step.** Identify the client type and error source before touching configuration.
 
-## 13. Tình huống thực hành có đáp án
+## 13. Practical Scenarios With Answers
 
-### Tình huống A — SOAP client Java bị 403 nhưng tải WSDL bình thường
+### Scenario A — Java SOAP Client Gets 403 While WSDL Download Works
 
-Client `WebServiceTemplate` lấy WSDL qua `GET /ws/orders.wsdl` được, nhưng gửi `POST /ws` với SOAP Body hợp lệ lại nhận 403. Backend sử dụng machine bearer JWT.
+A `WebServiceTemplate` client fetches `GET /ws/orders.wsdl` cleanly, yet sending `POST /ws` with a valid SOAP Body returns 403. The backend uses machine bearer JWTs.
 
-**Đáp án:** trước tiên xác minh 403 do `CsrfFilter` chứ không phải thiếu scope hoặc gateway. Nếu SOAP chain thực sự chỉ nhận Bearer do backend chủ động gửi, không dùng cookie/session fallback, có thể áp `csrf.ignoringRequestMatchers(soapPost)` cho **đúng POST endpoint**. Vẫn yêu cầu JWT và scope, test WSS4J/XSD sau khi qua HTTP filters.
+**Answer:** First confirm 403 comes from `CsrfFilter` rather than a missing scope or gateway rule. If the SOAP chain genuinely accepts only backend-sent Bearer tokens with no cookie/session fallback, apply `csrf.ignoringRequestMatchers(soapPost)` for **that exact POST endpoint**. Keep requiring JWT + scopes, and test WSS4J/XSD downstream of HTTP filters.
 
-### Tình huống B — Developer tắt CSRF toàn app
+### Scenario B — Developer Disables CSRF App-Wide
 
-Ứng dụng vừa chạy SOAP service `/ws`, vừa có trang admin dùng `JSESSIONID`. Để sửa 403 SOAP, developer dùng `http.csrf(csrf -> csrf.disable())` trên chain duy nhất.
+An app hosts both `/ws` SOAP services and admin pages using `JSESSIONID`. To fix SOAP 403, a developer adds `http.csrf(csrf -> csrf.disable())` on the single chain.
 
-**Đáp án:** thay bằng một ngoại lệ hẹp chỉ cho SOAP POST máy–máy **sau khi xác minh SOAP không chấp nhận UI session credentials**, hoặc tách SOAP/UI chains. UI phải giữ CSRF; kiểm tra `POST /admin/action` khi có session đúng nhưng không CSRF vẫn trả 403.
+**Answer:** Replace with a narrow exemption strictly for M2M SOAP POST **after confirming SOAP rejects UI session credentials**, or split SOAP and UI chains. Keep CSRF on the UI; verify `POST /admin/action` with a valid session and missing CSRF still returns 403.
 
-### Tình huống C — Có Bearer JWT nhưng vẫn nhận session cookie
+### Scenario C — Accepts Bearer JWT yet Still Accepts Session Cookies
 
-Ứng dụng quảng cáo SOAP là stateless REST/SOAP API, nhưng custom authentication filter vẫn chấp nhận `JSESSIONID` làm identity nếu thiếu Bearer header.
+An app advertises its SOAP endpoint as a stateless API, yet a custom authentication filter still falls back to `JSESSIONID` if the Bearer header is missing.
 
-**Đáp án:** gọi endpoint này “stateless” **không giải quyết ambient credential**. Nếu muốn bỏ CSRF, phải tách chấp nhận credential: SOAP chỉ nhận machine credential theo policy, không tự fallback sang UI session. Nếu vẫn cho browser cookie auth, giữ CSRF token và các browser protections phù hợp.
+**Answer:** Calling the endpoint "stateless" **does not eliminate ambient credentials**. To safely exempt CSRF, separate credential acceptance: SOAP accepts only machine credentials per policy with zero UI-session fallback. If browser cookie auth remains allowed, keep CSRF tokens and browser defenses.
 
-### Tình huống D — Bỏ CSRF bằng Header SOAPAction
+### Scenario D — Exempting CSRF via the `SOAPAction` Header
 
-Để không ảnh hưởng UI, code ignore mọi request có HTTP `SOAPAction` header. Một form/client không tin cậy có thể tạo request với header đó.
+To leave the UI untouched, code ignores CSRF whenever an HTTP `SOAPAction` header exists. Any untrusted form/client can attach that header.
 
-**Đáp án:** không dựa vào một header có thể tự khai báo làm ranh giới bảo mật. Dùng **servlet path + HTTP method + security chain**, và không quên kiểm tra credentials/authorization. SOAPAction phục vụ routing/binding, không phải chứng minh authentication.
+**Answer:** Never use a self-asserted header as a security boundary. Match on **servlet path + HTTP method + security chain**, and keep verifying credentials and authorization. `SOAPAction` is for routing/binding, not proving authentication.
 
-### Tình huống E — SOAP POST thiếu JWT nhận 401 sau khi sửa CSRF
+### Scenario E — SOAP POST Missing JWT Returns 401 After Fixing CSRF
 
-Trước khi đổi config, request thiếu cả Bearer và CSRF nhận 403. Sau khi ngoại lệ CSRF đúng, nó nhận 401.
+Before the change, a request missing both Bearer and CSRF returned 403. After adding the targeted CSRF exemption, it returns 401.
 
-**Đáp án:** Đây **có thể là dấu hiệu đúng**: request đã không còn bị CSRF chặn, nhưng authentication JWT vẫn hoạt động và từ chối client vô danh. Không cần thay thành `permitAll()` chỉ để client nhận 200. Kiểm tra người gọi cung cấp JWT hợp lệ.
+**Answer:** That **can be the exact right signal**: the request cleared the CSRF check, and JWT authentication properly rejected the anonymous caller. Never change it to `permitAll()` just to get 200. Ensure the caller supplies a valid JWT.
 
-### Tình huống F — WSDL bị lộ
+### Scenario F — WSDL Exposed Publicly
 
-Sau khi triển khai, `GET /ws/orders.wsdl` trả công khai, trong khi công ty yêu cầu hợp đồng chỉ dành cho đối tác.
+After deployment, `GET /ws/orders.wsdl` is publicly accessible while company policy restricts contracts to partners.
 
-**Đáp án:** CSRF không liên quan trực tiếp vì GET thông thường không cần token. Phải dùng **authorization/network exposure policy** cho WSDL. Đổi `permitAll()` thành scope/allowlist thích hợp; có thể phân phối WSDL tĩnh qua kênh đã xác thực. Không dùng việc bật CSRF trên GET để giải quyết bài toán quyền đọc WSDL.
+**Answer:** CSRF is unrelated here because normal GETs do not require tokens. Apply **authorization/network exposure policies** to the WSDL. Replace `permitAll()` with an explicit scope/allowlist, or distribute static WSDLs via authenticated channels. Never try turning CSRF onto GET to solve WSDL read authorization.
 
-### Tình huống G — Browser JavaScript phải gọi SOAP dùng session
+### Scenario G — Browser JavaScript Must Call SOAP With a Session
 
-Một portal nội bộ gọi SOAP POST qua JavaScript với session cookie. Team muốn miễn CSRF vì request là XML và Browser CORS đang bật.
+An internal portal sends SOAP POSTs from JavaScript using session cookies. The team wants to drop CSRF because payloads are XML and CORS is enabled.
 
-**Đáp án:** **Giữ CSRF** và xây luồng token đúng `CsrfTokenRepository`/`CsrfTokenRequestHandler` theo Spring Security version. SameSite/CORS có vai trò riêng nhưng không thay CSRF token. Nếu muốn chuyển thành M2M, cần tách origin/credential/endpoint theo thiết kế mới, không đổi mỗi Content-Type.
+**Answer:** **Keep CSRF** and implement the token flow using `CsrfTokenRepository`/`CsrfTokenRequestHandler` for your Spring Security version. `SameSite`/CORS play supporting roles but do not replace CSRF tokens. To switch to M2M, redesign origins/credentials/endpoints rather than relying on `Content-Type`.
 
-### Tình huống H — Request thiếu CSRF không vào endpoint, dev sửa WSS4J certificate
+### Scenario H — Request Missing CSRF Never Hits Endpoint; Dev Rotates WSS4J Certificates
 
-Ở production, SOAP client báo 403. Developer xoay certificate WSS4J và sửa XML signature nhưng vấn đề vẫn giữ nguyên.
+In production, a SOAP client reports 403. A developer rotates WSS4J certificates and tweaks XML signatures, yet the failure persists.
 
-**Đáp án:** kiểm tra HTTP response Content-Type và Spring Security filter chain trước. Nếu `CsrfFilter` đã từ chối, WSS4J interceptor **chưa được gọi**. Chỉ debug certificate khi đã xác định failure thuộc WS-Security hoặc TLS; việc xoay khóa không giải quyết CSRF.
+**Answer:** Inspect the HTTP response `Content-Type` and Spring Security filter chain first. When `CsrfFilter` rejects, the WSS4J interceptor **never executed**. Debug certificates only after confirming the failure stems from WS-Security or TLS; key rotation never fixes CSRF.
 
-### Tình huống I — Ignore matcher đúng path nhưng trên sai chain
+### Scenario I — Ignore Matcher Uses Right Path on the Wrong Chain
 
-Ứng dụng có `@Order(1) uiChain` matcher mặc định tất cả request, rồi `@Order(2) soapChain` matcher `/ws/**`. Dù `soapChain` ignore CSRF đúng, SOAP vẫn 403.
+The app has `@Order(1) uiChain` matching all requests, followed by `@Order(2) soapChain` matching `/ws/**`. Even though `soapChain` exempts CSRF properly, SOAP still returns 403.
 
-**Đáp án:** chain đầu tiên **bắt mọi request**, SOAP chain không được chọn. Đưa SOAP chain có `securityMatcher` cụ thể lên trước và giữ UI catch-all sau; kiểm tra `FilterChainProxy` thực tế rồi chạy lại toàn bộ authorization/CSRF tests.
+**Answer:** The first chain **captures every request**, so `soapChain` is never reached. Move the SOAP chain with its specific `securityMatcher` ahead of the UI catch-all, verify `FilterChainProxy`, and re-run all authorization/CSRF tests.
 
-### Tình huống J — Mở SOAP POST nhưng không có operation authorization
+### Scenario J — SOAP POST Works Without Operation Authorization
 
-SOAP route yêu cầu scope `soap.invoke`, người dùng có scope này gửi `CancelOrderRequest` để hủy đơn của tenant khác. Endpoint mapping nhận Body QName nên method được gọi.
+The SOAP route requires `soap.invoke`, and a caller holding that scope sends `CancelOrderRequest` for another tenant's order. Endpoint mapping matches the Body QName and invokes the method.
 
-**Đáp án:** exemption CSRF chỉ liên quan HTTP browser risk; **operation/tenant authorization** vẫn bắt buộc. Service method phải kiểm tra ownership/tenant/scope cụ thể, và WS-Security signing nếu contract yêu cầu. Không cho rằng JAXB validate hoặc `@PayloadRoot` đã đảm bảo quyền hủy đơn.
+**Answer:** A CSRF exemption addresses only HTTP browser risks; **operation/tenant authorization** remains mandatory. Service methods must verify ownership, tenant, and granular scopes, plus WS-Security signatures if contracted. Never assume JAXB validation or `@PayloadRoot` authorizes canceling an order.
 
-### Tình huống K — Request SOAP hợp lệ sau proxy nhưng matcher không khớp
+### Scenario K — Valid Proxied SOAP Request Misses Matcher
 
-Public URL có prefix `/orders/ws`, proxy chuyển tiếp tới servlet `/ws/*`. Developer so `getRequestURI()=="/ws"` và không hiểu vì sao SOAP POST vẫn 403.
+The public URL has prefix `/orders/ws`, and the proxy forwards to servlet `/ws/*`. A developer checks `getRequestURI()=="/ws"` and wonders why SOAP POST still returns 403.
 
-**Đáp án:** `getRequestURI()` có thể bao gồm contextPath; `getServletPath()`/`getPathInfo()` được tính theo servlet mapping tại container. Hãy quan sát và test đúng đường thực tế, tránh tự nối/trừ prefix bằng string manipulation thiếu kiểm soát.
+**Answer:** `getRequestURI()` may include `contextPath`, whereas `getServletPath()`/`getPathInfo()` follow the container's servlet mapping. Inspect and test against the real path instead of fragile prefix string manipulation.
 
-### Tình huống L — Gửi CSRF token trong SOAP Header
+### Scenario L — Sending the CSRF Token Inside a SOAP Header
 
-Client browser thêm `<app:CsrfToken>abc...</app:CsrfToken>` vào SOAP Header, nhưng Spring Security vẫn 403.
+A browser client places `<app:CsrfToken>abc...</app:CsrfToken>` inside the SOAP Header, yet Spring Security still returns 403.
 
-**Đáp án:** Spring `CsrfFilter` mặc định đọc token qua cơ chế HTTP header/request parameter của `CsrfTokenRequestHandler`, không tự parse custom SOAP Header. Gửi token qua **HTTP header** mà server mong đợi, cùng session/repository phù hợp; tránh biến `CsrfFilter` thành XML parser.
+**Answer:** Spring's `CsrfFilter` reads tokens via `CsrfTokenRequestHandler` from HTTP headers/parameters by default, never parsing custom SOAP Headers. Send the token in the expected **HTTP header** alongside the matching session/repository; avoid turning `CsrfFilter` into an XML parser.
 
-## 14. Quy trình review trước khi duyệt ngoại lệ CSRF
+## 14. Review Process Before Approving a CSRF Exemption
 
-Một thay đổi bảo mật tốt nên có **lý do**, **phạm vi** và **bằng chứng test** ghi lại được trong code review. Đề xuất kiểm tra theo thứ tự:
+A sound security change documents **rationale**, **scope**, and **test evidence** in code review. Follow this sequence:
 
-### 14.1. Bước 1 — Chụp hiện trạng
+### 14.1. Step 1 — Capture Baseline State
 
-Ghi nhận:
+Record:
 
 ~~~text
-Spring Security version: 6.x (xác định patch version thực)
-Spring Web Services version: 4.x (xác định bản thực)
+Spring Security version: 6.x (verify exact patch version)
+Spring Web Services version: 4.x (verify exact version)
 HTTP servlet mapping: /ws/*
 SOAP POST endpoint: /ws, /ws/
 WSDL GET endpoint: /ws/orders.wsdl
 UI endpoints: /account/**, /admin/**, /login
-SOAP auth: JWT Bearer only (ví dụ)
+SOAP auth: JWT Bearer only (example)
 UI auth: form login + session
-WS-Security policy: Signature/Timestamp nếu áp dụng
-Proxy context path: /orders hoặc theo môi trường
+WS-Security policy: Signature/Timestamp if applicable
+Proxy context path: /orders or per environment
 ~~~
 
-Đây là **mẫu checklist điền dữ liệu thực**, không phải kết quả kiểm tra repository hiện tại. Nếu SOAP chấp nhận cookie, browser Basic hoặc cơ chế ambient auth khác, **chưa đủ điều kiện** để duyệt ngoại lệ như ví dụ máy–máy.
+This is a **checklist template for live facts**, not an output from checking the current repo. If SOAP accepts cookies, browser Basic, or other ambient auth, **conditions are not met** to approve an M2M exemption.
 
-### 14.2. Bước 2 — Chứng minh request khớp đúng matcher
+### 14.2. Step 2 — Prove the Matcher Matches Only Intended Requests
 
-Với `/ws/*`, test:
+For `/ws/*`, test:
 
 ~~~text
 Allowed for CSRF exclusion:
@@ -1060,128 +1060,121 @@ Not excluded:
   POST /account/change  no
 ~~~
 
-Không chỉ dựa vào chuỗi URL tài liệu; test giá trị **servletPath/pathInfo**, context path và proxy rewrite thật. Nếu endpoint dùng một URL khác, phải sửa code/test **cùng lúc**, không nới thành `/ws/**` để “cho dễ”.
+Do not rely solely on documented URL strings; test actual **`servletPath/pathInfo`**, context paths, and proxy rewrites. If the endpoint moves to another URL, update code and tests **together** rather than widening to `/ws/**` "for convenience."
 
-### 14.3. Bước 3 — Chứng minh authentication và authorization vẫn hoạt động
+### 14.3. Step 3 — Prove Authentication and Authorization Still Enforce
 
-Sau khi bỏ CSRF cho SOAP POST, thử:
+After exempting SOAP POST from CSRF, verify:
 
-- Không Bearer → từ chối.
-- Bearer sai/hết hạn → từ chối.
-- Bearer thiếu scope → từ chối.
-- Có session cookie UI nhưng thiếu Bearer → từ chối.
-- Bearer đúng scope → tới SOAP dispatcher, không bypass XSD/WSS4J.
-- Có scope endpoint nhưng không có quyền operation/tenant → business authorization từ chối.
-- Replay/duplicate requests → không tạo side effects ngoài idempotency policy.
+- Missing Bearer → rejected.
+- Invalid/expired Bearer → rejected.
+- Bearer missing scope → rejected.
+- UI session cookie without Bearer → rejected.
+- Bearer with valid scope → enters SOAP dispatcher without bypassing XSD/WSS4J.
+- Valid endpoint scope lacking operation/tenant permission → rejected by business authorization.
+- Replayed/duplicate requests → zero side effects beyond idempotency policy.
 
-Nếu SOAP chỉ xác thực bằng WS-Security ở SOAP layer, hãy chứng minh request **chưa được ký đúng** luôn bị chặn trước khi service thực hiện nghiệp vụ. Trường hợp này thường cần thêm gateway/network constraints và test kỹ, vì HTTP authorization có thể chưa biết principal cho đến khi WSS4J xử lý Envelope.
+When SOAP authenticates solely via WS-Security at the SOAP layer, prove that **improperly signed requests** are always rejected before business logic runs. Such setups often require extra gateway/network constraints and thorough testing because HTTP authorization may not know the principal until WSS4J inspects the Envelope.
 
-### 14.4. Bước 4 — Chứng minh ứng dụng web không bị ảnh hưởng
+### 14.4. Step 4 — Prove the Web Application Remains Unaffected
 
-Tối thiểu:
+Minimum checks:
 
 ~~~text
 UI POST + session + missing CSRF   -> 403
 UI POST + session + invalid CSRF   -> 403
-UI POST + session + valid CSRF     -> qua CSRF, vẫn cần authz
+UI POST + session + valid CSRF     -> clears CSRF, still needs authz
 Admin POST + valid CSRF + no role  -> 403
-SOAP URL khác target matcher       -> không hưởng ngoại lệ
+SOAP URL outside target matcher    -> receives no exemption
 ~~~
 
-Nếu một kiểm thử trước đây phải nhận CSRF 403 nhưng giờ không còn, có thể ngoại lệ hoặc filter chain bị mở rộng ngoài ý định. **Không lấy SOAP integration test pass làm đủ bằng chứng.**
+If a test that previously returned CSRF 403 stops doing so, the exemption or filter chain likely widened accidentally. **Never treat a passing SOAP integration test as sufficient proof on its own.**
 
-### 14.5. Bước 5 — Rollout và giám sát
+### 14.5. Step 5 — Rollout and Monitoring
 
-Theo dõi có kiểm soát:
+Monitor safely:
 
-| Metric/log event | Mục đích |
+| Metric / Log Event | Purpose |
 | --- | --- |
-| HTTP 401 tại SOAP endpoint | Thiếu/sai authentication, sự cố token lifecycle. |
-| HTTP 403 theo lớp CSRF/authz | Xác định request/browser routes còn được bảo vệ. |
-| SOAP Fault security/validation | Xem WSS4J/XSD lỗi sau khi qua HTTP filters. |
-| Số yêu cầu SOAP POST không Bearer | Phát hiện clients sai cấu hình hoặc truy cập bất thường. |
-| CSRF missing/invalid trên UI | Phát hiện app/browser integration lỗi hoặc hành vi đáng ngờ. |
-| Endpoint match anomalies | Phát hiện đường dẫn mới không nằm trong matcher đã duyệt. |
-| Certificate/JWT key rotation failures | Phân biệt lỗi TLS/identity với CSRF. |
+| HTTP 401 on SOAP endpoint | Missing/invalid auth, token lifecycle issues. |
+| HTTP 403 by CSRF vs. authz layer | Confirms requests and browser routes stay protected. |
+| Security/validation SOAP Faults | Tracks WSS4J/XSD failures downstream of HTTP filters. |
+| SOAP POSTs missing Bearer | Flags misconfigured clients or anomalous probing. |
+| Missing/invalid CSRF on UI | Flags broken browser integrations or suspicious activity. |
+| Endpoint match anomalies | Flags new paths falling outside approved matchers. |
+| Certificate/JWT key rotation failures | Separates TLS/identity issues from CSRF. |
 
-Không ghi raw JWT, CSRF token, session ID, certificate private keys, SOAP Envelope chứa dữ liệu cá nhân hoặc WS-Security credentials. Trong rollout, luôn có đường **rollback cấu hình** và so sánh behavior với test trước khi thay đổi.
+Never log raw JWTs, CSRF tokens, session IDs, certificate private keys, SOAP Envelopes with PII, or WS-Security credentials. Always keep a **config rollback** path during rollouts and compare against baseline tests beforehand.
 
-## 15. Checklist cuối bài
+## 15. End-of-Lesson Checklist
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Xác định đúng loại client? | Phân biệt browser dùng cookie/session với backend máy–máy. |
-| Xác định credential có ambient không? | SOAP route không tự nhận cookie/Basic browser credential nếu được miễn CSRF. |
-| CSRF risk đã được đánh giá? | Không dựa một mình vào XML Content-Type, CORS hay `SameSite`. |
-| SOAP URL rõ? | Phân biệt `POST /ws` với `GET /ws/orders.wsdl` và các URL khác. |
-| Ngoại lệ chính xác? | Matcher dùng **method POST + exact servlet path/pathInfo** và đã test. |
-| Không disable toàn app? | UI/admin/session chains vẫn bật `CsrfFilter`. |
-| Không bypass security filters? | Không dùng `web.ignoring()` để sửa lỗi SOAP 403. |
-| SecurityFilterChain order đúng? | SOAP chain chọn trước UI catch-all, fallback bảo vệ tất cả đường còn lại. |
-| Phân biệt matcher APIs? | `securityMatcher` quyết định chain; `requestMatchers` trong authz và CSRF có vai trò riêng. |
-| Không dùng permitAll để sửa 403? | Authorization vẫn yêu cầu principal/scope/operation permission. |
-| Stateless được hiểu đúng? | `STATELESS` không thay thế threat-model CSRF hoặc tự xóa cookie auth. |
-| Browser SOAP được bảo vệ? | Nếu dùng session cookie, giữ token/repository/handler đúng version. |
-| WSDL access policy rõ? | Public hay private là quyết định authorization, không phải CSRF. |
-| WS-Security vẫn có hiệu lực? | WSS4J Signature/UsernameToken/Replay/Timestamp được kiểm chứng nếu contract yêu cầu. |
-| TLS/mTLS và JWT đúng? | Tin cậy chain/hostname, JWT issuer/audience/expiry/scope, không log credentials. |
-| Authorization theo operation? | `CreateOrder`/`CancelOrder` và tenant/resource permissions được bảo vệ. |
-| Unit test matcher đạt? | Exact path, trailing slash, method, pathInfo khác đều được kiểm tra. |
-| Integration HTTP đạt? | Servlet path/contextPath/proxy, authenticated SOAP request và 401/403 behavior đúng. |
-| Negative UI test đạt? | POST session không có CSRF vẫn 403, kể cả sau SOAP change. |
-| SOAP Fault được phân loại? | Không nhầm HTTP 403 của filter với `soap:Fault` do WSS4J/XSD. |
-| Có logging/monitoring an toàn? | Có correlation ID và error category, không lộ tokens/Body. |
-| Có kế hoạch versioning/rollback? | Spring Security matcher và CSRF token handler được test sau nâng cấp. |
+| Client type identified accurately? | Distinguishes cookie/session browsers from M2M backends. |
+| Ambient credentials ruled out? | Exempted SOAP routes never auto-accept browser cookies/Basic credentials. |
+| CSRF risk thoroughly evaluated? | Never relies solely on XML `Content-Type`, CORS, or `SameSite`. |
+| SOAP URLs clearly separated? | Distinguishes `POST /ws` from `GET /ws/orders.wsdl` and other URLs. |
+| Exemption tightly scoped? | Matcher checks **POST + exact servlet path/pathInfo** and is tested. |
+| Not disabled app-wide? | UI/admin/session chains keep `CsrfFilter` active. |
+| Security filters not bypassed? | Never uses `web.ignoring()` to fix SOAP 403. |
+| `SecurityFilterChain` order right? | SOAP chain precedes UI catch-all; fallback covers all remaining paths. |
+| Matcher APIs distinguished? | `securityMatcher` selects the chain; `requestMatchers` in authz and CSRF have distinct roles. |
+| `permitAll` not misused for 403? | Authorization still mandates principals/scopes/operation permissions. |
+| `STATELESS` understood properly? | `STATELESS` neither replaces CSRF threat modeling nor disables cookie auth automatically. |
+| Browser SOAP protected? | If session cookies are used, version-accurate CSRF token/repository/handler are intact. |
+| WSDL access policy clear? | Public vs. private is an authorization decision, not a CSRF question. |
+| WS-Security remains active? | WSS4J Signature/UsernameToken/Replay/Timestamp verified when contracted. |
+| TLS/mTLS and JWT verified? | Chain/hostname trust, JWT issuer/audience/expiry/scope enforced without logging secrets. |
+| Per-operation authorization? | `CreateOrder`/`CancelOrder` and tenant/resource permissions enforced. |
+| Matcher unit tests pass? | Exact paths, trailing slashes, methods, and alternate `pathInfo` tested. |
+| HTTP integration tests pass? | Servlet path/`contextPath`/proxy, authenticated SOAP requests, and 401/403 verified. |
+| Negative UI tests pass? | Session POST without CSRF still returns 403 after SOAP changes. |
+| SOAP Faults classified? | HTTP 403 from filters never confused with `soap:Fault` from WSS4J/XSD. |
+| Safe logging/monitoring? | Correlation IDs and error categories logged without exposing tokens/Bodies. |
+| Upgrade/rollback plan ready? | Spring Security matchers and CSRF token handlers re-tested after upgrades. |
 
-### 15.1. Các câu hỏi ôn tập
+### 15.1. Review Questions
 
-1. Vì sao SOAP POST bị Spring Security CSRF filter chặn dù XML Body hợp XSD?
-2. HTTP 403 do `CsrfFilter` khác SOAP Fault do `Wss4jSecurityInterceptor` thế nào?
-3. Vì sao GET WSDL thành công không chứng minh POST SOAP được phép?
-4. Hai tiêu chí tối thiểu của một CSRF ignore matcher hẹp là gì? Điều gì khác cũng phải được kiểm chứng?
-5. Vì sao một SOAP endpoint chấp nhận session cookie không nên được miễn CSRF chỉ vì có `Content-Type: text/xml`?
-6. `http.securityMatcher`, `csrf.ignoringRequestMatchers` và `authorizeHttpRequests.requestMatchers` khác nhau thế nào?
-7. `csrf.disable()` và `web.ignoring()` có khác nhau về phạm vi filter bảo vệ không?
-8. Một UI form POST có user session đúng nhưng không có CSRF token phải có kết quả gì?
-9. `SessionCreationPolicy.STATELESS` tự làm CSRF protection không cần thiết chưa?
-10. Khi nào có thể cân nhắc miễn CSRF cho SOAP machine-to-machine?
-11. JWT được trình duyệt tự mang trong cookie khác gì JWT do backend chủ động đặt trong `Authorization`?
-12. Nếu Spring-WS gửi SOAP Signature đúng mà HTTP 403 xảy ra trước servlet, sửa WSS4J có giúp được không?
-13. Vì sao `permitAll()` không tự sửa lỗi CSRF 403?
-14. Tại sao mọi request `/ws/**` không nên được ignore CSRF vô điều kiện?
-15. Cần những negative tests nào để chứng minh UI/session routes vẫn an toàn sau khi thêm SOAP exception?
-16. Một ngoại lệ đã hẹp về URL có còn nguy hiểm nếu SOAP endpoint cho browser cookie credentials không?
-17. Spring Security JWT test helper có chứng minh signature/issuer/audience của JWT thật không?
-18. Nếu reverse proxy đổi context path, phải kiểm tra những trường nào trước khi sửa matcher?
+1. Why does Spring Security's CSRF filter block a SOAP POST even when the XML Body is XSD-valid?
+2. How does an HTTP 403 from `CsrfFilter` differ from a SOAP Fault from `Wss4jSecurityInterceptor`?
+3. Why doesn't a successful WSDL GET prove SOAP POST is permitted?
+4. What are the two minimum criteria of a narrow CSRF ignore matcher? What else must still be verified?
+5. Why shouldn't a SOAP endpoint accepting session cookies skip CSRF just because it uses `Content-Type: text/xml`?
+6. How do `http.securityMatcher`, `csrf.ignoringRequestMatchers`, and `authorizeHttpRequests.requestMatchers` differ?
+7. How do `csrf.disable()` and `web.ignoring()` differ in terms of bypassed filter protections?
+8. What must happen when a UI form POST has a valid user session but no CSRF token?
+9. Does `SessionCreationPolicy.STATELESS` by itself make CSRF protection unnecessary?
+10. When can a CSRF exemption be considered for M2M SOAP?
+11. How does a browser-carried JWT in a cookie differ from a backend-injected JWT in `Authorization`?
+12. If Spring-WS sends a valid SOAP Signature yet HTTP 403 occurs before the servlet, will tweaking WSS4J fix it?
+13. Why doesn't `permitAll()` automatically fix a CSRF 403?
+14. Why shouldn't all `/ws/**` requests be unconditionally exempted from CSRF?
+15. Which negative tests prove UI/session routes remain safe after adding a SOAP exemption?
+16. Can a URL-narrow exemption still be dangerous if the SOAP endpoint accepts browser cookie credentials?
+17. Does Spring Security's JWT test helper verify real JWT signatures, issuers, and audiences?
+18. If a reverse proxy alters the context path, which attributes must be checked before editing matchers?
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
-Nên đối chiếu đúng **Spring Security/Spring-WS phiên bản đã resolve**, không lấy docs của bản mới hơn thay cho JAR đang chạy:
+Always verify against your **resolved Spring Security/Spring-WS version** rather than reading docs for newer releases in place of the JARs actually running:
 
-- **Spring Security — [CSRF protection (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)**: CSRF threat model, token repository/request handler, ignoring paths và SPA integration.
-- **Spring Security 6.5 — [CsrfConfigurer Javadoc](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html)**: `ignoringRequestMatchers(RequestMatcher...)` và `requireCsrfProtectionMatcher`.
-- **Spring Security — [Java configuration và multiple SecurityFilterChain](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html)**: `securityMatcher`, `requestMatchers`, `@Order`, filter chains và fallback.
-- **Spring Security — [Authentication/Authorization architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)**: filter pipeline và trách nhiệm của filter chain.
+- **Spring Security — [CSRF protection (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)**: CSRF threat model, token repository/request handler, ignoring paths, and SPA integration.
+- **Spring Security 6.5 — [CsrfConfigurer Javadoc](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html)**: `ignoringRequestMatchers(RequestMatcher...)` and `requireCsrfProtectionMatcher`.
+- **Spring Security — [Java configuration and multiple SecurityFilterChain](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html)**: `securityMatcher`, `requestMatchers`, `@Order`, filter chains, and fallbacks.
+- **Spring Security — [Authentication/Authorization architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)**: filter pipeline and filter-chain responsibilities.
 - **Spring Security 6.5 — [CSRF reference](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)**: cookie/session/SPA CSRF token considerations.
-- **Spring Security — [Spring Security Test, Servlet testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html)**: `MockMvc`, `csrf()`, `user()` và authentication test support.
+- **Spring Security — [Spring Security Test, Servlet testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html)**: `MockMvc`, `csrf()`, `user()`, and authentication test support.
 - **Spring Web Services — [Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)**: `MessageDispatcherServlet`, WSDL GET, SOAP POST, SOAP endpoints/interceptors.
-- **Spring Web Services — [MessageDispatcherServlet Javadoc 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html)**: servlet routing và lifecycle.
+- **Spring Web Services — [MessageDispatcherServlet Javadoc 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html)**: servlet routing and lifecycle.
 
-Các tài liệu có thể có thay đổi giữa Spring Security 6.x và 7.x về lựa chọn matcher, token handler mặc định và API DSL. Đối với bài tập của hệ thống cụ thể, cần xem **dependency tree** và test request thực tế qua chính `SecurityFilterChain`/`MessageDispatcherServlet` đang triển khai.
+Documentation may differ between Spring Security 6.x and 7.x on matcher selection, default token handlers, and DSL APIs. For any specific system exercise, inspect the **dependency tree** and test live requests through your actual `SecurityFilterChain`/`MessageDispatcherServlet`.
 
-### Ghi nhớ
+### Takeaways
 
-- **SOAP POST là HTTP POST:** Spring Security `CsrfFilter` có thể yêu cầu token trước khi Spring-WS xử lý SOAP Body; đây thường là nguyên nhân khi WSDL GET thành công nhưng SOAP POST nhận 403.
-- **Không tắt CSRF toàn ứng dụng chỉ để sửa SOAP 403.** Chỉ cân nhắc ngoại lệ cho endpoint **máy–máy không dùng credential ambient của trình duyệt**, và matcher **đúng method + URL/servlet mapping**.
-- **Ngoại lệ CSRF không phải ngoại lệ xác thực/phân quyền.** Giữ JWT/mTLS/WS-Security, operation/tenant permissions, XML validation và replay/idempotency policies.
-- **Nếu SOAP client là trình duyệt dùng session cookie, hãy giữ CSRF token** và cấu hình repository/request handler đúng phiên bản. SOAP Header tùy chỉnh không tự được Spring Security đọc làm HTTP CSRF token.
-- **`securityMatcher`, `ignoringRequestMatchers`, `requestMatchers` và `web.ignoring()` khác nhau**; sai filter-chain order hoặc matcher có thể vừa gây 403 giả vừa làm hở đường không mong muốn.
-- **Phải kiểm thử cả chiều thành công và chiều từ chối.** SOAP POST JWT đúng đi qua CSRF; SOAP POST không auth, thiếu quyền, UI POST thiếu token và các URL/method ngoài ngoại lệ vẫn bị chặn theo policy.
-- **HTTP 401/403 và SOAP Fault thuộc các tầng khác nhau.** Kiểm tra response, filter chain, servlet path và WSS4J trước khi sửa certificate, XSD hoặc bật debug nhạy cảm.
-
-
-
-
-
-
-
+- **SOAP POST is an HTTP POST:** Spring Security's `CsrfFilter` can require a token before Spring-WS reads the SOAP Body; that is often why WSDL GET succeeds while SOAP POST returns 403.
+- **Never disable CSRF app-wide just to fix SOAP 403.** Consider exemptions strictly for **machine-to-machine endpoints free of ambient browser credentials**, matched by **exact HTTP method + URL/servlet mapping**.
+- **A CSRF exemption is not an authentication/authorization exemption.** Keep JWT/mTLS/WS-Security, operation/tenant permissions, XML validation, and replay/idempotency policies intact.
+- **If SOAP clients are browsers using session cookies, keep CSRF tokens** and configure the version-appropriate repository/request handler. Custom SOAP Headers are not automatically treated as HTTP CSRF tokens by Spring Security.
+- **`securityMatcher`, `ignoringRequestMatchers`, `requestMatchers`, and `web.ignoring()` differ**; wrong filter-chain ordering or matchers cause both false 403s and unintended exposures.
+- **Test both allow and deny paths.** Valid JWT SOAP POSTs clear CSRF; unauthenticated/unauthorized SOAP POSTs, tokenless UI POSTs, and non-exempted URLs/methods remain blocked per policy.
+- **HTTP 401/403 and SOAP Faults belong to different layers.** Inspect responses, filter chains, servlet paths, and WSS4J before tweaking certificates, XSDs, or sensitive debug logs.

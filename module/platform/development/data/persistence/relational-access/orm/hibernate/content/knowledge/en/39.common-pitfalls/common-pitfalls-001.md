@@ -1,12 +1,12 @@
-# Đồng nhất Hibernate với Jakarta Persistence hoặc Spring Data JPA
+# Confusing Hibernate with Jakarta Persistence or Spring Data JPA
 
-Trong một dự án Spring Boot, bạn có thể thấy `@Entity`, `@OneToMany`, `EntityManager`, `Session`, `JpaRepository`, `@Query` và `@Transactional` xuất hiện trong cùng một feature. Vì các thành phần này thường được dùng cạnh nhau, nhiều người gọi tất cả là “Hibernate”, hoặc cho rằng Spring Data JPA chính là Hibernate. Cách gọi đó dễ gây nhầm trách nhiệm, đặc biệt khi chọn dependency, đọc tài liệu, xử lý lỗi, viết query hoặc nâng cấp phiên bản.
+In a Spring Boot project, you may see `@Entity`, `@OneToMany`, `EntityManager`, `Session`, `JpaRepository`, `@Query`, and `@Transactional` appear within the same feature. Because these components are often used side by side, many people refer to all of them as "Hibernate", or assume that Spring Data JPA is Hibernate itself. That terminology easily causes confusion about responsibilities, especially when choosing dependencies, reading documentation, troubleshooting errors, writing queries, or upgrading versions.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-1. **Jakarta Persistence** là specification và API chuẩn Java cho object-relational persistence: entity lifecycle, `EntityManager`, mapping annotations, JPQL, Criteria và transaction integration contracts.
-2. **Hibernate ORM** là một persistence provider/implementation phổ biến của Jakarta Persistence, đồng thời cung cấp nhiều API và extension riêng như `Session`, HQL extensions, `@Filter`, `@SQLRestriction`, `@SoftDelete` và các cơ chế provider-specific.
-3. **Spring Data JPA** là một repository abstraction trong hệ sinh thái Spring. Nó xây dựng repository interfaces, query derivation, projections, specifications và tích hợp transaction/exception translation trên nền Jakarta Persistence provider. Nó thường dùng Hibernate làm provider trong Spring Boot, nhưng không phải chính Hibernate.
+1. **Jakarta Persistence** is the standard Java specification and API for object-relational persistence: entity lifecycle, `EntityManager`, mapping annotations, JPQL, Criteria, and transaction integration contracts.
+2. **Hibernate ORM** is a popular persistence provider/implementation of Jakarta Persistence, while also providing many of its own APIs and extensions such as `Session`, HQL extensions, `@Filter`, `@SQLRestriction`, `@SoftDelete`, and provider-specific mechanisms.
+3. **Spring Data JPA** is a repository abstraction within the Spring ecosystem. It builds repository interfaces, query derivation, projections, specifications, and transaction/exception translation integration on top of a Jakarta Persistence provider. It commonly uses Hibernate as the provider in Spring Boot, but it is not Hibernate itself.
 
 ~~~text
 Application / Service / Domain
@@ -29,89 +29,89 @@ JDBC Driver
 Relational Database
 ~~~
 
-**Nguyên tắc cốt lõi:** Specification định nghĩa contract; provider thực thi contract và có thể mở rộng; repository framework cung cấp cách tổ chức truy cập dữ liệu ở cấp ứng dụng. Một API có tên giống nhau hoặc được dùng cùng nhau không có nghĩa chúng thuộc cùng một layer.
+**Core principle:** The specification defines the contract; the provider implements the contract and may extend it; the repository framework provides a way to organize data access at the application level. Just because APIs share similar names or are used together does not mean they belong to the same layer.
 
-> **Phạm vi:** Java 17+, Jakarta Persistence 3.x, Hibernate ORM 6.x, Spring Framework 6.x và Spring Data JPA trong hệ Spring Boot 3.x là bối cảnh minh họa. Các phiên bản cũ có thể dùng `javax.persistence` và các integration APIs khác. Hãy đối chiếu dependency compatibility của đúng Spring Boot/Hibernate/Spring Data release thay vì ghép version tùy ý.
+> **Scope:** Java 17+, Jakarta Persistence 3.x, Hibernate ORM 6.x, Spring Framework 6.x, and Spring Data JPA in the Spring Boot 3.x ecosystem serve as the illustrative context. Older versions may use `javax.persistence` and different integration APIs. Verify the dependency compatibility of the exact Spring Boot/Hibernate/Spring Data release rather than mixing versions arbitrarily.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt specification, API, implementation/provider và repository abstraction.
-2. Xác định annotation/API nào thuộc Jakarta Persistence, Hibernate hay Spring Data JPA.
-3. Hiểu vì sao `EntityManager` không đồng nghĩa với Hibernate `Session`.
-4. Phân biệt JPQL chuẩn, HQL của Hibernate và native SQL.
-5. Biết `JpaRepository` dựa trên JPA provider chứ không phải một ORM độc lập.
-6. Hiểu transaction boundaries khi kết hợp Spring `@Transactional`, repository methods và Hibernate flush/commit.
-7. Tránh trộn `javax.persistence` với `jakarta.persistence`.
-8. Đọc đúng tài liệu, dependency và version compatibility.
-9. Biết lúc nào dùng API chuẩn, lúc nào dùng Hibernate extension hoặc Spring Data feature.
-10. Chẩn đoán lỗi ở đúng layer và viết tests phản ánh đúng contract.
+1. Distinguish specification, API, implementation/provider, and repository abstraction.
+2. Identify which annotation/API belongs to Jakarta Persistence, Hibernate, or Spring Data JPA.
+3. Understand why `EntityManager` is not synonymous with Hibernate `Session`.
+4. Distinguish standard JPQL, Hibernate HQL, and native SQL.
+5. Know that `JpaRepository` relies on a JPA provider rather than being an independent ORM.
+6. Understand transaction boundaries when combining Spring `@Transactional`, repository methods, and Hibernate flush/commit.
+7. Avoid mixing `javax.persistence` with `jakarta.persistence`.
+8. Read the right documentation, dependencies, and version compatibility matrices.
+9. Know when to use standard APIs and when to use Hibernate extensions or Spring Data features.
+10. Diagnose errors at the right layer and write tests that reflect the actual contract.
 
-## 2. Ba khái niệm không cùng cấp
+## 2. Three Concepts at Different Layers
 
-| Thành phần | Bản chất | Ví dụ tiêu biểu |
+| Component | Nature | Typical examples |
 |---|---|---|
-| Jakarta Persistence | Specification + API chuẩn | `EntityManager`, `@Entity`, JPQL, Criteria |
+| Jakarta Persistence | Standard specification + API | `EntityManager`, `@Entity`, JPQL, Criteria |
 | Hibernate ORM | Persistence provider + ORM framework | `Session`, HQL, Hibernate annotations, dirty checking implementation |
 | Spring Data JPA | Spring repository abstraction | `JpaRepository`, derived queries, `@Query`, projections, Specifications |
 
-Một dự án thường dùng cả ba:
+A project typically uses all three:
 
-- Source code có thể import `jakarta.persistence.EntityManager`.
-- Spring Data JPA tạo repository proxy và gọi persistence infrastructure.
-- Hibernate triển khai `EntityManager` và phát SQL qua JDBC.
-- Database thực hiện SQL và trả kết quả.
+- Source code may import `jakarta.persistence.EntityManager`.
+- Spring Data JPA creates repository proxies and calls the persistence infrastructure.
+- Hibernate implements `EntityManager` and emits SQL through JDBC.
+- The database executes the SQL and returns results.
 
-Không có xung đột trong việc sử dụng cả ba; vấn đề là **gán nhầm một behavior cho sai layer**.
+There is no conflict in using all three; the problem is **attributing a behavior to the wrong layer**.
 
-## 3. Jakarta Persistence là specification
+## 3. Jakarta Persistence Is a Specification
 
-Jakarta Persistence (trước đây là Java Persistence API/JPA) quy định contract cho persistence trong Java enterprise applications.
+Jakarta Persistence (formerly Java Persistence API/JPA) defines the contract for persistence in Java enterprise applications.
 
-Nó định nghĩa các khái niệm như:
+It defines concepts such as:
 
-- Entity và entity identity.
+- Entities and entity identity.
 - Mapping annotations.
 - Persistence context.
-- `EntityManager` và lifecycle operations.
-- JPQL và Criteria API.
-- Relationships, cascading và fetch types.
+- `EntityManager` and lifecycle operations.
+- JPQL and Criteria API.
+- Relationships, cascading, and fetch types.
 - Locking/versioning.
 - Persistence unit/provider integration.
-- Một số transaction và cache contracts.
+- Certain transaction and cache contracts.
 
-Specification không tự kết nối database hoặc tự thực thi SQL. Ứng dụng cần một **provider** triển khai API đó.
+A specification does not connect to a database or execute SQL on its own. An application needs a **provider** that implements that API.
 
-Tài liệu specification mô tả behavior chuẩn mà provider tương thích phải đáp ứng. Nếu một behavior chỉ xuất hiện trong Hibernate Javadocs, không nên gọi nó là “JPA standard” nếu chưa có trong Jakarta Persistence spec.
+The specification documentation describes the standard behavior that a compliant provider must satisfy. If a behavior only appears in Hibernate Javadocs, it should not be called a "JPA standard" if it is not part of the Jakarta Persistence spec.
 
-## 4. Hibernate ORM là persistence provider
+## 4. Hibernate ORM Is a Persistence Provider
 
-Hibernate ORM triển khai Jakarta Persistence interfaces và cung cấp ORM engine.
+Hibernate ORM implements the Jakarta Persistence interfaces and provides an ORM engine.
 
-Nó đảm nhiệm:
+It handles:
 
-- Mapping Java object với relational tables.
+- Mapping Java objects to relational tables.
 - Persistence Context/Session implementation.
-- Entity hydration và dirty checking.
-- SQL generation theo dialect.
+- Entity hydration and dirty checking.
+- Dialect-specific SQL generation.
 - Flush/action queue.
 - JDBC integration.
 - Caching integration.
-- HQL query engine và các extensions.
-- Provider-specific annotations, APIs và events.
+- HQL query engine and extensions.
+- Provider-specific annotations, APIs, and events.
 
-Khi dùng Hibernate làm provider, gọi:
+When using Hibernate as the provider, calling:
 
 ~~~java
 EntityManager entityManager = ...;
 ~~~
 
-thường vẫn đang sử dụng Hibernate ở bên dưới nếu persistence unit được cấu hình với Hibernate. Nhưng `EntityManager` là API Jakarta Persistence; nó không trở thành một API Hibernate chỉ vì provider là Hibernate.
+usually still uses Hibernate underneath if the persistence unit is configured with Hibernate. However, `EntityManager` is a Jakarta Persistence API; it does not become a Hibernate API just because the provider is Hibernate.
 
-## 5. Spring Data JPA là repository abstraction
+## 5. Spring Data JPA Is a Repository Abstraction
 
-Spring Data JPA giúp định nghĩa repository interfaces:
+Spring Data JPA helps define repository interfaces:
 
 ~~~java
 public interface OrderRepository
@@ -123,11 +123,11 @@ public interface OrderRepository
 }
 ~~~
 
-Bạn khai báo method; Spring Data tạo implementation/proxy và sử dụng Jakarta Persistence để thực hiện query.
+You declare methods; Spring Data creates the implementation/proxy and uses Jakarta Persistence to execute queries.
 
-Spring Data JPA không tự định nghĩa một entity lifecycle thay thế JPA. Nó dựa vào `EntityManager`, persistence provider, transaction manager và database configuration của ứng dụng.
+Spring Data JPA does not define an alternative entity lifecycle to replace JPA. It relies on `EntityManager`, the persistence provider, the transaction manager, and the application's database configuration.
 
-Nếu Hibernate là provider, đường gọi thường có dạng:
+If Hibernate is the provider, the call path typically looks like:
 
 ~~~text
 Controller
@@ -140,23 +140,23 @@ Controller
                           -> Database
 ~~~
 
-## 6. Tên “JPA” trong Spring Data JPA không có nghĩa provider là Hibernate
+## 6. The Name "JPA" in Spring Data JPA Does Not Mean the Provider Is Hibernate
 
-Spring Data JPA được thiết kế quanh Jakarta Persistence. Provider có thể là Hibernate hoặc một implementation tương thích khác, tùy cấu hình và dependency.
+Spring Data JPA is designed around Jakarta Persistence. The provider can be Hibernate or another compatible implementation, depending on configuration and dependencies.
 
-Do đó:
+Therefore:
 
-- `JpaRepository` không phải `HibernateRepository`.
-- `@Query` của Spring Data JPA không phải annotation Hibernate.
-- `EntityManager` không phải `Session`.
-- Một query JPQL hợp lệ theo specification nên có portability tốt hơn HQL-specific query.
-- Một Hibernate extension có thể được dùng trong ứng dụng Spring Data JPA, nhưng đó là lựa chọn provider-specific.
+- `JpaRepository` is not `HibernateRepository`.
+- Spring Data JPA's `@Query` is not a Hibernate annotation.
+- `EntityManager` is not `Session`.
+- A specification-compliant JPQL query generally has better portability than an HQL-specific query.
+- A Hibernate extension can be used in a Spring Data JPA application, but that is a provider-specific choice.
 
-Nếu đổi provider, các phần dựa vào Hibernate-specific behavior có thể cần thay đổi; repository abstraction không xóa khác biệt giữa providers.
+If you switch providers, parts that rely on Hibernate-specific behavior may need to change; the repository abstraction does not erase differences between providers.
 
-## 7. Ví dụ dependency trong Spring Boot
+## 7. Dependency Example in Spring Boot
 
-Trong Spring Boot 3.x, dependency thường được khai báo qua starter:
+In Spring Boot 3.x, dependencies are typically declared via a starter:
 
 ~~~kotlin
 dependencies {
@@ -165,15 +165,15 @@ dependencies {
 }
 ~~~
 
-Starter Data JPA kéo các thành phần cần thiết của Spring Data JPA và một provider mặc định theo dependency management của Spring Boot, thường là Hibernate ORM.
+The Data JPA starter pulls in the required Spring Data JPA components and a default provider managed by Spring Boot's dependency management, usually Hibernate ORM.
 
-Không nên tự thêm một Hibernate version ngẫu nhiên chỉ vì muốn “dùng Hibernate mới”. Spring Boot BOM quản lý bộ version tương thích. Nếu override provider version, cần xác minh Spring Data, Jakarta Persistence API, bytecode enhancement, dialect và driver tương thích.
+Do not manually add an arbitrary Hibernate version just because you want to "use a newer Hibernate." The Spring Boot BOM manages a compatible set of versions. If you override the provider version, you must verify compatibility across Spring Data, Jakarta Persistence API, bytecode enhancement, dialect, and driver.
 
-Với Maven, nguyên tắc tương tự: dùng parent/BOM của Spring Boot và chỉ override version khi có lý do cùng ma trận kiểm chứng.
+With Maven, the same principle applies: use the Spring Boot parent/BOM and only override versions when you have a clear reason and a verified compatibility matrix.
 
-## 8. Tại sao không nên ghép version tùy tiện?
+## 8. Why Shouldn't Versions Be Mixed Arbitrarily?
 
-Một runtime có nhiều dependency liên quan:
+A runtime involves many related dependencies:
 
 ~~~text
 Spring Boot
@@ -187,49 +187,49 @@ Spring Boot
   +-- Transaction manager
 ~~~
 
-Một version mismatch có thể gây:
+A version mismatch can cause:
 
 - `NoSuchMethodError`.
 - `ClassNotFoundException`.
 - `NoClassDefFoundError`.
 - Linkage errors.
-- Annotation/API không tồn tại.
-- Behavior khác giữa compile time và runtime.
-- Boot auto-configuration không tương thích.
+- Missing annotations/APIs.
+- Different behavior between compile time and runtime.
+- Incompatible Boot auto-configuration.
 
-Khi gặp lỗi, xem dependency tree và BOM trước khi thêm một JAR thủ công. Đừng sửa lỗi bằng cách kéo thêm một phiên bản `jakarta.persistence-api` tùy ý vào runtime nếu provider đã quản lý dependency đó.
+When encountering errors, inspect the dependency tree and BOM before adding a JAR manually. Do not fix errors by pulling an arbitrary version of `jakarta.persistence-api` into the runtime if the provider already manages that dependency.
 
-## 9. javax.persistence và jakarta.persistence
+## 9. javax.persistence and jakarta.persistence
 
-Trước Jakarta EE 9, JPA API dùng package:
+Before Jakarta EE 9, the JPA API used the package:
 
 ~~~java
 import javax.persistence.Entity;
 import javax.persistence.EntityManager;
 ~~~
 
-Từ Jakarta Persistence, package chuyển thành:
+Starting with Jakarta Persistence, the package changed to:
 
 ~~~java
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 ~~~
 
-Đây là thay đổi namespace lớn trong hệ sinh thái Java EE/Jakarta EE. Nó không chỉ là đổi tên một dependency; bytecode references và libraries phải tương thích với namespace tương ứng.
+This is a major namespace change across the Java EE/Jakarta EE ecosystem. It is not merely renaming a dependency; bytecode references and libraries must be compatible with the corresponding namespace.
 
-Bối cảnh thường gặp:
+Common contexts:
 
-| Stack | Namespace thường dùng |
+| Stack | Commonly used namespace |
 |---|---|
 | Spring Boot 2.x + Hibernate 5.x | `javax.persistence` |
 | Spring Boot 3.x + Hibernate 6.x | `jakarta.persistence` |
-| Spring Boot 4.x / stack mới hơn | Theo Jakarta namespace và compatibility matrix tương ứng |
+| Spring Boot 4.x / newer stacks | According to the Jakarta namespace and corresponding compatibility matrix |
 
-Bảng là định hướng lịch sử/phổ biến, không thay release notes của từng version. Hibernate 5.6 có các artifacts/biến thể Jakarta trong giai đoạn chuyển tiếp; không gom mọi Hibernate 5.x thành một quy tắc tuyệt đối.
+This table is a historical/common orientation, not a substitute for release notes of each version. Hibernate 5.6 had Jakarta artifacts/variants during the transition period; do not lump every Hibernate 5.x version into a single absolute rule.
 
-## 10. Không trộn hai namespace trong cùng persistence model
+## 10. Do Not Mix Two Namespaces in the Same Persistence Model
 
-Sai lầm:
+Mistake:
 
 ~~~java
 import javax.persistence.Entity;
@@ -242,20 +242,20 @@ public class Customer {
 }
 ~~~
 
-Các annotations có thể là hai class khác nhau dù tên đơn giản giống nhau. Provider có thể không nhận diện mapping như mong đợi hoặc runtime có lỗi tương thích.
+These annotations can be two different classes even though their simple names match. The provider may fail to recognize the mapping as expected or throw compatibility errors at runtime.
 
-Khi migrate:
+When migrating:
 
-1. Chọn một stack version tương thích.
-2. Đổi imports nhất quán.
-3. Nâng các thư viện tích hợp cùng namespace.
-4. Kiểm tra validation/provider/transaction APIs.
-5. Chạy compile và integration tests trên database thực tế.
-6. Không giữ song song hai persistence APIs chỉ để “cho compile qua” nếu runtime không hỗ trợ.
+1. Choose a compatible stack version.
+2. Update imports consistently.
+3. Upgrade integrated libraries to the same namespace.
+4. Check validation/provider/transaction APIs.
+5. Run compilation and integration tests against a real database.
+6. Do not keep two persistence APIs in parallel just to "make it compile" if the runtime does not support them.
 
-## 11. Annotation nào thuộc Jakarta Persistence?
+## 11. Which Annotations Belong to Jakarta Persistence?
 
-Ví dụ các annotations chuẩn:
+Examples of standard annotations:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -272,9 +272,9 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.EnumType;
 ~~~
 
-Các annotations này mô tả mapping và lifecycle theo specification.
+These annotations describe mapping and lifecycle according to the specification.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -293,11 +293,11 @@ public class Order {
 }
 ~~~
 
-Hibernate là provider thực thi mapping đó, nhưng annotation contract thuộc Jakarta Persistence.
+Hibernate is the provider that executes that mapping, but the annotation contract belongs to Jakarta Persistence.
 
-## 12. Annotation nào thuộc Hibernate?
+## 12. Which Annotations Belong to Hibernate?
 
-Một số ví dụ provider-specific:
+Some provider-specific examples:
 
 ~~~java
 import org.hibernate.annotations.Filter;
@@ -309,9 +309,9 @@ import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.Formula;
 ~~~
 
-Các annotation này mở rộng khả năng mapping/query của Hibernate và không tự động portable sang provider khác.
+These annotations extend Hibernate's mapping/query capabilities and are not automatically portable to another provider.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -322,13 +322,13 @@ public class Document {
 }
 ~~~
 
-`@SQLRestriction` là Hibernate-specific; một JPA provider khác không bắt buộc hiểu annotation này.
+`@SQLRestriction` is Hibernate-specific; another JPA provider is not required to understand this annotation.
 
-Nếu application dùng extension, hãy ghi nhận provider requirement trong architecture/dependency docs và test khi nâng Hibernate.
+If the application uses extensions, document the provider requirement in architecture/dependency docs and test when upgrading Hibernate.
 
-## 13. Annotation nào thuộc Spring Data JPA?
+## 13. Which Annotations Belong to Spring Data JPA?
 
-Ví dụ:
+Examples:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -339,7 +339,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.domain.Specification;
 ~~~
 
-`@Query` ở đây là Spring Data JPA annotation, dù nội dung chuỗi thường là JPQL:
+`@Query` here is a Spring Data JPA annotation, even though the string content is usually JPQL:
 
 ~~~java
 @Query("""
@@ -350,11 +350,11 @@ import org.springframework.data.jpa.domain.Specification;
 List<Order> findOrders(@Param("status") OrderStatus status);
 ~~~
 
-Spring Data đọc annotation, tạo query thông qua persistence infrastructure, và Hibernate thực thi nếu là provider.
+Spring Data reads the annotation, creates the query through the persistence infrastructure, and Hibernate executes it if Hibernate is the provider.
 
-Không nhầm `org.springframework.data.jpa.repository.Query` với HQL engine API hoặc Jakarta Persistence `Query` interface.
+Do not confuse `org.springframework.data.jpa.repository.Query` with the HQL engine API or the Jakarta Persistence `Query` interface.
 
-## 14. EntityManager và Session
+## 14. EntityManager and Session
 
 Jakarta Persistence:
 
@@ -368,21 +368,21 @@ Hibernate:
 Session session;
 ~~~
 
-`EntityManager` là interface chuẩn. Hibernate `Session` là API native của Hibernate và cung cấp các chức năng tương ứng cùng nhiều extension.
+`EntityManager` is the standard interface. Hibernate `Session` is Hibernate's native API and provides corresponding functionality along with many extensions.
 
-Khi dùng Hibernate provider, có thể unwrap:
+When using the Hibernate provider, you can unwrap it:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-Hoặc kiểm tra provider-specific access qua API phù hợp. `unwrap()` là cách explicit để chuyển từ abstraction sang provider API.
+Or check provider-specific access through the appropriate API. `unwrap()` is the explicit way to transition from the abstraction to the provider API.
 
-Không cast trực tiếp implementation class nội bộ của Hibernate từ `EntityManager`; implementation classes có thể đổi giữa versions.
+Do not cast directly to an internal Hibernate implementation class from `EntityManager`; implementation classes can change between versions.
 
-## 15. Dùng EntityManager khi cần portability
+## 15. Use EntityManager When Portability Is Needed
 
-Ví dụ chuẩn:
+Standard example:
 
 ~~~java
 @Transactional
@@ -397,15 +397,15 @@ public void renameCustomer(Long id, String name) {
 }
 ~~~
 
-Các thao tác `find`, `persist`, `remove`, `flush`, `clear`, `detach`, `merge` là API Jakarta Persistence.
+Operations such as `find`, `persist`, `remove`, `flush`, `clear`, `detach`, and `merge` are Jakarta Persistence APIs.
 
-Nếu application chỉ cần những contract chuẩn, dùng `EntityManager` giúp giảm phụ thuộc trực tiếp vào Hibernate. Nhưng provider vẫn quyết định SQL, dialect và một số behavior implementation.
+If the application only needs standard contracts, using `EntityManager` helps reduce direct coupling to Hibernate. However, the provider still determines SQL, dialect, and certain implementation behaviors.
 
-Portability không có nghĩa mọi database/query plan đều giống nhau; nó chỉ giới hạn mức độ phụ thuộc vào provider-specific APIs.
+Portability does not mean every database/query plan is identical; it only limits the degree of dependency on provider-specific APIs.
 
-## 16. Dùng Session khi cần tính năng Hibernate-specific
+## 16. Use Session When Hibernate-Specific Features Are Needed
 
-Ví dụ HQL/Session API:
+HQL/Session API example:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -418,7 +418,7 @@ List<Order> orders = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Hibernate `Session` có API riêng cho:
+Hibernate `Session` has its own APIs for:
 
 - HQL selection/mutation queries.
 - Scrollable results.
@@ -427,15 +427,15 @@ Hibernate `Session` có API riêng cho:
 - Hibernate-specific lock/fetch/cache controls.
 - Session event and statistics integration.
 
-Không có lý do phải unwrap Session cho mọi query CRUD đơn giản. Chỉ dùng khi tính năng cụ thể cần Hibernate API hoặc khi kiến trúc dự án chủ đích gắn với Hibernate.
+There is no reason to unwrap `Session` for every simple CRUD query. Only use it when a specific feature requires the Hibernate API or when the project architecture intentionally commits to Hibernate.
 
-## 17. JPQL và HQL có quan hệ gì?
+## 17. How Are JPQL and HQL Related?
 
-**JPQL** là query language được Jakarta Persistence specification định nghĩa. Nó query entity model, không query table/column SQL trực tiếp.
+**JPQL** is the query language defined by the Jakarta Persistence specification. It queries the entity model, not SQL tables/columns directly.
 
-**HQL** là Hibernate Query Language. Hibernate hỗ trợ HQL và trong các phiên bản hiện đại mở rộng/cập nhật language features; JPQL là tập con/compatibility target quan trọng trong các trường hợp phù hợp.
+**HQL** is Hibernate Query Language. Hibernate supports HQL and in modern versions extends/updates language features; JPQL is an important subset/compatibility target in applicable cases.
 
-Ví dụ JPQL phổ biến:
+Common JPQL example:
 
 ~~~java
 select o
@@ -444,11 +444,11 @@ where o.status = :status
 order by o.createdAt desc
 ~~~
 
-Query này thường chạy trên các JPA providers tương thích.
+This query generally runs on compliant JPA providers.
 
-Hibernate HQL có thể hỗ trợ thêm features không có trong JPQL version mà ứng dụng target. Khi sử dụng extension, query không còn portable như JPQL chuẩn.
+Hibernate HQL may support additional features not present in the JPQL version targeted by the application. When using extensions, the query is no longer as portable as standard JPQL.
 
-## 18. JPQL query entity, không query table
+## 18. JPQL Queries Entities, Not Tables
 
 JPQL:
 
@@ -458,7 +458,7 @@ from Customer c
 where c.email = :email
 ~~~
 
-Dùng entity name và persistent attributes (`Customer`, `email`).
+It uses the entity name and persistent attributes (`Customer`, `email`).
 
 SQL:
 
@@ -468,11 +468,11 @@ FROM customer c
 WHERE c.email = ?;
 ~~~
 
-Hibernate chuyển JPQL/HQL sang SQL theo mapping/dialect.
+Hibernate translates JPQL/HQL to SQL according to the mapping/dialect.
 
-Không viết tên table/column SQL trong JPQL trừ khi đó là native query. Một lỗi phổ biến là dùng `customer` thay `Customer` hoặc `email_address` thay property `email`.
+Do not write SQL table/column names in JPQL unless it is a native query. A common mistake is using `customer` instead of `Customer` or `email_address` instead of the `email` property.
 
-## 19. Native SQL là một layer khác
+## 19. Native SQL Is a Different Layer
 
 Jakarta Persistence:
 
@@ -482,21 +482,21 @@ List<?> rows = entityManager.createNativeQuery(
 ).getResultList();
 ~~~
 
-Đây là SQL do ứng dụng viết. Database/dialect chịu trách nhiệm parse và thực thi. ORM có thể map result theo cấu hình, nhưng native SQL không được tự chuyển thành JPQL.
+This is SQL written by the application. The database/dialect is responsible for parsing and executing it. The ORM can map results according to configuration, but native SQL is not automatically converted into JPQL.
 
-Native SQL hữu ích khi cần:
+Native SQL is useful when you need:
 
-- Window functions/CTEs hoặc DB-specific syntax.
+- Window functions/CTEs or DB-specific syntax.
 - Stored procedures.
 - Vendor-specific hints.
-- Bulk operations đặc thù.
-- Reporting/query tuning cần kiểm soát SQL.
+- Specialized bulk operations.
+- Reporting/query tuning requiring SQL control.
 
-Đổi lại, code phụ thuộc schema/dialect rõ hơn và phải tự xử lý predicates, tenant/security, soft delete, result mapping và cache synchronization phù hợp.
+In return, code depends more explicitly on schema/dialect and must manually handle predicates, tenant/security filters, soft deletes, result mapping, and appropriate cache synchronization.
 
-## 20. Criteria API thuộc Jakarta Persistence
+## 20. Criteria API Belongs to Jakarta Persistence
 
-Criteria API cho phép tạo query bằng object model:
+The Criteria API allows building queries via an object model:
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -511,11 +511,11 @@ List<Order> result =
     entityManager.createQuery(cq).getResultList();
 ~~~
 
-Đây là Jakarta Persistence Criteria API. Hibernate triển khai query engine và có extensions riêng tùy version.
+This is the Jakarta Persistence Criteria API. Hibernate implements the query engine and has its own extensions depending on version.
 
-Criteria hữu ích khi query structure động, nhưng string-based attribute paths vẫn có thể lỗi runtime. Static metamodel generation có thể tăng type safety.
+Criteria is useful when the query structure is dynamic, though string-based attribute paths can still fail at runtime. Static metamodel generation can increase type safety.
 
-## 21. Spring Data query derivation không phải JPQL parser do Hibernate cung cấp
+## 21. Spring Data Query Derivation Is Not a JPQL Parser Provided by Hibernate
 
 Method:
 
@@ -526,9 +526,9 @@ List<Order> findByStatusAndCustomerId(
 );
 ~~~
 
-Spring Data phân tích method name và xây dựng query theo repository metadata/property paths. Hibernate không tự parse method name đó.
+Spring Data parses the method name and builds the query according to repository metadata/property paths. Hibernate does not parse that method name itself.
 
-Các bước khái niệm:
+Conceptual steps:
 
 ~~~text
 findByStatusAndCustomerId(...)
@@ -542,9 +542,9 @@ EntityManager / query API
 Hibernate provider generates SQL
 ~~~
 
-Nếu method name dài, ambiguous hoặc query phức tạp, dùng `@Query`, Specification hoặc custom repository implementation.
+If the method name becomes long, ambiguous, or the query is complex, use `@Query`, `Specification`, or a custom repository implementation.
 
-## 22. JpaRepository là interface, không phải implementation ORM
+## 22. JpaRepository Is an Interface, Not an ORM Implementation
 
 ~~~java
 public interface OrderRepository
@@ -552,50 +552,50 @@ public interface OrderRepository
 }
 ~~~
 
-Spring Data tạo proxy và cung cấp implementation cho các repository operations. Một implementation phổ biến trong Spring Data JPA là `SimpleJpaRepository`, nhưng details có thể đổi theo version/configuration.
+Spring Data creates a proxy and supplies implementations for repository operations. A common implementation in Spring Data JPA is `SimpleJpaRepository`, though details can change by version/configuration.
 
-Nó dùng `EntityManager` để thực hiện persistence operations. Hibernate chỉ tham gia nếu Hibernate được cấu hình làm provider.
+It uses `EntityManager` to perform persistence operations. Hibernate only participates if Hibernate is configured as the provider.
 
-Bạn có thể viết custom repository fragment để dùng Criteria, native SQL, Hibernate Session hoặc JDBC khi cần.
+You can write custom repository fragments to use Criteria, native SQL, Hibernate `Session`, or JDBC when needed.
 
-## 23. `save()` không phải Hibernate `persist()` đồng nghĩa trong mọi trường hợp
+## 23. `save()` Is Not Synonymous with Hibernate `persist()` in Every Case
 
-Spring Data JPA `save(entity)` thường quyết định entity mới hay đã tồn tại dựa trên new-state detection, rồi gọi:
+Spring Data JPA's `save(entity)` typically decides whether an entity is new or already exists based on new-state detection, then calls:
 
-- `EntityManager.persist(entity)` nếu được nhận diện là mới.
-- `EntityManager.merge(entity)` nếu được nhận diện là đã tồn tại/detached.
+- `EntityManager.persist(entity)` if identified as new.
+- `EntityManager.merge(entity)` if identified as existing/detached.
 
-Do đó, `save()` là abstraction Spring Data, không phải tên khác của `Session.persist()`.
+Therefore, `save()` is a Spring Data abstraction, not another name for `Session.persist()`.
 
-Với `merge()`:
+With `merge()`:
 
 ~~~java
 Order managed = entityManager.merge(detachedOrder);
 ~~~
 
-Object trả về là managed instance. Object truyền vào không nhất thiết trở thành managed.
+The returned object is the managed instance. The passed-in object does not necessarily become managed.
 
-Khi dùng Spring Data:
+When using Spring Data:
 
 ~~~java
 Order saved = repository.save(detachedOrder);
 ~~~
 
-nếu tiếp tục thao tác, dùng return value. Đừng giả định `save()` luôn INSERT hoặc luôn UPDATE.
+if you continue operating on it, use the return value. Do not assume `save()` always issues an INSERT or always issues an UPDATE.
 
-## 24. `saveAndFlush()` cũng không phải commit
+## 24. `saveAndFlush()` Is Also Not a Commit
 
 ~~~java
 Order saved = repository.saveAndFlush(order);
 ~~~
 
-Method này lưu và yêu cầu flush Persistence Context qua `EntityManager`. Nó không nhất thiết commit transaction.
+This method saves and requests a flush of the Persistence Context via `EntityManager`. It does not necessarily commit the transaction.
 
-Nếu transaction còn được quản lý bởi outer `@Transactional`, commit diễn ra ở boundary của transaction đó. Sau flush, constraint errors có thể xuất hiện; transaction vẫn có thể rollback sau đó.
+If the transaction is still managed by an outer `@Transactional`, the commit occurs at that transaction's boundary. After flush, constraint errors may appear; the transaction can still roll back afterward.
 
-Không gọi `saveAndFlush()` sau mọi `save()` như một thói quen; flush quá thường xuyên có thể giảm batching và tăng round trips.
+Do not call `saveAndFlush()` after every `save()` out of habit; flushing too frequently can reduce batching and increase round trips.
 
-## 25. Transaction `@Transactional` có thể thuộc Spring hoặc Jakarta
+## 25. `@Transactional` Can Belong to Spring or Jakarta
 
 Spring:
 
@@ -609,13 +609,13 @@ Jakarta Transactions:
 import jakarta.transaction.Transactional;
 ~~~
 
-Cả hai annotations có thể được Spring hỗ trợ trong các cấu hình tương ứng, nhưng chúng thuộc hai API khác nhau và có attributes/semantics khác nhau. Spring `@Transactional` có nhiều options riêng như propagation, isolation, timeout và rollback rules.
+Both annotations may be supported by Spring in corresponding configurations, but they belong to two different APIs and have different attributes/semantics. Spring `@Transactional` has many of its own options such as propagation, isolation, timeout, and rollback rules.
 
-Đừng import nhầm annotation chỉ vì tên giống nhau. Trong ứng dụng Spring truyền thống, chọn Spring transaction annotation theo conventions của project.
+Do not import the wrong annotation just because their names are identical. In a traditional Spring application, choose the Spring transaction annotation following project conventions.
 
-## 26. Transaction boundary không nằm ở mỗi repository call
+## 26. Transaction Boundaries Do Not Sit at Every Repository Call
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -633,46 +633,46 @@ public class OrderService {
 }
 ~~~
 
-Hai repository calls thường tham gia cùng transaction đã mở bởi service proxy, nếu transaction manager và propagation phù hợp.
+Both repository calls typically participate in the same transaction opened by the service proxy, assuming appropriate transaction manager and propagation settings.
 
-Không cần mỗi repository method commit riêng. `@Transactional` trên service thường biểu đạt unit of work rõ hơn khi nhiều repositories phải cùng atomic.
+Each repository method does not need to commit separately. `@Transactional` on the service usually expresses the unit of work more clearly when multiple repositories must be atomic together.
 
-## 27. Repository methods có thể có transaction defaults
+## 27. Repository Methods May Have Transaction Defaults
 
-Spring Data JPA repository base methods thường có transaction configuration phù hợp cho read/write operations theo framework defaults. Nhưng query methods tự khai báo không nên được giả định có cùng transaction semantics trong mọi trường hợp.
+Spring Data JPA base repository methods typically have appropriate transaction configuration for read/write operations according to framework defaults. However, custom-declared query methods should not be assumed to have identical transaction semantics in all cases.
 
-Best practice:
+Best practices:
 
-- Đặt transaction boundary theo use case/service.
-- Chỉ dùng read-only transaction cho read workflows phù hợp.
-- Hiểu propagation khi repository được gọi từ transaction outer.
-- Không để remote HTTP call dài bên trong transaction DB nếu không cần.
-- Kiểm tra commit/rollback ở đúng proxy boundary.
+- Place the transaction boundary at the use case/service level.
+- Only use read-only transactions for appropriate read workflows.
+- Understand propagation when a repository is called from an outer transaction.
+- Do not keep long remote HTTP calls inside a DB transaction unless necessary.
+- Verify commit/rollback at the proper proxy boundary.
 
-`@Transactional(readOnly=true)` là hint/configuration cho transaction integration; không tự đảm bảo DB không thể ghi hoặc entity không thể bị sửa trong Java.
+`@Transactional(readOnly=true)` is a hint/configuration for transaction integration; it does not by itself guarantee the DB cannot be written to or that entities cannot be mutated in Java.
 
-## 28. Dirty checking thuộc persistence provider
+## 28. Dirty Checking Belongs to the Persistence Provider
 
-Jakarta Persistence quy định managed entity state được đồng bộ với database trong lifecycle của persistence context. Hibernate thực thi dirty checking bằng cơ chế nội bộ của nó.
+Jakarta Persistence specifies that managed entity state is synchronized with the database during the persistence context lifecycle. Hibernate implements dirty checking using its internal mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
 public void rename(Long id) {
     Order order = entityManager.find(Order.class, id);
     order.setOrderNumber("ORD-NEW");
-    // Không bắt buộc gọi save() nếu entity vẫn managed.
+    // Calling save() is not required if the entity is still managed.
 }
 ~~~
 
-Spring Data `save()` không cần thiết để báo Hibernate rằng managed entity đã thay đổi. Flush/commit của persistence context sẽ đồng bộ theo provider semantics.
+Spring Data `save()` is not required to tell Hibernate that a managed entity has changed. Flush/commit of the persistence context will synchronize according to provider semantics.
 
-Nhưng nếu entity detached, thay đổi field không tự được flush. Cần merge hoặc load managed entity và áp dụng command.
+However, if the entity is detached, field changes are not automatically flushed. You need to merge or load a managed entity and apply the command.
 
-## 29. Cascade là mapping contract, không phải repository feature
+## 29. Cascade Is a Mapping Contract, Not a Repository Feature
 
-Jakarta Persistence định nghĩa:
+Jakarta Persistence defines:
 
 ~~~java
 @OneToMany(
@@ -683,9 +683,9 @@ Jakarta Persistence định nghĩa:
 private List<OrderLine> lines;
 ~~~
 
-Hibernate triển khai cascade/lifecycle behavior. Spring Data repository `save(order)` không tự định nghĩa cascade graph mới; nó dựa vào JPA provider và mapping.
+Hibernate implements the cascade/lifecycle behavior. The Spring Data repository `save(order)` does not define a new cascade graph on its own; it relies on the JPA provider and the mapping.
 
-Cần phân biệt:
+You need to distinguish:
 
 - `CascadeType.PERSIST`.
 - `CascadeType.MERGE`.
@@ -693,52 +693,52 @@ Cần phân biệt:
 - `orphanRemoval`.
 - Database FK `ON DELETE CASCADE`.
 
-Chúng không tương đương. Repository save không có nghĩa mọi child luôn được INSERT/UPDATE/DELETE theo ý muốn nếu mapping cascade sai.
+They are not equivalent. Repository `save` does not mean every child will always be INSERTed/UPDATEd/DELETEd as intended if the cascade mapping is wrong.
 
-## 30. FetchType LAZY/EAGER thuộc Jakarta Persistence mapping
+## 30. FetchType LAZY/EAGER Belongs to Jakarta Persistence Mapping
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-`FetchType` là JPA annotation enum. Provider quyết định cách thực hiện fetch theo contract và khả năng của nó.
+`FetchType` is a JPA annotation enum. The provider decides how to execute fetching according to its contract and capabilities.
 
-Hibernate dùng proxies/bytecode enhancement/SQL strategies để triển khai lazy loading. Spring Data có thể thêm fetch plan qua EntityGraph hoặc query definition.
+Hibernate uses proxies/bytecode enhancement/SQL strategies to implement lazy loading. Spring Data can add a fetch plan via `EntityGraph` or query definitions.
 
-`EAGER` không có nghĩa luôn JOIN trong một SQL. Provider có thể thực hiện secondary selects. `LAZY` cũng không đảm bảo mọi provider/association/field behave giống hệt. Hãy đo SQL và kiểm tra đúng mapping/version.
+`EAGER` does not mean it will always JOIN in a single SQL statement. The provider may issue secondary selects. `LAZY` also does not guarantee that every provider/association/field behaves identically. Measure actual SQL and inspect the exact mapping/version.
 
-## 31. EntityGraph là Jakarta Persistence API, Spring Data có thể khai báo
+## 31. EntityGraph Is a Jakarta Persistence API; Spring Data Can Declare It
 
-Jakarta Persistence có `@NamedEntityGraph`/`EntityGraph` API. Spring Data JPA cung cấp annotation repository `@EntityGraph` để áp dụng fetch graph cho query methods.
+Jakarta Persistence has `@NamedEntityGraph`/`EntityGraph` APIs. Spring Data JPA provides the repository `@EntityGraph` annotation to apply a fetch graph to query methods.
 
-Ví dụ:
+Example:
 
 ~~~java
 @EntityGraph(attributePaths = {"customer", "lines"})
 Optional<Order> findWithDetailsById(Long id);
 ~~~
 
-Annotation trên repository thuộc Spring Data JPA; entity graph concept/API thuộc Jakarta Persistence; Hibernate thực hiện SQL fetch.
+The annotation on the repository belongs to Spring Data JPA; the entity graph concept/API belongs to Jakarta Persistence; Hibernate performs the SQL fetch.
 
-Đây là ví dụ điển hình ba layers cùng tham gia một feature. Không gọi toàn bộ annotation đó là Hibernate annotation.
+This is a classic example of three layers participating in one feature. Do not call the entire annotation a Hibernate annotation.
 
-## 32. Cache: specification contract và provider behavior
+## 32. Cache: Specification Contract and Provider Behavior
 
-Jakarta Persistence có cache-related APIs/hints ở mức chuẩn. Hibernate cung cấp second-level/query cache integration và cache concurrency strategies riêng. Spring Data JPA không tạo một cache engine thay thế Hibernate.
+Jakarta Persistence has cache-related APIs/hints at the standard level. Hibernate provides second-level/query cache integration and its own cache concurrency strategies. Spring Data JPA does not create a replacement cache engine for Hibernate.
 
-Khi debug cache:
+When debugging caching:
 
-- Xác định L1 Persistence Context.
-- Xác định JPA shared cache settings.
-- Xác định Hibernate L2/query cache settings.
-- Xác định cache provider (nếu dùng).
-- Kiểm tra transaction isolation và invalidation.
-- Xác định repository/query cache behavior.
+- Identify the L1 Persistence Context.
+- Identify JPA shared cache settings.
+- Identify Hibernate L2/query cache settings.
+- Identify the cache provider (if used).
+- Check transaction isolation and invalidation.
+- Identify repository/query cache behavior.
 
-Không nhầm Spring Cache (`@Cacheable`) với Hibernate L2 cache. Spring Cache thường cache method result theo key; Hibernate L2 cache cache entity/collection state theo provider mapping. Chúng có lifecycle và consistency concerns khác nhau.
+Do not confuse Spring Cache (`@Cacheable`) with Hibernate L2 cache. Spring Cache typically caches method results by key; Hibernate L2 cache caches entity/collection state according to provider mapping. They have different lifecycles and consistency concerns.
 
-## 33. `@Cacheable` có thể là hai annotation khác nhau
+## 33. `@Cacheable` Can Be Two Different Annotations
 
 Jakarta Persistence:
 
@@ -752,12 +752,12 @@ Spring Cache:
 import org.springframework.cache.annotation.Cacheable;
 ~~~
 
-Hai annotation cùng tên nhưng package và mục đích khác:
+Two annotations share the same name but have different packages and purposes:
 
-- JPA `@Cacheable` điều khiển entity participation trong shared cache semantics.
-- Spring `@Cacheable` cache kết quả method invocation qua Spring Cache abstraction.
+- JPA `@Cacheable` controls entity participation in shared cache semantics.
+- Spring `@Cacheable` caches method invocation results via the Spring Cache abstraction.
 
-Hibernate còn có:
+Hibernate also has:
 
 ~~~java
 @org.hibernate.annotations.Cache(
@@ -765,11 +765,11 @@ Hibernate còn có:
 )
 ~~~
 
-Đây là Hibernate-specific second-level cache mapping. Luôn kiểm tra import khi code có nhiều annotations cùng tên.
+This is Hibernate-specific second-level cache mapping. Always check imports when code has multiple annotations with the same name.
 
-## 34. Filter và soft delete là ví dụ provider extension
+## 34. Filters and Soft Delete Are Examples of Provider Extensions
 
-Jakarta Persistence không định nghĩa Hibernate `@Filter` hoặc `@SQLRestriction`.
+Jakarta Persistence does not define Hibernate `@Filter` or `@SQLRestriction`.
 
 ~~~java
 @FilterDef(
@@ -792,13 +792,13 @@ class Document {
 }
 ~~~
 
-Đây là Hibernate annotations. Spring Data JPA repository có thể query các entities này, nhưng behavior đến từ provider mapping và SQL generation.
+These are Hibernate annotations. A Spring Data JPA repository can query these entities, but the behavior comes from provider mapping and SQL generation.
 
-Nếu cần portability, cân nhắc JPQL predicates, Specifications, DB views hoặc application-level repository contracts. Nếu cần Hibernate feature, ghi rõ provider dependency và test mọi loading paths.
+If portability is needed, consider JPQL predicates, Specifications, DB views, or application-level repository contracts. If Hibernate features are needed, document the provider dependency and test all loading paths.
 
-## 35. `@SoftDelete` không phải Jakarta Persistence annotation
+## 35. `@SoftDelete` Is Not a Jakarta Persistence Annotation
 
-Hibernate ORM 6.4+ cung cấp:
+Hibernate ORM 6.4+ provides:
 
 ~~~java
 @SoftDelete(columnName = "deleted")
@@ -809,13 +809,13 @@ class Document {
 }
 ~~~
 
-Đây là Hibernate-specific soft-delete mapping. Spring Data `delete()` có thể gọi JPA `EntityManager.remove()` và Hibernate provider áp dụng soft-delete semantics theo mapping/version.
+This is a Hibernate-specific soft-delete mapping. Spring Data `delete()` may call JPA `EntityManager.remove()` and the Hibernate provider applies soft-delete semantics according to mapping/version.
 
-Nhưng bulk repository methods như `deleteAllInBatch()` có thể đi theo bulk DML path, không nhất thiết gọi entity removal từng row. Đừng giả định tất cả repository delete methods đều có cùng soft-delete behavior; test từng API.
+However, bulk repository methods such as `deleteAllInBatch()` may follow the bulk DML path and not necessarily invoke per-row entity removal. Do not assume all repository delete methods have the same soft-delete behavior; test each API.
 
-## 36. `@Modifying` là Spring Data JPA annotation
+## 36. `@Modifying` Is a Spring Data JPA Annotation
 
-Ví dụ:
+Example:
 
 ~~~java
 @Modifying
@@ -830,13 +830,13 @@ int archiveOldOrders(
 );
 ~~~
 
-`@Modifying` báo Spring Data rằng query method thực hiện mutation thay vì SELECT. Query body ở đây là JPQL và Hibernate thực thi thành SQL.
+`@Modifying` tells Spring Data that the query method performs a mutation rather than a SELECT. The query body here is JPQL, and Hibernate executes it as SQL.
 
-Bulk update bypasses per-entity dirty checking/callbacks và có thể làm persistence context stale. Spring Data cung cấp options như `clearAutomatically`/`flushAutomatically` trên `@Modifying` theo version. Hiểu đúng semantics trước khi bật; clear có thể detach các entities khác trong cùng context.
+Bulk updates bypass per-entity dirty checking/callbacks and can make the persistence context stale. Spring Data provides options like `clearAutomatically`/`flushAutomatically` on `@Modifying` depending on version. Understand the exact semantics before enabling them; `clear` can detach other entities in the same context.
 
-## 37. Specifications thuộc Spring Data JPA
+## 37. Specifications Belong to Spring Data JPA
 
-Spring Data JPA có `Specification<T>` để tạo predicate động dựa trên JPA Criteria:
+Spring Data JPA has `Specification<T>` to build dynamic predicates based on JPA Criteria:
 
 ~~~java
 public static Specification<Order> hasStatus(OrderStatus status) {
@@ -856,11 +856,11 @@ public interface OrderRepository
 }
 ~~~
 
-`Specification` là abstraction Spring Data; `CriteriaBuilder`, `Root`, `Predicate` là Jakarta Persistence API; Hibernate chuyển Criteria query thành SQL.
+`Specification` is a Spring Data abstraction; `CriteriaBuilder`, `Root`, and `Predicate` are Jakarta Persistence APIs; Hibernate translates the Criteria query into SQL.
 
-Không gọi Specification là Hibernate Criteria. Hibernate có các legacy/native query APIs riêng, nhưng Spring Data Specification thường xây trên JPA Criteria.
+Do not call `Specification` "Hibernate Criteria." Hibernate has its own legacy/native query APIs, whereas Spring Data `Specification` is typically built on JPA Criteria.
 
-## 38. Query derivation, @Query và HQL/JPQL
+## 38. Query Derivation, @Query, and HQL/JPQL
 
 Spring Data method:
 
@@ -876,7 +876,7 @@ Spring Data:
 @Query("select o from Order o where o.status = :status")
 ~~~
 
-Annotation Spring Data, query string thường là JPQL.
+Spring Data annotation, query string is usually JPQL.
 
 Hibernate:
 
@@ -884,7 +884,7 @@ Hibernate:
 session.createSelectionQuery("from Order o", Order.class)
 ~~~
 
-Hibernate Session API, query string HQL.
+Hibernate `Session` API, query string is HQL.
 
 Native SQL:
 
@@ -895,11 +895,11 @@ Native SQL:
 )
 ~~~
 
-Spring Data method nhưng SQL string native.
+Spring Data method, but native SQL string.
 
-**Cần đọc cả package/import và query language**, không chỉ tên method.
+**You need to read both the package/imports and the query language**, not just the method name.
 
-## 39. Criteria API và Hibernate Criteria legacy
+## 39. Criteria API and Legacy Hibernate Criteria
 
 Jakarta Persistence Criteria:
 
@@ -908,15 +908,15 @@ CriteriaBuilder cb = entityManager.getCriteriaBuilder();
 CriteriaQuery<Order> query = cb.createQuery(Order.class);
 ~~~
 
-Đây là API chuẩn.
+This is the standard API.
 
-Hibernate từng có Criteria API legacy riêng trong các phiên bản cũ; nó không phải Jakarta Criteria. Khi đọc code cũ hoặc migrate Hibernate, xác định import chính xác.
+Hibernate used to have its own legacy Criteria API in older versions; it is not Jakarta Criteria. When reading legacy code or migrating Hibernate, verify the exact imports.
 
-Không dùng từ “Criteria” chung chung mà bỏ qua package; hai API có thể có class/method names khác nhau và compatibility khác nhau.
+Do not use the word "Criteria" generically while ignoring packages; the two APIs can have different class/method names and different compatibility.
 
-## 40. Exception đến từ layer nào?
+## 40. Which Layer Do Exceptions Come From?
 
-Một lỗi persistence có thể đi qua nhiều lớp:
+A persistence error may travel through several layers:
 
 ~~~text
 Database constraint / SQL error
@@ -925,40 +925,40 @@ JDBC SQLException
         |
 Hibernate exception conversion
         |
-Jakarta Persistence exception (nếu áp dụng)
+Jakarta Persistence exception (if applicable)
         |
 Spring exception translation
         |
 Repository/service caller
 ~~~
 
-Ví dụ có thể gặp:
+Examples you might encounter:
 
-- `SQLException` từ driver.
+- `SQLException` from the driver.
 - Hibernate `ConstraintViolationException`.
 - JPA `PersistenceException`.
 - Spring `DataIntegrityViolationException`.
 - Spring `JpaSystemException`.
 
-Exception translation phụ thuộc exception type, provider, translator và repository proxy. Đừng bắt duy nhất Hibernate exception nếu code định hướng portability; cũng đừng bắt `Exception` rồi nuốt mất nguyên nhân.
+Exception translation depends on exception type, provider, translator, and repository proxy. Do not catch only Hibernate exceptions if the code aims for portability; nor should you catch `Exception` and swallow the root cause.
 
-Log root cause, SQLState/constraint metadata an toàn và transaction outcome.
+Log the root cause, safe SQLState/constraint metadata, and the transaction outcome.
 
-## 41. Repository exception translation không làm mất provider details hoàn toàn
+## 41. Repository Exception Translation Does Not Completely Remove Provider Details
 
-Spring `@Repository`/persistence exception translation có thể chuyển provider exceptions sang Spring `DataAccessException` hierarchy.
+Spring `@Repository`/persistence exception translation can convert provider exceptions into the Spring `DataAccessException` hierarchy.
 
-Lợi ích:
+Benefits:
 
-- Service code có thể xử lý nhóm lỗi tương đối portable.
-- Không buộc mọi business service import Hibernate exception.
-- Tách persistence implementation khỏi business logic.
+- Service code can handle error categories in a relatively portable way.
+- Not every business service is forced to import Hibernate exceptions.
+- Separates persistence implementation from business logic.
 
-Tuy vậy, root cause có thể vẫn là Hibernate/JDBC exception và hữu ích khi chẩn đoán. Giữ causal chain và log đủ context; không biến lỗi thành một thông báo chung không thể truy nguyên.
+Even so, the root cause may still be a Hibernate/JDBC exception and is useful for diagnosis. Preserve the causal chain and log enough context; do not turn an error into a generic untraceable message.
 
-## 42. Locking: API chuẩn và implementation
+## 42. Locking: Standard API and Implementation
 
-Jakarta Persistence định nghĩa optimistic/pessimistic lock modes và `@Version`.
+Jakarta Persistence defines optimistic/pessimistic lock modes and `@Version`.
 
 ~~~java
 @Entity
@@ -978,7 +978,7 @@ entityManager.lock(
 );
 ~~~
 
-Hibernate triển khai locking theo dialect/DB capabilities. Spring Data có thể khai báo lock trên repository:
+Hibernate implements locking according to dialect/DB capabilities. Spring Data can declare locks on repositories:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -986,9 +986,9 @@ Hibernate triển khai locking theo dialect/DB capabilities. Spring Data có th�
 Optional<InventoryItem> lockById(Long id);
 ~~~
 
-`@Lock` ở đây thuộc Spring Data JPA, `LockModeType` thuộc Jakarta Persistence, Hibernate phát SQL lock phù hợp DB. Đọc generated SQL và kiểm tra timeout/deadlock behavior trên database thật.
+Here `@Lock` belongs to Spring Data JPA, `LockModeType` belongs to Jakarta Persistence, and Hibernate emits the appropriate SQL lock for the DB. Read the generated SQL and test timeout/deadlock behavior on a real database.
 
-## 43. Pagination: Spring Data abstraction, JPA query, provider SQL
+## 43. Pagination: Spring Data Abstraction, JPA Query, Provider SQL
 
 Spring Data:
 
@@ -999,11 +999,11 @@ Page<Order> page = repository.findByStatus(
 );
 ~~~
 
-`Page`, `Pageable`, `Sort` thuộc Spring Data Commons. Repository dùng JPA query APIs; Hibernate/dialect sinh SQL pagination.
+`Page`, `Pageable`, and `Sort` belong to Spring Data Commons. The repository uses JPA query APIs; Hibernate/dialect generates pagination SQL.
 
-`Page` có thể cần count query. `Slice` hoặc keyset `Window` APIs tùy version có thể giảm count overhead. Không gọi pagination API là “Hibernate pagination” nếu đang nói về Spring Data abstraction.
+`Page` may require a count query. `Slice` or keyset `Window` APIs depending on version can reduce count overhead. Do not call the pagination API "Hibernate pagination" if referring to the Spring Data abstraction.
 
-## 44. Projections: Spring Data, JPQL và Hibernate
+## 44. Projections: Spring Data, JPQL, and Hibernate
 
 Spring Data interface projection:
 
@@ -1014,7 +1014,7 @@ interface OrderView {
 }
 ~~~
 
-Spring Data tạo projection view.
+Spring Data creates the projection view.
 
 JPQL constructor projection:
 
@@ -1023,13 +1023,13 @@ select new com.example.OrderViewDto(o.id, o.orderNumber)
 from Order o
 ~~~
 
-JPQL query được thực thi bởi provider.
+The JPQL query is executed by the provider.
 
-Hibernate HQL projection có thể cung cấp thêm features theo version. Cần phân biệt projection result shape với entity hydration; DTO không tự trở thành managed entity.
+Hibernate HQL projections may offer additional features depending on version. Distinguish projection result shapes from entity hydration; a DTO does not automatically become a managed entity.
 
-## 45. Auditing: Spring Data feature và entity listener integration
+## 45. Auditing: Spring Data Feature and Entity Listener Integration
 
-Spring Data JPA auditing thường dùng:
+Spring Data JPA auditing commonly uses:
 
 ~~~java
 @CreatedDate
@@ -1042,13 +1042,13 @@ private Instant updatedAt;
 private String createdBy;
 ~~~
 
-Các auditing annotations thuộc Spring Data Commons/JPA integration. Cần bật auditing infrastructure và cung cấp `AuditorAware` nếu dùng created/modified by.
+The auditing annotations belong to Spring Data Commons/JPA integration. You must enable the auditing infrastructure and provide an `AuditorAware` if using created/modified by.
 
-JPA entity lifecycle callbacks là một cơ chế khác. Hibernate event listeners lại là provider-specific. Đừng đồng nhất ba cơ chế chỉ vì chúng đều chạy quanh persist/update.
+JPA entity lifecycle callbacks are a different mechanism. Hibernate event listeners are provider-specific. Do not equate all three mechanisms just because they run around persist/update.
 
-Test auditing với actual transaction/lifecycle và verify timestamp/user values sau reload.
+Test auditing with actual transactions/lifecycle and verify timestamp/user values after reload.
 
-## 46. Validation: Jakarta Bean Validation khác Persistence
+## 46. Validation: Jakarta Bean Validation Is Distinct from Persistence
 
 ~~~java
 @NotNull
@@ -1056,71 +1056,71 @@ Test auditing với actual transaction/lifecycle và verify timestamp/user value
 private String orderNumber;
 ~~~
 
-`@NotNull`/`@Size` thường thuộc Jakarta Bean Validation (`jakarta.validation`), không phải Jakarta Persistence. Hibernate Validator là một implementation phổ biến của Bean Validation; tên “Hibernate” ở đây có thể khiến người đọc nhầm với Hibernate ORM.
+`@NotNull`/`@Size` typically belong to Jakarta Bean Validation (`jakarta.validation`), not Jakarta Persistence. Hibernate Validator is a popular implementation of Bean Validation; the name "Hibernate" here can cause readers to confuse it with Hibernate ORM.
 
-Có ba sản phẩm/layer khác nhau:
+There are three different products/layers:
 
 - Hibernate ORM: persistence provider.
 - Hibernate Validator: Bean Validation provider.
 - Jakarta Validation: validation specification/API.
 
-Spring tích hợp validation vào request/service và JPA lifecycle khi được cấu hình. Database constraints vẫn là enforcement độc lập.
+Spring integrates validation into requests/services and the JPA lifecycle when configured. Database constraints remain independent enforcement.
 
-## 47. Hibernate ORM khác Hibernate Validator
+## 47. Hibernate ORM Differs from Hibernate Validator
 
-Cùng tổ chức/tên Hibernate không có nghĩa cùng library:
+Sharing the Hibernate organization/name does not mean the same library:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
 | Hibernate ORM | Object-relational mapping/persistence |
 | Hibernate Validator | Bean Validation implementation |
 | Jakarta Validation | Standard validation API/spec |
-| Spring Validation integration | Kết nối validation với Spring application |
+| Spring Validation integration | Connects validation with Spring applications |
 
-Nếu stack trace có `org.hibernate.validator`, đó không phải tự động là lỗi Hibernate ORM/SQL. Xác định package/class trước khi chẩn đoán.
+If a stack trace contains `org.hibernate.validator`, it is not automatically a Hibernate ORM/SQL error. Check the package/class before diagnosing.
 
-## 48. Spring transaction manager và Hibernate transaction
+## 48. Spring Transaction Manager and Hibernate Transaction
 
-Spring quản lý transaction boundaries qua `PlatformTransactionManager` hoặc reactive transaction manager. Với JPA, thường dùng `JpaTransactionManager`; Spring Boot auto-configures phù hợp với application setup.
+Spring manages transaction boundaries via `PlatformTransactionManager` or a reactive transaction manager. With JPA, `JpaTransactionManager` is commonly used; Spring Boot auto-configures appropriately for the application setup.
 
-Hibernate Session/JDBC connection được gắn với transaction theo integration. Không mở transaction Hibernate native thủ công bên trong một Spring-managed JPA transaction nếu không hiểu resource coordination.
+The Hibernate Session/JDBC connection is bound to the transaction via integration. Do not manually open a native Hibernate transaction inside a Spring-managed JPA transaction unless you understand resource coordination.
 
-Nếu unwrap Session, tiếp tục dùng cùng transaction-bound resource:
+If you unwrap `Session`, continue using the same transaction-bound resource:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-Không gọi `session.beginTransaction()` tùy tiện khi Spring đã quản lý transaction. Dùng Spring `@Transactional` hoặc `TransactionTemplate` theo architecture.
+Do not arbitrarily call `session.beginTransaction()` when Spring already manages the transaction. Use Spring `@Transactional` or `TransactionTemplate` according to the architecture.
 
-## 49. Open Session in View không phải JPA specification feature
+## 49. Open Session in View Is Not a JPA Specification Feature
 
-Spring có OSIV integration giữ persistence context/session mở qua web request để hỗ trợ lazy loading trong view/serialization. Đây là integration pattern của framework/provider.
+Spring has OSIV integration that keeps the persistence context/session open across a web request to support lazy loading during view/serialization. This is a framework/provider integration pattern.
 
-OSIV có thể che việc service trả entity có lazy associations; serializer truy cập sau khi service transaction kết thúc và phát SQL muộn.
+OSIV can mask a service returning entities with lazy associations; the serializer accesses them after the service transaction ends and issues late SQL.
 
-DTO response và fetch plan rõ ràng thường giúp API behavior dễ dự đoán hơn. Nếu bật OSIV, hiểu transaction/connection behavior và theo dõi SQL phát trong serialization.
+DTO responses and explicit fetch plans usually make API behavior more predictable. If OSIV is enabled, understand transaction/connection behavior and monitor SQL emitted during serialization.
 
-Không gán OSIV cho Hibernate/Jakarta Persistence như một lifecycle requirement chuẩn.
+Do not attribute OSIV to Hibernate/Jakarta Persistence as a standard lifecycle requirement.
 
-## 50. Test `@DataJpaTest` và provider behavior
+## 50. `@DataJpaTest` and Provider Behavior
 
-Spring Boot `@DataJpaTest` là test slice tập trung vào JPA components, repositories và entity mappings. Nó thường cấu hình test database theo project dependencies.
+Spring Boot `@DataJpaTest` is a test slice focused on JPA components, repositories, and entity mappings. It typically configures a test database based on project dependencies.
 
-Nó không chứng minh application behavior trên production DB nếu test tự dùng H2 trong khi production dùng PostgreSQL.
+It does not prove application behavior on a production DB if tests use H2 while production uses PostgreSQL.
 
-Dùng:
+Use:
 
-- `@DataJpaTest` cho repository/mapping-focused tests.
-- Testcontainers với DB production-like cho dialect/constraint/locking tests.
-- `@SpringBootTest` cho transaction/security/service integration rộng hơn.
-- Provider-specific tests nếu dùng Hibernate extensions.
+- `@DataJpaTest` for repository/mapping-focused tests.
+- Testcontainers with a production-like DB for dialect/constraint/locking tests.
+- `@SpringBootTest` for broader transaction/security/service integration.
+- Provider-specific tests if using Hibernate extensions.
 
-Test cũng cần quản lý transaction rollback mặc định của slice để không nhầm flush với commit.
+Tests must also manage the slice's default transaction rollback so flush is not confused with commit.
 
-## 51. Test provider portability khi cần
+## 51. Testing Provider Portability When Needed
 
-Nếu application muốn hỗ trợ nhiều JPA providers, một số tests nên chạy trên provider khác hoặc module compatibility suite:
+If the application wants to support multiple JPA providers, some tests should run on another provider or a compatibility test module:
 
 - JPQL queries.
 - Standard mapping annotations.
@@ -1129,13 +1129,13 @@ Nếu application muốn hỗ trợ nhiều JPA providers, một số tests nên
 - Criteria API.
 - Standard converters.
 - Entity graphs.
-- Transaction semantics theo specification.
+- Transaction semantics per specification.
 
-Các tests dùng `Session`, `@Filter`, `@SQLRestriction`, HQL extensions hoặc `@SoftDelete` là provider-specific; không kỳ vọng chạy trên provider khác nếu không có compatibility layer tương ứng.
+Tests using `Session`, `@Filter`, `@SQLRestriction`, HQL extensions, or `@SoftDelete` are provider-specific; do not expect them to run on another provider without a corresponding compatibility layer.
 
-Không cần test nhiều providers nếu architecture chủ đích gắn với Hibernate; điều quan trọng là ghi rõ quyết định đó.
+There is no need to test multiple providers if the architecture intentionally commits to Hibernate; what matters is documenting that decision clearly.
 
-## 52. Kiểm tra dependency tree và classpath
+## 52. Inspecting the Dependency Tree and Classpath
 
 Maven:
 
@@ -1149,62 +1149,62 @@ Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Tìm:
+Look for:
 
-- Có nhiều phiên bản Hibernate ORM không?
-- Có `javax.persistence-api` và `jakarta.persistence-api` cùng lúc?
-- Spring Data JPA có tương thích Spring Boot/Framework?
-- JDBC driver đúng version?
-- Hibernate Validator có bị nhầm với Hibernate ORM?
-- Có library cũ chỉ hỗ trợ javax namespace?
-- Bytecode enhancement plugin có khớp Hibernate version?
+- Are there multiple versions of Hibernate ORM?
+- Are `javax.persistence-api` and `jakarta.persistence-api` both present?
+- Is Spring Data JPA compatible with Spring Boot/Framework?
+- Is the JDBC driver the right version?
+- Is Hibernate Validator being confused with Hibernate ORM?
+- Is there an older library that only supports the `javax` namespace?
+- Does the bytecode enhancement plugin match the Hibernate version?
 
-Không loại dependency chỉ vì tên giống nhau; xem dependency path và module thực sự dùng package nào.
+Do not exclude a dependency solely based on similar names; inspect the dependency path and which module actually uses which package.
 
-## 53. Đọc tài liệu đúng layer
+## 53. Reading Documentation at the Right Layer
 
-Khi cần trả lời câu hỏi:
+When you need to answer a question:
 
-| Câu hỏi | Tài liệu nên xem trước |
+| Question | Documentation to check first |
 |---|---|
-| `EntityManager.find()` có semantics gì? | Jakarta Persistence spec/API |
-| `@SQLRestriction` có disable được không? | Hibernate ORM Javadocs/User Guide |
-| `JpaRepository.save()` xử lý new/detached thế nào? | Spring Data JPA reference |
-| HQL có function/extension nào? | Hibernate Query Language guide |
-| `@EntityGraph` trên repository hoạt động thế nào? | Spring Data JPA + Jakarta Persistence docs |
-| Transaction propagation của Spring? | Spring Framework transaction docs |
-| SQL type/lock/index behavior? | DBMS docs + JDBC driver docs |
+| What are the semantics of `EntityManager.find()`? | Jakarta Persistence spec/API |
+| Can `@SQLRestriction` be disabled? | Hibernate ORM Javadocs/User Guide |
+| How does `JpaRepository.save()` handle new/detached? | Spring Data JPA reference |
+| Which functions/extensions does HQL have? | Hibernate Query Language guide |
+| How does `@EntityGraph` work on a repository? | Spring Data JPA + Jakarta Persistence docs |
+| What is Spring's transaction propagation? | Spring Framework transaction docs |
+| What is SQL type/lock/index behavior? | DBMS docs + JDBC driver docs |
 | `@NotNull` validation? | Jakarta Validation + Hibernate Validator docs |
 
-Đọc đúng docs tiết kiệm thời gian và tránh áp dụng nhầm một guarantee của layer khác.
+Reading the right docs saves time and avoids misapplying a guarantee from another layer.
 
-## 54. Quy trình nâng cấp stack
+## 54. Stack Upgrade Process
 
-Khi nâng Spring Boot/Hibernate:
+When upgrading Spring Boot/Hibernate:
 
-1. Xem release notes và supported versions của Spring Boot.
-2. Xác định Jakarta Persistence version mà provider implement.
-3. Xác định Spring Data JPA version đi cùng Boot BOM.
-4. Kiểm tra `javax` → `jakarta` namespace migration nếu đang qua ranh giới.
-5. Kiểm tra Hibernate extension/API đã dùng có thay đổi/deprecated không.
-6. Kiểm tra HQL parser/query behavior và generated SQL.
-7. Chạy migrations và schema validation trên DB thật.
-8. Chạy repository/transaction/cache/locking tests.
-9. Kiểm tra driver và dialect compatibility.
-10. Xem dependency tree sau upgrade.
+1. Check Spring Boot release notes and supported versions.
+2. Identify the Jakarta Persistence version implemented by the provider.
+3. Identify the Spring Data JPA version aligned with the Boot BOM.
+4. Check `javax` -> `jakarta` namespace migration if crossing that boundary.
+5. Check whether used Hibernate extensions/APIs have changed or been deprecated.
+6. Check HQL parser/query behavior and generated SQL.
+7. Run migrations and schema validation on a real DB.
+8. Run repository/transaction/cache/locking tests.
+9. Verify driver and dialect compatibility.
+10. Inspect the dependency tree after the upgrade.
 
-Không nâng riêng Hibernate ORM vượt ra ngoài compatibility range của Spring Boot chỉ vì một annotation mới xuất hiện trong Javadocs.
+Do not upgrade Hibernate ORM alone beyond Spring Boot's compatibility range just because a new annotation appeared in Javadocs.
 
-## 55. Bảng phân loại API thường gặp
+## 55. Common API Classification Table
 
-| API/annotation | Layer | Ghi chú |
+| API/annotation | Layer | Notes |
 |---|---|---|
 | `@Entity`, `@Id`, `@OneToMany` | Jakarta Persistence | Standard mapping |
 | `EntityManager` | Jakarta Persistence | Standard persistence API |
 | `Query`, `TypedQuery`, `CriteriaBuilder` | Jakarta Persistence | Standard query APIs |
 | JPQL | Jakarta Persistence | Standard query language |
 | `Session`, `StatelessSession` | Hibernate ORM | Native provider APIs |
-| HQL extensions | Hibernate ORM | Có thể không portable |
+| HQL extensions | Hibernate ORM | May not be portable |
 | `@Filter`, `@SQLRestriction` | Hibernate ORM | Provider-specific |
 | `@SoftDelete` | Hibernate ORM | Version-specific extension |
 | `JpaRepository` | Spring Data JPA | Repository abstraction |
@@ -1215,99 +1215,99 @@ Không nâng riêng Hibernate ORM vượt ra ngoài compatibility range của Sp
 | JPA `@Cacheable` | Jakarta Persistence | Shared cache participation |
 | Spring `@Cacheable` | Spring Framework | Method-result cache abstraction |
 | `@NotNull` | Jakarta Validation | Validation constraint |
-| Hibernate Validator | Validation provider | Không phải Hibernate ORM |
+| Hibernate Validator | Validation provider | Not Hibernate ORM |
 
-## 56. Những cách nói gây nhầm lẫn
+## 56. Misleading Phrasings
 
-| Cách nói mơ hồ | Cách nói chính xác hơn |
+| Ambiguous phrasing | More accurate phrasing |
 |---|---|
-| “Hibernate annotation `@Entity`” | Jakarta Persistence `@Entity`, được Hibernate xử lý |
-| “JPA là database” | Jakarta Persistence là persistence API/specification |
-| “Spring Data JPA là ORM” | Spring Data JPA là repository abstraction dùng JPA provider |
-| “Hibernate `EntityManager`” | Jakarta Persistence `EntityManager` do Hibernate implement |
-| “`save()` gọi persist” | Spring Data `save()` có thể gọi persist hoặc merge |
-| “`saveAndFlush()` commit” | Save + flush; commit do transaction boundary |
-| “`@Query` là HQL” | Spring Data `@Query` thường chứa JPQL; có thể cấu hình native SQL |
-| “Criteria của Hibernate” | Cần xác định JPA Criteria hay Hibernate legacy/native API |
-| “Hibernate cache” | Cần phân biệt L1, L2, query cache và Spring Cache |
-| “Hibernate validation” | Có thể là Hibernate Validator, khác Hibernate ORM |
-| “JPA transaction” | Cần nói rõ Spring/JTA/Jakarta transaction manager/provider integration |
+| "Hibernate annotation `@Entity`" | Jakarta Persistence `@Entity`, processed by Hibernate |
+| "JPA is a database" | Jakarta Persistence is a persistence API/specification |
+| "Spring Data JPA is an ORM" | Spring Data JPA is a repository abstraction using a JPA provider |
+| "Hibernate `EntityManager`" | Jakarta Persistence `EntityManager` implemented by Hibernate |
+| "`save()` calls persist" | Spring Data `save()` may call `persist` or `merge` |
+| "`saveAndFlush()` commits" | Save + flush; commit is controlled by the transaction boundary |
+| "`@Query` is HQL" | Spring Data `@Query` usually contains JPQL; can be configured for native SQL |
+| "Hibernate Criteria" | Specify whether JPA Criteria or Hibernate legacy/native API |
+| "Hibernate cache" | Distinguish L1, L2, query cache, and Spring Cache |
+| "Hibernate validation" | May refer to Hibernate Validator, distinct from Hibernate ORM |
+| "JPA transaction" | Specify Spring/JTA/Jakarta transaction manager/provider integration |
 
-## 57. Lỗi thường gặp khi trộn các layers
+## 57. Common Pitfalls When Mixing Layers
 
-| Lỗi | Vì sao sai | Hướng xử lý |
+| Pitfall | Why it's wrong | How to handle |
 |---|---|---|
-| Import nhầm `javax.persistence` trong Boot 3 | Namespace không tương thích | Dùng `jakarta.persistence` |
-| Gọi `JpaRepository` là Hibernate API | Sai abstraction layer | Đọc Spring Data JPA contract |
-| Dùng `Session` ở mọi nơi | Tăng coupling provider | Dùng EntityManager khi đủ |
-| Dùng JPQL nhưng viết table/column names | JPQL query entity model | Dùng entity/property names hoặc native SQL |
-| Cho rằng `save()` luôn INSERT | Spring Data có thể merge | Hiểu new-state detection |
-| Cho rằng `saveAndFlush()` commit | Flush không commit | Kiểm tra outer transaction |
-| Dùng Hibernate annotation nhưng muốn đổi provider | Extension không portable | Standard mapping hoặc adapter |
-| Dùng Spring Cache thay L2 cache | Hai cache abstractions khác nhau | Xác định cache layer |
-| Bắt mỗi Hibernate exception trong service | Coupling provider, bỏ qua translation | Spring DataAccessException khi phù hợp |
-| Thêm Hibernate version tùy tiện | BOM mismatch | Dùng dependency management |
-| Gọi `beginTransaction()` trong Spring tx | Resource coordination sai | Để Spring quản lý |
-| Dùng native SQL rồi mong Filter áp dụng | Raw SQL có thể bypass ORM mapping | Explicit predicates/DB policies |
+| Importing `javax.persistence` in Boot 3 | Incompatible namespace | Use `jakarta.persistence` |
+| Calling `JpaRepository` a Hibernate API | Wrong abstraction layer | Read Spring Data JPA contract |
+| Using `Session` everywhere | Increases provider coupling | Use `EntityManager` when sufficient |
+| Writing table/column names in JPQL | JPQL queries the entity model | Use entity/property names or native SQL |
+| Assuming `save()` always INSERTs | Spring Data may `merge` | Understand new-state detection |
+| Assuming `saveAndFlush()` commits | Flush does not commit | Check outer transaction |
+| Using Hibernate annotations while wanting to switch providers | Extensions are not portable | Standard mapping or adapter |
+| Using Spring Cache instead of L2 cache | Two different cache abstractions | Identify the cache layer |
+| Catching only Hibernate exceptions in services | Provider coupling, bypassing translation | Spring `DataAccessException` when appropriate |
+| Adding an arbitrary Hibernate version | BOM mismatch | Use dependency management |
+| Calling `beginTransaction()` inside Spring tx | Wrong resource coordination | Let Spring manage it |
+| Using native SQL and expecting `@Filter` to apply | Raw SQL may bypass ORM mapping | Explicit predicates/DB policies |
 
-## 58. Bài tập thực hành
+## 58. Practice Exercises
 
-1. Tạo một entity với Jakarta Persistence annotations và chạy bằng Hibernate provider; xác định package/API ở từng dòng.
-2. Viết cùng một use case bằng `EntityManager` và bằng `JpaRepository`; trace call path.
-3. Unwrap Hibernate `Session` từ `EntityManager` và dùng một Hibernate-specific feature có kiểm soát.
-4. Viết JPQL query và một HQL-specific query; phân loại portability.
-5. Viết Spring Data derived query, `@Query` JPQL và native query; bật SQL logs so sánh.
-6. Kiểm tra `repository.save()` cho entity mới và detached entity; xem persist/merge path.
-7. Dùng `saveAndFlush()` trong outer transaction rồi throw exception; chứng minh flush không commit.
-8. Tạo `@SQLRestriction`/`@Filter` và xác định đó là Hibernate extension.
-9. So sánh JPA `@Cacheable` với Spring `@Cacheable` trong hai tests riêng.
-10. Tạo `@DataJpaTest` với H2 rồi chạy cùng mapping tests trên PostgreSQL Testcontainers.
-11. Kiểm tra dependency tree có `javax.persistence` và `jakarta.persistence` không.
-12. Migrate một project cũ từ `javax.persistence` sang `jakarta.persistence` theo version-compatible stack.
-13. Tạo validation constraint và database NOT NULL; xác định layer phát exception.
-14. Đọc một stack trace và phân loại exception thuộc JDBC, Hibernate ORM, Jakarta Persistence hay Spring translation.
+1. Create an entity with Jakarta Persistence annotations and run it with the Hibernate provider; identify the package/API on each line.
+2. Write the same use case using `EntityManager` and using `JpaRepository`; trace the call path.
+3. Unwrap Hibernate `Session` from `EntityManager` and use a Hibernate-specific feature in a controlled manner.
+4. Write a JPQL query and an HQL-specific query; classify their portability.
+5. Write a Spring Data derived query, `@Query` JPQL, and native query; enable SQL logs and compare.
+6. Test `repository.save()` for a new entity and a detached entity; observe the persist/merge path.
+7. Use `saveAndFlush()` inside an outer transaction and then throw an exception; prove that flush does not commit.
+8. Create `@SQLRestriction`/`@Filter` and identify that it is a Hibernate extension.
+9. Compare JPA `@Cacheable` with Spring `@Cacheable` in two separate tests.
+10. Create a `@DataJpaTest` with H2 and then run the same mapping tests on PostgreSQL Testcontainers.
+11. Inspect the dependency tree for both `javax.persistence` and `jakarta.persistence`.
+12. Migrate an older project from `javax.persistence` to `jakarta.persistence` using a version-compatible stack.
+13. Create a validation constraint and a database `NOT NULL`; identify which layer throws the exception.
+14. Read a stack trace and classify whether the exception originates from JDBC, Hibernate ORM, Jakarta Persistence, or Spring translation.
 
-## 59. Sơ đồ quyết định: chọn API ở layer nào?
+## 59. Decision Diagram: Which Layer's API Should You Choose?
 
 ~~~mermaid
 flowchart TD
-    A["Cần thao tác persistence"] --> B{"Cần repository abstraction?"}
-    B -- "Có" --> C["Spring Data JPA Repository"]
-    B -- "Không" --> D["Jakarta Persistence EntityManager"]
+    A["Persistence operation needed"] --> B{"Need repository abstraction?"}
+    B -- "Yes" --> C["Spring Data JPA Repository"]
+    B -- "No" --> D["Jakarta Persistence EntityManager"]
     C --> E["JPA API / query metadata"]
     D --> E
-    E --> F{"Cần Hibernate-specific feature?"}
-    F -- "Không" --> G["Giữ standard JPA contract"]
-    F -- "Có" --> H["Unwrap Session / Hibernate extension"]
+    E --> F{"Need Hibernate-specific feature?"}
+    F -- "No" --> G["Keep standard JPA contract"]
+    F -- "Yes" --> H["Unwrap Session / Hibernate extension"]
     G --> I["Persistence provider"]
     H --> I
     I --> J["JDBC + Database"]
-    J --> K["Test đúng DB, provider và versions"]
+    J --> K["Test with actual DB, provider, and versions"]
 ~~~
 
-## 60. Tài liệu tham khảo chính thức
+## 60. Official References
 
-- [Jakarta Persistence](https://jakarta.ee/specifications/persistence/) — specification, API, entity lifecycle, JPQL và Criteria.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — provider behavior, mappings, Session, HQL, fetching, cache và extensions.
-- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — xác định chính xác package và version của Hibernate-specific APIs.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — repositories, query derivation, projections, specifications và `@Modifying`.
-- [Spring Framework Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — Spring transaction boundaries, propagation và proxy semantics.
-- [Spring Boot Dependency Management](https://docs.spring.io/spring-boot/reference/using/build-systems.html) — BOM/starters và dependency alignment.
-- [Jakarta Validation](https://jakarta.ee/specifications/bean-validation/) — validation specification, phân biệt với persistence.
-- [Hibernate Validator](https://hibernate.org/validator/) — Bean Validation implementation, khác Hibernate ORM.
+- [Jakarta Persistence](https://jakarta.ee/specifications/persistence/) — specification, API, entity lifecycle, JPQL, and Criteria.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — provider behavior, mappings, Session, HQL, fetching, cache, and extensions.
+- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — verify exact packages and versions of Hibernate-specific APIs.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — repositories, query derivation, projections, specifications, and `@Modifying`.
+- [Spring Framework Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — Spring transaction boundaries, propagation, and proxy semantics.
+- [Spring Boot Dependency Management](https://docs.spring.io/spring-boot/reference/using/build-systems.html) — BOM/starters and dependency alignment.
+- [Jakarta Validation](https://jakarta.ee/specifications/bean-validation/) — validation specification, distinct from persistence.
+- [Hibernate Validator](https://hibernate.org/validator/) — Bean Validation implementation, distinct from Hibernate ORM.
 
-Các trang `current` có thể mô tả phiên bản mới hơn project. Luôn xem release notes, BOM và Javadocs của đúng Spring Boot/Hibernate/Spring Data versions đang dùng.
+Pages marked `current` may describe newer versions than your project. Always consult release notes, BOMs, and Javadocs for the exact Spring Boot/Hibernate/Spring Data versions in use.
 
-## 61. Tổng kết
+## 61. Summary
 
-**Jakarta Persistence, Hibernate ORM và Spring Data JPA liên quan chặt chẽ nhưng không phải cùng một sản phẩm hoặc cùng một layer.**
+**Jakarta Persistence, Hibernate ORM, and Spring Data JPA are closely related, but they are not the same product or the same layer.**
 
-- **Jakarta Persistence** định nghĩa specification/API chuẩn: entity mappings, `EntityManager`, JPQL, Criteria và lifecycle contracts.
-- **Hibernate ORM** là provider triển khai API đó, tạo SQL và cung cấp extensions/native APIs như `Session`, HQL features, filters và soft delete.
-- **Spring Data JPA** cung cấp repository abstraction, query derivation, projections, Specifications và tích hợp với JPA provider.
-- **Spring Framework** quản lý transaction declarative qua `@Transactional` và transaction manager; nó phối hợp với persistence resources.
-- **JDBC/Database** thực hiện SQL và enforce physical constraints, types, locks và transaction durability.
+- **Jakarta Persistence** defines the standard specification/API: entity mappings, `EntityManager`, JPQL, Criteria, and lifecycle contracts.
+- **Hibernate ORM** is a provider that implements that API, generates SQL, and offers extensions/native APIs such as `Session`, HQL features, filters, and soft delete.
+- **Spring Data JPA** provides the repository abstraction, query derivation, projections, Specifications, and integration with a JPA provider.
+- **Spring Framework** manages declarative transactions via `@Transactional` and transaction managers; it coordinates with persistence resources.
+- **JDBC/Database** executes SQL and enforces physical constraints, types, locks, and transaction durability.
 
-Khi gặp một behavior, hãy xác định nó thuộc **specification, provider, repository framework, transaction integration hay database** trước khi tìm cách sửa. Dùng API chuẩn khi contract chuẩn đã đủ; dùng Hibernate extension khi cần và chấp nhận provider coupling; dùng Spring Data repository để tổ chức data access mà không nhầm nó với ORM engine.
+When encountering a behavior, identify whether it belongs to the **specification, provider, repository framework, transaction integration, or database** before looking for a fix. Use standard APIs when standard contracts suffice; use Hibernate extensions when needed and accept the provider coupling; use Spring Data repositories to organize data access without confusing them with the ORM engine.
 
-Phân biệt đúng các layer giúp chọn dependency tương thích, đọc đúng tài liệu, viết query portable khi cần và chẩn đoán lỗi ở đúng nơi thay vì đổ mọi vấn đề cho “Hibernate”.
+Properly distinguishing these layers helps you choose compatible dependencies, read the right documentation, write portable queries when needed, and diagnose issues at the right place instead of blaming "Hibernate" for everything.

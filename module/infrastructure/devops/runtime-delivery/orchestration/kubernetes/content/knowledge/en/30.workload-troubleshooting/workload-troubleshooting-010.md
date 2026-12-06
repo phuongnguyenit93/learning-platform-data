@@ -1,208 +1,208 @@
-# Sử dụng exec và ephemeral debug container với quyền cùng điều kiện hỗ trợ
+# Using exec and Ephemeral Debug Containers with Proper Permissions and Support Conditions
 
-Một Pod có thể đang chạy nhưng ứng dụng không trả lời request; hoặc Pod liên tục `CrashLoopBackOff`, image không có shell, thiếu `curl`, `ps` và `nslookup`. Khi đó, người vận hành cần một cách quan sát từ bên trong môi trường Pod mà vẫn hiểu rõ **quyền truy cập**, **điều kiện kỹ thuật** và **rủi ro tác động tới workload**. Kubernetes cung cấp hai cơ chế thường gặp: `kubectl exec` để chạy lệnh trong container đã có, và `kubectl debug` để thêm **ephemeral debug container** vào Pod đang tồn tại.
+A Pod may be running while the application fails to answer requests; or a Pod repeatedly enters `CrashLoopBackOff`, and the image has no shell, `curl`, `ps`, or `nslookup`. In such cases, operators need a way to inspect inside the Pod environment while understanding **access permissions**, **technical prerequisites**, and **risks to the workload**. Kubernetes provides two common mechanisms: `kubectl exec` to run a command in an existing container, and `kubectl debug` to attach an **ephemeral debug container** to a running Pod.
 
-Bài thuộc chương **Chẩn đoán workload** của module Kubernetes. Kiến thức này nối từ Pod, Deployment, Service và networking đến RBAC, chính sách bảo mật, trạng thái mong muốn và quy trình xử lý sự cố an toàn. Đích đến không chỉ là “vào được shell”, mà là **chọn đúng công cụ, thu bằng chứng đủ để giải thích lỗi, và không vô tình thay đổi môi trường sản xuất**.
+This lesson belongs to the **Workload Troubleshooting** chapter of the Kubernetes module. This knowledge bridges Pods, Deployments, Services, and networking with RBAC, security policies, desired state, and safe incident workflows. The goal is not merely "getting a shell", but **choosing the right tool, gathering enough evidence to explain the failure, and avoiding accidental mutations to production**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `kubectl exec`, ephemeral debug container, `kubectl debug --copy-to` và các bước quan sát không cần truy cập shell.
-2. Chạy lệnh vào **đúng container** trong một Pod nhiều container, hiểu vai trò của `-c`, `-it` và dấu `--`.
-3. Thêm ephemeral container khi image ứng dụng là distroless hoặc thiếu công cụ chẩn đoán.
-4. Xác minh những điều kiện hỗ trợ: phiên bản Kubernetes, Pod đã được gán Node, container runtime, image debug, quyền RBAC và Pod Security.
-5. Phân tích tác động của `--target`, PID namespace, network namespace, security context và việc ephemeral container không thể xóa riêng khỏi Pod.
-6. Thực hiện quy trình kiểm tra, xác minh và kết thúc phiên debug có kiểm soát.
+1. Distinguish `kubectl exec`, ephemeral debug containers, `kubectl debug --copy-to`, and non-shell observation steps.
+2. Execute commands in the **right container** inside a multi-container Pod, understanding `-c`, `-it`, and `--`.
+3. Attach an ephemeral container when an app image is distroless or lacks diagnostic tools.
+4. Verify prerequisites: Kubernetes version, Pod assigned to a Node, container runtime, debug image, RBAC permissions, and Pod Security.
+5. Analyze the effects of `--target`, PID namespaces, network namespaces, security contexts, and the fact that ephemeral containers cannot be removed individually from a Pod.
+6. Run an inspection, verify findings, and close a debug session safely.
 
-## 2. Bốn lựa chọn chẩn đoán và phạm vi tác động
+## 2. Four Diagnostic Options and Their Scope of Impact
 
-| Cách làm | Khi nên dùng | Điều kiện chính | Tác động |
+| Approach | When to Use | Key Prerequisites | Impact |
 |---|---|---|---|
-| `kubectl get/describe/logs/events` | Bắt đầu với mọi sự cố; đặc biệt khi container chưa chạy hoặc đang crash | Quyền đọc Pod, event/log tương ứng | Đọc trạng thái và log; không cần khởi tạo tiến trình debug |
-| `kubectl exec` | Container đang chạy, có sẵn lệnh muốn thực hiện | Kết nối exec tới container đang chạy, quyền `pods/exec` | Chạy **tiến trình mới bên trong container hiện hữu**; không sửa Pod spec, nhưng lệnh có thể thay đổi trạng thái ứng dụng |
-| `kubectl debug` thêm **ephemeral container** | Image distroless/thiếu shell hoặc cần bộ công cụ độc lập trong cùng Pod | API/subresource và runtime hỗ trợ, Pod được gán Node, quyền `pods/ephemeralcontainers`, admission cho phép | Thêm container chẩn đoán vào **Pod hiện hữu**; không thay image của app nhưng làm thay đổi Pod spec qua subresource |
-| `kubectl debug --copy-to` | Cần sửa command, image hoặc môi trường để tái hiện lỗi, đặc biệt khi app crash liên tục | Quyền tạo Pod mới, chính sách scheduling/admission, tài nguyên cluster | Tạo **Pod bản sao riêng** với cấu hình debug; cần cảnh giác tác dụng phụ của bản sao |
+| `kubectl get/describe/logs/events` | Start here for every incident; especially when containers have not started or are crashing | Read access to Pods, events/logs | Reads state and logs; spawns no debug process |
+| `kubectl exec` | Container is running and already contains the desired binary | Exec connectivity to running container, `pods/exec` permission | Runs a **new process inside the existing container**; does not alter Pod spec, though the command can mutate app state |
+| `kubectl debug` adding an **ephemeral container** | Distroless/shell-less image or need standalone tools inside the same Pod | API/subresource and runtime support, Pod scheduled on a Node, `pods/ephemeralcontainers` permission, allowed by admission | Adds a diagnostic container to an **existing Pod**; keeps app image unchanged but mutates Pod spec via subresource |
+| `kubectl debug --copy-to` | Need to alter command, image, or env to reproduce an error, especially during continuous crashes | Permission to create new Pods, scheduling/admission compliance, cluster capacity | Creates a **separate Pod copy** with debug config; watch out for side effects from the copy |
 
-**Không có “shell” không đồng nghĩa Pod lỗi.** Image tối giản có thể chủ ý không chứa `/bin/sh`. `kubectl exec` vẫn chạy được một binary **có sẵn trong container** nếu runtime và Pod cho phép; chỉ việc chạy `sh` mới thất bại khi binary shell không tồn tại.
+**Having no "shell" does not mean the Pod is broken.** Minimal images intentionally omit `/bin/sh`. `kubectl exec` can still execute any binary **present in the container** if runtime and Pod allow it; only running `sh` fails when no shell binary exists.
 
-### Luồng chọn công cụ
+### Tool Selection Flow
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố workload"] --> B["get / describe / logs / events"]
-    B --> C{"Pod đã được gán Node?"}
-    C -->|"Chưa"| D["Điều tra scheduler, requests,<br/>affinity, taint, PVC"]
-    C -->|"Rồi"| E{"Container ứng dụng đang chạy?"}
-    E -->|"Có"| F{"Có sẵn lệnh chẩn đoán?"}
-    F -->|"Có"| G["kubectl exec -c ... -- command"]
-    F -->|"Không"| H["kubectl debug Pod<br/>thêm ephemeral container"]
-    E -->|"Không hoặc crash lặp"| I["describe, logs --previous, events"]
-    I --> J{"Cần thay command/image<br/>để tái hiện?"}
-    J -->|"Có"| K["kubectl debug --copy-to<br/>trong môi trường được phép"]
-    J -->|"Không"| L["Tiếp tục phân tích bằng chứng<br/>và hạ tầng liên quan"]
-    H --> M["Kiểm tra RBAC, Pod Security,<br/>runtime, image registry, target"]
-    G --> N["Thu bằng chứng và xác minh"]
+    A["Workload incident detected"] --> B["get / describe / logs / events"]
+    B --> C{"Is Pod assigned to a Node?"}
+    C -->|"No"| D["Investigate scheduler, requests,<br/>affinity, taints, PVC"]
+    C -->|"Yes"| E{"Is app container running?"}
+    E -->|"Yes"| F{"Diagnostic command available inside?"}
+    F -->|"Yes"| G["kubectl exec -c ... -- command"]
+    F -->|"No"| H["kubectl debug Pod<br/>add ephemeral container"]
+    E -->|"No or crash looping"| I["describe, logs --previous, events"]
+    I --> J{"Need to change command/image<br/>to reproduce?"}
+    J -->|"Yes"| K["kubectl debug --copy-to<br/>in an authorized environment"]
+    J -->|"No"| L["Continue analyzing evidence<br/>and related infrastructure"]
+    H --> M["Verify RBAC, Pod Security,<br/>runtime, image registry, target"]
+    G --> N["Collect evidence and verify"]
     M --> N
     K --> N
 ```
 
-Nếu Pod đang `Pending` do chưa có `.spec.nodeName`, **không thể dùng exec hoặc một ephemeral container để giải quyết scheduling**: chưa có Node/kubelet nào thực thi phiên debug. Hãy đọc `PodScheduled`, `FailedScheduling` và các ràng buộc Node/PVC trước.
+If a Pod is `Pending` without `.spec.nodeName`, **you cannot use exec or an ephemeral container to debug scheduling**: there is no Node/kubelet running the Pod to host a debug session. Read `PodScheduled`, `FailedScheduling`, and Node/PVC constraints first.
 
-## 3. Bắt đầu bằng các bước quan sát ít tác động
+## 3. Start with Low-Impact Observation Steps
 
-Các ví dụ dưới đây dùng namespace `demo`, Pod `<pod-name>` và container `app` làm ký hiệu. Thay tên bằng tài nguyên thực tế, kiểm tra context cluster và quyền vận hành trước khi thực thi.
+The examples below use namespace `demo`, Pod `<pod-name>`, and container `app` as placeholders. Substitute real resource names and verify cluster context and permissions before executing.
 
 ```bash
-# Xác định đang thao tác với cluster nào.
+# Confirm which cluster you are targeting.
 kubectl config current-context
 
-# Xem Pod, Node, tên container, trạng thái và các event liên quan.
+# Inspect Pod, Node, container names, statuses, and related events.
 kubectl get pods -n demo -o wide
 kubectl describe pod <pod-name> -n demo
 kubectl get pod <pod-name> -n demo -o yaml
 kubectl get events -n demo --sort-by=.lastTimestamp
 
-# Log ứng dụng, kể cả phiên container đã dừng nếu còn tồn tại.
+# App logs, including previous terminated container run if available.
 kubectl logs -n demo pod/<pod-name> -c app --tail=100
 kubectl logs -n demo pod/<pod-name> -c app --previous --tail=100
 ```
 
-Lệnh `--previous` chỉ có kết quả khi kubelet còn giữ log của một instance container trước đó. Với Pod nhiều container, `-c app` tránh xem nhầm log của sidecar. Bất kỳ lệnh nào thu thập log, event và cấu hình cần được xử lý theo chính sách dữ liệu nội bộ: những nguồn này có thể chứa thông tin nhạy cảm.
+`--previous` returns data only if kubelet still holds logs from a prior container instance. In multi-container Pods, `-c app` avoids mistakenly reading sidecar logs. Any collected logs, events, and specs must be handled under internal data policies, as they can contain sensitive info.
 
-Trong Pod YAML, chú ý:
+In Pod YAML, look closely at:
 
-- `spec.nodeName`, `status.phase`, `status.conditions`: xác định Pod đã được schedule và kubelet có đang xử lý.
-- `spec.containers[].name`: tên container để truyền đúng `-c` hoặc `--target`.
+- `spec.nodeName`, `status.phase`, `status.conditions`: confirm whether the Pod is scheduled and handled by kubelet.
+- `spec.containers[].name`: exact container name to pass to `-c` or `--target`.
 - `status.containerStatuses`: `state`, `lastState`, `ready`, `restartCount`.
-- `spec.shareProcessNamespace`, `spec.securityContext`, `spec.serviceAccountName`: điều kiện nhìn thấy tiến trình và ranh giới quyền.
-- `spec.ephemeralContainers` và `status.ephemeralContainerStatuses`: debug container đã được thêm và trạng thái chạy của nó.
+- `spec.shareProcessNamespace`, `spec.securityContext`, `spec.serviceAccountName`: process visibility and permission boundaries.
+- `spec.ephemeralContainers` and `status.ephemeralContainerStatuses`: attached debug containers and their runtime state.
 
-Thông thường, chẩn đoán một lỗi image pull, mount volume hoặc admission có thể kết thúc ngay ở `describe`, logs hay Events. Không cần thêm một container mới khi bằng chứng đã đủ.
+Often, diagnosing an image pull error, volume mount error, or admission denial ends right at `describe`, logs, or Events. Do not attach a new container when existing evidence already suffices.
 
-## 4. Sử dụng `kubectl exec` chính xác
+## 4. Using `kubectl exec` Properly
 
-### 4.1. Exec thực chất làm gì?
+### 4.1. What Does Exec Actually Do?
 
-`kubectl exec` gửi yêu cầu tới **subresource `pods/exec`** qua Kubernetes API. API Server và kubelet phối hợp mở phiên thực thi lệnh trong một container đã có, chuyển luồng input/output và terminal nếu người dùng yêu cầu. Lệnh được chạy **trong môi trường container đó** với filesystem, user, security context và các namespace áp dụng cho container.
+`kubectl exec` sends a request to the **`pods/exec` subresource** through the Kubernetes API. The API Server and kubelet coordinate launching a command inside an existing container, streaming input/output and TTY if requested. The command executes **inside that container's environment** with its filesystem, user, security context, and namespaces.
 
-Lệnh mới có thể đọc file, gọi HTTP nội bộ hoặc kiểm tra tiến trình; nó cũng có thể sửa file, giết tiến trình, gây tải CPU/RAM hoặc gửi request có tác dụng thật. Việc `kubectl exec` **không thay đổi Pod spec** không có nghĩa nó hoàn toàn không có tác động.
+The command can read files, make internal HTTP calls, or inspect processes; it can also modify files, kill processes, add CPU/RAM load, or trigger requests with real side effects. The fact that `kubectl exec` **does not edit the Pod spec** does not mean it has zero operational impact.
 
-### 4.2. Cú pháp
+### 4.2. Syntax
 
 ```bash
-# Chạy lệnh đơn: chỉ thành công nếu binary tồn tại trong container.
+# Run a single command: succeeds only if the binary exists in the container.
 kubectl exec -n demo pod/<pod-name> -c app -- cat /etc/resolv.conf
 
-# Mở shell tương tác nếu image chứa shell đó.
+# Open an interactive shell if the image includes that shell.
 kubectl exec -n demo -it pod/<pod-name> -c app -- /bin/sh
 
-# Chạy lệnh không tương tác để tránh phụ thuộc terminal.
+# Run non-interactively to avoid terminal dependencies.
 kubectl exec -n demo pod/<pod-name> -c app -- /app/healthcheck
 ```
 
-- `-n demo` chọn namespace.
-- `pod/<pod-name>` chọn Pod cụ thể; đặc biệt hữu ích khi Deployment có nhiều replica hoặc đang rollout.
-- `-c app` chỉ định container. Nếu bỏ `-c`, kubectl chọn theo quy tắc mặc định/annotation, có thể không đúng container cần kiểm tra.
-- `--` tách option của **kubectl** khỏi lệnh/đối số chạy **trong container**.
-- `-i` giữ stdin, `-t` cấp TTY; `-it` hữu ích cho shell nhưng có thể ảnh hưởng output của lệnh cần parse hoặc môi trường không có terminal.
+- `-n demo` selects the namespace.
+- `pod/<pod-name>` targets a specific Pod; essential when a Deployment has multiple replicas or is rolling out.
+- `-c app` selects the container. Omitting `-c` makes kubectl pick via default/annotation rules, which might not be the container you want.
+- `--` separates **kubectl** flags from the command/arguments run **inside the container**.
+- `-i` keeps stdin open and `-t` allocates a TTY; `-it` helps for interactive shells but can alter output for scripted parsing or non-TTY pipelines.
 
-Nhiều image chỉ có `sh`, không có `bash`; image distroless có thể không có cả hai. Nếu nhận `exec: "sh": executable file not found`, đừng suy luận rằng API hoặc RBAC hỏng. Hãy xác minh binary thực sự hiện diện; nếu cần công cụ ngoài image, chuyển sang ephemeral container.
+Many images include `sh` without `bash`; distroless images may omit both. If you receive `exec: "sh": executable file not found`, do not conclude the API or RBAC is broken. Verify which binaries exist; if external tools are needed, move to an ephemeral container.
 
-### 4.3. Một chuỗi chẩn đoán có mục đích
+### 4.3. A Purposeful Diagnostic Sequence
 
-Giả sử ứng dụng báo không gọi được Service nội bộ:
+Suppose the application reports it cannot reach an internal Service:
 
 ```bash
-# Nếu app image có những binary này:
+# Only if the app image contains these binaries:
 kubectl exec -n demo pod/<pod-name> -c app -- cat /etc/resolv.conf
 kubectl exec -n demo pod/<pod-name> -c app -- cat /etc/hosts
 kubectl exec -n demo pod/<pod-name> -c app -- /app/healthcheck
 ```
 
-Trong container có shell và công cụ mạng, có thể kiểm tra DNS, port và HTTP theo nhu cầu. Nhưng nếu `nslookup` hoặc `curl` vắng mặt, đó là **thiếu công cụ trong image**, chưa phải bằng chứng DNS/network bị lỗi. Một ephemeral container dùng image debug có thể thực hiện các phép đo bổ sung.
+In a container with a shell and network utilities, you can check DNS, ports, and HTTP as needed. If `nslookup` or `curl` is missing, that is simply a **missing tool in the image**, not proof DNS/networking is broken. An ephemeral container running a debug image can perform additional checks.
 
-## 5. Ephemeral container là gì và khác container ứng dụng ra sao?
+## 5. What Is an Ephemeral Container and How Does It Differ from App Containers?
 
-**Ephemeral container** là container đặc biệt được thêm vào **một Pod đã tồn tại** để chẩn đoán. Tính năng này ổn định từ **Kubernetes v1.25**. Thông thường dùng `kubectl debug` thay vì tự thao tác API, vì việc thêm container phải đi qua **subresource `pods/ephemeralcontainers`**, không được sửa trực tiếp `spec.containers` hay `kubectl edit pod`.
+An **ephemeral container** is a special container attached to an **already-running Pod** for troubleshooting. This feature became stable in **Kubernetes v1.25**. Operators typically use `kubectl debug` rather than calling the API manually, because attaching the container must go through the **`pods/ephemeralcontainers` subresource**—you cannot directly edit `spec.containers` or use `kubectl edit pod`.
 
-So với container ứng dụng thông thường:
+Compared to regular application containers:
 
-| Đặc điểm | Container trong `spec.containers` | Ephemeral container trong `spec.ephemeralContainers` |
+| Characteristic | Container in `spec.containers` | Ephemeral container in `spec.ephemeralContainers` |
 |---|---|---|
-Mục đích | Chạy workload của Pod | Phục vụ phiên debug được người vận hành chủ động khởi tạo |
-Thời điểm khai báo | Khi tạo Pod/template | Thêm sau qua `pods/ephemeralcontainers` |
-Tự động restart | Theo chính sách và controller/kubelet áp dụng | **Không tự động restart** khi kết thúc |
-Khai báo `ports`, probes, `resources` | Có, theo schema và admission | **Không được phép** với ephemeral container |
-Được scheduling và bảo đảm resource riêng | Được tính khi Pod được schedule theo các cơ chế tương ứng | Không có bảo đảm scheduling/resource riêng; dùng tài nguyên của Pod/Node đang có |
-Sửa hoặc xóa riêng sau khi thêm | Nhiều trường Pod cũng bị giới hạn, thường thay Pod qua controller | **Không thể sửa hay loại bỏ riêng** ephemeral container sau khi đã thêm |
-Hỗ trợ static Pod | Container thông thường có thể thuộc static Pod | **Không hỗ trợ** ephemeral container trên static Pod |
+Purpose | Runs the Pod's workload | Serves an operator-initiated debug session |
+When declared | At Pod/template creation | Attached later via `pods/ephemeralcontainers` |
+Automatic restarts | Per Pod `restartPolicy` and controller/kubelet rules | **Does not automatically restart** upon exit |
+Declaring `ports`, probes, `resources` | Supported per schema and admission | **Not permitted** on ephemeral containers |
+Dedicated scheduling & resource guarantees | Accounted for during Pod scheduling | No dedicated scheduling/resource guarantees; shares current Pod/Node capacity |
+Editing or removing individually afterward | Many Pod fields are also immutable; normally replaced via controller | **Cannot be modified or removed individually** once added |
+Static Pod support | Regular containers can belong to static Pods | Ephemeral containers are **not supported** on static Pods |
 
-Ephemeral container không dành để chạy tác vụ nền dài hạn, sidecar cố định, cron job hay thu thập telemetry thường trực. Tài nguyên nó tiêu thụ vẫn có thể ảnh hưởng container ứng dụng và thậm chí góp phần gây eviction/OOM. Dùng các lệnh kiểm tra ngắn, nhẹ, có mục tiêu; tránh chạy stress test hoặc thu thập vô hạn trong Pod đang phục vụ người dùng.
+Ephemeral containers are not meant for long-running background tasks, permanent sidecars, cron jobs, or continuous telemetry agents. The resources they consume can still impact app containers and even contribute to eviction/OOM. Keep checks short, lightweight, and targeted; avoid running stress tests or unbounded captures inside user-facing Pods.
 
-### Hình dung vị trí của debug container
+### Visualizing the Debug Container's Position
 
 ```mermaid
 flowchart TB
-    User["Người vận hành: kubectl"] --> APIServer["Kubernetes API Server"]
-    APIServer -->|"pods/exec"| Kubelet["Kubelet trên Node"]
+    User["Operator: kubectl"] --> APIServer["Kubernetes API Server"]
+    APIServer -->|"pods/exec"| Kubelet["Kubelet on Node"]
     APIServer -->|"pods/ephemeralcontainers"| Kubelet
-    subgraph Pod["Pod hiện hữu"]
+    subgraph Pod["Existing Pod"]
       direction LR
-      App["Container ứng dụng<br/>image tối giản"] 
-      Sidecar["Sidecar (nếu có)"]
-      Debug["Ephemeral debug container<br/>image có công cụ"]
-      Net["Network namespace Pod<br/>cùng IP và localhost"]
+      App["Application container<br/>minimal image"] 
+      Sidecar["Sidecar (if any)"]
+      Debug["Ephemeral debug container<br/>image with tools"]
+      Net["Pod network namespace<br/>shared IP and localhost"]
       App --- Net
       Sidecar --- Net
       Debug --- Net
     end
     Kubelet --> App
     Kubelet --> Debug
-    Debug -.->|"--target, nếu runtime hỗ trợ"| App
+    Debug -.->|"--target, if supported by runtime"| App
 ```
 
-Các container trong cùng Pod chia sẻ **network namespace**, nên debug container thường có thể thử kết nối đến cổng `localhost` của ứng dụng. Tuy nhiên, filesystem của chúng không tự động giống nhau; mỗi container có image/root filesystem riêng và mount có thể khác nhau. **PID namespace** cũng không mặc định được chia sẻ: nhìn thấy tiến trình của app qua `ps` phụ thuộc `shareProcessNamespace` hoặc cơ chế target container của runtime.
+Containers in the same Pod share a **network namespace**, so the debug container can normally connect to the app's `localhost` ports. However, their filesystems are not automatically shared; each container has its own root filesystem from its image and may have different mounts. **PID namespace** is also not shared by default: seeing app processes via `ps` depends on `shareProcessNamespace` or runtime support for container targeting.
 
-## 6. Điều kiện hỗ trợ trước khi dùng ephemeral debug
+## 6. Prerequisites Before Using Ephemeral Debugging
 
-### 6.1. Cluster, kubectl và runtime
+### 6.1. Cluster, kubectl, and Runtime
 
-Kiểm tra phiên bản client/server:
+Check client/server versions:
 
 ```bash
 kubectl version
 kubectl get pod <pod-name> -n demo -o wide
 ```
 
-Phải kiểm tra đồng thời những điều kiện sau:
+All of the following conditions must hold:
 
-1. **Kubernetes API** hỗ trợ ephemeral containers (tính năng ổn định từ v1.25; cluster cũ có thể cần điều kiện riêng).
-2. **Client kubectl** có `kubectl debug` và các flag dùng trong ví dụ; cú pháp, profile mặc định và khả năng `--profile` phụ thuộc phiên bản client.
-3. Pod là **Pod thông thường đã được gán Node**; static Pod không hỗ trợ cơ chế này. Pod chưa được schedule không có kubelet để thực thi debug container.
-4. **Container runtime** hỗ trợ tạo ephemeral container; khả năng dùng `--target` để xem tiến trình container khác còn phụ thuộc runtime và cấu hình PID namespace.
-5. **Image debug** được phép kéo từ registry, tương thích kiến trúc CPU/OS Node, có binary cần dùng và thỏa chính sách image signing/admission của tổ chức.
-6. **RBAC và admission** cho phép thêm debug container; Pod Security và policy riêng có thể chặn cấu hình security context.
-7. Kết nối giữa `kubectl`, API Server, kubelet và đường streaming/attach hoạt động bình thường.
+1. **Kubernetes API** supports ephemeral containers (stable since v1.25; older clusters may have differing requirements).
+2. **`kubectl` client** supports `kubectl debug` and the flags used; exact flags, default profiles, and `--profile` support vary by client version.
+3. The Pod is a **regular Pod assigned to a Node**; static Pods do not support this feature, and unscheduled Pods have no kubelet to run the debug container.
+4. **Container runtime** supports ephemeral containers; using `--target` to view another container's processes further depends on runtime and PID namespace support.
+5. **Debug image** is pullable from the registry, matches the Node's CPU/OS architecture, contains needed binaries, and complies with image signing/admission policies.
+6. **RBAC and admission** allow attaching debug containers; Pod Security and custom webhooks may reject certain security contexts.
+7. Streaming/attach connectivity between `kubectl`, API Server, and kubelet functions properly.
 
-Nếu một điều kiện không đạt, hãy xem lỗi trả về để chẩn đoán. Đừng mặc định mọi lỗi của `kubectl debug` đều do thiếu RBAC.
+If any prerequisite fails, inspect the returned error message rather than assuming every `kubectl debug` error is an RBAC denial.
 
-### 6.2. Quyền RBAC: hai API khác nhau
+### 6.2. RBAC Permissions: Two Distinct APIs
 
-`kubectl exec` và ephemeral debug container sử dụng **subresource khác nhau**, do đó quyền cũng tách biệt:
+`kubectl exec` and ephemeral debug containers use **different subresources**, so permissions are separate:
 
-| Hành động | Resource/subresource | Verb RBAC thường cần |
+| Action | Resource / Subresource | Typical RBAC Verbs Required |
 |---|---|---|
-Đọc thông tin Pod | `pods` | `get` (và `list` nếu cần liệt kê) |
-Đọc log | `pods/log` | `get` |
-Chạy `kubectl exec` | `pods/exec` | `create` |
-Thêm ephemeral container qua `kubectl debug` | `pods/ephemeralcontainers` | `patch`, và thường cấp thêm `update` tùy client/API |
-Tương tác/attach vào container debug | `pods/attach` | `create` khi dùng luồng attach |
-Tạo Pod bản sao bằng `kubectl debug --copy-to` | `pods` | `create` (cùng những quyền đọc/attach liên quan) |
+Read Pod details | `pods` | `get` (and `list` if listing) |
+Read logs | `pods/log` | `get` |
+Run `kubectl exec` | `pods/exec` | `create` |
+Attach ephemeral container via `kubectl debug` | `pods/ephemeralcontainers` | `patch`, and often `update` depending on client/API |
+Interactive attach to debug container | `pods/attach` | `create` when attaching streams |
+Create Pod copy with `kubectl debug --copy-to` | `pods` | `create` (plus corresponding read/attach permissions) |
 
-Lưu ý quan trọng: có quyền `patch pods` **không** đồng nghĩa có quyền `patch pods/ephemeralcontainers`; quyền `create pods/exec` cũng **không** tự cấp quyền thêm ephemeral container. Quyền thêm ephemeral container không nằm trong các quyền mặc định phổ biến `edit`/`admin` dưới dạng mặc nhiên; quản trị viên cần cấp rõ ràng theo chính sách cluster.
+Important note: having `patch pods` **does not** grant `patch pods/ephemeralcontainers`; having `create pods/exec` also **does not** grant permission to add ephemeral containers. Ephemeral container permissions are not included by default in standard `edit`/`admin` roles; administrators must grant them explicitly per cluster policy.
 
-Tự kiểm tra quyền của danh tính hiện tại:
+Check your current identity's permissions:
 
 ```bash
 kubectl auth can-i get pods -n demo
@@ -213,9 +213,9 @@ kubectl auth can-i update pods/ephemeralcontainers -n demo
 kubectl auth can-i create pods/attach -n demo
 ```
 
-`yes` cho biết lớp authorization hiện tại cho phép thao tác được kiểm tra; **không bảo đảm** image, runtime, admission và streaming đều hoạt động. `no` cần được giải quyết bằng Role/RoleBinding phù hợp bởi người có trách nhiệm. Không tự cấp cluster-admin để chữa một lỗi debug.
+`yes` confirms the authorization layer allows that operation; **it does not guarantee** image pulls, runtime, admission, or streaming will all succeed. `no` must be resolved with an appropriate Role/RoleBinding by an authorized administrator. Never grant yourself `cluster-admin` just to fix a debug error.
 
-Ví dụ **Role chỉ trong namespace `demo`** dành cho nhóm vận hành được cho phép (minh họa quyền, chưa có RoleBinding gán cho danh tính nào):
+Example **Role scoped solely to namespace `demo`** for authorized operators (illustrating permissions, without a RoleBinding assigning it to any identity):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -238,21 +238,21 @@ rules:
     verbs: ["patch", "update"]
 ```
 
-Đây là **tập quyền nhiều khả năng debug** để giải thích từng subresource; khi triển khai thực tế, chỉ giữ quyền đáp ứng nhu cầu, chỉ bind cho danh tính được duyệt và đánh giá thời hạn truy cập. Đừng tưởng `resourceNames` có thể dễ dàng giới hạn mọi yêu cầu dạng `create`: RBAC giới hạn theo tên tài nguyên có ngoại lệ với hành động tạo mới, cần thiết kế phân quyền theo namespace, nhóm người dùng và policy cụ thể.
+This illustrates a **broad set of debug permissions** across subresources; in real deployments, keep only what is needed, bind only to approved identities, and review access duration. Do not assume `resourceNames` can straightforwardly restrict all `create` requests: resource-name RBAC restrictions have caveats on creation calls, so design scoping by namespace, group, and specific policy.
 
-### 6.3. Pod Security và security context
+### 6.3. Pod Security and Security Context
 
-Ephemeral container cũng chịu **Pod Security Admission** và những admission webhook/policy áp dụng cho Pod. Namespace dùng mức `baseline` hoặc `restricted` có thể từ chối image/debug profile mặc định nếu security context vi phạm tiêu chuẩn.
+Ephemeral containers are also subject to **Pod Security Admission** and admission webhooks/policies enforced on Pods. Namespaces enforcing `baseline` or `restricted` may reject a default debug image/profile if its security context violates the standard.
 
 ```bash
 kubectl get namespace demo --show-labels
 kubectl get namespace demo -o yaml
 ```
 
-Ở kubectl phiên bản hỗ trợ profile, bạn có thể dùng:
+In `kubectl` versions supporting profiles, you can specify:
 
 ```bash
-# Chọn profile tương thích chính sách, nếu kubectl và image hỗ trợ.
+# Pick a profile matching policy, if supported by kubectl and the image.
 kubectl debug -n demo -it pod/<pod-name> \
   --image=<approved-debug-image> \
   --target=app \
@@ -260,13 +260,13 @@ kubectl debug -n demo -it pod/<pod-name> \
   -- sh
 ```
 
-`--profile=restricted` điều chỉnh một số trường security context để phù hợp tiêu chuẩn tương ứng, **không đảm bảo** mọi image sẽ chạy: image khởi động với UID root, không có binary shell, hoặc thiếu cấu hình phi root vẫn có thể bị từ chối/không chạy. Profile `baseline` tương tự chỉ phù hợp mức policy tương ứng. Hãy kiểm tra `kubectl debug --help` vì profile và giá trị mặc định có thể khác nhau giữa các phiên bản.
+`--profile=restricted` adjusts security context fields to align with the restricted standard, **though it does not guarantee** every image will run: images configured to run as root, lacking a shell binary, or incompatible with non-root permissions can still be rejected or fail. The `baseline` profile similarly targets the baseline tier. Check `kubectl debug --help` because profiles and defaults differ across versions.
 
-Không sử dụng profile cấp quyền mạnh như `sysadmin` hay `netadmin` để “thử cho chạy được” khi chưa có nhu cầu, phê duyệt và kiểm soát an toàn cụ thể. Quyền exec hoặc debug là quyền nhạy cảm: tiến trình chạy trong Pod có thể tiếp cận mạng nội bộ, volume mount, dữ liệu ứng dụng và đôi khi cả token của service account tùy cấu hình.
+Do not use elevated profiles like `sysadmin` or `netadmin` just to "make it work" without explicit justification, approval, and safety controls. Exec and debug access are privileged capabilities: processes running inside a Pod can reach internal networks, mounted volumes, application data, and potentially service account tokens depending on Pod configuration.
 
-## 7. Thêm ephemeral debug container từng bước
+## 7. Attaching an Ephemeral Debug Container Step by Step
 
-Giả sử Pod có container ứng dụng tên `app`, image không có `sh` hoặc công cụ mạng. Đầu tiên kiểm tra tên và trạng thái:
+Suppose a Pod has an application container named `app` whose image lacks `sh` or network tools. First verify the container name and Pod state:
 
 ```bash
 kubectl get pod <pod-name> -n demo -o yaml
@@ -274,7 +274,7 @@ kubectl describe pod <pod-name> -n demo
 kubectl auth can-i patch pods/ephemeralcontainers -n demo
 ```
 
-Thêm debug container có bộ công cụ BusyBox (chỉ khi image được phép trong môi trường hiện tại):
+Attach a debug container with BusyBox tools (only if that image is permitted in your environment):
 
 ```bash
 kubectl debug -n demo -it pod/<pod-name> \
@@ -284,66 +284,66 @@ kubectl debug -n demo -it pod/<pod-name> \
   -- sh
 ```
 
-Ý nghĩa từng thành phần:
+Meaning of each option:
 
-- `--image=busybox:1.36`: image mới phục vụ debug; không đổi image của `app`.
-- `--container=diag-001`: tên ephemeral container; phải duy nhất trong Pod, không dùng lại sau khi thêm.
-- `--target=app`: đề nghị debug container dùng PID namespace phù hợp để nhìn thấy process của container mục tiêu, **nếu runtime hỗ trợ**. Không phải tên Deployment hoặc tên Service.
-- `-it`: giữ phiên tương tác và TTY.
-- `-- sh`: chạy shell có sẵn trong **image debug**.
+- `--image=busybox:1.36`: debug image to add; leaves `app`'s image untouched.
+- `--container=diag-001`: name of the ephemeral container; must be unique within the Pod and cannot be reused after adding.
+- `--target=app`: requests sharing the target container's PID namespace so you can see its processes, **if supported by the runtime**. Not a Deployment or Service name.
+- `-it`: keeps stdin and allocates a TTY.
+- `-- sh`: runs the shell available inside the **debug image**.
 
-Trong shell debug có thể thử:
+Inside the debug shell, you can test:
 
 ```sh
-# Xem network namespace và DNS mà Pod đang dùng.
+# Inspect Pod network namespace and DNS configuration.
 cat /etc/resolv.conf
 ip addr
 
-# Kiểm tra phân giải tên nếu binary có trong image.
+# Test name resolution if binary is present in the image.
 nslookup kubernetes.default.svc.cluster.local
 
-# Nếu app nghe HTTP trên port 8080, thử từ cùng network namespace Pod.
+# If the app listens on HTTP port 8080, test from the shared Pod network namespace.
 wget -S -O - http://127.0.0.1:8080/health
 
-# Kiểm tra process visibility, nếu PID namespace cho phép.
+# Check process visibility, if PID namespace permits.
 ps
 ```
 
-Các lệnh trên **phụ thuộc binary thực tế của image** (ví dụ BusyBox có thể có bộ applet khác nhau theo bản build). Với Pod có service mesh, proxy, policy mạng hoặc ứng dụng dùng certificate/client config riêng, phép thử từ debug image không thể chứng minh mọi hành vi của container ứng dụng sẽ giống hệt: hai container có thể khác environment variables, CA trust store, user và mount.
+These commands **depend on binaries actually built into the image** (BusyBox applets can vary by build). In Pods with a service mesh, proxy, network policies, or apps using custom certificates/client configs, a test from the debug image does not prove the app container behaves identically: two containers can differ in environment variables, CA trust stores, UIDs, and mounts.
 
-Nếu không nhìn thấy process của `app`, vẫn có thể điều tra DNS, port hoặc đường mạng vì các container trong Pod chia sẻ network namespace. Việc không thấy PID **không đủ để kết luận app không chạy**; xem runtime có hỗ trợ targeted process namespace hay không.
+If `app`'s processes are invisible in `ps`, you can still diagnose DNS, ports, or network paths because containers in the Pod share the network namespace. Not seeing a PID **is not proof the app crashed**; check whether the runtime supports targeted process namespaces.
 
-### Xác minh debug container đã thêm
+### Verifying the Added Debug Container
 
 ```bash
 kubectl get pod <pod-name> -n demo -o yaml
 kubectl describe pod <pod-name> -n demo
 
-# Có thể đọc log của container debug nếu nó ghi ra stdout/stderr.
+# Read stdout/stderr logs of the debug container if it produced output.
 kubectl logs -n demo pod/<pod-name> -c diag-001
 ```
 
-Trong YAML, `spec.ephemeralContainers` giữ thông tin container chẩn đoán, còn `status.ephemeralContainerStatuses` chứa trạng thái nếu kubelet đã khởi tạo. **Thoát shell không xóa đối tượng ephemeral container khỏi Pod.** Kể cả khi tiến trình debug kết thúc, không thể sửa/xóa riêng ephemeral container hoặc khởi động lại nó theo cơ chế restart thông thường; cần dùng tên mới nếu thực sự cần thêm phiên debug khác.
+In the YAML, `spec.ephemeralContainers` records the debug container spec, while `status.ephemeralContainerStatuses` reflects its status once kubelet initializes it. **Exiting the shell does not remove the ephemeral container entry from the Pod.** Even after the debug process terminates, the ephemeral container cannot be removed, edited, or restarted normally; pick a new container name if another debug session is genuinely required.
 
-## 8. `--target`, PID namespace và những giới hạn cần hiểu
+## 8. `--target`, PID Namespaces, and Key Limitations
 
-Một Pod mặc định chia sẻ network namespace giữa các container nhưng **không nhất thiết chia sẻ process namespace**. Nếu Pod được tạo với `shareProcessNamespace: true`, các container có thể quan sát PID của nhau trong phạm vi Pod, tùy quyền và hệ điều hành. Tùy container runtime, `kubectl debug --target=app` có thể cho ephemeral container tham gia PID namespace của `app` mà không cần Pod đã khai báo sẵn `shareProcessNamespace: true`.
+By default, a Pod shares its network namespace across containers, **not necessarily its process (PID) namespace**. If the Pod was created with `shareProcessNamespace: true`, containers can see one another's PIDs within Pod bounds, subject to permissions and OS rules. Depending on the container runtime, `kubectl debug --target=app` can join the debug container into `app`'s PID namespace even without `shareProcessNamespace: true`.
 
-Phân biệt ba lớp:
+Distinguish three layers:
 
-| Lớp quan sát | Được chia sẻ/nhìn thấy khi nào? | Cần lưu ý |
+| Observation Layer | When Shared / Visible? | Important Caveats |
 |---|---|---|
-Pod IP, network interface, port `localhost` | Các container bình thường trong cùng Pod dùng chung network namespace | Proxy/iptables/user, network policy và chính sách bảo mật vẫn có ảnh hưởng |
-Process/PID của container `app` | Khi Pod chia sẻ PID namespace hoặc runtime hỗ trợ `--target` | `ps` không thấy app có thể là giới hạn namespace/runtime, không phải app mất |
-Filesystem và mount của app | Chỉ khi có mount chung hoặc cơ chế quan sát đặc biệt với quyền thích hợp | Debug image có root filesystem riêng; không mặc định thấy file của app |
+Pod IP, network interfaces, `localhost` ports | Regular containers in the same Pod share a network namespace | Proxies/iptables/UIDs, network policies, and security rules still apply |
+Processes / PIDs of container `app` | When Pod shares PID namespace or runtime supports `--target` | `ps` not showing the app may be a namespace/runtime limit, not a dead app |
+App filesystem and mounts | Only via shared mounts or specialized mechanisms with proper permissions | The debug image has its own root filesystem; does not see app files by default |
 
-Truy cập `/proc` hay quan sát process sâu hơn có thể bị chặn bởi UID, Linux capabilities, seccomp, AppArmor/SELinux hoặc chính sách tổ chức, dù PID namespace đã được chia sẻ. Không cấp thêm quyền đặc biệt chỉ để vượt rào nếu bằng chứng khác đã đủ giải quyết sự cố.
+Reading `/proc` or inspecting processes closely may still be blocked by UID, Linux capabilities, seccomp, AppArmor/SELinux, or organizational policy even when PID namespaces are shared. Do not escalate privileges solely to bypass restrictions if other evidence already explains the incident.
 
-Trong một số bản kubectl, dòng thông báo tương tự “If you don't see processes ... runtime doesn't support this feature” là lời nhắc về giới hạn targeted PID namespace. Nó không mặc nhiên báo lần thêm ephemeral container thất bại.
+In some `kubectl` versions, a notice like "If you don't see processes ... runtime doesn't support this feature" is a reminder about targeted PID namespace support—it does not mean attaching the ephemeral container failed.
 
-## 9. Khi container crash: log cũ, ephemeral hay bản sao?
+## 9. When Containers Crash: Previous Logs, Ephemeral, or Pod Copy?
 
-Với `CrashLoopBackOff`, container có thể dừng trước khi `kubectl exec` kịp chạy. Bắt đầu bằng:
+In `CrashLoopBackOff`, the container may exit before `kubectl exec` can attach. Start with:
 
 ```bash
 kubectl describe pod <pod-name> -n demo
@@ -351,9 +351,9 @@ kubectl logs -n demo pod/<pod-name> -c app --previous --tail=200
 kubectl get pod <pod-name> -n demo -o yaml
 ```
 
-Nếu Pod vẫn đã được gán Node, ephemeral container có thể giúp kiểm tra tài nguyên/đường mạng của Pod, nhưng nó **không thay thế binary, command hoặc config khởi động của container app đã crash**. Khi cần chạy lại image app bằng lệnh chẩn đoán, có thể dùng `kubectl debug --copy-to` để tạo Pod mới.
+If the Pod is still assigned to a Node, an ephemeral container can inspect the Pod's resources or network environment, yet it **cannot replace the crashed app container's binary, command, or startup config**. When you need to rerun the app image with an overridden diagnostic command, `kubectl debug --copy-to` can create a new Pod.
 
-Ví dụ **chỉ trên Pod thử nghiệm**, với image app có sẵn `sh`:
+Example **strictly on a test Pod** whose image includes `sh`:
 
 ```bash
 kubectl debug -n demo -it pod/<pod-name> \
@@ -362,17 +362,17 @@ kubectl debug -n demo -it pod/<pod-name> \
   -- sh
 ```
 
-Lệnh này tạo bản sao và thay command của container tên `app` trong bản sao; **không sửa trực tiếp Pod gốc**. Nếu image gốc không có shell, cần một phương án bản sao dùng image debug hoặc thay image/command phù hợp, thay vì cố chạy `sh` trong distroless image. Tùy yêu cầu, `--copy-to` cũng có thể phối hợp `--image` để thêm container chẩn đoán, `--share-processes` để chia sẻ PID hoặc `--set-image` để thay image container trong Pod bản sao; đọc `kubectl debug --help` đúng phiên bản trước khi dùng.
+This creates a copy and overrides the command of container `app` inside the copy; **it does not modify the original Pod**. If the original image lacks a shell, choose a copy approach using a debug image or replacing image/command appropriately rather than trying to invoke `sh` in a distroless image. As needed, `--copy-to` can combine with `--image` to add a diagnostic container, `--share-processes` to share PIDs, or `--set-image` to swap container images in the copy; consult `kubectl debug --help` for your version before using.
 
-**Bản sao có thể tạo ra tác dụng phụ thật:** ứng dụng có thể kết nối database, lấy job từ queue, ghi dữ liệu hoặc đăng ký với hệ thống ngoài. Cần kiểm tra label, Service selector, service account, credential, volume và cấu hình kết nối trước khi tạo. Với StatefulSet, đặc biệt cẩn thận với PVC và identity của Pod; tránh cho bản sao cùng ghi lên volume hoặc dữ liệu sản xuất.
+**A Pod copy can trigger real side effects:** the app might connect to databases, consume queue jobs, write data, or register with external systems. Verify labels, Service selectors, service accounts, credentials, volumes, and connection strings before creating one. For StatefulSets, be especially careful with PVCs and Pod identity; avoid letting a copy write concurrently to production volumes or state.
 
-Không dùng `--replace` một cách tùy tiện: một số phiên bản `kubectl debug` hỗ trợ xóa Pod gốc khi dùng `--copy-to`, đây không phải hành vi mong muốn khi chỉ đang điều tra.
+Do not casually use `--replace`: some versions of `kubectl debug` support deleting the original Pod when using `--copy-to`, which is undesirable when merely investigating.
 
-## 10. Phòng lab: từ exec đến ephemeral debug container
+## 10. Hands-on Lab: From exec to Ephemeral Debug Container
 
-Lab này dùng namespace và Pod **mới dành riêng cho thực hành**, không yêu cầu thay đổi workload thực tế. Cần cluster có quyền tạo namespace/Pod, quyền debug tương ứng, image registry truy cập được và chính sách cho phép. Nếu không có quyền tạo namespace, sử dụng namespace lab đã được cấp và chỉ xóa tài nguyên bạn tạo.
+This lab uses a **dedicated practice namespace and Pod**, without touching real workloads. You need permission to create namespaces/Pods, debug permissions, access to the image registry, and policy compliance. If you cannot create namespaces, use an assigned lab namespace and delete only the resources you create.
 
-### Bước 1 — tạo Pod ứng dụng thử nghiệm
+### Step 1 — Create a Test Application Pod
 
 ```bash
 kubectl create namespace debug-lab
@@ -384,17 +384,17 @@ kubectl get pod web-debug-demo -n debug-lab -o wide
 kubectl describe pod web-debug-demo -n debug-lab
 ```
 
-Chỉ tiếp tục khi container đã ở trạng thái `Running`. Container nginx ở lab có shell/binary nên có thể dùng exec:
+Proceed only once the container reaches `Running`. The nginx lab container includes a shell and binaries, so `exec` works:
 
 ```bash
-# Bản nginx phổ biến có nginx binary và file cấu hình tương ứng.
+# Standard nginx images include the nginx binary and its configuration files.
 kubectl exec -n debug-lab pod/web-debug-demo -- nginx -t
 kubectl exec -n debug-lab -it pod/web-debug-demo -- /bin/sh
 ```
 
-Trong shell, có thể đọc `/etc/nginx/nginx.conf` và thoát bằng `exit`. Không thay file config vì mục tiêu là quan sát. Nếu muốn có bằng chứng mà không dùng shell, `nginx -t` kiểm tra cú pháp config là ví dụ cho việc exec một binary sẵn có.
+Inside the shell, you can read `/etc/nginx/nginx.conf` and leave with `exit`. Do not edit configs because the goal is observation. To gather evidence without opening a shell, `nginx -t` validates config syntax as an example of execing an existing binary.
 
-### Bước 2 — thêm ephemeral container
+### Step 2 — Attach an Ephemeral Container
 
 ```bash
 kubectl auth can-i patch pods/ephemeralcontainers -n debug-lab
@@ -407,9 +407,9 @@ kubectl debug -n debug-lab -it pod/web-debug-demo \
   -- sh
 ```
 
-`kubectl run` thường đặt tên container theo tên Pod, nhưng **xác minh từ Pod YAML trước khi truyền `--target`**, nhất là khi manifest có nhiều container. Trong môi trường áp dụng Pod Security `restricted`, cần thay image/profile cho phù hợp như đã trình bày ở mục 6.
+`kubectl run` typically names the container after the Pod, but **verify in Pod YAML before passing `--target`**, especially for multi-container manifests. In environments enforcing `restricted` Pod Security, adjust the image/profile as covered in section 6.
 
-Trong shell BusyBox:
+Inside the BusyBox shell:
 
 ```sh
 cat /etc/resolv.conf
@@ -418,66 +418,66 @@ ps
 exit
 ```
 
-Nếu `wget` trả nội dung HTML mặc định của nginx, đã xác nhận đường HTTP từ một container khác **trong cùng network namespace Pod** đến cổng 80. `ps` có thể thấy hoặc không thấy tiến trình nginx tùy runtime/PID namespace; hãy đối chiếu với status/log của app.
+If `wget` returns nginx's default HTML page, you have verified the HTTP path from a second container **sharing the Pod network namespace** to port 80. `ps` may or may not display the nginx process depending on runtime/PID namespace support; cross-reference with app status/logs.
 
-### Bước 3 — đọc lại và dọn dẹp
+### Step 3 — Inspect Again and Clean Up
 
 ```bash
 kubectl get pod web-debug-demo -n debug-lab -o yaml
 kubectl logs -n debug-lab pod/web-debug-demo -c diag-lab-001
 
-# Xóa toàn bộ lab nếu namespace do bạn tạo riêng và không có tài nguyên khác.
+# Delete the entire lab only if you created this dedicated namespace and it holds nothing else.
 kubectl delete namespace debug-lab
 ```
 
-Khi vừa thoát shell, `diag-lab-001` vẫn xuất hiện trong `spec.ephemeralContainers` cho tới khi Pod bị xóa. Đừng xóa namespace có trước đó hoặc chứa tài nguyên của người khác. Trong hệ thống sử dụng GitOps/Helm/Deployment, không xóa Pod sản xuất chỉ nhằm “dọn” dấu vết debug nếu sẽ gây gián đoạn.
+Once you exit the shell, `diag-lab-001` remains listed in `spec.ephemeralContainers` until the Pod itself is deleted. Never delete a pre-existing namespace or one shared with others. In GitOps/Helm/Deployment environments, do not delete production Pods merely to "scrub" debug traces if doing so causes disruption.
 
-## 11. Các lỗi thường gặp và phép kiểm tra đầu tiên
+## 11. Common Errors and First Checks
 
-| Hiện tượng | Khả năng thường gặp | Điều cần làm |
+| Symptom | Common Possibilities | What to Do |
 |---|---|---|
- `Forbidden` khi `kubectl exec` | Thiếu `create` trên `pods/exec` hoặc policy tổ chức chặn | `kubectl auth can-i create pods/exec -n ...`; xin quyền phù hợp |
- `Forbidden` khi thêm ephemeral container | Thiếu `patch/update` trên `pods/ephemeralcontainers` | Kiểm tra đúng subresource và RBAC; không đánh đồng với `patch pods` |
- `Forbidden` khi attach dù đã thêm ephemeral container | Thiếu `create` trên `pods/attach` hoặc đường streaming bị chặn | Đọc trạng thái container, kiểm tra quyền attach và kết nối |
- `exec: "sh": executable file not found` | Image app không chứa shell | Exec binary sẵn có hoặc dùng image debug riêng |
- `container not found` / `container is not running` | Sai `-c`, container chưa chạy hoặc crash quá nhanh | Kiểm tra `status.containerStatuses`, `describe`, `logs --previous` |
- Pod `Pending` không có `nodeName` | Chưa được scheduling | Điều tra `FailedScheduling`, Node capacity, affinity, taint, PVC; chưa dùng exec |
- Thêm ephemeral thất bại do security policy | Pod Security `baseline/restricted` hoặc webhook từ chối image/securityContext | Chọn profile/image thỏa policy; không tùy tiện tăng capability/privileged |
- `ImagePullBackOff` của debug container | Registry không truy cập được, tag sai, thiếu pull secret hoặc image bị policy từ chối | Xem Event của Pod; chọn image được phép và đúng kiến trúc |
- Debug container chạy nhưng `ps` không thấy app | PID namespace không chia sẻ hoặc runtime không hỗ trợ `--target` | Kiểm tra `shareProcessNamespace`, runtime, trạng thái app; vẫn có thể kiểm tra network |
- `kubectl exec`/attach không mở được streaming | API Server–kubelet, proxy, gateway hoặc phiên kết nối bị lỗi | Đọc thông báo lỗi, kiểm tra đường mạng, chứng chỉ và dịch vụ điều khiển |
- Container debug đã `Terminated`, muốn dùng lại cùng tên | Ephemeral container không restart và không thể xóa/sửa | Dùng container tên mới nếu thực sự cần; hạn chế lặp phiên |
- Chẩn đoán từ debug image OK nhưng app vẫn lỗi HTTPS | Debug image khác CA, env, proxy, IAM/token, user hoặc ứng dụng | Kiểm tra khác biệt giữa môi trường app và debug; không kết luận mạng tốt hoàn toàn |
+ `Forbidden` on `kubectl exec` | Missing `create` on `pods/exec` or blocked by org policy | `kubectl auth can-i create pods/exec -n ...`; request proper access |
+ `Forbidden` when adding ephemeral container | Missing `patch/update` on `pods/ephemeralcontainers` | Verify exact subresource and RBAC; do not confuse with `patch pods` |
+ `Forbidden` on attach despite adding ephemeral container | Missing `create` on `pods/attach` or streaming path blocked | Inspect container status, attach permission, and connectivity |
+ `exec: "sh": executable file not found` | App image contains no shell | Exec an existing binary or use a separate debug image |
+ `container not found` / `container is not running` | Wrong `-c`, container not started yet, or crashing too fast | Check `status.containerStatuses`, `describe`, `logs --previous` |
+ Pod `Pending` with no `nodeName` | Not scheduled yet | Investigate `FailedScheduling`, Node capacity, affinity, taints, PVC; do not exec yet |
+ Adding ephemeral fails due to security policy | Pod Security `baseline/restricted` or webhook rejects image/securityContext | Pick a policy-compliant profile/image; avoid arbitrary privilege escalation |
+ `ImagePullBackOff` on debug container | Registry unreachable, wrong tag, missing pull secret, or policy denied | Check Pod Events; select an allowed, architecture-matching image |
+ Debug container runs yet `ps` hides app | PID namespace not shared or runtime lacks `--target` support | Check `shareProcessNamespace`, runtime, app status; network checks still work |
+ `kubectl exec`/attach fails to open stream | API Server–kubelet, proxy, gateway, or session issue | Read error details; check network path, certs, and control-plane components |
+ Debug container `Terminated`, want to reuse same name | Ephemeral containers do not restart and cannot be deleted/edited | Pick a new container name if genuinely needed; avoid repeated sessions |
+ Probe from debug image succeeds yet app still gets HTTPS errors | Debug image differs in CA store, env, proxy, IAM/tokens, UID, or app logic | Compare app vs. debug container differences; do not conclude network is wholly healthy |
 
-Nếu error nhắc đến container không được phép dùng `privileged` hoặc không thỏa `runAsNonRoot`, đó là **vấn đề policy/runtime security**, không được suy ra là Kubernetes không hỗ trợ ephemeral containers.
+If an error states the container cannot run `privileged` or fails `runAsNonRoot`, that is a **policy/runtime security issue**—never conclude Kubernetes lacks ephemeral container support.
 
-## 12. An toàn, quyền tối thiểu và khả năng truy vết
+## 12. Safety, Least Privilege, and Traceability
 
-### 12.1. Một phiên debug có thể truy cập nhiều hơn người dùng nghĩ
+### 12.1. A Debug Session Often Reaches Further Than Expected
 
-Người có quyền exec vào container có thể đọc file và gọi network bằng danh tính runtime của container, bao gồm những tài nguyên ứng dụng được cấp. Người có quyền thêm ephemeral container có thể bổ sung image, tiến trình và security context vào Pod đang chạy trong giới hạn policy. Do vậy, phân quyền debug cần xét **mức nhạy cảm của namespace và workload**, không chỉ vai trò “đọc hệ thống”.
+Anyone allowed to exec into a container can read files and make network calls under that container's runtime identity, including resources granted to the app. Anyone allowed to add ephemeral containers can introduce new images, processes, and security contexts into a live Pod within policy limits. Therefore, debug permissions must weigh the **sensitivity of the namespace and workload**, not just "read-only troubleshooting".
 
-Các biện pháp thực tế:
+Practical safeguards:
 
-1. **Ưu tiên read-only evidence:** `get`, `describe`, `logs`, `events` trước khi mở shell.
-2. **Quyền theo nhu cầu:** cấp `pods/exec`, `pods/attach` hoặc `pods/ephemeralcontainers` đúng nhóm vận hành, namespace và thời hạn. Không tự mở toàn cluster.
-3. **Image được phê duyệt:** dùng registry tin cậy, image phiên bản cố định, bộ công cụ phù hợp chính sách. Cân nhắc image non-root khi namespace bị enforce `restricted`.
-4. **Lệnh ít tác động:** không chỉnh config trực tiếp, `kill` tiến trình, xóa dữ liệu, thay firewall/network hay chạy benchmark nặng khi chỉ cần đo/quan sát.
-5. **Không lộ bí mật:** tránh xuất toàn bộ environment, token hoặc nội dung volume mật vào terminal, log, ticket và ảnh chụp màn hình.
-6. **Theo dõi tài nguyên:** debug container tiêu thụ CPU/RAM/disk từ Node/Pod hiện tại; dừng các tác vụ tốn tài nguyên khi ảnh hưởng SLO.
-7. **Audit có giới hạn:** Kubernetes audit có thể ghi nhận yêu cầu API như `pods/exec` hoặc `pods/ephemeralcontainers`; **không mặc nhiên lưu mọi lệnh tương tác đã gõ trong shell**. Tổ chức cần quy trình ghi nhận mục tiêu, thời gian, người thực hiện và kết quả phù hợp.
+1. **Prioritize read-only evidence:** `get`, `describe`, `logs`, and `events` before opening a shell.
+2. **Least-privilege access:** grant `pods/exec`, `pods/attach`, or `pods/ephemeralcontainers` to the right operators, namespaces, and time windows. Never grant cluster-wide casually.
+3. **Approved images:** use trusted registries, pinned versions, and policy-compliant toolsets. Prefer non-root images when namespaces enforce `restricted`.
+4. **Low-impact commands:** avoid editing live configs, killing processes, deleting data, altering firewalls/networks, or running heavy benchmarks when only observation is needed.
+5. **Protect secrets:** avoid dumping full environment variables, tokens, or mounted secret contents into terminals, logs, tickets, or screenshots.
+6. **Watch resource consumption:** debug containers draw CPU/RAM/disk from the existing Pod/Node; stop heavy tasks if they threaten SLOs.
+7. **Audit limits:** Kubernetes audit logs can record API calls like `pods/exec` or `pods/ephemeralcontainers`; **they do not automatically log every interactive command typed inside the shell**. Organizations need processes to record purpose, timestamps, operator, and outcomes.
 
-### 12.2. Kết thúc đúng cách
+### 12.2. Closing Out Properly
 
-- `kubectl exec`: `exit` để đóng shell; không có container mới trong Pod spec để xóa.
-- Ephemeral container: `exit` kết thúc tiến trình debug nhưng bản ghi còn lại trong Pod; chỉ bản thân Pod bị thay thế/xóa theo vòng đời workload mới khiến nó không còn. Không thao tác restart/rollout ứng dụng sản xuất chỉ để xóa ephemeral container khi không có lý do vận hành.
-- `kubectl debug --copy-to`: quản lý Pod bản sao như một tài nguyên riêng, kiểm tra không còn phụ thuộc rồi xóa **đúng Pod debug** theo quyền và quy trình của môi trường; không nhầm sang Pod gốc.
+- `kubectl exec`: `exit` closes the shell; no extra container remains in the Pod spec.
+- Ephemeral container: `exit` stops the debug process while its record stays on the Pod; only replacing/deleting the Pod via normal workload lifecycle clears it. Do not restart/roll out production apps solely to clear ephemeral containers without an operational reason.
+- `kubectl debug --copy-to`: track the Pod copy as an independent resource, verify nothing depends on it, and delete **only the debug Pod** per environment permissions and workflow; never mistake it for the original Pod.
 
-## 13. Runbook mẫu khi ứng dụng không truy cập được Service
+## 13. Sample Runbook When an App Cannot Reach a Service
 
-Giả sử ứng dụng `api` trong namespace `demo` báo timeout gọi `inventory.demo.svc.cluster.local:8080`. Pod vẫn `Running` và `Ready`, nhưng image là distroless.
+Suppose app `api` in namespace `demo` reports timeouts calling `inventory.demo.svc.cluster.local:8080`. Its Pod is `Running` and `Ready`, but the image is distroless.
 
-**Bước 1 — xác minh ảnh hưởng và tài nguyên đích.**
+**Step 1 — Verify impact and destination resources.**
 
 ```bash
 kubectl get pod -n demo -o wide
@@ -487,9 +487,9 @@ kubectl get endpointslice -n demo \
   -l kubernetes.io/service-name=inventory
 ```
 
-Nếu Service không có endpoint ready, ưu tiên kiểm tra selector, readiness và Pod của `inventory`; chạy curl từ app không giải quyết nguyên nhân ở lớp backend. Nếu endpoint hợp lệ, tiếp tục khoanh vùng DNS, network policy và ứng dụng.
+If the Service has no ready endpoints, inspect the selector, readiness, and Pods of `inventory` first; curling from the app will not fix a backend issue. If endpoints look healthy, isolate DNS, network policies, and the app.
 
-**Bước 2 — chọn cơ chế chẩn đoán.** Nếu image `api` có sẵn healthcheck hoặc binary phù hợp, sử dụng `exec` trước. Nếu image không có shell hoặc công cụ mạng, kiểm tra quyền/Pod Security rồi thêm ephemeral container với image đã được phê duyệt:
+**Step 2 — Pick the diagnostic mechanism.** If image `api` already has a built-in healthcheck or suitable binary, run `exec` first. If it has no shell or network tools, verify RBAC/Pod Security and attach an ephemeral container with an approved debug image:
 
 ```bash
 kubectl auth can-i patch pods/ephemeralcontainers -n demo
@@ -501,39 +501,39 @@ kubectl debug -n demo -it pod/<api-pod-name> \
   -- sh
 ```
 
-**Bước 3 — chia nhỏ phép đo.** Trong debug container, lần lượt kiểm tra DNS của Service, khả năng kết nối tới cổng 8080 và phản hồi ứng dụng. Nếu DNS phân giải nhưng không kết nối được, đọc NetworkPolicy, endpoint, kube-proxy/CNI và log của Service đích. Nếu kết nối được từ debug image nhưng ứng dụng vẫn timeout, so sánh proxy/CA, địa chỉ thực ứng dụng gọi, timeout và cấu hình app; đừng khẳng định không có lỗi mạng chỉ từ một lần `wget` thành công.
+**Step 3 — Break down the measurements.** Inside the debug container, test Service DNS resolution, TCP connectivity to port 8080, and application response step by step. If DNS resolves yet connection fails, inspect NetworkPolicies, endpoints, kube-proxy/CNI, and destination Service logs. If the debug image connects cleanly while the app still times out, compare proxy/CA settings, the exact address the app dials, timeouts, and app config; do not declare networking completely healthy from one passing `wget`.
 
-**Bước 4 — xác minh sau thay đổi.** Dùng request thật hoặc metric lỗi/độ trễ của Service, trạng thái Pod và logs để xác nhận sự cố kết thúc. Đóng phiên, ghi lại bằng chứng, lý do và thay đổi cấu hình đã thực hiện qua quy trình triển khai quản lý trạng thái mong muốn.
+**Step 4 — Verify after remediation.** Use live requests or Service error/latency metrics, Pod status, and logs to confirm resolution. Close the session and document evidence, root cause, and config updates applied through the desired-state deployment workflow.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Pod `Running`, image distroless không có `/bin/sh`, nhưng bạn có `create pods/exec`. `kubectl exec ... -- sh` thất bại. Có thể kết luận quyền RBAC thiếu không?  
-**Đáp án:** Không. Lỗi có thể do thiếu binary shell trong image. Dùng binary sẵn có hoặc ephemeral debug container với image chứa công cụ, nếu đủ quyền và điều kiện hỗ trợ.
+**Q1.** A Pod is `Running` with a distroless image lacking `/bin/sh`, yet you hold `create pods/exec`. `kubectl exec ... -- sh` fails. Can you conclude RBAC is missing?  
+**A:** No. The error can stem from lacking a shell binary in the image. Exec an existing binary or use an ephemeral debug container with a tool-equipped image if permissions and prerequisites allow.
 
-**Câu 2.** `kubectl auth can-i patch pods -n demo` trả `yes`, nhưng `kubectl debug` báo `Forbidden` với `pods/ephemeralcontainers`. Vì sao?  
-**Đáp án:** `pods` và `pods/ephemeralcontainers` là hai resource/subresource RBAC riêng. Cần quyền `patch` (và thường `update`) trên `pods/ephemeralcontainers` được cấp có chủ đích.
+**Q2.** `kubectl auth can-i patch pods -n demo` returns `yes`, yet `kubectl debug` reports `Forbidden` on `pods/ephemeralcontainers`. Why?  
+**A:** `pods` and `pods/ephemeralcontainers` are separate RBAC resources/subresources. Explicit `patch` (and usually `update`) permission on `pods/ephemeralcontainers` is required.
 
-**Câu 3.** Thêm ephemeral container thành công, nhưng `ps` chỉ thấy tiến trình shell debug. Container ứng dụng vẫn `Running`. Điều này chứng minh gì?  
-**Đáp án:** Chưa chứng minh app hỏng. Có thể PID namespace chưa chia sẻ hoặc runtime không hỗ trợ target container. Kiểm tra trạng thái app và điều kiện namespace trước.
+**Q3.** Adding an ephemeral container succeeds, yet `ps` shows only the debug shell. The app container stays `Running`. What does this prove?  
+**A:** It does not prove the app is dead. PID namespace sharing may be disabled or unsupported by the runtime for targeted containers. Verify app status and namespace settings first.
 
-**Câu 4.** Pod `Pending`, chưa có `nodeName`. Có thể dùng ephemeral container để kiểm tra network namespace Pod trên Node không?  
-**Đáp án:** Không. Pod chưa được gán Node để kubelet tạo container. Phải giải quyết scheduling trước.
+**Q4.** A Pod is `Pending` with no `nodeName`. Can an ephemeral container inspect the Pod's network namespace on a Node?  
+**A:** No. The Pod has not been assigned to a Node for kubelet to create containers. Resolve scheduling first.
 
-**Câu 5.** Khi người vận hành thoát shell ephemeral container, có thể xóa riêng container đó khỏi Pod để “trả lại cấu hình cũ” không?  
-**Đáp án:** Không. Ephemeral container đã được thêm không thể xóa hoặc sửa riêng, và không được tự động restart. Cần quản lý vòng đời Pod qua controller nếu có lý do chính đáng phải thay Pod.
+**Q5.** Once an operator exits an ephemeral debug shell, can they delete just that container from the Pod to "restore the old config"?  
+**A:** No. Once added, an ephemeral container cannot be removed or modified individually, nor does it restart automatically. Manage Pod lifecycle through its controller if replacing the Pod is genuinely warranted.
 
-**Câu 6.** Một SRE muốn tạo bản sao của Pod xử lý thanh toán để giữ shell mở, trong khi Pod gốc đang phục vụ traffic. Rủi ro chính là gì?  
-**Đáp án:** Pod bản sao có thể chạy logic ứng dụng, kết nối dịch vụ ngoài, xử lý job hoặc ghi dữ liệu thật; cần cô lập và kiểm tra cấu hình, label, credentials, volume, network cùng các tác dụng phụ trước khi dùng `--copy-to`.
+**Q6.** An SRE wants to clone a payment-processing Pod to keep a debug shell open while the original Pod serves traffic. What is the main risk?  
+**A:** The copied Pod can execute app logic, reach external services, consume jobs, or write real data; isolate and inspect config, labels, credentials, volumes, networking, and side effects before running `--copy-to`.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **`exec`** chạy lệnh trong container đang tồn tại; đòi hỏi binary cần chạy có mặt và quyền trên `pods/exec`.
-- **Ephemeral debug container** bổ sung image/công cụ vào Pod hiện hữu qua `pods/ephemeralcontainers`; đòi hỏi RBAC, admission, runtime và registry phù hợp. Container này không có resource guarantee, không restart và không xóa riêng được.
-- **`--target`** liên quan đến quan sát tiến trình qua PID namespace; **cùng Pod đã chia sẻ network namespace** nhưng không mặc định chia sẻ root filesystem.
-- **`--copy-to`** tạo Pod mới để tái hiện với command/image khác; cân nhắc ảnh hưởng tới Service, dữ liệu và các hệ thống bên ngoài.
-- Trong mọi trường hợp, **trạng thái Pod, Events, log và tác động lên Service** dẫn dắt quyết định. Quyền tối thiểu, image được phê duyệt và phép đo ngắn giúp chẩn đoán hiệu quả mà vẫn giữ an toàn vận hành.
+- **`exec`** runs commands inside an existing container; requires the binary to be present and `pods/exec` permissions.
+- **Ephemeral debug containers** attach diagnostic images/tools to a live Pod via `pods/ephemeralcontainers`; require RBAC, admission compliance, runtime support, and pullable images. They carry no resource guarantees, do not restart, and cannot be individually removed.
+- **`--target`** addresses process inspection via PID namespace; **containers in the same Pod already share a network namespace**, though not the root filesystem by default.
+- **`--copy-to`** spawns a new Pod to reproduce with a different command/image; carefully assess impacts on Services, data, and external systems.
+- In every case, **Pod status, Events, logs, and Service impact** drive decisions. Least privilege, approved images, and short targeted measurements make troubleshooting effective while keeping operations safe.
 
-### Tham khảo chính thức
+### Official References
 
 - [Kubernetes — Ephemeral Containers](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/)
 - [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/)

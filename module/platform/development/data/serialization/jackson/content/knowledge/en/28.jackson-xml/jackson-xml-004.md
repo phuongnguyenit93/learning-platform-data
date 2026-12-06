@@ -1,14 +1,14 @@
-# Quản lý namespace trong dữ liệu XML
+# Managing Namespaces in XML Data
 
-XML namespace là cơ chế phân biệt các phần tử và thuộc tính có cùng tên cục bộ nhưng thuộc những vocabulary khác nhau. Trong tích hợp hệ thống, một tài liệu có thể kết hợp namespace của đơn hàng, khách hàng, địa chỉ và metadata của đối tác. Nếu chỉ nhìn vào tên như `id`, `name` hoặc `status`, ta có thể nhầm các phần tử có ý nghĩa hoàn toàn khác nhau.
+XML namespaces are a mechanism for distinguishing elements and attributes that share the same local name but belong to different vocabularies. In system integration, a single document may combine namespaces for orders, customers, addresses, and partner metadata. Looking only at names like `id`, `name`, or `status` can cause completely different elements to be confused with one another.
 
-Jackson XML hỗ trợ ánh xạ namespace thông qua các annotation như `@JacksonXmlRootElement`, `@JacksonXmlProperty` và `@JacksonXmlElementWrapper`. Khi làm việc với namespace, điều quan trọng là hiểu URI namespace, prefix, default namespace và phạm vi áp dụng của chúng. Prefix chỉ là bí danh trong văn bản XML; định danh thực sự là cặp namespace URI và local name.
+Jackson XML supports namespace mapping via annotations such as `@JacksonXmlRootElement`, `@JacksonXmlProperty`, and `@JacksonXmlElementWrapper`. When working with namespaces, it is essential to understand namespace URIs, prefixes, default namespaces, and their scopes. A prefix is merely an alias within the XML text; the true identifier is the pair of namespace URI and local name.
 
-Bài học này trình bày cách thiết kế DTO cho XML có namespace, cách cấu hình root/element/attribute/collection, cách kiểm tra XML bằng parser namespace-aware và các giới hạn cần lưu ý khi dùng `XmlMapper` trong hợp đồng tích hợp.
+This lesson presents how to design DTOs for namespaced XML, how to configure roots/elements/attributes/collections, how to inspect XML with namespace-aware parsers, and what limitations to keep in mind when using `XmlMapper` in integration contracts.
 
-## 1. Namespace giải quyết vấn đề gì?
+## 1. What Problem Do Namespaces Solve?
 
-Giả sử một tài liệu XML có cả thông tin đơn hàng và thông tin khách hàng. Cả hai vocabulary đều có thể có phần tử `id`:
+Suppose an XML document contains both order information and customer information. Both vocabularies might have an `id` element:
 
 ~~~xml
 <order>
@@ -19,7 +19,7 @@ Giả sử một tài liệu XML có cả thông tin đơn hàng và thông tin 
 </order>
 ~~~
 
-Nhìn vào tên cục bộ, `order/id` và `customer/id` có vẻ rõ ràng trong ví dụ nhỏ. Nhưng khi nhiều schema được kết hợp trong một tài liệu lớn, tên trùng có thể gây nhập nhằng. Namespace giúp định danh chúng theo vocabulary:
+Looking at local names, `order/id` and `customer/id` seem clear in a small example. However, when multiple schemas are combined into a large document, colliding names can cause ambiguity. Namespaces help identify them by vocabulary:
 
 ~~~xml
 <o:order xmlns:o="urn:acme:order:v1"
@@ -31,20 +31,20 @@ Nhìn vào tên cục bộ, `order/id` và `customer/id` có vẻ rõ ràng tron
 </o:order>
 ~~~
 
-Ở đây:
+Here:
 
-- `o` là prefix gắn với namespace `urn:acme:order:v1`.
-- `c` là prefix gắn với namespace `urn:acme:customer:v1`.
-- `order`, `id` và `customer` là local name.
-- Một tên phần tử được định danh bằng namespace URI cùng local name, thường được gọi là expanded name hoặc QName.
+- `o` is a prefix bound to the namespace `urn:acme:order:v1`.
+- `c` is a prefix bound to the namespace `urn:acme:customer:v1`.
+- `order`, `id`, and `customer` are local names.
+- An element name is identified by the namespace URI together with the local name, commonly called an expanded name or QName.
 
-Hai phần tử có cùng local name nhưng namespace URI khác nhau là hai tên XML khác nhau. Ngược lại, cùng URI và local name thì vẫn là cùng tên phần tử dù prefix khác nhau.
+Two elements with the same local name but different namespace URIs are two different XML names. Conversely, the same URI and local name still represent the same element name even if the prefixes differ.
 
-## 2. Namespace URI và prefix không giống nhau
+## 2. Namespace URIs and Prefixes Are Not the Same
 
-Một hiểu lầm phổ biến là xem prefix như một phần cố định của tên phần tử. Thực tế, prefix chỉ là bí danh được khai báo trong phạm vi XML.
+A common misconception is treating the prefix as a fixed part of the element name. In reality, a prefix is just an alias declared within the XML scope.
 
-Hai tài liệu sau tương đương về namespace của các phần tử:
+The following two documents are equivalent with respect to element namespaces:
 
 ~~~xml
 <a:order xmlns:a="urn:acme:order:v1">
@@ -58,9 +58,9 @@ Hai tài liệu sau tương đương về namespace của các phần tử:
 </order>
 ~~~
 
-Tài liệu thứ nhất dùng prefix `a`; tài liệu thứ hai dùng default namespace. Cả hai đều định danh phần tử `order` và `id` bằng URI `urn:acme:order:v1`.
+The first document uses the `a` prefix; the second uses a default namespace. Both identify the `order` and `id` elements by the URI `urn:acme:order:v1`.
 
-Một tài liệu khác có thể dùng prefix `ord`:
+Another document might use the `ord` prefix:
 
 ~~~xml
 <ord:order xmlns:ord="urn:acme:order:v1">
@@ -68,30 +68,30 @@ Một tài liệu khác có thể dùng prefix `ord`:
 </ord:order>
 ~~~
 
-Nếu ứng dụng cần xử lý theo namespace, hãy quan tâm đến URI và local name. Không viết code phụ thuộc vào chuỗi prefix như `ord:` hoặc `a:`. Prefix có thể được đổi mà không thay đổi ý nghĩa namespace.
+If the application needs to process by namespace, focus on the URI and local name. Do not write code that depends on prefix strings like `ord:` or `a:`. Prefixes can be changed without altering the namespace meaning.
 
-Namespace URI là định danh, không nhất thiết là địa chỉ web cần truy cập. Nó được so sánh như một chuỗi URI theo quy tắc XML namespace; không tự động tải nội dung từ URI đó.
+A namespace URI is an identifier, not necessarily a web address to fetch. It is compared as a URI string according to XML namespace rules; content is not automatically downloaded from that URI.
 
-## 3. Khai báo namespace trong XML
+## 3. Declaring Namespaces in XML
 
-Namespace được khai báo bằng thuộc tính đặc biệt:
+Namespaces are declared using a special attribute:
 
 ~~~xml
 xmlns="urn:acme:order:v1"
 ~~~
 
-Đây là default namespace. Nó áp dụng cho các phần tử không có prefix trong phạm vi khai báo.
+This is the default namespace. It applies to unprefixed elements within the declaration scope.
 
-Có thể khai báo prefix riêng:
+Dedicated prefixes can be declared:
 
 ~~~xml
 xmlns:o="urn:acme:order:v1"
 xmlns:c="urn:acme:customer:v1"
 ~~~
 
-Khai báo có phạm vi từ phần tử đặt khai báo xuống các phần tử con, trừ khi một phần tử con khai báo lại cùng prefix hoặc đặt default namespace khác.
+A declaration applies from the element where it is placed down to its descendant elements, unless a descendant redeclares the same prefix or sets a different default namespace.
 
-Ví dụ namespace có thể được đổi trong một nhánh:
+For example, a namespace can be switched in a branch:
 
 ~~~xml
 <root xmlns="urn:acme:common">
@@ -102,9 +102,9 @@ Ví dụ namespace có thể được đổi trong một nhánh:
 </root>
 ~~~
 
-`root` và phần tử `item` đầu tiên thuộc `urn:acme:common`; `external` và `item` bên trong nó thuộc `urn:partner:external`.
+`root` and the first `item` belong to `urn:acme:common`; `external` and the `item` inside it belong to `urn:partner:external`.
 
-Để đưa một phần tử không namespace trở lại trong phạm vi đang có default namespace, XML có thể dùng `xmlns=""`:
+To bring a non-namespaced element back inside a scope that currently has a default namespace, XML can use `xmlns=""`:
 
 ~~~xml
 <root xmlns="urn:acme:common">
@@ -112,13 +112,13 @@ Ví dụ namespace có thể được đổi trong một nhánh:
 </root>
 ~~~
 
-Điều này quan trọng khi tích hợp với schema có cả phần tử qualified và unqualified.
+This is important when integrating with schemas that contain both qualified and unqualified elements.
 
-## 4. Default namespace không áp dụng cho thuộc tính không prefix
+## 4. Default Namespaces Do Not Apply to Unprefixed Attributes
 
-Một quy tắc XML namespace rất quan trọng: default namespace áp dụng cho tên phần tử không prefix, nhưng không tự áp dụng cho thuộc tính không prefix.
+A very important XML namespace rule: a default namespace applies to unprefixed element names, but does not automatically apply to unprefixed attributes.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1" version="1">
@@ -126,13 +126,13 @@ Ví dụ:
 </order>
 ~~~
 
-Trong tài liệu trên:
+In the document above:
 
-- `order` thuộc namespace `urn:acme:order:v1`.
-- `id` thuộc namespace `urn:acme:order:v1`.
-- Thuộc tính `version` không thuộc namespace nào vì nó không có prefix.
+- `order` belongs to namespace `urn:acme:order:v1`.
+- `id` belongs to namespace `urn:acme:order:v1`.
+- The `version` attribute belongs to no namespace because it has no prefix.
 
-Nếu thuộc tính cần namespace, nó phải được prefix:
+If an attribute needs a namespace, it must be prefixed:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1"
@@ -142,29 +142,29 @@ Nếu thuộc tính cần namespace, nó phải được prefix:
 </order>
 ~~~
 
-`m:version` thuộc `urn:acme:metadata:v1`, trong khi phần tử `order` và `id` thuộc `urn:acme:order:v1`.
+`m:version` belongs to `urn:acme:metadata:v1`, while the `order` and `id` elements belong to `urn:acme:order:v1`.
 
-Khi ánh xạ XML bằng Jackson, hãy khai báo rõ thuộc tính nào là attribute và namespace nào áp dụng. Không suy luận namespace của attribute từ default namespace của phần tử chứa nó.
+When mapping XML with Jackson, explicitly declare which properties are attributes and which namespace applies. Do not infer an attribute's namespace from the default namespace of its containing element.
 
-## 5. Jackson XML và các annotation namespace
+## 5. Jackson XML and Namespace Annotations
 
-Jackson XML được cung cấp qua artifact `jackson-dataformat-xml`. Kiểu mapper chính là `XmlMapper`, mở rộng khả năng Databind để đọc và ghi XML qua StAX.
+Jackson XML is provided via the `jackson-dataformat-xml` artifact. The main mapper type is `XmlMapper`, which extends Databind capabilities to read and write XML via StAX.
 
-Các annotation thường dùng:
+Commonly used annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@JacksonXmlRootElement` | Đặt local name và namespace cho root element của kiểu |
-| `@JacksonXmlProperty` | Đặt local name, namespace và chọn element hay attribute cho property |
-| `@JacksonXmlElementWrapper` | Cấu hình wrapper của collection |
-| `@JacksonXmlText` | Ánh xạ property vào nội dung text của element |
-| `@JacksonXmlCData` | Yêu cầu ghi nội dung text dưới dạng CDATA trong các trường hợp được hỗ trợ |
+| `@JacksonXmlRootElement` | Sets local name and namespace for a type's root element |
+| `@JacksonXmlProperty` | Sets local name, namespace, and chooses element or attribute for a property |
+| `@JacksonXmlElementWrapper` | Configures a collection's wrapper |
+| `@JacksonXmlText` | Maps a property to an element's text content |
+| `@JacksonXmlCData` | Requests writing text content as CDATA in supported cases |
 
-Namespace được khai báo bằng URI, không phải prefix. Các annotation không cung cấp một thuộc tính prefix ổn định để ép mọi tài liệu dùng đúng một bí danh cụ thể. Prefix được quyết định bởi XML writer/StAX implementation và cách namespace được khai báo khi ghi.
+Namespaces are declared using URIs, not prefixes. The annotations do not provide a stable prefix property to force every document to use one exact alias. Prefixes are decided by the XML writer/StAX implementation and how namespaces are declared when writing.
 
-## 6. Thêm dependency và tạo XmlMapper
+## 6. Adding the Dependency and Creating XmlMapper
 
-Với Gradle, khai báo module XML cùng dòng phiên bản Jackson đang được dự án quản lý:
+With Gradle, declare the XML module aligned with the Jackson version train managed by the project:
 
 ~~~gradle
 dependencies {
@@ -172,9 +172,9 @@ dependencies {
 }
 ~~~
 
-Nếu dự án không dùng BOM hoặc dependency management, cần chỉ định version tương thích với các artifact Jackson khác. Tránh trộn các phiên bản khác nhau của `jackson-core`, `jackson-annotations`, `jackson-databind` và `jackson-dataformat-xml`.
+If the project does not use a BOM or dependency management, specify a version compatible with the other Jackson artifacts. Avoid mixing different versions of `jackson-core`, `jackson-annotations`, `jackson-databind`, and `jackson-dataformat-xml`.
 
-Tạo mapper:
+Creating the mapper:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -182,18 +182,18 @@ import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 XmlMapper xmlMapper = new XmlMapper();
 ~~~
 
-Hoặc dùng builder:
+Or using the builder:
 
 ~~~java
 XmlMapper xmlMapper = XmlMapper.builder()
     .build();
 ~~~
 
-`XmlMapper` dùng parser/writer XML bên dưới thông qua StAX. Trong ứng dụng thực tế, nên cấu hình mapper một lần lúc khởi động và tái sử dụng sau khi cấu hình hoàn tất.
+`XmlMapper` uses an XML parser/writer underneath via StAX. In real applications, configure the mapper once at startup and reuse it after configuration is complete.
 
-## 7. Đặt namespace cho root element
+## 7. Setting a Namespace on the Root Element
 
-Dùng `@JacksonXmlRootElement` để xác định tên và namespace của root:
+Use `@JacksonXmlRootElement` to specify the root's name and namespace:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlRootElement;
@@ -207,26 +207,26 @@ public class OrderXml {
 
     private String id;
 
-    // Getter và setter.
+    // Getter and setter.
 }
 ~~~
 
-Khi serialize một `OrderXml` ở root, Jackson dùng local name `order` và namespace URI `urn:acme:order:v1`.
+When serializing an `OrderXml` at the root, Jackson uses local name `order` and namespace URI `urn:acme:order:v1`.
 
-Không đặt prefix vào `localName`:
+Do not put a prefix into `localName`:
 
 ~~~java
-// Không nên: localName chỉ là tên cục bộ.
+// Avoid: localName is only the local name.
 @JacksonXmlRootElement(localName = "o:order")
 ~~~
 
-Hãy khai báo namespace URI riêng. Prefix là phần trình bày của XML writer.
+Declare the namespace URI separately. The prefix is a presentation detail of the XML writer.
 
-Nếu không khai báo `@JacksonXmlRootElement`, root name có thể được suy ra từ tên class theo quy tắc Jackson XML. Với hợp đồng tích hợp, nên khai báo tường minh để tránh tên class Java vô tình trở thành tên root công khai.
+If `@JacksonXmlRootElement` is omitted, the root name may be inferred from the class name per Jackson XML rules. For integration contracts, declare it explicitly to prevent a Java class name from accidentally becoming the public root name.
 
-## 8. Đặt namespace cho element property
+## 8. Setting Namespaces on Element Properties
 
-Dùng `@JacksonXmlProperty` để chỉ định local name và namespace của một property:
+Use `@JacksonXmlProperty` to specify the local name and namespace of a property:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -251,17 +251,17 @@ public class OrderXml {
     )
     private String customerName;
 
-    // Getter và setter.
+    // Getter and setter.
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Java property `orderId` được ghi/đọc theo tên XML `id` trong namespace đơn hàng.
-- Java property `customerName` được ghi/đọc theo tên XML `customerName` trong namespace khách hàng.
-- Tên Java và tên XML không cần giống nhau.
+- Java property `orderId` is written/read under XML name `id` in the order namespace.
+- Java property `customerName` is written/read under XML name `customerName` in the customer namespace.
+- Java names and XML names do not need to match.
 
-XML tương đương về mặt namespace có thể có dạng:
+Namespace-equivalent XML might look like:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1"
@@ -271,11 +271,11 @@ XML tương đương về mặt namespace có thể có dạng:
 </order>
 ~~~
 
-Prefix `c` chỉ là ví dụ. Writer có thể chọn prefix khác hoặc dùng default namespace nếu phù hợp.
+The `c` prefix is just an example. The writer might choose another prefix or use a default namespace where appropriate.
 
-## 9. Một DTO kết hợp nhiều namespace
+## 9. A DTO Combining Multiple Namespaces
 
-Một tài liệu thường kết hợp nhiều vocabulary. Ví dụ đơn hàng dùng namespace riêng, địa chỉ dùng namespace khách hàng và phần tiền tệ dùng namespace chung:
+A document often combines multiple vocabularies. For example, orders use their own namespace, customer details use the customer namespace, and currency uses a common namespace:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1"
@@ -290,7 +290,7 @@ Một tài liệu thường kết hợp nhiều vocabulary. Ví dụ đơn hàng
 </order>
 ~~~
 
-Có thể mô hình hóa bằng các DTO lồng nhau:
+This can be modeled with nested DTOs:
 
 ~~~java
 public final class XmlNamespaces {
@@ -325,7 +325,7 @@ public class OrderDocument {
     )
     private String currency;
 
-    // Getter và setter.
+    // Getter and setter.
 }
 
 public class CustomerDocument {
@@ -341,19 +341,19 @@ public class CustomerDocument {
     )
     private String name;
 
-    // Getter và setter.
+    // Getter and setter.
 }
 ~~~
 
-Các URI được đặt trong một class hằng số để tránh lỗi chính tả và giúp nhiều DTO dùng chung một định nghĩa. Giá trị dùng trong annotation phải là hằng số compile-time như ~public static final String~ được khởi tạo trực tiếp bằng literal.
+URIs are placed in a constants class to avoid typos and allow multiple DTOs to share one definition. Values used in annotations must be compile-time constants such as `public static final String` initialized directly with literals.
 
-Nếu một vocabulary có nhiều phiên bản, hãy xem URI namespace có phải versioned contract hay không. Đổi URI có thể tương đương với đổi schema identity, dù local name vẫn giữ nguyên.
+If a vocabulary has multiple versions, check whether the namespace URI is a versioned contract. Changing the URI can be equivalent to changing the schema identity, even if the local names remain unchanged.
 
-## 10. Ánh xạ attribute có namespace
+## 10. Mapping Namespaced Attributes
 
-`@JacksonXmlProperty` có thuộc tính `isAttribute` để ghi property thành XML attribute thay vì child element.
+`@JacksonXmlProperty` has an `isAttribute` property to write a property as an XML attribute instead of a child element.
 
-Attribute không namespace:
+Attribute without a namespace:
 
 ~~~java
 @JacksonXmlProperty(
@@ -371,9 +371,9 @@ XML:
 </order>
 ~~~
 
-Ở đây `version` không thuộc default namespace, đúng theo quy tắc XML.
+Here `version` does not belong to the default namespace, per XML rules.
 
-Nếu attribute thuộc namespace metadata:
+If an attribute belongs to a metadata namespace:
 
 ~~~java
 @JacksonXmlProperty(
@@ -384,7 +384,7 @@ Nếu attribute thuộc namespace metadata:
 private String source;
 ~~~
 
-XML có thể được ghi tương tự:
+XML may be written similarly to:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1"
@@ -394,13 +394,13 @@ XML có thể được ghi tương tự:
 </order>
 ~~~
 
-Khi kiểm thử attribute có namespace, hãy kiểm tra cả namespace URI và local name của attribute bằng parser namespace-aware. Đừng chỉ kiểm tra chuỗi XML có chứa `source=` vì tên hiển thị còn phụ thuộc prefix.
+When testing a namespaced attribute, check both the attribute's namespace URI and local name using a namespace-aware parser. Do not merely check whether the XML string contains `source=` because the displayed name also depends on the prefix.
 
-## 11. Namespace của collection wrapper và phần tử con
+## 11. Namespaces of Collection Wrappers and Child Elements
 
-Collection trong XML có thể được biểu diễn theo hai hình thức.
+Collections in XML can be represented in two forms.
 
-### 11.1. Có wrapper
+### 11.1. Wrapped
 
 ~~~xml
 <order xmlns="urn:acme:order:v1">
@@ -417,7 +417,7 @@ Collection trong XML có thể được biểu diễn theo hai hình thức.
 </order>
 ~~~
 
-Ánh xạ:
+Mapping:
 
 ~~~java
 @JacksonXmlElementWrapper(
@@ -431,11 +431,11 @@ Collection trong XML có thể được biểu diễn theo hai hình thức.
 private List<OrderLineXml> lines;
 ~~~
 
-`@JacksonXmlElementWrapper` mô tả element bao quanh collection; `@JacksonXmlProperty` mô tả tên và namespace của từng phần tử trong collection. Hai namespace có thể được cấu hình độc lập nếu schema yêu cầu wrapper và item thuộc các vocabulary khác nhau.
+`@JacksonXmlElementWrapper` describes the element wrapping the collection; `@JacksonXmlProperty` describes the name and namespace of each element inside the collection. The two namespaces can be configured independently if the schema requires the wrapper and items to belong to different vocabularies.
 
-### 11.2. Không có wrapper
+### 11.2. Unwrapped
 
-Một schema khác có thể yêu cầu các phần tử `line` lặp trực tiếp dưới `order`:
+Another schema may require `line` elements to repeat directly under `order`:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1">
@@ -451,7 +451,7 @@ Một schema khác có thể yêu cầu các phần tử `line` lặp trực ti�
 </order>
 ~~~
 
-Khai báo:
+Declaration:
 
 ~~~java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -462,11 +462,11 @@ Khai báo:
 private List<OrderLineXml> lines;
 ~~~
 
-Không nhầm namespace của wrapper với namespace của item. Khi tích hợp schema của đối tác, hãy đối chiếu cả hai cấp trong XSD hoặc tài liệu mẫu.
+Do not confuse the wrapper's namespace with the item's namespace. When integrating a partner's schema, verify both levels against the XSD or sample documents.
 
-## 12. Default namespace trong DTO
+## 12. Default Namespaces in DTOs
 
-Nếu hầu hết element của một tài liệu thuộc cùng một namespace, XML writer có thể biểu diễn namespace đó bằng default namespace:
+If most elements of a document belong to the same namespace, the XML writer can represent that namespace using a default namespace:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1">
@@ -475,13 +475,13 @@ Nếu hầu hết element của một tài liệu thuộc cùng một namespace,
 </order>
 ~~~
 
-DTO vẫn nên khai báo URI namespace trên root và các property cần thuộc namespace đó. Không dựa vào việc phần tử con “kế thừa” namespace từ root trong code Java; namespace là thuộc tính của expanded name, còn default namespace chỉ là cách viết XML để gán URI cho các tên không prefix.
+The DTO should still declare the namespace URI on the root and on properties that need to belong to that namespace. Do not rely on child elements "inheriting" the namespace from the root in Java code; a namespace is a property of the expanded name, whereas a default namespace is simply an XML syntax for assigning a URI to unprefixed names.
 
-Nếu một property cần không namespace, hoặc cần thuộc namespace khác, hãy cấu hình rõ và kiểm tra XML đầu ra. Đặc biệt, khi chuyển từ default namespace sang một nhánh namespace khác, XML writer có thể sinh prefix hoặc khai báo namespace mới ở phần tử con.
+If a property needs no namespace, or needs a different namespace, configure it explicitly and check the output XML. In particular, when transitioning from a default namespace into a differently namespaced branch, the XML writer may emit prefixes or new namespace declarations on child elements.
 
-## 13. Đọc XML có prefix khác với prefix khi ghi
+## 13. Reading XML with a Different Prefix Than When Writing
 
-Một consumer nên chấp nhận cùng một namespace URI dù tài liệu dùng prefix khác nhau. Ví dụ DTO được định nghĩa với URI `urn:acme:order:v1`, nhưng input có thể là:
+A consumer should accept the same namespace URI even if the document uses a different prefix. For example, the DTO is defined with URI `urn:acme:order:v1`, while the input could be:
 
 ~~~xml
 <x:order xmlns:x="urn:acme:order:v1">
@@ -489,7 +489,7 @@ Một consumer nên chấp nhận cùng một namespace URI dù tài liệu dùn
 </x:order>
 ~~~
 
-hoặc:
+or:
 
 ~~~xml
 <order xmlns="urn:acme:order:v1">
@@ -497,13 +497,13 @@ hoặc:
 </order>
 ~~~
 
-Không nên viết kiểm tra đầu vào bằng cách tìm chuỗi `<o:order`. Prefix không phải định danh ổn định.
+Do not write input checks by searching for the string `<o:order`. A prefix is not a stable identifier.
 
-Jackson XML sử dụng StAX để đọc XML. Namespace-aware parser cung cấp namespace URI và local name riêng. Tuy nhiên, mức độ kiểm tra namespace trong quá trình property matching có thể phụ thuộc phiên bản Jackson XML và cách ánh xạ được cấu hình; không nên giả định rằng strict unknown-property mode luôn xác minh đầy đủ mọi namespace URI. Nếu namespace là ranh giới bảo mật hoặc hợp đồng quan trọng, hãy kiểm tra QName bằng StAX hoặc validate tài liệu bằng XSD trước khi bind sang DTO.
+Jackson XML uses StAX to read XML. A namespace-aware parser provides the namespace URI and local name separately. However, the extent of namespace checking during property matching can depend on the Jackson XML version and how mappings are configured; do not assume strict unknown-property mode always verifies every namespace URI thoroughly. If namespaces are a security boundary or critical contract, inspect the QName with StAX or validate the document against an XSD before binding to DTOs.
 
-## 14. Kiểm tra namespace bằng StAX
+## 14. Inspecting Namespaces with StAX
 
-Có thể dùng `XMLInputFactory` và `XMLStreamReader` để kiểm tra tên phần tử theo namespace URI và local name:
+You can use `XMLInputFactory` and `XMLStreamReader` to check element names by namespace URI and local name:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -526,7 +526,7 @@ while (reader.hasNext()) {
 reader.close();
 ~~~
 
-`QName` tách namespace URI, local part và prefix. Khi so sánh hợp đồng, ưu tiên URI và local part:
+`QName` separates the namespace URI, local part, and prefix. When comparing against a contract, prefer URI and local part:
 
 ~~~java
 assertEquals(
@@ -536,11 +536,11 @@ assertEquals(
 assertEquals("order", reader.getLocalName());
 ~~~
 
-Không assert prefix như `o` hoặc `ord` nếu hợp đồng không bắt buộc prefix cụ thể. Nếu cần kiểm tra prefix do một đối tác yêu cầu vì một công cụ cũ không tuân chuẩn, hãy xem đó là ràng buộc tương thích đặc biệt và kiểm soát writer riêng.
+Do not assert prefixes like `o` or `ord` unless the contract mandates a specific prefix. If checking a prefix is required by a partner due to a non-compliant legacy tool, treat it as a special compatibility constraint and control the writer separately.
 
-## 15. Đọc và ghi bằng XmlMapper
+## 15. Reading and Writing with XmlMapper
 
-Ví dụ đọc XML:
+Example reading XML:
 
 ~~~java
 XmlMapper mapper = new XmlMapper();
@@ -548,19 +548,19 @@ XmlMapper mapper = new XmlMapper();
 OrderDocument order = mapper.readValue(xml, OrderDocument.class);
 ~~~
 
-Ghi XML:
+Writing XML:
 
 ~~~java
 String xml = mapper.writeValueAsString(order);
 ~~~
 
-Nếu muốn ghi vào file hoặc stream, có thể dùng overload tương ứng của `writeValue`. Đảm bảo charset và encoding của tài liệu phù hợp với hợp đồng. XML declaration có thể chứa encoding; khi ghi vào `Writer`, charset thực tế do writer quản lý, còn khi ghi vào byte stream, Jackson/StAX có thể tạo declaration dựa trên cấu hình đầu ra.
+If you want to write to a file or stream, use the corresponding overload of `writeValue`. Ensure the document's charset and encoding match the contract. An XML declaration may contain an encoding; when writing to a `Writer`, the actual charset is managed by the writer, whereas when writing to a byte stream, Jackson/StAX may generate the declaration based on output configuration.
 
-Không nối chuỗi XML thủ công để thêm `xmlns` sau khi serialize. Cách đó dễ tạo khai báo trùng, sai phạm vi hoặc XML không hợp lệ. Hãy để namespace được quản lý bởi annotation và StAX writer, hoặc dùng một XML writer chuyên biệt khi cần kiểm soát cấu trúc namespace nâng cao.
+Do not concatenate XML strings manually to add `xmlns` after serialization. That easily creates duplicate declarations, wrong scoping, or invalid XML. Let namespaces be managed by annotations and the StAX writer, or use a dedicated XML writer when advanced namespace structure control is needed.
 
-## 16. Kiểm thử round-trip theo namespace, không theo prefix
+## 16. Round-Trip Testing by Namespace, Not by Prefix
 
-Một bài test tốt nên kiểm tra cả hai chiều:
+A good test should verify both directions:
 
 ~~~java
 @Test
@@ -580,7 +580,7 @@ void serializesAndDeserializesOrderNamespace() throws Exception {
 
     while (reader.hasNext()
             && reader.next() != XMLStreamConstants.START_ELEMENT) {
-        // Đi tới root element.
+        // Advance to root element.
     }
 
     assertEquals("order", reader.getLocalName());
@@ -593,25 +593,25 @@ void serializesAndDeserializesOrderNamespace() throws Exception {
 }
 ~~~
 
-Trong test thực tế, bổ sung các trường hợp:
+In real tests, add cases for:
 
-- Input dùng prefix khác prefix được sinh ra khi serialize.
-- Input dùng default namespace.
-- Property thuộc namespace khác root.
-- Attribute không namespace và attribute có namespace.
-- Collection wrapper và item có namespace riêng.
-- Namespace URI sai hoặc bị thiếu.
-- Phần tử cùng local name nhưng thuộc namespace khác.
-- Element không namespace nằm trong default namespace scope.
-- Round-trip không làm mất dữ liệu hoặc tạo phần tử trùng.
+- Input using a different prefix than the one generated during serialization.
+- Input using a default namespace.
+- Properties belonging to a namespace different from the root.
+- Non-namespaced attributes and namespaced attributes.
+- Collection wrappers and items with distinct namespaces.
+- Wrong or missing namespace URIs.
+- Elements with the same local name belonging to different namespaces.
+- Non-namespaced elements inside a default namespace scope.
+- Round-trips without losing data or creating duplicate elements.
 
-Để kiểm tra QName của phần tử con, tiếp tục duyệt `XMLStreamReader` đến `START_ELEMENT` tương ứng và so sánh `getName()`. Đừng chỉ dùng `String.contains()` vì prefix và thứ tự khai báo namespace có thể thay đổi.
+To inspect the QName of child elements, continue advancing `XMLStreamReader` to the corresponding `START_ELEMENT` and compare `getName()`. Do not rely solely on `String.contains()` because prefixes and namespace declaration order can change.
 
-## 17. Validate XML bằng XSD khi namespace là một phần hợp đồng
+## 17. Validating XML with XSD When Namespaces Are Part of the Contract
 
-`XmlMapper` tập trung vào data binding. Nó không thay thế việc kiểm tra đầy đủ một tài liệu có tuân thủ XML Schema hay không.
+`XmlMapper` focuses on data binding. It does not replace full verification of whether a document complies with an XML Schema.
 
-Nếu đối tác cung cấp XSD, có thể validate bằng JAXP trước khi bind:
+If a partner provides an XSD, you can validate with JAXP before binding:
 
 ~~~java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -626,23 +626,23 @@ validator.validate(new StreamSource(new StringReader(xml)));
 OrderDocument order = xmlMapper.readValue(xml, OrderDocument.class);
 ~~~
 
-XSD có thể kiểm tra:
+XSD can check:
 
-- Namespace target của schema.
-- Phần tử và thuộc tính được phép.
-- Kiểu dữ liệu và pattern.
-- Thứ tự phần tử theo sequence.
-- Cardinality như minOccurs/maxOccurs.
-- Quan hệ giữa các kiểu và phần tử.
-- Quy tắc import/include schema khác namespace.
+- The schema's target namespace.
+- Allowed elements and attributes.
+- Data types and patterns.
+- Element order per sequence.
+- Cardinality such as `minOccurs`/`maxOccurs`.
+- Relationships between types and elements.
+- Rules for importing/including schemas from other namespaces.
 
-Với schema có nhiều namespace, cần khai báo import/include và resolver phù hợp. Không tải XSD tùy ý từ URL do payload cung cấp. Hãy quản lý schema tin cậy trong ứng dụng hoặc dùng resolver có allowlist.
+For schemas with multiple namespaces, declare appropriate imports/includes and a resolver. Do not load arbitrary XSDs from URLs supplied by payloads. Manage trusted schemas inside the application or use an allowlisted resolver.
 
-## 18. Prefix do StAX writer tạo ra
+## 18. Prefixes Generated by the StAX Writer
 
-Các annotation Jackson XML khai báo namespace URI, không phải một prefix tùy ý để dùng ổn định. Writer có thể tạo prefix như `wstxns1`, dùng default namespace hoặc chọn cách khai báo khác tùy StAX provider và context.
+Jackson XML annotations declare namespace URIs, not an arbitrary prefix to be used stably. The writer may generate prefixes such as `wstxns1`, use a default namespace, or choose another declaration style depending on the StAX provider and context.
 
-Ví dụ hai output có thể khác cách viết nhưng mang cùng expanded name:
+For example, two outputs may differ in syntax yet carry the same expanded names:
 
 ~~~xml
 <o:order xmlns:o="urn:acme:order:v1">
@@ -656,15 +656,15 @@ Ví dụ hai output có thể khác cách viết nhưng mang cùng expanded name
 </order>
 ~~~
 
-Nếu hệ thống nhận XML tuân chuẩn namespace, cả hai đều có cùng ý nghĩa namespace. Đừng coi prefix do writer sinh là một phần hợp đồng trừ khi tài liệu tích hợp quy định rõ.
+If the receiving XML system is namespace-compliant, both have the same namespace meaning. Do not treat writer-generated prefixes as part of the contract unless the integration specification explicitly dictates it.
 
-Khi cần kiểm soát prefix cụ thể, có thể phải cấu hình underlying `XMLOutputFactory`/`XMLStreamWriter`, namespace repairing và cách writer khai báo prefix. Cách cấu hình cụ thể phụ thuộc StAX provider và phiên bản Jackson XML. Hãy kiểm tra API của phiên bản đang dùng, đồng thời viết test trên đúng provider trong production.
+When specific prefix control is needed, you may have to configure the underlying `XMLOutputFactory`/`XMLStreamWriter`, namespace repairing, and how the writer declares prefixes. Exact configuration depends on the StAX provider and Jackson XML version. Check the API of the version in use, and test against the exact provider running in production.
 
-Không nên dùng regex thay prefix sau khi ghi XML. Regex không hiểu phạm vi khai báo, prefix shadowing, attribute namespace hoặc namespace reset bằng `xmlns=""`.
+Avoid using regex to replace prefixes after writing XML. Regex does not understand declaration scopes, prefix shadowing, attribute namespaces, or namespace resets via `xmlns=""`.
 
-## 19. Namespace trong attribute và element có local name trùng nhau
+## 19. Namespaces in Attributes and Elements with Colliding Local Names
 
-XML cho phép attribute và child element có cùng local name vì chúng thuộc hai loại node khác nhau:
+XML allows an attribute and a child element to have the same local name because they belong to two different node types:
 
 ~~~xml
 <item xmlns="urn:acme:catalog"
@@ -673,131 +673,131 @@ XML cho phép attribute và child element có cùng local name vì chúng thuộ
 </item>
 ~~~
 
-Ở đây:
+Here:
 
-- Element `item` thuộc `urn:acme:catalog`.
-- Attribute `id` không namespace.
-- Child element `id` thuộc `urn:acme:catalog`.
+- The `item` element belongs to `urn:acme:catalog`.
+- The `id` attribute has no namespace.
+- The `id` child element belongs to `urn:acme:catalog`.
 
-Nếu DTO có hai property cần ánh xạ đến attribute và element, hãy khai báo `isAttribute = true` cho property attribute và đặt tên/namespace rõ ràng. Nếu hai property Java cùng ánh xạ một tên XML không thể phân biệt, mapping có thể xung đột hoặc không diễn đạt được schema; cần đổi DTO hoặc dùng custom deserializer.
+If a DTO has two properties that must map to the attribute and element, declare `isAttribute = true` for the attribute property and set clear names/namespaces. If two Java properties map to an indistinguishable XML name, mapping may conflict or fail to express the schema; adjust the DTO or use a custom deserializer.
 
-## 20. Namespace không phải một property dữ liệu thông thường
+## 20. Namespaces Are Not Normal Data Properties
 
-Không tạo field Java tên `xmlns` chỉ để cố ghi namespace:
+Do not create a Java field named `xmlns` just to try writing a namespace:
 
 ~~~java
-// Không nên mô hình namespace declaration như field business.
+// Do not model namespace declarations as business fields.
 private String xmlns;
 ~~~
 
-Namespace declaration là metadata của XML element và được quản lý bởi XML writer. Nó không phải dữ liệu nghiệp vụ của object.
+A namespace declaration is XML element metadata and is managed by the XML writer. It is not business data of the object.
 
-Hãy khai báo URI trong annotation hoặc quản lý StAX writer khi cần kiểm soát namespace nâng cao. Nếu cần giữ toàn bộ thông tin XML, bao gồm prefix, namespace declarations, comments hoặc processing instructions, `XmlMapper` có thể không phải công cụ bảo toàn nguyên bản phù hợp; hãy cân nhắc StAX, DOM hoặc lưu payload gốc.
+Declare URIs in annotations or manage the StAX writer when advanced namespace control is needed. If you need to preserve all XML information, including prefixes, namespace declarations, comments, or processing instructions, `XmlMapper` may not be the right verbatim preservation tool; consider StAX, DOM, or storing the raw payload.
 
-## 21. Những giới hạn của Jackson XML cần biết
+## 21. Jackson XML Limitations to Know
 
-Jackson XML là data binding module, không phải một bộ công cụ xử lý mọi tính năng XML. Một số tình huống cần cân nhắc:
+Jackson XML is a data binding module, not a toolkit for every XML feature. Some situations to consider carefully:
 
-- Prefix không được điều khiển trực tiếp như một phần của annotation namespace.
-- XML có mixed content phức tạp (text xen kẽ nhiều element con) có thể khó ánh xạ thành bean đơn giản.
-- XML attributes và elements có quy tắc namespace khác nhau.
-- Namespace declaration không nên được mô hình hóa như property thông thường.
-- Một số hành vi namespace matching khi deserialize cần được kiểm chứng trên phiên bản module cụ thể.
-- XML schema validation cần được thực hiện riêng nếu hợp đồng yêu cầu XSD.
-- XML round-trip qua object model không bảo đảm giữ nguyên whitespace, prefix, thứ tự namespace declaration hoặc lexical form ban đầu.
+- Prefixes are not directly controlled as part of namespace annotations.
+- XML with complex mixed content (text interleaved with multiple child elements) can be hard to map into simple beans.
+- XML attributes and elements have different namespace rules.
+- Namespace declarations should not be modeled as ordinary properties.
+- Certain namespace matching behaviors during deserialization should be verified on the specific module version.
+- XML schema validation must be performed separately if the contract requires XSD.
+- XML round-trips through an object model do not guarantee preserving original whitespace, prefixes, namespace declaration order, or lexical form.
 
-Nếu yêu cầu là đọc/ghi XML nghiệp vụ có cấu trúc ổn định, `XmlMapper` rất tiện. Nếu yêu cầu là chỉnh sửa XML mà phải bảo toàn nguyên bản mọi node và namespace declaration, hãy dùng API XML chuyên dụng.
+If the requirement is reading/writing business XML with a stable structure, `XmlMapper` is very convenient. If the requirement is editing XML while preserving every node and namespace declaration verbatim, use a dedicated XML API.
 
-## 22. Bảo vệ parser XML đầu vào
+## 22. Protecting the Input XML Parser
 
-Namespace không thay thế các biện pháp bảo vệ XML parser. Khi đọc XML từ nguồn không tin cậy, cần xem xét DTD và external entity (XXE), kích thước tài liệu, độ sâu lồng nhau và giới hạn thời gian xử lý.
+Namespaces do not replace XML parser protections. When reading XML from untrusted sources, consider DTDs and external entities (XXE), document size, nesting depth, and processing time limits.
 
-Jackson XML sử dụng StAX provider. Có thể cấu hình underlying `XMLInputFactory` để tắt DTD và external entities theo các property mà provider hỗ trợ, ví dụ `XMLInputFactory.SUPPORT_DTD` và `javax.xml.stream.isSupportingExternalEntities`. Hãy xác nhận property được provider chấp nhận và viết test chứng minh parser không truy cập tài nguyên ngoài ý muốn.
+Jackson XML uses a StAX provider. You can configure the underlying `XMLInputFactory` to disable DTDs and external entities via properties supported by the provider, such as `XMLInputFactory.SUPPORT_DTD` and `javax.xml.stream.isSupportingExternalEntities`. Confirm that the properties are accepted by the provider and write tests proving the parser does not access unintended resources.
 
-Ngoài ra:
+Additionally:
 
-- Giới hạn kích thước request trước khi parse.
-- Giới hạn độ sâu và độ dài text.
-- Không tải schema hoặc DTD từ địa chỉ do client cung cấp.
-- Quản lý XSD tin cậy trong ứng dụng.
-- Không log toàn bộ XML nếu có dữ liệu cá nhân hoặc bí mật.
-- Kiểm thử với StAX provider thực tế được đóng gói trong ứng dụng.
+- Limit request size before parsing.
+- Limit nesting depth and text length.
+- Do not load schemas or DTDs from client-supplied addresses.
+- Manage trusted XSDs within the application.
+- Do not log full XML if it contains personal data or secrets.
+- Test with the actual StAX provider packaged in the application.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-### Dùng prefix như một phần của localName
+### Using a Prefix as Part of localName
 
-Đặt `localName = "o:order"` làm mapping phụ thuộc prefix. Hãy dùng `localName = "order"` và khai báo namespace URI riêng.
+Setting `localName = "o:order"` makes the mapping depend on the prefix. Use `localName = "order"` and declare the namespace URI separately.
 
-### Chỉ khai báo namespace trên root
+### Declaring a Namespace Only on the Root
 
-Root có namespace không có nghĩa mọi property trong DTO tự động được khai báo đúng namespace theo ý muốn. Gắn URI rõ ràng cho property theo schema và kiểm tra XML thực tế.
+Having a namespace on the root does not mean every property in the DTO automatically gets declared with the intended namespace. Attach URIs explicitly to properties per the schema and inspect the actual XML.
 
-### Cho rằng default namespace áp dụng cho attribute
+### Assuming the Default Namespace Applies to Attributes
 
-Attribute không prefix không thuộc default namespace. Nếu attribute cần namespace, phải ánh xạ namespace riêng và kiểm tra QName của nó.
+Unprefixed attributes do not belong to the default namespace. If an attribute needs a namespace, map its namespace separately and check its QName.
 
-### Chỉ kiểm tra chuỗi XML
+### Checking Only the XML String
 
-Prefix và thứ tự khai báo namespace có thể khác nhau. Dùng parser namespace-aware và so sánh URI/local name.
+Prefixes and namespace declaration order can vary. Use a namespace-aware parser and compare URIs/local names.
 
-### Dùng @JsonIgnoreProperties để xử lý namespace mismatch
+### Using @JsonIgnoreProperties to Handle Namespace Mismatches
 
-Unknown-property policy và namespace identity là hai vấn đề khác nhau. Nếu namespace quan trọng, validate QName hoặc XSD.
+Unknown-property policy and namespace identity are two different issues. If namespaces matter, validate QNames or XSD.
 
-### Nối xmlns bằng chuỗi sau khi serialize
+### Concatenating xmlns with Strings After Serialization
 
-Có thể tạo khai báo sai phạm vi hoặc XML không hợp lệ. Dùng annotation/StAX writer.
+This can produce incorrectly scoped declarations or invalid XML. Use annotations/StAX writers.
 
-### Cho rằng XmlMapper validate XSD
+### Assuming XmlMapper Validates XSD
 
-Data binding không đồng nghĩa schema validation. Dùng JAXP Validator khi cần kiểm tra hợp đồng XSD.
+Data binding is not schema validation. Use a JAXP Validator when XSD contract checking is needed.
 
-### Không kiểm soát StAX provider
+### Not Controlling the StAX Provider
 
-Prefix generation, namespace repairing và một số chi tiết ghi XML phụ thuộc writer. Kiểm thử đúng provider của production nếu có ràng buộc tương thích.
+Prefix generation, namespace repairing, and some XML writing details depend on the writer. Test with the exact production provider if compatibility constraints apply.
 
-### Dùng XmlMapper để bảo toàn nguyên văn XML
+### Using XmlMapper to Preserve XML Verbatim
 
-Object binding thường chuẩn hóa lại cách ghi. Nếu cần giữ prefix, comments, whitespace hoặc lexical representation, lưu payload gốc hoặc dùng XML API phù hợp.
+Object binding typically normalizes how XML is written. If you must preserve prefixes, comments, whitespace, or lexical representation, store the original payload or use an appropriate XML API.
 
-## 24. Quy trình thiết kế namespace cho tích hợp XML
+## 24. Workflow for Designing Namespaces in XML Integration
 
-1. Thu thập XML mẫu và XSD của producer/consumer.
-2. Liệt kê namespace URI, local name, prefix mẫu và target namespace của từng schema.
-3. Phân biệt element namespace với attribute namespace.
-4. Xác định default namespace, các namespace con và nơi có `xmlns=""`.
-5. Định nghĩa hằng số URI dùng chung trong DTO.
-6. Gắn `@JacksonXmlRootElement` cho root.
-7. Gắn `@JacksonXmlProperty` cho element và attribute.
-8. Dùng `@JacksonXmlElementWrapper` và `@JacksonXmlProperty` để mô tả wrapper/item của collection.
-9. Dùng `XmlMapper` đã cấu hình module cần thiết để đọc/ghi.
-10. Kiểm thử bằng StAX theo namespace URI và local name, không phụ thuộc prefix.
-11. Validate XSD riêng nếu namespace/schema là ranh giới hợp đồng.
-12. Kiểm tra các trường hợp namespace sai, thiếu namespace, default namespace và attribute.
-13. Kiểm soát DTD/XXE, kích thước và độ sâu của XML không tin cậy.
-14. Nếu cần prefix cố định hoặc bảo toàn nguyên bản, đánh giá StAX/DOM thay vì dựa vào annotation.
-15. Tài liệu hóa namespace URI và quy tắc versioning như một phần của hợp đồng tích hợp.
+1. Collect sample XML and XSDs from the producer/consumer.
+2. List namespace URIs, local names, sample prefixes, and target namespaces of each schema.
+3. Distinguish element namespaces from attribute namespaces.
+4. Identify default namespaces, sub-namespaces, and places with `xmlns=""`.
+5. Define shared URI constants in DTOs.
+6. Annotate the root with `@JacksonXmlRootElement`.
+7. Annotate elements and attributes with `@JacksonXmlProperty`.
+8. Use `@JacksonXmlElementWrapper` and `@JacksonXmlProperty` to describe collection wrappers/items.
+9. Use `XmlMapper` configured with necessary modules for reading/writing.
+10. Test with StAX by namespace URI and local name, independent of prefixes.
+11. Validate XSD separately if namespaces/schemas are a contract boundary.
+12. Test cases of wrong namespace, missing namespace, default namespace, and attributes.
+13. Control DTD/XXE, size, and depth for untrusted XML.
+14. If fixed prefixes or verbatim preservation are needed, evaluate StAX/DOM instead of relying on annotations.
+15. Document namespace URIs and versioning rules as part of the integration contract.
 
-## 25. Bảng ghi nhớ
+## 25. Cheat Sheet
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Khai báo namespace cho root | `@JacksonXmlRootElement(localName, namespace)` |
-| Khai báo namespace cho property | `@JacksonXmlProperty(localName, namespace)` |
-| Ghi property thành attribute | `@JacksonXmlProperty(isAttribute = true, ...)` |
-| Cấu hình namespace của collection wrapper | `@JacksonXmlElementWrapper(localName, namespace)` |
-| Cấu hình namespace của item | `@JacksonXmlProperty(localName, namespace)` |
-| Không ghi wrapper cho collection | `@JacksonXmlElementWrapper(useWrapping = false)` |
-| Đọc/ghi XML | `XmlMapper` |
-| Kiểm tra tên XML | StAX `QName`: namespace URI + local part |
-| Xác minh schema | JAXP `SchemaFactory` và `Validator` |
-| Kiểm soát prefix cụ thể | Cấu hình StAX writer/provider và kiểm thử thực tế |
-| Bảo toàn XML nguyên bản | StAX/DOM hoặc lưu payload gốc |
-| Bảo vệ parser | Tắt DTD/external entities và giới hạn tài nguyên |
+| Declare namespace for root | `@JacksonXmlRootElement(localName, namespace)` |
+| Declare namespace for property | `@JacksonXmlProperty(localName, namespace)` |
+| Write property as attribute | `@JacksonXmlProperty(isAttribute = true, ...)` |
+| Configure collection wrapper namespace | `@JacksonXmlElementWrapper(localName, namespace)` |
+| Configure item namespace | `@JacksonXmlProperty(localName, namespace)` |
+| Omit wrapper for collection | `@JacksonXmlElementWrapper(useWrapping = false)` |
+| Read/write XML | `XmlMapper` |
+| Check XML name | StAX `QName`: namespace URI + local part |
+| Verify schema | JAXP `SchemaFactory` and `Validator` |
+| Control specific prefixes | Configure StAX writer/provider and test in practice |
+| Preserve XML verbatim | StAX/DOM or store original payload |
+| Protect parser | Disable DTD/external entities and limit resources |
 
-## 26. Kết luận
+## 26. Conclusion
 
-Quản lý namespace đúng cách bắt đầu từ việc hiểu namespace URI là định danh thực sự, còn prefix chỉ là bí danh trong văn bản XML. Default namespace áp dụng cho element không prefix nhưng không áp dụng cho attribute không prefix. Khi dùng Jackson XML, hãy khai báo root bằng `@JacksonXmlRootElement`, property bằng `@JacksonXmlProperty`, và tách namespace của collection wrapper với item khi cần.
+Proper namespace management begins with understanding that the namespace URI is the true identifier, while a prefix is merely an alias in the XML text. Default namespaces apply to unprefixed elements but do not apply to unprefixed attributes. When using Jackson XML, declare roots with `@JacksonXmlRootElement`, properties with `@JacksonXmlProperty`, and separate collection wrapper namespaces from item namespaces when needed.
 
-Hãy kiểm thử XML theo QName bằng parser namespace-aware thay vì so sánh prefix hoặc chuỗi XML. Nếu namespace là một phần quan trọng của hợp đồng, validate XSD riêng và xác nhận hành vi trên đúng Jackson/StAX provider đang chạy. `XmlMapper` phù hợp với data binding XML có cấu trúc; khi cần kiểm soát prefix tuyệt đối hoặc bảo toàn nguyên bản mọi chi tiết XML, hãy dùng StAX/DOM hoặc giữ lại payload gốc.
+Test XML by QName using a namespace-aware parser instead of comparing prefixes or raw XML strings. If namespaces are an important part of the contract, validate XSD separately and verify behavior on the exact Jackson/StAX provider running in production. `XmlMapper` fits structured XML data binding well; when absolute prefix control or verbatim preservation of every XML detail is required, use StAX/DOM or retain the original payload.

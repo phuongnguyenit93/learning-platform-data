@@ -1,345 +1,345 @@
-# Thiết lập RTO, RPO cùng phạm vi dữ liệu cần bảo vệ
+# Setting RTO, RPO, and the Scope of Data to Protect
 
-> **Chương:** Sao lưu và phục hồi
+> **Chapter:** Backup and Recovery
 >
-> **Bối cảnh:** Kubernetes duy trì trạng thái mong muốn của Pod, Deployment và các tài nguyên điều phối, nhưng khả năng tự tạo lại Pod không đồng nghĩa khả năng khôi phục dữ liệu hay toàn bộ dịch vụ sau sự cố. Bài học hướng dẫn đặt mục tiêu thời gian phục hồi, lượng dữ liệu được phép mất và chọn những tài sản phải sao lưu cho workload chạy trên cluster, bao gồm mạng, lưu trữ, RBAC, autoscaling và các phụ thuộc bên ngoài.
+> **Context:** Kubernetes maintains the desired state of Pods, Deployments, and orchestration resources, but the ability to recreate Pods automatically does not mean the ability to recover data or an entire service after an outage. This lesson guides setting recovery time objectives, acceptable data loss, and choosing which assets must be backed up for workloads running on a cluster, including networking, storage, RBAC, autoscaling, and external dependencies.
 
-## 1. Vì sao cần RTO, RPO trước khi chọn công cụ backup?
+## 1. Why Are RTO and RPO Needed Before Choosing a Backup Tool?
 
-Giả sử một Deployment **checkout-api** ở namespace **shop** có ba Pod. Khi một Pod lỗi, ReplicaSet có thể tạo Pod khác. Tuy nhiên, nếu database giao dịch bị xóa nhầm hoặc volume chứa dữ liệu bị hỏng, việc tạo thêm Pod chỉ tái tạo **tiến trình** chứ không phục hồi trạng thái giao dịch.
+Suppose a **checkout-api** Deployment in the **shop** namespace has three Pods. When one Pod fails, the ReplicaSet can create another Pod. However, if the transactional database is accidentally deleted or the volume containing data is corrupted, creating more Pods only recreates **processes** rather than recovering transaction state.
 
-Ngược lại, có đầy đủ bản backup nhưng phải mất tám giờ để tải dữ liệu, tạo lại secret và chuyển traffic thì tổ chức vẫn không đáp ứng yêu cầu khôi phục trong ba mươi phút. Một hệ thống chỉ có thể được đánh giá là có khả năng phục hồi khi cùng trả lời:
+Conversely, having complete backups but needing eight hours to download data, recreate secrets, and shift traffic still fails an organization's requirement to recover within thirty minutes. A system can only be evaluated as recoverable when it answers all of these together:
 
-1. **Phải phục hồi nhanh đến đâu?** Đây là câu hỏi về **RTO**.
-2. **Được phép mất tối đa bao nhiêu dữ liệu?** Đây là câu hỏi về **RPO**.
-3. **Phải khôi phục những tài sản và phụ thuộc nào để hành trình người dùng hoạt động?** Đây là câu hỏi về **phạm vi bảo vệ**.
-4. **Kịch bản sự cố nào cần chịu được?** Xóa nhầm một tài nguyên, mất một node, hỏng cả cluster, mất zone, mất region hay bị xâm nhập tài khoản là những bài toán khác nhau.
-5. **Có chứng cứ kiểm thử đạt mục tiêu hay không?** Job backup thành công và Pod Running chưa phải là một lần phục hồi thành công.
+1. **How fast must it recover?** This is the **RTO** question.
+2. **What is the maximum acceptable data loss?** This is the **RPO** question.
+3. **Which assets and dependencies must be restored so the user journey works?** This is the **protection scope** question.
+4. **Which incident scenarios must it withstand?** Accidental deletion of a single resource, losing a node, losing an entire cluster, losing a zone, losing a region, or account compromise are different problems.
+5. **Is there test evidence proving the targets are met?** A successful backup job and Running Pods do not constitute a successful recovery.
 
-### Đường thời gian khôi phục
+### Recovery Timeline
 
 ~~~mermaid
 flowchart LR
-    B["Điểm dữ liệu khôi phục được<br/>14:00"] --> F["Sự cố bắt đầu<br/>14:07"]
-    F --> D["Phát hiện và kích hoạt<br/>14:10"]
-    D --> R["Dịch vụ hoạt động lại<br/>14:32"]
-    B -. "RPO thực tế: 7 phút dữ liệu" .-> F
-    F -. "RTO thực tế: 25 phút" .-> R
+    B["Recoverable data point<br/>14:00"] --> F["Incident starts<br/>14:07"]
+    F --> D["Detection and activation<br/>14:10"]
+    D --> R["Service operational again<br/>14:32"]
+    B -. "Actual RPO: 7 minutes of data" .-> F
+    F -. "Actual RTO: 25 minutes" .-> R
 ~~~
 
-Số phút trong sơ đồ **chỉ là ví dụ**. RPO thực tế phải đo từ **điểm nhất quán có thể restore đã kiểm chứng**, không nhất thiết là lúc job sao lưu kết thúc hoặc thời điểm object backup được tạo. RTO phải đo tới khi **tác vụ quan trọng của người dùng chạy được**, không dừng ở thời điểm API server hoặc Pod chuyển trạng thái Ready.
+The minute counts in the diagram are **examples only**. Actual RPO must be measured from a **verified consistent restorable point**, not necessarily when the backup job finished or when the backup object was created. RTO must be measured until **critical user actions work**, not stopping when the API server or Pods enter Ready state.
 
-Sau bài này, người học có thể xác định RTO/RPO cho từng dịch vụ, lập danh mục dữ liệu Kubernetes và bên ngoài cần bảo vệ, chọn cơ chế backup theo mục tiêu, thiết kế runbook và diễn tập restore có bằng chứng.
+After this lesson, learners can define RTO/RPO per service, inventory Kubernetes and external data requiring protection, select backup mechanisms matching objectives, design runbooks, and conduct restore drills with evidence.
 
-## 2. Định nghĩa chính xác RTO và RPO
+## 2. Precise Definitions of RTO and RPO
 
 ### RTO — Recovery Time Objective
 
-**RTO** là **mục tiêu thời gian tối đa chấp nhận để khôi phục chức năng đã cam kết** sau một sự cố theo kịch bản đã định nghĩa.
+**RTO** is the **maximum acceptable target time to restore committed functionality** after an incident under a defined scenario.
 
-Ví dụ: RTO của luồng checkout là **30 phút** khi một cluster không còn khả dụng. Tổ chức phải thống nhất:
+For example, the RTO of the checkout flow is **30 minutes** when a cluster becomes unavailable. The organization must agree on:
 
-- **Điểm bắt đầu:** từ lúc sự cố bắt đầu làm mất khả năng phục vụ, hay từ khi được phát hiện? Thông thường nên tính từ thời điểm dịch vụ bị ảnh hưởng, vì khách hàng đã chịu gián đoạn trước khi alert bắn.
-- **Điểm kết thúc:** khi người dùng có thể thực hiện một checkout hợp lệ qua endpoint thật, tại chất lượng tối thiểu đã thống nhất. Chỉ tạo được Kubernetes objects hoặc DB khởi động là chưa đủ.
-- **Phạm vi chức năng:** có thể yêu cầu checkout hoạt động trở lại trước, còn dashboard quản trị hay báo cáo batch được khôi phục sau.
-- **Loại sự cố:** RTO mất một Pod có thể tính bằng giây hoặc phút, còn RTO mất một region thường khác hẳn; ghi rõ RTO nào áp dụng cho kịch bản nào.
+- **Start point:** from when the incident begins causing unavailability, or from when it is detected? Usually it should be counted from when the service is impacted, since customers suffer disruption before alerts fire.
+- **End point:** when a user can complete a valid checkout via the real endpoint, at the agreed minimum quality. Simply creating Kubernetes objects or starting the DB is not enough.
+- **Functional scope:** checkout may need to be restored first, while admin dashboards or batch reporting are restored later.
+- **Incident type:** RTO for losing a Pod might be seconds or minutes, whereas RTO for losing a region is very different; state clearly which RTO applies to which scenario.
 
-Tổng thời gian khôi phục thực tế có thể chia thành:
+Actual total recovery time can be broken down into:
 
 ~~~text
-RTO thực đo =
-  thời gian phát hiện
-+ thời gian phân loại và ra quyết định
-+ thời gian provision/định tuyến môi trường thay thế
-+ thời gian lấy và restore dữ liệu
-+ thời gian khởi động/warm-up phụ thuộc và workload
-+ thời gian xác minh, chuyển traffic và kiểm tra giao dịch
+Measured RTO =
+  detection time
++ triage and decision time
++ alternative environment provisioning/routing time
++ data retrieval and restore time
++ dependency and workload startup/warm-up time
++ verification, traffic shift, and transaction check time
 ~~~
 
-Các bước có thể **chạy song song** và có thể chồng lấn. Khi dự toán RTO, không tự cộng thời gian tối đa từng bước nếu quy trình thiết kế chạy song song; khi đo RTO thật, dùng đồng hồ từ điểm bắt đầu đến kết thúc theo định nghĩa đã thống nhất.
+Steps can **run in parallel** and may overlap. When estimating RTO, do not blindly sum the maximum time of each step if the designed workflow runs in parallel; when measuring actual RTO, run the clock from the agreed start point to the end point.
 
 ### RPO — Recovery Point Objective
 
-**RPO** là **mức mất dữ liệu tối đa chấp nhận được**, thường biểu diễn bằng khoảng thời gian từ sự cố quay ngược về **điểm dữ liệu nhất quán có thể phục hồi**.
+**RPO** is the **maximum acceptable data loss**, usually expressed as the time interval from the incident back to a **consistent recoverable data point**.
 
-Ví dụ: RPO checkout là **5 phút**. Nếu dữ liệu hiện tại mất tại **14:07**, điểm khôi phục hữu dụng phải đạt **14:02 hoặc mới hơn** theo cách đo thời gian của ứng dụng. Khôi phục tại **14:00** đồng nghĩa khoảng mất dữ liệu là 7 phút và **không đạt RPO 5 phút**, dù job backup chạy đúng lịch.
+For example, checkout RPO is **5 minutes**. If live data is lost at **14:07**, a useful recovery point must reach **14:02 or newer** by the application's time measurement. Restoring to **14:00** means a 7-minute data loss gap and **fails the 5-minute RPO**, even if the backup job ran on schedule.
 
-Cần phân biệt:
+Distinguish between:
 
-| Thuật ngữ | Ý nghĩa | Không thể suy ra trực tiếp |
+| Term | Meaning | Cannot Be Directly Inferred |
 | --- | --- | --- |
-| **Backup schedule** | Bao lâu khởi chạy một job backup | RPO được bảo đảm bằng chính chu kỳ đó |
-| **Backup completion time** | Khi công việc sao lưu kết thúc | Mốc nhất quán dữ liệu cuối cùng chứa trong bản backup |
-| **Last recoverable point** | Mốc mới nhất thực sự có thể restore một cách nhất quán | Dữ liệu đã hoàn tất replay/kiểm tra nghiệp vụ |
-| **RPO objective** | Mức mất dữ liệu lớn nhất được chấp nhận | RPO thực tế luôn đạt mục tiêu |
-| **RPO thực tế** | Chênh lệch giữa mốc mất dữ liệu và điểm khôi phục có thể dùng | Số transaction bị mất nếu lưu lượng khác nhau |
+| **Backup schedule** | How often a backup job starts | That RPO is guaranteed simply by that interval |
+| **Backup completion time** | When the backup task ends | The latest consistent data timestamp contained in the backup |
+| **Last recoverable point** | The latest point that can actually be restored consistently | That data has finished replay/business verification |
+| **RPO objective** | Maximum acceptable data loss | That actual RPO always meets the target |
+| **Actual RPO** | Difference between data loss time and usable restore point | Number of transactions lost if traffic rates vary |
 
-Nếu database chấp nhận **50 giao dịch/giây**, mất 5 phút cuối có thể tương đương rất nhiều giao dịch. Vì vậy ngoài RPO theo phút, đôi khi phải theo dõi **số transaction, sự kiện hoặc bản ghi nghiệp vụ bị mất**.
+If a database processes **50 transactions/second**, losing the last 5 minutes can represent a large number of transactions. Therefore, besides RPO in minutes, sometimes you must also track **lost transactions, events, or business records**.
 
-### RTO khác RPO và khác SLA/SLO
+### How RTO Differs from RPO and from SLA/SLO
 
-| Chỉ tiêu | Trả lời | Ví dụ |
+| Metric | Answers | Example |
 | --- | --- | --- |
-| **SLO availability** | Dịch vụ đạt chất lượng trong bao nhiêu thời gian/yêu cầu? | 99,9% yêu cầu checkout hợp lệ thành công trong 30 ngày |
-| **RTO** | Sau một sự cố cụ thể, cần phục hồi trong bao lâu? | 30 phút khi mất cluster chính |
-| **RPO** | Được mất bao nhiêu dữ liệu mới nhất? | Tối đa 5 phút dữ liệu giao dịch |
-| **Retention** | Giữ các bản sao và lịch sử trong bao lâu? | Giữ backup trong 30 ngày, bản lưu trữ theo quy định lâu hơn |
-| **Backup success rate** | Bao nhiêu job báo hoàn tất? | 99% job hoàn tất; vẫn cần kiểm tra khả năng restore |
+| **Availability SLO** | For what percentage of time/requests does the service meet quality? | 99.9% of valid checkout requests succeed over 30 days |
+| **RTO** | After a specific incident, how fast must it recover? | 30 minutes upon primary cluster loss |
+| **RPO** | How much recent data may be lost? | At most 5 minutes of transaction data |
+| **Retention** | How long are copies and history kept? | Keep backups for 30 days, regulatory archives longer |
+| **Backup success rate** | How many jobs report completion? | 99% jobs completed; still requires restore capability checks |
 
-SLO 99,9% không đồng nghĩa mỗi incident có RTO 43,2 phút. SLO mô tả chất lượng trên một cửa sổ đo; RTO là mục tiêu cho một kịch bản khôi phục. Retention 30 ngày không đồng nghĩa RPO 30 ngày.
+A 99.9% SLO does not mean every incident has a 43.2-minute RTO. An SLO describes quality over a measurement window; RTO is the target for a recovery scenario. A 30-day retention does not mean a 30-day RPO.
 
-### RPO bằng không cần thiết kế đặc biệt
+### Zero RPO Requires Special Design
 
-Mục tiêu **RPO = 0** đòi hỏi cơ chế không mất dữ liệu đã xác nhận khi chuyển sang hệ thống phục hồi, chẳng hạn các dạng replication đồng bộ/commit có quorum phù hợp **trong failure domain được bảo vệ**, cùng khả năng fencing và consistency của ứng dụng. Chỉ sao lưu thường xuyên hoặc dùng replication bất đồng bộ **không tự bảo đảm RPO = 0**. Cấu hình đồng bộ còn có chi phí về latency và availability; phải cân nhắc với chủ nghiệp vụ.
+A target of **RPO = 0** requires mechanisms ensuring no loss of committed data when switching to the recovery system, such as synchronous replication / quorum commits appropriate **within the protected failure domain**, along with fencing and application consistency. Simply backing up frequently or using asynchronous replication **does not guarantee RPO = 0**. Synchronous configurations also carry latency and availability costs that must be weighed with business owners.
 
-## 3. Đặt mục tiêu theo tác động kinh doanh, không theo loại tài nguyên
+## 3. Set Objectives by Business Impact, Not Resource Type
 
-RTO/RPO không nên được quyết định chỉ vì PVC có kích thước 1 TiB hay vì công cụ backup có cron mỗi 6 giờ. Hãy bắt đầu bằng **Business Impact Analysis (BIA)**: điều gì xảy ra khi chức năng không hoạt động hoặc dữ liệu cuối bị mất?
+RTO/RPO should not be decided simply because a PVC is 1 TiB or because a backup tool has a 6-hour cron. Start with a **Business Impact Analysis (BIA)**: what happens when a function is down or recent data is lost?
 
-### Câu hỏi phỏng vấn chủ dịch vụ
+### Questions to Ask Service Owners
 
-1. **Chức năng nào là thiết yếu?** Checkout, xác thực, tra cứu đơn hàng, báo cáo, hệ thống quản trị?
-2. **Mất dịch vụ trong 5, 30, 60 phút có tác động gì?** Doanh thu, đơn hàng, cam kết đối tác, vận hành nội bộ?
-3. **Dữ liệu nào có thể tái tạo từ nguồn khác?** Cache, index tìm kiếm, file build; mất thời gian tái tạo bao lâu?
-4. **Dữ liệu nào không thể tái tạo?** Giao dịch được xác nhận, thay đổi của người dùng, khóa mã hóa hoặc dữ liệu nhận từ bên thứ ba.
-5. **Có yêu cầu pháp lý hoặc hợp đồng nào?** Địa điểm lưu, thời hạn giữ, quyền xóa, mã hóa, kiểm soát truy cập?
-6. **Phải bảo vệ trước sự cố nào?** Xóa nhầm, ransomware, lỗi release, corruption âm thầm, mất cluster hoặc mất cả account cloud?
-7. **Ai được quyền tuyên bố mất dữ liệu chấp nhận được và phê duyệt failover?**
+1. **Which functions are critical?** Checkout, authentication, order lookup, reporting, admin systems?
+2. **What is the impact of 5, 30, or 60 minutes of downtime?** Revenue, orders, partner commitments, internal operations?
+3. **Which data can be regenerated from other sources?** Caches, search indexes, build files; how long does regeneration take?
+4. **Which data cannot be regenerated?** Committed transactions, user edits, encryption keys, or third-party data received.
+5. **Are there legal or contractual requirements?** Storage location, retention period, deletion rights, encryption, access control?
+6. **Which incidents must be guarded against?** Accidental deletion, ransomware, bad releases, silent corruption, cluster loss, or full cloud account loss?
+7. **Who has authority to declare acceptable data loss and approve failover?**
 
-### Ví dụ phân loại mục tiêu cho nền tảng thương mại
+### Example Target Classification for an E-Commerce Platform
 
-| Chức năng / dữ liệu | RTO minh họa | RPO minh họa | Lý do |
+| Function / Data | Illustrative RTO | Illustrative RPO | Rationale |
 | --- | --- | --- | --- |
-| **Checkout và trạng thái đơn hàng** | 30 phút | 5 phút | Dữ liệu giao dịch và trải nghiệm mua hàng quan trọng |
-| **Đăng nhập / danh tính** | 1 giờ | 15 phút | Khó sử dụng hệ thống nếu không thể xác thực |
-| **Catalog và giá sản phẩm** | 2 giờ | 1 giờ | Có thể đồng bộ từ nguồn quản trị; sai giá vẫn gây rủi ro |
-| **Tìm kiếm và index cache** | 4 giờ | Có thể tái dựng | Cần đo thời gian reindex và tải xuống dữ liệu nguồn |
-| **Báo cáo tổng hợp định kỳ** | 24 giờ | 24 giờ | Có thể tính lại từ giao dịch gốc |
-| **Manifest GitOps / IaC** | 1 giờ | Theo lịch commit và bản sao repo | Khôi phục định nghĩa hệ thống; không thay thế dữ liệu kinh doanh |
+| **Checkout and order status** | 30 minutes | 5 minutes | Critical transactional data and purchasing experience |
+| **Login / identity** | 1 hour | 15 minutes | Difficult to use the system without authentication |
+| **Catalog and product pricing** | 2 hours | 1 hour | Can sync from admin source; wrong prices still pose risk |
+| **Search and index cache** | 4 hours | Rebuildable | Must measure reindex and source data download times |
+| **Periodic summary reports** | 24 hours | 24 hours | Can be recomputed from raw transactions |
+| **GitOps / IaC manifests** | 1 hour | Per commit schedule and repo copy | Restores system definitions; does not replace business data |
 
-**Tất cả con số là ví dụ để học**, không phải chuẩn mặc định. Chủ sản phẩm, data owner, platform và security phải phê duyệt mục tiêu, xác định scenario cụ thể và đánh giá chi phí. Các mục tiêu quá ngắn làm tăng yêu cầu về sao chép, capacity dự phòng, bảo mật, đồng bộ và diễn tập.
+**All numbers are learning examples**, not default standards. Product owners, data owners, platform, and security must approve targets, specify scenarios, and evaluate costs. Overly aggressive targets increase requirements for replication, standby capacity, security, synchronization, and drills.
 
-### Liên kết mục tiêu với kịch bản
+### Linking Objectives to Scenarios
 
-Một dịch vụ có thể cần nhiều dòng mục tiêu:
+A service may need multiple target rows:
 
-| Kịch bản | Điều có thể còn hoạt động | Chiến lược chính |
+| Scenario | What May Still Be Working | Primary Strategy |
 | --- | --- | --- |
-| **Một Pod lỗi** | Các replica và dữ liệu bền vững | Readiness, replica, controller, retry |
-| **Một node lỗi** | Replica ở node khác, storage/network | Anti-affinity/topology, capacity và rescheduling |
-| **Xóa nhầm ConfigMap/Secret** | Dữ liệu ứng dụng có thể vẫn nguyên | GitOps/backup cấu hình, quy trình truy cập key |
-| **Corruption trong database** | Cluster và Pod vẫn chạy nhưng dữ liệu sai | Restore về mốc sạch, WAL/PITR, đối soát dữ liệu |
-| **Mất cả cluster** | Có thể vẫn còn external database/object store | IaC, backup Kubernetes objects, cluster bootstrap, chuyển traffic |
-| **Mất zone/region hoặc account** | Một phần storage, KMS, registry, DNS có thể mất | Bản sao khác miền lỗi, IAM độc lập, replication và DR site |
-| **Ransomware/xóa backup** | Backup trong cùng quyền quản trị có thể bị ảnh hưởng | Immutable/offsite copies, separation of duties, restore drill |
+| **Single Pod failure** | Other replicas and durable data | Readiness, replicas, controllers, retries |
+| **Single node failure** | Replicas on other nodes, storage/network | Anti-affinity/topology, capacity, and rescheduling |
+| **Accidental ConfigMap/Secret deletion** | Application data may remain intact | GitOps/config backups, key access procedures |
+| **Database corruption** | Cluster and Pods still run, but data is wrong | Restore to clean point, WAL/PITR, data reconciliation |
+| **Entire cluster loss** | External database/object store may still exist | IaC, Kubernetes object backups, cluster bootstrap, traffic shift |
+| **Zone/region or account loss** | Part of storage, KMS, registry, DNS may be lost | Copies in another failure domain, independent IAM, replication, and DR site |
+| **Ransomware/backup deletion** | Backups under the same admin permissions may be affected | Immutable/offsite copies, separation of duties, restore drills |
 
-Mục tiêu RTO/RPO phải nói rõ **kịch bản**. Một thiết kế đạt RTO 30 phút khi Pod crash có thể hoàn toàn không đạt khi mất toàn bộ region.
+RTO/RPO targets must specify the **scenario**. A design meeting a 30-minute RTO for a Pod crash may completely miss it when an entire region is lost.
 
-## 4. Lập bản đồ phạm vi dữ liệu cần bảo vệ
+## 4. Mapping the Scope of Data to Protect
 
-Khả năng phục hồi Kubernetes bao gồm nhiều lớp; không phải mọi thứ đều được lưu trong **etcd** hoặc trong một **PVC**.
+Kubernetes resilience spans multiple layers; not everything is stored in **etcd** or inside a **PVC**.
 
 ~~~mermaid
 flowchart TB
-    U["Hành trình người dùng: checkout"] --> APP["Workload: Deployment / Service / HPA"]
-    APP --> K["Cấu hình Kubernetes: manifests, CRDs, RBAC, Secrets"]
-    APP --> D["Dữ liệu nghiệp vụ: DB, PVC, object storage, queue"]
-    APP --> EXT["Phụ thuộc ngoài cluster: DNS, KMS, IAM, registry, thanh toán"]
-    K --> BK["Backup cấu hình + GitOps / IaC"]
-    D --> BD["Backup nhất quán dữ liệu + WAL / snapshots / versioning"]
-    EXT --> BR["Sao lưu cấu hình, quyền và phương án khôi phục phụ thuộc"]
-    BK --> TEST["Restore drill và xác minh RTO/RPO"]
+    U["User journey: checkout"] --> APP["Workloads: Deployment / Service / HPA"]
+    APP --> K["Kubernetes config: manifests, CRDs, RBAC, Secrets"]
+    APP --> D["Business data: DB, PVC, object storage, queues"]
+    APP --> EXT["Off-cluster dependencies: DNS, KMS, IAM, registry, payments"]
+    K --> BK["Config backups + GitOps / IaC"]
+    D --> BD["Data-consistent backups + WAL / snapshots / versioning"]
+    EXT --> BR["Backups of configs, permissions, and dependency recovery plans"]
+    BK --> TEST["Restore drills and RTO/RPO verification"]
     BD --> TEST
     BR --> TEST
 ~~~
 
-### 4.1. Tài nguyên Kubernetes
+### 4.1. Kubernetes Resources
 
-| Nhóm | Ví dụ | Cần lưu / tái tạo thế nào? |
+| Group | Examples | How to Store / Recreate? |
 | --- | --- | --- |
-| **Workload declarations** | Deployment, StatefulSet, DaemonSet, Job, CronJob | GitOps/IaC hoặc bản backup API objects có version |
-| **Traffic/network** | Service, Ingress/Gateway API, NetworkPolicy, DNS settings | Manifest, cấu hình LB/DNS/cloud ngoài cluster, chứng chỉ |
-| **Scheduling/availability** | HPA, PDB, ResourceQuota, LimitRange, affinity, topology | Manifest, quyết định sizing và cấu hình node pool |
-| **Storage mapping** | StorageClass, PV, PVC, VolumeSnapshot/VolumeSnapshotClass | Cấu hình và metadata khôi phục + dữ liệu volume thực |
-| **Security/identity** | ServiceAccount, RBAC, NetworkPolicy, admission policies | Manifest, cloud IAM mapping, KMS và quy trình cấp lại Secrets |
-| **Extensions** | CRD, custom resources, operators, webhook configs | Backup CRD/CR và thứ tự cài operator/webhook tương thích |
-| **Cluster bootstrap** | Node pools, CNI, CSI, DNS, ingress controller, autoscaler | IaC và runbook theo phiên bản, network/cloud resources |
+| **Workload declarations** | Deployment, StatefulSet, DaemonSet, Job, CronJob | GitOps/IaC or versioned API object backups |
+| **Traffic/network** | Service, Ingress/Gateway API, NetworkPolicy, DNS settings | Manifests, external LB/DNS/cloud configs, certificates |
+| **Scheduling/availability** | HPA, PDB, ResourceQuota, LimitRange, affinity, topology | Manifests, sizing decisions, and node pool configs |
+| **Storage mapping** | StorageClass, PV, PVC, VolumeSnapshot/VolumeSnapshotClass | Recovery config and metadata + actual volume data |
+| **Security/identity** | ServiceAccount, RBAC, NetworkPolicy, admission policies | Manifests, cloud IAM mapping, KMS, and Secret re-issuance procedures |
+| **Extensions** | CRDs, custom resources, operators, webhook configs | CRD/CR backups and compatible operator/webhook install order |
+| **Cluster bootstrap** | Node pools, CNI, CSI, DNS, ingress controller, autoscaler | Versioned IaC and runbooks, network/cloud resources |
 
-**etcd** chứa trạng thái API Kubernetes, nhưng không chứa toàn bộ dữ liệu được ghi bên trong ứng dụng, database ở ngoài cluster hay byte trên PV. Ngay cả khi có snapshot etcd, việc khôi phục control plane không phải thao tác “khôi phục từng namespace” đơn giản, nhất là khi chuyển sang một cluster mới hoặc managed Kubernetes.
+**etcd** contains Kubernetes API state, but does not contain all data written inside applications, off-cluster databases, or bytes on PVs. Even with an etcd snapshot, control plane recovery is not a simple "restore one namespace" action, especially when moving to a new cluster or managed Kubernetes.
 
-**GitOps/IaC** giúp tái tạo định nghĩa tài nguyên, nhưng phải xét:
+**GitOps/IaC** helps recreate resource definitions, but you must consider:
 
-- Bản Git đã đồng bộ tới mốc mong muốn chưa?
-- Những thay đổi khẩn cấp ngoài Git có được ghi lại hoặc đồng bộ không?
-- CRD/operator đã cài đúng **phiên bản tương thích** trước khi apply custom resources chưa?
-- External resources (DNS, load balancer, network, cloud IAM) có được tạo lại khi cluster mất không?
-- Git repo/registry/CI/CD có thể truy cập khi region hoặc tài khoản nguồn gặp sự cố không?
+- Has Git synced up to the desired point?
+- Were emergency changes made outside Git recorded or synced?
+- Were CRDs/operators installed at the **compatible version** before applying custom resources?
+- Are external resources (DNS, load balancers, networking, cloud IAM) recreated when the cluster is lost?
+- Are Git repos/registries/CI/CD accessible when the source region or account suffers an outage?
 
-### 4.2. Dữ liệu bền vững và dữ liệu có thể tái tạo
+### 4.2. Durable Data vs. Rebuildable Data
 
-| Nơi dữ liệu tồn tại | Có được giữ khi Pod bị thay thế? | Hướng bảo vệ |
+| Where Data Lives | Preserved When Pod Is Replaced? | Protection Direction |
 | --- | --- | --- |
-| **Container writable layer** | Thường mất khi container bị thay thế | Không lưu dữ liệu cần bền vững tại đây |
-| **emptyDir** | Tồn tại theo vòng đời Pod, mất khi Pod bị xóa | Dùng cho temp/cache; xác định khả năng tạo lại |
-| **PVC/PV** | Có thể bền vững độc lập vòng đời Pod | Snapshot, volume backup, database-native backup, kiểm tra topology/access mode |
-| **Database managed ngoài cluster** | Độc lập Pod; theo SLA/backup của dịch vụ DB | Backup/PITR, replication, export nếu cần, test restore |
-| **Object storage** | Thường bền vững độc lập Pod | Versioning, replication, retention/immutability, kiểm thử khôi phục |
-| **Queue/stream** | Phụ thuộc retention, durability và kiến trúc broker | Replication, replay, checkpoint, backup metadata và ordering |
-| **Cache/index/search** | Thường có thể dựng lại nhưng tốn thời gian | Backup tùy chi phí tái tạo; đo thời gian warm-up/reindex |
+| **Container writable layer** | Usually lost when container is replaced | Do not store durable data here |
+| **emptyDir** | Lives for Pod lifecycle, lost when Pod is deleted | Use for temp/cache; verify ability to regenerate |
+| **PVC/PV** | Can persist independently of Pod lifecycle | Snapshots, volume backups, database-native backups, check topology/access modes |
+| **External managed database** | Independent of Pods; per DB service SLA/backups | Backup/PITR, replication, export if needed, restore tests |
+| **Object storage** | Usually durable independent of Pods | Versioning, replication, retention/immutability, recovery testing |
+| **Queue/stream** | Depends on retention, durability, and broker architecture | Replication, replay, checkpoints, metadata backups, and ordering |
+| **Cache/index/search** | Usually rebuildable, though time-consuming | Back up based on rebuild cost; measure warm-up/reindex time |
 
-Không coi **PVC là backup**. PVC là giao diện yêu cầu lưu trữ; nếu dữ liệu bên trong bị xóa hoặc mã hóa sai, Pod mới mount volume vẫn thấy dữ liệu đã hỏng. Tương tự, **replication** có thể sao chép cả lệnh xóa hoặc corruption sang bản sao; cần giữ điểm khôi phục độc lập.
+Do not treat a **PVC as a backup**. A PVC is a storage request interface; if data inside is deleted or wrongly encrypted, a new Pod mounting the volume still sees corrupted data. Likewise, **replication** can replicate deletes or corruption to replicas; independent restore points must be kept.
 
-### 4.3. Secrets, certificates và khóa mã hóa
+### 4.3. Secrets, Certificates, and Encryption Keys
 
-Cần đánh giá riêng:
+Evaluate separately:
 
-- **Secret Kubernetes:** có thể nằm trong API/etcd và được biểu diễn bằng base64 khi xuất YAML; base64 **không phải mã hóa bảo mật**. Tránh xuất Secret ra file thường hoặc log trong quy trình backup.
-- **KMS keys:** nếu backup được mã hóa bằng key mà cluster dự phòng không truy cập được, dữ liệu có thể không restore được dù bản backup còn nguyên.
-- **Credentials/token:** xác định cái gì cần phục hồi, cái gì phải **phát hành lại** vì đã hết hạn hoặc bị thu hồi sau incident.
-- **TLS certificates, DNS và registry credentials:** nếu thiếu, ứng dụng có thể Running nhưng không phục vụ được.
-- **External Secrets/Vault/secret operator:** manifest chỉ là tham chiếu; phải bảo vệ kho bí mật và quy trình giải mã/bàn giao quyền bên ngoài cluster.
+- **Kubernetes Secrets:** can reside in API/etcd and appear base64-encoded when exported to YAML; base64 **is not security encryption**. Avoid dumping Secrets to plain files or logs in backup workflows.
+- **KMS keys:** if backups are encrypted with a key that the standby cluster cannot access, data may be un-restorable even if the backup file is intact.
+- **Credentials/tokens:** distinguish what needs to be restored versus what must be **re-issued** because it expired or was revoked after an incident.
+- **TLS certificates, DNS, and registry credentials:** if missing, the app may be Running yet unable to serve.
+- **External Secrets/Vault/secret operators:** manifests are only references; the secret store and external decryption/permission handoff must be protected outside the cluster.
 
-**Không ghi giá trị Secret vào tài liệu, ticket hoặc log kiểm thử.** Bản backup có thể chứa dữ liệu nhạy cảm, nên phân quyền, mã hóa, audit và kiểm tra phục hồi phải được thiết kế như một phần của khả năng khôi phục.
+**Do not write Secret values into documentation, tickets, or test logs.** Backups can contain sensitive data, so permissions, encryption, auditing, and recovery tests must be designed as part of recoverability.
 
-### 4.4. Quan hệ phụ thuộc và thứ tự khôi phục
+### 4.4. Dependencies and Recovery Order
 
-Một danh mục dữ liệu tốt ghi lại thứ tự phụ thuộc:
+A good data inventory records the dependency order:
 
 ~~~mermaid
 flowchart TD
     I["Cloud account / IAM / KMS / network"] --> C["Cluster + CNI / CSI / DNS"]
-    C --> O["CRDs / operators / admission policy"]
+    C --> O["CRDs / operators / admission policies"]
     O --> S["Secrets / config / StorageClass / PVC"]
     S --> D["Database / queue / persistent data"]
     D --> A["Applications / Deployments / Services"]
     A --> G["Ingress / DNS traffic switch / synthetic tests"]
-    G --> V["Nghiệm thu giao dịch + RPO/RTO"]
+    G --> V["Transaction acceptance + RPO/RTO"]
 ~~~
 
-Đây là thứ tự **tham khảo**, có thể điều chỉnh hoặc chạy song song khi dependency cho phép. Ví dụ external database có thể được phục hồi trước cluster mới; một số secret phải sẵn sàng trước khi cài operator; DNS/LB có thể được tạo trước nhưng chỉ chuyển traffic khi backend đã đạt readiness và dữ liệu đã được đối soát.
+This is a **reference** order, adjustable or parallelizable when dependencies allow. For example, an external database can be restored before a new cluster; some secrets must be ready before installing an operator; DNS/LB can be created earlier, but traffic is only shifted once backends reach readiness and data is reconciled.
 
-## 5. Chọn chiến lược backup theo từng loại dữ liệu
+## 5. Choosing Backup Strategies by Data Type
 
-Một công cụ backup Kubernetes có thể lưu API resources và hỗ trợ snapshot/backup volume tùy plugin, nhưng không tự hiểu nhất quán nghiệp vụ của mọi database. Chọn cơ chế ở tầng phù hợp.
+A Kubernetes backup tool can save API resources and support volume snapshots/backups depending on plugins, but it does not automatically understand business consistency for every database. Choose mechanisms at the right layer.
 
-| Cơ chế | Phù hợp với | Ưu điểm | Giới hạn cần kiểm chứng |
+| Mechanism | Suitable For | Strengths | Limits to Verify |
 | --- | --- | --- | --- |
-| **GitOps/IaC** | Workload definitions, cloud resources, chính sách | Tái tạo desired state, review và version hóa | Không chứa toàn bộ dữ liệu PV/DB; secret thường nằm ở hệ thống riêng |
-| **Kubernetes object backup** | Namespace/resource/CRD metadata và một phần config | Khôi phục tài nguyên khi xóa nhầm hoặc sang cluster | Không đồng nghĩa backup database/PV, thứ tự CRD/operator cần xử lý |
-| **CSI VolumeSnapshot** | Dữ liệu volume được driver hỗ trợ | Snapshot nhanh, có thể giảm thời gian tạo điểm khôi phục | Tính nhất quán và khả năng sống sót khi mất region/account tùy storage backend |
-| **File-level volume backup** | File trên volume và ứng dụng phù hợp | Có thể chuyển dữ liệu tới object backup độc lập | Tốc độ quét/chuyển lớn, consistency khi file đang được ghi |
-| **Database-native backup** | PostgreSQL, MySQL, database phân tán | Hiểu transaction, log backup/PITR tùy database | Cần retention log, quyền, backup verification và restore đúng engine |
-| **Replication** | Duy trì bản sao phục vụ hoặc site DR | Rút ngắn failover, giảm lag dữ liệu | Có thể lan truyền xóa nhầm/corruption; không thay thế backup |
-| **Object versioning/immutability** | File, artifact, backup objects | Khôi phục phiên bản, giảm rủi ro bị xóa/sửa | Phải cấu hình retention, quyền và lifecycle đúng |
-| **Event replay/checkpoint** | Stream/event-driven workloads | Tái tạo trạng thái từ log sự kiện | Phụ thuộc retention, ordering, schema và dữ liệu không bị mất |
+| **GitOps/IaC** | Workload definitions, cloud resources, policies | Recreates desired state, reviewed and versioned | Lacks PV/DB data; secrets usually reside elsewhere |
+| **Kubernetes object backup** | Namespace/resource/CRD metadata and some configs | Restores resources after accidental deletion or across clusters | Not equal to DB/PV backup; CRD/operator ordering must be handled |
+| **CSI VolumeSnapshot** | Driver-supported volume data | Fast snapshots, can shorten restore point creation time | Consistency and survival across region/account loss depend on storage backend |
+| **File-level volume backup** | Files on volumes and suitable apps | Can move data to an independent backup object store | Large scan/transfer speeds, consistency while files are written |
+| **Database-native backup** | PostgreSQL, MySQL, distributed databases | Transaction-aware, log backups/PITR per database | Requires log retention, permissions, backup verification, and engine-matched restore |
+| **Replication** | Maintaining standby or DR site replicas | Shortens failover, reduces data lag | Can propagate accidental deletes/corruption; does not replace backups |
+| **Object versioning/immutability** | Files, artifacts, backup objects | Version recovery, reduces deletion/modification risk | Retention, permissions, and lifecycles must be configured properly |
+| **Event replay/checkpoint** | Stream/event-driven workloads | Rebuilds state from event logs | Depends on retention, ordering, schemas, and unlost data |
 
-### Crash consistency và application consistency
+### Crash Consistency vs. Application Consistency
 
-Giả sử database đang xử lý một transaction ghi qua nhiều trang/volume:
+Suppose a database is processing a transaction writing across multiple pages/volumes:
 
-- **Crash-consistent snapshot** tương đương trạng thái đĩa tại một thời điểm như sau mất điện; database có thể cần replay journal/WAL khi khởi động. Nó không bảo đảm từng transaction nghiệp vụ đã hoàn tất hoặc nhiều volume đồng bộ cùng mốc.
-- **Application-consistent backup** phối hợp với engine để tạo điểm dữ liệu phục hồi hợp lệ. Ví dụ PostgreSQL physical base backup cùng WAL cần thiết, hoặc logical dump theo snapshot nhất quán.
-- **Multi-volume consistency** cần cơ chế đồng bộ nhóm hoặc phối hợp ứng dụng; tạo snapshot riêng lẻ của các PVC cách nhau vài phút không tự tạo một checkpoint xuyên nhiều volume.
-- **Distributed transaction consistency** có thể yêu cầu lưu checkpoint, thứ tự sự kiện, offset và trạng thái bên ngoài database.
+- **Crash-consistent snapshot** equals disk state at a point in time as after power loss; the database may need to replay journals/WAL at startup. It does not guarantee every business transaction completed or that multiple volumes share the exact same timestamp.
+- **Application-consistent backup** coordinates with the engine to create a valid recoverable data point. For example, a PostgreSQL physical base backup with required WAL, or a logical dump at a consistent snapshot.
+- **Multi-volume consistency** requires group synchronization or application coordination; taking separate snapshots of PVCs minutes apart does not automatically form an atomic multi-volume checkpoint.
+- **Distributed transaction consistency** may require saving checkpoints, event ordering, offsets, and state outside the database.
 
-**RPO phải dựa trên điểm có thể restore nhất quán**. Một snapshot tồn tại không có nghĩa ứng dụng khởi động được; một database chạy lên không có nghĩa số dư/đơn hàng và sự kiện downstream nhất quán.
+**RPO must be based on consistent restorable points.** An existing snapshot does not mean the app can start; a running database does not mean balances/orders and downstream events are consistent.
 
-### Point-in-time recovery (PITR)
+### Point-in-Time Recovery (PITR)
 
-PITR thường dùng **base backup** cùng **log thay đổi liên tục** (ví dụ WAL của PostgreSQL) để phục hồi tới mốc hợp lệ. Với mục tiêu RPO thấp, phải bảo đảm:
+PITR usually uses a **base backup** plus **continuous change logs** (e.g., PostgreSQL WAL) to recover to a valid timestamp. For low RPO targets, ensure:
 
-1. Base backup có thể khôi phục và tương thích với engine/phiên bản.
-2. Chuỗi log còn đầy đủ, đúng thứ tự, không có khoảng đứt.
-3. Độ trễ archive/replication được quan sát; không coi lịch chạy backup là toàn bộ RPO.
-4. Có thể chọn mốc **trước khi corruption/xóa nhầm bắt đầu**, không chỉ mốc mới nhất.
-5. Dung lượng, thời gian tải/replay và kiểm tra nghiệp vụ đáp ứng RTO.
-6. Có quy trình xác định giao dịch đã xác nhận với client nhưng nằm ngoài mốc khôi phục và đối soát theo nghiệp vụ.
+1. Base backups are restorable and compatible with the engine/version.
+2. The log chain is complete, ordered, and gap-free.
+3. Archiving/replication lag is monitored; do not treat backup schedule frequency as total RPO.
+4. You can select a timestamp **before corruption/accidental deletion began**, not just the latest point.
+5. Capacity, download/replay duration, and business verification fit within RTO.
+6. Procedures exist to identify transactions acknowledged to clients outside the restore point and reconcile them with business rules.
 
-Cơ chế PITR phụ thuộc database và dịch vụ managed cụ thể; không áp dụng trực tiếp một lệnh restore của engine này cho engine khác.
+PITR mechanisms depend on the specific database and managed service; do not directly apply restore commands from one engine to another.
 
-## 6. Tần suất backup, retention, bản sao độc lập và tính bất biến
+## 6. Backup Frequency, Retention, Independent Copies, and Immutability
 
-### Chọn lịch theo RPO và khả năng vận hành
+### Selecting Schedules by RPO and Operability
 
-Ví dụ checkout có **RPO ≤ 5 phút**. Nếu hệ thống chỉ chụp snapshot **mỗi giờ**, không thể cam kết RPO 5 phút chỉ nhờ giữ snapshot 30 ngày. Cần một luồng bảo vệ khác như WAL archiving/replication với độ trễ thực tế được kiểm chứng.
+Suppose checkout has **RPO ≤ 5 minutes**. If the system only takes **hourly** snapshots, you cannot promise a 5-minute RPO simply by retaining snapshots for 30 days. Another protection stream is needed, such as WAL archiving/replication with verified actual lag.
 
-Một chính sách mẫu:
+Sample policy:
 
-| Dữ liệu | Nhịp bảo vệ minh họa | Retention minh họa | Kiểm soát chất lượng |
+| Data | Illustrative Protection Cadence | Illustrative Retention | Quality Controls |
 | --- | --- | --- | --- |
-| DB giao dịch | Base backup hằng ngày + WAL liên tục | Base/WAL theo chính sách 30 ngày | Theo dõi WAL archive lag, restore PITR định kỳ |
-| PVC tài liệu | Snapshot/backup theo mức thay đổi và RPO | 30 ngày + bản theo yêu cầu tuân thủ | Restore file mẫu, checksum và ứng dụng đọc được |
-| Manifest/CRD | GitOps mỗi thay đổi + object backup định kỳ | Theo phiên bản và chính sách tổ chức | Rebuild cluster/namespace trong staging |
-| Object storage uploads | Versioning và replication/bản sao độc lập | Theo vòng đời dữ liệu | Restore object version, kiểm tra quyền |
-| Cache/index | Có thể không backup nếu tái tạo được | Theo nhu cầu | Đo thời gian reindex để kiểm chứng RTO |
+| Transactional DB | Daily base backup + continuous WAL | Base/WAL per 30-day policy | Monitor WAL archive lag, periodic PITR restores |
+| Document PVCs | Snapshots/backups per change rate and RPO | 30 days + compliance copies | Restore sample files, checksums, app readability |
+| Manifests/CRDs | GitOps per change + periodic object backups | Per versions and org policy | Rebuild cluster/namespace in staging |
+| Object storage uploads | Versioning and replication/independent copies | Per data lifecycle | Restore object versions, verify permissions |
+| Cache/indexes | May omit backup if rebuildable | As needed | Measure reindex duration to verify RTO |
 
-Những con số trên chỉ để thiết kế học tập; lựa chọn thực tế cần theo BIA, chi phí, quyền và kịch bản mất dữ liệu. Với dữ liệu có yêu cầu xóa theo chính sách, retention của backup cũng phải tính đến quyền riêng tư và quy trình xử lý yêu cầu xóa.
+These numbers are for learning design only; real choices depend on BIA, cost, permissions, and data-loss scenarios. For data subject to regulatory deletion requests, backup retention must also account for privacy and deletion workflows.
 
-### Bản backup phải sống sót qua failure domain
+### Backups Must Survive the Failure Domain
 
-Nếu ứng dụng và backup cùng nằm trên một volume hoặc một account có cùng quyền xóa, lỗi vật lý hay sự cố bảo mật có thể phá hủy cả hai. Đánh giá:
+If an application and its backups reside on the same volume or in an account with shared delete permissions, physical failure or security incidents can destroy both. Evaluate:
 
-- **Tách miền lỗi:** khác node/zone/region hoặc hệ thống lưu trữ ngoài phạm vi sự cố mục tiêu.
-- **Tách quyền:** tài khoản/workload ghi backup không có quyền tùy ý xóa hoặc thay đổi retention của backup quan trọng; kiểm soát riêng quyền restore.
-- **Immutability / object lock:** ngăn sửa/xóa trong khoảng retention nếu hệ thống hỗ trợ và cấu hình đúng.
-- **Mã hóa:** encryption in transit/at rest, quản lý key và khả năng giải mã trong môi trường DR.
-- **Độ bền bản sao:** checksum, phát hiện corruption, object integrity và kiểm thử restore.
-- **Thời hạn:** lịch retention/lifecycle đủ dài để phát hiện và khôi phục từ **corruption phát hiện muộn**.
+- **Failure domain separation:** different node/zone/region or storage system outside the target incident scope.
+- **Permission separation:** the account/workload writing backups lacks arbitrary permissions to delete or alter retention on critical backups; restore permissions are separately controlled.
+- **Immutability / object lock:** prevents modification/deletion during retention when supported and configured properly.
+- **Encryption:** encryption in transit/at rest, key management, and decryption capability in the DR environment.
+- **Copy durability:** checksums, corruption detection, object integrity, and restore tests.
+- **Duration:** retention/lifecycle long enough to detect and recover from **late-detected corruption**.
 
-Nguyên tắc nhiều bản sao độc lập (ví dụ 3-2-1) là gợi ý về phòng thủ, không phải công thức bảo đảm RPO/RTO. Cần xác định rõ một kịch bản mất region hoặc mất tài khoản cloud có phá hủy cả quyền truy cập backup và key giải mã không.
+The multiple-independent-copies principle (e.g., 3-2-1) is a defense guideline, not a formula guaranteeing RPO/RTO. You must verify explicitly whether losing a region or cloud account destroys both backup access and decryption keys.
 
-### Không nhầm job thành công với dữ liệu phục hồi được
+### Do Not Confuse Completed Jobs with Recoverable Data
 
-Một job backup có trạng thái **Completed** vẫn có thể thiếu PVC, bỏ sót custom resources, không có WAL cần thiết hoặc chứa snapshot không nhất quán. Vì vậy cần ba loại kiểm tra:
+A backup job showing **Completed** can still miss PVCs, skip custom resources, lack needed WALs, or hold an inconsistent snapshot. Therefore, three types of checks are needed:
 
-1. **Control plane của backup:** job schedule chạy, không lỗi, có metadata, tuổi bản backup trong ngưỡng.
-2. **Integrity:** kích thước, checksum, object inventory, log stream liên tục, plugin và key khả dụng.
-3. **Restore verification:** thực sự phục hồi vào môi trường cách ly, đọc dữ liệu và chạy phép thử nghiệp vụ.
+1. **Backup control plane:** scheduled jobs run without errors, have metadata, and backup age stays within thresholds.
+2. **Integrity:** size, checksums, object inventory, continuous log streams, usable plugins and keys.
+3. **Restore verification:** actually restore into an isolated environment, read data, and run business tests.
 
-## 7. Thiết kế kế hoạch khôi phục gắn với RTO
+## 7. Designing a Recovery Plan Tied to RTO
 
-Một RTO có cơ sở cần **critical path** và thời gian đo từ diễn tập.
+A grounded RTO needs a **critical path** and timings measured from drills.
 
-Ví dụ checkout cần RTO 30 phút khi mất cluster chính. Runbook dự kiến:
+Suppose checkout needs a 30-minute RTO upon primary cluster loss. Proposed runbook:
 
-| Công đoạn | Thời gian giả định | Điều kiện |
+| Stage | Assumed Duration | Conditions |
 | --- | ---: | --- |
-| Phát hiện suy giảm và gọi đúng on-call | 3 phút | SLI và alert đáng tin |
-| Xác định phạm vi, chọn phương án DR | 4 phút | Quyền và người phê duyệt sẵn |
-| Provision/kiểm tra môi trường dự phòng | 7 phút | IaC, quotas, node pools, image, KMS đã chuẩn bị |
-| Restore DB và các trạng thái cần thiết | 12 phút | Có dữ liệu/backup gần, thông lượng restore đủ |
-| Khởi động workload và chuyển traffic | 6 phút | DNS/LB/Ingress, readiness, topology hợp lệ |
-| Xác minh giao dịch và đóng bước failover | 5 phút | Synthetic checkout, đối soát dữ liệu, error rate |
+| Detect degradation and page right on-call | 3 minutes | Reliable SLIs and alerts |
+| Determine scope, select DR plan | 4 minutes | Permissions and approvers ready |
+| Provision/verify standby environment | 7 minutes | IaC, quotas, node pools, images, KMS prepared |
+| Restore DB and required states | 12 minutes | Recent data/backup available, sufficient restore throughput |
+| Start workloads and shift traffic | 6 minutes | Valid DNS/LB/Ingress, readiness, topology |
+| Verify transactions and close failover step | 5 minutes | Synthetic checkout, data reconciliation, error rate |
 
-Tổng tuần tự giả định là **37 phút**, tức **không đạt** RTO 30 phút nếu mọi việc phải nối tiếp. Muốn đạt mục tiêu có thể chuẩn bị sẵn cluster dự phòng, chạy provision song song với data restore, giảm thời gian truyền dữ liệu, tự động hóa kiểm chứng và đo lại. **Không được báo “đạt RTO” chỉ vì bảng thiết kế có tổng đẹp hơn**; kết quả phải đến từ diễn tập.
+The assumed sequential total is **37 minutes**, meaning it **fails** the 30-minute RTO if everything must run serially. To hit the target, you can pre-provision a standby cluster, run provisioning in parallel with data restore, reduce data transfer time, automate verification, and re-measure. **Do not report "RTO met" just because a design table adds up nicely**; results must come from drills.
 
-### Khôi phục phải ưu tiên chức năng
+### Recovery Must Prioritize Functions
 
-Khi hệ thống gồm checkout, notification, reporting và data warehouse:
+When a system comprises checkout, notifications, reporting, and a data warehouse:
 
-- Ưu tiên dependency tối thiểu để người dùng **xác nhận đơn hàng** đúng.
-- Xác định thành phần có thể **degrade tạm thời** mà không gây mất tính nhất quán: ví dụ báo cáo chậm, email gửi sau bằng queue bền vững.
-- Tránh phục hồi các consumer phụ thuộc trước khi dữ liệu/offset đã được đồng bộ; có thể gây xử lý trùng và phát thông báo sai.
-- Cần **idempotency key** và cơ chế đối soát nếu payment gateway đã xác nhận thanh toán nhưng database được restore lùi thời gian.
-- Phân biệt **dịch vụ hoạt động tối thiểu** (RTO) với **khôi phục đầy đủ toàn bộ tính năng** (có thể có mục tiêu khác).
+- Prioritize minimal dependencies so users can **confirm orders** accurately.
+- Identify components that can **temporarily degrade** without losing consistency: e.g., delayed reports, emails sent later via a durable queue.
+- Avoid starting dependent consumers before data/offsets are synchronized; that can cause duplicate processing and wrong notifications.
+- Require **idempotency keys** and reconciliation if the payment gateway already confirmed payment while the database was restored backward in time.
+- Distinguish **minimum viable service** (RTO) from **full restoration of all features** (which may have another target).
 
-### Failover và failback
+### Failover and Failback
 
-**Failover** chuyển workload/traffic sang site khỏe. **Failback** đưa dịch vụ về site ban đầu sau khi đã kiểm chứng dữ liệu và khả năng an toàn. Đây không chỉ là đổi DNS:
+**Failover** shifts workloads/traffic to a healthy site. **Failback** returns the service to the original site after verifying data and safety. This is not just changing DNS:
 
-- **Fencing/quorum:** phải ngăn hai database writer cùng nhận ghi khi mạng partition hoặc primary cũ bất ngờ trở lại.
-- **Session và caching:** dữ liệu session lưu cục bộ có thể mất; dùng shared session store hoặc chấp nhận logout theo yêu cầu nghiệp vụ.
-- **DNS TTL, LB, certificate, hostname và NetworkPolicy:** phải đã được kiểm thử với đường traffic thay thế.
-- **KMS, registry và service endpoints:** site DR phải pull được image và giải mã dữ liệu.
-- **Failback:** cần làm rõ nguồn dữ liệu chuẩn, replication ngược, rollback plan và khả năng chênh lệch event.
+- **Fencing/quorum:** must prevent two database writers from accepting writes concurrently during network partitions or if the old primary unexpectedly returns.
+- **Sessions and caching:** locally stored session data may be lost; use a shared session store or accept logouts per business rules.
+- **DNS TTL, LB, certificates, hostnames, and NetworkPolicies:** must already be tested on the alternate traffic path.
+- **KMS, registry, and service endpoints:** the DR site must be able to pull images and decrypt data.
+- **Failback:** must clarify the authoritative data source, reverse replication, rollback plan, and handling of event skew.
 
-Một DR plan chỉ mô tả **“kubectl apply tất cả YAML”** thường bỏ sót những điều kiện quyết định RTO và tính đúng đắn dữ liệu.
+A DR plan that merely says **"kubectl apply all YAML"** usually misses the conditions that determine RTO and data correctness.
 
-## 8. Ví dụ chính sách sao lưu Kubernetes với Velero
+## 8. Kubernetes Backup Policy Example with Velero
 
-**Velero** là một giải pháp phổ biến để backup/restore Kubernetes API resources và hỗ trợ volume data qua cơ chế snapshot/backup khi được cấu hình. Nó **không phải thành phần Kubernetes mặc định**; ví dụ chỉ minh họa cách biến mục tiêu thành chính sách. Trước khi sử dụng, phải có bản Velero tương thích, BackupStorageLocation hợp lệ, credential và plugin/CSI/data mover phù hợp.
+**Velero** is a popular solution for backing up/restoring Kubernetes API resources and supporting volume data via snapshot/backup mechanisms when configured. It is **not a default Kubernetes component**; the example only illustrates turning goals into policies. Before use, a compatible Velero installation, valid BackupStorageLocation, credentials, and matching plugins/CSI/data movers are required.
 
-### Schedule minh họa cho metadata namespace
+### Illustrative Schedule for Namespace Metadata
 
 ~~~yaml
 apiVersion: velero.io/v1
@@ -357,20 +357,20 @@ spec:
     snapshotVolumes: false
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Chạy lịch **mỗi 6 giờ** theo lịch cron mà hệ thống sử dụng; cần kiểm tra timezone scheduler trong môi trường thật.
-- Chỉ chọn namespace **shop**. Các tài nguyên cluster-scoped, phụ thuộc ngoài namespace hoặc resource loại trừ có thể không nằm trong bản backup theo cấu hình thực tế.
-- **snapshotVolumes: false** nói rõ ví dụ này **không yêu cầu Velero snapshot volumes**. Đây chỉ là **backup resource/object** theo khả năng của bản Velero đã cài, **không thể dùng làm bằng chứng đã bảo vệ dữ liệu PVC/database**.
-- **ttl: 720h0m0s** chỉ định khoảng tồn tại backup theo chính sách của Velero, không thay thế retention/immutability của object storage bên dưới.
-- **storageLocation: default** là tên minh họa; BackupStorageLocation phải tồn tại và được xác nhận sử dụng được.
+- Runs **every 6 hours** per the cron schedule used by the system; check scheduler timezone in the real environment.
+- Selects only the **shop** namespace. Cluster-scoped resources, cross-namespace dependencies, or excluded resources may not be included depending on actual configuration.
+- **snapshotVolumes: false** explicitly states this example **does not ask Velero to snapshot volumes**. This is only a **resource/object backup** within the installed Velero's capabilities, and **cannot be used as proof that PVC/database data is protected**.
+- **ttl: 720h0m0s** specifies backup lifespan in Velero's policy, not replacing retention/immutability on the underlying object storage.
+- **storageLocation: default** is an illustrative name; the BackupStorageLocation must exist and be confirmed usable.
 
-**Tần suất 6 giờ trong ví dụ không đáp ứng RPO 5 phút cho dữ liệu checkout.** Để đáp ứng RPO dữ liệu, cần thêm chính sách database-native backup/PITR hoặc cơ chế nhất quán tương đương. Không dựa vào API-object backup để suy luận rằng DB đã được sao lưu.
+**The 6-hour frequency in this example does not meet a 5-minute RPO for checkout data.** To meet the data RPO, add database-native backup/PITR policies or an equivalent consistent mechanism. Do not rely on API-object backups to infer that the DB is backed up.
 
-### Kiểm tra trạng thái trước khi tin vào bản backup
+### Checking Status Before Trusting Backups
 
 ~~~bash
-# Chỉ đọc: xác minh Velero CRDs và dữ liệu vận hành nếu được phép
+# Read-only: verify Velero CRDs and operational data if authorized
 kubectl api-resources --api-group=velero.io
 kubectl -n velero get schedules
 kubectl -n velero get backups
@@ -378,16 +378,16 @@ kubectl -n velero get backupstoragelocations
 kubectl -n shop get deployments,statefulsets,persistentvolumeclaims
 ~~~
 
-Không phải cluster nào cũng có Velero; nếu CRD không tồn tại, đó là giới hạn của môi trường, **không phải kết luận cluster không có backup**. Có thể dùng giải pháp backup của provider, operator database hoặc cơ chế khác đã được lựa chọn.
+Not every cluster has Velero; if CRDs do not exist, that is an environment boundary, **not a conclusion that the cluster has no backups**. Provider backups, database operators, or other chosen mechanisms may be used.
 
-Trong hệ thống production cần dashboard/alert cho **backup age, failed/partially failed backups, volume data coverage, restore failures, retention, khả năng truy cập backup storage và key**. Khi dùng Velero volume snapshot/file-system backup, kiểm tra chính xác loại backup data mà plugin đã thực hiện, các volume bị loại trừ và khả năng restore sang cluster hoặc region khác.
+In production, dashboards/alerts are needed for **backup age, failed/partially failed backups, volume data coverage, restore failures, retention, backup storage accessibility, and keys**. When using Velero volume snapshots/file-system backups, verify the exact type of backup data handled by plugins, excluded volumes, and cross-cluster or cross-region restore capability.
 
-## 9. Kiểm kê tài sản và bằng chứng bằng lệnh Kubernetes chỉ đọc
+## 9. Asset Inventory and Evidence via Read-Only Kubernetes Commands
 
-Điều tra phạm vi dữ liệu đang tồn tại trước khi khẳng định đã bảo vệ toàn bộ workload.
+Investigate the existing data scope before claiming the entire workload is protected.
 
 ~~~bash
-# Xác minh context trước khi thu thập
+# Verify context before collecting
 kubectl config current-context
 kubectl -n shop get deployments,statefulsets,daemonsets,cronjobs
 kubectl -n shop get services,ingresses,networkpolicies
@@ -398,9 +398,9 @@ kubectl get storageclasses
 kubectl get volumesnapshotclasses
 ~~~
 
-Tùy cluster, API **VolumeSnapshotClass** chưa được cài hoặc không có quyền xem; cần ghi nhận lỗ hổng quan sát. Không tự xuất nội dung của **Secret** ra terminal hay file vì rủi ro lộ credentials. Để biết Secret nào được tham chiếu, có thể review manifests trong repository có quyền hoặc cấu hình secret manager mà không sao chép giá trị bí mật.
+Depending on the cluster, the **VolumeSnapshotClass** API may not be installed or readable; record observation gaps. Do not dump **Secret** contents to terminals or files due to credential exposure risks. To see which Secrets are referenced, review manifests in authorized repositories or secret manager configs without copying secret values.
 
-Đối với StatefulSet/volume:
+For StatefulSets/volumes:
 
 ~~~bash
 kubectl -n shop get statefulsets -o wide
@@ -410,90 +410,90 @@ kubectl get persistentvolumes
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-**PVC_NAME** chỉ là placeholder. Từ **PV reclaimPolicy, StorageClass, CSI driver, node affinity và vùng của volume**, xác định nguy cơ khi mất namespace, node, zone hay cluster. Không suy luận **reclaimPolicy: Retain** có nghĩa dữ liệu đã được backup; nó chỉ mô tả hành vi đối với PV khi PVC bị xóa trong những điều kiện tương ứng.
+**PVC_NAME** is a placeholder only. From **PV reclaimPolicy, StorageClass, CSI driver, node affinity, and volume zone**, identify risks when losing a namespace, node, zone, or cluster. Do not infer that **reclaimPolicy: Retain** means data is backed up; it only describes behavior toward the PV when a PVC is deleted under corresponding conditions.
 
-### Mẫu inventory dữ liệu
+### Data Inventory Template
 
-| Cột cần ghi | Ví dụ checkout-api | Đặc điểm cần xác nhận |
+| Field to Record | Example checkout-api | Characteristics to Verify |
 | --- | --- | --- |
-| **Business owner / platform owner** | Nhóm checkout / nhóm platform | Ai phê duyệt mục tiêu và chịu trách nhiệm phục hồi? |
-| **Dataset/asset** | DB đơn hàng, PVC xuất hóa đơn, manifest checkout | Dữ liệu ở đâu và ai quản lý? |
-| **Criticality** | Thiết yếu / Có thể phục hồi sau | Hệ quả khi bị mất hoặc sai |
-| **Recovery scenario** | Corruption DB / mất cluster / xóa nhầm | Bảo vệ trước kịch bản nào? |
-| **RTO / RPO** | 30 phút / 5 phút cho DB | Mục tiêu đã được owner xác nhận? |
-| **Backup mechanism** | DB PITR / snapshot / GitOps | Có hỗ trợ consistency không? |
-| **Last recoverable point** | Mốc đã xác minh | Có cảnh báo lag và khoảng hổng? |
-| **Retention / location** | 30 ngày / region dự phòng | Có độc lập failure domain và quyền không? |
-| **Encryption / key owner** | KMS của tổ chức | Key có thể dùng ở site DR không? |
-| **Restore evidence** | Drill ID, mốc phục hồi, kết quả checksum | Đã chứng minh dùng được dữ liệu chưa? |
+| **Business owner / platform owner** | Checkout team / Platform team | Who approves targets and owns recovery? |
+| **Dataset/asset** | Orders DB, invoice export PVC, checkout manifests | Where does data live and who manages it? |
+| **Criticality** | Critical / Can recover later | Consequences of loss or corruption |
+| **Recovery scenario** | DB corruption / cluster loss / accidental delete | Which scenario is it protected against? |
+| **RTO / RPO** | 30 minutes / 5 minutes for DB | Were targets approved by the owner? |
+| **Backup mechanism** | DB PITR / snapshot / GitOps | Does it support consistency? |
+| **Last recoverable point** | Verified timestamp | Are there lag and gap alerts? |
+| **Retention / location** | 30 days / standby region | Independent failure domain and permissions? |
+| **Encryption / key owner** | Organizational KMS | Is the key usable at the DR site? |
+| **Restore evidence** | Drill ID, restore point, checksum results | Has usability of the data been proven? |
 
-Một hệ thống có nhiều nguồn dữ liệu cần **inventory cho từng dataset**, tránh ghi “toàn cluster RPO 5 phút” khi một queue hay external object storage chỉ có phương án khôi phục đến ngày hôm trước.
+A system with multiple data sources needs an **inventory per dataset**, avoiding claims like "whole cluster 5-minute RPO" when a queue or external object storage only recovers to the previous day.
 
-## 10. Quy trình khôi phục: từ điều tra tới xác nhận ứng dụng
+## 10. Recovery Procedure: From Triage to Application Verification
 
-### Runbook cho sự cố mất cluster hoặc dữ liệu checkout
+### Runbook for Cluster Loss or Checkout Data Incident
 
-**Bước 1 — Tuyên bố sự cố và đóng băng giả thuyết**
+**Step 1 — Declare incident and freeze assumptions**
 
-- Ghi timestamp, triệu chứng khách hàng (5xx, latency, thanh toán thất bại), cluster/namespace và phạm vi ảnh hưởng.
-- Phân biệt lỗi Pod/network với lỗi data corruption, xóa nhầm resource, hỏng PVC hoặc mất cloud region.
-- Xác định **thời điểm bắt đầu mất khả năng phục vụ** cho RTO và **thời điểm dữ liệu sai/lost** cho RPO.
-- Đảm bảo người chịu trách nhiệm kỹ thuật và nghiệp vụ cùng biết mức mất dữ liệu tiềm năng; kiểm soát thay đổi có thể làm ghi đè bằng chứng.
+- Record timestamps, customer symptoms (5xx, latency, failed payments), cluster/namespace, and blast radius.
+- Distinguish Pod/network errors from data corruption, accidental resource deletion, PVC corruption, or cloud region loss.
+- Identify **when unavailability started** for RTO and **when data became corrupted/lost** for RPO.
+- Ensure technical and business owners share visibility into potential data loss; control changes that could overwrite evidence.
 
-**Bước 2 — Chọn phương án theo failure domain**
+**Step 2 — Select strategy by failure domain**
 
-- Lỗi Pod/node: ưu tiên **self-healing, reschedule, rollback hoặc capacity** nếu dữ liệu gốc vẫn nhất quán.
-- Lỗi manifest/CRD: khôi phục từ Git/IaC/backup API resources sau khi xác minh phiên bản và dependency.
-- Lỗi data corruption: xác định **điểm dữ liệu sạch trước thời điểm gây lỗi**, lựa chọn PITR/snapshot và chuẩn bị đối soát.
-- Mất cluster/zone/region: tạo môi trường DR theo IaC, kiểm tra keys/network/quota, khôi phục tài sản theo thứ tự và chuyển traffic.
-- Bị xâm nhập: kích hoạt incident security, bảo toàn bằng chứng, dùng **backup độc lập đáng tin**, luân chuyển quyền và keys theo quy trình trước khi mở traffic.
+- Pod/node error: prioritize **self-healing, rescheduling, rollback, or capacity** if underlying data remains consistent.
+- Manifest/CRD error: restore from Git/IaC/API resource backups after verifying versions and dependencies.
+- Data corruption: determine the **clean data point before the error occurred**, select PITR/snapshot, and prepare reconciliation.
+- Cluster/zone/region loss: provision DR environment via IaC, verify keys/network/quotas, restore assets in order, and shift traffic.
+- Compromise: trigger security incident, preserve evidence, use **trusted independent backups**, rotate permissions and keys per procedure before opening traffic.
 
-**Bước 3 — Chứng minh bản backup có thể dùng**
+**Step 3 — Prove backup usability**
 
-- Backup thuộc đúng dataset, có mốc nhất quán, phiên bản engine và manifest/CRD tương thích.
-- Đường truyền và quyền tới backup storage vẫn hoạt động tại site DR.
-- Encryption key, credentials, metadata và WAL/changelog cần thiết còn nguyên.
-- Đã kiểm chứng tính toàn vẹn và có thể restore ít nhất một phần dữ liệu trong môi trường cách ly.
-- Mốc sạch đạt RPO mục tiêu; nếu không, báo rõ **khoảng mất dữ liệu dự kiến** và xin quyết định nghiệp vụ theo quy trình.
+- Backup belongs to the right dataset, has a consistent timestamp, and compatible engine and manifest/CRD versions.
+- Connectivity and permissions to backup storage work at the DR site.
+- Encryption keys, credentials, metadata, and required WAL/changelogs are intact.
+- Integrity verified and at least partial data restorable in an isolated environment.
+- Clean point meets target RPO; otherwise report the **expected data loss window** and seek business decision per procedure.
 
-**Bước 4 — Khôi phục theo dependency**
+**Step 4 — Restore by dependency**
 
-- Provision/kiểm tra IAM, DNS, mạng, cluster, CNI/CSI, node pool và quota.
-- Cài CRDs/operators cần thiết trước CRs và workload phụ thuộc.
-- Khôi phục Secrets/config và storage mapping theo quyền, bảo đảm không lộ khóa hoặc giá trị bí mật.
-- Khôi phục database, replay WAL nếu cần, sau đó đối chiếu transaction/checkpoints.
-- Triển khai Deployments/StatefulSets/Services, đợi readiness, kiểm tra EndpointSlice.
-- Chuyển traffic qua LB/DNS/gateway theo phương án failover; theo dõi cả client reconnect và retry.
+- Provision/verify IAM, DNS, networking, cluster, CNI/CSI, node pools, and quotas.
+- Install required CRDs/operators before dependent CRs and workloads.
+- Restore Secrets/configs and storage mappings per permissions, ensuring keys or secret values are not exposed.
+- Restore databases, replay WAL if needed, then reconcile transactions/checkpoints.
+- Deploy Deployments/StatefulSets/Services, wait for readiness, check EndpointSlices.
+- Shift traffic via LB/DNS/gateway per failover plan; monitor client reconnects and retries.
 
-**Bước 5 — Nghiệm thu theo trải nghiệm người dùng**
+**Step 5 — Accept based on user experience**
 
-- Thực hiện **synthetic transaction an toàn** từ bên ngoài, ví dụ checkout giả lập không tạo thanh toán thật.
-- Kiểm tra HTTP/gRPC error rate, latency, số replica Ready và saturation.
-- Xác nhận schema/database migrations, dữ liệu đơn hàng, event offsets và các thao tác không bị duplicate.
-- Đo **RTO thực tế** và **RPO thực tế** theo điểm bắt đầu và điểm phục hồi đã thống nhất; ghi nếu không đạt.
-- Giám sát sau failover, xác định hành động failback và cập nhật incident timeline.
+- Run **safe synthetic transactions** externally, e.g., simulated checkout without real payment charges.
+- Check HTTP/gRPC error rates, latency, Ready replicas, and saturation.
+- Confirm schema/database migrations, order data, event offsets, and no duplicate operations.
+- Measure **actual RTO** and **actual RPO** per agreed start and recovery points; record if targets were missed.
+- Monitor post-failover, determine failback actions, and update the incident timeline.
 
-### Runbook cần ghi những ai có quyền
+### The Runbook Must State Who Holds Permissions
 
-| Công việc | Ví dụ owner | Quyền cần có |
+| Task | Example Owner | Required Permissions |
 | --- | --- | --- |
-| Tuyên bố incident và quyết định mục tiêu | Incident commander / business owner | Xác nhận mức ảnh hưởng và chấp thuận rủi ro |
-| Provision cluster và mạng DR | Platform / cloud team | Quyền IaC, cloud IAM, DNS/LB |
-| Giải mã hoặc cấp lại secrets | Security / key owner | Quyền KMS/secret manager có kiểm soát |
-| Restore database/PVC | DBA / data platform | Quyền backup storage, storage controller, engine |
-| Deploy workload | App/SRE | Quyền GitOps/CD và Kubernetes RBAC |
-| Kiểm tra giao dịch và đối soát | App owner / business operations | Quyền đọc dữ liệu mẫu đã kiểm soát |
-| Failback và đóng incident | Incident commander + các owner | Phê duyệt và audit trail |
+| Declare incident and decide targets | Incident commander / business owner | Confirm impact level and accept risk |
+| Provision DR cluster and network | Platform / cloud team | IaC, cloud IAM, DNS/LB permissions |
+| Decrypt or reissue secrets | Security / key owner | Controlled KMS/secret manager access |
+| Restore database/PVC | DBA / data platform | Backup storage, storage controller, engine permissions |
+| Deploy workloads | App/SRE | GitOps/CD and Kubernetes RBAC permissions |
+| Verify transactions and reconcile | App owner / business operations | Controlled read access to sample data |
+| Failback and close incident | Incident commander + owners | Approvals and audit trail |
 
-Với managed Kubernetes, nhà cung cấp có thể chịu trách nhiệm phục hồi **dịch vụ control plane** theo hợp đồng; đội khách hàng vẫn cần sở hữu quy trình phục hồi dữ liệu/ứng dụng và khả năng tạo lại cluster. Không mặc định có quyền truy cập snapshot etcd của provider.
+With managed Kubernetes, the provider may be responsible for restoring the **control plane service** per contract; the customer team still owns data/application recovery processes and the ability to recreate the cluster. Do not assume access to the provider's etcd snapshots.
 
-## 11. Lab an toàn: đo RTO/RPO trên tài nguyên thử nghiệm
+## 11. Safe Lab: Measuring RTO/RPO on Test Resources
 
-Lab thực hiện trong **namespace riêng** trên cluster được cấp phép, ưu tiên staging hoặc cluster lab. Không xóa backup production, không sửa namespace thật, không thử corruption trên database nghiệp vụ.
+Execute the lab in a **dedicated namespace** on an authorized cluster, preferably staging or a lab cluster. Do not delete production backups, modify real namespaces, or test corruption on business databases.
 
-### Phần A — Tạo dataset thử và ghi mốc thời gian
+### Part A — Create a Test Dataset and Record Timestamps
 
-Tạo namespace và hai ConfigMap đơn giản. Chúng đóng vai **metadata trạng thái ứng dụng** để kiểm thử đường backup/restore, **không phải dữ liệu transactional database**.
+Create a namespace and two simple ConfigMaps. They act as **application state metadata** to test the backup/restore path, **not transactional database data**.
 
 ~~~bash
 kubectl create namespace recovery-lab
@@ -503,11 +503,11 @@ kubectl -n recovery-lab create configmap demo-state \
 kubectl -n recovery-lab get configmap demo-state -o yaml
 ~~~
 
-**Ghi lại** timestamp tạo dữ liệu T0 (theo timezone thống nhất), tên namespace, loại đối tượng và giá trị **order-sequence=100**. Nếu namespace đã tồn tại hoặc chứa tài nguyên không thuộc lab, không chạy lệnh tạo/xóa cho đến khi xác minh phạm vi sở hữu.
+**Record** the data creation timestamp T0 (in a consistent timezone), namespace name, object kind, and the value **order-sequence=100**. If the namespace already exists or holds non-lab resources, do not run create/delete commands until ownership scope is verified.
 
-### Phần B — Tạo điểm backup nếu có công cụ phù hợp
+### Part B — Create a Backup Point If an Appropriate Tool Exists
 
-Nếu cluster có **Velero** cấu hình được phép dùng cho lab, có thể tạo một **Backup** chỉ chứa ConfigMap trong namespace thử:
+If the cluster has **Velero** configured and permitted for lab use, you can create a **Backup** containing only ConfigMaps in the test namespace:
 
 ~~~yaml
 apiVersion: velero.io/v1
@@ -525,18 +525,18 @@ spec:
   snapshotVolumes: false
 ~~~
 
-Lưu thành **recovery-lab-backup.yml** trên máy lab, kiểm tra **BackupStorageLocation** và quyền trước khi áp dụng. Nếu công cụ backup không có, thay bằng giải pháp được tổ chức cho phép; **không cài thêm operator/CRDs vào cluster dùng chung chỉ để chạy lab**.
+Save as **recovery-lab-backup.yml** on the lab machine, verify the **BackupStorageLocation** and permissions before applying. If no backup tool is installed, use an organization-approved alternative; **do not install extra operators/CRDs onto a shared cluster just to run a lab**.
 
 ~~~bash
 kubectl apply -f recovery-lab-backup.yml
 kubectl -n velero get backup recovery-lab-objects -o yaml
 ~~~
 
-Cần đợi đến khi backup thực sự **Completed** và xác nhận các mục được lưu; với CR Velero, chỉ thấy resource Backup tồn tại chưa đủ. Ghi **mốc nhất quán T1** từ metadata/log của công cụ, không tự coi lúc chạy kubectl apply là thời điểm dữ liệu đã được bảo vệ.
+Wait until the backup actually becomes **Completed** and confirm the saved items; with Velero CRs, merely seeing the Backup resource exist is not enough. Record the **consistency timestamp T1** from the tool's metadata/logs; do not treat the moment `kubectl apply` ran as the time data became protected.
 
-### Phần C — Tạo thay đổi mới sau backup để đo RPO
+### Part C — Introduce Post-Backup Changes to Measure RPO
 
-Khi backup đã hoàn tất, thay đổi **ConfigMap trong namespace lab**:
+Once the backup finishes, modify the **ConfigMap in the lab namespace**:
 
 ~~~bash
 kubectl -n recovery-lab patch configmap demo-state \
@@ -544,9 +544,9 @@ kubectl -n recovery-lab patch configmap demo-state \
 kubectl -n recovery-lab get configmap demo-state -o yaml
 ~~~
 
-Ghi T2 và giá trị mới. Bây giờ lập kịch bản giả định: **ngay sau T2, dữ liệu phát sinh lỗi và phải quay về bản ở T1**.
+Record T2 and the new values. Now simulate the scenario: **right after T2, data becomes corrupted and must revert to the T1 copy**.
 
-Với bài lab đơn giản, có thể tạo một **Restore** từ bản backup vào **namespace đích khác** để không ghi đè tài nguyên nguồn:
+For this simple lab, you can create a **Restore** from the backup into a **different target namespace** to avoid overwriting source resources:
 
 ~~~yaml
 apiVersion: velero.io/v1
@@ -564,7 +564,7 @@ spec:
     recovery-lab: recovery-restore-lab
 ~~~
 
-Tạo namespace đích riêng trước khi restore (để kiểm soát phạm vi và quyền) và lưu file **recovery-lab-restore.yml**:
+Create a dedicated target namespace before restoring (to control scope and permissions) and save the file **recovery-lab-restore.yml**:
 
 ~~~bash
 kubectl create namespace recovery-restore-lab
@@ -573,89 +573,89 @@ kubectl -n velero get restore recovery-lab-check -o yaml
 kubectl -n recovery-restore-lab get configmap demo-state -o yaml
 ~~~
 
-**Kỳ vọng:** khi Velero restore thành công và có hỗ trợ namespace mapping, ConfigMap ở namespace đích mang giá trị cũ **order-sequence=100** từ bản backup. Nếu không khôi phục được, đọc Restore status, warning/errors, backup content, namespace mapping và quyền; không tự sửa tài nguyên production để “thử lại”.
+**Expected:** when Velero restores successfully and supports namespace mapping, the ConfigMap in the target namespace holds the old value **order-sequence=100** from the backup. If restore fails, inspect Restore status, warnings/errors, backup contents, namespace mapping, and permissions; do not modify production resources to "retry".
 
-**RPO thực đo trong lab:** T2 − T1 theo mốc nhất quán đã xác nhận, trong đó T2 là thời điểm mất dữ liệu giả định. **RTO thực đo:** thời điểm xác nhận khôi phục thành công ở namespace đích trừ thời điểm giả định sự cố bắt đầu. Vì không có ứng dụng thật, đây chỉ là phép đo **khôi phục ConfigMap**, không đại diện RTO checkout hay PVC/database.
+**Measured RPO in the lab:** T2 − T1 using confirmed consistency timestamps, where T2 is the simulated data loss time. **Measured RTO:** time when recovery is confirmed in the target namespace minus simulated incident start time. Because there is no real application, this only measures **ConfigMap recovery**, not checkout or PVC/database RTO.
 
-### Phần D — Phân tích khoảng trống của lab
+### Part D — Analyze Lab Gaps
 
-Trả lời bằng bằng chứng:
+Answer with evidence:
 
-1. Nếu backup chạy **6 giờ/lần** nhưng RPO checkout là **5 phút**, cần cơ chế nào bảo vệ DB?
-2. ConfigMap được restore có bảo đảm **PVC hoặc dữ liệu giao dịch** còn nguyên không? Vì sao?
-3. Nếu backup nằm trong cùng account và người tấn công có quyền xóa, làm thế nào để bảo vệ bản sao?
-4. Nếu cluster DR thiếu KMS key hoặc network route, điều gì xảy ra với RTO?
-5. Vì sao phải restore vào namespace cách ly và kiểm tra transaction trước khi chuyển DNS?
-6. Nếu bản backup ở T1 đã chứa dữ liệu hỏng mà sự cố chỉ được phát hiện tại T2, phải chọn điểm dữ liệu thế nào?
+1. If backups run **every 6 hours** while checkout RPO is **5 minutes**, what mechanism is needed to protect the DB?
+2. Does restoring the ConfigMap guarantee **PVCs or transactional data** remain intact? Why?
+3. If backups reside in the same account and an attacker has delete permissions, how do you protect the copies?
+4. If the DR cluster lacks a KMS key or network route, what happens to RTO?
+5. Why restore into an isolated namespace and check transactions before shifting DNS?
+6. If the backup at T1 already held corrupted data and the issue was only detected at T2, how must the data point be chosen?
 
-Khi hoàn tất, **chỉ xóa hai namespace lab nếu chính bài lab tạo ra, đã xác nhận không chứa dữ liệu khác cần giữ**. Backup/Restore thử nghiệm nên được làm sạch theo chính sách của công cụ backup và retention; không xóa hoặc sửa bất kỳ backup production nào.
+When finished, **only delete the two lab namespaces if created by this lab and verified to contain no other data to keep**. Test Backups/Restores should be cleaned up per backup tool policy and retention; do not delete or alter any production backups.
 
 ~~~bash
 kubectl delete namespace recovery-lab
 kubectl delete namespace recovery-restore-lab
 ~~~
 
-## 12. Case study: khôi phục Pod thành công nhưng mất đơn hàng
+## 12. Case Study: Pods Recovered Successfully, Orders Lost
 
-**Tình huống giả định:** checkout-api có bốn replica với topology spread qua hai zone. Database PostgreSQL chạy ngoài cluster dưới dạng managed service. Nhóm vận hành có backup Kubernetes resources hằng đêm và snapshot database mỗi giờ, nhưng chưa kiểm tra khôi phục.
+**Hypothetical scenario:** checkout-api has four replicas spread across two zones. PostgreSQL runs off-cluster as a managed service. Operations has nightly Kubernetes resource backups and hourly database snapshots, but has never tested recovery.
 
-Lúc **14:07**, một migration sai xóa một tập giao dịch vừa ghi. Kubernetes nhanh chóng tái tạo các Pod lỗi, tất cả Pod trở lại Ready lúc **14:11**. Tuy vậy, API vẫn không thể xử lý checkout do dữ liệu thiếu nhất quán. Nhóm chọn snapshot database gần nhất ở **14:00**, restore database và chuyển traffic lúc **14:42**.
+At **14:07**, a bad migration deletes a batch of recently written transactions. Kubernetes quickly recreates failing Pods; all Pods return to Ready at **14:11**. Still, the API cannot process checkout due to inconsistent data. The team picks the latest database snapshot at **14:00**, restores the database, and shifts traffic at **14:42**.
 
-**Phân tích:**
+**Analysis:**
 
-- Nếu bắt đầu tính sự cố từ **14:07**, thời gian tới chức năng được xác nhận hồi phục lúc **14:42** là **35 phút**. Với RTO 30 phút, **không đạt**.
-- Snapshot gần nhất phục hồi về điểm **14:00**, tức **7 phút dữ liệu** có thể mất trước sự cố. Với RPO 5 phút, **không đạt**; cần đối soát transaction giữa 14:00–14:07 thay vì im lặng chấp nhận.
-- Kubernetes API backup hằng đêm không giải quyết dữ liệu database.
-- Pod Ready lúc 14:11 không phải mốc kết thúc RTO vì giao dịch chưa phục hồi.
-- Nếu PostgreSQL có **PITR** đầy đủ và chọn điểm sạch sát trước migration, có thể giảm lượng dữ liệu mất so với snapshot một giờ; cần xác minh WAL chain, mốc corruption và tính hợp lệ dữ liệu.
-- Nếu payment provider đã xử lý giao dịch trong khoảng mất dữ liệu, cần **reconciliation** giữa payment events và DB restore, đảm bảo không thu tiền hai lần hoặc phát đơn trùng.
+- Counting incident start from **14:07**, time until verified functional recovery at **14:42** is **35 minutes**. Against a 30-minute RTO, **missed**.
+- The latest snapshot restores to **14:00**, meaning **7 minutes of data** may be lost before the incident. Against a 5-minute RPO, **missed**; transactions between 14:00–14:07 must be reconciled rather than silently accepted.
+- Nightly Kubernetes API backups do not resolve database data.
+- Pods Ready at 14:11 is not the RTO end point because transactions had not recovered.
+- If PostgreSQL had full **PITR** and selected a clean point right before the migration, data loss could be reduced compared to an hourly snapshot; WAL chains, corruption timestamps, and data validity must be verified.
+- If the payment provider already processed transactions during the lost window, **reconciliation** between payment events and the restored DB is required to avoid double charges or duplicate orders.
 
-### Những cải tiến cần đưa vào backlog
+### Improvements to Add to the Backlog
 
-| Vấn đề | Biện pháp | Cách kiểm tra hiệu quả |
+| Issue | Measure | How to Verify Effectiveness |
 | --- | --- | --- |
-| Snapshot DB mỗi giờ không đáp ứng RPO 5 phút | Bổ sung PITR/WAL archive và monitor lag | Restore tới mốc được chọn, đo chênh lệch dữ liệu |
-| Phát hiện corruption muộn | Alert nghiệp vụ, migration guard và audit | Mô phỏng migration sai trong staging |
-| Restore mất 35 phút | Pre-provision một phần DR, tự động hóa restore/validation | Diễn tập với dữ liệu gần kích thước production |
-| Thiếu đối soát với payment provider | Idempotency keys, event ledger, recovery reconciliation | Kiểm tra đơn/transaction trước và sau restore |
-| Backup cùng miền quyền với cluster | Immutable/offsite copy và phân tách key/access | Diễn tập restore khi không còn quyền vào cluster chính |
-| Không có owner quyết định điểm khôi phục | Incident commander + data/business owner | Runbook ghi rõ quyền phê duyệt và mức mất dữ liệu |
+| Hourly DB snapshots fail 5-minute RPO | Add PITR/WAL archiving and lag monitoring | Restore to chosen point, measure data delta |
+| Late corruption detection | Business alerts, migration guards, and auditing | Simulate bad migration in staging |
+| Restore took 35 minutes | Pre-provision partial DR, automate restore/validation | Drill with near-production data size |
+| Missing reconciliation with payment provider | Idempotency keys, event ledger, recovery reconciliation | Check orders/transactions before and after restore |
+| Backups share permission domain with cluster | Immutable/offsite copy and separate keys/access | Drill restore without access to primary cluster |
+| No owner to decide recovery point | Incident commander + data/business owner | Runbook clearly states approval authority and loss bounds |
 
-Kịch bản trên cho thấy **restore có thể đúng kỹ thuật nhưng vẫn không đạt mục tiêu kinh doanh**. Một bài đánh giá RTO/RPO đầy đủ phải đo cả thời gian, điểm dữ liệu sạch và khả năng tiếp tục giao dịch đúng.
+This scenario demonstrates that **a restore can be technically correct yet fail business objectives**. A complete RTO/RPO assessment must measure duration, clean data points, and the ability to resume valid transactions.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đồng nhất nhiều replica hoặc PV với backup | Xóa nhầm/corruption vẫn lan sang dữ liệu chính | Có bản khôi phục độc lập và thử restore |
-| Ghi “RPO 5 phút” vì cron chạy 5 phút/lần | Job lỗi, lag hoặc consistency point cũ | Đo **last recoverable point** thực |
-| Đo RTO đến khi Pod Running | Người dùng vẫn 503 hoặc dữ liệu chưa đúng | Đo tới synthetic transaction và nghiệm thu nghiệp vụ |
-| Backup Kubernetes objects nhưng không backup DB/PVC | Restore được YAML nhưng mất dữ liệu | Kiểm kê dataset và chọn cơ chế riêng |
-| Dùng snapshot volume làm bằng chứng app-consistent | Database có thể cần WAL hoặc checkpoint | Dùng backup engine-aware và kiểm thử tính nhất quán |
-| Cho rằng replication thay thế backup | Corruption/xóa nhầm lan truyền | Có PITR và bản lưu độc lập, immutable |
-| Lưu backup cùng zone/account với dữ liệu chính | Sự cố chung phá hủy cả hai | Chọn failure domain và quyền tách biệt |
-| Không quản lý KMS khi backup mã hóa | Backup còn nhưng không giải mã được | Kiểm thử key access trong DR site |
-| Retention quá ngắn | Không có điểm sạch khi phát hiện corruption muộn | Gắn retention với khả năng phát hiện và quy định |
-| Dựa vào cam kết managed control plane để bảo vệ PVC | Không có backup dữ liệu ứng dụng | Xác định shared responsibility chính xác |
-| Thử restore ghi đè lên dữ liệu production | Tăng phạm vi sự cố và mất bằng chứng | Restore vào môi trường/namespace cách ly |
-| Quên CRD, webhook, DNS, registry hoặc cloud IAM | Restore dữ liệu xong nhưng ứng dụng không khởi động | Dependency inventory và thứ tự restore |
-| Không kiểm tra data reconciliation khi payment đã thành công | Trùng giao dịch, mất đơn, sai số dư | Idempotency, ledger và đối soát sau restore |
-| Không diễn tập bằng dung lượng dữ liệu gần thực tế | Dự toán RTO quá lạc quan | Đo throughput restore ở scale đại diện |
-| Chỉ theo dõi backup job Completed | Bỏ sót backup trống/lỗi plugin và log WAL thiếu | Restore drill và integrity checks |
+| Equating multiple replicas or PVs with backups | Accidental deletion/corruption still propagates to primary data | Have independent restore points and test restores |
+| Writing "5-minute RPO" because a cron runs every 5 minutes | Job failures, lag, or older consistency points | Measure actual **last recoverable point** |
+| Measuring RTO until Pods are Running | Users still get 503 or wrong data | Measure until synthetic transactions and business acceptance |
+| Backing up Kubernetes objects without backing up DB/PVC | YAML restores, data is lost | Inventory datasets and choose dedicated mechanisms |
+| Treating volume snapshots as proof of app-consistency | Databases may need WAL or checkpoints | Use engine-aware backups and test consistency |
+| Assuming replication replaces backups | Corruption/accidental deletes propagate | Maintain PITR and independent, immutable copies |
+| Storing backups in the same zone/account as primary data | Shared outage destroys both | Choose separate failure domains and permissions |
+| Not managing KMS for encrypted backups | Backups exist but cannot be decrypted | Test key access in the DR site |
+| Retention too short | No clean point when corruption is detected late | Tie retention to detection latency and regulations |
+| Relying on managed control plane SLAs to protect PVCs | Application data has no backup | Define shared responsibility accurately |
+| Testing restores by overwriting production data | Expands blast radius and destroys evidence | Restore into isolated environments/namespaces |
+| Forgetting CRDs, webhooks, DNS, registry, or cloud IAM | Data restores but apps fail to start | Dependency inventory and restore ordering |
+| Skipping data reconciliation when payments succeeded | Duplicate transactions, lost orders, wrong balances | Idempotency, ledgers, and post-restore reconciliation |
+| Not drilling with realistic data sizes | Overly optimistic RTO estimates | Measure restore throughput at representative scale |
+| Monitoring only backup job Completed | Misses empty backups, plugin errors, missing WAL logs | Restore drills and integrity checks |
 
-## 14. Checklist nghiệm thu mục tiêu RTO, RPO và phạm vi bảo vệ
+## 14. Acceptance Checklist for RTO, RPO, and Protection Scope
 
-Một kế hoạch recovery hoàn chỉnh cần trả lời được:
+A complete recovery plan must answer:
 
-- **Mục tiêu:** RTO/RPO có owner phê duyệt cho từng hành trình và từng kịch bản; phân biệt RTO tối thiểu và phục hồi đầy đủ.
-- **Inventory:** có danh sách Kubernetes resources, CRD/operator, PVC, DB, queue, object, Secret/KMS, DNS, registry, cloud IAM và sự phụ thuộc giữa chúng.
-- **Data classification:** phân biệt dữ liệu quan trọng, có thể tái tạo và dữ liệu nhạy cảm; xác định retention và vùng lưu trữ được phép.
-- **Backup:** có cơ chế phù hợp với consistency, tần suất, WAL/PITR hoặc snapshot, bản sao độc lập và policy immutability.
-- **Bằng chứng:** quan sát backup age, last recoverable point, checksum/integrity, backup failures, missing volume coverage và khả năng giải mã.
-- **RTO:** có runbook với owner, quyền, thứ tự restore, đồng hồ đo, khả năng provision site DR, chuyển traffic và nghiệm thu nghiệp vụ.
-- **RPO:** có thể tính lượng dữ liệu mất thực tế, chọn điểm sạch và đối soát sự kiện/transaction của hệ thống ngoài cluster.
-- **Bảo mật:** quyền backup/restore tách biệt phù hợp, key khả dụng trong DR, audit và secrets không bị lộ.
-- **Diễn tập:** restore vào môi trường cách ly với dữ liệu đại diện, ghi thời gian, mốc dữ liệu, lỗi gặp phải và bài học cập nhật.
-- **Vận hành:** dashboard/alerts theo RTO/RPO, on-call, escalation, failback/fencing và lịch review định kỳ hoặc sau thay đổi kiến trúc.
+- **Objectives:** RTO/RPO have owner approval per journey and scenario; distinguish minimal RTO from full recovery.
+- **Inventory:** lists Kubernetes resources, CRDs/operators, PVCs, DBs, queues, objects, Secrets/KMS, DNS, registry, cloud IAM, and dependencies among them.
+- **Data classification:** separates critical, rebuildable, and sensitive data; specifies retention and allowed storage regions.
+- **Backups:** appropriate consistency mechanisms, frequencies, WAL/PITR or snapshots, independent copies, and immutability policies.
+- **Evidence:** monitors backup age, last recoverable point, checksums/integrity, backup failures, missing volume coverage, and decryption capability.
+- **RTO:** runbook with owners, permissions, restore order, stopwatch milestones, DR site provisioning, traffic cutover, and business acceptance.
+- **RPO:** able to compute actual data loss, select clean points, and reconcile events/transactions with off-cluster systems.
+- **Security:** properly separated backup/restore permissions, keys usable in DR, auditing, and zero exposed secrets.
+- **Drills:** restore into isolated environments with representative data, recording durations, data timestamps, encountered errors, and updated lessons.
+- **Operations:** dashboards/alerts aligned with RTO/RPO, on-call, escalation, failback/fencing, and scheduled reviews periodically or after architecture changes.
 
-**Nguyên tắc cốt lõi:** Kubernetes có thể tái tạo **workload mong muốn**, nhưng tổ chức phải tự xác định **dữ liệu nào được bảo vệ, mất bao nhiêu dữ liệu là chấp nhận được và bao lâu dịch vụ phải phục hồi**. RTO/RPO chỉ trở thành cam kết vận hành có ý nghĩa khi được gắn với kịch bản sự cố, bản backup nhất quán, các phụ thuộc đầy đủ và kết quả restore drill đo được.
+**Core principle:** Kubernetes can recreate **desired workloads**, but the organization must explicitly define **which data is protected, how much data loss is acceptable, and how fast the service must recover**. RTO/RPO only become meaningful operational commitments when backed by incident scenarios, consistent backups, complete dependencies, and measured restore drill results.

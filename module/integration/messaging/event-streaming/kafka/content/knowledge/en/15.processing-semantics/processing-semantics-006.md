@@ -1,16 +1,16 @@
-# Giữ thứ tự theo thực thể khi có nhiều bước xử lý
+# Maintaining Per-Entity Ordering Across Multi-Step Processing
 
-Trong hệ thống event-driven, một thực thể nghiệp vụ thường trải qua nhiều bước: đơn hàng được tạo, thanh toán được xác nhận, tồn kho được giữ chỗ rồi vận chuyển được khởi tạo. Các bước này phải được xử lý theo đúng thứ tự của thực thể. Nếu sự kiện bước sau đến trước, service có thể chuyển trạng thái sai, ghi đè dữ liệu mới bằng dữ liệu cũ hoặc phát sinh side effect không hợp lệ.
+In an event-driven system, a business entity often goes through multiple steps: an order is created, payment is confirmed, inventory is reserved, and shipment is initiated. These steps must be processed in the entity's proper order. If a later-step event arrives first, a service might transition to the wrong state, overwrite newer data with stale data, or trigger invalid side effects.
 
-Kafka bảo đảm thứ tự record trong từng partition. Để tận dụng bảo đảm đó, producer cần dùng một key ổn định đại diện cho thực thể, chẳng hạn orderId, để các sự kiện của cùng đơn hàng đi vào cùng partition. Consumer cũng phải xử lý tuần tự theo partition hoặc thiết kế cơ chế tuần tự theo key nếu chuyển công việc sang worker pool.
+Kafka guarantees record ordering within each partition. To leverage that guarantee, producers must use a stable key representing the entity, such as orderId, so events for the same order land in the same partition. Consumers must also process sequentially per partition or design per-key serialization if offloading work to a worker pool.
 
-Tuy vậy, partition ordering chỉ giải quyết thứ tự trong log. Nó không tự sắp xếp các sự kiện được nhiều thread hoặc nhiều service phát ra sai thứ tự, không bảo đảm thứ tự hoàn thành khi consumer xử lý bất đồng bộ và không tạo thứ tự tổng thể giữa nhiều topic. Với quy trình nhiều bước, nên kết hợp key ổn định, sequence/version của aggregate, idempotency, retry có kiểm soát và transactional outbox.
+However, partition ordering only solves ordering within the log. It does not reorder events emitted out of order by multiple threads or services, does not guarantee completion order when consumers process asynchronously, and does not establish total ordering across multiple topics. For multi-step workflows, combine stable keys, aggregate sequences/versions, idempotency, controlled retries, and transactional outboxes.
 
-## 1. Thứ tự trong Kafka được bảo đảm ở phạm vi nào?
+## 1. Within what scope is ordering guaranteed in Kafka?
 
-Kafka lưu record trong một partition theo thứ tự append. Mỗi record được gán offset trong partition đó. Consumer đọc record theo thứ tự offset khi đọc tuần tự partition.
+Kafka stores records in a partition in append order. Each record is assigned an offset within that partition. Consumers read records in offset order when consuming a partition sequentially.
 
-Ví dụ topic order-events có ba partition:
+Example topic order-events with three partitions:
 
 ~~~text
 order-events
@@ -19,50 +19,50 @@ order-events
   partition 2: offset 0, 1, 2, 3, ...
 ~~~
 
-Kafka có thể bảo đảm thứ tự trong partition 0, trong partition 1 và trong partition 2. Kafka không tạo thứ tự tổng thể giữa ba partition.
+Kafka can guarantee ordering within partition 0, within partition 1, and within partition 2. Kafka does not establish total ordering across the three partitions.
 
-Nếu hai sự kiện nằm ở hai partition khác nhau:
+If two events reside in different partitions:
 
 ~~~text
 partition 0: OrderCreated(order-42)
 partition 2: PaymentAuthorized(order-42)
 ~~~
 
-Consumer có thể nhận hoặc xử lý chúng theo lịch trình khác nhau. Không thể suy ra sự kiện nào xảy ra trước chỉ bằng cách so sánh offset vì offset chỉ có ý nghĩa trong partition của nó.
+Consumers may receive or process them on different schedules. You cannot infer which event occurred first merely by comparing offsets, because an offset is meaningful only within its own partition.
 
-### 1.1. Thứ tự log và thứ tự nghiệp vụ là hai khái niệm khác nhau
+### 1.1. Log order and business order are two distinct concepts
 
-- **Thứ tự log:** thứ tự record được append vào cùng một partition và biểu diễn bằng offset.
-- **Thứ tự phát sự kiện:** thứ tự mà producer hoặc service quyết định gửi event.
-- **Thứ tự xử lý:** thứ tự consumer bắt đầu xử lý record.
-- **Thứ tự hoàn thành:** thứ tự các tác vụ xử lý kết thúc.
-- **Thứ tự nghiệp vụ:** thứ tự chuyển trạng thái hợp lệ của một thực thể.
+- **Log order:** the order in which records are appended to the same partition, represented by offsets.
+- **Emission order:** the order in which a producer or service decides to send events.
+- **Processing order:** the order in which a consumer begins processing records.
+- **Completion order:** the order in which processing tasks finish.
+- **Business order:** the valid state transition order of an entity.
 
-Kafka trực tiếp duy trì thứ tự log trong partition. Ứng dụng phải thiết kế để thứ tự phát, xử lý và hoàn thành phù hợp với quy tắc nghiệp vụ.
+Kafka directly maintains log order within a partition. The application must be designed so emission, processing, and completion orders align with business rules.
 
-Ví dụ, một consumer có thể đọc OrderCreated trước PaymentAuthorized, nhưng nếu đẩy hai record sang hai worker độc lập thì worker xử lý PaymentAuthorized có thể hoàn tất trước. Khi đó log vẫn đúng thứ tự nhưng trạng thái downstream có thể sai.
+For example, a consumer might read OrderCreated before PaymentAuthorized, yet if it dispatches the two records to independent workers, the worker handling PaymentAuthorized could finish first. In that case, the log remained ordered while downstream state became corrupted.
 
-## 2. Xác định thực thể cần giữ thứ tự
+## 2. Identifying the entity requiring ordering
 
-Trước khi cấu hình Kafka, cần xác định đơn vị nghiệp vụ nào cần có thứ tự.
+Before configuring Kafka, identify which business unit requires ordering.
 
-| Quy trình | Entity key | Các bước cần giữ thứ tự |
+| Workflow | Entity key | Steps requiring order |
 |---|---|---|
-| Đơn hàng | orderId | Created → Paid → Packed → Shipped |
-| Tài khoản | accountId | Opened → Deposited → Withdrawn → Closed |
-| Đặt chỗ | bookingId | Requested → Confirmed → CheckedIn → Completed |
-| Hàng tồn kho | sku hoặc warehouseId + sku | Received → Reserved → Released → Shipped |
-| Hồ sơ khách hàng | customerId | Created → Updated → Suspended |
+| Order | orderId | Created → Paid → Packed → Shipped |
+| Account | accountId | Opened → Deposited → Withdrawn → Closed |
+| Booking | bookingId | Requested → Confirmed → CheckedIn → Completed |
+| Inventory | sku or warehouseId + sku | Received → Reserved → Released → Shipped |
+| Customer profile | customerId | Created → Updated → Suspended |
 
-Entity key phải phản ánh đúng phạm vi trạng thái được tuần tự hóa. Nếu tồn kho được quản lý độc lập theo kho và SKU, chỉ dùng SKU có thể gom nhiều kho vào cùng một luồng; dùng warehouseId + sku có thể phù hợp hơn.
+The entity key must match the serialized state scope. If inventory is managed independently per warehouse and SKU, using only SKU might combine multiple warehouses into one stream; using warehouseId + sku may be more suitable.
 
-Một topic có thể chứa nhiều loại event, nhưng các event cùng aggregate nên dùng cùng key và cùng quy tắc partitioning. Nếu mỗi loại event dùng một key khác nhau, chúng có thể đi vào các partition khác nhau và mất bảo đảm thứ tự theo thực thể.
+A topic can carry multiple event types, provided events for the same aggregate use the same key and the same partitioning rules. If each event type uses a different key, they may land in different partitions and lose per-entity ordering guarantees.
 
-## 3. Dùng key ổn định để đưa event cùng thực thể vào một partition
+## 3. Using stable keys to route events of the same entity to one partition
 
-Với producer Java, record có key khác null thường được partitioner mặc định định tuyến dựa trên key đã serialize. Các record có cùng key bytes và cùng partitioning configuration sẽ đi về cùng partition.
+With the Java producer, a record with a non-null key is typically routed by the default partitioner based on the serialized key. Records with identical key bytes and identical partitioning configurations go to the same partition.
 
-Ví dụ:
+Example:
 
 ~~~java
 ProducerRecord<String, OrderEvent> record =
@@ -75,7 +75,7 @@ ProducerRecord<String, OrderEvent> record =
 producer.send(record);
 ~~~
 
-Với orderId = "order-42", các event của cùng đơn hàng dùng cùng key:
+With orderId = "order-42", events for the same order share the same key:
 
 ~~~text
 key=order-42  OrderCreated
@@ -84,27 +84,27 @@ key=order-42  InventoryReserved
 key=order-42  ShipmentCreated
 ~~~
 
-Nếu partition count và partitioner không thay đổi, các record đó được định tuyến về cùng partition. Kafka sẽ lưu chúng theo thứ tự producer append vào partition.
+Provided the partition count and partitioner do not change, those records route to the same partition. Kafka stores them in the order the producer appends them to the partition.
 
-### 3.1. Key phải ổn định và không null
+### 3.1. Keys must be stable and non-null
 
-Không dùng các giá trị ngẫu nhiên như UUID mới cho mỗi event làm key nếu mục tiêu là gom sự kiện theo thực thể. Những key khác nhau có thể đưa các bước của cùng đơn hàng vào các partition khác nhau.
+Do not use random values like a new UUID per event as the key if the goal is grouping events by entity. Different keys can send steps of the same order into different partitions.
 
-Không nên bỏ key khi cần ordering theo entity. Với key null, partitioner có thể phân phối record theo chiến lược sticky hoặc round-robin tùy client và cấu hình; không có bảo đảm các event của cùng thực thể sẽ cùng partition.
+Do not omit the key when per-entity ordering is needed. With a null key, the partitioner may distribute records using sticky or round-robin strategies depending on client and configuration; there is no guarantee that events of the same entity share a partition.
 
-Key nên có các đặc điểm:
+Keys should have these properties:
 
-- Đại diện cho đúng aggregate hoặc entity cần tuần tự hóa.
-- Có giá trị ổn định trong suốt vòng đời entity.
-- Được serialize nhất quán ở mọi producer.
-- Không thay đổi định dạng giữa các service nếu không có kế hoạch migration.
-- Không chứa dữ liệu nhạy cảm nếu key xuất hiện trong log, metric hoặc công cụ quản trị.
+- Represent the exact aggregate or entity requiring serialization.
+- Have a stable value across the entity's entire lifecycle.
+- Be serialized consistently across all producers.
+- Not change format across services without a migration plan.
+- Contain no sensitive data if keys appear in logs, metrics, or admin tools.
 
-### 3.2. Không nhầm key với event ID
+### 3.2. Do not confuse key with event ID
 
-orderId xác định thực thể và giúp định tuyến partition. eventId xác định duy nhất một sự kiện để deduplicate.
+orderId identifies the entity and drives partition routing. eventId uniquely identifies an event for deduplication.
 
-Ví dụ envelope:
+Envelope example:
 
 ~~~java
 public record OrderEvent(
@@ -116,7 +116,7 @@ public record OrderEvent(
 ) {}
 ~~~
 
-Khi publish:
+When publishing:
 
 ~~~java
 OrderEvent event = new OrderEvent(
@@ -142,83 +142,83 @@ record.headers().add(
 producer.send(record);
 ~~~
 
-orderId là key định tuyến; eventId là khóa nhận diện lần phát; aggregateVersion thể hiện thứ tự logic của trạng thái aggregate. Ba trường phục vụ ba mục đích khác nhau.
+orderId is the routing key; eventId is the emission identifier; aggregateVersion expresses the logical order of aggregate state. These three fields serve three distinct purposes.
 
-## 4. Partition count và thay đổi mapping của key
+## 4. Partition count and key mapping changes
 
-Key-based partitioning chỉ có tác dụng khi các producer dùng cùng quy tắc partitioning và partition count phù hợp.
+Key-based partitioning works only when producers use consistent partitioning rules and an appropriate partition count.
 
-Với partitioner mặc định, key được hash rồi ánh xạ vào số partition hiện tại. Nếu tăng partition count, cùng một key có thể được ánh xạ sang partition khác. Những event cũ của entity vẫn nằm ở partition cũ, còn event mới có thể đi vào partition mới.
+With the default partitioner, keys are hashed and mapped onto the current partition count. Increasing the partition count can map the same key to a different partition. Older events for the entity remain in the old partition while new events go to the new partition.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước khi tăng partition:
+Before increasing partitions:
   order-42 -> partition 1
   OrderCreated        -> P1
   PaymentAuthorized   -> P1
 
-Sau khi tăng partition count:
+After increasing partition count:
   order-42 -> partition 4
   ShipmentCreated     -> P4
 ~~~
 
-Consumer có thể xử lý partition 4 trước khi hoàn tất các event còn lại ở partition 1. Vì vậy, thay đổi partition count có thể phá vỡ giả định thứ tự theo entity qua thời điểm thay đổi.
+A consumer may process partition 4 before finishing the remaining events in partition 1. Thus, changing partition count can break per-entity ordering assumptions across the change boundary.
 
-Khi topic đã chứa dữ liệu nghiệp vụ cần thứ tự lâu dài:
+When a topic holds business data needing long-term ordering:
 
-- Lập kế hoạch partition count ngay từ đầu theo tải dự kiến.
-- Không tăng partition tùy tiện trong lúc workflow đang chạy.
-- Nếu cần mở rộng, dùng aggregate version để phát hiện event đến sai thứ tự.
-- Có thể tạo topic version mới và migration có kiểm soát.
-- Không giả định Kafka tự di chuyển record cũ sang partition mới.
+- Plan the partition count upfront based on expected load.
+- Do not arbitrarily increase partitions while workflows are active.
+- If scaling is needed, use aggregate version to detect out-of-order arrivals.
+- Consider creating a new versioned topic with a controlled migration.
+- Do not assume Kafka automatically moves old records to new partitions.
 
-Custom partitioner cũng phải nhất quán giữa các producer. Một service dùng orderId, service khác dùng customerId hoặc cách serialize key khác sẽ không giữ cùng partition mapping.
+Custom partitioners must also be consistent across producers. One service using orderId while another uses customerId or different key serialization will not maintain the same partition mapping.
 
-## 5. Thứ tự ở producer: đừng để nhiều thread quyết định sai trình tự
+## 5. Producer-side ordering: do not let multiple threads decide the wrong sequence
 
-KafkaProducer thread-safe, nên nhiều thread có thể gọi send() trên cùng instance. Tuy nhiên, thread safety không có nghĩa Kafka biết thứ tự nghiệp vụ mong muốn giữa các thread.
+KafkaProducer is thread-safe, so multiple threads can call send() on the same instance. However, thread safety does not mean Kafka knows the desired business order between threads.
 
-Giả sử hai thread cùng phát sự kiện cho một đơn hàng:
+Suppose two threads emit events for the same order:
 
 ~~~text
-Thread A: phát OrderCreated (version 1)
-Thread B: phát PaymentAuthorized (version 2)
+Thread A: emits OrderCreated (version 1)
+Thread B: emits PaymentAuthorized (version 2)
 
-Do scheduling:
-  Thread B gọi send trước
-  Thread A gọi send sau
+Due to scheduling:
+  Thread B calls send first
+  Thread A calls send second
 ~~~
 
-Nếu producer append theo thứ tự lời gọi thực tế, partition có thể lưu version 2 trước version 1. Key giống nhau chỉ đưa hai record về cùng partition; nó không tự sắp xếp lại theo aggregateVersion.
+If the producer appends in actual call order, the partition may store version 2 before version 1. An identical key only routes both records to the same partition; it does not reorder them by aggregateVersion.
 
-Cách xử lý:
+Solutions:
 
-- Tuần tự hóa việc phát event theo aggregate ID.
-- Chỉ phát bước tiếp theo sau khi bước trước đã được commit vào nguồn dữ liệu và sẵn sàng publish.
-- Gán version tăng đơn điệu trong transaction cập nhật aggregate.
-- Dùng outbox để lưu event cùng transaction với thay đổi trạng thái.
-- Tránh để nhiều service cùng phát event cho một aggregate mà không có cơ chế phân quyền hoặc sequence rõ ràng.
+- Serialize event emission per aggregate ID.
+- Emit the next step only after the previous step has been committed to the data source and is ready to publish.
+- Assign monotonically increasing versions within the transaction updating the aggregate.
+- Use an outbox to persist events in the same transaction as state changes.
+- Avoid letting multiple services emit events for the same aggregate without clear ownership or sequencing mechanisms.
 
-### 5.1. Idempotent producer không sắp xếp nghiệp vụ
+### 5.1. Idempotent producer does not enforce business ordering
 
-enable.idempotence=true giúp Kafka producer tránh duplicate do retry trong phạm vi producer session theo cơ chế sequence number của Kafka. Nó cũng duy trì thứ tự batch khi retry theo các giới hạn của client hiện đại.
+enable.idempotence=true helps Kafka producers avoid duplicates from retries within a producer session via Kafka's sequence number mechanism. It also preserves batch ordering across retries within the limits of modern clients.
 
-Idempotence không giải quyết các trường hợp:
+Idempotence does not solve:
 
-- Hai thread tạo lệnh gửi theo thứ tự sai.
-- Hai producer instance độc lập phát event cùng entity.
-- Hai service phát event mà không có coordination.
-- Outbox relay lấy event version mới trước version cũ.
-- Consumer xử lý song song và hoàn thành sai thứ tự.
+- Two threads issuing send calls in the wrong order.
+- Two independent producer instances emitting events for the same entity.
+- Two services emitting events without coordination.
+- An outbox relay fetching a newer version before an older version.
+- Consumers processing in parallel and completing out of order.
 
-Idempotence là bảo vệ ở tầng ghi Kafka; sequence/version và quy trình phát event vẫn phải được thiết kế ở tầng nghiệp vụ.
+Idempotence is protection at the Kafka write layer; sequencing/versioning and emission workflows must still be designed at the business layer.
 
-### 5.2. Không dùng timestamp để thay thế sequence
+### 5.2. Do not use timestamps as a substitute for sequences
 
-Timestamp có thể bị lệch do đồng hồ máy, event bị gửi trễ hoặc retry. Hai event có timestamp giống nhau cũng không cho biết thứ tự nghiệp vụ.
+Timestamps can skew due to machine clocks, delayed sending, or retries. Two events sharing the same timestamp also convey no business order.
 
-Với một aggregate, dùng số version hoặc sequence tăng dần:
+For an aggregate, use an incrementing version or sequence number:
 
 ~~~text
 orderId=order-42
@@ -228,13 +228,13 @@ version=3  InventoryReserved
 version=4  ShipmentCreated
 ~~~
 
-Consumer có thể kiểm tra version để phát hiện duplicate, stale event hoặc gap.
+Consumers can inspect the version to detect duplicates, stale events, or gaps.
 
-## 6. Xử lý tuần tự ở consumer
+## 6. Sequential processing at the consumer
 
-Nếu consumer xử lý đồng bộ trong poll loop, các record của cùng partition được xử lý theo thứ tự mà client trả về. Đây là cách đơn giản nhất để giữ ordering.
+If a consumer processes synchronously inside the poll loop, records from the same partition are processed in the order returned by the client. This is the simplest way to maintain ordering.
 
-Ví dụ KafkaConsumer thuần:
+Plain KafkaConsumer example:
 
 ~~~java
 while (running) {
@@ -249,25 +249,25 @@ while (running) {
 }
 ~~~
 
-Với cách xử lý này:
+With this approach:
 
-- Một poll thread duyệt record tuần tự.
-- Các record trong cùng partition được xử lý theo thứ tự offset.
-- Các partition khác nhau có thể xen kẽ trong cùng batch.
-- Nếu handler chậm, poll loop có thể bị chậm và cần tính đến max.poll.interval.ms.
-- Nếu một record lỗi và không được xử lý, cần chính sách retry/commit phù hợp.
+- A single poll thread iterates through records sequentially.
+- Records within the same partition are processed in offset order.
+- Different partitions may interleave within the same batch.
+- If the handler is slow, the poll loop may lag and max.poll.interval.ms must be accounted for.
+- If one record fails and goes unhandled, an appropriate retry/commit policy is needed.
 
-Đoạn mã chỉ minh họa trình tự cơ bản. Trong production, cần tắt auto commit nếu tự quản lý commit, xử lý exception theo từng record và chỉ commit offset liên tục đã xử lý thành công.
+This snippet only illustrates basic sequencing. In production, disable auto commit when managing commits manually, handle exceptions per record, and commit only contiguously completed offsets.
 
-### 6.1. Một partition được gán cho tối đa một member trong group
+### 6.1. One partition is assigned to at most one member in a group
 
-Trong cùng consumer group, một partition tại một thời điểm chỉ được gán cho tối đa một consumer member. Điều này cho phép consumer xử lý tuần tự partition mà không có hai member cùng đọc và commit tiến độ của partition đó.
+Within the same consumer group, a partition is assigned to at most one consumer member at a time. This lets a consumer process a partition sequentially without two members concurrently reading and committing progress for that partition.
 
-Nếu group có nhiều consumer hơn số partition, consumer dư không nhận partition. Nếu một consumer nhận nhiều partition, nó vẫn phải quản lý tiến độ riêng của từng partition.
+If the group has more consumers than partitions, excess consumers receive no partitions. If one consumer receives multiple partitions, it must still manage progress independently per partition.
 
-### 6.2. Spring Kafka với listener đồng bộ
+### 6.2. Spring Kafka with a synchronous listener
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -294,13 +294,13 @@ public class OrderEventListener {
 }
 ~~~
 
-Với listener đồng bộ tiêu chuẩn, container gọi listener trên consumer thread. Các record của một partition được giao cho cùng consumer member và callback được xử lý tuần tự trên thread đó.
+With a standard synchronous listener, the container invokes the listener on the consumer thread. Records of a partition are routed to the same consumer member and callbacks execute sequentially on that thread.
 
-Nếu tăng concurrency, Spring Kafka tạo nhiều consumer instance để xử lý các partition khác nhau. Một partition vẫn không được chia cho hai consumer member trong cùng group tại cùng thời điểm.
+If concurrency is increased, Spring Kafka creates multiple consumer instances to handle different partitions. A single partition is still never shared by two consumer members in the same group at the same time.
 
-## 7. Concurrency trong ứng dụng có thể phá vỡ thứ tự
+## 7. Application concurrency can break ordering
 
-Một lỗi thường gặp là đọc record theo thứ tự rồi chuyển mỗi record sang thread pool:
+A common mistake is reading records in order and submitting each record to a thread pool:
 
 ~~~java
 for (ConsumerRecord<String, OrderEvent> record : records) {
@@ -308,39 +308,39 @@ for (ConsumerRecord<String, OrderEvent> record : records) {
 }
 ~~~
 
-Đoạn mã trên không bảo đảm thứ tự hoàn thành. Worker có thể xử lý version 2 nhanh hơn version 1 dù poll trả version 1 trước.
+The snippet above does not guarantee completion order. A worker may process version 2 faster than version 1 even though poll returned version 1 first.
 
-Ví dụ:
+Example:
 
 ~~~text
-Poll trả:
+Poll returns:
   version 1 -> task A
   version 2 -> task B
 
-Worker:
-  task B hoàn tất trước
-  task A hoàn tất sau
+Workers:
+  task B finishes first
+  task A finishes second
 
-Trạng thái có thể bị ghi:
+State may be written as:
   version 2
-  rồi bị ghi đè bởi version 1
+  then overwritten by version 1
 ~~~
 
-Nếu công việc có side effect như trừ tiền, giữ tồn kho hoặc cập nhật trạng thái đơn hàng, việc hoàn thành sai thứ tự có thể gây lỗi nghiệp vụ nghiêm trọng.
+If the work has side effects such as debiting funds, reserving inventory, or updating order status, out-of-order completion can cause severe business bugs.
 
-Có ba lựa chọn thường dùng:
+Three common options exist:
 
-1. Xử lý đồng bộ tuần tự theo partition.
-2. Dùng worker lane tuần tự theo key hoặc partition.
-3. Cho phép xử lý song song nhưng dùng version check và state transition có điều kiện để ngăn event cũ ghi đè event mới.
+1. Synchronous sequential processing per partition.
+2. Per-key or per-partition sequential worker lanes.
+3. Parallel processing with version checks and conditional state transitions to prevent stale events from overwriting newer ones.
 
-Lựa chọn phù hợp tùy yêu cầu throughput và mức độ phức tạp có thể chấp nhận.
+The right choice depends on throughput requirements and acceptable complexity.
 
-## 8. Tuần tự hóa theo key khi cần worker pool
+## 8. Serializing by key when a worker pool is needed
 
-Nếu một consumer nhận nhiều partition và cần tận dụng worker pool, có thể gửi các event của cùng key vào cùng một lane tuần tự. Các key khác nhau vẫn có thể xử lý đồng thời.
+If a consumer handles multiple partitions and needs a worker pool, events sharing the same key can be routed to the same sequential lane. Different keys can still run concurrently.
 
-Một mô hình đơn giản là chia worker thành các stripe:
+A simple pattern is dividing workers into stripes:
 
 ~~~text
 order-42 -> stripe 2 -> task 1 -> task 2 -> task 3
@@ -348,7 +348,7 @@ order-57 -> stripe 1 -> task 1 -> task 2
 order-91 -> stripe 2 -> task 1
 ~~~
 
-Mỗi stripe có một worker tuần tự. Các key hash vào cùng stripe được xử lý theo thứ tự enqueue. Va chạm giữa hai key khác nhau chỉ làm giảm concurrency, không làm sai thứ tự của cùng key nếu việc enqueue cũng tuần tự.
+Each stripe has one sequential worker. Keys hashing to the same stripe execute in enqueue order. Collisions between two different keys only reduce concurrency; they do not break ordering for the same key as long as enqueueing is also sequential.
 
 Pseudo-code:
 
@@ -385,59 +385,59 @@ void dispatch(ConsumerRecord<String, OrderEvent> record) {
 }
 ~~~
 
-Đây là khung minh họa, không phải consumer hoàn chỉnh. Cần bổ sung shutdown, xử lý rejection, bounded queue backpressure, exception reporting và completion tracking theo partition.
+This is an illustrative skeleton, not a complete consumer. You must add shutdown handling, rejection handling, bounded queue backpressure, exception reporting, and per-partition completion tracking.
 
-### 8.1. Thứ tự enqueue phải được giữ
+### 8.1. Enqueue order must be preserved
 
-Stripe chỉ giữ thứ tự mà task được enqueue. Nếu nhiều poll thread hoặc nhiều process cùng dispatch event của một entity, thứ tự enqueue vẫn có thể sai. Vì vậy, cần bảo đảm một entity được đọc theo một nguồn thứ tự duy nhất hoặc kiểm tra version trong tầng xử lý.
+Stripes only preserve the order in which tasks are enqueued. If multiple poll threads or multiple processes dispatch events for one entity, enqueue order can still break. Ensure an entity is read from a single ordered source or check versions in the processing layer.
 
-### 8.2. Không commit ngay sau khi enqueue
+### 8.2. Do not commit immediately after enqueueing
 
-Việc task được đưa vào queue không có nghĩa nghiệp vụ đã xử lý xong. Nếu consumer commit offset ngay sau enqueue rồi process chết, Kafka sẽ không giao lại các record đó theo tiến độ đã commit.
+Placing a task into a queue does not mean business processing finished. If the consumer commits offsets right after enqueueing and the process dies, Kafka will not redeliver those records past the committed progress.
 
-Cần theo dõi completion theo từng partition và chỉ commit offset tiếp theo sau record cuối cùng đã hoàn tất liên tục. Nếu offset 10 chưa xong nhưng offset 11 đã xong, không commit qua 10.
+Track completion per partition and commit only the next offset after the last contiguously completed record. If offset 10 is still running while offset 11 finishes, do not commit past 10.
 
-Nếu worker queue đầy, áp dụng pause/resume hoặc backpressure. Không được bỏ task và tiếp tục commit.
+If worker queues fill up, apply pause/resume or backpressure. Never drop tasks and continue committing.
 
-### 8.3. Version check vẫn cần thiết
+### 8.3. Version checks remain necessary
 
-Stripe bảo vệ thứ tự trong một process và một luồng dispatch. Nó không bảo vệ trước:
+Stripes protect ordering within one process and one dispatch stream. They do not protect against:
 
-- Producer khác phát event cũ muộn.
-- Retry topic làm event đến trễ.
-- Rebalance khi worker cũ chưa dừng.
-- Partition mapping thay đổi sau khi tăng partition count.
-- Hai service cùng cập nhật một aggregate.
+- Another producer emitting an older event late.
+- Retry topics causing events to arrive delayed.
+- Rebalances while an old worker has not stopped yet.
+- Partition mapping changes after increasing partition counts.
+- Two services updating the same aggregate concurrently.
 
-Dùng aggregate version và optimistic locking để bảo vệ state ở nơi lưu trữ cuối cùng.
+Use aggregate versions and optimistic locking to protect state at the final storage layer.
 
-## 9. Aggregate version và state transition có điều kiện
+## 9. Aggregate version and conditional state transitions
 
-Mỗi aggregate nên có version tăng dần sau mỗi thay đổi trạng thái thành công.
+Each aggregate should have a version incrementing after every successful state change.
 
-Ví dụ:
+Example:
 
-| Version | Event | Trạng thái sau bước |
+| Version | Event | State after step |
 |---:|---|---|
 | 1 | OrderCreated | CREATED |
 | 2 | PaymentAuthorized | PAID |
 | 3 | InventoryReserved | RESERVED |
 | 4 | ShipmentCreated | SHIPPED |
 
-Consumer lưu version đã áp dụng. Khi nhận event:
+The consumer stores the applied version. Upon receiving an event:
 
-- Nếu event.version == currentVersion + 1, có thể áp dụng bước tiếp theo.
-- Nếu event.version <= currentVersion, event có thể là duplicate hoặc stale; kiểm tra event ID và chính sách deduplication.
-- Nếu event.version > currentVersion + 1, có gap; cần chờ, replay hoặc điều tra event bị thiếu.
+- If event.version == currentVersion + 1, the next step can be applied.
+- If event.version <= currentVersion, the event may be a duplicate or stale; check the event ID and deduplication policy.
+- If event.version > currentVersion + 1, there is a gap; wait, replay, or investigate missing events.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void apply(OrderEvent event) {
     OrderState current = repository.findById(event.orderId());
 
     if (event.aggregateVersion() <= current.version()) {
-        // Duplicate hoặc event cũ; kiểm tra eventId nếu cần.
+        // Duplicate or stale event; inspect eventId if needed.
         return;
     }
 
@@ -458,22 +458,22 @@ public void apply(OrderEvent event) {
 }
 ~~~
 
-saveWithExpectedVersion cần được thực hiện bằng optimistic locking hoặc câu lệnh update có điều kiện trong transaction database. Không chỉ đọc version rồi ghi lại bằng hai thao tác tách rời, vì hai consumer hoặc hai process có thể cùng đọc một version và ghi đè lẫn nhau.
+saveWithExpectedVersion should use optimistic locking or a conditional update statement inside a database transaction. Do not read the version and write back in two separate operations, because two consumers or processes could read the same version and overwrite each other.
 
-### 9.1. Phân biệt duplicate với gap
+### 9.1. Distinguishing duplicates from gaps
 
-Giả sử current version là 3:
+Suppose the current version is 3:
 
-- Nhận version 3 lần nữa: có thể là duplicate.
-- Nhận version 2: event cũ hoặc replay.
-- Nhận version 4: đúng bước tiếp theo.
-- Nhận version 6: thiếu version 4 hoặc 5, không nên áp dụng ngay.
+- Receiving version 3 again: likely a duplicate.
+- Receiving version 2: stale event or replay.
+- Receiving version 4: exact next step.
+- Receiving version 6: missing version 4 or 5; do not apply immediately.
 
-Version giúp phát hiện sai thứ tự, nhưng ứng dụng vẫn phải quyết định cách khôi phục gap. Có thể retry có giới hạn, truy vấn event store, yêu cầu replay hoặc đưa entity vào trạng thái chờ xử lý.
+Versions detect out-of-order arrivals, yet the application must still decide how to recover gaps. Options include bounded retries, querying an event store, requesting a replay, or placing the entity into a waiting state.
 
-### 9.2. Inbox và idempotency
+### 9.2. Inbox and idempotency
 
-Consumer có thể lưu eventId vào bảng inbox với unique constraint:
+The consumer can store eventId in an inbox table with a unique constraint:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -484,21 +484,21 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong cùng transaction database:
+Within the same database transaction:
 
-1. Insert event ID vào inbox.
-2. Nếu unique constraint báo đã tồn tại, xem là duplicate và bỏ qua side effect.
-3. Kiểm tra aggregate version.
-4. Cập nhật trạng thái nghiệp vụ.
+1. Insert event ID into inbox.
+2. If the unique constraint reports it already exists, treat it as a duplicate and skip the side effect.
+3. Check aggregate version.
+4. Update business state.
 5. Commit transaction.
 
-Cách này giúp xử lý lặp an toàn khi Kafka giao lại record sau crash hoặc consumer restart. Inbox không tự tạo exactly-once giữa Kafka và database; nó giúp làm side effect database idempotent.
+This makes repeated processing safe when Kafka redelivers records after a crash or consumer restart. Inbox does not create exactly-once between Kafka and the database; it makes database side effects idempotent.
 
-## 10. Retry có thể làm sai thứ tự như thế nào?
+## 10. How can retries break ordering?
 
-Retry là một trong những nguyên nhân khiến event bước sau vượt qua event bước trước.
+Retries are one of the main reasons a later-step event overtakes an earlier-step event.
 
-Giả sử cùng partition có:
+Suppose the same partition holds:
 
 ~~~text
 offset 100: OrderCreated(version 1)
@@ -506,28 +506,28 @@ offset 101: PaymentAuthorized(version 2)
 offset 102: InventoryReserved(version 3)
 ~~~
 
-Nếu version 1 lỗi tạm thời:
+If version 1 experiences a transient failure:
 
-- **Blocking retry:** consumer chưa xử lý tiếp record sau cho đến khi version 1 được xử lý hoặc được đưa vào chính sách recovery. Thứ tự partition được giữ, nhưng partition có thể bị chặn.
-- **Non-blocking retry topic:** version 1 được chuyển sang retry topic; main topic tiếp tục với version 2 và 3. Event bước sau có thể được xử lý trước version 1.
-- **DLT:** record lỗi được chuyển sang dead-letter topic để điều tra hoặc replay sau; những record sau có thể đã được xử lý.
+- **Blocking retry:** the consumer does not advance to subsequent records until version 1 is handled or enters recovery policy. Partition order is preserved, though the partition may stall.
+- **Non-blocking retry topic:** version 1 moves to a retry topic; the main topic continues with versions 2 and 3. Later-step events may be processed before version 1.
+- **DLT:** the failing record moves to a dead-letter topic for investigation or later replay; later records may already have been processed.
 
 ### 10.1. Blocking retry
 
-Blocking retry giữ record lỗi trong luồng xử lý hiện tại và retry trước khi tiến đến record tiếp theo theo cách triển khai. Nó phù hợp khi thứ tự theo partition/entity quan trọng hơn khả năng bỏ qua record lỗi.
+Blocking retry holds the failing record in the current processing stream and retries before advancing to the next record per the implementation. It fits when per-partition/entity ordering matters more than skipping failing records.
 
-Nhược điểm:
+Drawbacks:
 
-- Một record lỗi có thể chặn toàn partition.
-- Downstream lỗi kéo dài có thể làm poll chậm và gây rebalance.
-- Retry/backoff phải nằm trong giới hạn vận hành.
-- Cần DLT hoặc quy trình dừng sau số lần retry nhất định.
+- One failing record can block the entire partition.
+- Prolonged downstream outages can slow polling and trigger rebalances.
+- Retries/backoff must stay within operational bounds.
+- A DLT or stop procedure is needed after a set number of retries.
 
-Không nên retry vô hạn trong poll thread.
+Avoid infinite retries on the poll thread.
 
-### 10.2. Non-blocking retry và retry topic
+### 10.2. Non-blocking retry and retry topics
 
-Spring Kafka hỗ trợ retry topic, ví dụ bằng @RetryableTopic. Record lỗi được publish sang topic retry có delay; listener trên main topic có thể tiếp tục các record sau.
+Spring Kafka supports retry topics, for example via @RetryableTopic. Failing records are published to a delayed retry topic; the main-topic listener can continue with subsequent records.
 
 ~~~java
 @RetryableTopic(
@@ -546,46 +546,46 @@ public void consume(OrderEvent event) {
 }
 ~~~
 
-Đây là ví dụ khái quát; cần cấu hình retry topic, DLT, serializer và error handler phù hợp phiên bản Spring Kafka.
+This is an overview example; configure retry topics, DLT, serializers, and error handlers appropriate for your Spring Kafka version.
 
-Non-blocking retry có thể làm sai thứ tự theo entity. Nếu OrderCreated(version 1) đang ở retry topic nhưng PaymentAuthorized(version 2) tiếp tục trên main topic, version 2 có thể đến database trước version 1.
+Non-blocking retries can break per-entity ordering. If OrderCreated(version 1) sits in a retry topic while PaymentAuthorized(version 2) continues on the main topic, version 2 may reach the database before version 1.
 
-Chỉ dùng retry topic khi:
-- Nghiệp vụ chấp nhận event đến trễ.
-- Consumer kiểm tra aggregate version và xử lý gap.
-- Hoặc có cơ chế khóa/hold các event sau của cùng entity cho đến khi event lỗi hoàn tất.
+Use retry topics only when:
+- Business logic tolerates delayed arrivals.
+- Consumers inspect aggregate versions and handle gaps.
+- Or a lock/hold mechanism buffers subsequent events of the same entity until the failing event finishes.
 
-### 10.3. Cô lập lỗi theo entity
+### 10.3. Isolating failures per entity
 
-Nếu muốn các entity khác tiếp tục nhưng một entity phải giữ đúng thứ tự, có thể thiết kế tầng xử lý:
+If other entities should continue while a single entity preserves strict ordering, design the processing layer to:
 
-- Đánh dấu entity đang bị blocked tại version lỗi.
-- Các event sau của cùng entity được giữ lại hoặc retry, không áp dụng vượt version.
-- Event của entity khác tiếp tục xử lý.
-- Khi event lỗi được phục hồi, tiếp tục version tiếp theo.
+- Mark the entity as blocked at the failing version.
+- Hold or retry subsequent events for that same entity without applying out-of-order versions.
+- Continue processing events for other entities.
+- Resume subsequent versions once the failing event recovers.
 
-Cách này phức tạp hơn retry theo partition nhưng giảm ảnh hưởng của một entity lỗi lên toàn bộ partition. Trạng thái blocked phải được lưu bền vững để không mất khi consumer restart.
+This is more complex than partition-level retry, yet reduces the blast radius of one failing entity across an entire partition. Blocked state must be persisted durably so it is not lost on consumer restarts.
 
-## 11. Transactional outbox để phát event đúng thứ tự từ database
+## 11. Transactional outbox for emitting events in order from a database
 
-Một service thường vừa cập nhật database vừa publish Kafka. Nếu cập nhật database thành công nhưng publish thất bại, trạng thái database và event stream không đồng bộ. Nếu publish trước rồi database rollback, consumer có thể nhận event của một thay đổi chưa được commit.
+A service often both updates a database and publishes to Kafka. If the database update succeeds and publishing fails, database state and the event stream drift out of sync. If publishing happens first and the database rolls back, consumers may receive events for uncommitted changes.
 
-Transactional outbox giải quyết ranh giới này bằng cách ghi thay đổi nghiệp vụ và outbox event trong cùng một transaction database.
+Transactional outbox resolves this boundary by writing business changes and outbox events inside the same database transaction.
 
 ~~~mermaid
 flowchart TD
-    A["Service nhận lệnh"] --> B["Database transaction"]
-    B --> C["Update aggregate + tăng version"]
-    B --> D["Insert outbox event cùng version"]
+    A["Service receives command"] --> B["Database transaction"]
+    B --> C["Update aggregate + increment version"]
+    B --> D["Insert outbox event with same version"]
     C --> E["Commit database"]
     D --> E
-    E --> F["Outbox relay đọc event chưa publish"]
+    E --> F["Outbox relay reads unpublished events"]
     F --> G["Kafka Producer: key = aggregateId"]
-    G --> H["Topic partition theo aggregate"]
-    H --> I["Consumer kiểm tra eventId và version"]
+    G --> H["Topic partitioned by aggregate"]
+    H --> I["Consumer checks eventId and version"]
 ~~~
 
-Ví dụ bảng outbox:
+Outbox table example:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -600,33 +600,33 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Trong transaction nghiệp vụ:
+Within the business transaction:
 
-1. Lock hoặc cập nhật aggregate với optimistic version.
-2. Tăng aggregate version.
-3. Ghi outbox event cùng version.
-4. Commit cả hai thay đổi trong một transaction.
+1. Lock or update the aggregate using optimistic versioning.
+2. Increment the aggregate version.
+3. Write the outbox event with the same version.
+4. Commit both changes in one transaction.
 
-Relay đọc outbox và publish với key là aggregate ID. Khi publish thành công, relay đánh dấu event đã gửi theo cơ chế phù hợp.
+The relay reads the outbox and publishes with the aggregate ID as key. When publishing succeeds, the relay marks the event sent using the appropriate mechanism.
 
-### 11.1. Relay cũng phải giữ thứ tự
+### 11.1. The relay must also preserve ordering
 
-Transactional outbox bảo đảm event không bị tách khỏi transaction database, nhưng không tự bảo đảm relay publish đúng thứ tự nếu nhiều worker đọc cùng aggregate song song.
+Transactional outbox guarantees events are not decoupled from database transactions, but does not automatically guarantee ordered relay publishing if multiple workers read the same aggregate concurrently.
 
-Cần:
+You need to:
 
-- Đọc event theo aggregate_id, aggregate_version.
-- Chỉ publish version tiếp theo khi version trước đã được xử lý gửi theo chính sách.
-- Phân công một aggregate cho một relay lane hoặc shard tại một thời điểm.
-- Dùng key aggregate ID khi publish Kafka.
-- Có cơ chế lease/claim để tránh hai relay cùng xử lý một aggregate.
-- Chịu được trường hợp publish thành công nhưng relay chưa kịp đánh dấu published_at.
+- Read events ordered by aggregate_id, aggregate_version.
+- Publish the next version only after the previous version has been handled per policy.
+- Assign one aggregate to a single relay lane or shard at a time.
+- Use aggregate ID as the key when publishing to Kafka.
+- Use a lease/claim mechanism to prevent two relays from processing the same aggregate simultaneously.
+- Tolerate cases where publishing succeeds before the relay marks published_at.
 
-Trường hợp publish thành công nhưng cập nhật trạng thái outbox thất bại có thể khiến relay gửi lại. Vì vậy, consumer vẫn cần deduplicate theo eventId và kiểm tra version. Outbox cung cấp reliable publication, còn idempotent consumer bảo vệ side effect.
+If publishing succeeds while updating outbox status fails, the relay may resend. Hence, consumers still need to deduplicate by eventId and check versions. Outbox provides reliable publication, while idempotent consumers protect side effects.
 
-## 12. Nhiều topic không có thứ tự tổng thể
+## 12. Multiple topics have no total order
 
-Một workflow có thể phát các event vào nhiều topic:
+A workflow may emit events across multiple topics:
 
 ~~~text
 order-events:
@@ -639,22 +639,22 @@ inventory-events:
   InventoryReserved(order-42)
 ~~~
 
-Dù các record cùng dùng key order-42, chúng nằm trong các topic khác nhau. Mỗi topic có partition log riêng và offset riêng. Kafka không bảo đảm thứ tự tổng thể giữa các topic.
+Even when all records share the key order-42, they reside in different topics. Each topic has its own partition logs and offsets. Kafka provides no total order across topics.
 
-Nếu cần một thứ tự event stream theo aggregate, có thể:
+If a single ordered event stream per aggregate is needed, you can:
 
-- Dùng một topic aggregate events chứa nhiều event type.
-- Dùng aggregate version để consumer xác minh thứ tự.
-- Gắn correlationId, causationId và version để theo dõi workflow.
-- Dùng state machine ở service điều phối để chỉ cho phép bước tiếp theo sau khi bước trước hoàn tất.
+- Use a single aggregate events topic containing multiple event types.
+- Use aggregate versions for consumers to verify order.
+- Attach correlationId, causationId, and version to trace workflows.
+- Use a state machine in the orchestrating service to permit the next step only after the prior step completes.
 
-Kafka transaction có thể commit nguyên tử nhiều record trên nhiều partition/topic khi consumer đọc read_committed, nhưng tính nguyên tử không tạo ra thứ tự tổng thể giữa các partition. Consumer vẫn cần hiểu quan hệ nghiệp vụ giữa các event.
+Kafka transactions can atomically commit multiple records across multiple partitions/topics when consumers read with read_committed, yet atomicity does not create total ordering across partitions. Consumers must still understand business relationships between events.
 
-## 13. Dùng Kafka Streams để xử lý theo key
+## 13. Using Kafka Streams for keyed processing
 
-Kafka Streams tổ chức xử lý theo task gắn với partition. Khi dữ liệu được partition theo key, các record cùng key có thể được xử lý trong cùng task theo thứ tự partition.
+Kafka Streams organizes processing into tasks bound to partitions. When data is partitioned by key, records with the same key can be processed within the same task in partition order.
 
-Ví dụ:
+Example:
 
 ~~~java
 StreamsBuilder builder = new StreamsBuilder();
@@ -679,29 +679,29 @@ ordered.processValues(
 builder.build();
 ~~~
 
-Ví dụ minh họa việc đổi key sang orderId rồi repartition để các event cùng đơn hàng đi cùng partition trước khi xử lý stateful. Cần định nghĩa serde và processor thực tế theo ứng dụng.
+This example illustrates re-keying to orderId and repartitioning so events of the same order land in the same partition before stateful processing. Define actual serdes and processors per your application.
 
-### 13.1. Khi nào cần repartition?
+### 13.1. When is repartitioning needed?
 
-Nếu key ban đầu không phải entity ID hoặc đã thay đổi key trong topology, các record cùng entity có thể đang ở các partition khác nhau. selectKey() chỉ thay key trong record stream; khi thao tác sau cần grouping/stateful processing theo key, Kafka Streams có thể yêu cầu repartition. Có thể khai báo repartition() tường minh để dễ quan sát topology.
+If the original key was not the entity ID or the key changed within the topology, records of the same entity may sit in different partitions. selectKey() only modifies the key inside the stream; when downstream operations need key-based grouping/stateful processing, Kafka Streams may require repartitioning. Declaring repartition() explicitly makes the topology easier to inspect.
 
-Repartition topic tạo một luồng mới được partition theo key mới. Sau đó các thao tác theo key được thực hiện dựa trên partition mapping mới.
+A repartition topic creates a new stream partitioned by the new key. Subsequent keyed operations then execute using the new partition mapping.
 
-### 13.2. State store và thứ tự theo key
+### 13.2. State stores and per-key ordering
 
-Kafka Streams state store thường được partition theo cùng key với input. Một task xử lý dữ liệu của các partition được giao cho task đó. Record cùng key đi cùng partition nên state của entity được cập nhật theo thứ tự record trong partition.
+Kafka Streams state stores are typically partitioned by the same key as the input. One task processes data for the partitions assigned to it. Records sharing a key land in the same partition, so entity state updates in partition record order.
 
-Nếu topology có nhiều nhánh, join hoặc nhiều topic đầu vào, cần hiểu semantics của join window, timestamp và repartition. Kafka Streams không tự tạo thứ tự nghiệp vụ giữa các input topic độc lập.
+If the topology has multiple branches, joins, or multiple input topics, understand the semantics of join windows, timestamps, and repartitioning. Kafka Streams does not automatically create business ordering across independent input topics.
 
-### 13.3. Exactly-once không đồng nghĩa thứ tự toàn cục
+### 13.3. Exactly-once does not mean global ordering
 
-Kafka Streams có thể dùng exactly-once processing để phối hợp output, state store changelog và offset trong transaction Kafka. Điều đó bảo vệ tính nhất quán của processing trong phạm vi Kafka Streams, nhưng không tạo thứ tự toàn cục giữa nhiều partition hoặc tự bảo vệ database/HTTP side effect bên ngoài.
+Kafka Streams can use exactly-once processing to coordinate outputs, state store changelogs, and offsets inside Kafka transactions. That protects processing consistency within Kafka Streams, yet does not establish global ordering across multiple partitions or automatically protect external database/HTTP side effects.
 
-## 14. Xử lý event đến sai thứ tự bằng state machine
+## 14. Handling out-of-order events with a state machine
 
-Với quy trình nhiều bước, nên định nghĩa các trạng thái và chuyển trạng thái hợp lệ.
+For multi-step workflows, define valid states and valid state transitions.
 
-Ví dụ order workflow:
+Order workflow example:
 
 ~~~text
 CREATED
@@ -719,32 +719,32 @@ SHIPPED
 COMPLETED
 ~~~
 
-Nếu nhận ShipmentCreated khi order chưa ở INVENTORY_RESERVED, consumer không nên tự động chuyển sang SHIPPED nếu nghiệp vụ yêu cầu giữ đúng quy trình.
+If ShipmentCreated arrives while the order is not yet in INVENTORY_RESERVED, the consumer should not automatically transition to SHIPPED when business rules require preserving the workflow.
 
-State machine có thể kiểm tra:
+A state machine can validate:
 
-| Event | Trạng thái hiện tại hợp lệ | Trạng thái mới |
+| Event | Valid current state | New state |
 |---|---|---|
-| OrderCreated | Không tồn tại | CREATED |
+| OrderCreated | Does not exist | CREATED |
 | PaymentAuthorized | CREATED | PAID |
 | InventoryReserved | PAID | INVENTORY_RESERVED |
 | ShipmentCreated | INVENTORY_RESERVED | SHIPPED |
 | OrderCompleted | SHIPPED | COMPLETED |
 
-Khi event không hợp lệ:
-- Nếu version bị thiếu, chờ event trước hoặc replay.
-- Nếu event duplicate, deduplicate.
-- Nếu chuyển trạng thái không hợp lệ, cách ly và điều tra.
-- Nếu event stale, không ghi đè trạng thái mới hơn.
-- Nếu workflow bị hủy, phát event hủy theo state transition được định nghĩa.
+When an event is invalid:
+- If a version is missing, wait for the prior event or replay.
+- If the event is a duplicate, deduplicate.
+- If the state transition is invalid, quarantine and investigate.
+- If the event is stale, do not overwrite newer state.
+- If the workflow is cancelled, emit a cancellation event per defined state transitions.
 
-State machine và aggregate version là lớp bảo vệ cuối cùng khi partition ordering không đủ hoặc dữ liệu đến từ nhiều nguồn.
+State machines and aggregate versions serve as the final safeguard when partition ordering is insufficient or data arrives from multiple sources.
 
-## 15. Quan sát và chẩn đoán vấn đề ordering
+## 15. Observing and diagnosing ordering issues
 
-Khi trạng thái entity sai thứ tự, cần truy vết theo entity key và version, không chỉ nhìn consumer lag tổng thể.
+When entity state falls out of order, trace by entity key and version rather than looking only at overall consumer lag.
 
-Nên ghi log các trường:
+Log these fields:
 
 ~~~text
 topic=order-events
@@ -758,39 +758,39 @@ consumerGroup=order-workflow
 traceId=trace-abc
 ~~~
 
-Các chỉ số và dấu hiệu cần theo dõi:
+Metrics and signals to watch:
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Signal | Possible cause |
 |---|---|
-| Version gap tăng | Event bị thiếu, retry topic làm đảo thứ tự hoặc producer publish sai trình tự |
-| Stale event tăng | Duplicate, replay hoặc producer cũ gửi event muộn |
-| Cùng entity xuất hiện ở nhiều partition | Key/partitioner không thống nhất hoặc partition count đã thay đổi |
-| Consumer lag cao ở một partition | Hot key hoặc một entity có lưu lượng lớn |
-| Retry topic lag tăng | Downstream lỗi hoặc retry delay quá dài |
-| Outbox version gap | Relay publish không tuần tự hoặc transaction tạo event có lỗi |
-| Duplicate event ID | Retry publish, relay crash sau publish hoặc consumer replay |
-| State transition bị từ chối | Event đến sai thứ tự hoặc workflow state không hợp lệ |
+| Increasing version gaps | Missing events, retry topics reordering events, or producers publishing out of order |
+| Increasing stale events | Duplicates, replays, or older producers sending late events |
+| Same entity appearing in multiple partitions | Inconsistent keys/partitioners or partition count changed |
+| High consumer lag on one partition | Hot key or a single high-volume entity |
+| Growing retry topic lag | Downstream failures or overly long retry delays |
+| Outbox version gaps | Non-sequential relay publishing or failing event-creation transactions |
+| Duplicate event IDs | Publish retries, relay crashes after publish, or consumer replays |
+| Rejected state transitions | Out-of-order arrivals or invalid workflow states |
 
-Có thể truy vấn log theo aggregateId để dựng lại lịch sử event và đối chiếu version. Không dùng timestamp đơn lẻ để kết luận thứ tự nếu hệ thống có nhiều producer hoặc đồng hồ không đồng bộ.
+Logs can be queried by aggregateId to reconstruct event history and cross-check versions. Never rely solely on timestamps to conclude ordering when systems have multiple producers or unsynchronized clocks.
 
-## 16. Quy trình thiết kế giữ thứ tự cho một workflow
+## 16. Designing per-entity ordering for a workflow
 
-Khi xây dựng workflow mới, có thể đi theo trình tự:
+When building a new workflow, follow this sequence:
 
-1. Xác định aggregate/entity cần giữ thứ tự.
-2. Chọn key ổn định đại diện cho aggregate.
-3. Định nghĩa aggregate version tăng đơn điệu.
-4. Bảo đảm mọi producer dùng cùng key và partitioning rule.
-5. Tránh nhiều thread phát event cùng aggregate mà không serialize.
-6. Dùng transactional outbox nếu database và Kafka phải nhất quán.
-7. Consumer xử lý tuần tự theo partition hoặc tuần tự theo key.
-8. Lưu event ID để deduplicate side effect.
-9. Kiểm tra version và state transition trước khi cập nhật.
-10. Quyết định blocking retry hay retry topic theo yêu cầu ordering.
-11. Chỉ commit offset sau khi xử lý hoàn tất liên tục.
-12. Giám sát version gap, stale event, duplicate và partition distribution.
+1. Identify the aggregate/entity requiring ordering.
+2. Choose a stable key representing the aggregate.
+3. Define a monotonically increasing aggregate version.
+4. Ensure all producers use the same key and partitioning rule.
+5. Avoid multiple threads emitting events for the same aggregate without serialization.
+6. Use a transactional outbox if the database and Kafka must stay consistent.
+7. Process sequentially per partition or sequentially per key at the consumer.
+8. Persist event IDs to deduplicate side effects.
+9. Validate version and state transitions before updating.
+10. Choose blocking retry or retry topics based on ordering requirements.
+11. Commit offsets only after contiguously completed processing.
+12. Monitor version gaps, stale events, duplicates, and partition distribution.
 
-### Ví dụ cấu hình cơ bản
+### Basic configuration example
 
 ~~~properties
 # Producer
@@ -803,46 +803,46 @@ max.poll.records=100
 isolation.level=read_committed
 ~~~
 
-Các cấu hình trên hỗ trợ độ tin cậy và quản lý commit, nhưng không tự thiết lập ordering theo entity. Key, version, producer serialization và consumer processing model vẫn là phần quyết định.
+The settings above support reliability and commit management, but do not automatically establish per-entity ordering. Keys, versions, producer serialization, and the consumer processing model remain decisive.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-- **Dùng eventId làm Kafka key:** mỗi event có key khác nhau nên các bước của cùng entity có thể đi vào nhiều partition.
-- **Dùng key null:** partitioner có thể phân phối record mà không giữ entity affinity.
-- **Cho rằng cùng key luôn đủ:** producer vẫn có thể phát event theo thứ tự sai do nhiều thread hoặc nhiều instance.
-- **Tăng partition mà không đánh giá mapping:** key có thể chuyển partition và event mới vượt event cũ.
-- **Dispatch từng record sang worker pool không giới hạn:** record cùng key có thể hoàn thành sai thứ tự và queue gây áp lực memory.
-- **Commit ngay sau enqueue:** crash có thể làm mất công việc chưa hoàn thành khỏi tiến độ consumer.
-- **Dùng retry topic mà không xét thứ tự:** event bước sau có thể được xử lý trước event lỗi.
-- **Chỉ dựa vào timestamp:** đồng hồ và độ trễ publish không phản ánh chắc chắn sequence nghiệp vụ.
-- **Cho rằng idempotence giải quyết mọi duplicate và ordering:** nó không điều phối nhiều producer hoặc side effect database.
-- **Cho rằng Kafka transaction tạo thứ tự giữa topic:** transaction bảo đảm tính nguyên tử theo phạm vi hỗ trợ, không tạo total order.
-- **Không kiểm tra aggregate version:** event stale hoặc gap có thể ghi đè trạng thái sai.
-- **Không có inbox/outbox:** crash giữa database commit và Kafka publish có thể làm mất hoặc phát lặp sự kiện.
+- **Using eventId as the Kafka key:** every event has a different key, so steps of the same entity scatter across partitions.
+- **Using a null key:** the partitioner may distribute records without preserving entity affinity.
+- **Assuming the same key is always enough:** producers can still emit events out of order across multiple threads or instances.
+- **Increasing partitions without assessing mapping:** keys can shift partitions and newer events can overtake older ones.
+- **Dispatching each record to an unbounded worker pool:** records with the same key can finish out of order and queues pressure memory.
+- **Committing immediately after enqueueing:** crashes can lose unfinished work from consumer progress.
+- **Using retry topics without considering ordering:** later-step events can be processed before the failing event.
+- **Relying solely on timestamps:** clocks and publish delays do not reliably reflect business sequences.
+- **Assuming idempotence solves all duplicates and ordering:** it does not coordinate multiple producers or database side effects.
+- **Assuming Kafka transactions create ordering across topics:** transactions guarantee atomicity within supported scopes, not total ordering.
+- **Not checking aggregate version:** stale events or gaps can overwrite state incorrectly.
+- **Lacking inbox/outbox:** crashes between database commits and Kafka publishing can lose or duplicate events.
 
-## 18. Checklist giữ thứ tự theo thực thể
+## 18. Per-entity ordering checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to confirm |
 |---|---|
-| Entity boundary | Thực thể nào cần có thứ tự: order, account, booking hay inventory item? |
-| Kafka key | Mọi event của entity có dùng cùng key ổn định không? |
-| Partitioner | Các producer có cùng serializer và partitioning rule không? |
-| Partition count | Có kế hoạch trước khi tăng partition count không? |
-| Producer concurrency | Có nhiều thread/instance phát cùng aggregate không? |
-| Aggregate version | Event có version hoặc sequence tăng đơn điệu không? |
-| Consumer | Listener có xử lý tuần tự theo partition/key không? |
-| Worker pool | Queue có giới hạn, lane có giữ thứ tự và completion có được theo dõi không? |
-| Retry | Retry topic có thể khiến event sau vượt event lỗi không? |
-| Idempotency | Event ID đã được deduplicate ở nơi side effect được commit chưa? |
-| Database | Có optimistic locking hoặc conditional update theo version không? |
-| Outbox | Database state và outbox event có cùng transaction không? |
-| Cross-topic | Có giả định sai về thứ tự giữa các topic không? |
-| Monitoring | Có cảnh báo version gap, stale event, duplicate và hot partition không? |
+| Entity boundary | Which entity needs ordering: order, account, booking, or inventory item? |
+| Kafka key | Do all events of the entity use the same stable key? |
+| Partitioner | Do producers share the same serializer and partitioning rule? |
+| Partition count | Is there a plan before increasing the partition count? |
+| Producer concurrency | Are multiple threads/instances emitting for the same aggregate? |
+| Aggregate version | Do events carry a monotonically increasing version or sequence? |
+| Consumer | Does the listener process sequentially per partition or per key? |
+| Worker pool | Are queues bounded, lanes ordered, and completions tracked? |
+| Retry | Could a retry topic let later events overtake failing ones? |
+| Idempotency | Are event IDs deduplicated where side effects are committed? |
+| Database | Is optimistic locking or version-based conditional updating used? |
+| Outbox | Do database state and outbox events share the same transaction? |
+| Cross-topic | Are there false assumptions about ordering across topics? |
+| Monitoring | Are there alerts for version gaps, stale events, duplicates, and hot partitions? |
 
-## 19. Kết luận
+## 19. Conclusion
 
-Muốn giữ thứ tự theo thực thể qua nhiều bước xử lý, hãy đưa mọi event của cùng aggregate vào một partition bằng key ổn định, phát event theo sequence tăng dần và xử lý tuần tự theo partition hoặc theo key. Kafka bảo đảm thứ tự trong một partition; các lớp producer, consumer, retry, database và workflow vẫn phải phối hợp để bảo vệ thứ tự nghiệp vụ.
+To maintain per-entity ordering across multi-step processing, route all events of the same aggregate to a single partition using a stable key, emit events with an incrementing sequence, and process sequentially per partition or per key. Kafka guarantees ordering within a single partition; producer, consumer, retry, database, and workflow layers must still coordinate to protect business order.
 
-Aggregate version giúp phát hiện duplicate, stale event và gap. Transactional outbox giúp thay đổi database và event được ghi cùng transaction; inbox và optimistic locking giúp consumer xử lý lặp an toàn. Retry topic, worker pool, tăng partition và nhiều topic đều có thể làm thay đổi thứ tự quan sát được, nên phải được thiết kế có chủ đích.
+Aggregate versions detect duplicates, stale events, and gaps. Transactional outboxes ensure database changes and events are written in the same transaction; inbox and optimistic locking allow consumers to handle redeliveries safely. Retry topics, worker pools, partition expansions, and multiple topics can all alter observed ordering and must be designed deliberately.
 
-Không có một cấu hình Kafka đơn lẻ tạo ra thứ tự xuyên suốt toàn hệ thống. Bảo đảm đáng tin cậy đến từ entity key nhất quán, sequence rõ ràng, state transition có điều kiện, xử lý bất đồng bộ có kiểm soát và khả năng phục hồi khi event đến trễ hoặc được giao lại.
+No single Kafka setting creates end-to-end ordering across the whole system. Reliable guarantees come from consistent entity keys, explicit sequences, conditional state transitions, controlled asynchronous processing, and recovery strategies for late or redelivered events.

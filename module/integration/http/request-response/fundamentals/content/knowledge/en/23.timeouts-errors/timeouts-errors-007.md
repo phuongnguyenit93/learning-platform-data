@@ -1,119 +1,119 @@
-# Kết nối bị đặt lại, dữ liệu bị cắt và phản hồi không hoàn chỉnh
+# Connection Reset, Truncated Data, and Incomplete Responses
 
-Một ứng dụng gửi `GET /reports/42`, nhận `HTTP/1.1 200 OK` và bắt đầu tải file PDF. Sau 300 KB, kết nối bị đặt lại. Giao diện đã nhìn thấy **status 200**, nhưng file chưa đủ byte để mở được. Trong tình huống khác, server gửi JSON đến giữa trường `"items"` rồi đột ngột đóng stream; client nhận lỗi parse. Nguyên nhân sâu xa có thể là **reset ở tầng transport**, **stream bị hủy**, **timeout tại gateway**, **body framing chưa kết thúc**, hoặc **dữ liệu nén bị cắt**. Không phải hiện tượng nào cũng tạo ra status `500`/`502`/`504` mới.
+An application sends `GET /reports/42`, receives `HTTP/1.1 200 OK`, and begins downloading a PDF file. After 300 KB, the connection resets. The UI already saw **status 200**, yet the file lacks enough bytes to open. In another case, the server sends JSON partway through the `"items"` field and abruptly closes the stream; the client hits a parse error. The underlying cause may be a **transport-layer reset**, a **cancelled stream**, a **gateway timeout**, **unfinished body framing**, or **truncated compressed data**. Not every failure produces a new `500`/`502`/`504` status.
 
-Bài này thuộc chương **Thời gian và lỗi** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Để hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, ta sẽ phân biệt **TCP FIN và RST**, **đứt TLS**, **HTTP/1.1 body thiếu theo `Content-Length`/`chunked`**, **HTTP/2 và HTTP/3 stream reset**, cùng các vấn đề ở client, reverse proxy và backend. Phần thực hành có Java HttpClient, JavaScript Fetch, `curl`, tải tiếp bằng Range, retry an toàn và quan sát nhiều hop.
+This lesson belongs to the **Timeouts and Errors** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. To fully understand the HTTP request–response journey across URL, method, status code, headers, body, protocol versions, and connections, we will distinguish **TCP FIN and RST**, **TLS disconnects**, **HTTP/1.1 incomplete bodies per `Content-Length`/`chunked`**, **HTTP/2 and HTTP/3 stream resets**, and issues across client, reverse proxy, and backend. Practical sections cover Java HttpClient, JavaScript Fetch, `curl`, Range-based resumption, safe retries, and multi-hop observability.
 
-## 1. Status HTTP và tính hoàn chỉnh của response là hai trục khác nhau
+## 1. HTTP Status and Response Completeness Are Two Separate Axes
 
-Một response có thể **bắt đầu đúng** nhưng **kết thúc sai**.
+A response can **start properly** yet **end improperly**.
 
-| Hiện tượng | Đã nhận HTTP status? | Đã có body hoàn chỉnh? | Kết luận |
+| Symptom | HTTP status received? | Complete body received? | Conclusion |
 |---|---|---|---|
-| DNS/connect/TLS thất bại trước response | Không | Không | Lỗi trước HTTP response |
-| Nhận `200 OK` và đọc đủ body | Có | Có, theo HTTP framing | Có thể tiếp tục parse/validate |
-| Nhận `200 OK`, sau đó stream reset | Có | Thường không | Lỗi truyền tải sau headers |
-| Nhận `200 OK` với `Content-Length: 1000` nhưng chỉ 400 byte | Có | Không | Response bị cắt |
-| Nhận `504 Gateway Timeout` với body lỗi đầy đủ | Có | Có, nhưng là **body lỗi** | HTTP error response thực |
-| Nhận `504` rồi body lỗi cũng bị cắt | Có | Không | Có status lỗi **và** lỗi truyền tải |
-| Nhận `204 No Content` | Có | Không có body theo ngữ nghĩa | Response hoàn chỉnh **không cần body** |
-| Nhận `304 Not Modified` | Có | Không có body mới | Client/cache xử lý representation đã lưu |
+| DNS/connect/TLS fails before response | No | No | Failure before HTTP response |
+| Received `200 OK` and read full body | Yes | Yes, per HTTP framing | Safe to proceed to parse/validate |
+| Received `200 OK`, then stream resets | Yes | Usually no | Transport failure after headers |
+| Received `200 OK` with `Content-Length: 1000` but only 400 bytes | Yes | No | Truncated response |
+| Received `504 Gateway Timeout` with complete error body | Yes | Yes, though an **error body** | Real HTTP error response |
+| Received `504` then error body also truncated | Yes | No | Error status **and** transport failure |
+| Received `204 No Content` | Yes | No body per semantics | Complete response **needing no body** |
+| Received `304 Not Modified` | Yes | No new body | Client/cache uses stored representation |
 
-**Nguyên tắc:** mã `2xx` không đảm bảo toàn bộ representation đã tới; một lỗi mạng sau headers không cho phép gateway/client **đổi ngược** status đã nhận. Ứng dụng cần phân biệt **`statusReceived`**, **`bodyComplete`**, **`payloadValid`** và **`businessSucceeded`** thay vì chỉ ghi `success=true` vì status là 200.
+**Rule:** a `2xx` code does not guarantee the entire representation arrived; a network error after headers does not let the gateway/client **retroactively swap** the received status. Applications should distinguish **`statusReceived`**, **`bodyComplete`**, **`payloadValid`**, and **`businessSucceeded`** instead of recording `success=true` just because status is 200.
 
-### Dòng thời gian của một response bị cắt
+### Timeline of a Truncated Response
 
 ```text
-t=0 ms     Client bắt đầu GET /reports/42
-t=120 ms   Nhận HTTP/1.1 200 OK
+t=0 ms     Client starts GET /reports/42
+t=120 ms   Receives HTTP/1.1 200 OK
            Content-Type: application/pdf
            Content-Length: 1000000
-t=160 ms   Nhận 100000 byte đầu
-t=300 ms   Nhận thêm 200000 byte
+t=160 ms   Receives first 100000 bytes
+t=300 ms   Receives another 200000 bytes
 t=350 ms   TCP reset / HTTP stream error
-           → Chỉ nhận 300000/1000000 byte
-           → Không được công bố file đã tải hoàn chỉnh
+           → Only 300000/1000000 bytes received
+           → Must not declare the file completely downloaded
 ```
 
-Trong ví dụ này, **HTTP status đã có**, nhưng **700.000 byte còn thiếu**. Một lớp gọi chỉ kiểm tra `response.statusCode() == 200` sẽ bỏ lỡ lỗi nếu không đọc đầy đủ body và kiểm tra completion.
+In this example, the **HTTP status arrived**, yet **700,000 bytes are missing**. A caller checking only `response.statusCode() == 200` will miss the failure unless it reads the full body and verifies completeness.
 
-## 2. Phân tầng: lỗi xảy ra ở kết nối hay thông điệp?
+## 2. Layering: Did the Error Occur at the Connection or Message Layer?
 
-Một luồng response có các lớp:
+A response pipeline has these layers:
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["Transport: TCP hoặc QUIC"]
-    B --> C["TLS / HTTPS khi áp dụng"]
-    C --> D["HTTP message hoặc stream framing"]
-    D --> E["Content coding: gzip/br nếu có"]
+    A["Client sends HTTP request"] --> B["Transport: TCP or QUIC"]
+    B --> C["TLS / HTTPS when applicable"]
+    C --> D["HTTP message or stream framing"]
+    D --> E["Content coding: gzip/br if present"]
     E --> F["Media type: JSON, PDF, HTML..."]
-    F --> G["Ứng dụng validate dữ liệu và dùng kết quả"]
-    B -.-> H["RST / mất mạng / đóng kết nối"]
-    C -.-> I["TLS alert / lỗi phiên bảo mật"]
-    D -.-> J["Content-Length thiếu / chunked thiếu / stream reset"]
-    E -.-> K["Compressed stream thiếu hoặc checksum sai"]
-    F -.-> L["JSON parse error / file không hợp lệ"]
+    F --> G["Application validates data and uses result"]
+    B -.-> H["RST / network loss / connection closed"]
+    C -.-> I["TLS alert / security session error"]
+    D -.-> J["Missing Content-Length / incomplete chunked / stream reset"]
+    E -.-> K["Truncated compressed stream or bad checksum"]
+    F -.-> L["JSON parse error / invalid file"]
 ```
 
-**Một lỗi ở tầng dưới có thể xuất hiện thành triệu chứng ở tầng trên.** Ví dụ reset connection làm JSON nhận thiếu, rồi parser báo `Unexpected end of JSON input`. Chỉ sửa JSON parser không giải quyết được reset.
+**An error at a lower layer can surface as a symptom at a higher layer.** For example, a connection reset truncates JSON, causing the parser to throw `Unexpected end of JSON input`. Fixing only the JSON parser does not fix the reset.
 
-Hãy hỏi theo thứ tự:
+Ask in order:
 
-1. Đã có **response status và headers** chưa?
-2. Connection/stream kết thúc **bình thường hay bị reset**?
-3. HTTP framing có xác nhận **đủ message body** không?
-4. Nếu có `Content-Encoding`, dữ liệu nén có **giải đầy đủ và hợp lệ** không?
-5. Representation có đúng **`Content-Type`, schema và integrity** mà ứng dụng cần không?
+1. Did **response status and headers** arrive?
+2. Did the connection/stream end **normally or via reset**?
+3. Did HTTP framing confirm a **complete message body**?
+4. If `Content-Encoding` is present, did the compressed data **decompress completely and validly**?
+5. Does the representation match the **`Content-Type`, schema, and integrity** the application needs?
 
-Không phải ứng dụng nào cũng có quyền quan sát raw TCP packet hay HTTP/2 frame; khi đó cần dùng **thư viện HTTP, proxy logs, network trace hoặc test server** để phân loại.
+Not every application has visibility into raw TCP packets or HTTP/2 frames; use **HTTP libraries, proxy logs, network traces, or test servers** to classify failures.
 
-## 3. TCP FIN và TCP RST khác nhau thế nào?
+## 3. How Do TCP FIN and TCP RST Differ?
 
-Với HTTP/1.1 và HTTP/2 trên TCP, hai kiểu kết thúc kết nối thường được nhắc đến là **FIN** và **RST**:
+For HTTP/1.1 and HTTP/2 over TCP, two common ways a connection ends are **FIN** and **RST**:
 
-| Tín hiệu TCP | Ý nghĩa ở tầng TCP | Có chứng minh HTTP response đã hoàn chỉnh? |
+| TCP signal | Meaning at TCP layer | Proves HTTP response is complete? |
 |---|---|---|
-| **FIN** | Một bên báo không còn gửi dữ liệu trên chiều kết nối đó theo thứ tự TCP | **Không**; phải kiểm tra HTTP framing |
-| **RST** | Kết nối bị reset/abort ở tầng TCP | **Không**; rất có thể có dữ liệu/app state dở dang |
-| **Timeout vì không có dữ liệu** | Client/proxy quá hạn chờ theo chính sách | **Không**, và không nhất thiết có gói RST |
-| **Lỗi mạng giữa đường** | Route, firewall/NAT, packet loss, thiết bị trung gian | **Không**; biểu hiện có thể là reset hoặc timeout |
+| **FIN** | One side signals no more data will be sent on that connection direction in TCP order | **No**; must check HTTP framing |
+| **RST** | Connection was reset/aborted at the TCP layer | **No**; data/app state is very likely unfinished |
+| **Timeout due to no data** | Client/proxy wait limit expired per policy | **No**, and does not require an RST packet |
+| **Mid-path network failure** | Routing, firewall/NAT, packet loss, intermediary box | **No**; can surface as reset or timeout |
 
-**FIN không tự là lỗi.** Với HTTP/1.1 body được phân định bằng việc đóng kết nối, một EOF bình thường có thể đánh dấu kết thúc message. Nhưng nếu `Content-Length` yêu cầu thêm byte, hoặc `chunked` chưa có chunk kết thúc, việc đóng kết nối vẫn dẫn tới **response không hoàn chỉnh**.
+**FIN is not inherently an error.** For HTTP/1.1 bodies delimited by closing the connection, a normal EOF marks the end of the message. However, if `Content-Length` requires more bytes or `chunked` lacks its terminating chunk, closing the connection still yields an **incomplete response**.
 
-**RST không đồng nghĩa server chủ động “trả HTTP 500”.** Nó có thể đến từ endpoint, hệ điều hành hoặc thiết bị trung gian; ý nghĩa trực tiếp là **connection bị abort**, không phải status HTTP. Một số API biểu hiện bằng `ECONNRESET`, `Connection reset by peer`, `SocketException` hoặc `IOException` tùy nền tảng.
+**RST does not mean the server actively "returned HTTP 500."** It can originate from the endpoint, OS, or an intermediary device; its direct meaning is **connection aborted**, not an HTTP status. APIs report it as `ECONNRESET`, `Connection reset by peer`, `SocketException`, or `IOException` depending on the platform.
 
-### Reset có thể xảy ra trước hoặc sau khi gửi request
+### Reset Can Happen Before or After Sending the Request
 
 ```text
 Client                   Reverse Proxy                    Origin
   │                            │                            │
   │── GET /orders/42 ────────> │ ── GET /orders/42 ────────> │
   │                            │                            │
-  │<── 200 + phần đầu body ─── │ <── 200 + phần body ─────── │
-  │                            │                   [stream lỗi]
-  │<── kết nối/stream bị ngắt ─ │                            │
+  │<── 200 + start of body ─── │ <── 200 + part of body ──── │
+  │                            │                   [stream error]
+  │<── connection/stream cut ─ │                            │
 ```
 
-Client có thể không biết reset xuất phát ở hop **proxy → origin** hay **proxy → client**. Phải ghép log theo trace/request ID, không suy từ `Connection reset` ở browser rằng origin server là bên trực tiếp gửi RST.
+The client may not know whether the reset originated on the **proxy → origin** hop or the **proxy → client** hop. Correlate logs using trace/request IDs instead of assuming from a browser `Connection reset` that the origin server sent the RST directly.
 
-### Broken pipe là dấu hiệu gì?
+### What Is a Broken Pipe Signal?
 
-`Broken pipe` thường xuất hiện **khi ghi** lên kết nối mà bên nhận đã đóng/không còn nhận theo trạng thái transport. Ví dụ server đang gửi response thì client đã hủy do timeout, khiến server ghi tiếp thất bại. Đây có thể là **hậu quả** của việc client rời đi, không nhất thiết nguyên nhân gốc của timeout.
+`Broken pipe` typically occurs **when writing** to a connection whose receiver has already closed or stopped accepting per transport state. For example, the server is sending a response after the client already aborted due to a timeout, causing the server's next write to fail. This can be a **consequence** of the client leaving, not necessarily the root cause of the timeout.
 
-## 4. Connection close không luôn là message completion
+## 4. Connection Close Does Not Always Mean Message Completion
 
-HTTP/1.1 có các cách xác định độ dài body, tùy method/status và message framing. Ba tình huống tiêu biểu:
+HTTP/1.1 has several ways to determine body length depending on method, status, and framing. Three typical cases:
 
-1. **Độ dài tường minh:** `Content-Length` cho biết độ dài nội dung HTTP.
-2. **Transfer-Encoding: chunked:** body được đóng khung theo chuỗi chunk, kết thúc bằng chunk cuối kích thước 0.
-3. **Close-delimited response:** trong một số trường hợp HTTP/1.1 response không có framing khác, body kết thúc khi connection đóng.
+1. **Explicit length:** `Content-Length` specifies the HTTP content length.
+2. **Transfer-Encoding: chunked:** body is framed as a sequence of chunks ending with a zero-size terminating chunk.
+3. **Close-delimited response:** in certain HTTP/1.1 responses without other framing, the body ends when the connection closes.
 
-Cơ chế thứ ba có **giới hạn phát hiện lỗi**: nếu server gửi được một nửa dữ liệu rồi đóng connection bình thường, client có thể **không biết** body lẽ ra còn bao nhiêu byte chỉ dựa vào framing. RFC 9112 lưu ý close-delimited message có thể không phân biệt rõ thành công và ngắt giữa chừng. Do đó khi có thể, nên dùng framing đủ rõ, định dạng có kiểm tra integrity, checksum/validator hoặc độ dài được hợp đồng công bố.
+The third mechanism has an **error-detection limitation**: if the server sends half the data and then closes the connection normally, the client **cannot tell** from framing alone how many bytes were supposed to remain. RFC 9112 notes that close-delimited messages cannot clearly distinguish normal completion from mid-stream truncation. Therefore, whenever possible, use explicit framing, formats with built-in integrity checks, checksums/validators, or contract-declared lengths.
 
-### Vì sao không nên tự đọc “tới EOF” cho mọi response?
+### Why Not Always Read "Until EOF" for Every Response?
 
-Giả sử:
+Suppose:
 
 ```http
 HTTP/1.1 200 OK
@@ -123,15 +123,15 @@ Content-Length: 11
 hello world
 ```
 
-`hello world` là **11 byte ASCII**. Trình đọc HTTP cần nhận đủ 11 byte, không đợi server đóng keep-alive connection mới coi body hoàn chỉnh. Nếu đợi EOF vô điều kiện, client có thể **treo trên kết nối persistent**.
+`hello world` is **11 ASCII bytes**. The HTTP reader must receive all 11 bytes without waiting for the server to close the keep-alive connection before considering the body complete. Waiting unconditionally for EOF can **hang the client on persistent connections**.
 
-Ngược lại, nếu nhận 6 byte rồi connection đóng, body thiếu dù đã thấy `200 OK`.
+Conversely, if 6 bytes arrive and then the connection closes, the body is short despite `200 OK`.
 
-## 5. HTTP/1.1 `Content-Length`: số byte nhận được phải đủ
+## 5. HTTP/1.1 `Content-Length`: Received Byte Count Must Match
 
-Khi `Content-Length` hợp lệ và được áp dụng để phân định message body, nó biểu thị **số octet** của content theo framing HTTP, **không phải số ký tự Java String**.
+When `Content-Length` is valid and governs message body framing, it expresses the **octet count** of the content per HTTP framing, **not Java String character count**.
 
-Response đầy đủ:
+Complete response:
 
 ```http
 HTTP/1.1 200 OK
@@ -141,35 +141,35 @@ Content-Length: 11
 hello world
 ```
 
-Response bị cắt:
+Truncated response:
 
 ```text
 Headers:
   HTTP/1.1 200 OK
   Content-Length: 11
 
-Body thực nhận trước khi kết nối đóng:
+Actual body received before connection closed:
   hello
 
-Đã nhận: 5 byte
-Cần nhận: 11 byte
-Còn thiếu: 6 byte
+Received: 5 bytes
+Expected: 11 bytes
+Missing:  6 bytes
 ```
 
-Trong trường hợp thiếu 6 byte, client phải đánh dấu **incomplete response**. Một HTTP library tốt thường báo lỗi I/O/framing thay vì lặng lẽ coi `hello` là body hợp lệ.
+When 6 bytes are missing, the client must flag an **incomplete response**. A good HTTP library raises an I/O/framing error rather than silently treating `hello` as a valid body.
 
-### `Content-Length` không phải lúc nào cũng có
+### `Content-Length` Is Not Always Present
 
-- `HEAD` có thể có metadata liên quan độ dài representation của response GET tương ứng, **nhưng không có body trong response HEAD**.
-- Các status như `204 No Content` và `304 Not Modified` có quy tắc riêng, **không yêu cầu đọc body**.
-- Nếu body được content-code bằng gzip, `Content-Length` của message mô tả **độ dài byte nội dung đã content-encode** trong trường hợp áp dụng; số byte sau giải nén có thể khác.
-- Với HTTP/1.1 `Transfer-Encoding: chunked`, **transfer coding** quyết định cách đóng khung; không tự lấy `Content-Length` để đếm raw chunked bytes. Giao thức có quy tắc ưu tiên và xử lý message chứa metadata framing mâu thuẫn, không nên tự dựng parser chấp nhận tùy tiện cả hai.
+- `HEAD` may carry metadata describing the representation length of the corresponding GET response, **yet a HEAD response carries no body**.
+- Statuses like `204 No Content` and `304 Not Modified` follow dedicated rules and **do not require reading a body**.
+- If a body is content-coded with gzip, message `Content-Length` describes the **content-encoded byte length** where applicable; decompressed byte length may differ.
+- With HTTP/1.1 `Transfer-Encoding: chunked`, **transfer coding** dictates framing; never use `Content-Length` to count raw chunked bytes. The protocol specifies precedence and rejection rules for conflicting framing metadata; never write a custom parser that accepts both arbitrarily.
 
-**Không tự sửa header `Content-Length` bằng cách đếm ký tự khi dùng UTF-8.** Trong HTTP client thông thường, để thư viện tính chính xác từ byte body; nếu tự tạo raw request, đếm byte sau khi encode.
+**Never compute `Content-Length` by counting characters when using UTF-8.** In typical HTTP clients, let the library compute it accurately from body bytes; if crafting raw requests manually, count bytes after encoding.
 
-## 6. HTTP/1.1 `chunked`: phải có chunk kết thúc
+## 6. HTTP/1.1 `chunked`: Must Have a Terminating Chunk
 
-Một response `chunked` có thể được biểu diễn dễ đọc:
+A `chunked` response can be represented legibly as:
 
 ```http
 HTTP/1.1 200 OK
@@ -184,9 +184,9 @@ hello
 
 ```
 
-Trên wire thật, các dòng framing chunk dùng **CRLF**. Hai chunk dữ liệu có kích thước 5 và 6 byte; chunk `0` báo kết thúc phần dữ liệu, sau đó có trailer-section rỗng hoặc trailer fields đúng cú pháp và CRLF kết thúc.
+On the real wire, chunk framing lines use **CRLF**. The two data chunks are 5 and 6 bytes; chunk `0` marks the end of data, followed by an empty trailer-section or valid trailer fields and a terminating CRLF.
 
-Nếu server mới gửi:
+If the server has only sent:
 
 ```text
 5\r\nhello\r\n
@@ -194,87 +194,87 @@ Nếu server mới gửi:
 [connection reset]
 ```
 
-thì message **chưa có đủ 6 byte của chunk thứ hai và chưa có chunk kết thúc**. Không được coi nội dung `hello wo` là body hoàn chỉnh vì đã nhận một số chunk có vẻ hợp lệ.
+then the message **lacks all 6 bytes of the second chunk and lacks the terminating chunk**. You must not treat `hello wo` as a complete body merely because some valid-looking chunks arrived.
 
-### Chunk boundary không phải application record
+### Chunk Boundaries Are Not Application Records
 
-Một JSON document có thể bị cắt giữa string hoặc token. Một lần `read()` cũng có thể trả byte nằm giữa hai chunk; ranh giới network, chunk, frame và lần đọc **không mặc nhiên là ranh giới JSON record**.
+A JSON document can be split mid-string or mid-token. A single `read()` call can also return bytes spanning chunks; network, chunk, frame, and read boundaries **are not implicitly JSON record boundaries**.
 
-Khi ứng dụng cần stream JSON Lines, SSE hoặc multipart, còn phải parse **framing của định dạng ứng dụng** sau khi HTTP library đã xử lý chunked.
+When an application streams JSON Lines, SSE, or multipart, it still has to parse **application-format framing** after the HTTP library finishes handling chunked encoding.
 
-### HTTP/1.1 0-length chunk không phải HTTP 204
+### HTTP/1.1 0-Length Chunk Is Not HTTP 204
 
-Chunk `0` ở cuối body chunked đánh dấu hết message body. `204 No Content` là **HTTP status** có nghĩa riêng. Cả hai cùng xuất hiện số 0 nhưng thuộc tầng khác nhau.
+The `0` chunk at the end of a chunked body marks the end of the message body. `204 No Content` is an **HTTP status** with its own semantics. Both feature the digit 0, but belong to different layers.
 
-## 7. HTTP/2: `RST_STREAM` và `GOAWAY` khác status HTTP
+## 7. HTTP/2: `RST_STREAM` and `GOAWAY` Differ from HTTP Statuses
 
-HTTP/2 có nhiều stream cùng chạy trên một connection. Một stream có thể bị **reset** mà connection vẫn còn khả năng phục vụ những stream khác.
+HTTP/2 runs multiple concurrent streams on one connection. One stream can be **reset** while the connection remains able to serve other streams.
 
-| Tín hiệu HTTP/2 | Vai trò | Có phải HTTP status? |
+| HTTP/2 signal | Role | Is it an HTTP status? |
 |---|---|---|
-| `END_STREAM` trên frame cuối phù hợp | Đánh dấu kết thúc message body/stream theo semantics giao thức | Không |
-| `RST_STREAM` | Hủy/kết thúc bất thường một stream | Không |
-| `GOAWAY` | Thông báo connection sẽ ngừng nhận stream mới theo quy tắc liên quan | Không |
-| `:status: 200` | HTTP response status trên stream | **Có** |
-| `:status: 504` | HTTP response status do endpoint/gateway gửi | **Có** |
+| `END_STREAM` on the appropriate final frame | Marks end of message body/stream per protocol semantics | No |
+| `RST_STREAM` | Abnormally cancels/terminates a single stream | No |
+| `GOAWAY` | Signals the connection will stop accepting new streams per protocol rules | No |
+| `:status: 200` | HTTP response status on a stream | **Yes** |
+| `:status: 504` | HTTP response status sent by endpoint/gateway | **Yes** |
 
-Ví dụ một stream đã gửi response headers:
+Example where a stream already sent response headers:
 
 ```text
 Stream 11:
   HEADERS (:status=200, content-type=application/json)
-  DATA    (một phần JSON)
-  RST_STREAM (bị hủy / lỗi stream)
+  DATA    (partial JSON)
+  RST_STREAM (cancelled / stream error)
 
 Connection:
-  Stream 13 có thể tiếp tục hoạt động tùy nguyên nhân.
+  Stream 13 can keep running depending on the cause.
 ```
 
-Client đã nhận status 200 nhưng stream 11 **không hoàn tất bình thường**. Không được chuyển `RST_STREAM` thành `HTTP 504` trong telemetry nếu không có response status 504 thật.
+The client saw status 200, yet stream 11 **did not complete normally**. Never convert `RST_STREAM` into `HTTP 504` in telemetry if no actual 504 response status arrived.
 
-### `GOAWAY` và retry
+### `GOAWAY` and Retries
 
-Khi nhận `GOAWAY`, client cần xét stream ID, việc request có được xử lý hay không và quy tắc HTTP/2/HTTP semantics. Có tình huống có thể thử lại request chưa được xử lý, nhưng không được retry mù `POST` có tác dụng phụ chỉ vì nhìn thấy GOAWAY. Thư viện HTTP có thể thực hiện retry an toàn khi có thông tin phù hợp; cần quan sát policy thực tế.
+Upon receiving `GOAWAY`, the client checks the stream ID, whether the request was processed, and HTTP/2 / HTTP semantics. In some cases an unprocessed request can be retried, yet you must never blindly retry a side-effecting `POST` just because `GOAWAY` arrived. HTTP libraries may perform safe automatic retries when appropriate metadata is available; observe actual library policy.
 
-### `Content-Length` trong HTTP/2
+### `Content-Length` in HTTP/2
 
-HTTP/2 không dùng chunked transfer coding. Header `Content-Length` (nếu có) vẫn phải nhất quán với độ dài content theo HTTP/2; message không nhất quán có thể bị coi là malformed. Không dựa vào “đã nhận một DATA frame” để kết luận body đã đủ.
+HTTP/2 does not use chunked transfer coding. A `Content-Length` header (if present) must still match the content length per HTTP/2; an inconsistent message may be treated as malformed. Never conclude the body is complete merely because "one DATA frame arrived."
 
-## 8. HTTP/3 và QUIC: reset stream, không phải TCP RST
+## 8. HTTP/3 and QUIC: Stream Reset, Not TCP RST
 
-HTTP/3 dùng QUIC trên UDP, nên không có TCP FIN/RST theo cách HTTP/1.1/HTTP/2 trên TCP.
+HTTP/3 uses QUIC over UDP, so it has no TCP FIN/RST like HTTP/1.1/HTTP/2 over TCP.
 
-- QUIC stream có thể **kết thúc bình thường** bằng tín hiệu end-of-stream tương ứng.
-- Một bên có thể gửi **RESET_STREAM** để chấm dứt việc gửi trên một stream, hoặc **STOP_SENDING** để yêu cầu bên kia ngừng gửi.
-- QUIC connection cũng có thể đóng hoặc hết idle timeout; một số stream có thể bị ảnh hưởng.
-- HTTP status vẫn nằm ở HTTP layer, không phải tên của QUIC frame/transport error.
+- A QUIC stream can **end normally** via the corresponding end-of-stream signal.
+- Either peer can send **`RESET_STREAM`** to terminate sending on a stream, or **`STOP_SENDING`** to ask the peer to stop sending.
+- A QUIC connection can also close or hit an idle timeout, affecting multiple streams.
+- HTTP statuses still live at the HTTP layer, not as QUIC frame/transport error names.
 
-Nếu client thấy một lỗi kiểu `QUIC stream reset`, đó **không tự chứng minh gateway trả `504`**. Phải xem response headers HTTP/3 có `:status` hay không và body đã hoàn chỉnh chưa.
+If a client sees an error like `QUIC stream reset`, that **does not prove the gateway returned `504`**. Check whether HTTP/3 response headers had a `:status` and whether the body completed.
 
-**HTTP/3 không dùng `Transfer-Encoding: chunked`**. Không mang bộ kiểm tra chunked của HTTP/1.1 sang parser frame HTTP/3.
+**HTTP/3 does not use `Transfer-Encoding: chunked`**. Never apply HTTP/1.1 chunked validators to HTTP/3 frame parsers.
 
-## 9. TLS đóng không đúng trình tự và dữ liệu bị cắt
+## 9. Improper TLS Closure and Truncated Data
 
-HTTPS trên TCP có thêm tầng TLS. TLS cung cấp bảo vệ bí mật/toàn vẹn cho dữ liệu **đã truyền**, nhưng không tự đảm bảo ứng dụng đã nhận **toàn bộ response định gửi** khi kết nối đứt.
+HTTPS over TCP adds a TLS layer. TLS protects confidentiality and integrity for data **that was transmitted**, yet does not by itself guarantee the application received **the entire intended response** if the connection breaks.
 
-Các tình huống:
+Scenarios:
 
-- **Đóng TLS bình thường:** có tín hiệu đóng theo giao thức và HTTP body framing cho biết message đã hoàn chỉnh hay chưa.
-- **TCP reset hoặc EOF bất ngờ khi vẫn đọc TLS:** thư viện có thể báo lỗi close/EOF/SSLException; điều này có thể dẫn tới response body thiếu.
-- **TLS alert lỗi:** có thể là sự cố protocol/certificate/record, không phải HTTP response status.
-- **TCP kết thúc trong lúc đang giải mã record TLS:** thư viện có thể không giải ra được toàn bộ nội dung cuối.
+- **Clean TLS close:** protocol close alert arrives, and HTTP body framing indicates whether the message is complete.
+- **Unexpected TCP reset or EOF while reading TLS:** library may throw a close/EOF/`SSLException`; this can leave the response body truncated.
+- **TLS error alert:** may be a protocol/certificate/record issue, not an HTTP response status.
+- **TCP ends mid-TLS-record:** the library cannot decrypt the final incomplete content.
 
-**Không xem `TLS handshake thành công` là bằng chứng response hoàn chỉnh.** Nó chỉ chứng minh kênh được thiết lập theo những thuộc tính bảo mật đã thỏa thuận. Cần tiếp tục kiểm tra HTTP framing, content coding và payload integrity.
+**Do not treat `TLS handshake succeeded` as proof of a complete response.** It only confirms the channel was established under negotiated security properties. You still must verify HTTP framing, content coding, and payload integrity.
 
-### Truncation attack và application framing
+### Truncation Attacks and Application Framing
 
-Việc ngắt kết nối trước khi gửi đủ nội dung có thể tạo rủi ro **truncation** nếu ứng dụng coi EOF là hoàn tất ngay cả khi dữ liệu lẽ ra còn tiếp. TLS và HTTP framing có cơ chế phát hiện ở những hoàn cảnh nhất định, nhưng application vẫn cần **độ dài mong đợi, checksum/validator, record terminator hoặc transactional format** khi tính đầy đủ mang ý nghĩa bảo mật/nghiệp vụ.
+Dropping a connection before finishing content creates a **truncation** risk if an application treats EOF as complete even when more data was expected. TLS and HTTP framing provide detection mechanisms under defined circumstances, yet applications still need **expected length, checksums/validators, record terminators, or transactional formats** when completeness matters for security or business integrity.
 
-Đối với một file tải về, chỉ “đọc được vài record TLS hợp lệ” không chứng minh file đã đến hết. Nếu không biết độ dài cuối cùng, cần kiểm tra theo **hợp đồng dữ liệu**.
+For a downloaded file, merely "reading several valid TLS records" does not prove the whole file arrived. If final length is unknown ahead of time, validate against the **data contract**.
 
-## 10. Content coding: gzip bị cắt có thể lỗi muộn
+## 10. Content Coding: Truncated Gzip May Fail Late
 
-Ví dụ server gửi JSON nén:
+Suppose the server sends compressed JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -282,38 +282,38 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 512
 
-[512 byte gzip của JSON]
+[512 gzipped bytes of JSON]
 ```
 
-Nếu chỉ nhận 300/512 byte, HTTP message **thiếu byte**. Thêm nữa, gzip có cấu trúc riêng: header, dữ liệu nén, trailer chứa CRC32 và ISIZE của dữ liệu giải nén (modulo 2^32). Dữ liệu gzip bị cắt/trailer thiếu có thể khiến bộ giải nén báo lỗi ngay cả khi một số JSON text đã được giải ra.
+If only 300/512 bytes arrive, the HTTP message is **missing bytes**. Moreover, gzip has its own format: header, compressed payload, and trailer holding CRC32 and ISIZE of uncompressed data (modulo $2^{32}$). A truncated gzip stream or missing trailer can make the decompressor error out even after some JSON text was already decoded.
 
-Phải phân biệt:
+Distinguish:
 
-| Tầng | Ví dụ lỗi | Kiểm tra |
+| Layer | Example error | Check |
 |---|---|---|
-| HTTP framing | Nhận 300/512 byte theo `Content-Length` | Phải coi response thiếu |
-| gzip/content coding | Luồng gzip hỏng hoặc thiếu trailer | Giải nén báo lỗi/checksum sai |
-| UTF-8/JSON parsing | Dữ liệu JSON giải ra thiếu dấu ngoặc cuối | Parse error |
-| Schema/business | Có JSON hợp cú pháp nhưng thiếu trường quan trọng | Validation error |
-| File integrity | Byte đã lưu không khớp checksum đáng tin cậy | Reject file |
+| HTTP framing | Received 300/512 bytes per `Content-Length` | Must treat response as incomplete |
+| gzip/content coding | Corrupt gzip stream or missing trailer | Decompressor reports error/checksum mismatch |
+| UTF-8/JSON parsing | Decompressed JSON missing closing brace | Parse error |
+| Schema/business | Syntactically valid JSON missing key fields | Validation error |
+| File integrity | Saved bytes fail trusted checksum | Reject file |
 
-**Một JSON parser có thể báo EOF trước khi báo lỗi gzip ở một số pipeline**, tùy thứ tự giải mã và cách thư viện phát hiện lỗi. Giữ lại nguyên nhân gốc nếu có; không kết luận luôn “JSON sai cú pháp do server” khi upstream đã reset kết nối.
+**A JSON parser can report EOF before a gzip error surfaces in some pipelines**, depending on decode order and how the library detects failures. Preserve the underlying cause where available; never jump straight to "server sent malformed JSON" when upstream reset the connection.
 
-### `Content-Length` đo byte dạng nào?
+### Which Bytes Does `Content-Length` Measure?
 
-Khi `Content-Encoding: gzip` và `Content-Length` áp dụng trên message, con số đo **byte của content đã nén**. JavaScript Fetch thường cung cấp body **đã được giải content coding** theo browser; số byte từ `response.body` có thể **không khớp** `Content-Length` vốn phản ánh dạng nén. Đừng tự so sánh hai số này rồi gán là truncated response mà không hiểu pipeline decoding.
+When `Content-Encoding: gzip` and `Content-Length` apply to a message, the number measures **bytes of the compressed content**. JavaScript Fetch usually exposes the body **already decoded from content coding** by the browser; byte counts read from `response.body` may **not match** `Content-Length` reflecting the compressed representation. Never compare those two numbers directly and falsely report a truncated response without understanding the decoding pipeline.
 
-Tương tự, body text có ký tự UTF-8 nhiều byte: `String.length` không phải số byte trên wire.
+Likewise, text bodies with multi-byte UTF-8 characters: `String.length` is not the byte count on the wire.
 
-## 11. “Không hoàn chỉnh” khác “không hợp lệ” và “không có body”
+## 11. "Incomplete" Differs from "Invalid" and "No Body"
 
-Ba khái niệm thường bị đánh đồng:
+Three concepts frequently conflated:
 
-1. **Incomplete message:** chưa nhận đủ HTTP body theo framing hoặc stream kết thúc bất thường.
-2. **Complete HTTP body but invalid representation:** đã nhận đủ byte HTTP, nhưng JSON sai cú pháp, gzip hỏng, file không khớp checksum hoặc schema không phù hợp.
-3. **Body absent by design:** response như `204`, `304` hoặc HEAD không cần body.
+1. **Incomplete message:** full HTTP body per framing did not arrive, or the stream ended abnormally.
+2. **Complete HTTP body but invalid representation:** all HTTP bytes arrived, yet JSON is malformed, gzip is corrupt, file fails checksum, or schema fails validation.
+3. **Body absent by design:** responses like `204`, `304`, or `HEAD` need no body.
 
-Ví dụ complete HTTP body nhưng JSON sai:
+Example of a complete HTTP body with invalid JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -323,73 +323,73 @@ Content-Length: 5
 hello
 ```
 
-`hello` đúng 5 byte ASCII và hoàn chỉnh về **HTTP framing**, nhưng **không phải JSON hợp lệ**. Đó là lỗi representation/parser, không nhất thiết là lỗi transport.
+`hello` is exactly 5 ASCII bytes and complete at the **HTTP framing** layer, yet **not valid JSON**. That is a representation/parser error, not necessarily a transport error.
 
-Ví dụ body không có theo HTTP semantics:
+Example of no body per HTTP semantics:
 
 ```http
 HTTP/1.1 204 No Content
 
 ```
 
-Một client gọi `response.json()` trên `204` và nhận lỗi vì body trống không nên kết luận “connection reset”. Cần xử lý **status/method** trước khi quyết định có body để parse.
+A client calling `response.json()` on `204` and failing on an empty body should not conclude "connection reset." Inspect **status/method** before deciding whether a body exists to parse.
 
 ### Cache `304 Not Modified`
 
-`304` không gửi body representation mới. Nếu cache đang giữ response hợp lệ, client/cache tái sử dụng representation đã lưu theo quy tắc HTTP caching. Không cố chờ một JSON body cho `304` đến khi read timeout.
+`304` sends no new body representation. When the cache holds a valid response, the client/cache reuses the stored representation per HTTP caching rules. Never wait on a JSON body for `304` until read timeout.
 
-### Trường hợp có `206 Partial Content`
+### Case of `206 Partial Content`
 
-`206` có thể **hoàn chỉnh đối với range được yêu cầu**, dù chỉ chứa một phần tài nguyên toàn bộ. `Incomplete` ở đây nghĩa là chưa nhận đủ **range/body đã được hứa**, không phải chưa tải toàn bộ file gốc nếu chỉ yêu cầu một phần.
+`206` can be **complete for the requested range**, even though it contains only part of the full resource. `Incomplete` here means not receiving all of the **promised range/body**, not failing to download the whole original file when only a slice was requested.
 
-## 12. Proxy/gateway có thể che lỗi upstream thành lỗi downstream
+## 12. Proxies/Gateways Can Mask Upstream Errors as Downstream Errors
 
-Xét:
+Consider:
 
 ```text
 Browser ── HTTPS ──> Gateway ── HTTPS ──> Origin
          hop A                    hop B
 ```
 
-Origin có thể:
+Origin may:
 
-- Reset connection với gateway trước response;
-- Trả `200` rồi ngắt body giữa chừng;
-- Chậm hơn `proxy_read_timeout` của gateway;
-- Gửi chunk framing không hợp lệ;
-- Đóng sau khi body đã hoàn chỉnh (bình thường).
+- Reset the connection to the gateway before responding;
+- Return `200` and then cut off the body mid-stream;
+- Exceed the gateway's `proxy_read_timeout`;
+- Send invalid chunk framing;
+- Close cleanly after the full body finishes (normal).
 
-Gateway có thể phản ứng khác nhau:
+The gateway may react differently:
 
-| Tình huống tại gateway | Phía browser có thể thấy |
+| Situation at gateway | What the browser may see |
 |---|---|
-| Upstream thất bại **trước khi gateway gửi response headers** | Gateway có thể tạo `502`, `503` hoặc `504` tùy loại lỗi và policy |
-| Upstream trả response `500` hợp lệ | Gateway có thể chuyển `500` nguyên trạng |
-| Gateway đã gửi `200` và một phần body rồi upstream reset | Browser có thể thấy `200` **kèm stream/body error**, không đổi thành `502`/`504` |
-| Browser hủy trước khi gateway trả xong | Gateway có thể log client disconnect/phi chuẩn `499`, downstream ghi thất bại |
-| Proxy buffered trọn response trước khi gửi | Có cơ hội phát hiện upstream body thiếu **trước khi** gửi response tới browser, tùy cấu hình |
+| Upstream fails **before gateway sends response headers** | Gateway may emit `502`, `503`, or `504` depending on failure and policy |
+| Upstream returns valid `500` response | Gateway may forward `500` as-is |
+| Gateway already sent `200` and part of body, then upstream resets | Browser may see `200` **plus a stream/body error**, not switched to `502`/`504` |
+| Browser cancels before gateway finishes sending | Gateway may log client disconnect / non-standard `499`, downstream write failure |
+| Proxy buffered full response before sending | Has a chance to detect incomplete upstream body **before** sending to browser, depending on config |
 
-`504 Gateway Timeout` mô tả gateway **không nhận upstream response đúng hạn**; `502 Bad Gateway` mô tả gateway nhận response không hợp lệ từ upstream. Hệ thống thực tế có thể ánh xạ lỗi transport thành các status khác nhau, nên **không thể suy chính xác nguyên nhân từ status một mình**.
+`504 Gateway Timeout` indicates the gateway **did not receive a timely upstream response**; `502 Bad Gateway` indicates the gateway received an invalid upstream response. Real systems map transport errors into various statuses, so **you cannot deduce the exact cause from status alone**.
 
-### Buffering và streaming làm khác kết quả
+### Buffering vs. Streaming Changes the Outcome
 
-- **Response buffering bật:** proxy có thể nhận/giữ nhiều byte upstream trước khi gửi xuống client. Nếu phát hiện lỗi sớm, proxy có thể trả response lỗi thay vì chuyển partial content.
-- **Response streaming không buffer:** proxy có thể chuyển status `200` và byte sớm xuống client. Sau đó upstream đứt thì không thể quay lại thay status; downstream nhận stream bị cắt.
-- **Client đọc chậm/backpressure:** proxy có thể gặp lỗi ghi xuống browser dù upstream đã gửi hoàn chỉnh; đó là lỗi ở **chiều downstream**, không nhất thiết origin hỏng.
+- **Response buffering enabled:** the proxy can read/hold many upstream bytes before sending to the client. Detecting an early error lets the proxy return an error response instead of forwarding partial content.
+- **Unbuffered response streaming:** the proxy may forward `200` and early bytes right away to the client. If upstream drops afterward, it cannot roll back the status; downstream gets a truncated stream.
+- **Slow client reads/backpressure:** the proxy may fail writing down to the browser even when upstream sent everything cleanly; that is a **downstream-direction** error, not necessarily an origin crash.
 
-**Không gán mọi reset của client cho backend.** Log phải có hop, chiều gửi/nhận, byte đã truyền và thời gian cụ thể.
+**Do not blame every client reset on the backend.** Logs must capture hop, send/receive direction, bytes transferred, and exact timing.
 
-## 13. Java HttpClient: đọc hết body và phân biệt status với lỗi I/O
+## 13. Java HttpClient: Reading the Full Body and Separating Status from I/O Errors
 
-Với Java 11+, `java.net.http.HttpClient` dùng `HttpResponse.BodyHandler` để quyết định cách nhận body. Cần phân biệt:
+In Java 11+, `java.net.http.HttpClient` uses `HttpResponse.BodyHandler` to determine how the body is received. Distinguish:
 
-- `HttpResponse.statusCode()` là **status nhận từ HTTP response**, nếu đã có response.
-- `BodyHandlers.ofByteArray()` thu body vào bộ nhớ; thích hợp cho representation **nhỏ, hữu hạn và có giới hạn kích thước**.
-- `BodyHandlers.ofInputStream()` có thể trả `HttpResponse<InputStream>` khi body vẫn cần được tiêu thụ. Việc caller đã nhận `HttpResponse` **không có nghĩa body đã đọc đủ**.
-- `IOException`/`HttpTimeoutException` có thể xảy ra do kết nối, reset, truncated message hoặc read timeout theo semantics thư viện; phải đọc cause/stage.
-- `HttpRequest.timeout(Duration)` giới hạn một request theo API, **không tự tạo deadline chung cho việc retry, parse hay thao tác ngoài HTTP**.
+- `HttpResponse.statusCode()` is the **HTTP response status**, if a response arrived.
+- `BodyHandlers.ofByteArray()` buffers the body in memory; suitable for **small, finite, size-bounded** representations.
+- `BodyHandlers.ofInputStream()` can return `HttpResponse<InputStream>` while the body still needs to be consumed. Receiving `HttpResponse` **does not mean the full body was read**.
+- `IOException`/`HttpTimeoutException` can occur from connect, reset, truncated messages, or read timeouts per library semantics; inspect cause/stage.
+- `HttpRequest.timeout(Duration)` limits one request per API, **not automatically creating a shared deadline for retries, parsing, or post-HTTP work**.
 
-Ví dụ đơn giản với Java 17:
+Simple Java 17 example:
 
 ```java
 import java.io.IOException;
@@ -434,13 +434,13 @@ public final class ReadCompleteResponse {
                 throw new IOException("Response too large");
             }
 
-            // Chỉ giải thành UTF-8 sau khi HTTP client đã nhận body.
+            // Decode to UTF-8 only after HTTP client received body.
             String json = new String(
                 body, java.nio.charset.StandardCharsets.UTF_8
             );
             System.out.println(json);
 
-            // Production: parse JSON đúng thư viện và validate schema.
+            // Production: parse JSON with a proper library and validate schema.
         } catch (HttpTimeoutException e) {
             System.err.println(
                 "Timed out; outcome may be uncertain: " +
@@ -456,11 +456,11 @@ public final class ReadCompleteResponse {
 }
 ```
 
-**Giới hạn của ví dụ:** `ofByteArray()` có thể **đã nạp toàn bộ body vào RAM trước khi kiểm tra `body.length`**. Vì vậy kiểm tra sau đó **không phải bảo vệ bộ nhớ trước một response rất lớn**. Với dữ liệu không tin cậy, dùng body subscriber/stream có giới hạn byte ngay trong lúc đọc, giới hạn server/proxy và deadline phù hợp.
+**Limitation of this example:** `ofByteArray()` can **already have loaded the entire body into RAM before `body.length` is checked**. Thus a post-check **does not protect memory against an oversized response**. For untrusted data, use a streaming subscriber/stream enforcing byte limits while reading, along with server/proxy limits and proper deadlines.
 
-`api.example.test` là host minh họa; cần thay bằng endpoint do bạn kiểm soát. Tùy thư viện và transport, một response bị cắt có thể khiến `send()` ném lỗi trước khi trả `HttpResponse`; không giả định ứng dụng **luôn** nhận được status khi body lỗi.
+`api.example.test` is an illustrative host; replace it with an endpoint you control. Depending on library and transport, a truncated response can make `send()` throw before returning `HttpResponse`; do not assume the app **always** gets a status when the body fails.
 
-### Nhận stream chưa hoàn tất
+### Receiving an Incomplete Stream
 
 ```java
 HttpResponse<java.io.InputStream> response = client.send(
@@ -481,20 +481,20 @@ try (java.io.InputStream stream = response.body()) {
         // Process bytes incrementally, do not parse partial JSON as final.
     }
 
-    // Chỉ tới đây mới nên xem vòng đọc đã thấy EOF.
-    // HTTP library còn chịu trách nhiệm xác minh framing.
+    // Only here has the read loop observed EOF.
+    // The HTTP library is also responsible for verifying framing.
 }
 ```
 
-Việc `read()` trả `-1` chỉ kết thúc **InputStream** theo contract của thư viện; mức đảm bảo phát hiện body thiếu phụ thuộc HTTP framing và implementation. Với response close-delimited không có độ dài/validator, **EOF tự nó không luôn chứng minh dữ liệu đầy đủ**.
+`read()` returning `-1` only ends the **`InputStream`** per library contract; how strictly missing bodies are caught depends on HTTP framing and implementation. For close-delimited responses with no declared length or validator, **EOF alone does not always prove complete data**.
 
-Cần quản lý **idle timeout, overall deadline và hủy stream** ngoài phần code nếu yêu cầu giới hạn thời gian tới khi toàn body được xử lý. Nếu caller bỏ đọc sớm, luôn đóng stream để giải phóng tài nguyên theo semantics library.
+Manage **idle timeout, overall deadline, and stream cancellation** outside this loop if total time through body processing must be bounded. If the caller abandons reading early, always close the stream to free resources per library semantics.
 
-## 14. Tạo response bị cắt trong môi trường thử nghiệm Java
+## 14. Creating a Truncated Response in a Java Test Environment
 
-Để hiểu `Content-Length` mismatch mà không phải tác động vào production, có thể dựng một **HTTP/1.1 TCP server local** chỉ chạy trên loopback, cố tình công bố **100 byte** nhưng thực tế gửi **5 byte** rồi đóng socket.
+To understand `Content-Length` mismatches without affecting production, you can stand up a **local HTTP/1.1 TCP server** bound strictly to loopback that declares **100 bytes** yet actually sends **5 bytes** and closes the socket.
 
-Lưu mã dưới đây thành `TruncatedResponseDemo.java` và chạy với JDK 17+ trên máy thử nghiệm:
+Save as `TruncatedResponseDemo.java` and run with JDK 17+ on a test machine:
 
 ```java
 import java.io.InputStream;
@@ -519,7 +519,7 @@ public class TruncatedResponseDemo {
                 socket.setSoTimeout(3000);
                 InputStream input = socket.getInputStream();
 
-                // Đọc tới CRLF CRLF, giới hạn 8192 byte headers.
+                // Read until CRLF CRLF, capped at 8192 header bytes.
                 int[] last = new int[4];
                 int readCount = 0;
                 int ch;
@@ -558,23 +558,23 @@ public class TruncatedResponseDemo {
                 );
                 output.flush();
 
-                // Đóng socket bình thường (FIN), không gửi đủ
-                // 100 byte đã công bố. Body thiếu 95 byte.
+                // Normal socket close (FIN), without sending all
+                // 100 declared bytes. Body is 95 bytes short.
             }
         }
     }
 }
 ```
 
-**Đây là chương trình tạo response lỗi có chủ đích**, không phải ví dụ cách triển khai HTTP server production. Nó chỉ nhận một kết nối test, không parse đầy đủ request HTTP và không cho phép dùng trên mạng công cộng.
+**This program intentionally produces a broken response**, not an example of how to build a production HTTP server. It accepts only one test connection, does not parse full HTTP requests, and must not be exposed on public networks.
 
-Chạy:
+Run:
 
 ```bash
 java TruncatedResponseDemo.java
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl --include \
@@ -583,18 +583,18 @@ curl --include \
   'http://127.0.0.1:8097/demo'
 ```
 
-Kỳ vọng điển hình:
+Typical expectations:
 
-- HTTP status đã gửi là **200**.
-- Body gửi thực tế chỉ **5 byte** (`hello`), thiếu **95 byte** so với `Content-Length: 100`.
-- Nhiều phiên bản curl báo **exit code 18** (*partial file/transfer*) khi nhận EOF trước byte count đã công bố.
-- Chương trình Java HTTP client có thể báo **IOException** hoặc lỗi dạng incomplete response thay vì trả body 5 byte như kết quả hoàn chỉnh.
+- Sent HTTP status is **200**.
+- Actual body sent is only **5 bytes** (`hello`), **95 bytes short** of `Content-Length: 100`.
+- Many curl versions report **exit code 18** (*partial file/transfer*) upon hitting EOF before the declared byte count.
+- A Java HTTP client can throw **`IOException`** or an incomplete-response error rather than returning the 5-byte body as a complete result.
 
-**Quan trọng:** chương trình đóng TCP bằng cách thông thường; không cần tạo một gói TCP RST để chứng minh **message vẫn incomplete dù connection đóng “bình thường”**. Nếu muốn kiểm thử một RST thực sự, phải dùng môi trường network-test với công cụ/OS phù hợp và quan sát packet trace, vì cách đóng socket không bảo đảm loại packet giống nhau trên mọi hệ điều hành.
+**Important:** the program closes TCP normally; no TCP RST packet is needed to prove **a message is still incomplete even on a "clean" connection close**. To test an actual RST, use a network-test environment with appropriate OS/tools and packet traces, since socket close options do not guarantee identical packet types across OSes.
 
-## 15. JavaScript Fetch: nhận `Response` rồi mới lỗi khi đọc body
+## 15. JavaScript Fetch: Receiving `Response` and Failing Later While Reading Body
 
-Trong trình duyệt, `fetch()` thường resolve `Response` sau khi response headers có thể được xử lý; body có thể vẫn đang tải. Nếu body thiếu hoặc stream bị reset, `response.arrayBuffer()`, `response.text()`, `response.json()` hoặc `ReadableStreamDefaultReader.read()` có thể reject.
+In browsers, `fetch()` typically resolves `Response` as soon as response headers can be processed; the body may still be downloading. If the body is incomplete or the stream resets, `response.arrayBuffer()`, `response.text()`, `response.json()`, or `ReadableStreamDefaultReader.read()` can reject.
 
 ```javascript
 async function loadDocument(url) {
@@ -610,7 +610,7 @@ async function loadDocument(url) {
       signal
     });
   } catch (error) {
-    // Chưa nhận Response để đọc; có thể là network/abort/CORS.
+    // No usable Response received; could be network/abort/CORS.
     throw new Error("Request failed before usable response", {
       cause: error
     });
@@ -620,7 +620,7 @@ async function loadDocument(url) {
     throw new Error("HTTP " + response.status);
   }
 
-  // Quan trọng: promise đọc body có thể fail sau status 200.
+  // Important: body-reading promise can fail after status 200.
   try {
     const body = await response.arrayBuffer();
     return body;
@@ -634,11 +634,11 @@ async function loadDocument(url) {
 }
 ```
 
-**Không nên coi `response.ok === true` là đủ để cập nhật UI thành “Tải xong”.** Chỉ sau khi body read hoàn tất **và** qua kiểm tra integrity/schema cần thiết mới nên công bố file/dữ liệu cho người dùng.
+**Do not treat `response.ok === true` as enough to update the UI to "Download complete."** Only after body reading finishes **and** required integrity/schema checks pass should the file/data be published to the user.
 
-### Streaming có giới hạn byte
+### Streaming with a Byte Limit
 
-Nếu body lớn hoặc không tin cậy, đừng gọi `arrayBuffer()` không giới hạn. Dùng `response.body.getReader()` và kiểm soát từng chunk:
+If the body is large or untrusted, do not call `arrayBuffer()` unboundedly. Use `response.body.getReader()` and check each chunk:
 
 ```javascript
 async function readSmallBinary(url, expectedSha256Hex) {
@@ -680,7 +680,7 @@ async function readSmallBinary(url, expectedSha256Hex) {
     offset += chunk.byteLength;
   }
 
-  // SHA-256 cần nguồn expected hash đáng tin cậy độc lập.
+  // SHA-256 needs an independently trusted expected hash source.
   const digest = await crypto.subtle.digest("SHA-256", result);
   const actualHex = [...new Uint8Array(digest)]
     .map(b => b.toString(16).padStart(2, "0"))
@@ -693,17 +693,17 @@ async function readSmallBinary(url, expectedSha256Hex) {
 }
 ```
 
-Ví dụ giới hạn tối đa **1 MiB** ở phần **data stream đọc bởi Fetch**, rồi kiểm tra SHA-256 với hash **đã biết từ một nguồn đáng tin cậy**. Nó cần môi trường hỗ trợ Web Crypto và `ReadableStream`.
+This example caps the **data stream read by Fetch** at **1 MiB** and verifies SHA-256 against a **known hash from a trusted source**. It requires Web Crypto and `ReadableStream` support.
 
-**Cảnh báo về giải nén:** Browser Fetch thường cung cấp byte body đã giải content coding. Header `Content-Length` có thể mô tả byte representation **đã nén** trên mạng. Vì vậy **không lấy `response.headers.get("Content-Length")` so trực tiếp với `total`** nếu chưa làm rõ dạng byte của cả hai. So sánh hash cũng phải dùng **cùng representation** đã định nghĩa trong manifest.
+**Decompression warning:** Browser Fetch normally supplies body bytes already decoded from content coding. The `Content-Length` header can describe the **compressed** representation bytes on the network. Therefore **do not compare `response.headers.get("Content-Length")` directly with `total`** without clarifying which byte representation both represent. Hash comparisons must likewise use the **same representation** defined in the manifest.
 
-Ví dụ trên đợi hết body trước `crypto.subtle.digest`; việc tính hash **không được tự hủy chỉ vì timeout của Fetch hết hạn sau khi body đã đọc xong**. Nếu deadline nghiệp vụ bao gồm cả hash/validation, cần kiểm soát elapsed/cancellation ở tầng ứng dụng.
+The example awaits the full body before `crypto.subtle.digest`; computing the hash **is not automatically cancelled if Fetch's timeout expires after the body finishes reading**. If the business deadline includes hashing/validation, manage elapsed time and cancellation at the application layer.
 
-## 16. `curl`: tách HTTP status, exit code và số byte
+## 16. `curl`: Separating HTTP Status, Exit Code, and Byte Count
 
-`curl` có thể hoàn thành phần response headers và biết status `200`, nhưng **vẫn thất bại khi tải body**.
+`curl` can finish reading response headers and learn status `200`, yet **still fail downloading the body**.
 
-Lệnh minh họa trên Bash/POSIX:
+Illustrative Bash/POSIX command:
 
 ```bash
 curl --silent --show-error \
@@ -714,36 +714,36 @@ curl --silent --show-error \
   'https://files.example.test/reports/42'
 ```
 
-URL `files.example.test` chỉ là địa chỉ minh họa; thay bằng endpoint do bạn kiểm soát.
+`files.example.test` is an illustrative address; replace it with an endpoint you control.
 
-| Tín hiệu `curl` | Ý nghĩa thường gặp |
+| `curl` signal | Common meaning |
 |---|---|
-| `http=200 exit=0` | Transfer hoàn tất theo curl; vẫn cần validate file/hash theo hợp đồng |
-| `http=200 exit=18` | Có thể **partial file/transfer**, ví dụ body ngắn hơn `Content-Length` |
-| `http=200 exit=56` | Có thể lỗi khi nhận dữ liệu network |
-| `http=000 exit=7` | Kết nối thất bại trước khi có status HTTP phù hợp |
-| `http=000 exit=28` | Timeout trước khi có status phù hợp |
-| `http=200 exit=28` | Có thể đã nhận headers 200, sau đó timeout body |
-| `http=504 exit=0` | HTTP response 504 đã nhận, curl không tự coi 5xx là command failure mặc định |
-| `http=504 exit=22` | Có HTTP 504 và dùng tùy chọn fail-on-HTTP-status tương ứng |
+| `http=200 exit=0` | Transfer completed per curl; still validate file/hash per contract |
+| `http=200 exit=18` | Likely **partial file/transfer**, e.g., body shorter than `Content-Length` |
+| `http=200 exit=56` | Likely failure receiving network data |
+| `http=000 exit=7` | Connection failed before an applicable HTTP status |
+| `http=000 exit=28` | Timed out before an applicable status |
+| `http=200 exit=28` | Likely received 200 headers, then timed out on body |
+| `http=504 exit=0` | HTTP 504 response received; curl does not treat 5xx as command failure by default |
+| `http=504 exit=22` | HTTP 504 received with fail-on-HTTP-status option enabled |
 
-Curl **exit code không phải HTTP status**. Mã `000` là cách curl hiển thị khi không có mã HTTP phù hợp, không phải `HTTP 000`.
+Curl **exit codes are not HTTP statuses**. `000` is curl's display when no applicable HTTP code exists, not `HTTP 000`.
 
-### Lưu body vào file không tự có nghĩa đã hoàn chỉnh
+### Saving a Body to a File Does Not Mean It Is Complete
 
-Nếu lệnh bị lỗi giữa chừng, `report.part` có thể vẫn tồn tại với byte tải dở. Đừng đổi tên nó thành `report.pdf` hoặc đánh dấu tác vụ tải thành công chỉ vì file hiện diện trên đĩa.
+If the command fails mid-way, `report.part` may still exist on disk with partial bytes. Do not rename it to `report.pdf` or mark the download successful merely because a file exists on disk.
 
-Một luồng an toàn hơn:
+A safer flow:
 
-1. Lưu vào file có đuôi tạm `.part`.
-2. Kiểm tra **exit code của công cụ** và **HTTP status mong đợi**.
-3. Kiểm tra **Content-Type**, độ dài/range/validator nếu hợp đồng yêu cầu.
-4. Xác minh **checksum/hash lấy từ nguồn tin cậy** khi cần integrity.
-5. Chỉ sau tất cả bước kiểm tra mới **đưa file vào đường dẫn chính thức**.
+1. Write to a temporary `.part` file.
+2. Check the **tool exit code** and **expected HTTP status**.
+3. Check **`Content-Type`**, length/range/validators if required by the contract.
+4. Verify **checksum/hash from a trusted source** when integrity matters.
+5. Only after all checks pass, **move the file to its final path**.
 
-Dùng `--fail-with-body` khi muốn curl báo exit code nonzero cho HTTP 4xx/5xx mà vẫn giữ body lỗi. Nhưng tùy chọn này **không phát hiện mọi dạng incomplete response**: hãy kết hợp lỗi truyền tải và kiểm tra integrity ứng dụng.
+Use `--fail-with-body` when you want curl to return a non-zero exit code on HTTP 4xx/5xx while retaining the error body. However, that option **does not catch all incomplete responses**: combine it with transport error handling and application integrity checks.
 
-### Đo giai đoạn
+### Measuring Phases
 
 ```bash
 curl -sS -o /dev/null \
@@ -751,13 +751,13 @@ curl -sS -o /dev/null \
   'https://files.example.test/reports/42'
 ```
 
-`time_starttransfer` và `time_total` là mốc tích lũy từ đầu transfer. Nếu TTFB nhanh nhưng total kéo dài hoặc có lỗi sau headers, ưu tiên điều tra **body download/streaming/connection**; không chỉ tăng timeout xử lý DB ở server.
+`time_starttransfer` and `time_total` are cumulative timestamps from transfer start. If TTFB is fast yet total drags out or fails after headers, focus on **body download/streaming/connection** rather than blindly raising server DB timeouts.
 
-## 17. Tải tiếp file bằng `Range`: phải kiểm tra validator
+## 17. Resuming Downloads with `Range`: Always Verify the Validator
 
-Khi một file tải được 400 byte trong tổng 1.000 byte rồi ngắt, client có thể muốn tải tiếp thay vì tải lại từ đầu. Với **GET** tới tài nguyên hỗ trợ byte range, HTTP có `Range` và `206 Partial Content`. Tuy nhiên, **không ghép hai lần tải nếu không xác nhận chúng thuộc cùng phiên bản representation**.
+When a file downloads 400 of 1,000 bytes and drops, the client may want to resume rather than re-download from byte 0. For **`GET`** against resources supporting byte ranges, HTTP provides `Range` and `206 Partial Content`. However, **never stitch two downloads together without verifying they belong to the same representation version**.
 
-Giả sử manifest/server cho biết tài nguyên ban đầu có **strong ETag** `"v7"` và kích thước 1.000 byte. Client đã lưu 400 byte đầu của đúng representation đó, có thể gửi:
+Suppose the manifest/server indicates the original resource has **strong ETag** `"v7"` and size 1,000 bytes. Having saved the first 400 bytes of that exact representation, the client can send:
 
 ```http
 GET /reports/42 HTTP/1.1
@@ -767,7 +767,7 @@ If-Range: "v7"
 Accept-Encoding: identity
 ```
 
-Nếu representation vẫn phù hợp validator, server có thể trả:
+If the representation still matches the validator, the server may return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -776,83 +776,83 @@ Content-Range: bytes 400-999/1000
 Content-Length: 600
 ETag: "v7"
 
-[600 byte còn lại của cùng representation]
+[remaining 600 bytes of the same representation]
 ```
 
-Trước khi ghép, client cần kiểm tra:
+Before appending, the client must verify:
 
-- Status thật là **`206`**, không phải `200`.
-- `Content-Range` bắt đầu tại byte **400**, kết thúc **999** và tổng là **1000** theo hợp đồng.
-- Đã nhận đủ **600 byte** của range mới.
-- Representation không đổi: dùng **strong ETag** hoặc validator được hợp đồng cho phép; `If-Range` thường yêu cầu strong validator phù hợp.
-- Encoding/byte representation giống nhau giữa phần cũ và mới.
-- Có hash tổng từ nguồn tin cậy thì kiểm tra sau khi ghép.
+- Actual status is **`206`**, not `200`.
+- `Content-Range` starts at byte **400**, ends at **999**, with total **1000** per contract.
+- All **600 bytes** of the new range arrived.
+- The representation has not changed: use a **strong ETag** or contract-allowed validator; `If-Range` normally requires an appropriate strong validator.
+- Encoding/byte representation matches between old and new parts.
+- If a trusted total hash exists, verify it after assembly.
 
-### Nếu server trả `200 OK` thì sao?
+### What If the Server Returns `200 OK`?
 
-Server có thể **không hỗ trợ Range**, bỏ qua Range, hoặc `If-Range` không còn khớp nên gửi **toàn bộ representation mới** với `200 OK`. Khi đó client **không được append body `200` vào file cũ**; phải bắt đầu lại/tạo file mới để tránh trộn hai phiên bản.
+The server may **not support Range**, may ignore Range, or `If-Range` no longer matched so it sends the **entire new representation** with `200 OK`. In that case, the client **must not append the `200` body to the old file**; restart/write a fresh file to avoid mixing two versions.
 
-### Nếu server trả `416 Range Not Satisfiable`?
+### What If the Server Returns `416 Range Not Satisfiable`?
 
-`416` có thể xuất hiện nếu range không hợp lệ hoặc ngoài độ dài representation hiện tại. Cần kiểm tra `Content-Range` và metadata hiện tại, không tự diễn giải rằng file cũ đã tải hoàn chỉnh.
+`416` can appear if the range is invalid or outside the current representation's length. Inspect `Content-Range` and current metadata rather than assuming the old partial file is already complete.
 
-### Content coding ảnh hưởng Range
+### Content Coding Affects Ranges
 
-Byte ranges áp dụng cho **selected representation**, gồm content coding nếu có. Với response gzip và body tự động giải nén, số byte “đã nhận” của ứng dụng có thể không khớp offset của representation đã encode. Để resume an toàn, phải thống nhất **byte representation và coding**. Trong ví dụ tải file thường chọn `Accept-Encoding: identity` và giữ hợp đồng nhất quán, nhưng server vẫn có thể thay đổi representation hoặc bỏ qua preference; luôn kiểm tra response thực tế.
+Byte ranges apply to the **selected representation**, including content coding if present. With gzipped responses and automatic decompression, the application's "received bytes" count may not match offsets in the encoded representation. To resume safely, agree on **byte representation and coding**. File-download examples often request `Accept-Encoding: identity` and keep a consistent contract, though servers can still switch representations or ignore preferences; always verify the actual response.
 
-### `curl -C -` có đủ an toàn không?
+### Is `curl -C -` Safe Enough?
 
-Curl có hỗ trợ tiếp tục tải bằng `-C -` khi server hỗ trợ. Nhưng **lệnh resume tự động không thay thế bước xác minh validator/Content-Range và file integrity**. Đừng append vô điều kiện khi file trên server có thể đã thay đổi.
+Curl supports resuming via `-C -` when the server supports it. However, **automatic resume flags do not replace checking validators/`Content-Range` and file integrity**. Never append unconditionally when the file on the server could have changed.
 
-## 18. File integrity: đủ byte chưa chắc đúng dữ liệu
+## 18. File Integrity: Receiving Enough Bytes Does Not Guarantee Valid Data
 
-Có ít nhất ba mức xác minh:
+There are at least three levels of verification:
 
-| Mức | Kiểm tra | Giới hạn |
+| Level | Checks | Limitation |
 |---|---|---|
-| **HTTP message completeness** | Framing, `Content-Length`/chunked/end-of-stream hợp lệ | Không chứng minh representation đúng nội dung mong đợi |
-| **Representation validity** | PDF parser, JSON parser/schema, gzip trailer/checksum | Có thể hợp cú pháp nhưng sai phiên bản/nội dung |
-| **Content integrity/authenticity theo hợp đồng** | Hash/chữ ký số/ETag + nguồn tin cậy phù hợp | Hash chỉ đáng tin khi chính giá trị kỳ vọng được xác thực |
+| **HTTP message completeness** | Valid framing, `Content-Length`/chunked/end-of-stream | Does not prove representation contains expected content |
+| **Representation validity** | PDF parser, JSON parser/schema, gzip trailer/checksum | Can be syntactically valid yet wrong version/content |
+| **Content integrity/authenticity per contract** | Hash/digital signature/ETag + appropriate trusted source | Hash is only trustworthy if the expected value itself is authenticated |
 
-Nếu máy chủ gửi đủ 1.000 byte **nhưng đó là file phiên bản khác**, HTTP framing vẫn hoàn chỉnh. Cần validator/manifest/hash để phát hiện sai nội dung theo nghiệp vụ.
+If the server sends a full 1,000 bytes **of a different version of the file**, HTTP framing is still complete. You need validators/manifests/hashes to detect content mismatches for business correctness.
 
-### Hash phải đến từ nguồn đáng tin cậy
+### Hashes Must Come from a Trusted Source
 
-Nếu ứng dụng tải file và **cùng một kênh không đáng tin** cung cấp cả file lẫn hash giả, so khớp hash không chứng minh dữ liệu chính xác theo nguồn dự định. Hash chống biến đổi ngẫu nhiên và kiểm tra nhất quán khi **giá trị hash được bảo vệ bởi hợp đồng/nguồn tin cậy**; yêu cầu xác thực nguồn mạnh hơn có thể cần chữ ký số/hệ thống cấp phát manifest an toàn.
+If an app downloads a file and the **same untrusted channel** supplies both a tampered file and a fake hash, matching the hash proves nothing against tampering. Hashes guard against accidental corruption and verify consistency when the **expected hash is protected by a trusted contract/source**; stronger origin authenticity may require digital signatures or secure manifest distribution.
 
-### Không công bố file nửa chừng
+### Never Publish Half-Downloaded Files
 
-Tốt nhất lưu vào file tạm:
+Best practice is writing to a temporary file:
 
 ```text
-report.pdf.part  ← đang tải, có thể không hoàn chỉnh
+report.pdf.part  ← downloading, may be incomplete
        │
-       ├─ HTTP status đúng?
-       ├─ Framing/end-of-stream đúng?
-       ├─ Content-Type và size hợp lệ?
-       ├─ Hash/validator đúng?
-       └─ YES → rename/commit thành report.pdf
+       ├─ HTTP status right?
+       ├─ Framing/end-of-stream right?
+       ├─ Content-Type and size valid?
+       ├─ Hash/validator right?
+       └─ YES → rename/commit as report.pdf
 ```
 
-Với hệ thống lưu trữ và database, có thể cần **atomic move/transactional state** để tránh người đọc thấy file dở. Đừng cập nhật trạng thái `COMPLETED` trước khi xác minh nội dung.
+With storage systems and databases, an **atomic move/transactional state** may be needed so readers never observe partial files. Never update state to `COMPLETED` before verifying content.
 
-## 19. Retry, redirect và kết quả POST không chắc chắn
+## 19. Retries, Redirects, and Uncertain POST Outcomes
 
-Một response bị cắt có thể là lỗi tạm thời, nhưng retry không phải lúc nào cũng an toàn.
+A truncated response can be a transient error, yet retrying is not always safe.
 
-### Với GET và HEAD
+### For GET and HEAD
 
-GET/HEAD có ngữ nghĩa **safe/idempotent**, nên retry có thể hợp lý khi lỗi transport tạm thời và còn ngân sách. Tuy nhiên:
+GET/HEAD carry **safe/idempotent** semantics, so retrying on transient transport errors while budget remains can make sense. Still:
 
-- Giới hạn số attempt, backoff/jitter và rate limit để tránh retry storm.
-- Xác minh file/representation khi tải lại hoặc resume.
-- Tính cả **redirect, DNS/TLS mới, body transfer** vào overall deadline.
-- Không trộn byte từ các response khác phiên bản.
-- Cache/conditional requests như `304` và `If-None-Match` cần xử lý đúng semantics.
+- Bound attempts, apply backoff/jitter, and rate-limit to avoid retry storms.
+- Verify file/representation when re-downloading or resuming.
+- Count **redirects, fresh DNS/TLS, and body transfer** inside the overall deadline.
+- Never mix bytes from different representation versions.
+- Handle caching/conditional requests like `304` and `If-None-Match` per semantics.
 
-### Với POST, PATCH và các thao tác có tác dụng phụ
+### For POST, PATCH, and Side-Effecting Operations
 
-Một client gửi:
+A client sends:
 
 ```http
 POST /payments HTTP/1.1
@@ -862,69 +862,69 @@ Content-Type: application/json
 {"orderId":"O-42","amountMinor":1999}
 ```
 
-Server có thể đã ghi nhận thanh toán, rồi response `201 Created` bị reset trong lúc truyền. Client thấy lỗi I/O nhưng **không thể chắc chắn thanh toán thất bại**.
+The server may record the payment, and then the `201 Created` response resets in transit. The client sees an I/O error yet **cannot be certain the payment failed**.
 
-Không tự retry POST để “sửa connection reset”. Cần:
+Do not automatically retry POST to "fix connection reset." You need:
 
-- Idempotency key **được server triển khai thật**;
-- Tra cứu giao dịch theo identifier;
-- Đối soát kết quả sau timeout;
-- Mô hình trạng thái rõ ràng `PENDING/CONFIRMED/FAILED` và quy tắc phát lại.
+- A **server-implemented** idempotency key;
+- Transaction lookup by identifier;
+- Outcome reconciliation after timeouts/resets;
+- An explicit `PENDING/CONFIRMED/FAILED` state model and replay rules.
 
-**Cancellation không phải rollback.** Việc đóng connection/stream từ browser không thể đảo ngược giao dịch đã commit.
+**Cancellation is not rollback.** Closing a connection/stream from the browser cannot undo a committed transaction.
 
-### Retry sau `502`/`504` cũng cần thận trọng
+### Also Be Cautious Retrying After `502`/`504`
 
-Một proxy có thể tạo `502`/`504` sau khi upstream đã xử lý tác dụng phụ, chỉ vì không nhận response đúng cách. Do đó các status này **không chứng minh request chưa tới backend**.
+A proxy can emit `502`/`504` after upstream already executed side effects, simply because it failed to receive the response cleanly. Those statuses **do not prove the request never reached the backend**.
 
-### Deadline chung
+### Shared Deadline
 
 ```text
 Operation budget: 3000 ms
-Attempt 1:        1800 ms rồi reset
+Attempt 1:        1800 ms then reset
 Backoff:           200 ms
-Remaining:        1000 ms trước safety margin
-Attempt 2:        <= phần còn lại, không cấp lại 3000 ms
+Remaining:        1000 ms before safety margin
+Attempt 2:        <= remaining, do not grant another 3000 ms
 ```
 
-Nếu không đủ thời gian để hoàn tất request/response, đừng thử thêm chỉ để tạo thêm tải. Trong cùng tiến trình, đo elapsed bằng `System.nanoTime()` (Java) hoặc `performance.now()` (JavaScript), không dựa hoàn toàn vào đồng hồ tường để tính khoảng thời gian.
+If insufficient time remains to complete the request/response, do not retry merely to generate extra load. Within one process, measure elapsed time with `System.nanoTime()` (Java) or `performance.now()` (JavaScript), rather than relying solely on a wall clock for intervals.
 
-## 20. Timeout, reset, `408`, `502` và `504`: phân biệt tín hiệu
+## 20. Timeouts, Resets, `408`, `502`, and `504`: Distinguishing Signals
 
-| Tín hiệu | Bản chất | Chỉ ra điều gì? |
+| Signal | Nature | What does it indicate? |
 |---|---|---|
-| Local `HttpTimeoutException` / Abort | Exception/hủy phía gọi | Caller không hoàn thành đúng deadline |
-| TCP `ECONNRESET`/`SocketException` | Lỗi transport | Connection bị reset, không tự có HTTP status |
-| HTTP/2 `RST_STREAM` | Stream-level signal | Một stream bị hủy/reset, không phải HTTP status |
-| QUIC `RESET_STREAM` | Transport stream signal | Stream QUIC bị reset, không tự là status |
-| HTTP `408 Request Timeout` | HTTP response | Server không nhận request message hoàn chỉnh đúng hạn |
-| HTTP `502 Bad Gateway` | HTTP response | Gateway nhận phản hồi không hợp lệ từ upstream theo HTTP semantics |
-| HTTP `504 Gateway Timeout` | HTTP response | Gateway không nhận upstream response cần thiết đúng hạn |
-| HTTP `200` + incomplete body | Status đã nhận + lỗi body | Không đủ dữ liệu để tuyên bố response hoàn chỉnh |
-| `curl exit 18` | Công cụ báo partial transfer | Thường không nhận đủ nội dung theo framing/metadata |
+| Local `HttpTimeoutException` / Abort | Caller-side exception/abort | Caller did not finish within deadline |
+| TCP `ECONNRESET`/`SocketException` | Transport error | Connection was reset, carries no automatic HTTP status |
+| HTTP/2 `RST_STREAM` | Stream-level signal | One stream cancelled/reset, not an HTTP status |
+| QUIC `RESET_STREAM` | Transport stream signal | QUIC stream reset, not automatically a status |
+| HTTP `408 Request Timeout` | HTTP response | Server did not receive full request message in time |
+| HTTP `502 Bad Gateway` | HTTP response | Gateway received invalid response from upstream per HTTP semantics |
+| HTTP `504 Gateway Timeout` | HTTP response | Gateway did not get timely required upstream response |
+| HTTP `200` + incomplete body | Status received + body error | Insufficient data to declare response complete |
+| `curl exit 18` | Tool reporting partial transfer | Usually received less content than framing/metadata required |
 
-**Không tự gán HTTP 504 cho mọi connection reset**. Nếu client bị reset trước khi nhận response, không có một HTTP status để đọc. Nếu đã nhận `200` trước reset, status đã nhận vẫn là `200` nhưng body lỗi. Nếu gateway tạo response `502`/`504` trước khi gửi headers, đó mới là HTTP error response thực.
+**Never map every connection reset to HTTP 504**. If a client resets before receiving a response, there is no HTTP status to read. If `200` arrived before the reset, the received status remains `200` while the body failed. Only when a gateway generates `502`/`504` before sending headers is that a real HTTP error response.
 
-## 21. Tracing và log: tìm đúng bên đóng kết nối
+## 21. Tracing and Logs: Finding Which Side Closed the Connection
 
-Sơ đồ nhiều hop:
+Multi-hop diagram:
 
 ```text
 Browser --HTTPS--> CDN --HTTPS--> Gateway --HTTPS--> Orders
            A               B                C
 ```
 
-Nếu browser thấy `Connection reset`, không biết ngay reset xảy ra trên A, B hay C. Có thể:
+If the browser sees `Connection reset`, you do not immediately know whether the reset happened on A, B, or C. Possible causes:
 
-- Browser mất mạng;
-- CDN cắt connection vì idle/size limit;
-- Gateway upstream timeout rồi cắt downstream stream;
-- Orders crash/restart hoặc hủy stream;
-- Browser đã abort trước vì deadline; gateway/server ghi lỗi write.
+- Browser lost network;
+- CDN cut the connection due to idle/size limit;
+- Gateway timed out on upstream and cut the downstream stream;
+- Orders crashed/restarted or reset the stream;
+- Browser aborted first due to deadline; gateway/server logged write failure.
 
-Cần ghép theo **trace ID/request ID**, timestamp và trạng thái từng hop.
+Correlate using **trace ID/request ID**, timestamps, and per-hop states.
 
-### Một log có ích
+### A Useful Log Entry
 
 ```text
 operation=downloadReport
@@ -943,190 +943,190 @@ elapsed_ms=350
 trace_id=...
 ```
 
-Đây là **schema log minh họa**, không phải HTTP headers. Một số thông tin như `bytes_expected` chỉ có khi hợp đồng/framing công bố độ dài; nếu không biết, nên ghi `unknown` thay vì tự đoán.
+This is an **illustrative log schema**, not HTTP headers. Some fields like `bytes_expected` exist only when the contract/framing declares length; if unknown, log `unknown` rather than guessing.
 
-### Những metric đáng theo dõi
+### Metrics Worth Tracking
 
-| Metric | Giúp chẩn đoán |
+| Metric | Helps diagnose |
 |---|---|
-| `response_headers_received` / `http_status` | Có response HTTP thật chưa? |
-| `body_complete` | Stream/framing đã kết thúc đúng chưa? |
-| `bytes_sent` / `bytes_received` | Dữ liệu mất ở chiều nào, đã nhận bao nhiêu |
-| `content_length` / `content_encoding` | Representation có byte length rõ không; có nén không |
-| `tcp_reset` / `stream_reset` / `tls_error` | Lỗi ở transport/stream/security |
-| `client_abort` / `upstream_timeout` | Bên nào ngừng chờ |
-| `connection_reuse` / `protocol` | HTTP/1.1, HTTP/2, HTTP/3, connection mới hay cũ |
-| `time_to_first_byte` / `total_duration` | Lỗi trước headers hay trong body |
-| `retry_attempt` / `redirect_count` | Có vòng lặp/phát lại request không |
-| `backend_commit_state` | Tác dụng phụ đã xảy ra chưa |
+| `response_headers_received` / `http_status` | Did a real HTTP response arrive? |
+| `body_complete` | Did stream/framing finish cleanly? |
+| `bytes_sent` / `bytes_received` | Which direction lost data, how much arrived |
+| `content_length` / `content_encoding` | Whether representation has explicit length; whether compressed |
+| `tcp_reset` / `stream_reset` / `tls_error` | Transport/stream/security layer errors |
+| `client_abort` / `upstream_timeout` | Which side stopped waiting |
+| `connection_reuse` / `protocol` | HTTP/1.1, HTTP/2, HTTP/3, fresh vs. reused connection |
+| `time_to_first_byte` / `total_duration` | Failure before headers or during body |
+| `retry_attempt` / `redirect_count` | Whether loops or replays occurred |
+| `backend_commit_state` | Whether side effects took place |
 
-**Không cộng thẳng thời gian của các span lồng nhau** (client total, gateway, handler, DB). Sử dụng waterfall/critical path để thấy sự kiện nào đến trước reset. Log an toàn: tránh lưu token, cookie, Authorization, full URL có secret hoặc raw body nhạy cảm.
+**Do not directly sum durations of nested spans** (client total, gateway, handler, DB). Use waterfalls/critical paths to see which event happened before the reset. Log safely: avoid storing tokens, cookies, Authorization, full URLs with secrets, or sensitive raw bodies.
 
-### Tìm lỗi ở chiều nào?
+### Finding Which Direction Failed
 
-| Gateway log | Gợi ý cần kiểm tra |
+| Gateway log | Clue to inspect |
 |---|---|
-| `upstream prematurely closed connection` | Origin/transport trước khi response hoàn chỉnh |
-| `client prematurely closed connection` | Client abort, mạng downstream hoặc deadline |
-| `upstream timed out while reading response` | Upstream read idle/response wait theo proxy |
-| `send() failed: broken pipe` | Bên nhận ngừng nhận hoặc connection lỗi khi gửi |
-| `status=499` (NGINX-specific) | Mã log phi chuẩn thường liên quan client đóng trước hoàn tất |
+| `upstream prematurely closed connection` | Origin/transport closed before response completed |
+| `client prematurely closed connection` | Client abort, downstream network, or deadline |
+| `upstream timed out while reading response` | Proxy's upstream read idle/response wait |
+| `send() failed: broken pipe` | Receiver stopped accepting or connection failed on write |
+| `status=499` (NGINX-specific) | Non-standard log code typically tied to client closing early |
 
-Các chuỗi log trên là **ví dụ thường gặp**, không phải từ khóa chuẩn toàn ngành. Kiểm tra đúng product/version/cấu hình để xác nhận ý nghĩa.
+These log strings are **common examples**, not industry-wide standard keywords. Check your exact product, version, and config to confirm their meaning.
 
-## 22. Kiểm thử lỗi truyền tải có kiểm soát
+## 22. Controlled Testing of Transport Errors
 
-Không thử nghiệm reset, slow stream hoặc làm rơi packet trên hệ thống production của bên khác. Dùng môi trường dev/staging, loopback hoặc proxy test được phép.
+Never run reset tests, slow-stream tests, or packet drops against third-party production systems. Use dev/staging, loopback, or authorized test proxies.
 
-| Ca thử | Cách dựng tình huống | Điều cần xác minh |
+| Test case | How to set up scenario | What to verify |
 |---|---|---|
-| **A. Content-Length thiếu** | Raw server công bố 100 byte rồi gửi 5 byte | Client báo incomplete dù status 200 |
-| **B. Chunked thiếu kết thúc** | Server dừng trước chunk `0` | HTTP parser không chấp nhận message hoàn chỉnh |
-| **C. Close-delimited body bị đóng** | Server đóng sớm khi không có độ dài công bố | Có thể không phát hiện qua framing; cần checksum/contract |
-| **D. TCP RST** | Network test tool cho reset connection | Exception transport, không tự status 500 |
-| **E. HTTP/2 RST_STREAM** | Test proxy reset một stream | Stream hỏng, connection khác có thể tiếp tục |
-| **F. HTTP/3 QUIC reset** | Test QUIC stream abort | Không tự biến thành HTTP 504 |
-| **G. gzip thiếu trailer** | Body gzip bị cắt | Decompress/integrity error |
-| **H. Truncated JSON** | Kết nối đóng giữa JSON token | Lỗi stream và/hoặc parser |
-| **I. Proxy đã chuyển status 200** | Upstream ngắt sau headers | Không thể đổi status đã gửi thành 502 |
-| **J. Proxy phát hiện lỗi trước headers** | Upstream reset trước response | Có thể trả 502/504 theo policy |
-| **K. Client hủy tải chậm** | Caller deadline ngắn | Server có thể log broken pipe/abort |
-| **L. Resume bằng Range** | File đổi ETag sau lần tải đầu | Server trả 200 hoặc validator mismatch; không append sai |
-| **M. GET retry** | Lỗi tạm, remaining deadline còn | Bounded retry/backoff, không duplicate file |
-| **N. POST commit rồi reset** | Server ghi giao dịch rồi ngắt response | Không retry mù, tra cứu/idempotency |
-| **O. HTTP 204/304/HEAD** | Response đúng ngữ nghĩa không có body | Không nhầm “body rỗng” thành incomplete |
+| **A. Short `Content-Length`** | Raw server declares 100 bytes then sends 5 bytes | Client reports incomplete despite status 200 |
+| **B. Chunked missing terminator** | Server stops before `0` chunk | HTTP parser rejects message as complete |
+| **C. Close-delimited body closed** | Server closes early with no declared length | May escape framing detection; needs checksum/contract |
+| **D. TCP RST** | Network test tool resets connection | Transport exception, no fabricated status 500 |
+| **E. HTTP/2 `RST_STREAM`** | Test proxy resets one stream | Stream fails, other connection streams can continue |
+| **F. HTTP/3 QUIC reset** | Test QUIC stream abort | Does not auto-become HTTP 504 |
+| **G. Gzip missing trailer** | Truncated gzip body | Decompression/integrity error |
+| **H. Truncated JSON** | Connection closes mid-JSON token | Stream and/or parse error |
+| **I. Proxy already forwarded 200** | Upstream cuts off after headers | Cannot rewrite sent status to 502 |
+| **J. Proxy sees error before headers** | Upstream resets before response | May return 502/504 per policy |
+| **K. Client cancels slow download** | Short caller deadline | Server may log broken pipe/abort |
+| **L. Resume with Range** | File ETag changes after first download | Server returns 200 or validator mismatch; never wrongly appends |
+| **M. GET retry** | Transient error with remaining deadline | Bounded retry/backoff, no duplicate file |
+| **N. POST commits then resets** | Server records transaction then drops response | No blind retry, lookup/idempotency |
+| **O. HTTP 204/304/HEAD** | Responses semantically lacking a body | Do not confuse "empty body" with incomplete |
 
-### Quy trình kiểm chứng 7 bước
+### 7-Step Verification Workflow
 
-1. Xác định **URL, method, protocol, proxy** và điểm kết thúc nghiệp vụ.
-2. Ghi **HTTP status thực** nếu có, tách khỏi exception/exit code.
-3. Kiểm tra **HTTP framing và stream completion** trước JSON parser.
-4. Đo byte thực nhận và so với **độ dài được công bố hợp lệ**, lưu ý content coding.
-5. Đối chiếu **client/gateway/origin logs** để tìm hop và chiều reset.
-6. Với file/response cần tính toàn vẹn, xác minh **validator/hash và cùng phiên bản representation**.
-7. Chỉ retry khi **idempotency, remaining deadline và retry quota** cho phép; giữ trạng thái incomplete rõ ràng.
+1. Identify **URL, method, protocol, proxy**, and business end point.
+2. Record **actual HTTP status** if present, separated from exceptions/exit codes.
+3. Verify **HTTP framing and stream completion** before calling a JSON parser.
+4. Measure actual received bytes and compare against **valid declared length**, accounting for content coding.
+5. Correlate **client/gateway/origin logs** to pinpoint the hop and direction of reset.
+6. For files/responses requiring integrity, verify **validators/hashes and matching representation version**.
+7. Only retry when **idempotency, remaining deadline, and retry quota** allow; preserve clear incomplete states.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi `200 OK` là file tải xong | File partial được lưu như complete | Kiểm tra body completion và integrity |
-| Coi TCP FIN luôn là HTTP thành công | Có thể thiếu byte theo `Content-Length` | Đọc đúng framing |
-| Coi mọi TCP RST là HTTP `500` | Không có status HTTP thật | Phân biệt transport và response |
-| Coi HTTP/2 `RST_STREAM` là HTTP 504 | Mất nguyên nhân stream-level | Log riêng stream reset/status |
-| Coi chunk đầu tiên là full response | Thiếu chunk cuối/terminator | Đọc tới framing hoàn chỉnh |
-| Đọc gzip partial rồi parse JSON ngay | Lỗi parse che nguyên nhân I/O | Kiểm tra content decoding |
-| So `Content-Length` nén với JS byte giải nén | Báo mismatch giả | Xác định representation mỗi số đo |
-| Ghi file chính ngay khi bắt đầu tải | Người dùng thấy file hỏng | Ghi `.part` rồi verify/commit |
-| Resume `206` mà bỏ qua ETag/Content-Range | Ghép các phiên bản khác nhau | Strong validator và range validation |
-| Append body `200` sau request Range | File nhân đôi/nhầm phiên bản | Restart tải từ đầu nếu server trả 200 |
-| Retry POST sau reset | Tạo thanh toán/đơn trùng | Idempotency/đối soát |
-| Chỉ tăng timeout khi thấy reset | Không sửa framing/network/stream | Tracing và root-cause |
-| Không kiểm tra byte limit | Response lớn gây cạn RAM | Streaming/size/resource limits |
-| Cho rằng HTTP 204 body rỗng là lỗi | Xử lý sai status | Xem status/method trước parse |
-| Gộp mọi lỗi thành “JSON malformed” | Che mất upstream reset | Giữ cause chain và stage |
-| Suy lỗi origin chỉ từ browser error | Có thể lỗi CDN/gateway/client | Trace nhiều hop |
+| Treating `200 OK` as completed file | Partial file saved as complete | Check body completion and integrity |
+| Treating TCP FIN as always HTTP success | Bytes may still miss `Content-Length` | Check proper framing |
+| Treating every TCP RST as HTTP `500` | No real HTTP status exists | Separate transport from responses |
+| Treating HTTP/2 `RST_STREAM` as HTTP 504 | Loses stream-level cause | Log stream reset and status separately |
+| Treating first chunk as full response | Missing final chunk/terminator | Read through complete framing |
+| Reading partial gzip then immediately parsing JSON | Parse error hides I/O cause | Check content decoding |
+| Comparing compressed `Content-Length` with JS decoded bytes | False mismatch alarm | Identify representation of each count |
+| Writing final filename as download starts | Users see corrupt files | Write `.part` then verify/commit |
+| Resuming `206` while ignoring ETag/`Content-Range` | Splices incompatible versions | Strong validators and range checks |
+| Appending `200` body after Range request | Doubled/corrupted file | Restart fresh if server returns 200 |
+| Retrying POST after reset | Duplicate payments/orders | Idempotency/reconciliation |
+| Only raising timeout on resets | Fails to fix framing/network/stream | Tracing and root cause |
+| Omitting byte limits | Oversized responses exhaust RAM | Streaming/size/resource limits |
+| Treating empty HTTP 204 body as error | Breaks on valid status | Check status/method before parsing |
+| Lumping all failures into "malformed JSON" | Masks upstream resets | Keep cause chains and stages |
+| Blaming origin solely from browser error | May be CDN/gateway/client error | Multi-hop tracing |
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-**Câu 1.** Client nhận HTTP `200 OK` và `Content-Length: 1000`, nhưng stream chỉ gửi 400 byte rồi EOF. Đây có phải response hoàn chỉnh không?
+**Question 1.** Client receives HTTP `200 OK` and `Content-Length: 1000`, yet the stream sends only 400 bytes before EOF. Is this a complete response?
 
-**Đáp án:** Không. Thiếu 600 byte so với framing. Phải coi body không hoàn chỉnh dù status là 200.
+**Answer:** No. 600 bytes are missing relative to framing. The body must be treated as incomplete despite status 200.
 
-**Câu 2.** TCP FIN có luôn mang nghĩa HTTP response thành công không?
+**Question 2.** Does TCP FIN always mean the HTTP response succeeded?
 
-**Đáp án:** Không. FIN chỉ báo kết thúc chiều gửi TCP. HTTP body vẫn có thể thiếu theo `Content-Length` hoặc thiếu chunk kết thúc.
+**Answer:** No. FIN only closes the TCP send direction. The HTTP body can still be short of `Content-Length` or lack its terminating chunk.
 
-**Câu 3.** TCP RST có phải HTTP status `500` không?
+**Question 3.** Is TCP RST an HTTP `500` status?
 
-**Đáp án:** Không. TCP RST là tín hiệu transport, không phải HTTP response status.
+**Answer:** No. TCP RST is a transport signal, not an HTTP response status.
 
-**Câu 4.** HTTP/2 `RST_STREAM` có luôn đóng toàn bộ TCP/TLS connection không?
+**Question 4.** Does HTTP/2 `RST_STREAM` always close the entire TCP/TLS connection?
 
-**Đáp án:** Không. Nó có thể hủy một stream trong khi các stream khác trên connection tiếp tục, tùy nguyên nhân.
+**Answer:** No. It can cancel a single stream while other streams on the connection continue, depending on the cause.
 
-**Câu 5.** Trong HTTP/3, lỗi `RESET_STREAM` có đồng nghĩa HTTP `504 Gateway Timeout` không?
+**Question 5.** In HTTP/3, does a `RESET_STREAM` error equal `504 Gateway Timeout`?
 
-**Đáp án:** Không. QUIC stream reset thuộc tầng transport/stream; 504 chỉ tồn tại nếu có HTTP response 504 thực sự.
+**Answer:** No. QUIC stream reset belongs to the transport/stream layer; 504 exists only if an actual HTTP 504 response arrives.
 
-**Câu 6.** Response chunked đã nhận một chunk dữ liệu nhưng chưa nhận chunk cuối `0`. Có thể tuyên bố body hoàn chỉnh không?
+**Question 6.** A chunked response received one data chunk, not yet the final `0` chunk. Can the body be declared complete?
 
-**Đáp án:** Không. Cần framing chunked đúng, kể cả chunk kết thúc và phần trailer hợp lệ.
+**Answer:** No. Complete chunked framing is required, including the terminating chunk and valid trailers.
 
-**Câu 7.** HTTP/1.1 close-delimited response kết thúc bằng connection close. Có luôn phát hiện được server cắt body sớm không?
+**Question 7.** An HTTP/1.1 close-delimited response ends via connection close. Can you always detect if the server truncated the body early?
 
-**Đáp án:** Không. Nếu không có độ dài/framing/validator độc lập, việc đóng connection có thể không phân biệt được hoàn tất và bị cắt.
+**Answer:** No. Without an independent length, framing, or validator, closing the connection cannot reliably distinguish completion from truncation.
 
-**Câu 8.** Response `204 No Content` không có body. Đây có phải lỗi incomplete body không?
+**Question 8.** A `204 No Content` response has no body. Is this an incomplete body error?
 
-**Đáp án:** Không. `204` theo ngữ nghĩa không có response body.
+**Answer:** No. `204` semantically has no response body.
 
-**Câu 9.** Browser đã nhận `Response` với `status=200`, rồi `response.arrayBuffer()` reject. Có được hiển thị “Tải xong” không?
+**Question 9.** Browser received `Response` with `status=200`, and then `response.arrayBuffer()` rejected. Should "Download complete" be displayed?
 
-**Đáp án:** Không. Nhận headers/status chưa đủ; body có thể bị lỗi khi tải.
+**Answer:** No. Receiving headers/status is not enough; body download can fail afterward.
 
-**Câu 10.** `curl` báo `http=200 exit=18`. Tín hiệu nào cho thấy lỗi?
+**Question 10.** `curl` reports `http=200 exit=18`. Which signal indicates failure?
 
-**Đáp án:** HTTP status 200 đã tới, nhưng curl exit 18 thường báo partial transfer. Phải coi file chưa được xác minh hoàn chỉnh.
+**Answer:** HTTP status 200 arrived, yet curl exit 18 usually signals a partial transfer. Treat the file as unverified and incomplete.
 
-**Câu 11.** Một gateway đã chuyển `200 OK` và 100 byte body xuống browser rồi upstream reset. Nó có thể thay status ấy thành `502` trong cùng response không?
+**Question 11.** A gateway already forwarded `200 OK` and 100 body bytes to the browser, then upstream reset. Can it change that status to `502` inside the same response?
 
-**Đáp án:** Không. Status đã gửi không thể đổi hồi tố; browser có thể nhận stream reset/body truncated.
+**Answer:** No. An already-sent status cannot be retroactively changed; the browser sees a stream reset or truncated body.
 
-**Câu 12.** Server trả `Content-Encoding: gzip`, `Content-Length: 300`. JavaScript Fetch cung cấp 1200 byte đã giải nén. Có thể kết luận server khai sai `Content-Length` không?
+**Question 12.** Server returns `Content-Encoding: gzip`, `Content-Length: 300`. JavaScript Fetch yields 1,200 decompressed bytes. Can you conclude the server declared the wrong `Content-Length`?
 
-**Đáp án:** Không. `Content-Length` có thể mô tả byte nén, còn Fetch cung cấp byte đã giải nén. Không so trực tiếp hai số ở hai representation khác nhau.
+**Answer:** No. `Content-Length` describes compressed bytes, whereas Fetch provides decompressed bytes. Never compare two counts from different representations directly.
 
-**Câu 13.** Khi resume file bằng Range từ byte 400, server trả `200 OK` với toàn file. Có được append `200` body vào file đã có 400 byte không?
+**Question 13.** When resuming a file with Range from byte 400, the server returns `200 OK` with the whole file. May you append the `200` body to the existing 400-byte file?
 
-**Đáp án:** Không. Cần bắt đầu lại/ghi đè vào file mới, không ghép full body vào partial cũ.
+**Answer:** No. Restart/overwrite into a new file rather than appending a full body onto an old partial file.
 
-**Câu 14.** Response `206` trả `Content-Range: bytes 400-999/1000`. Phần body hợp lệ phải có bao nhiêu byte?
+**Question 14.** A `206` response returns `Content-Range: bytes 400-999/1000`. How many bytes must the valid body contain?
 
-**Đáp án:** 600 byte, vì dãy từ 400 đến 999 bao gồm 600 vị trí.
+**Answer:** 600 bytes, because the inclusive range from 400 through 999 covers 600 byte positions.
 
-**Câu 15.** File tải đủ byte theo HTTP framing nhưng SHA-256 không khớp hash đáng tin. Có được công bố file hợp lệ không?
+**Question 15.** A file downloaded enough bytes per HTTP framing, yet its SHA-256 fails a trusted hash. Can the file be published as valid?
 
-**Đáp án:** Không. Framing hoàn chỉnh không chứng minh content integrity theo hợp đồng.
+**Answer:** No. Complete framing does not prove contract-level content integrity.
 
-**Câu 16.** Sau `POST /payments`, response `201` bị reset và client không biết kết quả. Có thể POST lại ngay không?
+**Question 16.** After `POST /payments`, the `201` response resets and the client does not know the outcome. Can it immediately re-POST?
 
-**Đáp án:** Không tự động. Server có thể đã commit. Cần idempotency key được hỗ trợ hoặc tra cứu/đối soát.
+**Answer:** Not automatically. The server may have committed. Use a supported idempotency key or status lookup/reconciliation.
 
-**Câu 17.** Server log `Broken pipe` khi gửi body sau 3 giây. Có chắc server là nơi đầu tiên gây lỗi không?
+**Question 17.** Server logs `Broken pipe` while sending body after 3 seconds. Is the server guaranteed to be the first side that caused the failure?
 
-**Đáp án:** Không. Client có thể đã timeout/hủy trước đó, khiến server ghi tiếp thất bại. Cần timeline nhiều hop.
+**Answer:** No. The client may have timed out/cancelled earlier, causing the server's write to fail. Check multi-hop timelines.
 
-**Câu 18.** Lỗi transport trước response có tự tạo HTTP `504` phía client không?
+**Question 18.** Does a pre-response transport error automatically produce an HTTP `504` on the client?
 
-**Đáp án:** Không. 504 phải là status thực sự được gửi bởi thành phần HTTP đang đóng vai trò gateway/proxy.
+**Answer:** No. 504 must be an actual status sent by an HTTP component acting as a gateway/proxy.
 
-**Câu 19.** `304 Not Modified` không có JSON body mới. Có phải server cắt body giữa chừng không?
+**Question 19.** `304 Not Modified` carries no new JSON body. Did the server truncate the body mid-way?
 
-**Đáp án:** Không. `304` được thiết kế cho conditional request/cache và không mang representation body mới.
+**Answer:** No. `304` is designed for conditional requests/caching and carries no new representation body.
 
-**Câu 20.** Vì sao lưu file vào `.part` trước khi đổi tên chính thức là hữu ích?
+**Question 20.** Why is saving downloads to `.part` before renaming to the final filename useful?
 
-**Đáp án:** Nó tránh hiển thị file chưa hoàn chỉnh như kết quả thành công; chỉ commit/rename sau khi HTTP transfer và integrity/schema checks đạt.
+**Answer:** It avoids exposing an incomplete file as a completed result; you only commit/rename once HTTP transfer and integrity/schema checks pass.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **HTTP status không đồng nghĩa body hoàn chỉnh.** `200` có thể đã đến trước khi stream reset, EOF sớm hoặc timeout khi đọc.
-- **TCP FIN/RST**, **HTTP/2 `RST_STREAM`**, **QUIC `RESET_STREAM`** và **HTTP status 502/504** là những tín hiệu khác tầng, không thay thế nhau.
-- HTTP/1.1 cần kiểm tra **`Content-Length` hoặc chunked terminator**; close-delimited response có giới hạn phát hiện việc bị cắt. HTTP/2/3 dùng stream/end-of-stream semantics riêng.
-- **Gzip/JSON/PDF** có tính hợp lệ và kiểm tra integrity **bổ sung** ngoài transport framing; với gzip, phân biệt byte nén và byte sau giải nén.
-- **Không công bố file tải dở.** Dùng file tạm, xác minh byte/range/validator/hash và chỉ commit khi hoàn chỉnh.
-- **Resume chỉ an toàn khi cùng representation.** Kiểm tra `206`, `Content-Range`, strong `ETag`/`If-Range` và xử lý `200` như tải lại từ đầu.
-- **Reset hoặc timeout không chứng minh server chưa commit.** Retry có giới hạn và xét idempotency, đặc biệt với POST tạo đơn/thanh toán.
-- Khi debug, giữ **status đã nhận, body completeness, lỗi I/O, byte counts, hop và trace ID** để tìm đúng nơi sự cố.
+- **HTTP status does not equal a complete body.** `200` can arrive before a stream reset, early EOF, or read timeout.
+- **TCP FIN/RST**, **HTTP/2 `RST_STREAM`**, **QUIC `RESET_STREAM`**, and **HTTP statuses 502/504** are signals at different layers and do not replace one another.
+- HTTP/1.1 requires checking **`Content-Length` or the chunked terminator**; close-delimited responses have limits for detecting truncation. HTTP/2/3 use their own stream/end-of-stream semantics.
+- **Gzip/JSON/PDF** add validity and integrity checks beyond transport framing; for gzip, separate compressed from decompressed bytes.
+- **Never publish half-downloaded files.** Use temporary files, verify bytes/ranges/validators/hashes, and commit only when complete.
+- **Resuming is safe only on the same representation.** Verify `206`, `Content-Range`, strong `ETag`/`If-Range`, and treat `200` as a fresh download.
+- **Reset or timeout does not prove the server did not commit.** Bound retries and apply idempotency, especially for order/payment POSTs.
+- When debugging, record **received status, body completeness, I/O errors, byte counts, hop, and trace ID** to locate the exact point of failure.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: representation, Content-Length, range requests, status và idempotence](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9112 — HTTP/1.1: message framing, incomplete messages và chunked](https://www.rfc-editor.org/rfc/rfc9112.html)
-- [RFC 9113 — HTTP/2: streams, RST_STREAM và GOAWAY](https://www.rfc-editor.org/rfc/rfc9113.html)
+- [RFC 9110 — HTTP Semantics: representations, Content-Length, range requests, statuses, and idempotence](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9112 — HTTP/1.1: message framing, incomplete messages, and chunked](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [RFC 9113 — HTTP/2: streams, RST_STREAM, and GOAWAY](https://www.rfc-editor.org/rfc/rfc9113.html)
 - [RFC 9114 — HTTP/3: stream semantics](https://www.rfc-editor.org/rfc/rfc9114.html)
-- [RFC 9000 — QUIC transport: streams và reset](https://www.rfc-editor.org/rfc/rfc9000.html)
+- [RFC 9000 — QUIC transport: streams and resets](https://www.rfc-editor.org/rfc/rfc9000.html)
 - [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)
 - [RFC 9111 — HTTP Caching, conditional requests](https://www.rfc-editor.org/rfc/rfc9111.html)
 - [RFC 1952 — GZIP file format](https://www.rfc-editor.org/rfc/rfc1952.html)
@@ -1137,5 +1137,5 @@ Không thử nghiệm reset, slow stream hoặc làm rơi packet trên hệ th�
 - [MDN — Range requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests)
 - [curl — Exit codes](https://everything.curl.dev/cmdline/exitcode.html)
 - [curl — manpage: --continue-at / --fail-with-body / --max-time](https://curl.se/docs/manpage.html)
-- [NGINX — ngx_http_proxy_module (buffering và timeouts)](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
+- [NGINX — ngx_http_proxy_module (buffering and timeouts)](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 - [OpenTelemetry — Distributed tracing](https://opentelemetry.io/docs/concepts/signals/traces/)

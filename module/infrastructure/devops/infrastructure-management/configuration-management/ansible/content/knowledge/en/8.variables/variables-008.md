@@ -1,33 +1,33 @@
-# Phân biệt role defaults và role vars trong Ansible
+# Distinguishing Role Defaults and Role Vars in Ansible
 
-## 1. Hai nơi khai báo biến cùng nằm trong một role nhưng có mục đích khác nhau
+## 1. Two Variable Files in the Same Role with Different Purposes
 
-Ansible cho phép đóng gói các task, handler, template, tệp và biến thành **role** để tái sử dụng cấu hình hạ tầng. Một role có thể có hai tệp trông rất giống nhau:
+Ansible lets you package tasks, handlers, templates, files, and variables into a **role** to reuse infrastructure configuration. A role can contain two very similar-looking files:
 
-- `roles/<role_name>/defaults/main.yml`: khai báo **giá trị mặc định**, được thiết kế để người dùng role ghi đè khi cần.
-- `roles/<role_name>/vars/main.yml`: khai báo **biến của role có độ ưu tiên cao hơn**, phù hợp với những giá trị triển khai mà người viết role muốn kiểm soát chặt hơn.
+- `roles/<role_name>/defaults/main.yml`: declares **default values**, designed for role consumers to override when needed.
+- `roles/<role_name>/vars/main.yml`: declares **higher-precedence role variables**, suited for implementation values the role author wants more tightly controlled.
 
-Hai tệp đều chứa YAML ánh xạ tên biến tới giá trị; khác biệt lớn nhất nằm ở **thứ tự ưu tiên (variable precedence)**. Nếu hai nguồn cùng khai báo một tên biến, giá trị ở `vars/main.yml` thường thắng `defaults/main.yml`. Tuy nhiên, biến trong `vars/main.yml` cũng **không bất biến**: một số nguồn ưu tiên cao hơn vẫn có thể ghi đè.
+Both files contain YAML mapping variable names to values; the biggest difference lies in **variable precedence**. When two sources declare the same variable name, the value in `vars/main.yml` normally beats `defaults/main.yml`. However, variables in `vars/main.yml` are **not immutable**: higher-precedence sources can still override them.
 
-Ví dụ, role cấu hình Nginx có thể cho phép người sử dụng chọn cổng nghe bằng `web_listen_port` trong `defaults/main.yml`. Nếu người viết lại khai báo `web_listen_port` trong `vars/main.yml`, giá trị từ `group_vars` hoặc `host_vars` thông thường sẽ không còn ghi đè được như mong đợi.
+For example, an Nginx configuration role may let consumers choose the listening port via `web_listen_port` in `defaults/main.yml`. If the author instead declares `web_listen_port` in `vars/main.yml`, values from `group_vars` or `host_vars` will normally fail to override it as expected.
 
-Trong hệ thống quản lý nhiều máy bằng Ansible, đây là lý do cần phân biệt rõ **tham số cấu hình được phép thay đổi theo môi trường** với **giá trị nội bộ do role quản lý**.
+When managing many machines with Ansible, this is why you must separate **configuration parameters allowed to vary by environment** from **internal values managed by the role**.
 
-| Tiêu chí | `defaults/main.yml` | `vars/main.yml` |
+| Criterion | `defaults/main.yml` | `vars/main.yml` |
 |---|---|---|
-| Mục đích chính | Cung cấp giá trị mặc định dễ tùy chỉnh | Cung cấp giá trị nội bộ hoặc ít dự kiến tùy chỉnh |
-| Độ ưu tiên | Thấp nhất trong các nguồn biến thông thường của Ansible | Cao hơn inventory vars và play vars trong sơ đồ ưu tiên phổ biến |
-| Ghi đè từ `group_vars` / `host_vars` | Có, nếu cùng tên biến | Thông thường không |
-| Ghi đè bằng play vars | Có | Thông thường không |
-| Ghi đè bằng role parameters hoặc `-e` | Có | Có thể |
-| Ví dụ phù hợp | Cổng dịch vụ, đường dẫn cấu hình có thể thay đổi, tùy chọn tính năng | Bảng tên gói cố định, giá trị trung gian do role định nghĩa |
-| Tệp tự được nạp | `defaults/main.yml` khi role được sử dụng | `vars/main.yml` khi role được sử dụng |
+| Primary purpose | Supply easily customizable default values | Supply internal values or values rarely meant for user override |
+| Precedence | Lowest among regular Ansible variable sources | Higher than inventory vars and play vars in typical precedence |
+| Overridden by `group_vars` / `host_vars` | Yes, when sharing the same variable name | Normally no |
+| Overridden by play vars | Yes | Normally no |
+| Overridden by role parameters or `-e` | Yes | Possible |
+| Appropriate examples | Service ports, configurable paths, feature flags | Fixed package lookup tables, intermediate values defined by the role |
+| Auto-loaded file | `defaults/main.yml` when the role runs | `vars/main.yml` when the role runs |
 
-**Điểm quan trọng:** `vars` trong tên thư mục `roles/.../vars/` không đồng nghĩa với khóa `vars:` ở cấp play hoặc task. Chúng có thể cùng tạo biến Ansible nhưng thuộc **nguồn ưu tiên khác nhau**.
+**Key point:** `vars` in the directory path `roles/.../vars/` is not the same as the `vars:` keyword at the play or task level. They both create Ansible variables, but belong to **different precedence sources**.
 
-## 2. Cấu trúc role và cách Ansible nạp biến
+## 2. Role Structure and How Ansible Loads Variables
 
-Một role tên `web_config` có thể được tổ chức như sau:
+A role named `web_config` can be organized as follows:
 
 ~~~text
 roles/
@@ -44,9 +44,9 @@ roles/
         └── site.conf.j2
 ~~~
 
-Role dùng `defaults/main.yml` và `vars/main.yml` theo quy ước. Khi được nạp, những biến này có thể được tham chiếu trong task và template Jinja2 của role. Việc role được gọi qua `roles:`, `import_role` hay `include_role` còn ảnh hưởng **thời điểm và phạm vi công khai biến** cho các task ở bên ngoài role; vấn đề này sẽ được phân tích riêng ở phần sau.
+Roles use `defaults/main.yml` and `vars/main.yml` by convention. Once loaded, those variables can be referenced in the role's tasks and Jinja2 templates. Whether the role is invoked via `roles:`, `import_role`, or `include_role` also affects **when and how broadly variables are exposed** to tasks outside the role; that aspect is examined later.
 
-Ví dụ giá trị **muốn cho phép tùy chỉnh**:
+Example of values **intended to be customizable**:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
@@ -55,7 +55,7 @@ web_service_enabled: true
 web_channel: default
 ~~~
 
-Ví dụ giá trị **role chủ động kiểm soát**:
+Example of values **actively controlled by the role**:
 
 ~~~yaml
 # roles/web_config/vars/main.yml
@@ -63,55 +63,55 @@ web_package_name: nginx
 web_channel: stable
 ~~~
 
-Đối với `web_channel`, cả hai tệp cùng khai báo biến. Khi role sử dụng biến này mà không có nguồn ưu tiên cao hơn `role vars`, giá trị có hiệu lực là **`stable`**, không phải `default`.
+For `web_channel`, both files declare the same variable. When the role uses this variable without a source outranking `role vars`, the effective value is **`stable`**, not `default`.
 
-Đây là tình huống có chủ đích để minh họa ưu tiên. Trong role thật, việc định nghĩa trùng một biến ở `defaults` và `vars` thường làm khó người sử dụng; nên xác định rõ biến nào được phép tùy chỉnh để tránh đặt trùng.
+This overlap is intentional here to illustrate precedence. In real roles, defining the same variable in both `defaults` and `vars` confuses consumers; decide clearly which variables are customizable to avoid duplicate declarations.
 
-## 3. Thứ tự ưu tiên: role defaults thấp, role vars cao nhưng không cao nhất
+## 3. Precedence: Role Defaults Are Low, Role Vars Are High (Not Highest)
 
-Ansible có nhiều nguồn biến, với quy tắc ưu tiên riêng. Bảng sau chỉ trích **các nguồn liên quan đến bài học**, sắp từ thấp lên cao trong các tình huống phổ biến:
+Ansible has many variable sources with distinct precedence rules. The table below selects **only the sources relevant to this lesson**, ordered from lowest to highest in typical scenarios:
 
-| Nguồn biến | Ví dụ | So với role defaults và role vars |
+| Variable Source | Example | Relative to Role Defaults and Role Vars |
 |---|---|---|
-| **Role defaults** | `roles/web_config/defaults/main.yml` | Mức rất thấp; dễ bị ghi đè |
-| Inventory group vars | `group_vars/web.yml` | Thắng role defaults, thường thua role vars |
-| Inventory host vars | `host_vars/web01.yml` | Thắng role defaults, thường thua role vars |
-| Play vars / vars files | `vars:` hoặc `vars_files:` trong play | Thắng role defaults, thường thua role vars |
-| **Role vars** | `roles/web_config/vars/main.yml` | Cao hơn các nguồn inventory và play ở trên |
-| Biến cấp block/task và một số biến tạo trong lúc chạy | `vars:` ở task, `set_fact`, `include_vars` | Có thể cao hơn role vars, tùy đúng loại nguồn |
-| Role parameters | Biến truyền khi gọi role | Có độ ưu tiên cao; có thể ghi đè role vars |
-| Extra vars | `ansible-playbook ... -e ...` | Cao nhất trong các nguồn biến thông thường |
+| **Role defaults** | `roles/web_config/defaults/main.yml` | Very low level; easily overridden |
+| Inventory group vars | `group_vars/web.yml` | Beats role defaults, usually loses to role vars |
+| Inventory host vars | `host_vars/web01.yml` | Beats role defaults, usually loses to role vars |
+| Play vars / vars files | `vars:` or `vars_files:` in a play | Beats role defaults, usually loses to role vars |
+| **Role vars** | `roles/web_config/vars/main.yml` | Higher than the inventory and play sources above |
+| Block/task vars and some runtime variables | `vars:` on a task, `set_fact`, `include_vars` | Can be higher than role vars, depending on exact source |
+| Role parameters | Variables passed when invoking the role | High precedence; can override role vars |
+| Extra vars | `ansible-playbook ... -e ...` | Highest among regular variable sources |
 
 ~~~mermaid
 flowchart BT
     D["Role defaults<br/>defaults/main.yml"] --> I["Inventory group_vars / host_vars"]
     I --> P["Play vars / vars_files"]
     P --> V["Role vars<br/>vars/main.yml"]
-    V --> T["Task vars, một số biến runtime"]
+    V --> T["Task vars, some runtime vars"]
     T --> R["Role parameters"]
     R --> E["Extra vars: -e"]
 ~~~
 
-Sơ đồ thể hiện xu hướng ưu tiên cho **cùng một biến** trong các ngữ cảnh tương ứng, không phải toàn bộ danh sách precedence. Một số nguồn như facts, registered variables, include parameters và biến trong role dependencies có thứ tự riêng; khi gặp tình huống phức tạp, cần kiểm tra quy tắc ưu tiên phù hợp với phiên bản Ansible đang chạy.
+This diagram shows the general precedence direction for **the same variable** in their respective contexts, not the entire precedence list. Some sources such as facts, registered variables, include parameters, and role dependency variables follow specific ordering; in complex cases, check precedence rules for your running Ansible version.
 
-Hai nguyên tắc không được nhầm:
+Do not confuse two principles:
 
-1. **Độ ưu tiên** trả lời: nếu cùng một tên biến có nhiều giá trị khả dụng, giá trị nguồn nào được chọn?
-2. **Phạm vi và thời điểm khả dụng** trả lời: biến có tồn tại tại play/task đang xét hay chưa?
+1. **Precedence** answers: when multiple values are available for the same variable name, which source's value is selected?
+2. **Scope and availability timing** answer: does the variable exist at the play/task being evaluated yet?
 
-Một biến có ưu tiên cao nhưng không nằm trong phạm vi của task hiện tại thì không tham gia quyết định giá trị cho task ấy. Đặc biệt, không nên mặc định mọi biến của role đều chỉ nằm trong role, vì cách gọi role và thiết lập công khai biến có thể khiến chúng được nhìn thấy ở các task khác.
+A high-precedence variable that is not in scope for the current task plays no part in resolving that task's value. In particular, do not assume every role variable stays strictly inside the role, because invocation method and variable exposure settings can make them visible to other tasks.
 
-### Đừng nhầm với ưu tiên cấu hình và tùy chọn dòng lệnh
+### Do Not Confuse with Configuration and CLI Flag Precedence
 
-`ansible.cfg`, biến môi trường `ANSIBLE_*` và tùy chọn như `-u`, `-f` là **nguồn điều khiển cấu hình hoặc CLI**. Trong khi đó `role defaults` và `role vars` thuộc **hệ thống biến Ansible**. Một số biến đặc biệt, chẳng hạn `ansible_user`, còn điều khiển kết nối và có thể ưu tiên hơn tùy chọn `-u`.
+`ansible.cfg`, `ANSIBLE_*` environment variables, and flags like `-u` or `-f` are **configuration or CLI control sources**. By contrast, `role defaults` and `role vars` belong to **Ansible's variable system**. Some special variables, such as `ansible_user`, also control connections and can outrank the `-u` flag.
 
-Riêng `-e` xuất hiện trên dòng lệnh nhưng thực chất **cấp extra vars**, nên không được xếp chung đơn giản với mọi tùy chọn CLI khác.
+Meanwhile, `-e` appears on the command line yet actually **supplies extra vars**, so it must not be lumped casually with ordinary CLI flags.
 
-## 4. Thực hành đầy đủ: quan sát biến nào thắng trên localhost
+## 4. Full Practice: Observing Which Variable Wins on Localhost
 
-Bài thực hành này chạy module `debug` trên control node, không cần SSH tới máy thật hoặc cài Nginx. Người học chỉ cần một môi trường có Ansible và quyền tạo các tệp YAML trong thư mục thực hành.
+This lab runs the `debug` module on the control node, requiring no SSH to real machines or Nginx installation. Learners only need an environment with Ansible and permission to create YAML files in a practice directory.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ~~~text
 ansible-role-demo/
@@ -129,9 +129,9 @@ ansible-role-demo/
             └── main.yml
 ~~~
 
-Các tệp `group_vars/all.yml` và `roles/web_config/...` được đặt đúng quy ước để Ansible nạp biến và role theo cấu trúc dự án.
+Files `group_vars/all.yml` and `roles/web_config/...` follow convention so Ansible loads variables and roles automatically from the project layout.
 
-### 4.2. Inventory local
+### 4.2. Local Inventory
 
 ~~~yaml
 # inventory.yml
@@ -141,9 +141,9 @@ all:
       ansible_connection: local
 ~~~
 
-`ansible_connection: local` yêu cầu Ansible thực thi trên control node, không mở kết nối SSH tới host ngoài.
+`ansible_connection: local` instructs Ansible to execute on the control node without opening SSH connections to external hosts.
 
-### 4.3. Role defaults: biến nên được phép ghi đè
+### 4.3. Role Defaults: Variables Meant to Be Overridable
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
@@ -152,9 +152,9 @@ web_channel: default
 web_service_enabled: true
 ~~~
 
-Giá trị ở đây là fallback: nếu người gọi role không cung cấp giá trị khác với ưu tiên cao hơn, role dùng cổng 80, kênh `default` và trạng thái bật dịch vụ.
+These values act as fallbacks: if the role caller supplies no higher-precedence value, the role uses port 80, channel `default`, and service enabled.
 
-### 4.4. Role vars: biến có ưu tiên cao hơn
+### 4.4. Role Vars: Higher-Precedence Variables
 
 ~~~yaml
 # roles/web_config/vars/main.yml
@@ -162,9 +162,9 @@ web_package_name: nginx
 web_channel: stable
 ~~~
 
-`web_package_name` chỉ xuất hiện ở role vars. `web_channel` có chủ đích trùng tên với biến ở role defaults để minh họa xung đột.
+`web_package_name` appears only in role vars. `web_channel` intentionally collides with the variable in role defaults to illustrate a conflict.
 
-### 4.5. Biến của nhóm `all`
+### 4.5. Variables for the `all` Group
 
 ~~~yaml
 # group_vars/all.yml
@@ -172,14 +172,14 @@ web_listen_port: 8080
 web_channel: staging
 ~~~
 
-Vì `localhost` thuộc nhóm `all`, hai biến này có thể áp dụng cho host. Chúng có ưu tiên cao hơn role defaults nhưng không cao bằng role vars.
+Because `localhost` belongs to group `all`, both variables apply to the host. They outrank role defaults, though not role vars.
 
-### 4.6. Playbook khai báo play vars và gọi role
+### 4.6. Playbook Declaring Play Vars and Calling the Role
 
 ~~~yaml
 # site.yml
 ---
-- name: Kiểm tra độ ưu tiên biến trong role
+- name: Check variable precedence in role
   hosts: localhost
   gather_facts: false
   vars:
@@ -189,13 +189,13 @@ Vì `localhost` thuộc nhóm `all`, hai biến này có thể áp dụng cho ho
     - role: web_config
 ~~~
 
-`web_listen_port` và `web_channel` được đặt trong `vars:` của **play**, khác với `roles/web_config/vars/main.yml`.
+`web_listen_port` and `web_channel` are placed in **play** `vars:`, distinct from `roles/web_config/vars/main.yml`.
 
-### 4.7. Task của role quan sát kết quả
+### 4.7. Role Task Observing the Outcome
 
 ~~~yaml
 # roles/web_config/tasks/main.yml
-- name: Hiển thị giá trị biến có hiệu lực
+- name: Display effective variable values
   ansible.builtin.debug:
     msg:
       package_name: "{{ web_package_name }}"
@@ -204,13 +204,13 @@ Vì `localhost` thuộc nhóm `all`, hai biến này có thể áp dụng cho ho
       service_enabled: "{{ web_service_enabled }}"
 ~~~
 
-Chạy từ thư mục `ansible-role-demo`:
+Run from `ansible-role-demo`:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml
 ~~~
 
-Kết quả minh họa của task `debug`:
+Illustrative output from the `debug` task:
 
 ~~~text
 ok: [localhost] => {
@@ -223,22 +223,22 @@ ok: [localhost] => {
 }
 ~~~
 
-Trong `msg`, các biểu thức Jinja2 được đặt bên trong chuỗi trích dẫn nên kết quả có thể hiển thị thành chuỗi. Điều cần quan sát là **giá trị được chọn theo nguồn**, không phải suy luận kiểu dữ liệu từ ví dụ hiển thị này.
+Inside `msg`, Jinja2 expressions sit within quoted strings, so values may print as strings. What matters here is **which source supplied the chosen value**, not inferring data types from this sample output.
 
-| Tên biến | Các nguồn có khai báo | Giá trị quan sát | Lý do |
+| Variable Name | Sources Declaring It | Observed Value | Reason |
 |---|---|---|---|
-| `web_listen_port` | Defaults = 80, group vars = 8080, play vars = 9090 | **9090** | Play vars thắng hai nguồn thấp hơn |
-| `web_channel` | Defaults = default, group vars = staging, play vars = candidate, role vars = stable | **stable** | Role vars thắng play vars, group vars và defaults |
-| `web_package_name` | Role vars = nginx | **nginx** | Chỉ có một nguồn |
-| `web_service_enabled` | Defaults = true | **true** | Không có nguồn nào ghi đè |
+| `web_listen_port` | Defaults = 80, group vars = 8080, play vars = 9090 | **9090** | Play vars beat both lower sources |
+| `web_channel` | Defaults = default, group vars = staging, play vars = candidate, role vars = stable | **stable** | Role vars beat play vars, group vars, and defaults |
+| `web_package_name` | Role vars = nginx | **nginx** | Only one source |
+| `web_service_enabled` | Defaults = true | **true** | No source overrides it |
 
-Điều dễ gây bất ngờ là `web_channel: candidate` trong playbook **không** thắng `web_channel: stable` trong role vars. Nếu `web_channel` là tham số mà người triển khai cần thay đổi giữa staging và production, vị trí khai báo ở `vars/main.yml` đang cản trở thiết kế đó.
+What surprises many people is that `web_channel: candidate` in the playbook **does not** beat `web_channel: stable` in role vars. If `web_channel` is a parameter deployers need to switch between staging and production, declaring it in `vars/main.yml` gets in the way of that design.
 
-## 5. Ghi đè bằng extra vars và role parameters
+## 5. Overriding with Extra Vars and Role Parameters
 
-### 5.1. Dùng `-e` cho một lần chạy
+### 5.1. Using `-e` for a Single Run
 
-Tạo tệp biến:
+Create a variable file:
 
 ~~~yaml
 # override.yml
@@ -246,29 +246,29 @@ web_listen_port: 7070
 web_channel: canary
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml -e @override.yml
 ~~~
 
-Khi đó:
+Then:
 
-- `web_listen_port = 7070` thắng play vars `9090`.
-- `web_channel = canary` thắng role vars `stable`.
-- `web_package_name = nginx` và `web_service_enabled = true` vẫn giữ nguyên.
+- `web_listen_port = 7070` beats play vars `9090`.
+- `web_channel = canary` beats role vars `stable`.
+- `web_package_name = nginx` and `web_service_enabled = true` remain unchanged.
 
-Extra vars có ưu tiên cao nhất trong hệ thống biến Ansible nên **có thể ghi đè cả role vars**. Vì vậy, không được coi `vars/main.yml` là nơi khai báo hằng số tuyệt đối hoặc nơi bắt buộc phải bảo vệ bí mật.
+Extra vars have top precedence in Ansible's variable system and **can override role vars as well**. Therefore, never treat `vars/main.yml` as an unchangeable constant store or a place to protect secrets.
 
-Với dữ liệu có kiểu số, boolean hoặc cấu trúc phức tạp, tệp YAML/JSON như ví dụ giúp giữ kiểu dữ liệu tốt hơn cách truyền `-e "web_listen_port=7070"`. Dạng `key=value` trên CLI thường cung cấp giá trị chuỗi.
+For numbers, booleans, or complex structures, a YAML/JSON file like this preserves data types better than passing `-e "web_listen_port=7070"`. CLI `key=value` syntax typically yields string values.
 
-### 5.2. Truyền biến khi gọi role
+### 5.2. Passing Variables When Calling a Role
 
-Ansible cho phép truyền tham số vào role:
+Ansible lets you pass parameters into a role invocation:
 
 ~~~yaml
 ---
-- name: Cấu hình web theo lựa chọn của playbook
+- name: Configure web according to playbook choice
   hosts: localhost
   gather_facts: false
   roles:
@@ -278,26 +278,26 @@ Ansible cho phép truyền tham số vào role:
         web_listen_port: 7070
 ~~~
 
-Trong trường hợp này, các giá trị được truyền trực tiếp khi gọi role có ưu tiên cao hơn `vars/main.yml` của chính role, nên role có thể quan sát `web_channel = canary`. Đây là một cách rõ ràng để tùy chỉnh **lần gọi role cụ thể**.
+In this case, values passed directly on the role invocation outrank the role's own `vars/main.yml`, so the role sees `web_channel = canary`. This is a clean way to customize a **specific role invocation**.
 
-Tuy vậy, nếu cần mọi playbook hoặc mỗi nhóm host dễ dàng ghi đè `web_channel` từ inventory, giải pháp tự nhiên hơn là thiết kế biến đó trong **role defaults**, thay vì buộc mỗi nơi gọi phải truyền role parameters.
+However, if playbooks or host groups should easily override `web_channel` from inventory, the natural design is to put that variable in **role defaults** rather than forcing every caller to pass role parameters.
 
-## 6. Chọn đúng vị trí cho một biến khi viết role
+## 6. Choosing the Right Location for a Variable When Writing a Role
 
-Một cách quyết định thực dụng là hỏi: **người dùng role có cần thay đổi biến này theo máy, môi trường hoặc lần triển khai không?**
+A practical rule of thumb is to ask: **do role consumers need to change this variable per machine, environment, or deployment run?**
 
-| Nhu cầu | Vị trí nên xem xét | Ví dụ |
+| Requirement | Location to Consider | Examples |
 |---|---|---|
-| Cấu hình dịch vụ có thể tùy chỉnh | `defaults/main.yml` | `web_listen_port`, `web_service_enabled` |
-| Giá trị hợp lý cho đa số môi trường nhưng cho phép ghi đè | `defaults/main.yml` | `web_config_dir`, `web_worker_processes` |
-| Bảng ánh xạ nội bộ role sử dụng để tính giá trị | `vars/main.yml` | `web_package_by_os` |
-| Giá trị theo môi trường/nhóm host | `group_vars/` hoặc `host_vars/` | Cổng staging, hostname, đường dẫn đặc thù |
-| Giá trị dùng riêng trong một play/task | `vars:` tại play/task phù hợp | `deployment_batch`, ngữ cảnh thao tác |
-| Giá trị cấp riêng khi gọi một role | Role parameters | Tên site trong một lần gọi role |
-| Ghi đè cho một lần thực thi | `-e` / `--extra-vars` | Mã phát hành chọn từ pipeline |
-| Giá trị nhạy cảm | Vault hoặc nguồn bí mật được kiểm soát | Mật khẩu, khóa, token |
+| Customizable service configuration | `defaults/main.yml` | `web_listen_port`, `web_service_enabled` |
+| Sensible value for most environments, overridable | `defaults/main.yml` | `web_config_dir`, `web_worker_processes` |
+| Internal lookup table used by the role | `vars/main.yml` | `web_package_by_os` |
+| Per-environment / host-group values | `group_vars/` or `host_vars/` | Staging port, hostname, host-specific paths |
+| Value used only within one play/task | `vars:` on appropriate play/task | `deployment_batch`, operation context |
+| Value passed for one specific role call | Role parameters | Site name in one role invocation |
+| Override for a single execution | `-e` / `--extra-vars` | Release ID chosen by a pipeline |
+| Sensitive values | Vault or controlled secret source | Passwords, keys, tokens |
 
-Ví dụ về bảng nội bộ trong role vars:
+Example of an internal lookup table in role vars:
 
 ~~~yaml
 # roles/web_config/vars/main.yml
@@ -306,7 +306,7 @@ web_package_by_os:
   RedHat: nginx
 ~~~
 
-Và tham số được phép tùy chỉnh:
+And customizable parameters:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
@@ -315,69 +315,69 @@ web_server_name: _
 web_service_enabled: true
 ~~~
 
-Task có thể dùng facts đã thu thập để chọn gói phù hợp theo hệ điều hành:
+A task can use gathered facts to pick the right package per OS:
 
 ~~~yaml
-- name: Cài gói web theo họ hệ điều hành
+- name: Install web package by OS family
   ansible.builtin.package:
     name: "{{ web_package_by_os[ansible_facts['os_family']] }}"
     state: present
 ~~~
 
-Đoạn task này chỉ phù hợp khi `ansible_facts['os_family']` đã tồn tại và ánh xạ có key cho hệ điều hành đó; trong play thật phải thu thập facts hoặc cung cấp dữ liệu tương ứng. Bảng ở role vars có thể được ghi đè bởi nguồn ưu tiên cao hơn nhưng **không được xem là API cấu hình chính** của role.
+This task works only when `ansible_facts['os_family']` exists and the map has a key for that OS; a real play must gather facts or provide equivalent data. Tables in role vars can still be overridden by higher-precedence sources, yet **should not be treated as the role's primary configuration API**.
 
-### Cách sửa role khi inventory không ghi đè được
+### How to Fix a Role When Inventory Fails to Override It
 
-Giả sử đội vận hành muốn `group_vars/staging.yml` đặt `web_channel: staging` nhưng luôn thấy `stable` trong log.
+Suppose operations wants `group_vars/staging.yml` to set `web_channel: staging`, but always sees `stable` in logs.
 
-Nguyên nhân có thể là role đã khai báo:
+The likely cause is that the role declared:
 
 ~~~yaml
 # roles/web_config/vars/main.yml
 web_channel: stable
 ~~~
 
-Nếu `web_channel` được định nghĩa là **tham số có thể tùy chỉnh**, cách sửa thiết kế là bỏ biến đó khỏi `vars/main.yml` và đưa giá trị mặc định vào `defaults/main.yml`:
+If `web_channel` is meant to be a **customizable parameter**, the design fix is to remove it from `vars/main.yml` and place the default in `defaults/main.yml`:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
 web_channel: stable
 ~~~
 
-Khi đó, các giá trị từ `group_vars`, `host_vars` hoặc play vars có thể thắng `stable`. Trong ví dụ ở phần 4, play vars `web_channel: candidate` sẽ trở thành giá trị có hiệu lực khi không có nguồn cao hơn. Đây là thay đổi về **hợp đồng sử dụng role**, không chỉ là chuyển vị trí tệp.
+Now values from `group_vars`, `host_vars`, or play vars can override `stable`. In Section 4's example, play vars `web_channel: candidate` becomes effective when no higher source is present. This changes the **role's usage contract**, not merely which file holds a line.
 
-## 7. Phạm vi biến của role và nguy cơ trùng tên
+## 7. Role Variable Scope and Name Collision Risks
 
-Độ ưu tiên không đồng nghĩa với việc role có vùng tên độc lập. Biến Ansible có thể được nhìn thấy bên ngoài role tùy cách gọi:
+Precedence does not give a role an isolated variable namespace. Ansible variables can become visible outside a role depending on how it is called:
 
-- Role khai báo tĩnh qua `roles:` hoặc `import_role` có cơ chế công khai defaults/vars ra play, phụ thuộc tùy chọn và cấu hình phiên bản Ansible.
-- `ansible.builtin.include_role` nạp role động; tùy chọn `public` ảnh hưởng việc defaults/vars của role có được công khai cho các task tiếp theo trong play hay không.
-- Khi một biến được đưa vào phạm vi của task khác, nó có thể xung đột với biến cùng tên ở nơi đó.
+- Roles declared statically via `roles:` or `import_role` follow exposure behavior for defaults/vars into the play, depending on options and Ansible version settings.
+- `ansible.builtin.include_role` loads a role dynamically; the `public` option controls whether the role's defaults/vars are exposed to subsequent tasks in the play.
+- Once a variable enters another task's scope, it can collide with same-named variables there.
 
-Ví dụ dùng role động:
+Example using a dynamic role:
 
 ~~~yaml
-- name: Ví dụ role được include động
+- name: Dynamic include_role example
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Nạp role web_config
+    - name: Load web_config role
       ansible.builtin.include_role:
         name: web_config
         public: false
 ~~~
 
-`public: false` giúp hạn chế xuất defaults/vars của role cho những task phía sau theo cơ chế của `include_role`. Nó **không biến các biến thành bí mật** và cũng không xóa những giá trị đã tồn tại độc lập ở inventory, play hoặc nguồn khác.
+`public: false` limits exporting the role's defaults/vars to subsequent tasks under `include_role` rules. It **does not turn variables into secrets**, nor does it erase values that independently exist in inventory, play vars, or other sources.
 
-**Khuyến nghị đặt tên:** dùng tiền tố phản ánh role, chẳng hạn `web_listen_port`, `web_package_by_os`, `web_channel`. Tên chung chung như `port`, `user` hoặc `config` dễ va chạm khi nhiều role cùng tham gia một playbook.
+**Naming recommendation:** use a prefix reflecting the role, such as `web_listen_port`, `web_package_by_os`, and `web_channel`. Generic names like `port`, `user`, or `config` collide easily when multiple roles participate in one playbook.
 
-Trong hệ thống thực tế, có thể dùng `ansible-doc ansible.builtin.include_role` để xem các tham số hỗ trợ trong phiên bản Ansible đang dùng, đặc biệt khi cần kiểm soát cách công khai biến.
+In real projects, run `ansible-doc ansible.builtin.include_role` to check supported parameters in your Ansible version, especially when controlling variable exposure.
 
-## 8. Lưu ý về biến cấu trúc, Jinja2 và cách ghi đè
+## 8. Notes on Structured Variables, Jinja2, and Overrides
 
-### Biến dạng dictionary không phải lúc nào cũng được ghép từng trường
+### Dictionary Variables Are Not Automatically Merged Field-by-Field
 
-Giả sử defaults có:
+Suppose defaults contain:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
@@ -386,7 +386,7 @@ web_settings:
   access_log: true
 ~~~
 
-Inventory ghi đè:
+Inventory overrides:
 
 ~~~yaml
 # group_vars/all.yml
@@ -394,9 +394,9 @@ web_settings:
   port: 8080
 ~~~
 
-Theo cách xử lý mặc định thông thường, **toàn bộ dictionary `web_settings` được thay bởi giá trị có độ ưu tiên cao hơn**; không nên mặc định `access_log: true` vẫn được giữ lại. Vì thế, template tham chiếu `web_settings.access_log` có thể gặp giá trị không xác định.
+Under regular default handling, **the entire `web_settings` dictionary is replaced by the higher-precedence value**; do not assume `access_log: true` is kept. Consequently, a template referencing `web_settings.access_log` may hit an undefined value.
 
-Các phương án thiết kế gồm khai báo từng tùy chọn thành biến riêng, cung cấp đầy đủ cấu trúc khi ghi đè hoặc kết hợp dictionary **có chủ đích** bằng filter Jinja2 phù hợp:
+Design options include declaring each option as its own variable, supplying the full structure when overriding, or merging dictionaries **intentionally** with an appropriate Jinja2 filter:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
@@ -407,55 +407,55 @@ web_settings_overrides: {}
 ~~~
 
 ~~~yaml
-# task hoặc nơi dùng biến
-- name: Hiển thị cấu hình sau khi ghép
+# task or consumption site
+- name: Display merged configuration
   ansible.builtin.debug:
     var: web_settings_defaults | combine(web_settings_overrides)
 ~~~
 
-Với cách này, inventory chỉ cần đặt `web_settings_overrides`. Filter `combine` ghép hai dictionary một cách tường minh; nếu cần ghép sâu nhiều tầng, phải chọn tùy chọn tương ứng và kiểm tra kết quả.
+With this pattern, inventory only needs to set `web_settings_overrides`. The `combine` filter merges the two dictionaries explicitly; if deep nested merging is needed, choose the appropriate option (`recursive=true`) and verify the result.
 
-### Biến có thể chứa biểu thức Jinja2
+### Variables Can Contain Jinja2 Expressions
 
-Ví dụ mặc định:
+Example default:
 
 ~~~yaml
 # roles/web_config/defaults/main.yml
 web_site_root: "/srv/www/{{ inventory_hostname }}"
 ~~~
 
-Khi biến được sử dụng trong task/template phù hợp, `inventory_hostname` phản ánh host logic đang được xử lý. Kết quả có thể khác giữa các máy dù cùng lấy giá trị từ role defaults.
+When the variable is used in an appropriate task/template, `inventory_hostname` reflects the logical host being processed. Results differ across hosts even though they share the same role default.
 
-Không nên suy từ việc biến xuất hiện trong YAML rằng mọi biểu thức đã được tính ngay khi tệp được nạp. Nhiều giá trị được Ansible template khi sử dụng trong đúng ngữ cảnh. Với biểu thức tham chiếu biến khác, cần chú ý biến bị ghi đè hoặc chưa định nghĩa.
+Do not assume that because a variable appears in YAML, every expression was evaluated when the file loaded. Many values are templated by Ansible when consumed in context. For expressions referencing other variables, watch out for overridden or undefined references.
 
-## 9. Bảo mật: role vars không phải nơi khóa bí mật
+## 9. Security: Role Vars Are Not a Lockbox for Secrets
 
-Do có ưu tiên cao, `vars/main.yml` đôi khi bị hiểu nhầm là nơi cất các giá trị “không cho thay đổi”. Đây không phải cơ chế kiểm soát truy cập:
+Because `vars/main.yml` has high precedence, it is sometimes mistaken for a place to store "locked" values. It is not an access control mechanism:
 
-- Biến trong role vars vẫn có thể bị ghi đè bằng extra vars hoặc các nguồn ưu tiên cao phù hợp.
-- Giá trị nằm trong YAML plaintext có thể bị đọc từ repository, artifact hoặc bản sao lưu.
-- Một task `debug` hoặc output có mức verbose cao có thể vô tình hiển thị bí mật.
-- Dữ liệu từ inventory động hoặc kho secrets vẫn cần được kiểm soát quyền truy cập và log.
+- Variables in role vars can still be overridden by extra vars or appropriate higher-precedence sources.
+- Plaintext YAML values can be read from repositories, artifacts, or backups.
+- A `debug` task or high-verbosity output can accidentally expose secrets.
+- Data from dynamic inventories or secret stores still requires access controls and log protection.
 
-Đối với mật khẩu, token hay khóa, sử dụng **Ansible Vault** hoặc giải pháp quản lý bí mật phù hợp, sau đó hạn chế log và dùng `no_log: true` cho các task cần thiết. Quyết định đặt biến trong defaults hay vars chủ yếu dựa trên **khả năng tùy chỉnh và precedence**, không phải mức độ bí mật.
+For passwords, tokens, or keys, use **Ansible Vault** or an appropriate secret management solution, restrict logging, and apply `no_log: true` on necessary tasks. Deciding between defaults and vars is based on **customizability and precedence**, not secrecy.
 
-Với nhiều môi trường, cũng nên hạn chế dùng `-e password=...` ở dạng chuỗi rõ, vì shell history và công cụ quan sát tiến trình có thể làm lộ giá trị.
+Across environments, also avoid passing `-e password=...` in plaintext, as shell history and process inspection tools can expose the value.
 
-## 10. Chẩn đoán khi biến không nhận giá trị mong muốn
+## 10. Troubleshooting When Variables Do Not Take Expected Values
 
-Khi role chạy sai cổng hoặc sai tên gói dù đã cập nhật `host_vars`, nên kiểm tra lần lượt:
+When a role uses the wrong port or package despite updating `host_vars`, check step by step:
 
-1. **Xác định biến thực tế được dùng:** task hoặc template đang tham chiếu `web_listen_port`, `web_channel` hay một biến khác?
-2. **Tìm tất cả nguồn của cùng tên biến trong phạm vi được phép kiểm tra:** role defaults, role vars, inventory, group vars, host vars, play vars, task vars, role parameters, extra vars.
-3. **So sánh độ ưu tiên:** nếu biến có mặt trong role vars, việc đổi giá trị ở group vars thường không đủ.
-4. **Xét ngữ cảnh:** host nào, play/task nào và role được gọi qua `roles`, `import_role` hay `include_role`?
-5. **Kiểm tra giá trị tại điểm sử dụng:** thêm task debug tạm thời cho các giá trị không nhạy cảm.
-6. **Kiểm tra biến được truyền lúc chạy:** `-e` hoặc tham số role có thể làm kết quả khác với inventory.
+1. **Identify the actual variable consumed:** is the task or template referencing `web_listen_port`, `web_channel`, or another variable?
+2. **Locate all sources of that variable within inspectable scope:** role defaults, role vars, inventory, group vars, host vars, play vars, task vars, role parameters, extra vars.
+3. **Compare precedence:** if the variable lives in role vars, changing `group_vars` alone usually will not suffice.
+4. **Examine context:** which host, which play/task, and was the role called via `roles`, `import_role`, or `include_role`?
+5. **Inspect values at point of use:** temporarily add a debug task for non-sensitive values.
+6. **Check runtime-supplied variables:** `-e` or role parameters can make results differ from inventory.
 
-Ví dụ debug ở bên trong role:
+Example debug inside a role:
 
 ~~~yaml
-- name: Quan sát các giá trị không nhạy cảm
+- name: Observe non-sensitive values
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
@@ -463,41 +463,41 @@ Ví dụ debug ở bên trong role:
       web_channel: "{{ web_channel }}"
 ~~~
 
-Để kiểm tra cú pháp và các host sẽ được chọn trước khi chạy:
+To check syntax and targeted hosts before running:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml --syntax-check
 ansible-playbook -i inventory.yml site.yml --list-hosts
 ~~~
 
-Với ví dụ local trong bài, có thể chạy thật module `debug` mà không thay đổi hệ thống:
+With the local example in this lesson, you can run `debug` directly without modifying the system:
 
 ~~~bash
 ansible-playbook -i inventory.yml site.yml
 ~~~
 
-`ansible-inventory -i inventory.yml --host localhost` giúp quan sát biến inventory nhưng **không cho biết đầy đủ mọi play vars hoặc role vars có hiệu lực tại task**. Khi cần xác minh thứ tự ưu tiên, hãy đối chiếu nguồn khai báo và xem giá trị ở chính task đang dùng nó.
+`ansible-inventory -i inventory.yml --host localhost` shows inventory variables, **but does not reveal all play vars or role vars active at a task**. To confirm precedence, cross-check declaration sources and inspect the value at the consuming task.
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Đổi `group_vars` nhưng role vẫn dùng giá trị cũ | Cùng biến được khai báo trong `vars/main.yml` | Đưa biến có thể tùy chỉnh sang defaults hoặc truyền tham số role phù hợp |
-| Biến trong `defaults` không xuất hiện như mong đợi | Đã bị inventory/play vars/role vars ghi đè | Xác định nguồn thắng theo precedence |
-| `-e` thay được cả biến role vars | Extra vars có ưu tiên rất cao | Không dựa vào role vars như cơ chế bảo vệ giá trị |
-| Biến xuất hiện ở task ngoài role | Defaults/vars của role được công khai theo cách gọi | Kiểm soát exposure và đặt tên biến có tiền tố |
-| Override một trường làm mất trường khác của dictionary | Dictionary bị thay toàn bộ khi ghi đè | Tách biến hoặc ghép dictionary tường minh |
-| Tên biến giống nhau giữa hai role | Không có namespace tách biệt bắt buộc | Dùng tên có tiền tố role và tránh xuất biến không cần thiết |
-| In giá trị bí mật vào log | Dùng `debug`/verbosity không phù hợp | Dùng Vault, `no_log` và giới hạn log |
+| Changed `group_vars` yet role keeps old value | Same variable is declared in `vars/main.yml` | Move customizable variable to defaults or pass appropriate role parameters |
+| Variable in `defaults` does not appear as expected | Overridden by inventory/play vars/role vars | Identify the winning source by precedence |
+| `-e` changes even role vars | Extra vars have very high precedence | Do not rely on role vars as an immutability mechanism |
+| Variable appears in tasks outside the role | Role defaults/vars were exposed by how the role was invoked | Control exposure and prefix variable names |
+| Overriding one field drops other dictionary fields | Entire dictionary replaced during override | Split variables or merge dictionaries explicitly |
+| Same variable name across two roles | No mandatory isolated namespace | Use role-prefixed names and avoid unneeded exposure |
+| Secret values printed to logs | Improper `debug` or verbosity | Use Vault, `no_log`, and log restrictions |
 
-## 11. Bài thực hành củng cố
+## 11. Consolidation Exercises
 
-Sử dụng dự án `ansible-role-demo` ở phần 4 để kiểm tra từng tình huống:
+Use the `ansible-role-demo` project from Section 4 to test each scenario:
 
-1. Chạy playbook ban đầu. Ghi lại bốn giá trị quan sát được, đặc biệt phân biệt `web_listen_port = 9090` và `web_channel = stable`.
-2. Xóa khai báo `web_listen_port` ở `vars:` của play. Chạy lại và giải thích vì sao giá trị trở thành **8080**.
-3. Xóa tiếp khai báo `web_listen_port` trong `group_vars/all.yml`. Chạy lại và giải thích vì sao giá trị trở thành **80** từ role defaults.
-4. Đưa `web_listen_port` trở lại play vars, rồi chạy với `-e @override.yml` để kiểm tra vì sao giá trị được chọn là **7070**.
-5. Xóa khai báo `web_channel` trong `vars/main.yml` nhưng giữ giá trị trong `defaults/main.yml`. Chạy lại và xác định vai trò của play vars `candidate`.
-6. Thêm tham số `web_channel: canary` ngay tại lời gọi role; so sánh kết quả với khai báo ở play vars.
-7. Thử dictionary `web_settings` của phần 8 để thấy việc ghi đè dictionary có thể làm mất key không được khai báo lại.
+1. Run the initial playbook. Record all four observed values, noting `web_listen_port = 9090` vs. `web_channel = stable`.
+2. Remove `web_listen_port` from the play's `vars:`. Re-run and explain why the value becomes **8080**.
+3. Also remove `web_listen_port` from `group_vars/all.yml`. Re-run and explain why the value becomes **80** from role defaults.
+4. Put `web_listen_port` back in play vars, then run with `-e @override.yml` to verify why the chosen value is **7070**.
+5. Remove `web_channel` from `vars/main.yml` while keeping it in `defaults/main.yml`. Re-run and observe play vars `candidate` taking effect.
+6. Add parameter `web_channel: canary` directly on the role invocation; compare the output with the play vars declaration.
+7. Test the `web_settings` dictionary from Section 8 to see how dictionary replacement can drop keys not re-declared.
 
-Qua các tình huống trên, có thể rút ra quy tắc thiết kế trực tiếp: **đặt thông số mà người dùng role cần tùy chỉnh vào `defaults/main.yml`; đặt giá trị nội bộ ít cần ghi đè vào `vars/main.yml`; dùng role parameters hoặc extra vars khi cần điều chỉnh cho một lần gọi/chạy**. Kết hợp quy tắc này với inventory, biến Jinja2 và kiểm tra trước khi chạy sẽ giúp role được tái sử dụng nhất quán trên nhiều máy và môi trường.
+From these scenarios, a clear design rule emerges: **put parameters consumers should customize in `defaults/main.yml`; put internal values rarely overridden in `vars/main.yml`; use role parameters or extra vars for per-call or per-run adjustments**. Combining this rule with inventory, Jinja2, and pre-run checks makes roles reusable and consistent across machines and environments.

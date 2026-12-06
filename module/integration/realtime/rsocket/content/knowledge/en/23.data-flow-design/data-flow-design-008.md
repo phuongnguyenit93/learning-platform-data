@@ -1,14 +1,14 @@
-# Truyền ngữ cảnh bằng Reactor Context qua các ranh giới bất đồng bộ
+# Propagating Context with Reactor Context Across Asynchronous Boundaries
 
-Trong một ứng dụng reactive, một request có thể đi qua nhiều service, repository, scheduler và callback trước khi hoàn tất. Các thành phần đó thường cần dùng chung một số thông tin xuyên suốt quá trình xử lý, chẳng hạn correlation ID, tenant, locale hoặc thông tin phục vụ tracing. Nếu truyền tất cả các giá trị này qua tham số của mọi phương thức, chữ ký hàm sẽ phình to và các lớp không liên quan phải biết về ngữ cảnh của request.
+In a reactive application, a request can pass through many services, repositories, schedulers, and callbacks before completing. Those components often need to share cross-cutting data throughout processing, such as a correlation ID, tenant, locale, or tracing fields. Passing all of these values as parameters to every method bloats function signatures and forces unrelated classes to know about request context.
 
-Reactor cung cấp Context để gắn dữ liệu với subscription thay vì gắn với thread. Context đi theo chuỗi reactive khi các publisher được compose đúng cách, kể cả khi pipeline chuyển thread bằng publishOn hoặc subscribeOn. Đây là điểm quan trọng với RSocket và Spring vì một tương tác có thể được xử lý bất đồng bộ trên nhiều thread.
+Reactor provides Context to attach data to a subscription rather than to a thread. Context travels along the reactive chain when publishers are composed properly, even when the pipeline switches threads via publishOn or subscribeOn. This is important with RSocket and Spring because a single interaction can execute asynchronously across multiple threads.
 
-Tuy nhiên, Reactor Context chỉ tồn tại trong tiến trình và subscription hiện tại. Nó không tự đi qua mạng RSocket, không tự xuất hiện trong một CompletableFuture độc lập và cũng không tự biến thành ThreadLocal. Muốn đi qua các ranh giới đó, ứng dụng phải truyền hoặc khôi phục ngữ cảnh một cách tường minh.
+However, Reactor Context exists only within the current process and subscription. It does not automatically cross the RSocket network, does not automatically appear inside an independent CompletableFuture, and does not automatically turn into a ThreadLocal. To cross those boundaries, the application must propagate or restore context explicitly.
 
-## 1. Vì sao cần Reactor Context?
+## 1. Why Is Reactor Context Needed?
 
-Giả sử một request tra cứu đơn hàng đi qua RSocket handler, service, repository và audit service. Mỗi thành phần cần correlation ID để ghi log và tenant ID để giới hạn dữ liệu. Nếu không có context, mỗi phương thức phải nhận thêm các tham số này:
+Suppose an order lookup request traverses an RSocket handler, service, repository, and audit service. Each component needs a correlation ID for logging and a tenant ID to scope data. Without context, every method must accept these extra parameters:
 
 ~~~java
 findOrder(orderId, tenantId, correlationId)
@@ -16,9 +16,9 @@ loadItems(orderId, tenantId, correlationId)
 writeAudit(orderId, tenantId, correlationId)
 ~~~
 
-Khi số lượng thông tin xuyên suốt tăng lên, việc truyền tham số lặp lại làm code khó đọc và buộc các lớp trung gian phụ thuộc vào dữ liệu mà chúng không trực tiếp sử dụng.
+As the amount of cross-cutting information grows, repetitive parameter passing reduces readability and couples intermediate layers to data they do not directly use.
 
-Reactor Context giải quyết vấn đề này bằng cách gắn các cặp key-value với subscriber:
+Reactor Context solves this by associating key-value pairs with the subscriber:
 
 ~~~java
 Mono<OrderView> result = orderService.findOrder("ORD-42")
@@ -28,25 +28,25 @@ Mono<OrderView> result = orderService.findOrder("ORD-42")
     );
 ~~~
 
-Các publisher ở phía upstream có thể đọc những giá trị đó khi subscription chạy. Service không cần thêm tham số correlation ID hoặc tenant ID vào mọi chữ ký phương thức.
+Upstream publishers can read those values when the subscription runs. Services do not need correlation ID or tenant ID added to every method signature.
 
-## 2. Context thuộc về subscription, không thuộc về thread
+## 2. Context Belongs to the Subscription, Not the Thread
 
-Context là cấu trúc dữ liệu bất biến gắn với subscriber. Khi một subscriber đăng ký publisher, Reactor cung cấp Context cho các operator trong chuỗi. Một subscription có Context riêng; hai subscription chạy đồng thời có thể mang hai bộ giá trị khác nhau dù chúng dùng cùng một service singleton.
+Context is an immutable data structure tied to the subscriber. When a subscriber subscribes to a publisher, Reactor supplies the Context to operators in the chain. Each subscription has its own Context; two concurrent subscriptions can carry two different sets of values even while using the same singleton service.
 
-| Đặc điểm | Reactor Context | ThreadLocal |
+| Characteristic | Reactor Context | ThreadLocal |
 |---|---|---|
-| Phạm vi | Subscriber/subscription | Thread |
-| Khi chuyển thread | Được truyền theo reactive chain | Không tự đi theo |
-| Cập nhật | Bất biến, tạo Context mới | Thay đổi giá trị gắn với thread |
-| Cách đọc | deferContextual, ContextView | ThreadLocal.get() |
-| Cô lập request đồng thời | Theo subscription | Dễ nhầm nếu thread được tái sử dụng |
+| Scope | Subscriber/subscription | Thread |
+| Across thread switches | Propagated along the reactive chain | Does not follow automatically |
+| Updates | Immutable, produces a new Context | Mutates the value attached to the thread |
+| Reading | deferContextual, ContextView | ThreadLocal.get() |
+| Concurrent request isolation | Per subscription | Prone to mix-ups when threads are reused |
 
-Context không phải một map mutable toàn cục. Mỗi lần gọi contextWrite tạo ra Context mới cho phạm vi subscription tương ứng. Vì vậy không nên lưu Context vào field của controller singleton hoặc giữ một biến currentTenant dùng chung giữa các request.
+Context is not a global mutable map. Each call to contextWrite produces a new Context for its corresponding subscription scope. Therefore, never store Context in a singleton controller field or keep a shared currentTenant variable across requests.
 
-## 3. Khai báo key cho context
+## 3. Declaring Context Keys
 
-Nên tập trung các key dùng chung trong một lớp để tránh sai chính tả và trùng tên giữa các module. Có thể dùng object làm key thay vì chuỗi chung chung:
+Centralize shared keys in one class to avoid typos and name collisions across modules. You can use objects as keys instead of generic strings:
 
 ~~~java
 public final class ContextKeys {
@@ -60,13 +60,13 @@ public final class ContextKeys {
 }
 ~~~
 
-Key là object dùng chung, còn value thuộc từng subscription. Nếu dùng String làm key, hãy đặt namespace rõ ràng, ví dụ com.example.orders.correlationId, để tránh va chạm với thư viện hoặc module khác.
+The key is a shared object, while the value belongs to each subscription. If using Strings as keys, use a clear namespace such as com.example.orders.correlationId to avoid collisions with libraries or other modules.
 
-Không nên đặt access token, mật khẩu hoặc dữ liệu bí mật vào Context chỉ vì nó tiện truy cập. Context có thể được quan sát bởi operator, hook và code trong cùng pipeline; chỉ đưa vào những giá trị thực sự cần thiết và quản lý chúng như dữ liệu nhạy cảm nếu có.
+Do not put access tokens, passwords, or secrets into Context merely for convenience. Context can be observed by operators, hooks, and code within the same pipeline; include only truly necessary values and handle them as sensitive data if applicable.
 
-## 4. Ghi context bằng contextWrite
+## 4. Writing Context with contextWrite
 
-contextWrite ghi thêm hoặc thay thế giá trị trong Context mà subscriber cung cấp cho các operator ở phía upstream. Ví dụ:
+contextWrite adds or replaces values in the Context that a subscriber supplies to upstream operators. Example:
 
 ~~~java
 Mono<OrderView> result = orderService.findOrder("ORD-42")
@@ -76,9 +76,9 @@ Mono<OrderView> result = orderService.findOrder("ORD-42")
     );
 ~~~
 
-Context được áp dụng khi publisher được subscribe, không phải lúc biến result được tạo. Điều này phù hợp với publisher lazy của Reactor: có thể xây dựng pipeline trước, rồi cung cấp ngữ cảnh tại ranh giới thực thi.
+Context is applied when the publisher is subscribed to, not when the result variable is constructed. This fits Reactor's lazy publishers: you can build the pipeline first, then attach context at the execution boundary.
 
-Có thể viết một helper để gắn ngữ cảnh cho một request:
+You can write a helper to attach context to a request:
 
 ~~~java
 public static <T> Mono<T> withRequestContext(
@@ -93,7 +93,7 @@ public static <T> Mono<T> withRequestContext(
 }
 ~~~
 
-Với Flux, cách dùng tương tự:
+With Flux, usage is similar:
 
 ~~~java
 Flux<OrderEvent> events = orderService.watch("ORD-42")
@@ -103,9 +103,9 @@ Flux<OrderEvent> events = orderService.watch("ORD-42")
     );
 ~~~
 
-## 5. Đọc context bằng deferContextual
+## 5. Reading Context with deferContextual
 
-Để đọc Context trong lúc subscription chạy, dùng Mono.deferContextual hoặc Flux.deferContextual. Chúng nhận ContextView, một view chỉ đọc của Context hiện tại:
+To read Context while a subscription runs, use Mono.deferContextual or Flux.deferContextual. They receive a ContextView, a read-only view of the current Context:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -124,9 +124,9 @@ public Mono<OrderView> findOrder(String orderId) {
 }
 ~~~
 
-deferContextual trì hoãn việc đọc cho tới khi có subscriber và cung cấp đúng Context của subscriber đó. Đây là cách an toàn để đọc dữ liệu theo request trong service singleton.
+deferContextual defers reading until a subscriber joins and provides that specific subscriber's Context. This is a safe way to read per-request data inside singleton services.
 
-Nếu một giá trị là tùy chọn, có thể dùng getOrDefault hoặc getOrEmpty thay vì gọi get và để thiếu key gây lỗi:
+If a value is optional, use getOrDefault or getOrEmpty instead of calling get and letting a missing key throw an error:
 
 ~~~java
 Mono<String> currentCorrelationId = Mono.deferContextual(context ->
@@ -137,11 +137,11 @@ Mono<String> currentCorrelationId = Mono.deferContextual(context ->
 );
 ~~~
 
-Chỉ dùng giá trị mặc định khi nghiệp vụ cho phép. Với tenant hoặc danh tính bảo mật, thiếu context thường phải được xem là lỗi cấu hình hoặc lỗi xác thực, không nên tự gán một tenant mặc định.
+Only use a default value when permitted by business rules. For tenants or security identities, missing context should generally be treated as a configuration or authentication error rather than silently assigning a default tenant.
 
-## 6. Hiểu chiều lan truyền và vị trí của contextWrite
+## 6. Understanding Propagation Direction and contextWrite Placement
 
-Một điểm dễ nhầm là contextWrite truyền Context từ phía downstream về phía upstream. Nó cung cấp Context cho publisher đứng trước nó trong chuỗi reactive.
+A common point of confusion is that contextWrite propagates Context from downstream toward upstream. It provides Context to publishers preceding it in the reactive chain.
 
 ~~~java
 Mono<String> source = Mono.deferContextual(context ->
@@ -153,15 +153,15 @@ Mono<String> result = source
     .contextWrite(context -> context.put("region", "ap-southeast-1"));
 ~~~
 
-Khi subscriber đăng ký result, Context đi ngược qua các operator. deferContextual ở phía source nhìn thấy region do contextWrite cung cấp.
+When a subscriber subscribes to result, Context flows backward through the operators. deferContextual at the source sees the region provided by contextWrite.
 
-Ngược lại, nếu đặt contextWrite bên trong một nhánh upstream rồi mong các operator downstream đọc được giá trị mới đó, kết quả có thể khác mong đợi. Hãy nhớ quy tắc: contextWrite thay đổi Context được nhìn thấy bởi phần pipeline ở phía upstream của chính operator đó.
+Conversely, if you place contextWrite inside an upstream branch expecting downstream operators to read that new value, the outcome may differ from expectations. Remember the rule: contextWrite modifies the Context visible to the portion of the pipeline upstream of that operator itself.
 
-Context không phải dữ liệu phát qua onNext. Nó không làm thay đổi DTO hoặc payload. Nếu một hàm cần một giá trị để tạo dữ liệu đầu ra, hãy đọc Context bằng deferContextual rồi đưa giá trị đó vào phép biến đổi.
+Context is not data emitted through onNext. It does not alter DTOs or payloads. If a function needs a value to construct output data, read Context with deferContextual and pass that value into the transformation.
 
-## 7. Context qua flatMap và publisher lồng nhau
+## 7. Context Across flatMap and Nested Publishers
 
-Khi compose publisher bằng các toán tử Reactor như flatMap, concatMap, map hoặc then, Context của subscriber được duy trì trong chuỗi. Publisher bên trong được subscribe như một phần của pipeline đó.
+When composing publishers with Reactor operators such as flatMap, concatMap, map, or then, the subscriber's Context is preserved through the chain. Inner publishers are subscribed to as part of that pipeline.
 
 ~~~java
 public Mono<OrderView> loadOrderWithAudit(String orderId) {
@@ -178,9 +178,9 @@ public Mono<OrderView> loadOrderWithAudit(String orderId) {
 }
 ~~~
 
-flatMap nối các bước bất đồng bộ vào cùng pipeline. auditService.recordRead(order) có thể dùng Mono.deferContextual để đọc correlation ID từ Context của subscription đang thực hiện. Nhờ vậy không cần truyền correlation ID qua mọi callback.
+flatMap links asynchronous steps into the same pipeline. auditService.recordRead(order) can use Mono.deferContextual to read the correlation ID from the active subscription's Context. That avoids passing correlation ID through every callback.
 
-Có thể đặt một deferContextual sâu hơn trong publisher lồng nhau:
+You can place deferContextual deeper inside a nested publisher:
 
 ~~~java
 public Mono<Void> recordRead(Order order) {
@@ -193,11 +193,11 @@ public Mono<Void> recordRead(Order order) {
 }
 ~~~
 
-Điều này hoạt động vì publisher được trả về và compose trong cùng subscription. Nếu tạo một subscription độc lập bằng subscribe() bên trong service, nó không còn tự động thuộc vòng đời và Context của pipeline cha.
+This works because the publisher is returned and composed within the same subscription. If you create an independent subscription via subscribe() inside a service, it no longer automatically shares the parent pipeline's lifecycle and Context.
 
-## 8. Context qua publishOn và subscribeOn
+## 8. Context Across publishOn and subscribeOn
 
-publishOn chuyển việc xử lý các operator downstream sang scheduler khác. subscribeOn ảnh hưởng tới nơi subscription và nguồn upstream được thực thi. Cả hai đều có thể đổi thread, nhưng Reactor Context vẫn được duy trì qua các operator reactive chuẩn:
+publishOn switches processing of downstream operators to another scheduler. subscribeOn affects where subscription and the upstream source execute. Both can switch threads, yet Reactor Context is preserved across standard reactive operators:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -214,13 +214,13 @@ Mono<String> result = Mono.deferContextual(context ->
     );
 ~~~
 
-Không cần tự chép Context sang một biến ThreadLocal chỉ vì pipeline chuyển scheduler. Các operator Reactor chuẩn truyền subscriber Context theo subscription, không dựa vào thread đang chạy.
+There is no need to manually copy Context into a ThreadLocal variable just because the pipeline switches schedulers. Standard Reactor operators propagate subscriber Context with the subscription, independent of the running thread.
 
-Điều này không có nghĩa mọi thư viện bên ngoài đều biết Reactor Context. Một callback gọi ThreadLocal.get() hoặc một API imperative có thể không nhìn thấy dữ liệu trong Context. Khi đi qua ranh giới như vậy, cần chuyển các giá trị cần thiết một cách tường minh hoặc dùng cơ chế context propagation tương thích.
+This does not mean every external library understands Reactor Context. A callback calling ThreadLocal.get() or an imperative API will not automatically see data in Context. When crossing such boundaries, pass required values explicitly or use a compatible context propagation mechanism.
 
-## 9. Qua ranh giới CompletableFuture và Executor
+## 9. Crossing CompletableFuture and Executor Boundaries
 
-CompletableFuture không phải publisher Reactor. Nếu gọi một thư viện trả về future, đừng giả định callback bên trong future sẽ đọc được Reactor Context. Hãy lấy những giá trị cần thiết trong deferContextual rồi truyền chúng vào API imperative:
+CompletableFuture is not a Reactor publisher. When calling a library that returns a future, do not assume callbacks inside the future can read Reactor Context. Extract the needed values inside deferContextual and pass them into the imperative API:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -241,7 +241,7 @@ public Mono<LegacyResult> callLegacy(
 }
 ~~~
 
-Tương tự, khi chạy một lời gọi blocking trên executor, hãy capture giá trị trước khi chuyển scheduler:
+Similarly, when running a blocking call on an executor, capture values before switching schedulers:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -262,25 +262,25 @@ public Mono<LegacyResult> callBlocking(
 }
 ~~~
 
-Trong hai ví dụ, callback không cần đọc Reactor Context trực tiếp. Giá trị đã được đọc ở ranh giới reactive và truyền như một tham số tường minh sang API bên ngoài. Đây thường là cách đơn giản, dễ kiểm thử và ít phụ thuộc cấu hình nhất.
+In both examples, the callback does not need to read Reactor Context directly. The value is read at the reactive boundary and passed as an explicit parameter to the external API. This is usually the simplest, easiest-to-test, and least configuration-dependent approach.
 
-Nếu cần bridge nhiều giá trị vào ThreadLocal của thư viện cũ, có thể dùng Micrometer Context Propagation với các accessor được đăng ký và cấu hình tương ứng. contextCapture() hoặc chế độ automatic propagation của Reactor có thể hỗ trợ tích hợp này tùy phiên bản và cấu hình. Không nên bật hoặc dựa vào cơ chế tự động mà chưa xác minh dependency, accessor và hành vi khi ứng dụng subscribe.
+If you need to bridge multiple values into a legacy library's ThreadLocal, you can use Micrometer Context Propagation with registered and configured accessors. Reactor's contextCapture() or automatic propagation mode can assist with this integration depending on version and configuration. Do not enable or rely on automatic mechanisms without verifying dependencies, accessors, and runtime behavior upon subscription.
 
-## 10. Tránh subscribe độc lập bên trong pipeline
+## 10. Avoiding Detached Subscriptions Inside Pipelines
 
-Một lỗi phổ biến là gọi subscribe() bên trong service để khởi chạy công việc phụ rồi trả về một publisher khác:
+A common mistake is calling subscribe() inside a service to launch side work and then returning a different publisher:
 
 ~~~java
-// Không nên: subscription audit tách khỏi pipeline của request.
+// Do not do this: audit subscription is detached from the request pipeline.
 public Mono<Order> findOrder(String orderId) {
     auditService.recordRead(orderId).subscribe();
     return orderRepository.findById(orderId);
 }
 ~~~
 
-Subscription audit độc lập có thể không nhận Context của request cha, không bị hủy cùng request cha và có lỗi không được truyền về caller. Nó cũng có thể tiếp tục chạy sau khi client đã hủy tương tác RSocket.
+A detached audit subscription may miss the parent request's Context, will not be cancelled together with the parent request, and its errors will not propagate to the caller. It can also keep running after the client has cancelled the RSocket interaction.
 
-Hãy compose công việc phụ bằng then, flatMap hoặc when:
+Compose side work using then, flatMap, or when:
 
 ~~~java
 public Mono<Order> findOrder(String orderId) {
@@ -292,13 +292,13 @@ public Mono<Order> findOrder(String orderId) {
 }
 ~~~
 
-Khi auditService.recordRead đọc Context qua deferContextual, nó nhìn thấy Context của cùng request. Lỗi và cancellation cũng được quản lý trong cùng pipeline.
+When auditService.recordRead reads Context via deferContextual, it sees the same request's Context. Errors and cancellation are also managed within the same pipeline.
 
-## 11. Reactor Context không tự truyền qua mạng RSocket
+## 11. Reactor Context Does Not Cross the RSocket Network Automatically
 
-Context chỉ gắn với subscription trong một tiến trình. Khi client gửi frame RSocket tới server, Reactor Context không tự được serialize thành metadata hoặc payload. Nếu correlation ID, tenant hoặc trace context cần đi qua mạng, ứng dụng phải đưa thông tin đó vào giao thức truyền tải.
+Context is tied only to a subscription within a single process. When a client sends RSocket frames to a server, Reactor Context is not automatically serialized into metadata or payloads. If a correlation ID, tenant, or trace context must cross the network, the application must place that information into the transport protocol.
 
-Một cách đơn giản là đưa correlation ID vào request envelope:
+A simple approach is placing the correlation ID in a request envelope:
 
 ~~~java
 public record OrderLookupRequest(
@@ -308,7 +308,7 @@ public record OrderLookupRequest(
 }
 ~~~
 
-Client đọc Context rồi tạo payload RSocket:
+The client reads Context and constructs the RSocket payload:
 
 ~~~java
 public Mono<OrderView> lookupRemotely(String orderId) {
@@ -323,7 +323,7 @@ public Mono<OrderView> lookupRemotely(String orderId) {
 }
 ~~~
 
-Ở server, handler lấy giá trị từ envelope rồi tạo Context cho pipeline xử lý cục bộ:
+On the server, the handler extracts the value from the envelope and populates Context for the local processing pipeline:
 
 ~~~java
 @MessageMapping("orders.lookup")
@@ -336,13 +336,13 @@ public Mono<OrderView> lookup(OrderLookupRequest request) {
 }
 ~~~
 
-Nếu dùng metadata RSocket thay cho request envelope, hãy serialize correlation ID hoặc tracing fields thành metadata entry với MIME type phù hợp, rồi đọc chúng tại adapter phía nhận. Route metadata, authentication metadata và custom tracing metadata có thể cùng nằm trong composite metadata nhưng phải có MIME type và quy tắc xử lý rõ ràng.
+If using RSocket metadata instead of a request envelope, serialize correlation ID or tracing fields as a metadata entry with an appropriate MIME type, then parse them at the receiving adapter. Route metadata, authentication metadata, and custom tracing metadata can coexist in composite metadata, provided each has an explicit MIME type and handling rule.
 
-Không đưa bearer token vào correlation field hoặc log. Danh tính bảo mật cần dùng cơ chế authentication metadata và Spring Security tương ứng; correlation ID chỉ dùng để liên kết log và trace.
+Do not place bearer tokens in correlation fields or logs. Security identities must use authentication metadata and corresponding Spring Security mechanisms; correlation IDs are strictly for correlating logs and traces.
 
-## 12. Kết hợp với Spring Security
+## 12. Combining with Spring Security
 
-Trong ứng dụng reactive, Spring Security lưu SecurityContext trong Reactor Context. Vì vậy, không nên lấy danh tính người dùng từ một ThreadLocal tùy chỉnh trong service reactive. Có thể đọc Authentication qua ReactiveSecurityContextHolder:
+In reactive applications, Spring Security stores SecurityContext in Reactor Context. Therefore, never retrieve the user identity from a custom ThreadLocal in a reactive service. Read Authentication via ReactiveSecurityContextHolder:
 
 ~~~java
 import org.springframework.security.core.context.SecurityContext;
@@ -358,13 +358,13 @@ public Mono<AccountView> currentAccount() {
 }
 ~~~
 
-Spring Security cung cấp cơ chế thiết lập và truyền security context theo reactive chain. Khi handler được gọi qua RSocket Security, interceptor xác thực thông tin bảo mật của tương tác và đặt Authentication vào ngữ cảnh reactive phù hợp. Ứng dụng nên dùng ReactiveSecurityContextHolder hoặc cơ chế tích hợp của Spring thay vì tự sao chép principal vào một field dùng chung.
+Spring Security provides mechanisms to populate and propagate the security context along the reactive chain. When a handler is invoked via RSocket Security, interceptors authenticate the interaction's credentials and place Authentication into the reactive context appropriately. Applications should use ReactiveSecurityContextHolder or Spring integrations instead of copying the principal into a shared field.
 
-Nếu một request cần cả correlation ID và security context, chúng có thể cùng tồn tại trong Reactor Context nhưng có mục đích riêng. Không dùng correlation ID để xác định quyền, và không dùng giá trị tenant do client tự gửi làm tenant đã được xác thực.
+If a request needs both a correlation ID and a security context, they can coexist in Reactor Context for separate purposes. Never use a correlation ID to authorize permissions, and never treat a client-supplied tenant value as an authenticated tenant.
 
-## 13. Kiểm thử context bằng StepVerifier
+## 13. Testing Context with StepVerifier
 
-Có thể kiểm tra việc ghi và đọc Context mà không cần mở kết nối:
+You can test reading and writing Context without opening a network connection:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -390,7 +390,7 @@ class RequestContextTest {
 }
 ~~~
 
-Nên kiểm thử thêm rằng hai subscription đồng thời không chia sẻ tenant:
+Also verify that two concurrent subscriptions do not share tenants:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -415,37 +415,37 @@ StepVerifier.create(Mono.zip(
     .verifyComplete();
 ~~~
 
-Kết quả của phép zip phải giữ tenant-A ở subscription thứ nhất và tenant-B ở subscription thứ hai. Đây là kiểm thử quan trọng với service singleton được nhiều request RSocket gọi đồng thời.
+The zip result must preserve tenant-A on the first subscription and tenant-B on the second subscription. This is an important test for singleton services called concurrently by many RSocket requests.
 
-Với ranh giới CompletableFuture hoặc Executor, hãy kiểm thử cả giá trị đã được capture và truyền sang callback. Với RSocket client/server, integration test nên xác nhận correlation ID được serialize qua metadata hoặc payload và được dựng lại vào Context ở phía nhận; kiểm thử Context nội bộ không chứng minh dữ liệu đã tự đi qua mạng.
+For CompletableFuture or Executor boundaries, test that values are captured and passed to callbacks. For RSocket client/server, integration tests should verify that correlation IDs are serialized via metadata or payload and reconstructed into Context on the receiving side; internal Context unit tests do not prove data crossed the network.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| deferContextual báo thiếu key | Chưa có contextWrite ở downstream phù hợp hoặc key sai | Kiểm tra vị trí ghi Context và thống nhất key |
-| Context có ở service nhưng mất trong callback thư viện cũ | Callback không chạy trong reactive subscription | Capture giá trị rồi truyền tường minh hoặc dùng context propagation đã cấu hình |
-| Context mất sau khi tự gọi subscribe() | Tạo subscription độc lập | Compose publisher vào pipeline cha |
-| Dữ liệu tenant bị lẫn giữa request | Lưu tenant trong field mutable dùng chung | Đưa tenant vào Context theo subscription và xác thực nguồn giá trị |
-| Mong Context tự đi qua RSocket nhưng server không thấy | Context không được serialize qua mạng | Gửi tracing/custom metadata hoặc envelope và dựng Context ở server |
-| ThreadLocal trả về giá trị rỗng sau publishOn | Thread đã thay đổi và không có bridge | Dùng Reactor Context; chỉ bridge ThreadLocal khi thư viện thực sự yêu cầu |
-| Context có giá trị cũ | contextWrite đặt sai vị trí hoặc key bị ghi đè | Kiểm tra chiều downstream-to-upstream và thứ tự ghi |
+| deferContextual reports missing key | Missing downstream contextWrite or mismatched key | Check Context write placement and standardize keys |
+| Context exists in service but disappears in legacy library callback | Callback does not execute inside the reactive subscription | Capture values and pass explicitly or use configured context propagation |
+| Context lost after manual subscribe() | Created a detached subscription | Compose the publisher into the parent pipeline |
+| Tenant data leaks across requests | Stored tenant in a shared mutable field | Put tenant in per-subscription Context and authenticate its source |
+| Expected Context to cross RSocket automatically but server sees nothing | Context is not serialized over the network | Send tracing/custom metadata or an envelope and rebuild Context on the server |
+| ThreadLocal returns null after publishOn | Thread changed without a bridge | Use Reactor Context; bridge ThreadLocal only when a library truly requires it |
+| Context has stale values | contextWrite placed incorrectly or key overwritten | Check downstream-to-upstream direction and write order |
 
-## 15. Quy tắc thiết kế
+## 15. Design Rules
 
-Khi thiết kế một luồng dữ liệu reactive, hãy xác định rõ:
+When designing a reactive data flow, clarify:
 
-1. Giá trị nào thuộc request/subscription, chẳng hạn correlation ID hoặc tenant đã xác thực?
-2. Thành phần nào tạo giá trị và tại ranh giới nào cần gọi contextWrite?
-3. Thành phần nào cần đọc giá trị và có thể dùng deferContextual hay ReactiveSecurityContextHolder?
-4. Pipeline có đi qua publisher lồng nhau, scheduler, Future hoặc API imperative không?
-5. Nếu qua mạng RSocket, giá trị nào phải được serialize thành metadata hoặc payload?
-6. Giá trị nào là dữ liệu bảo mật và cần được xử lý bằng cơ chế security thay vì custom context?
+1. Which values belong to the request/subscription, such as correlation ID or authenticated tenant?
+2. Which component produces the value and at which boundary must contextWrite be called?
+3. Which components need to read the value, and can they use deferContextual or ReactiveSecurityContextHolder?
+4. Does the pipeline cross nested publishers, schedulers, Futures, or imperative APIs?
+5. If crossing the RSocket network, which values must be serialized into metadata or payloads?
+6. Which values are security data that must be handled by security mechanisms rather than custom context?
 
-Giữ Context nhỏ, dùng key có namespace, không lưu trạng thái mutable theo người dùng trong singleton và compose publisher thay vì tự subscribe. Những nguyên tắc này giúp ngữ cảnh đi đúng request ngay cả khi nhiều tương tác chạy đồng thời trên cùng kết nối RSocket.
+Keep Context small, use namespaced keys, never store per-user mutable state in singletons, and compose publishers instead of subscribing manually. These principles keep context aligned with the right request even when many interactions run concurrently over the same RSocket connection.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Reactor Context là nơi lưu ngữ cảnh gắn với subscription trong một pipeline reactive. contextWrite cung cấp giá trị cho phần upstream, còn deferContextual đọc giá trị trong lúc subscription chạy. Context được duy trì qua các operator Reactor và scheduler switch, nhưng không tự đi vào ThreadLocal, subscription độc lập, CompletableFuture hoặc frame RSocket.
+Reactor Context stores subscription-scoped context inside a reactive pipeline. contextWrite provides values to upstream stages, while deferContextual reads values when the subscription runs. Context is preserved across Reactor operators and scheduler switches, yet it does not automatically enter ThreadLocals, detached subscriptions, CompletableFutures, or RSocket frames.
 
-Khi qua API imperative, hãy capture và truyền các giá trị cần thiết một cách tường minh hoặc dùng Micrometer Context Propagation đã cấu hình. Khi qua mạng RSocket, hãy gửi tracing/custom metadata hoặc request envelope rồi dựng Context ở phía nhận. Với danh tính bảo mật, dùng Spring Security reactive context. Nhờ phân biệt đúng các ranh giới này, ứng dụng có thể giữ correlation, tenant và principal đúng với từng request mà không làm rò rỉ dữ liệu giữa các tương tác đồng thời.
+When crossing imperative APIs, capture and pass required values explicitly or use configured Micrometer Context Propagation. When crossing the RSocket network, send tracing/custom metadata or request envelopes and reconstruct Context on the receiving side. For security identities, use the Spring Security reactive context. Respecting these boundaries cleanly keeps correlation, tenant, and principal accurate per request without leaking data across concurrent interactions.

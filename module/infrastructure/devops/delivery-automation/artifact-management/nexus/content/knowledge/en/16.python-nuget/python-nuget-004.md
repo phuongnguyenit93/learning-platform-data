@@ -1,83 +1,83 @@
-# Kiểm tra metadata và nguy cơ nhầm nguồn gói Python trong Nexus Repository
+# Checking Metadata and Package Source Confusion Risks for Python in Nexus Repository
 
-## 1. Bối cảnh: cùng tên package, nguồn khác nhau
+## 1. Scenario: Same Package Name, Different Sources
 
-Một nhóm phát triển Python có thư viện nội bộ:
+A Python development team maintains an internal library:
 
 ~~~text
 company-auth-client==2.4.0
 ~~~
 
-Nhóm publish wheel lên Sonatype Nexus Repository. Ứng dụng cài package qua Nexus để lấy thư viện nội bộ cùng các dependency công khai. Sau khi thay đổi cấu hình pip, CI bắt đầu cài một package khác với bản đã được phê duyệt dù tên và version trong requirements không đổi.
+The team publishes wheels to Sonatype Nexus Repository. Applications install packages through Nexus to fetch internal libraries alongside public dependencies. After a pip configuration change, CI starts installing a different package from the approved one even though the name and version in requirements have not changed.
 
-Nguyên nhân có thể nằm ở metadata của package index, cấu hình nguồn package của pip, nhiều index cùng được truy vấn hoặc cùng tên project xuất hiện ở nhiều registry. Nếu package nội bộ không được tìm tại nguồn dự kiến, một index công khai khác có thể cung cấp project cùng tên. Đây là một dạng **dependency confusion**: build lấy package từ nguồn không có thẩm quyền đối với namespace nội bộ.
+The cause may lie in package index metadata, pip source configuration, multiple indexes being queried simultaneously, or the same project name existing across multiple registries. If the internal package is not found at the expected source, another public index might serve a project with the same name. This is a form of **dependency confusion**: the build retrieves a package from an unauthoritative source for an internal namespace.
 
-Nexus có thể quản lý package Python bằng repository hosted, proxy và group. Để sử dụng an toàn, người vận hành cần hiểu metadata mà pip đọc, cách Nexus proxy/cache Simple API và cách phân biệt **nguồn metadata** với **nguồn wheel/sdist được tải**.
+Nexus can manage Python packages using hosted, proxy, and group repositories. To operate securely, operators must understand the metadata pip reads, how Nexus proxies and caches the Simple API, and how to distinguish the **metadata source** from the **downloaded wheel/sdist source**.
 
-Bài thuộc chương **Python và NuGet** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact qua chuỗi build/phát hành. Chủ đề trực tiếp là **kiểm tra metadata và nguy cơ nhầm nguồn gói Python**. Trọng tâm là Python package index và pip; nguyên tắc source of truth, hash, phân quyền và group cũng hữu ích khi vận hành NuGet.
+This lesson belongs to the **Python and NuGet** chapter of the module on operating Sonatype Nexus Repository to manage and distribute artifacts across the build/release pipeline. The direct topic is **checking metadata and package source confusion risks for Python**. While focused on Python package indexes and pip, the principles of source of truth, hashes, permissions, and groups also apply when operating NuGet.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt package index, project metadata, distribution metadata và file wheel/sdist.
-2. Giải thích Python Simple Repository API và vai trò của PEP 503/PEP 691.
-3. Thiết kế Nexus PyPI hosted/proxy/group và chọn endpoint publish/resolve phù hợp.
-4. Đọc metadata để kiểm tra tên, version, filename, URL, hash và trạng thái yanked.
-5. Nhận diện rủi ro khi kết hợp pip index-url với extra-index-url.
-6. Sử dụng pip configuration, constraints/lockfile và hash verification để tăng khả năng tái lập.
-7. Điều tra package bị lấy từ nguồn không mong muốn bằng pip verbose output, cache, Nexus log và checksum.
-8. Đề xuất kiểm soát namespace, phân quyền và quy trình publish giúp tránh dependency confusion.
+1. Distinguish package indexes, project metadata, distribution metadata, and wheel/sdist files.
+2. Explain the Python Simple Repository API and the roles of PEP 503/PEP 691.
+3. Design Nexus PyPI hosted/proxy/group repositories and choose appropriate publish/resolve endpoints.
+4. Inspect metadata to verify names, versions, filenames, URLs, hashes, and yanked status.
+5. Identify risks when combining pip `index-url` with `extra-index-url`.
+6. Use pip configuration, constraints/lockfiles, and hash verification to improve reproducibility.
+7. Investigate packages pulled from unintended sources using pip verbose output, caches, Nexus logs, and checksums.
+8. Propose namespace controls, access permissions, and publishing workflows to prevent dependency confusion.
 
-> Hostname, tên repository, package và version trong bài là ví dụ. Endpoint Simple API, cách tạo PyPI repository, các trường UI và tính năng hỗ trợ có thể khác theo phiên bản Nexus Repository. Kiểm tra định dạng và endpoint thực tế trước khi áp dụng. Ví dụ pip giả định phiên bản hiện đại; hãy xác nhận hành vi với phiên bản được khóa trong môi trường build.
+> Hostnames, repository names, packages, and versions in this lesson are examples. Simple API endpoints, PyPI repository creation steps, UI fields, and supported features may vary by Nexus Repository version. Verify actual formats and endpoints before applying. pip examples assume a modern version; confirm behavior against the version pinned in your build environment.
 
-## 2. Metadata Python nằm ở những lớp nào?
+## 2. Where Does Python Metadata Live?
 
-### 2.1. Package index và project page
+### 2.1. Package Index and Project Pages
 
-Python installer thường tìm distribution thông qua một **package index**. Với Simple Repository API, index có trang gốc và trang riêng cho từng project.
+Python installers typically locate distributions via a **package index**. With the Simple Repository API, the index has a root page and an individual page for each project.
 
-Ví dụ endpoint group:
+Example group endpoint:
 
 ~~~text
 https://nexus.example.internal/repository/pypi-group/simple/
 ~~~
 
-Trang project sau khi chuẩn hóa tên:
+Project page after name normalization:
 
 ~~~text
 https://nexus.example.internal/repository/pypi-group/simple/company-auth-client/
 ~~~
 
-Trang project trả về danh sách distribution links mà pip có thể chọn. Link thường dẫn tới wheel hoặc source distribution (sdist), kèm thông tin như filename, hash hoặc thuộc tính metadata tùy chuẩn và server.
+The project page returns a list of distribution links that pip can choose from. Links typically point to wheels or source distributions (sdists), accompanied by details such as filenames, hashes, or metadata attributes depending on the standard and server.
 
-### 2.2. Bốn lớp dữ liệu cần tách biệt
+### 2.2. Four Data Layers to Separate
 
-| Lớp | Ví dụ | Mục đích |
+| Layer | Example | Purpose |
 | --- | --- | --- |
-| Index configuration | URL của Nexus pypi-group | Chỉ định nơi pip tìm package |
-| Project index metadata | Link wheel/sdist trong Simple API | Liệt kê distribution có thể tải |
-| Distribution metadata | Name, version, Requires-Python, dependencies trong wheel/sdist | Mô tả package đã build |
-| File content | .whl hoặc .tar.gz | Nội dung thực sự được cài |
+| Index configuration | URL of Nexus pypi-group | Specifies where pip searches for packages |
+| Project index metadata | Wheel/sdist links in Simple API | Lists available distributions for download |
+| Distribution metadata | Name, version, Requires-Python, dependencies inside wheel/sdist | Describes the built package |
+| File content | `.whl` or `.tar.gz` | Actual content that gets installed |
 
-Một trang index có thể liệt kê file sai hoặc trỏ URL không mong muốn; metadata bên trong wheel có thể không khớp kỳ vọng; file tarball có thể chứa code độc hại dù tên/version hợp lệ. Kiểm tra metadata và kiểm tra nội dung artifact là hai bước riêng.
+An index page may list wrong files or point to unexpected URLs; metadata inside a wheel may not match expectations; a tarball file may contain malicious code even when the name and version look valid. Inspecting metadata and inspecting artifact contents are separate steps.
 
-### 2.3. Tọa độ Python khác Maven
+### 2.3. Python Coordinates Differ from Maven
 
-Python package thường được nhận diện theo project name và version:
+Python packages are generally identified by project name and version:
 
 ~~~text
 company-auth-client==2.4.0
 requests==2.32.3
 ~~~
 
-Không có cấu trúc groupId/artifactId tương đương Maven làm namespace tin cậy mặc định. PyPI project name là một không gian tên phẳng; normalize tên khiến một số cách viết khác nhau trở thành cùng project name. Tên package nội bộ cần được kiểm soát, tránh coi tiền tố tên là ranh giới bảo mật tự động.
+There is no Maven-equivalent `groupId`/`artifactId` structure acting as a default trust namespace. PyPI project names form a flat namespace; name normalization maps several spelling variations to the same project name. Internal package names must be controlled rather than treating a name prefix as an automatic security boundary.
 
-## 3. Python Simple Repository API và cách đọc project page
+## 3. Python Simple Repository API and Reading Project Pages
 
 ### 3.1. PEP 503: Simple Repository API
 
-PEP 503 định nghĩa giao diện đơn giản để package installer tìm distribution. Một index cung cấp trang project với các liên kết tới file phân phối. Tên project được normalize: chữ thường và chuỗi gồm dấu chấm, gạch dưới hoặc gạch ngang được chuẩn hóa theo quy tắc của chuẩn.
+PEP 503 defines a simple interface for package installers to locate distributions. An index serves project pages containing links to distribution files. Project names are normalized: lowercased, with runs of dots, underscores, or hyphens normalized according to the standard's rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 Company_Auth.Client
@@ -85,23 +85,23 @@ company-auth-client
 company.auth_client
 ~~~
 
-Những cách viết trên có thể cùng normalize thành:
+These spellings can all normalize to:
 
 ~~~text
 company-auth-client
 ~~~
 
-Vì vậy không nên dùng khác biệt dấu chấm/gạch dưới/gạch ngang để tạo namespace tin cậy giả. Quản trị quyền và ownership phải xét tên project sau normalize.
+Therefore, do not rely on differences in dots, underscores, or hyphens to create a pseudo-trusted namespace. Permission and ownership governance must evaluate project names after normalization.
 
 ### 3.2. PEP 691: JSON Simple API
 
-Ngoài HTML, Simple API có thể được phục vụ dưới dạng JSON theo PEP 691 khi client/server hỗ trợ và thương lượng content type. JSON có thể biểu diễn danh sách file và thông tin như filename, URL, hashes, Requires-Python và yanked.
+In addition to HTML, the Simple API can be served as JSON per PEP 691 when supported by client and server via content negotiation. JSON represents the file list and details such as filename, URL, hashes, `Requires-Python`, and `yanked`.
 
-Pip có thể dùng HTML hoặc JSON dựa trên khả năng server/client và content negotiation. Khi kiểm tra bằng tay, xem response header Content-Type; đừng giả định một trang HTML trong trình duyệt là toàn bộ metadata mà pip nhận được.
+pip may use HTML or JSON depending on server/client capabilities and content negotiation. When inspecting manually, check the `Content-Type` response header; do not assume an HTML page viewed in a browser represents all metadata pip receives.
 
-### 3.3. Ví dụ trang project minh họa
+### 3.3. Illustrative Project Page Example
 
-Một trang HTML Simple API có thể có dạng:
+An HTML Simple API page may look like:
 
 ~~~html
 <!DOCTYPE html>
@@ -117,38 +117,38 @@ Một trang HTML Simple API có thể có dạng:
 </html>
 ~~~
 
-Các hash trên là placeholder, không phải checksum hợp lệ. Điểm cần chú ý:
+The hashes above are placeholders, not valid checksums. Key things to note:
 
-- Filename thường chứa tên, version và tag tương thích.
-- URL có thể đi tới path khác trên cùng server hoặc host khác.
-- Hash fragment có thể cung cấp hash theo Simple API.
-- Server có thể bổ sung Requires-Python hoặc yanked.
-- pip chọn candidate phù hợp với interpreter, platform, version specifier và resolver policy.
+- The filename typically encodes name, version, and compatibility tags.
+- The URL may point to another path on the same server or a different host.
+- Hash fragments can provide checksums per the Simple API.
+- The server may include `Requires-Python` or `yanked` attributes.
+- pip selects candidates matching the interpreter, platform, version specifier, and resolver policy.
 
-Không chỉ đọc text của anchor; phải kiểm tra URL thực, host, filename và hash.
+Do not read only the anchor text; inspect the actual URL, host, filename, and hash.
 
-## 4. Tên project, filename và metadata bên trong distribution
+## 4. Project Names, Filenames, and Metadata Inside Distributions
 
-### 4.1. Wheel filename
+### 4.1. Wheel Filenames
 
-Tên wheel tuân theo cấu trúc tổng quát:
+Wheel filenames follow the general structure:
 
 ~~~text
 {distribution}-{version}(-{build tag})?-{python tag}-{abi tag}-{platform tag}.whl
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 company_auth_client-2.4.0-py3-none-any.whl
 cryptography-44.0.0-cp39-abi3-manylinux_2_28_x86_64.whl
 ~~~
 
-Tên file giúp pip chọn distribution phù hợp với Python version, ABI và platform. Filename không phải bằng chứng mật mã về danh tính publisher. Một bên có thể tạo file có tên hợp lệ nhưng nội dung khác.
+The filename helps pip select distributions compatible with the Python version, ABI, and platform. A filename is not cryptographic proof of publisher identity. Another party can craft a validly named file with different contents.
 
-### 4.2. Metadata bên trong wheel
+### 4.2. Metadata Inside a Wheel
 
-Wheel là ZIP archive. Thư mục .dist-info chứa metadata, thường gồm:
+A wheel is a ZIP archive. The `.dist-info` directory holds metadata, typically including:
 
 ~~~text
 company_auth_client-2.4.0.dist-info/
@@ -159,7 +159,7 @@ company_auth_client-2.4.0.dist-info/
   licenses/
 ~~~
 
-Các trường quan trọng trong METADATA:
+Important fields in `METADATA`:
 
 ~~~text
 Metadata-Version: 2.3
@@ -170,48 +170,48 @@ Requires-Dist: requests>=2.31
 Requires-Dist: cryptography>=42
 ~~~
 
-Đây là ví dụ minh họa. Metadata version và trường tùy thuộc công cụ build. Kiểm tra:
+This is an illustrative example. Metadata version and fields depend on the build tool. Verify:
 
-- Name và Version có khớp package được phê duyệt không?
-- Requires-Python có phù hợp runtime không?
-- Requires-Dist có kéo dependency ngoài dự kiến không?
-- License, author và project URLs có hợp lý không?
-- Entry points có tạo command hoặc plugin không?
-- RECORD liệt kê file và hash nội bộ theo định dạng wheel như thế nào?
+- Do `Name` and `Version` match the approved package?
+- Does `Requires-Python` fit the runtime?
+- Does `Requires-Dist` pull unexpected dependencies?
+- Are license, author, and project URLs reasonable?
+- Do entry points create commands or plugins?
+- How does `RECORD` list files and internal hashes per the wheel format?
 
-Pip có thể dùng Requires-Dist để tạo dependency graph. Một package cùng version nhưng METADATA khác có thể cài thêm dependency hoặc thay đổi hành vi build, ngay cả trước khi xem source code.
+pip uses `Requires-Dist` to construct the dependency graph. A package with the same version but different `METADATA` can install extra dependencies or alter build behavior even before inspecting source code.
 
-### 4.3. Source distribution (sdist)
+### 4.3. Source Distribution (sdist)
 
-Sdist thường là file .tar.gz. Metadata có thể hiện trong PKG-INFO và build system có thể lấy build requirements trong pyproject.toml. Khi pip cài sdist, nó có thể tạo wheel trong môi trường build theo backend được khai báo.
+An sdist is typically a `.tar.gz` file. Metadata may appear in `PKG-INFO`, and the build system can fetch build requirements from `pyproject.toml`. When pip installs an sdist, it may build a wheel in a build environment according to the declared backend.
 
-Sự khác biệt giữa wheel đã build và sdist có thể làm kết quả cài đặt khác nhau nếu build backend, build dependency hoặc môi trường không được kiểm soát. Khi cần tái lập, ghi nhận loại distribution đã chọn, hash file, phiên bản Python, pip, build backend và build requirements.
+Differences between prebuilt wheels and sdists can yield different installation results if the build backend, build dependencies, or environment are uncontrolled. For reproducibility, record the selected distribution type, file hash, Python version, pip version, build backend, and build requirements.
 
-### 4.4. So sánh index metadata với distribution metadata
+### 4.4. Comparing Index Metadata with Distribution Metadata
 
-| Trường cần xác minh | Simple API | Wheel/sdist |
+| Field to Verify | Simple API | Wheel/sdist |
 | --- | --- | --- |
-| Project name | Tên project page/filename | Name trong METADATA hoặc PKG-INFO |
-| Version | Filename và attributes liên quan | Version trong metadata bên trong |
-| Python compatibility | Requires-Python nếu index công bố | Requires-Python trong metadata |
-| Dependency | Không phải nguồn đầy đủ của dependency list | Requires-Dist hoặc metadata tương đương |
-| File hash | Hash trong link/API nếu có | Hash tính trực tiếp trên file |
-| File identity | URL/filename | Nội dung file, RECORD và checksum |
-| Publisher/provenance | Không tự chứng minh publisher | Cũng không tự chứng minh publisher; cần provenance/chữ ký ngoài |
+| Project name | Project page name / filename | `Name` in `METADATA` or `PKG-INFO` |
+| Version | Filename and related attributes | `Version` in internal metadata |
+| Python compatibility | `Requires-Python` if published by index | `Requires-Python` in metadata |
+| Dependencies | Not an authoritative full dependency list | `Requires-Dist` or equivalent metadata |
+| File hash | Hash in link/API if provided | Hash computed directly on the file |
+| File identity | URL/filename | File contents, `RECORD`, and checksum |
+| Publisher/provenance | Does not prove publisher by itself | Also does not prove publisher; requires external provenance/signature |
 
-Index metadata giúp tìm và chọn file. Metadata bên trong mô tả distribution. Hash xác nhận byte; provenance/signature và quy trình publish giúp xác định nguồn gốc artifact.
+Index metadata helps locate and select files. Internal metadata describes the distribution. Hashes confirm bytes; provenance/signatures and publishing workflows establish artifact origin.
 
-## 5. Thiết kế PyPI repositories trong Nexus
+## 5. Designing PyPI Repositories in Nexus
 
-### 5.1. Hosted, proxy và group
+### 5.1. Hosted, Proxy, and Group
 
-Một cấu hình ví dụ:
+An example configuration:
 
-| Nexus repository | Type | Mục đích |
+| Nexus repository | Type | Purpose |
 | --- | --- | --- |
-| pypi-hosted | PyPI / hosted | Package nội bộ do CI publish |
-| pypi-proxy | PyPI / proxy | Cache package từ PyPI upstream được duyệt |
-| pypi-group | PyPI / group | Endpoint đọc tổng hợp hosted và proxy |
+| pypi-hosted | PyPI / hosted | Internal packages published by CI |
+| pypi-proxy | PyPI / proxy | Caches packages from approved upstream PyPI |
+| pypi-group | PyPI / group | Consolidated read endpoint combining hosted and proxy |
 
 ~~~mermaid
 flowchart LR
@@ -222,9 +222,9 @@ flowchart LR
   P --> U["PyPI upstream"]
 ~~~
 
-Hosted là đích upload; proxy truy xuất/cache từ remote; group là điểm đọc. Tên repository và cách cấu hình PyPI format phải được kiểm tra trong phiên bản Nexus cụ thể.
+Hosted is the upload target; proxy fetches/caches from remote; group is the read point. Repository names and PyPI format settings must be verified in your specific Nexus version.
 
-### 5.2. Endpoint tiêu biểu
+### 5.2. Typical Endpoints
 
 ~~~text
 Publish:
@@ -234,36 +234,36 @@ Resolve (Simple API):
 https://nexus.example.internal/repository/pypi-group/simple/
 ~~~
 
-Đường dẫn /simple/ là phần quan trọng đối với Python Simple API trong cấu hình client. Một số phiên bản/cấu hình có thể công bố endpoint hoặc path khác; hãy xem URL của repository và hướng dẫn Nexus hiện tại, không sao chép máy móc.
+The `/simple/` path is critical for the Python Simple API in client configuration. Some versions or configurations may expose different endpoints or paths; check the repository URL and current Nexus documentation rather than copying blindly.
 
-Không dùng endpoint group để upload package. Công cụ publish như Twine cần URL upload của hosted; pip cần index URL phục vụ Simple API.
+Do not use the group endpoint to upload packages. Publishing tools such as Twine require the hosted upload URL; pip requires the index URL serving the Simple API.
 
-### 5.3. Group members quyết định phạm vi nguồn
+### 5.3. Group Members Define Source Scope
 
-Nếu group chứa pypi-hosted và pypi-proxy, consumer có thể lấy package nội bộ và công khai qua một endpoint. Nhưng nếu proxy upstream có project cùng tên với package nội bộ, group có nguy cơ làm lẫn hai nguồn.
+If a group contains `pypi-hosted` and `pypi-proxy`, consumers can fetch both internal and public packages through one endpoint. However, if the upstream proxy contains a project with the same name as an internal package, the group risks mixing the two sources.
 
-Các biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-- Dùng group nội bộ chỉ chứa hosted được phê duyệt cho namespace nội bộ.
-- Dùng group bên ngoài riêng cho proxy upstream.
-- Hạn chế package name nội bộ theo quy ước và ownership.
-- Không đưa upstream không tin cậy vào group chứa package private nếu chưa có source policy.
-- Dùng pip index URL duy nhất cho từng trust domain khi có thể.
-- Theo dõi thay đổi membership và kiểm tra name collisions.
+- Use an internal group containing only approved hosted repositories for internal namespaces.
+- Use a separate external group for upstream proxies.
+- Restrict internal package names via conventions and ownership.
+- Do not include untrusted upstreams in a group holding private packages without a source policy.
+- Use a single pip index URL per trust domain whenever possible.
+- Monitor membership changes and inspect for name collisions.
 
-Không giả định thứ tự group member luôn giải quyết xung đột metadata cho mọi request hoặc mọi phiên bản Nexus. Hãy so project page, distribution URL, hash và kết quả pip trên endpoint thật.
+Do not assume group member ordering always resolves metadata conflicts for every request or Nexus version. Compare project pages, distribution URLs, hashes, and pip results against the actual endpoint.
 
-## 6. Kiểm tra metadata được Nexus proxy phục vụ
+## 6. Inspecting Metadata Served by a Nexus Proxy
 
-### 6.1. Xác định project page URL
+### 6.1. Identifying the Project Page URL
 
-Giả sử project tên company-auth-client. URL Simple API qua group:
+Suppose the project is `company-auth-client`. The Simple API URL via the group is:
 
 ~~~text
 https://nexus.example.internal/repository/pypi-group/simple/company-auth-client/
 ~~~
 
-Dùng GET trong môi trường được phép:
+Issue a GET request in an authorized environment:
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -272,29 +272,29 @@ curl --fail --location --silent --show-error \
   "https://nexus.example.internal/repository/pypi-group/simple/company-auth-client/"
 ~~~
 
-Nếu repository private, sử dụng credential theo cách an toàn; không đặt token trực tiếp vào URL hoặc command history. Lưu response header để biết Content-Type, status và caching headers.
+If the repository is private, provide credentials securely; never put tokens directly in URLs or command history. Save response headers to inspect `Content-Type`, status, and caching headers.
 
-Đọc project.html để kiểm tra link distribution. Với JSON API, client cần gửi Accept phù hợp và server phải hỗ trợ; response Content-Type giúp xác định định dạng.
+Read `project.html` to check distribution links. For the JSON API, the client must send an appropriate `Accept` header and the server must support it; the response `Content-Type` identifies the format.
 
-### 6.2. Những trường cần xem
+### 6.2. Fields to Inspect
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| Status và Content-Type | Đây có phải Simple API response hợp lệ? |
-| Project URL | Có đúng project name đã normalize không? |
-| Filename | Version và platform tag có đúng không? |
-| Href host/path | File có được tải từ Nexus hay trỏ tới host ngoài? |
-| Hash | Link có hash đáng tin để kiểm tra không? |
-| Requires-Python | Candidate có phù hợp Python runtime không? |
-| Yanked | Phiên bản có bị đánh dấu không nên dùng không? |
-| Metadata bên trong | Name/version/dependencies có khớp chính sách không? |
-| Cache headers | Response có thể đang được cache theo policy nào? |
+| Status and Content-Type | Is this a valid Simple API response? |
+| Project URL | Is it the properly normalized project name? |
+| Filename | Are the version and platform tags correct? |
+| Href host/path | Is the file downloaded from Nexus or pointing to an external host? |
+| Hash | Does the link include a trustworthy hash to check? |
+| Requires-Python | Does the candidate match the Python runtime? |
+| Yanked | Is the version marked as yanked / should not be used? |
+| Internal metadata | Do name/version/dependencies match policy? |
+| Cache headers | What caching policy applies to this response? |
 
-Nếu index trả link tarball tới hostname bên ngoài Nexus, cần tìm hiểu lý do và chính sách tổ chức. Có thể server đang công bố upstream URL hoặc redirect; không giả định mọi tarball download đều đi qua proxy cache chỉ vì metadata page được đọc từ Nexus.
+If the index returns tarball links pointing to a hostname outside Nexus, investigate why and review organizational policy. The server might be exposing upstream URLs or redirects; do not assume every tarball download traverses the proxy cache simply because the metadata page was read from Nexus.
 
-### 6.3. Kiểm tra distribution URL riêng
+### 6.3. Inspecting a Specific Distribution URL
 
-Sau khi lấy link từ project page, tải đúng wheel/sdist vào thư mục thử:
+After retrieving links from the project page, download the exact wheel/sdist into a test directory:
 
 ~~~bash
 python -m pip download --no-deps --dest ./downloads \
@@ -302,31 +302,31 @@ python -m pip download --no-deps --dest ./downloads \
   company-auth-client==2.4.0
 ~~~
 
-Lệnh minh họa chỉ định một index duy nhất và không resolve dependencies. Nếu package private, cung cấp credential bằng pip configuration/secret store tương ứng, không ghi secret vào command line.
+This example specifies a single index and skips dependency resolution. If the package is private, supply credentials via the corresponding pip configuration/secret store rather than writing secrets on the command line.
 
-Sau khi tải, xem tên file, dung lượng và checksum; không chạy hoặc cài file chưa được xác minh.
+After downloading, inspect filename, size, and checksum; do not execute or install unverified files.
 
-## 7. Đọc metadata wheel và kiểm tra hash
+## 7. Reading Wheel Metadata and Verifying Hashes
 
-### 7.1. Tính SHA-256
+### 7.1. Computing SHA-256
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 sha256sum downloads/company_auth_client-2.4.0-py3-none-any.whl
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash .\downloads\company_auth_client-2.4.0-py3-none-any.whl -Algorithm SHA256
 ~~~
 
-So kết quả với hash từ index, lockfile hoặc artifact build đã được ký/ghi nhận. Hash trong index giúp phát hiện file tải về không khớp metadata, nhưng nếu metadata và file cùng bị thay bởi một nguồn không đáng tin, hash đơn lẻ không chứng minh publisher.
+Compare the result against the hash from the index, lockfile, or signed/recorded build artifact. Index hashes detect mismatches between the downloaded file and metadata, but if both metadata and file were altered by an untrusted source, a standalone hash does not prove publisher identity.
 
-### 7.2. Xem wheel metadata mà không cài package
+### 7.2. Inspecting Wheel Metadata Without Installing
 
-Python có thể đọc metadata trong wheel bằng thư viện chuẩn:
+Python can read wheel metadata using the standard library:
 
 ~~~python
 from email.parser import BytesParser
@@ -355,11 +355,11 @@ for requirement in metadata.get_all("Requires-Dist", []):
     print(" -", requirement)
 ~~~
 
-Đoạn code chỉ đọc METADATA, không import hay cài package. Với package không tin cậy, tiếp tục xử lý trong môi trường cách ly và không thực thi setup/build backend nếu chưa review. Wheel ZIP cũng cần được kiểm tra file path/record theo chuẩn và bằng công cụ phù hợp khi audit sâu.
+This snippet only reads `METADATA`; it does not import or install the package. For untrusted packages, continue inspection in an isolated environment and do not execute setup/build backends prior to review. Wheel ZIPs should also have file paths/`RECORD` verified per standards and with appropriate tools during deep audits.
 
-### 7.3. So metadata với artifact CI đã build
+### 7.3. Comparing Metadata Against CI-Built Artifacts
 
-Một pipeline publish an toàn nên lưu dữ liệu tham chiếu:
+A secure publishing pipeline should retain reference data:
 
 ~~~text
 Project: company-auth-client
@@ -373,13 +373,13 @@ Build backend: <backend-and-version>
 Requires-Python: >=3.9
 ~~~
 
-Các chuỗi trong dấu ngoặc nhọn là placeholder. Sau publish, tải lại artifact qua endpoint Nexus và so hash với file build trước upload. Nếu khác byte, dừng phát hành/triển khai và điều tra.
+Strings in angle brackets are placeholders. After publishing, re-download the artifact through the Nexus endpoint and compare its hash with the pre-upload build file. If there is a byte mismatch, halt release/deployment and investigate.
 
-## 8. pip chọn index thế nào và vì sao extra-index-url nguy hiểm?
+## 8. How pip Selects Indexes and Why extra-index-url Is Dangerous
 
-### 8.1. index-url chỉ định index chính
+### 8.1. index-url Specifies the Primary Index
 
-Một cấu hình đơn giản:
+A straightforward configuration:
 
 ~~~bash
 python -m pip install \
@@ -387,11 +387,11 @@ python -m pip install \
   company-auth-client==2.4.0
 ~~~
 
-Đây là lựa chọn dễ kiểm soát khi Nexus group đã được thiết kế để chứa mọi nguồn được duyệt cho workload. Client truy vấn một index chính; Nexus chịu trách nhiệm proxy và grouping phía server.
+This is easy to control when the Nexus group is designed to include all approved sources for the workload. The client queries one primary index; Nexus handles proxying and grouping server-side.
 
-### 8.2. extra-index-url không phải fallback tin cậy theo thứ tự
+### 8.2. extra-index-url Is Not an Ordered Trusted Fallback
 
-Một cấu hình dễ gây hiểu nhầm:
+A misleading configuration:
 
 ~~~bash
 python -m pip install \
@@ -400,33 +400,33 @@ python -m pip install \
   company-auth-client
 ~~~
 
-Nhiều người nghĩ pip sẽ ưu tiên index nội bộ rồi chỉ dùng PyPI khi nội bộ không có package. Cách hiểu này không an toàn. pip có thể xét các candidate từ tất cả index được cấu hình và chọn candidate phù hợp theo version, không coi index chính là nguồn có thẩm quyền tuyệt đối. Một project cùng tên trên public index với version cao hơn có thể được chọn.
+Many assume pip prioritizes the internal index and uses PyPI only when the internal source lacks the package. That assumption is unsafe. pip considers candidates across all configured indexes and can pick candidates based on version without treating the primary index as absolutely authoritative. A project with the same name and a higher version on a public index may be chosen.
 
-Đây là tình huống dependency confusion. Tài liệu pip cảnh báo rằng sử dụng extra-index-url cho package private có thể tạo lỗ hổng do package công khai cùng tên. Không dùng việc đặt index nội bộ trước làm bảo đảm namespace.
+This is a dependency confusion scenario. pip documentation warns that using `extra-index-url` for private packages can create vulnerabilities when public packages share the same name. Do not rely on listing the internal index first as a namespace guarantee.
 
-### 8.3. Thiết kế an toàn hơn
+### 8.3. Safer Designs
 
-Ưu tiên:
+Prefer:
 
-1. Dùng một Nexus group có membership/upstream đã được duyệt cho workload.
-2. Nếu cần tách trust domain, dùng index URL riêng và cấu hình scope/workload rõ; không thêm public index làm extra chỉ để dự phòng.
-3. Chỉ publish tên package nội bộ dưới namespace đã đăng ký và có ownership.
-4. Pin version và xác minh hash/lockfile.
-5. Kiểm tra log để xác định nguồn thực sự được hỏi và file thực sự được tải.
+1. Use a single Nexus group with approved membership and upstreams for the workload.
+2. If trust domains must be separated, use distinct index URLs with explicit workload/scope configuration; do not add a public index as an extra index merely as a fallback.
+3. Publish internal package names only under registered, owned namespaces.
+4. Pin versions and verify hashes/lockfiles.
+5. Inspect logs to confirm which source was actually queried and which file was downloaded.
 
-Với pip, không có cơ chế scope theo tên giống npm scope áp dụng mặc định cho mọi project name. Vì vậy, tách endpoint theo environment/project trust domain và dùng index duy nhất thường dễ kiểm soát hơn.
+With pip, there is no built-in name-based scoping like npm scopes applied by default across all project names. Thus, separating endpoints by environment/project trust domain and using a single index is usually easier to govern.
 
-### 8.4. Không lẫn index-url với find-links
+### 8.4. Do Not Confuse index-url with find-links
 
-pip còn hỗ trợ find-links để đọc wheel/sdist từ directory hoặc trang HTML liệt kê file. Đây là một nguồn candidate khác, không phải Nexus package index theo cùng cách. Nếu cấu hình đồng thời, nó cũng có thể ảnh hưởng candidate được chọn. Audit cả pip config, environment variables, requirements file và command line, không chỉ nhìn pip.conf.
+pip also supports `find-links` to read wheels/sdists from a directory or an HTML page listing files. This is another candidate source, not a Nexus package index in the same sense. If configured simultaneously, it can also influence candidate selection. Audit pip config, environment variables, requirements files, and command-line flags—not just `pip.conf`.
 
-## 9. Cấu hình pip: ưu tiên một endpoint Nexus đã được duyệt
+## 9. Configuring pip: Preferring One Approved Nexus Endpoint
 
-### 9.1. Cấu hình theo project/CI
+### 9.1. Project/CI Configuration
 
-Một requirements file không nên chứa secret. URL đọc có thể được cấu hình trong môi trường CI hoặc file pip config phù hợp.
+A requirements file should not contain secrets. Read URLs can be configured in the CI environment or appropriate pip config files.
 
-Ví dụ lệnh:
+Example command:
 
 ~~~bash
 python -m pip install \
@@ -434,63 +434,63 @@ python -m pip install \
   -r requirements.txt
 ~~~
 
-Trong file requirements, pin dependency:
+In the requirements file, pin dependencies:
 
 ~~~text
 company-auth-client==2.4.0
 requests==2.32.3
 ~~~
 
-Đây là version minh họa. Version được chọn phải được xác minh trong repository, tương thích runtime và review theo policy cập nhật.
+These are illustrative versions. Selected versions must be verified in the repository, runtime-compatible, and reviewed per update policies.
 
 ### 9.2. pip config
 
-Có thể xem cấu hình hiệu lực:
+Inspect effective configuration:
 
 ~~~bash
 python -m pip config debug
 python -m pip config list
 ~~~
 
-Các nguồn cấu hình pip có thể gồm global, user, site/virtual environment, environment variables và command line; mức ưu tiên của từng nguồn cần đối chiếu tài liệu pip cho phiên bản sử dụng. Vì vậy, một URL trong file config không nhất thiết là giá trị cuối cùng.
+pip configuration sources can include global, user, site/virtual environment, environment variables, and command-line options; check the precedence rules in the pip documentation for your version. Consequently, a URL in a config file is not necessarily the final active value.
 
-Khi audit, ghi nhận đã lọc secret:
+When auditing, record after redacting secrets:
 
-- PIP_INDEX_URL
-- PIP_EXTRA_INDEX_URL
-- PIP_FIND_LINKS
-- Các file pip.conf hoặc pip.ini
-- Các dòng index trong requirements file
-- Script wrapper, action hoặc Dockerfile có thêm option pip
+- `PIP_INDEX_URL`
+- `PIP_EXTRA_INDEX_URL`
+- `PIP_FIND_LINKS`
+- `pip.conf` or `pip.ini` files
+- Index directives inside requirements files
+- Wrapper scripts, actions, or Dockerfiles adding pip options
 
-Nếu URL chứa credential, không xuất nguyên giá trị ra log/báo cáo. Hãy loại userinfo/token trước khi chia sẻ.
+If a URL contains credentials, never print the raw value into logs or reports. Strip userinfo/tokens before sharing.
 
-### 9.3. Cấu hình xác thực cho private Nexus
+### 9.3. Configuring Authentication for Private Nexus
 
-Nexus có thể yêu cầu authentication để đọc PyPI group. Cơ chế xác thực pip phụ thuộc cấu hình Nexus, reverse proxy và cách pip xử lý credentials. Một số triển khai dùng HTTP Basic credentials trong URL, keyring hoặc cơ chế token được hỗ trợ.
+Nexus may require authentication to read a PyPI group. pip's authentication mechanisms depend on Nexus setup, reverse proxies, and how pip handles credentials. Some deployments use HTTP Basic credentials in URLs, keyrings, or supported token mechanisms.
 
-Không hardcode password trong requirements.txt, Dockerfile hoặc Git. Ưu tiên credential store/keyring hoặc secret injection của CI. Nếu phải sử dụng URL chứa userinfo theo cơ chế được hỗ trợ, tạo nó khi chạy từ secret store, hạn chế log/process visibility và không ghi vào build artifact.
+Never hardcode passwords in `requirements.txt`, Dockerfiles, or Git. Prefer credential stores/keyrings or CI secret injection. If a URL with userinfo must be used via a supported mechanism, construct it at runtime from a secret store, limit log/process visibility, and keep it out of build artifacts.
 
-Tách identity:
+Separate identities:
 
-| Identity | Quyền |
+| Identity | Permissions |
 | --- | --- |
-| pip consumer | Read group được duyệt |
-| Twine publisher | Upload đúng PyPI hosted |
-| Nexus operator | Quản trị repository, connector và quyền |
-| Nexus proxy upstream | Read remote package index khi upstream yêu cầu auth |
+| pip consumer | Read approved group |
+| Twine publisher | Upload to specific PyPI hosted |
+| Nexus operator | Administer repositories, connectors, and permissions |
+| Nexus proxy upstream | Read remote package index when upstream requires auth |
 
-## 10. Publish package bằng Twine vào hosted
+## 10. Publishing Packages to Hosted with Twine
 
-### 10.1. Build distribution
+### 10.1. Building Distributions
 
-Project Python có thể dùng build frontend:
+Python projects can use a build frontend:
 
 ~~~bash
 python -m build
 ~~~
 
-Kết quả thường nằm trong thư mục dist:
+Artifacts are usually placed in the `dist` directory:
 
 ~~~text
 dist/
@@ -498,17 +498,17 @@ dist/
   company_auth_client-2.4.0.tar.gz
 ~~~
 
-Kiểm tra trước upload:
+Check before uploading:
 
 ~~~bash
 python -m twine check dist/*
 ~~~
 
-Lệnh kiểm tra metadata/rendering cơ bản của distribution; nó không audit code hoặc xác minh publisher. Hãy kiểm tra metadata, file list, hash và test trước khi publish.
+This checks basic distribution metadata/rendering; it does not audit code or verify publisher identity. Verify metadata, file lists, hashes, and tests before publishing.
 
-### 10.2. Cấu hình Twine repository
+### 10.2. Configuring Twine Repository
 
-Có thể cấu hình repository trong file .pypirc được quản lý an toàn hoặc dùng CLI argument/secret injection phù hợp:
+You can configure repositories in a securely managed `.pypirc` file or use appropriate CLI arguments/secret injection:
 
 ~~~ini
 [distutils]
@@ -521,7 +521,7 @@ username = __token__
 password = <secret-injected-at-runtime>
 ~~~
 
-Đây là khung cấu hình minh họa. Username/token format và hỗ trợ token phụ thuộc Nexus authentication setup. Không commit password thật vào .pypirc; file có secret phải được bảo vệ và đặt ngoài source control.
+This is an illustrative configuration skeleton. Username/token format and token support depend on Nexus authentication setup. Never commit real passwords into `.pypirc`; files with secrets must be protected and kept outside source control.
 
 Publish:
 
@@ -529,33 +529,33 @@ Publish:
 python -m twine upload --repository nexus dist/*
 ~~~
 
-Twine upload cần endpoint upload PyPI hosted, không phải /simple/ endpoint đọc và không phải group. URL upload chính xác phải lấy từ cấu hình PyPI repository của bản Nexus đang dùng.
+Twine upload requires the PyPI hosted upload endpoint, not the `/simple/` read endpoint and not the group. The exact upload URL must be obtained from the PyPI repository configuration of your Nexus version.
 
-### 10.3. Xác minh sau publish
+### 10.3. Verifying After Publishing
 
-Sau upload:
+After uploading:
 
-1. Mở hosted repository trong Nexus và xác nhận project/version/assets.
-2. GET project page qua hosted Simple API nếu được hỗ trợ.
-3. GET project page qua group consumer.
-4. Tải lại wheel/sdist qua group.
-5. Tính SHA-256 và so với file trong dist trước publish.
-6. Đọc METADATA trong wheel, xác nhận Name, Version, Requires-Python, Requires-Dist.
-7. Chạy cài đặt trong virtual environment dùng index URL Nexus.
-8. Ghi commit, pipeline ID, checksum và repository owner.
+1. Open the hosted repository in Nexus and confirm project/version/assets.
+2. GET the project page via hosted Simple API if supported.
+3. GET the project page via the consumer group.
+4. Re-download the wheel/sdist through the group.
+5. Compute SHA-256 and compare against the pre-publish file in `dist`.
+6. Read `METADATA` inside the wheel to confirm `Name`, `Version`, `Requires-Python`, and `Requires-Dist`.
+7. Run an install inside a virtual environment using the Nexus index URL.
+8. Record commit, pipeline ID, checksum, and repository owner.
 
-Một lệnh đọc thử:
+A sample read test command:
 
 ~~~bash
 python -m pip index versions company-auth-client \
   --index-url https://nexus.example.internal/repository/pypi-group/simple/
 ~~~
 
-pip index là lệnh inspect index có ở phiên bản pip tương ứng; nếu phiên bản pip của tổ chức không có subcommand/option này, dùng GET Simple API hoặc lệnh download/install có kiểm soát. Không coi output version list là bằng chứng file tarball đã được xác minh.
+`pip index` is an index inspection command available in corresponding pip versions; if your organization's pip version lacks this subcommand/option, use a Simple API GET or controlled download/install. Do not treat version list output alone as proof that tarball files have been verified.
 
-## 11. Locking, hashes và reproducible installation
+## 11. Locking, Hashes, and Reproducible Installation
 
-### 11.1. Pin version chưa đủ đảm bảo byte
+### 11.1. Version Pinning Alone Does Not Guarantee Bytes
 
 Requirements:
 
@@ -563,18 +563,18 @@ Requirements:
 company-auth-client==2.4.0
 ~~~
 
-khóa version nhưng chưa tự chứng minh cùng một byte sẽ được cài từ mọi nguồn. Nếu cùng project/version bị thay nội dung hoặc được phân phối từ index khác, pin version một mình không phát hiện nguồn sai.
+pins the version but does not prove identical bytes will be installed from all sources. If the same project/version has its contents altered or is served from a different index, version pinning alone will not catch the wrong source.
 
-### 11.2. pip hash-checking mode
+### 11.2. pip Hash-Checking Mode
 
-Requirements có hash:
+Requirements with hashes:
 
 ~~~text
 company-auth-client==2.4.0 \
     --hash=sha256:<approved-wheel-sha256>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 python -m pip install --require-hashes \
@@ -582,34 +582,34 @@ python -m pip install --require-hashes \
   -r requirements.txt
 ~~~
 
-Giá trị hash trên là placeholder, cần thay bằng SHA-256 thật đã phê duyệt. Với hash-checking mode, tất cả requirement liên quan phải được pin và có hash theo quy tắc pip. Nếu có nhiều file hợp lệ cho platform/Python, cần liệt kê các hash được duyệt tương ứng.
+The hash value above is a placeholder and must be replaced with the actual approved SHA-256. With hash-checking mode, all relevant requirements must be pinned and have hashes per pip rules. If multiple valid files exist across platforms/Python versions, list all corresponding approved hashes.
 
-Hash xác nhận byte tải về khớp danh sách đã commit. Nó không xác nhận ai tạo file; hash phải được lấy từ artifact/provenance đáng tin cậy và review độc lập, không lấy từ một index đang bị nghi ngờ rồi coi đó là root of trust.
+Hashes confirm downloaded bytes match the committed list. They do not verify who created the file; hashes must come from trusted artifacts/provenance and independent review, not by pulling from a suspect index and treating it as the root of trust.
 
-### 11.3. Lockfile và công cụ quản lý môi trường
+### 11.3. Lockfiles and Environment Management Tools
 
-Các công cụ như pip-tools, Poetry, uv hoặc PDM có mô hình lockfile và index config riêng. Hãy chọn một cơ chế thống nhất và review:
+Tools such as pip-tools, Poetry, uv, or PDM have their own lockfile and index configuration models. Choose one consistent mechanism and review:
 
-- Nguồn/index URL được khai báo.
-- Tên/version của package.
-- Hash artifact.
-- Marker/platform/Python constraints.
+- Declared source/index URLs.
+- Package names and versions.
+- Artifact hashes.
+- Markers, platform, and Python constraints.
 - Transitive dependencies.
-- Tác động khi đổi registry URL hoặc mirror.
+- Impact when changing registry URLs or mirrors.
 
-Không giả định mọi lockfile Python có thể được thay URL bằng thao tác search/replace đơn giản. Một số lockfile ghi source/index identity hoặc file URL; cập nhật bằng workflow của công cụ tương ứng rồi xác minh trong clean environment.
+Do not assume every Python lockfile can have its URL changed by a simple search/replace. Some lockfiles embed source/index identities or file URLs; update them via the corresponding tool's workflow and verify in a clean environment.
 
-## 12. Dependency confusion: cách tấn công và điều kiện phát sinh
+## 12. Dependency Confusion: Attack Mechanics and Conditions
 
-### 12.1. Kịch bản minh họa
+### 12.1. Illustrative Scenario
 
-Một công ty dùng package nội bộ:
+A company uses an internal package:
 
 ~~~text
 acme-identity-sdk==3.2.0
 ~~~
 
-CI trước đây lấy package từ Nexus internal. Sau đó build được thay đổi để dùng:
+Previously, CI fetched the package from Nexus internal. Later, the build was changed to use:
 
 ~~~bash
 python -m pip install \
@@ -618,63 +618,63 @@ python -m pip install \
   acme-identity-sdk
 ~~~
 
-Một bên ngoài có thể đăng ký tên project giống hoặc phù hợp với normalize name trên public index, rồi phát hành version cao hơn. pip xét các candidate từ nhiều nguồn và có thể chọn bản không được tổ chức sở hữu.
+An external party can register a project name matching or normalizing to the internal name on the public index and publish a higher version. pip evaluates candidates across multiple sources and may choose the version not owned by the organization.
 
-Điều kiện làm rủi ro tăng:
+Conditions that heighten risk:
 
-- Tên package nội bộ không được đăng ký/giữ chỗ trên public index.
-- pip tìm đồng thời index nội bộ và public.
-- Không pin version hoặc không khóa hash.
-- Consumer chạy với quyền cao hoặc build có secret.
-- Metadata package công khai kéo dependency hoặc code có hành vi ngoài mong muốn.
-- Không có source policy, provenance và review.
+- Internal package names are not registered/reserved on public indexes.
+- pip searches internal and public indexes concurrently.
+- Versions are unpinned or hashes are not locked.
+- Consumers run with elevated privileges or builds contain secrets.
+- Public package metadata pulls unwanted dependencies or executes code during build.
+- Source policies, provenance, and reviews are absent.
 
-### 12.2. Dấu hiệu nhận biết
+### 12.2. Warning Signs
 
-- Candidate version cao bất ngờ xuất hiện.
-- Simple API link trỏ host không phải Nexus.
-- pip -vv cho thấy truy vấn nhiều index hoặc tải từ host ngoài.
-- METADATA Name/version/dependency khác với package đã phê duyệt.
-- Hash không trùng artifact build nội bộ.
-- CI install package mới sau khi thêm extra-index-url.
-- Một project name bị viết khác cách nhưng normalize thành tên nội bộ.
+- Unexpectedly high candidate versions appear.
+- Simple API links point to non-Nexus hosts.
+- `pip -vv` shows queries to multiple indexes or downloads from external hosts.
+- `METADATA` Name/version/dependencies differ from the approved package.
+- Hashes do not match internally built artifacts.
+- CI installs a newer package after adding `extra-index-url`.
+- A project name is spelled differently yet normalizes to an internal name.
 
-### 12.3. Phương án giảm thiểu
+### 12.3. Mitigation Strategies
 
-1. Không dùng public extra-index-url như fallback cho package private.
-2. Dùng Nexus group hoặc index URL đã được thiết kế để chứa nguồn đã duyệt.
-3. Quản trị namespace/project ownership và package name normalization.
-4. Pin dependency version và sử dụng hash-checking mode/lockfile.
-5. Kiểm tra Simple API links, tarball host và metadata trong CI.
-6. Giới hạn quyền runner và không cấp secret production cho bước cài dependency không tin cậy.
-7. Lưu log nguồn download, artifact hash và build provenance.
-8. Giám sát việc thêm/chỉnh PIP_EXTRA_INDEX_URL, --extra-index-url và --find-links.
+1. Never use a public `extra-index-url` as a fallback for private packages.
+2. Use a Nexus group or index URL designed to contain only approved sources.
+3. Govern namespace/project ownership and package name normalization.
+4. Pin dependency versions and use hash-checking mode/lockfiles.
+5. Verify Simple API links, tarball hosts, and metadata in CI.
+6. Restrict runner privileges and do not inject production secrets into untrusted dependency install steps.
+7. Retain download source logs, artifact hashes, and build provenance.
+8. Monitor additions or changes to `PIP_EXTRA_INDEX_URL`, `--extra-index-url`, and `--find-links`.
 
-Một proxy nội bộ vẫn có thể phục vụ package độc hại nếu upstream được chọn sai hoặc đã bị xâm nhập. Nexus là lớp kiểm soát phân phối, không thay thế việc phê duyệt nguồn và kiểm tra artifact.
+An internal proxy can still serve a malicious package if the upstream was misconfigured or compromised. Nexus is a distribution control layer, not a replacement for source approval and artifact verification.
 
-## 13. Troubleshooting metadata và nguồn package
+## 13. Troubleshooting Metadata and Package Sources
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 | --- | --- | --- |
-| pip báo No matching distribution found | Project page thiếu file tương thích, sai index URL hoặc Requires-Python | Simple API response, pip version, interpreter tags |
-| Project page có nhưng tải wheel 404 | Link URL sai, cache/asset thiếu, redirect lỗi | href, GET file và Nexus log |
-| pip chọn version lạ | Nhiều index, version cao hơn, extra-index-url | pip -vv, config debug và project pages |
-| Cùng version nhưng hash khác | Collision, redeploy, source khác hoặc cache cũ | SHA-256 từ hosted/proxy/group/client |
-| Wheel Name/Version không khớp filename | Distribution metadata sai hoặc package build lỗi | METADATA và filename |
-| Requires-Python không phù hợp | Package index có candidate nhưng runtime bị loại | Requires-Python và Python version |
-| Dependency graph thay đổi | Requires-Dist khác hoặc candidate metadata khác | METADATA, pip dependency tree và lockfile |
-| Nexus proxy không thấy package mới | Remote cache/negative cache hoặc metadata stale | Proxy status/cache policy và upstream response |
-| Simple API hoạt động nhưng install thất bại | Tarball URL, TLS, auth, platform wheel hoặc build backend | GET tarball, logs, tags và build dependencies |
-| 401 | Nexus read credentials hoặc upstream credentials | Phân biệt client→Nexus và Nexus→upstream |
-| 403 | RBAC/ACL hoặc policy từ chối | Account, privilege, repository |
-| 404 cho package nội bộ | Group thiếu hosted member, tên normalize sai hoặc version không tồn tại | Browse hosted/group project page |
-| Download đi ra public host | Link metadata/extra index/config hoặc redirect | pip -vv và URL file |
-| Cache hit cài được, cache miss thất bại | Proxy upstream, auth, DNS/TLS/rate limit | Thử file chưa cache và log outbound |
-| --require-hashes báo mismatch | File khác hash đã duyệt hoặc sai candidate | Hash, URL, lockfile/requirements |
+| pip reports No matching distribution found | Project page lacks compatible files, wrong index URL, or `Requires-Python` | Simple API response, pip version, interpreter tags |
+| Project page exists but wheel returns 404 | Wrong link URL, missing cache/asset, broken redirect | `href`, file GET, and Nexus logs |
+| pip chooses unexpected version | Multiple indexes, higher version, `extra-index-url` | `pip -vv`, `config debug`, and project pages |
+| Same version but different hash | Collision, redeploy, different source, or stale cache | SHA-256 across hosted/proxy/group/client |
+| Wheel Name/Version mismatches filename | Wrong distribution metadata or broken package build | `METADATA` and filename |
+| `Requires-Python` mismatch | Index has candidate but runtime rejects it | `Requires-Python` and Python version |
+| Dependency graph changed | Different `Requires-Dist` or candidate metadata | `METADATA`, pip dependency tree, and lockfile |
+| Nexus proxy misses new package | Remote cache/negative cache or stale metadata | Proxy status/cache policy and upstream response |
+| Simple API works but install fails | Tarball URL, TLS, auth, platform wheel, or build backend | Tarball GET, logs, tags, and build dependencies |
+| 401 | Nexus read credentials or upstream credentials | Distinguish client→Nexus vs. Nexus→upstream |
+| 403 | Denied by RBAC/ACL or policy | Account, privilege, repository |
+| 404 for internal package | Group missing hosted member, wrong normalized name, or nonexistent version | Browse hosted/group project page |
+| Download goes out to public host | Metadata link/extra index/config or redirect | `pip -vv` and file URL |
+| Cache hit installs, cache miss fails | Proxy upstream, auth, DNS/TLS/rate limit | Test uncached file and outbound logs |
+| `--require-hashes` reports mismatch | File differs from approved hash or wrong candidate | Hash, URL, lockfile/requirements |
 
-### 13.1. Thu thập pip resolver log
+### 13.1. Collecting pip Resolver Logs
 
-Trong môi trường test:
+In a test environment:
 
 ~~~bash
 python -m pip install -vvv \
@@ -682,20 +682,20 @@ python -m pip install -vvv \
   company-auth-client==2.4.0
 ~~~
 
-Verbose output giúp nhìn candidate, URL và quyết định resolver. Nó có thể chứa hostname, username hoặc thông tin nhạy cảm tùy cấu hình. Trước khi chia sẻ log, loại bỏ token, password, userinfo URL và dữ liệu nội bộ cần bảo vệ.
+Verbose output reveals candidates, URLs, and resolver decisions. It may contain hostnames, usernames, or sensitive details depending on configuration. Before sharing logs, strip tokens, passwords, URL userinfo, and protected internal data.
 
-Kết hợp Nexus request/access logs ở cùng thời điểm để xác định:
+Correlate with Nexus request/access logs at the same timestamp to determine:
 
-- Client hỏi group hay trực tiếp hosted/proxy?
-- Group gọi member nào?
-- Có proxy cache miss và request upstream không?
-- Tarball được tải từ Nexus hay host khác?
-- Response là 200, 401, 403, 404, 429 hay 5xx?
-- Có redirect từ metadata URL sang domain khác không?
+- Did the client query the group or hosted/proxy directly?
+- Which member did the group call?
+- Was there a proxy cache miss and upstream request?
+- Was the tarball downloaded from Nexus or another host?
+- Were responses 200, 401, 403, 404, 429, or 5xx?
+- Was there a redirect from the metadata URL to another domain?
 
-### 13.2. Không dùng pip cache để kết luận nguồn
+### 13.2. Do Not Rely on pip Cache to Conclude Source
 
-pip có HTTP cache và wheel cache. Một install chạy nhanh hoặc không có request Nexus mới có thể là kết quả cache client. Để xác minh routing, dùng virtual environment và cache directory riêng trong lab hoặc runner sạch; ghi rõ trạng thái cache.
+pip maintains an HTTP cache and wheel cache. A fast install or absence of new Nexus requests may result from client caching. To verify routing, use a dedicated virtual environment and cache directory in a lab or clean runner; document the cache state.
 
 ~~~bash
 python -m pip install \
@@ -704,102 +704,102 @@ python -m pip install \
   company-auth-client==2.4.0
 ~~~
 
-Không xóa cache của runner dùng chung hoặc máy developer đang có công việc khác chỉ để thử. Cache mới giúp quan sát request, nhưng vẫn cần phân biệt cache của Nexus proxy.
+Do not wipe shared runner caches or developer machine caches with active work just for testing. A fresh cache lets you observe requests, though you must still distinguish Nexus proxy caching.
 
-## 14. CI/CD: kiểm tra nguồn trước khi chạy code package
+## 14. CI/CD: Verifying Sources Before Executing Package Code
 
-Cài package có thể thực hiện build backend hoặc tạo entry point. Không nên cài dependency từ nguồn không được duyệt trong job có quyền cao.
+Installing a package can execute a build backend or create entry points. Never install dependencies from unapproved sources in high-privilege jobs.
 
 ~~~mermaid
 flowchart TD
-  A["Checkout code đã review"] --> B["Load pip/Nexus config và secret read-only"]
-  B --> C["Kiểm tra index URL và pip configuration"]
-  C --> D["Resolve từ Nexus group được duyệt"]
-  D --> E["Verify lockfile và hashes"]
-  E --> F["Download/build/install trong isolated environment"]
-  F --> G["Test, scan và kiểm tra metadata"]
-  G --> H{"Quality gate đạt?"}
-  H -->|"Không"| X["Dừng; lưu log đã lọc secret"]
-  H -->|"Có"| I["Build distribution"]
-  I --> J["Twine upload vào PyPI hosted"]
-  J --> K["Tải lại qua Nexus và so SHA-256"]
-  K --> L["Ghi provenance, version và pipeline ID"]
+  A["Checkout reviewed code"] --> B["Load pip/Nexus config and read-only secret"]
+  B --> C["Verify index URL and pip configuration"]
+  C --> D["Resolve from approved Nexus group"]
+  D --> E["Verify lockfile and hashes"]
+  E --> F["Download/build/install in isolated environment"]
+  F --> G["Test, scan, and inspect metadata"]
+  G --> H{"Quality gate passed?"}
+  H -->|"No"| X["Stop; save redacted logs"]
+  H -->|"Yes"| I["Build distribution"]
+  I --> J["Twine upload to PyPI hosted"]
+  J --> K["Re-download via Nexus and compare SHA-256"]
+  K --> L["Record provenance, version, and pipeline ID"]
 ~~~
 
-### 14.1. Các kiểm tra trước khi install
+### 14.1. Pre-Install Checks
 
-- index-url là endpoint Nexus đã duyệt.
-- extra-index-url và find-links không thêm nguồn chưa phê duyệt.
-- Package private không có fallback công khai.
-- Lockfile/requirements pin version và hash phù hợp.
-- pip version và Python version được kiểm soát.
-- CI token chỉ read group trong bước install.
-- Build/test chạy trong environment cô lập và không nạp secret production cho source không tin cậy.
+- `index-url` points to the approved Nexus endpoint.
+- `extra-index-url` and `find-links` do not add unapproved sources.
+- Private packages have no public fallback.
+- Lockfile/requirements pin versions and appropriate hashes.
+- pip version and Python version are controlled.
+- CI tokens only read the group during the install step.
+- Build/test runs in an isolated environment and does not load production secrets for untrusted sources.
 
-### 14.2. Publisher và consumer dùng credential khác nhau
+### 14.2. Publishers and Consumers Use Different Credentials
 
 | Pipeline | Endpoint | Credential |
 | --- | --- | --- |
 | Consumer install | pypi-group Simple API | Read-only |
 | Publisher upload | pypi-hosted upload endpoint | Publish-only |
-| Nexus proxy | PyPI upstream | Remote read credential nếu upstream yêu cầu |
+| Nexus proxy | PyPI upstream | Remote read credential if upstream requires auth |
 
-Không cấp token publish cho job chạy pull request từ fork hoặc code chưa review. Không để .pypirc, pip config hoặc environment dump làm lộ secret.
+Never pass publish tokens to jobs running pull requests from forks or unreviewed code. Never let `.pypirc`, pip config, or environment dumps expose secrets.
 
-### 14.3. Kiểm tra sau publish
+### 14.3. Post-Publish Checks
 
-Sau Twine upload:
+After Twine upload:
 
-1. Kiểm tra project page tại hosted và group.
-2. Download distribution qua group trong môi trường test.
-3. So SHA-256 với file trước upload.
-4. Đọc metadata wheel và xác nhận Name/Version/Requires-Python/Requires-Dist.
-5. Chạy hash-checked install.
-6. Lưu repository, URL, version, hash, commit và pipeline run.
+1. Check the project page on both hosted and group.
+2. Download the distribution via the group in a test environment.
+3. Compare SHA-256 with the pre-upload file.
+4. Read wheel metadata and confirm `Name`/`Version`/`Requires-Python`/`Requires-Dist`.
+5. Run a hash-checked install.
+6. Record repository, URL, version, hash, commit, and pipeline run.
 
-Nếu hash khác, dừng rollout. Không tiếp tục chỉ vì pip vẫn cài được.
+If the hash differs, stop the rollout. Do not proceed simply because pip still manages to install it.
 
-## 15. Bài thực hành: phát hiện nhầm nguồn package Python
+## 15. Hands-on Lab: Detecting Python Package Source Confusion
 
-### 15.1. Bối cảnh lab
+### 15.1. Lab Scenario
 
-Nexus lab có:
+The lab Nexus has:
 
 ~~~text
 pypi-hosted  : PyPI / hosted
 pypi-proxy   : PyPI / proxy
-pypi-group   : PyPI / group gồm hosted và proxy
+pypi-group   : PyPI / group combining hosted and proxy
 ~~~
 
-Đã có package nội bộ được publish:
+An internal package is already published:
 
 ~~~text
 company-auth-client==2.4.0
 ~~~
 
-Người hướng dẫn chuẩn bị artifact test khác nội dung cùng project name trong một registry lab riêng hoặc project giả lập trên index thử nghiệm. Không tạo package giả mạo trên PyPI công khai và không sử dụng credentials production.
+The instructor prepares a test artifact with different content sharing the same project name in a separate lab registry or simulated test index project. Do not create fake packages on public PyPI and do not use production credentials.
 
-### 15.2. Phần A — Kiểm tra cấu hình index
+### 15.2. Part A — Check Index Configuration
 
-1. Chạy python -m pip config debug và ghi các file cấu hình được đọc.
-2. Kiểm tra environment PIP_INDEX_URL, PIP_EXTRA_INDEX_URL, PIP_FIND_LINKS.
-3. Ghi URL Simple API chính xác mà project sử dụng.
-4. Tìm các --index-url và --extra-index-url trong requirements, Dockerfile, script CI và command wrapper.
-5. Xác nhận pip version và Python interpreter của runner.
+1. Run `python -m pip config debug` and record all read config files.
+2. Check environment variables `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_FIND_LINKS`.
+3. Record the exact Simple API URL the project uses.
+4. Search for `--index-url` and `--extra-index-url` in requirements, Dockerfiles, CI scripts, and command wrappers.
+5. Confirm the runner's pip version and Python interpreter.
 
-### 15.3. Phần B — Đọc metadata trực tiếp
+### 15.3. Part B — Read Metadata Directly
 
-1. GET project page company-auth-client qua pypi-hosted.
-2. GET cùng project page qua pypi-proxy nếu có quyền và package tồn tại upstream.
-3. GET qua pypi-group.
-4. Ghi Content-Type, filename, URL, hash, Requires-Python và yanked attribute nếu có.
-5. Download wheel/sdist đại diện từ từng nguồn.
-6. Tính SHA-256 và đọc METADATA bên trong wheel.
-7. So sánh metadata index với distribution metadata.
+1. GET the `company-auth-client` project page via `pypi-hosted`.
+2. GET the same project page via `pypi-proxy` if permitted and the package exists upstream.
+3. GET via `pypi-group`.
+4. Record `Content-Type`, filename, URL, hash, `Requires-Python`, and `yanked` attribute if present.
+5. Download a representative wheel/sdist from each source.
+6. Compute SHA-256 and read `METADATA` inside the wheel.
+7. Compare index metadata against distribution metadata.
 
-### 15.4. Phần C — Mô phỏng rủi ro extra index
+### 15.4. Part C — Simulating Extra Index Risk
 
-Trong registry lab riêng, tạo tình huống hai index cung cấp project cùng normalize name với version/candidate khác nhau. Thử:
+In a separate lab registry, create a scenario where two indexes serve a project with the same normalized name and different versions/candidates. Run:
 
 ~~~bash
 python -m pip install -vvv \
@@ -808,7 +808,7 @@ python -m pip install -vvv \
   company-auth-client
 ~~~
 
-Quan sát tất cả candidate và URL file. Không suy luận rằng pip ưu tiên index đầu tiên. Sau đó thử chỉ một index Nexus đã duyệt:
+Observe all candidates and file URLs. Do not infer that pip prioritizes the first index. Then test using only an approved Nexus index:
 
 ~~~bash
 python -m pip install -vvv \
@@ -816,68 +816,68 @@ python -m pip install -vvv \
   company-auth-client==2.4.0
 ~~~
 
-Ghi khác biệt version/file được chọn và giải thích tại sao dùng extra index không phải ranh giới tin cậy.
+Record differences in selected versions/files and explain why using an extra index is not a trust boundary.
 
-### 15.5. Phần D — Hash-checking
+### 15.5. Part D — Hash-Checking
 
-1. Lấy wheel được phê duyệt từ build artifact đã biết nguồn.
-2. Tính SHA-256 độc lập.
-3. Tạo requirements có version và hash cụ thể.
-4. Chạy pip install --require-hashes qua Nexus endpoint.
-5. Thử một file lab khác byte để chứng minh mismatch bị phát hiện.
-6. Lưu log đã xóa secret và checksum.
+1. Obtain an approved wheel from a build artifact of known origin.
+2. Compute SHA-256 independently.
+3. Create requirements specifying the exact version and hash.
+4. Run `pip install --require-hashes` through the Nexus endpoint.
+5. Test with a lab file whose bytes differ to prove mismatch detection triggers.
+6. Save redacted logs and checksums.
 
-### 15.6. Phiếu bằng chứng
+### 15.6. Evidence Sheet
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Python/pip version | Phiên bản từ runner |
+| Python/pip version | Versions from runner |
 | Nexus repository | Hosted/proxy/group |
-| Simple index URL | URL thực tế đã dùng |
-| Project normalized name | Tên sau normalize |
-| Project/version | Tọa độ package |
+| Simple index URL | Actual URL used |
+| Project normalized name | Name after normalization |
+| Project/version | Package coordinates |
 | Distribution filename | Wheel/sdist |
-| Metadata URL host | Nexus hay upstream khác |
-| Requires-Python | Giá trị từ index và distribution |
-| Requires-Dist | Dependencies trong METADATA |
-| Index hash | Hash được Simple API công bố |
-| Download SHA-256 | Hash tự tính |
-| Lock/requirements hash | Hash được phê duyệt |
-| pip resolver log | Candidate và source (đã lọc secret) |
+| Metadata URL host | Nexus or external upstream |
+| Requires-Python | Values from index and distribution |
+| Requires-Dist | Dependencies in METADATA |
+| Index hash | Hash published by Simple API |
+| Download SHA-256 | Independently computed hash |
+| Lock/requirements hash | Approved hash |
+| pip resolver log | Candidates and sources (secrets redacted) |
 | Nexus log | Member/cache/upstream evidence |
-| Result | Source đúng hay có collision |
-| Remediation | Tách index/group, pin version/hash, sửa config |
+| Result | Right source or collision detected |
+| Remediation | Separate index/group, pin version/hash, fix config |
 
-### 15.7. Checklist nghiệm thu
+### 15.7. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Phân biệt hosted/proxy/group | Endpoint publish và Simple API được ghi rõ |
-| Đọc Simple API | Xem được project page HTML/JSON phù hợp |
-| Normalize tên | Nhận diện các cách viết cùng project name |
-| Kiểm tra file metadata | Filename, URL, hash, Requires-Python/yanked |
-| Kiểm tra wheel metadata | Name, Version, Requires-Dist |
-| Xác minh byte | SHA-256 từ artifact và file tải khớp |
-| Tránh extra-index confusion | Chỉ dùng endpoint/index đã được duyệt cho package private |
-| pip config được audit | File, env, command line và find-links |
-| Credential đúng quyền | Consumer read-only, publisher upload-only |
-| CI an toàn | Không cấp secret production cho code không tin cậy |
-| Sau publish có đối chiếu | Tải lại qua Nexus và so checksum |
-| Có quy trình xử lý collision | Owner, source of truth, version mới và rollout |
+| Distinguish hosted/proxy/group | Publish and Simple API endpoints clearly recorded |
+| Read Simple API | Matching HTML/JSON project page inspected |
+| Name normalization | Equivalent spellings of the same project name identified |
+| Verify file metadata | Filename, URL, hash, `Requires-Python`/yanked |
+| Verify wheel metadata | `Name`, `Version`, `Requires-Dist` |
+| Verify bytes | SHA-256 of artifact and downloaded file match |
+| Avoid extra-index confusion | Only approved endpoints/indexes used for private packages |
+| Audit pip config | Files, env, command line, and `find-links` |
+| Proper credential permissions | Read-only consumer, upload-only publisher |
+| Secure CI | Production secrets never exposed to untrusted code |
+| Post-publish verification | Re-downloaded via Nexus and checksums compared |
+| Collision handling procedure | Owner, source of truth, new version, and rollout |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Simple Repository API cung cấp thông tin gì để pip tìm distribution?
-2. PEP 503 normalize tên project theo mục đích gì và vì sao điều này ảnh hưởng package ownership?
-3. PEP 691 khác HTML Simple API ở điểm nào?
-4. Filename wheel có chứng minh publisher hoặc nội dung đáng tin không?
-5. Vì sao cần kiểm tra cả Simple API metadata và METADATA bên trong wheel?
-6. Requires-Python ảnh hưởng candidate selection thế nào?
-7. Tại sao extra-index-url có thể gây dependency confusion khi package private trùng tên với package public?
-8. Đặt Nexus ở index-url đầu tiên có đảm bảo pip luôn chọn candidate từ Nexus không?
-9. Hash-checking mode chứng minh điều gì và không chứng minh điều gì?
-10. Vì sao pip config debug cần rà soát cả environment variables, requirements và find-links?
-11. Nếu project page được phục vụ từ Nexus nhưng href tarball trỏ ra host ngoài, cần kiểm tra gì?
-12. Sau khi publish wheel vào hosted, cần đối chiếu những gì qua group trước khi phát hành ứng dụng?
+1. What information does the Simple Repository API provide for pip to locate distributions?
+2. For what purpose does PEP 503 normalize project names, and why does this affect package ownership?
+3. How does PEP 691 differ from the HTML Simple API?
+4. Does a wheel filename prove a trustworthy publisher or content?
+5. Why is it necessary to inspect both Simple API metadata and `METADATA` inside the wheel?
+6. How does `Requires-Python` affect candidate selection?
+7. Why can `extra-index-url` cause dependency confusion when a private package shares a name with a public package?
+8. Does putting Nexus first in `index-url` guarantee pip will always pick candidates from Nexus?
+9. What does hash-checking mode prove, and what does it not prove?
+10. Why must `pip config debug` audit environment variables, requirements, and `find-links` as well?
+11. If a project page is served from Nexus yet the tarball `href` points to an external host, what should be inspected?
+12. After publishing a wheel to hosted, what must be verified via the group before releasing an application?
 
-**Tiêu chí hoàn thành:** người học đọc và giải thích được Simple API metadata, kiểm tra filename và metadata wheel/sdist, xác định nguồn phân phối và checksum, cấu hình pip chỉ dùng index được duyệt, nhận diện rủi ro extra-index-url/dependency confusion và chứng minh bằng log cùng hash rằng CI đã cài đúng package từ Nexus.
+**Completion criteria:** learners can read and explain Simple API metadata, inspect filenames and wheel/sdist metadata, verify distribution sources and checksums, configure pip to use only approved indexes, identify `extra-index-url`/dependency confusion risks, and prove via logs and hashes that CI installed the intended package from Nexus.

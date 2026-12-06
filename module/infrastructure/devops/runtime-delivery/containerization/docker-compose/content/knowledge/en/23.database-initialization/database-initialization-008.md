@@ -1,67 +1,67 @@
-# Thay đổi tài khoản hoặc cấu hình mà không nhầm với tái khởi tạo dữ liệu
+# Changing Accounts or Configuration Without Confusing It with Data Re-Initialization
 
-Trong Docker Compose, đổi một dòng `POSTGRES_PASSWORD` hoặc `POSTGRES_USER` trong `compose.yaml` rồi chạy `docker compose up -d` **không có nghĩa PostgreSQL sẽ tự sửa mật khẩu hay tạo lại tài khoản trong database đang có dữ liệu**. Các biến của image PostgreSQL chính thức chủ yếu được dùng trong **lần khởi tạo cụm dữ liệu (database cluster) đầu tiên**. Khi thư mục dữ liệu đã chứa một cluster hợp lệ, lần start tiếp theo thường **bỏ qua khởi tạo**, bất kể container đã bị restart hay recreate.
+In Docker Compose, editing a `POSTGRES_PASSWORD` or `POSTGRES_USER` line in `compose.yaml` and running `docker compose up -d` **does not mean PostgreSQL will automatically update passwords or recreate accounts in a database that already contains data**. The official PostgreSQL image's variables are primarily used during **the very first initialization of the database cluster**. Once the data directory already contains a valid cluster, subsequent starts generally **skip initialization**, regardless of whether the container was restarted or recreated.
 
-Đây là một nguồn lỗi thường gặp: người vận hành thấy biến môi trường mới trong `docker compose config` hoặc `docker inspect`, nhưng ứng dụng vẫn đăng nhập bằng mật khẩu cũ; hoặc họ đổi `POSTGRES_DB`, không thấy database mới, rồi nghĩ phải xóa volume để “reset”. Xóa dữ liệu để áp dụng thay đổi tài khoản là giải pháp sai và có thể gây mất dữ liệu không thể phục hồi.
+This is a frequent source of confusion: operators see the new environment variable in `docker compose config` or `docker inspect`, yet applications still authenticate only with the old password; or they change `POSTGRES_DB`, do not see the new database, and think they must delete the volume to "reset." Deleting data to apply account changes is the wrong approach and can cause irreversible data loss.
 
-Bài thuộc chương **Cơ sở dữ liệu và khởi tạo** trong module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ phân biệt **cấu hình bootstrap, trạng thái bền vững trong volume và cấu hình runtime**, thực hành đổi mật khẩu qua PostgreSQL thay vì qua biến khởi tạo, tạo thêm role với quyền tối thiểu, kiểm chứng thay đổi tham số server mà vẫn giữ bảng dữ liệu, và chuẩn bị quy trình an toàn cho stack nhiều container có service, network, volumes, biến môi trường, healthcheck và secrets.
+This lesson belongs to the **Database and Initialization** chapter in module **DEVOPS_DOCKER_COMPOSE**. We will distinguish **bootstrap configuration, persistent state inside volumes, and runtime configuration**, practice changing passwords inside PostgreSQL rather than via init variables, create an additional role with least privilege, verify server parameter changes while preserving data tables, and outline safe workflows for multi-container stacks with services, networks, volumes, environment variables, healthchecks, and secrets.
 
-> Phạm vi minh họa: image `postgres:16-alpine` chính thức, Docker Compose V2, môi trường phát triển/kiểm thử tích hợp. Những câu lệnh có mật khẩu mẫu chỉ dùng trong lab cô lập. Không áp dụng trực tiếp cho database production, không sao chép password thật vào YAML, shell history hoặc log CI.
+> Illustrative scope: official `postgres:16-alpine` image, Docker Compose V2, dev/integration-test environments. Commands with sample passwords are strictly for isolated labs. Do not apply verbatim to production databases, and never copy real passwords into YAML, shell history, or CI logs.
 
-## 1. Ba lớp thường bị nhầm khi quản trị database trong Compose
+## 1. Three Layers Commonly Confused When Managing Compose Databases
 
-Một service database có ít nhất ba lớp trạng thái:
+A database service has at least three state layers:
 
 ```text
            compose.yaml / .env / secrets
              │          │          │
-             └────── cấu hình container ───────┐
-                                              │
+             └────── container configuration ──┐
+                                               │
                     docker compose up -d       │
-                              │               │
-                              ▼               ▼
+                              │                │
+                              ▼                ▼
                       PostgreSQL container
                        entrypoint/startup
                               │
-                  Kiểm tra PGDATA có cluster?
+                  Does PGDATA have a cluster?
                         │              │
-                       Chưa            Có
+                       No             Yes
                         │              │
                         ▼              ▼
-                 initdb + role/db      Bỏ qua initdb
-                 + init scripts        và init scripts
+                 initdb + role/db      Skip initdb
+                 + init scripts        and init scripts
                         │              │
                         └──────┬───────┘
                                ▼
-                      Dùng cluster trong
+                      Uses cluster inside
                        named volume pgdata
                                │
                                ▼
                      PostgreSQL runtime:
-                 roles, grants, DB, tables,
+                 roles, grants, DBs, tables,
                    server parameters, logs
 ```
 
-**Lớp 1 — cấu hình container:** `environment`, `env_file`, `command`, `volumes` và `secrets` do Compose dùng để tạo container. Các giá trị có thể thay đổi khi Compose áp dụng cấu hình mới và recreate container.
+**Layer 1 — Container configuration:** `environment`, `env_file`, `command`, `volumes`, and `secrets` used by Compose to build the container. These values can change when Compose applies updated configurations and recreates the container.
 
-**Lớp 2 — trạng thái PostgreSQL bền vững:** role, mật khẩu được lưu dưới dạng verifier, database, bảng, dữ liệu, quyền truy cập và các tệp cấu hình trong data directory. Khi gắn một **named volume** đúng đường dẫn, trạng thái này vẫn tồn tại qua việc thay container.
+**Layer 2 — Persistent PostgreSQL state:** roles, password verifiers, databases, tables, data, privileges, and configuration files inside the data directory. When a **named volume** is mounted at the right path, this state persists across container replacements.
 
-**Lớp 3 — tham số đang hoạt động:** ví dụ `max_connections`, mức log, timeout, `pg_hba.conf`, cấu hình lấy từ dòng lệnh server hay từ tệp. Một số tham số thay được bằng reload/SQL; một số cần restart tiến trình PostgreSQL. Thay đổi runtime không đồng nghĩa xóa cluster.
+**Layer 3 — Active runtime parameters:** e.g., `max_connections`, log levels, timeouts, `pg_hba.conf`, settings passed via server command line or config files. Some parameters change via reload/SQL; others require restarting the PostgreSQL process. Runtime changes do not mean deleting the cluster.
 
-| Bạn thay đổi gì? | Cơ chế đúng để có hiệu lực | Có cần init lại cluster không? |
+| What Are You Changing? | Proper Mechanism to Take Effect | Need to Re-Init Cluster? |
 | --- | --- | --- |
-| Mật khẩu của role hiện có | `\password <role>` trong `psql` hoặc `ALTER ROLE` theo quy trình bảo mật | **Không** |
-| Tên role, tạo role mới, quyền truy cập | `CREATE ROLE`, `ALTER ROLE`, `GRANT`/`REVOKE` | **Không** |
-| Tạo database bổ sung | `CREATE DATABASE` và cấp quyền | **Không** |
-| Biến `POSTGRES_PASSWORD` sau khi đã có PGDATA | Chỉ đổi env của container; **không tự đổi password database** | **Không**, và đổi env riêng là chưa đủ |
-| Biến `POSTGRES_USER`, `POSTGRES_DB` sau lần init đầu | Không tự tạo/đổi role hoặc database cũ | **Không**, hãy dùng SQL |
-| Log level, giới hạn connection, một số runtime parameters | Thay `postgres -c ...`, tệp cấu hình hoặc SQL; reload hay restart tùy tham số | **Không** |
-| Locale/encoding của cluster, tham số `initdb` | Cần phân tích ràng buộc và có thể cần **cluster mới + migration/restore có kế hoạch** | Không được “reset” tùy tiện |
-| Major version PostgreSQL | Theo quy trình nâng cấp tương thích như `pg_upgrade` hoặc dump/restore | Không chỉ sửa tag image rồi chạy |
+| Existing role's password | `\password <role>` in `psql` or `ALTER ROLE` per security workflow | **No** |
+| Role names, new roles, privileges | `CREATE ROLE`, `ALTER ROLE`, `GRANT`/`REVOKE` | **No** |
+| Creating additional databases | `CREATE DATABASE` and granting privileges | **No** |
+| `POSTGRES_PASSWORD` after PGDATA exists | Updates container env only; **does not change DB password** | **No**, and changing env alone is insufficient |
+| `POSTGRES_USER`, `POSTGRES_DB` after first init | Does not automatically create/rename old roles or databases | **No**, use SQL |
+| Log levels, connection limits, runtime parameters | Change `postgres -c ...`, config files, or SQL; reload or restart depending on parameter | **No** |
+| Cluster locale/encoding, `initdb` options | Requires constraint analysis and potentially a **new cluster + planned migration/restore** | Never "reset" casually |
+| PostgreSQL major version | Follow supported upgrade procedures like `pg_upgrade` or dump/restore | Never just bump image tag and run |
 
-## 2. Cách image PostgreSQL chính thức khởi tạo dữ liệu lần đầu
+## 2. How the Official PostgreSQL Image Initializes Data on First Run
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -78,32 +78,32 @@ volumes:
   pgdata:
 ```
 
-Với image `postgres:16-alpine`, data directory mặc định tương ứng `/var/lib/postgresql/data`. Trên một named volume **mới, chưa có cluster**, entrypoint sẽ chuẩn bị PostgreSQL cluster, thiết lập role quản trị/database ban đầu theo các biến và thực thi các init scripts nếu có. Vai trò các biến:
+With `postgres:16-alpine`, the default data directory corresponds to `/var/lib/postgresql/data`. On a **fresh named volume without a cluster**, the entrypoint prepares the PostgreSQL cluster, sets up the initial admin role/database from the variables, and executes init scripts if present. Roles of the variables:
 
-- `POSTGRES_USER`: tên superuser được tạo lúc **bootstrap**; nếu bỏ qua thường là `postgres`. Không phải khai báo người dùng ứng dụng mới mỗi lần start.
-- `POSTGRES_PASSWORD`: mật khẩu ban đầu cho role `POSTGRES_USER` khi cluster mới được tạo. Không phải bộ quản lý mật khẩu chạy liên tục.
-- `POSTGRES_DB`: database ban đầu được tạo trong giai đoạn bootstrap (nếu bỏ qua, mặc định dựa trên `POSTGRES_USER`). Không phải danh sách database được đồng bộ mỗi lần recreate.
-- `POSTGRES_INITDB_ARGS`: cờ cho `initdb`, chỉ có ý nghĩa với quá trình khởi tạo một cluster mới; có thể ảnh hưởng những thuộc tính không đổi đơn giản về sau.
-- `POSTGRES_HOST_AUTH_METHOD`: ảnh hưởng cấu hình xác thực host ban đầu do entrypoint tạo; không nên đặt `trust` cho môi trường thật để bỏ qua mật khẩu.
+- `POSTGRES_USER`: name of the superuser created at **bootstrap**; defaults to `postgres` if omitted. Not a declaration creating a new app user on every start.
+- `POSTGRES_PASSWORD`: initial password for `POSTGRES_USER` when creating a new cluster. Not a continuous password manager.
+- `POSTGRES_DB`: initial database created during bootstrap (defaults based on `POSTGRES_USER` if omitted). Not a database list synchronized on every recreate.
+- `POSTGRES_INITDB_ARGS`: flags for `initdb`, effective only when creating a new cluster; can determine properties not easily changed afterward.
+- `POSTGRES_HOST_AUTH_METHOD`: affects initial host authentication rules generated by the entrypoint; never set `trust` in real environments to bypass passwords.
 
-Khi volume đã chứa cluster, entrypoint thông thường nhận ra và thông báo tương tự:
+Once the volume holds a cluster, the entrypoint normally detects it and logs a message like:
 
 ```text
 PostgreSQL Database directory appears to contain a database; Skipping initialization
 ```
 
-Nó **không** chạy lại `initdb`, không tạo lại database mặc định và không áp mật khẩu mới chỉ vì môi trường thay đổi. Bởi vậy:
+It **does not** re-run `initdb`, does not recreate the default database, and does not apply a new password just because environment variables changed. Thus:
 
 ```text
-Lần đầu:   PGDATA trống → bootstrap → appdb + role + password ban đầu
-Lần sau:   PGDATA có dữ liệu → start cluster hiện có → giữ trạng thái đã lưu
+First run:       PGDATA empty → bootstrap → appdb + initial role + password
+Subsequent runs: PGDATA has data → start existing cluster → keep saved state
 ```
 
-### Các tệp `/docker-entrypoint-initdb.d` cũng chỉ dành cho bootstrap
+### `/docker-entrypoint-initdb.d` Files Are Also Bootstrap-Only
 
-Image PostgreSQL chính thức có thể chạy các file `*.sql`, `*.sql.gz` và script shell được hỗ trợ trong thư mục `/docker-entrypoint-initdb.d/` **khi cluster lần đầu được khởi tạo**.
+The official PostgreSQL image can run `*.sql`, `*.sql.gz`, and supported shell scripts in `/docker-entrypoint-initdb.d/` **when the cluster is initialized for the first time**.
 
-Ví dụ một mount cấu hình mẫu:
+Sample mount configuration:
 
 ```yaml
 services:
@@ -114,39 +114,39 @@ services:
       - ./init-sql:/docker-entrypoint-initdb.d:ro
 ```
 
-Đây là **đoạn minh họa**, cần cung cấp đầy đủ environment, định nghĩa volume và thư mục `./init-sql` khi dùng trong project. Thêm file SQL mới vào `init-sql` sau khi volume đã chứa cluster **không làm file đó tự chạy ở lần `up` tiếp theo**. Với dữ liệu đã tồn tại, hãy dùng công cụ migration có version và cơ chế chạy có kiểm soát.
+This is an **illustrative snippet**; full environment settings, volume definitions, and the `./init-sql` folder are needed in an actual project. Adding new SQL files to `init-sql` after the volume already contains a cluster **does not make those files run automatically on the next `up`**. For existing data, use versioned migration tools and controlled execution.
 
-Nếu một init script lỗi khi bootstrap và entrypoint dừng giữa chừng, lần start sau có thể thấy data directory không còn trống rồi bỏ qua các script chưa chạy. Không khắc phục bằng cách xóa volume đang chứa dữ liệu; hãy kiểm tra log, trạng thái schema và đưa phần cần thiết thành migration có thể chạy lại an toàn.
+If an init script fails during bootstrap and the entrypoint exits partway, the next start may see a non-empty data directory and skip remaining scripts. Do not resolve this by deleting a volume holding real data; inspect logs, check schema state, and convert needed steps into safely repeatable migrations.
 
-## 3. Phân biệt Compose restart, recreate và “khởi tạo lại”
+## 3. Distinguishing Compose Restart, Recreate, and "Re-Initialization"
 
-| Lệnh hoặc thao tác | Điều thường thay đổi | Điều **không tự xảy ra** |
+| Command or Action | What Typically Changes | What **Does Not Happen Automatically** |
 | --- | --- | --- |
-| `docker compose restart db` | Dừng rồi start container hiện có | Không nạp lại YAML/env/mount mới, không xóa named volume |
-| `docker compose up -d db` | Đối chiếu cấu hình, có thể recreate nếu cần | Không xóa/khởi tạo lại database đã lưu trong volume |
-| `docker compose up -d --force-recreate db` | Buộc tạo container mới theo cấu hình hiện tại | Không mặc định xóa named volume |
-| `docker compose down` rồi `up -d` | Xóa/tạo container và project network | Không xóa named volume managed thông thường |
-| `docker compose down --volumes` | Có thể xóa named volume managed và anonymous volumes | **Không phải** cách đổi password an toàn |
-| Sửa `POSTGRES_PASSWORD` trong Compose | Chỉ làm thay đổi nguồn env cho container được recreate | **Không** sửa verifier của role đã lưu trong PostgreSQL |
-| Sửa file dưới `/docker-entrypoint-initdb.d` | Thay đổi nguồn init scripts trên host | **Không** chạy lại script nếu cluster đã tồn tại |
-| `ALTER ROLE` trong PostgreSQL | Thay metadata/credential của role trong database | Không tự sửa env/secret của ứng dụng client |
+| `docker compose restart db` | Stops and starts the existing container | Does not reload new YAML/env/mounts; does not delete named volumes |
+| `docker compose up -d db` | Reconciles config; recreates container if needed | Does not delete or re-initialize the database stored in the volume |
+| `docker compose up -d --force-recreate db` | Forces a new container from current config | Does not delete named volumes by default |
+| `docker compose down` then `up -d` | Removes/recreates containers and project network | Does not delete regular managed named volumes |
+| `docker compose down --volumes` | Can delete managed named volumes and anonymous volumes | **Not** a safe way to change passwords |
+| Editing `POSTGRES_PASSWORD` in Compose | Updates env source for recreated container only | **Does not** update role verifier stored inside PostgreSQL |
+| Editing files under `/docker-entrypoint-initdb.d` | Changes host init script source | **Does not** re-run scripts if cluster already exists |
+| `ALTER ROLE` in PostgreSQL | Updates role metadata/credentials inside database | Does not automatically update client app env/secrets |
 
-**Named volume** thường có tên thực gắn với Compose project, ví dụ project `db-lifecycle-lab` với volume logic `pgdata` sẽ dùng `db-lifecycle-lab_pgdata`. Nếu đổi `-p`, chạy qua Docker context khác, đổi tên volume hoặc đổi vị trí mount, bạn có thể thấy một cluster mới vì **đang dùng một nơi lưu khác**, không phải PostgreSQL “tự xóa dữ liệu”.
+A **named volume** usually takes a physical name tied to the Compose project, e.g., project `db-lifecycle-lab` with logical volume `pgdata` uses `db-lifecycle-lab_pgdata`. If you change `-p`, switch Docker contexts, rename the volume, or change the mount target, you may see a brand-new cluster because **you pointed to a different storage location**, not because PostgreSQL "wiped data."
 
-Muốn biết mình đang dùng volume nào, phải kiểm tra cả cấu hình hiệu lực và mount thực tế của container, không chỉ nhìn lệnh `docker compose ps`.
+To know which volume is active, inspect both the effective configuration and the container's actual mounts, rather than looking solely at `docker compose ps`.
 
-## 4. Phòng lab: đổi environment nhưng giữ nguyên cluster PostgreSQL
+## 4. Lab: Changing Environment While Preserving the PostgreSQL Cluster
 
-Lab này có hai service trong một project riêng:
+This lab has two services in a dedicated project:
 
-- `db`: PostgreSQL 16, lưu dữ liệu vào named volume `pgdata`, không publish database ra host.
-- `probe`: container chứa `psql` để thử kết nối **qua TCP từ service khác** trên cùng network. Nó không giữ dữ liệu PostgreSQL và không cần password ở environment.
+- `db`: PostgreSQL 16 storing data in named volume `pgdata`, without publishing the database to the host.
+- `probe`: a container with `psql` to test connections **over TCP from another service** on the same network. It stores no PostgreSQL data and holds no passwords in its environment.
 
-Trong lab, chúng ta sẽ tạo bảng đánh dấu và role đọc, sửa mật khẩu của role quản trị, thay tham số log của PostgreSQL rồi chứng minh dữ liệu vẫn còn sau recreate. Tất cả password dạng `lab-*` chỉ là giá trị huấn luyện, **không dùng với dữ liệu thật**.
+In the lab, we create a marker table and read-only role, change the admin role's password, alter a PostgreSQL log parameter, and prove data survives recreation. All `lab-*` passwords are training values, **never for real data**.
 
-### Bước 1 — Tạo `compose.yaml`
+### Step 1 — Create `compose.yaml`
 
-Tạo một thư mục mới dành riêng cho bài học, lưu:
+Create a new directory dedicated to this lesson and save:
 
 ```yaml
 services:
@@ -184,18 +184,18 @@ volumes:
   pgdata: {}
 ```
 
-Một số điểm cần hiểu trước khi chạy:
+Key points before running:
 
-1. `postgres:16-alpine` là image cố định theo major version trong lab. Khi thay major version cho database thật phải làm kế hoạch nâng cấp riêng, **không chỉ tăng số tag**.
-2. `pgdata` là **named volume**, không phải thư mục `./pgdata` trong project. Việc gắn vào `/var/lib/postgresql/data` khớp với data directory của PostgreSQL 16 image này.
-3. `probe` dùng cùng image chỉ vì image có sẵn công cụ `psql`; command của nó là `sh -c exec sleep`, **không chạy database server** và không được cấp data volume.
-4. Cả hai ở network `backend` nên `probe` có thể gọi hostname `db` và cổng container `5432`. Không cần `ports:` để làm việc này.
-5. Healthcheck `pg_isready` kiểm tra PostgreSQL có đang nhận yêu cầu kết nối; **không chứng minh mật khẩu ứng dụng đúng, schema hợp lệ hay role có đủ GRANT**.
-6. Không đưa password vào log ứng dụng hay chạy những lệnh `docker compose config` đầy đủ trong pipeline công khai. Lab có password minh họa; dự án thật nên cấp qua secret store.
+1. `postgres:16-alpine` pins the major version in the lab. Upgrading major versions on real databases requires a dedicated upgrade plan, **not just bumping the tag number**.
+2. `pgdata` is a **named volume**, not `./pgdata` in the project folder. Mounting to `/var/lib/postgresql/data` matches this PostgreSQL 16 image's data directory.
+3. `probe` reuses the same image only because it ships with `psql`; its command is `sh -c exec sleep`, **running no database server** and receiving no data volume.
+4. Both share the `backend` network so `probe` can reach hostname `db` and container port `5432`. No `ports:` mapping is required.
+5. Healthcheck `pg_isready` checks whether PostgreSQL accepts connections; **it does not verify application passwords, schema validity, or role `GRANT`s**.
+6. Never put passwords into application logs or print full `docker compose config` output in public pipelines. The lab uses illustrative passwords; real projects should provision via secret stores.
 
-### Bước 2 — Xem cấu hình và dựng stack
+### Step 2 — Validate Configuration and Start the Stack
 
-Từ thư mục chứa `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker context show
@@ -205,18 +205,18 @@ docker compose -p db-lifecycle-lab -f compose.yaml up -d
 docker compose -p db-lifecycle-lab -f compose.yaml ps
 ```
 
-Kỳ vọng `db` được khởi tạo, sau đó đạt healthy; `probe` được khởi động sau healthcheck. Nếu image chưa có sẵn, Docker có thể phải pull. Nếu `db` không healthy, dùng:
+Expect `db` to initialize and turn healthy; `probe` starts after the healthcheck. If the image is not cached locally, Docker pulls it first. If `db` fails to turn healthy, run:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml ps -a
 docker compose -p db-lifecycle-lab -f compose.yaml logs --tail=80 db
 ```
 
-Với volume mới, log thường có dấu mốc của `initdb` và hoàn tất bootstrap. Log có thể chứa thông tin vận hành nhạy cảm; không công khai nguyên log của database thật.
+On a fresh volume, logs typically show `initdb` milestones and bootstrap completion. Logs can contain sensitive operational details; never publish raw logs from real databases.
 
-### Bước 3 — Tạo dữ liệu sẽ được giữ qua recreate
+### Step 3 — Create Data That Must Persist Across Recreation
 
-Ở PostgreSQL trong container `db`, dùng `psql` qua Unix socket cho thao tác quản trị **của lab**. Với image này và cấu hình bootstrap mặc định, kết nối local qua socket thường có thể sử dụng mà không phải truyền password trên CLI. Nếu bạn đổi `pg_hba.conf` hoặc chính sách xác thực, phải dùng cách quản trị phù hợp với môi trường đó.
+Inside container `db`, use `psql` over the local Unix socket for **lab administration**. With this image and default bootstrap settings, local socket connections normally work without passing a password on the CLI. If you change `pg_hba.conf` or authentication policies, authenticate appropriately for that environment.
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
@@ -231,13 +231,13 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   psql -U postgres -d appdb -c 'TABLE public.lab_marker;'
 ```
 
-Kỳ vọng có bản ghi `id=1` với `note=persisted`. `ON CONFLICT` giúp phép ghi lặp lại trong cùng lab không tạo bản ghi trùng. Hãy nhìn kết quả SQL thật; exit code `0` của `up -d` không chứng minh đã ghi dữ liệu thành công.
+Expect record `id=1` with `note=persisted`. `ON CONFLICT` prevents duplicate rows if the lab write repeats. Always inspect actual SQL results; `up -d` exiting `0` does not prove data was written.
 
-Nếu đang dùng PowerShell, cú pháp xuống dòng `\` trong các khối `bash` không áp dụng nguyên vẹn; hãy đặt lệnh trên một dòng hoặc sử dụng cú pháp tiếp dòng của PowerShell. Các câu SQL vẫn có thể dùng như nội dung văn bản.
+If using PowerShell, Bash `\` line continuations do not apply verbatim; place commands on a single line or use PowerShell's line continuation syntax. The SQL statements themselves work as literal text.
 
-### Bước 4 — Xác minh credential ban đầu qua TCP từ `probe`
+### Step 4 — Verify Initial Credentials Over TCP from `probe`
 
-Chạy lệnh có prompt nhập mật khẩu (không ghi mật khẩu vào câu lệnh):
+Run a command prompting interactively for the password (never putting passwords in the command string):
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
@@ -245,19 +245,19 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
   -c 'SELECT current_user, current_database();'
 ```
 
-Nhập password lab `lab-first-boot-1` tại prompt. Kỳ vọng kết nối thành công và trả `postgres`, `appdb`. Tùy terminal, password không hiển thị khi gõ.
+Enter lab password `lab-first-boot-1` at the prompt. Expect connection success returning `postgres` and `appdb`. Depending on your terminal, typed characters will not echo.
 
-**Vì sao phải có `-h db` và `-W`?** `-h db` buộc client kết nối **TCP tới service db**, mô phỏng cách app container gọi database. `-W` yêu cầu `psql` hỏi password. Nếu chỉ chạy `psql` qua Unix socket ngay trong container database, cấu hình local authentication có thể cho phép kết nối khác cách client bên ngoài xác thực, khiến bài kiểm tra password sai kết luận.
+**Why pass `-h db` and `-W`?** `-h db` forces the client to connect **over TCP to service `db`**, simulating how an app container calls the database. `-W` instructs `psql` to prompt for a password. Running `psql` over a Unix socket inside the DB container uses local authentication rules that can differ from external TCP authentication, leading to misleading password test conclusions.
 
-### Bước 5 — Chỉ đổi `POSTGRES_PASSWORD` trong Compose file
+### Step 5 — Change Only `POSTGRES_PASSWORD` in the Compose File
 
-Trong `compose.yaml`, thay đúng dòng:
+In `compose.yaml`, change only the line:
 
 ```yaml
 POSTGRES_PASSWORD: "lab-first-boot-2"
 ```
 
-Không đổi `volumes`, tên project, image hay `POSTGRES_DB`. Áp dụng thay đổi cho container `db` bằng recreate có kiểm soát:
+Keep `volumes`, project name, image, and `POSTGRES_DB` unchanged. Apply the change to `db` via controlled recreation:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml config --quiet
@@ -267,43 +267,43 @@ docker compose -p db-lifecycle-lab -f compose.yaml ps -a
 docker compose -p db-lifecycle-lab -f compose.yaml logs --tail=50 db
 ```
 
-**Kỳ vọng quan trọng:** entrypoint nhận ra data directory đã có cluster, nên **không chạy lại khởi tạo**. Bảng `lab_marker` vẫn còn và PostgreSQL **vẫn giữ mật khẩu thật của role `postgres` từ trước**.
+**Critical expectation:** the entrypoint detects an existing cluster in the data directory, so it **skips re-initialization**. Table `lab_marker` remains intact, and PostgreSQL **still retains the previous real password for role `postgres`**.
 
-Kiểm tra bảng:
+Verify the table:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   psql -U postgres -d appdb -c 'TABLE public.lab_marker;'
 ```
 
-Sau khi `db` sẵn sàng, chạy lại lệnh `psql -h db ... -W` ở bước 4 hai lần: nhập mật khẩu **mới chỉ có trong YAML** (`lab-first-boot-2`) sẽ **không được chấp nhận** trong điều kiện lab này, còn mật khẩu cũ (`lab-first-boot-1`) vẫn hợp lệ. Khi đánh giá một lần đăng nhập thất bại, xác nhận database đã healthy và bạn đang kết nối tới đúng service, để không nhầm `connection refused` với `password authentication failed`.
+Once `db` is ready, run the `psql -h db ... -W` command from Step 4 twice: entering the password **present only in YAML** (`lab-first-boot-2`) will **be rejected** under these lab conditions, whereas the old password (`lab-first-boot-1`) still works. When evaluating a login failure, confirm the database is healthy and you are connecting to the right service so you do not confuse `connection refused` with `password authentication failed`.
 
-Đây là bằng chứng trực tiếp rằng **thay environment không đồng nghĩa thay account trong cluster**. `docker compose restart db` còn không áp dụng env mới; `--force-recreate` áp dụng env cho container nhưng **không thay trạng thái lưu trong volume**.
+This directly proves that **changing environment variables does not change accounts inside the cluster**. `docker compose restart db` does not even apply the new env; `--force-recreate` updates the container's env **without altering state saved in the volume**.
 
-### Bước 6 — Đổi mật khẩu đúng cách ở PostgreSQL
+### Step 6 — Change the Password Properly Inside PostgreSQL
 
-Để đồng bộ mật khẩu PostgreSQL với giá trị test mới, mở `psql` tương tác trong container `db`:
+To synchronize PostgreSQL's password with the new test value, open interactive `psql` inside `db`:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec db \
   psql -U postgres -d appdb
 ```
 
-Tại prompt `psql`, gõ:
+At the `psql` prompt, type:
 
 ```psql
 \password postgres
 ```
 
-Nhập `lab-first-boot-2` hai lần khi được yêu cầu, rồi thoát:
+Enter `lab-first-boot-2` twice when prompted, then quit:
 
 ```psql
 \q
 ```
 
-`\password` là **meta-command của psql** giúp đổi password của role thông qua tương tác thay vì đưa plaintext vào câu SQL nằm trong shell history/process arguments. Trong production, vẫn cần bảo vệ terminal, kênh kết nối, quyền role, audit và secret store; việc không echo password tại prompt không tự giải quyết mọi rủi ro.
+`\password` is a **`psql` meta-command** that updates a role's password interactively rather than embedding plaintext inside SQL recorded in shell history or process arguments. In production, you still need to protect terminals, transport channels, role privileges, audits, and secret stores; suppressing prompt echo alone does not eliminate all risks.
 
-Thử lại từ `probe` bằng TCP:
+Retry over TCP from `probe`:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
@@ -311,24 +311,24 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
   -c 'SELECT current_user, current_database();'
 ```
 
-Bây giờ nhập `lab-first-boot-2` sẽ thành công, còn password cũ phải bị từ chối với kết nối mới theo chính sách password authentication của lab. Database, bảng và bản ghi vẫn còn; không có thao tác `initdb` hoặc xóa volume nào.
+Now `lab-first-boot-2` succeeds, while the old password is rejected for new connections per the lab's password authentication policy. The database, tables, and rows remain intact; no `initdb` or volume deletion occurred.
 
-**Không làm thao tác này trên superuser của database thật như một bước copy/paste.** Với hệ thống production, hãy lên lịch thay đổi credential, kiểm kê client sử dụng role, chuẩn bị secret mới, xử lý connection pool và có phương án khôi phục truy cập quản trị.
+**Never run this directly against a real database's superuser as a copy/paste habit.** In production, schedule credential changes, inventory clients using the role, prepare new secrets, handle connection pools, and ensure fallback admin recovery paths.
 
-## 5. Tạo hoặc sửa tài khoản ứng dụng sau khi database đã có dữ liệu
+## 5. Creating or Modifying Application Accounts After Data Exists
 
-### Đổi tên `POSTGRES_USER` không tạo role mới
+### Renaming `POSTGRES_USER` Does Not Create a New Role
 
-Giả sử database ban đầu được khởi tạo với `POSTGRES_USER: postgres`. Sau đó bạn sửa:
+Suppose a database initially initialized with `POSTGRES_USER: postgres`. Later you edit:
 
 ```yaml
 environment:
   POSTGRES_USER: app_user
 ```
 
-Khi named volume đã có cluster, entrypoint **không chạy lại** lệnh tạo superuser để tạo `app_user`. Hơn nữa, sửa biến này còn có thể khiến healthcheck hoặc script vận hành đang giả định role `postgres` hoạt động sai, dù database server vẫn chạy. Không coi việc đổi biến này là một phương thức cấp tài khoản cho ứng dụng.
+Once the named volume holds a cluster, the entrypoint **does not re-run** superuser creation to create `app_user`. Moreover, changing this variable can break healthchecks or operational scripts expecting role `postgres`, even though the database server keeps running. Never treat editing this variable as a way to provision application accounts.
 
-Thay vào đó, dùng SQL quản trị role. Một ví dụ nguyên tắc:
+Instead, use administrative SQL for roles. A principled example:
 
 ```sql
 CREATE ROLE report_user LOGIN;
@@ -337,18 +337,18 @@ GRANT USAGE ON SCHEMA public TO report_user;
 GRANT SELECT ON TABLE public.lab_marker TO report_user;
 ```
 
-Đây là các câu lệnh **tạo role ít quyền cho bài lab**, không dùng quyền superuser cho mọi ứng dụng. Trước khi chạy, cần xác nhận role chưa tồn tại; `CREATE ROLE` sẽ lỗi nếu tên đã có. Với môi trường automation, dùng công cụ migration/provisioning có kiểm tra trạng thái và lịch sử thực thi, thay vì chạy SQL thủ công lặp lại không có kiểm soát.
+These statements **create a least-privilege lab role** rather than handing superuser privileges to every application. Before running, verify the role does not already exist; `CREATE ROLE` errors if the name is taken. In automated environments, use migration/provisioning tools with state checks and execution history rather than unguarded manual SQL reruns.
 
-### Bài thực hành tạo role đọc với mật khẩu riêng
+### Hands-On Exercise: Creating a Read-Only Role with Its Own Password
 
-Mở `psql` vào database `appdb` bằng role quản trị lab:
+Open `psql` on `appdb` using the lab admin role:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec db \
   psql -U postgres -d appdb
 ```
 
-Trong `psql`, thực thi:
+Inside `psql`, run:
 
 ```psql
 CREATE ROLE report_user LOGIN;
@@ -360,7 +360,7 @@ GRANT SELECT ON TABLE public.lab_marker TO report_user;
 \q
 ```
 
-`\password report_user` sẽ hỏi mật khẩu thử nghiệm do bạn tự chọn (khác với tài khoản superuser). Sau đó thử kết nối TCP từ `probe`:
+`\password report_user` prompts for a test password of your choice (distinct from the superuser account). Then test TCP connectivity from `probe`:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
@@ -368,27 +368,27 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
   -c 'SELECT id, note FROM public.lab_marker;'
 ```
 
-Kỳ vọng role đọc được bản ghi `persisted` nhưng không có quyền viết nếu bạn không cấp thêm quyền. Trên một database mới, các quyền mặc định có thể khác tùy version/chính sách của cluster; cần kiểm tra role thực sự bằng các câu SQL yêu cầu và rà soát `PUBLIC` grants nếu quan trọng cho bảo mật.
+Expect the role to read `persisted` while lacking write privileges unless explicitly granted. On fresh databases, default privileges can vary by cluster version/policy; test the role with real required SQL and review `PUBLIC` grants when security-critical.
 
-**Chú ý:** `GRANT SELECT ON TABLE public.lab_marker` chỉ áp dụng cho bảng hiện tại. Nếu ứng dụng cần đọc cả các bảng được tạo trong tương lai, phải thiết kế `ALTER DEFAULT PRIVILEGES` theo **role tạo bảng** và schema tương ứng, không mặc định một GRANT hiện tại tự lan sang mọi bảng sau này.
+**Note:** `GRANT SELECT ON TABLE public.lab_marker` applies only to that existing table. If an application needs read access to future tables as well, configure `ALTER DEFAULT PRIVILEGES` scoped to the **table-creating role** and schema rather than assuming a current `GRANT` propagates automatically.
 
-### Đổi mật khẩu role mà không tạo lại cluster
+### Changing a Role's Password Without Recreating the Cluster
 
-Nếu `report_user` đã tồn tại, không cần thay `POSTGRES_USER` hay tạo volume mới. Chạy `\password report_user` từ phiên `psql` có quyền thích hợp, sau đó cập nhật secret/client configuration của những ứng dụng đang dùng role đó và kiểm chứng kết nối mới.
+If `report_user` already exists, you do not need to touch `POSTGRES_USER` or create a new volume. Run `\password report_user` from an appropriately privileged `psql` session, then update client secret/configs using that role and test new connections.
 
-Đổi password **không nhất thiết hủy các session đã xác thực đang mở**. Connection pool có thể tiếp tục dùng session hiện tại cho đến khi reconnect; vì vậy hãy kiểm thử cả **kết nối mới** và hành vi sau khi pool làm mới connection. Tránh đánh giá thành công chỉ vì một request cũ vẫn chạy qua một kết nối giữ lâu.
+Changing a password **does not necessarily terminate already-authenticated open sessions**. Connection pools may continue using existing sessions until reconnect; therefore, test both **fresh connections** and behavior after pools cycle connections. Avoid declaring success solely because a long-lived connection still processes requests.
 
-## 6. Thay `POSTGRES_DB`, tạo database mới hoặc thay cấu hình bootstrap
+## 6. Changing `POSTGRES_DB`, Creating New Databases, or Altering Bootstrap Settings
 
-### Thay `POSTGRES_DB` không tự sinh database thứ hai
+### Changing `POSTGRES_DB` Does Not Automatically Create a Second Database
 
-Giả sử bạn sửa `POSTGRES_DB: new_appdb` trong service `db` sau khi `appdb` đã có dữ liệu. Thay đổi đó không yêu cầu PostgreSQL tạo `new_appdb` trên volume đang tồn tại. Nếu ứng dụng chuyển URL sang `new_appdb` trước khi database được tạo, có thể gặp lỗi:
+Suppose you change `POSTGRES_DB: new_appdb` on service `db` after `appdb` already holds data. That change does not tell PostgreSQL to create `new_appdb` on the existing volume. If an app switches its URL to `new_appdb` before the database is created, it can fail with:
 
 ```text
 FATAL:  database "new_appdb" does not exist
 ```
 
-Nếu thật sự cần database mới, dùng SQL quản trị ở một phiên `psql` **kết nối tới database khác**, ví dụ:
+When a new database is genuinely needed, run administrative SQL in a `psql` session **connected to another database**, e.g.:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
@@ -396,34 +396,34 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   -c 'CREATE DATABASE new_appdb;'
 ```
 
-Câu SQL này sẽ lỗi nếu database đã tồn tại; cần rà soát `\l` hoặc truy vấn catalog trước khi chạy lại. `CREATE DATABASE` tạo database **rỗng mới**, không tự di chuyển bảng/dữ liệu từ `appdb`. Nếu cần đổi tên, có `ALTER DATABASE ... RENAME TO ...` với điều kiện role, session và phụ thuộc; nếu cần di chuyển dữ liệu, phải lập kế hoạch migration/backup/restore riêng.
+This SQL errors if the database already exists; check `\l` or query catalogs before re-running. `CREATE DATABASE` creates a **new empty** database; it does not migrate tables/data from `appdb`. Renaming requires `ALTER DATABASE ... RENAME TO ...` subject to role, active-session, and dependency constraints; moving data requires a dedicated migration or backup/restore plan.
 
-### Những thuộc tính initdb không đổi chỉ bằng environment
+### `initdb` Properties Cannot Be Changed by Environment Variables Alone
 
-Một số thuộc tính cluster như encoding/locale và các lựa chọn khởi tạo dữ liệu được quyết định trong `initdb`. Thay `POSTGRES_INITDB_ARGS` khi cluster đã tồn tại không tự áp lại chúng vào các database đã có. Với thay đổi liên quan cấu trúc dữ liệu, collation, extension hoặc major version, phải xem khả năng hỗ trợ trực tiếp của PostgreSQL và lập kế hoạch nâng cấp/migration. **Không xóa PGDATA để mong “cấu hình mới tự áp”, vì đó chính là xóa cluster cũ.**
+Cluster-level attributes such as encoding/locale and initialization flags are fixed during `initdb`. Changing `POSTGRES_INITDB_ARGS` on an existing cluster does not re-apply them to existing databases. For changes affecting storage layout, collations, extensions, or major versions, verify direct PostgreSQL support and plan an upgrade/migration. **Never delete PGDATA hoping "new configs will auto-apply," because that deletes the old cluster.**
 
-## 7. Đổi tham số runtime mà vẫn giữ nguyên dữ liệu
+## 7. Changing Runtime Parameters While Keeping Data Intact
 
-Khác với biến bootstrap, PostgreSQL có các **server parameters** được đọc khi server start hoặc reload. Trong lab, `command` của `db` là:
+Unlike bootstrap variables, PostgreSQL has **server parameters** read when the server starts or reloads. In the lab, `db`'s `command` is:
 
 ```yaml
 command: ["postgres", "-c", "log_min_messages=warning"]
 ```
 
-Kiểm tra giá trị đang hiệu lực bằng SQL:
+Check the active setting via SQL:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   psql -U postgres -d appdb -c 'SHOW log_min_messages;'
 ```
 
-Sau đó, sửa `command` thành:
+Next, update `command` to:
 
 ```yaml
 command: ["postgres", "-c", "log_min_messages=notice"]
 ```
 
-Áp dụng thay đổi bằng cách recreate riêng database trong lab:
+Apply the change by recreating only the database container in the lab:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml config --quiet
@@ -435,22 +435,22 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   psql -U postgres -d appdb -c 'TABLE public.lab_marker;'
 ```
 
-Kỳ vọng `SHOW log_min_messages` đổi từ `warning` sang `notice`, nhưng bảng `lab_marker` và bản ghi `persisted` vẫn còn. Đây là **thay đổi cấu hình server qua lệnh khởi động**, không phải bootstrap lại database.
+Expect `SHOW log_min_messages` to switch from `warning` to `notice`, while `lab_marker` and record `persisted` remain intact. This is a **server startup-flag configuration change**, not re-bootstrapping the database.
 
-### Không phải mọi tham số đều có cùng cách áp dụng
+### Not Every Parameter Applies the Same Way
 
-PostgreSQL có nhiều nhóm ngữ nghĩa:
+PostgreSQL groups parameters with distinct semantics:
 
-| Kiểu thay đổi | Ví dụ | Cách áp dụng cần cân nhắc |
+| Change Type | Example | How to Apply Properly |
 | --- | --- | --- |
-| Thiết lập trong một session | `SET statement_timeout = '5s';` | Áp dụng cho session hiện tại theo phạm vi SQL; không đổi global bootstrap. |
-| Ghi mặc định theo role/database | `ALTER ROLE app_user SET ...` / `ALTER DATABASE ... SET ...` | Thường ảnh hưởng session mới hoặc khi session áp dụng lại setting theo ngữ nghĩa cụ thể. |
-| Tham số reloadable trong file | Một số log settings, client authentication rules | Sửa nguồn rồi `SELECT pg_reload_conf();` hoặc gửi reload theo quy trình. |
-| Tham số yêu cầu restart | Ví dụ `max_connections` | Cần restart PostgreSQL có kiểm soát; reload đơn thuần không đủ. |
-| Cấu hình `postgres -c` từ Compose | Ví dụ `log_min_messages=notice` trong lab | Cần áp dụng thay đổi `command` tới container/server mới; `docker compose restart` không đọc lại YAML. |
-| Tham số initdb/cluster storage | Locale/encoding hoặc cluster layout cụ thể | Không sửa bằng reload/restart đơn giản; cần đánh giá và migration riêng. |
+| Session-level setting | `SET statement_timeout = '5s';` | Applies to the current session per SQL semantics; does not affect global bootstrap. |
+| Role/database defaults | `ALTER ROLE app_user SET ...` / `ALTER DATABASE ... SET ...` | Usually affects new sessions or when sessions apply defaults per setting semantics. |
+| Reloadable file parameters | Certain log settings, client auth rules | Edit source then run `SELECT pg_reload_conf();` or send reload per procedure. |
+| Restart-required parameters | E.g., `max_connections` | Requires a controlled PostgreSQL restart; reload alone is insufficient. |
+| `postgres -c` flags from Compose | E.g., `log_min_messages=notice` in lab | Apply updated `command` via container recreation; `docker compose restart` does not re-read YAML. |
+| `initdb`/cluster storage attributes | Locale/encoding or specific cluster layout | Cannot be changed via simple reload/restart; requires evaluation and separate migration. |
 
-Để xem một tham số do nguồn nào cung cấp và có cần restart không:
+To see where a parameter comes from and whether a restart is pending:
 
 ```sql
 SELECT name, setting, context, source, pending_restart
@@ -459,13 +459,13 @@ WHERE name IN ('log_min_messages', 'max_connections', 'statement_timeout')
 ORDER BY name;
 ```
 
-Trường `context` giúp phân biệt phạm vi áp dụng (`postmaster`, `sighup`, `user`, ...); `source` cho thấy giá trị đang lấy từ mặc định, file, command-line hay thiết lập khác. `pending_restart` cho biết có thay đổi cấu hình đang đợi restart trong những tình huống áp dụng. Xem **giá trị hiệu lực trong database**, không chỉ nhìn file `postgresql.conf` hoặc `docker compose config`.
+`context` shows the change scope (`postmaster`, `sighup`, `user`, ...); `source` reveals whether the active value comes from defaults, config files, command-line flags, or overrides. `pending_restart` indicates whether an edited setting is waiting for a restart where applicable. Inspect **the effective value inside the database**, not just `postgresql.conf` or `docker compose config`.
 
-`ALTER SYSTEM` có thể ghi tham số vào `postgresql.auto.conf` bên trong PGDATA; thay đổi này có thể tồn tại qua recreate vì data directory bền vững. Nhưng nếu cùng tham số được chỉ định bằng `postgres -c` trên command line, **giá trị command-line có ưu tiên**. Khi cấu hình không đổi như mong đợi, kiểm tra nguồn `pg_settings.source`, tệp config và command thực tế trước khi chỉnh sửa tiếp.
+`ALTER SYSTEM` writes parameters to `postgresql.auto.conf` inside `PGDATA`; those changes persist across recreates because the data directory is persistent. However, if the same parameter is also passed via `postgres -c` on the command line, **the command-line value takes precedence**. When a setting behaves unexpectedly, inspect `pg_settings.source`, config files, and the actual container command before making further edits.
 
-## 8. Xác minh volume và tránh lỗi “database mất” giả
+## 8. Verifying Volumes and Avoiding False "Lost Database" Errors
 
-Khi thấy app báo không có bảng hoặc role, đừng mặc định PostgreSQL đã tự xóa dữ liệu. Hãy xác minh có đang dùng **đúng volume và đúng cluster**:
+When an app reports missing tables or roles, never assume PostgreSQL wiped data. Verify you are attached to the **right volume and right cluster**:
 
 ```bash
 docker context show
@@ -474,15 +474,15 @@ docker volume inspect db-lifecycle-lab_pgdata
 docker compose -p db-lifecycle-lab -f compose.yaml ps -q db
 ```
 
-Lấy container ID thật ở lệnh cuối, rồi thay vào:
+Take the real container ID from the last command and plug it in:
 
 ```bash
 docker inspect CONTAINER_ID --format '{{json .Mounts}}'
 ```
 
-Tìm mount có `Destination=/var/lib/postgresql/data` và `Name`/`Source` tương ứng với named volume `db-lifecycle-lab_pgdata`. `CONTAINER_ID` là placeholder, không chạy nguyên văn. Trên Docker Desktop, mountpoint do Docker Engine trả về có thể nằm bên trong VM; **không cần và không nên sửa trực tiếp thư mục dữ liệu nội bộ của daemon**.
+Look for the mount with `Destination=/var/lib/postgresql/data` and check `Name`/`Source` matches named volume `db-lifecycle-lab_pgdata`. `CONTAINER_ID` is a placeholder; do not run it literally. On Docker Desktop, the Engine-reported mountpoint may live inside the VM; **there is no need and you should never manually edit internal daemon data directories**.
 
-Kiểm tra trạng thái SQL:
+Verify SQL state:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
@@ -494,20 +494,20 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   -c 'TABLE public.lab_marker;'
 ```
 
-Các trường hợp dễ gây ngộ nhận:
+Common causes of false alarms:
 
-- **Đổi `-p`/project name:** `dev_pgdata` và `test_pgdata` là hai named volumes khác nhau theo cơ chế đặt tên mặc định.
-- **Đổi volume source/name:** từ `pgdata:/var/lib/postgresql/data` sang `new_pgdata:/var/lib/postgresql/data` làm service nhìn một volume khác.
-- **Đổi mount target hoặc `PGDATA`:** entrypoint có thể thấy một đường dẫn không có cluster và khởi tạo nơi mới. Dữ liệu cũ có thể còn nhưng không được mount/đọc ở đường dẫn mới.
-- **Dùng Docker context/daemon khác:** cùng `compose.yaml` không tự di chuyển volume giữa laptop, Docker Desktop VM, remote Engine hoặc CI runner.
-- **Đổi image major version:** data format có ràng buộc tương thích; không thể coi nâng image là cách chỉnh env thông thường.
-- **Đổi database URL ở app:** app có thể kết nối tới database khác trên cùng server, dẫn tới thấy schema rỗng dù cluster cũ vẫn còn.
+- **Changed `-p`/project name:** `dev_pgdata` and `test_pgdata` are two distinct named volumes under default naming rules.
+- **Changed volume source/name:** switching `pgdata:/var/lib/postgresql/data` to `new_pgdata:/var/lib/postgresql/data` attaches a different volume.
+- **Changed mount target or `PGDATA`:** the entrypoint may see an unclustered path and initialize a new location. Old data may still exist, just unmounted or unread at the new path.
+- **Different Docker context/daemon:** the same `compose.yaml` does not transfer volumes between laptops, Docker Desktop VMs, remote Engines, or CI runners.
+- **Changed image major version:** data formats have compatibility rules; bumping major image tags is not a routine env edit.
+- **Changed database URL in app:** the app may connect to a different database on the same server, seeing an empty schema while the old cluster remains untouched.
 
-Nếu dữ liệu dường như mất, **dừng thao tác phá hủy và kiểm kê volume/backup** trước khi chạy lại các lệnh tạo mới. Không thử `docker volume prune` hoặc `down -v` để “sửa dữ liệu không hiện”.
+If data appears missing, **halt destructive actions and inventory volumes/backups** before running fresh creation commands. Never try `docker volume prune` or `down -v` to "fix missing data."
 
-## 9. Healthcheck, service phụ thuộc và xác thực thực tế
+## 9. Healthchecks, Dependent Services, and Real Verification
 
-Trong Compose, database có thể được gắn healthcheck:
+In Compose, a database may define a healthcheck:
 
 ```yaml
 healthcheck:
@@ -517,7 +517,7 @@ healthcheck:
   retries: 15
 ```
 
-`pg_isready` cho biết server có đang chấp nhận kết nối ở mức giao thức, **không** xác minh password mới, quyền role, có bảng/extension cần thiết hay schema đã migrate. Vì vậy `condition: service_healthy` cho phép một app start sau khi server sẵn sàng, nhưng app vẫn có thể gặp:
+`pg_isready` reports whether the server accepts connections at the protocol level; it **does not** verify new passwords, role privileges, required tables/extensions, or migrated schemas. Thus `condition: service_healthy` lets an app start after the server is up, yet the app can still encounter:
 
 ```text
 FATAL:  password authentication failed for user "app_user"
@@ -526,7 +526,7 @@ ERROR:  permission denied for table ...
 ERROR:  relation "..." does not exist
 ```
 
-Trong kiểm thử tích hợp, sau khi db healthy nên có **truy vấn thật với tài khoản và endpoint của app**, chẳng hạn từ `probe`:
+In integration testing, after `db` is healthy, execute a **real query using the app's account and endpoint**, such as from `probe`:
 
 ```bash
 docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
@@ -534,15 +534,15 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec probe \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.lab_marker;'
 ```
 
-Nếu câu này thành công, ta đã kiểm tra được DNS `db`, cổng container `5432`, xác thực role, quyền trên bảng và dữ liệu. Một app production còn cần kiểm tra migration version, transaction và các phụ thuộc khác; nên có retry/reconnect vì database có thể restart hoặc được recreate sau khi app đã chạy.
+If this succeeds, you verified DNS `db`, container port `5432`, role authentication, table privileges, and actual data. A production app still needs migration-version checks, transaction handling, and dependency checks; implement retry/reconnect because the database may restart or be recreated after the app is already running.
 
-**Không đưa password vào healthcheck command**, shell history hoặc URI log. Nếu healthcheck thật sự cần xác thực, dùng role giới hạn quyền và cơ chế cấp credential bảo mật phù hợp; chú ý `docker inspect` có thể hiển thị lệnh healthcheck và output của nó.
+**Never put passwords in healthcheck commands**, shell history, or URI logs. If a healthcheck genuinely needs authentication, use a restricted role and secure credential mechanism; remember `docker inspect` exposes healthcheck commands and outputs.
 
-## 10. Đổi credential trong stack nhiều service và quản lý secrets
+## 10. Rotating Credentials in Multi-Service Stacks and Managing Secrets
 
-### Không dùng biến bootstrap làm API xoay vòng mật khẩu
+### Do Not Treat Bootstrap Variables as a Password-Rotation API
 
-Image PostgreSQL hỗ trợ dạng file của một số biến bootstrap, ví dụ:
+The PostgreSQL image supports file-backed variants of several bootstrap variables, e.g.:
 
 ```yaml
 services:
@@ -565,32 +565,32 @@ volumes:
   pgdata:
 ```
 
-Đây là **mẫu lựa chọn cấp secret**, không phải file thực hành chính: thư mục/tệp `./local-secrets/pg_admin_password` phải được quản lý riêng, không commit vào Git và không đưa lên môi trường không an toàn. Với Docker Compose local, secrets có thể được cấp bằng file mount trên host, nên phải bảo vệ file nguồn; **không mặc định mọi secret đã được mã hóa at-rest chỉ vì được khai báo dưới `secrets:`**.
+This is a **secret-provisioning pattern example**, not the main lab file: `./local-secrets/pg_admin_password` must be managed separately, never committed to Git, and kept off insecure environments. With local Docker Compose, secrets may rely on host file mounts, so protect the source file; **do not assume secrets are encrypted at-rest merely by declaring `secrets:`**.
 
-`POSTGRES_PASSWORD_FILE` giúp tránh đặt mật khẩu bootstrap trực tiếp vào biến env plaintext, nhưng sau khi cluster đã khởi tạo, **thay nội dung secret file không tự đổi password của role**. Cần thao tác SQL/role thích hợp và cập nhật credential của client. Đây là khác biệt giữa **cấp dữ liệu đầu vào** và **thay trạng thái database**.
+`POSTGRES_PASSWORD_FILE` avoids embedding bootstrap passwords directly in plaintext env vars, but once the cluster is initialized, **editing the secret file does not automatically change the role's password**. You need SQL/role operations and matching client credential updates. That is the difference between **providing initial input** and **mutating database state**.
 
-### Quy trình thay credential khi đã có ứng dụng sử dụng
+### Credential-Rotation Workflow When Apps Are Already Using the DB
 
-1. **Kiểm kê role và client:** app nào, worker nào, cron/job nào dùng role; quyền nào cần giữ; có connection pool, backup service hay monitoring phụ thuộc?
-2. **Chuẩn bị credential mới trong secret store:** bảo vệ quyền đọc và cơ chế phân phối; không đưa mật khẩu vào Compose YAML hoặc lệnh CI hiển thị công khai.
-3. **Thực hiện thay đổi role trong PostgreSQL:** dùng công cụ quản trị, `\password`/SQL được bảo vệ và cơ chế audit phù hợp.
-4. **Cập nhật client configuration:** app dùng env/secret mới phải được reload/recreate hoặc restart kết nối theo cách ứng dụng hỗ trợ. `docker compose restart` không tự nạp thay đổi env trong YAML vào container cũ.
-5. **Thử kết nối mới với đúng account:** kiểm tra auth, quyền, truy vấn thật và các service phụ thuộc; đừng chỉ dựa vào `pg_isready`.
-6. **Theo dõi lỗi và thu hồi đường truy cập cũ:** đảm bảo không còn client phụ thuộc password/role cũ; tránh `DROP ROLE` vội khi còn object ownership hoặc session.
+1. **Inventory roles and clients:** which apps, workers, cron/jobs use the role; what privileges must be kept; do connection pools, backup services, or monitoring rely on it?
+2. **Prepare new credentials in the secret store:** secure read permissions and distribution; never place passwords in Compose YAML or public CI commands.
+3. **Update the role in PostgreSQL:** use admin tooling, protected `\password`/SQL, and proper auditing.
+4. **Update client configuration:** apps reading new env/secrets must be reloaded/recreated or cycle connections as supported. `docker compose restart` does not load YAML env edits into old containers.
+5. **Test fresh connections with the exact account:** verify auth, privileges, real queries, and dependent services; do not rely solely on `pg_isready`.
+6. **Monitor errors and revoke old access:** ensure no client still uses the old password/role; avoid prematurely running `DROP ROLE` while object ownership or sessions remain.
 
-Nếu hệ thống yêu cầu rotation ít gián đoạn, cân nhắc **tạo role mới song song**, cấp quyền cần thiết, chuyển dần client, xác minh rồi mới thu hồi role cũ. Với role chung dùng bởi nhiều ứng dụng, đổi password một bước có thể gây sự cố cho những client chưa được cập nhật. Không tự thêm SUPERUSER cho role ứng dụng chỉ để giải quyết lỗi `permission denied`.
+When low-disruption rotation is required, consider **creating a parallel new role**, granting needed privileges, migrating clients gradually, verifying, and only then revoking the old role. For a shared role used across multiple apps, a single-step password swap can break un-updated clients. Never grant `SUPERUSER` to an app role just to silence `permission denied`.
 
-### Có nên dùng `ALTER ROLE ... PASSWORD 'plaintext'`?
+### Should You Use `ALTER ROLE ... PASSWORD 'plaintext'`?
 
-PostgreSQL cho phép câu lệnh `ALTER ROLE ... PASSWORD ...`, nhưng password ở dạng literal có thể đi vào shell history, process arguments, SQL audit/log hoặc hệ thống giám sát lệnh. Khi thao tác tương tác với `psql`, ưu tiên `\password role_name` hoặc giải pháp credential-management được bảo vệ. Các ví dụ trong bài tránh nhúng mật khẩu thật vào câu SQL để hạn chế sao chép thói quen không an toàn sang production.
+PostgreSQL supports `ALTER ROLE ... PASSWORD ...`, yet literal passwords in SQL can land in shell history, process args, SQL audit logs, or command monitoring. In interactive `psql`, prefer `\password role_name` or protected credential-management systems. Examples in this lesson avoid embedding real passwords in SQL statements to discourage copying unsafe habits to production.
 
-## 11. Giữ dữ liệu qua thay đổi image, cấu hình và môi trường CI
+## 11. Preserving Data Across Image, Config, and CI Changes
 
-### Backup trước khi thay đổi có rủi ro
+### Back Up Before Risky Changes
 
-Trước nâng cấp lớn, đổi schema, chuyển volume hoặc thay quyền hàng loạt, cần có **bản backup và thử restore**. Ví dụ với PostgreSQL, `pg_dump` tạo bản dump logic ở mức database; dump/restore phải xem version công cụ, extension, quyền, kích thước dữ liệu, RPO/RTO và trạng thái các database/roles khác.
+Before major upgrades, schema alterations, volume moves, or sweeping privilege changes, take a **backup and test restoring it**. For PostgreSQL, `pg_dump` creates database-level logical dumps; dump/restore plans must account for tool versions, extensions, privileges, data size, RPO/RTO, and other databases/roles.
 
-Một ví dụ minh họa xuất dữ liệu **không chứa password trong dòng lệnh** từ kết nối local của lab (Bash/Zsh/WSL2):
+Illustrative example exporting data **without passing a password on the command line** via the lab's local connection (Bash/Zsh/WSL2):
 
 ```bash
 mkdir -p backups
@@ -598,66 +598,66 @@ docker compose -p db-lifecycle-lab -f compose.yaml exec -T db \
   pg_dump -U postgres -d appdb -Fc > backups/appdb.dump
 ```
 
-Vì redirect `>` do **shell trên host** thực hiện, file `backups/appdb.dump` nằm trên máy chạy CLI. Trên PowerShell phiên bản cũ, redirect stdout của chương trình native có thể không bảo toàn byte nhị phân theo kỳ vọng; không sao chép nguyên lệnh này cho backup nhị phân nếu chưa xác minh đường truyền byte an toàn. Có thể dùng công cụ/bộ lưu trữ backup tương thích platform thay thế.
+Because `>` redirection is executed by the **host shell**, `backups/appdb.dump` lands on the machine running the CLI. On older PowerShell versions, redirecting stdout from native commands may alter binary bytes unexpectedly; never copy this command verbatim for binary backups without verifying byte-safe redirection. Use platform-compatible tooling or in-container output with `docker compose cp` instead.
 
-`pg_dump` một database không mặc định sao lưu toàn bộ cluster roles và global objects; cần chiến lược bổ sung (ví dụ công cụ phù hợp để lưu globals), thử restore sang môi trường khác và kiểm tra dữ liệu. Một bản dump chưa thử restore **không phải đảm bảo khôi phục**. Không đặt backup trong chính named volume đang có nguy cơ bị xóa mà không sao lưu ra ngoài.
+`pg_dump` of one database does not back up cluster-wide roles and global objects by default; plan additional steps (e.g., appropriate tooling for globals), test restoring to a separate environment, and validate the data. An untested dump **is not a recovery guarantee**. Never store backups solely inside the same named volume at risk of deletion without copying them off-site.
 
-### Ranh giới CI/test
+### CI/Test Boundaries
 
-Khi chạy CI, nên dùng project name riêng cho từng job và tạo dữ liệu đầu vào rõ ràng. **Named volume chỉ bền vững trong phạm vi Docker daemon/storage backend đang sử dụng**, không phải dữ liệu tự đồng bộ qua mọi runner. Đừng dựa vào việc một role/bảng được tạo thủ công trong laptop của developer để test trong CI thành công.
+In CI, assign a distinct project name per job and initialize input data explicitly. **Named volumes persist only within the active Docker daemon/storage backend**; data does not magically sync across runners. Never rely on a role or table created manually on a developer's laptop for CI tests to pass.
 
-Đối với migration/seed, ưu tiên job chạy riêng có exit code và lịch sử migration, đợi database healthy, rồi test schema bằng client role thật. Các script dưới `docker-entrypoint-initdb.d` phù hợp bootstrap một cluster **mới**, nhưng không thay thế migration để cập nhật một database **đã có dữ liệu**. CI cần kiểm thử được **cả kịch bản database mới** và **kịch bản upgrade từ dữ liệu cũ** nếu phần mềm có yêu cầu nâng cấp.
+For migrations/seeds, prefer dedicated jobs with explicit exit codes and migration history, wait for database healthy, then test schemas using real app roles. Scripts under `docker-entrypoint-initdb.d` work well to bootstrap a **new** cluster, not to migrate an **existing** database. CI should test **both fresh-database setups** and **upgrade paths from prior data** if your software supports upgrades.
 
-## 12. Bảng chẩn đoán sự cố thường gặp
+## 12. Common Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm chứng và xử lý |
+| Symptom | Likely Cause | Verification and Remediation |
 | --- | --- | --- |
-| Sửa `POSTGRES_PASSWORD` nhưng app vẫn báo sai password | Biến chỉ áp dụng bootstrap; role trên volume giữ credential cũ | Thử TCP `psql -h db -W`, đổi password qua `\password`, cập nhật secret client và kết nối mới. |
-| `docker compose config` hiện password mới nhưng PostgreSQL vẫn dùng cũ | Cấu hình container khác trạng thái role trong cluster | So sánh môi trường hiệu lực với kết quả xác thực thực tế; không xóa volume. |
-| Sửa `POSTGRES_USER` rồi role mới không tồn tại | Entrypoint không tạo role lần nữa khi PGDATA đã có | Dùng `CREATE ROLE`/`ALTER ROLE`, cấp quyền và kiểm tra `\du`. |
-| Sửa `POSTGRES_DB` nhưng database mới không xuất hiện | Không chạy lại bước tạo DB mặc định | `\l`/catalog, `CREATE DATABASE` hoặc migration/restore có kế hoạch. |
-| Thêm `*.sql` vào `docker-entrypoint-initdb.d` nhưng không có tác dụng | Init scripts chỉ chạy khi cluster mới được tạo | Dùng migration riêng cho dữ liệu cũ, không xóa volume để ép chạy. |
-| `pg_isready` báo healthy nhưng app đăng nhập thất bại | Healthcheck không kiểm tra password/quyền như app | Chạy truy vấn TCP với đúng user/database, xem auth và GRANT. |
-| Đổi tham số `postgres -c` rồi `restart` không có hiệu lực | Restart giữ container command cũ | `docker compose up -d` để recreate theo command mới; `SHOW` và `pg_settings`. |
-| Thay `postgresql.conf` nhưng `SHOW` không đổi | Tham số cần restart, không reload; hoặc bị command-line/`ALTER SYSTEM` ghi đè | Kiểm tra `pg_settings.context/source/pending_restart` và quy trình áp dụng. |
-| Bảng “biến mất” sau đổi project name | Named volume mới theo prefix project | `docker volume inspect` và đối chiếu đúng `-p`; tìm volume cũ trước khi xóa. |
-| Database trống sau sửa `PGDATA` hoặc mount target | Service đang khởi tạo tại đường dẫn khác | Kiểm tra `.Mounts`, `PGDATA`, volume cũ và log init; không ghi đè/xóa cluster cũ. |
-| Đổi image từ PostgreSQL 16 sang major khác rồi container lỗi | Data directory chưa được nâng cấp theo quy trình tương thích | Phân tích đường nâng cấp, backup/restore/`pg_upgrade`; rollback có kế hoạch. |
-| Role được tạo nhưng không SELECT được bảng | Chưa cấp `USAGE` schema hoặc quyền bảng | Kiểm tra `\du`, `\dp`, GRANT và chính sách default privileges. |
-| Password mới hoạt động ở local socket nhưng thất bại từ app | Cách xác thực Unix socket/TCP khác, `pg_hba.conf` hoặc env client sai | Test từ container caller qua `-h db`, xem logs và pg_hba, không chỉ `exec db psql`. |
-| Connection pool vẫn hoạt động dù password đã đổi | Session cũ còn sống, chưa reconnect | Tạo kết nối mới để xác thực; lên kế hoạch làm mới pool. |
-| `down --volumes` xóa dữ liệu | Named volume managed bị xóa theo yêu cầu | Dừng các thao tác tiếp theo, tìm backup/restore; tránh lặp lại lệnh phá hủy. |
+| Edited `POSTGRES_PASSWORD`, yet app still gets wrong-password error | Variable applies only at bootstrap; volume role keeps old credentials | Test TCP `psql -h db -W`, change password via `\password`, update client secret, test fresh connection. |
+| `docker compose config` shows new password, yet PostgreSQL still uses old one | Container config differs from cluster role state | Compare effective env against real authentication test; do not delete volume. |
+| Edited `POSTGRES_USER`, yet new role does not exist | Entrypoint does not recreate roles once PGDATA exists | Use `CREATE ROLE`/`ALTER ROLE`, grant privileges, check `\du`. |
+| Edited `POSTGRES_DB`, yet new database does not appear | Default DB creation did not re-run | Check `\l`/catalog, run `CREATE DATABASE` or planned migration/restore. |
+| Added `*.sql` to `docker-entrypoint-initdb.d` with no effect | Init scripts only run on fresh cluster creation | Run separate migrations for existing data; do not delete volume to force init. |
+| `pg_isready` reports healthy, yet app login fails | Healthcheck does not test app password/privileges | Run TCP query with exact user/database; check auth and GRANTs. |
+| Changed `postgres -c` flag then ran `restart`, no effect | Restart keeps old container command | Run `docker compose up -d` to recreate with new command; check `SHOW` and `pg_settings`. |
+| Edited `postgresql.conf`, yet `SHOW` is unchanged | Parameter requires restart, not reload; or overridden by CLI/`ALTER SYSTEM` | Check `pg_settings.context/source/pending_restart` and apply properly. |
+| Tables "vanished" after changing project name | New named volume created under new project prefix | Run `docker volume inspect` and verify `-p`; locate old volume before deleting anything. |
+| Database empty after changing `PGDATA` or mount target | Service initialized a new path | Inspect `.Mounts`, `PGDATA`, old volume, and init logs; never overwrite/delete old cluster. |
+| Changed image from PostgreSQL 16 to another major and container errors | Data directory not upgraded via supported procedure | Plan upgrade path, backup/restore/`pg_upgrade`; prepare rollback. |
+| Role created yet cannot SELECT table | Missing schema `USAGE` or table privileges | Check `\du`, `\dp`, GRANTs, and default privilege policies. |
+| New password works via local socket yet fails from app | Unix socket vs TCP auth rules differ, `pg_hba.conf` or client env mismatch | Test from caller container via `-h db`, inspect logs and `pg_hba`, not just `exec db psql`. |
+| Connection pool keeps working even after password changed | Existing authenticated sessions stayed open without reconnecting | Test a brand-new connection; plan pool refresh/cycling. |
+| `down --volumes` wiped data | Managed named volume deleted as requested | Halt further operations, locate backup/restore; avoid repeating destructive commands. |
 
-**Nguyên tắc debug:** đi từ `Docker context/project → config và volume mount thật → logs PostgreSQL → cluster/role/DB/table thực → kết nối TCP bằng tài khoản ứng dụng → runtime parameters`. Không coi mọi lỗi login hoặc schema là lý do cần “khởi tạo lại PostgreSQL”.
+**Debugging principle:** trace from `Docker context/project → effective config and real volume mounts → PostgreSQL logs → actual cluster/roles/DBs/tables → TCP connection as app role → runtime parameters`. Never treat every login or schema error as a reason to "re-initialize PostgreSQL."
 
-## 13. Checklist và câu hỏi tự kiểm tra
+## 13. Checklist and Self-Check Questions
 
-- [ ] Biết `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` của image chính thức chủ yếu phục vụ **khởi tạo lần đầu** với PGDATA chưa có cluster.
-- [ ] Phân biệt container được recreate với named volume bị xóa hoặc cluster được `initdb` lại.
-- [ ] Hiểu `docker compose restart` không đọc lại thay đổi environment/mount/command trong YAML.
-- [ ] Biết `up -d --force-recreate` áp dụng cấu hình container mới nhưng **không** tự đổi account hay password PostgreSQL đã lưu.
-- [ ] Biết dùng `\password`, `CREATE ROLE`, `GRANT` và `CREATE DATABASE` đúng mục đích mà không xóa dữ liệu.
-- [ ] Phân biệt healthcheck `pg_isready` với kiểm tra xác thực/quyền/query bằng `psql -h db`.
-- [ ] Hiểu `/docker-entrypoint-initdb.d` chỉ dùng cho bootstrap cluster mới, không thay migration schema đã tồn tại.
-- [ ] Biết kiểm tra `postgresql.conf`, tham số `-c`, `pg_settings.source`, `context` và `pending_restart` trước khi chọn reload/restart.
-- [ ] Xác minh đúng project name, named volume, mount destination và PGDATA khi thấy database tưởng như bị mất.
-- [ ] Không đưa credential thật vào YAML, SQL history, URL/log hoặc output `docker compose config` không bảo vệ.
-- [ ] Có kế hoạch rotation role/secrets với client, connection pool và downtime phù hợp; không dùng superuser cho mọi app.
-- [ ] Không dùng `down --volumes`, `docker volume rm` hoặc prune toàn daemon để giải quyết một thay đổi credential.
-- [ ] Có backup và thử restore trước khi nâng major version, chuyển cluster hoặc migration phá vỡ tương thích.
+- [ ] I know `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` on the official image primarily serve **first-time initialization** on an unclustered PGDATA.
+- [ ] I distinguish container recreation from deleting named volumes or re-running `initdb`.
+- [ ] I understand `docker compose restart` does not pick up YAML edits to environment/mounts/commands.
+- [ ] I know `up -d --force-recreate` applies updated container config **without** automatically changing saved PostgreSQL accounts or passwords.
+- [ ] I know how to use `\password`, `CREATE ROLE`, `GRANT`, and `CREATE DATABASE` cleanly without deleting data.
+- [ ] I distinguish `pg_isready` healthchecks from auth/privilege/query tests via `psql -h db`.
+- [ ] I understand `/docker-entrypoint-initdb.d` is for fresh cluster bootstrap only, not migrating existing schemas.
+- [ ] I check `postgresql.conf`, `-c` flags, `pg_settings.source`, `context`, and `pending_restart` before choosing reload vs restart.
+- [ ] I verify project name, named volume, mount destination, and `PGDATA` whenever a database appears missing.
+- [ ] I never put real credentials into YAML, SQL history, URLs/logs, or unredacted `docker compose config` outputs.
+- [ ] I plan role/secret rotation across clients, connection pools, and downtime windows, avoiding superuser for every app.
+- [ ] I never use `down --volumes`, `docker volume rm`, or daemon-wide pruning to resolve credential updates.
+- [ ] I keep tested backups and restores before major version upgrades, cluster moves, or breaking migrations.
 
-**Câu hỏi 1:** Database đã lưu dữ liệu trên `pgdata`. Bạn sửa `POSTGRES_PASSWORD` và dùng `up -d --force-recreate db`. Password của role có tự đổi không? **Không.** Container nhận env mới nhưng entrypoint không chạy lại giai đoạn khởi tạo cluster trên PGDATA có dữ liệu. Phải đổi password bằng cơ chế PostgreSQL và cập nhật client.
+**Question 1:** A database already stores data in `pgdata`. You edit `POSTGRES_PASSWORD` and run `up -d --force-recreate db`. Does the role's password change automatically? **No.** The container receives the new env, yet the entrypoint skips cluster initialization on populated PGDATA. Change the password inside PostgreSQL and update clients.
 
-**Câu hỏi 2:** Có thể đổi `POSTGRES_USER` từ `postgres` sang `app_user` để tạo account mới trên database đang chạy không? **Không.** Dùng `CREATE ROLE app_user LOGIN`, đặt mật khẩu theo kênh an toàn và cấp GRANT theo nhu cầu; tránh cấp superuser không cần thiết.
+**Question 2:** Can you change `POSTGRES_USER` from `postgres` to `app_user` to create a new account on a running database? **No.** Run `CREATE ROLE app_user LOGIN`, set its password securely, and grant required `GRANT`s; avoid unnecessary superuser privileges.
 
-**Câu hỏi 3:** Thêm file SQL vào `/docker-entrypoint-initdb.d` rồi `docker compose restart db`. Script có chạy lại không? **Không** trên cluster đã được khởi tạo. Dùng migration được kiểm soát nếu cần thay dữ liệu/schema hiện có.
+**Question 3:** You add an SQL file to `/docker-entrypoint-initdb.d` and run `docker compose restart db`. Will the script run? **No** on an initialized cluster. Use controlled migrations to modify existing schemas or data.
 
-**Câu hỏi 4:** Bạn đổi `command: ["postgres", "-c", "log_min_messages=notice"]` và recreate `db` nhưng bảng `lab_marker` vẫn còn. Có bất thường không? **Không.** Runtime server parameter đổi khi container mới start, còn dữ liệu bảng nằm trong named volume nên được giữ.
+**Question 4:** You change `command: ["postgres", "-c", "log_min_messages=notice"]` and recreate `db`, yet table `lab_marker` remains intact. Is anything wrong? **No.** Runtime server parameters take effect when the new container starts, while table data resides safely in the named volume.
 
-**Câu hỏi 5:** `pg_isready` báo healthy nhưng app không SELECT được bảng. Database có lỗi khởi tạo không? **Chưa đủ bằng chứng.** Cần kết nối bằng đúng role/DB và kiểm tra GRANT, schema/migration và credential; healthcheck mức chấp nhận kết nối không xác nhận quyền truy vấn.
+**Question 5:** `pg_isready` reports healthy, yet the app cannot SELECT from a table. Did database initialization fail? **Insufficient evidence.** Connect as the exact app role/DB and inspect `GRANT`s, schema/migrations, and credentials; connection-level healthchecks do not verify query permissions.
 
-**Câu hỏi 6:** Vì sao sau đổi `-p` từ `dev` sang `test`, service giống hệt nhưng không thấy dữ liệu? **Thông thường hai project dùng hai named volume khác nhau.** Xem tên volume thật và Docker context; không xóa volume cũ khi chưa xác minh.
+**Question 6:** Why did changing `-p` from `dev` to `test` leave an identical service showing no data? **Typically the two projects use two different named volumes.** Check actual volume names and Docker context; never delete the old volume before verifying.
 
-**Câu hỏi 7:** Mật khẩu đã được cập nhật qua `\password`, nhưng một số kết nối cũ vẫn hoạt động. Có phải thao tác đổi mật khẩu thất bại? **Không nhất thiết.** Các session đã xác thực có thể tiếp tục tồn tại; kiểm tra bằng **kết nối TCP mới**, phối hợp làm mới connection pool và xác minh client đã dùng credential mới.
+**Question 7:** A password was updated via `\password`, yet some existing connections keep working. Did the password update fail? **Not necessarily.** Already-authenticated sessions can persist; verify with a **fresh TCP connection**, cycle connection pools, and confirm clients use the new credentials.
 
-**Kết luận:** Trong Docker Compose, **bootstrap lần đầu, thay cấu hình container và thay trạng thái database là ba việc khác nhau**. `POSTGRES_*` giúp tạo cluster ban đầu; named volume giữ role, password, database và bảng qua recreate; còn thay tài khoản/quyền phải dùng các thao tác PostgreSQL được kiểm soát, và thay tham số runtime phải áp dụng bằng reload/restart phù hợp. Hãy xác minh từ client thật và dữ liệu thật, quản lý secrets/backup, và tuyệt đối không xóa volume chỉ vì muốn đổi một credential hoặc thông số cấu hình.
+**Conclusion:** In Docker Compose, **initial bootstrap, container configuration updates, and database state updates are three distinct tasks**. `POSTGRES_*` initializes the first cluster; named volumes keep roles, passwords, databases, and tables across recreations; modifying accounts/privileges requires controlled PostgreSQL operations, and runtime parameter updates require appropriate reloads or container recreations. Always verify from real clients against real data, secure secrets and backups, and never delete volumes just to change a credential or configuration option.

@@ -1,55 +1,55 @@
-# Ghim chart, image và nguồn phụ thuộc để tái lập phiên bản triển khai
+# Pinning Charts, Images, and Dependencies for Reproducible Deployment Releases
 
-Ghim Git commit là một bước quan trọng của GitOps, nhưng chưa đủ nếu commit đó vẫn tham chiếu chart, image hoặc remote base có thể thay đổi. Cùng một Application và cùng một Git revision vẫn có thể render hoặc chạy khác trước khi một đầu vào bên ngoài đổi.
+Pinning a Git commit is an important GitOps step, but it is not enough if that commit still references mutable charts, images, or remote bases. The exact same Application and Git revision can still render or run differently whenever an external input changes.
 
-Để tái lập một phiên bản triển khai, cần biết đầy đủ bộ đầu vào: source revision, chart và dependency, values/overrides, image artifact, công cụ render và các thông tin target có ảnh hưởng tới render. Sau đó phải bảo đảm những đầu vào đó còn truy cập được khi cần phục hồi.
+To reproduce a deployment release, you need the full set of inputs: source revision, charts and dependencies, values/overrides, image artifacts, rendering tools, and target info that affects rendering. Then you must ensure those inputs remain retrievable when recovery is needed.
 
-Trong Argo CD, mục tiêu là tái lập trạng thái mong muốn và artifact đã được chấp thuận. Điều này không đồng nghĩa mọi hành vi runtime hoặc dữ liệu ứng dụng đều có thể quay lại chỉ bằng cách chọn một Git commit cũ.
+In Argo CD, the goal is to reproduce the approved desired state and artifacts. This does not mean every runtime behavior or application data state can be rolled back merely by picking an older Git commit.
 
-## 1. Bốn mức tái lập cần phân biệt
+## 1. Four Levels of Reproducibility to Distinguish
 
-| Mức | Câu hỏi |
+| Level | Question |
 |---|---|
-| Định danh source | Có lấy lại đúng nội dung nguồn đã chọn không? |
-| Render | Với cùng đầu vào và công cụ, có sinh cùng manifest có ý nghĩa không? |
-| Artifact runtime | Các image và artifact tải về có đúng nội dung đã chấp thuận không? |
-| Hành vi hệ thống | Workload, dữ liệu, hạ tầng và dịch vụ phụ thuộc có hành vi tương ứng không? |
+| Source identity | Can we retrieve the exact selected source contents? |
+| Render | Given the same inputs and tooling, does it produce meaningful identical manifests? |
+| Runtime artifacts | Do pulled images and artifacts match the exact approved contents? |
+| System behavior | Do workloads, data, infrastructure, and dependent services behave accordingly? |
 
-Ví dụ:
+Examples:
 
 ~~~text
-Git commit cố định
-    → chart version cố định nhưng package bị thay
-    → manifest khác
+Fixed Git commit
+    → fixed chart version yet package replaced
+    → different manifests
 
-Manifest giống nhau
-    → image tag bị chuyển sang digest khác
-    → container mới chạy code khác
+Identical manifests
+    → image tag moved to a different digest
+    → new container runs different code
 
-Image digest giống nhau
-    → Secret hoặc database schema đã đổi
-    → hành vi ứng dụng vẫn có thể khác
+Identical image digest
+    → Secret or database schema changed
+    → application behavior can still differ
 ~~~
 
-Do đó, “đã pin version” phải chỉ rõ pin cái gì, bằng định danh nào và còn đầu vào nào có thể thay đổi.
+Therefore, "version pinned" must specify what is pinned, by which identifier, and which remaining inputs can still change.
 
-## 2. Chuỗi đầu vào của một lần triển khai
+## 2. Input Chain of a Deployment
 
 ~~~mermaid
 flowchart TD
-    G["Git revision và source path"] --> R["Renderer"]
-    C["Chart và chart dependencies"] --> R
+    G["Git revision and source path"] --> R["Renderer"]
+    C["Chart and chart dependencies"] --> R
     V["Values / parameters / patches"] --> R
-    B["Remote bases / plugin input"] --> R
-    T["Tool version và render options"] --> R
-    K["KubeVersion / API capabilities khi được dùng"] --> R
-    R --> M["Manifest mong muốn"]
-    M --> I["Image references và runtime artifacts"]
-    I --> W["Workload trên target"]
-    E["Secrets / data / admission / dịch vụ ngoài"] --> W
+    B["Remote bases / plugin inputs"] --> R
+    T["Tool versions and render options"] --> R
+    K["KubeVersion / API capabilities when used"] --> R
+    R --> M["Desired manifests"]
+    M --> I["Image references and runtime artifacts"]
+    I --> W["Workload on target"]
+    E["Secrets / data / admission / external services"] --> W
 ~~~
 
-Một hồ sơ release có thể ghi:
+A release record might capture:
 
 ~~~yaml
 releaseId: payments-2026-12-lab
@@ -70,21 +70,21 @@ render:
   kustomizeVersion: "<TESTED_KUSTOMIZE_VERSION>"
 ~~~
 
-Đây là hồ sơ tùy thiết kế của đội, không phải schema Application Argo CD có sẵn. Không đặt những field này tùy ý vào CR rồi cho rằng controller sẽ sử dụng chúng.
+This is a team-defined record, not a built-in Argo CD Application schema. Do not arbitrarily add these fields into a CR and expect the controller to use them.
 
-Placeholder phải được thay bằng định danh thực. Không dùng digest giả làm bằng chứng artifact đã được xác minh.
+Placeholders must be replaced with real identifiers. Do not use fake digests as evidence of a verified artifact.
 
-## 3. Git branch, tag và commit không có cùng tính chất
+## 3. Git Branches, Tags, and Commits Do Not Have the Same Properties
 
-| Tham chiếu | Điều cần hiểu |
+| Reference | What to understand |
 |---|---|
-| `main`, `release` | Branch có thể tiến tới commit mới |
-| Git tag | Có thể bị thay nếu quy trình/quyền cho phép |
-| Commit ID đầy đủ | Định danh nội dung Git cụ thể; vẫn cần giữ object truy cập được |
-| Remote base theo branch | Có thể đổi dù root repo commit không đổi |
-| Submodule | Cần biết commit được ghi và cách hệ thống fetch được nội dung đó |
+| `main`, `release` | Branches can advance to new commits |
+| Git tag | Can be moved if workflow/permissions allow |
+| Full commit ID | Identifies specific Git contents; objects must still remain accessible |
+| Remote base tracking a branch | Can change even if root repo commit does not |
+| Submodule | Must know recorded commit and how the system fetches that content |
 
-Ví dụ nguồn Git:
+Git source example:
 
 ~~~yaml
 source:
@@ -93,23 +93,23 @@ source:
   path: environments/prod/payments
 ~~~
 
-`targetRevision` ở đây chọn revision của Git repository. Nó không tự pin image mà manifest tham chiếu hoặc package được một plugin tải từ nơi khác.
+`targetRevision` here selects the Git repository's revision. It does not automatically pin images referenced by manifests or packages fetched externally by a plugin.
 
-Nếu một root Application quản lý child Application hoặc ApplicationSet, cần kiểm tra cả revision ở các lớp con. Pin source root không làm các child đang dùng `main` trở thành pinned.
+If a root Application manages child Applications or ApplicationSets, check revisions at child layers too. Pinning the root source does not make children using `main` pinned.
 
-Full commit ID nên được ghi từ repository thực, chẳng hạn:
+Full commit IDs should be captured from the actual repository, for example:
 
 ~~~bash
 git rev-parse HEAD
 ~~~
 
-Không mặc định một tag có chữ `immutable` hoặc một branch được đặt tên theo release là bất biến. Đó là chính sách cần được thực thi, không phải tính chất của tên.
+Do not assume a tag containing the word `immutable` or a branch named after a release is immutable. Immutability is a policy that must be enforced, not a property of a name.
 
-Argo CD khuyến nghị bảo đảm manifest tại Git revision thực sự bất biến, bao gồm các nguồn phụ thuộc. [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
+Argo CD recommends ensuring manifests at a Git revision are truly immutable, including dependent sources. [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
 
-## 4. Chart version, appVersion và image version
+## 4. Chart Version, appVersion, and Image Version
 
-Ba giá trị thường bị nhầm:
+Three values commonly confused:
 
 ~~~yaml
 apiVersion: v2
@@ -118,17 +118,17 @@ version: 2.8.1
 appVersion: "5.4.0"
 ~~~
 
-| Giá trị | Vai trò |
+| Value | Role |
 |---|---|
-| `Chart.yaml.version` | Phiên bản package chart |
-| `Chart.yaml.appVersion` | Metadata về phiên bản ứng dụng theo tác giả chart |
-| Image tag/digest trong output | Artifact container thực sự được manifest yêu cầu |
+| `Chart.yaml.version` | Chart package version |
+| `Chart.yaml.appVersion` | Metadata about the app version per chart author |
+| Image tag/digest in output | Actual container artifact requested by the manifest |
 
-Đổi `appVersion` không tự bảo đảm image đổi. Nó chỉ ảnh hưởng output tại những nơi template dùng giá trị đó hoặc logic liên quan. Một chart có thể dùng `.Values.image.tag` hoàn toàn độc lập.
+Changing `appVersion` does not automatically guarantee the image changes. It only affects output where templates use that value or related logic. A chart can use `.Values.image.tag` completely independently.
 
-Tương tự, pin chart `2.8.1` không bảo đảm image của chart được pin digest. Default values của chart đó vẫn có thể chứa một mutable tag.
+Likewise, pinning chart `2.8.1` does not guarantee the chart's image is digest-pinned. That chart's default values may still contain a mutable tag.
 
-Với Helm repository:
+With a Helm repository:
 
 ~~~yaml
 source:
@@ -140,11 +140,11 @@ source:
       - values-production.yaml
 ~~~
 
-Ở đây `targetRevision` chọn chart version, không phải Git SHA. Dùng version cụ thể thay cho một range là cách giảm việc resolve sang phiên bản khác.
+Here `targetRevision` selects a chart version, not a Git SHA. Using a specific version instead of a range reduces resolving to a different version.
 
-Nhưng một version cụ thể chỉ đủ mạnh khi repository giữ nguyên package dưới version đó và cơ chế cung cấp được kiểm soát. Nếu publisher thay file `payments-2.8.1.tgz` hoặc index trỏ sang nội dung khác, tên version không tự ngăn việc thay đổi.
+However, a specific version is only as strong as the repository keeping the exact package under that version and controlled publishing mechanisms. If a publisher replaces `payments-2.8.1.tgz` or points the index to different contents, the version string alone does not stop changes.
 
-Đối với chart nằm trong Git:
+For a chart stored in Git:
 
 ~~~yaml
 source:
@@ -153,23 +153,23 @@ source:
   path: charts/payments
 ~~~
 
-Ở trường hợp này commit pin source chart trong Git. Các dependencies mà chart tải thêm vẫn cần kiểm soát riêng. [Helm với Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/), [Helm Charts](https://helm.sh/docs/topics/charts/).
+In this case, the commit pins the chart source in Git. Additional dependencies downloaded by the chart still need separate control. [Helm with Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/), [Helm Charts](https://helm.sh/docs/topics/charts/).
 
-## 5. Chọn định danh chart artifact phù hợp
+## 5. Choosing the Right Chart Artifact Identifier
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-| Cách cung cấp | Điều cần giữ |
+| Delivery method | What must be preserved |
 |---|---|
-| Chart trong Git | Commit source, dependency đã chọn và toolchain |
-| Helm repository quản trị | Version, package checksum/provenance và chính sách không ghi đè |
-| Vendored package | Đúng file package được lưu/giữ theo chính sách artifact |
-| Native OCI source được hỗ trợ | OCI artifact digest và định dạng layer/path đúng |
-| Manifest đã render | Git/artifact chứa output và hồ sơ đầu vào/công cụ để tái tạo |
+| Chart in Git | Source commit, selected dependencies, and toolchain |
+| Governed Helm repository | Version, package checksum/provenance, and non-overwrite policy |
+| Vendored package | Exact package file stored/retained per artifact policy |
+| Supported native OCI source | OCI artifact digest and matching layer/path format |
+| Rendered manifests | Git/artifact holding output plus input/tool record to regenerate |
 
-### Native OCI digest không giống chart version
+### Native OCI Digest Is Not the Same as Chart Version
 
-Với phiên bản Argo CD hỗ trợ native OCI source, tài liệu cho phép `targetRevision` là tag hoặc digest:
+On Argo CD versions supporting native OCI sources, documentation allows `targetRevision` to be a tag or digest:
 
 ~~~yaml
 source:
@@ -178,29 +178,29 @@ source:
   path: .
 ~~~
 
-Digest cần là định danh OCI artifact mà registry và source handler dùng, không phải checksum tùy ý của file tar hoặc digest một layer bên trong.
+The digest must be the OCI artifact identifier used by the registry and source handler, not an arbitrary tar checksum or a single inner layer digest.
 
-Đối với OCI Helm chart trong native OCI mode, kiểm tra quy tắc path và media type của phiên bản; tài liệu hướng dẫn `path: .` cho chart artifact theo cơ chế đó. [OCI source](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
+For OCI Helm charts in native OCI mode, check your version's path and media type rules; documentation specifies `path: .` for chart artifacts under that mechanism. [OCI source](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/).
 
-Không trộn hai kiểu cấu hình:
+Do not mix the two configuration styles:
 
-- Native OCI source dùng `oci://` và semantics OCI source.
-- Helm OCI repository có cấu hình credential và cú pháp Helm riêng, thường dùng `chart` và chart version.
+- Native OCI sources use `oci://` and OCI source semantics.
+- Helm OCI repositories have their own credential config and Helm syntax, typically using `chart` and chart version.
 
-Không tự thêm field `helm.digest` hoặc đưa chuỗi digest vào vị trí chỉ hỗ trợ version rồi gọi đó là đã pin. Nếu cần pin chart digest, chọn một cơ chế source thực sự hỗ trợ và kiểm thử đúng release.
+Do not invent a `helm.digest` field or put a digest string where only a version is supported and call it pinned. If you need to pin a chart digest, choose a source mechanism that genuinely supports it and test on your release.
 
-### Checksum, digest và chữ ký trả lời các câu hỏi khác nhau
+### Checksums, Digests, and Signatures Answer Different Questions
 
-- Digest/checksum định danh nội dung.
-- Chữ ký/provenance hỗ trợ xác minh nguồn gốc và tính toàn vẹn theo trust policy.
-- Chính sách registry quyết định nội dung có bị ghi đè hoặc xóa không.
-- Retention quyết định sau này có lấy lại artifact không.
+- Digests/checksums identify content.
+- Signatures/provenance support verifying origin and integrity against trust policies.
+- Registry policies determine whether content can be overwritten or deleted.
+- Retention determines whether the artifact can still be retrieved later.
 
-Pin nhầm artifact độc hại vẫn tái lập đúng artifact độc hại đó. Pinning không thay thế review, xác minh nguồn và cập nhật lỗ hổng.
+Pinning the wrong malicious artifact still reliably reproduces that exact malicious artifact. Pinning does not replace reviews, provenance verification, and vulnerability patching.
 
-## 6. Helm dependencies: lock lựa chọn, giữ cả nội dung
+## 6. Helm Dependencies: Lock Selections, Preserve Contents Too
 
-Ví dụ `Chart.yaml`:
+Example `Chart.yaml`:
 
 ~~~yaml
 apiVersion: v2
@@ -212,111 +212,111 @@ dependencies:
     repository: https://charts.example.com
 ~~~
 
-Một range như `~1.4` cho phép resolver chọn nhiều patch version phù hợp trong các lần cập nhật khác nhau. Có thể dùng range tại bước chủ động chọn phiên bản, nhưng release phải ghi lại lựa chọn đã được resolve.
+A range like `~1.4` lets the resolver choose different patch versions across update runs. Ranges can be used when actively selecting a version, but a release must record the resolved selection.
 
-### dependency update và dependency build
+### dependency update and dependency build
 
-Với luồng Helm tương ứng:
+With the corresponding Helm workflow:
 
 ~~~bash
 helm dependency update ./charts/payments-stack
 ~~~
 
-Lệnh update resolve dependencies và ghi lock theo kết quả. Đây là thao tác thay đầu vào release, cần review.
+`update` resolves dependencies and writes the lockfile accordingly. This alters release inputs and requires review.
 
-Khi tái dựng từ lock:
+When rebuilding from the lock:
 
 ~~~bash
 helm dependency build ./charts/payments-stack
 ~~~
 
-Build dùng lock đã có để tái dựng dependencies. Nếu không có lock, Helm có thể rơi về hành vi update; không được coi một lệnh build luôn đồng nghĩa đã khóa. Pipeline có thể bắt buộc lock tồn tại khi chart có dependencies. [dependency update](https://helm.sh/docs/helm/helm_dependency_update/), [dependency build](https://helm.sh/docs/helm/helm_dependency_build/).
+`build` uses the existing lock to reconstruct dependencies. If no lock exists, Helm can fall back to update behavior; never assume running `build` automatically implies locked inputs. Pipelines can enforce that the lockfile exists whenever a chart has dependencies. [dependency update](https://helm.sh/docs/helm/helm_dependency_update/), [dependency build](https://helm.sh/docs/helm/helm_dependency_build/).
 
-### Chart.lock.digest không phải checksum mọi file tgz
+### Chart.lock.digest Is Not a Checksum of Every .tgz File
 
-Trong Helm `v3.19.0` được đối chiếu, digest của lock được tính từ metadata requirement và danh sách dependency đã resolve. Nó không phải bằng chứng checksum nội dung của từng package tải về.
+In the referenced Helm `v3.19.0`, the lock digest is computed from requirement metadata and the list of resolved dependencies. It is not content-checksum proof of each downloaded package archive.
 
-Vì vậy:
+Thus:
 
 ~~~text
-Chart.lock vẫn chọn shared-service 1.4.2
+Chart.lock still picks shared-service 1.4.2
     +
-package 1.4.2 ở repository bị thay
+package 1.4.2 in the repository was replaced
     ≠
-đã chứng minh nhận đúng bytes package cũ
+proven receipt of the exact prior package bytes
 ~~~
 
-Đối chiếu implementation theo tool đang dùng. [Helm dependency manager v3.19.0](https://github.com/helm/helm/blob/v3.19.0/pkg/downloader/manager.go), [HashReq](https://github.com/helm/helm/blob/v3.19.0/internal/resolver/resolver.go).
+Check the implementation for your tool version. [Helm dependency manager v3.19.0](https://github.com/helm/helm/blob/v3.19.0/pkg/downloader/manager.go), [HashReq](https://github.com/helm/helm/blob/v3.19.0/internal/resolver/resolver.go).
 
-Các cách củng cố:
+Reinforcements:
 
-- Registry/repository nội bộ không cho thay artifact đã phát hành.
-- Giữ package đã được kiểm chứng và checksum theo chính sách.
-- Vendor dependencies có kiểm soát nếu phù hợp kích thước/quy trình.
-- Đóng gói release artifact hoàn chỉnh và giữ digest/provenance.
-- Xác minh checksum từ nguồn tin cậy, không chỉ tính checksum sau khi tải rồi chấp nhận mọi nội dung.
+- Internal registries/repositories disallow overwriting published artifacts.
+- Retain verified packages and checksums per policy.
+- Vendor dependencies in a controlled way if size/workflow fits.
+- Package complete release artifacts and retain digests/provenance.
+- Verify checksums against a trusted source, rather than hashing after download and accepting anything.
 
-Không chạy update dependencies ngầm ở mọi lần render nếu mục tiêu là tái lập release đã duyệt. Dùng tool/version phù hợp với Argo CD runtime; ví dụ/implementation Helm 3 không nên bị mặc định là mô tả mọi thay đổi của Helm 4.
+Do not silently run dependency updates on every render if the goal is reproducing an approved release. Use tools/versions matching the Argo CD runtime; Helm 3 examples/implementations should not be assumed to describe every change in Helm 4.
 
-## 7. Pin image bằng digest và kiểm tra output thật
+## 7. Pin Images by Digest and Inspect Actual Output
 
-Image tag là một tên tham chiếu. Registry có thể đổi tag sang nội dung khác nếu chính sách cho phép.
+An image tag is a mutable reference name. A registry can point a tag to different content if policy allows.
 
 ~~~yaml
 image: registry.example.com/payments:stable
 ~~~
 
-Ngay cả tag có dạng `5.4.0` cũng không tự bất biến. Muốn định danh artifact theo nội dung:
+Even a tag shaped like `5.4.0` is not inherently immutable. To identify the artifact by content:
 
 ~~~yaml
 image: registry.example.com/payments@sha256:<REAL_MANIFEST_OR_INDEX_DIGEST>
 ~~~
 
-Dùng digest registry trả cho manifest/index phù hợp. Không dùng Docker local image ID hoặc checksum của một layer thay thế tùy ý.
+Use the manifest/index digest returned by the registry. Do not substitute a local Docker image ID or an arbitrary single layer checksum.
 
-### imagePullPolicy không làm tag bất biến
+### imagePullPolicy Does Not Make Tags Immutable
 
-- `Always` khiến kubelet thực hiện quy trình resolve/pull theo chính sách; không khóa tag vào artifact cũ.
-- `IfNotPresent` có thể dùng cache trên Node theo semantics của nó; không làm mutable tag có một nội dung chung trên mọi Node.
-- Đổi nội dung phía sau tag không tự sửa Pod template của Deployment để tạo rollout mới.
-- Các Pod được khởi động ở thời điểm khác nhau có thể dùng nội dung khác nếu đầu vào vẫn mutable.
+- `Always` makes kubelet perform pull/resolution checks per policy; it does not lock a tag to an old artifact.
+- `IfNotPresent` can use Node caches per its semantics; it does not give a mutable tag identical content across all Nodes.
+- Changing content behind a tag does not modify the Deployment's Pod template to trigger a new rollout.
+- Pods started at different times can end up running different code if the input remains mutable.
 
-Pin digest giúp yêu cầu artifact rõ ràng. Vẫn cần registry truy cập được và image tồn tại. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/).
+Digest pinning specifies the artifact explicitly. The registry must still be reachable and the image must exist. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/).
 
-### Kiểm tra mọi container, không chỉ container chính
+### Check Every Container, Not Just the Main Container
 
-Trong output, xem:
+In output, inspect:
 
-- Container chính và sidecar.
-- Init container.
-- Job/hook/migration.
-- Operator hoặc custom resource có field image riêng.
-- Image được admission inject.
-- Script lúc startup tải thêm binary/artifact từ URL khác.
+- Main containers and sidecars.
+- Init containers.
+- Jobs/hooks/migrations.
+- Operators or custom resources with their own image fields.
+- Images injected by admission webhooks.
+- Startup scripts downloading additional binaries/artifacts from other URLs.
 
-Nếu chỉ pin image chính nhưng migration Job dùng `latest`, release chưa được định danh đầy đủ.
+If only the main image is pinned while a migration Job uses `latest`, the release is not fully identified.
 
-### Multi-architecture
+### Multi-Architecture
 
-Một digest có thể định danh image index chứa các manifest cho nhiều platform. Các Node amd64 và arm64 có thể nhận manifest platform khác nhau dưới cùng index đã pin; đó không tự là sai lệch.
+A digest can identify an image index containing manifests for multiple platforms. `amd64` and `arm64` Nodes can receive different platform manifests under the same pinned index; that is not by itself a discrepancy.
 
-Nếu cần chứng minh artifact platform cụ thể, ghi platform và digest liên quan, đồng thời kiểm tra tập architecture mà release hỗ trợ. Không hứa cùng index digest nghĩa là mọi Node chạy cùng một chuỗi bytes executable bất kể kiến trúc.
+If you need to prove a platform-specific artifact, record the platform and relevant digest, and verify the set of architectures the release supports. Do not promise that sharing an index digest means every Node executes identical bytes regardless of architecture.
 
-## 8. Values và overrides phải cùng được khóa
+## 8. Values and Overrides Must Be Locked Together
 
-Chart bất biến nhưng values thay thì manifest vẫn thay. Cần kiểm soát:
+An immutable chart with changing values still produces changing manifests. Control:
 
-- Values mặc định trong chart.
-- Value files và thứ tự của chúng.
-- Inline values/valuesObject.
-- Parameters và fileParameters.
-- Image override hoặc patch Kustomize.
-- Cấu hình live được phép ghi đè.
-- Release name, namespace và input môi trường được dùng khi render.
+- Default values inside the chart.
+- Value files and their order.
+- Inline `values`/`valuesObject`.
+- `parameters` and `fileParameters`.
+- Image overrides or Kustomize patches.
+- Allowed live configuration overrides.
+- Release name, namespace, and environment inputs used during rendering.
 
-Tài liệu Argo CD mô tả precedence Helm theo các nhóm cấu hình. Không chỉ pin file values trong Git rồi bỏ qua parameter có precedence cao hơn đang nằm trên Application. [Helm values](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+Argo CD documentation defines Helm precedence across configuration groups. Do not pin only a values file in Git while ignoring higher-precedence parameters sitting directly on the Application. [Helm values](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-Ví dụ nhiều nguồn:
+Multiple sources example:
 
 ~~~yaml
 sources:
@@ -331,60 +331,60 @@ sources:
     ref: values
 ~~~
 
-Đây là hai định danh nguồn, không thể mô tả đầy đủ bằng một Git SHA chung. Chart version vẫn cần cơ chế giữ package không đổi như đã phân tích.
+These are two source identifiers; they cannot be fully captured by a single shared Git SHA. The chart version still needs a mechanism keeping the package unchanged as analyzed earlier.
 
-Nguồn values có `ref: values` cung cấp gốc tham chiếu `$values` theo semantics multiple sources. Nếu thêm `path`, nguồn đó còn có thể sinh manifest; không thêm path chỉ vì muốn chỉ folder values nếu điều đó làm thay đổi output ngoài ý muốn. Khi dùng `sources`, cấu hình phải theo mô hình plural đúng, không trông đợi singular `source` được dùng đồng thời. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+The values source with `ref: values` provides the `$values` reference root per multiple-sources semantics. Adding `path` can also cause that source to generate manifests; do not add `path` just to point at a values folder if that alters output unintentionally. When using `sources`, configure the plural model properly; do not expect singular `source` to be evaluated alongside it. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Với ApplicationSet, kiểm tra revision của inventory và template Application được sinh. Pin chart của child không đóng băng tập cluster/PR được generator chọn.
+With ApplicationSet, check revisions of inventory and generated Application templates. Pinning a child's chart does not freeze the set of clusters/PRs selected by generators.
 
-## 9. Remote bases và các nguồn tải thêm
+## 9. Remote Bases and Externally Fetched Sources
 
-Ví dụ Kustomize remote resource:
+Example Kustomize remote resource:
 
 ~~~yaml
 resources:
   - https://github.com/example/platform-base.git//payments?ref=<FULL_BASE_COMMIT>
 ~~~
 
-Ref branch như `main` có thể đổi dù root config repo đang pin commit. Dùng commit cụ thể hoặc giữ dependency tại một nguồn nội bộ bất biến phù hợp.
+A branch ref like `main` can change even while the root config repo pins a commit. Use a specific commit or host dependencies in an appropriate immutable internal source.
 
-Cần kiểm kê cả:
+Also inventory:
 
 - Kustomize remote bases/components.
-- Git submodules theo cơ chế được bật.
+- Git submodules per enabled settings.
 - Helm subcharts/library charts.
-- Plugin tải file từ HTTP, Git hoặc object storage.
-- Jsonnet libraries/imports theo cấu hình.
-- Tool/plugin được init container tải lúc khởi động.
-- Script build manifest tải dữ liệu động.
+- Plugins fetching files over HTTP, Git, or object storage.
+- Jsonnet libraries/imports per configuration.
+- Tools/plugins downloaded by init containers at startup.
+- Manifest build scripts fetching dynamic data.
 
-Không đánh giá tính tái lập chỉ từ những field nhìn thấy ngay trên Application. Nếu renderer gọi mạng để lấy đầu vào ngoài danh sách được kiểm soát, phải đưa nguồn đó vào hồ sơ release hoặc thay cách cung cấp.
+Do not assess reproducibility solely from fields immediately visible on the Application. If the renderer makes network calls to pull inputs outside your controlled list, add those sources to the release record or change how they are supplied.
 
-Vendoring giúp nội dung đi cùng commit/artifact nhưng có chi phí cập nhật và review. Nó không tự thay việc kiểm chứng nguồn hoặc quản lý bản vá.
+Vendoring keeps content alongside the commit/artifact, at the cost of update and review overhead. It does not by itself replace source verification or patch management.
 
-## 10. Toolchain và render options cũng là đầu vào
+## 10. Toolchain and Render Options Are Also Inputs
 
-Cùng chart và values chưa chắc cho output giống nhau nếu khác:
+The same chart and values can still yield different output if any of these differ:
 
-- Helm/Kustomize version hoặc plugin.
-- Argo CD repo-server image và cấu hình.
+- Helm/Kustomize version or plugins.
+- Argo CD repo-server image and configuration.
 - Kustomize build options.
-- Helm release name, namespace, kubeVersion/apiVersions.
-- Cấu hình plugin/env mà template sử dụng.
-- Capabilities của target khi được dùng trong render.
-- Random/time-dependent template function.
+- Helm release name, namespace, `kubeVersion`/`apiVersions`.
+- Plugin/env settings used by templates.
+- Target cluster capabilities when used during rendering.
+- Random/time-dependent template functions.
 
-Ví dụ chart dùng `randAlphaNum` có thể sinh giá trị mới mỗi lần render nếu không cung cấp một giá trị ổn định. Pin package không loại bỏ randomness bên trong template. Argo CD có tài liệu riêng về trường hợp này. [Random data trong Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data).
+For instance, a chart using `randAlphaNum` can generate a new value on every render unless a stable value is supplied. Pinning the package does not eliminate randomness inside templates. Argo CD has dedicated guidance for this case. [Random data in Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data).
 
-Không xử lý randomness bằng cách bỏ qua mọi diff nhạy cảm để dashboard xanh. Cần xác định field, chọn cách cấp giá trị ổn định phù hợp và bảo vệ secret nếu đó là secret.
+Do not handle randomness by ignoring diffs on all sensitive fields just to make the dashboard green. Identify the field, supply a stable value appropriately, and protect secrets if it is a secret.
 
-Ghi toolchain của release và thử render sau khi nâng Argo CD/plugin. Một nâng cấp control plane có thể làm đổi output ngay cả khi ứng dụng chưa đổi source.
+Record the release toolchain and test rendering after upgrading Argo CD/plugins. A control-plane upgrade can change rendered output even when applications did not touch their sources.
 
-## 11. Lab: một chart yêu cầu image digest và render hai lần
+## 11. Lab: A Chart Requiring an Image Digest and Rendered Twice
 
-Lab kiểm tra tính ổn định của output, chưa cần deploy hoặc build image. Trước khi triển khai thật, phải thay repository/digest bằng artifact được phê duyệt và còn truy cập được.
+The lab tests output stability without deploying or building images. Before real deployment, replace repository/digest with an approved, reachable artifact.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 pinning-lab/
@@ -396,7 +396,7 @@ pinning-lab/
 └── values-release-a.yaml
 ~~~
 
-### 11.1. Chart metadata
+### 11.1. Chart Metadata
 
 `chart/Chart.yaml`:
 
@@ -417,9 +417,9 @@ image:
   digest: ""
 ~~~
 
-Digest mặc định để rỗng nhằm yêu cầu người dùng chọn artifact rõ ràng.
+Default digest is empty to require users to explicitly choose an artifact.
 
-### 11.2. Template kiểm tra định dạng digest
+### 11.2. Template Enforcing Digest Format
 
 `chart/templates/deployment.yaml`:
 
@@ -451,7 +451,7 @@ spec:
           imagePullPolicy: IfNotPresent
 ~~~
 
-Regex chỉ kiểm tra hình dạng, không xác minh digest tồn tại, artifact an toàn hoặc đúng nguồn. Bằng chứng đó phải đến từ registry/trust workflow.
+Regex checks format only; it does not verify that the digest exists, is safe, or came from the right origin. That evidence must come from registry/trust workflows.
 
 `values-release-a.yaml`:
 
@@ -462,21 +462,21 @@ image:
   digest: "sha256:<64_HEX_CHARACTERS_OF_REAL_DIGEST>"
 ~~~
 
-Thay placeholder bằng digest thật trước render. Không điền một chuỗi giả chỉ để vượt gate rồi gọi đó là release đã xác minh.
+Replace the placeholder with a real digest before rendering. Do not fill in a fake string just to pass the gate and call it a verified release.
 
-### 11.3. Thử thiếu digest
+### 11.3. Test Missing Digest
 
 ~~~bash
 helm template pinning-lab ./chart --namespace pinning-lab
 ~~~
 
-Kỳ vọng thất bại vì thiếu digest. Đây là policy do chart lab định nghĩa, không phải mặc định mọi chart Argo CD đều có.
+Expect failure because the digest is missing. This is a policy defined by the lab chart, not a default across all Argo CD charts.
 
-Với chart bên thứ ba, kiểm tra keys thực sự hỗ trợ và output. Field `image.digest` có thể bị bỏ qua nếu chart không dùng nó.
+For third-party charts, check which keys are actually supported and inspect output. An `image.digest` field may be ignored if the chart does not use it.
 
-### 11.4. Render hai lần với cùng input
+### 11.4. Render Twice with Identical Inputs
 
-Sau khi điền artifact thật:
+After filling in a real artifact:
 
 ~~~bash
 helm version --short
@@ -492,51 +492,51 @@ helm template pinning-lab ./chart \
 diff -u rendered-a-1.yaml rendered-a-2.yaml
 ~~~
 
-Đảm bảo từng lệnh render thành công trước khi so sánh. Hai file rỗng do hai lần render lỗi không phải bằng chứng tái lập.
+Ensure each render command succeeds before comparing. Two empty files from two failed renders are not proof of reproducibility.
 
-Với chart lab và môi trường render không đổi, kỳ vọng output không có diff. Trong hệ thống thật, nếu thứ tự hoặc serialization khác, có thể cần chuẩn hóa có quy tắc; không xóa các field có ý nghĩa chỉ để làm hash giống nhau.
+With the lab chart and unchanged render environment, expect zero diff. In real systems, if ordering or serialization varies, canonicalization rules may be needed; do not strip meaningful fields just to make hashes match.
 
-Kiểm tra dòng image:
+Check the image line:
 
 ~~~bash
 rg 'image:' rendered-a-1.yaml
 ~~~
 
-Kỳ vọng output chứa reference `repository@sha256:...` đúng artifact đã chọn. Đây mới là bằng chứng value đã được template sử dụng.
+Expect output containing `repository@sha256:...` matching the chosen artifact. This proves the value was actually used by the template.
 
-### 11.5. Chứng minh appVersion không tự đổi image
+### 11.5. Prove appVersion Does Not Automatically Change Image
 
-Chỉ đổi `Chart.yaml.appVersion` sang `1.0.1` rồi render lại bằng cùng values.
+Change only `Chart.yaml.appVersion` to `1.0.1` and re-render with the same values.
 
-Trong template lab:
+In the lab template:
 
-- Annotation app-version thay đổi.
-- Image digest vẫn giữ nguyên.
-- `Chart.yaml.version` vẫn là `0.1.0` nếu chưa đổi.
+- The `app-version` annotation changes.
+- The image digest remains unchanged.
+- `Chart.yaml.version` remains `0.1.0` unless changed.
 
-Điều này chứng minh appVersion và image độc lập trong thiết kế chart này. Khi publish package mới, cần tuân thủ versioning và không phát hành nội dung khác dưới một version đã được coi là bất biến.
+This proves `appVersion` and `image` are independent in this chart design. When publishing new packages, follow versioning discipline and do not publish altered content under a version treated as immutable.
 
-Không dùng thử nghiệm này để republish đè chart package production.
+Never use this test to republish over a production chart package.
 
-### 11.6. Tạo release B có chủ đích
+### 11.6. Intentionally Create Release B
 
-Tạo `values-release-b.yaml` với digest thật khác đã được kiểm chứng. Render và diff A/B.
+Create `values-release-b.yaml` with another verified real digest. Render and diff A/B.
 
-Kiểm tra:
+Check:
 
 ~~~text
-Image thay sang đúng digest B.
-Replica/namespace/name không đổi ngoài ý muốn.
-Không có resource bị mất.
-Không có sidecar/hook dùng tag trôi ngoài kiểm soát.
-Hồ sơ release B ghi đủ source/toolchain/artifact.
+Image switches to exact digest B.
+Replicas/namespace/name do not change unexpectedly.
+No resources are lost.
+No sidecars/hooks use uncontrolled floating tags.
+Release B record captures complete source/toolchain/artifact details.
 ~~~
 
-Promotion nên đưa cùng artifact đã kiểm tra qua các môi trường, cùng những khác biệt cấu hình môi trường được duyệt. Không build lại ngầm rồi gọi artifact mới là “cùng release A”.
+Promotion should carry the exact same tested artifact across environments, alongside approved per-environment configuration differences. Do not silently rebuild and call the new artifact "still release A."
 
-## 12. Dùng chart lab qua Argo CD
+## 12. Using the Lab Chart Through Argo CD
 
-Đưa chart và values vào Git theo cấu trúc:
+Place chart and values in Git with structure:
 
 ~~~text
 charts/pinning-lab/
@@ -546,7 +546,7 @@ charts/pinning-lab/
 └── templates/deployment.yaml
 ~~~
 
-Application minh họa:
+Illustrative Application:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -569,18 +569,18 @@ spec:
     namespace: pinning-lab
 ~~~
 
-Thay placeholder, chuẩn bị repo credential, project, namespace, target rights và registry access trước triển khai. Ví dụ chưa bật autosync để kiểm chứng chủ động.
+Replace placeholders and prepare repo credentials, project, namespace, target rights, and registry access before deploying. The example leaves autosync disabled for deliberate verification.
 
-Xem output thực do Argo CD render:
+Inspect actual output rendered by Argo CD:
 
 ~~~bash
 argocd app manifests pinning-lab
 argocd app diff pinning-lab
 ~~~
 
-So sánh với local bằng đúng inputs/toolchain/options cần thiết. Nếu khác, điều tra source commit, values precedence, release name, namespace, capabilities và version công cụ.
+Compare against local rendering using matching inputs/toolchain/options. If they differ, investigate source commit, values precedence, release name, namespace, capabilities, and tool versions.
 
-Sau khi sync lab có kiểm soát, kiểm tra cả spec image và runtime report:
+After a controlled lab sync, inspect both spec images and runtime reports:
 
 ~~~bash
 kubectl --context=target-lab -n pinning-lab get pods \
@@ -596,40 +596,40 @@ kubectl --context=target-lab -n pinning-lab get pods \
   }'
 ~~~
 
-`imageID` là thông tin runtime có định dạng phụ thuộc runtime/platform. Không so sánh mù bằng chuỗi với index digest rồi kết luận sai; đối chiếu manifest platform và cách runtime báo cáo.
+`imageID` is runtime-reported information whose format depends on runtime/platform. Do not naively string-compare it against the index digest and declare a mismatch; inspect platform manifests and runtime reporting behavior.
 
-Lab đạt khi desired reference đúng, runtime lấy đúng artifact tương ứng và các kiểm tra vận hành phù hợp hoàn tất. Một Deployment chỉ Running chưa chứng minh nghiệp vụ đúng.
+The lab succeeds when the desired reference is right, runtime pulls the corresponding artifact, and relevant operational checks pass. A Deployment merely being Running does not prove business correctness.
 
-## 13. Hồ sơ release cần ghi đủ nguồn và giữ artifact
+## 13. Release Records Must Capture Full Sources and Preserve Artifacts
 
-Một bản ghi có ích:
+A useful record:
 
-| Nhóm | Dữ liệu |
+| Group | Data |
 |---|---|
-| Cấu hình điều khiển | Application/AppSet manifest revision và params cần thiết |
+| Control config | Application/AppSet manifest revision and required params |
 | Git sources | Repo, full commit, path |
-| Chart | Source, version và artifact identity/checksum theo cơ chế |
-| Dependency | Lock và nội dung package/base được chọn |
+| Chart | Source, version, and artifact identity/checksum per mechanism |
+| Dependencies | Lockfile and selected package/base contents |
 | Values | Revision, file order, inline/parameter overrides |
-| Image | Repo, digest, platform liên quan |
-| Renderer | Argo CD/Helm/Kustomize/plugin và options |
-| Target context | API/capabilities có ảnh hưởng; destination |
-| Kết quả | Manifest được chấp thuận, diff, sync/runtime evidence |
-| Khả dụng | Retention, mirror và quyền fetch khi rollback |
+| Images | Repo, digest, relevant platforms |
+| Renderer | Argo CD/Helm/Kustomize/plugins and options |
+| Target context | Impactful API/capabilities; destination |
+| Outcomes | Approved manifests, diffs, sync/runtime evidence |
+| Availability | Retention, mirrors, and fetch permissions for rollback |
 
-Không đưa secret values vào hồ sơ phổ thông. Nếu Secret từ hệ thống ngoài thay đổi theo vòng đời riêng, ghi reference/version hoặc chính sách theo cách được phép và chỉ rõ phần không được đóng băng.
+Do not put secret values in general records. If Secrets from external systems evolve on their own lifecycle, record references/versions or policies in an approved way and explicitly note what is not frozen.
 
-### Giữ artifact quan trọng ngang việc pin
+### Retaining Artifacts Matters as Much as Pinning
 
-Digest là địa chỉ theo nội dung, không phải bản sao lưu. Artifact có thể bị garbage-collect hoặc mất quyền truy cập. Một Git commit cũ có thể còn nhưng chart/image cũ đã bị xóa.
+A digest is a content address, not a backup copy. Artifacts can be garbage-collected or lose access permissions. An old Git commit may still exist while old charts/images have been deleted.
 
-Retention/mirror cần phù hợp cửa sổ rollback và khôi phục. Kiểm chứng khả năng tải lại từ môi trường cần dùng, không chỉ từ laptop có cache.
+Retention/mirrors must match rollback and recovery windows. Verify re-downloadability from the target environment, not just from a developer laptop with a local cache.
 
-Không dựa vào Node cache như kho lưu artifact lâu dài. Khi cluster thay Node hoặc disaster recovery, cache đó có thể không còn.
+Do not rely on Node caches as long-term artifact storage. When clusters replace Nodes or undergo disaster recovery, those caches may be gone.
 
-## 14. Rollback theo bộ đầu vào, không chỉ một nhãn phiên bản
+## 14. Roll Back by Full Input Set, Not Just a Version Label
 
-Giả sử release B đổi:
+Suppose release B changed:
 
 ~~~text
 chart 2.8.1 → 2.9.0
@@ -638,91 +638,91 @@ image digest I1 → I2
 remote base B1 → B2
 ~~~
 
-Đưa riêng chart về `2.8.1` nhưng giữ V2/I2/B2 chưa phải trở lại release A.
+Rolling back only the chart to `2.8.1` while keeping V2/I2/B2 is not returning to release A.
 
-Kế hoạch phục hồi cần xác định bộ đầu vào tốt trước đó và nguồn điều khiển tương ứng. Với GitOps, thường cập nhật/revert cấu hình desired về bộ đã chọn rồi sync có kiểm soát. Nếu ApplicationSet/root đang quản lý child, sửa ở nguồn đúng để automation không áp lại release lỗi.
+A recovery plan must identify the complete prior known-good input set and its owning control sources. With GitOps, you typically update/revert desired config to the selected set and run a controlled sync. If an ApplicationSet/root manages the child, edit at the right source so automation does not re-apply the faulty release.
 
-Cần kiểm tra thêm:
+Also verify:
 
-- Artifact cũ còn và fetch được.
-- Schema/database migration có thể tương thích ngược không.
-- Secret/config ngoài Git đã thay chưa.
-- Admission/operator/CRD có thay đổi không.
-- Toolchain hiện tại có render release cũ khác trước không.
-- Operation/hook nào đang dở.
+- Older artifacts still exist and are fetchable.
+- Schema/database migrations are backward-compatible.
+- Out-of-Git Secrets/configs have changed or stayed compatible.
+- Admission webhooks/operators/CRDs have changed.
+- Current toolchain renders the older release identically.
+- Any in-flight operations/hooks are incomplete.
 
-Pinning hỗ trợ tái dựng cấu hình và artifact. Nó không tự hoàn tác dữ liệu đã bị migration hoặc side effect ngoài cluster.
+Pinning helps reconstruct configuration and artifacts. It does not automatically undo migrated data or side effects outside the cluster.
 
-## 15. Tình huống drift dù đã pin một phần
+## 15. Drift Scenarios Despite Partial Pinning
 
-| Hiện tượng | Nguyên nhân cần xét |
+| Symptom | Causes to examine |
 |---|---|
-| Git SHA không đổi, manifest đổi | Remote base, dependencies, randomness, plugin input, toolchain/capabilities |
-| Manifest image tag không đổi, Pod mới chạy code khác | Mutable tag hoặc artifact fetch ngoài image |
-| Chart version không đổi, output khác | Package bị thay, values/overrides khác, render environment |
-| Values file pin SHA nhưng image không như dự kiến | Chart không dùng key hoặc parameter precedence cao hơn |
-| Dev/prod cùng chart nhưng behavior khác | Values, image artifact, data, secrets hoặc target khác |
-| Rollback Git nhưng ImagePullBackOff | Artifact cũ mất hoặc credential/route registry hỏng |
-| Hai lần render không diff nhưng đều lỗi | Output rỗng, lỗi pipeline không được kiểm tra |
-| Chart.lock giống nhau nhưng package khác | Lock metadata không chứng minh bytes package |
-| Cùng index digest nhưng imageID khác | Khác platform hoặc cách runtime báo cáo |
-| Argo CD nâng cấp rồi diff mới | Toolchain/options hoặc API capability ảnh hưởng render |
+| Git SHA unchanged, manifests changed | Remote bases, dependencies, randomness, plugin inputs, toolchain/capabilities |
+| Manifest image tag unchanged, new Pods run different code | Mutable tag or external artifact fetch inside container |
+| Chart version unchanged, output differs | Replaced package, different values/overrides, render environment |
+| Values file pins SHA yet image differs | Chart ignores that key or higher-precedence parameter overrides it |
+| Dev/prod share chart yet behave differently | Different values, image artifacts, data, secrets, or targets |
+| Git rollback causes ImagePullBackOff | Old artifact deleted or registry credentials/route broken |
+| Two renders have zero diff yet both failed | Empty output, unchecked pipeline errors |
+| Identical Chart.lock yet different package | Lock metadata does not verify package bytes |
+| Same index digest yet different imageID | Different platform or runtime reporting format |
+| New diff after Argo CD upgrade | Toolchain/options or API capabilities affected rendering |
 
-Đừng dùng ignoreDifferences rộng để che mọi thay đổi khi chưa biết nguồn. Trước hết xác định đầu vào nào chưa được kiểm soát và thay đổi có hợp lệ không.
+Do not use broad `ignoreDifferences` to mask changes before knowing their source. First identify which input is uncontrolled and whether the change is legitimate.
 
-## 16. Quy trình cập nhật pin có kiểm soát
+## 16. Controlled Pin Update Workflow
 
-Pinning không có nghĩa dừng cập nhật vô thời hạn. Một quy trình tốt có thể là:
+Pinning does not mean freezing updates indefinitely. A solid workflow can be:
 
-1. Phát hiện phiên bản/artifact mới theo nguồn tin cậy.
-2. Resolve thành định danh cụ thể và kiểm chứng artifact.
-3. Cập nhật pins/lock/values trong pull request.
-4. Render và so sánh toàn bộ leaf bị ảnh hưởng.
-5. Đánh giá quyền, resource deletion và dữ liệu.
-6. Thử nghiệm môi trường/canary phù hợp.
-7. Promotion cùng artifact đã kiểm chứng.
-8. Ghi kết quả và giữ bộ trước để rollback.
+1. Detect a new version/artifact from a trusted source.
+2. Resolve to a specific identifier and verify the artifact.
+3. Update pins/locks/values in a pull request.
+4. Render and compare all affected leaves.
+5. Evaluate permissions, resource deletions, and data impacts.
+6. Test in an appropriate environment/canary.
+7. Promote the exact verified artifact.
+8. Record results and retain the previous set for rollback.
 
-Bot cập nhật image/chart nên tạo thay đổi có thể review hoặc dùng policy đã được cho phép, không làm tag trôi trở thành một deployment bí mật ngoài Git.
+Image/chart update bots should create reviewable changes or operate under approved policies, rather than turning floating tags into silent out-of-Git deployments.
 
-Ghi rõ ngoại lệ nào còn floating, chủ sở hữu, mục đích và thời hạn. Không mô tả release là hoàn toàn tái lập khi biết vẫn phụ thuộc một URL động không được ghi nhận.
+Document any exceptions that remain floating, along with owner, purpose, and expiration. Do not describe a release as fully reproducible when you know it depends on an unrecorded dynamic URL.
 
-## 17. Tiêu chí hoàn tất bài thực hành
+## 17. Lab Completion Criteria
 
-Người học cần chứng minh:
+Learners must demonstrate:
 
-- Phân biệt chart version, appVersion, Git commit và image digest.
-- Chart lab từ chối thiếu digest theo policy của chart.
-- Hai lần render thành công với cùng input cho output ổn định.
-- Values thực sự được dùng trong output image.
-- appVersion không tự đổi image trong template lab.
-- Release B đổi đúng artifact được chọn và có diff rõ.
-- Các dependency ngoài root commit được kiểm kê.
-- Lockfile không bị hiểu nhầm thành checksum mọi package.
-- Artifact còn có thể tải lại.
-- Rollback mô tả đủ bộ đầu vào và giới hạn về dữ liệu/runtime.
+- Distinguishing chart version, appVersion, Git commit, and image digest.
+- The lab chart rejects missing digests per its chart policy.
+- Two successful renders with identical inputs yield identical output.
+- Values are genuinely reflected in output images.
+- `appVersion` does not automatically change the image in the lab template.
+- Release B switches to the right selected artifact with a clear diff.
+- Dependencies outside the root commit are inventoried.
+- Lockfiles are not mistaken for checksums of every package archive.
+- Artifacts remain retrievable.
+- Rollback accounts for the full input set as well as data/runtime limits.
 
-Nếu triển khai lab, dọn resource/Application theo chính sách vòng đời đã chọn trong đúng namespace, giữ credential cho tới khi cleanup hoàn tất. Hồ sơ có secret phải được xử lý qua kênh bảo vệ phù hợp.
+If deploying the lab, clean up resources/Applications per your chosen lifecycle policy in the right namespace, keeping credentials until cleanup finishes. Records containing secrets must be handled through protected channels.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao full Git commit chưa đủ nếu Kustomize base vẫn theo main?
-2. Chart version và appVersion khác nhau thế nào?
-3. Tại sao imagePullPolicy Always không làm tag bất biến?
-4. Chart.lock.digest chứng minh điều gì trong implementation đã đối chiếu?
-5. Một OCI artifact digest khác checksum file tgz hoặc digest layer ở đâu?
-6. Làm sao biết image.digest trong values đã được chart sử dụng?
-7. Vì sao cùng chart/values có thể khác output sau khi nâng renderer?
-8. Với multiple sources cần ghi bao nhiêu revision?
-9. Vì sao pin digest không thay retention và quyền registry?
-10. Khi rollback cần kiểm tra gì ngoài Git và manifest?
+1. Why is a full Git commit insufficient if a Kustomize base still tracks `main`?
+2. How do chart `version` and `appVersion` differ?
+3. Why does `imagePullPolicy: Always` not make a tag immutable?
+4. What does `Chart.lock.digest` prove in the referenced implementation?
+5. How does an OCI artifact digest differ from a `.tgz` file checksum or a layer digest?
+6. How do you verify `image.digest` in values was actually used by the chart?
+7. Why can the same chart/values yield different output after upgrading the renderer?
+8. With multiple sources, how many revisions must be recorded?
+9. Why does digest pinning not replace artifact retention and registry permissions?
+10. During rollback, what must be checked beyond Git and manifests?
 
-## Tài liệu tham khảo
+## References
 
-- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): tính bất biến của manifest và nguồn phụ thuộc.
-- [Argo CD Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/): chart sources, values precedence và randomness.
-- [Argo CD OCI](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/): native OCI tag/digest và định dạng source.
-- [Argo CD Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/): revision độc lập của chart/values và các nguồn.
-- [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/): tags, digests, pull policy và multi-platform images.
-- [Helm Charts](https://helm.sh/docs/topics/charts/), [dependency build](https://helm.sh/docs/helm/helm_dependency_build/), [dependency update](https://helm.sh/docs/helm/helm_dependency_update/): metadata và quy trình dependencies.
-- [Helm v3.19.0 dependency manager](https://github.com/helm/helm/blob/v3.19.0/pkg/downloader/manager.go), [resolver HashReq](https://github.com/helm/helm/blob/v3.19.0/internal/resolver/resolver.go): đối chiếu ý nghĩa lock digest ở release cụ thể.
+- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): manifest immutability and dependent sources.
+- [Argo CD Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/): chart sources, values precedence, and randomness.
+- [Argo CD OCI](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/): native OCI tags/digests and source format.
+- [Argo CD Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/): independent revisions of charts/values and multiple sources.
+- [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/): tags, digests, pull policies, and multi-platform images.
+- [Helm Charts](https://helm.sh/docs/topics/charts/), [dependency build](https://helm.sh/docs/helm/helm_dependency_build/), [dependency update](https://helm.sh/docs/helm/helm_dependency_update/): metadata and dependency workflows.
+- [Helm v3.19.0 dependency manager](https://github.com/helm/helm/blob/v3.19.0/pkg/downloader/manager.go), [resolver HashReq](https://github.com/helm/helm/blob/v3.19.0/internal/resolver/resolver.go): reference for lock digest semantics in a specific release.

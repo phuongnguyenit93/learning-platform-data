@@ -1,82 +1,82 @@
-# Máy ảo Linux bên dưới Docker Desktop trên Windows hoặc macOS
+# The Linux Virtual Machine Underlying Docker Desktop on Windows or macOS
 
-Trong chương **Chuẩn bị môi trường và thao tác với container engine**, bài học này giải thích vì sao Docker Desktop cần một máy ảo Linux khi chạy Linux container trên Windows hoặc macOS, các thành phần nằm trong máy ảo và cách chúng phối hợp với hệ điều hành máy chủ. Hiểu lớp này giúp người học cài đặt môi trường đúng cách, biết Docker Engine thực sự chạy ở đâu, xử lý vấn đề về mạng và filesystem, quản lý tài nguyên và xác định giới hạn cô lập.
+In the **Preparing the Environment and Working with the Container Engine** chapter, this lesson explains why Docker Desktop needs a Linux virtual machine when running Linux containers on Windows or macOS, what components reside inside the virtual machine, and how they coordinate with the host operating system. Understanding this layer helps learners configure the environment properly, know where Docker Engine actually runs, troubleshoot networking and filesystem issues, manage resources, and identify isolation boundaries.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Docker Desktop là môi trường phát triển phổ biến để thực hành các nội dung này trên máy cá nhân, nhưng kiến trúc của nó có một lớp Linux VM nằm giữa máy chủ Windows/macOS và Linux container.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module focuses on how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups; while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. Docker Desktop is a common development environment for practicing these topics on personal machines, yet its architecture includes a Linux VM layer sitting between the Windows/macOS host and Linux containers.
 
-## 1. Vì sao Docker Desktop cần Linux VM?
+## 1. Why Does Docker Desktop Need a Linux VM?
 
-Linux container dựa vào các chức năng của kernel Linux, chẳng hạn namespaces để tạo góc nhìn tài nguyên riêng, cgroups để quản lý mức sử dụng tài nguyên và các cơ chế filesystem, network, capability của Linux. Windows sử dụng kernel Windows; macOS sử dụng kernel XNU. Hai hệ điều hành này không cung cấp trực tiếp Linux kernel cho Linux container.
+Linux containers rely on Linux kernel capabilities, such as namespaces to create isolated resource views, cgroups to manage resource usage, and Linux filesystem, network, and capability mechanisms. Windows uses the Windows kernel; macOS uses the XNU kernel. Neither operating system directly provides a Linux kernel for Linux containers.
 
-Docker Desktop giải quyết khác biệt đó bằng cách khởi chạy một máy ảo Linux gọn nhẹ. Bên trong VM có Linux kernel và các thành phần của Docker Engine. Các container Linux chạy như những tiến trình được kernel Linux trong VM quản lý. Docker Desktop tích hợp Docker CLI, IDE và các công cụ trên máy chủ với engine trong VM để người dùng vẫn thao tác từ terminal Windows hoặc macOS quen thuộc.
+Docker Desktop bridges this gap by launching a lightweight Linux virtual machine. Inside the VM reside a Linux kernel and Docker Engine components. Linux containers run as processes managed by the Linux kernel inside the VM. Docker Desktop integrates the Docker CLI, IDEs, and tools on the host with the engine inside the VM so users can continue working from familiar Windows or macOS terminals.
 
-Vì vậy, khi chạy Linux container trên Docker Desktop:
+Therefore, when running Linux containers on Docker Desktop:
 
-- Windows hoặc macOS là **host OS**: cung cấp giao diện người dùng, Docker Desktop, terminal, tài nguyên phần cứng và các cơ chế tích hợp.
-- Linux VM là **môi trường chạy Linux**: cung cấp kernel mà Docker Engine và Linux container sử dụng.
-- Container là **tiến trình được cô lập trên kernel của VM**: các container Linux trên cùng Docker Desktop thường chia sẻ kernel Linux của VM.
+- Windows or macOS is the **host OS**: providing the user interface, Docker Desktop, terminals, hardware resources, and integration mechanisms.
+- The Linux VM is the **Linux runtime environment**: providing the kernel used by Docker Engine and Linux containers.
+- Containers are **isolated processes on the VM's kernel**: Linux containers on the same Docker Desktop instance typically share the VM's Linux kernel.
 
-VM này được Docker Desktop quản lý vòng đời và cấu hình. Người dùng không cần tự tạo một máy Linux đầy đủ, cài Docker Engine thủ công vào đó rồi kết nối bằng địa chỉ IP riêng như cách triển khai một máy chủ từ xa.
+This VM has its lifecycle and configuration managed by Docker Desktop. Users do not need to create a full Linux machine themselves, manually install Docker Engine inside it, and connect via a separate IP address as they would when deploying a remote server.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
-Sơ đồ dưới đây mô tả đường đi của một lệnh Docker từ máy chủ đến container:
+The diagram below illustrates the path of a Docker command from the host machine to containers:
 
 ```mermaid
 flowchart TB
-    subgraph HOST[Máy chủ Windows hoặc macOS]
+    subgraph HOST[Windows or macOS host]
         CLI[Docker CLI / Docker Compose / IDE]
-        DD[Docker Desktop và lớp tích hợp]
-        FILES[Thư mục dự án và ứng dụng host]
+        DD[Docker Desktop and integration layer]
+        FILES[Project directories and host applications]
     end
 
     CLI -->|Docker API| DD
-    DD -->|Điều phối và chuyển tiếp| VM
+    DD -->|Orchestration and forwarding| VM
 
-    subgraph VM[Máy ảo Linux do Docker Desktop quản lý]
+    subgraph VM[Linux VM managed by Docker Desktop]
         KERNEL[Linux kernel]
-        ENGINE[Docker Engine và container runtime]
-        ENGINE --> C1[Container API]
-        ENGINE --> C2[Container database]
-        KERNEL -. quản lý tiến trình, namespace, cgroups .-> C1
-        KERNEL -. quản lý tiến trình, namespace, cgroups .-> C2
+        ENGINE[Docker Engine and container runtime]
+        ENGINE --> C1[API container]
+        ENGINE --> C2[Database container]
+        KERNEL -. manages processes, namespaces, cgroups .-> C1
+        KERNEL -. manages processes, namespaces, cgroups .-> C2
     end
 
-    FILES <-->|Bind mount / cơ chế chia sẻ file| DD
-    DD <-->|Chuyển tiếp cổng và tích hợp mạng| VM
+    FILES <-->|Bind mount / file sharing mechanism| DD
+    DD <-->|Port forwarding and network integration| VM
 ```
 
-Khi người dùng chạy `docker run`, CLI gửi yêu cầu qua Docker API đến Docker Engine. Engine tiếp nhận yêu cầu, phối hợp với container runtime và kernel Linux để tạo filesystem, namespace, giới hạn tài nguyên, network và tiến trình của container. Docker Desktop chuyển tiếp yêu cầu qua ranh giới host–VM và cung cấp những cơ chế tích hợp như chia sẻ thư mục, chuyển tiếp cổng và hiển thị trạng thái engine.
+When a user runs `docker run`, the CLI sends a request via the Docker API to Docker Engine. The engine receives the request and coordinates with the container runtime and Linux kernel to create the container's filesystem, namespaces, resource limits, network, and processes. Docker Desktop forwards requests across the host–VM boundary and provides integrations such as directory sharing, port forwarding, and engine status display.
 
-Các thành phần thường gặp gồm:
+Common components include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Docker CLI | Nhận lệnh `docker` từ terminal và gửi yêu cầu đến Docker Engine |
-| Docker Desktop | Quản lý môi trường chạy, cấu hình VM và tích hợp với host OS |
-| Linux VM | Cung cấp kernel Linux và môi trường thực thi cho Linux container |
-| Docker Engine (`dockerd`) | Quản lý image, container, network, volume và API Docker |
-| `containerd` | Quản lý vòng đời container ở tầng runtime thấp hơn, theo kiến trúc của Docker Engine |
-| OCI runtime như `runc` | Tạo và khởi chạy tiến trình container theo cấu hình runtime |
-| Linux kernel | Cung cấp namespaces, cgroups, filesystem, network stack và các cơ chế bảo mật |
+| Docker CLI | Accepts `docker` commands from the terminal and sends requests to Docker Engine |
+| Docker Desktop | Manages the runtime environment, VM configuration, and integration with the host OS |
+| Linux VM | Provides the Linux kernel and execution environment for Linux containers |
+| Docker Engine (`dockerd`) | Manages images, containers, networks, volumes, and the Docker API |
+| `containerd` | Manages container lifecycle at a lower runtime layer, per Docker Engine's architecture |
+| OCI runtime such as `runc` | Creates and starts container processes according to runtime configuration |
+| Linux kernel | Provides namespaces, cgroups, filesystems, network stack, and security mechanisms |
 
-Chi tiết triển khai có thể thay đổi theo phiên bản Docker Desktop và nền tảng ảo hóa. Người dùng nên coi VM là thành phần do Docker Desktop quản lý, thay vì phụ thuộc vào tên distro, đường dẫn đĩa hoặc chi tiết nội bộ cố định.
+Implementation details may vary across Docker Desktop versions and virtualization platforms. Users should treat the VM as a component managed by Docker Desktop rather than relying on fixed distro names, disk paths, or internal implementation details.
 
-## 3. Docker Desktop trên Windows
+## 3. Docker Desktop on Windows
 
-### 3.1. Backend WSL 2
+### 3.1. WSL 2 Backend
 
-Trên Windows, Docker Desktop thường sử dụng WSL 2 (Windows Subsystem for Linux 2) làm backend để chạy Linux container. WSL 2 chạy một Linux kernel trong một utility VM nhẹ do Windows quản lý. Docker Desktop tích hợp Docker Engine với môi trường WSL 2 và có thể cung cấp khả năng truy cập Docker từ các bản phân phối Linux mà người dùng bật tích hợp.
+On Windows, Docker Desktop commonly uses WSL 2 (Windows Subsystem for Linux 2) as its backend to run Linux containers. WSL 2 runs a real Linux kernel inside a lightweight utility VM managed by Windows. Docker Desktop integrates Docker Engine with the WSL 2 environment and can provide Docker access from Linux distributions for which the user enables integration.
 
-Kiến trúc khái quát:
+High-level architecture:
 
 ```mermaid
 flowchart TB
     WIN[Windows host]
     CLI[PowerShell / Windows Terminal / IDE]
     WSL[WSL 2 utility VM]
-    DISTRO[Linux distribution của người dùng]
-    DOCKER[Linux environment do Docker Desktop quản lý]
+    DISTRO[User's Linux distribution]
+    DOCKER[Linux environment managed by Docker Desktop]
     ENGINE[Docker Engine]
     CONTAINERS[Linux containers]
 
@@ -86,36 +86,36 @@ flowchart TB
     WSL --> DOCKER
     DOCKER --> ENGINE
     ENGINE --> CONTAINERS
-    CLI -->|Docker API qua tích hợp Desktop| ENGINE
+    CLI -->|Docker API via Desktop integration| ENGINE
 ```
 
-WSL 2 sử dụng kernel Linux thật trong máy ảo nhẹ, khác với WSL 1 vốn chuyển đổi các lời gọi hệ thống Linux sang kernel Windows. Docker Desktop có thể tích hợp với một hoặc nhiều Linux distribution đã cài trên máy. Khi bật tích hợp, người dùng có thể chạy `docker` từ terminal của distribution và gửi yêu cầu đến engine do Docker Desktop quản lý.
+WSL 2 uses a real Linux kernel inside a lightweight virtual machine, unlike WSL 1 which translates Linux system calls to the Windows kernel. Docker Desktop can integrate with one or more Linux distributions installed on the machine. When integration is enabled, users can run `docker` from the distribution's terminal and send requests to the Docker Desktop–managed engine.
 
-Không nên nhầm distribution Linux do người dùng cài để phát triển với môi trường nội bộ mà Docker Desktop dùng để vận hành engine. Tên và cách lưu trữ các distribution nội bộ có thể thay đổi giữa các phiên bản; không nên sửa hoặc xóa thủ công các thành phần này để giải phóng dung lượng.
+Do not confuse a Linux distribution installed by the user for development with the internal environment Docker Desktop uses to operate the engine. The names and storage layout of internal distributions may change across versions; do not manually modify or delete these components to free disk space.
 
-### 3.2. Backend Hyper-V
+### 3.2. Hyper-V Backend
 
-Docker Desktop cũng từng và trong một số cấu hình vẫn có thể sử dụng backend Hyper-V để chạy Linux VM riêng. Hyper-V là nền tảng ảo hóa của Windows. Trong mô hình này, Docker Desktop quản lý VM và kết nối Docker CLI trên host với Docker Engine bên trong VM.
+Docker Desktop has also supported, and in some configurations can still use, the Hyper-V backend to run a dedicated Linux VM. Hyper-V is Windows' virtualization platform. In this model, Docker Desktop manages the VM and connects the Docker CLI on the host to Docker Engine inside the VM.
 
-WSL 2 và Hyper-V đều cung cấp một môi trường Linux chạy trong VM, nhưng cách quản lý VM, tích hợp filesystem, mạng và phân bổ tài nguyên khác nhau. Backend khả dụng phụ thuộc phiên bản Docker Desktop, phiên bản Windows, edition và cấu hình máy. Hãy kiểm tra lựa chọn trong phần cài đặt Docker Desktop của môi trường đang dùng thay vì giả định mọi máy Windows có cùng backend.
+Both WSL 2 and Hyper-V provide a Linux environment running inside a VM, but their VM management, filesystem integration, networking, and resource allocation differ. Backend availability depends on Docker Desktop version, Windows version, edition, and machine configuration. Check the option in Docker Desktop's settings for your environment rather than assuming every Windows machine uses the same backend.
 
-### 3.3. Tích hợp với Linux distribution
+### 3.3. Integration with a Linux Distribution
 
-Nếu phát triển trong Ubuntu hoặc distribution khác chạy trên WSL 2, có thể bật tích hợp distribution đó trong phần Resources của Docker Desktop. Sau khi tích hợp, terminal Linux có thể dùng Docker CLI để điều khiển engine. Người dùng vẫn cần phân biệt nơi lưu mã nguồn, nơi thực thi lệnh và nơi daemon chạy.
+If you develop inside Ubuntu or another distribution running on WSL 2, you can enable integration for that distribution in Docker Desktop's Resources settings. Once integrated, the Linux terminal can use the Docker CLI to control the engine. Users still need to distinguish where source code is stored, where commands are executed, and where the daemon runs.
 
-Đối với dự án Linux chạy trong WSL 2, thường nên lưu mã nguồn trong filesystem Linux, ví dụ `~/projects/sample-api`, thay vì đặt toàn bộ dự án trong `/mnt/c/...`. Truy cập file xuyên ranh giới filesystem giữa Windows và Linux có thể làm giảm hiệu năng, đặc biệt với dự án có nhiều file nhỏ, quá trình build hoặc công cụ theo dõi thay đổi file. Có thể mở thư mục WSL bằng VS Code với Remote - WSL để vừa chỉnh sửa vừa chạy công cụ trong môi trường Linux.
+For Linux projects running in WSL 2, it is generally best to store source code inside the Linux filesystem, such as `~/projects/sample-api`, rather than placing the entire project under `/mnt/c/...`. Accessing files across the filesystem boundary between Windows and Linux can degrade performance, especially for projects with many small files, build steps, or file watchers. You can open the WSL folder with VS Code using Remote - WSL to edit and run tools directly inside the Linux environment.
 
-### 3.4. Windows containers là chế độ khác
+### 3.4. Windows Containers Are a Different Mode
 
-Docker Desktop trên Windows có thể chuyển giữa Linux containers và Windows containers tùy cấu hình. Bài học này tập trung vào Linux containers, vốn chạy bên trong Linux VM. Windows containers sử dụng công nghệ container của Windows và kernel Windows, nên kiến trúc thực thi khác với Linux VM.
+Docker Desktop on Windows can switch between Linux containers and Windows containers depending on configuration. This lesson focuses on Linux containers, which run inside a Linux VM. Windows containers use Windows container technology and the Windows kernel, so their execution architecture differs from a Linux VM.
 
-Nếu một image được build cho Windows container, image đó không thể được xem như Linux image chỉ vì cùng sử dụng lệnh Docker. Cần chọn đúng loại image, nền tảng và chế độ container của Docker Desktop. macOS không cung cấp chế độ Windows containers tương đương.
+If an image is built for Windows containers, it cannot be treated as a Linux image simply because it uses the same Docker commands. You must select the matching image type, platform, and Docker Desktop container mode. macOS does not provide an equivalent Windows containers mode.
 
-## 4. Docker Desktop trên macOS
+## 4. Docker Desktop on macOS
 
-macOS không có Linux kernel để chạy Linux container trực tiếp. Docker Desktop tạo một Linux VM nhẹ thông qua nền tảng ảo hóa được hỗ trợ trên phiên bản macOS và Docker Desktop tương ứng. VM chứa Linux kernel và Docker Engine; Docker CLI trên macOS gửi yêu cầu đến engine qua lớp tích hợp của Docker Desktop.
+macOS lacks a Linux kernel to run Linux containers directly. Docker Desktop creates a lightweight Linux VM via a virtualization platform supported on the corresponding macOS and Docker Desktop versions. The VM contains the Linux kernel and Docker Engine; the Docker CLI on macOS sends requests to the engine through Docker Desktop's integration layer.
 
-Trên các phiên bản hiện đại, Docker Desktop có thể sử dụng Apple Virtualization Framework. Những phiên bản hoặc cấu hình cũ hơn có thể sử dụng công nghệ ảo hóa khác như HyperKit. Chi tiết backend phụ thuộc phiên bản và phần cứng; điều quan trọng với người học là Docker Engine và Linux container vẫn chạy bên trong Linux VM, không chạy trực tiếp trên kernel macOS.
+On modern versions, Docker Desktop can use the Apple Virtualization Framework. Older versions or configurations may use other virtualization technologies such as HyperKit. Backend specifics depend on version and hardware; the important point for learners is that Docker Engine and Linux containers still run inside the Linux VM, not directly on the macOS kernel.
 
 ```mermaid
 flowchart TB
@@ -123,7 +123,7 @@ flowchart TB
     TOOLS[Terminal / Docker CLI / IDE]
     DESKTOP[Docker Desktop integration]
     VMM[Hypervisor / Virtualization Framework]
-    LINUX[Linux VM và Linux kernel]
+    LINUX[Linux VM and Linux kernel]
     ENGINE[Docker Engine / container runtime]
     C[Linux containers]
 
@@ -135,17 +135,17 @@ flowchart TB
     ENGINE --> C
 ```
 
-### 4.1. Apple Silicon và kiến trúc image
+### 4.1. Apple Silicon and Image Architecture
 
-Máy Mac dùng Apple Silicon thường có kiến trúc ARM64 (`arm64` hoặc `aarch64`), trong khi nhiều image và phần mềm cũ được build cho x86-64 (`amd64`). Khi chạy image không có bản build phù hợp với kiến trúc máy, Docker có thể sử dụng cơ chế giả lập để chạy một số workload. Việc giả lập có thể làm giảm hiệu năng hoặc gây khác biệt hành vi, đặc biệt với workload nặng hoặc phụ thuộc vào instruction set cụ thể.
+Macs using Apple Silicon typically have an ARM64 (`arm64` or `aarch64`) architecture, whereas many older images and software packages were built for x86-64 (`amd64`). When running an image that lacks a build matching the machine's architecture, Docker may use emulation to run certain workloads. Emulation can reduce performance or cause behavioral differences, especially for heavy workloads or those relying on specific instruction sets.
 
-Nên ưu tiên image đa kiến trúc (multi-platform) hoặc image có manifest phù hợp với máy. Có thể kiểm tra kiến trúc server Docker bằng:
+Prefer multi-platform images or images with a manifest matching the machine. You can check the Docker server architecture with:
 
 ```bash
 docker info --format '{{.OSType}} / {{.Architecture}}'
 ```
 
-Khi cần build image đa nền tảng, Buildx hỗ trợ khai báo target platform, ví dụ:
+When building multi-platform images, Buildx supports specifying target platforms, for example:
 
 ```bash
 docker buildx build \
@@ -154,15 +154,15 @@ docker buildx build \
   --push .
 ```
 
-Lệnh trên minh họa việc tạo và đẩy manifest đa kiến trúc lên registry; cấu hình builder và quyền truy cập registry phải được chuẩn bị trước. Không nên ép chạy `linux/amd64` trên máy ARM nếu image ARM64 đã đáp ứng nhu cầu, vì giả lập có thể chậm hơn đáng kể.
+This command illustrates building and pushing a multi-architecture manifest to a registry; builder configuration and registry access must be prepared beforehand. Do not force `linux/amd64` on an ARM machine if an ARM64 image already meets your needs, as emulation can be significantly slower.
 
-## 5. Host, VM và container phối hợp với nhau như thế nào?
+## 5. How Host, VM, and Containers Coordinate
 
-### 5.1. Docker CLI và Docker Engine
+### 5.1. Docker CLI and Docker Engine
 
-Docker CLI thường được cài hoặc cung cấp trên host. Docker Engine thực thi yêu cầu ở phía Linux VM. Vì vậy, lệnh `docker version` có thể hiển thị thông tin Client và Server riêng biệt; Client phản ánh CLI đang chạy, còn Server phản ánh engine nhận yêu cầu.
+The Docker CLI is typically installed or provided on the host. Docker Engine executes requests on the Linux VM side. Therefore, `docker version` can display separate Client and Server sections; Client reflects the CLI being run, while Server reflects the engine handling requests.
 
-Một số lệnh hữu ích để kiểm tra kết nối:
+Useful commands to check the connection:
 
 ```bash
 docker context ls
@@ -171,27 +171,27 @@ docker version
 docker info
 ```
 
-`docker context` cho biết CLI đang gửi yêu cầu đến endpoint nào. `docker version` giúp xác định CLI có kết nối được Server hay không. Trong phần Server của `docker info`, có thể xem hệ điều hành, kernel, kiến trúc và thông tin tài nguyên mà Docker Engine nhận được. Trên Docker Desktop chạy Linux containers, thông tin server thường cho thấy Linux dù host đang là Windows hoặc macOS.
+`docker context` shows which endpoint the CLI is sending requests to. `docker version` helps verify whether the CLI can reach the Server. In the Server section of `docker info`, you can view the operating system, kernel, architecture, and resource details reported by Docker Engine. On Docker Desktop running Linux containers, the server info typically shows Linux even though the host is Windows or macOS.
 
-### 5.2. Mạng và port forwarding
+### 5.2. Networking and Port Forwarding
 
-Container Linux sử dụng network stack bên trong Linux VM. Docker Engine tạo network, địa chỉ và quy tắc kết nối cho container. VM lại có kết nối mạng riêng với host thông qua backend ảo hóa và lớp tích hợp của Docker Desktop.
+Linux containers use the network stack inside the Linux VM. Docker Engine creates networks, addresses, and connectivity rules for containers. The VM in turn has its own network connection to the host via the virtualization backend and Docker Desktop's integration layer.
 
-Khi publish cổng bằng `-p`, Docker Desktop chuyển tiếp cổng từ host vào container. Ví dụ:
+When publishing ports with `-p`, Docker Desktop forwards ports from the host into the container. For example:
 
 ```bash
 docker run -d --name web-demo -p 8080:80 nginx:alpine
 ```
 
-Người dùng mở `http://localhost:8080` trên Windows hoặc macOS để truy cập Nginx. Trong ví dụ, cổng `8080` là cổng trên host và cổng `80` là cổng bên trong container. Docker Desktop xử lý việc chuyển tiếp qua ranh giới VM.
+Users open `http://localhost:8080` on Windows or macOS to access Nginx. In this example, port `8080` is the port on the host and port `80` is the port inside the container. Docker Desktop handles forwarding across the VM boundary.
 
-Các container trên cùng Docker network thường giao tiếp với nhau bằng tên service hoặc tên container theo cấu hình network. Từ container, `host.docker.internal` thường được dùng để truy cập dịch vụ trên host trong môi trường Docker Desktop. Cần kiểm tra firewall và cấu hình publish port khi dịch vụ không thể truy cập.
+Containers on the same Docker network typically communicate using service names or container names per the network's configuration. From a container, `host.docker.internal` is commonly used to reach services running on the host in Docker Desktop environments. Check firewalls and port publishing settings when a service is unreachable.
 
-### 5.3. Bind mount và named volume
+### 5.3. Bind Mounts and Named Volumes
 
-Khi phát triển ứng dụng, mã nguồn thường nằm trên filesystem của host nhưng tiến trình build hoặc ứng dụng lại chạy trong container. Docker Desktop cung cấp cơ chế chia sẻ thư mục qua ranh giới host–VM để container có thể đọc và ghi đường dẫn được mount.
+During application development, source code usually resides on the host's filesystem while build processes or the application run inside a container. Docker Desktop provides a directory-sharing mechanism across the host–VM boundary so containers can read and write mounted paths.
 
-Ví dụ bind mount thư mục hiện tại vào `/app`:
+Example of bind mounting the current directory into `/app`:
 
 ```bash
 docker run --rm -it \
@@ -200,9 +200,9 @@ docker run --rm -it \
   node:22-alpine sh
 ```
 
-Đường dẫn `${PWD}` được shell của host mở rộng. Trên PowerShell, có thể dùng cú pháp biến đường dẫn tương ứng của PowerShell; trên macOS hoặc shell Linux, `${PWD}` thường trả về thư mục hiện tại. Khi dùng bind mount, cần xác minh đường dẫn host tồn tại và Docker Desktop được phép truy cập thư mục đó.
+The `${PWD}` path is expanded by the host's shell. In PowerShell, you can use the corresponding PowerShell path variable syntax; on macOS or Linux shells, `${PWD}` typically returns the current directory. When using bind mounts, verify that the host path exists and Docker Desktop is allowed to access that directory.
 
-Bind mount phù hợp khi cần chia sẻ mã nguồn, file cấu hình hoặc artifact giữa host và container. Named volume phù hợp với dữ liệu cần được Docker quản lý độc lập với thư mục dự án, ví dụ dữ liệu database:
+Bind mounts are suitable when sharing source code, configuration files, or artifacts between host and container. Named volumes are suitable for data that needs to be managed by Docker independently of project directories, such as database data:
 
 ```bash
 docker volume create db-data
@@ -212,13 +212,13 @@ docker run -d --name db-demo \
   postgres:16
 ```
 
-Volume của Docker Desktop được quản lý trong môi trường lưu trữ của Docker, thường nằm trên đĩa ảo do Desktop quản lý. Không nên chỉnh sửa trực tiếp các file nội bộ của volume từ host. Dữ liệu quan trọng vẫn cần backup và quy trình phục hồi rõ ràng; named volume không tự thay thế backup.
+Docker Desktop volumes are managed within Docker's storage environment, typically inside a virtual disk managed by Desktop. Do not directly edit internal volume files from the host. Important data still requires backups and clear recovery procedures; named volumes do not replace backups.
 
-### 5.4. Tài nguyên CPU, RAM và đĩa
+### 5.4. CPU, RAM, and Disk Resources
 
-Linux VM sử dụng một phần CPU, bộ nhớ và dung lượng lưu trữ của máy chủ. Docker Desktop cung cấp thiết lập để điều chỉnh tài nguyên cho môi trường Linux; cách cấu hình cụ thể phụ thuộc backend và phiên bản. Với WSL 2, một số giới hạn tài nguyên còn chịu ảnh hưởng bởi cấu hình WSL ở cấp Windows.
+The Linux VM consumes a portion of the host machine's CPU, memory, and storage space. Docker Desktop provides settings to adjust resources for the Linux environment; exact configuration options depend on backend and version. With WSL 2, some resource limits are also influenced by Windows-level WSL settings.
 
-Container tiếp tục có thể được giới hạn tài nguyên bằng cgroups. Ví dụ:
+Containers can still be resource-limited using cgroups. For example:
 
 ```bash
 docker run --rm \
@@ -227,9 +227,9 @@ docker run --rm \
   nginx:alpine
 ```
 
-Lệnh trên đặt giới hạn cho container; nó không đồng nghĩa VM được cấp đúng từng ấy tài nguyên. VM cần đủ tài nguyên cho kernel, Docker Engine, cache image và tất cả container đang chạy. Nếu giới hạn VM quá thấp, nhiều container có thể cạnh tranh tài nguyên và gây chậm hoặc lỗi thiếu bộ nhớ.
+This command sets limits for the container; it does not mean the VM is allocated only that amount of resources. The VM needs enough resources for the kernel, Docker Engine, image cache, and all running containers. If VM limits are too low, multiple containers may compete for resources and cause slowdowns or out-of-memory errors.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```bash
 docker stats
@@ -237,22 +237,22 @@ docker system df
 docker info
 ```
 
-`docker stats` hiển thị mức sử dụng tài nguyên của container đang chạy; `docker system df` cho biết dung lượng Docker đang dùng cho image, container và volume. Trước khi xóa dữ liệu để giải phóng dung lượng, cần xác định volume nào chứa dữ liệu ứng dụng và thực hiện backup. Lệnh prune có thể xóa tài nguyên không còn được tham chiếu; thao tác xóa volume có thể làm mất dữ liệu.
+`docker stats` displays resource usage of running containers; `docker system df` shows the disk space Docker uses for images, containers, and volumes. Before deleting data to free disk space, identify which volumes hold application data and perform backups. Prune commands can remove unreferenced resources; deleting volumes can cause data loss.
 
-## 6. Thực hành kiểm tra Linux VM qua Docker Desktop
+## 6. Practice: Inspecting the Linux VM via Docker Desktop
 
-### 6.1. Trên Windows với WSL 2
+### 6.1. On Windows with WSL 2
 
-Mở PowerShell hoặc Windows Terminal và kiểm tra WSL:
+Open PowerShell or Windows Terminal and inspect WSL:
 
 ```powershell
 wsl --status
 wsl --list --verbose
 ```
 
-Các lệnh này cho biết trạng thái WSL và các distribution đang cài, bao gồm phiên bản WSL mà từng distribution sử dụng. Tên distribution nội bộ của Docker Desktop có thể khác theo phiên bản; không dựa vào tên đó để sửa dữ liệu thủ công.
+These commands show WSL status and installed distributions, including the WSL version each distribution uses. Docker Desktop's internal distribution names may vary by version; do not rely on those names to manually modify data.
 
-Tiếp theo, mở Docker Desktop và xác nhận engine đã khởi động. Kiểm tra từ PowerShell:
+Next, open Docker Desktop and verify that the engine has started. Check from PowerShell:
 
 ```powershell
 docker version
@@ -260,11 +260,11 @@ docker info
 docker run --rm hello-world
 ```
 
-Nếu `docker version` chỉ hiển thị Client mà thiếu Server, CLI chưa kết nối được Docker Engine. Kiểm tra Docker Desktop, backend WSL 2, Docker context và tích hợp distribution trước khi kết luận image hoặc Dockerfile bị lỗi.
+If `docker version` shows only Client and is missing Server, the CLI cannot connect to Docker Engine. Check Docker Desktop, the WSL 2 backend, Docker context, and distribution integration before concluding an image or Dockerfile is broken.
 
-### 6.2. Trên macOS
+### 6.2. On macOS
 
-Mở Docker Desktop, chờ trạng thái engine sẵn sàng, sau đó kiểm tra:
+Open Docker Desktop, wait for the engine status to be ready, and then check:
 
 ```bash
 uname -m
@@ -274,11 +274,11 @@ docker info
 docker run --rm hello-world
 ```
 
-`uname -m` cho biết kiến trúc của macOS host; `docker info` cung cấp thông tin phía Docker Server. So sánh kiến trúc host và server giúp nhận diện tình huống ARM64/x86-64 và nhu cầu dùng image đa kiến trúc.
+`uname -m` shows the architecture of the macOS host; `docker info` provides Docker Server–side details. Comparing the host and server architectures helps identify ARM64/x86-64 scenarios and the need for multi-architecture images.
 
-### 6.3. Quan sát container và cổng được publish
+### 6.3. Observing Containers and Published Ports
 
-Chạy thử một web server:
+Try running a test web server:
 
 ```bash
 docker run -d --name desktop-web -p 8080:80 nginx:alpine
@@ -286,59 +286,59 @@ docker ps
 docker logs desktop-web
 ```
 
-Truy cập `http://localhost:8080` trên host. Khi hoàn thành, dừng và xóa container thử nghiệm:
+Access `http://localhost:8080` on the host. When finished, stop and remove the test container:
 
 ```bash
 docker rm -f desktop-web
 ```
 
-Thử nghiệm này cho thấy CLI trên host điều khiển engine trong Linux VM, container chạy dưới Linux kernel và cổng được chuyển tiếp để host truy cập được dịch vụ.
+This test demonstrates that the CLI on the host controls the engine inside the Linux VM, the container runs under a Linux kernel, and the port is forwarded so the host can access the service.
 
-## 7. Giới hạn cô lập và bảo mật
+## 7. Isolation Boundaries and Security
 
-Linux VM tạo thêm một ranh giới giữa host Windows/macOS và môi trường chạy Linux. Tuy nhiên, không nên xem Docker Desktop như một sandbox tuyệt đối. Các container Linux trong cùng VM vẫn chia sẻ kernel Linux của VM; cấu hình quyền yếu, lỗ hổng kernel hoặc quyền điều khiển Docker Engine có thể ảnh hưởng đến nhiều workload.
+The Linux VM creates an additional boundary between the Windows/macOS host and the Linux runtime environment. However, Docker Desktop should not be treated as an absolute sandbox. Linux containers inside the same VM still share the VM's Linux kernel; weak permission configurations, kernel vulnerabilities, or control over Docker Engine can affect multiple workloads.
 
-Một số nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Chỉ chạy image từ nguồn đáng tin cậy; ưu tiên tag được quản lý rõ ràng hoặc digest khi cần tính tái lập.
-- Chạy ứng dụng bằng user không đặc quyền, giới hạn Linux capabilities và tránh `--privileged` nếu không có lý do cụ thể.
-- Không mount tùy tiện thư mục nhạy cảm, ổ đĩa cá nhân hoặc socket điều khiển Docker vào container.
-- Chỉ publish các cổng cần thiết; kiểm tra địa chỉ bind và firewall của host.
-- Không lưu mật khẩu, token hoặc khóa riêng trong Dockerfile, image layer hay mã nguồn được chia sẻ.
-- Giới hạn CPU và bộ nhớ để tránh một container chiếm hết tài nguyên của VM.
-- Cập nhật Docker Desktop, WSL 2 hoặc nền tảng ảo hóa và hệ điều hành host theo quy trình bảo trì.
-- Kiểm soát distribution WSL nào được bật tích hợp Docker Desktop và những thư mục nào được chia sẻ.
+- Only run images from trusted sources; prefer explicitly managed tags or digests when reproducibility is needed.
+- Run applications as unprivileged users, restrict Linux capabilities, and avoid `--privileged` without a concrete reason.
+- Do not arbitrarily mount sensitive directories, personal drives, or the Docker control socket into containers.
+- Publish only necessary ports; check bind addresses and host firewalls.
+- Do not store passwords, tokens, or private keys in Dockerfiles, image layers, or shared source code.
+- Limit CPU and memory to prevent a single container from exhausting the VM's resources.
+- Update Docker Desktop, WSL 2 or the virtualization platform, and the host OS according to maintenance procedures.
+- Control which WSL distributions have Docker Desktop integration enabled and which directories are shared.
 
-Quyền truy cập Docker Engine có thể cho phép tạo container với quyền và mount rất rộng. Vì vậy, người dùng có quyền điều khiển Docker Desktop cần được xem là có quyền cao đối với môi trường container và các tài nguyên host mà Desktop cho phép chia sẻ.
+Access to Docker Engine allows creating containers with broad permissions and mounts. Therefore, users with control over Docker Desktop should be treated as having high privileges over the container environment and any host resources Desktop allows to be shared.
 
-## 8. Sự cố thường gặp và cách xác định nguyên nhân
+## 8. Common Issues and Root Cause Identification
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Docker CLI báo không kết nối được daemon | Docker Desktop chưa khởi động xong, VM/backend lỗi hoặc context trỏ sai endpoint | Mở Docker Desktop, chạy `docker context ls`, `docker version` và kiểm tra trạng thái backend |
-| Windows không chạy được Linux container | WSL 2 hoặc backend Linux chưa sẵn sàng; Docker Desktop đang ở chế độ Windows containers | Kiểm tra `wsl --status`, `wsl --list --verbose` và chế độ container trong Docker Desktop |
-| Terminal WSL không nhận lệnh `docker` | Distribution chưa bật tích hợp hoặc shell chưa nhận CLI | Kiểm tra WSL Integration trong Docker Desktop, mở lại terminal và thử `docker version` |
-| Container chạy nhưng host không truy cập được web | Chưa publish port, port host bị chiếm hoặc ứng dụng chỉ bind vào loopback bên trong container | Kiểm tra `docker ps`, `docker logs`, tham số `-p` và địa chỉ bind của ứng dụng |
-| Container không đọc được file host | Đường dẫn mount sai, quyền chia sẻ file chưa được cấp hoặc distribution chưa tích hợp | Kiểm tra cú pháp bind mount, đường dẫn tuyệt đối và quyền truy cập thư mục trong Docker Desktop |
-| Build hoặc truy cập file chậm | I/O phải đi qua ranh giới chia sẻ filesystem hoặc build context quá lớn | Đặt source trong filesystem Linux của WSL 2 khi phù hợp, dùng named volume cho dữ liệu dịch vụ và bổ sung `.dockerignore` |
-| Image không tương thích kiến trúc | Image chỉ được build cho `amd64` hoặc `arm64` khác với môi trường đích | Kiểm tra `docker info`, metadata image và manifest; chọn image đa kiến trúc hoặc build đúng platform |
-| Máy hết dung lượng | Image, cache build, container hoặc volume chiếm đĩa ảo | Kiểm tra `docker system df` và danh sách volume; backup dữ liệu trước khi xóa tài nguyên |
-| Container bị thiếu bộ nhớ hoặc chạy chậm | Giới hạn container hoặc tài nguyên VM không đủ | Quan sát `docker stats`, log ứng dụng và cấu hình tài nguyên của Docker Desktop/WSL 2 |
+| Docker CLI reports inability to connect to daemon | Docker Desktop has not finished starting, VM/backend error, or context points to wrong endpoint | Open Docker Desktop, run `docker context ls`, `docker version`, and check backend status |
+| Windows cannot run Linux containers | WSL 2 or Linux backend is not ready; Docker Desktop is in Windows containers mode | Check `wsl --status`, `wsl --list --verbose`, and container mode in Docker Desktop |
+| WSL terminal does not recognize `docker` command | Distribution integration is not enabled or shell has not picked up the CLI | Check WSL Integration in Docker Desktop, reopen terminal, and try `docker version` |
+| Container runs but host cannot access web app | Port not published, host port occupied, or app only binds to loopback inside container | Check `docker ps`, `docker logs`, `-p` option, and app bind address |
+| Container cannot read host files | Incorrect mount path, file sharing permission not granted, or distribution not integrated | Check bind mount syntax, absolute path, and folder access permissions in Docker Desktop |
+| Slow builds or file access | I/O crosses shared filesystem boundary or build context is too large | Place source in WSL 2 Linux filesystem when appropriate, use named volumes for service data, and add `.dockerignore` |
+| Image architecture incompatibility | Image was built only for `amd64` or `arm64`, differing from target environment | Check `docker info`, image metadata, and manifest; choose a multi-arch image or build for the right platform |
+| Machine out of disk space | Images, build cache, containers, or volumes fill the virtual disk | Check `docker system df` and volume list; back up data before deleting resources |
+| Container runs out of memory or runs slowly | Container limit or VM resources are insufficient | Observe `docker stats`, app logs, and Docker Desktop / WSL 2 resource settings |
 
-Trên Windows, `wsl --shutdown` có thể dùng để tắt các môi trường WSL 2 sau khi đã thoát Docker Desktop, rồi mở lại Desktop để khởi động backend. Lệnh này dừng tất cả WSL 2 distribution đang chạy, không chỉ môi trường Docker, nên cần lưu công việc đang thực hiện trong các distribution khác trước khi dùng.
+On Windows, `wsl --shutdown` can be used to shut down WSL 2 environments after exiting Docker Desktop, then reopen Desktop to restart the backend. This command stops all running WSL 2 distributions, not just Docker's environment, so save work in other distributions before running it.
 
-Không nên xóa thủ công đĩa ảo hoặc các distribution nội bộ của Docker Desktop để xử lý sự cố. Nếu cần đặt lại dữ liệu Docker Desktop, hãy dùng chức năng quản lý hoặc reset do ứng dụng cung cấp sau khi đã hiểu dữ liệu image, container và volume nào sẽ bị ảnh hưởng.
+Do not manually delete virtual disks or Docker Desktop's internal distributions to troubleshoot issues. If you need to reset Docker Desktop data, use the management or reset functions provided by the application after understanding which images, containers, and volumes will be affected.
 
-## 9. Phân biệt môi trường phát triển và môi trường production
+## 9. Distinguishing Development and Production Environments
 
-Docker Desktop được thiết kế để cung cấp trải nghiệm phát triển thuận tiện trên máy cá nhân. Linux VM của Docker Desktop giúp chạy Linux container trên Windows/macOS, tích hợp thư mục host, chuyển tiếp cổng và quản lý tài nguyên. Đây là môi trường hữu ích để học Dockerfile, image, volume, network, Compose và thử nghiệm quy trình triển khai.
+Docker Desktop is designed to provide a convenient development experience on personal machines. Docker Desktop's Linux VM enables running Linux containers on Windows/macOS, integrating host folders, forwarding ports, and managing resources. It is a useful environment for learning Dockerfiles, images, volumes, networks, Compose, and testing deployment workflows.
 
-Trong production, Linux container thường chạy trên Linux server hoặc nền tảng điều phối container được quản lý riêng. Khi đó, không mặc định có Docker Desktop đứng giữa. Nhóm vận hành phải quản lý trực tiếp máy chủ hoặc cụm, runtime, network, storage, bảo mật, quan sát và cập nhật kernel. Kết quả chạy thành công trên Docker Desktop là tín hiệu tốt về tính đúng đắn của artifact, nhưng chưa bảo đảm hành vi, hiệu năng hoặc cấu hình production hoàn toàn giống môi trường phát triển.
+In production, Linux containers typically run on Linux servers or separately managed container orchestration platforms. In those cases, Docker Desktop is not sitting in between by default. Operations teams must directly manage hosts or clusters, runtimes, networking, storage, security, observability, and kernel updates. A successful run on Docker Desktop is a good sign of artifact correctness, but it does not guarantee identical production behavior, performance, or configuration.
 
-Khi chuyển từ máy cá nhân sang server, cần kiểm tra ít nhất kiến trúc CPU, phiên bản kernel, cấu hình runtime, quyền truy cập filesystem, cách cấp secret, port/network, volume và giới hạn tài nguyên. Image nên được build và kiểm thử theo pipeline có thể lặp lại, sau đó phân phối qua registry đến môi trường đích.
+When moving from a personal machine to a server, check at minimum CPU architecture, kernel version, runtime configuration, filesystem permissions, how secrets are provided, ports/networks, volumes, and resource limits. Images should be built and tested via a repeatable pipeline, then distributed through a registry to the target environment.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Docker Desktop chạy Linux container trên Windows hoặc macOS bằng cách cung cấp một Linux VM nhẹ được ứng dụng quản lý. Docker CLI trên host gửi yêu cầu đến Docker Engine bên trong VM; engine dùng Linux kernel để tạo và quản lý container. Windows thường dùng WSL 2 hoặc backend Hyper-V tùy cấu hình, còn macOS dùng một nền tảng ảo hóa để vận hành Linux VM. Host và VM được tích hợp qua các cơ chế chia sẻ file, mạng, chuyển tiếp cổng và phân bổ tài nguyên.
+Docker Desktop runs Linux containers on Windows or macOS by providing a lightweight, application-managed Linux VM. The Docker CLI on the host sends requests to Docker Engine inside the VM; the engine uses the Linux kernel to create and manage containers. Windows typically uses WSL 2 or a Hyper-V backend depending on configuration, while macOS uses a virtualization platform to operate the Linux VM. Host and VM are integrated through file sharing, networking, port forwarding, and resource allocation mechanisms.
 
-Hiểu rõ ranh giới host–VM–container giúp xác định đúng nơi Docker Engine chạy, giải thích khác biệt về kernel, xử lý sự cố kết nối, filesystem và network, quản lý tài nguyên và đánh giá bảo mật. Đây là nền tảng để chuyển từ thực hành Docker Desktop trên máy cá nhân sang vận hành container trên máy chủ Linux và các nền tảng triển khai thực tế.
+Understanding the host–VM–container boundary helps accurately identify where Docker Engine runs, explain kernel differences, troubleshoot connectivity, filesystem, and network issues, manage resources, and evaluate security. This forms the foundation for transitioning from practicing with Docker Desktop on a personal machine to operating containers on Linux servers and real-world deployment platforms.

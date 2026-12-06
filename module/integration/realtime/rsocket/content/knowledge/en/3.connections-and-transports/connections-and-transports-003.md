@@ -1,54 +1,54 @@
-# Cấu hình địa chỉ, cổng và đường dẫn WebSocket
+# Configuring Address, Port, and WebSocket Path
 
-Để hai ứng dụng giao tiếp bằng RSocket, chúng phải thống nhất cách tiếp cận endpoint ở tầng truyền tải. Với TCP, endpoint thường được xác định bằng địa chỉ máy chủ và cổng. Với WebSocket, client còn phải gửi HTTP handshake tới đúng đường dẫn được máy chủ ánh xạ. Cấu hình sai một trong các thành phần này có thể khiến client không kết nối được, dù mã xử lý RSocket và route nghiệp vụ vẫn đúng.
+For two applications to communicate using RSocket, they must agree on how to reach the endpoint at the transport layer. With TCP, the endpoint is typically identified by a host address and port. With WebSocket, the client must also send the HTTP handshake to the exact path mapped by the server. Misconfiguring any of these components can prevent the client from connecting, even when RSocket handlers and business routes are correct.
 
-RSocket hỗ trợ giao tiếp bất đồng bộ, hai chiều và reactive trên TCP hoặc WebSocket. Việc chọn transport quyết định cách tạo kết nối và địa chỉ client sử dụng; nó không thay đổi ý nghĩa của các kiểu tương tác như request-response, fire-and-forget, request-stream hay request-channel.
+RSocket supports asynchronous, bidirectional, and reactive communication over TCP or WebSocket. The transport choice determines how the connection is created and the address the client uses; it does not change the semantics of interaction models such as request-response, fire-and-forget, request-stream, or request-channel.
 
-## 1. Phân biệt địa chỉ, cổng và đường dẫn
+## 1. Distinguishing Address, Port, and Path
 
-Một endpoint WebSocket thường có dạng:
+A WebSocket endpoint typically has the form:
 
 ```text
 ws://host:port/path
 wss://host:port/path
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Scheme | Chọn WebSocket thường hay WebSocket có TLS | `ws`, `wss` |
-| Host | Tên máy, địa chỉ IP hoặc DNS mà client có thể truy cập | `localhost`, `rsocket.example.com` |
-| Port | Cổng của dịch vụ nhận kết nối | `8080`, `443` |
-| Path | Đường dẫn HTTP được dùng trong WebSocket handshake | `/rsocket` |
+| Scheme | Selects plain WebSocket or WebSocket with TLS | `ws`, `wss` |
+| Host | Hostname, IP address, or DNS name reachable by the client | `localhost`, `rsocket.example.com` |
+| Port | Port of the service accepting connections | `8080`, `443` |
+| Path | HTTP path used during the WebSocket handshake | `/rsocket` |
 
-Với TCP, địa chỉ client thường chỉ gồm host và port, ví dụ `localhost:7000`. TCP không có HTTP request path. Vì vậy, không thể thêm `/rsocket` vào địa chỉ TCP như thể đó là một URL HTTP.
+With TCP, the client address typically consists only of host and port, such as `localhost:7000`. TCP has no HTTP request path. Therefore, you cannot append `/rsocket` to a TCP address as if it were an HTTP URL.
 
-Ba thành phần cần được cấu hình đúng ở hai phía:
+Three components must be configured accurately on both sides:
 
-- **Địa chỉ bind của server** cho biết tiến trình lắng nghe trên giao diện mạng nào.
-- **Địa chỉ đích của client** cho biết client sẽ kết nối tới máy chủ nào.
-- **Cổng và mapping path** cho biết kết nối được tiếp nhận ở đâu; mapping path chỉ áp dụng cho WebSocket.
+- **Server bind address** specifies which network interface the process listens on.
+- **Client target address** specifies which host the client connects to.
+- **Port and mapping path** specify where connections are accepted; mapping path applies only to WebSocket.
 
-## 2. Địa chỉ bind của server và host phía client
+## 2. Server Bind Address and Client Host
 
-Địa chỉ bind là địa chỉ cục bộ mà server dùng để lắng nghe. Nó không nhất thiết là địa chỉ mà client nhập vào.
+The bind address is the local address the server uses to listen. It is not necessarily the address the client enters.
 
-| Giá trị bind | Ý nghĩa | Trường hợp sử dụng |
+| Bind Value | Meaning | Use Case |
 |---|---|---|
-| `127.0.0.1` hoặc `localhost` | Chỉ nhận kết nối từ loopback của chính máy đó | Phát triển và kiểm thử trên cùng máy |
-| `0.0.0.0` | Lắng nghe trên tất cả giao diện IPv4 khả dụng | Container hoặc máy chủ cần nhận kết nối từ mạng |
-| Một địa chỉ IP cụ thể | Chỉ lắng nghe trên giao diện có địa chỉ đó | Máy có nhiều card mạng và cần giới hạn giao diện |
+| `127.0.0.1` or `localhost` | Accepts connections only from the machine's own loopback interface | Local development and testing on the same machine |
+| `0.0.0.0` | Listens on all available IPv4 interfaces | Containers or servers needing to accept connections from the network |
+| A specific IP address | Listens only on the interface with that address | Machines with multiple network cards needing interface restriction |
 
-Ví dụ, nếu server trong container bind vào `127.0.0.1`, một container khác thường không thể truy cập nó qua địa chỉ mạng của container. Trong môi trường triển khai, server thường bind vào `0.0.0.0`, còn client kết nối bằng DNS hoặc địa chỉ mà hạ tầng cung cấp.
+For example, if a server inside a container binds to `127.0.0.1`, another container generally cannot reach it via the container's network address. In deployment environments, the server typically binds to `0.0.0.0`, while clients connect using the DNS name or address provided by the infrastructure.
 
-Không dùng `0.0.0.0` làm host đích của client. Đây là địa chỉ bind mang ý nghĩa “mọi giao diện”, không phải tên máy chủ để định tuyến kết nối. Client cần dùng hostname, DNS hoặc IP có thể định tuyến tới server, chẳng hạn `rsocket-service` trong cùng mạng container hoặc `rsocket.example.com` từ bên ngoài.
+Do not use `0.0.0.0` as the client's target host. It is a bind address meaning "all interfaces," not a hostname for routing connections. The client must use a hostname, DNS name, or routable IP to reach the server, such as `rsocket-service` on the same container network or `rsocket.example.com` externally.
 
-`localhost` luôn trỏ về chính môi trường đang chạy client. Nếu client chạy trong container, `localhost` là container client; nếu chạy trên điện thoại hoặc máy khác, nó là thiết bị đó. Đây là nguyên nhân phổ biến khiến cấu hình chạy được trên máy phát triển nhưng thất bại sau khi triển khai.
+`localhost` always points to the environment where the client itself is running. If the client runs in a container, `localhost` is the client container; if it runs on a phone or another machine, it is that device. This is a common reason why a configuration works on a developer's machine but fails after deployment.
 
-## 3. Cấu hình TCP: địa chỉ và cổng
+## 3. TCP Configuration: Address and Port
 
-Với RSocket server chạy độc lập qua TCP trong Spring Boot, cấu hình transport, địa chỉ bind và cổng như sau:
+For a standalone RSocket server over TCP in Spring Boot, configure the transport, bind address, and port as follows:
 
 ```yaml
 spring:
@@ -59,28 +59,28 @@ spring:
       port: 7000
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `transport: tcp` chọn TCP làm transport của RSocket server.
-- `address: 0.0.0.0` cho phép server lắng nghe trên các giao diện IPv4.
-- `port: 7000` là cổng TCP mà RSocket server nhận kết nối.
+- `transport: tcp` selects TCP as the RSocket server transport.
+- `address: 0.0.0.0` allows the server to listen on IPv4 interfaces.
+- `port: 7000` is the TCP port where the RSocket server accepts connections.
 
-Client Java có thể kết nối bằng `RSocketRequester`:
+A Java client can connect using `RSocketRequester`:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-Địa chỉ `localhost` trong ví dụ chỉ phù hợp khi client chạy trên cùng máy với server. Khi chạy ở máy khác, hãy thay bằng hostname hoặc IP có thể truy cập được, ví dụ `rsocket.example.com`.
+The `localhost` address in the example is only suitable when the client runs on the same machine as the server. When running on a different machine, replace it with a reachable hostname or IP, such as `rsocket.example.com`.
 
-TCP phù hợp với các ứng dụng Java có quyền sử dụng socket trực tiếp, chẳng hạn dịch vụ backend giao tiếp nội bộ. Trình duyệt web thông thường không cung cấp API TCP tùy ý cho ứng dụng JavaScript, vì vậy ứng dụng chạy trong trình duyệt thường sử dụng WebSocket.
+TCP fits Java applications that have permission to use sockets directly, such as internal backend services. Standard web browsers do not expose arbitrary TCP socket APIs to JavaScript applications, so browser applications typically use WebSocket.
 
-## 4. Cấu hình WebSocket: cổng HTTP và mapping path
+## 4. WebSocket Configuration: HTTP Port and Mapping Path
 
-RSocket qua WebSocket được đưa qua HTTP server. Client bắt đầu bằng một HTTP WebSocket handshake tới host, port và path; sau khi handshake thành công, các frame RSocket được truyền trong WebSocket. Vì vậy, cổng thường là cổng của embedded web server trong Spring Boot, còn `mapping-path` là đường dẫn mà server dành cho RSocket WebSocket endpoint.
+RSocket over WebSocket is served through an HTTP server. The client starts with an HTTP WebSocket handshake to the host, port, and path; after the handshake succeeds, RSocket frames are transmitted inside WebSocket. Therefore, the port is usually the port of the embedded web server in Spring Boot, and `mapping-path` is the path the server dedicates to the RSocket WebSocket endpoint.
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```yaml
 server:
@@ -94,13 +94,13 @@ spring:
       mapping-path: /rsocket
 ```
 
-Ở đây:
+Here:
 
-- `server.address` và `server.port` cấu hình embedded web server nhận HTTP/WebSocket.
-- `spring.rsocket.server.transport: websocket` chọn WebSocket làm transport cho RSocket.
-- `spring.rsocket.server.mapping-path: /rsocket` đăng ký endpoint tại đường dẫn `/rsocket`.
+- `server.address` and `server.port` configure the embedded web server receiving HTTP/WebSocket traffic.
+- `spring.rsocket.server.transport: websocket` selects WebSocket as the RSocket transport.
+- `spring.rsocket.server.mapping-path: /rsocket` registers the endpoint at path `/rsocket`.
 
-Client kết nối tới URL khớp với cấu hình server:
+The client connects to a URL matching the server configuration:
 
 ```java
 URI endpoint = URI.create("ws://localhost:8080/rsocket");
@@ -109,18 +109,18 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .websocket(endpoint);
 ```
 
-Trong môi trường có TLS, client sử dụng URL `wss://`, ví dụ `wss://rsocket.example.com/rsocket`. TLS có thể được xử lý trực tiếp bởi web server hoặc kết thúc tại reverse proxy/load balancer; cấu hình chứng chỉ và định tuyến phải nhất quán với kiến trúc triển khai.
+In a TLS-enabled environment, the client uses a `wss://` URL, such as `wss://rsocket.example.com/rsocket`. TLS can be handled directly by the web server or terminated at a reverse proxy/load balancer; certificate and routing configurations must be consistent with the deployment architecture.
 
-### Mapping path không phải RSocket route
+### Mapping Path Is Not an RSocket Route
 
-Đây là hai khái niệm ở hai tầng khác nhau:
+These are two concepts at two different layers:
 
-| Thành phần | Tầng hoạt động | Ví dụ | Mục đích |
+| Component | Layer | Example | Purpose |
 |---|---|---|---|
-| WebSocket mapping path | HTTP/WebSocket handshake | `/rsocket` | Chọn endpoint WebSocket mang kết nối RSocket |
-| RSocket route | Metadata của yêu cầu RSocket | `orders.find` | Chọn handler xử lý một tương tác sau khi kết nối đã thiết lập |
+| WebSocket mapping path | HTTP/WebSocket handshake | `/rsocket` | Selects the WebSocket endpoint carrying RSocket connections |
+| RSocket route | RSocket request metadata | `orders.find` | Selects the handler processing an interaction after the connection is established |
 
-Ví dụ client có thể kết nối tới `/rsocket`, rồi gửi yêu cầu tới route `orders.find`:
+For example, a client can connect to `/rsocket`, then send a request to route `orders.find`:
 
 ```java
 requester.route("orders.find")
@@ -128,7 +128,7 @@ requester.route("orders.find")
     .retrieveMono(OrderView.class);
 ```
 
-Server ánh xạ route này tới handler, chẳng hạn:
+The server maps this route to a handler, such as:
 
 ```java
 @Controller
@@ -141,51 +141,51 @@ public class OrderController {
 }
 ```
 
-Thay đổi mapping path yêu cầu client thay URL WebSocket. Thay đổi route yêu cầu client và handler thống nhất metadata route. Hai cấu hình này không thay thế cho nhau.
+Changing the mapping path requires the client to change the WebSocket URL. Changing the route requires the client and handler to agree on the route metadata. These two settings do not substitute for one another.
 
-## 5. TCP và WebSocket: chọn đúng endpoint
+## 5. TCP and WebSocket: Choosing the Right Endpoint
 
-| Tiêu chí | RSocket qua TCP | RSocket qua WebSocket |
+| Criterion | RSocket over TCP | RSocket over WebSocket |
 |---|---|---|
-| Địa chỉ client | Host và port | URL gồm scheme, host, port và path |
-| Ví dụ | `rsocket.example.com:7000` | `wss://rsocket.example.com/rsocket` |
-| HTTP handshake | Không | Có |
-| Mapping path | Không | Có |
-| Ứng dụng trình duyệt | Không kết nối TCP tùy ý trực tiếp | Phù hợp với WebSocket API |
-| Cấu hình Spring Boot server | `spring.rsocket.server.port` và `address` | `server.port`, `server.address` và `spring.rsocket.server.mapping-path` |
+| Client address | Host and port | URL containing scheme, host, port, and path |
+| Example | `rsocket.example.com:7000` | `wss://rsocket.example.com/rsocket` |
+| HTTP handshake | No | Yes |
+| Mapping path | No | Yes |
+| Browser applications | Cannot open arbitrary direct TCP connections | Suitable with the WebSocket API |
+| Spring Boot server config | `spring.rsocket.server.port` and `address` | `server.port`, `server.address`, and `spring.rsocket.server.mapping-path` |
 
-Chọn TCP khi hai dịch vụ backend có thể mở socket trực tiếp và muốn dùng transport TCP. Chọn WebSocket khi cần tích hợp trình duyệt, đi qua hạ tầng HTTP hoặc cần định tuyến endpoint theo path tại reverse proxy. Cả hai transport vẫn sử dụng các mô hình tương tác RSocket giống nhau.
+Choose TCP when two backend services can open direct sockets and want to use the TCP transport. Choose WebSocket when browser integration is needed, when traversing HTTP infrastructure, or when path-based endpoint routing at a reverse proxy is required. Both transports still use the same RSocket interaction models.
 
-## 6. Định tuyến qua reverse proxy, ingress hoặc load balancer
+## 6. Routing Through a Reverse Proxy, Ingress, or Load Balancer
 
-Trong triển khai thực tế, client có thể không kết nối trực tiếp tới tiến trình Spring Boot. Một reverse proxy hoặc ingress nhận kết nối công khai rồi chuyển tiếp tới dịch vụ nội bộ.
+In real deployments, clients may not connect directly to the Spring Boot process. A reverse proxy or ingress accepts public connections and forwards them to internal services.
 
-Ví dụ luồng kết nối:
+Example connection flow:
 
 ```mermaid
 flowchart LR
-    C[Web client hoặc Java client] -->|wss://api.example.com/rsocket| P[Reverse proxy / ingress]
-    P -->|WebSocket upgrade, chuyển tiếp path| S[Spring Boot:8080]
+    C[Web client or Java client] -->|wss://api.example.com/rsocket| P[Reverse proxy / ingress]
+    P -->|WebSocket upgrade, forward path| S[Spring Boot:8080]
     S -->|RSocket frames| H[Message handlers]
 ```
 
-Khi cấu hình proxy, cần kiểm tra các điểm sau:
+When configuring a proxy, check the following points:
 
-1. Proxy phải hỗ trợ WebSocket upgrade và chuyển tiếp kết nối đã nâng cấp trong suốt thời gian stream còn hoạt động.
-2. Path công khai phải được chuyển tiếp đúng tới `mapping-path` của ứng dụng. Nếu proxy bỏ tiền tố hoặc viết lại path, cần bảo đảm đường dẫn cuối cùng khớp cấu hình Spring Boot.
-3. Proxy phải chuyển tiếp tới đúng host và port nội bộ. Cổng công khai `443` có thể được ánh xạ tới cổng web server nội bộ `8080`.
-4. Timeout của proxy phải đủ dài cho kết nối realtime; nếu proxy đóng kết nối nhàn rỗi quá sớm, cần điều chỉnh timeout và cấu hình keepalive phù hợp.
-5. Nếu dùng `wss`, chứng chỉ TLS phải hợp lệ với hostname client truy cập. Khi TLS kết thúc ở proxy, proxy chuyển tiếp WebSocket tới backend theo chính sách bảo mật của hệ thống.
+1. The proxy must support WebSocket upgrade and forward the upgraded connection for as long as streams remain active.
+2. The public path must be forwarded accurately to the application's `mapping-path`. If the proxy strips a prefix or rewrites paths, ensure the final path matches the Spring Boot configuration.
+3. The proxy must forward to the right internal host and port. Public port `443` may map to internal web server port `8080`.
+4. Proxy timeouts must be long enough for realtime connections; if the proxy closes idle connections too early, adjust timeouts and keepalive settings accordingly.
+5. When using `wss`, the TLS certificate must be valid for the hostname the client accesses. When TLS terminates at the proxy, the proxy forwards WebSocket traffic to the backend per the system's security policy.
 
-Ví dụ, client truy cập `wss://api.example.com/realtime/rsocket`, còn ứng dụng đăng ký mapping path `/rsocket`. Proxy phải loại bỏ tiền tố `/realtime` trước khi chuyển request tới backend, hoặc ứng dụng phải được cấu hình path tương ứng. Nếu hai phía không thống nhất, handshake thường trả về HTTP 404.
+For example, a client accesses `wss://api.example.com/realtime/rsocket`, while the application registers mapping path `/rsocket`. The proxy must strip the `/realtime` prefix before forwarding the request to the backend, or the application must be configured with the corresponding path. If the two sides do not align, the handshake typically returns HTTP 404.
 
-Trong Docker hoặc Kubernetes, cần phân biệt cổng của tiến trình, cổng container, cổng Service và cổng công khai của ingress. Client phải dùng địa chỉ DNS và cổng của lớp mạng mà nó có thể truy cập; không nên sao chép `localhost` hoặc cổng nội bộ của container vào cấu hình client bên ngoài cụm.
+In Docker or Kubernetes, distinguish the process port, container port, Service port, and public ingress port. The client must use the DNS address and port of the network layer it can reach; do not copy `localhost` or an internal container port into client configurations outside the cluster.
 
-## 7. Quản lý cấu hình theo môi trường
+## 7. Managing Configuration by Environment
 
-Không nên gắn cứng địa chỉ máy chủ phát triển vào mã nguồn. Có thể đưa host, port và URL WebSocket vào cấu hình theo môi trường hoặc biến môi trường.
+Do not hardcode development server addresses in source code. Host, port, and WebSocket URL can be placed in environment-specific configuration or environment variables.
 
-Ví dụ với cấu hình client:
+Example client configuration:
 
 ```yaml
 app:
@@ -194,7 +194,7 @@ app:
     endpoint: ${RSOCKET_ENDPOINT:ws://localhost:8080/rsocket}
 ```
 
-Java đọc URL đã cấu hình và tạo requester:
+Java reads the configured URL and creates the requester:
 
 ```java
 @Value("${app.rsocket.endpoint}")
@@ -205,7 +205,7 @@ public Mono<RSocketRequester> connect() {
 }
 ```
 
-Với TCP, nên cấu hình host và port riêng để tránh nhầm URL WebSocket với địa chỉ socket:
+With TCP, configure host and port separately to avoid confusing a WebSocket URL with a socket address:
 
 ```yaml
 app:
@@ -214,35 +214,35 @@ app:
     port: ${RSOCKET_PORT:7000}
 ```
 
-Giá trị mặc định chỉ nên phục vụ môi trường phát triển. Môi trường kiểm thử và production cần dùng DNS, cổng, scheme và path do hạ tầng cung cấp. Không ghi thông tin xác thực hoặc bí mật TLS trực tiếp vào file cấu hình được commit.
+Default values should only serve local development. Testing and production environments should use the DNS, port, scheme, and path provided by the infrastructure. Do not put credentials or TLS secrets directly into committed configuration files.
 
-## 8. Kiểm tra kết nối và chẩn đoán lỗi
+## 8. Verifying Connections and Diagnosing Errors
 
-Khi kết nối thất bại, hãy kiểm tra theo đúng thứ tự các tầng:
+When a connection fails, inspect layers in order:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Connection refused | Không có tiến trình lắng nghe ở host/port, bind sai địa chỉ hoặc port mapping thiếu | Kiểm tra log server, bind address, port và firewall |
-| Timeout | DNS sai, route mạng, firewall hoặc proxy không chuyển tiếp | Kiểm tra phân giải DNS, đường mạng và rule ingress |
-| HTTP 404 khi dùng WebSocket | Path không khớp `mapping-path` hoặc proxy rewrite sai | Đối chiếu URL client, mapping path và cấu hình proxy |
-| HTTP 400/426 khi handshake | Proxy hoặc server không xử lý đúng WebSocket upgrade | Kiểm tra hỗ trợ WebSocket và các header upgrade được chuyển tiếp |
-| HTTP 403 | Chính sách xác thực, phân quyền hoặc kiểm tra Origin từ chối | Kiểm tra security filter, token và allowed origins |
-| Lỗi chứng chỉ khi dùng `wss` | Hostname không khớp chứng chỉ, chứng chỉ hết hạn hoặc trust chain không hợp lệ | Kiểm tra hostname, thời hạn và chuỗi chứng chỉ |
-| Handshake thành công nhưng RSocket không hoạt động | Hai phía không thống nhất giao thức, setup metadata hoặc xử lý frame | Kiểm tra log RSocket SETUP, MIME type và cấu hình client/server |
+| Connection refused | No process listening at host/port, wrong bind address, or missing port mapping | Check server logs, bind address, port, and firewall |
+| Timeout | Wrong DNS, network route, firewall, or proxy not forwarding | Check DNS resolution, network path, and ingress rules |
+| HTTP 404 with WebSocket | Path does not match `mapping-path` or proxy rewrite is wrong | Compare client URL, mapping path, and proxy config |
+| HTTP 400/426 during handshake | Proxy or server does not handle WebSocket upgrade properly | Check WebSocket support and forwarded upgrade headers |
+| HTTP 403 | Authentication, authorization, or Origin check rejected request | Check security filters, tokens, and allowed origins |
+| Certificate error with `wss` | Hostname mismatch, expired certificate, or invalid trust chain | Check hostname, expiration, and certificate chain |
+| Handshake succeeds but RSocket fails | Peers disagree on protocol, setup metadata, or frame handling | Check RSocket SETUP logs, MIME types, and client/server config |
 
-Với WebSocket, HTTP status `101 Switching Protocols` cho biết handshake đã nâng cấp thành công. Tuy nhiên, điều đó chưa chứng minh tương tác RSocket đã hoạt động: client và server vẫn cần hoàn tất khởi tạo RSocket và trao đổi frame hợp lệ. Công cụ kiểm tra WebSocket có thể xác nhận handshake, nhưng để kiểm thử đầy đủ cần một RSocket client gửi frame theo giao thức.
+With WebSocket, HTTP status `101 Switching Protocols` indicates that the handshake upgrade succeeded. However, that does not prove RSocket interactions are working: client and server must still complete RSocket initialization and exchange valid frames. WebSocket test tools can confirm the handshake, but full testing requires an RSocket client sending protocol frames.
 
-Với TCP, có thể kiểm tra tiến trình đang lắng nghe đúng địa chỉ và cổng, sau đó thử kết nối từ chính môi trường mà client chạy. Kiểm tra cổng từ máy host không đủ nếu ứng dụng thực tế nằm trong container hoặc mạng riêng.
+With TCP, you can verify that the process is listening on the right address and port, then test connecting from the exact environment where the client runs. Checking the port from the host machine is not sufficient if the actual application runs inside a container or private network.
 
-## 9. Checklist trước khi triển khai
+## 9. Pre-Deployment Checklist
 
-- [ ] Server chọn đúng transport (`tcp` hoặc `websocket`).
-- [ ] Địa chỉ bind cho phép nhận kết nối từ mạng dự kiến.
-- [ ] Client sử dụng hostname hoặc IP có thể truy cập từ môi trường chạy của nó.
-- [ ] Client và server thống nhất cổng thực tế sau khi tính cả port mapping, Service và ingress.
-- [ ] Với WebSocket, client dùng đúng `ws`/`wss` và path khớp `mapping-path` sau mọi bước rewrite.
-- [ ] RSocket route được cấu hình riêng và khớp metadata mà client gửi.
-- [ ] Proxy hỗ trợ WebSocket upgrade, timeout phù hợp và TLS có chứng chỉ hợp lệ khi dùng `wss`.
-- [ ] Đã kiểm tra kết nối từ đúng môi trường triển khai, không chỉ từ máy phát triển.
+- [ ] Server selects the right transport (`tcp` or `websocket`).
+- [ ] Bind address allows receiving connections from the expected network.
+- [ ] Client uses a hostname or IP reachable from its runtime environment.
+- [ ] Client and server agree on the effective port after accounting for port mappings, Services, and ingresses.
+- [ ] For WebSocket, client uses the right `ws`/`wss` scheme and a path matching `mapping-path` after any rewrites.
+- [ ] RSocket routes are configured separately and match metadata sent by the client.
+- [ ] Proxy supports WebSocket upgrade, appropriate timeouts, and TLS has a valid certificate when using `wss`.
+- [ ] Connectivity has been tested from the actual deployment environment, not just from a development machine.
 
-Khi tách rõ địa chỉ bind, địa chỉ đích, cổng và mapping path, việc cấu hình RSocket trở nên dễ kiểm soát hơn. TCP chỉ cần host và port; WebSocket cần thêm scheme và path. Sau khi transport kết nối thành công, RSocket mới xử lý SETUP, metadata và các tương tác reactive trên kết nối đó.
+Separating bind address, target address, port, and mapping path makes RSocket configuration much easier to control. TCP only needs host and port; WebSocket additionally requires scheme and path. Only after the transport connects successfully does RSocket handle SETUP, metadata, and reactive interactions over that connection.

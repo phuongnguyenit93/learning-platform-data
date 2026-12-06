@@ -1,22 +1,22 @@
-# Map lồng nhau, collection và các kiểu giá trị JSON
+# Nested Maps, Collections, and JSON Value Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java dùng **Spring Vault** để đọc secrets từ HashiCorp Vault thông qua `VaultTemplate` hoặc `VaultOperations`, giá trị trả về thường không chỉ là một chuỗi. Một secret có thể chứa đối tượng lồng nhau, danh sách server, cờ bật/tắt, số nguyên, số thập phân hoặc `null`. Ứng dụng cần hiểu cách các kiểu **JSON** xuất hiện trong `Map<String, Object>` trước khi sử dụng chúng trong nghiệp vụ.
+When a Java application uses **Spring Vault** to read secrets from HashiCorp Vault via `VaultTemplate` or `VaultOperations`, the returned value is often more than a single string. A secret can contain nested objects, lists of servers, feature flags, integers, decimal numbers, or `null`. The application must understand how **JSON** types appear inside `Map<String, Object>` before using them in business logic.
 
-Bài học này thuộc chương **Ánh xạ dữ liệu**. Sau khi học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter. After completing it, you will be able to:
 
-1. Nhận diện object, array, string, number, boolean và null trong dữ liệu Vault.
-2. Duyệt `Map` lồng nhau và các collection chứa object mà không phụ thuộc vào ép kiểu generic thiếu an toàn.
-3. Phân biệt phần `data` của phản hồi Vault với các trường JSON `data` do secrets engine tạo ra, đặc biệt ở KV v2.
-4. Kiểm tra dữ liệu thiếu, sai kiểu, số vượt phạm vi và collection rỗng trước khi tạo cấu hình Java.
-5. Lựa chọn giữa truy cập `Map<String, Object>` và ánh xạ vào DTO có kiểu, đồng thời tránh lộ secrets trong log và thông báo lỗi.
+1. Identify objects, arrays, strings, numbers, booleans, and null in Vault data.
+2. Traverse nested `Map` structures and object collections without relying on unsafe generic casts.
+3. Distinguish the `data` section of a Vault response from JSON `data` fields produced by a secrets engine, especially in KV v2.
+4. Validate missing fields, wrong types, out-of-range numbers, and empty collections before constructing Java configuration objects.
+5. Choose between accessing `Map<String, Object>` and mapping into a typed DTO while avoiding secret leaks in logs and error messages.
 
-> **Giả định:** Ứng dụng đã được cấu hình kết nối tới Vault bằng Spring Vault và xác thực phù hợp với workload (chẳng hạn AppRole hoặc Kubernetes); Vault policy cho phép đọc đường dẫn sử dụng trong ví dụ. Bài tập trung vào ánh xạ dữ liệu. Cấp quyền, vòng đời token/lease, Transit encryption, PKI, giám sát và kiểm thử tích hợp có quy trình riêng trong phạm vi học Spring Vault.
+> **Assumptions:** The application is already configured to connect to Vault using Spring Vault and authenticates appropriately for its workload (such as AppRole or Kubernetes); the Vault policy grants read access to the paths used in the examples. This lesson focuses on data mapping. Authorization, token/lease lifecycle, Transit encryption, PKI, monitoring, and integration testing follow separate workflows within the Spring Vault curriculum.
 
-## 1. Một secret có thể là cấu trúc JSON phức tạp
+## 1. A Secret Can Be a Complex JSON Structure
 
-Giả sử một dịch vụ đặt hàng lưu secret tại đường dẫn logic `checkout/runtime` trong KV v2 mount `secret`. Phần **dữ liệu nghiệp vụ** của secret là:
+Suppose an order service stores a secret at the logical path `checkout/runtime` in a KV v2 mount named `secret`. The **business data** portion of the secret is:
 
 ```json
 {
@@ -24,7 +24,7 @@ Giả sử một dịch vụ đặt hàng lưu secret tại đường dẫn logi
   "enabled": true,
   "maxConnections": 20,
   "samplingRate": 0.75,
-  "apiToken": "<gia-tri-bi-mat>",
+  "apiToken": "<secret-value>",
   "retryPolicy": {
     "maxAttempts": 3,
     "backoffMillis": 250
@@ -38,17 +38,17 @@ Giả sử một dịch vụ đặt hàng lưu secret tại đường dẫn logi
 }
 ```
 
-Đây là **JSON hợp lệ** và cố ý chứa các kiểu khác nhau:
+This is **valid JSON** and intentionally includes several types:
 
-- `service`, `apiToken`: chuỗi (`string`), trong đó `apiToken` là dữ liệu nhạy cảm.
-- `enabled`: giá trị logic (`boolean`).
-- `maxConnections`: số nguyên về mặt nghiệp vụ; `samplingRate`: số thập phân về mặt nghiệp vụ. Cả hai đều thuộc kiểu JSON `number`.
-- `retryPolicy`: object, có thể trở thành một `Map` bên trong `Map` khác.
-- `regions`: array các chuỗi, thường được biểu diễn dưới dạng `List` khi đọc dữ liệu chưa định kiểu.
-- `targets`: array các object, thường được biểu diễn như `List` chứa các `Map`.
-- `description`: JSON `null`. Trường tồn tại với giá trị null, khác với trường không xuất hiện.
+- `service`, `apiToken`: strings (`string`), where `apiToken` is sensitive data.
+- `enabled`: boolean value (`boolean`).
+- `maxConnections`: an integer from a business standpoint; `samplingRate`: a decimal from a business standpoint. Both belong to the JSON `number` type.
+- `retryPolicy`: object, which can become a `Map` inside another `Map`.
+- `regions`: array of strings, typically represented as a `List` when reading untyped data.
+- `targets`: array of objects, typically represented as a `List` containing `Map` instances.
+- `description`: JSON `null`. The field exists with a null value, which differs from the field being absent.
 
-Sơ đồ của phần dữ liệu này:
+Diagram of this data section:
 
 ```text
 Map<String, Object> data
@@ -56,7 +56,7 @@ Map<String, Object> data
 ├── "enabled"         → Boolean
 ├── "maxConnections"  → Number
 ├── "samplingRate"    → Number
-├── "apiToken"        → String (bí mật)
+├── "apiToken"        → String (secret)
 ├── "retryPolicy"     → Map
 │   ├── "maxAttempts"   → Number
 │   └── "backoffMillis" → Number
@@ -69,44 +69,44 @@ Map<String, Object> data
 └── "description"     → null
 ```
 
-Không phải mọi secret đều có cấu trúc này. Vault cho phép các secrets engine trả về payload khác nhau; chương trình phải dựa trên hợp đồng dữ liệu của **endpoint và đường dẫn cụ thể**.
+Not every secret has this structure. Vault allows secrets engines to return different payloads; your program must rely on the data contract of the **specific endpoint and path**.
 
-## 2. Các kiểu JSON được biểu diễn trong Java như thế nào?
+## 2. How Are JSON Types Represented in Java?
 
-JSON chỉ định sáu nhóm giá trị: `object`, `array`, `string`, `number`, `boolean` và `null`. Khi Spring Vault đọc dữ liệu chưa ánh xạ vào DTO, các giá trị được chuyển thành các đối tượng Java tương ứng theo cơ chế chuyển đổi JSON của client.
+JSON defines six value categories: `object`, `array`, `string`, `number`, `boolean`, and `null`. When Spring Vault reads data without mapping it into a DTO, values are converted into corresponding Java objects according to the client's JSON conversion mechanism.
 
-| Giá trị JSON | Kiểu Java thường gặp khi dữ liệu chưa định kiểu | Điều cần kiểm tra |
+| JSON Value | Common Java Type for Untyped Data | What to Check |
 |---|---|---|
-| `{ "key": "value" }` | `Map<String, Object>` hoặc một `Map` tương thích | Key có dạng chuỗi; value cần kiểm tra tiếp từng cấp |
-| `["a", "b"]` | `List<?>` với phần tử `String` | Kiểu phần tử, số lượng, thứ tự |
-| `[{"id": 1}]` | `List<?>` với phần tử kiểu `Map` | Không suy ra mọi phần tử đều là `Map<String, Object>` |
-| `"hello"` | `String` | Rỗng, định dạng, giới hạn độ dài |
-| `12` | Một lớp con của `Number`, thường là `Integer` hoặc `Long` | Không ép cứng vào `Integer`; kiểm tra phạm vi |
-| `1.25` | Một lớp con của `Number`, có thể là `Double`/`BigDecimal` tùy cấu hình | Độ chính xác và quy tắc làm tròn |
-| `true`, `false` | `Boolean` | Không coi chuỗi `"true"` là Boolean nếu chưa định nghĩa quy tắc chuyển đổi |
-| `null` | `null` | Phân biệt giá trị null với key bị thiếu |
+| `{ "key": "value" }` | `Map<String, Object>` or a compatible `Map` | Keys are strings; values must be validated recursively at each level |
+| `["a", "b"]` | `List<?>` with `String` elements | Element type, count, order |
+| `[{"id": 1}]` | `List<?>` with `Map` elements | Do not assume every element is `Map<String, Object>` |
+| `"hello"` | `String` | Blank/empty values, format, length limits |
+| `12` | A subclass of `Number`, commonly `Integer` or `Long` | Do not hard-cast to `Integer`; check range |
+| `1.25` | A subclass of `Number`, possibly `Double`/`BigDecimal` depending on configuration | Precision and rounding rules |
+| `true`, `false` | `Boolean` | Do not treat the string `"true"` as a Boolean unless a conversion rule is explicitly defined |
+| `null` | `null` | Distinguish a null value from a missing key |
 
-Các lớp Java cụ thể của `Map`, `List` và `Number` phụ thuộc thư viện và cấu hình deserialize; **đừng xây dựng logic nghiệp vụ dựa vào tên lớp triển khai**, ví dụ giả định mọi array luôn là `ArrayList` hay mọi số nguyên luôn là `Integer`.
+The concrete Java classes for `Map`, `List`, and `Number` depend on the library and deserialization settings; **do not build business logic around implementation class names**, such as assuming every array is always an `ArrayList` or every integer is always an `Integer`.
 
-### 2.1. JSON không có kiểu ngày giờ hoặc dữ liệu nhị phân riêng
+### 2.1. JSON Has No Dedicated Date/Time or Binary Type
 
-Một giá trị như `"2026-11-25T08:00:00Z"` vẫn chỉ là **chuỗi JSON**. Nếu nghiệp vụ yêu cầu mốc thời gian, hãy chuyển `String` sang `Instant`, xử lý lỗi định dạng và múi giờ ở tầng Java. Tương tự, dữ liệu nhị phân thường được biểu diễn bằng chuỗi theo một quy ước đã thống nhất, chẳng hạn Base64; **không** tự hiểu mọi chuỗi là byte array.
+A value like `"2026-11-25T08:00:00Z"` is still just a **JSON string**. If business logic requires a timestamp, parse the `String` into an `Instant`, handling formatting and time zone errors in the Java layer. Similarly, binary data is typically encoded as a string following an agreed convention, such as Base64; **do not** assume every string is a byte array.
 
-### 2.2. JSON number không đồng nghĩa một kiểu số Java cố định
+### 2.2. JSON Numbers Do Not Imply a Fixed Java Numeric Type
 
-`0.75`, `75`, `7.5e1` đều là JSON number. Việc một bộ chuyển đổi trả `Integer`, `Long`, `Double` hay `BigDecimal` là chi tiết của quá trình giải mã và cấu hình. Vì vậy, đoạn sau thiếu an toàn:
+`0.75`, `75`, and `7.5e1` are all JSON numbers. Whether a converter returns `Integer`, `Long`, `Double`, or `BigDecimal` is a decoding and configuration detail. Therefore, the following code is unsafe:
 
 ```java
 Integer maxConnections = (Integer) data.get("maxConnections");
 ```
 
-Nếu giá trị thực tế là `Long`, phép ép kiểu sẽ ném `ClassCastException` dù dữ liệu có thể là số nguyên hợp lệ. Hãy kiểm tra bằng `instanceof Number`, sau đó chuyển đổi với quy tắc về khoảng giá trị và phần thập phân. Với số tiền hoặc giá trị yêu cầu độ chính xác tuyệt đối, phải thiết kế biểu diễn và converter phù hợp ngay từ bước deserialize; chuyển một giá trị `Double` đã mất chính xác sang `BigDecimal` không phục hồi các chữ số bị mất.
+If the actual value is a `Long`, the cast throws `ClassCastException` even though the data is a valid integer. Check with `instanceof Number`, then convert with rules for value range and fractional parts. For monetary amounts or values requiring exact precision, design the representation and converter properly from the deserialization step; converting a `Double` that has already lost precision into a `BigDecimal` does not recover lost digits.
 
-## 3. Lấy đúng dữ liệu nghiệp vụ từ Spring Vault
+## 3. Extracting the Right Business Data from Spring Vault
 
-**Hai tầng lồng nhau dễ bị nhầm:** (1) payload phản hồi do Vault trả về; (2) cấu trúc object/array bên trong secret. Với KV v2 còn có một lớp `data` riêng do endpoint của engine thiết kế.
+**Two nesting layers are easy to confuse:** (1) the response payload returned by Vault; (2) the object/array structure inside the secret. For KV v2, there is also an engine-defined `data` layer.
 
-### 3.1. Gọi API KV v2 qua `VaultKeyValueOperations`
+### 3.1. Calling the KV v2 API via `VaultKeyValueOperations`
 
 ```java
 import java.util.Map;
@@ -121,27 +121,27 @@ VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
 
 VaultResponse response = kv.get("checkout/runtime");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Chưa có cấu hình checkout");
+    throw new IllegalStateException("Checkout configuration not found");
 }
 
 Map<String, Object> data = response.getRequiredData();
-Object retryPolicy = data.get("retryPolicy"); // Object, chưa phải Map có kiểu
-Object targets = data.get("targets");         // Object, chưa phải List có kiểu
+Object retryPolicy = data.get("retryPolicy"); // Object, not yet a typed Map
+Object targets = data.get("targets");         // Object, not yet a typed List
 ```
 
-`vaultOperations` trong ví dụ là biến kiểu `VaultOperations` đã được ứng dụng cung cấp qua dependency injection. Dùng `opsForKeyValue("secret", KV_2)` giúp Spring Vault xử lý khác biệt của đường dẫn và cấu trúc dữ liệu KV v2; `"checkout/runtime"` là **đường dẫn logic tương đối với mount**.
+`vaultOperations` in the example is a `VaultOperations` instance provided to the application via dependency injection. Using `opsForKeyValue("secret", KV_2)` lets Spring Vault handle KV v2 path and data structure differences; `"checkout/runtime"` is the **logical path relative to the mount**.
 
-Ở cách đọc này, `data` chứa trực tiếp `retryPolicy` và `targets` của secret. Chú ý `getData()` có thể trả `null`, còn `getRequiredData()` ném `IllegalStateException` nếu `data` là `null`; cả hai đều không thay thế kiểm tra `response == null`.
+With this reading approach, `data` directly contains the secret's `retryPolicy` and `targets`. Note that `getData()` may return `null`, whereas `getRequiredData()` throws `IllegalStateException` if `data` is `null`; neither replaces checking `response == null`.
 
-### 3.2. Khi đọc thẳng endpoint KV v2 bằng `VaultOperations.read(...)`
+### 3.2. When Reading a KV v2 Endpoint Directly with `VaultOperations.read(...)`
 
-Đường dẫn API KV v2 có thêm đoạn `data/`. Nếu đọc trực tiếp:
+The KV v2 API path includes an extra `data/` segment. If read directly:
 
 ```java
 VaultResponse raw = vaultOperations.read("secret/data/checkout/runtime");
 ```
 
-phản hồi JSON có cấu trúc rút gọn:
+the abbreviated JSON response structure is:
 
 ```json
 {
@@ -157,19 +157,19 @@ phản hồi JSON có cấu trúc rút gọn:
 }
 ```
 
-Lúc này `raw.getData()` trỏ đến object chứa **`data` và `metadata` của KV v2**; cần lấy `raw.getData().get("data")` để tới object nghiệp vụ. `metadata.version` là metadata phiên bản do KV v2 cung cấp, không phải một thuộc tính nghiệp vụ như `retryPolicy.maxAttempts`. Không nhầm nó với các trường metadata bao ngoài khác của `VaultResponseSupport`.
+Here `raw.getData()` points to an object containing **KV v2's `data` and `metadata`**; you must retrieve `raw.getData().get("data")` to reach the business object. `metadata.version` is version metadata provided by KV v2, not a business property like `retryPolicy.maxAttempts`. Do not confuse it with other envelope metadata fields on `VaultResponseSupport`.
 
-Nên dùng `VaultKeyValueOperations` cho nhu cầu đọc dữ liệu KV thông thường để tránh tự thêm `data/` vào path và tự bóc các lớp bao ngoài. Chỉ đọc trực tiếp khi thực sự cần thao tác với dạng phản hồi endpoint cụ thể và đã hiểu cấu trúc của nó.
+Prefer `VaultKeyValueOperations` for standard KV reads to avoid manually prepending `data/` to paths and unwrapping envelope layers. Read directly only when you truly need to work with a specific endpoint's response format and already understand its structure.
 
-## 4. Duyệt `Map` lồng nhau an toàn
+## 4. Safely Traversing Nested `Map` Structures
 
-Sau khi đọc `Map<String, Object> data`, cách ngắn nhất để lấy số lần thử lại là:
+After reading `Map<String, Object> data`, the shortest way to get the retry count is:
 
 ```java
 Object retry = data.get("retryPolicy");
 ```
 
-Nhưng `retry` vẫn có kiểu `Object`. Mã thiếu an toàn thường gặp:
+However, `retry` still has type `Object`. Common unsafe code looks like this:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -179,9 +179,9 @@ Map<String, Object> retryMap =
 int attempts = (Integer) retryMap.get("maxAttempts");
 ```
 
-Đoạn mã có thể biên dịch nhưng **ép kiểu generic không kiểm tra được kiểu của từng key/value ở runtime**. Nó có thể lỗi vì `retryPolicy` là `null`, không phải object, hoặc `maxAttempts` không phải `Integer`.
+This snippet compiles, but **generic casting cannot verify key/value types at runtime**. It can fail if `retryPolicy` is `null`, not an object, or if `maxAttempts` is not an `Integer`.
 
-Một hàm nhỏ giúp nhận diện object và kiểm tra từng key:
+A small helper checks that a value is an object and validates each key:
 
 ```java
 import java.util.LinkedHashMap;
@@ -189,13 +189,13 @@ import java.util.Map;
 
 static Map<String, Object> requireObject(Object value, String field) {
     if (!(value instanceof Map<?, ?> raw)) {
-        throw new IllegalArgumentException(field + " phải là JSON object");
+        throw new IllegalArgumentException(field + " must be a JSON object");
     }
 
     Map<String, Object> result = new LinkedHashMap<>();
     for (Map.Entry<?, ?> entry : raw.entrySet()) {
         if (!(entry.getKey() instanceof String key)) {
-            throw new IllegalArgumentException(field + " chứa key không phải chuỗi");
+            throw new IllegalArgumentException(field + " contains a non-string key");
         }
         result.put(key, entry.getValue());
     }
@@ -203,7 +203,7 @@ static Map<String, Object> requireObject(Object value, String field) {
 }
 ```
 
-Với helper trên, lấy object lồng nhau:
+Using that helper to read a nested object:
 
 ```java
 Map<String, Object> retry =
@@ -211,35 +211,35 @@ Map<String, Object> retry =
 
 Object attemptsValue = retry.get("maxAttempts");
 if (!(attemptsValue instanceof Number number)) {
-    throw new IllegalArgumentException("retryPolicy.maxAttempts phải là số");
+    throw new IllegalArgumentException("retryPolicy.maxAttempts must be a number");
 }
 ```
 
-`requireObject` sao chép các cặp key/value sang một map mới, kiểm tra kiểu key mà không cần dùng ép kiểu unchecked. Nó **không** kiểm tra toàn bộ các value, nên từng value vẫn cần được kiểm tra ở nơi sử dụng. `LinkedHashMap` ở đây chỉ là lựa chọn triển khai để lưu kết quả; thứ tự trường trong JSON object không phải một hợp đồng nghiệp vụ đáng tin cậy.
+`requireObject` copies key/value pairs into a new map and checks key types without an unchecked cast. It does **not** validate every value, so each value still needs to be validated where used. `LinkedHashMap` here is simply an implementation choice for storing the result; field ordering in a JSON object is not a reliable business contract.
 
-Nếu dữ liệu có nhiều cấp, hãy xây dựng đường đi tường minh:
+When data has multiple levels, build an explicit traversal path:
 
 ```text
 data
-  └── retryPolicy             (kiểm tra: Map)
-       └── maxAttempts        (kiểm tra: Number → số nguyên dương)
+  └── retryPolicy             (check: Map)
+       └── maxAttempts        (check: Number → positive integer)
 ```
 
-Thông báo lỗi nên nói rõ **tên trường và kiểu mong đợi**, chẳng hạn `retryPolicy.maxAttempts phải là số nguyên dương`; không đính kèm nguyên bản `data` hoặc giá trị secret vào exception.
+Error messages should clearly state the **field name and expected type**, such as `retryPolicy.maxAttempts must be a positive integer`; do not attach raw `data` or secret values to the exception.
 
-## 5. Collection: array chuỗi, array object và array hỗn hợp
+## 5. Collections: String Arrays, Object Arrays, and Mixed Arrays
 
-JSON array cho phép chứa các kiểu khác nhau. Tuy nhiên, nếu ứng dụng kỳ vọng danh sách tên vùng hoặc danh sách máy chủ, cần xác thực phần tử nào cũng đúng schema.
+JSON arrays are allowed to hold heterogeneous types. However, if the application expects a list of region names or a list of servers, you must verify that every element conforms to the schema.
 
-### 5.1. Danh sách chuỗi
+### 5.1. String Lists
 
-Ví dụ `regions`:
+Example `regions`:
 
 ```json
 "regions": ["ap-southeast-1", "eu-west-1"]
 ```
 
-Hàm đọc một collection chuỗi:
+Helper to read a string collection:
 
 ```java
 import java.util.ArrayList;
@@ -247,7 +247,7 @@ import java.util.List;
 
 static List<String> requireStrings(Object value, String field) {
     if (!(value instanceof List<?> raw)) {
-        throw new IllegalArgumentException(field + " phải là JSON array");
+        throw new IllegalArgumentException(field + " must be a JSON array");
     }
 
     List<String> result = new ArrayList<>();
@@ -255,7 +255,7 @@ static List<String> requireStrings(Object value, String field) {
         Object element = raw.get(index);
         if (!(element instanceof String item) || item.isBlank()) {
             throw new IllegalArgumentException(
-                    field + "[" + index + "] phải là chuỗi không rỗng");
+                    field + "[" + index + "] must be a non-empty string");
         }
         result.add(item);
     }
@@ -263,16 +263,16 @@ static List<String> requireStrings(Object value, String field) {
 }
 ```
 
-`List<?>` cho phép kiểm tra **cấu trúc collection** mà chưa giả định kiểu phần tử. Vòng lặp kiểm tra từng phần tử trước khi tạo `List<String>`. Hàm này chấp nhận danh sách rỗng; nếu hệ thống yêu cầu ít nhất một vùng, cần có validation riêng bằng `regions.isEmpty()`.
+`List<?>` lets you verify the **collection structure** without assuming the element type yet. The loop validates each element before constructing a `List<String>`. This helper accepts an empty list; if the system requires at least one region, validate separately with `regions.isEmpty()`.
 
-### 5.2. Danh sách các object
+### 5.2. Object Lists
 
-Với `targets` chứa hai object:
+For `targets` containing two objects:
 
 ```java
 static List<Map<String, Object>> requireObjects(Object value, String field) {
     if (!(value instanceof List<?> raw)) {
-        throw new IllegalArgumentException(field + " phải là JSON array");
+        throw new IllegalArgumentException(field + " must be a JSON array");
     }
 
     List<Map<String, Object>> result = new ArrayList<>();
@@ -283,7 +283,7 @@ static List<Map<String, Object>> requireObjects(Object value, String field) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<Map<String, Object>> targets =
@@ -294,15 +294,15 @@ for (int index = 0; index < targets.size(); index++) {
     Object id = target.get("id");
     Object url = target.get("url");
     Object weight = target.get("weight");
-    // Kiểm tra id, url là String; weight là số nguyên trong phạm vi cho phép.
+    // Validate id and url are String; weight is an integer within the allowed range.
 }
 ```
 
-Nếu mảng thực tế là `[{}, "unexpected", {}]`, hàm sẽ từ chối phần tử `targets[1]` thay vì mặc định đó là object và gặp `ClassCastException` ở một đoạn mã khác.
+If the actual array is `[{}, "unexpected", {}]`, the helper rejects `targets[1]` immediately instead of assuming it is an object and triggering a `ClassCastException` elsewhere.
 
-### 5.3. Vì sao không ép thẳng sang `List<Map<String, Object>>`?
+### 5.3. Why Not Cast Directly to `List<Map<String, Object>>`?
 
-Phép ép kiểu sau thường xuất hiện:
+Casts like the following appear frequently:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -310,11 +310,11 @@ List<Map<String, Object>> targets =
         (List<Map<String, Object>>) data.get("targets");
 ```
 
-Ở Java, generic bị xóa kiểu tại runtime (*type erasure*). Phép ép chỉ kiểm tra được đối tượng có phải `List` hay không, chứ không xác minh từng phần tử là `Map<String, Object>`. Kết quả có thể tạo cảm giác “đã có kiểu” dù dữ liệu bên trong vẫn sai. Cách phù hợp là duyệt `List<?>`, kiểm tra các phần tử, rồi mới tạo collection có kiểu như ví dụ trên.
+In Java, generics are erased at runtime (*type erasure*). The cast only checks whether the object is a `List`, not whether every element is a `Map<String, Object>`. The result can give the illusion of being "typed" even when the inner data is invalid. The proper approach is to iterate over `List<?>`, validate each element, and then construct a typed collection as shown above.
 
-### 5.4. Mảng hỗn hợp và giá trị `null`
+### 5.4. Mixed Arrays and `null` Elements
 
-JSON cho phép:
+JSON allows:
 
 ```json
 {
@@ -323,13 +323,13 @@ JSON cho phép:
 }
 ```
 
-Đây là JSON hợp lệ nhưng không có nghĩa nó hợp lệ theo **schema nghiệp vụ**. Nếu `targets` bắt buộc chứa các object đầy đủ, `null` hoặc chuỗi phải gây lỗi. Nếu dữ liệu thực sự cho phép phần tử null hay nhiều loại khác nhau, cần định nghĩa rõ từng trường hợp (chẳng hạn một kiểu tổng/union hoặc cấu trúc có trường `type` để phân biệt), thay vì bỏ qua các phần tử không nhận diện được.
+This is valid JSON, but that does not make it valid under your **business schema**. If `targets` must contain complete objects, a `null` or string must raise an error. If the data genuinely allows null elements or multiple variants, define each case explicitly (such as a union type or a structure with a discriminating `type` field) rather than silently skipping unrecognized elements.
 
-## 6. Số, boolean, null và các lỗi chuyển đổi hay gặp
+## 6. Numbers, Booleans, Nulls, and Common Conversion Pitfalls
 
-### 6.1. Chuyển số nguyên có kiểm tra phạm vi
+### 6.1. Integer Conversion with Range Validation
 
-Dùng `Number.intValue()` một cách trực tiếp có thể làm mất phần thập phân hoặc tràn phạm vi. Ví dụ `3.9` có thể bị cắt thành `3`, còn số rất lớn có thể trở thành một số khác. Đối với trường khai báo **số nguyên**, chuyển qua `BigDecimal` và dùng `intValueExact()` giúp từ chối giá trị không nguyên hoặc nằm ngoài phạm vi `int`:
+Calling `Number.intValue()` directly can truncate fractional parts or overflow. For example, `3.9` becomes `3`, and a very large number wraps into a different integer. For fields declared as **integers**, converting via `BigDecimal` and calling `intValueExact()` rejects non-integer values and values outside the `int` range:
 
 ```java
 import java.math.BigDecimal;
@@ -338,78 +338,78 @@ import java.util.Map;
 static int requireInt(Map<String, Object> object, String field) {
     Object value = object.get(field);
     if (!(value instanceof Number number)) {
-        throw new IllegalArgumentException(field + " phải là JSON number");
+        throw new IllegalArgumentException(field + " must be a JSON number");
     }
 
     try {
         return new BigDecimal(number.toString()).intValueExact();
     } catch (NumberFormatException | ArithmeticException ex) {
         throw new IllegalArgumentException(
-                field + " phải là số nguyên trong phạm vi int", ex);
+                field + " must be an integer within int range", ex);
     }
 }
 ```
 
-Đây là phép kiểm tra **giá trị Java đã deserialize**. Nó không bảo đảm giữ nguyên văn biểu diễn số trong JSON nếu bộ giải mã trước đó đã làm tròn hoặc mất chính xác. Với các con số quan trọng về tài chính, hãy chọn kiểu và cơ chế deserialize bảo toàn độ chính xác ngay từ đầu; không sử dụng `double` để biểu diễn tiền.
+This checks the **already-deserialized Java value**. It does not guarantee preservation of the literal JSON number representation if the decoder previously rounded or lost precision. For financially sensitive numbers, choose precision-preserving types and deserialization rules from the start; do not use `double` for money.
 
-Sau khi xác nhận là số nguyên, tiếp tục kiểm tra ràng buộc miền:
+After confirming the value is an integer, check domain constraints:
 
 ```java
 int maxConnections = requireInt(data, "maxConnections");
 if (maxConnections <= 0) {
-    throw new IllegalArgumentException("maxConnections phải lớn hơn 0");
+    throw new IllegalArgumentException("maxConnections must be greater than 0");
 }
 
 Map<String, Object> retry =
         requireObject(data.get("retryPolicy"), "retryPolicy");
 int maxAttempts = requireInt(retry, "maxAttempts");
 if (maxAttempts < 1 || maxAttempts > 10) {
-    throw new IllegalArgumentException("retryPolicy.maxAttempts ngoài phạm vi");
+    throw new IllegalArgumentException("retryPolicy.maxAttempts is out of range");
 }
 ```
 
-Hàm `requireInt` nhận **tên key ở Map hiện tại** (`maxAttempts`). Khi cần thông báo lỗi có đủ đường dẫn `retryPolicy.maxAttempts`, có thể mở rộng helper để nhận thêm tham số `path` dành riêng cho thông báo; không dùng toàn bộ đường dẫn làm key của Map con.
+The `requireInt` helper takes the **key name in the current Map** (`maxAttempts`). When you want error messages to include the full path `retryPolicy.maxAttempts`, you can extend the helper with an extra `path` parameter solely for reporting; do not use the full path as the key in the nested Map.
 
-### 6.2. Boolean không tự chuyển từ chuỗi
+### 6.2. Booleans Are Not Implicitly Converted from Strings
 
 ```java
 Object enabledValue = data.get("enabled");
 if (!(enabledValue instanceof Boolean enabled)) {
-    throw new IllegalArgumentException("enabled phải là true hoặc false");
+    throw new IllegalArgumentException("enabled must be true or false");
 }
 ```
 
-Giá trị JSON `true` có thể trở thành `Boolean.TRUE`, trong khi JSON `"true"` là **String**. Không nên âm thầm gọi `Boolean.parseBoolean(String.valueOf(value))` trong mã đọc secrets bắt buộc, vì mọi chuỗi khác `"true"` có thể bị chuyển thành `false` và che khuất lỗi cấu hình.
+The JSON value `true` deserializes as `Boolean.TRUE`, whereas JSON `"true"` is a **String**. Avoid silently calling `Boolean.parseBoolean(String.valueOf(value))` when reading required secrets, because any string other than `"true"` turns into `false` and masks configuration mistakes.
 
-### 6.3. Phân biệt không có key, key null và collection rỗng
+### 6.3. Distinguishing Missing Keys, Null Keys, and Empty Collections
 
 ```java
 if (!data.containsKey("description")) {
-    // Không có trường description trong object.
+    // The description field is absent from the object.
 } else if (data.get("description") == null) {
-    // Trường có mặt và chứa JSON null.
+    // The field is present and holds JSON null.
 } else if (data.get("description") instanceof String description) {
-    // Trường chứa chuỗi; tiếp tục kiểm tra các điều kiện cần thiết.
+    // The field holds a string; continue validating required constraints.
 } else {
-    throw new IllegalArgumentException("description phải là chuỗi hoặc null");
+    throw new IllegalArgumentException("description must be a string or null");
 }
 ```
 
-Các trạng thái `không có trường`, `giá trị null`, `chuỗi rỗng` và `danh sách rỗng` có thể mang ý nghĩa nghiệp vụ khác nhau:
+The states `missing field`, `null value`, `empty string`, and `empty list` can carry distinct business meanings:
 
-| Trạng thái | Ví dụ | Câu hỏi cần quyết định |
+| State | Example | Question to Decide |
 |---|---|---|
-| Key không tồn tại | `{}` | Có cho phép bỏ qua trường và dùng mặc định không? |
-| Key có giá trị null | `{ "description": null }` | Có mang nghĩa “cố ý xóa” hay “chưa cấu hình” không? |
-| Chuỗi rỗng | `{ "description": "" }` | Có phải giá trị hợp lệ không? |
-| Array rỗng | `{ "regions": [] }` | Có cho phép chạy mà không có vùng nào không? |
-| Array chứa null | `{ "regions": [null] }` | Phần tử null có hợp lệ theo schema không? |
+| Key does not exist | `{}` | Is it allowed to omit the field and fall back to a default? |
+| Key has a null value | `{ "description": null }` | Does this mean "intentionally cleared" or "not yet configured"? |
+| Empty string | `{ "description": "" }` | Is an empty string a valid value? |
+| Empty array | `{ "regions": [] }` | Can the service run with zero regions? |
+| Array containing null | `{ "regions": [null] }` | Are null elements valid under the schema? |
 
-Không dùng `String.valueOf(data.get("apiToken"))` làm kiểm tra trường bắt buộc: với `null`, biểu thức trả chuỗi chữ `"null"`, dễ bị hiểu nhầm là một token hợp lệ. `Map.of(...)` của Java cũng không hỗ trợ key/value null, nên khi tự viết dữ liệu kiểm thử có `null`, hãy dùng `HashMap`/`LinkedHashMap` hoặc JSON fixture thích hợp.
+Do not use `String.valueOf(data.get("apiToken"))` as a required-field check: for `null`, that expression produces the literal string `"null"`, which can easily be mistaken for a valid token. Java's `Map.of(...)` also forbids null keys and values, so when constructing test fixtures containing `null`, use `HashMap`/`LinkedHashMap` or an appropriate JSON fixture.
 
-## 7. Ví dụ tổng hợp: từ `Map<String, Object>` sang cấu hình Java có kiểu
+## 7. End-to-End Example: From `Map<String, Object>` to Typed Java Configuration
 
-Ví dụ Java 17+ sau ghép các kỹ thuật trên. Các helper `requireObject`, `requireStrings`, `requireObjects` và `requireInt` đã trình bày ở những mục trước được dùng lại; phần mã dưới đây minh họa cách **tổ chức luồng ánh xạ** và kiểm tra schema nghiệp vụ.
+The following Java 17+ example combines the techniques above. The helpers `requireObject`, `requireStrings`, `requireObjects`, and `requireInt` shown in earlier sections are reused here; the code below demonstrates how to **structure the mapping flow** and validate the business schema.
 
 ```java
 record RetryPolicy(int maxAttempts, int backoffMillis) {}
@@ -428,7 +428,7 @@ record CheckoutSettings(
 ) {
     @Override
     public String toString() {
-        // Không để toString() tự sinh của record làm lộ apiToken trong log.
+        // Prevent the record's auto-generated toString() from exposing apiToken in logs.
         return "CheckoutSettings[service=" + service + ", apiToken=<redacted>]";
     }
 }
@@ -436,7 +436,7 @@ record CheckoutSettings(
 static String requireString(Map<String, Object> data, String key) {
     Object value = data.get(key);
     if (!(value instanceof String text) || text.isBlank()) {
-        throw new IllegalArgumentException(key + " phải là chuỗi không rỗng");
+        throw new IllegalArgumentException(key + " must be a non-empty string");
     }
     return text;
 }
@@ -444,13 +444,13 @@ static String requireString(Map<String, Object> data, String key) {
 static double requireRate(Map<String, Object> data, String key) {
     Object value = data.get(key);
     if (!(value instanceof Number number)) {
-        throw new IllegalArgumentException(key + " phải là number");
+        throw new IllegalArgumentException(key + " must be a number");
     }
     double rate = number.doubleValue();
     if (!Double.isFinite(rate) || rate < 0.0 || rate > 1.0) {
-        throw new IllegalArgumentException(key + " phải nằm trong [0, 1]");
+        throw new IllegalArgumentException(key + " must be within [0, 1]");
     }
-    return rate; // double phù hợp tỷ lệ minh họa, không sử dụng cho số tiền.
+    return rate; // double is suitable for this illustrative rate, do not use for monetary amounts.
 }
 
 static CheckoutSettings mapCheckout(Map<String, Object> data) {
@@ -459,12 +459,12 @@ static CheckoutSettings mapCheckout(Map<String, Object> data) {
 
     Object flag = data.get("enabled");
     if (!(flag instanceof Boolean enabled)) {
-        throw new IllegalArgumentException("enabled phải là boolean");
+        throw new IllegalArgumentException("enabled must be a boolean");
     }
 
     int maxConnections = requireInt(data, "maxConnections");
     if (maxConnections <= 0) {
-        throw new IllegalArgumentException("maxConnections phải lớn hơn 0");
+        throw new IllegalArgumentException("maxConnections must be greater than 0");
     }
 
     Map<String, Object> retry =
@@ -472,12 +472,12 @@ static CheckoutSettings mapCheckout(Map<String, Object> data) {
     int maxAttempts = requireInt(retry, "maxAttempts");
     int backoffMillis = requireInt(retry, "backoffMillis");
     if (maxAttempts <= 0 || backoffMillis < 0) {
-        throw new IllegalArgumentException("retryPolicy có tham số không hợp lệ");
+        throw new IllegalArgumentException("retryPolicy has invalid parameters");
     }
 
     List<String> regions = requireStrings(data.get("regions"), "regions");
     if (regions.isEmpty()) {
-        throw new IllegalArgumentException("regions không được rỗng");
+        throw new IllegalArgumentException("regions must not be empty");
     }
 
     List<Map<String, Object>> rawTargets =
@@ -488,12 +488,12 @@ static CheckoutSettings mapCheckout(Map<String, Object> data) {
         String url = requireString(raw, "url");
         int weight = requireInt(raw, "weight");
         if (weight < 0 || weight > 100) {
-            throw new IllegalArgumentException("targets.weight ngoài phạm vi");
+            throw new IllegalArgumentException("targets.weight is out of range");
         }
         targets.add(new Target(id, url, weight));
     }
     if (targets.isEmpty()) {
-        throw new IllegalArgumentException("targets không được rỗng");
+        throw new IllegalArgumentException("targets must not be empty");
     }
 
     return new CheckoutSettings(
@@ -508,25 +508,25 @@ static CheckoutSettings mapCheckout(Map<String, Object> data) {
 }
 ```
 
-**Cách gọi từ thành phần tích hợp Vault:**
+**Calling from a Vault integration component:**
 
 ```java
 VaultResponse response = kv.get("checkout/runtime");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Thiếu cấu hình checkout");
+    throw new IllegalStateException("Missing checkout configuration");
 }
 
 CheckoutSettings settings = mapCheckout(response.getRequiredData());
-// Chỉ truyền settings đến thành phần thực sự cần; không log record chứa secret.
+// Pass settings only to components that actually need it; do not log records containing secrets.
 ```
 
-Khi triển khai thực tế, nên đặt các helper và `mapCheckout` trong cùng class/service hoặc utility thích hợp, thêm import Java cần dùng, và kiểm tra các ràng buộc nghiệp vụ khác: URL đúng giao thức, tổng trọng số các target, sự trùng lặp `id`, độ dài token, giới hạn số phần tử. Để tránh lưu cùng một secret ở nhiều nơi, chỉ giữ dữ liệu trong phạm vi cần thiết.
+In real projects, place the helpers and `mapCheckout` in the same class/service or an appropriate utility class, add the required Java imports, and validate additional business constraints: valid URL protocols, total target weight, duplicate `id` values, token length, and collection size limits. To avoid storing the same secret in multiple places, keep the data only within the required scope.
 
-Trong ví dụ, `samplingRate` là tỷ lệ kỹ thuật nên `double` được sử dụng. Nếu trường biểu diễn số tiền, tỷ giá tài chính hoặc dữ liệu cần chính xác đến từng chữ số, cần chọn `BigDecimal` cùng quy tắc JSON mapping phù hợp từ đầu.
+In the example, `samplingRate` is a technical ratio, so `double` is used. If a field represents monetary amounts, exchange rates, or data requiring digit-level precision, choose `BigDecimal` along with appropriate JSON mapping rules from the beginning.
 
-## 8. Khi nào ánh xạ thẳng vào DTO?
+## 8. When Should You Map Directly into a DTO?
 
-Với schema ổn định, bạn có thể để Spring Vault chuyển dữ liệu sang Java type ngay khi đọc, bằng overload `VaultKeyValueOperations.get(path, Class<T>)`:
+With a stable schema, you can have Spring Vault convert data into a Java type immediately upon reading by using the `VaultKeyValueOperations.get(path, Class<T>)` overload:
 
 ```java
 import org.springframework.vault.support.VaultResponseSupport;
@@ -535,63 +535,63 @@ VaultResponseSupport<CheckoutDto> response =
         kv.get("checkout/runtime", CheckoutDto.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Thiếu cấu hình checkout");
+    throw new IllegalStateException("Missing checkout configuration");
 }
 
 CheckoutDto dto = response.getRequiredData();
-// Vẫn cần kiểm tra dto và các đối tượng/list lồng nhau.
+// Still need to validate dto and nested objects/lists.
 ```
 
-Trong đoạn trên, `CheckoutDto` là kiểu dữ liệu do ứng dụng **tự định nghĩa** với các property tương ứng, chẳng hạn `RetryPolicyDto retryPolicy`, `List<String> regions` và `List<TargetDto> targets`. Các class DTO, constructor, accessor và quy tắc chuyển đổi phải tương thích với cơ chế ánh xạ được cấu hình cho phiên bản Spring Vault/Java đang dùng.
+In the snippet above, `CheckoutDto` is an application-**defined** data type with matching properties, such as `RetryPolicyDto retryPolicy`, `List<String> regions`, and `List<TargetDto> targets`. The DTO classes, constructors, accessors, and conversion rules must be compatible with the mapping mechanism configured for your Spring Vault/Java version.
 
-| Phương án | Khi phù hợp | Giới hạn cần nhớ |
+| Option | When Suitable | Limitations to Remember |
 |---|---|---|
-| `VaultResponse` + duyệt `Map` | Keys động, adapter tổng quát, phải kiểm tra schema tùy tình huống | Cần kiểm tra từng value và generic collection bằng runtime validation |
-| `VaultResponseSupport<CheckoutDto>` | Schema ổn định và có DTO rõ ràng | Mapping thành công chưa chứng minh các ràng buộc nghiệp vụ đã hợp lệ |
-| DTO lồng nhau và `List<TargetDto>` | Cấu trúc JSON nhiều cấp nhưng nhất quán | Phải xử lý trường thiếu, null, kiểu sai và tương thích bộ chuyển đổi |
-| `VaultVersionedKeyValueOperations` | Cần đọc/ghi phiên bản cụ thể trong KV v2 | Metadata phiên bản là phần riêng, không nhét vào DTO nghiệp vụ tùy tiện |
+| `VaultResponse` + traversing `Map` | Dynamic keys, generic adapters, scenario-dependent schema validation | Requires runtime validation of every value and generic collection |
+| `VaultResponseSupport<CheckoutDto>` | Stable schema with a clear DTO | Successful mapping does not prove business constraints are satisfied |
+| Nested DTOs and `List<TargetDto>` | Multi-level yet consistent JSON structure | Must handle missing fields, nulls, wrong types, and converter compatibility |
+| `VaultVersionedKeyValueOperations` | Need to read/write specific versions in KV v2 | Version metadata is separate; do not arbitrarily mix it into business DTOs |
 
-Chú ý rằng `List<TargetDto>` bên trong một DTO có thể được mô tả nhờ kiểu của **property**; điều này khác với việc cố ép một `Object` chưa kiểm tra thành `List<Map<String, Object>>`. Khi dữ liệu JSON thay đổi schema, nên quản lý phiên bản cấu hình và xử lý tương thích một cách có chủ đích.
+Note that `List<TargetDto>` inside a DTO can be described via the **property's type**; this differs from trying to cast an unvalidated `Object` directly into `List<Map<String, Object>>`. When JSON schemas evolve, manage configuration versioning and compatibility deliberately.
 
-## 9. Xử lý lỗi và kiểm thử ánh xạ
+## 9. Error Handling and Mapping Tests
 
-Lỗi ánh xạ không phải lúc nào cũng là lỗi Vault. Cần tách ba lớp vấn đề:
+A mapping failure is not always a Vault failure. Separate three issue categories:
 
-1. **Lỗi truy cập:** workload xác thực thất bại, policy từ chối, network/TLS không hoạt động, endpoint trả lỗi; xử lý theo trạng thái truy cập hoặc exception thích hợp của Spring Vault.
-2. **Không có dữ liệu:** `get(...)` trả `null`, hoặc `response.getData()` không có giá trị; báo rõ thiếu secret bắt buộc.
-3. **Dữ liệu sai schema:** JSON hợp lệ nhưng loại giá trị, cấu trúc lồng nhau hoặc ràng buộc nghiệp vụ sai; báo tên trường và lý do, không xuất giá trị bí mật.
+1. **Access errors:** workload authentication failure, policy denial, network/TLS outage, or endpoint error; handle via access status or the appropriate Spring Vault exception.
+2. **Missing data:** `get(...)` returns `null`, or `response.getData()` has no value; report clearly that a required secret is missing.
+3. **Schema mismatch:** valid JSON, but wrong value type, nested structure, or business constraint; report the field name and reason without exposing secret values.
 
-Không được coi HTTP 403 là `Map` rỗng, tự thay bằng token mặc định hoặc bỏ qua lỗi deserialize để ứng dụng tiếp tục hoạt động với cấu hình không an toàn.
+Never treat HTTP 403 as an empty `Map`, substitute a default token, or swallow deserialization errors so the application continues running with an insecure configuration.
 
-Một bảng kiểm thử có thể dùng cho hàm `mapCheckout(...)` mà không cần gọi Vault thật:
+A test matrix you can use for `mapCheckout(...)` without calling a live Vault instance:
 
-| Biến thể input | Kết quả mong đợi |
+| Input Variant | Expected Result |
 |---|---|
-| Mọi trường đúng kiểu, `regions` và `targets` hợp lệ | Trả về `CheckoutSettings` với các giá trị chính xác |
-| `retryPolicy` đổi thành chuỗi `"3"` | Từ chối: `retryPolicy` phải là object |
-| `retryPolicy.maxAttempts` bằng `3.8` | Từ chối vì không phải số nguyên |
-| `maxConnections` vượt giới hạn `int` | Từ chối, không âm thầm tràn số |
-| `regions` có phần tử `17` hoặc `null` | Từ chối tại đúng chỉ số mảng |
-| `targets` chứa chuỗi thay cho object | Từ chối tại đúng chỉ số phần tử |
-| `apiToken` bị thiếu hoặc null | Từ chối mà không in toàn bộ Map |
-| `enabled` bằng chuỗi `"false"` | Từ chối: không phải Boolean |
-| `regions` là `[]` | Từ chối theo ràng buộc nghiệp vụ ví dụ |
-| `description` bị thiếu hoặc null | Tùy hợp đồng dữ liệu: có thể chấp nhận vì trường tùy chọn |
+| All fields have valid types; `regions` and `targets` are valid | Returns `CheckoutSettings` with exact values |
+| `retryPolicy` changed to string `"3"` | Rejected: `retryPolicy` must be an object |
+| `retryPolicy.maxAttempts` equals `3.8` | Rejected because it is not an integer |
+| `maxConnections` exceeds `int` bounds | Rejected without silent overflow |
+| `regions` contains `17` or `null` | Rejected at the exact array index |
+| `targets` contains a string instead of an object | Rejected at the exact element index |
+| `apiToken` is missing or null | Rejected without printing the whole Map |
+| `enabled` equals string `"false"` | Rejected: not a Boolean |
+| `regions` is `[]` | Rejected per the example business constraint |
+| `description` is missing or null | Depends on the data contract: acceptable if the field is optional |
 
-Tách riêng hàm ánh xạ thuần Java khỏi hàm gọi Vault giúp kiểm thử dữ liệu lồng nhau mà không cần thông tin đăng nhập hoặc Vault server cho mọi ca. Với kiểm thử tích hợp, có thể chạy Vault trong môi trường cô lập để xác minh mount KV v2, policy và đường dẫn thật; dùng secrets giả, không hardcode credentials dùng trong sản xuất.
+Separating pure-Java mapping functions from Vault call sites makes it easy to unit-test nested data without credentials or a Vault server for every case. For integration tests, run Vault in an isolated environment to verify real KV v2 mounts, policies, and paths; use dummy secrets and never hardcode production credentials.
 
-### Nguyên tắc an toàn khi quan sát lỗi
+### Safety Rules When Observing Errors
 
-- **Không** log `Map`, DTO, `VaultResponse` hay `List` nếu có khả năng chứa token, password hoặc private key. `record.toString()` cũng có thể in toàn bộ các trường nếu không được xử lý.
-- Thông báo lỗi validator chỉ cần nêu tên path trong schema, kiểu mong đợi và điều kiện bị vi phạm. Hạn chế ghi tên mount/path nhạy cảm ra log công khai.
-- Nếu dữ liệu được xoay vòng, cache/DTO cũ trong JVM có thể vẫn chứa giá trị trước đó; việc đọc đúng kiểu JSON không tự động quản lý rotation hay lease.
-- Nếu một endpoint cung cấp credentials động, thông tin token/lease thuộc vòng đời xác thực và secrets; không tự đưa `lease_id` vào object nghiệp vụ hoặc nhầm nó với phần tử của `data`.
+- **Do not** log a `Map`, DTO, `VaultResponse`, or `List` if it could contain tokens, passwords, or private keys. A `record.toString()` can also print every field if not overridden.
+- Validator error messages only need to state the schema path, expected type, and violated condition. Avoid writing sensitive mount/path names to public logs.
+- If data is rotated, cached values or old DTOs in the JVM may still hold previous values; parsing JSON types correctly does not automatically manage rotation or leases.
+- If an endpoint issues dynamic credentials, token/lease information belongs to the authentication and secret lifecycle; do not fold `lease_id` into business objects or confuse it with fields inside `data`.
 
-## 10. Thực hành tự kiểm tra
+## 10. Self-Check Practice
 
-### Bài tập 1 — Map hai cấp
+### Exercise 1 — Two-Level Map
 
-Đọc JSON sau thành `Map<String, Object>` rồi viết hàm lấy `connection.pool.maxSize` dưới dạng số nguyên dương, đồng thời báo lỗi khi `pool` bị đổi thành array:
+Parse the following JSON into `Map<String, Object>` and write a function that extracts `connection.pool.maxSize` as a positive integer while failing if `pool` is changed into an array:
 
 ```json
 {
@@ -604,11 +604,11 @@ Tách riêng hàm ánh xạ thuần Java khỏi hàm gọi Vault giúp kiểm th
 }
 ```
 
-**Gợi ý:** Dùng `requireObject` lần lượt cho `connection` và `pool`, sau đó `requireInt` cho `maxSize`. Mỗi bước kiểm tra đúng một cấu trúc.
+**Hint:** Call `requireObject` sequentially for `connection` and `pool`, then `requireInt` for `maxSize`. Each step validates a single structural layer.
 
-### Bài tập 2 — Collection lồng nhau
+### Exercise 2 — Nested Collections
 
-Cho object:
+Given the object:
 
 ```json
 {
@@ -619,26 +619,26 @@ Cho object:
 }
 ```
 
-Viết hàm tạo `List<Server>` với `Server(String host, List<Integer> ports)`. Phải kiểm tra từng `ports[i]` là số nguyên từ 1 đến 65535, và danh sách `servers` không rỗng. Thử dữ liệu `"ports": [8080, "8443"]` để kiểm tra lỗi kiểu.
+Write a function that constructs `List<Server>` with `Server(String host, List<Integer> ports)`. Validate that each `ports[i]` is an integer between 1 and 65535, and that `servers` is non-empty. Test with `"ports": [8080, "8443"]` to verify type error handling.
 
-### Bài tập 3 — Nhận diện lớp `data` trong KV v2
+### Exercise 3 — Identifying the `data` Layer in KV v2
 
-Một lập trình viên dùng `vaultOperations.read("secret/data/checkout/runtime")`, sau đó đọc `response.getData().get("retryPolicy")` và nhận `null`. Hãy giải thích vì sao. Nêu hai cách giải quyết, và cho biết cách nào giúp tránh viết logic bóc lớp `data` của KV v2 bằng tay.
+A developer calls `vaultOperations.read("secret/data/checkout/runtime")`, then reads `response.getData().get("retryPolicy")` and gets `null`. Explain why. State two ways to fix this, and indicate which approach avoids manually unwrapping KV v2's `data` layer.
 
-**Đáp án định hướng:** Khi gọi endpoint KV v2 trực tiếp, `response.getData()` chứa `data` và `metadata` của engine. `retryPolicy` nằm trong `response.getData().get("data")` và cần kiểm tra kiểu trước khi đọc tiếp. Cách thứ hai là dùng `vaultOperations.opsForKeyValue("secret", KV_2).get("checkout/runtime")` để lấy trực tiếp phần dữ liệu nghiệp vụ.
+**Suggested Answer:** When calling the KV v2 endpoint directly, `response.getData()` contains the engine's `data` and `metadata` fields. `retryPolicy` lives inside `response.getData().get("data")` and must be type-checked before further reading. The second approach is using `vaultOperations.opsForKeyValue("secret", KV_2).get("checkout/runtime")` to retrieve the business data directly.
 
-## 11. Tổng kết
+## 11. Summary
 
-- JSON object thường tương ứng `Map`, JSON array thường tương ứng `List`, nhưng mỗi value vẫn cần được xác minh trước khi sử dụng.
-- Kiểm tra nested object bằng `instanceof Map<?, ?>`; kiểm tra collection bằng `List<?>` và duyệt từng phần tử, thay vì dựa vào ép kiểu generic unchecked.
-- Số JSON không mang sẵn kiểu `Integer` hoặc `Double` cố định; phải kiểm tra tính nguyên, phạm vi và độ chính xác theo nghiệp vụ.
-- `null`, thiếu key, chuỗi rỗng và array rỗng có ý nghĩa khác nhau; cần một schema rõ ràng cho từng trường.
-- KV v2 có lớp `data` do engine tạo ra khi gọi endpoint trực tiếp. `VaultKeyValueOperations` giúp đọc theo đường dẫn logic và giảm sai sót bóc lớp phản hồi.
-- Chuyển sang DTO có kiểu giúp code ứng dụng rõ hơn, nhưng không thay thế validation, xử lý quyền truy cập, bảo vệ secrets và quản lý vòng đời token/lease.
+- JSON objects typically map to `Map` and JSON arrays typically map to `List`, but each value must still be verified before use.
+- Validate nested objects with `instanceof Map<?, ?>`; validate collections with `List<?>` and element-by-element inspection rather than unchecked generic casts.
+- JSON numbers do not carry a fixed `Integer` or `Double` type; check integrality, range, and precision according to business rules.
+- `null`, missing keys, empty strings, and empty arrays carry distinct meanings; define a clear schema for each field.
+- KV v2 introduces an engine-generated `data` layer when calling endpoints directly. `VaultKeyValueOperations` reads by logical path and reduces unwrapping mistakes.
+- Mapping to typed DTOs makes application code clearer, but it does not replace validation, access error handling, secret protection, or token/lease lifecycle management.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): thao tác KV v1, KV v2 và API dữ liệu có phiên bản.
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): đọc dữ liệu KV dạng `VaultResponse` hoặc ánh xạ có kiểu.
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): lớp phản hồi và phần dữ liệu có kiểu.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): cấu trúc `data` và `metadata` của KV v2.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1, KV v2, and versioned data operations.
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): reading KV data as `VaultResponse` or via typed mapping.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): response wrapper and typed data payload.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data` and `metadata` structure of KV v2.

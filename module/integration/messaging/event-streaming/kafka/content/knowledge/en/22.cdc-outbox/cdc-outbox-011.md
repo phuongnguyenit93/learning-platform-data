@@ -1,24 +1,24 @@
-# Khôi phục connector và phát hiện khoảng trống dữ liệu nguồn
+# Connector Recovery and Detecting Source Data Gaps
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-CDC (Change Data Capture) đọc thay đổi từ transaction log của database rồi chuyển chúng thành record Kafka. Outbox pattern ghi event nghiệp vụ vào database cùng transaction với dữ liệu gốc, sau đó connector phát event sang Kafka. Khi worker, task, database hoặc Kafka gặp sự cố, việc khởi động lại connector chỉ an toàn nếu trạng thái offset và transaction log nguồn vẫn còn hợp lệ. Ngoài khôi phục, hệ thống cần phát hiện được event bị thiếu, bị lặp hoặc bị trễ để không nhầm một connector đang `RUNNING` với một luồng dữ liệu đầy đủ.
+CDC (Change Data Capture) reads changes from a database transaction log and converts them into Kafka records. The outbox pattern persists business events into the database in the same transaction as the underlying data, after which a connector emits those events to Kafka. When a worker, task, database, or Kafka experiences an outage, restarting the connector is only safe if saved offset state and source transaction logs remain valid. Beyond recovery, the system must detect missing, duplicate, or delayed events so an operator does not mistake a `RUNNING` connector for a complete data stream.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt worker restart, task restart, connector restart và khôi phục source offset.
-- Giải thích quan hệ giữa source database log, Connect offset topic và Kafka output topic.
-- Chẩn đoán connector dừng do worker, task, database log retention, schema hoặc quyền truy cập.
-- Khôi phục connector từ offset đã lưu mà không xóa trạng thái một cách tùy tiện.
-- Chọn giữa resume, snapshot, backfill hoặc tạo pipeline mới khi source log không còn vị trí cần đọc.
-- Thiết kế outbox event ID và aggregate sequence để phát hiện duplicate và gap.
-- Theo dõi heartbeat, source position, lag, replication slot/binlog retention và task status.
-- Đối soát dữ liệu nguồn với Kafka bằng event ID, sequence, count và checksum.
-- Xây dựng runbook recovery, replay và kiểm thử failure scenario.
+- Distinguish worker restarts, task restarts, connector restarts, and source offset recovery.
+- Explain the relationship between source database logs, the Connect offset topic, and Kafka output topics.
+- Diagnose connector failures caused by workers, tasks, database log retention, schemas, or permissions.
+- Recover connectors from saved offsets without arbitrarily deleting state.
+- Choose among resuming, snapshotting, backfilling, or creating a new pipeline when source logs no longer retain the required position.
+- Design outbox event IDs and aggregate sequences to detect duplicates and gaps.
+- Monitor heartbeats, source positions, lag, replication slot/binlog retention, and task status.
+- Reconcile source data against Kafka using event IDs, sequences, counts, and checksums.
+- Build recovery and replay runbooks and test failure scenarios.
 
-## 1. Luồng CDC và các loại trạng thái cần khôi phục
+## 1. CDC Flow and State Types Requiring Recovery
 
-Một source connector đọc thay đổi từ database và ghi chúng vào Kafka. Với CDC dựa trên transaction log, luồng tổng quát như sau:
+A source connector reads changes from a database and writes them to Kafka. With transaction-log-based CDC, the general flow is:
 
 ```text
 Database transaction
@@ -30,7 +30,7 @@ Transaction log (WAL / binlog / redo log / ...)
 Source connector task
         |
         +----> Connect source offset
-        |          (vị trí đã đọc trong nguồn)
+        |          (position read in source)
         v
 Kafka producer
         |
@@ -41,112 +41,112 @@ Kafka topic
 Downstream consumer / projection / warehouse
 ```
 
-Connector không đơn giản đọc lại bảng từ đầu mỗi khi restart. Nó cần biết vị trí đã xử lý trong nguồn để tiếp tục. Với distributed Kafka Connect, source offset thường được lưu trong internal offset topic. Connector cụ thể có thể lưu vị trí như binlog file/position, GTID, PostgreSQL LSN, SCN hoặc một cấu trúc riêng.
+The connector does not simply re-scan tables from scratch on every restart. It needs to know where it left off in the source to resume. In distributed Kafka Connect, source offsets are typically stored in an internal offset topic. Specific connectors may persist positions like binlog file/position, GTID, PostgreSQL LSN, SCN, or a custom structure.
 
-### 1.1. Phân biệt ba loại offset
+### 1.1. Distinguishing Three Types of Offsets
 
-| Trạng thái | Nơi lưu | Ý nghĩa |
+| State | Stored in | Meaning |
 |---|---|---|
-| Source connector offset | Connect offset storage (distributed mode thường là internal offset topic) | Vị trí connector đã đọc/ghi nhận trong hệ thống nguồn |
-| Kafka topic offset | Metadata của từng partition Kafka | Vị trí record đã được append trong topic đích |
-| Consumer group offset | Kafka `__consumer_offsets` | Vị trí consumer group đã commit khi đọc topic |
+| Source connector offset | Connect offset storage (distributed mode typically uses an internal offset topic) | Position the connector read/recorded in the source system |
+| Kafka topic offset | Metadata of each Kafka partition | Position where records were appended in the target topic |
+| Consumer group offset | Kafka `__consumer_offsets` | Position committed by a consumer group reading the topic |
 
-Ba loại offset phục vụ ba nhiệm vụ khác nhau. Reset consumer group offset không làm source connector đọc lại transaction log database. Xóa source connector offset cũng không xóa record đã ghi trong Kafka. Xóa Kafka topic không tự đưa source connector về đầu log nguồn.
+These three offsets serve three distinct roles. Resetting a consumer group offset does not make a source connector re-read the database transaction log. Deleting a source connector offset does not erase records already written to Kafka. Deleting a Kafka topic does not automatically rewind the source connector to the beginning of the source log.
 
-### 1.2. Các trạng thái liên quan đến recovery
+### 1.2. States Involved in Recovery
 
-Khi điều tra, cần xem đồng thời:
+During an investigation, examine simultaneously:
 
-- **Database log:** WAL/binlog/redo log còn chứa vị trí mà connector cần đọc không?
-- **Source offset:** Connect đang lưu vị trí nguồn nào cho connector?
-- **Connector/task state:** task đang `RUNNING`, `FAILED`, `PAUSED` hay chưa được phân công?
-- **Kafka output:** record cuối cùng được ghi đến partition nào, offset nào, event ID/sequence nào?
-- **Consumer state:** consumer downstream có lag hoặc đã commit đến đâu?
-- **Schema/metadata:** connector còn giải mã được schema và transaction metadata không?
+- **Database log:** does WAL/binlog/redo log still contain the position the connector needs to read?
+- **Source offset:** what source position is Connect persisting for the connector?
+- **Connector/task state:** is the task `RUNNING`, `FAILED`, `PAUSED`, or unassigned?
+- **Kafka output:** what are the latest partition, offset, event ID, and sequence written?
+- **Consumer state:** do downstream consumers have lag, and how far have they committed?
+- **Schema/metadata:** can the connector still decode schemas and transaction metadata?
 
-Một connector `RUNNING` chỉ cho biết task đang chạy theo trạng thái framework. Điều đó không chứng minh mọi thay đổi nguồn đều đã được capture, topic đích chưa mất dữ liệu hoặc consumer downstream đã xử lý hết.
+A `RUNNING` connector only indicates the task is active according to the framework. It does not prove every source change was captured, the target topic lost no data, or downstream consumers processed everything.
 
-## 2. Connector, task và worker khác nhau như thế nào khi restart?
+## 2. How Do Connector, Task, and Worker Differ on Restart?
 
-### 2.1. Worker restart
+### 2.1. Worker Restart
 
-Worker là process Kafka Connect. Khi worker dừng, distributed Connect có thể phân phối task sang worker còn hoạt động. Connector config và source offset được lưu trong Kafka internal topics nên worker mới có thể tiếp tục theo trạng thái đã lưu.
+A worker is a Kafka Connect process. When a worker stops, distributed Connect can reassign tasks to remaining active workers. Connector configs and source offsets reside in Kafka internal topics, allowing another worker to resume from saved state.
 
-Điều kiện để failover hoạt động:
+Conditions for failover to work:
 
-- Các worker còn lại cùng Connect cluster và dùng cùng `group.id`.
-- Internal config/offset/status topics còn khả dụng.
-- Plugin và dependency của connector có trên worker nhận task.
-- Worker mới truy cập được database, Kafka và secret cần thiết.
-- Source log vẫn giữ vị trí mà connector cần tiếp tục.
+- Remaining workers belong to the same Connect cluster and share `group.id`.
+- Internal config/offset/status topics remain available.
+- Connector plugins and dependencies are installed on the worker receiving the task.
+- The new worker can reach the database, Kafka, and required secrets.
+- The source log still retains the position from which the connector needs to resume.
 
-Worker restart thường không đòi hỏi reset source offset. Tuy nhiên, task có thể được khởi chạy lại và phát lại một số record quanh ranh giới offset cuối cùng đã lưu; downstream nên xử lý duplicate an toàn.
+Worker restarts usually do not require resetting source offsets. However, the task may restart and re-emit a few records around the last saved offset boundary; downstream must handle duplicates safely.
 
-### 2.2. Task restart
+### 2.2. Task Restart
 
-Task là đơn vị thực thi công việc của connector. Một task có thể fail do lỗi tạm thời, kết nối database, lỗi dữ liệu, schema hoặc bug plugin. Restart task thường giữ connector config và source offset đã lưu.
+A task is the connector's unit of execution. A task can fail due to transient errors, database connectivity issues, bad data, schema problems, or plugin bugs. Restarting a task generally preserves the connector config and saved source offsets.
 
-Nếu lỗi là tạm thời, restart task có thể đủ. Nếu lỗi do source log đã bị purge, credential hết hạn hoặc schema không tương thích, restart lặp lại sẽ không giải quyết nguyên nhân.
+If the error was transient, restarting the task may suffice. If the root cause is a purged source log, expired credentials, or an incompatible schema, repeated restarts will not fix it.
 
-### 2.3. Connector restart
+### 2.3. Connector Restart
 
-Restart connector làm các task của connector được dừng và khởi động lại theo vòng đời Connect. Có thể dùng khi connector cần nạp lại cấu hình hoặc phục hồi sau lỗi ở cấp connector.
+Restarting a connector stops and starts the connector's tasks under Connect's lifecycle. Use it when a connector needs to reload config or recover from connector-level errors.
 
-Restart không đồng nghĩa reset offset. Nếu source offset còn hợp lệ, connector thường tiếp tục từ vị trí đã lưu. Nếu offset không còn hợp lệ trong source log, connector có thể fail khi khởi động lại.
+Restarting does not mean resetting offsets. If the source offset remains valid, the connector typically resumes from its saved position. If the offset is no longer valid in the source log, the connector may fail on startup.
 
-### 2.4. Pause và resume
+### 2.4. Pause and Resume
 
-Pause tạm dừng connector theo API Connect nhưng giữ cấu hình và offset. Resume cho phép connector chạy lại. Pause có thể hữu ích trước khi thay đổi nguồn/đích hoặc diễn tập maintenance, nhưng không nên dùng như cơ chế backup offset.
+Pausing halts the connector via the Connect API while keeping configs and offsets intact. Resuming lets the connector continue. Pausing is useful before source/target maintenance or planned exercises, but should not be treated as an offset backup mechanism.
 
-### 2.5. Reset source offset
+### 2.5. Resetting Source Offsets
 
-Reset/alter source offset thay đổi vị trí connector sẽ đọc trong nguồn. Đây là thao tác có ảnh hưởng trực tiếp đến dữ liệu:
+Resetting/altering source offsets changes where the connector reads from the source. This operation directly impacts data:
 
-- Đặt offset cũ hơn có thể phát lại dữ liệu và tạo duplicate.
-- Đặt offset mới hơn có thể bỏ qua thay đổi nguồn và tạo gap.
-- Xóa offset có thể khiến connector khởi tạo lại hoặc chạy snapshot tùy connector/configuration.
+- Setting an older offset can replay data and produce duplicates.
+- Setting a newer offset can skip source changes and create gaps.
+- Deleting offsets can cause the connector to reinitialize or run a snapshot depending on connector/configuration.
 
-Chỉ reset sau khi đã xác định vị trí nguồn, phạm vi dữ liệu cần phục hồi và cách xử lý duplicate. Không dùng reset offset như thao tác restart thông thường.
+Only reset after determining the exact source position, affected data range, and duplicate-handling strategy. Never use an offset reset as a routine restart.
 
-## 3. Source offset trong distributed Kafka Connect
+## 3. Source Offsets in Distributed Kafka Connect
 
-### 3.1. Offset topic
+### 3.1. Offset Topic
 
-Distributed Connect lưu source offsets trong topic được cấu hình bởi `offset.storage.topic`, thường có cleanup policy compact. Offset được lưu theo key/partition source do connector định nghĩa.
+Distributed Connect persists source offsets in the topic configured by `offset.storage.topic`, typically with a `compact` cleanup policy. Offsets are keyed by source partition structures defined by the connector.
 
-Worker sử dụng offset này khi task khởi động lại để tiếp tục đọc từ vị trí đã ghi nhận. Không đọc, chỉnh sửa hoặc xóa record trong internal offset topic bằng consumer/producer ứng dụng thông thường.
+Workers read this offset when a task starts to resume from the recorded position. Never read, edit, or delete records in the internal offset topic using regular application consumers/producers.
 
-### 3.2. Connector identity và offset key
+### 3.2. Connector Identity and Offset Keys
 
-Offset được gắn với danh tính connector và cấu trúc source partition do connector cung cấp. Đổi tên connector, thay source identity, đổi cấu hình định danh hoặc chuyển offset storage có thể làm Connect không tìm thấy offset cũ như mong đợi.
+Offsets are bound to connector identity and the source partition structure emitted by the connector. Renaming the connector, changing source identity, modifying identification settings, or switching offset storage can prevent Connect from finding previous offsets as expected.
 
-Với Debezium, một số cấu hình định danh như `topic.prefix`, logical server identity, replication slot hoặc server ID có thể ảnh hưởng đến topic, vị trí và cách connector đọc nguồn. Ý nghĩa chính xác phụ thuộc database connector và phiên bản Debezium.
+With Debezium, identity settings such as `topic.prefix`, logical server identity, replication slot, or server ID can affect topics, positions, and how the connector reads the source. Exact semantics depend on the database connector and Debezium version.
 
-Không đổi connector name, topic prefix, database identity, slot hoặc offset storage trong cùng một lần release nếu chưa hiểu cách connector ánh xạ source partition/offset. Hãy kiểm tra tài liệu connector và thử trên môi trường staging.
+Never change connector name, topic prefix, database identity, slot, or offset storage in the same release without understanding how the connector maps source partitions/offsets. Consult connector docs and test in staging.
 
-### 3.3. Source offset không phải bằng chứng duy nhất rằng record đã đến đích
+### 3.3. Source Offsets Are Not Sole Proof of Delivery
 
-Offset thường được ghi nhận theo cơ chế source task và Connect framework. Tùy connector, batch, flush interval và thời điểm crash, một số record có thể được phát lại. Đối với connector có bảo đảm khác nhau, hãy đọc tài liệu cụ thể; không giả định mọi source connector đều exactly-once end-to-end.
+Offsets are typically persisted per source task and Connect framework mechanics. Depending on the connector, batching, flush intervals, and crash timing, some records may be re-emitted. For connectors with differing guarantees, read their specific documentation; do not assume every source connector is end-to-end exactly-once.
 
-Thiết kế downstream theo hướng chịu được duplicate bằng event ID hoặc khóa nghiệp vụ ổn định. Nếu cần kiểm chứng đầy đủ, đối chiếu source event với record Kafka thay vì chỉ nhìn offset topic.
+Design downstream to tolerate duplicates via event IDs or stable business keys. For complete verification, reconcile source events against Kafka records rather than inspecting the offset topic alone.
 
-## 4. Điều kiện để resume từ transaction log nguồn
+## 4. Conditions to Resume from the Source Transaction Log
 
-### 4.1. Log retention phải còn đủ
+### 4.1. Log Retention Must Be Sufficient
 
-Source connector dựa trên transaction log chỉ có thể tiếp tục nếu database còn giữ vị trí log cần đọc. Ví dụ:
+Transaction-log-based source connectors can only resume if the database still retains the required log position. For example:
 
-- MySQL/MariaDB: binlog file/position hoặc GTID cần còn trong binary log.
-- PostgreSQL: WAL cần còn khả dụng cho replication slot/connector.
-- SQL Server, Oracle và database khác: cơ chế log/CDC retention tương ứng phải còn dữ liệu cần capture.
+- MySQL/MariaDB: binlog file/position or GTID must still exist in binary logs.
+- PostgreSQL: WAL must remain available to the replication slot/connector.
+- SQL Server, Oracle, and others: corresponding log/CDC retention mechanisms must still hold the data to capture.
 
-Nếu database đã xóa log cũ hơn source offset của connector, task không thể đơn giản resume tại vị trí đã mất. Connector có thể báo lỗi về log position không tồn tại, WAL/slot invalid hoặc binlog purged.
+If the database purges logs older than the connector's source offset, the task cannot simply resume at the lost position. The connector may raise errors about missing log positions, invalidated WAL/slots, or purged binlogs.
 
-### 4.2. Theo dõi replication slot và WAL trên PostgreSQL
+### 4.2. Monitoring Replication Slots and WAL on PostgreSQL
 
-Với PostgreSQL logical decoding, replication slot giữ vị trí WAL cần thiết cho consumer. Nếu slot còn hợp lệ và database giữ WAL, connector có thể tiếp tục từ LSN đã xác nhận. Tuy nhiên, slot inactive lâu có thể làm WAL tích tụ và chiếm dung lượng đĩa.
+With PostgreSQL logical decoding, a replication slot retains WAL required for the consumer. If the slot stays valid and the database keeps WAL, the connector can resume from `confirmed_flush_lsn`. However, an inactive slot kept down for long periods can accumulate WAL and consume disk space.
 
-Kiểm tra slot bằng truy vấn phù hợp với phiên bản PostgreSQL:
+Inspect slots using a query matching your PostgreSQL version:
 
 ```sql
 SELECT
@@ -162,46 +162,46 @@ SELECT
 FROM pg_replication_slots;
 ```
 
-Các cột như `wal_status` và `safe_wal_size` phụ thuộc phiên bản PostgreSQL. Nếu phiên bản không có cột đó, bỏ chúng khỏi truy vấn và dùng view/documentation đúng version.
+Columns like `wal_status` and `safe_wal_size` depend on PostgreSQL version. If your version lacks them, omit them from the query and consult version-appropriate views/documentation.
 
-Các điểm cần theo dõi:
+Monitor:
 
-- Slot có tồn tại và đúng tên connector cấu hình không?
-- Slot có đang active khi connector chạy không?
-- `confirmed_flush_lsn` có tiến lên theo thời gian không?
-- WAL giữ lại có tăng quá mức và gây áp lực disk không?
-- Slot có bị invalidated do giới hạn WAL retention hoặc thao tác quản trị không?
+- Does the slot exist with the exact name configured in the connector?
+- Is the slot active while the connector runs?
+- Does `confirmed_flush_lsn` advance over time?
+- Is retained WAL growing excessively and pressuring disk?
+- Has the slot been invalidated due to WAL retention limits or admin actions?
 
-Không tự ý drop/recreate replication slot đang được connector sử dụng. Việc đó có thể làm mất vị trí CDC và buộc phải snapshot/backfill lại.
+Never casually drop/recreate a replication slot used by a connector. Doing so can lose the CDC position and force a full re-snapshot/backfill.
 
-### 4.3. Theo dõi MySQL binlog
+### 4.3. Monitoring MySQL Binlogs
 
-Với MySQL, connector cần đọc binlog từ file/position hoặc GTID. Nếu binlog đã bị purge trước khi connector tiếp tục, vị trí nguồn không còn hợp lệ.
+With MySQL, the connector needs to read binlogs from a file/position or GTID. If binlogs are purged before the connector resumes, the source position becomes invalid.
 
-Kiểm tra trạng thái log bằng câu lệnh phù hợp với version:
+Check log status with version-appropriate statements:
 
 ```sql
 SHOW BINARY LOGS;
 SHOW MASTER STATUS;
 ```
 
-Ở các phiên bản MySQL mới, tên lệnh/metadata có thể thay đổi, ví dụ dùng `SHOW BINARY LOG STATUS`; hãy dùng cú pháp của phiên bản đang chạy.
+In newer MySQL versions, statement names/metadata may change, such as `SHOW BINARY LOG STATUS`; use the syntax of the running version.
 
-Kiểm tra:
+Check:
 
-- Binlog hiện tại và danh sách file còn giữ.
-- GTID set của database và vị trí connector đã lưu.
+- Current binlog and list of retained files.
+- Database GTID set and connector's saved position.
 - Binary log expiration/purge policy.
-- Dung lượng disk và tốc độ phát sinh log.
-- Connector có quyền đọc binlog và metadata cần thiết không.
+- Disk capacity and log generation rate.
+- Whether the connector has permissions to read binlogs and required metadata.
 
-Đặt binlog retention dài hơn thời gian sự cố tối đa dự kiến cộng thời gian phát hiện, xử lý và phục hồi. Retention quá ngắn có thể khiến connector không thể bắt kịp sau một outage dài.
+Set binlog retention longer than the maximum expected outage plus detection, triage, and recovery time. Too-short retention can prevent the connector from catching up after a lengthy outage.
 
-### 4.4. Tính retention headroom
+### 4.4. Calculating Retention Headroom
 
-Ví dụ nếu hệ thống tạo 20 GB binlog/WAL mỗi ngày và muốn chịu được outage 3 ngày, lượng log tối thiểu cần giữ đã vượt 60 GB, chưa tính burst, transaction lớn và khoảng dự phòng. Hãy dùng tốc độ log thực tế ở tải đỉnh, không chỉ trung bình ngày.
+For example, if a system generates 20 GB of binlog/WAL per day and must survive a 3-day outage, minimum retained logs exceed 60 GB—even before bursts, large transactions, and safety buffers. Use peak log rates, not just daily averages.
 
-Một ước lượng vận hành:
+An operational estimate:
 
 ```text
 required_log_capacity
@@ -210,202 +210,202 @@ required_log_capacity
      * safety_factor
 ```
 
-`safety_factor` cần được chọn theo biến động workload, dung lượng disk và SLA. Đây là ước lượng lập kế hoạch, không thay thế kiểm tra retention policy thực tế của database.
+Choose `safety_factor` based on workload volatility, disk capacity, and SLAs. This is a planning estimate, not a substitute for verifying actual database retention policies.
 
-## 5. Chẩn đoán connector sau sự cố
+## 5. Diagnosing a Connector After an Incident
 
-Trước khi restart hoặc reset, thu thập trạng thái để biết connector đang dừng ở lớp nào.
+Before restarting or resetting, gather state to determine which layer failed.
 
-### 5.1. Kiểm tra connector và task status
+### 5.1. Check Connector and Task Status
 
 ```bash
 curl http://connect-1.internal:8083/connectors
 curl http://connect-1.internal:8083/connectors/orders-cdc/status
 ```
 
-Xem:
+Inspect:
 
 - Connector state.
-- Task ID, state và worker đang chạy.
-- Error trace nếu task ở `FAILED`.
-- Worker nào đang nhận task.
-- Thời điểm task restart gần nhất.
+- Task ID, state, and assigned worker.
+- Error stack trace if a task is `FAILED`.
+- Which worker holds the task.
+- Timestamp of the most recent task restart.
 
-Không chỉ kiểm tra connector state. Connector có thể được đăng ký nhưng task fail; cũng có thể connector ở trạng thái pause theo chủ đích.
+Do not inspect only the connector state. A connector can remain registered while its task fails; or the connector might be intentionally paused.
 
-### 5.2. Đọc connector config và source offset
+### 5.2. Read Connector Config and Source Offsets
 
 ```bash
 curl http://connect-1.internal:8083/connectors/orders-cdc/config
 curl http://connect-1.internal:8083/connectors/orders-cdc/offsets
 ```
 
-Endpoint đọc source offsets có trong các phiên bản Kafka Connect hỗ trợ offset management REST API. Kiểm tra REST API của version thực tế. Offset response thường mang cấu trúc riêng do connector định nghĩa; không tự diễn giải một trường thành LSN/binlog position nếu chưa biết format.
+The source offsets endpoint exists in Kafka Connect versions supporting the offset management REST API. Check your runtime's REST API version. Offset responses follow connector-defined structures; do not interpret a field as an LSN/binlog position without knowing the format.
 
-Lưu bản config đã che secret, source offset response và status trước khi thực hiện thao tác thay đổi. Đây là dữ liệu cần để so sánh sau recovery.
+Save a secret-redacted config, the source offset response, and status before making changes. You will need this baseline to compare after recovery.
 
-### 5.3. Kiểm tra worker log
+### 5.3. Inspect Worker Logs
 
-Tìm các lỗi:
+Look for errors such as:
 
-- Không kết nối được database hoặc Kafka.
-- Authentication/authorization failure.
-- Source log position không tồn tại hoặc đã bị purge.
-- Replication slot không tồn tại, inactive hoặc invalid.
-- Binlog/GTID không hợp lệ.
-- Schema change hoặc converter/deserializer failure.
-- Plugin class/dependency không nạp được.
-- Task bị timeout, rebalance hoặc worker bị OOM.
-- Offset commit/flush failure.
+- Inability to connect to the database or Kafka.
+- Authentication/authorization failures.
+- Missing or purged source log position.
+- Missing, inactive, or invalidated replication slot.
+- Invalid binlog/GTID.
+- Schema changes or converter/deserializer failures.
+- Unloadable plugin classes/dependencies.
+- Task timeouts, rebalances, or worker OOMs.
+- Offset commit/flush failures.
 
-Ghi nhận timestamp và connector/task ID để đối chiếu với database log và Kafka output.
+Record timestamps and connector/task IDs to correlate with database logs and Kafka outputs.
 
-### 5.4. Xác định connector có thực sự tiến triển không
+### 5.4. Determine Whether the Connector Is Actually Progressing
 
-So sánh theo thời gian:
+Compare over time:
 
-- Source position/LSN/GTID/binlog offset có tiến lên không?
-- Heartbeat hoặc watermark record có được phát không?
-- Kafka output topic có record mới không?
-- Task record poll/write rate có lớn hơn zero khi nguồn có thay đổi không?
-- Consumer lag downstream có giảm hoặc tăng bất thường không?
+- Is the source position/LSN/GTID/binlog offset advancing?
+- Are heartbeat or watermark records emitted?
+- Are new records appearing on Kafka output topics?
+- Is task record poll/write rate greater than zero when the source has changes?
+- Is downstream consumer lag shrinking or growing abnormally?
 
-Nếu task `RUNNING` nhưng source position đứng yên, cần phân biệt nguồn không có thay đổi, connector bị chặn, replication slot không tiến triển hay metric không phản ánh đúng connector.
+If a task is `RUNNING` while source position stands still, distinguish between an idle source, a blocked connector, a stalled replication slot, or metrics not reflecting the connector accurately.
 
-## 6. Quy trình resume an toàn
+## 6. Safe Resume Workflow
 
-Khi worker/task lỗi tạm thời và source log vẫn còn, thường có thể khôi phục bằng cách sửa nguyên nhân rồi restart task hoặc connector.
+When a worker/task fails transiently and the source log remains intact, recovery usually involves fixing the root cause and restarting the task or connector.
 
-### 6.1. Trước khi restart
+### 6.1. Before Restarting
 
-1. Ghi lại connector config, status, source offsets và thời điểm lỗi.
-2. Kiểm tra database log retention còn chứa vị trí offset.
-3. Kiểm tra Kafka internal topics và worker cluster khỏe.
-4. Kiểm tra plugin, credential, network và ACL.
-5. Xác định nguyên nhân đã được sửa, ví dụ database đã phục hồi hoặc secret đã rotate.
-6. Xác nhận downstream có khả năng xử lý duplicate.
+1. Capture connector config, status, source offsets, and failure timestamp.
+2. Verify database log retention still contains the offset position.
+3. Verify Kafka internal topics and the worker cluster are healthy.
+4. Verify plugins, credentials, networking, and ACLs.
+5. Confirm the root cause is fixed, e.g., database recovered or secrets rotated.
+6. Confirm downstream can handle duplicates.
 
-### 6.2. Restart connector
+### 6.2. Restarting the Connector
 
 ```bash
 curl -X POST http://connect-1.internal:8083/connectors/orders-cdc/restart
 ```
 
-Endpoint restart có thể có tùy chọn xử lý task riêng tùy phiên bản Kafka Connect. Với task `FAILED`, một số version hỗ trợ restart task cụ thể qua REST API. Kiểm tra API version và response trước khi tự động hóa.
+The restart endpoint may offer options to include tasks depending on Kafka Connect version. For `FAILED` tasks, some versions support restarting a specific task via REST API. Check your API version and response before automating.
 
-Sau restart:
+After restarting:
 
-- Đọc lại connector/task status.
-- Xác minh task chạy trên worker hợp lệ.
-- Quan sát source offset có tiếp tục tiến lên.
-- Kiểm tra Kafka output có record mới.
-- Theo dõi duplicate và gap bằng event ID/sequence.
-- Kiểm tra lag có giảm về mức bình thường.
+- Re-read connector/task status.
+- Confirm tasks are running on valid workers.
+- Observe source offsets advancing.
+- Verify new records on Kafka output topics.
+- Watch for duplicates and gaps via event IDs/sequences.
+- Confirm lag returns to normal.
 
-Restart chỉ là thao tác lifecycle. Nếu nguyên nhân gốc chưa được xử lý, task có thể fail lại ngay lập tức.
+Restarting is strictly a lifecycle action. If the root cause remains unresolved, the task may fail again immediately.
 
-### 6.3. Resume connector đã pause
+### 6.3. Resuming a Paused Connector
 
 ```bash
 curl -X PUT http://connect-1.internal:8083/connectors/orders-cdc/resume
 ```
 
-Resume không reset offset. Dùng khi connector được pause có chủ đích và điều kiện nguồn/đích đã sẵn sàng.
+Resuming does not reset offsets. Use it when a connector was intentionally paused and source/target conditions are ready.
 
-## 7. Khi source log đã bị purge hoặc offset không còn hợp lệ
+## 7. When Source Logs Are Purged or Offsets Are Invalid
 
-Đây là tình huống khác hoàn toàn với worker crash. Nếu transaction log nguồn không còn vị trí connector cần đọc, restart không thể tái tạo các log record đã bị xóa.
+This scenario differs completely from a worker crash. If the source transaction log no longer holds the position the connector needs, restarting cannot reconstruct deleted log records.
 
-### 7.1. Không xóa offset để thử vận may
+### 7.1. Do Not Delete Offsets Hoping for Luck
 
-Xóa source offset có thể khiến connector khởi động theo default/snapshot behavior. Tùy connector, kết quả có thể là:
+Deleting source offsets can make the connector start according to its default/snapshot behavior. Depending on the connector, results may include:
 
-- Snapshot lại toàn bộ bảng được capture.
-- Bắt đầu ở vị trí log hiện tại và bỏ qua khoảng thay đổi cũ.
-- Dừng với lỗi vì connector không hỗ trợ khởi tạo theo cách đó.
-- Tạo dữ liệu trùng với những record đã có trong Kafka.
+- Re-snapshotting all captured tables.
+- Starting at the current log position and skipping the gap of old changes.
+- Failing because the connector refuses to initialize that way.
+- Creating duplicate records alongside data already in Kafka.
 
-Không xóa offset topic hoặc record internal bằng tay. Trước khi dùng offset reset API, cần biết rõ connector hỗ trợ thao tác nào và hành vi khi offset không tồn tại.
+Never manually delete the offset topic or internal records. Before calling offset reset APIs, understand exactly which operations the connector supports and how it behaves without offsets.
 
-### 7.2. Lựa chọn phục hồi
+### 7.2. Recovery Options
 
-| Tình huống | Hướng xử lý thường dùng | Rủi ro cần kiểm soát |
+| Situation | Common resolution | Risks to control |
 |---|---|---|
-| Source log còn đủ, offset hợp lệ | Resume từ offset đã lưu | Duplicate nhỏ quanh ranh giới restart |
-| Offset bị thiếu nhưng source log còn đủ | Khôi phục offset từ backup hoặc dùng API connector hỗ trợ | Chọn sai vị trí có thể tạo gap/duplicate |
-| Source log đã purge, bảng hiện tại còn đầy đủ | Snapshot/rebootstrap hoặc backfill có kiểm soát | Snapshot không tái tạo mọi lịch sử event đã mất |
-| Cần lịch sử đầy đủ nhưng log nguồn mất | Restore backup/PITR hoặc nguồn audit khác, sau đó backfill | Chi phí và độ phức tạp cao; có thể không khôi phục được mọi event |
-| Kafka output bị xóa/retention hết nhưng source còn dữ liệu | Backfill từ nguồn hoặc replay bằng pipeline riêng | Phải tránh trộn dữ liệu backfill với luồng live không có watermark |
-| Schema/plugin mới không đọc được state cũ | Rollback plugin hoặc migration theo hướng dẫn connector | Offset/schema history có thể không tương thích |
+| Source log sufficient, offset valid | Resume from saved offset | Minor duplicates around restart boundary |
+| Offset missing, source log still sufficient | Restore offset from backup or use supported connector API | Picking wrong position creates gaps/duplicates |
+| Source log purged, current tables intact | Controlled snapshot/rebootstrap or backfill | Snapshot does not recreate lost intermediate event history |
+| Full history needed, source log lost | Restore backup/PITR or other audit source, then backfill | High cost and complexity; may not recover every event |
+| Kafka output deleted/expired, source data intact | Backfill from source or replay via separate pipeline | Avoid mixing backfill with live stream without a watermark |
+| New schema/plugin cannot read old state | Roll back plugin or migrate per connector guide | Offset/schema history may be incompatible |
 
-### 7.3. Snapshot không đồng nghĩa phục hồi đầy đủ lịch sử event
+### 7.3. Snapshots Do Not Equal Full Event History Recovery
 
-Snapshot thường đọc trạng thái hiện tại của các row được capture. Nó có thể khôi phục trạng thái bảng hiện tại nhưng không tái tạo tất cả thay đổi trung gian đã xảy ra rồi bị ghi đè hoặc xóa.
+Snapshots usually read the current state of captured rows. They restore current table state but cannot reconstruct all intermediate changes that were subsequently overwritten or deleted.
 
-Ví dụ một đơn hàng đã chuyển trạng thái `NEW -> PAID -> SHIPPED`. Nếu snapshot chỉ đọc trạng thái hiện tại `SHIPPED`, downstream không thể suy ra chính xác hai event `PAID` và `SHIPPED` đã xảy ra vào thời điểm nào, trừ khi database còn audit/outbox/history table lưu chúng.
+For instance, an order transitioned `NEW -> PAID -> SHIPPED`. If a snapshot reads only the current state `SHIPPED`, downstream cannot deduce exactly when `PAID` and `SHIPPED` happened unless the database retains an audit/outbox/history table storing them.
 
-Nếu nghiệp vụ cần lịch sử event đầy đủ, phải có outbox/audit log hoặc backup/log nguồn đủ dài. Snapshot bảng hiện tại không thay thế event history.
+When business logic requires full event history, retain an outbox/audit log or sufficiently long source backups/logs. Snapshotting current tables does not replace event history.
 
-### 7.4. Snapshot rồi tiếp tục streaming
+### 7.4. Snapshotting Then Resuming Streaming
 
-Với connector hỗ trợ snapshot, quy trình thường cần xác định một ranh giới nhất quán giữa snapshot và transaction log streaming. Connector phải phối hợp snapshot với source position để tránh bỏ qua thay đổi phát sinh trong lúc snapshot.
+For connectors supporting snapshots, the process must establish a consistent boundary between the snapshot and transaction log streaming. The connector coordinates the snapshot with a source position to avoid missing changes occurring mid-snapshot.
 
-Chi tiết phụ thuộc connector và database. Không tự triển khai “đọc bảng rồi mới bắt đầu binlog/WAL” nếu không có cơ chế consistent snapshot, vì thay đổi phát sinh giữa hai bước có thể bị mất hoặc xuất hiện hai lần.
+Details vary by connector and database. Never improvise "query table first, start binlog/WAL later" without a consistent snapshot mechanism, because concurrent changes between steps can be dropped or duplicated.
 
-Debezium cung cấp các chế độ snapshot và cơ chế incremental snapshot khác nhau theo connector/version. Kiểm tra tài liệu đúng phiên bản trước khi đổi `snapshot.mode` hoặc kích hoạt signal.
+Debezium offers different snapshot modes and incremental snapshot mechanisms across connectors/versions. Check exact version docs before changing `snapshot.mode` or sending signals.
 
-## 8. Offset management REST API và thao tác có kiểm soát
+## 8. Offset Management REST API and Controlled Operations
 
-Một số phiên bản Kafka Connect cung cấp REST API để đọc, thay đổi hoặc xóa source connector offsets. API và điều kiện trạng thái connector thay đổi theo version; chỉ dùng sau khi kiểm tra documentation của runtime.
+Some Kafka Connect versions expose a REST API to read, alter, or delete source connector offsets. Endpoints and required connector states vary by version; use only after checking runtime documentation.
 
-Các endpoint thường gặp ở version có hỗ trợ:
+Common endpoints in supporting versions:
 
 ```text
-GET    /connectors/{name}/offsets   Đọc source offsets
-PATCH  /connectors/{name}/offsets   Thay đổi source offsets
-DELETE /connectors/{name}/offsets   Xóa source offsets
+GET    /connectors/{name}/offsets   Read source offsets
+PATCH  /connectors/{name}/offsets   Alter source offsets
+DELETE /connectors/{name}/offsets   Delete source offsets
 ```
 
-Không phải mọi phiên bản Connect đều hỗ trợ đầy đủ các endpoint này. Một số thao tác yêu cầu connector ở trạng thái `STOPPED`; endpoint và request body phải tuân theo schema của API version đang dùng.
+Not every Connect version supports all of these endpoints. Some operations require the connector to be in `STOPPED` state; endpoints and request bodies must follow your API version's schema.
 
-### 8.1. Trình tự trước khi alter/delete offset
+### 8.1. Sequence Before Altering/Deleting Offsets
 
-1. Đọc và lưu offset hiện tại.
-2. Pause/stop connector theo trạng thái mà API yêu cầu.
-3. Xác định source partition và offset chính xác cần dùng.
-4. Đánh giá phạm vi record sẽ bị phát lại hoặc bỏ qua.
-5. Kiểm tra downstream idempotency và khả năng tiếp nhận lượng replay.
-6. Thực hiện `PATCH` hoặc `DELETE` theo API version.
-7. Khởi động connector và kiểm tra source position/output.
-8. Đối soát event ID/sequence để xác nhận không còn gap.
+1. Read and save current offsets.
+2. Pause/stop the connector into the state required by the API.
+3. Determine the exact source partition and offset needed.
+4. Assess the range of records that will be replayed or skipped.
+5. Verify downstream idempotency and capacity for replay volume.
+6. Execute `PATCH` or `DELETE` per API version.
+7. Start the connector and inspect source position/output.
+8. Reconcile event IDs/sequences to confirm no gaps remain.
 
-### 8.2. Không chỉnh sửa internal offset topic bằng tay
+### 8.2. Never Edit the Internal Offset Topic Manually
 
-Offset topic là internal state do Connect quản lý. Dùng REST API được hỗ trợ hoặc quy trình migration chính thức của connector. Sửa record trực tiếp có thể phá cấu trúc source partition/offset, compaction key hoặc trạng thái recovery.
+The offset topic is internal state managed by Connect. Use supported REST APIs or official connector migration procedures. Modifying records directly can corrupt source partition/offset structures, compaction keys, or recovery state.
 
-### 8.3. Khi cần lùi offset
+### 8.3. When Rewinding Offsets Is Needed
 
-Lùi offset để replay chỉ an toàn nếu:
+Rewinding offsets to replay is only safe if:
 
-- Source log vẫn còn từ vị trí đích.
-- Đã biết phạm vi thời gian/event sẽ phát lại.
-- Downstream có deduplication/idempotency.
-- Có cách xác định điểm dừng replay và chuyển về live stream.
-- Có metric để phân biệt replay với event mới.
+- Source logs still retain data back to the target position.
+- The time/event range to replay is known.
+- Downstream enforces deduplication/idempotency.
+- There is a clear way to know when replay finishes and transitions to the live stream.
+- Metrics distinguish replayed events from new events.
 
-Nếu cần phát lại vào cùng topic, record mới có Kafka offset mới dù phản ánh cùng event nghiệp vụ. Event ID phải giữ nguyên để downstream nhận diện duplicate.
+When re-emitting into the same topic, new records get new Kafka offsets even when representing the same business events. Event IDs must stay unchanged so downstream detects duplicates.
 
-## 9. Thiết kế outbox để có thể đối soát và phục hồi
+## 9. Designing Outboxes for Reconciliation and Recovery
 
-Outbox pattern lưu event trong database cùng transaction với business update. Connector CDC đọc các row outbox và phát chúng vào Kafka.
+The outbox pattern stores events in the database within the same transaction as business updates. CDC connectors read outbox rows and emit them to Kafka.
 
-### 9.1. Vì sao outbox giúp recovery tốt hơn?
+### 9.1. Why Does an Outbox Improve Recovery?
 
-Transaction log có thể chỉ được giữ trong một khoảng thời gian. Một bảng outbox có retention dài hơn hoặc được archive có thể cung cấp nguồn audit để đối chiếu event nghiệp vụ, đặc biệt khi connector bị gián đoạn.
+Transaction logs may only be retained for a limited window. An outbox table with longer retention or archival provides an audit source to reconcile business events, especially after connector outages.
 
-Outbox không tự làm connector không bao giờ mất dữ liệu. Nó tạo ra bản ghi event bền vững trong database, giúp connector đọc lại hoặc một quy trình backfill có thể khôi phục những event còn lưu.
+An outbox does not make a connector immune to data loss. It creates a durable event record in the database so the connector can re-read or a backfill process can recover retained events.
 
-### 9.2. Schema outbox gợi ý
+### 9.2. Recommended Outbox Schema
 
 ```sql
 CREATE TABLE outbox_events (
@@ -424,9 +424,9 @@ CREATE INDEX idx_outbox_created_at
     ON outbox_events (created_at);
 ```
 
-Đây là schema tham khảo cho PostgreSQL. Kiểu UUID/JSONB/TIMESTAMPTZ cần điều chỉnh theo database. Unique constraint theo aggregate sequence giúp phát hiện producer nghiệp vụ ghi trùng sequence cho cùng entity.
+This is a reference PostgreSQL schema. Adjust `UUID`/`JSONB`/`TIMESTAMPTZ` types for your database. The unique constraint on aggregate sequence catches business producers writing duplicate sequences for the same entity.
 
-### 9.3. Business update và outbox insert cùng transaction
+### 9.3. Business Update and Outbox Insert in the Same Transaction
 
 ```sql
 BEGIN;
@@ -457,11 +457,11 @@ VALUES (
 COMMIT;
 ```
 
-Nếu transaction commit, cả business state và outbox event cùng tồn tại. Nếu rollback, cả hai đều không được ghi nhận. Điều này tránh dual-write trực tiếp giữa database và Kafka trong request path.
+If the transaction commits, both business state and the outbox event exist. If it rolls back, neither is persisted. This eliminates direct dual writes between the database and Kafka on the request path.
 
 ### 9.4. Debezium Outbox Event Router
 
-Debezium có Outbox Event Router SMT để ánh xạ row outbox thành Kafka record. Cấu hình chính xác phụ thuộc Debezium version và connector database. Một ví dụ khái quát:
+Debezium offers the Outbox Event Router SMT to map outbox rows into Kafka records. Exact settings depend on Debezium version and database connector. A general example:
 
 ```properties
 transforms=outbox
@@ -472,28 +472,28 @@ transforms.outbox.table.field.event.type=event_type
 transforms.outbox.table.field.event.payload=payload
 ```
 
-Tên field và các tùy chọn routing cần khớp schema outbox cùng phiên bản Event Router. Nếu SMT route topic theo `aggregate_type` hoặc event type, hãy ghi rõ quy tắc topic và key để giữ ordering theo aggregate.
+Field names and routing options must align with your outbox schema and Event Router version. If the SMT routes topics by `aggregate_type` or event type, document topic and key rules to maintain per-aggregate ordering.
 
-### 9.5. Không xóa outbox quá sớm
+### 9.5. Do Not Clean Up Outbox Rows Too Early
 
-Nếu xóa row ngay sau khi connector phát event, việc backfill sau outage dài có thể không còn nguồn dữ liệu. Thiết kế cleanup cần tính đến:
+Deleting rows right after the connector emits events can leave no source data for backfill after a prolonged outage. Cleanup designs must consider:
 
-- Source connector đã đọc và commit offset qua row chưa.
-- Khoảng outage tối đa cần chịu đựng.
-- Thời gian điều tra và phục hồi.
-- Retention/replay window của downstream.
-- Yêu cầu audit và pháp lý.
-- Archive/backup có thể truy xuất event cũ hay không.
+- Whether the source connector has read and committed offsets past the row.
+- Maximum outage duration to withstand.
+- Investigation and recovery time.
+- Downstream retention/replay windows.
+- Audit and regulatory requirements.
+- Whether archives/backups allow retrieving older events.
 
-Có thể giữ outbox trong database một khoảng thời gian rồi archive/partition drop theo lịch. Việc cleanup nên có watermark/checkpoint đáng tin cậy, không chỉ dựa vào tuổi row.
+You can retain outbox rows in the database for a window and then archive/drop partitions on schedule. Cleanup should rely on reliable watermarks/checkpoints, not row age alone.
 
-## 10. Phát hiện khoảng trống bằng event ID và sequence
+## 10. Detecting Gaps Using Event IDs and Sequences
 
-### 10.1. Event ID phát hiện duplicate, sequence phát hiện gap
+### 10.1. Event IDs Detect Duplicates, Sequences Detect Gaps
 
-Event ID duy nhất giúp nhận biết cùng một event logic đã xuất hiện nhiều lần. Sequence tăng dần theo aggregate giúp phát hiện một event trong chuỗi bị thiếu hoặc đến sai thứ tự.
+Unique event IDs reveal when the same logical event appears multiple times. Monotonically increasing per-aggregate sequences reveal when an event in the chain is missing or arrives out of order.
 
-Ví dụ event cho một đơn hàng:
+Example event for an order:
 
 ```json
 {
@@ -509,35 +509,35 @@ Ví dụ event cho một đơn hàng:
 }
 ```
 
-Nếu consumer đã xử lý sequence 5 rồi nhận 7, sequence 6 có thể bị thiếu hoặc đang đến trễ. Không nên lập tức kết luận mất dữ liệu; cần kiểm tra ordering, partition, retry và event filter trước.
+If a consumer already processed sequence 5 and then receives 7, sequence 6 may be missing or arriving late. Do not immediately conclude data loss; check ordering, partitions, retries, and event filters first.
 
-### 10.2. Sequence phải có phạm vi rõ ràng
+### 10.2. Sequences Need a Well-Defined Scope
 
-Sequence toàn cục cho mọi row trong database thường khó duy trì và không cần thiết. Một mô hình phổ biến là sequence theo aggregate/entity:
+A global sequence across every row in the database is usually hard to maintain and unnecessary. A common model is per-aggregate/entity sequence:
 
-- `aggregate_id` xác định entity.
-- `aggregate_sequence` tăng một cách nguyên tử trong transaction cập nhật entity.
-- Outbox row được ghi cùng transaction với sequence mới.
-- Kafka key dùng `aggregate_id` để event của cùng entity đi cùng partition theo partitioner ổn định.
+- `aggregate_id` identifies the entity.
+- `aggregate_sequence` increments atomically in the transaction updating the entity.
+- The outbox row is written in the same transaction with the new sequence.
+- The Kafka key uses `aggregate_id` so events for the same entity route to the same partition under a stable partitioner.
 
-Sequence theo aggregate giúp kiểm tra thứ tự event của một đơn hàng hoặc tài khoản. Nó không thể chứng minh thứ tự toàn cục giữa hai aggregate khác nhau.
+Per-aggregate sequences verify event ordering for a single order or account. They do not establish a global order between two distinct aggregates.
 
-### 10.3. Không phải mọi khoảng nhảy đều là mất event
+### 10.3. Not Every Jump Is a Lost Event
 
-Sequence có thể nhảy do:
+Sequences can skip numbers when:
 
-- Connector chỉ capture một số bảng hoặc loại operation.
-- SMT filter loại bỏ event theo điều kiện.
-- Một số sequence được dùng cho update nội bộ không tạo event.
-- Event bị route sang topic khác.
-- Consumer chỉ subscribe một tập topic/partition.
-- Event đến trễ hoặc retry sau event mới hơn.
+- The connector only captures specific tables or operation types.
+- An SMT filter drops events conditionally.
+- Some sequence increments are consumed by internal updates that emit no events.
+- Events route to a different topic.
+- A consumer subscribes to only a subset of topics/partitions.
+- An event arrives late or retries after a newer event.
 
-Để sequence gap có ý nghĩa, contract phải quy định mọi sequence trong phạm vi đó đều tạo event mà consumer này phải nhận. Nếu có filtering, cần sequence riêng cho stream đã filter hoặc một cách xác định các sequence được phép bỏ qua.
+For sequence gaps to be meaningful, the contract must specify that every sequence in that scope produces an event the consumer is expected to receive. If filtering exists, maintain a stream-specific sequence or a way to identify skippable sequences.
 
-### 10.4. Lưu trạng thái sequence phía consumer
+### 10.4. Persisting Sequence State on the Consumer
 
-Ví dụ bảng lưu tiến độ theo aggregate:
+Example tables tracking per-aggregate progress:
 
 ```sql
 CREATE TABLE aggregate_projection_checkpoint (
@@ -558,13 +558,13 @@ CREATE TABLE consumed_event_ids (
 );
 ```
 
-Trong một database transaction, consumer kiểm tra event ID/sequence, áp dụng projection và cập nhật checkpoint. Unique constraint giúp ngăn hai worker cùng áp dụng một event do race condition hoặc redelivery.
+Inside one database transaction, the consumer checks event ID/sequence, updates the projection, and updates the checkpoint. Unique constraints prevent two workers from applying the same event due to race conditions or redelivery.
 
-Nếu projection được khởi tạo từ snapshot, checkpoint phải được seed bằng sequence/watermark tương ứng với snapshot đó. Nếu không, event đầu tiên sau snapshot có sequence lớn hơn 1 có thể bị hiểu nhầm là gap dù các event trước đó đã được phản ánh trong trạng thái snapshot.
+If a projection initializes from a snapshot, seed the checkpoint with the sequence/watermark corresponding to that snapshot. Otherwise, the first post-snapshot event with sequence greater than 1 can trigger a false gap even though earlier events are already reflected in the snapshot.
 
-## 11. Ví dụ logic consumer phát hiện duplicate và gap
+## 11. Consumer Logic Example for Detecting Duplicates and Gaps
 
-Pseudocode Java minh họa quy tắc:
+Java pseudocode illustrating the rules:
 
 ```java
 void handle(OutboxEvent event) {
@@ -574,7 +574,7 @@ void handle(OutboxEvent event) {
         );
 
         if (tx.eventAlreadyConsumed(event.eventId())) {
-            return null; // Duplicate do replay/redelivery.
+            return null; // Duplicate from replay/redelivery.
         }
 
         if (event.aggregateSequence() <= last) {
@@ -596,309 +596,309 @@ void handle(OutboxEvent event) {
     });
 
     if (detectedGap != null) {
-        // Ghi audit gap bằng transaction riêng để không bị rollback cùng handler.
+        // Record gap audit in a separate transaction so it is not rolled back with the handler.
         gapRepository.recordInIndependentTransaction(detectedGap);
         throw new SequenceGapException(event.aggregateId());
     }
 }
 ```
 
-Đây là pseudocode, không phải API database cụ thể. `Gap` và `gapRepository` là kiểu/adapter minh họa. Gap được ghi bằng transaction độc lập để thông tin điều tra không bị rollback khi handler ném exception. Trong triển khai thật, cần khóa row checkpoint hoặc dùng optimistic concurrency/version để tránh hai thread xử lý cùng aggregate đồng thời. Nếu sequence gap xuất hiện, có thể retry/backoff trong thời gian chờ event thiếu; nếu quá thời hạn, đưa vào hàng chờ điều tra/backfill thay vì bỏ qua im lặng.
+This is pseudocode, not a specific database API. `Gap` and `gapRepository` are illustrative types/adapters. Gaps are written in an independent transaction so investigative audit data is not rolled back when the handler throws an exception. In real implementations, lock the checkpoint row or use optimistic concurrency/versioning so two threads do not process the same aggregate simultaneously. When a sequence gap appears, retry/backoff while waiting for the missing event; if the deadline expires, route to an investigation/backfill queue rather than silently ignoring it.
 
-Không commit Kafka offset qua record có gap nếu chính sách nghiệp vụ yêu cầu xử lý đúng thứ tự. Ngược lại, nếu handler ném exception mãi mà không có retry/DLT policy, partition có thể bị kẹt. Hãy xác định rõ cách giữ event sau và cách replay event thiếu.
+Never commit Kafka offsets past a gapped record if business policy requires in-order processing. Conversely, throwing exceptions forever without a retry/DLT policy can stall the entire partition. Define clearly how later events are buffered/held and how missing events are replayed.
 
-## 12. Heartbeat, watermark và source position
+## 12. Heartbeats, Watermarks, and Source Positions
 
-### 12.1. Heartbeat
+### 12.1. Heartbeats
 
-Heartbeat record cho biết connector còn phát tín hiệu tiến triển ngay cả khi bảng nghiệp vụ ít thay đổi. Với Debezium, heartbeat có thể được cấu hình để phát record định kỳ và mang metadata nguồn tùy connector/version.
+Heartbeat records indicate the connector is still emitting liveness/progress signals even when business tables have low write activity. With Debezium, heartbeats can be configured to emit periodic records carrying source metadata depending on connector/version.
 
-Heartbeat giúp phân biệt:
+Heartbeats help distinguish:
 
-- Nguồn thực sự không có thay đổi nghiệp vụ.
-- Connector đang chạy nhưng không đọc/ghi tiến triển.
-- Đường Kafka output hoặc task bị gián đoạn.
+- The source genuinely has no business changes.
+- The connector is running yet failing to read/write progress.
+- The Kafka output path or task is disrupted.
 
-Heartbeat không chứng minh mọi row đã được capture. Nó chỉ là tín hiệu liveness/progress theo semantics connector.
+A heartbeat does not prove every row was captured. It is strictly a liveness/progress signal per connector semantics.
 
-### 12.2. Source position và transaction metadata
+### 12.2. Source Positions and Transaction Metadata
 
-Nhiều CDC connector cung cấp metadata về vị trí nguồn như LSN, binlog file/position, GTID, SCN, transaction ID hoặc timestamp. Lưu metadata này trong record hoặc headers để hỗ trợ:
+Many CDC connectors include source position metadata such as LSN, binlog file/position, GTID, SCN, transaction ID, or timestamp. Preserve this metadata in records or headers to support:
 
-- Truy vết record về transaction nguồn.
-- So sánh vị trí connector đã đọc với vị trí database hiện tại.
-- Phát hiện offset đứng yên.
-- Điều tra thứ tự record và transaction boundary.
+- Tracing records back to source transactions.
+- Comparing where the connector has read against the current database position.
+- Detecting stalled offsets.
+- Investigating record ordering and transaction boundaries.
 
-Không so sánh số LSN/position giữa hai database hoặc hai connector identity khác nhau như cùng một thước đo. Source position là định dạng riêng của database/connector.
+Never compare raw LSN/position values across different databases or distinct connector identities as if on one common scale. Source positions are database- and connector-specific formats.
 
-### 12.3. Lag khác gap
+### 12.3. Lag Differs from Gap
 
-**Lag** là độ trễ giữa thay đổi đã xảy ra ở nguồn và vị trí connector/consumer đã xử lý. **Gap** là một event hoặc sequence được kỳ vọng nhưng không thấy trong luồng.
+**Lag** is the delay between a change occurring at the source and the position processed by the connector/consumer. A **gap** is an expected event or sequence missing from the stream.
 
-Một connector có lag lớn nhưng không mất event vẫn có thể phục hồi khi bắt kịp. Ngược lại, connector có lag bằng zero nhưng đã bỏ qua một khoảng source log do offset sai thì vẫn có gap.
+A connector with high lag yet zero lost events can catch up and recover completely. Conversely, a connector with zero lag that skipped a range of source logs due to a wrong offset still has a gap.
 
-Đừng dùng một metric lag duy nhất để tuyên bố dữ liệu đầy đủ.
+Never rely on a single lag metric to claim data completeness.
 
-## 13. Đối soát nguồn với Kafka
+## 13. Reconciling the Source with Kafka
 
-### 13.1. Đối soát theo event ID
+### 13.1. Reconciling by Event ID
 
-Với outbox, event ID là khóa đối chiếu tốt nhất giữa database và Kafka. Một audit job có thể lấy tập event ID trong outbox theo khoảng thời gian và so sánh với event ID đã xuất hiện trong topic/warehouse.
+With an outbox, event ID is the best reconciliation key between the database and Kafka. An audit job can fetch event IDs in the outbox over a time window and compare them against event IDs observed in the topic/warehouse.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tổng số outbox row theo time window.
-- Số event ID duy nhất đã xuất hiện trong Kafka.
-- Số event ID thiếu ở Kafka.
-- Số event ID trùng trong Kafka.
-- Số event đã đến Kafka nhưng chưa được downstream xử lý.
-- Số event đang nằm trong trạng thái pending/backfill.
+- Total outbox rows per time window.
+- Unique event IDs observed in Kafka.
+- Event IDs missing in Kafka.
+- Duplicate event IDs in Kafka.
+- Events landed in Kafka but not yet processed downstream.
+- Events currently pending or in backfill.
 
-Nếu topic có compaction hoặc retention ngắn, không thể dùng việc scan topic hiện tại để chứng minh lịch sử chưa từng có event bị thiếu. Cần audit store/warehouse hoặc consumer checkpoint độc lập.
+If a topic uses compaction or short retention, scanning the live topic cannot prove no historical events were ever missed. You need an audit store/warehouse or independent consumer checkpoints.
 
-### 13.2. Đối soát theo sequence
+### 13.2. Reconciling by Sequence
 
-Với mỗi aggregate, so sánh:
+For each aggregate, compare:
 
 ```text
 Database/outbox:  1, 2, 3, 4, 5, 6, 7
 Kafka observed:   1, 2, 3,    5, 6, 7
                               ^
-                         thiếu sequence 4
+                         missing sequence 4
 ```
 
-Nếu sequence 4 xuất hiện ở partition khác hoặc topic khác theo routing rule, đây không phải gap trong toàn bộ hệ thống. Audit cần biết routing contract và consumer scope.
+If sequence 4 landed on another partition or topic per routing rules, that is not a system-wide gap. Audits must understand the routing contract and consumer scope.
 
-### 13.3. Đối soát bằng count/checksum
+### 13.3. Reconciling by Counts / Checksums
 
-Khi không có event ID/sequence, có thể so sánh count, aggregate sum hoặc checksum theo partition/time window. Cách này giúp phát hiện sai lệch tổng thể nhưng không chỉ ra chính xác event nào bị thiếu.
+When event IDs/sequences are unavailable, compare counts, aggregate sums, or checksums per partition/time window. This detects overall discrepancies though it does not pinpoint which exact event is missing.
 
-Ví dụ:
+Examples:
 
-- Count row theo ngày và loại event.
-- Tổng số tiền theo currency và ngày.
-- Min/max timestamp.
-- Checksum theo bucket của primary key.
-- Số row insert/update/delete theo operation.
+- Row counts per day and event type.
+- Total monetary amounts per currency and day.
+- Min/max timestamps.
+- Checksums bucketed by primary key.
+- Insert/update/delete counts per operation.
 
-Count có thể lệch hợp lệ do filter, tombstone, snapshot, retention hoặc thời điểm chụp dữ liệu khác nhau. Cần đồng bộ snapshot/watermark và quy tắc transform trước khi kết luận.
+Counts can legitimately differ due to filters, tombstones, snapshots, retention, or differing capture timestamps. Align snapshot/watermarks and transform rules before drawing conclusions.
 
-### 13.4. Watermark cho cửa sổ đối soát
+### 13.4. Watermarks for Reconciliation Windows
 
-Đặt watermark cho biết mọi event trước một mốc nguồn đã được connector xử lý. Watermark có thể dựa trên source position, transaction metadata, heartbeat hoặc sequence đã xác nhận.
+Establish a watermark indicating all events prior to a source boundary have been processed by the connector. Watermarks can be based on source positions, transaction metadata, heartbeats, or confirmed sequences.
 
-Chỉ đóng cửa sổ đối soát khi:
+Close a reconciliation window only when:
 
-- Connector source position đã vượt watermark.
-- Kafka output đã có các record cần thiết.
-- Consumer/audit pipeline đã xử lý đến mốc tương ứng.
-- Độ trễ tối đa và late arrival window đã qua.
+- Connector source position has passed the watermark.
+- Kafka output holds the required records.
+- Consumers/audit pipelines have processed up to the corresponding point.
+- Maximum latency and late-arrival windows have elapsed.
 
-Không dùng `created_at` đơn thuần làm watermark nếu transaction có thể commit trễ hoặc timestamp giữa các node không đồng bộ.
+Never rely on `created_at` alone as a watermark if transactions can commit late or node clocks are unsynchronized.
 
-## 14. Xử lý duplicate và thứ tự khi recovery
+## 14. Handling Duplicates and Ordering During Recovery
 
-### 14.1. Duplicate quanh ranh giới offset
+### 14.1. Duplicates Around Offset Boundaries
 
-Sau crash, connector có thể phát lại record cuối cùng chưa được xác nhận offset. Downstream cần xử lý duplicate:
+After a crash, a connector may re-emit the last records whose offsets were unconfirmed. Downstream must handle duplicates:
 
-- Dùng event ID ổn định.
-- Dùng upsert theo khóa nghiệp vụ khi semantics cho phép.
-- Dùng inbox table có unique constraint.
-- Không tạo event ID mới khi replay cùng một event logic.
+- Use stable event IDs.
+- Use upserts by business key when semantics permit.
+- Use an inbox table with a unique constraint.
+- Never mint a new event ID when replaying the same logical event.
 
 ### 14.2. Ordering
 
-Kafka chỉ bảo đảm thứ tự trong một partition. Nếu event cùng aggregate dùng key ổn định, chúng có thể cùng partition và giữ thứ tự append của partition. Nhưng:
+Kafka guarantees order only within a single partition. When events for the same aggregate use a stable key, they land in the same partition and maintain partition append order. However:
 
-- Replay/backfill vào topic có thể tạo record mới ở offset mới.
-- Hai producer/connector ghi song song có thể thay đổi thứ tự tương đối.
-- Dual-publish sang hai topic không tạo global ordering.
-- Thay key/partition count có thể làm entity chuyển partition.
+- Replaying/backfilling into a topic can append new records at new offsets.
+- Two producers/connectors writing concurrently can alter relative ordering.
+- Dual-publishing to two topics creates no global ordering.
+- Changing keys/partition counts can move entities to different partitions.
 
-Nếu cần bảo toàn thứ tự nghiệp vụ, dùng aggregate sequence và consumer checkpoint thay vì chỉ dựa vào timestamp.
+To preserve business order, rely on aggregate sequences and consumer checkpoints rather than timestamps alone.
 
-### 14.3. Backfill song song với live CDC
+### 14.3. Parallel Backfill Alongside Live CDC
 
-Backfill từ database hiện tại trong khi live CDC vẫn chạy có thể làm record mới và cũ xen kẽ. Cần một ranh giới watermark rõ ràng:
+Backfilling from current database tables while live CDC runs can interleave old and new records. Establish a clear watermark boundary:
 
-1. Xác định source snapshot/LSN hoặc timestamp nhất quán.
-2. Chạy backfill đến mốc đó.
-3. Phát live CDC từ vị trí sau mốc theo cơ chế connector hỗ trợ.
-4. Hoặc ghi backfill vào topic riêng rồi merge theo event ID/sequence.
-5. Đối soát không thiếu/duplicate trước khi cutover.
+1. Establish a consistent source snapshot/LSN or timestamp.
+2. Run the backfill up to that boundary.
+3. Stream live CDC from after that boundary per connector capabilities.
+4. Or write backfill into a separate topic and merge by event ID/sequence.
+5. Reconcile for zero gaps/duplicates before cutover.
 
-Không chỉ dùng timestamp của row nếu database không bảo đảm snapshot nhất quán theo thời điểm đó.
+Never rely solely on row timestamps if the database does not guarantee a consistent snapshot at that timestamp.
 
-## 15. Quy trình recovery theo tình huống
+## 15. Scenario-Based Recovery Runbooks
 
-### 15.1. Worker bị crash, source log còn đủ
+### 15.1. Worker Crashed, Source Log Intact
 
-1. Khôi phục worker hoặc để worker khác nhận task.
-2. Xác nhận internal topics và plugin sẵn sàng.
-3. Kiểm tra connector/task status.
-4. Nếu task không tự chạy lại, restart task/connector theo REST API version.
-5. Xác minh source offset tiếp tục tiến lên.
-6. Theo dõi duplicate và downstream lag.
+1. Recover the worker or let another worker pick up the task.
+2. Confirm internal topics and plugins are ready.
+3. Inspect connector/task status.
+4. If tasks do not auto-resume, restart tasks/connectors per REST API version.
+5. Verify source offsets resume advancing.
+6. Monitor duplicates and downstream lag.
 
-### 15.2. Task fail do database/network
+### 15.2. Task Failed Due to Database/Network
 
-1. Kiểm tra database health, connection limit, DNS, TLS và credential.
-2. Sửa nguyên nhân kết nối.
-3. Xác minh source log retention còn đủ.
-4. Restart task hoặc connector.
-5. Kiểm tra source position, heartbeat và output topic.
+1. Check database health, connection limits, DNS, TLS, and credentials.
+2. Fix the connectivity issue.
+3. Verify source log retention remains sufficient.
+4. Restart the task or connector.
+5. Verify source position, heartbeats, and output topics.
 
-### 15.3. Replication slot hoặc binlog position bị mất
+### 15.3. Replication Slot or Binlog Position Lost
 
-1. Dừng restart loop để tránh log nhiễu và tải không cần thiết.
-2. Ghi lại source offset cuối cùng và error trace.
-3. Kiểm tra database có backup/PITR/audit/outbox đủ để backfill không.
-4. Chọn snapshot/rebootstrap hoặc phục hồi từ nguồn audit.
-5. Dùng connector identity/topic mới nếu cần cô lập dữ liệu rebootstrap.
-6. Xác định watermark để ghép backfill với live stream.
-7. Đối soát event ID/sequence trước cutover.
+1. Stop the restart loop to avoid log noise and unnecessary load.
+2. Record the last source offset and error stack trace.
+3. Check whether database backups/PITR/audit/outbox suffice for backfill.
+4. Choose snapshot/rebootstrap or recovery from an audit source.
+5. Use a new connector identity/topic if rebootstrap data needs isolation.
+6. Establish a watermark to stitch backfill with the live stream.
+7. Reconcile event IDs/sequences before cutover.
 
-### 15.4. Kafka output topic bị xóa hoặc retention làm mất dữ liệu
+### 15.4. Kafka Output Topic Deleted or Expired Data
 
-1. Xác định source log/outbox còn đủ dữ liệu cần phát lại không.
-2. Xác định consumer group và downstream đã xử lý đến đâu.
-3. Chọn backfill topic riêng hoặc replay vào topic hiện tại theo quy trình rõ ràng.
-4. Giữ event ID gốc và đánh dấu replay metadata nếu cần.
-5. Chặn hoặc phối hợp live stream để không trộn dữ liệu sai thứ tự.
-6. Đối soát output và consumer state.
+1. Determine whether source logs/outbox retain enough data to re-emit.
+2. Identify consumer groups and how far downstream has processed.
+3. Choose a dedicated backfill topic or controlled replay into the existing topic.
+4. Keep original event IDs and add replay metadata if needed.
+5. Pause or coordinate the live stream to avoid out-of-order mixing.
+6. Reconcile output and consumer state.
 
-### 15.5. Connector chạy nhưng audit phát hiện gap
+### 15.5. Connector Running, Yet Audit Detects Gaps
 
-1. Xác định sequence/event ID thiếu và phạm vi aggregate/time window.
-2. Kiểm tra SMT filter, table include/exclude, routing và topic subscription.
-3. Kiểm tra source log retention và offset có nhảy qua vùng nghi vấn không.
-4. Kiểm tra task error, DLT, converter và schema failure.
-5. Tìm event trong outbox/audit/backup hoặc nguồn khác.
-6. Backfill đúng event thiếu, giữ event ID và sequence gốc.
-7. Chạy lại đối soát và xác nhận checkpoint downstream.
+1. Identify missing sequence/event IDs and affected aggregate/time window.
+2. Inspect SMT filters, table include/exclude lists, routing, and topic subscriptions.
+3. Check source log retention and whether offsets jumped past the suspect range.
+4. Check task errors, DLTs, converters, and schema failures.
+5. Locate missing events in the outbox/audit/backups or alternate sources.
+6. Backfill the exact missing events, preserving original event IDs and sequences.
+7. Re-run reconciliation and verify downstream checkpoints.
 
-## 16. Monitoring và cảnh báo
+## 16. Monitoring and Alerting
 
-Theo dõi các nhóm tín hiệu sau:
+Monitor these signal groups:
 
-| Nhóm | Metric/tín hiệu | Điều cần phát hiện |
+| Group | Metrics/signals | What to detect |
 |---|---|---|
-| Connect runtime | Worker membership, connector/task state, restart count | Worker/task fail hoặc rebalance lặp |
-| Source progress | Last source position, offset commit time, heartbeat age | Connector không tiến triển |
-| Database retention | WAL retained bytes, slot lag, binlog age/available files | Source log sắp bị purge hoặc disk đầy |
-| Kafka output | Record write rate, partition end offset, error rate | Không có output dù nguồn có thay đổi |
-| Data quality | Duplicate event ID, sequence gap, invalid payload | Event lặp, thiếu hoặc sai contract |
-| Downstream | Consumer lag, processing rate, checkpoint | Event đã vào Kafka nhưng chưa xử lý |
-| Outbox | Pending row count, oldest unpublished age, cleanup watermark | Event tồn đọng hoặc bị cleanup quá sớm |
+| Connect runtime | Worker membership, connector/task state, restart count | Worker/task failures or repeated rebalances |
+| Source progress | Last source position, offset commit time, heartbeat age | Stalled connector |
+| Database retention | Retained WAL bytes, slot lag, binlog age/available files | Imminent log purge or disk exhaustion |
+| Kafka output | Record write rate, partition end offsets, error rate | Zero output despite source changes |
+| Data quality | Duplicate event IDs, sequence gaps, invalid payloads | Duplicates, missing events, or broken contracts |
+| Downstream | Consumer lag, processing rate, checkpoints | Events in Kafka not yet processed |
+| Outbox | Pending row count, oldest unpublished age, cleanup watermark | Stale backlog or premature cleanup |
 
-### 16.1. Alert gợi ý
+### 16.1. Suggested Alerts
 
-- Source offset không tiến triển trong khi database có thay đổi.
-- Heartbeat quá hạn theo SLA.
-- WAL/binlog retention headroom thấp hơn thời gian outage mục tiêu.
-- Replication slot inactive hoặc WAL retention tăng bất thường.
-- Connector/task `FAILED` hoặc restart liên tục.
-- Sink/source error rate tăng.
-- Sequence gap tồn tại quá late-arrival window.
-- Duplicate event ID vượt ngưỡng.
-- Outbox oldest row age tăng liên tục.
-- Kafka output rate bằng zero trong khi source change rate lớn hơn zero.
+- Source offset stops advancing while database changes occur.
+- Heartbeat overdue per SLA.
+- WAL/binlog retention headroom falls below target outage duration.
+- Replication slot inactive or retained WAL grows abnormally.
+- Connector/task `FAILED` or restarting repeatedly.
+- Sink/source error rate spikes.
+- Sequence gap persists beyond the late-arrival window.
+- Duplicate event IDs exceed threshold.
+- Outbox oldest row age grows steadily.
+- Kafka output rate is zero while source change rate is positive.
 
-Alert phải tính đến giờ ít giao dịch và filter hợp lệ. Ví dụ không có record nghiệp vụ trong vài phút không nhất thiết là lỗi nếu nguồn thực sự idle; heartbeat giúp phân biệt trường hợp đó.
+Alerts must account for low-traffic hours and legitimate filters. For example, having no business records for a few minutes is not necessarily an error if the source is truly idle; heartbeats help distinguish that case.
 
-## 17. Kiểm thử recovery và gap detection
+## 17. Testing Recovery and Gap Detection
 
-Một pipeline CDC cần được diễn tập trước khi production incident xảy ra.
+Rehearse a CDC pipeline before production incidents happen.
 
-| Kịch bản kiểm thử | Kết quả cần xác minh |
+| Test scenario | Outcome to verify |
 |---|---|
-| Kill worker khi connector đang capture | Task được phân phối lại và tiếp tục từ source offset đã lưu |
-| Kill task giữa batch | Có thể redeliver; downstream không tạo business effect trùng |
-| Mất kết nối database trong thời gian ngắn | Connector retry/recover, source position không bị nhảy |
-| Source log gần hết retention | Alert xuất hiện trước khi offset trở nên không hợp lệ |
-| Purge source log trong môi trường test | Connector báo lỗi rõ; runbook chọn snapshot/backfill đúng |
-| Restart connector sau khi pause | Tiếp tục đúng source position, không reset ngoài ý muốn |
-| Replay một event hai lần | Event ID/inbox phát hiện duplicate |
-| Bỏ một sequence trong fixture | Gap detector phát hiện đúng aggregate và sequence |
-| Event đến trễ sau sequence mới hơn | Late-arrival policy xử lý được, không đánh dấu mất vĩnh viễn quá sớm |
-| Thay đổi schema nguồn | Connector xử lý theo policy; không âm thầm bỏ record |
-| Kafka output topic bị retention/xóa trong test | Quy trình backfill tạo lại dữ liệu và đối soát được |
+| Kill worker while connector captures | Task reassigns and resumes from saved source offset |
+| Kill task mid-batch | May redeliver; downstream creates no duplicate business effects |
+| Short database connection outage | Connector retries/recovers; source position does not jump |
+| Source log nearing retention limit | Alert fires before offset becomes invalid |
+| Purge source log in test environment | Connector reports clear error; runbook picks proper snapshot/backfill |
+| Restart connector after pause | Resumes at exact source position without unintended reset |
+| Replay one event twice | Event ID/inbox catches the duplicate |
+| Omit one sequence in fixture | Gap detector flags exact aggregate and sequence |
+| Event arrives late after newer sequence | Late-arrival policy handles it without prematurely marking permanent loss |
+| Alter source schema | Connector handles per policy; never drops records silently |
+| Delete/expire Kafka output topic in test | Backfill process recreates data and reconciles cleanly |
 
-Test nên xác minh cả database, source offset, Kafka output và downstream projection. Chỉ kiểm tra REST status là chưa đủ.
+Tests should verify the database, source offsets, Kafka output, and downstream projections. Checking REST status alone is insufficient.
 
-## 18. Các lỗi và anti-pattern thường gặp
+## 18. Common Mistakes and Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Better practice |
 |---|---|---|
-| Reset consumer group offset để sửa source connector | Không thay đổi source offset của Connect | Kiểm tra source offset riêng của connector |
-| Xóa internal offset topic | Mất tiến độ của nhiều connector | Dùng REST offset API hoặc recovery procedure được hỗ trợ |
-| Restart liên tục khi source log đã purge | Task fail lặp lại, không khôi phục được dữ liệu | Dừng retry và chọn snapshot/backfill |
-| Drop replication slot để giải phóng WAL | Mất vị trí CDC | Đánh giá slot lag và retention trước; chỉ drop trong migration có kế hoạch |
-| Rút ngắn binlog/WAL retention dưới outage SLA | Connector không thể resume sau outage dài | Tính retention headroom theo peak log rate |
-| Nghĩ snapshot tái tạo toàn bộ event history | Mất các chuyển trạng thái trung gian | Dùng outbox/audit log hoặc backup log để phục hồi lịch sử |
-| Chỉ nhìn connector `RUNNING` | Có thể vẫn có gap hoặc output không tiến triển | Đối chiếu source position, heartbeat và event sequence |
-| Dùng timestamp làm bằng chứng ordering | Clock skew và commit delay làm sai thứ tự | Dùng aggregate sequence/source transaction metadata |
-| Dùng sequence toàn cục trong stream đã filter | Báo gap giả | Định nghĩa sequence scope phù hợp với stream |
-| Cleanup outbox ngay sau khi publish | Mất nguồn backfill khi connector outage | Giữ/archive theo replay và audit window |
-| Backfill song song với live stream không watermark | Event cũ/mới xen kẽ, duplicate hoặc gap | Dùng consistent snapshot và cutover watermark |
-| Tạo event ID mới khi replay | Downstream không nhận ra duplicate | Giữ event ID gốc |
-| Cho rằng Kafka transaction bao trùm database | DB và Kafka có thể lệch trạng thái | Inbox/outbox và idempotency |
+| Resetting consumer group offset to fix source connector | Does not alter Connect source offsets | Inspect the connector's own source offsets |
+| Deleting internal offset topic | Loses progress for multiple connectors | Use REST offset API or supported recovery procedures |
+| Restarting repeatedly after source log purge | Tasks fail in a loop without recovering data | Stop retries and choose snapshot/backfill |
+| Dropping replication slot to free WAL | Loses CDC position | Assess slot lag and retention first; drop only during planned migrations |
+| Shrinking binlog/WAL retention below outage SLA | Connector cannot resume after long outage | Size retention headroom by peak log rate |
+| Assuming snapshot rebuilds full event history | Loses intermediate state transitions | Retain outbox/audit logs or log backups to recover history |
+| Checking only connector `RUNNING` | Gaps or stalled output can still exist | Cross-check source position, heartbeats, and event sequences |
+| Using timestamps as proof of ordering | Clock skew and commit delays scramble order | Use aggregate sequences/source transaction metadata |
+| Using global sequence on filtered streams | Triggers false-positive gaps | Scope sequences appropriately to the stream |
+| Cleaning outbox immediately after publish | Loses backfill source during connector outage | Retain/archive per replay and audit windows |
+| Backfilling alongside live stream without watermark | Old/new events interleave, causing duplicates or gaps | Use consistent snapshots and cutover watermarks |
+| Minting new event IDs on replay | Downstream fails to recognize duplicates | Preserve original event IDs |
+| Assuming Kafka transactions span the database | DB and Kafka states can diverge | Use inbox/outbox and idempotency |
 
-## 19. Runbook recovery mẫu
+## 19. Sample Recovery Runbook
 
-Khi nhận cảnh báo CDC connector bị dừng hoặc nghi ngờ mất event, thực hiện theo trình tự:
+When alerted that a CDC connector stopped or events are suspected missing, follow this sequence:
 
-1. **Khoanh vùng:** xác định connector, task, worker, database, topic và thời điểm bắt đầu sự cố.
-2. **Bảo toàn bằng chứng:** lưu config đã che secret, task status, source offset, worker log và metric.
-3. **Xác định loại lỗi:** worker/task/network, authentication, source log purged, schema/plugin hay output topic.
-4. **Kiểm tra nguồn:** xác nhận WAL/binlog/slot/LSN/GTID còn chứa vị trí connector cần đọc.
-5. **Kiểm tra đích:** xác nhận Kafka topic, partition, replication, ACL và retention.
-6. **Chọn hành động:** restart/resume nếu offset hợp lệ; snapshot/backfill nếu source log mất; offset alter chỉ khi đã tính được gap/duplicate.
-7. **Thực hiện có kiểm soát:** dừng task khi API yêu cầu, không xóa internal topic, ghi lại mọi offset trước/sau.
-8. **Xác minh tiến triển:** source position, heartbeat, Kafka output và task status phải tiếp tục.
-9. **Đối soát:** event ID, aggregate sequence, count/checksum và downstream checkpoint.
-10. **Đóng sự cố:** cập nhật retention, alert, runbook và cleanup policy để tránh lặp lại.
+1. **Isolate:** identify the connector, task, worker, database, topics, and incident start time.
+2. **Preserve evidence:** save secret-redacted config, task status, source offsets, worker logs, and metrics.
+3. **Classify failure:** worker/task/network, authentication, purged source log, schema/plugin, or output topic.
+4. **Check source:** confirm WAL/binlog/slot/LSN/GTID still holds the position the connector needs.
+5. **Check target:** confirm Kafka topics, partitions, replication, ACLs, and retention.
+6. **Pick action:** restart/resume if offsets are valid; snapshot/backfill if source log is lost; alter offsets only after calculating gaps/duplicates.
+7. **Execute safely:** stop tasks when required by the API, never delete internal topics, log all offsets before/after.
+8. **Verify progress:** source position, heartbeats, Kafka output, and task status must advance.
+9. **Reconcile:** verify event IDs, aggregate sequences, counts/checksums, and downstream checkpoints.
+10. **Close incident:** update retention, alerts, runbooks, and cleanup policies to prevent recurrence.
 
-## 20. Checklist thiết kế và vận hành
+## 20. Design and Operations Checklist
 
-- Đã xác định source offset khác Kafka topic offset và consumer group offset.
-- Distributed Connect internal topics được bảo vệ, backup/monitor và không chỉnh sửa bằng tay.
-- Connector identity/source partition ổn định qua restart và upgrade.
-- Source database log retention dài hơn outage + detection + recovery window.
-- PostgreSQL replication slot hoặc MySQL binlog được theo dõi về lag/retention.
-- Có metric source position, heartbeat age và Kafka output progress.
-- Có event ID ổn định và sequence theo aggregate nếu cần phát hiện gap.
-- Sequence scope phù hợp với table/topic filter và routing.
-- Outbox insert nằm cùng transaction với business update.
-- Outbox cleanup có watermark, retention và archive phù hợp.
-- Downstream có inbox/deduplication và idempotent side effect.
-- Có quy trình resume, snapshot, backfill và offset alter theo từng loại sự cố.
-- Không reset offset hoặc xóa replication slot trước khi xác định tác động.
-- Backfill và live CDC có watermark/cutover plan.
-- Có audit đối chiếu event ID/sequence và count/checksum.
-- Có diễn tập worker crash, task failure, source log purge và replay.
+- Source offsets are clearly distinguished from Kafka topic offsets and consumer group offsets.
+- Distributed Connect internal topics are protected, backed up/monitored, and never edited manually.
+- Connector identity/source partitions remain stable across restarts and upgrades.
+- Source database log retention exceeds outage + detection + recovery window.
+- PostgreSQL replication slots or MySQL binlogs are monitored for lag/retention.
+- Metrics track source position, heartbeat age, and Kafka output progress.
+- Event IDs are stable and per-aggregate sequences exist if gap detection is needed.
+- Sequence scope aligns with table/topic filters and routing.
+- Outbox inserts share the same transaction as business updates.
+- Outbox cleanup enforces watermarks, retention, and archival.
+- Downstream implements inbox/deduplication and idempotent side effects.
+- Procedures exist for resume, snapshot, backfill, and offset alters per failure mode.
+- Never reset offsets or drop replication slots before assessing impact.
+- Backfill and live CDC coordinate via a watermark/cutover plan.
+- Audits reconcile event IDs/sequences and counts/checksums.
+- Drills cover worker crashes, task failures, source log purges, and replays.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Source connector offset khác consumer group offset ở điểm nào?
-2. Worker restart, task restart và source offset reset có tác động khác nhau ra sao?
-3. Vì sao worker có thể chạy lại task nhưng không thể đọc một binlog/WAL đã bị purge?
-4. PostgreSQL replication slot giúp giữ WAL như thế nào và rủi ro khi slot inactive là gì?
-5. Cần kiểm tra những thông tin nào trước khi restart một source connector?
-6. Vì sao snapshot bảng hiện tại không thể tái tạo mọi event history?
-7. Khi nào nên resume, snapshot, backfill hoặc tạo connector/topic mới?
-8. Offset management REST API có thể dùng để làm gì và vì sao phải kiểm tra version?
-9. Event ID và aggregate sequence phát hiện duplicate/gap khác nhau như thế nào?
-10. Vì sao sequence nhảy không luôn có nghĩa event bị mất?
-11. Heartbeat giúp phân biệt source idle và connector không tiến triển ra sao?
-12. Lag khác gap như thế nào?
-13. Outbox event cần những field nào để hỗ trợ recovery và audit?
-14. Vì sao outbox row không nên bị cleanup quá sớm?
-15. Làm thế nào để backfill song song với live CDC mà không làm sai ordering?
-16. Vì sao chỉ nhìn connector status `RUNNING` chưa đủ để xác nhận dữ liệu đầy đủ?
+1. How does a source connector offset differ from a consumer group offset?
+2. How do worker restarts, task restarts, and source offset resets differ in impact?
+3. Why can a worker restart a task yet fail to read a purged binlog/WAL?
+4. How does a PostgreSQL replication slot retain WAL, and what risks arise when it stays inactive?
+5. What details must be checked before restarting a source connector?
+6. Why can't a snapshot of current tables reconstruct complete event history?
+7. When should you resume, snapshot, backfill, or create a new connector/topic?
+8. What is the offset management REST API used for, and why check its version?
+9. How do event IDs and aggregate sequences differ in detecting duplicates vs. gaps?
+10. Why does a sequence jump not always mean an event was lost?
+11. How do heartbeats help distinguish an idle source from a stalled connector?
+12. How does lag differ from a gap?
+13. Which fields should an outbox event contain to support recovery and auditing?
+14. Why shouldn't outbox rows be cleaned up too early?
+15. How do you backfill alongside live CDC without breaking ordering?
+16. Why is checking connector status `RUNNING` insufficient to confirm data completeness?
 
-## Kết luận
+## Conclusion
 
-Khôi phục CDC bắt đầu bằng việc phân biệt trạng thái worker/task, source offset, transaction log nguồn và Kafka output. Nếu log nguồn còn đủ, connector thường có thể resume từ offset đã lưu; nếu WAL/binlog đã bị purge, cần snapshot hoặc backfill có watermark và đối soát, vì restart không thể khôi phục log đã mất. Outbox cung cấp event history bền vững hơn để audit và replay; event ID giúp nhận diện duplicate, aggregate sequence giúp phát hiện gap trong đúng phạm vi. Kết hợp retention headroom, heartbeat, source position, audit và runbook giúp hệ thống phát hiện khoảng trống sớm và phục hồi có kiểm soát.
+CDC recovery begins by distinguishing worker/task states, source offsets, source transaction logs, and Kafka outputs. When source logs remain intact, a connector can usually resume from saved offsets; when WAL/binlog has been purged, a watermarked snapshot or backfill plus reconciliation is needed, as restarts cannot recover lost logs. The outbox provides durable event history for auditing and replay; event IDs identify duplicates, while aggregate sequences detect gaps within the proper scope. Combining retention headroom, heartbeats, source positions, audits, and runbooks enables teams to spot gaps early and recover safely.

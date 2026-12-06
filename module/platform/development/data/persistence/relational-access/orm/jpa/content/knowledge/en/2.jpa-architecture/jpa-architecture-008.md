@@ -1,85 +1,85 @@
-# Phạm vi chuẩn JPA và tính năng mở rộng của provider
+# JPA Standard Scope and Provider Extensions
 
-Trong một ứng dụng Java dùng ORM, lập trình viên thường thấy các annotation như `@Entity`, `@OneToMany` và API `EntityManager`. Những thành phần này không tự lưu dữ liệu: chúng xác định **hợp đồng chuẩn** để một phần mềm ORM thực thi việc ánh xạ đối tượng Java sang cơ sở dữ liệu quan hệ.
+In a Java application using an ORM, developers commonly see annotations such as `@Entity`, `@OneToMany`, and the `EntityManager` API. These components do not persist data on their own: they define a **standard contract** for an ORM implementation to perform Java object-to-relational database mapping.
 
-Điểm cần nắm vững trong kiến trúc JPA là phân biệt:
+A key point to master in JPA architecture is distinguishing:
 
-- **Chuẩn JPA / Jakarta Persistence**: mô tả API, annotation, ngữ nghĩa quản lý entity, cơ chế truy vấn và các hành vi mà implementation phải tuân theo.
-- **JPA provider**: phần mềm hiện thực chuẩn ấy, chẳng hạn Hibernate ORM hoặc EclipseLink. Provider quyết định cách tạo SQL, quản lý persistence context, lazy loading, cache và nhiều chi tiết tối ưu.
-- **Tính năng mở rộng của provider**: API, annotation, cấu hình và cách tối ưu nằm ngoài hợp đồng chuẩn JPA, thường chỉ hoạt động với một provider cụ thể.
+- **JPA / Jakarta Persistence standard**: describes APIs, annotations, entity management semantics, query mechanisms, and behaviors that implementations must follow.
+- **JPA provider**: the software implementing that standard, such as Hibernate ORM or EclipseLink. The provider determines how SQL is generated, how the persistence context is managed, lazy loading, caching, and many optimization details.
+- **Provider extensions**: APIs, annotations, configurations, and optimizations outside the standard JPA contract, typically working only with a specific provider.
 
-Một dự án có thể **sử dụng JPA** và đồng thời **phụ thuộc vào tính năng riêng của Hibernate**. Đây không phải điều sai, nhưng đó là một quyết định kiến trúc phải được nhận biết để tránh kỳ vọng nhầm về khả năng di chuyển giữa các provider.
+A project can **use JPA** while also **relying on Hibernate-specific features**. There is nothing wrong with that, but it is an architectural decision that must be recognized to avoid false expectations about portability across providers.
 
-## 1. JPA đứng ở đâu trong kiến trúc ứng dụng?
+## 1. Where does JPA sit in application architecture?
 
-JPA là tên thường dùng cho *Java Persistence API*. Trong hệ sinh thái Jakarta EE hiện nay, tên chính thức là **Jakarta Persistence** và các package mới dùng tiền tố `jakarta.persistence`. Những dự án cũ có thể dùng `javax.persistence`, nên phải xác định phiên bản API phù hợp khi đọc ví dụ hoặc thêm dependency.
+JPA is the common name for the *Java Persistence API*. In the current Jakarta EE ecosystem, the official name is **Jakarta Persistence**, and newer packages use the `jakarta.persistence` prefix. Older projects may use `javax.persistence`, so you must identify the appropriate API version when reading examples or adding dependencies.
 
-Sơ đồ các tầng:
+Layer diagram:
 
 ```text
-┌─────────────────────────────────────────────────────┐
-│  Ứng dụng Java                                      │
-│  OrderService, CheckoutService, domain entities     │
-└───────────────────────┬─────────────────────────────┘
-                        │ gọi API chuẩn
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│  Jakarta Persistence API / hợp đồng JPA             │
-│  @Entity, @Id, EntityManager, JPQL, Criteria API     │
-└───────────────────────┬─────────────────────────────┘
-                        │ được hiện thực bởi
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│  JPA Provider                                       │
-│  Hibernate ORM / EclipseLink / provider tương thích │
-│  SQL generation, identity map, dirty checking, ...  │
-└───────────────────────┬─────────────────────────────┘
-                        │ JDBC, dialect, driver
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│  Hệ quản trị CSDL quan hệ                           │
-│  PostgreSQL, MySQL, Oracle, SQL Server, ...          │
-└─────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────┐
+│  Java Application                                      │
+│  OrderService, CheckoutService, domain entities        │
+└───────────────────────────┬────────────────────────────┘
+                            │ calls standard API
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│  Jakarta Persistence API / JPA Contract                │
+│  @Entity, @Id, EntityManager, JPQL, Criteria API       │
+└───────────────────────────┬────────────────────────────┘
+                            │ implemented by
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│  JPA Provider                                          │
+│  Hibernate ORM / EclipseLink / compatible provider     │
+│  SQL generation, identity map, dirty checking, ...     │
+└───────────────────────────┬────────────────────────────┘
+                            │ JDBC, dialect, driver
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│  Relational Database Management System                 │
+│  PostgreSQL, MySQL, Oracle, SQL Server, ...            │
+└────────────────────────────────────────────────────────┘
 ```
 
-**API chuẩn không đồng nghĩa với provider.** Thêm dependency `jakarta.persistence-api` cung cấp các interface và annotation để biên dịch, nhưng bản thân nó không phải một ORM engine có khả năng thực hiện `persist()`. Ứng dụng cần một implementation JPA thực tế cùng cấu hình kết nối phù hợp.
+**The standard API is not synonymous with a provider.** Adding the `jakarta.persistence-api` dependency provides interfaces and annotations for compilation, yet by itself it is not an ORM engine capable of executing `persist()`. The application needs an actual JPA implementation along with an appropriate connection configuration.
 
-**Provider cũng không đồng nghĩa với database.** Hibernate có thể kết nối nhiều loại RDBMS qua JDBC và dialect; PostgreSQL hay MySQL không phải JPA provider. Sự tương thích giữa provider và database còn phụ thuộc phiên bản driver, cú pháp SQL, kiểu cột và các khả năng của từng hệ quản trị.
+**A provider is also not synonymous with a database.** Hibernate can connect to many kinds of RDBMSs via JDBC and dialects; PostgreSQL or MySQL is not a JPA provider. Compatibility between a provider and a database also depends on the driver version, SQL syntax, column types, and capabilities of each DBMS.
 
-### Ví dụ đường đi của một thao tác
+### Example path of an operation
 
-Ứng dụng gọi:
+The application calls:
 
 ```java
 entityManager.persist(order);
 ```
 
-JPA quy định ý nghĩa của việc chuyển một entity mới vào trạng thái được quản lý. Provider sẽ theo dõi entity ấy và thực hiện thao tác SQL cần thiết để đồng bộ dữ liệu. SQL có thể được gửi ở thời điểm `flush()`, trước truy vấn trong một số điều kiện, hoặc lúc commit. Cách gom câu lệnh, thứ tự thực hiện, cách lấy khóa sinh tự động và các tối ưu khác phụ thuộc implementation cùng cấu hình.
+JPA defines the semantics of transitioning a new entity into the managed state. The provider tracks that entity and performs the SQL operations required to synchronize data. SQL may be sent at `flush()`, before a query under certain conditions, or at commit. Statement batching, execution ordering, how auto-generated keys are retrieved, and other optimizations depend on the implementation and configuration.
 
-Vì vậy, câu lệnh `persist()` là API chuẩn, nhưng đoạn SQL cụ thể được phát ra không phải một phần giao diện ứng dụng JPA hứa sẽ giống nhau giữa các provider.
+Therefore, the `persist()` call is standard API, whereas the concrete SQL statements emitted are not part of the interface JPA promises will be identical across providers.
 
-## 2. Những gì JPA tiêu chuẩn hóa
+## 2. What does JPA standardize?
 
-Chuẩn mô tả **cách ứng dụng tương tác với persistence layer** và các ngữ nghĩa chung. Dưới đây là các nhóm chức năng quan trọng.
+The standard describes **how the application interacts with the persistence layer** and shared semantics. Below are the major functional groups.
 
-| Phạm vi | Khả năng chuẩn | Ví dụ |
+| Scope | Standard capability | Examples |
 | --- | --- | --- |
-| Định nghĩa entity | Mapping class, thuộc tính, khóa chính | `@Entity`, `@Table`, `@Id`, `@Column` |
-| Ánh xạ quan hệ | Một-một, nhiều-một, một-nhiều, nhiều-nhiều | `@OneToOne`, `@ManyToOne`, `@OneToMany`, `@ManyToMany` |
-| Mô hình dữ liệu | Embedded value, enum, converter, kế thừa | `@Embeddable`, `@Embedded`, `@Enumerated`, `@Converter`, `@Inheritance` |
-| Vòng đời entity | Tạo, tìm, cập nhật, xóa, detach, merge | `EntityManager.persist()`, `find()`, `remove()`, `merge()` |
-| Persistence context | Theo dõi entity được quản lý và đồng bộ trạng thái | `EntityManager`, `flush()`, `clear()`, `detach()` |
-| Truy vấn | JPQL, Criteria API, native query qua giao diện JPA | `createQuery()`, `CriteriaBuilder`, `createNativeQuery()` |
-| Kế hoạch tải | Fetch type, fetch join, entity graph | `FetchType.LAZY`, `JOIN FETCH`, `EntityGraph` |
-| Giao dịch và xung đột | Tích hợp transaction, lock mode, version | `EntityTransaction`, `LockModeType`, `@Version` |
-| Sự kiện entity | Callback vòng đời và entity listener | `@PrePersist`, `@PostLoad`, `@EntityListeners` |
-| Cache cấp hai (giao diện) | API điều khiển và quy định khả năng cache | `EntityManagerFactory.getCache()`, `@Cacheable`, `SharedCacheMode` |
+| Entity definition | Mapping classes, properties, primary keys | `@Entity`, `@Table`, `@Id`, `@Column` |
+| Relationship mapping | One-to-one, many-to-one, one-to-many, many-to-many | `@OneToOne`, `@ManyToOne`, `@OneToMany`, `@ManyToMany` |
+| Data modeling | Embedded values, enums, converters, inheritance | `@Embeddable`, `@Embedded`, `@Enumerated`, `@Converter`, `@Inheritance` |
+| Entity lifecycle | Create, find, update, delete, detach, merge | `EntityManager.persist()`, `find()`, `remove()`, `merge()` |
+| Persistence context | Tracking managed entities and synchronizing state | `EntityManager`, `flush()`, `clear()`, `detach()` |
+| Querying | JPQL, Criteria API, native queries via JPA interface | `createQuery()`, `CriteriaBuilder`, `createNativeQuery()` |
+| Fetch planning | Fetch types, fetch joins, entity graphs | `FetchType.LAZY`, `JOIN FETCH`, `EntityGraph` |
+| Transactions and concurrency | Transaction integration, lock modes, versioning | `EntityTransaction`, `LockModeType`, `@Version` |
+| Entity events | Lifecycle callbacks and entity listeners | `@PrePersist`, `@PostLoad`, `@EntityListeners` |
+| Second-level cache (interface) | APIs for controlling and specifying caching behavior | `EntityManagerFactory.getCache()`, `@Cacheable`, `SharedCacheMode` |
 
-Một số khả năng như cache cấp hai và các cách tối ưu có thể là **tùy chọn, phụ thuộc provider hoặc môi trường triển khai**. Có API chuẩn không có nghĩa mọi provider đều có cùng thuật toán, cùng hiệu năng hoặc hỗ trợ tất cả tính năng tùy chọn giống nhau.
+Some capabilities such as second-level caching and certain optimizations may be **optional, provider-dependent, or deployment-environment-dependent**. Having a standard API does not mean every provider has the same algorithms, the same performance, or supports all optional features identically.
 
-### 2.1. Mapping entity và quan hệ
+### 2.1. Mapping entities and relationships
 
-Ví dụ model với Java/Jakarta Persistence:
+Model example using Java/Jakarta Persistence:
 
 ```java
 import jakarta.persistence.*;
@@ -98,7 +98,7 @@ public class PurchaseOrder {
     private long version;
 
     protected PurchaseOrder() {
-        // Constructor không tham số cho JPA.
+        // No-argument constructor for JPA.
     }
 
     public Customer getCustomer() {
@@ -107,11 +107,11 @@ public class PurchaseOrder {
 }
 ```
 
-`@Entity`, `@Table`, `@ManyToOne`, `@JoinColumn` và `@Version` thuộc chuẩn JPA. Ý nghĩa của chúng không bị ràng buộc với tên một provider. Provider phải hiểu mapping này theo các quy tắc của phiên bản đặc tả mà nó hiện thực.
+`@Entity`, `@Table`, `@ManyToOne`, `@JoinColumn`, and `@Version` belong to the JPA standard. Their meaning is not tied to the name of a single provider. A provider must interpret these mappings according to the rules of the specification version it implements.
 
-Điều đó **không bảo đảm** mọi database có cùng cách đặt tên định danh, tự tăng ID, khóa ngoài hoặc kiểu dữ liệu. Nếu schema không khớp mapping, ứng dụng vẫn có thể lỗi dù dùng toàn annotation chuẩn.
+That **does not guarantee** every database shares the same identifier naming, auto-increment IDs, foreign keys, or data types. If the schema does not match the mapping, the application can still fail even when using only standard annotations.
 
-### 2.2. API quản lý vòng đời entity
+### 2.2. Entity lifecycle management API
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, 100L);
@@ -120,15 +120,15 @@ entityManager.remove(order);
 entityManager.flush();
 ```
 
-Ứng dụng dùng `EntityManager` thay cho class nội bộ của Hibernate hoặc EclipseLink. Chuẩn quy định các trạng thái entity (new, managed, detached, removed), ngữ nghĩa persistence context và các thao tác chính.
+The application uses `EntityManager` instead of internal Hibernate or EclipseLink classes. The standard specifies entity states (new, managed, detached, removed), persistence context semantics, and primary operations.
 
-Một managed entity thường được provider theo dõi để đồng bộ thay đổi vào database; cơ chế theo dõi chính xác có thể dùng snapshot, bytecode enhancement hoặc kỹ thuật khác. **Dirty checking là hành vi được mong đợi trong ngữ nghĩa quản lý entity, không phải một API riêng bắt buộc ứng dụng phải gọi.**
+A managed entity is normally tracked by the provider to synchronize changes to the database; the exact tracking mechanism may use snapshots, bytecode enhancement, or another technique. **Dirty checking is expected behavior under entity management semantics, not a separate API the application must call.**
 
-Một lưu ý quan trọng: `merge(detachedEntity)` trả về một managed instance. Không nên mặc định rằng chính object detached được truyền vào trở thành object managed.
+One important note: `merge(detachedEntity)` returns a managed instance. You should not assume the detached object passed in becomes the managed object itself.
 
-### 2.3. Ngôn ngữ truy vấn độc lập tương đối với database
+### 2.3. Relatively database-independent query language
 
-JPQL mô tả truy vấn theo **entity và thuộc tính**, khác với SQL viết theo tên bảng/cột:
+JPQL expresses queries in terms of **entities and properties**, unlike SQL written against table/column names:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -140,9 +140,9 @@ List<PurchaseOrder> orders = entityManager.createQuery(
  .getResultList();
 ```
 
-`PurchaseOrder` và `customer` ở đây là tên class/thuộc tính entity, không phải tên bảng `purchase_orders` hay cột `customer_id`. `JOIN FETCH` là cú pháp **JPQL chuẩn**; cách provider chuyển câu lệnh sang SQL có thể khác nhau.
+Here, `PurchaseOrder` and `customer` are entity class/property names, not the `purchase_orders` table or `customer_id` column. `JOIN FETCH` is **standard JPQL syntax**; how a provider translates the statement into SQL can vary.
 
-JPA cũng chuẩn hóa Criteria API, cho phép xây dựng truy vấn có cấu trúc bằng Java thay vì nối chuỗi:
+JPA also standardizes the Criteria API, enabling structured query construction in Java rather than string concatenation:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -154,11 +154,11 @@ cq.select(root).where(cb.greaterThan(root.get("id"), 100L));
 List<PurchaseOrder> result = entityManager.createQuery(cq).getResultList();
 ```
 
-Criteria API là chuẩn; nhưng tên property, kiểu dữ liệu, chức năng SQL được hỗ trợ và cách tối ưu truy vấn vẫn ảnh hưởng tới tính di động thực tế. Để có kiểm tra kiểu mạnh hơn có thể sử dụng static metamodel.
+The Criteria API is standard; however, property names, data types, supported SQL functions, and query optimizations still affect practical portability. For stronger type checking, the static metamodel can be used.
 
-### 2.4. Entity graph và fetch plan theo chuẩn
+### 2.4. Standard entity graphs and fetch plans
 
-Không phải mọi cách tối ưu tải quan hệ đều là phần mở rộng Hibernate. JPA có sẵn entity graph để mô tả quan hệ muốn nạp cho một use case.
+Not every way of optimizing relationship loading is a Hibernate extension. JPA includes entity graphs to describe relationships to load for a given use case.
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -173,38 +173,38 @@ PurchaseOrder order =
     entityManager.find(PurchaseOrder.class, 100L, hints);
 ```
 
-`EntityGraph` và hint `jakarta.persistence.fetchgraph` là phần của Jakarta Persistence. Provider vẫn quyết định SQL cụ thể và phải diễn giải graph theo ngữ nghĩa chuẩn.
+`EntityGraph` and the `jakarta.persistence.fetchgraph` hint are part of Jakarta Persistence. The provider still chooses the concrete SQL and must interpret the graph according to standard semantics.
 
-Phân biệt ba ý:
+Distinguish three aspects:
 
-1. **Tính đúng chức năng:** entity cần truy cập có được nạp theo yêu cầu hay không.
-2. **Tính đúng ngữ nghĩa chuẩn:** provider có xử lý graph/hint phù hợp với đặc tả hay không.
-3. **Hiệu năng thực tế:** số query, kiểu `JOIN`, số hàng và bộ nhớ dùng để nạp đồ thị.
+1. **Functional correctness:** whether the needed entities are loaded as requested.
+2. **Standard semantic correctness:** whether the provider processes the graph/hint in compliance with the specification.
+3. **Actual performance:** query count, `JOIN` types, row count, and memory used to load the graph.
 
-Khía cạnh thứ ba cần đo đạc với provider và database đang chạy.
+The third aspect must be measured against the running provider and database.
 
-## 3. Những gì JPA không bảo đảm giống nhau
+## 3. What JPA does not guarantee will be identical
 
-Chuẩn JPA không quy định từng chi tiết vận hành của ORM và RDBMS. Hai ứng dụng viết cùng entity và JPQL có thể tạo SQL hoặc dùng tài nguyên rất khác nhau.
+The JPA standard does not prescribe every operational detail of the ORM and RDBMS. Two applications with identical entities and JPQL can produce very different SQL or resource usage.
 
-| Chủ đề | Hợp đồng chung của JPA | Phần còn phụ thuộc provider / database |
+| Topic | Shared JPA contract | Provider / database-dependent part |
 | --- | --- | --- |
-| Sinh SQL | Kết quả và ngữ nghĩa truy vấn theo chuẩn | Cách sắp `JOIN`, alias, phân trang SQL, subquery, tối ưu |
-| Lazy loading | Mô tả ngữ nghĩa fetch qua mapping và truy vấn | Proxy hay enhancement, batching, hành vi phụ với bytecode |
-| Dirty checking | Entity managed được đồng bộ theo quy tắc | Cơ chế snapshot/enhancement, tối ưu câu `UPDATE` |
-| JDBC batching | Không đưa ra API di động thống nhất để điều khiển chi tiết batch | Kích thước batch, cách gom `INSERT`/`UPDATE`, thứ tự statement |
-| Cache | Có `Cache` và metadata/cấu hình liên quan | Cache provider, eviction policy, concurrency strategy, key format |
-| Schema | Có metadata mapping và cơ chế schema generation chuẩn | DDL cụ thể, migration, index đặc thù, kiểu dữ liệu, chiến lược cấp ID |
-| Logging/metrics | Không quy định hệ thống SQL logging chung cho mọi provider | Log category, statistics, event hooks, tracing |
-| Khả năng SQL riêng | Có native query qua API chuẩn | Cú pháp JSON, window function, locking, loại index, stored procedure theo DB |
-| Timeout, hint | Có một số hint và cách truyền hint | Khả năng áp dụng hoặc bỏ qua, cơ chế hủy query tùy DB/driver |
-| Multi-tenancy | Không có một cấu hình tenant discriminator thống nhất cho mọi trường hợp/provider | Tenant resolver, filter, schema/database switching, cache scoping |
+| SQL generation | Standard query results and semantics | `JOIN` ordering, aliases, SQL pagination, subqueries, optimizations |
+| Lazy loading | Fetch semantics described via mappings and queries | Proxies vs enhancement, batching, secondary bytecode behavior |
+| Dirty checking | Managed entities synchronized per rules | Snapshot/enhancement mechanism, `UPDATE` statement optimizations |
+| JDBC batching | No unified portable API to control batch details | Batch size, grouping of `INSERT`/`UPDATE`, statement ordering |
+| Caching | `Cache` API and related metadata/settings | Cache provider, eviction policy, concurrency strategy, key format |
+| Schema | Standard mapping metadata and schema generation mechanism | Concrete DDL, migrations, specialized indexes, data types, ID allocation strategies |
+| Logging/metrics | No unified SQL logging system defined for all providers | Log categories, statistics, event hooks, tracing |
+| DB-specific SQL capabilities | Native queries via standard API | JSON syntax, window functions, locking, index types, vendor stored procedures |
+| Timeouts, hints | Certain hints and hint-passing mechanisms | Enforcement vs ignoring, DB/driver query cancellation behavior |
+| Multi-tenancy | No single unified tenant discriminator config for all cases/providers | Tenant resolvers, filters, schema/database switching, cache scoping |
 
-Một biểu thức JPQL hợp lệ về cú pháp vẫn có thể gặp giới hạn do provider hoặc dialect khi ánh xạ sang SQL của một hệ cơ sở dữ liệu cụ thể. Tính portable cần kiểm tra trên **cả phiên bản provider, database, driver và cấu hình**.
+A syntactically valid JPQL expression can still hit provider or dialect limits when mapped to SQL for a particular DBMS. Portability must be tested across **provider version, database, driver, and configuration**.
 
-### Truy vấn native là điểm giao nhau quan trọng
+### Native queries are an important intersection
 
-Ví dụ:
+Example:
 
 ```java
 List<?> rows = entityManager.createNativeQuery(
@@ -213,23 +213,23 @@ List<?> rows = entityManager.createNativeQuery(
  .getResultList();
 ```
 
-`createNativeQuery()` thuộc JPA chuẩn. Tuy nhiên, **câu SQL bên trong không trở thành SQL portable chỉ vì được gửi qua EntityManager**. Nếu dùng `jsonb`, `ILIKE`, cú pháp `UPSERT` hoặc toán tử đặc thù PostgreSQL, việc đổi sang Oracle/MySQL có thể buộc viết lại query.
+`createNativeQuery()` belongs to standard JPA. However, **the SQL inside does not become portable SQL merely by being sent through `EntityManager`**. If it uses `jsonb`, `ILIKE`, `UPSERT` syntax, or PostgreSQL-specific operators, moving to Oracle/MySQL may force rewriting the query.
 
-Tương tự, một project có thể hoàn toàn dùng API JPA chuẩn nhưng phụ thuộc mạnh vào database qua native SQL, DDL, stored procedure và index chuyên biệt.
+Similarly, a project may use only standard JPA APIs yet still be heavily coupled to a database through native SQL, DDL, stored procedures, and specialized indexes.
 
-## 4. Tính năng mở rộng của provider là gì?
+## 4. What are provider extensions?
 
-Một JPA provider thường cung cấp ba nhóm mở rộng:
+A JPA provider typically offers three groups of extensions:
 
-- **Annotation hoặc API riêng** được đưa trực tiếp vào code ứng dụng.
-- **Cấu hình riêng** nhằm điều khiển tối ưu, SQL dialect, cache, logging, schema hoặc transaction integration.
-- **Ngôn ngữ truy vấn / hook bổ sung**, chẳng hạn các cú pháp truy vấn, event, filter hoặc custom type không được đặc tả JPA định nghĩa.
+- **Proprietary annotations or APIs** placed directly in application code.
+- **Proprietary configuration properties** controlling optimizations, SQL dialects, caching, logging, schema handling, or transaction integration.
+- **Additional query languages / hooks**, such as query syntax extensions, events, filters, or custom types not defined by the JPA specification.
 
-Những chức năng này có thể rất hữu ích khi JPA chuẩn không diễn đạt đủ nhu cầu. Đánh đổi là mã nguồn hoặc hành vi trở nên gắn với provider và thậm chí gắn với **phiên bản** provider.
+These capabilities can be very useful when standard JPA cannot adequately express a requirement. The trade-off is that source code or behavior becomes tied to the provider and even to a specific **provider version**.
 
-### 4.1. Ví dụ Hibernate: batch fetching
+### 4.1. Hibernate example: batch fetching
 
-JPA không có annotation chuẩn tương đương trực tiếp với `@BatchSize` của Hibernate. Khi cần hạn chế nhiều query tải collection lazy, có thể dùng extension:
+JPA has no direct standard annotation equivalent to Hibernate's `@BatchSize`. When needing to reduce the number of queries loading lazy collections, an extension can be used:
 
 ```java
 import jakarta.persistence.*;
@@ -248,18 +248,18 @@ public class PurchaseOrder {
 }
 ```
 
-Ý tưởng: khi ứng dụng lần lượt truy cập nhiều collection chưa được khởi tạo, Hibernate có thể tải theo nhóm thay vì thực hiện một truy vấn cho từng collection. `size = 32` là gợi ý cấu hình batching; số câu SQL thực tế còn phụ thuộc cách tải, cache và số collection đang chờ.
+Idea: when the application sequentially accesses multiple uninitialized collections, Hibernate can load them in batches instead of issuing one query per collection. `size = 32` is a batching configuration hint; the actual SQL statement count still depends on loading patterns, caching, and pending collections.
 
-Đổi provider sang EclipseLink có hai vấn đề:
+Switching providers to EclipseLink raises two issues:
 
-1. Annotation `org.hibernate.annotations.BatchSize` không thuộc Jakarta Persistence. Source code đang phụ thuộc artifact Hibernate để biên dịch.
-2. EclipseLink không có nghĩa vụ hiểu annotation này hoặc áp dụng cùng thuật toán batch fetching.
+1. The `org.hibernate.annotations.BatchSize` annotation is not part of Jakarta Persistence. The source code depends on Hibernate artifacts to compile.
+2. EclipseLink has no obligation to understand this annotation or apply the same batch fetching algorithm.
 
-Ví dụ này thể hiện **extension cấp source code**, khác với việc chỉ cấu hình một thuộc tính trong file deployment.
+This example illustrates a **source-code-level extension**, distinct from merely configuring a property in a deployment file.
 
-### 4.2. Ví dụ EclipseLink: batch fetching theo API riêng
+### 4.2. EclipseLink example: batch fetching via proprietary API
 
-EclipseLink có chức năng batch fetching với annotation riêng, chẳng hạn:
+EclipseLink provides batch fetching with its own annotation, such as:
 
 ```java
 import org.eclipse.persistence.annotations.BatchFetch;
@@ -270,28 +270,28 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Hai provider cùng giải quyết bài toán tải quan hệ theo nhóm nhưng **không dùng một annotation chung thuộc JPA**, và các chiến lược triển khai không hoàn toàn trùng nhau.
+Both providers solve the problem of batch-loading relationships, yet **they do not share a common JPA annotation**, and their implementation strategies do not completely overlap.
 
-Không nên coi hai annotation này là các bản dịch một-một bảo đảm cùng hiệu năng. Khi thay provider phải quyết định lại fetch strategy và đo SQL thực tế.
+Do not treat these two annotations as one-to-one translations guaranteeing identical performance. When changing providers, you must re-evaluate fetch strategies and measure actual SQL.
 
-### 4.3. Ví dụ Hibernate: truy cập Session API
+### 4.3. Hibernate example: accessing the Session API
 
-Trong trường hợp cần khả năng không có ở `EntityManager`, Hibernate cho phép lấy native session:
+When capabilities unavailable on `EntityManager` are needed, Hibernate allows obtaining the native session:
 
 ```java
 import org.hibernate.Session;
 
 Session session = entityManager.unwrap(Session.class);
-// Từ đây code sử dụng API Hibernate, nằm ngoài JPA chuẩn.
+// From here on, the code uses Hibernate APIs outside standard JPA.
 ```
 
-`EntityManager.unwrap(Class<T>)` là **phương thức JPA chuẩn**. Tuy nhiên, type `Session` mà code yêu cầu là **API riêng của Hibernate**. Trên provider khác, việc unwrap sang Hibernate `Session` có thể không được hỗ trợ.
+`EntityManager.unwrap(Class<T>)` is a **standard JPA method**. However, the `Session` type requested by the code is a **Hibernate-specific API**. On another provider, unwrapping to Hibernate `Session` may not be supported.
 
-Ngược lại, nếu code chỉ nhận `EntityManager` và không ép kiểu về native session, ranh giới phụ thuộc provider sẽ mỏng hơn. Khi bắt buộc dùng extension, nên giữ phần đó trong lớp infrastructure riêng.
+Conversely, if code accepts only `EntityManager` and avoids casting to a native session, the provider dependency surface remains thinner. When extensions are unavoidable, keep them isolated in a dedicated infrastructure layer.
 
-### 4.4. Hint chuẩn và hint riêng
+### 4.4. Standard hints vs. proprietary hints
 
-JPA có cơ chế `setHint()` cho truy vấn. **Tên hint mới là yếu tố quyết định** hint đó thuộc chuẩn hay thuộc provider.
+JPA provides `setHint()` for queries. **The hint name determines** whether the hint is standard or provider-specific.
 
 ```java
 TypedQuery<PurchaseOrder> query = entityManager.createQuery(
@@ -299,34 +299,34 @@ TypedQuery<PurchaseOrder> query = entityManager.createQuery(
     PurchaseOrder.class
 );
 
-// Hint có tên trong namespace Jakarta Persistence.
+// Hint named in the Jakarta Persistence namespace.
 query.setHint("jakarta.persistence.query.timeout", 2000);
 
-// Ví dụ hint riêng của Hibernate:
+// Example of a Hibernate-specific hint:
 query.setHint("org.hibernate.readOnly", true);
 ```
 
-Hint timeout tính bằng mili giây theo hợp đồng của Jakarta Persistence; việc áp dụng timeout thực tế có thể bị giới hạn bởi database, JDBC driver và provider. Hint `org.hibernate.readOnly` mang ngữ nghĩa riêng Hibernate, không phải chuẩn chung cho mọi implementation.
+The timeout hint is in milliseconds per the Jakarta Persistence contract; actual timeout enforcement may be constrained by the database, JDBC driver, and provider. The `org.hibernate.readOnly` hint carries Hibernate-specific semantics, not a universal standard across implementations.
 
-Theo cách thiết kế API JPA, hint không được nhận biết có thể bị bỏ qua. Vì vậy, đừng chỉ dựa vào ứng dụng khởi động thành công để kết luận rằng hint đã có hiệu lực. Cần kiểm tra cấu hình và hành vi thực tế.
+By design of the JPA API, unrecognized hints may be ignored. Therefore, do not rely solely on the application starting up cleanly to conclude a hint took effect. Verify actual configuration and runtime behavior.
 
-## 5. Phân biệt mở rộng JPA với công nghệ nằm ở tầng khác
+## 5. Distinguishing JPA extensions from technologies at other layers
 
-Trong hệ sinh thái Java persistence, tên gọi gần nhau dễ dẫn đến hiểu nhầm.
+In the Java persistence ecosystem, similar names easily lead to misunderstandings.
 
-| Thành phần | Vai trò | Có phải phần chuẩn JPA? |
+| Component | Role | Part of the JPA standard? |
 | --- | --- | --- |
-| **Jakarta Persistence** | Đặc tả và API ORM/persistence | **Có** |
-| **Hibernate ORM** | Một implementation JPA và có API mở rộng | Provider, không phải chính đặc tả |
-| **EclipseLink** | Một implementation JPA và có các extension riêng | Provider, không phải chính đặc tả |
-| **Spring Data JPA** | Lớp abstraction repository và query trên JPA | **Không**; là thư viện Spring |
-| **Spring `@Transactional`** | Điều phối giao dịch qua Spring | **Không**; thuộc Spring transaction management |
-| **Jakarta Transactions (JTA)** | API transaction phối hợp, tích hợp với JPA | Chuẩn riêng, không đồng nhất với JPA |
-| **Bean Validation** | Ràng buộc bean như `@NotNull`, `@Size` | Chuẩn riêng, có thể tích hợp JPA |
-| **Flyway / Liquibase** | Quản lý migration database | **Không** |
-| **JDBC** | Giao tiếp SQL tới database | Chuẩn Java riêng, được provider sử dụng |
+| **Jakarta Persistence** | ORM/persistence specification and API | **Yes** |
+| **Hibernate ORM** | A JPA implementation with extension APIs | Provider, not the specification itself |
+| **EclipseLink** | A JPA implementation with its own extensions | Provider, not the specification itself |
+| **Spring Data JPA** | Repository and query abstraction layer over JPA | **No**; a Spring library |
+| **Spring `@Transactional`** | Transaction coordination via Spring | **No**; belongs to Spring transaction management |
+| **Jakarta Transactions (JTA)** | Coordinated transaction API integrating with JPA | Separate standard, not identical to JPA |
+| **Bean Validation** | Bean constraints such as `@NotNull`, `@Size` | Separate standard, integrable with JPA |
+| **Flyway / Liquibase** | Database migration management | **No** |
+| **JDBC** | SQL communication with databases | Separate Java standard, used by providers |
 
-Ví dụ, interface repository sau thuộc **Spring Data JPA**, không thuộc JPA spec:
+For example, the following repository interface belongs to **Spring Data JPA**, not the JPA specification:
 
 ```java
 public interface OrderRepository
@@ -335,15 +335,15 @@ public interface OrderRepository
 }
 ```
 
-Các method như `save()`, `findByCustomerId()`, tạo query từ tên method và annotation `@Query` của Spring Data là tiện ích từ thư viện đó. `EntityManager.persist()` mới là một phần API JPA chuẩn trực tiếp.
+Methods such as `save()`, `findByCustomerId()`, query derivation from method names, and Spring Data's `@Query` annotation are utilities from that library. `EntityManager.persist()` is directly part of the standard JPA API.
 
-Một ứng dụng Spring Boot thường dùng cùng lúc Spring Data JPA, Jakarta Persistence và Hibernate ORM. Muốn tìm nguyên nhân lỗi hoặc đánh giá portability, phải xác định chức năng đang thuộc **tầng nào**.
+A Spring Boot application typically uses Spring Data JPA, Jakarta Persistence, and Hibernate ORM together. To diagnose bugs or assess portability, you must identify **which layer** a feature belongs to.
 
-## 6. Cấu hình theo chuẩn và cấu hình theo provider
+## 6. Standard configuration vs. provider-specific configuration
 
-### 6.1. Persistence unit chuẩn
+### 6.1. Standard persistence unit
 
-Trong môi trường Java SE, một persistence unit có thể được khai báo trong `META-INF/persistence.xml` và khởi tạo qua API chuẩn:
+In a Java SE environment, a persistence unit can be declared in `META-INF/persistence.xml` and bootstrapped via standard APIs:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -365,9 +365,9 @@ Trong môi trường Java SE, một persistence unit có thể được khai bá
 </persistence>
 ```
 
-Ví dụ không có mật khẩu vì việc cấp thông tin bảo mật thuộc cấu hình triển khai. DTD/schema, XML namespace, thuộc tính và tên property phải phù hợp với phiên bản Jakarta Persistence mà dự án sử dụng. Nếu cần quản lý transaction bởi container/JTA thì kiểu transaction và cấu hình datasource sẽ khác.
+The example omits a password because supplying credentials belongs to deployment configuration. DTD/schema, XML namespace, attributes, and property names must match the Jakarta Persistence version used by the project. If container/JTA transaction management is needed, the transaction type and datasource configuration will differ.
 
-Phía Java:
+Java side:
 
 ```java
 EntityManagerFactory emf =
@@ -384,13 +384,13 @@ try {
 }
 ```
 
-`Persistence`, `EntityManagerFactory`, `EntityManager` và `EntityTransaction` là API chuẩn. Ở đây `getTransaction()` dùng cho **resource-local transaction**; trong môi trường JTA/container-managed, ứng dụng thường không trực tiếp bắt đầu giao dịch bằng method này.
+`Persistence`, `EntityManagerFactory`, `EntityManager`, and `EntityTransaction` are standard APIs. Here `getTransaction()` is used for **resource-local transactions**; in a JTA/container-managed environment, applications normally do not start transactions directly with this method.
 
-Ứng dụng vẫn phải có JPA provider trên runtime classpath. Nếu nhiều provider cùng xuất hiện, cần cấu hình/chọn provider rõ ràng; nếu chỉ đổi một dòng cấu hình mà code đang nhập `org.hibernate.Session` hoặc `@BatchSize`, việc chuyển provider chưa hoàn tất.
+The application must still have a JPA provider on the runtime classpath. If multiple providers are present, configure/select the provider explicitly; if you only change one configuration line while code imports `org.hibernate.Session` or `@BatchSize`, switching providers is incomplete.
 
-### 6.2. Property riêng có thể ảnh hưởng mạnh đến hiệu năng
+### 6.2. Proprietary properties can strongly affect performance
 
-Một ví dụ cấu hình riêng của Hibernate:
+An example of Hibernate-specific configuration:
 
 ```properties
 hibernate.jdbc.batch_size=30
@@ -398,27 +398,27 @@ hibernate.order_inserts=true
 hibernate.show_sql=false
 ```
 
-Các property này không do Jakarta Persistence chuẩn hóa. Tác dụng thực tế phụ thuộc phiên bản Hibernate, JDBC driver, cách sinh ID và loại thao tác. Provider khác có thể dùng tên property khác hoặc không có chức năng tương đương hoàn toàn.
+These properties are not standardized by Jakarta Persistence. Their actual effect depends on the Hibernate version, JDBC driver, ID generation strategy, and operation types. Other providers may use different property names or lack a direct equivalent.
 
-Một số property mang namespace `jakarta.persistence.*` là chuẩn, ví dụ cấu hình JDBC và schema generation. Một số property được đưa qua cùng cơ chế cấu hình nhưng có namespace `hibernate.*` hoặc `eclipselink.*` lại là extension. **Nơi đặt property không tự biến nó thành chuẩn**.
+Some properties with the `jakarta.persistence.*` namespace are standard, such as JDBC and schema generation settings. Other properties passed through the same configuration mechanism with `hibernate.*` or `eclipselink.*` namespaces are extensions. **Where a property is placed does not automatically make it standard.**
 
-### 6.3. Provider lựa chọn cách phát SQL
+### 6.3. How providers choose to emit SQL
 
-Cùng một `@ManyToOne` hoặc `@GeneratedValue`, Hibernate và EclipseLink có thể:
+Given the same `@ManyToOne` or `@GeneratedValue`, Hibernate and EclipseLink can:
 
-- Sinh alias và cấu trúc `JOIN` khác nhau.
-- Chọn cách nạp relation bằng SQL khác nhau trong các tình huống hợp lệ.
-- Có cơ chế batching, caching, enhancement và proxy khác nhau.
-- Tạo DDL khác nhau khi dùng tính năng schema generation.
-- Hỗ trợ các kiểu SQL, function hoặc hint đặc thù tùy dialect.
+- Generate different aliases and `JOIN` structures.
+- Choose different valid SQL strategies to load relationships.
+- Have different batching, caching, enhancement, and proxy mechanisms.
+- Generate different DDL when using schema generation features.
+- Support dialect-specific SQL types, functions, or hints.
 
-Không nên viết logic nghiệp vụ dựa vào thứ tự không được cam kết của SQL phát ra hoặc số lần query nội bộ của provider. Nếu cần bảo đảm về hiệu năng, hãy biến nó thành yêu cầu có thể đo và kiểm soát bằng test tích hợp.
+Do not write business logic depending on an unguaranteed ordering of emitted SQL or internal provider query counts. If performance guarantees are needed, turn them into measurable requirements verified by integration tests.
 
-## 7. “Có trong chuẩn” khác với “đảm bảo portable tuyệt đối”
+## 7. "In the standard" differs from "guaranteed fully portable"
 
-Một tính năng có thể sử dụng API chuẩn mà vẫn có ràng buộc môi trường.
+A feature can use standard APIs and still have environmental constraints.
 
-### 7.1. `@GeneratedValue` và ID strategy
+### 7.1. `@GeneratedValue` and ID strategies
 
 ```java
 @Id
@@ -426,46 +426,46 @@ Một tính năng có thể sử dụng API chuẩn mà vẫn có ràng buộc m
 private Long id;
 ```
 
-`@GeneratedValue` và `GenerationType` thuộc JPA. Nhưng `IDENTITY` dựa vào khả năng sinh ID của database và có thể ảnh hưởng cách provider gom `INSERT` vào JDBC batch. `SEQUENCE` cần database và schema hỗ trợ sequence phù hợp. Thay đổi database có thể kéo theo đổi chiến lược cấp ID và migration schema.
+`@GeneratedValue` and `GenerationType` belong to JPA. However, `IDENTITY` relies on the database's identity generation capability and can affect how the provider batches `INSERT` statements into JDBC batches. `SEQUENCE` requires a database and schema supporting suitable sequences. Changing databases can necessitate changing ID generation strategies and schema migrations.
 
-### 7.2. `@Version` và optimistic locking
+### 7.2. `@Version` and optimistic locking
 
 ```java
 @Version
 private long version;
 ```
 
-`@Version` là chuẩn. Nó cung cấp cơ chế optimistic locking cho entity được quản lý. Tuy vậy, kiểu cột, số lượng query, thời điểm phát hiện xung đột, và tác động của câu SQL cập nhật ngoài JPA có thể cần cấu hình hay kiểm soát riêng. Một script SQL cập nhật bản ghi mà không duy trì cột `version` có thể làm hỏng giả định của cơ chế locking.
+`@Version` is standard. It provides optimistic locking for managed entities. Nonetheless, column types, query counts, conflict detection timing, and the impact of SQL updates outside JPA may require separate configuration or control. A SQL script updating rows without maintaining the `version` column can break the locking mechanism's assumptions.
 
-### 7.3. Lazy/eager và hiệu năng
+### 7.3. Lazy/eager and performance
 
-`FetchType.LAZY`, `FetchType.EAGER` là thành phần JPA. Nhưng:
+`FetchType.LAZY` and `FetchType.EAGER` are JPA elements. However:
 
-- `LAZY` có ngữ nghĩa là chiến lược hoãn tải và không nhất thiết là cam kết provider sẽ luôn trì hoãn được theo cùng cách.
-- `EAGER` yêu cầu dữ liệu cần thiết được tải, **không có nghĩa phải bằng một SQL JOIN duy nhất**.
-- Kiểu proxy, bytecode enhancement, query batching và cơ chế cache có thể khác giữa provider.
-- Khi đã đóng persistence context, việc truy cập dữ liệu lazy chưa nạp có thể gây lỗi tùy provider và hoàn cảnh.
+- `LAZY` has deferred-loading semantics and is not necessarily a guarantee that every provider defers loading identically.
+- `EAGER` requires the necessary data to be loaded, **not necessarily via a single SQL JOIN**.
+- Proxy styles, bytecode enhancement, query batching, and caching mechanisms can differ across providers.
+- Once the persistence context is closed, accessing unloaded lazy data may fail depending on provider and circumstances.
 
-Vì vậy, **chiến lược fetch ở annotation** và **kế hoạch lấy dữ liệu cho từng use case** là hai tầng quyết định liên quan nhưng khác nhau.
+Thus, **annotation-level fetch strategy** and **per-use-case data fetching plan** are two related yet distinct levels of decisions.
 
-### 7.4. DDL và migration
+### 7.4. DDL and migrations
 
-JPA có metadata mapping và cơ chế schema generation, hữu ích cho môi trường học tập hoặc prototype. Tuy nhiên, JPA không thay thế toàn bộ công việc quản lý migration database khi phát hành ứng dụng:
+JPA has mapping metadata and schema generation mechanisms, useful for learning environments or prototypes. However, JPA does not replace full database migration management when releasing applications:
 
-- Thêm hoặc đổi cột có thể yêu cầu chuyển đổi dữ liệu cũ.
-- Index, constraint, partitioning và trigger có thể cần DDL riêng.
-- Kiểu dữ liệu như JSON, full-text search, vector hay spatial thường phụ thuộc database.
-- Hệ thống production cần quy trình migration có thứ tự, có kiểm soát và có khả năng rollback phù hợp.
+- Adding or altering columns may require transforming legacy data.
+- Indexes, constraints, partitioning, and triggers may require custom DDL.
+- Data types such as JSON, full-text search, vector, or spatial types are often database-dependent.
+- Production systems require ordered, controlled migration processes with appropriate rollback strategies.
 
-Flyway hoặc Liquibase thường được dùng cho migration vì đây là vấn đề vòng đời schema lớn hơn chức năng ORM chuẩn.
+Flyway or Liquibase is typically used for migrations because schema lifecycle management is a broader problem than standard ORM functionality.
 
-## 8. Thiết kế code để kiểm soát phụ thuộc provider
+## 8. Designing code to control provider dependencies
 
-Mục tiêu thực tế không nhất thiết phải “không dùng extension”, mà là **biết rõ điểm phụ thuộc và giới hạn tác động**.
+The practical goal is not necessarily "never use extensions", but rather **clearly knowing dependency points and limiting their blast radius**.
 
-### 8.1. Giữ nghiệp vụ phụ thuộc giao diện ổn định
+### 8.1. Keeping business logic dependent on stable interfaces
 
-Ví dụ service chỉ cần một thao tác tìm đơn hàng theo tiêu chí:
+For example, a service only needs an operation to find orders by criteria:
 
 ```java
 public interface OrderLookup {
@@ -482,12 +482,12 @@ public class CheckoutService {
     public void checkout(long customerId) {
         List<PurchaseOrder> customerOrders =
             orders.findForCustomer(customerId);
-        // Xử lý nghiệp vụ bằng Java.
+        // Business logic in Java.
     }
 }
 ```
 
-Tầng infrastructure triển khai bằng `EntityManager` chuẩn:
+The infrastructure layer implements it using standard `EntityManager`:
 
 ```java
 public class JpaOrderLookup implements OrderLookup {
@@ -509,13 +509,13 @@ public class JpaOrderLookup implements OrderLookup {
 }
 ```
 
-Nếu cần tối ưu riêng của provider, đưa phần tùy biến vào implementation hạ tầng. Khi đó, code xử lý nghiệp vụ không phải nhập trực tiếp Hibernate `Session` hoặc biết tên query hint riêng.
+If provider-specific optimizations are needed, keep customizations inside the infrastructure implementation. That way, business logic does not import Hibernate `Session` directly or know proprietary query hint names.
 
-### 8.2. Không lạm dụng `unwrap()`
+### 8.2. Avoiding overuse of `unwrap()`
 
-Với provider cụ thể, `unwrap()` rất hữu ích để truy cập API chuyên sâu, nhưng càng nhiều class nghiệp vụ gọi `unwrap(Session.class)` thì chi phí đổi provider và nâng cấp phiên bản càng lớn.
+For a specific provider, `unwrap()` is very handy for accessing advanced APIs, but the more business classes call `unwrap(Session.class)`, the higher the cost of switching providers or upgrading versions.
 
-Hướng thiết kế:
+Design direction:
 
 ```text
 Application / Domain
@@ -526,32 +526,32 @@ Application / Domain
         ▼
 JPA adapter (EntityManager, JPQL)
         │
-        ├── Ưu tiên tính năng chuẩn
-        └── Provider-specific adapter nếu thực sự cần
+        ├── Prefer standard features
+        └── Provider-specific adapter if truly needed
                     │
                     ▼
                  Hibernate
 ```
 
-Đây là cách giảm lan truyền phụ thuộc, không phải bảo đảm có thể đổi ORM provider mà không cần sửa bất cứ code/config nào.
+This reduces dependency sprawl rather than guaranteeing you can swap ORM providers without touching any code or configuration.
 
-### 8.3. Ghi nhận vì sao dùng extension
+### 8.3. Documenting why extensions are used
 
-Mỗi extension đáng kể nên trả lời được:
+Every significant extension should answer:
 
-1. **Bài toán nào** không được giải quyết đủ tốt bằng JPA chuẩn?
-2. **Provider và phiên bản nào** cung cấp tính năng?
-3. **Tác động nào** khi thay provider hoặc nâng cấp phiên bản?
-4. **Cách đo** tính năng có thực sự cải thiện hiệu năng hoặc đáp ứng nhu cầu?
-5. **Cách thay thế** là gì nếu extension bị đổi hoặc loại bỏ?
+1. **What problem** was not solved well enough by standard JPA?
+2. **Which provider and version** supplies the feature?
+3. **What impact** occurs when switching providers or upgrading versions?
+4. **How is it measured** that the feature actually improves performance or meets requirements?
+5. **What is the alternative** if the extension is changed or removed?
 
-Ví dụ: dùng Hibernate `@BatchSize(size = 32)` để giảm N+1 khi trang quản trị hiển thị 50 đơn hàng cùng các dòng hàng. Tài liệu kỹ thuật nên ghi số query, tổng thời gian truy vấn và tập dữ liệu kiểm thử trước/sau, thay vì giả định việc thêm annotation luôn tốt hơn.
+For example: using Hibernate `@BatchSize(size = 32)` to reduce N+1 queries when an admin page renders 50 orders with their order lines. Technical documentation should record query counts, total query duration, and before/after test datasets, rather than assuming adding an annotation is always better.
 
-## 9. So sánh hai hướng xử lý cùng một vấn đề
+## 9. Comparing approaches to the same problem
 
-Bài toán: giao diện quản trị cần hiển thị **danh sách đơn hàng và tên khách hàng**.
+Problem: an admin UI needs to display **a list of orders and customer names**.
 
-### Cách A: dùng JPQL chuẩn
+### Approach A: using standard JPQL
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -563,21 +563,21 @@ List<PurchaseOrder> orders = em.createQuery(
  .getResultList();
 ```
 
-**Ưu điểm:** sử dụng cú pháp `JOIN FETCH` chuẩn JPA; truy vấn diễn đạt rõ quan hệ cần nạp. Có thể hoạt động trên các provider tương thích.
+**Pros:** uses standard JPA `JOIN FETCH` syntax; the query clearly expresses the relationship to load. Works across compatible providers.
 
-**Giới hạn:** cần quan tâm số hàng kết quả, dữ liệu được tải, kích thước trang và kế hoạch thực thi của database. Dùng `JOIN FETCH` với collection và pagination đòi hỏi chú ý đặc biệt vì có thể tạo nhiều hàng cho cùng root entity.
+**Cons:** you must watch row count, loaded data volume, page size, and the database execution plan. Using `JOIN FETCH` with collections and pagination requires special care because it can produce multiple rows per root entity.
 
-### Cách B: dùng batch fetching riêng provider
+### Approach B: using provider-specific batch fetching
 
-Giữ quan hệ ở trạng thái lazy, dùng Hibernate `@BatchSize` hoặc tính năng tương đương của provider cho nhu cầu tải theo nhóm.
+Keep the relationship lazy and use Hibernate `@BatchSize` or a provider equivalent for grouped loading.
 
-**Ưu điểm:** có thể giảm số query khi luồng nghiệp vụ đọc nhiều relation lazy mà không muốn fetch join ngay từ truy vấn root.
+**Pros:** can reduce query count when business flows read many lazy relationships without wanting a fetch join on the root query.
 
-**Giới hạn:** phụ thuộc provider; cách provider phân nhóm và tạo SQL có thể khác; không bảo đảm một query; code và hành vi cần kiểm thử khi đổi provider.
+**Cons:** provider-dependent; how providers batch and generate SQL can differ; does not guarantee a single query; code and behavior must be retested when changing providers.
 
-### Cách C: DTO projection qua JPQL chuẩn
+### Approach C: DTO projection via standard JPQL
 
-Nếu màn hình chỉ cần ID và tên khách, có thể tránh tải cả entity graph:
+If the screen only needs the ID and customer name, you can avoid loading the full entity graph:
 
 ```java
 public record OrderRow(Long id, String customerName) {}
@@ -591,92 +591,92 @@ List<OrderRow> rows = em.createQuery(
  .getResultList();
 ```
 
-Constructor expression `SELECT NEW` là tính năng JPQL chuẩn. `OrderRow` phải có constructor nhận đúng kiểu và số lượng trường; ví dụ dùng Java record với constructor mặc định tương ứng.
+The `SELECT NEW` constructor expression is a standard JPQL feature. `OrderRow` must have a constructor accepting matching types and field count; this example uses a Java record with its canonical constructor.
 
-**Ưu điểm:** thể hiện đúng dữ liệu cần trả về; thường giảm lượng trạng thái entity provider phải quản lý.
+**Pros:** represents the exact data needed for return; typically reduces the amount of entity state the provider must manage.
 
-**Giới hạn:** DTO không phải managed entity, nên không dùng như entity để dirty checking hay `persist()`. Cần viết projection cụ thể cho từng kiểu dữ liệu đầu ra.
+**Cons:** DTOs are not managed entities, so they cannot be used as entities for dirty checking or `persist()`. Specific projections must be written for each output shape.
 
-Không có một giải pháp đúng cho mọi use case. Chuẩn JPA cung cấp các công cụ chung; provider bổ sung cách tối ưu phù hợp với workload cụ thể.
+No single solution fits every use case. The JPA standard provides general tools; providers add optimizations tailored to specific workloads.
 
-## 10. Khi nào nên sử dụng tính năng mở rộng?
+## 10. When should extensions be used?
 
-| Nhu cầu | Ưu tiên xem xét trong JPA chuẩn | Khi extension có thể hợp lý |
+| Need | Consider first in standard JPA | When an extension may be justified |
 | --- | --- | --- |
-| Lấy quan hệ cần cho một màn hình | `JOIN FETCH`, `EntityGraph`, DTO projection | Batch fetching, subselect fetching, tuning fetch riêng |
-| Lưu nhiều bản ghi | Transaction đúng ranh giới, `persist()`, `flush()` có chủ đích | JDBC batching, ordered inserts, thống kê batch |
-| Kiểm soát xung đột | `@Version`, `LockModeType` | Khóa và chiến lược concurrency đặc thù khi có yêu cầu |
-| Giá trị miền nghiệp vụ | `@Embeddable`, `AttributeConverter` | Custom JDBC/SQL type, hỗ trợ JSON/spatial đặc thù |
-| Truy vấn phức tạp | JPQL, Criteria API, projection, native query | HQL mở rộng, SQL function integration, query hints riêng |
-| Cache | `@Cacheable`, `Cache` API, cache mode chuẩn | Cấu hình cache region, concurrency strategy, cache provider |
-| Kiểm tra hiệu năng | Thống kê ở tầng ứng dụng, SQL log từ database | Provider statistics, event listener, metrics extension |
-| Nhiều tenant | Thiết kế rõ schema và ranh giới tenant trong ứng dụng/DB | Multi-tenancy API riêng nếu đáp ứng đúng mô hình |
+| Loading relationships needed for a screen | `JOIN FETCH`, `EntityGraph`, DTO projection | Batch fetching, subselect fetching, proprietary fetch tuning |
+| Saving many records | Properly scoped transactions, `persist()`, deliberate `flush()` | JDBC batching, ordered inserts, batch statistics |
+| Concurrency control | `@Version`, `LockModeType` | Specialized locks and concurrency strategies when required |
+| Domain value types | `@Embeddable`, `AttributeConverter` | Custom JDBC/SQL types, specialized JSON/spatial support |
+| Complex queries | JPQL, Criteria API, projections, native queries | HQL extensions, SQL function integration, proprietary query hints |
+| Caching | `@Cacheable`, `Cache` API, standard cache modes | Cache region settings, concurrency strategies, cache providers |
+| Performance inspection | Application-layer metrics, database SQL logs | Provider statistics, event listeners, metrics extensions |
+| Multi-tenancy | Explicit schemas and tenant boundaries in app/DB | Proprietary multi-tenancy APIs if matching the model |
 
-Nên bắt đầu từ **ngữ nghĩa cần có**, xác định vấn đề đo được, rồi mới chọn extension. Nếu yêu cầu chỉ là lấy hai cột để hiển thị, DTO projection có thể giải quyết đơn giản hơn việc cấu hình nhiều lớp cache và fetch strategy.
+Start from **required semantics**, identify a measurable issue, and only then choose an extension. If the requirement is merely displaying two columns, a DTO projection can solve it more simply than configuring multiple cache and fetch strategy layers.
 
-Nếu yêu cầu bắt buộc chức năng chuyên biệt của database, việc dùng extension hoặc native SQL có thể chính đáng. Phạm vi bảo trì khi đó cần bao gồm provider, database và lộ trình nâng cấp.
+If requirements strictly mandate specialized database features, using extensions or native SQL can be justified. Maintenance scope must then cover the provider, database, and upgrade path.
 
-## 11. Chi phí kỹ thuật khi đổi provider
+## 11. Technical cost of switching providers
 
-Giả sử ứng dụng đang chạy Hibernate và muốn chuyển sang EclipseLink. Những điều cần xem xét gồm:
+Suppose an application currently runs on Hibernate and wants to migrate to EclipseLink. Considerations include:
 
-1. **Dependency và bootstrap:** provider hiện thực JPA tương ứng, cách chọn provider, cấu hình `persistence.xml` hoặc Spring.
-2. **Mapping chuẩn:** class entity, khóa chính, converter, inheritance, embedded value, entity graph và lifecycle callback.
-3. **Annotation riêng:** `@BatchSize`, `@Filter`, custom type hoặc các annotation trực tiếp nhập từ `org.hibernate.*`.
-4. **Native API và query:** `Session`, HQL extension, query hint `org.hibernate.*`, native SQL phụ thuộc database.
-5. **Cấu hình:** dialect, JDBC batching, cache, multi-tenancy, enhancement, logging, schema.
-6. **Hành vi runtime:** lazy loading, transaction, flush timing, lock, cache, N+1, số truy vấn và exception thực tế.
-7. **Kiểm thử:** test tích hợp đối với các thao tác đọc/ghi, transaction, concurrency, constraint và query quan trọng trên database mục tiêu.
+1. **Dependencies and bootstrap:** corresponding JPA provider implementation, provider selection, `persistence.xml` or Spring configuration.
+2. **Standard mappings:** entity classes, primary keys, converters, inheritance, embedded values, entity graphs, and lifecycle callbacks.
+3. **Proprietary annotations:** `@BatchSize`, `@Filter`, custom types, or annotations imported directly from `org.hibernate.*`.
+4. **Native APIs and queries:** `Session`, HQL extensions, `org.hibernate.*` query hints, database-dependent native SQL.
+5. **Configuration:** dialects, JDBC batching, caching, multi-tenancy, enhancement, logging, schemas.
+6. **Runtime behavior:** lazy loading, transactions, flush timing, locking, caching, N+1 patterns, query counts, and actual exceptions.
+7. **Testing:** integration tests for read/write operations, transactions, concurrency, constraints, and key queries on the target database.
 
-Đổi provider không chỉ là đổi tên dependency. Mã biên dịch thành công với toàn annotation JPA cũng chưa chứng minh hệ thống sẽ giữ nguyên hiệu năng và hành vi ở mọi góc cạnh.
+Switching providers is not just changing a dependency name. Code that compiles with purely JPA annotations does not prove the system will preserve identical performance and edge-case behavior.
 
-### Portability nên được hiểu theo nhiều mức
+### Portability should be understood across multiple levels
 
-- **Portability ở source code:** code chỉ import `jakarta.persistence.*` và các API Java chung.
-- **Portability ở mapping/query:** entity mapping, JPQL và Criteria chỉ dùng các cấu trúc có hợp đồng tiêu chuẩn.
-- **Portability ở runtime:** cách provider triển khai các tính năng đáp ứng đúng yêu cầu nghiệp vụ.
-- **Portability ở database:** schema, kiểu dữ liệu, DDL, native SQL và transaction phù hợp với DB mới.
-- **Portability ở vận hành:** batching, cache, logging, metrics và cách triển khai được cấu hình lại phù hợp.
+- **Source code portability:** code imports only `jakarta.persistence.*` and general Java APIs.
+- **Mapping/query portability:** entity mappings, JPQL, and Criteria use only standardized constructs.
+- **Runtime portability:** how the provider implements features meets business requirements accurately.
+- **Database portability:** schemas, data types, DDL, native SQL, and transactions fit the new DBMS.
+- **Operational portability:** batching, caching, logging, metrics, and deployment settings are reconfigured appropriately.
 
-Một dự án có thể đạt mức đầu tiên nhưng thiếu các mức sau. Vì vậy, đánh giá khả năng di chuyển phải dựa vào môi trường chạy thật, không chỉ đếm số import của Hibernate.
+A project may achieve the first level while lacking subsequent levels. Therefore, assessing portability must rely on the real runtime environment, not just counting Hibernate imports.
 
-## 12. Phiên bản và khả năng tương thích
+## 12. Versions and compatibility
 
-Một yếu tố kiến trúc quan trọng là **ba dòng phiên bản có quan hệ nhưng không trùng nhau**:
+An important architectural factor is **three related but non-identical version lines**:
 
 ```text
-Phiên bản Jakarta Persistence API
-                  │  provider phải tương thích
+Jakarta Persistence API Version
+                  │  provider must be compatible
                   ▼
-Phiên bản Hibernate ORM / EclipseLink
-                  │  hỗ trợ driver và dialect
+Hibernate ORM / EclipseLink Version
+                  │  driver and dialect support
                   ▼
-Phiên bản Database / JDBC driver
+Database / JDBC Driver Version
 ```
 
-Không nên tùy ý trộn:
+Do not mix arbitrarily:
 
-- Code nhập `javax.persistence.*` của hệ JPA cũ với implementation chỉ hỗ trợ namespace `jakarta.persistence.*`, hoặc ngược lại.
-- API Jakarta Persistence ở phiên bản mới hơn năng lực được provider hiện thực.
-- Hibernate extension lấy từ hướng dẫn phiên bản này với artifact Hibernate phiên bản khác.
-- Dialect/driver thiếu hỗ trợ cho phiên bản database hoặc kiểu cột đang dùng.
+- Legacy JPA code importing `javax.persistence.*` with an implementation supporting only the `jakarta.persistence.*` namespace, or vice versa.
+- A Jakarta Persistence API version newer than the capabilities implemented by the provider.
+- Hibernate extensions copied from one version's guide into an artifact of a different Hibernate version.
+- Dialects/drivers lacking support for the database version or column types in use.
 
-Việc chuyển namespace từ `javax` sang `jakarta` không chỉ là thay tên trong ví dụ; phải đồng bộ dependency, provider và các thư viện framework liên quan. Đọc tài liệu theo **phiên bản đang dùng** đặc biệt quan trọng khi xử lý API mở rộng vốn không bị ràng buộc bởi tiêu chuẩn JPA.
+Migrating namespaces from `javax` to `jakarta` is not just renaming in examples; dependencies, the provider, and related framework libraries must all align. Reading documentation for the **exact version in use** is especially critical when handling extension APIs not bound by the JPA standard.
 
-Khi tra cứu tài liệu, nên phân loại:
+When consulting documentation, categorize sources:
 
-| Loại tài liệu | Đọc khi cần |
+| Documentation type | Read when needing |
 | --- | --- |
-| Jakarta Persistence specification và API Javadoc | Xác định hợp đồng chuẩn, annotation, lifecycle, JPQL |
-| Hướng dẫn Hibernate ORM/EclipseLink đúng phiên bản | Cấu hình riêng, annotation mở rộng, hành vi runtime |
-| Tài liệu JDBC driver và database | SQL, kiểu cột, khóa, performance, transaction |
-| Tài liệu Spring/Spring Data nếu đang dùng | Transaction boundary, repository abstraction, integration |
+| Jakarta Persistence specification and API Javadoc | Standard contract, annotations, lifecycle, JPQL |
+| Version-matched Hibernate ORM/EclipseLink guide | Proprietary configuration, extension annotations, runtime behavior |
+| JDBC driver and database docs | SQL, column types, locks, performance, transactions |
+| Spring/Spring Data docs if used | Transaction boundaries, repository abstraction, integration |
 
-Các nguồn tài liệu này trả lời các câu hỏi khác nhau. Không nên lấy hành vi mô tả ở hướng dẫn Hibernate rồi diễn đạt thành một cam kết của toàn bộ chuẩn JPA.
+These documentation sources answer different questions. Do not take behavior described in a Hibernate guide and present it as a guarantee of the entire JPA standard.
 
-## 13. Tình huống thực hành: phân định chuẩn và extension
+## 13. Practical scenario: distinguishing standard from extension
 
-Hãy xem một đề xuất tối ưu cho danh sách đơn hàng:
+Consider an optimization proposal for an order list:
 
 ```java
 @Entity
@@ -696,18 +696,18 @@ public class PurchaseOrder {
 }
 ```
 
-Các thành phần được phân loại như sau:
+The elements are classified as follows:
 
-| Thành phần | Phân loại | Hệ quả |
+| Element | Classification | Consequence |
 | --- | --- | --- |
-| `@Entity`, `@Id` | JPA chuẩn | Provider phù hợp cần hiểu |
-| `@ManyToOne`, `@OneToMany` | JPA chuẩn | Có ngữ nghĩa mapping quan hệ chuẩn |
-| `FetchType.LAZY` | JPA chuẩn | Cần hiểu cơ chế thực thi lazy của provider |
-| `@Version` | JPA chuẩn | Được dùng cho optimistic locking |
-| `@BatchSize` | Hibernate extension | Gắn source code với annotation Hibernate |
-| `size = 20` | Tham số extension | Hiệu quả batching phụ thuộc môi trường |
+| `@Entity`, `@Id` | Standard JPA | Compliant providers must understand them |
+| `@ManyToOne`, `@OneToMany` | Standard JPA | Standard relationship mapping semantics |
+| `FetchType.LAZY` | Standard JPA | Must understand the provider's lazy execution mechanism |
+| `@Version` | Standard JPA | Used for optimistic locking |
+| `@BatchSize` | Hibernate extension | Ties source code to a Hibernate annotation |
+| `size = 20` | Extension parameter | Batching effectiveness depends on environment |
 
-Giả sử sau đó thêm:
+Suppose we then add:
 
 ```java
 entityManager.createQuery(
@@ -716,24 +716,24 @@ entityManager.createQuery(
 ).getResultList();
 ```
 
-`JOIN FETCH` là JPQL chuẩn, trong khi `@BatchSize` vẫn là cấu hình riêng của Hibernate. Hai kỹ thuật có thể tồn tại trong cùng use case, nhưng giải quyết các đoạn tải dữ liệu khác nhau: khách hàng được yêu cầu tải cùng đơn hàng, còn collection `lines` có thể được tải theo nhóm nếu sau đó được truy cập và còn lazy.
+`JOIN FETCH` is standard JPQL, whereas `@BatchSize` remains a Hibernate-specific configuration. Both techniques can coexist in the same use case while addressing different data loading segments: the customer is requested alongside the order, while the `lines` collection can be batch-loaded if accessed later while still lazy.
 
-Nếu một thành viên nói “cả ví dụ này là JPA chuẩn” thì phát biểu ấy chưa chính xác. Phần lớn mapping và truy vấn là chuẩn, nhưng chiến lược batch fetching đang phụ thuộc vào Hibernate.
+If a team member says "this entire example is standard JPA", that statement is inaccurate. Most of the mapping and query is standard, yet the batch fetching strategy depends on Hibernate.
 
-### Câu hỏi vận dụng
+### Applied questions
 
-1. Vì sao code gọi `EntityManager.unwrap(Session.class)` vẫn có chứa một phương thức JPA chuẩn nhưng toàn đoạn code lại phụ thuộc Hibernate?
-2. Vì sao `createNativeQuery()` là phương thức chuẩn nhưng nội dung SQL chạy bên trong có thể không portable?
-3. Nếu một use case bị N+1 khi tải khách hàng, liệu phải dùng ngay `@BatchSize` hay có thể giải quyết bằng `JOIN FETCH`/`EntityGraph`?
-4. Khi đổi database nhưng giữ nguyên Hibernate, những phần nào vẫn phải kiểm tra ngoài code JPA?
-5. Nếu Hibernate và EclipseLink đều hiện thực cùng API, điều đó có bảo đảm số SQL query và tốc độ luôn giống nhau không?
+1. Why does code calling `EntityManager.unwrap(Session.class)` include a standard JPA method yet remain coupled to Hibernate as a whole?
+2. Why is `createNativeQuery()` a standard method while the SQL executed inside may not be portable?
+3. If a use case suffers from N+1 when loading customers, must `@BatchSize` be used immediately or can `JOIN FETCH`/`EntityGraph` solve it?
+4. When changing databases while keeping Hibernate, what still needs verification outside JPA code?
+5. If Hibernate and EclipseLink both implement the same API, does that guarantee identical SQL query counts and speed?
 
-Các câu hỏi này giúp đánh giá được **ranh giới cam kết của chuẩn** và **quyết định triển khai của provider**, thay vì chỉ học thuộc tên annotation.
+These questions help evaluate **the standard's commitment boundaries** and **provider implementation decisions**, rather than merely memorizing annotation names.
 
-## Kết luận
+## Conclusion
 
-**JPA/Jakarta Persistence chuẩn hóa cách ứng dụng Java mô tả entity, quản lý vòng đời persistence và thực hiện truy vấn theo hợp đồng chung.** Hibernate ORM, EclipseLink và các provider khác là những implementation hiện thực hợp đồng ấy, đồng thời cung cấp thêm API, annotation và khả năng cấu hình để đáp ứng nhu cầu thực tế.
+**JPA/Jakarta Persistence standardizes how Java applications describe entities, manage persistence lifecycles, and execute queries under a shared contract.** Hibernate ORM, EclipseLink, and other providers are implementations of that contract that also supply extra APIs, annotations, and configuration options for real-world needs.
 
-Dùng tính năng JPA chuẩn giúp giảm phụ thuộc trực tiếp vào một ORM provider, nhưng không tự bảo đảm mọi câu SQL, hiệu năng hoặc hành vi database đều giống nhau. Tính năng mở rộng thường giúp giải quyết vấn đề chuyên sâu như batching, custom type hay multi-tenancy, đổi lại ứng dụng phải quản lý rõ dependency và rủi ro nâng cấp.
+Using standard JPA features reduces direct coupling to a single ORM provider, yet does not automatically guarantee identical SQL, performance, or database behavior. Extensions often help solve specialized issues such as batching, custom types, or multi-tenancy, in exchange for requiring explicit management of dependencies and upgrade risks.
 
-Khi đọc một đoạn code persistence, hãy hỏi ba điều: **“Đây là hợp đồng của Jakarta Persistence, chức năng riêng của provider, hay tính năng của framework/database bên ngoài?”**, **“Nếu đổi provider hoặc nâng cấp phiên bản thì điều gì phải kiểm tra lại?”**, và **“Có một cách dùng API chuẩn đủ đáp ứng yêu cầu trước khi cần extension hay không?”**. Nhìn đúng ba ranh giới ấy là cơ sở để thiết kế tầng persistence dễ hiểu, dễ kiểm chứng và dễ bảo trì.
+When reading persistence code, ask three things: **"Is this a Jakarta Persistence contract, a provider-specific feature, or an external framework/database feature?"**, **"If we switch providers or upgrade versions, what must be re-verified?"**, and **"Is there a standard API approach sufficient for the requirement before reaching for an extension?"**. Seeing these three boundaries clearly is the foundation for designing a persistence layer that is easy to understand, verify, and maintain.

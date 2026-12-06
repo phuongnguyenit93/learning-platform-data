@@ -1,84 +1,84 @@
-# Triển khai container với volume bền vững và định danh node ổn định trong RabbitMQ
+# Deploying Containers with Persistent Volumes and Stable Node Identity in RabbitMQ
 
-Một container RabbitMQ có thể được xóa và tạo lại chỉ trong vài giây, nhưng dữ liệu của broker **không được phép biến mất** theo vòng đời container nếu hệ thống dùng queue bền vững. Điểm dễ bỏ qua là RabbitMQ lưu dữ liệu **theo định danh Erlang node**: cùng một Docker volume nhưng container mới nhận hostname khác có thể khởi động như **một node mới**, nhìn thấy queue và message “biến mất” dù dữ liệu cũ vẫn nằm trong volume ở một thư mục khác.
+A RabbitMQ container can be deleted and recreated in seconds, yet broker data **must not vanish** with the container lifecycle when durable queues are used. An easily missed detail is that RabbitMQ stores data **keyed by Erlang node identity**: using the same Docker volume, a new container assigned a different hostname may boot as a **brand-new node**, making queues and messages look "lost" even though the old data still sits inside the volume under another directory.
 
-Vì vậy, triển khai RabbitMQ không thể chỉ là `docker run rabbitmq`. Cần thiết kế đồng thời **storage bền vững**, **node identity và DNS ổn định**, **Erlang cookie**, **network và cluster membership**, **quorum queue placement**, **lifecycle khi restart/upgrade** và **quy trình backup/khôi phục**. Bài học thuộc chương **Triển khai** của module RabbitMQ, với ví dụ Docker, Docker Compose, Kubernetes RabbitMQ Cluster Operator, Java Client và kiểm thử xác nhận message sau khi container được tạo lại.
+Therefore, deploying RabbitMQ cannot just be `docker run rabbitmq`. You must design **persistent storage**, **stable node identity and DNS**, **Erlang cookie**, **networking and cluster membership**, **quorum queue placement**, **restart/upgrade lifecycle**, and **backup/restore procedures** together. This lesson belongs to the **Deployment** chapter of the RabbitMQ module, with examples covering Docker, Docker Compose, the Kubernetes RabbitMQ Cluster Operator, Java Client, and verification tests checking messages after container recreation.
 
-**Phạm vi:** Ví dụ sử dụng RabbitMQ **4.4.1** (bản có sẵn tháng 11/2026) và Docker Official Image `rabbitmq:4.4.1-management`. Khi dùng production, pin image digest được phê duyệt, kiểm tra tương thích Erlang/OTP và lập kế hoạch nâng cấp theo release notes. Các mẫu Docker Compose bên dưới dành cho **lab cô lập**; trên Kubernetes, ưu tiên **RabbitMQ Cluster Operator** thay vì tự quản lý một StatefulSet thiếu peer discovery, secrets và logic rolling upgrade.
+**Scope:** Examples use RabbitMQ **4.4.1** (available November 2026) and the Docker Official Image `rabbitmq:4.4.1-management`. In production, pin an approved image digest, verify Erlang/OTP compatibility, and plan upgrades per release notes. The Docker Compose samples below are for **isolated labs**; on Kubernetes, prefer the **RabbitMQ Cluster Operator** rather than self-managing a StatefulSet lacking peer discovery, secrets, and rolling upgrade logic.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **container ID**, **hostname**, **RabbitMQ node name**, **cluster membership**, **service DNS** và **volume/PVC**.
-- Xác định nơi RabbitMQ lưu definitions, message stores, quorum queue logs và Erlang cookie; lý giải vì sao cần mount đúng `/var/lib/rabbitmq`.
-- Dùng Docker Compose tạo broker một node có **hostname cố định** và **named volume bền vững**.
-- Kiểm chứng queue và message persistent còn sau `docker compose down` rồi `up -d` mà **không xóa volume**.
-- Phân biệt mất data thật với trường hợp **node name đổi nên RabbitMQ dùng data directory mới**.
-- Hiểu cách xây cụm ba node trong lab: **mỗi node một volume**, tên Erlang riêng, cùng cookie và DNS nội mạng giải quyết được.
-- Phân biệt **restart container**, **recreate container**, **replace node**, **restore snapshot** và **migrate cluster**.
-- Đọc cấu hình RabbitmqCluster CRD với persistence, replicas và tài nguyên; hiểu vai trò StatefulSet, PVC, headless Service và ổn định danh tính Pod.
-- Xây health/readiness checks, graceful shutdown, backup/restore và kịch bản rolling upgrade an toàn cho quorum queues.
-- Thiết kế checklist bảo mật, storage/AZ placement, giám sát, capacity và diễn tập sự cố.
+- Explain the differences between **container ID**, **hostname**, **RabbitMQ node name**, **cluster membership**, **service DNS**, and **volume/PVC**.
+- Identify where RabbitMQ stores definitions, message stores, quorum queue logs, and the Erlang cookie; explain why `/var/lib/rabbitmq` must be mounted properly.
+- Use Docker Compose to run a single-node broker with a **fixed hostname** and a **persistent named volume**.
+- Verify that durable queues and persistent messages survive `docker compose down` followed by `up -d` **without deleting the volume**.
+- Distinguish real data loss from a **changed node name causing RabbitMQ to use a new data directory**.
+- Understand how to build a three-node cluster in a lab: **one volume per node**, distinct Erlang names, shared cookie, and resolvable internal DNS.
+- Distinguish **container restart**, **container recreate**, **node replacement**, **snapshot restore**, and **cluster migration**.
+- Read a `RabbitmqCluster` CRD with persistence, replicas, and resources; understand StatefulSet, PVC, headless Service, and Pod identity stability.
+- Build health/readiness checks, graceful shutdown, backup/restore, and safe rolling-upgrade scenarios for quorum queues.
+- Design security, storage/AZ placement, monitoring, capacity, and incident-drill checklists.
 
-## 2. Mô hình tư duy: ba thứ cần ổn định
+## 2. Mental Model: Three Things That Must Stay Stable
 
 ```mermaid
 flowchart TB
     CLIENT["Java / Spring AMQP client"] -->|AMQP/TLS| SERVICE["Stable client endpoint<br/>DNS/LB/Service"]
-    SERVICE --> POD["Container / Pod<br/>có thể bị thay thế"]
-    POD --> NODE["RabbitMQ Erlang node<br/>rabbit@rmq1 — định danh logic"]
+    SERVICE --> POD["Container / Pod<br/>replaceable"]
+    POD --> NODE["RabbitMQ Erlang node<br/>rabbit@rmq1 — logical identity"]
     NODE --> DISK[("Persistent volume/PVC<br/>/var/lib/rabbitmq")]
     DISK --> DATA["Node data directory<br/>mnesia/rabbit@rmq1"]
     NODE --> PEERS["Cluster peers<br/>rabbit@rmq2, rabbit@rmq3"]
 ```
 
-Một ứng dụng Spring Boot chỉ cần một **client endpoint** ổn định để kết nối, ví dụ `amqps://rabbitmq.internal:5671`. Bên trong RabbitMQ, các node lại nhận diện nhau qua **Erlang node names** như `rabbit@rmq1`; mỗi node đọc/ghi **data directory riêng** trong volume của chính nó. Ba tên này có thể liên quan nhưng **không đồng nghĩa**.
+A Spring Boot application only needs a stable **client endpoint** to connect to, such as `amqps://rabbitmq.internal:5671`. Internally, RabbitMQ nodes identify each other via **Erlang node names** like `rabbit@rmq1`; each node reads/writes its **own data directory** inside its own volume. These three identifiers can relate, yet they are **not synonymous**.
 
-| Thành phần | Ví dụ | Có thể đổi khi recreate? | Điều cần giữ |
+| Component | Example | Changeable on Recreate? | What Must Be Preserved |
 | --- | --- | --- | --- |
-| Docker container ID | `8e2a…` | **Có** | Không dùng làm định danh RabbitMQ |
-| Docker container name | `rabbitmq-lab` | Có thể, theo công cụ quản lý | Hữu ích vận hành; không quyết định data path nếu node name đã cố định |
-| Hostname container | `rmq1` | **Không nên đổi** khi dùng dữ liệu cũ | Phải khớp/resolve được trong mạng node |
-| RabbitMQ node name | `rabbit@rmq1` | **Không đổi tùy ý** khi reuse data | Định danh Erlang, cluster và tên thư mục dữ liệu |
-| Persistent volume | `rmq1_data` | Giữ khi recreate cùng node | Dữ liệu definitions, messages, metadata, cookie |
-| Client-facing DNS/LB | `rabbitmq.internal` | Có thể trỏ sang node khác | Ứng dụng vẫn kết nối qua endpoint sẵn sàng |
-| Erlang cookie | Secret cụm, không in giá trị | Phải được quản lý nhất quán giữa peers | Cho phép các Erlang nodes xác thực lẫn nhau |
+| Docker container ID | `8e2a…` | **Yes** | Never use as RabbitMQ identity |
+| Docker container name | `rabbitmq-lab` | Optional per management tool | Helpful operationally; does not dictate data path when node name is fixed |
+| Container hostname | `rmq1` | **Should not change** when reusing old data | Must match/resolve inside the node network |
+| RabbitMQ node name | `rabbit@rmq1` | **Never change arbitrarily** when reusing data | Identifies Erlang node, cluster membership, and data directory name |
+| Persistent volume | `rmq1_data` | Keep when recreating the same node | Definitions, messages, metadata, cookie |
+| Client-facing DNS/LB | `rabbitmq.internal` | Can point to another node | Applications keep connecting through an available endpoint |
+| Erlang cookie | Cluster secret, never print value | Must be managed consistently across peers | Authenticates Erlang nodes to one another |
 
-**Nguyên tắc:** Khi **tái tạo cùng một node**, giữ node name và gắn đúng volume cũ. Khi **thêm một node mới**, dùng node name riêng và volume riêng. Khi **thay một node lỗi vĩnh viễn**, phải theo runbook membership/replication/backup, không đơn giản đặt container mới lên volume của node khác.
+**Rule:** When **recreating the same node**, preserve the node name and attach the same old volume. When **adding a new node**, use a new node name and a new volume. When **replacing a permanently failed node**, follow a membership/replication/backup runbook—never simply point a new container at another node's volume.
 
-## 3. RabbitMQ lưu những gì trong `/var/lib/rabbitmq`?
+## 3. What Does RabbitMQ Store in `/var/lib/rabbitmq`?
 
-Official Docker image sử dụng `/var/lib/rabbitmq` làm home/data root mặc định. Data directory của một node thường là:
+The Official Docker image uses `/var/lib/rabbitmq` as its default home/data root. A node's data directory typically looks like:
 
 ```text
 /var/lib/rabbitmq/
-├── .erlang.cookie             # secret của Erlang distribution/CLI
+├── .erlang.cookie             # Erlang distribution/CLI secret
 └── mnesia/
-    ├── rabbit@rmq1/           # DB + message stores cho rabbit@rmq1
+    ├── rabbit@rmq1/           # DB + message stores for rabbit@rmq1
     │   ├── ...definitions...
     │   ├── ...classic queue message stores...
     │   ├── ...quorum queue Raft logs...
     │   └── ...stream data...
-    └── rabbit@rmq1-plugins-expand/  # dữ liệu tạm unpack plugin, tùy phiên bản
+    └── rabbit@rmq1-plugins-expand/  # temporary unpacked plugins, version-dependent
 ```
 
-**Đây là sơ đồ khái niệm**, không phải bản chụp chính xác mọi thư mục con ở tất cả phiên bản. Cách tổ chức message store/metadata thay đổi theo queue type và RabbitMQ release. Kiểm đường dẫn thực bằng:
+**This is a conceptual layout**, not an exact snapshot of every subdirectory across all releases. Message store/metadata organization varies by queue type and RabbitMQ release. Check actual paths with:
 
 ```bash
-# Chạy bên trong container đã hoạt động:
+# Run inside a running container:
 rabbitmq-diagnostics status
 
-# Kiểm tra tên Erlang node:
+# Check Erlang node name:
 rabbitmq-diagnostics -q erlang_version
 rabbitmqctl status
 ```
 
-Trong output `rabbitmq-diagnostics status` tìm mục **Node data directory**; trong startup log, tìm `node` và `database dir`. Đừng tự đoán data path khi đã đặt `RABBITMQ_MNESIA_DIR` hoặc `RABBITMQ_MNESIA_BASE` khác mặc định.
+In `rabbitmq-diagnostics status` output look for **Node data directory**; in startup logs look for `node` and `database dir`. Never guess the data path when `RABBITMQ_MNESIA_DIR` or `RABBITMQ_MNESIA_BASE` is customized.
 
-### 3.1. Tại sao hostname thay đổi tạo cảm giác “mất dữ liệu”?
+### 3.1. Why Does Changing Hostname Create the Illusion of "Data Loss"?
 
-Giả sử lần đầu container có:
+Suppose initially a container had:
 
 ```text
 hostname = rmq1
@@ -86,32 +86,32 @@ RABBITMQ_NODENAME = rabbit@rmq1
 node data dir = /var/lib/rabbitmq/mnesia/rabbit@rmq1
 ```
 
-Nếu container mới chạy trên **cùng volume** nhưng tên node đổi thành `rabbit@rmq-random-8d92`, đường dẫn mặc định sẽ đổi thành:
+If a new container runs against the **same volume** yet the node name changes to `rabbit@rmq-random-8d92`, the default path becomes:
 
 ```text
 /var/lib/rabbitmq/mnesia/rabbit@rmq-random-8d92
 ```
 
-Broker có thể khởi tạo một schema/queue state **mới** dưới đường dẫn đó. Dữ liệu `rabbit@rmq1` cũ vẫn nằm ở path khác nhưng không tự được nhận làm dữ liệu của node mới. **Không sửa bằng cách đổi tên thư mục Mnesia hoặc copy chắp vá các file Raft** — node identity liên quan cluster metadata, quorum queue membership và message stores.
+The broker can initialize a **new** schema/queue state under that path. The old `rabbit@rmq1` data remains in the other directory, yet is not automatically adopted as the new node's data. **Do not "fix" this by renaming the Mnesia folder or patching Raft files manually**—node identity ties into cluster metadata, quorum queue membership, and message stores.
 
-Tài liệu RabbitMQ chính thức nêu rõ **không hỗ trợ rename một node có quorum queues hoặc streams khi restore data backup**; thông thường muốn restore disk data phải dùng **chính xác cùng node name**. Tham khảo: <https://www.rabbitmq.com/docs/backup> và <https://www.rabbitmq.com/docs/configure>.
+Official RabbitMQ docs explicitly state that **renaming a node with quorum queues or streams during a data backup restore is unsupported**; normally, restoring disk data requires the **exact same node name**. See <https://www.rabbitmq.com/docs/backup> and <https://www.rabbitmq.com/docs/configure>.
 
-### 3.2. Volume bền vững không thay thế độ bền message
+### 3.2. A Persistent Volume Does Not Replace Message Durability
 
-| Điều kiện | Có thể giúp giữ message sau restart? | Giới hạn |
+| Condition | Helps Retain Messages Across Restarts? | Limitations |
 | --- | --- | --- |
-| Named volume / PVC | **Có**, giữ data bytes qua container recreation | Không bảo đảm queue/message đã được đánh dấu durable |
-| Durable classic queue + persistent message + publisher confirm | **Có** theo semantics của queue và broker | Một node/volume mất vĩnh viễn vẫn gây mất dữ liệu |
-| Quorum queue ba member trên ba node/volume | **Có** khi còn đa số member phù hợp | Mất đa số hoặc storage chung có thể ngưng queue |
-| Consumer manual acknowledgement | Giữ khả năng redelivery khi consumer chưa ack | Không tránh duplicate/side effect bị thực thi hai lần |
-| Backup được kiểm chứng | Hỗ trợ phục hồi khỏi thảm họa | Backup definition **không chứa** message payload |
-| Snapshot disk đang chạy | **Không nên coi là bản backup nhất quán** | Có thể sao chép trạng thái message không nhất quán |
+| Named volume / PVC | **Yes**, preserves data bytes across container recreation | Does not guarantee queues/messages were marked durable |
+| Durable classic queue + persistent message + publisher confirm | **Yes**, per queue and broker semantics | Permanent loss of that node/volume still loses data |
+| 3-member quorum queue on 3 nodes/volumes | **Yes**, while suitable member majority survives | Losing majority or shared storage can halt the queue |
+| Consumer manual acknowledgement | Preserves redelivery if consumer hasn't acked | Does not prevent duplicate delivery/double business side effects |
+| Verified backup | Supports disaster recovery | Definitions backup **contains no** message payloads |
+| Live running disk snapshot | **Should not be treated as a consistent backup** | May copy inconsistent message state |
 
-**Đừng nhầm “container persistent” với “end-to-end exactly-once”.** Khi producer không nhận confirm, message vẫn có thể đã được broker lưu; retry có thể tạo duplicate. Khi consumer nhận message nhưng chưa ack mà container restart, message có thể được giao lại. Ứng dụng phải dùng publisher confirms, acknowledgement, retry/DLQ và idempotency theo `eventId`.
+**Do not confuse "persistent container" with "end-to-end exactly-once".** If a producer misses a confirm, the broker may still have stored the message; retrying can create a duplicate. If a consumer receives a message and the container restarts before ACK, the message may be redelivered. Applications must use publisher confirms, acknowledgements, retry/DLQ, and idempotency keyed by `eventId`.
 
-## 4. Docker Compose: một RabbitMQ node có volume bền vững
+## 4. Docker Compose: Single RabbitMQ Node with a Persistent Volume
 
-Ví dụ sau là một file **`compose.yaml` mẫu**, chỉ minh họa để người học tạo trong **thư mục lab riêng**. Worker không tạo hay sửa file nào ngoài cặp Markdown/YAML được giao.
+The following is a **sample `compose.yaml`**, shown purely for learners to create inside their **own lab directory**. Workers must not create or edit any files outside their assigned Markdown/YAML pairs.
 
 ```yaml
 name: rabbitmq-persistence-lab
@@ -124,7 +124,7 @@ services:
     environment:
       RABBITMQ_NODENAME: rabbit@rmq-single
       RABBITMQ_DEFAULT_USER: lab_admin
-      # Biến môi trường lab phải có giá trị trước khi chạy.
+      # Lab environment variable must be set before running.
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_LAB_PASSWORD:?set a lab password}"
     ports:
       - "127.0.0.1:5672:5672"
@@ -144,27 +144,27 @@ volumes:
   rabbitmq_data:
 ```
 
-**Lưu ý cú pháp:** Chuỗi `${RABBITMQ_LAB_PASSWORD:?set a lab password}` là **interpolation của Docker Compose**. Compose yêu cầu biến môi trường đã được đặt, nếu thiếu sẽ dừng trước khi tạo container. Không đổi thành một mật khẩu cứng trong file.
+**Syntax note:** `${RABBITMQ_LAB_PASSWORD:?set a lab password}` is **Docker Compose interpolation**. Compose requires the environment variable to be set and aborts before container creation if missing. Never replace it with a hardcoded password in the file.
 
-### 4.1. Giải thích cấu hình quan trọng
+### 4.1. Key Settings Explained
 
-| Thiết lập | Vì sao cần |
+| Setting | Why Needed |
 | --- | --- |
-| `rabbitmq:4.4.1-management` | Pin bản cụ thể đã kiểm tra, không dùng `latest` để benchmark/upgrade tự động |
-| `hostname: rmq-single` | Hostname bên trong container ổn định qua recreation |
-| `RABBITMQ_NODENAME: rabbit@rmq-single` | Tên node rõ ràng, dùng làm định danh và đường dẫn Mnesia |
-| `rabbitmq_data:/var/lib/rabbitmq` | Giữ message stores, definitions, cookie khi container bị thay |
-| Bind `127.0.0.1` cho AMQP/UI | Giới hạn quyền truy cập từ máy lab; không mở UI ra mọi interface |
-| Healthcheck `ping` | Kiểm process Erlang/RabbitMQ đáp ứng lệnh cơ bản |
-| `stop_grace_period` | Cho broker có thời gian tắt có trật tự, giảm rủi ro bị SIGKILL |
-| `restart: unless-stopped` | Tự khởi động lại sau lỗi/tái khởi động host nếu chính sách cho phép |
+| `rabbitmq:4.4.1-management` | Pin a tested specific version; do not use `latest` for automated benchmarks/upgrades |
+| `hostname: rmq-single` | Keeps container internal hostname stable across recreation |
+| `RABBITMQ_NODENAME: rabbit@rmq-single` | Explicit node name used for identity and Mnesia directory path |
+| `rabbitmq_data:/var/lib/rabbitmq` | Preserves message stores, definitions, and cookie when container is replaced |
+| Bind `127.0.0.1` for AMQP/UI | Limits access to the lab host; avoids exposing UI on all interfaces |
+| Healthcheck `ping` | Verifies Erlang/RabbitMQ process responds to basic commands |
+| `stop_grace_period` | Gives broker time for orderly shutdown, reducing SIGKILL risk |
+| `restart: unless-stopped` | Automatically restarts after crashes/host reboots if policy permits |
 
-**Không đặt password production trong compose file.** Dùng mật khẩu lab truyền từ một terminal được kiểm soát hoặc secret manager. Docker environment variables vẫn có thể bị đọc qua `docker inspect`/quyền quản trị host, nên production phải có cơ chế bảo vệ secrets, quản trị quyền Docker socket và rotation.
+**Never put production passwords inside compose files.** Pass lab passwords from a controlled terminal or secret manager. Docker environment variables remain readable via `docker inspect` or host admin privileges, so production requires secret protection, Docker socket access control, and rotation.
 
-### 4.2. Chạy lab
+### 4.2. Running the Lab
 
 ```bash
-# Bash/Zsh: đặt một secret giả dành riêng cho lab trong shell session.
+# Bash/Zsh: set a dummy lab-only secret in the shell session.
 export RABBITMQ_LAB_PASSWORD='REPLACE_WITH_RANDOM_LAB_SECRET'
 
 docker compose config
@@ -172,80 +172,80 @@ docker compose up -d
 docker compose ps
 docker compose logs rabbitmq
 
-# Broker bắt đầu hoạt động:
+# Once broker starts up:
 docker compose exec rabbitmq rabbitmq-diagnostics -q ping
 docker compose exec rabbitmq rabbitmqctl cluster_status
 ```
 
-Trên Windows PowerShell, biến môi trường tương đương là `$env:RABBITMQ_LAB_PASSWORD = "..."` trước khi gọi `docker compose`; cú pháp `export` phía trên chỉ dành cho Bash/Zsh.
+On Windows PowerShell, the equivalent environment variable assignment is `$env:RABBITMQ_LAB_PASSWORD = "..."` before invoking `docker compose`; the `export` syntax above is for Bash/Zsh.
 
-**Chú ý:** `docker compose config` có thể **in ra mật khẩu đã nội suy**. Chỉ chạy trong terminal an toàn, không copy output đó vào log CI công khai. Với môi trường thật, chọn Docker secrets hoặc external secrets, không để credentials xuất hiện trong console/log/backup.
+**Note:** `docker compose config` can **print the interpolated password**. Only run it in a secure terminal and never copy its output into public CI logs. For real environments, use Docker secrets or external secrets so credentials never appear in consoles/logs/backups.
 
-### 4.3. Truy cập Management UI
+### 4.3. Accessing Management UI
 
-Từ máy host chạy Compose, truy cập `http://127.0.0.1:15672`, đăng nhập account `lab_admin`. AMQP 0-9-1 lắng nghe `127.0.0.1:5672`. Endpoint này chỉ dành cho **local lab**, không phản ánh cấu hình `amqps`/mTLS production.
+From the host running Compose, open `http://127.0.0.1:15672` and sign in with `lab_admin`. AMQP 0-9-1 listens on `127.0.0.1:5672`. This endpoint is for **local lab use only** and does not reflect production `amqps`/mTLS settings.
 
-**Không dùng `guest/guest` qua host khác**: RabbitMQ mặc định giới hạn remote login cho user `guest`. Tạo service-specific users trong production với quyền vhost/exchange/queue tối thiểu thay vì cấp tài khoản administrator cho producer hoặc consumer.
+**Do not use `guest/guest` across hosts**: RabbitMQ restricts remote logins for `guest` by default. Create service-specific users in production with least-privilege vhost/exchange/queue permissions instead of giving administrator accounts to producers or consumers.
 
-## 5. Restart, recreate và xóa volume: điều gì thực sự xảy ra?
+## 5. Restart, Recreate, and Deleting Volumes: What Actually Happens?
 
-**Container là tiến trình và lớp filesystem có thể thay**, còn **named volume** có vòng đời độc lập. Đây là khác biệt quan trọng nhất khi người vận hành dùng Docker Compose.
+**A container is a process and filesystem layer that can be replaced**, whereas a **named volume** has an independent lifecycle. This is the single most important distinction when operating with Docker Compose.
 
-| Thao tác | Container được giữ? | Named volume còn? | Node có dùng lại data khi tên node không đổi? |
+| Operation | Container Preserved? | Named Volume Preserved? | Does Node Reuse Data with Same Node Name? |
 | --- | --- | --- | --- |
-| `docker compose restart rabbitmq` | Cùng container được restart | Có | Thường có |
-| `docker compose stop rabbitmq` rồi `start` | Cùng container | Có | Có |
-| `docker compose up -d --force-recreate rabbitmq` | Container được thay | Có | **Có**, nếu node name, volume và version tương thích |
-| `docker compose down` rồi `up -d` | Container bị xóa và tạo mới | **Có**, mặc định | **Có**, nếu tái gắn đúng volume |
-| `docker compose down -v` | Container bị xóa | **Không**; xóa volumes thuộc Compose project | **Không**: mất dữ liệu trong các volume đã xóa |
-| `docker rm -f ...` với dữ liệu chỉ trong writable layer | Container bị xóa | Không có volume để bảo vệ | Dữ liệu trong layer có thể mất |
-| Đổi `hostname` hoặc `RABBITMQ_NODENAME`, giữ volume cũ | Có thể là container mới | Có | **Không bảo đảm**: đổi node identity |
-| Dùng một volume khác cùng tên container | Có thể là container mới | Dữ liệu cũ vẫn ở volume trước | Container trông như node mới |
+| `docker compose restart rabbitmq` | Same container restarted | Yes | Usually yes |
+| `docker compose stop rabbitmq` then `start` | Same container | Yes | Yes |
+| `docker compose up -d --force-recreate rabbitmq` | Container replaced | Yes | **Yes**, if node name, volume, and version are compatible |
+| `docker compose down` then `up -d` | Container removed and recreated | **Yes**, by default | **Yes**, if reattached to the exact same volume |
+| `docker compose down -v` | Container removed | **No**; removes project volumes | **No**: data in deleted volumes is lost |
+| `docker rm -f ...` when data was only in writable layer | Container removed | No volume to protect it | Data in writable layer may be lost |
+| Changing `hostname` or `RABBITMQ_NODENAME`, keeping old volume | Likely a new container | Yes | **Not guaranteed**: changes node identity |
+| Using a different volume with the same container name | Likely a new container | Old data stays in prior volume | Container appears as a fresh node |
 
-**Lưu ý project naming:** Compose thường đặt tên volume dựa trên project và volume key, ví dụ `rabbitmq-persistence-lab_rabbitmq_data`. Đổi `name:`/project name hoặc chạy Compose trong một project khác có thể tạo **một volume mới** dù trong YAML vẫn viết `rabbitmq_data`. Nếu dùng volume ngoài (external) phải chủ động quản lý tên và vòng đời của nó.
+**Project naming caveat:** Compose normally prefixes volumes with the project name and volume key, e.g., `rabbitmq-persistence-lab_rabbitmq_data`. Changing `name:`/project name or running Compose from another project directory can create **a brand-new volume** even though YAML still says `rabbitmq_data`. If using an external volume, actively manage its name and lifecycle.
 
-### 5.1. Kiểm tra chính xác volume đang gắn
+### 5.1. Verifying the Exact Attached Volume
 
 ```bash
-# Trong thư mục lab có compose.yaml:
+# Inside the lab directory containing compose.yaml:
 docker compose ps
 docker compose config --volumes
 docker volume ls
 
-# Inspect mounts của container, không in secrets/environment:
+# Inspect container mounts without printing secrets/environment:
 docker inspect rmq-single --format '{{json .Mounts}}'
 docker compose exec rabbitmq rabbitmq-diagnostics status
 ```
 
-Trên môi trường thật, đối chiếu `Mounts[].Destination` có đúng `/var/lib/rabbitmq` và `Mounts[].Name/Source` có khớp volume mong muốn. Nếu dùng **bind mount host directory**, cần kiểm tra chỗ lưu trên host, owner/permissions, mount propagation và thiết bị disk thật; thư mục mount rỗng có thể che dữ liệu từng tồn tại trong image layer.
+In real environments, verify `Mounts[].Destination` matches `/var/lib/rabbitmq` and `Mounts[].Name/Source` matches the intended volume. When using a **host directory bind mount**, verify host storage location, owner/permissions, mount propagation, and actual disk device; an empty bind mount directory can mask data that existed in the image layer.
 
-### 5.2. Quy trình recreate không làm mất message
+### 5.2. Recreate Procedure Without Losing Messages
 
-1. Xác nhận queue name, volume name, node name và RabbitMQ version **trước** khi thay container.
-2. Dùng Java publisher hoặc Management UI gửi một message **persistent** vào queue durable và đợi publisher confirm.
-3. Tắt publisher/consumer lab để message còn nằm tại queue; ghi lại message ID và queue depth.
-4. Chạy `docker compose down` **không kèm `-v`**; kiểm tra named volume vẫn tồn tại.
-5. Chạy `docker compose up -d` với **y nguyên** `hostname`, `RABBITMQ_NODENAME`, volume mapping và image version.
-6. Đợi broker sẵn sàng; xem `rabbitmq-diagnostics status`, queue, message count.
-7. Dùng Java consumer/Management UI đọc message cũ, so `messageId` và body; ack sau khi đã xác nhận.
+1. Confirm queue name, volume name, node name, and RabbitMQ version **before** replacing the container.
+2. Use the Java publisher or Management UI to send a **persistent** message to a durable queue and wait for the publisher confirm.
+3. Stop lab publishers/consumers so the message stays in the queue; record message ID and queue depth.
+4. Run `docker compose down` **without `-v`**; verify the named volume still exists.
+5. Run `docker compose up -d` with the **exact same** `hostname`, `RABBITMQ_NODENAME`, volume mapping, and image version.
+6. Wait for broker readiness; check `rabbitmq-diagnostics status`, queues, and message count.
+7. Use the Java consumer/Management UI to read the old message, verify `messageId` and body, then ACK once confirmed.
 
 ```bash
-# Mô tả các lệnh dùng trong LAB, KHÔNG chạy với vhost production:
-docker compose down            # không có -v
-docker volume ls               # volume của project vẫn còn
+# Illustrates LAB commands; DO NOT run against production vhosts:
+docker compose down            # without -v
+docker volume ls               # project volume still present
 docker compose up -d           # recreate container
 docker compose exec rabbitmq rabbitmq-diagnostics -q ping
 docker compose exec rabbitmq rabbitmqctl list_queues \
   name type durable messages_ready
 ```
 
-**Không dùng** `docker compose down -v`, `docker volume rm`, `docker system prune --volumes` hoặc xóa PVC để “thử cho sạch” nếu dữ liệu cần giữ. Dọn lab chỉ sau khi đã xác minh mọi message có thể xóa; đừng copy các lệnh hủy dữ liệu lên cluster chia sẻ.
+**Never run** `docker compose down -v`, `docker volume rm`, `docker system prune --volumes`, or delete PVCs "to test cleanly" if data must be preserved. Clean up the lab only after confirming all messages are disposable; never copy destructive commands onto shared clusters.
 
-## 6. Java Client: gửi message đã confirm rồi kiểm tra sau recreate
+## 6. Java Client: Sending a Confirmed Message and Checking After Recreate
 
-Ví dụ dùng `com.rabbitmq:amqp-client` (phiên bản tương thích RabbitMQ 4.4/JDK của ứng dụng), Java 17+, kết nối broker **lab trên localhost**. Code dùng account `lab_admin` được bootstrap trong Compose, nhưng trong service thật phải có account producer/consumer **riêng**, quyền tối thiểu.
+The example uses `com.rabbitmq:amqp-client` (version compatible with RabbitMQ 4.4 and your JDK), Java 17+, connecting to the **localhost lab broker**. It uses the `lab_admin` account bootstrapped by Compose, whereas a real service must use **dedicated least-privilege** producer/consumer accounts.
 
-### 6.1. Gửi vào durable queue
+### 6.1. Writing to a Durable Queue
 
 **`WritePersistentMessage.java`**
 
@@ -291,7 +291,7 @@ public final class WritePersistentMessage {
                             .messageId(eventId)
                             .build();
 
-            // Default exchange sẽ route theo tên queue tồn tại.
+            // Default exchange routes to the queue matching routing key.
             ch.basicPublish("", "lab.persist.events", props, bytes);
             ch.waitForConfirmsOrDie(5_000);
             System.out.println("CONFIRMED " + eventId);
@@ -300,11 +300,11 @@ public final class WritePersistentMessage {
 }
 ```
 
-Vì queue durable đã được khai báo và message persistent được xác nhận bởi broker, bài lab có cơ sở kiểm tra durability qua **shutdown sạch và recreate container trên cùng volume**. **Không được ngoại suy thành HA**: nếu host/disk chứa volume hỏng vĩnh viễn, single-node queue có thể mất dữ liệu.
+Because a durable queue is declared and a persistent message is broker-confirmed, the lab can test durability across a **clean shutdown and container recreate on the same volume**. **Do not extrapolate this to HA**: if the host/disk holding the volume fails permanently, a single-node queue can lose data.
 
-### 6.2. Đọc sau khi recreate
+### 6.2. Reading After Recreate
 
-**`ReadAfterRecreate.java`** dùng lại phương thức `labFactory()` của class phía trên; nếu viết thành file riêng, đặt class vào cùng package và để phương thức có visibility phù hợp:
+**`ReadAfterRecreate.java`** reuses `labFactory()` from the class above; if placed in a separate file, put both classes in the same package with matching method visibility:
 
 ```java
 package example.rabbitmq.deployment;
@@ -343,30 +343,30 @@ public final class ReadAfterRecreate {
 }
 ```
 
-**Chạy consumer một lần** sau khi recreate: consumer sẽ ACK và **lấy message khỏi queue**. Nếu chạy lại lần thứ hai và queue trống, đó là hành vi bình thường, không phải mất dữ liệu. Khi làm bài test lặp lại, publish một event ID mới trước mỗi lần.
+**Run the consumer once** after recreation: it will ACK and **remove the message from the queue**. Running it a second time and finding an empty queue is expected behavior, not data loss. When repeating the test, publish a new event ID before each run.
 
-### 6.3. Phân biệt bốn thứ khi kiểm tính bền vững
+### 6.3. Distinguish Four Things When Testing Durability
 
-| Thuộc tính | Cấu hình ở đâu? | Tác dụng |
+| Property | Where Configured | Effect |
 | --- | --- | --- |
-| Container volume | Docker Compose mount | Lưu data qua container recreation |
-| Durable queue | `queueDeclare(..., true, ...)` | Queue definition tồn tại sau restart |
-| Persistent message | `deliveryMode(2)` | Gợi ý persistence theo queue semantics |
-| Publisher confirm | `confirmSelect()` + `waitForConfirmsOrDie()` | Publisher biết broker đã nhận trách nhiệm |
+| Container volume | Docker Compose mount | Retains data across container recreation |
+| Durable queue | `queueDeclare(..., true, ...)` | Queue definition survives restart |
+| Persistent message | `deliveryMode(2)` | Signals persistence per queue semantics |
+| Publisher confirm | `confirmSelect()` + `waitForConfirmsOrDie()` | Publisher knows the broker accepted responsibility |
 
-Nếu tắt publisher confirm, message có thể chỉ mới được đưa vào network/client buffer khi ứng dụng kết thúc. Nếu dùng consumer auto-ack, message có thể bị xóa khỏi queue khi giao mà chưa được xử lý nghiệp vụ. Muốn thí nghiệm có ý nghĩa, **giữ nguyên toàn bộ bốn điều kiện**.
+If you disable publisher confirms, the message may still sit in a network/client buffer when the application exits. If you use consumer auto-ack, the message may be deleted upon delivery before business processing completes. For a meaningful experiment, **keep all four conditions enabled**.
 
-## 7. Quyền truy cập volume, secrets và Erlang cookie
+## 7. Volume Permissions, Secrets, and the Erlang Cookie
 
-### 7.1. Filesystem permissions
+### 7.1. Filesystem Permissions
 
-RabbitMQ container process phải có quyền đọc/ghi/tạo file trong `/var/lib/rabbitmq`. Với Docker named volume do image chính thức quản lý, cách cấu hình mặc định thường dễ hơn bind mount thư mục host. Với bind mount, UID/GID trên host, Linux user namespaces/rootless Docker, SELinux/AppArmor, NFS permissions và storage driver có thể làm broker không khởi động được.
+The RabbitMQ container process must have permission to read/write/create files in `/var/lib/rabbitmq`. Docker named volumes managed by the official image are typically simpler than host directory bind mounts. With bind mounts, host UID/GID, Linux user namespaces/rootless Docker, SELinux/AppArmor, NFS permissions, and storage drivers can stop the broker from starting.
 
-**Không tự động `chmod -R 777` để chữa lỗi**: điều đó cho mọi user đọc/ghi data directory, bao gồm cookie bí mật và message payload. Thay vào đó, xác định UID/GID của user thực sự chạy broker, cấu hình quyền mount đúng và chỉ cấp quyền cần thiết. Với NFS/network filesystem, phải kiểm mức hỗ trợ locking/latency và khuyến nghị RabbitMQ; không chọn shared RWX volume để nhiều node ghi cùng data directory.
+**Never run `chmod -R 777` to fix errors**: that exposes the data directory—including the secret cookie and message payloads—to every user. Instead, check the UID/GID running the broker, configure mount ownership properly, and grant only required permissions. For NFS/network filesystems, verify locking/latency support and RabbitMQ guidance; never use a shared RWX volume for multiple nodes writing to the same data directory.
 
-### 7.2. Cookie dùng làm gì?
+### 7.2. What Is the Cookie Used For?
 
-**Erlang cookie** là shared secret để RabbitMQ nodes và CLI tools xác thực khi dùng Erlang distribution. Trong cluster, **mọi node cần cùng cookie** nhưng **mỗi node có data directory riêng**.
+The **Erlang cookie** is a shared secret used by RabbitMQ nodes and CLI tools to authenticate over Erlang distribution. Inside a cluster, **every node needs the same cookie**, while **each node has its own data directory**.
 
 ```text
 Cluster A:
@@ -374,33 +374,33 @@ Cluster A:
   rabbit@rmq2 -> /var/lib/rabbitmq (volume rmq2_data) -> cookie K
   rabbit@rmq3 -> /var/lib/rabbitmq (volume rmq3_data) -> cookie K
 
-Không được:
-  rabbit@rmq1 and rabbit@rmq2 -> cùng volume/data directory
+Forbidden:
+  rabbit@rmq1 and rabbit@rmq2 -> same volume/data directory
 ```
 
-Official Docker image có thể lấy `RABBITMQ_ERLANG_COOKIE` để tạo cookie file khi bootstrap. Bảo vệ cookie giống một secret **đăng nhập nội bộ cluster**, không in giá trị ra log, Git, commit hoặc gửi trong ticket. Cookie file trên Unix nên có quyền chỉ owner đọc/ghi (thường `0600`).
+The official Docker image can read `RABBITMQ_ERLANG_COOKIE` to create the cookie file at bootstrap. Treat the cookie like a **cluster internal login secret**—never print it to logs, Git, commits, or tickets. On Unix, the cookie file should be owner-readable/writable only (usually `0600`).
 
-**Cookie không thay thế AMQP user/password hoặc mTLS.** Nó xác thực node/CLI trong Erlang distribution, không phải account cho Java Client publish/consume. Ngược lại, AMQP user có quyền admin **không thể** dùng làm cookie để một node join cluster.
+**The cookie does not replace AMQP usernames/passwords or mTLS.** It authenticates nodes/CLIs on Erlang distribution, not Java Clients publishing/consuming. Conversely, an admin AMQP user **cannot** be used as a cookie to join a node to a cluster.
 
-### 7.3. Biến môi trường và bootstrap credentials
+### 7.3. Environment Variables and Bootstrap Credentials
 
-`RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` dùng khi **node khởi tạo database mới**. Đừng coi việc sửa password trong Compose rồi restart container có volume cũ là phương pháp **rotate user password trên node đang có dữ liệu**. Với database đã tồn tại, dùng RabbitMQ user management/API/secret rotation theo quy trình; xác minh quyền vhost và producer/consumer sau đổi.
+`RABBITMQ_DEFAULT_USER`/`RABBITMQ_DEFAULT_PASS` apply when a **node initializes a brand-new database**. Do not expect editing the password in Compose and restarting a container against an existing volume to **rotate user passwords on a node with existing data**. For an existing database, use RabbitMQ user management/API/secret rotation procedures and verify vhost permissions and producer/consumer connections afterward.
 
-Production nên tách:
+Production should separate:
 
-- **Erlang cookie**: secret giữa cluster nodes/CLI.
-- **AMQP application credentials**: tài khoản riêng cho mỗi service, quyền `configure/write/read` tối thiểu.
-- **Management credentials**: dành cho operator, không nhúng vào source code.
-- **TLS/mTLS certificates**: bảo vệ AMQP/inter-node/Management tùy listener và trust policy.
-- **Backup encryption keys**: quản lý ngoài volume production, có thể khôi phục được.
+- **Erlang cookie**: secret shared between cluster nodes/CLI.
+- **AMQP application credentials**: dedicated accounts per service with minimal `configure/write/read` permissions.
+- **Management credentials**: for operators, never embedded in source code.
+- **TLS/mTLS certificates**: protecting AMQP/inter-node/Management per listener and trust policy.
+- **Backup encryption keys**: managed outside production volumes and recoverable.
 
-`RABBITMQ_DEFAULT_PASS` và `RABBITMQ_ERLANG_COOKIE` xuất hiện dưới dạng environment variables trong ví dụ lab nhằm dễ học, **không phải mẫu production chuẩn**. Với container orchestration, dùng Secret/External Secrets, RBAC, quy trình xoay secret và kiểm tra nơi secret có thể lộ qua spec, inspect, logs, snapshots.
+`RABBITMQ_DEFAULT_PASS` and `RABBITMQ_ERLANG_COOKIE` appear as environment variables in lab examples for simplicity, **not as a standard production pattern**. With container orchestration, use Secrets/External Secrets, RBAC, rotation workflows, and audit where secrets could leak via specs, inspect, logs, or snapshots.
 
-## 8. Docker Compose: cụm ba node, **ba volumes độc lập**
+## 8. Docker Compose: Three-Node Cluster, **Three Independent Volumes**
 
-Một volume bền vững giúp **một node** giữ dữ liệu sau khi container được thay thế. Để chịu mất **một node** khi dùng quorum queues, cần cluster nhiều node với **member replication**; không thể chỉ mount cùng một volume cho ba container.
+One persistent volume keeps **one node's** data across container replacement. To tolerate losing **one node** using quorum queues, you need a multi-node cluster with **member replication**; you cannot simply mount the same volume into three containers.
 
-Ví dụ lab tạo ba container với hostname và Erlang node names cố định, mỗi node mount **volume riêng**. Các container sử dụng mạng Docker Compose chung, nhìn thấy hostname qua service DNS. **Chỉ sau khi chạy lệnh join** ở phần tiếp theo chúng mới là **một RabbitMQ cluster**; khởi động ba containers giống nhau **không tự tạo cluster**.
+The lab example creates three containers with fixed hostnames and Erlang node names, each mounting its **own volume**. The containers share a Docker Compose network and reach hostnames via service DNS. **Only after running the join commands** in the next section do they form **one RabbitMQ cluster**; starting three similar containers **does not automatically create a cluster**.
 
 ```yaml
 name: rabbitmq-three-node-lab
@@ -451,64 +451,64 @@ volumes:
   rmq3_data:
 ```
 
-**Lưu ý giới hạn môi trường:** Ba container trên **một Docker host** có ba data directories tách biệt nhưng vẫn **chung host, nguồn điện, Docker daemon và storage backend**. Nếu host hỏng, cả ba node có thể cùng mất; bố trí này chỉ dành cho **cluster formation và failover process lab**, không chứng minh chống mất một rack/AZ. Production cần nhiều hosts/AZ thật.
+**Environment limitation note:** Three containers on **one Docker host** have three separate data directories yet still **share the host, power, Docker daemon, and storage backend**. If that host fails, all three nodes can go down together; this setup is only for a **cluster formation and failover process lab** and does not prove resilience against a rack/AZ outage. Production requires truly separate hosts/AZs.
 
-### 8.1. Bootstrap với cookie và mật khẩu lab
+### 8.1. Bootstrapping with Lab Cookie and Password
 
 ```bash
-# Tạo hai giá trị ngẫu nhiên độc lập bằng secret manager hoặc
-# bộ sinh ngẫu nhiên được phê duyệt; không dùng ví dụ cố định.
+# Generate two independent random values via a secret manager or
+# approved random generator; do not reuse fixed examples.
 export RABBITMQ_LAB_COOKIE='INSERT_RANDOM_ALPHANUMERIC_LAB_COOKIE'
 export RABBITMQ_LAB_PASSWORD='INSERT_RANDOM_LAB_PASSWORD'
 
 docker compose up -d
 docker compose ps
 
-# Kiểm từng node khởi động:
+# Verify each node starts:
 docker compose exec rmq1 rabbitmq-diagnostics -q ping
 docker compose exec rmq2 rabbitmq-diagnostics -q ping
 docker compose exec rmq3 rabbitmq-diagnostics -q ping
 ```
 
-Thay chuỗi placeholder bằng secret lab thực trước khi chạy. Sau khi đã bootstrap node và cookie file tồn tại trong volume, **không thay RABBITMQ_LAB_COOKIE tùy tiện** khi recreate; phải duy trì cùng secret. Việc đồng thời sửa cookie, xóa volume và reset node có thể khiến cluster không còn kết nối tới dữ liệu cũ.
+Replace the placeholders with real lab secrets before running. Once bootstrapped and the cookie file exists inside the volume, **do not arbitrarily change `RABBITMQ_LAB_COOKIE`** on recreate; maintain the exact same secret. Changing the cookie while deleting volumes or resetting nodes simultaneously can prevent the cluster from reconnecting to existing data.
 
-**Bảo mật terminal:** Các lệnh `export` được đưa ra để minh họa cơ chế. Không gõ giá trị production vào shell history, không xuất `docker compose config` lên log công khai và không in cookie để debug. Production dùng Secret/kho khóa an toàn và cơ chế cấp phát được kiểm soát.
+**Terminal security:** The `export` commands illustrate the mechanism. Never type production secrets into shell history, never expose `docker compose config` in public logs, and never print cookies for debugging. Production uses Secrets/secure vaults and controlled injection.
 
-### 8.2. Join hai node **mới, chưa có dữ liệu nghiệp vụ**
+### 8.2. Joining Two **Fresh Nodes Containing No Business Data**
 
-RabbitMQ 4.4 hỗ trợ `rabbitmqctl join_cluster` khi node vẫn đang chạy; bắt đầu từ RabbitMQ 4.1 không còn bắt buộc `stop_app` + `reset` thủ công trước khi join. **Join sẽ chuẩn bị/reset node đang join và không giữ data riêng của nó**, vì vậy **chỉ chạy với rmq2/rmq3 còn mới/rỗng**, không dùng để khôi phục bừa một node cũ có messages.
+RabbitMQ 4.4 supports `rabbitmqctl join_cluster` while a node is running; starting from RabbitMQ 4.1, manual `stop_app` + `reset` before joining is no longer required. **Joining prepares/resets the joining node and discards its local data**, so **only run this on fresh/empty `rmq2`/`rmq3`**, never as a casual fix for an old node holding messages.
 
 ```bash
-# Chỉ trên cluster LAB mới tạo, chưa publish dữ liệu vào rmq2/rmq3:
+# Only on a brand-new LAB cluster before publishing data to rmq2/rmq3:
 docker compose exec rmq2 rabbitmqctl join_cluster rabbit@rmq1
 docker compose exec rmq3 rabbitmqctl join_cluster rabbit@rmq1
 
-# Kiểm tra cả ba node thuộc CÙNG một cluster:
+# Verify all three nodes belong to the SAME cluster:
 docker compose exec rmq1 rabbitmqctl cluster_status
 docker compose exec rmq2 rabbitmqctl cluster_status
 docker compose exec rmq3 rabbitmqctl cluster_status
 ```
 
-Nếu `join_cluster` lỗi, **không** chạy `reset`/`force_reset` ngẫu nhiên: kiểm DNS hostname, Erlang cookie, port 4369/25672 nội mạng, firewall, feature compatibility và broker logs. Tài liệu chính thức dành cho trường hợp production khuyến nghị **automated peer discovery**, không tự chạy manual join trong mọi rollout. <https://www.rabbitmq.com/docs/clustering>
+If `join_cluster` fails, **do not** blindly run `reset`/`force_reset`: check hostname DNS, Erlang cookie, internal ports 4369/25672, firewalls, feature compatibility, and broker logs. Official production documentation recommends **automated peer discovery**, not manual join commands on every rollout. <https://www.rabbitmq.com/docs/clustering>
 
-### 8.3. Kiểm tra không dùng một volume cho cả ba node
+### 8.3. Verify Nodes Do Not Share One Volume
 
 ```bash
 docker compose exec rmq1 rabbitmq-diagnostics status
 docker compose exec rmq2 rabbitmq-diagnostics status
 docker compose exec rmq3 rabbitmq-diagnostics status
 
-# Đối chiếu ba mounts; Source/Name phải KHÁC nhau:
+# Compare the three mounts; Source/Name MUST differ:
 docker inspect rabbitmq-three-node-lab-rmq1-1 --format '{{json .Mounts}}'
 docker inspect rabbitmq-three-node-lab-rmq2-1 --format '{{json .Mounts}}'
 docker inspect rabbitmq-three-node-lab-rmq3-1 --format '{{json .Mounts}}'
 ```
 
-Tên container `...-rmq1-1` chỉ là **tên Compose thường sinh**, có thể khác nếu project/Compose version đổi. Kiểm `docker compose ps -q rmq1` hoặc `docker compose ps` để lấy đúng container ID thay vì giả định tên. Mục tiêu là ba mounted volumes khác nhau và ba Erlang nodenames khác nhau.
+Container names like `...-rmq1-1` are **typical Compose-generated names** and may differ across project names or Compose versions. Run `docker compose ps -q rmq1` or `docker compose ps` to get actual container IDs rather than assuming names. The goal is three distinct mounted volumes and three distinct Erlang nodenames.
 
-### 8.4. Thử quorum queue trong cluster lab
+### 8.4. Testing a Quorum Queue in the Lab Cluster
 
-Tại đây nên dùng Java Client khai báo queue:
+Use the Java Client to declare a quorum queue:
 
 ```java
 import java.util.Map;
@@ -521,85 +521,85 @@ channel.queueDeclare(
         "x-quorum-initial-group-size", 3));
 ```
 
-Kiểm thành viên bằng:
+Check members with:
 
 ```bash
 docker compose exec rmq1 rabbitmq-queues \
   quorum_status --vhost / lab.cluster.orders
 ```
 
-Với ba member trên ba nodes khác nhau, quorum queue có thể tiếp tục hoạt động khi **mất một node** (còn đa số 2/3), nhưng chỉ nếu network và data còn lại khỏe, ứng dụng có reconnect và publisher confirms. Một classic queue một bản sao **không** tự được nhân bản qua cluster chỉ vì có ba nodes.
+With three members on three distinct nodes, a quorum queue can keep operating when **one node is lost** (retaining a 2/3 majority), provided the remaining network and data are healthy and applications implement reconnect and publisher confirms. A single-copy classic queue is **not** replicated across the cluster merely because three nodes exist.
 
-**Đừng chọn volume chung để “truy cập message ở cả ba node”.** Quorum queue dùng Raft replication qua **network và disk riêng trên từng node**, không phải shared filesystem. Mọi node cần quyền truy cập DNS của nhau nhưng **không chia sẻ data directory**.
+**Never pick a shared volume to "access messages on all three nodes".** Quorum queues replicate via Raft over the **network to each node's dedicated disk**, not a shared filesystem. Every node needs DNS reachability to the others, **never a shared data directory**.
 
-## 9. Erlang node name, DNS và cookie khi cluster chạy container
+## 9. Erlang Node Names, DNS, and Cookies in Containerized Clusters
 
-Trong RabbitMQ, tên node thường có dạng:
+In RabbitMQ, node names typically have the form:
 
 ```text
 RABBITMQ_NODENAME = rabbit@rmq1
          prefix       hostname
 ```
 
-Tên node phải **duy nhất** trong cluster và phần hostname phải resolve đúng từ những nodes khác. Một tên như `rabbit@rmq1` không phải địa chỉ client tự động có thể dùng từ laptop: đó là tên Erlang node trong **mạng nội bộ cluster**.
+The node name must be **unique** in the cluster and its hostname part must resolve properly from other nodes. A name like `rabbit@rmq1` is not automatically a client endpoint usable from a laptop: it is the Erlang node name on the **cluster's internal network**.
 
-### 9.1. Shortnames và longnames
+### 9.1. Shortnames and Longnames
 
-| Cấu hình | Ví dụ | Lưu ý |
+| Setting | Example | Notes |
 | --- | --- | --- |
-| Shortnames (mặc định) | `rabbit@rmq1` | Hostname ngắn, phù hợp Docker Compose lab |
-| Longnames | `rabbit@rmq1.messaging.svc.cluster.local` | Cần `RABBITMQ_USE_LONGNAME=true` và DNS FQDN nhất quán |
-| Không nhất quán | Node dùng FQDN, CLI chạy shortname | Có thể gây lỗi `nodedown`/CLI không kết nối |
+| Shortnames (default) | `rabbit@rmq1` | Short hostname, suitable for Docker Compose labs |
+| Longnames | `rabbit@rmq1.messaging.svc.cluster.local` | Requires `RABBITMQ_USE_LONGNAME=true` and consistent FQDN DNS |
+| Mismatched | Node uses FQDN, CLI runs shortname | Can cause `nodedown` errors/CLI failing to connect |
 
-Không đổi shortname sang longname **trực tiếp trên volume cũ** như thể chỉ đổi cách hiển thị. Đó là **thay đổi node identity**, liên quan khôi phục data và cluster membership. RabbitMQ tài liệu không xem đổi short↔longname là thao tác restart đơn giản.
+Do not switch shortnames to longnames **directly over an existing volume** as if it were merely a display tweak. That **changes node identity**, impacting data recovery and cluster membership. RabbitMQ documentation does not treat switching short↔longnames as a simple restart operation.
 
-### 9.2. Các cổng cần lưu ý
+### 9.2. Ports to Keep in Mind
 
-| Port (mặc định) | Mục đích | Có cần public Internet? |
+| Port (Default) | Purpose | Expose to Public Internet? |
 | ---: | --- | --- |
-| `5672` | Client AMQP 0-9-1 không TLS | Không; lab có thể bind localhost |
-| `5671` | Client AMQP TLS nếu cấu hình | Không; hạn chế network cho ứng dụng |
-| `15672` | Management UI/API (HTTP nếu bật) | **Không**; chỉ quản trị được phép |
-| `4369` | Erlang Port Mapper Daemon (EPMD) | Không; chỉ giữa các nodes/CLI |
-| `25672` | Erlang distribution/inter-node traffic mặc định | Không; chỉ nodes trong cluster |
-| `15692` | Prometheus exporter khi bật plugin | Không; chỉ monitoring |
+| `5672` | Plaintext AMQP 0-9-1 client | No; lab can bind localhost |
+| `5671` | TLS AMQP client when configured | No; restrict network to apps |
+| `15672` | Management UI/API (HTTP if enabled) | **No**; authorized admins only |
+| `4369` | Erlang Port Mapper Daemon (EPMD) | No; cluster nodes/CLI only |
+| `25672` | Default Erlang distribution/inter-node traffic | No; cluster nodes only |
+| `15692` | Prometheus exporter when plugin enabled | No; monitoring only |
 
-Nếu dùng Docker Compose bridge network, các container cùng project thường thấy nhau qua service names và có thể liên lạc inter-node qua cổng nội mạng mà không cần publish tất cả ports ra host. Nếu chạy nhiều hosts, phải mở đúng đường nội bộ và cấu hình TLS/erlang distribution, firewall và DNS theo network thực tế.
+On a Docker Compose bridge network, containers in the same project generally see each other via service names and communicate inter-node internally without publishing all ports to the host. Across multiple hosts, open the required internal paths and configure TLS/Erlang distribution, firewalls, and DNS per your actual network.
 
-### 9.3. Chẩn đoán name resolution và cookie
+### 9.3. Diagnosing Name Resolution and Cookies
 
 ```bash
-# Trên rmq1, kiểm nội bộ với hostname rmq2:
+# On rmq1, test internal resolution of hostname rmq2:
 docker compose exec rmq1 rabbitmq-diagnostics \
   resolve_hostname rmq2
 
-# Kiểm thông tin cookie FILE nhưng KHÔNG in cookie value:
+# Inspect cookie FILE metadata WITHOUT printing the cookie value:
 docker compose exec rmq1 rabbitmq-diagnostics \
   erlang_cookie_sources
 
-# Xem các node và network partitions:
+# View cluster nodes and network partitions:
 docker compose exec rmq1 rabbitmqctl cluster_status
 ```
 
-Nếu cookie khác nhau, CLI hoặc cluster join có thể thất bại dù TCP port đang mở. Nếu hostname không resolve đúng, các node không giao tiếp được mặc dù có cùng cookie. **Phân biệt ba tầng lỗi: DNS/TCP, Erlang authentication cookie, và RabbitMQ cluster membership**.
+If cookies differ, CLI or cluster join can fail even when the TCP port is open. If hostnames fail to resolve, nodes cannot communicate despite sharing the same cookie. **Separate three fault layers: DNS/TCP, Erlang cookie authentication, and RabbitMQ cluster membership.**
 
-### 9.4. Peer discovery: node mới khác node quay lại
+### 9.4. Peer Discovery: Brand-New Node vs. Returning Node
 
-**New blank node** có data directory chưa khởi tạo có thể dùng một peer discovery backend (config-file, DNS, Kubernetes plugin, Consul, …) để tìm cluster và join. **Existing cluster member** đã có database/cluster membership trong volume thường dùng thông tin peer đã ghi để rejoin; nó không mặc định chạy lại quy trình peer discovery như một node hoàn toàn mới.
+A **new blank node** with an uninitialized data directory can use a peer discovery backend (config-file, DNS, Kubernetes plugin, Consul, etc.) to locate and join the cluster. An **existing cluster member** that already has a database/cluster membership on its volume normally uses recorded peer metadata to rejoin; it does not rerun fresh peer discovery like a brand-new node by default.
 
-Đây là lý do không nên coi việc xóa PVC để “khởi động sạch và discover lại” là cách sửa lỗi cluster: xóa PVC biến node cũ thành node trống, có thể mất quorum member data và tạo **mâu thuẫn giữa cluster membership cũ với node mới**. Trước khi xử lý mất node cần biết đó là **temporary outage** hay **permanent replacement**.
+This is why deleting a PVC to "start clean and rediscover" is a terrible way to fix cluster errors: deleting the PVC turns an existing node into a blank one, potentially destroying quorum member data and creating a **conflict between old cluster membership and the new node**. Before handling a missing node, determine whether it is a **temporary outage** or a **permanent replacement**.
 
-Tài liệu RabbitMQ peer discovery 4.1+ còn quy định trên Kubernetes, Pod có ordinal thấp nhất thường được chọn làm seed trong **lần hình thành cluster mới**, nhưng việc này không có nghĩa Pod-0 là một “master” duy nhất vĩnh viễn. Khi cluster đã hình thành, mọi node là peer; quorum queues có leader **riêng cho từng queue**. <https://www.rabbitmq.com/docs/cluster-formation>
+RabbitMQ 4.1+ peer discovery docs also specify that on Kubernetes, the Pod with the lowest ordinal is typically chosen as the seed during **initial cluster formation**, yet that does not make Pod-0 a permanent single "master". Once the cluster forms, all nodes are peers; quorum queues have **independent leaders per queue**. <https://www.rabbitmq.com/docs/cluster-formation>
 
-## 10. Kubernetes: vì sao nên dùng RabbitMQ Cluster Operator?
+## 10. Kubernetes: Why Use the RabbitMQ Cluster Operator?
 
-Tự tạo một `Deployment replicas: 3` cho RabbitMQ **không đủ**. Deployment Pod names không đảm bảo định danh ổn định như StatefulSet; nhiều replica có thể vô tình dùng sai PVC hoặc không join thành một cluster. RabbitMQ cần **node name, data volume, Erlang cookie, hostname resolution, peer discovery và thứ tự maintenance** được quản lý đồng bộ.
+Creating a `Deployment replicas: 3` for RabbitMQ **is not enough**. Deployment Pod names do not guarantee stable identity like a StatefulSet; multiple replicas could attach the wrong PVCs or fail to form a cluster. RabbitMQ requires coordinated management of **node names, data volumes, Erlang cookie, hostname resolution, peer discovery, and maintenance ordering**.
 
-RabbitMQ **Cluster Operator** là hướng triển khai được RabbitMQ khuyến nghị trên Kubernetes. Nó tạo và quản lý các tài nguyên tương ứng (StatefulSet, Services, Secrets/ConfigMaps và PVC) theo `RabbitmqCluster` custom resource, đồng thời hỗ trợ cấu hình cluster formation và vòng đời Pod.
+The RabbitMQ **Cluster Operator** is the recommended deployment approach on Kubernetes. It creates and manages the necessary resources (StatefulSet, Services, Secrets/ConfigMaps, and PVCs) from a `RabbitmqCluster` custom resource, and handles cluster formation and Pod lifecycle.
 
-### 10.1. Ví dụ RabbitmqCluster CRD với persistence
+### 10.1. Example `RabbitmqCluster` CRD with Persistence
 
-Giả sử namespace `messaging` đã được tạo, RabbitMQ Cluster Operator tương thích đã được cài, và cluster Kubernetes có StorageClass `fast-zonal` thực sự tồn tại. File minh họa `rabbitmqcluster.yaml`:
+Assume namespace `messaging` exists, a compatible RabbitMQ Cluster Operator is installed, and the Kubernetes cluster has a real StorageClass `fast-zonal`. Illustrative `rabbitmqcluster.yaml`:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -622,14 +622,14 @@ spec:
       memory: 4Gi
 ```
 
-**Đây là ví dụ cú pháp** chứ không phải cấu hình tài nguyên được khuyến nghị cho mọi production. Chọn image theo compatibility matrix của **Operator version** và pin digest đã thẩm định. `fast-zonal` chỉ là **tên StorageClass giả**; thay bằng tên hiện có và kiểm zone/volume binding. `100Gi`, `2Gi`, `4Gi` là giá trị minh họa, phải tính từ rate/payload/backlog/quorum replication/alarms và workload thật.
+**This is a syntax example**, not a universal production resource recommendation. Choose images from the **Operator version's** compatibility matrix and pin an approved digest. `fast-zonal` is a **dummy StorageClass name**; replace it with an existing one and verify zone/volume binding. `100Gi`, `2Gi`, `4Gi` are illustrative and must be calculated from rate/payload/backlog/quorum replication/alarms and real workload.
 
-Theo tài liệu Operator, `spec.persistence.storageClassName` không bắt buộc nếu Kubernetes đã có default StorageClass; khi **không có default** thì phải đặt rõ nếu muốn PVC được cấp phát. `spec.persistence.storage` mặc định là `10Gi`, **không đủ căn cứ cho production** nếu chưa tính nhu cầu. Giá trị `storage: 0` được hỗ trợ cho **môi trường test không cần persistence**; tuyệt đối không áp dụng lên broker đang giữ dữ liệu cần bảo toàn.
+Per Operator documentation, `spec.persistence.storageClassName` is optional if Kubernetes already has a default StorageClass; when **no default exists**, it must be specified explicitly so PVCs can provision. `spec.persistence.storage` defaults to `10Gi`, **which has no basis for production** without sizing calculations. `storage: 0` is supported for **non-persistent test environments**; never apply it to a broker holding data that must survive restarts.
 
-### 10.2. Triển khai và quan sát đối tượng
+### 10.2. Deploying and Inspecting Objects
 
 ```bash
-# Chỉ chạy trong cluster Kubernetes LAB đã cài Cluster Operator.
+# Run only on a LAB Kubernetes cluster with Cluster Operator installed.
 kubectl apply -f rabbitmqcluster.yaml
 
 kubectl get rabbitmqclusters -n messaging
@@ -641,39 +641,39 @@ kubectl get pv
 kubectl get services -n messaging
 ```
 
-**Bộ câu hỏi sau deploy:**
+**Post-deploy checklist:**
 
-1. Có đủ **ba RabbitMQ Pods** và mỗi Pod sẵn sàng không?
-2. Có đủ **ba PVC riêng** với trạng thái `Bound` không? StorageClass và zone có đúng không?
-3. StatefulSet/Operator có tạo tên Pod ổn định và peer discovery đúng không?
-4. `rabbitmqctl cluster_status` bên trong Pod có thấy ba RabbitMQ **node names khác nhau** thuộc cùng cluster không?
-5. Một quorum queue 3-member có **member thực ở ba nodes** không?
-6. NetworkPolicies cho AMQP, Erlang distribution, DNS và monitoring có đúng không?
-7. Cluster có PodDisruptionBudget/rolling orchestration để **không tự nguyện đuổi quá nhiều Pods cùng lúc** không?
+1. Are there **three RabbitMQ Pods** and is each Pod ready?
+2. Are there **three separate PVCs** in `Bound` state? Are StorageClass and zones correct?
+3. Did StatefulSet/Operator assign stable Pod names and proper peer discovery?
+4. Does `rabbitmqctl cluster_status` inside a Pod show three **distinct RabbitMQ node names** in the same cluster?
+5. Does a 3-member quorum queue actually have **members on all three nodes**?
+6. Are NetworkPolicies correct for AMQP, Erlang distribution, DNS, and monitoring?
+7. Does the cluster have a PodDisruptionBudget/rolling orchestration preventing **too many Pods from being voluntarily evicted at once**?
 
-Nếu Pods ở trạng thái `Pending`, trước tiên kiểm `kubectl describe pod` và PVC events, scheduler reasons, StorageClass, CPU/memory requests và zone topology. Không xóa PVC để “ép Pod lên lại” khi chưa biết dữ liệu nằm ở đâu.
+If Pods stay `Pending`, first inspect `kubectl describe pod` and PVC events, scheduler reasons, StorageClass, CPU/memory requests, and zone topology. Never delete PVCs to "force a Pod back up" without knowing where the data lives.
 
-### 10.3. Operator quản lý một số cấu hình không nên tự override
+### 10.3. Do Not Override Operator-Managed Configuration
 
-Cluster Operator thường quyết định container entrypoint, nodename, cookie, peer discovery, Service DNS và nhiều giới hạn lifecycle. **Đừng chồng thêm `RABBITMQ_NODENAME` hoặc mount `/var/lib/rabbitmq` tùy ý** vào Pod template của Operator nếu không có hướng dẫn rõ cho phiên bản đang dùng. Cấu hình bổ sung nên thông qua **các trường CRD được hỗ trợ** thay vì sửa trực tiếp StatefulSet rồi bị reconcile ghi đè.
+The Cluster Operator usually manages container entrypoints, nodenames, cookies, peer discovery, Service DNS, and lifecycle settings. **Do not inject `RABBITMQ_NODENAME` or arbitrarily mount `/var/lib/rabbitmq`** into the Operator's Pod template without explicit version-specific guidance. Extra settings should go through **supported CRD fields** rather than editing the StatefulSet directly only to have reconciliation overwrite them.
 
-Khi nâng cấp image/version, có thể phát sinh thay đổi format disk metadata, feature flags và dependency Erlang/OTP. Dùng quy trình upgrade Operator và RabbitMQ chính thức, không sửa `spec.image` sang một version tùy ý giữa khi cluster còn degraded.
+Image/version upgrades can involve on-disk metadata format changes, feature flags, and Erlang/OTP dependencies. Follow official Operator and RabbitMQ upgrade procedures rather than changing `spec.image` to an arbitrary version while the cluster is degraded.
 
-## 11. StatefulSet, headless Service và PVC tạo danh tính ổn định như thế nào?
+## 11. How StatefulSet, Headless Service, and PVCs Create Stable Identity
 
-Ngay cả khi để Cluster Operator quản trị, kỹ sư vẫn cần hiểu các khái niệm Kubernetes vì chúng giải thích phần lớn sự cố recovery.
+Even when delegating management to the Cluster Operator, engineers must understand these Kubernetes concepts because they explain most recovery incidents.
 
 ```mermaid
 flowchart TB
     subgraph K8S["Kubernetes namespace: messaging"]
-      HS["Headless Service<br/>DNS cho từng Pod"]
+      HS["Headless Service<br/>DNS per Pod"]
       STS["StatefulSet / Operator<br/>desired replicas = 3"]
       P0["Pod ordinal 0<br/>node rabbit@...-0"]
       P1["Pod ordinal 1<br/>node rabbit@...-1"]
       P2["Pod ordinal 2<br/>node rabbit@...-2"]
-      V0[("PVC data-0<br/>PV riêng")]
-      V1[("PVC data-1<br/>PV riêng")]
-      V2[("PVC data-2<br/>PV riêng")]
+      V0[("PVC data-0<br/>dedicated PV")]
+      V1[("PVC data-1<br/>dedicated PV")]
+      V2[("PVC data-2<br/>dedicated PV")]
     end
     STS --> P0 & P1 & P2
     HS -. "stable Pod DNS" .-> P0 & P1 & P2
@@ -682,69 +682,69 @@ flowchart TB
     P2 --> V2
 ```
 
-### 11.1. Pod name ổn định không có nghĩa Pod UID/IP không đổi
+### 11.1. Stable Pod Name Does Not Mean Static Pod UID/IP
 
-StatefulSet có các Pod ordinals ổn định (ví dụ `rmq-0`, `rmq-1`, `rmq-2`). Khi `rmq-1` bị thay, **Pod UID và IP thường đổi**, nhưng name/ordinal và Pod DNS theo headless Service có thể được tái sử dụng. Điều này cho phép RabbitMQ node quay lại với cùng nodename và đúng PVC.
+StatefulSets assign stable Pod ordinals (e.g., `rmq-0`, `rmq-1`, `rmq-2`). When `rmq-1` is replaced, **Pod UID and IP typically change**, yet the name/ordinal and headless Service DNS record are reused. This lets the RabbitMQ node return with the same nodename and the same PVC.
 
-Ví dụ FQDN **giả định**:
+**Hypothetical** FQDN example:
 
 ```text
 rmq-1.rmq-headless.messaging.svc.cluster.local
 ```
 
-Nếu dùng FQDN làm Erlang nodename, cấu hình `RABBITMQ_USE_LONGNAME=true` phải nhất quán cả broker lẫn CLI tools. **Tên headless Service thực tế do Operator/manifest sinh**; kiểm `kubectl get svc`, không copy FQDN ví dụ rồi cho là tồn tại.
+If using FQDNs as Erlang nodenames, `RABBITMQ_USE_LONGNAME=true` must be configured consistently on both broker and CLI tools. **The actual headless Service name is generated by the Operator/manifest**; run `kubectl get svc` rather than copying an example FQDN and assuming it exists.
 
-### 11.2. PVC khác PV và container filesystem
+### 11.2. PVC vs. PV vs. Container Filesystem
 
-| Đối tượng | Vai trò | Khi Pod bị thay |
+| Object | Role | When Pod Is Replaced |
 | --- | --- | --- |
-| Pod/container writable layer | Dữ liệu tạm trong container | Có thể biến mất |
-| `volumeMounts` tới PVC | Đường container truy cập data | Được mount lại nếu PVC còn |
-| PVC | Yêu cầu lưu trữ gắn với Pod/node identity | Thường tồn tại độc lập Pod |
-| PV | Volume thực tế được provision | Tùy StorageClass/reclaim/retention policy |
-| StorageClass | Cách cấp phát và topology/zone constraints | Ảnh hưởng Pod scheduling và khả năng mount |
-| VolumeSnapshot/backup | Bản sao phục hồi có kiểm soát | Chỉ có ích nếu nhất quán, khôi phục được |
+| Pod/container writable layer | Temporary container data | May disappear |
+| `volumeMounts` to PVC | Container access path to data | Remounted if PVC remains |
+| PVC | Storage claim tied to Pod/node identity | Usually persists independently of Pod |
+| PV | Actual provisioned volume | Depends on StorageClass/reclaim/retention policy |
+| StorageClass | Provisioning method and topology/zone constraints | Affects Pod scheduling and mountability |
+| VolumeSnapshot/backup | Controlled recovery copy | Useful only if consistent and restorable |
 
-**Không giả định “delete StatefulSet vẫn giữ PVC” trong mọi cấu hình**: Kubernetes có `persistentVolumeClaimRetentionPolicy`, StorageClass reclamation và Operator lifecycle có thể quyết định giữ hoặc xóa khi scale/delete. Trước thao tác destructive, đọc effective policy và sao lưu theo quy trình.
+**Do not assume "deleting a StatefulSet keeps PVCs" in every configuration**: Kubernetes `persistentVolumeClaimRetentionPolicy`, StorageClass reclamation, and Operator lifecycle settings may keep or delete PVCs on scale/delete. Before destructive actions, check effective policies and take backups per procedure.
 
-### 11.3. Một volume cho mỗi RabbitMQ node — không dùng RWX shared data
+### 11.3. One Volume per RabbitMQ Node — Never Share RWX Data
 
-RabbitMQ node cần **data directory riêng**. Nhiều Pod dùng chung một ReadWriteMany directory để “chia sẻ queue” là thiết kế sai, có thể hỏng data/cluster state và tạo single point of failure. Quorum queues chia sẻ dữ liệu qua **giao thức Raft giữa member replicas**, không qua việc cùng ghi lên một thư mục.
+Each RabbitMQ node needs its **own data directory**. Multiple Pods sharing one ReadWriteMany directory to "share queues" is a broken design that risks data/cluster corruption and creates a single point of failure. Quorum queues share data via the **Raft protocol among member replicas**, not by writing to the same directory.
 
-Với zonal block volumes, một Pod có thể không mount lại cùng PVC trên AZ khác ngay khi AZ đang gặp sự cố. Vì vậy, tính khả dụng khi mất một AZ phải dựa trên **replicas đã có tại AZ còn lại**, không dựa trên hy vọng Kubernetes chuyển PV từ AZ bị mất sang AZ khác.
+With zonal block volumes, a Pod cannot remount the same PVC in a different AZ while its home AZ is down. Availability during an AZ outage therefore relies on **replicas already residing in the surviving AZs**, not on expecting Kubernetes to move a PV out of a failed AZ.
 
-### 11.4. Scheduling theo node/rack/AZ
+### 11.4. Scheduling Across Nodes/Racks/AZs
 
-Nếu yêu cầu chống mất một host hoặc AZ:
+If single-host or AZ failure tolerance is required:
 
-- Dùng scheduling/anti-affinity để tránh các RabbitMQ Pods cùng một physical host.
-- Dùng topology spread theo `topology.kubernetes.io/zone` để trải Pods qua các AZ thật, nếu hạ tầng có đủ.
-- Xác minh StorageClass gắn PVC vào AZ tương thích với Pod scheduler; cân nhắc `WaitForFirstConsumer` nếu phù hợp cloud provisioner.
-- Kiểm quorum queue **member placement** thực tế; Pods trải đúng AZ nhưng một quorum queue vẫn có thể đặt nhiều members trong cùng AZ nếu thuật toán/chính sách không nhận biết zone.
-- Với RabbitMQ 4.4, có thể dùng **node tags** và `quorum_queue.member_placement_tag`/policy `member-placement-tag` cho AZ-aware quorum member placement, nhưng phải kiểm CRD/Operator hỗ trợ cấu hình và node tags đúng zone thật.
+- Use scheduling/anti-affinity so RabbitMQ Pods do not land on the same physical host.
+- Use topology spread on `topology.kubernetes.io/zone` to spread Pods across real AZs if infrastructure permits.
+- Verify the StorageClass provisions PVCs in AZs compatible with Pod scheduling; consider `WaitForFirstConsumer` when supported by the cloud provisioner.
+- Inspect actual quorum queue **member placement**; Pods may be spread across AZs while a quorum queue still places multiple members in the same AZ if placement is not zone-aware.
+- In RabbitMQ 4.4, **node tags** and `quorum_queue.member_placement_tag`/policy `member-placement-tag` can enable AZ-aware quorum member placement, provided CRD/Operator support and node zone tags are verified.
 
-Không tự coi cụm ba Pod trên ba container ở một Docker host là cluster chống AZ outage. Tài liệu phải phân biệt **logical topology** và **physical failure domains**.
+Never treat three container Pods on one Docker host as an AZ-resilient cluster. Documentation must distinguish **logical topology** from **physical failure domains**.
 
-## 12. Khi cluster Pod/node restart: thứ gì phục hồi từ đâu?
+## 12. When a Cluster Pod/Node Restarts: What Recovers from Where?
 
 ```mermaid
 flowchart TD
-    RESTART["RabbitMQ container/Pod restart"] --> DISK{"PVC/volume cũ còn<br/>và mount đúng?"}
-    DISK -->|"Không"| NEW["Blank node / mất node-local state"]
-    DISK -->|"Có"| NAME{"Node name<br/>đúng tên cũ?"}
-    NAME -->|"Không"| WRONG["Định danh không khớp<br/>có thể tạo DB mới / rejoin lỗi"]
-    NAME -->|"Có"| COOKIE{"Cookie, image version,<br/>permissions đúng?"}
-    COOKIE -->|"Không"| ERROR["Startup / CLI / cluster join fail"]
-    COOKIE -->|"Có"| PEER{"Có thể liên hệ cluster peers?"}
-    PEER -->|"Có"| RECOVER["Rejoin cluster cũ<br/>replay/catch-up replication"]
-    PEER -->|"Không"| WAIT["Chờ/retry peer connectivity<br/>không reset/xóa PVC vội"]
+    RESTART["RabbitMQ container/Pod restart"] --> DISK{"Old PVC/volume intact<br/>and mounted properly?"}
+    DISK -->|"No"| NEW["Blank node / node-local state lost"]
+    DISK -->|"Yes"| NAME{"Node name<br/>matches old name?"}
+    NAME -->|"No"| WRONG["Identity mismatch<br/>may create new DB / fail rejoin"]
+    NAME -->|"Yes"| COOKIE{"Cookie, image version,<br/>permissions valid?"}
+    COOKIE -->|"No"| ERROR["Startup / CLI / cluster join fails"]
+    COOKIE -->|"Yes"| PEER{"Can contact cluster peers?"}
+    PEER -->|"Yes"| RECOVER["Rejoin existing cluster<br/>replay/catch-up replication"]
+    PEER -->|"No"| WAIT["Wait/retry peer connectivity<br/>do not rush reset/delete PVC"]
 ```
 
-### 12.1. Data còn nhưng Pod không Running?
+### 12.1. Data Exists, Yet the Pod Won't Run?
 
-Một PV còn dữ liệu **không bảo đảm broker khởi động**: có thể thiếu volume permissions, disk bị corrupt, image incompatible, node name khác, cookie không đúng, DNS/port bị chặn hoặc cluster peer đang down. Trạng thái Kubernetes `Running` cũng **không chứng minh quorum queue đã có quorum**.
+A PV with data **does not guarantee the broker starts**: volume permissions might be wrong, disk corrupted, image incompatible, node name altered, cookie mismatched, DNS/ports blocked, or cluster peers down. Kubernetes `Running` status also **does not prove quorum queues have quorum**.
 
-Các bước kiểm tra:
+Inspection steps:
 
 ```bash
 kubectl get pods,pvc -n messaging -o wide
@@ -753,227 +753,227 @@ kubectl logs POD_NAME -n messaging
 kubectl get events -n messaging --sort-by=.metadata.creationTimestamp
 ```
 
-Khi Pod chạy đủ để dùng RabbitMQ CLI:
+Once the Pod runs well enough for RabbitMQ CLI:
 
 ```bash
 kubectl exec -n messaging POD_NAME -- rabbitmq-diagnostics status
 kubectl exec -n messaging POD_NAME -- rabbitmqctl cluster_status
 ```
 
-Thay `POD_NAME` bằng tên thực. Không chạy `kubectl delete pvc` hoặc `rabbitmqctl reset` để chữa một lỗi permission/hostname trước khi đánh giá **message/cluster data còn có thể khôi phục**.
+Replace `POD_NAME` with the actual name. Never run `kubectl delete pvc` or `rabbitmqctl reset` to fix a permission/hostname error before evaluating **what message/cluster data is still recoverable**.
 
-### 12.2. Quorum queues và failure budget
+### 12.2. Quorum Queues and Failure Budget
 
-| Quorum queue members | Majority cần | Có thể mất tối đa |
+| Quorum Queue Members | Majority Required | Maximum Tolerable Loss |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Một cluster có ba RabbitMQ Pods **không có nghĩa mỗi queue có ba member**. Quorum queue group size là thông số **của từng queue** và cần kiểm tra bằng `rabbitmq-queues quorum_status`. Khi một member mất, broker có thể tiếp tục nếu hai member còn lại khỏe; khi hai member mất, queue ba member **không còn đa số**.
+A cluster with three RabbitMQ Pods **does not mean every queue has three members**. Quorum queue group size is a **per-queue** setting and must be checked via `rabbitmq-queues quorum_status`. When one member goes down, the broker can continue if the remaining two are healthy; when two members go down, a three-member queue **loses majority**.
 
-Quorum queue có thể còn committed messages trên các thành viên khác và replay/catch-up khi member cũ quay lại. Tuy nhiên, **thêm một container trống** không tự tạo thành viên mới và không tự thay thế một member đã mất ở cấp queue. Cần quan sát membership và dùng cơ chế quản trị member/reconciliation theo phiên bản RabbitMQ và runbook.
+Quorum queues retain committed messages on the other members and replay/catch up when the old member returns. However, **adding a blank container** does not automatically add a new member or replace a lost queue member. Monitor membership and use member management/reconciliation procedures per RabbitMQ version and runbook.
 
-### 12.3. Classic queues và single-node durability
+### 12.3. Classic Queues and Single-Node Durability
 
-RabbitMQ 4.x classic queues không có cơ chế classic mirrored queues cũ. Một classic queue trên node A có thể được lưu trong volume A, nhưng **không tự có bản sao trên B/C**. Một cluster ba nodes và ba PVC vẫn có thể mất **classic queue messages** nếu node A/volume A hỏng vĩnh viễn.
+RabbitMQ 4.x classic queues do not have legacy classic mirrored queues. A classic queue on node A can persist on volume A, yet **it has no automatic copy on B/C**. A cluster with three nodes and three PVCs can still lose **classic queue messages** if node A/volume A fails permanently.
 
-Tùy yêu cầu:
+Depending on requirements:
 
-- Queue bền vững nhưng chấp nhận **single-node failure data risk**: classic queue có thể phù hợp.
-- Queue cần **node-failure tolerance**: cân nhắc quorum queue với member placement độc lập và publisher confirms.
-- Log lớn/stream replay: cân nhắc RabbitMQ Streams với replication/retention phù hợp, không mặc định dùng classic/quorum thay stream.
+- Durable queue accepting **single-node failure data risk**: a classic queue may fit.
+- Queue needing **node-failure tolerance**: consider a quorum queue with independent member placement and publisher confirms.
+- Large logs/stream replay: consider RabbitMQ Streams with suitable replication/retention rather than misusing classic/quorum queues as streams.
 
-Với mọi loại queue, volume persistence **không tự tạo backup** hoặc đảm bảo retention vô hạn. Quorum replication cũng không bảo vệ khỏi xóa queue nhầm, quyền admin bị lạm dụng hoặc lỗi ứng dụng publish sai routing key.
+For every queue type, volume persistence **never creates backups** or guarantees infinite retention. Quorum replication also does not protect against accidental queue deletion, abused admin rights, or apps publishing with wrong routing keys.
 
-## 13. Startup, readiness, liveness và graceful shutdown
+## 13. Startup, Readiness, Liveness, and Graceful Shutdown
 
-Một container có process đang chạy chưa chắc RabbitMQ đã sẵn sàng nhận message. Khởi động từ volume có backlog/queue metadata lớn có thể cần thời gian; cluster đang chờ peer hoặc quorum election cũng có thể làm AMQP client chưa dùng được.
+A container having a running process does not mean RabbitMQ is ready for messages. Booting from a volume with large backlog/queue metadata takes time; waiting on peers or quorum elections can also keep AMQP clients unable to operate.
 
-### 13.1. Phân biệt những health checks
+### 13.1. Distinguishing Health Checks
 
-| Cấp kiểm tra | Lệnh hoặc phép thử | Nó xác nhận gì? | Điều không chứng minh |
+| Check Level | Command or Test | What It Confirms | What It Does Not Prove |
 | --- | --- | --- | --- |
-| Process/Erlang VM | `rabbitmq-diagnostics -q ping` | Erlang runtime/CLI trả lời | Queue đã có quorum, AMQP usable |
-| RabbitMQ application | `rabbitmq-diagnostics -q check_running` | RabbitMQ app đang chạy, không bị stop/paused | Không có resource alarm |
-| Local alarms | `rabbitmq-diagnostics -q check_local_alarms` | Node không có memory/disk alarm local | Mọi cluster peers/queues đều khỏe |
-| Node TCP listener | `rabbitmq-diagnostics listeners` | Port listener được mở | Credentials và routing hoạt động |
-| Cluster view | `rabbitmqctl cluster_status` | Nodes/running peers và partitions theo node nhìn thấy | Mọi queue riêng lẻ đều có majority |
-| Quorum queue | `rabbitmq-queues quorum_status --vhost ... ...` | Leader/members của queue cụ thể | Ứng dụng đã xử lý message |
-| End-to-end synthetic publish | Java publisher confirm + consumer check | Đường nghiệp vụ đang nhận/chạy theo test | Không bảo đảm mọi event thật đã thành công |
+| Process/Erlang VM | `rabbitmq-diagnostics -q ping` | Erlang runtime/CLI responds | Queue has quorum, AMQP usable |
+| RabbitMQ application | `rabbitmq-diagnostics -q check_running` | RabbitMQ app is running, not stopped/paused | Zero resource alarms |
+| Local alarms | `rabbitmq-diagnostics -q check_local_alarms` | Node has no local memory/disk alarm | All cluster peers/queues are healthy |
+| Node TCP listener | `rabbitmq-diagnostics listeners` | Listener port is open | Credentials and routing work |
+| Cluster view | `rabbitmqctl cluster_status` | Running nodes/peers and partitions from this node's view | Every individual queue has majority |
+| Quorum queue | `rabbitmq-queues quorum_status --vhost ... ...` | Leader/members of one specific queue | Application processed messages |
+| End-to-end synthetic publish | Java publisher confirm + consumer check | Test business path receives/runs | Does not guarantee all real events succeeded |
 
-### 13.2. Liveness nên **nhẹ** để tránh restart loop
+### 13.2. Liveness Should Be **Lightweight** to Avoid Restart Loops
 
-Trong Kubernetes, liveness có nhiệm vụ khởi động lại container khi không thể phục hồi. Nếu liveness dùng điều kiện quá nghiêm, một node đang memory/disk alarm hoặc đang chờ cluster peer có thể bị restart liên tục, **làm vấn đề quorum tệ hơn**.
+In Kubernetes, liveness restarts a container when it cannot recover on its own. If liveness uses overly strict checks, a node experiencing a memory/disk alarm or waiting on a cluster peer may get restarted repeatedly, **making quorum issues worse**.
 
-Hướng thiết kế:
+Design guidance:
 
-- **Startup probe:** cho broker đủ thời gian boot từ PVC, khôi phục schema và chờ peer khi cần.
-- **Liveness:** kiểm VM/process còn phản hồi, có timeout/threshold đủ rộng; đừng vì một queue thiếu quorum tạm thời mà giết process ngay.
-- **Readiness:** kiểm RabbitMQ app đã chạy và điều kiện node sẵn sàng phục vụ; có thể thêm local alarm/AMQP port connectivity tùy traffic policy.
-- **Cluster/queue availability:** dùng monitoring và alerts độc lập, không ép mọi cảnh báo của cluster thành liveness failure của **từng node**.
+- **Startup probe:** give the broker enough time to boot from PVC, recover schema, and wait for peers when needed.
+- **Liveness:** check that the VM/process responds with generous timeouts/thresholds; never kill the process immediately because a queue temporarily lacks quorum.
+- **Readiness:** check that the RabbitMQ app is running and ready to serve; optionally check local alarms/AMQP port connectivity depending on traffic policy.
+- **Cluster/queue availability:** use independent monitoring and alerts; do not turn every cluster warning into a **per-node** liveness failure.
 
-RabbitMQ khuyến nghị health checks tăng dần mức chuyên sâu; những kiểm tra phức tạp có thể tạo false positives dưới tải cao. Không dùng lệnh legacy `rabbitmq-diagnostics node_health_check` như health check chính: tài liệu coi nó là API lỗi thời và có thể là no-op.
+RabbitMQ recommends progressively scoped health checks; heavy checks cause false positives under load. Do not use the legacy `rabbitmq-diagnostics node_health_check` command as a primary health check: documentation treats it as deprecated and potentially a no-op.
 
-### 13.3. Graceful shutdown
+### 13.3. Graceful Shutdown
 
-Khi container nhận SIGTERM, broker cần thời gian đóng connections/channels, hoàn thành các thao tác có thể, cập nhật cluster state và dừng Erlang runtime. Nếu `terminationGracePeriodSeconds` hoặc Compose `stop_grace_period` quá ngắn, runtime có thể bị SIGKILL trước khi tắt sạch.
+When a container receives SIGTERM, the broker needs time to close connections/channels, finish in-flight work where possible, update cluster state, and stop the Erlang runtime. If `terminationGracePeriodSeconds` or Compose `stop_grace_period` is too short, the runtime can receive SIGKILL before shutting down cleanly.
 
-**Ví dụ Kubernetes:** `terminationGracePeriodSeconds: 120` chỉ là một giá trị lab; với data size/replication và I/O lớn cần điều chỉnh có quan sát. Không đồng nghĩa tất cả queues đều được drain hết trong 120 giây.
+**Kubernetes example:** `terminationGracePeriodSeconds: 120` is only a lab value; large data/replication and heavy I/O require tuned observation-based budgets. It also does not mean all queues drain within 120 seconds.
 
-Khi làm maintenance một RabbitMQ node đã vào cluster, nên kiểm:
+When maintaining a clustered RabbitMQ node, check:
 
 ```bash
-# Trên node định dừng: lệnh trả non-zero nếu node đang
-# quorum-critical cho queue/stream hoặc thành phần cần majority.
+# On the node to be stopped: returns non-zero if the node is
+# quorum-critical for any queue/stream or component needing majority.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Nếu dùng công cụ upgrade và runbook chính thức:
+# If using official upgrade tooling and runbooks:
 rabbitmq-upgrade await_online_quorum_plus_one
 ```
 
-Lệnh `check_if_node_is_quorum_critical` chỉ là kiểm trước maintenance, không thay giám sát runtime: sau lúc kiểm có thể phát sinh lỗi khác. Operator Kubernetes thường đã tích hợp `await_online_quorum_plus_one` vào preStop hook; **không tự thay thế hook mà không hiểu cơ chế sẵn có**.
+`check_if_node_is_quorum_critical` is only a pre-maintenance check, not runtime monitoring: failures can occur after the check runs. The Kubernetes Operator typically integrates `await_online_quorum_plus_one` into its preStop hook; **do not replace that hook without understanding the built-in mechanism**.
 
-### 13.4. Client Java/Spring AMQP phải biết reconnect
+### 13.4. Java/Spring AMQP Clients Must Know How to Reconnect
 
-Ngay cả khi quorum queue còn 2/3, ứng dụng đang kết nối trực tiếp node bị dừng có thể thấy TCP connection closed và channel bị hủy. Java Client hỗ trợ automatic connection/topology recovery; Spring AMQP có CachingConnectionFactory/listener container tự quản lý connection/recovery theo cấu hình.
+Even when a quorum queue retains 2/3, applications connected directly to the stopped node see TCP connections close and channels fail. Java Client supports automatic connection/topology recovery; Spring AMQP's `CachingConnectionFactory` and listener containers manage connection recovery per configuration.
 
-Nhưng **publisher confirms đang pending** tại thời điểm đứt kết nối có thể trở thành **UNKNOWN**. Không được kết luận message chắc chắn mất rồi xóa event ID; retry với idempotent consumer/outbox. Consumer chưa ACK có thể được redeliver khi channel đóng, nên handler phải chống xử lý trùng.
+However, **pending publisher confirms** at disconnect become **UNKNOWN**. Never assume the message is definitely lost and discard the event ID; retry with an idempotent consumer/outbox. Unacked consumer deliveries may be redelivered when the channel closes, so handlers must prevent duplicate processing.
 
-## 14. Rolling upgrade mà không phá volume và quorum
+## 14. Rolling Upgrades Without Breaking Volumes or Quorum
 
-Trong Docker/Kubernetes, nâng phiên bản thường là **thay image container**, nhưng RabbitMQ còn thay đổi disk schema, feature flags và interoperability giữa các node. Một lần pull/replace image đồng loạt trên cluster production **không phải** quy trình rolling upgrade an toàn.
+In Docker/Kubernetes, upgrading versions looks like **swapping a container image**, yet RabbitMQ also updates disk schemas, feature flags, and inter-node compatibility. Pulling and replacing images across all production nodes at once **is not** a safe rolling upgrade procedure.
 
-### 14.1. Checklist trước khi nâng cấp
+### 14.1. Pre-Upgrade Checklist
 
-1. Xác nhận **upgrade path được hỗ trợ** từ RabbitMQ version nguồn đến đích; xem release notes, feature flags và Erlang/OTP compatibility. Ví dụ RabbitMQ 4.1.x không thể giả định rolling trực tiếp sang 4.4.x; tài liệu hiện hành yêu cầu đi qua đường upgrade được hỗ trợ.
-2. Kiểm image digest, storage format, plugins và config keys không bị loại bỏ.
-3. Xuất definitions và chuẩn bị **backup/recovery plan** phù hợp loại queue; diễn tập restore.
-4. Kiểm mọi nodes đang khỏe, không có disk/memory alarms, partitions hoặc quorum queue thiếu member/quorum.
-5. Đảm bảo **client reconnect/publisher confirm retry** đã được thử trong staging.
-6. Xác định thời gian maintenance, on-call, rollback giới hạn và SLO/RTO/RPO.
-7. Thực hiện precheck `check_if_node_is_quorum_critical` cho node sắp dừng.
+1. Verify a **supported upgrade path** from source to target RabbitMQ version; check release notes, feature flags, and Erlang/OTP compatibility. For instance, RabbitMQ 4.1.x cannot be assumed to roll directly to 4.4.x; current docs require following supported upgrade paths.
+2. Verify image digest, storage format, plugins, and that no config keys were removed.
+3. Export definitions and prepare a **backup/recovery plan** suited to your queue types; rehearse restores.
+4. Verify all nodes are healthy with zero disk/memory alarms, partitions, or quorum queues missing members/quorum.
+5. Verify **client reconnect/publisher confirm retries** were tested in staging.
+6. Define maintenance window, on-call coverage, rollback boundaries, and SLO/RTO/RPO.
+7. Run `check_if_node_is_quorum_critical` precheck for each node before stopping it.
 
-### 14.2. Quy trình rolling tổng quát
+### 14.2. General Rolling Procedure
 
 ```mermaid
 flowchart TD
-    BASE["All cluster members healthy"] --> SAFE{"Node N không quorum-critical?"}
-    SAFE -->|"Không"| STOP["Dừng rollout, phục hồi member/cluster"]
-    SAFE -->|"Có"| DRAIN["Quorum-safe drain / stop N"]
-    DRAIN --> RECREATE["Recreate N với image được duyệt<br/>giữ nodename + PVC/volume N"]
-    RECREATE --> READY{"N chạy lại, rejoin,<br/>members catch up?"}
-    READY -->|"Không"| HOLD["Không tiến sang node tiếp theo<br/>điều tra/khôi phục"]
-    READY -->|"Có"| CHECK["Verify confirms, alarms,<br/>queue health, app traffic"]
-    CHECK --> NEXT{"Còn node nào cần upgrade?"}
-    NEXT -->|"Có"| SAFE
-    NEXT -->|"Không"| DONE["Post-upgrade checks & leader balancing"]
+    BASE["All cluster members healthy"] --> SAFE{"Node N not quorum-critical?"}
+    SAFE -->|"No"| STOP["Halt rollout, recover member/cluster"]
+    SAFE -->|"Yes"| DRAIN["Quorum-safe drain / stop N"]
+    DRAIN --> RECREATE["Recreate N with approved image<br/>keep nodename + PVC/volume N"]
+    RECREATE --> READY{"N restarted, rejoined,<br/>members caught up?"}
+    READY -->|"No"| HOLD["Do not advance to next node<br/>investigate/recover"]
+    READY -->|"Yes"| CHECK["Verify confirms, alarms,<br/>queue health, app traffic"]
+    CHECK --> NEXT{"More nodes to upgrade?"}
+    NEXT -->|"Yes"| SAFE
+    NEXT -->|"No"| DONE["Post-upgrade checks & leader balancing"]
 ```
 
-**Không dừng hai node quorum ba members cùng lúc** nếu yêu cầu vẫn phục vụ trong upgrade. Thay đổi một node, đợi member đồng bộ và xác nhận SLO rồi mới thay node kế tiếp. Nếu có cluster topology gồm nhiều queues với membership khác nhau, precheck phải được thực hiện theo **những queues thực tế trên node**.
+**Never stop two nodes of a three-member quorum concurrently** if service availability must continue during the upgrade. Replace one node, wait for member sync and SLO confirmation, then proceed to the next node. If your cluster has queues with varying member sets, prechecks must cover the **actual queues hosted on that node**.
 
-### 14.3. Quorum queue leader và tải sau rollout
+### 14.3. Quorum Queue Leaders and Post-Rollout Load
 
-Việc dừng node có thể làm leader chuyển sang member khác; node còn lại chịu nhiều confirm/disk/network load hơn. Khi node quay lại, replication catch-up có thể tiếp tục dùng disk/network. Sau khi các member khỏe, có thể cân bằng lại leaders bằng công cụ được phiên bản hỗ trợ, nhưng **leader rebalance không thay đổi member placement giữa AZ**.
+Stopping a node shifts leaders to other members; surviving nodes bear extra confirm/disk/network load. When the node returns, replication catch-up adds disk/network traffic. Once all members are healthy, leaders can be rebalanced using version-supported tools, though **leader rebalancing does not change AZ member placement**.
 
-Giám sát:
+Monitor:
 
-- Published/confirmed rate, p95/p99 publisher confirm latency.
-- Consumer deliveries/ack, redelivery rate và DLQ.
+- Published/confirmed rates, p95/p99 publisher confirm latency.
+- Consumer deliveries/acks, redelivery rate, and DLQ.
 - Quorum queue leader/member state, replication catch-up.
-- Disk free, filesystem latency, memory/CPU, inter-node network.
-- Connection recovery errors và in-flight publisher confirms UNKNOWN.
+- Disk free space, filesystem latency, memory/CPU, inter-node network.
+- Connection recovery errors and in-flight `UNKNOWN` publisher confirms.
 
-### 14.4. Không coi rollback image là luôn an toàn
+### 14.4. Do Not Assume Image Rollback Is Always Safe
 
-RabbitMQ có thể cập nhật on-disk metadata và feature flags sau upgrade. **Downgrade bằng cách đổi image về bản cũ** có thể không được hỗ trợ, ngay cả khi volume còn nguyên. Khi upgrade fail, làm theo rollback/recovery path được RabbitMQ hỗ trợ hoặc restore backup tương thích; đừng tự ép mount data format mới vào RabbitMQ phiên bản cũ.
+RabbitMQ can upgrade on-disk metadata and feature flags after an upgrade. **Downgrading by reverting the image tag** may be unsupported even when the volume is intact. If an upgrade fails, follow RabbitMQ's supported rollback/recovery path or restore a compatible backup; never force an older RabbitMQ version onto a newly upgraded data format.
 
-**Điểm dừng:** Nếu một node không trở lại cluster, quorum-critical precheck fail, disk alarm hoặc publisher confirm failure tăng bất thường, **dừng rolling rollout**. Không tiếp tục vì Kubernetes báo 2/3 Pods Running mà không kiểm queue majority và business flow.
+**Stop condition:** If a node fails to rejoin, a quorum-critical precheck fails, a disk alarm appears, or publisher confirm failures spike abnormally, **halt the rolling rollout**. Never push forward just because Kubernetes shows 2/3 Pods `Running` without checking queue majority and business flows.
 
-## 15. Backup, restore và disaster recovery: persistence chưa phải backup
+## 15. Backup, Restore, and Disaster Recovery: Persistence Is Not Backup
 
-Một named volume có thể sống qua container recreation nhưng vẫn mất khi host disk bị xóa, data corruption, cloud volume bị delete, tài khoản admin xóa queue hoặc một thao tác `down -v` nhầm. Do đó cần tách:
+A named volume survives container recreation, yet it is still lost if the host disk dies, data corrupts, a cloud volume is deleted, an admin deletes a queue, or someone runs `down -v` by mistake. Therefore separate:
 
-1. **Replicated high availability** cho lỗi node tạm thời: quorum queues/streams trên nhiều nodes.
-2. **Backup/restore** cho lỗi mất dữ liệu/nhầm thao tác hoặc cần phục hồi điểm trong quá khứ.
-3. **Disaster recovery** cho lỗi AZ/region và dependency chung, với RPO/RTO đã chốt.
+1. **Replicated high availability** for temporary node failures: quorum queues/streams across nodes.
+2. **Backup/restore** for data loss/human error or point-in-time recovery.
+3. **Disaster recovery** for AZ/region/shared-dependency outages with defined RPO/RTO.
 
-### 15.1. Backup definitions khác backup messages
+### 15.1. Definitions Backup vs. Message Backup
 
-**Definitions** bao gồm vhosts, users, permissions, exchanges, queues, bindings, policies và nhiều runtime parameters. Export definitions **không bao gồm queue message payloads**.
+**Definitions** include vhosts, users, permissions, exchanges, queues, bindings, policies, and many runtime parameters. Exporting definitions **does not include queue message payloads**.
 
-Ví dụ trên broker lab:
+Lab broker example:
 
 ```bash
-# Tạo JSON definitions trong container chạy RabbitMQ.
+# Generate definitions JSON inside the running RabbitMQ container.
 docker compose exec rabbitmq \
   rabbitmqctl export_definitions /tmp/lab-definitions.json
 
-# Copy ra thư mục quản lý backup trên host LAB.
+# Copy out to a backup management directory on the LAB host.
 docker compose cp rabbitmq:/tmp/lab-definitions.json ./lab-definitions.json
 ```
 
-Đây là ví dụ khi service trong Compose một node tên `rabbitmq`; trong Compose ba node cần dùng tên service `rmq1`/`rmq2`/`rmq3` phù hợp. File definitions có thể chứa **password hashes và cấu hình nhạy cảm**, cần encryption/access controls/retention; không upload bừa vào Git hoặc artifact store công khai.
+This example assumes a single-node Compose service named `rabbitmq`; in the three-node Compose lab use `rmq1`/`rmq2`/`rmq3` as appropriate. Definitions files can contain **password hashes and sensitive config**, requiring encryption/access control/retention; never push them casually to Git or public artifact stores.
 
-Để import definitions vào **môi trường phục hồi đã được chuẩn bị**, RabbitMQ hỗ trợ `rabbitmqctl import_definitions /path/to/file.json` hoặc Management HTTP API. Không import vào production live cluster khi chưa có kế hoạch xử lý resource conflicts/permissions; import definitions không tạo lại message payloads.
+To import definitions into a **prepared recovery environment**, RabbitMQ supports `rabbitmqctl import_definitions /path/to/file.json` or the Management HTTP API. Never import into a live production cluster without a plan for resource conflicts/permissions; importing definitions does not recreate message payloads.
 
-### 15.2. Backup message store cần trạng thái nhất quán
+### 15.2. Message Store Backups Need a Consistent State
 
-Để backup **node data directory** (bao gồm messages), tài liệu RabbitMQ khuyến nghị **dừng node** trước khi copy thủ công; sao chép live directory khi queue đang ghi có thể tạo snapshot không nhất quán. Với replicated queues, cần một **cluster-consistent backup plan** thay vì chỉ snapshot từng node tùy thời điểm rồi gộp lại.
+To back up a **node data directory** (including messages), RabbitMQ documentation recommends **stopping the node** before copying manually; copying a live directory while queues are actively writing can yield an inconsistent snapshot. For replicated queues, you need a **cluster-consistent backup plan** rather than snapping each node at random times and stitching them together.
 
-**Không có lệnh copy Docker volume khi broker đang chạy nào mặc nhiên tạo backup nhất quán.** Những tình huống như crash-consistent snapshots, coordinated quiescence, storage-level snapshots hoặc disaster recovery tool cần đánh giá riêng theo queue type và phương thức restore được hỗ trợ.
+**No copy command run against a live Docker volume automatically produces a consistent backup.** Crash-consistent snapshots, coordinated quiescence, storage-level snapshots, or disaster recovery tools must be evaluated per queue type and supported restore method.
 
-### 15.3. Khi restore lại node từ backup
+### 15.3. When Restoring a Node from Backup
 
-Những điều kiện cần đồng thời đúng:
+All of the following must align simultaneously:
 
-| Điều kiện | Vì sao cần |
+| Condition | Why Required |
 | --- | --- |
-| Node name khớp node backup gốc | Metadata và data dir của node được định danh theo tên |
-| RabbitMQ/Erlang version tương thích | Không phải on-disk format nào cũng đọc được bằng version cũ |
-| Backup definitions + messages nhất quán | Message store thiếu definitions có thể không load đúng |
-| Erlang cookie có thể truy cập, đúng cluster context | CLI/peer authentication khi khởi động |
-| Storage permissions đúng | Broker có quyền đọc/ghi Mnesia/message store |
-| Cluster membership/quorum recovery có kế hoạch | Không tự join thành cluster mới trái với metadata cũ |
-| Hostname/DNS điều hướng đúng | Node peers tìm được nhau |
+| Node name matches original backed-up node | Metadata and node data dir are keyed by node name |
+| Compatible RabbitMQ/Erlang version | Not every on-disk format is readable by older versions |
+| Definitions + message backups consistent | Message store missing definitions may fail to load properly |
+| Erlang cookie accessible, matching cluster context | CLI/peer authentication at startup |
+| Correct storage permissions | Broker can read/write Mnesia/message store |
+| Cluster membership/quorum recovery plan | Avoids forming a split cluster contradicting old metadata |
+| Hostname/DNS routing working | Node peers can find one another |
 
-Khi khôi phục từ data backup, RabbitMQ khuyến nghị dùng **chính xác node name cũ**. Với quorum queues và streams, **node renaming không được hỗ trợ** trong quy trình restore. Đây là khác biệt lớn so với service stateless nơi tên Pod/container tùy ý có thể đổi.
+When restoring from a data backup, RabbitMQ recommends using the **exact old node name**. For quorum queues and streams, **node renaming is unsupported** during restore. This is a major difference from stateless services where Pod/container names can change freely.
 
-### 15.4. Kiểm chứng restore bằng dữ liệu, không chỉ Pod Running
+### 15.4. Verify Restores with Data, Not Just `Pod Running`
 
-Diễn tập restore vào môi trường test tách biệt:
+Rehearse restores in an isolated test environment:
 
-1. Xác nhận Pod/container khởi động với node name dự kiến và mounted backup volume.
-2. Kiểm definitions: exchanges, queues, bindings, users/vhosts/permissions.
-3. Kiểm queue messages có những **eventId đã lưu** trong phạm vi RPO.
-4. Publish mới bằng confirms, consume bằng manual ack và quan sát redelivery.
-5. Kiểm quorum queue leaders/member health nếu restore một cluster.
-6. Đo thời gian restore và ứng dụng trở lại phục vụ — đó mới là RTO quan sát được.
+1. Confirm the Pod/container starts with the expected node name and mounted backup volume.
+2. Check definitions: exchanges, queues, bindings, users/vhosts/permissions.
+3. Check queue messages contain the saved **`eventId`s** within RPO.
+4. Publish new messages with confirms, consume with manual ack, and observe redelivery.
+5. Verify quorum queue leaders/member health if restoring a cluster.
+6. Measure restore duration and time until applications resume serving—that is your observed RTO.
 
-**Không dùng dữ liệu nhạy cảm thật** trong lớp học; dùng event fixtures không có PII. Không coi backup “có file” là backup đủ tốt nếu chưa từng thực hiện restore drill.
+**Never use real sensitive data** in exercises; use non-PII event fixtures. Never consider a backup "good" just because a file exists if you have never run a restore drill.
 
-## 16. Monitoring dành riêng cho container và persistent storage
+## 16. Monitoring Specific to Containers and Persistent Storage
 
-Để phát hiện sớm node đổi identity, mount nhầm PVC, disk đầy hoặc thiếu quorum, dashboard cần kết hợp RabbitMQ, Kubernetes/Docker và storage metrics.
+To catch changed node identities, mis-mounted PVCs, full disks, or lost quorum early, dashboards must combine RabbitMQ, Kubernetes/Docker, and storage metrics.
 
-| Nhóm metric | Điều cần theo dõi | Tín hiệu bất thường |
+| Metric Group | What to Track | Abnormal Signal |
 | --- | --- | --- |
-| Node identity | Node name và cluster membership thay đổi ngoài kế hoạch | Node cũ không xuất hiện, một `rabbit@random-host` mới xuất hiện |
-| Container/Pod | Restart count, OOMKilled, exit code, Pending/CrashLoopBackOff | Restart liên tục hoặc node không sẵn sàng |
-| Volume/PVC | Claim/PV binding, mount errors, inode/bytes available, disk latency | PVC `Pending`/`Lost`, disk alarm, permission denied |
-| RabbitMQ data | Queue names/types, messages ready/unacked, queue depth | Queue cũ trống/missing sau recreate, backlog tăng |
-| Cluster | Running nodes, partitions, quorum/stream members | Một queue không còn đa số dù Pods Running |
-| Broker resources | Memory/disk alarms, CPU, network, file descriptors | Publisher bị block, confirm latency tăng |
-| Publish | Publisher confirms, return/NACK, timeout/UNKNOWN, p99 | Message chưa rõ kết quả hoặc route sai |
-| Consume | Ack/redelivery/DLQ/handler errors | Consumer mất connection, xử lý trùng |
-| Secrets | Cookie/cert expiry, access failures | CLI báo cookie mismatch, AMQP TLS fail |
-| Upgrade | Version skew, feature flags, rolling progress | Node không join, leader churn, pending catch-up |
+| Node identity | Unexpected changes to node names and cluster membership | Old node disappears, a new `rabbit@random-host` appears |
+| Container/Pod | Restart count, `OOMKilled`, exit codes, `Pending`/`CrashLoopBackOff` | Repeated restarts or unready node |
+| Volume/PVC | Claim/PV binding, mount errors, available inodes/bytes, disk latency | PVC `Pending`/`Lost`, disk alarm, permission denied |
+| RabbitMQ data | Queue names/types, ready/unacked counts, queue depth | Old queues empty/missing after recreate, rising backlog |
+| Cluster | Running nodes, partitions, quorum/stream members | A queue loses majority even though Pods are `Running` |
+| Broker resources | Memory/disk alarms, CPU, network, file descriptors | Publishers blocked, rising confirm latency |
+| Publish | Publisher confirms, returns/NACKs, timeouts/`UNKNOWN`, p99 | Uncertain message states or misrouting |
+| Consume | Ack/redelivery/DLQ/handler errors | Consumers disconnected, duplicate processing |
+| Secrets | Cookie/cert expiry, access failures | CLI reports cookie mismatch, AMQP TLS fails |
+| Upgrade | Version skew, feature flags, rolling progress | Node fails to join, leader churn, pending catch-up |
 
-### 16.1. Lệnh quan sát nhanh
+### 16.1. Quick Inspection Commands
 
 ```bash
-# Trong RabbitMQ node:
+# Inside a RabbitMQ node:
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
@@ -989,294 +989,294 @@ kubectl get pods,pvc -n messaging -o wide
 kubectl get events -n messaging --sort-by=.metadata.creationTimestamp
 ```
 
-Không đặt raw Erlang cookie, passwords, full environment hoặc message bodies vào dashboard/log công khai. Với Prometheus, giới hạn dynamic labels (container ID, Pod UID, eventId) để tránh time-series cardinality tăng vô hạn; tên node, cluster và queue được quản lý có thể là labels khi số lượng được kiểm soát.
+Never place raw Erlang cookies, passwords, full environments, or message bodies into public dashboards/logs. In Prometheus, restrict dynamic labels (container ID, Pod UID, eventId) to prevent unbounded time-series cardinality; controlled node, cluster, and queue names make safe labels when bounded.
 
-## 17. Chẩn đoán sự cố: volume còn nhưng RabbitMQ không thấy dữ liệu
+## 17. Troubleshooting: Volume Intact, Yet RabbitMQ Sees No Data
 
-Khi một container được recreate và Management UI hiện **0 queues**, điều đầu tiên **không phải** là “RabbitMQ làm mất dữ liệu”. Có thể đang dùng **volume khác**, **node name khác**, **vhost khác**, hoặc node chưa join lại cluster. Hãy phân loại từ bằng chứng trước khi làm thay đổi có tính phá hủy.
+When a container is recreated and the Management UI displays **0 queues**, the first assumption must **not** be "RabbitMQ lost the data." You may be looking at a **different volume**, **different node name**, **different vhost**, or a node that has not rejoined the cluster yet. Classify from evidence before running destructive commands.
 
-### 17.1. Bảng triệu chứng và hướng điều tra
+### 17.1. Symptom and Investigation Table
 
-| Triệu chứng | Khả năng cao | Cách xác minh không phá dữ liệu |
+| Symptom | Likely Cause | Non-Destructive Verification |
 | --- | --- | --- |
-| UI trắng trống sau recreate | Compose project/volume mới | `docker inspect ... Mounts`, `docker volume ls`, `docker compose config --volumes` |
-| Volume còn nhiều bytes nhưng queue list trống | `RABBITMQ_NODENAME` đổi | Kiểm startup log `node` và `database dir`, so directory names trong backup/inventory |
-| Container liên tục restart, `Permission denied` | UID/GID/SELinux mount không hợp lệ | Đọc logs, kiểm owner/mode/labels và mount source |
-| CLI báo `nodedown` | Tên node/DNS/cookie không khớp | `rabbitmq-diagnostics erlang_cookie_sources`, `resolve_hostname`, port distribution |
-| Node A chạy nhưng cluster thấy thiếu B | Network partition hoặc B chưa rejoin | `cluster_status`, Erlang distribution logs, DNS/4369/25672 |
-| Pod mới bị `Pending` | PVC chưa Bound, AZ affinity hoặc thiếu CPU/memory | `kubectl describe pod`, PVC events, StorageClass |
-| Pod `Running` nhưng quorum queue unavailable | Thiếu majority, leader/member lỗi | `rabbitmq-queues quorum_status`, cluster logs |
-| Volume gắn đúng nhưng broker lỗi khi upgrade | Disk format/feature flags/unsupported version | Kiểm upgrade path và target image Erlang compatibility |
-| Queue tồn tại nhưng message không còn | Consumer đã ACK, TTL/DLX/overflow, wrong routing | Consumer logs/ack, policy, message counts, event IDs |
-| Java Client báo `NOT_FOUND` | Sai vhost/exchange/queue hoặc broker mới | So URI, topology definitions, node name/cluster |
-| Message gửi thành công nhưng sau restart không thấy | Non-durable queue/transient publish hoặc thiếu confirm | Xem queue durable, `deliveryMode`, publisher confirms |
-| Hai node dùng chung volume, startup lỗi khó hiểu | Shared data directory bị ghi đồng thời | Mounts phải khác nhau, backup/chẩn đoán corruption |
-| Chỉ một RabbitMQ Pod luôn được reschedule | Storage zonal không move sang AZ khác | Node/pod/PVC zone affinity, quorum placement |
-| Đổi `RABBITMQ_DEFAULT_PASS` mà login vẫn dùng password cũ | DB cũ đã có user | Quản lý user trên broker, không reset database |
-| `docker compose down -v` đã chạy nhầm | Named volume bị xóa | Dừng thay đổi, kiểm backup/provider snapshots, không ghi thêm dữ liệu |
+| Blank UI after recreate | New Compose project/volume | `docker inspect ... Mounts`, `docker volume ls`, `docker compose config --volumes` |
+| Volume has bytes yet queue list is empty | `RABBITMQ_NODENAME` changed | Check startup log `node` and `database dir`, compare directory names in inventory/backups |
+| Container crash-loops with `Permission denied` | Invalid mount UID/GID/SELinux | Read logs, inspect owner/mode/labels and mount source |
+| CLI reports `nodedown` | Node name/DNS/cookie mismatch | `rabbitmq-diagnostics erlang_cookie_sources`, `resolve_hostname`, distribution ports |
+| Node A runs, cluster misses B | Network partition or B not rejoined | `cluster_status`, Erlang distribution logs, DNS/4369/25672 |
+| New Pod stuck `Pending` | PVC unbound, AZ affinity, or insufficient CPU/memory | `kubectl describe pod`, PVC events, StorageClass |
+| Pod `Running`, quorum queue unavailable | Missing majority, leader/member fault | `rabbitmq-queues quorum_status`, cluster logs |
+| Right volume attached, broker fails on upgrade | Disk format/feature flags/unsupported version | Check upgrade path and target image Erlang compatibility |
+| Queue exists, messages gone | Consumer ACKed, TTL/DLX/overflow, wrong routing | Consumer logs/acks, policies, message counts, event IDs |
+| Java Client throws `NOT_FOUND` | Wrong vhost/exchange/queue or fresh broker | Compare URI, topology definitions, node name/cluster |
+| Message sent ok, missing after restart | Non-durable queue/transient publish or missing confirm | Check durable flag, `deliveryMode`, publisher confirms |
+| Two nodes share one volume, cryptic startup errors | Concurrent writes to shared data dir | Mounts must be separate; check/diagnose corruption |
+| Only one RabbitMQ Pod always rescheduled | Zonal storage cannot move across AZs | Node/pod/PVC zone affinity, quorum placement |
+| Changed `RABBITMQ_DEFAULT_PASS`, login still uses old password | Existing DB already had the user | Manage user on broker; do not reset DB |
+| `docker compose down -v` ran accidentally | Named volume deleted | Stop making changes, check backups/provider snapshots, do not write new data |
 
-### 17.2. Quy trình xử lý “dữ liệu biến mất” không phá hủy
+### 17.2. Non-Destructive Procedure for "Missing Data"
 
-1. **Đóng băng thao tác destructive:** Không chạy `reset`, `force_reset`, `forget_cluster_node`, `docker volume rm`, `docker compose down -v` hoặc `kubectl delete pvc`.
-2. **Đối chiếu identity:** Node name trước/sau, `hostname`, `RABBITMQ_NODENAME`, `RABBITMQ_USE_LONGNAME`, image version.
-3. **Đối chiếu mount:** Volume/PVC Name, Source, Destination, StorageClass/PV, size, read/write permissions.
-4. **Đọc broker startup logs:** Có tạo database mới hay đang cố mở database cũ? Có schema/mnesia/cookie errors?
-5. **Đọc cluster membership:** Nếu queue thuộc cluster, nodes và peers đang ở cùng cluster hay thành hai clusters khác nhau?
-6. **Kiểm vhost và topology:** `/` khác `orders` hoặc `perf_lab`; UI có đang lọc sai vhost?
-7. **Kiểm message lifecycle:** Có consumer đã ACK, TTL expired, DLX, max-length overflow hoặc policy xóa message không?
-8. **Tạo bản sao bảo toàn** nếu cần điều tra sâu. Backup phải theo quy trình phù hợp consistency; không thay đổi metadata khi chưa biết nguyên nhân.
-9. **Khôi phục có phê duyệt:** Chọn restore/rejoin/reroute đúng trường hợp, kiểm event IDs sau khi phục hồi.
+1. **Freeze destructive actions:** Do not run `reset`, `force_reset`, `forget_cluster_node`, `docker volume rm`, `docker compose down -v`, or `kubectl delete pvc`.
+2. **Compare identity:** Before/after node name, `hostname`, `RABBITMQ_NODENAME`, `RABBITMQ_USE_LONGNAME`, image version.
+3. **Compare mounts:** Volume/PVC Name, Source, Destination, StorageClass/PV, size, read/write permissions.
+4. **Read broker startup logs:** Did it create a fresh DB or try to open the old one? Any schema/mnesia/cookie errors?
+5. **Check cluster membership:** If queues are clustered, are nodes/peers in the same cluster or split into separate clusters?
+6. **Check vhost and topology:** `/` is not `orders` or `perf_lab`; is the UI filtering the wrong vhost?
+7. **Check message lifecycle:** Did a consumer ACK, TTL expire, DLX trigger, max-length overflow, or policy delete messages?
+8. **Create a preservation copy** if deep investigation is needed. Backups must follow consistency rules; do not alter metadata before knowing the cause.
+9. **Approved recovery:** Choose restore/rejoin/reroute for the specific case; verify event IDs afterward.
 
-### 17.3. Không thao tác trực tiếp vào thư mục Mnesia
+### 17.3. Do Not Manipulate Mnesia Directories Directly
 
-Nếu thấy:
+If you see:
 
 ```text
 /var/lib/rabbitmq/mnesia/rabbit@old-host
 /var/lib/rabbitmq/mnesia/rabbit@new-host
 ```
 
-**Đừng rename `rabbit@old-host` thành `rabbit@new-host`** để “đổi hostname”. RabbitMQ có nhiều quan hệ nội bộ giữa node IDs, replica/member log metadata và filenames; cấu trúc không chỉ là một folder key-value. Dùng **cùng node name cũ khi restore** hoặc thiết kế node replacement qua cluster/quorum membership theo tài liệu.
+**Do not rename `rabbit@old-host` to `rabbit@new-host`** to "change hostname." RabbitMQ tracks internal links across node IDs, replica/member log metadata, and filenames; it is not a simple key-value folder. Use the **same old node name on restore** or perform documented node replacement via cluster/quorum membership.
 
-### 17.4. Dấu hiệu data dir đúng nhưng queue khác
+### 17.4. Right Data Dir, Different Queue Behaviour
 
-Một broker có thể boot với đúng data dir nhưng người dùng đổi **vhost**, account permissions hoặc queue type/declare arguments. Ví dụ code Java đổi `queueDeclare("orders", durable=true, arguments=null)` thành quorum queue trong khi queue classic còn tồn tại sẽ có thể bị `PRECONDITION_FAILED`, **không phải mất volume**. Nếu cần chuyển classic sang quorum, cần migration topology và message strategy riêng; không thể đổi queue type in-place bằng cách sửa declaration.
+A broker can boot on the right data dir while the user changed **vhost**, permissions, or queue type/declare arguments. For example, Java code changing `queueDeclare("orders", durable=true, arguments=null)` to a quorum queue while a classic queue already exists will fail with `PRECONDITION_FAILED`—**that is not a lost volume**. Moving classic to quorum requires a separate topology and message migration strategy; queue types cannot be changed in place by modifying declarations.
 
-### 17.5. Những lệnh tuyệt đối không chạy tự động khi chưa phân tích
+### 17.5. Commands You Must Never Run Automatically Without Analysis
 
-| Lệnh/hành động | Rủi ro |
+| Command / Action | Risk |
 | --- | --- |
-| `docker compose down -v` / `docker volume rm` | Xóa data volume |
-| `kubectl delete pvc` | Có thể làm mất PV tùy reclaim policy |
-| `rabbitmqctl reset` / `force_reset` | Xóa node state/definitions/membership |
-| `rabbitmqctl forget_cluster_node` | Loại node khỏi cluster metadata, ảnh hưởng quorum/membership |
-| `rabbitmqctl join_cluster` trên node cũ có dữ liệu | Join có thể reset node, không giữ dữ liệu local |
-| Tự sửa file Mnesia/metadata/erlang cookie | Cluster có thể mất khả năng rejoin |
-| Copy live data dir bằng lệnh filesystem thông thường | Backup không nhất quán |
-| Downgrade image đột ngột với volume đã upgrade | Có thể không đọc được on-disk format |
-| Clone một volume cũ thành nhiều RabbitMQ nodes | Node names/cluster identity trùng, metadata lệch |
+| `docker compose down -v` / `docker volume rm` | Deletes data volume |
+| `kubectl delete pvc` | May delete underlying PV depending on reclaim policy |
+| `rabbitmqctl reset` / `force_reset` | Wipes node state/definitions/membership |
+| `rabbitmqctl forget_cluster_node` | Removes node from cluster metadata, impacting quorum/membership |
+| `rabbitmqctl join_cluster` on an existing node with data | Join may reset the node, discarding local data |
+| Manually editing Mnesia/metadata/erlang cookie files | Cluster may lose ability to rejoin |
+| Copying live data dir via plain filesystem commands | Inconsistent backup |
+| Sudden image downgrade against an upgraded volume | May fail to read on-disk format |
+| Cloning one old volume across multiple RabbitMQ nodes | Duplicate node names/cluster identity, diverging metadata |
 
-**Nguyên tắc vận hành:** Trước mọi thao tác có thể mất message, xác định **quorum fault budget, backup availability, đúng node identity và data copy plan**. Nếu không có thông tin, dừng thao tác và điều tra, không thử reset nhiều lần.
+**Operational principle:** Before any operation that could lose messages, verify **quorum fault budget, backup availability, exact node identity, and data copy plan**. If information is missing, stop and investigate—never try repeated resets.
 
-## 18. Hai runbook mẫu: recreate node và thay node hỏng vĩnh viễn
+## 18. Two Sample Runbooks: Recreating a Node vs. Replacing a Permanently Failed Node
 
-### 18.1. Runbook A — recreate container **cùng node**, data volume còn khỏe
+### 18.1. Runbook A — Recreating the **Same Node** with a Healthy Data Volume
 
-Áp dụng khi đổi image patch tương thích hoặc container/process hỏng nhưng data directory còn nguyên.
+Applies when upgrading to a compatible patch image or replacing a broken container/process while its data directory remains intact.
 
-1. Ghi lại `rabbitmqctl status`, `cluster_status`, danh sách queue/quorum members và mounts trước thay.
-2. Xác nhận đúng **node name cũ**, cookie, service DNS, volume/PVC của node sẽ được tái sử dụng.
-3. Nếu node thuộc cluster, kiểm node **không quorum-critical** và giữ các peers khỏe.
-4. Gracefully stop node theo orchestrator, không xóa volume.
-5. Recreate với image/config được phê duyệt, **giữ volume mapping và node name**.
-6. Theo dõi startup log, readiness, cluster rejoin, quorum catch-up; không tiếp tục rolling rollout khi chưa phục hồi.
-7. Verify publish persistent + confirm, consumer manual ack, message IDs và latency/error rates.
-8. Ghi lại thời điểm recreate, version/digest mới và kết quả.
+1. Record `rabbitmqctl status`, `cluster_status`, queue/quorum member lists, and mounts beforehand.
+2. Verify the exact **old node name**, cookie, service DNS, and volume/PVC to reuse.
+3. If clustered, verify the node is **not quorum-critical** and peers are healthy.
+4. Gracefully stop the node via the orchestrator without deleting the volume.
+5. Recreate with the approved image/config, **preserving volume mapping and node name**.
+6. Monitor startup logs, readiness, cluster rejoin, and quorum catch-up; halt rolling updates until recovered.
+7. Verify persistent publish + confirm, consumer manual ack, message IDs, and latency/error rates.
+8. Log timestamp, new version/digest, and outcome.
 
-Trong lab một node có thể minh họa bằng `docker compose down`/`up -d` không `-v`; với cluster production, sử dụng rolling operations do orchestrator/Operator quản lý, không down toàn cụm cùng lúc.
+In a single-node lab this can be demonstrated with `docker compose down`/`up -d` without `-v`; in production clusters, use orchestrator/Operator-managed rolling operations—never take the whole cluster down at once.
 
-### 18.2. Runbook B — node/PV mất vĩnh viễn
+### 18.2. Runbook B — Node/PV Permanently Lost
 
-Áp dụng khi volume không thể phục hồi và node được xác nhận không quay lại, **không dùng** nếu chỉ đang mất kết nối tạm thời.
+Applies when the volume is unrecoverable and the node is confirmed never returning—**never use this** for a temporary disconnect.
 
-1. Xác định dữ liệu hiện có trên peers; với quorum queues, kiểm majority còn hoạt động và member placement.
-2. Phân loại queue bị ảnh hưởng: classic single-replica có thể mất dữ liệu, quorum có thể giữ committed log nếu còn đa số.
-3. Chọn phương án **restore data từ backup**, hoặc **remove/re-add/reconcile membership** cho node mới theo tài liệu phiên bản. Không mặc định một cách phù hợp với mọi queue.
-4. Nếu cần xóa node cũ khỏi membership, phải qua runbook có đánh giá quorum-safe và operator approval. Không dùng `forget_cluster_node` một cách vô điều kiện.
-5. Cấp node name/volume mới theo quy trình; nếu restore **toàn bộ node data backup**, giữ node name gốc theo yêu cầu restore. Nếu tạo **node mới sạch**, hiểu khác biệt membership identity.
-6. Kiểm queue replica count/placement, replication catch-up, message safety, publishing và consuming.
-7. Rà soát mất dữ liệu trong RPO window, đối soát publisher-confirmed event IDs và DLQ.
-8. Cập nhật inventory PVC/node DNS/cookie/backup và bài kiểm tra phục hồi định kỳ.
+1. Assess data surviving on peers; for quorum queues, check active majority and member placement.
+2. Classify affected queues: single-replica classic queues may lose data; quorum queues can retain committed logs if majority holds.
+3. Choose either **restoring data from backup** or **removing/re-adding/reconciling membership** for a new node per version docs. Do not assume one approach fits all queues.
+4. If removing the old node from membership, follow a quorum-safe runbook with operator approval. Never run `forget_cluster_node` unconditionally.
+5. Provision the new node name/volume per procedure; if restoring a **full node data backup**, keep the original node name per restore rules. If creating a **clean new node**, understand the membership identity difference.
+6. Verify queue replica counts/placement, replication catch-up, message safety, publishing, and consuming.
+7. Audit data loss within the RPO window; reconcile publisher-confirmed event IDs and DLQ.
+8. Update PVC/node DNS/cookie/backup inventory and schedule recovery tests.
 
-**Khác biệt cốt lõi:** Runbook A là **giữ nguyên danh tính và dữ liệu một node**; runbook B có thể là **tạo danh tính mới và tái cấu hình membership**, hoặc restore cùng danh tính từ backup. Không được trộn hai mô hình khi chưa biết node/volume thực tế đang ở trạng thái nào.
+**Core distinction:** Runbook A **preserves one node's identity and data**; Runbook B either **creates a new identity and reconfigures membership**, or restores the same identity from backup. Never mix the two models without knowing the actual node/volume state.
 
-## 19. Bài thực hành có hướng dẫn
+## 19. Guided Hands-On Labs
 
-**Môi trường:** Docker/Compose lab cục bộ hoặc Kubernetes cluster test đã cài RabbitMQ Cluster Operator, Java 17+ và RabbitMQ Java Client, quyền xem logs/volumes/PVC. Mọi message dùng **payload giả**, không thực hiện trên production. Người học chỉ thao tác khi biết **cách dừng**, **cách khôi phục** và **volume nào có thể xóa sau lab**.
+**Environment:** Local Docker/Compose lab or test Kubernetes cluster with RabbitMQ Cluster Operator, Java 17+, RabbitMQ Java Client, and access to logs/volumes/PVCs. All messages use **dummy payloads**—never run against production. Learners should only proceed when knowing **how to stop**, **how to recover**, and **which volumes are safe to delete afterward**.
 
-### Lab A — persistence khi tạo lại container một node
+### Lab A — Persistence Across Single-Node Container Recreation
 
-1. Tạo Compose lab ở phần 4 với hostname `rmq-single`, nodename `rabbit@rmq-single` và volume `rabbitmq_data`.
-2. Chạy `WritePersistentMessage`, xác nhận log `CONFIRMED durability-lab-001`.
-3. Kiểm UI/CLI queue `lab.persist.events` có một ready message; ghi mounts, node name.
-4. Chạy `docker compose down` **không `-v`**, sau đó `docker compose up -d`.
-5. Kiểm node name/data directory và volume mount **không đổi**.
-6. Chạy `ReadAfterRecreate` và xác nhận `RETRIEVED durability-lab-001`.
-7. Ghi rõ lý do message vẫn còn và điều gì có thể xảy ra nếu không có volume.
+1. Create the section 4 Compose lab with hostname `rmq-single`, nodename `rabbit@rmq-single`, and volume `rabbitmq_data`.
+2. Run `WritePersistentMessage`; verify log `CONFIRMED durability-lab-001`.
+3. Check UI/CLI that queue `lab.persist.events` has one ready message; record mounts and node name.
+4. Run `docker compose down` **without `-v`**, then `docker compose up -d`.
+5. Verify node name/data directory and volume mount **did not change**.
+6. Run `ReadAfterRecreate` and verify `RETRIEVED durability-lab-001`.
+7. Document why the message survived and what would happen without the volume.
 
-**Đạt khi:** Container ID đổi nhưng node name và volume data không đổi; durable message đã confirm được đọc sau recreate.
+**Pass when:** Container ID changed while node name and volume data stayed intact; the confirmed durable message is read after recreation.
 
-### Lab B — chứng minh node identity liên quan data directory
+### Lab B — Proving Node Identity Ties to the Data Directory
 
-Chỉ dùng **bản sao lab đã được backup**, không thao tác dữ liệu gốc chưa có bản backup:
+Use only a **backed-up lab copy**, never alter original unbacked-up data:
 
-1. Ghi lại `database dir` dưới `rabbit@rmq-single` và số message đã publish.
-2. Tắt broker và tạo một lab **mới, tách biệt** với hostname/nodename khác; dùng volume trống hoặc volume clone có thể xóa.
-3. Quan sát node mới dùng directory theo nodename mới; không tự có message cũ.
-4. Nếu thử cùng cloned volume để quan sát hành vi, thực hiện trong môi trường cô lập, **không** đổi tên thư mục Mnesia để “sửa dữ liệu”.
-5. Khôi phục lab gốc với nodename/volume gốc, kiểm dữ liệu vẫn đúng.
+1. Record `database dir` under `rabbit@rmq-single` and published message count.
+2. Stop the broker and create a **new, separate** lab with a different hostname/nodename; use a blank volume or disposable cloned volume.
+3. Observe the new node creating a directory under the new nodename without automatically seeing old messages.
+4. If testing against a cloned volume to observe behavior, do so strictly in isolation—**never** rename Mnesia folders to "recover data."
+5. Restore the original lab with original nodename/volume and confirm data remains intact.
 
-**Đạt khi:** Phân biệt được “RabbitMQ đang đọc node data directory khác” với “volume vật lý bị xóa”, và biết vì sao node renaming không phải bước restore đơn giản.
+**Pass when:** You can distinguish "RabbitMQ reading a different node data directory" from "physical volume deleted", and explain why node renaming is not a simple restore step.
 
-### Lab C — cluster ba nodes, ba volumes
+### Lab C — Three-Node Cluster, Three Volumes
 
-1. Dùng Compose ba node ở phần 8. Mỗi node có `RABBITMQ_NODENAME`/`hostname` riêng và một named volume khác nhau.
-2. Dùng cùng một Erlang cookie **lab**; join các node **mới, rỗng** vào `rabbit@rmq1`.
-3. Kiểm `cluster_status` ở cả ba node nhìn thấy cùng ba Erlang nodenames.
-4. Tạo queue `lab.cluster.orders` kiểu quorum, 3 members. Dùng `quorum_status` kiểm leader/followers.
-5. Gửi message persistent với publisher confirms, ghi các IDs đã confirm.
-6. Dừng **một follower** bằng Docker Compose lab; thử publisher reconnect qua một node còn sống và xác nhận queue còn đa số.
-7. Khôi phục follower; đợi đồng bộ trước khi thử dừng leader.
+1. Use the three-node Compose setup in section 8. Each node has its own `RABBITMQ_NODENAME`/`hostname` and a separate named volume.
+2. Use one **lab** Erlang cookie; join the **fresh, empty** nodes to `rabbit@rmq1`.
+3. Verify `cluster_status` on all three nodes sees the same three Erlang nodenames.
+4. Create quorum queue `lab.cluster.orders` with 3 members. Use `quorum_status` to check leader/followers.
+5. Publish persistent messages with publisher confirms; record confirmed IDs.
+6. Stop **one follower** via Docker Compose lab; test publisher reconnecting to a live node and confirm queue keeps majority.
+7. Restart the follower; wait for sync before trying to stop a leader.
 
-**Đạt khi:** Không có hai nodes dùng chung volume; khi chỉ một member bị mất, queue còn majority và sau restart member quay lại với đúng dữ liệu/identity. Lưu ý cùng Docker host không phải ba physical failure domains.
+**Pass when:** No two nodes share a volume; losing one member keeps queue majority, and after restart the member returns with its data/identity intact. Note that one Docker host does not provide three physical failure domains.
 
-### Lab D — Pod bị thay, PVC vẫn gắn lại đúng ordinal
+### Lab D — Pod Replaced While PVC Reattaches to the Right Ordinal
 
-1. Triển khai `RabbitmqCluster` ba replicas trong Kubernetes lab có StorageClass phù hợp.
-2. Ghi danh sách Pods, Pod UIDs, PVC/PV names và zone placement.
-3. Khai báo quorum queue 3 members và gửi một số persistent events có confirm.
-4. Thực hiện **một** Pod restart được Operator cho phép, không xóa PVC.
-5. Kiểm Pod ordinal/name ổn định, UID có thể khác; PVC cũ được mount lại, RabbitMQ rejoin cluster.
-6. Kiểm quorum_status, event IDs, consumer acknowledgements và disk metrics.
-7. So sánh với trạng thái **PVC Pending** do StorageClass/zone constraints để hiểu giới hạn scheduling (không cần cố tình làm hỏng PV).
+1. Deploy a three-replica `RabbitmqCluster` in a Kubernetes lab with a suitable StorageClass.
+2. Record Pods, Pod UIDs, PVC/PV names, and zone placement.
+3. Declare a 3-member quorum queue and publish persistent events with confirms.
+4. Perform **one** Operator-safe Pod restart without deleting the PVC.
+5. Verify Pod ordinal/name remains stable while UID may change; old PVC remounts and RabbitMQ rejoins the cluster.
+6. Verify `quorum_status`, event IDs, consumer acknowledgements, and disk metrics.
+7. Compare with **`PVC Pending`** caused by StorageClass/zone constraints to understand scheduling limits (no need to intentionally corrupt a PV).
 
-**Đạt khi:** Phân biệt rõ Pod lifetime và volume lifetime; có bằng chứng node identity/PVC còn nguyên qua Pod recreation.
+**Pass when:** Pod lifetime and volume lifetime are clearly distinguished; evidence confirms node identity/PVC survived Pod recreation.
 
-### Lab E — chẩn đoán cookie/DNS sai mà **không reset node**
+### Lab E — Diagnosing Cookie/DNS Mismatches **Without Resetting the Node**
 
-1. Chọn một cluster test hoàn toàn cô lập và đã có backup dữ liệu giả.
-2. Ghi nhận các node CLI/peer connectivity đang bình thường.
-3. Trong **một môi trường thử riêng**, mô phỏng lỗi cookie hoặc hostname resolution và quan sát lỗi connection từ node cần join.
-4. Dùng `erlang_cookie_sources`, `resolve_hostname`, logs và `cluster_status` phân biệt lỗi.
-5. Khôi phục secret/DNS đúng, kiểm node rejoin; **không dùng `reset`/`force_reset`** như bước thử ngẫu nhiên.
+1. Choose a completely isolated test cluster backed up with dummy data.
+2. Confirm normal node CLI/peer connectivity.
+3. In a **separate test setup**, simulate a cookie mismatch or hostname resolution failure and observe join/connection errors.
+4. Use `erlang_cookie_sources`, `resolve_hostname`, logs, and `cluster_status` to isolate the error.
+5. Restore the valid secret/DNS and verify node rejoin; **do not use `reset`/`force_reset`** as trial-and-error.
 
-**Đạt khi:** Mô tả đúng vì sao TCP có thể mở nhưng Erlang auth thất bại, và không in cookie value trong báo cáo.
+**Pass when:** You accurately explain why TCP can succeed while Erlang auth fails, without printing the cookie value in your report.
 
-### Lab F — backup definitions vs message data
+### Lab F — Definitions Backup vs. Message Data
 
-1. Trên Compose lab một node, khai báo một exchange/queue/binding và publish persistent messages.
-2. Export definitions thành JSON; kiểm có queue names, vhosts, permissions nhưng **không có message payloads**.
-3. Trong môi trường restore lab tách biệt, import definitions và chứng minh topology có thể được tái tạo nhưng **message cũ không tự quay lại**.
-4. Xây kế hoạch backup **data volume khi node đã dừng** và giữ nguyên node name nếu cần phục hồi message store; không copy live directory rồi gọi là backup.
-5. Làm restore drill có ghi số event IDs đọc được và thời gian từ lúc bắt đầu đến lúc broker phục vụ lại.
+1. On the single-node Compose lab, declare an exchange/queue/binding and publish persistent messages.
+2. Export definitions to JSON; verify queue names, vhosts, and permissions appear **without message payloads**.
+3. In a separate restore lab, import definitions and prove topology recreates while **old messages do not automatically return**.
+4. Draft a **stopped-node data volume** backup plan preserving node name for message-store recovery; never call copying a live directory a valid backup.
+5. Execute a restore drill recording readable event IDs and elapsed time until the broker resumes service.
 
-**Đạt khi:** Hiểu backup JSON definitions khác backup dữ liệu và không tuyên bố RPO=0 từ một file definitions.
+**Pass when:** You clearly separate JSON definitions backup from data backup and never claim RPO=0 from a definitions file alone.
 
-### Lab G — rolling upgrade rehearsal
+### Lab G — Rolling Upgrade Rehearsal
 
-1. Chọn hai phiên bản RabbitMQ có **upgrade path được tài liệu hỗ trợ** và image digest pin sẵn trên lab.
-2. Kiểm cluster 3 nodes, quorum member health, absence of alarms và publisher confirms.
-3. Trước khi dừng mỗi node, chạy `check_if_node_is_quorum_critical`; không dừng nếu fail.
-4. Thực hiện rolling upgrade **một node/lần**, giữ node name/PVC và đợi rejoin/catch-up.
-5. Kiểm publisher confirms/UNKNOWN, consumer redelivery và queue health trong từng giai đoạn.
-6. Ghi lại giới hạn rollback: không downgrade đơn giản nếu disk format/feature flags không tương thích.
+1. Pick two RabbitMQ versions with a **documented supported upgrade path** and pre-pinned image digests in the lab.
+2. Verify 3-node cluster, quorum member health, zero alarms, and publisher confirms.
+3. Before stopping each node, run `check_if_node_is_quorum_critical`; halt if it fails.
+4. Perform a rolling upgrade **one node at a time**, keeping node name/PVC and waiting for rejoin/catch-up.
+5. Check publisher confirms/`UNKNOWN`, consumer redelivery, and queue health at each step.
+6. Record rollback limits: simple image downgrade may be unsupported if disk formats/feature flags changed.
 
-**Đạt khi:** Có biên bản từng checkpoint và khả năng dừng rollout nếu node chưa phục hồi, không chỉ dựa Pod/container `Running`.
+**Pass when:** Checkpoints are logged and rollout can stop if a node fails to recover, rather than relying solely on Pod/container `Running`.
 
-### 19.1. Bảng kết quả mẫu
+### 19.1. Sample Results Matrix
 
-| Kịch bản | Container/Pod đổi? | Node name giữ? | Volume/PVC giữ? | Data/queue còn? | Kết luận |
+| Scenario | Container/Pod Changes? | Node Name Kept? | Volume/PVC Kept? | Data/Queue Preserved? | Conclusion |
 | --- | :---: | :---: | :---: | --- | --- |
-| Stop/start | Không tạo mới | Có | Có | Kiểm event IDs | Dữ liệu ổn định |
-| Recreate cùng identity | Có | Có | Có | Kiểm event IDs | Persistence đúng |
-| Recreate với volume trống | Có | Có thể có | Không | Không dự kiến dữ liệu cũ | Volume là điều kiện cần |
-| Đổi node name trên volume clone | Có | Không | Có | Có thể trông như blank node | Identity không khớp |
-| Một quorum follower down | Pod/container mất tạm | Peers giữ tên | Các volume khác còn | Có nếu còn 2/3 | HA từ replication |
-| Hai quorum members down | Mất hai process | Không đổi | Phụ thuộc volume | Queue thiếu quorum | Không được force recover |
+| Stop/start | Not recreated | Yes | Yes | Check event IDs | Data stable |
+| Recreate with same identity | Yes | Yes | Yes | Check event IDs | Persistence works |
+| Recreate with empty volume | Yes | Maybe | No | Old data not expected | Volume is necessary |
+| Change node name on cloned volume | Yes | No | Yes | Looks like blank node | Identity mismatch |
+| One quorum follower down | Pod/container temp lost | Peers keep names | Other volumes intact | Yes if 2/3 remain | HA via replication |
+| Two quorum members down | Two processes lost | Unchanged | Depends on volumes | Queue lacks quorum | Never force-recover |
 
-**Ghi chú:** Các ô “Có/Không” là **kỳ vọng cần chứng minh**, không phải kết quả đã thực thi. Học viên điền measurements thực tế, node names, volume names, timestamp, publish confirms, số message và logs.
+**Note:** "Yes/No" cells are **expectations to prove**, not pre-executed results. Learners fill in real measurements, node names, volume names, timestamps, publish confirms, message counts, and logs.
 
-## 20. Checklist triển khai production
+## 20. Production Deployment Checklist
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Acceptance Criterion |
 | --- | --- |
-| Image | RabbitMQ version/digest đã pin, xác minh tương thích Erlang/OTP/Operator |
-| Node identity | `RABBITMQ_NODENAME` ổn định, hostname/DNS resolve được, short/longnames thống nhất |
-| Data root | `/var/lib/rabbitmq` được mount đúng, kiểm effective Mnesia path |
-| Volumes | Mỗi node **một volume/PVC riêng**, không dùng chung data directory |
-| Storage class | PV có performance, capacity và zone placement phù hợp workload |
-| Volume retention | Biết chính xác Compose/StatefulSet/Operator/PV reclaim behavior khi restart/delete |
-| Permissions | Container runtime user có read/write, không chmod world-writable |
-| Cookie | Secret bền vững và giống nhau giữa peers, không in/commit |
-| AMQP credentials | Service users least privilege, bootstrap password không dùng làm rotation |
-| Networking | Client DNS/LB ổn định, inter-node DNS/ports được phép, TLS bảo vệ phù hợp |
-| Cluster formation | Peer discovery được Operator/quy trình hỗ trợ, không manual join node có dữ liệu |
-| Queue durability | Durable queue, persistent publish, publisher confirms, consumer ack và idempotency |
-| Quorum | Membership/group size/placement đủ fault budget, chịu mất node/AZ theo yêu cầu |
-| Health | Startup/liveness/readiness được phân biệt, không tạo restart loop |
-| Shutdown | Grace period và quorum-critical prechecks trước khi dừng một node |
-| Upgrade | Supported upgrade path, rolling một node, chờ replication catch-up, stop conditions |
-| Backup | Definitions + message data strategy phù hợp, restore giữ node name, đã diễn tập |
-| Monitoring | Nodes/Pods, PVC/disk, queue/quorum, publisher confirms, application metrics |
-| Capacity | Disk/network/CPU/RAM headroom cho backlog, quorum replication, node failure |
-| Change management | Có owner, rollback/recovery runbook, audit trail, không xóa PVC/volume tự động |
+| Image | RabbitMQ version/digest pinned; Erlang/OTP/Operator compatibility verified |
+| Node identity | `RABBITMQ_NODENAME` stable, hostname/DNS resolvable, short/longnames consistent |
+| Data root | `/var/lib/rabbitmq` properly mounted; effective Mnesia path verified |
+| Volumes | **One dedicated volume/PVC** per node; zero shared data directories |
+| Storage class | PV meets workload performance, capacity, and zone placement |
+| Volume retention | Compose/StatefulSet/Operator/PV reclaim behavior on restart/delete understood |
+| Permissions | Container runtime user can read/write; never world-writable chmod |
+| Cookie | Durable secret identical across peers; never printed/committed |
+| AMQP credentials | Least-privilege service users; bootstrap password not treated as rotation |
+| Networking | Stable client DNS/LB, inter-node DNS/ports allowed, appropriate TLS protection |
+| Cluster formation | Operator/procedure-supported peer discovery; never manually join nodes holding data |
+| Queue durability | Durable queues, persistent publishes, publisher confirms, consumer acks, and idempotency |
+| Quorum | Membership/group size/placement meet fault budget for node/AZ loss |
+| Health | Startup/liveness/readiness separated; no restart loops |
+| Shutdown | Grace period and quorum-critical prechecks before stopping a node |
+| Upgrade | Supported upgrade path, one node at a time, wait for replication catch-up, stop conditions |
+| Backup | Suitable definitions + message data strategy; restore keeps node name; rehearsed |
+| Monitoring | Nodes/Pods, PVC/disk, queues/quorum, publisher confirms, application metrics |
+| Capacity | Disk/network/CPU/RAM headroom for backlog, quorum replication, and node failure |
+| Change management | Owner, rollback/recovery runbooks, audit trail, never auto-delete PVCs/volumes |
 
-**Kết luận vận hành:** Một triển khai container đạt chuẩn không chỉ chứng minh `docker compose up -d` chạy thành công mà còn phải chứng minh **dữ liệu vẫn còn khi container được tạo lại**, cluster vẫn có **quorum khi node hỏng**, message được **confirm/ack đúng**, và đội vận hành có thể **restore dữ liệu bằng node identity chính xác**.
+**Operational conclusion:** A production-grade container deployment proves far more than `docker compose up -d` starting cleanly: it must prove **data survives container recreation**, the cluster maintains **quorum when a node fails**, messages are **confirmed/acked properly**, and operators can **restore data using the exact node identity**.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. RabbitMQ container ID, Docker hostname, Erlang node name và tên Service DNS khác nhau ở đâu?
-2. Vì sao RabbitMQ thường lưu data dưới đường dẫn có hậu tố `rabbit@hostname`?
-3. Nếu recreate container và giữ volume nhưng đổi `RABBITMQ_NODENAME`, vì sao queue có thể trông như bị mất?
-4. Với RabbitMQ 4.x quorum queues/streams, có được rename node tùy ý rồi restore data backup không?
-5. Tại sao nên mount toàn bộ `/var/lib/rabbitmq` thay vì chỉ một thư mục tùy đoán?
-6. Dữ liệu nào khác message store có thể nằm trong `/var/lib/rabbitmq`?
-7. Docker named volume khác container writable layer ở điểm nào?
-8. `docker compose down` và `docker compose down -v` khác nhau thế nào về dữ liệu?
-9. Vì sao đổi Docker Compose project name có thể làm container gắn **volume khác** dù YAML còn `rabbitmq_data`?
-10. Những thông số nào phải giữ nguyên khi recreate **cùng một RabbitMQ node**?
-11. Durable queue và persistent message có đủ để chứng minh publisher đã được broker chấp nhận không?
-12. Publisher confirms và consumer manual ack bảo vệ những thời điểm nào?
-13. Một classic queue trong cluster ba nodes có tự động được nhân bản trên ba volumes không?
-14. Một quorum queue ba members cần bao nhiêu member còn hoạt động để tiếp tục?
-15. Ba Docker containers trên cùng host có thực sự chịu được lỗi cả AZ không?
-16. Vì sao không thể cho hai RabbitMQ nodes cùng dùng một RWX filesystem data directory?
-17. Erlang cookie dùng xác thực cái gì? Nó khác AMQP username/password và TLS client certificate thế nào?
-18. Nếu cookie giữa hai nodes khác nhau nhưng TCP vẫn mở, cluster join có thể thất bại không?
-19. `RABBITMQ_DEFAULT_PASS` có tự đổi mật khẩu user cũ khi volume đã có database không?
-20. RabbitMQ 4.4 `join_cluster` có cần chạy `stop_app`/`reset` thủ công không? Tại sao không dùng lệnh này bừa trên node có dữ liệu?
-21. Hostname của Erlang node cần điều kiện DNS gì để peers liên lạc được?
-22. Khi dùng FQDN cho node names, vì sao cần thống nhất `RABBITMQ_USE_LONGNAME` ở broker và CLI?
-23. Peer discovery khác gì với existing node **rejoin** cluster sau restart?
-24. StatefulSet giúp điều gì cho Pod ordinal/DNS, và điều gì vẫn có thể thay đổi khi Pod bị recreate?
-25. PVC, PV, StorageClass và container filesystem có vòng đời khác nhau thế nào?
-26. Vì sao zonal PV có thể không chuyển sang AZ còn lại khi một AZ đang outage?
-27. Tại sao không nên ép RabbitMQ Operator sử dụng nodename/PVC tùy ý bằng cách sửa trực tiếp StatefulSet?
-28. Healthcheck `ping` chứng minh gì? Nó có chứng minh quorum queue đã có leader không?
-29. Vì sao dùng memory/disk alarm làm **liveness** quá nghiêm có thể làm sự cố cluster trầm trọng hơn?
-30. `check_if_node_is_quorum_critical` cần được chạy khi nào?
-31. Tại sao rolling upgrade RabbitMQ không đơn giản là thay image đồng loạt?
-32. Nếu upgrade đã thay format on-disk, có thể rollback bằng cách kéo image cũ và mount volume mới cập nhật không?
-33. Export `rabbitmqctl export_definitions` có lưu các message payload trong queue không?
-34. Vì sao manual backup data directory khi RabbitMQ vẫn ghi message có thể không nhất quán?
-35. Vì sao restore quorum queue/stream từ disk backup cần giữ đúng **node name**?
-36. Khi UI trống sau recreate, năm loại bằng chứng nào nên kiểm **trước khi chạy reset**?
-37. Khác biệt giữa **recreate node trên volume cũ** và **replace node mất volume vĩnh viễn** là gì?
-38. Vì sao chỉ thấy RabbitMQ Pods `Running` chưa đủ để tuyên bố service sẵn sàng và dữ liệu an toàn?
-39. Một message đã confirm có thể vẫn xuất hiện hai lần ở consumer sau reconnect không? Vì sao?
-40. Một bản backup đạt yêu cầu production cần có bằng chứng **restore drill** như thế nào?
+1. How do RabbitMQ container ID, Docker hostname, Erlang node name, and Service DNS name differ?
+2. Why does RabbitMQ typically store data under a path suffixed with `rabbit@hostname`?
+3. If you recreate a container keeping the volume yet change `RABBITMQ_NODENAME`, why can queues look lost?
+4. With RabbitMQ 4.x quorum queues/streams, can you arbitrarily rename a node when restoring a data backup?
+5. Why should you mount all of `/var/lib/rabbitmq` rather than guessing one subdirectory?
+6. What data besides message stores can reside inside `/var/lib/rabbitmq`?
+7. How does a Docker named volume differ from a container's writable layer?
+8. How do `docker compose down` and `docker compose down -v` differ regarding data?
+9. Why can changing a Docker Compose project name mount **a different volume** even though YAML still says `rabbitmq_data`?
+10. Which settings must remain unchanged when recreating the **same RabbitMQ node**?
+11. Are a durable queue and persistent message enough to prove the broker accepted a publish?
+12. Which moments do publisher confirms and consumer manual acks protect?
+13. Is a classic queue in a three-node cluster automatically replicated across all three volumes?
+14. How many active members does a three-member quorum queue need to continue?
+15. Do three Docker containers on the same host truly survive an AZ failure?
+16. Why can't two RabbitMQ nodes share one RWX filesystem data directory?
+17. What does the Erlang cookie authenticate? How does it differ from AMQP username/password and TLS client certificates?
+18. If two nodes have different cookies yet TCP is open, can cluster join fail?
+19. Does `RABBITMQ_DEFAULT_PASS` change an existing user's password when the volume already has a database?
+20. Does RabbitMQ 4.4 `join_cluster` require manual `stop_app`/`reset`? Why shouldn't you run it carelessly on a node with data?
+21. What DNS requirement must an Erlang node's hostname meet for peers to communicate?
+22. When using FQDNs for node names, why must `RABBITMQ_USE_LONGNAME` match across broker and CLI?
+23. How does peer discovery differ from an existing node **rejoining** the cluster after restart?
+24. What does a StatefulSet provide for Pod ordinal/DNS, and what can still change when a Pod is recreated?
+25. How do PVC, PV, StorageClass, and container filesystem lifecycles differ?
+26. Why might a zonal PV fail to move to another AZ during an AZ outage?
+27. Why should you not force the RabbitMQ Operator to use custom nodenames/PVCs by directly editing the StatefulSet?
+28. What does healthcheck `ping` prove? Does it prove a quorum queue has a leader?
+29. Why can using memory/disk alarms as strict **liveness** checks worsen a cluster incident?
+30. When should `check_if_node_is_quorum_critical` be run?
+31. Why is a RabbitMQ rolling upgrade not just swapping all container images simultaneously?
+32. If an upgrade changed on-disk formats, can you safely roll back by pulling the old image over the upgraded volume?
+33. Does `rabbitmqctl export_definitions` save queue message payloads?
+34. Why can manually backing up the data directory while RabbitMQ is still writing messages be inconsistent?
+35. Why does restoring quorum queues/streams from disk backup require the exact **node name**?
+36. When the UI looks empty after recreation, which five pieces of evidence should you check **before running reset**?
+37. What is the difference between **recreating a node on its old volume** and **replacing a node whose volume was permanently lost**?
+38. Why is seeing RabbitMQ Pods `Running` insufficient to declare the service ready and data safe?
+39. Can a confirmed message still arrive twice at a consumer after a reconnect? Why?
+40. What **restore drill** evidence must a production-ready backup have?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): Erlang node names, DNS, Erlang cookie, cluster formation/join, data và node lifecycle.
-- [RabbitMQ — Cluster Formation and Peer Discovery](https://www.rabbitmq.com/docs/cluster-formation): seed discovery, Kubernetes plugin, blank node vs existing member rejoin.
-- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): `RABBITMQ_NODENAME`, `RABBITMQ_USE_LONGNAME`, `RABBITMQ_MNESIA_DIR` và config locations.
+- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): Erlang node names, DNS, Erlang cookie, cluster formation/join, data and node lifecycle.
+- [RabbitMQ — Cluster Formation and Peer Discovery](https://www.rabbitmq.com/docs/cluster-formation): seed discovery, Kubernetes plugin, blank node vs. existing member rejoin.
+- [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure): `RABBITMQ_NODENAME`, `RABBITMQ_USE_LONGNAME`, `RABBITMQ_MNESIA_DIR`, and config locations.
 - [RabbitMQ — File and Directory Locations](https://www.rabbitmq.com/docs/relocate): Mnesia/message store, config/feature flags, filesystem permissions.
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs messages, stopped-node data backup và yêu cầu đúng node name.
-- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): `export_definitions`, `import_definitions` và dữ liệu nhạy cảm trong definitions.
-- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): supported upgrade paths, quorum-critical checks, rolling upgrade và maintenance.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): liveness, readiness, alarms, health checks và những giới hạn của single-node check.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, queue membership, majority và data safety.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm và consumer ack semantics.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs. messages, stopped-node data backup, and exact node-name requirements.
+- [RabbitMQ — Schema Definition Export and Import](https://www.rabbitmq.com/docs/definitions): `export_definitions`, `import_definitions`, and sensitive data in definitions.
+- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): supported upgrade paths, quorum-critical checks, rolling upgrades, and maintenance.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): liveness, readiness, alarms, health checks, and limitations of single-node checks.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, queue membership, majority, and data safety.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm and consumer ack semantics.
 - [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): node sizing, persistent storage, permissions, failure domains.
-- [RabbitMQ — Using the Cluster Kubernetes Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): `RabbitmqCluster`, `persistence.storageClassName`, `persistence.storage`, replicas và resources.
-- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): PVC/StorageClass/Pod scheduling và trạng thái resources.
-- [Docker Official Image — RabbitMQ](https://hub.docker.com/_/rabbitmq): image tags, cách chạy container, management variant.
-- [Docker Library — RabbitMQ README](https://github.com/docker-library/docs/blob/master/rabbitmq/README.md): node names gắn với hostname và đường dẫn dữ liệu trong Docker.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named volumes, lifecycle, persistence và bind mounts.
-- [Docker Compose — Volumes](https://docs.docker.com/reference/compose-file/volumes/): Compose volume declarations và persistence.
-- [Kubernetes — StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): stable Pod identity, ordinal, persistent storage.
-- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PVC/PV, reclaim policy, StorageClass và binding.
-- [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): phân bố Pods qua host/AZ.
+- [RabbitMQ — Using the Cluster Kubernetes Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): `RabbitmqCluster`, `persistence.storageClassName`, `persistence.storage`, replicas, and resources.
+- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): PVC/StorageClass/Pod scheduling and resource states.
+- [Docker Official Image — RabbitMQ](https://hub.docker.com/_/rabbitmq): image tags, running containers, management variant.
+- [Docker Library — RabbitMQ README](https://github.com/docker-library/docs/blob/master/rabbitmq/README.md): hostname-bound node names and Docker data paths.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named volumes, lifecycle, persistence, and bind mounts.
+- [Docker Compose — Volumes](https://docs.docker.com/reference/compose-file/volumes/): Compose volume declarations and persistence.
+- [Kubernetes — StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): stable Pod identity, ordinals, persistent storage.
+- [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PVC/PV, reclaim policy, StorageClass, and binding.
+- [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): spreading Pods across hosts/AZs.
 
-**Ghi nhớ:** Trong RabbitMQ container, **node name là một phần của định danh dữ liệu**. Muốn recreate mà không “mất queue”, giữ **cùng Erlang nodename, đúng volume/PVC, cookie và các điều kiện tương thích**. Muốn có HA, dùng **mỗi node một volume và quorum replication đúng failure domain**; không share data directory. Muốn chống lỗi vận hành/thảm họa, cần **backup nhất quán, restore với identity phù hợp, health checks hợp lý, rolling upgrades an toàn và diễn tập recovery** — named volume một mình chưa đủ.
+**Takeaway:** In containerized RabbitMQ, **node name is part of the data's identity**. To recreate without "losing queues," preserve the **same Erlang nodename, exact volume/PVC, cookie, and compatibility conditions**. For HA, use **one volume per node and quorum replication across failure domains**; never share a data directory. To survive operational errors or disasters, you need **consistent backups, identity-preserving restores, sensible health checks, safe rolling upgrades, and recovery drills**—a named volume alone is not enough.

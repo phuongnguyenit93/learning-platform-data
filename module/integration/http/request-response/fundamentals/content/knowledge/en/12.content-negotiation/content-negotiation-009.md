@@ -1,41 +1,41 @@
-# Vary và quan hệ giữa thương lượng nội dung với khóa lưu đệm
+# Vary and the Relationship Between Content Negotiation and Cache Keys
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cùng **URI** có thể tạo ra nhiều response khác nhau khi server thương lượng qua `Accept`, `Accept-Language` hoặc `Accept-Encoding`.
-2. Phân biệt **khóa cache sơ cấp** dựa trên method và URI đích với **các điều kiện lựa chọn response đã lưu** do `Vary` khai báo.
-3. Đọc chính xác `Vary`: danh sách **tên request header** (không phải các giá trị được chọn), cách cache so khớp request cũ/mới, và ý nghĩa đặc biệt của `Vary: *`.
-4. Phân tích cache hit/miss khi client đổi media type, ngôn ngữ hoặc khả năng giải nén.
-5. Biết `Vary` phối hợp với `Cache-Control`, `ETag`, `304 Not Modified` và cache trung gian như CDN/reverse proxy ra sao.
-6. Phát hiện các lỗi cache trả nhầm JSON/HTML, bản dịch hoặc content coding; tránh sử dụng `Vary` như cơ chế bảo vệ dữ liệu riêng tư.
-7. Thiết kế kịch bản thực hành và đọc đúng request–response để xác minh cache hoạt động theo HTTP.
+1. Explain why the same **URI** can produce different responses when the server negotiates via `Accept`, `Accept-Language`, or `Accept-Encoding`.
+2. Distinguish the **primary cache key** based on method and target URI from the **selection conditions for stored responses** declared by `Vary`.
+3. Read `Vary` accurately: a list of **request header names** (not selected values), how caches match old/new requests, and the special meaning of `Vary: *`.
+4. Analyze cache hits/misses when clients change media type, language, or decompression capabilities.
+5. Understand how `Vary` works together with `Cache-Control`, `ETag`, `304 Not Modified`, and intermediate caches like CDNs/reverse proxies.
+6. Detect cache bugs that return the wrong JSON/HTML, translation, or content coding; avoid using `Vary` as a privacy protection mechanism.
+7. Design practice scenarios and read request–response pairs properly to verify cache behavior per HTTP.
 
-Bài thuộc chương **Thương lượng nội dung** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module khảo sát toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức, kết nối và cache. Ở đây, điểm nối quan trọng là: **server chọn biểu diễn dựa trên request header; cache phải biết những request header nào có thể làm response thay đổi**.
+This lesson belongs to the **Content Negotiation** chapter of module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. The module examines the entire HTTP request–response journey across URL, method, status code, headers, body, protocol version, connection, and caching. Here, the crucial link is: **the server selects a representation based on request headers; caches must know which request headers can cause the response to change**.
 
-> **Ý chính:** `Vary` giúp cache phân biệt các *biến thể* được phục vụ cho **cùng tài nguyên**. Nó bổ sung điều kiện so khớp request cho việc **dùng lại response đã lưu**; tự thân nó không quyết định một response có được lưu hoặc còn mới hay không.
+> **Main point:** `Vary` helps caches distinguish *variants* served for the **same resource**. It adds request-matching conditions for **reusing a stored response**; by itself it does not decide whether a response may be stored or is still fresh.
 
 ---
 
-## 1. Bài toán: cùng URL nhưng trả JSON hoặc HTML
+## 1. The Problem: Same URL Returning JSON or HTML
 
-Giả sử tài nguyên bài học được nhận diện bởi:
+Suppose a lesson resource is identified by:
 
 ```text
 https://learn.example.test/lessons/42
 ```
 
-Server có hai biểu diễn:
+The server has two representations:
 
-| Client yêu cầu | Response thành công có thể trả |
+| Client Requests | Possible Success Response |
 | --- | --- |
-| `Accept: application/json` | `Content-Type: application/json` và body JSON |
-| `Accept: text/html` | `Content-Type: text/html` và body HTML |
+| `Accept: application/json` | `Content-Type: application/json` and JSON body |
+| `Accept: text/html` | `Content-Type: text/html` and HTML body |
 
-Cả hai request có cùng method `GET`, cùng URI và cùng tài nguyên logic. Nhưng **body và metadata được chọn** có thể khác.
+Both requests share the same `GET` method, same URI, and same logical resource. However, the **selected body and metadata** can differ.
 
-Xét tình huống cache ở giữa client và server:
+Consider a cache sitting between client and server:
 
 ```mermaid
 sequenceDiagram
@@ -44,25 +44,25 @@ sequenceDiagram
     participant S as Origin Server
     participant B as Client B (HTML)
     A->>K: GET /lessons/42 + Accept: application/json
-    K->>S: Cache miss, chuyển request
+    K->>S: Cache miss, forward request
     S-->>K: 200 JSON + Vary: Accept
     K-->>A: JSON
     B->>K: GET /lessons/42 + Accept: text/html
-    Note over K: Phải so khớp Vary: Accept
-    K->>S: Không dùng lại bản JSON
+    Note over K: Must match Vary: Accept
+    K->>S: Do not reuse JSON version
     S-->>K: 200 HTML + Vary: Accept
     K-->>B: HTML
 ```
 
-Nếu cache chỉ quan tâm `GET` và URI mà bỏ qua yếu tố server dùng để chọn biểu diễn, B có nguy cơ nhận **JSON thay vì HTML**. B có thể hiển thị sai, parse sai dữ liệu hoặc gặp lỗi định dạng.
+If the cache only looks at `GET` and the URI while ignoring the factor the server used to choose the representation, B risks receiving **JSON instead of HTML**. B might render incorrectly, parse data incorrectly, or hit format errors.
 
-Cơ chế giải quyết là server khai báo **`Vary: Accept`** trong các response có lựa chọn biểu diễn phụ thuộc vào `Accept`. Cache từ đó biết request cần được so sánh theo `Accept` trước khi lấy response đã lưu cho một người gọi khác.
+The solution is for the server to declare **`Vary: Accept`** in responses whose representation selection depends on `Accept`. From that, the cache knows requests must be compared on `Accept` before serving a stored response to another caller.
 
-## 2. Khóa cache sơ cấp và điều kiện thứ cấp theo `Vary`
+## 2. Primary Cache Key and Secondary Conditions via `Vary`
 
-Khi quyết định dùng lại response đã lưu, cache HTTP thường bắt đầu từ **method** và **URI đích** (*cache key sơ cấp*). Với các response tương ứng, `Vary` cung cấp những **request header** bổ sung cần được so sánh giữa request tạo ra response đã lưu với request đang đến.
+When deciding whether to reuse a stored response, an HTTP cache usually starts from the **method** and **target URI** (*primary cache key*). For matching stored responses, `Vary` supplies additional **request headers** that must be compared between the request that produced the stored response and the incoming request.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 Primary key:
@@ -81,21 +81,21 @@ Only a matching, reusable, fresh/validated response
 may be served from cache.
 ```
 
-Đây là mô hình giúp hiểu cơ chế, **không phải định dạng khóa lưu trữ bắt buộc của từng CDN hay thư viện cache**. Một implementation có thể chuẩn hóa request, tổ chức chỉ mục riêng, hoặc lưu nhiều biểu diễn dưới cùng khóa sơ cấp.
+This model helps understand the mechanism, **not a mandatory storage key format for every CDN or cache library**. An implementation may normalize requests, organize its own index, or store multiple representations under the same primary key.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Khóa sơ cấp** | Request nào nhắm tới cùng tài nguyên/method để xét response đã lưu? | `GET https://learn.example.test/lessons/42` |
-| **`Vary` / điều kiện lựa chọn thứ cấp** | Những request header nào cần khớp trước khi tái sử dụng một response? | `Accept`, `Accept-Language` |
-| **Tính mới (freshness)** | Response đã lưu còn được dùng lại mà chưa revalidate không? | `Cache-Control: max-age=300` |
-| **Khả năng lưu/dùng lại** | Policy có cho phép cache lưu và tái sử dụng không? | `Cache-Control: public`, `private`, `no-store` |
-| **Xác thực lại (validation)** | Response đã lưu còn phù hợp với trạng thái tài nguyên không? | `ETag`, `If-None-Match`, `304` |
+| **Primary key** | Which requests target the same resource/method to look up stored responses? | `GET https://learn.example.test/lessons/42` |
+| **`Vary` / secondary selection condition** | Which request headers must match before reusing a response? | `Accept`, `Accept-Language` |
+| **Freshness** | Can the stored response still be reused without revalidation? | `Cache-Control: max-age=300` |
+| **Storability/reusability** | Does policy allow the cache to store and reuse it? | `Cache-Control: public`, `private`, `no-store` |
+| **Revalidation** | Does the stored response still match resource state? | `ETag`, `If-None-Match`, `304` |
 
-Nói “`Vary` thêm trường vào khóa cache” là cách nói tắt dễ hiểu, nhưng cần nhớ quy tắc chuẩn thực tế: **cache dùng thông tin `Vary` trong response đã lưu để kiểm tra request tạo ra response đó và request hiện tại**. `Vary` chỉ nêu **tên các trường**, không phải một giá trị được server chốt vào response.
+Saying "`Vary` adds fields to the cache key" is a convenient shorthand, but remember the actual standard rule: **caches use the `Vary` info in a stored response to compare the request that created that response with the current request**. `Vary` only names **the field names**, not a value pinned by the server into the response.
 
-## 3. Cú pháp `Vary` và cách đọc
+## 3. `Vary` Syntax and How to Read It
 
-`Vary` là **response header**. Giá trị thường là danh sách tên request header, phân tách bằng dấu phẩy:
+`Vary` is a **response header**. Its value is normally a comma-separated list of request header names:
 
 ```http
 Vary: Accept
@@ -109,38 +109,38 @@ Vary: Accept-Language
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Tên header không phân biệt chữ hoa/chữ thường; `accept-language` và `Accept-Language` trỏ tới cùng tên trường theo HTTP. Viết hoa đầu từ chỉ là quy ước trình bày.
+Header names are case-insensitive; `accept-language` and `Accept-Language` refer to the same field name in HTTP. Title-casing is only a formatting convention.
 
-**Không viết giá trị của client vào `Vary`.** Ví dụ sau diễn đạt sai mục đích của `Vary`:
+**Do not write client values into `Vary`.** The following example misstates the purpose of `Vary`:
 
 ```http
 Vary: Accept: application/json
 ```
 
-`Vary` yêu cầu **tên field** `Accept`, không phải chuỗi `Accept: application/json`. Giá trị `application/json` nằm trong **request** tạo response, được cache ghi nhận để so khớp.
+`Vary` expects the **field name** `Accept`, not the string `Accept: application/json`. The value `application/json` resides in the **request** that produced the response and is recorded by the cache for matching.
 
-### Khi có nhiều yếu tố quyết định biểu diễn
+### When Multiple Factors Determine the Representation
 
-Server có thể thương lượng đồng thời:
+A server may negotiate simultaneously:
 
-| Header request ảnh hưởng lựa chọn | Header response mô tả biểu diễn đã chọn | Ví dụ `Vary` |
+| Influential Request Header | Response Header Describing Chosen Representation | `Vary` Example |
 | --- | --- | --- |
 | `Accept` | `Content-Type` | `Vary: Accept` |
 | `Accept-Language` | `Content-Language` | `Vary: Accept-Language` |
-| `Accept-Encoding` | `Content-Encoding` (khi có nén) | `Vary: Accept-Encoding` |
-| Cả ba header | Cả ba nhóm metadata tương ứng | `Vary: Accept, Accept-Language, Accept-Encoding` |
+| `Accept-Encoding` | `Content-Encoding` (when compressed) | `Vary: Accept-Encoding` |
+| All three headers | All three corresponding metadata groups | `Vary: Accept, Accept-Language, Accept-Encoding` |
 
-Điểm mấu chốt: **`Content-Type`, `Content-Language`, `Content-Encoding` mô tả response đã chọn**; còn **`Vary` mô tả những input của quá trình chọn response cần cache chú ý**.
+Key point: **`Content-Type`, `Content-Language`, and `Content-Encoding` describe the selected response**; whereas **`Vary` describes the inputs to the response-selection process that caches must pay attention to**.
 
-### Header trong `Vary` có cần luôn hiện diện trong request không?
+### Must a Header in `Vary` Always Be Present in the Request?
 
-Không. Nếu một response được chọn dựa trên việc request **có hoặc không có** `Accept-Language`, tên trường đó vẫn có thể nằm trong `Vary`.
+No. If a response was chosen based on whether the request **had or lacked** `Accept-Language`, that field name can still appear in `Vary`.
 
-Khi so khớp, cache phải xử lý đúng trường **vắng mặt** ở request gốc và request hiện tại. Trong những trường hợp thích hợp, cache có thể chuẩn hóa giá trị field theo ngữ nghĩa, ví dụ chuẩn hóa whitespace, ghép dòng hoặc thứ tự mục khi phép so sánh cho phép. Không nên suy rằng mọi cache đều so sánh từng byte của header một cách đơn giản, cũng không nên giả định hai danh sách khác thứ tự luôn đồng nghĩa.
+When matching, a cache must properly handle an **absent** field in both the original request and current request. Where appropriate, a cache may normalize field values semantically, such as normalizing whitespace, combining header lines, or item ordering when comparison permits. Do not assume every cache performs naive byte-for-byte header comparison, nor assume two differently ordered lists are always equivalent.
 
-## 4. Một lượt đọc cache hit/miss theo `Vary: Accept`
+## 4. Walkthrough of Cache Hit/Miss Under `Vary: Accept`
 
-Giả sử server có JSON và HTML, response có thể được cache trong 5 phút. Client A:
+Suppose the server has JSON and HTML, and responses may be cached for 5 minutes. Client A:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -148,7 +148,7 @@ Host: learn.example.test
 Accept: application/json
 ```
 
-Server chọn JSON:
+Server chooses JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -159,9 +159,9 @@ Vary: Accept
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Cache lưu response cùng thông tin về request A, bao gồm `Accept: application/json`.
+The cache stores the response along with details of request A, including `Accept: application/json`.
 
-Sau đó client B gửi:
+Later, client B sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -169,9 +169,9 @@ Host: learn.example.test
 Accept: application/json
 ```
 
-Nếu response còn **fresh**, phù hợp với quy tắc cache và các điều kiện khác, cache **có thể dùng lại** bản JSON vì request B khớp điều kiện `Vary: Accept`. Trường hợp này là **cache hit** có khả năng phục vụ trực tiếp, không cần gọi origin.
+If the response is still **fresh** and meets cache rules and other conditions, the cache **can reuse** the JSON version because request B satisfies the `Vary: Accept` condition. This case is a **cache hit** capable of being served directly without calling origin.
 
-Client C gửi:
+Client C sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -179,9 +179,9 @@ Host: learn.example.test
 Accept: text/html
 ```
 
-Cache xét bản JSON đã lưu: `Accept` trong request C **không khớp** `Accept` tương ứng từ request A theo ý nghĩa lựa chọn. Do đó cache **không được sử dụng bản JSON đó để trả cho C**. Cache có thể tìm một bản HTML khác đã lưu; nếu chưa có, chuyển request về origin.
+The cache checks the stored JSON version: `Accept` in request C **does not match** the corresponding `Accept` from request A in selection semantics. Therefore the cache **must not use that JSON version to reply to C**. The cache may look for another stored HTML version; if none exists, it forwards the request to origin.
 
-Giả sử origin trả HTML:
+Suppose origin returns HTML:
 
 ```http
 HTTP/1.1 200 OK
@@ -195,18 +195,18 @@ Vary: Accept
 </html>
 ```
 
-Bây giờ cache có thể giữ cả hai response JSON và HTML với cùng method/URI, mỗi response liên quan đến các giá trị request header tương ứng. Cách tổ chức storage tùy implementation, nhưng kết quả cần đúng: request cần JSON không nhận nhầm HTML, và ngược lại.
+Now the cache can keep both JSON and HTML responses under the same method/URI, each associated with its corresponding request header values. Storage organization depends on implementation, yet the outcome must be right: a request wanting JSON must not mistakenly get HTML, and vice versa.
 
-### Quy tắc quan trọng
+### Important Rules
 
-- **Khớp `Vary` chưa đủ để dùng cache:** còn phải xét freshness, cache directives, điều kiện request/response và trạng thái đã được xác thực.
-- **Không khớp `Vary` không nhất thiết phải truy cập origin:** có thể có một response đã lưu khác phù hợp.
-- **`Vary` không phải yêu cầu origin trả cùng một body cho mọi request có giá trị header giống nhau:** tài nguyên vẫn có thể thay đổi theo thời gian, quyền truy cập và những yếu tố khác.
-- **Request có nhiều lựa chọn trong `Accept`** có thể khác request chỉ có JSON dù cùng nhận JSON; cache tuân quy tắc đối sánh của HTTP, không đơn giản tự suy hai request giống nhau vì server đã chọn JSON lần trước.
+- **Matching `Vary` is not enough to use the cache:** freshness, cache directives, request/response conditions, and validation state must also be checked.
+- **Not matching `Vary` does not always require contacting origin:** another suitable stored response might exist.
+- **`Vary` does not require origin to return the same body for every request with identical header values:** resources can still change over time, access rights, and other factors.
+- **A request with multiple choices in `Accept`** can differ from a JSON-only request even though both receive JSON; caches follow HTTP matching rules rather than naively assuming two requests match just because the server picked JSON last time.
 
-## 5. `Vary: Accept-Language`: ngăn cache trả nhầm ngôn ngữ
+## 5. `Vary: Accept-Language`: Preventing Caches from Returning the Wrong Language
 
-Giả sử tài nguyên `/lessons/42` có bản tiếng Việt và tiếng Anh, đều được trả qua cùng URI. Client A:
+Suppose resource `/lessons/42` has Vietnamese and English versions, both served at the same URI. Client A:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -214,7 +214,7 @@ Host: learn.example.test
 Accept-Language: vi, en;q=0.5
 ```
 
-Server chọn bản tiếng Việt:
+Server chooses the Vietnamese version:
 
 ```http
 HTTP/1.1 200 OK
@@ -226,7 +226,7 @@ Vary: Accept-Language
 <html lang="vi"><body><h1>Bài học HTTP</h1></body></html>
 ```
 
-Client B lại muốn tiếng Anh:
+Client B wants English instead:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -234,7 +234,7 @@ Host: learn.example.test
 Accept-Language: en, vi;q=0.5
 ```
 
-Cache phải nhận biết rằng **`Accept-Language` đã thay đổi**, nên không được tái sử dụng bản tiếng Việt chỉ dựa vào URI. Origin có thể trả:
+The cache must recognize that **`Accept-Language` changed**, so it must not reuse the Vietnamese version based solely on URI. Origin can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -246,27 +246,27 @@ Vary: Accept-Language
 <html lang="en"><body><h1>HTTP lesson</h1></body></html>
 ```
 
-Nếu server **không** đặt `Vary: Accept-Language` dù nó dùng header này để chọn ngôn ngữ, cache có thể dùng lại sai biến thể. Nếu response được cache chung, người dùng nhận nội dung sai ngôn ngữ dù request hợp lệ.
+If the server **omits** `Vary: Accept-Language` even though it uses that header to pick language, the cache can reuse the wrong variant. If the response is in a shared cache, users receive content in the wrong language despite a valid request.
 
-**Lưu ý về fallback:** `Accept-Language` chỉ thể hiện sở thích. Server có thể trả ngôn ngữ mặc định khi thiếu bản dịch theo hợp đồng API. `Content-Language` phải mô tả ngôn ngữ thực tế, còn `Vary` phải phản ánh request header ảnh hưởng đến việc chọn bản dịch; hai trách nhiệm không thay thế nhau.
+**Note on fallback:** `Accept-Language` only states preference. A server may return a default language when translations are missing per API contract. `Content-Language` must describe the actual language, while `Vary` must reflect the request header that affected translation selection; the two responsibilities do not replace each other.
 
-### Có phải thêm mọi ngôn ngữ vào `Vary`?
+### Should Every Language Be Added to `Vary`?
 
-Không. `Vary` chứa **tên header** `Accept-Language` một lần, **không chứa `vi`, `en` hoặc giá trị `q`**. Danh sách ngôn ngữ cụ thể nằm trong request gốc và được cache dùng để so khớp.
+No. `Vary` contains the **header name** `Accept-Language` once, **not `vi`, `en`, or `q` values**. The specific language list belongs to the original request and is used by the cache for matching.
 
-Ngoài ra, không phải mọi hệ thống đa ngôn ngữ đều cần `Vary: Accept-Language`. Nếu URI đã cố định ngôn ngữ, ví dụ `/vi/lessons/42` và `/en/lessons/42`, server luôn trả đúng ngôn ngữ theo URI và **không dùng `Accept-Language` để thay đổi response tại URI đó**, thì riêng điều kiện `Vary: Accept-Language` thường không cần.
+Also, not every multilingual system needs `Vary: Accept-Language`. If URIs already fix language, such as `/vi/lessons/42` and `/en/lessons/42`, where the server always returns the URI's language and **does not use `Accept-Language` to change responses at that URI**, then `Vary: Accept-Language` itself is usually unnecessary.
 
-## 6. `Vary: Accept-Encoding` và các biến thể nén
+## 6. `Vary: Accept-Encoding` and Compressed Variants
 
-Một response JSON có thể được gửi:
+A JSON response can be sent:
 
-- Không nén (`identity`), thường **không có `Content-Encoding`**.
-- Nén `gzip`, response có `Content-Encoding: gzip`.
-- Nén `br`, response có `Content-Encoding: br`.
+- Uncompressed (`identity`), usually **without `Content-Encoding`**.
+- Compressed with `gzip`, response having `Content-Encoding: gzip`.
+- Compressed with `br`, response having `Content-Encoding: br`.
 
-Cùng `Content-Type: application/json`, nhưng **byte body** khác nhau. Nếu cache trả body gzip cho client không giải mã được gzip, client có thể gặp lỗi.
+Same `Content-Type: application/json`, yet **body bytes** differ. If a cache returns a gzip body to a client unable to decode gzip, the client may fail.
 
-Client A hỗ trợ gzip:
+Client A supports gzip:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -275,7 +275,7 @@ Accept: application/json
 Accept-Encoding: gzip
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -284,10 +284,10 @@ Content-Encoding: gzip
 Cache-Control: public, max-age=300
 Vary: Accept-Encoding
 
-[body là byte JSON đã nén gzip]
+[body is gzip-compressed JSON bytes]
 ```
 
-Client B yêu cầu rõ biểu diễn không nén:
+Client B explicitly requests an uncompressed representation:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -296,7 +296,7 @@ Accept: application/json
 Accept-Encoding: identity
 ```
 
-Cache không thể dùng biến thể gzip đã lưu cho B vì `Accept-Encoding` không khớp. Origin có thể trả:
+The cache cannot serve the stored gzip variant to B because `Accept-Encoding` does not match. Origin can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -307,32 +307,32 @@ Vary: Accept-Encoding
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-**Ngay cả response không nén cũng cần `Vary: Accept-Encoding` nếu server dùng request header này để chọn giữa bản nén và không nén.** `Vary` phụ thuộc vào cơ chế lựa chọn, không phụ thuộc việc response hiện tại có `Content-Encoding` hay không.
+**Even an uncompressed response needs `Vary: Accept-Encoding` if the server uses this request header to choose between compressed and uncompressed versions.** `Vary` depends on the selection mechanism, not on whether the current response carries `Content-Encoding`.
 
-Đừng nhầm `Accept-Encoding: gzip` với “bắt buộc gửi gzip”: `identity` thường vẫn được chấp nhận khi không bị loại rõ. Và **header `Accept-Encoding` vắng mặt** theo ngữ nghĩa HTTP không đồng nghĩa “chỉ chấp nhận `identity`”. Trong ví dụ kiểm tra trường hợp chỉ nhận không nén, dùng `Accept-Encoding: identity` là cách diễn đạt rõ ràng hơn.
+Do not confuse `Accept-Encoding: gzip` with "mandatory gzip": `identity` usually remains accepted unless explicitly excluded. And an **absent `Accept-Encoding` header** under HTTP semantics does not mean "only accepts `identity`." In examples testing an uncompressed-only case, using `Accept-Encoding: identity` is a clearer way to express it.
 
-## 7. Nhiều chiều thương lượng và kích thước tập biến thể
+## 7. Multiple Negotiation Dimensions and Variant Set Size
 
-Giả sử một endpoint có:
+Suppose an endpoint has:
 
-- **2 media type:** JSON và HTML.
-- **3 ngôn ngữ:** Việt, Anh, Nhật.
-- **2 cách truyền body:** không nén và gzip.
+- **2 media types:** JSON and HTML.
+- **3 languages:** Vietnamese, English, Japanese.
+- **2 body delivery forms:** uncompressed and gzip.
 
-Nếu tất cả tổ hợp đều tồn tại, về lý thuyết có thể có:
+If all combinations exist, theoretically there could be:
 
 ```text
 2 media types × 3 languages × 2 content codings
 = 12 representation variants
 ```
 
-Nếu server chọn theo cả ba request header, response có thể khai báo:
+If the server selects based on all three request headers, the response can declare:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Một response minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -342,48 +342,48 @@ Content-Encoding: gzip
 Cache-Control: public, max-age=300
 Vary: Accept, Accept-Language, Accept-Encoding
 
-[body HTML tiếng Việt đã nén gzip]
+[gzip-compressed Vietnamese HTML body]
 ```
 
-Cache cần xét **cả ba trường** trong request trước khi sử dụng lại response. Nếu một trường thay đổi, request có thể không khớp response đã lưu; phải so sánh theo cơ chế của HTTP, thay vì chọn chỉ theo một chiều thuận tiện.
+Caches must inspect **all three fields** in the request before reusing the response. If one field changes, the request may no longer match the stored response; comparison must follow HTTP's mechanism rather than picking along just one convenient dimension.
 
-### Tại sao nhiều giá trị header có thể làm cache hit giảm?
+### Why Can Many Header Values Reduce Cache Hit Rates?
 
-Trình duyệt A có thể gửi:
+Browser A might send:
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9, en;q=0.5
 ```
 
-Trình duyệt B có thể gửi:
+Browser B might send:
 
 ```http
 Accept-Language: vi, en;q=0.7
 ```
 
-Cả hai có thể được server trả bản tiếng Việt, nhưng **giá trị request header khác nhau**. Cache tuân `Vary` có thể phải coi chúng là các request không khớp khi chọn một response đã lưu, trừ khi có cơ chế chuẩn hóa hợp lệ theo ngữ nghĩa.
+Both might receive the Vietnamese version from the server, yet **the request header values differ**. A `Vary`-compliant cache may have to treat them as non-matching requests when selecting a stored response, unless there is a semantically valid normalization mechanism.
 
-Vì vậy, đưa quá nhiều trường biến thiên không cần thiết vào `Vary` có thể làm giảm tỷ lệ cache hit. Tuy nhiên, **không được bỏ `Vary` cần thiết chỉ để tăng cache hit**: làm vậy có nguy cơ trả sai biểu diễn.
+Therefore, including too many needlessly varying fields in `Vary` can lower cache hit ratios. However, **you must not omit a needed `Vary` just to raise cache hits**: doing so risks returning the wrong representation.
 
-### Một số cách thiết kế hiệu quả
+### Some Effective Design Approaches
 
-- Dùng **URI tường minh** cho ngôn ngữ hoặc định dạng khi sản phẩm cần link ổn định, dễ chia sẻ.
-- Chỉ thương lượng những chiều mà server **thực sự hỗ trợ**.
-- Đặt `Vary` đúng các input quyết định biến thể; không tự ý thêm tất cả request header.
-- Tại CDN/reverse proxy, xem xét cơ chế chuẩn hóa header hoặc cache key **theo tài liệu của chính hệ thống**, đồng thời bảo đảm không làm sai sở thích và khả năng client.
-- Đo cache hit/miss và kiểm tra response thực tế, thay vì chỉ nhìn cấu hình.
+- Use **explicit URIs** for language or format when the product needs stable, shareable links.
+- Only negotiate dimensions the server **actually supports**.
+- Set `Vary` accurately to inputs determining variants; do not blindly add all request headers.
+- At CDNs/reverse proxies, consider header normalization or cache key mechanisms **according to that system's own documentation**, while ensuring client preferences and capabilities are not distorted.
+- Measure cache hits/misses and inspect actual responses rather than merely reading configuration.
 
-Các kỹ thuật cụ thể có thể khác nhau giữa server, framework, cache và CDN. HTTP cung cấp quy tắc ngữ nghĩa; tối ưu lưu trữ là quyết định triển khai.
+Specific techniques can differ across servers, frameworks, caches, and CDNs. HTTP provides semantic rules; storage optimization is an implementation decision.
 
-## 8. `Vary` không thay thế `Cache-Control`
+## 8. `Vary` Does Not Replace `Cache-Control`
 
-Một lỗi hiểu khái niệm thường gặp là: “Có `Vary` thì response sẽ được cache đúng và luôn được dùng lại.” Trên thực tế:
+A common conceptual mistake is: "With `Vary`, the response will be cached properly and always reused." In fact:
 
-- `Vary` điều khiển **điều kiện khớp** với response đã lưu.
-- `Cache-Control` và các quy tắc cache khác điều khiển **khả năng lưu, dùng lại và tính mới**.
-- Khi response đã cũ, cache có thể cần **revalidate** với origin, kể cả khi `Vary` khớp.
+- `Vary` governs **matching conditions** against stored responses.
+- `Cache-Control` and other cache rules govern **storability, reusability, and freshness**.
+- When a response becomes stale, the cache may need to **revalidate** with origin even if `Vary` matches.
 
-Ví dụ response được phép lưu và còn mới trong thời gian nhất định:
+Example response permitted to be stored and fresh for a period:
 
 ```http
 HTTP/1.1 200 OK
@@ -394,9 +394,9 @@ Vary: Accept
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Nếu response này được cache phù hợp, cache có thể dùng lại khi còn mới **và** `Accept` khớp.
+If this response is cached properly, the cache can reuse it while fresh **and** `Accept` matches.
 
-Ngược lại:
+Conversely:
 
 ```http
 HTTP/1.1 200 OK
@@ -407,89 +407,89 @@ Vary: Accept
 {"id":42,"title":"Dữ liệu không lưu trữ"}
 ```
 
-`no-store` chỉ dẫn cache **không lưu** response theo các quy tắc tương ứng. `Vary` không vô hiệu hóa `no-store` và không làm response trở thành cacheable.
+`no-store` instructs caches **not to store** the response under the corresponding rules. `Vary` does not disable `no-store` and does not make the response cacheable.
 
-So sánh:
+Comparison:
 
-| Chỉ thị / header | Tác dụng liên quan đến cache |
+| Directive / Header | Cache-Related Effect |
 | --- | --- |
-| `Cache-Control: max-age=300` | Cho phép coi response còn mới tối đa 300 giây theo quy tắc freshness |
-| `Cache-Control: public` | Cho phép shared cache lưu response trong các trường hợp phù hợp, kể cả một số response thường bị hạn chế |
-| `Cache-Control: private` | Shared cache không được lưu response như một response dùng chung; cache riêng có thể lưu theo các quy tắc khác |
-| `Cache-Control: no-store` | Cache không được lưu response theo chỉ thị |
-| `Cache-Control: no-cache` | Có thể lưu, nhưng phải revalidate trước khi dùng lại |
-| `Vary: Accept` | Chỉ dùng lại response khi request phù hợp về `Accept` và đáp ứng các điều kiện cache khác |
+| `Cache-Control: max-age=300` | Allows treating the response as fresh for up to 300 seconds per freshness rules |
+| `Cache-Control: public` | Allows shared caches to store the response in appropriate cases, including some normally restricted responses |
+| `Cache-Control: private` | Shared caches must not store the response as a shared response; private caches may store per other rules |
+| `Cache-Control: no-store` | Caches must not store the response per directive |
+| `Cache-Control: no-cache` | May store, but must revalidate before reuse |
+| `Vary: Accept` | Only reuse response when request matches on `Accept` and satisfies other cache conditions |
 
-**`no-cache` không đồng nghĩa `no-store`.** Một response với `no-cache` vẫn có thể được lưu, nhưng cache phải xác thực lại trước khi sử dụng.
+**`no-cache` is not synonymous with `no-store`.** A response with `no-cache` can still be stored, yet the cache must revalidate before using it.
 
-## 9. `Vary` không phải hàng rào bảo mật cho dữ liệu riêng tư
+## 9. `Vary` Is Not a Security Barrier for Private Data
 
-Giả sử response phụ thuộc vào **tài khoản đang đăng nhập**, cookie hoặc token. Chỉ ghi:
+Suppose a response depends on the **logged-in account**, a cookie, or a token. Simply writing:
 
 ```http
 Vary: Cookie
 ```
 
-chưa đủ để đảm bảo rằng dữ liệu người dùng có thể được lưu an toàn trong **shared cache**. Các quy tắc cho request có `Authorization`, khả năng lưu response cá nhân hóa và cấu hình CDN cần được xem xét riêng.
+is not enough to guarantee user data can be stored safely in a **shared cache**. Rules for requests carrying `Authorization`, storability of personalized responses, and CDN configurations must be evaluated separately.
 
-Một response chứa dữ liệu nhạy cảm có thể cần chính sách như:
+A response containing sensitive data may need a policy like:
 
 ```http
 Cache-Control: private
 ```
 
-hoặc:
+or:
 
 ```http
 Cache-Control: no-store
 ```
 
-tùy mục đích và yêu cầu bảo vệ dữ liệu. Nếu cá nhân hóa dựa trên phiên, việc cache public sai có thể khiến dữ liệu của người này được phục vụ cho người khác; `Vary` không nên được dùng thay cho phân quyền, cơ chế bảo mật hay cấu hình shared cache đúng.
+depending on purpose and data protection requirements. If personalized by session, improper public caching can serve one person's data to another; `Vary` should not be used in place of authorization, security controls, or proper shared-cache configuration.
 
-### Ngôn ngữ được chọn từ cookie hay từ `Accept-Language`?
+### Is Language Selected from Cookie or `Accept-Language`?
 
-Nếu server dùng **cookie `locale=vi`** để chọn bản dịch, nhưng lại trả:
+If the server uses **cookie `locale=vi`** to pick a translation, yet returns:
 
 ```http
 Vary: Accept-Language
 ```
 
-thì cache vẫn có thể chọn sai vì **request header thực sự ảnh hưởng đến response là cookie**, chứ không phải `Accept-Language`. Cần thiết kế lại cache policy cho phù hợp: có thể tách URI theo ngôn ngữ, dùng cache riêng hoặc phương thức key được hỗ trợ chính thức của CDN.
+the cache can still pick wrongly because the **request header that actually influenced the response is Cookie**, not `Accept-Language`. You must redesign the cache policy properly: perhaps separate URIs per language, use private caching, or an officially supported CDN keying method.
 
-Nguyên tắc chung: **`Vary` cần phản ánh input thực tế tham gia lựa chọn response**. Nhưng điều đó **không có nghĩa** cứ liệt kê một header cá nhân hóa là response được phép dùng chung công khai.
+General principle: **`Vary` must reflect the actual inputs participating in response selection**. Yet that **does not mean** merely listing a personalized header makes a response safe for public sharing.
 
-## 10. `Vary: *`: trường hợp đặc biệt
+## 10. `Vary: *`: The Special Case
 
-Ngoài danh sách tên header, `Vary` có thể có dạng đặc biệt:
+Besides a list of header names, `Vary` can take a special form:
 
 ```http
 Vary: *
 ```
 
-`*` ở đây **không giống** wildcard trong `Accept: */*` hay `Accept-Encoding: *`.
+`*` here is **unlike** the wildcard in `Accept: */*` or `Accept-Encoding: *`.
 
-Ý nghĩa của `Vary: *`: những yếu tố đã ảnh hưởng đến lựa chọn biểu diễn **không thể được cache xác định đầy đủ bằng cách chỉ so sánh một danh sách request header được nêu**. Theo quy tắc cache HTTP, response lưu với `Vary: *` **luôn thất bại khi so khớp** để dùng lại cho một request mới.
+Meaning of `Vary: *`: the factors that affected representation selection **cannot be fully determined by a cache through merely comparing a listed set of request headers**. Under HTTP caching rules, a response stored with `Vary: *` **always fails matching** for reuse on a new request.
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 | --- | --- |
-| `Vary: Accept` | So sánh request header `Accept` |
-| `Vary: Accept, Accept-Language` | So sánh cả hai request header |
-| `Vary: *` | Không thể có request nào khớp `Vary` để dùng lại response đã lưu |
+| `Vary: Accept` | Compare `Accept` request header |
+| `Vary: Accept, Accept-Language` | Compare both request headers |
+| `Vary: *` | No request can match `Vary` to reuse the stored response |
 
-Vì thế, `Vary: *` làm giảm hoặc mất khả năng tái sử dụng response từ cache theo cơ chế bình thường. Nó **không phải lựa chọn tốt để "cache mọi biến thể"**. Nếu server muốn tối ưu CDN cho nhiều biến thể, cần xác định rõ request header/URI hoặc chiến lược cache key có thể quản lý, chứ không đặt `Vary: *` theo phản xạ.
+Therefore, `Vary: *` reduces or eliminates the ability to reuse responses from cache under normal mechanisms. It is **not a good option to "cache every variant."** If a server wants to optimize CDNs for multiple variants, explicitly identify manageable request headers/URIs or cache key strategies instead of reflexively setting `Vary: *`.
 
-Không được hiểu `Vary: *` là `Cache-Control: no-store`: hai trường có **ngữ nghĩa khác nhau**. Một bên nói về khả năng khớp khi dùng lại, một bên nói về lưu trữ.
+Do not interpret `Vary: *` as `Cache-Control: no-store`: the two fields have **different semantics**. One speaks about matching capability upon reuse, the other speaks about storage.
 
-## 11. `ETag`, `304 Not Modified` và xác thực lại từng biến thể
+## 11. `ETag`, `304 Not Modified`, and Revalidating Per Variant
 
-`Vary` cũng quan trọng khi response **đã hết hạn freshness** và cache muốn xác thực lại (*revalidation*) với origin.
+`Vary` also matters when a response **has expired past freshness** and the cache wants to perform *revalidation* with origin.
 
-Giả sử origin có hai bản:
+Suppose origin has two versions:
 
 - JSON, strong `ETag: "lesson42-json-v7"`.
 - HTML, strong `ETag: "lesson42-html-v7"`.
 
-Server trả JSON:
+Server returns JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -501,7 +501,7 @@ ETag: "lesson42-json-v7"
 {"id":42,"title":"HTTP"}
 ```
 
-Sau khi response trở nên stale, cache có thể gửi **conditional request** cho biến thể JSON:
+After the response becomes stale, the cache can send a **conditional request** for the JSON variant:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -510,7 +510,7 @@ Accept: application/json
 If-None-Match: "lesson42-json-v7"
 ```
 
-Nếu biểu diễn JSON vẫn đáp ứng điều kiện `If-None-Match`, origin có thể trả:
+If the JSON representation still meets the `If-None-Match` condition, origin can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -519,73 +519,73 @@ Vary: Accept
 ETag: "lesson42-json-v7"
 ```
 
-Response `304` **không có body biểu diễn**. Cache kết hợp metadata thích hợp từ `304` với response đã lưu theo quy tắc HTTP, rồi có thể dùng lại body JSON còn hợp lệ. `Vary` vẫn quan trọng: xác thực biến thể JSON **không có nghĩa** cache được phép tự phục vụ body JSON cho request `Accept: text/html`.
+The `304` response **has no representation body**. The cache merges appropriate metadata from `304` with the stored response per HTTP rules, and can then reuse the still-valid JSON body. `Vary` remains crucial: revalidating the JSON variant **does not mean** the cache is allowed to serve the JSON body for an `Accept: text/html` request.
 
-### `ETag` khi body khác byte
+### `ETag` When Bodies Have Different Bytes
 
-JSON và HTML là hai representation có byte khác nhau; do đó **không nên dùng cùng strong ETag** cho cả hai biến thể đó. Tương tự, body JSON không nén và body JSON gzip thường cần strong validator phân biệt nếu representation data khác nhau.
+JSON and HTML are two representations with different bytes; hence **the same strong ETag should not be used** for both variants. Similarly, uncompressed JSON and gzip JSON bodies usually need distinct strong validators if representation data differs.
 
-Một **weak ETag** (ví dụ `W/"lesson42-v7"`) có ý nghĩa so sánh yếu và có thể phù hợp khi hai biểu diễn được coi là tương đương theo ngữ nghĩa. Nhưng weak validator không thay thế yêu cầu khớp `Vary`, và cách dùng còn tùy conditional/range requests.
+A **weak ETag** (e.g., `W/"lesson42-v7"`) has weak comparison semantics and can fit when two representations are considered semantically equivalent. Yet a weak validator does not replace the `Vary` matching requirement, and its usage depends on conditional/range requests.
 
-Đừng coi `ETag` là khóa chọn media type: **`ETag` xác thực một biểu diễn đã lưu**, còn **`Vary` xác định request nào có thể dùng lại biểu diễn đó**.
+Do not treat `ETag` as a media type selector key: **`ETag` validates a stored representation**, whereas **`Vary` determines which requests may reuse that representation**.
 
-## 12. `Vary` ở origin, reverse proxy và CDN
+## 12. `Vary` at Origin, Reverse Proxy, and CDN
 
-Trong kiến trúc nhiều tầng:
+In a multi-tier architecture:
 
 ```mermaid
 flowchart LR
     C[Client] --> B[Browser Cache]
-    B --> D[CDN hoặc Reverse Proxy]
+    B --> D[CDN or Reverse Proxy]
     D --> O[Origin Server]
     O --> D
     D --> B
     B --> C
 ```
 
-Mỗi tầng cache HTTP tuân thủ có thể lưu response và sử dụng `Vary` để so khớp. Tuy nhiên, CDN thực tế còn có **cache key/config riêng**, có thể chuẩn hóa hoặc bỏ qua một số header theo cấu hình; cần xác nhận hành vi cụ thể trên đường đi thực tế.
+Every compliant HTTP cache tier can store responses and use `Vary` for matching. However, real-world CDNs also have their own **cache key/config**, which may normalize or ignore certain headers by configuration; verify actual behavior on the real path.
 
-Ví dụ origin gửi:
+For example, origin sends:
 
 ```http
 Cache-Control: public, max-age=300
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Nhưng CDN được cấu hình chỉ key theo URL và cố tình không xét `Accept-Language`, nó có thể phục vụ nhầm ngôn ngữ. Khi phát hiện, cần kiểm tra:
+Yet if the CDN is configured to key solely by URL and deliberately ignores `Accept-Language`, it can serve the wrong language. When discovered, check:
 
-1. Origin **có phát `Vary` đúng** với những header nó dùng để chọn biến thể không?
-2. Proxy/CDN **có chuyển tiếp các request header** mà origin cần không?
-3. Cache policy ở từng tầng **có tôn trọng `Vary`** khi tái sử dụng không?
-4. Có cơ chế **biến đổi nội dung** (nén, dịch, chuẩn hóa) tại CDN không, và metadata sau biến đổi còn chính xác không?
-5. Các cơ chế cache key tùy chỉnh có làm tách đúng những biến thể mà ứng dụng thực sự trả không?
+1. Does origin **emit the right `Vary`** for headers it uses to pick variants?
+2. Does the proxy/CDN **forward the request headers** origin needs?
+3. Does the cache policy at each tier **respect `Vary`** upon reuse?
+4. Is there **content transformation** (compression, translation, normalization) at the CDN, and does metadata stay accurate afterward?
+5. Do custom cache key mechanisms cleanly separate the variants the application actually returns?
 
-Một reverse proxy có thể tự nén body. Nếu nó biến body JSON không nén thành gzip, metadata như `Content-Encoding`, `Content-Length`, `ETag` (nếu có) và `Vary` cần nhất quán với response thực tế cuối cùng đến client.
+A reverse proxy can compress bodies itself. If it turns an uncompressed JSON body into gzip, metadata like `Content-Encoding`, `Content-Length`, `ETag` (if present), and `Vary` must align with the actual final response reaching the client.
 
-**Cách kiểm thử đáng tin cậy** là quan sát cả origin và client qua proxy/CDN, thay vì chỉ đọc source code cấu hình origin.
+**The reliable way to test** is observing both origin and client through the proxy/CDN, rather than merely reading origin configuration source code.
 
-## 13. Các sai sót phổ biến
+## 13. Common Pitfalls
 
-| Sai sót | Hệ quả | Hướng sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Server trả JSON/HTML theo `Accept` nhưng thiếu `Vary: Accept` | Cache có thể trả sai media type | Khai báo `Vary: Accept` trên các response phụ thuộc header đó |
-| Server trả `vi`/`en` theo `Accept-Language` nhưng thiếu `Vary` | Người dùng nhận sai ngôn ngữ | Thêm `Vary: Accept-Language` hoặc dùng URI theo ngôn ngữ |
-| Chỉ thêm `Vary: Accept-Encoding` khi body có gzip | Biến thể không nén có thể được dùng lại sai | Khai báo nhất quán theo **tiêu chí lựa chọn** |
-| Ghi `Vary: application/json` | Sai cú pháp/ý nghĩa vì đây là giá trị media type | Ghi tên trường: `Vary: Accept` |
-| Thêm nhiều trường không ảnh hưởng đến response | Cache hit giảm, dữ liệu lưu phân mảnh | Chỉ kê request header thực sự ảnh hưởng lựa chọn |
-| Cho rằng `Vary` tự làm response cacheable | Bỏ qua `Cache-Control` và freshness | Tách riêng điều kiện lưu và điều kiện dùng lại |
-| Dùng `Vary: Cookie` để bảo vệ dữ liệu tài khoản trong shared cache | Nguy cơ rò rỉ dữ liệu nếu cache policy sai | Dùng chính sách riêng tư/no-store và cấu hình an toàn |
-| Dùng `Vary: *` để “nhận tất cả phiên bản” | Response không thể khớp lại để dùng cache | Dùng danh sách tên header phù hợp nếu có thể xác định |
-| Dùng cùng strong `ETag` cho body JSON và HTML khác byte | Xác thực biến thể sai ngữ nghĩa | Sử dụng strong validator phù hợp từng representation |
-| Cache trả bản `406` không phù hợp cho client khác | Request hợp lệ có thể nhận lỗi sai | Kiểm tra cacheability và `Vary` của response lỗi theo chính sách |
-| Chọn ngôn ngữ từ cookie nhưng chỉ `Vary: Accept-Language` | Cache so sánh sai input | Đồng bộ logic chọn biểu diễn và chính sách cache |
-| Chỉ kiểm tra `Age` để kết luận hit/miss | Có thể suy sai tình trạng cache | Đối chiếu log/tín hiệu cache và response cuối cùng |
+| Server returns JSON/HTML by `Accept` but omits `Vary: Accept` | Cache may return wrong media type | Declare `Vary: Accept` on responses depending on that header |
+| Server returns `vi`/`en` by `Accept-Language` but omits `Vary` | Users receive wrong language | Add `Vary: Accept-Language` or use language-scoped URIs |
+| Only adding `Vary: Accept-Encoding` when body has gzip | Uncompressed variant may be reused wrongly | Declare consistently based on **selection criteria** |
+| Writing `Vary: application/json` | Invalid syntax/meaning because that is a media type value | Write field name: `Vary: Accept` |
+| Adding many headers that do not affect the response | Cache hits drop, stored data fragments | Only list request headers that actually affect selection |
+| Assuming `Vary` makes a response cacheable by itself | Ignores `Cache-Control` and freshness | Separate storage conditions from reuse conditions |
+| Using `Vary: Cookie` to protect account data in a shared cache | Risk of data leakage if cache policy is wrong | Use private/no-store policies and safe configuration |
+| Using `Vary: *` to "cache all versions" | Responses can never match again for cache reuse | Use a list of appropriate header names if determinable |
+| Using the same strong `ETag` for byte-different JSON and HTML bodies | Semantically wrong variant validation | Use strong validators tailored to each representation |
+| Cache returns an inappropriate `406` to another client | Valid requests may get wrong errors | Check cacheability and `Vary` of error responses per policy |
+| Selecting language from cookie while only setting `Vary: Accept-Language` | Cache compares the wrong input | Align representation selection logic and cache policy |
+| Checking only `Age` to conclude hit/miss | Can misread cache status | Cross-check origin/proxy logs and final response |
 
-### Response lỗi có cần `Vary`?
+### Do Error Responses Need `Vary`?
 
-Giả sử server có JSON nhưng không có XML; request `Accept: application/xml` nhận `406 Not Acceptable`, còn `Accept: application/json` có thể nhận `200 OK`.
+Suppose a server has JSON but not XML; an `Accept: application/xml` request receives `406 Not Acceptable`, while `Accept: application/json` can receive `200 OK`.
 
-Nếu response lỗi **được lưu và dùng lại**, cache phải phân biệt hai tình huống đó. Khi lựa chọn response theo `Accept`, server cần xét `Vary: Accept` và chính sách cache phù hợp. Một lựa chọn đơn giản cho response lỗi tùy ứng dụng là:
+If error responses **are stored and reused**, the cache must distinguish those two situations. When selecting responses by `Accept`, the server needs to evaluate `Vary: Accept` and suitable cache policy. A simple option for error responses depending on the application is:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -596,15 +596,15 @@ Vary: Accept
 {"title":"Not Acceptable","status":406}
 ```
 
-`Cache-Control: no-store` trong ví dụ không phải yêu cầu bắt buộc cho tất cả response `406`; nó thể hiện chính sách không lưu response lỗi này.
+`Cache-Control: no-store` in the example is not a mandatory requirement for all `406` responses; it illustrates a policy not to store this error response.
 
-## 14. Quy trình đọc và kiểm thử thực tế
+## 14. Practical Reading and Testing Workflow
 
-### 14.1. Dùng `curl` quan sát biến thể
+### 14.1. Using `curl` to Observe Variants
 
-Các lệnh sau **giả định bạn đã tự triển khai** API ở `http://localhost:8080/lessons/42` có JSON/HTML và tiếng Việt/tiếng Anh. Không thể giả định có cache thực sự chỉ vì server chạy local; muốn kiểm tra cache hit/miss cần **bật cache của browser/reverse proxy/CDN hoặc một HTTP cache phù hợp**.
+The following commands **assume you deployed** an API at `http://localhost:8080/lessons/42` with JSON/HTML and Vietnamese/English. You cannot assume a real cache exists just because the server runs locally; to test cache hits/misses you must **enable browser/reverse proxy/CDN caching or a suitable HTTP cache**.
 
-Yêu cầu JSON:
+Request JSON:
 
 ```bash
 curl -i \
@@ -612,7 +612,7 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Yêu cầu HTML cùng URI:
+Request HTML at the same URI:
 
 ```bash
 curl -i \
@@ -620,7 +620,7 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Yêu cầu hai ngôn ngữ:
+Request two languages:
 
 ```bash
 curl -i \
@@ -634,7 +634,7 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Yêu cầu gzip rồi không nén:
+Request gzip then uncompressed:
 
 ```bash
 curl -i --compressed \
@@ -646,84 +646,84 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Tùy phiên bản và cấu hình, `curl` có thể tự thêm một số request header và tự giải nén body khi dùng `--compressed`. Kiểm tra request thực tế bằng `curl -v` khi cần phân biệt byte trên mạng với body đã xử lý.
+Depending on version and configuration, `curl` may automatically add some request headers and auto-decompress the body when using `--compressed`. Check actual requests with `curl -v` when you need to distinguish bytes on the wire from the processed body.
 
-### 14.2. Những thứ cần quan sát
+### 14.2. What to Observe
 
-| Nhóm | Cần xác minh |
+| Group | What to Verify |
 | --- | --- |
-| **Request** | URI, method, `Accept`, `Accept-Language`, `Accept-Encoding` thực sự gửi |
-| **Response status** | `200`, `304`, `406` hoặc status khác; có phù hợp hợp đồng không? |
-| **Representation metadata** | `Content-Type`, `Content-Language`, `Content-Encoding` có khớp body không? |
-| **Cache policy** | `Cache-Control`, `Expires` (nếu có) và khả năng lưu/dùng lại |
-| **`Vary`** | Có nêu những request header thực sự ảnh hưởng đến lựa chọn response không? |
-| **Validator** | `ETag`, `Last-Modified` (nếu có), có xử lý xác thực lại biến thể đúng không? |
-| **Cache observation** | Log origin/proxy, response `Age` hoặc header chẩn đoán cache riêng của CDN khi có |
-| **Body** | Có đúng media type, ngôn ngữ và cách mã hóa client chấp nhận? |
+| **Request** | URI, method, `Accept`, `Accept-Language`, `Accept-Encoding` actually sent |
+| **Response status** | `200`, `304`, `406`, or another status; does it fit the contract? |
+| **Representation metadata** | Do `Content-Type`, `Content-Language`, `Content-Encoding` match the body? |
+| **Cache policy** | `Cache-Control`, `Expires` (if any), and storability/reusability |
+| **`Vary`** | Does it list the request headers that actually influenced response selection? |
+| **Validator** | `ETag`, `Last-Modified` (if any); is per-variant revalidation handled properly? |
+| **Cache observation** | Origin/proxy logs, response `Age`, or CDN-specific cache diagnostic headers if present |
+| **Body** | Does it match the client-accepted media type, language, and encoding? |
 
-Một response có `Age` có thể cho biết sự liên quan đến cache, nhưng **`Age` riêng lẻ không chứng minh đầy đủ mọi quyết định hit/miss**. Một số CDN có header chẩn đoán riêng; nếu không có, so sánh log của origin với số request đến cache.
+A response with `Age` can suggest cache involvement, yet **`Age` alone does not prove every hit/miss decision**. Some CDNs provide dedicated diagnostic headers; if not, compare origin logs against requests reaching the cache.
 
-### 14.3. Bảng ca kiểm thử
+### 14.3. Test Case Matrix
 
-Giả sử server chọn biến thể theo `Accept`, `Accept-Language` và `Accept-Encoding`, mỗi chiều có hai lựa chọn, và response được cache khi policy cho phép:
+Suppose the server selects variants by `Accept`, `Accept-Language`, and `Accept-Encoding`, with two choices per dimension, and responses are cached when policy permits:
 
-| Ca | Request thay đổi | Điều cần xác nhận |
+| Case | Request Change | What to Confirm |
 | --- | --- | --- |
-| T1 | Gửi lại request JSON/`vi`/gzip giống hệt | Nếu response còn mới, cache **có thể** phục vụ response đã lưu |
-| T2 | JSON → HTML, giữ ngôn ngữ và coding | Không dùng nhầm JSON đã lưu cho HTML |
-| T3 | `vi` → `en`, giữ media type và coding | Không dùng nhầm tiếng Việt đã lưu cho tiếng Anh |
-| T4 | `gzip` → `identity` | Không dùng nhầm body gzip cho client yêu cầu không nén |
-| T5 | Thiếu `Accept` | Server chọn default theo hợp đồng và cache so khớp đúng trường vắng mặt |
-| T6 | `Accept` có `q=0` loại một media type | Không dùng nhầm biểu diễn bị từ chối trong lựa chọn response |
-| T7 | Response `Cache-Control: no-store` | Không tái sử dụng như response được lưu, dù `Vary` khớp |
-| T8 | Response stale với `ETag` | Conditional request và `304` diễn ra cho đúng biến thể |
-| T9 | Server chọn ngôn ngữ theo cookie | Shared cache không được rò rỉ phản hồi giữa tài khoản/phiên |
-| T10 | Response có `Vary: *` | Cache không so khớp thành công để dùng lại response đó |
+| T1 | Resend identical JSON/`vi`/gzip request | If fresh, cache **may** serve the stored response |
+| T2 | JSON → HTML, keeping language and coding | Stored JSON is not mistakenly used for HTML |
+| T3 | `vi` → `en`, keeping media type and coding | Stored Vietnamese is not mistakenly used for English |
+| T4 | `gzip` → `identity` | Gzip body is not mistakenly used for client requesting uncompressed |
+| T5 | Omit `Accept` | Server picks default per contract and cache matches absent field properly |
+| T6 | `Accept` has `q=0` excluding a media type | Excluded representation is not mistakenly used in response selection |
+| T7 | Response `Cache-Control: no-store` | Not reused as a stored response, even if `Vary` matches |
+| T8 | Stale response with `ETag` | Conditional request and `304` occur for the right variant |
+| T9 | Server picks language by cookie | Shared cache must not leak responses across accounts/sessions |
+| T10 | Response has `Vary: *` | Cache does not match successfully to reuse that response |
 
-Để phân biệt **cache miss vì `Vary`** với **cache miss vì response stale, không cacheable hoặc bị chính sách khác chặn**, cần ghi nhận trạng thái cache và request/response gốc.
+To distinguish a **cache miss due to `Vary`** from a **cache miss due to stale, uncacheable, or policy-blocked response**, record cache state alongside original requests/responses.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Server trả JSON và HTML theo `Accept` cùng URI. Nếu cache chỉ key theo URI, lỗi gì có thể xảy ra? Header nào giúp cache phân biệt?
+**Question 1.** Server returns JSON and HTML by `Accept` at the same URI. If the cache keys solely by URI, what bug can occur? Which header helps the cache distinguish?
 
-**Câu 2.** `Vary: Accept-Language` chứa tên của request header hay chứa danh sách `vi`, `en`?
+**Question 2.** Does `Vary: Accept-Language` contain the request header name or a list `vi`, `en`?
 
-**Câu 3.** Hai request đều có `GET /lessons/42` nhưng `Accept-Encoding` lần lượt là `gzip` và `identity`. Vì sao cache không được gửi tùy ý cùng byte body cho cả hai?
+**Question 3.** Two requests both have `GET /lessons/42`, with `Accept-Encoding` set to `gzip` and `identity` respectively. Why can't the cache arbitrarily send the same body bytes to both?
 
-**Câu 4.** Cache đã lưu JSON với `Vary: Accept`. Một request có `Accept: text/html` tới cùng URI. Cache phải kiểm tra điều gì trước khi dùng lại bản JSON?
+**Question 4.** A cache stored JSON with `Vary: Accept`. A request with `Accept: text/html` arrives at the same URI. What must the cache check before reusing the JSON version?
 
-**Câu 5.** Server trả `Cache-Control: no-store` và `Vary: Accept`. Cache có được lưu response để tái sử dụng không? Vì sao?
+**Question 5.** Server returns `Cache-Control: no-store` and `Vary: Accept`. Can the cache store the response for reuse? Why?
 
-**Câu 6.** `Vary: *` có nghĩa “chấp nhận mọi media type” không? Cache có thể dùng lại response khi so khớp `Vary` đó không?
+**Question 6.** Does `Vary: *` mean "accepts all media types"? Can a cache reuse a response upon matching that `Vary`?
 
-**Câu 7.** Origin đổi cách chọn ngôn ngữ từ `Accept-Language` sang cookie, nhưng vẫn chỉ trả `Vary: Accept-Language`. Vấn đề gì có thể xảy ra?
+**Question 7.** Origin switches language selection from `Accept-Language` to a cookie, yet still only returns `Vary: Accept-Language`. What problem can happen?
 
-**Câu 8.** Khi body JSON và HTML có byte khác nhau, dùng một strong `ETag` giống nhau có phù hợp không? `ETag` khác `Vary` ở điểm nào?
+**Question 8.** When JSON and HTML bodies have different bytes, is using the same strong `ETag` appropriate? How does `ETag` differ from `Vary`?
 
-**Câu 9.** Vì sao thêm `Vary: User-Agent` cho một response hoàn toàn không phụ thuộc `User-Agent` có thể làm cache kém hiệu quả?
+**Question 9.** Why can adding `Vary: User-Agent` to a response that does not depend on `User-Agent` make caching inefficient?
 
-**Câu 10.** Một lần gọi trả `200` từ origin và lần gọi sau trả `200` từ cache. Cần kiểm tra thêm gì để kết luận cache đang chọn đúng biến thể?
+**Question 10.** One call returns `200` from origin and the next returns `200` from cache. What else must be checked to conclude the cache is selecting the right variant?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Cache có thể phục vụ JSON cho client muốn HTML hoặc ngược lại. `Vary: Accept` giúp phân biệt những request liên quan đến lựa chọn biểu diễn.
-2. `Vary` chứa **tên header `Accept-Language`**; giá trị `vi`, `en` thuộc request tương ứng.
-3. Gzip và identity có byte body khác nhau; client chỉ nhận identity có thể không giải nén được gzip. `Vary: Accept-Encoding` cho cache biết phải so khớp sở thích/coding.
-4. Đọc `Vary` của **response đã lưu** và so sánh `Accept` giữa request tạo response đó với request mới; khác nhau nên không dùng bản JSON này.
-5. Không. `no-store` cấm lưu theo chính sách cache; `Vary` chỉ quy định điều kiện khớp khi có response đã lưu.
-6. Không. `Vary: *` biểu thị không thể dựa vào danh sách tên header cụ thể để so khớp; response đã lưu luôn không khớp cho yêu cầu dùng lại.
-7. Cache có thể trả nhầm bản dịch hoặc nội dung cá nhân hóa vì nó so sánh sai input; cần sửa chính sách cache, có thể dùng URI tường minh và kiểm soát shared cache.
-8. Không nên dùng chung strong ETag cho biểu diễn khác byte. `ETag` là validator, `Vary` quyết định request có được dùng lại biểu diễn đã lưu hay không.
-9. Request `User-Agent` rất đa dạng, dễ làm cache phân mảnh nhiều biến thể không cần thiết.
-10. Kiểm tra status, request header thực tế, `Vary`, freshness/`Cache-Control`, metadata/body và log hoặc tín hiệu cache hit/miss đáng tin cậy.
+1. The cache can serve JSON to a client wanting HTML or vice versa. `Vary: Accept` helps distinguish requests involved in representation selection.
+2. `Vary` contains the **header name `Accept-Language`**; values `vi`, `en` belong to the respective request.
+3. Gzip and identity have different body bytes; a client only accepting identity may fail to decompress gzip. `Vary: Accept-Encoding` tells caches to match preferences/codings.
+4. Read `Vary` of the **stored response** and compare `Accept` between the request that created it and the new request; they differ, so do not use this JSON version.
+5. No. `no-store` forbids storage per cache policy; `Vary` only defines matching conditions when a stored response exists.
+6. No. `Vary: *` denotes that matching cannot rely on a specific list of header names; the stored response always fails matching for reuse.
+7. Cache may return the wrong translation or personalized content because it compares the wrong input; fix cache policy, possibly using explicit URIs and controlling shared caches.
+8. Do not share strong ETags across byte-different representations. `ETag` is a validator; `Vary` decides which requests may reuse a stored representation.
+9. `User-Agent` strings vary widely, easily fragmenting the cache into many unnecessary variants.
+10. Check status, actual request headers, `Vary`, freshness/`Cache-Control`, metadata/body, and reliable cache hit/miss logs or signals.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`Vary` là response header** liệt kê **tên request header** đã ảnh hưởng đến lựa chọn biểu diễn hoặc mô tả điều kiện lựa chọn mà cache cần xét.
-- **Khóa sơ cấp** thường xét **method + URI đích**; **`Vary` bổ sung điều kiện so khớp** giữa request gốc của response đã lưu với request hiện tại.
-- Server thương lượng theo `Accept`, `Accept-Language`, `Accept-Encoding` thì phải khai báo `Vary` phù hợp để tránh cache trả nhầm định dạng, ngôn ngữ hoặc content coding.
-- **`Vary: *` không phải wildcard chấp nhận mọi định dạng**; nó khiến response đã lưu không thể khớp để dùng lại theo quy tắc thông thường.
-- **`Vary` không thay `Cache-Control`**: freshness, quyền lưu/dùng lại, dữ liệu riêng tư và xác thực lại bằng `ETag` là các trách nhiệm riêng.
-- Với CDN, reverse proxy hoặc cache của trình duyệt, cần kiểm tra **header thực sự được truyền qua từng tầng** và body cuối cùng đến client.
+- **`Vary` is a response header** listing **request header names** that influenced representation selection or describing selection conditions caches must check.
+- **Primary key** usually checks **method + target URI**; **`Vary` adds matching conditions** between the stored response's original request and the current request.
+- A server negotiating by `Accept`, `Accept-Language`, or `Accept-Encoding` must declare an appropriate `Vary` to keep caches from returning the wrong format, language, or content coding.
+- **`Vary: *` is not a wildcard accepting every format**; it prevents stored responses from matching for reuse under normal rules.
+- **`Vary` does not replace `Cache-Control`**: freshness, storability/reusability, private data, and `ETag` revalidation are separate responsibilities.
+- With CDNs, reverse proxies, or browser caches, check **headers actually passed across each tier** and the final body reaching the client.
 
-Khi đọc một hành trình HTTP, hãy liên kết **URI/method → request header thương lượng → quyết định chọn biểu diễn → response `Content-*` → `Vary` → cache policy → tái sử dụng hoặc revalidate**. Nhìn đủ các bước giúp bạn giải thích và sửa lỗi cache theo đúng ngữ nghĩa của hệ thống client–server.
+When reading an HTTP journey, connect **URI/method → negotiation request headers → representation selection decision → response `Content-*` → `Vary` → cache policy → reuse or revalidation**. Seeing the full chain helps you explain and fix cache bugs with accurate client–server system semantics.

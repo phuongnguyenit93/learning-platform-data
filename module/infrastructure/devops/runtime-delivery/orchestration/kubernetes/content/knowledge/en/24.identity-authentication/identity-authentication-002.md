@@ -1,126 +1,126 @@
-# Luồng xác thực, phân quyền và admission khi gửi yêu cầu API
+# Authentication, Authorization, and Admission Flow in API Requests
 
-## 1. Một lệnh `kubectl` đi qua những cổng kiểm soát nào?
+## 1. Which Control Gates Does a `kubectl` Command Pass Through?
 
-Giả sử một lập trình viên đã kết nối được tới Kubernetes cluster bằng kubeconfig và chạy:
+Suppose a developer has connected to a Kubernetes cluster with a kubeconfig and runs:
 
 ```bash
 kubectl --context LAB_CONTEXT -n orders get pods
 ```
 
-Hoặc một container chạy trong cluster dùng ServiceAccount token để gọi Kubernetes API:
+Or a container running inside the cluster uses a ServiceAccount token to call the Kubernetes API:
 
 ```text
 GET /api/v1/namespaces/orders/pods
 Authorization: Bearer <token>
 ```
 
-Yêu cầu không được gửi trực tiếp tới etcd hay kubelet để tự lấy dữ liệu. Nó đến **kube-apiserver**, cổng điều khiển Kubernetes API. Trước khi kết quả được trả về hoặc một tài nguyên được tạo/sửa, API server cần trả lời các câu hỏi khác nhau:
+The request is not sent directly to etcd or kubelet to fetch data on its own. It goes to **kube-apiserver**, the control gate of the Kubernetes API. Before returning results or creating/modifying a resource, the API server must answer distinct questions:
 
-1. **Xác thực (authentication):** bên gửi yêu cầu là ai? Chứng chỉ, bearer token hay cơ chế xác thực nào hợp lệ?
-2. **Phân quyền (authorization):** danh tính vừa được xác thực có được thực hiện hành động này trên resource, namespace, subresource cụ thể không?
-3. **Admission:** với những thao tác có liên quan, object hoặc yêu cầu sau khi được phân quyền có đáp ứng chính sách tạo/sửa/xóa hay không, và có cần áp dụng mặc định/đột biến có kiểm soát không?
-4. **Kiểm tra tính hợp lệ và xử lý nghiệp vụ API:** request có đúng schema/quy tắc API, có conflict hay không; nếu là thao tác ghi thì trạng thái được lưu và các controller tiếp tục hòa giải.
+1. **Authentication:** who is sending the request? Is the certificate, bearer token, or authentication mechanism valid?
+2. **Authorization:** is the authenticated identity allowed to perform this action on that specific resource, namespace, or subresource?
+3. **Admission:** for relevant operations, does the authorized object or request comply with creation/modification/deletion policies, and do controlled defaults/mutations need to be applied?
+4. **Validation and API business handling:** does the request match API schemas/rules without conflicts; if it is a write operation, state is persisted and controllers continue reconciliation.
 
-Ba bước **authentication**, **authorization** và **admission** giải quyết ba vấn đề khác nhau. Một bearer token hợp lệ không có nghĩa được xem Secret; được RBAC cho phép tạo Pod không có nghĩa được tạo Pod privileged; và Pod được admission chấp thuận không có nghĩa ứng dụng đã Ready hay Service có endpoint.
+These three steps—**authentication**, **authorization**, and **admission**—solve three different problems. A valid bearer token does not mean permission to view Secrets; being allowed by RBAC to create Pods does not mean permission to create privileged Pods; and a Pod approved by admission does not mean the application is Ready or a Service has endpoints.
 
-Bài thuộc chương **Danh tính và xác thực** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mục tiêu tổng thể là hiểu Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling, đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+This lesson belongs to the **Identity and Authentication** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The overall goal is to understand Kubernetes from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling, while practicing deploying, updating, monitoring, and troubleshooting workloads according to **desired state** and **safe operation** principles.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn giải đúng chuỗi xử lý từ kết nối TLS, **authentication → authorization → admission**, cho tới API validation, persistence hoặc kết quả trả về.
-- Phân biệt danh tính người dùng, group, ServiceAccount, kubeconfig context, client certificate và bearer/OIDC token.
-- Viết và đọc Role, ClusterRole, RoleBinding, ClusterRoleBinding theo nguyên tắc **quyền tối thiểu**.
-- Giải thích tại sao `pods/log`, `pods/exec`, `secrets` và `pods` cần quyền khác nhau, và vì sao HTTP method không luôn trùng RBAC verb.
-- Phân biệt Mutating Admission, Validating Admission, Pod Security Admission, ResourceQuota, LimitRange và admission webhook/policy.
-- Phân tích các lỗi `401`, `403`, lỗi validation, webhook timeout và sự cố RBAC mà không nhầm chúng với lỗi workload.
-- Thực hành ServiceAccount chỉ được **liệt kê Pod**, bị từ chối **liệt kê Secret**, và một Pod privileged bị **admission từ chối** trong namespace lab.
+- Correctly interpret the processing chain from TLS connection, **authentication → authorization → admission**, to API validation, persistence, or returned results.
+- Distinguish user identities, groups, ServiceAccounts, kubeconfig contexts, client certificates, and bearer/OIDC tokens.
+- Write and read Roles, ClusterRoles, RoleBindings, and ClusterRoleBindings following the **least privilege** principle.
+- Explain why `pods/log`, `pods/exec`, `secrets`, and `pods` require separate permissions, and why HTTP methods do not always map one-to-one to RBAC verbs.
+- Distinguish Mutating Admission, Validating Admission, Pod Security Admission, ResourceQuota, LimitRange, and admission webhooks/policies.
+- Analyze `401`, `403`, validation errors, webhook timeouts, and RBAC incidents without confusing them with workload failures.
+- Practice a ServiceAccount permitted only to **list Pods**, denied **listing Secrets**, and a privileged Pod **rejected by admission** in a lab namespace.
 
-## 2. Sơ đồ xử lý yêu cầu trong kube-apiserver
+## 2. Request Processing Diagram in kube-apiserver
 
-### 2.1. Chuỗi logic chính
+### 2.1. Core Logical Flow
 
 ```mermaid
 flowchart TD
-    C["kubectl / ứng dụng / controller"] --> TLS{"Kết nối HTTPS/TLS và request hợp lệ ở mức giao thức?"}
-    TLS -->|Không| TF["TLS/transport error; có thể chưa tới HTTP API"]
-    TLS -->|Có| A{"Authentication: yêu cầu gắn với danh tính nào?"}
-    A -->|Không xác thực được và không có anonymous access phù hợp| R401["HTTP 401 hoặc phản hồi tùy cơ chế"]
-    A -->|Có danh tính / anonymous được cấu hình| Z{"Authorization: được phép verb/resource/scope?"}
-    Z -->|Không| R403["HTTP 403 Forbidden"]
-    Z -->|Có| M{"Thao tác cần admission?"}
-    M -->|Thường không: GET/LIST/WATCH| READ["API read / watch và xử lý phản hồi"]
-    M -->|Có: ví dụ CREATE/UPDATE| MUT["Mutating admission, defaulting liên quan"]
+    C["kubectl / application / controller"] --> TLS{"HTTPS/TLS connection and request valid at protocol level?"}
+    TLS -->|No| TF["TLS/transport error; may not have reached HTTP API"]
+    TLS -->|Yes| A{"Authentication: which identity is attached to the request?"}
+    A -->|Cannot authenticate and no suitable anonymous access| R401["HTTP 401 or mechanism-specific response"]
+    A -->|Identity found / anonymous configured| Z{"Authorization: is verb/resource/scope permitted?"}
+    Z -->|No| R403["HTTP 403 Forbidden"]
+    Z -->|Yes| M{"Does the operation require admission?"}
+    M -->|Usually no: GET/LIST/WATCH| READ["API read / watch and handle response"]
+    M -->|Yes: e.g. CREATE/UPDATE| MUT["Mutating admission, relevant defaulting"]
     MUT --> VAL["Validating admission: policy/webhook"]
-    VAL --> V{"Validation, conflict, quota và quy tắc API hợp lệ?"}
-    V -->|Không| ERR["4xx hoặc lỗi tương ứng; không commit object"]
-    V -->|Có| STORE["Xử lý API và lưu trạng thái khi cần"]
-    STORE --> RECON["Controller reconciliation bất đồng bộ"]
+    VAL --> V{"Validation, conflict, quota, and API rules valid?"}
+    V -->|No| ERR["4xx or corresponding error; object not committed"]
+    V -->|Yes| STORE["Process API and persist state when needed"]
+    STORE --> RECON["Asynchronous controller reconciliation"]
 ```
 
-Sơ đồ là **mô hình giảng dạy**, không mô tả chính xác mọi hàm nội bộ của kube-apiserver. Các bước giải mã, kiểm tra cấu trúc request, defaulting, chuyển version, validation và admission có tương tác/điểm chạy chi tiết theo loại API; không nên dùng thứ tự đơn giản này để khẳng định tất cả validation chỉ diễn ra *sau* validating admission. Điều quan trọng là **authorization không thể bị admission thay thế**, và admission không được coi là bộ lọc chung cho các API read.
+This diagram is a **teaching model**; it does not depict every internal function of kube-apiserver. Decoding, request structure checks, defaulting, version conversion, validation, and admission have detailed interactions and execution points depending on API type; do not use this simplified order to claim that all validation occurs only *after* validating admission. What matters is that **authorization cannot be replaced by admission**, and admission must not be treated as a general filter for read APIs.
 
-### 2.2. Ba câu hỏi khác nhau
+### 2.2. Three Distinct Questions
 
-| Tầng | Câu hỏi chính | Dữ liệu đầu vào | Kết quả |
+| Layer | Core Question | Inputs | Output |
 | --- | --- | --- | --- |
-| **Authentication** | “Ai gọi?” | Client certificate, bearer token, external identity integration, API server settings | `username`, `uid`, `groups`, `extra` hoặc lỗi |
-| **Authorization** | “Được làm gì, ở đâu?” | Danh tính + verb, API group, resource/subresource, namespace/name hoặc non-resource URL | Allow, deny/no-opinion theo cấu hình authorizers |
-| **Admission** | “Một yêu cầu đã được phép có đáp ứng chính sách đối tượng không?” | Operation, resource, object cũ/mới, userInfo, namespace, policy/webhook | Mutate, allow hoặc reject |
+| **Authentication** | "Who is calling?" | Client certificate, bearer token, external identity integration, API server settings | `username`, `uid`, `groups`, `extra`, or error |
+| **Authorization** | "What can they do, and where?" | Identity + verb, API group, resource/subresource, namespace/name, or non-resource URL | Allow, deny/no-opinion per configured authorizers |
+| **Admission** | "Does an already-authorized request satisfy object policies?" | Operation, resource, old/new object, userInfo, namespace, policy/webhook | Mutate, allow, or reject |
 
-Không được viết quy trình bảo mật theo kiểu “xác thực xong là gọi API được”. Một danh tính hợp lệ chỉ cho API server biết ai đang yêu cầu; **quyền được quyết định ở bước tiếp theo**.
+Never design security workflows as "once authenticated, any API call works." A valid identity only tells the API server who is making the request; **permissions are decided in the next step**.
 
-### 2.3. API ghi không đồng nghĩa workload phục vụ ngay
+### 2.3. A Write API Call Does Not Mean the Workload Is Immediately Serving
 
-Khi yêu cầu tạo Deployment được cho phép và resource được lưu, **Deployment controller**, ReplicaSet controller, scheduler, kubelet và các thành phần khác còn phải hòa giải trạng thái mong muốn. Vì thế:
+When a Deployment creation request is permitted and the resource is persisted, the **Deployment controller**, ReplicaSet controller, scheduler, kubelet, and other components still have to reconcile the desired state. Therefore:
 
-- `kubectl apply` thành công **không bảo đảm** Pod đã Running/Ready.
-- Admission chấp thuận Pod **không bảo đảm** image có thể pull, PVC có thể mount hoặc scheduler có node phù hợp.
-- Một request tạo Service được phép **không chứng minh** EndpointSlice đã có backend Ready.
+- A successful `kubectl apply` **does not guarantee** Pods are Running/Ready.
+- Admission approving a Pod **does not guarantee** the image can be pulled, PVCs can be mounted, or the scheduler has a suitable node.
+- An allowed Service creation request **does not prove** EndpointSlices already have Ready backends.
 
-Đây là ranh giới quan trọng giữa **kiểm soát API control plane** và **vận hành workload**.
+This is a critical boundary between **control plane API governance** and **workload operations**.
 
-## 3. Authentication: danh tính đến từ đâu?
+## 3. Authentication: Where Does Identity Come From?
 
-### 3.1. Những cơ chế thường gặp
+### 3.1. Common Mechanisms
 
-| Cách xác thực | Danh tính thường gặp | Ưu điểm / giới hạn |
+| Authentication Method | Typical Identity | Strengths / Limitations |
 | --- | --- | --- |
-| **Client certificate (X.509)** | Subject CN thường làm username, O biểu diễn groups trong cơ chế mặc định tương ứng | Hỗ trợ mTLS client; quản lý vòng đời, CA, hạn chứng chỉ và thu hồi cần chặt chẽ |
-| **Bearer token** | ServiceAccount hoặc user từ hệ thống identity | Tiện cho API client; token là credential phải giữ bí mật |
-| **OIDC/JWT hoặc identity provider tích hợp** | User/group từ nhà cung cấp danh tính | Hữu ích cho SSO; mapping claims, issuer, audience, thời gian hiệu lực phải đúng |
-| **Authentication webhook/proxy** | UserInfo do hệ thống xác thực được tin cậy cung cấp | Linh hoạt nhưng cần bảo vệ proxy, header, trust boundary và khả dụng |
-| **ServiceAccount token** | `system:serviceaccount:<namespace>:<name>` | Danh tính workload trong cluster, nên dùng token có audience/thời hạn rõ |
-| **Anonymous (khi cấu hình cho phép)** | Thường `system:anonymous`, group `system:unauthenticated` | Không nên coi là đã xác thực; quyền phải rất hạn chế |
+| **Client certificate (X.509)** | Subject CN usually maps to username, O represents groups in standard mapping | Supports client mTLS; lifecycle, CA, expiry, and revocation require strict management |
+| **Bearer token** | ServiceAccount or user from an identity system | Convenient for API clients; token is a credential that must remain secret |
+| **OIDC/JWT or integrated identity provider** | User/group from the identity provider | Useful for SSO; claim mappings, issuer, audience, and validity window must match |
+| **Authentication webhook/proxy** | UserInfo supplied by a trusted auth system | Flexible, but requires securing proxy, headers, trust boundary, and availability |
+| **ServiceAccount token** | `system:serviceaccount:<namespace>:<name>` | Workload identity inside the cluster; should use tokens with explicit audience/expiration |
+| **Anonymous (when enabled by config)** | Typically `system:anonymous`, group `system:unauthenticated` | Should not be treated as authenticated; permissions must be severely restricted |
 
-Cluster không nhất thiết bật tất cả cơ chế trên. Tên issuer, claim mapping, chính sách certificate và anonymous access **phụ thuộc cấu hình kube-apiserver và bản phân phối**.
+A cluster does not necessarily enable all of the above. Issuer names, claim mappings, certificate policies, and anonymous access **depend on kube-apiserver configuration and distribution**.
 
-### 3.2. TLS server authentication không phải Kubernetes user authorization
+### 3.2. TLS Server Authentication Is Not Kubernetes User Authorization
 
-`kubectl` thường dùng HTTPS để kết nối API server. Client cần tin cậy server certificate qua CA hoặc trust configuration đúng. Nếu CA/SAN/hostname không khớp, **TLS handshake có thể thất bại trước khi authorization diễn ra**.
+`kubectl` typically uses HTTPS to connect to the API server. The client must trust the server certificate via a proper CA or trust configuration. If CA/SAN/hostname mismatches occur, the **TLS handshake can fail before authorization takes place**.
 
-Trong trường hợp dùng **client certificate**, chứng chỉ của client còn có thể cung cấp danh tính cho Kubernetes khi được API server tin cậy. Tuy nhiên:
+When using **client certificates**, the client's certificate can also supply identity to Kubernetes if trusted by the API server. However:
 
-- Kết nối HTTPS bảo vệ kênh không tự cấp quyền `list secrets`.
-- Một client certificate hợp lệ cũng cần authorization.
-- Không dùng `--insecure-skip-tls-verify` để “chữa RBAC”; cờ này bỏ kiểm tra danh tính server và mở đường cho tấn công trung gian.
+- An HTTPS connection protecting the channel does not automatically grant `list secrets`.
+- A valid client certificate also requires authorization.
+- Never use `--insecure-skip-tls-verify` to "fix RBAC"; that flag skips verifying server identity and opens the door to man-in-the-middle attacks.
 
-### 3.3. Kubeconfig: context, cluster và user entry
+### 3.3. Kubeconfig: Context, Cluster, and User Entry
 
-Kubeconfig thường liên kết:
+Kubeconfig typically links:
 
 ```text
 context name
   ├── cluster entry: API server URL + CA / TLS settings
   ├── user entry: client cert/token/exec credential plugin
-  └── namespace mặc định
+  └── default namespace
 ```
 
-Tên **`users[].name` trong kubeconfig là alias phía client**, không phải bằng chứng rằng API server sẽ thấy cùng username. Một `exec` credential plugin có thể lấy token từ identity provider; server nhận danh tính dựa vào credential đã được kiểm chứng, không dựa vào tên alias trong file.
+The **`users[].name` field in kubeconfig is a client-side alias**, not proof that the API server will see the same username. An `exec` credential plugin can fetch a token from an identity provider; the server derives identity from the verified credential, not from the alias in the file.
 
-Lệnh kiểm tra an toàn:
+Safe inspection commands:
 
 ```bash
 kubectl config get-contexts
@@ -128,11 +128,11 @@ kubectl config current-context
 kubectl config view --minify
 ```
 
-**Không dùng `kubectl config view --raw` rồi dán output vào ticket/chat**, vì kubeconfig có thể chứa bearer token, certificate/key hoặc đường dẫn credential nhạy cảm. Chỉ chia sẻ thông tin đã lọc, không in token/private key ra terminal/log.
+**Never run `kubectl config view --raw` and paste the output into tickets/chat**, because kubeconfig may contain bearer tokens, certificates/keys, or sensitive credential paths. Share only redacted info, and never print tokens/private keys to terminals/logs.
 
-### 3.4. ServiceAccount là API object; User người thường không phải
+### 3.4. ServiceAccount Is an API Object; Human Users Are Not
 
-ServiceAccount là tài nguyên Kubernetes **có namespace**:
+A ServiceAccount is a **namespaced** Kubernetes resource:
 
 ```yaml
 apiVersion: v1
@@ -142,76 +142,76 @@ metadata:
   namespace: reports
 ```
 
-Khi Pod có `serviceAccountName: report-reader`, token ServiceAccount hợp lệ có thể được dùng để gọi API server. Identity tương ứng thường có tên:
+When a Pod has `serviceAccountName: report-reader`, a valid ServiceAccount token can be used to call the API server. The corresponding identity typically has the name:
 
 ```text
 system:serviceaccount:reports:report-reader
 ```
 
-và nhóm như `system:serviceaccounts`, `system:serviceaccounts:reports`, `system:authenticated` trong các cấu hình phổ biến.
+and groups such as `system:serviceaccounts`, `system:serviceaccounts:reports`, `system:authenticated` in standard configurations.
 
-Ngược lại, Kubernetes **không có API resource `User` chung để tạo một con người như cách tạo ServiceAccount**. Người dùng thường được nhận diện qua client cert, OIDC hoặc external identity. **Tạo RoleBinding cho username chưa xác nhận được từ authenticator** có thể không mang lại quyền cho đúng người.
+Conversely, Kubernetes **does not have a general `User` API resource to create humans the way you create ServiceAccounts**. Users are typically identified via client certs, OIDC, or external identities. **Creating a RoleBinding for an unverified username from an authenticator** may fail to grant permissions to the right person.
 
-### 3.5. Projected ServiceAccount token và vòng đời credential
+### 3.5. Projected ServiceAccount Tokens and Credential Lifecycle
 
-Kubernetes hiện đại thường cung cấp **projected, bound ServiceAccount token** cho Pod có automount token được bật. Token có thể mang audience/expiration và được kubelet tự xoay vòng. Không nên mặc định tạo Secret token tồn tại vô thời hạn theo mô hình cũ.
+Modern Kubernetes typically provides **projected, bound ServiceAccount tokens** for Pods with token automounting enabled. Tokens can carry an audience/expiration and are automatically rotated by kubelet. You should avoid creating indefinite legacy Secret tokens by default.
 
-Một số ứng dụng **không cần gọi Kubernetes API**. Khi đó ưu tiên tắt automount:
+Some applications **do not need to call the Kubernetes API**. In those cases, prefer disabling automount:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-Nếu workload cần API access, cấp một ServiceAccount riêng với RBAC tối thiểu và audience/expiration phù hợp. Token là **bearer credential**: bên nào có token hợp lệ có thể dùng các quyền được gắn cho danh tính đó trong phạm vi token và các kiểm soát khác.
+If a workload needs API access, provision a dedicated ServiceAccount with minimal RBAC and appropriate audience/expiration. A token is a **bearer credential**: anyone possessing a valid token can exercise the permissions bound to that identity within the token's scope and other controls.
 
-Không in token vào logs, biến môi trường debug hoặc dùng token dài hạn lưu trong Git. Nếu bị lộ credential, thực hiện quy trình thu hồi/rotate theo identity provider hoặc ServiceAccount token lifecycle; không chỉ xóa file văn bản đã ghi token.
+Do not print tokens to logs, debug environment variables, or store long-lived tokens in Git. If a credential leaks, follow revocation/rotation procedures via the identity provider or ServiceAccount token lifecycle; do not merely delete a text file where the token was written.
 
-## 4. Authorization: sau khi biết danh tính, API server kiểm tra quyền gì?
+## 4. Authorization: Once Identity Is Known, What Does the API Server Check?
 
-### 4.1. Request attributes và RBAC verb
+### 4.1. Request Attributes and RBAC Verbs
 
-Kubernetes authorization xét những thuộc tính như:
+Kubernetes authorization evaluates attributes such as:
 
-- **User/groups:** danh tính do authentication tạo ra.
+- **User/groups:** identity produced by authentication.
 - **Verb:** `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, `deletecollection`, ...
-- **API group:** ví dụ `""` cho core API (Pod, Secret, Service), `apps` cho Deployment, `batch` cho Job.
+- **API group:** e.g., `""` for core API (Pod, Secret, Service), `apps` for Deployment, `batch` for Job.
 - **Resource/subresource:** `pods`, `pods/log`, `pods/exec`, `deployments/scale`...
-- **Namespace và resource name:** namespace của yêu cầu namespaced, tên object nếu có.
-- **Non-resource URL:** ví dụ đường `/healthz` trong những cơ chế authorization hỗ trợ.
+- **Namespace and resource name:** namespace of a namespaced request, object name if present.
+- **Non-resource URL:** e.g., `/healthz` in authorization mechanisms that support it.
 
-HTTP method và RBAC verb **không luôn trùng một-một**:
+HTTP methods and RBAC verbs **do not always map one-to-one**:
 
-| Request/API operation | RBAC verb/resource thường cần | Vì sao |
+| Request/API Operation | Typical RBAC Verb/Resource Required | Why |
 | --- | --- | --- |
-| `GET /api/v1/namespaces/demo/pods` | `list` trên `pods` | Đọc **collection** Pod |
-| `GET /api/v1/namespaces/demo/pods/api-123` | `get` trên `pods` | Đọc **một object** |
-| `kubectl get pods --watch` | `list`/`watch` tùy cách client thực hiện | Xem stream biến đổi |
-| `kubectl logs pod-name` | `get` trên `pods/log` | Log là **subresource** |
-| `kubectl exec ...` | Quyền trên `pods/exec`, thường `create` theo client/protocol | Exec là subresource nhạy cảm, khác đọc Pod |
-| `kubectl patch deployment ...` | `patch` trên `deployments` của group `apps` | Thay resource workload |
-| HPA cập nhật scale | Quyền tương ứng trên `.../scale` | Scale subresource riêng |
+| `GET /api/v1/namespaces/demo/pods` | `list` on `pods` | Reading a Pod **collection** |
+| `GET /api/v1/namespaces/demo/pods/api-123` | `get` on `pods` | Reading **a single object** |
+| `kubectl get pods --watch` | `list`/`watch` depending on client behavior | Watching change stream |
+| `kubectl logs pod-name` | `get` on `pods/log` | Log is a **subresource** |
+| `kubectl exec ...` | Permission on `pods/exec`, usually `create` per client/protocol | Exec is a sensitive subresource, distinct from reading Pods |
+| `kubectl patch deployment ...` | `patch` on `deployments` in `apps` group | Modifying a workload resource |
+| HPA updating scale | Corresponding permission on `.../scale` | Scale is a separate subresource |
 
-Quyền `get pods` **không mặc nhiên cho `get pods/log` hoặc `create pods/exec`**. Một người có thể xem Pod YAML mà không được chạy lệnh trong container hoặc đọc log chứa dữ liệu nhạy cảm.
+Permission for `get pods` **does not imply `get pods/log` or `create pods/exec`**. Someone may be able to view Pod YAML without running commands inside containers or reading logs containing sensitive data.
 
-### 4.2. Những authorizer nào có thể tồn tại?
+### 4.2. Which Authorizers Can Exist?
 
-Kubernetes có các cơ chế authorization như **RBAC**, **Node**, **ABAC** và **Webhook** tùy cấu hình. Trong phần lớn thực hành, chúng ta tập trung vào RBAC vì nó là cơ chế khai báo role/binding quen thuộc. Tuy nhiên quyết định cuối chịu ảnh hưởng **chuỗi authorizer được cấu hình**. Không mặc định “đã có RoleBinding thì chắc chắn mọi lớp authorizer ngoài RBAC đều cho qua”.
+Kubernetes supports authorization mechanisms such as **RBAC**, **Node**, **ABAC**, and **Webhook** depending on configuration. In most practice, we focus on RBAC because it is the familiar declarative role/binding mechanism. However, the final decision is governed by the **configured authorizer chain**. Never assume "having a RoleBinding guarantees every authorizer layer outside RBAC will allow it."
 
-RBAC là hệ thống **cấp quyền theo rule allow**. Không có một RBAC rule “deny” để ghi đè rule allow theo priority. Quyền của một danh tính có thể được cộng từ nhiều binding hợp lệ trong scope, nên **thêm một Role ít quyền không thu hồi quyền đã cấp từ binding khác**.
+RBAC is an **allow-rule** system. There is no RBAC "deny" rule to override an allow rule by priority. An identity's permissions can accumulate across multiple valid bindings in scope, so **adding a low-privilege Role does not revoke permissions already granted by another binding**.
 
-### 4.3. Phạm vi Role/Binding
+### 4.3. Role/Binding Scope
 
-| Resource | Phạm vi object | Tác dụng |
+| Resource | Object Scope | Effect |
 | --- | --- | --- |
-| **Role** | Namespaced | Tập rules cho tài nguyên trong một namespace |
-| **ClusterRole** | Cluster-scoped | Tập rules có thể dùng cluster-wide hoặc được bind trong một namespace |
-| **RoleBinding** | Namespaced | Cấp quyền Role hoặc ClusterRole **trong namespace của binding** đối với resource namespaced |
-| **ClusterRoleBinding** | Cluster-scoped | Cấp quyền ClusterRole ở phạm vi cluster thích hợp |
+| **Role** | Namespaced | Rules for resources inside a single namespace |
+| **ClusterRole** | Cluster-scoped | Rules usable cluster-wide or bound within a namespace |
+| **RoleBinding** | Namespaced | Grants a Role or ClusterRole **within the binding's namespace** for namespaced resources |
+| **ClusterRoleBinding** | Cluster-scoped | Grants a ClusterRole across appropriate cluster scope |
 
-**RoleBinding tới ClusterRole không đồng nghĩa ClusterRoleBinding.** Một RoleBinding nằm ở `reports` có thể dùng ClusterRole đọc Pod nhưng chỉ cấp quyền đọc Pod **trong namespace reports**, không phải mọi namespace.
+**A RoleBinding to a ClusterRole is not a ClusterRoleBinding.** A RoleBinding in `reports` can reference a ClusterRole that reads Pods, yet it only grants Pod read permissions **within namespace `reports`**, not across all namespaces.
 
-### 4.4. Ví dụ Role chỉ cho đọc Pod
+### 4.4. Example Role Allowing Only Pod Reads
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -225,9 +225,9 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Rule này **không cấp** `list secrets`, `get pods/log`, `create pods` hay quyền cấp cluster. Thêm `resources: ["*"]` hoặc `verbs: ["*"]` sẽ mở rộng quyền rất lớn, không phù hợp với nhu cầu đọc Pod đơn thuần.
+This rule **does not grant** `list secrets`, `get pods/log`, `create pods`, or cluster-level permissions. Adding `resources: ["*"]` or `verbs: ["*"]` expands privileges enormously and is inappropriate for simple Pod observation.
 
-Bind Role cho ServiceAccount cùng namespace:
+Bind the Role to a ServiceAccount in the same namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -245,17 +245,17 @@ roleRef:
   name: pod-observer
 ```
 
-`subjects` xác định danh tính nhận quyền; `roleRef` chỉ Role hoặc ClusterRole. Hãy luôn kiểm tra **namespace của RoleBinding**, **namespace của ServiceAccount subject** và **roleRef.kind/name**. Một RoleBinding không tự tạo ServiceAccount, và không tự chứng thực token của một user.
+`subjects` identifies who receives the permissions; `roleRef` points to the Role or ClusterRole. Always verify the **RoleBinding's namespace**, the **ServiceAccount subject's namespace**, and **roleRef.kind/name**. A RoleBinding neither creates a ServiceAccount nor authenticates a user's token.
 
-### 4.5. Vì sao `list secrets` là quyền nhạy cảm?
+### 4.5. Why Is `list secrets` Sensitive?
 
-Kubernetes Secret là API object chứa dữ liệu có thể là credential, certificate hoặc token. Dữ liệu `Secret.data` thường mã hóa base64 cho biểu diễn API, **không phải encryption của nội dung**. Người được quyền `get/list secrets` có thể đọc dữ liệu nhạy cảm trong namespace được cấp.
+A Kubernetes Secret is an API object containing data that may be credentials, certificates, or tokens. `Secret.data` is typically base64-encoded for API representation, **not encrypted content**. Anyone permitted to `get/list secrets` can read sensitive data within the granted namespace.
 
-Người có thể **tạo Pod** với quyền sử dụng một ServiceAccount hoặc mount một Secret ở cùng namespace trong cấu hình thông thường cũng có thể đạt được khả năng truy cập gián tiếp. Vì vậy chỉ rà soát `get secrets` **chưa đủ**; cần kiểm soát quyền tạo/sửa workload, RBAC, admission, namespace tenancy và chính sách sử dụng ServiceAccount.
+Someone permitted to **create Pods** with access to use a ServiceAccount or mount a Secret in the same namespace in standard setups can also achieve indirect access. Therefore, reviewing `get secrets` alone **is not enough**; you must control workload creation/modification rights, RBAC, admission, namespace tenancy, and ServiceAccount usage policies.
 
-## 5. Authorization có thể được kiểm tra thế nào?
+## 5. How Can Authorization Be Checked?
 
-### 5.1. `kubectl auth can-i` theo danh tính hiện tại
+### 5.1. `kubectl auth can-i` for the Current Identity
 
 ```bash
 kubectl config current-context
@@ -265,185 +265,185 @@ kubectl --context LAB_CONTEXT auth can-i create pods -n reports
 kubectl --context LAB_CONTEXT auth can-i get pods/log -n reports
 ```
 
-`LAB_CONTEXT` và `reports` ở đây là ví dụ, phải đổi đúng context/namespace. Các lệnh hỏi **quyền của credential trong kubeconfig hiện tại**, không hỏi tự động quyền của ServiceAccount `report-reader`.
+`LAB_CONTEXT` and `reports` are examples here and must be replaced with actual context/namespace values. These commands query the **permissions of the credential in the current kubeconfig**, not automatically those of ServiceAccount `report-reader`.
 
-Nếu kết quả `yes`, đó là quyết định authorization đối với hành động tương ứng tại thời điểm kiểm tra. Nó **không bảo đảm** admission sẽ cho phép object cụ thể được tạo, hoặc cluster đủ capacity để chạy Pod.
+If the result is `yes`, that is the authorization decision for that action at check time. It **does not guarantee** admission will allow a specific object to be created, or that the cluster has enough capacity to run the Pod.
 
-### 5.2. Không dùng `--as` nếu chưa có quyền impersonate
+### 5.2. Do Not Use `--as` Without Impersonate Permission
 
-Có thể gặp hướng dẫn:
+You may encounter instructions like:
 
 ```bash
 kubectl --context LAB_CONTEXT auth can-i list pods -n reports \
   --as=system:serviceaccount:reports:report-reader
 ```
 
-Lệnh này **chỉ nên dùng trong bối cảnh đã được cho phép kiểm thử impersonation**, bởi API server phải cho phép danh tính hiện tại **impersonate** chủ thể khác. Nếu thiếu quyền, nhận `Forbidden` là đúng; không được cấp `impersonate users/groups/serviceaccounts` diện rộng để làm bài lab. Việc giả lập user/groups không đúng cũng có thể dẫn đến kết luận sai.
+This command **should only be used in contexts authorized for impersonation testing**, because the API server must allow the current identity to **impersonate** another principal. Without that permission, receiving `Forbidden` is expected; never grant broad `impersonate users/groups/serviceaccounts` permissions just to run a lab. Impersonating inaccurate user/group values can also lead to false conclusions.
 
-Trong lab mục 9, thay vì impersonate, chúng ta dùng **Pod thật mang ServiceAccount riêng** để gửi request và quan sát HTTP status. Cách đó phản ánh danh tính thực tế của workload hơn.
+In Section 9's lab, rather than impersonating, we use a **real Pod carrying its own ServiceAccount** to send requests and observe HTTP statuses. That approach reflects actual workload identity more accurately.
 
-### 5.3. SubjectAccessReview không phải là quyền “tự cấp”
+### 5.3. SubjectAccessReview Is Not a "Self-Granting" Permission
 
-Kubernetes có các API đánh giá quyền như **SelfSubjectAccessReview** và **SubjectAccessReview**. `kubectl auth can-i` thường dựa vào API review tương ứng. Chủ thể không được tự đưa một `SubjectAccessReview` rồi làm API server cấp thêm quyền; đó là **câu hỏi đánh giá quyền**, không phải object thay đổi authorization.
+Kubernetes provides permission review APIs such as **SelfSubjectAccessReview** and **SubjectAccessReview**. `kubectl auth can-i` typically relies on the corresponding review API. A principal cannot submit a `SubjectAccessReview` to make the API server grant extra permissions; it is a **permission evaluation query**, not an object that alters authorization.
 
-Việc đánh giá quyền trên một resource/verb cụ thể cũng **không chứng minh** mọi admission policy hoặc data-plane policy cho phép thực hiện thao tác cuối cùng.
+Evaluating permission on a specific resource/verb also **does not prove** every admission policy or data-plane policy will permit the final operation.
 
-## 6. Admission: request đã được phép vẫn có thể bị chặn hoặc bị chỉnh
+## 6. Admission: Even Authorized Requests Can Be Blocked or Modified
 
-### 6.1. Mutating và validating admission
+### 6.1. Mutating and Validating Admission
 
-Admission là các cơ chế kiểm soát **object hoặc operation** sau khi request đã qua authorization. Một cách nhìn thực dụng:
+Admission comprises controls on **objects or operations** after a request passes authorization. A practical view:
 
-- **Mutating admission:** có thể thêm/cập nhật trường đối tượng trước khi lưu, ví dụ default resource request hoặc chèn thành phần theo policy/controller.
-- **Validating admission:** kiểm tra object và điều kiện tổ chức, cho phép hoặc từ chối, **không sửa object theo mục đích validating**.
+- **Mutating admission:** can add/update object fields before storage, e.g., defaulting resource requests or injecting components per policy/controller.
+- **Validating admission:** checks the object and organizational conditions, allowing or denying it, **without modifying the object as a validating step**.
 
-Ví dụ một Pod không khai báo resource requests có thể được **LimitRanger** mặc định hóa theo `LimitRange` trong namespace. Sau khi mutation xảy ra, validating admission có thể kiểm tra tổng requests theo `ResourceQuota`; một policy bảo mật có thể từ chối Pod privileged.
+For instance, a Pod without declared resource requests may be defaulted by **LimitRanger** according to a namespace `LimitRange`. After mutation occurs, validating admission can check total requests against `ResourceQuota`; a security policy can reject a privileged Pod.
 
-Trong hệ thống thực, mutating webhook có thể được gọi lại theo cơ chế `reinvocationPolicy` nếu cấu hình phù hợp; thứ tự và đối tượng đã default/mutate ở từng bước cần được hiểu theo tài liệu API/controller. Không nên giả định “Webhook A luôn chạy trước B theo thứ tự YAML” hoặc mọi mutation chỉ xảy ra đúng một lần.
+In real systems, mutating webhooks may be reinvoked per `reinvocationPolicy` if configured; exact ordering and defaulted/mutated objects at each step must be understood from API/controller documentation. Do not assume "Webhook A always runs before B in YAML order" or that every mutation happens only once.
 
-### 6.2. Những admission controller/policy đáng biết
+### 6.2. Key Admission Controllers and Policies to Know
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 | --- | --- | --- |
-| **Pod Security Admission (PSA)** | Áp các chuẩn bảo mật Pod theo namespace labels và cấu hình cluster | Từ chối Pod `privileged` trong namespace enforce `restricted` |
-| **LimitRange / LimitRanger** | Default hoặc giới hạn requests/limits của container/PVC tùy cấu hình | Thêm CPU request mặc định hoặc từ chối resources ngoài ngưỡng |
-| **ResourceQuota** | Giới hạn tổng lượng resource trong namespace | Từ chối tạo thêm Pod/PVC khi vượt quota |
-| **MutatingAdmissionWebhook** | Gọi dịch vụ webhook có thể mutate object | Thêm label hoặc cấu hình được tổ chức cho phép |
-| **ValidatingAdmissionWebhook** | Gọi webhook để chấp thuận/từ chối object | Kiểm tra registry image, label bắt buộc, naming policy |
-| **ValidatingAdmissionPolicy** | Dùng biểu thức CEL trong API Kubernetes khi được hỗ trợ/cấu hình | Kiểm tra quy tắc object mà không cần webhook riêng |
+| **Pod Security Admission (PSA)** | Enforces Pod security standards via namespace labels and cluster config | Rejects a `privileged` Pod in a namespace enforcing `restricted` |
+| **LimitRange / LimitRanger** | Defaults or bounds container/PVC requests/limits as configured | Adds default CPU requests or rejects out-of-range resources |
+| **ResourceQuota** | Caps total resource consumption in a namespace | Rejects creating more Pods/PVCs when exceeding quota |
+| **MutatingAdmissionWebhook** | Calls a webhook service that can mutate objects | Adds organization-approved labels or settings |
+| **ValidatingAdmissionWebhook** | Calls a webhook to approve/reject objects | Verifies image registries, mandatory labels, naming policies |
+| **ValidatingAdmissionPolicy** | Uses CEL expressions within the Kubernetes API when supported/configured | Validates object rules without a separate webhook server |
 
-Không phải cluster nào cũng kích hoạt/cài đúng những cơ chế nêu trên. Một resource namespace label có ý nghĩa PSA **chỉ khi Pod Security Admission của cluster thực sự thực thi**. Một YAML admission policy tồn tại cũng cần binding/parameter và trạng thái áp dụng đúng mới có hiệu lực.
+Not every cluster enables/installs all of the mechanisms above. A namespace PSA label has effect **only if the cluster's Pod Security Admission is actually enforcing**. An existing admission policy YAML also needs proper bindings/parameters and enforcement state to take effect.
 
-### 6.3. Admission không sửa lỗi “không có quyền”
+### 6.3. Admission Does Not Fix "No Permission" Errors
 
-Giả sử user `alice` **không có RBAC `create pods`**. Khi `alice` tạo một Pod hợp lệ hoặc không hợp lệ:
+Suppose user `alice` **does not have RBAC `create pods`**. When `alice` attempts to create a valid or invalid Pod:
 
-1. Authentication xác thực `alice` thành công.
-2. Authorization thấy `create pods` không được cho phép.
-3. API server trả `403 Forbidden` **trước khi Pod được đưa tới admission kiểm tra bảo mật**.
+1. Authentication verifies `alice` successfully.
+2. Authorization sees `create pods` is not permitted.
+3. The API server returns `403 Forbidden` **before the Pod ever reaches admission security checks**.
 
-Vì vậy, thêm annotation “admission approved” hoặc đổi Pod Security label **không cấp quyền RBAC**. Ngược lại, một user có quyền `create pods` vẫn bị PSA/webhook từ chối nếu object vi phạm policy.
+Thus, adding an "admission approved" annotation or changing Pod Security labels **does not grant RBAC permissions**. Conversely, a user with `create pods` permission will still be rejected by PSA/webhooks if the object violates policy.
 
-### 6.4. Admission thường không kiểm tra các yêu cầu GET/LIST/WATCH
+### 6.4. Admission Typically Does Not Inspect GET/LIST/WATCH Requests
 
-Admission thường can thiệp vào những operation làm thay đổi tài nguyên như `CREATE`, `UPDATE`, `DELETE`, và một số operation đặc biệt tùy plugin. **Không dùng admission webhook để coi như đã hạn chế mọi GET/LIST/WATCH.**
+Admission usually intercepts state-changing operations like `CREATE`, `UPDATE`, `DELETE`, and certain special operations depending on plugins. **Do not rely on admission webhooks as a general restriction for GET/LIST/WATCH.**
 
-Ví dụ:
+For example:
 
-- Muốn chặn một danh tính đọc Secret: thiết kế **authorization (RBAC/authorizer)** và các lớp bảo vệ dữ liệu.
-- Muốn hạn chế Pod được tạo có `privileged: true`: thiết kế **PSA/validating admission**.
-- Muốn API client chỉ truy cập endpoints ứng dụng qua HTTP với user role: cần **ứng dụng/API gateway authorization**, không phải Kubernetes API RBAC cho Pod.
+- To block an identity from reading Secrets: design **authorization (RBAC/authorizer)** and data-protection layers.
+- To prevent Pods from being created with `privileged: true`: design **PSA/validating admission**.
+- To restrict API clients to application HTTP endpoints by user role: use **application/API gateway authorization**, not Kubernetes API RBAC for Pods.
 
-### 6.5. Admission webhook và fail-open/fail-closed
+### 6.5. Admission Webhooks and Fail-Open vs. Fail-Closed
 
-Một validating/mutating webhook có thể có:
+A validating/mutating webhook may specify:
 
-- `clientConfig` chỉ định service/URL và CA tin cậy.
-- `rules`, `namespaceSelector`, `objectSelector`, `matchConditions` hoặc `matchPolicy` tùy version/cấu hình.
-- `timeoutSeconds` và `failurePolicy`.
-- `sideEffects` để API server biết xử lý `dryRun` có được hỗ trợ an toàn hay không.
+- `clientConfig` pointing to the service/URL and trusted CA.
+- `rules`, `namespaceSelector`, `objectSelector`, `matchConditions`, or `matchPolicy` depending on version/config.
+- `timeoutSeconds` and `failurePolicy`.
+- `sideEffects` so the API server knows whether `dryRun` is safely supported.
 
-**`failurePolicy: Fail`** thường khiến request phù hợp bị từ chối khi webhook gặp lỗi gọi hoặc timeout; **`Ignore`** có thể cho request tiếp tục qua webhook lỗi, nhưng không có nghĩa các lớp RBAC/admission/validation khác tự động bị bỏ qua. Cả hai có trade-off **availability vs policy enforcement**; không đổi từ Fail sang Ignore trên production chỉ để “API chạy lại” khi chưa đánh giá rủi ro.
+**`failurePolicy: Fail`** generally causes matching requests to be rejected if the webhook fails or times out; **`Ignore`** can allow requests past a failing webhook, though other RBAC/admission/validation layers are not automatically skipped. Both involve an **availability vs. policy enforcement** trade-off; never switch from Fail to Ignore in production just to "get the API working again" without assessing risk.
 
-## 7. Đọc lỗi đúng tầng: 401, 403, 422 và những tình huống khác
+## 7. Reading Errors at the Right Layer: 401, 403, 422, and Others
 
-### 7.1. Tại sao cùng `403` có thể là hai nguyên nhân khác nhau?
+### 7.1. Why Can the Same `403` Have Two Completely Different Causes?
 
-Ví dụ thứ nhất, `403` do RBAC:
+First example, `403` from RBAC:
 
 ```text
 User "system:serviceaccount:orders:report-reader"
 cannot list resource "secrets" in API group "" in namespace "orders"
 ```
 
-Ví dụ thứ hai, `403` do Pod Security Admission:
+Second example, `403` from Pod Security Admission:
 
 ```text
 pods "unsafe" is forbidden: violates PodSecurity "restricted": ...
 ```
 
-Cả hai đều là “Forbidden”, nhưng cách sửa khác hoàn toàn:
+Both are "Forbidden", yet the fixes are completely different:
 
-- RBAC: rà soát danh tính, Role/RoleBinding/authorizer. Nếu mục tiêu nghiệp vụ không cần đọc Secret, **không cấp thêm quyền**; lỗi đó là kết quả bảo mật đúng.
-- PSA: sửa securityContext, volume type, capabilities, privilege settings của Pod cho phù hợp policy. **Không nới rộng RoleBinding để chữa lỗi PSA**.
+- RBAC: review identity, Role/RoleBinding/authorizer. If business logic does not require reading Secrets, **do not grant more permissions**; that error is the intended security outcome.
+- PSA: fix the Pod's securityContext, volume types, capabilities, and privilege settings to satisfy policy. **Do not broaden RoleBindings to fix PSA errors**.
 
-Một validating webhook hoặc quota cũng có thể tạo thông báo `Forbidden`. **Đọc nguyên văn `Status.message`, reason, resource/operation, Events và audit** thay vì xử lý dựa vào status code duy nhất.
+A validating webhook or quota can also produce a `Forbidden` message. **Read the exact `Status.message`, reason, resource/operation, Events, and audit logs** rather than acting on the status code alone.
 
-### 7.2. Bảng phân loại triệu chứng
+### 7.2. Symptom Classification Table
 
-| Biểu hiện | Tầng nên kiểm tra trước | Gợi ý điều tra |
+| Symptom | Layer to Check First | Investigation Hints |
 | --- | --- | --- |
 | TLS `certificate signed by unknown authority` / SAN mismatch | Transport/TLS | CA/server hostname, kubeconfig, API endpoint |
-| `401 Unauthorized` | Authentication | Token hết hạn, audience/issuer sai, client cert không được tin cậy |
+| `401 Unauthorized` | Authentication | Expired token, wrong audience/issuer, untrusted client cert |
 | `403 ... cannot list ... secrets` | Authorization | RBAC/authorizer, user/groups, namespace, verb/resource |
-| `403 ... violates PodSecurity` | Admission | Namespace PSA labels, Pod securityContext, volume/capability |
-| `403 ... exceeded quota` | Admission/ResourceQuota | Quota namespace, usage, yêu cầu tài nguyên |
+| `403 ... violates PodSecurity` | Admission | Namespace PSA labels, Pod securityContext, volumes/capabilities |
+| `403 ... exceeded quota` | Admission/ResourceQuota | Namespace quota, usage, resource requests |
 | `failed calling webhook` | Admission infrastructure | Webhook service, CA, timeout, failurePolicy, availability |
-| `400 BadRequest` | Request parsing/protocol/validation | Cú pháp, field/value, API version |
-| `422 Invalid / Unprocessable Entity` | API object validation | Trường bắt buộc, immutable fields, field constraints |
+| `400 BadRequest` | Request parsing/protocol/validation | Syntax, field/value, API version |
+| `422 Invalid / Unprocessable Entity` | API object validation | Required fields, immutable fields, field constraints |
 | `409 Conflict` | API concurrency/ownership | resourceVersion, optimistic concurrency, apply conflicts |
-| `429 Too Many Requests` | API flow control/quotas tùy ngữ cảnh | Client burst, APF, retry/backoff |
-| `404 NotFound` | API/resource path/scope | Namespace, name, API group/resource chưa tồn tại |
-| `kubectl apply` thành công, Pod Pending | Controller/scheduler/kubelet | Requests, taints, PVC, image, scheduling events |
+| `429 Too Many Requests` | API flow control/quotas depending on context | Client burst, APF, retry/backoff |
+| `404 NotFound` | API/resource path/scope | Namespace, name, non-existent API group/resource |
+| `kubectl apply` succeeded, Pod Pending | Controller/scheduler/kubelet | Requests, taints, PVC, image, scheduling events |
 
-**Lưu ý về 401/403:** khi API server cho phép anonymous authentication, request không có credential có thể được gắn danh tính `system:anonymous` và **bị từ chối ở authorization bằng 403**, thay vì nhận 401 ngay từ authentication. Phản hồi thực tế phụ thuộc cấu hình; không suy luận tuyệt đối chỉ từ mã lỗi.
+**Note on 401/403:** when the API server enables anonymous authentication, unauthenticated requests without credentials may be assigned identity `system:anonymous` and **denied at authorization with 403**, rather than receiving 401 right at authentication. Actual responses depend on configuration; never infer exclusively from the status code.
 
-### 7.3. Một yêu cầu có thể bị từ chối dù user đã đăng nhập SSO
+### 7.3. A Request Can Be Rejected Even After User SSO Login
 
-Đăng nhập thành công vào identity provider chỉ chứng minh hệ thống bên ngoài đã xác thực credential. Kube-apiserver còn phải:
+Successfully logging into an identity provider only proves the external system authenticated the credentials. Kube-apiserver must still:
 
-1. Tin cậy token thông qua issuer, signature, audience, expiration và claim mapping.
-2. Nhận đúng `username/groups` mà RBAC đang tham chiếu.
-3. Có RoleBinding/ClusterRoleBinding/authorizer cho phép verb/resource.
-4. Có admission policy chấp nhận object nếu là thao tác ghi.
+1. Trust the token via issuer, signature, audience, expiration, and claim mappings.
+2. Derive the exact `username/groups` referenced by RBAC.
+3. Have a RoleBinding/ClusterRoleBinding/authorizer permitting the verb/resource.
+4. Have admission policies accepting the object if it is a write operation.
 
-SSO có thể hoàn toàn khỏe nhưng kubeconfig dùng token hết hạn hoặc group claim khác mong đợi. Không sửa admission để giải quyết sự cố token mapping.
+SSO can be completely healthy while kubeconfig uses an expired token or an unexpected group claim. Do not alter admission to resolve a token-mapping issue.
 
-## 8. Ví dụ xuyên suốt: một danh tính gọi hai resource và thử tạo Pod
+## 8. End-to-End Example: One Identity Calling Two Resources and Attempting Pod Creation
 
-Giả sử ServiceAccount `system:serviceaccount:reports:report-reader` được Role `get/list/watch pods` trong namespace `reports`. Kết quả kỳ vọng:
+Suppose ServiceAccount `system:serviceaccount:reports:report-reader` has a Role for `get/list/watch pods` in namespace `reports`. Expected outcomes:
 
-| API request | Authentication | Authorization | Admission | Kỳ vọng |
+| API Request | Authentication | Authorization | Admission | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/namespaces/reports/pods` | Token hợp lệ → nhận diện ServiceAccount | `list pods` được phép | GET không đi qua admission thông thường | **200 OK**, list Pod |
-| `GET /api/v1/namespaces/reports/secrets` | Cùng token | `list secrets` không được cấp | Chưa tới admission | **403 Forbidden** |
-| `POST /api/v1/namespaces/reports/pods` | Cùng token | `create pods` không được cấp | Chưa tới admission | **403 Forbidden** |
-| User khác có `create pods`, tạo Pod privileged trong namespace PSA restricted | Xác thực thành công | `create pods` được phép | PSA phát hiện vi phạm | **Bị từ chối**, thường 403 |
-| User có `get pods` nhưng backend container chưa Ready | Xác thực thành công | Đọc Pod được phép | Không liên quan | **200 OK** vẫn có thể thấy Pod Pending |
+| `GET /api/v1/namespaces/reports/pods` | Valid token → ServiceAccount identified | `list pods` permitted | GET bypasses normal admission | **200 OK**, Pod list |
+| `GET /api/v1/namespaces/reports/secrets` | Same token | `list secrets` not granted | Does not reach admission | **403 Forbidden** |
+| `POST /api/v1/namespaces/reports/pods` | Same token | `create pods` not granted | Does not reach admission | **403 Forbidden** |
+| Another user with `create pods` creates a privileged Pod in a PSA restricted namespace | Authentication succeeds | `create pods` permitted | PSA detects violation | **Rejected**, typically 403 |
+| User has `get pods`, but backend container is not Ready | Authentication succeeds | Reading Pod permitted | Unrelated | **200 OK**, still shows Pod Pending |
 
-Không thể từ một RoleBinding suy ra trạng thái thực tế của mọi request nếu danh tính còn được cấp quyền qua binding/authorizer khác. Trong **namespace lab cô lập**, chúng ta tạo ServiceAccount mới và Role hẹp để làm thử nghiệm có kiểm soát.
+You cannot deduce the true state of all requests from a single RoleBinding if the identity also holds permissions via other bindings/authorizers. In an **isolated lab namespace**, we create a fresh ServiceAccount and narrow Role to conduct a controlled experiment.
 
-### 8.1. Hình dung ba hàng rào
+### 8.1. Visualizing the Three Barriers
 
 ```mermaid
 flowchart LR
-    U["Credential / token"] --> I{"Ai?"}
-    I -->|ServiceAccount| A{"Được verb/resource?"}
-    A -->|list pods| OK["Đọc Pod"]
-    A -->|list secrets: không có quyền| DENY["403 RBAC"]
-    A -->|create pods: có quyền với user khác| V{"Object hợp policy?"}
-    V -->|Pod privileged trong restricted namespace| PS["403 Pod Security Admission"]
-    V -->|Hợp lệ| P["Lưu Pod, scheduler/kubelet xử lý tiếp"]
+    U["Credential / token"] --> I{"Who?"}
+    I -->|ServiceAccount| A{"Verb/resource permitted?"}
+    A -->|list pods| OK["Read Pods"]
+    A -->|list secrets: unauthorized| DENY["403 RBAC"]
+    A -->|create pods: authorized for another user| V{"Object meets policy?"}
+    V -->|Privileged Pod in restricted namespace| PS["403 Pod Security Admission"]
+    V -->|Valid| P["Persist Pod, scheduler/kubelet handle next"]
 ```
 
-Một công cụ thực hành tốt phải có cả **positive test** (đọc Pod thành công) và **negative test** (đọc Secret không thành công, Pod privileged bị admission chặn). Nếu chỉ kiểm tra request được phép, bạn chưa chứng minh chính sách đã từ chối những yêu cầu cần bị từ chối.
+A good verification practice includes both **positive tests** (reading Pods succeeds) and **negative tests** (reading Secrets fails, privileged Pods are blocked by admission). Checking only permitted requests fails to prove that policies reject what should be rejected.
 
-## 9. Lab: ServiceAccount read-only + RBAC + Pod Security Admission
+## 9. Lab: Read-Only ServiceAccount + RBAC + Pod Security Admission
 
-### 9.1. Giới hạn và điều kiện bắt buộc
+### 9.1. Scope and Mandatory Conditions
 
-Lab tạo **namespace riêng `auth-flow-lab`** với Pod Security Admission mức `restricted`, một ServiceAccount chỉ được `get/list/watch pods`, RoleBinding tương ứng và **một Pod client Python**:
+The lab creates a **dedicated namespace `auth-flow-lab`** with Pod Security Admission at `restricted` level, a ServiceAccount permitted only to `get/list/watch pods`, a corresponding RoleBinding, and **a Python client Pod**:
 
-- Pod dùng **projected ServiceAccount token thực sự**; Python chỉ đọc token trong memory, gửi qua HTTPS với CA của cluster và **không ghi/in token**.
-- Pod gọi API `list pods` trong namespace lab, kỳ vọng **HTTP 200**.
-- Cùng Pod gọi `list secrets` trong namespace lab, kỳ vọng **HTTP 403** vì ServiceAccount không có quyền đó.
-- Người dùng có quyền `create pods` có thể thử **server-side dry-run** với một manifest Pod privileged, kỳ vọng admission `restricted` từ chối mà **không tạo Pod thật**.
+- The Pod uses a **real projected ServiceAccount token**; Python reads the token only in memory, sends it over HTTPS using the cluster CA, and **never writes/prints the token**.
+- The Pod calls the `list pods` API in the lab namespace, expecting **HTTP 200**.
+- The same Pod calls `list secrets` in the lab namespace, expecting **HTTP 403** because the ServiceAccount lacks that permission.
+- A user with `create pods` permission can test a **server-side dry-run** with a privileged Pod manifest, expecting `restricted` admission to reject it **without creating an actual Pod**.
 
-Chỉ chạy trên **kind/minikube hoặc cluster lab đã được phê duyệt**. Không tạo ClusterRoleBinding, không bật `cluster-admin`, không đọc Secret từ production, không in token và không sửa configuration của kube-apiserver, RBAC/PSA/webhook toàn cluster.
+Run only on **kind/minikube or an approved lab cluster**. Do not create ClusterRoleBindings, do not enable `cluster-admin`, do not read production Secrets, do not print tokens, and do not edit cluster-wide kube-apiserver, RBAC/PSA/webhook configurations.
 
-**Điều kiện kết quả:** authn/authz test có ý nghĩa khi API server, Kubernetes DNS/Service và CA mount hoạt động, không có policy khác cấp quyền rộng cho ServiceAccount mới. Admission test có ý nghĩa khi **Pod Security Admission đang thực thi `enforce: restricted`** và danh tính chạy `kubectl` có quyền tạo Pod trong namespace lab. Nếu thiếu một trong các điều kiện đó, ghi nhận giới hạn thay vì nới policy để ép kết quả.
+**Validity conditions:** the authn/authz test is meaningful when the API server, Kubernetes DNS/Service, and CA mount work, and no other policy grants broad permissions to new ServiceAccounts. The admission test is meaningful when **Pod Security Admission is enforcing `enforce: restricted`** and the identity running `kubectl` has permission to create Pods in the lab namespace. If any condition is missing, document the limitation instead of loosening policies to force results.
 
-### 9.2. Preflight context và RBAC
+### 9.2. Context and RBAC Preflight
 
 ```bash
 kubectl config get-contexts
@@ -457,13 +457,13 @@ kubectl --context LAB_CONTEXT auth can-i create rolebindings -n auth-flow-lab
 kubectl --context LAB_CONTEXT auth can-i create pods -n auth-flow-lab
 ```
 
-Thay `LAB_CONTEXT` bằng context thật sau khi xác minh. Nếu namespace đã tồn tại và được nhóm khác sử dụng, **không ghi đè hoặc xóa namespace**; chọn tên khác và thay nhất quán trong manifest, Python code, URL và lệnh.
+Replace `LAB_CONTEXT` with your verified real context. If the namespace already exists and is used by another team, **do not overwrite or delete it**; choose another name and replace it consistently across manifests, Python code, URLs, and commands.
 
-Nếu `auth can-i` trả `no`, dừng bước đòi quyền đó hoặc nhờ môi trường lab được chuẩn bị đúng scope. **Không cấp quyền impersonate hoặc cluster-admin** chỉ để hoàn tất bài học.
+If `auth can-i` returns `no`, stop at the step requiring that permission or ask for a properly scoped lab environment. **Never grant impersonate or cluster-admin** just to finish the lesson.
 
-### 9.3. Manifest lab: Namespace, ServiceAccount, Role/RoleBinding và Pod
+### 9.3. Lab Manifest: Namespace, ServiceAccount, Role/RoleBinding, and Pod
 
-Lưu nội dung sau thành `identity-api-lab.yaml`:
+Save the following as `identity-api-lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -571,19 +571,19 @@ spec:
           drop: ["ALL"]
 ```
 
-**Giải thích các quyết định bảo mật:**
+**Security decisions explained:**
 
-- Role chỉ cho `get/list/watch pods` trong namespace `auth-flow-lab`; nó **không** có `list secrets` và không cấp quyền cluster-wide.
-- ServiceAccount đặt `automountServiceAccountToken: false` **theo mặc định tại ServiceAccount**, nhưng Pod kiểm thử **chủ động override thành `true`** vì Pod này có nhiệm vụ gọi Kubernetes API. Pod khác dùng cùng ServiceAccount nếu không override sẽ không tự mount token.
-- Projected token/CA được Kubernetes cung cấp theo cơ chế ServiceAccount volume mặc định của Pod, nếu cluster cấu hình hỗ trợ. Python không in hoặc lưu token ra file log; token được dùng trong request header trên kết nối HTTPS **xác minh CA**.
-- Đoạn mã chỉ gửi **GET** tới hai collections trong namespace lab. Nó **không đọc response body**, không lấy dữ liệu Secret và không gửi request ghi object.
-- Pod chạy non-root, `readOnlyRootFilesystem`, seccomp RuntimeDefault, drop capabilities, tắt privilege escalation, không dùng hostNetwork/hostPath hoặc privileged. Pod Security `restricted` có thể chấp nhận cấu hình nếu cluster không áp thêm chính sách riêng.
-- Image `python:3.12-alpine` chỉ dùng vì standard library có sẵn `ssl` và `urllib`; ở production nên pin image digest, scan vulnerabilities và dùng image được registry của tổ chức phê duyệt.
-- Lệnh `time.sleep(1800)` giữ Pod đủ lâu để đọc logs. **Không chứa secret trong command/args**: token chỉ được đọc lúc chạy, vì thế không xuất hiện sẵn trong Pod spec.
+- The Role only grants `get/list/watch pods` in `auth-flow-lab`; it **does not** include `list secrets` or cluster-wide permissions.
+- The ServiceAccount sets `automountServiceAccountToken: false` **as the ServiceAccount default**, while the test Pod **explicitly overrides it to `true`** because this Pod's job is calling the Kubernetes API. Other Pods using the same ServiceAccount without overriding will not auto-mount tokens.
+- Projected token/CA are supplied by Kubernetes via the Pod's default ServiceAccount volume mechanism if supported by cluster config. Python neither prints nor writes the token to logs; it uses the token in the request header over an HTTPS connection **verifying the CA**.
+- The code only sends **GET** to two collections in the lab namespace. It **does not read response bodies**, retrieve Secret data, or send write requests.
+- The Pod runs non-root, `readOnlyRootFilesystem`, seccomp RuntimeDefault, dropped capabilities, no privilege escalation, and no hostNetwork/hostPath/privileged flags. Pod Security `restricted` should accept this configuration unless additional custom cluster policies apply.
+- `python:3.12-alpine` is used only because the standard library includes `ssl` and `urllib`; in production, pin image digests, scan for vulnerabilities, and use images approved by your organization's registry.
+- `time.sleep(1800)` keeps the Pod alive long enough to read logs. **No secrets are placed in command/args**: the token is read only at runtime, so it never appears in the Pod spec.
 
-Nếu namespace có NetworkPolicy default-deny egress, Python có thể không tới `kubernetes.default.svc` hoặc DNS resolver; khi đó lỗi transport không chứng minh authentication sai. Phải xem policy và đường mạng theo đúng scope.
+If the namespace has a default-deny egress NetworkPolicy, Python might not reach `kubernetes.default.svc` or DNS resolvers; in that case, a transport error does not prove authentication failed. Inspect policies and network paths within scope first.
 
-### 9.4. Apply và đọc danh tính/rules đã tạo
+### 9.4. Apply and Inspect Created Identities and Rules
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f identity-api-lab.yaml
@@ -597,16 +597,16 @@ kubectl --context LAB_CONTEXT -n auth-flow-lab \
   wait --for=condition=Ready pod/api-auth-probe --timeout=180s
 ```
 
-Kỳ vọng Pod `api-auth-probe` Running/Ready sau khi image tải và Python bắt đầu. Nếu Pod Pending hoặc lỗi PodSecurity, xem `describe pod`/Events và registry/runtime policy trước. Không bật privileged hoặc sửa PSA để làm Pod chạy.
+Expect Pod `api-auth-probe` to become Running/Ready after the image pulls and Python starts. If the Pod is Pending or fails PodSecurity, inspect `describe pod`/Events and registry/runtime policies first. Do not enable privileged mode or alter PSA to make the Pod run.
 
-### 9.5. Xem kết quả authentication + authorization
+### 9.5. Check Authentication + Authorization Results
 
 ```bash
 kubectl --context LAB_CONTEXT -n auth-flow-lab \
   logs pod/api-auth-probe -c client --tail=30
 ```
 
-Output kỳ vọng trong cluster lab không có quyền rộng bất thường:
+Expected output in a lab cluster without unexpectedly broad permissions:
 
 ```text
 GET pods: HTTP 200
@@ -614,15 +614,15 @@ GET secrets: HTTP 403
 No token, response body, or Secret data printed.
 ```
 
-Phân tích:
+Analysis:
 
-1. **GET pods: 200:** TLS/CA và bearer credential đã đủ để API server xác thực danh tính, authorization cho `list pods` được cấp trong namespace lab.
-2. **GET secrets: 403:** cùng credential nhưng Role không cho `list secrets`. Hệ thống **đang từ chối đúng như ý định**.
-3. Hai request là **GET**, không phải tình huống admission kiểm tra Pod được tạo. Khác biệt nằm ở **resource/verb** mà authorization xét.
+1. **GET pods: 200:** TLS/CA and bearer credential sufficed for the API server to authenticate the identity, and authorization for `list pods` was granted in the lab namespace.
+2. **GET secrets: 403:** same credential, yet the Role does not permit `list secrets`. The system is **denying as intended**.
+3. Both requests are **GET**, not a Pod creation case hitting admission. The difference lies in the **resource/verb** evaluated by authorization.
 
-Nếu `GET pods` trả `403`, cần kiểm tra Role/Binding/ServiceAccount token và policy bổ sung. Nếu `GET secrets` trả `200`, **không in response body**; phải điều tra ngay binding/authorizer khác đang cấp quyền bất ngờ cho ServiceAccount, vì nó vượt phạm vi dự kiến của lab.
+If `GET pods` returns `403`, inspect the Role/Binding/ServiceAccount token and extra policies. If `GET secrets` returns `200`, **do not print the response body**; immediately investigate other bindings/authorizers granting unexpected access to the ServiceAccount, as that exceeds the intended lab scope.
 
-### 9.6. Tự đối chiếu quyền của kubeconfig và quyền ServiceAccount
+### 9.6. Compare Kubeconfig Permissions vs. ServiceAccount Permissions
 
 ```bash
 kubectl --context LAB_CONTEXT auth can-i list pods -n auth-flow-lab
@@ -633,13 +633,13 @@ kubectl --context LAB_CONTEXT -n auth-flow-lab get rolebinding \
   allow-pod-observer-read-pods -o yaml
 ```
 
-Hai lệnh `auth can-i` ở đây kiểm tra **người đang dùng kubectl**, nên hoàn toàn có thể hiển thị `yes` khi Python trong Pod bị từ chối `list secrets`. Đây là **hai danh tính khác nhau**, không phải mâu thuẫn.
+The two `auth can-i` commands here check the **person running kubectl**, so they may easily return `yes` while Python inside the Pod is denied `list secrets`. These are **two different identities**, not a contradiction.
 
-Không dùng `kubectl create token pod-observer` rồi in token ra màn hình để “kiểm chứng” trong lab; Pod đã có projected token và gửi request an toàn.
+Do not run `kubectl create token pod-observer` and print the token to the screen to "verify" during the lab; the Pod already has a projected token and sends requests safely.
 
-### 9.7. Admission: server-side dry-run một Pod `privileged` bị cấm
+### 9.7. Admission: Server-Side Dry-Run of a Forbidden `privileged` Pod
 
-Tạo file local `psa-denied-pod.yaml` **chỉ để dry-run**, không apply tạo Pod thật:
+Create a local file `psa-denied-pod.yaml` **strictly for dry-run**, without applying a real Pod:
 
 ```yaml
 apiVersion: v1
@@ -672,7 +672,7 @@ spec:
           drop: ["ALL"]
 ```
 
-Lệnh kiểm tra:
+Verification commands:
 
 ```bash
 kubectl --context LAB_CONTEXT auth can-i create pods -n auth-flow-lab
@@ -680,19 +680,19 @@ kubectl --context LAB_CONTEXT create --dry-run=server -f psa-denied-pod.yaml
 kubectl --context LAB_CONTEXT -n auth-flow-lab get pod psa-denied-example
 ```
 
-**Chỉ chạy đúng lệnh có `--dry-run=server`.** Kỳ vọng khi Pod Security Admission `enforce=restricted` được bật và người dùng được phép `create pods`:
+**Run strictly with `--dry-run=server`.** Expected when Pod Security Admission `enforce=restricted` is active and the user has `create pods` permission:
 
 ```text
 Error from server (Forbidden): ... violates PodSecurity "restricted" ...
 ```
 
-Thông báo chi tiết thay đổi theo Kubernetes version và chính sách. Dòng cuối `get pod psa-denied-example` phải cho thấy **không có Pod nào được tạo bởi phép thử**. Dry-run được API server xử lý và vẫn qua validation/admission phù hợp, nhưng không commit object. Một số webhook có `sideEffects` không tương thích dry-run có thể gây lỗi riêng; khi đó phải điều tra webhook config, không tự đổi `failurePolicy`.
+Exact message details vary by Kubernetes version and policy. The final `get pod psa-denied-example` must confirm **no Pod was created by the test**. Dry-run is processed by the API server and passes through appropriate validation/admission without committing the object. Some webhooks with `sideEffects` incompatible with dry-run may raise a separate error; in that case inspect the webhook config rather than changing `failurePolicy`.
 
-Nếu lệnh `auth can-i create pods` trả `no`, một `403` lúc thử Pod là **authorization từ chối trước**, không chứng minh PSA đang thực thi. Nếu PSA không bật hoặc cấu hình khác, kết quả admission có thể không như kỳ vọng; **không chuyển sang tạo Pod privileged thật để kiểm tra**.
+If `auth can-i create pods` returns `no`, a `403` when testing the Pod is **authorization denying earlier**, not proof that PSA is enforcing. If PSA is not enabled or is configured differently, admission results may differ from expectations; **do not switch to creating a real privileged Pod to test**.
 
-### 9.8. Dọn dẹp có kiểm soát
+### 9.8. Controlled Cleanup
 
-Namespace `auth-flow-lab` chứa ServiceAccount, Role, RoleBinding và Pod do lab tạo. Chỉ xóa namespace nếu **chính bạn đã tạo namespace riêng này** và không có resource của người khác:
+Namespace `auth-flow-lab` contains the ServiceAccount, Role, RoleBinding, and Pod created by the lab. Delete the namespace only if **you created this dedicated namespace yourself** and it holds no one else's resources:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace auth-flow-lab
@@ -703,27 +703,27 @@ kubectl --context LAB_CONTEXT \
   wait --for=delete namespace/auth-flow-lab --timeout=180s
 ```
 
-Nếu namespace được chia sẻ, **không xóa Namespace**. Chỉ xóa chính xác Pod `api-auth-probe`, RoleBinding `allow-pod-observer-read-pods`, Role `read-pods-only` và ServiceAccount `pod-observer` mà bạn sở hữu, sau khi xác minh owner.
+If the namespace is shared, **do not delete the Namespace**. Delete only Pod `api-auth-probe`, RoleBinding `allow-pod-observer-read-pods`, Role `read-pods-only`, and ServiceAccount `pod-observer` that you own, after verifying ownership.
 
-Lab không sửa ClusterRoleBinding, webhook configuration, control plane, APIService, Pod Security Admission plugin hay RBAC của user thật. Các file YAML local không bị xóa bởi lệnh Kubernetes trên.
+The lab does not modify ClusterRoleBindings, webhook configurations, control plane, APIService, Pod Security Admission plugin, or real users' RBAC. Local YAML files are not deleted by the Kubernetes commands above.
 
-## 10. Chẩn đoán thực tế theo từng tầng
+## 10. Practical Diagnostics by Layer
 
-### 10.1. Khi gặp lỗi authentication
+### 10.1. When Encountering Authentication Errors
 
-Dấu hiệu có thể gồm:
+Symptoms may include:
 
-- Token hết hạn, audience không dành cho API server, issuer/signature không được tin cậy.
-- `exec` credential plugin từ kubeconfig lỗi đăng nhập hoặc trả credential hết hạn.
-- Client cert hết hạn, CA client cert không được API server tin cậy.
-- Token bị dùng ở cluster khác với cluster đã phát hành.
-- Kết nối TLS fail do client không tin server CA hoặc server hostname không khớp.
+- Expired token, audience not intended for the API server, untrusted issuer/signature.
+- Kubeconfig `exec` credential plugin failing login or returning expired credentials.
+- Expired client cert, client cert CA not trusted by the API server.
+- Token used against a different cluster than the one that issued it.
+- TLS connection failing because the client does not trust the server CA or server hostname mismatches.
 
-**Đường chẩn đoán:** xác minh context/server URL, thời gian hệ thống, credential source/identity provider, CA và TLS. Không dán nguyên token/certificate key vào chat hay ticket; không vô hiệu hóa TLS validation để che lỗi.
+**Diagnostic path:** verify context/server URL, system time, credential source/identity provider, CA, and TLS. Never paste full tokens/certificate keys into chat or tickets; never disable TLS validation to hide errors.
 
-### 10.2. Khi gặp lỗi RBAC
+### 10.2. When Encountering RBAC Errors
 
-Ví dụ:
+Example:
 
 ```text
 Error from server (Forbidden): pods is forbidden:
@@ -731,31 +731,31 @@ User "system:serviceaccount:auth-flow-lab:pod-observer"
 cannot list resource "pods" in API group "" in the namespace "other-namespace"
 ```
 
-ServiceAccount lab được RoleBinding **chỉ trong `auth-flow-lab`**. Request tới `other-namespace` bị từ chối là hành vi hợp lý, trừ khi có quyền khác. Kiểm tra subject namespace, RoleBinding namespace, roleRef, verbs và API groups/subresources.
+The lab ServiceAccount has a RoleBinding **only in `auth-flow-lab`**. Requests to `other-namespace` are rightly denied unless other permissions exist. Verify subject namespace, RoleBinding namespace, roleRef, verbs, and API groups/subresources.
 
-Nếu một operator cần `watch pods` nhưng chỉ được `list pods`, các request `watch` có thể bị từ chối. Nếu DevOps có `get pods` nhưng không được `pods/log`, `kubectl logs` có thể trả 403 dù `kubectl get pods` thành công.
+If an operator needs `watch pods` but only has `list pods`, `watch` requests can be denied. If DevOps has `get pods` without `pods/log`, `kubectl logs` can return 403 even though `kubectl get pods` succeeds.
 
-### 10.3. Khi gặp lỗi admission
+### 10.3. When Encountering Admission Errors
 
-Ví dụ webhook từ chối vì image registry không được phê duyệt:
+Example webhook rejection due to unapproved image registry:
 
 ```text
 admission webhook "...example..." denied the request: unapproved image registry
 ```
 
-Đường xử lý khác RBAC:
+The resolution path differs from RBAC:
 
-1. Xác định request đã qua authorization hay chưa.
-2. Đọc tên admission policy/webhook, kind và operation bị kiểm tra.
-3. So manifest object trước và sau defaulting/mutation nếu có thể bằng server-side dry-run.
-4. Sửa image/labels/securityContext/resources theo policy của tổ chức.
-5. Nếu webhook timeout, kiểm tra Service/EndpointSlice, TLS CA, timeout và failurePolicy của webhook theo quyền platform team.
+1. Determine whether the request already passed authorization.
+2. Read the admission policy/webhook name, kind, and targeted operation.
+3. Compare the object manifest before and after defaulting/mutation if possible using server-side dry-run.
+4. Fix image/labels/securityContext/resources per organizational policy.
+5. If a webhook times out, inspect the webhook's Service/EndpointSlice, TLS CA, timeout, and failurePolicy with platform-team permissions.
 
-Không cấp `cluster-admin` để vượt qua validating admission. RBAC quyền cao **không đồng nghĩa bỏ qua mọi admission policy**; việc miễn trừ nếu có là do policy/control plane configuration và phải được quản trị.
+Do not grant `cluster-admin` to bypass validating admission. High RBAC privileges **do not automatically exempt objects from all admission policies**; any exemptions depend on policy/control plane configuration and must be governed.
 
-### 10.4. Khi request thành công nhưng workload vẫn không chạy
+### 10.4. When the Request Succeeds, Yet the Workload Still Does Not Run
 
-Nếu `kubectl create -f deployment.yaml` thành công nhưng Pod Pending:
+If `kubectl create -f deployment.yaml` succeeds but Pods remain Pending:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get deployments,replicasets,pods
@@ -764,119 +764,119 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Điều tra **scheduler, CPU/memory requests, taints/tolerations, image pull, Pod Security, PVC và kubelet** thay vì liên tục thay RBAC. Một workload được API server chấp nhận có thể còn nhiều công việc bất đồng bộ trước khi Ready.
+Investigate **scheduler, CPU/memory requests, taints/tolerations, image pull, Pod Security, PVC, and kubelet** rather than repeatedly changing RBAC. A workload accepted by the API server still has asynchronous work ahead before becoming Ready.
 
-## 11. Audit, quan sát và least privilege trong production
+## 11. Auditing, Observability, and Least Privilege in Production
 
-### 11.1. Tại sao cần audit log?
+### 11.1. Why Are Audit Logs Needed?
 
-Kubernetes audit có thể ghi lại các giai đoạn như `RequestReceived`, `ResponseStarted`, `ResponseComplete` hoặc `Panic` theo audit policy. Tùy mức audit được cấu hình, log có thể chứa:
+Kubernetes audit can record stages such as `RequestReceived`, `ResponseStarted`, `ResponseComplete`, or `Panic` per audit policy. Depending on configured audit levels, logs can include:
 
-- Danh tính `user.username` và `user.groups` đã được xác thực.
+- Authenticated `user.username` and `user.groups`.
 - Verb, request URI, API group/resource, namespace/name.
-- Thời gian và `responseStatus.code`.
-- Thông tin annotation liên quan authorization/admission theo cấu hình và implementation.
+- Timestamp and `responseStatus.code`.
+- Annotations related to authorization/admission depending on configuration and implementation.
 
-**Không phải cluster nào cũng bật cùng audit policy**, và không phải mọi giai đoạn/trường đều có trong log. Audit có thể chứa dữ liệu nhạy cảm: không bật mức RequestResponse cho Secret/token bừa bãi hoặc xuất toàn bộ audit log vào nơi không bảo vệ.
+**Not every cluster enables the same audit policy**, and not every stage/field appears in logs. Audit logs can contain sensitive data: do not enable `RequestResponse` level broadly for Secrets/tokens or export raw audit logs to unprotected locations.
 
-Một bản ghi 403 có thể giúp biết chính xác user, namespace/resource và thông báo từ chối; nhưng nếu audit chưa bật hoặc webhook timeout, vẫn cần API Events/controller logs theo runbook.
+A 403 audit record can pinpoint the exact user, namespace/resource, and denial message; however, if auditing is not enabled or a webhook timed out, API Events/controller logs per runbook are still needed.
 
-### 11.2. Checklist bảo mật danh tính
+### 11.2. Identity Security Checklist
 
-| Cần kiểm tra | Hướng làm an toàn |
+| Item to Check | Safe Practice |
 | --- | --- |
-| **Credential của người dùng** | Dùng SSO/OIDC hoặc client credential có thời hạn, xoay vòng, không chia sẻ kubeconfig chứa secret |
-| **ServiceAccount** | Mỗi workload có identity riêng khi cần; không dùng default SA có quyền rộng |
-| **Token mount** | `automountServiceAccountToken: false` cho Pod không gọi API; dùng projected/bound token khi cần |
-| **RBAC** | Cấp verb/resource/namespace tối thiểu, tách `pods/log`, `pods/exec`, `secrets` |
-| **Bindings** | Kiểm tra subject, roleRef, namespace; tránh ClusterRoleBinding rộng không cần thiết |
-| **Impersonation** | Giới hạn quyền `impersonate`; không dùng để tránh kiểm soát thực |
-| **Admission** | PSA restricted khi phù hợp, quota/LimitRange, validating policies/webhooks được phê duyệt |
-| **Webhook resilience** | TLS, service availability, timeout, failurePolicy, monitoring và blast radius |
-| **Audit** | Ghi nhận thay đổi API quan trọng và từ chối truy cập với chính sách bảo vệ dữ liệu |
-| **Workload** | Phân biệt API authorization với Pod scheduling/readiness/data-plane authorization |
+| **User credentials** | Use SSO/OIDC or short-lived, rotated client credentials; never share kubeconfigs containing secrets |
+| **ServiceAccount** | Dedicated identity per workload when needed; avoid broad permissions on the default SA |
+| **Token mounting** | `automountServiceAccountToken: false` for Pods not calling the API; use projected/bound tokens when needed |
+| **RBAC** | Grant minimal verbs/resources/namespaces; separate `pods/log`, `pods/exec`, `secrets` |
+| **Bindings** | Verify subject, roleRef, namespace; avoid unnecessary broad ClusterRoleBindings |
+| **Impersonation** | Restrict `impersonate` permissions; never use to circumvent real controls |
+| **Admission** | Enforce PSA restricted where appropriate, quotas/LimitRanges, approved validating policies/webhooks |
+| **Webhook resilience** | TLS, service availability, timeouts, failurePolicy, monitoring, and blast radius |
+| **Audit** | Record critical API changes and access denials under data protection policies |
+| **Workload** | Separate API authorization from Pod scheduling/readiness/data-plane authorization |
 
-### 11.3. Quyền cao trong namespace cũng nguy hiểm
+### 11.3. High Privileges Inside a Namespace Are Also Dangerous
 
-Ngay cả khi không có ClusterRoleBinding, một subject có quyền tạo/sửa Pod, Deployment hoặc RoleBinding trong một namespace có thể có khả năng gây tác động lớn trong namespace đó. Đặc biệt:
+Even without a ClusterRoleBinding, a subject permitted to create/modify Pods, Deployments, or RoleBindings in a namespace can exert significant impact within that namespace. Specifically:
 
-- Tạo workload với ServiceAccount nhiều quyền.
-- Mount hoặc tiêu thụ Secret/configuration trong namespace.
-- Sửa image, entrypoint, command hoặc volume để đọc dữ liệu của ứng dụng.
-- Thay NetworkPolicy/Service/Ingress/Gateway route nếu đã được cấp quyền liên quan.
-- Lạm dụng `pods/exec` vào Pod của service quan trọng.
+- Creating workloads running with high-privilege ServiceAccounts.
+- Mounting or consuming Secrets/configurations in the namespace.
+- Altering images, entrypoints, commands, or volumes to read application data.
+- Modifying NetworkPolicies/Services/Ingress/Gateway routes if granted corresponding permissions.
+- Abusing `pods/exec` into critical service Pods.
 
-Do đó, **namespace scope không tự biến mọi quyền thành an toàn**. Cần thiết kế RBAC, Pod Security Admission, policy image, ServiceAccount assignment, secrets management, NetworkPolicy và audit như những lớp phòng thủ bổ sung.
+Therefore, **namespace scope does not automatically make all permissions safe**. Design RBAC, Pod Security Admission, image policies, ServiceAccount assignment, secrets management, NetworkPolicy, and auditing as complementary layers of defense.
 
-### 11.4. Bảo vệ webhook/admission khỏi sự cố dây chuyền
+### 11.4. Protecting Webhooks/Admission from Cascading Failures
 
-Một admission webhook phục vụ nhiều namespace có thể trở thành dependency của thao tác tạo/sửa workloads. Nếu webhook down và `failurePolicy: Fail`, nhiều deployment có thể bị chặn. Thiết kế cần:
+An admission webhook serving multiple namespaces can become a dependency for workload creation/updates. If the webhook goes down with `failurePolicy: Fail`, many deployments may be blocked. Design should include:
 
-- HA/availability phù hợp, timeout hợp lý, TLS/CA rotation có kiểm soát.
-- Scope match hẹp, không chọn những resource/namespace không cần thiết.
-- Monitoring admission error rate/latency và cảnh báo trước rollout thay đổi webhook.
-- Kiểm thử server-side dry-run và môi trường staging, có rollback.
-- Review policy thay đổi để không vô tình chặn controller cần hoạt động.
+- Appropriate HA/availability, sensible timeouts, controlled TLS/CA rotation.
+- Narrow matching scopes, avoiding unnecessary resources/namespaces.
+- Monitoring admission error rate/latency and alerting before webhook rollouts.
+- Server-side dry-run and staging tests, with rollback plans.
+- Reviewing policy changes so required controllers are not inadvertently blocked.
 
-**Không giải quyết một webhook lỗi bằng cách đổi `failurePolicy: Ignore` trên production mà không có phê duyệt bảo mật và kế hoạch khôi phục.**
+**Do not resolve a failing webhook by switching `failurePolicy: Ignore` in production without security approval and a recovery plan.**
 
-## 12. Các tình huống thường gặp và lời giải đúng lớp
+## 12. Common Scenarios and Layer-Accurate Solutions
 
-### 12.1. “kubectl get pods chạy được, nhưng kubectl logs báo Forbidden”
+### 12.1. "`kubectl get pods` works, but `kubectl logs` reports Forbidden"
 
-`get pods` và `get pods/log` là **hai permission checks khác nhau**. Đọc error message, kiểm tra Role rules và nhu cầu thực tế. Nếu nhiệm vụ là quan sát log, cấp `get pods/log` ở namespace/subject cần thiết, không mở `resources: ["*"]` chỉ vì một subresource.
+`get pods` and `get pods/log` are **two different permission checks**. Read the error message, inspect Role rules, and assess actual need. If the role requires viewing logs, grant `get pods/log` in the needed namespace/subject—do not open `resources: ["*"]` just for one subresource.
 
-### 12.2. “OIDC login thành công nhưng mọi yêu cầu đều 403”
+### 12.2. "OIDC login succeeded, yet every request returns 403"
 
-Có thể API server đã xác thực username nhưng RoleBinding không tham chiếu đúng user/group claim, hoặc không có quyền theo namespace/resource. Kiểm tra identity mapping và RBAC thay vì tạo Kubernetes User object (Kubernetes không có User API object tiêu chuẩn).
+The API server may have authenticated the username, while the RoleBinding fails to reference the exact user/group claim, or lacks permissions in the target namespace/resource. Inspect identity mapping and RBAC rather than trying to create a Kubernetes User object (Kubernetes has no standard User API object).
 
-### 12.3. “ServiceAccount token hợp lệ nhưng đọc Secret bị cấm”
+### 12.3. "ServiceAccount token is valid, yet reading Secrets is forbidden"
 
-Đây có thể là **hành vi mong muốn** của least privilege. Không tăng quyền Secret nếu ứng dụng không thật sự cần. Nếu ứng dụng cần một Secret cụ thể, ưu tiên thiết kế cách cấp dữ liệu hợp lý với namespace/Secret RBAC và policy; tránh `list secrets` toàn namespace chỉ để đọc một giá trị.
+This may be the **intended behavior** of least privilege. Do not add Secret permissions unless the application genuinely requires them. If an app needs a specific Secret, prefer a proper delivery design with scoped Secret RBAC and policy; avoid namespace-wide `list secrets` just to read one value.
 
-### 12.4. “Đã là cluster-admin mà Pod vẫn vi phạm restricted policy”
+### 12.4. "Already `cluster-admin`, yet the Pod still violates restricted policy"
 
-Quyền RBAC cao cho phép yêu cầu tạo Pod tới admission, **không tự làm PSA/webhook bỏ qua chính sách**. Hãy sửa securityContext/container capabilities/volume types của Pod cho phù hợp, không nới Pod Security Admission để hợp thức hóa đặc quyền không cần thiết.
+High RBAC privileges permit submitting the Pod creation request to admission, **without automatically making PSA/webhooks bypass policy**. Fix the Pod's securityContext/container capabilities/volume types to comply rather than relaxing Pod Security Admission to legitimize unneeded privileges.
 
-### 12.5. “Server-side dry-run báo lỗi nhưng client-side dry-run thì không”
+### 12.5. "Server-side dry-run failed, while client-side dry-run passed"
 
-`--dry-run=client` chỉ xử lý phần lớn ở phía client theo công cụ, không kiểm tra đầy đủ authorization/admission/validation của API server. `--dry-run=server` gửi request tới API server để áp dụng những kiểm tra tương ứng nhưng không persist object, khi webhook hỗ trợ dry-run. Chọn server-side khi muốn thử policy thực; không coi cả hai cách là tương đương.
+`--dry-run=client` processes mostly client-side within the tool and does not run full API server authorization/admission/validation. `--dry-run=server` sends the request to the API server to apply those checks without persisting the object when webhooks support dry-run. Choose server-side when testing real policies; do not treat the two as equivalent.
 
-### 12.6. “Pod mới không thấy token dù ServiceAccount tồn tại”
+### 12.6. "New Pod has no token even though the ServiceAccount exists"
 
-Pod hoặc ServiceAccount có thể đặt `automountServiceAccountToken: false`, hoặc token projection/mount bị lỗi. Kiểm tra Pod spec/ServiceAccount và Events. Chỉ bật automount cho workload **thực sự cần API access**; không bật đồng loạt để sửa một Pod.
+The Pod or ServiceAccount may specify `automountServiceAccountToken: false`, or token projection/mounting failed. Inspect the Pod spec/ServiceAccount and Events. Enable automount only for workloads **genuinely needing API access**; do not enable it globally to fix one Pod.
 
-### 12.7. “Kubeconfig dùng sai context, lệnh báo Forbidden”
+### 12.7. "Kubeconfig uses the wrong context, command reports Forbidden"
 
-Context trỏ cluster khác hoặc user credential khác nên API server đánh giá danh tính/quyền khác. Luôn chạy `kubectl config get-contexts` và dùng `--context`/`-n` tường minh trước thao tác nguy hiểm. Không tìm cách tạo RoleBinding trong cluster sai để khớp lệnh vô tình gửi.
+The context points to a different cluster or different user credentials, so the API server evaluates a different identity/permissions. Always run `kubectl config get-contexts` and pass `--context`/`-n` explicitly before risky operations. Do not create a RoleBinding in the wrong cluster to match an accidentally sent command.
 
-### 12.8. “Namespace đã có quota, tạo Deployment được nhưng Pod không sinh ra”
+### 12.8. "Namespace has a quota; Deployment creation succeeds, yet Pods are not created"
 
-Request tạo Deployment có thể được API server chấp nhận, trong khi ReplicaSet controller tạo Pod sau đó gặp quota/admission/scheduling và báo Events. Phải đọc events của ReplicaSet/Pod, quota và object phát sinh. **Admission được đánh giá cho từng API request**, không tự hứa rằng mọi request tương lai của controller đều được chấp nhận.
+The Deployment creation request can be accepted by the API server, while the ReplicaSet controller creating Pods afterward hits quota/admission/scheduling and emits Events. Read ReplicaSet/Pod events, quotas, and resulting objects. **Admission is evaluated per API request**, with no guarantee that future controller requests will also be accepted.
 
-### 12.9. “Một validating webhook timeout làm nhiều team không deploy được”
+### 12.9. "A validating webhook timeout blocks multiple teams from deploying"
 
-Nếu webhook được scope rộng và fail-closed, nhiều request ghi resource có thể bị block. Chẩn đoán webhook backend/Service/EndpointSlice/TLS/network và audit theo quyền platform. Không vô hiệu hóa toàn bộ policy một cách vội vàng.
+If the webhook is broadly scoped and fail-closed, many resource write requests can be blocked. Diagnose the webhook backend/Service/EndpointSlice/TLS/network and audit logs per platform permissions. Do not hastily disable the entire policy.
 
-### 12.10. “API đọc Pod thành công nhưng HTTP vào Service vẫn 503”
+### 12.10. "API reads Pods fine, yet HTTP calls to the Service return 503"
 
-Kubernetes API RBAC chỉ kiểm soát **quyền đối với Kubernetes API**, không phải HTTP authorization hoặc health của ứng dụng phía sau Service. Kiểm tra Service selector, EndpointSlice, Pod readiness, gateway/ingress, mạng và ứng dụng như một chuỗi riêng.
+Kubernetes API RBAC only governs **permissions against the Kubernetes API**, not HTTP authorization or application health behind a Service. Inspect Service selectors, EndpointSlices, Pod readiness, gateway/ingress, networking, and the app as a separate chain.
 
-## 13. Runbook theo thứ tự: kiểm tra danh tính, quyền, admission rồi workload
+## 13. Ordered Runbook: Check Identity, Permissions, Admission, Then Workload
 
-### 13.1. Bắt đầu bằng các dữ kiện xác định scope
+### 13.1. Start by Establishing Scope Facts
 
-1. **Context/cluster:** API server URL và context đúng chưa? Request đến cluster nào?
-2. **Namespace/resource:** nhóm API, kind, tên, subresource và RBAC verb là gì?
-3. **Credential/identity:** service account nào, kubeconfig user entry nào, token/cert có hợp lệ không?
-4. **HTTP status và message:** 401, 403 do RBAC, 403 do admission, 422 schema hay lỗi khác?
-5. **Các policy liên quan:** Role/Binding hoặc ClusterRole/Binding, PSA labels, ResourceQuota, LimitRange, webhooks.
-6. **Trạng thái mong muốn và kết quả:** object được persist chưa? Controller/scheduler/kubelet đã xử lý tới đâu?
-7. **Chứng cứ khôi phục:** thử lại đúng operation trong scope bằng credential phù hợp; kiểm tra audit/Events, không chỉ “kubectl apply succeeded”.
+1. **Context/cluster:** are the API server URL and context right? Which cluster did the request hit?
+2. **Namespace/resource:** what are the API group, kind, name, subresource, and RBAC verb?
+3. **Credential/identity:** which service account or kubeconfig user entry? Is the token/cert valid?
+4. **HTTP status and message:** 401, 403 from RBAC, 403 from admission, 422 schema, or something else?
+5. **Relevant policies:** Roles/Bindings or ClusterRoles/Bindings, PSA labels, ResourceQuotas, LimitRanges, webhooks.
+6. **Desired state and outcome:** was the object persisted? How far did controllers/scheduler/kubelet progress?
+7. **Recovery evidence:** retry the exact scoped operation with appropriate credentials; check audit/Events, not just "kubectl apply succeeded".
 
-### 13.2. Những lệnh nên thu thập trước
+### 13.2. Commands to Gather First
 
-Các lệnh dưới đây **chỉ là khuôn mẫu**, cần thay tên trong môi trường được phép:
+The commands below are **templates only**; substitute names within an authorized environment:
 
 ```bash
 kubectl config get-contexts
@@ -891,81 +891,81 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Việc người dùng có đủ quyền chạy mọi `get` trên hay không phụ thuộc RBAC. Nếu `Forbidden`, ghi nhận chính xác resource/verb bị thiếu; nhờ người có quyền đọc đúng scope cung cấp kết quả cần thiết, **không mở RBAC cluster-wide vì một lệnh debug**.
+Whether a user has sufficient permission to run all the `get` commands above depends on RBAC. If `Forbidden`, note the exact missing resource/verb; ask someone with properly scoped read access to provide needed outputs—**never open cluster-wide RBAC for a debug command**.
 
-### 13.3. Khi cần kiểm tra một manifest mới
+### 13.3. When Validating a New Manifest
 
-Với manifest không chứa bí mật và đã xác minh chỉ trỏ namespace an toàn:
+For a manifest containing no secrets and verified to target a safe namespace:
 
 ```bash
 kubectl --context LAB_CONTEXT create --dry-run=server -f manifest.yaml
 ```
 
-Lệnh này cần quyền tạo resource tương ứng và có thể bị admission chặn; nó **không persist resource** khi dry-run được hỗ trợ. Kết quả giúp kiểm tra authorization/admission/validation ở mức API, nhưng không mô phỏng việc scheduler đặt Pod, CNI mount network, image pull hoặc ứng dụng Ready sau khi tạo thật.
+This requires permission to create the corresponding resource and may be blocked by admission; it **does not persist the resource** when dry-run is supported. It tests API-level authorization/admission/validation, but does not simulate Pod scheduling, CNI networking, image pulls, or application readiness after actual creation.
 
-### 13.4. Khi cần đổi RBAC hoặc admission policy
+### 13.4. When Changing RBAC or Admission Policies
 
-Đi theo quy trình change control:
+Follow change control:
 
-- Xác định subject, resource, verb, namespace và nhu cầu nghiệp vụ thực; không chọn quyền wildcard nếu không cần.
-- So tất cả binding hiện có: thêm một Role “hẹp” không thu hồi quyền rộng đã được cấp qua nơi khác.
-- Dùng policy dưới dạng code, review và test positive/negative ở lab/staging.
-- Với admission webhook, đánh giá `timeoutSeconds`, `failurePolicy`, `sideEffects` và scope selector.
-- Xác minh audit và metric sau thay đổi, có rollback; không đụng control plane rộng hơn lỗi đang cần xử lý.
-- Với ServiceAccount token, hạn chế audience/thời hạn, không giữ token không cần thiết, và xử lý credential lộ theo runbook.
+- Identify subject, resource, verb, namespace, and real business need; avoid wildcards unless strictly justified.
+- Review all existing bindings: adding a "narrow" Role does not revoke broad permissions granted elsewhere.
+- Manage policies as code, peer-review, and run positive/negative tests in lab/staging.
+- For admission webhooks, evaluate `timeoutSeconds`, `failurePolicy`, `sideEffects`, and scope selectors.
+- Verify audit logs and metrics post-change, maintain a rollback plan, and avoid touching control-plane components broader than the issue at hand.
+- For ServiceAccount tokens, limit audience/lifetime, avoid keeping unneeded tokens, and handle exposed credentials per runbook.
 
-## 14. Câu hỏi tự kiểm tra và tổng kết
+## 14. Self-Check Questions and Summary
 
-1. **Bước nào trả lời “ai gửi yêu cầu”?** Authentication.
-2. **Bước nào quyết định ServiceAccount có được `list secrets` không?** Authorization, thường RBAC.
-3. **Bước nào thường chặn Pod `privileged` trong namespace enforce restricted?** Pod Security Admission.
-4. **Một ServiceAccount token hợp lệ có tự cấp mọi quyền không?** Không. Token chứng minh identity, còn quyền được authorizer xác định.
-5. **`kubectl get pods` và `kubectl logs` cần cùng resource RBAC không?** Không. `pods` khác `pods/log`.
-6. **`kubectl exec` có luôn được phép với `get pods` không?** Không. `pods/exec` có quyền riêng, thường `create`.
-7. **RoleBinding nằm namespace A có cấp quyền đọc Pod ở namespace B không?** Không, nếu chỉ là quyền namespaced của Role/ClusterRole được bind qua RoleBinding A.
-8. **ClusterRole có thể được RoleBinding tham chiếu không?** Có. Quyền namespaced của nó khi đó được giới hạn bởi namespace của binding.
-9. **Thêm RoleBinding ít quyền có thu hồi quyền rộng của subject không?** Không. RBAC allow được cộng từ nhiều bindings.
-10. **Một username có cần tạo Kubernetes User resource trước khi gắn RoleBinding không?** Không có User API object tiêu chuẩn; identity đến từ authenticator.
-11. **Tên `users[].name` trong kubeconfig có phải tên user API server xác thực không?** Không nhất thiết; đó là alias phía client.
-12. **Một Pod không cần Kubernetes API có nên automount token không?** Thường không; dùng `automountServiceAccountToken: false`.
-13. **ServiceAccount token nên được in vào debug log để xem quyền không?** Không. Đó là bearer credential nhạy cảm.
-14. **Nếu API server cho anonymous authentication, request không có token luôn trả 401?** Không. Nó có thể vào authorization với `system:anonymous` và nhận 403.
-15. **`403 Forbidden` luôn có nghĩa RBAC bị từ chối?** Không. PSA, quota hoặc validating webhook cũng có thể từ chối.
-16. **RBAC cho phép `create pods` có bỏ qua validating admission không?** Không.
-17. **Admission có phải cơ chế chính để chặn `GET /secrets` không?** Không; cần authorization.
-18. **Mutating admission khác validating admission thế nào?** Mutating có thể sửa object được xét; validating kiểm tra/cho phép/từ chối.
-19. **LimitRange và ResourceQuota có cùng mục đích không?** Không. LimitRange tập trung default/giới hạn resource theo đối tượng; ResourceQuota giới hạn tổng usage theo namespace.
-20. **Webhook `failurePolicy: Ignore` có nghĩa RBAC bị bỏ qua không?** Không. Nó chỉ ảnh hưởng cách xử lý khi webhook đó lỗi theo cấu hình.
-21. **Server-side dry-run có thật sự gửi request tới kube-apiserver không?** Có, nhưng không persist object khi hỗ trợ dry-run; khác client-side.
-22. **Tạo Deployment thành công có chắc Pod chạy ngay không?** Không. Controller, scheduler, kubelet và admission của request sau còn tham gia.
-23. **Lab vì sao đọc Pod được nhưng đọc Secret bị 403?** Role chỉ có `get/list/watch pods`, không có `list secrets`.
-24. **Một Pod dùng ServiceAccount bị RBAC chặn có nên cấp cluster-admin để debug?** Không; kiểm tra resource/verb/scope và cấp quyền tối thiểu nếu nghiệp vụ thực cần.
-25. **Vai trò của audit log là gì?** Ghi bằng chứng identity, operation, status/trace theo audit policy để điều tra và giám sát; cần bảo vệ dữ liệu nhạy cảm.
-26. **PSA `restricted` từ chối Pod privileged trong dry-run có chứng minh Pod chạy được nếu bỏ privileged không?** Không. Đó chỉ là một bước admission; image, scheduling, volume, network và readiness còn phải xử lý.
+1. **Which step answers "who sent the request"?** Authentication.
+2. **Which step decides whether a ServiceAccount can `list secrets`?** Authorization, typically RBAC.
+3. **Which step usually blocks a `privileged` Pod in a namespace enforcing restricted?** Pod Security Admission.
+4. **Does a valid ServiceAccount token automatically grant all permissions?** No. The token proves identity; permissions are determined by authorizers.
+5. **Do `kubectl get pods` and `kubectl logs` require the same RBAC resource?** No. `pods` differs from `pods/log`.
+6. **Is `kubectl exec` automatically permitted by `get pods`?** No. `pods/exec` has its own permission, typically `create`.
+7. **Does a RoleBinding in namespace A grant permission to read Pods in namespace B?** No, if it is only namespaced permissions of a Role/ClusterRole bound via RoleBinding A.
+8. **Can a RoleBinding reference a ClusterRole?** Yes. Its namespaced permissions are then limited to the binding's namespace.
+9. **Does adding a low-privilege RoleBinding revoke broad permissions held by a subject?** No. RBAC allow rules accumulate across bindings.
+10. **Does a username need a Kubernetes User resource created before attaching a RoleBinding?** No standard User API object exists; identity comes from an authenticator.
+11. **Is `users[].name` in kubeconfig the username authenticated by the API server?** Not necessarily; it is a client-side alias.
+12. **Should a Pod that does not need the Kubernetes API automount a token?** Typically no; use `automountServiceAccountToken: false`.
+13. **Should a ServiceAccount token be printed into debug logs to inspect permissions?** No. It is a sensitive bearer credential.
+14. **If the API server allows anonymous authentication, does a tokenless request always return 401?** No. It can enter authorization as `system:anonymous` and receive 403.
+15. **Does `403 Forbidden` always mean RBAC denied it?** No. PSA, quotas, or validating webhooks can also deny requests.
+16. **Does RBAC permitting `create pods` bypass validating admission?** No.
+17. **Is admission the primary mechanism to block `GET /secrets`?** No; authorization is required.
+18. **How does mutating admission differ from validating admission?** Mutating can modify the evaluated object; validating inspects and allows or rejects it.
+19. **Do LimitRange and ResourceQuota serve the same purpose?** No. LimitRange focuses on per-object resource defaults/bounds; ResourceQuota caps total usage per namespace.
+20. **Does webhook `failurePolicy: Ignore` mean RBAC is skipped?** No. It only affects how errors from that specific webhook are handled per configuration.
+21. **Does server-side dry-run actually send the request to kube-apiserver?** Yes, without persisting the object when dry-run is supported; unlike client-side.
+22. **If Deployment creation succeeds, does that guarantee Pods are immediately running?** No. Controllers, scheduler, kubelet, and admission on subsequent requests are still involved.
+23. **In the lab, why does reading Pods succeed while reading Secrets returns 403?** The Role only grants `get/list/watch pods`, not `list secrets`.
+24. **If a Pod using a ServiceAccount is blocked by RBAC, should you grant cluster-admin to debug?** No; inspect resource/verb/scope and grant minimal permissions if genuinely required.
+25. **What is the role of audit logs?** Recording evidence of identity, operation, status/trace per audit policy for investigation and monitoring; sensitive data must be protected.
+26. **If PSA `restricted` rejects a privileged Pod in dry-run, does that prove the Pod will run once privileged is removed?** No. That is only one admission check; image, scheduling, volumes, networking, and readiness still apply.
 
-### Checklist trước khi kết luận một API request đã “được phép”
+### Pre-Conclusion Checklist Before Calling an API Request "Allowed"
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| **Cluster/TLS** | Kubeconfig context/API endpoint đúng, TLS server verification tốt? |
-| **Authentication** | Token/cert/OIDC mapping đúng issuer, audience, thời hạn, user/groups? |
-| **Authorization** | Đúng verb, API group, resource/subresource, namespace và binding? |
-| **Scope của quyền** | RoleBinding hay ClusterRoleBinding? Có wildcard hoặc binding khác mở rộng không? |
-| **Admission** | PSA/LimitRange/ResourceQuota/webhook/policy nào đánh giá operation này? |
-| **Validation** | Schema/API version, immutable fields, resourceVersion và constraints hợp lệ? |
-| **Persistence** | API server đã ghi object thành công hay mới chỉ dry-run? |
-| **Reconciliation** | Controller/scheduler/kubelet đã biến trạng thái mong muốn thành Pod/Service Ready chưa? |
-| **Audit & bảo mật** | Có thể truy vết request, không làm lộ token/Secret, thay đổi quyền có review? |
+| **Cluster/TLS** | Are kubeconfig context/API endpoint right and TLS server verification healthy? |
+| **Authentication** | Do token/cert/OIDC mappings match issuer, audience, expiry, user/groups? |
+| **Authorization** | Are verb, API group, resource/subresource, namespace, and binding right? |
+| **Permission Scope** | RoleBinding or ClusterRoleBinding? Are wildcards or other bindings expanding access? |
+| **Admission** | Which PSA/LimitRange/ResourceQuota/webhook/policy evaluates this operation? |
+| **Validation** | Are schema/API version, immutable fields, resourceVersion, and constraints valid? |
+| **Persistence** | Did the API server persist the object, or was it only a dry-run? |
+| **Reconciliation** | Have controllers/scheduler/kubelet turned desired state into Ready Pods/Services? |
+| **Audit & Security** | Is the request traceable, free of leaked tokens/Secrets, and are permission changes reviewed? |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Authentication = danh tính**, **authorization = quyền**, **admission = kiểm soát yêu cầu/object đã qua authorization**. Đây là các ranh giới riêng, không thể thay thế nhau.
-- **Kubeconfig user alias không phải User API resource**; ServiceAccount là danh tính workload namespaced, token phải được bảo vệ.
-- **Role/ClusterRole mô tả rules; RoleBinding/ClusterRoleBinding cấp rules cho subjects theo scope**. `pods`, `pods/log` và `pods/exec` là các quyền khác nhau.
-- **RBAC tiêu chuẩn cấp allow cộng dồn**, không có “deny Role” để ghi đè quyền từ binding khác.
-- **PSA, quota và admission webhook có thể từ chối một request đã được RBAC cho phép**; không chẩn đoán mọi 403 như lỗi RoleBinding.
-- **GET/LIST/WATCH thường không đi qua admission như CREATE/UPDATE**; bảo vệ dữ liệu đọc bằng authorization và cơ chế bảo mật thích hợp.
-- **API apply thành công chưa phải workload Ready**: còn reconciliation của controllers, scheduling, image/volume/network và readiness.
-- **Vận hành an toàn:** quyền tối thiểu, projected token ngắn hạn, không in Secret, server-side dry-run ở môi trường lab, audit và thay đổi có kiểm soát.
+- **Authentication = identity**, **authorization = permissions**, **admission = control over already-authorized requests/objects**. These are separate boundaries that cannot substitute for one another.
+- **A kubeconfig user alias is not a User API resource**; a ServiceAccount is a namespaced workload identity whose tokens must be protected.
+- **Roles/ClusterRoles describe rules; RoleBindings/ClusterRoleBindings grant rules to subjects by scope**. `pods`, `pods/log`, and `pods/exec` are distinct permissions.
+- **Standard RBAC grants additive allows**, with no "deny Role" to override permissions from other bindings.
+- **PSA, quotas, and admission webhooks can reject a request already permitted by RBAC**; do not diagnose every 403 as a RoleBinding error.
+- **GET/LIST/WATCH usually do not pass through admission like CREATE/UPDATE**; protect read access with authorization and appropriate security mechanisms.
+- **API apply success is not workload Ready**: controller reconciliation, scheduling, image/volume/network setup, and readiness remain.
+- **Safe operations:** least privilege, short-lived projected tokens, never printing Secrets, server-side dry-run in lab environments, auditing, and controlled changes.
 
-Khi điều tra Kubernetes API, hãy luôn đặt câu hỏi theo đúng thứ tự: **“API server tin đây là ai?”, “danh tính đó có quyền làm thao tác này không?”, “object này có được chính sách admission chấp nhận không?”, và “sau khi lưu, workload có thực sự đạt trạng thái mong muốn chưa?”**. Trả lời riêng từng câu hỏi sẽ giúp xác định đúng lớp lỗi, tránh cấp quyền không cần thiết và giữ cho cluster an toàn.
+When investigating Kubernetes API issues, always ask questions in order: **"Who does the API server believe this is?", "Is that identity permitted to perform this operation?", "Is this object accepted by admission policies?", and "Once persisted, has the workload actually reached desired state?"**. Answering each question separately pinpoints the exact failure layer, avoids unnecessary privilege escalation, and keeps the cluster secure.

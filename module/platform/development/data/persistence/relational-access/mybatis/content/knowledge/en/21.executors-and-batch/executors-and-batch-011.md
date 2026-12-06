@@ -1,104 +1,104 @@
-# Xử lý lỗi một phần và phạm vi rollback của batch
+# Handling Partial Failures and Batch Rollback Scope
 
-Khi batch thất bại, một phần statement có thể đã được cơ sở dữ liệu thực thi, một phần thuộc nhóm đang lỗi và một phần chưa được gửi đi. Điều đó không tự có nghĩa dữ liệu đã được commit một phần.
+When a batch fails, some statements may already have been executed by the database, some belong to the failing group, and some have not been sent yet. That does not mean the data was partially committed.
 
-Phạm vi rollback được quyết định bởi transaction, không bởi số `BatchResult`, số lần flush hay số phần tử thành công trong update counts. Nếu các lần thực thi vẫn nằm trong một transaction không auto-commit, ứng dụng có thể rollback những thay đổi đã thực thi nhưng chưa commit của transaction đó.
+Rollback scope is governed by the transaction, not by the number of `BatchResult` items, flush calls, or successful entries in update counts. If those executions remain inside a non-auto-commit transaction, the application can roll back the executed-but-uncommitted changes of that transaction.
 
-Bài học tập trung vào cách đọc thông tin lỗi, bảo toàn ranh giới rollback và chọn chiến lược phục hồi. Các ví dụ chính sử dụng MyBatis thuần, `ExecutorType.BATCH`, `JdbcTransactionFactory` và `autoCommit = false`.
+This lesson focuses on reading error details, preserving rollback boundaries, and choosing a recovery strategy. The primary examples use plain MyBatis, `ExecutorType.BATCH`, `JdbcTransactionFactory`, and `autoCommit = false`.
 
-## 1. Phân biệt ba khái niệm “một phần”
+## 1. Distinguish Three Meanings of "Partial"
 
-| Khái niệm | Điều thực sự xảy ra | Có chứng minh dữ liệu đã commit một phần không? |
+| Concept | What actually happened | Does it prove data was partially committed? |
 | --- | --- | --- |
-| Thực thi một phần | Một số statement đã chạy trước khi gặp lỗi | Không |
-| Kết quả báo về một phần | Driver hoặc exception chỉ cung cấp thông tin cho một số thao tác | Không |
-| Commit một phần của toàn công việc | Một số transaction đã được commit, phần khác chưa hoàn tất | Có, nếu những ranh giới commit đó đã thực sự hoàn thành |
+| Partial execution | Some statements ran before encountering an error | No |
+| Partial result reporting | The driver or exception provides info for only some operations | No |
+| Partial commit of overall job | Some transactions committed while others did not complete | Yes, if those commit boundaries actually completed |
 
-Ví dụ trong cùng transaction:
+Example within the same transaction:
 
 ```text
-lô A -> flush thành công
-lô B -> flush lỗi
+chunk A -> flush succeeded
+chunk B -> flush failed
 rollback transaction
 ```
 
-Lô A đã thực thi nhưng chưa commit. Rollback transaction vẫn phải bao phủ nó theo cơ chế giao dịch hợp lệ.
+Chunk A executed but did not commit. Rolling back the transaction must still cover it under valid transactional mechanics.
 
-Ngược lại:
+Conversely:
 
 ```text
-lô A -> flush -> commit
-lô B -> flush lỗi -> rollback
+chunk A -> flush -> commit
+chunk B -> flush failed -> rollback
 ```
 
-Rollback của lô B không hủy commit của lô A. Đây là hai transaction, dù cùng một tác vụ import điều phối chúng.
+Rolling back chunk B does not undo chunk A's commit. These are two transactions, even though one import job orchestrates them.
 
-## 2. Lỗi có thể xảy ra ở nhiều thời điểm
+## 2. Errors Can Occur at Multiple Points
 
-Một mapper call batch có thể mới xếp thao tác. Các lỗi như trùng email, khóa ngoại không hợp lệ hoặc ràng buộc dữ liệu có thể chỉ xuất hiện khi thực thi.
+A batch mapper call may only queue an operation. Errors like duplicate emails, invalid foreign keys, or data constraints may appear only upon execution.
 
-| Thời điểm | Ví dụ lỗi |
+| Timing | Example error |
 | --- | --- |
-| Tạo hoặc bind tham số | Đường dẫn property sai, kiểu giá trị không phù hợp |
-| `flushStatements()` | Unique constraint, lỗi driver hoặc lỗi SQL khi batch chạy |
-| Một truy vấn liên quan được gửi tới JDBC | Executor phải xử lý batch trước khi đọc |
-| `commit()` | Batch còn chờ được thực thi hoặc DB từ chối hoàn thành transaction |
-| Giao tiếp tại commit | Kết nối lỗi khiến caller chưa xác định được kết quả cuối cùng |
+| Parameter building or binding | Wrong property path, incompatible value type |
+| `flushStatements()` | Unique constraint, driver error, or SQL error when batch runs |
+| Related query sent to JDBC | Executor must process pending batch before reading |
+| `commit()` | Remaining pending batch executes, or DB rejects transaction completion |
+| Communication at commit | Connection failure leaves final outcome unknown to caller |
 
-Không chỉ bọc một mapper call trong `try/catch` rồi coi phần còn lại không còn rủi ro. Cả ranh giới flush và hoàn thành transaction phải nằm trong chiến lược xử lý thất bại.
+Do not wrap only a mapper call in `try/catch` and assume the rest is risk-free. Both flush boundaries and transaction completion must be covered by the failure-handling strategy.
 
-## 3. Một lần flush có thể chứa nhiều nhóm
+## 3. One Flush Can Contain Multiple Groups
 
-Batch executor có thể tạo các nhóm theo mapped statement và SQL phù hợp trong chuỗi thao tác. Ví dụ khái niệm:
+The batch executor can form groups by mapped statement and matching SQL in the operation sequence. Conceptual example:
 
 ```text
-nhóm 1: INSERT tài khoản
-nhóm 2: INSERT hồ sơ
-nhóm 3: INSERT dữ liệu phụ
+group 1: INSERT account
+group 2: INSERT profile
+group 3: INSERT auxiliary data
 ```
 
-Giả sử nhóm 1 thực thi thành công, nhóm 2 lỗi và MyBatis chưa thực thi nhóm 3 trong lần flush này:
+Suppose group 1 executes successfully, group 2 fails, and MyBatis has not yet executed group 3 in this flush:
 
 ```mermaid
 flowchart LR
-    A[Nhóm 1 đã thực thi] --> B[Nhóm 2 lỗi]
-    B --> C[Nhóm 3 chưa thực thi]
+    A[Group 1 executed] --> B[Group 2 failed]
+    B --> C[Group 3 not executed]
     B --> D[Rollback transaction]
     A --> D
-    D --> E[Hủy thay đổi chưa commit của transaction]
+    D --> E[Undo uncommitted changes of transaction]
 ```
 
-Ở nhóm đang lỗi, driver còn có thể có kết quả từng phần theo cơ chế batch của nó. Vì vậy, thông tin về các nhóm hoàn tất và thông tin về từng thao tác trong nhóm lỗi là hai cấp khác nhau.
+Within the failing group, the driver may also have partial per-item results according to its batch mechanism. Thus, metadata about completed groups and metadata about individual operations in the failing group exist at two different levels.
 
-Không mặc định một `BatchResult` tương ứng một hàng input. SQL động hoặc việc xen kẽ các mapper method có thể làm thay đổi cách chia nhóm.
+Do not assume one `BatchResult` corresponds to one input row. Dynamic SQL or interleaving mapper methods can change how groups are split.
 
-## 4. Đọc update counts mà không suy diễn quá mức
+## 4. Read Update Counts Without Over-Interpreting
 
-Các mã JDBC cần phân biệt:
+JDBC codes to distinguish:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| Số không âm | Số hàng driver báo cho thao tác tương ứng |
-| `Statement.SUCCESS_NO_INFO` | Thực thi thành công nhưng không có số hàng cụ thể |
-| `Statement.EXECUTE_FAILED` | Mã thất bại trong cơ chế báo kết quả batch tương ứng |
+| Non-negative number | Row count reported by the driver for that operation |
+| `Statement.SUCCESS_NO_INFO` | Executed successfully without a specific row count |
+| `Statement.EXECUTE_FAILED` | Failure code in the relevant batch result reporting mechanism |
 
-`Statement` thuộc `java.sql`.
+`Statement` belongs to `java.sql`.
 
-Khi có `BatchUpdateException`, driver có thể báo kết quả cho phần đã xử lý hoặc báo các trạng thái theo khả năng tiếp tục thực thi của nó. Không coi những vị trí thiếu trong mảng là các thao tác chắc chắn đã thành công.
+When `BatchUpdateException` occurs, the driver may report results for processed items or report statuses according to whether it continues execution. Do not treat missing positions in the array as operations guaranteed to have succeeded.
 
-Cũng không cộng các mã âm như số hàng tác động. Nếu cần biết chính xác mỗi thao tác có tác động một hàng, `SUCCESS_NO_INFO` không cung cấp đủ bằng chứng đó.
+Also do not sum negative codes as affected row counts. When exact per-operation confirmation of one row is needed, `SUCCESS_NO_INFO` does not provide enough evidence.
 
-Các cơ chế tối ưu hoặc viết lại batch của driver có thể ảnh hưởng độ chi tiết của kết quả. Phải kiểm tra hợp đồng thực tế trước khi dùng update counts để trả báo cáo theo từng dòng.
+Driver batch optimizations or rewrites can change result granularity. Verify the actual contract before using update counts to produce per-row reports.
 
-## 5. Thông tin từ BatchExecutorException
+## 5. Information from BatchExecutorException
 
-MyBatis có thể báo `BatchExecutorException` trong chuỗi nguyên nhân của exception ngoài. Lớp này thuộc:
+MyBatis may report `BatchExecutorException` in the cause chain of the outer exception. This class belongs to:
 
 ```java
 org.apache.ibatis.executor.BatchExecutorException
 ```
 
-Những thông tin hữu ích gồm:
+Useful information includes:
 
 ```java
 batchFailure.getSuccessfulBatchResults();
@@ -107,18 +107,18 @@ batchFailure.getFailingSqlStatement();
 batchFailure.getBatchUpdateException();
 ```
 
-| Thông tin | Dùng để làm gì | Không được kết luận |
+| Information | What it is used for | What must not be concluded |
 | --- | --- | --- |
-| Các BatchResult thành công trước nhóm lỗi | Biết các nhóm nào đã thực thi xong trước đó | Chúng đã commit |
-| Failing statement ID | Xác định mapped statement liên quan | Chắc chắn biết ngay một dòng input duy nhất bị lỗi |
-| SQL của nhóm lỗi | Đối chiếu hình dạng statement | Tự suy ra mọi giá trị đã được bind |
-| BatchUpdateException | Xem counts, SQLState, mã lỗi driver | Tự biết toàn bộ trạng thái nghiệp vụ sau commit |
+| Successful `BatchResult`s before failing group | Knowing which groups finished executing earlier | That they committed |
+| Failing statement ID | Identifying the relevant mapped statement | Immediately knowing a single failing input row for sure |
+| SQL of failing group | Checking statement shape | Inferring all bound parameter values |
+| `BatchUpdateException` | Reading counts, SQLState, driver error code | Knowing full post-commit business state automatically |
 
-Thông tin này phục vụ chẩn đoán và quyết định xử lý. Nó không phải API rollback riêng một nhóm batch.
+This information supports diagnostics and handling decisions. It is not an API to roll back a single batch group selectively.
 
-### Tìm nguyên nhân không phụ thuộc số lớp bọc cố định
+### Finding Causes Without Depending on a Fixed Wrapper Depth
 
-Ví dụ helper:
+Example helper:
 
 ```java
 private static <T extends Throwable> T findCause(
@@ -134,7 +134,7 @@ private static <T extends Throwable> T findCause(
 }
 ```
 
-Trong một nhánh xử lý lỗi:
+Inside an error-handling branch:
 
 ```java
 BatchExecutorException batchFailure =
@@ -147,15 +147,15 @@ if (batchFailure != null) {
     int[] partialCounts = jdbcFailure.getUpdateCounts();
     String sqlState = jdbcFailure.getSQLState();
     int vendorCode = jdbcFailure.getErrorCode();
-    // Đưa metadata cần thiết vào cơ chế chẩn đoán của ứng dụng.
+    // Feed needed metadata into the application's diagnostic mechanism.
 }
 ```
 
-`BatchUpdateException` thuộc `java.sql`. Không phải mọi lỗi trong đường batch đều có cùng lớp nguyên nhân này, nên vẫn cần xử lý trường hợp không tìm thấy.
+`BatchUpdateException` belongs to `java.sql`. Not every error on the batch path carries this exact cause class, so still handle the case where it is not found.
 
-## 6. Ví dụ toàn bộ import thuộc một transaction
+## 6. Example: Entire Import Within One Transaction
 
-Giả sử bảng có cột email duy nhất và sử dụng cơ chế transaction phù hợp:
+Suppose a table has a unique email column and uses an appropriate transaction mechanism:
 
 ```sql
 CREATE TABLE app_account (
@@ -164,9 +164,9 @@ CREATE TABLE app_account (
 );
 ```
 
-DDL dùng cú pháp identity như PostgreSQL; cần điều chỉnh theo hệ quản trị mục tiêu.
+The DDL uses PostgreSQL-style identity syntax; adapt for the target DBMS.
 
-Command giữ thêm số dòng nguồn để chẩn đoán:
+Command carrying source row number for diagnostics:
 
 ```java
 public final class ImportAccount {
@@ -197,9 +197,9 @@ public interface AccountImportMapper {
 }
 ```
 
-`@Insert` thuộc `org.apache.ibatis.annotations`. Command chỉ có một phần dữ liệu được ghi; số dòng nguồn không cần là cột DB để vẫn hữu ích trong manifest chẩn đoán.
+`@Insert` belongs to `org.apache.ibatis.annotations`. The command only writes part of its data; the source row number need not be a DB column to be helpful in diagnostic manifests.
 
-Phạm vi điều phối:
+Coordination scope:
 
 ```java
 public void importAll(List<ImportAccount> rows) {
@@ -213,7 +213,7 @@ public void importAll(List<ImportAccount> rows) {
                 mapper.insert(row);
                 if (++pending == 500) {
                     List<BatchResult> executed = session.flushStatements();
-                    // Kiểm tra hoặc lưu metadata thực thi theo hợp đồng cần thiết.
+                    // Inspect or store execution metadata per the required contract.
                     pending = 0;
                 }
             }
@@ -234,7 +234,7 @@ public void importAll(List<ImportAccount> rows) {
 }
 ```
 
-Các import liên quan:
+Related imports:
 
 ```java
 import java.util.List;
@@ -243,170 +243,170 @@ import org.apache.ibatis.session.ExecutorType;
 import org.apache.ibatis.session.SqlSession;
 ```
 
-Ví dụ nhấn mạnh phạm vi rollback. Nếu nghiệp vụ cần xác minh row count cụ thể, phải kiểm tra kết quả của mọi lần flush theo chính sách driver tương ứng; không chỉ đọc chúng cho có rồi bỏ qua yêu cầu đó.
+The example emphasizes rollback scope. If business rules require verifying concrete row counts, inspect results of every flush according to the driver's policy rather than capturing them unused and ignoring that requirement.
 
-Mốc 500 là kích thước minh họa. Có nhiều lần flush nhưng chỉ một commit, nên lỗi ở lô sau trước commit vẫn phải rollback các thay đổi đã flush của lô trước.
+500 is an illustrative size. Multiple flushes occur with only one commit, so an error in a later chunk before commit must still roll back flushed changes from earlier chunks.
 
-## 7. Phạm vi rollback không phải “lô vừa flush”
+## 7. Rollback Scope Is Not "Just the Latest Flushed Chunk"
 
-Trong ví dụ trên:
+In the example above:
 
 ```text
-dòng 1..500: flush thành công
- dòng 501..750: đang xử lý, một INSERT vi phạm unique
+rows 1..500: flush succeeded
+rows 501..750: processing, an INSERT violates unique constraint
 rollback transaction
 ```
 
-Kết quả mong muốn là không có bản ghi mới nào của cả lần import được giữ lại, dù 500 dòng đầu đã được DB thực thi.
+The expected result is that no new records from the entire import remain, even though the first 500 rows were executed by the DB.
 
-`session.rollback()` không nhận một `BatchResult` hoặc một số thứ tự lô để chỉ hủy lô đó. Nó làm việc với transaction hiện tại theo cơ chế quản lý đã cấu hình.
+`session.rollback()` does not take a `BatchResult` or a chunk index to undo only that chunk. It operates on the active transaction according to the configured management mechanism.
 
-Phần còn đang chờ cũng cần được loại bỏ theo đường rollback của executor, không được thực thi thêm chỉ để rồi hủy. Sau lỗi, một lần flush trả danh sách rỗng không chứng minh DB đã rollback hoặc commit; hàng chờ có thể đã được executor dọn trong xử lý lỗi.
+Remaining pending work must also be discarded via the executor's rollback path, not executed further only to be undone. After an error, a flush returning an empty list does not prove the DB rolled back or committed; the executor may have cleared the pending queue during error handling.
 
-Kết thúc đơn vị công việc rõ ràng rồi giải phóng session. Không tiếp tục dùng cùng phạm vi lỗi như thể mọi trạng thái còn nguyên vẹn.
+Close out the unit of work cleanly and release the session. Do not keep using a failed session scope as if all state remained intact.
 
-## 8. Điều kiện làm rollback không còn bao phủ toàn bộ tác vụ
+## 8. Conditions That Prevent Rollback from Covering the Entire Task
 
-| Tình huống | Giới hạn |
+| Condition | Limitation |
 | --- | --- |
-| Auto-commit đang bật | Statement hoặc nhóm đã hoàn tất có thể không còn thuộc transaction cần rollback |
-| Đã commit một lô trước đó | Rollback hiện tại không hủy lô đã commit |
-| Repository con tự mở session và commit | Không cùng ranh giới với caller |
-| Bảng hoặc tài nguyên không hỗ trợ transaction cần thiết | Không thể dựa vào rollback local để hủy mọi hiệu ứng |
-| Ghi trên DataSource khác | Không tự thuộc cùng local transaction |
-| Tác động ngoài DB | Thông báo, file hoặc API ngoài không tự rollback theo JDBC |
+| Auto-commit is enabled | Completed statements or groups may no longer sit inside the transaction to roll back |
+| An earlier chunk already committed | Current rollback does not undo committed chunks |
+| Child repository opens and commits its own session | Not sharing the caller's boundary |
+| Table or resource lacks required transaction support | Local rollback cannot undo all effects |
+| Writing to a different DataSource | Not automatically part of the same local transaction |
+| Side effects outside the DB | Notifications, files, or external APIs do not roll back with JDBC |
 
-Phải xác nhận các điều kiện này trước khi diễn giải “batch rollback toàn bộ”. BATCH không tự cung cấp atomicity; transaction hợp lệ mới tạo ranh giới đó.
+Confirm these conditions before claiming "the batch rolls back completely". BATCH does not provide atomicity on its own; a valid transaction creates that boundary.
 
-## 9. Chọn chiến lược toàn bộ hoặc theo lô trước khi viết recovery
+## 9. Choose All-or-Nothing vs. Per-Chunk Before Writing Recovery
 
-### Toàn bộ tác vụ phải atomic
+### Entire Task Must Be Atomic
 
-Một transaction bao quanh tất cả phần bắt buộc. Có thể flush nhiều lần để giới hạn hàng chờ, nhưng chỉ commit sau khi toàn bộ công việc đáp ứng hợp đồng.
+One transaction wraps all required work. You can flush multiple times to bound pending queues, but commit only after the entire task satisfies the contract.
 
-Khi một bước lỗi, rollback cả đơn vị công việc và báo thất bại. Thông tin counts giúp chẩn đoán; nó không được dùng để công bố một phần dữ liệu đã lưu nếu transaction sẽ bị hủy.
+When any step fails, roll back the entire unit of work and report failure. Count metadata aids diagnostics; it must not be used to announce partial persistence when the transaction is about to be aborted.
 
-### Mỗi lô có thể hoàn tất độc lập
+### Each Chunk Can Complete Independently
 
-Mỗi lô có transaction riêng và checkpoint bền vững:
+Each chunk has its own transaction and durable checkpoint:
 
 ```text
-lô A -> commit
-lô B -> commit
-lô C -> lỗi, rollback C
+chunk A -> commit
+chunk B -> commit
+chunk C -> error, rollback C
 ```
 
-A và B được giữ lại. Ứng dụng phải biết cách tiếp tục từ C, tránh xử lý lặp phần đã commit và phản hồi đúng rằng toàn tác vụ mới hoàn tất một phần.
+A and B are retained. The application must know how to resume from C, prevent reprocessing committed chunks, and report accurately that the overall job only completed partially.
 
-Nếu checkpoint nằm trong cùng DB, nên thiết kế nó được cập nhật cùng transaction với hiệu ứng của lô. Checkpoint được lưu ở một tài nguyên khác tạo thêm khoảng hở cần điều phối.
+If checkpoints reside in the same DB, design them to update inside the same transaction as the chunk's effects. Storing checkpoints in a separate resource introduces a gap requiring coordination.
 
-## 10. Không retry dựa mù vào partial counts
+## 10. Do Not Retry Blindly Based on Partial Counts
 
-Một cách xử lý nguy hiểm là lấy các vị trí có vẻ thành công rồi chỉ retry phần còn lại, trong khi chưa xác định transaction đã rollback hay commit.
+A dangerous pattern is taking positions that look successful and retrying only the rest without verifying whether the transaction rolled back or committed.
 
-| Trạng thái đã xác định | Hướng xử lý có thể cân nhắc |
+| Verified state | Recovery approach to consider |
 | --- | --- |
-| Chưa commit, rollback toàn bộ thành công | Retry một đơn vị công việc mới theo chính sách lỗi phù hợp |
-| Một số lô đã commit có checkpoint tin cậy | Tiếp tục từ ranh giới đã ghi nhận |
-| Commit có kết quả chưa xác định | Đối chiếu dữ liệu bằng khóa yêu cầu hoặc cơ chế idempotency |
-| Lỗi dữ liệu vĩnh viễn | Sửa hoặc loại theo hợp đồng, không retry vô hạn |
-| Lỗi đồng thời hoặc tài nguyên tạm thời | Có thể retry có giới hạn trong transaction mới nếu hợp đồng cho phép |
+| Uncommitted, full rollback succeeded | Retry a fresh unit of work per error policy |
+| Some chunks committed with reliable checkpoint | Resume from recorded boundary |
+| Commit has indeterminate outcome | Reconcile data via request key or idempotency mechanism |
+| Permanent data error | Fix or reject per contract; do not retry indefinitely |
+| Transient concurrency or resource error | Limited retry in a new transaction if contract permits |
 
-Không dùng object đã được gán ID như bằng chứng hàng đã commit. Rollback DB không tự xóa ID hoặc khôi phục trạng thái object Java.
+Do not use objects already populated with IDs as proof that rows committed. A DB rollback does not automatically clear IDs or restore Java object state.
 
-Việc retry cần có đầu vào ổn định, khóa nghiệp vụ thích hợp và ranh giới transaction mới. Một transaction đã lỗi không phải nền tảng tốt để tiếp tục gửi thêm statement rồi hy vọng nó tự phục hồi.
+Retries require stable inputs, appropriate business keys, and a fresh transaction boundary. A failed transaction is not a sound base for sending more statements hoping it recovers.
 
-## 11. Nếu cần tìm dòng dữ liệu lỗi
+## 11. If You Need to Pinpoint Failing Input Rows
 
-Batch có thể không xác định một dòng input duy nhất, đặc biệt khi driver viết lại câu lệnh hoặc chỉ có kết quả chưa đầy đủ.
+A batch may not isolate a single input row, especially when the driver rewrites statements or returns incomplete counts.
 
-Một số chiến lược có thể dùng sau khi chọn rõ hợp đồng:
+Strategies available once the contract is clear:
 
-- Kiểm tra trước các lỗi hình thức và ràng buộc có thể xác minh mà không tranh chấp dữ liệu hiện tại.
-- Giữ manifest input gồm import ID, chunk ID, số dòng nguồn và khóa nghiệp vụ.
-- Đưa dữ liệu vào vùng staging rồi xác thực hoặc áp dụng theo giai đoạn phù hợp.
-- Sau rollback, thử một nhóm nhỏ hơn trong transaction mới để cô lập lỗi dữ liệu khi hợp đồng cho phép.
+- Pre-validate format errors and constraints verifiable without contending on live data.
+- Keep an input manifest containing import ID, chunk ID, source row number, and business key.
+- Load data into a staging area, then validate or apply in appropriate stages.
+- After rollback, test smaller groups in a fresh transaction to isolate data errors when the contract allows.
 
-Kiểm tra trước không thay thế ràng buộc DB vì dữ liệu có thể thay đổi đồng thời. Cô lập bằng chia nhỏ cũng không miễn phí: nó có thể đổi thứ tự, ranh giới commit và tương tác giữa các dòng.
+Pre-validation does not replace DB constraints because concurrent data can change. Isolating by splitting is not free either: it can alter ordering, commit boundaries, and row-to-row interactions.
 
-Nếu chia đôi một nhóm lỗi rồi commit các nửa hợp lệ, hệ thống đang chuyển sang hợp đồng chấp nhận thành công từng phần. Phải diễn đạt rõ điều đó, không mô tả nó như retry giữ nguyên atomicity toàn bộ file.
+If splitting a failing group in half and committing valid halves, the system shifts to a partial-success contract. State that explicitly rather than describing it as a retry preserving full-file atomicity.
 
-Chỉ áp dụng cách cô lập lỗi cho loại lỗi đã phân loại phù hợp. Một lỗi kết nối tạm thời không chứng minh dữ liệu ở một dòng cụ thể là sai.
+Apply error isolation only to appropriately classified error types. A transient connection drop does not prove a specific row's data is invalid.
 
-## 12. Savepoint không phải rollback tự động một nhóm BatchResult
+## 12. Savepoints Do Not Automatically Roll Back One BatchResult Group
 
-JDBC có savepoint trong các môi trường hỗ trợ, nhưng hàng chờ batch và transaction savepoint không tự là cùng một cấu trúc.
+JDBC supports savepoints in capable environments, yet batch queues and transaction savepoints are not automatically the same construct.
 
-Nếu đặt savepoint khi vẫn còn statement đang chờ, sau đó flush và rollback một phần, phải hiểu chính xác phần nào đã được thực thi trước hoặc sau savepoint. Local cache, parameter objects và trạng thái executor cũng cần được phối hợp.
+If you place a savepoint while statements are still pending, then flush and partially roll back, you must know precisely what executed before versus after the savepoint. Local cache, parameter objects, and executor state must also stay coordinated.
 
-`SqlSession.rollback()` thông thường rollback transaction hiện tại theo hợp đồng, không tự chọn savepoint theo lô flush gần nhất. Không thêm các lời gọi savepoint raw JDBC như một cách sửa nhanh mà chưa kiểm thử toàn bộ vòng đời.
+Standard `SqlSession.rollback()` rolls back the current transaction per contract; it does not automatically target a savepoint at the most recent flush chunk. Do not insert raw JDBC savepoint calls as a quick fix without testing the entire lifecycle.
 
-Nếu nghiệp vụ chỉ cho phép toàn bộ đơn vị công việc cùng thành công, savepoint không phải lý do để giữ phần đầu sau lỗi. Nếu cần partial success, thiết kế ranh giới và thông tin phục hồi rõ ràng thường dễ đánh giá hơn một chuỗi trạng thái ẩn trong session.
+If business rules only permit all-or-nothing units of work, savepoints are no reason to retain earlier work after failure. If partial success is needed, designing explicit boundaries and recovery records is usually easier to reason about than hidden mid-session state chains.
 
-## 13. Xử lý lỗi với MyBatis-Spring
+## 13. Error Handling with MyBatis-Spring
 
-Trong Spring, batch mapper hoặc template tham gia transaction do transaction manager quản lý. Khi flush lỗi, cần truyền thất bại hoặc đánh dấu rollback theo cơ chế được hỗ trợ.
+In Spring, batch mappers or templates participate in transactions managed by the transaction manager. When a flush fails, propagate the failure or mark rollback through supported mechanisms.
 
-Không tự gọi commit hoặc rollback trên `SqlSessionTemplate`. Những API quản lý thủ công đó không có cùng hợp đồng với raw session.
+Do not call commit or rollback manually on `SqlSessionTemplate`. Those manual management APIs do not share the same contract as a raw session.
 
-Một phương thức `@Transactional` bắt lỗi rồi trả một trạng thái “thành công một phần” có thể tạo ra các kết quả không như dự tính:
+A `@Transactional` method catching an error and returning a "partial success" status can produce unintended outcomes:
 
-- Transaction vẫn có thể rollback-only và bị từ chối tại ranh giới ngoài.
-- Nếu lỗi đã bị bỏ qua mà transaction không bị đánh dấu theo cách mong đợi, code có thể cố hoàn thành một đơn vị công việc không còn hợp lệ.
-- Caller có thể nhận báo cáo không khớp với dữ liệu thật được commit.
+- The transaction may already be marked rollback-only and be rejected at the outer boundary.
+- If the error was swallowed without marking the transaction as expected, code may attempt to complete an invalid unit of work.
+- Callers may receive reports mismatched with actually committed data.
 
-Đặt chính sách rollback và trạng thái phản hồi tại đúng ranh giới. Nếu dùng checked exception, cấu hình quy tắc rollback tương ứng thay vì mặc định mọi loại lỗi đều được xử lý như RuntimeException.
+Place rollback policies and response statuses at the right boundary. If using checked exceptions, configure rollback rules accordingly rather than assuming all exceptions behave like `RuntimeException`.
 
-Các transaction độc lập hoặc propagation khác nhau cũng làm phạm vi rollback thay đổi. Một bước đã commit trong transaction khác không bị hủy chỉ vì outer service thất bại.
+Independent transactions or different propagation settings also alter rollback scope. A step committed in a separate transaction is not undone merely because an outer service fails.
 
-## 14. Chẩn đoán cần giữ đủ bối cảnh mà không đánh đồng với kết quả commit
+## 14. Diagnostics Need Sufficient Context Without Equating Flush to Commit
 
-Một bản ghi chẩn đoán hữu ích có thể gồm:
+A useful diagnostic record can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Import ID và chunk ID | Xác định đơn vị công việc |
-| Dải số dòng nguồn | Liên hệ với input gốc |
-| Mapped statement ID | Xác định thao tác MyBatis |
-| SQLState và mã driver | Phân loại nguyên nhân theo môi trường |
-| Số nhóm hoàn tất trước nhóm lỗi | Hiểu tiến độ thực thi trước thất bại |
-| Update counts nhận được | Lưu bằng chứng thực thi với các trạng thái đặc biệt |
-| Commit đã được yêu cầu chưa | Phân biệt lỗi trước commit với tình huống cần đối chiếu |
-| Kết quả rollback hoặc trạng thái chưa xác định | Hướng dẫn recovery tiếp theo |
+| Import ID and chunk ID | Identifies unit of work |
+| Source row number range | Links back to original input |
+| Mapped statement ID | Identifies MyBatis operation |
+| SQLState and driver code | Classifies root cause by environment |
+| Completed group count prior to failing group | Understands execution progress before failure |
+| Received update counts | Preserves execution evidence including special status codes |
+| Whether commit was requested | Distinguishes pre-commit error from reconciliation case |
+| Rollback outcome or indeterminate status | Guides subsequent recovery |
 
-Không log “500 dòng đã lưu” chỉ vì 500 dòng đã flush. Có thể ghi “500 thao tác đã thực thi, transaction chưa commit” nếu đó là trạng thái thực tế.
+Do not log "500 rows saved" merely because 500 rows flushed. Log "500 operations executed, transaction uncommitted" if that reflects actual state.
 
-Giữ nguyên exception gốc và thêm thông tin rollback thất bại mà không che nguyên nhân. Nếu transaction không thể được xác định chắc chắn sau lỗi kết nối, dùng trạng thái chưa xác định thay vì tự gán thành công hoặc thất bại tuyệt đối.
+Preserve the original exception and attach rollback failure details without masking the root cause. If transaction outcome cannot be confirmed after a connection error, mark it indeterminate rather than guessing absolute success or failure.
 
-## 15. Kiểm thử lỗi ở sau một lần flush thành công
+## 15. Testing Failure After a Successful Flush
 
-Một ca kiểm thử quan trọng:
+An important test case:
 
-1. Chuẩn bị 500 email hợp lệ, không trùng.
-2. Flush nhóm đầu trong một transaction chưa commit.
-3. Ở nhóm tiếp theo, gửi một email đã tồn tại để gây unique violation.
-4. Rollback transaction sau lỗi.
-5. Quan sát từ transaction phù hợp để xác nhận không có hàng mới của nhóm đầu được giữ lại.
+1. Prepare 500 valid, non-duplicate emails.
+2. Flush the first group inside an uncommitted transaction.
+3. In the next group, submit an already-existing email to trigger a unique violation.
+4. Roll back the transaction after the error.
+5. Inspect from an appropriate transaction to confirm no new rows from the first group remain.
 
-Sau đó thử riêng hợp đồng commit từng lô và xác nhận nhóm đã commit vẫn tồn tại khi lô sau lỗi. Hai kết quả này chứng minh phạm vi rollback khác nhau.
+Then separately test a per-chunk commit contract and confirm committed chunks persist when a later chunk fails. Together, these two tests prove distinct rollback scopes.
 
-Các trường hợp bổ sung:
+Additional cases:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Lỗi ngay nhóm đầu | Không công bố thành công từ giá trị mapper trả ngay |
-| Nhóm trước thành công, nhóm sau lỗi | Counts thành công không bị coi là commit |
-| Driver có SUCCESS_NO_INFO | Chính sách xử lý không tự biến nó thành số 1 |
-| Có nhiều mapped statement trong flush | Tương quan nhóm và input không bị lẫn |
-| Lỗi rollback | Exception gốc vẫn được giữ, tài nguyên được kết thúc phù hợp |
-| Commit lỗi kết nối | Recovery dùng đối chiếu/idempotency khi kết quả chưa xác định |
-| Retry | Không tạo bản ghi hoặc hiệu ứng lặp ngoài hợp đồng |
-| Spring | Đường gọi qua proxy và transaction manager thật có rollback đúng |
+| Error in first group | Never announce success from immediate mapper return values |
+| Earlier group succeeds, later group fails | Successful counts are not treated as committed |
+| Driver returns `SUCCESS_NO_INFO` | Handling policy never turns it into 1 |
+| Multiple mapped statements in flush | Group-to-input correlation does not get mixed up |
+| Rollback error | Original exception preserved; resources closed properly |
+| Connection error at commit | Recovery uses reconciliation/idempotency on indeterminate result |
+| Retry | Produces no duplicate records or effects outside contract |
+| Spring | Real proxy and transaction manager paths roll back properly |
 
-Không chỉ mock mapper ném exception nếu mục tiêu là chứng minh JDBC rollback. Cần kiểm thử trên cơ sở dữ liệu và driver phù hợp, đồng thời chú ý transaction mà test framework tự tạo có thể che ranh giới ứng dụng.
+Do not merely mock a mapper throwing an exception if the goal is proving JDBC rollback. Test against an appropriate database and driver, while noting that test-framework-managed transactions can mask application boundaries.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-Batch thất bại một phần là thông tin về quá trình thực thi hoặc khả năng quan sát kết quả. Nó không tự đồng nghĩa dữ liệu đã commit một phần. Rollback bao phủ transaction hiện tại, gồm cả những lô đã flush nhưng chưa commit trong phạm vi hợp lệ.
+A partial batch failure conveys information about execution progress or result observability. It does not automatically mean data was partially committed. Rollback covers the current transaction, including flushed-but-uncommitted chunks within valid transactional boundaries.
 
-Chọn atomicity toàn bộ hoặc theo lô trước khi viết recovery. Giữ manifest input, đọc exception và update counts đúng nghĩa, rollback rõ ràng và chỉ retry sau khi đã xác định trạng thái transaction cùng hợp đồng idempotency cần thiết.
+Decide between whole-job atomicity and per-chunk atomicity before writing recovery logic. Keep an input manifest, interpret exceptions and update counts accurately, roll back explicitly, and retry only after verifying transaction state and required idempotency contracts.

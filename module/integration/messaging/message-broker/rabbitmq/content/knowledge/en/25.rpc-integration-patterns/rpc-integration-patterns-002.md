@@ -1,27 +1,27 @@
-# Publish-subscribe cho sự kiện có nhiều bên quan tâm
+# Publish-subscribe for events with multiple interested parties
 
-Trong một nền tảng thương mại điện tử, khi đơn hàng được tạo, nhiều hệ thống muốn biết sự kiện đó: dịch vụ thông báo gửi email, phân tích cập nhật báo cáo, kiểm toán lưu dấu vết và kho vận chuẩn bị thực hiện đơn. Nếu dịch vụ đơn hàng gọi trực tiếp từng dịch vụ bằng HTTP, nó phải biết danh sách các bên nhận, quản lý lỗi/timeout của từng bên và thay đổi mã nguồn khi xuất hiện subscriber mới.
+In an e-commerce platform, when an order is created, multiple systems want to know about that event: the notification service sends emails, analytics updates reports, audit records trails, and fulfillment prepares to process the order. If the order service calls each service directly over HTTP, it must know the list of recipients, manage each party's errors and timeouts, and change source code whenever a new subscriber appears.
 
-**Publish-subscribe (pub/sub)** giải quyết bằng cách cho producer **phát một sự kiện tới exchange**, còn RabbitMQ phân phối sự kiện tới **nhiều queue** dựa trên binding. Mỗi nhóm nghiệp vụ sở hữu một queue riêng và xử lý bản sao thông điệp độc lập; producer không cần biết mỗi nhóm có bao nhiêu consumer. Mẫu này khác **request-reply/RPC**, nơi một bên gửi yêu cầu và mong đợi phản hồi cho một lời gọi cụ thể.
+**Publish-subscribe (pub/sub)** solves this by having the producer **publish an event to an exchange**, while RabbitMQ distributes the event to **multiple queues** based on bindings. Each business group owns its own queue and processes its copy of the message independently; the producer does not need to know how many consumers each group has. This pattern differs from **request-reply/RPC**, where one party sends a request and expects a response for a specific call.
 
-Bài thuộc chương **RPC và mẫu tích hợp** của module RabbitMQ. Ta sẽ thiết kế exchange, queue, binding và routing bằng Java/Spring AMQP, rồi thảo luận ACK, publisher confirm, retry, DLQ, quorum queue, giới hạn tải và vận hành để tránh nhầm pub/sub với broadcast không có bảo đảm.
+This lesson belongs to the **RPC and integration patterns** chapter of the RabbitMQ module. We will design exchanges, queues, bindings, and routing with Java/Spring AMQP, then discuss ACKs, publisher confirms, retries, DLQs, quorum queues, load limiting, and operations to avoid confusing pub/sub with unguaranteed broadcasting.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt pub/sub với work queue cạnh tranh consumer và với RPC request-reply.
-2. Giải thích tại sao mỗi nhóm subscriber cần **queue độc lập**, còn các instance cùng nhóm thường đọc **chung một queue**.
-3. Chọn `fanout`, `direct` hoặc `topic` exchange phù hợp; giải thích routing key và binding key (`*`, `#`).
-4. Xây dựng topology Spring Boot có nhiều subscriber nhận một sự kiện theo những quy tắc khác nhau.
-5. Cấu hình producer với message ID, publisher confirms và mandatory returns; phân biệt **đã vào broker** với **đã được nghiệp vụ xử lý**.
-6. Thiết kế mỗi subscriber có ACK/retry/DLQ và idempotency riêng, tránh việc một bên lỗi phá vỡ logic của bên khác.
-7. Chọn durable queue hay ephemeral/anonymous queue, tính đến thời điểm subscribe và khả năng lưu backlog.
-8. Chẩn đoán tình huống subscriber không nhận message, duplicate, sai binding, slow consumer và backlog tăng.
+1. Distinguish pub/sub from competing-consumer work queues and from RPC request-reply.
+2. Explain why each subscriber group needs an **independent queue**, while instances in the same group usually read from **one shared queue**.
+3. Choose the appropriate `fanout`, `direct`, or `topic` exchange; explain routing keys and binding keys (`*`, `#`).
+4. Build a Spring Boot topology with multiple subscribers receiving an event according to different rules.
+5. Configure a producer with message IDs, publisher confirms, and mandatory returns; distinguish **accepted by the broker** from **processed by business logic**.
+6. Design each subscriber with its own ACK/retry/DLQ and idempotency, preventing one party's failure from breaking another's logic.
+7. Choose between durable queues and ephemeral/anonymous queues, accounting for subscription timing and backlog retention.
+8. Diagnose scenarios such as subscribers not receiving messages, duplicates, misconfigured bindings, slow consumers, and growing backlogs.
 
-## 2. Bản chất: một publish, nhiều queue, nhiều luồng xử lý
+## 2. The essence: one publish, multiple queues, multiple processing flows
 
-Giả sử producer phát sự kiện `orders.created.v1`. Ba nhóm cần nhận: Notification, Analytics và Audit. Một nhóm thứ tư là Fulfillment chỉ quan tâm `orders.paid.v1`.
+Suppose the producer publishes the event `orders.created.v1`. Three groups need to receive it: Notification, Analytics, and Audit. A fourth group, Fulfillment, only cares about `orders.paid.v1`.
 
 ```mermaid
 flowchart TB
@@ -29,76 +29,76 @@ flowchart TB
     E -->|"orders.created.*"| N["commerce.notifications.q"]
     E -->|"orders.#"| A["commerce.analytics.q"]
     E -->|"#"| U["commerce.audit.q"]
-    E -.->|"orders.paid.* (không khớp sự kiện này)"| F["commerce.fulfillment.q"]
+    E -.->|"orders.paid.* (does not match this event)"| F["commerce.fulfillment.q"]
     N --> N1["Notification consumer"]
     A --> A1["Analytics consumer"]
     U --> U1["Audit consumer"]
     F --> F1["Fulfillment consumer"]
 ```
 
-Exchange là **điểm định tuyến**, không phải một queue chứa backlog chung để mọi subscriber lần lượt đọc. Khi một sự kiện khớp ba binding tới ba queue, RabbitMQ đưa **một bản vào mỗi queue**. Các queue có trạng thái Ready/Unacked, consumer, độ trễ và chính sách xử lý lỗi độc lập.
+An exchange is a **routing point**, not a shared backlog queue that every subscriber reads in turn. When an event matches three bindings to three queues, RabbitMQ places **one copy into each queue**. The queues have independent Ready/Unacked states, consumers, latencies, and error-handling policies.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Publisher | Tạo sự kiện và gửi vào exchange | Order service phát `orders.created.v1` |
-| Exchange | Định tuyến tới những queue khớp binding | `commerce.events` loại `topic` |
-| Routing key | Phân loại sự kiện theo chủ đề | `orders.created.v1` |
-| Binding key | Quy tắc subscriber muốn nhận | `orders.created.*` hoặc `orders.#` |
-| Queue | Backlog riêng của một nhóm quan tâm | `commerce.notifications.q` |
-| Consumer | Worker xử lý từng delivery từ queue | Notification instance #1, #2... |
+| Publisher | Creates the event and sends it to the exchange | Order service publishes `orders.created.v1` |
+| Exchange | Routes to queues matching bindings | `commerce.events` of type `topic` |
+| Routing key | Classifies the event by topic | `orders.created.v1` |
+| Binding key | Rule specifying what a subscriber wants to receive | `orders.created.*` or `orders.#` |
+| Queue | Dedicated backlog for one interested group | `commerce.notifications.q` |
+| Consumer | Worker processing each delivery from the queue | Notification instance #1, #2... |
 
-**Cần nhớ:** Cùng một queue có thể có nhiều binding cùng khớp message, nhưng RabbitMQ không vì thế lưu message hai lần trong **cùng queue**. Ngược lại, hai queue khác nhau khớp cùng một event thì mỗi queue nhận một bản.
+**Keep in mind:** The same queue can have multiple bindings that match a message, but RabbitMQ does not store the message twice in **the same queue** because of that. Conversely, if two different queues match the same event, each queue receives a copy.
 
-## 3. Pub/sub, competing consumers và RPC khác nhau
+## 3. How pub/sub, competing consumers, and RPC differ
 
-| Mô hình | Định tuyến | Ai nhận? | Khi nên dùng |
+| Model | Routing | Who receives? | When to use |
 |---|---|---|---|
-| **Publish-subscribe** | Một exchange → nhiều queue | Mỗi nhóm nghiệp vụ có queue riêng, có thể cùng nhận event | `OrderCreated` cho Email, Analytics, Audit |
-| **Competing consumers / work queue** | Một queue → nhiều consumer | Thông thường mỗi delivery chỉ do **một** consumer trong nhóm xử lý | Nhiều worker cùng chạy tác vụ gửi email |
-| **Request-reply / RPC** | Request tới server; reply qua reply queue hoặc direct reply-to | Client chờ một kết quả tương quan với request | Hỏi trạng thái hạn mức hoặc báo giá ngay lúc gọi |
+| **Publish-subscribe** | One exchange → multiple queues | Each business group has its own queue and can receive the same event | `OrderCreated` for Email, Analytics, Audit |
+| **Competing consumers / work queue** | One queue → multiple consumers | Normally each delivery is processed by **one** consumer in the group | Multiple workers sharing email-sending tasks |
+| **Request-reply / RPC** | Request to server; reply via reply queue or direct reply-to | Client waits for a result correlated with the request | Querying credit limit status or getting an immediate quote |
 
-Ví dụ có hai phiên bản `notification-service` cùng consume `commerce.notifications.q`: chúng **chia công việc**, không phải mỗi phiên bản đều nhận toàn bộ sự kiện. Trong khi đó, `analytics-service` consume queue khác nên vẫn nhận bản sao của sự kiện gửi vào Notification.
+For example, if two `notification-service` instances both consume `commerce.notifications.q`, they **share the workload** rather than each instance receiving every event. Meanwhile, `analytics-service` consumes a different queue, so it still receives a copy of events sent to Notification.
 
-Đừng hiểu pub/sub là "mỗi `@RabbitListener` tự có một bản" nếu hai listener cùng chỉ vào một queue. Với fan-out nghiệp vụ, **cần có nhiều queue** được bind.
+Do not interpret pub/sub as "each `@RabbitListener` automatically gets its own copy" if two listeners point to the same queue. For business fan-out, **multiple bound queues are required**.
 
-### Pub/sub là sự kiện, không phải lệnh có người nhận cụ thể
+### Pub/sub is an event, not a command for a specific recipient
 
-Một sự kiện nên diễn đạt **điều đã xảy ra**, chẳng hạn `OrderCreated`, `PaymentSettled`; các subscriber tự quyết định phản ứng. Ngược lại, `SendWelcomeEmail` là lệnh có trách nhiệm xử lý rõ ràng, thường hợp với work queue. Producer sự kiện không nên chờ ACK nghiệp vụ từ mọi subscriber ngay trong request HTTP ban đầu, vì như vậy lại tạo coupling đồng bộ.
+An event should express **something that happened**, such as `OrderCreated` or `PaymentSettled`; subscribers decide how to react on their own. In contrast, `SendWelcomeEmail` is a command with a clear processing responsibility, usually suited for a work queue. An event producer should not wait for business ACKs from every subscriber inside the initial HTTP request, because that reintroduces synchronous coupling.
 
-**Correlation ID** hoặc trace ID trong header hữu ích để theo dõi hành trình của sự kiện, nhưng chúng **không** biến pub/sub thành RPC. Một `replyTo` chỉ có ý nghĩa khi ứng dụng chủ động xây dựng request-reply.
+A **Correlation ID** or trace ID in headers is useful for tracing an event's journey, but they **do not** turn pub/sub into RPC. A `replyTo` property is only meaningful when the application deliberately builds request-reply.
 
-## 4. Chọn exchange type cho pub/sub
+## 4. Choosing an exchange type for pub/sub
 
-RabbitMQ định tuyến theo kiểu exchange và binding. Ba loại đặc biệt hữu ích:
+RabbitMQ routes based on exchange type and bindings. Three types are especially useful:
 
-| Exchange | Quy tắc | Phù hợp khi | Lưu ý |
+| Exchange | Rule | Best suited when | Notes |
 |---|---|---|---|
-| `fanout` | Gửi tới mọi queue được bind; **bỏ qua routing key** | Broadcast log/config/event tới tất cả subscriber | Subscriber không lọc event bằng binding key |
-| `direct` | Routing key **bằng chính xác** binding key | Một vài loại event cố định, mỗi key có thể bind nhiều queue | Vẫn có thể pub/sub nếu nhiều queue bind cùng key |
-| `topic` | So khớp routing key có các từ phân tách bằng dấu `.` | Nhiều loại event, subscriber chọn theo pattern | Thiết kế tên event và wildcard cẩn thận |
+| `fanout` | Sends to every bound queue; **ignores routing key** | Broadcasting logs/config/events to all subscribers | Subscribers cannot filter events via binding keys |
+| `direct` | Routing key **exactly equals** binding key | A few fixed event types, each key can bind multiple queues | Still supports pub/sub if multiple queues bind the same key |
+| `topic` | Matches routing keys with `.`-separated words | Many event types, subscribers select by pattern | Design event names and wildcards carefully |
 
-**Topic pattern:**
+**Topic patterns:**
 
-- `*` khớp **đúng một** phần của routing key.
-- `#` khớp **không hoặc nhiều** phần.
-- `orders.created.*` khớp `orders.created.v1` nhưng **không** khớp `orders.created` hay `orders.created.eu.v1`.
-- `orders.#` khớp `orders`, `orders.created.v1`, `orders.paid.v1`, nhưng không khớp `inventory.low.v1`.
-- `#` có thể khớp mọi routing key.
+- `*` matches **exactly one** segment of the routing key.
+- `#` matches **zero or more** segments.
+- `orders.created.*` matches `orders.created.v1` but **does not** match `orders.created` or `orders.created.eu.v1`.
+- `orders.#` matches `orders`, `orders.created.v1`, `orders.paid.v1`, but does not match `inventory.low.v1`.
+- `#` can match every routing key.
 
-### Bảng định tuyến mẫu
+### Sample routing table
 
 | Event routing key | Notification: `orders.created.*` | Analytics: `orders.#` | Fulfillment: `orders.paid.*` | Audit: `#` |
 |---|---|---|---|---|
-| `orders.created.v1` | Có | Có | Không | Có |
-| `orders.paid.v1` | Không | Có | Có | Có |
-| `orders.cancelled.v1` | Không | Có | Không | Có |
-| `inventory.low.v1` | Không | Không | Không | Có |
+| `orders.created.v1` | Yes | Yes | No | Yes |
+| `orders.paid.v1` | No | Yes | Yes | Yes |
+| `orders.cancelled.v1` | No | Yes | No | Yes |
+| `inventory.low.v1` | No | No | No | Yes |
 
-**Một điều dễ nhầm:** `fanout` không yêu cầu phải publish nhiều lần. Producer gọi `basicPublish` hoặc `RabbitTemplate.send` **một lần**, exchange có thể định tuyến tới nhiều queue. Với `topic`, kết quả tương tự nhưng chỉ tới những queue có pattern phù hợp.
+**A common misconception:** `fanout` does not require publishing multiple times. The producer calls `basicPublish` or `RabbitTemplate.send` **once**, and the exchange can route to multiple queues. With `topic`, the result is similar, except it only reaches queues with matching patterns.
 
-## 5. Ví dụ nhỏ nhất với fanout exchange
+## 5. Minimal example with a fanout exchange
 
-Nếu hai hệ thống Search Index và Audit cần **mọi** sự kiện được phát trong một miền, fanout là lựa chọn đơn giản:
+If two systems, Search Index and Audit, need **every** event published within a domain, fanout is the simplest option:
 
 ```text
                       +--> Queue search.indexing --> Search indexer
@@ -128,42 +128,42 @@ try (Connection connection = factory.newConnection();
 }
 ```
 
-Đoạn mã giả định đã import `Connection`, `Channel`, `MessageProperties`, `StandardCharsets` và có `ConnectionFactory factory` trỏ tới broker; khối trên dùng **Java AMQP 0-9-1 Client**, khác với ví dụ Spring Boot hoàn chỉnh phía sau. Cả hai queue đều nhận một bản dù routing key được đặt là `ignored.by.fanout`.
+The snippet assumes `Connection`, `Channel`, `MessageProperties`, and `StandardCharsets` are imported and `ConnectionFactory factory` points to the broker; the block above uses the **Java AMQP 0-9-1 Client**, which differs from the full Spring Boot example later. Both queues receive a copy even though the routing key is set to `ignored.by.fanout`.
 
-**Giới hạn của ví dụ tối giản:** `PERSISTENT_TEXT_PLAIN` và queue durable chỉ thiết lập điều kiện lưu trữ; để biết broker đã chấp nhận lần publish, cần bật publisher confirms. Nếu chưa có queue/binding lúc publish, message có thể không được lưu để phát lại cho subscriber về sau.
+**Limitation of this minimal example:** `PERSISTENT_TEXT_PLAIN` and durable queues only configure storage properties; to know the broker accepted the publish, you must enable publisher confirms. If no queue/binding exists at publish time, messages cannot be stored for replay to future subscribers.
 
-## 6. Queue bền vững hay queue tạm thời?
+## 6. Durable queues or temporary queues?
 
-Pub/sub có hai nhu cầu rất khác:
+Pub/sub has two very different needs:
 
-| Nhu cầu | Loại queue thường phù hợp | Subscriber offline sẽ thế nào? |
+| Requirement | Usually appropriate queue type | What happens when the subscriber is offline? |
 |---|---|---|
-| Consumer nghiệp vụ cần xử lý **mọi event kể từ lúc đăng ký** | Named durable queue; persistent message; confirms | Backlog có thể được giữ trong queue khi không có consumer, tùy broker/policy |
-| Live monitoring chỉ quan tâm event **khi đang kết nối** | Exclusive, auto-delete, non-durable queue tên phát sinh | Queue bị xóa khi subscriber/ngữ cảnh sở hữu kết thúc, không giữ lịch sử |
+| Business consumer must process **every event since subscribing** | Named durable queue; persistent messages; confirms | Backlog can be retained in the queue while no consumer is attached, subject to broker/policies |
+| Live monitoring only cares about events **while connected** | Exclusive, auto-delete, non-durable queue with generated name | Queue is deleted when the owning subscriber/context ends; no history retained |
 
-Một ví dụ queue tạm bằng Java client:
+An example temporary queue with the Java client:
 
 ```java
 String temporaryQueue = channel.queueDeclare().getQueue();
 channel.queueBind(temporaryQueue, "demo.broadcast", "");
-// Mỗi instance monitoring tạo một queue riêng.
-// Khi connection chứa queue exclusive đóng, queue đó bị xóa.
+// Each monitoring instance creates its own queue.
+// When the connection owning the exclusive queue closes, that queue is deleted.
 ```
 
-Trong Spring AMQP, `AnonymousQueue` có thể dùng để tạo queue có tên ngẫu nhiên, non-durable/exclusive/auto-delete. Nhưng với Email, Billing hoặc Audit cần bảo đảm xử lý sau khi restart, hãy dùng queue **có tên ổn định**, được provision trước khi publish.
+In Spring AMQP, `AnonymousQueue` can be used to create a randomly named, non-durable/exclusive/auto-delete queue. However, for Email, Billing, or Audit that must guarantee processing after restarts, use **stably named** queues provisioned before publishing.
 
-**Hai giới hạn quan trọng:**
+**Two important limitations:**
 
-1. Durable queue **không thể giữ event được publish trước khi queue/binding tồn tại**. RabbitMQ queue thông thường không tự replay lịch sử từ exchange.
-2. Durable queue + persistent message vẫn cần publisher confirms, replica phù hợp, ACK đúng cách và kiểm tra policy về TTL/queue-length để tăng độ tin cậy; không có bảo đảm tuyệt đối nếu cấu hình hoặc hạ tầng không phù hợp.
+1. A durable queue **cannot retain events published before the queue/binding existed**. Standard RabbitMQ queues do not automatically replay history from an exchange.
+2. Durable queue + persistent message still require publisher confirms, appropriate replicas, proper ACKs, and checks on TTL/queue-length policies to improve reliability; there is no absolute guarantee if configuration or infrastructure is inadequate.
 
-Nếu subscriber mới cần đọc lại lịch sử nhiều tháng, cân nhắc event log/stream, sự kiện lưu ở database hoặc backfill; queue pub/sub thông thường chỉ chứa những message **đã được route tới queue đó** và còn được retention/policy giữ lại.
+If a new subscriber needs to read months of history, consider an event log/stream, events persisted in a database, or a backfill process; a standard pub/sub queue only holds messages **that were routed to that queue** and remain under retention/policy limits.
 
-## 7. Thực hành Spring Boot: bốn subscriber khác nhau
+## 7. Spring Boot hands-on: four different subscribers
 
-Ta xây dựng ví dụ **Spring Boot 3.5 + Java 17+**, sử dụng Spring AMQP với AMQP 0-9-1. Với Spring Boot 3.5, dependency là `spring-boot-starter-amqp`; với Spring Boot 4.x, dùng `spring-boot-starter-rabbitmq` cho RabbitMQ AMQP 0-9-1. Không dùng nhầm các starter AMQP 1.0 khi triển khai ví dụ này.
+We build an example with **Spring Boot 3.5 + Java 17+**, using Spring AMQP with AMQP 0-9-1. With Spring Boot 3.5, the dependency is `spring-boot-starter-amqp`; with Spring Boot 4.x, use `spring-boot-starter-rabbitmq` for RabbitMQ AMQP 0-9-1. Do not mistakenly use AMQP 1.0 starters when implementing this example.
 
-### 7.1. Chạy RabbitMQ
+### 7.1. Running RabbitMQ
 
 ```bash
 docker run -d --name rabbitmq-pubsub-lab \
@@ -171,9 +171,9 @@ docker run -d --name rabbitmq-pubsub-lab \
   rabbitmq:4-management
 ```
 
-Kết nối local sử dụng cổng AMQP `5672` và Management `http://localhost:15672`; tài khoản `guest/guest` chỉ dành cho lab ở môi trường loopback. Nếu đã có broker chạy trên cùng cổng, dùng instance đó hoặc đổi port mapping. Không chạy các thao tác xóa queue của bài lab trên broker production.
+Local connections use AMQP port `5672` and Management UI `http://localhost:15672`; the `guest/guest` account is only for loopback labs. If a broker is already running on the same port, use that instance or change the port mapping. Do not run queue deletion operations from the lab on a production broker.
 
-### 7.2. Maven và application.yml
+### 7.2. Maven and application.yml
 
 ```xml
 <dependency>
@@ -182,7 +182,7 @@ Kết nối local sử dụng cổng AMQP `5672` và Management `http://localhos
 </dependency>
 ```
 
-Các dependency khác do Spring Boot BOM quản lý. Cấu hình:
+Other dependencies are managed by the Spring Boot BOM. Configuration:
 
 ```yaml
 spring:
@@ -203,16 +203,16 @@ spring:
         default-requeue-rejected: false
 ```
 
-- `publisher-confirm-type: correlated` bật publisher confirms có `CorrelationData` để biết broker ACK/NACK lần publish.
-- `publisher-returns: true` và `mandatory: true` cho phép producer được thông báo khi message không thể định tuyến **tới bất kỳ queue nào**.
-- `acknowledge-mode: auto` của Spring AMQP nghĩa là container ACK **sau khi listener thành công**; không nhầm với broker `autoAck=true` của Java client.
-- `default-requeue-rejected: false` giúp lỗi không bị requeue ngay vô hạn; khi queue có DLX hợp lệ, broker chuyển message bị reject vào DLQ.
+- `publisher-confirm-type: correlated` enables publisher confirms with `CorrelationData` to know whether the broker ACKed/NACKed the publish.
+- `publisher-returns: true` and `mandatory: true` allow the producer to be notified when a message cannot be routed **to any queue**.
+- Spring AMQP's `acknowledge-mode: auto` means the container ACKs **after the listener succeeds**; do not confuse it with the Java client's broker `autoAck=true`.
+- `default-requeue-rejected: false` prevents errors from being requeued infinitely right away; when the queue has a valid DLX, the broker moves rejected messages to the DLQ.
 
-Trong môi trường khác local, hãy dùng tài khoản riêng, vhost đúng, TLS và secrets; không commit credentials.
+Outside local environments, use dedicated accounts, proper vhosts, TLS, and secrets; never commit credentials.
 
-## 8. Khai báo topic exchange, bốn queue và DLQ riêng
+## 8. Declaring the topic exchange, four queues, and separate DLQs
 
-Tạo file `CommerceEventTopology.java`:
+Create `CommerceEventTopology.java`:
 
 ```java
 package example.pubsub;
@@ -294,19 +294,19 @@ public class CommerceEventTopology {
 }
 ```
 
-**Tại sao phải tạo queue và binding cho từng nhóm?** Subscriber Analytics nhận những event `orders.#`, trong khi Notification chỉ chọn created. Nếu Analytics xử lý chậm, backlog dồn vào `commerce.analytics.q` chứ không làm message đã được đưa vào Notification queue biến mất. Tuy nhiên cả hai vẫn sử dụng chung broker và nguồn lực chung, nên backlog quá lớn có thể gây memory/disk alarm và ảnh hưởng toàn cluster.
+**Why create a queue and binding for each group?** The Analytics subscriber receives `orders.#` events, whereas Notification only selects created events. If Analytics processes slowly, the backlog builds up in `commerce.analytics.q` without causing messages already routed to the Notification queue to disappear. However, both still share the same broker and physical resources, so a very large backlog can trigger memory/disk alarms and affect the entire cluster.
 
-**Lưu ý:** để có ví dụ chạy ngay, DLX được đặt bằng x-arguments trong code. Với production, RabbitMQ khuyến nghị dùng **policy** cho DLX/TTL và giữ quyền sở hữu topology rõ ràng; hard-coded x-arguments khó thay đổi trên queue đã tồn tại mà không gặp lỗi khai báo không tương đương.
+**Note:** To make the example runnable immediately, DLX is set via x-arguments in code. In production, RabbitMQ recommends using **policies** for DLX/TTL and maintaining clear topology ownership; hard-coded x-arguments are difficult to change on an existing queue without triggering inequivalent declaration errors.
 
-### Khi một event cần hai chức năng cùng quan tâm cùng domain
+### When two features in the same domain need the same event
 
-Nếu thêm Fraud Detector cho `orders.paid.*`, hãy tạo queue mới `commerce.fraud.q` và binding cùng pattern `orders.paid.*`. Cả Fraud và Fulfillment cùng nhận event mà không cần sửa producer; chỉ cần triển khai topology của subscriber mới.
+If you add a Fraud Detector for `orders.paid.*`, create a new queue `commerce.fraud.q` and bind it with the same `orders.paid.*` pattern. Both Fraud and Fulfillment receive the event without changing the producer; you only deploy the new subscriber's topology.
 
-Tuy nhiên, nếu Fraud và Fulfillment dùng **cùng queue** `commerce.fulfillment.q` thì chúng không còn là hai subscriber độc lập: broker sẽ chia delivery giữa các consumer trong queue đó.
+However, if Fraud and Fulfillment share **the same queue** `commerce.fulfillment.q`, they are no longer two independent subscribers: the broker will split deliveries between consumers on that queue.
 
-## 9. Producer chỉ biết event, không biết subscriber
+## 9. Producer knows only the event, not the subscribers
 
-Tạo file `CommerceEventPublisher.java`. Ví dụ gửi message dạng text để chạy được với converter mặc định, nhưng vẫn đặt `messageId` để các consumer có thể triển khai idempotency.
+Create `CommerceEventPublisher.java`. The example sends text messages so it runs with the default converter, while still setting `messageId` so consumers can implement idempotency.
 
 ```java
 package example.pubsub;
@@ -347,20 +347,20 @@ public class CommerceEventPublisher {
                 event,
                 new CorrelationData(eventId));
 
-        // Hàm send chỉ hoàn tất thao tác gửi của client;
-        // xác nhận từ broker đến bất đồng bộ qua ConfirmCallback.
+        // The send call only completes the client's send operation;
+        // broker confirmation arrives asynchronously via ConfirmCallback.
         return eventId;
     }
 }
 ```
 
-Sự kiện `orders.created.v1` thường có nhiều trường nghiệp vụ: `eventId`, `occurredAt`, `orderId`, `customerId`, `schemaVersion`. Để bảo toàn tương thích, production nên dùng envelope JSON/Avro/Protobuf được chuẩn hóa và quản lý schema evolution. Với ví dụ text, event ID được lưu ở message properties, payload là một chuỗi dễ quan sát.
+An `orders.created.v1` event typically includes business fields: `eventId`, `occurredAt`, `orderId`, `customerId`, `schemaVersion`. To preserve compatibility, production systems should use a standardized JSON/Avro/Protobuf envelope and manage schema evolution. In this text example, the event ID is stored in message properties and the payload is an easily observable string.
 
-**Sự kiện là sự thật đã xảy ra:** publisher nên phát event sau khi transaction nghiệp vụ được bảo đảm. Nếu phải cập nhật database và publish đồng thời, cân nhắc **transactional outbox**: ghi trạng thái và outbox trong cùng transaction DB, sau đó worker gửi RabbitMQ với publisher confirm. Nếu commit DB thành công mà publish bị mất, outbox cho phép gửi lại; các subscriber phải idempotent vì retry có thể tạo bản sao.
+**An event is a fact that has happened:** the publisher should emit events after the business transaction is secured. If you need to update a database and publish together, consider a **transactional outbox**: write the state and outbox record in the same DB transaction, then have a worker publish to RabbitMQ with publisher confirms. If the DB commit succeeds and the publish is lost, the outbox allows resending; subscribers must be idempotent because retries can produce duplicates.
 
-## 10. Consumer: một queue cho mỗi nhóm nghiệp vụ
+## 10. Consumer: one queue per business group
 
-Tạo `CommerceSubscribers.java`:
+Create `CommerceSubscribers.java`:
 
 ```java
 package example.pubsub;
@@ -393,7 +393,7 @@ public class CommerceSubscribers {
         if (body(event).startsWith("FAIL_NOTIFICATION:")) {
             throw new IllegalArgumentException("Invalid notification data");
         }
-        // Production: idempotent send email/SMS, ghi kết quả gửi.
+        // Production: idempotent email/SMS send, persist delivery outcome.
     }
 
     @RabbitListener(
@@ -401,7 +401,7 @@ public class CommerceSubscribers {
             queues = CommerceEventTopology.ANALYTICS)
     public void updateAnalytics(Message event) {
         trace("ANALYTICS", event);
-        // Production: cập nhật projection, chống xử lý trùng eventId.
+        // Production: update projection, deduplicate eventId.
     }
 
     @RabbitListener(
@@ -409,7 +409,7 @@ public class CommerceSubscribers {
             queues = CommerceEventTopology.FULFILLMENT)
     public void scheduleFulfillment(Message event) {
         trace("FULFILLMENT", event);
-        // Production: bảo vệ trạng thái kho vận bằng transaction/version.
+        // Production: guard fulfillment state with transaction/version.
     }
 
     @RabbitListener(
@@ -417,20 +417,20 @@ public class CommerceSubscribers {
             queues = CommerceEventTopology.AUDIT)
     public void writeAudit(Message event) {
         trace("AUDIT", event);
-        // Production: lưu audit record bền vững, có khóa chống trùng.
+        // Production: durably persist audit record with deduplication key.
     }
 }
 ```
 
-**Hành vi ACK:** trong cấu hình `AcknowledgeMode.AUTO`, container ACK sau khi handler return bình thường. Khi Notification ném exception, do `default-requeue-rejected=false`, container reject/NACK với `requeue=false`; queue `commerce.notifications.q` có DLX nên message đi vào `commerce.notifications.dlq`. Cùng một sự kiện vẫn có thể được Analytics và Audit xử lý thành công; ACK ở các queue kia **không phụ thuộc ACK của Notification**.
+**ACK behavior:** under `AcknowledgeMode.AUTO`, the container ACKs after the handler returns normally. When Notification throws an exception, due to `default-requeue-rejected=false`, the container rejects/NACKs with `requeue=false`; `commerce.notifications.q` has a DLX, so the message moves to `commerce.notifications.dlq`. The exact same event can still be processed and ACKed normally by Analytics and Audit; ACKs on those queues **do not depend on Notification's ACK**.
 
-**Nhưng lưu ý giới hạn:** ví dụ `FAIL_NOTIFICATION:...` là lỗi vĩnh viễn giả lập, nên đi DLQ ngay. Với lỗi tạm thời như timeout dịch vụ email, hãy gắn retry có giới hạn và backoff trước khi đưa vào DLQ. Đừng dùng requeue vô hạn vì poison message có thể khiến toàn bộ queue bị lặp nóng.
+**However, note the limitation:** `FAIL_NOTIFICATION:...` simulates a permanent error, so it goes straight to the DLQ. For transient errors like email service timeouts, attach bounded retries with backoff before sending to the DLQ. Do not use infinite requeue, as a poison message can trap the queue in a hot loop.
 
-## 11. Publisher confirms và returns của RabbitTemplate
+## 11. `RabbitTemplate` publisher confirms and returns
 
-Khi một exchange nhận event, ta cần biết ít nhất liệu broker có nhận lần publish và có route tới **bất kỳ queue nào** hay không.
+When an exchange receives an event, we need to know at minimum whether the broker accepted the publish and routed it to **any queue**.
 
-Trong profile lab, gắn callbacks và gửi event thử bằng `ApplicationRunner`:
+In the lab profile, attach callbacks and send test events using `ApplicationRunner`:
 
 ```java
 package example.pubsub;
@@ -479,39 +479,39 @@ public class PubSubLabSender implements ApplicationRunner {
 }
 ```
 
-Đây là cách gắn callback đơn giản cho **một RabbitTemplate** trong lab. Trong ứng dụng production, cấu hình callback tập trung và chỉ một thành phần chịu trách nhiệm cài callback trên template được dùng chung; tránh nhiều nơi gọi `setConfirmCallback` ghi đè nhau. Correlation ID riêng theo event giúp ánh xạ confirm về bản ghi outbox hoặc lần gửi.
+This is a simple way to attach callbacks to **a single RabbitTemplate** in a lab. In a production application, configure callbacks centrally and let only one component be responsible for setting callbacks on a shared template; avoid multiple places calling `setConfirmCallback` and overwriting each other. A dedicated Correlation ID per event maps confirms back to outbox records or send attempts.
 
-### Confirm ACK không đồng nghĩa mọi subscriber đã xử lý xong
+### Confirm ACK does not mean every subscriber has finished processing
 
-Ba mức thành công cần phân biệt:
+Distinguish three levels of success:
 
-| Mức | Cơ chế theo dõi | Có thể kết luận gì? |
+| Level | Observation mechanism | What can be concluded? |
 |---|---|---|
-| Lệnh publish phía Java trả về | `RabbitTemplate.send(...)` không ném exception | Client đã gửi/đặt lệnh publish theo cơ chế của client; **chưa đủ** để khẳng định broker đã xác nhận |
-| Broker confirm ACK | Publisher confirm | Broker đã nhận trách nhiệm đối với publish theo semantics của các queue đích; **chưa** có nghĩa consumer xử lý xong |
-| Consumer xử lý thành công | ACK từ consumer và metric nghiệp vụ | Một queue đã hoàn tất delivery; **không** kết luận mọi subscriber khác đã hoàn tất |
+| Java publish call returns | `RabbitTemplate.send(...)` does not throw an exception | Client sent/queued the publish per client rules; **not enough** to assert the broker confirmed |
+| Broker confirm ACK | Publisher confirm | Broker took responsibility for the publish per destination queue semantics; **does not** mean consumers finished processing |
+| Consumer succeeds | Consumer ACK and business metrics | One queue completed a delivery; **does not** imply all other subscribers finished |
 
-Một message **không route được tới queue nào** vẫn có thể nhận publisher confirm ACK vì exchange đã hoàn tất xử lý định tuyến. Khi `mandatory=true`, broker trả `basic.return` cho message không route được, trừ các cơ chế đặc biệt như alternate exchange có thể thay đổi kết quả. Return được gửi trước confirm liên quan theo semantics AMQP 0-9-1.
+A message **that routes to no queues** can still receive a publisher confirm ACK because the exchange finished routing evaluation. When `mandatory=true`, the broker sends `basic.return` for unroutable messages, unless special mechanisms like an alternate exchange change the outcome. Returns are sent before the corresponding confirm under AMQP 0-9-1 semantics.
 
-**Giới hạn quan trọng:** nếu event đã được route vào Analytics nhưng binding của Notification bị thiếu, publisher vẫn có thể nhận confirm ACK và **không có mandatory return** — vì vẫn có ít nhất một queue nhận. Kiểm tra topology/contract và giám sát từng subscriber là bắt buộc; mandatory không chứng minh **tất cả subscriber kỳ vọng** đã được kết nối.
+**Critical limitation:** if an event routes to Analytics, while Notification's binding is missing, the publisher can still receive a confirm ACK and **no mandatory return** — because at least one queue received it. Topology/contract verification and per-subscriber monitoring are mandatory; `mandatory` does not prove **all expected subscribers** are connected.
 
-Nếu nghiệp vụ cần biết từng bên đã hoàn tất, hãy thiết kế **trạng thái xử lý riêng cho từng subscriber**, callback event hoặc bảng progress theo event ID; không biến publisher confirms thành cơ chế ACK nghiệp vụ liên dịch vụ.
+If the business needs to know each party has completed, design **per-subscriber processing state**, callback events, or a progress table by event ID; do not turn publisher confirms into cross-service business ACKs.
 
-## 12. Kết quả mong đợi khi chạy lab
+## 12. Expected results when running the lab
 
-Chạy ứng dụng với `pubsub-lab` profile sau khi broker và topology đã sẵn sàng. `RabbitAdmin` của Spring AMQP sẽ khai báo `Declarables` khi connection được mở nếu tài khoản có đủ quyền và auto declaration được bật.
+Run the application with the `pubsub-lab` profile once the broker and topology are ready. Spring AMQP's `RabbitAdmin` declares the `Declarables` when the connection opens if the account has sufficient permissions and auto-declaration is enabled.
 
-| Lần publish | Queues nhận | Số bản được route |
+| Publish | Receiving queues | Copies routed |
 |---|---|---:|
 | `orders.created.v1` — `order=O-1001` | Notifications, Analytics, Audit | 3 |
 | `orders.created.v1` — `FAIL_NOTIFICATION:order=O-1002` | Notifications, Analytics, Audit | 3 |
 | `orders.paid.v1` — `order=O-1001` | Analytics, Fulfillment, Audit | 3 |
 | `inventory.low.v1` — `sku=SKU-7` | Audit | 1 |
-| **Tổng** | | **10 delivery tới bốn queue** |
+| **Total** | | **10 deliveries across four queues** |
 
-Trong nhóm Notifications, sự kiện lỗi có một bản tại `commerce.notifications.dlq` (sau khi xử lý thất bại). Bản của **chính event ID đó** ở Analytics và Audit vẫn được xử lý và ACK bình thường. Nếu subscriber đang tắt, bản ở queue durable của subscriber đó có thể nằm ở trạng thái Ready cho tới khi consumer trở lại, phụ thuộc các giới hạn TTL, length, loại queue và tính sẵn sàng broker.
+In the Notifications group, the failing event ends up with one copy in `commerce.notifications.dlq` (after failing processing). The copies of **that same event ID** in Analytics and Audit are still processed and ACKed normally. If a subscriber is shut down, its copy in its durable queue can remain Ready until a consumer returns, subject to TTL, length limits, queue type, and broker availability.
 
-Để kiểm tra:
+To inspect:
 
 ```bash
 docker exec rabbitmq-pubsub-lab \
@@ -523,57 +523,57 @@ docker exec rabbitmq-pubsub-lab \
   source_name destination_name routing_key
 ```
 
-Mở Management tại `http://localhost:15672`, xem exchange `commerce.events` loại topic, bốn queue và bốn routing patterns. Để quan sát message còn trong queue, có thể dừng một listener tạm thời rồi publish; không suy ra sự kiện không được route chỉ vì queue Ready đã về 0 khi consumer xử lý rất nhanh.
+Open Management at `http://localhost:15672` and inspect the topic exchange `commerce.events`, the four queues, and the four routing patterns. To observe messages staying in a queue, temporarily stop one listener before publishing; do not conclude an event was not routed simply because Ready is 0 when fast consumers drain it immediately.
 
-## 13. Thêm subscriber mới mà không sửa producer
+## 13. Adding a new subscriber without modifying the producer
 
-Giả sử dịch vụ Fraud mới cần nhận mọi thanh toán hoàn tất:
+Suppose a new Fraud service needs to receive every completed payment:
 
-1. Tạo queue ổn định `commerce.fraud.q`.
-2. Bind queue này vào `commerce.events` bằng pattern `orders.paid.*`.
-3. Triển khai Fraud consumer để đọc **chỉ queue của nó**.
-4. Cấu hình retry và DLQ riêng, schema handling, idempotency và monitoring.
-5. Xác minh publish mới tới Fraud queue; thiết lập backfill cho **event cũ** nếu nghiệp vụ yêu cầu.
+1. Create a stable queue `commerce.fraud.q`.
+2. Bind this queue to `commerce.events` with the pattern `orders.paid.*`.
+3. Deploy the Fraud consumer to read **only its own queue**.
+4. Configure dedicated retries and DLQ, schema handling, idempotency, and monitoring.
+5. Verify new publishes reach the Fraud queue; arrange a backfill for **historical events** if required by the business.
 
-Chỉ cần thay topology và subscriber mới; producer vẫn phát `orders.paid.v1` như trước.
+Only topology and the new subscriber change; the producer continues publishing `orders.paid.v1` as before.
 
-**Event quá khứ thì sao?** Queue mới không thể đọc lại những message đã từng đi qua exchange **trước khi binding của nó được tạo**. Muốn backfill, cần nguồn event lịch sử bên ngoài như outbox/event store, stream còn giữ dữ liệu hoặc hệ thống dữ liệu gốc. Đừng giả định một exchange durable tự lưu lịch sử.
+**What about past events?** A new queue cannot read messages that passed through the exchange **before its binding was created**. To backfill, you need an external historical event source such as an outbox/event store, a retaining stream, or the source-of-truth data system. Do not assume a durable exchange stores history automatically.
 
-### Khi bỏ subscriber
+### When removing a subscriber
 
-Unbind hoặc xóa queue một cách có chủ đích sau khi đã xử lý/backfill/backlog phù hợp. Đừng xóa queue có dữ liệu chỉ vì service tạm ngừng. Nên dùng provisioning pipeline và topology contract thay vì để nhiều ứng dụng cùng tranh quyền khai báo cùng một queue với arguments khác nhau.
+Deliberately unbind or delete the queue after handling/backfilling/draining the backlog appropriately. Do not delete a queue containing data just because a service temporarily stopped. Use provisioning pipelines and topology contracts instead of letting multiple applications race to declare the same queue with differing arguments.
 
-## 14. Một subscriber lỗi: độ tin cậy là trách nhiệm theo queue
+## 14. One subscriber fails: reliability is per-queue responsibility
 
-Giả sử Analytics bị mất kết nối database trong 20 phút:
+Suppose Analytics loses its database connection for 20 minutes:
 
-- Sự kiện mới vẫn có thể được đưa vào `commerce.analytics.q` khi queue/broker còn nhận dữ liệu.
-- Notification, Fulfillment và Audit có thể tiếp tục xử lý bản sao từ queue riêng.
-- Queue Analytics sẽ có backlog Ready/Unacked tăng; nếu vượt memory/disk/queue limit, broker có thể kích hoạt backpressure hoặc reject publish, ảnh hưởng toàn hệ thống.
-- Khi Analytics phục hồi, nó xử lý backlog. Nếu message hết TTL, bị drop bởi queue-length policy hoặc queue không có bảo đảm bền vững, không thể giả định backlog còn đầy đủ.
+- New events can still enter `commerce.analytics.q` as long as the queue/broker accepts writes.
+- Notification, Fulfillment, and Audit can continue processing copies from their own queues.
+- The Analytics queue accumulates Ready/Unacked backlog; if memory/disk/queue limits are exceeded, the broker may trigger backpressure or reject publishes, affecting the whole system.
+- When Analytics recovers, it processes the backlog. If messages expired via TTL, were dropped by queue-length policies, or the queue lacked durability guarantees, you cannot assume the backlog remained intact.
 
-### Mỗi queue nên có chiến lược lỗi riêng
+### Each queue should have its own error strategy
 
-| Subscriber | Lỗi thường gặp | Hướng xử lý |
+| Subscriber | Common error | Handling approach |
 |---|---|---|
-| Notification | API email/SMS timeout | Retry có backoff, DLQ sau giới hạn, idempotent send |
-| Analytics | Database/Kafka sink tạm không sẵn sàng | Giới hạn concurrency/prefetch, retry trì hoãn, checkpoint nghiệp vụ |
-| Fulfillment | Đơn hàng thiếu thông tin hoặc kho không hợp lệ | Phân biệt lỗi dữ liệu và lỗi phụ thuộc; DLQ + cảnh báo |
-| Audit | Ghi kho lưu trữ thất bại | Ưu tiên lưu bền vững, cảnh báo sớm, replay an toàn |
+| Notification | Email/SMS API timeout | Retry with backoff, DLQ after limit, idempotent send |
+| Analytics | Database/Kafka sink temporarily unavailable | Cap concurrency/prefetch, delayed retry, business checkpointing |
+| Fulfillment | Order missing info or invalid stock | Separate data errors from dependency errors; DLQ + alert |
+| Audit | Archive write failure | Prioritize durable storage, early alerts, safe replay |
 
-Trong ví dụ, mỗi work queue có DLX và dead-letter routing key riêng; một message lỗi ở Notification **không tự làm** message tương ứng ở Analytics bị NACK. Điều này giúp tách lỗi nghiệp vụ, nhưng không phải cách ly tài nguyên vật lý tuyệt đối.
+In the example, each work queue has its own DLX and dead-letter routing key; an error in Notification **does not automatically** NACK the corresponding message in Analytics. This isolates business failures, though not physical resource isolation.
 
-### Retry nóng và DLQ
+### Hot retries and DLQ
 
-Nếu consumer liên tục `basicNack(..., requeue=true)` đối với lỗi vĩnh viễn, cùng message có thể được giao lại gần như tức thì và chiếm tài nguyên. Với Spring AMQP, dùng retry có giới hạn và `default-requeue-rejected=false` cho lỗi đã cạn; để broker dead-letter, queue cần DLX + binding hợp lệ. Trong production, RabbitMQ khuyến nghị quản lý DLX bằng **policy** thay vì x-arguments hard-coded.
+If a consumer repeatedly calls `basicNack(..., requeue=true)` on permanent errors, the same message can be redelivered almost instantaneously and consume resources. In Spring AMQP, use bounded retries and `default-requeue-rejected=false` for exhausted errors; for the broker to dead-letter, the queue needs a DLX + valid binding. In production, RabbitMQ recommends managing DLX via **policies** rather than hard-coded x-arguments.
 
-Nếu dùng quorum queue, delivery limit hoặc cấu hình dead-letter at-least-once có thể thay đổi chính sách xử lý thất bại; phải kiểm tra theo phiên bản broker và yêu cầu dữ liệu. Retry/DLQ **không thay thế** subscriber idempotent.
+If using quorum queues, delivery limits or at-least-once dead-letter configuration can change failure-handling policies; verify against your broker version and data requirements. Retry/DLQ **do not replace** an idempotent subscriber.
 
-## 15. Idempotency và thứ tự xử lý giữa các nhóm
+## 15. Idempotency and processing order across groups
 
-RabbitMQ có thể giao message lại khi consumer mất kết nối sau khi đã ghi database nhưng trước khi ACK, hoặc khi producer gửi lại vì confirm không rõ kết quả. Với pub/sub, **mỗi subscriber** có thể gặp duplicate vào những thời điểm khác nhau.
+RabbitMQ can redeliver a message when a consumer loses its connection after writing to the database but before ACKing, or when a producer resends due to an unclear confirm outcome. In pub/sub, **each subscriber** can encounter duplicates at different times.
 
-Một cách thiết kế:
+One design approach:
 
 ```text
 eventId: evt-abc-102
@@ -587,37 +587,37 @@ Analytics DB:
 Audit DB:
   processed_events (subscriber="audit", event_id="evt-abc-102")
 
-Trong transaction của từng subscriber:
-  nếu (subscriber, eventId) chưa có:
-      ghi side effect
-      đánh dấu processed
-  ngược lại:
-      bỏ qua side effect trùng
+Within each subscriber's transaction:
+  if (subscriber, eventId) does not exist:
+      write side effect
+      mark processed
+  else:
+      skip duplicate side effect
   commit
-  ACK delivery hiện tại
+  ACK current delivery
 ```
 
-**Không dùng delivery tag làm idempotency key**: tag được đánh số theo channel và thay đổi sau reconnect. `messageId` hoặc `eventId` nghiệp vụ cần ổn định qua các lần retry.
+**Do not use delivery tag as an idempotency key**: tags are numbered per channel and change after reconnects. `messageId` or a business `eventId` must remain stable across retries.
 
-### Thứ tự không đồng nhất giữa subscriber
+### Non-uniform ordering across subscribers
 
-Cùng hai event `orders.created.v1` rồi `orders.paid.v1` có thể được Analytics nhận/xử lý theo trình tự phù hợp một queue/consumer, nhưng Fulfillment không nhất thiết thấy event created vì binding của nó chỉ chọn paid. Notification cũng không nhận paid. **Không có một đồng hồ xử lý toàn cục** bảo đảm các subscriber cập nhật trạng thái cùng thời điểm.
+Two events `orders.created.v1` followed by `orders.paid.v1` may be received/processed by Analytics in sequence on one queue/consumer, whereas Fulfillment does not even see the created event because its binding only selects paid. Notification also does not receive paid. **There is no global processing clock** guaranteeing all subscribers update state at the same time.
 
-Khi nhiều producer hoặc consumer chạy song song, thứ tự side effect còn chịu tác động concurrency/retry; muốn giữ thứ tự theo order ID cần thiết kế sequencing, version, partition/routing theo aggregate hoặc cơ chế xử lý tuần tự thích hợp. Không thể suy ra thứ tự toàn cục từ routing key của topic exchange.
+When multiple producers or consumers run in parallel, side-effect ordering is further affected by concurrency/retries; preserving order per order ID requires sequencing, versioning, partitioning/routing by aggregate, or suitable sequential processing. Global order cannot be inferred from topic exchange routing keys.
 
-## 16. Đảm bảo hợp đồng sự kiện và tương thích schema
+## 16. Enforcing event contracts and schema compatibility
 
-Một event public là **hợp đồng tích hợp** giữa producer và nhiều consumer. Cần xác định:
+A public event is an **integration contract** between a producer and multiple consumers. Define:
 
-- **Tên event và phiên bản**: `orders.created.v1`, `orders.created.v2`; không đổi ý nghĩa một key hiện hữu theo cách phá vỡ consumer cũ.
-- **Event ID** duy nhất và ổn định để truy vết, dedup, outbox và replay.
-- **Aggregate ID** như `orderId` để consumer cập nhật đúng đối tượng.
-- **Timestamp** của sự kiện và timezone rõ ràng; không dùng thời điểm nhận làm thời gian nghiệp vụ duy nhất.
-- **Payload schema**: trường bắt buộc, trường tùy chọn, kiểu dữ liệu, nội dung PII và chính sách tiến hóa schema.
-- **Ownership**: service nào là nguồn sự thật, ai chịu trách nhiệm phát event và khi nào event được coi là hợp lệ.
-- **Delivery policy**: timeout, retry, max attempts, DLQ, retention và SLA xử lý của từng subscriber.
+- **Event name and version**: `orders.created.v1`, `orders.created.v2`; do not change the semantics of an existing key in a way that breaks old consumers.
+- **Unique, stable Event ID** for tracing, dedup, outbox, and replay.
+- **Aggregate ID** such as `orderId` so consumers update the right entity.
+- **Timestamp** of the event with explicit timezone; do not rely solely on receipt time as the business timestamp.
+- **Payload schema**: required fields, optional fields, data types, PII content, and schema evolution policy.
+- **Ownership**: which service is the source of truth, who is responsible for emitting the event, and when the event is considered valid.
+- **Delivery policy**: timeouts, retries, max attempts, DLQ, retention, and processing SLA per subscriber.
 
-Ví dụ envelope JSON cho thiết kế production:
+Example JSON envelope for a production design:
 
 ```json
 {
@@ -634,112 +634,112 @@ Ví dụ envelope JSON cho thiết kế production:
 }
 ```
 
-Trong code demo, ta dùng body dạng text cho đơn giản; khi chuyển sang JSON thật, thiết lập message converter và validation phù hợp cho cả publisher/consumer. Không tùy tiện gửi toàn bộ thông tin khách hàng nhạy cảm vào event chỉ vì nhiều hệ thống muốn nghe; áp nguyên tắc dữ liệu tối thiểu và quyền truy cập queue theo vai trò.
+In the demo code, we used a text body for simplicity; when moving to real JSON, configure compatible message converters and validation for both publisher and consumers. Do not dump all sensitive customer details into events just because multiple systems listen; apply data minimization and role-based queue access control.
 
-## 17. Quan sát, giới hạn tải và sức chứa broker
+## 17. Observability, load limits, and broker capacity
 
-**Một publish không có nghĩa chỉ tốn một bản lưu trữ.** Nếu một event được route tới 10 queue, broker phải quản lý các bản trong 10 queue. Khi message lớn hoặc subscriber offline lâu, chi phí disk/IO/replication có thể tăng mạnh.
+**One publish does not mean only one stored copy.** If an event routes to 10 queues, the broker must manage copies across 10 queues. When messages are large or a subscriber is offline for a long time, disk/IO/replication costs can surge.
 
-Ví dụ 500 event/giây, mỗi event 4 KiB và trung bình khớp 5 queue:
+For example, 500 events/second, each 4 KiB and matching 5 queues on average:
 
 ```text
-Đầu vào publisher: 500 event/s
-Delivery vào queue: 500 × 5 = 2.500 bản/s
-Dung lượng body vào queue (xấp xỉ): 2.500 × 4 KiB
-  = 10.000 KiB/s ≈ 9,77 MiB/s
+Publisher input: 500 events/s
+Deliveries into queues: 500 × 5 = 2,500 copies/s
+Body volume entering queues (approx): 2,500 × 4 KiB
+  = 10,000 KiB/s ≈ 9.77 MiB/s
 ```
 
-Con số mới chỉ là ước lượng payload logic, **chưa tính** metadata, replication, disk amplification, network, retention và chi phí consumer. Nếu mỗi queue là quorum queue có nhiều replica, nhu cầu tài nguyên thực tế còn lớn hơn.
+This figure is only a logical payload estimate, **excluding** metadata, replication, disk amplification, network, retention, and consumer overhead. If each queue is a quorum queue with multiple replicas, actual resource demand is even higher.
 
-| Metric | Cần theo dõi để phát hiện |
+| Metric | Monitor to detect |
 |---|---|
-| Publish rate vào exchange | Tốc độ producer, traffic tăng bất thường |
-| Queue `messages_ready` theo subscriber | Subscriber lag hoặc offline |
-| Queue `messages_unacknowledged` | Consumer quá chậm, prefetch cao hoặc ACK bị kẹt |
-| Consumer count theo queue | Không có consumer, thiếu instance hoặc deploy sai |
-| Dead-letter rate / DLQ depth | Lỗi schema, retry cạn hoặc dependency hỏng |
-| Publisher confirm NACK/latency | Broker hoặc queue không nhận publish tốt |
-| Returns/unroutable | Sai exchange/binding hoặc topology chưa được khai báo |
-| Memory/disk alarms, connection blocked | Backpressure toàn broker |
-| End-to-end business latency | Event phát xong nhưng subscriber hoàn tất muộn |
+| Publish rate into exchange | Producer rate, unusual traffic spikes |
+| Queue `messages_ready` per subscriber | Subscriber lag or offline status |
+| Queue `messages_unacknowledged` | Slow consumers, high prefetch, or stalled ACKs |
+| Consumer count per queue | Missing consumers, insufficient instances, or bad deploy |
+| Dead-letter rate / DLQ depth | Schema errors, exhausted retries, or broken dependencies |
+| Publisher confirm NACK/latency | Broker or queue not accepting publishes cleanly |
+| Returns/unroutable | Wrong exchange/binding or undeclared topology |
+| Memory/disk alarms, connection blocked | Cluster-wide backpressure |
+| End-to-end business latency | Event published on time, but subscriber completes late |
 
-**Thiết kế giới hạn tải:** điều chỉnh prefetch/concurrency riêng theo queue; đặt policy TTL/length hợp lý với tính chất dữ liệu; tăng số worker khi downstream chịu được, tránh tăng consumer đồng loạt gây quá tải database. Một subscriber rất chậm có thể gây áp lực lên broker nên phải có monitoring và chính sách ứng phó, dù queue logic là độc lập.
+**Load-limiting design:** tune prefetch/concurrency per queue; set TTL/length policies appropriate to the data; scale workers only when downstream systems can handle it, avoiding simultaneous consumer increases that overload databases. A very slow subscriber can put pressure on the broker, so monitoring and response policies are necessary even though queues are logically independent.
 
-## 18. Các lỗi thường gặp
+## 18. Common issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra và sửa |
+| Symptom | Possible cause | Check and fix |
 |---|---|---|
-| Chỉ một trong hai service nhận event | Hai service consume **cùng một queue** | Tạo queue riêng cho từng nhóm rồi bind vào exchange |
-| Producer publish thành công nhưng không subscriber nào thấy | Exchange không có binding, sai vhost/routing key | Kiểm tra exchange/binding; bật mandatory returns |
-| Notification không nhận nhưng Analytics có | Pattern `orders.created.*` sai hoặc queue chưa bind | Xem binding của từng queue; mandatory không phát hiện thiếu một queue khi đã route tới queue khác |
-| Fanout bỏ qua routing key | Đây là semantics bình thường | Dùng topic/direct nếu cần lọc |
-| Topic `orders.*` không nhận `orders.created.v1` | `*` chỉ khớp đúng một đoạn | Dùng `orders.#` hoặc pattern cụ thể |
-| Không thấy message khi subscriber mới triển khai | Queue/binding được tạo **sau** event | Dùng event store/backfill nếu cần lịch sử |
-| Message chỉ được một worker xử lý | Các instance chung queue là competing consumers | Đây là đúng nếu cùng một nhóm nghiệp vụ |
-| Error ở Notification khiến event vào DLQ của Notification | Queue có DLX, handler NACK không requeue | Kiểm tra các queue khác tiếp tục ACK bản của họ |
-| DLQ rỗng dù reject | DLX/binding thiếu, policy/arguments sai | Xem queue arguments, DLX và routing key |
-| Message lỗi lặp vô hạn | Requeue=true không giới hạn | Dùng retry có giới hạn, backoff và DLQ |
-| Cùng event bị xử lý hai lần | Redelivery hoặc producer retry khi mất confirm | Dùng eventId/idempotency và outbox |
-| Một subscriber xử lý nhanh hơn subscriber khác | Các queue/consumer hoạt động độc lập | Chấp nhận eventual consistency, giám sát progress |
-| Gửi một event làm tăng mạnh disk/network | Event route tới quá nhiều durable/quorum queue | Đo fan-out factor, giảm payload, tối ưu số subscriber |
-| Spring báo `PRECONDITION_FAILED` khi redeclare queue | Thuộc tính queue đã có khác code mới | Thống nhất topology; migration thay vì xóa queue có dữ liệu |
-| `ACCESS_REFUSED` khi khai báo binding | User thiếu quyền cho topology | Provision bằng account riêng, cấp đúng configure/write/read |
-| Application chạy nhưng `@RabbitListener` không nhận | Container chưa start, queue sai tên hoặc chưa tồn tại | Kiểm tra consumer count, logs, queue/vhost và RabbitAdmin |
+| Only one of two services receives an event | Both services consume **the same queue** | Create separate queues per group and bind to exchange |
+| Producer publishes successfully, no subscriber sees it | Exchange has no bindings, wrong vhost/routing key | Inspect exchange/bindings; enable mandatory returns |
+| Notification doesn't receive, Analytics does | Wrong `orders.created.*` pattern or unbound queue | Check each queue's binding; mandatory won't catch a missing queue if another matches |
+| Fanout ignores routing keys | Normal fanout semantics | Use topic/direct if filtering is needed |
+| Topic `orders.*` misses `orders.created.v1` | `*` matches only one segment | Use `orders.#` or a more specific pattern |
+| New subscriber sees no messages on deploy | Queue/binding created **after** events | Use an event store/backfill if history is required |
+| Message processed by only one worker | Instances sharing a queue are competing consumers | Expected if they belong to the same business group |
+| Notification error sends event to Notification DLQ | Queue has DLX, handler NACKs without requeue | Verify other queues still ACK their own copies |
+| DLQ empty despite rejects | Missing DLX/binding, wrong policy/arguments | Check queue arguments, DLX, and routing key |
+| Failed message loops infinitely | Unbounded `requeue=true` | Use bounded retries, backoff, and DLQ |
+| Same event processed twice | Redelivery or producer retry on lost confirm | Use eventId/idempotency and outbox |
+| One subscriber processes faster than another | Queues/consumers operate independently | Accept eventual consistency, monitor progress |
+| One event spikes disk/network | Event routes to too many durable/quorum queues | Measure fan-out factor, shrink payload, trim subscribers |
+| Spring reports `PRECONDITION_FAILED` on redeclare | Existing queue properties differ from new code | Align topology; migrate rather than deleting populated queues |
+| `ACCESS_REFUSED` declaring bindings | User lacks topology permissions | Provision with dedicated account; grant proper configure/write/read |
+| App runs but `@RabbitListener` receives nothing | Container not started, wrong queue name, or missing queue | Check consumer count, logs, queue/vhost, and RabbitAdmin |
 
-## 19. Bài tập áp dụng
+## 19. Practice exercises
 
-### Bài tập A — Từ work queue thành pub/sub
+### Exercise A — From work queue to pub/sub
 
-Một hệ thống hiện có queue `order.tasks` và hai consumer Email, Analytics cùng đọc queue. Vì sao không phải mọi event đều đến cả hai? Hãy thiết kế exchange `orders.events` với hai queue mới và binding để **mỗi nhóm nhận một bản**; mô tả điều gì xảy ra khi chạy ba instance Email.
+A system currently has queue `order.tasks`, and two consumers, Email and Analytics, both read from it. Why doesn't every event reach both? Design an exchange `orders.events` with two new queues and bindings so **each group receives a copy**; describe what happens when running three Email instances.
 
-### Bài tập B — Thêm rule topic
+### Exercise B — Adding a topic rule
 
-Thêm event `orders.refunded.v1`. Cho Risk service nhận mọi `orders.paid.*` và `orders.refunded.*` nhưng không nhận `orders.created.*`. Hãy đề xuất hai binding pattern và kiểm tra chúng trên bảng quyết định.
+Add event `orders.refunded.v1`. Let the Risk service receive all `orders.paid.*` and `orders.refunded.*` events, but not `orders.created.*`. Propose two binding patterns and verify them against a decision table.
 
-### Bài tập C — Subscriber mới cần dữ liệu lịch sử
+### Exercise C — New subscriber needs historical data
 
-Analytics đã chạy từ đầu tháng, Fraud được triển khai hôm nay nhưng cần tất cả event paid trong 30 ngày vừa qua. Tại sao chỉ thêm queue/binding vào RabbitMQ **không đủ**? Đề xuất một chiến lược backfill không tạo hiệu ứng lặp hoặc sai thứ tự nghiệp vụ.
+Analytics has been running since the start of the month, while Fraud is deployed today and needs all paid events from the past 30 days. Why is adding a queue/binding in RabbitMQ **not enough**? Propose a backfill strategy that avoids duplicate side effects or business ordering errors.
 
-### Bài tập D — Failure injection
+### Exercise D — Failure injection
 
-Gửi `FAIL_NOTIFICATION:order=O-1002` qua `orders.created.v1`. Quan sát Notification vào DLQ nhưng Analytics/Audit thành công. Sau đó dừng Analytics, gửi thêm event và đo backlog; bật lại Analytics để kiểm tra redelivery, ACK và idempotency.
+Send `FAIL_NOTIFICATION:order=O-1002` via `orders.created.v1`. Observe Notification going to the DLQ while Analytics/Audit succeed. Next, stop Analytics, send more events, and measure the backlog; start Analytics back up to verify redelivery, ACK, and idempotency.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Producer gửi một lần đến topic exchange, ba queue khớp routing key. Có bao nhiêu bản vào queue và bao nhiêu consumer nhận được ngay?
-2. Hai consumer cùng `@RabbitListener(queues="commerce.notifications.q")` có nhận mỗi event một bản không?
-3. `fanout` khác `topic` ở quyết định dùng routing key thế nào?
-4. Pattern `orders.*` có khớp `orders.created.v1` không? Tại sao?
-5. Nếu publisher có confirm ACK nhưng Notification queue không có binding, có chắc client nhận mandatory return không?
-6. Durable exchange, durable queue và persistent message có tự lưu các event phát **trước khi queue được tạo** không?
-7. Khi Notification handler NACK event `OrderCreated`, Analytics có bị NACK theo không?
-8. Vì sao cần idempotency key riêng cho mỗi subscriber hoặc identity cố định trong mỗi subscriber?
-9. Khác biệt giữa publisher confirm, consumer acknowledgement và một ACK nghiệp vụ từ subscriber là gì?
-10. Nếu 1.000 message/giây khớp 6 queue, tốc độ enqueue logic xấp xỉ bao nhiêu bản/giây?
-11. Tại sao nhóm Fraud mới phải backfill từ nguồn lịch sử thay vì đọc lại exchange?
-12. Khi nào pub/sub không phù hợp và nên dùng RPC hoặc command queue?
+1. A producer publishes once to a topic exchange, and three queues match the routing key. How many copies enter queues, and how many consumers receive them immediately?
+2. Do two consumers both annotated with `@RabbitListener(queues="commerce.notifications.q")` each receive a copy of every event?
+3. How does `fanout` differ from `topic` in using routing keys?
+4. Does pattern `orders.*` match `orders.created.v1`? Why?
+5. If a publisher receives a confirm ACK, while the Notification queue lacks a binding, is the client guaranteed to receive a mandatory return?
+6. Do a durable exchange, durable queue, and persistent message automatically retain events published **before the queue was created**?
+7. When the Notification handler NACKs an `OrderCreated` event, is Analytics also NACKed?
+8. Why is an idempotency key needed per subscriber or scoped per subscriber identity?
+9. What is the difference between a publisher confirm, a consumer acknowledgement, and a business ACK from a subscriber?
+10. If 1,000 messages/second match 6 queues, roughly what is the logical enqueue rate in copies/second?
+11. Why must a new Fraud group backfill from a historical store rather than re-reading the exchange?
+12. When is pub/sub unsuitable, and when should RPC or a command queue be used instead?
 
-**Gợi ý đáp án:** (1) Ba bản vào ba queue; số consumer xử lý ngay phụ thuộc consumer online/prefetch, thường một consumer xử lý mỗi delivery của từng queue; (2) không, chúng cạnh tranh; (3) fanout bỏ qua key, topic so pattern; (4) không, có ba đoạn; (5) không, vì còn queue khác nhận; (6) không; (7) không, ACK theo queue độc lập; (8) chống xử lý lặp do redelivery/retry; (9) lần lượt xác nhận broker chấp nhận publish, consumer settle delivery, và nghiệp vụ hoàn tất; (10) khoảng 6.000 bản/giây; (11) exchange không lưu lịch sử; (12) khi cần một kết quả tức thời, chỉ định rõ handler hoặc trách nhiệm xử lý duy nhất.
+**Suggested answers:** (1) Three copies into three queues; how many consumers process immediately depends on online consumers/prefetch, normally one consumer per delivery in each queue; (2) no, they compete; (3) fanout ignores the key, topic matches patterns; (4) no, there are three segments; (5) no, because another queue still receives it; (6) no; (7) no, ACKs are per queue independently; (8) prevents duplicate processing from redeliveries/retries; (9) respectively confirm broker acceptance of publish, consumer delivery settlement, and business completion; (10) about 6,000 copies/second; (11) exchanges do not store history; (12) when an immediate result, explicit handler, or single processing owner is needed.
 
-## 21. Tóm tắt
+## 21. Summary
 
-- Pub/sub trong RabbitMQ thực hiện bằng **exchange + nhiều queue + binding**; mỗi queue tương ứng một **nhóm subscriber** có backlog và ACK riêng.
-- Hai instance cùng đọc **một queue** là competing consumers; chúng không đồng thời nhận toàn bộ message như hai queue riêng.
-- `fanout` broadcast tới mọi queue, `topic` lọc theo pattern `*`/`#`, `direct` lọc key chính xác và vẫn hỗ trợ nhiều queue cho cùng key.
-- **Không có replay tự động** từ exchange cho những subscriber tạo queue sau khi event đã đi qua. Cần durable topology được provision trước hoặc nguồn lịch sử/backfill.
-- Publisher confirms và mandatory returns kiểm tra publish/routing ở broker, **không** xác nhận mọi subscriber đã xử lý.
-- Thiết kế mỗi subscriber với **retry, DLQ, idempotency, monitoring, giới hạn tải và schema contract** riêng.
-- Sự kiện thể hiện điều đã xảy ra và cho phép mở rộng bên quan tâm mà không đổi producer; đừng lạm dụng pub/sub để giả làm RPC đồng bộ.
+- Pub/sub in RabbitMQ is implemented with **an exchange + multiple queues + bindings**; each queue corresponds to a **subscriber group** with its own backlog and ACKs.
+- Two instances reading **one queue** are competing consumers; they do not both receive every message the way two separate queues do.
+- `fanout` broadcasts to all queues, `topic` filters by `*`/`#` patterns, and `direct` matches exact keys while still supporting multiple queues for the same key.
+- **There is no automatic replay** from an exchange for subscribers whose queues are created after events have passed. Pre-provision durable topology or use historical stores/backfill.
+- Publisher confirms and mandatory returns verify publish/routing at the broker, **not** that all subscribers have processed the event.
+- Design each subscriber with its own **retries, DLQ, idempotency, monitoring, load limits, and schema contract**.
+- Events represent facts that occurred and allow adding interested parties without modifying the producer; do not abuse pub/sub to simulate synchronous RPC.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Publish/Subscribe Tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-three-java): exchange fanout, binding và queue tạm thời.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): `direct`, `fanout`, `topic`, routing key, wildcard.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete, consumer và lifecycle.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable messages, `mandatory`, alternate exchange và publish failures.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK ở consumer và publisher, semantics khi route vào nhiều queue.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): NACK/reject, DLX, TTL và policy.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declarables, `RabbitAdmin`, binding và lifecycle.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` và container.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate` và `CorrelationData`.
-- [Spring Boot 3.5 — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): auto configuration AMQP 0-9-1 của Spring Boot 3.5.
+- [RabbitMQ — Publish/Subscribe Tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-three-java): fanout exchanges, bindings, and temporary queues.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): `direct`, `fanout`, `topic`, routing keys, wildcards.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete, consumers, and lifecycle.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable messages, `mandatory`, alternate exchanges, and publish failures.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer and publisher ACKs, multi-queue routing semantics.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): NACK/reject, DLX, TTL, and policies.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declarables, `RabbitAdmin`, bindings, and lifecycle.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener` and containers.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate` and `CorrelationData`.
+- [Spring Boot 3.5 — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): Spring Boot 3.5 AMQP 0-9-1 auto-configuration.

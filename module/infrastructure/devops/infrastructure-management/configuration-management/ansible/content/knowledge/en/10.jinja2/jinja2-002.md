@@ -1,70 +1,70 @@
-# Nội suy biến và phân biệt biểu thức với văn bản mẫu trong Ansible Jinja2
+# Variable Interpolation and Distinguishing Expressions from Template Text in Ansible Jinja2
 
-## 1. Từ giá trị cố định đến cấu hình phụ thuộc từng máy
+## 1. From Fixed Values to Per-Host Configuration
 
-Một playbook thường được dùng cho nhiều host nhưng mỗi host có tên miền, cổng dịch vụ, đường dẫn hoặc môi trường khác nhau. Nếu viết cứng từng giá trị vào task, người vận hành phải sao chép hoặc sửa playbook mỗi khi thêm máy. **Jinja2** giúp Ansible lấy dữ liệu từ các biến đã biết, đánh giá biểu thức và tạo nội dung phù hợp với từng host.
+A single playbook is often used across many hosts, where each host has a different domain name, service port, path, or environment. If every value is hardcoded in tasks, operators must duplicate or edit the playbook whenever a host is added. **Jinja2** lets Ansible read data from known variables, evaluate expressions, and generate content tailored to each host.
 
-Ví dụ, một task có thông báo:
+For example, a task with a message:
 
 ```yaml
-msg: "Đang cấu hình {{ inventory_hostname }} trên cổng {{ app_port }}"
+msg: "Configuring {{ inventory_hostname }} on port {{ app_port }}"
 ```
 
-Nếu `inventory_hostname=web01` và `app_port=8080`, thông báo sẽ trở thành:
+If `inventory_hostname=web01` and `app_port=8080`, the message becomes:
 
 ```text
-Đang cấu hình web01 trên cổng 8080
+Configuring web01 on port 8080
 ```
 
-Ở đây, các đoạn chữ **"Đang cấu hình"**, **"trên cổng"** là **văn bản mẫu (literal text)** được giữ nguyên, còn phần trong `{{ ... }}` là **biểu thức** được đánh giá rồi chèn giá trị vào vị trí tương ứng.
+Here, the phrases **"Configuring"** and **"on port"** are **literal text** kept as-is, while the parts inside `{{ ... }}` are **expressions** evaluated and substituted at their respective positions.
 
-Bài học thuộc chương **Jinja2** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Kiến thức nội suy này được dùng xuyên suốt khi viết inventory, biến, playbook, module, roles/collections, dựng file cấu hình, bảo vệ dữ liệu bằng Vault và kiểm tra thay đổi trước khi vận hành nhiều máy.
+This lesson belongs to the **Jinja2** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. This interpolation knowledge is used throughout writing inventories, variables, playbooks, modules, roles/collections, generating configuration files, protecting data with Vault, and validating changes before operating on multiple hosts.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt văn bản cố định, biến và biểu thức Jinja2.
-2. Biết lúc nào phải dùng `{{ ... }}`, lúc nào phải viết biểu thức trực tiếp.
-3. Dùng bộ lọc, phép so sánh, phép chọn điều kiện và cú pháp truy cập dữ liệu một cách rõ ràng.
-4. Viết file `.j2` chứa văn bản, nội suy biến, nhánh `if` và vòng lặp `for`.
-5. Giữ nguyên các dấu `{{ ... }}` khi file đầu ra cũng có cú pháp tương tự Jinja2.
-6. Tránh lỗi YAML, biến chưa được định nghĩa và rò rỉ bí mật trong output.
+1. Distinguish literal text, variables, and Jinja2 expressions.
+2. Know when `{{ ... }}` is required and when to write an expression directly.
+3. Use filters, comparisons, conditional expressions, and data access syntax clearly.
+4. Write `.j2` files containing literal text, variable interpolation, `if` branches, and `for` loops.
+5. Preserve literal `{{ ... }}` delimiters when the output file also uses Jinja2-like syntax.
+6. Avoid YAML syntax errors, undefined variables, and secret leaks in output.
 
-## 2. Ansible diễn giải YAML và Jinja2 ở những giai đoạn nào?
+## 2. At Which Stages Does Ansible Interpret YAML and Jinja2?
 
-Ansible nhận một playbook YAML để biết sẽ chạy task nào, trên host nào. Trong các trường hỗ trợ templating, Ansible đánh giá biểu thức Jinja2 **ở control node**, dùng biến của host đang được xử lý và chỉ gửi tham số hoặc nội dung đã được chuẩn bị tới managed node.
+Ansible reads a YAML playbook to determine which tasks to run and on which hosts. In fields that support templating, Ansible evaluates Jinja2 expressions **on the control node**, using the variables of the host currently being processed, and sends only the prepared parameters or content to the managed node.
 
 ```mermaid
 flowchart LR
-    A["Playbook YAML<br/>và file .j2"] --> B["Phân tích cấu trúc YAML<br/>và xác định ngữ cảnh"]
-    C["Inventory / host_vars / group_vars<br/>facts, vars, register"] --> D["Đánh giá Jinja2<br/>trên control node"]
+    A["YAML Playbook<br/>and .j2 file"] --> B["Parse YAML structure<br/>and resolve context"]
+    C["Inventory / host_vars / group_vars<br/>facts, vars, register"] --> D["Evaluate Jinja2<br/>on control node"]
     B --> D
-    D --> E["Tham số task hoặc<br/>file cấu hình đã render"]
-    E --> F["Module làm việc với<br/>managed node"]
+    D --> E["Task parameters or<br/>rendered config file"]
+    E --> F["Module interacts with<br/>managed node"]
 ```
 
-Điều này kéo theo ba hệ quả:
+This leads to three consequences:
 
-- Máy được quản lý thường **không cần cài Jinja2** để nhận một file do `ansible.builtin.template` dựng. Jinja2 nằm phía control node.
-- Biến `inventory_hostname` và các biến thuộc host được dùng để render **theo ngữ cảnh từng host**. Hai máy có thể nhận hai file đầu ra khác nhau từ cùng một file mẫu.
-- File mẫu chỉ có thể dùng những giá trị đã sẵn có ở thời điểm render. Nếu cần `ansible_facts` từ managed node, phải bảo đảm facts đã được thu thập hoặc có sẵn; nếu task đặt `gather_facts: false` mà không có dữ liệu tương ứng, truy cập facts có thể lỗi.
+- Managed nodes usually **do not need Jinja2 installed** to receive a file generated by `ansible.builtin.template`. Jinja2 runs on the control node.
+- `inventory_hostname` and host variables are used to render **in the context of each host**. Two hosts can receive different output files from the same template file.
+- A template file can only use values already available at render time. If `ansible_facts` from a managed node are needed, ensure facts have been gathered or are available; if a play sets `gather_facts: false` without providing equivalent data, accessing facts may fail.
 
-Đừng hiểu Jinja2 như một cơ chế phát sinh tự động các task mới từ văn bản. **Playbook là cấu trúc YAML mà Ansible phân tích**; các vòng lặp và nhánh ở cấp task dùng keyword của Ansible như `loop` và `when`, trong khi khối Jinja2 `{% for %}` hoặc `{% if %}` phù hợp để điều khiển **nội dung của file template**.
+Do not think of Jinja2 as a mechanism that automatically generates new tasks from text. **A playbook is a YAML structure parsed by Ansible**; task-level loops and branches use Ansible keywords such as `loop` and `when`, whereas Jinja2 blocks `{% for %}` or `{% if %}` are meant to control **the content of a template file**.
 
-## 3. Bốn loại thành phần trong một file mẫu
+## 3. Four Element Types in a Template File
 
-Jinja2 có các dấu phân cách mang ý nghĩa khác nhau:
+Jinja2 uses delimiters with distinct meanings:
 
-| Cú pháp | Vai trò | Ví dụ | Kết quả |
+| Syntax | Role | Example | Result |
 | --- | --- | --- | --- |
-| Văn bản thường | Giữ nguyên chữ và ký tự, trừ các phần được đánh dấu để Jinja2 xử lý | `server=web01` | Dòng chữ tương ứng |
-| `{{ ... }}` | **Biểu thức xuất giá trị** vào vị trí đang viết | `port={{ app_port }}` | `port=8080` |
-| `{% ... %}` | **Câu lệnh điều khiển template** như `if`, `for`, `set` | `{% if enabled %}...{% endif %}` | Quyết định đoạn văn bản nào xuất hiện |
-| `{# ... #}` | **Chú thích của Jinja2**, không xuất ra file sau render | `{# lý do chọn cổng #}` | Không có chữ tương ứng trong output |
+| Plain text | Kept verbatim, except parts marked for Jinja2 processing | `server=web01` | Corresponding text line |
+| `{{ ... }}` | **Expression outputting a value** at the current position | `port={{ app_port }}` | `port=8080` |
+| `{% ... %}` | **Template control statements** such as `if`, `for`, `set` | `{% if enabled %}...{% endif %}` | Decides which text blocks appear |
+| `{# ... #}` | **Jinja2 comment**, omitted from the rendered file | `{# reason for choosing port #}` | Nothing appears in output |
 
-Ví dụ một file template nhỏ:
+Example of a small template file:
 
 ```jinja2
-{# File cấu hình dựng riêng cho mỗi máy #}
+{# Config file built per host #}
 server_name = {{ app_name }}
 port = {{ app_port }}
 {% if enable_metrics %}
@@ -74,7 +74,7 @@ metrics = off
 {% endif %}
 ```
 
-Giả sử:
+Suppose:
 
 ```yaml
 app_name: payment-api
@@ -82,7 +82,7 @@ app_port: 8080
 enable_metrics: true
 ```
 
-Văn bản kết quả có dạng:
+The resulting text looks like:
 
 ```ini
 server_name = payment-api
@@ -90,13 +90,13 @@ port = 8080
 metrics = on
 ```
 
-Lưu ý: chú thích `{# ... #}` bị loại khỏi file cuối, nhưng chú thích bắt đầu bằng `#` theo định dạng file cấu hình đích **không tự động là chú thích Jinja2**. Chẳng hạn `# Managed by Ansible` trong template vẫn là một dòng văn bản được ghi vào file.
+Note: `{# ... #}` comments are stripped from the final file, whereas comments starting with `#` in the target config file format are **not automatically Jinja2 comments**. For instance, `# Managed by Ansible` inside a template remains a line of text written to the file.
 
-## 4. Nội suy biến khác biểu thức như thế nào?
+## 4. How Does Variable Interpolation Differ from Expressions?
 
-**Biến** là một tên trỏ đến giá trị, chẳng hạn `app_port`. **Biểu thức** có thể chỉ là tên biến hoặc kết hợp toán tử, truy cập key, bộ lọc và điều kiện.
+A **variable** is a name pointing to a value, such as `app_port`. An **expression** can be just a variable name or combine operators, key lookups, filters, and conditionals.
 
-Ví dụ dữ liệu:
+Example data:
 
 ```yaml
 vars:
@@ -110,97 +110,97 @@ vars:
       - admin.example.invalid
 ```
 
-Các biểu thức minh họa:
+Illustrative expressions:
 
-| Viết trong `{{ ... }}` | Ý nghĩa | Kết quả minh họa |
+| Written inside `{{ ... }}` | Meaning | Illustrative Result |
 | --- | --- | --- |
-| `app_name` | Lấy giá trị biến | `api` |
-| `app_port` | Lấy số cổng | `8080` |
-| `app_port + 1` | Tính toán với biến số | `8081` |
-| `app.owner` | Truy cập key trong mapping | `deploy` |
-| `app['owner']` | Truy cập key bằng ngoặc vuông | `deploy` |
-| `app.domains[0]` | Phần tử đầu của danh sách | `api.example.invalid` |
-| `environment == 'production'` | So sánh, trả boolean | `True` |
-| `'safe' if environment == 'production' else 'test'` | Biểu thức chọn một trong hai giá trị | `safe` |
-| `app_name ~ '-service'` | Nối chuỗi | `api-service` |
+| `app_name` | Reads variable value | `api` |
+| `app_port` | Reads port number | `8080` |
+| `app_port + 1` | Arithmetic on numeric variable | `8081` |
+| `app.owner` | Accesses key in mapping | `deploy` |
+| `app['owner']` | Accesses key with square brackets | `deploy` |
+| `app.domains[0]` | First element of a list | `api.example.invalid` |
+| `environment == 'production'` | Comparison returning boolean | `True` |
+| `'safe' if environment == 'production' else 'test'` | Conditional expression selecting one of two values | `safe` |
+| `app_name ~ '-service'` | String concatenation | `api-service` |
 
-Ví dụ nội suy một biểu thức tính toán:
+Example interpolating an arithmetic expression:
 
 ```yaml
-- name: In cổng phụ trợ của ứng dụng
+- name: Print the application's secondary port
   ansible.builtin.debug:
-    msg: "Cổng phụ trợ: {{ app_port + 1 }}"
+    msg: "Secondary port: {{ app_port + 1 }}"
 ```
 
-Với `app_port: 8080` là **số nguyên YAML**, phép cộng cho kết quả `8081`. Nếu cổng đến từ biến môi trường hoặc nguồn khác dưới dạng chuỗi `"8080"`, cần chuyển kiểu trước khi tính:
+With `app_port: 8080` as a **YAML integer**, addition yields `8081`. If the port comes from an environment variable or another source as the string `"8080"`, cast its type before doing math:
 
 ```yaml
-msg: "Cổng phụ trợ: {{ (app_port | int) + 1 }}"
+msg: "Secondary port: {{ (app_port | int) + 1 }}"
 ```
 
-Đây là lý do phải phân biệt **giá trị**, **kiểu dữ liệu** và **cách hiển thị giá trị thành văn bản**.
+This is why you must distinguish **value**, **data type**, and **how a value is rendered as text**.
 
-### Lúc nào biến chỉ là chữ?
+### When Is a Variable Just Literal Text?
 
-So sánh:
+Compare:
 
 ```yaml
-# Không nội suy: giá trị là chữ app_name
-msg: "Tên ứng dụng là app_name"
+# No interpolation: value is the literal text app_name
+msg: "Application name is app_name"
 
-# Có nội suy: đọc giá trị của biến app_name
-msg: "Tên ứng dụng là {{ app_name }}"
+# With interpolation: reads value of variable app_name
+msg: "Application name is {{ app_name }}"
 ```
 
-Ansible **không tự thay mọi từ giống tên biến** bằng giá trị. Phải có dấu nội suy đúng tại trường hỗ trợ templating hoặc phải ở trong một ngữ cảnh vốn đã yêu cầu biểu thức thuần.
+Ansible **does not automatically replace every word matching a variable name** with its value. Interpolation delimiters must be used in a field that supports templating, or the field itself must be a context that expects a bare expression.
 
-## 5. Hai ngữ cảnh quan trọng: trường cần {{ }} và trường không cần
+## 5. Two Important Contexts: Fields That Need {{ }} and Fields That Do Not
 
-Trong Ansible, không thể áp dụng máy móc quy tắc “ở đâu cũng bao `{{ ... }}`”.
+In Ansible, you cannot mechanically apply a rule like "wrap `{{ ... }}` everywhere".
 
-**Ngữ cảnh nội suy giá trị**: `msg`, `path`, `dest`, `url` và nhiều tham số module nhận giá trị có template. Muốn lấy biến để ghép nội dung, thông thường dùng `{{ ... }}`.
+**Value interpolation context**: `msg`, `path`, `dest`, `url`, and many module parameters accept templated values. To substitute variables into content, you normally use `{{ ... }}`.
 
 ```yaml
-- name: Hiển thị đường dẫn log theo ứng dụng
+- name: Show log path per application
   ansible.builtin.debug:
-    msg: "Log của {{ app_name }}: /var/log/{{ app_name }}/"
+    msg: "Logs for {{ app_name }}: /var/log/{{ app_name }}/"
 ```
 
-**Ngữ cảnh biểu thức trực tiếp**: `when`, `failed_when`, `changed_when`, `until` đã yêu cầu Ansible đánh giá điều kiện Jinja2. Vì vậy **không** thêm `{{ ... }}`:
+**Direct expression context**: `when`, `failed_when`, `changed_when`, and `until` already instruct Ansible to evaluate a Jinja2 conditional. Therefore, **do not** add `{{ ... }}`:
 
 ```yaml
-- name: Kiểm tra điều kiện chỉ áp dụng cho production
+- name: Run check only for production
   ansible.builtin.debug:
-    msg: "Host này thuộc production"
+    msg: "This host belongs to production"
   when: environment == 'production'
 ```
 
-Viết `when: "{{ environment == 'production' }}"` là dạng nên tránh: Ansible có thể cảnh báo về dấu templating trong một biểu thức điều kiện, và có thể phát sinh cách diễn giải gây nhầm lẫn.
+Writing `when: "{{ environment == 'production' }}"` should be avoided: Ansible may warn about templating delimiters inside a conditional expression, and confusing evaluations can occur.
 
-| Trường hoặc ngữ cảnh | Viết đúng | Giải thích |
+| Field or Context | Correct Syntax | Explanation |
 | --- | --- | --- |
-| `debug.msg` | `msg: "Cổng {{ app_port }}"` | Nội suy thành nội dung thông báo |
-| `template.dest` | `dest: "/etc/{{ app_name }}/app.ini"` | Nội suy trong đường dẫn |
-| `when` | `when: environment == 'production'` | Biểu thức điều kiện trực tiếp |
-| `changed_when` | `changed_when: result.rc == 3` | Biểu thức điều kiện trực tiếp |
-| `failed_when` | `failed_when: result.rc != 0` | Biểu thức điều kiện trực tiếp |
-| `until` | `until: health_result.status == 200` | Biểu thức điều kiện được đánh giá khi thử lại |
-| `loop` | `loop: "{{ package_names }}"` | Truyền giá trị danh sách vào keyword loop |
-| `register` | `register: health_result` | Đặt **tên biến** sẽ được tạo, không nội suy tên |
-| `assert.that` | `- app_port \| int > 0` | Một điều kiện, không cần bọc `{{ }}` |
+| `debug.msg` | `msg: "Port {{ app_port }}"` | Interpolated into message text |
+| `template.dest` | `dest: "/etc/{{ app_name }}/app.ini"` | Interpolated inside path |
+| `when` | `when: environment == 'production'` | Direct conditional expression |
+| `changed_when` | `changed_when: result.rc == 3` | Direct conditional expression |
+| `failed_when` | `failed_when: result.rc != 0` | Direct conditional expression |
+| `until` | `until: health_result.status == 200` | Conditional expression evaluated on retries |
+| `loop` | `loop: "{{ package_names }}"` | Passes list value into the loop keyword |
+| `register` | `register: health_result` | Names the **variable to create**; does not interpolate the name |
+| `assert.that` | `- app_port \| int > 0` | A conditional, no `{{ }}` needed |
 
-Ví dụ ghép nội suy và điều kiện trong cùng một task:
+Example combining interpolation and a conditional in the same task:
 
 ```yaml
-- name: Chỉ in cổng khi host thuộc production
+- name: Print port only when host is in production
   ansible.builtin.debug:
-    msg: "Cổng đang dùng: {{ app_port }}"
+    msg: "Active port: {{ app_port }}"
   when:
     - environment == 'production'
     - (app_port | int) > 0
 ```
 
-Để kiểm tra chính xác một keyword có hỗ trợ templating không, dùng:
+To verify precisely whether a keyword supports templating, run:
 
 ```bash
 ansible-doc -t keyword when
@@ -208,109 +208,109 @@ ansible-doc -t keyword loop
 ansible-doc -t keyword register
 ```
 
-Theo tài liệu Ansible, thông tin của keyword có thể cho biết nó dùng **explicit templating** (cần dấu nội suy), **implicit templating** (đã nhận biểu thức) hay thuộc loại **static** (giữ nguyên văn bản). Đây là cách tra cứu an toàn khi gặp keyword ít dùng.
+Per Ansible documentation, keyword metadata indicates whether it uses **explicit templating** (requires interpolation delimiters), **implicit templating** (already accepts an expression), or is **static** (kept as literal text). This is a safe way to check unfamiliar keywords.
 
-## 6. Dấu nháy của YAML không phải dấu thoát Jinja2
+## 6. YAML Quotes Are Not Jinja2 Escape Markers
 
-Trước khi được Ansible xử lý, playbook phải là **YAML hợp lệ**. Khi giá trị YAML bắt đầu bằng `{{ ... }}`, nên đặt **toàn bộ giá trị** trong dấu nháy:
+Before Ansible processes it, a playbook must be **valid YAML**. When a YAML value starts with `{{ ... }}`, wrap **the entire value** in quotes:
 
 ```yaml
-# Sai: YAML có thể hiểu {{ là cú pháp mapping và báo lỗi
+# Wrong: YAML may interpret {{ as a mapping and raise an error
 app_path: {{ base_dir }}/myapp
 
-# Đúng: YAML đọc đây là một chuỗi, Ansible sẽ nội suy sau
+# Correct: YAML parses this as a string, Ansible interpolates later
 app_path: "{{ base_dir }}/myapp"
 ```
 
-Phân biệt hai tầng:
+Distinguish two layers:
 
-1. Dấu nháy `"..."` hoặc `'...'` là cú pháp **YAML** để đóng gói một scalar.
-2. `{{ ... }}` là cú pháp **Jinja2** bên trong scalar đã đọc.
+1. Quotes `"..."` or `'...'` are **YAML syntax** to wrap a scalar.
+2. `{{ ... }}` is **Jinja2 syntax** inside the parsed scalar.
 
-Vì vậy **đặt dấu nháy không có nghĩa là khóa nội suy**. Ví dụ:
+Therefore, **adding quotes does not disable interpolation**. For example:
 
 ```yaml
 msg: "{{ app_name }}"
 ```
 
-vẫn tham chiếu tới biến `app_name`. Nếu muốn thật sự xuất chữ `{{ app_name }}`, phải dùng kỹ thuật giữ nguyên dấu trong phần sau.
+still references the variable `app_name`. If you genuinely want to output the literal text `{{ app_name }}`, you must use one of the escaping techniques covered later.
 
-Khi nội suy có so sánh chuỗi, chọn cách nháy sao cho dễ đọc:
+When interpolation includes string comparisons, choose quotes for readability:
 
 ```yaml
 msg: "{{ 'production' if environment == 'production' else 'non-production' }}"
 ```
 
-Với YAML dạng `|` hoặc `>`, đó là **kiểu biểu diễn chuỗi nhiều dòng của YAML**, không phải dấu mở/đóng khối Jinja2:
+In YAML, `|` and `>` are **YAML multi-line string indicators**, not Jinja2 block delimiters:
 
 ```yaml
-- name: Hiển thị thông báo nhiều dòng
+- name: Display multi-line message
   ansible.builtin.debug:
     msg: |
-      Ứng dụng: {{ app_name }}
-      Môi trường: {{ environment }}
-      Cổng: {{ app_port }}
+      Application: {{ app_name }}
+      Environment: {{ environment }}
+      Port: {{ app_port }}
 ```
 
-Trong `|`, các dấu xuống dòng được giữ lại; trong `>`, nhiều lần xuống dòng đơn được gộp thành khoảng trắng theo quy tắc YAML. Phần `{{ ... }}` trong hai loại chuỗi vẫn được Ansible nội suy.
+With `|`, newlines are preserved; with `>`, single line breaks are folded into spaces according to YAML rules. `{{ ... }}` inside both block scalar types is still interpolated by Ansible.
 
-### Kiểu dữ liệu không đồng nghĩa cách chuỗi được hiển thị
+### Data Type Is Not the Same as Display Format
 
-`app_port: 8080` là số; `app_port: "8080"` là chuỗi YAML. Khi nhúng vào file văn bản, cả hai đều có thể hiện thành chữ `8080`. Nhưng khi so sánh số, phải dùng đúng kiểu:
+`app_port: 8080` is a number; `app_port: "8080"` is a YAML string. When embedded into a text file, both may appear as the characters `8080`. However, when comparing numbers, use the proper type:
 
 ```yaml
 when: (app_port | int) >= 1024
 ```
 
-Trong những chỗ cần trả về danh sách hoặc mapping cho module/keyword, cần giữ giá trị có kiểu tương ứng. `ansible.builtin.template` được thiết kế để **tạo file văn bản**; kết quả file sau render không phải một biến Python giữ nguyên kiểu dữ liệu. Cách bảo toàn kiểu trong biểu thức Ansible còn phụ thuộc ngữ cảnh và phiên bản; hãy xem dữ liệu thực tế thay vì dựa vào hình thức dấu nháy.
+Where a list or mapping must be returned to a module or keyword, preserve a value of the matching type. `ansible.builtin.template` is designed to **generate text files**; the rendered file output is not a Python variable preserving native data types. Whether type preservation applies in Ansible expressions depends on context and version; inspect actual data rather than relying on the visual appearance of quotes.
 
-## 7. Bộ lọc và kiểm tra điều kiện trong biểu thức
+## 7. Filters and Tests in Expressions
 
-Jinja2 hỗ trợ **filters** qua dấu `|` và **tests** qua từ `is`. Ansible bổ sung nhiều filter/test phục vụ tự động hóa.
+Jinja2 supports **filters** via `|` and **tests** via `is`. Ansible adds many filters/tests tailored to automation.
 
-| Biểu thức | Công dụng | Ví dụ kết quả |
+| Expression | Purpose | Example Output |
 | --- | --- | --- |
-| `app_name \| upper` | Chuyển thành chữ hoa | `API` |
-| `app_name \| lower` | Chuyển thành chữ thường | `api` |
-| `app_name \| default('unknown')` | Giá trị thay thế nếu biến chưa định nghĩa | `api` nếu đã có biến |
-| `missing_var \| default('unknown')` | Giữ playbook xử lý được biến thiếu | `unknown` |
-| `app_port \| int` | Chuyển sang số nguyên | `8080` |
-| `app.domains \| join(', ')` | Nối danh sách thành chuỗi | `api.example.invalid, admin.example.invalid` |
-| `app.domains \| length` | Đếm phần tử | `2` |
-| `app_name is defined` | Kiểm tra biến có tồn tại | `true` |
-| `app_port is number` | Kiểm tra giá trị là số | Phụ thuộc kiểu đầu vào |
+| `app_name \| upper` | Converts to uppercase | `API` |
+| `app_name \| lower` | Converts to lowercase | `api` |
+| `app_name \| default('unknown')` | Fallback if variable is undefined | `api` if variable exists |
+| `missing_var \| default('unknown')` | Allows playbook to handle missing variable | `unknown` |
+| `app_port \| int` | Casts to integer | `8080` |
+| `app.domains \| join(', ')` | Joins list into string | `api.example.invalid, admin.example.invalid` |
+| `app.domains \| length` | Counts elements | `2` |
+| `app_name is defined` | Checks if variable exists | `true` |
+| `app_port is number` | Checks if value is numeric | Depends on input type |
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Hiển thị tên ứng dụng dạng chuẩn hóa
+- name: Display normalized application name
   ansible.builtin.debug:
     msg: "service-{{ app_name | lower }}"
 
-- name: Chỉ chạy khi đã khai báo cổng
+- name: Run only when port is declared
   ansible.builtin.debug:
-    msg: "Cổng hợp lệ: {{ app_port }}"
+    msg: "Valid port: {{ app_port }}"
   when:
     - app_port is defined
     - (app_port | int) > 0
 ```
 
-Hãy phân biệt `default('unknown')` và `default('unknown', true)`:
+Distinguish between `default('unknown')` and `default('unknown', true)`:
 
-- Dạng thứ nhất thay giá trị **khi biến không được định nghĩa**.
-- Dạng thứ hai còn thay khi giá trị được coi là **falsy**, chẳng hạn chuỗi rỗng, `false` hoặc `0`.
+- The first form substitutes the value **when the variable is undefined**.
+- The second form also substitutes when the value is considered **falsy**, such as an empty string, `false`, or `0`.
 
-Điều này có thể gây sai nghiệp vụ: nếu `max_connections: 0` là giá trị được phép và có ý nghĩa, dùng `default(100, true)` sẽ vô tình đổi nó thành `100`.
+This can break business logic: if `max_connections: 0` is an allowed and meaningful setting, using `default(100, true)` will silently turn it into `100`.
 
-### Tránh việc lồng dấu {{ }} bên trong dấu {{ }}
+### Avoid Nesting {{ }} Inside {{ }}
 
-Ví dụ sau **sai**:
+The following example is **invalid**:
 
 ```jinja2
 {{ app_{{ environment }} }}
 ```
 
-Để chọn giá trị động, ưu tiên dùng một mapping:
+To select a value dynamically, prefer a mapping:
 
 ```yaml
 vars:
@@ -324,11 +324,11 @@ vars:
 {{ ports_by_environment[environment] }}
 ```
 
-Biểu thức trong ví dụ trả về `8080`. Nếu thật sự cần đọc tên biến được ghép động, dùng cơ chế truy cập biến phù hợp và có kiểm soát, chẳng hạn `lookup('ansible.builtin.vars', 'port_' ~ environment)`, nhưng cấu trúc mapping thường rõ ràng và dễ kiểm chứng hơn.
+This expression returns `8080`. If you genuinely need to read a dynamically constructed variable name, use a controlled variable lookup mechanism such as `lookup('ansible.builtin.vars', 'port_' ~ environment)`, though a mapping structure is usually clearer and easier to validate.
 
-## 8. File .j2: nơi văn bản mẫu và biểu thức cùng tồn tại
+## 8. `.j2` Files: Where Template Text and Expressions Coexist
 
-Giả sử cần tạo file cấu hình `/etc/myapp/app.ini` trên hai web server. Mỗi host có tên miền riêng nhưng dùng cùng cấu trúc file. Ví dụ hoàn chỉnh gồm ba tệp trong **một thư mục thực hành** trên control node:
+Suppose you need to generate `/etc/myapp/app.ini` on two web servers. Each host has its own domain name but uses the same file structure. A complete example consists of three files in **one practice directory** on the control node:
 
 ```text
 ansible-lab/
@@ -338,7 +338,7 @@ ansible-lab/
     └── app.ini.j2
 ```
 
-### 8.1. Inventory cung cấp dữ liệu theo host
+### 8.1. Inventory Provides Per-Host Data
 
 File `inventory.yml`:
 
@@ -356,9 +356,9 @@ all:
           app_domain: web02.example.invalid
 ```
 
-Các IP `192.0.2.x` và domain `example.invalid` được dùng cho tài liệu. Hãy thay bằng địa chỉ và tên miền của môi trường thử nghiệm được phép quản lý khi chạy thật.
+IPs `192.0.2.x` and domain `example.invalid` are reserved for documentation. Replace them with addresses and domains from your authorized test environment when running for real.
 
-### 8.2. File template giữ phần chữ và nội suy phần động
+### 8.2. Template File Keeps Text and Interpolates Dynamic Parts
 
 File `templates/app.ini.j2`:
 
@@ -376,20 +376,20 @@ mode = {{ 'safe' if environment == 'production' else 'test' }}
 {% endfor %}
 ```
 
-Đọc như sau:
+Read it as follows:
 
-- `# Managed by Ansible`, `[server]` và các dấu `=` là **văn bản mẫu**.
-- `{{ inventory_hostname }}`, `{{ app_domain }}` và `{{ app_port }}` chèn giá trị của host hiện tại.
-- `{{ 'safe' if ... else 'test' }}` là **một biểu thức chọn** và xuất một giá trị, không phải khối điều khiển.
-- `{% for feature in enabled_features %}` và `{% endfor %}` điều khiển việc lặp **dòng văn bản** trong file đầu ra. Chúng không tạo vòng lặp task Ansible.
+- `# Managed by Ansible`, `[server]`, and the `=` signs are **literal template text**.
+- `{{ inventory_hostname }}`, `{{ app_domain }}`, and `{{ app_port }}` insert values for the current host.
+- `{{ 'safe' if ... else 'test' }}` is **a ternary selection expression** outputting one value, not a control block.
+- `{% for feature in enabled_features %}` and `{% endfor %}` repeat **lines of text** in the output file. They do not create an Ansible task loop.
 
-### 8.3. Playbook render file trên control node rồi chuyển tới host
+### 8.3. Playbook Renders the File on the Control Node and Transfers It to Hosts
 
 File `site.yml`:
 
 ```yaml
 ---
-- name: Triển khai cấu hình myapp theo từng máy web
+- name: Deploy myapp configuration per web server
   hosts: web
   gather_facts: false
   become: true
@@ -401,7 +401,7 @@ File `site.yml`:
       - metrics
 
   tasks:
-    - name: Bảo đảm thư mục cấu hình myapp tồn tại
+    - name: Ensure myapp config directory exists
       ansible.builtin.file:
         path: /etc/myapp
         state: directory
@@ -409,7 +409,7 @@ File `site.yml`:
         group: root
         mode: '0755'
 
-    - name: Dựng file app.ini theo biến riêng của từng host
+    - name: Render app.ini using per-host variables
       ansible.builtin.template:
         src: templates/app.ini.j2
         dest: /etc/myapp/app.ini
@@ -418,9 +418,9 @@ File `site.yml`:
         mode: '0644'
 ```
 
-Ở đây, module `ansible.builtin.template` sử dụng file `.j2` trên **control node**, render bằng Jinja2, rồi chuyển file văn bản đã tạo sang managed node. Các task thao tác file đích yêu cầu máy Linux/Unix có quyền phù hợp. Lệnh `become: true` cần chính sách nâng quyền được cấu hình sẵn.
+Here, `ansible.builtin.template` reads the `.j2` file on the **control node**, renders it with Jinja2, and transfers the resulting text file to the managed node. Tasks manipulating the target file require a Linux/Unix host with appropriate permissions. `become: true` requires a configured privilege escalation policy.
 
-Đầu ra mong đợi của `web01`, trình bày giản lược (số dòng trống thực tế phụ thuộc quy tắc whitespace):
+Expected output on `web01`, shown simplified (actual blank lines depend on whitespace rules):
 
 ```ini
 # Managed by Ansible
@@ -435,21 +435,21 @@ audit = true
 metrics = true
 ```
 
-Với `web02`, hai dòng `name` và `domain` sẽ thay đổi theo host, trong khi các phần văn bản chung vẫn giữ nguyên.
+For `web02`, the `name` and `domain` lines change per host, while the shared text stays the same.
 
-### Khi nào cần template, khi nào chỉ cần copy?
+### When to Use template vs. copy?
 
-| Công cụ | Mục đích | Ví dụ |
+| Tool | Purpose | Example |
 | --- | --- | --- |
-| `ansible.builtin.template` | Dựng nội dung file **có cấu trúc Jinja2** hoặc biến phụ thuộc host | `app.ini.j2` chứa `{{ app_domain }}` |
-| `ansible.builtin.copy` | Sao chép nội dung file hay file nguồn; thích hợp với file cố định | Một chứng chỉ công khai hoặc file tĩnh đã được chuẩn bị |
-| `ansible.builtin.debug` | Quan sát giá trị hoặc thông báo đã nội suy khi học và gỡ lỗi | `msg: "Host {{ inventory_hostname }}"` |
+| `ansible.builtin.template` | Builds file content **with Jinja2 structure** or host-dependent variables | `app.ini.j2` containing `{{ app_domain }}` |
+| `ansible.builtin.copy` | Copies file content or source files; suited for static files | A public certificate or pre-built static file |
+| `ansible.builtin.debug` | Inspects interpolated values or messages while learning and debugging | `msg: "Host {{ inventory_hostname }}"` |
 
-`copy` có tham số `content` nhận một giá trị có thể được Ansible templating, nhưng khi xây file cấu hình có nhiều biến, câu lệnh điều kiện và vòng lặp, `template` là lựa chọn rõ ràng hơn và dễ bảo trì.
+`copy` has a `content` parameter that accepts templated values, but when building configuration files with multiple variables, conditionals, and loops, `template` is clearer and easier to maintain.
 
-## 9. Khối if và for trong file mẫu khác khi và loop của playbook
+## 9. `if` and `for` Blocks in Templates vs. `when` and `loop` in Playbooks
 
-Trong file `.j2`, dùng khối Jinja2 để quyết định **văn bản sẽ được render**:
+In a `.j2` file, use Jinja2 blocks to decide **what text gets rendered**:
 
 ```jinja2
 {% if environment == 'production' %}
@@ -459,16 +459,16 @@ level = debug
 {% endif %}
 ```
 
-Trong playbook YAML, dùng `when` để quyết định **task nào được chạy**:
+In a YAML playbook, use `when` to decide **which task runs**:
 
 ```yaml
-- name: Chỉ hiển thị cảnh báo ở production
+- name: Display warning only in production
   ansible.builtin.debug:
-    msg: "Cần duyệt thay đổi production"
+    msg: "Production changes require review"
   when: environment == 'production'
 ```
 
-Trong file `.j2`, dùng `for` để tạo nhiều **dòng cấu hình**:
+In a `.j2` file, use `for` to generate multiple **configuration lines**:
 
 ```jinja2
 {% for address in backend_addresses %}
@@ -476,10 +476,10 @@ server = {{ address }}
 {% endfor %}
 ```
 
-Trong playbook YAML, dùng `loop` để gọi module nhiều lần:
+In a YAML playbook, use `loop` to invoke a module multiple times:
 
 ```yaml
-- name: Bảo đảm các gói công cụ đã được cài đặt
+- name: Ensure tool packages are installed
   ansible.builtin.package:
     name: "{{ item }}"
     state: present
@@ -488,19 +488,19 @@ Trong playbook YAML, dùng `loop` để gọi module nhiều lần:
     - git
 ```
 
-Không đặt `{% for %}` hoặc `{% if %}` ở ngoài các task YAML như cách viết template để mong tự động sinh danh sách task. Những keyword `when`, `loop`, `block` và `include_tasks` là cơ chế điều phối phù hợp của Ansible.
+Do not place `{% for %}` or `{% if %}` around YAML tasks as if templating a playbook to auto-generate a task list. Keywords like `when`, `loop`, `block`, and `include_tasks` are Ansible's proper orchestration mechanisms.
 
-## 10. Khi muốn giữ nguyên dấu {{ }} ở file đầu ra
+## 10. When You Want to Preserve Literal {{ }} in the Output File
 
-Không phải mọi chuỗi trông giống Jinja2 đều là biểu thức cần nội suy. Một số file cấu hình của hệ thống khác cũng dùng cặp `{{ ... }}` làm placeholder. Khi Ansible render file đó, nếu không xử lý, Jinja2 có thể cố đọc placeholder như tên biến rồi báo lỗi hoặc tạo nội dung sai.
+Not every string that looks like Jinja2 is an expression to interpolate. Some configuration files for other systems also use `{{ ... }}` as placeholders. When Ansible renders such a file without protection, Jinja2 may try to read the placeholder as a variable name and fail or produce wrong content.
 
-Ví dụ muốn file đích chứa nguyên văn:
+For example, suppose the destination file must literally contain:
 
 ```text
 upstream_label = {{ downstream_label }}
 ```
 
-Trong file `.j2`, dùng khối **`raw`**:
+In the `.j2` file, use a **`raw`** block:
 
 ```jinja2
 {% raw %}
@@ -508,28 +508,28 @@ upstream_label = {{ downstream_label }}
 {% endraw %}
 ```
 
-Sau render, output sẽ giữ nguyên `{{ downstream_label }}`. Bạn cũng có thể dùng `raw` chỉ cho một đoạn ngắn:
+After rendering, the output preserves `{{ downstream_label }}`. You can also use `raw` inline for a short segment:
 
 ```jinja2
 upstream_label = {% raw %}{{ downstream_label }}{% endraw %}
 ```
 
-**Lưu ý:** `raw` thuộc cú pháp **của file Jinja2 đang render**, không phải cách đánh dấu toàn bộ playbook YAML là literal. Với dữ liệu biến Ansible cần giữ nguyên ký tự templating, có thể dùng tag YAML `!unsafe`:
+**Note:** `raw` is part of the **Jinja2 file syntax being rendered**, not a way to mark an entire YAML playbook as literal. For Ansible variable data that must keep templating characters untouched, you can use the YAML tag `!unsafe`:
 
 ```yaml
 vars:
   downstream_placeholder: !unsafe "{{ downstream_label }}"
 ```
 
-`!unsafe` đánh dấu giá trị không được Ansible tiếp tục templating, thích hợp khi nội dung nhận từ hệ thống khác là dữ liệu thuần hoặc chứa ký tự giống template. Nó có ý nghĩa bảo vệ rộng hơn việc chỉ thoát một đoạn Jinja2 trong một file mẫu. Cần phân biệt rõ **nơi dữ liệu được khai báo**, **nơi file `.j2` được render** và **giá trị literal cần giữ lại**.
+`!unsafe` marks a value so Ansible will not template it further, which is appropriate when content received from external systems is plain data or contains template-like characters. It provides broader protection than merely escaping a Jinja2 snippet inside a single template file. Clearly distinguish **where data is declared**, **where the `.j2` file is rendered**, and **the literal value to preserve**.
 
-Một lựa chọn khác khi toàn bộ file cấu hình đích dùng nhiều ký hiệu `{{ }}` là đổi dấu phân cách của module `ansible.builtin.template`, ví dụ cấu hình `variable_start_string` và `variable_end_string`. Nếu thay cặp dấu thành `[[ ... ]]` theo tham số module, file `.j2` sẽ dùng ký hiệu mới cho biến Ansible và có thể giữ nguyên những đoạn `{{ ... }}` của hệ thống đích. Cần kiểm tra phiên bản và cả các khối `{% ... %}` khi áp dụng cách này.
+Another option when the entire target configuration file heavily uses `{{ }}` is changing the delimiters of `ansible.builtin.template`, such as configuring `variable_start_string` and `variable_end_string`. If you change the variable delimiters to `[[ ... ]]` via module parameters, the `.j2` file uses the new delimiters for Ansible variables while leaving the target system's `{{ ... }}` segments untouched. Check version compatibility and also consider `{% ... %}` blocks when applying this approach.
 
-## 11. Khoảng trắng và xuống dòng cũng là một phần của template
+## 11. Whitespace and Newlines Are Also Part of the Template
 
-Văn bản mẫu không chỉ có từ và số, mà còn có khoảng trắng, tab và dấu xuống dòng. Điều này đặc biệt quan trọng với file cấu hình có định dạng cố định, script hoặc file YAML được dựng từ template.
+Template text consists not only of words and numbers, but also spaces, tabs, and newlines. This matters especially for fixed-format configuration files, scripts, or YAML files generated from templates.
 
-Ví dụ:
+Example:
 
 ```jinja2
 {% for backend in backend_addresses %}
@@ -537,7 +537,7 @@ server {{ backend }}
 {% endfor %}
 ```
 
-Jinja2 có các quy tắc xử lý newline cho khối `{% ... %}`. Trong `ansible.builtin.template`, `trim_blocks` mặc định được bật, nên một số dòng trống ngay sau khối có thể bị lược bỏ. Dấu `-%}` hoặc `{{-` dùng để yêu cầu cắt khoảng trắng trong các trường hợp cụ thể:
+Jinja2 applies newline handling rules to `{% ... %}` blocks. In `ansible.builtin.template`, `trim_blocks` is enabled by default, so trailing newlines right after a block tag may be stripped. Markers like `-%}` or `{{-` explicitly request whitespace trimming in specific places:
 
 ```jinja2
 {% for backend in backend_addresses -%}
@@ -545,84 +545,84 @@ server {{ backend }}
 {% endfor %}
 ```
 
-Không nên thêm dấu `-` cho mọi khối một cách máy móc: cắt khoảng trắng quá mạnh có thể nối hai dòng hoặc làm hỏng cú pháp file đích. Hãy so sánh file sau render với định dạng mà ứng dụng thực sự chấp nhận.
+Do not add `-` markers to every block mechanically: overly aggressive trimming can concatenate two lines or break the target file's syntax. Compare the rendered output against the format the application actually accepts.
 
-Với các file có cú pháp nhạy cảm (Nginx, YAML, INI, JSON...), nên:
+For syntax-sensitive files (Nginx, YAML, INI, JSON, etc.):
 
-- Tách điều kiện và vòng lặp thành các đoạn template dễ đọc.
-- Dùng filter phù hợp để định dạng dữ liệu trước khi nội suy.
-- Kiểm tra nội dung diff và dùng validator của phần mềm đích nếu có.
+- Break conditionals and loops into readable template sections.
+- Use appropriate filters to format data before interpolation.
+- Inspect diffs and run the target software's validator if available.
 
-## 12. Lỗi thường gặp: nguyên nhân và cách sửa
+## 12. Common Errors: Causes and Fixes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| YAML báo lỗi ngay tại dòng bắt đầu bằng `{{` | Giá trị Jinja2 không được bọc dấu nháy | Viết `path: "{{ base_dir }}/app"` |
-| File đầu ra có chữ `app_name` thay vì giá trị biến | Đó chỉ là văn bản thường | Dùng `{{ app_name }}` khi muốn nội suy |
-| Cảnh báo về templating delimiters trong `when` | Đã dùng `{{ ... }}` trong biểu thức điều kiện trực tiếp | Dùng `when: environment == 'production'` |
-| `'variable' is undefined` | Biến chưa khai báo, scope sai hoặc key sai tên | Kiểm tra inventory, `vars`, `register` và `is defined` |
-| Lỗi nối số và chuỗi hoặc so sánh sai | Dữ liệu có kiểu khác mong đợi | Dùng `\| int` hoặc phép chuyển kiểu phù hợp |
-| `default(...)` che mất giá trị `0` hợp lệ | Dùng `default(x, true)` khi `0`/`false` có ý nghĩa | Dùng `default(x)` hoặc điều kiện cụ thể |
-| File cấu hình đích cần literal `{{ token }}` nhưng Ansible cố render | Cú pháp trùng với Jinja2 | Dùng `raw`, `!unsafe` hoặc đổi delimiters theo ngữ cảnh |
-| Dùng `{% for %}` để tạo task trong playbook YAML | Nhầm template văn bản với cơ chế lặp task | Dùng `loop`, `include_tasks` hoặc cơ chế Ansible phù hợp |
-| File render có dòng trống hoặc dính dòng | Quy tắc `trim_blocks`/`-%}` hoặc YAML scalar | Kiểm tra output thực và điều chỉnh whitespace |
-| Tham chiếu `ansible_facts` báo thiếu | Facts chưa được gather hoặc thiếu trong cache | Bật `gather_facts` khi cần, hoặc lấy facts tại bước thích hợp |
-| In lộ token qua `debug.msg` | Nội suy trực tiếp dữ liệu bí mật vào output | Giữ bí mật trong Vault/secret store; dùng `no_log` và hạn chế debug |
+| YAML error on a line starting with `{{` | Jinja2 value is not quoted | Write `path: "{{ base_dir }}/app"` |
+| Output file has literal `app_name` instead of value | Treated as plain text | Use `{{ app_name }}` when interpolation is intended |
+| Warning about templating delimiters in `when` | Used `{{ ... }}` inside a direct conditional expression | Use `when: environment == 'production'` |
+| `'variable' is undefined` | Variable undeclared, wrong scope, or misspelled key | Check inventory, `vars`, `register`, and `is defined` |
+| String/number concatenation error or wrong comparison | Data has an unexpected type | Use `\| int` or an appropriate type conversion |
+| `default(...)` hides a valid `0` | Used `default(x, true)` when `0`/`false` is meaningful | Use `default(x)` or an explicit conditional |
+| Target config needs literal `{{ token }}` but Ansible tries to render it | Syntax collides with Jinja2 | Use `raw`, `!unsafe`, or custom delimiters as appropriate |
+| Used `{% for %}` to generate tasks in a YAML playbook | Confused text templating with task looping | Use `loop`, `include_tasks`, or an appropriate Ansible construct |
+| Rendered file has extra blank lines or merged lines | `trim_blocks`/`-%}` rules or YAML scalar formatting | Inspect actual output and adjust whitespace |
+| Reference to `ansible_facts` reports missing | Facts not gathered or missing from cache | Enable `gather_facts` when needed, or collect facts at the right step |
+| Token leaked via `debug.msg` | Secret data interpolated directly into output | Keep secrets in Vault/secret store; use `no_log` and avoid debugging secrets |
 
-### Ba lỗi rất dễ trộn lẫn
+### Three Easily Confused Error Layers
 
-**Lỗi YAML** xảy ra trước khi Ansible đánh giá đúng một task. Ví dụ giá trị bắt đầu bằng `{{` mà không có dấu nháy có thể bị parser đọc như mapping.
+**YAML errors** happen before Ansible even evaluates a task. For instance, an unquoted value starting with `{{` can be read by the parser as a mapping.
 
-**Lỗi Jinja2** xảy ra khi biểu thức không hợp lệ, biến chưa có hoặc kiểu dữ liệu không phù hợp. Ví dụ `{{ app_{{ env }} }}` sai vì không thể xếp chồng cặp dấu nội suy.
+**Jinja2 errors** happen when an expression is invalid, a variable is missing, or a type is incompatible. For instance, `{{ app_{{ env }} }}` fails because interpolation delimiters cannot be nested.
 
-**Lỗi ứng dụng đích** xảy ra khi file đã render thành công nhưng phần mềm không chấp nhận nội dung. Ví dụ render ra cấu hình Nginx có cú pháp sai vẫn có thể được ghi nếu không có bước kiểm tra phù hợp. Ba tầng lỗi cần được chẩn đoán riêng.
+**Target application errors** happen when the file renders successfully, yet the software rejects its contents. For instance, an invalid Nginx configuration can still be written if no proper validation step is configured. These three layers must be diagnosed separately.
 
-## 13. Kiểm tra trước khi áp dụng thay đổi trên nhiều máy
+## 13. Validating Before Applying Changes Across Multiple Hosts
 
-Với bộ tệp ví dụ ở phần 8, bạn có thể bắt đầu bằng:
+Using the example files from Section 8, you can start with:
 
 ```bash
-# Xác nhận playbook là YAML hợp lệ và cú pháp playbook đọc được
+# Confirm the playbook is valid YAML and readable playbook syntax
 ansible-playbook -i inventory.yml site.yml --syntax-check
 
-# Xác nhận host nào được chọn, chưa cần kết nối máy đích
+# Confirm which hosts are targeted without connecting to targets
 ansible-playbook -i inventory.yml site.yml --list-hosts
 
-# Dự báo những thay đổi mà module hỗ trợ và quan sát nội dung diff
+# Preview changes where supported by modules and inspect the diff
 ansible-playbook -i inventory.yml site.yml --check --diff
 
-# Triển khai thử trên một máy trước khi mở rộng phạm vi
+# Test-deploy on a single host before widening the scope
 ansible-playbook -i inventory.yml site.yml --limit web01
 ```
 
-`--syntax-check` không chứng minh biến template có đủ ở mọi host và cũng không bảo đảm file đích hợp lệ với ứng dụng. `--list-hosts` chỉ xác nhận phạm vi. `--check` và `--diff` phụ thuộc mức hỗ trợ của module, môi trường và điều kiện của host. Cần kiểm tra riêng nội dung file và tính hợp lệ của cấu hình ứng dụng trước khi rollout hàng loạt.
+`--syntax-check` does not prove that template variables exist on every host, nor does it guarantee the target file is valid for the application. `--list-hosts` only confirms scope. `--check` and `--diff` depend on module support, environment, and host state. Separately verify file contents and application configuration validity before rolling out broadly.
 
-Lệnh `--diff` có thể xuất nội dung file cấu hình lên terminal hoặc log CI. Nếu template chứa dữ liệu nhạy cảm, phải kiểm soát log, thiết kế chế độ xem thay đổi phù hợp và dùng `no_log: true` với task cần bảo vệ.
+`--diff` can print configuration file contents to the terminal or CI logs. If a template contains sensitive data, control logging, configure appropriate change inspection, and apply `no_log: true` to tasks that must be protected.
 
-Đối với các công cụ có hỗ trợ kiểm tra file, tham số `validate` của `ansible.builtin.template` có thể dùng để chạy trình kiểm tra với một đường dẫn file tạm thông qua placeholder `%s` trước khi ghi đè file đích. Chỉ dùng validator thực sự có sẵn trên managed node và kiểm tra đúng định dạng ứng dụng.
+For tools that support file validation, the `validate` parameter of `ansible.builtin.template` can run a checker against a temporary file path via the `%s` placeholder before overwriting the destination file. Only use a validator that actually exists on the managed node and validates the right application format.
 
-## 14. Bài thực hành tự kiểm chứng
+## 14. Self-Verification Lab
 
-Thực hành trên một control node có Ansible và hai managed node thử nghiệm, hoặc chỉ soạn/đối chiếu nội dung nếu chưa có môi trường chạy:
+Practice on a control node with Ansible and two test managed nodes, or draft and verify the outputs manually if no execution environment is available:
 
-1. **Phân biệt literal và nội suy:** tạo hai thông báo `"Host inventory_hostname"` và `"Host {{ inventory_hostname }}"`. Dự đoán chuỗi nào bị thay bằng tên host.
-2. **Đọc biểu thức:** với `app_port: 8080`, giải thích vì sao `{{ (app_port | int) + 1 }}` cho ra `8081`, còn `app_port + 1` viết như văn bản thuần sẽ không tự tính.
-3. **Kiểm tra YAML:** thử hai cách khai báo `app_path` ở phần 6; giải thích vì sao phải đặt dấu nháy cho giá trị mở đầu bằng `{{`.
-4. **Điều kiện:** viết một task chỉ chạy trên `environment=production`, dùng `when` mà không thêm `{{ ... }}`.
-5. **Dựng file:** sử dụng `inventory.yml`, `site.yml` và `templates/app.ini.j2` ở phần 8. So sánh file đầu ra của `web01` và `web02`, chỉ ra phần giữ nguyên và phần được nội suy.
-6. **Khối điều khiển:** bổ sung feature `tracing` vào `enabled_features` rồi dự đoán dòng mới mà vòng lặp `{% for %}` tạo ra.
-7. **Văn bản literal:** thêm một dòng đích cần giữ nguyên `{{ downstream_label }}`; dùng khối `raw` trong template và xác minh dấu vẫn xuất hiện.
-8. **Xử lý biến thiếu:** xóa `app_domain` ở một host trong bản sao inventory, ghi nhận loại lỗi rồi chọn cách xử lý phù hợp: bắt buộc có biến hoặc dùng `default('unknown.example.invalid')` cho môi trường thử nghiệm.
-9. **An toàn:** thảo luận vì sao không đưa token/Vault secrets vào `debug` và output `--diff` dù biểu thức Jinja2 có thể nội suy được chúng.
+1. **Literal vs. interpolation:** create two messages `"Host inventory_hostname"` and `"Host {{ inventory_hostname }}"`. Predict which string is replaced with the host name.
+2. **Reading expressions:** given `app_port: 8080`, explain why `{{ (app_port | int) + 1 }}` yields `8081`, whereas `app_port + 1` written as plain text is not evaluated.
+3. **YAML check:** test both declarations of `app_path` from Section 6; explain why values starting with `{{` must be quoted.
+4. **Conditionals:** write a task that runs only when `environment=production`, using `when` without adding `{{ ... }}`.
+5. **Rendering a file:** use `inventory.yml`, `site.yml`, and `templates/app.ini.j2` from Section 8. Compare the output files on `web01` and `web02`, pointing out what stays fixed and what is interpolated.
+6. **Control blocks:** add feature `tracing` to `enabled_features` and predict the new line produced by the `{% for %}` loop.
+7. **Literal text:** add a target line that must preserve `{{ downstream_label }}`; use a `raw` block in the template and verify the braces still appear.
+8. **Handling missing variables:** remove `app_domain` on one host in a copy of the inventory, note the error type, and choose an appropriate fix: require the variable or use `default('unknown.example.invalid')` for a test environment.
+9. **Safety:** discuss why tokens/Vault secrets must not be placed in `debug` or `--diff` output even though Jinja2 expressions can interpolate them.
 
-**Tiêu chí đạt:** bạn giải thích được sự khác nhau giữa văn bản mẫu và biểu thức, biết khi nào cần dấu `{{ ... }}`, đọc được `when` không có dấu nội suy, và tự tạo được file `.j2` có biến cùng điều kiện/vòng lặp mà không làm hỏng cú pháp YAML hoặc file đích.
+**Completion criteria:** you can explain the difference between template text and expressions, know when `{{ ... }}` is needed, read `when` without interpolation delimiters, and create a `.j2` file with variables plus conditionals/loops without breaking YAML or target file syntax.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Ansible — Templating (Jinja2)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating.html): môi trường render và cách dùng template trên control node.
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): tham chiếu biến và dấu nháy khi YAML bắt đầu bằng `{{ ... }}`.
-- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): điều kiện `when` là biểu thức Jinja2 trực tiếp.
-- [Ansible — FAQ: when to use Jinja2 braces](https://docs.ansible.com/projects/ansible/latest/reference_appendices/faq.html): trường cần dấu nội suy, trường không cần và lỗi lồng dấu.
-- [Ansible — ansible.builtin.template](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): file `.j2`, tùy chọn delimiters, whitespace và `validate`.
-- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): tag `!unsafe` cho dữ liệu cần giữ nguyên.
-- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): biểu thức, cú pháp `if`, `for`, `raw`, comments và whitespace.
+- [Ansible — Templating (Jinja2)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating.html): rendering environment and template usage on the control node.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable references and quoting when YAML starts with `{{ ... }}`.
+- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` conditionals as direct Jinja2 expressions.
+- [Ansible — FAQ: when to use Jinja2 braces](https://docs.ansible.com/projects/ansible/latest/reference_appendices/faq.html): fields requiring braces, fields that do not, and nesting errors.
+- [Ansible — ansible.builtin.template](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `.j2` files, delimiter options, whitespace, and `validate`.
+- [Ansible — Advanced playbook syntax](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_advanced_syntax.html): `!unsafe` tag for data that must remain literal.
+- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): expressions, `if`, `for`, `raw`, comments, and whitespace syntax.

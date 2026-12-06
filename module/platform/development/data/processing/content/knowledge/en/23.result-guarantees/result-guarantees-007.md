@@ -1,62 +1,62 @@
-# Phối hợp xác nhận đầu vào với ghi đầu ra
+# Coordinating Input Acknowledgment with Output Writes
 
-> **Bảo đảm kết quả · DATA_PROCESSING** — Trong pipeline xử lý dữ liệu, đọc được một bản ghi **không đồng nghĩa** đã xử lý xong bản ghi đó. Nếu consumer xác nhận đầu vào (*ACK/commit source progress*) trước khi kết quả được ghi bền vững, sự cố có thể làm **mất đóng góp**. Nếu ghi kết quả trước rồi ACK, sự cố giữa hai thao tác có thể khiến nguồn **phát lại** và sink **cộng hai lần**. Vì vậy bảo đảm kết quả đòi hỏi thiết kế nhất quán giữa **nguồn, xử lý, trạng thái và đầu ra**, chứ không chỉ một câu lệnh `save()` và một lệnh `ack()`. Bài thuộc module **DATA_PROCESSING**, nơi dữ liệu được chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp với Java Collections/Stream API, batch, streaming và xử lý phân tán. Trọng tâm là **phối hợp xác nhận đầu vào với ghi đầu ra**, bao gồm cơ chế bền vững, idempotency, inbox/outbox, transaction, checkpoint, retry, dữ liệu đến muộn và đối soát.
+> **Result Guarantees · DATA_PROCESSING** — In a data processing pipeline, reading a record **does not mean** processing for that record is complete. If a consumer acknowledges input (*ACK / commit source progress*) before outputs are durably persisted, failures can **lose contributions**. If outputs write first and ACKs follow, failures between those two steps can cause the source to **redeliver** and the sink to **double-count**. Result guarantees therefore demand consistent design across **sources, processing, state, and outputs**, rather than just a `save()` call followed by an `ack()`. This lesson belongs to the **DATA_PROCESSING** module, where data is normalized, filtered, transformed, joined, grouped, and aggregated with Java Collections/Stream API, batch, streaming, and distributed processing. The focus is **coordinating input acknowledgment with output writes**, including durability mechanisms, idempotency, inbox/outbox, transactions, checkpoints, retries, late data, and reconciliation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nhận bản ghi**, **xử lý**, **ghi kết quả bền vững**, **xác nhận nguồn** và **công bố kết quả cho người đọc**.
-2. Giải thích hai thứ tự thao tác dễ sai: **ACK trước khi ghi** và **ghi trước khi ACK nhưng không chống trùng**.
-3. Phân tích các cửa sổ sự cố: trước transaction, sau commit trước ACK, sau gửi outbox trước khi đánh dấu đã gửi, và khi coordinator/worker ngừng hoạt động.
-4. Mô tả **at-most-once**, **at-least-once**, **exactly-once effect** và giới hạn phạm vi các bảo đảm; không đồng nhất “không nhận hai lần” với “không tạo hiệu ứng hai lần”.
-5. Thiết kế khóa **idempotency** ở mức event và mutation; phân biệt **offset/position nguồn** với **eventId nghiệp vụ**.
-6. Áp dụng **transactional inbox/outbox** hoặc cơ chế commit/checkpoint của engine phù hợp để ACK mà vẫn bảo vệ output.
-7. Xử lý **invalid, filtered, unmatched, duplicate, retryable failures** theo chính sách mà không bỏ dữ liệu âm thầm.
-8. Viết ví dụ Java 17 mô phỏng một nguồn có partition/offset, giao dịch inbox/outbox, ACK, relay và sink idempotent, sau đó đối soát các nhánh lỗi.
-9. Liên hệ các bảo đảm này với batch, micro-batch, streaming, xử lý phân tán, event-time window, watermark, state và backpressure.
+1. Distinguish **receiving a record**, **processing**, **durably writing outputs**, **acknowledging the source**, and **publishing results to readers**.
+2. Explain two error-prone orderings: **ACK before write** and **write before ACK without duplicate protection**.
+3. Analyze failure windows: before transactions, post-commit pre-ACK, post-outbox send before marking sent, and coordinator/worker stops.
+4. Describe **at-most-once**, **at-least-once**, **exactly-once effects**, and scope limits of guarantees; avoid equating "never delivered twice" with "never applied twice."
+5. Design **idempotency** keys at event and mutation levels; distinguish **source offset/position** from **business eventId**.
+6. Apply **transactional inbox/outbox** or appropriate engine commit/checkpoint mechanisms so ACKs still protect outputs.
+7. Handle **invalid, filtered, unmatched, duplicate, and retryable failures** by policy without silently dropping data.
+8. Write a Java 17 simulation featuring a partitioned/offset source, inbox/outbox transactions, ACKs, a relay, and an idempotent sink, then reconcile all failure branches.
+9. Connect these guarantees to batch, micro-batch, streaming, distributed execution, event-time windows, watermarks, state, and backpressure.
 
-## 2. Đặt đúng tên cho từng mốc
+## 2. Name Every Milestone Accurately
 
-Xét một event thanh toán:
+Consider a payment event:
 
 ```text
 Source log P0:offset=17  E101  PAID 100000
         ↓
-[1] Consumer nhận (DELIVERED)
+[1] Consumer receives (DELIVERED)
         ↓
 [2] Parse / validate / dedup / filter / join / calculate
         ↓
-[3] Ghi durable inbox + outbox/state (COMMITTED)
+[3] Write durable inbox + outbox/state (COMMITTED)
         ↓
-[4] Xác nhận input (ACK / commit source position)
+[4] Acknowledge input (ACK / commit source position)
         ↓
-[5] Relay chuyển outbox tới sink (có thể retry)
+[5] Relay forwards outbox to sink (retryable)
         ↓
-[6] Sink áp dụng mutation duy nhất (APPLIED)
+[6] Sink applies single mutation (APPLIED)
         ↓
-[7] Đánh dấu outbox đã chuyển (DELIVERED_TO_SINK)
+[7] Mark outbox delivered (DELIVERED_TO_SINK)
         ↓
-[8] Người đọc thấy kết quả hiện hành (VISIBLE / PUBLISHED)
+[8] Readers observe current result (VISIBLE / PUBLISHED)
 ```
 
-**Các mốc không tương đương.** Sau bước [3], bản ghi đã được ghi bền vững vào inbox/outbox nhưng **chưa chắc đã có mặt trên dashboard**. Sau bước [4], nguồn có thể không phát lại bản ghi nữa; vì vậy hệ thống phải có cơ chế **tự phục hồi phần outbox chưa gửi**. Sau bước [6], relay có thể chưa kịp ghi dấu [7], nên lần gửi sau phải được sink nhận diện là **cùng mutation**.
+**Milestones are not equivalent.** After step [3], the record is durably persisted in inbox/outbox yet **not necessarily visible on dashboards**. After step [4], the source may stop redelivering; therefore the system must **self-recover unsent outbox entries**. After step [6], the relay may crash before marking step [7], so the next send must be recognized by the sink as **the same mutation**.
 
-| Mốc | Điều đã xảy ra | Điều *chưa* thể kết luận |
+| Milestone | What Happened | What **Cannot** Yet Be Concluded |
 |---|---|---|
-| `RECEIVED` | Consumer nhìn thấy thông điệp | Dữ liệu đã hợp lệ hoặc xử lý bền vững |
-| `PROCESSED_IN_MEMORY` | Phép biến đổi chạy xong trong RAM | Kết quả sẽ tồn tại sau crash |
-| `DB_COMMITTED` | Transaction inbox/outbox của ví dụ đã commit | Sink ngoài đã áp dụng và dashboard thấy |
-| `SOURCE_ACKED` | Progress nguồn được chấp nhận theo protocol | Mọi đầu ra ngoài transaction đã giao xong |
-| `OUTBOX_APPLIED` | Sink đã ghi mutation theo khóa idempotency | Relay đã biết và dọn thông điệp |
-| `OUTBOX_MARKED` | Hệ thống ghi nhận đã giao thành công | Kỳ nghiệp vụ đã chốt hoặc không có correction |
-| `BUSINESS_FINAL` | Kỳ đã thỏa điều kiện đối soát/phê duyệt | Không còn khả năng phát sinh bút toán điều chỉnh |
+| `RECEIVED` | Consumer observed the message | Data is valid or durably handled |
+| `PROCESSED_IN_MEMORY` | Transform ran in RAM | Results survive a crash |
+| `DB_COMMITTED` | Example inbox/outbox transaction committed | External sink applied and dashboard updated |
+| `SOURCE_ACKED` | Source progress accepted per protocol | All out-of-transaction outputs finished delivering |
+| `OUTBOX_APPLIED` | Sink persisted mutation by idempotency key | Relay knows and cleared the entry |
+| `OUTBOX_MARKED` | System recorded successful delivery | Business period closed or free of corrections |
+| `BUSINESS_FINAL` | Period passed reconciliation/approval criteria | No future adjusting entries can occur |
 
-### 2.1. ACK trong queue và commit offset trong log không giống nhau
+### 2.1. Queue ACKs and Log Offset Commits Differ
 
-Một queue kiểu message acknowledgment có thể xác nhận **từng thông điệp** theo protocol. Log phân vùng kiểu Kafka thường quản lý **vị trí đã xử lý** theo partition: committed offset thường biểu thị **vị trí tiếp theo sẽ đọc**. ACK riêng một bản ghi ở offset lớn **không đồng nghĩa** tất cả offset thấp hơn đã xử lý.
+Message-acknowledgment queues may confirm **individual messages** per protocol. Partitioned logs like Kafka typically track **processed positions** per partition: a committed offset usually means **the next position to read**. ACKing one record at a high offset **does not mean** all lower offsets finished processing.
 
-Ví dụ:
+Example:
 
 ```text
 Partition P0:
@@ -64,93 +64,93 @@ offset 0  COMMITTED
 offset 1  IN_PROGRESS
 offset 2  COMMITTED
 
-Vị trí liên tục có thể xác nhận an toàn:
+Safe contiguous position eligible to confirm:
 nextCommittedOffset = 1
-KHÔNG PHẢI 3
+NOT 3
 ```
 
-Nếu nhảy tới offset 3, sau restart event ở offset 1 có thể bị bỏ qua. Consumer chạy song song trong một partition cần **theo dõi các offset đã xử lý và chỉ tiến tới đoạn liên tục không có lỗ hổng**.
+Jumping to offset 3 can skip offset 1 after a restart. Consumers running concurrently inside one partition must **track completed offsets and advance only along a contiguous gap-free prefix**.
 
-### 2.2. ACK trước khi output hoàn thành có thể đúng khi nào?
+### 2.2. When Can ACK Before Final Output Completion Be Valid?
 
-ACK sau khi **inbox + outbox đã được commit bền vững** có thể đúng, dù sink cuối chưa có output: hệ thống đã nhận trách nhiệm chuyển outbox về sau. Ngược lại, ACK sau một tính toán còn nằm trong RAM thường **không đủ**.
+ACKing right after **inbox + outbox have durably committed** can be valid even before the final sink holds the output: the system has durably accepted responsibility for delivering the outbox later. Conversely, ACKing after in-RAM computation alone is generally **insufficient**.
 
-Đặt câu hỏi chính xác: **“Tại thời điểm ACK, dữ liệu hoặc ý định ghi đầu ra đã nằm ở đâu, có thể khôi phục và chứng minh được không?”**
+Ask precisely: **"At the moment of ACK, where is the data or output-write intent stored, and can it be recovered and proven?"**
 
-## 3. Hai thứ tự thực hiện và hai kiểu mất tính đúng
+## 3. Two Execution Orders and Two Ways to Lose Correctness
 
-### 3.1. ACK trước khi ghi kết quả: nguy cơ mất
+### 3.1. ACK Before Writing Results: Risk of Loss
 
 ```text
 read E01
-ACK offset E01       ← nguồn tiến lên
+ACK offset E01       ← source advances
 crash
-ghi DB chưa xảy ra
+DB write never happened
 
-Sau restart: E01 có thể không được phát lại.
-Doanh thu thiếu 100000.
+After restart: E01 may not be redelivered.
+Revenue is short 100000.
 ```
 
-Đây là kiểu lỗi *lost effect*. Không phải cứ có retry là cứu được; khi nguồn đã xác nhận E01 và retention không còn dữ liệu, hệ thống có thể **không có đầu vào để chạy lại**.
+This is a *lost effect* failure. Retries alone cannot rescue it; once the source acknowledges E01 and retention expires, the system may **have no input left to rerun**.
 
-### 3.2. Ghi trước ACK, không chống trùng: nguy cơ nhân kết quả
+### 3.2. Write Before ACK Without Duplicate Guard: Risk of Multiplying Results
 
 ```text
 read E01
 UPDATE revenue = revenue + 100000   ← database commit
-crash trước ACK
-source phát lại E01
-UPDATE revenue = revenue + 100000   ← cộng lần nữa
+crash before ACK
+source redelivers E01
+UPDATE revenue = revenue + 100000   ← added again
 
-Doanh thu sai +200000 thay vì +100000.
+Revenue is wrong: +200000 instead of +100000.
 ```
 
-Đây là kiểu lỗi *duplicate effect*. Thứ tự “ghi rồi ACK” là hướng cần thiết cho nhiều mô hình at-least-once, nhưng **không đủ** nếu thao tác ghi không idempotent.
+This is a *duplicate effect* failure. "Write then ACK" is the right direction for many at-least-once designs, yet **insufficient** when writes are not idempotent.
 
-### 3.3. Một bảng sự cố tối thiểu
+### 3.3. Minimal Failure Matrix
 
-| Sự cố | Source có thể phát lại? | Output có thể đã ghi? | Bảo vệ cần có |
+| Failure | Can Source Redeliver? | Could Output Already Be Written? | Protection Needed |
 |---|---|---|---|
-| Crash trước commit | Có, nếu chưa ACK | Chưa ghi bền vững trong transaction đó | Retry cùng nguồn/phạm vi |
-| Commit thành công, crash trước ACK | Có | **Có** | Inbox/idempotency, không ghi lần hai |
-| ACK thành công, crash trước khi relay outbox | Nguồn có thể không phát lại | Chưa chắc sink ngoài có output | Outbox bền vững và worker relay phục hồi |
-| Sink nhận mutation, relay crash trước mark delivered | Relay có thể gửi lại | **Có** | Sink idempotent theo mutationId |
-| Sink ghi lỗi không rõ đã commit | Có thể retry | Không biết | Tra idempotency key hoặc outcome trước khi cộng |
-| Worker cũ trở lại sau failover | Có thể tiếp tục gửi | Có thể ghi đè state mới | Fencing token, conditional write, version |
-| Đầu ra đã công bố, event lịch sử bị sửa | Không nhất thiết liên quan retry | Kết quả cũ có thể cần sửa | Version/retraction/correction generation |
+| Crash before commit | Yes, if un-ACKed | Not durably inside that transaction | Retry same source/scope |
+| Commit succeeded, crash before ACK | Yes | **Yes** | Inbox/idempotency; never write twice |
+| ACK succeeded, crash before outbox relay | Source may not redeliver | External sink may lack output | Durable outbox + recovering relay worker |
+| Sink applied mutation, relay crashes before mark delivered | Relay may resend | **Yes** | Sink idempotent by mutationId |
+| Sink write errored with unknown commit status | May retry | Unknown | Query idempotency key or outcome before adding |
+| Old worker returns after failover | May keep sending | May overwrite newer state | Fencing tokens, conditional writes, versions |
+| Output published, historical event amended | Not necessarily retry-related | Old result may need updating | Versions/retractions/correction generations |
 
-Bảng trên không thay thế semantics của từng broker hay database. Mỗi bước phải dựa vào **cam kết cụ thể của hạ tầng** và phạm vi transaction mà chúng thật sự hỗ trợ.
+This table does not replace the semantics of specific brokers or databases. Every step must rely on **the infrastructure's actual guarantees** and the transaction scope it truly supports.
 
-## 4. Các mức bảo đảm: áp dụng cho *điều gì*?
+## 4. Guarantee Levels: Applied to *What*?
 
-| Thuật ngữ | Ý nghĩa thường dùng | Điều cần nêu rõ |
+| Term | Common Meaning | What Must Be Stated |
 |---|---|---|
-| **At-most-once** | Một thông điệp có thể bị mất tác động khi lỗi, không chủ động xử lý lại trong phạm vi đã chọn | Mất ở bước nào? |
-| **At-least-once delivery/processing** | Có cơ chế phát lại để tránh bỏ mất, nhưng cùng message/event có thể được xử lý nhiều lần | Dedup/idempotency tại đâu? |
-| **Exactly-once processing/effect** | Kết quả logic được áp dụng đúng một lần trong phạm vi bảo đảm | Nguồn, state, sink nào cùng tham gia? |
-| **Effectively-once** | Delivery có thể lặp, nhưng tác động nghiệp vụ là một nhờ idempotency/reconciliation | Khóa, TTL, transaction, định nghĩa “một” |
+| **At-most-once** | A message's effect may be lost on failure; no proactive replay in chosen scope | Lost at which step? |
+| **At-least-once delivery/processing** | Replay prevents drops, yet the same message/event may process repeatedly | Where is dedup/idempotency enforced? |
+| **Exactly-once processing/effect** | Logical results apply once within the guaranteed scope | Which sources, state, and sinks participate? |
+| **Effectively-once** | Deliveries may repeat, while business effects occur once via idempotency/reconciliation | Keys, TTLs, transactions, definition of "once" |
 
-**Không hứa exactly-once toàn hệ thống nếu source, state và sink ngoài không cùng có giao thức nhất quán.** Một engine có exactly-once cho state và topic nội bộ không tự khiến HTTP gửi email, gọi API thanh toán hoặc database bên ngoài chỉ bị tác động một lần.
+**Never promise system-wide exactly-once if source, state, and external sinks do not share a consistent protocol.** An engine offering exactly-once across internal state and topics does not automatically make outbound emails, payment API calls, or external databases execute once.
 
-Một câu phát biểu đủ điều kiện thường có dạng:
+A properly scoped statement looks like:
 
-> “Nguồn có thể redeliver theo at-least-once; với eventId duy nhất và unique constraint trong cùng transaction, dữ liệu report chỉ có một đóng góp cho mỗi event trong phạm vi lưu inbox. Relay có thể gửi lặp; sink có unique mutationId và cập nhật aggregate nguyên tử, nên một mutation chỉ được áp dụng một lần.”
+> "The source may redeliver at-least-once; using unique eventIds and unique constraints in one transaction, report staging holds one contribution per event within inbox retention. The relay may resend; the sink enforces unique mutationIds and atomic aggregate updates, so each mutation applies once."
 
-Câu này nói rõ **phạm vi**, thay vì dùng khẩu hiệu “xử lý đúng một lần”.
+This states **exact scope** instead of using "processed exactly once" as a slogan.
 
-### 4.1. Transport duplication khác business duplication
+### 4.1. Transport Duplication Differs from Business Duplication
 
-- Cùng **source partition + offset** được đọc lại sau crash: redelivery của cùng vị trí nguồn.
-- Hai source positions khác nhau cùng **eventId**: có thể là producer gửi lặp cùng event logic.
-- Hai eventId khác nhau cùng **orderId/version**: có thể là trùng nghiệp vụ, cần hợp đồng business key.
-- `OrderPaid` và `RefundIssued` cùng `orderId`: thường là hai bút toán hợp lệ, **không** xóa theo `distinct(orderId)`.
-- Hai bản snapshot `O101/v1` và `O101/v2`: cần logic chọn version thắng và rút đóng góp cũ nếu KPI là trạng thái hiện hành.
+- Re-reading the same **source partition + offset** after a crash: redelivery of the same source position.
+- Two different source positions sharing **eventId**: producer likely emitted the same logical event twice.
+- Two different eventIds sharing **orderId/version**: possible business duplication requiring a business-key contract.
+- `OrderPaid` and `RefundIssued` sharing `orderId`: usually two valid ledger entries—**never** drop via `distinct(orderId)`.
+- Two snapshots `O101/v1` and `O101/v2`: need version selection and retracting old contributions when KPIs track current state.
 
-**ACK theo offset không thay thế dedup theo eventId, và dedup theo eventId không thay thế logic business version.**
+**Offset ACKs do not replace eventId dedup, and eventId dedup does not replace business version logic.**
 
-## 5. Thiết kế khóa để xác nhận và ghi đúng
+## 5. Designing Keys to Acknowledge and Write Accurately
 
-Một event nguồn có thể mang:
+A source event may carry:
 
 ```json
 {
@@ -166,99 +166,99 @@ Một event nguồn có thể mang:
 }
 ```
 
-Các khóa phục vụ việc khác nhau:
+Different keys serve different duties:
 
-| Khóa | Ví dụ | Ý nghĩa |
+| Key | Example | Meaning |
 |---|---|---|
-| **Source position** | `(topic,P0,17)` | Tiến độ đọc/khôi phục |
-| **Event identity** | `(order-service,E101)` | Cùng event logic dù nguồn gửi lại |
-| **Business state** | `(orderId,orderVersion)` | Kiểm soát thứ tự cập nhật thực thể |
-| **Mutation identity** | `contribution:order-service:E101` | Gửi output nhiều lần nhưng áp dụng một lần |
-| **Aggregate key** | `(metric,windowStart,region)` | Nơi cộng đóng góp |
-| **Output result version** | `v5` trên một aggregate key | Chọn bản kết quả hiện hành, tránh ghi đè cũ |
-| **Run/generation** | `G17/S42` | Phân biệt lần tái tính, snapshot và hợp đồng |
+| **Source position** | `(topic,P0,17)` | Read/recovery progress |
+| **Event identity** | `(order-service,E101)` | Same logical event even if re-emitted by source |
+| **Business state** | `(orderId,orderVersion)` | Enforces entity update ordering |
+| **Mutation identity** | `contribution:order-service:E101` | Send output repeatedly yet apply once |
+| **Aggregate key** | `(metric,windowStart,region)` | Target bucket for adding contributions |
+| **Output result version** | `v5` on an aggregate key | Selects active result, stops stale overwrites |
+| **Run/generation** | `G17/S42` | Separates recomputations, snapshots, and contracts |
 
-**Yêu cầu:** idempotency key phải **ổn định qua retry**. Nếu mỗi retry sinh một UUID mới cho cùng thao tác, sink không thể biết hai mutation giống nhau. Ngược lại, cùng key mà payload khác phải được phát hiện là **xung đột**, không được âm thầm “coi là duplicate bình thường”.
+**Requirement:** idempotency keys must stay **stable across retries**. If every retry generates a fresh UUID for the same operation, the sink cannot tell two mutations apart. Conversely, matching keys with differing payloads must raise a **conflict**, never be silently "ignored as a normal duplicate."
 
-### 5.1. Khóa phải có namespace
+### 5.1. Keys Need Namespaces
 
-Nếu hai nguồn cùng phát `eventId=E101`, chỉ lưu `E101` có thể loại nhầm một sự kiện hợp lệ. Thường dùng `(sourceSystem,eventId)`, hoặc định danh toàn cục được nguồn bảo đảm.
+If two sources both emit `eventId=E101`, storing bare `E101` wrongly drops a valid event. Use `(sourceSystem,eventId)` or a source-guaranteed globally unique ID.
 
-Nếu event thiếu ID, có thể ghi bản lỗi theo **source position** để không bị kẹt vĩnh viễn; nhưng không được tự suy rằng source position là ID nghiệp vụ ổn định khi producer xuất lại cùng event ở vị trí khác.
+If an event lacks an ID, record the error by **source position** so processing doesn't stall forever; never assume source position is a stable business ID if producers re-emit the event elsewhere.
 
-### 5.2. Retention của idempotency
+### 5.2. Idempotency Retention
 
-Nếu inbox chỉ lưu ID bảy ngày nhưng nguồn có thể replay ba mươi ngày, một event cũ sẽ có nguy cơ bị tính như mới sau khi ID hết hạn.
+If the inbox keeps IDs for seven days while the source can replay thirty days, an old event risks being counted as new after ID expiry.
 
-Do đó cần định nghĩa:
+Define:
 
-- Thời gian replay/retention của nguồn.
-- Thời gian lưu inbox/unique constraints.
-- Khả năng chạy backfill theo generation.
-- Cách phân biệt duplicate ở phiên bản business mới.
-- Quy trình phục hồi khi duplicate xuất hiện ngoài phạm vi retention.
+- Source replay/retention duration.
+- Inbox/unique constraint retention duration.
+- Generation-scoped backfill capabilities.
+- How duplicates are handled under newer business versions.
+- Recovery procedures when duplicates arrive outside retention.
 
-Dọn ID là một quyết định ảnh hưởng **tính đúng**, không chỉ một tối ưu về dung lượng.
+Purging IDs affects **correctness**, not merely storage size.
 
-## 6. Mô hình transactional inbox/outbox
+## 6. Transactional Inbox/Outbox Model
 
-Một giải pháp thực dụng khi consumer ghi vào **một database có transaction** rồi phải chuyển kết quả tới **sink khác** là mô hình **inbox + outbox**.
+A practical solution when consumers write to **a transactional database** and then forward outputs to **another sink** is **inbox + outbox**.
 
 ```mermaid
 flowchart LR
     S["Broker / source<br/>at-least-once"] --> C["Consumer<br/>validate + dedup"]
-    C --> T["Một DB transaction<br/>inbox + outbox/quarantine"]
-    T -->|COMMIT thành công| A["ACK source / offset"]
-    T -->|Lỗi| N["Không ACK<br/>retry/defer"]
-    T --> O["Outbox durable"]
-    O --> R["Relay có thể retry"]
-    R --> K["Sink idempotent<br/>mutationId UNIQUE"]
-    K --> D["Đánh dấu outbox delivered"]
+    C --> T["Single DB transaction<br/>inbox + outbox/quarantine"]
+    T -->|COMMIT succeeded| A["ACK source / offset"]
+    T -->|Error| N["No ACK<br/>retry/defer"]
+    T --> O["Durable outbox"]
+    O --> R["Retryable relay"]
+    R --> K["Idempotent sink<br/>UNIQUE mutationId"]
+    K --> D["Mark outbox delivered"]
     K --> M["Materialized report"]
 ```
 
-### 6.1. Giao dịch số 1: consumer nhận trách nhiệm
+### 6.1. Transaction 1: Consumer Accepts Responsibility
 
-Trong **một transaction trên cùng database**, xử lý hợp lệ có thể:
+Inside **one transaction on the same database**, valid handling can:
 
-1. Kiểm tra/chèn `inbox(sourceSystem,eventId,payloadFingerprint,decision)` với khóa duy nhất.
-2. Nếu event mới và đóng góp hợp lệ, ghi `outbox(mutationId,groupKey,amount,...)`.
-3. Nếu invalid hoặc unmatched vĩnh viễn theo hợp đồng, ghi trạng thái **rejected/quarantine có lý do**.
-4. Commit transaction.
-5. **Chỉ sau commit thành công**, ACK nguồn hoặc cho phép tiến offset liên tục.
+1. Check/insert `inbox(sourceSystem,eventId,payloadFingerprint,decision)` under a unique key.
+2. If the event is new and contributes validly, write `outbox(mutationId,groupKey,amount,...)`.
+3. If permanently invalid or unmatched per contract, persist **rejected/quarantined state with reason**.
+4. Commit the transaction.
+5. **Only after commit succeeds**, ACK the source or advance contiguous offsets.
 
-Nếu event đã có trong inbox với **cùng fingerprint**, transaction không tạo outbox mới; vẫn có thể ACK **vị trí nguồn mới** vì sự kiện logic đã được xử lý bền vững. Nếu fingerprint khác, báo **CONFLICT** và không tiếp tục ACK như một duplicate lành tính cho tới khi có chính sách xử lý.
+If the event already exists in the inbox with **the same fingerprint**, the transaction creates no new outbox row; it can still ACK **the new source position** because the logical event is already durably handled. If fingerprints differ, raise **CONFLICT** and do not ACK as a benign duplicate until resolved by policy.
 
-### 6.2. Giao dịch số 2: relay chuyển outbox
+### 6.2. Transaction 2: Relay Forwards the Outbox
 
-Relay đọc các mục `PENDING`, gọi sink với **mutationId ổn định**, chờ sink xác nhận rồi đánh dấu `DELIVERED` trong database nguồn. Vì sink và outbox thường không cùng một transaction, sẽ có cửa sổ:
+The relay reads `PENDING` entries, calls the sink with a **stable mutationId**, waits for sink confirmation, and marks `DELIVERED` in the origin database. Since sink and outbox do not share a transaction, a window opens:
 
 ```text
-sink áp dụng mutation thành công
-relay crash
-outbox chưa được đánh dấu delivered
-relay restart, gửi lại cùng mutationId
+sink applies mutation successfully
+relay crashes
+outbox not yet marked delivered
+relay restarts, resends same mutationId
 ```
 
-Giải pháp là **sink tự chống lặp bằng mutationId**; không dựa vào việc relay “chắc chắn chỉ gửi một lần”.
+The fix is **making the sink deduplicate by mutationId**, rather than assuming the relay "only sends once."
 
-### 6.3. ACK ngay sau outbox commit không có nghĩa output đã hiển thị
+### 6.3. ACK Right After Outbox Commit Does Not Mean Output Is Visible
 
-Outbox là **cam kết bền vững sẽ giao**. Nếu relay chậm hoặc bị lỗi, source có thể đã ACK nhưng dashboard chưa có bản ghi.
+Outbox means a **durable commitment to deliver**. If the relay lags or errors, the source may already be ACKed while dashboards still lack the record.
 
-Phải có metric:
+Monitor:
 
-- `outbox_pending_count`, độ tuổi mục pending.
+- `outbox_pending_count` and age of pending items.
 - `relay_attempts_total`, `relay_failures_total`.
 - `sink_applied_count`, `sink_duplicate_mutations_total`.
-- Độ trễ từ **source event → inbox commit → sink apply → publish**.
-- Cảnh báo khi outbox tăng liên tục hoặc bị kẹt do sink.
+- Latency from **source event → inbox commit → sink apply → publish**.
+- Alerts when outboxes grow continuously or stall on sink errors.
 
-Nếu sản phẩm yêu cầu ACK chỉ sau khi **sink cuối thực sự áp dụng**, hãy dùng giao thức phù hợp với yêu cầu đó, không đánh đồng transactional outbox với một transaction xuyên mọi hệ thống.
+If the product demands ACKs only after **the final sink actually applied**, use a protocol matching that requirement instead of equating a transactional outbox with a cross-system transaction.
 
-## 7. SQL minh họa: input inbox, output intent và ACK
+## 7. Illustrative SQL: Input Inbox, Output Intent, and ACK
 
-Ví dụ khái niệm với PostgreSQL:
+Conceptual PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_event (
@@ -282,30 +282,30 @@ CREATE TABLE contribution_outbox (
 );
 ```
 
-Phác thảo transaction ở consumer:
+Consumer transaction outline:
 
 ```text
 BEGIN;
     INSERT processed_event(source,event_id,payload_hash,outcome,reason)
     ... ON CONFLICT DO NOTHING;
 
-    Nếu insert thành công và event INCLUDED:
+    If insert succeeded and event is INCLUDED:
         INSERT contribution_outbox(mutation_id,source,event_id,...)
-        -- cùng transaction, mutation_id ổn định
+        -- same transaction, stable mutation_id
 
-    Nếu insert bị conflict:
-        SELECT payload_hash/outcome của bản đã có
-        Nếu khác payload → báo CONFLICT, không coi là duplicate
+    If insert conflicted:
+        SELECT payload_hash/outcome of existing row
+        If payload differs → raise CONFLICT, do not treat as duplicate
 
 COMMIT;
-ACK source position nếu COMMIT xác nhận thành công.
+ACK source position if COMMIT confirmed successful.
 ```
 
-Các thao tác đọc/check conflict và ghi outbox cần được thực hiện đúng tính cô lập và ràng buộc unique. Nếu xảy ra lỗi commit **không rõ đã thành công hay chưa**, consumer nên kiểm tra theo idempotency key trước khi quyết định; **không ACK dựa trên giả định**.
+Conflict checks and outbox writes must execute with proper isolation and unique constraints. If a commit error leaves **commit status unknown**, the consumer should inspect by idempotency key before deciding; **never ACK based on assumptions**.
 
-### 7.1. Sink áp dụng mutation nguyên tử
+### 7.1. Sink Applies Mutations Atomically
 
-Một sink dùng database có thể thực hiện **một transaction duy nhất**:
+A database-backed sink can run **a single transaction**:
 
 ```text
 BEGIN;
@@ -313,44 +313,44 @@ BEGIN;
     VALUES (:mutation_id)
     ON CONFLICT DO NOTHING;
 
-    CHỈ KHI chèn mới thành công:
+    ONLY IF newly inserted:
         UPSERT aggregate(metric, window_start, region):
             count = count + 1
             sum_vnd = sum_vnd + :amount
 COMMIT;
 ```
 
-Nếu `applied_mutation` được chèn nhưng `SUM` chưa cập nhật, transaction **phải rollback cả hai**. Nếu hai thao tác được commit riêng, crash ở giữa vẫn có thể mất hoặc cộng trùng đóng góp. Mã Java bên dưới mô phỏng tính nguyên tử bằng **thay thế một đối tượng state duy nhất trong bộ nhớ**, không thay cho transaction DB thật.
+If `applied_mutation` inserts while `SUM` fails to update, the transaction **must roll back both**. Committing them separately leaves a crash gap that loses or double-counts contributions. The Java code below simulates atomicity by **swapping a single state object in memory**, which does not substitute for real DB transactions.
 
-### 7.2. Bản ghi bị từ chối cũng phải có điểm bền vững
+### 7.2. Rejected Records Also Need Durable Recording
 
-- **Invalid:** payload sai định dạng, amount không hợp lệ → ghi lý do/quarantine rồi ACK theo hợp đồng; retry vô hạn không tự sửa dữ liệu xác định.
-- **Filtered:** bản hợp lệ nhưng không thuộc KPI, ví dụ `CANCELLED` → ghi outcome rồi ACK.
-- **Unmatched:** thiếu khách tham chiếu. Có thể là **lỗi tạm thời** do bảng tham chiếu chậm cập nhật, khi ấy nên defer/retry; hoặc là **lỗi vĩnh viễn** theo snapshot đã chốt, khi ấy quarantine rồi ACK.
-- **Duplicate:** cùng eventId, cùng fingerprint → không tạo output, ACK source position.
-- **Conflict:** cùng eventId, fingerprint khác → cách ly/điều tra; không tùy tiện giữ “bản đến cuối”.
+- **Invalid:** malformed payload, bad amount → persist reason/quarantine then ACK per contract; infinite retries won't fix deterministic bad data.
+- **Filtered:** valid record outside KPI scope, e.g., `CANCELLED` → persist outcome then ACK.
+- **Unmatched:** missing customer reference. May be **transient** if reference tables lag (defer/retry), or **permanent** under a frozen snapshot (quarantine then ACK).
+- **Duplicate:** same eventId, same fingerprint → emit no output, ACK source position.
+- **Conflict:** same eventId, differing fingerprint → isolate/investigate; never arbitrarily keep "last arrived."
 
-**Không ACK một lỗi hạ tầng chưa được ghi bền vững chỉ bằng cách trả `null` từ `catch`.**
+**Never ACK an unpersisted infrastructure failure just by returning `null` from a `catch` block.**
 
-## 8. Java 17: mô phỏng ACK, inbox/outbox và ba cửa sổ lỗi
+## 8. Java 17: Simulating ACK, Inbox/Outbox, and Three Failure Windows
 
-Chương trình Java 17 sau là **một mô phỏng xác định trong một JVM**, dùng `record`, `Map`, `Set`, `BigDecimal`, Java Streams và phép gom nhóm. Không có broker, transaction database hay network thực. Mục tiêu là làm rõ **quyết định tại từng mốc** và xây phép đối soát có thể đọc được.
+The Java 17 program below is **a deterministic single-JVM simulation** using `record`, `Map`, `Set`, `BigDecimal`, Java Streams, and grouping. There is no real broker, database transaction, or network. The goal is illustrating **decisions at every milestone** and building clear reconciliation checks.
 
-### 8.1. Hợp đồng dữ liệu
+### 8.1. Data Contract
 
-- Nguồn có **hai partition** P0 và P1, mỗi partition có offset bắt đầu từ 0; tổng cộng **11 source positions duy nhất**.
-- Có **10 eventId logic** E01 đến E10. E02 xuất hiện ở **P0:1 và P1:4**, tức producer/source gửi cùng event ở hai vị trí.
-- Event E07 tại P1:0 được database commit nhưng consumer crash **trước ACK**; nguồn phát lại và inbox phát hiện duplicate.
-- E02 tại P0:1 lần đầu lỗi **trước DB commit**; không ACK, retry rồi commit một lần.
-- Khi relay gửi mutation E01, sink đã áp dụng nhưng relay crash **trước khi đánh dấu outbox delivered**; retry mutation E01 được sink loại khỏi lần cộng thứ hai.
-- E03 có trạng thái `CANCELLED` → FILTERED; E04 có khách C99 không trong snapshot → UNMATCHED; E05 có amount `"bad"` → INVALID.
-- Các event còn lại là `PAID`, amount VND nguyên dương. Khu vực tham chiếu: `C01 → Bắc`, `C02 → Nam`.
-- Tổng hợp theo **cửa sổ event time 5 phút UTC**: `[09:00,09:05)`, `[09:05,09:10)`. Đây là lát cắt hữu hạn; demo không có watermark, late policy hay cập nhật business version.
-- Chỉ mutation thực sự được sink áp dụng mới xuất hiện trong báo cáo hiện hành.
+- Source has **two partitions** P0 and P1, offsets starting at 0; **11 unique source positions** total.
+- There are **10 logical eventIds** E01–E10. E02 appears at both **P0:1 and P1:4**, representing the producer/source emitting the same event at two positions.
+- Event E07 at P1:0 commits to the database while the consumer crashes **before ACK**; source replays and the inbox catches the duplicate.
+- E02 at P0:1 fails on its first try **before DB commit**; no ACK, retries, then commits once.
+- When the relay sends E01's mutation, the sink applies it yet the relay crashes **before marking the outbox delivered**; retrying E01 is suppressed from double-adding at the sink.
+- E03 has status `CANCELLED` → FILTERED; E04 has customer C99 missing from snapshot → UNMATCHED; E05 has amount `"bad"` → INVALID.
+- Remaining events are `PAID` with positive integer VND. Reference regions: `C01 → Bắc`, `C02 → Nam`.
+- Aggregated into **5-minute UTC event-time windows**: `[09:00,09:05)`, `[09:05,09:10)`. This is a finite slice; the demo omits watermarks, late policies, and business version updates.
+- Only mutations actually applied by the sink appear in the live report.
 
-### 8.2. Bảng nguồn
+### 8.2. Source Table
 
-| Position | Event | Khách | Trạng thái | Amount (VND) | Event time | Outcome mới |
+| Position | Event | Customer | Status | Amount (VND) | Event Time | New Outcome |
 |---|---|---|---|---:|---|---|
 | P0:0 | E01 | C01 | PAID | 100000 | 09:00:10 | INCLUDED / Bắc 09:00 |
 | P0:1 | E02 | C02 | PAID | 80000 | 09:01:20 | INCLUDED / Nam 09:00 |
@@ -362,11 +362,11 @@ Chương trình Java 17 sau là **một mô phỏng xác định trong một JVM
 | P1:1 | E08 | C02 | PAID | 40000 | 09:07:30 | INCLUDED / Nam 09:05 |
 | P1:2 | E09 | C01 | PAID | 30000 | 09:08:00 | INCLUDED / Bắc 09:05 |
 | P1:3 | E10 | C02 | PAID | 60000 | 09:04:50 | INCLUDED / Nam 09:00 |
-| P1:4 | E02 | C02 | PAID | 80000 | 09:01:20 | DUPLICATE của P0:1 |
+| P1:4 | E02 | C02 | PAID | 80000 | 09:01:20 | DUPLICATE of P0:1 |
 
-**Kỳ vọng:** 11 vị trí nguồn, 13 lần deliver do hai lần thử lại, **10 bản inbox duy nhất**, trong đó **7 INCLUDED, 1 FILTERED, 1 INVALID, 1 UNMATCHED**; có 7 outbox mutation và 7 lần áp dụng thực sự ở sink, tổng **430.000 VND**.
+**Expectation:** 11 source positions, 13 deliveries due to two retries, **10 unique inbox rows** (**7 INCLUDED, 1 FILTERED, 1 INVALID, 1 UNMATCHED**); 7 outbox mutations and 7 actual sink applications totaling **430,000 VND**.
 
-### 8.3. Chương trình Java 17 độc lập
+### 8.3. Self-Contained Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -441,7 +441,7 @@ public class InputAckOutputCommitDemo {
         try {
             return OffsetDateTime.parse(t).toInstant().toString();
         } catch (DateTimeParseException ex) {
-            // Invalid time vẫn giữ dạng chuẩn hóa để so conflict.
+            // Invalid time stays in normalized text for conflict checks.
             return t;
         }
     }
@@ -457,11 +457,11 @@ public class InputAckOutputCommitDemo {
 
     static String inboxKey(SourceRecord raw) {
         String eventId = upper(raw.eventId());
-        // Demo một nguồn. Production phải thêm sourceSystem.
+        // Single-source demo. Production must prepend sourceSystem.
         if (!eventId.isBlank()) {
             return "EVT:" + eventId;
         }
-        // Không có eventId: lưu invalid theo source position.
+        // Missing eventId: record invalid by source position.
         return "POS:" + raw.partition() + ":" + raw.offset();
     }
 
@@ -523,8 +523,8 @@ public class InputAckOutputCommitDemo {
     }
 
     static final class Database {
-        // Copy-on-write thay một state object trong một JVM.
-        // KHÔNG phải transaction qua nhiều process/database.
+        // Copy-on-write swaps a single state object in one JVM.
+        // NOT a transaction across multiple processes/databases.
         private DbState state = new DbState(
             Map.of(), Map.of(), Set.of());
 
@@ -554,7 +554,7 @@ public class InputAckOutputCommitDemo {
                 new InboxRow(
                     payload, decision.kind(), decision.reason()));
             if (decision.kind() == Kind.INCLUDED) {
-                // ID ổn định kể cả khi relay gửi lại.
+                // Stable ID even if the relay retries.
                 newOutbox.put(
                     key, new OutboxEntry(
                         key, decision.group(), decision.amount()));
@@ -565,7 +565,7 @@ public class InputAckOutputCommitDemo {
                     "BEFORE_DB_COMMIT");
             }
 
-            // Mô phỏng commit nguyên tử inbox + outbox.
+            // Simulate atomic commit of inbox + outbox.
             state = new DbState(
                 Map.copyOf(newInbox),
                 Map.copyOf(newOutbox),
@@ -621,8 +621,8 @@ public class InputAckOutputCommitDemo {
     }
 
     static final class SourceCursor {
-        // Offset đã ACK có thể có lỗ hổng.
-        // Chỉ commit được prefix liên tục bắt đầu từ 0.
+        // ACKed offsets may have gaps.
+        // Only the contiguous prefix starting at 0 can commit.
         private final Map<String, Long> next =
             new TreeMap<>();
         private final Map<String, Set<Long>> ackedAhead =
@@ -632,7 +632,7 @@ public class InputAckOutputCommitDemo {
             String p = raw.partition();
             long cursor = next.getOrDefault(p, 0L);
             if (raw.offset() < cursor) {
-                return; // ACK lặp ở vị trí đã qua.
+                return; // Repeated ACK for an already-passed position.
             }
             Set<Long> pending = ackedAhead.computeIfAbsent(
                 p, ignored -> new HashSet<>());
@@ -676,7 +676,7 @@ public class InputAckOutputCommitDemo {
                     System.out.printf(
                         "FAIL_AFTER_COMMIT_BEFORE_ACK %s:%d%n",
                         raw.partition(), raw.offset());
-                    return; // Không ACK: nguồn sẽ phát lại.
+                    return; // No ACK: source will redeliver.
                 }
 
                 source.ack(raw);
@@ -686,7 +686,7 @@ public class InputAckOutputCommitDemo {
                 System.out.printf(
                     "FAIL_BEFORE_COMMIT %s:%d%n",
                     raw.partition(), raw.offset());
-                // Không ACK, DB không ghi gì từ lần thử này.
+                // No ACK; DB wrote nothing from this attempt.
             }
         }
     }
@@ -714,8 +714,8 @@ public class InputAckOutputCommitDemo {
                 new Totals(1L, entry.amount()),
                 Totals::merge);
 
-            // Mô phỏng unique mutation + aggregate trong
-            // một atomic transaction ở sink.
+            // Simulates unique mutation + aggregate in
+            // an atomic transaction at the sink.
             state = new SinkState(
                 Set.copyOf(applied), Map.copyOf(report));
         }
@@ -766,7 +766,7 @@ public class InputAckOutputCommitDemo {
         String customer, String status, String amount,
         String time
     ) {
-        // Dữ liệu mẫu có eventId dạng E01, E02, ...
+        // Sample data uses eventIds like E01, E02, ...
         return new SourceRecord(
             partition, offset, id,
             "O" + id.substring(1),
@@ -798,33 +798,33 @@ public class InputAckOutputCommitDemo {
             row("P1", 3, "E10", "C02", "PAID", "60000",
                 "2026-11-01T09:04:50Z"),
             row("P1", 4, "E02", "C02", "PAID", "80000",
-                "2026-11-01T09:01:20Z")  // eventId trùng P0:1
+                "2026-11-01T09:01:20Z")  // eventId matches P0:1
         );
 
         Database db = new Database();
         SourceCursor source = new SourceCursor();
         Consumer c = new Consumer(db, source);
 
-        // P0:2 xong nhưng P0:1 còn trống.
+        // P0:2 finishes while P0:1 is still missing.
         c.deliver(p0.get(0), Fault.NONE);
         c.deliver(p0.get(2), Fault.NONE);
         System.out.println(
             "ACK_GAP P0 nextOffset=" + source.nextOffset("P0"));
 
-        // P0:1 lỗi TRƯỚC khi DB commit; retry đúng event.
+        // P0:1 fails BEFORE DB commit; retry the same event.
         c.deliver(p0.get(1), Fault.BEFORE_DB_COMMIT);
         c.deliver(p0.get(1), Fault.NONE);
         for (int i = 3; i < p0.size(); i++) {
             c.deliver(p0.get(i), Fault.NONE);
         }
 
-        // P1:0 DB commit nhưng crash trước ACK.
-        // Retry thấy inbox có E07, không tạo outbox lần hai.
+        // P1:0 commits to DB yet crashes before ACK.
+        // Retry finds E07 in inbox, avoids creating second outbox.
         c.deliver(
             p1.get(0), Fault.AFTER_DB_COMMIT_BEFORE_ACK);
         c.deliver(p1.get(0), Fault.NONE);
 
-        // Ack offset 2 trước 1: con trỏ phải đứng ở 1.
+        // Ack offset 2 before 1: cursor must stay at 1.
         c.deliver(p1.get(2), Fault.NONE);
         System.out.println(
             "ACK_GAP P1 nextOffset=" + source.nextOffset("P1"));
@@ -835,13 +835,13 @@ public class InputAckOutputCommitDemo {
         ReportingSink sink = new ReportingSink();
         Relay relay = new Relay(db, sink);
 
-        // E01 đã được sink apply nhưng chưa mark outbox.
+        // E01 applied at sink without marking outbox.
         OutboxEntry e01 = db.pending().stream()
             .filter(e -> e.mutationId().equals("EVT:E01"))
             .findFirst().orElseThrow();
         relay.sendOne(e01, true);
 
-        // Gửi lại E01 và mọi mutation pending khác.
+        // Resend E01 and all other pending mutations.
         relay.drain();
 
         Map<Kind, Long> kinds = db.classificationCounts();
@@ -927,7 +927,7 @@ public class InputAckOutputCommitDemo {
 }
 ```
 
-### 8.4. Kết quả dự kiến
+### 8.4. Expected Output
 
 ```text
 ACK_GAP P0 nextOffset=1
@@ -946,33 +946,33 @@ outboxCreated=7 outboxDelivered=7 relayAttempts=8 sinkApplied=7 sinkDuplicateMut
 reportCount=7 reportRevenue=430000
 ```
 
-### 8.5. Giải thích ba sự cố và hai kiểu duplicate
+### 8.5. Explaining the Three Failures and Two Duplicate Types
 
-**Sự cố 1 — Trước DB commit ở P0:1.** Lần xử lý đầu của E02 bị dừng trước khi thay `DbState` nên **không có inbox/outbox** và **không ACK**. Retry E02 ghi dữ liệu bền vững, rồi ACK P0:1. ACK trước đó cho P0:2 đã được lưu vào bộ đệm nhưng con trỏ nguồn không được nhảy qua khoảng trống.
+**Failure 1 — Before DB commit at P0:1.** E02's first attempt stopped before mutating `DbState`, leaving **no inbox/outbox** and **no ACK**. Retrying E02 persisted durably and ACKed P0:1. The prior ACK for P0:2 had been buffered, yet the source cursor refused to jump past the gap.
 
-**Sự cố 2 — Sau DB commit, trước ACK ở P1:0.** E07 đã có inbox và outbox. Lần đầu không ACK nên nguồn redeliver P1:0. Lần retry thấy cùng eventId/fingerprint, không tạo outbox lần nữa, nhưng **ACK vị trí P1:0**.
+**Failure 2 — After DB commit, before ACK at P1:0.** E07 already had inbox and outbox entries. Because no ACK ran initially, the source redelivered P1:0. Retry saw the matching eventId/fingerprint, emitted no second outbox entry, and **ACKed position P1:0**.
 
-**Sự cố 3 — Sau sink apply, trước outbox mark.** E01 đã được sink cộng 100.000 VND. Relay crash trước khi đánh dấu đã gửi; `drain()` chuyển E01 lần nữa. Sink đã có `mutationId=EVT:E01`, nên lần hai **không cộng tiền** và relay mới đánh dấu outbox delivered.
+**Failure 3 — After sink apply, before outbox mark.** E01 already added 100,000 VND at the sink. The relay crashed before marking sent; `drain()` sent E01 again. The sink already held `mutationId=EVT:E01`, so the second send **added zero money** and the relay then marked the outbox delivered.
 
-Hai kiểu duplicate của inbox:
+Two inbox duplicate types:
 
-- **Redelivery cùng source position:** E07 tại P1:0 phát lại sau mất ACK.
-- **Duplicate event ở source position khác:** E02 tại P0:1 và P1:4.
+- **Redelivery of the same source position:** E07 at P1:0 resent after a missed ACK.
+- **Duplicate event at a different source position:** E02 at P0:1 and P1:4.
 
-Trong cả hai trường hợp, nguồn có **vị trí riêng cần ACK**, còn event nghiệp vụ chỉ tạo **một outbox mutation**.
+In both cases, the source had **distinct positions needing ACKs**, while the business event generated **only one outbox mutation**.
 
-### 8.6. Bất biến và phép đối soát
+### 8.6. Invariants and Reconciliation
 
 ```text
-Source positions duy nhất:
-  P0 = 6 (offset 0..5)
-  P1 = 5 (offset 0..4)
-  tổng = 11
+Unique source positions:
+  P0 = 6 (offsets 0..5)
+  P1 = 5 (offsets 0..4)
+  total = 11
 
 Delivery attempts:
-  11 vị trí được gửi ít nhất một lần
-  + 1 retry sau PRE-DB-COMMIT fault (E02)
-  + 1 retry sau POST-COMMIT/PRE-ACK fault (E07)
+  11 positions delivered at least once
+  + 1 retry after PRE-DB-COMMIT fault (E02)
+  + 1 retry after POST-COMMIT/PRE-ACK fault (E07)
   = 13
 
 Database attempts:
@@ -982,10 +982,10 @@ Database attempts:
   + 2 deduplicated inbox deliveries
 
 Inbox:
-  10 event logic = 7 INCLUDED
-                 + 1 FILTERED
-                 + 1 INVALID
-                 + 1 UNMATCHED
+  10 logical events = 7 INCLUDED
+                    + 1 FILTERED
+                    + 1 INVALID
+                    + 1 UNMATCHED
 
 Source acknowledgment:
   11 unique positions acknowledged
@@ -1014,149 +1014,149 @@ SUM(report.count)   = 7
 SUM(report.revenue) = 430000 VND
 ```
 
-Ở đây **inbox count (10)** khác **source positions (11)** và khác **delivery attempts (13)**. **Outbox entries (7)** khác **relay sends (8)**. Sự khác biệt là đúng với hợp đồng idempotency, không phải dấu hiệu mất dữ liệu.
+Here **inbox count (10)** differs from **source positions (11)** and **delivery attempts (13)**. **Outbox entries (7)** differs from **relay sends (8)**. These differences match the idempotency contract rather than indicating lost data.
 
-### 8.7. Giới hạn cố ý của ví dụ
+### 8.7. Intentional Limitations of the Example
 
-- `Database` và `ReportingSink` chỉ thay **một đối tượng state trong RAM** dưới `synchronized` để mô phỏng tính nguyên tử. Chúng **không sống qua restart process**, không có durability, isolation đa máy hoặc crash recovery thật.
-- `SourceCursor` chỉ minh họa logic offset liên tục. Kafka/queue thực tế có API, ownership và kiểu ack/commit riêng; sample không giao tiếp với broker.
-- `row()` dùng eventId mẫu có dạng `E01` để dựng orderId. Khi dữ liệu đầu vào không có eventId, parser vẫn có thể ghi invalid theo source position, nhưng code tạo mẫu không sinh trường hợp đó.
-- Payload fingerprint được mô phỏng bằng `record Payload`; triển khai production cần chuẩn hóa/schema và hash/so sánh nội dung đáng tin, namespace theo sourceSystem và kiểm tra conflict trong transaction.
-- Snapshot khách được cố định; `UNMATCHED` được coi là trạng thái từ chối bền vững trong ví dụ. Trong production, nếu reference có thể đến sau, cần defer/retry/backfill, không tự ACK theo quy tắc demo.
-- Mọi `PAID` trong ví dụ là **một event giao dịch độc lập**, không phải snapshot phiên bản của một order. Không thể áp dụng máy móc nếu có update/cancel/refund cần retraction.
-- Cửa sổ 5 phút theo **event time UTC** chỉ để group; không có watermark, allowed lateness, state TTL hay phát kết quả sớm/correction.
-- Sink thực tế phải có **unique mutation + thay đổi aggregate trong cùng transaction**; chỉ kiểm tra ID trong RAM không bảo vệ được nhiều process.
-- Outbox được relay một lần theo thứ tự `mutationId`; production có thể dùng nhiều relay, cần locking/claim/lease và bảo đảm idempotency ở sink.
-- Ví dụ chứng minh luồng điều khiển **trên dữ liệu mô phỏng**; không chứng minh exactly-once end-to-end ở một hệ thống thực, không chạy tải và không thay thế QA/compile ở bước tiếp theo.
+- `Database` and `ReportingSink` merely swap **a single state object in RAM** under `synchronized` to simulate atomicity. They **do not survive process restarts**, lack real durability, cross-machine isolation, or real crash recovery.
+- `SourceCursor` illustrates only contiguous-offset logic. Real Kafka/queues have specific APIs, ownership, and ack/commit semantics; the sample talks to no broker.
+- `row()` expects sample eventIds shaped like `E01` to derive orderIds. When inputs lack eventIds, the parser can record invalid entries by source position, though sample generation does not produce that case.
+- Payload fingerprints are simulated via `record Payload`; production needs reliable schema canonicalization, hashing/content comparison, sourceSystem namespacing, and transactional conflict checks.
+- The customer snapshot is static; `UNMATCHED` acts as a durable rejection in the demo. In production, if reference rows can arrive late, defer/retry/backfill instead of auto-ACKing under demo rules.
+- Every `PAID` record in the demo is **an independent transactional event**, not a versioned order snapshot. Do not apply mechanically where updates/cancellations/refunds need retractions.
+- 5-minute **UTC event-time** windows serve only for grouping; there are no watermarks, allowed lateness, state TTLs, or early/correction emissions.
+- Real sinks require **unique mutations + aggregate updates in one transaction**; checking IDs in RAM does not protect across processes.
+- Outbox entries relay sequentially by `mutationId`; production with multiple relays needs locking/claiming/leases and sink-side idempotency.
+- The example verifies control flow **on simulated data**; it does not prove real-world end-to-end exactly-once, load performance, or replace next-step QA and compilation.
 
-## 9. Cách xử lý đúng khi source commit offset không liên tục
+## 9. Handling Out-of-Order Offset Completion Properly
 
-Một consumer xử lý các offset trong cùng partition song song:
+A consumer processes offsets in one partition concurrently:
 
 ```text
-offset 10: đã ghi DB
-offset 11: đang gọi enrich
-offset 12: đã ghi DB
-offset 13: đã ghi DB
+offset 10: written to DB
+offset 11: calling enrichment
+offset 12: written to DB
+offset 13: written to DB
 ```
 
-Không commit vị trí `14` khi offset 11 chưa hoàn tất theo chính sách. Nếu crash rồi resume ở 14, có thể mất offset 11.
+Never commit position `14` while offset 11 has not completed per policy. Crashing and resuming at 14 can lose offset 11.
 
-Một cách làm là giữ:
+One approach tracks:
 
 ```text
 nextCommittable = 11
 completedAhead = {12,13}
 
-Khi offset 11 DB commit:
-  completedAhead nhận 11
-  while nextCommittable thuộc completedAhead:
-      bỏ offset đó và tăng con trỏ
+When offset 11 DB commits:
+  completedAhead adds 11
+  while nextCommittable is in completedAhead:
+      remove that offset and advance cursor
 
 nextCommittable = 14
 ```
 
-Cần lưu tiến độ/ownership theo **từng partition** và điều phối khi rebalance. Một consumer không còn sở hữu partition thường không được tiếp tục commit offset thay consumer mới; cần đúng protocol group membership/epoch của broker.
+Track progress/ownership **per partition** and coordinate across rebalances. A consumer that lost partition ownership must generally stop committing offsets on behalf of the new owner; follow broker group-membership/epoch protocols.
 
-### 9.1. Không nhảy offset để “né” poison record
+### 9.1. Never Skip Offsets to "Dodge" Poison Records
 
-Nếu offset 11 chứa payload sai xác định, lựa chọn an toàn là **ghi durable outcome** `INVALID`/DLQ/quarantine, ghi source position và reason, sau đó cho con trỏ tiến. Nếu lỗi là timeout hạ tầng tạm thời, giữ bản ghi để retry/defer theo budget; không đánh dấu “đã xử lý” khi đầu ra chưa có nơi bền vững.
+If offset 11 carries deterministically invalid payload, the safe choice is **persisting a durable outcome** `INVALID`/DLQ/quarantine with source position and reason, then advancing the cursor. If the error is a transient infrastructure timeout, hold the record for bounded retries/deferral; never mark "processed" without a durable output home.
 
-Tùy yêu cầu thứ tự, consumer có thể tạm dừng cả partition, dùng retry queue riêng hoặc xử lý xen kẽ; mỗi lựa chọn cần ngăn mất thứ tự nghiệp vụ và đếm trùng.
+Depending on ordering needs, consumers can pause the partition, route to a dedicated retry queue, or interleave; every choice must prevent business-order loss and double counting.
 
-## 10. Các giao thức thay thế inbox/outbox
+## 10. Alternatives to Inbox/Outbox
 
-Inbox/outbox là một thiết kế hữu ích, **không phải phương án duy nhất**.
+Inbox/outbox is a practical design, **not the only option**.
 
-### 10.1. Transactional read–process–write trong cùng nền tảng
+### 10.1. Transactional Read–Process–Write Within One Platform
 
-Một số hệ thống streaming cho phép ghi output sang topic và commit source offsets **trong một transaction tương thích**. Khi cấu hình đúng, downstream theo chế độ isolation phù hợp sẽ chỉ thấy các kết quả đã commit của transaction đó.
+Some streaming platforms allow writing outputs to topics and committing source offsets **inside one compatible transaction**. Properly configured, downstream consumers using the matching isolation mode see only committed transaction results.
 
-Điều này không tự mở rộng tới database hoặc HTTP bên ngoài. Cần xem rõ:
+This does not automatically extend to external databases or HTTP APIs. Verify:
 
-- Source và output topic có được transaction coordinator quản lý không?
-- Consumer offset được đưa vào cùng transaction bằng cơ chế của nền tảng không?
-- State store/changelog được khôi phục theo checkpoint thế nào?
-- Sink ngoài có transactional connector phù hợp không?
-- Điều gì xảy ra khi producer/worker bị fence hoặc rebalance?
+- Are source and output topics managed by the transaction coordinator?
+- Are consumer offsets included in the transaction via platform support?
+- How do state stores/changelogs restore at checkpoints?
+- Does the external sink provide a compatible transactional connector?
+- What happens when a producer/worker is fenced or rebalanced?
 
-**Transaction bên trong broker không tự đồng bộ nguyên tử với một API ngoài broker.**
+**In-broker transactions do not atomically synchronize with external APIs.**
 
-### 10.2. Two-phase commit / checkpoint-aligned sink
+### 10.2. Two-Phase Commit / Checkpoint-Aligned Sinks
 
-Một streaming engine có thể phối hợp:
+A streaming engine can coordinate:
 
 ```text
-1. Nhận và xử lý event.
-2. Tạo checkpoint barrier / snapshot state.
-3. Sink prepare hoặc ghi transaction chưa công bố.
-4. Checkpoint hoàn tất thành công.
-5. Commit output và source progress theo protocol.
-6. Sau lỗi, restore state + source position phù hợp.
+1. Receive and process events.
+2. Create checkpoint barrier / state snapshot.
+3. Sink prepares or writes unpublished transaction.
+4. Checkpoint completes successfully.
+5. Commit output and source progress per protocol.
+6. On failure, restore matching state + source position.
 ```
 
-Chi tiết phụ thuộc engine/connector; không phải mọi sink hỗ trợ `prepare/commit` hoặc phục hồi transaction cũ. Cần xử lý coordinator crash, transaction timeout, fencing và việc checkpoint đã lưu nhưng một bước commit đang chờ.
+Details depend on the engine/connector; not every sink supports `prepare/commit` or recovering prior transactions. You must handle coordinator crashes, transaction timeouts, fencing, and saved checkpoints with pending commits.
 
-### 10.3. Idempotent upsert trực tiếp
+### 10.3. Direct Idempotent Upsert
 
-Khi source và database có ràng buộc phù hợp, consumer có thể thực hiện một transaction:
+When source and database support proper constraints, a consumer can execute one transaction:
 
 ```text
 INSERT eventId into applied_events if absent
-UPDATE aggregate only if eventId new
+UPDATE aggregate only if eventId is new
 COMMIT
 ACK source
 ```
 
-Cách này **không cần outbox** nếu **database chính là sink cuối duy nhất** và mọi thao tác cần bảo vệ đều ở trong transaction đó. Nếu sau đó còn gửi notification đến dịch vụ khác, bài toán side effect ngoài DB xuất hiện lại; có thể cần outbox.
+This **avoids an outbox** when **the main database is the sole final sink** and all protected operations fit inside that transaction. If notifications must also reach another service afterward, the dual-system side-effect problem returns and an outbox may still be needed.
 
-### 10.4. Chạy lại nguyên một generation
+### 10.4. Rerunning an Entire Generation
 
-Với batch theo manifest cố định, một lựa chọn khác là:
-
-```text
-S42 / G17 → xây output trong staging
-Đủ mọi partition + đối soát → publish generation G17
-Retry một partition → thay partial staging của partition đó
-Không append hai lần vào báo cáo đã publish
-```
-
-“ACK input” ở đây có thể mang nghĩa **task/partition đã được coordinator accept**, không phải broker ACK từng event. Cần phân biệt hai cấp độ.
-
-## 11. Batch: xác nhận một partition sau khi partial bền vững
-
-Trong batch phân tán, mỗi logical partition có thể có nhiều attempt do straggler/node failure:
+For fixed-manifest batch runs, another choice is:
 
 ```text
-P1#1 chậm
-P1#2 chạy speculation, ghi partial staging
-Coordinator ACCEPT P1#2
-P1#1 trả kết quả muộn → IGNORE
+S42 / G17 → build outputs in staging
+All partitions complete + reconcile → publish generation G17
+Retry a partition → replace that partition's staging partial
+Never append twice to the published report
 ```
 
-Coordinator chỉ nên xác nhận hoàn thành logical partition nếu:
+"Input ACK" here may mean **task/partition accepted by coordinator**, not per-event broker ACK. Keep those two levels distinct.
 
-1. Partial khớp **manifest, source checksum/object version** và thuật toán.
-2. Đã ghi **bền vững** vào staging.
-3. Có **một winner** cho `(runId,partitionId,contractVersion)`.
-4. Các bản parse/reject được đối soát theo chính sách.
-5. Các side effect không bị ghi thẳng ra sink trước khi chọn winner.
+## 11. Batch: Confirming a Partition Only After Durable Partials
 
-Nếu chỉ 3/4 partition được accept, không được công bố báo cáo hoàn chỉnh theo manifest 4 partition. Khi hoàn tất, merge các partial, global dedup nếu cần, rồi publish generation có transaction/CAS và fencing.
+In distributed batch, each logical partition can spawn multiple attempts due to stragglers/node failures:
 
-### 11.1. ACK task và ACK sự kiện là hai tầng độc lập
+```text
+P1#1 slow
+P1#2 runs speculatively, writes partial staging
+Coordinator ACCEPTS P1#2
+P1#1 returns late → IGNORED
+```
 
-Chọn đúng một partial cho P1 **không tự loại duplicate eventId** có mặt ở cả P1 và P2. Ngược lại, dedup global E01 **không tự bảo đảm** coordinator chỉ accept một attempt cho cùng P1.
+The coordinator should confirm logical partition completion only if:
 
-Cần thiết kế riêng:
+1. The partial matches **manifest, source checksum/object version**, and algorithm.
+2. It was **durably written** to staging.
+3. There is **one winner** for `(runId,partitionId,contractVersion)`.
+4. Parsed/rejected counts reconcile per policy.
+5. Side effects were not written directly to live sinks before selecting the winner.
 
-- **Tầng scheduler:** một kết quả được chọn mỗi logical partition.
-- **Tầng dữ liệu:** mỗi event logic đóng góp theo đúng hợp đồng.
-- **Tầng công bố:** một generation/report hiện hành, chống worker cũ ghi đè.
+If only 3/4 partitions are accepted, never publish a complete report under a 4-partition manifest. Once complete, merge partials, apply global dedup if needed, then publish the generation via transactions/CAS and fencing.
 
-## 12. Streaming và checkpoint: không chỉ ACK một bản ghi
+### 11.1. Task ACK and Event ACK Are Two Independent Layers
 
-Một pipeline streaming có thể giữ state:
+Selecting one partial for P1 **does not remove duplicate eventIds** appearing in both P1 and P2. Conversely, globally deduplicating E01 **does not ensure** the coordinator accepts only one attempt for P1.
+
+Design separately:
+
+- **Scheduler layer:** one selected result per logical partition.
+- **Data layer:** each logical event contributes per contract.
+- **Publication layer:** one active generation/report, blocking stale worker overwrites.
+
+## 12. Streaming and Checkpoints: More Than ACKing Single Records
+
+A streaming pipeline can maintain state:
 
 ```text
 sourcePosition per partition
@@ -1167,30 +1167,30 @@ watermark / timers / allowed lateness
 output mutation sequence / resultVersion
 ```
 
-Nếu crash, chỉ restore offset mà không restore state là nguy hiểm. Chỉ restore state mà không biết offset cũng nguy hiểm.
+After a crash, restoring offsets without state is dangerous. Restoring state without offsets is equally dangerous.
 
-| State sau restore | Source position sau restore | Nguy cơ |
+| Restored State | Restored Source Position | Risk |
 |---|---|---|
-| Có E01 | Trước E01 | Replay, phải idempotent |
-| Chưa có E01 | Sau E01 | Bỏ mất đóng góp |
-| Cặp nhất quán | Mốc checkpoint | Có cơ sở khôi phục đúng theo contract |
+| Contains E01 | Before E01 | Replay; must be idempotent |
+| Missing E01 | After E01 | Lost contribution |
+| Consistent pair | Checkpoint boundary | Sound basis for recovery per contract |
 
-### 12.1. Event time và processing acknowledgment khác nhau
+### 12.1. Event Time and Processing Acknowledgment Differ
 
-Một event có `occurredAt=09:02` nhưng tới consumer `09:17` vẫn thuộc cửa sổ event-time `[09:00,09:05)`. Việc nó có được sửa cửa sổ đã phát hay không phụ thuộc watermark, allowed lateness và resultVersion.
+An event with `occurredAt=09:02` arriving at `09:17` still belongs to event-time window `[09:00,09:05)`. Whether it updates an already-emitted window depends on watermarks, allowed lateness, and resultVersions.
 
-Không dùng `ACK offset` để suy rằng:
+Never infer from `ACK offset` that:
 
-- Mọi event có event time trước `09:05` đã đến.
-- Không còn dữ liệu trễ từ partition khác.
-- Báo cáo đã thỏa **business close**.
-- Kết quả `FINAL_BY_POLICY` vĩnh viễn không cần correction.
+- Every event before `09:05` has arrived.
+- No delayed data remains on other partitions.
+- The report satisfies **business close**.
+- `FINAL_BY_POLICY` results will permanently never need corrections.
 
-ACK nói về **tiến độ đọc/nhận trách nhiệm**, watermark nói về **mức tiến triển event time**, còn chốt nghiệp vụ nói về **quy trình dữ liệu/tài chính**.
+ACK reflects **read/responsibility progress**, watermarks reflect **event-time progression**, and business close reflects **data/financial workflows**.
 
-### 12.2. Cửa sổ có thể được công bố nhiều phiên bản
+### 12.2. Windows Can Publish Multiple Versions
 
-Ví dụ:
+Example:
 
 ```text
 (window=09:00, region=Bắc)
@@ -1199,117 +1199,117 @@ v2 ON_TIME     100000
 v3 CORRECTION  150000
 ```
 
-Nếu output là **snapshot/upsert**, chỉ có **v3=150000** là giá trị hiện hành; không cộng cả v1+v2+v3. Nếu output là **delta**, cần mutationId/sequence để áp dụng mỗi delta một lần. Việc redelivery từ nguồn không làm thay đổi nghĩa output.
+If output is **snapshot/upsert**, only **v3=150000** is current; never add v1+v2+v3. If output is **delta**, require mutationIds/sequences so each delta applies once. Source redelivery does not alter output semantics.
 
-### 12.3. Khi event đã bị coi quá hạn
+### 12.3. When Events Arrive Too Late
 
-Nếu pipeline từ chối một event vì `windowEnd + allowedLateness` đã qua, cần ghi durable:
+If a pipeline rejects an event because `windowEnd + allowedLateness` elapsed, durably record:
 
 ```text
 eventId, sourcePosition, eventTime, windowKey,
 reason=TOO_LATE, amount, processingPolicyVersion
 ```
 
-rồi ACK nếu hợp đồng cho phép chuyển trách nhiệm sang side output. Nếu báo cáo cần đầy đủ theo hậu kiểm, phải có **backfill/correction generation** hoặc bút toán điều chỉnh thay vì bỏ yên lặng.
+and ACK if the contract permits transferring responsibility to a side output. If reports must be complete under post-hoc audits, provide a **backfill/correction generation** or adjustment entries rather than silently dropping.
 
-## 13. Xử lý phân tán: rebalance, fencing và failover
+## 13. Distributed Processing: Rebalances, Fencing, and Failover
 
-Khi worker mất heartbeat, coordinator có thể giao lại partition cho worker khác. Worker cũ không chắc đã dừng, nên có thể xảy ra:
+When a worker misses heartbeats, the coordinator can reassign partitions to another worker. The old worker may not actually be stopped, causing:
 
 ```text
-Owner A / epoch 11 đọc P0
-Coordinator chuyển P0 sang owner B / epoch 12
-A tỉnh lại và cố commit offset/output cũ
+Owner A / epoch 11 reads P0
+Coordinator moves P0 to owner B / epoch 12
+A wakes up and attempts to commit stale offsets/outputs
 ```
 
-Nếu source/sink không kiểm tra ownership/epoch, A có thể ghi đè progress hoặc output của B. Cần:
+If source/sink fails to check ownership/epochs, A can overwrite B's progress or outputs. Require:
 
-- Protocol consumer group/generation đúng với broker.
-- Fencing token tăng đơn điệu hoặc một cơ chế ownership có thẩm quyền.
-- CAS/conditional writes ở storage/sink theo source/business version và generation.
-- Checkpoint và state transfer trong lúc rebalance.
-- Idempotency theo event/mutation xuyên mọi node.
-- Không xem `cancel(true)` là chứng minh RPC bên ngoài đã dừng.
+- Proper consumer-group/generation protocols with the broker.
+- Monotonically increasing fencing tokens or authoritative ownership checks.
+- CAS/conditional writes at storage/sinks by source/business version and generation.
+- Checkpoint and state transfer across rebalances.
+- Cross-node idempotency by event/mutation.
+- Never treat `cancel(true)` as proof that an external RPC stopped.
 
-### 13.1. Split brain coordinator
+### 13.1. Split-Brain Coordinators
 
-Nếu hai coordinator cùng tưởng mình là leader, một coordinator có thể ACK quá sớm và coordinator kia publish bản cũ. Cần leader election/storage transaction/fencing ở nơi ghi. Một `HashMap` nằm trong một leader không tự bảo vệ khi leader bị thay.
+If two coordinators both believe they are leader, one may ACK too early while the other publishes stale data. Use leader election, storage transactions, or write-target fencing. An in-memory `HashMap` inside one leader offers zero protection when leadership changes.
 
-### 13.2. Đổi worker không đổi nghĩa idempotency key
+### 13.2. Worker Changes Must Not Alter Idempotency Keys
 
-Nếu E01 lần đầu xử lý trên Worker A, retry trên Worker B, hai worker phải sử dụng **cùng eventId/mutationId và cùng source snapshot/contract**. Khóa kiểu `workerId+randomUuid` tạo ở mỗi attempt thường không phù hợp.
+If E01 first runs on Worker A and retries on Worker B, both workers must use **identical eventId/mutationId and source snapshot/contract**. Keys like `workerId+randomUuid` generated per attempt are generally invalid.
 
-## 14. Khi sink bị chậm: backpressure và ACK
+## 14. When the Sink Slows Down: Backpressure and ACK
 
-Giả sử nguồn gửi 5.000 event/s nhưng pipeline chỉ ghi bền vững 3.000 event/s. Trong 10 phút, backlog lý tưởng hóa có thể tăng:
+Suppose a source sends 5,000 events/s while the pipeline durably writes only 3,000 events/s. Over 10 minutes, an idealized backlog grows by:
 
 \[
-(5000-3000)\times600=1{,}200{,}000\ \text{event}.
+(5000-3000)\times600=1{,}200{,}000\ \text{events}.
 \]
 
-Không thể “giải quyết” backlog bằng cách ACK mọi event trước khi ghi nếu yêu cầu không mất dữ liệu. Cần:
+You cannot "solve" backlog by ACKing events before writing if zero data loss is required. Use:
 
-- **Bounded in-flight** và queue, có hạn mức byte và số bản ghi.
-- **Rate limit** và concurrency limit theo tài nguyên thật.
-- **Backpressure** từ sink về stage trước, từ consumer về source/broker khi có thể.
-- Retry có **exponential backoff + jitter**, tổng thời gian và số lần có giới hạn.
-- Giám sát retention broker; backlog lâu có thể vượt thời gian lưu.
-- Outbox relay có quota và DLQ/alert cho mục tồn đọng.
-- Cấu hình batch size/flush/transaction timeout theo SLA.
-- Đối soát pending vs committed để biết backlog **có còn trên nơi lưu bền vững hay đã bị mất**.
+- **Bounded in-flight** items and queues with byte and record limits.
+- **Rate limits** and concurrency limits matched to real resources.
+- **Backpressure** from sinks to upstream stages, and from consumers to sources/brokers when possible.
+- Retries with **exponential backoff + jitter**, bounded in count and total duration.
+- Broker retention monitoring; prolonged backlogs can exceed retention windows.
+- Outbox relay quotas and DLQ/alerts for aging items.
+- Batch sizes, flushes, and transaction timeouts tuned to SLAs.
+- Pending vs. committed reconciliation to confirm whether backlog **remains in durable storage or was dropped**.
 
-**Timeout của caller không chứng minh sink chưa commit.** Nếu gọi database hay HTTP timeout, phải xử lý **outcome không xác định** bằng idempotency, tra trạng thái hoặc giao thức transaction trước khi retry.
+**Caller timeouts do not prove the sink failed to commit.** When database or HTTP calls time out, handle **unknown outcomes** via idempotency, status queries, or transaction protocols before retrying.
 
-## 15. Quản lý lỗi ở từng vị trí
+## 15. Error Handling at Every Stage
 
-### 15.1. Lỗi đầu vào
+### 15.1. Input Errors
 
-- Parse/validate sai: **invalid** bền vững, có reason.
-- Dữ liệu nghiệp vụ không thuộc KPI: **filtered** có thể ACK sau khi lưu outcome theo quy định.
-- Thiếu reference: **unmatched** có thể deferred hoặc rejected theo snapshot đã chốt.
-- Duplicate: **không tạo đóng góp** nhưng vẫn ACK source position tương ứng.
-- Conflict: **không âm thầm bỏ** nếu cùng ID payload khác; xử lý điều tra/quarantine.
+- Parse/validation errors: durable **invalid** with reason.
+- Business data outside KPI: **filtered**, ACKable once outcome is persisted per rules.
+- Missing reference: **unmatched**, deferrable or rejectable per frozen snapshot.
+- Duplicate: **zero new contribution**, still ACK matching source position.
+- Conflict: **never silently drop** when same ID has different payload; quarantine/investigate.
 
-### 15.2. Lỗi giữa pipeline
+### 15.2. Mid-Pipeline Errors
 
-- Timeout join với dịch vụ ngoài: retryable nếu còn deadline và hợp đồng cho phép, không biến thành `filtered`.
-- Kết quả partial mất trước commit: không ACK; tính lại.
-- Lỗi transaction DB: không ACK nếu chưa xác định đã commit.
-- Worker crash: source redelivery/recovery theo checkpoint; sink phải idempotent.
+- External enrichment join timeout: retryable within deadline and contract; do not convert into `filtered`.
+- Lost partials before commit: do not ACK; recompute.
+- DB transaction errors: do not ACK when commit status is uncertain.
+- Worker crash: source redelivery/checkpoint recovery; sink must be idempotent.
 
-### 15.3. Lỗi đầu ra
+### 15.3. Output Errors
 
-- Sink trả ACK: relay có thể đánh dấu delivered.
-- Sink commit nhưng ACK bị mất: relay có thể gửi lại với **mutationId cũ**, sink không áp dụng hai lần.
-- Sink từ chối do quota: backoff/retry theo budget; giữ outbox bền vững.
-- Sink trả conflict cùng mutationId khác payload: **dừng/cách ly**, không coi là duplicate lành tính.
-- Sink trả một resultVersion cũ: conditional UPSERT phải ngăn bản cũ ghi đè bản mới.
-- Quá thời hạn retention/idempotency: cần reconcile/rebuild theo generation, không tuyên bố exactly-once vô hạn.
+- Sink returns ACK: relay marks delivered.
+- Sink commits while ACK drops: relay resends with **same mutationId**; sink avoids applying twice.
+- Sink rejects due to quota: backoff/retry within budget; keep outbox durable.
+- Sink returns conflict on same mutationId with different payload: **halt/isolate**, never treat as benign duplicate.
+- Sink returns stale resultVersion: conditional UPSERT prevents older versions overwriting newer ones.
+- Past retention/idempotency horizon: reconcile/rebuild by generation rather than claiming unbounded exactly-once.
 
-### 15.4. Cảnh giác với side effect đa hệ thống
+### 15.4. Watch Out for Multi-System Side Effects
 
-Nếu consumer phải vừa ghi DB, vừa gọi REST, vừa gửi email, không có transaction phân tán đáng tin thì một lần xử lý có thể hoàn thành hai tác động nhưng lỗi ở tác động thứ ba.
+If a consumer writes a DB, calls REST, and sends email without reliable distributed transactions, one run can succeed on two effects and fail on the third.
 
-Dùng **outbox cho từng ý định tác động**, mutationId/idempotency tại từng nơi nhận, và một **workflow/saga/reconciliation** nếu cần bù thao tác không thể đảo ngược. Một cờ `done=true` trong database không tự khẳng định mọi hệ thống ngoài đã hoàn thành.
+Use **outboxes per intended effect**, mutationIds/idempotency at every receiver, and **workflows/sagas/reconciliation** to compensate irreversible actions. A `done=true` flag in one database never proves external systems all succeeded.
 
-## 16. Đối soát không chỉ bằng tổng doanh thu
+## 16. Reconciling Beyond Revenue Totals Alone
 
-Một báo cáo có thể đúng `SUM` trên 7 sự kiện đã nhận, nhưng vẫn sai nếu nguồn có partition chưa đọc hoặc một số event hợp lệ bị loại như invalid. Phải kiểm chứng theo nhiều lớp.
+A report may show the right `SUM` over 7 received events while still missing an unread partition or misclassifying valid events as invalid. Verify across multiple layers.
 
-### 16.1. Bất biến ở cấp nguồn
+### 16.1. Source-Level Invariants
 
 ```text
 sourcePositions
  = positionsAcked + positionsUnacked
 
 Per-partition:
-  committedNextOffset không vượt offset
-  đầu tiên chưa có durable outcome.
+  committedNextOffset never passes the first
+  offset lacking a durable outcome.
 ```
 
-Nếu xử lý song song, phải xét bộ đệm offset đã xử lý phía sau lỗ hổng và bảo đảm ownership/rebalance không làm mất thông tin ấy.
+Under concurrent processing, account for completed-ahead offset buffers and ensure ownership/rebalances never lose that state.
 
-### 16.2. Bất biến ở cấp inbox/outbox
+### 16.2. Inbox/Outbox-Level Invariants
 
 ```text
 inboxNew
@@ -1324,9 +1324,9 @@ inboxDuplicateDeliveries = 2
 deliveredMutations <= outboxCreated
 ```
 
-Nếu có business update/retraction, quan hệ `outboxCreated=INCLUDED` có thể không còn đúng; một event có thể phát nhiều mutation có dấu hoặc nhiều group. Bất biến phải **phù hợp với hợp đồng grain**, không áp dụng máy móc.
+With business updates/retractions, `outboxCreated=INCLUDED` may no longer hold; one event might emit signed mutations or touch multiple groups. Invariants must **match the grain contract**, never be applied blindly.
 
-### 16.3. Bất biến ở cấp sink
+### 16.3. Sink-Level Invariants
 
 ```text
 relayAttempts = sinkFirstApply + sinkDuplicateApply
@@ -1335,120 +1335,120 @@ relayAttempts = sinkFirstApply + sinkDuplicateApply
 SUM(report.count) = 7
 SUM(report.amount) = 430000 VND
 
-Kết quả theo (windowStart,region):
+Results by (windowStart,region):
 09:00 Bắc = 150000
 09:00 Nam = 140000
 09:05 Bắc =  30000
 09:05 Nam = 110000
 ```
 
-Nếu sink nhận snapshot/correction thay vì delta, **không cộng mọi bản output lịch sử**. Hãy chọn bản có hiệu lực cao nhất theo `(groupKey,resultVersion,generation)` hoặc tiêu thụ changelog đúng semantics.
+When sinks receive snapshots/corrections rather than deltas, **never sum all historical outputs**. Select the active version by `(groupKey,resultVersion,generation)` or consume changelogs with proper semantics.
 
-### 16.4. Những metric nên giám sát
+### 16.4. Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `source_delivery_attempts_total` | Số lượt nhận, có thể gồm replay |
-| `source_position_committed{partition}` | Tiến độ đã được nguồn xác nhận |
-| `offset_gap_count` | Số khoảng trống khi xử lý concurrent trong partition |
-| `inbox_new_total` | Event logic mới được ghi bền vững |
-| `inbox_duplicate_total` | Redelivery/duplicate event đã ngăn |
-| `inbox_conflict_total` | Cùng eventId nhưng khác fingerprint |
-| `invalid/quarantine/unmatched_total` | Các nhánh không được cộng vào KPI |
-| `outbox_pending_count` | Mutation đang chờ chuyển |
-| `outbox_oldest_age_seconds` | Mức độ trì hoãn output |
-| `relay_retry_total` | Số lần gửi lại outbox |
-| `sink_applied_mutations_total` | Mutation thực sự được sink chấp nhận mới |
-| `sink_duplicate_mutations_total` | Mutation retry bị loại đúng |
-| `db_unknown_commit_total` | Giao dịch không rõ đã commit |
-| `source_to_sink_latency_p99` | SLA từ nguồn tới kết quả hiện hành |
-| `checkpoint_duration_ms` | Thời gian snapshot state và vị trí nguồn |
-| `consumer_lag/watermark_lag` | Chậm nguồn và tiến triển event time |
-| `published_generation` | Phiên bản báo cáo hiện hành |
+| `source_delivery_attempts_total` | Deliveries received, potentially including replays |
+| `source_position_committed{partition}` | Source-acknowledged progress |
+| `offset_gap_count` | Gaps during concurrent per-partition processing |
+| `inbox_new_total` | New logical events durably recorded |
+| `inbox_duplicate_total` | Blocked redeliveries/duplicate events |
+| `inbox_conflict_total` | Same eventId with differing fingerprints |
+| `invalid/quarantine/unmatched_total` | Branches excluded from KPIs |
+| `outbox_pending_count` | Mutations awaiting delivery |
+| `outbox_oldest_age_seconds` | Output delay level |
+| `relay_retry_total` | Outbox resend count |
+| `sink_applied_mutations_total` | Mutations newly accepted by sink |
+| `sink_duplicate_mutations_total` | Retried mutations cleanly skipped |
+| `db_unknown_commit_total` | Transactions with ambiguous commit status |
+| `source_to_sink_latency_p99` | End-to-end SLA to visible results |
+| `checkpoint_duration_ms` | Time to snapshot state and source positions |
+| `consumer_lag/watermark_lag` | Source lag and event-time progress |
+| `published_generation` | Active report version |
 
-Không dùng eventId hoặc mutationId làm metric label không giới hạn; đặt trong trace/log có retention và quyền truy cập phù hợp.
+Never use unbounded eventIds or mutationIds as metric labels; put them in access-controlled traces/logs with defined retention.
 
-## 17. Bài kiểm thử lỗi bắt buộc
+## 17. Mandatory Failure Tests
 
-| Kịch bản | Cách mô phỏng | Kết quả đúng |
+| Scenario | How to Simulate | Required Outcome |
 |---|---|---|
-| Crash trước DB commit | Throw trước transaction commit | Không ACK, không có inbox/outbox, retry tạo một bản |
-| Crash sau DB commit trước ACK | Throw sau transaction, không ACK | Redelivery phát hiện inbox duplicate; không ghi outbox mới |
-| ACK offset cao có lỗ hổng | Xử lý offset 2 trước 1 | Source progress không vượt offset 1 |
-| Duplicate ở hai source positions | Cùng E02 tại P0 và P1 | Một mutation, ACK cả hai vị trí sau durable outcome |
-| Cùng eventId khác payload | Thay amount của E02 ở bản gửi lại | Conflict, không âm thầm bỏ |
-| Invalid payload | Amount `"bad"` | Quarantine durable, không tạo doanh thu |
-| Reference tạm thiếu | Cho bảng khách chưa cập nhật | Defer/backfill, không tùy tiện gán vùng |
-| Sink commit rồi mất ACK | Relay crash sau `apply` trước `mark` | Retry không cộng hai lần |
-| Sink idempotency key hết hạn | Replay sau TTL | Có chính sách giữ ID/reconcile/backfill |
-| Crash khi cập nhật aggregate | Giữa insert mutationId và UPDATE sum | Transaction rollback cả hai hoặc commit cả hai |
-| Nhiều relay cùng gửi một mutation | Chạy hai worker relay | Unique/CAS tại sink vẫn chỉ áp dụng một lần |
-| Consumer group rebalance | Worker cũ còn xử lý | Ownership/fencing không commit offset cũ |
-| Checkpoint lùi offset | Restore state cũ và replay | Không đếm trùng |
-| Batch retry partition | Chạy lại một partial đã accept | Một winner, không nhân tổng |
-| Join N:M | Nhân item và promotion | Không cộng doanh thu đơn hàng theo dòng nhân chéo |
-| Late event sửa cửa sổ | Phát correction sau ON_TIME | Sink chọn resultVersion mới đúng |
-| Backfill kết thúc sau live | G2 build từ snapshot cũ | Catch-up/CAS/fencing trước publish |
-| Outbox backlog lớn | Chặn sink, nguồn vẫn gửi | Backpressure, theo dõi retention và độ trễ |
-| Coordinator chết | Khởi động lại từ lưu trữ | Không mất accepted partial, inbox hoặc position |
-| End-to-end đối soát | So source/inbox/outbox/sink | Đúng số event và đúng group/revenue |
+| Crash before DB commit | Throw before transaction commit | Zero ACK, zero inbox/outbox; retry writes once |
+| Crash after DB commit before ACK | Throw after transaction, skip ACK | Redelivery hits inbox duplicate; zero new outbox |
+| ACK higher offset with gap | Process offset 2 before 1 | Source progress stays before offset 1 |
+| Duplicate at two source positions | Same E02 at P0 and P1 | One mutation; ACK both positions after durable outcome |
+| Same eventId with different payload | Change E02 amount on resend | Conflict raised; never silently dropped |
+| Invalid payload | Amount `"bad"` | Durable quarantine, zero revenue added |
+| Transient missing reference | Customer table lags | Defer/backfill; never assign arbitrary region |
+| Sink commits then loses ACK | Relay crashes after `apply` before `mark` | Retry does not double-count |
+| Sink idempotency key expires | Replay past TTL | Retention/reconcile/backfill policy protects |
+| Crash during aggregate update | Between mutationId insert and UPDATE sum | Transaction rolls back both or commits both |
+| Multiple relays send one mutation | Run two relay workers | Sink unique/CAS still applies once |
+| Consumer group rebalance | Stale worker continues processing | Ownership/fencing blocks stale offset commits |
+| Checkpoint rewinds offset | Restore old state and replay | Zero double counting |
+| Batch partition retry | Rerun an accepted partial | Single winner; totals never double |
+| N:M join | Multiply items and promotions | Never sum order revenue across multiplied rows |
+| Late event amends window | Emit correction after ON_TIME | Sink picks newer resultVersion accurately |
+| Backfill finishes after live | G2 builds from older snapshot | Catch-up/CAS/fencing before publishing |
+| Large outbox backlog | Block sink while source emits | Backpressure, monitor retention and latency |
+| Coordinator dies | Restart from storage | Zero loss of accepted partials, inbox, or positions |
+| End-to-end reconciliation | Compare source/inbox/outbox/sink | Exact event counts and group/revenue figures |
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **“Đã gọi `ack()` tức là đã xuất được kết quả.”** ACK chỉ nói về tiến độ theo protocol nguồn.
-2. **“Ghi DB rồi ACK nên không thể cộng trùng.”** Vẫn có cửa sổ crash sau commit trước ACK.
-3. **“ACK trước để tăng throughput.”** Có thể mất event khi worker chết trước durable output.
-4. **“Ghi outbox là sink cuối đã có dữ liệu.”** Relay còn có thể đang backlog.
-5. **“Relay chỉ gửi một lần.”** Mất ACK giữa relay–sink sẽ làm gửi lại.
-6. **“Dùng eventId ngẫu nhiên mới cho mỗi retry.”** Làm mất khả năng idempotency.
-7. **“Offset là eventId.”** Một event logic có thể xuất hiện ở nhiều offset.
-8. **“Một eventId được gửi lại nhưng amount khác chỉ là duplicate.”** Đây có thể là conflict.
-9. **“Đã có inbox thì không cần xử lý source offsets liên tục.”** Có thể commit vượt lỗ hổng của partition.
-10. **“Cứ gặp invalid là không ACK mãi.”** Poison record có thể kẹt partition; nên có durable quarantine.
-11. **“Missing reference nghĩa là lọc.”** Có thể là dữ liệu hợp lệ cần defer/backfill.
-12. **“Có exactly-once trong broker thì API ngoài tự exactly-once.”** Bảo đảm không tự vượt ranh giới.
-13. **“HashSet trong JVM là dedup bền vững.”** Sau restart có thể mất ID.
-14. **“Một worker bị cancel thì không thể ghi nữa.”** RPC có thể đang chạy; cần fencing/conditional sink write.
-15. **“Hai attempt của một partition đều tính đúng thì cộng cả hai.”** Đây là hai lần của một task logic.
-16. **“Mọi bản snapshot output đều là giao dịch mới.”** Phải dùng upsert/resultVersion hoặc changelog.
-17. **“ACK nguồn cho phép đóng mọi event-time window.”** Watermark và late policy là cơ chế khác.
-18. **“Chỉ cần so tổng tiền toàn cục.”** Có thể thiếu nguồn, sai vùng, sai cửa sổ hoặc ghi trùng version.
-19. **“Khi không rõ commit thì retry với mutation ID mới.”** Có thể nhân side effect.
-20. **“Chỉ cần retry vô hạn khi sink chậm.”** Có thể tạo retry storm và vượt retention.
-21. **“Lưu inbox ít ngày không ảnh hưởng.”** Replay ngoài TTL có thể bị tính mới.
-22. **“Trả `SUCCESS` cho mọi exception.”** Che mất các lỗi dữ liệu hoặc giao dịch chưa commit.
+1. **"Calling `ack()` means outputs are published."** ACKs track progress solely per source protocol.
+2. **"DB write then ACK makes double-counting impossible."** A crash window remains between commit and ACK.
+3. **"ACK first for higher throughput."** Events vanish if workers die before durable writes.
+4. **"Writing outbox means the final sink has the data."** The relay can still be backlogged.
+5. **"Relays only send once."** Lost ACKs between relay and sink trigger resends.
+6. **"Generating a fresh random eventId on every retry."** Destroys idempotency.
+7. **"Offset equals eventId."** One logical event can appear at multiple offsets.
+8. **"Resent eventId with a different amount is just a duplicate."** It may be a conflict.
+9. **"With an inbox, contiguous source offsets no longer matter."** You can still commit past partition gaps.
+10. **"Never ACK on invalid records."** Poison records stall partitions; use durable quarantine.
+11. **"Missing reference means filter out."** It may be valid data needing deferral/backfill.
+12. **"Broker exactly-once makes external APIs automatically exactly-once."** Guarantees do not cross boundaries automatically.
+13. **"An in-JVM `HashSet` is durable dedup."** Restarts wipe IDs.
+14. **"A canceled worker can no longer write."** In-flight RPCs may finish; use fencing/conditional writes.
+15. **"Both partition attempts computed right, so sum both."** They are two tries of one logical task.
+16. **"Every output snapshot is a brand-new transaction."** Use upserts/resultVersions or changelogs.
+17. **"Source ACKs permit closing all event-time windows."** Watermarks and late policies are separate mechanisms.
+18. **"Checking global revenue total is enough."** Can hide missing sources, wrong regions, wrong windows, or duplicate versions.
+19. **"On uncertain commit, retry with a new mutation ID."** Multiplies side effects.
+20. **"Just retry infinitely when sinks slow down."** Triggers retry storms and retention expiry.
+21. **"Short inbox retention makes no difference."** Replays past TTL look new.
+22. **"Return `SUCCESS` on all exceptions."** Masks data bugs and uncommitted transactions.
 
-## 19. Câu hỏi và bài tập vận dụng
+## 19. Questions and Practice Exercises
 
-1. Giải thích khác nhau giữa `RECEIVED`, `DB_COMMITTED`, `SOURCE_ACKED`, `OUTBOX_APPLIED` và `PUBLISHED`.
-2. Vì sao ACK nguồn **trước** khi ghi bền vững có thể làm mất sự kiện?
-3. Vì sao ghi sink **trước** ACK nhưng thiếu idempotency có thể cộng trùng khi crash?
-4. Một client gửi transaction, mất kết nối trước khi nhận COMMIT ACK. Cần xác định trạng thái bằng cách nào trước khi retry?
-5. So sánh `(partition,offset)`, `(sourceSystem,eventId)` và `mutationId`. Vì sao cần cả ba?
-6. Hai bản E02 tại P0:1 và P1:4 có cùng eventId/payload. Phải tạo bao nhiêu inbox/outbox mutation và ACK bao nhiêu source positions?
-7. Nếu P0:2 được xử lý trước P0:1, next committed offset nào là an toàn? Giải thích bằng tập completedAhead.
-8. Trong ví dụ, vì sao có 13 delivery attempts nhưng chỉ 11 source positions và 10 inbox rows?
-9. Tại sao E07 có thể được inbox lưu một lần dù client/source chưa ACK lần đầu?
-10. Vì sao outbox có 7 mục nhưng relay gửi 8 lần mà sink vẫn chỉ áp dụng 7 mutation?
-11. Tính lại bốn nhóm doanh thu và chứng minh tổng `430000 VND` từ bảng nguồn.
-12. Nếu bỏ unique mutationId ở sink, điều gì xảy ra khi relay gửi lại E01?
-13. Nếu E02 lặp với amount `90000`, code đang làm gì? Vì sao không nên tự chọn “amount mới hơn”?
-14. Thiết kế transaction xử lý `INVALID_AMOUNT` sao cho có thể ACK mà không mất khả năng điều tra.
-15. Khi C99 chưa có trong bảng reference vì CDC chậm, chính sách nào phù hợp hơn: ACK sau quarantine hay defer? Điều kiện nghiệp vụ nào quyết định?
-16. Một consumer có offset 10,11,12,13; chỉ 10,12,13 đã commit DB. Khi nào được commit next offset=14?
-17. Khi nào có thể không cần outbox mà chỉ dùng transaction inbox + aggregate ngay trên một database?
-18. Vì sao Kafka transaction giữa nguồn và topic output không tự bảo đảm database ngoài đã ghi chính xác một lần?
-19. Xây output contract có `resultVersion` cho cửa sổ doanh thu phát PRELIMINARY → ON_TIME → CORRECTION; làm sao tránh SUM các phiên bản?
-20. Một stateful stream processor crash giữa checkpoint và commit sink. Cần khôi phục những state/offset nào để chống trùng/mất?
-21. Nếu event time đã quá watermark và state cửa sổ đã bị dọn, nên ghi outcome bền vững ở đâu trước ACK?
-22. Thiết kế idempotency retention khi broker lưu 7 ngày nhưng hệ thống cho phép backfill 90 ngày.
-23. Worker cũ tiếp tục ghi sau rebalance. Fencing token phải được kiểm tra ở đâu?
-24. Một batch có 4 partitions, chỉ 3 partial được accept. Được công bố full report hay chưa? Điều gì khác ACK của message broker?
-25. Với nguồn 5000 event/s và sink 3000 event/s trong 10 phút, backlog tăng khoảng bao nhiêu? Tại sao ACK trước không phải cách bảo toàn dữ liệu?
-26. Đề xuất ít nhất 12 metric để giám sát source progress, inbox/outbox, sink idempotency, checkpoint, lag và lỗi.
-27. Viết một test gửi lại cùng mutationId qua hai relay song song. Ràng buộc nào đảm bảo sink không áp dụng hai lần?
-28. Nếu inbox đã ghi event nhưng outbox chưa ghi, mô hình transaction nào bị vi phạm? Hậu quả là gì?
-29. Vẽ state machine cho input event từ DELIVERED tới SOURCE_ACKED và output mutation từ PENDING tới APPLIED/MARKED; thêm nhánh crash/retry.
-30. Đề xuất checklist để xác minh “mỗi event góp một lần” qua **source → validate → dedup → join → aggregate → sink**, ngay cả khi dữ liệu đến muộn hoặc update business version.
+1. Explain the differences between `RECEIVED`, `DB_COMMITTED`, `SOURCE_ACKED`, `OUTBOX_APPLIED`, and `PUBLISHED`.
+2. Why can ACKing the source **before** durable persistence lose events?
+3. Why can writing the sink **before** ACK without idempotency double-count on crashes?
+4. A client sends a transaction and disconnects before receiving COMMIT ACK. How must it determine status before retrying?
+5. Compare `(partition,offset)`, `(sourceSystem,eventId)`, and `mutationId`. Why are all three needed?
+6. Two E02 records at P0:1 and P1:4 share identical eventId/payload. How many inbox/outbox mutations must be created and how many source positions ACKed?
+7. If P0:2 finishes before P0:1, what is the safe next committed offset? Explain via `completedAhead`.
+8. In the example, why are there 13 delivery attempts yet only 11 source positions and 10 inbox rows?
+9. Why does the inbox store E07 once even though the client/source missed the first ACK?
+10. Why did the outbox hold 7 entries and the relay send 8 times while the sink applied only 7 mutations?
+11. Recompute the four revenue groups and prove the `430000 VND` total from the source table.
+12. If unique mutationId is removed from the sink, what happens when the relay resends E01?
+13. If E02 repeats with amount `90000`, what does the code do? Why not pick "the newer amount" automatically?
+14. Design a transaction handling `INVALID_AMOUNT` so the source can be ACKed without losing auditability.
+15. When C99 is missing from the reference table due to CDC lag, which policy fits better: ACK after quarantine or defer? Which business criteria decide?
+16. A consumer has offsets 10, 11, 12, 13; only 10, 12, 13 committed to DB. When can next offset=14 be committed?
+17. When can you skip an outbox and just run transactional inbox + aggregate directly inside one database?
+18. Why do Kafka transactions between source and output topics not automatically ensure an external database wrote exactly once?
+19. Design an output contract with `resultVersion` for revenue windows emitting PRELIMINARY → ON_TIME → CORRECTION; how do you avoid SUMming versions?
+20. A stateful stream processor crashes between checkpoint and sink commit. Which state/offsets must be restored to avoid losing or duplicating data?
+21. If event time passed the watermark and window state was evicted, where should outcomes persist durably before ACKing?
+22. Design idempotency retention when a broker retains 7 days while backfills run up to 90 days.
+23. An old worker keeps writing after rebalance. Where must fencing tokens be checked?
+24. A batch job has 4 partitions with only 3 partials accepted. Can a full report publish yet? How does this differ from message-broker ACKs?
+25. With a 5,000 events/s source and 3,000 events/s sink over 10 minutes, roughly how much does the backlog grow? Why is early ACK not a data-preservation strategy?
+26. Propose at least 12 metrics covering source progress, inbox/outbox, sink idempotency, checkpoints, lag, and errors.
+27. Write a test sending the same mutationId concurrently via two parallel relays. Which constraint keeps the sink from applying it twice?
+28. If the inbox persisted an event while the outbox failed to write, which transaction invariant broke? What is the consequence?
+29. Draw the state machine for input events from DELIVERED to SOURCE_ACKED and output mutations from PENDING to APPLIED/MARKED; include crash/retry branches.
+30. Propose a checklist proving "each event contributes once" across **source → validate → dedup → join → aggregate → sink**, even with late data and business version updates.
 
-**Ghi nhớ:** **Phối hợp xác nhận đầu vào với ghi đầu ra** không phải chỉ chọn gọi `ack()` trước hay sau `save()`. Phải xác định **điểm đã nhận trách nhiệm bền vững**. Nếu ACK trước khi có điểm đó, dữ liệu có thể mất; nếu ghi trước ACK mà thiếu idempotency, dữ liệu có thể bị nhân. Transactional **inbox/outbox**, commit offset liên tục theo partition, sink có **mutationId duy nhất**, checkpoint và fencing giúp hệ thống chịu được retry, mất ACK và node failure. Trong **DATA_PROCESSING**, hãy kết hợp bảo đảm ấy với chuẩn hóa, lọc, join, tổng hợp, event-time windows, backpressure và đối soát theo **tập nguồn, đóng góp hợp lệ, mutation đã áp dụng và kết quả hiện hành**, không nhầm nhiều lần giao nhận với nhiều giao dịch nghiệp vụ.
+**Takeaways:** **Coordinating input acknowledgment with output writes** is not merely picking whether to call `ack()` before or after `save()`. You must establish **the point of durable responsibility**. ACKing before reaching that point risks data loss; writing before ACKing without idempotency risks duplication. Transactional **inbox/outbox**, contiguous per-partition offset commits, sinks with **unique mutationIds**, checkpoints, and fencing make systems resilient across retries, lost ACKs, and node failures. In **DATA_PROCESSING**, combine these guarantees with normalization, filtering, joins, aggregation, event-time windows, backpressure, and reconciliation across **source sets, valid contributions, applied mutations, and current results**—never mistaking multiple deliveries for multiple business transactions.

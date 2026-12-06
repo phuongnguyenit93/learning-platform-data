@@ -1,11 +1,11 @@
-# Thực hành message group để giữ thứ tự theo đơn hàng
+# Practicing Message Groups to Preserve Per-Order Ordering
 
-> **Chương:** Bài tập tổng hợp  
-> **Mục tiêu:** Dùng message grouping để nhiều consumer xử lý song song nhiều đơn hàng nhưng các sự kiện của **cùng một đơn hàng** vẫn được giao cho cùng một consumer theo thứ tự. Lab sử dụng JMS property `JMSXGroupID`, một queue và hai consumer; ví dụ chạy trực tiếp với ActiveMQ Classic 5.x (`javax.jms`). Phần cuối chỉ ra các điểm cần kiểm chứng khi chạy Artemis (`jakarta.jms`) và khi broker nằm trong cluster.
+> **Chapter:** Hands-on Exercises  
+> **Objective:** Use message grouping so multiple consumers can process different orders in parallel while events for **the same order** are still delivered to the same consumer in sequence. The lab uses the JMS property `JMSXGroupID`, one queue, and two consumers; the example runs directly on ActiveMQ Classic 5.x (`javax.jms`). The final section highlights what to verify when running Artemis (`jakarta.jms`) and when the broker is clustered.
 
-## 1. Bài toán và hợp đồng thứ tự
+## 1. Problem Statement and Ordering Contract
 
-Một hệ thống order phát ra nhiều sự kiện cho từng đơn hàng:
+An order system emits multiple events per order:
 
 - `OrderCreated`
 - `PaymentAuthorized`
@@ -13,11 +13,11 @@ Một hệ thống order phát ra nhiều sự kiện cho từng đơn hàng:
 - `OrderPacked`
 - `OrderShipped`
 
-Các order khác nhau có thể được xử lý song song. Nhưng với cùng một order, `OrderShipped` không được xử lý trước `PaymentAuthorized`, và `InventoryReserved` không được ghi nhận sau `OrderPacked`.
+Different orders can be processed in parallel. However, for the same order, `OrderShipped` must not be processed before `PaymentAuthorized`, and `InventoryReserved` must not be recorded after `OrderPacked`.
 
-Ví dụ có ba order A, B, C. Producer gửi xen kẽ:
+For example, given three orders A, B, and C, the producer sends interleaved events:
 
-| Thứ tự enqueue toàn queue | Order | Sequence | Event |
+| Global Queue Enqueue Order | Order | Sequence | Event |
 |---:|---|---:|---|
 | 1 | A | 1 | OrderCreated |
 | 2 | B | 1 | OrderCreated |
@@ -29,26 +29,26 @@ Ví dụ có ba order A, B, C. Producer gửi xen kẽ:
 | 8 | B | 3 | InventoryReserved |
 | 9 | C | 3 | InventoryReserved |
 
-Broker có thể phân phối A cho consumer-1, B cho consumer-2 và C cho một trong hai. Điều kiện cần giữ là:
+The broker may distribute A to consumer-1, B to consumer-2, and C to either one. The invariants to preserve are:
 
-1. Sequence của từng order tăng đúng `1, 2, 3, ...`.
-2. Tại một thời điểm, các message thuộc cùng một group được gán cho cùng consumer đang sở hữu group đó.
-3. Các group khác nhau vẫn có thể chạy đồng thời trên nhiều consumer.
-4. Khi consumer mất kết nối, message chưa được ACK có thể redeliver; group có thể được gán lại cho consumer còn sống.
+1. Each order's sequence strictly increases `1, 2, 3, ...`.
+2. At any given time, messages belonging to the same group are assigned to the same consumer currently owning that group.
+3. Different groups can still run concurrently across multiple consumers.
+4. When a consumer disconnects, un-ACKed messages may be redelivered; the group may be reassigned to a surviving consumer.
 
-**Message group không tạo global FIFO giữa các order.** Nó tạo affinity và thứ tự theo group. Thứ tự giữa A và B không phải một hợp đồng nghiệp vụ trong bài này.
+**Message groups do not provide global FIFO across orders.** They provide per-group affinity and ordering. Ordering between A and B is not a business contract in this exercise.
 
-## 2. JMSXGroupID hoạt động thế nào?
+## 2. How Does JMSXGroupID Work?
 
-Producer gắn một property ổn định vào mỗi message:
+The producer attaches a stable property to each message:
 
 ```java
 message.setStringProperty("JMSXGroupID", orderId);
 ```
 
-Broker dùng giá trị `JMSXGroupID` để chọn consumer sở hữu group. Các message tiếp theo có cùng group ID được gửi tới consumer đó, trong khi group ID khác có thể được phân phối cho consumer khác. Tên property là `JMSXGroupID`; không tự đổi thành `groupId`, `orderId` hoặc header tùy ý nếu muốn broker nhận diện message group.
+The broker uses the `JMSXGroupID` value to select the consumer that owns the group. Subsequent messages with the same group ID are sent to that consumer, while different group IDs may be distributed to other consumers. The property name is `JMSXGroupID`; do not rename it to `groupId`, `orderId`, or an arbitrary header if you want the broker to recognize the message group.
 
-Ví dụ:
+Example:
 
 | Message | `JMSXGroupID` | `orderSequence` |
 |---|---|---:|
@@ -58,21 +58,21 @@ Ví dụ:
 | `OrderCreated(B)` | `order-B` | 1 |
 | `PaymentAuthorized(B)` | `order-B` | 2 |
 
-`orderSequence` trong ví dụ là property nghiệp vụ do ứng dụng tự định nghĩa. Nó giúp consumer phát hiện gap hoặc đảo thứ tự; broker không tự tăng giá trị này. `JMSXGroupID` xác định group, còn sequence number xác định thứ tự nghiệp vụ bên trong group.
+`orderSequence` in this example is an application-defined business property. It helps consumers detect gaps or out-of-order deliveries; the broker does not auto-increment this value. `JMSXGroupID` identifies the group, while the sequence number defines business order within the group.
 
-### 2.1 Group ID phải ổn định và có cardinality hợp lý
+### 2.1 Group ID Must Be Stable and Have Reasonable Cardinality
 
-- Dùng order ID hoặc một khóa partition ổn định, không dùng random UUID mới cho mỗi event.
-- Mọi producer phải chuẩn hóa cùng một cách viết: `order-123` và `ORDER-123` là hai group khác nhau nếu broker so sánh chuỗi phân biệt hoa/thường.
-- Không dùng customer ID nếu mục tiêu là xử lý độc lập theo từng order; làm vậy sẽ gom tất cả order của một khách hàng vào một group và giảm song song.
-- Tránh group ID rỗng/null; message không có group ID không có affinity theo order.
-- Không dùng dữ liệu nhạy cảm trực tiếp làm group ID nếu broker console/log có thể hiển thị; dùng opaque key.
+- Use the order ID or a stable partition key; do not generate a new random UUID per event.
+- All producers must normalize formatting identically: `order-123` and `ORDER-123` are two different groups if the broker compares strings case-sensitively.
+- Do not use customer ID if the goal is independent per-order processing; doing so groups all orders for a customer into one group and reduces parallelism.
+- Avoid empty/null group IDs; messages without a group ID have no per-order affinity.
+- Do not use sensitive data directly as the group ID if broker consoles/logs may display it; use an opaque key.
 
-Một group quá nóng có thể trở thành bottleneck. Nếu một order phát ra hàng nghìn event mỗi giây, tăng consumer count không làm các event của order đó chạy song song mà vẫn giữ thứ tự. Muốn tăng throughput cho một entity nóng, cần thay đổi mô hình partition/ordering hoặc chia aggregate theo business key phù hợp.
+An overly hot group can become a bottleneck. If one order emits thousands of events per second, increasing the consumer count will not parallelize events for that order while preserving order. To scale throughput for a hot entity, change the partitioning/ordering model or split aggregates by a suitable business key.
 
-### 2.2 Broker affinity không tự bảo đảm business completion order
+### 2.2 Broker Affinity Alone Does Not Guarantee Business Completion Order
 
-Broker có thể giao các message của một group cho cùng consumer theo thứ tự. Nhưng ứng dụng vẫn có thể tự phá thứ tự nếu callback nhận message rồi đẩy từng message vào một thread pool không có serialization theo group:
+The broker may deliver a group's messages to the same consumer in order. Yet the application can still break ordering if its message callback dispatches each message onto a thread pool without per-group serialization:
 
 ```text
 JMS listener receives sequence 1 -> submits worker A
@@ -80,14 +80,14 @@ JMS listener receives sequence 2 -> submits worker B
 worker B finishes before worker A
 ```
 
-Vì vậy:
+Therefore:
 
-- Xử lý đồng bộ trong callback/consumer loop là cách đơn giản nhất cho lab.
-- Nếu cần async processing, dùng keyed serial executor: cùng `JMSXGroupID` vào cùng một lane tuần tự; group khác có lane khác.
-- Chỉ commit/ACK sau khi business processing của message hoàn tất.
-- Nếu DB update phải theo thứ tự, dùng transaction/locking hoặc optimistic version check ở DB.
+- Synchronous processing inside the callback/consumer loop is the simplest approach for the lab.
+- If async processing is required, use a keyed serial executor: messages with the same `JMSXGroupID` go into the same sequential lane; different groups get different lanes.
+- Only commit/ACK after the message's business processing finishes.
+- If DB updates must be ordered, use transactions/locking or optimistic version checks in the DB.
 
-## 3. Thiết kế lab
+## 3. Lab Design
 
 ```mermaid
 flowchart LR
@@ -98,25 +98,25 @@ flowchart LR
     C2 --> L2["Log group → consumer"]
 ```
 
-**Cấu hình lab**
+**Lab Configuration**
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
-| Broker | ActiveMQ Classic 5.x local |
+| Broker | Local ActiveMQ Classic 5.x |
 | Protocol | OpenWire TCP |
 | Java | 17 |
 | JMS API | `javax.jms` |
 | Queue | `lab.orders.grouped` |
 | Group key | `JMSXGroupID = orderId` |
 | Sequence property | `orderSequence` |
-| Producer | Một session transacted, gửi message xen kẽ nhiều order |
-| Consumers | Hai process độc lập, mỗi process một transacted session |
+| Producer | One transacted session, interleaving messages from multiple orders |
+| Consumers | Two independent processes, each with a transacted session |
 
-Chạy trên broker lab riêng. Tạo queue hoặc cho phép auto-create theo policy lab; không dùng queue production. Bắt đầu bằng queue rỗng để sequence assertion có baseline rõ ràng.
+Run on a dedicated lab broker. Create the queue or allow auto-creation per lab policy; do not use production queues. Start with an empty queue so sequence assertions have a clean baseline.
 
-## 4. Tạo project Java
+## 4. Creating the Java Project
 
-### 4.1 Cấu trúc thư mục
+### 4.1 Directory Structure
 
 ```text
 message-group-lab/
@@ -163,11 +163,11 @@ application {
 }
 ```
 
-Dependency `activemq-client` ở đây là Classic OpenWire client và dùng `javax.jms`. Đây là mốc phiên bản cho lab, không phải khẳng định bản mới nhất hoặc khuyến nghị production.
+The `activemq-client` dependency here is the Classic OpenWire client using `javax.jms`. This is a pinned reference version for the lab, not a claim of the latest version or a production recommendation.
 
-## 5. Producer gửi xen kẽ message của nhiều order
+## 5. Producer Sending Interleaved Messages for Multiple Orders
 
-Tạo `src/main/java/lab/MessageGroupLab.java`:
+Create `src/main/java/lab/MessageGroupLab.java`:
 
 ```java
 package lab;
@@ -221,7 +221,7 @@ public final class MessageGroupLab {
         String url = env("BROKER_URL", "tcp://127.0.0.1:61616");
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
-        // Giữ prefetch nhỏ để quan sát dispatch và failover trong lab.
+        // Keep prefetch small to observe dispatch and failover in the lab.
         factory.getPrefetchPolicy().setQueuePrefetch(1);
         return factory;
     }
@@ -246,7 +246,7 @@ public final class MessageGroupLab {
                 try {
                     producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 
-                    // Gửi xen kẽ: sequence 1 của mọi order, rồi sequence 2...
+                    // Send interleaved: sequence 1 of every order, then sequence 2...
                     for (int sequence = 1;
                          sequence <= EVENTS_PER_ORDER; sequence++) {
                         for (String orderId : ORDERS) {
@@ -303,7 +303,7 @@ public final class MessageGroupLab {
                 System.out.printf("CONSUMER_READY id=%s%n", consumerId);
                 try {
                     while (true) {
-                        // Chạy hai consumer trước, sau đó mới chạy producer.
+                        // Start both consumers first, then run the producer.
                         Message message = consumer.receive(30000);
                         if (message == null) {
                             break;
@@ -332,8 +332,8 @@ public final class MessageGroupLab {
                                     + " current=" + sequence);
                         }
 
-                        // Xử lý đồng bộ: không dispatch message cùng group
-                        // sang thread pool song song.
+                        // Process synchronously: do not dispatch messages in
+                        // the same group to a parallel thread pool.
                         try {
                             processOrderEvent(
                                     consumerId, orderId, sequence, eventType);
@@ -370,7 +370,7 @@ public final class MessageGroupLab {
                 "PROCESSED consumer=%s group=%s sequence=%d event=%s%n",
                 consumerId, orderId, sequence, eventType);
 
-        // Mô phỏng công việc có thời gian; mỗi consumer vẫn xử lý tuần tự.
+        // Simulate timed work; each consumer still processes sequentially.
         Thread.sleep(100);
     }
 
@@ -397,32 +397,32 @@ public final class MessageGroupLab {
 }
 ```
 
-Producer dùng một transacted session để thứ tự gửi trong từng order được xác định rõ. Vòng lặp ngoài là sequence, vòng lặp trong là order, nên queue nhận message xen kẽ giữa các order nhưng sequence của từng order vẫn tăng dần. Mỗi message đặt cùng `JMSXGroupID` cho một order.
+The producer uses a single transacted session so the send order within each order is deterministic. The outer loop is sequence and the inner loop is order, so the queue receives interleaved messages across orders while the sequence within each order still increases monotonically. Each message sets the same `JMSXGroupID` per order.
 
-Consumer xử lý đồng bộ và commit từng message. `connection.setClientID()` ở đây chỉ giúp nhận diện connection trong log/management; nó **không** tạo message group và cũng không phải durable subscription.
+The consumer processes synchronously and commits each message. Here, `connection.setClientID()` only helps identify the connection in logs/management; it does **not** create a message group and is not a durable subscription.
 
-## 6. Chạy lab với hai consumer
+## 6. Running the Lab with Two Consumers
 
-### 6.1 Build và chuẩn bị queue
+### 6.1 Build and Prepare the Queue
 
-Tại thư mục project:
+In the project directory:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ./gradlew clean installDist
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat clean installDist
 ```
 
-Xác nhận broker Classic đang chạy tại `tcp://127.0.0.1:61616`. Queue `lab.orders.grouped` cần rỗng trước mỗi lần chạy baseline. Nếu broker yêu cầu authentication, đặt `BROKER_USER` và `BROKER_PASSWORD` trong environment; không ghi mật khẩu vào source code.
+Confirm that the Classic broker is running at `tcp://127.0.0.1:61616`. Queue `lab.orders.grouped` must be empty before each baseline run. If the broker requires authentication, set `BROKER_USER` and `BROKER_PASSWORD` in the environment; do not put passwords in source code.
 
-### 6.2 Khởi động hai consumer trước producer
+### 6.2 Start Two Consumers Before the Producer
 
-Mở hai terminal độc lập, chạy:
+Open two independent terminals and run:
 
 ```powershell
 .\build\install\message-group-lab\bin\message-group-lab.bat consume consumer-1
@@ -432,19 +432,19 @@ Mở hai terminal độc lập, chạy:
 .\build\install\message-group-lab\bin\message-group-lab.bat consume consumer-2
 ```
 
-Đợi cả hai terminal in `CONSUMER_READY`. Consumer đợi tối đa 30 giây cho message đầu tiên; vì vậy chạy producer ngay sau khi cả hai consumer sẵn sàng. Khi queue idle đủ 30 giây, consumer thoát.
+Wait for both terminals to print `CONSUMER_READY`. Consumers wait at most 30 seconds for the first message; therefore run the producer immediately after both consumers are ready. Once the queue is idle for 30 seconds, the consumers exit.
 
-Sau đó chạy producer trong terminal thứ ba:
+Then run the producer in a third terminal:
 
 ```powershell
 .\build\install\message-group-lab\bin\message-group-lab.bat produce
 ```
 
-Producer gửi 4 order × 6 event = 24 message trong một JMS transaction. Consumer nhận, xử lý đồng bộ và commit từng message.
+The producer sends 4 orders × 6 events = 24 messages in one JMS transaction. Consumers receive, process synchronously, and commit each message.
 
-### 6.3 Kết quả cần quan sát
+### 6.3 Results to Observe
 
-Log có dạng:
+Logs look like:
 
 ```text
 PROCESSED consumer=consumer-1 group=order-A sequence=1 event=OrderCreated
@@ -453,19 +453,19 @@ PROCESSED consumer=consumer-1 group=order-A sequence=2 event=PaymentAuthorized
 PROCESSED consumer=consumer-2 group=order-B sequence=2 event=PaymentAuthorized
 ```
 
-Phân công thực tế có thể khác: broker có thể gán A/B/C/D cho consumer khác tùy thời điểm consumer đăng ký và dispatch. Điều cần xác minh là:
+Actual assignment may differ: the broker may assign A/B/C/D to different consumers depending on consumer registration timing and dispatch. What to verify:
 
-- Tất cả message của `order-A` trong một lần chạy được xử lý bởi cùng consumer.
-- Tất cả message của `order-B` trong một lần chạy được xử lý bởi cùng consumer.
-- Với mỗi order, sequence quan sát được là 1 → 2 → 3 → 4 → 5 → 6.
-- Có ít nhất hai consumer thực sự nhận message nếu số group và tải đủ để broker phân phối; không yêu cầu mỗi consumer nhận đúng một nửa.
-- Queue cuối cùng không còn pending message.
+- All messages of `order-A` in a single run are processed by the same consumer.
+- All messages of `order-B` in a single run are processed by the same consumer.
+- For each order, the observed sequence is 1 → 2 → 3 → 4 → 5 → 6.
+- At least two consumers actually receive messages when group count and load allow distribution; an exact 50/50 split is not required.
+- The queue ends with no pending messages.
 
-Consumer giữ `lastSequenceByOrder` trong memory để phát hiện sequence nhảy lùi/nhảy cóc trong một lần chạy. Đây là assertion của lab, **không phải cơ chế idempotency bền vững**: map mất khi process restart. Production cần lưu version/sequence đã áp dụng ở DB hoặc state store.
+The consumer keeps `lastSequenceByOrder` in memory to detect backwards or skipped sequences within a single run. This is a lab assertion, **not a durable idempotency mechanism**: the map is lost on process restart. Production must store applied versions/sequences in a DB or state store.
 
-### 6.4 Kiểm tra log bằng cách gom theo group
+### 6.4 Inspecting Logs by Grouping by Group
 
-Copy log `PROCESSED` của cả hai consumer vào một file rồi nhóm theo `group`:
+Copy the `PROCESSED` logs from both consumers into one file and group by `group`:
 
 ```text
 group=order-A:
@@ -478,68 +478,68 @@ group=order-C:
   consumer-1: 1, 2, 3, 4, 5, 6
 ```
 
-Không đánh giá bằng thứ tự dòng khi ghép log hai terminal: đồng hồ/flush của hai process có thể làm dòng log xuất hiện lệch. Dùng timestamp, event ID, order ID và sequence để tái dựng thứ tự trong từng group.
+Do not evaluate by line order when merging logs from two terminals: process clocks/flushing can skew line ordering. Use timestamp, event ID, order ID, and sequence to reconstruct the order within each group.
 
-## 7. Thử nghiệm đối chứng: bỏ group ID và gom mọi order vào một group
+## 7. Control Experiments: Removing Group ID and Collapsing All Orders into One Group
 
-Mục tiêu là hiểu chính xác message grouping mang lại điều gì.
+The goal is to understand exactly what message grouping provides.
 
-### 7.1 Đối chứng A — không đặt JMSXGroupID
+### 7.1 Control A — Not Setting JMSXGroupID
 
-Trong nhánh lab riêng, bỏ dòng:
-
-```java
-message.setStringProperty("JMSXGroupID", orderId);
-```
-
-Gửi cùng chuỗi event xen kẽ và chạy hai consumer. Broker có thể phân phối message theo dispatch/prefetch thông thường; một order có thể được giao cho consumer-1 ở sequence 1 rồi consumer-2 ở sequence 2. Kết quả có thể khác theo tốc độ và prefetch, vì vậy chạy nhiều lần để quan sát.
-
-**Kết luận cần rút ra:** không có group ID thì broker không có thông tin để giữ affinity theo order. Không nên yêu cầu một lần chạy duy nhất phải tạo ra đảo thứ tự; cần quan sát đủ lần hoặc thêm tải xử lý để làm rõ khả năng phân tán.
-
-### 7.2 Đối chứng B — dùng cùng một group ID cho tất cả order
-
-Thay:
+On a separate lab branch, remove the line:
 
 ```java
 message.setStringProperty("JMSXGroupID", orderId);
 ```
 
-bằng:
+Send the same interleaved event stream and run two consumers. The broker may distribute messages according to standard dispatch/prefetch; an order might be delivered to consumer-1 at sequence 1 and then consumer-2 at sequence 2. Outcomes depend on speed and prefetch, so run multiple times to observe.
+
+**Takeaway:** without a group ID, the broker has no information to maintain per-order affinity. Do not require a single run to produce an out-of-order case; observe enough runs or add processing load to expose the distribution behavior.
+
+### 7.2 Control B — Using the Same Group ID for All Orders
+
+Replace:
+
+```java
+message.setStringProperty("JMSXGroupID", orderId);
+```
+
+with:
 
 ```java
 message.setStringProperty("JMSXGroupID", "all-orders");
 ```
 
-Tất cả message được gom vào một group. Broker sẽ giữ affinity về một consumer, vì thế throughput gần với một consumer xử lý tuần tự. Đây là lỗi partition key thường gặp: group ID không đủ chi tiết làm mất song song giữa các order.
+All messages are collapsed into a single group. The broker maintains affinity to one consumer, so throughput approaches that of a single consumer processing sequentially. This is a common partition-key mistake: an insufficiently granular group ID eliminates parallelism across orders.
 
-### 7.3 Bảng so sánh
+### 7.3 Comparison Table
 
-| Cấu hình | Affinity theo order | Song song giữa order | Thứ tự trong order |
+| Configuration | Per-Order Affinity | Parallelism Across Orders | Per-Order Sequence |
 |---|---|---|---|
-| Không có group ID | Không | Có thể cao | Không được bảo đảm bởi grouping |
-| `JMSXGroupID = orderId` | Có | Có, theo số group và consumer | Broker giữ thứ tự dispatch trong group |
-| Cùng group ID cho mọi order | Có nhưng quá rộng | Gần như một lane | Có thứ tự trong lane, throughput bị giới hạn |
+| No group ID | No | Potentially high | Not guaranteed by grouping |
+| `JMSXGroupID = orderId` | Yes | Yes, by group and consumer count | Broker preserves dispatch order within group |
+| Same group ID for all orders | Yes, but too coarse | Effectively one lane | Ordered within the lane, throughput is limited |
 
-## 8. Thử nghiệm consumer failure và group reassignment
+## 8. Testing Consumer Failure and Group Reassignment
 
-Message group không phải một lease nghiệp vụ vĩnh viễn. Khi consumer mất kết nối, broker có thể giải phóng ownership và gán group cho consumer khác. Message đã giao nhưng chưa commit có thể redeliver.
+A message group is not a permanent business lease. When a consumer disconnects, the broker may release ownership and assign the group to another consumer. Delivered but uncommitted messages may be redelivered.
 
-Thực hiện trong lab:
+Perform in the lab:
 
-1. Tăng `EVENTS_PER_ORDER` lên 100 và tăng số order lên 20.
-2. Chạy hai consumer, sau đó chạy producer.
-3. Khi một consumer đang xử lý, dừng process đó đột ngột (kill process, không đóng graceful).
-4. Quan sát consumer còn sống tiếp tục nhận các group được reassigned; message chưa ACK có thể redeliver.
-5. Kiểm tra sequence và business state của các order liên quan.
+1. Increase `EVENTS_PER_ORDER` to 100 and increase order count to 20.
+2. Start two consumers, then run the producer.
+3. While one consumer is processing, terminate that process abruptly (kill the process rather than shutting down gracefully).
+4. Observe the surviving consumer continuing to receive the reassigned groups; un-ACKed messages may be redelivered.
+5. Check the sequence and business state of the affected orders.
 
-Kỳ vọng:
+Expectations:
 
-- Group đang do consumer bị dừng sở hữu có thể chuyển sang consumer còn sống.
-- Message chưa commit có thể xuất hiện lại; consumer phải idempotent.
-- Không được giả định `consumerId` của một order bất biến qua toàn bộ vòng đời hệ thống.
-- Sau khi reconnect, group ownership có thể thay đổi; kiểm tra lại log và thứ tự theo order.
+- Groups owned by the killed consumer can transfer to the surviving consumer.
+- Uncommitted messages may reappear; consumers must be idempotent.
+- Never assume an order's `consumerId` is immutable across the entire system lifecycle.
+- After reconnect, group ownership may change; re-verify logs and per-order ordering.
 
-**Giới hạn của map trong lab:** `lastSequenceByOrder` chỉ lưu trong process. Khi group chuyển sang consumer khác, consumer mới không biết sequence trước đó. Để kiểm tra failover nghiêm túc, thêm bảng trạng thái:
+**Limitation of the in-memory lab map:** `lastSequenceByOrder` is stored only in-process. When a group transfers to another consumer, the new consumer does not know the previous sequence. For rigorous failover testing, add a state table:
 
 ```sql
 CREATE TABLE order_consumer_state (
@@ -548,13 +548,13 @@ CREATE TABLE order_consumer_state (
 );
 ```
 
-Trong một DB transaction, consumer kiểm tra sequence kế tiếp phải bằng `last_applied_sequence + 1`, áp dụng business update và cập nhật sequence. Unique constraint/row lock hoặc optimistic version bảo vệ khi consumer cũ và consumer mới có xử lý chồng lấn trong cửa sổ failure detection.
+Within a DB transaction, the consumer verifies that the next sequence equals `last_applied_sequence + 1`, applies the business update, and updates the sequence. Unique constraints/row locks or optimistic versioning protect against overlapping processing between the old and new consumer during the failure-detection window.
 
-## 9. Giới hạn producer ordering và nhiều producer
+## 9. Producer Ordering Limits and Multiple Producers
 
-Message grouping chỉ có thể giữ thứ tự theo thứ tự message broker nhận/dispatch trong group. Nó không tự sắp xếp theo timestamp nghiệp vụ.
+Message grouping can only preserve the order in which messages are received/dispatched by the broker within a group. It does not automatically sort by business timestamp.
 
-Ví dụ hai producer gửi đồng thời cho cùng order:
+For example, two producers send concurrently for the same order:
 
 ```text
 Producer A: OrderSequence=10
@@ -565,23 +565,23 @@ Network scheduling:
   broker receives sequence 10 second
 ```
 
-Broker không thể biết sequence 10 đáng lẽ phải đến trước chỉ từ `JMSXGroupID`. Nếu cùng order có nhiều producer:
+The broker cannot know that sequence 10 should arrive first from `JMSXGroupID` alone. If the same order has multiple producers:
 
-- Serialize publish theo order ở một producer partition hoặc một outbox relay có ordering key.
-- Giữ `orderSequence` tăng đơn điệu và duy nhất trong aggregate.
-- Consumer kiểm tra gap/duplicate/out-of-order theo sequence bền vững.
-- Nếu nhận sequence 11 khi đang chờ 10, giữ lại/retry theo workflow thay vì áp dụng sai thứ tự.
-- Không dùng `JMSPriority` như một cách thay thế sequence ordering.
+- Serialize publishing per order via a single producer partition or an outbox relay with an ordering key.
+- Keep `orderSequence` monotonically increasing and unique within the aggregate.
+- Have consumers check for gaps/duplicates/out-of-order sequences against durable state.
+- If sequence 11 arrives while waiting for 10, hold/retry per workflow rather than applying out of order.
+- Do not use `JMSPriority` as a substitute for sequence ordering.
 
-Một queue có message group cũng không bảo đảm business transaction hoàn tất đúng thứ tự nếu consumer đẩy xử lý sang thread khác, hoặc side effect ở DB/API có thời gian hoàn tất khác nhau.
+A queue with message groups also does not guarantee that business transactions complete in order if the consumer offloads work to different threads, or if DB/API side effects have varying completion times.
 
-## 10. Classic và Artemis: điểm tương đồng và khác biệt
+## 10. Classic and Artemis: Similarities and Differences
 
 ### 10.1 ActiveMQ Classic
 
-Classic dùng property `JMSXGroupID` để gắn message vào group. Broker giữ group affinity tới một consumer và có thể thêm property `JMSXGroupFirstForConsumer` trên message đầu tiên của group được giao cho consumer, giúp ứng dụng nhận biết group vừa được gán cho mình.
+Classic uses the `JMSXGroupID` property to assign messages to a group. The broker maintains group affinity to one consumer and can set the `JMSXGroupFirstForConsumer` property on the first message of a group delivered to a consumer, allowing the application to detect when a group has just been assigned to it.
 
-Classic cũng hỗ trợ cơ chế đóng group bằng message có cùng `JMSXGroupID` và `JMSXGroupSeq = -1`:
+Classic also supports closing a group using a message with the same `JMSXGroupID` and `JMSXGroupSeq = -1`:
 
 ```java
 TextMessage closeGroup = session.createTextMessage("close order group");
@@ -590,33 +590,33 @@ closeGroup.setIntProperty("JMSXGroupSeq", -1);
 producer.send(closeGroup);
 ```
 
-Đây là thao tác provider-specific cần test trên đúng Classic version và client. Chỉ gửi close marker khi producer chắc chắn không còn event hợp lệ cho group; nếu gửi sớm, message tiếp theo có thể được gán cho consumer khác.
+This is a provider-specific operation that must be tested on the exact Classic version and client. Only send a close marker when the producer is certain no further valid events remain for the group; if sent prematurely, subsequent messages may be assigned to a different consumer.
 
 ### 10.2 ActiveMQ Artemis
 
-Artemis hỗ trợ message grouping qua `JMSXGroupID`. Khi chạy một broker đơn, dùng cùng group ID cho các message của một order và kiểm tra các message được phân phối cùng consumer theo thứ tự.
+Artemis supports message grouping via `JMSXGroupID`. When running a single broker, use the same group ID for an order's messages and verify they are dispatched to the same consumer in order.
 
-Khi triển khai Artemis cluster, cần kiểm tra **group ownership xuyên node**. Message có thể được load-balance tới node/consumer khác; cấu hình grouping handler của cluster connection là cơ chế để các node thống nhất quyết định group owner. Nếu cluster có nhiều broker mà chỉ test một node, chưa chứng minh được ordering ở production topology.
+When deploying an Artemis cluster, you must verify **cross-node group ownership**. Messages may be load-balanced to other nodes/consumers; configuring the cluster connection's grouping handler is the mechanism for nodes to agree on the group owner. Testing only a single node when a cluster has multiple brokers does not prove ordering in the production topology.
 
-JMS client namespace tùy loại client:
+JMS client namespace depends on client type:
 
-- Classic 5.x client thường dùng `javax.jms`.
-- Artemis Jakarta client dùng `jakarta.jms`.
+- Classic 5.x clients typically use `javax.jms`.
+- Artemis Jakarta clients use `jakarta.jms`.
 
-Giữ nguyên property `JMSXGroupID` khi chuyển API namespace. Tuy vậy, phải test message group, reconnect, consumer failover và cluster grouping trên đúng Artemis version/client; không suy ra chỉ từ việc code compile.
+Keep the `JMSXGroupID` property unchanged when switching API namespaces. However, you must test message groups, reconnect, consumer failover, and cluster grouping on the exact Artemis version/client; do not infer behavior merely because code compiles.
 
-### 10.3 Những điều message group không giải quyết
+### 10.3 What Message Groups Do Not Solve
 
-- Không tạo exactly-once delivery; message chưa ACK vẫn có thể redeliver.
-- Không tự deduplicate event ID.
-- Không sắp xếp message đến từ nhiều producer theo sequence nghiệp vụ.
-- Không giữ ownership cố định khi consumer/broker failover.
-- Không bảo vệ thứ tự nếu ứng dụng tự chạy xử lý song song trong cùng group.
-- Không tự cân bằng tải một group nóng sang nhiều consumer mà vẫn tuần tự.
+- Do not provide exactly-once delivery; un-ACKed messages can still be redelivered.
+- Do not automatically deduplicate event IDs.
+- Do not sort messages arriving from multiple producers by business sequence.
+- Do not keep ownership fixed across consumer/broker failover.
+- Do not protect ordering if the application executes parallel processing within the same group.
+- Do not balance a single hot group across multiple consumers while staying sequential.
 
-## 11. Mở rộng lab: thêm kiểm tra sequence và idempotency ở database
+## 11. Lab Extension: Adding Sequence Verification and Idempotency in the Database
 
-Trong bài tập nâng cao, chuyển `lastSequenceByOrder` từ memory sang database. Bảng gợi ý:
+In the advanced exercise, move `lastSequenceByOrder` from memory to a database. Suggested tables:
 
 ```sql
 CREATE TABLE order_events (
@@ -637,42 +637,42 @@ CREATE TABLE orders (
 
 Consumer transaction:
 
-1. Bắt đầu DB transaction và khóa row order (`SELECT ... FOR UPDATE`) hoặc dùng optimistic version.
-2. Kiểm tra `event_id` đã tồn tại chưa; nếu có thì xác minh payload và bỏ qua duplicate.
-3. Yêu cầu `sequence_no = last_sequence + 1`.
-4. Ghi event và cập nhật trạng thái order trong cùng transaction.
-5. Commit DB, sau đó commit JMS session.
+1. Start a DB transaction and lock the order row (`SELECT ... FOR UPDATE`) or use an optimistic version.
+2. Check whether `event_id` already exists; if so, verify the payload and skip the duplicate.
+3. Require `sequence_no = last_sequence + 1`.
+4. Insert the event and update the order status in the same transaction.
+5. Commit the DB, then commit the JMS session.
 
-Nếu sequence bị gap, rollback JMS để retry sau khi event trước đến hoặc route vào workflow điều tra. Không ACK sequence 12 rồi bỏ sequence 11; điều đó làm mất khả năng phục hồi đúng thứ tự. Khi retry lâu dài, cần delay/backoff và DLQ để tránh queue bị một poison event chặn mãi.
+If there is a sequence gap, roll back JMS to retry after the earlier event arrives or route to an investigation workflow. Do not ACK sequence 12 and skip sequence 11; doing so destroys the ability to recover correct order. For prolonged retries, add delay/backoff and a DLQ to prevent a poison event from blocking the queue indefinitely.
 
-## 12. Checklist nghiệm thu
+## 12. Acceptance Checklist
 
-- [ ] Queue lab rỗng trước khi chạy baseline.
-- [ ] Producer đặt `JMSXGroupID` bằng order ID ổn định trên mọi event.
-- [ ] Mỗi message có `orderSequence` tăng dần theo order.
-- [ ] Producer gửi xen kẽ nhiều order bằng một session có thứ tự xác định.
-- [ ] Hai consumer đã sẵn sàng trước khi producer gửi.
-- [ ] Cùng một group được xử lý bởi cùng consumer trong một ownership period.
-- [ ] Sequence của từng order không giảm hoặc nhảy cóc trong baseline.
-- [ ] Các order khác nhau được phân phối song song khi có đủ consumer/group.
-- [ ] Xử lý trong mỗi consumer tuần tự; ACK/commit sau khi xử lý xong.
-- [ ] Consumer failure tạo redelivery/reassignment được quan sát và đối soát.
-- [ ] Duplicate event không tạo duplicate business effect.
-- [ ] Nhiều producer cùng order được serialize hoặc kiểm sequence ở consumer.
-- [ ] Nếu Artemis cluster, đã test grouping handler xuyên node.
-- [ ] Không coi message group là exactly-once hoặc global FIFO.
+- [ ] Lab queue is empty before running the baseline.
+- [ ] Producer sets `JMSXGroupID` to a stable order ID on every event.
+- [ ] Each message has an increasing `orderSequence` per order.
+- [ ] Producer sends interleaved orders using one session with deterministic ordering.
+- [ ] Both consumers are ready before the producer sends.
+- [ ] The same group is processed by the same consumer within an ownership period.
+- [ ] Each order's sequence neither decreases nor skips in the baseline.
+- [ ] Different orders are distributed in parallel when enough consumers/groups exist.
+- [ ] Processing inside each consumer is sequential; ACK/commit occurs after processing completes.
+- [ ] Consumer failure produces redelivery/reassignment that is observed and reconciled.
+- [ ] Duplicate events do not create duplicate business effects.
+- [ ] Multiple producers for the same order are serialized or sequence-checked at the consumer.
+- [ ] If using an Artemis cluster, cross-node grouping handler is tested.
+- [ ] Message groups are not treated as exactly-once or global FIFO.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-1. Nếu gửi 100 order với 2 consumer và `JMSXGroupID=orderId`, broker có thể xử lý bao nhiêu order song song?
-2. Nếu tất cả message dùng `JMSXGroupID=customerId`, điều gì xảy ra với throughput khi một khách hàng có nhiều order?
-3. Vì sao cần thêm `orderSequence` dù đã có `JMSXGroupID`?
-4. Nếu producer A gửi sequence 5 và producer B gửi sequence 6 đồng thời, broker có thể bảo đảm sequence 5 đến trước bằng cách nào?
-5. Điều gì xảy ra với message chưa commit khi consumer sở hữu group bị kill?
-6. Vì sao local map `lastSequenceByOrder` không đủ cho production failover?
-7. Khi nào cần serialize async worker theo group dù broker đã dispatch group tới cùng consumer?
-8. Classic `JMSXGroupSeq=-1` dùng để làm gì và vì sao cần thận trọng?
-9. Vì sao Artemis cluster cần kiểm tra grouping handler trong khi single broker lab có thể chạy đúng?
-10. Message grouping khác durable subscription và consumer priority ở điểm nào?
+1. If 100 orders are sent with 2 consumers and `JMSXGroupID=orderId`, how many orders can the broker process in parallel?
+2. If all messages use `JMSXGroupID=customerId`, what happens to throughput when one customer has many orders?
+3. Why is `orderSequence` still needed even with `JMSXGroupID`?
+4. If producer A sends sequence 5 and producer B sends sequence 6 concurrently, how can the broker ensure sequence 5 arrives first?
+5. What happens to uncommitted messages when the consumer owning a group is killed?
+6. Why is the local `lastSequenceByOrder` map insufficient for production failover?
+7. When must async workers be serialized per group even though the broker dispatches the group to the same consumer?
+8. What is Classic `JMSXGroupSeq=-1` used for and why must it be used cautiously?
+9. Why does an Artemis cluster need to test the grouping handler even when a single-broker lab works correctly?
+10. How does message grouping differ from durable subscriptions and consumer priority?
 
-**Kết luận:** Để giữ thứ tự theo đơn hàng, producer phải gắn **cùng `JMSXGroupID` cho mọi event của một order**, đồng thời phát event theo sequence nghiệp vụ ổn định. Broker dùng group ID để giữ affinity và dispatch tuần tự trong group, nhờ đó các order khác nhau vẫn có thể chạy song song. Ứng dụng phải xử lý đồng bộ theo group, commit sau business processing, chống duplicate khi redelivery và kiểm sequence bền vững khi consumer failover. Với nhiều producer hoặc Artemis cluster, cần thêm serialization/grouping coordination và test trên đúng topology; `JMSXGroupID` không tự tạo global ordering hay exactly-once.
+**Conclusion:** To preserve per-order ordering, the producer must attach **the same `JMSXGroupID` to every event of an order**, while emitting events in a stable business sequence. The broker uses the group ID to maintain affinity and dispatch sequentially within the group, allowing different orders to still execute in parallel. Applications must process synchronously per group, commit after business processing, prevent duplicates on redelivery, and check durable sequence state on consumer failover. With multiple producers or an Artemis cluster, additional serialization/grouping coordination and testing on the real topology are required; `JMSXGroupID` does not by itself provide global ordering or exactly-once delivery.

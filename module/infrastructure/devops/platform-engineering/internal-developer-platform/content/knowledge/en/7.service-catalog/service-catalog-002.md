@@ -1,426 +1,449 @@
-# Đăng ký dịch vụ mới và tiếp nhận dịch vụ có sẵn
+# Registering New Services and Onboarding Existing Services
 
-## Mục tiêu học tập
+A service catalog is a structured directory that helps an organization know which software services exist, who is accountable for them, what purpose they serve, what components they depend on, and how they are operated. For an Internal Developer Platform (IDP), the catalog is also the connecting hub between the self-service experience, project templates, resource provisioning, deployment, security, and operations.
 
-Sau bài học, bạn có thể:
+A catalog is only useful when its data is trustworthy enough and maintained throughout the service lifecycle. Therefore, an organization needs a process to register a new service as soon as a project is created, while also onboarding existing services that were created earlier without complete metadata or that are managed across multiple systems.
 
-1. Phân biệt **tạo dịch vụ mới**, **đăng ký vào software catalog** và **tiếp nhận một dịch vụ đang hoạt động**.
-2. Thiết kế luồng đăng ký theo golden path: từ yêu cầu của developer đến khi service có repository, CI/CD, trang catalog và quyền sở hữu rõ ràng.
-3. Đưa service hiện hữu vào catalog mà chưa cần viết lại ứng dụng hoặc thay đổi hạ tầng đang chạy.
-4. Xác định hợp đồng metadata, nguồn dữ liệu chuẩn, quy tắc định danh, kiểm tra chất lượng và cách xử lý đăng ký trùng.
-5. Áp dụng guardrail, vận hành vòng đời đăng ký và đánh giá kết quả bằng chỉ số trải nghiệm nhà phát triển.
+In `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, these two scenarios have different starting points. A new service can be registered right inside the repository creation or provisioning flow. An existing service needs to be discovered, have its identity verified, its owner located, relationships added, and information reconciled before being brought into the catalog. Both require a stable identifier, a clear metadata contract, and mechanisms to maintain data after registration.
 
-## 1. Vì sao đăng ký dịch vụ là một hành trình quan trọng của IDP?
+## 1. What Problem Does a Service Catalog Solve?
 
-Một developer muốn tạo HTTP service mới có thể phải tạo repository, chọn runtime, cấu hình CI/CD, yêu cầu database, xin quyền truy cập, viết tài liệu, tạo dashboard và liên hệ platform team để triển khai. Nếu mỗi việc là một biểu mẫu rời rạc, developer khó biết lúc nào service thực sự sẵn sàng và ai chịu trách nhiệm các bước còn thiếu.
+In an organization with multiple development teams, information about services is often scattered across repositories, deployment configuration files, cloud systems, dashboards, tickets, and internal documents. When someone needs to find an API, identify the on-call responder, or assess the impact of a change, they have to piece together information from many places.
 
-Trong khi đó, tổ chức thường đã có nhiều service production xuất hiện trước Internal Developer Platform (IDP). Chúng chạy trên Kubernetes, VM hoặc cloud, có pipeline và dashboard riêng nhưng chưa được mô tả nhất quán. Nếu IDP chỉ nhận service sinh từ template mới, phần lớn tri thức và nợ vận hành vẫn bị phân tán.
+A service catalog provides a shared model for finding and understanding services. A service record typically helps answer:
 
-Vì vậy, chương **Danh mục dịch vụ** cần giải quyết hai hành trình:
+- What are the service's name and identifier? What business purpose does it serve?
+- Which team owns the service and where can they be reached?
+- Where are the repository, documentation, APIs, and deployment environments?
+- Which databases, queues, APIs, or platforms does the service depend on?
+- What stage of its lifecycle is the service in?
+- Which dashboards, runbooks, alerts, or support processes exist?
+- Which standards and policies apply to the service?
 
-- **Dịch vụ mới:** developer tự tạo từ mẫu chuẩn, đi qua các bước cấp tài nguyên, thiết lập pipeline và đăng ký catalog.
-- **Dịch vụ có sẵn:** platform và service owner kiểm kê, chuẩn hóa, xác nhận chủ sở hữu rồi đưa service đang vận hành vào catalog, có thể nâng cấp theo chuẩn từng phần.
+The catalog reduces lookup time and supports ownership handovers, dependency analysis, upgrade planning, and service decommissioning. It also feeds self-service capabilities: the platform can know which team and environment a service belongs to and which resources are permitted to be linked.
 
-Đây là một chủ đề thuộc mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: thiết kế IDP như **sản phẩm nội bộ** giúp developer tự tạo service, yêu cầu tài nguyên và triển khai bằng golden path, cùng service catalog, template, self-service API, guardrail, vận hành và đo trải nghiệm. Trọng tâm của bài là thiết kế **onboarding có thể tự phục vụ, đáng tin cậy và duy trì được lâu dài**.
+A catalog does not automatically make a service secure or operable. A record with all fields populated but the wrong owner, wrong repository, or stale information still leads to bad decisions. Catalog quality depends on how data is registered, verified, updated, and governed.
 
-### Ba khái niệm cần phân biệt
+## 2. Registering New Services vs. Onboarding Existing Services
 
-| Khái niệm | Điều hệ thống thực hiện | Kết quả |
+Both flows produce a catalog record, yet they require different approaches.
+
+| Aspect | Registering a New Service | Onboarding an Existing Service |
 |---|---|---|
-| **Create / scaffold** | Sinh mã nguồn, repository, cấu hình CI/CD hoặc tài nguyên từ template | Thành phần phát triển và tài nguyên khởi đầu |
-| **Register** | Đưa mô tả entity vào software catalog qua descriptor, integration hoặc API | Entity có danh tính, owner, liên kết và khả năng tìm kiếm |
-| **Onboard / adopt** | Tiếp nhận service đang tồn tại, xác minh metadata và gắn với các chuẩn IDP | Service có ngữ cảnh kỹ thuật, owner và kế hoạch cải thiện |
+| Starting point | User creates a new project or service | Discovering existing repositories, workloads, or resources |
+| Information sources | Service creation form, template, self-service API, and owning team | Repositories, deployment systems, cloud inventory, docs, and owner interviews |
+| Initial completeness | Can require mandatory metadata before creation | Often uneven; requires verification and incremental enrichment |
+| Identifier | Can issue an ID during the creation workflow | Must reconcile to avoid creating duplicate records |
+| Dependencies | Can be declared upfront and supplemented later | Must be discovered from config, telemetry, and team confirmation |
+| Primary risks | Creating an inaccurate record or skipping required info | Misidentifying services, unclear owner, missing relations, or stale data |
+| Verification approach | Validate inputs and permissions prior to creation | Reconcile multiple sources and confirm with the owner |
 
-**Đăng ký không đồng nghĩa với triển khai.** Một service có thể xuất hiện trong catalog trước khi có workload chạy. Ngược lại, một workload production có thể đang phục vụ người dùng mà chưa có trang catalog. Sự xuất hiện của entity cũng không tự chứng minh service đã đạt tiêu chí bảo mật hoặc production readiness.
+New registration can usually be integrated into golden paths so users only declare information once. Onboarding existing services typically requires a discovery and data-cleanup phase. Simply importing a list of repository names should not be considered completed onboarding; the catalog must establish what the actual services are, who is accountable, and which information has been verified.
 
-## 2. Hai hành trình, một mô hình đích
+## 3. The Service Record Model
 
-| Tiêu chí | Tạo mới qua golden path | Tiếp nhận service hiện hữu |
+A catalog record should have a consistent structure yet remain flexible enough to represent different component kinds such as APIs, web applications, workers, libraries, databases, shared platforms, or technical documentation.
+
+### 3.1. Core Metadata Groups
+
+| Field Group | Examples | Purpose |
 |---|---|---|
-| Bắt đầu | Người dùng chọn template và tham số | Khảo sát repository, workload, API, pipeline đã có |
-| Định danh | Quy ước áp dụng khi tạo | Phải đối chiếu tên, alias và nhiều nguồn |
-| Metadata | Sinh từ form và template, bổ sung từ integration | Thu thập, xác minh, chuẩn hóa |
-| Owner | Bắt buộc chọn và xác thực | Có thể thiếu hoặc không còn chính xác |
-| CI/CD và observability | Có thể tạo theo chuẩn mới | Thường giữ công cụ cũ rồi tích hợp dần |
-| Rủi ro chính | Tạo tài nguyên dở dang, retry gây trùng | Nhận diện trùng, sai owner, link lỗi thời |
-| Kết quả tối thiểu | Entity tìm được, owner hợp lệ, đường dẫn thao tác rõ | Entity đúng service, owner xác nhận, tài liệu vận hành tìm được |
+| Identity | `service_id`, `name`, `kind`, `namespace` | Uniquely identify and classify the entity |
+| Description | `description`, `domain`, `tags` | Aid search and understanding of purpose |
+| Ownership | `owner_team`, `technical_contact`, `support_channel` | Establish accountability and contact channels |
+| Source | `repository_url`, `source_metadata_path` | Link to where source code and declared metadata are managed |
+| Runtime | `runtime`, `language`, `framework` | Understand the service's technical stack |
+| Deployment | `environments`, `deployment_system`, `current_version` | Link to release state and environments |
+| Dependencies | `depends_on`, `consumes`, `provides` | Describe relationships with other services and resources |
+| Operations | `dashboard_url`, `runbook_url`, `alert_route` | Support monitoring and incident response |
+| Governance | `data_classification`, `criticality`, `policy_status` | Specify governance and control requirements |
+| Lifecycle | `lifecycle`, `created_at`, `last_reviewed_at` | Track record status and freshness |
 
-Hai luồng đều hướng đến một **catalog contract**: định danh ổn định, tên và mô tả có nghĩa, loại, owner, system/domain, lifecycle, nguồn dữ liệu, quan hệ và liên kết tới các công cụ hoạt động.
+Not every entity kind needs every field. A library may not have deployment environments; a database may not have an application repository but needs backup, retention, and operator details. The catalog should use appropriate entity kinds and schemas instead of forcing everything to pretend to be an API service.
 
-~~~mermaid
+### 3.2. Stable Identifiers
+
+Display names can change, so a name should not serve as the unique identifier. Each service needs a stable `service_id`. The ID can be generated by the catalog or an authoritative registry, provided it follows uniqueness rules, is not arbitrarily reused, and can link across systems.
+
+Example:
+
+```yaml
+service_id: svc-invoice-api
+name: invoice-api
+kind: service
+namespace: finance
+```
+
+If a service is renamed or transfers teams, the ID remains constant so deployment history, dependencies, alerts, and reports are not split across multiple entities. If two records are determined to be the same service, there must be a merge process that preserves necessary aliases or mappings.
+
+### 3.3. Distinguishing Services, Components, and Resources
+
+The catalog should distinguish these concepts:
+
+- **Service:** a unit with a business or technical purpose and an accountable owner.
+- **Component:** a constituent part or capability provided by a service, such as an API, worker, frontend, or library.
+- **Resource:** a resource provisioned or used, such as a database, bucket, queue, namespace, or load balancer.
+- **System / domain:** a group of services related by business or architectural boundaries.
+
+A service can consist of multiple components and use multiple resources. A shared resource can be used by multiple services. Clear relationship modeling prevents the catalog from creating duplicate service records for every pod, container, or instance.
+
+## 4. Determining Data Sources and Metadata Ownership
+
+A catalog can aggregate data from multiple systems, but an authoritative source must be defined for each group of fields. If the same attribute can be edited in multiple places without rules, values will easily conflict.
+
+| Attribute | Possible Authoritative Source | How the Catalog Uses It |
+|---|---|---|
+| Service ID | Registry or catalog | Stable linking key |
+| Description and domain | Owner-declared metadata or catalog | Display and search |
+| Owner team | Group directory or verified catalog workflow | Display accountability and check permissions |
+| Repository | Source control platform | Link to code and repository status |
+| Deployment state | Deployment platform or orchestrator | Display environments, versions, and observed state |
+| Resource inventory | Provisioning system or cloud inventory | Link provisioned resources |
+| Policy status | Policy engine or governance system | Display evaluation results and timestamp |
+| Dashboards and alerts | Observability platform | Link to operational tools |
+
+This is an example allocation. Each organization must decide which systems are authoritative in its environment. The catalog may own some user-declared fields while holding read projections of others. When a field is synced from an external source, the UI should indicate the source and last updated time.
+
+A useful principle is to designate a single official write path per attribute. If owners are managed in a group directory, owner changes must be validated against the directory or an authorized workflow that updates it. The catalog can offer a convenient UI, but it must not silently invent an owner value that contradicts the identity system.
+
+## 5. Flow for Registering a New Service
+
+The new registration flow should occur naturally during service creation. Users should not have to finish creating a repository first and then hunt for a separate form to add it to the catalog if the platform already has the information from step one.
+
+```mermaid
 flowchart TD
-    A[Developer tạo service mới] --> B[Chọn golden-path template]
-    B --> C[Scaffold repository và workflow]
-    C --> D[Sinh catalog descriptor]
-    E[Tiếp nhận service có sẵn] --> F[Kiểm kê nguồn và xác nhận owner]
-    F --> G[Chuẩn hóa descriptor và identity]
-    D --> H{Validate và áp policy}
-    G --> H
-    H -->|Chưa đạt| I[Trả lỗi có hướng sửa]
-    I --> D
-    I --> G
-    H -->|Đạt| J[Đăng ký / Đồng bộ catalog]
-    J --> K[Kiểm tra entity và các liên kết]
-    K --> L[Developer tìm kiếm và sử dụng]
-    L --> M[Duy trì metadata và lifecycle]
-~~~
+    A[Select template or service type] --> B[Enter required metadata]
+    B --> C[Validate data and permissions]
+    C -->|Invalid| D[Display errors and how to fix]
+    D --> B
+    C -->|Valid| E[Issue service ID]
+    E --> F[Create repository and initial structure]
+    F --> G[Register catalog record]
+    G --> H[Link owner, source, and environments]
+    H --> I[Return result and next-step guidance]
+```
 
-Đây là luồng logic. Tùy công cụ, đăng ký có thể xảy ra thông qua Git discovery, URL descriptor, provider integration hoặc API. Điểm quan trọng là cùng dùng **mô hình dữ liệu và các kiểm tra tối thiểu**, nhưng không ép cả hai luồng đi qua những bước provisioning giống nhau.
+### 5.1. Collecting Metadata at the Right Time
 
-## 3. Hợp đồng metadata: phải đăng ký những gì?
+At project creation time, only require the information needed to establish identity, identify the owner, and apply policies. Fields such as dashboard or production version may not exist yet and can be populated when the service deploys.
 
-Một bản ghi service tốt giúp trả lời: **đây là gì, thuộc hệ thống nào, ai chịu trách nhiệm, mã và tài liệu ở đâu, liên quan đến thành phần nào, còn đang hoạt động không?**
+Initial information can include:
 
-| Metadata | Mục đích | Quy tắc đề xuất |
+- Service name and short description.
+- Owning team and contact channel.
+- Service or component kind.
+- Domain or business system.
+- Target repository or namespace.
+- Runtime or template type.
+- Data classification and criticality if required for policies.
+
+Do not ask users to type in details the platform can determine from their identity or template selection. However, fields affecting permissions, data, and accountability must be confirmed from a trusted source.
+
+### 5.2. Pre-Creation Validation
+
+Validate that the name is valid and non-conflicting, the owner exists, the requester has permission to create a service for that team, the service type is supported, and policy-mandated metadata is present. Errors should specify the exact field and cause. For example, "owner team does not exist" is different from "requester does not have permission to create a service in this team."
+
+### 5.3. Generating IDs and Linking Resources
+
+The service ID should be generated once and propagated across repository creation, pipeline setup, resource registration, and deployment. If a later step fails, the system must preserve the request state so the user can resume or retry safely.
+
+A successful repository creation followed by a failed catalog write should not force the user to recreate the whole project. The workflow must support idempotency or check for already-created resources and resume the missing step.
+
+### 5.4. Completing Metadata Across the Lifecycle
+
+Not all metadata exists at creation time. When the first pipeline runs, the platform can add the build link; when deployed to staging, it can register the environment; when dashboards are created, observability links are added. Each update should record the source, timestamp, and owner of the data.
+
+## 6. Flow for Onboarding Existing Services
+
+Service onboarding for existing services is the process of bringing pre-existing services into the catalog with verified identity, owner, metadata, and relationships. This is typically a multi-source discovery effort, because legacy information may be inconsistent or outdated.
+
+### 6.1. Candidate Discovery
+
+Candidate sources can include:
+
+- Repository lists in source control.
+- Workloads running in clusters or cloud accounts.
+- API gateways, DNS, and load balancers.
+- Inventories of databases, queues, buckets, and other resources.
+- CI/CD pipelines and deployment history.
+- Architecture docs, runbooks, and business system lists.
+- Lists provided by product teams.
+
+Not every repository or workload is a separate service. A repository can contain multiple services; a service can be deployed as multiple workloads; a scheduled job may be a component of another service. Entities must be identified at the granularity that has its own owner, purpose, and lifecycle.
+
+### 6.2. Normalization and Deduplication
+
+Before creating a record, compare candidates against the existing catalog using signals such as repository URL, service ID, namespace, endpoints, metadata files, owning team, and deployment relationships. Do not rely solely on name, because services can share names or be renamed.
+
+If two records appear likely to be the same service, verify with the owner or an authoritative source before merging. Preserve old aliases, history, and links so users do not lose their bearings.
+
+### 6.3. Owner Verification
+
+One of the most important steps is identifying the team actually accountable. You can start from CODEOWNERS, repository metadata, recent committers, on-call schedules, deployment info, or documentation. However, these signals are only supporting evidence; the team with the most commits is not necessarily the official owner.
+
+The workflow should require an authorized person or group to confirm ownership. If an owner cannot yet be found, the record can be marked `owner_unknown` or pending verification, along with a temporary steward if organizational policy provides one. Do not arbitrarily assign an owner just to fill a required field.
+
+### 6.4. Collecting Metadata and Relationships
+
+Once the entity and owner are confirmed, populate core fields: description, domain, repository, service type, runtime, environments, documentation, dashboards, runbooks, and data classification. Next, identify relationships such as which services consume its APIs, which databases it uses, which queues it publishes events to, and which platform it runs on.
+
+Relationships can be discovered from configuration or telemetry, but confidence levels must be distinguished. An observed network connection may be a real dependency, or it may be temporary access or a health check. For critical relationships, confirm with the owner.
+
+### 6.5. Reconciliation and Publication
+
+Compare collected metadata with authoritative sources, verify identity and relationships, confirm the owner, and only then publish the onboarded status. If optional fields are missing, the record can be published with an incomplete-metadata status and a list of items to finish. If the owner is missing or it is unclear what the service is, do not mark onboarding complete.
+
+## 7. Onboarding Statuses and Confidence Levels
+
+An onboarding workflow should express progress and trustworthiness. Example statuses:
+
+| Status | Meaning | Transition Condition |
 |---|---|---|
-| Kind, namespace, name | Định danh duy nhất entity | Chuẩn hóa tên; tránh thay đổi chỉ vì đổi repo |
-| Description và tags | Cho phép tìm theo chức năng nghiệp vụ | Ngắn, rõ, có từ khóa người dùng thực sự tìm |
-| Owner | Có đầu mối xử lý sự cố và thay đổi | Tham chiếu group tồn tại; owner xác nhận |
-| System và domain | Đặt service trong bản đồ kiến trúc | Dùng taxonomy chung; không tạo tên tùy ý |
-| Type và lifecycle | Phân loại service và giai đoạn | Giá trị chuẩn như service, worker; experimental, production, deprecated |
-| Repository | Đi tới mã nguồn | URL đúng, không nhầm monorepo với một component |
-| Docs, runbook, dashboard | Giúp phát triển và vận hành | Yêu cầu theo độ quan trọng |
-| APIs, dependencies | Hiểu hợp đồng và quan hệ | Quan hệ có nguồn và được kiểm chứng |
-| Nguồn đồng bộ, thời điểm cập nhật | Đánh giá độ tin cậy metadata | Phân biệt dữ liệu khai báo và quan sát từ runtime |
+| Discovered | Candidate detected from a source | Evidence of an entity or workload exists |
+| Candidate | Identified as a service candidate | Obvious duplicate records filtered out |
+| Owner pending | Owner not yet confirmed | Team or contact is actively verifying |
+| Metadata pending | Owner confirmed, but required info is missing | List of fields to populate exists |
+| Validating | Reconciling sources and relationships | Identity, permission, and source checks running |
+| Registered | Record published with a valid owner | Minimum criteria met |
+| Needs review | Stale data, conflict, or needs reconfirmation | Accountable person assigned to resolve |
+| Retired | Service has stopped | Decommission process confirmed |
 
-Các trường như SLO, mức độ quan trọng, on-call, phân loại dữ liệu, khu vực triển khai và policy có thể được bổ sung theo nhu cầu. Không nên khiến developer phải nhập lại thông tin có sẵn ở Git, cloud, identity directory hoặc observability.
+Not every catalog needs these exact status names. The goal is to distinguish newly discovered records, verified records, and fully registered records. Users should not perceive a service as certified merely because it appears in a list.
 
-### Identity không phải tên deployment
+Confidence levels can be added per field, such as `verified`, `inferred`, or `stale`. An owner might be confirmed by the directory, while a dependency is only inferred from configuration and needs further verification. Confidence levels tell users what they can rely on when making decisions.
 
-Với mô hình entity kiểu Backstage, định danh đầy đủ thường có dạng:
+## 8. Metadata Example and Validation Rules
 
-~~~text
-kind:namespace/name
+An onboarded service record might look like this:
 
-component:default/checkout-api
-api:default/checkout-public-api
-group:default/checkout-team
-~~~
+```yaml
+service_id: svc-invoice-api
+name: invoice-api
+kind: service
+domain: finance
+description: Invoice processing API
+owner:
+  team_id: team-finance
+  verified: true
+source:
+  repository: https://git.example.internal/finance/invoice-api
+  metadata_path: catalog-info.yaml
+runtime: node
+environments:
+  - staging
+  - production
+links:
+  documentation: https://docs.example.internal/invoice-api
+  runbook: https://ops.example.internal/runbooks/invoice-api
+lifecycle: production
+catalog_status: registered
+```
 
-Không đồng nhất một repository, một deployment và một component:
+This is an illustrative example, not a mandatory schema. When designing a real schema, define data types, required fields, URL rules, how environment lists are represented, owner identifiers, and schema versions.
 
-- Repository commerce-services có thể chứa checkout-api và pricing-worker: **hai component** nếu có trách nhiệm riêng.
-- Workload checkout-api-prod và checkout-api-staging có thể đại diện cho **một component logic** đang chạy ở hai môi trường.
-- Khi đổi tên repository, catalog identity có thể được giữ nguyên nếu không đổi ranh giới trách nhiệm. Nếu phải đổi entity ID, cần cập nhật tham chiếu và hướng dẫn migration.
+Examples of validation rules:
 
-Trước khi tạo bản ghi, so khớp **canonical ID**, alias, repo và workload để xác định entity đã tồn tại chưa. Đăng ký lặp lại nên cập nhật hoặc hòa giải dữ liệu, không tự động tạo bản sao.
-
-## 4. Hành trình A: tạo dịch vụ mới từ golden path
-
-Giả sử developer cần tạo một HTTP API nội bộ cho hệ thống commerce.
-
-### Bước 1. Chọn template
-
-Trang self-service có thể cung cấp các mẫu như REST API, background worker, scheduled job và event consumer. Mỗi template nêu rõ runtime, đặc điểm vận hành, điều kiện áp dụng, loại tài nguyên hỗ trợ và đầu mối platform.
-
-Developer chọn template phù hợp với tính chất workload. Việc đưa ra một template được chuẩn hóa giúp tránh để từng team tự ghép các thiết lập CI/CD, monitoring và security không nhất quán.
-
-### Bước 2. Nhập tham số cần thiết
-
-Form nên ngắn, gồm tên và mô tả service, owner, system/domain, loại service, lựa chọn môi trường và nhu cầu tài nguyên. Owner chọn từ directory group thay vì nhập text tùy ý. Template điền mặc định tốt cho runtime, logging, CI và bảo mật.
-
-Đối với service mới, lifecycle ban đầu có thể là experimental rồi nâng lên production theo quy trình readiness. Không ghi token, password hay thông tin kết nối có bí mật vào form được lưu thô, source code hoặc descriptor. Secret nên do cơ chế quản lý bí mật của nền tảng cấp và phân phối.
-
-### Bước 3. Kiểm tra trước khi tạo
-
-Kiểm tra tên chưa trùng, owner hợp lệ, người yêu cầu có quyền thuộc team/system, quota và loại tài nguyên được phép, template đang được hỗ trợ. Tài nguyên có chi phí hoặc rủi ro cao có thể cần phê duyệt. Những kiểm tra quan trọng phải thực hiện cả ở backend, không chỉ ở UI.
-
-### Bước 4. Provision và scaffold
-
-Workflow có thể thực hiện:
-
-1. Sinh mã nguồn, cấu trúc dự án, README và bộ test khởi đầu.
-2. Tạo repository, gán quyền team và branch protection.
-3. Thiết lập pipeline build, test, kiểm tra chất lượng và triển khai.
-4. Cấp tài nguyên theo policy qua IaC hoặc self-service API.
-5. Sinh descriptor catalog, tài liệu, runbook và liên kết monitoring.
-
-Mỗi bước có thể thất bại độc lập. Cần lưu trạng thái và tài nguyên đã tạo để retry đúng phần thiếu hoặc xử lý bù trừ khi hủy, thay vì giả định mọi bước được thực thi trong một giao dịch atomic.
-
-### Bước 5. Đăng ký vào catalog
-
-Descriptor được commit vào repository hoặc công bố qua nguồn integration được catalog hỗ trợ. Sau khi ingest, entity được lập chỉ mục, có owner và xuất hiện trên trang tìm kiếm. Một số triển khai dùng bước đăng ký URL; số khác tự động phát hiện file qua Git provider.
-
-**Commit descriptor chưa bảo đảm entity xuất hiện ngay.** Ingestion, validation và lập chỉ mục có thể bất đồng bộ. Workflow nên kiểm tra trang entity thực sự có thể truy vấn và giải quyết được các tham chiếu quan trọng trước khi đánh dấu hoàn tất.
-
-### Bước 6. Bàn giao kết quả
-
-Trang kết quả nên hiển thị đường dẫn đến catalog entity, repository, pipeline, hướng dẫn triển khai và tài liệu. Developer cần biết thao tác kế tiếp, team hỗ trợ và điều kiện production readiness còn thiếu. Nếu provisioning còn dở, phải hiển thị lỗi cụ thể và khả năng retry.
-
-Một sơ đồ trạng thái **workflow IDP** minh họa:
-
-~~~text
-REQUESTED -> VALIDATING -> PROVISIONING -> REGISTERING -> VERIFYING -> READY
-                 |              |              |            |
-                 +--------------+--------------+------------+
-                                       |
-                                       v
-                                  NEEDS_ACTION
-                                  (fix / retry)
-~~~
-
-Các trạng thái trên do workflow nội bộ thiết kế, không phải các field mặc định bắt buộc của mọi phần mềm catalog. Trong việc tạo tài nguyên, nên sử dụng **idempotency key**, checkpoint và phép kiểm tra tồn tại để retry không tạo thêm repo hay database trùng.
-
-## 5. Hành trình B: tiếp nhận một dịch vụ có sẵn
-
-Mục tiêu đầu tiên là **làm cho service đang tồn tại có thể được phát hiện và quản lý**, chứ không nhất thiết thay đổi runtime, CI/CD và hạ tầng ngay lập tức.
-
-### Bước 1. Kiểm kê các ứng viên
-
-Nguồn kiểm kê có thể gồm Git provider, Kubernetes workloads, cloud inventory, IaC, API gateway, CI/CD, monitoring và danh bạ on-call. Cần đối chiếu với thông tin từ team: có những job hoặc service không được tất cả công cụ phát hiện.
-
-Hãy chú ý trường hợp monorepo, service chạy nhiều cluster, job không có HTTP endpoint và SaaS bên ngoài. Một workload không nhất thiết là một component; một repository cũng không nhất thiết là một service.
-
-### Bước 2. Nhận diện service và khử trùng lặp
-
-Map ứng viên sang canonical identity trước khi ghi catalog. Nếu Git discovery đã tạo checkout-api còn người dùng tiếp tục đăng ký URL cùng descriptor, nền tảng cần nhận biết đây là một thực thể và xử lý nguồn đăng ký, không tạo hai bản ghi cạnh tranh.
-
-Nếu hai nguồn mâu thuẫn về owner, đừng mặc định người commit gần nhất là người chịu trách nhiệm. Cần xác nhận với nhóm duy trì, người quản lý system hoặc lịch trực ca và ghi nhận kết quả.
-
-### Bước 3. Thu thập metadata và phân loại thiếu sót
-
-Nhóm sở hữu bổ sung mục đích service, owner, system, lifecycle, repo, docs, API và dependency có cơ sở. Với service production, nên ưu tiên runbook, dashboard và kênh on-call.
-
-Nếu một số thông tin chưa đầy đủ, phân biệt **lỗi chặn** và **cảnh báo**. Ví dụ owner không xác định có thể chặn công bố chính thức, trong khi thiếu một dependency chưa xác minh có thể hiển thị cảnh báo. Cách xử lý phụ thuộc policy và mức độ quan trọng của service.
-
-### Bước 4. Chọn cách nạp dữ liệu
-
-| Phương án | Khi nào phù hợp? | Điều cần quản trị |
+| Field | Rule | Reason |
 |---|---|---|
-| Descriptor trong repo và Git discovery | Team có thể thêm file và review bằng pull request | Quy tắc đường dẫn, schema và cập nhật |
-| Đăng ký URL descriptor | UI/API catalog hỗ trợ thêm location | URL truy cập được, không tạo nguồn trùng |
-| Đồng bộ từ provider/inventory | Nhiều service có metadata trong Kubernetes, cloud, IaC hoặc CMDB | Mapping identity, provenance, xung đột giữa nguồn |
-| Repository metadata tập trung | Repo của service cũ chưa sửa được | Owner của metadata, quyền review và lộ trình chuyển giao |
+| `service_id` | Unique, stable, not arbitrarily reused | Prevent mislinking and preserve history |
+| `name` | Follows naming rules; may repeat in another namespace if allowed | Support display and search |
+| `owner.team_id` | References a valid group | Ensure accountability is reachable |
+| `repository` | Valid URL and accessible with appropriate permissions | Link to source code |
+| `lifecycle` | Within a defined set of states | Keep lifecycle management consistent |
+| `dependencies` | References existing entity IDs or marked pending | Avoid orphan relationships |
+| `runbook` | Valid link if required for the service kind | Support operations |
 
-Những phương án này có thể kết hợp, nhưng từng field phải có **source of truth** được chỉ định. Tránh đồng bộ hai chiều không kiểm soát khiến giá trị owner hoặc lifecycle liên tục ghi đè nhau.
+Do not validate URLs solely by checking that the string looks like HTTP. Check whether the link is reachable in the appropriate environment, has proper permissions, and points to relevant documentation. Likewise, an owner is not just a non-empty string; verify that the group exists and is eligible to take responsibility.
 
-### Bước 5. Kiểm tra đăng ký và xác nhận owner
+## 9. Declaring Metadata in Repositories and Automated Sync
 
-Xác minh entity có trên trang catalog, khớp component thực tế, owner xác nhận, các liên kết quan trọng truy cập được và quan hệ không trỏ sai. Một service mới được tiếp nhận chưa nhất thiết đã đạt toàn bộ chuẩn của IDP; nên thể hiện phần chưa đạt trong scorecard hoặc trạng thái onboarding riêng.
+To reduce manual entry, services can declare metadata inside their repository using a structured file. For example, `catalog-info.yaml` or an equivalent format is validated in a pipeline and then synced to the catalog.
 
-### Bước 6. Duy trì và cải thiện dần
+Advantages of metadata-as-code:
 
-Khi service đổi repo, team, API hoặc trạng thái vòng đời, metadata cần được cập nhật qua PR hoặc đồng bộ. Theo dõi ingestion lỗi, URL hỏng, owner không tồn tại và dữ liệu quá cũ. Khi có dịp thay đổi pipeline hoặc runtime, có thể lựa chọn áp dụng những phần phù hợp của golden path mà không gây gián đoạn không cần thiết.
+- Metadata changes alongside the code review workflow.
+- Change history is stored in version control.
+- Schema and rules can be validated before merging.
+- Owning teams can update descriptions, tags, and relationships using a familiar workflow.
+- The catalog can be rebuilt or synced from versioned declarations.
 
-## 6. Ví dụ descriptor thực tế theo mô hình Backstage
+However, not every field should be self-declared by the repository. Actual deployment state should come from the deployment system; owner may need verification against the directory; policy status should come from the policy engine. A metadata file can declare intended information, but should not self-attest that a control is satisfied without evidence.
 
-Ví dụ này minh họa cách một team thêm file catalog-info.yaml vào repository checkout-api đang có. Tên team, URL và source chỉ là dữ liệu giả định; phải thay bằng giá trị thực khi triển khai.
+A pipeline can perform these steps:
 
-~~~yaml
-# File: catalog-info.yaml
-apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata:
-  name: checkout-api
-  description: Kiểm tra giỏ hàng và tạo đơn đặt hàng
-  tags:
-    - checkout
-    - commerce
-  annotations:
-    github.com/project-slug: example-org/checkout-api
-  links:
-    - url: https://example.org/docs/checkout-api
-      title: Tài liệu kỹ thuật
-    - url: https://example.org/runbooks/checkout-api
-      title: Runbook
-spec:
-  type: service
-  lifecycle: production
-  owner: group:default/checkout-team
-  system: commerce
-  providesApis:
-    - checkout-public-api
-  dependsOn:
-    - component:default/pricing-api
-    - resource:default/orders-db
----
-apiVersion: backstage.io/v1alpha1
-kind: API
-metadata:
-  name: checkout-public-api
-  description: API công khai cho checkout
-spec:
-  type: openapi
-  lifecycle: production
-  owner: group:default/checkout-team
-  system: commerce
-  definition:
-    $text: https://example.org/openapi/checkout.yaml
-~~~
+1. Detect the metadata file in the repository.
+2. Validate schema and version.
+3. Verify `service_id`, owner, and references.
+4. Evaluate permissions of the author modifying the file and sensitive fields.
+5. Submit accepted metadata to the catalog API.
+6. Record the source version and sync result.
 
-Sau khi catalog ingest thành công:
+The catalog API should handle repeated updates safely. If the pipeline runs again on the same metadata version, it must not create another duplicate record. If two sources update a field, ownership rules must decide which source is authoritative.
 
-- Component checkout-api có owner checkout-team và thuộc system commerce.
-- Component công bố checkout-public-api và khai báo phụ thuộc pricing-api, orders-db.
-- Người dùng truy cập docs và runbook từ trang entity; các entity được tham chiếu cũng cần tồn tại để trang quan hệ đầy đủ.
+## 10. Batch Onboarding and Managing Large Catalogs
 
-Điều kiện áp dụng cần kiểm tra: file descriptor đúng schema; URL ở metadata truy cập được; group, system và dependency có định danh hợp lệ; Git integration đã cấu hình discovery hoặc đăng ký location. Một lời khai dependsOn chỉ phản ánh hiểu biết của người duy trì, không thay thế topology quan sát từ traffic và telemetry.
+When an organization has hundreds or thousands of services, onboarding one service at a time through a manual form is time-consuming. A batch workflow using discovery, import, verification, and owner assignment can be used.
 
-### Validation có thể tự động hóa
+One approach:
 
-1. Kiểm tra YAML hợp lệ và schema tương ứng với loại entity.
-2. Kiểm tra canonical identity có bị trùng hay chiếm dụng không.
-3. Xác minh owner là group tồn tại, phù hợp với system và có người nhận trách nhiệm.
-4. Kiểm tra lifecycle, type, tag và link theo quy tắc tổ chức.
-5. Phát hiện secret hoặc dữ liệu nhạy cảm không được lưu trong catalog.
-6. Kiểm tra liên kết entity với API, resource, system và các dependency; hiển thị các ref chưa giải quyết.
-7. Báo rõ kiểm tra nào lỗi chặn và kiểm tra nào cảnh báo.
+1. Collect candidates from source control, cloud inventory, orchestrators, and deployment platforms.
+2. Normalize names, URLs, tags, and source identifiers.
+3. Match candidates against existing catalog records to detect duplicates.
+4. Group by domain, namespace, or technical team to assign verification.
+5. Send lists to teams to confirm owners and purposes.
+6. Create records in a pending state for unverified fields.
+7. Run quality checks and publish records that meet criteria.
+8. Track completion rates and remind teams to fill in missing data.
 
-Quy tắc nên được công bố trước, chạy trong CI khi metadata nằm trong Git, và trả lỗi có đường dẫn sửa cụ thể. Chỉ thêm càng nhiều validation chưa chắc giúp onboarding tốt hơn; cần cân đối độ tin cậy với chi phí thao tác.
+Batch import needs dry-run preview capabilities before writing, reporting new records, updated records, duplicates, and conflicts. Never automatically merge or overwrite critical data based solely on name inference.
 
-## 7. Tổ chức self-service API và workflow đăng ký
+For large catalogs, prioritize onboarding by risk and value: critical production services, services with many consumers, services handling sensitive data, or services with frequent incidents should be verified first. Less critical components can be onboarded in later waves with appropriate metadata requirements.
 
-Ở mức kiến trúc, có thể chia thành:
+## 11. Updates, Freshness Checks, and Data Governance
 
-- **Workflow của IDP:** xác thực requester, áp policy, điều phối provisioning, theo dõi trạng thái, phê duyệt, audit và retry.
-- **Phần mềm catalog:** ingest metadata, chuẩn hóa entity, dựng quan hệ, lập chỉ mục và cung cấp truy vấn.
-- **Nguồn dữ liệu chuyên trách:** Git, cloud, Kubernetes, CI/CD, identity directory, monitoring và on-call.
+Registration is only the starting point. Metadata goes stale when teams change owners, repositories move, endpoints change, services split, or environments are decommissioned.
 
-Ví dụ **API giả định do platform team tự thiết kế** cho tiếp nhận service cũ, không phải endpoint mặc định của Backstage:
+The catalog must define update mechanisms:
 
-~~~http
-POST /platform/v1/service-onboardings
-Authorization: Bearer <access-token>
-Idempotency-Key: <unique-request-id>
-Content-Type: application/json
+- Owners update team-owned fields via the portal or repository.
+- Fields managed by other systems are synced from authoritative sources.
+- Critical fields track the timestamp of last verification.
+- Records unconfirmed for too long can transition to `needs_review`.
+- When an owner or team ceases to exist, an ownership handover process is required.
+- All significant changes must have history or an audit trail.
 
-{
-  "mode": "existing",
-  "source": {
-    "type": "git",
-    "descriptorUrl": "https://example.org/scm/checkout-api/catalog-info.yaml"
-  },
-  "expectedOwner": "group:default/checkout-team"
-}
-~~~
+Some metadata can have review expirations. For example, the owner and runbook of a production service may require periodic confirmation; low-risk descriptions can be reviewed upon change. Frequency should be based on risk and rate of change.
 
-Khi đăng ký có nhiều bước, backend có thể trả HTTP 202 Accepted và operation ID. Người dùng theo dõi kết quả VALIDATING, WAITING_FOR_OWNER, REGISTERING, VERIFYING, READY hoặc FAILED qua trang chi tiết. Nếu thất bại, trả nguyên nhân có thể xử lý, chẳng hạn DUPLICATE_ID, OWNER_NOT_FOUND, SOURCE_UNREACHABLE hoặc BROKEN_REFERENCE.
+Do not assume an un-updated field is accurate merely because it is non-empty. The UI should display the sync or verification timestamp, especially for owner, deployment status, policy, and support information.
 
-**Năm tính chất quan trọng:**
+## 12. Dependencies and Architectural Impact
 
-1. **Idempotent:** gửi lại cùng yêu cầu không tạo service, database hay entity trùng.
-2. **Observable:** các bước có operation ID, log, trạng thái và mã lỗi để hỗ trợ.
-3. **Recoverable:** retry được bước an toàn; có khả năng reconcile tài nguyên đã tạo khi lỗi.
-4. **Auditable:** lưu ai yêu cầu, ai phê duyệt, policy nào được áp dụng và nguồn metadata.
-5. **Secure:** kiểm tra quyền tại backend và hệ thống thực thi; quyền xem catalog không mặc nhiên cho phép deploy.
+A catalog becomes far more valuable when it models relationships among services, components, resources, and systems. For example:
 
-Đừng báo READY chỉ vì API đăng ký đã trả 200/202. Cần kiểm tra ingestion và trang entity đã có dữ liệu cần thiết. Giao diện nên nói rõ bước nào đang diễn ra, đặc biệt khi catalog sync theo chu kỳ.
+- `invoice-api` **depends on** database `invoice-db`.
+- `invoice-api` **publishes to** queue `invoice-events`.
+- `billing-portal` **consumes** the API provided by `invoice-api`.
+- `invoice-api` **runs on** a Kubernetes workload in the staging environment.
+- `invoice-api` **is owned by** `team-finance`.
 
-## 8. Dữ liệu có nhiều nguồn: quản trị trách nhiệm thế nào?
+These relationships support impact analysis when changing an API, upgrading a database, retiring a queue, or altering the platform. However, declared relationships must be distinguished from observed relationships. A dependency declared in config might not yet be used; an observed network connection might be temporary access.
 
-| Dữ liệu | Nguồn chuẩn có thể chọn | Vấn đề thường gặp |
+Store the relationship type, direction, evidence source, and update timestamp. For critical dependencies, require owner confirmation. When a relationship is found to no longer exist, update it or mark it for review rather than silently deleting history.
+
+## 13. Security and Permissions in the Registration Workflow
+
+The catalog contains potentially sensitive information such as internal topology, endpoints, owners, operational document paths, and dependencies. Therefore, the registration workflow must control both write and read access.
+
+- Only authorized users may register a service for a team or namespace.
+- Prevent users from assigning another team as owner without confirmation permission.
+- Validate metadata inputs to prevent malicious content, unsafe URLs, or spoofed links.
+- Never store secrets, tokens, private keys, or credentials in catalog metadata.
+- Classify fields and apply role-based visibility when needed.
+- Audit creation, owner changes, identifier changes, relationship updates, and service retirement.
+- Use least-privilege service accounts or tokens for automated synchronization.
+- Prevent a repository metadata file from overwriting fields that only another authoritative source may update.
+
+The catalog should not store credentials to access dashboards or databases. It can store links and instructions, redirecting users to the target system with its own authentication mechanism.
+
+## 14. Handling Edge Cases
+
+### 14.1. No Owner Found
+
+Do not guess and assign an owner. Mark the record as needing verification, preserve the evidence searched, and escalate to the appropriate governance contact. For high-risk production services, the organization may need to assign a temporary owner to receive alerts and coordinate verification.
+
+### 14.2. One Repository Contains Multiple Services
+
+Create separate service records if the components have independent purposes, owners, or lifecycles; link them to the same repository or system. Do not create a single record solely because they share a repository.
+
+### 14.3. One Service Spans Multiple Repositories
+
+The catalog can store multiple source or component links. Identify which repository holds the application, deployment configs, shared libraries, or docs. Avoid a single-valued `repository_url` field when reality requires multiple sources.
+
+### 14.4. Service Exists but Is Not Currently Running
+
+Verify with the owner and operational history before marking it retired. The service may be paused, run on a schedule, or operate only seasonally. Being inactive at one point in time does not automatically prove the service has reached end-of-life.
+
+### 14.5. Two Sources Disagree
+
+Do not mechanically pick the newest value by timestamp. Determine the authoritative source for that attribute, log the conflict, and escalate to the owner if needed. Timestamps assess freshness, not data ownership.
+
+### 14.6. Owner Refuses Ownership of the Service
+
+Record the reason and determine whether the owner changed, the service belongs to another team, or the entity was misidentified. If no team accepts responsibility, the record must remain unverified and enter the catalog governance process.
+
+## 15. Measuring Registration and Onboarding Quality
+
+Measure both registration speed and post-completion data quality. A catalog with many records that lack owners or have wrong relationships is not a good outcome.
+
+| Metric | How to Measure | Meaning |
 |---|---|---|
-| Owner | Group directory và xác nhận của nhóm duy trì | Git thuộc team A nhưng on-call thuộc team B |
-| Repository | SCM provider | Repo đổi tên, URL cũ |
-| Workload/môi trường | Kubernetes/cloud inventory | Một service có nhiều deployment |
-| CI/CD | CI provider hoặc metadata được xác nhận | Pipeline staging và production khác nhau |
-| API | Registry hoặc OpenAPI/AsyncAPI chính thức | Tài liệu khác phiên bản runtime |
-| Monitoring/on-call | Observability và hệ thống trực ca | Link hỏng hoặc team không còn trực |
-| Lifecycle | Owner và chính sách quản lý service | Không tự đồng nhất “không còn workload” với “đã retire” |
+| Registration completion rate | Completed new registration requests / total valid requests | Evaluates the service creation flow |
+| Onboarding coverage | Onboarded services / total identified candidates | Evaluates catalog coverage |
+| Owner verification rate | Services with a verified owner / total services | Evaluates accountability |
+| Metadata completeness | Required fields with valid values / total required fields | Evaluates data completeness |
+| Duplicate record rate | Detected duplicate records / total records | Evaluates identifier and import quality |
+| Time to register | Time from valid request to published record | Evaluates self-service speed |
+| Time to onboard existing service | Time from candidate discovery to verified owner and core metadata | Evaluates onboarding effort |
+| Stale metadata rate | Records exceeding verification or sync SLA | Evaluates freshness |
+| Dependency coverage | Critical services with declared or confirmed dependencies | Evaluates impact analysis readiness |
+| Manual intervention rate | Onboarding cases needing manual catalog-team handling | Identifies automation bottlenecks |
 
-Không có một source of truth duy nhất phù hợp với mọi field. Platform team cần thống nhất trường nào lấy từ Git, trường nào từ inventory runtime, trường nào bắt buộc owner duyệt và quy tắc ưu tiên khi có xung đột.
+Metrics must clearly define denominators and completion criteria. For instance, coverage should not count an unconfirmed candidate as an onboarded service. Metadata completeness must also distinguish fields required per service kind from inapplicable fields.
 
-Khi metadata thay đổi, cần biết ai cập nhật, thay đổi xuất phát từ đâu và khi nào đồng bộ thành công. Một quy trình báo sai đơn giản cho developer sẽ giúp cải thiện chất lượng hơn việc chỉ hiển thị bản ghi lỗi thời.
+Do not chase record count at all costs. One record with a verified owner, identity, and purpose is worth far more than many auto-imported records with nobody accountable.
 
-### Phân công trách nhiệm
+## 16. Rollout Roadmap in an IDP
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Requester/developer | Chọn đúng template, owner và system; xác minh kết quả |
-| Service owner | Xác nhận ownership, mô tả, tài liệu, thông tin vận hành và cập nhật vòng đời |
-| Platform team | Xây template, schema, ingestion, API, guardrail, công cụ sửa lỗi và hỗ trợ |
-| Security/governance | Định nghĩa yêu cầu theo mức độ quan trọng, dữ liệu và quyền truy cập |
-| SRE/operator | Góp ý chuẩn runbook, dashboard, on-call và triage sự cố |
+A practical rollout can be divided into phases:
 
-Platform team sở hữu **trải nghiệm và cơ chế đăng ký**, service owner sở hữu **độ đúng của tri thức về service**.
+1. **Define the catalog model:** specify entity kinds, service IDs, schemas, relationships, and field ownership.
+2. **Design the new registration flow:** integrate the catalog API into templates or self-service workflows; validate owner and identity before creation.
+3. **Select a pilot group of services:** test the new creation flow end-to-end and verify data after deployment.
+4. **Discover existing services:** gather candidates from repositories and inventories, deduplicate, group, and verify owners.
+5. **Onboard by priority:** start with critical production services and high-dependency components.
+6. **Automate synchronization:** use metadata-as-code, APIs, or events for appropriate fields; maintain clear per-attribute ownership.
+7. **Establish data governance:** define review schedules, owner transfers, conflict resolution, retirement, and auditing.
+8. **Measure and improve:** track coverage, owner verification, stale data, duplicate records, and onboarding time.
 
-## 9. Guardrail theo ngữ cảnh
+Do not wait for a perfect catalog before putting it into use. You can publish groups of services with clear statuses and confidence levels, then iterate by priority. What to avoid is presenting unverified records as official data.
 
-| Guardrail | Dịch vụ mới | Dịch vụ có sẵn |
-|---|---|---|
-| Định danh và ownership | Kiểm tra trùng, quyền tạo và owner hợp lệ trước scaffold | Reconcile identity, xác minh owner trước khi hoàn tất |
-| Bảo mật | Template dùng quyền tối thiểu, scan và secret manager | Kiểm tra hiện trạng, lập backlog khắc phục |
-| Chi phí và quota | Chặn hoặc yêu cầu duyệt tài nguyên vượt ngưỡng | Liên kết tài nguyên đang sử dụng để quản trị |
-| Vận hành | Tạo mặc định log, metric, tài liệu và pipeline phù hợp | Ghi nhận runbook/dashboard còn thiếu |
-| Quyền | Policy thực thi provision/deploy độc lập với quyền đọc catalog | Quyền sửa metadata chỉ cho nhóm được ủy quyền |
-| Audit | Ghi requester, policy và provisioning result | Ghi nguồn inventory, quyết định gộp, owner xác nhận |
+## 17. Checklist
 
-Guardrail tốt phải nói rõ **vì sao bị chặn, phải sửa gì, ai có thể phê duyệt hoặc hỗ trợ**. Có thể có exception theo thời hạn đối với yêu cầu đặc biệt, nhưng cần lưu lý do, chủ sở hữu và kế hoạch xử lý.
+### Registering a New Service
 
-## 10. Các trường hợp góc cạnh cần tính trước
+- [ ] Has an entity kind and stable `service_id`.
+- [ ] Name, description, domain, and owner are validated.
+- [ ] Requester is authorized to register a service for that team.
+- [ ] Initial metadata is collected at the appropriate time.
+- [ ] Repository, template, and catalog are linked.
+- [ ] Workflow supports retry and idempotency if a step fails.
+- [ ] Metadata is enriched as environments, deployments, and operations take shape.
 
-**Thiếu owner:** không chọn tùy tiện người commit gần nhất. Đánh dấu chờ xác nhận; tra thông tin từ team trực ca, người quản lý system hoặc repository permissions. Với service quan trọng, thiếu owner nên là tín hiệu cần xử lý ưu tiên.
+### Onboarding Existing Services
 
-**Hai nguồn cùng đăng ký một service:** phát hiện canonical ID trùng, chỉ định nguồn ưu tiên, hòa giải dữ liệu và theo dõi provenance. Không tự xóa một bản ghi nếu chưa xác nhận nó có chứa metadata riêng không.
+- [ ] Candidates are discovered from appropriate sources.
+- [ ] Repositories, workloads, and services are distinguished.
+- [ ] Duplicate records are checked prior to creation.
+- [ ] Owner is verified against a trusted source or authorized contact.
+- [ ] Metadata and dependencies are reconciled.
+- [ ] Inferred, unverified, or stale fields are clearly marked.
+- [ ] Records are marked registered only upon meeting minimum criteria.
 
-**Tạo repo thành công nhưng tạo database thất bại:** workflow phải ghi lại repo đã tạo và bước lỗi. Retry từ checkpoint, tránh tạo lại repo; cleanup chỉ theo quy trình an toàn để không mất dữ liệu đã được người dùng tạo.
+### Maintaining the Catalog
 
-**Đổi tên hoặc chuyển team:** phân biệt đổi tên hiển thị, repository URL và catalog identity. Nếu đổi identity, cần cập nhật các ref phụ thuộc và có lộ trình chuyển tiếp. Chuyển owner cần có sự tiếp nhận của nhóm mới.
+- [ ] Each field has an authoritative source and update path.
+- [ ] Review schedules or stale-data detection mechanisms exist.
+- [ ] Significant changes are audited.
+- [ ] Read and write permissions are controlled.
+- [ ] Processes exist for owner transfer, record merging, and service retirement.
+- [ ] Metrics track completeness, freshness, duplicates, and owner quality.
 
-**Ngừng service:** dùng lifecycle và quy trình deprecation; kiểm tra consumer, tài liệu migration và cảnh báo thay vì xóa ngay lịch sử catalog.
+## 18. Practice Exercise
 
-**Dịch vụ đối tác/SaaS:** có thể đăng ký entity đại diện cho API hoặc dependency bên ngoài nhưng không yêu cầu repository và CI nội bộ cho một hệ thống tổ chức không vận hành. Cần một owner nội bộ chịu trách nhiệm tích hợp.
+Choose one new service and one already-running service in your organization. For the new service, describe the fields to collect, how the `service_id` is generated, how the owner is validated, and how catalog registration integrates into the repository creation flow. For the existing service, identify discovery sources, how duplicates are detected, evidence for owner verification, and dependencies to add.
 
-**Runtime khác khai báo:** không xem danh sách dependency trong YAML là bản đồ chính xác tuyệt đối. Kết hợp service telemetry hoặc discovery để xác minh khi cần phân tích tác động.
+Next, design an onboarding state machine for each service, specifying the criteria to be considered `registered`. Choose three metrics to monitor quality and explain how to handle cases where the owner is unverified or two data sources disagree.
 
-## 11. Đo hiệu quả đăng ký và onboarding
+## Conclusion
 
-IDP là sản phẩm nội bộ; thành công phải phản ánh developer hoàn thành công việc và catalog duy trì độ tin cậy.
-
-| Chỉ số | Định nghĩa/cách tính | Câu hỏi cần trả lời |
-|---|---|---|
-| Thời gian tạo service sẵn sàng dùng | Trung vị từ yêu cầu hợp lệ đến repo, pipeline và entity đạt điều kiện tối thiểu | Golden path có nhanh không? |
-| Tỷ lệ tự hoàn tất | Yêu cầu hoàn tất không cần platform can thiệp / tổng yêu cầu hợp lệ | Developer có thực sự self-service? |
-| Tỷ lệ service được catalog hóa | Service hoạt động có canonical entity / tổng service hoạt động theo inventory độc lập | Onboarding legacy đến đâu? |
-| Độ đầy đủ metadata | Entity có đủ trường bắt buộc theo policy / tổng entity trong phạm vi | Người dùng có thể tìm và hiểu service? |
-| Tỷ lệ đăng ký trùng/xung đột | Yêu cầu có duplicate/conflict / tổng yêu cầu đăng ký | Identity và reconciliation tốt không? |
-| Tỷ lệ entity lỗi đồng bộ | Entity lỗi ingestion hoặc quá ngưỡng stale / tổng entity trong phạm vi | Dữ liệu có đáng tin? |
-| Thời gian xác nhận owner | Trung vị từ lúc phát hiện service đến khi xác minh ownership | Nút thắt của legacy onboarding ở đâu? |
-| Mức hài lòng theo tác vụ | Phản hồi ngắn sau create/import, số lần phải nhờ hỗ trợ | Trải nghiệm có dễ hiểu? |
-
-Ví dụ, trong một kỳ có **80 yêu cầu tạo service hợp lệ**, trong đó **68 yêu cầu tự hoàn tất**, tỷ lệ tự hoàn tất là **68 / 80 = 85%**. Cần thống nhất định nghĩa yêu cầu hợp lệ và “tự hoàn tất”, đồng thời phân loại lỗi theo validation, policy, SCM, provisioning, ingestion và xác minh để cải thiện đúng bước.
-
-Đo **service mới** riêng với **onboarding service cũ** vì độ phức tạp khác nhau. Không dùng duy nhất số lượng entity được thêm mới làm thước đo thành công: một catalog tăng nhanh nhưng dữ liệu sai owner và URL hỏng sẽ giảm niềm tin của developer.
-
-## 12. Lộ trình triển khai cho platform team
-
-1. **Chọn use case ưu tiên:** ví dụ tạo HTTP API nội bộ và tiếp nhận service production để tìm được owner/runbook.
-2. **Chốt contract:** định danh, owner, mô tả, system, lifecycle, repo; phân biệt lỗi chặn và cảnh báo.
-3. **Xây một golden path hoàn chỉnh:** scaffold repo, CI, descriptor, liên kết tài liệu; bổ sung tài nguyên theo nhu cầu.
-4. **Xây onboarding cho legacy:** inventory, đối chiếu thực thể, owner review, đăng ký descriptor hoặc provider.
-5. **Thêm reconciliation và vận hành:** phát hiện trùng, owner không hợp lệ, ingestion lỗi, ref hỏng, metadata cũ.
-6. **Pilot và đo lường:** theo dõi thời gian thao tác, tỷ lệ thành công, chất lượng entity và phản hồi trực tiếp của developer.
-7. **Mở rộng:** template, công nghệ và nguồn đồng bộ mới trên cơ sở nhu cầu thực tế.
-
-Tránh bắt đầu bằng một form nhiều chục trường khi chưa có cơ chế xác minh và cập nhật. Một số trường ít nhưng chính xác và dễ sửa thường hữu ích hơn một bản ghi rất chi tiết nhưng nhanh chóng lỗi thời.
-
-## 13. Bài tập tình huống
-
-**Bối cảnh:** Một công ty có 50 service: 10 service mới dự kiến tạo từ template chuẩn và 40 service đã chạy trên Kubernetes. Một vài monorepo chứa nhiều ứng dụng, 8 service chưa rõ owner và một số link dashboard không còn hoạt động.
-
-**Yêu cầu:**
-
-1. Thiết kế hai luồng đăng ký và nêu các bước chung.
-2. Chọn canonical identity khi một repo có nhiều service hoặc một service có nhiều deployment.
-3. Nêu tối thiểu năm metadata cần thiết cùng nguồn thông tin được tin cậy.
-4. Đề xuất hai lỗi chặn và hai cảnh báo cho onboarding service production.
-5. Xử lý tình huống người dùng gửi một yêu cầu hai lần hoặc catalog đồng bộ chậm.
-6. Chọn hai chỉ số trải nghiệm và hai chỉ số độ tin cậy để đánh giá kết quả.
-
-**Gợi ý lời giải:** Luồng mới đi qua template, validation, scaffold/provision, descriptor, ingestion, verification. Luồng cũ đi qua inventory, khử trùng lặp, xác minh owner, metadata, đăng ký, verification. Canonical ID theo component logic thay vì repo/deployment. Có thể chặn thiếu owner hoặc trùng ID, cảnh báo thiếu runbook hoặc dependency chưa xác minh tùy policy. Dùng idempotency key, checkpoint và trạng thái REGISTERING/VERIFYING trước khi READY. Đo thời gian tự hoàn tất, số lần hỗ trợ, độ bao phủ theo inventory độc lập và lỗi đồng bộ.
-
-## 14. Câu hỏi tự kiểm tra
-
-1. Đăng ký một service vào catalog có tự động triển khai và làm nó đạt chuẩn production không? Vì sao?
-2. Tại sao nên đưa service hiện hữu vào catalog trước khi yêu cầu chuyển tất cả pipeline sang công cụ mới?
-3. Khi monorepo chứa ba workload, làm thế nào xác định số component cần đăng ký?
-4. Vì sao người commit gần nhất không nhất thiết là owner?
-5. Điều gì xảy ra nếu workflow tạo database được retry mà không có idempotency?
-6. Nếu descriptor đã commit nhưng entity chưa xuất hiện, cần kiểm tra những bước nào?
-7. Khi Git và Kubernetes báo thông tin mâu thuẫn, bạn cần quy tắc và metadata nào để xử lý?
-
-## Kết luận
-
-Đăng ký dịch vụ hiệu quả cần phục vụ **cả tạo mới lẫn tiếp nhận service có sẵn**. Với service mới, IDP đưa template, provisioning, CI/CD và catalog vào golden path nhất quán. Với service hiện hữu, onboarding giúp chuẩn hóa identity, owner và liên kết trong khi vẫn tôn trọng hệ thống đang vận hành.
-
-Software catalog trở thành lớp tri thức nối **template, self-service API, guardrail, triển khai và vận hành nền tảng**. Kết quả đáng giá nhất là developer có thể tự hoàn thành công việc, tìm đúng người và tài liệu, đồng thời thông tin service tiếp tục chính xác theo thời gian.
+Registering new services and onboarding existing services are the two key workflows for building a trustworthy service catalog. New registration should be embedded into service creation and capture core metadata upfront. Onboarding existing services requires discovery, deduplication, owner verification, source reconciliation, and publishing confidence levels. When stable identifiers, data ownership, dependencies, and lifecycles are clearly managed, the catalog becomes an information foundation capable of supporting self-service, operations, and architectural decisions.

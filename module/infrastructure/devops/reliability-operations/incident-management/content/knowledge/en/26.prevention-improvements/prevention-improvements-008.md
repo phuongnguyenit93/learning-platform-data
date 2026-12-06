@@ -1,73 +1,74 @@
-# Sửa runbook, quyền truy cập và quy trình phối hợp bị thiếu
+# Fixing Missing Runbooks, Access Permissions, and Coordination Processes
 
-Sau một incident, postmortem có thể ghi ba hành động: cập nhật runbook vì responder không biết bước kiểm tra tiếp theo; sửa quyền truy cập vì người trực không thể xem log hoặc thực hiện thao tác được phê duyệt; và xác định lại owner vì hai nhóm cùng chờ nhóm kia xử lý dependency. Nếu chỉ viết ba action item chung chung rồi đóng incident, các thiếu sót có thể lặp lại ở lần ứng cứu sau.
+After an incident, a postmortem may record three action items: update the runbook because responders did not know the next verification step; fix access permissions because on-call could not view logs or execute an approved operation; and clarify ownership because two teams waited for each other to handle a dependency. If those three items are filed generically and the incident is closed, the same gaps are likely to recur in the next response.
 
-Một runbook được bổ sung vài dòng nhưng không có người sở hữu, không có cách xác minh và chứa đường dẫn đã lỗi thời vẫn không giúp responder. Một quyền truy cập được cấp rộng để giải quyết sự cố có thể tạo rủi ro lâu dài nếu không giới hạn thời gian và không thu hồi. Một sơ đồ phối hợp có tên các đội nhưng không có decision owner, escalation path và quy tắc handoff vẫn để lại khoảng trống khi incident xảy ra ngoài giờ.
+A runbook patched with a few lines—yet lacking an owner, verification steps, and up-to-date links—still fails responders. Broad permissions granted hastily during an outage create lasting risk if not time-bounded and revoked. A coordination chart listing team names without decision owners, escalation paths, and handover rules still leaves gaps during off-hours incidents.
 
-**Sửa runbook, quyền truy cập và quy trình phối hợp là biến bài học sau incident thành năng lực ứng cứu có thể sử dụng, được kiểm thử và duy trì.** Mỗi cải tiến cần xuất phát từ bằng chứng, xử lý nguyên nhân hệ thống, có owner và deadline, xác định tiêu chí đạt, rồi được kiểm chứng bằng walkthrough, tabletop hoặc Game Day.
+**Fixing missing runbooks, access permissions, and coordination processes means turning post-incident lessons into usable, tested, and maintained response capabilities.** Every improvement must stem from evidence, address systemic causes, have an owner and deadline, define pass criteria, and be verified through walkthroughs, tabletops, or Game Days.
 
-Bài thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **sửa runbook, quyền truy cập và quy trình phối hợp bị thiếu** để giảm thời gian chờ, giảm thao tác sai và giúp các vai trò phối hợp có trách nhiệm rõ ràng.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification, alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **fixing missing runbooks, access permissions, and coordination processes** to cut wait times, reduce operator errors, and give collaborating roles clear accountability.
 
-> **Nguyên tắc:** Không coi việc viết tài liệu, cấp quyền hoặc tổ chức một cuộc họp là kết quả cuối. Kết quả là responder có thể thực hiện đúng hành động trong phạm vi được phép, biết ai quyết định, biết cách xác minh và biết cách dừng hoặc escalates khi điều kiện không an toàn.
+> **Principle:** Never treat writing a document, granting access, or holding a meeting as the final outcome. The outcome is that responders can execute the right actions within authorized scope, know who decides, know how to verify, and know when to stop or escalate if conditions become unsafe.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Chuyển bằng chứng từ incident và postmortem thành gap cụ thể trong runbook, access model hoặc coordination process.
-2. Phân biệt symptom, contributing condition, process gap và corrective action.
-3. Viết runbook có trigger, scope, preconditions, safety checks, steps, verification, rollback và escalation.
-4. Quản lý runbook lifecycle qua owner, version control, review, test và retirement.
-5. Thiết kế quyền truy cập theo least privilege, role, time-bound/JIT access và audit.
-6. Xử lý break-glass access có phê duyệt, guardrails, logging và thu hồi.
-7. Xác định RACI, service ownership, decision authority, escalation path và handoff.
-8. Cải thiện phối hợp giữa SRE, application, platform, security, data, business, support và vendor.
-9. Ưu tiên action theo risk reduction, recurrence likelihood, blast radius và effort.
-10. Định nghĩa acceptance criteria, evidence, owner, due date và verification cho mỗi action.
-11. Kiểm thử cải tiến bằng walkthrough, tabletop, access drill và Game Day.
-12. Đo mức sử dụng, độ tin cậy và hiệu quả của cải tiến sau khi triển khai.
+1. Translate incident and postmortem evidence into concrete gaps across runbooks, access models, or coordination processes.
+2. Distinguish symptoms, contributing conditions, process gaps, and corrective actions.
+3. Author runbooks with triggers, scopes, preconditions, safety checks, steps, verification, rollback, and escalation.
+4. Manage the runbook lifecycle via owners, version control, reviews, testing, and retirement.
+5. Design access permissions using least privilege, roles, time-bound/JIT access, and auditing.
+6. Handle break-glass access with approvals, guardrails, logging, and revocation.
+7. Define RACI, service ownership, decision authority, escalation paths, and handovers.
+8. Improve coordination across SRE, application, platform, security, data, business, support, and vendors.
+9. Prioritize actions by risk reduction, recurrence likelihood, blast radius, and effort.
+10. Define acceptance criteria, evidence, owners, due dates, and verification for each action.
+11. Test improvements via walkthroughs, tabletops, access drills, and Game Days.
+12. Measure adoption, reliability, and effectiveness of improvements after deployment.
 
-## 1. Bắt đầu từ bằng chứng sau incident
+## 1. Start from Post-Incident Evidence
 
-Một action tốt bắt đầu bằng câu hỏi: điều gì đã ngăn hệ thống hoặc đội ứng cứu xử lý an toàn và kịp thời?
+A good action starts with the question: what prevented the system or response team from acting safely and on time?
 
-### Các loại gap thường gặp
+### Common Gap Categories
 
-| Nhóm gap | Dấu hiệu trong incident | Câu hỏi cần trả lời |
+| Gap Category | Sign During an Incident | Questions to Answer |
 | --- | --- | --- |
-| **Runbook gap** | Responder không biết bước tiếp theo, làm sai thứ tự hoặc thiếu verification. | Hướng dẫn thiếu, sai, khó tìm hay chưa được thử? |
-| **Access gap** | Không xem được telemetry, không có quyền thao tác hoặc phải chờ approver. | Vai trò, quyền, quy trình cấp và fallback có phù hợp? |
-| **Ownership gap** | Không rõ đội nào chịu trách nhiệm service/dependency. | Có owner duy nhất và escalation path không? |
-| **Coordination gap** | Hai nhóm chờ nhau, task trùng hoặc handoff mất context. | Ai điều phối, ai quyết định và ai xác nhận hoàn tất? |
-| **Tooling gap** | Thiếu dashboard, automation, audit hoặc contact roster. | Công cụ có hỗ trợ workflow thực tế? |
-| **Governance gap** | Action đóng nhưng không ai kiểm tra hiệu quả. | Ai review, đo và duy trì thay đổi? |
+| **Runbook gap** | Responders do not know the next step, act out of order, or skip verification. | Were instructions missing, wrong, hard to find, or untested? |
+| **Access gap** | Unable to view telemetry, execute operations, or stuck waiting on approvers. | Are roles, permissions, grant flows, and fallbacks suitable? |
+| **Ownership gap** | Unclear which team owns a service or dependency. | Is there a single owner and escalation path? |
+| **Coordination gap** | Two teams wait on each other, duplicate tasks, or lose context on handover. | Who coordinates, who decides, and who confirms completion? |
+| **Tooling gap** | Missing dashboards, automation, audit logs, or contact rosters. | Do tools support the real workflow? |
+| **Governance gap** | Actions close without anyone verifying effectiveness. | Who reviews, measures, and maintains the change? |
 
-### Dùng evidence, tránh suy đoán
+### Use Evidence, Avoid Speculation
 
-Ví dụ:
-- Fact: responder không đọc được log vì role thiếu quyền vào log workspace.
-- Inference: access model không bao phủ vai trò on-call của service.
-- Hypothesis: thiếu quyền này làm detection/diagnosis chậm.
-- Action: xác định role cần thiết, giới hạn resource, thêm JIT grant và kiểm thử trong drill.
+Example:
 
-Không ghi “kỹ sư cần chủ động hơn” nếu evidence cho thấy quyền, tài liệu hoặc ownership không cho phép họ hành động.
+- Fact: responder could not read logs because their role lacked access to the log workspace.
+- Inference: the access model did not cover the service's on-call role.
+- Hypothesis: missing access slowed detection/diagnosis.
+- Action: define the required role, scope resources tightly, add a JIT grant, and verify in a drill.
 
-## 2. Tách symptom, cause, gap và action
+Never write "engineers need to be more proactive" when evidence shows permissions, documentation, or ownership prevented them from acting.
 
-Một incident có thể biểu hiện symptom rõ nhưng action cần sửa điều kiện nền.
+## 2. Separating Symptoms, Causes, Gaps, and Actions
 
-| Thành phần | Ví dụ |
+An incident may show an obvious symptom, yet the action must fix the underlying condition.
+
+| Element | Example |
 | --- | --- |
-| **Symptom** | Responder mất 12 phút để tìm lệnh kiểm tra queue lag. |
-| **Evidence** | Runbook cũ trỏ tới dashboard đã bị thay thế; alert không có link. |
-| **Contributing condition** | Không có owner review tài liệu sau khi đổi dashboard. |
-| **System gap** | Runbook không có owner, review date và automated link check. |
-| **Corrective action** | Cập nhật link, gán owner, thêm link validation vào docs CI và test trong Game Day. |
-| **Verification** | Responder mới tìm được dashboard và hoàn tất triage trong thời gian mục tiêu. |
+| **Symptom** | Responder spent 12 minutes searching for the command to check queue lag. |
+| **Evidence** | Old runbook pointed to a replaced dashboard; the alert lacked a link. |
+| **Contributing condition** | No owner reviewed docs after the dashboard changed. |
+| **System gap** | Runbooks lacked owners, review dates, and automated link checks. |
+| **Corrective action** | Update links, assign an owner, add link validation to docs CI, and test in a Game Day. |
+| **Verification** | A new responder finds the dashboard and finishes triage within the target time. |
 
-Action không nên dừng ở symptom như “thêm link dashboard”. Hãy sửa cơ chế khiến link cũ tồn tại hoặc khiến thay đổi service không cập nhật tài liệu.
+Actions should not stop at symptoms like "add dashboard link." Fix the mechanism that allowed stale links to persist or prevented service changes from updating docs.
 
-## 3. Quy trình chuyển finding thành corrective action
+## 3. Process for Turning Findings into Corrective Actions
 
 ~~~mermaid
 flowchart TD
@@ -85,453 +86,461 @@ flowchart TD
     K --> L["Review, maintain or retire"]
 ~~~
 
-### Mỗi action cần có
+### Every Action Needs
 
-- finding/evidence reference;
-- risk addressed;
-- expected behavior after change;
-- owner chịu trách nhiệm;
-- contributors/reviewers;
-- deadline và priority;
-- implementation location;
-- acceptance criteria;
-- verification method;
-- evidence of completion;
-- follow-up measurement;
-- review date hoặc trigger để xem lại.
+- Finding/evidence reference;
+- Risk addressed;
+- Expected behavior after the change;
+- Accountable owner;
+- Contributors/reviewers;
+- Deadline and priority;
+- Implementation location;
+- Acceptance criteria;
+- Verification method;
+- Completion evidence;
+- Follow-up measurement;
+- Review date or trigger to revisit.
 
-Không đóng action chỉ vì pull request đã merge hoặc quyền đã được cấp. Phải kiểm tra người dùng mục tiêu thực hiện được workflow và guardrails hoạt động.
+Never close an action just because a pull request merged or permissions were granted. Verify that target users can execute the workflow and guardrails work.
 
-## 4. Ưu tiên cải tiến theo rủi ro
+## 4. Prioritizing Improvements by Risk
 
-Không phải mọi thiếu sót đều có mức ưu tiên như nhau.
+Not all gaps carry equal priority.
 
-| Mức | Tiêu chí | Ví dụ | Cách xử lý |
+| Level | Criteria | Example | How to Handle |
 | --- | --- | --- | --- |
-| **P0 — Critical control gap** | Có thể dẫn tới mất dữ liệu, security exposure, thao tác phá hoại hoặc incident đang tái diễn. | Break-glass không audit; runbook có bước có thể xóa dữ liệu sai scope. | Xử lý ngay bằng containment/control tạm thời và owner cấp cao. |
-| **P1 — High operational risk** | Làm chậm response đáng kể hoặc có khả năng lặp ở service critical. | On-call không có quyền xem telemetry cần thiết; không có escalation owner. | Đưa vào ưu tiên gần nhất, deadline rõ và test bắt buộc. |
-| **P2 — Medium** | Tạo ma sát, thao tác thủ công hoặc lỗi ít ảnh hưởng. | Dashboard link cũ, handoff template thiếu trường. | Lên backlog có owner và kỳ review. |
-| **P3 — Improvement** | Tăng khả năng sử dụng hoặc giảm effort nhưng không tạo rủi ro cấp bách. | Bổ sung sơ đồ, chuẩn hóa thuật ngữ. | Gộp vào maintenance cycle. |
+| **P0 — Critical control gap** | Can cause data loss, security exposure, destructive operations, or an actively recurring incident. | Unaudited break-glass access; runbook step that could delete out-of-scope data. | Address immediately with temporary containment/controls and a senior owner. |
+| **P1 — High operational risk** | Significantly slows response or likely to recur on a critical service. | On-call lacks access to essential telemetry; missing escalation owner. | Prioritize next with a clear deadline and mandatory testing. |
+| **P2 — Medium** | Creates friction, manual toil, or low-impact errors. | Stale dashboard link; handover template missing a field. | Schedule in backlog with an owner and review cycle. |
+| **P3 — Improvement** | Enhances usability or reduces effort without urgent risk. | Adding diagrams, standardizing terminology. | Fold into regular maintenance cycles. |
 
-Ưu tiên phải xét impact, exposure, recurrence likelihood, blast radius, detectability và effort. Một action nhỏ có thể giảm rủi ro lớn; một tài liệu dài có thể không giảm rủi ro nếu không ai dùng.
+Prioritization must consider impact, exposure, recurrence likelihood, blast radius, detectability, and effort. A small action can eliminate huge risk; a lengthy document may reduce zero risk if nobody uses it.
 
-## 5. Runbook là gì và khác tài liệu tham khảo thế nào?
+## 5. What Is a Runbook and How Does It Differ from Reference Docs?
 
-Runbook là hướng dẫn vận hành để một vai trò thực hiện một workflow cụ thể trong điều kiện xác định. Nó phải giúp người đọc trả lời:
-- Khi nào dùng?
-- Ai được phép thực hiện?
-- Cần kiểm tra gì trước?
-- Thực hiện theo thứ tự nào?
-- Kết quả mong đợi là gì?
-- Khi nào dừng?
-- Nếu thất bại thì làm gì?
-- Khi nào gọi người khác?
-- Làm sao xác minh hoàn tất?
+A runbook is an operational guide enabling a role to execute a specific workflow under defined conditions. It must help the reader answer:
 
-Tài liệu kiến trúc giải thích hệ thống hoạt động ra sao; troubleshooting guide giúp chẩn đoán; policy định nghĩa quyền và giới hạn; runbook biến những điều đó thành hành động có kiểm soát. Một runbook có thể liên kết tới các tài liệu này nhưng không nên bắt responder tự tìm các quy tắc an toàn quan trọng.
+- When do I use it?
+- Who is authorized to run it?
+- What must I check beforehand?
+- In what sequence do steps run?
+- What is the expected output?
+- When do I stop?
+- What if a step fails?
+- When do I call someone else?
+- How do I verify completion?
 
-## 6. Cấu trúc tối thiểu của runbook
+Architecture docs explain how a system works; troubleshooting guides help diagnose; policies define permissions and limits; runbooks turn those into controlled action. A runbook can link to those resources without forcing responders to hunt down critical safety rules themselves.
 
-| Phần | Nội dung |
+## 6. Minimum Runbook Structure
+
+| Section | Content |
 | --- | --- |
-| **Title and owner** | Tên workflow, service, owner và backup. |
-| **Purpose** | Vấn đề/run condition mà runbook xử lý. |
-| **Trigger** | Alert, symptom, incident state hoặc request cụ thể. |
-| **Scope** | Environment, region, service, tenant và exclusions. |
-| **Severity/impact** | Khi nào cần IC, escalation hoặc business owner. |
+| **Title and owner** | Workflow name, service, owner, and backup. |
+| **Purpose** | Problem/operating condition the runbook handles. |
+| **Trigger** | Specific alert, symptom, incident state, or request. |
+| **Scope** | Environment, region, service, tenant, and exclusions. |
+| **Severity/impact** | When IC, escalation, or business owner is needed. |
 | **Required access** | Role, system, approval, JIT/break-glass path. |
-| **Preconditions** | Health checks, evidence, dependencies và maintenance state. |
-| **Safety checks** | Blast radius, data integrity, authorization và stop conditions. |
-| **Procedure** | Các bước đánh số, owner và expected output. |
-| **Verification** | SLI, synthetic, business outcome và observation window. |
-| **Rollback/recovery** | Cách quay lại trạng thái an toàn và tiêu chí. |
-| **Escalation** | Ai nhận khi bước thất bại hoặc ngoài phạm vi. |
-| **Communication** | Kênh, update cadence và stakeholder. |
-| **Evidence/audit** | Những gì phải ghi vào timeline/change record. |
-| **Closure** | Điều kiện kết thúc và follow-up. |
-| **Revision history** | Version, reviewer, effective date và change summary. |
+| **Preconditions** | Health checks, evidence, dependencies, and maintenance state. |
+| **Safety checks** | Blast radius, data integrity, authorization, and stop conditions. |
+| **Procedure** | Numbered steps, owner, and expected output. |
+| **Verification** | SLIs, synthetics, business outcomes, and observation window. |
+| **Rollback/recovery** | How to return to a safe state and criteria. |
+| **Escalation** | Whom to engage if a step fails or exceeds scope. |
+| **Communication** | Channels, update cadence, and stakeholders. |
+| **Evidence/audit** | What must be logged in the timeline/change record. |
+| **Closure** | Completion conditions and follow-up. |
+| **Revision history** | Version, reviewer, effective date, and change summary. |
 
-### Runbook phải bắt đầu bằng điều kiện sử dụng
+### Runbooks Must Start with Conditions of Use
 
-Không đặt một chuỗi lệnh ở đầu mà không nói khi nào được chạy. Responder cần biết runbook áp dụng cho đúng symptom, service, environment và trạng thái incident hay không.
+Never place a block of commands at the top without stating when it is safe to run them. Responders must verify the runbook matches the exact symptom, service, environment, and incident state.
 
-## 7. Viết bước thao tác rõ và an toàn
+## 7. Writing Clear and Safe Operational Steps
 
-Mỗi bước nên gồm:
-1. **Mục đích:** vì sao cần làm.
-2. **Vai trò:** ai thực hiện và ai phê duyệt.
-3. **Điều kiện trước:** dữ liệu, quyền, trạng thái cần có.
-4. **Hành động:** thao tác cụ thể, target và scope.
-5. **Expected result:** kết quả bình thường cần thấy.
-6. **Verification:** kiểm tra bằng nguồn độc lập khi phù hợp.
-7. **Stop condition:** dấu hiệu phải dừng.
-8. **Next step/escalation:** hướng xử lý khi kết quả khác dự kiến.
+Each step should include:
 
-### Ví dụ bước mơ hồ và bước tốt
+1. **Purpose:** why the step is needed.
+2. **Role:** who executes and who approves.
+3. **Preconditions:** required data, permissions, and state.
+4. **Action:** concrete operation, target, and scope.
+5. **Expected result:** normal output to observe.
+6. **Verification:** confirmation from an independent source where appropriate.
+7. **Stop condition:** signs requiring an immediate halt.
+8. **Next step/escalation:** how to proceed if output differs from expectations.
 
-| Mơ hồ | Tốt hơn |
+### Vague vs. Better Steps
+
+| Vague | Better |
 | --- | --- |
-| Kiểm tra queue. | Mở dashboard queue của đúng environment/region; xác nhận oldest message age, backlog, consumer lag và DLQ trong cửa sổ 15 phút. Ghi query reference vào incident timeline. |
-| Restart service. | Chỉ xem xét restart sau khi xác định instance/region, kiểm tra in-flight transaction và được Operator/IC phê duyệt theo emergency change policy. Nếu có trạng thái payment unknown, dừng và gọi Payments Owner. |
-| Cấp quyền cho kỹ sư. | Xác định role và resource tối thiểu, tạo JIT grant theo ticket/incident ID, đặt expiry, ghi approver và xác minh quyền đã thu hồi sau incident. |
-| Báo Platform. | Gọi Platform On-call theo service escalation roster; gửi incident ID, symptom, impact, evidence, việc đã thử và câu hỏi cần họ quyết định. |
+| Check the queue. | Open the queue dashboard for the exact environment/region; verify oldest message age, backlog, consumer lag, and DLQ over a 15-minute window. Log the query reference in the incident timeline. |
+| Restart the service. | Consider restart only after identifying the instance/region, checking in-flight transactions, and getting Operator/IC approval per emergency change policy. If any payment state is unknown, stop and page the Payments Owner. |
+| Grant access to the engineer. | Identify the minimal role and resource, create a JIT grant tied to the ticket/incident ID, set an expiry, log the approver, and verify revocation after the incident. |
+| Notify Platform. | Page Platform On-call via the service escalation roster; provide incident ID, symptom, impact, evidence, actions already attempted, and the specific decision needed from them. |
 
-Không viết các thao tác có thể phá hoại thành lệnh copy-paste không có target confirmation, approval hoặc stop condition.
+Never write destructive operations as copy-paste commands lacking target confirmation, approvals, or stop conditions.
 
-## 8. Safety guardrails trong runbook
+## 8. Safety Guardrails in Runbooks
 
-### Guardrails nên có
+### Guardrails to Include
 
-- xác nhận production/staging và region trước thao tác;
-- xác nhận resource ID/tenant/cluster cụ thể;
-- kiểm tra blast radius;
-- bảo vệ transaction đang xử lý;
-- xác nhận backup/restore point khi thao tác dữ liệu;
-- kiểm tra idempotency và retry semantics;
-- nêu điều kiện cần approval;
-- ghi command/change reference;
-- yêu cầu readback trước hành động irreversible;
-- xác định rollback/stop condition;
-- xác minh outcome bằng telemetry và business evidence;
-- ghi rõ thao tác không được phép.
+- Confirm production vs. staging and region before acting;
+- Confirm exact resource ID, tenant, or cluster;
+- Check blast radius;
+- Protect in-flight transactions;
+- Verify backup/restore points before data operations;
+- Check idempotency and retry semantics;
+- State conditions requiring approval;
+- Record command/change references;
+- Require read-back before irreversible actions;
+- Define rollback/stop conditions;
+- Verify outcomes using telemetry and business evidence;
+- Explicitly state prohibited actions.
 
-### Stop conditions
+### Stop Conditions
 
-Ví dụ:
-- target/environment không khớp;
-- không xác định được transaction state;
-- quyền hiện tại vượt scope được phê duyệt;
-- telemetry cần thiết không có hoặc stale;
-- thao tác có thể làm tăng data loss;
-- dependency/region không phải phạm vi runbook;
-- kết quả bước trước không đạt expected result;
-- có dấu hiệu security incident cần quy trình chuyên trách.
+Examples:
 
-Stop condition không phải thất bại. Nó ngăn responder tiếp tục khi assumptions không còn đúng.
+- Target/environment mismatch;
+- Transaction state cannot be determined;
+- Current permissions exceed approved scope;
+- Required telemetry is absent or stale;
+- Operation could increase data loss;
+- Dependency/region is outside runbook scope;
+- Previous step failed to produce expected result;
+- Security indicators suggest a dedicated security incident process is needed.
 
-## 9. Verification phải đo kết quả, không chỉ thao tác
+A stop condition is not a failure. It stops responders from continuing when assumptions no longer hold.
 
-Runbook không hoàn tất khi command trả exit code 0 hoặc dashboard chuyển xanh trong một sample.
+## 9. Verification Must Measure Outcomes, Not Just Actions
 
-### Ba lớp verification
+A runbook is not done when a command exits 0 or a dashboard flashes green for one sample.
 
-- **Technical:** health, error rate, latency, capacity, dependency và restart stability.
-- **User journey:** synthetic hoặc transaction test cho workflow quan trọng.
-- **Business/data:** order/payment/ledger/queue/reconciliation, entitlement và data integrity.
+### Three Layers of Verification
 
-### Ví dụ
+- **Technical:** health, error rate, latency, capacity, dependencies, and restart stability.
+- **User journey:** synthetic or transaction checks for critical workflows.
+- **Business/data:** orders, payments, ledgers, queues, reconciliation, entitlements, and data integrity.
 
-Sau khi chuyển traffic sang region B:
-- xác minh route và workload thực tế đã chuyển;
-- kiểm tra error rate/latency qua observation window;
-- chạy synthetic journey phù hợp;
-- kiểm tra pending/unknown transaction và queue backlog;
-- xác nhận cohort bị ảnh hưởng đã phục hồi;
-- theo dõi recurrence trước khi đóng incident.
+### Example
 
-Phân biệt mitigation applied, mitigation verified, service recovered và business recovered. Mỗi event có timestamp và evidence riêng.
+After shifting traffic to region B:
 
-## 10. Thiết kế runbook theo failure mode và decision point
+- Verify routes and actual workload have shifted;
+- Check error rate/latency across the observation window;
+- Run appropriate synthetic journeys;
+- Check pending/unknown transactions and queue backlogs;
+- Confirm affected cohorts have recovered;
+- Monitor for recurrence before closing the incident.
 
-Runbook không nên là một danh sách tuyến tính dài nếu workflow có nhiều nhánh.
+Distinguish `mitigation applied`, `mitigation verified`, `service recovered`, and `business recovered`. Each milestone gets its own timestamp and evidence.
 
-### Dùng decision tree
+## 10. Designing Runbooks by Failure Mode and Decision Point
 
-- Nếu alert là telemetry pipeline failure, kiểm tra collector/agent trước.
-- Nếu service có error nhưng dependency khỏe, kiểm tra app/runtime.
-- Nếu provider lỗi, dùng provider-specific fallback và business policy.
-- Nếu transaction state unknown, dừng retry và gọi domain owner.
-- Nếu có security indicator, chuyển Security Incident Lead.
-- Nếu blast radius vượt scope, escalates IC và mở incident command.
+A runbook should not be one long linear list when a workflow has branches.
 
-### Giữ nhánh có thể điều hướng
+### Use a Decision Tree
 
-Đầu mỗi nhánh nên ghi:
-- trigger;
-- evidence required;
-- owner;
-- allowed action;
-- verification;
-- exit/escalation.
+- If the alert indicates a telemetry pipeline failure, inspect the collector/agent first.
+- If the service errors while dependencies are healthy, inspect app/runtime.
+- If a provider fails, apply provider-specific fallbacks and business policies.
+- If transaction state is unknown, halt retries and engage the domain owner.
+- If security indicators appear, hand over to the Security Incident Lead.
+- If blast radius exceeds scope, escalate to IC and open Incident Command.
 
-Không buộc responder chạy tất cả bước khi chỉ một failure mode phù hợp.
+### Keep Branches Navigable
 
-## 11. Runbook cho người mới vào ca trực
+At the start of each branch, specify:
 
-Một runbook tốt cần hoạt động được với responder không phải tác giả.
+- Trigger;
+- Required evidence;
+- Owner;
+- Permitted actions;
+- Verification;
+- Exit/escalation.
 
-### Kiểm tra khả năng sử dụng
+Do not force responders through every step when only one failure mode applies.
 
-- thuật ngữ được giải thích;
-- link mở được với quyền on-call;
-- dashboard có filter mặc định đúng scope;
-- tên service/region/environment rõ;
-- mỗi bước có expected output;
-- không phụ thuộc kiến thức truyền miệng;
-- có ví dụ healthy/unhealthy;
-- contact và escalation roster cập nhật;
-- có cách nhận biết runbook không áp dụng;
-- có đường dẫn tới chuyên gia khi cần.
+## 11. Runbooks for Responders New to On-Call
 
-Hãy thử runbook với người mới hoặc responder từ team lân cận. Nếu chỉ tác giả hiểu, tài liệu chưa hoàn thành.
+A good runbook must work for responders who did not write it.
 
-## 12. Ownership và lifecycle của runbook
+### Usability Checks
 
-Mỗi runbook cần một owner chịu trách nhiệm duy trì nội dung, không chỉ một người viết.
+- Terminology is explained;
+- Links open with standard on-call permissions;
+- Dashboards default to the right scope filters;
+- Service, region, and environment names are unambiguous;
+- Every step states expected output;
+- No reliance on tribal/word-of-mouth knowledge;
+- Examples of healthy vs. unhealthy output are shown;
+- Contacts and escalation rosters are current;
+- Clear guidance indicates when the runbook does not apply;
+- Escalation paths to domain specialists exist.
 
-### Ownership model
+Test the runbook with a new responder or someone from an adjacent team. If only the author can follow it, the document is incomplete.
 
-- **Service Owner:** chịu trách nhiệm tính đúng theo service behavior.
-- **Runbook Owner:** cập nhật, review và theo dõi usage/feedback.
-- **Platform/SRE Owner:** xác nhận tooling, telemetry và operational pattern.
-- **Security Owner:** review quyền, secrets và thao tác nhạy cảm.
-- **Business/Data Owner:** xác nhận business verification/transaction semantics.
-- **Reviewer:** kiểm tra nội dung trước khi merge/publish.
+## 12. Runbook Ownership and Lifecycle
+
+Every runbook needs an owner responsible for maintaining its content, not just an original author.
+
+### Ownership Model
+
+- **Service Owner:** accountable for accuracy relative to service behavior.
+- **Runbook Owner:** updates, reviews, and tracks usage/feedback.
+- **Platform/SRE Owner:** verifies tooling, telemetry, and operational patterns.
+- **Security Owner:** reviews permissions, secrets, and sensitive operations.
+- **Business/Data Owner:** verifies business verification and transaction semantics.
+- **Reviewer:** inspects content before merge/publish.
 
 ### Lifecycle
 
-1. Draft sau khi có finding.
+1. Drafted from a finding.
 2. Technical review.
-3. Security/access review khi liên quan.
-4. Test trong sandbox hoặc controlled environment.
-5. Publish với version và owner.
-6. Announce thay đổi tới on-call.
-7. Verify usage trong drill/incident.
-8. Review theo lịch hoặc trigger.
-9. Deprecate khi workflow thay đổi.
-10. Archive theo retention policy.
+3. Security/access review where applicable.
+4. Tested in sandbox or controlled environment.
+5. Published with version and owner.
+6. Changes announced to on-call.
+7. Usage verified in drills/incidents.
+8. Reviewed on schedule or trigger.
+9. Deprecated when workflows change.
+10. Archived per retention policy.
 
-### Review triggers
+### Review Triggers
 
-- service architecture hoặc dependency thay đổi;
-- dashboard/alert/route thay đổi;
-- deployment platform đổi;
-- permission model thay đổi;
-- incident phát hiện hướng dẫn sai;
-- vendor/API thay đổi;
-- contact roster hoặc escalation policy đổi;
-- runbook không được dùng lâu hoặc có feedback xấu.
+- Service architecture or dependency changes;
+- Dashboard, alert, or route changes;
+- Deployment platform changes;
+- Permission model changes;
+- An incident reveals wrong instructions;
+- Vendor/API changes;
+- Contact roster or escalation policy changes;
+- Runbook goes unused for long periods or receives poor feedback.
 
-## 13. Version control và kiểm tra tài liệu tự động
+## 13. Version Control and Automated Documentation Checks
 
-Runbook nên nằm trong hệ thống có review history và version control phù hợp.
+Runbooks should live in a system with review history and proper version control.
 
-### Kiểm tra tự động có thể áp dụng
+### Automated Checks to Apply
 
-- Markdown/YAML lint;
-- link validation;
-- required metadata/owner fields;
-- heading/anchor validation;
-- code block/fence balance;
-- secret scanning;
-- stale link detection;
-- duplicate title/slug;
-- policy references;
-- test fixture/schema validation;
-- generated navigation consistency.
+- Markdown/YAML linting;
+- Link validation;
+- Required metadata/owner fields;
+- Heading/anchor validation;
+- Code block/fence balance;
+- Secret scanning;
+- Stale link detection;
+- Duplicate title/slug checks;
+- Policy references;
+- Test fixture/schema validation;
+- Generated navigation consistency.
 
-Automated checks không xác nhận runbook đúng về nghiệp vụ. Chúng phát hiện lỗi cấu trúc và drift; domain owner vẫn phải review nội dung và kiểm thử hành động.
+Automated checks do not verify business correctness. They catch structural issues and drift; domain owners must still review content and test actions.
 
-### Thay đổi nguy hiểm
+### Dangerous Changes
 
-Các bước production, data repair, access grant và failover cần review bổ sung. Không tự động chạy lệnh production chỉ vì code block xuất hiện trong tài liệu.
+Production steps, data repairs, access grants, and failovers require extra review. Never execute production commands automatically merely because a code block appears in documentation.
 
-## 14. Đo chất lượng runbook
+## 14. Measuring Runbook Quality
 
-Không đánh giá runbook chỉ bằng số trang hoặc số lần mở.
+Never judge a runbook solely by page count or view count.
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| **Coverage** | Failure mode critical nào có runbook đã review? |
-| **Findability** | Responder mất bao lâu để tìm đúng runbook? |
-| **Task completion** | Người dùng có hoàn thành workflow an toàn không? |
-| **Step failure rate** | Bước nào thường sai hoặc không đạt expected result? |
-| **Staleness** | Bao nhiêu link/owner/reference đã lỗi thời? |
-| **Drill pass rate** | Các bước có hoạt động trong exercise? |
-| **Time to first useful action** | Runbook có giúp responder bắt đầu đúng hành động nhanh hơn? |
-| **Safety deviation** | Có bước nào bị bỏ qua hoặc vượt guardrail? |
-| **Feedback closure** | Feedback từ incident/drill được xử lý bao nhiêu? |
+| **Coverage** | Which critical failure modes have reviewed runbooks? |
+| **Findability** | How long does a responder take to locate the right runbook? |
+| **Task completion** | Can users complete the workflow safely? |
+| **Step failure rate** | Which steps frequently go wrong or miss expected output? |
+| **Staleness** | How many links, owners, or references are outdated? |
+| **Drill pass rate** | Do steps work during exercises? |
+| **Time to first useful action** | Does the runbook help responders start the right action faster? |
+| **Safety deviation** | Are steps skipped or guardrails bypassed? |
+| **Feedback closure** | How much feedback from incidents/drills gets resolved? |
 
-Không tối ưu findability bằng cách tạo nhiều bản copy khác nhau. Dùng một nguồn chính thức, search/navigation rõ và versioned links.
+Do not improve findability by creating multiple copies. Maintain one canonical source, clear search/navigation, and versioned links.
 
-## 15. Quyền truy cập là một phần của response readiness
+## 15. Access Permissions Are Part of Response Readiness
 
-Responder có thể biết chính xác phải làm gì nhưng vẫn không hành động được nếu access model không phù hợp.
+Responders may know the exact steps to take and still be unable to act if the access model blocks them.
 
-### Các loại access gap
+### Types of Access Gaps
 
-- thiếu quyền đọc dashboard/log/trace;
-- không xem được incident/change record;
-- không có quyền gọi workflow approved;
-- quyền phụ thuộc cá nhân đã nghỉ/đổi đội;
-- role mapping không theo service ownership;
-- quyền chỉ hoạt động giờ hành chính;
-- emergency access không có người phê duyệt;
-- access grant không có expiry hoặc audit;
-- quyền quá rộng do workaround cũ;
-- secrets không được cấp qua cơ chế an toàn.
+- Missing read access to dashboards, logs, or traces;
+- Inability to view incident or change records;
+- Missing permission to invoke approved workflows;
+- Permissions tied to individuals who left or changed teams;
+- Role mappings misaligned with service ownership;
+- Access restricted to business hours only;
+- Emergency access lacking an available approver;
+- Access grants lacking expiry or auditing;
+- Overly broad permissions left over from old workarounds;
+- Secrets not distributed through secure mechanisms.
 
-Access readiness cần được thiết kế trước incident, không đợi responder xin quyền trong lúc tác động đang tăng.
+Access readiness must be designed before an incident—not waited on while impact grows.
 
-## 16. Least privilege và role-based access
+## 16. Least Privilege and Role-Based Access
 
-### Nguyên tắc
+### Principles
 
-- cấp đúng quyền cần cho nhiệm vụ;
-- scope theo service, environment, region và resource;
-- tách read, diagnose, approve và execute;
-- dùng role/team thay vì cấp cá nhân rời rạc khi phù hợp;
-- quyền nhạy cảm có approval và audit;
-- quyền tạm thời có expiry;
-- quyền production tách khỏi non-production;
-- review membership khi chuyển vai trò/đội;
-- thu hồi quyền khi không còn nhu cầu.
+- Grant only the permissions needed for the task;
+- Scope by service, environment, region, and resource;
+- Separate read, diagnose, approve, and execute;
+- Use roles/teams instead of ad-hoc individual grants where appropriate;
+- Sensitive permissions require approval and audit;
+- Temporary permissions require expiry;
+- Separate production access from non-production;
+- Review membership on role/team transfers;
+- Revoke permissions once no longer needed.
 
-### Role mẫu
+### Sample Roles
 
-| Role | Quyền điển hình | Guardrail |
+| Role | Typical Permissions | Guardrails |
 | --- | --- | --- |
-| **Observer** | Xem dashboards, logs và incident timeline được phép. | Không sửa production. |
-| **Responder** | Triage và thao tác chẩn đoán trong scope. | Execute cần policy/approval phù hợp. |
-| **Operator** | Thực hiện action đã phê duyệt. | Target readback, change record, audit. |
-| **Approver** | Phê duyệt action theo authority. | Không tự coi approval là execution. |
-| **Security Responder** | Truy cập evidence/security tooling theo incident. | Restricted scope, chain of custody. |
-| **Break-glass Admin** | Quyền khẩn cấp có giới hạn thời gian. | MFA, reason, approval/notification, audit, revoke. |
+| **Observer** | View approved dashboards, logs, and incident timelines. | Cannot modify production. |
+| **Responder** | Triage and run scoped diagnostics. | Execution requires policy/approval. |
+| **Operator** | Execute approved actions. | Target read-back, change record, audit. |
+| **Approver** | Approve actions within authority. | Never treat approval as execution. |
+| **Security Responder** | Access security tooling/evidence for incidents. | Restricted scope, chain of custody. |
+| **Break-glass Admin** | Time-bounded emergency access. | MFA, reason, approval/notification, audit, revoke. |
 
-Role cụ thể phải theo hệ thống identity/access của tổ chức. Không tạo role rộng chỉ để giảm số lần xin quyền.
+Exact roles must follow the organization's identity/access system. Never create broad roles simply to cut down on approval requests.
 
-## 17. JIT access: cấp quyền đúng lúc và có thời hạn
+## 17. JIT Access: Timely and Time-Bounded Permissions
 
-Just-in-time access giúp responder có quyền khi cần và tự hết hạn sau khoảng được phê duyệt.
+Just-in-time (JIT) access gives responders permissions when needed and automatically expires after the approved window.
 
-### Quy trình JIT mẫu
+### Sample JIT Workflow
 
-1. Responder nêu incident ID, task và resource cần truy cập.
-2. Hệ thống xác định role tối thiểu và scope.
-3. Approver phù hợp xác nhận nếu policy yêu cầu.
-4. Access broker cấp quyền có expiry.
-5. Responder xác minh identity, resource và phạm vi.
-6. Mọi thao tác được audit.
-7. Khi task kết thúc hoặc incident đóng, quyền được revoke/expire.
-8. Access Owner kiểm tra kết quả thu hồi.
+1. Responder provides incident ID, task, and target resource.
+2. System determines minimal role and scope.
+3. Appropriate approver confirms if required by policy.
+4. Access broker issues time-bounded grant.
+5. Responder verifies identity, resource, and scope.
+6. All actions are audited.
+7. When the task finishes or the incident closes, permissions expire or are revoked.
+8. Access Owner verifies revocation.
 
-### JIT request nên ghi
+### What a JIT Request Should Record
 
-- requester/identity;
-- incident ID;
-- service/environment/region;
-- role/permission;
-- resource scope;
-- purpose/task;
-- approver;
-- start/expiry;
-- session/audit reference;
-- revoke status.
+- Requester/identity;
+- Incident ID;
+- Service/environment/region;
+- Role/permission;
+- Resource scope;
+- Purpose/task;
+- Approver;
+- Start/expiry;
+- Session/audit reference;
+- Revocation status.
 
-Không ghi password, token hoặc private key trong ticket, chat hay runbook.
+Never paste passwords, tokens, or private keys into tickets, chat, or runbooks.
 
-## 18. Break-glass access có kiểm soát
+## 18. Controlled Break-Glass Access
 
-Break-glass dành cho trường hợp access bình thường không đủ đáp ứng incident khẩn cấp và việc chờ quy trình chuẩn tạo rủi ro lớn hơn.
+Break-glass is reserved for urgent incidents where normal access is insufficient and waiting for standard approval creates greater risk.
 
 ### Guardrails
 
-- policy định nghĩa rõ điều kiện sử dụng;
-- identity mạnh và MFA;
-- scope tối thiểu có thể thực hiện;
-- time-bound access;
-- approval trước hoặc emergency approval path theo policy;
-- thông báo Security/Access Owner;
-- session/command audit;
-- reason và incident ID bắt buộc;
-- review ngay sau sử dụng;
-- revoke/rotate/reconcile sau incident.
+- Policy clearly defines conditions of use;
+- Strong identity and MFA;
+- Minimum viable scope;
+- Time-bound access;
+- Pre-approval or emergency approval path per policy;
+- Notification to Security/Access Owner;
+- Session/command auditing;
+- Mandatory reason and incident ID;
+- Immediate post-use review;
+- Revocation/rotation/reconciliation post-incident.
 
-### Không biến break-glass thành access thường trực
+### Never Turn Break-Glass into Permanent Access
 
-Nếu break-glass được dùng thường xuyên, đó là tín hiệu role model hoặc JIT workflow cần sửa. Không lưu credentials dùng chung trong runbook hoặc password vault không có ownership/audit.
+Frequent break-glass usage signals that the role model or JIT workflow is broken. Never store shared credentials in runbooks or unowned/unaudited password vaults.
 
-### Khi cần hành động ngay
+### When Immediate Action Is Needed
 
-Nếu policy cho phép emergency use trước approval, responder phải ghi lý do, scope và action; thông báo đúng owner ngay sau đó; thực hiện retrospective approval/review theo policy. Không tự tạo ngoại lệ ngoài thẩm quyền.
+If policy permits emergency use before approval, the responder must log reason, scope, and action; notify the proper owner immediately afterward; and complete retrospective approval/review per policy. Never invent exceptions outside your authority.
 
-## 19. Access review và thu hồi quyền sau incident
+## 19. Post-Incident Access Review and Revocation
 
-Một quyền cấp trong incident có thể tồn tại lâu hơn nhu cầu nếu không có cleanup.
+Permissions granted during an incident can outlive their need without cleanup.
 
-### Checklist thu hồi
+### Revocation Checklist
 
-- JIT grant đã hết hạn/revoke?
-- break-glass session đã kết thúc?
-- temporary role/member đã bị xóa?
-- token/key/certificate tạm đã rotate/revoke nếu cần?
-- service account permission có bị mở rộng ngoài scope?
-- vendor/contractor access có expiry?
-- emergency firewall/network rule có được đóng?
-- audit logs được giữ theo policy?
-- approver và access owner đã xác nhận?
+- Have JIT grants expired or been revoked?
+- Have break-glass sessions ended?
+- Have temporary roles/memberships been removed?
+- Have temporary tokens/keys/certificates been rotated/revoked if needed?
+- Were service account permissions widened beyond scope?
+- Do vendor/contractor grants have expiries?
+- Were emergency firewall/network rules closed?
+- Are audit logs retained per policy?
+- Did the approver and access owner confirm?
 
-### Access review định kỳ
+### Periodic Access Reviews
 
-Review theo:
-- critical services;
-- production admin roles;
-- break-glass usage;
-- inactive accounts;
-- team/role changes;
-- vendor accounts;
-- service accounts;
-- permission drift;
-- grants không có owner/expiry.
+Review by:
 
-Không chỉ review danh sách người dùng; cần kiểm tra permission thực tế và resource scope.
+- Critical services;
+- Production admin roles;
+- Break-glass usage;
+- Inactive accounts;
+- Team/role changes;
+- Vendor accounts;
+- Service accounts;
+- Permission drift;
+- Grants missing owners or expiries.
 
-## 20. Secrets và credential handling trong runbook
+Do not review user lists alone; inspect actual permissions and resource scopes.
 
-Runbook không được chứa:
-- password;
-- API token;
-- private key;
-- session cookie;
-- recovery code;
-- database connection string có secret;
-- shared admin credential.
+## 20. Secrets and Credential Handling in Runbooks
 
-Thay vào đó, hướng dẫn:
-- dùng identity provider/secret manager đã phê duyệt;
-- role nào được phép đọc secret;
-- cách xin JIT access;
-- cách xác minh secret version/target;
-- cách rotate/revoke nếu có exposure;
-- nơi ghi audit reference.
+Runbooks must never contain:
 
-Nếu secret bị paste vào ticket/chat hoặc runbook, coi đó là potential exposure: báo Security Owner và xử lý theo secret incident playbook, không chỉ xóa dòng text rồi bỏ qua.
+- Passwords;
+- API tokens;
+- Private keys;
+- Session cookies;
+- Recovery codes;
+- Database connection strings with secrets;
+- Shared admin credentials.
 
-## 21. Phối hợp liên nhóm: ownership phải cụ thể
+Instead, instruct responders on:
 
-Incident thường đi qua nhiều nhóm. Một danh sách tên đội chưa đủ; cần biết ai chịu trách nhiệm cho từng service, dependency, quyết định và verification.
+- Using the approved identity provider or secret manager;
+- Which role is authorized to read secrets;
+- How to request JIT access;
+- How to verify secret versions/targets;
+- How to rotate/revoke on exposure;
+- Where to log audit references.
 
-### Ownership map
+If a secret is pasted into a ticket, chat, or runbook, treat it as a potential exposure: alert the Security Owner and follow the secret incident playbook rather than merely deleting the text.
 
-| Miền | Primary owner | Backup/escalation | Output cần cung cấp |
+## 21. Cross-Team Coordination: Ownership Must Be Specific
+
+Incidents frequently cross team boundaries. A list of team names is not enough; everyone must know who owns each service, dependency, decision, and verification.
+
+### Ownership Map
+
+| Domain | Primary Owner | Backup/Escalation | Required Output |
 | --- | --- | --- | --- |
 | Application | Service Owner | App On-call/TL | Runtime state, logs, mitigation. |
 | Platform | Platform On-call | Platform Lead | Cluster/network/capacity evidence. |
-| Observability | Observability Owner | SRE Lead | Alert, SLI, query và data freshness. |
-| Database | DB Owner | Data Platform Lead | Transaction, lock, replication, recovery. |
-| Security | Security Incident Lead | Security Manager | Containment, evidence, access decision. |
+| Observability | Observability Owner | SRE Lead | Alerts, SLIs, queries, and data freshness. |
+| Database | DB Owner | Data Platform Lead | Transactions, locks, replication, recovery. |
+| Security | Security Incident Lead | Security Manager | Containment, evidence, access decisions. |
 | Business | Business Owner | Operations Lead | Impact, priority, business recovery. |
 | Payments/Data | Domain Owner | Finance/Data Lead | Transaction state, reconciliation. |
-| Communications | Comms Lead | PR/Customer Support | Approved updates and audience. |
-| Vendor | Vendor Manager/Technical Owner | Contract Owner | Provider status, escalation and ETA. |
+| Communications | Comms Lead | PR/Customer Support | Approved updates and audiences. |
+| Vendor | Vendor Manager/Technical Owner | Contract Owner | Provider status, escalation, and ETA. |
 
-Mỗi miền cần primary, backup, contact method, time coverage và authority boundary. Nếu không có owner, gán action để xác định ownership trước khi incident tiếp theo.
+Each domain needs a primary, backup, contact method, coverage hours, and authority boundary. If any domain lacks an owner, file an action to establish ownership before the next incident.
 
-## 22. RACI và decision authority
+## 22. RACI and Decision Authority
 
-RACI giúp xác định ai làm, ai chịu trách nhiệm cuối, ai được tham vấn và ai cần được thông báo.
+RACI clarifies who executes, who is ultimately accountable, who is consulted, and who is informed.
 
-| Hoạt động | IC | TL/Service | Security | Business | Comms | Scribe |
+| Activity | IC | TL/Service | Security | Business | Comms | Scribe |
 | --- | --- | --- | --- | --- | --- | --- |
 | Declare/coordinate incident | A/R | C | C | C | I | R |
 | Technical investigation | A | R | C | I | I | C |
@@ -542,240 +551,241 @@ RACI giúp xác định ai làm, ai chịu trách nhiệm cuối, ai được th
 | Timeline/decision recording | A | C | C | C | I | R |
 | Recovery verification | A | R | C | R | I | C |
 
-A = Accountable, R = Responsible, C = Consulted, I = Informed. Ma trận này chỉ là ví dụ; tổ chức phải điều chỉnh theo authority, service criticality và policy. Một hoạt động chỉ nên có một accountable owner rõ ràng.
+A = Accountable, R = Responsible, C = Consulted, I = Informed. This matrix is illustrative only; organizations must tailor it to actual authority, service criticality, and policy. Each activity should have one clear accountable owner.
 
-### Decision authority
+### Decision Authority
 
-Tách:
-- ai đề xuất;
-- ai đánh giá risk;
-- ai phê duyệt;
-- ai thực hiện;
-- ai xác minh;
-- ai được thông báo.
+Separate:
 
-Không để cùng một người tự phê duyệt và thực hiện hành động nhạy cảm nếu policy yêu cầu separation of duties.
+- Who proposes;
+- Who assesses risk;
+- Who approves;
+- Who executes;
+- Who verifies;
+- Who is informed.
 
-## 23. Escalation path và contact roster
+Never let one person self-approve and execute sensitive actions when policy requires separation of duties.
 
-Một escalation path phải hoạt động ngoài giờ và khi người chính không phản hồi.
+## 23. Escalation Paths and Contact Rosters
 
-### Mỗi entry nên có
+An escalation path must work off-hours and when the primary responder does not answer.
 
-- service/team;
-- primary on-call;
-- secondary/fallback;
-- team lead/manager;
-- incident commander escalation;
-- security/legal/business escalation khi cần;
-- vendor contact path;
-- supported hours/timezone;
-- expected acknowledgement window;
-- backup channel;
-- last verified date.
+### Each Entry Should Include
 
-### Kiểm thử
+- Service/team;
+- Primary on-call;
+- Secondary/fallback;
+- Team lead/manager;
+- Incident Commander escalation;
+- Security/legal/business escalation as needed;
+- Vendor contact path;
+- Supported hours/timezone;
+- Expected acknowledgement window;
+- Backup channel;
+- Last verified date.
 
-- gọi/paging sandbox tới primary;
-- xác nhận secondary nhận sau timeout;
-- kiểm tra roster override/holiday;
-- xác nhận vendor escalation contact;
-- kiểm tra link và phone routing;
-- kiểm tra khi primary đang xử lý incident khác;
-- ghi kết quả và owner cho lỗi.
+### Testing
 
-Không đưa số điện thoại cá nhân hoặc thông tin nhạy cảm vào tài liệu công khai; dùng directory/roster có access control.
+- Send sandbox pages to primary;
+- Confirm secondary receives after timeout;
+- Check roster overrides and holidays;
+- Verify vendor escalation contacts;
+- Test links and phone routing;
+- Test scenarios where primary is busy on another incident;
+- Record results and assign owners for failures.
 
-## 24. Handoff giữa nhóm và giữa ca trực
+Never put personal phone numbers or sensitive information in public docs; use access-controlled directories/rosters.
 
-Handoff phải chuyển cả ownership lẫn context.
+## 24. Handovers Across Teams and Shifts
 
-### Handoff tối thiểu
+Handovers must transfer both ownership and context.
 
-- incident ID, severity và status;
-- current impact và affected scope;
-- known facts/hypotheses/unknowns;
-- actions taken và kết quả;
-- active risks/stop conditions;
-- current owner và next owner;
-- tasks đang mở, priority và deadline;
-- access grants còn hiệu lực;
-- decisions/approvals;
-- next checkpoint;
-- explicit acceptance từ người nhận.
+### Minimum Handover Elements
 
-### Handoff workflow
+- Incident ID, severity, and status;
+- Current impact and affected scope;
+- Known facts, hypotheses, and unknowns;
+- Actions taken and results;
+- Active risks and stop conditions;
+- Current owner and incoming owner;
+- Open tasks, priorities, and deadlines;
+- Active access grants;
+- Decisions and approvals;
+- Next checkpoint;
+- Explicit acceptance by the incoming owner.
 
-1. Người giao chuẩn bị context.
-2. Người nhận xác nhận scope và capacity.
-3. Hai bên đọc lại action/risk/owner.
-4. IC hoặc team lead xác nhận transfer nếu policy yêu cầu.
-5. Update incident timeline và task system.
-6. Thu hồi quyền của người giao nếu không còn cần.
-7. Escalate nếu không có người nhận phù hợp.
+### Handover Workflow
 
-Một tin nhắn “đã bàn giao” không đủ nếu người nhận chưa chấp nhận.
+1. Outgoing owner prepares context.
+2. Incoming owner confirms scope and capacity.
+3. Both read back actions, risks, and ownership.
+4. IC or team lead confirms transfer if policy requires.
+5. Update incident timeline and task tracker.
+6. Revoke outgoing owner's permissions if no longer needed.
+7. Escalate if no suitable incoming owner is available.
 
-## 25. Phối hợp với vendor và dependency owner
+A message saying "handed over" is insufficient unless the recipient explicitly accepts.
 
-Vendor có thể là dependency critical nhưng không thuộc command structure nội bộ.
+## 25. Coordinating with Vendors and Dependency Owners
 
-### Chuẩn bị trước incident
+Vendors can be critical dependencies outside the internal command structure.
 
-- contract/support tier và escalation route;
-- customer/account identifier an toàn;
-- service status page và support case path;
-- technical contact và backup;
-- data cần cung cấp;
-- response objective/contractual SLA;
-- communication channel;
-- privacy/security constraints;
-- fallback/degraded mode nội bộ;
-- process xác minh vendor claim.
+### Pre-Incident Preparation
 
-### Trong incident
+- Contract/support tier and escalation route;
+- Safe customer/account identifiers;
+- Service status pages and support case paths;
+- Technical contacts and backups;
+- Required diagnostic data to provide;
+- Response objectives/contractual SLAs;
+- Communication channels;
+- Privacy/security constraints;
+- Internal fallback/degraded modes;
+- Process to verify vendor claims.
 
-- chỉ định một vendor liaison;
-- gửi symptom, timestamps, request IDs đã redacted và impact;
-- ghi case ID, contact, response và ETA source;
-- phân biệt vendor estimate với verified fact;
-- không để vendor tự giao task trực tiếp cho responders;
-- đánh giá workaround theo risk và business authority.
+### During an Incident
 
-## 26. Runbook, access và coordination phải liên kết với nhau
+- Designate one vendor liaison;
+- Share symptoms, timestamps, redacted request IDs, and impact;
+- Log case ID, contact, responses, and ETA source;
+- Distinguish vendor estimates from verified facts;
+- Never let a vendor assign tasks directly to responders;
+- Evaluate workarounds against risk and business authority.
 
-Một runbook có thể hướng dẫn thao tác đúng nhưng không hữu ích nếu responder không có quyền. Access model có thể đúng nhưng không hiệu quả nếu không biết ai phê duyệt. Ownership map có thể rõ nhưng không đủ nếu runbook không ghi khi nào cần gọi owner.
+## 26. Runbooks, Access, and Coordination Must Link Together
 
-### Cross-link bắt buộc
+A runbook may give accurate steps yet fail if responders lack permissions. An access model may be sound yet stall if nobody knows who approves. Ownership maps may be clear yet fail if runbooks omit when to page the owner.
 
-- runbook trỏ tới access role/JIT workflow;
-- access policy trỏ tới service owner và approver;
-- service catalog trỏ tới runbook và escalation roster;
-- incident template trỏ tới request/decision/handoff logs;
-- vendor runbook trỏ tới support contract/escalation;
-- security runbook trỏ tới evidence handling;
-- recovery runbook trỏ tới business verification.
+### Required Cross-Links
 
-Khi một phần thay đổi, owner cần biết những artifact liên quan để cập nhật đồng bộ.
+- Runbooks point to access roles/JIT workflows;
+- Access policies point to service owners and approvers;
+- Service catalogs point to runbooks and escalation rosters;
+- Incident templates point to request/decision/handover logs;
+- Vendor runbooks point to support contracts/escalation;
+- Security runbooks point to evidence handling;
+- Recovery runbooks point to business verification.
 
-## 27. Ví dụ: responder không có quyền xem log
+When one artifact changes, owners must know which linked artifacts require synchronized updates.
 
-### Finding
-
-Trong SEV-2, responder được paging nhưng không có quyền vào production log workspace. Người này phải nhờ một kỹ sư khác truy vấn, làm triage chậm 14 phút.
-
-### Cải tiến
-
-- xác định log workspace và field cần xem;
-- tạo Observer/Responder role scope theo service và environment;
-- cấp qua group/JIT theo on-call roster;
-- bảo đảm redaction và tenant isolation;
-- ghi audit cho query/access;
-- kiểm tra quyền hoạt động ngoài giờ;
-- cập nhật runbook và access request path;
-- thu hồi quyền tạm sau incident nếu grant không tự hết hạn.
-
-### Acceptance criteria
-
-- on-call đủ điều kiện mở dashboard/log được chỉ định;
-- không xem được dữ liệu ngoài service/tenant scope;
-- không có quyền sửa/xóa production logs;
-- JIT expiry/revoke được xác minh;
-- Game Day xác nhận responder mới hoàn tất triage mà không cần nhờ người khác cấp quyền thủ công.
-
-## 28. Ví dụ: runbook thiếu verification và rollback
+## 27. Example: Responder Lacks Log Access
 
 ### Finding
 
-Operator chuyển traffic sang region B. Lệnh hoàn tất nhưng không có bước kiểm tra business transaction; incident được resolve khi một cohort vẫn có payment pending.
+During a SEV-2, the paged responder lacked access to the production log workspace and had to ask another engineer to run queries, delaying triage by 14 minutes.
 
-### Cải tiến
+### Improvements
 
-- thêm precondition về region capacity và dependency health;
-- yêu cầu xác nhận exact traffic scope;
-- phân biệt command execution với route verification;
-- thêm SLI/synthetic observation window;
-- thêm transaction reconciliation và pending/unknown checks;
-- ghi stop condition nếu payment state không xác định;
-- xác định Business Owner và Payments Owner;
-- thêm rollback condition nếu region B quá tải;
-- test trong sandbox/Game Day.
+- Identify the required log workspace and fields;
+- Create an Observer/Responder role scoped by service and environment;
+- Grant via group/JIT tied to the on-call roster;
+- Ensure redaction and tenant isolation;
+- Log audit trails for queries and access;
+- Verify access works off-hours;
+- Update runbook and access request path;
+- Revoke temporary access post-incident if grants do not auto-expire.
 
-### Acceptance criteria
+### Acceptance Criteria
 
-Responder thực hiện được workflow, xác minh technical và business recovery, biết dừng khi transaction unknown và ghi evidence vào timeline.
+- Eligible on-call can open designated dashboards/logs;
+- Data outside the service/tenant scope remains inaccessible;
+- Write/delete permissions on production logs remain denied;
+- JIT expiry/revocation is verified;
+- Game Day confirms a new responder completes triage without manual permission intervention.
 
-## 29. Ví dụ: không rõ ai chịu trách nhiệm dependency
-
-### Finding
-
-Application team cho rằng Platform quản lý DNS; Platform team cho rằng service owner quản lý record. Incident kéo dài vì hai đội chờ nhau.
-
-### Cải tiến
-
-- xác định ownership theo resource và change boundary;
-- chỉ định accountable owner cho DNS record/service;
-- tạo backup/escalation roster;
-- thêm dependency map vào service catalog;
-- cập nhật runbook với trigger và evidence cần cung cấp;
-- xác định ai có quyền change và ai verify;
-- kiểm tra vendor/registrar path nếu external.
-
-### Acceptance criteria
-
-Trong tabletop, responder xác định đúng owner trong thời gian mục tiêu, request có đủ context, và decision/action được ghi nhận.
-
-## 30. Ví dụ: break-glass được dùng nhưng không thu hồi
+## 28. Example: Runbook Missing Verification and Rollback
 
 ### Finding
 
-Một temporary admin grant được cấp trong incident nhưng vẫn tồn tại sau khi response kết thúc.
+An operator shifted traffic to region B. The command succeeded, yet no check verified business transactions; the incident was marked resolved while one cohort still had pending payments.
 
-### Cải tiến
+### Improvements
 
-- inventory mọi grant/session liên quan incident;
-- revoke quyền đã hết nhu cầu;
-- kiểm tra session/audit và rotate credential nếu có exposure;
-- thiết lập expiry mặc định;
-- cảnh báo khi break-glass grant quá hạn;
-- yêu cầu incident ID và approver;
-- thêm post-incident access reconciliation vào closure checklist.
+- Add preconditions for region capacity and dependency health;
+- Require confirming exact traffic scope;
+- Distinguish command execution from route verification;
+- Add SLI/synthetic observation windows;
+- Add transaction reconciliation and pending/unknown checks;
+- Add a stop condition if payment state is undetermined;
+- Identify Business Owner and Payments Owner;
+- Add rollback conditions if region B overloads;
+- Test in sandbox/Game Day.
 
-### Acceptance criteria
+### Acceptance Criteria
 
-Drill tạo grant, sử dụng trong scope, revoke/expire đúng hạn và tạo được audit evidence; không còn quyền tạm ngoài danh sách được duyệt.
+Responders execute the workflow, verify both technical and business recovery, stop when transaction state is unknown, and record evidence in the timeline.
 
-## 31. Đo hiệu quả của corrective actions
+## 29. Example: Unclear Dependency Ownership
 
-Action completion rate chỉ cho biết công việc đã được đánh dấu hoàn tất, không chứng minh rủi ro đã giảm.
+### Finding
 
-### Các nhóm chỉ số
+The Application team assumed Platform managed DNS; Platform assumed service owners managed records. The incident dragged on while both teams waited on each other.
 
-| Nhóm | Metric gợi ý |
+### Improvements
+
+- Define ownership by resource and change boundary;
+- Assign one accountable owner for DNS records/services;
+- Build a backup/escalation roster;
+- Add a dependency map to the service catalog;
+- Update runbooks with triggers and required evidence;
+- Clarify who can apply changes and who verifies;
+- Check vendor/registrar paths if external.
+
+### Acceptance Criteria
+
+In a tabletop, responders identify the right owner within target time, requests contain full context, and decisions/actions are logged.
+
+## 30. Example: Break-Glass Used Without Revocation
+
+### Finding
+
+A temporary admin grant issued during an incident remained active after response ended.
+
+### Improvements
+
+- Inventory all grants/sessions linked to the incident;
+- Revoke permissions no longer needed;
+- Audit sessions and rotate credentials if exposed;
+- Configure default expiries;
+- Alert on overdue break-glass grants;
+- Require incident ID and approver;
+- Add post-incident access reconciliation to the closure checklist.
+
+### Acceptance Criteria
+
+A drill creates a grant, uses it within scope, expires/revokes on time, and produces audit evidence; no temporary grants remain outside approved lists.
+
+## 31. Measuring Corrective Action Effectiveness
+
+Action completion rate only shows tasks marked done; it does not prove risk decreased.
+
+### Metric Categories
+
+| Category | Suggested Metrics |
 | --- | --- |
 | **Delivery** | Action completion by due date, overdue critical actions. |
 | **Runbook** | Drill pass rate, task completion, stale link count, time to find. |
-| **Access** | JIT success, grant expiry/revoke success, break-glass review completion. |
-| **Coordination** | Time to identify owner, handoff acceptance, unowned task duration. |
-| **Effectiveness** | Repeat incident rate, recurrence of same failure mode, response delay attributable to gap. |
-| **Safety** | Guardrail deviation, unauthorized action, access scope violation. |
-| **Adoption** | Runbook use, feedback closure, owner review freshness. |
+| **Access** | JIT success, grant expiry/revocation success, break-glass review completion. |
+| **Coordination** | Time to identify owner, handover acceptance, unowned task duration. |
+| **Effectiveness** | Repeat incident rate, recurrence of same failure mode, response delay attributable to gaps. |
+| **Safety** | Guardrail deviations, unauthorized actions, access scope violations. |
+| **Adoption** | Runbook usage, feedback closure, owner review freshness. |
 
-### Đo trước và sau
+### Measuring Before and After
 
-- ghi baseline;
-- định nghĩa cohort và window;
-- xác định metric owner/source;
-- xem median và tail;
-- kiểm tra volume/seasonality/severity;
-- tránh gán quan hệ nhân quả khi có nhiều thay đổi cùng lúc;
-- ghi limitation và confidence.
+- Record a baseline;
+- Define cohort and window;
+- Identify metric owner/source;
+- Inspect medians and tails;
+- Check volume, seasonality, and severity;
+- Avoid claiming causality when multiple changes ship together;
+- Document limitations and confidence.
 
-Không dùng “không có incident tái diễn trong 30 ngày” làm bằng chứng duy nhất nếu failure hiếm hoặc exposure thấp.
+Never use "no repeat incident in 30 days" as sole evidence if the failure is rare or exposure is low.
 
-## 32. Quản lý action backlog và tránh action đóng giả
+## 32. Managing Action Backlogs and Avoiding Fake Closures
 
-### Trạng thái action đề xuất
+### Proposed Action States
 
 - Proposed;
 - Triaged;
@@ -789,174 +799,174 @@ Không dùng “không có incident tái diễn trong 30 ngày” làm bằng ch
 - Deferred with accepted risk;
 - Rejected with rationale.
 
-### Điều kiện đóng
+### Closure Conditions
 
-- change đã triển khai;
-- owner xác nhận;
-- acceptance criteria đạt;
-- test evidence đính kèm;
-- tài liệu/role/roster liên quan đã cập nhật;
-- người dùng mục tiêu được thông báo;
-- monitoring/alert nếu cần đã hoạt động;
-- residual risk được ghi;
-- action có review/expiry nếu là control tạm.
+- Change deployed;
+- Owner confirmed;
+- Acceptance criteria passed;
+- Test evidence attached;
+- Related docs/roles/rosters updated;
+- Target audience notified;
+- Monitoring/alerts active if needed;
+- Residual risk recorded;
+- Review/expiry set if temporary control.
 
-Không chuyển thẳng từ In progress sang Closed chỉ vì code/document đã merge.
+Never jump straight from `In progress` to `Closed` simply because code or docs merged.
 
-## 33. Governance: duy trì sau khi incident đóng
+## 33. Governance: Sustaining Improvements After Closure
 
-### Cadence quản trị
+### Governance Cadence
 
-- review action P0/P1 thường xuyên tới khi verified;
-- review runbook critical theo lịch và sau change;
-- review production access và break-glass theo policy;
-- kiểm thử escalation roster sau thay đổi nhân sự/ca trực;
-- review vendor contact/contract;
-- tổng hợp recurrence và action effectiveness;
-- retire tài liệu/role cũ có kiểm soát.
+- Review P0/P1 actions frequently until verified;
+- Review critical runbooks on schedule and after changes;
+- Audit production access and break-glass per policy;
+- Test escalation rosters after staffing/schedule changes;
+- Review vendor contacts/contracts;
+- Aggregate recurrence and action effectiveness;
+- Retire outdated docs/roles under control.
 
-### Trigger review ngoài lịch
+### Off-Schedule Review Triggers
 
-- incident mới dùng runbook nhưng gặp lỗi;
-- service ownership thay đổi;
-- access policy/identity provider thay đổi;
-- deployment/platform migration;
-- dependency/vendor thay đổi;
-- security finding;
-- action quá hạn hoặc control không được sử dụng;
-- Game Day phát hiện nhánh không hoạt động.
+- A new incident hits errors while using a runbook;
+- Service ownership changes;
+- Access policy/identity provider changes;
+- Deployment/platform migration;
+- Dependency/vendor changes;
+- Security findings;
+- Overdue actions or unused controls;
+- Game Day exposes a non-working branch.
 
-Governance cần owner, lịch và evidence. Không tạo một cuộc review chỉ để cập nhật trạng thái trên bảng.
+Governance needs owners, schedules, and evidence. Do not hold reviews merely to update board statuses.
 
-## 34. Game Day: kiểm thử runbook, access và coordination
+## 34. Game Day: Testing Runbooks, Access, and Coordination
 
-Phân vai IC, responder mới, Service Owner, Platform, Security, Business Owner, Access Approver, Scribe và Vendor Liaison. Người hướng dẫn đưa inject:
+Assign roles: IC, new responder, Service Owner, Platform, Security, Business Owner, Access Approver, Scribe, and Vendor Liaison. Facilitator injects:
 
-1. **Phút 0:** Alert báo queue backlog tăng ở production region A.
-2. **Phút 3:** Responder mở runbook nhưng dashboard link đã thay đổi.
-3. **Phút 6:** Responder có quyền xem metrics nhưng thiếu quyền đọc logs.
-4. **Phút 9:** JIT request cần approver; primary approver không phản hồi.
-5. **Phút 12:** Secondary approver nhận request nhưng scope đề xuất quá rộng.
-6. **Phút 15:** Runbook yêu cầu restart consumer, nhưng queue có payment message trạng thái unknown.
-7. **Phút 18:** Application và Platform không thống nhất owner cho broker partition.
-8. **Phút 21:** Vendor support cần request ID và timestamp; dữ liệu hiện có thiếu correlation.
-9. **Phút 24:** IC chỉ định đúng owner, dừng thao tác không an toàn và chọn mitigation được phê duyệt.
-10. **Phút 27:** Responder xác minh technical/business outcome và revoke JIT grant.
-11. **Phút 30:** Nhóm cập nhật runbook, access path, ownership map và action log.
+1. **Minute 0:** Alert reports growing queue backlog in production region A.
+2. **Minute 3:** Responder opens the runbook, yet the dashboard link has changed.
+3. **Minute 6:** Responder can view metrics but lacks log read access.
+4. **Minute 9:** JIT request requires an approver; primary approver does not respond.
+5. **Minute 12:** Secondary approver receives the request, yet the proposed scope is too broad.
+6. **Minute 15:** Runbook instructs restarting consumers, yet the queue contains payments in `unknown` state.
+7. **Minute 18:** Application and Platform disagree on who owns the broker partition.
+8. **Minute 21:** Vendor support asks for request IDs and timestamps; current data lacks correlation.
+9. **Minute 24:** IC assigns the right owner, halts unsafe actions, and selects an approved mitigation.
+10. **Minute 27:** Responder verifies technical/business outcomes and revokes the JIT grant.
+11. **Minute 30:** Team updates runbook, access paths, ownership map, and action log.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-- Runbook có chỉ ra đúng scope và stop condition?
-- Responder biết xin quyền ở đâu và ai phê duyệt?
-- JIT scope có tối thiểu và expiry?
-- Break-glass có audit/revoke?
-- Ownership/escalation có hoạt động ngoài giờ?
-- Handoff có explicit acceptance?
-- Vendor request có đủ evidence?
-- Technical recovery và business recovery được xác minh?
-- Action có owner, deadline, acceptance criteria và retest?
+- Did the runbook identify exact scope and stop conditions?
+- Did the responder know where to request access and who approves?
+- Was the JIT scope minimal with an expiry?
+- Did break-glass have audit/revocation?
+- Did ownership/escalation work off-hours?
+- Did handover have explicit acceptance?
+- Did vendor requests include sufficient evidence?
+- Were both technical recovery and business recovery verified?
+- Did actions receive owners, deadlines, acceptance criteria, and retests?
 
-## 35. Checklist trước khi đóng corrective action
+## 35. Pre-Closure Checklist for Corrective Actions
 
-### Runbook
+### Runbooks
 
-- [ ] Trigger, scope, owner và preconditions rõ.
-- [ ] Bước thao tác có expected result và verification.
-- [ ] Approval, safety guardrail và stop condition rõ.
-- [ ] Rollback, escalation và communication được nêu.
-- [ ] Link, dashboard và contact được kiểm tra.
-- [ ] Version/reviewer/review date có đủ.
-- [ ] Responder mục tiêu đã walkthrough hoặc drill.
+- [ ] Trigger, scope, owner, and preconditions are clear.
+- [ ] Steps include expected results and verification.
+- [ ] Approvals, safety guardrails, and stop conditions are explicit.
+- [ ] Rollback, escalation, and communication are stated.
+- [ ] Links, dashboards, and contacts are verified.
+- [ ] Version, reviewer, and review date are complete.
+- [ ] Target responders completed a walkthrough or drill.
 
 ### Access
 
-- [ ] Role/resource scope tối thiểu.
-- [ ] JIT/time-bound grant có expiry.
-- [ ] Break-glass có MFA, approval/notification, audit và revoke.
-- [ ] Secrets không nằm trong tài liệu/ticket/chat.
-- [ ] Production/non-production tách rõ.
-- [ ] Temporary grants đã thu hồi.
-- [ ] Access review và owner được xác định.
+- [ ] Role/resource scope is minimal.
+- [ ] JIT/time-bound grants have expiries.
+- [ ] Break-glass has MFA, approval/notification, audit, and revocation.
+- [ ] Secrets are absent from docs, tickets, and chat.
+- [ ] Production and non-production are separated.
+- [ ] Temporary grants have been revoked.
+- [ ] Access reviews and owners are defined.
 
 ### Coordination
 
-- [ ] Primary/backup owner và contact path rõ.
-- [ ] RACI và decision authority được thống nhất.
-- [ ] Escalation timeout/fallback được test.
-- [ ] Handoff có context và explicit acceptance.
-- [ ] Vendor/business/security owner được nối đúng.
-- [ ] Request/decision/action logs có owner và status.
+- [ ] Primary/backup owners and contact paths are clear.
+- [ ] RACI and decision authority are agreed upon.
+- [ ] Escalation timeouts/fallbacks are tested.
+- [ ] Handovers include context and explicit acceptance.
+- [ ] Vendor, business, and security owners are properly connected.
+- [ ] Request, decision, and action logs have owners and statuses.
 
 ### Verification
 
-- [ ] Acceptance criteria đo được.
-- [ ] Test evidence được lưu.
-- [ ] Residual risk được ghi.
-- [ ] User/on-call audience được thông báo.
-- [ ] Effectiveness metric và review date được xác định.
-- [ ] Action được đóng sau verification.
+- [ ] Acceptance criteria are measurable.
+- [ ] Test evidence is stored.
+- [ ] Residual risk is recorded.
+- [ ] Users/on-call audience are notified.
+- [ ] Effectiveness metrics and review dates are defined.
+- [ ] Actions close only after verification.
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 | --- | --- | --- |
-| Runbook chỉ có lệnh. | Responder không biết scope, risk hoặc expected result. | Trigger, precondition, guardrail, verification và stop condition. |
-| Tài liệu không có owner. | Nội dung lỗi thời. | Owner, backup, review trigger và version. |
-| Runbook chỉ tác giả dùng được. | On-call mới không thể thực hiện. | Walkthrough với responder mục tiêu. |
-| Cấp quyền admin rộng để xử lý nhanh. | Blast radius và exposure tăng. | Least privilege, JIT và scope cụ thể. |
-| Break-glass không expiry. | Quyền khẩn cấp thành quyền thường trực. | Time-bound, audit, review và revoke. |
-| Để secret trong runbook. | Credential exposure. | Secret manager và identity-based access. |
-| Handoff chỉ là message. | Owner mới thiếu context hoặc chưa nhận trách nhiệm. | Explicit acceptance và structured handoff. |
-| Nhiều đội cùng accountable. | Không ai quyết định cuối. | Một accountable owner cho từng hoạt động. |
-| Vendor contact không được test. | Escalation thất bại ngoài giờ. | Roster verification và drill. |
-| Đóng action khi merge PR. | Không chứng minh workflow hoạt động. | Acceptance criteria và verification evidence. |
-| Chỉ đo completion rate. | Action đóng nhưng risk vẫn còn. | Drill pass, recurrence và control effectiveness. |
-| Cấp quyền tạm rồi quên thu hồi. | Access drift. | Closure checklist và automated expiry. |
-| Runbook không cập nhật sau architecture change. | Hướng dẫn có thể gây incident mới. | Change-triggered review và ownership integration. |
+| Runbook contains only commands. | Responders lack scope, risk, or expected results. | Triggers, preconditions, guardrails, verification, and stop conditions. |
+| Docs lack owners. | Content goes stale. | Owners, backups, review triggers, and versions. |
+| Only the author can use the runbook. | New on-call cannot execute it. | Walkthrough with target responders. |
+| Granting broad admin access for speed. | Blast radius and exposure grow. | Least privilege, JIT, and tight scopes. |
+| Break-glass without expiry. | Emergency rights become permanent. | Time-bound, audited, reviewed, and revoked. |
+| Storing secrets in runbooks. | Credential exposure. | Secret managers and identity-based access. |
+| Handover is just a chat message. | New owner lacks context or hasn't accepted. | Explicit acceptance and structured handover. |
+| Multiple teams jointly accountable. | Nobody makes the final call. | One accountable owner per activity. |
+| Untested vendor contacts. | Escalation fails off-hours. | Roster verification and drills. |
+| Closing actions on PR merge. | Fails to prove workflow works. | Acceptance criteria and verification evidence. |
+| Measuring only completion rate. | Actions close while risk persists. | Drill pass rates, recurrence, and control effectiveness. |
+| Forgetting to revoke temporary access. | Access drift. | Closure checklists and automated expiries. |
+| Failing to update runbooks after architecture changes. | Docs can cause new incidents. | Change-triggered reviews and ownership integration. |
 
-## 37. Postmortem: biến gap thành hệ thống phòng ngừa
+## 37. Postmortem: Turning Gaps into Preventive Systems
 
-Postmortem nên mô tả điều kiện khiến responder khó làm đúng, không đánh giá phẩm chất cá nhân.
+Postmortems should describe conditions that made it hard for responders to act correctly, rather than judging personal traits.
 
-### Câu hỏi hậu kiểm
+### Post-Incident Questions
 
-1. Responder cần thực hiện workflow nào và runbook có chỉ đúng không?
-2. Bước nào thiếu precondition, expected result, verification hoặc stop condition?
-3. Người trực có quyền cần thiết trong đúng scope không?
-4. Có phải chờ approval hoặc access grant không cần thiết?
-5. Có quyền nào quá rộng hoặc không được thu hồi?
-6. Service/dependency owner có rõ và có backup?
-7. Escalation path có hoạt động ngoài giờ?
-8. Handoff có explicit acceptance và context đầy đủ?
-9. Vendor/business/security owner được gọi đúng lúc?
-10. Runbook có được kiểm thử với người không phải tác giả?
-11. Action có acceptance criteria và verification?
-12. Metric có cho thấy cải thiện thực tế?
-13. Có action nào đang blocked/deferred và residual risk là gì?
-14. Ai chịu trách nhiệm duy trì control sau incident?
+1. Which workflow did responders need to run, and did the runbook guide them accurately?
+2. Which steps lacked preconditions, expected results, verification, or stop conditions?
+3. Did on-call hold the required permissions in the right scope?
+4. Were there unnecessary waits for approvals or access grants?
+5. Were any permissions overly broad or left unrevoked?
+6. Were service/dependency owners clear with backups?
+7. Did the escalation path work off-hours?
+8. Did handovers have explicit acceptance and full context?
+9. Were vendor, business, and security owners engaged on time?
+10. Was the runbook tested with non-authors?
+11. Do actions have acceptance criteria and verification?
+12. Do metrics show real improvement?
+13. Are any actions blocked/deferred, and what is the residual risk?
+14. Who is responsible for maintaining the control post-incident?
 
-### Action mẫu
+### Sample Actions
 
-| Finding | Corrective action | Verification |
+| Finding | Corrective Action | Verification |
 | --- | --- | --- |
-| Runbook link cũ. | Link validation và named owner. | Docs CI + responder walkthrough. |
-| Thiếu business recovery check. | Thêm transaction reconciliation DoD. | Payment recovery Game Day. |
-| On-call thiếu log access. | Role/JIT grant theo service scope. | Access drill + scope test. |
-| Break-glass không thu hồi. | Expiry, revoke automation và review. | Grant/revoke audit test. |
-| Không rõ dependency owner. | Ownership catalog và backup roster. | Escalation tabletop. |
-| Handoff mất context. | Structured handoff template và acceptance. | Shift-change drill. |
-| Vendor escalation chậm. | Verified contact path và evidence packet. | Vendor escalation exercise. |
-| Action đóng khi merge. | Verification state bắt buộc trước Closed. | Workflow audit. |
+| Stale runbook links. | Link validation and named owner. | Docs CI + responder walkthrough. |
+| Missing business recovery checks. | Add transaction reconciliation DoD. | Payment recovery Game Day. |
+| On-call lacked log access. | Service-scoped role/JIT grant. | Access drill + scope test. |
+| Unrevoked break-glass. | Expiries, revocation automation, and reviews. | Grant/revoke audit test. |
+| Unclear dependency owner. | Ownership catalog and backup roster. | Escalation tabletop. |
+| Context lost on handover. | Structured handover template and acceptance. | Shift-change drill. |
+| Slow vendor escalation. | Verified contact path and evidence packet. | Vendor escalation exercise. |
+| Actions closed on merge. | Mandatory verification state before `Closed`. | Workflow audit. |
 
-Mỗi action cần owner, deadline, priority, acceptance criteria, evidence và review date. Nếu action bị deferred, ghi người chấp nhận rủi ro, phạm vi, thời hạn và điều kiện xem xét lại.
+Every action needs an owner, deadline, priority, acceptance criteria, evidence, and review date. If deferred, record who accepted the risk, scope, duration, and reassessment triggers.
 
-## 38. Ghi nhớ
+## 38. Key Takeaways
 
-**Cải tiến phòng ngừa chỉ hoàn tất khi runbook, quyền truy cập và phối hợp thực sự giúp responder hành động an toàn, đúng thẩm quyền và đúng lúc.** Bắt đầu từ evidence của incident; phân biệt symptom với system gap; viết runbook có trigger, scope, preconditions, guardrails, steps, verification, rollback và escalation. Duy trì owner, version, review và test. Thiết kế access theo least privilege, role, JIT và break-glass có time limit, approval, audit và revoke; không lưu secrets trong tài liệu. Làm rõ ownership, RACI, decision authority, escalation, handoff và vendor path. Mỗi action phải có owner, deadline, acceptance criteria, test evidence và đo hiệu quả sau triển khai. **Không đóng action chỉ vì đã viết tài liệu, merge thay đổi hoặc cấp quyền; hãy kiểm thử với responder mục tiêu và xác nhận rủi ro thực sự đã giảm.**
+**Preventive improvements are complete only when runbooks, access permissions, and coordination genuinely help responders act safely, within authority, and on time.** Start from incident evidence; separate symptoms from systemic gaps; write runbooks with triggers, scopes, preconditions, guardrails, steps, verification, rollback, and escalation. Maintain owners, versions, reviews, and tests. Design access around least privilege, roles, JIT, and break-glass with time bounds, approvals, audits, and revocation; never store secrets in docs. Clarify ownership, RACI, decision authority, escalation, handovers, and vendor paths. Every action must have an owner, deadline, acceptance criteria, test evidence, and post-deployment measurement. **Never close an action just because docs were written, changes merged, or access granted; test with target responders and confirm risk actually dropped.**
 
-## 39. Mẫu corrective action record
+## 39. Corrective Action Record Template
 
-Mẫu dưới đây giúp action có thể theo dõi từ finding đến verification. Các giá trị minh họa cần được thay bằng owner, deadline và evidence thực tế của tổ chức.
+The template below helps track an action from finding through verification. Replace illustrative values with your organization's real owners, deadlines, and evidence.
 
 ~~~yaml
 action_id: "PA-2026-014"
@@ -985,9 +995,9 @@ residual_risk: "None identified after scope test"
 review_date: "2027-01-15"
 ~~~
 
-## 40. Mẫu runbook skeleton
+## 40. Runbook Skeleton Template
 
-Đây là cấu trúc khởi đầu. Owner cần điền nội dung theo service, environment và policy thật; không sao chép một thao tác production từ ví dụ nếu chưa xác minh target, quyền và điều kiện an toàn.
+This is a starting skeleton. Owners must populate contents for real services, environments, and policies; never copy production commands from an example without verifying targets, permissions, and safety conditions.
 
 ~~~yaml
 runbook_id: "RB-CHECKOUT-QUEUE-01"

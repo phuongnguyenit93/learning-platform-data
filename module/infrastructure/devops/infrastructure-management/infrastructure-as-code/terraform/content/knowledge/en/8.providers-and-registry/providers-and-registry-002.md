@@ -1,48 +1,48 @@
-# Tìm provider trong Terraform Registry và đọc nguồn phát hành
+# Finding Providers in Terraform Registry and Reading Release Sources
 
-## 1. Vì sao cần biết cách tìm và đánh giá provider?
+## 1. Why Do You Need to Know How to Find and Evaluate Providers?
 
-Terraform sử dụng provider để giao tiếp với nền tảng hoặc dịch vụ bên ngoài. Provider cung cấp các resource để tạo và quản lý đối tượng hạ tầng, cùng các data source để đọc thông tin từ những đối tượng có sẵn. Ví dụ, provider AWS cung cấp resource cho mạng, máy ảo và lưu trữ; provider của một dịch vụ giám sát có thể cung cấp resource để quản lý dashboard hoặc cảnh báo.
+Terraform uses providers to communicate with external platforms or services. Providers supply resources to create and manage infrastructure objects, along with data sources to read information from existing objects. For example, the AWS provider supplies resources for networking, virtual machines, and storage; a monitoring service provider may supply resources to manage dashboards or alerts.
 
-Một dự án có thể phụ thuộc vào nhiều provider. Chọn sai provider, nhầm namespace hoặc dùng phiên bản không phù hợp có thể khiến cấu hình không khởi tạo được, thiếu tính năng cần thiết hoặc phát sinh thay đổi ngoài dự kiến khi nâng cấp.
+A project may depend on multiple providers. Choosing the wrong provider, mistaking the namespace, or using an unsuitable version can prevent configuration initialization, omit required features, or introduce unexpected changes during upgrades.
 
-**Terraform Registry** là nơi công bố và phân phối các provider cùng tài liệu liên quan. Khi tìm provider, người vận hành cần kiểm tra tên, namespace, nhà phát hành, phiên bản, tài liệu và nguồn phát hành. Việc đọc release notes và lịch sử thay đổi giúp đánh giá tác động trước khi đưa một phiên bản vào dự án.
+**Terraform Registry** is where providers and their related documentation are published and distributed. When searching for a provider, operators need to verify the name, namespace, publisher, version, documentation, and release source. Reading release notes and changelogs helps assess impact before introducing a version into a project.
 
-Trong quy trình quản lý hạ tầng bằng Terraform và HCL, đây là bước quan trọng trước khi khai báo provider trong `required_providers`, chạy `terraform init` và lập kế hoạch thay đổi.
+In an infrastructure management workflow using Terraform and HCL, this is a critical step before declaring the provider in `required_providers`, running `terraform init`, and planning changes.
 
-## 2. Provider và địa chỉ nguồn trong Terraform
+## 2. Providers and Source Addresses in Terraform
 
-Provider là plugin mở rộng Terraform để làm việc với một nền tảng hoặc API. Mỗi provider định nghĩa một tập hợp resource, data source và các kiểu dữ liệu liên quan. Terraform tải provider phù hợp trong quá trình khởi tạo thư mục làm việc.
+A provider is a plugin that extends Terraform to work with a platform or API. Each provider defines a set of resources, data sources, and associated data types. Terraform downloads the appropriate providers when initializing the working directory.
 
-Một provider trên Registry được xác định bằng địa chỉ nguồn có dạng:
+A provider on the Registry is identified by a source address of the form:
 
 ```text
 <hostname>/<namespace>/<type>
 ```
 
-Trong đó:
+Where:
 
-- **hostname:** máy chủ Registry. Nếu bỏ qua, Terraform mặc định dùng `registry.terraform.io`.
-- **namespace:** không gian tên của nhà phát hành hoặc tổ chức sở hữu provider.
-- **type:** tên provider.
+- **hostname:** the Registry host. If omitted, Terraform defaults to `registry.terraform.io`.
+- **namespace:** the namespace of the publisher or organization owning the provider.
+- **type:** the provider name.
 
-Ví dụ:
+Example:
 
 ```text
 registry.terraform.io/hashicorp/aws
 ```
 
-Có thể viết ngắn trong cấu hình:
+This can be written in shorthand in configuration:
 
 ```text
 hashicorp/aws
 ```
 
-Địa chỉ này gồm namespace `hashicorp` và type `aws`. Namespace giúp phân biệt các provider có tên tương tự nhưng do các tổ chức khác nhau phát hành.
+This address consists of namespace `hashicorp` and type `aws`. Namespaces distinguish providers with similar names published by different organizations.
 
-### Local name và source address
+### Local Name and Source Address
 
-Trong HCL, local name là tên ngắn mà cấu hình sử dụng để tham chiếu provider. Local name được khai báo ở bên trái trong block `required_providers`; source address xác định provider thực sự cần tải.
+In HCL, the local name is the short name the configuration uses to reference the provider. The local name is declared on the left-hand side inside the `required_providers` block; the source address identifies the actual provider to download.
 
 ```hcl
 terraform {
@@ -55,13 +55,13 @@ terraform {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `aws` là local name trong module.
-- `hashicorp/aws` là source address trên Registry.
-- `version` giới hạn các phiên bản mà module chấp nhận.
+- `aws` is the local name within the module.
+- `hashicorp/aws` is the source address on the Registry.
+- `version` restricts the versions accepted by the module.
 
-Sau đó, cấu hình provider sử dụng local name tương ứng:
+Next, the provider configuration uses the corresponding local name:
 
 ```hcl
 provider "aws" {
@@ -69,149 +69,149 @@ provider "aws" {
 }
 ```
 
-Block `required_providers` khai báo Terraform cần provider nào và phiên bản nào. Block `provider` cấu hình cách provider hoạt động, chẳng hạn khu vực hoặc tùy chọn kết nối. Hai block có vai trò khác nhau.
+The `required_providers` block declares which providers and versions Terraform needs. The `provider` block configures how the provider behaves, such as region or connection options. The two blocks serve different roles.
 
-Nếu một module dùng nhiều provider có local name khác nhau, hãy khai báo rõ từng source address. Local name có thể được chọn theo nhu cầu tổ chức mã, nhưng source address cần khớp với provider mong muốn.
+If a module uses multiple providers with different local names, declare each source address explicitly. Local names can be chosen based on code organization needs, while the source address must match the desired provider.
 
-## 3. Tìm provider trong Terraform Registry
+## 3. Finding Providers in Terraform Registry
 
-Có thể truy cập Terraform Registry tại:
+You can access Terraform Registry at:
 
 - [Terraform Registry](https://registry.terraform.io/)
 
-Từ trang Registry, mở khu vực Providers và tìm theo tên nền tảng, dịch vụ hoặc chức năng cần quản lý. Ví dụ, khi cần quản lý tài nguyên AWS, tìm provider AWS và xác nhận kết quả thuộc namespace `hashicorp`.
+From the Registry page, open the Providers section and search by the platform, service, or capability you need to manage. For example, when managing AWS resources, search for the AWS provider and confirm the result belongs to the `hashicorp` namespace.
 
-Quy trình tìm kiếm nên thực hiện theo các bước:
+Follow this search workflow step by step:
 
-1. Xác định nền tảng hoặc dịch vụ cần tích hợp, ví dụ AWS, Azure, Google Cloud hoặc GitHub.
-2. Tìm provider theo tên dịch vụ và chức năng cần dùng.
-3. Mở trang provider và kiểm tra source address đầy đủ.
-4. Xác minh namespace, nhà phát hành và thông tin liên kết đến dự án nguồn.
-5. Đọc tài liệu provider, đặc biệt các resource và data source liên quan đến nhu cầu.
-6. Chọn phiên bản phù hợp và đọc thông tin phát hành trước khi đưa vào cấu hình.
+1. Identify the platform or service to integrate, such as AWS, Azure, Google Cloud, or GitHub.
+2. Search for providers by service name and needed capability.
+3. Open the provider page and check the full source address.
+4. Verify the namespace, publisher, and link to the source project.
+5. Read the provider documentation, especially the resources and data sources relevant to your needs.
+6. Select an appropriate version and read release details before adding it to configuration.
 
-Không nên chọn provider chỉ vì tên hiển thị giống tên dịch vụ. Một nền tảng có thể có nhiều provider phục vụ các mục đích khác nhau hoặc do nhiều nhà phát hành khác nhau duy trì. Source address là thông tin cần đối chiếu trong cấu hình.
+Do not pick a provider just because its display name looks like the service name. One platform may have multiple providers serving different purposes or maintained by different publishers. The source address is what must be verified in configuration.
 
-### Namespace và nhà phát hành
+### Namespace and Publisher
 
-Trang provider trên Registry thể hiện namespace và thông tin nhà phát hành. Registry có thể phân loại provider theo nguồn công bố, chẳng hạn provider chính thức của HashiCorp, provider của đối tác hoặc provider do cộng đồng phát triển. Cách hiển thị nhãn có thể thay đổi theo thời gian; cần đọc thông tin cụ thể trên trang provider đang chọn.
+The provider page on the Registry shows the namespace and publisher details. The Registry may categorize providers by publication source, such as official HashiCorp providers, partner providers, or community-developed providers. How badges are displayed may change over time; read the specific details on the chosen provider page.
 
-Khi đánh giá nhà phát hành, hãy xem:
+When evaluating a publisher, check:
 
-- Namespace có đúng với tổ chức mà dự án dự định sử dụng không?
-- Provider có liên kết đến trang web hoặc kho mã nguồn chính thức không?
-- Tổ chức đó có duy trì provider và phản hồi các vấn đề hay không?
-- Tài liệu và ví dụ có khớp với phiên bản đang xem không?
-- Có hướng dẫn hỗ trợ, chính sách bảo mật hoặc kênh báo lỗi rõ ràng không?
+- Does the namespace match the organization the project intends to use?
+- Does the provider link to an official website or source code repository?
+- Does that organization maintain the provider and respond to issues?
+- Do documentation and examples match the version you are viewing?
+- Are there clear support guidelines, security policies, or issue reporting channels?
 
-Ví dụ, `hashicorp/aws` và một provider khác có type gần giống nhưng namespace khác là hai source address khác nhau. Terraform xem chúng là hai provider riêng biệt. Không được tự suy luận rằng hai provider cùng tên type là tương đương.
+For example, `hashicorp/aws` and another provider with a similar type but a different namespace are two distinct source addresses. Terraform treats them as two separate providers. Never assume two providers sharing the same type name are equivalent.
 
-## 4. Đọc trang provider và tài liệu đi kèm
+## 4. Reading the Provider Page and Accompanying Documentation
 
-Sau khi mở trang provider, cần đọc nhiều phần thay vì chỉ nhìn số phiên bản mới nhất.
+After opening a provider page, read several sections rather than looking only at the latest version number.
 
-### Thông tin tổng quan
+### Overview Information
 
-Phần tổng quan thường cho biết provider kết nối với dịch vụ nào, cách cài đặt, source address, nhà phát hành và liên kết đến tài liệu. Hãy xác nhận provider hỗ trợ đúng nền tảng và mục tiêu sử dụng.
+The overview typically indicates which service the provider connects to, installation usage, source address, publisher, and documentation links. Confirm the provider supports the target platform and intended use case.
 
-### Tài liệu cấu hình provider
+### Provider Configuration Documentation
 
-Tài liệu cấu hình provider giải thích các argument có thể dùng trong block `provider`, ví dụ khu vực, endpoint, tùy chọn retry hoặc cách xác thực. Với môi trường thực tế, nên ưu tiên cơ chế xác thực an toàn của nền tảng như role, workload identity hoặc biến môi trường được quản lý.
+Provider configuration documentation explains the arguments usable inside the `provider` block, such as region, endpoint, retry options, or authentication methods. For real environments, prefer secure platform authentication mechanisms such as roles, workload identity, or managed environment variables.
 
-Không đặt access key, secret key, mật khẩu hoặc token trực tiếp trong tệp HCL được commit vào Git. Cấu hình provider nên tham chiếu đến cơ chế cấp thông tin xác thực phù hợp của môi trường chạy.
+Do not place access keys, secret keys, passwords, or tokens directly inside HCL files committed to Git. Provider configuration should reference the appropriate credential mechanism provided by the runtime environment.
 
-### Tài liệu resource và data source
+### Resource and Data Source Documentation
 
-Tài liệu từng resource cho biết:
+Each resource's documentation lists:
 
-- Các argument bắt buộc và tùy chọn.
-- Các thuộc tính được tính toán sau khi tạo.
-- Quan hệ tham chiếu với resource khác.
-- Quy tắc thay đổi tại chỗ hoặc thay thế tài nguyên nếu được mô tả.
-- Import identifier và cách đưa đối tượng hiện có vào state.
-- Ví dụ cấu hình và các lưu ý vận hành.
+- Required and optional arguments.
+- Attributes computed after creation.
+- Reference relationships with other resources.
+- In-place update or resource replacement rules, if documented.
+- Import identifiers and how to bring existing objects into state.
+- Configuration examples and operational notes.
 
-Tài liệu data source mô tả dữ liệu có thể đọc, các bộ lọc đầu vào và thuộc tính đầu ra.
+Data source documentation describes the data that can be read, input filters, and output attributes.
 
-Hãy mở đúng trang tài liệu của phiên bản dự kiến dùng. Tài liệu của phiên bản mới có thể mô tả argument hoặc hành vi chưa tồn tại trong phiên bản cũ mà dự án đang khóa.
+Open the documentation page for the exact version you plan to use. Documentation for a newer version may describe arguments or behaviors that do not exist in the older version locked by your project.
 
-### Guides và ví dụ
+### Guides and Examples
 
-Guides thường giải thích một quy trình hoàn chỉnh, chẳng hạn tạo mạng, triển khai máy chủ hoặc cấu hình quyền truy cập. Ví dụ giúp hiểu cách kết hợp nhiều resource, nhưng cần kiểm tra xem ví dụ có sử dụng các giá trị phù hợp với môi trường của dự án hay không.
+Guides typically explain an end-to-end workflow, such as creating a network, deploying a server, or configuring access permissions. Examples illustrate how to combine multiple resources, but check whether the example uses values suitable for your project's environment.
 
-Không nên sao chép một ví dụ rồi áp dụng ngay cho production. Hãy kiểm tra quyền, khu vực, CIDR, tên tài nguyên, chi phí, khả năng thay thế tài nguyên và các điều kiện phụ thuộc.
+Do not copy an example and apply it straight to production. Review permissions, region, CIDR blocks, resource names, costs, resource replacement behavior, and dependency conditions.
 
-## 5. Đọc phiên bản và thông tin phát hành
+## 5. Reading Version and Release Information
 
-Trang provider trên Registry thường có danh sách các phiên bản đã công bố. Khi chọn một phiên bản, hãy kiểm tra các thông tin sau:
+A provider's Registry page usually lists published versions. When choosing a version, check the following information:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Question to Answer |
 |---|---|
-| Version | Đây là phiên bản nào? Có phù hợp với ràng buộc của dự án không? |
-| Release date | Phiên bản được phát hành khi nào? |
-| Terraform compatibility | Phiên bản Terraform CLI tối thiểu hoặc các yêu cầu tương thích là gì? |
-| Platform packages | Có gói cho hệ điều hành và kiến trúc mà runner sử dụng không? |
-| Documentation | Tài liệu của phiên bản này có mô tả đúng resource và argument cần dùng không? |
-| Release notes | Có thay đổi lớn, sửa lỗi hoặc thay đổi hành vi nào ảnh hưởng cấu hình hiện tại không? |
-| Source repository | Mã nguồn và lịch sử thay đổi có liên kết đến dự án chính thức của nhà phát hành không? |
+| Version | Which version is this? Does it fit the project's constraints? |
+| Release date | When was the version released? |
+| Terraform compatibility | What is the minimum Terraform CLI version or compatibility requirement? |
+| Platform packages | Are there packages for the OS and architecture used by your runners? |
+| Documentation | Does this version's documentation describe the needed resources and arguments? |
+| Release notes | Are there breaking changes, bug fixes, or behavior changes affecting current configuration? |
+| Source repository | Do the source code and change history link to the publisher's official project? |
 
-Không phải mọi provider đều công bố đầy đủ các mục theo cùng một cách. Nếu trang Registry không có đủ thông tin, hãy theo liên kết do nhà phát hành cung cấp đến kho mã nguồn hoặc tài liệu phát hành chính thức.
+Not all providers publish every item in the same format. If the Registry page lacks sufficient detail, follow the publisher's link to the official source repository or release documentation.
 
-### Phân biệt version với release source
+### Distinguishing Version from Release Source
 
-Version là định danh phiên bản provider được chọn, ví dụ `5.10.0`. Release source là nơi cung cấp thông tin về nội dung của phiên bản đó: changelog, release notes, tag mã nguồn, commit, gói phát hành, checksum hoặc thông báo bảo mật.
+Version is the identifier of the selected provider release, such as `5.10.0`. Release source refers to where information about that version's contents lives: changelogs, release notes, source tags, commits, release packages, checksums, or security advisories.
 
-Registry giúp tìm phiên bản và tài liệu provider. Kho mã nguồn hoặc trang phát hành liên kết từ Registry thường cung cấp chi tiết sâu hơn về những thay đổi giữa các phiên bản. Nên đối chiếu cả hai nguồn để tránh chỉ dựa vào mô tả ngắn trên trang Registry.
+The Registry helps you find versions and provider documentation. The source repository or release page linked from the Registry often provides deeper detail on changes between versions. Cross-check both sources rather than relying only on short Registry summaries.
 
-## 6. Đọc changelog và release notes
+## 6. Reading Changelogs and Release Notes
 
-Changelog hoặc release notes mô tả các thay đổi giữa các bản phát hành. Trước khi nâng cấp provider, hãy tìm những nhóm thay đổi sau:
+Changelogs or release notes describe changes between releases. Before upgrading a provider, look for these categories of changes:
 
-- **Features:** tính năng mới, resource hoặc data source mới.
-- **Enhancements:** cải tiến hành vi hoặc bổ sung argument.
-- **Bug fixes:** sửa lỗi có thể ảnh hưởng đến kết quả plan/apply.
-- **Breaking changes:** thay đổi không tương thích, có thể yêu cầu chỉnh sửa cấu hình.
-- **Deprecations:** resource, data source hoặc argument được đánh dấu sắp ngừng hỗ trợ.
-- **Security fixes:** sửa lỗi liên quan đến bảo mật hoặc cách xử lý dữ liệu.
-- **Upgrade notes:** các bước chuyển đổi cần thực hiện khi nâng cấp từ phiên bản cũ.
+- **Features:** new capabilities, resources, or data sources.
+- **Enhancements:** behavior improvements or added arguments.
+- **Bug fixes:** fixes that may affect `plan`/`apply` outcomes.
+- **Breaking changes:** incompatible changes that may require configuration updates.
+- **Deprecations:** resources, data sources, or arguments marked for future removal.
+- **Security fixes:** fixes related to security or data handling.
+- **Upgrade notes:** migration steps required when upgrading from an earlier version.
 
-Ví dụ, một release note có thể thông báo một argument đã bị loại bỏ hoặc một thuộc tính nay được xử lý khác. Khi đó, cấu hình cũ có thể không còn validate được hoặc plan có thể đề xuất thay đổi khác trước.
+For example, a release note may state that an argument was removed or an attribute is now handled differently. In that case, an older configuration may no longer validate, or `plan` may propose different changes than before.
 
-### Cách đọc thay đổi theo phạm vi ảnh hưởng
+### Reading Changes by Impact Scope
 
-Không cần đọc changelog như một danh sách tên commit rời rạc. Hãy đối chiếu nội dung release với những phần mà dự án đang dùng:
+You do not need to read a changelog as a disconnected list of commit titles. Cross-check the release contents against what your project actually uses:
 
-1. Liệt kê resource, data source và argument xuất hiện trong cấu hình.
-2. Tìm tên các thành phần đó trong changelog.
-3. Đánh dấu thay đổi có thể ảnh hưởng đến cấu hình, state hoặc vòng đời tài nguyên.
-4. Đọc hướng dẫn nâng cấp nếu có.
-5. Thử nâng cấp trên nhánh hoặc môi trường kiểm thử.
-6. Chạy validate và plan, rồi review các thay đổi trước khi apply.
+1. List the resources, data sources, and arguments appearing in your configuration.
+2. Search for those component names in the changelog.
+3. Flag changes that could affect configuration, state, or resource lifecycle.
+4. Read upgrade guides if provided.
+5. Test the upgrade on a branch or staging/test environment.
+6. Run `validate` and `plan`, then review changes before `apply`.
 
-Nếu changelog không đề cập trực tiếp resource đang dùng, điều đó không chứng minh phiên bản mới không có ảnh hưởng. Có thể có thay đổi chung ở schema, logic xác thực, API hoặc dependency của provider.
+If a changelog does not explicitly mention a resource you use, that does not prove the new version has zero impact. There may be general changes in schemas, authentication logic, APIs, or provider dependencies.
 
-## 7. Đánh giá độ tin cậy của nguồn phát hành
+## 7. Evaluating the Trustworthiness of Release Sources
 
-Provider là mã thực thi được tải về và chạy trong môi trường Terraform. Vì vậy, nguồn phát hành và danh tính nhà phát hành là yếu tố cần kiểm tra.
+Providers are executable code downloaded and run in the Terraform environment. Therefore, the release source and publisher identity must be verified.
 
-Trước khi sử dụng provider, nên xác minh:
+Before using a provider, verify:
 
-- Source address chính xác và namespace thuộc tổ chức dự định tin cậy.
-- Trang Registry liên kết đến đúng tài liệu và kho mã nguồn.
-- Release được công bố từ kênh chính thức của nhà phát hành.
-- Phiên bản có thông tin thay đổi và hướng dẫn nâng cấp đủ rõ.
-- Có chữ ký hoặc thông tin checksum khi nhà phát hành cung cấp.
-- Kết quả xác minh gói provider từ Terraform CLI không có cảnh báo chưa được giải quyết.
+- The source address is exact and the namespace belongs to an organization you intend to trust.
+- The Registry page links to the right documentation and source repository.
+- Releases are published through the publisher's official channels.
+- The version has sufficiently clear changelogs and upgrade guidance.
+- Signatures or checksums are provided where supported by the publisher.
+- Provider package verification output from Terraform CLI has no unresolved warnings.
 
-Khi chạy `terraform init`, Terraform tải provider phù hợp và kiểm tra thông tin checksum/chữ ký theo cơ chế hỗ trợ của Registry và lock file. Đọc thông báo của CLI để biết provider được xác minh như thế nào. Nếu CLI cảnh báo về provider chưa ký hoặc không thể xác minh nguồn, cần đánh giá nguyên nhân và chính sách tin cậy của tổ chức trước khi tiếp tục.
+When running `terraform init`, Terraform downloads the appropriate provider and verifies checksum/signature details according to mechanisms supported by the Registry and lock file. Read CLI output to understand how the provider was verified. If the CLI warns about an unsigned provider or an unverifiable source, evaluate the cause and your organization's trust policy before proceeding.
 
-Không nên bỏ qua cảnh báo chữ ký hoặc tải binary provider từ một địa chỉ không được xác minh chỉ để hoàn tất bước khởi tạo. Với môi trường doanh nghiệp, có thể sử dụng provider mirror hoặc private registry được tổ chức quản lý, nhưng cần bảo đảm quy trình mirror và nguồn gốc gói vẫn được kiểm soát.
+Do not ignore signature warnings or download provider binaries from an unverified location just to get initialization through. In enterprise environments, you can use an organization-managed provider mirror or private registry, while ensuring the mirroring process and package origin remain controlled.
 
-Checksum giúp phát hiện gói tải về không khớp với giá trị đã ghi nhận. Tuy nhiên, checksum không tự chứng minh rằng nhà phát hành đáng tin cậy; cần kết hợp việc xác minh danh tính, nguồn công bố và chính sách của tổ chức.
+Checksums detect whether a downloaded package differs from the recorded value. However, checksums alone do not prove the publisher is trustworthy; combine them with verifying identity, publication source, and organizational policy.
 
-## 8. Khai báo source và version constraint
+## 8. Declaring Source and Version Constraints
 
-Sau khi xác định provider, khai báo nó trong block `required_providers`:
+After identifying the provider, declare it in the `required_providers` block:
 
 ```hcl
 terraform {
@@ -226,27 +226,27 @@ terraform {
 }
 ```
 
-Trong ví dụ, `required_version` giới hạn phiên bản Terraform CLI, còn `version` trong provider requirement giới hạn phiên bản provider AWS. Đây là hai ràng buộc riêng biệt.
+In this example, `required_version` constrains the Terraform CLI version, while `version` inside the provider requirement constrains the AWS provider version. These are two separate constraints.
 
-Một số dạng version constraint thường gặp:
+Common forms of version constraints:
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 |---|---|
-| `= 5.10.0` | Chỉ chấp nhận phiên bản 5.10.0 |
-| `>= 5.0` | Chấp nhận phiên bản từ 5.0 trở lên |
-| `>= 5.0, < 6.0` | Chấp nhận phiên bản trong khoảng từ 5.0 đến trước 6.0 |
-| `~> 5.0` | Chấp nhận các phiên bản tương thích theo giới hạn pessimistic, từ 5.0 đến trước 6.0 |
-| `~> 5.10.0` | Chấp nhận các bản vá trong nhánh 5.10, từ 5.10.0 đến trước 5.11.0 |
+| `= 5.10.0` | Accepts only version 5.10.0 |
+| `>= 5.0` | Accepts versions 5.0 and above |
+| `>= 5.0, < 6.0` | Accepts versions from 5.0 up to, but excluding, 6.0 |
+| `~> 5.0` | Accepts compatible versions under pessimistic constraint, from 5.0 up to, but excluding, 6.0 |
+| `~> 5.10.0` | Accepts patches in the 5.10 branch, from 5.10.0 up to, but excluding, 5.11.0 |
 
-Constraint rộng giúp dự án có thể nhận bản phát hành mới trong phạm vi cho phép, nhưng cũng cần quy trình kiểm thử và cập nhật lock file. Constraint hẹp giúp giới hạn thay đổi, song có thể khiến dự án bỏ lỡ bản sửa lỗi hoặc bản vá bảo mật nếu không có kế hoạch nâng cấp.
+Broad constraints let the project receive newer releases within the allowed range, but require a testing and lock-file update process. Narrow constraints limit change, yet may cause the project to miss bug fixes or security patches without an upgrade plan.
 
-Không nên nhầm constraint với phiên bản thực tế đã cài. Constraint xác định tập phiên bản được phép; Terraform chọn một phiên bản cụ thể và ghi nhận lựa chọn đó trong lock file.
+Do not confuse a constraint with the actual installed version. A constraint defines the allowed version set; Terraform selects a specific version and records that selection in the lock file.
 
-## 9. Vai trò của .terraform.lock.hcl
+## 9. Role of `.terraform.lock.hcl`
 
-Sau khi khởi tạo, Terraform tạo hoặc cập nhật tệp `.terraform.lock.hcl` trong root module. Tệp này ghi lại phiên bản provider đã chọn và các hash của gói phát hành tương ứng.
+After initialization, Terraform creates or updates `.terraform.lock.hcl` in the root module. This file records the selected provider version and hashes of the corresponding release packages.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -258,53 +258,53 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ```
 
-Giá trị hash trong ví dụ chỉ minh họa cấu trúc, không phải checksum có thể dùng để cài đặt.
+The hash value in the example only illustrates structure, not a checksum usable for installation.
 
-Lock file có các vai trò quan trọng:
+The lock file plays critical roles:
 
-- Ghi lại phiên bản provider cụ thể đã được chọn.
-- Giúp các lần khởi tạo tiếp theo dùng cùng phiên bản trong giới hạn constraint.
-- Ghi nhận hash để Terraform kiểm tra gói provider tải về.
-- Hỗ trợ các thành viên và runner CI/CD có kết quả cài provider nhất quán hơn.
+- Records the exact provider version selected.
+- Helps subsequent initializations use the same version within constraint limits.
+- Records hashes so Terraform verifies downloaded provider packages.
+- Helps team members and CI/CD runners obtain consistent provider installations.
 
-Với root module dùng chung trong Git, thông thường nên commit `.terraform.lock.hcl` để nhóm review thay đổi phiên bản và checksum. Không chỉnh sửa hash bằng tay hoặc sao chép lock file không rõ nguồn gốc.
+For shared root modules in Git, `.terraform.lock.hcl` should normally be committed so the team can review version and checksum changes. Do not edit hashes manually or copy lock files from unknown sources.
 
-### Khi nào lock file thay đổi?
+### When Does the Lock File Change?
 
-Lệnh `terraform init` thông thường cố gắng giữ phiên bản đã khóa nếu phiên bản đó vẫn thỏa constraint. Khi muốn nâng cấp lên phiên bản mới phù hợp với constraint, có thể chạy:
+A normal `terraform init` attempts to preserve the locked version if it still satisfies the constraint. When you want to upgrade to a newer version matching the constraint, run:
 
 ```bash
 terraform init -upgrade
 ```
 
-Lệnh này yêu cầu Terraform tìm phiên bản mới hơn trong phạm vi cho phép và cập nhật lock file. Vì vậy, cần review diff của `.terraform.lock.hcl` sau khi chạy.
+This tells Terraform to find a newer version within the allowed range and update the lock file. Therefore, review the `.terraform.lock.hcl` diff after running it.
 
-Sau khi cập nhật provider, nên kiểm tra lại cấu hình:
+After updating a provider, re-verify the configuration:
 
 ```bash
 terraform validate
 terraform plan
 ```
 
-Đọc kỹ kế hoạch, đặc biệt các thay đổi có thể cập nhật hoặc thay thế tài nguyên. Không áp dụng kế hoạch chỉ vì lệnh khởi tạo và kiểm tra cú pháp thành công.
+Read the plan carefully, especially changes that may update or replace resources. Do not apply a plan just because initialization and syntax validation succeeded.
 
-## 10. Ví dụ quy trình chọn provider và đánh giá một bản phát hành
+## 10. Example Workflow: Selecting a Provider and Evaluating a Release
 
-Giả sử dự án cần quản lý VPC và subnet trên AWS. Nhóm chọn provider AWS từ Terraform Registry và xác định source address là `hashicorp/aws`.
+Suppose a project needs to manage a VPC and subnets on AWS. The team chooses the AWS provider from Terraform Registry and identifies its source address as `hashicorp/aws`.
 
-**Bước 1 — Tìm provider**
+**Step 1 — Find the provider**
 
-Mở Terraform Registry, tìm provider AWS và xác minh namespace, nhà phát hành cùng liên kết đến tài liệu chính thức.
+Open Terraform Registry, search for the AWS provider, and verify its namespace, publisher, and link to official documentation.
 
-**Bước 2 — Đọc tài liệu**
+**Step 2 — Read the documentation**
 
-Tìm các trang resource và data source mà dự án cần, ví dụ VPC, subnet và thông tin mạng hiện có. Kiểm tra argument, output, import và các lưu ý về vòng đời.
+Look up the resource and data source pages the project needs, such as VPC, subnet, and existing network details. Check arguments, outputs, imports, and lifecycle notes.
 
-**Bước 3 — Đọc thông tin phiên bản**
+**Step 3 — Read version information**
 
-Chọn một phiên bản nằm trong dải tương thích của dự án. Đọc changelog và release notes từ Registry hoặc kho phát hành chính thức được liên kết. Tìm thay đổi có liên quan đến các resource đang sử dụng.
+Choose a version within the project's compatibility range. Read the changelog and release notes from the Registry or the linked official release repository. Look for changes related to the resources in use.
 
-**Bước 4 — Khai báo provider**
+**Step 4 — Declare the provider**
 
 ```hcl
 terraform {
@@ -321,53 +321,53 @@ provider "aws" {
 }
 ```
 
-**Bước 5 — Khởi tạo và xem lock file**
+**Step 5 — Initialize and inspect the lock file**
 
 ```bash
 terraform init
 ```
 
-Kiểm tra thông báo xác minh provider và review `.terraform.lock.hcl`. Xác nhận source address và phiên bản đã chọn đúng với dự định.
+Check provider verification output and review `.terraform.lock.hcl`. Confirm the selected source address and version match expectations.
 
-**Bước 6 — Kiểm tra và lập kế hoạch**
+**Step 6 — Validate and plan**
 
 ```bash
 terraform validate
 terraform plan
 ```
 
-Nếu plan có thay đổi ngoài dự kiến, xem lại tài liệu resource, release notes và khác biệt phiên bản. Chỉ thực hiện apply khi kế hoạch đã được review và chấp thuận theo quy trình của dự án.
+If `plan` shows unexpected changes, re-read resource documentation, release notes, and version differences. Only execute `apply` once the plan has been reviewed and approved according to project process.
 
-## 11. Quy trình nâng cấp provider an toàn
+## 11. Safe Provider Upgrade Workflow
 
-Khi cần nâng cấp provider, nên thực hiện theo một chu trình có thể review:
+When a provider upgrade is needed, follow a reviewable cycle:
 
-1. Xác định phiên bản hiện tại trong `.terraform.lock.hcl`.
-2. Kiểm tra version constraint trong `required_providers`.
-3. Chọn phiên bản mục tiêu từ danh sách release của Registry.
-4. Đọc changelog, release notes và hướng dẫn migration giữa phiên bản hiện tại với phiên bản mục tiêu.
-5. Cập nhật constraint nếu cần và chạy `terraform init -upgrade`.
-6. Review thay đổi của lock file, bao gồm version và hashes.
-7. Chạy `terraform validate` và kiểm tra các ví dụ hoặc test phù hợp.
-8. Chạy `terraform plan` trong môi trường kiểm thử và phân tích thay đổi.
-9. Chỉ triển khai sau khi người có trách nhiệm review và chấp thuận.
+1. Identify the current version in `.terraform.lock.hcl`.
+2. Check the version constraint in `required_providers`.
+3. Select the target version from the Registry release list.
+4. Read changelogs, release notes, and migration guides between the current version and the target version.
+5. Update constraints if needed and run `terraform init -upgrade`.
+6. Review lock file changes, including `version` and `hashes`.
+7. Run `terraform validate` and execute relevant examples or tests.
+8. Run `terraform plan` in a test environment and analyze changes.
+9. Deploy only after responsible reviewers approve.
 
-Nếu provider có thay đổi breaking, hãy xử lý các cấu hình đã deprecated hoặc đổi schema theo hướng dẫn của nhà phát hành trước khi triển khai. Với hệ thống quan trọng, nên thử nâng cấp trên bản sao môi trường hoặc workspace phù hợp để phát hiện vấn đề sớm.
+If the provider has breaking changes, address deprecated configurations or schema changes according to the publisher's guide before deploying. For critical systems, test the upgrade in a copy of the environment or an appropriate workspace to catch issues early.
 
-Việc nâng cấp provider có thể làm thay đổi kế hoạch của Terraform ngay cả khi tệp HCL không đổi, vì logic đọc trạng thái, schema hoặc cách provider ánh xạ API có thể đã thay đổi. Do đó, lock file và plan là hai phần cần review cùng nhau.
+Upgrading a provider can change Terraform's plan even when HCL files have not changed, because state-reading logic, schemas, or how the provider maps to the API may have changed. Hence, the lock file and the plan should be reviewed together.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **“Tên provider là đủ để xác định provider.”** Không đúng. Cần kiểm tra đầy đủ source address, đặc biệt namespace và hostname.
-- **“Local name chính là source address.”** Không đúng. Local name là bí danh trong module; source address xác định nhà phát hành và provider cần tải.
-- **“Phiên bản mới nhất luôn phù hợp nhất.”** Không đúng. Cần kiểm tra tương thích, breaking changes, yêu cầu Terraform CLI và tác động tới cấu hình hiện tại.
-- **“Tài liệu mới nhất luôn áp dụng cho phiên bản đang cài.”** Không đúng. Hãy chọn tài liệu tương ứng với phiên bản provider đã khóa.
-- **“Version constraint khóa chính xác phiên bản.”** Không đúng. Constraint xác định phạm vi được chấp nhận; phiên bản cụ thể được ghi trong `.terraform.lock.hcl`.
-- **“Có lock file là không cần kiểm tra nguồn provider.”** Không đúng. Lock file giúp cố định phiên bản và kiểm tra hash, nhưng không thay thế việc xác minh namespace, nhà phát hành và nguồn phát hành.
-- **“Chạy init thành công có nghĩa nâng cấp không có rủi ro.”** Không đúng. Cần đọc changelog, review lock file và kiểm tra plan trước khi apply.
+- **"The provider name is enough to identify a provider."** False. Check the full source address, especially the namespace and hostname.
+- **"The local name is the source address."** False. The local name is an alias within the module; the source address identifies the publisher and provider to download.
+- **"The latest version is always the best choice."** False. Check compatibility, breaking changes, Terraform CLI requirements, and impact on current configuration.
+- **"The latest documentation always applies to the installed version."** False. Select the documentation matching the locked provider version.
+- **"A version constraint pins an exact version."** False. A constraint defines an acceptable range; the exact version is recorded in `.terraform.lock.hcl`.
+- **"Having a lock file means you don't need to check the provider source."** False. The lock file pins versions and verifies hashes, but does not replace verifying the namespace, publisher, and release source.
+- **"A successful init means the upgrade carries no risk."** False. Read the changelog, review the lock file, and inspect the plan before running `apply`.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Terraform Registry là điểm bắt đầu để tìm provider, đọc tài liệu và xem các phiên bản được công bố. Khi chọn provider, hãy xác minh source address đầy đủ, namespace, nhà phát hành và liên kết đến nguồn mã nguồn hoặc phát hành chính thức. Tài liệu resource/data source giúp hiểu cách sử dụng; changelog và release notes giúp phát hiện thay đổi có thể ảnh hưởng đến dự án.
+Terraform Registry is the starting point for finding providers, reading documentation, and viewing published versions. When choosing a provider, verify the full source address, namespace, publisher, and links to official source code or releases. Resource/data source documentation explains usage; changelogs and release notes help uncover changes that may affect your project.
 
-Khai báo `required_providers` xác định source và version constraint; `.terraform.lock.hcl` ghi lại phiên bản cụ thể cùng hash gói đã chọn. Khi nâng cấp, hãy đọc nguồn phát hành, kiểm tra tính tương thích, review lock file và chạy validate/plan trước khi triển khai. Quy trình này giúp nhóm kiểm soát tốt hơn các dependency mà Terraform tải và thực thi trong quá trình quản lý hạ tầng.
+The `required_providers` declaration specifies source and version constraints; `.terraform.lock.hcl` records the concrete selected version and package hashes. When upgrading, read release sources, check compatibility, review the lock file, and run `validate`/`plan` before deploying. This workflow gives teams stronger control over the dependencies Terraform downloads and executes while managing infrastructure.

@@ -1,40 +1,40 @@
-# Ý nghĩa của flush trong I/O và trong ORM
+# Meaning of flush in I/O and in ORM
 
-Một ứng dụng Java ghi dữ liệu vào tệp, gọi `flush()` rồi trả về “đã lưu”. Ở nơi khác, cùng ứng dụng gọi `entityManager.flush()` và cho rằng đơn hàng đã được commit. Cả hai suy luận đều có thể sai. Từ **flush** xuất hiện ở nhiều tầng của hệ thống lưu trữ, nhưng **đối tượng được đẩy đi, nơi nhận và mức bảo đảm** của từng thao tác khác nhau.
+A Java application writes data to a file, calls `flush()`, and returns "saved." Elsewhere, the same application calls `entityManager.flush()` and assumes the order has been committed. Both conclusions can be wrong. The term **flush** appears across multiple layers of a storage stack, yet **what is pushed, where it goes, and what guarantee it provides** differ for each operation.
 
-Trong chương **Độ bền dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**, người học cần hiểu hành trình dữ liệu từ bộ nhớ ứng dụng đến hệ lưu trữ, giao dịch, nhật ký và thiết bị. Kiến thức này giúp thiết kế ranh giới persistence trong Java, giải thích vì sao dữ liệu có thể mất khi tiến trình hoặc máy chủ hỏng, xử lý lỗi khi lưu và tránh dùng sai các API có tên giống nhau.
+In the **Data Durability** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, learners need to understand the journey of data from application memory to storage systems, transactions, logs, and devices. This knowledge helps design Java persistence boundaries, explain why data can be lost when a process or server fails, handle save errors, and avoid misusing similarly named APIs.
 
-**Thông điệp cốt lõi:** `flush()` thường có nghĩa “đẩy phần đang chờ xử lý từ một tầng sang tầng kế tiếp”. Nó **không tự động đồng nghĩa** với “giao dịch đã commit”, “dữ liệu đã ghi vật lý xuống ổ đĩa” hay “dữ liệu chắc chắn khôi phục được sau mất điện”. Muốn biết chính xác, phải hỏi **flush của thành phần nào, đẩy đến đâu, và điều kiện thành công là gì**.
+**Core message:** `flush()` usually means "push pending items from one layer to the next." It **does not automatically mean** "the transaction committed," "the data has been physically written to disk," or "the data is guaranteed recoverable after power loss." To know accurately, you must ask **whose flush it is, where it pushes to, and what the success condition is**.
 
-## 1. Một từ, nhiều ranh giới
+## 1. One Word, Multiple Boundaries
 
-| Nơi dùng thuật ngữ | Ví dụ API hoặc cơ chế | Dữ liệu được đẩy đến đâu? | Điều chưa được bảo đảm chỉ nhờ thao tác này |
+| Context using the term | Example API or mechanism | Where is data pushed? | What is not guaranteed by this operation alone |
 | --- | --- | --- | --- |
-| **Java buffered I/O** | `BufferedOutputStream.flush()`, `Writer.flush()` | Từ bộ đệm ứng dụng xuống đối tượng stream/writer bên dưới | Dữ liệu chắc chắn nằm trên thiết bị lưu trữ bền vững |
-| **Kênh tệp của Java** | `FileChannel.force(true)` | Yêu cầu đồng bộ các thay đổi tệp theo hợp đồng `FileChannel` với thiết bị lưu trữ | Tính nguyên tử của quy trình thay thế nhiều tệp, hoặc bảo đảm tuyệt đối trước mọi lỗi phần cứng |
-| **Bộ đệm hệ điều hành** | Writeback, `fsync`/`fdatasync` trên nền tảng hỗ trợ | Đồng bộ dữ liệu/metadata đang chờ theo cơ chế hệ điều hành và tệp | Các ứng dụng khác hoặc toàn bộ giao dịch DB cũng đã được commit |
-| **JPA/Hibernate ORM** | `EntityManager.flush()` | Đồng bộ thay đổi của persistence context thành thao tác SQL với database | `COMMIT` của transaction đã xảy ra |
-| **Cơ sở dữ liệu / WAL** | Flush nhật ký hoặc log buffer | Chuyển bản ghi log qua các tầng lưu trữ theo cơ chế DB | Tất cả các trang dữ liệu đã phải được ghi ngay vào tệp dữ liệu |
-| **JDBC transaction** | `Connection.commit()` | Yêu cầu DB hoàn tất transaction và xác nhận kết quả theo cấu hình | Bản sao ở vùng/nhà cung cấp khác luôn đã nhận dữ liệu, hay backup đã cập nhật |
+| **Java buffered I/O** | `BufferedOutputStream.flush()`, `Writer.flush()` | From the application buffer down to the underlying stream/writer object | That data definitely resides on durable storage |
+| **Java file channel** | `FileChannel.force(true)` | Requests synchronizing file changes per the `FileChannel` contract with the storage device | Atomicity of a multi-file replacement procedure, or absolute protection against every hardware failure |
+| **Operating system buffers** | Writeback, `fsync`/`fdatasync` on supported platforms | Synchronizes pending data/metadata per OS and file mechanisms | That other applications or entire DB transactions also committed |
+| **JPA/Hibernate ORM** | `EntityManager.flush()` | Synchronizes persistence context changes into SQL operations to the database | That a transaction `COMMIT` has occurred |
+| **Database / WAL** | Log or log buffer flush | Moves generated log records through storage layers per DB mechanisms | That all data pages have immediately been written to data files |
+| **JDBC transaction** | `Connection.commit()` | Asks the DB to finalize the transaction and acknowledge per configuration | That replicas in another region/provider always received the data, or backups updated |
 
-Không nên suy ngữ nghĩa từ tên phương thức đơn lẻ. Ví dụ `BufferedWriter.flush()`, `FileChannel.force(true)`, `EntityManager.flush()` và `Connection.commit()` là **bốn thao tác khác nhau**.
+Do not infer semantics from a single method name. For example, `BufferedWriter.flush()`, `FileChannel.force(true)`, `EntityManager.flush()`, and `Connection.commit()` are **four different operations**.
 
-## 2. Đường đi của dữ liệu khi ghi tệp
+## 2. Data Path When Writing a File
 
-Một đường đi điển hình khi ứng dụng Java ghi tệp cục bộ:
+A typical path when a Java application writes a local file:
 
 ```mermaid
 flowchart TD
-    A[Đối tượng / chuỗi ký tự trong Java] --> B[Bộ đệm BufferedWriter / BufferedOutputStream]
-    B -->|flush của Java I/O| C[Stream / file descriptor bên dưới]
-    C --> D[Page cache của hệ điều hành]
-    D -->|writeback / cơ chế đồng bộ| E[Bộ điều khiển và thiết bị lưu trữ]
-    E --> F[Dữ liệu còn tồn tại theo bảo đảm của thiết bị]
+    A[Java objects / character strings] --> B[BufferedWriter / BufferedOutputStream buffer]
+    B -->|Java I/O flush| C[Underlying stream / file descriptor]
+    C --> D[Operating system page cache]
+    D -->|writeback / sync mechanism| E[Storage controller and device]
+    E --> F[Data persists per device guarantees]
 ```
 
-Sơ đồ này mô tả hướng dịch chuyển khái niệm, không bắt buộc mọi triển khai đều có từng bộ đệm riêng. Ví dụ I/O trực tiếp, memory-mapped file, network filesystem, hệ điều hành và bộ nhớ đệm của ổ lưu trữ có các hành vi khác. Điểm cần nhớ là **rời khỏi bộ đệm của Java chưa đủ để kết luận dữ liệu đã nằm ở nơi bền vững nhất**.
+This diagram illustrates conceptual movement and does not require every implementation to have every separate buffer. For instance, direct I/O, memory-mapped files, network filesystems, operating systems, and drive caches behave differently. The point to remember is that **leaving the Java buffer is not enough to conclude data is in the most durable location**.
 
-### 2.1. `flush()` của `BufferedOutputStream` và `Writer`
+### 2.1. `flush()` of `BufferedOutputStream` and `Writer`
 
 ```java
 import java.io.BufferedOutputStream;
@@ -47,34 +47,34 @@ public class BufferedFileExample {
     public static void writeMessage(Path path) throws IOException {
         try (BufferedOutputStream out = new BufferedOutputStream(
                 Files.newOutputStream(path))) {
-            out.write("Đã nhận đơn hàng\n".getBytes(StandardCharsets.UTF_8));
+            out.write("Order received\n".getBytes(StandardCharsets.UTF_8));
 
-            // Đẩy byte còn trong bộ đệm Java sang stream bên dưới.
+            // Push remaining bytes in the Java buffer to the underlying stream.
             out.flush();
 
-            // Không suy ra dữ liệu đã bền vững sau mất điện.
-        } // close() giải phóng tài nguyên và thường hoàn tất việc flush.
+            // Do not infer that the data is durable across power loss.
+        } // close() releases resources and typically completes flushing.
     }
 }
 ```
 
-Với `BufferedOutputStream`, khi chưa đầy bộ đệm, `write()` có thể mới chỉ chép byte vào một mảng trong bộ nhớ của tiến trình. `flush()` buộc dữ liệu đang nằm trong bộ đệm được ghi xuống stream phía dưới. Nếu stream bên dưới là luồng tệp thông thường, hệ điều hành thường tiếp nhận byte qua page cache; việc ghi này **không tương đương** với một lệnh đồng bộ bộ nhớ đệm của hệ điều hành xuống thiết bị.
+With `BufferedOutputStream`, while the buffer is not full, `write()` may only copy bytes into an array in process memory. `flush()` forces buffered data to be written to the underlying stream. If the underlying stream is a regular file stream, the OS typically receives bytes through the page cache; this write **is not equivalent** to a command syncing OS caches down to the device.
 
-`Writer.flush()` có ý nghĩa tương tự ở tầng ghi ký tự: đẩy các ký tự/byte đã được writer mã hóa và đệm xuống tầng kế tiếp. `flush()` không phải luôn là thao tác **kết thúc định dạng**. Với định dạng nén, mã hóa hoặc một giao thức có phần kết, còn có thể cần `finish()`, `close()` hoặc thủ tục hoàn tất tương ứng để tạo ra một tệp/luồng hợp lệ.
+`Writer.flush()` has a similar meaning at the character-writing layer: it pushes characters/bytes encoded and buffered by the writer down to the next layer. `flush()` is not always a **format-finalizing** operation. With compressed, encrypted, or framed protocols, `finish()`, `close()`, or an equivalent completion step may still be required to produce a valid file/stream.
 
-### 2.2. `close()` có giống `flush()` không?
+### 2.2. Is `close()` the Same as `flush()`?
 
-Nhiều stream/writer khi đóng sẽ flush dữ liệu còn đệm rồi giải phóng tài nguyên. Vì vậy, `try-with-resources` là cách cần thiết để không bỏ quên bước đóng. Tuy nhiên:
+Many streams/writers flush remaining buffered data before releasing resources when closed. Hence, `try-with-resources` is essential to avoid forgetting to close. However:
 
-- `flush()` thường cho phép **tiếp tục** sử dụng stream sau đó; `close()` kết thúc việc sử dụng stream.
-- Không phải mọi tài nguyên hay API đều có cùng hợp đồng về flush khi đóng; hãy xem tài liệu của loại stream cụ thể.
-- Việc đóng tệp thành công **không mặc nhiên** có nghĩa hệ điều hành đã đồng bộ dữ liệu xuống thiết bị chịu mất điện.
+- `flush()` typically allows **continuing** to use the stream afterward; `close()` ends stream usage.
+- Not every resource or API shares the same close-time flush contract; check the documentation for the specific stream class.
+- Closing a file successfully **does not automatically** mean the OS synchronized data to a power-loss-safe device.
 
-Không nên “flush liên tục cho chắc chắn” sau từng byte: điều đó thường giảm lợi ích của bộ đệm mà không bổ sung bảo đảm về durability.
+Do not "flush continuously to be sure" after every byte: that usually negates buffering benefits without adding durability guarantees.
 
-## 3. Muốn đồng bộ tệp xuống lưu trữ thì dùng cơ chế nào?
+## 3. What Mechanism Synchronizes a File to Storage?
 
-Trong Java NIO, `FileChannel.force(boolean metaData)` cung cấp một cơ chế yêu cầu đẩy các cập nhật của tệp ra thiết bị lưu trữ theo hợp đồng của `FileChannel`.
+In Java NIO, `FileChannel.force(boolean metaData)` provides a way to request pushing file updates to the storage device per the `FileChannel` contract.
 
 ```java
 import java.io.IOException;
@@ -97,121 +97,121 @@ public class FileForceExample {
             while (bytes.hasRemaining()) {
                 channel.write(bytes);
             }
-            // Yêu cầu đồng bộ nội dung và metadata liên quan.
+            // Request synchronizing contents and related metadata.
             channel.force(true);
         }
     }
 }
 ```
 
-Một số điểm cần phân biệt:
+Several points to distinguish:
 
-1. `force(false)` yêu cầu ghi các thay đổi nội dung tệp; `force(true)` còn yêu cầu cập nhật metadata của tệp theo hợp đồng của API. Metadata nào cần được đồng bộ và hành vi với thiết bị không cục bộ phụ thuộc nền tảng/hệ thống tệp.
-2. `force()` áp dụng cho những cập nhật đi qua kênh tệp tương ứng; không nên tự coi nó là thao tác flush cho **mọi** bộ đệm khác đang ghi cùng tệp.
-3. Nếu ứng dụng đang giữ dữ liệu trong `BufferedOutputStream` hoặc một `Writer`, cần đẩy bộ đệm đó qua `flush()` **trước khi** yêu cầu đồng bộ ở tầng file descriptor thích hợp. Thứ tự các tầng quyết định phần dữ liệu nào thực sự được yêu cầu đồng bộ.
-4. Sự bền vững cuối cùng vẫn phụ thuộc thiết bị lưu trữ, filesystem, bộ đệm phần cứng, cấu hình cache và mức độ trung thực với lệnh đồng bộ.
+1. `force(false)` requests writing file content changes; `force(true)` also requests updating file metadata per the API contract. Exactly which metadata is synced and behavior on non-local devices depend on the platform/filesystem.
+2. `force()` applies to updates made through the corresponding file channel; do not assume it flushes **all** other buffers writing to the same file.
+3. If the application holds data in a `BufferedOutputStream` or `Writer`, push that buffer via `flush()` **before** requesting synchronization at the appropriate file descriptor layer. Layer order determines which data is actually requested to sync.
+4. Ultimate durability still depends on the storage device, filesystem, hardware caches, cache settings, and faithfulness to sync commands.
 
-Ví dụ trên **ghi đè tệp trực tiếp** để minh họa API; nó không bảo đảm cập nhật nguyên tử nếu tiến trình chết giữa lúc cắt ngắn tệp và ghi xong. Khi cần thay thế một tệp cấu hình hoặc dữ liệu quan trọng, mẫu thiết kế thường là ghi vào tệp tạm, đồng bộ nội dung tệp tạm, đổi tên/thay thế bằng cơ chế atomic move nếu filesystem hỗ trợ, và cân nhắc độ bền của metadata thư mục sau thao tác đổi tên. Việc đồng bộ thư mục hoặc bảo đảm đổi tên bền vững có tính phụ thuộc hệ điều hành, không phải một API Java đa nền tảng luôn thực hiện được giống nhau.
+The example above **overwrites the file directly** to illustrate the API; it does not guarantee atomic updates if the process dies between truncating the file and finishing writes. When replacing a critical configuration or data file, the common pattern is writing to a temporary file, syncing the temporary file’s contents, renaming/replacing via an atomic move if supported by the filesystem, and considering directory metadata durability after the rename. Directory synchronization or durable renames are OS-dependent, not something a single portable Java API uniformly guarantees everywhere.
 
-### Phân biệt “nhìn thấy được” và “bền vững”
+### Distinguishing “Visible” from “Durable”
 
-Một tiến trình khác có thể đọc thấy byte mới từ page cache trước khi chúng được đồng bộ ra thiết bị. Nếu hệ điều hành hoặc nguồn điện gặp sự cố tại thời điểm đó, dữ liệu có thể không còn sau khi khởi động lại. **Đọc lại thành công ngay sau `flush()` không phải phép thử đủ để chứng minh khả năng sống sót sau mất điện.**
+Another process can read the new bytes from the page cache before they are synchronized to the device. If the OS or power fails at that moment, the data may disappear upon reboot. **Reading back successfully right after `flush()` is not sufficient proof of survival after power loss.**
 
-## 4. Flush của hệ điều hành và flush của cơ sở dữ liệu
+## 4. OS Flush and Database Flush
 
-Hệ điều hành thường dùng page cache để giảm số lần truy cập thiết bị. Một lệnh ghi thành công có thể mới cập nhật các trang bộ nhớ “dirty”, rồi tiến trình writeback ghi chúng về sau. Cơ chế như `fsync` hoặc `fdatasync` nhằm yêu cầu đồng bộ một phạm vi dữ liệu và metadata tương ứng; `FileChannel.force()` thể hiện nhu cầu gần tương tự từ Java trong giới hạn hợp đồng API và nền tảng.
+Operating systems commonly use a page cache to reduce device accesses. A successful write call may only update "dirty" memory pages, which a writeback process writes out later. Mechanisms like `fsync` or `fdatasync` request syncing a scope of data and metadata; `FileChannel.force()` expresses a similar need from Java within the bounds of the API and platform contract.
 
-Cơ sở dữ liệu có **bộ đệm riêng** (buffer pool/shared buffers), nhật ký giao dịch và chiến lược ghi trang khác với ứng dụng ghi tệp đơn giản. Vì vậy, “DB flush” có thể đề cập tới ít nhất hai việc khác nhau:
+Databases have **their own buffers** (buffer pool / shared buffers), transaction logs, and page-writing strategies distinct from simple file-writing applications. Therefore, "DB flush" can refer to at least two different things:
 
-- Đẩy **log record/WAL** đã tạo vào đường lưu trữ bền vững ở điểm bắt buộc.
-- Đẩy **dirty data pages** từ bộ đệm DB sang các tệp dữ liệu tại checkpoint, background writeback hoặc những thời điểm khác.
+- Pushing generated **log records/WAL** onto durable storage at mandatory points.
+- Pushing **dirty data pages** from DB buffers to data files during checkpoints, background writeback, or other times.
 
-Hai thao tác này phục vụ các mục tiêu khác nhau. Với DB dùng **write-ahead logging (WAL)**, thiết kế thường yêu cầu log mô tả thay đổi được ghi đủ bền vững **trước khi** trang dữ liệu chứa thay đổi đó được ghi ra nơi lưu trữ bền vững. Tùy DB và cấu hình, commit có thể được xác nhận sau khi bản ghi commit trong log đạt mức đồng bộ yêu cầu, ngay cả khi trang dữ liệu thật còn nằm trong bộ đệm.
+These two operations serve different goals. In a DB using **write-ahead logging (WAL)**, the design usually requires logs describing a change to be written durably **before** the data page holding that change is written to durable storage. Depending on the DB and configuration, a commit can be acknowledged once the commit log record reaches the required sync level, even if the actual data page remains in memory.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gửi INSERT / UPDATE] --> B[DB cập nhật dữ liệu và sinh log]
-    B --> C[Log/WAL được ghi và đồng bộ theo chính sách]
-    C --> D[DB xác nhận COMMIT khi đạt điều kiện cấu hình]
-    B --> E[Dirty data pages trong DB buffer]
+    A[Application sends INSERT / UPDATE] --> B[DB updates data and generates log]
+    B --> C[Log/WAL written and synced per policy]
+    C --> D[DB acknowledges COMMIT when config condition met]
+    B --> E[Dirty data pages in DB buffer]
     E --> F[Checkpoint / background writeback]
-    F --> G[Tệp dữ liệu trên thiết bị]
-    C --> H[Crash recovery phát lại / xử lý log khi cần]
+    F --> G[Data files on device]
+    C --> H[Crash recovery replays / processes log as needed]
 ```
 
-Sơ đồ là mô hình khái quát, không đại diện cho mọi storage engine. Các hệ dùng log có thể còn có undo, redo, log sequence number, checksum và quy trình phục hồi riêng. **Checkpoint không đồng nghĩa với commit của từng transaction**; checkpoint hỗ trợ rút ngắn hoặc quản lý công việc phục hồi và tiến trình ghi trang.
+This diagram is a general model and does not represent every storage engine. Log-based systems may also have undo, redo, log sequence numbers, checksums, and specific recovery procedures. **A checkpoint does not equal committing an individual transaction**; checkpoints help shorten or manage recovery work and page-writing progress.
 
-## 5. Commit liên hệ thế nào với tính bền vững?
+## 5. How Does Commit Relate to Durability?
 
-Trong ACID, **Durability** là kỳ vọng rằng thay đổi đã commit tồn tại qua các lỗi thuộc phạm vi bảo đảm của hệ lưu trữ. Cần phân biệt ba trạng thái:
+In ACID, **Durability** is the expectation that committed changes survive failures within the storage system’s guaranteed scope. Three states must be distinguished:
 
-| Trạng thái | Mô tả | Có được trả lời “đã hoàn tất nghiệp vụ” không? |
+| State | Description | Can we reply “business action completed”? |
 | --- | --- | --- |
-| **Đã gửi SQL / ORM flush xong** | DB đã nhận và xử lý các thao tác ghi trong transaction | Chưa đủ nếu transaction vẫn mở |
-| **Đã commit và DB xác nhận** | Transaction được chấp nhận theo chính sách commit của DB | Thường có thể báo thành công, theo yêu cầu durability và cấu hình đã lựa chọn |
-| **Đã sao lưu/nhân bản tới nơi khác** | Dữ liệu đã đến backup hoặc replica theo quy trình riêng | Là một mục tiêu bổ sung; không mặc nhiên đi kèm commit cục bộ |
+| **SQL sent / ORM flush finished** | DB received and processed write operations inside the transaction | Not sufficient while the transaction remains open |
+| **Committed and DB acknowledged** | Transaction accepted per DB commit policy | Usually safe to report success, subject to durability needs and chosen configuration |
+| **Backed up / replicated elsewhere** | Data reached backups or replicas via separate processes | An additional goal; not automatically implied by local commit |
 
-Điều kiện để DB trả `COMMIT` thành công phụ thuộc engine, cấu hình đồng bộ log, replication, filesystem và thiết bị. Ví dụ một cấu hình cho phép **asynchronous commit** có thể trả thành công trước khi log được đồng bộ tới lưu trữ bền vững; khi máy chủ chết ngay sau đó vẫn có thể mất các transaction vừa được xác nhận. Trong cấu hình đồng bộ phù hợp, mục tiêu sẽ khác. Cũng phải phân biệt độ bền trên **một nút** với việc dữ liệu đã được xác nhận ở **nhiều nút**.
+Conditions for the DB to return `COMMIT` success depend on the engine, log sync settings, replication, filesystem, and devices. For example, a setting permitting **asynchronous commit** may return success before the log is synced to durable storage; if the server dies immediately afterward, recently acknowledged transactions can still be lost. Under an appropriate synchronous configuration, the goal differs. One must also distinguish durability on **a single node** from data acknowledged across **multiple nodes**.
 
-Do đó, ứng dụng muốn tuyên bố “đã lưu bền vững” cần hiểu **hợp đồng commit thực tế của database**, thay vì gọi thêm `flush()` của ORM một cách cảm tính.
+Consequently, an application wishing to claim "durably saved" must understand the **database’s actual commit contract**, rather than reflexively adding extra ORM `flush()` calls.
 
-### Tình huống kết quả commit không rõ
+### Ambiguous Commit Outcome Scenario
 
-Nếu ứng dụng gửi `COMMIT` nhưng mất kết nối trước khi nhận phản hồi, transaction có thể đã commit ở database hoặc chưa. Một ngoại lệ mạng lúc này **không chứng minh rollback đã xảy ra**. Với nghiệp vụ thanh toán, chuyển tiền hay đặt hàng, cần mã yêu cầu duy nhất, ràng buộc chống trùng và cách tra cứu/đối soát trước khi retry.
+If an application sends `COMMIT` and loses the connection before receiving a reply, the transaction may or may not have committed in the database. A network exception at that point **does not prove a rollback occurred**. For payments, transfers, or orders, unique request identifiers, deduplication constraints, and lookup/reconciliation before retrying are required.
 
-## 6. Flush của ORM: đồng bộ persistence context thành SQL
+## 6. ORM Flush: Synchronizing Persistence Context to SQL
 
-JPA/Hibernate duy trì một **persistence context** chứa các entity đang được quản lý. Khi Java thay đổi các thuộc tính, ORM có thể theo dõi sự thay đổi trong bộ nhớ (*dirty checking*) và **chưa cần gửi `UPDATE` ngay tại lệnh gán**.
+JPA/Hibernate maintains a **persistence context** holding managed entities. When Java mutates properties, the ORM can track changes in memory (*dirty checking*) and **does not have to send `UPDATE` immediately upon assignment**.
 
 ```java
 Order order = entityManager.find(Order.class, orderId);
-order.setStatus(OrderStatus.CONFIRMED);  // Đổi trạng thái object Java.
-entityManager.flush();                  // Đồng bộ thay đổi tới DB bằng SQL.
-// Transaction vẫn có thể chưa COMMIT!
+order.setStatus(OrderStatus.CONFIRMED);  // Change Java object state.
+entityManager.flush();                  // Synchronize changes to DB via SQL.
+// The transaction may still not be COMMITTED!
 ```
 
-`flush()` của `EntityManager` yêu cầu ORM đồng bộ những thay đổi đang chờ của persistence context với database theo các quy tắc của provider. Việc này có thể tạo `INSERT`, `UPDATE`, `DELETE`, và những thao tác liên quan như kiểm tra phiên bản. SQL thường được thực thi **bên trong transaction hiện tại**; transaction vẫn có thể được commit **hoặc rollback sau đó**.
+`EntityManager.flush()` asks the ORM to synchronize pending persistence context changes with the database according to the provider’s rules. This may generate `INSERT`, `UPDATE`, `DELETE`, and related actions such as version checks. The SQL normally executes **inside the current transaction**; the transaction can still be committed **or rolled back later**.
 
-### Ba trạng thái cần tách bạch
+### Three States to Keep Separate
 
-1. **Thay đổi ở Java:** một managed entity có thuộc tính mới; DB có thể chưa nhận SQL tương ứng.
-2. **Sau ORM flush:** DB đã nhận/thực thi các câu SQL do ORM phát sinh theo hợp đồng provider, nhưng chúng vẫn thuộc transaction chưa commit.
-3. **Sau commit thành công:** DB chấp nhận thay đổi; mức độ bền vững trước lỗi phụ thuộc chính sách lưu trữ và commit của DB.
+1. **Changed in Java:** a managed entity has new field values; the DB may not have received the corresponding SQL yet.
+2. **After ORM flush:** the DB received/executed SQL generated by the ORM per the provider contract, yet it still belongs to an uncommitted transaction.
+3. **After successful commit:** the DB accepts the changes; durability against failures depends on the DB’s storage and commit policies.
 
-Nhìn theo thời gian:
+Viewed chronologically:
 
 ```text
 BEGIN TRANSACTION
-    entity.setStatus(CONFIRMED)  // Có thể chỉ mới dirty trong persistence context
-    entityManager.flush()        // ORM gửi UPDATE / kiểm tra lỗi đến DB
-    ...                          // Transaction vẫn mở
-    COMMIT                       // Đánh dấu giao dịch hoàn tất
+    entity.setStatus(CONFIRMED)  // May only be dirty in persistence context
+    entityManager.flush()        // ORM sends UPDATE / error checks to DB
+    ...                          // Transaction still open
+    COMMIT                       // Marks the transaction as finalized
 ```
 
-**Flush không giải phóng khóa đã được DB giữ cho transaction**, không bắt buộc các transaction khác thấy dữ liệu chưa commit và không tương đương `COMMIT`.
+**Flush does not release locks held by the DB for the transaction**, does not force other transactions to see uncommitted data, and is not equivalent to `COMMIT`.
 
-## 7. ORM flush xảy ra khi nào?
+## 7. When Does ORM Flush Occur?
 
-Với JPA, có thể gọi `EntityManager.flush()` một cách tường minh. Ngoài ra, tùy **flush mode**, ORM provider và loại truy vấn, việc flush còn xảy ra tự động:
+With JPA, `EntityManager.flush()` can be called explicitly. Additionally, depending on **flush mode**, ORM provider, and query type, flushing also happens automatically:
 
-| Thời điểm | Điều cần biết |
+| Timing | What to know |
 | --- | --- |
-| **Trước khi hoàn tất transaction** | Với trạng thái được đồng bộ theo quy tắc bình thường, provider phải xử lý những thay đổi còn chờ để commit. Thường có flush trước commit. |
-| **Trước một truy vấn cần kết quả nhất quán với thay đổi đang chờ** | `FlushModeType.AUTO` yêu cầu provider bảo đảm những thay đổi liên quan có thể ảnh hưởng đến kết quả truy vấn được phản ánh phù hợp; provider có thể flush hoặc dùng cách khác. |
-| **Khi gọi `entityManager.flush()`** | Chủ động yêu cầu đồng bộ vào DB tại điểm đó; vẫn nằm trong transaction. |
-| **Với `FlushModeType.COMMIT`** | Chủ yếu đồng bộ tại commit; tác động của các thay đổi chưa flush lên truy vấn trước commit có thể phụ thuộc provider và không nên được giả định. |
+| **Before transaction completion** | For synchronized state under normal rules, the provider must process pending changes to commit. A flush typically occurs before commit. |
+| **Before a query needing results consistent with pending changes** | `FlushModeType.AUTO` requires the provider to ensure relevant changes that could affect query results are reflected appropriately; the provider may flush or use another strategy. |
+| **When calling `entityManager.flush()`** | Explicitly requests syncing to the DB at that point; still inside the transaction. |
+| **With `FlushModeType.COMMIT`** | Primarily syncs at commit; impact of un-flushed changes on pre-commit queries can be provider-dependent and should not be assumed. |
 
-Lưu ý:
+Notes:
 
-- Đừng suy rằng **mọi truy vấn SELECT** đều khiến ORM flush, hoặc rằng **không truy vấn nào** khiến flush. Hibernate còn có quy tắc cụ thể theo các query space, loại truy vấn và API sử dụng.
-- `persist()` không đồng nghĩa `INSERT` luôn chờ đến lúc flush. Một số chiến lược sinh ID, đặc biệt ID do database cấp lúc insert, có thể khiến provider thực hiện câu SQL sớm để lấy ID.
-- `remove()` hoặc thay đổi quan hệ entity cũng có thể tạo các SQL khác nhau khi flush; thứ tự thao tác phụ thuộc provider và ánh xạ.
-- Dùng phương thức `saveAndFlush()` của Spring Data JPA thường kích hoạt flush trước khi trả về; **nó không tự commit** transaction đang hoạt động.
-- `clear()` chỉ tách entity khỏi persistence context; nó **không** là cách khác để flush. `flush(); clear();` trong xử lý hàng loạt có ý nghĩa khác `clear()` đơn lẻ, vốn có thể làm mất những thay đổi chưa được đồng bộ.
+- Do not assume **every `SELECT` query** triggers an ORM flush, or that **no query** triggers a flush. Hibernate also has specific rules around query spaces, query types, and APIs used.
+- `persist()` does not mean `INSERT` always waits until flush. Some ID generation strategies, especially database-assigned IDs on insert, may cause the provider to execute SQL early to obtain the ID.
+- `remove()` or changing entity relationships can also produce different SQL on flush; operation order depends on the provider and mappings.
+- Using Spring Data JPA’s `saveAndFlush()` typically triggers a flush before returning; **it does not by itself commit** the active transaction.
+- `clear()` merely detaches entities from the persistence context; it is **not** an alternative way to flush. `flush(); clear();` in batch processing has a very different meaning from `clear()` alone, which can discard unsynchronized changes.
 
-## 8. Ví dụ JPA: flush thành công nhưng rollback sau đó
+## 8. JPA Example: Flush Succeeds Followed by Rollback
 
-Đoạn mã sau thể hiện rõ khác biệt giữa flush và commit. Các entity `OrderEntity` và `AuditEntry` là các lớp JPA được ánh xạ phù hợp; đoạn mã tập trung vào vòng đời transaction:
+The following snippet highlights the difference between flush and commit. The entities `OrderEntity` and `AuditEntry` are properly mapped JPA classes; the code focuses on transaction lifecycle:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -229,36 +229,36 @@ public class OrderApplicationService {
         OrderEntity order = new OrderEntity(requestId);
         entityManager.persist(order);
 
-        // Buộc ORM đồng bộ INSERT/UPDATE còn chờ sang database.
+        // Force ORM to sync pending INSERT/UPDATE to the database.
         entityManager.flush();
 
-        // Tại đây transaction chưa commit.
+        // At this point, the transaction has not committed.
         entityManager.persist(new AuditEntry(requestId, "CREATED"));
 
-        // Minh họa lỗi nghiệp vụ sau khi đã flush.
-        throw new IllegalStateException("Không đủ điều kiện xác nhận");
+        // Illustrate a business failure after flushing.
+        throw new IllegalStateException("Confirmation conditions not met");
     }
 }
 ```
 
-Trong cấu hình Spring transaction thông thường, `IllegalStateException` là `RuntimeException`, nên transaction được rollback nếu lỗi đi ra khỏi phương thức qua transaction interceptor. **Bản ghi `OrderEntity` đã flush vẫn bị rollback cùng transaction**; bản ghi audit chưa flush cũng không được commit. Đây là kết quả mong đợi của tính nguyên tử, không phải lỗi mất độ bền dữ liệu.
+In a typical Spring transaction configuration, `IllegalStateException` is a `RuntimeException`, so the transaction rolls back if the exception exits the method through the transaction interceptor. **The flushed `OrderEntity` record is still rolled back with the transaction**; the un-flushed audit record is not committed either. This is the expected outcome of atomicity, not a durability bug.
 
-Ở test, hãy chạy phương thức trong transaction thực sự được quản lý rồi **truy vấn bằng transaction/kết nối mới sau khi phương thức trả lỗi**. Không chỉ kiểm tra `flush()` không ném ngoại lệ rồi kết luận dữ liệu đã tồn tại bền vững.
+In tests, run the method inside an actually managed transaction and then **query with a new transaction/connection after the method throws**. Do not simply verify that `flush()` threw no exception and conclude the data persisted durably.
 
-### Vì sao có lúc cần flush sớm?
+### Why Might Early Flush Sometimes Be Needed?
 
-Flush tường minh có thể hữu ích khi cần:
+An explicit flush can be useful when you need to:
 
-- Phát hiện sớm ràng buộc `UNIQUE`, `NOT NULL`, khóa ngoại hoặc lỗi SQL được kiểm tra ngay lúc thực thi. **Ràng buộc hoãn đến commit** (*deferred constraints*) vẫn có thể chỉ báo lỗi ở commit.
-- Phát hiện xung đột `@Version` hoặc lỗi cập nhật trước khi thực hiện thêm các bước trong cùng transaction, tùy provider.
-- Bảo đảm một tập thay đổi cần xuất hiện trong truy vấn/SQL tiếp theo theo thiết kế của persistence context.
-- Quản lý kích thước persistence context khi ghi hàng loạt bằng chiến lược flush/clear có chủ đích.
+- Detect `UNIQUE`, `NOT NULL`, foreign key, or SQL errors checked at execution time early. **Deferred constraints** can still report errors only at commit.
+- Detect `@Version` conflicts or update errors before executing additional steps in the same transaction, depending on the provider.
+- Ensure a set of changes appears in subsequent queries/SQL per persistence context design.
+- Manage persistence context size during bulk writes using deliberate flush/clear strategies.
 
-Flush sớm **không** bảo đảm mọi lỗi của transaction đã được phát hiện, cũng không giúp chuyển transaction sang trạng thái “đã thành công”.
+Early flushing **does not** guarantee all transaction errors have been caught, nor does it transition the transaction into a "succeeded" state.
 
-## 9. JPA `@Version` và kiểm tra optimistic locking tại flush
+## 9. JPA `@Version` and Optimistic Locking Checks at Flush
 
-Với entity có `@Version`, ORM thường tạo SQL cập nhật có điều kiện tương đương:
+For entities with `@Version`, the ORM typically generates conditional update SQL equivalent to:
 
 ```sql
 UPDATE products
@@ -268,50 +268,50 @@ WHERE id = :id
   AND version = :previousVersion;
 ```
 
-Nếu bản ghi đã bị thay đổi bởi transaction khác, lần `UPDATE` có thể cập nhật `0` dòng hoặc DB báo lỗi xung đột/serialization tùy engine và isolation. ORM chuyển tình huống thành ngoại lệ liên quan optimistic locking, có thể xuất hiện **tại `flush()` hoặc `commit()`**.
+If the record was modified by another transaction, the `UPDATE` may affect `0` rows or the DB may raise a conflict/serialization error depending on engine and isolation. The ORM translates this into an optimistic locking exception, which may surface **at `flush()` or `commit()`**.
 
-Hệ quả thiết kế:
+Design implications:
 
-1. Không nên bắt ngoại lệ xung đột tại `flush()` rồi tiếp tục commit như thể transaction bình thường. Với JPA, một lỗi persistence có thể khiến transaction bị đánh dấu rollback-only, persistence context không còn ở trạng thái thích hợp để tiếp tục.
-2. Khi retry, cần **transaction mới** và đọc lại dữ liệu/phiên bản để tính lại; không chỉ gọi `flush()` lần thứ hai trên cùng trạng thái lỗi.
-3. Một bulk update hoặc native SQL đi ngoài cơ chế version của ORM có thể khiến bảo đảm kiểm soát đồng thời bị phá vỡ nếu không tự kiểm tra/tăng version phù hợp.
+1. Do not catch a conflict exception at `flush()` and try to keep committing as if the transaction were normal. In JPA, a persistence error can mark the transaction rollback-only, leaving the persistence context unfit to continue.
+2. On retry, start a **new transaction** and re-read the data/version to recompute; do not simply call `flush()` a second time on the same failed state.
+3. Bulk updates or native SQL bypassing the ORM’s versioning mechanism can break concurrency control guarantees unless versions are explicitly checked and incremented.
 
-Flush giúp **đưa xung đột ra ánh sáng sớm hơn**, chứ không giải quyết toàn bộ chiến lược retry, idempotency hoặc bảo đảm commit.
+Flush helps **bring conflicts to light earlier**, rather than solving the full retry strategy, idempotency, or commit guarantees.
 
-## 10. Flush, commit, rollback và dữ liệu nhìn thấy được
+## 10. Flush, Commit, Rollback, and Data Visibility
 
-Giả sử transaction A vừa gọi ORM flush để cập nhật trạng thái một đơn hàng nhưng chưa commit. Transaction B dùng kết nối khác đọc đơn hàng.
+Suppose Transaction A just called ORM flush to update an order status without committing yet. Transaction B reads the order on a separate connection.
 
 ```mermaid
 sequenceDiagram
     participant A as Transaction A
     participant DB as Database
     participant B as Transaction B
-    A->>DB: UPDATE do ORM flush tạo ra
-    DB-->>A: SQL hoàn thành
+    A->>DB: UPDATE generated by ORM flush
+    DB-->>A: SQL completed
     B->>DB: SELECT order.status
-    DB-->>B: Trạng thái nhìn thấy theo isolation
-    Note over A,DB: A vẫn chưa commit
+    DB-->>B: Visible status per isolation
+    Note over A,DB: A has not committed yet
     A->>DB: ROLLBACK
-    DB-->>A: Hủy cập nhật của A
-    B->>DB: SELECT order.status lần nữa
-    DB-->>B: Kết quả phụ thuộc isolation và snapshot
+    DB-->>A: Discard A's updates
+    B->>DB: SELECT order.status again
+    DB-->>B: Result depends on isolation and snapshot
 ```
 
-Trong các mức cô lập thông dụng như `READ COMMITTED`, transaction B thường không thấy cập nhật **chưa commit** của A. Một số mức cô lập thấp hoặc cơ chế đặc biệt có quy tắc khác. Ngoài ra, ngay cả sau khi A commit, B có thể tiếp tục thấy snapshot cũ trong một transaction có snapshot ổn định; tính hiển thị cũng phụ thuộc isolation, chứ không chỉ sự kiện flush/commit.
+Under common isolation levels such as `READ COMMITTED`, Transaction B normally does not see **uncommitted** updates from A. Lower isolation levels or special mechanisms have different rules. Moreover, even after A commits, B may continue seeing an old snapshot inside a transaction with a stable snapshot; visibility depends on isolation as well, not just flush/commit events.
 
-| Thao tác của A | Tác động trong transaction A | Ý nghĩa với transaction B |
+| Action by A | Effect inside Transaction A | Meaning for Transaction B |
 | --- | --- | --- |
-| Sửa managed entity, chưa flush | Thay đổi có thể chỉ nằm trong persistence context | B không thấy object Java của A |
-| `entityManager.flush()` | DB thực thi SQL chưa commit | B không được suy dữ liệu đã commit; còn tùy isolation |
-| `connection.commit()` hoặc transaction manager commit thành công | Transaction A đã kết thúc thành công | B có thể đọc kết quả theo snapshot/isolation của B |
-| `rollback()` sau flush | Những thay đổi thuộc transaction A bị hủy | B không nhận kết quả đã bị rollback như dữ liệu commit |
+| Mutate managed entity, no flush | Changes may exist only in persistence context | B cannot see A’s Java objects |
+| `entityManager.flush()` | DB executes uncommitted SQL | B must not assume committed data; also depends on isolation |
+| `connection.commit()` or transaction manager commits successfully | Transaction A finished successfully | B can read the result per B’s snapshot/isolation |
+| `rollback()` after flush | Changes belonging to Transaction A are discarded | B never receives rolled-back results as committed data |
 
-Một câu SQL đã chạy và trả thành công **khác** với một transaction đã thành công. Trong JDBC, `PreparedStatement.executeUpdate()` gửi thao tác đến database; trong ORM, `flush()` có thể phát sinh thao tác đó. Cả hai vẫn cần transaction được commit nếu muốn các thay đổi tồn tại như kết quả nghiệp vụ.
+An executed SQL statement returning success **differs** from a succeeded transaction. In JDBC, `PreparedStatement.executeUpdate()` sends the operation to the database; in ORM, `flush()` can emit that operation. Both still require the transaction to commit if the changes are to endure as business outcomes.
 
-## 11. Đừng dùng flush để thay ranh giới giao dịch
+## 11. Do Not Use Flush as a Substitute for Transaction Boundaries
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 @Transactional
@@ -319,125 +319,125 @@ public void confirmAndNotify(OrderEntity order) {
     order.setStatus(OrderStatus.CONFIRMED);
     entityManager.flush();
 
-    // Sai lầm: nghĩ rằng dữ liệu đã commit và gửi thông báo.
+    // Mistake: assuming data is committed and sending notification.
     emailClient.sendConfirmation(order.getId());
 
-    // Nếu transaction sau đó rollback, email đã gửi không được thu hồi.
+    // If the transaction later rolls back, the sent email cannot be recalled.
 }
 ```
 
-Ngay cả khi `flush()` thực thi thành công, email nằm ngoài hệ quản trị DB không nằm trong transaction của DB. Nếu commit thất bại, người nhận có thể đã được thông báo về một đơn chưa được xác nhận.
+Even if `flush()` succeeds, email lives outside the DB engine and is not part of the DB transaction. If commit fails, the recipient may have already been notified of an unconfirmed order.
 
-Một hướng thiết kế đáng tin cậy hơn là **transactional outbox**:
+A more reliable design is the **transactional outbox**:
 
-1. Trong cùng một transaction, thay đổi trạng thái đơn hàng và tạo bản ghi `outbox_event` mô tả thông báo cần phát.
-2. Commit transaction. Nếu rollback, cả trạng thái đơn và sự kiện outbox cùng bị hủy.
-3. Một worker riêng đọc sự kiện đã commit và gửi email/message; nó ghi nhận đã xử lý theo cơ chế phù hợp.
-4. Bên nhận hoặc bên gửi phải xử lý phát trùng có kiểm soát, vì gửi thành công rồi mất phản hồi có thể khiến sự kiện được thử lại.
+1. Within the same transaction, update the order status and insert an `outbox_event` record describing the notification to emit.
+2. Commit the transaction. If it rolls back, both the order state and the outbox event are discarded together.
+3. A separate worker reads committed events and sends emails/messages, recording processing state appropriately.
+4. Either sender or receiver must handle controlled duplicate delivery, because sending successfully and losing the acknowledgement can cause retries.
 
-Hướng này không khiến email và DB trở thành một giao dịch nguyên tử toàn cầu, nhưng loại bỏ khoảng hở “DB rollback mà sự kiện vẫn bị phát do gọi trước commit” bằng cách điều phối một cách có thể phục hồi.
+This approach does not turn email and the DB into a globally atomic transaction, but it eliminates the gap "DB rolls back while the event still fired because it ran before commit" by coordinating recoverably.
 
-## 12. Hiệu năng: flush quá sớm hoặc quá thường xuyên
+## 12. Performance: Flushing Too Early or Too Often
 
-Flush có chi phí: chuyển dữ liệu giữa các tầng, phát sinh SQL, round-trip mạng, khóa hàng, log I/O hoặc thao tác đồng bộ với thiết bị. Vì vậy cần đặt nó ở nơi có ý nghĩa.
+Flushing carries a cost: moving data across layers, generating SQL, network round-trips, row locks, log I/O, or device synchronization. Thus it should be placed where meaningful.
 
-### Với Java I/O
+### For Java I/O
 
-- Tận dụng kích thước bộ đệm phù hợp và để stream flush/close ở ranh giới hợp lý.
-- Nếu ghi dữ liệu cần bảo đảm sau crash, dùng cơ chế đồng bộ tương ứng thay vì gọi `BufferedWriter.flush()` nhiều lần.
-- `FileChannel.force(true)` sau từng dòng có thể rất đắt; cân nhắc nhóm ghi và yêu cầu độ bền, đồng thời hiểu mất mát tối đa có thể chấp nhận.
+- Leverage appropriate buffer sizes and let streams flush/close at sensible boundaries.
+- If writing data needing crash survival, use the appropriate sync mechanism rather than calling `BufferedWriter.flush()` repeatedly.
+- Calling `FileChannel.force(true)` after every line can be very expensive; weigh batching writes against durability requirements and understand the maximum acceptable loss.
 
-### Với JPA/Hibernate
+### For JPA/Hibernate
 
-- Gọi `flush()` sau từng `persist()` có thể làm giảm khả năng gom/batch SQL của provider, tăng số round-trip và thời gian transaction.
-- Với các lô lớn, có thể flush và `clear()` theo lô để giới hạn số entity được quản lý trong bộ nhớ; tuy nhiên **flush/clear không commit**. Nếu toàn bộ lô vẫn dùng một transaction, khóa/log và khả năng rollback toàn lô vẫn có thể rất lớn.
-- Muốn chia thành nhiều transaction nhỏ phải thiết kế checkpoint, bất biến nghiệp vụ, idempotency và xử lý khi chỉ một số lô đã commit.
-- Đừng dùng `flush()` chỉ để lấy ID nếu chiến lược sinh ID đã cấp ID theo cách khác; một số chiến lược `IDENTITY` lại cần insert sớm. Kiểm tra hành vi provider/driver cụ thể.
-- Các lần flush có thể làm lộ khóa ghi sớm hơn trong một transaction dài. Nếu giữ transaction mở để gọi HTTP hay tính toán lâu, xung đột có thể tăng lên.
+- Calling `flush()` after every `persist()` can defeat the provider’s SQL batching, increasing round-trips and transaction duration.
+- For large batches, flush and `clear()` in chunks to bound managed entities in memory; however, **flush/clear does not commit**. If the entire batch stays in a single transaction, locks/logs and total-batch rollback exposure can still be huge.
+- Splitting into multiple smaller transactions requires designing checkpoints, business invariants, idempotency, and handling partial batch commits.
+- Do not call `flush()` solely to obtain an ID if the ID generation strategy allocates IDs differently; some `IDENTITY` strategies require early inserts anyway. Check specific provider/driver behavior.
+- Flushes can expose write locks earlier in a long transaction. Keeping transactions open during HTTP calls or lengthy computations can increase contention.
 
-Tối ưu đúng tầng: một câu SQL chậm cần tối ưu truy vấn/chỉ mục; một transaction dài cần xem lại ranh giới; writeback disk chậm cần xem I/O và cấu hình durability. Gọi thêm `flush()` thường không sửa được vấn đề của tầng khác.
+Optimize at the right layer: a slow SQL query needs query/index tuning; a long transaction needs boundary review; slow disk writeback needs I/O and durability tuning. Adding more `flush()` calls rarely fixes problems in another layer.
 
-## 13. Cách kiểm chứng từng lời khẳng định
+## 13. How to Verify Every Claim
 
-### Thử nghiệm 1: Java buffer đã flush nhưng chưa chứng minh độ bền
+### Experiment 1: Java Buffer Flushed Does Not Prove Durability
 
-1. Ghi dữ liệu vào `BufferedOutputStream`, gọi `flush()`.
-2. Đọc lại dữ liệu bằng một handle khác và xác nhận byte đã có thể nhìn thấy.
-3. Giải thích vì sao phép đọc này chỉ chứng minh **khả năng quan sát hiện tại**, không phải khả năng khôi phục sau mất điện.
-4. So sánh với phiên bản dùng `FileChannel.force(true)` và ghi rõ các giới hạn theo nền tảng.
+1. Write data to a `BufferedOutputStream` and call `flush()`.
+2. Read the data back using another handle and confirm the bytes are visible.
+3. Explain why this read only proves **current observability**, not recovery after power loss.
+4. Compare with a version using `FileChannel.force(true)` and document platform-specific limits.
 
-Không cố ý làm mất điện hoặc phá dữ liệu thực trong thử nghiệm. Những cam kết crash durability cần được đánh giá bằng tài liệu hệ điều hành, filesystem, storage và quy trình thử nghiệm phù hợp.
+Do not intentionally cut power or corrupt real data during tests. Crash durability guarantees must be assessed using OS, filesystem, and storage documentation along with proper test procedures.
 
-### Thử nghiệm 2: ORM flush nhưng rollback
+### Experiment 2: ORM Flush Followed by Rollback
 
-1. Bắt đầu transaction thật trong ứng dụng test.
-2. `persist()` một entity, gọi `flush()`, xác minh không có lỗi SQL ngay lúc đó.
-3. Phát sinh ngoại lệ runtime để transaction rollback.
-4. Mở **transaction/kết nối mới** và xác nhận entity đó không tồn tại như dữ liệu đã commit.
+1. Start a real transaction in a test application.
+2. `persist()` an entity, call `flush()`, and verify no SQL errors occur at that time.
+3. Throw a runtime exception so the transaction rolls back.
+4. Open a **new transaction/connection** and confirm the entity does not exist as committed data.
 
-### Thử nghiệm 3: Lỗi ràng buộc ở flush hoặc commit
+### Experiment 3: Constraint Failure at Flush or Commit
 
-1. Tạo một tình huống vi phạm ràng buộc có thể được kiểm tra ngay khi SQL chạy, ví dụ `UNIQUE`.
-2. Quan sát trường hợp ORM phát sinh lỗi khi `flush()`.
-3. Nếu database hỗ trợ deferred constraint, thiết lập đúng trường hợp có thể trì hoãn kiểm tra đến commit rồi so sánh.
-4. Kiểm tra transaction được rollback và không có dữ liệu một phần.
+1. Create a constraint violation detectable immediately when SQL runs, such as `UNIQUE`.
+2. Observe the ORM raising an error during `flush()`.
+3. If the database supports deferred constraints, configure a case that defers checking until commit and compare.
+4. Verify the transaction rolls back with no partial data.
 
-### Thử nghiệm 4: Hiển thị dữ liệu giữa hai transaction
+### Experiment 4: Data Visibility Between Two Transactions
 
-1. Trong transaction A, thay đổi entity và `flush()` nhưng giữ transaction mở.
-2. Trong transaction B độc lập, đọc bản ghi và ghi nhận kết quả theo isolation level đang dùng.
-3. Cho A commit rồi đọc lại trong một transaction mới; lặp lại với A rollback.
-4. Giải thích sự khác biệt giữa **ORM flush**, **commit**, **snapshot** và **độ bền sau crash**.
+1. In Transaction A, modify an entity and call `flush()`, keeping the transaction open.
+2. In an independent Transaction B, read the record and note the result under the active isolation level.
+3. Let A commit and read again in a new transaction; repeat with A rolling back.
+4. Explain the difference between **ORM flush**, **commit**, **snapshot**, and **crash durability**.
 
-Trong Spring, lưu ý test mặc định `@Transactional` có thể rollback sau test, làm nhầm kết quả kiểm chứng commit. Cần chủ động thiết kế ranh giới transaction và kết nối độc lập cho mỗi phép đo.
+In Spring, note that `@Transactional` tests roll back by default after the test, which can mislead commit verification. Intentionally design transaction boundaries and independent connections for each measurement.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| `BufferedWriter.flush()` nghĩa là đã ghi bền vững xuống đĩa | Nó chủ yếu đẩy bộ đệm Java xuống tầng I/O phía dưới | Hiểu page cache và dùng cơ chế sync/force khi yêu cầu |
-| `close()` bảo đảm chống mất điện | Close thường giải phóng tài nguyên, không đồng nghĩa fsync | Thiết kế riêng mức durability và crash recovery |
-| `FileChannel.force(true)` làm ghi đè cả tệp trở nên nguyên tử | Force và atomic replacement là hai thuộc tính khác nhau | Dùng temp file, atomic move phù hợp và xử lý độ bền metadata |
-| ORM `flush()` đồng nghĩa commit | SQL đã gửi vẫn thuộc transaction chưa hoàn tất | Đặt ranh giới commit/rollback đúng nơi |
-| `saveAndFlush()` cho phép gửi email ngay như thể đã commit | Transaction có thể rollback sau khi phương thức trả về | Ghi outbox cùng transaction và phát sau commit |
-| Không thấy lỗi ở flush nghĩa là commit chắc chắn thành công | Lỗi ràng buộc deferred, I/O hay transaction vẫn có thể xuất hiện về sau | Xử lý lỗi commit và trạng thái kết quả chưa rõ |
-| Gọi flush để giải phóng entity khỏi persistence context | Flush không detach hoặc clear entity | Dùng `clear()` có chủ đích sau khi flush và xét transaction |
-| Flush sau từng insert trong một batch lớn | Có thể phá lợi ích batching và tăng round-trip | Flush theo lô phù hợp, theo dõi bộ nhớ và thời gian transaction |
-| Tăng isolation để làm `flush()` bền vững hơn | Isolation xử lý hiện tượng đồng thời, không tự đặt chính sách đồng bộ log | Cấu hình durability/commit của engine, đồng thời chọn isolation riêng |
-| Retry thao tác sau lỗi mạng lúc commit mà không đối soát | Commit có thể đã thành công và gây xử lý trùng | Dùng idempotency key và tra cứu trạng thái trước retry |
+| `BufferedWriter.flush()` means durably written to disk | It mainly pushes the Java buffer to the underlying I/O layer | Understand page cache and use sync/force mechanisms when required |
+| `close()` guarantees power-loss safety | Close mainly releases resources, not equivalent to `fsync` | Design durability and crash recovery explicitly |
+| `FileChannel.force(true)` makes overwriting a whole file atomic | Force and atomic replacement are two different properties | Use temp files, appropriate atomic moves, and directory metadata durability |
+| ORM `flush()` equals commit | Sent SQL still belongs to an unfinished transaction | Place commit/rollback boundaries in the right spot |
+| `saveAndFlush()` lets you send emails immediately as if committed | The transaction can still roll back after the method returns | Record an outbox entry in the same transaction and dispatch after commit |
+| No error at flush means commit will definitely succeed | Deferred constraint, I/O, or transaction errors can still occur later | Handle commit errors and ambiguous outcome states |
+| Calling flush to evict entities from the persistence context | Flush does not detach or clear entities | Use `clear()` deliberately after flush while considering transaction scope |
+| Flushing after every insert in a large batch | Can defeat batching benefits and increase round-trips | Flush in suitable batches; monitor memory and transaction duration |
+| Raising isolation to make `flush()` more durable | Isolation addresses concurrency phenomena, not log sync policy | Configure engine durability/commit settings, and choose isolation separately |
+| Retrying after a network error during commit without reconciling | Commit may have succeeded and cause duplicate processing | Use idempotency keys and check state before retrying |
 
-## 15. Bài tập tổng hợp: “Đã flush thì an toàn chưa?”
+## 15. Synthesis Exercise: “If Flushed, Is It Safe?”
 
-Một dịch vụ Java xử lý đặt hàng theo trình tự:
+A Java service processes an order in the following sequence:
 
 ```text
-1. @Transactional bắt đầu
+1. @Transactional begins
 2. entityManager.persist(order)
 3. entityManager.flush()
-4. Ghi "ORDER_CREATED" vào BufferedWriter rồi writer.flush()
-5. Gọi dịch vụ thanh toán bên ngoài
-6. COMMIT transaction DB
-7. Trả HTTP 200
+4. Write "ORDER_CREATED" to BufferedWriter then writer.flush()
+5. Call external payment service
+6. COMMIT DB transaction
+7. Return HTTP 200
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Ở bước 3, liệu `order` đã commit chưa?
-2. Ở bước 4, có thể khẳng định dòng log đã sống sót sau mất điện không?
-3. Nếu thanh toán thành công ở bước 5 nhưng DB rollback ở bước 6, hai lệnh flush trước đó có cứu được tính nhất quán không?
-4. Nếu mất kết nối lúc bước 6 đang commit, vì sao không nên tự động thực hiện lại toàn bộ bước 1–6?
-5. Bạn sẽ thiết kế lại quy trình để mỗi thay đổi có thể khôi phục và đối soát như thế nào?
+1. At step 3, has `order` committed?
+2. At step 4, can we assert the log line survives power loss?
+3. If payment succeeds at step 5 but the DB rolls back at step 6, do the two earlier flushes preserve consistency?
+4. If the connection drops while step 6 is committing, why shouldn't steps 1–6 be re-run automatically?
+5. How would you redesign the workflow so each change is recoverable and reconcilable?
 
-**Gợi ý lời giải:** `entityManager.flush()` đồng bộ SQL trong transaction đang mở, không commit. `writer.flush()` chỉ đẩy bộ đệm Java, không là bảo đảm fsync. Thanh toán thuộc hệ thống ngoài DB, nên rollback DB không thể thu hồi khoản đã thu; cần điều phối trạng thái `PENDING`/`PAID` và bù/đối soát, thường kết hợp outbox. Lỗi kết nối tại commit có thể khiến kết quả chưa rõ, nên cần mã yêu cầu duy nhất, truy vấn trạng thái và idempotency. Với log nghiệp vụ cần độ tin cậy cao, nên cân nhắc lưu sự kiện trong chính database transaction và phát từ outbox sau commit.
+**Suggested solution:** `entityManager.flush()` synchronizes SQL inside the open transaction; it does not commit. `writer.flush()` only pushes the Java buffer and is not an `fsync` guarantee. Payment belongs to an external system outside the DB, so a DB rollback cannot revert a captured charge; coordinate `PENDING`/`PAID` states and compensation/reconciliation, often combined with an outbox. A connection error at commit can produce an ambiguous outcome, requiring a unique request key, state lookup, and idempotency. For critical business logs, consider storing events inside the DB transaction itself and dispatching from an outbox after commit.
 
-## 16. Ghi nhớ khi thiết kế persistence cho Java
+## 16. Takeaways for Designing Java Persistence
 
-- **Flush của Java I/O:** đẩy nội dung đang đệm xuống tầng stream phía dưới; không mặc định là đồng bộ với thiết bị.
-- **Force/sync của hệ lưu trữ:** yêu cầu đồng bộ dữ liệu/metadata theo cơ chế của nền tảng; còn phụ thuộc filesystem và phần cứng, cũng không tự biến một nhóm thao tác thành giao dịch nguyên tử.
-- **Flush của ORM:** chuyển những thay đổi trong persistence context thành SQL trong **transaction hiện tại**; không phải commit, không phải gọi `fsync` cho từng entity.
-- **Commit của database:** là ranh giới chấp nhận giao dịch; bảo đảm durability cụ thể dựa trên cấu hình log, storage và replication.
-- **Rollback sau flush vẫn hợp lệ:** dữ liệu đã được DB xử lý trong transaction có thể bị hủy nếu transaction chưa commit.
-- **Lỗi có thể tới muộn:** một số ràng buộc, optimistic locking hoặc lỗi commit xuất hiện ở flush/commit tùy provider và engine; trạng thái commit không rõ phải được đối soát.
-- **Thiết kế theo bất biến nghiệp vụ:** lưu dữ liệu và outbox trong một transaction khi cần, phát tác vụ ngoài database sau commit, dùng idempotency để xử lý lại an toàn.
+- **Java I/O flush:** pushes buffered content to the underlying stream layer; not by default a device sync.
+- **Storage force/sync:** requests syncing data/metadata per platform mechanisms; still depends on filesystem and hardware, and does not turn a group of operations into an atomic transaction.
+- **ORM flush:** translates persistence context changes into SQL inside the **current transaction**; neither commit nor per-entity `fsync`.
+- **Database commit:** the transaction acceptance boundary; specific durability guarantees rest on log, storage, and replication settings.
+- **Rollback after flush remains valid:** data already processed by the DB inside a transaction can be discarded if the transaction has not committed.
+- **Errors can arrive late:** some constraints, optimistic locking checks, or commit failures appear at flush/commit depending on provider and engine; uncertain commit states must be reconciled.
+- **Design around business invariants:** store data and outbox together in one transaction when needed, dispatch external side effects after commit, and use idempotency for safe retries.
 
-Khi gặp một phương thức tên `flush`, hãy luôn xác định **tầng dữ liệu đang đệm**, **đích của thao tác đồng bộ** và **bảo đảm sau khi phương thức trả về**. Ba câu hỏi đó ngăn việc nhầm “đã đẩy dữ liệu đi” với “đã commit và bền vững”, giúp ứng dụng Java xử lý lỗi lưu trữ và giao dịch một cách chính xác hơn.
+Whenever you encounter a method named `flush`, always identify **the layer buffering the data**, **the destination of the sync operation**, and **what is guaranteed after the method returns**. Answering those three questions prevents confusing "pushed data along" with "committed and durable," helping Java applications handle storage and transaction errors accurately.

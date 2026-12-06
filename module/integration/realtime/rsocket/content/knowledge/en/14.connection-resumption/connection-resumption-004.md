@@ -1,25 +1,25 @@
-# Vị trí frame, bộ đệm lưu lại và cơ chế tiếp tục phiên
+# Frame positions, replay buffers, and session resumption
 
-RSocket có thể duy trì một phiên giao tiếp khi kết nối TCP hoặc WebSocket bị gián đoạn tạm thời. Cơ chế **connection resumption** cho phép hai peer thiết lập lại transport rồi tiếp tục trao đổi các frame còn thiếu của phiên cũ. Để làm được điều đó, mỗi phía cần theo dõi vị trí dữ liệu đã gửi/đã nhận, giữ lại các frame chưa được peer xác nhận trong **replay buffer**, và nhận diện phiên bằng một **resume token**.
+RSocket can maintain a communication session when a TCP or WebSocket connection is temporarily interrupted. The **connection resumption** mechanism allows two peers to re-establish a transport and continue exchanging missing frames from the old session. To make this possible, each side must track sent/received data positions, hold frames not yet acknowledged by the peer in a **replay buffer**, and identify the session with a **resume token**.
 
-Resumption giúp phục hồi các tương tác RSocket đang hoạt động mà không phải tạo lại toàn bộ session ở tầng ứng dụng. Đây là khả năng tùy chọn của giao thức; nó chỉ thành công khi hai peer còn giữ trạng thái phiên, token hợp lệ và replay buffer vẫn chứa đủ dữ liệu cần gửi lại.
+Resumption enables recovery of active RSocket interactions without having to recreate the entire session at the application layer. This is an optional protocol capability; it succeeds only when both peers still retain the session state, the token is valid, and the replay buffer still holds enough data for retransmission.
 
-## 1. Vì sao cần vị trí frame?
+## 1. Why are frame positions needed?
 
-Một kết nối RSocket có thể mang nhiều stream đồng thời. Frame của các stream được ghép xen kẽ trên cùng transport. Khi kết nối bị đứt, một phía có thể đã nhận một số frame trong khi phía còn lại chưa biết chính xác frame cuối cùng đã đến nơi.
+An RSocket connection can carry multiple concurrent streams. Frames from different streams are interleaved over the same transport. When the connection breaks, one side may have already received several frames while the other side does not know exactly which frame arrived last.
 
-RSocket dùng **position** để xác định tiến độ của luồng byte trên kết nối. Position là offset tích lũy tính theo byte của dữ liệu frame được truyền, không phải số thứ tự request và cũng không phải stream ID.
+RSocket uses a **position** to determine the progress of the byte stream on a connection. A position is a cumulative offset measured in bytes of transmitted frame data—not a request sequence number and not a stream ID.
 
-| Khái niệm | Ý nghĩa | Phạm vi |
+| Concept | Meaning | Scope |
 |---|---|---|
-| Stream ID | Xác định một tương tác request-response, request-stream, channel hoặc fire-and-forget. | Một stream trên kết nối |
-| Frame position | Cho biết vị trí byte đã gửi/đã nhận trong luồng frame của một hướng truyền. | Toàn bộ luồng dữ liệu của một hướng trên kết nối |
-| Resume token | Nhận diện phiên có thể tiếp tục sau khi transport cũ bị mất. | Phiên RSocket |
+| Stream ID | Identifies a request-response, request-stream, channel, or fire-and-forget interaction. | One stream on a connection |
+| Frame position | Indicates the byte position sent/received in the frame stream for one transmission direction. | The entire data stream in one direction on the connection |
+| Resume token | Identifies the session that can be continued after the old transport is lost. | An RSocket session |
 
-Ví dụ, trên cùng một kết nối có thể lần lượt xuất hiện frame của stream `1`, `3`, rồi lại stream `1`. Position vẫn tăng theo tổng byte của tất cả frame đã truyền, không bắt đầu lại khi đổi stream:
+For example, frames for stream `1`, `3`, and then stream `1` again may appear sequentially on the same connection. The position keeps increasing by the total bytes of all transmitted frames, without resetting when switching streams:
 
 ```text
-Luồng byte Client -> Server
+Client -> Server byte stream
 
 position 0       120              260              410
        |----------|----------------|----------------|
@@ -28,11 +28,11 @@ position 0       120              260              410
        |----------|----------------|----------------|
 ```
 
-Position giúp peer xác định phần dữ liệu nào đã được nhận và phần nào cần phát lại. Stream ID vẫn được dùng để định tuyến frame đến đúng tương tác sau khi khôi phục.
+Positions help the peer determine which data has already been received and which part needs to be replayed. Stream IDs are still used to route frames to the right interaction after recovery.
 
-## 2. Position được theo dõi độc lập theo từng hướng
+## 2. Positions are tracked independently per direction
 
-Hai chiều truyền dữ liệu có hai tiến độ riêng. Client theo dõi số byte đã gửi cho server và số byte đã nhận từ server; server cũng theo dõi tương ứng cho chiều ngược lại.
+The two transmission directions maintain two separate progress counters. The client tracks bytes sent to the server and bytes received from the server; the server tracks the corresponding counters for the opposite direction.
 
 ```text
 Client                                      Server
@@ -43,15 +43,15 @@ Client                                      Server
   |                                           |
 ```
 
-Một position là điểm cuối của phần dữ liệu liên tục trong luồng frame, được tính theo byte. Khi phân tích log, không được cộng position của hai hướng với nhau. Ví dụ, client đã nhận 8.000 byte từ server không có nghĩa server đã nhận 8.000 byte từ client.
+A position is the endpoint of contiguous data in the frame stream, measured in bytes. When analyzing logs, never add the positions of both directions together. For instance, the client having received 8,000 bytes from the server does not mean the server has received 8,000 bytes from the client.
 
-Position cũng không phải một bộ đếm frame đơn giản. Hai frame có kích thước khác nhau làm position tăng những lượng khác nhau. Khi cần replay, peer phải dùng đúng ranh giới frame và offset đã ghi nhận trong phiên; không thể lấy một stream ID hoặc số lượng frame để thay thế position.
+A position is also not a simple frame counter. Two frames of different sizes advance the position by different amounts. When replay is needed, the peer must use the exact frame boundaries and offsets recorded for the session; a stream ID or frame count cannot substitute for a position.
 
-## 3. KEEPALIVE xác nhận tiến độ nhận
+## 3. KEEPALIVE acknowledges receive progress
 
-Frame `KEEPALIVE` vừa giúp phát hiện kết nối không còn hoạt động, vừa có thể mang **last received position** để thông báo cho peer biết dữ liệu đã nhận đến đâu. Thông tin này đóng vai trò acknowledgement cho replay buffer.
+A `KEEPALIVE` frame both detects unresponsive connections and can carry the **last received position** to inform the peer how far data has been received. This information acts as an acknowledgement for the replay buffer.
 
-Khi nhận được xác nhận rằng peer đã nhận dữ liệu đến một position, bên gửi có thể giải phóng những frame cũ hơn hoặc bằng vị trí đã được xác nhận khỏi replay buffer. Các frame mới hơn vẫn cần được giữ lại cho đến khi có xác nhận tiếp theo.
+Upon receiving confirmation that the peer has received data up to a given position, the sender can release frames older than or equal to that acknowledged position from its replay buffer. Newer frames must still be retained until the next acknowledgement arrives.
 
 ```text
 Client                                      Server
@@ -60,169 +60,169 @@ Client                                      Server
   |                                           |
   |<--- KEEPALIVE, last received = 500 -------|
   |                                           |
-  | giải phóng các frame đã được xác nhận     |
-  | khỏi replay buffer chiều Client -> Server|
+  | release acknowledged frames               |
+  | from Client -> Server replay buffer       |
 ```
 
-Việc xác nhận position là theo hướng dữ liệu đã được nhận. `KEEPALIVE` có thể yêu cầu peer phản hồi bằng cờ respond; keepalive và acknowledgement không làm thay đổi stream ID của các tương tác nghiệp vụ.
+Position acknowledgement applies to the direction in which data was received. `KEEPALIVE` can request a peer response via the respond flag; keepalives and acknowledgements do not alter the stream IDs of business interactions.
 
-Nếu một peer không nhận được keepalive trong thời gian cấu hình, nó có thể xem kết nối đã mất và bắt đầu quy trình reconnect/resume. Thời gian keepalive cần được chọn phù hợp với độ trễ mạng và chính sách phát hiện lỗi; quá ngắn có thể tạo reconnect giả khi mạng chỉ chậm tạm thời.
+If a peer does not receive a keepalive within the configured time, it can treat the connection as lost and initiate the reconnect/resume flow. The keepalive interval should be tuned to network latency and failure-detection policy; setting it too short can trigger false reconnects during brief network slowdowns.
 
-## 4. Replay buffer lưu những gì?
+## 4. What does the replay buffer store?
 
-Mỗi peer cần giữ lại các frame đã gửi nhưng chưa được xác nhận là peer đã nhận. Những frame này được lưu trong **replay buffer** cùng position của chúng để có thể phát lại theo đúng thứ tự sau khi kết nối được khôi phục.
+Each peer must retain frames it has sent that the peer has not yet acknowledged receiving. These frames are stored in the **replay buffer** along with their positions so they can be replayed in exact order once connectivity is restored.
 
-Replay buffer thường cần lưu:
+The replay buffer typically needs to store:
 
-- Byte/frame đã serialize để gửi ra transport.
-- Position bắt đầu/kết thúc của phần dữ liệu tương ứng.
-- Thứ tự gửi để có thể replay chính xác.
-- Thông tin cần thiết để biết phần nào đã được peer xác nhận và có thể loại bỏ.
+- Serialized bytes/frames ready to send over the transport.
+- Start/end positions of the corresponding data segment.
+- Transmission order for accurate replay.
+- Metadata needed to determine which segments have been acknowledged by the peer and can be evicted.
 
-Ví dụ:
+Example:
 
 ```text
-Replay buffer phía Client (gửi sang Server)
+Client-side replay buffer (outbound to Server)
 
 +-------------------+-------------------+-------------------+
 | Frame A           | Frame B           | Frame C           |
 | position 100-220  | position 220-360  | position 360-500  |
 +-------------------+-------------------+-------------------+
-       đã ACK             đã ACK          chưa ACK
-       có thể bỏ          có thể bỏ       phải giữ lại
+      ACKed              ACKed             unACKed
+   discardable        discardable        must retain
 ```
 
-Khi peer xác nhận đã nhận đến position `360`, client có thể bỏ Frame A và B. Frame C vẫn nằm trong buffer cho đến khi được xác nhận hoặc phiên hết thời gian lưu giữ.
+Once the peer acknowledges receipt up to position `360`, the client can discard Frames A and B. Frame C remains in the buffer until it is acknowledged or the session retention period expires.
 
-Replay buffer có giới hạn dung lượng và thời gian giữ. Nó không phải kho lưu trữ vô hạn. Nếu ứng dụng phát dữ liệu nhanh hơn tốc độ peer xác nhận trong thời gian dài, buffer có thể đầy. Khi không còn đủ frame để phát lại từ position mà peer yêu cầu, phiên không thể resume an toàn và phải bị từ chối.
+The replay buffer has capacity and retention-time limits. It is not an infinite archive. If the application emits data faster than the peer acknowledges it for an extended period, the buffer can fill up. When not enough frames remain to replay from the position requested by the peer, the session cannot resume safely and must be rejected.
 
-## 5. Resume token nhận diện phiên
+## 5. Resume token identifies the session
 
-Khi muốn hỗ trợ resumption, bên khởi tạo kết nối đưa một **resume token** vào frame `SETUP`. Token là dữ liệu opaque đối với ứng dụng; peer dùng nó để tìm phiên đã lưu và các trạng thái cần thiết như replay buffer, position, stream đang hoạt động.
+To support resumption, the connection initiator includes a **resume token** in the `SETUP` frame. The token is opaque data to the application; the peer uses it to look up the saved session and required state such as the replay buffer, positions, and active streams.
 
-Token không phải mật khẩu người dùng, stream ID hoặc mã request nghiệp vụ. Nó là định danh phiên có thể tiếp tục. Vì ai có token hợp lệ có thể yêu cầu tiếp tục phiên tương ứng, ứng dụng nên xem token như một capability nhạy cảm:
+The token is not a user password, stream ID, or business request code. It is a resumable session identifier. Because anyone possessing a valid token can request to continue the corresponding session, the application should treat the token as a sensitive capability:
 
-- Dùng token đủ khó đoán nếu ứng dụng tự tạo token.
-- Không ghi token đầy đủ vào log, trace hoặc metric.
-- Bảo vệ kết nối bằng TLS khi truyền qua mạng không tin cậy.
-- Giới hạn thời gian lưu session và xóa trạng thái khi hết hạn.
-- Không tái sử dụng token cho một phiên mới không liên quan.
+- Use a suitably unpredictable token if the application generates tokens itself.
+- Do not write full tokens to logs, traces, or metrics.
+- Protect the connection with TLS when transmitting over untrusted networks.
+- Bound session retention time and delete state upon expiration.
+- Never reuse a token for an unrelated new session.
 
-Peer nhận token trong `SETUP` phải có khả năng gắn token với đúng trạng thái phiên. Nếu server lưu session trong bộ nhớ của một node, reconnect vào node khác có thể không tìm thấy token. Khi triển khai nhiều node, cần sticky routing hoặc một cơ chế lưu/chia sẻ trạng thái resume phù hợp.
+A peer receiving a token in `SETUP` must be able to associate that token with the right session state. If the server keeps sessions in a single node's memory, reconnecting to another node may fail to find the token. In multi-node deployments, sticky routing or a suitable resume-state storage/sharing mechanism is required.
 
-## 6. Trình tự RESUME và RESUME_OK
+## 6. The RESUME and RESUME_OK sequence
 
-Khi transport cũ bị mất nhưng phiên vẫn còn hiệu lực, một peer mở transport mới và gửi frame `RESUME`. Frame này mang resume token cùng position cuối cùng mà peer đó đã nhận từ phía bên kia.
+When the old transport drops while the session is still valid, a peer opens a new transport and sends a `RESUME` frame. This frame carries the resume token along with the last position that peer received from the other side.
 
-Peer còn giữ session tra cứu token, kiểm tra khả năng replay và phản hồi `RESUME_OK` kèm position cuối cùng mà nó đã nhận từ phía khởi tạo resume. Sau khi handshake thành công, hai phía phát lại những frame còn thiếu dựa trên position đã trao đổi.
+The peer holding the session looks up the token, checks replay availability, and replies with `RESUME_OK` containing the last position it received from the resuming peer. After the handshake succeeds, both sides replay missing frames based on the exchanged positions.
 
 ```text
 Client                                      Server
   |                                           |
-  |       transport cũ bị gián đoạn           |
+  |        old transport interrupted          |
   X                                           X
   |                                           |
-  |========= thiết lập transport mới =========|
+  |========= establish new transport =========|
   |                                           |
-  | RESUME (streamId=0, token=T,               |
-  |        lastReceivedServerPosition=500) --->|
-  |                                           | kiểm tra token,
-  |                                           | session và buffer
-  |<--- RESUME_OK (streamId=0,                 |
+  | RESUME (streamId=0, token=T,              |
+  |        lastReceivedServerPosition=500) -->|
+  |                                           | validate token,
+  |                                           | session, and buffer
+  |<--- RESUME_OK (streamId=0,                |
   |        lastReceivedClientPosition=900) ---|
   |                                           |
-  | replay frame phía Client sau position 900 |
+  | replay Client frames after position 900   |
   |------------------------------------------>|
   |                                           |
-  |<---------- replay frame phía Server ------|
+  |<---------- replay Server frames ----------|
   |                                           |
-  |========== tiếp tục frame mới ==============|
+  |============ resume new frames ============|
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Client thông báo đã nhận dữ liệu từ server đến position `500`.
-2. Server thông báo đã nhận dữ liệu từ client đến position `900`.
-3. Client replay những frame phía client đã gửi nhưng server chưa xác nhận nhận đến.
-4. Server replay những frame phía server đã gửi nhưng client chưa xác nhận nhận đến.
-5. Khi phần replay hoàn tất, hai bên tiếp tục truyền frame mới trên transport vừa khôi phục.
+1. The client reports having received data from the server up to position `500`.
+2. The server reports having received data from the client up to position `900`.
+3. The client replays client-sent frames that the server has not yet acknowledged receiving.
+4. The server replays server-sent frames that the client has not yet acknowledged receiving.
+5. Once replay finishes, both sides resume sending new frames over the restored transport.
 
-`RESUME` và `RESUME_OK` là frame cấp kết nối, dùng `streamId = 0`. Chúng không mở stream nghiệp vụ mới. Các stream ID cũ và trạng thái tương tác được khôi phục cùng phiên.
+`RESUME` and `RESUME_OK` are connection-level frames using `streamId = 0`. They do not open new business streams. Existing stream IDs and interaction states are restored together with the session.
 
-## 7. Điều gì được khôi phục sau khi resume?
+## 7. What is restored after resume?
 
-Khi resumption thành công, RSocket tiếp tục phiên đã tồn tại. Điều này có nghĩa các stream đang hoạt động, vị trí truyền, frame còn chờ xác nhận và các thông tin điều khiển liên quan được duy trì theo trạng thái phiên.
+When resumption succeeds, RSocket continues the existing session. This means active streams, transmission positions, frames awaiting acknowledgement, and related control state are preserved per session state.
 
-Ví dụ, một request-stream đang phát dữ liệu có thể tiếp tục sau reconnect:
+For example, an active request-stream sending data can continue after reconnecting:
 
 ```text
-Trước khi mất kết nối:
+Before disconnect:
 Client -> Server  REQUEST_STREAM (streamId=1)
 Server -> Client  PAYLOAD (streamId=1, position=100)
 Server -> Client  PAYLOAD (streamId=1, position=200)
 
-Transport bị ngắt.
+Transport interrupted.
 
-Sau khi resume:
+After resume:
 Client <-> Server  RESUME / RESUME_OK
-Server -> Client  replay PAYLOAD còn thiếu của streamId=1
-Server -> Client  PAYLOAD mới của streamId=1
+Server -> Client  replay missing PAYLOAD for streamId=1
+Server -> Client  new PAYLOAD for streamId=1
 ```
 
-Ứng dụng không cần gửi lại `REQUEST_STREAM` chỉ để khôi phục cùng tương tác nếu phiên đã resume thành công. Việc phát lại frame là trách nhiệm của giao thức/runtime. Nếu resumption thất bại và ứng dụng phải tạo kết nối/phiên mới, lúc đó request nghiệp vụ có thể cần được gửi lại theo chính sách riêng.
+The application does not need to resend `REQUEST_STREAM` just to restore the same interaction if the session resumes successfully. Frame retransmission is the responsibility of the protocol/runtime. If resumption fails and the application must create a new connection/session, business requests may then need to be resent according to a separate policy.
 
-## 8. Vị trí frame và stream ID giải quyết hai bài toán khác nhau
+## 8. Frame positions and stream IDs solve two different problems
 
-Hai khái niệm này thường bị nhầm khi đọc log:
+These two concepts are often confused when reading logs:
 
-| Câu hỏi | Dùng thông tin nào? |
+| Question | Which information is used? |
 |---|---|
-| Frame thuộc request hoặc stream nào? | Stream ID |
-| Peer đã nhận dữ liệu đến đâu trong hướng truyền này? | Position |
-| Phiên cũ có thể tiếp tục trên transport mới không? | Resume token và trạng thái session |
-| Frame nào cần phát lại? | Position kết hợp replay buffer |
+| Which request or stream does a frame belong to? | Stream ID |
+| How far has the peer received data in this direction? | Position |
+| Can the old session continue over a new transport? | Resume token and session state |
+| Which frames need to be replayed? | Position combined with replay buffer |
 
-Một frame `PAYLOAD` của stream `1` có thể nằm ở position `12.000`, trong khi frame kế tiếp của stream `3` nằm ở position `12.500`. Khi reconnect, peer dùng position để tìm byte/frame cần replay; sau khi nhận lại, runtime vẫn dùng stream ID để đưa payload đến đúng subscriber.
+A `PAYLOAD` frame for stream `1` might sit at position `12,000`, while the next frame for stream `3` sits at position `12,500`. On reconnect, the peer uses the position to locate the bytes/frames to replay; once received, the runtime still uses the stream ID to deliver the payload to the right subscriber.
 
-## 9. Khi nào resumption bị từ chối?
+## 9. When is resumption rejected?
 
-Resumption không được đảm bảo trong mọi trường hợp. Peer có thể từ chối resume nếu:
+Resumption is not guaranteed in every situation. A peer can reject resume if:
 
-- Resume token không hợp lệ hoặc không tìm thấy session tương ứng.
-- Session đã hết thời gian lưu giữ hoặc đã bị đóng.
-- Replay buffer đã bị xóa, tràn hoặc không còn chứa frame cần thiết từ position được yêu cầu.
-- Position được gửi không phù hợp với trạng thái phiên mà peer đang lưu.
-- Peer không bật hỗ trợ resumption hoặc cấu hình giao thức không tương thích.
-- Reconnect đi đến node không có trạng thái phiên và không thể truy xuất trạng thái từ node trước.
+- The resume token is invalid or no matching session is found.
+- The session retention period has expired or the session was already closed.
+- The replay buffer was cleared, overflowed, or no longer holds frames from the requested position.
+- The sent position is inconsistent with the session state retained by the peer.
+- The peer does not have resumption enabled or has an incompatible protocol configuration.
+- Reconnect lands on a node lacking the session state and unable to retrieve it from the previous node.
 
-Trong các trường hợp này, peer có thể trả frame `ERROR` với mã `REJECTED_RESUME` hoặc một lỗi kết nối phù hợp. Client phải coi phiên cũ không thể tiếp tục, giải phóng tài nguyên liên quan và quyết định có tạo phiên mới hay không.
+In these cases, the peer can return an `ERROR` frame with code `REJECTED_RESUME` or an appropriate connection error. The client must treat the old session as unresumable, release associated resources, and decide whether to establish a new session.
 
-Không nên tự động coi lỗi resume là lý do để replay mọi request nghiệp vụ. Với request có side effect, hãy dùng idempotency key hoặc cơ chế đối soát để tránh thực hiện lặp khi ứng dụng chuyển sang phiên mới.
+Do not automatically treat a resume failure as a reason to replay every business request. For requests with side effects, use idempotency keys or reconciliation mechanisms to prevent duplicate execution when the application switches to a new session.
 
-## 10. Giới hạn dung lượng và thời gian của replay buffer
+## 10. Replay buffer capacity and retention limits
 
-Replay buffer cần được thiết kế theo thông lượng và thời gian gián đoạn mà hệ thống muốn chịu được. Một ước lượng ban đầu cho dung lượng có thể dựa trên:
+The replay buffer must be sized for the throughput and outage duration the system is expected to tolerate. An initial capacity estimate can be based on:
 
 \[
 \text{buffer bytes} \approx \text{outbound bytes/second} \times \text{resume window seconds}
 \]
 
-Ví dụ, nếu một kết nối phát trung bình `200 KB/s` và muốn giữ đủ dữ liệu cho khoảng gián đoạn `30 s`, buffer lý thuyết cần khoảng `6 MB` cho chiều đó, chưa tính overhead, biến động burst và các giới hạn nội bộ của implementation.
+For example, if a connection emits an average of `200 KB/s` and needs to retain enough data for a `30 s` outage, the theoretical buffer needs roughly `6 MB` for that direction—excluding overhead, burst spikes, and internal implementation limits.
 
-| Tham số | Tác động khi đặt quá thấp | Tác động khi đặt quá cao |
+| Parameter | Impact when set too low | Impact when set too high |
 |---|---|---|
-| Replay buffer capacity | Dễ hết chỗ trước khi peer xác nhận; resume thất bại. | Tốn bộ nhớ, đặc biệt khi có nhiều session đồng thời. |
-| Session retention duration | Phiên bị xóa trước khi client kịp reconnect. | Giữ state và buffer lâu, tiêu tốn tài nguyên. |
-| Keepalive interval | Phát hiện lỗi chậm nếu quá dài; overhead tăng nếu quá ngắn. | Có thể phát hiện kết nối hỏng muộn hơn. |
-| Reconnect retry window | Bỏ cuộc trước khi mạng hồi phục. | Giữ tài nguyên và request chờ quá lâu. |
+| Replay buffer capacity | Easily runs out of space before peer acknowledges; resume fails. | Consumes excessive memory, especially with many concurrent sessions. |
+| Session retention duration | Session is evicted before the client can reconnect in time. | Holds state and buffers too long, wasting resources. |
+| Keepalive interval | Detects failures slowly if too long; increases overhead if too short. | May detect broken connections later. |
+| Reconnect retry window | Gives up before the network recovers. | Holds resources and pending requests for too long. |
 
-Buffer nên có giới hạn theo byte và theo thời gian nếu implementation hỗ trợ. Cần theo dõi số byte đang giữ, số frame chờ xác nhận, tuổi frame cũ nhất, số lần resume thành công/thất bại và số session bị loại bỏ do quá hạn.
+Buffers should be bounded by both bytes and time where the implementation supports it. Monitor retained bytes, frames awaiting acknowledgement, oldest frame age, resume success/failure counts, and sessions evicted due to expiration.
 
-## 11. Cấu hình resumption trong RSocket Java
+## 11. Configuring resumption in RSocket Java
 
-RSocket Java cung cấp API cấu hình resume cho connector và server. Resumption phải được bật ở các peer liên quan; chỉ cấu hình retry kết nối TCP không đủ để khôi phục session RSocket.
+RSocket Java provides an API to configure resume on the connector and server. Resumption must be enabled on the participating peers; configuring TCP connection retries alone is not enough to restore an RSocket session.
 
-Ví dụ cấu hình khái niệm cho client:
+Conceptual client configuration example:
 
 ```java
 RSocketConnector connector = RSocketConnector.create()
@@ -233,7 +233,7 @@ RSocketConnector connector = RSocketConnector.create()
 Mono<RSocket> connection = connector.connect(transport);
 ```
 
-Phía server cũng cần bật resumption và giữ session đủ lâu:
+The server side also needs resumption enabled and must retain sessions long enough:
 
 ```java
 RSocketServer server = RSocketServer.create(socketAcceptor)
@@ -243,51 +243,51 @@ RSocketServer server = RSocketServer.create(socketAcceptor)
 Mono<CloseableChannel> bound = server.bind(transport);
 ```
 
-Đây là mẫu cấu hình theo API của các bản RSocket Java 1.1.x; tên phương thức và cách cung cấp replay store có thể thay đổi theo phiên bản. Hãy kiểm tra Javadoc đúng dependency đang dùng, đặc biệt các tùy chọn resume duration, retry và frame store. Trong production, cần xem xét giới hạn buffer, nơi lưu session và chính sách khi resume không thành công.
+This configuration pattern follows the RSocket Java 1.1.x API; method names and how a replay store is supplied may change across versions. Check the Javadoc for your exact dependency, especially options for resume duration, retry, and frame store. In production, evaluate buffer limits, where sessions are stored, and the fallback policy when resume fails.
 
-## 12. Resumption không đồng nghĩa exactly-once ở tầng nghiệp vụ
+## 12. Resumption does not mean business-layer exactly-once
 
-Resumption phát lại các frame chưa được xác nhận trong cùng một phiên và giúp runtime khôi phục thứ tự truyền. Nó không thay thế cơ chế idempotency cho nghiệp vụ khi ứng dụng phải tạo phiên mới.
+Resumption replays frames unacknowledged by the peer within the same session and helps the runtime restore delivery order. It does not replace business-layer idempotency mechanisms when the application must open a new session.
 
-Ví dụ, client gửi request tạo đơn hàng rồi mất kết nối trước khi nhận response:
+For example, suppose a client sends an order-creation request and loses connectivity before receiving the response:
 
-- Nếu phiên cũ resume thành công, các frame còn thiếu được replay theo position; tương tác đang chạy có thể tiếp tục.
-- Nếu phiên cũ không thể resume, client có thể không biết server đã xử lý request trước khi mất kết nối hay chưa.
-- Nếu client tạo phiên mới và gửi lại request, server có thể tạo đơn hàng lần thứ hai nếu nghiệp vụ không có idempotency.
+- If the old session resumes successfully, missing frames are replayed by position; the in-flight interaction can continue.
+- If the old session cannot resume, the client may not know whether the server processed the request before the disconnect.
+- If the client opens a new session and resends the request, the server could create a second order unless the business logic enforces idempotency.
 
-Với thao tác ghi dữ liệu, thanh toán hoặc tạo tài nguyên, nên gắn một idempotency key duy nhất với yêu cầu nghiệp vụ. Server lưu kết quả theo key để request gửi lại có thể trả cùng kết quả thay vì thực hiện side effect lần nữa.
+For writes, payments, or resource creation, attach a unique idempotency key to the business request. The server persists the result by key so retried requests return the same result rather than repeating the side effect.
 
-## 13. Kiểm thử resumption
+## 13. Testing resumption
 
-Một kiểm thử resumption nên tạo kết nối thật giữa requester và responder, mở ít nhất một stream, tạo frame hai chiều rồi chủ động làm gián đoạn transport.
+A resumption test should establish a real connection between requester and responder, open at least one stream, generate bidirectional frames, and actively disrupt the transport.
 
-Các kịch bản quan trọng:
+Key scenarios:
 
-1. **Resume thành công:** ngắt transport tạm thời, reconnect với token cũ, xác minh `RESUME`/`RESUME_OK` và stream tiếp tục.
-2. **Replay frame chưa ACK:** tạo dữ liệu đang chờ xác nhận, ngắt kết nối và xác minh các frame còn thiếu được phát lại đúng thứ tự.
-3. **Không replay dữ liệu đã ACK:** xác minh peer không nhận lại các frame trước position đã xác nhận.
-4. **Token không hợp lệ:** gửi token không tồn tại và xác minh resume bị từ chối.
-5. **Session hết hạn:** chờ quá retention duration rồi reconnect; xác minh không khôi phục nhầm phiên cũ.
-6. **Replay buffer không đủ:** tạo lưu lượng vượt capacity trước khi resume; xác minh phiên bị từ chối thay vì tiếp tục với dữ liệu thiếu.
-7. **Nhiều stream:** chạy đồng thời request-response, request-stream hoặc channel; xác minh position toàn kết nối không làm lẫn stream ID.
-8. **Reconnect sang node khác:** kiểm tra sticky routing hoặc cơ chế chia sẻ session state trong môi trường nhiều node.
-9. **Fallback sang session mới:** xác minh ứng dụng áp dụng idempotency hoặc chính sách retry an toàn khi resume thất bại.
+1. **Successful resume:** briefly drop the transport, reconnect with the old token, verify `RESUME`/`RESUME_OK` and stream continuation.
+2. **Replay unACKed frames:** generate traffic awaiting acknowledgement, cut the connection, and verify missing frames are replayed in order.
+3. **Do not replay ACKed data:** verify the peer does not re-receive frames prior to the acknowledged position.
+4. **Invalid token:** send a nonexistent token and verify resume is rejected.
+5. **Expired session:** wait past the retention duration then reconnect; verify the old session is not mistakenly restored.
+6. **Insufficient replay buffer:** generate traffic exceeding capacity before resuming; verify the session is rejected rather than continuing with missing data.
+7. **Multiple streams:** run concurrent request-response, request-stream, or channel interactions; verify connection-wide positions do not mix up stream IDs.
+8. **Reconnect to a different node:** verify sticky routing or session-state sharing in a multi-node setup.
+9. **Fallback to a new session:** verify the application applies idempotency or safe retry policies when resume fails.
 
-Khi đo kiểm, ghi lại position theo từng hướng, số byte trong replay buffer, số frame được replay, thời gian reconnect, kết quả resume và nguyên nhân từ chối. Không ghi resume token hoặc payload nhạy cảm vào log.
+During measurement, record per-direction positions, bytes in the replay buffer, replayed frame count, reconnect duration, resume outcome, and rejection reasons. Do not log resume tokens or sensitive payloads.
 
-## 14. Cách chẩn đoán khi resume thất bại
+## 14. How to diagnose resume failures
 
-Khi client reconnect nhưng session không tiếp tục, kiểm tra theo trình tự:
+When a client reconnects but the session does not continue, check in order:
 
-1. Xác định kết nối cũ có bật resumption từ lúc `SETUP` hay không; không thể bật resume hồi tố sau khi phiên đã được tạo.
-2. Kiểm tra token gửi trong `RESUME` có khớp session đang lưu ở peer không.
-3. Kiểm tra thời gian từ lúc mất kết nối có vượt `resumeSessionDuration` hoặc retention policy không.
-4. So sánh position cuối đã nhận với phạm vi position còn nằm trong replay buffer của peer.
-5. Kiểm tra buffer capacity, frame bị loại bỏ, session bị eviction và log `REJECTED_RESUME`.
-6. Nếu chạy nhiều node, xác minh reconnect có đến node sở hữu session hoặc node có thể truy xuất session đó.
-7. Nếu resume bị từ chối, xác định request nghiệp vụ nào cần được khởi tạo lại và áp dụng idempotency cho thao tác có side effect.
+1. Verify whether the original connection enabled resumption at `SETUP` time; resume cannot be enabled retroactively after a session has been created.
+2. Check whether the token sent in `RESUME` matches a session retained on the peer.
+3. Check whether the elapsed time since disconnect exceeded `resumeSessionDuration` or the retention policy.
+4. Compare the last received position with the range of positions still held in the peer's replay buffer.
+5. Inspect buffer capacity, evicted frames, session eviction, and `REJECTED_RESUME` logs.
+6. In multi-node deployments, verify whether the reconnect reached the node owning the session or a node able to retrieve it.
+7. If resume is rejected, identify which business requests need re-initiation and apply idempotency for operations with side effects.
 
-Ví dụ log rút gọn:
+Abbreviated log example:
 
 ```text
 connection lost: session=opaque-token
@@ -298,8 +298,8 @@ reason: requested position is older than retained replay buffer
 application action: create new session after reconciliation
 ```
 
-Position yêu cầu nằm ngoài phạm vi dữ liệu còn giữ nên peer không thể replay đầy đủ. Cách xử lý an toàn là tạo phiên mới sau khi ứng dụng xác định trạng thái nghiệp vụ; không giả vờ rằng stream cũ đã được khôi phục.
+The requested position falls outside the retained data window, so the peer cannot replay completely. The safe action is to create a new session after the application reconciles business state—never pretend the old stream was restored.
 
-## Kết luận
+## Conclusion
 
-Connection resumption dùng position để xác định tiến độ byte theo từng hướng, replay buffer để giữ frame chưa được peer xác nhận và resume token để tìm lại phiên cũ. Khi reconnect, `RESUME` và `RESUME_OK` trao đổi vị trí nhận cuối cùng; hai phía phát lại frame còn thiếu rồi tiếp tục các stream đang chạy. Resumption chỉ thành công khi session và buffer còn đủ trạng thái. Vì vậy, cần giới hạn dung lượng/thời gian lưu, theo dõi position và keepalive acknowledgement, bảo vệ token, và thiết kế idempotency cho nghiệp vụ khi phải chuyển sang một phiên mới.
+Connection resumption uses positions to track byte progress per direction, a replay buffer to hold frames unacknowledged by the peer, and a resume token to locate the old session. On reconnect, `RESUME` and `RESUME_OK` exchange last received positions; both sides replay missing frames and continue active streams. Resumption succeeds only while sufficient session state and buffer data remain. Therefore, bound buffer capacity and retention time, track positions and keepalive acknowledgements, protect tokens, and design business idempotency for cases where a new session is required.

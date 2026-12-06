@@ -1,110 +1,110 @@
-# Thực nghiệm direct, fanout, topic và kiểm chứng các binding trong RabbitMQ
+# Experimenting with Direct, Fanout, Topic Exchanges and Verifying Bindings in RabbitMQ
 
-## Mục tiêu và sản phẩm thực hành
+## Objectives and Practice Deliverables
 
-Bài thực hành tổng hợp này đưa bạn đi từ **khai báo exchange, queue và binding** đến **publish, nhận và xác minh message** trên RabbitMQ. Ta không chỉ đọc định nghĩa: một chương trình Java sẽ dựng ba mô hình định tuyến trong cùng vhost lab, gửi dữ liệu thử, kiểm tra **chính xác queue nào nhận message nào**, rồi đối chiếu bằng CLI và Management UI.
+This comprehensive hands-on exercise walks you from **declaring exchanges, queues, and bindings** to **publishing, receiving, and verifying messages** in RabbitMQ. Rather than only reading definitions, a Java program will set up three routing models inside the same lab vhost, send test payloads, verify **exactly which queues receive which messages**, and cross-check via the CLI and Management UI.
 
-Bài nằm trong module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, chương **Thực hành tổng hợp**. Nó vận dụng kiến thức xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ: exchange/queue/binding/routing, RabbitMQ Java Client, publisher confirms, consumer acknowledgement và cách vận hành an toàn. Phần Spring AMQP ở cuối chỉ ra cách chuyển từ lab sang ứng dụng thực tế.
+This lesson belongs to the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module, **Comprehensive Hands-On Practice** chapter. It applies core asynchronous messaging concepts in RabbitMQ: exchanges/queues/bindings/routing, RabbitMQ Java Client, publisher confirms, consumer acknowledgements, and safe operations. The Spring AMQP section at the end shows how to transition from the lab to real applications.
 
-**Sau khi hoàn thành, bạn sẽ:**
+**After completing this lab, you will be able to:**
 
-1. Dựng được RabbitMQ lab cô lập bằng Docker hoặc sử dụng một vhost staging riêng.
-2. Thực hiện ba thí nghiệm: `direct` khớp routing key chính xác; `fanout` nhân bản sang mọi queue đã bind; `topic` khớp mẫu `*` và `#`.
-3. Tự chứng minh **routing key khác binding key** và **nhiều bindings tới cùng queue không làm queue nhận nhiều bản sao của cùng một publish**.
-4. Biết dùng `rabbitmqctl list_exchanges`, `list_queues`, `list_bindings`, Management UI và HTTP API để xác nhận topology.
-5. Phân biệt message **không route** (`basic.return` khi `mandatory=true`) với message được **publisher confirm ACK**.
-6. Hiểu vì sao chương trình dùng `basicGet(autoAck=false)` và `basicAck` **chỉ để kiểm thử**, còn ứng dụng production nên dùng consumer subscription và idempotency.
+1. Spin up an isolated RabbitMQ lab with Docker or use a dedicated staging vhost.
+2. Run three experiments: `direct` matching exact routing keys; `fanout` broadcasting to all bound queues; `topic` matching `*` and `#` patterns.
+3. Prove for yourself that **routing keys differ from binding keys** and **multiple bindings to the same queue do not cause that queue to receive multiple copies of the same publish**.
+4. Use `rabbitmqctl list_exchanges`, `list_queues`, `list_bindings`, the Management UI, and the HTTP API to verify topology.
+5. Distinguish an **unrouted** message (`basic.return` when `mandatory=true`) from a **publisher confirm ACK**.
+6. Understand why the program uses `basicGet(autoAck=false)` and `basicAck` **strictly for testing**, whereas production apps should use consumer subscriptions and idempotency.
 
-> **Ranh giới an toàn:** Chỉ thực hiện trên **container/vhost lab riêng**, không dùng vhost production. Ví dụ cố ý tạo exchange, queue, bindings và gửi messages. Không có thao tác purge/delete queue trong code để tránh xóa nhầm dữ liệu; nên dùng container cô lập không có volume dữ liệu production.
+> **Safety Boundary:** Run only on a **dedicated lab container/vhost**, never a production vhost. Examples intentionally create exchanges, queues, bindings, and send messages. There are no queue purge/delete operations in the code to avoid accidental data loss; use an isolated container without production data volumes.
 
-## 1. Kiến thức cần nhớ trước khi chạy
+## 1. Key Concepts to Recall Before Running
 
-Mô hình AMQP 0-9-1:
+AMQP 0-9-1 model:
 
 ```mermaid
 flowchart LR
-    P["Publisher Java / Spring AMQP"] -->|"exchange + routing key"| X["Exchange"]
+    P["Java / Spring AMQP Publisher"] -->|"exchange + routing key"| X["Exchange"]
     X -->|"binding key A"| QA["Queue A"]
     X -->|"binding key B"| QB["Queue B"]
     QA --> CA["Consumer A"]
     QB --> CB["Consumer B"]
 ```
 
-Exchange nhận publication và tra cứu **binding rules** để xác định các queue nhận message. Publisher **không** gọi thẳng queue khi dùng custom exchange.
+An exchange accepts publications and consults **binding rules** to determine which queues receive the message. A publisher does **not** address a queue directly when using a custom exchange.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Exchange | `hp002.direct` | Điểm nhận publication, thực hiện routing theo exchange type |
-| Queue | `hp002.d.error` | Giữ message cho consumer |
-| Binding | `(hp002.direct, hp002.d.error, "error")` | Quan hệ exchange → queue và điều kiện match |
-| Routing key | `"error"` | Giá trị publisher gắn cho **một lần** `basic.publish` |
-| Binding key | `"error"` hoặc `"orders.*"` | Giá trị được đăng ký khi gọi `queueBind` |
-| Vhost | `routing_lab` | Namespace: exchange và queue thuộc vhost này |
-| Consumer ACK | `basicAck(deliveryTag, false)` | Xác nhận **delivery đã nhận**; khác publisher confirm |
+| Exchange | `hp002.direct` | Entry point for publications; performs routing by exchange type |
+| Queue | `hp002.d.error` | Holds messages for consumers |
+| Binding | `(hp002.direct, hp002.d.error, "error")` | Exchange → queue relationship and match criteria |
+| Routing key | `"error"` | Value attached by the publisher for **a single** `basic.publish` |
+| Binding key | `"error"` or `"orders.*"` | Value registered when calling `queueBind` |
+| Vhost | `routing_lab` | Namespace: exchanges and queues belong to this vhost |
+| Consumer ACK | `basicAck(deliveryTag, false)` | Confirms **received delivery**; distinct from publisher confirm |
 
-### 1.1. Ba exchange type cần kiểm chứng
+### 1.1. Three Exchange Types to Verify
 
-| Type | Điều kiện route | Ví dụ key khi bind | Kết quả với publish key `orders.created` |
+| Type | Routing condition | Example binding key | Result for publish key `orders.created` |
 | --- | --- | --- | --- |
-| **direct** | Routing key **bằng chính xác** binding key | `orders.created` | Match |
-| **fanout** | Không xét routing key/binding key | `""` hoặc `ignored` | Mọi queue đã bind đều nhận |
-| **topic** | So khớp theo **các từ ngăn cách bằng dấu chấm** | `orders.*` | Match vì `*` là một từ |
-| **topic** | `#` là **0 hoặc nhiều** từ | `orders.#` | Match; còn match cả `orders` và `orders.eu.created` |
+| **direct** | Routing key **exactly equals** binding key | `orders.created` | Match |
+| **fanout** | Ignores routing key/binding key | `""` or `ignored` | All bound queues receive it |
+| **topic** | Matches **dot-delimited words** | `orders.*` | Match because `*` is one word |
+| **topic** | `#` is **0 or more** words | `orders.#` | Match; also matches `orders` and `orders.eu.created` |
 
-Cần đặc biệt nhớ:
+Keep especially in mind:
 
-- `*` (dấu sao) trong topic binding **khớp đúng một** từ: `orders.*` match `orders.created` nhưng **không match** `orders` hoặc `orders.eu.created`.
-- `#` (dấu thăng) trong topic binding **khớp từ 0 từ trở lên**: `orders.#` match cả `orders`, `orders.created`, `orders.eu.created`.
-- Các wildcard trên chỉ có ý nghĩa **đặc biệt ở topic binding key**, không phải cú pháp wildcard chung cho direct exchange.
-- Fanout bỏ qua routing key **và** binding key; nhưng queue phải **có binding** với fanout exchange mới nhận.
-- Một publication có thể route tới **nhiều queue**, nhưng nếu **một queue có hai bindings cùng khớp** thì queue đó chỉ nhận **một** bản của publication đó.
-- Exchange **không có queue/binding phù hợp** có thể xử lý một publication mà **không đưa message vào queue nào**; phải kiểm tra `mandatory/basic.return` khi cần bảo đảm route.
+- `*` (asterisk) in a topic binding **matches exactly one** word: `orders.*` matches `orders.created` but **does not match** `orders` or `orders.eu.created`.
+- `#` (hash) in a topic binding **matches zero or more** words: `orders.#` matches `orders`, `orders.created`, and `orders.eu.created`.
+- These wildcards only carry **special meaning in topic binding keys**, not as general wildcard syntax on direct exchanges.
+- Fanout ignores both routing key **and** binding key; however, a queue must still **have a binding** to the fanout exchange to receive messages.
+- A single publication can route to **multiple queues**, but if **one queue has two bindings that both match**, that queue receives only **one** copy of that publication.
+- An exchange **with no matching queue/binding** can process a publication **without placing the message in any queue**; check `mandatory/basic.return` when routing must be guaranteed.
 
-### 1.2. Default exchange không thay thế direct exchange tự tạo
+### 1.2. The Default Exchange Does Not Replace Custom Direct Exchanges
 
-RabbitMQ luôn có **default exchange**, tên AMQP là chuỗi rỗng `""`. Mỗi queue được tự động bind với default exchange bằng routing key bằng chính tên queue:
+RabbitMQ always provides the **default exchange**, whose AMQP name is the empty string `""`. Every queue is automatically bound to the default exchange with a binding key equal to its queue name:
 
 ```java
 channel.basicPublish("", "hp002.d.error", null, body);
 ```
 
-Đây là trường hợp đặc biệt. Trong lab này ta dùng **custom direct exchange** `hp002.direct` với binding key `"error"`, vì muốn quan sát mối quan hệ giữa exchange, binding và routing key. Đừng nhầm `queue name` với `exchange name`, hoặc dùng tên chuỗi `"amq.default"` thay `""` khi publish.
+This is a special case. In this lab we use a **custom direct exchange** `hp002.direct` with binding key `"error"`, because we want to observe the relationship between exchanges, bindings, and routing keys. Do not confuse `queue name` with `exchange name`, or pass `"amq.default"` instead of `""` when publishing.
 
-## 2. Chuẩn bị môi trường lab
+## 2. Preparing the Lab Environment
 
-### 2.1. Yêu cầu tối thiểu
+### 2.1. Minimum Requirements
 
-- Docker Desktop hoặc Docker Engine chạy được lệnh `docker run`.
-- JDK 17 trở lên và Maven 3.9+ hoặc công cụ build tương đương.
-- Trình duyệt để xem RabbitMQ Management UI tại `http://localhost:15672`.
-- Một máy có quyền bind cổng 5672/15672; nếu cổng đã sử dụng, chọn port host khác rồi chỉnh `RABBITMQ_HOST`/client port cho phù hợp.
-- Không kết nối tới queue production, không dùng mật khẩu thật trong bài lab.
+- Docker Desktop or Docker Engine capable of running `docker run`.
+- JDK 17 or higher and Maven 3.9+ or an equivalent build tool.
+- A browser to inspect RabbitMQ Management UI at `http://localhost:15672`.
+- Permission to bind ports 5672/15672; if occupied, pick different host ports and adjust `RABBITMQ_HOST`/client port accordingly.
+- Never connect to production queues or use real passwords in the lab.
 
-Bài sử dụng RabbitMQ Docker image `rabbitmq:4-management`, có Management UI. Không dùng mount volume nên dữ liệu lab bị mất khi container bị loại bỏ; đó là hành vi **chủ ý** để cô lập.
+This exercise uses the `rabbitmq:4-management` Docker image, which includes the Management UI. No volume is mounted so lab data is discarded when the container is removed; this is **intentional** for isolation.
 
-### 2.2. Tạo container RabbitMQ
+### 2.2. Create the RabbitMQ Container
 
-Lệnh một dòng phù hợp terminal có Docker:
+Single-line command for a terminal with Docker:
 
 ```bash
 docker run --rm -d --name rmq-routing-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=routing_lab rabbitmq:4-management
 ```
 
-**Lưu ý:** `lab_only_123` là mật khẩu demo **chỉ cho container lab cục bộ** và được đưa vào dòng lệnh để bài có thể tái lập; không dùng ở production, container mở ra mạng công cộng hoặc repository có secrets. Các cổng đã bind vào `127.0.0.1` để tránh public exposure từ host.
+**Note:** `lab_only_123` is a demo password **strictly for local lab containers** and is shown in the command so the exercise is reproducible; never use it in production, on public-networked containers, or in repositories containing secrets. Ports are bound to `127.0.0.1` to prevent public exposure from the host.
 
-Đợi container khởi động rồi kiểm tra:
+Wait for the container to start and verify:
 
 ```bash
 docker ps --filter name=rmq-routing-lab
 
-# Nếu trả lỗi do broker chưa start xong, kiểm tra logs và thử lại.
+# If an error is returned because the broker has not finished starting, check logs and retry.
 docker exec rmq-routing-lab rabbitmq-diagnostics -q ping
 
-# Kiểm tra vhost được tạo
+# Verify the vhost was created
 docker exec rmq-routing-lab rabbitmqctl list_vhosts
 ```
 
-Kỳ vọng có vhost `routing_lab`. Đăng nhập UI:
+Expect to see vhost `routing_lab`. Log in to the UI:
 
 ```text
 URL:      http://localhost:15672
@@ -113,23 +113,23 @@ Password: lab_only_123
 Vhost:    routing_lab
 ```
 
-**Không dùng `guest/guest`** trong bài; chúng ta đã tạo user và vhost riêng.
+**Do not use `guest/guest`** in this exercise; we created a dedicated user and vhost.
 
-### 2.3. Nếu cổng host đã bị chiếm
+### 2.3. If Host Ports Are Already Occupied
 
-Ví dụ AMQP host port 5673 và UI host port 15673:
+For example, AMQP host port 5673 and UI host port 15673:
 
 ```bash
 docker run --rm -d --name rmq-routing-lab -p 127.0.0.1:5673:5672 -p 127.0.0.1:15673:15672 -e RABBITMQ_DEFAULT_USER=lab_user -e RABBITMQ_DEFAULT_PASS=lab_only_123 -e RABBITMQ_DEFAULT_VHOST=routing_lab rabbitmq:4-management
 ```
 
-Lúc này phải dùng `RABBITMQ_PORT=5673` trong Java và mở UI `http://localhost:15673`. Không chạy đồng thời hai lệnh Docker có cùng tên container. Nếu không dùng Docker, cần broker lab tương đương với vhost, user permissions và credentials được cung cấp riêng.
+In that case, set `RABBITMQ_PORT=5673` for Java and open `http://localhost:15673` in the browser. Do not run two Docker commands concurrently with the same container name. If not using Docker, provision an equivalent lab broker with the vhost, user permissions, and credentials provided separately.
 
-## 3. Thiết kế topology và bảng kết quả dự kiến
+## 3. Topology Design and Expected Result Tables
 
-Trong cùng vhost `routing_lab`, dựng **3 exchanges** và **7 queues** với tên rõ ràng.
+Inside the same vhost `routing_lab`, build **3 exchanges** and **7 queues** with explicit names.
 
-### 3.1. Direct: match chính xác và nhiều queue cùng binding key
+### 3.1. Direct: Exact Match and Multiple Queues Sharing a Binding Key
 
 ```mermaid
 flowchart LR
@@ -139,31 +139,31 @@ flowchart LR
     X -->|"warn"| A
 ```
 
-| Message ID | Routing key | Queue `d.error` | Queue `d.audit` | Có return không? |
+| Message ID | Routing key | Queue `d.error` | Queue `d.audit` | Returned? |
 | --- | --- | --- | --- | --- |
-| **D-01** | `error` | 1 bản | 1 bản | Không |
-| **D-02** | `warn` | 0 | 1 bản | Không |
-| **D-03** | `info` | 0 | 0 | **Có**, `NO_ROUTE` nếu mandatory |
+| **D-01** | `error` | 1 copy | 1 copy | No |
+| **D-02** | `warn` | 0 | 1 copy | No |
+| **D-03** | `info` | 0 | 0 | **Yes**, `NO_ROUTE` if mandatory |
 
-**Kết quả tổng:** `d.error = 1`, `d.audit = 2`. Binding key `error` của hai queues khác nhau khiến **cùng một** publish đi vào cả hai. Đây **không phải** round-robin giữa queues.
+**Totals:** `d.error = 1`, `d.audit = 2`. Having binding key `error` on two separate queues causes **the same** publish to enter both. This is **not** round-robin across queues.
 
-### 3.2. Fanout: mọi queue đều nhận, bất kể key
+### 3.2. Fanout: All Queues Receive, Regardless of Key
 
 ```mermaid
 flowchart LR
-    P["Publisher"] -->|"anything / chuỗi rỗng"| X["hp002.fanout"]
-    X -->|"binding key rỗng"| A["hp002.f.app"]
+    P["Publisher"] -->|"anything / empty string"| X["hp002.fanout"]
+    X -->|"empty binding key"| A["hp002.f.app"]
     X -->|"binding key ignored"| B["hp002.f.ops"]
 ```
 
-| Message ID | Routing key khi publish | `f.app` | `f.ops` |
+| Message ID | Routing key on publish | `f.app` | `f.ops` |
 | --- | --- | --- | --- |
-| **F-01** | `anything` | 1 bản | 1 bản |
-| **F-02** | `""` | 1 bản | 1 bản |
+| **F-01** | `anything` | 1 copy | 1 copy |
+| **F-02** | `""` | 1 copy | 1 copy |
 
-**Kết quả tổng:** mỗi queue có `2` messages. Fanout **không cần** match binding key; tuy nhiên thiếu `queueBind` sẽ khiến queue đó không nhận gì.
+**Totals:** each queue holds `2` messages. Fanout **does not** match binding keys; however, missing `queueBind` prevents that queue from receiving anything.
 
-### 3.3. Topic: `*`, `#` và bindings chồng lấn
+### 3.3. Topic: `*`, `#`, and Overlapping Bindings
 
 ```mermaid
 flowchart LR
@@ -174,32 +174,32 @@ flowchart LR
     X -->|"orders.created"| A
 ```
 
-Trong giai đoạn đầu, các patterns:
+In the initial phase, the patterns are:
 
-- `t.one`: `orders.*`, chỉ một từ sau `orders`.
-- `t.all`: `orders.#`, không hoặc nhiều từ phía sau `orders`.
-- `t.audit`: **hai bindings** `orders.*` và `orders.created`. Với message `orders.created`, **cả hai bindings cùng match nhưng t.audit chỉ nhận một bản**.
+- `t.one`: `orders.*`, strictly one word after `orders`.
+- `t.all`: `orders.#`, zero or more words after `orders`.
+- `t.audit`: **two bindings** `orders.*` and `orders.created`. For message `orders.created`, **both bindings match, yet `t.audit` receives only one copy**.
 
 | Message ID | Routing key | `t.one` | `t.all` | `t.audit` |
 | --- | --- | --- | --- | --- |
-| **T-01** | `orders.created` | 1 | 1 | **1** (dù 2 bindings match) |
+| **T-01** | `orders.created` | 1 | 1 | **1** (even though 2 bindings match) |
 | **T-02** | `orders.cancelled` | 1 | 1 | 1 |
 | **T-03** | `orders.eu.created` | 0 | 1 | 0 |
 | **T-04** | `orders` | 0 | 1 | 0 |
 | **T-05** | `payments.created` | 0 | 0 | 0, **NO_ROUTE** |
 
-Sau đó ta **unbind** `orders.*` khỏi `t.audit` và gửi:
+Next, we **unbind** `orders.*` from `t.audit` and publish:
 
 | Message ID | Routing key | `t.one` | `t.all` | `t.audit` |
 | --- | --- | --- | --- | --- |
 | **T-06** | `orders.cancelled` | 1 | 1 | 0 |
-| **T-07** | `orders.created` | 1 | 1 | 1 (nhờ binding còn lại) |
+| **T-07** | `orders.created` | 1 | 1 | 1 (via the remaining binding) |
 
-**Tổng cuối thí nghiệm:** `t.one = 4`, `t.all = 6`, `t.audit = 3`. Số bản sao là tính **trên từng queue**, không phải số bindings match.
+**End-of-experiment totals:** `t.one = 4`, `t.all = 6`, `t.audit = 3`. Copy counts are **per queue**, not per matching binding.
 
-## 4. Khởi tạo dự án Maven Java
+## 4. Initialize the Java Maven Project
 
-Bài sẽ dùng một project tối giản:
+This exercise uses a minimal project:
 
 ```text
 rabbitmq-routing-lab/
@@ -212,7 +212,7 @@ rabbitmq-routing-lab/
                     └── RoutingLab.java
 ```
 
-Có thể dùng IDE để tạo các file và nhập nội dung bên dưới. Đây là **ví dụ mã để tự thực hành**; worker bài học chỉ ghi file Markdown này, không tự tạo các file Maven trong workspace của bạn.
+You can use an IDE to create the files and paste the contents below. These are **code examples for self-directed practice**; the lesson authoring process only writes this Markdown file and does not auto-create Maven files in your workspace.
 
 ### 4.1. `pom.xml`
 
@@ -261,9 +261,9 @@ Có thể dùng IDE để tạo các file và nhập nội dung bên dưới. Đ
 </project>
 ```
 
-Phiên bản Java Client ở đây là ví dụ đã được công bố; khi triển khai ứng dụng thật cần xem dependency BOM, security advisories và compatibility với runtime. **Không** sao chép dependency version của bài học vào production mà không kiểm tra.
+The Java Client version here is a published example; when deploying real applications, review your dependency BOM, security advisories, and runtime compatibility. **Do not** copy lesson dependency versions into production without checking.
 
-### 4.2. Cách chạy từ terminal
+### 4.2. How to Run from the Terminal
 
 Bash:
 
@@ -284,16 +284,16 @@ $env:RABBITMQ_PORT = "5672"
 mvn -q compile exec:java -Dexec.mainClass=vn.example.RoutingLab
 ```
 
-Chương trình có hai chế độ:
+The program has two modes:
 
-- **Mặc định:** publish, xác minh message body ở đúng queues, **manual ACK** để các queue về rỗng.
-- **`--keep`:** publish và xác minh **số message trong mỗi queue**, **không consume**, để bạn quan sát messages qua UI hoặc CLI sau khi chương trình thoát.
+- **Default:** publishes, verifies message bodies in the expected queues, and **manually ACKs** so queues return to empty.
+- **`--keep`:** publishes and verifies **message counts in each queue** **without consuming**, allowing you to inspect messages via the UI or CLI after the program exits.
 
-**Chỉ chạy mỗi chế độ trên vhost lab đang trống**, vì program **không purge**. Nếu chạy lại trên cùng các queue chưa rỗng, kiểm tra sẽ báo sai số để tránh âm thầm xóa dữ liệu cũ.
+**Run each mode only against an empty lab vhost**, because the program **does not purge**. Re-running on non-empty queues fails the count assertions to avoid silently wiping prior data.
 
-## 5. Mã Java: tạo topology, publish và kiểm chứng tất cả bindings
+## 5. Java Code: Creating Topology, Publishing, and Verifying All Bindings
 
-Tạo `src/main/java/vn/example/RoutingLab.java`:
+Create `src/main/java/vn/example/RoutingLab.java`:
 
 ```java
 package vn.example;
@@ -333,7 +333,7 @@ public final class RoutingLab {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (password == null || password.isBlank()) {
             throw new IllegalStateException(
-                "Thiếu RABBITMQ_PASSWORD cho vhost lab");
+                "Missing RABBITMQ_PASSWORD for lab vhost");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -345,7 +345,7 @@ public final class RoutingLab {
 
         try (Connection connection = factory.newConnection("hp002-routing-lab");
              Channel channel = connection.createChannel()) {
-            // Chỉ một thread chạy tuần tự trên channel này.
+            // Only one thread runs sequentially on this channel.
             channel.confirmSelect();
 
             ArrayBlockingQueue<String> returns = new ArrayBlockingQueue<>(10);
@@ -359,17 +359,17 @@ public final class RoutingLab {
 
             declareTopology(channel);
 
-            // --- A. Direct: chính xác theo binding key ---
+            // --- A. Direct: exact match by binding key ---
             publish(channel, D, "error", "D-01");
             publish(channel, D, "warn", "D-02");
             publish(channel, D, "info", "D-03");
             expectReturn(returns, "D-03");
 
-            // --- B. Fanout: không xét routing key ---
+            // --- B. Fanout: routing key ignored ---
             publish(channel, F, "anything", "F-01");
             publish(channel, F, "", "F-02");
 
-            // --- C. Topic: wildcard, binding chồng lấn ---
+            // --- C. Topic: wildcards, overlapping bindings ---
             publish(channel, T, "orders.created", "T-01");
             publish(channel, T, "orders.cancelled", "T-02");
             publish(channel, T, "orders.eu.created", "T-03");
@@ -377,16 +377,16 @@ public final class RoutingLab {
             publish(channel, T, "payments.created", "T-05");
             expectReturn(returns, "T-05");
 
-            // T-01 match 2 bindings của T_AUDIT, chỉ có 1 bản.
+            // T-01 matches 2 bindings of T_AUDIT, yet only 1 copy arrives.
             require(count(channel, T_AUDIT) == 2,
-                "Topic audit có 2 messages trước khi unbind");
+                "Topic audit must have 2 messages before unbind");
 
-            // Gỡ chính xác một binding, không xóa queue.
+            // Remove exactly one binding without deleting the queue.
             channel.queueUnbind(T_AUDIT, T, "orders.*");
             publish(channel, T, "orders.cancelled", "T-06");
             publish(channel, T, "orders.created", "T-07");
 
-            // Kiểm tra tất cả các tập messages theo bảng kỳ vọng.
+            // Verify all message sets against the expected table.
             verify(channel, D_ERROR, keep, "D-01");
             verify(channel, D_AUDIT, keep, "D-01", "D-02");
 
@@ -401,13 +401,13 @@ public final class RoutingLab {
                 "T-01", "T-02", "T-07");
 
             require(returns.isEmpty(),
-                "Không có basic.return ngoài D-03 và T-05");
+                "No basic.return expected other than D-03 and T-05");
 
             System.out.println();
             System.out.println("PASS: 7 queues, 3 exchanges, 2 NO_ROUTE.");
             System.out.println(keep
-                ? "Đã giữ messages để xem bằng Management UI."
-                : "Đã basicAck hết messages kiểm thử.");
+                ? "Kept messages for inspection in Management UI."
+                : "Sent basicAck for all test messages.");
         }
     }
 
@@ -424,22 +424,22 @@ public final class RoutingLab {
         for (String queue : List.of(
                 D_ERROR, D_AUDIT, F_APP, F_OPS,
                 T_ONE, T_ALL, T_AUDIT)) {
-            // Queue không bền; KHÔNG xóa dữ liệu có sẵn bằng purge.
+            // Non-durable queues; DO NOT delete existing data with purge.
             channel.queueDeclare(queue, false, false, false, null);
             require(count(channel, queue) == 0,
-                queue + " phải rỗng trước khi chạy");
+                queue + " must be empty before running");
         }
 
-        // Direct: nhiều queues có thể cùng nhận routing key "error".
+        // Direct: multiple queues can share routing key "error".
         channel.queueBind(D_ERROR, D, "error");
         channel.queueBind(D_AUDIT, D, "error");
         channel.queueBind(D_AUDIT, D, "warn");
 
-        // Fanout: binding keys khác nhau đều được bỏ qua.
+        // Fanout: different binding keys are all ignored.
         channel.queueBind(F_APP, F, "");
         channel.queueBind(F_OPS, F, "ignored");
 
-        // Topic: * là 1 từ, # là 0 hoặc nhiều từ.
+        // Topic: * is 1 word, # is 0 or more words.
         channel.queueBind(T_ONE, T, "orders.*");
         channel.queueBind(T_ALL, T, "orders.#");
         channel.queueBind(T_AUDIT, T, "orders.*");
@@ -452,16 +452,16 @@ public final class RoutingLab {
 
         AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
             .contentType("text/plain")
-            .deliveryMode(1)  // transient, chỉ để lab định tuyến
+            .deliveryMode(1)  // transient, routing lab only
             .messageId(id)
             .build();
 
-        // mandatory=true => unroutable được trả qua basic.return.
+        // mandatory=true => unroutable messages return via basic.return.
         channel.basicPublish(
             exchange, key, true, props,
             id.getBytes(StandardCharsets.UTF_8));
 
-        // Broker xử lý publication; không có nghĩa queue nào đó nhận.
+        // Broker processed publication; does not imply a queue received it.
         channel.waitForConfirmsOrDie(10_000);
     }
 
@@ -471,13 +471,13 @@ public final class RoutingLab {
         String returned = returns.poll(5, TimeUnit.SECONDS);
         require(returned != null
                 && returned.startsWith(id + ":312:"),
-            "Đợi basic.return 312 NO_ROUTE cho " + id
-                + ", nhận: " + returned);
+            "Expected basic.return 312 NO_ROUTE for " + id
+                + ", got: " + returned);
     }
 
     private static int count(Channel channel, String queue)
             throws Exception {
-        // Đây là count READY, không gồm unacknowledged.
+        // This is READY count only, excluding unacknowledged.
         return channel.queueDeclarePassive(queue).getMessageCount();
     }
 
@@ -485,20 +485,20 @@ public final class RoutingLab {
             Channel channel, String queue, boolean keep, String... expected)
             throws Exception {
         require(count(channel, queue) == expected.length,
-            queue + " count READY phải là " + expected.length
-                + ", thực tế=" + count(channel, queue));
+            queue + " READY count must be " + expected.length
+                + ", actual=" + count(channel, queue));
 
         if (!keep) {
             List<String> actual = new ArrayList<>();
             for (int i = 0; i < expected.length; i++) {
                 GetResponse response = channel.basicGet(queue, false);
                 require(response != null,
-                    queue + " thiếu message thứ " + (i + 1));
+                    queue + " missing message #" + (i + 1));
 
                 actual.add(new String(
                     response.getBody(), StandardCharsets.UTF_8));
 
-                // Đúng channel, đúng deliveryTag; acknowledge từng message.
+                // Same channel, exact deliveryTag; acknowledge each message.
                 channel.basicAck(
                     response.getEnvelope().getDeliveryTag(), false);
             }
@@ -507,7 +507,7 @@ public final class RoutingLab {
                 queue + " expected=" + List.of(expected)
                     + ", actual=" + actual);
             require(count(channel, queue) == 0,
-                queue + " phải rỗng sau khi basicAck");
+                queue + " must be empty after basicAck");
         }
 
         System.out.printf("PASS %-17s count=%d%s%n",
@@ -522,22 +522,22 @@ public final class RoutingLab {
 }
 ```
 
-### 5.1. Tại sao ví dụ chọn cách viết này?
+### 5.1. Why Is the Example Written This Way?
 
-- **Một connection/channel cho một lần chạy:** tránh mở connection/channel per message; không có concurrent publish trên shared channel.
-- **Ba loại exchange đặt tên riêng:** tránh lỗi `406 PRECONDITION_FAILED` vì redeclare cùng tên với type khác.
-- **Không purge queue:** nếu lab đã có message, bài báo lỗi thay vì xóa dữ liệu không rõ nguồn.
-- **Không dùng `basicConsume` vô hạn:** `basicGet` ở đây dùng để kiểm tra **các giá trị xác định**; không phải khuyến nghị polling trong service production.
-- **Manual consumer ACK:** `basicGet(queue, false)` trả delivery chưa ack, `basicAck` đánh dấu đã xử lý.
-- **Publisher confirms:** `waitForConfirmsOrDie` cho biết broker đã xử lý publication; không chứng minh message có matching queue. Vì vậy còn cần `mandatory + basic.return`.
-- **`ArrayBlockingQueue` cho returns:** callback từ client có thể chạy bất đồng bộ; chờ return theo message ID có timeout 5 giây thay vì đọc một biến đồng bộ không an toàn.
-- **Các số lượng được kiểm tra đúng queue:** một message với 2 bindings match **vẫn là một** message trong queue đó.
+- **One connection/channel per run:** avoids opening a connection/channel per message; avoids concurrent publishing on a shared channel.
+- **Distinct names for the three exchange types:** avoids `406 PRECONDITION_FAILED` from redeclaring the same name with a different type.
+- **No queue purging:** if the lab already holds messages, the program fails rather than deleting data from an unknown source.
+- **No unbounded `basicConsume`:** `basicGet` is used here to assert **deterministic values**; it is not a recommendation for polling in production services.
+- **Manual consumer ACK:** `basicGet(queue, false)` returns an unacknowledged delivery, and `basicAck` marks it processed.
+- **Publisher confirms:** `waitForConfirmsOrDie` tells us the broker processed the publication; it does not prove a matching queue existed. Hence `mandatory + basic.return` is also required.
+- **`ArrayBlockingQueue` for returns:** client callbacks can execute asynchronously; waiting for a return by message ID with a 5-second timeout is safer than reading an unsynchronized variable.
+- **Counts verified per queue:** one message matching 2 bindings **still produces one** message in that queue.
 
-**Giới hạn lab:** Code giả định không có publisher/consumer khác chạm vào cùng queues trong lúc chạy và vhost lab chưa có dữ liệu cũ. Thời gian chờ 5/10 giây chỉ là timeout kiểm thử. Nếu broker quá tải hoặc có lỗi mạng, cần phân biệt timeout với sai routing thay vì coi mọi timeout là bằng chứng routing sai.
+**Lab assumptions:** The code assumes no other publisher/consumer touches these queues during the run and the lab vhost starts without stale data. The 5/10-second waits are test timeouts only. If the broker is overloaded or has network errors, distinguish timeouts from routing bugs rather than treating every timeout as proof of misrouting.
 
-### 5.2. Kỳ vọng console output
+### 5.2. Expected Console Output
 
-Ví dụ trong chế độ mặc định:
+Example in default mode:
 
 ```text
 RETURN D-03:312:NO_ROUTE
@@ -551,30 +551,30 @@ PASS hp002.t.all       count=6 (acked)
 PASS hp002.t.audit     count=3 (acked)
 
 PASS: 7 queues, 3 exchanges, 2 NO_ROUTE.
-Đã basicAck hết messages kiểm thử.
+Sent basicAck for all test messages.
 ```
 
-Các dòng `RETURN` có thể xen vào thứ tự log khác vì callback chạy bất đồng bộ, nhưng **hai message ID và reply code 312** phải đúng. Nếu kiểm tra `count` thất bại, hãy kiểm tra lại queue cũ có tồn tại hoặc còn messages từ một lần `--keep` trước không.
+The `RETURN` lines may interleave differently because callbacks run asynchronously, but **both message IDs and reply code 312** must match. If `count` checks fail, verify whether an old queue exists or holds leftover messages from a previous `--keep` run.
 
-## 6. Đối chiếu kết quả bằng RabbitMQ CLI
+## 6. Cross-Checking Results with the RabbitMQ CLI
 
-Để inspect resources của lab:
+To inspect lab resources:
 
 ```bash
-# Ba exchanges của bài
+# The three exchanges of the lab
 docker exec rmq-routing-lab rabbitmqctl -p routing_lab \
   list_exchanges name type durable
 
-# Bảy queue và số lượng message ready/unacked
+# Seven queues and ready/unacked message counts
 docker exec rmq-routing-lab rabbitmqctl -p routing_lab \
   list_queues name type messages_ready messages_unacknowledged consumers
 
-# Toàn bộ bindings: source exchange, target queue và binding key
+# All bindings: source exchange, target queue, and binding key
 docker exec rmq-routing-lab rabbitmqctl -p routing_lab \
   list_bindings source_name destination_name destination_kind routing_key
 ```
 
-Nếu chạy CLI trên Windows PowerShell, dùng **mỗi lệnh một dòng**, không dùng ký tự xuống dòng `\` của Bash:
+If running CLI commands in Windows PowerShell, put **each command on a single line** without Bash `\` continuations:
 
 ```powershell
 docker exec rmq-routing-lab rabbitmqctl -p routing_lab list_exchanges name type durable
@@ -582,7 +582,7 @@ docker exec rmq-routing-lab rabbitmqctl -p routing_lab list_queues name type mes
 docker exec rmq-routing-lab rabbitmqctl -p routing_lab list_bindings source_name destination_name destination_kind routing_key
 ```
 
-### 6.1. Những điều cần tìm trong output
+### 6.1. What to Look For in the Output
 
 **Exchange inventory:**
 
@@ -592,9 +592,9 @@ hp002.fanout     fanout     false
 hp002.topic      topic      false
 ```
 
-Ngoài ba exchange này sẽ có các exchange built-in `amq.*` và default exchange (tên rỗng). Không xóa exchanges hệ thống.
+In addition to these three, built-in `amq.*` exchanges and the default exchange (empty name) are present. Do not delete system exchanges.
 
-**Binding inventory sau khi program chạy:**
+**Binding inventory after the program runs:**
 
 | Source exchange | Destination queue | Routing/binding key |
 | --- | --- | --- |
@@ -607,13 +607,13 @@ Ngoài ba exchange này sẽ có các exchange built-in `amq.*` và default exch
 | `hp002.topic` | `hp002.t.all` | `orders.#` |
 | `hp002.topic` | `hp002.t.audit` | `orders.created` |
 
-**Quan trọng:** Binding `(hp002.topic, hp002.t.audit, orders.*)` **đã bị unbind** trong code; đó là kết quả **mong đợi**. Ngoài các binding trên, mỗi queue còn có implicit binding tới default exchange (RabbitMQ có thể trình bày chúng trong danh sách).
+**Important:** Binding `(hp002.topic, hp002.t.audit, orders.*)` **was unbound** in code; that is the **expected** result. Beyond these bindings, every queue also has an implicit binding to the default exchange (RabbitMQ may display these in the listing).
 
-### 6.2. READY count khác UNACKED count
+### 6.2. READY Count Differs from UNACKED Count
 
-Sau chế độ **mặc định**, tất cả các queue của bài có `messages_ready=0` vì code đã `basicGet` + `basicAck`.
+After **default** mode, all lab queues show `messages_ready=0` because the code called `basicGet` + `basicAck`.
 
-Sau chế độ **`--keep` trên lab trống**, kỳ vọng:
+After **`--keep` on a clean lab**, expect:
 
 | Queue | Ready | Unacked |
 | --- | ---: | ---: |
@@ -625,9 +625,9 @@ Sau chế độ **`--keep` trên lab trống**, kỳ vọng:
 | `hp002.t.all` | 6 | 0 |
 | `hp002.t.audit` | 3 | 0 |
 
-Tổng `20` queue-message copies được giữ sau các publishes đã route; khác với **10 event IDs đã gửi**? Chúng ta thực tế publish **3 direct + 2 fanout + 7 topic = 12 messages**, trong đó **2 unroutable**, **10 routed publications**, tạo **20 queue-message copies** trên 7 queues. Đây là minh họa rõ **exchange publish rate khác tổng queue ingress** khi fanout và multi-bind.
+A total of `20` queue-message copies are retained from the routed publishes—why does this differ from **10 sent event IDs**? We actually published **3 direct + 2 fanout + 7 topic = 12 messages**, of which **2 were unroutable**, leaving **10 routed publications** that produced **20 queue-message copies** across 7 queues. This clearly illustrates why **exchange publish rate differs from total queue ingress** under fanout and multi-binding topologies.
 
-### 6.3. Tính đúng số copies
+### 6.3. Counting the Exact Number of Copies
 
 ```text
 Direct: D-01 -> 2 queues; D-02 -> 1; D-03 -> 0  => 3 copies
@@ -636,24 +636,24 @@ Topic : T-01 -> 3; T-02 -> 3; T-03 -> 1
         T-04 -> 1; T-05 -> 0; T-06 -> 2
         T-07 -> 3                                => 13 copies
 
-Tổng queue-message copies = 3 + 4 + 13 = 20
+Total queue-message copies = 3 + 4 + 13 = 20
 ```
 
-**Cẩn thận:** Topic `T-02` được gửi **trước** khi unbind, nên `t.audit` có một bản. `T-06` gửi **sau** khi unbind nên `t.audit` không nhận. Một số ví dụ trên mạng chỉ phân tích wildcard mà bỏ qua yếu tố **thời điểm binding thay đổi**.
+**Careful:** Topic `T-02` is sent **before** unbinding, so `t.audit` receives a copy. `T-06` is sent **after** unbinding, so `t.audit` does not receive it. Many online examples only analyze wildcards while overlooking the **timing of binding changes**.
 
-## 7. Quan sát trong Management UI và HTTP API
+## 7. Observing in Management UI and HTTP API
 
-Mở `http://localhost:15672` và chọn vhost `routing_lab`.
+Open `http://localhost:15672` and select vhost `routing_lab`.
 
-**Exchanges tab:** tìm `hp002.direct`, `hp002.fanout`, `hp002.topic`. Mở từng exchange để xem type và bindings đi tới queue nào.
+**Exchanges tab:** locate `hp002.direct`, `hp002.fanout`, `hp002.topic`. Open each exchange to inspect its type and which queues its bindings target.
 
-**Queues and Streams tab:** tìm bảy queues bắt đầu `hp002. ...`. Nếu chạy `--keep`, chọn một queue và xem số ready messages. Dùng thao tác **Get messages** trên UI có thể làm thay đổi trạng thái message; chỉ thực hiện trên lab và chọn requeue mode nếu muốn giữ message để kiểm tra tiếp.
+**Queues and Streams tab:** locate the seven queues starting with `hp002. ...`. If running `--keep`, select a queue and check its ready message count. Using **Get messages** in the UI can mutate message state; use it only in the lab and choose requeue mode if you want to keep the message for further inspection.
 
-**Connections/Channels tab:** trong lúc Java đang chạy có thể nhìn connection tên `hp002-routing-lab` ở client metadata. Sau khi chương trình kết thúc, connection được đóng theo `try-with-resources`; không coi việc không thấy connection sau khi chạy là lỗi.
+**Connections/Channels tab:** while the Java program is running, you can spot the connection named `hp002-routing-lab` in client metadata. After the program exits, the connection closes via `try-with-resources`; do not mistake its absence afterward for an error.
 
-### 7.1. API read-only để xem bindings
+### 7.1. Read-Only APIs for Inspecting Bindings
 
-RabbitMQ Management API mặc định ở `http://localhost:15672` trong lab. Ví dụ:
+The RabbitMQ Management API defaults to `http://localhost:15672` in the lab. Examples:
 
 ```http
 GET /api/exchanges/routing_lab/hp002.direct
@@ -663,95 +663,95 @@ GET /api/exchanges/routing_lab/hp002.topic/bindings/source
 GET /api/queues/routing_lab/hp002.t.audit
 ```
 
-Các endpoint trên trả thông tin resources/bindings, không publish hay xóa message. Cần auth phù hợp; truy cập qua UI hoặc công cụ API riêng, không chép credentials lab sang scripts production.
+These endpoints return resource/binding metadata without publishing or deleting messages. Appropriate authentication is required; access via the UI or a dedicated API tool, and never copy lab credentials into production scripts.
 
-### 7.2. Nếu muốn quan sát từng bước thay đổi binding
+### 7.2. If You Want to Observe Binding Changes Step by Step
 
-Bản Java bên trên chạy nhanh, nên UI thường chỉ thấy **topology cuối**. Để tự kiểm tra trạng thái **trước và sau unbind**:
+The Java program above runs quickly, so the UI usually shows only the **final topology**. To inspect state **before and after unbind** yourself:
 
-1. Đặt breakpoint Java ngay trước dòng `channel.queueUnbind(T_AUDIT, T, "orders.*")`.
-2. Mở Management UI → Exchanges → `hp002.topic` → Bindings; xác nhận `t.audit` có **hai** binding keys.
-3. Kiểm tra queue `hp002.t.audit` đang có **2** messages (T-01 và T-02).
-4. Step over `queueUnbind(...)` rồi refresh UI: binding `orders.*` biến mất, `orders.created` vẫn còn.
-5. Resume để T-06/T-07 được publish; sau cùng queue có thêm đúng T-07, không nhận T-06.
+1. Set a Java breakpoint right before `channel.queueUnbind(T_AUDIT, T, "orders.*")`.
+2. Open Management UI → Exchanges → `hp002.topic` → Bindings; confirm `t.audit` has **two** binding keys.
+3. Verify queue `hp002.t.audit` currently holds **2** messages (T-01 and T-02).
+4. Step over `queueUnbind(...)` and refresh the UI: the `orders.*` binding disappears while `orders.created` remains.
+5. Resume so T-06/T-07 are published; afterward the queue gains only T-07 and does not receive T-06.
 
-Đây là cách quan sát **thay đổi topology có tính thời gian**, thay vì chỉ kiểm tra kết quả cuối.
+This demonstrates **time-dependent topology changes** rather than inspecting only the end state.
 
-## 8. Thực nghiệm mở rộng: thay binding và dự đoán trước kết quả
+## 8. Extended Experiments: Modifying Bindings and Predicting Outcomes
 
-Trước khi chỉnh code, hãy tự điền bảng kết quả cho các tình huống sau.
+Before editing code, fill in your own predicted result table for each scenario below.
 
-### 8.1. Direct: thêm một queue vào routing key
+### 8.1. Direct: Adding Another Queue to a Routing Key
 
-Nếu thêm:
+If you add:
 
 ```java
 channel.queueBind(D_ERROR, D, "warn");
 ```
 
-sau khi setup và **trước** khi publish D-02, lúc đó D-02 tới đâu?
+after setup and **before** publishing D-02, where does D-02 go?
 
-> **Đáp án:** Cả `hp002.d.error` và `hp002.d.audit` vì hai queues đều bound với `warn`. Direct không giới hạn "một routing key chỉ được vào một queue".
+> **Answer:** Both `hp002.d.error` and `hp002.d.audit`, because both queues are bound with `warn`. Direct exchanges do not restrict "one routing key to one queue."
 
-### 8.2. Fanout: bỏ binding của một queue
+### 8.2. Fanout: Removing a Queue's Binding
 
-Giả sử trước khi gửi F-02, bạn gọi:
+Suppose before sending F-02, you call:
 
 ```java
 channel.queueUnbind(F_OPS, F, "ignored");
 ```
 
-F-02 đi tới đâu?
+Where does F-02 go?
 
-> **Đáp án:** Chỉ `hp002.f.app`. Fanout bỏ qua routing key nhưng **vẫn cần binding tồn tại**. Không có binding nghĩa là queue đó không tham gia fanout.
+> **Answer:** Only `hp002.f.app`. Fanout ignores routing keys, **yet still requires a binding to exist**. Without a binding, the queue does not participate in the fanout.
 
-### 8.3. Topic: `*` khác `#`
+### 8.3. Topic: `*` vs. `#`
 
-Cho queue A binding `orders.*` và queue B binding `orders.#`:
+Given queue A bound to `orders.*` and queue B bound to `orders.#`:
 
 | Routing key | Queue A | Queue B |
 | --- | --- | --- |
-| `orders` | Không | Có |
-| `orders.created` | Có | Có |
-| `orders.eu.created` | Không | Có |
-| `orders.created.eu` | Không | Có |
-| `orders..created` | Không theo quy ước key hợp lệ | Cần tránh key có segment rỗng và test theo semantics/version |
-| `payments.created` | Không | Không |
+| `orders` | No | Yes |
+| `orders.created` | Yes | Yes |
+| `orders.eu.created` | No | Yes |
+| `orders.created.eu` | No | Yes |
+| `orders..created` | Invalid per key conventions | Avoid empty segments and test against exact version semantics |
+| `payments.created` | No | No |
 
-Không sử dụng routing keys chứa segment rỗng/không tuân theo naming contract để suy luận wildcard, vì ứng dụng có thể xử lý khác với mong đợi. Nên thiết kế schema key rõ, ví dụ `domain.action` hoặc `domain.region.action`.
+Do not use routing keys containing empty segments or violating naming contracts to infer wildcard behavior, as applications may handle them unexpectedly. Design an explicit key schema such as `domain.action` or `domain.region.action`.
 
-### 8.4. Topic: một queue có hai binding cùng match
+### 8.4. Topic: One Queue with Two Matching Bindings
 
 ```java
 channel.queueBind(T_AUDIT, T, "orders.created");
 channel.queueBind(T_AUDIT, T, "orders.*");
 ```
 
-Publish một lần với key `orders.created`, body `"E-1"`. Số bản trong `T_AUDIT` là bao nhiêu?
+Publish once with key `orders.created` and body `"E-1"`. How many copies arrive in `T_AUDIT`?
 
-> **Đáp án:** **Một bản**. RabbitMQ bảo đảm một publication **không được giao nhiều lần vào cùng một queue chỉ vì nhiều binding khác nhau cùng match**. Nhưng nếu publisher thực hiện hai `basicPublish` độc lập cùng payload thì đó là **hai** publications, có thể là duplicate business event và cần consumer idempotency.
+> **Answer:** **One copy**. RabbitMQ guarantees a single publication **is not delivered multiple times to the same queue merely because multiple bindings match**. However, if the publisher executes two separate `basicPublish` calls with the same payload, those are **two** publications, which can create duplicate business events requiring consumer idempotency.
 
-### 8.5. Nếu dùng một queue thay vì nhiều queue?
+### 8.5. What If You Use One Queue Instead of Multiple Queues?
 
-Khi hai consumers cùng gọi `basicConsume` trên **cùng một queue**, chúng **cạnh tranh nhận deliveries**; mỗi message thường chỉ được giao cho một consumer tại một thời điểm (có thể redeliver khi NACK/mất ACK). Đây là **competing consumers**, khác với fanout nhiều queues.
+When two consumers both call `basicConsume` on **the same queue**, they **compete for deliveries**; each message is normally delivered to one consumer at a time (with possible redelivery on NACK/lost ACK). That is **competing consumers**, unlike fanout across multiple queues.
 
 ```text
 Fanout -> Queue A -> Consumer A
        -> Queue B -> Consumer B
-  => Mỗi queue có một bản.
+  => Each queue gets its own copy.
 
 Direct -> Queue A -> Consumer A1
                   -> Consumer A2
-  => Các consumers cùng chia delivery của Queue A.
+  => Consumers split deliveries from Queue A.
 ```
 
-**Nhớ:** exchange quyết định **queue đích**; broker/queue và consumer concurrency quyết định **delivery tới consumer nào**.
+**Remember:** exchanges decide **destination queues**; the broker/queue and consumer concurrency decide **which consumer gets the delivery**.
 
-## 9. Từ Java Client sang Spring AMQP
+## 9. From Java Client to Spring AMQP
 
-Trong Spring Boot, bạn có thể định nghĩa exchange/queue/binding bằng `@Bean` để `RabbitAdmin` quản lý topology lúc khởi động; publisher dùng `RabbitTemplate`, consumer dùng `@RabbitListener`. Không nên declare queue/exchange/binding cho từng HTTP request.
+In Spring Boot, you can declare exchanges/queues/bindings as `@Bean`s so `RabbitAdmin` manages topology at startup; publishers use `RabbitTemplate` and consumers use `@RabbitListener`. Do not declare queues/exchanges/bindings per HTTP request.
 
-### 9.1. Ví dụ ba loại exchange như Spring beans
+### 9.1. Example of the Three Exchange Types as Spring Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -811,14 +811,14 @@ class RoutingTopologyConfig {
             .to(directExchange).with("warn");
     }
 
-    // Tương tự: tạo f.app/f.ops và t.one/t.all/t.audit,
-    // khai báo bindings theo bảng ở phần 3.
+    // Similarly: define f.app/f.ops and t.one/t.all/t.audit,
+    // and declare bindings per the table in Section 3.
 }
 ```
 
-Đây là **fragment** minh họa cách Spring biểu diễn topology, **chưa đủ cả bảy queue**. Nếu muốn chạy tương đương Java lab, phải bổ sung các beans còn lại, đặt đúng bean names/qualifiers khi có nhiều Queue/Exchange, và tránh hai ứng dụng cùng auto-declare topology với arguments không tương đương.
+This is a **fragment** illustrating how Spring models topology and **does not yet include all seven queues**. To run the full equivalent of the Java lab, add the remaining beans, set explicit bean names/qualifiers when multiple Queues/Exchanges exist, and prevent two applications from auto-declaring conflicting arguments.
 
-### 9.2. Publish với `RabbitTemplate`
+### 9.2. Publishing with `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -846,11 +846,11 @@ class LabPublisher {
 }
 ```
 
-**Lưu ý overload:** `convertAndSend(exchange, routingKey, message)` có **ba đối số**, đối số đầu là exchange. Overload hai đối số `convertAndSend(routingKey, message)` dùng default exchange, không phải custom exchange đang thử.
+**Overload note:** `convertAndSend(exchange, routingKey, message)` takes **three arguments**, where the first is the exchange. The two-argument overload `convertAndSend(routingKey, message)` uses the default exchange, not the custom exchange under test.
 
-Trong ứng dụng tin cậy cao: bật publisher confirms, mandatory returns, manual ACK và idempotency. `RabbitTemplate.convertAndSend` trả về bình thường không tự chứng minh message đã đến đúng queue.
+In high-reliability applications: enable publisher confirms, mandatory returns, manual ACK, and idempotency. `RabbitTemplate.convertAndSend` returning normally does not prove the message reached the right queue.
 
-### 9.3. Ví dụ consumer manual ACK
+### 9.3. Manual ACK Consumer Example
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -864,42 +864,42 @@ public class LabConsumer {
             throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
 
-        // Lab: chỉ ghi log. Production: transaction + eventId dedup.
+        // Lab: log only. Production: transaction + eventId dedup.
         System.out.println(new String(message.getBody()));
         channel.basicAck(tag, false);
     }
 }
 ```
 
-Listener cần được tạo trong Spring context và container đặt `acknowledge-mode: manual`. Với thực tế, dùng `StandardCharsets.UTF_8` và chỉ ACK sau khi business transaction đã thành công. Nếu xử lý lỗi, chọn NACK/DLX/retry phù hợp; không requeue vô hạn khi poison message.
+The listener must be registered in the Spring context with the container configured for `acknowledge-mode: manual`. In real code, specify `StandardCharsets.UTF_8` and ACK only after the business transaction succeeds. On errors, pick an appropriate NACK/DLX/retry strategy; never requeue poison messages indefinitely.
 
-## 10. Publisher confirm, mandatory return và phạm vi độ tin cậy
+## 10. Publisher Confirm, Mandatory Return, and Reliability Scope
 
-Bài thực hành **không chỉ** gửi rồi đếm queue; nó còn kiểm tra **hai tín hiệu khác nhau**.
+This lab does **not only** publish and count queue items; it also inspects **two distinct signals**.
 
-### 10.1. Publisher confirm
+### 10.1. Publisher Confirm
 
 ```text
 Publisher -- basic.publish --> Exchange --> Queues
 Publisher <-- basic.ack (confirm) -- Broker
 ```
 
-Khi bật `channel.confirmSelect()`, RabbitMQ phát confirm ACK/NACK cho publication. Confirm không phải consumer ACK. Với message transient trong non-durable queue ở lab, confirm cho biết broker xử lý publication theo semantics tương ứng, **không** là cam kết message sống qua broker restart.
+When `channel.confirmSelect()` is enabled, RabbitMQ emits confirm ACK/NACK for publications. Confirm is not consumer ACK. With transient messages in non-durable queues in this lab, confirm indicates the broker processed the publication under those semantics—it is **not** a guarantee that the message survives a broker restart.
 
-### 10.2. Mandatory return
+### 10.2. Mandatory Return
 
 ```text
 Publisher -- basic.publish(mandatory=true) --> Exchange
-            (không có queue nào match)
+            (no matching queue)
 Publisher <-- basic.return(312 NO_ROUTE) ----- Broker
 Publisher <-- publisher confirm ACK ---------- Broker
 ```
 
-Với publication **unroutable**, broker có thể confirm ACK sau khi xác định không có destination; vì vậy **confirm ACK một mình không chứng minh queue đã nhận message**. Callback `basic.return` là cách phân biệt, nếu `mandatory=true`. RabbitMQ gửi return trước confirm của publication đó trên protocol; ví dụ Java dùng queue chờ callback cho dễ kiểm chứng.
+For an **unroutable** publication, the broker may send confirm ACK after determining there is no destination; therefore **confirm ACK alone does not prove a queue received the message**. The `basic.return` callback is how you detect this when `mandatory=true`. RabbitMQ sends the return before the confirm for that publication at the protocol level; the Java example uses a queue to await the callback for clear verification.
 
-### 10.3. Khi exchange không tồn tại
+### 10.3. When the Exchange Does Not Exist
 
-Đây **không phải NO_ROUTE**:
+This is **not NO_ROUTE**:
 
 ```text
 Publish exchange = hp002.missing
@@ -907,55 +907,55 @@ Broker: 404 NOT_FOUND - no exchange in vhost routing_lab
 Broker: channel.close
 ```
 
-Không nên thêm case này trực tiếp vào hàm `publish` chính vì channel bị đóng sẽ làm các assertion còn lại không chạy. Hãy thử riêng trên **channel thăm dò mới** ở lab sau khi đã hoàn thành ba thí nghiệm chính.
+Do not add this case directly inside the main `publish` flow because the closed channel would prevent subsequent assertions from running. Test it separately on a **fresh probing channel** in the lab after finishing the three main experiments.
 
-### 10.4. So sánh các mức bảo đảm
+### 10.4. Comparing Guarantee Levels
 
-| Tình huống | Tín hiệu | Điều biết chắc |
+| Situation | Signal | What is known for sure |
 | --- | --- | --- |
-| `basic.publish` return bình thường | API call hoàn tất phía client | Chưa chứng minh broker đã nhận |
-| Confirm ACK + không bị return | Broker đã nhận trách nhiệm publish theo queue semantics | Chưa chứng minh consumer business commit |
-| `basic.return NO_ROUTE` | Không có destination route theo điều kiện mandatory | Không thể coi event là delivered vào queue |
-| Consumer `basicAck` sau xử lý | Broker xóa delivery khỏi trạng thái chưa ACK | Cần DB transaction/idempotency nếu có side effect |
-| Mất confirm khi network lỗi | Kết quả có thể **UNKNOWN** | Replay có thể tạo duplicate, nên dùng event ID ổn định |
+| `basic.publish` returns normally | Client-side API call completed | Does not prove the broker received it |
+| Confirm ACK + not returned | Broker accepted responsibility for publish per queue semantics | Does not prove consumer business commit |
+| `basic.return NO_ROUTE` | No matching destination route under mandatory rules | Event cannot be treated as delivered to a queue |
+| Consumer `basicAck` after processing | Broker removes delivery from unACKed state | Still requires DB transaction/idempotency for side effects |
+| Confirm lost on network error | Result may be **UNKNOWN** | Replaying may create duplicates, so use a stable event ID |
 
-Ở production nên dùng **durable exchange/queue, persistent messages, publisher confirms, consumer manual ACK, outbox và idempotent handler** khi yêu cầu dữ liệu bền vững. Thí nghiệm routing này cố ý dùng **non-durable/transient** để đơn giản hóa.
+In production, use **durable exchanges/queues, persistent messages, publisher confirms, consumer manual ACKs, an outbox, and idempotent handlers** when durability is required. This routing experiment intentionally uses **non-durable/transient** settings for simplicity.
 
-## 11. Lỗi hay gặp và runbook chẩn đoán
+## 11. Common Errors and Diagnostic Runbook
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| `ACCESS_REFUSED` khi khai báo | User không có `configure`/`write`/`read` trong vhost | Kiểm tra permissions; dùng đúng vhost/user lab |
-| `404 NOT_FOUND - no exchange` | Publisher gõ sai exchange name hoặc chưa declare | `list_exchanges`, sửa tên; channel lỗi phải tạo mới |
-| `406 PRECONDITION_FAILED` | Redeclare exchange cũ với type khác hoặc queue flags khác | Không redeclare cùng tên type khác; reset lab hoặc tạo versioned name |
-| `NO_ROUTE` bất ngờ | Không có binding match, sai routing key hoặc vhost | `list_bindings`, so sánh exact/pattern |
-| Fanout chỉ đến một queue | Queue thứ hai chưa bind hoặc binding đã bị gỡ | `list_bindings`, thêm binding đúng |
-| Topic `orders` không tới `orders.*` | `*` cần đúng một từ | Dùng `orders.#` nếu muốn match không hoặc nhiều từ |
-| Topic queue nhận một bản dù hai binding match | Đây là hành vi **đúng** | Một publication → tối đa một bản mỗi queue |
-| `--keep` lần hai báo đếm sai | Message cũ còn trong queue; code không purge | Dùng container lab mới/queue prefix mới, không xóa dữ liệu tùy tiện |
-| Java nhận `Connection refused` | Docker chưa sẵn sàng hoặc sai port host | `docker ps`, `rabbitmq-diagnostics ping`, port map |
-| UI không kết nối | Cổng 15672 chưa mở hoặc credentials/vhost sai | `docker logs`, port mapping, user tags |
-| Confirm timeout | Broker/IO/network chậm hoặc connection lỗi | Kiểm tra logs/alarms; không suy ngay là routing key sai |
-| Sau mặc định queue `ready=0` | Program đã `basicAck` messages | Chạy `--keep` trên vhost lab trống để inspect |
-| Spring không tạo được binding | RabbitAdmin chưa chạy hoặc Queue/Exchange beans thiếu | Verify bean graph và startup logs |
-| Cùng message tới hai **queues** | Exchange route theo cả hai bindings | Đây là pub/sub fan-out ở mức queue, không phải duplicate trong một queue |
+| `ACCESS_REFUSED` on declare | User lacks `configure`/`write`/`read` in vhost | Check permissions; use exact lab vhost/user |
+| `404 NOT_FOUND - no exchange` | Publisher misspelled exchange name or missed declare | `list_exchanges`, fix name; failed channel must be recreated |
+| `406 PRECONDITION_FAILED` | Redeclared existing exchange/queue with different type or flags | Never redeclare same name with different type; reset lab or use versioned name |
+| Unexpected `NO_ROUTE` | Missing binding, wrong routing key, or wrong vhost | `list_bindings`, compare exact/pattern keys |
+| Fanout reaches only one queue | Second queue unbound or binding was removed | `list_bindings`, add proper binding |
+| Topic `orders` misses `orders.*` | `*` requires exactly one word | Use `orders.#` to match zero or more words |
+| Topic queue gets one copy despite two matching bindings | This is **correct** behavior | One publication → at most one copy per queue |
+| Second `--keep` run fails count check | Old messages remain in queue; code does not purge | Use a fresh lab container/queue prefix; do not delete data indiscriminately |
+| Java receives `Connection refused` | Docker not ready yet or wrong host port | `docker ps`, `rabbitmq-diagnostics ping`, check port mapping |
+| UI cannot connect | Port 15672 closed or wrong credentials/vhost | `docker logs`, port mapping, user tags |
+| Confirm timeout | Slow broker/IO/network or broken connection | Check logs/alarms; do not assume wrong routing key immediately |
+| After default mode queue has `ready=0` | Program `basicAck`ed all messages | Run `--keep` on an empty lab vhost to inspect |
+| Spring fails to create bindings | RabbitAdmin did not run or Queue/Exchange beans missing | Verify bean graph and startup logs |
+| Same message reaches two **queues** | Exchange routed across both bindings | Queue-level pub/sub fan-out, not a duplicate inside one queue |
 
-### 11.1. Checklist khi assertions fail
+### 11.1. Checklist When Assertions Fail
 
-1. **Dừng thử gửi thêm**; ghi rõ queue nào và expected vs actual.
-2. Kiểm tra chương trình chạy `--keep` hay mặc định; nếu đã chạy trước đó có backlog.
-3. Đối chiếu `list_exchanges` và `list_bindings` ở **đúng vhost routing_lab**.
-4. Kiểm tra queue ready/unacked; nếu có consumer khác lấy message, giả định lab cô lập bị phá.
-5. Kiểm tra `basic.return`: có đúng D-03 và T-05 không?
-6. So sánh thời điểm `queueUnbind` với thời điểm publish T-06/T-07.
-7. Nếu có `404/406`, **channel đã đóng**, không tiếp tục trên cùng object.
-8. Nếu timeout network, thu logs trước khi rerun; không dùng loop retry vô hạn để làm sạch cảnh báo.
+1. **Stop re-sending blindly**; record which queue failed and expected vs. actual counts.
+2. Check whether the program ran with `--keep` or default mode; prior runs may have left backlog.
+3. Cross-check `list_exchanges` and `list_bindings` in the **exact `routing_lab` vhost**.
+4. Check queue ready/unacked; if another consumer drained messages, lab isolation was broken.
+5. Inspect `basic.return`: were only D-03 and T-05 returned?
+6. Compare the timing of `queueUnbind` against publishing T-06/T-07.
+7. If `404/406` occurred, **the channel is closed**—do not reuse the same channel object.
+8. On network timeouts, collect logs before rerunning; never use an infinite retry loop to hide warnings.
 
-## 12. Bài tập biến đổi có kiểm chứng
+## 12. Verifiable Variation Exercises
 
-### Bài 1 — Direct hai routing keys, ba queues
+### Exercise 1 — Direct: Two Routing Keys, Three Queues
 
-Tạo thêm queue `hp002.d.critical` và hai bindings `error`, `fatal` vào `hp002.direct`. Gửi:
+Create an additional queue `hp002.d.critical` with two bindings `error` and `fatal` to `hp002.direct`. Send:
 
 ```text
 D-10 / error
@@ -963,17 +963,17 @@ D-11 / fatal
 D-12 / info
 ```
 
-**Yêu cầu:** Lập bảng queue nào nhận event nào; bật `mandatory` để kiểm chứng D-12. Hỏi: D-10 có vào cả `d.error` và `d.critical` không?
+**Task:** Tabulate which queue receives which event; enable `mandatory` to verify D-12. Question: Does D-10 enter both `d.error` and `d.critical`?
 
-**Đáp án gợi ý:** Có; `d.error` bound `error` và `d.critical` cũng bound `error`. D-11 vào `d.critical`; D-12 trả `NO_ROUTE` nếu không queue nào bound `info`. Nếu `d.audit` từ bài chính còn bound `error`, nó cũng nhận D-10.
+**Suggested answer:** Yes; `d.error` is bound to `error` and `d.critical` is also bound to `error`. D-11 enters `d.critical`; D-12 triggers `NO_ROUTE` if no queue is bound to `info`. If `d.audit` from the main exercise is still bound to `error`, it also receives D-10.
 
-### Bài 2 — Fanout và người đăng ký muộn
+### Exercise 2 — Fanout and Late Subscriber
 
-Gửi F-10 vào `hp002.fanout` khi chỉ `f.app` đã bind. Sau đó bind `f.ops`, rồi gửi F-11.
+Send F-10 to `hp002.fanout` while only `f.app` is bound. Then bind `f.ops` and send F-11.
 
-**Đáp án:** `f.app` nhận F-10/F-11; `f.ops` chỉ nhận F-11. Fanout **không replay** message đã phát trước khi binding được tạo.
+**Answer:** `f.app` receives F-10 and F-11; `f.ops` receives only F-11. Fanout **does not replay** messages published before the binding existed.
 
-### Bài 3 — Topic với routing key nhiều cấp
+### Exercise 3 — Topic with Multi-Level Routing Keys
 
 Bindings:
 
@@ -984,7 +984,7 @@ Q3: *.created
 Q4: #
 ```
 
-Các routing key:
+Routing keys:
 
 ```text
 orders.created
@@ -995,107 +995,107 @@ orders
 
 | Key | Q1 | Q2 | Q3 | Q4 |
 | --- | --- | --- | --- | --- |
-| `orders.created` | Có | Có | Có | Có |
-| `orders.eu.created` | Không | Có | Không | Có |
-| `payments.created` | Không | Không | Có | Có |
-| `orders` | Không | Có | Không | Có |
+| `orders.created` | Yes | Yes | Yes | Yes |
+| `orders.eu.created` | No | Yes | No | Yes |
+| `payments.created` | No | No | Yes | Yes |
+| `orders` | No | Yes | No | Yes |
 
-**Yêu cầu mở rộng:** Tạo một queue có cả bindings `orders.*` và `orders.created`, publish một lần `orders.created`, đo queue chỉ tăng 1.
+**Extension task:** Create a queue with both `orders.*` and `orders.created` bindings, publish `orders.created` once, and verify the queue increments by 1.
 
-### Bài 4 — Binding thay đổi giữa một batch
+### Exercise 4 — Binding Change Mid-Batch
 
-Một publisher gửi:
+A publisher sends:
 
 ```text
-10 message key=orders.created
-unbind "orders.*" khỏi queue Q
-10 message key=orders.cancelled
+10 messages key=orders.created
+unbind "orders.*" from queue Q
+10 messages key=orders.cancelled
 ```
 
-Q còn binding `orders.created`. Có thể dự kiến Q nhận bao nhiêu message?
+Q retains binding `orders.created`. How many messages can Q be expected to receive?
 
-**Đáp án:** Q nhận 10 message đầu, không nhận 10 message sau, nếu thao tác unbind đã được broker xác nhận **trước** khi publish batch sau và không có other matching bindings. Khi thay binding trong production, các publishers đồng thời có thể tạo race; cần cutover protocol thay vì chỉ nhìn kết quả trong một channel lab tuần tự.
+**Answer:** Q receives the first 10 messages and none of the second 10, provided the unbind was confirmed by the broker **before** publishing the second batch and no other matching bindings exist. Changing bindings while concurrent publishers are active in production can introduce races; use a cutover protocol rather than relying on single-channel sequential lab timing.
 
-### Bài 5 — Phân biệt duplicate event với multiple binding matches
+### Exercise 5 — Distinguishing Duplicate Events from Multiple Matching Bindings
 
-Publisher gọi hai lần `basicPublish` với **cùng event ID** tới `hp002.topic`, key `orders.created`. Queue `t.audit` có hai bindings cùng match.
+A publisher calls `basicPublish` twice with the **same event ID** to `hp002.topic`, key `orders.created`. Queue `t.audit` has two matching bindings.
 
-**Đáp án:** `t.audit` nhận **2 messages** do **hai publications** độc lập, không phải 4. Nếu consumer làm business side effect, cần idempotency theo event ID. Không suy RabbitMQ tự deduplicate hai lần publish có cùng body.
+**Answer:** `t.audit` receives **2 messages** from **two** independent publications, not 4. If the consumer performs business side effects, it needs idempotency by event ID. Do not assume RabbitMQ automatically deduplicates two publishes with the same body.
 
-## 13. Hoàn tất lab và dọn tài nguyên
+## 13. Finishing the Lab and Cleaning Up Resources
 
-Với chương trình mặc định, queues đã không còn messages nhưng **exchanges/queues/bindings** vẫn tồn tại vì khai báo `autoDelete=false`. Chế độ `--keep` cố ý giữ messages để inspect.
+In default mode, queues are empty, yet **exchanges/queues/bindings** persist because `autoDelete=false`. `--keep` intentionally leaves messages for inspection.
 
-Nếu cần trả lab về trạng thái ban đầu, với **container chuyên dụng này** và đã xác minh không có dữ liệu/volume quan trọng:
+To reset the lab cleanly, targeting **only this dedicated container** after confirming no important data or volume exists:
 
 ```bash
-# Chỉ xóa container lab không mount volume.
+# Deletes only the lab container with no mounted volume.
 docker rm -f rmq-routing-lab
 ```
 
-**Lệnh này xóa toàn bộ broker container lab, không phải chỉ ba exchanges của bài.** Kiểm tra tên container, volume và dữ liệu trước khi chạy; không áp dụng nguyên xi cho RabbitMQ production hoặc container đang được người khác dùng.
+**This command deletes the entire lab broker container, not just the three exchanges.** Check container names, volumes, and data before running; never apply blindly to production RabbitMQ or containers shared with others.
 
-Nếu muốn giữ container và tạo lại sạch các resources `hp002.*`:
+If you want to keep the container and recreate `hp002.*` resources cleanly:
 
-- Dùng Management UI theo **đúng vhost routing_lab** để inspect rồi xóa từng resource với owner approval.
-- Không xóa hàng loạt bằng một regex rộng hoặc xóa vhost đang có queue khác.
-- Không dùng `purge` để che nguyên nhân test fail khi không biết messages thuộc ai.
-- Sau khi đã xác minh không cần messages, có thể chủ động tạo **vhost lab mới** để test lại.
+- Use the Management UI scoped to **the exact `routing_lab` vhost** to inspect and delete individual resources with owner approval.
+- Never bulk-delete using a broad regex or delete a vhost containing other queues.
+- Never use `purge` to hide test failures when you do not know who owns the messages.
+- After confirming messages are no longer needed, you may intentionally create a **new lab vhost** for retesting.
 
-## 14. Câu hỏi tự kiểm tra cuối bài
+## 14. End-of-Lesson Self-Check Questions
 
-**Câu 1.** Direct exchange có thể gửi một publication vào hai queues không?
+**Question 1.** Can a direct exchange send one publication to two queues?
 
-> **Có.** Nếu cả hai queues có binding keys bằng routing key của publication.
+> **Yes.** If both queues have binding keys equal to the publication's routing key.
 
-**Câu 2.** Fanout exchange có quan tâm routing key `"error"` hay `"info"` không?
+**Question 2.** Does a fanout exchange care whether the routing key is `"error"` or `"info"`?
 
-> **Không.** Nó gửi một bản tới mỗi destination queue đã bind, bất kể routing key.
+> **No.** It sends one copy to every bound destination queue regardless of routing key.
 
-**Câu 3.** Với topic, `orders.*` có match `orders.eu.created` không?
+**Question 3.** With topic exchanges, does `orders.*` match `orders.eu.created`?
 
-> **Không.** `*` chỉ match đúng một từ; cần `orders.#` để match số từ biến thiên sau `orders`.
+> **No.** `*` matches strictly one word; `orders.#` is needed to match a variable number of words after `orders`.
 
-**Câu 4.** `orders.#` có match chính key `orders` không?
+**Question 4.** Does `orders.#` match the key `orders` itself?
 
-> **Có.** `#` match từ không đến nhiều từ.
+> **Yes.** `#` matches zero or more words.
 
-**Câu 5.** Một queue có hai bindings match cùng một publication. Nhận mấy bản?
+**Question 5.** One queue has two bindings matching the same publication. How many copies does it receive?
 
-> **Một bản**. Hai lần publish cùng body lại là hai publications khác nhau.
+> **One copy.** Publishing twice with the same body constitutes two separate publications.
 
-**Câu 6.** Vì sao D-03 và T-05 có publisher confirm ACK nhưng không có message trong queue?
+**Question 6.** Why did D-03 and T-05 receive publisher confirm ACKs yet leave no messages in any queue?
 
-> Vì exchange đã xử lý publication nhưng không có destination match. `mandatory=true` giúp nhận `basic.return(312 NO_ROUTE)`.
+> Because the exchange processed the publication, but no destination matched. `mandatory=true` enables receiving `basic.return(312 NO_ROUTE)`.
 
-**Câu 7.** `basicGet(queue, false)` yêu cầu điều gì?
+**Question 7.** What does `basicGet(queue, false)` require?
 
-> Consumer phải gửi `basicAck`/`basicNack` sau khi nhận delivery; nếu channel đóng mà chưa ACK, RabbitMQ có thể requeue message.
+> The consumer must send `basicAck`/`basicNack` after receiving the delivery; if the channel closes before ACK, RabbitMQ may requeue the message.
 
-**Câu 8.** Sau `queueUnbind(T_AUDIT, T, "orders.*")`, key `orders.created` còn tới `t.audit` không?
+**Question 8.** After `queueUnbind(T_AUDIT, T, "orders.*")`, does `orders.created` still reach `t.audit`?
 
-> **Có**, nhờ binding `orders.created` vẫn tồn tại.
+> **Yes**, because the `orders.created` binding still exists.
 
-**Câu 9.** Có nên gọi `queueDeclare` hoặc `exchangeDeclare` trên mỗi `basicPublish` ở production không?
+**Question 9.** Should `queueDeclare` or `exchangeDeclare` be called on every `basicPublish` in production?
 
-> **Không.** Quản lý topology tại startup/provisioning; data-plane hot path chỉ publish/confirm.
+> **No.** Manage topology at startup/provisioning; the data-plane hot path should only publish and confirm.
 
-**Câu 10.** Vì sao phải chạy lab trong vhost riêng?
+**Question 10.** Why must the lab run in a dedicated vhost?
 
-> Để tránh đụng exchange/queue thật, lỗi declare equivalence, retry/DLX hoặc xóa nhầm dữ liệu production.
+> To avoid colliding with real exchanges/queues, declaration equivalence errors, retry/DLX interference, or accidentally deleting production data.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct, fanout, topic, default exchange và bindings.
-- [RabbitMQ — Java Tutorial 3: Publish/Subscribe](https://www.rabbitmq.com/tutorials/tutorial-three-java): fanout exchange, server-named queues và broadcast.
-- [RabbitMQ — Java Tutorial 4: Routing](https://www.rabbitmq.com/tutorials/tutorial-four-java): direct exchange, multiple bindings và routing keys.
-- [RabbitMQ — Java Tutorial 5: Topics](https://www.rabbitmq.com/tutorials/tutorial-five-java): `*`, `#` và nhiều bindings cùng match.
-- [RabbitMQ — AMQP 0-9-1 Conformance](https://www.rabbitmq.com/docs/specification): không giao cùng publication nhiều lần vào cùng queue do nhiều bindings.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `exchangeDeclare`, `queueBind`, `queueUnbind`, `basicGet`, manual ACK và thread safety.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher ACK/NACK, mandatory returns trước confirm, consumer acknowledgements.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher confirms, routing safety, duplicates và retry.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): UI, API 15672 và kiểm tra queues/exchanges.
-- [RabbitMQ — Download](https://www.rabbitmq.com/docs/download): Docker image `rabbitmq:4-management` để thực hành.
-- [Spring AMQP — Broker Configuration](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declarable exchanges, queues, bindings và RabbitAdmin.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct, fanout, topic, default exchange, and bindings.
+- [RabbitMQ — Java Tutorial 3: Publish/Subscribe](https://www.rabbitmq.com/tutorials/tutorial-three-java): fanout exchange, server-named queues, and broadcast.
+- [RabbitMQ — Java Tutorial 4: Routing](https://www.rabbitmq.com/tutorials/tutorial-four-java): direct exchange, multiple bindings, and routing keys.
+- [RabbitMQ — Java Tutorial 5: Topics](https://www.rabbitmq.com/tutorials/tutorial-five-java): `*`, `#`, and multiple matching bindings.
+- [RabbitMQ — AMQP 0-9-1 Conformance](https://www.rabbitmq.com/docs/specification): preventing duplicate delivery of the same publication into a single queue via multiple bindings.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `exchangeDeclare`, `queueBind`, `queueUnbind`, `basicGet`, manual ACK, and thread safety.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher ACK/NACK, mandatory returns before confirm, and consumer acknowledgements.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher confirms, routing safety, duplicates, and retries.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): UI, port 15672 API, and inspecting queues/exchanges.
+- [RabbitMQ — Download](https://www.rabbitmq.com/docs/download): `rabbitmq:4-management` Docker image for hands-on labs.
+- [Spring AMQP — Broker Configuration](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declarable exchanges, queues, bindings, and RabbitAdmin.
 
-**Ghi nhớ:** **direct so khớp chính xác**, **fanout gửi đến mọi queue đã bind**, **topic dùng `*` cho một từ và `#` cho từ không tới nhiều từ**. Exchange có thể route một publication đến nhiều queues; nhiều bindings cùng match **không làm cùng queue nhận hai bản**. Kết hợp **topology inspection + kiểm thử message body/count + publisher confirm + mandatory return** để chứng minh định tuyến đúng thay vì chỉ nhìn một log “sent”.
+**Takeaway:** **direct matches exact keys**, **fanout sends to every bound queue**, and **topic uses `*` for one word and `#` for zero or more words**. An exchange can route one publication to multiple queues; multiple matching bindings **never cause the same queue to receive two copies**. Combine **topology inspection + message body/count verification + publisher confirm + mandatory return** to prove routing correctness rather than trusting a single "sent" log line.

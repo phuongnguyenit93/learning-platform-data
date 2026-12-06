@@ -1,26 +1,26 @@
-# Sử dụng loop_control, loop_var và nhãn hiển thị
+# Using `loop_control`, `loop_var`, and Display Labels
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Ansible, `loop` giúp thực hiện cùng một tác vụ với nhiều phần tử: tạo nhiều tài khoản, kiểm tra nhiều dịch vụ, xử lý danh sách cổng hoặc sinh file cấu hình cho từng ứng dụng. Khi một phần tử là dictionary lớn, đầu ra mặc định có thể dài và khó đọc. Khi có vòng lặp lồng nhau hoặc task được tái sử dụng, tên biến mặc định `item` lại dễ gây xung đột.
+In Ansible, `loop` lets you perform the same operation across multiple items: creating accounts, checking services, handling port lists, or generating config files per application. When an item is a large dictionary, default output can become long and hard to read. When loops are nested or tasks are reused, the default variable name `item` easily causes collisions.
 
-`loop_control` cho phép **điều chỉnh cách Ansible quản lý và hiển thị từng lượt lặp**. Bài này tập trung vào hai tính năng cốt lõi: `loop_control.loop_var` để đặt tên rõ ràng cho phần tử hiện tại và `loop_control.label` để rút gọn nhãn trong output. Bạn cũng sẽ học `index_var`, `extended`, `pause` và cách sử dụng chúng cùng `when`, `register`, `include_tasks` trong quá trình tự động hóa cấu hình nhiều máy.
+`loop_control` lets you **customize how Ansible manages and displays each loop iteration**. This lesson focuses on two core features: `loop_control.loop_var` to give the current element a clear name, and `loop_control.label` to shorten labels in output. You will also learn `index_var`, `extended`, `pause`, and how to combine them with `when`, `register`, and `include_tasks` during multi-host configuration automation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `loop`, `item` và `loop_control`, phân biệt giới hạn của chúng với tính song song giữa các host.
-- Đặt `label` phù hợp để dễ tìm host, service hoặc tài nguyên gây lỗi trong log.
-- Đổi `item` thành tên có nghĩa bằng `loop_var` và tránh va chạm trong vòng lặp lồng nhau.
-- Lấy chỉ số lần lặp bằng `index_var` và metadata qua `extended: true`.
-- Kết hợp vòng lặp với `when`, `register`, `assert` và các tác vụ cấu hình có kiểm soát.
+- Explain the roles of `loop`, `item`, and `loop_control`, distinguishing their boundaries from parallelism across hosts.
+- Set appropriate `label` values to easily spot failing hosts, services, or resources in logs.
+- Rename `item` to a meaningful name using `loop_var` and avoid collisions in nested loops.
+- Capture iteration indices with `index_var` and loop metadata via `extended: true`.
+- Combine loops with `when`, `register`, `assert`, and controlled configuration tasks.
 
-## 1. Cơ chế mặc định của loop và lý do cần loop_control
+## 1. Default Behavior of `loop` and Why `loop_control` Is Needed
 
-Ví dụ inventory của nhóm web chứa một danh sách dịch vụ. Một task Ansible có thể dùng `loop`:
+Suppose a web group's inventory contains a list of services. An Ansible task can use `loop`:
 
 ```yaml
 ---
-- name: Thử loop cơ bản trên controller
+- name: Try basic loop on controller
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
@@ -35,25 +35,25 @@ Ví dụ inventory của nhóm web chứa một danh sách dịch vụ. Một ta
         enabled: false
 
   tasks:
-    - name: In cấu hình từng dịch vụ
+    - name: Print each service configuration
       ansible.builtin.debug:
         msg: "Service {{ item.name }} uses port {{ item.port }}"
       loop: "{{ services }}"
 ```
 
-Khi task chạy, Ansible lần lượt gán các phần tử vào biến **mặc định `item`**:
+When the task runs, Ansible sequentially assigns elements to the **default `item`** variable:
 
 ```text
-Lần 1: item = {name: api, port: 8080, enabled: true}
-Lần 2: item = {name: worker, port: 9090, enabled: false}
+Iteration 1: item = {name: api, port: 8080, enabled: true}
+Iteration 2: item = {name: worker, port: 9090, enabled: false}
 ```
 
-Nếu danh sách có hàng chục thuộc tính, output có thể in nhãn `item={...}` rất dài cho mỗi lượt. Trong code được tái sử dụng, `item` cũng không cho người đọc biết đó là một dịch vụ, một host hay một cổng.
+If a list item has dozens of attributes, output can print very long `item={...}` labels for each iteration. In reused code, `item` also fails to tell readers whether the element is a service, a host, or a port.
 
-`loop_control` được đặt **cùng cấp với `loop` trong task**, không phải bên trong tham số module:
+`loop_control` is placed **at the same indentation level as `loop` in the task**, not inside module parameters:
 
 ```yaml
-- name: In tên dịch vụ với nhãn ngắn
+- name: Print service name with short label
   ansible.builtin.debug:
     msg: "Port {{ item.port }}"
   loop: "{{ services }}"
@@ -61,24 +61,24 @@ Nếu danh sách có hàng chục thuộc tính, output có thể in nhãn `item
     label: "{{ item.name }}"
 ```
 
-Bây giờ nhãn lượt lặp được hiển thị ngắn như `(item=api)` hoặc `(item=worker)`, còn module vẫn nhận **toàn bộ dictionary `item`**.
+Now iteration labels appear concisely as `(item=api)` or `(item=worker)`, while the module still receives **the full `item` dictionary**.
 
-Các tùy chọn đáng chú ý:
+Notable options:
 
-| Tùy chọn | Tác dụng | Ví dụ |
+| Option | Effect | Example |
 | --- | --- | --- |
-| `loop_var` | Đổi tên biến giữ phần tử hiện tại | `loop_var: service` |
-| `label` | Chọn nội dung nhãn hiển thị cho mỗi lượt | `label: "{{ service.name }}"` |
-| `index_var` | Đặt tên biến chỉ số lượt lặp, bắt đầu từ 0 | `index_var: service_idx` |
-| `extended` | Bật metadata về vòng lặp qua `ansible_loop` | `extended: true` |
-| `extended_allitems` | Kiểm soát việc giữ toàn bộ danh sách trong metadata | `extended_allitems: false` |
-| `pause` | Tạm dừng giữa các lượt lặp trong task | `pause: 1` |
+| `loop_var` | Renames the variable holding the current element | `loop_var: service` |
+| `label` | Chooses the label text displayed per iteration | `label: "{{ service.name }}"` |
+| `index_var` | Names a 0-based iteration index variable | `index_var: service_idx` |
+| `extended` | Enables loop metadata via `ansible_loop` | `extended: true` |
+| `extended_allitems` | Controls whether the full list is kept in metadata | `extended_allitems: false` |
+| `pause` | Pauses between iterations in the task | `pause: 1` |
 
-`loop_control` **không thay đổi danh sách host** mà playbook đang chọn, và `label` không biến đổi dữ liệu thực tế. Khi vận hành nhiều máy, phạm vi host vẫn do inventory, `hosts:` và `--limit` quyết định.
+`loop_control` **does not change the list of hosts** selected by the playbook, and `label` does not transform the actual data. In multi-machine operations, host scope is still governed by inventory, `hosts:`, and `--limit`.
 
-## 2. Rút gọn log bằng loop_control.label
+## 2. Shortening Logs with `loop_control.label`
 
-Giả sử dữ liệu thực tế có thêm metadata phục vụ triển khai:
+Suppose real data includes deployment metadata:
 
 ```yaml
 services:
@@ -96,12 +96,12 @@ services:
     health_path: /
 ```
 
-Nếu task dùng `loop: "{{ services }}"` mà không chỉ định nhãn, output thường kèm biểu diễn của phần tử dictionary, khiến log dài và khó quét khi có hàng trăm dịch vụ.
+If a task uses `loop: "{{ services }}"` without specifying a label, output usually includes the dictionary representation, making logs verbose and hard to scan when there are hundreds of services.
 
-Dùng `label` để chỉ hiển thị trường định danh dễ nhận ra:
+Use `label` to show only an easily recognizable identifier field:
 
 ```yaml
-- name: Xác minh dữ liệu của từng dịch vụ
+- name: Verify data for each service
   ansible.builtin.assert:
     that:
       - item.name | length > 0
@@ -112,34 +112,34 @@ Dùng `label` để chỉ hiển thị trường định danh dễ nhận ra:
     label: "{{ item.name }}"
 ```
 
-Lúc này, nếu một bản ghi có `port` không hợp lệ, nhãn cho biết **dịch vụ nào** bị lỗi. Đây là lợi ích quan trọng khi kiểm tra dữ liệu trước khi chạy `template`, `service` hoặc `package`.
+Now, if a record has an invalid `port`, the label reveals **which service** failed. This is a major benefit when validating data before running `template`, `service`, or `package`.
 
-### Nhãn nên chứa thông tin nào?
+### What Information Should a Label Contain?
 
-Với dữ liệu theo môi trường, tên có thể trùng nhau. Nhãn có thể kết hợp hai giá trị:
+With per-environment data, names may collide. A label can combine two values:
 
 ```yaml
 loop_control:
   label: "{{ item.name }}:{{ item.port }}"
 ```
 
-Trong playbook quản lý nhiều máy, Ansible đã kèm **tên inventory host** trong phần output; nhãn nên chỉ rõ tài nguyên **bên trong host** (tên dịch vụ, user hoặc file). Không cần nhét toàn bộ dictionary vào nhãn.
+In multi-machine playbooks, Ansible already includes the **inventory hostname** in output; the label should identify the resource **inside that host** (service name, user, or file). There is no need to stuff the entire dictionary into the label.
 
-Nhãn được đánh giá trong ngữ cảnh lượt lặp. Nếu `item.name` không tồn tại, chính biểu thức nhãn có thể làm task thất bại. Do đó hãy bảo đảm schema đầu vào hoặc dùng mặc định chỉ khi nghiệp vụ cho phép:
+Labels are evaluated in the iteration's context. If `item.name` does not exist, the label expression itself can make the task fail. Therefore ensure input schemas are valid, or provide a default only when business rules allow:
 
 ```yaml
 loop_control:
   label: "{{ item.name | default('unnamed-service') }}"
 ```
 
-**Bảo mật:** `loop_control.label` chỉ thay đổi cách hiển thị nhãn vòng lặp; nó **không che giấu** giá trị nhạy cảm trong tham số, kết quả module, output ở mức verbose hoặc biến `register`. Khi task xử lý bí mật, dùng Ansible Vault/secret manager và cân nhắc `no_log: true` phù hợp, thay vì coi nhãn ngắn là cơ chế ẩn secret.
+**Security:** `loop_control.label` only changes how the loop label is displayed; it **does not hide** sensitive values in parameters, module results, verbose output, or `register` variables. When a task handles secrets, use Ansible Vault/secrets manager and consider `no_log: true` as appropriate, rather than treating a short label as a secret-hiding mechanism.
 
-## 3. Đổi tên biến bằng loop_control.loop_var
+## 3. Renaming the Loop Variable with `loop_control.loop_var`
 
-Theo mặc định, phần tử hiện tại tên là `item`. Trong task đơn giản điều đó đủ dùng, nhưng đoạn mã dài có thể dễ đọc hơn nếu gọi rõ `service` hoặc `user_account`.
+By default, the current element is named `item`. In simple tasks that is fine, but longer code is more readable when named explicitly as `service` or `user_account`.
 
 ```yaml
-- name: In thông tin dịch vụ
+- name: Print service info
   ansible.builtin.debug:
     msg: "Service={{ service.name }}, port={{ service.port }}"
   loop: "{{ services }}"
@@ -148,15 +148,15 @@ Theo mặc định, phần tử hiện tại tên là `item`. Trong task đơn g
     label: "{{ service.name }}"
 ```
 
-Có hai điểm phải thay đổi cùng nhau:
+Two things must be updated together:
 
-1. `loop_var: service` bảo Ansible tạo biến phần tử mang tên **`service`** thay cho `item` trong ngữ cảnh task này.
-2. Các biểu thức trong module và `label` phải tham chiếu `service.name`, `service.port`. Không tiếp tục dùng `item.name` chỉ vì quen tay.
+1. `loop_var: service` tells Ansible to create the element variable named **`service`** instead of `item` in this task's context.
+2. Expressions in the module and `label` must reference `service.name` and `service.port`. Do not keep using `item.name` out of habit.
 
-**Sai thường gặp:**
+**Common mistake:**
 
 ```yaml
-- name: Ví dụ SAI - gọi item dù đã đặt loop_var
+- name: WRONG example - calling item despite setting loop_var
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: "{{ services }}"
@@ -164,11 +164,11 @@ Có hai điểm phải thay đổi cùng nhau:
     loop_var: service
 ```
 
-Khi không có biến `item` nào khác trong ngữ cảnh, task có thể báo `'item' is undefined`. Nếu trùng với một `item` từ vòng ngoài, tác vụ còn có nguy cơ đọc **nhầm phần tử**. Cách sửa đúng là dùng `{{ service.name }}`.
+When no other `item` variable exists in context, the task may fail with `'item' is undefined`. If an outer loop happens to define `item`, the task risks reading **the wrong element**. The proper fix is to use `{{ service.name }}`.
 
-Chọn tên biến thể hiện đúng dữ liệu:
+Choose variable names that reflect the data:
 
-| Danh sách đang lặp | `loop_var` nên đặt | Cách tham chiếu |
+| List Being Looped | Suggested `loop_var` | Reference Style |
 | --- | --- | --- |
 | `services` | `service` | `service.name` |
 | `users` | `user_account` | `user_account.username` |
@@ -176,14 +176,14 @@ Chọn tên biến thể hiện đúng dữ liệu:
 | `firewall_rules` | `firewall_rule` | `firewall_rule.port` |
 | `instances` | `instance` | `instance.id` |
 
-Ansible thường phát hiện và báo lỗi khi tên loop variable bị đụng với biến đã được dùng trong vòng lặp lồng nhau; đổi tên biến riêng cho mỗi tầng là cách phòng tránh. `loop_var` không tạo biến tồn tại vĩnh viễn ngoài ngữ cảnh vòng lặp đó.
+Ansible typically detects and errors when a loop variable collides with a variable already used in a nested loop; giving each level a unique variable name prevents this. `loop_var` does not create a variable that persists outside that loop's context.
 
-## 4. Lấy số thứ tự với index_var
+## 4. Getting Sequence Numbers with `index_var`
 
-Khi cần ghi số thứ tự, tạo tên file thử nghiệm hoặc theo dõi lượt lặp, sử dụng `index_var`. Giá trị bắt đầu từ **0**:
+When you need to number items, generate test filenames, or track iterations, use `index_var`. Values start at **0**:
 
 ```yaml
-- name: In số thứ tự của từng dịch vụ
+- name: Print sequence index of each service
   ansible.builtin.debug:
     msg: "Index={{ service_idx }}, display={{ service_idx + 1 }}, name={{ service.name }}"
   loop: "{{ services }}"
@@ -193,20 +193,20 @@ Khi cần ghi số thứ tự, tạo tên file thử nghiệm hoặc theo dõi l
     label: "{{ service_idx + 1 }}. {{ service.name }}"
 ```
 
-Nếu có hai dịch vụ `api` và `frontend`:
+With two services `api` and `frontend`:
 
-| Lượt | `service_idx` | Số thứ tự hiển thị | `service.name` |
+| Iteration | `service_idx` | Displayed Number | `service.name` |
 | --- | ---: | ---: | --- |
-| Đầu tiên | 0 | 1 | `api` |
-| Thứ hai | 1 | 2 | `frontend` |
+| First | 0 | 1 | `api` |
+| Second | 1 | 2 | `frontend` |
 
-Nếu dùng chỉ số để truy cập một list khác, nhớ rằng index bắt đầu từ 0. Nếu dùng làm số thứ tự cho người đọc, cộng 1 là lựa chọn trực quan.
+If using the index to access another list, remember indexing starts at 0. If displaying a human-readable sequence number, adding 1 is intuitive.
 
-Khi kết hợp `loop_var` và `index_var`, tên của hai biến phải **khác nhau**, không chọn tên có thể đè lên biến cấu hình hiện có.
+When combining `loop_var` and `index_var`, the two variable names must be **different**, and must not overwrite existing configuration variables.
 
-### Kiểm soát ý nghĩa của chỉ số
+### Controlling What the Index Means
 
-Nếu bạn lọc danh sách trước khi loop:
+If you filter a list before looping:
 
 ```yaml
 loop: "{{ services | selectattr('enabled', 'equalto', true) | list }}"
@@ -216,17 +216,17 @@ loop_control:
   label: "{{ service.name }}"
 ```
 
-Thì `service_idx` mô tả vị trí **trong danh sách đã lọc**, không phải vị trí ban đầu trong `services`. Khi cần đối chiếu với hệ thống ngoài, dùng ID ổn định của tài nguyên thay vì dựa vào index dễ thay đổi.
+Then `service_idx` reflects the position **in the filtered list**, not the original position in `services`. When correlating with external systems, use stable resource IDs rather than indices that can shift.
 
-## 5. Metadata của vòng lặp: extended và ansible_loop
+## 5. Loop Metadata: `extended` and `ansible_loop`
 
-`loop_control.extended: true` cung cấp thêm metadata trong biến `ansible_loop`. Đây là cách hữu ích để biết phần tử đầu/cuối hoặc tổng số phần tử mà không tự tính tay.
+`loop_control.extended: true` provides extra metadata in the `ansible_loop` variable. This is useful for identifying first/last items or total item count without manual calculation.
 
 ```yaml
-- name: Xem trạng thái vòng lặp mở rộng
+- name: View extended loop status
   ansible.builtin.debug:
     msg: >-
-      {{ service.name }}: lần {{ ansible_loop.index }}/{{ ansible_loop.length }},
+      {{ service.name }}: iteration {{ ansible_loop.index }}/{{ ansible_loop.length }},
       first={{ ansible_loop.first }},
       last={{ ansible_loop.last }}
   loop: "{{ services }}"
@@ -237,28 +237,28 @@ Thì `service_idx` mô tả vị trí **trong danh sách đã lọc**, không ph
     extended_allitems: false
 ```
 
-Những thuộc tính thường dùng:
+Commonly used attributes:
 
-| Thuộc tính `ansible_loop` | Ý nghĩa |
+| `ansible_loop` Attribute | Meaning |
 | --- | --- |
-| `index` | Vị trí bắt đầu từ 1 |
-| `index0` | Vị trí bắt đầu từ 0 |
-| `revindex`, `revindex0` | Chỉ số đếm ngược bắt đầu từ 1 / 0 |
-| `first`, `last` | Boolean cho biết lượt đầu tiên/cuối cùng |
-| `length` | Tổng số phần tử của danh sách lặp |
-| `previtem`, `nextitem` | Phần tử liền trước/sau, nếu tồn tại |
-| `allitems` | Tham chiếu tới toàn bộ danh sách khi tính năng này được bật |
+| `index` | 1-based position |
+| `index0` | 0-based position |
+| `revindex`, `revindex0` | Reverse index counting down to 1 / 0 |
+| `first`, `last` | Booleans indicating first/last iteration |
+| `length` | Total number of items in the loop list |
+| `previtem`, `nextitem` | Previous/next item, if any |
+| `allitems` | Reference to the entire list when enabled |
 
-Trong ví dụ, `extended_allitems: false` giảm việc gắn danh sách đầy đủ vào `ansible_loop`. Điều này hữu ích khi lặp qua nhiều dictionary lớn, vì callback/serialization có thể tốn bộ nhớ khi `allitems` được tham chiếu từ từng kết quả. Tùy chọn `extended_allitems` chỉ có ở các phiên bản `ansible-core` hỗ trợ; kiểm tra phiên bản trước khi áp dụng cho dự án cũ.
+In the example, `extended_allitems: false` avoids attaching the full list into `ansible_loop`. This helps when looping over many large dictionaries, as callbacks/serialization can consume significant memory when `allitems` is referenced from each result. The `extended_allitems` option is only available in supported `ansible-core` versions; check your version before relying on it in older projects.
 
-**Phân biệt:** `index_var` cung cấp một biến chỉ số có tên do bạn chọn; `extended` tạo ra dictionary metadata có nhiều trường. Không cần bật `extended` chỉ để lấy chỉ số 0-based khi `index_var` đã đáp ứng.
+**Distinction:** `index_var` provides a single index variable named by you; `extended` creates a metadata dictionary with multiple fields. There is no need to enable `extended` just to get a 0-based index when `index_var` already suffices.
 
-## 6. Tạm dừng giữa các lượt bằng loop_control.pause
+## 6. Pausing Between Iterations with `loop_control.pause`
 
-Khi cùng một task gọi API hoặc thao tác nhẹ trên danh sách tài nguyên, có thể cần khoảng cách giữa các lượt lặp trên **một host**:
+When a single task calls an API or performs lightweight operations across a resource list, you may want spacing between iterations on **one host**:
 
 ```yaml
-- name: Đọc từng tên dịch vụ có khoảng nghỉ
+- name: Read each service name with a pause
   ansible.builtin.debug:
     msg: "Review {{ service.name }}"
   loop: "{{ services }}"
@@ -268,27 +268,27 @@ Khi cùng một task gọi API hoặc thao tác nhẹ trên danh sách tài nguy
     pause: 1
 ```
 
-`pause: 1` yêu cầu tạm dừng khoảng một giây giữa các vòng lặp của task. Nó không phải công cụ giới hạn tổng tốc độ trên một hệ thống nhiều controller hoặc nhiều host đang chạy đồng thời.
+`pause: 1` pauses for roughly one second between loop iterations within the task. It is not a global rate-limiting tool across a multi-controller system or across multiple hosts executing concurrently.
 
-| Mục tiêu | Cơ chế phù hợp |
+| Goal | Appropriate Mechanism |
 | --- | --- |
-| Nhãn output ngắn | `loop_control.label` |
-| Đổi tên phần tử hiện tại | `loop_control.loop_var` |
-| Tạm dừng giữa các phần tử trong task | `loop_control.pause` |
-| Giới hạn số worker Ansible đồng thời | `--forks`/`forks` |
-| Giới hạn mức đồng thời của task trong playbook | `throttle` |
-| Chạy theo từng lô host | `serial` |
-| Giới hạn tập host thực sự được chọn | `--limit` |
+| Short output label | `loop_control.label` |
+| Rename current item | `loop_control.loop_var` |
+| Pause between items in a task | `loop_control.pause` |
+| Limit concurrent Ansible workers | `--forks`/`forks` |
+| Limit task concurrency in playbook | `throttle` |
+| Run in host batches | `serial` |
+| Limit actual target hosts selected | `--limit` |
 
-Với API có rate limit toàn hệ thống, chỉ thêm `pause` không đủ nếu nhiều host/runner vẫn gọi API cùng lúc. Cần xem đồng thời giới hạn kết nối, quota, cơ chế retry và cách phân lô.
+For APIs with system-wide rate limits, adding `pause` alone is insufficient if multiple hosts/runners still call the API simultaneously. You also need to account for connection limits, quotas, retry mechanisms, and batching.
 
-## 7. Vòng lặp lồng nhau và xung đột item
+## 7. Nested Loops and `item` Collisions
 
-Bài toán thực tế: mỗi dịch vụ có nhiều endpoint hoặc cổng cần kiểm tra. Để xử lý một loạt task cho từng dịch vụ, bạn có thể dùng `ansible.builtin.include_tasks` với vòng lặp bên ngoài và một `loop` khác bên trong tệp được include.
+Practical problem: each service has multiple endpoints or ports to check. To run a sequence of tasks for each service, you can use `ansible.builtin.include_tasks` with an outer loop and another `loop` inside the included file.
 
-**Tại sao không dùng cùng `item`?** Nếu vòng ngoài và vòng trong đều dùng `item`, biến của một vòng có thể đè lên biến của vòng kia. Ansible có thể báo lỗi phát hiện xung đột biến lặp. Hãy đặt tên riêng `service` cho vòng ngoài và `endpoint` cho vòng trong.
+**Why not use `item` for both?** If both outer and inner loops use `item`, one loop's variable can overwrite the other's. Ansible may raise a loop variable collision error. Assign distinct names such as `service` for the outer loop and `endpoint` for the inner loop.
 
-Cấu trúc minh họa:
+Illustrative layout:
 
 ```text
 ansible-loop-lab/
@@ -297,18 +297,18 @@ ansible-loop-lab/
 └── check-endpoints.yml
 ```
 
-Nội dung `inventory.ini` cho bài thử local:
+Contents of `inventory.ini` for local testing:
 
 ```ini
 [lab]
 localhost ansible_connection=local
 ```
 
-Nội dung `main.yml`:
+Contents of `main.yml`:
 
 ```yaml
 ---
-- name: Duyệt từng service rồi từng endpoint
+- name: Iterate over each service then each endpoint
   hosts: lab
   gather_facts: false
 
@@ -324,7 +324,7 @@ Nội dung `main.yml`:
           - /assets
 
   tasks:
-    - name: Xử lý endpoints của mỗi dịch vụ
+    - name: Process endpoints of each service
       ansible.builtin.include_tasks: check-endpoints.yml
       loop: "{{ services }}"
       loop_control:
@@ -332,11 +332,11 @@ Nội dung `main.yml`:
         label: "{{ service.name }}"
 ```
 
-Nội dung `check-endpoints.yml`:
+Contents of `check-endpoints.yml`:
 
 ```yaml
 ---
-- name: Hiển thị endpoint để kiểm tra
+- name: Display endpoint to check
   ansible.builtin.debug:
     msg: "Service {{ service.name }} -> endpoint {{ endpoint }}"
   loop: "{{ service.endpoints }}"
@@ -345,14 +345,14 @@ Nội dung `check-endpoints.yml`:
     label: "{{ service.name }}{{ endpoint }}"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.ini main.yml --syntax-check
 ansible-playbook -i inventory.ini main.yml
 ```
 
-Kết quả logic là 4 tổ hợp:
+Expected logical output is 4 combinations:
 
 ```text
 api -> /health
@@ -361,16 +361,16 @@ frontend -> /
 frontend -> /assets
 ```
 
-Trong mỗi lượt, `service` của vòng ngoài vẫn được dùng trong tệp task được include; `endpoint` đại diện cho phần tử hiện tại của vòng trong. Điều này giúp code rõ ràng ngay cả khi task phải dùng đồng thời dữ liệu của cả hai cấp.
+During each iteration, `service` from the outer loop remains accessible inside the included task file; `endpoint` represents the current item of the inner loop. This keeps code clear even when tasks must use data from both levels simultaneously.
 
-**Lưu ý:** `include_tasks` là cơ chế nạp task động, không phải một module thực hiện HTTP request. Ví dụ trên chỉ in thông tin. Muốn thực sự kiểm tra endpoint, hãy chọn module phù hợp với nơi chạy và chính sách mạng, thêm điều kiện/timeout và tránh đặt thông tin xác thực trong output.
+**Note:** `include_tasks` is a dynamic task-loading mechanism, not an HTTP request module. The example above only prints info. To actually probe endpoints, choose a module suited to the execution host and network policy, add conditions/timeouts, and avoid placing credentials in output.
 
-### Khi nào không cần include_tasks?
+### When Is `include_tasks` Unnecessary?
 
-Nếu chỉ cần tạo tất cả tổ hợp của hai list trong **một task**, có thể dùng filter Jinja2 `product`:
+If you only need all combinations of two lists in **a single task**, you can use the Jinja2 `product` filter:
 
 ```yaml
-- name: In các cặp môi trường và thành phần
+- name: Print environment and component pairs
   ansible.builtin.debug:
     msg: "{{ pair[0] }} / {{ pair[1] }}"
   loop: "{{ ['staging', 'production'] | product(['api', 'frontend']) | list }}"
@@ -379,14 +379,14 @@ Nếu chỉ cần tạo tất cả tổ hợp của hai list trong **một task*
     label: "{{ pair[0] }}:{{ pair[1] }}"
 ```
 
-Filter `product` tạo tích Descartes: 2 môi trường nhân 2 thành phần thành 4 cặp. Nhưng khi mỗi phần tử ngoài cần chạy **nhiều task**, mẫu `include_tasks` thường dễ quản lý và bảo trì hơn.
+The `product` filter computes the Cartesian product: 2 environments × 2 components yields 4 pairs. However, when each outer element needs to execute **multiple tasks**, the `include_tasks` pattern is usually easier to manage and maintain.
 
-## 8. Kết hợp loop_control với điều kiện when
+## 8. Combining `loop_control` with `when` Conditions
 
-Một task có thể chỉ xử lý những dịch vụ được bật. Với `loop_var` đã định nghĩa, điều kiện phải tham chiếu chính biến đó:
+A task can process only enabled services. Once `loop_var` is defined, the condition must reference that exact variable:
 
 ```yaml
-- name: Chỉ hiển thị dịch vụ được bật
+- name: Show only enabled services
   ansible.builtin.debug:
     msg: "Enabled {{ service.name }} on port {{ service.port }}"
   loop: "{{ services }}"
@@ -396,12 +396,12 @@ Một task có thể chỉ xử lý những dịch vụ được bật. Với `l
   when: service.enabled
 ```
 
-Ansible kiểm tra `when` **cho từng phần tử** của vòng lặp. Những dịch vụ có `enabled: false` bị đánh dấu **skipped** chứ không nhất thiết bị loại khỏi danh sách loop ban đầu. Do đó log có thể hiện cả các lượt bị bỏ qua.
+Ansible checks `when` **for each item** of the loop. Services with `enabled: false` are marked **skipped** rather than removed from the initial loop list. Consequently, logs may display skipped iterations.
 
-Để không phát sinh lượt lặp cho dịch vụ đã tắt, có thể lọc **trước**:
+To avoid generating loop iterations for disabled services altogether, you can filter **beforehand**:
 
 ```yaml
-- name: Chỉ lặp qua dịch vụ đang bật
+- name: Loop only over enabled services
   ansible.builtin.debug:
     msg: "Enabled {{ service.name }}"
   loop: "{{ services | selectattr('enabled', 'equalto', true) | list }}"
@@ -410,21 +410,21 @@ Ansible kiểm tra `when` **cho từng phần tử** của vòng lặp. Những 
     label: "{{ service.name }}"
 ```
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Cách | Có duyệt phần tử `enabled: false`? | Có kết quả skipped? |
+| Approach | Iterates over `enabled: false` items? | Produces skipped results? |
 | --- | --- | --- |
-| `loop: services` + `when: service.enabled` | Có kiểm tra điều kiện trên từng phần tử | Thường có |
-| `loop: services | selectattr(...) | list` | Không đưa phần tử tắt vào loop | Không, vì phần tử đã được lọc |
+| `loop: services` + `when: service.enabled` | Checks condition on each item | Usually yes |
+| `loop: services \| selectattr(...) \| list` | Excludes disabled items from loop | No, because items were pre-filtered |
 
-Cần giữ boolean YAML đúng kiểu, ví dụ `enabled: false` không có dấu nháy. Chuỗi `"false"` không tương đương với boolean `false` nếu biểu thức dựa vào truthiness. Với nguồn dữ liệu từ inventory động hoặc API, nên dùng task `assert` để kiểm tra kiểu trước khi dùng điều kiện quyết định phạm vi thay đổi.
+Keep YAML booleans properly typed, e.g., `enabled: false` without quotes. The string `"false"` is not equivalent to boolean `false` when expressions rely on truthiness. For data coming from dynamic inventories or APIs, use an `assert` task to check types before evaluating conditions that govern configuration scope.
 
-## 9. register, kết quả loop và nhãn hiển thị
+## 9. `register`, Loop Results, and Display Labels
 
-Khi dùng `register` trên một task có `loop`, Ansible lưu các kết quả theo lượt trong thuộc tính `results` của biến đăng ký. `loop_control.label` giúp đọc output nhưng không thay thế dữ liệu gốc trong kết quả.
+When using `register` on a task with `loop`, Ansible stores per-iteration results in the `results` attribute of the registered variable. `loop_control.label` aids output readability but does not replace original data in the results.
 
 ```yaml
-- name: Ghi nhận kết quả kiểm tra dịch vụ
+- name: Record service check results
   ansible.builtin.debug:
     msg: "Name={{ service.name }}, port={{ service.port }}"
   loop: "{{ services }}"
@@ -433,33 +433,33 @@ Khi dùng `register` trên một task có `loop`, Ansible lưu các kết quả 
     label: "{{ service.name }}"
   register: service_report
 
-- name: Đếm số lượt lặp đã xử lý
+- name: Count processed loop iterations
   ansible.builtin.debug:
     msg: "Total results: {{ service_report.results | length }}"
 ```
 
-Trên danh sách 3 phần tử, `service_report.results | length` là 3. Với task có `when`, thuộc tính `results` vẫn có thể chứa cả kết quả **skipped**; không dùng số lượng phần tử trong `results` làm số lượng thay đổi thành công mà không kiểm tra trạng thái từng phần tử.
+On a 3-element list, `service_report.results | length` is 3. When a task has `when`, `results` can also include **skipped** results; do not treat the item count in `results` as the count of successful changes without checking each item's status.
 
-Khi `loop_var: service`, mỗi kết quả thường gắn thông tin phần tử theo tên đã đổi và metadata `ansible_loop_var`. Nếu một phần khác cần biết tên biến lặp mà không muốn hard-code, có thể tham khảo magic variable `ansible_loop_var` trong ngữ cảnh Ansible hỗ trợ; với những task đơn giản, đặt tên tường minh vẫn dễ hiểu hơn.
+With `loop_var: service`, each result typically stores the item info under the renamed key along with `ansible_loop_var` metadata. If another component needs to know the loop variable name without hardcoding it, you can consult the `ansible_loop_var` magic variable where supported by Ansible; for straightforward tasks, explicit naming remains easier to follow.
 
-### Vì sao label không bảo vệ dữ liệu nhạy cảm?
+### Why Doesn't `label` Protect Sensitive Data?
 
-Giả sử mỗi phần tử có `password`. Đổi nhãn thành tên user **không ngăn** module hoặc kết quả đăng ký xuất các trường còn lại. Để xử lý bí mật:
+Suppose each item has a `password` field. Changing the label to the username **does not prevent** the module or registered result from exposing the remaining fields. To handle secrets:
 
-- Không lưu mật khẩu/token dạng rõ trong inventory hoặc tệp biến đưa vào Git.
-- Dùng Ansible Vault hoặc secret manager theo chính sách.
-- Dùng `no_log: true` cho task có dữ liệu bí mật khi phù hợp; cân nhắc mọi đường log, debug và quyền truy cập hệ thống.
-- Chỉ in những trường không nhạy cảm bằng `debug`.
+- Do not store plaintext passwords/tokens in inventory or variable files committed to Git.
+- Use Ansible Vault or a secrets manager per policy.
+- Use `no_log: true` on tasks handling secrets where appropriate; evaluate all log paths, debug output, and system access controls.
+- Print only non-sensitive fields with `debug`.
 
-Bảo vệ log là nhiệm vụ khác với nâng cao khả năng đọc log. `label` phục vụ **quan sát và khắc phục sự cố**, không phải bảo mật.
+Securing logs is a separate concern from improving log readability. `label` serves **observability and troubleshooting**, not security.
 
-## 10. Playbook hoàn chỉnh: kiểm tra loop_var, label và index_var trên localhost
+## 10. Complete Playbook: Testing `loop_var`, `label`, and `index_var` on `localhost`
 
-Bài thử dưới đây chỉ dùng `debug` và `assert` trên **localhost**, không kết nối mạng hoặc thay đổi cấu hình máy từ xa. Lưu thành `loop-control-lab.yml`:
+The exercise below uses only `debug` and `assert` on **localhost**, making no network connections or remote machine changes. Save as `loop-control-lab.yml`:
 
 ```yaml
 ---
-- name: Thực hành loop_control trên localhost
+- name: Practice loop_control on localhost
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
@@ -477,7 +477,7 @@ Bài thử dưới đây chỉ dùng `debug` và `assert` trên **localhost**, k
         enabled: true
 
   tasks:
-    - name: Kiểm tra từng bản ghi dịch vụ
+    - name: Validate each service record
       ansible.builtin.assert:
         that:
           - service.name is defined
@@ -490,7 +490,7 @@ Bài thử dưới đây chỉ dùng `debug` và `assert` trên **localhost**, k
         loop_var: service
         label: "{{ service.name }}"
 
-    - name: Xử lý dịch vụ đang bật
+    - name: Process enabled services
       ansible.builtin.debug:
         msg: >-
           #{{ service_index + 1 }} {{ service.name }}
@@ -503,18 +503,18 @@ Bài thử dưới đây chỉ dùng `debug` và `assert` trên **localhost**, k
       when: service.enabled
       register: service_report
 
-    - name: Xem số kết quả được lưu
+    - name: View count of stored results
       ansible.builtin.debug:
         msg: "Registered {{ service_report.results | length }} loop results"
 
-    - name: Xác nhận cả lượt skipped vẫn nằm trong results
+    - name: Confirm skipped iteration is still in results
       ansible.builtin.assert:
         that:
           - service_report.results | length == 3
           - (service_report.results | selectattr('skipped', 'defined') | list | length) == 1
-        success_msg: Đã xác nhận đúng kết quả loop và skipped
+        success_msg: Confirmed loop and skipped results accurately
 
-    - name: Chỉ lặp qua dịch vụ enabled bằng filter
+    - name: Loop only over enabled services using filter
       ansible.builtin.debug:
         msg: "Active {{ service.name }}"
       loop: "{{ services | selectattr('enabled', 'equalto', true) | list }}"
@@ -525,57 +525,57 @@ Bài thử dưới đây chỉ dùng `debug` và `assert` trên **localhost**, k
         extended_allitems: false
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook loop-control-lab.yml --syntax-check
 ansible-playbook loop-control-lab.yml
 ```
 
-Quan sát kết quả mong đợi:
+Observe the expected outcomes:
 
-- Task kiểm tra schema chạy 3 lượt, nhãn chỉ hiển thị `api`, `worker`, `frontend`.
-- Task `Xử lý dịch vụ đang bật` có 2 lượt được chạy và 1 lượt skipped (`worker`); index dựa trên **danh sách gốc**, vì vậy lượt của `frontend` có `service_index = 2`.
-- `service_report.results` có 3 phần tử kể cả skipped; task `assert` giúp kiểm chứng điều đó.
-- Task cuối chỉ lặp qua hai dịch vụ enabled vì danh sách đã được lọc trước. `ansible_loop` metadata được tạo nhưng output chỉ in tên dịch vụ.
+- The schema validation task runs 3 iterations, with labels displaying only `api`, `worker`, `frontend`.
+- The `Process enabled services` task runs 2 iterations and skips 1 (`worker`); indexing is based on the **original list**, so `frontend` receives `service_index = 2`.
+- `service_report.results` has 3 entries including the skipped one; the `assert` task verifies this.
+- The final task loops only over the two enabled services because the list was pre-filtered. `ansible_loop` metadata is generated, though output prints only the service name.
 
-Trong mã của dự án, hãy thay `debug` bằng module phù hợp và chỉ thao tác trên host đã được kiểm chứng. Việc `--syntax-check` thành công không có nghĩa dữ liệu thực hoặc host inventory luôn hợp lệ.
+In project code, replace `debug` with appropriate modules and operate only on verified hosts. Passing `--syntax-check` does not mean real data or host inventories are valid.
 
-## 11. Những lỗi thường gặp và hướng chẩn đoán
+## 11. Common Mistakes and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `'item' is undefined` | Đã khai báo `loop_var: service` nhưng task vẫn dùng `item` | Đổi mọi tham chiếu trong task và label sang `service` |
-| Ansible báo collision khi lặp lồng nhau | Hai vòng cùng dùng `item` hoặc cùng tên `loop_var` | Đặt tên riêng như `service` và `endpoint` |
-| Nhãn hiển thị lỗi vì thiếu thuộc tính | `label: "{{ service.name }}"` nhưng bản ghi không có `name` | Kiểm tra schema hoặc dùng default có chủ đích |
-| Vẫn thấy dữ liệu nhạy cảm trong log | Tưởng `label` có chức năng che giấu output | Dùng Vault/secret manager và `no_log` phù hợp, tránh debug secrets |
-| Chỉ số bắt đầu từ 0 ngoài dự kiến | `index_var` là chỉ số 0-based | Cộng 1 khi cần hiển thị cho người đọc |
-| `ansible_loop` undefined | Chưa bật `extended: true` | Bật extended nếu cần metadata |
-| Bật `extended_allitems: false` nhưng vẫn truy cập `ansible_loop.allitems` | Đã tắt việc đưa danh sách đầy đủ vào metadata | Không tham chiếu `allitems`, hoặc đổi thiết kế nếu thật sự cần |
-| `loop` báo cần một list | Truyền dictionary hoặc kết quả lookup không phải list | Dùng `dict2items` cho dictionary, `query` hoặc `wantlist=True` cho lookup |
-| Output có nhiều skipped | `when` được kiểm tra từng phần tử | Lọc danh sách trước nếu không muốn đưa phần tử đó vào vòng lặp |
-| `register.results` nhiều hơn số task thực sự chạy | Kết quả gồm cả lượt skipped | Đọc thuộc tính `skipped`/`failed` của từng result |
-| Thêm `pause` nhưng API vẫn bị rate limit | Nhiều host hoặc controller chạy đồng thời | Kết hợp giới hạn toàn hệ thống, `throttle`/`serial` và retry phù hợp |
-| Cấu hình nhầm máy dù label đúng | Label không quyết định host được chọn | Xác nhận inventory, `--list-hosts`, `--limit` và kết nối |
+| `'item' is undefined` | Declared `loop_var: service` yet task still uses `item` | Change all references in task and label to `service` |
+| Ansible reports collision on nested loop | Two loops both use `item` or the same `loop_var` name | Give distinct names like `service` and `endpoint` |
+| Display label fails due to missing attribute | `label: "{{ service.name }}"` when record lacks `name` | Validate schema or use an intentional default |
+| Sensitive data still visible in logs | Assuming `label` masks output | Use Vault/secrets manager and `no_log` appropriately, avoid debugging secrets |
+| Index unexpectedly starts at 0 | `index_var` is a 0-based index | Add 1 when displaying for human readers |
+| `ansible_loop` undefined | Forgot to enable `extended: true` | Enable extended if metadata is needed |
+| Set `extended_allitems: false` yet still accessing `ansible_loop.allitems` | Disabled putting full list into metadata | Do not reference `allitems`, or change design if truly needed |
+| `loop` reports needing a list | Passed dictionary or non-list lookup result | Use `dict2items` for dictionaries, `query` or `wantlist=True` for lookups |
+| Output contains many skipped lines | `when` evaluated per item | Pre-filter the list if you do not want those items in the loop |
+| `register.results` longer than actually run iterations | Results include skipped iterations | Check `skipped`/`failed` attributes on each result |
+| Added `pause` yet API still hits rate limits | Multiple hosts or controllers running concurrently | Combine system-wide limits, `throttle`/`serial`, and suitable retries |
+| Configured wrong machine despite right label | Label does not determine selected hosts | Verify inventory, `--list-hosts`, `--limit`, and connections |
 
-Chuỗi chẩn đoán nên đi từ **kiểu dữ liệu đầu vào → giá trị phần tử hiện tại → tên loop_var → điều kiện when → nhãn label → kết quả register**. Hãy thử ở `localhost` với module chỉ đọc trước khi chuyển sang tác vụ thay đổi trạng thái.
+Your troubleshooting chain should flow from **input data type → current item value → `loop_var` name → `when` condition → `label` → `register` results**. Test on `localhost` with read-only modules before moving to state-changing tasks.
 
-## 12. Thực hành mở rộng
+## 12. Extended Practice
 
-1. Trong `loop-control-lab.yml`, thay `loop_var: service` bằng `loop_var: app_service` và cập nhật các tham chiếu. Giải thích vì sao chỉ sửa khóa `loop_var` mà không sửa phần thân task sẽ gây lỗi.
-2. Sửa nhãn thành `{{ service_index + 1 }}. {{ service.name }}` rồi quan sát index của `frontend` khi `worker` bị skipped. So sánh với việc lọc list trước khi lặp.
-3. Bật `extended: true` và in `ansible_loop.index`, `ansible_loop.length`, `ansible_loop.first` và `ansible_loop.last` để nhận diện vòng đầu/cuối.
-4. Tạo hai tệp `main.yml`, `check-endpoints.yml` như phần 7; xác minh output gồm 4 cặp service/endpoint và không có xung đột biến `item`.
-5. Thêm một dịch vụ thiếu `name`; quan sát vì sao label truy cập trực tiếp có thể lỗi. Đề xuất dùng `assert` để phát hiện dữ liệu không hợp lệ trước.
-6. Tạo ví dụ list user có trường `username` và trường nhạy cảm `password` giả lập. Chỉ dùng dữ liệu lab, đặt `label` là username, sau đó giải thích vì sao `label` không đủ để bảo mật và khi nào cần `no_log`.
-7. Đối với 20 host phía sau bastion, giải thích vì sao `loop_control.pause` không thay thế `--forks`, `serial` hoặc `throttle` khi cần kiểm soát đồng thời.
+1. In `loop-control-lab.yml`, change `loop_var: service` to `loop_var: app_service` and update references. Explain why changing only the `loop_var` key without updating the task body fails.
+2. Change the label to `{{ service_index + 1 }}. {{ service.name }}` and observe `frontend`'s index when `worker` is skipped. Compare this with pre-filtering the list before looping.
+3. Enable `extended: true` and print `ansible_loop.index`, `ansible_loop.length`, `ansible_loop.first`, and `ansible_loop.last` to detect first/last iterations.
+4. Create `main.yml` and `check-endpoints.yml` as shown in Section 7; verify output shows 4 service/endpoint pairs with no `item` collision.
+5. Add a service missing `name`; observe why direct access in `label` can fail. Propose using `assert` to catch invalid data beforehand.
+6. Create an example user list with `username` and a mock sensitive `password` field. Using lab data only, set `label` to the username, then explain why `label` is insufficient for security and when `no_log` is needed.
+7. For 20 hosts behind a bastion, explain why `loop_control.pause` cannot replace `--forks`, `serial`, or `throttle` when concurrency control is required.
 
-**Tiêu chí hoàn thành:** bạn biết chọn nhãn hữu ích cho log, đặt tên biến loop tường minh, tránh va chạm trong vòng lặp lồng nhau, giải thích chỉ số/metadata vòng lặp, phân biệt skipped với phần tử đã bị lọc và áp dụng kiểm soát log, host cùng quyền truy cập trước khi chạy task thay đổi cấu hình.
+**Completion criteria:** You can choose helpful log labels, assign explicit loop variable names, avoid collisions in nested loops, explain loop indices/metadata, distinguish skipped items from pre-filtered items, and apply logging, host, and access controls before running configuration-changing tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Loops](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_loops.html): `loop`, `loop_control.label`, `loop_var`, `index_var`, `pause` và `extended`.
-- [Ansible — Conditionals](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` trong task và vòng lặp.
-- [Ansible — Reusing tasks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): `include_tasks` và cách tổ chức task tái sử dụng.
-- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `forks`, `serial`, `throttle` khi chạy nhiều host.
-- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html): bảo vệ dữ liệu bí mật, khác với rút gọn nhãn hiển thị.
+- [Ansible — Loops](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_loops.html): `loop`, `loop_control.label`, `loop_var`, `index_var`, `pause`, and `extended`.
+- [Ansible — Conditionals](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` in tasks and loops.
+- [Ansible — Reusing tasks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html): `include_tasks` and organizing reusable tasks.
+- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `forks`, `serial`, `throttle` across multiple hosts.
+- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html): protecting secret data, distinct from shortening display labels.

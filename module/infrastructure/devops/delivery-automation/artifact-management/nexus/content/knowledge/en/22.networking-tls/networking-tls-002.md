@@ -1,75 +1,75 @@
-# Cấu hình HTTPS, chứng chỉ và chuỗi tin cậy
+# Configuring HTTPS, Certificates, and Chain of Trust
 
-> **Chương:** Mạng và TLS  
+> **Chapter:** Networking and TLS  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Bảo vệ kết nối vào/ra của Sonatype Nexus Repository bằng HTTPS/TLS; quản lý certificate, private key, CA, truststore, reverse proxy, outbound proxy, client trust, gia hạn và xử lý lỗi TLS. Hostname, IP, port và certificate trong ví dụ là giả định.
+> **Scope:** Securing inbound and outbound connections of Sonatype Nexus Repository with HTTPS/TLS; managing certificates, private keys, CAs, truststores, reverse proxies, outbound proxies, client trust, renewal, and TLS troubleshooting. Hostnames, IPs, ports, and certificates in examples are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt TLS inbound (client kết nối vào Nexus) và TLS outbound (Nexus kết nối tới upstream).
-2. Mô tả certificate, private key, CA, root/intermediate chain, SAN và truststore.
-3. Chọn kiến trúc TLS termination tại reverse proxy hoặc HTTPS connector trực tiếp của Nexus.
-4. Cấu hình reverse proxy đúng Host, scheme, context path và giới hạn upload/timeout.
-5. Bật HTTPS trực tiếp cho Nexus khi kiến trúc cần.
-6. Cài trust cho upstream HTTPS, LDAP/LDAPS và HTTPS proxy có TLS inspection.
-7. Cấu hình client Maven, npm, Docker, Helm, curl và CI runner tin cậy CA của Nexus.
-8. Kiểm tra certificate chain, hostname, thời hạn và kết nối bằng OpenSSL, curl, keytool.
-9. Lập kế hoạch gia hạn, rotation, backup và rollback certificate.
-10. Xử lý lỗi handshake, hostname mismatch, unknown CA, incomplete chain, 502/504 và lỗi reverse proxy.
+1. Distinguish between inbound TLS (clients connecting to Nexus) and outbound TLS (Nexus connecting to upstreams).
+2. Describe certificates, private keys, CAs, root/intermediate chains, SANs, and truststores.
+3. Choose between TLS termination at a reverse proxy or a direct HTTPS connector on Nexus.
+4. Configure a reverse proxy with the correct Host, scheme, context path, and upload/timeout limits.
+5. Enable direct HTTPS on Nexus when required by the architecture.
+6. Install trust for upstream HTTPS, LDAP/LDAPS, and HTTPS proxies performing TLS inspection.
+7. Configure Maven, npm, Docker, Helm, curl, and CI runners to trust Nexus's CA.
+8. Inspect certificate chains, hostnames, validity periods, and connections using OpenSSL, curl, and keytool.
+9. Plan certificate renewal, rotation, backup, and rollback.
+10. Troubleshoot handshake errors, hostname mismatches, unknown CAs, incomplete chains, 502/504 errors, and reverse proxy issues.
 
-**Nguyên tắc:** HTTPS phải được xác minh ở cả hai chiều. Client phải tin certificate của Nexus; Nexus phải tin certificate của remote upstream. Cài certificate ở một phía không tự sửa trust ở phía còn lại.
+**Principle:** HTTPS must be verified in both directions. Clients must trust Nexus's certificate; Nexus must trust remote upstream certificates. Installing a certificate on one side does not automatically fix trust on the other.
 
-## 2. TLS bảo vệ những gì?
+## 2. What Does TLS Protect?
 
-TLS tạo kênh mã hóa giữa hai endpoint, xác thực server theo certificate và bảo vệ tính toàn vẹn dữ liệu trong phiên kết nối. Với Nexus, cần phân biệt:
+TLS creates an encrypted channel between two endpoints, authenticates the server via its certificate, and protects data integrity during the session. For Nexus, distinguish between:
 
-- **Inbound TLS:** browser, Maven, npm, Docker, Helm, script hoặc REST client kết nối tới Nexus.
-- **Outbound TLS:** Nexus proxy tải artifact từ upstream HTTPS, kết nối LDAPS, OIDC hoặc dịch vụ HTTPS khác.
-- **Reverse-proxy TLS:** client mã hóa tới reverse proxy; proxy có thể chuyển tiếp HTTP hoặc HTTPS tới Nexus.
-- **End-to-end TLS:** client mã hóa tới reverse proxy và proxy tiếp tục mã hóa kết nối tới Nexus.
+- **Inbound TLS:** browsers, Maven, npm, Docker, Helm, scripts, or REST clients connecting to Nexus.
+- **Outbound TLS:** Nexus proxy fetching artifacts from HTTPS upstreams, connecting to LDAPS, OIDC, or other HTTPS services.
+- **Reverse-proxy TLS:** clients encrypt traffic to the reverse proxy; the proxy may forward HTTP or HTTPS to Nexus.
+- **End-to-end TLS:** clients encrypt traffic to the reverse proxy, and the proxy re-encrypts the connection to Nexus.
 
 ```mermaid
 flowchart LR
   C["Maven / npm / Docker / Browser"] -->|"Inbound HTTPS"| RP["Reverse proxy / TLS terminator"]
-  RP -->|"HTTP nội bộ hoặc HTTPS"| N["Nexus Repository"]
+  RP -->|"Internal HTTP or HTTPS"| N["Nexus Repository"]
   N -->|"Outbound HTTPS"| U["Upstream repositories"]
   N -->|"LDAPS / HTTPS"| I["LDAP / Identity / Other services"]
 ```
 
-TLS không thay authentication và authorization. Kết nối HTTPS hợp lệ không chứng minh người dùng có quyền publish; nó chỉ bảo vệ kênh tới endpoint có certificate được client tin cậy.
+TLS does not replace authentication and authorization. A valid HTTPS connection does not prove a user has permission to publish; it only secures the channel to an endpoint whose certificate the client trusts.
 
-## 3. Kiến thức certificate và chuỗi tin cậy
+## 3. Certificate and Chain of Trust Fundamentals
 
-### 3.1. Các thành phần
+### 3.1. Components
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Server certificate | Certificate X.509 chứa public key và danh tính server |
-| Private key | Khóa bí mật tương ứng public key; phải được bảo vệ |
-| Root CA | CA gốc được truststore tin cậy |
-| Intermediate CA | CA trung gian ký server certificate hoặc CA cấp dưới |
-| Certificate chain | Server certificate và intermediate(s) dẫn tới trusted root |
-| SAN | Subject Alternative Name; chứa DNS/IP identity client cần kiểm tra |
-| Keystore | Kho chứa private key và certificate chain cho inbound TLS |
-| Truststore | Kho CA/certificate mà TLS client dùng để quyết định tin server nào |
+| Server certificate | X.509 certificate containing the public key and server identity |
+| Private key | Secret key paired with the public key; must be protected |
+| Root CA | Top-level CA trusted by the truststore |
+| Intermediate CA | Intermediate CA that signs server certificates or subordinate CAs |
+| Certificate chain | Server certificate and intermediate(s) leading to a trusted root |
+| SAN | Subject Alternative Name; holds the DNS/IP identities clients verify |
+| Keystore | Store holding the private key and certificate chain for inbound TLS |
+| Truststore | Store of CAs/certificates used by a TLS client to decide which servers to trust |
 
-Server thường gửi leaf/server certificate và intermediate certificate cần thiết. Root CA thường đã có trong truststore client và không nhất thiết phải gửi trong handshake.
+Servers typically send the leaf/server certificate and necessary intermediate certificates. Root CAs are usually already in the client's truststore and do not necessarily need to be sent during the handshake.
 
-### 3.2. SAN và hostname
+### 3.2. SAN and Hostname
 
-Certificate phải xác thực đúng hostname mà client truy cập:
-- Client gọi repo.example.com thì SAN phải có DNS repo.example.com.
-- Client gọi nexus.internal.example thì certificate phải có DNS đó.
-- Truy cập bằng IP yêu cầu SAN dạng IP Address tương ứng; SAN DNS không thay thế SAN IP.
-- Wildcard chỉ khớp theo quy tắc wildcard certificate; không giả định *.example.com khớp nhiều tầng như a.b.example.com.
+The certificate must validate the exact hostname the client accesses:
+- If clients call `repo.example.com`, the SAN must include DNS `repo.example.com`.
+- If clients call `nexus.internal.example`, the certificate must include that DNS name.
+- Accessing by IP requires a matching IP Address SAN; a DNS SAN does not substitute for an IP SAN.
+- Wildcards match only according to wildcard certificate rules; do not assume `*.example.com` matches multiple levels like `a.b.example.com`.
 
-Không nên dùng Common Name cũ làm giải pháp thay SAN. Cấu hình URL, DNS và certificate phải thống nhất.
+Do not rely on the legacy Common Name as a substitute for SAN. URLs, DNS, and certificate configurations must align.
 
-### 3.3. Certificate chain và trust
+### 3.3. Certificate Chain and Trust
 
-Ví dụ:
+Example:
 
 ```text
 Root CA: Example Corporate Root CA
@@ -78,63 +78,64 @@ Root CA: Example Corporate Root CA
               SAN: DNS:repo.example.com
 ```
 
-Client xác minh:
-1. Certificate còn trong thời hạn Not Before/Not After.
-2. Hostname trong URL khớp SAN.
-3. Chữ ký certificate nối được tới CA được trust.
-4. Certificate usage/EKU phù hợp TLS server authentication.
-5. Certificate chain không bị revoke theo PKI policy áp dụng.
+Clients verify:
+1. The certificate is within its Not Before/Not After validity window.
+2. The hostname in the URL matches a SAN.
+3. The certificate signature chains up to a trusted CA.
+4. Certificate usage/EKU is valid for TLS server authentication.
+5. The certificate chain has not been revoked under applicable PKI policy.
 
-Nếu thiếu intermediate certificate, một số client có thể tải AIA hoặc có intermediate trong cache, nhưng client khác sẽ lỗi. Server/reverse proxy nên phục vụ full chain theo hướng dẫn CA.
+If an intermediate certificate is missing, some clients might fetch it via AIA or have it cached, while other clients will fail. Servers/reverse proxies should serve the full chain according to CA guidance.
 
-### 3.4. Keystore và truststore không giống nhau
+### 3.4. Keystores and Truststores Are Not the Same
 
-| Store | Chứa | Ai dùng |
+| Store | Contains | Used by |
 |---|---|---|
-| Inbound keystore | Private key + server certificate chain | Nexus Jetty hoặc reverse proxy |
-| Outbound truststore | Trusted CA/certificate | Nexus khi kết nối remote TLS |
-| Client truststore | CA/certificate được client tin | Maven/Java, OS, Docker, Node hoặc process cụ thể |
+| Inbound keystore | Private key + server certificate chain | Nexus Jetty or reverse proxy |
+| Outbound truststore | Trusted CA/certificates | Nexus when connecting to remote TLS |
+| Client truststore | CA/certificates trusted by the client | Maven/Java, OS, Docker, Node, or specific processes |
 
-Không copy private key của server vào truststore client. Không phát tán private key tới developer/runner; chỉ phân phối CA certificate public khi cần trust nội bộ.
+Never copy the server's private key into a client truststore. Never distribute private keys to developers/runners; distribute only public CA certificates when internal trust is needed.
 
-## 4. Chọn kiến trúc HTTPS inbound
+## 4. Choosing Inbound HTTPS Architecture
 
-Sonatype mô tả hai lựa chọn chính: reverse proxy phía trước Nexus xử lý HTTPS, hoặc cấu hình Nexus/Jetty tự nhận HTTPS. Reverse proxy là cách phổ biến được khuyến nghị cho nhiều triển khai production. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
+Sonatype describes two main options: a reverse proxy in front of Nexus handling HTTPS, or configuring Nexus/Jetty to serve HTTPS directly. A reverse proxy is the common, recommended approach for many production deployments. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
 
-| Tiêu chí | Reverse proxy TLS termination | HTTPS trực tiếp tại Nexus |
+| Criterion | Reverse proxy TLS termination | Direct HTTPS on Nexus |
 |---|---|---|
-| Certificate/private key đặt ở đâu | Reverse proxy/load balancer | Nexus keystore/Jetty |
-| Quản lý certificate | Tập trung ở tầng edge | Theo cấu hình Nexus/Jetty |
-| TLS tới Nexus | Có thể HTTP nội bộ hoặc HTTPS | HTTPS từ client tới Nexus |
-| Phù hợp | Hạ tầng có ingress/load balancer chuẩn | Cài đặt đơn giản, không có edge proxy |
-| Rủi ro cần quản lý | Header forwarding, backend network, timeout | Keystore, Jetty version/configuration, restart |
+| Where certificate/private key reside | Reverse proxy/load balancer | Nexus keystore/Jetty |
+| Certificate management | Centralized at the edge tier | Managed in Nexus/Jetty config |
+| TLS to Nexus | Can be internal HTTP or HTTPS | HTTPS from client to Nexus |
+| Best suited for | Infrastructure with standard ingress/load balancers | Simple setups without an edge proxy |
+| Risks to manage | Header forwarding, backend network, timeouts | Keystore, Jetty version/configuration, restarts |
 
-### 4.1. Mô hình reverse proxy
+### 4.1. Reverse Proxy Model
 
-Khuyến nghị:
-- Chỉ expose reverse proxy ra mạng client.
-- Giới hạn Nexus HTTP backend vào private network/interface; không để port backend mở công khai.
-- Proxy giữ nguyên Host và forward scheme/IP headers theo cấu hình.
-- Nếu yêu cầu end-to-end encryption, dùng HTTPS cả từ proxy tới Nexus và xác minh certificate backend.
-- Cấu hình upload body size/timeout đủ cho artifact lớn.
-- Chỉ tin forwarded headers từ proxy đã kiểm soát; không để client ngoài tự giả mạo header.
-- Dùng DNS hostname ổn định và certificate SAN khớp hostname.
+Recommendations:
+- Expose only the reverse proxy to client networks.
+- Restrict the Nexus HTTP backend to a private network/interface; do not leave the backend port publicly open.
+- Have the proxy preserve `Host` and forward scheme/IP headers as configured.
+- If end-to-end encryption is required, use HTTPS between the proxy and Nexus as well and verify the backend certificate.
+- Configure upload body sizes/timeouts large enough for big artifacts.
+- Trust forwarded headers only from controlled proxies; do not let external clients spoof headers directly.
+- Use stable DNS hostnames and certificates with matching SANs.
 
-### 4.2. Mô hình HTTPS trực tiếp
+### 4.2. Direct HTTPS Model
 
-Dùng khi Nexus cần trực tiếp serve HTTPS:
-- Tạo keystore chứa private key và certificate chain.
-- Cấu hình Jetty HTTPS connector theo phiên bản Nexus.
-- Chọn port HTTPS và firewall phù hợp.
-- Cấu hình Base URL thành HTTPS.
-- Kiểm thử browser, Maven/npm/Docker và REST client sau restart.
-- Nếu có SNI/multiple certificates, làm theo hướng dẫn Jetty/Nexus đúng phiên bản.
+Use when Nexus must serve HTTPS directly:
+- Generate a private key and CSR through an approved PKI workflow.
+- Obtain the server certificate and intermediate chain from the CA, then package them into a keystore containing the private key and certificate chain.
+- Configure the Jetty HTTPS connector according to the Nexus version.
+- Choose the HTTPS port and update firewall rules.
+- Set the Base URL to HTTPS.
+- Test browser, Maven/npm/Docker, and REST clients after restarting.
+- If using SNI/multiple certificates, follow Jetty/Nexus guidance for your exact version.
 
-**Chú ý phiên bản:** Nexus Repository 3.81 trở lên dùng Jetty 12. Cấu hình HTTPS trực tiếp cũ có thể cần cập nhật. Không sao chép file Jetty XML từ bản cũ sang bản mới mà không đối chiếu tài liệu release/configuration. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
+**Version note:** Nexus Repository 3.81 and later use Jetty 12. Legacy direct HTTPS configurations may require updates. Do not copy Jetty XML files from older versions to newer ones without checking release/configuration documentation. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
 
-## 5. Cấu hình reverse proxy với Nginx
+## 5. Configuring a Reverse Proxy with Nginx
 
-Ví dụ minh họa Nginx TLS termination tại repo.example.com, chuyển tiếp tới Nexus nội bộ đang nghe HTTP port 8081. Tùy triển khai, port/context path có thể khác.
+Illustrative example of Nginx TLS termination at `repo.example.com`, forwarding to internal Nexus listening on HTTP port 8081. Depending on your deployment, ports/context paths may differ.
 
 ```nginx
 server {
@@ -144,7 +145,7 @@ server {
     ssl_certificate     /etc/nginx/tls/repo-fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/repo-private.key;
 
-    # Dung lượng upload tối đa cần phù hợp artifact lớn.
+    # Maximum upload size must accommodate large artifacts.
     client_max_body_size 1g;
 
     proxy_send_timeout 120s;
@@ -165,59 +166,59 @@ server {
 }
 ```
 
-Điểm cần xác minh trước khi dùng:
-- repo-fullchain.pem chứa server certificate và intermediate chain theo format Nginx yêu cầu.
-- Private key khớp public key trong certificate.
-- Nginx được build với SSL module và protocol/cipher theo baseline bảo mật hiện hành của tổ chức.
-- Nexus backend port chỉ được reverse proxy và host nội bộ cần thiết truy cập.
-- client_max_body_size và timeout đủ cho upload image/layer/archive lớn.
-- Không thêm slash/context path khác với URI mapping Nexus.
-- Nếu triển khai subpath như /nexus, proxy_pass và Nexus context path phải khớp.
-- Nginx config cần kiểm tra bằng nginx -t rồi mới reload.
+Points to verify before use:
+- `repo-fullchain.pem` contains the server certificate and intermediate chain in the format Nginx expects.
+- The private key matches the public key in the certificate.
+- Nginx is built with the SSL module and uses protocols/ciphers aligned with current organizational security baselines.
+- The Nexus backend port is accessible only to the reverse proxy and necessary internal hosts.
+- `client_max_body_size` and timeouts are sufficient for large images/layers/archives.
+- Do not introduce slashes/context paths that conflict with Nexus's URI mapping.
+- If deploying under a subpath like `/nexus`, `proxy_pass` and the Nexus context path must match.
+- Test the Nginx configuration with `nginx -t` before reloading.
 
-Sonatype cung cấp ví dụ reverse proxy Nginx/Apache, gồm Host, X-Forwarded-For, X-Forwarded-Proto, timeout và xử lý upload lớn. Cấu hình thật phải dựa trên topology và version đang chạy. [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html)
+Sonatype provides Nginx/Apache reverse proxy examples covering `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, timeouts, and large uploads. Real configurations must match the running topology and version. [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html)
 
-### 5.1. Vì sao cần forwarded headers?
+### 5.1. Why Are Forwarded Headers Needed?
 
-Khi TLS kết thúc ở proxy, Nexus backend có thể chỉ nhìn thấy HTTP. Header X-Forwarded-Proto cho biết client ban đầu dùng HTTPS; Host giữ hostname public; X-Forwarded-For ghi lại địa chỉ client qua chain proxy.
+When TLS terminates at the proxy, the Nexus backend may only see HTTP. The `X-Forwarded-Proto` header indicates the client originally used HTTPS; `Host` preserves the public hostname; `X-Forwarded-For` records the client address across proxy hops.
 
-Sai header hoặc Base URL có thể gây:
-- Link trong UI tạo ra scheme http.
-- Redirect tới URL sai.
-- Callback/REST endpoint sai hostname.
-- Cookie hoặc authentication redirect không đúng.
-- Một số client nhận URL tải artifact không nhất quán.
+Incorrect headers or Base URL can cause:
+- UI links generated with the `http` scheme.
+- Redirects to incorrect URLs.
+- Wrong hostnames in callbacks/REST endpoints.
+- Broken cookies or authentication redirects.
+- Some clients receiving inconsistent artifact download URLs.
 
-Nexus phải chỉ tin forwarded headers từ reverse proxy đáng tin. Firewall backend và cấu hình proxy cần ngăn client bên ngoài gửi trực tiếp header giả.
+Nexus must trust forwarded headers only from trusted reverse proxies. Backend firewalls and proxy configs must prevent external clients from sending forged headers directly.
 
 ### 5.2. Base URL
 
-Sau khi public endpoint hoạt động:
-1. Vào cấu hình Base URL theo UI/version.
-2. Đặt URL public đầy đủ, ví dụ https://repo.example.com.
-3. Nếu dùng context path, phản ánh path thật.
-4. Kiểm tra link UI, redirect, email link và URL repository.
-5. Kiểm tra Maven/npm/Docker/Helm endpoint từ mạng consumer.
+Once the public endpoint is working:
+1. Open the Base URL setting according to your UI/version.
+2. Enter the full public URL, e.g., `https://repo.example.com`.
+3. If using a context path, reflect the actual path.
+4. Check UI links, redirects, email links, and repository URLs.
+5. Test Maven/npm/Docker/Helm endpoints from the consumer network.
 
-Base URL không thay reverse proxy routing; cả hai phải thống nhất.
+Base URL does not replace reverse proxy routing; both must agree.
 
-## 6. HTTPS trực tiếp với Nexus/Jetty
+## 6. Direct HTTPS with Nexus/Jetty
 
-Dùng direct HTTPS khi không có reverse proxy hoặc architecture yêu cầu Nexus terminate TLS.
+Use direct HTTPS when there is no reverse proxy or the architecture requires Nexus to terminate TLS.
 
-Quy trình tổng quát:
-1. Tạo private key và CSR trong quy trình PKI đã duyệt.
-2. Nhận server certificate từ CA cùng intermediate chain.
-3. Đóng gói private key và chain thành keystore định dạng Nexus/Jetty hỗ trợ.
-4. Đặt file ở vị trí bảo vệ; quyền đọc chỉ cho user chạy Nexus.
-5. Cấu hình HTTPS connector theo tài liệu của đúng Nexus release.
-6. Chọn port HTTPS và cập nhật firewall.
-7. Restart theo change window.
-8. Đặt Base URL thành HTTPS.
-9. Test handshake, hostname, chain, browser và repository client.
-10. Lập lịch gia hạn trước ngày hết hạn.
+General workflow:
+1. Create a private key and CSR through an approved PKI process.
+2. Obtain the server certificate and intermediate chain from the CA.
+3. Package the private key and chain into a keystore format supported by Nexus/Jetty.
+4. Place the file in a protected location; grant read permission only to the Nexus service user.
+5. Configure the HTTPS connector per documentation for the exact Nexus release.
+6. Select the HTTPS port and update firewall rules.
+7. Restart during a change window.
+8. Set the Base URL to HTTPS.
+9. Test the handshake, hostname, chain, browser, and repository clients.
+10. Schedule renewal ahead of expiration.
 
-Ví dụ kiểm tra Java keystore:
+Example of inspecting a Java keystore:
 
 ```bash
 keytool -list -v \
@@ -225,37 +226,37 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Lệnh chỉ đọc nội dung keystore; không ghi password trực tiếp vào shell history hoặc command log. Kiểm tra private key alias, chain length và validity.
+This command only reads keystore contents; never pass passwords directly into shell history or command logs. Verify the private key alias, chain length, and validity dates.
 
-Sonatype hướng dẫn direct Jetty HTTPS sử dụng keystore và cấu hình SSL connector trong Nexus properties/Jetty. Parameter cụ thể phụ thuộc version; từ Nexus 3.81 Jetty 12 có thay đổi so với cấu hình Jetty cũ. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
+Sonatype documents direct Jetty HTTPS using a keystore and SSL connector configuration in Nexus properties/Jetty. Specific parameters depend on version; from Nexus 3.81 onward, Jetty 12 introduces changes compared to legacy Jetty configs. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
 
-## 7. Outbound TLS: để Nexus tin upstream
+## 7. Outbound TLS: Helping Nexus Trust Upstreams
 
-Inbound certificate giúp client tin Nexus. Outbound trust giúp Nexus tin remote HTTPS servers khi proxy fetch artifact, kết nối LDAPS, authentication realm hoặc service HTTPS khác.
+Inbound certificates help clients trust Nexus. Outbound trust helps Nexus trust remote HTTPS servers when proxies fetch artifacts, connect to LDAPS, authentication realms, or other HTTPS services.
 
-### 7.1. Truststore trong Nexus UI
+### 7.1. Truststore in the Nexus UI
 
-Sonatype hỗ trợ quản lý remote SSL certificates tập trung:
-1. Mở **Settings → SSL Certificates**.
-2. Account cần privilege nx-ssl-truststore.
-3. Chọn **Add Certificate**.
-4. Dùng **Load from server** với remote HTTPS URL hoặc **Paste PEM** theo quy trình PKI.
-5. Xem Subject, Issuer và certificate details.
-6. Xác minh certificate/CA với owner hoặc kênh PKI độc lập.
-7. Chỉ sau khi xác minh mới chọn Add Certificate.
-8. Thử proxy request hoặc outbound connection và theo dõi log.
+Sonatype supports centralized management of remote SSL certificates:
+1. Open **Settings → SSL Certificates**.
+2. The account requires the `nx-ssl-truststore` privilege.
+3. Click **Add Certificate**.
+4. Use **Load from server** with the remote HTTPS URL or **Paste PEM** per your PKI process.
+5. Inspect Subject, Issuer, and certificate details.
+6. Verify the certificate/CA with the owner or an independent PKI channel.
+7. Only after verification, click Add Certificate.
+8. Test the proxy request or outbound connection and monitor logs.
 
-Nexus có thể load certificate trực tiếp từ remote server và dùng HTTP proxy settings nếu cấu hình. Với TLS inspection, proxy doanh nghiệp thường ký lại certificate bằng CA nội bộ; cần trust CA inspection theo policy. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
+Nexus can load certificates directly from a remote server and uses HTTP proxy settings if configured. With TLS inspection, corporate proxies often re-sign certificates using an internal CA; trust the inspection CA according to policy. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
 
-### 7.2. Trust CA hay trust leaf certificate?
+### 7.2. Trust the CA or Trust the Leaf Certificate?
 
-Ưu tiên trust CA nội bộ được quản lý và có rotation process nếu mô hình PKI cho phép. Trust riêng leaf/server certificate có thể buộc cập nhật truststore mỗi lần certificate được renew. Không import root CA rộng hơn nhu cầu; trust anchor rộng làm tăng blast radius nếu CA bị xâm phạm.
+Prefer trusting a managed internal CA that has a rotation process if the PKI model allows it. Trusting individual leaf/server certificates can force truststore updates every time a certificate renews. Do not import a root CA broader than needed; an overly broad trust anchor increases blast radius if that CA is compromised.
 
-Không nhập certificate chỉ vì trình duyệt hiển thị cảnh báo hoặc vì lệnh download certificate chạy thành công. Trước khi trust, kiểm tra fingerprint và issuer qua kênh độc lập.
+Do not import a certificate just because a browser displays a warning or because downloading the certificate succeeded. Before trusting, verify its fingerprint and issuer via an independent channel.
 
-### 7.3. Custom Java truststore
+### 7.3. Custom Java Truststore
 
-Quản lý trust bằng keytool/JVM property là phương án nâng cao. Ví dụ import CA vào truststore:
+Managing trust via `keytool`/JVM properties is an advanced option. Example of importing a CA into a truststore:
 
 ```bash
 keytool -importcert \
@@ -265,33 +266,33 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Sau khi tạo:
-- Bảo vệ file và password.
-- Cấu hình JVM trustStore/trustStorePassword theo tài liệu Nexus/runtime.
-- Đảm bảo Nexus process có quyền đọc.
-- Restart nếu thay đổi JVM startup properties yêu cầu.
-- Test remote proxy repository.
-- Ghi alias, fingerprint, CA owner và expiration.
+After creating it:
+- Protect the file and password.
+- Configure JVM `trustStore`/`trustStorePassword` per Nexus/runtime documentation.
+- Ensure the Nexus process has read access.
+- Restart if JVM startup property changes require it.
+- Test the remote proxy repository.
+- Document the alias, fingerprint, CA owner, and expiration date.
 
-Đừng đặt custom truststore rỗng/thay thế default truststore rồi vô tình loại bỏ public CA cần cho upstream khác. Cần hiểu cách runtime kết hợp trust anchor trước khi thay JVM defaults.
+Do not set an empty custom truststore that replaces the default truststore and accidentally drops public CAs needed by other upstreams. Understand how the runtime merges or replaces trust anchors before overriding JVM defaults.
 
-## 8. Outbound HTTP/HTTPS proxy
+## 8. Outbound HTTP/HTTPS Proxy
 
-Nhiều môi trường chặn truy cập Internet trực tiếp. Nexus cần proxy server để tải Maven Central, npm registry, Docker Hub hoặc upstream khác.
+Many environments block direct Internet access. Nexus needs a proxy server to fetch from Maven Central, the npm registry, Docker Hub, or other upstreams.
 
-Cấu hình qua **Settings → HTTP** theo UI/version:
-- Bật HTTP Proxy hoặc HTTPS Proxy phù hợp.
-- Nhập hostname/IP và port; host field không phải URL đầy đủ.
-- Nếu proxy cần authentication, cấu hình credential phù hợp.
-- Khai báo Hosts to Exclude nếu upstream phải đi trực tiếp.
-- Cấu hình connection/socket timeout theo latency.
-- Kiểm thử từng proxy repository từ Nexus server.
+Configure via **Settings → HTTP** according to your UI/version:
+- Enable HTTP Proxy or HTTPS Proxy as appropriate.
+- Enter the hostname/IP and port; the host field does not take a full URL.
+- If the proxy requires authentication, configure valid credentials.
+- Declare Hosts to Exclude for upstreams that must connect directly.
+- Set connection/socket timeouts according to latency.
+- Test each proxy repository from the Nexus server.
 
-Nexus sử dụng HTTP(S) outbound cho remote repositories; Settings → HTTP quản lý global proxy, timeout, retries và user-agent customization. Người cần sửa cài đặt cần privilege nx-settings. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html)
+Nexus uses outbound HTTP(S) for remote repositories; Settings → HTTP manages global proxies, timeouts, retries, and user-agent customization. Users modifying these settings require the `nx-settings` privilege. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html)
 
-### 8.1. TLS-intercepting proxy
+### 8.1. TLS-Intercepting Proxy
 
-Một số proxy giải mã rồi mã hóa lại HTTPS bằng certificate do CA doanh nghiệp phát hành. Luồng:
+Some proxies decrypt and re-encrypt HTTPS using a certificate issued by a corporate CA. Flow:
 
 ```mermaid
 flowchart LR
@@ -300,69 +301,69 @@ flowchart LR
   CA["Corporate inspection CA"] -. "must be trusted by Nexus" .-> N
 ```
 
-Nexus cần tin CA dùng để ký lại certificate. Nếu chỉ cấu hình HTTP proxy mà không trust CA, có thể gặp PKIX path building/unknown CA hoặc SSLHandshakeException.
+Nexus must trust the CA used to re-sign certificates. If you configure only the HTTP proxy without trusting the CA, you may hit `PKIX path building`/`unknown CA` errors or `SSLHandshakeException`.
 
-Không tắt kiểm tra certificate để bỏ qua lỗi. Lấy CA từ đội network/PKI, verify fingerprint, import vào Nexus truststore và kiểm thử remote repository.
+Do not disable certificate verification to bypass errors. Obtain the CA from the network/PKI team, verify its fingerprint, import it into the Nexus truststore, and test the remote repository.
 
-### 8.2. Auto-blocking proxy repository
+### 8.2. Auto-Blocking Proxy Repositories
 
-Nexus có thể tự block proxy repository khi remote không khả dụng nếu Auto Blocking Enabled bật. Khi bị block, nội dung trong cache vẫn có thể phục vụ, nhưng Nexus không truy xuất remote để tìm component mới. Sau khi sửa network, kiểm tra trạng thái Blocked/Auto Blocking và remote status. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html)
+Nexus can automatically block a proxy repository when the remote is unavailable if Auto Blocking Enabled is turned on. When blocked, cached content may still be served, but Nexus will not query the remote for new components. After fixing network issues, inspect the Blocked/Auto Blocking status and remote status. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html)
 
-## 9. Client trust: Maven, npm, Docker, Helm và curl
+## 9. Client Trust: Maven, npm, Docker, Helm, and curl
 
-Certificate của Nexus phải được client tin. Trust trong Nexus server không tự cài CA vào laptop developer hoặc CI runner.
+Nexus's certificate must be trusted by clients. Trust configured inside the Nexus server does not automatically install CAs onto developer laptops or CI runners.
 
 ### 9.1. Maven/Java
 
-Maven thường chạy trên Java runtime. Nếu Nexus dùng internal CA:
-- Cài corporate CA vào OS/JVM truststore theo policy.
-- Hoặc cấu hình truststore riêng qua JVM options cho Maven process.
-- Kiểm tra Maven đang dùng JDK nào; không giả định JDK shell giống runtime trong runner.
-- Giữ settings.xml/server credentials tách biệt khỏi truststore.
+Maven typically runs on a Java runtime. If Nexus uses an internal CA:
+- Install the corporate CA into the OS/JVM truststore per policy.
+- Or configure a dedicated truststore via JVM options for the Maven process.
+- Verify which JDK Maven is using; do not assume the shell's JDK matches the runner's runtime.
+- Keep `settings.xml`/server credentials separate from the truststore.
 
-Kiểm tra:
+Verification:
 
 ```bash
 keytool -printcert -sslserver repo.example.com:443
 mvn -U dependency:get -Dartifact=org.example:demo:1.0.0
 ```
 
-Maven debug có thể in URL hoặc cấu hình nhạy cảm; chỉ bật trong lab/log được kiểm soát và che credential trước khi lưu.
+Maven debug mode may print URLs or sensitive configs; enable it only in controlled labs/logs and redact credentials before saving.
 
 ### 9.2. npm/Node.js
 
-Node.js có thể dùng trust store khác OS tùy bản build/runtime và cấu hình. Cài CA nội bộ cho runner theo chính sách Node/OS đang dùng; xác minh đúng phiên bản Node và certificate behavior. Không dùng strict-ssl=false hoặc cấu hình bỏ xác minh TLS để chữa lỗi CA.
+Node.js may use a trust store different from the OS depending on the build/runtime and configuration. Install the internal CA on runners per the active Node/OS policy; verify the exact Node version and certificate behavior. Never use `strict-ssl=false` or disable TLS verification to work around CA errors.
 
-Kiểm tra từ cùng môi trường chạy npm:
+Test from the exact environment running npm:
 
 ```bash
 npm config get registry
 npm ping --registry=https://nexus.example.com/repository/npm-group/
 ```
 
-Nếu dùng scope registry, kiểm tra URL đúng host/path và credential. TLS trust và npm authentication là hai lớp riêng.
+If using scoped registries, verify the URL host/path and credentials. TLS trust and npm authentication are separate layers.
 
 ### 9.3. Docker/OCI
 
-Docker client/daemon phải tin CA của registry endpoint:
-- Cài CA vào trust location mà Docker Engine/daemon trên OS hỗ trợ.
-- Restart/reload daemon theo hướng dẫn platform.
-- Nếu registry dùng port hoặc subdomain riêng, SAN phải khớp hostname client dùng.
-- Với TLS termination tại reverse proxy, certificate phải phù hợp registry hostname và Docker routing.
-- Không dùng insecure registry làm production workaround.
+The Docker client/daemon must trust the registry endpoint's CA:
+- Install the CA into the trust location supported by the Docker Engine/daemon on that OS.
+- Restart/reload the daemon per platform instructions.
+- If the registry uses a dedicated port or subdomain, the SAN must match the hostname the client uses.
+- With TLS termination at a reverse proxy, the certificate must match the registry hostname and Docker routing.
+- Do not use an insecure registry as a production workaround.
 
-Kiểm tra login/pull từ đúng host:
+Verify login/pull from the target host:
 
 ```bash
 docker login repo.example.com
 docker pull repo.example.com/docker-group/library/alpine:3.20
 ```
 
-Docker daemon có thể chạy trên host khác Docker CLI; trust certificate cần cài ở daemon host theo platform.
+The Docker daemon may run on a different host than the Docker CLI; trust certificates must be installed on the daemon host according to the platform.
 
 ### 9.4. Helm OCI
 
-Helm OCI dùng registry host và HTTP(S) trust của runtime/client. Xác minh CA trong trust store môi trường chạy Helm và kiểm tra login/pull từ đúng runner.
+Helm OCI uses the registry host and HTTP(S) trust of its runtime/client. Verify the CA in the trust store of the environment running Helm and test login/pull from the actual runner.
 
 ```bash
 helm registry login repo.example.com \
@@ -370,7 +371,7 @@ helm registry login repo.example.com \
   --password "$NEXUS_TOKEN"
 ```
 
-Không nhầm lỗi certificate với 401/403. Nếu TLS handshake chưa thành công, Nexus chưa xử lý authorization ở tầng repository.
+Do not confuse certificate errors with 401/403. If the TLS handshake fails, Nexus has not yet evaluated repository-level authorization.
 
 ### 9.5. curl
 
@@ -380,11 +381,11 @@ curl --fail --show-error \
   https://repo.example.com/
 ```
 
-Tùy chọn --cacert chỉ áp dụng cho lệnh curl này. Với public CA OS đã tin cậy, không cần tùy chọn. Tránh -k/--insecure vì nó tắt xác minh certificate và hostname.
+The `--cacert` flag applies only to that curl command. With public CAs already trusted by the OS, no extra flag is required. Avoid `-k`/`--insecure` because it disables certificate and hostname verification.
 
-## 10. Kiểm tra certificate và handshake
+## 10. Inspecting Certificates and Handshakes
 
-### 10.1. Kiểm tra từ client
+### 10.1. Checking from the Client
 
 ```bash
 openssl s_client \
@@ -394,14 +395,14 @@ openssl s_client \
   -verify_return_error
 ```
 
-- -connect: địa chỉ và port TCP.
-- -servername: gửi SNI; quan trọng khi reverse proxy có nhiều hostname/certificate.
-- -showcerts: hiển thị chain server gửi.
-- -verify_return_error: làm test thất bại nếu verify có lỗi.
+- `-connect`: TCP address and port.
+- `-servername`: sends SNI; critical when a reverse proxy hosts multiple hostnames/certificates.
+- `-showcerts`: displays the certificate chain sent by the server.
+- `-verify_return_error`: fails the test if verification produces an error.
 
-Xem leaf subject/SAN, issuer, validity, chain và verify return code. Chỉ nhìn CONNECTED không đủ kết luận certificate hợp lệ.
+Inspect the leaf subject/SAN, issuer, validity, chain, and verify return code. Seeing `CONNECTED` alone is not enough to conclude a certificate is valid.
 
-### 10.2. Kiểm tra certificate file
+### 10.2. Inspecting a Certificate File
 
 ```bash
 openssl x509 -in repo-server.pem -noout \
@@ -410,9 +411,9 @@ openssl x509 -in repo-server.pem -noout \
 openssl x509 -in repo-server.pem -noout -fingerprint -sha256
 ```
 
-Đối chiếu fingerprint với giá trị từ CA/PKI owner qua kênh độc lập.
+Cross-check the fingerprint with the value provided by the CA/PKI owner through an independent channel.
 
-### 10.3. Kiểm tra trust Java
+### 10.3. Checking Java Trust
 
 ```bash
 keytool -list -v \
@@ -420,9 +421,9 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Xác nhận alias, owner/issuer, validity và fingerprint. Đừng chỉ thấy alias tồn tại rồi coi trust đúng; alias có thể chứa nhầm certificate hoặc certificate hết hạn.
+Confirm the alias, owner/issuer, validity, and fingerprint. Do not assume trust is right merely because an alias exists; the alias might hold the wrong certificate or an expired one.
 
-### 10.4. Kiểm tra HTTP sau TLS
+### 10.4. Checking HTTP After TLS
 
 ```bash
 curl -sS -D - -o /dev/null https://repo.example.com/
@@ -430,213 +431,213 @@ curl -sS -D - -o /dev/null \
   https://repo.example.com/repository/maven-public/
 ```
 
-TLS có thể đã thành công nhưng HTTP vẫn trả 401/403/404 do authentication, authorization hoặc repository path. Tách handshake result khỏi HTTP response.
+TLS may succeed while HTTP still returns 401/403/404 due to authentication, authorization, or repository paths. Separate handshake results from HTTP responses.
 
-## 11. Quản lý certificate lifecycle
+## 11. Certificate Lifecycle Management
 
-### 11.1. Trước khi triển khai
+### 11.1. Before Deployment
 
-Kiểm tra:
-- SAN có mọi hostname client dùng.
-- Not Before/Not After hợp lệ.
-- Key algorithm/size và signature algorithm theo PKI baseline.
-- Server Authentication EKU phù hợp.
-- Private key có quyền file hạn chế, không gửi qua chat/email.
-- Intermediate chain đầy đủ.
-- Fingerprint được xác nhận.
-- DNS/load balancer trỏ đúng endpoint.
-- Certificate store format/alias đúng.
+Verify:
+- SAN includes every hostname clients use.
+- Not Before/Not After dates are valid.
+- Key algorithm/size and signature algorithm meet the PKI baseline.
+- Server Authentication EKU is present.
+- Private key has restricted file permissions and is never sent over chat/email.
+- Intermediate chain is complete.
+- Fingerprint is verified.
+- DNS/load balancers point to the right endpoint.
+- Certificate store format/alias is correct.
 
-### 11.2. Gia hạn và rotation
+### 11.2. Renewal and Rotation
 
-1. Theo dõi ngày hết hạn tự động.
-2. Xin certificate mới trước hạn theo SLA PKI.
-3. Xác minh SAN, issuer, chain và fingerprint.
-4. Cập nhật certificate/keystore tại reverse proxy hoặc Nexus.
-5. Kiểm tra private key match và file permissions.
-6. Test config (ví dụ nginx -t) trước reload.
-7. Reload/restart theo phương thức được hỗ trợ.
-8. Kiểm tra từ nhiều loại client và runner.
-9. Theo dõi handshake/HTTP error.
-10. Thu hồi hoặc loại certificate cũ theo policy sau khi chuyển đổi ổn định.
+1. Monitor expiration dates automatically.
+2. Request new certificates ahead of expiry per PKI SLA.
+3. Verify SAN, issuer, chain, and fingerprint.
+4. Update the certificate/keystore on the reverse proxy or Nexus.
+5. Verify private key match and file permissions.
+6. Test config (e.g., `nginx -t`) before reloading.
+7. Reload/restart using supported methods.
+8. Test across multiple client types and runners.
+9. Monitor for handshake/HTTP errors.
+10. Revoke or retire the old certificate per policy after the transition stabilizes.
 
-Nếu dùng load balancer nhiều node, cập nhật mọi listener/backend cần thiết và kiểm tra từng endpoint. Certificate mới ở một node không có nghĩa toàn cluster đã cập nhật.
+If using a multi-node load balancer, update every necessary listener/backend and check each endpoint individually. A new certificate on one node does not mean the entire cluster is updated.
 
-### 11.3. Backup và secret handling
+### 11.3. Backup and Secret Handling
 
-- Backup keystore/private key được mã hóa và access controlled.
-- Lưu CA chain/public certificate và thông tin renewal.
-- Backup cấu hình reverse proxy và Nexus properties đã thay đổi.
-- Lưu password keystore trong secret manager, không cùng chỗ với file backup.
-- Kiểm thử restore.
-- Giữ audit record người thay certificate và thời điểm.
+- Back up keystores/private keys in encrypted, access-controlled storage.
+- Store CA chains/public certificates and renewal details.
+- Back up modified reverse proxy configs and Nexus properties.
+- Store keystore passwords in a secret manager, separate from backup files.
+- Test restores.
+- Maintain an audit record of who changed certificates and when.
 
-Không chia sẻ private key để debug. Khi certificate/key bị lộ, revoke/rotate và điều tra theo incident procedure.
+Never share private keys for debugging. If a certificate/key is compromised, revoke/rotate and investigate under incident procedures.
 
-### 11.4. Nâng cấp Nexus và Java
+### 11.4. Upgrading Nexus and Java
 
-Nexus 3.87.x trở lên chuyển sang bundled Java 21; truststore Java mặc định từ cài đặt trước không tự được tái sử dụng. Nếu đã thêm CA vào Java cacerts cho proxy repository, LDAP hoặc SAML, cần cấu hình lại certificate trust theo cách hỗ trợ của release mới. Nexus 3.81+ dùng Jetty 12, nên direct HTTPS connector cần được review khi upgrade. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) [Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
+Nexus 3.87.x and later move to bundled Java 21; default Java truststores from previous installations are not automatically reused. If you added CAs to Java `cacerts` for proxy repositories, LDAP, or SAML, you must reconfigure certificate trust using the supported method for the new release. Nexus 3.81+ uses Jetty 12, so direct HTTPS connectors must be reviewed during upgrades. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) [Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html)
 
-Không giả định upgrade giữ nguyên custom JVM truststore hoặc Jetty XML. Đưa certificate/trust configuration vào runbook upgrade và test inbound/outbound TLS sau upgrade.
+Do not assume upgrades preserve custom JVM truststores or Jetty XML files. Include certificate/trust configuration in the upgrade runbook and test both inbound and outbound TLS afterward.
 
-## 12. Chẩn đoán lỗi HTTPS/TLS
+## 12. Diagnosing HTTPS/TLS Errors
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Error/symptom | Possible cause | Check |
 |---|---|---|
-| PKIX path building failed | Client/Nexus không trust CA chain | Issuer, chain, truststore process |
-| unable to find valid certification path | Thiếu CA/intermediate hoặc truststore sai | Full chain và alias |
-| certificate_unknown / unknown_ca | Peer không trust certificate | Xác định lỗi ở client hay Nexus outbound |
-| hostname mismatch | SAN không khớp hostname URL | URL, DNS, SAN và SNI |
-| certificate has expired | Leaf/intermediate/root hết hạn | Kiểm tra từng certificate |
-| handshake_failure | TLS protocol/cipher/SNI/client cert mismatch | OpenSSL, proxy/server log, client version |
-| Browser chạy, Maven fail | JVM truststore khác OS/browser | JAVA_HOME/process runtime |
-| Maven chạy, Docker fail | Docker daemon trust khác JVM | Cài CA ở daemon host |
-| TLS inspection proxy lỗi | Nexus chưa trust inspection CA | Settings → SSL Certificates |
-| UI trả URL http sau HTTPS | Forwarded proto/Base URL sai | Proxy headers và Base URL |
-| Upload artifact lớn bị 413 | Reverse proxy body size thấp | Nginx client_max_body_size/load balancer |
-| Upload timeout | Proxy timeout/buffering/connection limit | proxy_send/read timeout và Nexus logs |
-| Reverse proxy 502 | Backend down, sai port/context hoặc TLS upstream lỗi | Curl từ proxy tới Nexus, proxy log |
-| 404 sau TLS thành công | Sai repository path/base path | HTTP route và repo URL |
-| Remote proxy bị block | Auto-blocking sau remote outage | Proxy status, remote health, cache |
-| Sau upgrade lỗi outbound TLS | Java runtime/truststore thay đổi | Cấu hình lại CA và test remote |
-| Certificate mới chỉ hoạt động một lúc | Node/replica chưa đồng bộ | Kiểm tra từng IP/backend |
+| `PKIX path building failed` | Client/Nexus does not trust CA chain | Issuer, chain, process truststore |
+| `unable to find valid certification path` | Missing CA/intermediate or wrong truststore | Full chain and alias |
+| `certificate_unknown` / `unknown_ca` | Peer does not trust certificate | Determine whether error is client-side or Nexus outbound |
+| `hostname mismatch` | SAN does not match URL hostname | URL, DNS, SAN, and SNI |
+| `certificate has expired` | Leaf/intermediate/root expired | Check each certificate |
+| `handshake_failure` | TLS protocol/cipher/SNI/client cert mismatch | OpenSSL, proxy/server logs, client version |
+| Browser works, Maven fails | JVM truststore differs from OS/browser | `JAVA_HOME`/process runtime |
+| Maven works, Docker fails | Docker daemon trust differs from JVM | Install CA on daemon host |
+| TLS inspection proxy fails | Nexus does not trust inspection CA | Settings → SSL Certificates |
+| UI returns `http` URLs after HTTPS | Wrong forwarded proto/Base URL | Proxy headers and Base URL |
+| Large artifact upload returns 413 | Reverse proxy body limit too low | Nginx `client_max_body_size`/load balancer |
+| Upload timeout | Proxy timeout/buffering/connection limit | `proxy_send`/`read` timeout and Nexus logs |
+| Reverse proxy 502 | Backend down, wrong port/context, or upstream TLS error | Curl from proxy to Nexus, proxy logs |
+| 404 after TLS succeeds | Wrong repository path/base path | HTTP route and repo URL |
+| Remote proxy blocked | Auto-blocking after remote outage | Proxy status, remote health, cache |
+| Outbound TLS breaks after upgrade | Java runtime/truststore changed | Reconfigure CA and test remote |
+| New certificate works intermittently | Nodes/replicas out of sync | Check each IP/backend |
 
-### 12.1. Cây chẩn đoán
+### 12.1. Diagnostic Tree
 
 ```mermaid
 flowchart TD
-  A["Client request tới Nexus"] --> B{"TCP connect được?"}
+  A["Client request to Nexus"] --> B{"TCP connects?"}
   B -->|No| C["DNS, route, firewall, listener, port"]
-  B -->|Yes| D{"TLS handshake thành công?"}
+  B -->|Yes| D{"TLS handshake succeeds?"}
   D -->|No| E["SAN, SNI, chain, expiry, truststore, protocol"]
   D -->|Yes| F{"HTTP status?"}
-  F -->|401/403| G["Credential, realm, privilege"]
+  F -->|401/403| G["Credentials, realm, privileges"]
   F -->|404| H["Repository path, routing, context path"]
   F -->|413/502/504| I["Proxy body limit, backend, timeout"]
-  F -->|2xx| J["Kiểm tra artifact/hash và client workflow"]
+  F -->|2xx| J["Verify artifact/hash and client workflow"]
 ```
 
-Với outbound proxy:
-1. Kiểm tra Nexus kết nối được proxy host/port.
-2. Kiểm tra proxy authentication.
-3. Kiểm tra TLS inspection CA trong Nexus truststore.
-4. Kiểm tra remote repository status và Auto Blocking.
-5. Kiểm tra hostname/SNI, chain và validity certificate upstream.
-6. Test request từ chính Nexus host/network path.
+For outbound proxies:
+1. Verify Nexus can reach the proxy host/port.
+2. Check proxy authentication.
+3. Check the TLS inspection CA in the Nexus truststore.
+4. Check remote repository status and Auto Blocking.
+5. Check upstream certificate hostname/SNI, chain, and validity.
+6. Test requests directly from the Nexus host/network path.
 
-Không dùng curl insecure, tắt hostname verification hoặc tắt TLS validation làm biện pháp sửa lâu dài.
+Do not use insecure curl flags, disable hostname verification, or turn off TLS validation as a long-term fix.
 
-## 13. Checklist production
+## 13. Production Checklist
 
 ### Inbound
-- [ ] Public hostname có DNS ổn định.
-- [ ] Certificate SAN khớp hostname/port client dùng.
-- [ ] Full chain được cấu hình.
-- [ ] Private key được bảo vệ.
-- [ ] TLS protocol/cipher theo baseline tổ chức.
-- [ ] Backend Nexus không public bypass reverse proxy.
-- [ ] Host/X-Forwarded-Proto/X-Forwarded-For đúng.
-- [ ] Base URL và context path khớp.
-- [ ] Body limit/timeout đủ artifact lớn.
-- [ ] HTTP redirect/disable policy được kiểm tra.
-- [ ] Maven/npm/Docker/Helm/REST client đã test.
+- [ ] Public hostname has stable DNS.
+- [ ] Certificate SAN matches the hostname/port clients use.
+- [ ] Full chain is configured.
+- [ ] Private key is protected.
+- [ ] TLS protocols/ciphers match organizational baseline.
+- [ ] Nexus backend is not publicly accessible bypassing the reverse proxy.
+- [ ] `Host`/`X-Forwarded-Proto`/`X-Forwarded-For` are accurate.
+- [ ] Base URL and context path match.
+- [ ] Body limit/timeouts are adequate for large artifacts.
+- [ ] HTTP redirect/disable policy is verified.
+- [ ] Maven/npm/Docker/Helm/REST clients are tested.
 
 ### Outbound
-- [ ] Nexus truy cập được remote qua network/proxy.
-- [ ] Remote certificate chain được trust.
-- [ ] TLS inspection CA được xác minh trước import.
-- [ ] Credential proxy được lưu an toàn.
-- [ ] Auto Blocking và cache behavior được hiểu.
-- [ ] LDAPS/OIDC/remote repository được test.
-- [ ] Upgrade Java/Nexus có truststore migration step.
+- [ ] Nexus reaches remotes via network/proxy.
+- [ ] Remote certificate chain is trusted.
+- [ ] TLS inspection CA is verified before import.
+- [ ] Proxy credentials are stored securely.
+- [ ] Auto Blocking and cache behavior are understood.
+- [ ] LDAPS/OIDC/remote repositories are tested.
+- [ ] Java/Nexus upgrades include a truststore migration step.
 
 ### Lifecycle
-- [ ] Có certificate owner và expiry monitoring.
-- [ ] Có lịch renewal/rotation.
-- [ ] Keystore/private key backup được mã hóa.
-- [ ] Có rollback certificate/config.
-- [ ] Có log/audit và runbook sự cố.
-- [ ] Test certificate mới từ nhiều client.
+- [ ] Certificate owner and expiry monitoring are assigned.
+- [ ] Renewal/rotation schedule exists.
+- [ ] Keystore/private key backups are encrypted.
+- [ ] Certificate/config rollback plan exists.
+- [ ] Logs/audits and incident runbooks are in place.
+- [ ] New certificates are tested from multiple clients.
 
-## 14. Lab: HTTPS cho Nexus qua Nginx
+## 14. Lab: HTTPS for Nexus via Nginx
 
-**Mục tiêu:** client truy cập Nexus qua HTTPS; Nexus backend chỉ truy cập từ proxy; client trust CA; outbound proxy remote cũng hoạt động.
+**Objective:** clients access Nexus over HTTPS; the Nexus backend is reachable only from the proxy; clients trust the CA; outbound proxy remotes also work.
 
-### Phần A — chuẩn bị certificate
+### Part A — Prepare Certificates
 
-1. Tạo CA lab và server certificate cho DNS repo.lab.example.
-2. Đảm bảo SAN chứa đúng hostname.
-3. Cung cấp intermediate chain nếu CA có intermediate.
-4. Lưu private key ở vị trí hạn chế quyền.
-5. Kiểm tra subject, issuer, SAN, dates và SHA-256 fingerprint.
+1. Create a lab CA and server certificate for DNS `repo.lab.example`.
+2. Ensure the SAN contains the exact hostname.
+3. Provide the intermediate chain if the CA uses an intermediate.
+4. Save the private key with restricted permissions.
+5. Verify subject, issuer, SAN, dates, and SHA-256 fingerprint.
 
-### Phần B — Nginx termination
+### Part B — Nginx Termination
 
-1. Cài full chain và private key vào Nginx.
-2. Tạo server block HTTPS, proxy tới Nexus backend.
-3. Forward Host, X-Real-IP, X-Forwarded-For và X-Forwarded-Proto.
-4. Set upload size/timeout phù hợp.
-5. Chạy nginx -t, reload.
-6. Chặn truy cập trực tiếp backend từ mạng client.
+1. Install the full chain and private key into Nginx.
+2. Create an HTTPS server block proxying to the Nexus backend.
+3. Forward `Host`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
+4. Set appropriate upload sizes/timeouts.
+5. Run `nginx -t`, then reload.
+6. Block direct backend access from client networks.
 
-### Phần C — client trust
+### Part C — Client Trust
 
-1. Cài CA lab vào trust store của runner test.
-2. Dùng OpenSSL s_client kiểm tra chain/SNI.
-3. Dùng curl --cacert GET UI và repository URL.
-4. Thử Maven/npm/Docker client trong môi trường lab.
-5. Xác nhận client không cần bỏ certificate verification.
+1. Install the lab CA into the test runner's trust store.
+2. Use `openssl s_client` to verify chain/SNI.
+3. Use `curl --cacert` to GET the UI and repository URLs.
+4. Test Maven/npm/Docker clients in the lab environment.
+5. Confirm clients do not need to bypass certificate verification.
 
-### Phần D — outbound trust
+### Part D — Outbound Trust
 
-1. Tạo Raw/Maven proxy tới upstream HTTPS lab có CA nội bộ.
-2. Thử request và ghi lỗi khi Nexus chưa trust CA.
-3. Thêm CA qua Settings → SSL Certificates sau khi verify fingerprint.
-4. Request lại artifact.
-5. Kiểm tra remote status/log và tải artifact readback.
+1. Create a Raw/Maven proxy pointing to a lab HTTPS upstream with an internal CA.
+2. Attempt a request and record the error before Nexus trusts the CA.
+3. Add the CA via Settings → SSL Certificates after verifying its fingerprint.
+4. Re-request the artifact.
+5. Check remote status/logs and perform a download readback.
 
-### Phần E — rotation
+### Part E — Rotation
 
-1. Cấp certificate mới có SAN giống endpoint.
-2. Cập nhật reverse proxy.
-3. Reload và kiểm tra chain/fingerprint mới.
-4. Test browser, Java/Maven và Docker client.
-5. Thu hồi certificate cũ theo policy.
-6. Ghi change, expiry và rollback steps.
+1. Issue a new certificate with the same endpoint SAN.
+2. Update the reverse proxy.
+3. Reload and verify the new chain/fingerprint.
+4. Test browser, Java/Maven, and Docker clients.
+5. Revoke the old certificate per policy.
+6. Record the change, expiry, and rollback steps.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Inbound TLS và outbound TLS khác nhau ở endpoint nào?
-2. Vì sao trust CA trong Nexus không tự làm laptop tin Nexus?
-3. SAN khác Common Name thế nào?
-4. Leaf certificate, intermediate và root CA liên kết ra sao?
-5. Keystore khác truststore ở dữ liệu và mục đích nào?
-6. Vì sao reverse proxy TLS termination thường được dùng trước Nexus?
-7. Header X-Forwarded-Proto giúp Nexus nhận biết điều gì?
-8. Vì sao cần giữ Host header và thống nhất Base URL?
-9. HTTPS trực tiếp qua Jetty cần loại file/key nào?
-10. Nexus 3.81+ thay đổi Jetty nào cần lưu ý?
-11. Nexus outbound trust certificate tại UI nào?
-12. Khi nào cần trust CA của TLS inspection proxy?
-13. Vì sao không import certificate khi chưa kiểm fingerprint?
-14. Maven truststore có thể khác browser/OS ở đâu?
-15. Docker CLI và daemon có thể dùng trust context khác nhau thế nào?
-16. Vì sao curl -k không phải cách sửa production?
-17. 401/403 sau handshake khác PKIX failure ra sao?
-18. Khi nào cần kiểm tra Nginx 413, 502 và 504?
-19. Upgrade Nexus 3.87+ ảnh hưởng custom Java truststore thế nào?
-20. Checklist nào cần hoàn tất trước khi rotate certificate?
+1. How do inbound TLS and outbound TLS differ in terms of endpoints?
+2. Why does trusting a CA in Nexus not automatically make a laptop trust Nexus?
+3. How does SAN differ from Common Name?
+4. How do a leaf certificate, intermediate, and root CA link together?
+5. How does a keystore differ from a truststore in data and purpose?
+6. Why is reverse proxy TLS termination commonly placed in front of Nexus?
+7. What does the `X-Forwarded-Proto` header tell Nexus?
+8. Why is it necessary to preserve the `Host` header and keep Base URL consistent?
+9. What file/key types are needed for direct HTTPS via Jetty?
+10. What Jetty change in Nexus 3.81+ should be noted?
+11. Where in the UI does Nexus manage outbound trusted certificates?
+12. When do you need to trust a TLS inspection proxy's CA?
+13. Why should you never import a certificate without checking its fingerprint?
+14. Where can Maven's truststore differ from the browser/OS?
+15. How can the Docker CLI and daemon use different trust contexts?
+16. Why is `curl -k` not a production fix?
+17. How does a 401/403 after handshake differ from a PKIX failure?
+18. When should you inspect Nginx 413, 502, and 504 errors?
+19. How does upgrading to Nexus 3.87+ affect custom Java truststores?
+20. What checklist items must be completed before rotating a certificate?
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-1. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html) — inbound/outbound TLS, trust remote certificates, HTTPS trực tiếp và reverse proxy.
-2. [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html) — Nginx/Apache, TLS termination, forwarded headers, upload/timeout và context path.
-3. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html) — outbound HTTP/HTTPS proxy, timeout và authentication.
-4. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — truststore cho HTTPS proxy, blocked và auto-blocking.
-5. [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) — Java runtime/truststore và HTTPS configuration khi nâng cấp.
-6. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html) — Docker port connectors và reverse proxy SSL.
-7. [OpenSSL — s_client](https://docs.openssl.org/master/man1/openssl-s_client/) — kiểm tra TLS handshake và certificate chain.
-8. [Java keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html) — xem/import certificate và quản lý keystore/truststore.
-9. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — giao thức TLS 1.3.
+1. [Sonatype – Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html) — inbound/outbound TLS, trusting remote certificates, direct HTTPS, and reverse proxies.
+2. [Sonatype – Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html) — Nginx/Apache, TLS termination, forwarded headers, upload/timeout, and context paths.
+3. [Sonatype – HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html) — outbound HTTP/HTTPS proxy, timeouts, and authentication.
+4. [Sonatype – Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — HTTPS proxy truststore, blocked, and auto-blocking.
+5. [Sonatype – Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) — Java runtime/truststore and HTTPS configuration during upgrades.
+6. [Sonatype – Docker Registry](https://help.sonatype.com/en/docker-registry.html) — Docker port connectors and reverse proxy SSL.
+7. [OpenSSL — s_client](https://docs.openssl.org/master/man1/openssl-s_client/) — inspecting TLS handshakes and certificate chains.
+8. [Java keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html) — viewing/importing certificates and managing keystores/truststores.
+9. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — TLS 1.3 protocol specification.
 
-> **Tiêu chí hoàn thành:** client kết nối HTTPS tới đúng hostname và xác minh full chain; reverse proxy hoặc Jetty cấu hình đúng; Nexus trust được upstream HTTPS; Maven/npm/Docker/Helm/REST clients hoạt động không tắt verification; certificate có owner, expiry monitoring, rotation, backup và rollback; lỗi TLS được phân biệt với lỗi HTTP/auth/repository.
+> **Completion criteria:** clients connect via HTTPS to the right hostname and verify the full chain; reverse proxy or Jetty is properly configured; Nexus trusts HTTPS upstreams; Maven/npm/Docker/Helm/REST clients operate without disabling verification; certificates have owners, expiry monitoring, rotation, backup, and rollback; TLS errors are cleanly distinguished from HTTP/auth/repository errors.

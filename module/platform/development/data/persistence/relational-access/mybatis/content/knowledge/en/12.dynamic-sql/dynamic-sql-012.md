@@ -1,14 +1,14 @@
-# Phân biệt thiếu thuộc tính, null, chuỗi rỗng và giá trị số không
+# Distinguishing Missing Properties, null, Empty Strings, and Zero
 
-Một yêu cầu cập nhật có thể không gửi trường ghi chú, gửi ghi chú bằng NULL, gửi chuỗi rỗng hoặc gửi một nội dung mới. Với số tiền, giá trị `0` có thể là yêu cầu hợp lệ; với trạng thái, `false` có thể là chủ đích tắt chức năng. Nếu mọi trường hợp đều được kiểm tra bằng một mẫu điều kiện chung, mapper dễ bỏ qua dữ liệu người gọi muốn cập nhật.
+An update request might omit the note field, send note as `NULL`, send an empty string, or send new content. For monetary amounts, `0` can be a valid request; for status flags, `false` can be an explicit intent to disable a feature. If every case is tested with one generic condition pattern, the mapper can easily drop data the caller wanted to update.
 
-Trong chương **SQL động** của MYBATIS, cần giữ rõ ý nghĩa của dữ liệu từ đầu vào Java đến OGNL và SQL. MyBatis cho phép chủ động viết câu lệnh, ánh xạ tham số qua JDBC và kết quả về đối tượng, nhưng không tự khôi phục thông tin “trường có được gửi hay không” nếu tầng chuyển đổi đầu vào đã làm mất nó.
+In the **Dynamic SQL** chapter of MYBATIS, data meaning must remain clear from Java input to OGNL and SQL. MyBatis lets you write statements deliberately and map parameters through JDBC and results back to objects, but it cannot recover "whether a field was sent" if the input-conversion layer has already discarded it.
 
-Bài học dùng một cấu hình khách hàng với tên hiển thị, ghi chú, hạn mức và trạng thái nhận thông báo. Ví dụ SQL sử dụng PostgreSQL, nơi chuỗi rỗng được phân biệt với SQL NULL trong các cột văn bản của ví dụ.
+This lesson uses a customer settings record with display name, note, credit limit, and notification-enabled status. SQL examples use PostgreSQL, where empty strings are distinct from SQL `NULL` in the example's text columns.
 
-## 1. Các trạng thái có thể nhìn giống nhau nhưng mang nghĩa khác
+## 1. States That Look Similar Yet Carry Different Meanings
 
-Xét các đầu vào minh họa:
+Consider these illustrative inputs:
 
 ```json
 {}
@@ -30,30 +30,30 @@ Xét các đầu vào minh họa:
 {"creditLimit": 0, "notificationEnabled": false}
 ```
 
-Một hợp đồng cập nhật từng phần có thể định nghĩa:
+A partial-update contract can define:
 
-| Trạng thái | Ý nghĩa minh họa |
+| State | Illustrative Meaning |
 |---|---|
-| Không gửi note | Giữ nguyên ghi chú đang lưu |
-| Gửi note bằng NULL | Xóa ghi chú về SQL NULL |
-| Gửi note bằng chuỗi rỗng | Lưu một chuỗi có độ dài 0 |
-| Gửi note chỉ có khoảng trắng | Giữ hoặc chuẩn hóa theo quy tắc riêng |
-| Gửi creditLimit bằng 0 | Đặt hạn mức thành 0 |
-| Gửi notificationEnabled bằng false | Tắt nhận thông báo |
+| `note` omitted | Keep the stored note unchanged |
+| `note` sent as `NULL` | Clear the note to SQL `NULL` |
+| `note` sent as empty string | Store a zero-length string |
+| `note` sent as whitespace-only | Keep or normalize per explicit rule |
+| `creditLimit` sent as `0` | Set credit limit to `0` |
+| `notificationEnabled` sent as `false` | Turn notifications off |
 
-Đây là các quy tắc nghiệp vụ, không phải những ý nghĩa MyBatis tự áp đặt. Một ứng dụng có thể chọn chuẩn hóa chuỗi rỗng về NULL, nhưng cần làm có chủ đích và biết trạng thái nào bị gộp lại.
+These are business rules, not meanings imposed automatically by MyBatis. An application may choose to normalize empty strings to `NULL`, but must do so deliberately and understand which states are merged.
 
-## 2. “Thiếu thuộc tính” có ít nhất ba nghĩa khác nhau
+## 2. "Missing Property" Has at Least Three Different Meanings
 
-### 2.1. Request không có một trường
+### 2.1. Request Lacks a Field
 
-Đầu vào không gửi `note` là thông tin về sự hiện diện trong request. Để giữ sự khác biệt với `"note": null`, tầng chuyển request sang Java cần một cách biểu diễn presence.
+Input omitting `note` is information about presence in the request. To preserve the distinction from `"note": null`, the request-to-Java layer needs a way to represent presence.
 
-Nếu cả hai đầu vào đều trở thành một bean có `note == null` và không còn thông tin bổ sung, mapper không thể biết đầu vào ban đầu là trường hợp nào.
+If both inputs turn into a bean with `note == null` and no extra metadata, the mapper cannot tell which original input occurred.
 
-### 2.2. JavaBean không có thuộc tính đang được tham chiếu
+### 2.2. JavaBean Lacks the Referenced Property
 
-Lớp chỉ có `note`, nhưng XML viết:
+The class only has `note`, yet XML writes:
 
 ```xml
 <if test="patch.notes != null">
@@ -61,31 +61,31 @@ Lớp chỉ có `note`, nhưng XML viết:
 </if>
 ```
 
-Đây có thể là lỗi tên thuộc tính, không phải yêu cầu bỏ qua ghi chú. Việc truy cập một thuộc tính không tồn tại trên bean có thể gây lỗi phản chiếu hoặc lỗi đánh giá biểu thức, tùy vị trí và ngữ cảnh.
+This is a property-name mistake, not a request to skip updating the note. Accessing a non-existent property on a bean can cause reflection errors or expression evaluation errors, depending on location and context.
 
-Không dùng “thiếu thuộc tính trong request” để giải thích mọi lỗi không tìm thấy property của lớp Java.
+Do not use "missing property in request" to explain errors caused by missing properties on a Java class.
 
-### 2.3. Không có tên tham số trong ngữ cảnh mapper
+### 2.3. Parameter Name Does Not Exist in the Mapper Context
 
-Interface đặt:
+The interface declares:
 
 ```java
 @Param("patch") SettingsPatch patch
 ```
 
-nhưng XML dùng `data.note`. Tên `data` có thể không tồn tại trong map tham số mà MyBatis tạo. Đây là lỗi hợp đồng mapper và có thể dẫn tới lỗi binding tham số.
+but XML uses `data.note`. The name `data` may not exist in the parameter map built by MyBatis. This is a mapper contract bug and can lead to parameter-binding errors.
 
-| Thiếu ở đâu? | Bản chất |
+| Where Is It Missing? | Nature |
 |---|---|
-| Trường đầu vào không được gửi | Trạng thái nghiệp vụ cần giữ nếu có ý nghĩa |
-| Thuộc tính không tồn tại trên bean | Lỗi mô hình hoặc sai tên trong mapping |
-| Tên @Param không tồn tại | Lỗi tham chiếu tham số |
+| Input field was not sent | Business state to preserve if meaningful |
+| Property does not exist on bean | Model mismatch or typo in mapping |
+| `@Param` name does not exist | Parameter-reference bug |
 
-Ba trường hợp không nên được tự chuyển hết thành NULL rồi tiếp tục truy vấn.
+These three situations must not all be collapsed into `NULL` to continue querying.
 
-## 3. Bean nullable và primitive giữ được những thông tin nào?
+## 3. What Information Do Nullable Beans and Primitives Preserve?
 
-Một bean:
+A bean:
 
 ```java
 private String note;
@@ -93,31 +93,31 @@ private Integer retryLimit;
 private Boolean enabled;
 ```
 
-có thể biểu diễn NULL cho từng trường. Nhưng riêng `note == null` chưa thể hiện được note vắng mặt hay đã được gửi NULL nếu tầng binding gộp cả hai trường hợp.
+can represent `NULL` for each field. Yet `note == null` alone cannot distinguish an absent note from an explicitly sent `NULL` if the binding layer merges both cases.
 
-Với primitive:
+With primitives:
 
 ```java
 private int retryLimit;
 private boolean enabled;
 ```
 
-giá trị mặc định lần lượt là `0` và `false`. Nếu request không gửi trường mà bộ chuyển đổi vẫn tạo một bean với các giá trị mặc định đó, ứng dụng có thể không phân biệt được với yêu cầu chủ động gửi `0` hoặc `false`.
+the defaults are `0` and `false`, respectively. If a request omits a field and the converter constructs a bean with those defaults, the application may be unable to distinguish that from an explicit request sending `0` or `false`.
 
-| Kiểu | Biểu diễn NULL được không? | Tự phân biệt vắng mặt với NULL tường minh không? |
+| Type | Can Represent NULL? | Distinguishes Absent from Explicit NULL Automatically? |
 |---|---|---|
-| `int`, `boolean` | Không | Không |
-| `Integer`, `Boolean` | Có | Không nếu chỉ giữ một giá trị nullable |
-| Giá trị cộng cờ presence | Có thể | Có khi tầng đầu vào cập nhật cờ đúng |
-| Map thông thường cộng containsKey | Có thể | Có khi map thực sự giữ các key đã gửi |
+| `int`, `boolean` | No | No |
+| `Integer`, `Boolean` | Yes | No, if holding only a single nullable value |
+| Value plus presence flag | Yes | Yes, when input layer updates the flag accurately |
+| Plain Map plus `containsKey` | Yes | Yes, when map actually retains sent keys |
 
-Chọn wrapper giúp phân biệt NULL với 0 hoặc false. Để phân biệt thêm sự hiện diện, cần thiết kế bổ sung.
+Choosing wrappers separates `NULL` from `0` or `false`. To distinguish presence as well, additional design is required.
 
-## 4. OGNL không phải một phép kiểm tra “đã nhập” chung cho mọi kiểu
+## 4. OGNL Is Not a Generic "Entered" Check for All Types
 
-Trong MyBatis, `test` được đánh giá bằng OGNL rồi kết quả được chuyển thành quyết định có áp dụng đoạn SQL hay không.
+In MyBatis, `test` is evaluated via OGNL and the result is converted into a decision on whether to include the SQL fragment.
 
-Các điều kiện sau không có cùng ý nghĩa:
+These conditions do not mean the same thing:
 
 ```xml
 <if test="patch.creditLimit">
@@ -127,42 +127,42 @@ Các điều kiện sau không có cùng ý nghĩa:
 <if test="patch.creditLimit != null">
 ```
 
-Điều kiện thứ nhất dùng giá trị số như điều kiện boolean; số không có thể không kích hoạt nhánh. Điều kiện thứ hai kiểm tra sự có mặt của giá trị và vẫn giữ `BigDecimal.ZERO`.
+The first treats the numeric value as a boolean condition; zero may fail to trigger the branch. The second checks for value presence and keeps `BigDecimal.ZERO`.
 
-Tương tự:
+Similarly:
 
 ```xml
 <if test="patch.notificationEnabled">
 ```
 
-chỉ phù hợp khi ý định là nhánh chạy lúc giá trị đúng. Nó không phù hợp khi ý định là “người gọi đã truyền Boolean, kể cả FALSE”.
+only fits when the intent is "run branch when value is true". It does not fit when the intent is "caller passed a Boolean, including FALSE".
 
-Điều kiện tương ứng cho một Boolean tùy chọn thường là:
+The corresponding condition for an optional Boolean is usually:
 
 ```xml
 <if test="patch.notificationEnabled != null">
 ```
 
-Với một chuỗi, không dựa vào `test="name"` để coi chuỗi rỗng là false. Một giá trị tham chiếu không NULL không được mặc định xử lý như quy tắc chuỗi không rỗng mà ứng dụng mong muốn.
+For a string, do not rely on `test="name"` assuming empty strings evaluate to false. A non-NULL reference is not automatically processed as the non-empty string rule the application expects.
 
-## 5. Viết điều kiện theo đúng kiểu dữ liệu
+## 5. Writing Conditions According to Data Type
 
-| Dữ liệu và ý định | Điều kiện minh họa |
+| Data and Intent | Illustrative Condition |
 |---|---|
-| Số tùy chọn, cho phép 0 | `amount != null` |
-| Chỉ giá trị số dương là hợp lệ | Kiểm tra khác NULL và điều kiện số, kết hợp validation theo hợp đồng |
-| Boolean tùy chọn, giữ cả true/false | `enabled != null` |
-| Chỉ thực hiện nhánh khi Boolean đúng | `enabled != null and enabled` |
-| Chuỗi được phép rỗng nhưng không NULL | `text != null` |
-| Chuỗi không NULL và không rỗng | `text != null and text != ''` |
-| List có phần tử | `ids != null and ids.size() > 0` |
-| Trường patch đã được chỉ định, kể cả NULL | Cờ presence hoặc `containsKey` |
+| Optional number, 0 allowed | `amount != null` |
+| Only positive numbers valid | Non-NULL and numeric check, combined with validation per contract |
+| Optional Boolean, keep both true/false | `enabled != null` |
+| Run branch only when Boolean is true | `enabled != null and enabled` |
+| String allowed to be empty, not NULL | `text != null` |
+| Non-NULL and non-empty string | `text != null and text != ''` |
+| List has elements | `ids != null and ids.size() > 0` |
+| Patch field specified, including NULL | Presence flag or `containsKey` |
 
-Trong thuộc tính XML, có thể biểu diễn ký hiệu so sánh bằng entity phù hợp, ví dụ `&gt;` cho `>` và `&lt;` cho `<`.
+Inside XML attributes, comparison symbols can be represented with appropriate entities, e.g., `&gt;` for `>` and `&lt;` for `<`.
 
-### Đừng so sánh số với chuỗi rỗng
+### Do Not Compare Numbers with Empty Strings
 
-Mẫu được sao chép nhầm:
+A mis-copied pattern:
 
 ```xml
 <if test="patch.creditLimit != null and patch.creditLimit != ''">
@@ -170,9 +170,9 @@ Mẫu được sao chép nhầm:
 </if>
 ```
 
-đang dùng một điều kiện chuỗi cho số. OGNL có cơ chế chuyển kiểu khi so sánh; việc so với chuỗi rỗng có thể khiến số 0 bị xử lý trái ý định do ép kiểu.
+applies a string condition to a number. OGNL performs type coercion during comparison; comparing against an empty string can cause numeric `0` to behave unexpectedly due to coercion.
 
-Hãy dùng:
+Use:
 
 ```xml
 <if test="patch.creditLimit != null">
@@ -180,9 +180,9 @@ Hãy dùng:
 </if>
 ```
 
-Nếu số âm bị cấm, điều đó thuộc miền giá trị và cần được kiểm tra riêng. Không dùng chuỗi rỗng làm một cách vòng vo để kiểm tra số hợp lệ.
+If negative numbers are forbidden, that belongs to the value domain and must be checked separately. Do not use empty string comparisons as a roundabout way to validate numbers.
 
-## 6. Chuỗi rỗng và chuỗi trắng phải có chính sách riêng
+## 6. Empty Strings and Whitespace Strings Need Dedicated Policies
 
 ```java
 String empty = "";
@@ -190,7 +190,7 @@ String spaces = "   ";
 String content = "Ghi chú";
 ```
 
-`text != ''` loại chuỗi rỗng nhưng không tự loại chuỗi chỉ gồm khoảng trắng. Một quy tắc chuẩn hóa đơn giản có thể là:
+`text != ''` excludes empty strings but does not automatically exclude whitespace-only strings. A simple normalization rule can be:
 
 ```java
 private static String normalizeOptionalText(String value) {
@@ -202,13 +202,13 @@ private static String normalizeOptionalText(String value) {
 }
 ```
 
-Hàm này có chủ đích gộp NULL, chuỗi rỗng và những chuỗi trắng được `trim()` xử lý về NULL. Nếu ứng dụng cần giữ sự khác biệt để cập nhật hoặc hiển thị, không áp dụng hàm đó cho trường này một cách tự động.
+This helper intentionally collapses `NULL`, empty strings, and `trim()`-empty whitespace strings to `NULL`. If the application needs to keep the distinction for updates or display, do not apply this function automatically to that field.
 
-Một mã hoặc một nội dung có khoảng trắng mang ý nghĩa cũng không nên bị chuẩn hóa tùy tiện. Chính sách chuỗi phải dựa trên ý nghĩa của trường, không chỉ tiện cho một điều kiện XML.
+Codes or text where whitespace is meaningful should not be trimmed arbitrarily either. String policies must reflect the field's semantics, not just convenience for an XML condition.
 
-Ví dụ tiếp theo giữ nguyên các trạng thái của note. Với tên hiển thị, hợp đồng lại cấm tên mới rỗng hoặc chỉ có khoảng trắng thông thường.
+The following example preserves the distinct states of `note`. For display name, by contrast, the contract forbids new names that are empty or whitespace-only.
 
-## 7. Schema thực hành
+## 7. Practice Schema
 
 ```sql
 CREATE TABLE customer_settings (
@@ -230,16 +230,16 @@ VALUES (
 );
 ```
 
-Các trạng thái được chấp nhận:
+Accepted states:
 
-- Note có thể là NULL, chuỗi rỗng hoặc chuỗi có nội dung.
-- Credit limit không NULL và có thể bằng 0.
-- Notification enabled không NULL nhưng có thể bằng FALSE.
-- Tên hiển thị không được đặt NULL; dịch vụ còn kiểm tra quy tắc không rỗng của tên mới.
+- `note` can be NULL, empty string, or non-empty string.
+- `credit_limit` is non-NULL and can equal `0`.
+- `notification_enabled` is non-NULL and can equal `FALSE`.
+- `display_name` cannot be set to NULL; the service also enforces non-blank rules on new names.
 
-Default của bảng không thay thế mọi đầu vào NULL. Bỏ cột trong INSERT và truyền NULL tường minh là hai hành vi khác nhau; một NULL truyền vào cột NOT NULL còn có thể gây lỗi.
+Table defaults do not substitute for every NULL input. Omitting a column in `INSERT` and passing explicit `NULL` are two different behaviors; passing `NULL` into a `NOT NULL` column can also raise an error.
 
-## 8. DTO cập nhật giữ presence của note
+## 8. Update DTO Preserving Presence of note
 
 ```java
 package example.settings;
@@ -292,7 +292,7 @@ public class SettingsPatch {
 }
 ```
 
-Setter note vừa gán giá trị vừa ghi nhận ý định:
+The `note` setter both assigns the value and records intent:
 
 ```java
 SettingsPatch absent = new SettingsPatch();
@@ -307,11 +307,11 @@ empty.setNote("");
 // empty.isNoteSpecified() == true, empty.getNote().length() == 0
 ```
 
-Khi chuyển dữ liệu request sang DTO, chỉ gọi `setNote` nếu trường note thực sự được chỉ định theo hợp đồng. Hành vi của thư viện binding đang dùng cần giữ được quy tắc này; MyBatis không tự thực hiện bước chuyển request đó.
+When mapping request data to the DTO, call `setNote` only if the `note` field was actually specified under the contract. The binding library in use must uphold this rule; MyBatis does not perform that request-conversion step itself.
 
-Ví dụ chỉ cần presence riêng cho note vì đó là trường cho phép xóa về NULL. Với các trường không nullable, chính sách là NULL không có giá trị cập nhật; nếu API muốn từ chối NULL tường minh của những trường này, tầng đầu vào cũng phải giữ presence để phát hiện và báo lỗi.
+The example only needs separate presence tracking for `note` because that is the field allowed to be cleared to `NULL`. For non-nullable fields, the policy is that `NULL` means no update value; if an API wants to reject explicit `NULL` for those fields, the input layer must track presence there as well to detect and reject it.
 
-## 9. Đối tượng kết quả và mapper
+## 9. Result Object and Mapper
 
 ### 9.1. SettingsView
 
@@ -397,9 +397,9 @@ public interface SettingsMapper {
 }
 ```
 
-Phương thức map được minh họa riêng phía dưới. Những tên `tenantId`, `id`, `patch` là hợp đồng với XML; đổi tên cần cập nhật các biểu thức tương ứng.
+The map method is illustrated separately below. Names `tenantId`, `id`, and `patch` are the contract with XML; renaming them requires updating the corresponding expressions.
 
-## 10. SQL động giữ đúng NULL, chuỗi rỗng, 0 và false
+## 10. Dynamic SQL Preserving NULL, Empty Strings, 0, and false
 
 ```xml
 <mapper namespace="example.settings.SettingsMapper">
@@ -447,36 +447,36 @@ Phương thức map được minh họa riêng phía dưới. Những tên `tena
 </mapper>
 ```
 
-Từng điều kiện có nhiệm vụ riêng:
+Each condition has a specific responsibility:
 
-| Điều kiện | Dữ liệu vẫn được bảo toàn |
+| Condition | Data Preserved |
 |---|---|
-| `patch.name != null` | Chỉ đổi tên khi có một giá trị mới theo hợp đồng DTO |
-| `patch.noteSpecified` | Giữ cả note NULL lẫn chuỗi rỗng khi chúng được chỉ định |
-| `patch.creditLimit != null` | Giữ hạn mức bằng 0 |
-| `patch.notificationEnabled != null` | Giữ trạng thái FALSE |
+| `patch.name != null` | Updates name only when a new value is provided per DTO contract |
+| `patch.noteSpecified` | Preserves both `NULL` note and empty-string note when specified |
+| `patch.creditLimit != null` | Preserves credit limit of `0` |
+| `patch.notificationEnabled != null` | Preserves `FALSE` status |
 
-`jdbcType=VARCHAR` ở tham số note làm rõ binding khi giá trị Java NULL. Khai báo đó không tự tạo cờ presence, cũng không biến NULL thành chuỗi rỗng.
+`jdbcType=VARCHAR` on the note parameter clarifies binding when the Java value is `NULL`. That declaration does not create a presence flag, nor does it turn `NULL` into an empty string.
 
-`set` xử lý danh sách phép gán và dấu phẩy cuối. Nó không tự giải quyết yêu cầu patch không có phép gán nào; dịch vụ vẫn phải xử lý trường hợp đó trước mapper.
+`set` manages the assignment list and trailing comma. It does not resolve patch requests with zero assignments; the service must still handle that case before calling the mapper.
 
-## 11. Validation không được bỏ qua giá trị hợp lệ
+## 11. Validation Must Not Discard Valid Values
 
-Một bước kiểm tra minh họa:
+An illustrative validation step:
 
 ```java
 private static void validatePatch(SettingsPatch patch) {
     if (patch == null) {
-        throw new IllegalArgumentException("Thiếu dữ liệu cập nhật");
+        throw new IllegalArgumentException("Missing update payload");
     }
 
     if (patch.getName() != null && patch.getName().trim().isEmpty()) {
-        throw new IllegalArgumentException("Tên mới không được rỗng");
+        throw new IllegalArgumentException("New name cannot be empty");
     }
 
     if (patch.getCreditLimit() != null
             && patch.getCreditLimit().signum() < 0) {
-        throw new IllegalArgumentException("Hạn mức không được âm");
+        throw new IllegalArgumentException("Credit limit cannot be negative");
     }
 
     boolean hasAssignment = patch.getName() != null
@@ -485,20 +485,20 @@ private static void validatePatch(SettingsPatch patch) {
         || patch.getNotificationEnabled() != null;
 
     if (!hasAssignment) {
-        throw new IllegalArgumentException("Không có trường cần cập nhật");
+        throw new IllegalArgumentException("No fields to update");
     }
 }
 ```
 
-Hạn mức 0 được chấp nhận vì kiểm tra miền giá trị là không âm. Boolean FALSE vẫn được tính là một phép gán vì kiểm tra khác NULL.
+A credit limit of `0` is accepted because the domain check is non-negative. Boolean `FALSE` still counts as an assignment because the check is non-`NULL`.
 
-Một note được chỉ định NULL cũng là một phép gán, vì đây là yêu cầu xóa ghi chú theo hợp đồng. Không dùng “mọi giá trị đều NULL” để kết luận patch rỗng khi DTO có các cờ presence.
+A note explicitly set to `NULL` is also an assignment, as that is a request to clear the note under the contract. Do not use "all values are NULL" to conclude a patch is empty when the DTO carries presence flags.
 
-Các quy tắc khác như độ dài chuỗi, precision/scale hoặc phạm vi truy cập vẫn phải phù hợp hệ thống. Không đưa tất cả validation vào điều kiện XML rồi âm thầm bỏ qua dữ liệu sai như thể caller chưa gửi nó.
+Other rules such as string length, precision/scale, or access scope must still conform to system rules. Do not push all validation into XML conditions and silently drop invalid data as though the caller had not sent it.
 
-## 12. Gọi cập nhật với 0, false và NULL tường minh
+## 12. Calling Patch with 0, false, and Explicit NULL
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình, đăng ký mapper và helper validation nằm trong lớp gọi phù hợp:
+The snippet below assumes `SqlSessionFactory sqlSessionFactory` is configured, the mapper is registered, and the validation helper sits in the appropriate caller class:
 
 ```java
 SettingsPatch patch = new SettingsPatch();
@@ -513,7 +513,7 @@ try (org.apache.ibatis.session.SqlSession session =
     int affectedRows = mapper.patch(1L, 101L, patch);
 
     if (affectedRows != 1) {
-        throw new IllegalStateException("Không cập nhật đúng một cấu hình");
+        throw new IllegalStateException("Did not update exactly one setting");
     }
     session.commit();
 }
@@ -524,7 +524,7 @@ try (org.apache.ibatis.session.SqlSession session =
     SettingsView stored = mapper.findById(1L, 101L);
 
     if (stored == null) {
-        throw new IllegalStateException("Không tìm thấy cấu hình đã cập nhật");
+        throw new IllegalStateException("Updated setting not found");
     }
 
     System.out.println(stored.getNote() == null);
@@ -533,7 +533,7 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-SQL có ba phép gán theo ý định:
+The SQL contains the three intended assignments:
 
 ```sql
 UPDATE customer_settings
@@ -543,13 +543,13 @@ SET note = ?,
 WHERE tenant_id = ? AND settings_id = ?;
 ```
 
-Tên không được sửa vì không có giá trị mới. Note được đặt SQL NULL, hạn mức thành 0 và nhận thông báo thành FALSE.
+The name is left unchanged because no new value was supplied. Note becomes SQL `NULL`, credit limit becomes `0`, and notifications become `FALSE`.
 
-Nếu dùng MyBatis-Spring trong Spring Boot, dịch vụ có thể quản lý giao dịch thay cho SqlSession thủ công. Dù dùng cách nào, mô hình presence và điều kiện theo kiểu vẫn cần giống nhau để giữ đúng yêu cầu cập nhật.
+When using MyBatis-Spring in Spring Boot, a service can manage transactions instead of manual `SqlSession`. Either way, the presence model and typed conditions must stay identical to uphold the update request.
 
-## 13. Với Map, get và containsKey trả lời hai câu hỏi khác nhau
+## 13. With Maps, get and containsKey Answer Two Different Questions
 
-Một map Java thông thường:
+A standard Java map:
 
 ```java
 java.util.Map<String, Object> absent = new java.util.HashMap<>();
@@ -558,32 +558,32 @@ java.util.Map<String, Object> explicitNull = new java.util.HashMap<>();
 explicitNull.put("note", null);
 ```
 
-Kết quả:
+Results:
 
-| Phép kiểm tra | absent | explicitNull |
+| Check | absent | explicitNull |
 |---|---|---|
 | `get("note")` | NULL | NULL |
 | `containsKey("note")` | false | true |
 
-Vì vậy:
+Therefore:
 
 ```xml
 <if test="patch.note != null">
 ```
 
-không giữ được thao tác đặt note thành NULL. Còn:
+cannot preserve setting `note` to `NULL`. Whereas:
 
 ```xml
 <if test="patch.containsKey('note')">
 ```
 
-kiểm tra key đã được chỉ định, không chỉ giá trị của key.
+checks whether the key was specified, not merely the key's value.
 
-Đây là ví dụ với map con thông thường được truyền qua `@Param("patch")`. Map tham số đặc biệt do MyBatis tạo cho các tên mapper có thể có cách báo lỗi khi truy cập tên không tồn tại; không khái quát rằng mọi map trong mọi ngữ cảnh đều âm thầm trả NULL cho tên sai.
+This example uses a sub-map passed via `@Param("patch")`. Special parameter maps created by MyBatis for mapper parameter names may throw errors when accessing non-existent names; do not generalize that every map in every context silently returns `NULL` for a wrong name.
 
-## 14. Phương án mapper cập nhật từ Map
+## 14. Mapper Option Updating from a Map
 
-Thêm statement này vào namespace của `SettingsMapper` nếu thực hành phương án map:
+Add this statement to `SettingsMapper`'s namespace if practicing the map approach:
 
 ```xml
 <update id="patchFromMap">
@@ -604,40 +604,40 @@ Thêm statement này vào namespace của `SettingsMapper` nếu thực hành ph
 </update>
 ```
 
-Đây là một hợp đồng map chỉ cho phép ba key đã liệt kê. Trước mapper, dịch vụ cần:
+This is a map contract allowing only the three listed keys. Before the mapper, the service must:
 
-- Yêu cầu map không NULL và có ít nhất một key được phép.
-- Từ chối tên key ngoài hợp đồng hoặc xử lý chúng theo chính sách rõ ràng.
-- Bảo đảm creditLimit, notificationEnabled có kiểu phù hợp và không NULL nếu được gửi.
-- Cho phép note NULL theo quy tắc đã chọn.
+- Require the map to be non-NULL and have at least one allowed key.
+- Reject keys outside the contract or handle them under an explicit policy.
+- Ensure `creditLimit` and `notificationEnabled` have proper types and are non-NULL if provided.
+- Allow `note` to be NULL per the chosen rule.
 
-`Map<String, Object>` không tự kiểm tra rằng một giá trị tiền là `BigDecimal`. Một chuỗi rỗng gửi vào trường tiền phải được phát hiện ở bước chuyển kiểu hoặc validation, không được mặc định xử lý như “không gửi”.
+`Map<String, Object>` does not automatically verify that a monetary amount is a `BigDecimal`. An empty string sent in a monetary field must be caught during type conversion or validation rather than being treated by default as "not sent".
 
-Khai báo javaType không biến mọi dữ liệu thô trong map thành giá trị nghiệp vụ hợp lệ. DTO có kiểu thường giúp hợp đồng rõ hơn; Map có ích khi presence qua key là một lựa chọn có chủ đích và việc kiểm tra đầu vào được giữ đầy đủ.
+Declaring `javaType` does not turn arbitrary raw data in a map into valid business values. Typed DTOs usually make contracts clearer; Maps are useful when key-based presence is an intentional choice and input validation is maintained thoroughly.
 
-## 15. SQL NULL trong điều kiện tìm kiếm khác NULL trong phép gán
+## 15. SQL NULL in Search Conditions Differs from NULL in Assignments
 
-Phép gán:
+An assignment:
 
 ```sql
 SET note = NULL
 ```
 
-đặt cột về trạng thái NULL.
+sets the column to the `NULL` state.
 
-Điều kiện:
+A condition:
 
 ```sql
 WHERE note = NULL
 ```
 
-không phải cách tìm các hàng có note NULL. SQL cần:
+is not how rows with a `NULL` note are matched. SQL requires:
 
 ```sql
 WHERE note IS NULL
 ```
 
-Do đó, một bộ lọc muốn phân biệt “không lọc note” và “lọc note NULL” cũng cần presence hoặc một chế độ rõ ràng. Ví dụ với một mô hình filter có `noteRequested` và `note`:
+Therefore, a filter distinguishing "do not filter note" from "filter note is NULL" also needs presence or an explicit mode. For example, with a filter model having `noteRequested` and `note`:
 
 ```xml
 <if test="filter.noteRequested">
@@ -652,62 +652,62 @@ Do đó, một bộ lọc muốn phân biệt “không lọc note” và “l�
 </if>
 ```
 
-Đây là một đoạn điều kiện cho filter riêng, không phải thay trực tiếp vào statement patch. Với note bằng chuỗi rỗng, nhánh so sánh giá trị tìm `note = ''` theo ngữ nghĩa PostgreSQL của ví dụ.
+This is a condition fragment for a separate filter, not a drop-in replacement for the patch statement. With an empty-string note, the value-comparison branch queries `note = ''` per the example's PostgreSQL semantics.
 
-Một cờ presence giống nhau về hình thức vẫn có thể phục vụ hai thao tác khác: cập nhật giá trị hoặc yêu cầu một bộ lọc. Cần đặt tên và hợp đồng theo hành vi đang thực hiện.
+A presence flag of the same structural form can still serve two different operations: updating a value or requesting a filter. Name and contract them according to the operation being performed.
 
-## 16. Những cách gộp trạng thái không giải quyết được patch nhiều nghĩa
+## 16. Merging States Does Not Solve Multi-Meaning Patches
 
-### COALESCE giữ giá trị cũ khi tham số NULL
+### COALESCE Keeps Old Value When Parameter Is NULL
 
 ```sql
 SET note = COALESCE(?, note)
 ```
 
-có thể phù hợp một quy tắc “NULL nghĩa là không sửa”, nhưng không thể đồng thời dùng cùng tham số đó để biểu đạt “xóa note về NULL”. Hai ý định đã bị gộp.
+can suit a "NULL means do not edit" rule, but cannot simultaneously use that same parameter to express "clear note to NULL". Two intents have been merged.
 
-### Đổi NULL thành chuỗi rỗng
+### Converting NULL to Empty String
 
-Việc đó làm mất sự khác nhau giữa không có giá trị và chuỗi có độ dài 0. Nếu hợp đồng cần khác nhau, đây là thay đổi dữ liệu chứ không phải một cách sửa binding.
+That erases the difference between no value and a zero-length string. If the contract needs them to differ, that is a data mutation rather than a binding fix.
 
-### Dùng 0 hoặc false làm giá trị đặc biệt
+### Using 0 or false as Sentinel Values
 
-Nếu hạn mức 0 và trạng thái FALSE đều hợp lệ, không dùng chúng như tín hiệu “không cập nhật”. Một sentinel chỉ có nghĩa khi miền dữ liệu và hợp đồng xác định rõ; wrapper/presence thường diễn đạt trực tiếp hơn.
+If credit limit `0` and status `FALSE` are both valid, do not use them as "do not update" signals. A sentinel is only meaningful when the data domain and contract explicitly define it; wrappers/presence usually express it more directly.
 
-### Cấu hình gán NULL ở chiều đọc
+### Configuration Assigning NULL on the Read Side
 
-Các thiết lập như `callSettersOnNulls` tác động cách điền kết quả vào đối tượng hoặc map. Chúng không khôi phục trường request đã bị bỏ mất và không tự sửa điều kiện OGNL ở chiều ghi.
+Settings such as `callSettersOnNulls` affect how query results populate objects or maps. They do not restore omitted request fields and do not fix OGNL conditions on the write side.
 
-Tương tự, một thuộc tính kết quả là NULL có thể do SQL trả NULL, do không chọn cột hoặc do mapping không khớp. Không dùng trạng thái của một bean kết quả để suy ra chắc chắn presence ban đầu của request.
+Similarly, a NULL property on a result bean might result from SQL returning NULL, omitting a column, or a mapping mismatch. Do not use a result bean's state to infer original request presence reliably.
 
-## 17. Ma trận hành vi cho ví dụ
+## 17. Behavior Matrix for the Example
 
-| Yêu cầu | Trạng thái Java cần giữ | SQL hoặc validation mong muốn |
+| Request | Java State to Preserve | Expected SQL or Validation |
 |---|---|---|
-| Không gửi note | noteSpecified false | Không có phép gán note |
-| Gửi note NULL | noteSpecified true, note NULL | `note = ?` với giá trị NULL |
-| Gửi note rỗng | noteSpecified true, note `""` | Lưu chuỗi rỗng theo hợp đồng |
-| Gửi note trắng | noteSpecified true, giữ chuỗi | Giữ hoặc chuẩn hóa theo chính sách đã công bố |
-| Gửi tên rỗng | name khác NULL nhưng không hợp lệ | Dịch vụ từ chối |
-| Gửi hạn mức 0 | BigDecimal bằng 0, khác NULL | Có phép gán hạn mức |
-| Gửi nhận thông báo false | Boolean.FALSE, khác NULL | Có phép gán trạng thái |
-| Không có trường cập nhật | Không có assignment theo presence | Dịch vụ xử lý trước khi tạo UPDATE rỗng |
-| XML viết sai tên notes | Không có thuộc tính hợp lệ đó | Sửa hợp đồng mapper, không xem như request thiếu note |
-| Map có note nhưng giá trị NULL | containsKey true | Giữ ý định xóa note |
+| `note` omitted | `noteSpecified` false | No `note` assignment |
+| `note` sent as `NULL` | `noteSpecified` true, `note` NULL | `note = ?` with value `NULL` |
+| `note` sent as empty | `noteSpecified` true, `note` `""` | Stores empty string per contract |
+| `note` sent as whitespace | `noteSpecified` true, string kept | Kept or normalized per published policy |
+| Name sent as empty | `name` non-NULL yet invalid | Service rejects |
+| Credit limit sent as `0` | `BigDecimal` zero, non-NULL | Credit limit assignment included |
+| Notification sent as `false` | `Boolean.FALSE`, non-NULL | Status assignment included |
+| No fields to update | No assignments per presence | Service handles before creating empty UPDATE |
+| XML misspells `notes` | No such valid property | Fix mapper contract; do not treat as omitted field |
+| Map has `note` with value `NULL` | `containsKey` true | Preserves intent to clear note |
 
-Khi đối chiếu, cần nhìn cả nội dung SQL lẫn giá trị bind. Một câu UPDATE hợp lệ nhưng bỏ mất phép gán 0 hoặc FALSE vẫn sai yêu cầu.
+When cross-checking, examine both SQL text and bound values. A valid `UPDATE` statement that drops the `0` or `FALSE` assignment still violates the requirement.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-Với schema và mapper của bài, thực hiện từng yêu cầu riêng từ trạng thái dữ liệu phù hợp:
+Using the lesson's schema and mapper, execute each request separately from an appropriate data state:
 
-1. Không chỉ định note, rồi chỉ định note NULL; đối chiếu số phép gán trong SQL và trạng thái sau khi đọc lại.
-2. Gán note chuỗi rỗng và so sánh điều kiện `note = ''` với `note IS NULL`.
-3. Gán hạn mức 0 và nhận thông báo FALSE; xác định vì sao kiểm tra khác NULL giữ được hai giá trị này.
-4. Phân tích lỗi khi dùng giá trị số trực tiếp trong test hoặc so số với chuỗi rỗng.
-5. Tạo hai map cùng trả NULL từ get nhưng có containsKey khác nhau; mô tả SQL tương ứng của phương án map.
-6. Thiết kế bước chuyển request sang DTO sao cho không gọi setter note khi trường vắng mặt, nhưng có gọi khi NULL được gửi tường minh.
-7. Phân tích một tên @Param sai và một thuộc tính bean không tồn tại, phân biệt chúng với đầu vào không gửi trường.
-8. Xác định chính sách cho chuỗi trắng và NULL tường minh ở các trường NOT NULL trước khi viết thêm điều kiện mapper.
+1. Omit `note`, then specify `note` as `NULL`; compare assignment counts in SQL and post-update re-read state.
+2. Set `note` to an empty string and compare `note = ''` against `note IS NULL`.
+3. Set credit limit to `0` and notifications to `FALSE`; explain why non-NULL checks preserve both values.
+4. Analyze failures when testing numeric values directly for truthiness or comparing numbers with empty strings.
+5. Build two maps both returning `NULL` from `get` yet differing in `containsKey`; describe the corresponding SQL of the map approach.
+6. Design request-to-DTO conversion so the `note` setter is not called when the field is absent, yet is called when `NULL` is explicitly sent.
+7. Analyze a wrong `@Param` name and a non-existent bean property, distinguishing them from input omitting a field.
+8. Define policy for whitespace strings and explicit `NULL` on `NOT NULL` fields before adding further mapper conditions.
 
-Một SQL động đúng cần giữ được cả sự hiện diện, kiểu và ý nghĩa của giá trị. Khi các trạng thái được biểu diễn rõ trong Java, điều kiện OGNL có thể chọn đoạn SQL phù hợp mà không vô tình biến NULL, chuỗi rỗng, số 0 và FALSE thành cùng một yêu cầu.
+Correct dynamic SQL preserves presence, type, and value semantics. When states are represented clearly in Java, OGNL conditions can select the right SQL fragments without accidentally collapsing `NULL`, empty strings, `0`, and `FALSE` into the same request.

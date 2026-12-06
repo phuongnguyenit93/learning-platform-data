@@ -1,18 +1,18 @@
-# Giới thiệu rsocket-load-balancer và lựa chọn máy chủ theo tải
+# Introduction to rsocket-load-balancer and Load-Based Server Selection
 
-RSocket Java cung cấp `rsocket-load-balancer` để cân bằng tải ở phía client. Thay vì cố định một địa chỉ server trong suốt vòng đời ứng dụng, client duy trì một tập các kết nối RSocket tới những máy chủ đang được khám phá và chọn một kết nối cho mỗi interaction mới.
+RSocket Java provides `rsocket-load-balancer` for client-side load balancing. Instead of pinning a single server address for the entire application lifecycle, the client maintains a set of RSocket connections to discovered servers and picks a connection for each new interaction.
 
-Thư viện có hai chiến lược dựng sẵn: `RoundRobinLoadbalanceStrategy` phân phối request theo vòng tròn; `WeightedLoadbalanceStrategy` cân nhắc availability và thống kê sử dụng của từng kết nối. Danh sách máy chủ đến từ một `Publisher<List<LoadbalanceTarget>>`, vì vậy ứng dụng có thể nối thư viện với Eureka, Consul, Kubernetes discovery hoặc một registry riêng và cập nhật pool khi topology thay đổi.
+The library includes two built-in strategies: `RoundRobinLoadbalanceStrategy` distributes requests in a round-robin order; `WeightedLoadbalanceStrategy` factors in availability and usage statistics of each connection. The server list comes from a `Publisher<List<LoadbalanceTarget>>`, allowing an application to wire the library to Eureka, Consul, Kubernetes discovery, or a custom registry and update the pool as topology changes.
 
-## 1. Cân bằng tải ở phía client là gì?
+## 1. What Is Client-Side Load Balancing?
 
-Với RSocket, một client có thể mở kết nối tới nhiều server instance. Mỗi kết nối có thể multiplex nhiều stream và interaction. Client-side load balancing chọn kết nối nào sẽ nhận một request mới.
+With RSocket, a client can open connections to multiple server instances. Each connection can multiplex many streams and interactions. Client-side load balancing chooses which connection will receive a new request.
 
 ```text
                  Service Discovery
                  orders-service
                        |
-                       | danh sách instance
+                       | instance list
                        v
               LoadbalanceTarget publisher
                        |
@@ -27,21 +27,21 @@ Với RSocket, một client có thể mở kết nối tới nhiều server inst
           Server A    Server B    Server C
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **Service discovery** tìm những instance đang được đăng ký và cung cấp endpoint/transport để kết nối.
-- **`LoadbalanceTarget`** biểu diễn một server cùng khóa định danh duy nhất và `ClientTransport` dùng để mở RSocket.
-- **`LoadbalanceRSocketClient`** duy trì pool các RSocket và chọn một kết nối cho interaction mới.
-- **`LoadbalanceStrategy`** quyết định chọn RSocket nào trong tập kết nối hiện có.
-- **RSocket server** tiếp tục xử lý request theo interaction model và flow control thông thường.
+- **Service discovery** finds registered instances and supplies endpoints/transports for connecting.
+- **`LoadbalanceTarget`** represents a server with a unique key identifier and a `ClientTransport` used to open an RSocket.
+- **`LoadbalanceRSocketClient`** maintains a pool of RSockets and picks one connection for a new interaction.
+- **`LoadbalanceStrategy`** decides which RSocket to pick from the currently available set of connections.
+- **RSocket server** continues processing requests using standard interaction models and flow control.
 
-`rsocket-load-balancer` là client-side load balancer. Nó không phải proxy L4/L7 đứng trước cụm server và cũng không tự đăng ký hoặc khám phá service. Ứng dụng phải cung cấp danh sách target từ một nguồn discovery.
+`rsocket-load-balancer` is a client-side load balancer. It is neither an L4/L7 proxy in front of the server cluster nor does it automatically register or discover services. The application must supply the target list from a discovery source.
 
-## 2. Thêm dependency
+## 2. Adding Dependencies
 
-Module được phát hành với Maven coordinates `io.rsocket:rsocket-load-balancer`. Tại thời điểm biên soạn, bản phát hành mới nhất trên trang Releases của `rsocket-java` là `1.1.5`; các module RSocket nên được căn cùng một version.
+The module is published under Maven coordinates `io.rsocket:rsocket-load-balancer`. At the time of writing, the latest release on the `rsocket-java` Releases page is `1.1.5`; all RSocket modules should be aligned to the same version.
 
-Với Gradle:
+For Gradle:
 
 ```kotlin
 dependencies {
@@ -50,7 +50,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+For Maven:
 
 ```xml
 <dependencies>
@@ -67,18 +67,18 @@ Với Maven:
 </dependencies>
 ```
 
-Nếu ứng dụng dùng Spring Boot RSocket, giữ dependency Spring tương thích với phiên bản RSocket được quản lý trong dependency management. Khi override RSocket version, hãy căn đồng bộ `rsocket-core`, `rsocket-load-balancer` và transport; tránh để classpath chứa các module RSocket khác phiên bản.
+If the application uses Spring Boot RSocket, keep Spring dependencies compatible with the RSocket version managed by dependency management. When overriding the RSocket version, align `rsocket-core`, `rsocket-load-balancer`, and transport together; avoid having mismatched RSocket module versions on the classpath.
 
-Các API load balancing nằm trong package `io.rsocket.loadbalance`, gồm `LoadbalanceRSocketClient`, `LoadbalanceTarget`, `LoadbalanceStrategy`, `RoundRobinLoadbalanceStrategy` và `WeightedLoadbalanceStrategy`.
+The load balancing APIs live in the `io.rsocket.loadbalance` package, including `LoadbalanceRSocketClient`, `LoadbalanceTarget`, `LoadbalanceStrategy`, `RoundRobinLoadbalanceStrategy`, and `WeightedLoadbalanceStrategy`.
 
-## 3. LoadbalanceTarget và target publisher
+## 3. LoadbalanceTarget and Target Publisher
 
-`LoadbalanceTarget` chứa hai thông tin:
+`LoadbalanceTarget` holds two pieces of information:
 
-- `key`: định danh duy nhất của server instance trong pool.
-- `transport`: `ClientTransport` dùng để kết nối tới server đó, ví dụ TCP hoặc WebSocket.
+- `key`: a unique identifier of the server instance within the pool.
+- `transport`: the `ClientTransport` used to connect to that server, such as TCP or WebSocket.
 
-Tạo target bằng factory method:
+Create a target using the factory method:
 
 ```java
 LoadbalanceTarget target = LoadbalanceTarget.from(
@@ -87,11 +87,11 @@ LoadbalanceTarget target = LoadbalanceTarget.from(
 );
 ```
 
-`key` nên ổn định trong suốt vòng đời của một instance. Có thể dùng instance ID do service registry cấp. Không dùng một key chung cho mọi node; nếu hai endpoint có cùng key, pool không thể phân biệt chúng như hai target độc lập. Khi một instance bị thay bằng incarnation mới có endpoint khác, hãy dùng identity mới do registry cấp để pool nhận biết target mới.
+`key` should remain stable throughout an instance's lifetime. You can use the instance ID provided by the service registry. Do not share the same key across all nodes; if two endpoints share a key, the pool cannot distinguish them as two independent targets. When an instance is replaced by a new incarnation with a different endpoint, use the new registry-provided identity so the pool recognizes the new target.
 
-`LoadbalanceRSocketClient` nhận một `Publisher<List<LoadbalanceTarget>>`. Mỗi lần publisher phát ra một list, list đó mô tả snapshot các target mà client nên cân bằng tải. Publisher có thể phát snapshot mới định kỳ khi server được thêm, xóa hoặc thay endpoint.
+`LoadbalanceRSocketClient` accepts a `Publisher<List<LoadbalanceTarget>>`. Each time the publisher emits a list, that list describes a snapshot of targets the client should load-balance across. The publisher can emit updated snapshots periodically or as servers are added, removed, or change endpoints.
 
-Ví dụ một cụm tĩnh:
+Example for a static cluster:
 
 ```java
 Flux<List<LoadbalanceTarget>> targets = Flux.just(List.of(
@@ -107,13 +107,13 @@ Flux<List<LoadbalanceTarget>> targets = Flux.just(List.of(
 ));
 ```
 
-Snapshot trên phù hợp với danh sách endpoint cố định. Với môi trường có autoscaling hoặc instance thay đổi IP/port, cần publisher tiếp tục phát các snapshot mới.
+The snapshot above fits a fixed endpoint list. In environments with autoscaling or changing instance IPs/ports, the publisher must continue emitting new snapshots.
 
 ## 4. LoadbalanceRSocketClient
 
-`LoadbalanceRSocketClient` triển khai `RSocketClient`. Nó được xây dựng từ target publisher và một `RSocketConnector` mẫu. Connector mẫu được dùng để kết nối tới transport của từng target, vì vậy các cấu hình chung như keepalive, MIME type, authentication metadata hoặc interceptor được áp dụng cho các kết nối trong pool.
+`LoadbalanceRSocketClient` implements `RSocketClient`. It is built from a target publisher and a template `RSocketConnector`. The template connector is used to connect to each target's transport, so shared settings such as keepalive, MIME types, authentication metadata, or interceptors apply to connections in the pool.
 
-Tạo client với round-robin:
+Creating a client with round-robin:
 
 ```java
 LoadbalanceRSocketClient client = LoadbalanceRSocketClient
@@ -124,7 +124,7 @@ LoadbalanceRSocketClient client = LoadbalanceRSocketClient
         .build();
 ```
 
-`roundRobinLoadbalanceStrategy()` là chiến lược mặc định, vì vậy có thể viết ngắn hơn:
+`roundRobinLoadbalanceStrategy()` is the default strategy, so it can be written more concisely:
 
 ```java
 LoadbalanceRSocketClient client = LoadbalanceRSocketClient.create(
@@ -133,7 +133,7 @@ LoadbalanceRSocketClient client = LoadbalanceRSocketClient.create(
 );
 ```
 
-Nếu muốn dùng weighted strategy:
+To use the weighted strategy:
 
 ```java
 LoadbalanceRSocketClient client = LoadbalanceRSocketClient
@@ -143,19 +143,19 @@ LoadbalanceRSocketClient client = LoadbalanceRSocketClient
         .build();
 ```
 
-Builder cũng nhận một `LoadbalanceStrategy` tùy chỉnh qua `.loadbalanceStrategy(strategy)`. Client hỗ trợ các interaction như request-response, fire-and-forget, request-stream, request-channel và metadata push.
+The builder also accepts a custom `LoadbalanceStrategy` via `.loadbalanceStrategy(strategy)`. The client supports interactions such as request-response, fire-and-forget, request-stream, request-channel, and metadata push.
 
-Khi ứng dụng kết thúc, dispose client để đóng các thành phần và kết nối do pool quản lý:
+When the application shuts down, dispose the client to close pool-managed components and connections:
 
 ```java
 client.dispose();
 ```
 
-Trong ứng dụng Spring, hãy quản lý vòng đời client/requester theo lifecycle của bean, thay vì tạo một load balancer mới cho từng request.
+In a Spring application, manage the lifecycle of the client/requester via bean lifecycle rather than creating a new load balancer per request.
 
 ## 5. RoundRobinLoadbalanceStrategy
 
-Round-robin chọn lần lượt các RSocket trong danh sách hiện có. Ví dụ với ba server:
+Round-robin selects RSockets from the current list in rotation. Example with three servers:
 
 ```text
 Request 1  -> Server A
@@ -166,45 +166,45 @@ Request 5  -> Server B
 Request 6  -> Server C
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu, ít cấu hình.
-- Phân phối tương đối đều số interaction mới khi các server có năng lực tương đương.
-- Phù hợp khi tải request tương đối đồng nhất và chưa có số liệu để phân biệt năng lực từng server.
+- Easy to understand, minimal configuration.
+- Distributes new interactions fairly evenly when servers have comparable capacity.
+- Suitable when request workloads are fairly uniform and there are no metrics differentiating server capacity.
 
-Giới hạn:
+Limitations:
 
-- Mỗi request được tính như nhau dù thời gian xử lý khác nhau.
-- Không cân bằng theo CPU, memory hoặc độ trễ của server.
-- Nếu một server xử lý request lâu hơn nhiều, số request được phân phối đều không có nghĩa tải thực tế được phân phối đều.
+- Every request counts equally regardless of processing duration.
+- Does not balance based on server CPU, memory, or latency.
+- If one server takes much longer to process requests, equal request distribution does not mean equal actual load.
 
-Round-robin phù hợp làm baseline để so sánh trong test tải. Nếu server có năng lực khác nhau hoặc thời gian xử lý biến động lớn, hãy đánh giá weighted strategy và số liệu thực tế.
+Round-robin works well as a baseline for comparison in load tests. If servers have varying capacities or request processing times fluctuate widely, evaluate the weighted strategy and actual metrics.
 
 ## 6. WeightedLoadbalanceStrategy
 
-`WeightedLoadbalanceStrategy` gán trọng số cho mỗi RSocket dựa trên availability và thống kê sử dụng. Trọng số được dùng để chọn kết nối có khả năng phục vụ request tốt hơn.
+`WeightedLoadbalanceStrategy` assigns weights to each RSocket based on availability and usage statistics. Weights are used to select connections better able to serve requests.
 
-Các số liệu được API `WeightedStats` cung cấp gồm:
+Metrics provided by the `WeightedStats` API include:
 
-| Số liệu | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `weightedAvailability()` | Availability đã được tính trọng số của RSocket |
-| `pending()` | Số request đang chờ/xử lý được theo dõi |
-| `predictedLatency()` | Độ trễ dự đoán dựa trên thống kê request |
-| `lowerQuantileLatency()` | Mốc độ trễ ở quantile thấp |
-| `higherQuantileLatency()` | Mốc độ trễ ở quantile cao |
+| `weightedAvailability()` | Weighted availability of the RSocket |
+| `pending()` | Number of tracked pending/in-flight requests |
+| `predictedLatency()` | Predicted latency based on request statistics |
+| `lowerQuantileLatency()` | Lower-quantile latency benchmark |
+| `higherQuantileLatency()` | Higher-quantile latency benchmark |
 
-Availability của `RSocket` là một tín hiệu dương biểu thị mức sẵn sàng; số càng cao càng tốt và `0.0` có nghĩa là không khả dụng. Đây không phải phần trăm CPU. Không nên diễn giải availability trực tiếp thành CPU utilization hoặc memory usage.
+An `RSocket`'s availability is a positive signal representing readiness; higher is better and `0.0` means unavailable. This is not a CPU percentage. Do not interpret availability directly as CPU utilization or memory usage.
 
-Khi `WeightedLoadbalanceStrategy` được dùng thông qua `LoadbalanceRSocketClient`, strategy tự cấu hình `WeightedStatsRequestInterceptor` vào connector để theo dõi vòng đời request và cập nhật thống kê. Ứng dụng không cần tự tạo `weightedStatsResolver` trong trường hợp này.
+When `WeightedLoadbalanceStrategy` is used via `LoadbalanceRSocketClient`, the strategy automatically configures `WeightedStatsRequestInterceptor` on the connector to track request lifecycles and update statistics. The application does not need to create `weightedStatsResolver` manually in this case.
 
-Tạo strategy bằng factory:
+Create the strategy via factory:
 
 ```java
 WeightedLoadbalanceStrategy strategy = WeightedLoadbalanceStrategy.create();
 ```
 
-Hoặc tùy chỉnh số lần thử chọn cặp RSocket có availability khác 0:
+Or customize the number of attempts to pick a pair of RSockets with non-zero availability:
 
 ```java
 WeightedLoadbalanceStrategy strategy = WeightedLoadbalanceStrategy.builder()
@@ -212,42 +212,42 @@ WeightedLoadbalanceStrategy strategy = WeightedLoadbalanceStrategy.builder()
         .build();
 ```
 
-Mặc định `maxPairSelectionAttempts` là 5. Khi pool có hơn hai kết nối, strategy thử chọn ngẫu nhiên một cặp kết nối có availability khác 0; nếu vượt số lần thử, cặp được chọn cuối cùng sẽ được sử dụng. Weighted strategy là lựa chọn dựa trên thống kê request và availability, không phải bộ điều khiển trực tiếp CPU/memory của toàn cluster.
+The default `maxPairSelectionAttempts` is 5. When the pool has more than two connections, the strategy tries to randomly pick a pair of connections with non-zero availability; if attempts exceed the limit, the last selected pair is used. The weighted strategy selects based on request statistics and availability, not as a direct cluster-wide CPU/memory controller.
 
-### 6.1. Khi nào nên chọn weighted?
+### 6.1. When Should You Choose Weighted?
 
-Weighted strategy đáng thử khi:
+The weighted strategy is worth trying when:
 
-- Các server có cấu hình hoặc năng lực xử lý khác nhau.
-- Thời gian xử lý request thay đổi đáng kể.
-- Có server thỉnh thoảng chậm do GC, downstream hoặc tải nền.
-- Client tạo đủ traffic để các số liệu latency và pending có ý nghĩa.
+- Servers have differing hardware specs or processing capacities.
+- Request processing times vary significantly.
+- A server occasionally slows down due to GC, downstream issues, or background load.
+- The client generates enough traffic for latency and pending statistics to be meaningful.
 
-Không nên kỳ vọng weighted strategy tạo ra phân phối giống hệt nhau giữa các server. Một server nhanh hơn có thể nhận nhiều request hơn; điều này có thể là kết quả mong muốn nếu mục tiêu là giảm latency và tận dụng năng lực.
+Do not expect the weighted strategy to produce identical distribution across all servers. A faster server may receive more requests; this may be the desired outcome when minimizing latency and utilizing available capacity.
 
-## 7. Availability không đồng nghĩa với tải CPU
+## 7. Availability Does Not Mean CPU Load
 
-`RSocket.availability()` cung cấp tín hiệu sẵn sàng cho việc lựa chọn kết nối. Weighted strategy còn theo dõi request lifecycle và latency ở phía client. Hai loại tín hiệu này hữu ích hơn round-robin thuần túy, nhưng không tự động thay thế monitoring của server.
+`RSocket.availability()` provides a readiness signal for connection selection. The weighted strategy also tracks request lifecycle and latency on the client side. These two signals are more informative than pure round-robin, but do not automatically replace server monitoring.
 
-Nếu nghiệp vụ cần chọn theo CPU, memory, queue depth hoặc giới hạn tenant, cần thiết kế thêm feedback từ server hoặc một strategy tùy chỉnh. Ví dụ, server có thể công bố availability dựa trên trạng thái nhận tải của ứng dụng, hoặc registry có thể cung cấp metadata/weight được cập nhật theo chu kỳ.
+If business logic needs to select by CPU, memory, queue depth, or tenant limits, you must design additional feedback from the server or a custom strategy. For example, servers can advertise availability based on application load acceptance state, or the registry can supply periodically updated metadata/weights.
 
-Không đưa số liệu CPU cũ hoặc health check quá chậm vào quyết định mà không xét độ trễ cập nhật. Một server vừa quá tải có thể tiếp tục nhận request trong thời gian registry chưa phát snapshot mới. Cần đặt ngưỡng, hysteresis và thời gian làm mới phù hợp để tránh thay đổi target liên tục.
+Do not feed stale CPU metrics or overly slow health checks into decisions without accounting for update delay. A newly overloaded server may continue receiving requests until the registry emits a new snapshot. Set appropriate thresholds, hysteresis, and refresh intervals to prevent constant target oscillation.
 
-## 8. Kết nối với Spring RSocketRequester
+## 8. Connecting with Spring RSocketRequester
 
-Spring Framework từ phiên bản 5.3 hỗ trợ load balancing trực tiếp qua `RSocketRequester.Builder.transports(...)`. Phương thức này nhận:
+Since version 5.3, Spring Framework supports load balancing directly via `RSocketRequester.Builder.transports(...)`. This method takes:
 
-- `Publisher<List<LoadbalanceTarget>>`: publisher cung cấp snapshot target, có thể được cập nhật định kỳ.
-- `LoadbalanceStrategy`: chiến lược chọn target.
+- `Publisher<List<LoadbalanceTarget>>`: publisher supplying target snapshots, which can update periodically.
+- `LoadbalanceStrategy`: strategy for choosing a target.
 
-Ví dụ dùng danh sách target tĩnh:
+Example using a static target list:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
         .transports(targets, new RoundRobinLoadbalanceStrategy());
 ```
 
-Khi đó code nghiệp vụ dùng requester như bình thường:
+Business code then uses the requester normally:
 
 ```java
 Mono<OrderView> order = requester
@@ -256,20 +256,20 @@ Mono<OrderView> order = requester
         .retrieveMono(OrderView.class);
 ```
 
-Có thể thay round-robin bằng weighted strategy mà không đổi cách gọi route:
+You can swap round-robin for the weighted strategy without changing route calls:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
         .transports(targets, WeightedLoadbalanceStrategy.create());
 ```
 
-Với Spring RSocketRequester, framework quản lý serialization data/metadata và cung cấp API cấp cao cho request. Cấu hình `RSocketStrategies`, authentication metadata, keepalive và interceptor vẫn cần tương thích với server.
+With Spring `RSocketRequester`, the framework manages data/metadata serialization and provides a high-level request API. Configuration for `RSocketStrategies`, authentication metadata, keepalive, and interceptors still must match the server.
 
-## 9. Cập nhật target list từ Spring Cloud Discovery
+## 9. Updating the Target List from Spring Cloud Discovery
 
-`rsocket-load-balancer` không gọi Eureka, Consul hoặc Kubernetes API thay ứng dụng. Một cách tích hợp phổ biến là dùng `ReactiveDiscoveryClient` từ Spring Cloud Commons để lấy các `ServiceInstance`, chuyển chúng thành `LoadbalanceTarget` rồi phát snapshot định kỳ. Ứng dụng cần có discovery starter/implementation tương ứng với registry đang dùng.
+`rsocket-load-balancer` does not call Eureka, Consul, or the Kubernetes API on behalf of the application. A common integration pattern is to use `ReactiveDiscoveryClient` from Spring Cloud Commons to fetch `ServiceInstance` objects, map them into `LoadbalanceTarget`, and emit periodic snapshots. The application needs the discovery starter/implementation matching its registry.
 
-Ví dụ dưới đây giả định registry trả đúng cổng RSocket TCP trong `ServiceInstance.getPort()`. Nếu ứng dụng đăng ký HTTP port và RSocket port riêng, hãy lưu RSocket port trong metadata của registry và đọc trường đó thay cho `getPort()`.
+The example below assumes the registry returns the RSocket TCP port in `ServiceInstance.getPort()`. If the application registers HTTP and RSocket ports separately, store the RSocket port in registry metadata and read that field instead of `getPort()`.
 
 ```java
 @Configuration
@@ -298,7 +298,7 @@ public class OrdersRSocketClientConfiguration {
                         .timeout(Duration.ofSeconds(3))
                         .doOnNext(lastKnownTargets::set)
                         .onErrorResume(error -> {
-                            log.warn("Không thể làm mới danh sách RSocket targets", error);
+                            log.warn("Unable to refresh RSocket targets list", error);
                             return Mono.just(lastKnownTargets.get());
                         })
                         .flux()
@@ -312,83 +312,83 @@ public class OrdersRSocketClientConfiguration {
 }
 ```
 
-Luồng cập nhật hoạt động như sau:
+The update flow works as follows:
 
-1. `Flux.defer` gọi service discovery mỗi lần publisher được subscribe lại.
-2. Mỗi `ServiceInstance` được chuyển thành `LoadbalanceTarget` với key là instance ID và transport TCP.
-3. `collectList()` tạo một snapshot hoàn chỉnh để pool nhận cùng lúc.
-4. `lastKnownTargets` lưu snapshot thành công gần nhất.
-5. Nếu discovery lỗi hoặc timeout, publisher phát lại snapshot gần nhất thay vì kết thúc luồng cập nhật.
-6. `repeatWhen` chờ 5 giây rồi truy vấn lại discovery.
+1. `Flux.defer` invokes service discovery each time the publisher is resubscribed.
+2. Each `ServiceInstance` is converted into a `LoadbalanceTarget` keyed by instance ID with a TCP transport.
+3. `collectList()` produces a complete snapshot so the pool receives it atomically.
+4. `lastKnownTargets` retains the most recent successful snapshot.
+5. If discovery fails or times out, the publisher re-emits the latest snapshot instead of terminating the update stream.
+6. `repeatWhen` waits 5 seconds before querying discovery again.
 
-Khi discovery trả về một snapshot rỗng thành công, ví dụ không còn instance nào được đăng ký, snapshot rỗng được phát và pool không còn target để chọn. Khi discovery lỗi tạm thời, ví dụ registry không truy cập được, snapshot thành công gần nhất được giữ lại. Cần cân nhắc thời hạn tối đa cho dữ liệu cũ; không nên giữ endpoint cũ vô thời hạn nếu thông tin discovery đã lỗi kéo dài.
+When discovery successfully returns an empty snapshot—for instance, no instances are currently registered—the empty snapshot is emitted and the pool has no targets to pick. When discovery fails transiently—for example, the registry is unreachable—the last successful snapshot is retained. Consider setting a maximum staleness age for old data; do not keep stale endpoints indefinitely if discovery fails for an extended period.
 
-Trong hệ thống WebSocket, thay `TcpClientTransport` bằng `WebsocketClientTransport` với URI WebSocket đầy đủ, gồm scheme, host, port và mapping path mà server mở. Dùng `wss://` khi kết nối qua TLS.
+In WebSocket systems, replace `TcpClientTransport` with `WebsocketClientTransport` using the full WebSocket URI, including scheme, host, port, and server mapping path. Use `wss://` when connecting over TLS.
 
-## 10. Vì sao target publisher phải tiếp tục phát?
+## 10. Why Must the Target Publisher Keep Emitting?
 
-Pool có thể loại một kết nối không còn khỏe khỏi tập kết nối đang hoạt động. Nếu target publisher chỉ phát một lần bằng `Flux.just(initialTargets)` rồi hoàn tất, nó không thể thông báo một instance mới hoặc một instance cũ đã phục hồi.
+The pool can evict an unhealthy connection from the active connection set. If the target publisher emits only once via `Flux.just(initialTargets)` and then completes, it cannot announce a new instance or a previously failed instance that has recovered.
 
-Ví dụ tình huống:
-
-```text
-T0: Discovery phát [A, B, C]
-T1: Client kết nối tới A, B, C
-T2: B ngừng hoạt động; pool loại kết nối B bị lỗi
-T3: Discovery phát [A, C, D]
-T4: Pool nhận snapshot mới và có thể kết nối tới D
-T5: B được khởi động lại và đăng ký lại
-T6: Discovery phát [A, B, C, D]
-T7: Pool nhận snapshot mới để xem xét B như một target
-```
-
-Publisher phải còn sống để phát các snapshot sau này. Nếu publisher hoàn tất sau lần phát đầu, pool không nhận được thông tin về target xuất hiện lại. Đây cũng là nguyên nhân có thể dẫn đến lỗi `Pool is exhausted` khi tất cả kết nối trong pool đã bị loại mà không có snapshot mới.
-
-Giữ key ổn định cho một instance giúp pool nhận diện target giữa các snapshot. Khi instance thay IP hoặc port, hãy cập nhật transport trong snapshot và đảm bảo key phản ánh đúng identity mà registry sử dụng.
-
-## 11. Cân bằng tải không phải retry hoặc resumption
-
-Ba cơ chế này giải quyết các vấn đề khác nhau:
-
-| Cơ chế | Mục tiêu | Điều không tự đảm bảo |
-| --- | --- | --- |
-| Load balancing | Chọn một RSocket trong pool cho interaction mới | Không tự phát lại một request đã thất bại |
-| Reconnect | Tạo lại kết nối khi transport bị mất theo chính sách connector | Không tự chọn một instance khác nếu transport vẫn trỏ tới endpoint cũ |
-| Session resumption | Tiếp tục session/stream khi client và server cùng hỗ trợ resume | Không phải cơ chế phân phối request mới giữa nhiều server độc lập |
-
-Nếu một server chết khi request-response đang chạy, request có thể kết thúc bằng lỗi. Caller cần quyết định có retry hay không. Với thao tác có side effect, chỉ retry khi có idempotency key hoặc cơ chế chống thực hiện trùng.
-
-Một request-stream hoặc request-channel đã được mở sẽ gắn với RSocket được chọn cho interaction đó. Các payload tiếp theo trong cùng stream không được load balancer phân phối lại sang server khác. Khi kết nối chết, stream cần được xử lý theo lỗi/cancel và ứng dụng có thể mở interaction mới sau khi có target khả dụng.
-
-## 12. Pool kết nối và quy mô client
-
-`LoadbalanceRSocketClient` quản lý một pool các RSocket thay vì mở kết nối mới cho mỗi request. Điều này tận dụng multiplexing của RSocket và giảm chi phí thiết lập transport cho các request liên tiếp.
-
-Tuy nhiên, số kết nối cần tính theo số client process và số target. Một ứng dụng client có nhiều target có thể giữ nhiều kết nối RSocket đồng thời. Nếu hàng chục nghìn thiết bị đều tự tạo pool tới mọi backend instance, tổng connection count ở server có thể tăng nhanh.
-
-Trước khi triển khai diện rộng, hãy ước tính:
+Example scenario:
 
 ```text
-Tổng kết nối xấp xỉ
-  = số client process đang hoạt động
-  × số target RSocket được kết nối trong mỗi pool
+T0: Discovery emits [A, B, C]
+T1: Client connects to A, B, C
+T2: B goes down; pool evicts failed connection B
+T3: Discovery emits [A, C, D]
+T4: Pool receives new snapshot and can connect to D
+T5: B restarts and re-registers
+T6: Discovery emits [A, B, C, D]
+T7: Pool receives new snapshot and considers B as a target again
 ```
 
-Đây là ước lượng capacity, không phải cam kết số kết nối nội bộ chính xác của mọi cấu hình. Hãy đo connection count thực tế với phiên bản thư viện, transport và cách khởi tạo client đang dùng.
+The publisher must stay alive to emit future snapshots. If the publisher completes after the first emission, the pool never learns about reappearing targets. This can also lead to `Pool is exhausted` errors once every connection in the pool has been evicted without any new snapshot arriving.
 
-Công thức trên giả định mỗi target tạo một kết nối trong mỗi pool. Số thực tế còn phụ thuộc cách triển khai pool, thời điểm target được kết nối, trạng thái health và cách client dispose.
+Keeping an instance's key stable helps the pool identify targets across snapshots. When an instance changes IP or port, update the transport in the snapshot and ensure the key reflects the exact identity used by the registry.
 
-Với nhiều client rất lớn, cân nhắc một gateway/proxy hoặc lớp trung gian chịu trách nhiệm giữ các kết nối backend, để thiết bị chỉ cần kết nối tới một hoặc một số ít endpoint. Việc chọn mô hình phụ thuộc vào yêu cầu latency, isolation, topology, security và khả năng vận hành.
+## 11. Load Balancing Is Neither Retry nor Resumption
 
-## 13. Khi nào dùng RoundRobin, Weighted hoặc custom strategy?
+These three mechanisms solve different problems:
 
-| Chiến lược | Tín hiệu chính | Nên dùng khi |
+| Mechanism | Goal | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| Round robin | Thứ tự trong danh sách pool | Server tương đương và tải request gần đồng nhất |
-| Weighted | Availability và usage statistics của RSocket | Năng lực/latency không đồng đều, muốn chọn theo khả năng phục vụ |
-| Custom `LoadbalanceStrategy` | Quy tắc do ứng dụng định nghĩa | Cần affinity, region, tenant, zone hoặc tín hiệu load riêng |
+| Load balancing | Pick an RSocket from the pool for a new interaction | Does not automatically replay a failed request |
+| Reconnect | Recreate the connection when transport drops per connector policy | Does not automatically pick a different instance if transport still points to the old endpoint |
+| Session resumption | Continue session/streams when both client and server support resume | Not a mechanism for distributing new requests across multiple independent servers |
 
-Một custom strategy có thể sử dụng `RSocket.availability()` để loại những kết nối có availability bằng 0. Ví dụ đơn giản nhất chọn kết nối có availability cao nhất:
+If a server dies while a request-response is in flight, the request may fail with an error. The caller must decide whether to retry. For operations with side effects, retry only with an idempotency key or duplicate-prevention mechanism.
+
+An already opened request-stream or request-channel stays bound to the RSocket selected for that interaction. Subsequent payloads within the same stream are not redistributed to other servers by the load balancer. When the connection dies, the stream must be handled as an error/cancellation and the application can open a new interaction once an available target exists.
+
+## 12. Connection Pool and Client Scale
+
+`LoadbalanceRSocketClient` manages a pool of RSockets instead of opening a new connection per request. This leverages RSocket multiplexing and lowers transport setup overhead for consecutive requests.
+
+However, connection counts must be calculated across client processes and targets. A client application with many targets can hold many concurrent RSocket connections. If tens of thousands of devices each build pools to every backend instance, total server connection counts can grow rapidly.
+
+Before broad rollout, estimate:
+
+```text
+Approximate total connections
+  = active client processes
+  × connected RSocket targets per pool
+```
+
+This is a capacity estimate, not a guarantee of exact internal connection counts for every configuration. Measure actual connection counts with your library version, transport, and client initialization setup.
+
+The formula above assumes one connection per target in each pool. Actual numbers also depend on pool implementation, when targets are connected, health states, and how clients dispose.
+
+With a very large number of clients, consider a gateway/proxy or intermediary layer responsible for holding backend connections so devices only need to connect to one or a few endpoints. Choosing the model depends on latency, isolation, topology, security, and operational needs.
+
+## 13. When to Use RoundRobin, Weighted, or Custom Strategy?
+
+| Strategy | Primary Signal | When to Use |
+| --- | --- | --- |
+| Round robin | Order in the pool list | Equivalent servers and fairly uniform request load |
+| Weighted | RSocket availability and usage statistics | Uneven capacity/latency; want selection based on serving ability |
+| Custom `LoadbalanceStrategy` | Application-defined rules | Need affinity, region, tenant, zone, or custom load signals |
+
+A custom strategy can inspect `RSocket.availability()` to filter out connections with zero availability. A minimal example picks the connection with the highest availability:
 
 ```java
 public final class HighestAvailabilityStrategy implements LoadbalanceStrategy {
@@ -399,80 +399,80 @@ public final class HighestAvailabilityStrategy implements LoadbalanceStrategy {
                 .filter(socket -> socket.availability() > 0.0)
                 .max(Comparator.comparingDouble(RSocket::availability))
                 .orElseThrow(() -> new IllegalStateException(
-                        "Không có RSocket khả dụng trong pool"));
+                        "No available RSocket in pool"));
     }
 }
 ```
 
-Đây chỉ là ví dụ minh họa một tín hiệu đơn. Nó không theo dõi latency hoặc pending requests như weighted strategy. Với custom policy phức tạp, hãy tránh gọi discovery, database hoặc HTTP service đồng bộ bên trong `select()`, vì đây là đường chọn request và cần nhanh, không blocking.
+This is merely an illustration using a single signal. It does not track latency or pending requests like the weighted strategy. For complex custom policies, avoid making synchronous calls to discovery, databases, or HTTP services inside `select()`, as it sits on the request selection path and must remain fast and non-blocking.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Để biết load balancer có thực sự phân phối tải tốt, hãy quan sát cả pool và server:
+To confirm whether the load balancer is distributing load effectively, observe both the pool and servers:
 
-- Số target trong snapshot discovery và thời điểm snapshot gần nhất.
-- Số kết nối RSocket đang hoạt động, đang kết nối và đã bị loại.
-- Số request được gửi tới từng server.
-- Pending request, latency trung vị/quantile và error rate theo server.
-- Số lần `Pool is exhausted`, connect failure và reconnect.
-- Thời gian từ lúc instance đăng ký lại đến khi nó nhận request đầu tiên.
-- Tỷ lệ retry và số request bị retry sau lỗi transport.
-- Số stream dài hạn bị ngắt khi server hoặc mạng gặp sự cố.
+- Number of targets in the discovery snapshot and timestamp of the latest snapshot.
+- Active, connecting, and evicted RSocket connection counts.
+- Requests sent to each server.
+- Pending requests, median/quantile latency, and error rates per server.
+- Counts of `Pool is exhausted`, connect failures, and reconnects.
+- Time from when an instance re-registers until it receives its first request.
+- Retry rate and number of requests retried after transport errors.
+- Long-lived streams interrupted during server or network incidents.
 
-Không chỉ nhìn tổng request count. Một server có thể nhận ít request hơn nhưng xử lý mỗi request lâu hơn, khiến pending work và latency cao hơn. Cũng không nên dùng CPU là tín hiệu duy nhất; GC, downstream latency, connection limit và queue depth có thể là nguyên nhân chính.
+Do not look solely at total request counts. One server might receive fewer requests yet take longer per request, driving up pending work and latency. Nor should CPU be the only signal; GC, downstream latency, connection limits, and queue depth may be the primary bottlenecks.
 
-## 15. Kiểm thử lựa chọn và phục hồi target
+## 15. Testing Target Selection and Recovery
 
-Kiểm thử nên chạy với target publisher có thể thay đổi, không chỉ dùng một `Flux.just` cố định.
+Tests should run with a mutable target publisher rather than only a static `Flux.just`.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Hai hoặc ba target khỏe | Round-robin phân phối các interaction mới qua các target |
-| Weighted strategy | Kết nối có availability/usage tốt được ưu tiên theo số liệu theo dõi |
-| Một target ngừng hoạt động | Kết nối lỗi bị loại khỏi tập đang hoạt động và request mới dùng target còn khỏe |
-| Discovery thêm instance | Snapshot mới đưa target mới vào pool |
-| Discovery xóa instance | Target không còn được quảng bá bị loại theo cập nhật pool |
-| Instance phục hồi | Snapshot mới được phát; kiểm tra instance có được kết nối và tham gia chọn lại |
-| Discovery tạm thời lỗi | Publisher không hoàn tất; hành vi giữ snapshot cũ đúng chính sách |
-| Không còn target | Request thất bại có kiểm soát, metric `Pool is exhausted` tăng |
-| Request đang chạy khi node chết | Stream/request nhận lỗi; không giả định tự chuyển sang node khác |
-| Request có side effect | Retry không tạo tác vụ trùng khi có idempotency key |
-| Tải không đồng đều | So sánh latency, pending và throughput giữa RoundRobin và Weighted |
+| Two or three healthy targets | Round-robin distributes new interactions across targets |
+| Weighted strategy | Connections with better availability/usage are preferred per tracked stats |
+| One target stops | Failed connection is evicted from the active set and new requests use healthy targets |
+| Discovery adds instance | New snapshot brings the new target into the pool |
+| Discovery removes instance | Unadvertised target is removed on pool update |
+| Instance recovers | New snapshot is emitted; verify whether the instance reconnects and re-enters selection |
+| Temporary discovery error | Publisher does not complete; stale snapshot retention follows policy |
+| No targets remaining | Requests fail cleanly, `Pool is exhausted` metric increments |
+| In-flight request when node dies | Stream/request receives an error; do not assume automatic migration to another node |
+| Request with side effects | Retries do not create duplicate actions when using an idempotency key |
+| Uneven load | Compare latency, pending, and throughput between RoundRobin and Weighted |
 
-Đặc biệt, cần có bài test fail-recover: dừng một server, xác nhận nó bị loại; khởi động lại, xác nhận registry phát snapshot mới và server được kết nối lại. Có một issue công khai trong `rsocket-java` báo cáo trường hợp node phục hồi không tham gia lại load-balancing pool (issue #1123, báo cáo trên 1.1.3). Issue này là tín hiệu cần regression-test với đúng phiên bản đang dùng; không nên mặc định mọi bản phát hành đều có cùng hành vi.
+Specifically, include a fail-recover test: stop one server, verify it is removed; restart it, verify the registry emits a new snapshot and the server is reconnected. There is a public issue in `rsocket-java` reporting a case where a recovered node failed to rejoin the load-balancing pool (issue #1123, reported on 1.1.3). That issue signals the need to regression-test with the exact version you use; do not assume every release behaves identically.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Pool is exhausted` | Không còn RSocket khả dụng hoặc target publisher không phát snapshot mới | Kiểm tra discovery, publisher lifecycle và trạng thái kết nối |
-| Server mới không nhận request | Publisher chỉ phát danh sách ban đầu hoặc registry chưa cập nhật | Dùng publisher refresh định kỳ và xác minh instance đăng ký đúng |
-| Server phục hồi nhưng vẫn không được chọn | Target không được đưa lại vào snapshot hoặc hành vi pool theo version | Kiểm thử fail-recover với đúng artifact; xem issue #1123 |
-| Request vẫn lỗi sau khi server khác khỏe | Request hiện tại đã bắt đầu trên kết nối lỗi và chưa được retry | Áp dụng retry có giới hạn cho thao tác an toàn/idempotent |
-| Phân phối không đều theo CPU | Round-robin chỉ đếm request; weighted stats không phải CPU telemetry | Chọn weighted hoặc custom strategy với feedback phù hợp |
-| Kết nối tăng đột biến | Mỗi client process giữ pool tới nhiều target | Ước tính connection count, giới hạn target hoặc dùng gateway |
-| Discovery lỗi làm pool mất hết node | Publisher phát list rỗng hoặc kết thúc khi registry tạm lỗi | Giữ snapshot gần nhất khi lỗi và đặt timeout/expiry rõ ràng |
-| Requester không chọn đúng route | Client/server không thống nhất MIME type hoặc route metadata | Kiểm tra `RSocketStrategies` và routing metadata |
+| `Pool is exhausted` | No available RSockets remain or target publisher stopped emitting new snapshots | Check discovery, publisher lifecycle, and connection status |
+| New server receives no requests | Publisher emitted only the initial list or registry did not update | Use a periodic refresh publisher and verify proper instance registration |
+| Recovered server still not selected | Target not re-added to snapshot or version-specific pool behavior | Run fail-recover tests with the exact artifact; see issue #1123 |
+| Requests still fail while another server is healthy | Current request started on the failed connection and was not retried | Apply bounded retries for safe/idempotent operations |
+| Uneven CPU distribution | Round-robin only counts requests; weighted stats are not CPU telemetry | Choose weighted or a custom strategy with appropriate feedback |
+| Connection spike | Each client process holds pools to many targets | Estimate connection counts, cap targets, or introduce a gateway |
+| Discovery failure empties the pool | Publisher emitted an empty list or completed on transient registry errors | Retain the latest snapshot on error with clear timeout/expiry |
+| Requester cannot match route | Client/server disagree on MIME type or route metadata | Check `RSocketStrategies` and routing metadata |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Thêm `rsocket-load-balancer` và transport module cùng version.
-- [ ] Chọn `RoundRobinLoadbalanceStrategy` hay `WeightedLoadbalanceStrategy` theo workload.
-- [ ] Tạo `LoadbalanceTarget` với key duy nhất và ổn định cho mỗi server instance.
-- [ ] Cung cấp target publisher phát `List<LoadbalanceTarget>` và cập nhật khi topology đổi.
-- [ ] Không để publisher hoàn tất sau snapshot ban đầu nếu service có thể scale hoặc phục hồi.
-- [ ] Đặt timeout cho discovery và xác định chính sách khi discovery lỗi hoặc trả danh sách rỗng.
-- [ ] Đảm bảo target transport trỏ tới đúng RSocket port hoặc WebSocket path.
-- [ ] Cấu hình connector chung: keepalive, authentication, MIME type và interceptor.
-- [ ] Với weighted strategy, theo dõi latency/pending/availability; không xem availability là CPU percent.
-- [ ] Quản lý dispose/lifecycle của load-balanced client hoặc requester.
-- [ ] Kiểm thử node down, node recovery, discovery refresh và pool exhausted.
-- [ ] Chỉ retry thao tác an toàn hoặc có idempotency key.
-- [ ] Đo connection count khi số client và số target tăng.
+- [ ] Add `rsocket-load-balancer` and transport modules of the same version.
+- [ ] Choose `RoundRobinLoadbalanceStrategy` or `WeightedLoadbalanceStrategy` based on workload.
+- [ ] Build `LoadbalanceTarget` with a unique, stable key per server instance.
+- [ ] Provide a target publisher emitting `List<LoadbalanceTarget>` that updates on topology changes.
+- [ ] Never let the publisher complete after the initial snapshot if the service can scale or recover.
+- [ ] Set discovery timeouts and define behavior when discovery fails or returns an empty list.
+- [ ] Ensure target transports point to the right RSocket port or WebSocket path.
+- [ ] Configure shared connector settings: keepalive, authentication, MIME types, and interceptors.
+- [ ] For weighted strategy, monitor latency/pending/availability; do not treat availability as CPU percent.
+- [ ] Manage dispose/lifecycle of the load-balanced client or requester.
+- [ ] Test node down, node recovery, discovery refresh, and pool exhausted.
+- [ ] Retry only safe operations or those with idempotency keys.
+- [ ] Measure connection counts as client and target counts grow.
 
-`rsocket-load-balancer` giúp client Java chọn một RSocket từ pool dựa trên chiến lược đã cấu hình. Round-robin là điểm bắt đầu đơn giản; weighted strategy sử dụng availability và thống kê request để lựa chọn thích ứng hơn. Để hệ thống chịu được autoscaling và lỗi node, target publisher phải tiếp tục nhận snapshot từ service discovery, còn ứng dụng cần kiểm thử cả quá trình node rời cụm và quay lại. Load balancing chọn nơi gửi interaction mới; retry, resume và phục hồi stream vẫn cần chính sách riêng.
+`rsocket-load-balancer` helps Java clients select an RSocket from a pool according to a configured strategy. Round-robin is a simple starting point; the weighted strategy leverages availability and request statistics for more adaptive selection. To withstand autoscaling and node failures, the target publisher must keep receiving snapshots from service discovery, and applications must test both nodes leaving the cluster and rejoining it. Load balancing picks where to send new interactions; retry, resume, and stream recovery still require dedicated policies.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Java — `LoadbalanceRSocketClient` API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/loadbalance/LoadbalanceRSocketClient.html)
 - [RSocket Java — `LoadbalanceTarget` API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/loadbalance/LoadbalanceTarget.html)

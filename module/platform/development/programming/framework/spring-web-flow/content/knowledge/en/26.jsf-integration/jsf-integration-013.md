@@ -1,29 +1,29 @@
-# Tích hợp thư viện thành phần, tải tệp và tài nguyên liên quan
+# Component Library Integration, File Uploads, and Related Resources
 
-Trong module **SPRING_WEB_FLOW**, JSF cung cấp vòng đời xử lý giao diện và hệ thống component để xây dựng biểu mẫu nhiều bước. Các thư viện như PrimeFaces hoặc OmniFaces bổ sung component nâng cao, AJAX, upload và tiện ích giao diện. Khi kết hợp chúng với Spring Web Flow, cần bảo đảm request của JSF đi qua đúng flow execution, tài nguyên của component được phục vụ đúng URL và dữ liệu upload được xử lý an toàn trong vòng đời của flow.
+In the **SPRING_WEB_FLOW** module, JSF provides the UI processing lifecycle and component system for building multi-step forms. Libraries such as PrimeFaces or OmniFaces add advanced components, AJAX, uploads, and UI utilities. When combining them with Spring Web Flow, ensure JSF requests pass through the right flow execution, component resources are served at valid URLs, and uploaded data is handled safely within the flow lifecycle.
 
-Một view JSF có thể được hiển thị trong `view-state`, phát event để chuyển sang state tiếp theo và giữ dữ liệu nháp trong scope của flow. Tuy nhiên, file upload, AJAX request và tài nguyên JavaScript/CSS có vòng đời riêng. Không nên coi file đã upload là một phần tự động được khôi phục cùng snapshot của flow; cần có chiến lược lưu tạm, xác nhận và dọn dẹp rõ ràng.
+A JSF view can render inside a `view-state`, emit events to advance to the next state, and keep draft data in flow scope. However, uploaded files, AJAX requests, and JavaScript/CSS resources have their own lifecycles. Never treat uploaded files as something automatically restored with flow snapshots; establish an explicit strategy for staging, verification, and cleanup.
 
-## 1. Các lớp tham gia khi tích hợp JSF với Spring Web Flow
+## 1. Layers involved when integrating JSF with Spring Web Flow
 
-Một ứng dụng kết hợp JSF và Web Flow thường có các thành phần sau:
+An application combining JSF and Web Flow typically includes these components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| JSF `FacesServlet` và JSF implementation | Nhận request JSF, chạy lifecycle, quản lý component tree và render response |
-| Spring Faces / JSF integration của Web Flow | Kết nối lifecycle JSF với flow execution và điều hướng theo event |
-| `FlowHandlerMapping` | Ánh xạ URL khởi tạo hoặc tiếp tục flow tới flow handler |
-| `JsfFlowHandlerAdapter` | Chuyển request của flow sang cơ chế thực thi JSF được tích hợp với Web Flow |
-| Flow registry và `FlowExecutor` | Tìm định nghĩa flow và quản lý execution, state, event, scope |
-| Component library | Cung cấp component như upload, date picker, dialog, data table và AJAX |
-| JSF resource handler | Phục vụ stylesheet, script, ảnh và tài nguyên do component library đăng ký |
-| Multipart parser / servlet container | Đọc request `multipart/form-data` và cung cấp nội dung file cho component |
+| JSF `FacesServlet` and JSF implementation | Receives JSF requests, runs the lifecycle, manages the component tree, and renders responses |
+| Spring Faces / Web Flow JSF integration | Bridges the JSF lifecycle with flow execution and event-based navigation |
+| `FlowHandlerMapping` | Maps URLs launching or resuming flows to the flow handler |
+| `JsfFlowHandlerAdapter` | Dispatches flow requests to the Web Flow-integrated JSF execution mechanism |
+| Flow registry and `FlowExecutor` | Resolves flow definitions and manages executions, states, events, and scopes |
+| Component library | Provides components such as upload, date picker, dialog, data table, and AJAX |
+| JSF resource handler | Serves stylesheets, scripts, images, and resources registered by component libraries |
+| Multipart parser / servlet container | Parses `multipart/form-data` requests and exposes file contents to components |
 
-Các lớp này phải tương thích về phiên bản. Một stack JSF dùng namespace `javax.faces.*` và một stack Jakarta Faces dùng `jakarta.faces.*` không thể được ghép tùy ý với cùng một phiên bản Spring Faces. Hãy chọn bản Spring Web Flow/Spring Faces, JSF implementation và component library hỗ trợ cùng dòng API, sau đó xác nhận cấu hình thực tế của ứng dụng.
+These layers must align on version compatibility. A JSF stack using `javax.faces.*` namespaces and a Jakarta Faces stack using `jakarta.faces.*` cannot be mixed arbitrarily with the same Spring Faces release. Choose Spring Web Flow/Spring Faces, JSF implementation, and component library versions supporting the same API generation, then verify the actual application configuration.
 
-## 2. Nối flow handler với JSF lifecycle
+## 2. Connecting the flow handler to the JSF lifecycle
 
-Trong cấu hình Spring MVC Servlet phổ biến, flow URL được ánh xạ tới flow registry và request được xử lý bởi adapter dành cho JSF. Ví dụ cấu hình XML minh họa:
+In a standard Spring MVC Servlet setup, flow URLs map to the flow registry and requests are handled by the JSF-specific adapter. Illustrative XML configuration:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -36,7 +36,7 @@ Trong cấu hình Spring MVC Servlet phổ biến, flow URL được ánh xạ t
 </bean>
 ```
 
-JSF integration còn cần các hook phù hợp để Web Flow tham gia quá trình xử lý view. Với cấu hình dựa trên `faces-config.xml`, các thành phần thường gặp là `FlowViewHandler` và `FlowPhaseListener`:
+JSF integration also needs appropriate hooks for Web Flow to participate in view processing. In `faces-config.xml`-based setups, common hooks include `FlowViewHandler` and `FlowPhaseListener`:
 
 ```xml
 <application>
@@ -49,11 +49,11 @@ JSF integration còn cần các hook phù hợp để Web Flow tham gia quá tr�
 </lifecycle>
 ```
 
-`SpringBeanFacesELResolver` cho phép JSF EL tìm các bean do Spring quản lý; chỉ đăng ký khi ứng dụng dùng Spring-managed backing bean và theo đúng phiên bản Spring tương ứng. Nếu ứng dụng dùng CDI bean thuần, cấu hình CDI/EL resolver của JSF thay thế phù hợp.
+`SpringBeanFacesELResolver` lets JSF EL look up Spring-managed beans; register it only when using Spring-managed backing beans and for your matching Spring version. If the app uses pure CDI beans, configure JSF's CDI/EL resolver instead.
 
-Đây là hình thức cấu hình theo dòng Spring Faces/JSF tương ứng; tên lớp và cách đăng ký có thể thay đổi theo phiên bản. Nếu ứng dụng dùng Java configuration hoặc cấu hình tự động, hãy dùng cơ chế được phiên bản đó hỗ trợ và tránh đăng ký cùng một handler hai lần.
+This reflects traditional Spring Faces/JSF configuration; exact class names and registration style may vary by version. If the app uses Java configuration or auto-configuration, use the mechanism supported by that version and avoid registering the same handler twice.
 
-Flow definition vẫn mô tả state và event:
+The flow definition still models states and events:
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -67,11 +67,11 @@ Flow definition vẫn mô tả state và event:
 </view-state>
 ```
 
-View JSF phát event như `continue`, `back` hoặc `cancel`; integration chuyển event đó cho flow execution để chọn transition. Không tự điều hướng bằng URL tĩnh tới một file Facelets nếu màn hình đó thuộc flow và cần giữ execution key. Dùng URL do Web Flow render để request tiếp tục đúng execution.
+The JSF view emits events like `continue`, `back`, or `cancel`; the integration forwards those events to the flow execution to pick transitions. Never navigate via static URLs to Facelets files if the screen belongs to a flow and must preserve the execution key. Use URLs rendered by Web Flow so requests resume the right execution.
 
-## 3. Tạo view Facelets và phát event của flow
+## 3. Building Facelets views and emitting flow events
 
-Một view Facelets có thể dùng component JSF chuẩn cùng component của thư viện bên ngoài. Ví dụ:
+A Facelets view can combine standard JSF components with third-party library widgets. Example:
 
 ```xhtml
 <!DOCTYPE html>
@@ -80,54 +80,54 @@ Một view Facelets có thể dùng component JSF chuẩn cùng component của 
       xmlns:f="http://xmlns.jcp.org/jsf/core"
       xmlns:p="http://primefaces.org/ui">
 <h:head>
-    <title>Chỉnh sửa booking</title>
+    <title>Edit Booking</title>
 </h:head>
 <h:body>
     <h:form id="bookingForm">
         <p:messages id="messages" showDetail="true" />
 
-        <p:outputLabel for="note" value="Ghi chú" />
+        <p:outputLabel for="note" value="Notes" />
         <p:inputTextarea id="note" value="#{flowScope.bookingForm.note}"
                          maxlength="500" />
 
-        <p:commandButton value="Tiếp tục" action="continue"
+        <p:commandButton value="Continue" action="continue"
                          process="@form" update="messages" />
-        <p:commandButton value="Hủy" action="cancel"
+        <p:commandButton value="Cancel" action="cancel"
                          process="@this" immediate="true" />
     </h:form>
 </h:body>
 </html>
 ```
 
-Ví dụ dùng namespace PrimeFaces minh họa; namespace Facelets, component và thuộc tính có thể khác theo JSF/PrimeFaces version. `flowScope.bookingForm` đại diện dữ liệu được Web Flow giữ qua các state. Với `process="@form"`, component form được xử lý theo lifecycle trước khi event `continue` được điều phối. Nút hủy dùng `immediate` trong một số trường hợp để tránh validation của field đang nhập chặn thao tác hủy; cần kiểm thử đúng hành vi mong muốn và không dùng `immediate` để bỏ qua kiểm tra bảo mật hoặc quy tắc nghiệp vụ.
+The example shows illustrative PrimeFaces namespaces; Facelets namespaces, components, and attributes may vary by JSF/PrimeFaces version. `flowScope.bookingForm` represents data held by Web Flow across states. With `process="@form"`, form components run through the lifecycle before the `continue` event is dispatched. The cancel button uses `immediate` in certain cases so validation on partially filled inputs does not block cancellation; verify intended behavior in tests and never use `immediate` to bypass security or business checks.
 
-Khi event `continue` được phát, flow chuyển sang state kế tiếp nếu quá trình JSF xử lý và validation thành công. Nếu validation thất bại, view hiện tại cần hiển thị message và giữ dữ liệu người dùng đã nhập để họ sửa. Event ID trong `action` phải khớp chính xác với thuộc tính `on` của transition.
+When `continue` fires, the flow advances to the next state if JSF processing and validation succeed. If validation fails, the current view must show messages and keep the user's entered values for correction. The event ID in `action` must match the transition's `on` attribute exactly.
 
-## 4. Dùng thư viện component mà không phá vỡ flow
+## 4. Using component libraries without breaking the flow
 
-Thư viện component giúp giảm code giao diện nhưng cần tuân thủ lifecycle và cơ chế request của JSF:
+Component libraries reduce UI boilerplate yet must respect the JSF lifecycle and request mechanics:
 
-- Dùng component library được hỗ trợ bởi JSF implementation và phiên bản Spring Faces đang chạy.
-- Với component AJAX, bảo đảm partial request vẫn được định tuyến qua integration và mang thông tin execution cần thiết.
-- Dùng `process`/`execute` để chỉ định component nào được decode, validate và cập nhật model; dùng `update`/`render` để chỉ định vùng giao diện được render lại.
-- Không để một AJAX request đi thẳng tới URL view tĩnh làm mất ngữ cảnh flow.
-- Không tự nạp lại JSF core script hoặc script của component library nếu JSF resource handler đã quản lý chúng.
-- Với dialog, tab hoặc wizard component, kiểm tra event điều hướng vẫn đi qua flow state thay vì chỉ đổi tab ở phía trình duyệt.
+- Use a component library supported by your running JSF implementation and Spring Faces version.
+- For AJAX components, ensure partial requests still route through the integration and carry the execution context.
+- Use `process`/`execute` to specify which components decode, validate, and update the model; use `update`/`render` to specify which UI regions re-render.
+- Never let an AJAX request hit a static view URL directly and drop the flow context.
+- Never manually reload JSF core scripts or component library scripts if the JSF resource handler already manages them.
+- With dialogs, tabs, or wizard components, verify navigation events flow through flow states rather than merely switching tabs client-side.
 
-Ví dụ PrimeFaces AJAX cập nhật vùng thông báo:
+PrimeFaces AJAX example updating a message region:
 
 ```xhtml
-<p:commandButton value="Kiểm tra mã" actionListener="#{bookingView.checkCode}"
+<p:commandButton value="Check Code" actionListener="#{bookingView.checkCode}"
                  process="code" update="codeMessage" />
 <p:inputText id="code" value="#{flowScope.bookingForm.code}" />
 <p:message id="codeMessage" for="code" />
 ```
 
-Ở ví dụ này, `checkCode` là listener phục vụ tương tác trong cùng view. Nếu cần chuyển state, hãy phát một event của flow thông qua command action tương ứng. Phân biệt rõ AJAX cập nhật một vùng giao diện với transition chuyển sang state khác.
+In this example, `checkCode` is a listener supporting interaction within the same view. To change states, emit a flow event through a matching command action. Clearly distinguish AJAX updating a UI region from transitions moving to another state.
 
-## 5. Quản lý tài nguyên CSS, JavaScript và ảnh
+## 5. Managing CSS, JavaScript, and image resources
 
-JSF có resource handler để tạo URL và phục vụ tài nguyên theo library/name. Dùng component chuẩn để tham chiếu tài nguyên của ứng dụng:
+JSF provides a resource handler to generate URLs and serve resources by library/name. Use standard components to reference application resources:
 
 ```xhtml
 <h:head>
@@ -140,34 +140,34 @@ JSF có resource handler để tạo URL và phục vụ tài nguyên theo libra
 </h:body>
 ```
 
-Tài nguyên của ứng dụng thường được đặt trong thư mục resources theo quy ước của JSF, ví dụ `resources/css`, `resources/js` và `resources/images` trong web application. Tài nguyên của component library được library đăng ký và render tự động khi component cần dùng. Không sao chép file script nội bộ của PrimeFaces vào thư mục ứng dụng chỉ để tự tham chiếu; việc đó dễ gây tải trùng hoặc lệch phiên bản.
+Application resources typically reside in the JSF-conventional `resources` folder—such as `resources/css`, `resources/js`, and `resources/images` in the web application. Component library resources are registered by the library and rendered automatically when components need them. Do not copy PrimeFaces' internal scripts into your application directory to reference them manually; doing so risks duplicate loading or version drift.
 
-Khi tích hợp Web Flow, cần kiểm tra request tới tài nguyên JSF được xử lý bởi JSF resource handler và không bị flow handler nhận nhầm như một yêu cầu khởi chạy flow. Tùy cách ánh xạ servlet, URL tài nguyên có thể chứa prefix như `javax.faces.resource` hoặc `jakarta.faces.resource`. Cấu hình mapping của `FacesServlet`, filter và security phải cho phép các request tài nguyên đi đúng đường.
+When integrating Web Flow, verify that JSF resource requests are handled by the JSF resource handler rather than being mistaken by the flow handler for a flow launch request. Depending on servlet mappings, resource URLs may contain prefixes like `javax.faces.resource` or `jakarta.faces.resource`. `FacesServlet` mappings, filters, and security rules must allow resource requests through cleanly.
 
-Một số điểm cần kiểm tra:
+Items to verify:
 
-- CSS và JavaScript trả về HTTP 200 với content type phù hợp.
-- URL tài nguyên có context path đúng khi ứng dụng triển khai dưới context path khác `/`.
-- Resource version/cache busting hoạt động sau khi cập nhật thư viện.
-- Các script không bị nạp hai lần khi view render lại hoặc AJAX update.
-- CSP, security filter và cache header không chặn tài nguyên cần thiết.
-- Tài nguyên riêng tư không được đặt trong thư mục public chỉ vì view cần hiển thị chúng.
+- CSS and JavaScript return HTTP 200 with appropriate content types.
+- Resource URLs include the right context path when deployed under a non-`/` context path.
+- Resource versioning/cache busting works after library upgrades.
+- Scripts do not load twice during view re-renders or AJAX updates.
+- CSP, security filters, and cache headers do not block required resources.
+- Private resources are not placed in public directories merely because a view displays them.
 
-## 6. Upload file bằng component JSF chuẩn
+## 6. Uploading files with the standard JSF component
 
-JSF 2.2 trở lên cung cấp `<h:inputFile>` với kiểu dữ liệu Servlet `Part`. Form phải gửi `multipart/form-data`, và servlet/container cần được cấu hình multipart phù hợp. Ví dụ view:
+JSF 2.2 and higher provide `<h:inputFile>` backed by the Servlet `Part` type. The form must submit `multipart/form-data`, and the servlet/container must have multipart enabled. Example view:
 
 ```xhtml
 <h:form id="attachmentForm" enctype="multipart/form-data">
-    <h:outputLabel for="attachment" value="Tệp đính kèm" />
+    <h:outputLabel for="attachment" value="Attachment" />
     <h:inputFile id="attachment" value="#{bookingUploadView.file}" />
     <h:message for="attachment" />
 
-    <h:commandButton value="Tải lên" action="uploaded" />
+    <h:commandButton value="Upload" action="uploaded" />
 </h:form>
 ```
 
-Bean nhận file có thể dùng `Part`:
+The receiving bean can use `Part`:
 
 ```java
 import jakarta.servlet.http.Part;
@@ -206,9 +206,9 @@ public class BookingUploadView {
 }
 ```
 
-Đoạn Java minh họa một Spring-managed backing bean; `SpringBeanFacesELResolver` ở phần cấu hình giúp JSF EL tìm bean `bookingUploadView`. Với stack JSF cũ, thay `jakarta.servlet.http.Part` bằng `javax.servlet.http.Part` và dùng phiên bản Spring tương ứng. `AttachmentStagingService` là service của ứng dụng, chịu trách nhiệm kiểm tra và lưu file vào vùng staging. Phương thức upload trả `null` để JSF ở lại view hiện tại sau khi staging; nút `continue` riêng mới phát event để flow chuyển state. Nếu muốn action upload tự phát event, hãy trả một outcome có transition tương ứng trong flow.
+This Java snippet shows a Spring-managed backing bean; `SpringBeanFacesELResolver` in the configuration lets JSF EL resolve `bookingUploadView`. On legacy JSF stacks, replace `jakarta.servlet.http.Part` with `javax.servlet.http.Part` and use the matching Spring version. `AttachmentStagingService` is an application service responsible for validating and saving files into a staging area. Returning `null` from the upload method keeps JSF on the current view after staging; a separate `continue` button fires the event for the flow to transition. If the upload action itself should trigger a transition, return an outcome matching a transition in the flow.
 
-Với Servlet 3.x, cấu hình multipart ở servlet nhận request, ví dụ:
+In Servlet 3.x+, configure multipart on the servlet receiving requests, for example:
 
 ```xml
 <servlet>
@@ -222,11 +222,11 @@ Với Servlet 3.x, cấu hình multipart ở servlet nhận request, ví dụ:
 </servlet>
 ```
 
-Đây là cấu hình khái niệm cho trường hợp request được xử lý bởi servlet đó. Khi flow URL được nhận qua Spring MVC `DispatcherServlet` và `JsfFlowHandlerAdapter`, multipart parsing có thể cần được cấu hình tại `MultipartResolver` của `DispatcherServlet` hoặc `MultipartFilter`, tùy mapping và adapter. Xác định servlet/filter thực sự nhận request upload trước khi chọn cách cấu hình; không giả định multipart-config của một servlet khác tự áp dụng cho request flow.
+This is a conceptual configuration when requests go directly to that servlet. When flow URLs enter through Spring MVC's `DispatcherServlet` and `JsfFlowHandlerAdapter`, multipart parsing may need to be configured on `DispatcherServlet`'s `MultipartResolver` or `MultipartFilter`, depending on mappings and adapters. Identify which servlet/filter actually receives upload requests before choosing configuration; do not assume another servlet's `multipart-config` automatically applies to flow requests.
 
-## 7. Upload bằng component library như PrimeFaces
+## 7. Uploading with a component library such as PrimeFaces
 
-Các thư viện như PrimeFaces có component upload với chế độ đơn giản hoặc AJAX nâng cao. Ví dụ minh họa:
+Libraries like PrimeFaces offer upload components in simple or advanced AJAX modes. Illustrative example:
 
 ```xhtml
 <h:form id="uploadForm" enctype="multipart/form-data">
@@ -240,39 +240,39 @@ Các thư viện như PrimeFaces có component upload với chế độ đơn gi
 
     <p:messages id="uploadMessages" />
 
-    <p:commandButton value="Tiếp tục" action="continue"
+    <p:commandButton value="Continue" action="continue"
                      process="@this" update="uploadMessages" />
 </h:form>
 ```
 
-Tên package và chữ ký listener phụ thuộc phiên bản PrimeFaces. Một số phiên bản dùng `org.primefaces.event.FileUploadEvent` và `UploadedFile`; các bản mới có thể thay đổi API model. Hãy theo đúng tài liệu của phiên bản đang dùng. `sizeLimit` và `allowTypes` cải thiện trải nghiệm phía component nhưng không thay thế giới hạn và kiểm tra ở server.
+Package names and listener signatures depend on the PrimeFaces version. Some versions use `org.primefaces.event.FileUploadEvent` and `UploadedFile`; newer versions may change the model API. Follow the documentation for your exact version. `sizeLimit` and `allowTypes` improve UX on the component side, yet do not replace server-side limits and validation.
 
-Ví dụ PrimeFaces là phương án thay thế cho `<h:inputFile>` ở phần trước, không phải một listener bổ sung cho bean nhận `Part`. Bean `bookingUploadView` cần triển khai phương thức `handleUpload` với chữ ký event đúng phiên bản PrimeFaces; phương thức đó đọc stream từ `event.getFile()` và chuyển stream cùng metadata sang `AttachmentStagingService`. Dù dùng component nào, service staging và quy tắc xác thực phía server vẫn có thể dùng chung.
+The PrimeFaces example is an alternative to `<h:inputFile>` above, not an extra listener added onto the `Part`-based bean. `bookingUploadView` must implement `handleUpload` with the event signature matching your PrimeFaces version, reading the stream from `event.getFile()` and passing the stream plus metadata to `AttachmentStagingService`. Regardless of which UI component is used, the server-side staging service and validation rules can be shared.
 
-Với upload AJAX, request từng file có thể là một partial request riêng. Cần xác nhận:
+With AJAX uploads, each file upload can be a separate partial request. Verify:
 
-- Request upload đi qua đúng flow execution và session.
-- Multipart parser xử lý request trước khi JSF/component đọc nội dung.
-- Component library được cấu hình đúng chế độ upload cho Servlet/container đang dùng.
-- AJAX response có thể cập nhật message/progress mà không làm mất state hoặc execution key.
-- Nút `continue` chỉ chuyển state sau khi các file bắt buộc đã được staging và xác thực.
+- Upload requests travel through the right flow execution and session.
+- The multipart parser processes the request before JSF/components read contents.
+- The component library is configured in the upload mode compatible with your Servlet/container.
+- AJAX responses can update messages/progress without losing state or the execution key.
+- The `continue` button transitions only after required files are staged and verified.
 
-Không dùng `allowTypes`, phần mở rộng hoặc MIME type do trình duyệt gửi như bằng chứng duy nhất về loại file. Những giá trị này đều có thể bị giả mạo.
+Never treat `allowTypes`, file extensions, or browser-supplied MIME types as sole proof of file type. All of those values can be spoofed.
 
-## 8. Không giữ nội dung file thô trong flow scope
+## 8. Never store raw file contents in flow scope
 
-File upload thường có kích thước lớn và gắn với tài nguyên request như `Part`, `UploadedFile` hoặc stream. Không nên lưu trực tiếp các object này vào `flowScope` để chờ người dùng hoàn thành nhiều bước. Request upload có thể kết thúc, stream có thể bị đóng và object có thể không serialize được khi repository lưu execution.
+Uploaded files can be large and tied to request resources like `Part`, `UploadedFile`, or streams. Never store those objects directly in `flowScope` while waiting for the user to finish multiple steps. The upload request may end, streams may close, and objects may not be serializable when the repository saves the execution.
 
-Một thiết kế phù hợp là:
+An appropriate design is:
 
-1. Component nhận multipart request và cung cấp stream.
-2. Service kiểm tra giới hạn, đọc stream và lưu file vào vùng staging riêng.
-3. Service trả về một mã tham chiếu ngẫu nhiên, không đoán được.
-4. Flow chỉ lưu mã tham chiếu cùng metadata tối thiểu trong `flowScope`, chẳng hạn tên hiển thị đã làm sạch, kích thước và trạng thái kiểm tra.
-5. Khi người dùng xác nhận, service kiểm tra quyền sở hữu mã tham chiếu, quét file và gắn file vào booking trong một transaction phù hợp.
-6. Nếu flow bị hủy hoặc hết hạn, một cơ chế cleanup xóa file staging chưa được xác nhận.
+1. The component receives the multipart request and provides a stream.
+2. A service enforces limits, reads the stream, and saves the file to a dedicated staging area.
+3. The service returns an unguessable random reference token.
+4. The flow stores only that token plus minimal metadata in `flowScope`, such as sanitized display name, size, and verification status.
+5. When the user confirms, the service checks token ownership, scans the file, and attaches it to the booking inside a suitable transaction.
+6. If the flow is cancelled or expires, a cleanup mechanism deletes unconfirmed staged files.
 
-Ví dụ cấu trúc dữ liệu flow có thể giữ:
+Example structure the flow can retain:
 
 ```java
 public class StagedAttachment {
@@ -284,96 +284,96 @@ public class StagedAttachment {
 }
 ```
 
-Không lưu đường dẫn file nội bộ có thể truy cập tùy ý hoặc tên file gốc làm đường dẫn trên server. Token phải được kiểm tra thuộc đúng flow/user/booking trước khi dùng. Tệp riêng tư nên được lưu ngoài web root và chỉ tải xuống qua endpoint kiểm tra quyền.
+Never store internal filesystem paths that could be guessed or use the original filename as the server-side storage path. Tokens must be verified as belonging to the active flow/user/booking before use. Private files should be stored outside the web root and downloaded only through authorization-checked endpoints.
 
-## 9. Kiểm tra file và giới hạn tài nguyên ở server
+## 9. Server-side file validation and resource limits
 
-Một upload an toàn cần nhiều lớp kiểm tra:
+Safe uploads require multiple validation layers:
 
-- **Kích thước:** giới hạn mỗi file, tổng request, số lượng file và dung lượng staging theo người dùng/booking.
-- **Phần mở rộng:** dùng allowlist như PDF, PNG hoặc JPEG theo yêu cầu nghiệp vụ; chuẩn hóa chữ hoa/thường trước khi kiểm tra.
-- **Nội dung thực:** kiểm tra magic bytes hoặc parse bằng thư viện phù hợp; không tin `Content-Type` từ client.
-- **Tên file:** tạo tên lưu trữ ngẫu nhiên; chỉ giữ tên hiển thị đã làm sạch và encode khi render.
-- **Vùng lưu trữ:** đặt ngoài web root, phân quyền filesystem tối thiểu và tránh ghi đè file đã tồn tại.
-- **Malware:** quét file hoặc chuyển qua hệ thống kiểm tra trước khi cho phép tải/xử lý.
-- **Quyền:** xác nhận người dùng được phép gắn tệp vào đúng booking và không thể dùng token của flow khác.
-- **Tài nguyên:** đặt timeout, giới hạn request body ở reverse proxy/container và bảo vệ khỏi upload quá nhiều hoặc request chậm.
+- **Size:** limit per-file size, total request size, file count, and per-user/booking staging quota.
+- **Extension:** enforce an allowlist such as PDF, PNG, or JPEG per business needs; normalize casing before checking.
+- **Actual content:** inspect magic bytes or parse with a dedicated library; do not trust client `Content-Type`.
+- **Filename:** generate random storage names; keep only a sanitized display name and encode it when rendering.
+- **Storage location:** place outside the web root with least-privilege filesystem permissions and prevent overwriting existing files.
+- **Malware:** scan files or pass them through an inspection pipeline before allowing downloads or processing.
+- **Authorization:** verify the user is allowed to attach files to the target booking and cannot redeem another flow's token.
+- **Resources:** configure timeouts, request body limits on reverse proxies/containers, and defenses against excessive or slow uploads.
 
-Kiểm tra ở giao diện chỉ giúp người dùng chọn đúng file. Quyết định chấp nhận phải được thực hiện ở server trước khi file được dùng trong nghiệp vụ.
+Client-side checks merely help users pick the right files. Final acceptance must happen on the server before the file is used in business workflows.
 
-## 10. Kết hợp file staging với transaction và vòng đời flow
+## 10. Combining file staging with transactions and the flow lifecycle
 
-Upload file và ghi dữ liệu database không phải lúc nào cũng nằm trong cùng một transaction. File system hoặc object storage thường không tham gia transaction database thông thường. Vì vậy, hãy thiết kế các bước staging và finalize có thể phục hồi:
+Uploading files and writing database records do not always share one transaction. Filesystems or object storage normally do not participate in standard database transactions. Therefore, design recoverable staging and finalization steps:
 
-| Giai đoạn | Thao tác | Xử lý khi thất bại |
+| Phase | Action | Failure handling |
 |---|---|---|
-| Upload | Ghi file vào staging và tạo token | Xóa file dở dang, ghi log và trả message |
-| Validate | Kiểm tra loại file, kích thước, malware và quyền | Đánh dấu rejected, không cho flow xác nhận |
-| Confirm | Trong transaction, tạo metadata/quan hệ attachment với booking | Rollback metadata nếu database lỗi; giữ staging để retry có giới hạn hoặc đánh dấu chờ xử lý |
-| Finalize | Chuyển file sang vùng lưu chính hoặc đánh dấu đã gắn | Dùng trạng thái trung gian và retry idempotent nếu storage không cùng transaction |
-| Cancel/expire | Xóa file staging chưa được xác nhận | Cleanup job xử lý file mồ côi sau thời hạn |
+| Upload | Write file to staging and issue token | Delete partial file, log, and return message |
+| Validate | Check file type, size, malware, and permissions | Mark rejected; prevent flow confirmation |
+| Confirm | Inside transaction, write attachment metadata/relation to booking | Roll back metadata on DB failure; retain staging for bounded retry or mark pending |
+| Finalize | Move file to primary storage or mark attached | Use intermediate states and idempotent retries when storage is outside DB transaction |
+| Cancel/expire | Delete unconfirmed staged files | Cleanup job purges orphaned files after TTL |
 
-Không giữ database transaction mở trong lúc truyền một file lớn hoặc chờ quét malware. Hãy staging trước, thực hiện kiểm tra ngoài transaction dài, sau đó mở transaction ngắn để ghi metadata và trạng thái nghiệp vụ. Nếu thao tác lưu metadata và chuyển file không thể nguyên tử, dùng trạng thái như `PENDING`, `READY`, `REJECTED` cùng retry/compensation rõ ràng.
+Never hold a database transaction open while streaming a large file or waiting on malware scanning. Stage first, run checks outside long transactions, and then open a short transaction to record metadata and business state. When metadata persistence and file movement cannot be atomic, use states such as `PENDING`, `READY`, and `REJECTED` with clear retry/compensation logic.
 
-Flow có thể điều phối các state `uploadDocuments`, `reviewBooking`, `confirmBooking` và `bookingSaved`, nhưng service phải sở hữu quy tắc gắn tệp, quyền truy cập và trạng thái lưu trữ. Khi flow kết thúc hoặc bị bỏ dở, cleanup không nên chỉ dựa vào một action `on-end`, vì process/session có thể mất đột ngột. Dùng TTL và tiến trình dọn file staging mồ côi độc lập.
+The flow can orchestrate `uploadDocuments`, `reviewBooking`, `confirmBooking`, and `bookingSaved`, while the service owns attachment rules, access permissions, and storage state. When a flow ends or is abandoned, cleanup must not depend solely on an `on-end` action, because processes or sessions can vanish abruptly. Use TTLs and an independent orphaned-staging cleanup job.
 
-## 11. AJAX, validation và thông báo lỗi
+## 11. AJAX, validation, and error messages
 
-Với component AJAX, cần phân biệt lỗi component, lỗi JSF lifecycle và lỗi flow:
+With AJAX components, distinguish component errors, JSF lifecycle errors, and flow errors:
 
-- **Lỗi component/upload:** file quá lớn, định dạng không được hỗ trợ hoặc upload bị gián đoạn. Hiển thị message tại vùng upload và cho phép thử lại.
-- **Lỗi JSF validation/conversion:** field không hợp lệ; giữ view hiện tại và render message tương ứng.
-- **Lỗi flow transition:** event không có transition phù hợp hoặc execution không còn hợp lệ; xử lý bằng cấu hình flow/exception handler.
-- **Lỗi nghiệp vụ:** người dùng không có quyền, booking đã đóng hoặc tệp không còn thuộc flow; trả kết quả nghiệp vụ để flow hiển thị nhánh thích hợp.
+- **Component/upload errors:** file too large, unsupported format, or interrupted upload. Show messages in the upload area and allow retry.
+- **JSF validation/conversion errors:** invalid field; stay on the current view and render matching messages.
+- **Flow transition errors:** event has no matching transition or execution is no longer valid; handle via flow/exception handler configuration.
+- **Business errors:** user lacks permission, booking already closed, or file no longer belongs to the flow; return business outcomes so the flow renders the right branch.
 
-Đối với AJAX partial response, response cần đúng định dạng mà JSF/component library mong đợi. Không trả một trang HTML lỗi đầy đủ vào request AJAX nếu client đang chờ XML/partial response. Ghi log server với correlation ID và thông tin cần thiết; không đưa đường dẫn lưu trữ, stack trace hoặc dữ liệu cá nhân vào message hiển thị.
+For AJAX partial responses, responses must follow the format expected by JSF/component libraries. Never return a full HTML error page to an AJAX request expecting an XML/partial response. Log server details with a correlation ID; never expose storage paths, stack traces, or personal data in displayed messages.
 
-## 12. Kiểm thử tích hợp JSF, component và upload
+## 12. Integration testing JSF, components, and uploads
 
-Kiểm thử cần bao phủ cả render, lifecycle, request multipart và flow transition:
+Tests should cover rendering, lifecycle, multipart requests, and flow transitions:
 
-1. **Render view:** JSF dựng được view-state và component library; các script/style cần thiết được render đúng URL.
-2. **Resource request:** request tới CSS, JavaScript, ảnh và resource của component trả về thành công, không bị flow handler bắt nhầm.
-3. **Flow event:** command action phát đúng event ID và flow chuyển tới state mong đợi.
-4. **AJAX component:** partial request giữ đúng execution/session, cập nhật đúng vùng giao diện và không chạy action không liên quan.
-5. **Upload hợp lệ:** gửi multipart file được chấp nhận, service staging được gọi và flow chỉ tiếp tục khi file sẵn sàng.
-6. **Upload sai:** thử file quá lớn, phần mở rộng lạ, MIME giả mạo, nội dung không đúng định dạng và số lượng file vượt giới hạn.
-7. **Request không có multipart:** xác nhận thông báo phù hợp và không làm hỏng flow execution.
-8. **Hủy flow:** xác nhận file staging chưa gắn được đánh dấu để cleanup và không để lại attachment mồ côi lâu dài.
-9. **Lỗi database sau upload:** xác nhận metadata không bị commit một phần và staging có thể retry hoặc được cleanup theo chính sách.
-10. **Quyền truy cập:** thử dùng token upload từ user/booking khác và xác nhận bị từ chối.
-11. **Refresh hoặc nhiều tab:** xác nhận cùng một file không bị gắn trùng và thao tác finalize có idempotency.
-12. **Session hết hạn:** xác nhận flow phục hồi hoặc hiển thị thông báo hết hạn; file staging được dọn theo TTL.
+1. **View rendering:** JSF builds the `view-state` and library components; required scripts/styles render with valid URLs.
+2. **Resource requests:** requests for CSS, JavaScript, images, and component resources succeed without being intercepted by flow handlers.
+3. **Flow events:** command actions emit the right event IDs and the flow moves to the expected state.
+4. **AJAX components:** partial requests retain the active execution/session, update the targeted regions, and do not trigger unrelated actions.
+5. **Valid upload:** multipart upload succeeds, staging service is invoked, and the flow advances only once files are ready.
+6. **Invalid upload:** test oversized files, disallowed extensions, spoofed MIME types, malformed contents, and exceeding file count limits.
+7. **Non-multipart request:** confirm a clear message is returned without breaking the flow execution.
+8. **Cancelling the flow:** confirm unattached staged files are marked for cleanup and do not leave permanent orphans.
+9. **Database failure after upload:** confirm metadata does not partially commit and staging can retry or clean up per policy.
+10. **Access control:** try redeeming an upload token from another user/booking and confirm rejection.
+11. **Refresh or multiple tabs:** confirm the same file is not attached twice and finalization is idempotent.
+12. **Session expiration:** confirm the flow recovers or shows an expiration notice while staged files purge per TTL.
 
-Test unit cho `AttachmentStagingService` có thể kiểm tra validator, tên file, giới hạn và cleanup bằng storage giả. Test flow dùng test support của Spring Web Flow để kiểm tra state/event. Kiểm thử multipart, JSF lifecycle và AJAX cần chạy qua Servlet container hoặc môi trường tích hợp phù hợp vì mock request đơn giản có thể không mô phỏng đầy đủ resource handler và component decoder.
+Unit tests for `AttachmentStagingService` can test validators, filenames, limits, and cleanup against mock storage. Flow tests use Spring Web Flow test utilities to verify states and events. Multipart, JSF lifecycle, and AJAX tests should run inside a Servlet container or suitable integration environment because simple mock requests may fail to simulate resource handlers and component decoders fully.
 
-## 13. Lỗi tích hợp thường gặp
+## 13. Common integration issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| Component hiển thị nhưng CSS/JS không tải | Resource mapping sai, servlet/filter chặn URL tài nguyên hoặc library version lệch | Kiểm tra URL resource, status HTTP, content type và FacesServlet mapping |
-| AJAX hoạt động nhưng flow không chuyển state | Listener chỉ cập nhật component, chưa phát event của flow | Tách AJAX listener khỏi command action phát event |
-| Upload luôn rỗng | Form thiếu `multipart/form-data` hoặc request chưa được multipart parser xử lý | Kiểm tra enctype và resolver/servlet nhận request |
-| Upload thường hoạt động nhưng upload AJAX lỗi | Component upload mode không tương thích container hoặc partial request không đi qua đúng adapter | Kiểm tra phiên bản component library và route flow request |
-| Sau upload, quay lại state thì file biến mất | Chỉ giữ `Part`, `UploadedFile` hoặc stream trong request | Staging file và giữ token trong flow scope |
-| File được tải lên nhưng không gắn với booking | Chưa finalize metadata/quan hệ trong bước xác nhận | Kiểm tra state confirm và transaction của service |
-| Hủy flow để lại file tạm | Cleanup chỉ phụ thuộc event kết thúc bình thường | Dùng TTL và job dọn file staging mồ côi |
-| File nguy hiểm vượt qua kiểm tra | Chỉ tin extension hoặc MIME client gửi | Kiểm tra nội dung thực, scan và allowlist server-side |
-| Nhiều lần submit tạo attachment trùng | Refresh/retry không có idempotency | Dùng token duy nhất, unique constraint và finalize idempotent |
+| Component renders yet CSS/JS fails to load | Wrong resource mapping, servlet/filter blocks resource URL, or library version mismatch | Check resource URLs, HTTP status, content type, and `FacesServlet` mapping |
+| AJAX works yet flow does not change state | Listener only updates component without emitting a flow event | Separate AJAX listener from event-emitting command action |
+| Upload is always empty | Form lacks `multipart/form-data` or request missed multipart parser | Check `enctype` and the resolver/servlet receiving requests |
+| Normal upload works yet AJAX upload fails | Upload component mode incompatible with container or partial request misses adapter | Check component library version and flow request routing |
+| File disappears when returning to state | Kept only `Part`, `UploadedFile`, or stream in request | Stage file and store token in flow scope |
+| File uploads yet never attaches to booking | Metadata/relation never finalized at confirm step | Check `confirm` state and service transaction |
+| Cancelling flow leaves temp files | Cleanup relied only on normal end event | Use TTL and orphaned-staging cleanup job |
+| Dangerous file bypasses checks | Trusted client extension or MIME header alone | Inspect actual content, scan, and enforce server-side allowlist |
+| Multiple submits create duplicate attachments | Refresh/retry lacks idempotency | Use unique tokens, unique constraints, and idempotent finalization |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-Trước khi đưa JSF component library và file upload vào một flow, hãy xác nhận:
+Before introducing a JSF component library and file uploads into a flow, confirm:
 
-1. JSF implementation, Spring Faces/Web Flow và component library tương thích phiên bản, namespace.
-2. Flow handler và JSF lifecycle hook được đăng ký đúng, không trùng.
-3. View-state render đúng Facelets view và command action phát event khớp transition.
-4. AJAX request tiếp tục đúng flow execution; tài nguyên JSF được phục vụ qua resource handler.
-5. Multipart parsing được cấu hình trên đúng servlet/filter/DispatcherServlet nhận upload.
-6. Upload giới hạn kích thước, số lượng, loại nội dung, quyền và dung lượng lưu trữ ở server.
-7. File được staging ngoài web root; flow chỉ giữ token và metadata cần thiết.
-8. Finalize file và ghi metadata có retry/idempotency; transaction database ngắn.
-9. Cancel, session timeout và flow expiration có cơ chế cleanup file mồ côi.
-10. Test render, resource, AJAX, multipart, validation, quyền và phục hồi execution chạy trong môi trường tích hợp.
+1. JSF implementation, Spring Faces/Web Flow, and component library align on versions and namespaces.
+2. Flow handlers and JSF lifecycle hooks are registered properly without duplicates.
+3. View-states render the right Facelets views and command actions emit events matching transitions.
+4. AJAX requests resume the right flow execution; JSF resources are served via the resource handler.
+5. Multipart parsing is configured on the exact servlet/filter/`DispatcherServlet` handling uploads.
+6. Uploads enforce server-side limits on size, count, content type, authorization, and storage quota.
+7. Files stage outside the web root; the flow retains only tokens and essential metadata.
+8. File finalization and metadata writes use retries/idempotency and short database transactions.
+9. Cancellation, session timeout, and flow expiration trigger orphaned-file cleanup.
+10. Rendering, resource loading, AJAX, multipart, validation, authorization, and execution recovery are tested in an integrated environment.
 
-Khi tích hợp đúng, JSF chịu trách nhiệm vòng đời component và giao diện, component library cung cấp tương tác phong phú, còn Spring Web Flow điều phối hành trình qua state và event. File upload cần một vòng đời lưu trữ riêng gồm staging, xác thực, finalize và cleanup. Giữ rõ các ranh giới này giúp component AJAX không làm mất execution, tài nguyên được tải đúng và dữ liệu file không bị nhầm với snapshot hay transaction của flow.
+When integrated properly, JSF owns the component lifecycle and UI, the component library supplies rich interactions, and Spring Web Flow orchestrates the journey via states and events. File uploads require a dedicated storage lifecycle covering staging, validation, finalization, and cleanup. Keeping these boundaries distinct prevents AJAX components from losing executions, ensures resources load reliably, and prevents file payloads from being conflated with flow snapshots or transactions.

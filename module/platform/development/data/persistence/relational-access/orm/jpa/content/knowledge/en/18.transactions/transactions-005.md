@@ -1,57 +1,57 @@
-# Phân biệt giao dịch đang hoạt động và persistence context đang tồn tại
+# Distinguishing an Active Transaction from an Existing Persistence Context
 
-Trong JPA, hai khái niệm thường xuyên xuất hiện cùng nhau nhưng **không đồng nghĩa** là **giao dịch đang hoạt động (active transaction)** và **persistence context đang tồn tại**. Người mới học dễ nghĩ rằng cứ có `EntityManager` thì đã có transaction, hoặc khi transaction commit thì mọi entity lập tức trở thành detached. Những suy luận này chỉ có thể đúng trong **một số cấu hình**, không phải quy tắc chung của Jakarta Persistence.
+In JPA, two concepts that frequently appear together yet **are not synonymous** are an **active transaction** and an **existing persistence context**. Beginners easily assume that having an `EntityManager` means a transaction already exists, or that once a transaction commits, every entity immediately becomes detached. Such assumptions only hold in **certain configurations**, not as a general rule of Jakarta Persistence.
 
-Xét đoạn code:
+Consider the snippet:
 
 ```java
 Product product = em.find(Product.class, 42L);
 product.changePrice(new BigDecimal("199.00"));
 ```
 
-Ba câu hỏi khác nhau cần được trả lời:
+Three distinct questions must be answered:
 
-1. **Có persistence context nào đang quản lý `product` không?** Câu hỏi này liên quan đến identity map, trạng thái managed và dirty checking.
-2. **Có transaction đang hoạt động không?** Câu hỏi này liên quan đến ranh giới atomicity, commit, rollback và quyền thực hiện thao tác ghi.
-3. **Persistence context có đang tham gia transaction đó không?** Câu hỏi này quyết định state đang chờ có được đồng bộ qua flush/commit của transaction hay chưa.
+1. **Is there a persistence context managing `product`?** This question relates to the identity map, managed state, and dirty checking.
+2. **Is there an active transaction?** This question relates to atomicity boundaries, commit, rollback, and permission to execute write operations.
+3. **Is the persistence context participating in that transaction?** This question determines whether pending state will be synchronized via flush/commit of the transaction.
 
-Trong trường hợp thông thường, câu trả lời cho cả ba có thể là “có”. Nhưng một persistence context cũng có thể tồn tại **khi chưa có transaction**, và một transaction đang hoạt động cũng có thể **chưa có persistence context nào được tạo hoặc chưa được một context tham gia**.
+In the usual case, the answer to all three may be "yes." However, a persistence context can also exist **when no transaction is active**, and an active transaction can exist **before any persistence context has been created or joined**.
 
-**Mục tiêu của bài học:** hiểu vòng đời độc lập nhưng có liên hệ giữa transaction và persistence context; phân biệt `transaction-scoped`, `extended`, `resource-local` và `unsynchronized persistence context`; biết điều gì xảy ra với managed entity trước, trong và sau transaction; đồng thời sử dụng đúng `flush`, `joinTransaction`, `contains` và các API chẩn đoán.
+**Lesson objective:** understand the independent yet connected lifecycles of transactions and persistence contexts; distinguish `transaction-scoped`, `extended`, `resource-local`, and `unsynchronized persistence context`; know what happens to managed entities before, during, and after a transaction; and properly use `flush`, `joinTransaction`, `contains`, and diagnostic APIs.
 
-## 1. Ba lớp trách nhiệm: EntityManager, persistence context và transaction
+## 1. Three Layers of Responsibility: EntityManager, Persistence Context, and Transaction
 
-### 1.1. `EntityManager` là API thao tác persistence
+### 1.1. `EntityManager` Is the Persistence Operation API
 
-`EntityManager` là giao diện ứng dụng dùng để:
+`EntityManager` is the interface an application uses to:
 
-- `persist` một entity mới.
-- `find` hoặc tạo query đọc dữ liệu.
-- `merge` state của detached entity vào managed entity.
-- `remove` một entity được quản lý.
-- `flush` các thay đổi pending xuống database.
-- `clear`, `detach`, `refresh` và quản lý các thao tác liên quan.
+- `persist` a new entity.
+- `find` or build queries to read data.
+- `merge` state of a detached entity into a managed entity.
+- `remove` a managed entity.
+- `flush` pending changes to the database.
+- `clear`, `detach`, `refresh`, and manage related operations.
 
-Một `EntityManager` không nhất thiết đồng nghĩa với một **database connection cố định**. Provider có thể lấy/trả connection theo nhu cầu, transaction và connection pool.
+An `EntityManager` does not necessarily equal a **fixed database connection**. The provider can acquire/release connections as needed based on transactions and connection pools.
 
-### 1.2. Persistence context là môi trường quản lý entity
+### 1.2. Persistence Context Is the Entity Management Environment
 
-Persistence context là tập các entity instance được provider quản lý cùng thông tin identity và state liên quan. Nó thường được ví như **first-level cache**, nhưng không chỉ là cache đọc: nó còn là nơi lưu trạng thái cần đồng bộ.
+A persistence context is the set of entity instances managed by the provider along with their identity and related state. It is often likened to a **first-level cache**, yet it is not merely a read cache: it also holds state awaiting synchronization.
 
-Trong một persistence context, các lần tìm cùng entity identity thường trả về **cùng một Java object**:
+Inside a persistence context, repeated lookups of the same entity identity usually return the **same Java object**:
 
 ```java
 Product a = em.find(Product.class, 42L);
 Product b = em.find(Product.class, 42L);
 
-System.out.println(a == b); // Thông thường true trong cùng context.
+System.out.println(a == b); // Typically true within the same context.
 ```
 
-Mô hình identity này giúp JPA bảo đảm một định danh entity tương ứng một managed instance trong cùng context. Nếu `a` bị đổi giá, `b` nhìn thấy giá mới vì hai biến tham chiếu cùng object; điều đó **chưa chứng minh** SQL `UPDATE` đã chạy.
+This identity model allows JPA to ensure one entity identifier corresponds to one managed instance in the same context. If `a`'s price is changed, `b` sees the new price because both variables reference the same object; that **does not prove** a SQL `UPDATE` has run.
 
-### 1.3. Transaction là phạm vi xác nhận hoặc hủy thay đổi
+### 1.3. Transaction Is the Scope for Confirming or Discarding Changes
 
-Transaction xác định ranh giới nguyên tử cho các thao tác database:
+A transaction defines the atomic boundary for database operations:
 
 ```text
 BEGIN
@@ -60,7 +60,7 @@ BEGIN
 COMMIT
 ```
 
-Nếu lỗi:
+On error:
 
 ```text
 BEGIN
@@ -69,9 +69,9 @@ BEGIN
 ROLLBACK
 ```
 
-Transaction cung cấp quy tắc commit/rollback và tương tác với isolation, locking, constraint của cơ sở dữ liệu. Nhưng transaction **không đồng nghĩa** với nơi lưu các Java object managed. Một transaction có thể được tạo trước lần đầu ứng dụng dùng `EntityManager`; ngược lại, một application-managed persistence context có thể tồn tại lâu hơn một transaction.
+A transaction provides commit/rollback rules and interacts with database isolation, locking, and constraints. However, a transaction **is not synonymous** with the storage location of managed Java objects. A transaction can be started before the application first uses `EntityManager`; conversely, an application-managed persistence context can outlive a single transaction.
 
-### 1.4. Ba khái niệm trên một sơ đồ
+### 1.4. Three Concepts in One Diagram
 
 ```mermaid
 flowchart TB
@@ -82,115 +82,115 @@ flowchart TB
     DB[("Relational database")]
 
     App -->|"persist / find / query / flush"| EM
-    EM -->|"quản lý trạng thái"| PC
-    PC -->|"tham gia và đồng bộ khi hợp lệ"| TX
+    EM -->|"manages state"| PC
+    PC -->|"participates and syncs when valid"| TX
     TX -->|"SQL / transaction protocol"| DB
 ```
 
-Mũi tên giữa persistence context và transaction biểu diễn **sự tham gia** (*join/synchronization*), không phải quan hệ đồng nhất. Chính sự khác biệt này giải thích các tình huống “entity vẫn managed nhưng chưa có transaction” hoặc “transaction tồn tại nhưng context chưa join”.
+The arrow between the persistence context and the transaction represents **participation** (*join/synchronization*), not an identity relationship. This distinction explains scenarios where "an entity is still managed yet there is no transaction" or "a transaction exists yet the context has not joined."
 
-## 2. Câu trả lời ngắn: có thể có context mà không có transaction không?
+## 2. Short Answer: Can There Be a Context Without a Transaction?
 
-**Có.** Ví dụ điển hình là application-managed `EntityManager` sử dụng resource-local transaction. Ta có thể tạo `EntityManager` và đọc entity; `EntityTransaction.isActive()` vẫn trả `false` nếu chưa gọi `begin()`.
+**Yes.** A classic example is an application-managed `EntityManager` using resource-local transactions. We can create an `EntityManager` and read entities; `EntityTransaction.isActive()` still returns `false` if `begin()` has not been called.
 
 ```java
 EntityManager em = emf.createEntityManager();
 try {
     boolean txActive = em.getTransaction().isActive();
-    System.out.println(txActive); // false: chưa begin transaction.
+    System.out.println(txActive); // false: transaction not begun.
 
     Product product = em.find(Product.class, 42L);
-    System.out.println(em.contains(product)); // Managed trong context của em.
+    System.out.println(em.contains(product)); // Managed in em's context.
 
-    // Không nên hiểu thao tác đọc này đã mở một JPA transaction ghi.
+    // Do not interpret this read as opening a JPA write transaction.
 } finally {
     em.close();
 }
 ```
 
-Đây là trường hợp **resource-local, application-managed EntityManager**. Việc đọc có thể sử dụng connection và cơ chế transaction đọc/auto-commit của JDBC/database bên dưới, nhưng `EntityTransaction` của JPA chưa được bắt đầu. Đừng đánh đồng mọi hoạt động thấp tầng của database với việc ứng dụng đã mở một resource-local JPA transaction.
+This is a **resource-local, application-managed EntityManager**. The read may use an underlying JDBC/database connection and read/auto-commit transaction mechanism, yet JPA's `EntityTransaction` has not started. Do not equate every low-level database activity with the application having opened a resource-local JPA transaction.
 
-### Có thể có transaction nhưng chưa có context không?
+### Can There Be a Transaction Without a Context Yet?
 
-**Có thể.** Ví dụ, trong một transaction JTA, ứng dụng thực hiện công việc không liên quan JPA trước khi sử dụng `EntityManager`. Transaction vẫn hoạt động dù provider chưa cần tạo persistence context cho một entity nào.
+**Possible.** For example, inside a JTA transaction, the application executes non-JPA work before using `EntityManager`. The transaction is active even though the provider has not yet needed to create a persistence context for any entity.
 
 ```text
-JTA transaction bắt đầu
+JTA transaction begins
   |
-  |-- Gọi nghiệp vụ không đụng tới JPA
-  |      (chưa cần persistence context)
+  |-- Execute business logic not touching JPA
+  |      (no persistence context needed yet)
   |
-  |-- Gọi em.find(...)
-  |      (provider xác lập context tương ứng khi cần)
+  |-- Call em.find(...)
+  |      (provider establishes appropriate context as needed)
   |
   |-- Commit
 ```
 
-Trường hợp đặc biệt khác: có **unsynchronized persistence context** đang tồn tại và JTA transaction cũng đang hoạt động, nhưng context **chưa join** vào transaction. Khi đó điều kiện “context tồn tại” và “transaction tồn tại” đều đúng, còn “context tham gia transaction” là sai.
+Another special case: an **unsynchronized persistence context** exists and a JTA transaction is also active, yet the context **has not joined** the transaction. In that case, "context exists" and "transaction exists" are both true, while "context participates in transaction" is false.
 
-## 3. Bảng bốn tình huống nền tảng
+## 3. Table of Four Foundational Scenarios
 
-| Transaction đang hoạt động? | Persistence context đang tồn tại? | Ví dụ dễ gặp | Hệ quả |
+| Transaction Active? | Persistence Context Exists? | Common Example | Consequence |
 |---|---|---|---|
-| **Không** | **Không** | Chưa gọi JPA, không giữ application-managed context; hoặc transaction-scoped context đã kết thúc | Không có entity nào được context đó theo dõi |
-| **Không** | **Có** | Resource-local `EntityManager` vẫn mở; JTA extended context trong stateful component | Entity vẫn có thể managed; chưa có transaction để flush ghi |
-| **Có** | **Không/chưa được tạo** | JTA transaction đã bắt đầu nhưng chưa dùng persistence | Transaction không tự sinh một danh sách entity managed |
-| **Có** | **Có** | Xử lý service `@Transactional` thông thường | Có thể quản lý entity; cần xác định context đã join transaction chưa |
+| **No** | **No** | JPA not called yet, no retained application-managed context; or transaction-scoped context has ended | No entities are tracked by that context |
+| **No** | **Yes** | Resource-local `EntityManager` still open; JTA extended context in stateful component | Entities can still be managed; no transaction to flush writes |
+| **Yes** | **No / Not created yet** | JTA transaction started before using persistence | Transaction does not automatically spawn a list of managed entities |
+| **Yes** | **Yes** | Typical `@Transactional` service execution | Can manage entities; must determine if context joined the transaction |
 
-**Hàng cuối còn chia thành hai trường hợp:**
+**The last row splits further into two cases:**
 
-- **Synchronized/joined:** provider tham gia transaction; thay đổi pending có thể được flush theo quy tắc JPA.
-- **Unsynchronized/not joined:** context vẫn quản lý state nhưng chưa được đồng bộ với transaction; cần `joinTransaction()` trước khi flush đối với JTA unsynchronized context.
+- **Synchronized/joined:** the provider participates in the transaction; pending changes can be flushed per JPA rules.
+- **Unsynchronized/not joined:** the context still manages state yet is not synchronized with the transaction; `joinTransaction()` is needed before flushing for a JTA unsynchronized context.
 
-Điều này cho thấy chỉ hỏi “transaction có active không?” là **chưa đủ** để kết luận state Java sẽ được commit.
+This demonstrates that simply asking "is a transaction active?" is **not enough** to conclude Java state will be committed.
 
-## 4. Managed, detached và persistence context tồn tại lâu đến đâu?
+## 4. Managed, Detached, and How Long Does a Persistence Context Live?
 
-Entity có các trạng thái thông dụng:
+Entities have common states:
 
-| Trạng thái entity | Mô tả | Có được context theo dõi? |
+| Entity State | Description | Tracked by Context? |
 |---|---|---|
-| **New/transient** | Mới tạo bằng `new`, chưa persist | Không |
-| **Managed** | Nằm trong persistence context, có identity được quản lý | Có |
-| **Detached** | Không còn được context quản lý | Không |
-| **Removed** | Được đánh dấu xóa trong context | Được context quản lý theo vòng đời xóa |
+| **New/transient** | Newly created via `new`, not persisted | No |
+| **Managed** | Inside persistence context, identity is managed | Yes |
+| **Detached** | No longer managed by context | No |
+| **Removed** | Marked for deletion in context | Managed by context per deletion lifecycle |
 
-Một managed entity không phải “entity đang trong transaction” theo định nghĩa. **Managed** nói về quan hệ giữa Java object và persistence context; **transaction active** nói về việc có một transaction hiện đang chạy.
+A managed entity does not mean "entity inside a transaction" by definition. **Managed** describes the relationship between a Java object and a persistence context; **active transaction** describes whether a transaction is currently running.
 
-Ví dụ:
+Example:
 
 ```java
 Product product = em.find(Product.class, id);
 boolean managed = em.contains(product);
 ```
 
-`contains` là API kiểm tra một instance có thuộc persistence context đang gắn với `EntityManager` hay không. Nó **không phải** API kiểm tra có transaction đang hoạt động.
+`contains` is the API checking whether an instance belongs to the persistence context attached to `EntityManager`. It **is not** an API checking if a transaction is active.
 
-Ngược lại:
+Conversely:
 
 ```java
 boolean active = em.getTransaction().isActive();
 ```
 
-Đây là phép kiểm tra của **resource-local transaction**. Giá trị `true` **không bảo đảm** một entity cụ thể đã managed, và giá trị `false` không bảo đảm persistence context đã biến mất.
+This is a check for a **resource-local transaction**. `true` **does not guarantee** a specific entity is managed, and `false` does not guarantee the persistence context has vanished.
 
-## 5. Ví dụ resource-local: context tồn tại qua nhiều transaction
+## 5. Resource-Local Example: Context Living Across Multiple Transactions
 
-Đây là ví dụ đơn giản và quan trọng nhất để tách hai khái niệm.
+This is the simplest and most important example for separating the two concepts.
 
-Giả sử persistence unit dùng kiểu transaction `RESOURCE_LOCAL`:
+Suppose a persistence unit uses `RESOURCE_LOCAL` transaction type:
 
 ```xml
 <persistence-unit name="shopPU"
                   transaction-type="RESOURCE_LOCAL">
     <class>example.domain.Product</class>
-    <!-- Provider, JDBC properties và schema tùy môi trường. -->
+    <!-- Provider, JDBC properties, and schema depend on environment. -->
 </persistence-unit>
 ```
 
-Phần cấu hình trên chỉ minh họa những thuộc tính liên quan của `persistence-unit`; để chạy thật, `persistence.xml` cần cấu trúc `<persistence>`, namespace/schema và datasource/provider đúng môi trường.
+The configuration above only illustrates the relevant attributes of `persistence-unit`; to actually run, `persistence.xml` needs `<persistence>`, namespaces/schema, and environment-appropriate datasource/provider settings.
 
-### 5.1. Đọc trước, transaction chưa bắt đầu
+### 5.1. Reading First, Transaction Not Yet Started
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -198,24 +198,24 @@ try {
     System.out.println(em.getTransaction().isActive()); // false
 
     Product product = em.find(Product.class, 42L);
-    System.out.println(em.contains(product)); // true trong context của em
+    System.out.println(em.contains(product)); // true in em's context
 
-    // Ở đây không có resource-local EntityTransaction đang active.
+    // No resource-local EntityTransaction is active here.
 } finally {
     em.close();
 }
 ```
 
-`EntityManager` có context để quản lý `product`, trong khi `EntityTransaction` không active. Khi `em.close()`, context gắn với application-managed `EntityManager` này kết thúc, và những instance từng managed không còn được context đó theo dõi.
+`EntityManager` has a context managing `product`, while `EntityTransaction` is inactive. When `em.close()` runs, the context tied to this application-managed `EntityManager` ends, and previously managed instances are no longer tracked by that context.
 
-### 5.2. Transaction bắt đầu sau khi đã có managed entity
+### 5.2. Transaction Starts After Managed Entities Already Exist
 
 ```java
 EntityManager em = emf.createEntityManager();
 try {
     Product product = em.find(Product.class, 42L);
 
-    // Entity managed nhưng chưa có resource-local transaction.
+    // Entity is managed yet no resource-local transaction exists.
     System.out.println(em.contains(product));          // true
     System.out.println(em.getTransaction().isActive()); // false
 
@@ -226,20 +226,20 @@ try {
     em.getTransaction().commit();
 
     System.out.println(em.getTransaction().isActive()); // false
-    System.out.println(em.contains(product));          // vẫn có thể true;
-                                                       // context của em vẫn mở
+    System.out.println(em.contains(product));          // can still be true;
+                                                       // em's context remains open
 } finally {
     em.close();
 }
 ```
 
-Trong mô hình resource-local application-managed bình thường, persistence context gắn với `EntityManager` tiếp tục tồn tại khi transaction kết thúc thành công, miễn `EntityManager` còn mở. Đây chính là điểm khác biệt với **transaction-scoped context do container quản lý** sẽ học ở phần sau.
+In the normal application-managed resource-local model, the persistence context attached to `EntityManager` continues existing once the transaction finishes successfully, as long as `EntityManager` stays open. This is precisely how it differs from **container-managed transaction-scoped contexts** covered next.
 
-Kết luận:
+Conclusion:
 
-> **Transaction kết thúc không nhất thiết làm persistence context kết thúc.** Nó phụ thuộc loại context và cách `EntityManager` được quản lý.
+> **A transaction ending does not necessarily end the persistence context.** It depends on the context type and how `EntityManager` is managed.
 
-### 5.3. Sử dụng cùng context cho transaction tiếp theo
+### 5.3. Using the Same Context for the Next Transaction
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -249,7 +249,7 @@ try {
     product.changeName("First change");
     em.getTransaction().commit();
 
-    // em vẫn mở; product vẫn thuộc context của em.
+    // em is still open; product still belongs to em's context.
 
     em.getTransaction().begin();
     product.changePrice(new BigDecimal("199.00"));
@@ -259,46 +259,46 @@ try {
 }
 ```
 
-Ví dụ nhằm minh họa khả năng một application-managed context kéo dài qua **hai transaction**. Trong hệ thống production, không vì vậy mà nên giữ một `EntityManager` xuyên nhiều request người dùng hoặc nhiều luồng. Càng sống lâu, context càng có rủi ro stale state và tiêu tốn bộ nhớ.
+This example illustrates an application-managed context spanning **two transactions**. In production systems, that does not mean you should hold one `EntityManager` across multiple user requests or threads. The longer a context lives, the higher the risk of stale state and memory consumption.
 
-## 6. Không có transaction: có được đọc và có được ghi không?
+## 6. Without a Transaction: Can You Read and Can You Write?
 
-Phải phân biệt **đọc entity**, **thay đổi Java object** và **ghi transaction xuống database**.
+You must distinguish **reading entities**, **modifying Java objects**, and **writing transactions to the database**.
 
-### 6.1. Đọc ngoài transaction
+### 6.1. Reading Outside a Transaction
 
-Một số phép đọc như `find` hoặc truy vấn `SELECT` có thể được thực hiện ngoài transaction theo quy tắc JPA. Tuy nhiên, sau phép đọc, **trạng thái managed hay detached của kết quả** phụ thuộc loại persistence context:
+Certain reads such as `find` or `SELECT` queries can run outside a transaction per JPA rules. However, after the read, **whether the result is managed or detached** depends on the persistence context type:
 
-- Với application-managed `EntityManager` resource-local đang mở, kết quả có thể nằm trong context đó và được quản lý.
-- Với transaction-scoped `EntityManager` do container quản lý **không có JTA transaction**, mỗi thao tác đọc có thể sử dụng một context tạm chỉ trong lời gọi; entity kết quả thường không tiếp tục được quản lý sau lời gọi đó.
-- Với extended context, entity có thể tiếp tục managed giữa các lần gọi method ngay cả khi chưa có transaction.
+- With an open application-managed resource-local `EntityManager`, the result can reside in that context and be managed.
+- With a container-managed transaction-scoped `EntityManager` **without a JTA transaction**, each read may use a temporary context just for that call; the resulting entity usually does not remain managed afterwards.
+- With an extended context, the entity can remain managed across method calls even without a transaction.
 
-Không thể suy ra “đọc ngoài transaction” luôn trả managed entity hoặc luôn trả detached entity mà không biết **context scope**.
+You cannot infer that "reading outside a transaction" always returns managed entities or always returns detached entities without knowing the **context scope**.
 
-### 6.2. Sửa Java object ngoài transaction
+### 6.2. Modifying a Java Object Outside a Transaction
 
 ```java
 Product product = em.find(Product.class, id);
 product.changeName("Changed in Java");
 ```
 
-Lời gọi `changeName` bản thân chỉ đổi state Java. Nếu không có transaction phù hợp thì **không có commit để xác nhận thay đổi xuống database**. Với context kéo dài, thay đổi có thể vẫn được giữ pending và được đồng bộ khi context tham gia một transaction sau này. Với object đã detached, thay đổi không tự được ghi.
+Calling `changeName` by itself only modifies Java state. Without a suitable transaction, **there is no commit to confirm changes to the database**. With a long-lived context, changes may stay pending and synchronize when the context later joins a transaction. With detached objects, changes are not automatically written.
 
-Do đó, thực hành an toàn là **đặt thao tác ghi vào ranh giới transaction rõ ràng** thay vì cố “sửa trước, commit lúc nào cũng được”.
+Therefore, the safe practice is to **place write operations inside clear transaction boundaries** rather than trying to "edit first, commit whenever."
 
-### 6.3. `flush()` ngoài transaction
+### 6.3. `flush()` Outside a Transaction
 
 ```java
 em.flush();
 ```
 
-Khi không có transaction thích hợp hoặc context chưa join một JTA transaction cần thiết, `flush` không phải lối tắt để ghi SQL. Provider có thể ném `TransactionRequiredException` theo quy tắc JPA.
+Without a proper transaction or when a context has not joined a required JTA transaction, `flush` is not a shortcut to write SQL. The provider may throw `TransactionRequiredException` per JPA rules.
 
-**Không cố dùng `flush()` để thay thế `begin()/commit()` hoặc container transaction.**
+**Do not try to use `flush()` as a substitute for `begin()/commit()` or container transactions.**
 
-## 7. Transaction-scoped persistence context trong Jakarta EE
+## 7. Transaction-Scoped Persistence Context in Jakarta EE
 
-Với một component Jakarta EE, `EntityManager` được inject thường có **transaction-scoped persistence context** theo mặc định:
+In a Jakarta EE component, an injected `EntityManager` usually has a **transaction-scoped persistence context** by default:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -316,37 +316,37 @@ public class ProductService {
 }
 ```
 
-Ở đây, `@PersistenceContext` thường cung cấp một **container-managed EntityManager**. Component nhận được đối tượng để gọi API, nhưng container quyết định context thực tế và cách liên kết với transaction hiện tại. `EntityManager` được inject có thể hoạt động như một proxy/contextual reference; không nên xem field `em` là bằng chứng một persistence context duy nhất đã được tạo từ lúc component khởi tạo.
+Here, `@PersistenceContext` typically provides a **container-managed EntityManager**. The component receives an object to call the API on, while the container decides the actual context and how it binds to the current transaction. The injected `EntityManager` may act as a proxy/contextual reference; do not treat field `em` as proof that one single persistence context was created when the component initialized.
 
-### 7.1. Vòng đời của transaction-scoped context
+### 7.1. Lifecycle of a Transaction-Scoped Context
 
-Một luồng thông thường:
+A typical flow:
 
 ```text
-Service method đi vào JTA transaction T1
+Service method enters JTA transaction T1
        |
        v
-Lần đầu dùng EntityManager trong T1
+First use of EntityManager in T1
        |
        v
-Transaction-scoped persistence context gắn với T1
+Transaction-scoped persistence context bound to T1
        |
        v
-find / persist / thay đổi managed entities
+find / persist / modify managed entities
        |
        v
-Flush và commit T1
+Flush and commit T1
        |
        v
-Context gắn với T1 kết thúc
+Context bound to T1 ends
        |
        v
-Các entity không còn managed trong context đã kết thúc
+Entities are no longer managed in the ended context
 ```
 
-Phần lớn logic service nên nằm gọn trong một transaction. Khi ra khỏi transaction, không nên tiếp tục sửa object trả về rồi hy vọng những thay đổi sẽ tự động được lưu.
+Most service logic should fit cleanly inside a single transaction. Once outside the transaction, do not keep modifying the returned object hoping changes will automatically be saved.
 
-### 7.2. Ví dụ với transaction mặc định của EJB
+### 7.2. Example with Default EJB Transactions
 
 ```java
 @Stateless
@@ -360,42 +360,42 @@ public class ProductService {
             throw new IllegalArgumentException("Product not found");
         }
         product.changeName(name);
-        // Container-managed transaction; flush/commit khi thích hợp.
+        // Container-managed transaction; flush/commit as appropriate.
     }
 }
 ```
 
-Trong ví dụ này, phương thức EJB mặc định chạy với transaction attribute `REQUIRED` trong môi trường JTA thích hợp. Entity được tìm trong transaction hiện tại là managed, và provider sẽ đồng bộ thay đổi khi transaction hoàn tất thành công.
+In this example, the EJB method runs by default with transaction attribute `REQUIRED` in a suitable JTA environment. The entity found inside the current transaction is managed, and the provider synchronizes changes when the transaction finishes successfully.
 
-Không gọi:
+Do not call:
 
 ```java
-em.getTransaction().begin(); // Sai cách điều phối với JTA EntityManager.
-em.close();                  // Không tự đóng container-managed EntityManager.
+em.getTransaction().begin(); // Wrong coordination style for JTA EntityManager.
+em.close();                  // Do not manually close container-managed EntityManager.
 ```
 
-Đối với JTA entity manager, transaction được container quản lý; `getTransaction()` không phải API để điều khiển JTA transaction và có thể ném `IllegalStateException`.
+For a JTA entity manager, transactions are managed by the container; `getTransaction()` is not the API to control JTA transactions and may throw `IllegalStateException`.
 
-### 7.3. Vì sao biến `em` có thể tồn tại sau transaction mà entity không còn managed?
+### 7.3. Why Can Variable `em` Persist After the Transaction While Entities Are No Longer Managed?
 
-Field inject:
+The injected field:
 
 ```java
 @PersistenceContext
 private EntityManager em;
 ```
 
-có thể tồn tại suốt vòng đời của component. Nhưng **transaction-scoped persistence context** gắn với từng JTA transaction, không nhất thiết tồn tại suốt vòng đời object chứa field `em`.
+can exist for the component's entire lifecycle. However, a **transaction-scoped persistence context** is bound to each JTA transaction, not necessarily living for the lifetime of the object holding field `em`.
 
-Vì vậy:
+Therefore:
 
-> **`EntityManager` reference còn sử dụng được không chứng minh context cũ vẫn tồn tại.** Với container-managed transaction-scoped EntityManager, những lần gọi ở các transaction khác nhau có thể được container liên kết tới các context khác nhau.
+> **An `EntityManager` reference remaining usable does not prove the old context still exists.** With a container-managed transaction-scoped EntityManager, calls in different transactions can be routed by the container to different contexts.
 
-## 8. Extended persistence context: managed entity tồn tại qua nhiều transaction
+## 8. Extended Persistence Context: Managed Entities Surviving Across Transactions
 
-Một **extended persistence context** có vòng đời dài hơn một transaction, đặc biệt trong mô hình conversational state như stateful session bean. Entity có thể tiếp tục managed khi một bước tương tác kết thúc mà **không có transaction active**.
+An **extended persistence context** has a longer lifetime than a single transaction, notably in conversational state models like stateful session beans. Entities can remain managed when an interaction step completes with **no active transaction**.
 
-Trong Jakarta EE, extended context thường được inject vào **stateful session bean**:
+In Jakarta EE, an extended context is usually injected into a **stateful session bean**:
 
 ```java
 import jakarta.ejb.Stateful;
@@ -426,8 +426,8 @@ public class ProductEditConversation {
             throw new IllegalStateException("Conversation not opened");
         }
         draft.changeName(name);
-        // Chưa có JTA transaction trong method này.
-        // draft có thể tiếp tục là managed trong extended context.
+        // No JTA transaction in this method.
+        // draft can remain managed in the extended context.
     }
 
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
@@ -435,85 +435,85 @@ public class ProductEditConversation {
         if (draft == null) {
             throw new IllegalStateException("Nothing to save");
         }
-        // Synchronized extended context được tham gia transaction
-        // theo quy tắc JTA/container; pending changes được flush.
+        // Synchronized extended context participates in transaction
+        // per JTA/container rules; pending changes are flushed.
     }
 }
 ```
 
-Ví dụ minh họa một conversation mang trạng thái riêng qua nhiều method, không phải lời khuyên bắt buộc dùng stateful EJB cho mọi form chỉnh sửa. Một extended context cần được quản lý vòng đời và hủy bỏ conversation rõ ràng; nếu người dùng bỏ dở, state pending không nên vô tình được commit khi một transaction khác tham gia.
+This example demonstrates a stateful conversation across multiple methods, not mandatory advice to use stateful EJBs for every editing form. An extended context requires explicit lifecycle management and conversation cancellation; if the user abandons midway, pending state must not accidentally commit when another transaction participates.
 
-### 8.1. Trạng thái qua các bước
+### 8.1. State Across Steps
 
 ```text
 1. open(productId)
-   Transaction: không có
-   Extended context: tồn tại
-   Product: managed trong extended context
+   Transaction: none
+   Extended context: exists
+   Product: managed in extended context
 
 2. previewName(...)
-   Transaction: không có
-   Extended context: vẫn tồn tại
-   Product: managed, state mới đang được giữ trong RAM
+   Transaction: none
+   Extended context: still exists
+   Product: managed, new state held in RAM
 
 3. save()
    Transaction: JTA active
-   Extended context: tham gia transaction
-   Flush: đồng bộ state pending
+   Extended context: participates in transaction
+   Flush: synchronizes pending state
 
-4. Sau save()
-   Transaction: đã kết thúc
-   Extended context: có thể vẫn tồn tại
-   Product: có thể tiếp tục managed trong context đó
+4. After save()
+   Transaction: ended
+   Extended context: may still exist
+   Product: can remain managed in that context
 ```
 
-Điểm nổi bật: **managed state kéo dài hơn transaction**. Đây là một khả năng thiết kế có chủ đích, nhưng cũng khiến application dễ giữ state cũ, chiếm bộ nhớ và gặp xung đột nếu conversation kéo dài.
+Highlight: **managed state outlives the transaction**. This is an intentional design capability, yet it also makes applications prone to holding stale state, consuming memory, and encountering conflicts if conversations drag on.
 
-### 8.2. Khi nào extended context phù hợp?
+### 8.2. When Is an Extended Context Suitable?
 
-- Quy trình chỉnh sửa nhiều bước trong một conversation có state.
-- Hệ thống dùng stateful component và muốn giữ identity map xuyên các interaction.
-- Đã có chiến lược concurrency, timeout, cleanup và hủy thay đổi rõ ràng.
+- Multi-step editing flows inside a stateful conversation.
+- Systems using stateful components that want to keep an identity map across interactions.
+- When clear concurrency, timeout, cleanup, and change-cancellation strategies are in place.
 
-### 8.3. Khi nào không nên dùng?
+### 8.3. When Should It Not Be Used?
 
-- REST API stateless thông thường.
-- Web request độc lập, mỗi request nên mở transaction ngắn.
-- Hệ thống có nhiều request đồng thời truy cập cùng state.
-- Tập entity quá lớn hoặc data thay đổi liên tục bởi người dùng khác.
+- Typical stateless REST APIs.
+- Independent web requests, each of which should open a short transaction.
+- Systems with many concurrent requests accessing the same state.
+- Very large entity sets or data frequently modified by other users.
 
-`EntityManager` và persistence context **không được thiết kế để sử dụng đồng thời từ nhiều thread**. Đừng đưa extended `EntityManager` vào singleton dùng chung giữa mọi người dùng.
+`EntityManager` and persistence contexts **are not designed for concurrent use across multiple threads**. Never place an extended `EntityManager` inside a singleton shared among all users.
 
-## 9. Resource-local và extended context giống nhau ở điểm nào?
+## 9. How Are Resource-Local and Extended Contexts Similar?
 
-Cả application-managed resource-local `EntityManager` và extended persistence context có thể giữ managed state qua nhiều transaction. Nhưng chúng được tạo và tham gia transaction khác nhau.
+Both an application-managed resource-local `EntityManager` and an extended persistence context can keep managed state across multiple transactions. Yet they are created and join transactions differently.
 
-| Đặc tính | Resource-local application-managed | JTA extended context |
+| Property | Resource-Local Application-Managed | JTA Extended Context |
 |---|---|---|
-| Cách tạo thường gặp | `emf.createEntityManager()` | `@PersistenceContext(type=EXTENDED)` trong stateful component |
-| Ai quản lý transaction? | Ứng dụng qua `em.getTransaction()` | JTA container / transaction manager |
-| Managed state có thể sống qua commit? | Có, khi `EntityManager` vẫn mở và transaction thành công | Có, theo vòng đời extended context |
-| Có thể tồn tại khi không có transaction? | Có | Có |
-| Bắt đầu transaction bằng `em.getTransaction().begin()`? | Có | Không, vì JTA |
-| Có phù hợp singleton đa luồng? | Không | Không |
-| Vòng đời context | Thường gắn với `EntityManager` ứng dụng mở/đóng | Gắn với extended context/conversational component |
+| Common creation | `emf.createEntityManager()` | `@PersistenceContext(type=EXTENDED)` in stateful component |
+| Who manages transactions? | Application via `em.getTransaction()` | JTA container / transaction manager |
+| Can managed state survive commit? | Yes, while `EntityManager` stays open and tx succeeds | Yes, per extended context lifecycle |
+| Can it exist without a transaction? | Yes | Yes |
+| Start transaction via `em.getTransaction().begin()`? | Yes | No, because it is JTA |
+| Suitable for multi-threaded singleton? | No | No |
+| Context lifecycle | Usually tied to application opening/closing `EntityManager` | Tied to extended context/conversational component |
 
-Không thể dựa vào việc “entity còn managed sau commit” để khẳng định ứng dụng đang sử dụng extended JTA context; resource-local context cũng có đặc điểm đó.
+You cannot rely solely on "entities remain managed after commit" to claim the application is using an extended JTA context; a resource-local context shares that trait.
 
-## 10. Một context không tham gia transaction: `SynchronizationType.UNSYNCHRONIZED`
+## 10. A Context Not Participating in a Transaction: `SynchronizationType.UNSYNCHRONIZED`
 
-Ngoài câu hỏi *context có tồn tại?*, JPA còn có câu hỏi *context có đang synchronized với JTA transaction?*
+Besides asking *does a context exist?*, JPA also asks *is the context synchronized with a JTA transaction?*
 
-Với JTA persistence context, có thể sử dụng:
+For JTA persistence contexts, you can use:
 
 ```java
 SynchronizationType.SYNCHRONIZED
 SynchronizationType.UNSYNCHRONIZED
 ```
 
-**Synchronized context** được tham gia JTA transaction theo quy tắc quản lý của JPA/container. **Unsynchronized context** không tự tham gia chỉ vì transaction bắt đầu; ứng dụng phải chủ động gọi `joinTransaction()` khi muốn đồng bộ.
+A **synchronized context** participates in JTA transactions per JPA/container management rules. An **unsynchronized context** does not automatically join merely because a transaction starts; the application must explicitly call `joinTransaction()` when it wants synchronization.
 
-### 10.1. Ví dụ extended unsynchronized context
+### 10.1. Example of an Extended Unsynchronized Context
 
 ```java
 import jakarta.ejb.Stateful;
@@ -560,29 +560,29 @@ public class DraftEditor {
 }
 ```
 
-**Quan trọng:** `joinTransaction()` được gọi trong method có JTA transaction. Trước đó, context vẫn có thể quản lý `draft` và ghi nhận thay đổi Java nhưng **không tự flush vào transaction chỉ vì transaction đang active ở thread**.
+**Important:** `joinTransaction()` is called inside a method with a JTA transaction. Before that, the context can still manage `draft` and record Java changes yet **does not automatically flush into a transaction just because a transaction is active on the thread**.
 
-### 10.2. Bảng ba trạng thái cần phân biệt
+### 10.2. Three States to Distinguish
 
-| Context đang tồn tại? | JTA transaction đang active? | Context đã join? | Có thể kết luận gì? |
+| Context Exists? | JTA Transaction Active? | Context Joined? | What Can Be Concluded? |
 |---|---|---|---|
-| Có | Không | Không | Có thể giữ managed state; không thể flush ghi thiếu transaction |
-| Có | Có | Không | Transaction của thread tồn tại nhưng pending state của context chưa tự đồng bộ |
-| Có | Có | Có | Context tham gia transaction; flush/commit xử lý pending state theo semantics |
+| Yes | No | No | Can hold managed state; cannot flush writes without a transaction |
+| Yes | Yes | No | Thread transaction exists yet pending context state does not auto-sync |
+| Yes | Yes | Yes | Context participates in transaction; flush/commit handles pending state per semantics |
 
-Điều này là bằng chứng mạnh nhất rằng **“transaction active” không đồng nghĩa “persistence context đang tham gia transaction”**.
+This is the strongest proof that **"transaction active" does not mean "persistence context is participating in the transaction."**
 
-### 10.3. API `isJoinedToTransaction()`
+### 10.3. The `isJoinedToTransaction()` API
 
-Với JTA EntityManager:
+With a JTA EntityManager:
 
 ```java
 boolean joined = em.isJoinedToTransaction();
 ```
 
-Phương thức này giúp kiểm tra EntityManager/context có đang joined với transaction hiện tại hay không. Nó không thay thế API kiểm tra transaction status nói chung, và không phải phép chứng minh một Java object cụ thể đã được managed.
+This method checks whether the EntityManager/context is currently joined to the active transaction. It does not replace general transaction status APIs, and does not prove a specific Java object is managed.
 
-Trong thực hành:
+In practice:
 
 ```java
 if (!em.isJoinedToTransaction()) {
@@ -590,85 +590,85 @@ if (!em.isJoinedToTransaction()) {
 }
 ```
 
-Đoạn mã chỉ phù hợp khi đang có một **JTA transaction hợp lệ** mà application muốn cho context tham gia. Không gọi `joinTransaction()` tùy ý bên ngoài transaction, hoặc trên EntityManager không dùng JTA.
+This snippet is only valid when a **valid JTA transaction** exists that the application wants the context to join. Do not call `joinTransaction()` arbitrarily outside a transaction or on a non-JTA EntityManager.
 
-### 10.4. Flush khi unsynchronized chưa join
+### 10.4. Flushing When Unsynchronized and Not Joined
 
-Nếu persistence context chưa join transaction, `flush()` không được dùng để lách cơ chế synchronization. Phải join theo quy tắc JPA trước khi đồng bộ. Trong môi trường JTA, thao tác flush khi chưa join có thể dẫn tới `TransactionRequiredException`.
+If a persistence context has not joined a transaction, `flush()` cannot be used to bypass synchronization rules. You must join per JPA rules before synchronizing. In a JTA environment, calling flush before joining can cause `TransactionRequiredException`.
 
-## 11. Khi nào context bị tạo và kết thúc?
+## 11. When Is a Context Created and Ended?
 
-Không phải mọi context đều bắt đầu ngay tại thời điểm ứng dụng nhận reference `EntityManager`.
+Not every context begins at the exact moment the application obtains an `EntityManager` reference.
 
-### 11.1. Application-managed `EntityManager`
+### 11.1. Application-Managed `EntityManager`
 
 ```java
 EntityManager em = emf.createEntityManager();
 ```
 
-Trong mô hình application-managed, `EntityManager` đại diện cho context được ứng dụng quản lý và sử dụng đến khi `close()`. Provider có thể khởi tạo các cấu trúc/connection **một cách lazy**; ứng dụng không nên dựa vào việc constructor đã truy cập database.
+In the application-managed model, `EntityManager` represents a context managed by the application until `close()`. The provider may initialize underlying structures/connections **lazily**; the application should not rely on the constructor having accessed the database.
 
-### 11.2. Transaction-scoped container-managed
+### 11.2. Container-Managed Transaction-Scoped
 
 ```java
 @PersistenceContext
 EntityManager em;
 ```
 
-Đây có thể là reference được container điều phối theo transaction hiện tại. Persistence context của transaction thường kết thúc khi transaction kết thúc. Nếu có nhiều method với các transaction khác nhau, không nên giả định chúng cùng một context.
+This may be a reference coordinated by the container per the current transaction. The transaction's persistence context normally ends when the transaction ends. If there are multiple methods in different transactions, do not assume they share the same context.
 
-### 11.3. Extended context
+### 11.3. Extended Context
 
-Trong stateful conversation, context được gắn với vòng đời của component/conversation dài hơn transaction. Context kết thúc khi vòng đời tương ứng kết thúc hoặc bị đóng/giải phóng theo cách quản lý của container.
+In a stateful conversation, the context is bound to the lifecycle of a component/conversation outliving a transaction. The context ends when the corresponding lifecycle ends or is closed/released per container management.
 
-### 11.4. `EntityManager.isOpen()` có cho biết context còn hoạt động?
+### 11.4. Does `EntityManager.isOpen()` Tell Whether the Context Is Still Active?
 
 ```java
 boolean open = em.isOpen();
 ```
 
-`isOpen()` cho biết trạng thái open/closed của EntityManager được gọi theo API thích hợp, **không phải** API kiểm tra transaction active, database connection đang mở hoặc entity X có đang managed. Với contextual/container-managed EntityManager, lifetime của proxy và context gắn transaction cũng không nhất thiết đồng nhất.
+`isOpen()` reports the open/closed status of the called EntityManager per API contract; it **is not** an API checking whether a transaction is active, a SQL connection is open, or entity X is managed. With contextual/container-managed EntityManagers, the lifetime of the proxy and the transaction-bound context do not necessarily align either.
 
-Vì vậy:
+Thus:
 
 ```text
 em.isOpen() == true
     !=> transaction is active
-    !=> SQL connection đang được giữ
-    !=> Product cụ thể đang managed
-    !=> context cũ từ request trước vẫn đang tồn tại
+    !=> SQL connection is being held
+    !=> specific Product is managed
+    !=> old context from previous request still exists
 ```
 
-## 12. Các API chẩn đoán phải dùng đúng phạm vi
+## 12. Diagnostic APIs Must Be Used in the Right Scope
 
-### 12.1. `EntityTransaction.isActive()` chỉ dành cho resource-local
+### 12.1. `EntityTransaction.isActive()` Is Only for Resource-Local
 
 ```java
 EntityTransaction tx = em.getTransaction();
 boolean active = tx.isActive();
 ```
 
-Đây là cách phù hợp khi ứng dụng **tự quản lý resource-local transaction**. Khi dùng JTA container-managed EntityManager, không gọi `getTransaction()` để hỏi JTA status; API đó không dành cho JTA.
+This is appropriate when the application **manages resource-local transactions itself**. When using a JTA container-managed EntityManager, do not call `getTransaction()` to query JTA status; that API is not for JTA.
 
-### 12.2. `EntityManager.contains(entity)` hỏi trạng thái managed
+### 12.2. `EntityManager.contains(entity)` Checks Managed Status
 
 ```java
 boolean managed = em.contains(product);
 ```
 
-Nó kiểm tra entity instance thuộc persistence context tương ứng với `em` hay không. Nếu trả `false`, không có nghĩa transaction không active; đơn giản là object ấy không managed trong context đang xét, hoặc ngữ cảnh không giữ object đó.
+It checks whether the entity instance belongs to the persistence context corresponding to `em`. Returning `false` does not mean no transaction is active; it simply means that object is not managed in the inspected context, or the context does not hold that object.
 
-### 12.3. `EntityManager.isJoinedToTransaction()` hỏi sự tham gia
+### 12.3. `EntityManager.isJoinedToTransaction()` Checks Participation
 
 ```java
 boolean joined = em.isJoinedToTransaction();
 ```
 
-Hữu ích với JTA context, đặc biệt unsynchronized context. Nó không phải API trả về “database transaction hiện đang active” trong mọi cơ chế.
+Useful with JTA contexts, especially unsynchronized contexts. It is not an API returning "a database transaction is currently active" across every mechanism.
 
-### 12.4. JTA transaction status
+### 12.4. JTA Transaction Status
 
-Trong container có Jakarta Transactions, có thể sử dụng `TransactionSynchronizationRegistry`:
+In a container with Jakarta Transactions, `TransactionSynchronizationRegistry` can be used:
 
 ```java
 import jakarta.annotation.Resource;
@@ -689,11 +689,11 @@ public class TransactionDiagnostics {
 }
 ```
 
-Hai phép thử này **không hoàn toàn đồng nghĩa**: một transaction có thể tồn tại nhưng đã bị đánh dấu rollback-only hoặc có trạng thái khác `STATUS_ACTIVE`. Nếu quyết định nghiệp vụ là “có thể tiếp tục công việc ghi hợp lệ không?”, cần xử lý tình huống transaction marked rollback-only thay vì chỉ kiểm tra có transaction key.
+These two checks are **not strictly equivalent**: a transaction can exist yet already be marked rollback-only or have a status other than `STATUS_ACTIVE`. If the business decision is "can valid write work continue?", handle the rollback-only case rather than merely checking for a transaction key.
 
-### 12.5. Với Spring
+### 12.5. With Spring
 
-Spring cung cấp API chẩn đoán riêng:
+Spring provides its own diagnostic API:
 
 ```java
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -702,23 +702,23 @@ boolean active =
     TransactionSynchronizationManager.isActualTransactionActive();
 ```
 
-Đây là thông tin theo transaction context do Spring quản lý, không phải phương thức của Jakarta Persistence. `isSynchronizationActive()` cũng không tương đương tuyệt đối với `isActualTransactionActive()`.
+This reports information about the Spring-managed transaction context, not a Jakarta Persistence method. `isSynchronizationActive()` is also not strictly equivalent to `isActualTransactionActive()`.
 
-**Bảng tổng hợp:**
+**Summary table:**
 
-| Cần biết | API/biện pháp phù hợp | Không nên dùng thay |
+| Need to Know | Appropriate API / Method | Should Not Use Instead |
 |---|---|---|
 | Resource-local transaction active? | `em.getTransaction().isActive()` | `em.isOpen()` |
-| Một entity cụ thể có managed? | `em.contains(entity)` | `tx.isActive()` |
-| JTA context đã join transaction? | `em.isJoinedToTransaction()` | `em.contains(entity)` |
+| Is a specific entity managed? | `em.contains(entity)` | `tx.isActive()` |
+| Has JTA context joined transaction? | `em.isJoinedToTransaction()` | `em.contains(entity)` |
 | JTA transaction status? | `TransactionSynchronizationRegistry`/JTA manager | `em.getTransaction()` |
 | Spring-managed transaction active? | `TransactionSynchronizationManager.isActualTransactionActive()` | `EntityManager.isOpen()` |
-| SQL đã thực sự gửi? | SQL logging/metrics/provider diagnostics | Chỉ nhìn giá trị Java object |
-| Transaction đã commit? | Kết quả transaction manager/commit | Gọi `em.flush()` |
+| Was SQL actually sent? | SQL logging/metrics/provider diagnostics | Inspecting Java object values alone |
+| Did transaction commit? | Transaction manager/commit result | Calling `em.flush()` |
 
-## 13. Sự khác nhau giữa `flush`, `commit` và sự tồn tại của context
+## 13. Differences Between `flush`, `commit`, and Context Lifetime
 
-Giả sử trong resource-local context:
+Suppose inside a resource-local context:
 
 ```java
 em.getTransaction().begin();
@@ -727,32 +727,32 @@ Product product = em.find(Product.class, 42L);
 product.changePrice(new BigDecimal("500.00"));
 
 em.flush();
-// SQL có thể đã được gửi đến database trong transaction.
-// Transaction vẫn active.
-// product vẫn managed.
+// SQL may have been sent to database inside transaction.
+// Transaction is still active.
+// product is still managed.
 
 em.getTransaction().commit();
-// Transaction không còn active.
-// EntityManager/resource-local context vẫn có thể tiếp tục mở.
+// Transaction is no longer active.
+// EntityManager/resource-local context can remain open.
 ```
 
-Ba câu hỏi tại mỗi thời điểm:
+Three questions at each point in time:
 
-| Thời điểm | Transaction | Context/managed entity | Database |
+| Point in Time | Transaction | Context / Managed Entity | Database |
 |---|---|---|---|
-| Sau `find` trong transaction | Active | Entity managed | Có thể đã `SELECT` |
-| Sau sửa field, trước flush | Active | Entity managed và dirty | Pending change có thể chưa thành SQL |
-| Sau `flush()`, trước commit | Active | Entity managed | SQL đã có thể được thực thi nhưng chưa commit |
-| Sau commit resource-local | Inactive | Context thường vẫn tồn tại khi `em` còn mở | Thay đổi đã commit nếu thành công |
-| Sau `em.close()` | Không do `em` này quản lý nữa | Entity không còn managed trong context cũ | Dữ liệu commit trước vẫn tồn tại |
+| After `find` in transaction | Active | Entity managed | May have executed `SELECT` |
+| After modifying field, before flush | Active | Entity managed and dirty | Pending changes might not be SQL yet |
+| After `flush()`, before commit | Active | Entity managed | SQL may have executed yet uncommitted |
+| After resource-local commit | Inactive | Context usually still exists while `em` open | Changes committed if successful |
+| After `em.close()` | No longer managed by this `em` | Entity no longer managed in old context | Previously committed data persists |
 
-### Flush không tạo transaction
+### Flush Does Not Create a Transaction
 
 ```java
 em.flush();
 ```
 
-Không phải tương đương:
+Is not equivalent to:
 
 ```java
 em.getTransaction().begin();
@@ -760,46 +760,46 @@ em.flush();
 em.getTransaction().commit();
 ```
 
-Flush có nghĩa **đồng bộ với transaction đang được phép sử dụng**. Nó không tự mở và commit một transaction mới theo ý ứng dụng.
+Flush means **synchronizing with an allowed active transaction**. It does not automatically open and commit a new transaction at the application's whim.
 
-### Commit không luôn đóng EntityManager
+### Commit Does Not Always Close EntityManager
 
-Trong resource-local:
+In resource-local:
 
 ```java
 em.getTransaction().commit();
-// em thường vẫn open, cần gọi em.close() khi không sử dụng.
+// em usually stays open; call em.close() when done using it.
 ```
 
-Trong JTA transaction-scoped:
+In JTA transaction-scoped:
 
 ```text
 Commit JTA transaction
-  -> transaction-scoped context gắn transaction kết thúc
-  -> reference EntityManager do container inject có thể tiếp tục dùng
-     cho những transaction mới
+  -> transaction-scoped context bound to tx ends
+  -> container-injected EntityManager reference can still be used
+     for new transactions
 ```
 
-Trong extended JTA:
+In extended JTA:
 
 ```text
 Commit JTA transaction
-  -> extended context có thể vẫn tồn tại
-  -> entity có thể tiếp tục managed qua conversation
+  -> extended context can continue existing
+  -> entities can remain managed across the conversation
 ```
 
-Đó là lý do không có một quy tắc “sau commit, mọi entity detached” cho tất cả môi trường JPA.
+That is why there is no single "after commit, all entities become detached" rule across every JPA environment.
 
-## 14. Vấn đề khi sửa entity giữa hai transaction
+## 14. Problems When Modifying Entities Between Two Transactions
 
-### 14.1. Resource-local context giữ state xuyên transaction
+### 14.1. Resource-Local Context Retains State Across Transactions
 
 ```java
 EntityManager em = emf.createEntityManager();
 try {
     Product product = em.find(Product.class, 10L);
 
-    // Chưa bắt đầu EntityTransaction, nhưng product thuộc context của em.
+    // EntityTransaction not started yet, yet product belongs to em's context.
     product.changeName("Draft name");
 
     em.getTransaction().begin();
@@ -809,11 +809,11 @@ try {
 }
 ```
 
-Với loại context kéo dài và tham gia transaction sau, state đã thay đổi khi chưa có transaction có thể được đồng bộ tại transaction tiếp theo. Tuy nhiên, đây là **nguồn rủi ro** khi code cho rằng “không có transaction thì chắc chắn mọi thay đổi bị quên đi”.
+With a long-lived context that joins a transaction later, state changed while no transaction existed can synchronize in the next transaction. However, this is a **source of risk** when code assumes "no transaction means all edits are definitely forgotten."
 
-Thực hành tốt là chỉ chỉnh sửa entity trong ranh giới transaction được quản lý rõ ràng, hoặc dùng **DTO draft độc lập** để giữ dữ liệu chờ người dùng bấm “Save”.
+Good practice is to edit entities only inside explicitly managed transaction boundaries, or use an **independent draft DTO** to hold data until the user clicks "Save."
 
-### 14.2. Transaction-scoped context kết thúc
+### 14.2. Transaction-Scoped Context Ends
 
 ```java
 // Service method 1 (transaction T1)
@@ -821,23 +821,23 @@ Product product = em.find(Product.class, id);
 return product;
 ```
 
-Khi transaction T1 kết thúc và context gắn T1 được giải phóng, `product` trả cho tầng khác thường là detached. Code ngoài service:
+When transaction T1 ends and the context bound to T1 is released, `product` returned to another layer is usually detached. Code outside the service:
 
 ```java
 product.changeName("Changed later");
 ```
 
-không tự tạo cập nhật database. Muốn ghi, hãy gọi một service method mới mở transaction, tải lại entity managed theo ID, kiểm tra quyền và áp dụng thay đổi.
+does not automatically trigger database updates. To write, call a new service method that opens a transaction, reloads the managed entity by ID, checks permissions, and applies changes.
 
-### 14.3. Extended context có thể giữ state của “draft”
+### 14.3. Extended Context Can Retain "Draft" State
 
-Một extended context có thể giữ pending changes xuyên nhiều bước hội thoại. Nếu bước sau vô tình tham gia một transaction, các thay đổi trước đó có thể được flush. Cần thiết kế rõ hành vi **cancel draft**: detach/clear/reload hoặc kết thúc conversation, thay vì giả định “không bấm Save thì mọi sửa đổi trên managed entity tự biến mất”.
+An extended context can keep pending changes across multiple conversational steps. If a later step accidentally joins a transaction, prior edits can get flushed. Explicitly design **cancel draft** behavior: detach/clear/reload or end the conversation, rather than assuming "not clicking Save automatically wipes edits on managed entities."
 
-## 15. Tại sao `em.contains(entity)` có thể gây hiểu nhầm?
+## 15. Why Can `em.contains(entity)` Be Misleading?
 
-`contains` chỉ trả lời câu hỏi về một instance cụ thể **tại thời điểm gọi** và **trong context của EntityManager hiện tại**.
+`contains` only answers a question about one specific instance **at the time of the call** and **within the current EntityManager's context**.
 
-Ví dụ:
+Example:
 
 ```java
 Product productA = em.find(Product.class, id);
@@ -847,33 +847,33 @@ System.out.println(em.contains(productA)); // true
 System.out.println(em.contains(productB)); // false
 ```
 
-Ngay cả nếu `productB` có cùng ID với một hàng trong database (giả sử có thể tạo object đó), nó không trở thành managed chỉ vì định danh trùng. Persistence context quản lý **Java instance cụ thể**, không phải mọi object có cùng primary key.
+Even if `productB` had the same ID as a database row (assuming such an object were constructed), it does not become managed merely due to matching identifiers. A persistence context manages **specific Java instances**, not every object with the same primary key.
 
-### `contains() == true` không nghĩa đang ghi dữ liệu
+### `contains() == true` Does Not Mean Writing Data
 
-Trong extended/resource-local context không có transaction:
+In an extended/resource-local context without a transaction:
 
 ```java
 boolean managed = em.contains(product); // true
 boolean active = em.getTransaction().isActive(); // false (resource-local)
 ```
 
-Entity có thể managed và dirty nhưng chưa có transaction để commit.
+An entity can be managed and dirty yet have no transaction to commit.
 
-### `contains() == false` không nghĩa không có transaction
+### `contains() == false` Does Not Mean No Transaction Exists
 
-Trong transaction đang hoạt động:
+Inside an active transaction:
 
 ```java
 Product detached = loadFromOlderContext();
 boolean managed = em.contains(detached); // false
 ```
 
-Transaction vẫn active. Nếu cần cập nhật, load managed entity và áp dụng thay đổi hoặc dùng `merge` khi thích hợp. Đừng dùng `contains` như một công tắc “đã mở transaction”.
+The transaction is still active. If updates are needed, load the managed entity and apply changes, or use `merge` when appropriate. Never use `contains` as a switch for "is a transaction open?"
 
-## 16. `merge` có thể tạo managed copy trong transaction mới
+## 16. `merge` Can Create a Managed Copy in a New Transaction
 
-Một nghiệp vụ web nhận dữ liệu từ request trước có thể có detached entity hoặc DTO. Nếu dùng `merge`:
+A web operation receiving data from a previous request may hold a detached entity or DTO. If using `merge`:
 
 ```java
 em.getTransaction().begin();
@@ -884,35 +884,35 @@ managed.changePrice(new BigDecimal("180.00"));
 em.getTransaction().commit();
 ```
 
-**`merge` sao chép state từ detached instance vào một managed instance**. Object `detachedProduct` ban đầu vẫn detached; không dùng nó như bằng chứng một persistence context đã tiếp nhận nguyên object đó.
+**`merge` copies state from the detached instance into a managed instance.** The original `detachedProduct` object itself remains detached; do not treat it as proof that a persistence context adopted the original object.
 
-Hai điểm phải tách:
+Two points must be separated:
 
-- **Transaction mới** cho phép commit thay đổi.
-- **Persistence context hiện tại** quản lý object được `merge` trả về.
+- **The new transaction** allows committing changes.
+- **The current persistence context** manages the object returned by `merge`.
 
-Nếu một detached object chứa dữ liệu cũ, merge toàn bộ có thể ghi đè thay đổi mới hơn của người khác khi thiếu `@Version` hoặc điều kiện concurrency phù hợp. Với REST API, cách an toàn thường là **nhận DTO, mở transaction, tìm entity managed, áp dụng các trường hợp lệ**.
+If a detached object holds stale data, merging the whole object can overwrite newer edits from others when `@Version` or suitable concurrency rules are missing. For REST APIs, the safer approach is usually **receiving a DTO, opening a transaction, finding the managed entity, and applying permitted fields**.
 
-## 17. `@Version`: context có state chưa đủ để tránh xung đột
+## 17. `@Version`: A Context Holding State Is Not Enough to Prevent Conflicts
 
-Hai persistence context độc lập có thể cùng quản lý hai Java object đại diện cho **cùng một hàng database**:
+Two independent persistence contexts can both manage two Java objects representing **the same database row**:
 
 ```text
 Context A: Product #42, price=100, version=7
 Context B: Product #42, price=100, version=7
 
-A trong transaction TA: changePrice(120)
-B trong transaction TB: changePrice(150)
+A in transaction TA: changePrice(120)
+B in transaction TB: changePrice(150)
 ```
 
-Nếu không có cơ chế concurrency phù hợp, giao dịch commit sau có thể ghi đè cập nhật trước. `@Version` cho provider khả năng optimistic locking:
+Without suitable concurrency control, the later-committing transaction can overwrite the earlier update. `@Version` gives the provider optimistic locking capability:
 
 ```java
 @Version
 private long version;
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE products
@@ -920,19 +920,19 @@ SET unit_price = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu transaction B cố update dựa trên version cũ, provider có thể phát hiện xung đột và ném `OptimisticLockException` khi flush/commit.
+If transaction B tries updating based on an old version, the provider can detect the conflict and throw `OptimisticLockException` at flush/commit.
 
-Điều này minh họa:
+This illustrates:
 
-- **Persistence context** quản lý state từng instance.
-- **Transaction** điều phối thời điểm flush/commit/rollback.
-- **Optimistic locking** giúp phát hiện các context/transaction khác đã sửa cùng dữ liệu.
+- **Persistence context** manages per-instance state.
+- **Transaction** coordinates flush/commit/rollback timing.
+- **Optimistic locking** detects when other contexts/transactions modified the same data.
 
-Managed state có thể bị **stale** nếu context giữ entity quá lâu; điều này đặc biệt quan trọng với extended context và Open EntityManager in View.
+Managed state can become **stale** if a context holds entities too long; this is especially relevant with extended contexts and Open EntityManager in View.
 
-## 18. Rollback và persistence context: điều gì còn dùng được?
+## 18. Rollback and Persistence Context: What Remains Usable?
 
-Giả sử:
+Suppose:
 
 ```java
 em.getTransaction().begin();
@@ -942,43 +942,43 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-Về database, các câu SQL trong transaction bị rollback. Nhưng **Java object đã được sửa trong bộ nhớ** không tự động quay ngược tất cả field về giá trị trước transaction theo cách ứng dụng có thể dựa vào một cách portable.
+On the database side, SQL statements in the transaction are rolled back. However, **Java objects modified in memory** do not automatically revert all fields to pre-transaction values in a portable way the application can rely on.
 
-Ví dụ:
+Example:
 
 ```text
-Database sau rollback: unit_price = 100
-Java object mà code còn giữ: unitPrice có thể vẫn = 999
+Database after rollback: unit_price = 100
+Java object still held by code: unitPrice may still = 999
 ```
 
-Do đó:
+Therefore:
 
-1. Sau rollback, không giả định managed state cũ vẫn tương ứng với database.
-2. Với transaction-scoped context, context kết thúc theo transaction.
-3. Với application-managed context hoặc extended context, xử lý trạng thái sau rollback phải theo quy tắc lifecycle/provider; cách an toàn là **không tiếp tục dùng object graph đã thất bại như state mới được xác nhận**.
-4. Khi cần tiếp tục, tạo transaction/context sạch, đọc lại entity và áp dụng nghiệp vụ đã được kiểm tra.
+1. After rollback, do not assume old managed state still matches the database.
+2. With transaction-scoped contexts, the context ends with the transaction.
+3. With application-managed or extended contexts, post-rollback state handling must follow lifecycle/provider rules; the safe practice is **not continuing to use a failed object graph as confirmed fresh state**.
+4. When needing to proceed, create a clean transaction/context, re-read entities, and apply validated business logic.
 
-Rollback không tương đương `refresh()` trên mọi object và cũng không phải một lệnh undo tổng quát của Java heap.
+Rollback is not equivalent to `refresh()` on every object, nor is it a general undo command for the Java heap.
 
-### Có nên reuse EntityManager sau exception?
+### Should You Reuse EntityManager After an Exception?
 
-Với lỗi persistence nghiêm trọng hoặc transaction bị đánh dấu rollback-only, thường nên rollback, đóng hoặc giải phóng context theo mô hình quản lý và bắt đầu công việc mới bằng context/transaction mới. Không tiếp tục cố `flush` một transaction đã thất bại chỉ vì `EntityManager.isOpen()` vẫn trả true.
+After a serious persistence error or a transaction marked rollback-only, usually roll back, close or release the context per management model, and start new work with a fresh context/transaction. Do not keep trying to `flush` a failed transaction just because `EntityManager.isOpen()` still returns true.
 
-## 19. `clear`, `detach`, `refresh` và `close` tác động đến đâu?
+## 19. Where Do `clear`, `detach`, `refresh`, and `close` Take Effect?
 
-Các API này dễ bị nhầm với ranh giới transaction:
+These APIs are easily confused with transaction boundaries:
 
-| API | Ý nghĩa với persistence context | Có tự commit transaction không? |
+| API | Meaning for Persistence Context | Automatically Commits Transaction? |
 |---|---|---|
-| `em.detach(entity)` | Entity đó không còn managed | Không |
-| `em.clear()` | Detach tất cả managed entities | Không |
-| `em.refresh(entity)` | Đọc lại state managed entity từ database | Không |
-| `em.close()` | Đóng application-managed EntityManager | Không nên coi là commit |
-| `em.flush()` | Đồng bộ pending changes xuống DB trong transaction | Không |
-| `tx.commit()` | Xác nhận resource-local transaction | Có, nếu thành công |
-| JTA commit | Xác nhận transaction do JTA quản lý | Có, nếu thành công |
+| `em.detach(entity)` | That entity is no longer managed | No |
+| `em.clear()` | Detaches all managed entities | No |
+| `em.refresh(entity)` | Reloads managed entity state from database | No |
+| `em.close()` | Closes application-managed EntityManager | Must not be treated as commit |
+| `em.flush()` | Synchronizes pending changes to DB inside transaction | No |
+| `tx.commit()` | Confirms resource-local transaction | Yes, if successful |
+| JTA commit | Confirms JTA-managed transaction | Yes, if successful |
 
-### 19.1. `clear()` không đóng transaction
+### 19.1. `clear()` Does Not Close the Transaction
 
 ```java
 em.getTransaction().begin();
@@ -987,38 +987,38 @@ Product product = em.find(Product.class, id);
 product.changeName("Draft");
 
 em.clear();
-// product detached. Pending changes có thể bị bỏ qua.
-// Transaction vẫn active.
+// product is detached. Pending changes may be discarded.
+// Transaction is still active.
 
 em.getTransaction().commit();
 ```
 
-`clear()` không giống rollback. Nó thay đổi trạng thái quản lý entity. Nếu muốn giữ các thay đổi đang chờ trước khi clear, cần `flush()` phù hợp. Nhưng ngay cả `flush()` trước clear vẫn không đồng nghĩa commit.
+`clear()` is not like rollback. It alters entity management state. If pending changes must be kept before clearing, `flush()` appropriately first. Yet even `flush()` before clear does not mean commit.
 
-### 19.2. `refresh()` không mở transaction ghi
+### 19.2. `refresh()` Does Not Open a Write Transaction
 
 ```java
 Product product = em.find(Product.class, id);
 em.refresh(product);
 ```
 
-`refresh` đọc lại state từ database cho managed entity, có thể ghi đè thay đổi chưa flush. Điều kiện transaction/locking cho `refresh` phụ thuộc loại context và lock mode. Đừng dùng refresh như một cách “lưu” entity.
+`refresh` reloads database state into a managed entity, potentially overwriting unflushed changes. Transaction/locking requirements for `refresh` depend on context type and lock mode. Do not use refresh as a way to "save" an entity.
 
-### 19.3. `close()` không phải transaction manager
+### 19.3. `close()` Is Not a Transaction Manager
 
-Với application-managed `EntityManager`:
+With an application-managed `EntityManager`:
 
 ```java
 em.close();
 ```
 
-Sau close không thể tiếp tục dùng EntityManager đó cho các thao tác persistence. Với transaction chưa hoàn tất, phải quản lý rollback/commit đúng cách trước khi giải phóng tài nguyên. Không dựa vào close để tự commit pending changes.
+After closing, that EntityManager can no longer be used for persistence operations. For unfinished transactions, properly handle rollback/commit before releasing resources. Do not rely on close to automatically commit pending changes.
 
-Với container-managed EntityManager inject bằng `@PersistenceContext`, container quản lý vòng đời; ứng dụng thường **không được tự gọi `close()`**.
+With a container-managed EntityManager injected via `@PersistenceContext`, the container manages its lifecycle; the application usually **must not call `close()` itself**.
 
-## 20. Spring `@Transactional` và Open EntityManager in View
+## 20. Spring `@Transactional` and Open EntityManager in View
 
-Trong ứng dụng Spring, ranh giới transaction thường được khai báo:
+In Spring applications, transaction boundaries are usually declared as:
 
 ```java
 @Service
@@ -1037,92 +1037,92 @@ public class ProductService {
 }
 ```
 
-Với `JpaTransactionManager`/Spring-managed JPA transaction thông thường, persistence context được gắn với phạm vi transaction qua cơ chế quản lý của Spring. Khi service method thoát thành công, transaction manager xử lý flush/commit theo cấu hình.
+With `JpaTransactionManager`/typical Spring-managed JPA transactions, the persistence context is bound to the transaction scope via Spring management. When the service method exits normally, the transaction manager handles flush/commit per configuration.
 
-### 20.1. `@Transactional` không làm object Java thành transaction
+### 20.1. `@Transactional` Does Not Turn a Java Object into a Transaction
 
-Annotation áp dụng cho **phạm vi thực thi method khi interceptor/proxy thực sự hoạt động**. Nếu gọi method `@Transactional` từ chính object của nó (self-invocation) trong cơ chế Spring proxy mặc định, lời gọi có thể không qua interceptor và **không mở transaction mới** như mong đợi.
+The annotation applies to **method execution scope when the interceptor/proxy actually runs**. Calling a `@Transactional` method from the same object (self-invocation) under default Spring proxying may bypass the interceptor and **fail to open a new transaction** as expected.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 public class ExampleService {
     public void outer() {
-        inner(); // Self-invocation có thể bỏ qua transaction interceptor.
+        inner(); // Self-invocation can bypass transaction interceptor.
     }
 
     @Transactional
     public void inner() {
-        // Không mặc định có transaction nếu được gọi qua this.inner().
+        // Does not automatically have a transaction if called via this.inner().
     }
 }
 ```
 
-Vì vậy, khi thấy “entity không được flush dù method có `@Transactional`”, cần xác định transaction thực sự có active hay không, không chỉ đọc annotation trong source.
+Therefore, when seeing "entity was not flushed even though method has `@Transactional`," check whether a transaction was actually active rather than only reading the annotation in source code.
 
 ### 20.2. Open EntityManager in View (OSIV)
 
-Một số ứng dụng Spring Web bật Open EntityManager in View, thường được gọi là **OSIV** hoặc **Open Session in View** khi dùng Hibernate. Ý tưởng là giữ một `EntityManager`/persistence context gắn với web request **ngoài ranh giới transaction service** để có thể truy cập lazy associations trong giai đoạn render response.
+Some Spring Web applications enable Open EntityManager in View, often called **OSIV** or **Open Session in View** when using Hibernate. The idea is keeping an `EntityManager`/persistence context bound to the web request **beyond the service transaction boundary** so lazy associations can be accessed during response rendering.
 
-Sơ đồ:
+Diagram:
 
 ```text
-HTTP request bắt đầu
+HTTP request starts
   |
-  |-- OSIV mở/bind EntityManager/context
+  |-- OSIV opens/binds EntityManager/context
   |
-  |-- Controller gọi service @Transactional
+  |-- Controller calls @Transactional service
   |       |
   |       |-- Transaction active
-  |       |-- Tải/sửa entities, flush và commit
+  |       |-- Load/modify entities, flush and commit
   |       |
-  |       '-- Transaction kết thúc
+  |       '-- Transaction ends
   |
-  |-- Controller/serializer vẫn có thể truy cập lazy data
-  |   qua context đang mở, dù không còn service transaction
+  |-- Controller/serializer can still access lazy data
+  |   via open context, even with no service transaction
   |
-  '-- HTTP request kết thúc, OSIV đóng EntityManager/context
+  '-- HTTP request ends, OSIV closes EntityManager/context
 ```
 
-Đây là ví dụ rất dễ gặp của tình huống **persistence context còn tồn tại sau khi transaction đã kết thúc**.
+This is a very common example of **a persistence context remaining alive after the transaction has ended**.
 
-### 20.3. Rủi ro của OSIV
+### 20.3. Risks of OSIV
 
-- Controller/serializer có thể vô tình tạo các truy vấn database ngoài transaction nghiệp vụ.
-- Các lazy load phát sinh theo nhu cầu dễ gây N+1 query.
-- Dữ liệu được lấy ở những thời điểm khác nhau trong cùng request có thể không cùng snapshot.
-- Context sống dài hơn transaction, làm tăng thời gian giữ managed state.
-- Việc code sửa entity trong lúc render có thể tạo pending state khó kiểm soát.
-- Không nên dựa vào OSIV để cập nhật dữ liệu ngoài service transaction.
+- Controllers/serializers can unintentionally trigger database queries outside the business transaction.
+- On-demand lazy loads easily cause N+1 queries.
+- Data fetched at different points during the same request may not come from the same snapshot.
+- Context lives longer than the transaction, extending retention of managed state.
+- Code mutating entities during rendering can produce hard-to-control pending state.
+- Do not rely on OSIV to update data outside service transactions.
 
-Một thiết kế thay thế thường tốt cho REST API là **chỉ truy cập database trong service transaction**, trả DTO/projection đã có đủ dữ liệu mà response cần. Bật hay tắt OSIV cần quyết định theo framework, loại ứng dụng và yêu cầu hiệu năng; không nên áp dụng một kết luận cố định cho mọi dự án.
+A better alternative for REST APIs is usually **accessing the database only inside the service transaction**, returning a DTO/projection containing all data the response needs. Enabling or disabling OSIV should be decided based on framework, application type, and performance requirements; do not apply a single rigid rule to every project.
 
-## 21. Spring `@Transactional(readOnly = true)` có nghĩa gì?
+## 21. What Does Spring `@Transactional(readOnly = true)` Mean?
 
 ```java
 @Transactional(readOnly = true)
 public ProductDetails readProduct(Long id) {
-    // Đọc và chuyển entity thành DTO.
+    // Read and map entity to DTO.
 }
 ```
 
-`readOnly = true` là một **hint/cấu hình transaction của Spring**. Tùy transaction manager và JPA provider, nó có thể ảnh hưởng flush mode, dirty checking hoặc yêu cầu database transaction read-only. Nhưng không nên mặc định đó là một **rào chắn tuyệt đối** chống mọi câu SQL ghi trong mọi hệ thống.
+`readOnly = true` is a **Spring transaction hint/configuration**. Depending on the transaction manager and JPA provider, it may affect flush mode, dirty checking, or request a read-only database transaction. However, do not assume it is an **absolute barrier** preventing any write SQL across every system.
 
-Ngược lại, một persistence context còn tồn tại không chứng minh rằng method read-only đang ở trong **write transaction**. Nếu có yêu cầu thay đổi dữ liệu, nên dùng một service method với transaction ghi đúng mục đích và kiểm tra cơ chế thực thi.
+Conversely, an existing persistence context does not prove a read-only method is inside a **write transaction**. If data modification is required, use a service method with a proper write transaction and verify execution behavior.
 
-### Hỏi transaction bằng API phù hợp
+### Querying Transactions with the Appropriate API
 
 ```java
 boolean active =
     TransactionSynchronizationManager.isActualTransactionActive();
 ```
 
-Đây là phép chẩn đoán Spring-specific. Nó có thể giúp phát hiện self-invocation hoặc method chạy ngoài transaction, nhưng không cho biết một entity cụ thể có thuộc persistence context hiện tại hay không. Muốn biết điều đó cần kiểm tra `em.contains(entity)` trong phạm vi context phù hợp.
+This is a Spring-specific diagnostic. It can help spot self-invocation or methods running outside transactions, yet it does not tell whether a specific entity belongs to the current persistence context. For that, check `em.contains(entity)` within the appropriate context scope.
 
-## 22. Phân biệt transaction-scoped với application-managed EntityManager trong ứng dụng web
+## 22. Distinguishing Transaction-Scoped from Application-Managed EntityManager in Web Apps
 
-Một REST endpoint thường thực thi:
+A REST endpoint typically executes:
 
 ```text
 HTTP request
@@ -1133,7 +1133,7 @@ HTTP request
   -> Response DTO
 ```
 
-Trong mô hình này, transaction ngắn, entity không được trả ra ngoài để thay đổi thêm. Nhưng nếu ứng dụng tự tạo và giữ `EntityManager` trong một object lâu sống:
+In this model, transactions are short and entities are not returned outside for further edits. However, if an application manually creates and holds an `EntityManager` inside a long-lived object:
 
 ```java
 class UnsafeRepository {
@@ -1145,11 +1145,11 @@ class UnsafeRepository {
 }
 ```
 
-và dùng instance đó cho nhiều request, context có thể kéo dài ngoài ý muốn. Nó còn có nguy cơ truy cập đa luồng vì `EntityManager` không thread-safe.
+and reuses that instance for multiple requests, the context can persist longer than intended. It also risks multi-threaded access because `EntityManager` is not thread-safe.
 
-**Không lưu một application-managed EntityManager trong singleton dùng chung tất cả request.** Nếu tự quản lý context, nên mở/đóng rõ ràng cho một đơn vị công việc, với transaction boundary thích hợp; hoặc để container/Spring quản lý cho từng phạm vi.
+**Never store an application-managed EntityManager in a singleton shared across all requests.** If managing contexts manually, open/close explicitly per unit of work with proper transaction boundaries; otherwise let the container/Spring manage per scope.
 
-### Một mô hình an toàn với resource-local
+### A Safe Resource-Local Pattern
 
 ```java
 public void updatePrice(EntityManagerFactory emf, long id, BigDecimal price) {
@@ -1175,13 +1175,13 @@ public void updatePrice(EntityManagerFactory emf, long id, BigDecimal price) {
 }
 ```
 
-Trong ví dụ này, mỗi lần gọi có EntityManager và transaction riêng, nên các managed instances không bị giữ lâu hơn nhu cầu.
+In this example, each call has its own EntityManager and transaction, so managed instances are not held longer than needed.
 
-## 23. Native SQL và bulk JPQL: transaction có thể ghi mà context không cập nhật object
+## 23. Native SQL and Bulk JPQL: Transaction Writes Without Context Updating Objects
 
-Tình huống ngược lại cũng thường gặp: **transaction đang active, SQL đã thay database, nhưng persistence context vẫn chứa state cũ**.
+The opposite scenario is also common: **the transaction is active and SQL changed the database, yet the persistence context still holds stale state**.
 
-Giả sử:
+Suppose:
 
 ```java
 em.getTransaction().begin();
@@ -1193,23 +1193,23 @@ em.createQuery(
 ).setParameter("id", 42L)
  .executeUpdate();
 
-// product có thể vẫn có active=true trong RAM.
+// product may still have active=true in RAM.
 
 em.getTransaction().commit();
 ```
 
-JPQL bulk update/delete **đi trực tiếp tới database**, không dirty-check từng instance và không tự đồng bộ mọi managed entity đã được nạp trong context. Vì vậy:
+JPQL bulk updates/deletes **go straight to the database**, do not dirty-check individual instances, and do not automatically synchronize managed entities already loaded in the context. Therefore:
 
-- Transaction active và bulk SQL thành công không đồng nghĩa object Java đang managed đã được refresh.
-- Context tồn tại không đồng nghĩa dữ liệu trong đó luôn phản ánh ngay mọi thay đổi do native SQL/bulk query thực hiện.
-- Có thể `flush` trước bulk operation nếu có pending state cần giữ, và `clear/refresh` hoặc đọc trong context mới sau đó khi cần.
+- An active transaction and successful bulk SQL do not mean managed Java objects were refreshed.
+- An existing context does not mean data inside it immediately reflects every change made by native SQL/bulk queries.
+- You can `flush` before bulk operations if pending state must be preserved, and `clear/refresh` or read in a new context afterwards when needed.
 
-### Quy trình có chủ đích
+### An Intentional Workflow
 
 ```java
 em.getTransaction().begin();
 
-em.flush(); // Đồng bộ pending changes trong context.
+em.flush(); // Synchronize pending changes in context.
 
 int updated = em.createQuery(
         "update Product p set p.active = false " +
@@ -1218,16 +1218,16 @@ int updated = em.createQuery(
     .setParameter("zero", BigDecimal.ZERO)
     .executeUpdate();
 
-em.clear(); // Detach tất cả managed entities, tránh stale state.
+em.clear(); // Detach all managed entities, avoiding stale state.
 
 em.getTransaction().commit();
 ```
 
-`clear()` có tác động rộng: nó detach toàn bộ context, không chỉ những product vừa bulk update. Nếu code tiếp theo cần managed entity, phải tải lại hoặc thiết kế transaction/context riêng. Với second-level cache của provider, còn phải hiểu chính sách invalidation, không mặc định `clear` sẽ xóa mọi cache toàn ứng dụng.
+`clear()` has broad impact: it detaches the entire context, not just the products updated in bulk. If subsequent code needs managed entities, reload them or design a separate transaction/context. With a provider's second-level cache, you must also understand invalidation policies rather than assuming `clear` wipes every application-wide cache.
 
-## 24. Query và flush mode khi context đang tham gia transaction
+## 24. Queries and Flush Mode When Context Participates in a Transaction
 
-JPA có `FlushModeType.AUTO` và `FlushModeType.COMMIT`.
+JPA has `FlushModeType.AUTO` and `FlushModeType.COMMIT`.
 
 ### `AUTO`
 
@@ -1235,7 +1235,7 @@ JPA có `FlushModeType.AUTO` và `FlushModeType.COMMIT`.
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Khi context đang tham gia transaction, provider phải bảo đảm kết quả truy vấn phù hợp với thay đổi pending có thể ảnh hưởng đến query theo semantics của đặc tả. Provider có thể flush trước query hoặc sử dụng cơ chế khác phù hợp. Điều này không có nghĩa query nào cũng phải tạo SQL UPDATE trước khi SELECT.
+When a context participates in a transaction, the provider must ensure query results stay consistent with pending changes that could affect the query per specification semantics. The provider may flush before the query or use another suitable mechanism. This does not mean every query must generate SQL UPDATEs before SELECTs.
 
 ### `COMMIT`
 
@@ -1243,21 +1243,21 @@ Khi context đang tham gia transaction, provider phải bảo đảm kết quả
 em.setFlushMode(FlushModeType.COMMIT);
 ```
 
-Provider có thể trì hoãn flush đến commit; ảnh hưởng của thay đổi pending đến query trước commit **không được xác định** theo JPA. Nếu nghiệp vụ phụ thuộc vào kết quả aggregate SQL chứa các thay đổi mới, cần `flush` phù hợp hoặc tổ chức lại luồng xử lý.
+The provider may defer flushing until commit; the effect of pending changes on query results prior to commit **is unspecified** by JPA. If business logic relies on SQL aggregate results reflecting recent edits, flush appropriately or reorganize the flow.
 
-### Không áp dụng flush mode để “mở transaction”
+### Do Not Use Flush Mode to "Open a Transaction"
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-**Không** bắt đầu transaction và không biến detached entity thành managed. Flush mode chỉ điều chỉnh **khi nào đồng bộ** trong một bối cảnh context/transaction có thể đồng bộ hợp lệ.
+This **does not** start a transaction and does not turn detached entities into managed ones. Flush mode only tunes **when synchronization happens** inside a context/transaction that can validly synchronize.
 
-Với unsynchronized context chưa join, đừng hiểu `AUTO` là một lệnh tự tham gia transaction; muốn đồng bộ phải tuân thủ cơ chế `joinTransaction()`.
+With an unsynchronized context that has not joined, never treat `AUTO` as an automatic transaction-joining command; synchronizing requires obeying `joinTransaction()`.
 
-## 25. Lazy loading ngoài transaction: context có còn không mới là một phần câu chuyện
+## 25. Lazy Loading Outside a Transaction: Context Lifetime Is Only Part of the Story
 
-Giả sử entity có association:
+Suppose an entity has an association:
 
 ```java
 @Entity
@@ -1270,22 +1270,22 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu transaction-scoped context kết thúc và entity bị detach:
+If a transaction-scoped context ends and the entity detaches:
 
 ```java
 PurchaseOrder order = service.findOrder(id);
 int count = order.getLines().size();
 ```
 
-Với Hibernate, việc truy cập lazy collection chưa được nạp sau khi session/context đã đóng thường gây `LazyInitializationException`. JPA không chuẩn hóa một exception tên như vậy cho mọi provider; nguyên lý chung là entity detached **không thể tùy tiện yêu cầu context cũ tải dữ liệu**.
+With Hibernate, accessing an uninitialized lazy collection after the session/context closes usually causes `LazyInitializationException`. JPA does not standardize an exception with that exact name across all providers; the general principle is that a detached entity **cannot arbitrarily ask an old closed context to load data**.
 
-Ngược lại, nếu context **vẫn mở** sau khi transaction service kết thúc (ví dụ extended context hoặc OSIV), một phép lazy load có thể được provider xử lý dù transaction nghiệp vụ không còn active, theo khả năng và quy tắc của môi trường.
+Conversely, if the context **remains open** after the service transaction ends (e.g., extended context or OSIV), a lazy load may be served by the provider even though the business transaction is no longer active, depending on environment capabilities and rules.
 
-Nhưng từ đó không suy ra “lười tải được thì ghi dữ liệu được”. Lazy loading là vấn đề **đọc qua context**; commit thay đổi là vấn đề **transaction + synchronization**.
+Yet from that you cannot infer "if lazy loading works, writing data works." Lazy loading is about **reading through a context**; committing changes is about **transaction + synchronization**.
 
-### Giải pháp khuyến nghị cho API
+### Recommended Solution for APIs
 
-Chủ động lấy dữ liệu cần dùng trong transaction:
+Proactively fetch needed data inside the transaction:
 
 ```java
 List<OrderLineRow> rows = em.createQuery(
@@ -1300,149 +1300,149 @@ List<OrderLineRow> rows = em.createQuery(
     .getResultList();
 ```
 
-DTO `OrderLineRow` trong ví dụ là một kiểu ứng dụng tự định nghĩa có constructor phù hợp. Dùng projection hoặc fetch plan có chủ đích giúp response không phụ thuộc vào persistence context còn mở trong giai đoạn serialize.
+`OrderLineRow` in the example is an application-defined DTO type with a matching constructor. Using intentional projections or fetch plans frees responses from depending on an open persistence context during serialization.
 
-## 26. Một context dài hạn có thể chứa dữ liệu cũ
+## 26. A Long-Lived Context Can Hold Stale Data
 
-Persistence context bảo đảm identity của managed instances trong phạm vi của nó, nhưng **không tự liên tục cập nhật mọi object khi một transaction khác commit**.
+A persistence context guarantees managed instance identity within its scope, yet **does not continuously refresh every object whenever another transaction commits**.
 
-Ví dụ:
+Example:
 
 ```text
-Extended context A đọc Product #42, giá=100
-Transaction B ở context khác đổi giá thành 150 và commit
-Extended context A vẫn giữ Product #42, giá=100
+Extended context A reads Product #42, price=100
+Transaction B in another context changes price to 150 and commits
+Extended context A still holds Product #42, price=100
 ```
 
-Khi code trong A gọi:
+When code in A calls:
 
 ```java
 Product product = em.find(Product.class, 42L);
 ```
 
-provider có thể trả lại chính managed instance có sẵn trong context thay vì nạp lại dữ liệu từ database. Không nên nghĩ `find` luôn tạo một SELECT mới hoặc tự áp dụng các commit của transaction khác.
+the provider may return the existing managed instance already in the context instead of re-fetching from the database. Do not assume `find` always issues a fresh SELECT or automatically applies commits from other transactions.
 
-Để cập nhật state khi hợp lệ:
+To refresh state when valid:
 
 ```java
 em.refresh(product);
 ```
 
-Nhưng `refresh` có thể ghi đè pending changes của entity. Nếu context đang giữ một draft chưa lưu, gọi refresh bừa bãi có thể làm mất dữ liệu người dùng nhập. Phải cân nhắc concurrency, `@Version`, optimistic lock và trải nghiệm chỉnh sửa nhiều bước.
+However, `refresh` can overwrite pending changes on the entity. If the context holds an unsaved draft, calling refresh indiscriminately can lose user-entered data. Consider concurrency, `@Version`, optimistic locking, and multi-step editing UX.
 
-### Vì sao “cứ giữ EntityManager mở cho nhanh” là nguy hiểm?
+### Why Is "Just Keeping EntityManager Open for Speed" Dangerous?
 
-- Identity map có thể giữ nhiều entity và làm tăng memory.
-- Dữ liệu cũ có thể không phản ánh thay đổi từ transaction khác.
-- Dirty state có thể tích lũy ngoài transaction rồi flush ở lúc không mong muốn.
-- Các request đồng thời dùng chung EntityManager không an toàn.
-- Context lâu sống có thể làm lỗi lifecycle khó tái hiện.
+- The identity map can retain many entities and increase memory usage.
+- Stale data may fail to reflect commits from other transactions.
+- Dirty state can accumulate outside transactions and flush unexpectedly later.
+- Concurrent requests sharing one EntityManager are unsafe.
+- Long-lived contexts make lifecycle bugs hard to reproduce.
 
-Vì vậy, extended context chỉ nên dùng khi **vòng đời dài là một yêu cầu nghiệp vụ thực sự**.
+Therefore, extended contexts should only be used when **long lifetime is a genuine business requirement**.
 
-## 27. Đa luồng và transaction khác nhau
+## 27. Multiple Threads and Different Transactions
 
-Một request HTTP, một method service, một JTA transaction, một JDBC connection và một persistence context là **năm khái niệm khác nhau**.
+An HTTP request, a service method, a JTA transaction, a JDBC connection, and a persistence context are **five distinct concepts**.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP Request A
-  Service method @Transactional
+  @Transactional service method
     JTA transaction T1
     Persistence context PC1
 
 HTTP Request B
-  Service method @Transactional
+  @Transactional service method
     JTA transaction T2
     Persistence context PC2
 ```
 
-Ngay cả khi hai request cùng gọi một singleton Spring service, chúng không nên cùng sử dụng một application-managed `EntityManager` lưu trong field mutable chung. Những instance EntityManager/container proxies được thiết kế cho mô hình quản lý phù hợp, còn application-managed EntityManager **không thread-safe**.
+Even when two requests call the same singleton Spring service, they must not share an application-managed `EntityManager` stored in a shared mutable field. Container/framework-injected EntityManager proxies are designed for their respective management models, while an application-managed EntityManager **is not thread-safe**.
 
-### Transaction propagation cũng không hoàn toàn trùng với context scope
+### Transaction Propagation Does Not Always Match Context Scope Either
 
-Trong Spring, các propagation như `REQUIRED` và `REQUIRES_NEW` điều khiển transaction:
+In Spring, propagations like `REQUIRED` and `REQUIRES_NEW` govern transactions:
 
-- `REQUIRED` thường tham gia transaction hiện tại hoặc tạo mới.
-- `REQUIRES_NEW` yêu cầu transaction độc lập theo semantics Spring, có thể suspend transaction bên ngoài.
+- `REQUIRED` usually joins the current transaction or creates a new one.
+- `REQUIRES_NEW` requests an independent transaction per Spring semantics, potentially suspending the outer transaction.
 
-Khi propagation đổi transaction, context được bind/synchronized cũng có thể thay đổi theo framework và transaction manager. Đừng giữ một managed entity từ transaction ngoài rồi mặc nhiên thao tác với nó trong context transaction trong như cùng một identity map.
+When propagation switches transactions, the bound/synchronized context can also change depending on the framework and transaction manager. Do not hold a managed entity from an outer transaction and assume you can operate on it in an inner transaction's context as the same identity map.
 
-Nếu cần qua ranh giới, truyền **ID hoặc DTO**, rồi tải lại entity trong transaction thích hợp.
+To cross boundaries, pass **IDs or DTOs**, then reload entities in the appropriate transaction.
 
-## 28. Những hiểu lầm điển hình
+## 28. Common Misconceptions
 
-| Phát biểu dễ nhầm | Vì sao sai hoặc thiếu? | Cách hiểu đúng |
+| Misconception | Why Wrong or Incomplete? | Correct Understanding |
 |---|---|---|
-| “Có `EntityManager` nghĩa là transaction đã active.” | EntityManager/context có thể tồn tại ngoài transaction | Kiểm tra transaction bằng API của transaction manager |
-| “Transaction active nghĩa là entity tôi giữ đang managed.” | Entity có thể detached/new; context cũng có thể chưa được tạo | Dùng `contains` với instance trong context thích hợp |
-| “Commit xong mọi entity đều detached.” | Resource-local hoặc extended context có thể tồn tại qua commit | Phụ thuộc persistence-context scope |
-| “`em.isOpen()` true nghĩa là context request trước vẫn còn.” | Container-managed EM reference có thể là proxy | Xét cách context được bind theo transaction |
-| “`em.contains` true nghĩa là có thể flush.” | Managed state có thể tồn tại khi không có transaction hoặc chưa joined | Cần transaction và synchronization hợp lệ |
-| “JTA transaction active thì unsynchronized context tự flush.” | Unsynchronized context không tự join | Gọi `joinTransaction()` có chủ đích |
-| “Không có transaction thì không thể có managed entity.” | Extended/resource-local context có thể giữ managed state | Tách lifetime của context khỏi transaction |
-| “Flush sẽ commit dữ liệu.” | Flush gửi SQL pending trong transaction | Commit xác nhận, rollback có thể hủy |
-| “Rollback tự đưa mọi Java field về giá trị cũ.” | Java heap không phải snapshot transaction | Bỏ state thất bại/tải lại trong context sạch |
-| “`find` luôn đọc lại row mới nhất.” | Identity map có thể trả managed instance cũ | `refresh` hoặc context mới khi phù hợp |
-| “Thấy lazy loading chạy thì transaction đang active.” | Context mở có thể cho phép đọc ngoài transaction | Loading và write transaction là hai vấn đề |
-| “Dùng `merge` là commit.” | Merge sao chép state, chưa xác nhận transaction | Cần transaction/flush/commit |
-| “Bulk update xong managed object tự đổi.” | Bulk JPQL bypass context | Refresh/clear hoặc đọc lại |
-| “Spring `@Transactional` annotation luôn đã chạy.” | Self-invocation và proxy/configuration có thể ảnh hưởng | Kiểm tra interceptor/transaction status thật |
-| “OSIV giữ transaction suốt HTTP request.” | OSIV có thể giữ context sau khi service transaction đóng | Phân biệt context lifetime và transaction boundary |
+| "Having an `EntityManager` means a transaction is active." | EntityManager/context can exist outside a transaction | Check transaction status via transaction manager API |
+| "Active transaction means the entity I hold is managed." | Entity may be detached/new; context may not even exist yet | Use `contains` with the instance in the right context |
+| "After commit, every entity becomes detached." | Resource-local or extended contexts can survive commit | Depends on persistence-context scope |
+| "`em.isOpen()` true means previous request's context remains." | Container-managed EM reference may be a proxy | Examine how context is bound per transaction |
+| "`em.contains` true means I can flush." | Managed state can exist without a transaction or before joining | Requires valid transaction and synchronization |
+| "Active JTA transaction means unsynchronized context auto-flushes." | Unsynchronized context does not auto-join | Call `joinTransaction()` deliberately |
+| "Without a transaction there can be no managed entities." | Extended/resource-local contexts can hold managed state | Separate context lifetime from transaction |
+| "Flush commits data." | Flush sends pending SQL inside the transaction | Commit confirms; rollback can undo |
+| "Rollback resets every Java field to old values." | Java heap is not a transaction snapshot | Discard failed state / reload in clean context |
+| "`find` always reads the latest row." | Identity map may return old managed instance | `refresh` or new context when appropriate |
+| "Seeing lazy loading work means a transaction is active." | Open context may allow reads outside a transaction | Loading and write transactions are separate concerns |
+| "Calling `merge` commits." | Merge copies state; does not confirm a transaction | Needs transaction/flush/commit |
+| "After bulk update, managed objects auto-update." | Bulk JPQL bypasses context | Refresh/clear or re-read |
+| "Spring `@Transactional` annotation always ran." | Self-invocation and proxy/config can affect it | Verify interceptor / actual transaction status |
+| "OSIV keeps the transaction open for the whole HTTP request." | OSIV may keep context open after service transaction closes | Distinguish context lifetime from transaction boundary |
 
-## 29. Lưu đồ chẩn đoán khi “đã đổi entity nhưng database không cập nhật”
+## 29. Diagnostic Flowchart: "Entity Changed Yet Database Did Not Update"
 
 ```mermaid
 flowchart TD
-    A["Đã sửa entity nhưng DB chưa đổi"]
-    B{"Object có managed trong context hiện tại?"}
-    C["Tải entity managed hoặc merge có chủ đích"]
-    D{"Có transaction ghi hợp lệ?"}
-    E["Thiết lập transaction boundary"]
-    F{"JTA context đã join?"}
-    G["joinTransaction nếu là unsynchronized"]
-    H{"Field/association có persistent mapping và owning side đúng?"}
-    I["Sửa mapping / đồng bộ hai phía"]
-    J["Flush / commit và quan sát SQL"]
-    K{"SQL lỗi hoặc rollback?"}
-    L["Xử lý constraint, lock, rollback"]
-    M["Đọc lại trong context/transaction mới"]
+    A["Entity modified yet DB unchanged"]
+    B{"Is object managed in current context?"}
+    C["Load managed entity or merge intentionally"]
+    D{"Is a valid write transaction active?"}
+    E["Establish transaction boundary"]
+    F{"Has JTA context joined?"}
+    G["Call joinTransaction if unsynchronized"]
+    H{"Are fields/associations persistently mapped with right owning side?"}
+    I["Fix mapping / sync both sides"]
+    J["Flush / commit and observe SQL"]
+    K{"SQL error or rollback?"}
+    L["Handle constraint, lock, rollback"]
+    M["Re-read in new context/transaction"]
 
     A --> B
-    B -- Không --> C --> D
-    B -- Có --> D
-    D -- Không --> E --> F
-    D -- Có --> F
-    F -- Không --> G --> H
-    F -- Có --> H
-    H -- Không --> I --> J
-    H -- Có --> J
+    B -- No --> C --> D
+    B -- Yes --> D
+    D -- No --> E --> F
+    D -- Yes --> F
+    F -- No --> G --> H
+    F -- Yes --> H
+    H -- No --> I --> J
+    H -- Yes --> J
     J --> K
-    K -- Có --> L
-    K -- Không --> M
+    K -- Yes --> L
+    K -- No --> M
 ```
 
-Lưu đồ là phương pháp tư duy, không phải mã kiểm tra trực tiếp cho mọi loại EntityManager. Với resource-local context, điều kiện “đã join JTA?” không áp dụng như trong JTA; với synchronized context trong transaction bình thường, provider/container xử lý join theo quy tắc.
+This flowchart is a mental model, not literal check code for every EntityManager type. For resource-local contexts, "joined JTA?" does not apply as in JTA; for synchronized contexts in normal transactions, the provider/container handles joining per rules.
 
-### Bộ câu hỏi thực tế
+### Practical Checklist of Questions
 
-1. `Product` được tải trong transaction/context nào?
-2. Có `em.contains(product)` trong context đang thao tác hay không?
-3. Method có transaction thực sự active hay chỉ có annotation?
-4. Nếu JTA unsynchronized, context đã join chưa?
-5. Thuộc tính đổi có mapping persistent không? Có `updatable=false` hoặc `@Transient`?
-6. Nếu quan hệ hai chiều, owning side đã được cập nhật chưa?
-7. Có SQL `UPDATE` lúc flush/commit không?
-8. Transaction có rollback hoặc bị đánh dấu rollback-only không?
-9. Có lỗi optimistic locking/constraint/deadlock không?
-10. Khi kiểm tra database, có đang đọc qua cùng context với state cũ hay không?
+1. In which transaction/context was `Product` loaded?
+2. Is `em.contains(product)` true in the operating context?
+3. Does the method actually have an active transaction or only an annotation?
+4. If JTA unsynchronized, has the context joined?
+5. Is the changed field persistently mapped? Is `updatable=false` or `@Transient` set?
+6. For bidirectional relationships, was the owning side updated?
+7. Was SQL `UPDATE` emitted at flush/commit?
+8. Did the transaction roll back or get marked rollback-only?
+9. Were there optimistic locking/constraint/deadlock errors?
+10. When checking the database, are you reading through the same context holding stale state?
 
-Trả lời đủ mười câu giúp tránh cách sửa sai như “thêm `em.flush()` ở khắp nơi” hoặc “bật EAGER cho mọi quan hệ” trong khi nguyên nhân thật là transaction không active hoặc entity đã detached.
+Answering all ten prevents misguided fixes such as "sprinkling `em.flush()` everywhere" or "switching every relationship to EAGER" when the real cause is an inactive transaction or a detached entity.
 
-## 30. Bài tập thực hành 1: context có nhưng transaction không active
+## 30. Practice Exercise 1: Context Exists Yet Transaction Is Inactive
 
-Sử dụng một persistence unit `RESOURCE_LOCAL` và entity `Product`:
+Use a `RESOURCE_LOCAL` persistence unit and `Product` entity:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1463,17 +1463,17 @@ try {
 }
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `tx=false` không làm `managed=false` ngay khi EntityManager vẫn mở?
-2. Sau commit, vì sao cùng `EntityManager` có thể còn quản lý `product`?
-3. Điều gì thay đổi sau `em.close()`?
+1. Why does `tx=false` not immediately make `managed=false` while EntityManager stays open?
+2. After commit, why can the same `EntityManager` still manage `product`?
+3. What changes after `em.close()`?
 
-**Điểm rút ra:** transaction và application-managed persistence context có vòng đời khác nhau.
+**Takeaway:** transactions and application-managed persistence contexts have distinct lifecycles.
 
-## 31. Bài tập thực hành 2: hai method JTA transaction-scoped
+## 31. Practice Exercise 2: Two JTA Transaction-Scoped Methods
 
-Tạo một stateless service với `@PersistenceContext` mặc định, hai method:
+Create a stateless service with default `@PersistenceContext` and two methods:
 
 ```java
 @Stateless
@@ -1492,18 +1492,18 @@ public class ProductService {
 }
 ```
 
-Thực hiện hai lời gọi độc lập từ client. Kiểm tra:
+Execute two independent calls from a client. Check:
 
-- Hai lời gọi có cùng JTA transaction hay không?
-- Container có thể gắn context nào với từng lời gọi?
-- Entity trả từ `load` còn managed khi caller thay field ngoài transaction không?
-- Cách đúng để lưu tên mới là sửa object trả về hay gọi `rename` trong transaction?
+- Do the two calls share the same JTA transaction?
+- Which context might the container bind to each call?
+- Does the entity returned from `load` remain managed when the caller modifies fields outside the transaction?
+- Is the right way to save a new name editing the returned object or calling `rename` inside a transaction?
 
-**Điểm rút ra:** injected EntityManager có thể tồn tại lâu hơn transaction-scoped context mà nó điều phối.
+**Takeaway:** an injected EntityManager reference can outlive the transaction-scoped contexts it coordinates.
 
-## 32. Bài tập thực hành 3: unsynchronized context
+## 32. Practice Exercise 3: Unsynchronized Context
 
-Tạo stateful component với:
+Create a stateful component with:
 
 ```java
 @PersistenceContext(
@@ -1513,18 +1513,18 @@ Tạo stateful component với:
 private EntityManager em;
 ```
 
-Thử:
+Try:
 
-1. Tải entity trong một bước không có transaction.
-2. Sửa state trong cùng extended context.
-3. Bắt đầu một JTA transaction ở method khác nhưng **chưa gọi `joinTransaction()`**.
-4. Kiểm tra `em.isJoinedToTransaction()`.
-5. Gọi `em.joinTransaction()` trong transaction phù hợp.
-6. Flush và commit, đọc lại trong context khác.
+1. Load an entity in a step without a transaction.
+2. Modify state inside the same extended context.
+3. Start a JTA transaction in another method **without calling `joinTransaction()` yet**.
+4. Check `em.isJoinedToTransaction()`.
+5. Call `em.joinTransaction()` inside an active transaction.
+6. Flush and commit, then read back in another context.
 
-**Điểm rút ra:** context tồn tại, transaction tồn tại và context joined là ba trạng thái độc lập cần phân biệt.
+**Takeaway:** context exists, transaction exists, and context joined are three independent states to distinguish.
 
-## 33. Bài tập thực hành 4: rollback và state Java
+## 33. Practice Exercise 4: Rollback and Java State
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1538,7 +1538,7 @@ try {
 
     em.getTransaction().rollback();
 
-    // Đừng dùng object product vừa thất bại làm nguồn dữ liệu đã commit.
+    // Do not use the failed product object as committed data.
 } finally {
     em.close();
 }
@@ -1552,119 +1552,119 @@ try {
 }
 ```
 
-**Câu hỏi:** Vì sao `flush` có thể chạy SQL nhưng lần `find` ở context mới vẫn trả giá cũ? Sau rollback, vì sao không nên tiếp tục tin vào Java object `product` đã sửa?
+**Question:** Why can `flush` execute SQL yet `find` in a fresh context still return the old price? After rollback, why should you stop trusting the modified Java object `product`?
 
-**Điểm rút ra:** rollback điều khiển database transaction, không biến mọi Java field thành bản sao ngược tự động.
+**Takeaway:** rollback controls the database transaction; it does not turn every Java field into an automatic reverse snapshot.
 
-## 34. Bài tập thực hành 5: Spring OSIV và lazy association
+## 34. Practice Exercise 5: Spring OSIV and Lazy Associations
 
-Trong ứng dụng Spring Web:
+In a Spring Web application:
 
-1. Tạo entity `PurchaseOrder` có `@OneToMany(fetch=LAZY)`.
-2. Tải order trong service `@Transactional`, trả về entity.
-3. Trong controller/serializer, thử đọc lazy collection.
-4. So sánh hành vi khi bật/tắt OSIV trên cấu hình có hỗ trợ.
-5. Thay cách trả entity bằng một DTO được dựng trong transaction và quan sát số query.
+1. Create a `PurchaseOrder` entity with `@OneToMany(fetch=LAZY)`.
+2. Load the order in a `@Transactional` service and return the entity.
+3. In the controller/serializer, try reading the lazy collection.
+4. Compare behavior with OSIV enabled/disabled in a supported configuration.
+5. Replace returning the entity with a DTO built inside the transaction and observe query count.
 
-**Câu hỏi:** Khi lazy collection đọc được sau service commit, điều đó có chứng minh transaction vẫn active không? Tại sao làm DTO thường kiểm soát tốt hơn SQL và vòng đời persistence?
+**Question:** When a lazy collection can be read after service commit, does that prove the transaction is still active? Why do DTOs usually give better control over SQL and persistence lifecycles?
 
-**Điểm rút ra:** OSIV có thể kéo dài context ngoài transaction, nhưng không phải thiết kế transaction cho phần ghi.
+**Takeaway:** OSIV can extend a context outside a transaction, yet it is not a transaction design for writes.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**1. Một `EntityManager` đã được tạo có nghĩa `EntityTransaction` đang active không?**
+**1. Does an already created `EntityManager` mean `EntityTransaction` is active?**
 
-Không. Với resource-local EntityManager, có thể tạo `em` và đọc entity trong khi `em.getTransaction().isActive()` vẫn trả `false`.
+No. With a resource-local EntityManager, you can create `em` and read entities while `em.getTransaction().isActive()` still returns `false`.
 
-**2. Persistence context và EntityManager là cùng một khái niệm không?**
+**2. Are persistence context and EntityManager the same concept?**
 
-Không. EntityManager là API/đối tượng truy cập; persistence context là môi trường quản lý entity và state. Với container-managed EntityManager, cùng một reference có thể được liên kết với các context khác nhau theo transaction.
+No. EntityManager is the API/access object; persistence context is the environment managing entities and state. With a container-managed EntityManager, the same reference can bind to different contexts across transactions.
 
-**3. Managed entity có bắt buộc phải nằm trong transaction đang active không?**
+**3. Must a managed entity always reside inside an active transaction?**
 
-Không. Resource-local hoặc extended persistence context có thể tiếp tục quản lý entity khi không có transaction.
+No. Resource-local or extended persistence contexts can continue managing entities without an active transaction.
 
-**4. Có transaction active thì chắc chắn một entity Java đang managed không?**
+**4. If a transaction is active, is a Java entity definitely managed?**
 
-Không. Entity đó có thể transient hoặc detached; transaction không tự đưa mọi object vào persistence context.
+No. That entity might be transient or detached; a transaction does not automatically put every object into a persistence context.
 
-**5. Transaction-scoped context có thường tồn tại sau JTA commit không?**
+**5. Does a transaction-scoped context usually survive JTA commit?**
 
-Context gắn với transaction thường kết thúc khi transaction kết thúc. Nhưng injected container-managed EntityManager reference vẫn có thể được dùng cho transaction mới.
+The context bound to the transaction normally ends when the transaction ends. However, the injected container-managed EntityManager reference can still be used for new transactions.
 
-**6. Resource-local `EntityManager` có thể giữ managed entity qua nhiều commit không?**
+**6. Can a resource-local `EntityManager` keep managed entities across multiple commits?**
 
-Có, khi application-managed EntityManager vẫn mở và transaction kết thúc thành công. Điều này không có nghĩa nên dùng cùng EntityManager cho nhiều request đa luồng.
+Yes, as long as the application-managed EntityManager stays open and transactions finish successfully. That does not mean you should use the same EntityManager across multi-threaded requests.
 
-**7. Extended context giải quyết yêu cầu gì?**
+**7. What requirement does an extended context solve?**
 
-Cho phép duy trì managed state qua nhiều bước tương tác và nhiều transaction của cùng conversation, với vòng đời context dài hơn transaction.
+It allows retaining managed state across multiple interaction steps and multiple transactions within the same conversation, with a context lifetime longer than a single transaction.
 
-**8. `SynchronizationType.UNSYNCHRONIZED` có tự join JTA transaction không?**
+**8. Does `SynchronizationType.UNSYNCHRONIZED` auto-join JTA transactions?**
 
-Không. Context unsynchronized cần `joinTransaction()` để tham gia JTA transaction phù hợp trước khi đồng bộ.
+No. An unsynchronized context requires `joinTransaction()` to participate in a suitable JTA transaction before synchronizing.
 
-**9. `em.contains(entity)` có kiểm tra transaction active không?**
+**9. Does `em.contains(entity)` check whether a transaction is active?**
 
-Không. Nó kiểm tra entity instance có managed trong context của EntityManager đang xét hay không.
+No. It checks whether the entity instance is managed inside the inspected EntityManager's context.
 
-**10. `em.isOpen()` có chứng minh một database transaction đang active không?**
+**10. Does `em.isOpen()` prove a database transaction is active?**
 
-Không. Nó cũng không chứng minh connection đang được giữ hoặc một entity cụ thể đang managed.
+No. Nor does it prove a connection is being held or a specific entity is managed.
 
-**11. Đối với JTA EntityManager, có nên dùng `em.getTransaction().isActive()` không?**
+**11. For a JTA EntityManager, should you use `em.getTransaction().isActive()`?**
 
-Không. `getTransaction()` dành cho resource-local EntityManager; với JTA cần sử dụng transaction manager hoặc API JTA thích hợp để xác định trạng thái.
+No. `getTransaction()` is for resource-local EntityManagers; with JTA, use the transaction manager or appropriate JTA APIs to determine status.
 
-**12. `em.flush()` có tự mở và commit transaction không?**
+**12. Does `em.flush()` automatically open and commit a transaction?**
 
-Không. Nó đồng bộ state pending trong transaction phù hợp; có thể ném exception nếu không có transaction hoặc context chưa joined.
+No. It synchronizes pending state within a suitable transaction; it can throw an exception if there is no transaction or the context has not joined.
 
-**13. Sau flush, transaction khác chắc chắn nhìn thấy thay đổi không?**
+**13. After flush, do other transactions definitely see the changes?**
 
-Không. Khả năng nhìn thấy tùy database isolation và commit; flush chưa xác nhận transaction.
+No. Visibility depends on database isolation and commit; flush has not confirmed the transaction.
 
-**14. Sau rollback, giá trị trong Java object có chắc quay về cũ không?**
+**14. After rollback, do values in Java objects definitely revert to old values?**
 
-Không. Không nên tiếp tục dùng object graph đã thất bại như state đã commit; tải lại trong context sạch.
+No. Do not continue using a failed object graph as committed state; reload in a clean context.
 
-**15. Vì sao `find` trong một extended context có thể không đọc dữ liệu mới nhất?**
+**15. Why might `find` in an extended context not read the latest data?**
 
-Vì identity map có thể trả managed instance đã nạp trước đó. `refresh`/context mới và cơ chế concurrency cần được dùng có chủ đích.
+Because the identity map can return a previously loaded managed instance. `refresh`/fresh contexts and concurrency controls must be used intentionally.
 
-**16. Tại sao bulk JPQL update có thể khiến managed entity bị stale?**
+**16. Why can bulk JPQL updates make managed entities stale?**
 
-Vì bulk operation cập nhật database trực tiếp mà không tự đồng bộ từng Java instance trong context.
+Because bulk operations update the database directly without automatically synchronizing individual Java instances in the context.
 
-**17. Spring OSIV có giữ transaction suốt HTTP request không?**
+**17. Does Spring OSIV keep a transaction open throughout an HTTP request?**
 
-Không nhất thiết. OSIV có thể giữ EntityManager/context mở trong phần render sau khi service transaction đã kết thúc.
+Not necessarily. OSIV can keep the EntityManager/context open during rendering after the service transaction has ended.
 
-**18. `@Transactional(readOnly = true)` có bảo đảm không lệnh ghi nào có thể thực thi không?**
+**18. Does `@Transactional(readOnly = true)` guarantee no write statement can execute?**
 
-Không phải rào chắn portable tuyệt đối; đây là hint/configuration của Spring, tác động phụ thuộc transaction manager/provider/database.
+Not as an absolute portable barrier; it is a Spring hint/configuration whose effects depend on the transaction manager/provider/database.
 
-**19. Nếu cần biết context đã join JTA transaction chưa, dùng API gì?**
+**19. If you need to know whether a context has joined a JTA transaction, which API do you use?**
 
-`em.isJoinedToTransaction()`. Nếu dùng unsynchronized context và có transaction phù hợp, có thể cần `em.joinTransaction()`.
+`em.isJoinedToTransaction()`. If using an unsynchronized context with a suitable transaction, you may need `em.joinTransaction()`.
 
-**20. Thế nào là một transaction boundary an toàn cho REST update?**
+**20. What is a safe transaction boundary for a REST update?**
 
-Controller nhận dữ liệu, service mở transaction, tải entity managed bằng ID, kiểm tra quyền và invariant, sửa state, để provider flush/commit, rồi trả DTO; không kéo EntityManager application-managed xuyên nhiều request.
+The controller receives data, the service opens a transaction, loads the managed entity by ID, verifies permissions and invariants, modifies state, lets the provider flush/commit, and returns a DTO; never stretch an application-managed EntityManager across multiple requests.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Persistence context và transaction phục vụ hai mục đích khác nhau.** Persistence context quản lý entity identity và trạng thái Java để JPA có thể dirty-check và đồng bộ; transaction xác định phạm vi ghi, commit, rollback và isolation của database. Cả hai thường phối hợp trong một service method, nhưng **không có quan hệ một-một bắt buộc về vòng đời**.
+**Persistence context and transaction serve two different purposes.** The persistence context manages entity identity and Java state so JPA can dirty-check and synchronize; the transaction defines the database's write, commit, rollback, and isolation scope. The two usually cooperate inside a service method, yet **have no mandatory one-to-one lifecycle relationship**.
 
-Những nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **`EntityManager` còn sử dụng được không có nghĩa transaction active.** Với container-managed EntityManager, reference được inject cũng không nhất thiết là cùng một context qua nhiều transaction.
-2. **Managed entity có thể tồn tại khi không có transaction**, nhất là với application-managed resource-local hoặc extended persistence context.
-3. **Một transaction có thể đã active trước khi persistence context được tạo**, và JTA unsynchronized context có thể tồn tại nhưng chưa join transaction.
-4. **`em.contains()` hỏi entity có managed; `EntityTransaction.isActive()` hỏi resource-local transaction; `isJoinedToTransaction()` hỏi trạng thái tham gia JTA.** Không dùng chúng thay cho nhau.
-5. **Transaction-scoped context thường kết thúc khi transaction kết thúc**, nhưng resource-local và extended context có thể kéo dài qua nhiều transaction.
-6. **`flush()` không phải `commit()`.** SQL đã flush vẫn có thể rollback, và context đang mở không bảo đảm mọi state đã được đồng bộ.
-7. **Rollback, bulk JPQL và context dài hạn đều có thể để lại Java state không khớp database.** Tải lại hoặc quản lý refresh/clear/identity và version có chủ đích.
-8. **Hãy đặt transaction boundary rõ ràng quanh thao tác ghi**, giới hạn vòng đời EntityManager và tránh chia sẻ một application-managed context cho nhiều request hoặc thread.
+1. **An `EntityManager` still being usable does not mean a transaction is active.** With a container-managed EntityManager, an injected reference does not necessarily represent the same context across multiple transactions either.
+2. **Managed entities can exist without a transaction**, especially with application-managed resource-local or extended persistence contexts.
+3. **A transaction can already be active before a persistence context is created**, and a JTA unsynchronized context can exist without having joined a transaction.
+4. **`em.contains()` checks if an entity is managed; `EntityTransaction.isActive()` checks a resource-local transaction; `isJoinedToTransaction()` checks JTA participation.** Do not substitute one for another.
+5. **Transaction-scoped contexts usually end when the transaction ends**, whereas resource-local and extended contexts can span multiple transactions.
+6. **`flush()` is not `commit()`.** Flushed SQL can still roll back, and an open context does not guarantee all state was synchronized.
+7. **Rollbacks, bulk JPQL, and long-lived contexts can all leave Java state out of sync with the database.** Reload or manage refresh/clear/identity and versions deliberately.
+8. **Place clear transaction boundaries around write operations**, limit EntityManager lifetimes, and avoid sharing an application-managed context across multiple requests or threads.
 
-Khi tách được ba câu hỏi — *context có tồn tại không*, *transaction có đang hoạt động không*, và *context có tham gia transaction đó không* — người học sẽ hiểu chính xác hơn hành vi của JPA trong Java SE, Jakarta EE và Spring, đồng thời xử lý được nhiều lỗi thường gặp về dirty checking, lazy loading, flush, stale state và dữ liệu không được commit.
+By separating the three questions — *does a context exist*, *is a transaction active*, and *is the context participating in that transaction* — learners gain a much sharper understanding of JPA behavior in Java SE, Jakarta EE, and Spring, and can resolve many common bugs involving dirty checking, lazy loading, flushing, stale state, and uncommitted data.

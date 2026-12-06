@@ -1,20 +1,20 @@
-# Thiết kế module theo một năng lực hạ tầng có ranh giới rõ
+# Designing Modules Around an Infrastructure Capability with Clear Boundaries
 
-**Chương: Xây dựng module**
+**Chapter: Module Development**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi cấu hình phát triển, việc gom các resource liên quan vào module giúp tổ chức mã theo năng lực hạ tầng, tái sử dụng cách triển khai và kiểm soát giao diện giữa các phần của hệ thống.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and dependency graph. As configurations grow, grouping related resources into modules helps organize code by infrastructure capability, reuse implementations, and control interfaces between parts of a system.
 
-Một module tốt thể hiện rõ trách nhiệm mà nó đảm nhận, dữ liệu cần nhận và kết quả cung cấp cho phần còn lại của cấu hình. Ranh giới module nên xuất phát từ một năng lực hạ tầng có ý nghĩa, chẳng hạn mạng ứng dụng, cụm compute, cơ sở dữ liệu hoặc nền tảng quan sát. Nếu ranh giới quá rộng, module trở thành một khối khó thay đổi; nếu quá nhỏ, người dùng phải kết nối quá nhiều module và tự quản lý những chi tiết không cần thiết.
+A well-designed module clearly states the responsibility it owns, the data it needs to receive, and the results it provides to the rest of the configuration. Module boundaries should come from a meaningful infrastructure capability—such as an application network, a compute cluster, a database, or an observability platform. If boundaries are too broad, the module becomes a monolith that is hard to change; if too small, users must wire too many modules together and manage unnecessary details themselves.
 
-Bài học này trình bày cách xác định ranh giới module, thiết kế input/output, quản lý provider, kết hợp module trong root configuration, tổ chức mã nguồn, kiểm thử và duy trì tương thích khi module được tái sử dụng.
+This lesson covers how to define module boundaries, design inputs/outputs, manage providers, compose modules in a root configuration, organize source files, test modules, and maintain compatibility as a module is reused.
 
-## 1. Module Terraform là gì?
+## 1. What Is a Terraform Module?
 
-Module là một tập hợp các file cấu hình Terraform được quản lý cùng nhau. Một module có thể khai báo resource, data source, variable, output, local value, provider requirement và các module con khác.
+A module is a collection of Terraform configuration files managed together. A module can declare resources, data sources, variables, outputs, local values, provider requirements, and other child modules.
 
-Thư mục chứa cấu hình nơi người vận hành chạy Terraform được gọi là **root module**. Module được gọi từ một module khác được gọi là **child module**. Mọi cấu hình Terraform đều thuộc một module, kể cả cấu hình chỉ có một file HCL.
+The directory containing the configuration where an operator runs Terraform is called the **root module**. A module called from another module is called a **child module**. Every Terraform configuration belongs to a module, even a configuration with only a single HCL file.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 terraform/
@@ -30,62 +30,62 @@ terraform/
         └── versions.tf
 ~~~
 
-Root module gọi child module bằng một block module và truyền các giá trị đầu vào. Child module thực hiện phần việc nằm trong phạm vi của nó rồi công bố các kết quả cần thiết qua output.
+The root module calls a child module using a `module` block and passes input values. The child module performs the work within its scope and exposes the required results through outputs.
 
-## 2. Xác định ranh giới module theo năng lực
+## 2. Defining Module Boundaries by Capability
 
-Nên bắt đầu thiết kế bằng câu hỏi: module này chịu trách nhiệm cung cấp năng lực hạ tầng nào và người dùng cần tương tác với nó qua những thông tin nào?
+Start designing by asking: what infrastructure capability is this module responsible for providing, and what information do users need to interact with it?
 
-Ví dụ, module mạng ứng dụng có thể chịu trách nhiệm:
+For example, an application network module might be responsible for:
 
-- Tạo một VPC với CIDR được chỉ định.
-- Tạo các subnet thuộc VPC đó.
-- Áp dụng tag và quy ước đặt tên thống nhất.
-- Cung cấp VPC ID, CIDR và bản đồ subnet ID cho module khác.
+- Creating a VPC with a specified CIDR block.
+- Creating subnets belonging to that VPC.
+- Applying consistent tags and naming conventions.
+- Providing the VPC ID, CIDR, and subnet ID map to other modules.
 
-Module mạng không nhất thiết phải quản lý mọi thành phần có liên quan đến mạng. Nếu route, firewall, VPN hoặc DNS có vòng đời, quyền sở hữu hay nhịp thay đổi độc lập, chúng có thể là module riêng hoặc là trách nhiệm của một lớp cấu hình khác.
+A network module does not have to manage every network-related component. If routes, firewalls, VPNs, or DNS have independent lifecycles, ownership, or change cadences, they can be separate modules or the responsibility of another configuration layer.
 
-Một ranh giới module hợp lý thường có các đặc điểm:
+A well-chosen module boundary typically has these characteristics:
 
-1. **Trách nhiệm thống nhất:** các resource bên trong cùng phục vụ một năng lực.
-2. **Giao diện rõ ràng:** người gọi biết cần truyền gì và nhận được gì.
-3. **Vòng đời có liên quan:** các thành phần thường được tạo, thay đổi và vận hành cùng nhau.
-4. **Quyền sở hữu rõ:** xác định được team hoặc cấu hình chịu trách nhiệm.
-5. **Có thể kiểm thử:** có thể xác minh kết quả của module mà không cần hiểu mọi chi tiết nội bộ.
-6. **Không che giấu quyết định quan trọng:** người gọi vẫn kiểm soát được các lựa chọn ảnh hưởng chi phí, bảo mật và khả năng sẵn sàng.
+1. **Cohesive responsibility:** internal resources serve a single capability together.
+2. **Clear interface:** callers know what to pass in and what they receive back.
+3. **Related lifecycle:** components are typically created, modified, and operated together.
+4. **Clear ownership:** the responsible team or configuration can be identified.
+5. **Testability:** module results can be verified without understanding every internal detail.
+6. **No hidden critical decisions:** callers retain control over choices affecting cost, security, and availability.
 
-Không nên chia module chỉ theo loại resource, ví dụ một module chỉ chứa một resource VPC và một module khác chỉ chứa một resource subnet, nếu người dùng luôn phải gọi chúng cùng nhau và không có nhu cầu tái sử dụng độc lập.
+Do not split modules purely by resource type—such as one module containing only a VPC resource and another containing only a subnet resource—if users must always call them together and have no need for independent reuse.
 
-## 3. Nhận diện module quá rộng hoặc quá nhỏ
+## 3. Identifying Modules That Are Too Broad or Too Small
 
-Một module quá rộng có thể chứa mạng, database, compute, IAM, DNS và monitoring dù các thành phần có vòng đời khác nhau. Khi người dùng chỉ muốn thay đổi database, họ phải review một giao diện lớn và có thể kéo theo thay đổi ở các phần không liên quan.
+An overly broad module might bundle networking, databases, compute, IAM, DNS, and monitoring even when those components have different lifecycles. When users only want to modify a database, they must review a large interface and risk dragging along changes to unrelated parts.
 
-Một module quá nhỏ lại có thể chỉ bọc một resource mà không thêm quy ước, tính nhất quán hay giao diện hữu ích. Người dùng phải truyền nhiều input giữa các module nhỏ và khó hiểu năng lực tổng thể.
+An overly small module might wrap a single resource without adding conventions, consistency, or a useful interface. Users end up passing many inputs between small modules and struggling to understand the overall capability.
 
-| Dấu hiệu | Rủi ro | Hướng điều chỉnh |
+| Sign | Risk | Adjustment |
 |---|---|---|
-| Module có nhiều trách nhiệm không liên quan | Thay đổi một năng lực ảnh hưởng phần khác | Tách theo trách nhiệm và vòng đời |
-| Input quá nhiều và liên tục tăng | Giao diện khó hiểu, nhiều chi tiết nội bộ bị lộ | Xem lại ranh giới hoặc nhóm input thành object |
-| Module chỉ bọc một resource đơn giản | Tăng lớp trừu tượng mà không có giá trị | Khai báo trực tiếp resource ở root nếu phù hợp |
-| Các module luôn được gọi theo một cụm cố định | Người dùng phải tự kết nối nhiều chi tiết | Cân nhắc một module cấp cao hơn có giao diện rõ |
-| Module phụ thuộc ngầm vào biến môi trường hoặc credential cục bộ | Khó tái sử dụng và khó kiểm thử | Đưa phụ thuộc thành input hoặc provider configuration rõ ràng |
+| Module has many unrelated responsibilities | Changing one capability affects other parts | Split by responsibility and lifecycle |
+| Too many inputs that keep growing | Confusing interface, internal details leaked | Re-evaluate boundaries or group inputs into objects |
+| Module only wraps a single simple resource | Adds abstraction layers without value | Declare the resource directly in root if appropriate |
+| Modules are always called in a fixed bundle | Users must wire many details manually | Consider a higher-level module with a clear interface |
+| Module implicitly depends on environment variables or local credentials | Hard to reuse and test | Turn dependencies into explicit inputs or provider configurations |
 
-Mục tiêu không phải giảm số dòng HCL bằng mọi giá. Mục tiêu là đặt các thay đổi cùng trách nhiệm vào một ranh giới dễ hiểu và để các năng lực độc lập có thể phát triển riêng.
+The goal is not to minimize lines of HCL at all costs. The goal is to group changes sharing a responsibility within an understandable boundary and allow independent capabilities to evolve separately.
 
-## 4. Thiết kế giao diện input và output
+## 4. Designing the Input and Output Interface
 
-Input variables là giao diện mà module yêu cầu từ module gọi. Output values là giao diện công bố kết quả cho module gọi hoặc người vận hành.
+Input variables are the interface a module requires from its caller. Output values are the interface exposing results to the caller or operator.
 
-Một giao diện tốt nên:
+A good interface should:
 
-- Chỉ nhận những thông tin cần thiết để thực hiện trách nhiệm của module.
-- Dùng kiểu dữ liệu cụ thể như string, number, bool, list, map và object.
-- Có description giải thích ý nghĩa và đơn vị hoặc định dạng khi cần.
-- Dùng default cho lựa chọn thực sự có giá trị mặc định an toàn.
-- Kiểm tra dữ liệu bằng validation khi có thể.
-- Chỉ công bố output có giá trị sử dụng ở bên ngoài module.
+- Accept only the information needed to fulfill the module's responsibility.
+- Use specific data types such as string, number, bool, list, map, and object.
+- Include descriptions explaining meaning and units or formats when needed.
+- Use defaults for options that truly have safe default values.
+- Validate data with validation blocks whenever possible.
+- Expose only outputs that have external utility outside the module.
 
-Ví dụ input cho module mạng:
+Example inputs for a network module:
 
 ~~~hcl
 variable "name" {
@@ -113,9 +113,9 @@ variable "tags" {
 }
 ~~~
 
-Input subnets là map of objects. Mỗi khóa định danh một subnet, còn object mô tả CIDR và availability zone. Cách biểu diễn này giúp người gọi thêm hoặc bỏ một subnet mà không phải tạo thêm input variable riêng cho từng subnet.
+The `subnets` input is a map of objects. Each key identifies a subnet, and the object describes its CIDR and availability zone. This representation lets callers add or remove a subnet without creating separate input variables for each subnet.
 
-Output nên công bố kết quả có ý nghĩa:
+Outputs should expose meaningful results:
 
 ~~~hcl
 output "vpc_id" {
@@ -137,13 +137,13 @@ output "subnet_ids" {
 }
 ~~~
 
-Không cần xuất mọi thuộc tính của mọi resource. Output là hợp đồng sử dụng của module; công bố quá nhiều chi tiết nội bộ làm tăng chi phí duy trì tương thích khi cấu trúc bên trong thay đổi.
+You do not need to export every attribute of every resource. Outputs are the module's usage contract; exposing too many internal details increases the cost of maintaining compatibility when internal structure changes.
 
-## 5. Ví dụ: xây dựng module network
+## 5. Example: Building a Network Module
 
-Ví dụ này xây dựng một năng lực mạng nhỏ gồm một VPC và nhiều subnet. Module dùng map để tạo subnet theo khóa ổn định, nhận provider từ root module và xuất ID để các thành phần khác sử dụng.
+This example builds a small network capability consisting of one VPC and multiple subnets. The module uses a map to create subnets by stable keys, inherits the provider from the root module, and exports IDs for other components to use.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 terraform/
@@ -158,9 +158,9 @@ terraform/
         └── versions.tf
 ~~~
 
-### 5.2. Provider requirement của child module
+### 5.2. Child Module Provider Requirements
 
-File modules/network/versions.tf:
+File `modules/network/versions.tf`:
 
 ~~~hcl
 terraform {
@@ -175,11 +175,11 @@ terraform {
 }
 ~~~
 
-Child module khai báo provider source và phiên bản tối thiểu mà nó cần. Module không tạo provider configuration riêng; cấu hình kết nối AWS sẽ được root module cung cấp.
+The child module declares the provider source and minimum version it requires. The module does not create its own provider configuration; AWS connection settings are supplied by the root module.
 
-### 5.3. Input variables
+### 5.3. Input Variables
 
-File modules/network/variables.tf:
+File `modules/network/variables.tf`:
 
 ~~~hcl
 variable "name" {
@@ -230,11 +230,11 @@ variable "tags" {
 }
 ~~~
 
-Validation giúp phát hiện input rỗng hoặc CIDR sai trước khi Terraform thực hiện thay đổi. Các kiểm tra này chưa chứng minh CIDR của subnet nằm trong VPC hoặc không chồng lấn; những điều kiện liên quan nhiều giá trị cần được kiểm tra thêm theo yêu cầu mạng.
+Validation catches empty inputs or malformed CIDRs before Terraform applies changes. These checks do not yet prove that subnet CIDRs fall within the VPC CIDR or do not overlap; cross-value conditions require additional checks according to network requirements.
 
-### 5.4. Resource implementation
+### 5.4. Resource Implementation
 
-File modules/network/main.tf:
+File `modules/network/main.tf`:
 
 ~~~hcl
 resource "aws_vpc" "this" {
@@ -258,11 +258,11 @@ resource "aws_subnet" "this" {
 }
 ~~~
 
-Resource VPC được tạo một lần. Các subnet được tạo theo từng khóa của map. Tham chiếu VPC ID tạo dependency ngầm để Terraform tạo VPC trước subnet.
+The VPC resource is created once. Subnets are created for each key in the map. Referencing the VPC ID creates an implicit dependency so Terraform creates the VPC before the subnets.
 
 ### 5.5. Outputs
 
-File modules/network/outputs.tf:
+File `modules/network/outputs.tf`:
 
 ~~~hcl
 output "vpc_id" {
@@ -284,13 +284,13 @@ output "subnet_ids" {
 }
 ~~~
 
-Output subnet_ids giữ nguyên khóa logic từ input. Root module có thể tham chiếu subnet theo tên mà không cần biết chi tiết resource bên trong module.
+The `subnet_ids` output preserves the logical keys from the input. The root module can reference subnets by name without knowing internal resource details inside the module.
 
-## 6. Gọi module từ root module
+## 6. Calling the Module from the Root Module
 
-Root module chịu trách nhiệm chọn môi trường, cấu hình provider, backend và cách kết hợp các năng lực. Ví dụ:
+The root module is responsible for selecting the environment, configuring providers and backends, and composing capabilities. Example:
 
-File versions.tf:
+File `versions.tf`:
 
 ~~~hcl
 terraform {
@@ -305,7 +305,7 @@ terraform {
 }
 ~~~
 
-File variables.tf:
+File `variables.tf`:
 
 ~~~hcl
 variable "aws_region" {
@@ -315,7 +315,7 @@ variable "aws_region" {
 }
 ~~~
 
-File main.tf:
+File `main.tf`:
 
 ~~~hcl
 provider "aws" {
@@ -355,30 +355,30 @@ output "application_subnet_ids" {
 }
 ~~~
 
-Root module gọi module network qua source là đường dẫn cục bộ. Các input xác định cấu hình của năng lực mạng; output được công bố ở root để người vận hành hoặc module khác sử dụng.
+The root module calls the `network` module using a local path source. Inputs specify the configuration of the network capability; outputs are exposed at the root for operators or other modules to consume.
 
-Provider configuration được đặt ở root module. Điều này giúp cùng một module network có thể tái sử dụng với region, account hoặc cấu hình xác thực khác mà không cần sửa mã nguồn module.
+The provider configuration lives in the root module. This enables the same `network` module to be reused across different regions, accounts, or authentication setups without modifying module source code.
 
-## 7. Giữ provider ownership rõ ràng
+## 7. Keeping Provider Ownership Clear
 
-Một module tái sử dụng nên khai báo provider requirement trong khối required_providers, nhưng thường không nên tự cấu hình credential hoặc endpoint của provider bên trong child module.
+A reusable module should declare provider requirements in a `required_providers` block, but should generally not configure provider credentials or endpoints inside the child module itself.
 
-Root module thường quản lý:
+The root module typically manages:
 
-- Region, project, subscription hoặc account.
-- Credential và cơ chế xác thực.
-- Endpoint hoặc các thiết lập kết nối theo môi trường.
-- Provider alias khi cần nhiều cấu hình của cùng provider.
+- Region, project, subscription, or account.
+- Credentials and authentication mechanisms.
+- Endpoints or environment-specific connection settings.
+- Provider aliases when multiple configurations of the same provider are needed.
 
-Child module nhận provider configuration theo cơ chế kế thừa mặc định hoặc qua đối số providers của module. Nếu child module cần nhiều cấu hình của cùng provider, nó khai báo alias cần thiết trong configuration_aliases.
+Child modules receive provider configurations via default inheritance or via the module's `providers` argument. If a child module requires multiple configurations of the same provider, it declares the needed aliases in `configuration_aliases`.
 
-Việc giữ provider configuration ở root giúp module không phụ thuộc vào một tài khoản hay vùng cụ thể và cho phép người gọi kiểm soát rõ nơi tài nguyên sẽ được tạo.
+Keeping provider configuration at the root prevents the module from being tied to a specific account or region and lets callers explicitly control where resources are created.
 
-## 8. Thiết kế dependency giữa các module
+## 8. Designing Dependencies Between Modules
 
-Module nên trao đổi dữ liệu qua input và output. Khi một module cần ID do module khác tạo, root module truyền output đó vào input của module nhận.
+Modules should exchange data through inputs and outputs. When one module needs an ID created by another module, the root module passes that output into the consuming module's input.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 module "network" {
@@ -398,53 +398,53 @@ module "application_security" {
 }
 ~~~
 
-Tham chiếu output tạo dependency ngầm giữa các module. Terraform biết module application_security cần dữ liệu từ module network và sẽ sắp xếp các thao tác liên quan theo đồ thị.
+Output references create implicit dependencies between modules. Terraform knows `application_security` requires data from `network` and orders related operations in the graph accordingly.
 
-Hãy tránh tạo dependency vòng giữa module. Nếu network module cần input từ application module trong khi application module lại cần output từ network module, cần xem lại ranh giới hoặc tách một phần dữ liệu thành input được xác định trước.
+Avoid creating circular dependencies between modules. If a network module needs input from an application module while the application module needs output from the network module, revisit the boundaries or extract part of the data into a predetermined input.
 
-Không dùng depends_on ở cấp module như một cách thay thế cho việc thiết kế giao diện dữ liệu. Chỉ thêm dependency tường minh khi có quan hệ hành vi thực sự mà tham chiếu input/output không thể thể hiện.
+Do not use module-level `depends_on` as a substitute for proper data interface design. Add explicit dependencies only when there is a true behavioral dependency that input/output references cannot express.
 
-## 9. Quyết định dữ liệu nào nên là input
+## 9. Deciding Which Data Should Be Inputs
 
-Một module nên nhận dữ liệu mà người gọi cần quyết định, thay vì tự giả định môi trường hoặc tự tra cứu các thông tin không có trong hợp đồng.
+A module should accept data that callers need to decide, rather than assuming environment details or looking up information outside the contract.
 
-Thường nên là input:
+Usually appropriate as inputs:
 
-- Tên logic và CIDR.
-- Kích thước instance hoặc loại dịch vụ.
-- Danh sách subnet hoặc vùng triển khai.
-- Tag chung và nhãn môi trường.
-- Bật/tắt một tính năng có ảnh hưởng đến kiến trúc.
-- ID của tài nguyên dùng chung do module khác sở hữu.
+- Logical names and CIDR blocks.
+- Instance sizes or service tiers.
+- Subnet lists or deployment zones.
+- Common tags and environment labels.
+- Feature toggles that affect architecture.
+- IDs of shared resources owned by other modules.
 
-Không nên buộc người gọi truyền những giá trị có thể suy ra an toàn từ bên trong module nếu chúng không phải quyết định của môi trường. Ngược lại, không nên hard-code giá trị ảnh hưởng đến bảo mật, chi phí hoặc vùng triển khai nếu người gọi cần kiểm soát.
+Do not force callers to pass values that can be safely derived inside the module unless they represent an environment decision. Conversely, do not hardcode values affecting security, cost, or deployment region when callers need control over them.
 
-Khi có nhiều input liên quan, dùng object có kiểu cụ thể có thể làm giao diện rõ ràng hơn. Tuy nhiên, object quá lớn với nhiều thuộc tính tùy chọn có thể trở thành một cấu hình tổng hợp khó hiểu. Hãy nhóm theo khái niệm có ý nghĩa và mô tả rõ trường nào bắt buộc.
+When there are many related inputs, using a strongly typed object can make the interface clearer. However, an overly large object with many optional attributes can turn into a confusing catch-all configuration. Group by meaningful concepts and document which fields are required.
 
-## 10. Chọn output có giá trị sử dụng
+## 10. Choosing Useful Outputs
 
-Output nên cung cấp những thông tin mà người gọi cần để kết nối năng lực này với năng lực khác. Ví dụ:
+Outputs should provide the information callers need to connect this capability with others. Examples:
 
-- VPC ID để tạo security group hoặc subnet bổ sung.
-- Map subnet ID theo khóa logic.
-- DNS name của load balancer.
-- Endpoint hoặc identifier của database.
-- Role ARN hoặc resource ID cần tích hợp.
+- VPC ID for creating additional security groups or subnets.
+- Map of subnet IDs keyed by logical name.
+- Load balancer DNS name.
+- Database endpoint or identifier.
+- Role ARN or resource ID needed for integration.
 
-Không nên xuất toàn bộ thuộc tính resource chỉ vì provider có sẵn. Output quá rộng tạo giao diện phụ thuộc vào chi tiết triển khai và khiến việc thay đổi nội bộ khó khăn.
+Do not export every resource attribute just because the provider makes it available. Overly broad outputs create interfaces coupled to implementation details and make internal refactoring difficult.
 
-Nếu output có dữ liệu nhạy cảm, khai báo thuộc tính **sensitive = true** phù hợp. Endpoint của database không nhất thiết là bí mật, nhưng có thể là thông tin nội bộ cần hạn chế hiển thị. Nếu output thực sự chứa secret hoặc thông tin nhạy cảm, cần đánh dấu sensitive và vẫn bảo vệ state, plan artifact và quyền truy cập backend. Sensitive chủ yếu che dữ liệu trong các đầu ra hiển thị được hỗ trợ; nó không tự mã hóa hay loại dữ liệu khỏi state.
+If an output contains sensitive data, declare **sensitive = true** appropriately. A database endpoint is not necessarily a secret, though it may be internal information whose display should be restricted. If an output actually contains secrets or sensitive information, mark it sensitive and still protect state, plan artifacts, and backend access. Marking `sensitive` mainly masks values in supported display outputs; it does not encrypt or remove the data from state.
 
-## 11. Chọn nguồn module và quản lý phiên bản
+## 11. Selecting Module Sources and Managing Versions
 
-Module có thể được gọi từ nhiều nguồn:
+Modules can be called from several sources:
 
-- Đường dẫn cục bộ trong repository.
+- Local paths within a repository.
 - Terraform Registry.
-- Git repository.
-- Các nguồn module được Terraform hỗ trợ khác.
+- Git repositories.
+- Other module sources supported by Terraform.
 
-Ví dụ đường dẫn cục bộ:
+Local path example:
 
 ~~~hcl
 module "network" {
@@ -452,7 +452,7 @@ module "network" {
 }
 ~~~
 
-Ví dụ module từ Registry:
+Registry module example:
 
 ~~~hcl
 module "network" {
@@ -461,7 +461,7 @@ module "network" {
 }
 ~~~
 
-Ví dụ Git source có ref:
+Git source example with ref:
 
 ~~~hcl
 module "network" {
@@ -469,61 +469,61 @@ module "network" {
 }
 ~~~
 
-Với module Registry, có thể dùng thuộc tính version để giới hạn phiên bản. Với Git source, nên pin tag hoặc commit ref đã được kiểm thử thay vì theo một nhánh thay đổi liên tục.
+For Registry modules, use the `version` attribute to constrain versions. For Git sources, pin a tested tag or commit ref rather than tracking a continuously changing branch.
 
-Quy trình quản lý phiên bản nên:
+A version management process should:
 
-1. Ghi rõ thay đổi giao diện input/output.
-2. Xác định thay đổi có tương thích ngược hay không.
-3. Dùng versioning nhất quán, chẳng hạn Semantic Versioning nếu tổ chức áp dụng.
-4. Kiểm thử module với các cấu hình đại diện.
-5. Ghi chú thay đổi và yêu cầu nâng cấp.
-6. Cập nhật module consumer có kiểm soát.
+1. Clearly document input/output interface changes.
+2. Determine whether changes are backward-compatible.
+3. Use consistent versioning, such as Semantic Versioning if adopted by the organization.
+4. Test the module against representative configurations.
+5. Publish release notes and upgrade requirements.
+6. Update module consumers in a controlled manner.
 
-Thay đổi xóa input, đổi kiểu dữ liệu hoặc đổi ý nghĩa output có thể là breaking change. Không phát hành như một bản cập nhật tương thích nếu consumer hiện tại cần sửa cấu hình.
+Removing an input, changing a data type, or altering the meaning of an output can be a breaking change. Never release a breaking change as a compatible update if existing consumers must modify their configurations.
 
-## 12. Tổ chức mã nguồn trong module
+## 12. Organizing Source Code Inside a Module
 
-Terraform tự nạp các file .tf trong cùng thư mục module; việc chia file chủ yếu phục vụ khả năng đọc và bảo trì.
+Terraform automatically loads all `.tf` files in the same module directory; splitting files is mainly for readability and maintainability.
 
-Một cách tổ chức phổ biến:
+A common layout:
 
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| versions.tf | required_version và required_providers |
-| main.tf | Resource và module chính |
-| variables.tf | Input variables |
-| outputs.tf | Output values |
-| locals.tf | Giá trị tính toán dùng chung |
-| data.tf | Data sources |
-| README.md | Mục đích, input/output và ví dụ sử dụng |
+| `versions.tf` | `required_version` and `required_providers` |
+| `main.tf` | Primary resources and modules |
+| `variables.tf` | Input variables |
+| `outputs.tf` | Output values |
+| `locals.tf` | Shared computed values |
+| `data.tf` | Data sources |
+| `README.md` | Purpose, inputs/outputs, and usage examples |
 
-Không bắt buộc phải có đủ tất cả file. Với module nhỏ, một hoặc hai file có thể dễ đọc hơn. Hãy tổ chức theo nhóm trách nhiệm và tránh tạo nhiều file chỉ để chia từng resource nhỏ.
+You do not need every file in every module. For small modules, one or two files may be easier to read. Organize by groups of responsibility and avoid creating excessive files just to separate small individual resources.
 
-Module nên có README giải thích:
+A module's README should explain:
 
-- Năng lực module cung cấp.
-- Những điều module tạo và không tạo.
-- Yêu cầu Terraform và provider.
-- Input variables cùng default và validation.
-- Outputs và ý nghĩa.
-- Cách gọi module.
-- Lưu ý về bảo mật, chi phí và replacement.
+- The capability the module provides.
+- What the module creates and what it does not create.
+- Terraform and provider requirements.
+- Input variables along with defaults and validations.
+- Outputs and their meanings.
+- How to call the module.
+- Notes on security, cost, and replacement behavior.
 
-## 13. Kiểm thử module
+## 13. Testing Modules
 
-Kiểm thử giúp xác nhận module nhận input, tạo cấu hình và công bố output đúng theo hợp đồng.
+Testing verifies that a module accepts inputs, builds configurations, and exposes outputs according to its contract.
 
-Các lớp kiểm tra có thể gồm:
+Testing layers can include:
 
-1. **Format:** đảm bảo mã HCL có định dạng nhất quán.
-2. **Validate:** kiểm tra cú pháp và tính nhất quán nội bộ của cấu hình.
-3. **Plan:** xem Terraform dự kiến tạo hoặc thay đổi những gì với input đại diện.
-4. **Unit-style tests:** kiểm tra các điều kiện, output hoặc hành vi cấu hình bằng cơ chế test Terraform và provider mock khi phù hợp với phiên bản.
-5. **Integration tests:** triển khai trong tài khoản hoặc môi trường thử nghiệm để xác minh hành vi thật của provider và dịch vụ.
-6. **Regression tests:** chạy lại bộ kiểm tra khi thay đổi module hoặc provider version.
+1. **Format:** ensure HCL code uses consistent formatting.
+2. **Validate:** verify syntax and internal configuration consistency.
+3. **Plan:** inspect what Terraform plans to create or modify given representative inputs.
+4. **Unit-style tests:** verify conditions, outputs, or configuration behavior using Terraform's test framework and provider mocks where supported by the version.
+5. **Integration tests:** deploy in a sandbox account or test environment to verify real provider and service behavior.
+6. **Regression tests:** re-run the test suite when changing module or provider versions.
 
-Các lệnh cơ bản:
+Basic commands:
 
 ~~~bash
 terraform fmt -check
@@ -532,15 +532,15 @@ terraform validate
 terraform plan
 ~~~
 
-Plan không chứng minh mọi thao tác sẽ thành công trên nền tảng đích. Nó không thay thế kiểm thử quyền API, quota, kết nối hoặc hành vi dịch vụ. Integration test cần có môi trường riêng và quy trình cleanup được kiểm soát.
+A plan does not prove every operation will succeed on the target platform. It does not replace testing API permissions, quotas, connectivity, or service behavior. Integration tests require dedicated environments and controlled cleanup processes.
 
-Không nên viết test chỉ để lặp lại cấu trúc implementation. Test cần xác minh hợp đồng hoặc hành vi có ý nghĩa đối với người sử dụng module.
+Do not write tests that merely mirror implementation structure. Tests should verify contracts or behaviors that matter to module consumers.
 
-## 14. Tài liệu hóa và ví dụ sử dụng
+## 14. Documentation and Usage Examples
 
-Một module có thể đúng về HCL nhưng khó dùng nếu không giải thích input, output và giả định kiến trúc. README nên có ví dụ ngắn nhưng hoàn chỉnh, thể hiện cách gọi module và cách sử dụng output.
+A module may have valid HCL yet be hard to use if inputs, outputs, and architectural assumptions are undocumented. The README should include a short but complete example showing how to call the module and consume its outputs.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "subnets" {
@@ -574,20 +574,20 @@ module "network" {
 }
 ~~~
 
-Tài liệu cần nói rõ ví dụ tạo tài nguyên thật nếu được apply, các giá trị mẫu có cần thay đổi không và những quyền provider cần có. Không để người dùng hiểu nhầm rằng chạy validate hoặc plan đã tạo ra hạ tầng.
+Documentation must clarify that examples create real resources if applied, whether sample values need to be changed, and which provider permissions are required. Do not let users mistakenly assume that running validate or plan creates infrastructure.
 
-## 15. Quản lý thay đổi module và state
+## 15. Managing Module Changes and State
 
-Địa chỉ resource bên trong module bao gồm đường dẫn module instance. Ví dụ:
+Resource addresses inside a module include the module instance path. For example:
 
 ~~~text
 module.network.aws_vpc.this
 module.network.aws_subnet.this["service_a"]
 ~~~
 
-Đổi tên module call, đổi tên resource hoặc đổi khóa for_each có thể làm thay đổi địa chỉ trong state. Nếu mục tiêu chỉ là tái cấu trúc mà vẫn quản lý cùng đối tượng, cần dùng moved block phù hợp và kiểm tra plan.
+Renaming a module call, renaming a resource, or changing a `for_each` key can alter state addresses. If the goal is merely refactoring while continuing to manage the same object, use appropriate `moved` blocks and inspect the plan.
 
-Ví dụ đổi địa chỉ module:
+Example of changing a module address:
 
 ~~~hcl
 moved {
@@ -596,43 +596,43 @@ moved {
 }
 ~~~
 
-Moved block cho Terraform biết module instance được chuyển địa chỉ. Cần xác nhận phiên bản Terraform hỗ trợ cú pháp và địa chỉ nguồn/đích đúng với cấu hình thực tế.
+A `moved` block tells Terraform that the module instance has moved addresses. Verify that your Terraform version supports the syntax and that source/target addresses match the actual configuration.
 
-Khi nâng cấp module, review các thay đổi resource address, input, output và provider requirement. Không áp dụng một bản module mới chỉ vì version đã tăng; cần xem plan để biết tác động đến tài nguyên đang quản lý.
+When upgrading a module, review changes to resource addresses, inputs, outputs, and provider requirements. Do not apply a new module version solely because the version number increased; inspect the plan to understand the impact on managed resources.
 
-## 16. Các lỗi thường gặp khi phát triển module
+## 16. Common Pitfalls in Module Development
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Module có quá nhiều trách nhiệm | Khó hiểu, khó nâng cấp và phạm vi thay đổi lớn | Tách theo năng lực và vòng đời |
-| Module quá nhỏ, chỉ bọc một resource đơn giản | Tăng độ phức tạp khi kết hợp | Để resource ở root nếu không có giá trị tái sử dụng |
-| Hard-code region hoặc credential trong child module | Khó tái sử dụng và khó bảo mật | Đưa provider configuration lên root module |
-| Input không có type hoặc description | Người gọi khó biết dữ liệu hợp lệ | Khai báo type, validation và mô tả |
-| Output công bố quá nhiều chi tiết nội bộ | Consumer phụ thuộc vào implementation | Chỉ xuất dữ liệu thuộc hợp đồng module |
-| Dùng khóa for_each không ổn định | Địa chỉ state thay đổi và có thể gây replacement | Chọn khóa logic ổn định |
-| Module source không pin phiên bản | Cùng cấu hình có thể tải mã khác nhau theo thời điểm | Pin version hoặc Git ref |
-| Dependency vòng giữa module | Terraform không thể lập thứ tự thực thi | Thiết kế lại input/output và ranh giới |
-| Dùng depends_on quá rộng | Giảm song song và che giấu dependency thực | Ưu tiên tham chiếu output/input chính xác |
-| Không có ví dụ và tài liệu | Người dùng gọi module sai hoặc thiếu input | Viết README và ví dụ đại diện |
-| Không review plan sau nâng cấp | Có thể bỏ sót destroy/replacement | Kiểm tra plan ở từng consumer |
+| Module has too many responsibilities | Hard to understand, hard to upgrade, wide blast radius | Split by capability and lifecycle |
+| Module is too small, wrapping a single simple resource | Increases composition complexity | Keep the resource in root if it has no reuse value |
+| Hardcoding region or credentials in a child module | Hard to reuse and insecure | Move provider configuration to the root module |
+| Inputs lack types or descriptions | Callers struggle to know valid data | Declare types, validations, and descriptions |
+| Outputs expose too many internal details | Consumers couple to implementation | Expose only data belonging to the module contract |
+| Using unstable `for_each` keys | State addresses shift and may cause replacements | Choose stable logical keys |
+| Unpinned module sources | Same configuration may download different code over time | Pin a version or Git ref |
+| Circular dependencies between modules | Terraform cannot determine execution order | Redesign inputs/outputs and boundaries |
+| Overly broad `depends_on` | Reduces parallelism and hides real dependencies | Prefer accurate output/input references |
+| Missing examples and documentation | Users call the module incorrectly or omit inputs | Write a README and representative examples |
+| Skipping plan review after upgrades | May miss destroys/replacements | Inspect the plan for each consumer |
 
-## 17. Quy trình thiết kế một module mới
+## 17. Workflow for Designing a New Module
 
-Có thể áp dụng trình tự sau khi phát triển module:
+You can follow this sequence when developing a module:
 
-1. Xác định năng lực hạ tầng và người sở hữu.
-2. Liệt kê resource nằm trong phạm vi và những phần không thuộc phạm vi.
-3. Xác định các quyết định mà người gọi cần kiểm soát.
-4. Thiết kế input với type, description, default và validation phù hợp.
-5. Xác định output tối thiểu mà consumer cần.
-6. Khai báo provider requirement và để root module cung cấp provider configuration.
-7. Triển khai resource và dependency bên trong module.
-8. Viết ví dụ sử dụng và tài liệu input/output.
-9. Chạy format, validate, plan và các test phù hợp trong môi trường an toàn.
-10. Review địa chỉ state và tác động nâng cấp trước khi phát hành module.
+1. Identify the infrastructure capability and its owner.
+2. List the resources in scope and what lies out of scope.
+3. Determine which decisions callers need to control.
+4. Design inputs with appropriate types, descriptions, defaults, and validations.
+5. Define the minimal outputs consumers require.
+6. Declare provider requirements and let the root module supply provider configurations.
+7. Implement internal resources and dependencies.
+8. Write usage examples and input/output documentation.
+9. Run format, validate, plan, and appropriate tests in a safe environment.
+10. Review state addresses and upgrade impacts before releasing the module.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Module Terraform nên đại diện cho một năng lực hạ tầng có trách nhiệm, vòng đời và giao diện rõ ràng. Input variables xác định những quyết định mà người gọi cung cấp; output values công bố kết quả cần thiết; provider configuration thường thuộc root module; các module kết hợp với nhau qua tham chiếu input/output để Terraform suy ra dependency.
+A Terraform module should represent an infrastructure capability with clear responsibilities, lifecycle, and interface. Input variables capture the decisions callers provide; output values expose the required results; provider configurations usually belong to the root module; and modules connect via input/output references so Terraform infers dependencies.
 
-Hãy chọn ranh giới theo năng lực thay vì gom hoặc chia resource một cách máy móc. Dùng kiểu dữ liệu cụ thể, giữ output gọn, quản lý source và version có chủ đích, viết tài liệu và kiểm thử theo hợp đồng. Cách thiết kế này giúp module tái sử dụng được giữa nhiều môi trường, dễ review và có thể phát triển mà không làm người dùng phụ thuộc quá sâu vào chi tiết triển khai bên trong.
+Choose boundaries by capability rather than mechanically grouping or splitting resources. Use concrete data types, keep outputs concise, manage sources and versions intentionally, write documentation, and test against the contract. This design approach makes modules reusable across environments, easier to review, and able to evolve without coupling users deeply to internal implementation details.

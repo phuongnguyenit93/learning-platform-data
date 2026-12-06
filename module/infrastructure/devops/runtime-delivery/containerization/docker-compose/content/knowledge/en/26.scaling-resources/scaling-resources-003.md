@@ -1,8 +1,8 @@
-# Quy mô và tài nguyên
+# Scaling and Resources
 
-## Xử lý cổng host cố định khi có nhiều replica
+## Handling Fixed Host Ports Across Multiple Replicas
 
-Docker Compose có thể tạo nhiều container từ một service bằng lệnh **docker compose up --scale api=3**. Mỗi API replica có network namespace và địa chỉ IP riêng, vì vậy cả ba có thể cùng mở **cổng 8000 bên trong container**. Vấn đề xuất hiện khi mỗi replica đồng thời yêu cầu publish **cùng một host port cố định**, chẳng hạn:
+Docker Compose can create multiple containers from one service using **docker compose up --scale api=3**. Each API replica has its own network namespace and IP address, so all three can simultaneously open **port 8000 inside the container**. The problem arises when every replica simultaneously requests to publish **the same fixed host port**, for example:
 
 ~~~yaml
 services:
@@ -12,38 +12,38 @@ services:
       - "127.0.0.1:8080:8000"
 ~~~
 
-Khi scale thành ba, mỗi replica đều cố nhận binding **127.0.0.1:8080/TCP trên cùng máy host**. Một binding thông thường ở cùng IP host, cùng protocol và cùng số port không thể được Docker cấp cho nhiều container độc lập. Kết quả hay gặp là **port is already allocated**, **address already in use** hoặc một thông báo tương đương. Có thể một replica đã chạy trước khi container kế tiếp gặp lỗi.
+When scaled to three, each replica attempts to bind **127.0.0.1:8080/TCP on the same host machine**. A standard binding on the same host IP, protocol, and port number cannot be granted by Docker to multiple independent containers. Typical outcomes are **port is already allocated**, **address already in use**, or an equivalent error. One replica may already start before the next container fails.
 
-**Giải pháp chính:** Để các API replica chỉ sử dụng **port nội bộ 8000** trên Docker network và tạo **một gateway/reverse proxy** duy nhất publish cổng host ổn định, chẳng hạn **127.0.0.1:8080**. Gateway kết nối tới service name **api** và lựa chọn các backend replica. Khi tăng từ một lên ba hoặc năm API replicas, cổng host vẫn do đúng **một gateway** quản lý.
+**Primary solution:** Keep API replicas listening only on **internal port 8000** on the Docker network and create **a single gateway/reverse proxy** that publishes a stable host port, such as **127.0.0.1:8080**. The gateway connects to the **api** service name and selects backend replicas. When scaling from one to three or five API replicas, the host port remains managed by that **single gateway**.
 
-Bài học thuộc chương **Quy mô và tài nguyên** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, dependencies, secrets, dữ liệu bền vững và xử lý sự cố; các ví dụ hướng đến môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo. Chủ đề này giải quyết chính xác **xung đột cổng host khi scale**, đồng thời liên hệ đến DNS, load balancing, resource usage và trạng thái ứng dụng.
+This lesson belongs to the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches declaring and operating multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, persistent data, and troubleshooting; examples target reproducible development or integration-testing environments. This topic specifically addresses **host port conflicts when scaling**, while connecting to DNS, load balancing, resource usage, and application state.
 
-### 1. Kết quả cần đạt
+### 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **container port**, **published host port**, **host IP**, **TCP/UDP** và tên service DNS.
-2. Giải thích tại sao nhiều API replicas có thể dùng cổng container giống nhau nhưng không thể cùng giữ một cổng host cố định.
-3. Dùng **docker compose config** phát hiện mapping host gây xung đột trước khi chạy.
-4. Tái hiện có kiểm soát lỗi khi **--scale api=3** với service có **ports: 8090:8000** cố định.
-5. Thiết kế **Nginx gateway** duy nhất publish **8080**, còn API replicas không có ports.
-6. Scale API từ 1 lên 3 và 5 replica rồi quan sát số container và response hostname.
-7. Sử dụng Docker service DNS, hiểu vì sao các container IP không nên được hardcode.
-8. Phân biệt DNS/service discovery với phân phối request và cơ chế loại backend lỗi.
-9. Dùng published **host port động** khi cần debug từng replica và truy vấn bằng **docker compose port --index**.
-10. Tránh lỗi **container_name cố định**, **network_mode: host** và nhầm **expose** với **ports**.
-11. Nhận diện hệ quả tăng CPU/RAM, database connections, session state và volume khi scale.
-12. Dọn project lab an toàn mà không xóa dữ liệu bền vững.
+1. Distinguish **container port**, **published host port**, **host IP**, **TCP/UDP**, and service DNS names.
+2. Explain why multiple API replicas can use the same container port but cannot hold the same fixed host port simultaneously.
+3. Use **docker compose config** to detect conflicting host mappings before running.
+4. Reproduce in a controlled manner the failure when **--scale api=3** runs on a service with fixed **ports: 8090:8000**.
+5. Design a single **Nginx gateway** publishing **8080**, while API replicas declare no `ports`.
+6. Scale the API from 1 to 3 and 5 replicas, then inspect container counts and response hostnames.
+7. Use Docker service DNS and understand why container IPs must not be hard-coded.
+8. Distinguish DNS/service discovery from request distribution and mechanisms for excluding failing backends.
+9. Use **dynamic** published host ports when debugging individual replicas and query them with **docker compose port --index**.
+10. Avoid fixed **container_name**, **network_mode: host**, and confusing **expose** with **ports**.
+11. Recognize the impact of scaling on CPU/RAM, database connections, session state, and volumes.
+12. Clean up the lab project safely without deleting persistent data.
 
-### 2. Hai miền địa chỉ mạng: container và host
+### 2. Two network address domains: container and host
 
-Giả sử ứng dụng HTTP trong API container lắng nghe:
+Suppose the HTTP application inside the API container listens on:
 
 ~~~python
 server = ThreadingHTTPServer(("0.0.0.0", 8000), handler)
 ~~~
 
-Vì mỗi container thường có network namespace riêng, ta có thể hình dung:
+Because each container typically has its own network namespace, you can picture:
 
 ~~~text
 Container api-1: 172.x.x.2:8000/TCP
@@ -51,41 +51,41 @@ Container api-2: 172.x.x.3:8000/TCP
 Container api-3: 172.x.x.4:8000/TCP
 ~~~
 
-Các IP này chỉ mang tính minh họa, không phải địa chỉ cố định hay cấu hình nên dùng. Trong cùng Docker network, một container khác có thể gọi **api:8000** để tìm API qua service DNS.
+These IPs are illustrative only, not fixed addresses or values to configure. On the same Docker network, another container can call **api:8000** to reach the API via service DNS.
 
-Khi Compose khai báo:
+When Compose declares:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8080:8000"
 ~~~
 
-nó yêu cầu tạo đường truy cập từ **host**:
+it requests an access path from the **host**:
 
 ~~~text
-Client host
+Host client
     → 127.0.0.1:8080/TCP
-    → một container API:8000/TCP
+    → one API container:8000/TCP
 ~~~
 
-Mỗi replica có thể sở hữu port 8000 trong namespace riêng; nhưng tất cả cùng muốn chiếm **127.0.0.1:8080/TCP** trên host thì xung đột.
+Each replica can own port 8000 in its own namespace; however, if all of them try to claim **127.0.0.1:8080/TCP** on the host, they collide.
 
-| Khái niệm | Ví dụ | Phạm vi |
+| Concept | Example | Scope |
 |---|---|---|
-| **Container port** | 8000/TCP | Network namespace của từng API container |
-| **Container IP** | 172.x.x.y | Docker network, có thể đổi khi recreate |
-| **Service DNS name** | api | Tên phân giải trên network Compose |
-| **Published host port** | 8080/TCP | Cổng được cấp trên máy host |
-| **Host bind address** | 127.0.0.1 | Interface host được phép nhận traffic |
-| **Gateway container port** | 80/TCP | Port Nginx lắng nghe trong gateway |
-| **Gateway host mapping** | 127.0.0.1:8080:80 | Đường vào cố định cho client host |
-| **Upstream** | api:8000 | Dịch vụ đích trên network nội bộ |
+| **Container port** | 8000/TCP | Each API container's network namespace |
+| **Container IP** | 172.x.x.y | Docker network; may change on recreate |
+| **Service DNS name** | api | Name resolved on the Compose network |
+| **Published host port** | 8080/TCP | Port allocated on the host machine |
+| **Host bind address** | 127.0.0.1 | Host interface permitted to receive traffic |
+| **Gateway container port** | 80/TCP | Port Nginx listens on inside the gateway |
+| **Gateway host mapping** | 127.0.0.1:8080:80 | Fixed entry point for host clients |
+| **Upstream** | api:8000 | Target service on the internal network |
 
-**Quy tắc host binding:** Sự trùng lặp cần xét theo host IP, protocol và port. Một mapping **0.0.0.0:8080** thường chiếm cổng trên nhiều interface IPv4, nên nó có thể xung đột với mapping **127.0.0.1:8080**. Đừng cho rằng thay 127.0.0.1 bằng 0.0.0.0 sẽ sửa lỗi scale; việc đó còn có thể mở rộng bề mặt truy cập.
+**Host binding rule:** Duplication is evaluated by host IP, protocol, and port. A **0.0.0.0:8080** mapping typically claims the port across IPv4 interfaces, so it can conflict with **127.0.0.1:8080**. Do not assume changing 127.0.0.1 to 0.0.0.0 will fix scaling; doing so can also widen the exposure surface.
 
-### 3. Ba loại cấu hình cổng cần phân biệt
+### 3. Three port configurations to distinguish
 
-**Không khai báo ports:**
+**No `ports` declared:**
 
 ~~~yaml
 services:
@@ -93,9 +93,9 @@ services:
     image: example/api:dev
 ~~~
 
-API vẫn có thể lắng nghe trên container port 8000 và được các service chung network gọi qua **api:8000**. Không có cổng host cố định nào cần giữ cho mỗi replica.
+The API can still listen on container port 8000 and be reached by services on the same network via **api:8000**. No fixed host port is reserved per replica.
 
-**Chỉ khai báo expose:**
+**Only `expose` declared:**
 
 ~~~yaml
 services:
@@ -105,9 +105,9 @@ services:
       - "8000"
 ~~~
 
-Trường **expose** mô tả cổng nội bộ, **không tạo published host port**. Trên user-defined network Compose, các service vẫn giao tiếp được ngay cả khi không khai báo expose, miễn ứng dụng lắng nghe và network cho phép. Không xem expose là firewall.
+The **expose** field documents internal ports and **does not create a published host port**. On a user-defined Compose network, services can still communicate even without `expose`, provided the application listens and the network allows it. Do not treat `expose` as a firewall.
 
-**Khai báo ports:**
+**`ports` declared:**
 
 ~~~yaml
 services:
@@ -117,13 +117,13 @@ services:
       - "127.0.0.1:8080:8000"
 ~~~
 
-Đây là yêu cầu publish host port cố định, gây xung đột khi áp dụng giống hệt cho nhiều API replicas.
+This requests publishing a fixed host port, causing conflicts when applied identically across multiple API replicas.
 
-**Lưu ý EXPOSE trong Dockerfile:** Câu lệnh **EXPOSE 8000** chỉ là metadata mô tả port image dự định sử dụng. Nó không đồng nghĩa tự publish 8000 của host. Do đó nhiều container cùng dùng một Dockerfile có EXPOSE 8000 là chuyện bình thường.
+**Note on EXPOSE in Dockerfile:** The **EXPOSE 8000** instruction is only metadata describing which port the image intends to use. It does not mean automatically publishing host port 8000. Therefore, multiple containers sharing a Dockerfile with EXPOSE 8000 is completely normal.
 
-### 4. Vì sao lệnh scale có thể thất bại giữa chừng?
+### 4. Why can a scale command fail partway through?
 
-Với:
+With:
 
 ~~~yaml
 services:
@@ -133,60 +133,60 @@ services:
       - "127.0.0.1:8090:8000"
 ~~~
 
-và lệnh:
+and the command:
 
 ~~~bash
 docker compose up -d --build --scale api=3
 ~~~
 
-Compose cần tạo ba containers cùng định nghĩa cổng. Tùy thứ tự và phiên bản, container đầu có thể bind 8090 thành công; container tiếp theo không thể lấy binding tương tự. Lệnh trả exit code khác 0.
+Compose needs to create three containers with the same port definition. Depending on ordering and version, the first container may bind 8090 successfully; the next container cannot acquire the same binding. The command exits with a non-zero exit code.
 
-Ví dụ loại thông báo thường gặp:
+Example of a common error message:
 
 ~~~text
 Error response from daemon:
 Bind for 127.0.0.1:8090 failed: port is already allocated
 ~~~
 
-Chuỗi lỗi cụ thể thay đổi theo Docker Engine, platform và trạng thái host. **Không khẳng định tất cả container đã được rollback chỉ vì up thất bại.** Phải kiểm tra bằng **docker compose ps -a** rồi dọn đúng project thử.
+The exact error string varies by Docker Engine, platform, and host state. **Do not assume every container was rolled back just because `up` failed.** Inspect with **docker compose ps -a** and clean up the test project explicitly.
 
-Xung đột này **không phải giới hạn rằng Linux chỉ cho một tiến trình mở port 8000 trên mọi network namespace**. Nó là giới hạn cấp phát **published port trên cùng host** trong mô hình Compose sử dụng Docker port publishing.
+This conflict **is not a Linux limit allowing only one process to open port 8000 across all network namespaces**. It is an allocation limit on **published ports on the same host** within Compose's Docker port-publishing model.
 
-### 5. Những chiến lược giải quyết
+### 5. Resolution strategies
 
-| Phương án | Host port mỗi API replica | Có một URL ổn định? | Phù hợp |
+| Approach | Host port per API replica | Single stable URL? | Best suited for |
 |---|---|---|---|
-| API không publish cổng, test runner dùng api:8000 | Không có | Nội bộ qua service name | Integration test, worker, service-to-service |
-| Một gateway duy nhất publish host port | API không publish; gateway có một cổng | **Có**, tại gateway | Local/CI và kiến trúc ingress |
-| API publish host port động | Docker tự cấp một host port khác nhau cho mỗi replica | **Không** trực tiếp | Debug từng replica |
-| Nhiều service riêng với host ports cố định khác nhau | Mỗi service một mapping | Không tự có một URL chung | Demo với số lượng instance nhỏ, cố định |
-| Ingress/load balancer ngoài Docker host | Tùy kiến trúc | Có thể | Production nhiều host, HA và routing chuyên sâu |
+| API publishes no ports; test runner uses api:8000 | None | Internal via service name | Integration tests, workers, service-to-service |
+| Single gateway publishes host port | API publishes none; gateway holds one port | **Yes**, at the gateway | Local/CI and ingress architectures |
+| API publishes dynamic host ports | Docker assigns a different host port to each replica | **No** directly | Debugging individual replicas |
+| Multiple separate services with different fixed host ports | One mapping per service | No single shared URL automatically | Demos with a small, fixed number of instances |
+| External ingress/load balancer outside the Docker host | Architecture-dependent | Possible | Multi-host production, HA, and advanced routing |
 
-Phương án được dùng trong lab chính là **một Nginx gateway + các API replicas nội bộ**. Đây là điểm cân bằng tốt để học Compose scaling: chỉ gateway giữ cổng host, còn mọi API replica có thể đồng nhất cấu hình.
+The approach used in the main lab is **one Nginx gateway + internal API replicas**. This strikes a good balance for learning Compose scaling: only the gateway holds a host port, while all API replicas stay uniformly configured.
 
-**Không nên chỉ đổi 8090 thành 8091 trong YAML rồi scale tiếp.** Mỗi replica vẫn dùng **cùng mapping 8091** nên lỗi vẫn có thể xảy ra. Cần thay kiến trúc publish, không chỉ thay một con số.
+**Do not simply change 8090 to 8091 in YAML and re-run scale.** Every replica still uses **the same 8091 mapping**, so the error will still occur. Change the publishing architecture, not just the number.
 
-### 6. Sơ đồ một điểm vào, nhiều backend
+### 6. Diagram of a single entry point, multiple backends
 
 ~~~mermaid
 flowchart LR
-    C["Client host<br/>127.0.0.1:8080"] --> G["Gateway Nginx<br/>container :80"]
+    C["Host client<br/>127.0.0.1:8080"] --> G["Nginx Gateway<br/>container :80"]
     G --> D["Docker DNS<br/>service api"]
     D --> A1["api replica 1<br/>:8000"]
     D --> A2["api replica 2<br/>:8000"]
     D --> A3["api replica 3<br/>:8000"]
-    A1 --> H["Mỗi replica có health riêng"]
+    A1 --> H["Each replica has its own health"]
     A2 --> H
     A3 --> H
 ~~~
 
-Gateway là **một container riêng**. Nó được publish **127.0.0.1:8080:80**. Ba API replicas lắng nghe container port 8000 mà **không khai báo ports**. Gateway nhận diện API thông qua DNS của Docker network.
+The gateway is **a separate container**. It publishes **127.0.0.1:8080:80**. Three API replicas listen on container port 8000 **without declaring `ports`**. The gateway discovers the API via Docker network DNS.
 
-DNS trả về các địa chỉ dịch vụ có thể thay đổi khi scale. Tuy nhiên, **service discovery không phải bảo đảm load balancing hoàn hảo**. Proxy cần biết cách chọn backend, xử lý timeout/đứt kết nối và làm mới DNS. Khi cần HA thực sự, còn phải tránh gateway đơn lẻ trở thành điểm hỏng duy nhất.
+DNS returns service addresses that can change when scaling. However, **service discovery is not a guarantee of perfect load balancing**. The proxy needs to know how to choose backends, handle timeouts/dropped connections, and refresh DNS. For true HA, you must also avoid a single gateway becoming a single point of failure.
 
-### 7. Cấu trúc bài lab
+### 7. Lab structure
 
-Ta tạo project độc lập:
+Create a standalone project:
 
 ~~~text
 compose-scaling-ports-lab/
@@ -200,17 +200,17 @@ compose-scaling-ports-lab/
     └── default.conf
 ~~~
 
-Ba kiểu chạy:
+Three run modes:
 
-- **Thí nghiệm A:** Base + **compose.fixed.yaml**, cố ý publish host 8090 ở mọi API replica để tái hiện lỗi.
-- **Thí nghiệm B/C:** Chỉ **compose.yaml**, gateway publish 8080 và API scale 3 → 5 → 2.
-- **Thí nghiệm D:** Base + **compose.ephemeral.yaml**, Docker cấp published host port động cho từng replica để debug.
+- **Experiment A:** Base + **compose.fixed.yaml**, intentionally publishing host 8090 on every API replica to reproduce the error.
+- **Experiment B/C:** **compose.yaml** only, gateway publishes 8080 and API scales 3 → 5 → 2.
+- **Experiment D:** Base + **compose.ephemeral.yaml**, Docker assigns dynamic published host ports per replica for debugging.
 
-Dùng project names khác nhau **ports-fixed**, **ports-scale**, **ports-ephemeral** nhằm tránh lẫn kết quả, nhưng lưu ý **project name khác nhau không tự giải quyết xung đột cổng host** nếu nhiều project vẫn publish cùng host port. Do đó các bước lab được chạy **tuần tự** và dọn project cũ trước khi bật project mới.
+Use distinct project names **ports-fixed**, **ports-scale**, and **ports-ephemeral** to keep results separated, noting that **distinct project names do not resolve host port conflicts** if multiple projects still publish the same host port. Therefore, run the lab steps **sequentially** and tear down the previous project before starting the next.
 
-Điều kiện: Docker Engine hoạt động, Docker Compose plugin v2, editor và kết nối mạng để pull image lần đầu. Host TCP **8080** và **8090** cần rảnh. Chạy mọi lệnh bên dưới từ **compose-scaling-ports-lab**.
+Prerequisites: running Docker Engine, Docker Compose v2 plugin, an editor, and network access to pull images initially. Host TCP **8080** and **8090** must be free. Run all commands below from **compose-scaling-ports-lab**.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker version
@@ -218,9 +218,9 @@ docker compose version
 docker info
 ~~~
 
-### 8. Viết API trả hostname để phân biệt replica
+### 8. Write an API returning its hostname to distinguish replicas
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -267,13 +267,13 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Mỗi API container có một hostname do Docker cấp. **GET /** trả field **replica** nên bạn có thể quan sát các request đến những backend nào. **GET /health** trả 200 nếu HTTP server còn phục vụ.
+Each API container gets a Docker-assigned hostname. **GET /** returns the **replica** field so you can see which backends handled requests. **GET /health** returns 200 as long as the HTTP server is serving.
 
-Đây là server demo, **không phải ứng dụng production**. Nó không có authentication và chưa kiểm tra Redis/database; không publish nó trực tiếp ra Internet. Tên hostname chỉ là dấu vết runtime, không phải một định danh nghiệp vụ bền vững vì container có thể được tạo lại.
+This is a demo server, **not a production application**. It has no authentication and does not check Redis/a database; never expose it directly to the Internet. The hostname is only a runtime trace, not a durable business identifier, since containers can be recreated.
 
-**Bind 0.0.0.0 là bắt buộc cho bài lab:** Gateway nằm trong container khác và phải gọi API qua IP mạng của API container. Nếu server chỉ bind **127.0.0.1:8000 bên trong api**, healthcheck localhost có thể đạt nhưng gateway lại kết nối thất bại.
+**Binding 0.0.0.0 is mandatory for this lab:** The gateway lives in a different container and must reach the API over the API container's network IP. If the server binds only **127.0.0.1:8000 inside `api`**, the localhost healthcheck may pass while the gateway fails to connect.
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -285,22 +285,22 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Nhắc lại: **EXPOSE 8000 không publish host port**, nên image này có thể dùng cho nhiều API replicas mà không tranh cổng host.
+Again: **EXPOSE 8000 does not publish a host port**, so this image can be used across multiple API replicas without host port contention.
 
-### 9. Viết Nginx gateway với Docker DNS
+### 9. Write the Nginx gateway with Docker DNS
 
-Tạo **nginx/default.conf**:
+Create **nginx/default.conf**:
 
 ~~~nginx
 server {
     listen 80;
     server_name _;
 
-    # Resolver Docker trên user-defined network của Compose.
+    # Docker resolver on Compose's user-defined network.
     resolver 127.0.0.11 valid=3s ipv6=off;
 
     location / {
-        # Buộc lookup backend theo resolver thay vì pin IP lúc khởi tạo.
+        # Force backend lookup via resolver instead of pinning IP at startup.
         set $backend api;
         proxy_pass http://$backend:8000;
 
@@ -315,20 +315,20 @@ server {
 }
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. **listen 80:** Nginx nghe cổng 80 trong gateway container.
-2. **resolver 127.0.0.11:** sử dụng Docker embedded DNS khi chạy trên network do Compose tạo.
-3. **set $backend api:** tên service đích ổn định trong Compose.
-4. **proxy_pass http://$backend:8000:** proxy HTTP tới API container port 8000, không dùng host 8080.
-5. **valid=3s:** yêu cầu thời gian cache DNS ngắn trong demo. Khi scale, gateway có thể cần một khoảng để nhìn thấy địa chỉ mới.
-6. **proxy_connect_timeout/proxy_read_timeout:** tránh đợi upstream quá lâu khi kết nối không thành công.
+1. **listen 80:** Nginx listens on port 80 inside the gateway container.
+2. **resolver 127.0.0.11:** uses Docker's embedded DNS when running on a Compose-created network.
+3. **set $backend api:** stable target service name in Compose.
+4. **proxy_pass http://$backend:8000:** proxies HTTP to API container port 8000, not host port 8080.
+5. **valid=3s:** requests a short DNS cache TTL in the demo. When scaling, the gateway may take a moment to see new addresses.
+6. **proxy_connect_timeout/proxy_read_timeout:** prevents waiting too long on an unresponsive upstream.
 
-Đây là một cách triển khai DNS-based reverse proxy cho lab. Khi Docker DNS trả nhiều địa chỉ, gateway có thể sử dụng nhiều backend được phân giải; tuy nhiên **không bảo đảm request phân phối đều theo số replica**. Caching, kết nối, thời điểm cập nhật DNS và lỗi upstream đều ảnh hưởng kết quả. Đối với production, cần đánh giá health-aware load balancing, retry chính xác, connection draining, TLS và telemetry.
+This is one DNS-based reverse proxy setup for the lab. When Docker DNS returns multiple addresses, the gateway can use multiple resolved backends; however, **even request distribution across replicas is not guaranteed**. Caching, connections, DNS refresh timing, and upstream errors all affect results. For production, evaluate health-aware load balancing, proper retries, connection draining, TLS, and telemetry.
 
-**Không mount Docker socket vào Nginx trong lab.** Nếu dùng một reverse proxy có Docker provider tự khám phá container, quyền truy cập Docker socket cần được đánh giá như một quyền nhạy cảm, không phải thiết lập vô hại.
+**Do not mount the Docker socket into Nginx in the lab.** If you use a reverse proxy with a Docker provider that auto-discovers containers, Docker socket access must be treated as a sensitive privilege, not a harmless setting.
 
-### 10. Tạo compose.yaml cơ sở
+### 10. Create the base compose.yaml
 
 ~~~yaml
 services:
@@ -360,26 +360,26 @@ services:
       - "127.0.0.1:8080:80"
 ~~~
 
-Giải thích các quyết định:
+Explanation of design choices:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **api.build** | Một image được dùng lại cho nhiều API replicas |
-| **Không có api.ports** | Không có tranh chấp host port giữa các replicas |
-| **api.healthcheck** | Mỗi container tự kiểm tra HTTP localhost của nó |
-| **gateway.ports** | Chỉ gateway có mapping host cố định **8080** |
-| **gateway.depends_on** | Compose chờ API healthy khi khởi tạo gateway theo dependency graph |
-| **gateway.volumes** | Mount file cấu hình proxy read-only |
-| **Không có container_name** | Cho phép Compose đặt tên nhiều API containers |
-| **Không có shared writable volume trên API** | Tránh tạo thêm vấn đề đồng bộ dữ liệu trong lab |
+| **api.build** | One image reused across multiple API replicas |
+| **No api.ports** | No host port contention among replicas |
+| **api.healthcheck** | Each container checks its own HTTP localhost endpoint |
+| **gateway.ports** | Only the gateway has fixed host mapping **8080** |
+| **gateway.depends_on** | Compose waits for API to become healthy when starting the gateway per the dependency graph |
+| **gateway.volumes** | Mounts the proxy configuration file read-only |
+| **No container_name** | Allows Compose to name multiple API containers |
+| **No shared writable volume on API** | Avoids introducing data synchronization issues into the lab |
 
-Bài dùng **nginx:1.27-alpine** và **python:3.12-slim** làm ví dụ có thể pull. Với môi trường cần tái lập bit-by-bit, pin image digest và dùng quy trình cập nhật được quản lý. Một tag có thể trỏ đến bản image được cập nhật sau này.
+The lesson uses **nginx:1.27-alpine** and **python:3.12-slim** as pullable examples. For environments requiring bit-by-bit reproducibility, pin image digests and use a managed update process. A tag can point to an updated image build later.
 
-**Phạm vi của depends_on:** Cơ chế **service_healthy** hỗ trợ thứ tự lúc khởi tạo, không phải một bộ controller liên tục restart gateway mỗi khi health của một API replica đổi. Nếu mất backend sau startup, phải có chiến lược phục hồi ở lớp proxy và ứng dụng.
+**Scope of depends_on:** The **service_healthy** mechanism enforces startup ordering, not a continuous controller that restarts the gateway whenever an API replica's health changes. If a backend is lost after startup, recovery strategies are needed at the proxy and application layers.
 
-### 11. Override cố ý gây lỗi host port
+### 11. Override that intentionally causes a host port error
 
-Tạo **compose.fixed.yaml**:
+Create **compose.fixed.yaml**:
 
 ~~~yaml
 services:
@@ -388,13 +388,13 @@ services:
       - "127.0.0.1:8090:8000"
 ~~~
 
-File này không thay đổi gateway 8080. Nó chỉ thêm published host port 8090 vào **mỗi API replica** khi dùng chung file set với base. Dùng 8090 riêng giúp bạn thấy lỗi đến từ API scale, không phải gateway.
+This file does not change gateway 8080. It only adds published host port 8090 to **every API replica** when combined with the base file. Using 8090 separately shows that the failure comes from scaling the API, not from the gateway.
 
-**Không dùng override này ngoài môi trường lab.** Cấu hình sai được giữ riêng trong file có tên rõ ràng, không đặt trong **compose.override.yaml** để tránh bị auto-nạp trong lần chạy Compose không có -f.
+**Do not use this override outside the lab environment.** The broken configuration is kept in a clearly named file—not in **compose.override.yaml**—so it is not auto-loaded when running Compose without `-f`.
 
-### 12. Override host port động
+### 12. Dynamic host port override
 
-Tạo **compose.ephemeral.yaml**:
+Create **compose.ephemeral.yaml**:
 
 ~~~yaml
 services:
@@ -403,52 +403,52 @@ services:
       - "8000"
 ~~~
 
-Mapping dạng **"8000"** cho phép Docker cấp **host port động** để publish container port 8000, khác với mapping cố định **"8090:8000"**.
+The **"8000"** mapping form lets Docker allocate a **dynamic host port** to publish container port 8000, unlike the fixed **"8090:8000"** mapping.
 
-Cần nhớ:
+Keep in mind:
 
-- Mỗi replica sẽ cần một host port khác nhau; Docker lựa chọn cổng trống theo cơ chế publish.
-- Sau khi container bị recreate, host port có thể đổi.
-- Mặc định host bind có thể trên wildcard interface như **0.0.0.0**, nghĩa là nhiều cổng được mở ra ngoài loopback. **Chỉ thử trong lab tin cậy** và kiểm tra bằng Docker CLI/firewall.
-- Host port động không cung cấp một URL duy nhất cho khách hàng, nên không thay thế gateway.
+- Each replica will need a different host port; Docker selects a free port during publishing.
+- After a container is recreated, the host port may change.
+- By default the host bind may be on a wildcard interface such as **0.0.0.0**, meaning multiple ports are opened beyond loopback. **Test only in a trusted lab** and verify with Docker CLI/firewall rules.
+- Dynamic host ports do not provide a single URL for clients, so they do not replace a gateway.
 
-### 13. Thí nghiệm A: chạy thử và quan sát lỗi
+### 13. Experiment A: run and observe the failure
 
-Từ thư mục lab, xác nhận cấu hình ghép:
+From the lab directory, validate the merged configuration:
 
 ~~~bash
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml config --quiet
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml config
 ~~~
 
-Trong đầu ra hiệu lực, service **api** có mapping host port **8090**. Lệnh **config** chỉ tính cấu hình, không tự cấp port và không chứng minh service chạy được.
+In the effective output, the **api** service has host port mapping **8090**. The **config** command only evaluates configuration; it does not allocate ports or prove services can run.
 
-Chạy thí nghiệm cố ý xung đột:
+Run the intentional conflict experiment:
 
 ~~~bash
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml up -d --build --scale api=3
 ~~~
 
-**Kỳ vọng:** Lệnh lỗi vì nhiều API replicas cùng đòi **127.0.0.1:8090/TCP**. Thông báo thường nhắc **port already allocated** hoặc **address already in use**. Lệnh có thể tạo được một replica trước khi báo lỗi, nên tiếp tục quan sát:
+**Expected:** The command errors because multiple API replicas all demand **127.0.0.1:8090/TCP**. The message typically mentions **port already allocated** or **address already in use**. The command may create one replica before failing, so keep inspecting:
 
 ~~~bash
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml ps -a
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml logs --tail=60 api gateway
 ~~~
 
-Có thể gateway chưa chạy vì dependency không thể khởi tạo hoàn chỉnh. Cũng có thể có container API đang running dù lệnh up không thành công. **Không giả định rollback tự động mọi thứ**.
+The gateway may not have started because its dependency could not finish initializing. An API container might also still be running even though `up` failed. **Never assume everything was rolled back automatically**.
 
-Dọn project thử lỗi:
+Clean up the error-test project:
 
 ~~~bash
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml down
 ~~~
 
-Không cần xóa volume hay prune toàn Docker host để sửa lỗi cổng. Cách sửa là **không publish cổng cố định trên service cần scale**.
+You do not need to delete volumes or prune the entire Docker host to fix a port error. The fix is **not publishing a fixed port on the service being scaled**.
 
-### 14. Thí nghiệm B: chạy ba API replicas sau gateway
+### 14. Experiment B: run three API replicas behind the gateway
 
-Dùng **chỉ compose.yaml**, không kèm override fixed:
+Use **compose.yaml only**, without the fixed override:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml config --quiet
@@ -456,30 +456,30 @@ docker compose -p ports-scale -f compose.yaml up -d --build --scale api=3
 docker compose -p ports-scale -f compose.yaml ps -a
 ~~~
 
-Kỳ vọng sau khi khởi động:
+Expected after startup:
 
-- Ba container thuộc service **api** tồn tại và có thể trở thành **healthy**.
-- Một container **gateway** có published host port **127.0.0.1:8080**.
-- Các API replicas **không có published host port cố định**.
-- API containers đều dùng container port 8000.
-- Gateway truy cập API bằng service DNS, không dùng host IP/port 8080 làm upstream.
+- Three containers of service **api** exist and can become **healthy**.
+- One **gateway** container has published host port **127.0.0.1:8080**.
+- API replicas **have no fixed published host ports**.
+- API containers all use container port 8000.
+- The gateway reaches the API via service DNS, not host IP/port 8080 as upstream.
 
-Liệt kê IDs của API replicas:
+List IDs of the API replicas:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml ps -q api
 ~~~
 
-Kỳ vọng ba dòng ID. Nếu chỉ thấy một hoặc hai, xem **ps -a**, log và mã lỗi của lệnh **up**, không chỉ kết luận ngay rằng Docker không hỗ trợ scale.
+Expect three lines of IDs. If you see only one or two, inspect **ps -a**, logs, and the exit code of `up` instead of immediately concluding Docker does not support scaling.
 
-Gọi gateway:
+Call the gateway:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/health
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Ví dụ response cho **GET /**:
+Example response for **GET /**:
 
 ~~~json
 {
@@ -491,9 +491,9 @@ Ví dụ response cho **GET /**:
 }
 ~~~
 
-Hostname và uptime chỉ là ví dụ, kết quả thực sẽ khác. **replica** cho thấy backend nào xử lý request, còn client chỉ cần một URL ổn định **http://127.0.0.1:8080/**.
+Hostname and uptime are examples; actual output will differ. **replica** shows which backend handled the request, while the client only needs one stable URL **http://127.0.0.1:8080/**.
 
-Gọi nhiều lần với Bash hoặc shell tương thích POSIX:
+Call repeatedly with Bash or a POSIX-compatible shell:
 
 ~~~bash
 for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -502,7 +502,7 @@ for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 1..12 | ForEach-Object {
@@ -510,11 +510,11 @@ Trên PowerShell:
 }
 ~~~
 
-**Kỳ vọng có thể quan sát nhiều hostname khác nhau.** Tuy nhiên, không bảo đảm đúng ba hostname sẽ xuất hiện trong 12 request: DNS cache, backend selection và kết nối có thể ảnh hưởng kết quả. **ps -q api** mới là cách trực tiếp chứng minh Compose đang quản lý số lượng replica, còn request qua gateway là phép thử routing.
+**You may observe multiple different hostnames.** However, seeing all three hostnames within 12 requests is not guaranteed: DNS caching, backend selection, and connection behavior can affect results. **ps -q api** is the direct proof that Compose is managing the replica count, while requests through the gateway test routing.
 
-### 15. Kiểm tra từng replica bằng exec --index
+### 15. Inspect individual replicas with exec --index
 
-Khi service đã scale, có thể nhắm container theo index:
+Once the service is scaled, you can target containers by index:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml exec --index 1 api python -c "import socket; print(socket.gethostname())"
@@ -522,25 +522,25 @@ docker compose -p ports-scale -f compose.yaml exec --index 2 api python -c "impo
 docker compose -p ports-scale -f compose.yaml exec --index 3 api python -c "import socket; print(socket.gethostname())"
 ~~~
 
-Kỳ vọng ba hostname khác nhau. Kiểm tra HTTP trong replica thứ nhất:
+Expect three different hostnames. Test HTTP inside the first replica:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml exec --index 1 api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/').read().decode())"
 ~~~
 
-**127.0.0.1** trong lệnh này là loopback của **API container thứ nhất**, không phải của host hay gateway. Nếu mỗi replica nghe cổng 8000 đúng, không có tranh chấp port container.
+**127.0.0.1** in this command is the loopback of the **first API container**, not the host or gateway. If every replica listens on port 8000 cleanly, there is no container port contention.
 
-Kiểm tra Docker DNS tên service từ container:
+Check Docker DNS for the service name from inside a container:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml exec --index 1 api python -c "import socket; print(sorted({entry[4][0] for entry in socket.getaddrinfo('api', 8000, type=socket.SOCK_STREAM)}))"
 ~~~
 
-DNS có thể trả về nhiều container IP của những replica đang tham gia network. Các IP đó là địa chỉ runtime; không đưa vào YAML hay script test như định danh cố định vì sẽ thay đổi sau scale/recreate.
+DNS can return multiple container IPs of replicas currently on the network. Those IPs are runtime addresses; never put them into YAML or test scripts as fixed identifiers since they change on scale/recreate.
 
-### 16. Thí nghiệm C: tăng lên năm, giảm về hai replica
+### 16. Experiment C: scale up to five, down to two replicas
 
-Khi project **ports-scale** đang chạy ba API replicas, tăng lên năm:
+While project **ports-scale** is running three API replicas, scale up to five:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml up -d --scale api=5
@@ -548,9 +548,9 @@ docker compose -p ports-scale -f compose.yaml ps -a
 docker compose -p ports-scale -f compose.yaml ps -q api
 ~~~
 
-Kỳ vọng năm API containers và một gateway. Cổng host **8080 vẫn do gateway quản lý**, không bị đổi vì scale API.
+Expect five API containers and one gateway. Host port **8080 remains managed by the gateway**, unaffected by scaling the API.
 
-Gọi lại gateway:
+Call the gateway again:
 
 ~~~bash
 for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -559,28 +559,28 @@ for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 ~~~
 
-Nếu Nginx vẫn cache DNS cũ, một số request ngay sau scale có thể chưa đến replica mới. **Đừng đoán scale thất bại chỉ từ vài request**; kiểm tra số container, health và log, rồi quan sát thêm sau khoảng cache đã cấu hình.
+If Nginx is still caching old DNS records, some requests right after scaling may not reach new replicas yet. **Do not assume scaling failed from just a few requests**; check container count, health, and logs, then re-observe after the configured cache window.
 
-Giảm về hai API replicas:
+Scale down to two API replicas:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml up -d --scale api=2
 docker compose -p ports-scale -f compose.yaml ps -a
 ~~~
 
-Compose sẽ thu bớt các replica theo lệnh. Trong khoảng chuyển tiếp, gateway có thể còn địa chỉ backend đã bị xóa hoặc kết nối đang mở có thể đứt. Một vài request có thể tạm lỗi **502/504**. Lab không có health-aware controller hoàn chỉnh hoặc connection draining; **zero-downtime không được bảo đảm chỉ bằng --scale**.
+Compose removes excess replicas as requested. During the transition, the gateway may still hold a removed backend's address or active connections may break. A few requests may briefly return **502/504**. The lab lacks a full health-aware controller or connection draining; **zero downtime is not guaranteed by `--scale` alone**.
 
-Trong sản phẩm thật, cần cấu hình graceful shutdown, timeout, retry có điều kiện, DNS/upstream refresh và readiness trước khi nhận traffic. Với request POST ghi dữ liệu, không retry vô điều kiện nếu thao tác không idempotent.
+In real products, configure graceful shutdown, timeouts, conditional retries, DNS/upstream refresh, and readiness before accepting traffic. For data-writing POST requests, do not retry unconditionally unless the operation is idempotent.
 
-### 17. Thí nghiệm D: mỗi API replica nhận một host port động
+### 17. Experiment D: each API replica receives a dynamic host port
 
-Trước hết, dừng project **ports-scale** để giải phóng host 8080:
+First, stop project **ports-scale** to free host port 8080:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml down
 ~~~
 
-Khởi chạy một project mới với file host port động:
+Launch a new project with the dynamic host port override:
 
 ~~~bash
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml config --quiet
@@ -588,7 +588,7 @@ docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml up -
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml ps -a
 ~~~
 
-Ở đây gateway vẫn có 8080, nhưng API replicas cũng được cấp host ports riêng **không cố định**. Tra port cho từng container:
+Here the gateway still holds 8080, while API replicas also receive individual **non-fixed** host ports. Query the port for each container:
 
 ~~~bash
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml port --index 1 api 8000
@@ -596,7 +596,7 @@ docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml port
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml port --index 3 api 8000
 ~~~
 
-Ví dụ output, chỉ để minh họa:
+Example output, for illustration only:
 
 ~~~text
 0.0.0.0:49161
@@ -604,25 +604,25 @@ Ví dụ output, chỉ để minh họa:
 0.0.0.0:49163
 ~~~
 
-**Không copy nguyên số này vào cấu hình.** Host ports được cấp theo runtime và có thể thay đổi khi recreate. Trong trường hợp Docker hiển thị **0.0.0.0**, port có thể đang được công bố trên nhiều host interfaces, cần đánh giá firewall và chính sách mạng.
+**Do not copy these literal numbers into configurations.** Host ports are allocated at runtime and can change when recreated. Where Docker shows **0.0.0.0**, the port may be exposed across multiple host interfaces; evaluate firewall and network policies.
 
-Để gọi trực tiếp API replica có port **49161** theo ví dụ:
+To call the API replica with port **49161** directly per the example:
 
 ~~~bash
 curl http://127.0.0.1:49161/
 ~~~
 
-**Thay 49161 bằng port thực được lệnh docker compose port trả về.** Phương án này hữu ích khi debug từng container, nhưng nếu người dùng muốn một địa chỉ cố định duy nhất thì gateway mới là giải pháp phù hợp hơn.
+**Replace 49161 with the actual port returned by `docker compose port`.** This approach is useful for debugging individual containers, but if users need a single fixed address, a gateway is the proper solution.
 
-Dọn project thử cổng động:
+Clean up the dynamic port test project:
 
 ~~~bash
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml down
 ~~~
 
-### 18. Vì sao container_name cố định cản trở scale?
+### 18. Why does a fixed container_name block scaling?
 
-Một cấu hình thường thấy trong project nhỏ:
+A configuration often seen in small projects:
 
 ~~~yaml
 services:
@@ -631,15 +631,15 @@ services:
     container_name: my-api
 ~~~
 
-Khi scale thành ba, không thể tạo ba Docker containers cùng có tên **my-api**. Compose không cho scale một service vượt quá một container khi trường **container_name** cố định được đặt.
+When scaling to three, Docker cannot create three containers all named **my-api**. Compose prohibits scaling a service beyond one container when a fixed **container_name** is specified.
 
-Hãy bỏ **container_name** ở service dự định scale. Compose tự quản lý tên container theo project/service/index, và các service khác nên gọi bằng **service DNS name api** thay vì tên container được đoán thủ công.
+Omit **container_name** on services intended to scale. Compose automatically manages container names by project/service/index, and other services should connect via **service DNS name `api`** instead of guessed container names.
 
-**Không hardcode replica index trong code ứng dụng.** Replica có thể bị recreate, scale down hoặc nhận địa chỉ IP mới. Các ID nghiệp vụ, session keys và locks cần được quản lý bởi hệ thống phù hợp, không dùng hostname container như định danh bền vững.
+**Do not hard-code replica indices in application code.** Replicas can be recreated, scaled down, or assigned new IP addresses. Business IDs, session keys, and locks must be managed by appropriate systems, never using the container hostname as a durable identifier.
 
-### 19. Vì sao network_mode: host không phải giải pháp?
+### 19. Why is network_mode: host not the solution?
 
-Với cấu hình:
+With the configuration:
 
 ~~~yaml
 services:
@@ -648,30 +648,30 @@ services:
     network_mode: host
 ~~~
 
-trên nền tảng có hỗ trợ host networking, ứng dụng sử dụng network namespace của host. Nếu ba tiến trình đều cố listen **0.0.0.0:8000/TCP trên cùng host**, xung đột cổng vẫn tồn tại khi không có một thiết kế chia sẻ socket đặc biệt. Đồng thời, host networking làm thay đổi network isolation và service DNS so với default Compose network.
+on platforms supporting host networking, the application shares the host's network namespace. If three processes all try to listen on **0.0.0.0:8000/TCP on the same host**, port conflicts still occur unless special socket-sharing designs are used. Moreover, host networking alters network isolation and service DNS compared to the default Compose network.
 
-**Không chuyển sang network_mode: host chỉ để né port publishing.** Trong bài lab, user-defined Docker network + gateway là cách rõ ràng để có nhiều API replicas cùng container port.
+**Do not switch to `network_mode: host` just to sidestep port publishing.** In this lab, a user-defined Docker network + gateway is the clean way to run multiple API replicas on the same container port.
 
-### 20. Docker DNS không tự biến thành load balancer production
+### 20. Docker DNS does not automatically become a production load balancer
 
-Một service name **api** có thể được phân giải thành nhiều địa chỉ container khi có nhiều replicas. Tuy nhiên:
+A service name **api** can resolve to multiple container addresses when multiple replicas exist. However:
 
-- Client có thể chỉ lấy địa chỉ đầu tiên và giữ kết nối lâu.
-- Reverse proxy có cache DNS và phải giải lại khi replica thay đổi.
-- Backend vừa chết có thể còn hiện trong cache.
-- Docker health status **unhealthy** không tự bảo đảm proxy loại backend đó.
-- Connection pool hoặc keep-alive có thể khiến request phân phối không đều.
-- Backend trong quá trình restart có thể làm request tạm lỗi.
-- Long-lived WebSocket hoặc streaming connection cần chiến lược khác request HTTP ngắn.
-- Sticky sessions và server-side state cần thiết kế rõ, không dựa vào DNS round-robin.
+- Clients may pick only the first address and keep a long-lived connection.
+- Reverse proxies cache DNS and must re-resolve when replicas change.
+- A recently dead backend may linger in cache.
+- Docker health status **unhealthy** does not automatically make a proxy drop that backend.
+- Connection pooling or keep-alive can skew request distribution.
+- A restarting backend can cause transient request failures.
+- Long-lived WebSocket or streaming connections need different strategies than short HTTP requests.
+- Sticky sessions and server-side state require explicit design rather than relying on DNS round-robin.
 
-Nginx lab dùng **resolver 127.0.0.11 valid=3s** để cập nhật DNS theo thời hạn cache ngắn. Đây là thực hành service discovery cơ bản, **không phải lời bảo đảm active health checking hay zero-downtime khi thay đổi replicas**. Với traffic thật, chọn giải pháp proxy/ingress có sức khỏe backend, retries, draining, metrics và SLA phù hợp.
+The lab Nginx uses **resolver 127.0.0.11 valid=3s** to refresh DNS on a short cache TTL. This is basic service discovery practice, **not a guarantee of active health checking or zero-downtime during replica changes**. For real traffic, choose a proxy/ingress solution with proper backend health checks, retries, draining, metrics, and SLAs.
 
-Một số reverse proxies có thể tự khám phá Docker labels hoặc container lifecycle qua Docker API. Nếu chọn cách đó, **không mount Docker socket một cách mặc định**: quyền truy cập Docker Engine thường nhạy cảm và cần giới hạn theo chính sách bảo mật.
+Some reverse proxies can discover Docker labels or container lifecycles via the Docker API. If you choose that approach, **do not mount the Docker socket by default**: Docker Engine access is highly privileged and must be restricted according to security policy.
 
-### 21. Healthcheck và scaling là hai cơ chế riêng
+### 21. Healthcheck and scaling are two separate mechanisms
 
-Mỗi replica có thể có health status riêng, ví dụ:
+Each replica can have its own health status, for example:
 
 ~~~text
 api replica 1: running / healthy
@@ -680,33 +680,33 @@ api replica 3: running / healthy
 gateway: running
 ~~~
 
-Healthcheck được chạy bên trong từng container, nên cùng lệnh **127.0.0.1:8000/health** có thể có kết quả khác nhau ở mỗi replica. Một replica unhealthy không mặc nhiên làm Docker tự restart container; Docker restart policy chủ yếu xét vòng đời tiến trình chính. Đồng thời, gateway có thể vẫn nhận request dù một backend fail nếu proxy chưa có cơ chế loại upstream phù hợp.
+Healthchecks run inside each container, so the same **127.0.0.1:8000/health** check can yield different results per replica. An unhealthy replica does not automatically trigger Docker to restart the container; Docker's restart policy primarily tracks the main process lifecycle. Meanwhile, the gateway may still route requests to a failing backend unless the proxy has an appropriate upstream ejection mechanism.
 
-Trong **compose.yaml**, **depends_on: api: condition: service_healthy** giúp chờ readiness khi gateway được tạo theo cơ chế Compose hỗ trợ. Nó **không liên tục điều phối lại gateway** mỗi khi replica thay đổi health sau startup.
+In **compose.yaml**, **depends_on: api: condition: service_healthy** waits for readiness when the gateway is created per Compose's supported mechanism. It **does not continuously reconfigure the gateway** whenever a replica's health changes after startup.
 
-Khi API có database/Redis, healthcheck nên phản ánh điều kiện readiness có ý nghĩa, nhưng tránh gửi lệnh có side effects như tăng counter hay ghi database mỗi vài giây. Application vẫn cần timeout, retry/backoff và reconnect.
+When an API uses a database/Redis, healthchecks should reflect meaningful readiness conditions while avoiding commands with side effects such as incrementing counters or writing to the database every few seconds. Applications still need timeouts, retry/backoff, and reconnection logic.
 
-### 22. Tài nguyên host khi tăng số replica
+### 22. Host resources when increasing replica count
 
-Scale không tạo thêm CPU/RAM vật lý. Giả sử một API replica tiêu thụ trung bình:
+Scaling does not create physical CPU/RAM. Suppose one API replica consumes on average:
 
 ~~~text
-CPU: 0,4 core
+CPU: 0.4 core
 RAM: 180 MiB
-Kết nối database tối đa: 20
+Max database connections: 20
 ~~~
 
-Khi chạy năm replicas, nhu cầu giả định có thể là:
+When running five replicas, hypothetical demand may be:
 
 ~~~text
-CPU: khoảng 2 core
-RAM: khoảng 900 MiB
-DB connections tiềm năng: tối đa khoảng 100
+CPU: ~2 cores
+RAM: ~900 MiB
+Potential DB connections: up to ~100
 ~~~
 
-Đây là **số minh họa**, không phải benchmark của lab. Nếu database chỉ cho 50 kết nối, tổng connection pools của năm replicas có thể vượt giới hạn. Nếu host hết RAM, một số replica có thể bị OOM kill hoặc chậm khiến healthcheck fail.
+These are **illustrative numbers**, not lab benchmarks. If the database allows only 50 connections, the combined connection pools of five replicas can exceed that limit. If the host runs out of RAM, some replicas may be OOM-killed or slow down enough to fail healthchecks.
 
-Có thể đặt giới hạn tài nguyên cho service trên phiên bản Compose/Engine hỗ trợ:
+You can set resource limits on a service on supported Compose/Engine versions:
 
 ~~~yaml
 services:
@@ -716,144 +716,144 @@ services:
     mem_limit: 256m
 ~~~
 
-Các giá trị này áp dụng theo container trong môi trường hỗ trợ, không phải tổng tài nguyên toàn cluster. Với ba replicas, giới hạn RAM cấu hình cho API có thể tương ứng **3 × 256 MiB** mức trần container, chưa tính gateway/database, kernel và overhead.
+These values apply per container in supported environments, not as a cluster-wide total. With three replicas, the configured RAM limit for the API corresponds to **3 × 256 MiB** per-container ceiling, excluding the gateway/database, kernel, and overhead.
 
-**docker compose up --scale api=3** trong bài là cơ chế nhiều containers trong Docker environment đang dùng, không phải autoscaler hoặc high-availability scheduler đa host. Khi cần cân bằng tải qua nhiều máy, tự động điều phối/khôi phục và HA, phải chọn nền tảng thích hợp.
+**docker compose up --scale api=3** in this lesson runs multiple containers in the active Docker environment; it is not an autoscaler or multi-host high-availability scheduler. When you need load balancing across multiple machines, automated scheduling/recovery, and HA, choose an appropriate platform.
 
-### 23. State, session và volumes khi scale
+### 23. State, sessions, and volumes when scaling
 
-Một API thuần stateless thường scale dễ hơn API lưu state trong container. Những vấn đề cần tính:
+A purely stateless API generally scales more easily than an API keeping state inside the container. Considerations:
 
-| Dữ liệu/state | Rủi ro khi nhiều replica | Hướng thiết kế |
+| Data/state | Risk with multiple replicas | Design approach |
 |---|---|---|
-| **Session trong RAM** | Request đến replica khác có thể mất trạng thái login | Shared session store hoặc thiết kế token phù hợp |
-| **File upload trong container** | Replica B không thấy file replica A vừa nhận | Object storage hoặc shared storage hỗ trợ nhất quán |
-| **SQLite ở shared volume** | Đồng thời ghi/locking có thể gây lỗi | Database phù hợp cho concurrency |
-| **Cron job chạy trong mọi API replica** | Job bị chạy nhiều lần | Tách one-shot worker/scheduler, locking hoặc leader election |
-| **Local in-memory cache** | Replica trả dữ liệu khác nhau | Cache invalidation hoặc external cache |
-| **Database pool** | Tổng kết nối nhân lên theo số replicas | Giới hạn pool, capacity plan và monitor |
-| **Migration tại startup mỗi replica** | Nhiều process cùng chạy schema migration | Tách migration job có ordering/lock |
-| **Named volume dùng chung** | Đồng thời ghi, permission và corruption risk | Đánh giá filesystem/app semantics, backups |
+| **In-RAM session** | Requests hitting another replica may lose login state | Shared session store or suitable token design |
+| **In-container file uploads** | Replica B cannot see files just received by replica A | Object storage or consistent shared storage |
+| **SQLite on a shared volume** | Concurrent writes/locking can fail | Database server suited for concurrency |
+| **Cron jobs running in every API replica** | Jobs execute multiple times | Separate one-shot worker/scheduler, locking, or leader election |
+| **Local in-memory cache** | Replicas return inconsistent data | Cache invalidation or external cache |
+| **Database pool** | Total connections multiply by replica count | Cap pool sizes, capacity plan, and monitor |
+| **Startup migrations per replica** | Multiple processes run schema migrations concurrently | Dedicated migration job with ordering/locks |
+| **Shared named volume** | Concurrent writes, permissions, and corruption risk | Evaluate filesystem/app semantics and backups |
 
-**Named volume không phải cơ chế đồng bộ ứng dụng**. Nếu mọi API replica cùng gắn một volume writable, dữ liệu có thể chia sẻ trên host nhưng vẫn có race condition; nếu mỗi replica có storage riêng, dữ liệu có thể phân mảnh. Không suy rằng thêm volumes vào Compose tự giải quyết session consistency.
+**A named volume is not an application synchronization mechanism.** If all API replicas mount the same writable volume, data may be shared on the host yet still suffer race conditions; if each replica has separate storage, data can become fragmented. Do not assume adding volumes to Compose automatically solves session consistency.
 
-**Không dùng docker compose down -v để sửa lỗi scale hoặc port allocated**. Lệnh đó có thể xóa named volumes chứa dữ liệu PostgreSQL/Redis. Sửa host binding và service topology trước; bảo toàn dữ liệu nguồn.
+**Never run `docker compose down -v` to fix scaling or port-allocated errors.** That command can delete named volumes containing PostgreSQL/Redis data. Fix host bindings and service topology first; preserve source data.
 
-### 24. Một số lỗi hay gặp và cách sửa
+### 24. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/fix |
 |---|---|---|
-| **port is already allocated** khi scale | api.ports giữ host port cố định cho mọi replica | Bỏ ports khỏi api, chỉ gateway publish hoặc dùng host port động |
-| Chưa scale đã chiếm 8080 | Process/container khác giữ host port | Xem process và project Docker khác đang publish port |
-| **Cannot scale... container_name** | Tên container cố định | Bỏ container_name, dùng DNS service |
-| Nginx trả 502/504 | API không ready, IP backend cũ, bind sai hoặc timeout | Logs gateway/api, health và DNS resolver |
-| API health localhost 200 nhưng gateway không vào được | API bind 127.0.0.1 trong container | Bind 0.0.0.0:8000 |
-| Nginx báo **no resolver defined** | Config có biến proxy_pass nhưng không có resolver hợp lệ | Kiểm tra resolver 127.0.0.11 và network |
-| Gateway luôn trả một replica | DNS cache, reuse connection, thuật toán chọn backend | Kiểm tra ps -q api, health và nhiều request |
-| Tăng 5 replicas mà routing chưa thay ngay | Gateway cache DNS một khoảng | Đợi refresh ngắn, xem logs, kiểm tra cấu hình proxy |
-| Scale down gây lỗi 502 ngắn | Proxy còn IP cũ hoặc active request bị cắt | Graceful shutdown, draining, retry đúng loại request |
-| Không thấy host port ở api khi dùng base | API cố ý không publish | Gọi qua gateway hoặc Docker network |
-| Host ports động thay đổi | Docker cấp lại khi container recreate | Tra docker compose port --index mới |
-| Hai Compose projects đều dùng gateway 8080 | Project name không tách host binding | Không chạy đồng thời cùng host port; đổi port hoặc không publish |
-| API replica OOM khi scale | Host resource hoặc mem_limit không đủ | Xem logs, inspect OOMKilled, giảm replica/tối ưu |
-| DB hết connection pool | Mỗi replica mở nhiều kết nối | Tính tổng connections, giới hạn pool |
-| Login/session bị mất ngẫu nhiên | State nằm trong RAM từng replica | Shared session storage |
-| Upload chỉ xuất hiện một vài request | File chỉ tồn tại trong replica cụ thể | Storage nhất quán phù hợp |
-| Health unhealthy nhưng container vẫn running | Healthcheck không tự kích hoạt restart | Chẩn đoán nguyên nhân và chiến lược recovery |
-| Dùng down -v gây mất data | Cleanup nhầm project hoặc xóa volumes | Không xóa volume để sửa cổng; thực hiện backup trước thao tác phá hủy |
+| **port is already allocated** when scaling | `api.ports` keeps a fixed host port on every replica | Remove `ports` from `api`; publish only on the gateway or use dynamic host ports |
+| 8080 already in use before scaling | Another process/container holds the host port | Check host processes and other Docker projects publishing that port |
+| **Cannot scale... container_name** | Fixed container name | Remove `container_name`; use service DNS |
+| Nginx returns 502/504 | API not ready, stale backend IP, wrong bind, or timeout | Check gateway/api logs, health, and DNS resolver |
+| API localhost health 200 yet gateway fails | API binds 127.0.0.1 inside container | Bind 0.0.0.0:8000 |
+| Nginx reports **no resolver defined** | Config uses variables in `proxy_pass` without a valid resolver | Check `resolver 127.0.0.11` and network |
+| Gateway always returns one replica | DNS cache, connection reuse, backend selection algorithm | Check `ps -q api`, health, and multiple requests |
+| Scaled to 5 replicas but routing does not change immediately | Gateway caches DNS briefly | Wait for refresh interval, check logs and proxy config |
+| Scale-down causes brief 502 errors | Proxy holds stale IP or active requests are severed | Graceful shutdown, draining, safe retries |
+| No host port seen on `api` with base file | API intentionally does not publish | Call via gateway or Docker network |
+| Dynamic host ports change | Docker reassigns them on container recreate | Re-query `docker compose port --index` |
+| Two Compose projects both use gateway 8080 | Project names do not isolate host bindings | Do not run both on the same host port concurrently; change port or skip publishing |
+| API replicas OOM when scaled | Insufficient host resources or `mem_limit` | Check logs, inspect `OOMKilled`, reduce replicas/optimize |
+| DB exhausts connection pool | Each replica opens many connections | Calculate total connections, limit pools |
+| Login/sessions drop randomly | State kept in per-replica RAM | Shared session storage |
+| Uploads appear only on some requests | Files exist only inside a specific replica | Appropriate consistent storage |
+| Unhealthy status yet container keeps running | Healthcheck does not automatically trigger restart | Diagnose root cause and recovery strategy |
+| `down -v` causes data loss | Wrong project cleanup or deleted volumes | Never delete volumes to fix ports; back up before destructive operations |
 
-Quy trình gỡ lỗi:
+Debugging workflow:
 
-1. **Kiểm tra đúng project và file set:** không vô tình ghép compose.fixed.yaml.
-2. **Chạy config --quiet/config:** xem api có ports host cố định không.
-3. **Kiểm tra container_name và network_mode:** có cản trở scale không.
-4. **Chạy up --scale và xem exit code:** không chỉ nhìn một dòng log.
-5. **Chạy ps -a và ps -q api:** số replica thật và health status.
-6. **Gọi từng replica qua exec --index:** phân biệt ứng dụng lỗi với gateway lỗi.
-7. **Gọi gateway bằng 127.0.0.1:8080:** quan sát response và backend hostname.
-8. **Kiểm tra Nginx resolver/logs** khi số replica đúng nhưng gateway không route.
-9. **Đánh giá CPU/RAM, DB pool, state và volumes** nếu chỉ lỗi ở tải lớn.
-10. **Dọn đúng project** bằng down; không phá volumes không liên quan.
+1. **Verify the right project and file set:** avoid accidentally merging `compose.fixed.yaml`.
+2. **Run `config --quiet`/`config`:** check whether `api` has fixed host `ports`.
+3. **Check `container_name` and `network_mode`:** verify nothing blocks scaling.
+4. **Run `up --scale` and check the exit code:** do not look at just one log line.
+5. **Run `ps -a` and `ps -q api`:** check actual replica count and health status.
+6. **Test each replica with `exec --index`:** separate app bugs from gateway bugs.
+7. **Call the gateway at 127.0.0.1:8080:** observe responses and backend hostnames.
+8. **Check Nginx resolver/logs** when replica counts are right yet the gateway does not route.
+9. **Evaluate CPU/RAM, DB pools, state, and volumes** if failures happen only under load.
+10. **Clean up the right project** with `down`; leave unrelated volumes intact.
 
-### 25. Câu hỏi và bài tập
+### 25. Questions and exercises
 
-**Bài 1 — Cổng host cố định.** Vì sao ba containers cùng lắng nghe cổng nội bộ 8000 được, nhưng ba containers cùng publish 127.0.0.1:8080:8000 không được? Hãy nêu phạm vi network namespace và host binding.
+**Exercise 1 — Fixed host ports.** Why can three containers all listen on internal port 8000, whereas three containers cannot all publish `127.0.0.1:8080:8000`? Explain the scope of network namespaces and host bindings.
 
-**Bài 2 — Sửa Compose.** Cho một service api có ports: ["8080:8000"], hãy viết thiết kế thay thế với api không publish và gateway publish một cổng 8080 duy nhất. Giải thích client host truy cập bằng URL nào.
+**Exercise 2 — Fixing Compose.** Given an `api` service with `ports: ["8080:8000"]`, write an alternative design where `api` does not publish ports and a `gateway` publishes a single port 8080. Explain what URL host clients use.
 
-**Bài 3 — EXPOSE và expose.** Phân biệt Dockerfile EXPOSE 8000, Compose expose: ["8000"] và ports: ["8080:8000"]. Cấu hình nào thực sự tạo host binding?
+**Exercise 3 — EXPOSE and expose.** Distinguish Dockerfile `EXPOSE 8000`, Compose `expose: ["8000"]`, and `ports: ["8080:8000"]`. Which configuration actually creates a host binding?
 
-**Bài 4 — Kiểm chứng scale.** Chạy up -d --scale api=3 rồi dùng lệnh nào để liệt kê IDs của ba API replicas? Vì sao một response HTTP 200 qua gateway không đủ chứng minh cả ba containers healthy?
+**Exercise 4 — Verifying scale.** After running `up -d --scale api=3`, which command lists the IDs of the three API replicas? Why is a single HTTP 200 response through the gateway insufficient to prove all three containers are healthy?
 
-**Bài 5 — DNS nhiều IP.** Từ replica thứ nhất, gọi getaddrinfo cho tên service api. Vì sao không nên hardcode các IP thu được vào Nginx hoặc ứng dụng?
+**Exercise 5 — Multi-IP DNS.** From the first replica, call `getaddrinfo` for service name `api`. Why should the resulting IPs not be hard-coded into Nginx or the application?
 
-**Bài 6 — Load balancing.** Gọi gateway 12 lần và ghi lại replica hostname. Nếu một hostname xuất hiện nhiều hơn, có phải Compose scaling sai không? Nêu các yếu tố ảnh hưởng phân phối request.
+**Exercise 6 — Load balancing.** Call the gateway 12 times and record the `replica` hostname. If one hostname appears more often, does that mean Compose scaling is broken? List factors affecting request distribution.
 
-**Bài 7 — Host port động.** Viết các lệnh dùng docker compose port --index để tra host port của replica 1, 2, 3. Tại sao cổng này không nên lưu cố định trong cấu hình client production?
+**Exercise 7 — Dynamic host ports.** Write the commands using `docker compose port --index` to look up the host ports of replicas 1, 2, and 3. Why should these ports not be saved statically in production client configs?
 
-**Bài 8 — Host IP và wildcard.** Vì sao đổi 127.0.0.1:8080 thành 0.0.0.0:8080 không giải quyết việc ba replicas cùng đòi một cổng? Nó còn thay đổi phạm vi truy cập như thế nào?
+**Exercise 8 — Host IP and wildcard.** Why does changing `127.0.0.1:8080` to `0.0.0.0:8080` not solve three replicas claiming the same port? How does it also change exposure scope?
 
-**Bài 9 — container_name.** Service api có container_name: my-api. Hãy dự đoán điều gì xảy ra khi scale=3 và sửa cấu hình cho phép Compose quản lý replica names.
+**Exercise 9 — `container_name`.** Service `api` has `container_name: my-api`. Predict what happens with `scale=3` and fix the configuration so Compose manages replica names.
 
-**Bài 10 — network_mode host.** Nếu ba API processes đều listen 0.0.0.0:8000 trong host networking trên cùng host, có tránh được xung đột không? Vì sao cách này không nên là giải pháp mặc định?
+**Exercise 10 — `network_mode: host`.** If three API processes all listen on `0.0.0.0:8000` under host networking on the same host, is the conflict avoided? Why should this not be the default solution?
 
-**Bài 11 — Scale down.** Từ 5 giảm về 2 replicas, Nginx đôi lúc trả 502. Hãy giải thích vai trò của DNS cache, connection draining, healthcheck và retry.
+**Exercise 11 — Scale-down.** When scaling down from 5 to 2 replicas, Nginx occasionally returns 502. Explain the roles of DNS caching, connection draining, healthchecks, and retries.
 
-**Bài 12 — Session state.** API lưu session trong RAM container. Khi gateway chọn backend khác, người dùng có thể gặp lỗi gì? Đề xuất giải pháp stateless hoặc external session store.
+**Exercise 12 — Session state.** The API stores sessions in container RAM. When the gateway selects another backend, what error can users experience? Propose a stateless or external session store solution.
 
-**Bài 13 — Tài nguyên.** Mỗi replica tốn khoảng 180 MiB RAM và mở tối đa 20 DB connections. Năm replicas tiêu thụ tối đa/ước lượng bao nhiêu? Những giới hạn nào cần đo thực tế?
+**Exercise 13 — Resources.** Each replica uses about 180 MiB RAM and opens up to 20 DB connections. What is the estimated/maximum consumption for five replicas? What limits should be measured in practice?
 
-**Bài 14 — CI isolation.** Hai jobs có project name khác nhau cùng publish gateway 8080 trên một host. Tại sao vẫn lỗi port allocated? Làm cách nào để test runner trong network không cần publish host port?
+**Exercise 14 — CI isolation.** Two jobs with different project names both publish gateway 8080 on one host. Why does `port allocated` still happen? How can a test runner on the network operate without publishing a host port?
 
-**Bài 15 — Dữ liệu.** Một đồng đội muốn chạy down -v để sửa lỗi port binding. Hãy nêu lý do đây là biện pháp sai và rủi ro khi stack có Redis/PostgreSQL volumes.
+**Exercise 15 — Data.** A teammate wants to run `down -v` to fix a port-binding error. State why this is the wrong measure and the risk when the stack includes Redis/PostgreSQL volumes.
 
-**Bài 16 — Đánh giá production.** Lab có một gateway Nginx và nhiều API replicas trên một Docker host. Vì sao chưa thể tuyên bố high availability? Nêu các điểm còn thiếu: nhiều host, ingress HA, TLS, backend health, monitoring, auto recovery và data consistency.
+**Exercise 16 — Production assessment.** The lab has one Nginx gateway and multiple API replicas on a single Docker host. Why can you not claim high availability yet? List the missing pieces: multiple hosts, ingress HA, TLS, backend health, monitoring, auto-recovery, and data consistency.
 
-### 26. Checklist cuối bài
+### 26. End-of-lesson checklist
 
-- [ ] Tôi phân biệt container port và host published port.
-- [ ] Tôi hiểu ba replicas có thể cùng nghe 8000 trong ba network namespaces.
-- [ ] Tôi hiểu cùng host IP + TCP port cố định không thể được publish cho nhiều replicas một cách thông thường.
-- [ ] Tôi không nhầm Dockerfile EXPOSE/Compose expose với ports.
-- [ ] Tôi biết dùng docker compose config để xem mapping hiệu lực.
-- [ ] Tôi đã tái hiện lỗi port allocated có kiểm soát với compose.fixed.yaml.
-- [ ] Tôi không cho rằng up thất bại sẽ luôn xóa hết container đã tạo.
-- [ ] Tôi bỏ ports ở service api cần scale.
-- [ ] Tôi cấu hình một gateway duy nhất publish 127.0.0.1:8080.
-- [ ] Tôi hiểu Docker service name api và dynamic container IP.
-- [ ] Tôi dùng docker compose up --scale api=3 và ps -q api.
-- [ ] Tôi dùng exec --index để kiểm tra từng replica.
-- [ ] Tôi thấy response replica hostname qua Nginx và biết kết quả phân phối không được bảo đảm đều.
-- [ ] Tôi hiểu DNS re-resolution, health, timeout và graceful shutdown khi scale.
-- [ ] Tôi biết dùng ports: ["8000"] và docker compose port --index khi cần published host port động.
-- [ ] Tôi biết host port động có thể bị mở trên wildcard interface.
-- [ ] Tôi tránh container_name cố định ở service cần scale.
-- [ ] Tôi không sử dụng network_mode: host như biện pháp chữa host-port conflict.
-- [ ] Tôi hiểu scaling tăng CPU/RAM và có thể tăng tổng DB connections.
-- [ ] Tôi không coi session, files và cache trong từng replica là state chia sẻ tự động.
-- [ ] Tôi hiểu gateway đơn lẻ trên một host chưa phải HA đa host.
-- [ ] Tôi không dùng down -v để sửa port conflict.
+- [ ] I distinguish container ports from host published ports.
+- [ ] I understand three replicas can all listen on 8000 across three network namespaces.
+- [ ] I understand the same fixed host IP + TCP port cannot normally be published by multiple replicas.
+- [ ] I do not confuse Dockerfile `EXPOSE`/Compose `expose` with `ports`.
+- [ ] I know how to use `docker compose config` to inspect effective mappings.
+- [ ] I reproduced the `port allocated` error in a controlled way using `compose.fixed.yaml`.
+- [ ] I do not assume a failed `up` always removes all created containers.
+- [ ] I removed `ports` from the `api` service being scaled.
+- [ ] I configured a single gateway publishing `127.0.0.1:8080`.
+- [ ] I understand Docker service name `api` and dynamic container IPs.
+- [ ] I used `docker compose up --scale api=3` and `ps -q api`.
+- [ ] I used `exec --index` to inspect individual replicas.
+- [ ] I observed `replica` hostnames through Nginx and understand even distribution is not guaranteed.
+- [ ] I understand DNS re-resolution, health, timeouts, and graceful shutdown when scaling.
+- [ ] I know how to use `ports: ["8000"]` and `docker compose port --index` when dynamic published host ports are needed.
+- [ ] I know dynamic host ports may bind on wildcard interfaces.
+- [ ] I avoid fixed `container_name` on services that need scaling.
+- [ ] I do not use `network_mode: host` as a workaround for host-port conflicts.
+- [ ] I understand scaling increases CPU/RAM and can multiply total DB connections.
+- [ ] I do not treat in-replica sessions, files, and caches as automatically shared state.
+- [ ] I understand a single gateway on one host is not multi-host HA.
+- [ ] I do not use `down -v` to fix port conflicts.
 
-### 27. Kết thúc và cleanup
+### 27. Wrap-up and cleanup
 
-Dọn project base nếu đang chạy:
+Clean up the base project if running:
 
 ~~~bash
 docker compose -p ports-scale -f compose.yaml down
 ~~~
 
-Dọn project host ports động:
+Clean up the dynamic host ports project:
 
 ~~~bash
 docker compose -p ports-ephemeral -f compose.yaml -f compose.ephemeral.yaml down
 ~~~
 
-Dọn project tái hiện lỗi cố định:
+Clean up the fixed-port failure reproduction project:
 
 ~~~bash
 docker compose -p ports-fixed -f compose.yaml -f compose.fixed.yaml down
 ~~~
 
-Chỉ chạy các lệnh cho những project lab tương ứng. **down mặc định không xóa named volumes**, nên khi lab được mở rộng bằng Redis hoặc PostgreSQL, dữ liệu không bị xóa chỉ vì bạn kết thúc bài thử cổng. Nếu port host vẫn bị chiếm, kiểm tra những process/container khác trên host; đừng dùng prune hoặc down -v khi chưa xác nhận tài nguyên cần xóa.
+Run these commands only for the corresponding lab projects. **`down` does not delete named volumes by default**, so when the lab is extended with Redis or PostgreSQL, data is not deleted merely because you finish the port exercise. If a host port remains occupied, inspect other processes/containers on the host; do not run `prune` or `down -v` without confirming which resources should be deleted.
 
-**Kết quả mong đợi:** Bạn tái hiện được xung đột **host port cố định khi scale nhiều replicas**, giải thích bản chất xung đột ở host IP/protocol/port và xử lý bằng **API không publish host port + một gateway duy nhất giữ URL ổn định**. Bạn biết khi nào dùng **host ports động** cho debug từng replica, cách kiểm chứng DNS/routing/health và những giới hạn về tài nguyên, state, tính sẵn sàng và dữ liệu bền vững khi số containers thay đổi.
+**Expected outcome:** You have reproduced the **fixed host port conflict when scaling multiple replicas**, explained the root cause at the host IP/protocol/port level, and resolved it with **non-published APIs + a single gateway holding a stable URL**. You know when to use **dynamic host ports** to debug individual replicas, how to verify DNS/routing/health, and the constraints around resources, state, availability, and persistent data when container counts change.

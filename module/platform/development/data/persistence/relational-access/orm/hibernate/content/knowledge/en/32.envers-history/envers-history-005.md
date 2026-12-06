@@ -1,21 +1,21 @@
-# Truy vấn các lần thay đổi và xác định kiểu thêm, sửa hoặc xóa với Hibernate Envers
+# Querying Change Events and Identifying Add, Modify, or Delete with Hibernate Envers
 
-Trong ứng dụng dùng Hibernate ORM, dữ liệu hiện tại thường chỉ trả lời được “đơn hàng đang ở trạng thái nào?”. Nhưng nhiều hệ thống còn cần biết **đơn hàng được tạo khi nào, đã sửa bao nhiêu lần, lần thay đổi nào là thêm/sửa/xóa, ai thực hiện và trạng thái trước đó là gì**. Hibernate Envers cung cấp cơ chế audit dựa trên **revision** để lưu lại những phiên bản lịch sử của entity được đánh dấu bằng `@Audited`.
+In an application using Hibernate ORM, current data usually only answers "what status is the order in?". However, many systems also need to know **when the order was created, how many times it was edited, which change was an add/modify/delete, who performed it, and what the previous state was**. Hibernate Envers provides a **revision**-based audit mechanism to record historical versions of entities marked with `@Audited`.
 
-Để dùng Envers đúng, cần phân biệt hai câu hỏi:
+To use Envers properly, two questions must be distinguished:
 
-1. **Một entity thay đổi ở những revision nào?** Đây là lịch sử **sự kiện thay đổi** với kiểu `ADD`, `MOD` hoặc `DEL`.
-2. **Một entity có trạng thái gì tại revision R?** Đây là truy vấn **ảnh chụp lịch sử (as-of snapshot)**, kể cả khi entity không thay đổi ở chính revision R.
+1. **At which revisions did an entity change?** This is the history of **change events** with type `ADD`, `MOD`, or `DEL`.
+2. **What state did an entity have at revision R?** This is an **as-of snapshot** query, even when the entity did not change at revision R itself.
 
-Hai câu hỏi có thể cho kết quả khác nhau. Ví dụ, một đơn hàng được tạo ở revision 100, sửa ở 103, còn revision 102 chỉ có khách hàng khác thay đổi. Ở revision 102, đơn hàng vẫn tồn tại và có thể được `AuditReader.find` trả về, nhưng **không có sự kiện MOD của đơn hàng tại revision 102**.
+The two questions can produce different results. For example, an order is created at revision 100, modified at 103, while at revision 102 only another customer changed. At revision 102, the order still exists and can be returned by `AuditReader.find`, yet **there is no MOD event for the order at revision 102**.
 
-Bài học đi sâu vào Envers `AuditReader`, `AuditQuery`, `RevisionType`, cách đọc metadata revision, lọc sự kiện, xác định field thay đổi, xử lý bản ghi đã xóa, phân trang lịch sử và những giới hạn quan trọng khi hệ thống còn dùng bulk DML, JDBC hoặc stored procedures.
+This lesson dives into Envers `AuditReader`, `AuditQuery`, `RevisionType`, reading revision metadata, filtering events, identifying changed fields, handling deleted records, paginating history, and important limitations when the system also uses bulk DML, JDBC, or stored procedures.
 
-## 1. Envers là gì và ghi lại những gì?
+## 1. What Is Envers and What Does It Record?
 
-Envers là module audit của Hibernate ORM. Khi một entity được đánh dấu `@Audited` và thay đổi qua đường Hibernate entity lifecycle phù hợp, Envers có thể ghi thêm audit records vào các bảng lịch sử.
+Envers is Hibernate ORM's auditing module. When an entity is annotated with `@Audited` and modified through an appropriate Hibernate entity lifecycle path, Envers can write additional audit records into history tables.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -32,7 +32,7 @@ public class PurchaseOrder {
 }
 ```
 
-Khi ứng dụng:
+When the application runs:
 
 ```java
 PurchaseOrder order = entityManager.find(
@@ -44,26 +44,26 @@ order.confirm();
 entityManager.flush();
 ```
 
-Hibernate có thể thực thi UPDATE bảng chính. Envers theo dõi audited entity change và ghi phiên bản lịch sử tương ứng vào bảng audit trong transaction.
+Hibernate can execute an UPDATE on the main table. Envers observes the audited entity change and writes the corresponding historical version into the audit table within the transaction.
 
-### Điều Envers không tự cung cấp
+### What Envers Does Not Automatically Provide
 
-Envers không mặc nhiên ghi:
+Envers does not automatically record:
 
-- Mọi lần người dùng mở form hoặc nhấn nút nhưng không có thay đổi persisted.
-- Mọi lần setter được gọi.
-- Tất cả domain events như “đơn được thanh toán” hay “yêu cầu hoàn tiền đã được phê duyệt”.
-- Những SQL writes đi vòng qua Hibernate entity lifecycle.
-- Tên người thực hiện nếu ứng dụng không cấu hình revision metadata riêng.
-- Thời điểm commit chính xác trong mọi môi trường.
+- Every time a user opens a form or clicks a button without persisted changes.
+- Every setter call.
+- All domain events such as "order was paid" or "refund request approved".
+- SQL writes bypassing the Hibernate entity lifecycle.
+- Actor names if the application has not configured custom revision metadata.
+- Exact commit timestamps in all environments.
 
-Vì vậy, Envers là **lịch sử các phiên bản entity được audit**, không thay thế hoàn toàn application event log, database trigger hoặc CDC.
+Thus, Envers is a **history of audited entity versions**, not a full replacement for application event logs, database triggers, or CDC.
 
-## 2. Dependency và phạm vi áp dụng
+## 2. Dependency and Scope
 
-Đối với các dòng Hibernate ORM hiện đại, module Envers thường dùng artifact `hibernate-envers` cùng version với `hibernate-core`.
+For modern Hibernate ORM lines, the Envers module typically uses the `hibernate-envers` artifact at the same version as `hibernate-core`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -71,7 +71,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -81,13 +81,13 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Trong Spring Boot, có thể để dependency management/BOM quản lý version phù hợp. Không trộn Hibernate Core và Envers khác major version. Nếu codebase đang dùng Hibernate 5, tọa độ artifact và namespace Jakarta/Javax có thể khác; phải đối chiếu dependency của chính stack đó.
+In Spring Boot, let dependency management/BOM manage compatible versions. Do not mix Hibernate Core and Envers across different major versions. If the codebase uses Hibernate 5, artifact coordinates and Jakarta/Javax namespaces may differ; verify dependencies for that exact stack.
 
-Entity cần khai báo `@Audited` ở class/property tương ứng. Thêm dependency không làm Envers tự audit toàn bộ entities.
+Entities must declare `@Audited` on the appropriate class/properties. Adding the dependency does not make Envers automatically audit all entities.
 
-## 3. Entity minh họa cho toàn bài
+## 3. Illustrative Entity for the Whole Lesson
 
-Giả sử có một entity đơn hàng:
+Suppose there is an order entity:
 
 ```java
 import jakarta.persistence.*;
@@ -156,22 +156,22 @@ enum OrderStatus {
 }
 ```
 
-`@Audited` khiến Envers theo dõi những persistent properties phù hợp của entity. `@Version` là optimistic locking field, khác với revision number của Envers; cấu hình Envers thường không audit version field theo mặc định, nhưng cần kiểm tra setup/version.
+`@Audited` causes Envers to track eligible persistent properties of the entity. `@Version` is an optimistic locking field, distinct from Envers's revision number; Envers configuration commonly excludes the version field from auditing by default, though you must check your setup/version.
 
-Đối với field không muốn audit:
+For a field you do not want audited:
 
 ```java
 @NotAudited
 private String internalCacheHint;
 ```
 
-Một field không được audit sẽ không có đầy đủ lịch sử giá trị chỉ vì entity có `@Audited`. Associations, collections và embeddables có thêm quy tắc mapping riêng.
+An unaudited field will not have complete value history simply because the entity has `@Audited`. Associations, collections, and embeddables carry additional mapping rules.
 
-## 4. Revision là gì?
+## 4. What Is a Revision?
 
-Một **revision** đại diện mốc lịch sử của các audited changes được Envers ghi, thường gắn với một transaction. Một revision có thể chứa changes của nhiều entities.
+A **revision** represents a historical milestone of audited changes recorded by Envers, typically bound to a transaction. One revision can contain changes to multiple entities.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A:
@@ -192,9 +192,9 @@ COMMIT
   -> REV 52
 ```
 
-Các revision numbers `41`, `44`, `52` là ví dụ, không phải yêu cầu số revision của cùng entity phải liên tiếp. Transactions khác có thể tạo các revisions ở giữa.
+Revision numbers `41`, `44`, `52` are examples, not a requirement that revision numbers for the same entity be consecutive. Other transactions can create revisions in between.
 
-### Revision không phải lần gọi setter
+### A Revision Is Not a Setter Call
 
 ```java
 order.changeTotal(new BigDecimal("200000"));
@@ -202,21 +202,21 @@ order.changeTotal(new BigDecimal("250000"));
 order.changeTotal(new BigDecimal("300000"));
 ```
 
-Nếu mọi lệnh nằm trong cùng transaction và Envers ghi state cuối, thường không có ba revisions riêng chỉ vì ba lần gán. Envers không phải event sourcing ghi từng method invocation.
+If all statements are in the same transaction and Envers writes the final state, there are generally not three separate revisions just because of three assignments. Envers is not event sourcing recording every method invocation.
 
-### Revision number không phải optimistic-lock version
+### Revision Number Is Not Optimistic-Lock Version
 
-- `@Version` bảo vệ concurrent updates của entity.
-- `REV` là khóa của audit revision.
-- Nhiều entity ID có thể cùng dùng một REV.
-- REV có thể có gaps.
-- REV không tương đương timestamp commit.
+- `@Version` protects concurrent updates of the entity.
+- `REV` is the audit revision key.
+- Multiple entity IDs can share a single REV.
+- REVs can have gaps.
+- REV does not equal commit timestamp.
 
-## 5. Bảng domain, bảng audit và bảng revision
+## 5. Domain Table, Audit Table, and Revision Table
 
-Envers thường có bảng audit theo tên entity table kèm hậu tố `_AUD`, và bảng revision metadata mặc định như `REVINFO`.
+Envers typically has an audit table named after the entity table with an `_AUD` suffix, and a default revision metadata table such as `REVINFO`.
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```text
 purchase_orders
@@ -241,7 +241,7 @@ REVINFO
   REVTSTMP
 ```
 
-Minh họa DDL:
+Illustrative DDL:
 
 ```sql
 create table REVINFO (
@@ -261,32 +261,32 @@ create table purchase_orders_AUD (
 );
 ```
 
-Đây là DDL **minh họa**, không phải schema được Envers bảo đảm sinh y hệt. Naming strategy, revision ID generator, Dialect, inheritance và audit strategy ảnh hưởng tên và columns. Nếu ứng dụng dùng Flyway/Liquibase, cần quản lý audit schema bằng migrations như schema chính.
+This is **illustrative** DDL, not a schema guaranteed to be generated identically by Envers. Naming strategies, revision ID generators, Dialect, inheritance, and audit strategies affect names and columns. If the application uses Flyway/Liquibase, manage the audit schema with migrations just like the main schema.
 
-## 6. Ý nghĩa REV, REVTYPE và REVTSTMP
+## 6. Meaning of REV, REVTYPE, and REVTSTMP
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Entity ID | Identity của bản ghi được audit |
-| `REV` | Mốc revision gắn với transaction audit |
-| `REVTYPE` | Loại thay đổi entity |
-| `REVTSTMP` | Thời điểm revision metadata được ghi nhận |
-| Audited columns | Trạng thái entity được lưu tại revision |
+| Entity ID | Identity of the audited record |
+| `REV` | Revision milestone tied to the audit transaction |
+| `REVTYPE` | Entity change type |
+| `REVTSTMP` | Time when revision metadata was recorded |
+| Audited columns | Entity state stored at the revision |
 
-Với entity Order#10:
+For entity Order#10:
 
 | REV | REVTYPE | status | totalAmount |
 |---:|---|---|---:|
 | 41 | ADD | NEW | 250000 |
 | 44 | MOD | CONFIRMED | 250000 |
 | 49 | MOD | CONFIRMED | 300000 |
-| 52 | DEL | *có thể null* | *có thể null* |
+| 52 | DEL | *may be null* | *may be null* |
 
-Ở revision 52, DEL row thường không chứa toàn bộ giá trị trước xóa nếu không bật `store_data_at_delete`. Không giải thích giá trị null trong DEL row như một business update set field về null.
+At revision 52, the DEL row usually does not hold all pre-deletion values unless `store_data_at_delete` is enabled. Do not interpret null values in a DEL row as a business update setting fields to null.
 
-## 7. Các loại thay đổi với `RevisionType`
+## 7. Types of Changes with `RevisionType`
 
-Envers định nghĩa enum:
+Envers defines the enum:
 
 ```java
 import org.hibernate.envers.RevisionType;
@@ -296,29 +296,29 @@ RevisionType.MOD
 RevisionType.DEL
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **`ADD`:** entity được thêm theo đường Envers audit.
-- **`MOD`:** entity được cập nhật theo audited lifecycle.
-- **`DEL`:** entity được remove theo đường Envers audit.
+- **`ADD`:** entity was added via Envers-audited path.
+- **`MOD`:** entity was updated via audited lifecycle.
+- **`DEL`:** entity was removed via Envers-audited path.
 
-Trong schema mặc định phổ biến, `REVTYPE` lưu mã:
+In common default schemas, `REVTYPE` stores codes:
 
-| Mã | Enum | Nhãn gợi ý |
+| Code | Enum | Suggested Label |
 |---:|---|---|
 | 0 | `RevisionType.ADD` | CREATED |
 | 1 | `RevisionType.MOD` | UPDATED |
 | 2 | `RevisionType.DEL` | DELETED |
 
-Không hardcode 0/1/2 trong business service. Dùng enum để tránh phụ thuộc representation và giảm nhầm với order status.
+Do not hardcode 0/1/2 in business services. Use the enum to avoid depending on physical representation and avoid confusion with order status.
 
-### REVTYPE không phải nghiệp vụ
+### REVTYPE Is Not Business Semantics
 
-`MOD` không có nghĩa tự động “Approved”, “Paid” hoặc “Shipped”. Nó chỉ biểu diễn thay đổi ở tầng persistence. Nếu API cần label nghiệp vụ, có thể so sánh historical fields hoặc kết hợp với business event log.
+`MOD` does not automatically mean "Approved", "Paid", or "Shipped". It only represents a persistence-layer change. If an API needs business labels, compare historical fields or combine with a business event log.
 
-## 8. Lấy AuditReader
+## 8. Obtaining AuditReader
 
-Jakarta Persistence/Hibernate Envers cung cấp:
+Jakarta Persistence/Hibernate Envers provides:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -328,7 +328,7 @@ AuditReader reader =
     AuditReaderFactory.get(entityManager);
 ```
 
-Trong Spring service:
+In a Spring service:
 
 ```java
 @Service
@@ -350,38 +350,38 @@ public class OrderHistoryService {
 }
 ```
 
-`AuditReader` hoạt động với Hibernate persistence context. Giữ EntityManager/Session phù hợp trong thời gian xử lý, nhất là khi historical entities có lazy associations.
+`AuditReader` works with the Hibernate persistence context. Keep the EntityManager/Session valid during processing, especially when historical entities have lazy associations.
 
-## 9. `getRevisions`: những mốc entity đã thay đổi
+## 9. `getRevisions`: Milestones Where an Entity Changed
 
 ```java
 List<Number> revisions =
     reader.getRevisions(PurchaseOrder.class, 10L);
 ```
 
-Ví dụ kết quả:
+Example result:
 
 ```text
 [41, 44, 49, 52]
 ```
 
-Nó hữu ích khi chỉ cần danh sách revision numbers của một entity. Nhưng **không trả trực tiếp RevisionType**. Không thể suy:
+This is useful when you only need the list of revision numbers for an entity. However, it **does not directly return RevisionType**. You cannot infer:
 
-- Revision đầu luôn là ADD nếu history đã bị retention truncate.
-- Revision cuối luôn là DEL.
-- Mọi revision liên tiếp đều của cùng entity.
-- `getRevisions.size()` bằng số Java setter calls.
+- The first revision is always ADD if history was truncated by retention.
+- The last revision is always DEL.
+- Consecutive revisions belong to the same entity.
+- `getRevisions.size()` equals the number of Java setter calls.
 
-### Khi nào nên chọn?
+### When Should You Choose It?
 
-- Hiển thị lịch sử ngắn theo revision IDs.
-- Xác định một số revision candidate để đọc snapshot.
-- Kiểm tra entity có audited history không.
-- Lấy previous changed revision của cùng entity.
+- Showing a short history by revision IDs.
+- Identifying candidate revisions to fetch snapshots.
+- Checking whether an entity has audited history.
+- Finding the previous changed revision of the same entity.
 
-Nếu UI phải biết ADD/MOD/DEL, nên dùng `forRevisionsOfEntity`.
+If the UI must know ADD/MOD/DEL, use `forRevisionsOfEntity`.
 
-## 10. `find`: trạng thái entity tại revision
+## 10. `find`: Entity State at a Revision
 
 ```java
 PurchaseOrder atRevision44 = reader.find(
@@ -391,16 +391,16 @@ PurchaseOrder atRevision44 = reader.find(
 );
 ```
 
-Đây là **as-of snapshot**: entity ở trạng thái hiệu lực tại revision 44.
+This is an **as-of snapshot**: the entity in its effective state at revision 44.
 
-Nếu Order#10 được ADD ở 41 rồi MOD ở 44, thì:
+If Order#10 was ADDed at 41 and MODified at 44, then:
 
 ```java
 PurchaseOrder at43 =
     reader.find(PurchaseOrder.class, 10L, 43);
 ```
 
-có thể trả snapshot từ revision 41, dù Order#10 không thay đổi ở 43.
+may return the snapshot from revision 41, even though Order#10 did not change at 43.
 
 ```text
 REV 41: Order#10 ADD, status=NEW
@@ -412,19 +412,19 @@ find(Order#10, 43) -> status=NEW
 find(Order#10, 44) -> status=CONFIRMED
 ```
 
-**Không dùng `find` để suy ra entity có thay đổi đúng revision đó không.**
+**Do not use `find` to infer whether the entity changed at that exact revision.**
 
-### Khi find trả null?
+### When Does `find` Return Null?
 
-- Entity chưa được tạo tại mốc revision đó.
-- Entity đã bị xóa tại/trước mốc đó.
-- Có điều kiện mapping/history khiến state không còn khả dụng.
+- The entity was not yet created at that revision point.
+- The entity was deleted at/before that point.
+- Mapping/history conditions render state unavailable.
 
-Vì vậy, `find()==null` không tự chứng minh entity **bị xóa ngay tại revision đang xét**. Nó cũng có thể chưa từng tồn tại.
+Therefore, `find()==null` does not by itself prove the entity **was deleted right at the queried revision**. It could also never have existed yet.
 
-## 11. `forEntitiesAtRevision`: tập state tại revision
+## 11. `forEntitiesAtRevision`: Set of States at a Revision
 
-Muốn biết **tất cả PurchaseOrders còn tồn tại tại revision 49**:
+To know **all PurchaseOrders existing at revision 49**:
 
 ```java
 List<?> orders = reader.createQuery()
@@ -432,22 +432,22 @@ List<?> orders = reader.createQuery()
     .getResultList();
 ```
 
-Một order tồn tại từ REV 41 và không đổi ở REV 49 vẫn có thể xuất hiện. Vì vậy, kết quả **không phải danh sách orders đã đổi ở REV 49**.
+An order existing since REV 41 and unchanged at REV 49 can still appear. Thus, the result **is not the list of orders modified at REV 49**.
 
-So sánh:
+Comparison:
 
-| API | Câu hỏi |
+| API | Question |
 |---|---|
-| `getRevisions(Order.class,id)` | ID này đổi ở các revisions nào? |
-| `find(Order.class,id,rev)` | ID này có state gì tại rev? |
-| `forEntitiesAtRevision(Order.class,rev)` | Những IDs nào tồn tại tại rev và có state gì? |
-| `forRevisionsOfEntity(Order.class,false,true)` | Những change events ADD/MOD/DEL của Order là gì? |
+| `getRevisions(Order.class,id)` | At which revisions did this ID change? |
+| `find(Order.class,id,rev)` | What state did this ID have at rev? |
+| `forEntitiesAtRevision(Order.class,rev)` | Which IDs existed at rev and with what state? |
+| `forRevisionsOfEntity(Order.class,false,true)` | What are Order's ADD/MOD/DEL change events? |
 
-Đây là bảng phân biệt cần nhớ trước khi xây màn hình audit.
+This comparison table is essential before building an audit screen.
 
-## 12. `forRevisionsOfEntity`: truy vấn sự kiện thay đổi
+## 12. `forRevisionsOfEntity`: Querying Change Events
 
-Đây là API trọng tâm khi cần xác định **thêm/sửa/xóa**:
+This is the central API when you need to identify **add/modify/delete**:
 
 ```java
 import org.hibernate.envers.query.AuditEntity;
@@ -465,7 +465,7 @@ AuditQuery query = reader.createQuery()
 List<?> rows = query.getResultList();
 ```
 
-Hai tham số boolean:
+Two boolean parameters:
 
 ```java
 forRevisionsOfEntity(
@@ -475,16 +475,16 @@ forRevisionsOfEntity(
 )
 ```
 
-- `selectEntitiesOnly=false`: kết quả gồm snapshot entity, revision metadata và RevisionType.
-- `selectDeletedEntities=true`: bao gồm audit rows loại DEL.
-- Nếu `selectEntitiesOnly=true`, query thường trả entity versions trực tiếp và không có tuple RevisionType tương ứng.
-- Nếu `selectDeletedEntities=false`, DEL rows bị loại khỏi kết quả.
+- `selectEntitiesOnly=false`: results include entity snapshot, revision metadata, and RevisionType.
+- `selectDeletedEntities=true`: includes DEL audit rows.
+- If `selectEntitiesOnly=true`, the query usually returns entity versions directly without the RevisionType tuple.
+- If `selectDeletedEntities=false`, DEL rows are excluded from results.
 
-**Để xây timeline đầy đủ ADD/MOD/DEL, thông thường dùng `false, true`.**
+**To build a complete ADD/MOD/DEL timeline, normally use `false, true`.**
 
-## 13. Đọc tuple kết quả đúng cách
+## 13. Reading the Result Tuple Properly
 
-Khi `selectEntitiesOnly=false`, mỗi result thường là `Object[]`:
+When `selectEntitiesOnly=false`, each result is typically `Object[]`:
 
 ```text
 tuple[0] : entity snapshot
@@ -492,7 +492,7 @@ tuple[1] : revision entity metadata
 tuple[2] : RevisionType
 ```
 
-Ví dụ:
+Example:
 
 ```java
 for (Object raw : rows) {
@@ -508,45 +508,45 @@ for (Object raw : rows) {
         (RevisionType) tuple[2];
 
     switch (type) {
-        case ADD -> System.out.println("Đã thêm");
-        case MOD -> System.out.println("Đã sửa");
-        case DEL -> System.out.println("Đã xóa");
+        case ADD -> System.out.println("Added");
+        case MOD -> System.out.println("Modified");
+        case DEL -> System.out.println("Deleted");
     }
 }
 ```
 
-### Hai lỗi cast phổ biến
+### Two Common Cast Mistakes
 
-**Sai 1:**
+**Wrong 1:**
 
 ```java
 PurchaseOrder order = (PurchaseOrder) rows.get(0);
 ```
 
-Sai nếu query trả tuple.
+Wrong if the query returns tuples.
 
-**Sai 2:**
+**Wrong 2:**
 
 ```java
 Object[] tuple = (Object[]) rows.get(0);
 ```
 
-Sai nếu bạn tạo query với `selectEntitiesOnly=true` và result là entity instance.
+Wrong if you built the query with `selectEntitiesOnly=true` and results are entity instances.
 
-Khi audit query có projection đặc thù, result shape có thể thay đổi. Luôn dựa vào API signature và cấu hình query thật.
+When an audit query uses custom projections, result shape can change. Always check the actual API signature and query configuration.
 
-## 14. Chọn đúng tổ hợp hai boolean
+## 14. Choosing the Right Pair of Booleans
 
-| Gọi API | Kết quả | Dùng khi |
+| API Call | Result | Use When |
 |---|---|---|
-| `forRevisionsOfEntity(E.class,true,false)` | Entity snapshots ADD/MOD, bỏ DEL | Chỉ cần các versions có dữ liệu |
-| `forRevisionsOfEntity(E.class,true,true)` | Entity snapshots gồm deletion revisions | Không cần type metadata |
-| `forRevisionsOfEntity(E.class,false,false)` | Tuples snapshot/metadata/type, bỏ DEL | Chỉ ADD và MOD |
-| `forRevisionsOfEntity(E.class,false,true)` | Tuples snapshot/metadata/type, gồm DEL | Timeline đầy đủ |
+| `forRevisionsOfEntity(E.class,true,false)` | ADD/MOD entity snapshots, omitting DEL | Only need versions with data |
+| `forRevisionsOfEntity(E.class,true,true)` | Entity snapshots including deletion revisions | Do not need type metadata |
+| `forRevisionsOfEntity(E.class,false,false)` | Tuples snapshot/metadata/type, omitting DEL | Only ADD and MOD |
+| `forRevisionsOfEntity(E.class,false,true)` | Tuples snapshot/metadata/type, including DEL | Complete timeline |
 
-Nếu trang lịch sử có yêu cầu “Đã xóa lúc nào?”, tổ hợp cuối phù hợp hơn vì DEL event có thể được phân biệt rõ.
+If the history page requires "When was it deleted?", the last combination is better because DEL events can be clearly distinguished.
 
-## 15. Lọc theo entity ID
+## 15. Filtering by Entity ID
 
 ```java
 AuditQuery query = reader.createQuery()
@@ -554,22 +554,22 @@ AuditQuery query = reader.createQuery()
     .add(AuditEntity.id().eq(orderId));
 ```
 
-`AuditEntity.id()` biểu diễn ID của audited entity, không phải revision ID.
+`AuditEntity.id()` represents the audited entity's ID, not the revision ID.
 
-Nếu entity dùng composite key:
+If the entity uses a composite key:
 
 ```java
 @EmbeddedId
 private OrderLineId id;
 ```
 
-giá trị truyền vào phải khớp identifier mapping. Không tự thay composite key bằng một `Long` ngẫu nhiên.
+the passed value must match the identifier mapping. Do not substitute a random `Long` for a composite key.
 
-Trong multi-tenancy, ID có thể chưa đủ phân biệt tenant. Xem thêm phần bảo mật và tenant isolation.
+In multi-tenancy, ID alone may not distinguish tenants. See also the security and tenant isolation sections.
 
-## 16. Lọc theo ADD, MOD và DEL
+## 16. Filtering by ADD, MOD, and DEL
 
-### Chỉ ADD
+### ADD Only
 
 ```java
 List<?> additions = reader.createQuery()
@@ -579,7 +579,7 @@ List<?> additions = reader.createQuery()
     .getResultList();
 ```
 
-### Chỉ MOD
+### MOD Only
 
 ```java
 List<?> modifications = reader.createQuery()
@@ -589,7 +589,7 @@ List<?> modifications = reader.createQuery()
     .getResultList();
 ```
 
-### Chỉ DEL
+### DEL Only
 
 ```java
 List<?> deletions = reader.createQuery()
@@ -599,31 +599,31 @@ List<?> deletions = reader.createQuery()
     .getResultList();
 ```
 
-Với code trên, `selectDeletedEntities=true` cần thiết để DEL rows có thể xuất hiện. Tránh cố xác định loại event bằng cách xem snapshot có null hoặc không: deletion row có thể thiếu audited fields, nhưng ADD/MOD cũng có thể chứa nullable properties.
+In the code above, `selectDeletedEntities=true` is required for DEL rows to appear. Avoid trying to infer event type by checking whether snapshot fields are null: deletion rows may lack audited fields, yet ADD/MOD can also have nullable properties.
 
-## 17. Sắp xếp theo revision number
+## 17. Ordering by Revision Number
 
-Dùng:
+Use:
 
 ```java
 .addOrder(AuditEntity.revisionNumber().asc())
 ```
 
-để xem từ cũ đến mới.
+to view oldest to newest.
 
-Dùng:
+Use:
 
 ```java
 .addOrder(AuditEntity.revisionNumber().desc())
 ```
 
-để xem mới nhất trước.
+to view newest first.
 
-Revision number là khóa sắp thứ tự audit phổ biến. Không dùng timestamp làm duy nhất ordering key khi cần thứ tự mốc revision, vì timestamps có thể cùng giá trị hoặc không phản ánh chính xác thứ tự commit giữa concurrent transactions.
+Revision number is the standard audit ordering key. Do not use timestamp as the sole ordering key when exact revision milestone order is required, because timestamps may tie or not reflect exact commit order across concurrent transactions.
 
-Với màn hình quản trị, hiển thị cả `revision number` lẫn thời điểm để dễ chẩn đoán.
+For admin screens, display both `revision number` and timestamp for easier diagnosis.
 
-## 18. Truy vấn lần thay đổi mới nhất
+## 18. Querying the Latest Change
 
 ```java
 List<?> latest = reader.createQuery()
@@ -639,11 +639,11 @@ if (!latest.isEmpty()) {
 }
 ```
 
-Nếu `lastType=DEL`, đây là deletion event cuối được Envers ghi cho entity identity đó. Nhưng còn phải xét soft delete, ID reuse, audit retention và external writes nếu dùng nó để kết luận entity hiện không tồn tại.
+If `lastType=DEL`, this is the last deletion event recorded by Envers for that entity identity. Still, soft delete, ID reuse, audit retention, and external writes must be considered before concluding the entity currently does not exist.
 
-**Muốn biết state hiện tại, hãy đọc bảng domain authoritative theo transaction policy**, không suy luận mọi điều từ audit table.
+**To know current state, read the authoritative domain table under transaction policy**, rather than inferring everything from the audit table.
 
-## 19. Truy vấn revisions sau một mốc
+## 19. Querying Revisions After a Milestone
 
 ```java
 AuditQuery query = reader.createQuery()
@@ -653,15 +653,15 @@ AuditQuery query = reader.createQuery()
     .addOrder(AuditEntity.revisionNumber().asc());
 ```
 
-Các comparator khác như `ge`, `le`, `lt`, `eq` có thể dùng tùy mục tiêu.
+Other comparators like `ge`, `le`, `lt`, `eq` can be used depending on goal.
 
-Dạng này phù hợp với incremental timeline: client đã nhận đến revision 100 và chỉ muốn records có revision lớn hơn 100.
+This pattern fits an incremental timeline: the client has received up to revision 100 and only wants records with revision greater than 100.
 
-Không tính `lastSeenRevision + 1` rồi mong revision kế tiếp tồn tại. Revision IDs có thể có gaps và có thể bị dùng bởi entity khác.
+Do not compute `lastSeenRevision + 1` expecting the next revision to exist. Revision IDs can have gaps and can be used by other entities.
 
-## 20. Phân trang audit history
+## 20. Paginating Audit History
 
-Khi một entity có hàng nghìn revisions:
+When an entity has thousands of revisions:
 
 ```java
 List<?> page = reader.createQuery()
@@ -673,11 +673,11 @@ List<?> page = reader.createQuery()
     .getResultList();
 ```
 
-Lấy toàn bộ lịch sử rồi cắt trong Java có thể tốn RAM và DB I/O. Audit table thường tăng trưởng mãi, nên pagination rất quan trọng.
+Fetching the entire history and slicing in Java wastes RAM and DB I/O. Audit tables usually grow indefinitely, so pagination is essential.
 
-### Keyset pagination theo revision
+### Keyset Pagination by Revision
 
-Nếu client có cursor `beforeRevision`:
+If the client has a cursor `beforeRevision`:
 
 ```java
 List<?> nextPage = reader.createQuery()
@@ -689,11 +689,11 @@ List<?> nextPage = reader.createQuery()
     .getResultList();
 ```
 
-Cách này tránh offset lớn và giảm nguy cơ trùng/bỏ kết quả khi lịch sử tiếp tục phát triển. Nếu không có cursor, tạo query không có điều kiện `lt`.
+This avoids large offsets and reduces duplicate/skipped results as history continues growing. If no cursor is present, build the query without the `lt` condition.
 
-## 21. Đọc revision metadata
+## 21. Reading Revision Metadata
 
-Envers dùng revision entity để lưu metadata, thường có ID và timestamp. Trong các cấu hình mặc định phổ biến, element thứ hai của tuple là `DefaultRevisionEntity`:
+Envers uses a revision entity to store metadata, usually including ID and timestamp. In common default setups, the second element of the tuple is `DefaultRevisionEntity`:
 
 ```java
 import org.hibernate.envers.DefaultRevisionEntity;
@@ -709,30 +709,30 @@ long epochMillis = revision.getTimestamp();
 Instant when = Instant.ofEpochMilli(epochMillis);
 ```
 
-**Chỉ cast như trên nếu persistence unit thực sự dùng default revision entity.** Một `@RevisionEntity` custom sẽ tạo class metadata riêng.
+**Only cast as above if the persistence unit actually uses the default revision entity.** A custom `@RevisionEntity` produces its own metadata class.
 
-Các tên bảng/cột mặc định như `REVINFO`, `REV`, `REVTSTMP` có thể thay đổi theo mapping và naming strategy.
+Default table/column names such as `REVINFO`, `REV`, `REVTSTMP` may change depending on mapping and naming strategy.
 
-## 22. Lấy thời điểm bằng `getRevisionDate`
+## 22. Getting Time via `getRevisionDate`
 
-Nếu chỉ có revision number:
+If you only have a revision number:
 
 ```java
 Date date = reader.getRevisionDate(revisionNumber);
 Instant at = date.toInstant();
 ```
 
-Đây là API tiện khi không có revision metadata tuple. Nhưng trong timeline dài, gọi cho từng revision có thể tăng số audit queries. Tối ưu hơn là đọc timestamp trực tiếp từ metadata đã có.
+This is a convenient API when you do not have the revision metadata tuple. However, in a long timeline, calling it for every revision increases the number of audit queries. It is better to read the timestamp directly from already-fetched metadata.
 
-### Thời điểm này có phải commit time?
+### Is This Commit Time?
 
-Không nên mặc định như vậy. Revision timestamp gắn với thời điểm metadata được tạo theo Hibernate Envers/provider, không phải cam kết tuyệt đối về thứ tự commit của các transactions concurrent.
+Do not assume so. Revision timestamp is tied to when metadata was created per Hibernate Envers/provider, not an absolute guarantee of commit order across concurrent transactions.
 
-Nếu yêu cầu pháp lý “mọi thay đổi commit trong khoảng UTC chính xác”, cân nhắc cơ chế commit timestamp authoritative riêng khi Envers timestamp chưa đáp ứng.
+If legally mandated to report "all changes committed within exact UTC interval", consider a separate authoritative commit timestamp mechanism when Envers timestamps do not suffice.
 
-## 23. Tìm revision gần một mốc thời gian
+## 23. Finding a Revision Near a Point in Time
 
-`AuditReader` có API dạng:
+`AuditReader` has an API like:
 
 ```java
 Number revisionForTime =
@@ -741,18 +741,18 @@ Number revisionForTime =
     );
 ```
 
-Nó giúp quy đổi mốc thời gian sang revision theo contract API. Cần chú ý:
+It helps convert a timestamp to a revision per the API contract. Note:
 
-- Nếu không có revision phù hợp, API có thể ném exception.
-- Timestamp precision phụ thuộc persistence representation.
-- Không bảo đảm revision timestamp chính là thời điểm người dùng nhấn nút.
-- Concurrent transactions có thể tạo khác biệt giữa thứ tự revision và thời điểm commit.
+- If no matching revision exists, the API may throw an exception.
+- Timestamp precision depends on persistence representation.
+- Does not guarantee the revision timestamp is exactly when the user clicked the button.
+- Concurrent transactions can create differences between revision order and commit time.
 
-Phân biệt “các changes xảy ra trong ngày” với “state as-of cuối ngày”. Hai báo cáo cần truy vấn và diễn giải khác nhau.
+Distinguish "changes that occurred during the day" from "state as-of end of day". The two reports require different queries and interpretations.
 
-## 24. `findRevision` khi có custom metadata
+## 24. `findRevision` with Custom Metadata
 
-Nếu có revision entity do dự án tạo:
+If the project defines a revision entity:
 
 ```java
 CustomRevisionEntity metadata = reader.findRevision(
@@ -761,13 +761,13 @@ CustomRevisionEntity metadata = reader.findRevision(
 );
 ```
 
-Có thể đọc actor, correlation ID hoặc tenant nếu chúng thực sự được custom metadata lưu.
+You can read actor, correlation ID, or tenant if actually stored by the custom metadata.
 
-Nhưng nếu bạn đã query `forRevisionsOfEntity(..., false, true)`, element tuple thứ hai thường đã chứa revision metadata object. Truy vấn thêm `findRevision` cho từng row có thể gây N+1.
+However, if you already queried `forRevisionsOfEntity(..., false, true)`, the second tuple element already holds the revision metadata object. Querying `findRevision` again per row can cause N+1 queries.
 
-## 25. Tạo custom revision entity ghi actor
+## 25. Creating a Custom Revision Entity to Record Actor
 
-Một custom revision entity minh họa:
+An illustrative custom revision entity:
 
 ```java
 import jakarta.persistence.*;
@@ -827,18 +827,18 @@ public class ActorRevisionListener
 }
 ```
 
-`AuditActorContext` là helper **do ứng dụng tự định nghĩa**, không phải class có sẵn trong Envers.
+`AuditActorContext` is an **application-defined** helper, not a built-in Envers class.
 
-### Các yêu cầu quan trọng
+### Important Requirements
 
-- Actor phải đến từ authentication context tin cậy.
-- Xử lý background jobs và message consumers không có HTTP user.
-- Tránh thread-local bị rò rỉ hoặc mất context trong asynchronous execution.
-- Revision listener chạy khi revision được tạo, không phải after-commit.
-- Một revision có thể chứa nhiều entity changes; actor metadata là thuộc tính của revision, không phải tự động có actor khác cho từng row.
-- Nếu multi-tenant, lưu tenant identifier một cách phù hợp với authorization policy.
+- Actor must come from a trusted authentication context.
+- Handle background jobs and message consumers lacking an HTTP user.
+- Avoid leaked thread-locals or lost context in asynchronous execution.
+- Revision listener runs when the revision is created, not after commit.
+- One revision can contain multiple entity changes; actor metadata belongs to the revision, not automatically a different actor per row.
+- If multi-tenant, store tenant identifier appropriately per authorization policy.
 
-## 26. Đọc custom revision entity trong tuple
+## 26. Reading Custom Revision Entity in Tuples
 
 ```java
 Object[] tuple = (Object[]) raw;
@@ -860,9 +860,9 @@ System.out.printf(
 );
 ```
 
-Khi dùng custom revision metadata, không cast sang `DefaultRevisionEntity`.
+When using custom revision metadata, do not cast to `DefaultRevisionEntity`.
 
-### Lọc theo actor
+### Filtering by Actor
 
 ```java
 List<?> changesByJob = reader.createQuery()
@@ -875,11 +875,11 @@ List<?> changesByJob = reader.createQuery()
     .getResultList();
 ```
 
-`revisionProperty("actor")` là property của revision metadata, không phải field `actor` trong PurchaseOrder.
+`revisionProperty("actor")` is a property of revision metadata, not an `actor` field in PurchaseOrder.
 
-## 27. Đóng gói kiểu thay đổi thành domain-facing DTO
+## 27. Wrapping Change Type in a Domain-Facing DTO
 
-Không nên expose trực tiếp Envers tuple qua HTTP. Tạo kiểu API rõ ràng:
+Do not expose raw Envers tuples directly over HTTP. Create explicit API types:
 
 ```java
 public enum ChangeAction {
@@ -899,7 +899,7 @@ public record OrderChange(
 ) {}
 ```
 
-Map Envers enum:
+Map the Envers enum:
 
 ```java
 static ChangeAction toAction(RevisionType type) {
@@ -911,11 +911,11 @@ static ChangeAction toAction(RevisionType type) {
 }
 ```
 
-Nếu audit entry là DEL và không lưu property values at delete, API có thể trả `status=null` hoặc một payload riêng cho deletion event. Không tự điền status cuối cùng bằng assumption nếu chưa đọc snapshot trước deletion.
+If an audit entry is DEL and does not store property values at delete, the API can return `status=null` or a dedicated deletion event payload. Do not fill in the last status by assumption without reading the pre-deletion snapshot.
 
-## 28. Service đọc timeline với default revision entity
+## 28. Service Reading a Timeline with Default Revision Entity
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -960,7 +960,7 @@ public class OrderAuditService {
                     revision.getTimestamp()
                 ),
                 toAction(type),
-                null, // Default metadata chưa có actor.
+                null, // Default metadata does not have actor.
                 type == RevisionType.DEL
                     ? null : snapshot.getStatus(),
                 type == RevisionType.DEL
@@ -972,36 +972,36 @@ public class OrderAuditService {
 }
 ```
 
-Ví dụ cần các imports phù hợp `jakarta.persistence`, `org.hibernate.envers`, `org.springframework`, `java.time` và `java.util`. Record, helper `toAction` và entity được định nghĩa ở các phần trước.
+The example requires suitable imports from `jakarta.persistence`, `org.hibernate.envers`, `org.springframework`, `java.time`, and `java.util`. The record, `toAction` helper, and entity were defined in previous sections.
 
-Đây là phương pháp minh họa với **default revision entity**. Nếu đã cài `ActorRevisionEntity`, thay cast và map actor theo class custom đó.
+This illustrates the approach with **default revision entity**. If `ActorRevisionEntity` is configured, update the cast and map actor from that custom class.
 
-## 29. Lần xóa và `store_data_at_delete`
+## 29. Deletion Events and `store_data_at_delete`
 
-Khi entity được remove qua Hibernate Envers-aware lifecycle, audit table có thể chứa DEL row. Theo cấu hình thông thường `store_data_at_delete=false`, Envers thường chỉ giữ ID/revision metadata ở DEL row, còn audited property values để null.
+When an entity is removed via Hibernate's Envers-aware lifecycle, the audit table can hold a DEL row. Under the typical default `store_data_at_delete=false`, Envers usually keeps only ID/revision metadata in the DEL row, leaving audited property values null.
 
-Có property Envers phổ biến:
+There is a common Envers property:
 
 ```properties
 org.hibernate.envers.store_data_at_delete=true
 ```
 
-Khi bật theo version/config tương ứng, DEL row có thể lưu trạng thái entity ngay trước khi xóa.
+When enabled per matching version/config, the DEL row can store the entity's state immediately before deletion.
 
-| Cấu hình | Ưu điểm | Đổi lại |
+| Configuration | Advantage | Trade-Off |
 |---|---|---|
-| Không lưu data at delete | DEL row nhỏ hơn | Phải tìm snapshot trước DEL nếu muốn fields |
-| Lưu data at delete | Dễ hiển thị “trước khi xóa” | Lặp dữ liệu, audit table lớn hơn |
+| Do not store data at delete | Smaller DEL row | Must look up snapshot before DEL if fields are needed |
+| Store data at delete | Easier to display "before deletion" | Duplicates data, larger audit table |
 
-### Migration giữa hai chế độ
+### Migration Between Modes
 
-Bật property hôm nay không tự backfill các DEL rows cũ. API có thể cần xử lý hai nhóm: history cũ không đủ fields và history mới có fields.
+Enabling the property today does not automatically backfill old DEL rows. APIs may need to handle two cases: older history lacking fields and newer history with fields.
 
-Không diễn giải DEL row với `totalAmount=null` như một hành động nghiệp vụ đặt total về null.
+Do not interpret a DEL row with `totalAmount=null` as a business action setting total to null.
 
-## 30. Lấy trạng thái cuối trước deletion
+## 30. Retrieving the Final State Before Deletion
 
-Giả sử:
+Suppose:
 
 ```text
 REV 41 ADD
@@ -1010,55 +1010,55 @@ REV 49 MOD
 REV 52 DEL
 ```
 
-Muốn hiển thị “Đơn hàng có tổng tiền 300.000 khi bị xóa”:
+To display "Order had total 300,000 when deleted":
 
-1. Xác định DEL event ở revision 52 bằng `RevisionType.DEL`.
-2. Tìm previous changed revision của cùng Order#10 (ở đây 49).
-3. Đọc snapshot ở 49.
-4. Hiển thị action DELETED tại thời gian revision 52.
-5. Gắn last-known state từ 49 như một trường “trước xóa”.
+1. Identify the DEL event at revision 52 via `RevisionType.DEL`.
+2. Find the previous changed revision of the same Order#10 (here 49).
+3. Read the snapshot at 49.
+4. Display action DELETED at revision 52's time.
+5. Attach last-known state from 49 as a "before delete" field.
 
-Nếu ID có thể được tái sử dụng sau xóa, thuật toán phải phân biệt các chu kỳ tồn tại. Nếu history bị retention truncate, previous snapshot có thể thiếu.
+If IDs can be reused after deletion, the algorithm must distinguish existence lifecycles. If history was truncated by retention, the previous snapshot may be missing.
 
-**Không lấy `REV - 1` để tìm previous entity revision.** Revision 51 có thể thuộc entity khác.
+**Do not use `REV - 1` to find the entity's previous revision.** Revision 51 may belong to another entity.
 
-## 31. Modified flags: biết property nào đã đổi
+## 31. Modified Flags: Knowing Which Property Changed
 
-Envers hỗ trợ modified flags, cho phép theo dõi field-level changes.
+Envers supports modified flags, allowing tracking of field-level changes.
 
-Ví dụ:
+Example:
 
 ```java
 @Audited(withModifiedFlag = true)
 private OrderStatus status;
 ```
 
-Hoặc cấu hình global theo version:
+Or global configuration per version:
 
 ```properties
 org.hibernate.envers.global_with_modified_flag=true
 ```
 
-Envers có thể sinh thêm cột audit dạng:
+Envers can generate additional audit columns like:
 
 ```text
 status_MOD
 totalAmount_MOD
 ```
 
-Tên thực phụ thuộc naming strategy, flag suffix và annotation overrides.
+Actual names depend on naming strategy, flag suffix, and annotation overrides.
 
-### So sánh hai tầng thông tin
+### Comparing Two Layers of Information
 
-- `REVTYPE.MOD`: entity có audited change ở revision.
-- `status_MOD=true`: field `status` được đánh dấu thay đổi.
-- `totalAmount_MOD=false`: field total không bị đánh dấu thay đổi trong revision đó.
+- `REVTYPE.MOD`: entity had an audited change at the revision.
+- `status_MOD=true`: the `status` field was marked changed.
+- `totalAmount_MOD=false`: total field was not marked changed in that revision.
 
-Một MOD event có thể có nhiều flags true.
+One MOD event can have multiple true flags.
 
-**Phải bật modified flags và migration audit schema phù hợp trước khi query**. Việc thêm flags mới không tự điền lịch sử cũ chính xác.
+**Modified flags must be enabled and the audit schema properly migrated before querying**. Adding new flags does not retroactively populate old history accurately.
 
-## 32. Query field `status` thay đổi
+## 32. Querying When Field `status` Changed
 
 ```java
 List<?> statusChanges = reader.createQuery()
@@ -1069,7 +1069,7 @@ List<?> statusChanges = reader.createQuery()
     .getResultList();
 ```
 
-Nếu chỉ quan tâm **sửa status** (không tính lần tạo/xóa), lọc thêm:
+If you only care about **status updates** (excluding creation/deletion), filter additionally:
 
 ```java
 List<?> statusUpdates = reader.createQuery()
@@ -1084,15 +1084,15 @@ List<?> statusUpdates = reader.createQuery()
     .getResultList();
 ```
 
-`AuditEntity.property("status")` dùng **entity persistent property name**, không nhất thiết là physical column name `status_code` trong DB.
+`AuditEntity.property("status")` uses the **entity persistent property name**, not necessarily the physical DB column name `status_code`.
 
-### Có `hasNotChanged()` không?
+### Is There `hasNotChanged()`?
 
-Envers cũng có thể cung cấp điều kiện `hasNotChanged()` theo property nếu modified flags được hỗ trợ. Nó có nghĩa property **không đổi trong revision event đang xét**, không phải “property chưa bao giờ đổi trong đời entity”.
+Envers can also provide a `hasNotChanged()` predicate per property when modified flags are supported. It means the property **did not change in the revision event under examination**, not "the property never changed in the entity's lifetime".
 
-## 33. Không có modified flags thì so sánh snapshots
+## 33. Comparing Snapshots When Modified Flags Are Absent
 
-Nếu audit schema cũ không lưu `status_MOD`, có thể so sánh hai snapshots:
+If an older audit schema does not store `status_MOD`, you can compare two snapshots:
 
 ```java
 PurchaseOrder before =
@@ -1113,13 +1113,13 @@ boolean amountChanged =
     ) != 0;
 ```
 
-Với `BigDecimal`, `compareTo` thường diễn đạt so sánh giá trị số đúng hơn `equals` nếu scale không phải một phần của business semantics.
+For `BigDecimal`, `compareTo` usually expresses numeric equality more accurately than `equals` when scale is not part of business semantics.
 
-### Chọn đúng previous revision
+### Choosing the Right Previous Revision
 
-Nếu revisions của entity là `41,44,49`, previous của 49 là 44. Không dùng `48` hoặc đơn giản `49-1`.
+If the entity's revisions are `41,44,49`, the previous of 49 is 44. Do not use `48` or simply `49-1`.
 
-Một cách:
+One way:
 
 ```java
 List<Number> revisions =
@@ -1129,15 +1129,15 @@ for (int i = 1; i < revisions.size(); i++) {
     Number previousRevision = revisions.get(i - 1);
     Number currentRevision = revisions.get(i);
 
-    // Load và diff, nhưng có thể null nếu current là DEL.
+    // Load and diff, though current may be null if DEL.
 }
 ```
 
-Cách lặp qua `getRevisions` đơn giản nhưng có thể tạo nhiều queries. Với timeline lớn, nên dùng snapshots đã trả từ `forRevisionsOfEntity`.
+Looping over `getRevisions` is simple but can issue many queries. For long timelines, use snapshots already returned by `forRevisionsOfEntity`.
 
-## 34. Diff trực tiếp từ timeline tuples
+## 34. Diffing Directly from Timeline Tuples
 
-Nếu đã truy vấn lịch sử tăng dần:
+If history was already queried in ascending order:
 
 ```java
 PurchaseOrder previous = null;
@@ -1165,21 +1165,21 @@ for (Object raw : rows) {
 }
 ```
 
-Hàm `compareSnapshots` và `showDeleteEventWithLastState` là helper minh họa do ứng dụng tự viết.
+`compareSnapshots` and `showDeleteEventWithLastState` are illustrative application-written helpers.
 
-Chú ý:
+Note:
 
-- Nếu trang bắt đầu giữa history, previous snapshot không có trong trang.
-- DEL snapshot có thể không chứa audited field values.
-- ID reuse có thể bắt đầu một chu kỳ ADD mới sau DEL.
-- Associations có thể trỏ tới current non-audited entities.
-- Diff business values cần semantics riêng cho numeric/collections/null.
+- If a page starts mid-history, the previous snapshot is not on that page.
+- DEL snapshots may lack audited field values.
+- ID reuse can start a new ADD lifecycle after DEL.
+- Associations may point to current non-audited entities.
+- Diffing business values needs specific semantics for numerics/collections/nulls.
 
-## 35. Revision metadata tùy biến và truy vấn theo actor
+## 35. Custom Revision Metadata and Querying by Actor
 
-Giả sử custom `ActorRevisionEntity` có field `actor` và `timestamp`.
+Suppose custom `ActorRevisionEntity` has `actor` and `timestamp` fields.
 
-Tìm những thay đổi do một system job:
+Find changes made by a system job:
 
 ```java
 List<?> results = reader.createQuery()
@@ -1193,11 +1193,11 @@ List<?> results = reader.createQuery()
     .getResultList();
 ```
 
-`revisionProperty` truy vấn **revision metadata**, không phải property của PurchaseOrder.
+`revisionProperty` queries **revision metadata**, not a property of PurchaseOrder.
 
-Nếu cần lọc theo tenant, hãy định nghĩa tenant identity và security policy rõ. Revision-level tenant metadata có thể không diễn đạt đủ nếu một transaction chứa changes thuộc nhiều tenants; entity audit state vẫn phải được filter đúng.
+If filtering by tenant is needed, define tenant identity and security policy clearly. Revision-level tenant metadata may not express enough if one transaction contains changes across multiple tenants; entity audit state must still be filtered appropriately.
 
-## 36. Tất cả changes của một entity type trong revision
+## 36. All Changes of One Entity Type in a Revision
 
 ```java
 List<?> changes = reader.createQuery()
@@ -1209,13 +1209,13 @@ List<?> changes = reader.createQuery()
     .getResultList();
 ```
 
-Điều này tìm PurchaseOrder changes trong revision đã chọn. Nếu transaction đó còn sửa Customer hoặc OrderLine, query vẫn chỉ trả **PurchaseOrder**.
+This finds PurchaseOrder changes in the selected revision. If that transaction also modified Customer or OrderLine, the query still returns only **PurchaseOrder**.
 
-Nếu muốn “mọi entity types đã sửa trong transaction này”, Envers có các cross-type revision APIs/configurations ở một số versions, ví dụ theo dõi entity names changed in revision. Điều này có thể yêu cầu cấu hình như `track_entities_changed_in_revision`. Đừng giả định query một entity type bao phủ toàn bộ revision.
+If you want "every entity type modified in this transaction", Envers has cross-type revision APIs/configurations in some versions, such as tracking entity names changed in a revision. This may require configuration like `track_entities_changed_in_revision`. Do not assume querying one entity type covers the whole revision.
 
-## 37. Một revision có thể chứa nhiều entity changes
+## 37. One Revision Can Contain Multiple Entity Changes
 
-Ví dụ:
+Example:
 
 ```text
 REVINFO:
@@ -1229,31 +1229,31 @@ order_lines_AUD:
     id = 202, REV = 100, REVTYPE = MOD
 ```
 
-Cả ba audit rows có thể cùng metadata actor/time của REV 100. Nhưng một sửa đổi OrderLine không bắt buộc tạo MOD của PurchaseOrder, tùy mapping collection auditing, versioning và thay đổi thực tế của parent.
+All three audit rows share the actor/time metadata of REV 100. However, modifying an OrderLine does not necessarily create a MOD on PurchaseOrder, depending on collection auditing mapping, versioning, and actual changes on the parent.
 
-Nếu nghiệp vụ cần “lịch sử toàn bộ aggregate”, phải xác định sẽ tổng hợp audit rows của child entities như thế nào, hoặc kết hợp domain event log riêng.
+If the business needs "history of the entire aggregate", decide how child entity audit rows will be aggregated, or combine with a dedicated domain event log.
 
-## 38. Query theo thời gian và as-of snapshot là hai bài toán
+## 38. Time-Range Queries and As-Of Snapshots Are Two Different Problems
 
-Câu hỏi A:
+Question A:
 
-> Cuối ngày 31/03, danh sách đơn hàng đang tồn tại là gì?
+> At the end of March 31, what was the list of existing orders?
 
-Có thể xác định revision mốc thời gian rồi dùng `forEntitiesAtRevision`. Đây là **as-of state**.
+You can determine the revision at that timestamp and use `forEntitiesAtRevision`. This is **as-of state**.
 
-Câu hỏi B:
+Question B:
 
-> Ngày 31/03, đơn hàng nào đã được tạo, sửa hoặc xóa?
+> On March 31, which orders were created, modified, or deleted?
 
-Cần query **change events**, lọc revision timestamps/ranges, lấy `RevisionType`.
+You must query **change events**, filtering revision timestamps/ranges and reading `RevisionType`.
 
-Không dùng `forEntitiesAtRevision` rồi dán nhãn mọi result là “đã sửa trong ngày”, vì rất nhiều entities có thể tồn tại nhưng không thay đổi trong khoảng đó.
+Do not use `forEntitiesAtRevision` and label every result "modified today", because many entities may have existed without changing during that interval.
 
-Revision timestamp không nhất thiết là commit timestamp tuyệt đối, nên với báo cáo pháp lý cần hiểu ngữ nghĩa thời gian rõ.
+Revision timestamps are not necessarily absolute commit timestamps, so legal reports require clear time semantics.
 
-## 39. Giới hạn Envers với bulk DML
+## 39. Envers Limitations with Bulk DML
 
-Một câu bulk JPQL:
+A bulk JPQL statement:
 
 ```java
 int changed = entityManager.createQuery("""
@@ -1266,9 +1266,9 @@ int changed = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-không tải và dirty-check từng entity. Vì vậy, nó **không phát các Envers entity change events per row** như khi gọi domain method rồi flush.
+does not load and dirty-check each entity. Therefore, it **does not emit per-row Envers entity change events** like calling domain methods and flushing.
 
-Tương tự, bulk DELETE:
+Likewise, bulk DELETE:
 
 ```java
 entityManager.createQuery("""
@@ -1279,19 +1279,19 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-không tương đương vòng `em.remove(entity)` và không tự tạo DEL audit entries cho từng row.
+is not equivalent to looping `em.remove(entity)` and does not automatically create DEL audit entries per row.
 
-### Khi audit là bắt buộc
+### When Auditing Is Mandatory
 
-- Giữ entity-by-entity operations theo chunk, có thể bật JDBC batching.
-- Hoặc thiết kế audited bulk path set-based có transaction và dữ liệu lịch sử rõ ràng.
-- Hoặc chuyển bao phủ mọi writers sang trigger/CDC thích hợp.
+- Keep entity-by-entity operations in chunks, optionally enabling JDBC batching.
+- Or design a set-based audited bulk path with clear transaction and historical data.
+- Or shift coverage of all writers to appropriate triggers/CDC.
 
-Đừng trộn bulk DML với Envers mà không xử lý khoảng trống lịch sử.
+Do not mix bulk DML with Envers without addressing history gaps.
 
-## 40. JDBC và stored procedures cũng có thể bypass Envers
+## 40. JDBC and Stored Procedures Can Also Bypass Envers
 
-Nếu service dùng:
+If a service uses:
 
 ```java
 session.doWork(connection -> {
@@ -1304,17 +1304,17 @@ session.doWork(connection -> {
 });
 ```
 
-đây là raw JDBC SQL; Envers không tự quan sát mỗi row như entity lifecycle.
+this is raw JDBC SQL; Envers does not automatically observe each row as an entity lifecycle event.
 
-Một stored procedure có thể cập nhật nhiều bảng nhưng Envers không tự suy ra side effects bên trong procedure. External scripts và ETL cũng có thể thay đổi dữ liệu mà không có Envers history.
+A stored procedure can update multiple tables, yet Envers cannot infer side effects inside the procedure. External scripts and ETL can also alter data without Envers history.
 
-**Sự vắng mặt của một MOD row không chứng minh dữ liệu chưa từng đổi.** Phải kiểm kê toàn bộ write paths.
+**The absence of a MOD row does not prove data never changed.** Inventory all write paths.
 
-## 41. JDBC batching khác bulk DML trong audit
+## 41. JDBC Batching vs. Bulk DML in Auditing
 
-Khi Hibernate thực hiện nhiều `persist` hoặc managed-entity updates qua stateful `Session`, JDBC batching có thể gộp các SQL executions nhưng entity lifecycle vẫn diễn ra.
+When Hibernate performs multiple `persist` calls or managed-entity updates through a stateful `Session`, JDBC batching groups SQL executions while entity lifecycle still runs.
 
-Ví dụ:
+Example:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -1324,15 +1324,15 @@ for (PurchaseOrder order : orders) {
 entityManager.flush();
 ```
 
-Với `hibernate.jdbc.batch_size` và generator/SQL shape phù hợp, Hibernate có thể JDBC batch inserts. Envers vẫn ghi audit changes theo entity operations.
+With appropriate `hibernate.jdbc.batch_size` and generator/SQL shape, Hibernate can JDBC-batch inserts. Envers still writes audit changes per entity operation.
 
-Ngược lại, một JPQL bulk UPDATE là set-based mutation, bỏ qua per-entity auditing.
+By contrast, a bulk JPQL UPDATE is a set-based mutation, skipping per-entity auditing.
 
-Số **JDBC batch executions** không tương đương số **Envers revisions**. Một transaction có thể chứa nhiều batches nhưng chỉ một audit revision dùng chung cho những audited changes.
+The number of **JDBC batch executions** does not equal the number of **Envers revisions**. One transaction can contain many batches yet share one audit revision for all audited changes.
 
-## 42. Transaction và rollback
+## 42. Transactions and Rollback
 
-Giả sử:
+Suppose:
 
 ```java
 @Transactional
@@ -1347,34 +1347,34 @@ public void confirmThenFail(Long id) {
 }
 ```
 
-Envers audit SQL có thể đã chạy trong transaction, nhưng transaction rollback nên audit writes cũng rollback theo database transactional semantics.
+Envers audit SQL may have already executed in the transaction, but when the transaction rolls back, audit writes also roll back under database transactional semantics.
 
-Do đó, history API sau rollback không nên thấy một committed MOD revision của thao tác đã thất bại.
+Therefore, after rollback, history APIs should not see a committed MOD revision for the failed operation.
 
-### Revision IDs không cần gapless
+### Revision IDs Need Not Be Gapless
 
-Sequence/counter cấp revision IDs có thể tiêu thụ values trước khi rollback. Gaps không tự động cho thấy audit data corruption.
+Sequences/counters allocating revision IDs may consume values before rollback. Gaps do not automatically indicate audit data corruption.
 
-### Revision metadata không phải after-commit event
+### Revision Metadata Is Not an After-Commit Event
 
-`RevisionListener.newRevision` cũng chạy trước kết cục transaction. Đừng gửi email/Kafka từ revision listener với giả định revision đã commit. Nếu cần side effect ngoài DB sau commit, dùng transactional outbox hoặc cơ chế hậu commit thích hợp.
+`RevisionListener.newRevision` also runs before the transaction outcome. Do not send emails or Kafka messages from a revision listener assuming the revision has committed. For post-commit external side effects, use a transactional outbox or appropriate post-commit mechanism.
 
-## 43. Soft delete và REVTYPE
+## 43. Soft Delete and REVTYPE
 
-Một mapping soft-delete có thể biến `remove()` thành SQL UPDATE cờ thay vì DELETE vật lý. Hibernate versions có các tính năng như `@SoftDelete` hoặc custom `@SQLDelete`.
+A soft-delete mapping can turn `remove()` into an SQL UPDATE on a flag instead of a physical DELETE. Hibernate versions have features like `@SoftDelete` or custom `@SQLDelete`.
 
-Trong trường hợp đó, Envers behavior cần được kiểm thử theo version/mapping:
+In that case, Envers behavior must be tested per version/mapping:
 
-- Remove lifecycle có tạo DEL row không?
-- Soft-delete flag có được audit không?
-- Restore/undelete có được hỗ trợ và ghi history như thế nào?
-- Historical query có bị current filters ảnh hưởng không?
+- Does the remove lifecycle create a DEL row?
+- Is the soft-delete flag audited?
+- Are restore/undelete supported and how is history recorded?
+- Are historical queries affected by current filters?
 
-Không gắn cứng “`RevisionType.DEL` = SQL DELETE vật lý” trong business API nếu ứng dụng dùng soft delete. Không mặc định mọi direct SQL update soft-delete flag được Envers audit.
+Do not hardcode "`RevisionType.DEL` = physical SQL DELETE" in business APIs if the app uses soft delete. Do not assume direct SQL updates to the soft-delete flag are audited by Envers.
 
-## 44. Historical associations có thể gây nhầm lẫn
+## 44. Historical Associations Can Be Misleading
 
-Với association:
+With an association:
 
 ```java
 @Entity
@@ -1389,39 +1389,39 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu Customer cũng audited, Envers có thể resolve historical Customer theo revision mapping. Nếu Customer không audited, application có thể cấu hình relation target audit mode khác, ví dụ `RelationTargetAuditMode.NOT_AUDITED`, dẫn tới association tham chiếu current target state.
+If Customer is also audited, Envers can resolve historical Customer per revision mapping. If Customer is not audited, the application may configure another relation target audit mode, such as `RelationTargetAuditMode.NOT_AUDITED`, causing the association to reference current target state.
 
-Điều này quan trọng khi serializing old Order snapshot: một phần graph có thể là **historical state**, phần khác là **current state**. Không tự giả định toàn bộ object graph đã được time-travel tại cùng revision.
+This matters when serializing an old Order snapshot: part of the graph may be **historical state**, while another part is **current state**. Do not assume the entire object graph time-traveled to the same revision.
 
-Nếu API cần lịch sử chính xác, DTO nên chỉ lấy fields/relationships có audit semantics đã xác định.
+If an API needs accurate history, DTOs should include only fields/relationships with well-defined audit semantics.
 
-## 45. Modified flags và migrations
+## 45. Modified Flags and Migrations
 
-Nếu bật `withModifiedFlag=true` sau khi hệ thống đã hoạt động nhiều năm, audit table có thể cần cột flag mới. Nhưng những revision rows cũ chưa có flag history đáng tin cậy.
+If `withModifiedFlag=true` is enabled after the system has operated for years, the audit table may need new flag columns. However, older revision rows lack reliable flag history.
 
-Một migration cần quyết định:
+A migration must decide:
 
-1. Thêm các modified flag columns.
-2. Giá trị cho old audit rows (nullable/default/backfill) được định nghĩa thế nào.
-3. API lịch sử cũ có chuyển sang snapshot diff không.
-4. Envers mapping mới có tương thích schema không.
-5. Query `hasChanged` có cần chỉ áp dụng từ revision boundary nào không.
+1. Add the modified flag columns.
+2. How values for old audit rows (nullable/default/backfill) are defined.
+3. Whether legacy history APIs fall back to snapshot diffs.
+4. Whether the new Envers mapping matches the schema.
+5. Whether `hasChanged` queries should apply only from a certain revision boundary.
 
-Không dùng `hasChanged` trên audit history cũ rồi mặc định mọi field-level change đã được ghi chính xác từ trước.
+Do not run `hasChanged` over old audit history assuming all field-level changes were recorded accurately beforehand.
 
-## 46. DefaultAuditStrategy và ValidityAuditStrategy
+## 46. DefaultAuditStrategy and ValidityAuditStrategy
 
-Envers có những audit strategies ảnh hưởng cách tìm historical state.
+Envers has audit strategies affecting how historical state is found.
 
 ### DefaultAuditStrategy
 
-Một audit row thường có starting revision. Khi truy vấn state ở R, Envers chọn version có revision phù hợp, xét deletion semantics và entity identifier.
+An audit row typically has a starting revision. When querying state at R, Envers selects the version with the matching revision, considering deletion semantics and entity identifier.
 
 ### ValidityAuditStrategy
 
-Có thể lưu ending revision để biểu diễn khoảng hiệu lực, thường với các cột như `REVEND`, và tùy config `REVEND_TSTMP`.
+Can also store an ending revision to represent validity intervals, usually with columns like `REVEND` and optionally `REVEND_TSTMP`.
 
-Ví dụ:
+Example:
 
 ```text
 ADD at REV=41    valid until REV=44
@@ -1430,13 +1430,13 @@ MOD at REV=49    valid until REV=52
 DEL at REV=52    closes entity existence
 ```
 
-Hai strategies có thể tạo SQL as-of khác nhau nhưng **không đổi nghĩa ADD/MOD/DEL**.
+The two strategies can generate different as-of SQL, yet **do not change the meaning of ADD/MOD/DEL**.
 
-Không chuyển audit strategy trên dữ liệu cũ chỉ bằng property config; có thể cần migration/backfill các ending revisions.
+Do not switch audit strategies on existing data just via a property config; migrating/backfilling ending revisions may be necessary.
 
-## 47. Indexing cho audit table
+## 47. Indexing Audit Tables
 
-Một entity hiện tại chỉ có một domain row, nhưng có thể có hàng nghìn audit rows:
+A current entity has just one domain row, yet may have thousands of audit rows:
 
 ```text
 purchase_orders:
@@ -1450,20 +1450,20 @@ purchase_orders_AUD:
   (id=10, REV=20000)
 ```
 
-Truy vấn timeline thường lọc `id` và sort `REV`. Index phù hợp giúp tăng tốc.
+Timeline queries commonly filter by `id` and sort by `REV`. Appropriate indexes speed this up.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```sql
 create index ix_purchase_orders_aud_id_rev
 on purchase_orders_AUD (id, REV);
 ```
 
-Nếu audit table đã có primary key `(id, REV)` và DBMS index đủ phục vụ truy vấn, index trên có thể dư thừa. Chọn theo DDL thật và execution plan, không tạo mọi index minh họa một cách máy móc.
+If the audit table already has primary key `(id, REV)` and the DBMS index suffices for queries, that extra index may be redundant. Decide based on actual DDL and execution plans rather than creating every sample index mechanically.
 
-Query lớn còn phụ thuộc joins với revision metadata, audit strategy và page size.
+Large queries also depend on joins with revision metadata, audit strategy, and page size.
 
-## 48. Cẩn thận query lịch sử tất cả entities không giới hạn
+## 48. Beware of Unbounded History Queries Across All Entities
 
 ```java
 reader.createQuery()
@@ -1471,21 +1471,21 @@ reader.createQuery()
     .getResultList();
 ```
 
-Trên hệ thống lớn, câu này có thể trả hàng triệu audit rows. Nguy cơ:
+On a large system, this can return millions of audit rows. Risks:
 
 - Heap pressure/OutOfMemoryError.
 - Query timeout.
 - Full table scan.
-- Serialize nhiều historical associations.
-- Gây tải lớn lên database production.
+- Serializing many historical associations.
+- Heavy load on the production database.
 
-Hãy thêm ID, tenant, revision range, action filter, pagination hoặc chuyển sang offline reporting pipeline cho xuất dữ liệu lớn.
+Add ID, tenant, revision range, action filters, pagination, or move large exports to an offline reporting pipeline.
 
-## 49. Multi-tenancy và quyền xem lịch sử
+## 49. Multi-Tenancy and History Viewing Permissions
 
-Audit history chứa thông tin quá khứ, có thể cả thông tin đã bị xóa khỏi bảng hiện tại. Vì thế, authorization cho lịch sử cần nghiêm ngặt.
+Audit history holds past data, potentially including data deleted from current tables. Thus, authorization for history must be strict.
 
-Một query:
+A query:
 
 ```java
 reader.createQuery()
@@ -1494,76 +1494,76 @@ reader.createQuery()
     .getResultList();
 ```
 
-chưa chắc đủ an toàn nếu:
+is not necessarily safe if:
 
-- IDs có thể trùng giữa tenants.
-- Một user chỉ có quyền trên một phần entities.
-- Entity đã bị chuyển ownership ở các revisions.
-- Audit query không tự áp dụng mọi filter mà current entity query dùng.
-- Revision metadata chứa PII từ user khác.
+- IDs can collide across tenants.
+- A user only has permission for a subset of entities.
+- An entity changed ownership across revisions.
+- Audit queries do not automatically apply every filter used by current entity queries.
+- Revision metadata contains PII from other users.
 
-Cần tenant-aware key/filters và authorization ở service boundary, kiểm thử với hai tenants trùng ID khi dữ liệu cho phép.
+Require tenant-aware keys/filters and authorization at the service boundary, testing with two tenants sharing identical IDs if the model allows it.
 
-### Không gửi thẳng snapshot entity qua API
+### Never Send Snapshot Entities Straight Over the API
 
-Chuyển sang DTO để hạn chế fields, ẩn audit metadata nhạy cảm và tránh lazy graph traversal. User có quyền xem current order không nhất thiết có quyền xem mọi historical versions của order đó.
+Convert to DTOs to restrict fields, hide sensitive audit metadata, and avoid lazy graph traversal. A user allowed to see the current order is not necessarily allowed to see every historical version of that order.
 
-## 50. Retention và tính đầy đủ của lịch sử
+## 50. Retention and History Completeness
 
-Audit tables có thể tăng rất nhanh. Một policy có thể giữ:
+Audit tables can grow very fast. A policy may keep:
 
-- Toàn bộ revisions cho dữ liệu bắt buộc kiểm toán.
-- 12/24 tháng cho dữ liệu thông thường.
-- Revisions cũ ở archive/warehouse.
-- Một phần fields được anonymize theo quy định riêng tư.
+- All revisions for mandatory-audit data.
+- 12/24 months for regular data.
+- Older revisions in an archive/warehouse.
+- Certain fields anonymized per privacy rules.
 
-Nếu lịch sử đã bị retention truncate, không thể kết luận “không có ADD revision” nghĩa là entity không được tạo. Tương tự, previous snapshot dùng diff có thể không còn.
+If history has been truncated by retention, you cannot conclude "no ADD revision" means the entity was never created. Likewise, previous snapshots used for diffs may no longer exist.
 
-Các audit rows của nhiều entity types cùng tham chiếu một revision metadata row; không được xóa `REVINFO` cũ tùy tiện nếu các bảng audit vẫn cần nó. Với ValidityAuditStrategy còn phải xét ending revision references.
+Audit rows across multiple entity types share one revision metadata row; never delete old `REVINFO` rows arbitrarily if other audit tables still reference them. With ValidityAuditStrategy, ending revision references must also be considered.
 
-## 51. Lịch sử và yêu cầu xóa dữ liệu cá nhân
+## 51. History and Personal Data Erasure Requests
 
-Xóa entity khỏi domain table không tự xóa lịch sử Envers. Nếu audit snapshots chứa email, địa chỉ hay PII, chúng có thể tồn tại lâu hơn dữ liệu hiện tại.
+Deleting an entity from a domain table does not automatically delete Envers history. If audit snapshots store email, address, or PII, they can outlive current data.
 
-Cần thiết kế:
+Design:
 
-- Những fields nào thực sự cần `@Audited`.
-- `@NotAudited` cho dữ liệu không nên lưu phiên bản.
-- Retention/anonymization policy.
-- Quyền truy vấn audit.
-- Backup và archive behavior.
-- Encryption, logging và data access review.
-- Quy trình đáp ứng yêu cầu xóa dữ liệu phù hợp pháp luật/chính sách.
+- Which fields truly need `@Audited`.
+- `@NotAudited` for data that should not be versioned.
+- Retention/anonymization policies.
+- Audit query permissions.
+- Backup and archive behavior.
+- Encryption, logging, and data access reviews.
+- Processes for fulfilling deletion requests per applicable law/policy.
 
-Envers lưu lịch sử; nó không tự triển khai privacy compliance.
+Envers stores history; it does not implement privacy compliance automatically.
 
-## 52. Khôi phục state cũ: đọc không đồng nghĩa cập nhật
+## 52. Restoring Old State: Reading Is Not Updating
 
-`AuditReader.find` trả historical state để xem, **không phải current managed entity để sửa tùy tiện**.
+`AuditReader.find` returns historical state for viewing, **not a current managed entity to mutate arbitrarily**.
 
-Sai về ý tưởng:
+Conceptually wrong:
 
 ```java
 PurchaseOrder historical =
     reader.find(PurchaseOrder.class, orderId, 44);
 
 historical.confirm();
-// Không coi đây là cách cập nhật current row.
+// Do not treat this as updating the current row.
 ```
 
-Muốn khôi phục:
+To restore:
 
-1. Đọc historical snapshot.
-2. Xác minh quyền restore và business constraints.
-3. Load current managed entity bằng EntityManager bình thường.
-4. Áp các giá trị cần phục hồi qua domain methods.
-5. Để optimistic locking và database constraints bảo vệ update.
-6. Commit transaction.
-7. Envers ghi **revision mới** cho thao tác phục hồi nếu audited state thay đổi.
+1. Read the historical snapshot.
+2. Verify restore permissions and business constraints.
+3. Load the current managed entity via standard EntityManager.
+4. Apply restored values via domain methods.
+5. Let optimistic locking and database constraints guard the update.
+6. Commit the transaction.
+7. Envers records a **new revision** for the restore operation if audited state changed.
 
-Không `persist` trực tiếp old snapshot có ID cũ nếu chưa có chủ đích về recreate và identity.
+Do not directly `persist` an old snapshot with its old ID without explicit intent regarding recreation and identity.
 
-## 53. Ví dụ restore một trường
+## 53. Example: Restoring One Field
 
 ```java
 @Transactional
@@ -1596,22 +1596,22 @@ public void restoreTotal(Long id, Number oldRevision) {
 }
 ```
 
-Đây là một ví dụ phục hồi có giới hạn. Nếu current entity đã bị xóa, business logic tái tạo cần xem ID generator, external references, associations và uniqueness. Không tự `merge(old)` rồi kỳ vọng lịch sử trở lại theo cách an toàn.
+This is a scoped restore example. If the current entity was deleted, business recreation logic must consider ID generators, external references, associations, and uniqueness. Do not blindly `merge(old)` expecting history to revert safely.
 
-## 54. Integration test: ADD, MOD, DEL ở ba transactions
+## 54. Integration Test: ADD, MOD, DEL Across Three Transactions
 
-Một kịch bản test quan trọng:
+An important test scenario:
 
 1. Transaction T1: persist Order, commit.
 2. Transaction T2: load Order, confirm, commit.
 3. Transaction T3: load Order, remove, commit.
-4. Transaction T4: query audit history bằng EntityManager riêng.
-5. Assert các event types theo thứ tự ADD → MOD → DEL.
-6. Assert ADD/MOD snapshots có giá trị đúng.
-7. Assert DEL xuất hiện khi `selectDeletedEntities=true`.
-8. Assert historical as-of state trước/giữa/sau các revisions.
+4. Transaction T4: query audit history with a separate EntityManager.
+5. Assert event types in order ADD → MOD → DEL.
+6. Assert ADD/MOD snapshots have accurate values.
+7. Assert DEL appears when `selectDeletedEntities=true`.
+8. Assert historical as-of states before/between/after revisions.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 @Test
@@ -1634,9 +1634,9 @@ void recordsAddModifyDelete() {
 }
 ```
 
-Helpers cần test infrastructure và transaction setup tương ứng. Không thực hiện ADD/MOD/DEL trong **một transaction** rồi đòi ba revisions tách biệt; Envers ghi lịch sử theo transaction/unit of work.
+Helpers need corresponding test infrastructure and transaction setup. Do not perform ADD/MOD/DEL in **one transaction** and expect three separate revisions; Envers records history per transaction/unit of work.
 
-## 55. Test rollback không để lại committed revision
+## 55. Testing That Rollback Leaves No Committed Revision
 
 ```java
 @Test
@@ -1663,24 +1663,24 @@ void rollbackDoesNotKeepModRevision() {
 }
 ```
 
-Sau rollback, đọc qua transaction/EntityManager mới. Không dùng lại persistence context đã gặp exception để kết luận audit state.
+After rollback, read through a fresh transaction/EntityManager. Never reuse a persistence context that hit an exception to inspect audit state.
 
-## 56. Test modified flags
+## 56. Testing Modified Flags
 
-Với `@Audited(withModifiedFlag=true)`:
+With `@Audited(withModifiedFlag=true)`:
 
 - Persist entity `status=NEW`, commit.
-- Update chỉ `totalAmount`, commit.
-- Update chỉ `status`, commit.
+- Update only `totalAmount`, commit.
+- Update only `status`, commit.
 - Query `RevisionType.MOD` + `status.hasChanged()`.
-- Assert chỉ revision đổi status được trả.
-- Tương tự cho amount.
-- Kiểm tra schema đã có flag columns.
-- Chạy trên DBMS/driver thật.
+- Assert only the revision changing status is returned.
+- Same for amount.
+- Verify the schema has the flag columns.
+- Run against the real DBMS/driver.
 
-Nếu field dùng custom converter, embeddable hoặc mutable type, dirty checking/flag semantics có thể cần test riêng.
+If a field uses a custom converter, embeddable, or mutable type, dirty checking/flag semantics may need dedicated tests.
 
-## 57. Test bulk DML bypass Envers
+## 57. Testing Bulk DML Bypassing Envers
 
 ```java
 @Test
@@ -1705,157 +1705,157 @@ void bulkUpdateSkipsPerEntityAudit() {
 }
 ```
 
-Nếu test chứng minh database thay đổi nhưng Envers history không tăng, đó là phát hiện quan trọng về **audit coverage**. Không nên bỏ qua khi yêu cầu tuân thủ đòi audit mọi thay đổi.
+If the test proves the database changed yet Envers history did not grow, that is an important finding about **audit coverage**. Do not ignore it when compliance requires auditing every change.
 
-## 58. Kiểm thử database production-equivalent
+## 58. Testing on a Production-Equivalent Database
 
-Audit tables và revision metadata phụ thuộc Hibernate Dialect, generators, SQL types và migration schema. H2 có thể không phản ánh PostgreSQL/Oracle/MySQL/SQL Server behavior.
+Audit tables and revision metadata depend on Hibernate Dialect, generators, SQL types, and schema migrations. H2 may not reflect PostgreSQL/Oracle/MySQL/SQL Server behavior.
 
-Nên dùng database giống production, thường qua Testcontainers hoặc test environment được quản lý:
+Use a database matching production, typically via Testcontainers or a managed test environment:
 
-- Hibernate/Envers versions trùng production.
-- Migrations tạo domain/audit schema chính xác.
-- Revision ID generator/sequence hoạt động.
-- Constraints và indexes tồn tại.
-- Transaction rollback đã được xác nhận.
-- IDENTITY/SEQUENCE behavior được kiểm tra.
-- Timeline pagination có query plans hợp lý.
-- Custom revision actor/tenant metadata hoạt động trong HTTP và background jobs.
+- Hibernate/Envers versions match production.
+- Migrations create domain/audit schemas accurately.
+- Revision ID generators/sequences work.
+- Constraints and indexes exist.
+- Transaction rollback is verified.
+- IDENTITY/SEQUENCE behavior is checked.
+- Timeline pagination has reasonable query plans.
+- Custom revision actor/tenant metadata works in both HTTP and background jobs.
 
-Đừng chỉ chạy `hbm2ddl.auto=create-drop` rồi kết luận Flyway production schema tương thích.
+Do not just run `hbm2ddl.auto=create-drop` and conclude Flyway production schema is compatible.
 
-## 59. Các lỗi thường gặp
+## 59. Common Errors
 
-### Không thấy DEL row
+### DEL Row Missing
 
-Có thể `selectDeletedEntities=false`. Dùng `true` và xác nhận delete đi qua Envers-aware entity remove.
+Perhaps `selectDeletedEntities=false`. Use `true` and verify deletion went through Envers-aware entity removal.
 
-### `ClassCastException` từ `getResultList()`
+### `ClassCastException` from `getResultList()`
 
-`selectEntitiesOnly=false` trả tuple `Object[]`, không phải entity trực tiếp. Cast đúng ba thành phần.
+`selectEntitiesOnly=false` returns `Object[]` tuples, not entities directly. Cast all three elements properly.
 
-### Cast `DefaultRevisionEntity` bị lỗi
+### Casting `DefaultRevisionEntity` Fails
 
-Ứng dụng dùng custom `@RevisionEntity`. Thay cast bằng class thực tế.
+The application uses a custom `@RevisionEntity`. Cast to the actual class instead.
 
-### `find` trả entity ở revision mà entity không đổi
+### `find` Returns Entity at a Revision Where It Did Not Change
 
-Đó là as-of semantics. Dùng `forRevisionsOfEntity` nếu cần events đúng revision.
+That is as-of semantics. Use `forRevisionsOfEntity` if you need events at that exact revision.
 
-### Revisions có gaps
+### Revisions Have Gaps
 
-Không yêu cầu gapless; những entity khác và sequence allocation/rollback có thể tạo gaps.
+Do not require gapless sequences; other entities and sequence allocation/rollbacks create gaps.
 
-### DEL row có fields null
+### DEL Row Has Null Fields
 
-`store_data_at_delete=false` hoặc mapping tương ứng. Lấy last pre-delete snapshot.
+`store_data_at_delete=false` or corresponding mapping. Fetch the last pre-delete snapshot.
 
-### `hasChanged()` không hoạt động
+### `hasChanged()` Does Not Work
 
-Chưa bật modified flags, schema thiếu cột hoặc query dùng sai property name.
+Modified flags not enabled, schema missing column, or query uses wrong property name.
 
-### Audit thiếu khi dùng bulk JPQL
+### Audit Missing When Using Bulk JPQL
 
-Bulk mutations bypass per-entity Envers event listeners. Thiết kế write/audit path khác.
+Bulk mutations bypass per-entity Envers event listeners. Design another write/audit path.
 
-### Lịch sử không đủ vì retention
+### History Incomplete Due to Retention
 
-Có thể đã xóa/archive revisions cũ. API phải thể hiện giới hạn completeness.
+Old revisions may have been purged/archived. APIs must communicate completeness limits.
 
-### Lần thay đổi cuối là MOD nhưng database có trạng thái khác
+### Latest Change Is MOD Yet Database Has Different State
 
-Có thể external JDBC/procedure/ETL writer không qua Envers. Kiểm tra mọi write paths.
+External JDBC/procedure/ETL writers may have bypassed Envers. Audit all write paths.
 
-## 60. Checklist thiết kế lịch sử thay đổi
+## 60. Change History Design Checklist
 
-- Entity và properties nào có `@Audited`?
-- Hibernate Envers có cùng version với Core?
-- Audit schema được Flyway/Liquibase quản lý chưa?
-- Revision entity là mặc định hay custom?
-- Có cần actor, tenant, correlation ID không?
-- Cần **change events** hay **as-of snapshots**?
-- Có cần include DEL rows?
-- `store_data_at_delete` đang là gì?
-- Entity ID có thể tái sử dụng không?
-- Có cần modified flags cho field-level diff không?
-- Audit schema cũ đã được backfill flags chưa?
-- Pagination/cursor và indexes đã thiết kế chưa?
-- Có multi-tenant authorization cho historical data không?
-- Đã kiểm soát PII trong API audit chưa?
-- Có external/native/bulk write paths không được Envers thấy không?
-- Có soft-delete mapping hay DB triggers không?
-- Audit strategy là Default hay Validity?
-- Revision timestamp có đủ đáp ứng yêu cầu báo cáo thời gian không?
-- Retention/archiving có làm lịch sử thiếu phần đầu không?
-- Đã test ADD/MOD/DEL/rollback trên DBMS production chưa?
-- Có tránh N+1 khi đọc metadata và diff không?
+- Which entities and properties have `@Audited`?
+- Is Hibernate Envers at the same version as Core?
+- Is the audit schema managed by Flyway/Liquibase?
+- Is the revision entity default or custom?
+- Are actor, tenant, and correlation ID needed?
+- Are **change events** or **as-of snapshots** needed?
+- Should DEL rows be included?
+- What is `store_data_at_delete` set to?
+- Can entity IDs be reused?
+- Are modified flags needed for field-level diffs?
+- Have old audit schemas been backfilled with flags?
+- Are pagination/cursors and indexes designed?
+- Is there multi-tenant authorization for historical data?
+- Is PII controlled in audit APIs?
+- Are there external/native/bulk write paths invisible to Envers?
+- Are there soft-delete mappings or DB triggers?
+- Is the audit strategy Default or Validity?
+- Are revision timestamps sufficient for time-based reporting?
+- Does retention/archiving truncate early history?
+- Have ADD/MOD/DEL/rollback been tested on the production DBMS?
+- Is N+1 avoided when reading metadata and diffs?
 
-## 61. Sơ đồ quyết định chọn API
+## 61. API Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A["Cần truy vấn Envers"] --> B{"Câu hỏi chính?"}
-    B --> C["Entity đổi tại những revision nào?"]
-    B --> D["State của entity tại revision R?"]
-    B --> E["Tất cả entities tồn tại tại R?"]
-    B --> F["Các event ADD/MOD/DEL?"]
+    A["Need to query Envers"] --> B{"Main question?"}
+    B --> C["At which revisions did entity change?"]
+    B --> D["Entity state at revision R?"]
+    B --> E["All entities existing at R?"]
+    B --> F["ADD/MOD/DEL events?"]
     C --> G["AuditReader.getRevisions"]
     D --> H["AuditReader.find"]
     E --> I["forEntitiesAtRevision"]
     F --> J["forRevisionsOfEntity false,true"]
     J --> K["Filter ID / REVTYPE / revision range"]
-    K --> L{"Cần biết field nào thay đổi?"}
-    L -->|Modified flags có sẵn| M["property.hasChanged"]
-    L -->|Không có| N["Diff snapshots liên tiếp"]
-    M --> O["Map DTO + phân trang + authorization"]
+    K --> L{"Need to know which field changed?"}
+    L -->|Modified flags available| M["property.hasChanged"]
+    L -->|Not available| N["Diff consecutive snapshots"]
+    M --> O["Map DTO + paginate + authorize"]
     N --> O
     G --> O
     H --> O
     I --> O
 ```
 
-Sơ đồ giúp tách rõ **trạng thái tại mốc lịch sử** khỏi **lần thay đổi tại mốc đó**.
+The diagram helps separate **state at a historical point** from **change events at that point**.
 
-## 62. Một luồng end-to-end cho REST audit timeline
+## 62. An End-to-End Flow for a REST Audit Timeline
 
-Giả sử client muốn GET lịch sử Order#10:
+Suppose a client wants GET history of Order#10:
 
-1. Service xác thực user/tenant có quyền đọc historical data.
-2. Mở read transaction, lấy `AuditReader` từ `EntityManager`.
-3. Dùng `forRevisionsOfEntity(PurchaseOrder.class,false,true)`.
-4. Lọc `AuditEntity.id().eq(10L)`.
-5. Sắp xếp `revisionNumber.desc()`.
-6. Áp `setMaxResults(50)` và revision cursor.
-7. Unpack tuple snapshot, metadata, `RevisionType`.
-8. Map `ADD/MOD/DEL` sang API action enum.
-9. Đọc timestamp/actor từ revision metadata class thật.
-10. Với DEL, xác định có dữ liệu at delete hay phải lấy pre-delete snapshot.
-11. Nếu UI yêu cầu field-level changes, dùng flags hoặc diff.
-12. Chuyển sang DTO, không serialize entity graph trực tiếp.
-13. Trả cursor để tải thêm.
-14. Ghi metrics latency và error rates.
-15. Test rollback, soft delete, external writes và audit retention.
+1. Service authenticates user/tenant authorization to read historical data.
+2. Opens a read transaction, obtains `AuditReader` from `EntityManager`.
+3. Uses `forRevisionsOfEntity(PurchaseOrder.class,false,true)`.
+4. Filters `AuditEntity.id().eq(10L)`.
+5. Sorts `revisionNumber.desc()`.
+6. Applies `setMaxResults(50)` and revision cursor.
+7. Unpacks tuple: snapshot, metadata, `RevisionType`.
+8. Maps `ADD/MOD/DEL` to an API action enum.
+9. Reads timestamp/actor from the real revision metadata class.
+10. For DEL, determines whether data at delete exists or pre-delete snapshot is needed.
+11. If UI requires field-level changes, uses flags or diffs.
+12. Converts to DTO; never serializes entity graphs directly.
+13. Returns cursor to load more.
+14. Records latency and error rate metrics.
+15. Tests rollback, soft delete, external writes, and audit retention.
 
-API tốt không chỉ trả records; nó còn truyền tải chính xác điều mà audit history thực sự **bảo đảm** và những giới hạn được biết.
+A good API not only returns records; it accurately communicates what audit history truly **guarantees** and its known limits.
 
-## 63. Tổng kết: xác định đúng ADD/MOD/DEL bằng AuditQuery
+## 63. Summary: Identifying ADD/MOD/DEL Correctly with AuditQuery
 
-Hibernate Envers cho phép đọc lịch sử entity theo revisions. Để **truy vấn các lần thay đổi và phân biệt thêm, sửa, xóa**, cần nhớ:
+Hibernate Envers allows reading entity history by revisions. To **query change events and distinguish add, modify, and delete**, remember:
 
-1. **`@Audited`** quy định entity/property nào được theo dõi.
-2. **`REV`** là revision ID dùng chung cho audited changes của một transaction, khác entity `@Version`.
-3. **`REVTYPE`** được biểu diễn bằng `RevisionType.ADD/MOD/DEL`.
-4. **`getRevisions`** trả những revision numbers entity đã thay đổi, chưa có loại event.
-5. **`forRevisionsOfEntity(Entity.class,false,true)`** là lựa chọn tự nhiên để lấy tuple snapshot + revision metadata + RevisionType, gồm DEL.
-6. **`selectDeletedEntities=true`** cần thiết nếu UI muốn thấy deletion events.
-7. **`find(Entity.class,id,R)`** trả state hiệu lực ở R, không chứng minh thay đổi xảy ra ngay R.
-8. **`forEntitiesAtRevision`** là as-of set query, không phải danh sách change events tại revision.
-9. **`hasChanged()` cần modified flags**; nếu không có flags, so sánh snapshots ở những revisions entity thực sự thay đổi.
-10. **DEL row có thể thiếu property values**; dùng `store_data_at_delete` hoặc pre-delete snapshot theo policy.
-11. **Custom `@RevisionEntity`** có thể bổ sung actor/correlation metadata, nhưng không tự lưu mọi business events.
-12. **Bulk DML, JDBC, stored procedures và external SQL** có thể bypass Envers auditing; cần thiết kế coverage toàn hệ thống.
-13. **Rollback không tạo committed audit history**, nhưng revision IDs có thể có gaps.
-14. **Pagination, index, retention, authorization và PII minimization** là yêu cầu quan trọng khi audit history mở rộng.
-15. **Integration test trên DBMS thực** nên kiểm tra ADD → MOD → DEL, rollback, modified flags và query result types.
+1. **`@Audited`** defines which entities/properties are tracked.
+2. **`REV`** is a shared revision ID for a transaction's audited changes, distinct from entity `@Version`.
+3. **`REVTYPE`** is represented by `RevisionType.ADD/MOD/DEL`.
+4. **`getRevisions`** returns the revision numbers where an entity changed, without event type.
+5. **`forRevisionsOfEntity(Entity.class,false,true)`** is the natural choice to fetch tuples of snapshot + revision metadata + RevisionType, including DEL.
+6. **`selectDeletedEntities=true`** is required if the UI needs to see deletion events.
+7. **`find(Entity.class,id,R)`** returns the effective state at R, not proof that a change happened at R.
+8. **`forEntitiesAtRevision`** is an as-of set query, not a list of change events at that revision.
+9. **`hasChanged()` needs modified flags**; without flags, compare snapshots at revisions where the entity actually changed.
+10. **DEL rows may lack property values**; use `store_data_at_delete` or pre-delete snapshots per policy.
+11. **Custom `@RevisionEntity`** can add actor/correlation metadata, but does not automatically store all business events.
+12. **Bulk DML, JDBC, stored procedures, and external SQL** can bypass Envers auditing; design system-wide coverage.
+13. **Rollbacks do not create committed audit history**, though revision IDs may have gaps.
+14. **Pagination, indexes, retention, authorization, and PII minimization** are critical as audit history scales.
+15. **Integration tests on a real DBMS** should test ADD → MOD → DEL, rollback, modified flags, and query result types.
 
-Câu hỏi quyết định khi dùng Envers là: **“Tôi cần ảnh chụp của dữ liệu tại revision đó hay cần biết thay đổi gì đã xảy ra trong revision đó?”** Chọn đúng API cho câu hỏi trước, sau đó dùng `RevisionType`, ID filters, revision metadata và field-level diff để tạo lịch sử chính xác. Khi phân biệt được hai dạng truy vấn này, một màn hình audit không còn là danh sách snapshot dễ diễn giải sai mà trở thành công cụ tra cứu các lần thêm/sửa/xóa có ý nghĩa và giới hạn được định nghĩa rõ.
+The decisive question when using Envers is: **"Do I need a snapshot of the data at that revision, or do I need to know what changed in that revision?"** Pick the right API for the question first, then use `RevisionType`, ID filters, revision metadata, and field-level diffs to construct accurate history. Once these two query forms are separated, an audit screen ceases to be a misleading list of snapshots and becomes a tool for inspecting additions, modifications, and deletions with clear meaning and well-defined boundaries.

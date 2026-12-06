@@ -1,188 +1,188 @@
-# Tránh tự động quay lui liên tục khi chỉ báo dao động
+# Preventing Continuous Auto-Rollback Loops When Indicators Fluctuate
 
-## 1. Vấn đề: rollout bị flapping giữa triển khai và rollback
+## 1. Problem: Rollouts Flapping Between Deployment and Rollback
 
-Một quality gate tự động thường đọc metric rồi quyết định tiếp tục rollout, giữ nguyên trạng thái hoặc rollback. Nếu quyết định chỉ dựa trên một lần đo hoặc một ngưỡng duy nhất, hệ thống có thể liên tục đổi hướng khi metric dao động quanh ngưỡng.
+Automated quality gates typically read metrics and decide whether to advance, hold, or roll back a rollout. If decisions rely on a single measurement or a single threshold, the system can oscillate continuously whenever metrics fluctuate around that boundary.
 
-Ví dụ p95 latency của Canary lần lượt là 298 ms, 305 ms, 297 ms, 309 ms trong khi ngưỡng rollback là 300 ms. Nếu mỗi lần vượt ngưỡng đều kích hoạt rollback ngay, rollout có thể bị hủy bởi một spike ngắn. Sau rollback, traffic và cache thay đổi khiến metric phục hồi; pipeline lại tự thử cùng candidate và gặp đúng dao động đó.
+For example, Canary p95 latency measures 298 ms, 305 ms, 297 ms, 309 ms while the rollback threshold is 300 ms. If every crossing triggers an immediate rollback, a brief spike aborts the rollout. After rollback, traffic and caches change so metrics recover; the pipeline automatically retries the exact same candidate and hits the exact same oscillation.
 
-Hiện tượng này thường gọi là **flapping**. Nó làm giảm độ tin cậy của automation, tạo thêm tải do restart/cutover, làm mất thời gian điều tra và có thể khiến người vận hành bỏ qua cảnh báo vì hệ thống báo động quá thường xuyên.
+This phenomenon is called **flapping**. It erodes trust in automation, adds restart/cutover load, wastes investigation time, and causes alert fatigue so operators start ignoring warnings.
 
-Mục tiêu của quality gate là phân biệt tín hiệu xấu có ý nghĩa với nhiễu đo lường, đồng thời phản ứng ngay khi có rủi ro nghiêm trọng. Cần có khoảng ổn định, nhiều mức quyết định, đủ mẫu, nhiều tín hiệu độc lập và giới hạn số hành động tự động.
+A quality gate's goal is to distinguish meaningful degradation from measurement noise while still reacting immediately to severe risks. This requires stability bands, multi-level decisions, sufficient samples, multiple independent signals, and caps on automated actions.
 
-## 2. Hiểu nhiễu, false positive và hysteresis
+## 2. Understanding Noise, False Positives, and Hysteresis
 
-### 2.1. Nguồn gây dao động
+### 2.1. Sources of Fluctuation
 
-Metric có thể dao động dù bản phát hành không có regression thực sự:
+Metrics can oscillate even when a release introduces no real regression:
 
-- Request volume thấp khiến một vài request chậm làm p95/p99 thay đổi lớn.
-- Traffic mix thay đổi giữa các cửa sổ: route nặng, tenant lớn hoặc cache miss tăng.
-- Scrape interval, scrape gap, counter reset hoặc telemetry đến trễ.
-- Warm-up sau khi Pod khởi động: cache lạnh, JIT, connection pool hoặc DNS chưa ổn định.
-- Autoscaling và rebalance làm traffic phân bố lại.
-- Background job, batch, GC pause hoặc noisy neighbor tạo spike ngắn.
-- Canary và Stable nhận population khác nhau.
-- Metric được tổng hợp từ các instance với bucket hoặc label không nhất quán.
+- Low request volume lets a few slow requests swing p95/p99 sharply.
+- Traffic mix shifts between windows: heavy routes, large tenants, or cache misses rise.
+- Scrape intervals, scrape gaps, counter resets, or delayed telemetry.
+- Post-startup Pod warm-up: cold caches, JIT, connection pools, or unstabilized DNS.
+- Autoscaling and rebalancing redistributing traffic.
+- Background jobs, batches, GC pauses, or noisy neighbors creating brief spikes.
+- Canary and Stable serving different populations.
+- Metrics aggregated across instances with mismatched buckets or labels.
 
-Một lần vượt ngưỡng không tự chứng minh candidate gây ra lỗi. Nhưng nhiều lần đo tốt cũng không đủ chứng minh an toàn nếu sample quá nhỏ hoặc metric thiếu.
+A single threshold breach does not prove the candidate caused a failure. Yet multiple good measurements do not prove safety either if samples are tiny or metrics are missing.
 
-### 2.2. False positive và false negative
+### 2.2. False Positives and False Negatives
 
-- **False positive:** gate kết luận release xấu và rollback dù biến động chỉ là nhiễu hoặc sự kiện không liên quan.
-- **False negative:** gate bỏ qua regression thật vì cửa sổ quá dài, ngưỡng quá lỏng, sample không đại diện hoặc metric không đo đúng tác động.
+- **False positive:** the gate concludes a release is bad and rolls back when fluctuations were mere noise or unrelated events.
+- **False negative:** the gate misses a real regression because windows are too long, thresholds too loose, samples unrepresentative, or metrics measure the wrong impact.
 
-Giảm flapping không có nghĩa là trì hoãn mọi rollback. Mục tiêu là chọn phản ứng tương xứng với mức độ và độ chắc chắn của bằng chứng.
+Reducing flapping does not mean delaying every rollback. The goal is matching response strength to the severity and certainty of evidence.
 
-### 2.3. Hysteresis là gì?
+### 2.3. What Is Hysteresis?
 
-Hysteresis dùng ngưỡng hoặc điều kiện khác nhau cho hai chiều chuyển trạng thái. Ví dụ:
+Hysteresis applies different thresholds or conditions to transitions in opposite directions. Examples:
 
-- Chỉ promotion khi p95 dưới 300 ms trong các cửa sổ quan sát liên tiếp.
-- Chỉ abort khi p95 vượt 450 ms trong nhiều lần đo liên tiếp.
-- Vùng giữa 300–450 ms dẫn tới HOLD để tiếp tục quan sát.
+- Promote only when p95 stays below 300 ms across consecutive observation windows.
+- Abort only when p95 exceeds 450 ms across multiple consecutive checks.
+- The 300–450 ms band in between triggers `HOLD` to keep observing.
 
-Nếu dùng một ngưỡng 300 ms cho cả promotion và rollback, metric dao động quanh 300 ms có thể khiến gate đổi trạng thái liên tục. Vùng HOLD tạo khoảng đệm để hệ thống không phản ứng quá mức với biến động nhỏ.
+Using one 300 ms threshold for both promotion and rollback makes the gate flip repeatedly whenever metrics hover near 300 ms. The `HOLD` band creates a buffer so minor variations do not trigger overreactions.
 
 ~~~mermaid
 flowchart TD
-    M[Đọc metric và kiểm tra sample] --> C{Có lỗi nghiêm trọng?}
-    C -->|Có| A[ABORT ngay]
-    C -->|Không| H{Đủ mẫu và telemetry mới?}
-    H -->|Không| W[HOLD, chờ dữ liệu]
-    H -->|Có| G{Đạt ngưỡng promotion?}
-    G -->|Có, liên tiếp đủ lần| P[PASS / tăng rollout]
-    G -->|Chưa| F{Vượt ngưỡng abort đủ bền?}
-    F -->|Có| A
-    F -->|Không| W
+    M[Read metrics and check samples] --> C{Severe error?}
+    C -->|Yes| A[ABORT immediately]
+    C -->|No| H{Sufficient samples and fresh telemetry?}
+    H -->|No| W[HOLD, wait for data]
+    H -->|Yes| G{Meets promotion threshold?}
+    G -->|Yes, enough consecutive passes| P[PASS / advance rollout]
+    G -->|Not yet| F{Sustained abort breach?}
+    F -->|Yes| A
+    F -->|No| W
     W --> M
 ~~~
 
-## 3. Thiết kế ba vùng PASS, HOLD và ABORT
+## 3. Designing Three Zones: PASS, HOLD, and ABORT
 
-### 3.1. Không ép mọi tín hiệu thành true/false
+### 3.1. Do Not Force Every Signal Into True/False
 
-Quality gate nên có ít nhất ba kết quả:
+Quality gates should produce at least three outcomes:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| **PASS** | Đủ mẫu, telemetry hợp lệ và chỉ báo nằm trong vùng chấp nhận | Cho phép bước rollout tiếp theo |
-| **HOLD** | Chưa đủ bằng chứng hoặc chỉ báo đang dao động trong vùng không rõ ràng | Giữ traffic/replica ở mức hiện tại, tiếp tục đo hoặc điều tra |
-| **ABORT** | Có bằng chứng regression nghiêm trọng hoặc vi phạm điều kiện an toàn | Dừng promotion và kích hoạt rollback/mitigation theo runbook |
+| **PASS** | Sufficient samples, valid telemetry, and indicators in healthy zone | Permit next rollout step |
+| **HOLD** | Insufficient evidence or indicators oscillating in ambiguous zone | Hold current traffic/replicas, keep measuring or investigating |
+| **ABORT** | Evidence of severe regression or safety violation | Halt promotion and trigger rollback/mitigation per runbook |
 
-HOLD không phải thất bại. Nó là quyết định đúng khi traffic chưa đủ, metric stale, canary đang warm-up hoặc kết quả nằm giữa ngưỡng promotion và abort.
+HOLD is not failure. It is the right decision when traffic is low, metrics are stale, Canary is warming up, or metrics sit between promotion and abort thresholds.
 
-### 3.2. Ví dụ vùng ngưỡng latency
+### 3.2. Latency Zone Example
 
-Giả sử SLO và baseline của một API cho phép thiết kế gate minh họa:
+Suppose an API's SLO and baseline justify an illustrative gate:
 
-| p95 Canary | Diễn giải | Quyết định |
+| Canary p95 | Interpretation | Decision |
 | --- | --- | --- |
-| Dưới hoặc bằng 350 ms | Trong vùng tốt | Có thể PASS nếu đủ sample và các gate khác đạt |
-| Trên 350 ms đến dưới 500 ms | Vùng dao động/chưa rõ | HOLD, giữ nguyên traffic |
-| Từ 500 ms trở lên trong điều kiện sustained | Regression đáng kể | ABORT nếu đủ sample và đã loại trừ lỗi đo |
+| ≤ 350 ms | Healthy zone | Eligible to PASS if samples suffice and other gates pass |
+| > 350 ms to < 500 ms | Oscillating/ambiguous zone | HOLD, keep traffic unchanged |
+| ≥ 500 ms sustained | Significant regression | ABORT if samples suffice and measurement glitches ruled out |
 
-Các ngưỡng cần được lấy từ SLO, baseline theo route và business impact. Không dùng 350/500 ms làm chuẩn chung cho mọi dịch vụ.
+Thresholds must derive from SLOs, per-route baselines, and business impact. Never apply 350/500 ms universally across all services.
 
-### 3.3. Kết hợp ngưỡng tuyệt đối và regression so với Stable
+### 3.3. Combining Absolute Thresholds and Regression vs. Stable
 
-Một candidate có thể vi phạm SLO tuyệt đối dù Stable cũng đang chậm. Ngược lại, candidate có thể chậm hơn Stable đáng kể nhưng vẫn nằm dưới SLO.
+A candidate can breach absolute SLOs even when Stable is also slow. Conversely, a candidate can lag Stable significantly while staying under SLO.
 
-Nên kiểm tra cả:
+Check both:
 
-- **Absolute threshold:** candidate có còn đáp ứng SLO hay không.
-- **Relative regression:** candidate có tệ hơn Stable cùng population bao nhiêu phần trăm.
-- **Business invariant:** có dữ liệu sai, giao dịch trùng hoặc lỗi nghiệp vụ không.
+- **Absolute threshold:** does the candidate still meet SLO?
+- **Relative regression:** how much worse is the candidate than Stable on the same population?
+- **Business invariants:** any corrupted data, duplicate transactions, or business errors?
 
-Ví dụ: p95 Canary phải dưới 400 ms và không cao hơn p95 Stable quá 15%. Nếu Stable cũng vượt SLO, không nên tự động coi Canary đạt chỉ vì chênh lệch nhỏ; cần HOLD hoặc áp dụng incident policy.
+Example: Canary p95 must stay under 400 ms and no more than 15% above Stable p95. If Stable also breaches SLO, do not treat Canary as passing merely because the gap is small; return `HOLD` or follow incident policy.
 
-## 4. Dùng cửa sổ ổn định, số lần vi phạm và cooldown
+## 4. Stabilization Windows, Breach Counts, and Cooldowns
 
-Khi tăng Canary từ 1% lên 5%, hệ thống cần thời gian để traffic, cache, connection pool, autoscaling và telemetry ổn định. Khoảng quan sát này gọi là stabilization window. Thời gian cần dựa trên warm-up, chu kỳ scrape, độ trễ telemetry, sample size và chu kỳ nghiệp vụ. Sau 5 phút nhưng chỉ có 12 request, p99 vẫn có thể không đáng tin.
+When ramping Canary from 1% to 5%, systems need time for traffic, caches, connection pools, autoscaling, and telemetry to settle. This observation period is the stabilization window. Duration should account for warm-up, scrape intervals, telemetry lag, sample sizes, and business cycles. After 5 minutes with only 12 requests, p99 remains unreliable.
 
-Thay vì abort ngay khi một lần đo vượt ngưỡng, có thể yêu cầu điều kiện xuất hiện trong N lần liên tiếp hoặc K trên M lần gần nhất. Ví dụ: đánh giá mỗi phút; abort khi p95 vượt ngưỡng nghiêm trọng trong 3 lần liên tiếp hoặc ít nhất 4 trong 5 lần; promotion yêu cầu 3 lần liên tiếp đạt vùng PASS. Đây là tham số minh họa; metric có autocorrelation mạnh nên các cửa sổ liên tiếp không phải quan sát độc lập.
+Instead of aborting on a single breach, require breaches across N consecutive checks or K of the last M checks. Example: evaluate every minute; abort when p95 breaches severe thresholds 3 consecutive times or ≥4 out of 5 checks; promote after 3 consecutive checks in the PASS zone. These parameters are illustrative; metrics exhibit strong autocorrelation so consecutive windows are not independent trials.
 
-Dùng cửa sổ ngắn để phát hiện spike và cửa sổ dài để xác nhận regression kéo dài. Với lỗi không khẩn cấp, có thể yêu cầu cả hai cùng vượt ngưỡng mới rollback tự động. Critical invariant hoặc lỗi an toàn có thể bỏ qua debounce và abort ngay.
+Use short windows to detect spikes and long windows to confirm sustained regressions. For non-emergency issues, require both to breach before auto-rollback. Critical invariants or safety bugs bypass debouncing and abort immediately.
 
-Sau HOLD, promotion hoặc rollback, không chạy lại cùng một quyết định ở mỗi lần poll. Đợi telemetry/traffic ổn định, ghi release ID và action ID. Không tự động triển khai lại cùng artifact sau rollback nếu chưa có điều tra/phê duyệt. Cooldown ngăn action lặp do controller retry, nhưng không được bỏ qua critical alert.
+After `HOLD`, promotion, or rollback, do not re-trigger the same action on every poll. Wait for telemetry/traffic to settle, record release ID and action ID. Never automatically redeploy the same artifact after rollback without investigation and approval. Cooldowns prevent repeated actions from controller retries, yet must never suppress critical alerts.
 
-## 5. Đủ sample và kiểm tra chất lượng telemetry
+## 5. Sufficient Samples and Telemetry Quality Checks
 
-Với p99, khoảng 1% mẫu nằm phía trên percentile. Nếu Canary chỉ nhận vài chục request, p99 thay đổi mạnh theo từng request. Trước khi gate quyết định, kiểm tra request count theo route/cohort, hiển thị count cạnh p95/p99, xác nhận traffic đại diện và đợi đủ sample. Nếu chưa đủ, trả HOLD thay vì PASS hay ABORT chỉ từ percentile nhiễu.
+For p99, ~1% of samples sit above the percentile. With only a few dozen Canary requests, a single request swings p99 dramatically. Before deciding, check request counts per route/cohort, display counts beside p95/p99, confirm traffic representativeness, and wait for sufficient samples. If short, return `HOLD` rather than PASS or ABORT from noisy percentiles.
 
-Telemetry không hợp lệ khi metric không có sample mới, scrape bị lỗi ở một phần Pod, counter reset, series biến mất, histogram bucket không đồng nhất giữa version, label version/route/region bị thiếu, hoặc query trả NaN/Inf/empty vector. Thiếu dữ liệu không phải latency bằng 0 hay error rate bằng 0; gate phải trả HOLD/INCONCLUSIVE và báo telemetry health.
+Telemetry is invalid when metrics lack recent samples, scrapes fail on some Pods, counters reset, series disappear, histogram buckets mismatch across versions, version/route/region labels are missing, or queries return NaN/Inf/empty vectors. Missing data is never 0 latency or 0 error rate; gates must return `HOLD/INCONCLUSIVE` and alert on telemetry health.
 
-Stable và Canary cần được so sánh trên cùng route/method, region, tenant tier, payload class, cache hit/miss, bucket boundaries và cửa sổ có traffic mix gần tương đương. Không lấy trung bình p95/p99 của từng Pod; hãy gộp histogram bucket tương thích rồi mới tính quantile. Phân tích riêng route/version/region để tránh route traffic lớn che khuất route ít dùng nhưng quan trọng.
+Compare Stable and Canary on matching routes/methods, regions, tenant tiers, payload classes, cache hit/miss profiles, bucket boundaries, and comparable traffic-mix windows. Never average per-Pod p95/p99 values; aggregate compatible histogram buckets before computing quantiles. Segment by route/version/region so high-traffic routes do not mask low-traffic critical routes.
 
-## 6. Dùng nhiều tín hiệu thay vì một metric đơn lẻ
+## 6. Using Multiple Signals Instead of a Single Metric
 
-| Nhóm | Chỉ báo | Điều cần phát hiện |
+| Group | Indicators | What to Detect |
 | --- | --- | --- |
-| Latency | p50, p95, p99, tỷ lệ vượt threshold | Regression hiệu năng và tail latency |
-| Reliability | 5xx, timeout, retry, connection error | Request thất bại |
-| Saturation | CPU, memory, throttling, pool usage, queue lag | Candidate hoặc dependency sắp quá tải |
-| Business | Payment success, order completion, duplicate, invariant | Tác động nghiệp vụ |
-| Health | Readiness, restart, crash loop, unavailable replica | Instance không thể phục vụ |
-| Telemetry | Sample count, scrape success, metric freshness | Bằng chứng có đáng tin không |
+| Latency | p50, p95, p99, threshold exceedance rate | Performance and tail latency regressions |
+| Reliability | 5xx, timeouts, retries, connection errors | Failing requests |
+| Saturation | CPU, memory, throttling, pool usage, queue lag | Candidate or dependency nearing overload |
+| Business | Payment success, order completion, duplicates, invariants | Business impact |
+| Health | Readiness, restarts, crash loops, unavailable replicas | Unhealthy serving instances |
+| Telemetry | Sample count, scrape success, metric freshness | Trustworthiness of evidence |
 
-Không dùng weighted score để cho latency tốt bù cho double charge hoặc dữ liệu sai. Tách hard safety gates (data corruption, security exposure, duplicate payment, authorization bypass), performance/reliability gates (latency, error rate, saturation, retry) và evidence gates (sample size, telemetry freshness, population comparability). Hard safety gate có thể ABORT ngay; performance gate dùng hysteresis; evidence thiếu thì HOLD.
+Never use weighted scoring where good latency offsets double charges or corrupt data. Separate hard safety gates (data corruption, security exposure, duplicate payments, authorization bypass), performance/reliability gates (latency, error rate, saturation, retries), and evidence gates (sample size, telemetry freshness, population comparability). Hard safety gates can ABORT immediately; performance gates use hysteresis; missing evidence triggers HOLD.
 
-Đánh giá regression so với Stable nhưng không quên SLO: candidate không vượt absolute SLO, không regression quá mức cho phép, error budget burn rate không tăng nguy hiểm và business KPI không suy giảm ngoài ngưỡng. Khi toàn hệ thống đang có incident, gate có thể HOLD promotion. Không tự động rollback candidate nếu sự cố đến từ dependency chung và candidate không làm tình hình xấu hơn; cần policy rõ.
+Evaluate regression against Stable without forgetting SLOs: candidate must not breach absolute SLOs, exceed allowed regressions, spike error-budget burn dangerously, or degrade business KPIs beyond bounds. During system-wide incidents, gates can `HOLD` promotion. Do not auto-rollback a candidate if a shared dependency outage caused the issue and the candidate did not worsen it; define explicit policy.
 
-## 7. State machine chống flapping
+## 7. Anti-Flapping State Machine
 
-| Trạng thái | Mục đích | Hành động được phép |
+| State | Purpose | Permitted Actions |
 | --- | --- | --- |
-| PRECHECK | Xác minh artifact, config, telemetry và rollback target | Chưa chuyển traffic |
-| WARMUP | Candidate vừa nhận traffic | Chờ khởi tạo và warm-up |
-| OBSERVE | Thu sample và đánh giá gate | Giữ nguyên traffic |
-| PASS | Đủ điều kiện tiếp tục | Tăng một bước traffic |
-| HOLD | Thiếu mẫu hoặc metric nằm vùng không rõ | Không tăng/giảm traffic tự động |
-| ABORT | Có regression đủ nghiêm trọng | Dừng promotion |
-| ROLLBACK | Thực hiện hành động quay về stable | Một rollback action cho một release attempt |
-| COOLDOWN | Chờ hệ thống ổn định sau action | Không tự thử lại cùng artifact |
-| MANUAL_REVIEW | Cần người vận hành quyết định | Chờ xác nhận/điều tra |
-| COMPLETE | Rollout hoàn tất | Theo dõi sau release |
+| PRECHECK | Verify artifact, config, telemetry, and rollback target | No traffic shifted yet |
+| WARMUP | Candidate just started receiving traffic | Wait for initialization and warm-up |
+| OBSERVE | Collect samples and evaluate gates | Hold current traffic |
+| PASS | Conditions met to proceed | Step traffic up once |
+| HOLD | Insufficient samples or ambiguous metrics | Do not auto-ramp or reduce traffic |
+| ABORT | Sufficiently severe regression | Stop promotion |
+| ROLLBACK | Execute action returning to stable | One rollback action per release attempt |
+| COOLDOWN | Wait for system stabilization post-action | Do not auto-retry the same artifact |
+| MANUAL_REVIEW | Requires human decision | Await confirmation/investigation |
+| COMPLETE | Rollout finished | Post-release monitoring |
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PRECHECK
     PRECHECK --> WARMUP: precheck pass
-    PRECHECK --> HOLD: telemetry/config chưa sẵn sàng
+    PRECHECK --> HOLD: telemetry/config not ready
     WARMUP --> OBSERVE: warm-up complete
-    OBSERVE --> PASS: đủ mẫu và gate đạt liên tiếp
-    OBSERVE --> HOLD: thiếu mẫu hoặc vùng không rõ
+    OBSERVE --> PASS: enough samples and consecutive passes
+    OBSERVE --> HOLD: insufficient samples or ambiguous zone
     OBSERVE --> ABORT: sustained regression
     OBSERVE --> ABORT: critical safety violation
-    HOLD --> OBSERVE: có dữ liệu mới hợp lệ
-    PASS --> WARMUP: tăng traffic một bước
-    PASS --> COMPLETE: đạt full rollout
-    ABORT --> ROLLBACK: policy cho phép
-    ABORT --> MANUAL_REVIEW: nguyên nhân chưa rõ
-    ROLLBACK --> COOLDOWN: action hoàn tất
-    COOLDOWN --> MANUAL_REVIEW: cần điều tra trước retry
-    MANUAL_REVIEW --> PRECHECK: tạo release attempt mới đã duyệt
+    HOLD --> OBSERVE: fresh valid data arrives
+    PASS --> WARMUP: step traffic up
+    PASS --> COMPLETE: full rollout reached
+    ABORT --> ROLLBACK: policy allows
+    ABORT --> MANUAL_REVIEW: cause unclear
+    ROLLBACK --> COOLDOWN: action finished
+    COOLDOWN --> MANUAL_REVIEW: investigation needed before retry
+    MANUAL_REVIEW --> PRECHECK: new approved release attempt
     COMPLETE --> [*]
 ~~~
 
-Controller cần lưu release ID, artifact digest, rollout attempt ID, trạng thái và thời điểm vào trạng thái, số lần PASS/vi phạm liên tiếp, sample count, query result, telemetry freshness, action ID và lý do quyết định. Khi controller restart, đọc state đã lưu; không reset failure counter hoặc tự khởi tạo rollout mới.
+Controllers must persist release ID, artifact digest, rollout attempt ID, current state and entry timestamp, consecutive pass/breach counts, sample counts, query results, telemetry freshness, action ID, and decision rationale. On controller restart, reload persisted state; never reset failure counters or auto-start a fresh rollout.
 
-Rollback có thể gồm chuyển traffic, scale candidate, cập nhật stable revision và ghi event. Dùng action ID duy nhất theo release attempt; kiểm tra action đã hoàn tất hay đang chạy trước khi retry. Một release attempt chỉ được tự động rollback một lần; sau đó chuyển COOLDOWN/MANUAL_REVIEW.
+Rollback can include shifting traffic, scaling down candidate, restoring stable revision, and recording events. Use a unique action ID per release attempt; check whether actions are completed or in-flight before retrying. Each release attempt may auto-rollback at most once, then move to `COOLDOWN`/`MANUAL_REVIEW`.
 
-## 8. Thiết kế ngưỡng và ví dụ policy
+## 8. Threshold Design and Policy Example
 
-Giả sử API orders có SLO p95 dưới 400 ms và error rate dưới 1%. Policy minh họa:
+Suppose the orders API has an SLO of p95 < 400 ms and error rate < 1%. Illustrative policy:
 
-| Điều kiện | PASS | HOLD | ABORT |
+| Condition | PASS | HOLD | ABORT |
 | --- | --- | --- | --- |
-| Request count trong 5 phút | Ít nhất 1.000 | Dưới 1.000 | Không dùng count thấp làm ABORT |
-| p95 latency | ≤ 350 ms | >350 và <500 ms | ≥500 ms trong 3/5 lần đo |
-| 5xx rate | ≤0,5% | >0,5 và <2% | ≥2% trong 2 cửa sổ liên tiếp |
-| Relative p95 regression | ≤10% so với Stable | >10 và <30% | ≥30% và sustained |
-| Business invariant | Không vi phạm | Telemetry chưa đủ | Vi phạm nghiêm trọng: abort ngay |
-| Telemetry freshness | Dữ liệu mới, đủ series | Stale/missing | Không tự ABORT chỉ vì no-data; alert telemetry |
+| Request count in 5m | ≥ 1,000 | < 1,000 | Do not ABORT on low counts alone |
+| p95 latency | ≤ 350 ms | > 350 and < 500 ms | ≥ 500 ms in 3/5 checks |
+| 5xx rate | ≤ 0.5% | > 0.5% and < 2% | ≥ 2% in 2 consecutive windows |
+| Relative p95 regression | ≤ 10% vs. Stable | > 10% and < 30% | ≥ 30% and sustained |
+| Business invariants | No violations | Insufficient telemetry | Severe violation: abort immediately |
+| Telemetry freshness | Fresh data, full series | Stale/missing | Do not auto-ABORT on no-data alone; alert telemetry |
 
-Các giá trị là ví dụ để minh họa cách tạo vùng ngưỡng. SLO, traffic, mức độ quan trọng và baseline thực tế phải quyết định con số cuối cùng.
+Values illustrate how to build threshold bands. Actual SLOs, traffic, criticality, and baselines must determine final numbers.
 
 ~~~yaml
 qualityGate:
@@ -215,13 +215,13 @@ qualityGate:
     requireNewAttemptForRetry: true
 ~~~
 
-Đây là policy minh họa, không phải schema Kubernetes chuẩn. Controller cần validate kiểu dữ liệu, so sánh ngưỡng và lưu trạng thái theo release attempt. Không dùng nguyên xi các con số nếu chưa có SLO và baseline.
+This is an illustrative policy, not a standard Kubernetes schema. Controllers must validate data types, compare thresholds, and persist state per release attempt. Never copy numbers verbatim without SLOs and baselines.
 
-Nếu evaluation interval là 1 phút và abort cần 3 lần vi phạm trong 5 lần đánh giá, thời gian phản ứng thường cần vài phút, cộng thời gian query/telemetry delay và thực hiện rollback. Với lỗi nghiêm trọng, không chờ đủ cửa sổ; dùng critical override để dừng traffic hoặc disable feature ngay.
+With a 1-minute evaluation interval and abort requiring 3 breaches in 5 checks, reaction takes a few minutes plus query/telemetry lag and rollback execution. For severe bugs, never wait for multiple windows; use critical overrides to stop traffic or disable features immediately.
 
-## 9. PromQL hỗ trợ quality gate
+## 9. PromQL Supporting Quality Gates
 
-### 9.1. p95 theo version và route
+### 9.1. p95 by Version and Route
 
 ~~~promql
 histogram_quantile(
@@ -232,9 +232,9 @@ histogram_quantile(
 )
 ~~~
 
-Đảm bảo histogram bucket tương thích giữa các Pod và version. Không lấy trung bình p95 từng Pod.
+Ensure histogram buckets match across Pods and versions. Never average per-Pod p95 values.
 
-### 9.2. Sample count
+### 9.2. Sample Count
 
 ~~~promql
 sum by (version, route) (
@@ -242,9 +242,9 @@ sum by (version, route) (
 )
 ~~~
 
-Gate phải kiểm tra count trước khi diễn giải percentile. Nếu query không trả series, phân biệt no traffic với scrape failure và telemetry missing.
+Gates must verify counts before interpreting percentiles. If queries return no series, distinguish zero traffic from scrape failures and missing telemetry.
 
-### 9.3. Error rate
+### 9.3. Error Rate
 
 ~~~promql
 sum by (version, route) (
@@ -256,39 +256,39 @@ sum by (version, route) (
 )
 ~~~
 
-Metric label cần khớp instrumentation. Xử lý trường hợp mẫu số bằng 0/series rỗng như INCONCLUSIVE, không biến thành error rate bằng 0.
+Metric labels must match instrumentation. Treat zero denominators/empty series as `INCONCLUSIVE`, never turning them into a 0 error rate.
 
-### 9.4. Relative regression và telemetry freshness
+### 9.4. Relative Regression and Telemetry Freshness
 
-Có thể lấy p95 theo version rồi so candidate với stable trong cùng route/region. Cần xử lý khi stable value bằng 0 hoặc thiếu series; không chia trực tiếp mà không kiểm tra. Nếu traffic mix khác nhau, relative comparison có thể gây kết luận sai. Theo dõi thời điểm sample mới nhất và scrape health; metric cũ không được coi là kết quả hiện tại.
+You can fetch p95 per version and compare candidate against stable within the same route/region. Handle zero stable values or missing series safely without blind division. If traffic mixes differ, relative comparisons mislead. Track latest sample timestamps and scrape health; stale metrics must not count as current results.
 
-## 10. Áp dụng theo Recreate, Rolling Update, Blue-Green và Canary
+## 10. Applying by Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 10.1. Recreate
 
-Recreate có thời gian không có phiên bản phục vụ hoặc giảm capacity trong lúc thay Pod. Nếu gate dao động và liên tục rollback/recreate, downtime và cache warm-up có thể lặp lại.
+Recreate involves downtime or reduced capacity while swapping Pods. If gates flap and repeatedly rollback/recreate, downtime and cache warm-ups repeat needlessly.
 
-Precheck schema, readiness và rollback artifact trước khi dừng phiên bản cũ. Dùng startup/warm-up gate trước khi mở request. Không tự động bắt đầu lại Recreate sau rollback chỉ vì metric phục hồi; giới hạn một attempt và yêu cầu review trước lần thử tiếp theo.
+Pre-check schemas, readiness, and rollback artifacts before stopping the old version. Use startup/warm-up gates before opening requests. Never auto-restart Recreate after rollback simply because metrics recovered; cap at one attempt and require review before retrying.
 
 ### 10.2. Rolling Update
 
-Readiness và Deployment controller có thể giữ Pod cũ nếu Pod mới chưa Ready. Quality gate cần phân biệt Pod readiness với chất lượng nghiệp vụ. Theo dõi error/latency theo version, giữ maxUnavailable/maxSurge phù hợp capacity, dùng stabilization và consecutive failure cho promotion/abort. Không để liveness/readiness flap khiến Pod liên tục restart.
+Readiness and Deployment controllers hold old Pods if new Pods stay unready. Quality gates must distinguish Pod readiness from business quality. Track errors/latency by version, tune `maxUnavailable`/`maxSurge` to capacity, and apply stabilization plus consecutive failures for promotion/abort. Avoid flapping liveness/readiness probes that cause continuous Pod restarts.
 
 ### 10.3. Blue-Green
 
-Blue-Green có bước chuyển route; rollback cũng là một lần chuyển route. Nếu threshold dao động quanh điểm cutover, route có thể liên tục đổi qua lại giữa hai môi trường. Chỉ cutover sau warm-up và synthetic test; dùng vùng ngưỡng khác nhau cho cutover và rollback; giữ Blue đủ capacity trong rollback window; sau rollback khóa auto-cutover của cùng attempt và yêu cầu điều tra.
+Blue-Green performs route switches; rollback is also a route switch. If thresholds oscillate near the cutover point, routes can ping-pong between environments. Cut over only after warm-up and synthetic tests; use separate threshold zones for cutover vs. rollback; keep Blue scaled with capacity during the rollback window; post-rollback, lock auto-cutover for that attempt and require investigation.
 
 ### 10.4. Canary
 
-Canary thường có nhiều bước tăng traffic. Mỗi bước cần stabilization window và sample gate riêng. Không tăng tỷ lệ khi sample chưa đủ; giữ nguyên weight khi HOLD; abort khi regression sustained hoặc có critical violation; không tự quay lại cùng candidate sau rollback nếu chưa tạo attempt mới; so sánh cùng route/region/workload và cùng histogram schema.
+Canary steps through multiple traffic increments. Each step needs its own stabilization window and sample gate. Do not increase shares when samples lag; hold weights during `HOLD`; abort on sustained regressions or critical violations; never auto-retry the same candidate post-rollback without a new attempt; compare matching routes/regions/workloads and compatible histogram schemas.
 
-## 11. Argo Rollouts và Kubernetes progressive delivery
+## 11. Argo Rollouts and Kubernetes Progressive Delivery
 
 ### 11.1. AnalysisTemplate
 
-Argo Rollouts có AnalysisTemplate/AnalysisRun để đánh giá metric trong quá trình rollout. Có thể cấu hình chu kỳ, số lần chạy, điều kiện thành công/thất bại và giới hạn lỗi liên tiếp.
+Argo Rollouts offers `AnalysisTemplate`/`AnalysisRun` to evaluate metrics during rollouts, configuring intervals, run counts, success/failure conditions, and consecutive failure limits.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -319,163 +319,162 @@ spec:
             }[5m]))
 ~~~
 
-Ví dụ cần điều chỉnh theo phiên bản Argo Rollouts và metric thật. Phải kiểm tra hành vi của failureLimit, consecutiveErrorLimit, count và kết quả no-data trong phiên bản đang dùng. Một AnalysisTemplate không tự thay thế toàn bộ hysteresis policy: sample count, stabilization sau traffic step, critical override, cooldown và giới hạn retry có thể cần thêm metric hoặc controller logic.
+Adapt examples to your actual Argo Rollouts version and real metrics. Verify exact behavior of `failureLimit`, `consecutiveErrorLimit`, `count`, and no-data outcomes in your installed version. A single `AnalysisTemplate` does not cover an entire hysteresis policy: sample counts, post-step stabilization, critical overrides, cooldowns, and retry caps may require extra metrics or controller logic.
 
-### 11.2. Không nhầm Analysis inconclusive với success
+### 11.2. Do Not Mistake Inconclusive Analysis for Success
 
-Nếu Prometheus trả empty vector hoặc metric stale, query có thể không đánh giá được. Cấu hình điều kiện để kết quả này thành Inconclusive/Hold theo policy; không để empty vector bị ép thành 0 và được coi là PASS.
+If Prometheus returns an empty vector or stale metrics, queries may fail to evaluate. Configure conditions so those results resolve to `Inconclusive`/`Hold` per policy; never coerce empty vectors to 0 and pass them.
 
-### 11.3. Abort không nhất thiết là rollback database
+### 11.3. Abort Does Not Automatically Roll Back Databases
 
-Argo Rollouts có thể abort rollout và đưa traffic về stable theo cấu hình strategy. Điều đó không tự hoàn tác schema migration, message đã phát hoặc side effect bên ngoài. Runbook phải xác định riêng ứng dụng, route, feature flag và dữ liệu.
+Argo Rollouts can abort rollouts and shift traffic back to stable per strategy configuration. That does not undo schema migrations, emitted messages, or external side effects. Runbooks must separately address application, routes, feature flags, and data.
 
-## 12. Critical override: trường hợp không chờ stabilization
+## 12. Critical Override: When Not to Wait for Stabilization
 
-Hysteresis phù hợp với metric hiệu năng nhiễu, không được làm chậm phản ứng với lỗi an toàn nghiêm trọng:
+Hysteresis fits noisy performance metrics, never delaying reactions to severe safety bugs:
 
-- Phát hiện mất hoặc hỏng dữ liệu.
-- Payment bị charge trùng hoặc sai số tiền.
-- Authorization bypass hoặc lộ dữ liệu giữa tenant.
-- Ghi sai invariant không thể tự sửa.
-- Candidate gây crash loop toàn bộ replica hoặc không còn khả năng phục vụ.
-- Lỗi làm vượt giới hạn an toàn/hợp đồng pháp lý.
+- Data loss or corruption detected.
+- Duplicate payments or wrong transaction amounts.
+- Authorization bypass or cross-tenant data leaks.
+- Corrupted invariants that cannot self-heal.
+- Candidate crash-looping all replicas or losing serving capacity.
+- Violations breaching legal or safety boundaries.
 
-Trong các trường hợp này, gate phải có đường ABORT ngay, đồng thời ghi bằng chứng và thực hiện mitigation phù hợp. Không chờ 3/5 cửa sổ.
+In these cases, gates must provide an immediate `ABORT` path, record evidence, and execute mitigation without waiting 3/5 windows.
 
-Critical override cần tránh false trigger từ metric không đáng tin. Ví dụ duplicate payment nên dựa trên event/ledger có xác nhận, không chỉ một log message có thể bị phát lặp. Xác định nguồn dữ liệu có thẩm quyền và điều kiện kích hoạt cụ thể.
+Critical overrides must avoid false triggers from untrustworthy metrics. For instance, duplicate payments should rely on verified ledger/events rather than a single log line prone to duplicate emission. Specify authoritative data sources and exact trigger conditions.
 
-## 13. Rollback có thể tạo thêm rủi ro
+## 13. Rollbacks Can Introduce New Risks
 
-Rollback không phải hành động miễn phí:
+Rollback is not free:
 
-- Chuyển traffic về stable có thể tạo burst.
-- Pod stable có thể chưa đủ capacity.
-- Cache và connection pool phải warm lại.
-- Message/queue đang xử lý có thể tiếp tục tạo side effect.
-- Database schema mới có thể không tương thích với code cũ.
-- Region khác có thể đã nhận dữ liệu do candidate ghi.
+- Shifting traffic back to stable can create bursts.
+- Stable Pods may lack warmed capacity.
+- Caches and connection pools must re-warm.
+- In-flight queue messages may continue generating side effects.
+- New database schemas may be incompatible with old code.
+- Other regions may already hold data written by the candidate.
 
-Trước khi auto rollback, xác minh stable còn capacity, artifact/config stable còn khả dụng, schema và dữ liệu tương thích với stable, không có migration phá hủy đang chạy và rollback action có thể thực hiện idempotently.
+Before auto-rolling back, confirm stable still has capacity, stable artifacts/configs are available, schemas and data match stable, no destructive migrations are mid-flight, and rollback actions execute idempotently.
 
-Nếu rollback ứng dụng không an toàn, có thể cần tắt feature flag, cô lập route, pause consumer hoặc roll forward. Không tự động chạy down migration phá hủy chỉ vì quality gate báo fail.
+If application rollback is unsafe, disable feature flags, isolate routes, pause consumers, or roll forward. Never auto-run destructive down migrations simply because a quality gate failed.
 
-## 14. Runbook xử lý gate dao động
+## 14. Runbook for Handling Oscillating Gates
 
-### Bước 1 – Giữ nguyên rollout
+### Step 1 – Hold Rollout
 
-1. Đưa rollout về trạng thái HOLD.
-2. Giữ nguyên traffic weight và không promotion thêm.
-3. Xác nhận chưa có rollback action đang chạy.
-4. Ghi release ID, version, region và thời điểm metric dao động.
+1. Put rollout into `HOLD` state.
+2. Keep traffic weight unchanged and halt promotion.
+3. Confirm no rollback action is already running.
+4. Log release ID, version, region, and oscillation timestamps.
 
-### Bước 2 – Kiểm tra bằng chứng
+### Step 2 – Inspect Evidence
 
-1. Kiểm tra sample count, metric freshness và scrape health.
-2. So p50/p95/p99, error/timeout và throughput.
-3. Phân đoạn theo route, region, tenant tier và version.
-4. Kiểm tra traffic mix, warm-up, autoscaling và dependency.
-5. Xác minh histogram bucket và cách aggregation.
+1. Check sample counts, metric freshness, and scrape health.
+2. Inspect p50/p95/p99, errors/timeouts, and throughput.
+3. Segment by route, region, tenant tier, and version.
+4. Check traffic mix, warm-up, autoscaling, and dependencies.
+5. Verify histogram buckets and aggregation logic.
 
-### Bước 3 – Chọn quyết định
+### Step 3 – Choose Decision
 
-- PASS nếu đủ mẫu, đạt vùng tốt liên tiếp và mọi hard gate đạt.
-- HOLD nếu vùng metric chưa rõ, sample thiếu hoặc telemetry không đáng tin.
-- ABORT nếu regression sustained hoặc critical override kích hoạt.
+- `PASS` if samples suffice, consecutive healthy windows pass, and all hard gates pass.
+- `HOLD` if metrics sit in the ambiguous zone, samples are low, or telemetry is untrustworthy.
+- `ABORT` if regression is sustained or a critical override triggers.
 
-### Bước 4 – Nếu rollback
+### Step 4 – If Rolling Back
 
-1. Thực hiện đúng một rollback action cho release attempt.
-2. Xác nhận route/feature flag đã về trạng thái stable.
-3. Theo dõi stable capacity, cache warm-up và business KPI.
-4. Đối soát dữ liệu/side effect do candidate tạo.
-5. Chuyển COOLDOWN rồi MANUAL_REVIEW; không tự retry cùng artifact.
+1. Execute exactly one rollback action for the release attempt.
+2. Confirm routes/feature flags reverted to stable.
+3. Monitor stable capacity, cache warm-up, and business KPIs.
+4. Reconcile data/side effects generated by the candidate.
+5. Transition to `COOLDOWN` then `MANUAL_REVIEW`; never auto-retry the same artifact.
 
-### Bước 5 – Kết thúc điều tra
+### Step 5 – Conclude Investigation
 
-1. Xác định nguyên nhân là regression, traffic shift hay telemetry noise.
-2. Điều chỉnh instrumentation hoặc gate nếu cần.
-3. Tạo release attempt mới với revision/approval rõ ràng.
-4. Ghi decision log và bài học sau rollout.
+1. Determine whether root cause was regression, traffic shift, or telemetry noise.
+2. Tune instrumentation or gates if needed.
+3. Create a new release attempt with explicit revision/approval.
+4. Record decision logs and post-rollout lessons.
 
-## 15. Bài thực hành: ngăn rollback loop khi p95 dao động
+## 15. Hands-On Lab: Preventing Rollback Loops When p95 Fluctuates
 
-**Bối cảnh:** orders API triển khai Canary v2. p95 dao động quanh ngưỡng promotion; một số cửa sổ thiếu request. Hệ thống tự động rollback ngay khi p95 vượt ngưỡng và tự triển khai lại sau khi metric phục hồi.
+**Context:** the orders API deploys Canary v2. p95 oscillates around the promotion threshold; some windows lack requests. The system auto-rolls back as soon as p95 crosses the limit and auto-redeploys when metrics recover.
 
-### Phần A – Tái hiện flapping
+### Part A – Reproduce Flapping
 
-1. Tạo chuỗi metric p95 dao động quanh ngưỡng.
-2. Mô phỏng controller rollback ở một lần vượt ngưỡng.
-3. Cho metric phục hồi sau rollback.
-4. Quan sát pipeline tự thử lại cùng artifact.
-5. Ghi số lần cutover/rollback và tác động lên availability.
+1. Generate a p95 metric series oscillating around the threshold.
+2. Simulate a controller rolling back on a single breach.
+3. Let metrics recover post-rollback.
+4. Watch the pipeline auto-retry the same artifact.
+5. Record cutover/rollback counts and availability impact.
 
-**Kết quả cần ghi:** timeline flapping và nguyên nhân.
+**Output to record:** flapping timeline and root cause.
 
-### Phần B – Thêm hysteresis và HOLD
+### Part B – Add Hysteresis and HOLD
 
-1. Tạo ngưỡng promotion và abort khác nhau.
-2. Thêm vùng HOLD giữa hai ngưỡng.
-3. Thêm stabilization window sau mỗi lần tăng traffic.
-4. Yêu cầu đủ sample và telemetry mới.
-5. Yêu cầu nhiều lần PASS liên tiếp trước promotion và nhiều lần vi phạm trước abort.
+1. Set separate promotion and abort thresholds.
+2. Add a `HOLD` band between both thresholds.
+3. Add a stabilization window after each traffic increase.
+4. Require sufficient samples and fresh telemetry.
+5. Require multiple consecutive `PASS` checks to promote and multiple breaches to abort.
 
-**Kết quả cần ghi:** policy threshold, sample rule và decision timeline.
+**Output to record:** policy thresholds, sample rules, and decision timeline.
 
-### Phần C – Giới hạn hành động tự động
+### Part C – Cap Automated Actions
 
-1. Lưu trạng thái theo release attempt.
-2. Thêm action ID để rollback idempotent.
-3. Giới hạn một rollback tự động cho mỗi attempt.
-4. Thêm cooldown và yêu cầu attempt mới được phê duyệt.
-5. Mô phỏng controller restart để xác minh state không bị reset.
+1. Persist state per release attempt.
+2. Add an action ID for idempotent rollbacks.
+3. Limit auto-rollback to one per attempt.
+4. Add cooldown and require an approved new attempt.
+5. Simulate controller restarts to verify state persists without resetting.
 
-**Kết quả cần ghi:** state transition log và số action trùng.
+**Output to record:** state transition log and duplicate action count.
 
-### Phần D – Kiểm tra critical override
+### Part D – Verify Critical Override
 
-1. Mô phỏng spike latency ngắn và xác nhận HOLD thay vì rollback ngay.
-2. Mô phỏng payment duplicate hoặc data invariant violation.
-3. Xác nhận critical override ABORT ngay, không chờ stabilization.
-4. Kiểm tra stable capacity và rollback compatibility.
-5. Đánh giá lại guardrail bằng sample và business evidence.
+1. Simulate a brief latency spike and verify `HOLD` instead of immediate rollback.
+2. Simulate a duplicate payment or data invariant breach.
+3. Verify critical override triggers immediate `ABORT` without waiting for stabilization.
+4. Check stable capacity and rollback compatibility.
+5. Re-evaluate guardrails with samples and business evidence.
 
-**Tiêu chí hoàn thành:** người học phân biệt được nhiễu với regression sustained; thiết kế PASS/HOLD/ABORT có hysteresis; kiểm soát sample và telemetry; ngăn rollback action lặp; và vẫn phản ứng ngay với lỗi an toàn nghiêm trọng.
+**Completion criteria:** learners distinguish noise from sustained regressions; design `PASS`/`HOLD`/`ABORT` with hysteresis; control samples and telemetry; prevent repeated rollback actions; and still react immediately to severe safety bugs.
 
-## 16. Checklist chống rollback liên tục
+## 16. Anti-Rollback-Loop Checklist
 
-### Ngưỡng và bằng chứng
+### Thresholds and Evidence
 
-- [ ] Có ngưỡng promotion và abort riêng, cùng vùng HOLD.
-- [ ] Có absolute SLO và relative comparison với Stable.
-- [ ] Có sample count tối thiểu theo route/cohort.
-- [ ] Telemetry stale, missing hoặc no-data không được coi là PASS.
-- [ ] Histogram được gộp đúng và bucket tương thích.
-- [ ] Stable/Canary được so sánh trên population tương đương.
+- [ ] Separate promotion and abort thresholds exist, with a `HOLD` band between.
+- [ ] Both absolute SLOs and relative comparisons against Stable exist.
+- [ ] Minimum sample counts exist per route/cohort.
+- [ ] Stale, missing, or no-data telemetry never resolves to `PASS`.
+- [ ] Histograms aggregate properly with compatible buckets.
+- [ ] Stable and Canary compare across matching populations.
 
-### Thời gian và hysteresis
+### Timing and Hysteresis
 
-- [ ] Có stabilization window sau mỗi traffic step.
-- [ ] Có consecutive pass/failure hoặc K-of-M evaluation.
-- [ ] Có cửa sổ ngắn và dài cho metric phù hợp.
-- [ ] Có cooldown sau HOLD/rollback và không bỏ qua critical alert.
-- [ ] Thời gian phản ứng phù hợp mức độ rủi ro.
+- [ ] Stabilization windows follow every traffic step.
+- [ ] Consecutive passes/failures or K-of-M evaluation exist.
+- [ ] Short and long windows exist for appropriate metrics.
+- [ ] Cooldowns follow `HOLD`/rollback without silencing critical alerts.
+- [ ] Reaction times match risk severity.
 
-### State và action
+### State and Actions
 
-- [ ] State machine có PRECHECK/WARMUP/OBSERVE/PASS/HOLD/ABORT/ROLLBACK.
-- [ ] State được persist theo release attempt.
-- [ ] Rollback action có ID và idempotency.
-- [ ] Có giới hạn số rollback tự động cho mỗi attempt.
-- [ ] Không tự triển khai lại cùng artifact sau rollback.
-- [ ] Có MANUAL_REVIEW và decision log.
+- [ ] State machine includes `PRECHECK`/`WARMUP`/`OBSERVE`/`PASS`/`HOLD`/`ABORT`/`ROLLBACK`.
+- [ ] State persists per release attempt.
+- [ ] Rollback actions carry IDs and idempotency.
+- [ ] Automatic rollbacks are capped per attempt.
+- [ ] Same artifact never auto-redeploys post-rollback.
+- [ ] `MANUAL_REVIEW` and decision logs exist.
 
-### Safety và recovery
+### Safety and Recovery
 
-- [ ] Có critical override cho data/security/payment/invariant.
-- [ ] Stable đủ capacity nhận traffic khi rollback.
-- [ ] Schema/data tương thích với stable.
-- [ ] Rollback route, application, feature flag và database được phân biệt.
-- [ ] Có runbook HOLD, ABORT, rollback và điều tra.
+- [ ] Critical overrides exist for data/security/payment/invariants.
+- [ ] Stable holds enough capacity to absorb rollback traffic.
+- [ ] Schemas/data remain compatible with stable.
+- [ ] Route, application, feature-flag, and database rollbacks are separated.
+- [ ] Runbooks exist for `HOLD`, `ABORT`, rollback, and investigation.
 
-**Ghi nhớ:** metric dao động quanh một ngưỡng không nên khiến rollout đổi trạng thái liên tục. Hãy dùng hysteresis với vùng PASS/HOLD/ABORT, yêu cầu đủ sample và telemetry mới, chờ stabilization, kết hợp nhiều tín hiệu và lưu state theo release attempt. Giới hạn rollback tự động và không retry cùng artifact sau rollback; đồng thời giữ critical override để dừng ngay khi dữ liệu, bảo mật hoặc nghiệp vụ trọng yếu bị đe dọa.
-
+**Key takeaway:** metrics oscillating around a threshold must never cause rollouts to flip continuously. Use hysteresis with `PASS`/`HOLD`/`ABORT` bands, require sufficient samples and fresh telemetry, wait through stabilization, combine multiple signals, and persist state per release attempt. Cap automatic rollbacks and never auto-retry the same artifact after rollback, while keeping critical overrides to stop immediately whenever data, security, or core business workflows are threatened.

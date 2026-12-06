@@ -1,47 +1,47 @@
-# Lựa chọn và cấu hình auth provider cho tổ chức
+# Choosing and Configuring an Auth Provider for an Organization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Xác định yêu cầu danh tính và truy cập của tổ chức trước khi chọn authentication provider cho Backstage.
-2. Phân biệt **authentication**, **sign-in identity resolution**, **access delegation** và **authorization**.
-3. So sánh các lựa chọn phổ biến như OIDC, GitHub, proxy provider và Guest provider theo môi trường sử dụng.
-4. Cài đặt provider module ở backend, cấu hình provider trong `app-config.yaml` và kết nối với trang đăng nhập frontend.
-5. Thiết lập callback URL, client credentials, session, scopes và resolver theo từng môi trường.
-6. Lập kế hoạch kiểm thử, triển khai và vận hành auth provider an toàn cho developer portal.
+1. Identify your organization's identity and access requirements before selecting a Backstage authentication provider.
+2. Distinguish **authentication**, **sign-in identity resolution**, **access delegation**, and **authorization**.
+3. Compare common options such as OIDC, GitHub, proxy providers, and the Guest provider by environment.
+4. Install the provider module in the backend, configure the provider in `app-config.yaml`, and wire it to the frontend sign-in page.
+5. Set up callback URLs, client credentials, sessions, scopes, and resolvers per environment.
+6. Plan testing, deployment, and secure operations of auth providers for a developer portal.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Auth provider là cửa vào của trải nghiệm này: nó xác thực người dùng và có thể cấp quyền truy cập ủy quyền tới dịch vụ bên ngoài. Việc chọn provider phải phù hợp với nguồn danh tính, cách tổ chức quản lý nhân sự và các hệ thống mà portal cần tích hợp.
+> **DEVOPS_BACKSTAGE Context:** The portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience while integrating DevOps tooling, identity management, and secure deployment. The auth provider is the front door to this experience: it authenticates users and can grant delegated access to external services. Provider selection must match your identity source, workforce management, and the systems the portal integrates with.
 
-## 1. Auth provider giải quyết những vấn đề nào?
+## 1. What Problems Does an Auth Provider Solve?
 
-Một developer portal thường phải kết nối với nhiều hệ thống:
+A developer portal typically connects to multiple systems:
 
-- Identity Provider (IdP) của doanh nghiệp để đăng nhập bằng tài khoản công ty.
-- GitHub, GitLab hoặc Azure DevOps để truy cập repository.
-- Hệ thống CI/CD để xem hoặc kích hoạt pipeline.
-- Catalog và permission framework để xác định quyền trên Component, Group, System và Template.
-- Các dịch vụ nội bộ khác yêu cầu danh tính người dùng hoặc token ủy quyền.
+- An enterprise Identity Provider (IdP) for signing in with corporate accounts.
+- GitHub, GitLab, or Azure DevOps for repository access.
+- CI/CD systems to view or trigger pipelines.
+- Catalog and permission framework to determine permissions on Components, Groups, Systems, and Templates.
+- Other internal services requiring user identity or delegated tokens.
 
-Một auth provider của Backstage tích hợp với nhà cung cấp bên ngoài để thực hiện luồng xác thực OAuth/OIDC hoặc cơ chế tương ứng. Tùy cấu hình, provider có thể phục vụ hai mục đích khác nhau:
+A Backstage auth provider integrates with an external provider to execute OAuth/OIDC or equivalent authentication flows. Depending on configuration, a provider can serve two distinct purposes:
 
-1. **Sign-in:** đăng nhập người dùng vào Backstage và tạo Backstage user identity.
-2. **Access delegation:** cấp token để Backstage gọi API của hệ thống bên ngoài thay mặt người dùng.
+1. **Sign-in:** signing users into Backstage and creating a Backstage user identity.
+2. **Access delegation:** issuing tokens for Backstage to call external system APIs on behalf of the user.
 
-Hai mục đích này không tự động bật cùng nhau. Theo thiết kế mặc định, provider được cấu hình cho access delegation; nếu muốn dùng provider để đăng nhập, tổ chức phải bật sign-in và chỉ rõ cách ánh xạ identity bằng sign-in resolver. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/).
+These two purposes are not enabled together automatically. By default, providers are configured for access delegation; to use a provider for sign-in, an organization must enable sign-in and explicitly specify identity mapping via a sign-in resolver. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/).
 
-### 1.1. Phân biệt bốn khái niệm
+### 1.1. Distinguishing Four Concepts
 
-| Khái niệm | Câu hỏi | Thành phần chịu trách nhiệm | Ví dụ |
+| Concept | Question | Responsible Component | Example |
 | --- | --- | --- | --- |
-| Authentication | Người dùng đã chứng minh danh tính thành công chưa? | IdP và auth provider | Nhân viên đăng nhập bằng OIDC qua Okta |
-| Identity resolution | Tài khoản ngoài tương ứng với User nào trong Backstage? | Sign-in resolver | OIDC subject được ánh xạ thành user:default/jane.doe |
-| Access delegation | Backstage có thể gọi dịch vụ ngoài thay mặt người dùng không? | Provider và OAuth access token | Plugin dùng GitHub token để đọc repository |
-| Authorization | Người dùng có được phép thực hiện hành động này không? | Permission policy và hệ thống đích | Chỉ owner mới được chạy thao tác unregister Component |
+| Authentication | Has the user proven their identity? | IdP and auth provider | Employee signs in with OIDC via Okta |
+| Identity resolution | Which Backstage User corresponds to this external account? | Sign-in resolver | OIDC subject maps to user:default/jane.doe |
+| Access delegation | Can Backstage call an external service on the user's behalf? | Provider and OAuth access token | Plugin uses GitHub token to read repository |
+| Authorization | Is the user permitted to perform this action? | Permission policy and target system | Only owners can run unregister Component |
 
-Đăng nhập thành công không có nghĩa người dùng được phép thực hiện mọi thao tác. Tương tự, có GitHub token để đọc repository không đồng nghĩa token đó xác định đầy đủ quyền của người dùng trong Backstage.
+Signing in successfully does not mean a user can perform every operation. Likewise, having a GitHub token to read a repository does not mean that token defines all of the user's permissions within Backstage.
 
-### 1.2. Luồng sign-in điển hình
+### 1.2. Typical Sign-In Flow
 
 ```mermaid
 sequenceDiagram
@@ -50,103 +50,103 @@ sequenceDiagram
     participant AUTH as Auth backend
     participant IDP as Enterprise IdP
     participant CAT as Software Catalog
-    U->>FE: Chọn Sign in
-    FE->>AUTH: Bắt đầu OAuth/OIDC flow
-    AUTH->>IDP: Chuyển hướng tới authorization endpoint
-    IDP->>U: Xác thực, MFA và consent theo policy
-    U->>IDP: Hoàn tất đăng nhập
+    U->>FE: Select Sign in
+    FE->>AUTH: Start OAuth/OIDC flow
+    AUTH->>IDP: Redirect to authorization endpoint
+    IDP->>U: Authenticate, MFA, and policy consent
+    U->>IDP: Complete sign-in
     IDP-->>AUTH: Authorization response / callback
-    AUTH->>AUTH: Xác minh response và lấy profile
-    AUTH->>CAT: Sign-in resolver tìm User entity
-    CAT-->>AUTH: User entity và membership
-    AUTH->>AUTH: Phát hành Backstage identity token
-    AUTH-->>FE: Trả kết quả sign-in
-    FE->>U: Hiển thị portal
+    AUTH->>AUTH: Verify response and fetch profile
+    AUTH->>CAT: Sign-in resolver looks up User entity
+    CAT-->>AUTH: User entity and membership
+    AUTH->>AUTH: Issue Backstage identity token
+    AUTH-->>FE: Return sign-in result
+    FE->>U: Render portal
 ```
 
-Các bước cụ thể có thể khác theo provider và frontend system. Tuy nhiên, nguyên tắc chung là provider xác thực danh tính bên ngoài, resolver nối danh tính đó với Backstage, rồi Backstage phát hành identity token dùng trong portal.
+Specific steps may vary by provider and frontend system. However, the general principle is that the provider authenticates the external identity, the resolver links that identity to Backstage, and Backstage issues an identity token used across the portal.
 
-## 2. Thu thập yêu cầu trước khi chọn provider
+## 2. Gathering Requirements Before Choosing a Provider
 
-Không nên bắt đầu bằng câu hỏi “Backstage hỗ trợ provider nào?”. Hãy bắt đầu từ mô hình danh tính và cách người dùng sẽ sử dụng portal.
+Do not start with the question "Which providers does Backstage support?". Start with your identity model and how users will use the portal.
 
-### 2.1. Xác định nhóm người dùng
+### 2.1. Identifying User Populations
 
-| Nhóm người dùng | Nguồn danh tính có thể dùng | Yêu cầu cần làm rõ |
+| User Group | Possible Identity Sources | Requirements to Clarify |
 | --- | --- | --- |
-| Nhân viên nội bộ | Microsoft Entra ID, Okta, Keycloak hoặc IdP OIDC của công ty | SSO, MFA, conditional access, vòng đời tài khoản |
-| Lập trình viên thuộc tổ chức GitHub | GitHub hoặc GitHub Enterprise | Ánh xạ GitHub user ID, membership organization, quyền repository |
-| Nhà thầu/đối tác | IdP B2B hoặc tenant được tổ chức cho phép | Giới hạn tenant, thời hạn hợp đồng, quyền truy cập |
-| Cộng đồng hoặc người dùng thử nghiệm | Provider riêng cho sandbox hoặc Guest ở local | Phân tách dữ liệu, không dùng chung identity production |
-| Dịch vụ chạy tự động | Service-to-service credentials | Không dùng luồng đăng nhập tương tác của con người |
+| Internal employees | Microsoft Entra ID, Okta, Keycloak, or corporate OIDC IdP | SSO, MFA, conditional access, account lifecycle |
+| Developers in GitHub organization | GitHub or GitHub Enterprise | GitHub user ID mapping, organization membership, repository permissions |
+| Contractors/partners | B2B IdP or organization-approved tenant | Tenant restrictions, contract duration, access scope |
+| Community or trial users | Dedicated sandbox provider or Guest locally | Data separation, no shared production identity |
+| Automated services | Service-to-service credentials | Do not use interactive human sign-in flows |
 
-Một tổ chức có thể có nhiều nhóm người dùng, nhưng không nhất thiết phải đưa tất cả vào cùng một trang đăng nhập. Hãy xác định ai thực sự cần portal và ai chịu trách nhiệm phê duyệt tài khoản.
+An organization may have multiple user groups, but they do not all need to be placed on the same sign-in page. Clarify who actually needs the portal and who is responsible for approving accounts.
 
-### 2.2. Bộ tiêu chí lựa chọn
+### 2.2. Selection Criteria
 
-Đánh giá mỗi provider theo các tiêu chí:
+Evaluate each provider against these criteria:
 
-- **Nguồn sự thật:** hệ thống nào quản lý tài khoản, trạng thái nhân viên và nhóm?
-- **Định danh ổn định:** provider có trả về subject hoặc ID duy nhất, ít thay đổi không?
-- **MFA và chính sách truy cập:** có hỗ trợ chính sách xác thực đa yếu tố, thiết bị tin cậy, vị trí và điều kiện truy cập của doanh nghiệp không?
-- **Vòng đời tài khoản:** tài khoản bị khóa, nhân viên chuyển nhóm hoặc nghỉ việc được phản ánh thế nào?
-- **Membership:** thông tin nhóm có thể đồng bộ vào User/Group entity hay không?
-- **Access delegation:** plugin có cần token gọi API của provider không; scope tối thiểu là gì?
-- **Topology triển khai:** backend có nhận được callback từ IdP; portal có đi qua reverse proxy hay gateway không?
-- **Vận hành:** ai quản lý client registration, secret rotation, callback URL và xử lý sự cố?
-- **Tính tương thích:** provider module, frontend auth API và resolver có phù hợp phiên bản Backstage của dự án không?
+- **Source of truth:** which system manages accounts, employee status, and groups?
+- **Stable identifier:** does the provider return a unique, rarely changing subject or ID?
+- **MFA and access policies:** does it support enterprise MFA, trusted devices, locations, and conditional access?
+- **Account lifecycle:** how are locked accounts, team transfers, or departures reflected?
+- **Membership:** can group information be synced into User/Group entities?
+- **Access delegation:** do plugins need tokens to call the provider's APIs; what are the minimal scopes?
+- **Deployment topology:** can the backend receive callbacks from the IdP; does the portal sit behind a reverse proxy or gateway?
+- **Operations:** who manages client registration, secret rotation, callback URLs, and incident response?
+- **Compatibility:** do the provider module, frontend auth API, and resolver match your project's Backstage version?
 
-### 2.3. Bảng lựa chọn provider thường gặp
+### 2.3. Common Provider Options Comparison
 
-| Lựa chọn | Phù hợp khi | Ưu điểm | Điểm cần kiểm soát |
+| Option | Best Fit When | Advantages | Controls Needed |
 | --- | --- | --- | --- |
-| OIDC với IdP doanh nghiệp | Công ty đã có Entra ID, Okta, Keycloak hoặc IdP tương thích OIDC | Dùng một danh tính tổ chức, tích hợp SSO và policy hiện có | Metadata URL, subject mapping, client secret, session và callback |
-| GitHub / GitHub Enterprise | Danh tính developer gắn với GitHub organization | Thuận tiện cho portal thiên về mã nguồn và SCM | Username có thể đổi; ưu tiên GitHub numeric user ID để map User |
-| Proxy provider | Hạ tầng đã có oauth2-proxy, ALB, Cloudflare Access hoặc identity-aware proxy | Tái sử dụng cơ chế xác thực ở lớp ingress | Backend phải được bảo vệ để không thể truy cập vòng qua proxy |
-| Guest | Phát triển local hoặc demo không có dữ liệu nhạy cảm | Thiết lập nhanh | Mọi người có thể dùng chung identity; không phù hợp production |
-| Provider tùy chỉnh | IdP nội bộ có giao thức/claim riêng và không có module phù hợp | Kiểm soát được quy tắc ánh xạ | Tăng chi phí phát triển, bảo trì và kiểm thử bảo mật |
+| OIDC with enterprise IdP | Company already uses Entra ID, Okta, Keycloak, or OIDC-compatible IdP | Uses single organizational identity, existing SSO and policies | Metadata URL, subject mapping, client secret, session, and callback |
+| GitHub / GitHub Enterprise | Developer identities are tied to a GitHub organization | Convenient for code- and SCM-centric portals | Usernames can change; prefer GitHub numeric user ID for User mapping |
+| Proxy provider | Infrastructure already uses oauth2-proxy, ALB, Cloudflare Access, or identity-aware proxy | Reuses authentication at the ingress layer | Backend must be protected so it cannot be accessed bypassing the proxy |
+| Guest | Local development or demos without sensitive data | Fast setup | Everyone may share one identity; unsuitable for production |
+| Custom provider | Internal IdP has custom protocols/claims without an existing module | Full control over mapping rules | Higher development, maintenance, and security testing cost |
 
-**Khuyến nghị cho portal doanh nghiệp:** nếu tổ chức đã có IdP hỗ trợ OIDC, hãy bắt đầu bằng một OIDC provider làm phương thức sign-in chính. Dùng GitHub/GitLab provider riêng khi plugin cần access delegation tới SCM hoặc khi tổ chức có lý do rõ ràng để dùng GitHub làm nguồn đăng nhập. Giữ một phương thức sign-in chính giúp giảm nhầm lẫn danh tính và rủi ro account linking.
+**Recommendation for enterprise portals:** if your organization already has an OIDC-capable IdP, start with an OIDC provider as the primary sign-in method. Use GitHub/GitLab providers separately when plugins require SCM access delegation or when there is a clear reason to use GitHub as the login source. Keeping a single primary sign-in method reduces identity confusion and account-linking risks.
 
-Backstage cung cấp nhiều provider tích hợp sẵn, nhưng chỉ nên bật những provider thực sự cần dùng. [Backstage — Authentication](https://backstage.io/docs/auth/).
+Backstage includes many built-in providers, but you should enable only the ones actually needed. [Backstage — Authentication](https://backstage.io/docs/auth/).
 
-## 3. Chọn OIDC, GitHub hay proxy?
+## 3. OIDC, GitHub, or Proxy?
 
-### 3.1. OIDC với IdP doanh nghiệp
+### 3.1. OIDC with an Enterprise IdP
 
-OIDC thường là lựa chọn phù hợp khi doanh nghiệp có một hệ thống danh tính trung tâm. IdP xử lý đăng nhập, MFA, chính sách tài khoản và có thể cung cấp các claim cần thiết. Backstage nhận kết quả qua OIDC và ánh xạ người dùng sang Catalog.
+OIDC is typically the right choice when an enterprise has a central identity system. The IdP handles login, MFA, account policies, and can supply required claims. Backstage receives the result via OIDC and maps the user to the Catalog.
 
-Ví dụ các IdP có thể cung cấp OIDC:
+Examples of OIDC-capable IdPs:
 
 - Microsoft Entra ID.
 - Okta.
 - Keycloak.
 - Google Identity.
-- Một hệ thống SSO nội bộ có OIDC discovery endpoint.
+- An internal SSO system with an OIDC discovery endpoint.
 
-Với OIDC, cần đăng ký một client application cho Backstage, lấy client ID và client secret, xác định metadata URL và callback URL. Resolver phải dùng một claim đáng tin cậy để tìm đúng User entity.
+With OIDC, you register a client application for Backstage, obtain the client ID and client secret, and specify the metadata URL and callback URL. The resolver must use a trustworthy claim to locate the right User entity.
 
-OIDC provider tổng quát của Backstage không được bật mặc định. Cần cài backend module, cấu hình provider, thiết lập resolver và thêm provider vào Sign-in page frontend. [Backstage — OIDC provider from scratch](https://backstage.io/docs/auth/oidc/).
+Backstage's generic OIDC provider is not enabled by default. You must install the backend module, configure the provider, set up the resolver, and add the provider to the frontend Sign-in page. [Backstage — OIDC provider from scratch](https://backstage.io/docs/auth/oidc/).
 
-### 3.2. GitHub và GitHub Enterprise
+### 3.2. GitHub and GitHub Enterprise
 
-GitHub provider phù hợp khi người dùng portal chủ yếu là developer đã có tài khoản GitHub. Provider có thể hỗ trợ đăng nhập và cấp quyền truy cập GitHub API tùy cấu hình.
+The GitHub provider fits when portal users are primarily developers with GitHub accounts. It can support both sign-in and GitHub API access depending on configuration.
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- GitHub OAuth App và GitHub App có mô hình cấp quyền/scope khác nhau.
-- GitHub Enterprise cần cấu hình đúng enterpriseInstanceUrl.
-- Homepage URL trỏ tới frontend Backstage.
-- Authorization callback URL trỏ tới auth backend, ví dụ `https://backstage.example.com/api/auth/github/handler/frame`.
-- Nếu cần map User entity, nên dùng resolver userIdMatchingUserEntityAnnotation với annotation github.com/user-id.
+- GitHub OAuth Apps and GitHub Apps have different permission/scope models.
+- GitHub Enterprise requires configuring `enterpriseInstanceUrl` properly.
+- Homepage URL points to the Backstage frontend.
+- Authorization callback URL points to the auth backend, e.g., `https://backstage.example.com/api/auth/github/handler/frame`.
+- To map User entities, use the `userIdMatchingUserEntityAnnotation` resolver with the `github.com/user-id` annotation.
 
-GitHub username có thể thay đổi và có thể được người khác sử dụng sau đó. Vì vậy, dùng numeric user ID ổn định sẽ an toàn hơn dùng username làm khóa ánh xạ. [Backstage — GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/).
+GitHub usernames can change and can later be claimed by someone else. Therefore, using an immutable numeric user ID is safer than using username as the mapping key. [Backstage — GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/).
 
-### 3.3. Proxy provider
+### 3.3. Proxy Provider
 
-Một số tổ chức đã xác thực người dùng ở reverse proxy hoặc ingress. Backstage có thể dùng proxy provider như oauth2Proxy để nhận danh tính đã được proxy xác thực.
+Some organizations authenticate users at the reverse proxy or ingress layer. Backstage can use a proxy provider such as `oauth2Proxy` to accept proxy-authenticated identities.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```yaml
 auth:
@@ -158,35 +158,35 @@ auth:
           - resolver: forwardedUserMatchingUserEntityName
 ```
 
-Với proxy provider, các header như x-forwarded-user có thể được dùng để tìm User entity. Vì vậy, lớp mạng phải bảo đảm:
+With a proxy provider, headers like `x-forwarded-user` can be used to look up the User entity. Therefore, the network layer must ensure:
 
-- Backend không thể bị truy cập trực tiếp từ Internet hoặc mạng người dùng bỏ qua proxy.
-- Proxy xóa header do client gửi và tự ghi header danh tính đã xác thực.
-- Chỉ proxy đáng tin cậy được phép gọi backend.
-- Có kiểm soát TLS, network policy và log để truy vết.
-- Resolver không tin giá trị header từ một request có thể đi vòng qua proxy.
+- The backend cannot be reached directly from the Internet or user networks bypassing the proxy.
+- The proxy strips client-sent headers and sets the authenticated identity headers itself.
+- Only trusted proxies are allowed to call the backend.
+- TLS, network policies, and audit logging are enforced.
+- The resolver never trusts header values from requests that could bypass the proxy.
 
-Tài liệu Backstage nêu rõ OAuth2 Proxy không tự xác thực từng request đến Backstage; tổ chức phải bảo đảm instance chỉ có thể truy cập thông qua proxy. [Backstage — OAuth2 Proxy Provider](https://backstage.io/docs/auth/oauth2-proxy/provider/).
+Backstage documentation explicitly notes that OAuth2 Proxy does not authenticate individual requests to Backstage by itself; the organization must ensure the instance is reachable only through the proxy. [Backstage — OAuth2 Proxy Provider](https://backstage.io/docs/auth/oauth2-proxy/provider/).
 
-### 3.4. Guest chỉ dành cho phát triển
+### 3.4. Guest Is for Development Only
 
-Guest provider giúp tạo trải nghiệm local nhanh chóng nhưng mọi người có thể chia sẻ một identity guest. Nó không đại diện cho từng nhân viên, không thể hiện membership thực và không phù hợp để bảo vệ dữ liệu production.
+The Guest provider gives a quick local experience, but everyone can share a single `guest` identity. It does not represent individual employees, cannot reflect real membership, and is unsuitable for protecting production data.
 
-Không để Guest xuất hiện trên Sign-in page production. Hãy tách cấu hình development khỏi staging/production và kiểm tra frontend không vô tình hiển thị phương thức Guest ở môi trường thật.
+Do not leave Guest on the production Sign-in page. Separate development config from staging/production and verify that the frontend does not inadvertently show Guest in live environments.
 
-## 4. Cài đặt provider ở backend và frontend
+## 4. Installing the Provider in Backend and Frontend
 
-Để người dùng đăng nhập, cần hoàn thiện cả backend lẫn frontend. Chỉ thêm cấu hình YAML hoặc chỉ cài package không đủ để tạo một luồng sign-in hoàn chỉnh.
+For users to sign in, both backend and frontend must be configured. Simply adding YAML config or installing a package alone is not enough for a complete sign-in flow.
 
-### 4.1. Cài auth backend và provider module
+### 4.1. Installing the Auth Backend and Provider Module
 
-Với OIDC provider, cài module ở package backend:
+For the OIDC provider, install the module in the backend package:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-oidc-provider
 ```
 
-Trong backend system mới, đăng ký auth backend và OIDC provider module tại packages/backend/src/index.ts:
+In the new backend system, register the auth backend and OIDC provider module in `packages/backend/src/index.ts`:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -199,68 +199,68 @@ backend.add(import('@backstage/plugin-auth-backend-module-oidc-provider'));
 backend.start();
 ```
 
-Đây là ví dụ rút gọn. Nếu backend đã đăng ký @backstage/plugin-auth-backend, chỉ cần thêm module provider tương ứng. Không đăng ký trùng một plugin/module đã có.
+This is a condensed example. If the backend already registers `@backstage/plugin-auth-backend`, only add the corresponding provider module. Do not register an already-added plugin/module twice.
 
-Với GitHub, package provider module tương ứng là:
+For GitHub, the corresponding provider module package is:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-github-provider
 ```
 
-Sau đó đăng ký:
+Then register:
 
 ```ts
 backend.add(import('@backstage/plugin-auth-backend'));
 backend.add(import('@backstage/plugin-auth-backend-module-github-provider'));
 ```
 
-### 4.2. Thêm provider vào Sign-in page
+### 4.2. Adding the Provider to the Sign-In Page
 
-Frontend phải cung cấp một Sign-in page sử dụng đúng provider API tương ứng.
+The frontend must provide a Sign-in page that uses the matching provider API.
 
-Trong frontend system mới, trang đăng nhập thường được đăng ký qua SignInPageBlueprint và createFrontendModule. Với provider có auth API ref dựng sẵn như GitHub, Sign-in page dùng githubAuthApiRef. Với generic OIDC, tài liệu Backstage yêu cầu tạo auth API ref riêng và kết nối nó với OIDC strategy; tên hiển thị cho người dùng có thể dùng thương hiệu IdP như Keycloak hoặc Entra ID.
+In the new frontend system, the sign-in page is typically registered via `SignInPageBlueprint` and `createFrontendModule`. For providers with a built-in auth API ref such as GitHub, the Sign-in page uses `githubAuthApiRef`. For generic OIDC, Backstage documentation requires creating a custom auth API ref and wiring it to the OIDC strategy; the display title shown to users can use your IdP branding such as Keycloak or Entra ID.
 
-Ở frontend system cũ, dự án có thể dùng SignInPage app component từ @backstage/core-components và truyền provider hoặc providers. Hãy kiểm tra frontend system đang sử dụng trước khi sao chép ví dụ.
+In the legacy frontend system, a project can use the `SignInPage` app component from `@backstage/core-components` and pass `provider` or `providers`. Check which frontend system you are using before copying examples.
 
-Trang đăng nhập cần trùng provider ID với backend configuration. Ví dụ generic OIDC dùng provider ID oidc ở backend, kể cả khi nút trên giao diện hiển thị tên “Keycloak”.
+The sign-in page must match the provider ID in the backend configuration. For example, generic OIDC uses provider ID `oidc` in the backend, even if the UI button displays "Keycloak".
 
-### 4.3. Các bước để provider hoạt động
+### 4.3. Steps to Get a Provider Working
 
-| Bước | Nơi cấu hình | Kết quả cần có |
+| Step | Where Configured | Expected Outcome |
 | --- | --- | --- |
-| 1. Đăng ký client | IdP hoặc developer console | Client ID, client secret và callback URL |
-| 2. Cài backend module | packages/backend/package.json | Backend có provider module |
-| 3. Đăng ký module | packages/backend/src/index.ts | Auth backend nạp provider |
-| 4. Cấu hình provider | app-config.yaml | Provider có endpoint, credentials, environment và resolver |
-| 5. Đồng bộ User/Group | Catalog providers hoặc entity sources | User entity và membership cần thiết đã có |
-| 6. Cấu hình Sign-in page | packages/app | Người dùng thấy đúng phương thức đăng nhập |
-| 7. Kiểm thử callback | IdP + Backstage deployment | Luồng đăng nhập quay lại đúng backend và frontend |
-| 8. Kiểm thử quyền | Permission policy và plugin | User identity được áp dụng đúng khi gọi API |
+| 1. Register client | IdP or developer console | Client ID, client secret, and callback URL |
+| 2. Install backend module | packages/backend/package.json | Backend has the provider module |
+| 3. Register module | packages/backend/src/index.ts | Auth backend loads the provider |
+| 4. Configure provider | app-config.yaml | Provider has endpoint, credentials, environment, and resolver |
+| 5. Sync Users/Groups | Catalog providers or entity sources | Required User entities and memberships exist |
+| 6. Configure Sign-in page | packages/app | Users see the right sign-in method |
+| 7. Test callback | IdP + Backstage deployment | Sign-in flow returns cleanly to backend and frontend |
+| 8. Test permissions | Permission policy and plugins | User identity is enforced on API calls |
 
-## 5. Cấu hình OIDC cho một tổ chức
+## 5. Configuring OIDC for an Organization
 
-### 5.1. Chuẩn bị ở Identity Provider
+### 5.1. Preparing on the Identity Provider Side
 
-Tạo một OIDC client application dành riêng cho Backstage. Thu thập:
+Create a dedicated OIDC client application for Backstage. Gather:
 
-- Issuer hoặc OIDC discovery metadata URL.
+- Issuer or OIDC discovery metadata URL.
 - Client ID.
 - Client secret.
 - Redirect/callback URL.
-- Các scope/claim cần thiết.
-- Chính sách người dùng/nhóm được phép đăng nhập.
+- Required scopes/claims.
+- Policy defining which users/groups may sign in.
 
-Ví dụ metadata URL thường có dạng:
+A typical metadata URL looks like:
 
 ```text
 https://sso.example.com/.well-known/openid-configuration
 ```
 
-Đường dẫn thực tế phụ thuộc IdP và tenant. Hãy dùng metadata URL được IdP cung cấp, không tự đoán issuer path.
+The actual path depends on the IdP and tenant. Use the metadata URL provided by your IdP rather than guessing the issuer path.
 
-### 5.2. Cấu hình app-config.yaml
+### 5.2. Configuring `app-config.yaml`
 
-Ví dụ cấu hình cho môi trường production:
+Example configuration for production:
 
 ```yaml
 auth:
@@ -279,52 +279,52 @@ auth:
             - resolver: emailMatchingUserEntityProfileEmail
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- auth.environment: chọn cấu hình provider theo môi trường hiện tại.
-- auth.session.secret: secret dùng cho session của auth backend; OIDC provider yêu cầu giá trị này.
-- metadataUrl: URL tài liệu discovery của OIDC provider.
-- clientId và clientSecret: thông tin client đăng ký tại IdP.
-- prompt: auto: gợi ý trình duyệt khởi động sign-in nếu người dùng chưa có session IdP.
-- signIn.resolvers: quy tắc nối identity bên ngoài với User entity trong Catalog.
+- `auth.environment`: selects the provider config for the active environment.
+- `auth.session.secret`: secret used for auth backend sessions; required by the OIDC provider.
+- `metadataUrl`: discovery document URL of the OIDC provider.
+- `clientId` and `clientSecret`: client credentials registered at the IdP.
+- `prompt: auto`: hints to the browser to initiate sign-in if the user does not have an IdP session yet.
+- `signIn.resolvers`: rules linking external identity to a User entity in the Catalog.
 
-OIDC mặc định yêu cầu các scope openid, profile, email. Nếu cần thêm scope, dùng additionalScopes; không khai báo scope trực tiếp trong cấu hình OIDC provider vì provider có thể từ chối cấu hình đó. Chỉ yêu cầu scope bổ sung khi có use case và sự phê duyệt phù hợp. [OIDC provider configuration](https://backstage.io/docs/auth/oidc/).
+OIDC requests the `openid`, `profile`, and `email` scopes by default. If additional scopes are needed, use `additionalScopes`; do not declare `scope` directly in the OIDC provider config as the provider may reject that configuration. Request extra scopes only when there is a clear use case and approval. [OIDC provider configuration](https://backstage.io/docs/auth/oidc/).
 
-### 5.3. Cấu hình callback URL
+### 5.3. Configuring the Callback URL
 
-Callback URL phải trỏ tới auth backend của Backstage. Ví dụ cho OIDC:
+The callback URL must point to Backstage's auth backend. Example for OIDC:
 
 ```text
 https://backstage.example.com/api/auth/oidc/handler/frame
 ```
 
-Ví dụ cho GitHub:
+Example for GitHub:
 
 ```text
 https://backstage.example.com/api/auth/github/handler/frame
 ```
 
-Với local development, frontend thường chạy ở http://localhost:3000, backend ở http://localhost:7007, nên callback URL của GitHub trong ví dụ chính thức là http://localhost:7007/api/auth/github/handler/frame.
+In local development, the frontend usually runs on `http://localhost:3000` and the backend on `http://localhost:7007`, so the GitHub callback URL in official examples is `http://localhost:7007/api/auth/github/handler/frame`.
 
-Các nguyên tắc:
+Principles:
 
-- Đăng ký đúng callback URL cho từng môi trường.
-- Scheme, hostname, port và path phải khớp với URL mà provider gửi về.
-- Nếu backend nằm sau ingress/reverse proxy, dùng địa chỉ công khai mà IdP có thể truy cập.
-- Không dùng callback staging cho production.
-- Chỉ override callbackUrl khi có lý do triển khai rõ ràng, ví dụ một intermediate service nhận callback thay cho Backstage.
+- Register the exact callback URL for each environment.
+- Scheme, hostname, port, and path must match what the provider redirects back to.
+- If the backend sits behind an ingress/reverse proxy, use the public address reachable by the IdP.
+- Do not use staging callbacks in production.
+- Only override `callbackUrl` when there is an explicit deployment reason, such as an intermediate service receiving callbacks on Backstage's behalf.
 
-### 5.4. Ánh xạ OIDC identity
+### 5.4. Mapping OIDC Identities
 
-Ví dụ dùng emailMatchingUserEntityProfileEmail chỉ an toàn khi email do provider cung cấp là authoritative và đã được xác minh hoặc được provision từ nguồn danh tính đáng tin cậy. Việc Catalog có User với email giống nhau không tự chứng minh người đăng nhập sở hữu địa chỉ đó.
+Using `emailMatchingUserEntityProfileEmail` in the example is safe only when the email supplied by the provider is authoritative and verified or provisioned from a trusted identity source. Having a User with the same email in the Catalog does not by itself prove the person signing in owns that address.
 
-Nếu tổ chức có định danh nhân viên bất biến hoặc OIDC subject ổn định, nên cân nhắc custom resolver nối khóa đó với annotation của User entity. Với OIDC, subject (sub) cần được hiểu trong phạm vi issuer (iss); không giả định sub của hai tenant/provider là cùng một namespace.
+If the organization has an immutable employee identifier or stable OIDC subject, consider a custom resolver matching that key to a User entity annotation. In OIDC, subject (`sub`) must be interpreted within the scope of its issuer (`iss`); do not assume `sub` values from two different tenants/providers share the same namespace.
 
-Đảm bảo User/Group đã được đồng bộ từ source of truth trước khi bật sign-in. Nếu resolver không tìm thấy User, người dùng sẽ xác thực thành công ở IdP nhưng vẫn không thể hoàn tất đăng nhập Backstage.
+Ensure Users/Groups are synced from the source of truth before enabling sign-in. If the resolver cannot find a User, the user will authenticate successfully at the IdP but fail to complete Backstage sign-in.
 
-## 6. Cấu hình GitHub cho tổ chức developer
+## 6. Configuring GitHub for a Developer Organization
 
-Nếu GitHub là nguồn đăng nhập chính hoặc cần được bật như provider riêng, ví dụ:
+If GitHub is the primary login source or needs to be enabled as a separate provider, for example:
 
 ```yaml
 auth:
@@ -339,7 +339,7 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ```
 
-User entity trong Catalog cần có annotation tương ứng:
+The User entity in the Catalog needs the corresponding annotation:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -356,32 +356,32 @@ spec:
     - group:default/platform-engineering
 ```
 
-Resolver dùng GitHub user ID để tìm User entity. Username GitHub có thể thay đổi, do đó không nên dùng usernameMatchingUserEntityName cho thiết kế mới nếu có thể sử dụng ID bất biến.
+The resolver uses the GitHub user ID to find the User entity. GitHub usernames can change, so `usernameMatchingUserEntityName` should not be used for new designs when an immutable ID is available.
 
-Nếu dùng GitHub Enterprise, thêm enterpriseInstanceUrl theo hostname instance. Khi dùng GitHub App, cần kiểm tra quyền và scope ở cấp cài đặt App; scope truyền từ frontend có thể không điều khiển quyền theo cách OAuth App hoạt động. Hãy đối chiếu quyền cần thiết của từng plugin và chỉ cấp tối thiểu.
+If using GitHub Enterprise, add `enterpriseInstanceUrl` with the instance hostname. When using a GitHub App, verify permissions and scopes at the App installation level; scopes passed from the frontend may not govern permissions the way an OAuth App does. Check the permissions required by each plugin and grant only the minimum needed.
 
-## 7. Phân biệt sign-in provider và provider phục vụ access delegation
+## 7. Distinguishing Sign-In Providers and Access Delegation Providers
 
-Một Backstage instance có thể dùng một provider để đăng nhập và một số provider khác để truy cập dịch vụ ngoài.
+A Backstage instance can use one provider for sign-in and other providers for accessing external services.
 
-Ví dụ:
+For example:
 
-| Provider | Mục đích | Sign-in resolver? | Token được dùng để |
+| Provider | Purpose | Sign-in Resolver? | Token Used To |
 | --- | --- | --- | --- |
-| OIDC doanh nghiệp | Đăng nhập nhân viên | Có | Tạo Backstage user identity |
-| GitHub | Đọc repository hoặc thao tác SCM | Chỉ khi GitHub cũng là phương thức đăng nhập | Gọi GitHub API theo quyền được cấp |
-| GitLab | Truy cập project/repository | Chỉ khi được chọn làm phương thức đăng nhập | Gọi GitLab API |
-| Cloud provider/proxy | Tái sử dụng danh tính hoặc truy cập dịch vụ tương ứng | Tùy provider và topology | Gọi API hoặc nhận identity từ proxy |
+| Enterprise OIDC | Employee sign-in | Yes | Create Backstage user identity |
+| GitHub | Read repositories or SCM operations | Only if GitHub is also a sign-in method | Call GitHub API with granted permissions |
+| GitLab | Access projects/repositories | Only if selected as a sign-in method | Call GitLab API |
+| Cloud provider/proxy | Reuse identity or access respective service | Depends on provider and topology | Call API or receive identity from proxy |
 
-Một provider có thể chỉ phục vụ access delegation mà không xuất hiện trên Sign-in page. Điều này giúp portal dùng SSO doanh nghiệp làm danh tính chính nhưng vẫn kết nối GitHub/GitLab cho Scaffolder, Catalog Import hoặc plugin SCM.
+A provider can serve solely for access delegation without appearing on the Sign-in page. This lets the portal use enterprise SSO as the primary identity while still connecting GitHub/GitLab for Scaffolder, Catalog Import, or SCM plugins.
 
-Khi frontend plugin cần gọi backend Backstage, nên dùng API phù hợp như FetchApi để gửi Backstage token. Khi cần gọi dịch vụ ngoài thay mặt người dùng, sử dụng auth API của provider tương ứng và chỉ yêu cầu scope cần thiết. Không nhầm token dùng cho hệ thống ngoài với Backstage identity token.
+When a frontend plugin needs to call the Backstage backend, use an appropriate API such as `FetchApi` to send the Backstage token. When calling an external service on behalf of the user, use the corresponding provider's auth API and request only necessary scopes. Do not confuse external system tokens with Backstage identity tokens.
 
-## 8. Cấu hình nhiều môi trường và quản lý secret
+## 8. Multi-Environment Configuration and Secret Management
 
-### 8.1. Tách cấu hình development và production
+### 8.1. Separating Development and Production Configs
 
-auth.environment chọn block cấu hình tương ứng bên dưới từng provider. Ví dụ:
+`auth.environment` selects the corresponding configuration block under each provider. Example:
 
 ```yaml
 auth:
@@ -404,153 +404,153 @@ auth:
             - resolver: emailMatchingUserEntityProfileEmail
 ```
 
-Khi triển khai production, đặt auth.environment: production qua config phù hợp. Không dùng client credentials của development trong production.
+When deploying to production, set `auth.environment: production` through the appropriate config. Do not use development client credentials in production.
 
-### 8.2. Quản lý secret
+### 8.2. Secret Management
 
-Các giá trị sau phải được bảo vệ:
+The following values must be protected:
 
-- OIDC/GitHub client secret.
-- auth.session.secret.
-- Private key hoặc client credential nếu provider yêu cầu.
-- Secret của proxy hoặc header xác thực nội bộ.
+- OIDC/GitHub client secrets.
+- `auth.session.secret`.
+- Private keys or client credentials if required by the provider.
+- Proxy secrets or internal authentication headers.
 
-Nguồn cấp phù hợp có thể là Kubernetes Secret, Vault hoặc secret manager được tổ chức phê duyệt. Chỉ backend cần đọc secret; không nhúng vào frontend bundle, file cấu hình public, entity annotation hoặc log.
+Suitable sources include Kubernetes Secrets, Vault, or an organization-approved secret manager. Only the backend needs to read secrets; never embed them into frontend bundles, public config files, entity annotations, or logs.
 
-Không commit secret thật vào Git. Khi xoay vòng client secret hoặc session secret, lập kế hoạch cập nhật IdP và deployment, rollout backend, rồi kiểm tra lại callback, refresh session và đăng nhập.
+Never commit real secrets to Git. When rotating client secrets or session secrets, plan the IdP and deployment updates, roll out the backend, and re-verify callbacks, session refresh, and sign-in.
 
-### 8.3. Thay đổi auth config cần restart
+### 8.3. Auth Config Changes Require a Restart
 
-Backstage hiện chưa hỗ trợ hot reload cấu hình auth provider theo cách mặc định. Khi thay đổi cấu hình provider trong app-config.yaml, cần restart/redeploy backend để cấu hình mới được nạp. Vì vậy, quy trình thay đổi secret, callback hoặc resolver cần có rollout và smoke test rõ ràng.
+Backstage does not currently support hot-reloading auth provider configurations by default. When changing provider configuration in `app-config.yaml`, you must restart/redeploy the backend for the new configuration to take effect. Therefore, changes to secrets, callbacks, or resolvers need a clear rollout and smoke-test procedure.
 
-## 9. Bảo mật và kiểm soát truy cập
+## 9. Security and Access Control
 
-### 9.1. Chỉ bật provider cần thiết
+### 9.1. Enable Only Necessary Providers
 
-Mỗi provider được bật làm tăng bề mặt tích hợp và số lượng client credentials cần quản lý. Chỉ bật provider thực sự được dùng. Đối với đa số tổ chức, một phương thức sign-in chính là dễ quản trị và dễ kiểm soát nhất.
+Every enabled provider increases the integration surface area and the number of client credentials to manage. Enable only providers that are actively used. For most organizations, a single primary sign-in method is the easiest to administer and control.
 
-### 9.2. Resolver là ranh giới bảo mật
+### 9.2. Resolvers Are a Security Boundary
 
-Sign-in resolver quyết định người dùng bên ngoài được ánh xạ thành identity Backstage nào. Resolver sai có thể cho phép tài khoản không được phép đăng nhập hoặc ánh xạ nhầm sang User có quyền cao.
+The sign-in resolver determines which Backstage identity an external user maps to. A flawed resolver can let unauthorized accounts sign in or mistakenly map someone to a privileged User.
 
-- Chọn khóa định danh duy nhất và có nguồn xác thực.
-- Không dựa vào display name hoặc email chưa xác minh.
-- Giới hạn domain/tenant nếu resolver dựa trên email.
-- Không fallback sang identity khác khi gặp lỗi xác thực hoặc lỗi hệ thống.
-- Nếu có nhiều resolver, hiểu rõ thứ tự và điều kiện fallback; tài liệu Backstage khuyến nghị chỉ cấu hình một resolver cho mỗi provider nếu không có lý do đặc biệt.
-- Nếu có nhiều provider sign-in, bảo đảm cùng một người luôn được ánh xạ tới cùng một Backstage identity.
+- Choose a unique identifier from an authoritative source.
+- Do not rely on display names or unverified emails.
+- Restrict domains/tenants if the resolver relies on email.
+- Do not fall back to another identity when an auth or system error occurs.
+- If configuring multiple resolvers, understand their ordering and fallback conditions; Backstage documentation recommends configuring only one resolver per provider unless there is a specific reason.
+- If multiple sign-in providers exist, ensure the same person always maps to the same Backstage identity.
 
-### 9.3. Không dùng Guest trong production
+### 9.3. Do Not Use Guest in Production
 
-Guest thường tạo một identity chung cho mọi người. Khi dùng chung identity, permission policy không thể phân biệt chính xác ai đang thực hiện hành động. Không cung cấp Guest trên Sign-in page production và không dựa vào nó để bảo vệ thao tác Scaffolder, Catalog hoặc plugin DevOps.
+Guest typically creates a single shared identity for everyone. With a shared identity, permission policies cannot distinguish who is performing an action. Do not expose Guest on the production Sign-in page and do not rely on it to protect Scaffolder, Catalog, or DevOps plugin operations.
 
-### 9.4. Sign-in page không thay thế backend authorization
+### 9.4. The Sign-In Page Does Not Replace Backend Authorization
 
-Sign-in page điều khiển trải nghiệm đăng nhập; nó không phải cơ chế bảo vệ dữ liệu backend. Backend phải xác thực request và áp dụng permission policy phù hợp. Các API nhạy cảm phải kiểm tra quyền ở server, kể cả khi frontend đã ẩn nút hoặc trang tương ứng.
+The Sign-in page governs the login experience; it is not a backend data protection mechanism. The backend must authenticate requests and enforce appropriate permission policies. Sensitive APIs must check permissions on the server, even if the frontend hides corresponding buttons or pages.
 
-Nếu dùng proxy provider, phải ngăn đường truy cập trực tiếp tới Backstage backend và chỉ tin header danh tính từ proxy đã xác thực. Với các hệ thống đích như Git, CI/CD và cloud, vẫn phải áp dụng ACL riêng của hệ thống đó.
+If using a proxy provider, block direct access paths to the Backstage backend and trust identity headers only from an authenticated proxy. Target systems such as Git, CI/CD, and cloud platforms must still enforce their own ACLs.
 
-### 9.5. Sign-in không bảo vệ static frontend bundle
+### 9.5. Sign-In Does Not Protect Static Frontend Bundles
 
-Không nên xem trang đăng nhập là cơ chế che giấu toàn bộ ứng dụng. Theo tài liệu Backstage, identity management và Sign-in page chỉ chặn request tới backend khi sử dụng backend system mới và không tắt default auth policy bằng cấu hình `backend.auth.dangerouslyDisableDefaultAuthPolicy`. Frontend bundle tĩnh vẫn có thể được tải xuống trực tiếp; nếu cần kiểm soát entry point của frontend, hãy xem xét cơ chế public entry point đang ở trạng thái experimental và đánh giá theo threat model của dự án.
+The sign-in page should not be treated as a mechanism that hides the entire application. According to Backstage documentation, identity management and the Sign-in page only block requests to the backend when using the new backend system without disabling the default auth policy via `backend.auth.dangerouslyDisableDefaultAuthPolicy`. Static frontend bundles can still be downloaded directly; if you need to control the frontend entry point, evaluate the experimental public entry point mechanism against your project's threat model.
 
-Vì vậy, không đưa dữ liệu nhạy cảm hoặc bí mật vào JavaScript bundle, static assets hay cấu hình frontend-visible. Bảo vệ dữ liệu bằng xác thực request, permission policy và ACL ở backend/hệ thống đích; kiểm thử trực tiếp API khi không có session để xác nhận request bị từ chối.
+Therefore, never put sensitive data or secrets into JavaScript bundles, static assets, or frontend-visible configs. Protect data via request authentication, permission policies, and ACLs on the backend/target systems; test APIs directly without a session to confirm unauthenticated requests are rejected.
 
-### 9.6. Session và token lifecycle
+### 9.6. Session and Token Lifecycle
 
-Xác định thời gian sống session phù hợp với mức độ nhạy cảm của portal và chính sách IdP. Cần kiểm tra:
+Define session lifetimes aligned with the portal's sensitivity and IdP policies. Verify:
 
-- Session hết hạn và refresh.
-- Đăng xuất khỏi Backstage và hành vi session tại IdP.
-- Tài khoản bị khóa hoặc nhân viên nghỉ việc.
-- Membership thay đổi và ownership claims mới.
-- Client secret rotation và token signing key rotation nếu dự án quản lý khóa riêng.
-- Log và audit không chứa access token, refresh token hoặc session secret.
+- Session expiration and refresh.
+- Logging out of Backstage and IdP session behavior.
+- Locked accounts or employee departures.
+- Membership changes and updated ownership claims.
+- Client secret rotation and token signing key rotation if the project manages its own keys.
+- Logs and audits contain no access tokens, refresh tokens, or session secrets.
 
-## 10. Quy trình triển khai auth provider theo từng bước
+## 10. Step-by-Step Auth Provider Implementation Process
 
-Một kế hoạch triển khai có thể chia thành các giai đoạn:
+An implementation plan can be divided into phases:
 
-| Giai đoạn | Công việc | Bằng chứng hoàn thành |
+| Phase | Tasks | Completion Evidence |
 | --- | --- | --- |
-| 1. Khảo sát | Xác định IdP, user population, tenant, MFA, source of truth | Quyết định provider và phạm vi người dùng |
-| 2. Thiết kế identity | Chọn User entity reference, stable ID, Group mapping | Quy tắc resolver và nguồn User/Group |
-| 3. Đăng ký client | Tạo OAuth/OIDC client, callback và scope | Client credentials được cấp qua secret manager |
-| 4. Cài backend | Cài auth backend/provider module | Backend khởi động và đăng ký provider |
-| 5. Cấu hình frontend | Thêm Sign-in page/SignInPageBlueprint | Giao diện có đúng phương thức đăng nhập |
-| 6. Cấu hình resolver | Chọn built-in hoặc custom resolver | Người được phép đăng nhập map đúng User |
-| 7. Kiểm thử | Positive/negative tests, callback, refresh, logout, permission | Báo cáo kiểm thử |
-| 8. Triển khai | Đưa config/secret vào môi trường, rollout backend | Smoke test production pass |
-| 9. Vận hành | Rotation, onboarding/offboarding, alert và audit | Runbook và owner chịu trách nhiệm |
+| 1. Discovery | Identify IdP, user population, tenant, MFA, source of truth | Provider decision and user scope |
+| 2. Identity design | Choose User entity reference, stable ID, Group mapping | Resolver rules and User/Group source |
+| 3. Client registration | Create OAuth/OIDC client, callback, and scopes | Client credentials provisioned via secret manager |
+| 4. Backend setup | Install auth backend/provider module | Backend starts and registers provider |
+| 5. Frontend setup | Add Sign-in page / SignInPageBlueprint | UI shows the expected sign-in method |
+| 6. Resolver setup | Choose built-in or custom resolver | Authorized users map to the right Users |
+| 7. Testing | Positive/negative tests, callback, refresh, logout, permissions | Test report |
+| 8. Deployment | Provide config/secrets per environment, roll out backend | Production smoke tests pass |
+| 9. Operations | Rotation, onboarding/offboarding, alerts, and audits | Runbook and assigned owner |
 
-### 10.1. Checklist trước khi bật production
+### 10.1. Pre-Production Checklist
 
-- [ ] Provider đã được chọn dựa trên IdP chính thức của tổ chức.
-- [ ] Callback URL khớp public URL của backend.
-- [ ] Frontend và backend cùng cấu hình provider.
-- [ ] Sign-in resolver được cấu hình tường minh.
-- [ ] User/Group entity được đồng bộ từ nguồn có thẩm quyền.
-- [ ] Client secret và session secret nằm trong secret manager.
-- [ ] Scope được giới hạn theo use case.
-- [ ] Guest không xuất hiện trên Sign-in page production.
-- [ ] Backend không thể bị truy cập vòng qua proxy nếu dùng proxy provider.
-- [ ] Permission policy và ACL hệ thống đích đã được kiểm thử.
-- [ ] Đã thử tài khoản không được phép, tài khoản chưa có Catalog User và tài khoản bị thu hồi.
-- [ ] Có quy trình secret rotation, logout, deprovisioning và xử lý sự cố.
+- [ ] Provider selected based on the organization's official IdP.
+- [ ] Callback URL matches the backend's public URL.
+- [ ] Frontend and backend configure the same provider.
+- [ ] Sign-in resolver is explicitly configured.
+- [ ] User/Group entities are synced from an authoritative source.
+- [ ] Client secrets and session secrets reside in a secret manager.
+- [ ] Scopes are restricted to the use cases.
+- [ ] Guest does not appear on the production Sign-in page.
+- [ ] Backend cannot be reached bypassing the proxy if using a proxy provider.
+- [ ] Permission policies and target system ACLs are tested.
+- [ ] Tested with unauthorized accounts, accounts without a Catalog User, and revoked accounts.
+- [ ] Procedures exist for secret rotation, logout, deprovisioning, and incident handling.
 
-## 11. Kiểm thử và chẩn đoán lỗi
+## 11. Testing and Troubleshooting
 
-### 11.1. Các kịch bản cần kiểm thử
+### 11.1. Scenarios to Test
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Nhân viên hợp lệ đăng nhập | IdP xác thực và resolver trả về đúng User entity |
-| Người ngoài tổ chức thử đăng nhập | Bị IdP policy hoặc resolver từ chối |
-| User chưa được đồng bộ vào Catalog | Sign-in thất bại có thông báo/log phù hợp |
-| Email trùng hoặc chưa xác minh | Không ánh xạ nhầm tài khoản |
-| Callback URL sai | Phát hiện lỗi redirect/callback, không tạo session |
-| Client secret hết hạn | Backend/provider báo lỗi có thể điều tra |
-| Session hết hạn | Luồng refresh hoặc đăng nhập lại hoạt động theo thiết kế |
-| Nhân viên chuyển nhóm | Ownership claims mới phản ánh membership sau khi dữ liệu và token được cập nhật |
-| Nhân viên nghỉ việc | IdP thu hồi truy cập, session/token được xử lý theo chính sách |
-| Proxy bị bypass | Network policy ngăn request trực tiếp tới backend |
+| Valid employee signs in | IdP authenticates and resolver returns the matching User entity |
+| External user attempts sign-in | Rejected by IdP policy or resolver |
+| User not yet synced to Catalog | Sign-in fails with an appropriate message/log |
+| Duplicate or unverified email | Does not map to the wrong account |
+| Incorrect callback URL | Redirect/callback error detected, no session created |
+| Expired client secret | Backend/provider logs an investigable error |
+| Expired session | Refresh or re-authentication flow works as designed |
+| Employee changes team | New ownership claims reflect membership after data and token updates |
+| Employee leaves company | IdP revokes access; sessions/tokens handled per policy |
+| Proxy bypassed | Network policy blocks direct requests to backend |
 
-### 11.2. Bảng lỗi thường gặp
+### 11.2. Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| provider is not configured to support sign-in | Chưa cấu hình signIn.resolvers hoặc sai cấu hình provider | Kiểm tra block auth.providers.<provider>.<environment>.signIn.resolvers và chạy config check |
-| unable to resolve user identity | Resolver không tìm thấy User entity phù hợp | Kiểm tra Catalog User, annotation, email hoặc subject mapping |
-| redirect_uri_mismatch | Callback URL trong IdP khác URL Backstage gửi | So sánh scheme, hostname, port và callback path |
-| Provider không khởi động | Thiếu module, config sai hoặc secret chưa được cấp | Kiểm tra backend registration, environment và backend log |
-| OIDC discovery thất bại | metadataUrl sai, DNS/TLS/network lỗi | Mở metadata URL từ môi trường backend và kiểm tra chứng thư |
-| Đăng nhập local được nhưng production lỗi | Sai auth.environment, callback hoặc client credentials | Kiểm tra config block production và deployment secrets |
-| User đăng nhập nhưng thiếu quyền của nhóm | User/Group provider chưa đồng bộ hoặc membership sai | Kiểm tra User spec.memberOf, Group entity và permission policy |
-| Access delegation không hoạt động | Thiếu scope hoặc provider chỉ cấu hình cho sign-in | Kiểm tra use case, provider API và scope plugin yêu cầu |
-| Proxy provider nhận sai user | Header bị client giả mạo hoặc backend có thể bị bypass | Kiểm tra proxy overwrite header và network isolation |
-| Thay đổi config không có hiệu lực | Backend chưa restart hoặc nạp nhầm config | Kiểm tra config files, auth.environment và rollout |
+| provider is not configured to support sign-in | `signIn.resolvers` not configured or provider config error | Check `auth.providers.<provider>.<environment>.signIn.resolvers` block and run config check |
+| unable to resolve user identity | Resolver cannot find a matching User entity | Check Catalog User, annotation, email, or subject mapping |
+| redirect_uri_mismatch | Callback URL in IdP differs from URL sent by Backstage | Compare scheme, hostname, port, and callback path |
+| Provider fails to start | Missing module, bad config, or unprovided secret | Check backend registration, environment, and backend logs |
+| OIDC discovery fails | Wrong `metadataUrl`, DNS/TLS/network failure | Fetch metadata URL from backend environment and verify certificates |
+| Works locally but fails in production | Wrong `auth.environment`, callback, or client credentials | Check production config block and deployment secrets |
+| User signs in but lacks group permissions | User/Group provider out of sync or wrong membership | Check User `spec.memberOf`, Group entity, and permission policy |
+| Access delegation not working | Missing scopes or provider configured for sign-in only | Check use case, provider API, and plugin-requested scopes |
+| Proxy provider receives wrong user | Header spoofed by client or backend can be bypassed | Check proxy header overwrite and network isolation |
+| Config changes have no effect | Backend not restarted or loading wrong config | Check config files, `auth.environment`, and rollout |
 
-Khi xử lý sự cố, lần theo thứ tự: **IdP → callback → auth backend/provider → sign-in resolver → Catalog User/Group → Backstage token → permission policy → hệ thống đích**. Không sửa resolver để che lỗi callback hoặc sửa permission policy để bù cho identity mapping sai.
+When troubleshooting, trace in order: **IdP → callback → auth backend/provider → sign-in resolver → Catalog User/Group → Backstage token → permission policy → target system**. Do not modify the resolver to mask callback errors or alter permission policies to compensate for broken identity mapping.
 
-## 12. Bài thực hành: chọn auth provider cho doanh nghiệp
+## 12. Hands-On Exercise: Choosing an Auth Provider for an Enterprise
 
-**Bối cảnh:** Một công ty có 300 lập trình viên, dùng Microsoft Entra ID cho nhân viên, GitHub Enterprise cho source code và một hệ thống CI nội bộ. Backstage được triển khai sau ingress, backend chạy riêng và Catalog đồng bộ User/Group từ directory.
+**Scenario:** A company has 300 developers, uses Microsoft Entra ID for employees, GitHub Enterprise for source code, and an internal CI system. Backstage is deployed behind an ingress, the backend runs separately, and the Catalog syncs Users/Groups from the directory.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Đề xuất provider sign-in chính và giải thích vì sao lựa chọn đó phù hợp với nguồn danh tính của tổ chức.
-2. Quyết định GitHub Enterprise chỉ phục vụ access delegation hay cũng được dùng làm sign-in provider.
-3. Vẽ luồng đăng nhập từ frontend qua backend tới IdP và Catalog resolver.
-4. Xác định User entity reference và khóa mapping ổn định cho Entra ID.
-5. Thiết kế cấu hình OIDC cho development và production, bao gồm metadata URL, client ID/secret, session secret và resolver.
-6. Xác định callback URL cần đăng ký tại IdP khi backend nằm sau ingress.
-7. Chỉ ra các package/module cần có ở backend và cách frontend hiển thị Sign-in page.
-8. Thiết kế scope tối thiểu cho plugin đọc repository và plugin thao tác CI.
-9. Đề xuất policy để chỉ owner hoặc nhóm platform được chạy một Software Template có khả năng tạo repository.
-10. Viết test case cho tài khoản chưa được onboard, email trùng, User chuyển nhóm, secret hết hạn và callback URL sai.
-11. Đề xuất quy trình rotation client secret và offboarding khi nhân viên rời tổ chức.
+1. Propose a primary sign-in provider and explain why it fits the organization's identity source.
+2. Decide whether GitHub Enterprise serves only for access delegation or also as a sign-in provider.
+3. Diagram the login flow from frontend through backend to IdP and Catalog resolver.
+4. Define the User entity reference and stable mapping key for Entra ID.
+5. Design OIDC configurations for development and production, including metadata URL, client ID/secret, session secret, and resolver.
+6. Specify the callback URL to register at the IdP when the backend sits behind an ingress.
+7. Identify the required backend packages/modules and how the frontend displays the Sign-in page.
+8. Design minimal scopes for a repository-reading plugin and a CI-operating plugin.
+9. Propose a policy allowing only owners or the platform team to run a Software Template that creates repositories.
+10. Write test cases for non-onboarded accounts, duplicate emails, User team transfers, expired secrets, and mismatched callback URLs.
+11. Propose a procedure for client secret rotation and offboarding when an employee leaves.
 
-Mẫu ghi chép:
+Notes template:
 
 ```markdown
 # Authentication provider decision
@@ -587,38 +587,38 @@ Operations:
 - Monitoring and audit: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Chọn provider dựa trên nguồn danh tính và yêu cầu tổ chức, không chỉ dựa trên mức độ phổ biến.
-- Phân biệt sign-in với access delegation.
-- Có resolver rõ ràng và ánh xạ tới User entity chuẩn.
-- Cấu hình đúng cả backend và frontend.
-- Callback URL, session và secret được quản lý theo môi trường.
-- Scope và permission theo nguyên tắc tối thiểu.
-- Có kiểm thử negative case, rotation và offboarding.
+- Select providers based on identity source and organizational requirements, not merely popularity.
+- Distinguish sign-in from access delegation.
+- Define a clear resolver mapping to canonical User entities.
+- Configure both backend and frontend properly.
+- Manage callback URLs, sessions, and secrets per environment.
+- Apply least-privilege principles to scopes and permissions.
+- Include negative test cases, rotation, and offboarding.
 
-## 13. Kết nối với các chủ đề DEVOPS_BACKSTAGE
+## 13. Connecting to Other DEVOPS_BACKSTAGE Topics
 
-Auth provider tạo nền tảng danh tính cho các năng lực tiếp theo:
+The auth provider establishes the identity foundation for subsequent capabilities:
 
-- **Software Catalog:** liên kết người đăng nhập với User/Group và metadata sở hữu.
-- **Software Templates:** xác định ai khởi tạo tài nguyên, kiểm tra quyền và truyền ngữ cảnh người dùng.
-- **TechDocs:** áp dụng quyền truy cập nếu tài liệu hoặc backend API có giới hạn theo người dùng/nhóm.
-- **Plugin DevOps:** dùng provider access delegation hoặc backend integration để truy cập SCM/CI/CD.
-- **Permission framework:** đánh giá quyền theo identity, ownership và điều kiện trên entity.
-- **Triển khai portal an toàn:** bảo vệ callback, session, credential, proxy và API backend.
+- **Software Catalog:** links signed-in users to Users/Groups and ownership metadata.
+- **Software Templates:** tracks who creates resources, checks permissions, and passes user context.
+- **TechDocs:** enforces access permissions if documentation or backend APIs are restricted by user/group.
+- **DevOps plugins:** use provider access delegation or backend integrations to access SCM/CI/CD.
+- **Permission framework:** evaluates permissions by identity, ownership, and entity conditions.
+- **Secure portal deployment:** protects callbacks, sessions, credentials, proxies, and backend APIs.
 
-Chọn đúng provider chỉ là bước đầu. Một hệ thống auth đáng tin cậy còn cần User/Group được đồng bộ, resolver chính xác, permission policy có kiểm soát, scope tối thiểu và quy trình vận hành vòng đời tài khoản.
+Choosing the right provider is only the first step. A reliable auth setup also requires synced Users/Groups, accurate resolvers, controlled permission policies, minimal scopes, and operational procedures for the account lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Authentication in Backstage](https://backstage.io/docs/auth/): tổng quan provider, cấu hình frontend và backend, sign-in page và access delegation.
-- [Included Authentication Providers](https://backstage.io/docs/auth/): danh sách provider tích hợp sẵn và tài liệu riêng cho từng provider.
-- [OIDC provider from scratch](https://backstage.io/docs/auth/oidc/): cài module OIDC, metadata URL, client credentials, session secret, scopes và sign-in page.
-- [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): resolver, identity mapping và ownership references.
-- [GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/): GitHub OAuth, callback URL, scopes và resolver theo immutable user ID.
-- [OAuth2 Proxy Provider](https://backstage.io/docs/auth/oauth2-proxy/provider/): cấu hình proxy provider và các điều kiện bảo vệ backend.
-- [Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): lỗi cấu hình provider và sign-in resolver.
-- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): ranh giới bảo mật của authentication, authorization và frontend bundle.
+- [Authentication in Backstage](https://backstage.io/docs/auth/): overview of providers, frontend and backend configuration, sign-in pages, and access delegation.
+- [Included Authentication Providers](https://backstage.io/docs/auth/): list of built-in providers and provider-specific docs.
+- [OIDC provider from scratch](https://backstage.io/docs/auth/oidc/): installing the OIDC module, metadata URL, client credentials, session secret, scopes, and sign-in page.
+- [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/): resolvers, identity mapping, and ownership references.
+- [GitHub Authentication Provider](https://backstage.io/docs/auth/github/provider/): GitHub OAuth, callback URLs, scopes, and immutable user ID resolver.
+- [OAuth2 Proxy Provider](https://backstage.io/docs/auth/oauth2-proxy/provider/): proxy provider configuration and backend protection requirements.
+- [Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): provider configuration and sign-in resolver issues.
+- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): security boundaries of authentication, authorization, and frontend bundles.

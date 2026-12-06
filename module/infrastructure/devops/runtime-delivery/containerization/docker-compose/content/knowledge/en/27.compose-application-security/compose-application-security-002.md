@@ -1,17 +1,17 @@
-# Sử dụng filesystem chỉ đọc và vùng ghi tạm khi ứng dụng cho phép
+# Using Read-Only Filesystems and Ephemeral Writable Areas When Supported by the Application
 
-## 1. Vì sao một ứng dụng Compose nên hạn chế ghi lên root filesystem?
+## 1. Why Should a Compose Application Restrict Writes to the Root Filesystem?
 
-Trong Docker Compose, một container thường có **writable layer** nằm trên image read-only. Khi ứng dụng chạy, nó có thể ghi file tạm, cache, log, PID file hoặc dữ liệu khác vào writable layer này nếu quyền Unix cho phép. Cơ chế đó thuận tiện nhưng cũng có nhược điểm:
+In Docker Compose, a container typically has a **writable layer** on top of a read-only image. While the application runs, it can write temporary files, caches, logs, PID files, or other data into this writable layer if Unix permissions allow. That mechanism is convenient, but has drawbacks:
 
-- Một lỗi ứng dụng có thể ghi nhầm file ngoài thư mục dự kiến, làm container khó chẩn đoán hoặc làm đầy dung lượng.
-- Kẻ tấn công kiểm soát được tiến trình có thể thử ghi thêm tệp vào những vị trí mà user/process có quyền.
-- Cấu hình khởi chạy có thể dựa vào các file được ghi thủ công trong container, khiến lần recreate sau không thể tái tạo trạng thái.
-- Nhóm vận hành dễ nhầm dữ liệu trong writable layer với dữ liệu đã được bảo vệ bởi named volume/backup.
+- An application bug may accidentally write files outside the intended directory, making the container harder to diagnose or filling up storage.
+- An attacker who gains control of a process can attempt to write additional files to any location accessible to that user/process.
+- Startup configuration might rely on files written manually inside the container, preventing subsequent recreates from reproducing the state.
+- Operations teams can easily confuse data in the writable layer with data protected by named volumes/backups.
 
-**Read-only root filesystem** là một biện pháp hardening hữu ích: giới hạn khả năng ghi vào **root filesystem của container**, còn những nơi cần ghi phải được khai báo **tường minh**. Với ứng dụng có phần lớn mã nguồn, executable và cấu hình là bất biến trong một lần chạy, việc này giảm bề mặt bị sửa đổi và giúp phát hiện sớm những hành vi ghi tệp không đúng thiết kế.
+A **read-only root filesystem** is a useful hardening measure: it restricts writes to the **container's root filesystem**, while areas that need writes must be declared **explicitly**. For applications whose source code, executables, and configuration are largely immutable during a single run, this reduces the modifiable surface and surfaces unintended file-write behavior early.
 
-Nhưng cấu hình:
+However, configuring:
 
 ```yaml
 services:
@@ -20,39 +20,39 @@ services:
     read_only: true
 ```
 
-**không có nghĩa container sẽ hoạt động được ngay**. Ứng dụng có thể cần `/tmp` cho file tạm, `/run` cho PID/socket, một thư mục cache, hoặc volume chứa dữ liệu cần giữ. Nếu không thiết kế các đường dẫn này, ứng dụng có thể lỗi `Read-only file system`, crash khi khởi động hoặc trả HTTP 500 ở một request cụ thể.
+**does not mean the container will work right away**. The application may need `/tmp` for temporary files, `/run` for PIDs/sockets, a cache directory, or a volume for data that must persist. Without designing these paths, the application may fail with `Read-only file system`, crash on startup, or return HTTP 500 on specific requests.
 
-Bài **“Sử dụng filesystem chỉ đọc và vùng ghi tạm khi ứng dụng cho phép”** thuộc chương **Bảo mật ứng dụng Compose**, module **DEVOPS_DOCKER_COMPOSE**. Module này tập trung xây dựng stack nhiều container có service, network, volume, biến môi trường, healthcheck, secrets và dữ liệu bền vững; bài này hướng dẫn cách **hạn chế quyền ghi mà vẫn giữ ứng dụng hoạt động đúng** ở môi trường phát triển, kiểm thử tích hợp và vận hành trên một máy chủ.
+The lesson **"Using Read-Only Filesystems and Ephemeral Writable Areas When Supported by the Application"** belongs to the **Compose Application Security** chapter of the **DEVOPS_DOCKER_COMPOSE** module. This module focuses on building multi-container stacks with services, networks, volumes, environment variables, healthchecks, secrets, and persistent data; this lesson guides you on how to **restrict write permissions while keeping the application functioning properly** in development, integration testing, and single-host operations.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích tác dụng và giới hạn của `read_only: true` ở **cấp service**.
-2. Phân biệt root filesystem chỉ đọc với **bind mount read-only**, named volume, tmpfs và Docker logs.
-3. Phân loại đường dẫn ứng dụng thành **không cần ghi**, **ghi tạm có thể mất** và **ghi bền vững**.
-4. Khai báo vùng ghi tạm `type: tmpfs` với giới hạn kích thước, hiểu quyền ghi của non-root user.
-5. Chạy một lab có hai service Python: rootfs read-only với tmpfs và bản đối chứng writable rootfs.
-6. Kiểm chứng rootfs từ chối ghi, tmpfs cho phép ghi, dữ liệu tmpfs mất khi recreate, và healthcheck vẫn chạy.
-7. Phát hiện các lỗi permission, mount bị che, startup script muốn sửa `/etc`, cache không đặt đúng chỗ, hoặc volume chứa dữ liệu bị gắn nhầm.
-8. Kết hợp nguyên tắc này với non-root user, secrets, cổng mạng giới hạn và CI test thay vì xem nó là một lớp bảo mật tuyệt đối.
+1. Explain the effect and limitations of `read_only: true` at the **service level**.
+2. Distinguish a read-only root filesystem from **read-only bind mounts**, named volumes, tmpfs, and Docker logs.
+3. Classify application paths into **no writes needed**, **ephemeral writes that can be lost**, and **persistent writes**.
+4. Declare `type: tmpfs` ephemeral writable areas with size limits, and understand write permissions for non-root users.
+5. Run a lab with two Python services: a read-only rootfs with tmpfs, and a writable-rootfs control comparison.
+6. Verify that the rootfs rejects writes, tmpfs allows writes, tmpfs data is lost on recreate, and healthchecks still pass.
+7. Identify permission errors, shadowed mounts, startup scripts trying to modify `/etc`, misplaced caches, or misconfigured persistent data volumes.
+8. Combine this principle with non-root users, secrets, restricted network ports, and CI tests rather than treating it as an absolute security layer.
 
-> **Phạm vi và an toàn:** Lab chỉ dùng file và container thử nghiệm trong một Compose project riêng, không xóa volume production. `read_only: true` giúp giảm quyền ghi nhưng **không thay thế kiểm soát quyền Docker daemon, cập nhật image, quản lý secrets, phân quyền ứng dụng hoặc backup**.
+> **Scope and safety:** The lab uses only test files and containers in a dedicated Compose project, without deleting production volumes. `read_only: true` helps reduce write privileges but **does not replace Docker daemon access control, image updates, secret management, application authorization, or backups**.
 
-## 2. Phân biệt bốn nơi có thể ghi dữ liệu
+## 2. Distinguishing Four Places Where Data Can Be Written
 
-Trước khi sửa YAML, cần hiểu chính xác dữ liệu nằm ở đâu:
+Before editing YAML, understand exactly where data lives:
 
-| Nơi ghi | Ai quản lý và vòng đời | Khi đặt `read_only: true` ở service? | Dùng khi |
+| Write Location | Management & Lifecycle | When `read_only: true` Is Set on the Service? | When to Use |
 | --- | --- | --- | --- |
-| **Writable layer của container** | Gắn với container; thường mất khi container bị xóa/recreate | Bị chặn ghi qua root filesystem | Không nên làm nơi chứa state cần giữ |
-| **Named volume** | Docker Engine quản lý riêng; có thể giữ qua recreate/down thông thường | **Vẫn có thể ghi** nếu mount RW và quyền cho phép | Database, uploads, state cần bền vững |
-| **Bind mount** | Trỏ vào host path; ảnh hưởng trực tiếp host filesystem | **Vẫn có thể ghi** nếu mount RW; `:ro` mới chặn ghi qua mount | File cấu hình hoặc source cần chia sẻ với host |
-| **tmpfs mount** | Filesystem tạm dựa trên bộ nhớ của host; mất khi container dừng | **Vẫn ghi được** nếu tmpfs mount writable | PID/socket, scratch files, cache có thể tái tạo |
+| **Container writable layer** | Tied to the container; typically lost when the container is removed/recreated | Writes via the root filesystem are blocked | Should not store state that must persist |
+| **Named volume** | Managed separately by Docker Engine; can survive normal recreate/`down` | **Still writable** if mounted RW and permissions allow | Databases, uploads, state requiring persistence |
+| **Bind mount** | Points to a host path; directly affects the host filesystem | **Still writable** if mounted RW; `:ro` blocks writes through the mount | Config files or source code shared with the host |
+| **tmpfs mount** | Temporary filesystem backed by host memory; lost when the container stops | **Still writable** if the tmpfs mount is writable | PIDs/sockets, scratch files, regenerable caches |
 
-Ngoài ra, stdout/stderr do Docker logging driver xử lý thường **không cần ứng dụng mở một file log bên trong rootfs**. Điều này cho phép ghi log qua `print` hoặc logger hướng ra stdout/stderr ngay cả khi rootfs chỉ đọc.
+In addition, stdout/stderr handled by the Docker logging driver generally **do not require the application to open a log file inside the rootfs**. This allows logging via `print` or loggers directed to stdout/stderr even when the rootfs is read-only.
 
-### 2.1. Root filesystem chỉ đọc không đồng nghĩa container không thể ghi ở đâu cả
+### 2.1. A Read-Only Root Filesystem Does Not Mean the Container Cannot Write Anywhere
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -70,31 +70,31 @@ volumes:
   app_data:
 ```
 
-Trong mô hình này:
+In this model:
 
-- Ứng dụng **không được ghi** file vào `/usr` hoặc `/etc` thuộc root filesystem nếu không có writable mount tại đó.
-- `/tmp` có tmpfs nên có thể ghi dữ liệu tạm nếu filesystem mode/quyền phù hợp.
-- `/var/lib/app` gắn named volume; ứng dụng có thể ghi dữ liệu bền vững khi mount RW và UID/GID có quyền.
+- The application **cannot write** files into `/usr` or `/etc` in the root filesystem unless there is a writable mount there.
+- `/tmp` has a tmpfs mount, so temporary data can be written if filesystem mode/permissions allow.
+- `/var/lib/app` mounts a named volume; the application can write persistent data when mounted RW and UID/GID have permission.
 
-**Quan trọng:** `read_only: true` **không tự làm named volume/bind mount thành read-only**. Nếu mount host path `/var/run/docker.sock` hoặc thư mục nhạy cảm với quyền ghi, rootfs chỉ đọc vẫn không loại bỏ rủi ro thao tác qua mount đó. Tránh mount Docker socket hoặc host path nhạy cảm cho ứng dụng thông thường.
+**Important:** `read_only: true` **does not automatically make named volumes or bind mounts read-only**. If you mount a host path like `/var/run/docker.sock` or a sensitive directory with write permissions, a read-only rootfs still does not eliminate the risk of tampering through that mount. Avoid mounting the Docker socket or sensitive host paths for ordinary applications.
 
-### 2.2. Sơ đồ đường ghi
+### 2.2. Write Path Diagram
 
 ```mermaid
 flowchart TD
-    P["Tiến trình ứng dụng trong container"] --> R{"Đường dẫn cần ghi?"}
-    R -->|"/app, /etc, /usr trong rootfs"| F["read_only: true → ghi thất bại"]
-    R -->|"/tmp gắn tmpfs"| T["Được ghi nếu quyền phù hợp<br/>Mất dữ liệu khi container dừng"]
-    R -->|"/data gắn named volume RW"| V["Được ghi nếu quyền phù hợp<br/>Dữ liệu tồn tại ngoài container"]
-    R -->|"/config gắn bind RO"| B["Bị chặn ghi qua bind mount"]
-    R -->|"/host-path gắn bind RW"| H["Có thể thay đổi file trên host<br/>Cần đánh giá rủi ro"]
+    P["Application process in container"] --> R{"Target write path?"}
+    R -->|"/app, /etc, /usr in rootfs"| F["read_only: true → write fails"]
+    R -->|"/tmp with tmpfs"| T["Writable if permissions allow<br/>Data lost when container stops"]
+    R -->|"/data with RW named volume"| V["Writable if permissions allow<br/>Data persists outside container"]
+    R -->|"/config with RO bind"| B["Write blocked by bind mount"]
+    R -->|"/host-path with RW bind"| H["Can modify files on host<br/>Requires risk review"]
 ```
 
-**Không đánh giá bảo mật chỉ từ một cờ YAML.** Phải xem cả các mount, quyền người dùng, các capability, network, secrets và thực tế container có đang chạy đúng cấu hình đã khai báo không.
+**Do not evaluate security from a single YAML flag.** Inspect all mounts, user permissions, capabilities, networks, secrets, and whether the container is actually running with the declared configuration.
 
-## 3. `read_only: true` ở service có tác dụng gì?
+## 3. What Does `read_only: true` on a Service Do?
 
-### 3.1. Cú pháp đúng trong Compose
+### 3.1. Correct Syntax in Compose
 
 ```yaml
 services:
@@ -103,56 +103,56 @@ services:
     read_only: true
 ```
 
-Đây là **thuộc tính của service container**. Docker Engine thiết lập root filesystem cho container ở trạng thái chỉ đọc, trong khi những filesystem mount độc lập vẫn tuân theo thuộc tính của riêng mount.
+This is a **service container attribute**. Docker Engine configures the container's root filesystem as read-only, while separately mounted filesystems continue to follow their own mount attributes.
 
-Khi ứng dụng thử:
+When the application tries:
 
 ```sh
 printf 'changed\n' > /app/unexpected.txt
 ```
 
-ở một đường dẫn thuộc root filesystem không có writable mount, hệ điều hành thường trả lỗi kiểu:
+at a path on the root filesystem without a writable mount, the OS typically returns an error like:
 
 ```text
 Read-only file system
 ```
 
-Trên Linux, errno thường là `EROFS` (mã `30`). Tuy vậy, một lệnh có thể trả `EACCES` (permission denied) trước hoặc trong ngữ cảnh khác nếu quyền Unix, ACL, mount mode và đường dẫn không cho phép thao tác. Trong lab, chúng ta sẽ cố ý làm thư mục `/app` thuộc về non-root user trước, để dễ phân biệt **rootfs read-only** với **thư mục chỉ sai ownership**.
+On Linux, the errno is usually `EROFS` (code `30`). However, a command may return `EACCES` (permission denied) first or in other contexts if Unix permissions, ACLs, mount modes, and path traversal forbid the operation. In the lab, we intentionally give the non-root user ownership of `/app` first, making it easy to distinguish **read-only rootfs** from **incorrect directory ownership**.
 
-### 3.2. Nó không có nghĩa image được mã hóa hay không thể bị thay ở host
+### 3.2. It Does Not Mean the Image Is Encrypted or Cannot Be Replaced on the Host
 
-`read_only: true` không:
+`read_only: true` does not:
 
-- Bảo vệ Docker daemon khỏi người đã có quyền quản trị host.
-- Ngăn người dùng có quyền pull/replace image rồi recreate container.
-- Ngăn app gửi dữ liệu ra mạng nếu network policy cho phép.
-- Ngăn ghi vào các volume, bind mounts hoặc tmpfs được khai báo writable.
-- Bảo đảm secrets không lọt vào log, core dump, memory hoặc môi trường tiến trình.
-- Ngăn mọi hình thức thực thi mã độc trong tiến trình đã bị xâm nhập.
+- Protect the Docker daemon from someone who already has host administrative privileges.
+- Prevent a user with permission from pulling/replacing the image and recreating the container.
+- Prevent the app from sending data over the network if network policy allows.
+- Prevent writes to volumes, bind mounts, or tmpfs declared as writable.
+- Guarantee that secrets cannot leak into logs, core dumps, memory, or the process environment.
+- Prevent all forms of malicious code execution inside an already-compromised process.
 
-Đó là **một lớp giảm rủi ro**, không phải ranh giới bảo mật tuyệt đối giữa application và host.
+It is **one risk-reduction layer**, not an absolute security boundary between the application and the host.
 
-### 3.3. Container phải được áp dụng lại khi thay YAML
+### 3.3. The Container Must Be Reapplied When YAML Changes
 
-Nếu service đang chạy với rootfs writable, bạn sửa `compose.yaml` thành `read_only: true` rồi gọi:
+If a service is running with a writable rootfs, and you edit `compose.yaml` to set `read_only: true` and then run:
 
 ```bash
 docker compose restart web
 ```
 
-thì lệnh restart thông thường **không tạo lại cấu hình container** để áp thuộc tính mới. Cần dùng `docker compose up -d` với đúng bộ file/env/project để Compose hội tụ và recreate service khi cấu hình thay đổi.
+a regular restart **does not recreate the container configuration** to apply the new attribute. Use `docker compose up -d` with the exact same file/env/project settings so Compose converges and recreates the service when configuration changes.
 
-Sau đó xác minh thông qua:
+Afterward, verify via:
 
 ```bash
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' <container-id>
 ```
 
-`<container-id>` là placeholder; trong lab ta sẽ lấy container ID qua `docker compose ps -q` thay vì tự đoán tên.
+`<container-id>` is a placeholder; in the lab we obtain the container ID via `docker compose ps -q` rather than guessing names.
 
-## 4. Phân biệt service `read_only` và mount `read_only`
+## 4. Distinguishing Service `read_only` from Mount `read_only`
 
-Hai cấu hình sau có phạm vi khác nhau:
+The following two configurations have different scopes:
 
 ```yaml
 services:
@@ -174,58 +174,58 @@ services:
           create_host_path: false
 ```
 
-| Khai báo | Phạm vi tác dụng | Giới hạn |
+| Declaration | Scope of Effect | Limitation |
 | --- | --- | --- |
-| `services.api.read_only: true` | Root filesystem của **toàn container** | Mount writable độc lập vẫn ghi được |
-| `volumes[].read_only: true` | Chỉ **mount tương ứng** | Các đường khác trong rootfs vẫn có thể ghi |
-| Bind short syntax `./config:/config:ro` | Mount host path read-only theo cú pháp ngắn | Không tự đặt rootfs read-only; cần kiểm tra host source path |
-| `type: tmpfs` tại `/tmp` | Cấp một filesystem tạm riêng tại target | Không tự khiến toàn rootfs read-only |
+| `services.api.read_only: true` | Root filesystem of the **entire container** | Independent writable mounts remain writable |
+| `volumes[].read_only: true` | Only the **corresponding mount** | Other paths in the rootfs remain writable |
+| Bind short syntax `./config:/config:ro` | Mounts a host path read-only using short syntax | Does not set the rootfs read-only; must verify host source path |
+| `type: tmpfs` at `/tmp` | Provides a separate temporary filesystem at target | Does not make the rest of the rootfs read-only |
 
-Để harden một ứng dụng, bạn có thể **kết hợp** service-level rootfs read-only, bind mount config read-only và tmpfs cho scratch. Không cần chọn một trong ba theo kiểu loại trừ.
+To harden an application, you can **combine** service-level read-only rootfs, read-only config bind mounts, and tmpfs for scratch space. They are not mutually exclusive.
 
-**Lưu ý về bind source:** Với mount dạng ngắn, khi host source không tồn tại, Docker Compose có thể tạo nhầm thư mục host. Với file cấu hình bắt buộc có sẵn, long syntax và `create_host_path: false` giúp tránh auto-create. `config` cho biết đường dẫn sau resolve nhưng không khẳng định file tồn tại, đúng kiểu và có quyền đọc trên Docker daemon host.
+**Note on bind sources:** With short-syntax mounts, if the host source does not exist, Docker Compose may accidentally create a host directory. For mandatory config files that must already exist, long syntax with `create_host_path: false` helps avoid auto-creation. `config` shows the resolved path but does not guarantee the file exists, has the right type, or is readable on the Docker daemon host.
 
-## 5. Thiết kế theo nhu cầu ghi của ứng dụng, không theo tên thư mục
+## 5. Design Around Application Write Needs, Not Directory Names
 
-Trước khi bật rootfs read-only, lập bản đồ mọi thao tác ghi trong runtime.
+Before enabling a read-only rootfs, map every write operation at runtime.
 
-| Đường dẫn thường gặp | Ứng dụng có thể ghi gì? | Giải pháp nên cân nhắc |
+| Common Path | What Might the Application Write? | Solution to Consider |
 | --- | --- | --- |
-| `/tmp` | Tệp tạm, intermediate files | tmpfs giới hạn size nếu dữ liệu mất được |
-| `/run` hoặc `/var/run` | PID, Unix socket, runtime metadata | tmpfs đúng target, quyền và lifetime |
-| `/var/cache/app` | Cache được tái tạo | tmpfs hoặc volume riêng, tùy dung lượng và nhu cầu tái sử dụng |
-| `/var/log/app` | Log file | Ưu tiên stdout/stderr; nếu bắt buộc file thì mount phù hợp |
-| `/app/uploads` | File khách hàng tải lên | Named volume/object storage; **không** tmpfs nếu cần bền vững |
-| `/var/lib/postgresql/data` | Database cluster, WAL, state | Named volume hoặc storage chuyên dụng; backup/migration |
-| `/etc/app` | Cấu hình runtime | Giữ RO; cấu hình thay đổi qua deploy/recreate hoặc cơ chế quản lý riêng |
-| `/app`, `/usr/local/lib` | Code và binary của ứng dụng | Giữ rootfs read-only; thay bằng image mới khi release |
-| `~/.cache` | Cache library/tool | Đổi `XDG_CACHE_HOME`, `HOME` hoặc cấp vùng tạm được kiểm soát |
+| `/tmp` | Temporary files, intermediate files | Size-limited tmpfs if data can be lost |
+| `/run` or `/var/run` | PIDs, Unix sockets, runtime metadata | Tmpfs with proper target, permissions, and lifetime |
+| `/var/cache/app` | Regenerable cache | Tmpfs or separate volume, depending on size and reuse needs |
+| `/var/log/app` | Log files | Prefer stdout/stderr; if files are mandatory, mount appropriately |
+| `/app/uploads` | User-uploaded files | Named volume/object storage; **never** tmpfs if persistence is required |
+| `/var/lib/postgresql/data` | Database cluster, WAL, state | Named volume or dedicated storage; backup/migration |
+| `/etc/app` | Runtime configuration | Keep RO; update configs via deploy/recreate or dedicated management |
+| `/app`, `/usr/local/lib` | Application code and binaries | Keep rootfs read-only; replace via a new image on release |
+| `~/.cache` | Library/tool cache | Change `XDG_CACHE_HOME`, `HOME`, or provide a controlled temporary area |
 
-**Không cấp một writable volume bao phủ `/app` hoặc `/etc` chỉ để “hết lỗi”.** Làm vậy có thể che các file image, nới quyền ghi quá mức và đánh mất lợi ích của rootfs read-only.
+**Do not mount a writable volume covering `/app` or `/etc` just to "make errors go away."** Doing so can shadow image files, over-grant write permissions, and defeat the purpose of a read-only rootfs.
 
-### 5.1. Ba nhóm dữ liệu cần tách
+### 5.1. Three Categories of Data to Separate
 
-1. **Bất biến trong một phiên chạy:** chương trình, thư viện, cấu hình version hóa, static asset. Đưa vào image hoặc config/secret mount read-only.
-2. **Tạm thời, có thể mất:** file tải về tạm, socket, PID, cache tái tạo được. Dùng tmpfs hoặc đường ghi tạm khác với lifetime được thiết kế.
-3. **Bền vững:** database, upload, queue state cần giữ. Dùng named volume/bind storage có backup và ownership phù hợp, không chuyển sang tmpfs chỉ để chạy được read-only.
+1. **Immutable during a run:** programs, libraries, versioned configs, static assets. Place in the image or read-only config/secret mounts.
+2. **Temporary and disposable:** temporary downloads, sockets, PIDs, regenerable caches. Use tmpfs or another temporary write path with an intentional lifetime.
+3. **Persistent:** databases, uploads, queue state that must be kept. Use named volumes/bind storage with backups and proper ownership—never move them to tmpfs just to pass read-only checks.
 
-Đừng dùng `tmpfs` làm nơi chứa file database hoặc dữ liệu giao dịch nếu bạn không chủ động muốn chúng mất khi container dừng.
+Never use `tmpfs` to store database files or transaction data unless you intentionally want them lost when the container stops.
 
-### 5.2. Có lúc ứng dụng không phù hợp để bật read-only ngay
+### 5.2. When an Application Is Not Immediately Compatible with Read-Only
 
-Một số image thực hiện bước init: tạo config dưới `/etc`, chown thư mục, cài plugin, giải nén gói vào `/app`, sửa file chứng chỉ, hoặc tạo SQLite DB ngay cạnh executable. Nếu entrypoint **bắt buộc ghi lên rootfs**, chỉ bật `read_only: true` có thể làm startup fail.
+Some images perform init steps: generating configs under `/etc`, `chown`ing directories, installing plugins, unpacking archives into `/app`, modifying certificate files, or creating a SQLite DB right next to the executable. If the entrypoint **must write to the rootfs**, simply enabling `read_only: true` can cause startup to fail.
 
-Những hướng xử lý tốt hơn:
+Better approaches:
 
-- Sửa image ở build time để tạo file/config/permission sẵn, thay vì sửa ở runtime.
-- Chuyển config động sang mount read-only hoặc cơ chế template ở build/deploy time.
-- Chuyển file tạm/cache sang một tmpfs đúng đích.
-- Chuyển dữ liệu cần giữ sang named volume hoặc storage ngoài container.
-- Nếu ứng dụng thật sự không hỗ trợ, **không ép bật** rồi bỏ qua lỗi; ghi nhận giới hạn và ưu tiên hardening khác cho đến khi có bản nâng cấp.
+- Modify the image at build time to pre-create files, configs, and permissions instead of doing so at runtime.
+- Move dynamic configuration to a read-only mount or a build/deploy-time templating step.
+- Redirect temp/cache files to a properly targeted tmpfs.
+- Move data that must persist to a named volume or external storage.
+- If the application genuinely does not support it, **do not force it on** and ignore failures; document the limitation and prioritize other hardening measures until an upgrade is available.
 
-## 6. Tmpfs trong Compose: chỗ ghi được phép nhưng không bền vững
+## 6. Tmpfs in Compose: Permitted but Non-Persistent Write Space
 
-### 6.1. Long syntax để kiểm soát vùng ghi tạm
+### 6.1. Long Syntax to Control Temporary Write Space
 
 ```yaml
 services:
@@ -239,14 +239,14 @@ services:
           size: 16777216
 ```
 
-Trong đó:
+Where:
 
-- `type: tmpfs`: mount filesystem tạm do runtime quản lý, không cần host source path.
-- `target: /tmp`: đường dẫn trong container sẽ chứa filesystem tạm.
-- `size: 16777216`: giới hạn kích thước khoảng **16 MiB** cho tmpfs (đơn vị byte).
-- Không có `source` host hoặc volume name; tmpfs không phải một named volume.
+- `type: tmpfs`: mounts a runtime-managed temporary filesystem without needing a host source path.
+- `target: /tmp`: the container path where the temporary filesystem will be mounted.
+- `size: 16777216`: size limit of roughly **16 MiB** for the tmpfs (in bytes).
+- There is no host `source` or volume name; tmpfs is not a named volume.
 
-Bạn cũng có thể thấy service-level shorthand:
+You may also see the service-level shorthand:
 
 ```yaml
 services:
@@ -258,23 +258,23 @@ services:
       - /run
 ```
 
-Hai dạng nhằm cấp vùng tạm có thể ghi. Chọn một dạng rõ ràng cho từng mount; không khai báo trùng target vừa trong `tmpfs:` vừa trong `volumes:` nếu không có lý do có thể kiểm chứng.
+Both forms provide writable temporary space. Pick one clear style per mount; do not declare the same target in both `tmpfs:` and `volumes:` without a verifiable reason.
 
-### 6.2. Tmpfs “ở RAM” nhưng không đồng nghĩa vô hạn hoặc tuyệt đối bí mật
+### 6.2. Tmpfs Is "In RAM" but Neither Unlimited Nor Automatically Secret
 
-Tmpfs sử dụng bộ nhớ của host và có thể chịu tác động của swap/cgroup theo hệ thống, không phải một kho lưu trữ mã hóa tự động. Khi thiết kế:
+Tmpfs uses host memory and may be subject to swap/cgroup behavior depending on the system; it is not an automatically encrypted store. When designing:
 
-- Ước lượng dung lượng cực đại, đặt `tmpfs.size` để tránh một service dùng vùng ghi tạm vô hạn.
-- Cân nhắc RAM thực, memory limit của container và nguy cơ OOM.
-- Không cho phép request tạo file tạm tùy ý không quota, không cleanup.
-- Với nội dung nhạy cảm, tmpfs giảm rủi ro lưu trên một volume bền vững nhưng không bảo đảm chống đọc qua process privileges, crash dump, swap hoặc log.
-- Khuyến nghị xóa file tạm sau khi xử lý; không dựa duy nhất vào việc container dừng.
+- Estimate peak capacity and set `tmpfs.size` to prevent a service from consuming unbounded temporary space.
+- Account for physical RAM, the container's memory limit, and OOM risk.
+- Do not allow requests to create arbitrary temporary files without quotas or cleanup.
+- For sensitive content, tmpfs reduces the risk of persisting to a durable volume, but does not protect against reads via process privileges, crash dumps, swap, or logs.
+- Delete temporary files once processing completes rather than relying solely on container stop.
 
-Nếu workload cần ghi nhiều GB hay dữ liệu phải khôi phục sau restart, tmpfs thường không phải lựa chọn phù hợp.
+If a workload needs to write many GBs or data that must recover after a restart, tmpfs is usually not the right choice.
 
-### 6.3. Quyền ghi của tmpfs và UID/GID
+### 6.3. Tmpfs Write Permissions and UID/GID
 
-Một container chạy với `user: "10001:10001"` vẫn cần quyền ghi vào mount target. Với `/tmp`, mode thường là `1777` theo quy tắc tmpfs phù hợp. Khi cần chọn mode, Compose long syntax có thể dùng:
+A container running with `user: "10001:10001"` still needs permission to write to the mount target. For `/tmp`, the mode is typically `1777` following standard tmpfs conventions. When setting a mode, Compose long syntax can use:
 
 ```yaml
 volumes:
@@ -285,36 +285,36 @@ volumes:
       mode: 1777
 ```
 
-`1777` ở đây là permission mode kiểu Unix: mọi user có thể tạo file, sticky bit hạn chế một user xóa file của user khác trong thư mục chung. **Không** có nghĩa file trong `/tmp` được tự động mã hóa hoặc không thể bị đọc nếu permission của file cho phép.
+Here `1777` is a Unix permission mode: any user can create files, while the sticky bit restricts one user from deleting another user's files in the shared directory. It **does not** mean files in `/tmp` are automatically encrypted or unreadable if individual file permissions allow.
 
-Khi mount tmpfs tại `/run/app` cho một non-root user, đừng giả định directory mặc định cho phép ghi. Có thể cần thiết kế target/mode/ownership, user phù hợp hoặc một startup init có kiểm soát. Tránh dùng `chmod -R 777` lên cả container như cách giải quyết permission.
+When mounting tmpfs at `/run/app` for a non-root user, do not assume the directory is writable by default. You may need to configure target/mode/ownership, an appropriate user, or a controlled startup init. Avoid running `chmod -R 777` across the container as a blanket permission fix.
 
-### 6.4. Restart, stop, recreate và mất dữ liệu
+### 6.4. Restart, Stop, Recreate, and Data Loss
 
-Tmpfs là dữ liệu tạm gắn với vòng đời container/mount. Khi container dừng, tmpfs mount bị gỡ và **dữ liệu không được bảo toàn như named volume**. Khi container được tạo lại, không có lý do để kỳ vọng file ghi trong tmpfs cũ còn tồn tại.
+Tmpfs is ephemeral data tied to the container/mount lifecycle. When a container stops, the tmpfs mount is torn down and **data is not preserved like a named volume**. When a container is recreated, there is no basis to expect files written in the old tmpfs to remain.
 
-Do đó:
+Therefore:
 
-- Với cache/PID/scratch → dữ liệu mất thường là **hành vi chấp nhận được**.
-- Với file upload chưa xử lý, database/WAL hoặc job checkpoint cần resume → mất dữ liệu có thể là **sự cố thiết kế**.
-- Không sử dụng `docker compose restart` rồi suy đoán “writable file vẫn phải còn”; hãy kiểm tra lại yêu cầu lifetime và đối chiếu với hành vi runtime.
+- For caches/PIDs/scratch files → data loss is typically **acceptable behavior**.
+- For unprocessed uploaded files, database/WAL files, or resumable job checkpoints → data loss can be a **design incident**.
+- Do not run `docker compose restart` and assume "writable files must still be there"; verify lifetime requirements against actual runtime behavior.
 
-## 7. Thiết kế lab: một rootfs RO, một đối chứng RW
+## 7. Lab Design: One RO Rootfs, One RW Control
 
-Lab dùng cùng một Python HTTP app và hai service:
+The lab uses the same Python HTTP app across two services:
 
-| Service | Profile | Rootfs | Vùng ghi | Host port | Mục đích |
+| Service | Profile | Rootfs | Write Area | Host Port | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| `api` | Mặc định | `read_only: true` | tmpfs `/tmp`, tối đa 16 MiB | `127.0.0.1:8099` | Kiểm chứng ghi `/app` bị chặn, `/tmp` được phép |
-| `api-rw` | `compare` | `read_only: false` | Writable layer thông thường | `127.0.0.1:8100` | Đối chứng: cùng user có thể ghi `/app` khi rootfs writable |
+| `api` | Default | `read_only: true` | tmpfs `/tmp`, max 16 MiB | `127.0.0.1:8099` | Verify writing `/app` is blocked, `/tmp` is allowed |
+| `api-rw` | `compare` | `read_only: false` | Standard writable layer | `127.0.0.1:8100` | Control: same user can write `/app` when rootfs is writable |
 
-Hai service dùng **user non-root UID/GID 10001** và image cùng source. Dockerfile làm `/app` thuộc user 10001 ở **build time**. Nhờ vậy, nếu ghi vào `/app` thất bại ở service RO, chúng ta không nhầm nguyên nhân chỉ là owner root.
+Both services use **non-root UID/GID 10001** and images built from the same source. The Dockerfile sets `/app` ownership to user 10001 at **build time**. That way, if writing to `/app` fails on the RO service, we will not mistakenly blame root ownership alone.
 
-### 7.1. Kết quả sẽ kiểm chứng
+### 7.1. Results to Verify
 
 ```text
 POST http://127.0.0.1:8099/app
-→ APP_WRITE_FAIL errno=30       (rootfs RO, EROFS điển hình)
+→ APP_WRITE_FAIL errno=30       (RO rootfs, typical EROFS)
 
 POST http://127.0.0.1:8099/tmp
 → TMP_WRITE_OK                  (tmpfs writable)
@@ -322,27 +322,27 @@ POST http://127.0.0.1:8099/tmp
 GET http://127.0.0.1:8099/tmp
 → TMP_VALUE=ephemeral-marker
 
-Recreate api, rồi GET /tmp
-→ TMP_MISSING                   (tmpfs không bền vững)
+Recreate api, then GET /tmp
+→ TMP_MISSING                   (tmpfs not persistent)
 
 POST http://127.0.0.1:8100/app
-→ APP_WRITE_OK                  (đối chứng RW)
+→ APP_WRITE_OK                  (RW control)
 ```
 
-Đây là kết quả kỳ vọng trên Docker Engine Linux với quyền/mount hoạt động đúng; khác biệt chi tiết errno hay thời điểm readiness có thể phụ thuộc hệ thống. **Không dùng kết quả của lab để khẳng định mọi ứng dụng đều tương thích rootfs read-only**.
+These are the expected results on a Linux Docker Engine with properly functioning permissions/mounts; exact errno details or readiness timing can depend on the system. **Do not use the lab results to claim every application is compatible with a read-only rootfs.**
 
-### 7.2. Yêu cầu môi trường
+### 7.2. Environment Requirements
 
-- Docker Engine và Docker Compose V2 hoạt động với Linux containers.
-- Có thể tải image `python:3.12-alpine`.
-- Host port `8099` và `8100` trên loopback chưa bị dùng.
-- Tạo thư mục mới `ro-tmpfs-lab/`, không đặt cạnh hoặc trong thư mục dữ liệu database cần giữ.
-- Chọn project name `ro-tmpfs-lab` chỉ khi chắc chắn chưa có project thật cùng tên trên Docker Engine đó.
-- Có `curl` hoặc `curl.exe` trên host để gọi HTTP.
+- Working Docker Engine and Docker Compose V2 with Linux containers.
+- Ability to pull `python:3.12-alpine`.
+- Loopback host ports `8099` and `8100` are unused.
+- Create a new directory `ro-tmpfs-lab/`, not adjacent to or inside any database data directory you need to keep.
+- Choose project name `ro-tmpfs-lab` only if you are sure no real project with that name exists on the Docker Engine.
+- `curl` or `curl.exe` available on the host to make HTTP calls.
 
-Trong môi trường dùng remote Docker daemon, host ports/mounts thuộc **Docker host của Engine**, không nhất thiết là máy có CLI; khi cần quan sát, xác nhận `docker context show`.
+With a remote Docker daemon, host ports and mounts belong to the **Engine's Docker host**, not necessarily the machine running the CLI; confirm with `docker context show` when checking.
 
-### 7.3. Cây thư mục
+### 7.3. Directory Tree
 
 ```text
 ro-tmpfs-lab/
@@ -351,11 +351,11 @@ ro-tmpfs-lab/
 └── compose.yaml
 ```
 
-Không cần file secret, database hay named volume trong lab chính. Phần 13 sẽ chỉ ra cách mở rộng khi một ứng dụng thật cần persistent data.
+No secret files, databases, or named volumes are needed in the core lab. Section 15 shows how to extend this when a real application needs persistent data.
 
-## 8. Viết Python HTTP app có cả thử nghiệm ghi và healthcheck
+## 8. Writing a Python HTTP App with Both Write Tests and a Healthcheck
 
-Tạo file `app.py`:
+Create `app.py`:
 
 ```python
 import os
@@ -380,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":
-            # Healthcheck không ghi bất kỳ file nào.
+            # Healthcheck does not write any files.
             self.reply("healthy")
         elif self.path == "/":
             self.reply(
@@ -416,7 +416,7 @@ server = ThreadingHTTPServer(("0.0.0.0", 8000), Handler)
 
 
 def handle_term(_signum, _frame):
-    # shutdown() phải chạy từ một thread khác serve_forever().
+    # shutdown() must run from a different thread than serve_forever().
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 
@@ -429,20 +429,20 @@ finally:
     print("API stopped", flush=True)
 ```
 
-**Vì sao code được thiết kế như vậy?**
+**Why is the code designed this way?**
 
-1. `GET /healthz` không tạo file nên vẫn chạy trên rootfs read-only. Healthcheck không nên tự phụ thuộc quyền ghi vào vùng cấm.
-2. `POST /app` thử ghi một file cố định vào `/app`, thuộc root filesystem. Nó không nhận đường dẫn do client cung cấp, tránh tạo API tùy ý ghi file.
-3. `POST /tmp` và `GET /tmp` chứng minh tmpfs có thể ghi và đọc file tạm.
-4. `GET /` trả `UID` và mode để phân biệt đối chứng; không in credentials hoặc thông tin nhạy cảm.
-5. Handler bắt `OSError` và trả mã errno dưới dạng text minh họa. Trong API production, lỗi filesystem cần được phân loại, log có kiểm soát và không để lộ thông tin host path cho client.
-6. `SIGTERM` yêu cầu HTTP server dừng theo một cơ chế đơn giản, không phải quy trình drain/transaction đầy đủ của ứng dụng production.
+1. `GET /healthz` creates no files, so it runs on a read-only rootfs. Healthchecks should not depend on write access to restricted locations.
+2. `POST /app` attempts to write a fixed file into `/app`, which is on the root filesystem. It does not accept client-supplied paths, avoiding an arbitrary file-write API.
+3. `POST /tmp` and `GET /tmp` prove tmpfs can write and read temporary files.
+4. `GET /` returns `UID` and mode to distinguish the control service; it does not print credentials or sensitive information.
+5. The handler catches `OSError` and returns the errno as illustrative text. In a production API, filesystem errors should be classified, logged safely, and never expose host paths to clients.
+6. `SIGTERM` stops the HTTP server via a simple mechanism, not a full production drain/transaction workflow.
 
-**Lưu ý:** Việc bắt exception trong `do_POST` giúp lab tiếp tục phục vụ request sau khi thử ghi thất bại. Một ứng dụng thật không nên bỏ qua lỗi ghi quan trọng chỉ để trông “healthy”.
+**Note:** Catching exceptions in `do_POST` lets the lab keep serving requests after a failed write attempt. A real application should not ignore critical write failures just to look "healthy."
 
-## 9. Dockerfile: chuẩn bị quyền ở build time, không ghi vào rootfs lúc khởi động
+## 9. Dockerfile: Preparing Permissions at Build Time, Not Writing to Rootfs at Startup
 
-Tạo file `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -453,8 +453,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY app.py /app/app.py
 
-# Cho UID 10001 quyền ghi /app NẾU rootfs writable.
-# Điều này giúp phân biệt permission Unix với read_only rootfs.
+# Grant UID 10001 write access to /app IF rootfs is writable.
+# This helps distinguish Unix permissions from read_only rootfs.
 RUN chown -R 10001:10001 /app
 
 USER 10001:10001
@@ -462,18 +462,18 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Giải thích:
+Explanation:
 
-- `RUN chown` chạy **khi build**, trước khi container rootfs được đặt read-only. Nó không phải script startup phải sửa owner mỗi lần container chạy.
-- `USER 10001:10001` tránh chạy ứng dụng mặc định bằng root. Rootfs RO và non-root là **hai lớp khác nhau**: một lớp hạn chế nơi ghi, lớp kia hạn chế quyền của tiến trình.
-- `PYTHONDONTWRITEBYTECODE=1` giúp tránh Python tạo `__pycache__`/`.pyc` không cần thiết ở các thư mục import; điều này thuận lợi cho image chạy read-only.
-- `PYTHONUNBUFFERED=1` đưa log ra stdout nhanh, thay vì yêu cầu ghi log file vào rootfs.
-- `/app` đã được chown cho UID 10001 để service `api-rw` có thể ghi file thử nghiệm. Khi `api` có rootfs RO, quyền owner **không vượt qua được** read-only mount.
-- Cách làm này không biến image thành ứng dụng production đã harden toàn diện; cần quét image, pin version/digest, cập nhật runtime và giới hạn network/privileges.
+- `RUN chown` executes **at build time**, before the container rootfs is marked read-only. It is not a startup script having to fix ownership every time the container runs.
+- `USER 10001:10001` avoids running the app as root by default. RO rootfs and non-root are **two distinct layers**: one restricts where writes go, the other restricts process privileges.
+- `PYTHONDONTWRITEBYTECODE=1` prevents Python from creating unnecessary `__pycache__`/`.pyc` files in import directories, which is helpful for read-only images.
+- `PYTHONUNBUFFERED=1` sends logs to stdout promptly instead of requiring log files in the rootfs.
+- `/app` is chowned to UID 10001 so the `api-rw` service can write its test file. When `api` has an RO rootfs, owner permissions **cannot bypass** the read-only mount.
+- This approach alone does not make the image a fully hardened production app; image scanning, version/digest pinning, runtime updates, and network/privilege limits are still required.
 
-## 10. `compose.yaml`: rootfs RO + tmpfs và service đối chứng
+## 10. `compose.yaml`: RO Rootfs + Tmpfs and Control Service
 
-Tạo file `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
@@ -537,21 +537,21 @@ services:
     restart: "no"
 ```
 
-**Giải thích từng nhóm:**
+**Explanation of each section:**
 
-- `read_only: true` chỉ đặt ở `api`. Service `api-rw` được bật **riêng bằng profile `compare`**, không được tạo khi `up api` mặc định.
-- `user: "10001:10001"` trùng với Dockerfile; không bắt ứng dụng chạy root để ghi file tạm.
-- `/tmp` ở `api` có tmpfs tối đa 16 MiB, mode kiểu Unix `1777`; file ghi ở đây không nằm trong writable layer của container.
-- Hai HTTP host ports đều bind trên `127.0.0.1` để giới hạn truy cập từ Docker host; không publish `0.0.0.0` chỉ để hoàn thành bài lab.
-- Healthcheck gọi `127.0.0.1:8000/healthz` **từ bên trong container**, không sử dụng host port 8099/8100.
-- `stop_grace_period: 10s` cấp thời gian để Python xử lý SIGTERM; nó không biến tmpfs thành storage bền vững.
-- `restart: "no"` giúp lỗi dễ quan sát khi thực hành. Một service production có thể dùng policy khác, nhưng restart policy không tự sửa lỗi quyền ghi.
+- `read_only: true` is set only on `api`. Service `api-rw` is enabled **only via the `compare` profile**, and is not created on a default `up api`.
+- `user: "10001:10001"` matches the Dockerfile; the application does not need root to write temporary files.
+- `/tmp` on `api` uses a tmpfs capped at 16 MiB with Unix-style mode `1777`; files written here do not land in the container's writable layer.
+- Both HTTP host ports bind to `127.0.0.1` to restrict access to the Docker host; do not publish on `0.0.0.0` just to complete a lab.
+- The healthcheck calls `127.0.0.1:8000/healthz` **from inside the container**, without using host ports 8099/8100.
+- `stop_grace_period: 10s` gives Python time to handle SIGTERM; it does not make tmpfs persistent storage.
+- `restart: "no"` makes failures easy to observe during practice. A production service may use a different policy, but a restart policy will not fix write-permission errors.
 
-**Vì sao không gắn tmpfs ở `api-rw`?** Service này là đối chứng giúp chứng minh cùng user và cùng Dockerfile có thể ghi vào `/app` nếu rootfs writable. Nó không phải cấu hình được đề xuất cho môi trường thực.
+**Why not attach tmpfs to `api-rw`?** This service serves as a control demonstrating that the same user and Dockerfile can write to `/app` if the rootfs is writable. It is not a recommended configuration for real environments.
 
-### 10.1. Lưu ý về YAML mode
+### 10.1. Note on YAML Mode
 
-`tmpfs.mode` là permission mode trong khái niệm Unix. Khi kiểm tra tính tương thích phiên bản Compose, dùng:
+`tmpfs.mode` represents a Unix permission mode. To check Compose version compatibility, run:
 
 ```bash
 docker compose version
@@ -559,13 +559,13 @@ docker compose -p ro-tmpfs-lab config --quiet
 docker compose -p ro-tmpfs-lab config
 ```
 
-Nếu Compose trên máy không hiểu field `tmpfs.mode`, kiểm tra phiên bản/Compose spec trước khi sửa. Đừng âm thầm bỏ toàn bộ mount `/tmp` rồi coi việc rootfs RO chạy lỗi là “ứng dụng không thể hardened”. Có thể chọn cấu hình tmpfs được phiên bản hiện tại hỗ trợ, rồi **xác minh quyền ghi thật**.
+If your local Compose version does not recognize the `tmpfs.mode` field, check your version/Compose spec before editing. Do not silently drop the `/tmp` mount and conclude that an RO rootfs fails because "the app cannot be hardened." Choose a tmpfs configuration supported by your current version and **verify actual write permissions**.
 
-## 11. Lab A — tạo service rootfs read-only và đọc metadata
+## 11. Lab A — Creating the Read-Only Rootfs Service and Inspecting Metadata
 
-### 11.1. Kiểm tra mô hình cuối
+### 11.1. Validating the Final Model
 
-Trong thư mục `ro-tmpfs-lab`:
+In the `ro-tmpfs-lab` directory:
 
 ```bash
 docker compose version
@@ -575,17 +575,17 @@ docker compose -p ro-tmpfs-lab config --quiet
 docker compose -p ro-tmpfs-lab config
 ```
 
-Trong output của `config`, kiểm tra:
+In the `config` output, verify:
 
-1. `services.api.read_only` là `true`.
-2. `services.api.user` là `10001:10001`.
-3. Có mount `type: tmpfs`, `target: /tmp`, `size: 16777216`.
-4. `ports` chỉ publish `127.0.0.1:8099` tới container port 8000.
-5. `api-rw` thuộc profile `compare`, không được chọn khi chỉ chạy `api`.
+1. `services.api.read_only` is `true`.
+2. `services.api.user` is `10001:10001`.
+3. There is a mount with `type: tmpfs`, `target: /tmp`, `size: 16777216`.
+4. `ports` only publishes `127.0.0.1:8099` to container port 8000.
+5. `api-rw` belongs to profile `compare` and is not selected when running only `api`.
 
-`config` chỉ kiểm tra model, **chưa chứng minh** Docker Engine áp được mount hoặc ứng dụng có quyền ghi.
+`config` only validates the model; **it does not prove** that Docker Engine applied the mount or that the application has write permissions.
 
-### 11.2. Build và chạy
+### 11.2. Build and Run
 
 ```bash
 docker compose -p ro-tmpfs-lab up -d --build --wait api
@@ -597,18 +597,18 @@ curl -fsS http://127.0.0.1:8099/healthz
 curl -fsS http://127.0.0.1:8099/
 ```
 
-Kết quả thường thấy:
+Expected output:
 
 ```text
 healthy
 mode=read-only; uid=10001
 ```
 
-Với Windows PowerShell, dùng `curl.exe -fsS ...` để tránh alias `curl`. Khi Compose version chưa hỗ trợ `--wait`, dùng `up -d --build api`, sau đó `ps` và `logs` cho đến khi healthcheck đạt.
+On Windows PowerShell, use `curl.exe -fsS ...` to avoid the `curl` alias. If your Compose version does not support `--wait`, run `up -d --build api` and then check `ps` and `logs` until the healthcheck passes.
 
-Nếu `api` crash lúc startup, trước tiên đọc `logs` và kiểm tra quyền/mount, không tự động bỏ `read_only: true` để che nguyên nhân.
+If `api` crashes on startup, read `logs` and check permissions/mounts first rather than automatically removing `read_only: true` to mask the cause.
 
-### 11.3. Kiểm tra rootfs và mounts từ Docker Engine
+### 11.3. Inspecting Rootfs and Mounts from Docker Engine
 
 Bash/zsh:
 
@@ -632,64 +632,64 @@ docker inspect --format '{{json .Mounts}}' $cid
 docker inspect --format '{{.Config.User}}' $cid
 ```
 
-Đọc kết quả:
+Reading the output:
 
-- `HostConfig.ReadonlyRootfs=true`: Docker Engine đã ghi nhận cấu hình rootfs chỉ đọc cho container hiện tại.
-- Trong `.Mounts` có entry liên quan `Destination=/tmp` và `Type=tmpfs` theo cách Engine hiển thị mount.
-- User container là `10001:10001`.
+- `HostConfig.ReadonlyRootfs=true`: Docker Engine has recorded the read-only rootfs setting for the current container.
+- `.Mounts` contains an entry for `Destination=/tmp` and `Type=tmpfs` in the Engine's mount format.
+- The container user is `10001:10001`.
 
-**Không lấy `docker compose config` thay cho `inspect`** nếu mục tiêu là biết container **đang chạy** có rootfs RO chưa. Có thể YAML đã đổi nhưng container cũ chưa được recreate.
+**Do not use `docker compose config` in place of `inspect`** when your goal is to know whether the **currently running** container has an RO rootfs. The YAML might have changed while an older container has not yet been recreated.
 
-## 12. Lab B — ghi vào rootfs thất bại, ghi vào tmpfs thành công
+## 12. Lab B — Rootfs Writes Fail, Tmpfs Writes Succeed
 
-### 12.1. Thử ghi vào `/app`
+### 12.1. Attempting to Write to `/app`
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8099/app
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 APP_WRITE_FAIL errno=30
 ```
 
-Giải thích:
+Explanation:
 
-- Dockerfile đã `chown /app` cho user 10001.
-- Tiến trình Python đang chạy bằng user 10001.
-- Nhưng `read_only: true` làm root filesystem không writable, nên thao tác tạo `/app/root-check.txt` không được phép.
+- The Dockerfile `chown`ed `/app` to user 10001.
+- The Python process runs as user 10001.
+- However, `read_only: true` makes the root filesystem non-writable, so creating `/app/root-check.txt` is disallowed.
 
-Nếu nhận errno khác hoặc `APP_WRITE_OK`, phải kiểm tra:
+If you receive a different errno or `APP_WRITE_OK`, check:
 
-1. Container có thật sự dùng `read_only: true` trong `docker inspect`?
-2. Có writable mount nào phủ lên `/app` không?
-3. Có đang gọi nhầm service `api-rw`/port 8100 không?
-4. File/đường dẫn/permission đã được thiết kế như lab chưa?
+1. Does the container actually have `read_only: true` in `docker inspect`?
+2. Is there a writable mount covering `/app`?
+3. Are you accidentally calling the `api-rw` service on port 8100?
+4. Were files/paths/permissions set up as specified in the lab?
 
-Một đường dẫn RO bị EROFS là tín hiệu hardening đang hoạt động, **không phải lý do để thử chạy ứng dụng bằng UID 0**. Root cũng không làm cho một rootfs read-only tự trở thành writable theo kiểu thông thường.
+An `EROFS` on an RO path shows that hardening is working—**not a reason to try running the application as UID 0**. Even root cannot make a read-only rootfs writable through normal writes.
 
-### 12.2. Thử ghi vào `/tmp`
+### 12.2. Attempting to Write to `/tmp`
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8099/tmp
 curl -fsS http://127.0.0.1:8099/tmp
 ```
 
-Kết quả:
+Result:
 
 ```text
 TMP_WRITE_OK
 TMP_VALUE=ephemeral-marker
 ```
 
-Tại sao ghi được?
+Why did the write succeed?
 
-- `/tmp` là **một mount tmpfs riêng**, không phải writable layer của rootfs.
-- Mount có mode/permission cho UID 10001 tạo file.
-- File `tmp-check.txt` chỉ tồn tại trong vùng tạm của container khi đang chạy.
+- `/tmp` is a **separate tmpfs mount**, not the rootfs writable layer.
+- The mount has a mode/permissions allowing UID 10001 to create files.
+- `tmp-check.txt` exists only in the container's temporary area while it is running.
 
-### 12.3. Xem file thực tế trong container
+### 12.3. Inspecting Actual Files Inside the Container
 
 ```bash
 docker compose -p ro-tmpfs-lab exec -T api \
@@ -699,26 +699,26 @@ docker compose -p ro-tmpfs-lab exec -T api \
   cat /tmp/tmp-check.txt
 ```
 
-Bạn sẽ thấy process có UID/GID 10001, thư mục `/tmp` writable theo mode mount và nội dung `ephemeral-marker`.
+You will see the process has UID/GID 10001, `/tmp` is writable per the mount mode, and the content is `ephemeral-marker`.
 
-Nếu muốn xác minh một thao tác ghi bị chặn ở shell, **chỉ thực hiện trên container lab**:
+To verify a blocked write directly in the shell, **run this only against the lab container**:
 
 ```bash
 docker compose -p ro-tmpfs-lab exec -T api \
   sh -c 'printf "test\n" > /app/from-shell.txt'
 ```
 
-Lệnh cuối được **kỳ vọng thất bại** và trả exit code nonzero; đây là negative test. Không dùng một pipeline CI coi mọi lệnh phải thành công rồi vô tình biến kết quả mong đợi thành thất bại của toàn bộ bài test mà không phân loại.
+The final command is **expected to fail** with a non-zero exit code; this is a negative test. Do not use a CI pipeline that requires every single command to succeed and accidentally turns an expected failure into an unclassified overall test failure.
 
-### 12.4. Vì sao healthcheck không cần file tạm?
+### 12.4. Why Does the Healthcheck Need No Temporary File?
 
-Healthcheck của lab chạy Python `-c` và yêu cầu `GET /healthz`, không mở một file write ở `/app`. Nó chứng minh app đáp ứng HTTP. Nếu healthcheck của ứng dụng thật tạo file cache hoặc tệp điều khiển ngay trên rootfs, container có thể chạy nhưng healthcheck lại `unhealthy`; cần kiểm tra **cả hành vi của probe**, không chỉ process chính.
+The lab healthcheck runs `python -c` and requests `GET /healthz` without opening a writable file in `/app`. It proves the app responds over HTTP. If a real application's healthcheck creates cache or control files directly on the rootfs, the container might run while the healthcheck reports `unhealthy`; inspect **the probe's behavior as well**, not only the main process.
 
-**Đừng hiểu `healthy` là mọi chức năng đều đúng.** Ở lab, `POST /app` thất bại là điều **mong muốn**, còn `GET /healthz` vẫn trả thành công. Với ứng dụng có nhiệm vụ ghi bền vững, cần test nghiệp vụ theo đường ghi hợp lệ thay vì chỉ tin health.
+**Do not interpret `healthy` as meaning every function works.** In the lab, `POST /app` failing is **desired**, while `GET /healthz` still succeeds. For applications tasked with persistent writes, test business logic along valid write paths rather than trusting health alone.
 
-## 13. Lab C — dữ liệu tạm mất sau recreate
+## 13. Lab C — Temporary Data Is Lost After Recreate
 
-### 13.1. Ghi marker rồi lưu container ID
+### 13.1. Write the Marker and Save the Container ID
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8099/tmp
@@ -727,9 +727,9 @@ curl -fsS http://127.0.0.1:8099/tmp
 docker compose -p ro-tmpfs-lab ps -q api
 ```
 
-Ghi lại container ID được in ra nếu muốn so sánh trực quan.
+Note the printed container ID if you want a visual comparison.
 
-### 13.2. Recreate **chỉ** service của project lab
+### 13.2. Recreate **Only** the Lab Project's Service
 
 ```bash
 docker compose -p ro-tmpfs-lab \
@@ -739,29 +739,29 @@ docker compose -p ro-tmpfs-lab ps -q api
 curl -fsS http://127.0.0.1:8099/tmp
 ```
 
-Kết quả mong đợi của GET:
+Expected GET output:
 
 ```text
 TMP_MISSING
 ```
 
-Container ID sau `--force-recreate` thường khác ID trước. File `/tmp/tmp-check.txt` **không được chuyển sang container mới**, vì tmpfs không phải named volume.
+The container ID after `--force-recreate` will differ from before. `/tmp/tmp-check.txt` **is not carried over to the new container**, because tmpfs is not a named volume.
 
-Nếu sau recreate vẫn thấy marker:
+If the marker still appears after recreate:
 
-- Kiểm tra request đang đến đúng host port 8099 và đúng service.
-- Kiểm tra `.Mounts` có thực sự là tmpfs, không bị cấu hình khác thay bằng named volume/bind mount.
-- Kiểm tra container đã recreate thành công hay chỉ restart lỗi rồi tiếp tục chạy container cũ.
+- Verify the request is hitting host port 8099 and the right service.
+- Verify `.Mounts` is truly `tmpfs`, not replaced with a named volume or bind mount by another config.
+- Verify the container was actually recreated rather than failing recreation and continuing to run the old container.
 
-### 13.3. Restart cũng không phải nơi để dựa vào persistence
+### 13.3. Restart Is Also Not Something to Rely On for Persistence
 
-Một số bạn nghĩ: “restart chỉ là dừng/mở tiến trình nên file tạm phải còn”. Với tmpfs, dữ liệu được thiết kế không bền qua vòng đời stop/mount. **Ngay cả khi container ID không đổi sau một lệnh restart**, không được thiết kế nghiệp vụ dựa vào sự hiện diện của file tmpfs từ phiên chạy trước.
+Some assume: "restart only stops/starts the process, so temporary files must remain." With tmpfs, data is designed not to survive the stop/mount lifecycle. **Even if the container ID stays the same after a restart command**, do not design business logic that relies on tmpfs files from a previous run.
 
-Để test rõ ràng và không phụ thuộc những khác biệt về thời điểm, bài dùng `--force-recreate`. Với dữ liệu cần giữ, hãy chọn persistent volume/storage riêng ngay từ đầu.
+To test clearly without depending on timing subtleties, this lesson uses `--force-recreate`. For data that must persist, choose dedicated persistent volumes/storage from the beginning.
 
-## 14. Lab D — so sánh với rootfs writable nhưng cùng user
+## 14. Lab D — Comparing with a Writable Rootfs Using the Same User
 
-### 14.1. Chạy đối chứng theo profile riêng
+### 14.1. Run the Control Service Under Its Own Profile
 
 ```bash
 docker compose -p ro-tmpfs-lab --profile compare \
@@ -771,54 +771,54 @@ docker compose -p ro-tmpfs-lab --profile compare ps
 curl -fsS http://127.0.0.1:8100/
 ```
 
-Response dự kiến:
+Expected response:
 
 ```text
 mode=writable-compare; uid=10001
 ```
 
-### 14.2. Thử đúng đường dẫn ghi ở `/app`
+### 14.2. Test the Exact Same Write Path in `/app`
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8100/app
 ```
 
-Kết quả thường là:
+Typical result:
 
 ```text
 APP_WRITE_OK
 ```
 
-Tại sao khác?
+Why the difference?
 
-- Service `api-rw` dùng cùng Dockerfile; `/app` đã thuộc về UID 10001.
-- `api-rw` **không** đặt rootfs read-only.
-- Vì vậy non-root user có thể ghi file trong vùng của chính mình trên writable layer.
+- Service `api-rw` uses the same Dockerfile; `/app` is already owned by UID 10001.
+- `api-rw` **does not** set the rootfs read-only.
+- Therefore, the non-root user can write files in its own directory on the writable layer.
 
-**Kết luận kỹ thuật:** Non-root user và rootfs read-only là hai cơ chế bổ trợ. Non-root hạn chế quyền người dùng; rootfs RO hạn chế khả năng sửa những đường dẫn thuộc root filesystem ngay cả khi user có quyền Unix trên chúng.
+**Technical conclusion:** A non-root user and a read-only rootfs are complementary mechanisms. Non-root restricts user privileges; RO rootfs restricts modifying paths in the root filesystem even when the user has Unix permissions on them.
 
-### 14.3. Vì sao đây không phải lời khuyên bật writable rootfs ở production?
+### 14.3. Why This Is Not a Recommendation to Enable Writable Rootfs in Production
 
-Service `api-rw` chỉ dùng để chứng minh đối chứng. Khi ứng dụng thực cần ghi một directory cụ thể, hãy **khai báo một mount nhỏ đúng mục đích**, không mở lại toàn rootfs chỉ vì một lỗi ở `/tmp` hoặc `/run`.
+Service `api-rw` exists solely as a control demonstration. When a real application needs to write to a specific directory, **declare a small, purposeful mount** instead of reopening the entire rootfs just because of an error in `/tmp` or `/run`.
 
-Sau khi quan sát đủ, có thể dừng riêng service đối chứng:
+After observing enough, you can stop just the control service:
 
 ```bash
 docker compose -p ro-tmpfs-lab --profile compare stop api-rw
 ```
 
-Đừng nhầm lệnh `stop` với `down`; `stop` giữ container để có thể inspect trạng thái, còn `down` sẽ xóa các container của project theo phạm vi lệnh.
+Do not confuse `stop` with `down`; `stop` preserves the container for state inspection, whereas `down` removes project containers within the command's scope.
 
-## 15. Dữ liệu bền vững cần mount khác, không đặt vào tmpfs
+## 15. Persistent Data Needs a Different Mount, Not Tmpfs
 
-Một ứng dụng thực có thể cần đồng thời:
+A real application may simultaneously require:
 
-- Rootfs bất biến.
-- `/tmp` hoặc `/run/app` để viết tạm.
-- `/var/lib/app` để lưu trạng thái cần giữ.
-- File config/secrets chỉ đọc.
+- An immutable rootfs.
+- `/tmp` or `/run/app` for temporary writes.
+- `/var/lib/app` for state that must be kept.
+- Read-only config/secret files.
 
-Mô hình:
+Model:
 
 ```yaml
 services:
@@ -847,46 +847,46 @@ volumes:
   app_data:
 ```
 
-Đây là **mẫu kiến trúc**, không phải file chạy độc lập: `example/api:1.0` chỉ minh họa tên image. Để chạy thật còn cần image hợp lệ, file `./config/app.yaml` tồn tại, quyền trên volume phù hợp và ứng dụng dùng các đường dẫn ấy.
+This is an **architectural pattern**, not a standalone runnable file: `example/api:1.0` is only an illustrative image name. Running it for real requires a valid image, an existing `./config/app.yaml`, appropriate volume permissions, and an application configured to use those paths.
 
-### 15.1. Phân biệt ba quyền trên ba mount
+### 15.1. Distinguishing Permissions Across the Three Mounts
 
-| Mount | Tác dụng |
+| Mount | Effect |
 | --- | --- |
-| `/tmp` kiểu tmpfs | Ghi tạm được, mất khi container dừng/recreate |
-| `/var/lib/app` kiểu named volume | Có khả năng lưu bền vững qua recreate/down thông thường; cần backup |
-| `/etc/app/app.yaml` kiểu bind RO | Ứng dụng có thể đọc config từ host nhưng không ghi trở lại qua mount |
+| `/tmp` as tmpfs | Temporarily writable; lost when the container stops/is recreated |
+| `/var/lib/app` as named volume | Capable of persisting across normal recreate/`down`; requires backups |
+| `/etc/app/app.yaml` as RO bind | Application can read host config but cannot write back through the mount |
 
-Nếu named volume được mount read-write, `read_only: true` ở service **không khóa nó**. Với dữ liệu bền vững, đó là hành vi có chủ đích; nhưng phải quản lý quyền, backup, migration và cấu hình đường dẫn chính xác.
+If a named volume is mounted read-write, `read_only: true` on the service **does not lock it**. For persistent data, that is intentional; however, permissions, backups, migrations, and path configuration must be managed accurately.
 
-### 15.2. Named volume và quyền non-root
+### 15.2. Named Volumes and Non-Root Permissions
 
-Đừng giả định user `10001:10001` tự động có quyền ghi vào mọi named volume mới. Directory trong volume có thể do root sở hữu, hoặc có ownership kế thừa/được copy-up tùy cách image và Engine tạo mount.
+Do not assume user `10001:10001` automatically has write permissions on every new named volume. Directories inside a volume may be owned by root or inherit/copy-up ownership depending on how the image and Engine initialize the mount.
 
-Hướng xử lý:
+Approach:
 
-- Thiết kế image với directory đích và owner phù hợp trước khi tạo volume mới.
-- Với volume đã có dữ liệu, kiểm tra owner/permission thực tế **trước khi đổi user**; không chown đệ quy một database volume tùy tiện.
-- Dùng init job có quyền và phạm vi hạn chế nếu cần thay ownership, rồi bỏ quyền đó khi app chạy.
-- Đảm bảo UID/GID trùng với user app; không dùng `chmod -R 777` hoặc chạy mọi service bằng root chỉ để pass test.
+- Design the image with the target directory and appropriate owner before creating a new volume.
+- For volumes with existing data, check actual owner/permissions **before changing the user**; never blindly `chown` recursively on a database volume.
+- Use a limited-privilege, scoped init job if ownership needs adjustment, then drop those privileges when the app runs.
+- Ensure UID/GID matches the app user; never use `chmod -R 777` or run every service as root just to pass tests.
 
-**Rootfs read-only không thay thế phân quyền volume.** Một database cần ghi WAL/data phải được phép ghi đúng nơi, trong khi source code và config vẫn read-only.
+**A read-only rootfs does not replace volume permissions.** A database that writes WAL/data must be allowed to write in the right place, while source code and configs stay read-only.
 
-### 15.3. Một số đường dẫn không phù hợp để “chuyển sang tmpfs cho nhanh”
+### 15.3. Paths Unsuitable for "Quickly Switching to Tmpfs"
 
-- `/var/lib/postgresql/data`: cluster và WAL cần storage bền, backup, recovery.
-- `/data/uploads`: dữ liệu người dùng cần giữ sau deployment.
-- `/app/migrations`: script migration nên được version hóa và thực thi có kiểm soát, không ghi tùy ý.
-- `/var/lib/app/checkpoints`: checkpoint phục vụ resume không nên mất do restart.
-- Directory chứa private key cần bảo vệ: tmpfs có thể giảm lưu trên disk, nhưng **không tự xử lý rotation và quyền đọc**.
+- `/var/lib/postgresql/data`: clusters and WAL require durable storage, backups, and recovery.
+- `/data/uploads`: user data that must survive deployments.
+- `/app/migrations`: migration scripts should be versioned and executed under control, not written arbitrarily.
+- `/var/lib/app/checkpoints`: checkpoints used for resuming work must not disappear on restart.
+- Directories containing private keys to protect: tmpfs can reduce disk persistence, but **does not automatically handle rotation or read permissions**.
 
-Quyết định storage phải dựa vào **semantics của dữ liệu** (mất được hay không), không dựa vào việc một test rootfs RO đang lỗi.
+Storage decisions must follow **data semantics** (whether it can be lost), not because an RO rootfs test failed.
 
-## 16. Read-only rootfs, secrets, environment và logs
+## 16. Read-Only Rootfs, Secrets, Environment, and Logs
 
-### 16.1. File secrets không đồng nhất với tmpfs
+### 16.1. File Secrets Are Not Identical to Tmpfs
 
-Compose có cú pháp:
+Compose provides syntax:
 
 ```yaml
 services:
@@ -901,73 +901,73 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Secret có thể được mount vào container dưới `/run/secrets/...` theo cơ chế Compose/runtime. Nhưng **không giả định mọi secret trong local Docker Compose tự được đặt trên tmpfs**, hoặc mọi secret chỉ cần có `read_only: true` là được bảo vệ hoàn toàn. Nguồn file, quyền Docker daemon, runtime backend và tính năng của môi trường có thể khác nhau.
+Secrets can be mounted into the container under `/run/secrets/...` depending on the Compose/runtime mechanism. However, **do not assume every secret in local Docker Compose is placed on tmpfs**, or that `read_only: true` alone fully protects secrets. File sources, Docker daemon permissions, runtime backends, and environment capabilities vary.
 
-Nguyên tắc:
+Principles:
 
-- Không bake token/mật khẩu thật vào Dockerfile, layer image hoặc Git.
-- Không in giá trị secret ra logs/healthcheck/output của `docker compose config`.
-- Hạn chế service nào được mount secret và process nào có quyền đọc.
-- Dùng secret rotation và cơ chế cập nhật ứng dụng phù hợp; một ứng dụng chỉ đọc secret khi startup có thể cần restart/recreate để nhận thay đổi.
+- Never bake real tokens/passwords into Dockerfiles, image layers, or Git.
+- Never print secret values to logs, healthchecks, or `docker compose config` output.
+- Restrict which services receive secret mounts and which processes have read access.
+- Use secret rotation and appropriate application refresh mechanisms; an app that only reads secrets at startup may need a restart/recreate to pick up changes.
 
-### 16.2. Environment cũng có thể lộ qua inspect
+### 16.2. Environment Variables Can Also Leak via Inspect
 
-`environment` tiện cho các giá trị không nhạy cảm, nhưng có thể hiện trong metadata của container hoặc thông tin cấu hình. `read_only: true` **không mã hóa** environment và không ngăn người có quyền Docker daemon đọc metadata.
+`environment` is convenient for non-sensitive values, but can appear in container metadata or configuration output. `read_only: true` **does not encrypt** environment variables and does not stop anyone with Docker daemon access from reading metadata.
 
-Tránh:
+Avoid:
 
 ```yaml
 environment:
   DATABASE_PASSWORD: super-secret-password
 ```
 
-và ưu tiên cơ chế secret được hỗ trợ cho thông tin nhạy cảm. Trong thực hành CI, chỉ dùng credential giả, không commit hay đưa secret vào artifact/log công khai.
+and prefer supported secret mechanisms for sensitive data. In CI practice, use only dummy credentials and never commit or upload secrets into public artifacts or logs.
 
-### 16.3. Ghi log ra stdout/stderr
+### 16.3. Writing Logs to stdout/stderr
 
-Một service rootfs RO có thể:
+A service with an RO rootfs can do:
 
 ```python
 print("request completed", flush=True)
 ```
 
-Docker logging driver thu stdout/stderr theo cấu hình runtime. Bạn xem:
+The Docker logging driver collects stdout/stderr per runtime configuration. View them with:
 
 ```bash
 docker compose -p ro-tmpfs-lab logs --timestamps --tail=50 api
 ```
 
-Không nhất thiết phải tạo `/var/log/app.log` trong container. Nếu một thư viện mặc định ghi file log, hãy cấu hình chuyển sang stdout/stderr, hoặc nếu bắt buộc giữ file, dùng đúng storage/retention và bảo vệ nội dung log.
+It is unnecessary to create `/var/log/app.log` inside the container. If a library writes to a log file by default, configure it to log to stdout/stderr, or if file logging is mandatory, use proper storage/retention and protect log contents.
 
-**Giới hạn:** Logs có thể được lưu trên host bởi Docker logging driver; việc rootfs RO **không làm Docker logs biến mất hoặc trở thành bí mật**. Cần rotation, retention và kiểm soát truy cập độc lập.
+**Limitation:** Logs may be stored on the host by the Docker logging driver; an RO rootfs **does not make Docker logs disappear or become secret**. Independent rotation, retention, and access control are still required.
 
-### 16.4. Lỗi bảo mật vẫn có thể xảy ra với rootfs RO
+### 16.4. Security Incidents Can Still Occur with an RO Rootfs
 
-Ví dụ một app đã bị xâm nhập có network access và một writable data volume vẫn có thể:
+For example, a compromised app with network access and a writable data volume can still:
 
-- Đọc và gửi ra mạng dữ liệu mà process có quyền đọc.
-- Sửa hoặc xóa file trong volume writable.
-- Gửi request tới dịch vụ nội bộ nếu network policy cho phép.
-- Ghi vào tmpfs và sử dụng vùng ghi tạm đó để xử lý nội dung độc hại.
+- Read and exfiltrate over the network any data the process is allowed to read.
+- Modify or delete files in a writable volume.
+- Send requests to internal services if network policy permits.
+- Write to tmpfs and use that scratch area to process malicious content.
 
-Vì vậy hardening cần **defense in depth**: non-root, capabilities tối thiểu, image đáng tin, secrets ít quyền, mạng giới hạn, tài nguyên/timeout, audit và backup.
+Hardening therefore requires **defense in depth**: non-root, minimal capabilities, trusted images, least-privilege secrets, restricted networks, resource/timeout limits, auditing, and backups.
 
-## 17. Các trường hợp ứng dụng và cách thích nghi
+## 17. Application Cases and Adaptation Strategies
 
-### 17.1. HTTP server cần cache và PID file
+### 17.1. HTTP Servers Requiring Cache and PID Files
 
-Một số web server hoặc reverse proxy muốn ghi vào `/var/cache/nginx`, `/var/run` hoặc `/run`. Nếu service rootfs RO và không có writable mount, entrypoint có thể báo lỗi ngay khi start.
+Some web servers or reverse proxies need to write to `/var/cache/nginx`, `/var/run`, or `/run`. If the service has an RO rootfs with no writable mounts, the entrypoint may fail immediately on start.
 
-Hướng xử lý theo ứng dụng:
+Application-oriented steps:
 
-1. Kiểm tra tài liệu image và log để biết **chính xác** đường dẫn cần ghi.
-2. Xác nhận file đó là cache/PID tạm, hay thực chất là state phải giữ.
-3. Nếu tạm, mount tmpfs tại target hẹp và cấp quyền phù hợp.
-4. Nếu log, ưu tiên stdout/stderr.
-5. Nếu entrypoint sửa cấu hình trong `/etc`, chuyển bước đó sang build time, config mount hoặc cơ chế sinh cấu hình an toàn.
-6. Thử cả startup, request, healthcheck và graceful shutdown; không chỉ nhìn `ps`.
+1. Check image documentation and logs to identify the **exact** paths needing write access.
+2. Confirm whether those files are temporary caches/PIDs or actual state that must persist.
+3. If temporary, mount tmpfs at a narrow target with appropriate permissions.
+4. For logs, prefer stdout/stderr.
+5. If the entrypoint modifies configs in `/etc`, move that step to build time, a config mount, or a safe config-generation mechanism.
+6. Test startup, requests, healthchecks, and graceful shutdown; do not rely solely on `ps`.
 
-Ví dụ **cấu hình khung**, chỉ dùng sau khi xác nhận image phù hợp:
+Example **skeleton config**—use only after confirming image compatibility:
 
 ```yaml
 services:
@@ -985,50 +985,50 @@ services:
           size: 1048576
 ```
 
-Không mặc định rằng mọi bản Nginx/Redis/proxy đều dùng đúng hai đường dẫn trên. Tên image và path là **minh họa**; phải xem đường ghi thực của image chính thức/ứng dụng bạn đang dùng.
+Do not assume every Nginx/Redis/proxy image uses these exact two paths. The image name and paths are **illustrative**; verify the actual write paths of your official image or application.
 
-### 17.2. Python, Node.js và Java
+### 17.2. Python, Node.js, and Java
 
-| Runtime | Đường ghi tạm dễ phát sinh | Việc nên kiểm tra |
+| Runtime | Common Temporary Write Paths | What to Check |
 | --- | --- | --- |
-| Python | `__pycache__`, `/tmp`, thư mục cache của package | `PYTHONDONTWRITEBYTECODE`, `TMPDIR`, thư viện tạo temp files |
-| Node.js | npm cache, logs, pid, file upload tạm | Runtime và package manager có ghi khi start không? Đặt cache/scratch đúng nơi |
-| Java | `java.io.tmpdir`, heap dump, JIT/cache/log tùy config | `-Djava.io.tmpdir`, heap dump path, keystore/truststore, quyền ghi |
-| Web/proxy | PID/socket/cache, template config được sinh ở entrypoint | Có thể chuyển config ra build/deploy time không? |
-| Database | Data files, WAL, transaction logs, sockets | **Không** chuyển data bền vững sang tmpfs; mount volume đúng quyền |
+| Python | `__pycache__`, `/tmp`, package cache directories | `PYTHONDONTWRITEBYTECODE`, `TMPDIR`, libraries creating temp files |
+| Node.js | npm cache, logs, pid, temporary uploads | Do runtime or package managers write on start? Direct caches/scratch appropriately |
+| Java | `java.io.tmpdir`, heap dumps, JIT/cache/logs per config | `-Djava.io.tmpdir`, heap dump path, keystore/truststore, write permissions |
+| Web/proxy | PID/socket/cache, template configs generated in entrypoint | Can config generation move to build/deploy time? |
+| Database | Data files, WAL, transaction logs, sockets | **Never** move persistent data to tmpfs; mount volumes with proper permissions |
 
-Đừng bật `read_only: true` rồi tự động mount RW cả `/app`. Một ứng dụng cần cache thường chỉ cần một **thư mục cache riêng**, hoặc có thể cấu hình tắt disk cache.
+Do not enable `read_only: true` and then automatically mount the entire `/app` directory RW. An application needing a cache typically needs only a **dedicated cache directory**, or disk caching can be disabled in configuration.
 
-### 17.3. Kết hợp với healthcheck và graceful shutdown
+### 17.3. Combining with Healthchecks and Graceful Shutdown
 
-Healthcheck có thể đánh dấu container `healthy` nhưng một endpoint xử lý upload vẫn lỗi vì thiếu writable path. Ngược lại, một app có thể chạy bình thường nhưng healthcheck viết file dưới `/tmp` rồi bị giới hạn size.
+A healthcheck may mark a container `healthy`, yet an upload endpoint can still fail due to a missing writable path. Conversely, an app may serve normally while its healthcheck writes files under `/tmp` and hits the size limit.
 
-Hãy thiết kế:
+Design carefully:
 
-- Healthcheck đo đúng điều kiện ứng dụng sẵn sàng, không gây side effect lớn.
-- Runtime scratch path có quyền, dung lượng và cleanup phù hợp.
-- `SIGTERM` handler không yêu cầu ghi vào nơi đã bị RO; nếu cần checkpoint bền vững, hãy dùng volume/storage thật.
-- `stop_grace_period` đủ cho request/transaction thực tế, nhưng không kỳ vọng tmpfs bảo toàn dữ liệu sau stop.
+- Healthchecks should measure actual readiness without heavy side effects.
+- Runtime scratch paths should have proper permissions, size limits, and cleanup.
+- `SIGTERM` handlers must not require writing to RO paths; if durable checkpoints are needed, use real volumes/storage.
+- `stop_grace_period` should cover real requests/transactions, without expecting tmpfs to preserve data after stop.
 
-Nếu một service có state quan trọng, viết checkpoint vào tmpfs trước khi exit rồi coi như đã lưu **không phải graceful shutdown an toàn**.
+If a stateful service writes a checkpoint to tmpfs before exiting and assumes it is saved, **that is not a safe graceful shutdown**.
 
-## 18. Bảo mật nhiều lớp trong Compose
+## 18. Layered Security in Compose
 
-Read-only rootfs đạt hiệu quả tốt nhất khi phối hợp với các biện pháp khác, **không lấy một biện pháp thay toàn bộ những biện pháp còn lại**.
+Read-only rootfs works best alongside other controls—**do not use one measure to replace all others**.
 
-| Kiểm soát | Tác dụng | Không giải quyết |
+| Control | What It Does | What It Does Not Solve |
 | --- | --- | --- |
-| `read_only: true` | Ngăn ghi lên rootfs container | Writable mounts, network exfiltration, quyền Docker daemon |
-| `user: "10001:10001"` | Không chạy process bằng UID 0 mặc định | Rootfs vẫn có thể writable ở thư mục user được phép |
-| Bind mount `read_only: true` | Ngăn ghi qua một mount host cụ thể | Bảo vệ file khỏi process khác trên host |
-| Tmpfs nhỏ cho scratch | Cấp vùng tạm có quota | Tính bền vững, bảo mật tuyệt đối, tránh đọc memory |
-| `cap_drop: [ALL]` (khi app hỗ trợ) | Giảm Linux capabilities của process | Các quyền Unix còn lại hoặc lỗ hổng ứng dụng |
-| `security_opt: ["no-new-privileges:true"]` | Hạn chế process giành thêm đặc quyền qua exec theo cơ chế Linux | Cấu hình mạng, data volume hoặc secrets |
-| Chỉ publish loopback | Giới hạn trực tiếp host-interface exposure | Lỗ hổng API hoặc network nội bộ |
-| Secrets/configs đúng mục đích | Giảm hard-code credentials, kiểm soát access | Rotation tự động trong mọi app hoặc log leak |
-| Backup/versioned migration | Khả năng phục hồi dữ liệu bền | Ngăn sự cố phát sinh ngay từ đầu |
+| `read_only: true` | Prevents writes to the container's rootfs | Writable mounts, network exfiltration, Docker daemon privileges |
+| `user: "10001:10001"` | Avoids running the process as default UID 0 | Rootfs remains writable where the user has permissions |
+| Bind mount `read_only: true` | Prevents writes through a specific host mount | Protecting the file from other processes on the host |
+| Small tmpfs for scratch | Provides bounded temporary space | Persistence, absolute secrecy, preventing memory reads |
+| `cap_drop: [ALL]` (when supported) | Reduces Linux capabilities of the process | Remaining Unix permissions or application vulnerabilities |
+| `security_opt: ["no-new-privileges:true"]` | Restricts gaining additional privileges via exec on Linux | Network config, data volumes, or secrets |
+| Loopback-only publishing | Limits direct host-interface exposure | API vulnerabilities or internal network access |
+| Purpose-built secrets/configs | Reduces hardcoded credentials, controls access | Automatic rotation in every app or log leaks |
+| Backups/versioned migrations | Enables recovery of persistent data | Preventing incidents from happening in the first place |
 
-Ví dụ một service có thể bổ sung **nếu đã xác minh ứng dụng hoạt động với cấu hình đó**:
+Example of additions a service can include **once compatibility is verified**:
 
 ```yaml
 services:
@@ -1047,109 +1047,109 @@ services:
           size: 16777216
 ```
 
-Với Linux containers, `cap_drop` và `no-new-privileges` hữu ích trong nhiều tình huống, nhưng có ứng dụng thực sự cần capability cụ thể. Không copy các tùy chọn mà không chạy startup/functional tests; ghi nhận nhu cầu cấp quyền tối thiểu và giải thích rõ ngoại lệ.
+For Linux containers, `cap_drop` and `no-new-privileges` help in many cases, though some applications genuinely need specific capabilities. Do not copy options blindly without running startup and functional tests; document minimal capability needs and clearly explain any exceptions.
 
-### 18.1. Secrets mount và tmpfs không cùng một khái niệm
+### 18.1. Secret Mounts and Tmpfs Are Not the Same Concept
 
-Một secret file ở `/run/secrets` có mục đích **cung cấp dữ liệu bí mật cho container**; một tmpfs ở `/run` có mục đích **lưu dữ liệu tạm**. Không gắn tmpfs phủ lên cả `/run` một cách thiếu kiểm chứng rồi vô tình che mount secret hoặc socket mà runtime cung cấp.
+A secret file at `/run/secrets` exists to **deliver sensitive data to the container**; a tmpfs at `/run` exists to **store temporary data**. Never mount a tmpfs over all of `/run` without verifying it does not shadow secret mounts or runtime sockets.
 
-Khi chọn target, dùng đường dẫn hẹp, ví dụ `/run/app` nếu ứng dụng cần lưu PID tại đó, và kiểm tra các đường dẫn khác không bị che. Với secrets, phải xem `docker inspect .Mounts` và tài liệu runtime để xác nhận hình thức mount thật.
+Choose narrow target paths, such as `/run/app` if the app needs to store a PID there, and verify other paths are not hidden. For secrets, check `docker inspect .Mounts` and runtime docs to confirm the actual mount layout.
 
-### 18.2. Giới hạn mạng và cổng host
+### 18.2. Network and Host Port Restrictions
 
-Một container rootfs RO có thể vẫn truy cập được dịch vụ nội bộ trên Compose network. Nếu ứng dụng không cần truy cập ra một mạng nào đó, hãy thiết kế network segmentation và access policy tương ứng. Đừng coi rootfs RO là cách ngăn data exfiltration.
+A container with an RO rootfs can still reach internal services on a Compose network. If an application does not need access to a particular network, design network segmentation and access policies accordingly. Do not treat RO rootfs as a way to prevent data exfiltration.
 
-Trong lab, cổng API chỉ publish trên loopback. Với production, quyết định host IP/port/reverse proxy/TLS/firewall phải dựa vào kiến trúc thật. `expose` không tương đương `ports`; nội bộ Compose service vẫn có thể kết nối bằng service name và container port.
+In the lab, the API port is published only on loopback. In production, host IP/port/reverse proxy/TLS/firewall choices must match the real architecture. `expose` is not equivalent to `ports`; internal Compose services can still connect using service names and container ports.
 
-### 18.3. Tránh writable bind mounts nhạy cảm
+### 18.3. Avoiding Sensitive Writable Bind Mounts
 
-Đặc biệt nguy hiểm nếu một app được cấp mount RW vào:
+It is especially dangerous if an app has RW mounts to:
 
-- Docker socket.
-- Directory chứa host credentials, SSH keys hoặc file cấu hình hệ thống.
-- Docker daemon data root.
-- Thư mục chứa code/config của service khác.
+- The Docker socket.
+- Directories containing host credentials, SSH keys, or system config files.
+- The Docker daemon data root.
+- Directories containing another service's code or config.
 
-Ngay cả với `read_only: true`, các mount RW này có thể cho phép ảnh hưởng lớn đến host/ứng dụng khác. Ưu tiên không mount; nếu buộc phải đọc, dùng đúng file/path read-only, least privilege, audit và đánh giá rủi ro trước.
+Even with `read_only: true`, these RW mounts can enable major impacts on the host or other applications. Prefer not mounting them; if reading is unavoidable, mount only the exact file/path read-only with least privilege, auditing, and prior risk assessment.
 
-## 19. Chẩn đoán lỗi khi bật read-only rootfs
+## 19. Diagnosing Errors When Enabling Read-Only Rootfs
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check/Fix |
 | --- | --- | --- |
-| `Read-only file system` tại `/app` | App muốn ghi code/config vào rootfs | Chuyển bước ghi sang build time hoặc đường tạm/persistent có mục đích |
-| `Permission denied` ở `/tmp` | Tmpfs mode/UID/GID không phù hợp, mount không đúng | Inspect `.Mounts`, `id`, `ls -ld /tmp`, mode/ownership |
-| App start fail vì `/run/app.pid` | Chưa có writable runtime path | Cấp tmpfs đúng target, quyền cho user app |
-| Healthcheck unhealthy nhưng process running | Probe ghi file trong vùng RO hoặc gọi sai URL | Inspect `.State.Health.Log` và log ứng dụng |
-| App healthy nhưng upload thất bại | Upload path nằm trên rootfs RO | Đưa upload bền vững sang volume/object storage; test chức năng |
-| HTTP trả `APP_WRITE_OK` dù mong rootfs RO | Gọi nhầm service, mount RW che `/app` hoặc container cũ | Kiểm tra port, `HostConfig.ReadonlyRootfs`, `.Mounts` và ID |
-| `/tmp` hết dung lượng | Tmpfs size quá nhỏ hoặc ứng dụng không cleanup | Kiểm tra usage, loại file, giới hạn và policy cleanup |
-| Container bị OOM sau tăng tmpfs | Tổng nhu cầu RAM cao, tmpfs dùng memory | Xem metrics, OOMKilled, workload; không tăng vô hạn |
-| File tmpfs mất sau deploy | Container bị stop/recreate | Đây là behavior thiết kế; chuyển data cần giữ sang volume |
-| App mất dữ liệu DB sau đổi mount | Nhầm source/target volume, dùng tmpfs cho data | Inspect mount source và backup, không xóa volume vội |
-| App vẫn ghi rootfs sau sửa YAML | Chỉ `restart` container cũ, chưa áp read_only | `up -d` đúng bộ file, kiểm tra ID/inspect |
-| Docker không mount được tmpfs | Compose/Engine không hỗ trợ option hoặc target sai | `config`, Engine logs, kiểm tra version/syntax |
-| Init script cố chown dưới `/etc` | Image thiết kế sửa file lúc startup | Sửa image/build-time config, tránh chạy root để bypass |
-| Python/Node tạo cache không cần thiết | Runtime package ghi file tạm ở đường RO | Chỉnh env/cache path, bỏ cache nếu phù hợp |
-| Secret không xuất hiện | Mount target bị che hoặc source/permission sai | Kiểm tra secrets, mount order, file và app path |
-| Log biến mất sau recreate | Log chỉ nằm trong container file thay vì stdout/volume | Dùng logging driver, thu logs tập trung hoặc persistent store |
+| `Read-only file system` at `/app` | App tries to write code/config to rootfs | Move write step to build time or intentional temporary/persistent path |
+| `Permission denied` at `/tmp` | Wrong tmpfs mode/UID/GID, or improper mount | Inspect `.Mounts`, `id`, `ls -ld /tmp`, mode/ownership |
+| App fails starting due to `/run/app.pid` | Missing writable runtime path | Add tmpfs at exact target with permissions for app user |
+| Healthcheck unhealthy while process runs | Probe writes to RO area or hits wrong URL | Inspect `.State.Health.Log` and application logs |
+| App healthy yet uploads fail | Upload path sits on RO rootfs | Move persistent uploads to volume/object storage; run functional tests |
+| HTTP returns `APP_WRITE_OK` when RO expected | Calling wrong service, RW mount shadowing `/app`, or stale container | Check port, `HostConfig.ReadonlyRootfs`, `.Mounts`, and container ID |
+| `/tmp` out of space | Tmpfs size too small or app fails to clean up | Check usage, file types, limits, and cleanup policy |
+| Container OOM-killed after increasing tmpfs | High total RAM demand; tmpfs uses memory | Check metrics, `OOMKilled`, workload; never raise unboundedly |
+| Tmpfs files vanish after deploy | Container stopped/recreated | Intended behavior; move data needing persistence to a volume |
+| App loses DB data after changing mounts | Wrong volume source/target, or using tmpfs for data | Inspect mount source and backups; never delete volumes hastily |
+| App still writes rootfs after editing YAML | Only ran `restart` on old container without applying `read_only` | Run `up -d` with exact files, check ID/inspect |
+| Docker cannot mount tmpfs | Compose/Engine lacks option support or invalid target | Check `config`, Engine logs, version/syntax |
+| Init script tries to `chown` under `/etc` | Image designed to modify files at startup | Fix image/build-time config; avoid running as root to bypass |
+| Python/Node writes unneeded cache | Runtime packages write temp files to RO path | Set env/cache path or disable cache where appropriate |
+| Secret missing | Mount target shadowed or wrong source/permissions | Check secrets, mount order, files, and app path |
+| Logs lost after recreate | Logs written only to container file instead of stdout/volume | Use logging driver, centralized log collection, or persistent store |
 
-### 19.1. Bộ lệnh điều tra có kiểm soát
+### 19.1. Controlled Diagnostic Command Sequence
 
 ```bash
-# 1. Kiểm tra model cuối
+# 1. Verify final model
 docker compose -p ro-tmpfs-lab config --quiet
 docker compose -p ro-tmpfs-lab config
 
-# 2. Trạng thái và logs
+# 2. Status and logs
 docker compose -p ro-tmpfs-lab ps -a
 docker compose -p ro-tmpfs-lab logs --timestamps --tail=100 api
 
-# 3. Container đang dùng là container nào?
+# 3. Which container is actually running?
 cid="$(docker compose -p ro-tmpfs-lab ps -q api)"
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$cid"
 docker inspect --format '{{json .Mounts}}' "$cid"
 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid"
 
-# 4. User và quyền tại các đường dẫn
+# 4. User and path permissions
 docker compose -p ro-tmpfs-lab exec -T api \
   sh -c 'id; ls -ld /app /tmp'
 
-# 5. Thông tin Docker context/Compose version
+# 5. Docker context and Compose version info
 docker context show
 docker compose version
 ```
 
-Nếu container không chạy, `exec` sẽ không thành công; đọc `ps -a` và `logs` trước khi recreate. Không dùng `down` quá sớm làm mất metadata container cần điều tra.
+If the container is not running, `exec` will fail; inspect `ps -a` and `logs` before recreating. Avoid running `down` too early and losing the container metadata needed for investigation.
 
-### 19.2. Kiểm tra cả dữ liệu, không chỉ syscall
+### 19.2. Test Data Semantics, Not Just Syscalls
 
-Đối với những nơi được phép ghi, test nên xác minh:
+For paths where writes are allowed, tests should verify:
 
-- File được ghi **ở đúng mount** nào?
-- Sau khi ghi, đọc lại có đúng giá trị không?
-- Sau recreate, dữ liệu **nên mất** hay **nên còn**?
-- User/process khác có truy cập được không theo thiết kế?
-- Khi đạt quota size, app xử lý lỗi mà không crash loop hay mất dữ liệu quan trọng?
-- Backup có bao phủ dữ liệu thực sự cần giữ không?
+- Are files written to the **intended mount**?
+- After writing, does reading them back return the right value?
+- After recreation, **should data vanish** or **persist**?
+- Can other users/processes access it as designed?
+- Upon hitting size quotas, does the app handle the error without crash-looping or losing critical data?
+- Do backups cover the data that genuinely needs retention?
 
-Ví dụ trong lab, `POST /tmp` và `GET /tmp` cho thấy tính writable; `--force-recreate` và `GET /tmp` xác nhận tính tạm. Nếu chỉ thử ghi thành công, bạn mới kiểm tra được **một nửa hợp đồng storage**.
+In the lab, `POST /tmp` and `GET /tmp` demonstrate writability; `--force-recreate` and `GET /tmp` confirm ephemerality. Testing only that a write succeeds checks just **half of the storage contract**.
 
-## 20. Dùng kiểm thử tích hợp để ngăn cấu hình bị nới lỏng
+## 20. Using Integration Tests to Prevent Configuration Relaxation
 
-### 20.1. Những invariant CI nên giữ
+### 20.1. Invariants CI Should Enforce
 
-Một pipeline build image và dựng stack bằng Compose có thể kiểm tra:
+A pipeline that builds images and brings up a stack with Compose can verify:
 
-1. `services.api.read_only` vẫn là `true` trong model.
-2. `services.api.user` không phải root khi ứng dụng hỗ trợ chạy non-root.
-3. Chỉ có những tmpfs/volume mounts được phê duyệt; không thêm host bind RW.
-4. Không publish cổng ngoài phạm vi đã định.
-5. Healthcheck đạt và endpoint chức năng trả đúng kết quả.
-6. Negative test ghi vào rootfs bị chặn.
-7. Positive test ghi vào tmpfs được cho phép.
-8. Recreate làm file tạm biến mất, còn persistent state (nếu có) được giữ đúng semantics.
+1. `services.api.read_only` remains `true` in the resolved model.
+2. `services.api.user` is non-root when the application supports non-root execution.
+3. Only approved tmpfs/volume mounts are present; no RW host bind mounts are added.
+4. No ports are published outside the defined scope.
+5. Healthchecks pass and functional endpoints return expected responses.
+6. Negative test: writes to rootfs are blocked.
+7. Positive test: writes to tmpfs are permitted.
+8. Recreate causes temporary files to disappear, while persistent state (if any) retains proper semantics.
 
-Với `docker compose config --format json`, một runner có `jq` có thể kiểm tra model, ví dụ:
+With `docker compose config --format json`, a runner with `jq` can validate the model, for example:
 
 ```bash
 docker compose -p ro-tmpfs-lab config --format json |
@@ -1160,13 +1160,13 @@ docker compose -p ro-tmpfs-lab config --format json |
   '
 ```
 
-Đây là một kiểm tra **bổ sung** khi có `jq`, không bắt buộc cho lab. Lệnh `config` kiểm tra model dự kiến; còn **runtime tests** giúp phát hiện mount không thực sự hoạt động hoặc container chưa recreate.
+This is an **optional extra** when `jq` is available, not required for the lab. `config` validates the intended model, while **runtime tests** detect mounts that fail to apply or un-recreated containers.
 
-### 20.2. Test có chủ đích cho đường ghi bị chặn
+### 20.2. Intentional Tests for Blocked Write Paths
 
-Trong CI thật, không nên chỉ dùng một lệnh write fail rồi hiểu mã lỗi nonzero nghĩa là pipeline thất bại. Bạn muốn **đảo điều kiện**: rootfs write thành công mới là lỗi security test.
+In real CI, do not simply run a failing write command and let its non-zero exit fail the pipeline. You want to **invert the condition**: a rootfs write succeeding is what fails the security test.
 
-Ví dụ bash/zsh (sau khi `api` đã running/healthy):
+Bash/zsh example (once `api` is running/healthy):
 
 ```bash
 root_result="$(curl -fsS -X POST http://127.0.0.1:8099/app)"
@@ -1184,167 +1184,167 @@ test "$tmp_result" = "TMP_WRITE_OK" || {
 echo "PASS: temporary writes work"
 ```
 
-Đây là script minh họa dành cho Linux/macOS shell, không phải command PowerShell. Trong CI chạy song song, thay host port cố định bằng một test runner cùng Compose network hoặc quản lý mapping cẩn thận để tránh tranh chấp host ports.
+This is an illustrative Linux/macOS shell script, not a PowerShell command. In parallel CI runs, replace fixed host ports with a test runner on the same Compose network or carefully manage port mappings to prevent collisions.
 
-### 20.3. Đừng đặt mọi bài test vào một service có state cũ
+### 20.3. Do Not Run All Tests Against a Service Holding Stale State
 
-CI nên dùng project name riêng, image từ commit có version, khởi tạo runtime sạch, chạy assertions rồi thu logs/exit code trước khi cleanup. Nếu test chỉ pass vì một file cache/scratch tồn tại từ lần chạy trước, bạn chưa chứng minh tính tái tạo.
+CI should use a dedicated project name, images built from a versioned commit, a clean runtime initialization, run assertions, and capture logs/exit codes before cleanup. If tests pass only because a cache/scratch file remained from a previous run, reproducibility is not proven.
 
-Một chuỗi phù hợp:
+A sound sequence:
 
 ```text
-Build image từ source
+Build image from source
        |
        v
 Compose config validate: read_only/user/mounts
        |
        v
-Up --wait: kiểm tra HTTP health
+Up --wait: check HTTP health
        |
        v
-Negative test rootfs + positive test tmpfs
+Negative rootfs test + positive tmpfs test
        |
        v
-Recreate + kiểm tra scratch file mất
+Recreate + verify scratch file is gone
        |
        v
-Lưu stdout/stderr, inspect, exit codes
+Save stdout/stderr, inspect, exit codes
        |
        v
-Cleanup đúng project disposable
+Clean up the specific disposable project
 ```
 
-Không dùng `docker compose down --volumes` trên stack dev/production để “đảm bảo tmpfs sạch”; tmpfs vốn không phải named volume. Xóa volumes là một hành động riêng có thể làm mất dữ liệu bền vững.
+Never run `docker compose down --volumes` on dev/production stacks to "ensure tmpfs is clean"; tmpfs is not a named volume. Removing volumes is a separate operation that can destroy persistent data.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-### Câu 1. Rootfs chỉ đọc nhưng `/data` vẫn ghi được
+### Question 1. Read-Only Rootfs Yet `/data` Remains Writable
 
-Service có `read_only: true` và `volumes: ["app_data:/data"]`. Ứng dụng ghi thành công vào `/data`. Có mâu thuẫn không?
+A service has `read_only: true` and `volumes: ["app_data:/data"]`. The application writes successfully to `/data`. Is this a contradiction?
 
-**Đáp án:** Không. Rootfs RO không tự làm named volume thành read-only. Mount `/data` có cơ chế và quyền ghi riêng; đây là cách hợp lý để giữ state bền vững trong khi code/config bất biến.
+**Answer:** No. An RO rootfs does not make named volumes read-only. The `/data` mount has its own write mechanics and permissions; this is a reasonable pattern to persist state while keeping code/configs immutable.
 
-### Câu 2. Một mount `:ro` có khóa toàn container không?
+### Question 2. Does One `:ro` Mount Lock the Whole Container?
 
-Service không có `read_only: true`, nhưng gắn `./config:/etc/app:ro`. Ứng dụng thử ghi `/tmp/example.txt` và thành công. Vì sao?
+A service lacks `read_only: true`, but mounts `./config:/etc/app:ro`. The app attempts to write `/tmp/example.txt` and succeeds. Why?
 
-**Đáp án:** `:ro` chỉ áp dụng cho mount `/etc/app`. Nó không khóa những đường khác của rootfs hoặc mount. Nếu muốn rootfs chỉ đọc, phải cấu hình `services.<service>.read_only: true` và cấp vùng ghi tạm theo nhu cầu.
+**Answer:** `:ro` applies only to the `/etc/app` mount. It does not lock other rootfs paths or mounts. To make the rootfs read-only, configure `services.<service>.read_only: true` and provide temporary writable mounts as needed.
 
-### Câu 3. Cần giữ upload sau restart
+### Question 3. Uploads Must Survive Restarts
 
-Ứng dụng lưu file upload vào `/tmp/uploads` vì đây là nơi duy nhất ghi được. Sau recreate, upload mất. Nên tăng tmpfs size lên 1 GB không?
+An application saves uploaded files to `/tmp/uploads` because it is the only writable location. After a recreate, uploads disappear. Should we increase the tmpfs size to 1 GB?
 
-**Đáp án:** Tăng size không đổi **vòng đời** dữ liệu; vẫn mất khi container dừng/recreate. Upload cần bền vững phải đi vào named volume/object storage có backup và quyền phù hợp.
+**Answer:** Increasing the size does not change data **lifecycle**; files are still lost when the container stops/is recreated. Uploads that must persist belong in a named volume or object storage with backups and proper permissions.
 
-### Câu 4. Read-only rootfs làm web app crash
+### Question 4. Read-Only Rootfs Crashes a Web App
 
-Log báo `EROFS: read-only file system, open '/run/app.pid'`. Nên tắt `read_only` ngay không?
+Logs report `EROFS: read-only file system, open '/run/app.pid'`. Should we disable `read_only` right away?
 
-**Đáp án:** Trước tiên xác minh PID file là dữ liệu tạm, chọn tmpfs mount đúng target/mode/ownership hoặc cấu hình app không cần file PID; thử nghiệm lại. Nếu image không hỗ trợ mà không thể sửa an toàn, ghi nhận giới hạn thay vì giữ một cấu hình broken.
+**Answer:** First confirm the PID file is temporary data, add a tmpfs mount with the proper target/mode/ownership or configure the app not to write a PID file, then retest. If the image does not support it and cannot be safely modified, document the limitation instead of leaving a broken configuration.
 
-### Câu 5. Non-root UID đã sở hữu `/app` nhưng vẫn không ghi được
+### Question 5. Non-Root UID Owns `/app` Yet Writes Still Fail
 
-Trong image, `/app` đã `chown 10001`. Container chạy `user: 10001:10001` với `read_only: true`. `touch /app/check` báo `Read-only file system`. Có phải chown thất bại?
+In the image, `/app` was `chown`ed to `10001`. The container runs `user: 10001:10001` with `read_only: true`. `touch /app/check` fails with `Read-only file system`. Did `chown` fail?
 
-**Đáp án:** Không. Ownership và rootfs mount mode là hai lớp khác nhau. User được quyền ghi theo Unix vẫn bị chặn bởi rootfs RO.
+**Answer:** No. Ownership and rootfs mount mode are separate layers. Even when Unix ownership permits writing, the RO rootfs blocks the write.
 
-### Câu 6. Secret có mặc nhiên là tmpfs không?
+### Question 6. Are Secrets Always Placed on Tmpfs?
 
-Một service Compose local có `secrets: [api_token]`. Có được coi file đó chắc chắn nằm trên tmpfs chỉ vì nó ở `/run/secrets` không?
+A local Compose service has `secrets: [api_token]`. Can we assume the file is guaranteed to reside on tmpfs simply because it is under `/run/secrets`?
 
-**Đáp án:** Không. Cơ chế file-backed secret khác nhau theo runtime/Compose context; phải hiểu cách mount và quản lý nguồn file, quyền daemon và secret rotation. Đường dẫn `/run` không tự chứng minh filesystem là tmpfs.
+**Answer:** No. File-backed secret mechanisms vary across runtimes and Compose contexts; understand how mounts are created, how source files are managed, daemon permissions, and secret rotation. The `/run` path alone does not prove the filesystem is tmpfs.
 
-### Câu 7. Thay YAML rồi chỉ restart
+### Question 7. Editing YAML and Only Running Restart
 
-Ban đầu container `read_only: false`; bạn sửa YAML thành `true`, gọi `docker compose restart` nhưng file `/app/new.txt` vẫn ghi được. Vì sao?
+Initially the container had `read_only: false`; you change YAML to `true`, run `docker compose restart`, yet `/app/new.txt` is still writable. Why?
 
-**Đáp án:** `restart` không recreate container để áp container configuration mới. Chạy `docker compose up -d` đúng bộ file/env/project và kiểm tra `HostConfig.ReadonlyRootfs` của container mới.
+**Answer:** `restart` does not recreate the container to apply new container configuration. Run `docker compose up -d` with the exact files/env/project and verify `HostConfig.ReadonlyRootfs` on the new container.
 
-### Câu 8. Tmpfs mất, named volume còn
+### Question 8. Tmpfs Vanishes, Named Volume Remains
 
-Service có tmpfs `/tmp` và named volume `/var/lib/app`. Sau recreate, hai đường dẫn nên có semantics nào?
+A service has tmpfs `/tmp` and a named volume `/var/lib/app`. After recreate, what semantics should the two paths exhibit?
 
-**Đáp án:** File trong `/tmp` được xem là tạm và mất; named volume có thể tiếp tục chứa dữ liệu cũ nếu vẫn gắn cùng source và không bị xóa, với điều kiện quyền/storage hoạt động đúng.
+**Answer:** Files in `/tmp` are ephemeral and lost; the named volume can continue holding previous data as long as it remains attached to the same source and is not deleted, provided permissions/storage work properly.
 
-### Câu 9. Healthcheck pass nhưng ghi dữ liệu thất bại
+### Question 9. Healthcheck Passes While Data Writes Fail
 
-API trả `/healthz` thành công nhưng request lưu đơn hàng báo EROFS. Có thể coi read-only deployment đã hoàn tất không?
+An API returns success on `/healthz`, but an order-saving request fails with `EROFS`. Can the read-only deployment be considered complete?
 
-**Đáp án:** Không. Healthcheck chỉ đo endpoint đó; cần kiểm tra cả các đường ghi nghiệp vụ. Đơn hàng phải được ghi vào storage bền vững đúng semantics, không phải rootfs hoặc tmpfs chỉ vì healthcheck pass.
+**Answer:** No. The healthcheck only measures that endpoint; business write paths must also be tested. Orders must be written to durable storage with the right semantics, not to the rootfs or tmpfs just because the healthcheck passes.
 
-### Câu 10. Tmpfs size và áp lực bộ nhớ
+### Question 10. Tmpfs Size and Memory Pressure
 
-Bạn nâng size tmpfs từ 16 MiB lên 4 GiB để tránh lỗi tệp tạm. Có rủi ro gì?
+You raise the tmpfs size from 16 MiB to 4 GiB to avoid temporary-file errors. What risks arise?
 
-**Đáp án:** Dung lượng tạm lớn có thể tiêu thụ memory/swap đáng kể, tăng áp lực bộ nhớ và nguy cơ OOM. Cần ước tính workload, giới hạn tài nguyên, cleanup, giám sát và cân nhắc dùng storage khác khi dữ liệu lớn.
+**Answer:** A large temporary limit can consume significant memory/swap, increasing memory pressure and OOM risk. Estimate workload needs, apply resource limits, clean up files, monitor usage, and consider other storage for large data.
 
-### Câu 11. Bind mount RW phá giả định bảo mật
+### Question 11. An RW Bind Mount Breaks Security Assumptions
 
-Service đặt `read_only: true` nhưng mount `/var/run/docker.sock` với quyền cho app truy cập. Có thể nói container đã được cô lập an toàn khỏi host không?
+A service sets `read_only: true` yet mounts `/var/run/docker.sock` with app access. Can the container be considered safely isolated from the host?
 
-**Đáp án:** Không. Truy cập Docker socket thường mang quyền rất mạnh đối với Docker Engine và host. Read-only rootfs không loại bỏ rủi ro từ một mount hoặc API đặc quyền như vậy.
+**Answer:** No. Access to the Docker socket usually carries very strong privileges over the Docker Engine and host. A read-only rootfs does not eliminate risks from such a mount or privileged API.
 
-### Câu 12. Vì sao cần profile đối chứng?
+### Question 12. Why Use a Control Profile?
 
-Service `api-rw` dùng cùng image và non-root UID với `api`, nhưng có `read_only: false`. `POST /app` thành công ở đối chứng. Điều này chứng minh gì?
+Service `api-rw` uses the same image and non-root UID as `api`, but has `read_only: false`. `POST /app` succeeds on the control service. What does this prove?
 
-**Đáp án:** Phần khác biệt của thử nghiệm là rootfs mount mode, không chỉ ownership của `/app`. Nó giúp chứng minh tác dụng của `read_only: true` bằng một phép thử có kiểm soát, không phải khuyến cáo dùng rootfs writable trong production.
+**Answer:** The variable under test is the rootfs mount mode, not merely `/app` ownership. It demonstrates the effect of `read_only: true` in a controlled comparison, not a recommendation to run a writable rootfs in production.
 
-## 22. Checklist triển khai rootfs read-only có kiểm chứng
+## 22. Verified Read-Only Rootfs Implementation Checklist
 
-- [ ] Tôi biết ứng dụng cần ghi **những đường dẫn nào** trong startup, request, healthcheck và shutdown.
-- [ ] Tôi phân loại file bất biến, scratch/cache có thể mất, và dữ liệu phải giữ bền vững.
-- [ ] `read_only: true` đặt **ở cấp service**, không nhầm với mount `read_only`.
-- [ ] Tôi không xem rootfs RO là cách khóa writable volume/bind mount.
-- [ ] Tôi dùng **tmpfs đúng target** và có giới hạn size/mode phù hợp với workload.
-- [ ] Tôi kiểm tra quyền của non-root UID/GID trên từng tmpfs/volume cần ghi.
-- [ ] Tôi không mount trùng target gây che khuất file ứng dụng, secret hoặc runtime socket.
-- [ ] Code/binary/config được chuẩn bị ở build/deploy time, không yêu cầu sửa rootfs khi container start.
-- [ ] Tôi cấu hình log ra stdout/stderr hoặc storage đã được kiểm soát.
-- [ ] Tôi không dùng tmpfs cho database, upload hoặc checkpoint cần giữ sau recreate.
-- [ ] Named volume bền vững có backup/restore, ownership và schema migration phù hợp.
-- [ ] File config từ host chỉ mount read-only và source được kiểm tra tồn tại/đúng loại.
-- [ ] Tôi tránh mount Docker socket/host path nhạy cảm cho app.
-- [ ] Tôi kết hợp non-root user, capabilities tối thiểu, network hạn chế và quản lý secrets.
-- [ ] Tôi kiểm tra đúng `docker compose config` với project/file/env hiện dùng.
-- [ ] Tôi đã áp dụng model mới bằng `up` và kiểm chứng `HostConfig.ReadonlyRootfs` từ runtime.
-- [ ] Tôi có negative test xác nhận rootfs **không ghi được** và positive test xác nhận tmpfs **ghi được**.
-- [ ] Tôi kiểm tra tmpfs mất dữ liệu sau recreate và volume bền vững có semantics đúng.
-- [ ] Healthcheck đạt nhưng vẫn chạy smoke/integration tests cho đường ghi thực.
-- [ ] Tôi không in token, password hoặc dữ liệu nhạy cảm vào `config`/`inspect`/logs công khai.
-- [ ] Tôi có quy trình thu log/inspect trước cleanup, không xóa volumes ngoài phạm vi được phép.
+- [ ] I know **which paths** the application needs to write to during startup, requests, healthchecks, and shutdown.
+- [ ] I classify files into immutable, disposable scratch/cache, and persistent data.
+- [ ] `read_only: true` is set **at the service level**, not confused with mount-level `read_only`.
+- [ ] I do not treat an RO rootfs as locking writable volumes or bind mounts.
+- [ ] I use **tmpfs on exact targets** with size limits and modes appropriate to the workload.
+- [ ] I verify non-root UID/GID permissions on each tmpfs and volume that needs writes.
+- [ ] I avoid duplicate mount targets that shadow application files, secrets, or runtime sockets.
+- [ ] Code, binaries, and configs are prepared at build/deploy time rather than modifying rootfs at container start.
+- [ ] I configure logs to stdout/stderr or controlled storage.
+- [ ] I do not use tmpfs for databases, uploads, or checkpoints that must survive recreation.
+- [ ] Persistent named volumes have appropriate backup/restore, ownership, and schema migrations.
+- [ ] Host config files are mounted read-only, with sources verified for existence and type.
+- [ ] I avoid mounting the Docker socket or sensitive host paths into applications.
+- [ ] I combine non-root users, minimal capabilities, restricted networks, and secret management.
+- [ ] I run `docker compose config` against the exact project/files/env in use.
+- [ ] I apply model changes with `up` and verify `HostConfig.ReadonlyRootfs` at runtime.
+- [ ] I have negative tests confirming rootfs **is not writable** and positive tests confirming tmpfs **is writable**.
+- [ ] I verify tmpfs loses data after recreate and persistent volumes retain proper semantics.
+- [ ] Healthchecks pass, and smoke/integration tests still validate real write paths.
+- [ ] I do not print tokens, passwords, or sensitive data into `config`/`inspect`/public logs.
+- [ ] I collect logs and inspect output before cleanup, never deleting volumes outside authorized scope.
 
-## 23. Dọn lab và kết luận
+## 23. Lab Cleanup and Conclusion
 
-### 23.1. Dừng các container của project thử nghiệm
+### 23.1. Stopping Containers of the Test Project
 
-Sau khi đã hoàn thành phép thử và không còn cần inspect container:
+Once tests are complete and you no longer need to inspect containers:
 
 ```bash
 docker compose -p ro-tmpfs-lab --profile compare ps -a
 docker compose -p ro-tmpfs-lab --profile compare \
   logs --timestamps --tail=30
 
-# Chỉ dừng/gỡ container và network thuộc project lab đã xác minh
+# Stop/remove only containers and networks belonging to the verified lab project
 docker compose -p ro-tmpfs-lab --profile compare down
 ```
 
-Không thêm `--volumes` một cách vô thức. Lab chính không dùng named volume; với project thực hoặc nếu đã mở rộng theo ví dụ `app_data`, `down --volumes` có thể xóa dữ liệu bền vững.
+Do not add `--volumes` thoughtlessly. The core lab uses no named volumes; in real projects or if extended per the `app_data` example, `down --volumes` can erase persistent data.
 
-File `app.py`, `Dockerfile` và `compose.yaml` trên host vẫn còn để có thể chạy lại. Tệp `/tmp/tmp-check.txt` trong tmpfs của container đã được gỡ **không được giữ lại** như file host.
+`app.py`, `Dockerfile`, and `compose.yaml` remain on the host so you can rerun the lab. `/tmp/tmp-check.txt` inside the removed container's tmpfs **is not retained** as a host file.
 
-### 23.2. Nhìn lại những điều lab đã và chưa chứng minh
+### 23.2. Reviewing What the Lab Has and Has Not Proven
 
-| Bằng chứng | Kết luận hợp lệ |
+| Evidence | Valid Conclusion |
 | --- | --- |
-| `HostConfig.ReadonlyRootfs=true` | Docker Engine đã cấu hình rootfs của container hiện tại ở chế độ RO |
-| `POST /app` trả `APP_WRITE_FAIL` | Đường dẫn rootfs của lab đã bị chặn ghi |
-| `POST /tmp` trả `TMP_WRITE_OK` | Tmpfs mount cho phép ghi tạm với UID của ứng dụng |
-| `GET /tmp` trước recreate thấy marker | File tạm được ghi và đọc được khi container còn chạy |
-| `GET /tmp` sau recreate trả `TMP_MISSING` | Dữ liệu tmpfs không được bảo toàn khi thay container |
-| `api-rw` cùng UID ghi `/app` thành công | Rootfs RO thực sự tạo khác biệt so với writable layer |
-| Healthcheck HTTP đạt | Endpoint `/healthz` phục vụ được; **chưa** chứng minh mọi nghiệp vụ đúng |
+| `HostConfig.ReadonlyRootfs=true` | Docker Engine configured the current container's rootfs in RO mode |
+| `POST /app` returns `APP_WRITE_FAIL` | The lab's rootfs path blocked writes |
+| `POST /tmp` returns `TMP_WRITE_OK` | The tmpfs mount permits temporary writes under the app's UID |
+| `GET /tmp` before recreate shows marker | Temporary files can be written and read while the container runs |
+| `GET /tmp` after recreate returns `TMP_MISSING` | Tmpfs data is not preserved when replacing the container |
+| `api-rw` with same UID writes `/app` successfully | RO rootfs genuinely makes the difference compared to the writable layer |
+| HTTP healthcheck passes | `/healthz` responds; **does not** prove all business functionality works |
 
-Lab **không chứng minh** một image production bất kỳ tương thích với rootfs RO, không chứng minh secret tuyệt đối an toàn và không chứng minh volume database có backup. Những điều đó cần đánh giá ứng dụng, runtime và quy trình vận hành thực tế.
+The lab **does not prove** that any arbitrary production image is compatible with an RO rootfs, that secrets are completely safe, or that database volumes are backed up. Those require evaluating the real application, runtime, and operational procedures.
 
-**Ghi nhớ:** `read_only: true` làm **root filesystem của container** chỉ đọc; nó **không khóa** những mount writable độc lập. Ứng dụng vẫn có thể có `tmpfs` cho dữ liệu có thể mất như `/tmp`, và named volume cho dữ liệu bền vững nếu quyền cho phép. Thiết kế tốt là **chỉ mở đúng đường ghi cần thiết**: code/config bất biến, scratch tạm có giới hạn, state bền vững có backup và secrets được bảo vệ. Sau khi sửa Compose YAML, hãy áp dụng bằng `up` và đối chiếu **`docker inspect`, file thực trong container, negative/positive write tests, healthcheck và hành vi sau recreate** — không chỉ nhìn `config` hoặc một lần start thành công.
+**Key takeaway:** `read_only: true` makes the **container's root filesystem** read-only; it **does not lock** separate writable mounts. An application can still have `tmpfs` for disposable data such as `/tmp`, and named volumes for persistent data if permissions allow. Good design **opens only the necessary write paths**: immutable code/configs, bounded temporary scratch space, backed-up persistent state, and protected secrets. After modifying Compose YAML, apply with `up` and verify **`docker inspect`, actual files in the container, negative/positive write tests, healthchecks, and post-recreate behavior**—never rely solely on `config` or a single successful start.

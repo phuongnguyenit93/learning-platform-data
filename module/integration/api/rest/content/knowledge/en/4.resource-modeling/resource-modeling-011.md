@@ -1,28 +1,28 @@
-# Đánh đổi độ hạt API, số lượt gọi và mức phụ thuộc client
+# Trade-offs Between API Granularity, Round Trips, and Client Coupling
 
-## 1. Vì sao độ hạt là một quyết định về hợp đồng API?
+## 1. Why Is Granularity an API Contract Decision?
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, ta đã đặt trọng tâm vào cách diễn đạt nghiệp vụ bằng tài nguyên. Khi đưa mô hình đó thành API, một câu hỏi tiếp theo xuất hiện: một request nên cung cấp hoặc thay đổi bao nhiêu thông tin?
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, we have focused on expressing domain concepts as resources. When turning that model into an API, the next question arises: how much information should a single request provide or modify?
 
-Giả sử ứng dụng cần hiển thị trang chi tiết đơn hàng. Trang này cần thông tin đơn hàng, các dòng hàng, tên người mua và tình trạng vận chuyển. Có thể thiết kế nhiều tài nguyên nhỏ để client tự kết hợp, hoặc cung cấp một tài nguyên tổng hợp đã chứa phần lớn dữ liệu cần thiết. Hai lựa chọn đều có thể dùng URI theo resource, phương thức HTTP và mã trạng thái rõ ràng; sự khác biệt nằm ở chi phí và trách nhiệm mà mỗi bên phải gánh.
+Suppose an application needs to render an order detail page. The page needs order info, line items, buyer name, and shipping status. You can design many small resources for clients to stitch together, or provide an aggregated resource containing most required data. Both choices can use resource-based URIs, HTTP methods, and clear status codes; the difference lies in the costs and responsibilities each side carries.
 
-**Độ hạt API** thể hiện phạm vi dữ liệu hoặc nghiệp vụ được bao phủ bởi một tương tác. API có độ hạt mịn chia tương tác thành các phần nhỏ; API có độ hạt thô gom nhiều phần vào cùng một hợp đồng. Đây là một phổ thiết kế, không phải hai loại loại trừ lẫn nhau.
+**API granularity** expresses the scope of data or business behavior covered by one interaction. Fine-grained APIs split interactions into small pieces; coarse-grained APIs bundle many pieces into a single contract. This is a design spectrum, not two mutually exclusive categories.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Phân biệt độ hạt của tài nguyên, biểu diễn dữ liệu và thao tác ghi.
-- Ước lượng tác động của số lượt gọi, kích thước payload và quan hệ phụ thuộc giữa các request.
-- Nhận diện mức phụ thuộc của client vào cấu trúc nghiệp vụ và cách triển khai phía server.
-- Chọn giữa tài nguyên độc lập, embedding, expansion, tài nguyên tổng hợp và BFF.
-- Giữ hợp đồng HTTP, xác thực, phân quyền, xử lý lỗi và khả năng kiểm thử rõ ràng khi thay đổi độ hạt.
+- Distinguish granularity of resources, data representations, and write operations.
+- Estimate impacts on round trips, payload sizes, and inter-request dependencies.
+- Identify client coupling to business structures and server-side implementation details.
+- Choose among independent resources, embedding, expansion, composite resources, and BFFs.
+- Keep HTTP contracts, authentication, authorization, error handling, and testability clear as granularity changes.
 
-## 2. Ba chiều độ hạt cần tách riêng
+## 2. Three Dimensions of Granularity to Separate
 
-### 2.1. Độ hạt của tài nguyên
+### 2.1. Resource Granularity
 
-Độ hạt tài nguyên trả lời câu hỏi: **đối tượng nào có danh tính, ý nghĩa và vòng đời đáng được thể hiện trong API?**
+Resource granularity answers: **which objects have identity, meaning, and lifecycles worth exposing in the API?**
 
-Ví dụ:
+Example:
 
 ```text
 /orders/o_1042
@@ -30,15 +30,15 @@ Ví dụ:
 /shipments/s_208
 ```
 
-Một shipment có thể thay đổi địa chỉ giao, trạng thái và mã theo dõi theo vòng đời riêng. Việc cho shipment một URI riêng có giá trị dù nó cũng xuất hiện trong biểu diễn tổng hợp của đơn hàng.
+A shipment can change delivery address, status, and tracking code along its own lifecycle. Giving a shipment its own URI has value even if it also appears inside an aggregated order representation.
 
-Ngược lại, một trường như `postalCode` thường chỉ là thành phần của địa chỉ. Không cần tạo `/orders/o_1042/shipping-address/postal-code` chỉ vì có thể truy cập trường đó trong cơ sở dữ liệu. Chỉ nên tách thành tài nguyên khi có lý do nghiệp vụ, quyền truy cập, vòng đời hoặc cách sử dụng đủ rõ.
+Conversely, a field like `postalCode` is usually just part of an address. There is no need to create `/orders/o_1042/shipping-address/postal-code` simply because that column can be accessed in the database. Split something into a resource only when business meaning, access permissions, lifecycle, or usage patterns are clear enough.
 
-**Bảng cơ sở dữ liệu không quyết định trực tiếp tài nguyên công khai.** Một resource có thể lấy dữ liệu từ nhiều bảng; một bảng cũng có thể góp phần vào nhiều biểu diễn.
+**Database tables do not directly dictate public resources.** One resource can draw from multiple tables; one table can contribute to multiple representations.
 
-### 2.2. Độ hạt của biểu diễn
+### 2.2. Representation Granularity
 
-Cùng một tài nguyên đơn hàng có thể có biểu diễn tối thiểu hoặc biểu diễn giàu thông tin hơn:
+The exact same order resource can have a minimal representation or a richer representation:
 
 ```http
 GET /orders/o_1042 HTTP/1.1
@@ -55,17 +55,17 @@ Accept: application/json
 }
 ```
 
-Ở đây `amountMinor` là số nguyên theo đơn vị tiền tệ nhỏ nhất đã quy định trong hợp đồng; ví dụ sử dụng VND, với đơn vị là đồng.
+Here `amountMinor` is an integer in the smallest currency unit defined by the contract; the example uses VND, where the unit is dong.
 
-Nếu client thường xuyên cần tên người mua và một trạng thái vận chuyển ngắn, server có thể nhúng các phần tóm tắt đó vào biểu diễn. Điều này không bắt buộc xóa URI độc lập của customer hoặc shipment.
+If clients frequently need the buyer's name and a brief shipping status, the server can embed those summaries in the representation. This does not require deleting the independent URIs for customer or shipment.
 
-Tách hai câu hỏi sẽ tránh được kết luận sai: “muốn ít request thì phải gom tất cả thành một tài nguyên khổng lồ”. Trong nhiều trường hợp, giữ tài nguyên rõ ràng rồi điều chỉnh biểu diễn là đủ.
+Separating the two questions avoids a false conclusion: "to reduce requests, everything must be merged into one giant resource." Often, keeping clean resources while tuning representations is enough.
 
-### 2.3. Độ hạt của thao tác ghi
+### 2.3. Write Operation Granularity
 
-Độ hạt ghi trả lời câu hỏi: **một yêu cầu nghiệp vụ nên thành công hoặc thất bại trên phạm vi nào?**
+Write granularity answers: **at what scope should a business request succeed or fail?**
 
-Ví dụ, tạo một đơn hàng với các dòng hàng ban đầu thường là một ý định nghiệp vụ duy nhất:
+For example, creating an order with initial line items is normally one single business intent:
 
 ```http
 POST /orders HTTP/1.1
@@ -80,13 +80,13 @@ Content-Type: application/json
 }
 ```
 
-Tách thành “tạo đơn hàng rỗng”, “thêm dòng thứ nhất”, “thêm dòng thứ hai” buộc client xử lý trạng thái dở dang nếu request thứ ba thất bại. Có hệ thống chủ động hỗ trợ đơn nháp theo cách này, nhưng đó phải là mô hình nghiệp vụ có chủ đích.
+Splitting this into "create empty order", "add first line", and "add second line" forces clients to handle half-built states if the third request fails. Some systems intentionally support draft orders this way, yet that must be a deliberate business model.
 
-Gom các thay đổi vào một HTTP request cũng **không tự tạo ra giao dịch nguyên tử** giữa kho hàng, thanh toán và vận chuyển. Phạm vi transaction, trạng thái trung gian và cơ chế bù trừ vẫn cần được thiết kế riêng.
+Combining changes into one HTTP request also **does not automatically create an atomic transaction** across inventory, payment, and shipping. Transaction scopes, intermediate states, and compensation mechanisms still require separate design.
 
-## 3. Cùng một trang đơn hàng, ba cách thiết kế
+## 3. One Order Page, Three Design Approaches
 
-### Phương án A: Client ghép các tài nguyên nhỏ
+### Option A: Client Stitches Small Resources
 
 ```text
 GET /orders/o_1042
@@ -95,164 +95,164 @@ GET /customers/c_17
 GET /shipments/s_208
 ```
 
-Client cần biết cách lấy các ID, thứ tự gọi và cách ghép dữ liệu. Nếu `customerId` và `shipmentId` chỉ có sau khi lấy order thì hai request tương ứng chưa thể chạy ngay từ đầu.
+Clients must know how to obtain IDs, call order, and merge data. If `customerId` and `shipmentId` only become known after fetching the order, those two requests cannot start immediately.
 
-Ưu điểm là dữ liệu có thể được lấy theo nhu cầu và cache độc lập. Một ứng dụng chỉ cần trạng thái đơn không phải tải cả danh sách dòng hàng hoặc dữ liệu vận chuyển.
+The advantage is fetching data on demand and caching independently. An app needing only order status does not download line items or shipping details.
 
-Đổi lại, client phải quản lý nhiều trạng thái tải, lỗi, retry và quyền truy cập hơn. Nếu mọi ứng dụng đều tự viết cùng một quy trình ghép dữ liệu, phần kiến thức nghiệp vụ đó bị sao chép sang nhiều nơi.
+The trade-off is that clients manage more loading states, errors, retries, and permissions. If every client duplicates the same stitching logic, business knowledge gets copied into multiple places.
 
-### Phương án B: Tài nguyên gốc có phần nhúng có kiểm soát
+### Option B: Base Resource with Controlled Embedding
 
 ```http
 GET /orders/o_1042?include=customer-summary,shipment-summary HTTP/1.1
 Accept: application/json
 ```
 
-`include` trong ví dụ là quy ước riêng của API này. Hợp đồng cần khai báo các giá trị được hỗ trợ; HTTP không tự quy định cú pháp hay hành vi expansion này.
+`include` in the example is a custom convention of this API. The contract must declare supported values; HTTP does not standardize this expansion syntax or behavior.
 
-Server trả về order và hai phần tóm tắt nhỏ. Danh sách dòng hàng dài vẫn có thể được truy cập qua collection riêng có phân trang. Client giảm số request mà không buộc server trả toàn bộ hồ sơ khách hàng hay lịch sử vận chuyển.
+The server returns the order plus two compact summaries. Long line-item lists remain accessible through a paginated collection. Clients cut request counts without forcing the server to dump full customer profiles or shipping histories.
 
-### Phương án C: Tài nguyên tổng hợp phục vụ một nhu cầu ổn định
+### Option C: Composite Resource Serving a Stable Need
 
 ```http
 GET /orders/o_1042/summary HTTP/1.1
 Accept: application/json
 ```
 
-Đây là biểu diễn tóm tắt đơn hàng được thiết kế cho một nhóm nhu cầu đọc rõ ràng. Resource này có thể là read model, được xây dựng từ dữ liệu của nhiều nguồn.
+This is an order summary representation designed for a clear set of read needs. This resource can act as a read model assembled from multiple sources.
 
-Tên `summary` không làm thiết kế tự động tốt hơn. Giá trị của nó đến từ hợp đồng: trường nào có mặt, ai được xem, dữ liệu có thể cũ bao lâu, khi nào phản hồi được coi là đầy đủ và khi nào phải báo lỗi.
+The name `summary` does not automatically make the design good. Its value comes from the contract: which fields appear, who can view them, how stale data may be, when a response counts as complete, and when it must fail.
 
-Không nên đặt `/orders/o_1042/mobile-screen-v7` chỉ để phản chiếu chính xác bố cục nhất thời nếu hợp đồng được dùng chung lâu dài. Trong một BFF chuyên phục vụ ứng dụng mobile, mức gắn với trải nghiệm giao diện có thể là lựa chọn chấp nhận được, nhưng phải có chủ sở hữu và phạm vi sử dụng rõ ràng.
+Avoid naming `/orders/o_1042/mobile-screen-v7` just to mirror a transient layout if the contract is shared long-term. Inside a dedicated mobile BFF, UI-tailored shaping can be acceptable, provided ownership and usage scope are clear.
 
-| Khía cạnh | Tài nguyên nhỏ, client ghép | Nhúng có kiểm soát | Tài nguyên tổng hợp |
+| Aspect | Small resources, client stitches | Controlled embedding | Composite resource |
 | --- | --- | --- | --- |
-| Số request bên ngoài | Thường cao hơn | Giảm với phần được nhúng | Thường ít cho nhu cầu đã định |
-| Dữ liệu tải thừa | Có thể thấp | Phụ thuộc cách chọn include | Có thể cao nếu dùng sai nhu cầu |
-| Tái sử dụng từng phần | Tốt khi phần có nghĩa độc lập | Vẫn giữ được URI riêng | Cần thiết kế để tránh quá đặc thù |
-| Cache | Dễ tách theo từng tài nguyên | Nhiều biến thể cache | Chính sách phụ thuộc dữ liệu hợp thành |
-| Ghép dữ liệu | Client chịu chính | Server chịu phần nhúng | Server hoặc BFF chịu chính |
-| Tính sẵn sàng | Từng phần có thể lỗi riêng | Phụ thuộc chính sách nhúng | Cần chính sách lỗi từng phần rõ |
-| Tiến hóa hợp đồng | Dễ bị lộ nhiều quan hệ nội bộ | Phải giữ ổn định các phần nhúng | Có thể che thay đổi nội bộ tốt hơn |
+| External request count | Usually higher | Reduced for embedded parts | Usually low for the targeted need |
+| Over-fetched data | Can be low | Depends on chosen `include`s | Can be high if misused |
+| Partial reuse | Strong when parts are independent | Preserves separate URIs | Needs design to stay general enough |
+| Caching | Easy to isolate per resource | More cache variants | Policy depends on underlying sources |
+| Data assembly | Mostly client responsibility | Server handles embedded parts | Server or BFF handles assembly |
+| Availability | Parts can fail individually | Depends on embedding policy | Needs clear partial-failure policy |
+| Contract evolution | Risk of exposing internal links | Must stabilize embedded shapes | Hides internal changes better |
 
-## 4. Số lượt gọi ảnh hưởng độ trễ như thế nào?
+## 4. How Round Trips Affect Latency
 
-### 4.1. Đo chuỗi phụ thuộc, không chỉ đếm endpoint
+### 4.1. Measure Dependency Chains, Not Just Endpoint Counts
 
-Với một chuỗi request tuần tự, có thể ước lượng đơn giản:
+For a sequential request chain, a simple estimate is:
 
 ```text
-T_tổng ≈ Σ (RTT + thời gian xử lý + thời gian truyền dữ liệu)
+T_total ≈ Σ (RTT + processing time + payload transfer time)
 ```
 
-RTT là thời gian khứ hồi trên mạng. Mô hình trên phục vụ suy luận ban đầu, chưa phản ánh đầy đủ thời gian thiết lập kết nối, xếp hàng, tranh chấp tài nguyên hoặc retry.
+RTT is network round-trip time. This model supports initial reasoning and omits connection setup, queuing, resource contention, or retries.
 
-Với nhiều request độc lập được chạy đồng thời, thời gian hoàn thành của nhóm thường gần thời gian của request chậm nhất, cộng các chi phí phối hợp. Nếu chúng có quan hệ phụ thuộc, cần nhìn vào **đường đi mất thời gian lâu nhất qua các bước phụ thuộc**.
+For independent concurrent requests, group completion time approaches the slowest request plus coordination overhead. When dependencies exist, look at the **longest-duration path across dependent steps**.
 
-Giả sử, chỉ để minh họa:
+Suppose, purely for illustration:
 
-- RTT từ mobile đến API là 80 ms.
-- Mỗi request nhỏ mất 20 ms để xử lý.
-- Tạm bỏ qua thời gian truyền payload và các chi phí khác.
-- Dữ liệu chưa có trong cache.
+- Mobile-to-API RTT is 80 ms.
+- Each small request takes 20 ms to process.
+- Payload transfer time and other overhead are ignored temporarily.
+- Data is uncached.
 
-Khi đó:
+Then:
 
-| Cách thực hiện | Thời gian minh họa |
+| Execution style | Illustrative latency |
 | --- | --- |
-| Bốn request tuần tự | `4 × (80 + 20) = 400 ms` |
-| Bốn request độc lập chạy đồng thời | Khoảng `100 ms` nếu đủ tài nguyên |
-| Lấy order, sau đó ba request còn lại chạy đồng thời | Khoảng `100 + 100 = 200 ms` |
-| Một summary, server xử lý tổng hợp trong 50 ms | Khoảng `80 + 50 = 130 ms` |
+| Four sequential requests | `4 × (80 + 20) = 400 ms` |
+| Four independent concurrent requests | Around `100 ms` given sufficient resources |
+| Fetch order, then three remaining concurrently | Around `100 + 100 = 200 ms` |
+| Single summary, server aggregates in 50 ms | Around `80 + 50 = 130 ms` |
 
-Các con số không phải cam kết hiệu năng. Nếu server tổng hợp tuần tự qua nhiều dependency chậm, summary có thể chậm hơn cả phương án client gọi đồng thời.
+These numbers are not performance promises. If the server aggregates sequentially across slow dependencies, a summary endpoint can be slower than concurrent client calls.
 
-HTTP/2 hoặc HTTP/3 có thể giảm một số chi phí truyền tải và hỗ trợ nhiều request trên kết nối. Chúng không xóa quan hệ phụ thuộc khi client phải đợi request trước trả về ID mới gọi được request sau.
+HTTP/2 or HTTP/3 reduces transport overhead and multiplexes requests over one connection. They do not eliminate dependency waits when a client needs an ID from request one before issuing request two.
 
-### 4.2. Ít request bên ngoài chưa chắc ít công việc bên trong
+### 4.2. Fewer External Requests Does Not Mean Less Internal Work
 
-Một request summary có thể tạo ra:
+A single summary request can still fan out:
 
 ```mermaid
 flowchart LR
-    C[Client] -->|Một request| A[Order summary API]
+    C[Client] -->|One request| A[Order summary API]
     A --> O[Order data]
     A --> U[Customer summary]
     A --> S[Shipment summary]
 ```
 
-Client chỉ thấy một request, nhưng server vẫn cần điều phối nhiều nguồn. Nếu mỗi nguồn lại gọi thêm nhiều nguồn khác, tải và rủi ro lỗi đã được chuyển vào phía server.
+The client sees one request, yet the server still coordinates multiple sources. If each source calls further downstream dependencies, load and failure risk have simply shifted server-side.
 
-Vì vậy phải đo cả hai lớp:
+Therefore measure both layers:
 
-- Bên ngoài: số request cho một tác vụ, số byte, thời gian hiển thị, tỷ lệ hoàn thành.
-- Bên trong: số truy vấn, số lời gọi downstream, thời gian chờ, tỷ lệ cache hit, timeout và mức sử dụng tài nguyên.
+- External: requests per user task, bytes transferred, time to render, completion rate.
+- Internal: query count, downstream call count, wait time, cache hit rate, timeouts, and resource utilization.
 
-Một endpoint nhận nhiều ID cũng không mặc nhiên có hiệu quả. Nếu server lặp qua từng ID và chạy một truy vấn riêng, vấn đề N+1 vẫn tồn tại dù client chỉ gửi một request.
+An endpoint accepting multiple IDs is not automatically efficient either. If the server loops over each ID and runs a separate query, the N+1 problem persists behind a single client request.
 
-### 4.3. Payload lớn cũng có giá
+### 4.3. Large Payloads Also Have Costs
 
-Nhúng toàn bộ dòng hàng, ảnh sản phẩm, hồ sơ người mua và lịch sử vận chuyển có thể giảm request nhưng làm tăng:
+Embedding all line items, product photos, buyer profiles, and shipping histories cuts request count while increasing:
 
-- Thời gian truyền trên mạng chậm.
-- Chi phí parse JSON và bộ nhớ trên thiết bị.
-- Công việc truy vấn và serialize phía server.
-- Lượng dữ liệu phải tải lại khi chỉ một phần thay đổi.
-- Khả năng lộ trường không cần thiết cho người gọi.
+- Transmission time on slow networks.
+- JSON parsing cost and memory footprint on client devices.
+- Server query and serialization work.
+- Bytes re-fetched whenever only one small piece changes.
+- Risk of leaking unnecessary fields to callers.
 
-Số request và số byte là hai chỉ số riêng. Một request trả 2 MB không đương nhiên tốt hơn ba request chỉ trả tổng cộng 30 KB.
+Request count and byte count are two distinct metrics. One 2 MB response is not automatically better than three requests totaling 30 KB.
 
-## 5. Mức phụ thuộc client gồm những gì?
+## 5. What Does Client Coupling Include?
 
-### 5.1. Phụ thuộc vào cấu trúc dữ liệu và quan hệ
+### 5.1. Coupling to Data Structures and Relationships
 
-Client cần biết `order.customerId` để lấy customer. Đây là phụ thuộc bình thường khi quan hệ đó là một phần ổn định của nghiệp vụ.
+Clients need `order.customerId` to fetch the customer. That is normal coupling when the relationship is a stable part of the domain.
 
-Vấn đề xuất hiện khi client phải biết những chi tiết như:
+Problems arise when clients must understand internal chains like:
 
 ```text
 order -> fulfillmentPlanId -> warehouseReservationId
       -> shipmentDraftId -> shipmentId
 ```
 
-Nếu các bước trên chỉ phản ánh cách server triển khai, client đang gắn với cấu trúc nội bộ. Một lần server đổi quy trình fulfillment có thể buộc nhiều client thay đổi dù nhu cầu “xem tiến độ giao đơn” không đổi.
+If these steps merely reflect server implementation details, clients are coupled to internal structure. One server refactor of fulfillment workflows can force every client to update even though the need "view shipping progress" never changed.
 
-Tài nguyên tổng hợp có thể che chuỗi này và cung cấp `shipmentSummary` ổn định. Đổi lại, server phải chịu trách nhiệm duy trì phép tổng hợp đó.
+A composite resource can hide that chain and provide a stable `shipmentSummary`. In exchange, the server assumes responsibility for maintaining that aggregation.
 
-### 5.2. Phụ thuộc vào trình tự và quy tắc nghiệp vụ
+### 5.2. Coupling to Sequencing and Business Rules
 
-Khi client phải tự suy luận “đơn được hủy nếu trạng thái A, chưa có shipment B và payment chưa ở C”, quy tắc nghiệp vụ có nguy cơ bị nhân bản giữa web, mobile và các hệ thống tích hợp.
+When clients must deduce "an order can be cancelled if state is A, no shipment B exists, and payment is not in C," business logic risks being duplicated across web, mobile, and integrations.
 
-API có thể công bố trạng thái hoặc khả năng thao tác để hỗ trợ giao diện, nhưng **server vẫn phải kiểm tra lại điều kiện khi nhận yêu cầu ghi**. Một nút hủy đang được bật không bảo đảm đơn vẫn hủy được sau vài giây.
+APIs can expose states or action hints to guide UIs, yet **the server must recheck conditions upon receiving write requests**. An enabled Cancel button does not guarantee the order remains cancellable seconds later.
 
-Không nên giảm request bằng cách giao cho client tự tính tổng tiền chính thức, tự quyết định quyền hay tự suy ra trạng thái hoàn tất từ các mảnh dữ liệu. Những quyết định đó cần nguồn có thẩm quyền phía server.
+Never reduce requests by letting clients compute official totals, decide permissions, or infer completion status from scattered fragments. Those decisions require authoritative server-side evaluation.
 
-### 5.3. Phụ thuộc vào lịch phát hành và hợp đồng
+### 5.3. Coupling to Release Schedules and Contracts
 
-Một DTO khổng lồ dùng chung có thể tạo phụ thuộc mới: mọi ứng dụng phải chờ cùng một nhóm backend để bổ sung trường, hoặc một thay đổi phục vụ ứng dụng này làm ứng dụng khác tải thừa dữ liệu.
+One giant shared DTO introduces new coupling: every app waits on the same backend team to add a field, or a change serving one app forces another app to download unused data.
 
-Mức phụ thuộc thấp không có nghĩa là client không biết gì về domain. Mục tiêu là client biết **hợp đồng cần thiết và ổn định**, không phải biết cách server chia bảng, chia service hay điều phối nội bộ.
+Low coupling does not mean clients know nothing about the domain. The goal is for clients to rely on **a necessary, stable contract**, not on how the server splits tables, services, or internal orchestration.
 
-Thêm trường thường dễ tương thích hơn đổi nghĩa trường, nhưng chỉ an toàn khi client chấp nhận trường chưa biết. Đổi kiểu dữ liệu, đổi đơn vị tiền, đổi ý nghĩa `null` hoặc bỏ trường vẫn là thay đổi hợp đồng đáng chú ý.
+Adding fields is usually easier to keep compatible than changing field meanings, though only safe when clients ignore unknown fields. Changing data types, currency units, `null` meanings, or dropping fields remains a notable contract change.
 
-## 6. Các cách điều chỉnh độ hạt và điều kiện sử dụng
+## 6. Techniques for Tuning Granularity and When to Use Them
 
-### 6.1. Giữ tài nguyên độc lập khi có nhu cầu độc lập
+### 6.1. Keep Independent Resources When Independent Needs Exist
 
-Tài nguyên riêng phù hợp khi một phần dữ liệu:
+Dedicated resources fit when a piece of data:
 
-- Có danh tính và vòng đời độc lập.
-- Được nhiều luồng sử dụng trực tiếp.
-- Có chính sách quyền hoặc cache khác phần còn lại.
-- Có thể lớn hoặc cần phân trang riêng.
+- Has independent identity and lifecycle.
+- Is accessed directly by multiple flows.
+- Has different permission or cache policies from the rest.
+- Can grow large or require dedicated pagination.
 
-Ví dụ, `/orders/o_1042/items?limit=20` phù hợp với đơn có nhiều dòng hàng. Không nên bắt mọi lần xem trạng thái đơn phải trả toàn bộ collection không giới hạn.
+For instance, `/orders/o_1042/items?limit=20` suits orders with many lines. Never force every status check to return an unbounded line collection.
 
-Quan hệ nhúng vẫn có thể cung cấp vài dòng xem trước, nhưng phải nói rõ đó là preview, có bị cắt hay không và cách truy cập collection đầy đủ.
+Embedded relationships can still offer a few preview items, provided the contract clarifies it is a preview, whether it is truncated, and how to reach the full collection.
 
-### 6.2. Nhúng phần tóm tắt thường được đọc cùng nhau
+### 6.2. Embed Summaries Frequently Read Together
 
-Embedding hiệu quả khi dữ liệu nhỏ, có nhu cầu đọc cùng cao và có giới hạn rõ:
+Embedding works well when data is small, co-read frequency is high, and bounds are clear:
 
 ```json
 {
@@ -269,40 +269,40 @@ Embedding hiệu quả khi dữ liệu nhỏ, có nhu cầu đọc cùng cao và
 }
 ```
 
-`customerSummary` là hợp đồng tóm tắt do API sở hữu, không phải toàn bộ customer entity được serialize tự động. Tên hiển thị có thể là dữ liệu hiện tại hoặc ảnh chụp lúc đặt đơn; phải chọn và ghi rõ vì hai ý nghĩa khác nhau.
+`customerSummary` is an API-owned summary contract, not an auto-serialized full customer entity. `displayName` might be current profile data or a checkout snapshot; choose and document clearly because the two meanings differ.
 
-Các link giúp client tìm tài nguyên liên quan mà không tự ghép mọi URI. Link vẫn cần quan hệ và schema được mô tả; việc thêm `links` không tự loại bỏ mọi mức phụ thuộc.
+Links help clients locate related resources without constructing every URI manually. Links still need documented relations and schemas; adding `links` does not magically eliminate all coupling.
 
-### 6.3. Expansion và lựa chọn trường
+### 6.3. Expansion and Field Selection
 
-Một API có thể hỗ trợ:
+An API may support:
 
 ```text
 GET /orders/o_1042?include=shipment-summary
 GET /orders/o_1042?fields=id,status,total
 ```
 
-Hai query parameter này đều là quy ước cần định nghĩa. Để chúng không biến thành ngôn ngữ truy vấn không kiểm soát, hợp đồng nên quy định:
+Both query parameters are conventions that need strict definitions. To keep them from turning into an uncontrolled query language, the contract should specify:
 
-- Danh sách include và field cho phép.
-- Giới hạn độ sâu, số phần mở rộng và kích thước phản hồi.
-- Cách xử lý tên không hỗ trợ, chẳng hạn trả `400 Bad Request` với lỗi rõ ràng.
-- Schema phần cơ bản, schema phần mở rộng và ý nghĩa của trường vắng mặt.
-- Cách kiểm tra quyền cho từng phần được yêu cầu.
+- Allowed `include` and `fields` names.
+- Limits on nesting depth, expansion count, and response size.
+- Handling of unsupported names, such as `400 Bad Request` with a clear error.
+- Base schema, expanded schemas, and meaning of omitted fields.
+- Permission checks for every requested section.
 
-Cache và tầng ứng dụng phải phân biệt các biến thể query. Nếu tự chuẩn hóa thứ tự field hoặc include trong cache key, chỉ được làm khi hợp đồng xác định thứ tự đó không thay đổi ý nghĩa.
+Caches and application layers must distinguish query variants. Only normalize `fields` or `include` order in cache keys if the contract defines order as semantically irrelevant.
 
-### 6.4. Tài nguyên tổng hợp và BFF
+### 6.4. Composite Resources and BFFs
 
-Một read model tổng hợp hữu ích khi nhiều client liên tục cần cùng một nhóm dữ liệu hoặc cùng một phép tính nghiệp vụ. Ví dụ, summary có thể trả trạng thái đơn, tổng tiền chính thức và phần vận chuyển ngắn gọn.
+An aggregated read model helps when multiple clients repeatedly need the same data bundle or business calculation. For example, a summary can return order status, authoritative total, and brief shipment info.
 
-**BFF — Backend for Frontend** — là lớp backend phục vụ một nhóm trải nghiệm client. BFF có thể điều phối API nền, chọn trường và áp dụng chính sách timeout phù hợp với web hoặc mobile.
+**BFF — Backend for Frontend** — is a backend layer serving one group of client experiences. A BFF can orchestrate underlying APIs, pick fields, and apply timeout policies tailored for web or mobile.
 
-BFF giúp client nhẹ hơn nhưng cũng tạo nơi phải vận hành, kiểm thử và phát triển. Không nên để BFF tự định nghĩa lại quy tắc tính tiền hay phân quyền trái với service có thẩm quyền. Việc chuyển orchestration vào BFF chỉ có ích nếu chủ sở hữu, hợp đồng và giới hạn trách nhiệm rõ ràng.
+A BFF lightens clients yet adds another component to operate, test, and evolve. Never let a BFF redefine pricing rules or authorization contrary to authoritative services. Moving orchestration to a BFF pays off only when ownership, contracts, and responsibility boundaries are clear.
 
-### 6.5. Batch giải quyết số lượt gọi, không thay thế mô hình tài nguyên
+### 6.5. Batching Solves Call Count, Not Resource Modeling
 
-Ví dụ, một chức năng cần đọc trạng thái của một danh sách đơn đã biết:
+For instance, a feature needs statuses for a known list of orders:
 
 ```http
 POST /order-status-queries HTTP/1.1
@@ -313,49 +313,49 @@ Content-Type: application/json
 }
 ```
 
-Đây là lựa chọn thiết kế cho một truy vấn theo lô, không phải yêu cầu bắt buộc của REST. Với danh sách nhỏ, một collection có bộ lọc trên GET có thể đơn giản hơn và tận dụng cache HTTP thuận tiện hơn. Với POST, không nên mặc định cache trung gian sẽ tái sử dụng kết quả như GET.
+This is a design choice for a batch query, not a REST requirement. For small lists, a filtered GET collection may be simpler and leverage HTTP caching more easily. With POST, do not expect intermediary caches to reuse results like GET.
 
-Batch cần giới hạn số ID, kiểm tra quyền từng đối tượng, quy định kết quả theo từng phần tử và nêu rõ hành vi khi một phần thất bại. Batch tùy ý trộn nhiều thao tác ghi không tự có tính nguyên tử chỉ vì chúng nằm trong cùng payload.
+Batching requires ID count limits, per-object permission checks, per-item results, and partial-failure rules. Arbitrary batches mixing multiple write operations do not gain atomicity merely by sharing a payload.
 
-## 7. Cache, tính mới và tính nhất quán khi gom dữ liệu
+## 7. Caching, Freshness, and Consistency When Combining Data
 
-### 7.1. Các thành phần thường có nhịp thay đổi khác nhau
+### 7.1. Components Often Change at Different Cadences
 
-Tên sản phẩm có thể ít đổi; trạng thái shipment có thể cập nhật thường xuyên. Nếu gom chúng vào cùng một response, chính sách cache của response phải phù hợp với dữ liệu nhạy với độ cũ nhất trong phạm vi cam kết.
+Product names change rarely; shipment statuses update frequently. When combined into one response, the response's cache policy must suit the data most sensitive to staleness within promised limits.
 
-Tài nguyên tách riêng cho phép các phần có thời hạn cache khác nhau. Tài nguyên tổng hợp thường cần thời hạn ngắn hơn hoặc có cơ chế xác thực lại đáng tin cậy.
+Separate resources allow different cache lifetimes per part. Composite resources usually need shorter lifetimes or reliable revalidation.
 
-Có thể dùng ETag để xác thực lại một biểu diễn:
+ETags can revalidate a representation:
 
 ```http
 GET /orders/o_1042/summary HTTP/1.1
 If-None-Match: "summary-v41"
 ```
 
-Server chỉ trả `304 Not Modified` khi validator còn hợp lệ cho đúng biểu diễn đã chọn. Nếu một phần nhúng thay đổi theo cách làm đổi biểu diễn, không thể tiếp tục coi ETag cũ là còn đúng.
+The server returns `304 Not Modified` only if the validator still matches the exact chosen representation. If an embedded section changed in a way altering the representation, the old ETag is no longer valid.
 
-`304` giảm dữ liệu truyền khi client đã có bản dùng được; request xác thực lại vẫn tiêu tốn một lượt gọi. Cache còn tươi được dùng trực tiếp mới có thể loại bỏ lượt gọi đó.
+`304` saves payload bandwidth when the client holds a usable copy; revalidation still consumes a round trip. Only fresh cached entries used directly avoid that round trip.
 
-Với thông tin theo người dùng hoặc tenant, không được để cache dùng chung trả nhầm dữ liệu. Cần chọn chính sách HTTP và cache key phù hợp với danh tính, quyền và biến thể biểu diễn; chỉ thay đổi độ hạt không giải quyết vấn đề này.
+For user- or tenant-specific info, never let shared caches serve one caller's response to another. Choose HTTP headers and cache keys aligned with identity, permissions, and representation variants; changing granularity alone does not fix cache isolation.
 
-### 7.2. Một response không bảo đảm một snapshot nguyên tử
+### 7.2. One Response Does Not Guarantee an Atomic Snapshot
 
-Nếu order được đọc lúc 10:00:00 và shipment lúc 10:00:01, summary có thể chứa hai phần từ hai thời điểm. Một request duy nhất chỉ nói về cách trao đổi HTTP, không chứng minh dữ liệu được đọc trong một transaction chung.
+If order data is read at 10:00:00 and shipment data at 10:00:01, the summary can combine two parts from two instants. One HTTP request only describes wire transport; it does not prove data came from a single transaction.
 
-Có thể chọn một trong các cam kết phù hợp nghiệp vụ:
+Choose a commitment aligned with business needs:
 
-- Đọc từ một read model có version và độ trễ cập nhật đã biết.
-- Chấp nhận nhất quán cuối cùng cho một số phần không quyết định nghiệp vụ.
-- Đọc snapshot nhất quán trong phạm vi kho dữ liệu thực sự hỗ trợ.
-- Giữ trường quyết định nghiệp vụ ở nguồn có thẩm quyền và xử lý lệch trạng thái rõ ràng.
+- Read from a versioned read model with known update lag.
+- Accept eventual consistency for non-critical sections.
+- Read a consistent snapshot where the data store genuinely supports it.
+- Keep business-critical fields at the authoritative source and handle state skew explicitly.
 
-Các trường như `observedAt` hoặc `version` chỉ hữu ích nếu hợp đồng giải thích chúng thuộc toàn bộ snapshot hay từng phần. Một timestamp tạo response không chứng minh mọi dữ liệu bên trong đều mới tại thời điểm đó.
+Fields like `observedAt` or `version` help only if the contract explains whether they cover the whole snapshot or individual sections. A response-generation timestamp does not prove every embedded piece was fresh at that instant.
 
-## 8. Lỗi từng phần, timeout và phân quyền
+## 8. Partial Failures, Timeouts, and Authorization
 
-### 8.1. Phân loại dữ liệu bắt buộc và dữ liệu bổ sung
+### 8.1. Distinguishing Required vs. Supplementary Data
 
-Với summary đơn hàng, giả sử order và tổng tiền chính thức là bắt buộc, shipment summary là bổ sung. Khi shipment service chậm, API có thể trả:
+For an order summary, suppose the order and authoritative total are required, while shipment summary is supplementary. When the shipment service is slow, the API may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -377,61 +377,61 @@ Cache-Control: private, no-store
 }
 ```
 
-Trong hợp đồng minh họa này, `200` có nghĩa request đã tạo được một summary hợp lệ, và schema cho phép phần bổ sung ở trạng thái không sẵn sàng. Client có thể hiển thị thông tin đơn cùng thông báo chưa tải được vận chuyển.
+In this illustrative contract, `200` means the request successfully built a valid summary, and the schema permits the supplementary section to indicate unavailability. Clients can display order details alongside a notice that shipping info failed to load.
 
-Không được thay lỗi dependency bằng `shipmentStatus: "NOT_SHIPPED"`. “Chưa giao” là trạng thái nghiệp vụ; “chưa đọc được dữ liệu” là trạng thái truy xuất. Trộn chúng làm client đưa ra kết luận sai.
+Never replace a dependency error with `shipmentStatus: "NOT_SHIPPED"`. "Not shipped" is a business state; "unable to fetch data" is a retrieval failure. Mixing them causes clients to draw false conclusions.
 
-Nếu không lấy được order hoặc tổng tiền bắt buộc, API phải trả lỗi phù hợp. Không nên gửi một response thành công nhưng thiếu các trường mà hợp đồng luôn yêu cầu. `503 Service Unavailable` có thể phù hợp khi hệ thống tạm không cung cấp được kết quả; mã cụ thể phải nhất quán với vai trò và nguyên nhân lỗi của API.
+If required order or total data cannot be retrieved, return a proper error. Never send a success response missing fields the contract always requires. `503 Service Unavailable` can fit when the system temporarily cannot produce results; exact codes must align with API roles and error causes.
 
-Các mã `206 Partial Content` không dùng để biểu đạt tùy ý việc thiếu một phần JSON do dependency lỗi; nó phục vụ ngữ nghĩa trả về các phần của representation theo cơ chế range của HTTP.
+`206 Partial Content` is not meant to arbitrarily signal missing JSON sections caused by dependency errors; it belongs to HTTP range retrieval of representation bytes.
 
-### 8.2. Thiết kế timeout theo ngân sách chung
+### 8.2. Budgeting Timeouts Across Dependencies
 
-Nếu thời gian đáp ứng mục tiêu là 500 ms, không thể cấp cho mỗi dependency 500 ms rồi gọi tuần tự. Endpoint tổng hợp cần ngân sách cho xác thực, dữ liệu chính, dữ liệu bổ sung, serialize và khoảng dự phòng.
+If target latency is 500 ms, you cannot grant every dependency 500 ms and call them sequentially. An aggregated endpoint needs a budget covering authentication, primary data, supplementary data, serialization, and headroom.
 
-Gọi song song có thể giảm độ trễ nhưng phải giới hạn concurrency. Retry nhiều lớp có thể nhân tải đúng lúc downstream đang yếu; retry cần ngân sách, giới hạn và điều kiện phù hợp. Một request ghi có kết quả chưa rõ không nên được gửi lại tùy tiện chỉ vì timeout.
+Parallel calls cut latency yet must cap concurrency. Multi-layer retries can amplify load right when downstreams are struggling; retries require budgets, caps, and clear eligibility rules. Write requests with unknown outcomes must never retry blindly on timeout.
 
-Cần quyết định trước: phần nào được phép timeout riêng, phần nào có fallback đã được chấp thuận và phần nào khiến toàn request thất bại.
+Decide upfront: which sections may time out independently, which have approved fallbacks, and which fail the entire request.
 
-### 8.3. Mỗi phần nhúng vẫn cần kiểm tra quyền
+### 8.3. Every Embedded Section Still Needs Authorization
 
-Quyền xem order không tự kéo theo quyền xem toàn bộ customer, địa chỉ hay lịch sử thanh toán. Khi nhúng dữ liệu, server phải chọn DTO đúng phạm vi và kiểm tra cả quyền trên đối tượng lẫn trường dữ liệu nhạy cảm.
+Permission to view an order does not automatically grant permission to view full customer profiles, addresses, or payment histories. When embedding data, pick properly scoped DTOs and enforce permissions on both target objects and sensitive fields.
 
-Một chính sách hợp đồng có thể là:
+A contract policy might be:
 
-- Người gọi không được xem order: xử lý `403` hoặc `404` theo chính sách che giấu sự tồn tại đã thống nhất.
-- Người gọi được xem summary nhưng không được xem một phần nhạy cảm: bỏ phần đó hoặc trả trạng thái đã quy định, không tiết lộ dữ liệu cấm.
-- Dependency không sẵn sàng: biểu diễn lỗi truy xuất theo hợp đồng, tách với trường hợp bị từ chối quyền.
+- Caller lacks permission on order: return `403` or `404` per unified existence-hiding policy.
+- Caller can view summary but not a sensitive section: omit that section or return a defined status without leaking forbidden data.
+- Dependency unavailable: report retrieval error per contract, distinct from permission denial.
 
-Không dùng trạng thái `UNAVAILABLE` như cách lách kiểm tra quyền. Server cũng phải kiểm tra tenant của từng đối tượng; việc các ID đi qua cùng một summary không chứng minh chúng thuộc cùng tenant.
+Never use `UNAVAILABLE` to mask permission denials. The server must also verify tenant ownership of every object; IDs flowing through the same summary do not prove they share a tenant.
 
-## 9. Độ hạt đọc và độ hạt ghi có thể khác nhau
+## 9. Read Granularity and Write Granularity Can Differ
 
-Một API có thể trả summary giàu dữ liệu khi đọc nhưng chỉ chấp nhận một DTO hẹp khi ghi:
+An API can return a rich summary on read while accepting only a narrow DTO on write:
 
 ```text
 GET  /orders/o_1042/summary
 POST /orders/o_1042/cancellations
 ```
 
-`cancellations` mô hình hóa yêu cầu hủy như một tài nguyên nghiệp vụ khi nhu cầu thực sự có danh tính, lý do hoặc vòng đời riêng. Đây không phải công thức để biến mọi động từ thành một collection mới.
+`cancellations` models a cancellation request as a business resource when there is real identity, reason, or lifecycle. This is not a recipe for turning every verb into a new collection.
 
-Không nên gửi nguyên response summary ngược vào một PUT chỉ để đổi một thuộc tính. Cách đó có thể:
+Do not send an entire summary response back in a PUT just to edit one attribute. That risks:
 
-- Ghi đè dữ liệu mà client không sở hữu.
-- Gửi lại các trường chỉ đọc hoặc đã cũ.
-- Làm client phải hiểu cấu trúc của nhiều resource để thực hiện một ý định nhỏ.
-- Tạo lỗ hổng mass assignment nếu server bind tùy ý vào entity.
+- Overwriting data the client does not own.
+- Resubmitting read-only or stale fields.
+- Forcing clients to understand many resources just to express a small intent.
+- Creating mass-assignment vulnerabilities if the server binds blindly onto entities.
 
-Với thao tác ghi, hãy chọn phạm vi theo bất biến nghiệp vụ và chủ sở hữu dữ liệu. Nếu một yêu cầu tạo order với các dòng ban đầu phải thành công cùng nhau trong một cơ sở dữ liệu, transaction cần thể hiện đúng cam kết đó. Nếu liên quan nhiều hệ thống, hợp đồng phải mô tả trạng thái trung gian hoặc cách theo dõi kết quả.
+For writes, pick scope based on business invariants and data ownership. If creating an order with initial lines must succeed together in one database, the transaction must uphold that promise. If multiple systems are involved, the contract must describe intermediate states or tracking mechanisms.
 
-Khi giảm nhiều request ghi thành một yêu cầu lớn hơn, còn phải xác định hành vi retry. Có thể hỗ trợ khóa idempotency theo hợp đồng ứng dụng: cùng khóa, cùng phạm vi người gọi và cùng payload phải có hành vi được quy định; tái dùng khóa cho payload khác phải được xử lý rõ. Chỉ thêm header mà không lưu và kiểm tra kết quả không tạo ra idempotency.
+When consolidating multiple write requests into one larger request, also define retry behavior. Idempotency keys can be supported under an application contract: same key, same caller scope, and same payload must follow published rules; reusing a key with another payload must be handled explicitly. Adding a header without persisting and verifying outcomes does not create idempotency.
 
-Với quy trình xử lý bất đồng bộ, `202 Accepted` chỉ cho biết đã chấp nhận yêu cầu xử lý. Client cần URI hoặc cơ chế theo dõi đã mô tả để biết kết quả cuối cùng, thay vì suy ra thành công nghiệp vụ ngay từ `202`.
+For async workflows, `202 Accepted` only reports that processing was accepted. Clients need the documented tracking URI or mechanism to learn final outcomes, rather than inferring business success directly from `202`.
 
-## 10. Minh họa tổ chức hợp đồng bằng Java/Spring
+## 10. Illustrating Contract Structure in Java/Spring
 
-Ví dụ sau chỉ minh họa ranh giới DTO và orchestration. Đây là phần trích lược; repository, xác thực, kiểm tra quyền, timeout, exception mapping và cấu hình ứng dụng cần được triển khai trong hệ thống thật. Cú pháp `record` yêu cầu phiên bản Java hỗ trợ records.
+The example below illustrates only DTO and orchestration boundaries. This is an excerpt; repositories, authentication, authorization, timeouts, exception mapping, and application config must be implemented in real systems. `record` syntax requires a Java version supporting records.
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -482,101 +482,101 @@ class OrderSummaryController {
 }
 ```
 
-Hợp đồng của `OrderSummaryQuery` cần quy định:
+The `OrderSummaryQuery` contract must ensure:
 
-1. Xác định người gọi và tenant từ ngữ cảnh xác thực tin cậy; kiểm tra quyền đọc order.
-2. Lấy phần order bắt buộc từ nguồn có thẩm quyền; không tìm thấy hoặc không được đọc phải đi vào xử lý lỗi đã thống nhất.
-3. Chỉ lấy các trường shipment được phép lộ cho người gọi.
-4. Áp dụng timeout và phân biệt `NOT_CREATED` với `UNAVAILABLE`.
-5. Dựng DTO theo schema, không serialize trực tiếp persistence entity.
+1. Identify caller and tenant from trusted authentication context; verify order read permission.
+2. Fetch required order core from authoritative source; missing or unauthorized orders go to unified error handling.
+3. Fetch only shipment fields permitted for the caller.
+4. Enforce timeouts and distinguish `NOT_CREATED` from `UNAVAILABLE`.
+5. Build DTOs matching the schema, never serializing persistence entities directly.
 
-Các trạng thái section có ràng buộc:
+Section statuses carry invariants:
 
-| `availability` | `data` | Ý nghĩa |
+| `availability` | `data` | Meaning |
 | --- | --- | --- |
-| `AVAILABLE` | Bắt buộc có giá trị | Đã đọc được dữ liệu shipment được phép xem |
-| `NOT_CREATED` | `null` | Đã xác định chưa có shipment |
-| `UNAVAILABLE` | `null` | Chưa đọc được phần bổ sung do sự cố tạm thời |
+| `AVAILABLE` | Must be non-null | Authorized shipment data was read successfully |
+| `NOT_CREATED` | `null` | Confirmed no shipment exists yet |
+| `UNAVAILABLE` | `null` | Supplementary section unreadable due to temporary outage |
 
-Record Java ở trên chưa tự cưỡng chế mọi ràng buộc này. Service hoặc factory dựng DTO phải bảo đảm chúng; schema OpenAPI và kiểm thử hợp đồng cũng cần mô tả cùng một ý nghĩa.
+The Java records above do not automatically enforce all these constraints. The service or factory assembling DTOs must guarantee them; OpenAPI schemas and contract tests must document the same meaning.
 
-Nếu production dùng ORM, cần chủ động projection hoặc chiến lược truy vấn để tránh lazy loading khi serialize. Với collection nhiều order, phải kiểm soát N+1 và giới hạn kích thước, không dùng cách mở rộng dữ liệu không giới hạn để đạt một request bên ngoài.
+In production ORM usage, proactively use projections or explicit query strategies to avoid lazy loading during serialization. For multi-order collections, control N+1 queries and cap sizes rather than allowing unbounded expansion just to hit one external request.
 
-Controller mỏng không chứng minh endpoint đã hiệu quả hay an toàn. Chất lượng thiết kế nằm ở hợp đồng, truy vấn, orchestration và cách kiểm tra quyền phía sau nó.
+A thin controller does not prove an endpoint is fast or safe. Design quality lies in the contract, queries, orchestration, and permission checks behind it.
 
-## 11. Đưa quyết định độ hạt vào OpenAPI và kiểm thử
+## 11. Bringing Granularity Decisions into OpenAPI and Tests
 
-Độ hạt chỉ hữu ích nếu client hiểu chính xác dữ liệu nhận được. Hợp đồng cần mô tả:
+Granularity helps only if clients understand exactly what data they receive. The contract must document:
 
-- Phần bắt buộc, phần tùy chọn, trường có thể `null` và ý nghĩa của trường bị bỏ.
-- Các include hoặc field hợp lệ cùng giới hạn sử dụng.
-- Giới hạn collection, quy tắc phân trang và cách nhận biết preview bị cắt.
-- Đơn vị tiền, ý nghĩa timestamp, version và mức nhất quán đã cam kết.
-- Các phản hồi thành công, lỗi quyền, không tìm thấy, quá tải và dependency không sẵn sàng.
-- Trạng thái section bổ sung và cách client có thể phục hồi.
+- Required sections, optional sections, nullable fields, and meaning of omitted fields.
+- Valid `include` or `fields` values and usage limits.
+- Collection limits, pagination rules, and how to detect truncated previews.
+- Currency units, timestamp meanings, versions, and promised consistency levels.
+- Success responses, permission errors, not-found errors, rate limits, and unavailable dependencies.
+- Supplementary section statuses and how clients can recover.
 
-Không được dùng một ví dụ JSON để thay thế schema. Nếu `shipmentSummary.data` chỉ có khi `availability` là `AVAILABLE`, schema nên diễn đạt các biến thể và ví dụ tương ứng một cách phù hợp với phiên bản OpenAPI được chọn.
+Never substitute a JSON example for a schema. If `shipmentSummary.data` is populated only when `availability` is `AVAILABLE`, the schema should express those variants and matching examples appropriately for the chosen OpenAPI version.
 
-Các kiểm thử có giá trị cho lựa chọn độ hạt gồm:
+Valuable tests for granularity choices include:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Summary đầy đủ | Đủ trường bắt buộc, đúng tổng tiền và quyền xem |
-| Shipment timeout | Chính sách lỗi từng phần đúng, không giả thành `NOT_CREATED` |
-| Order bắt buộc không lấy được | Không trả thành công với summary sai hợp đồng |
-| Truy cập order khác tenant | Không lộ dữ liệu dù biết ID |
-| Yêu cầu include không hỗ trợ | Phản hồi lỗi theo hợp đồng, không truy vấn tùy ý |
-| Collection lớn | Có giới hạn, phân trang và không phát sinh N+1 ngoài dự kiến |
-| Xác thực lại bằng ETag | Thay đổi phần nhúng làm validator phản ánh đúng representation |
-| Client cũ gặp trường mới | Vẫn đọc được các phần hợp đồng mà nó hỗ trợ |
+| Complete summary | Required fields present, accurate total, authorized view |
+| Shipment timeout | Partial-failure policy obeyed; never masquerades as `NOT_CREATED` |
+| Required order unavailable | Never returns success with a contract-violating summary |
+| Cross-tenant order access | No data leaked even when ID is known |
+| Unsupported `include` requested | Error matches contract; no arbitrary querying |
+| Large collection | Bounded, paginated, and free of unexpected N+1 queries |
+| ETag revalidation | Embedded section change updates validator to reflect representation |
+| Older client sees new field | Continues reading supported contract parts safely |
 
-Kiểm thử hiệu năng cần dùng dữ liệu có kích thước và phân bố gần thực tế. Một đơn có một dòng hàng không đại diện cho đơn có hàng nghìn dòng; môi trường cùng máy không đại diện cho mobile qua mạng có RTT cao.
+Performance tests must use realistic data sizes and distributions. A one-line order does not represent a thousand-line order; localhost does not represent mobile over high-RTT networks.
 
-## 12. Cách ra quyết định dựa trên một luồng sử dụng cụ thể
+## 12. Decision Process Based on a Concrete Usage Flow
 
-### Bước 1: Xác định tác vụ và dữ liệu thực sự cần
+### Step 1: Identify Tasks and Truly Needed Data
 
-Viết rõ: “người mua mở trang chi tiết để biết trạng thái đơn, số tiền và tiến độ giao”. Liệt kê trường cần cho lần hiển thị đầu; phân biệt phần có thể tải sau.
+Write clearly: "buyer opens detail page to see order status, total amount, and delivery progress." List fields required for initial paint; separate parts loadable later.
 
-Không bắt đầu bằng mục tiêu “còn đúng một endpoint”. Một phần dữ liệu nặng nhưng chưa hiển thị có thể nên tải theo nhu cầu.
+Never start with a goal of "exactly one endpoint." Heavy data not immediately visible may belong in an on-demand fetch.
 
-### Bước 2: Vẽ quan hệ phụ thuộc giữa các lời gọi
+### Step 2: Map Call Dependencies
 
-Đánh dấu request nào độc lập, request nào cần ID từ kết quả trước, phần nào đã có cache và phần nào cần làm mới. Tính đường đi chi phối độ trễ theo điều kiện mạng của người dùng mục tiêu.
+Mark which requests are independent, which need IDs from earlier responses, which are cached, and which need refreshing. Calculate the latency-critical path under target user network conditions.
 
-### Bước 3: Xác định ranh giới nghiệp vụ và quyền
+### Step 3: Define Business and Permission Boundaries
 
-Xác định nguồn có thẩm quyền cho tổng tiền, trạng thái và các trường nhạy cảm. Không để nhu cầu giảm request làm mờ ranh giới tenant hoặc biến client thành nơi quyết định nghiệp vụ.
+Identify authoritative sources for totals, statuses, and sensitive fields. Never let the desire to reduce requests blur tenant boundaries or move business decisions into clients.
 
-### Bước 4: Chọn mức tổng hợp nhỏ nhất giải quyết được vấn đề
+### Step 4: Pick the Minimal Aggregation That Solves the Problem
 
-Nếu chỉ thiếu tên người mua, một summary nhỏ có thể đủ. Nếu cả ba ứng dụng cùng lặp lại một phép ghép phức tạp, một read model dùng chung có thể hợp lý. Nếu mỗi giao diện có nhu cầu khác biệt lớn, cân nhắc BFF với trách nhiệm được giới hạn.
+If only the buyer's name is missing, a small embedded summary may suffice. If three apps repeat the same complex stitching, a shared read model makes sense. If each UI has vastly different needs, consider a BFF with bounded responsibilities.
 
-Giữ collection lớn có phân trang; giữ tài nguyên có vòng đời riêng có thể truy cập độc lập.
+Keep large collections paginated; keep resources with distinct lifecycles independently addressable.
 
-### Bước 5: Mô tả cache, tính mới, lỗi và retry
+### Step 5: Document Caching, Freshness, Errors, and Retries
 
-Chốt chính sách trước khi triển khai: phần nào bắt buộc, phần nào có thể vắng do lỗi, dữ liệu cũ đến mức nào được dùng, request nào có thể retry và ai sở hữu việc phục hồi.
+Lock policies before implementation: what is mandatory, what can be absent on error, how stale data can be, which requests are retryable, and who owns recovery.
 
-### Bước 6: Đo rồi điều chỉnh
+### Step 6: Measure and Adjust
 
-Theo dõi số request và byte cho mỗi tác vụ, độ trễ p50/p95/p99, tỷ lệ hoàn thành và lỗi từng phần. Đo thêm fan-out, truy vấn, cache hit và chi phí vận hành phía server.
+Monitor requests and bytes per task, p50/p95/p99 latencies, completion rates, and partial failures. Measure fan-out, queries, cache hit rates, and server operating costs.
 
-Các percentile cao giúp thấy trải nghiệm chậm mà giá trị trung bình che khuất. Tuy nhiên, không suy ra p95 của endpoint chỉ bằng cách cộng cơ học p95 của các dependency; cần đo luồng thực vì quan hệ thời gian và phân bố không đơn giản như vậy.
+High percentiles expose slow experiences hidden by averages. However, never estimate an endpoint's p95 by mechanically summing dependency p95s; measure real flows because timing overlap and distributions are rarely that simple.
 
-## 13. Những dấu hiệu cho thấy độ hạt đang gây vấn đề
+## 13. Signs Granularity Is Causing Problems
 
-| Dấu hiệu | Nguyên nhân có thể có | Hướng xem xét |
+| Symptom | Possible cause | What to examine |
 | --- | --- | --- |
-| Client gọi nhiều API theo chuỗi chỉ để lấy vài nhãn | Biểu diễn quá mỏng hoặc lộ quan hệ nội bộ | Nhúng summary nhỏ, trả link ổn định hoặc tạo read model |
-| Mỗi client tự viết cùng quy tắc ghép trạng thái | Logic nghiệp vụ bị phân tán | Đưa quyết định có thẩm quyền về backend |
-| Một request trả rất nhiều dữ liệu không dùng | Biểu diễn quá rộng | Tách collection, giảm phần mặc định, lựa chọn trường có kiểm soát |
-| Summary thường lỗi vì một hệ thống bổ sung | Phụ thuộc bắt buộc quá rộng | Xác định section tùy chọn, timeout và fallback theo hợp đồng |
-| Chỉ đổi một trường nhưng phải gửi lại cả đồ thị | Độ hạt ghi không khớp ý định | DTO ghi hẹp, thao tác phù hợp bất biến nghiệp vụ |
-| Request bên ngoài ít nhưng DB quá tải | Fan-out hoặc N+1 bị che bên trong | Đo downstream, tối ưu truy vấn và giới hạn expansion |
-| Một thay đổi nội bộ buộc mọi client phát hành | Hợp đồng lộ cấu trúc triển khai | Ổn định resource và DTO theo nhu cầu nghiệp vụ |
-| Endpoint tổng hợp lộ dữ liệu qua tenant khác | Kiểm tra quyền chỉ ở lớp ngoài | Kiểm tra từng đối tượng và dữ liệu được nhúng |
+| Clients chain many API calls just to fetch a few labels | Representations too thin or exposing internal links | Embed small summaries, return stable links, or add a read model |
+| Every client duplicates the same status-merging rules | Business logic scattered | Move authoritative decisions to the backend |
+| One request returns huge amounts of unused data | Representations too wide | Split collections, trim defaults, add controlled field selection |
+| Summary fails often due to one auxiliary system | Required dependencies too broad | Define optional sections, timeouts, and contract fallbacks |
+| Editing one field requires resending whole object graph | Write granularity mismatched with intent | Narrow write DTOs; align operations with business invariants |
+| Few external requests yet DB overloaded | Hidden internal fan-out or N+1 queries | Measure downstream calls, optimize queries, cap expansions |
+| One internal change forces every client to release | Contract exposes implementation structure | Stabilize resources and DTOs around domain needs |
+| Composite endpoint leaks cross-tenant data | Authorization checked only at outer layer | Enforce checks on every embedded object and section |
 
-Không có quy tắc chung rằng API càng nhỏ càng “REST”, hoặc càng ít request càng tốt. Một resource tổng hợp vẫn có thể có danh tính, biểu diễn và ngữ nghĩa HTTP rõ ràng. Một API nhiều tài nguyên cũng có thể phù hợp nếu chúng được dùng độc lập và chi phí ghép nằm trong giới hạn chấp nhận được.
+There is no universal rule that smaller resources are more "RESTful" or fewer requests are always better. A composite resource can still have clear identity, representation, and HTTP semantics. A multi-resource API can also fit well when parts are used independently and stitching costs stay acceptable.
 
-Quyết định tốt là quyết định có thể giải thích bằng một luồng sử dụng, ranh giới nghiệp vụ, hợp đồng dữ liệu và số đo. Khi chọn độ hạt, hãy làm rõ phần trách nhiệm đang chuyển giữa client và server, cùng chi phí của sự chuyển dịch đó.
+Good decisions are those justified by concrete usage flows, business boundaries, data contracts, and measurements. When tuning granularity, make explicit which responsibilities shift between client and server—and the cost of that shift.

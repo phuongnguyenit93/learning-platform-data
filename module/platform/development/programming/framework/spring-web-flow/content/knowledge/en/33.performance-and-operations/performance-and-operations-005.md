@@ -1,65 +1,65 @@
-# Đo thời gian hành động, truy vấn dữ liệu và hiển thị view
+# Measuring Action, Data Query, and View Rendering Time
 
-## 1. Vì sao cần tách thời gian theo từng công đoạn?
+## 1. Why Separate Timing by Processing Stage?
 
-Trong **Spring Web Flow**, một hành trình như đặt hàng hoặc đăng ký tài khoản đi qua nhiều **state**, **event**, **transition** và có thể gọi **subflow**. Khi người dùng bấm nút, request đi qua Spring MVC, Web Flow xử lý event, chạy action/service, truy vấn database, binding và validation dữ liệu, rồi render view trả về trình duyệt.
+In **Spring Web Flow**, a journey such as ordering or account registration passes through multiple **states**, **events**, **transitions**, and possibly **subflows**. When a user clicks a button, the request goes through Spring MVC, Web Flow processes the event, runs actions/services, queries the database, binds and validates data, and then renders a view back to the browser.
 
-Nếu chỉ đo thời gian toàn request, ta biết người dùng phải đợi bao lâu nhưng chưa biết phần nào gây chậm. Một request mất 1,8 giây có thể do:
+If you only measure whole-request latency, you know how long the user waited, but not which part caused the slowdown. A 1.8-second request might consist of:
 
-- Action gọi dịch vụ bên ngoài mất 1,2 giây.
-- Truy vấn database mất 400 ms.
-- Render JSP hoặc template mất 150 ms.
-- Phần còn lại dành cho routing, binding, validation, điều phối flow và các công việc khác.
+- An action calling an external service taking 1.2 seconds.
+- Database queries taking 400 ms.
+- JSP or template rendering taking 150 ms.
+- The remainder spent on routing, binding, validation, flow orchestration, and other tasks.
 
-Để tìm đúng nút thắt, cần quan sát ít nhất ba nhóm:
+To pinpoint bottlenecks, observe at least three categories:
 
-1. **Action/service:** thời gian thực thi một hành động nghiệp vụ hoặc một operation được flow gọi.
-2. **Data/query:** thời gian lấy dữ liệu qua repository, JDBC hoặc ORM; số lần truy vấn và các dấu hiệu query lặp.
-3. **View rendering:** thời gian Web Flow dựng view trước khi response được gửi.
+1. **Action/service:** execution time of a business action or operation invoked by the flow.
+2. **Data/query:** time spent fetching data via repositories, JDBC, or ORM; query counts and signs of repeated queries.
+3. **View rendering:** time Web Flow takes to build the view before sending the response.
 
-Ba phép đo này có thể nằm bên trong cùng một request. Không cộng máy móc tất cả các số đo để ra request latency: các khoảng thời gian có thể lồng nhau, chạy tuần tự hoặc bao gồm phần việc của nhau. Hãy xác định rõ **đoạn code nào được tính vào từng Timer**.
+These three measurements may occur inside the same request. Do not mechanically add all measurements together to obtain request latency: intervals can overlap, run sequentially, or include one another's work. Define clearly **which code belongs to each Timer**.
 
-## 2. Nhìn toàn bộ đường đi của một request
+## 2. Looking at the Full Path of a Request
 
-Giả sử flow đặt hàng có state `review`. Người dùng bấm `confirm`, Web Flow gọi action lưu đơn, service truy vấn giá và tồn kho, sau đó render trang hoàn tất:
+Suppose an ordering flow is at the `review` state. The user clicks `confirm`, Web Flow calls an action to save the order, the service queries prices and inventory, and then renders the completion page:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant MVC as DispatcherServlet
     participant WF as FlowHandlerAdapter / FlowExecutor
     participant A as Flow Action
     participant S as Order Service
     participant DB as Repository / Database
     participant V as View
-    B->>MVC: POST execution URL + event confirm
-    MVC->>WF: Chuyển request vào flow
-    WF->>A: Xử lý transition/action
+    B->>MVC: POST execution URL + confirm event
+    MVC->>WF: Dispatch request into flow
+    WF->>A: Handle transition/action
     A->>S: confirm(order)
-    S->>DB: Đọc giá và tồn kho
-    DB-->>S: Dữ liệu
-    S-->>A: Kết quả nghiệp vụ
-    A-->>WF: Event success
-    WF->>V: Render view hoàn tất
+    S->>DB: Read prices and inventory
+    DB-->>S: Data
+    S-->>A: Business result
+    A-->>WF: Success event
+    WF->>V: Render completion view
     V-->>B: HTTP response
 ```
 
-Các khoảng đo nên được đặt như sau:
+Measurement points should be placed as follows:
 
-| Vị trí | Công cụ/điểm gắn | Câu hỏi được trả lời |
+| Location | Tool / Attachment Point | Question Answered |
 | --- | --- | --- |
-| Toàn request | Servlet Filter hoặc MVC HandlerInterceptor | Người dùng chờ response bao lâu? |
-| Flow lifecycle | `FlowExecutionListener` | State/event/transition nào được thực thi? |
-| Action/service | `Micrometer Timer` quanh method hoặc action | Operation nghiệp vụ nào chậm? |
-| Database | Timer quanh repository hoặc instrumentation DataSource/ORM | Query/data access mất bao lâu và xảy ra bao nhiêu lần? |
-| View | Callback `viewRendering` / `viewRendered` | Web Flow mất bao lâu để dựng view? |
-| Trình duyệt | Real User Monitoring (RUM) | Người dùng thực sự thấy nội dung và tương tác được sau bao lâu? |
+| Full request | Servlet Filter or MVC `HandlerInterceptor` | How long did the user wait for a response? |
+| Flow lifecycle | `FlowExecutionListener` | Which states/events/transitions executed? |
+| Action/service | `Micrometer Timer` around method or action | Which business operation is slow? |
+| Database | Timer around repository or DataSource/ORM instrumentation | How long did queries/data access take and how many ran? |
+| View | `viewRendering` / `viewRendered` callbacks | How long did Web Flow take to build the view? |
+| Browser | Real User Monitoring (RUM) | How long until the user actually sees content and can interact? |
 
-**Request latency không phải flow duration.** Một flow có thể kéo dài 15 phút vì người dùng đọc và nhập dữ liệu, trong khi từng request chỉ mất 200 ms. Bài này tập trung vào thời gian xử lý server ở từng công đoạn; thời gian người dùng đi hết cả flow là một chỉ số khác.
+**Request latency is not flow duration.** A flow might span 15 minutes while a user reads and enters data, even though each request takes only 200 ms. This lesson focuses on server processing time per stage; end-to-end user completion time across the entire flow is a separate metric.
 
-## 3. Chọn đồng hồ và đơn vị đo đúng
+## 3. Choosing the Right Clock and Units
 
-Trong Java, dùng `System.nanoTime()` để đo khoảng thời gian:
+In Java, use `System.nanoTime()` to measure elapsed intervals:
 
 ```java
 long startedAt = System.nanoTime();
@@ -67,21 +67,21 @@ try {
     performWork();
 } finally {
     long elapsedNanos = System.nanoTime() - startedAt;
-    // Ghi nhận elapsedNanos vào Timer.
+    // Record elapsedNanos into the Timer.
 }
 ```
 
-`nanoTime()` là đồng hồ đơn điệu phù hợp để đo duration; không dùng `System.currentTimeMillis()` để tính khoảng thời gian vì đồng hồ hệ thống có thể được điều chỉnh. Nếu cần ghi thời điểm bắt đầu/kết thúc để đối chiếu log, dùng `Instant.now()` riêng; không dùng nó thay cho đồng hồ đo duration.
+`nanoTime()` is a monotonic clock suitable for measuring durations; do not use `System.currentTimeMillis()` to compute elapsed intervals because wall-clock time can jump. If you need start/end timestamps to correlate logs, use `Instant.now()` separately; never use it as a substitute for a duration clock.
 
-Micrometer `Timer` lưu số lần đo và tổng thời gian, đồng thời có thể xuất histogram/percentile histogram theo cấu hình. Thay vì chỉ nhìn giá trị trung bình, hãy quan sát:
+Micrometer `Timer` tracks measurement count and total time, and can publish histograms/percentile histograms depending on configuration. Instead of looking only at the mean, observe:
 
-- **Count:** số lần operation được gọi.
-- **Total time:** tổng thời gian tiêu thụ trong khoảng quan sát.
-- **Mean:** thời gian trung bình, hữu ích để xem xu hướng nhưng dễ che giấu request chậm.
-- **p95/p99:** thời gian mà 95%/99% mẫu không vượt quá; hữu ích để tìm tail latency.
-- **Max:** mẫu lớn nhất trong cửa sổ/khởi động hiện tại tùy registry và backend; không dùng riêng nó làm SLO.
+- **Count:** how many times the operation was called.
+- **Total time:** total time spent during the observation period.
+- **Mean:** average duration, useful for spotting trends but prone to hiding slow requests.
+- **p95/p99:** duration below which 95%/99% of samples fall; useful for spotting tail latency.
+- **Max:** largest sample in the current window/uptime depending on registry and backend; do not use alone as an SLO.
 
-Ví dụ:
+Example:
 
 ```text
 catalog.search.duration
@@ -91,15 +91,15 @@ catalog.search.duration
   p99   = 780 ms
 ```
 
-Mean 84 ms có vẻ tốt, nhưng p99 780 ms cho thấy một nhóm nhỏ người dùng vẫn phải chờ gần một giây. Vì vậy cần theo dõi phân phối và tách operation có đặc tính khác nhau.
+A mean of 84 ms looks good, yet a p99 of 780 ms shows a small subset of users still wait nearly a second. Always inspect distributions and separate operations with different characteristics.
 
-## 4. Đo thời gian action và service bằng Micrometer Timer
+## 4. Measuring Action and Service Duration with Micrometer Timer
 
-### 4.1. Đo ở ranh giới operation nghiệp vụ
+### 4.1. Measuring at the Business Operation Boundary
 
-Một action trong flow thường gọi service để kiểm tra dữ liệu, tính toán hoặc lưu thay đổi. Điểm đo ổn định thường là **method service có tên nghiệp vụ rõ ràng**, vì cùng service có thể được gọi từ flow khác, MVC controller hoặc job.
+A flow action usually invokes a service to validate data, compute values, or persist changes. A stable measurement point is typically a **service method with a clear business name**, because the same service might be called from another flow, an MVC controller, or a batch job.
 
-Ví dụ service tìm kiếm sản phẩm:
+Example product search service:
 
 ```java
 package com.example.catalog;
@@ -121,7 +121,7 @@ public class CatalogService {
             MeterRegistry meterRegistry) {
         this.repository = repository;
         this.searchTimer = Timer.builder("catalog.search.duration")
-                .description("Thời gian tìm kiếm sản phẩm")
+                .description("Product search duration")
                 .publishPercentileHistogram()
                 .tag("operation", "search")
                 .register(meterRegistry);
@@ -133,11 +133,11 @@ public class CatalogService {
 }
 ```
 
-`Timer.record(Supplier<T>)` đo thời gian thực thi supplier và trả lại kết quả. Nếu method ném exception, thời gian vẫn được ghi nhận trước khi exception truyền ra; đây là hành vi hữu ích để phát hiện operation chậm đồng thời thất bại. Nếu muốn phân biệt thành công/thất bại, có thể dùng hai metric hoặc một tag kết quả với **tập giá trị hữu hạn** và bảo đảm cả hai nhánh đều ghi nhận.
+`Timer.record(Supplier<T>)` times the supplier execution and returns its result. If the method throws an exception, duration is still recorded before the exception propagates; this helps detect operations that are both slow and failing. If you want to separate success/failure, use two metrics or a result tag with a **bounded set of values**, ensuring both branches record.
 
-### 4.2. Dùng Timer.Sample khi cần ghi nhận trong finally
+### 4.2. Using `Timer.Sample` When Recording in `finally`
 
-Khi cần bao quanh nhiều lệnh, có thể dùng `Timer.Sample`:
+When wrapping multiple statements, you can use `Timer.Sample`:
 
 ```java
 public OrderResult confirm(OrderCommand command) {
@@ -157,21 +157,21 @@ public OrderResult confirm(OrderCommand command) {
 }
 ```
 
-Trong ứng dụng thật, khai báo sẵn Timer cho các nhãn kết quả hữu hạn để tránh tạo meter liên tục; ví dụ có thể đăng ký hai Timer `result=success` và `result=error` khi khởi tạo service. Không đưa message exception, SQL, order ID hoặc user ID vào tag.
+In real applications, pre-register Timers for bounded result tags to avoid repeated meter lookups/creation; for example, register two Timers `result=success` and `result=error` during service construction. Never put exception messages, SQL, order IDs, or user IDs into tags.
 
-### 4.3. Đo ở FlowExecutionListener khi cần quan sát transition
+### 4.3. Measuring in `FlowExecutionListener` to Observe Transitions
 
-`FlowExecutionListenerAdapter` cung cấp callback `transitionExecuting(...)` và `transitionExecuted(...)`. Chúng hữu ích để biết transition nào được thực thi và mất bao lâu ở mức điều phối flow. Tuy nhiên, một transition có thể bao gồm action, validation và logic khác; Timer này **không thay thế** Timer riêng ở service.
+`FlowExecutionListenerAdapter` provides `transitionExecuting(...)` and `transitionExecuted(...)` callbacks. They help identify which transitions ran and how long they took at the flow orchestration level. However, a transition may include actions, validation, and other logic; this Timer **does not replace** dedicated service-level Timers.
 
-Có thể dùng listener để ghi nhận event/state và bổ sung thời gian tổng quát của transition. Nếu cần đo một action cụ thể, đo ngay ở action/service đó để tránh gắn nhãn theo tên state rồi nhầm lẫn thời gian.
+Listeners can record events/states and provide overall transition timing. When you need to time a specific action, measure right at that action/service rather than tagging by state name and misattributing time.
 
-Không nên giữ một `Timer.Sample` trong `flowScope` rồi dừng ở request sau. Một flow execution có thể resume trên thread khác và cách nhau nhiều phút; Timer như vậy sẽ đo cả thời gian người dùng suy nghĩ thay vì thời gian server xử lý action.
+Never store a `Timer.Sample` in `flowScope` and stop it on a subsequent request. A flow execution can resume on a different thread minutes later; such a Timer would measure user think time rather than server action processing time.
 
-## 5. Đo truy vấn dữ liệu: repository, JDBC và ORM
+## 5. Measuring Data Queries: Repository, JDBC, and ORM
 
-### 5.1. Đo ở ranh giới repository
+### 5.1. Measuring at the Repository Boundary
 
-Đo quanh repository method cho biết một use case truy cập dữ liệu mất bao lâu:
+Timing around repository methods reveals how long a data-access use case takes:
 
 ```java
 public List<ProductSummary> search(SearchCriteria criteria) {
@@ -184,61 +184,61 @@ public List<ProductSummary> search(SearchCriteria criteria) {
 }
 ```
 
-Ưu điểm là metric mang ý nghĩa nghiệp vụ, ví dụ `catalog.search.repository`. Hạn chế: thời gian method có thể bao gồm mapping entity/DTO, xử lý lazy loading, nhiều câu SQL hoặc logic Java; nó không nhất thiết bằng thời gian thực thi một câu SQL tại database.
+The advantage is a business-meaningful metric, such as `catalog.search.repository`. The limitation: method duration may include entity/DTO mapping, lazy loading, multiple SQL statements, or Java logic; it does not necessarily equal the execution time of a single SQL statement in the database.
 
-### 5.2. Đo ở tầng JDBC/DataSource
+### 5.2. Measuring at the JDBC/DataSource Layer
 
-Nếu cần biết **SQL round-trip** mất bao lâu, đặt instrumentation tại DataSource/JDBC hoặc dùng thư viện proxy/telemetry tương thích với driver. Phép đo nên bao quanh thời gian thực thi statement và lấy kết quả; tránh tự viết wrapper không xử lý đầy đủ `PreparedStatement`, batch, connection lifecycle và exception.
+When you need to know how long **SQL round-trips** take, instrument at the DataSource/JDBC layer or use a driver-compatible proxy/telemetry library. Measurements should wrap statement execution and result retrieval; avoid writing custom wrappers that fail to handle `PreparedStatement`, batching, connection lifecycles, and exceptions properly.
 
-Một số lựa chọn:
+Common options:
 
-- DataSource proxy để ghi thời gian từng statement và số lần gọi.
-- APM agent hoặc tracing JDBC để tạo span database.
-- Instrumentation của connection pool để theo dõi số connection đang dùng, thời gian chờ lấy connection và số connection tối đa.
-- Metrics/slow query log của chính database để xác định execution plan, lock wait và I/O.
+- DataSource proxy to record per-statement duration and call counts.
+- APM agent or JDBC tracing to create database spans.
+- Connection pool instrumentation to monitor active connections, connection acquisition wait time, and max pool size.
+- The database's own metrics/slow query log to inspect execution plans, lock waits, and I/O.
 
-**Pool metrics không phải query latency.** Ví dụ `jdbc.connections.active` cho biết số connection đang hoạt động, còn thời gian chờ lấy connection là một chỉ số khác. Một pool bị cạn có thể làm repository method chậm dù bản thân SQL nhanh.
+**Pool metrics are not query latency.** For instance, `jdbc.connections.active` shows how many connections are currently checked out, while connection acquisition wait time is a separate metric. An exhausted pool can make repository methods slow even when the SQL itself is fast.
 
-### 5.3. Quan sát Hibernate/JPA
+### 5.3. Observing Hibernate/JPA
 
-Với Hibernate, có thể dùng statistics hoặc instrumentation tương thích để xem số query, cache hit/miss, flush và các chỉ số ORM. Bật thống kê toàn diện trong môi trường phát triển/staging để chẩn đoán; cân nhắc overhead trước khi bật ở production với lưu lượng cao.
+With Hibernate, use statistics or compatible instrumentation to inspect query counts, cache hits/misses, flushes, and ORM metrics. Enable comprehensive statistics in development/staging for diagnostics; evaluate overhead before enabling in high-traffic production.
 
-Để phân tích một repository method chậm, hãy tách:
+To break down a slow repository method, separate:
 
-1. Thời gian chờ connection.
-2. Thời gian database thực thi câu SQL.
-3. Thời gian truyền dữ liệu từ database.
-4. Thời gian ORM hydrate entity và quản lý persistence context.
-5. Thời gian mapping entity sang DTO và xử lý sau truy vấn.
+1. Time waiting for a connection.
+2. Time the database spends executing the SQL.
+3. Network transfer time from the database.
+4. ORM entity hydration and persistence context management time.
+5. Entity-to-DTO mapping and post-query processing time.
 
-Không kết luận “database chậm” chỉ từ một Timer quanh repository method. Nếu SQL mất 20 ms nhưng method mất 600 ms, vấn đề có thể nằm ở lazy loading, N+1 query, mapping hoặc chờ connection.
+Do not conclude "the database is slow" solely from a Timer around a repository method. If SQL takes 20 ms while the method takes 600 ms, the culprit may be lazy loading, N+1 queries, mapping, or connection pool waits.
 
-### 5.4. Phát hiện N+1 query và truy vấn lặp
+### 5.4. Detecting N+1 Queries and Repeated Queries
 
-Giả sử màn hình danh sách đơn hàng render 30 dòng. Nếu mỗi dòng truy cập quan hệ `customer` và `items` theo lazy loading, một request có thể tạo hàng chục câu SQL.
+Suppose an order list screen renders 30 rows. If each row accesses lazy `customer` and `items` associations, a single request can trigger dozens of SQL statements.
 
-| Dấu hiệu | Khả năng | Hướng điều tra |
+| Symptom | Likely Cause | Investigation Path |
 | --- | --- | --- |
-| Repository method có count query tăng theo số bản ghi | N+1 query | Dùng fetch join/entity graph hoặc truy vấn DTO phù hợp |
-| SQL từng câu nhanh nhưng tổng method chậm | Quá nhiều round-trip | Đếm query/request và xem trace |
-| Query cùng tham số lặp nhiều lần | Service gọi lặp hoặc view truy cập property gây lazy load | Xem call tree và mapping view model |
-| Chỉ trang đầu chậm, trang sau nhanh | Cache hoặc tải dữ liệu khởi tạo | So sánh cold/warm path, không dựa vào một mẫu |
-| p99 tăng cùng connection pool pending | Pool contention hoặc DB saturation | Đối chiếu pool wait, active connections và DB load |
+| Repository method query count scales with record count | N+1 queries | Use fetch joins/entity graphs or appropriate DTO projections |
+| Individual SQL queries are fast, but total method is slow | Too many round-trips | Count queries per request and inspect traces |
+| Identical query with same parameters repeats | Repeated service calls or view property access triggering lazy loads | Inspect call trees and view-model mapping |
+| Only the first page is slow, later pages are fast | Caching or initialization overhead | Compare cold/warm paths; do not rely on a single sample |
+| p99 rises alongside pending connection pool requests | Pool contention or DB saturation | Correlate pool waits, active connections, and DB load |
 
-Ưu tiên sửa nguyên nhân gốc: giảm số query, chọn dữ liệu cần thiết, phân trang và tránh truy cập entity lazy trong view. Tăng kích thước connection pool không tự sửa N+1 query; đôi khi còn làm database quá tải hơn.
+Fix the root cause first: reduce query counts, fetch only needed columns, paginate, and avoid accessing lazy entities in views. Enlarging the connection pool does not fix N+1 queries; sometimes it overloads the database further.
 
-## 6. Đo thời gian render view của Spring Web Flow
+## 6. Measuring Spring Web Flow View Rendering Time
 
-Spring Web Flow cung cấp callback trong `FlowExecutionListener` để quan sát lifecycle của view:
+Spring Web Flow provides callbacks on `FlowExecutionListener` to observe view lifecycles:
 
-- `viewRendering(RequestContext, View)` được gọi trước khi view được render.
-- `viewRendered(RequestContext, View)` được gọi sau khi Web Flow render view.
+- `viewRendering(RequestContext, View)` is called before the view renders.
+- `viewRendered(RequestContext, View)` is called after Web Flow renders the view.
 
-Đây là điểm gắn phù hợp để đo **thời gian render ở tầng Web Flow**. Nó không đo thời gian trình duyệt tải font, JavaScript, ảnh hoặc vẽ pixel; cũng không nhất thiết bao gồm toàn bộ thời gian response được truyền qua mạng.
+This is the right hook for measuring **rendering time at the Web Flow layer**. It does not measure browser loading of fonts, JavaScript, images, or pixel painting; nor does it necessarily include full network transmission time of the response.
 
-### 6.1. Listener đo duration render
+### 6.1. Listener Measuring Render Duration
 
-Ví dụ sau dùng Spring Web Flow 3.x và Micrometer:
+The following example uses Spring Web Flow 3.x and Micrometer:
 
 ```java
 package com.example.observability;
@@ -278,7 +278,7 @@ public final class ViewTimingListener
         long elapsed = System.nanoTime() - (Long) value;
 
         Timer.builder("webflow.view.render.duration")
-                .description("Thời gian Web Flow render view")
+                .description("Spring Web Flow view render duration")
                 .publishPercentileHistogram()
                 .tag("flow", context.getActiveFlow().getId())
                 .register(registry)
@@ -287,13 +287,13 @@ public final class ViewTimingListener
 }
 ```
 
-Đoạn code dùng một khóa riêng trong `requestScope` vì hai callback chạy trong cùng request xử lý view. Nếu ứng dụng có cơ chế render lồng nhau hoặc một request có thể gọi nhiều cặp callback view, hãy dùng stack/tập timestamp trong request scope thay vì một giá trị đơn. Request scope kết thúc sau lượt xử lý nên timestamp không bị giữ qua lần resume tiếp theo.
+The snippet stores a unique key in `requestScope` because both callbacks execute within the same view-handling request. If your application supports nested rendering or a single request can trigger multiple view callback pairs, use a stack/collection of timestamps in request scope instead of a single value. Request scope ends after the turn, so timestamps do not leak into subsequent resumes.
 
-`context.getActiveFlow().getId()` gắn metric với flow đang hoạt động tại thời điểm render. Nếu muốn phân biệt root flow với subflow, phải xác định rõ mục đích: metric ở active flow có thể mang ID subflow; metric root cần đi theo parent session. Không cộng nhầm hai cách phân loại vào cùng một dashboard.
+`context.getActiveFlow().getId()` tags the metric with the flow active at render time. If you need to distinguish root flows from subflows, clarify your intent: the active flow metric carries the subflow ID, whereas root-level attribution follows the parent session. Do not mix both classifications on the same chart.
 
-### 6.2. Đăng ký listener với FlowExecutor
+### 6.2. Registering the Listener with `FlowExecutor`
 
-Chỉ tạo bean listener chưa đủ; cần đăng ký nó vào executor:
+Creating the listener bean is not enough; register it with the executor:
 
 ```java
 @Configuration
@@ -316,22 +316,22 @@ public class WebFlowMetricsConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Ví dụ giả định `flowRegistry` đã được cấu hình và ứng dụng có `MeterRegistry`. Nếu dự án đã có `FlowExecutor` bean, hãy bổ sung listener vào builder của executor hiện tại; không tạo thêm một executor thứ hai chỉ để đo render.
+This example assumes `flowRegistry` is already configured and the application provides a `MeterRegistry`. If the project already has a `FlowExecutor` bean, add the listener to the existing executor's builder; do not create a second executor solely for timing renders.
 
-### 6.3. View timing không phải response timing
+### 6.3. View Timing Is Not Response Timing
 
-`viewRendered` đo đoạn xử lý render của Web Flow. Một số công việc vẫn nằm ngoài khoảng đo:
+`viewRendered` measures Web Flow's rendering phase. Several pieces remain outside this measurement:
 
-- Filter, security filter hoặc servlet wrapper chạy trước/sau handler.
-- Nén response, flush buffer và truyền dữ liệu qua socket.
-- Tốc độ mạng và thời gian trình duyệt tải tài nguyên.
-- JavaScript thực thi, layout, paint và thời điểm người dùng có thể tương tác.
+- Filters, security filters, or servlet wrappers running before/after the handler.
+- Response compression, buffer flushing, and socket transmission.
+- Network speed and browser resource fetching time.
+- JavaScript execution, layout, paint, and time to user interactivity.
 
-Để đo thời gian response ở server, dùng Servlet Filter hoặc MVC HandlerInterceptor. Để đo trải nghiệm thực của người dùng, dùng browser RUM/Web Vitals. Không dùng Timer render để tuyên bố LCP hoặc thời gian tải trang của trình duyệt.
+To measure server response time, use a Servlet Filter or MVC `HandlerInterceptor`. To measure actual user experience, use browser RUM/Web Vitals. Never use a render Timer to claim browser LCP or page load times.
 
-## 7. Đo tổng thời gian request để đối chiếu
+## 7. Measuring Total Request Time for Correlation
 
-Một `HandlerInterceptor` có thể đo khoảng thời gian MVC xử lý handler flow:
+A `HandlerInterceptor` can measure how long MVC spends invoking the flow handler:
 
 ```java
 package com.example.observability;
@@ -386,92 +386,92 @@ public class FlowRequestTimingInterceptor implements HandlerInterceptor {
 }
 ```
 
-Đây là ví dụ cho Spring MVC dùng Jakarta Servlet. Nếu dự án dùng Spring Framework 5/Web Flow 2.x, đổi import Servlet sang `javax.servlet.*` theo dependency đang dùng.
+This example targets Spring MVC with Jakarta Servlet. For projects on Spring Framework 5 / Web Flow 2.x, change the Servlet imports to `javax.servlet.*` to match your dependencies.
 
-Interceptor cần được đăng ký vào MVC config. Phạm vi đo của nó là thời gian handler được MVC gọi; nó có thể bao gồm xử lý flow và render view, nhưng không nhất thiết bao gồm toàn bộ filter chain hoặc thời gian truyền response. Nếu cần đo request từ trước security filter đến sau khi response được commit, dùng Servlet Filter đặt đúng vị trí trong filter chain.
+The interceptor must be registered in MVC configuration. Its measurement covers the time MVC spends in the handler; this includes flow processing and view rendering, though not necessarily the full filter chain or response network flush. To measure from before security filters until after the response commits, place a Servlet Filter at the right position in the filter chain.
 
-## 8. Đọc ba nhóm số đo cùng nhau
+## 8. Reading the Three Metric Groups Together
 
-Giả sử dashboard cho thấy:
+Suppose a dashboard shows:
 
-<text color="secondary" size="sm">Ví dụ minh họa, không phải số liệu benchmark.</text>
+<text color="secondary" size="sm">Illustrative example, not benchmark numbers.</text>
 
-| Chỉ số | p50 | p95 | p99 |
+| Metric | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| Request flow | 420 ms | 1.600 ms | 2.800 ms |
-| Action `order.confirm` | 180 ms | 950 ms | 1.700 ms |
-| Repository `order.load` | 70 ms | 620 ms | 1.100 ms |
+| Flow request | 420 ms | 1,600 ms | 2,800 ms |
+| Action `order.confirm` | 180 ms | 950 ms | 1,700 ms |
+| Repository `order.load` | 70 ms | 620 ms | 1,100 ms |
 | View render | 95 ms | 210 ms | 350 ms |
 
-Diễn giải:
+Interpretation:
 
-- View render khá ổn định; chưa có dấu hiệu là nút thắt chính.
-- Action có p95 cao; cần xem trace bên trong action, service bên ngoài và repository.
-- Repository có p95 tăng mạnh; cần xem query count, SQL latency, pool wait và ORM mapping.
-- Request p95 lớn hơn các số đo trên vì còn các công đoạn khác như security, binding, validation, flow execution và response preparation.
+- View render is fairly steady; not yet showing signs of being the primary bottleneck.
+- The action has high p95; inspect traces inside the action, external services, and repositories.
+- The repository has a sharp jump at p95; check query counts, SQL latency, pool wait, and ORM mapping.
+- Request p95 exceeds all individual measurements above due to other stages such as security, binding, validation, flow execution, and response preparation.
 
-Không trừ p95 của các Timer để tìm phần “còn lại”. Các percentile là phân vị độc lập, có thể đến từ những request khác nhau; tổng p95 không bằng tổng các p95 thành phần. Muốn phân rã một request cụ thể, dùng distributed trace/span có cùng trace ID và quan hệ parent-child.
+Do not subtract Timer p95s to find "the remainder". Percentiles are independent quantiles that can come from different requests; total p95 does not equal the sum of component p95s. To break down a specific request, use distributed traces/spans sharing a trace ID and parent-child relationships.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Quan sát | Bước tiếp theo |
+| Observation | Next Step |
 | --- | --- |
-| Request chậm, action chậm, query nhanh | Xem service bên ngoài, CPU, validation và logic Java |
-| Request chậm, repository chậm, SQL nhanh | Xem ORM, lazy loading, mapping và connection pool |
-| Request chậm, view render chậm | Xem JSP/taglib, template, dữ liệu view và vòng lặp render |
-| Request chậm, cả ba nhóm đều nhanh | Đo security/filter, binding, serialization, network và các đoạn chưa instrument |
-| Chỉ p99 tăng, mean ổn định | Tìm tail latency, lock, GC pause, pool wait hoặc downstream timeout |
-| Count query tăng theo số dòng hiển thị | Kiểm tra N+1 query và lazy loading trong view |
+| Request slow, action slow, queries fast | Inspect external services, CPU, validation, and Java logic |
+| Request slow, repository slow, SQL fast | Inspect ORM, lazy loading, mapping, and connection pool |
+| Request slow, view render slow | Inspect JSP/taglibs, templates, view data, and render loops |
+| Request slow, all three groups fast | Measure security/filters, binding, serialization, network, and uninstrumented gaps |
+| Only p99 rises, mean steady | Look for tail latency, locks, GC pauses, pool waits, or downstream timeouts |
+| Query count scales with displayed rows | Check N+1 queries and lazy loading in the view |
 
-## 9. Tránh đo sai và tạo overhead
+## 9. Avoiding Misleading Measurements and Overhead
 
-### 9.1. Không dùng tag có cardinality cao
+### 9.1. Do Not Use High-Cardinality Tags
 
-Metric label phải là tập giá trị nhỏ, ổn định:
+Metric labels must be a small, stable set of values:
 
-**Nên dùng:**
+**Recommended:**
 
 - `flow`: `checkout`, `signup`, `searchCatalog`.
 - `operation`: `order.confirm`, `catalog.search`, `address.verify`.
 - `result`: `success`, `error`, `cancelled`.
-- `view`: các ID view tĩnh, nếu số lượng nhỏ và đã được kiểm soát.
+- `view`: static view IDs, if few and controlled.
 
-**Không dùng:**
+**Avoid:**
 
-- execution key, session ID, user ID, email, order ID, booking ID.
-- URL đầy đủ có query string hoặc path động.
-- SQL nguyên văn, tham số SQL, exception message.
-- Tên state/view do người dùng cung cấp.
+- execution keys, session IDs, user IDs, emails, order IDs, booking IDs.
+- full URLs with query strings or dynamic paths.
+- raw SQL, SQL parameters, exception messages.
+- user-supplied state/view names.
 
-Cardinality tăng làm tăng bộ nhớ, kích thước registry và chi phí backend metrics. Dữ liệu định danh cần cho điều tra nên đặt trong log/trace có kiểm soát, không đặt trong metric labels.
+High cardinality inflates memory, registry size, and metrics backend costs. Identifying details needed for investigation belong in access-controlled logs/traces, not metric labels.
 
-### 9.2. Đừng đo cùng một operation ở quá nhiều tầng rồi cộng lại
+### 9.2. Do Not Measure the Same Operation at Many Layers and Sum Them
 
-Ví dụ một lần gọi `orderRepository.save()` có thể nằm bên trong `orderService.confirm()`, và cả hai đều có Timer. Đây là hai khoảng đo lồng nhau:
+For instance, a call to `orderRepository.save()` may execute inside `orderService.confirm()`, with both wrapped in Timers. These are nested intervals:
 
 ```text
 order.confirm.duration
 └── order.repository.save.duration
 ```
 
-Nếu cộng hai tổng thời gian, bạn đếm phần save hai lần. Hãy dùng metric cấp cao để theo dõi use case và metric cấp thấp để tìm nguyên nhân; không cộng chúng thành tổng server time.
+Adding both totals double-counts the save time. Use high-level metrics to monitor use cases and low-level metrics to isolate root causes; never sum them into total server time.
 
-### 9.3. Tránh log từng query trong production nếu không cần
+### 9.3. Avoid Logging Every Query in Production Unless Needed
 
-SQL log đầy đủ có thể tạo I/O lớn, tăng chi phí xử lý và lộ giá trị parameter. Ưu tiên metrics tổng hợp, trace sampling và slow query log có ngưỡng. Khi cần điều tra, bật chi tiết trong thời gian giới hạn, bảo vệ quyền truy cập và tắt sau khi hoàn tất.
+Full SQL logging generates heavy I/O, increases processing overhead, and risks exposing parameter values. Prefer aggregated metrics, trace sampling, and thresholded slow-query logs. When investigating an issue, enable detailed logging for a bounded window, protect access, and disable it once done.
 
-### 9.4. Không để instrumentation làm hỏng nghiệp vụ
+### 9.4. Never Let Instrumentation Break Business Logic
 
-- Timer phải có overhead thấp và không gọi hệ thống từ xa đồng bộ trong callback.
-- Nếu metrics backend tạm lỗi, request nghiệp vụ vẫn phải xử lý được.
-- Không ném exception từ listener chỉ vì registry không sẵn sàng.
-- Không lưu timestamp hoặc Timer.Sample xuyên qua nhiều request của flow.
-- Không giữ ThreadLocal sau khi request kết thúc.
-- Không gọi truy vấn bổ sung chỉ để tạo metric; instrumentation phải quan sát công việc đang có.
+- Timers must have low overhead and never make synchronous remote calls inside callbacks.
+- If the metrics backend experiences a temporary outage, business requests must still succeed.
+- Never throw exceptions from listeners simply because the registry is unavailable.
+- Never keep timestamps or `Timer.Sample` across multiple flow requests.
+- Never leave `ThreadLocal` values behind after a request finishes.
+- Never execute extra queries solely to generate metrics; instrumentation must observe existing work.
 
-## 10. Kết hợp logs và tracing để tìm request chậm
+## 10. Combining Logs and Tracing to Find Slow Requests
 
-Metrics cho biết xu hướng tổng hợp; logs/traces giúp xác định **một request cụ thể**. Với distributed tracing, một trace có thể chứa:
+Metrics reveal aggregate trends; logs/traces identify **a specific request**. With distributed tracing, a trace might look like:
 
 ```text
 HTTP POST /checkout (server span)
@@ -484,38 +484,38 @@ HTTP POST /checkout (server span)
 └── View render checkout/complete
 ```
 
-Mô hình này giúp phân biệt thời gian tự thân và thời gian chờ downstream. Tuy nhiên, không phải mọi phiên bản Web Flow đều tự tạo span cho từng callback. Nếu cần span riêng cho flow action hoặc view, instrument ở service/listener và truyền trace context đúng qua request; không tự giả định execution tồn tại trên cùng thread giữa các request.
+This structure distinguishes self-time from downstream wait time. However, not every Web Flow version creates spans for every callback automatically. When you need dedicated spans for flow actions or views, instrument in services/listeners and propagate trace context properly across requests; never assume an execution stays on the same thread across requests.
 
-Một log chẩn đoán hữu ích có thể gồm:
+A useful diagnostic log entry may include:
 
-- Correlation/trace ID do hệ thống quan sát sinh.
-- Flow ID và state ID tĩnh.
-- Tên operation đã chuẩn hóa.
-- Duration, result và loại exception.
-- Thời điểm UTC để đối chiếu với database/app logs.
+- Correlation/trace ID generated by the observability platform.
+- Static flow ID and state ID.
+- Standardized operation name.
+- Duration, result, and exception class.
+- UTC timestamp for cross-referencing database/app logs.
 
-Không log execution key hoặc toàn bộ `flowScope`. Nếu cần liên kết các request thuộc cùng một flow, dùng run ID nội bộ được bảo vệ, không đưa ID này thành metric label và không xem nó là khóa xác thực.
+Never log execution keys or entire `flowScope` contents. If you need to link requests belonging to the same flow, use a protected internal run ID—never turn that ID into a metric label or treat it as an authentication token.
 
-## 11. Quy trình điều tra khi p95/p99 tăng
+## 11. Investigation Workflow When p95/p99 Spikes
 
-Khi dashboard cảnh báo request flow vượt ngưỡng:
+When a dashboard alerts that flow requests exceed thresholds:
 
-1. **Xác định phạm vi:** flow nào, endpoint nào, khoảng thời gian nào và thay đổi deploy nào xảy ra trước đó.
-2. **Xem request latency:** so sánh p50/p95/p99, tỷ lệ lỗi và số request.
-3. **Đối chiếu action Timer:** tìm operation có p95 tăng, kiểm tra trace và downstream.
-4. **Đối chiếu repository/query:** xem query count, SQL duration, pool wait, DB CPU/lock và ORM mapping.
-5. **Đối chiếu view Timer:** kiểm tra template, taglib, vòng lặp, số lượng item và lazy loading trong quá trình render.
-6. **Kiểm tra runtime:** CPU, heap, GC, thread pool, connection pool, network và lỗi timeout.
-7. **Tạo kịch bản tái hiện:** dùng dữ liệu đại diện và tải gần thực tế; đo trước/sau cùng điều kiện.
-8. **Xác minh tác động:** latency giảm mà kết quả nghiệp vụ, validation, transaction và xử lý lỗi vẫn đúng.
+1. **Scope the issue:** which flow, endpoint, timeframe, and any preceding deploys.
+2. **Check request latency:** compare p50/p95/p99, error rates, and request volume.
+3. **Check action Timers:** find operations with elevated p95, inspect traces and downstream dependencies.
+4. **Check repository/queries:** review query counts, SQL duration, pool waits, DB CPU/locks, and ORM mapping.
+5. **Check view Timers:** inspect templates, taglibs, loops, item counts, and lazy loading during rendering.
+6. **Check runtime:** CPU, heap, GC, thread pools, connection pools, network, and timeout errors.
+7. **Create a reproducer:** use representative data and realistic load; measure before/after under identical conditions.
+8. **Verify impact:** latency drops while business results, validation, transactions, and error handling remain intact.
 
-Không tối ưu chỉ dựa vào một request mẫu. Dùng baseline theo giờ/ngày và xem cả phân phối. Nếu view chậm do 1000 dòng dữ liệu, việc thay template engine có thể không giải quyết gốc rễ; phân trang hoặc giảm dữ liệu render thường hiệu quả hơn.
+Do not optimize based on a single sample request. Use hourly/daily baselines and look at full distributions. If a view is slow due to rendering 1,000 rows, swapping template engines may not address the root cause; pagination or reducing rendered data is usually more effective.
 
-## 12. Kiểm thử instrumentation
+## 12. Testing Instrumentation
 
-Kiểm thử giúp bảo đảm metrics được ghi khi operation thành công và khi exception xảy ra. Với Micrometer, `SimpleMeterRegistry` phù hợp cho unit test mà không cần Prometheus server.
+Testing verifies that metrics are recorded both when operations succeed and when exceptions occur. With Micrometer, `SimpleMeterRegistry` is well suited for unit tests without needing a real Prometheus server.
 
-Ví dụ kiểm tra service Timer:
+Example test for a service Timer:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -542,53 +542,53 @@ class CatalogServiceMetricsTest {
 }
 ```
 
-Đây là ví dụ rút gọn; trong dự án thật, tạo repository stub phù hợp interface và import đầy đủ `List`/`SearchCriteria`. Ngoài unit test, nên có các kiểm thử sau:
+This is a condensed example; in real projects, provide a repository stub matching your interface and import `List`/`SearchCriteria` properly. Beyond unit tests, include these checks:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to Verify |
 | --- | --- |
-| Action thành công | Timer count tăng một lần, result đúng |
-| Action ném exception | Duration vẫn được ghi, lỗi vẫn được truyền ra |
-| Repository có nhiều query | Query count và duration khớp instrumentation được chọn |
-| View render bình thường | Cặp callback ghi một mẫu view duration |
-| Render phát sinh exception | Exception được quan sát; không để timestamp tồn tại sang request khác |
-| Subflow render | Metric được gắn flow/subflow theo chính sách đã chọn |
-| Hai request đồng thời | Không chia sẻ timestamp qua ThreadLocal hoặc field mutable |
-| Metrics registry không sẵn sàng | Nghiệp vụ không bị thay đổi hoặc thất bại do instrumentation |
+| Action succeeds | Timer count increments once, result tag is correct |
+| Action throws exception | Duration is still recorded, exception still propagates |
+| Repository executes multiple queries | Query count and duration match chosen instrumentation |
+| Normal view render | Callback pair records one view duration sample |
+| Render throws exception | Exception is observed; no stale timestamp leaks to another request |
+| Subflow render | Metric is tagged with flow/subflow per chosen policy |
+| Two concurrent requests | No timestamp sharing via `ThreadLocal` or mutable fields |
+| Metrics registry unavailable | Business behavior does not change or fail due to instrumentation |
 
-Test listener cần khởi tạo flow execution hoặc mock callback phù hợp với API đang dùng; test Timer riêng lẻ không chứng minh listener đã được đăng ký vào `FlowExecutor`. Một integration test nên khởi chạy flow XML, render một view và xác nhận metric thực sự xuất hiện.
+Listener tests should initialize a flow execution or mock callbacks matching the API in use; testing Timers in isolation does not prove the listener is registered on `FlowExecutor`. Include an integration test that launches flow XML, renders a view, and verifies the metric actually appears.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một flow `checkout` có các bước `cart → address → review → complete`. Người dùng phản ánh màn hình review đôi lúc tải rất chậm. Hãy thiết kế đo lường:
+A `checkout` flow has steps `cart → address → review → complete`. Users report that the review screen occasionally loads very slowly. Design the instrumentation:
 
-1. Đo tổng HTTP request bằng MVC interceptor hoặc filter.
-2. Đo service `checkout.calculateTotal` và `checkout.confirm` bằng Micrometer Timer.
-3. Đo repository đọc sản phẩm, tồn kho và lưu đơn; nếu cần, bổ sung JDBC/DataSource tracing để biết thời gian SQL thực.
-4. Đăng ký `FlowExecutionListenerAdapter` và đo khoảng `viewRendering` đến `viewRendered` cho view review.
-5. Tạo dashboard hiển thị count, mean, p95 và p99 theo operation/flow.
-6. Dùng trace để xác định một request review chậm là do N+1 query, connection pool wait hay template render.
-7. Kiểm tra metrics labels không có order ID, user ID, execution key hoặc SQL parameter.
-8. Viết unit test với `SimpleMeterRegistry` và integration test xác nhận listener được gắn vào executor.
+1. Measure total HTTP request time via an MVC interceptor or filter.
+2. Measure services `checkout.calculateTotal` and `checkout.confirm` with Micrometer Timers.
+3. Measure repositories reading products, inventory, and saving orders; if needed, add JDBC/DataSource tracing to see true SQL time.
+4. Register a `FlowExecutionListenerAdapter` and measure `viewRendering` to `viewRendered` for the review view.
+5. Build a dashboard displaying count, mean, p95, and p99 by operation/flow.
+6. Use traces to determine whether a slow review request stems from N+1 queries, connection pool waits, or template rendering.
+7. Verify metric labels contain no order ID, user ID, execution key, or SQL parameters.
+8. Write unit tests with `SimpleMeterRegistry` and an integration test verifying the listener is wired to the executor.
 
-**Tiêu chí đạt:** phân biệt được request latency, service/action duration, SQL/query duration và view render duration; giải thích được các khoảng đo lồng nhau; xác định nút thắt từ trace thay vì cộng các percentile; và instrumentation không làm thay đổi hành vi flow.
+**Acceptance criteria:** distinguishes request latency, service/action duration, SQL/query duration, and view render duration; explains nested intervals; identifies bottlenecks from traces rather than summing percentiles; and instrumentation does not alter flow behavior.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- Đo riêng **action/service**, **repository/database** và **view rendering** để xác định đúng công đoạn gây chậm.
-- Dùng `System.nanoTime()` hoặc `Micrometer Timer` để đo duration; dùng percentile p95/p99 cùng count, không chỉ nhìn mean.
-- `FlowExecutionListenerAdapter` có callback `viewRendering`/`viewRendered` để đo thời gian render trong Web Flow; callback không đo browser paint hoặc toàn bộ network.
-- Đo service ở ranh giới operation; đo SQL ở DataSource/JDBC/ORM khi cần phân tích sâu hơn.
-- `FlowExecutionListener` quan sát lifecycle; Timer cho một action cụ thể nên đặt tại action/service đó.
-- Không giữ `Timer.Sample` hoặc timestamp qua nhiều request trong flow; mỗi request có thể chạy trên thread khác.
-- Không dùng execution key, session ID, user ID, order ID, SQL hoặc exception message làm metric tag.
-- Metrics cho xu hướng, traces/logs cho request cụ thể; không cộng các Timer lồng nhau hoặc cộng p95 của các tầng.
-- Kiểm tra cả connection pool, N+1 query, ORM mapping, template và runtime trước khi quyết định tối ưu.
+- Measure **actions/services**, **repositories/databases**, and **view rendering** separately to pinpoint which stage causes slowness.
+- Use `System.nanoTime()` or `Micrometer Timer` to measure durations; rely on p95/p99 percentiles alongside counts, not mean alone.
+- `FlowExecutionListenerAdapter` provides `viewRendering`/`viewRendered` callbacks to measure rendering inside Web Flow; callbacks do not capture browser painting or full network transfer.
+- Measure services at operation boundaries; instrument SQL at DataSource/JDBC/ORM layers when deeper analysis is required.
+- `FlowExecutionListener` observes lifecycles; Timers for a specific action belong on that action/service.
+- Never carry `Timer.Sample` or timestamps across multiple flow requests; each request may execute on a different thread.
+- Never use execution keys, session IDs, user IDs, order IDs, SQL, or exception messages as metric tags.
+- Metrics show trends, traces/logs diagnose specific requests; never sum nested Timers or layer percentiles.
+- Check connection pools, N+1 queries, ORM mapping, templates, and runtime conditions before deciding on optimizations.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): flow execution lifecycle, listeners, views và Spring MVC integration.
-- [FlowExecutionListenerAdapter Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/listener/FlowExecutionListenerAdapter.html): callback cho transition, state, view rendering và session.
-- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer, count, total time, histogram và percentile.
-- [Micrometer – MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): đăng ký và quản lý meter.
-- [Spring Framework – JDBC](https://docs.spring.io/spring-framework/reference/data-access/jdbc.html): truy cập dữ liệu và tích hợp JDBC.
-- [Hibernate ORM – Statistics](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#statistics): thống kê hoạt động ORM để hỗ trợ điều tra truy vấn.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): flow execution lifecycle, listeners, views, and Spring MVC integration.
+- [FlowExecutionListenerAdapter Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/listener/FlowExecutionListenerAdapter.html): callbacks for transitions, states, view rendering, and sessions.
+- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer, count, total time, histograms, and percentiles.
+- [Micrometer – MeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): registering and managing meters.
+- [Spring Framework – JDBC](https://docs.spring.io/spring-framework/reference/data-access/jdbc.html): data access and JDBC integration.
+- [Hibernate ORM – Statistics](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#statistics): ORM activity statistics for query investigation.

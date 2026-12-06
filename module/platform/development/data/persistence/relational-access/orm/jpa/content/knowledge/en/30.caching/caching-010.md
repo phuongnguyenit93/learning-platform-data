@@ -1,21 +1,21 @@
-# Kiểm chứng cache bằng kết quả và số truy vấn thực tế trong JPA
+# Verifying Caching Through Results and Actual Query Counts in JPA
 
-Khi một ứng dụng sử dụng **Jakarta Persistence (JPA)**, việc bật cache hoặc nhìn thấy annotation `@Cacheable` chưa đủ để khẳng định hệ thống đã giảm truy vấn database. Một bài kiểm chứng tốt phải trả lời **đồng thời hai câu hỏi**:
+When an application uses **Jakarta Persistence (JPA)**, turning on caching or seeing a `@Cacheable` annotation is insufficient to claim the system reduced database queries. A sound verification test must answer **two questions simultaneously**:
 
-1. **Kết quả có đúng không?** Entity, dữ liệu và số bản ghi trả về có phản ánh hợp đồng nghiệp vụ và các thay đổi đã commit không?
-2. **Truy vấn thực tế diễn ra thế nào?** Có bao nhiêu SQL statements thực sự được gửi tới JDBC/database, bao nhiêu lần cache hit/miss, truy vấn nào được tránh và truy vấn nào vẫn được chạy?
+1. **Are the results accurate?** Do returned entities, field values, and record counts reflect business contracts and committed changes?
+2. **What queries actually ran?** How many SQL statements were truly sent to JDBC/the database, how many cache hits/misses occurred, which queries were avoided, and which still executed?
 
-Nếu chỉ kiểm tra response đúng, cache có thể **không hề phát huy tác dụng**. Nếu chỉ kiểm tra số SQL giảm, cache có thể **trả dữ liệu cũ hoặc sai phạm vi người dùng**. Vì vậy, cần kiểm thử cả **correctness** và **observable cache behavior** trong một môi trường có thể lặp lại.
+If you verify only response accuracy, caching may **not be doing anything at all**. If you verify only that SQL counts dropped, caching may be **serving stale data or crossing user scopes**. Thus, test both **correctness** and **observable cache behavior** in a repeatable environment.
 
-Bài thuộc chương **Bộ nhớ đệm** của chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào **kiểm chứng cache bằng kết quả và số truy vấn thực tế**. Các ví dụ dùng Java 17+, `jakarta.persistence`, JUnit 5 và Hibernate 6 khi cần công cụ đo; chỉ rõ phần nào là chuẩn JPA và phần nào phụ thuộc provider.
+This lesson belongs to the **Caching** chapter of the **Data Persistence Relational Access ORM JPA** topic, focusing on **verifying caching through results and actual query counts**. Examples use Java 17+, `jakarta.persistence`, JUnit 5, and Hibernate 6 where measurement tooling is needed, clearly noting what is standard JPA versus provider-dependent.
 
-**Thông điệp chính:** *Cache chỉ được xem là đã kiểm chứng khi ta có fixture và ranh giới đo rõ ràng, xác nhận dữ liệu trả về đúng, đồng thời quan sát được số SQL và những cache counters ở đúng phạm vi.*
+**Main takeaway:** *Caching is only verified when you establish clear fixtures and measurement boundaries, assert accurate returned data, and observe SQL counts and cache counters at the right scope.*
 
 ---
 
-## 1. Ba cơ chế thường bị gọi chung là “cache”
+## 1. Three Mechanisms Often Lumped Together as "Cache"
 
-Trong JPA, không phải mọi lần tránh SQL đều bắt nguồn từ cùng một loại cache.
+In JPA, not every avoided SQL query comes from the same kind of cache.
 
 ~~~text
 Application / service
@@ -27,7 +27,7 @@ Application / service
    Persistence context
    First-level cache (L1)
          |
-         | nếu chưa có managed entity tương ứng
+         | if no matching managed entity exists yet
          v
    Shared second-level cache (L2)
          |
@@ -35,14 +35,14 @@ Application / service
          v
        Database
 
-Một JPQL query có thể đi qua cơ chế query cache
-riêng để tái sử dụng danh sách kết quả hoặc dữ liệu
-đã được lưu theo quy tắc của provider.
+A JPQL query may pass through a separate query cache
+mechanism to reuse result lists or data
+stored according to provider rules.
 ~~~
 
-### 1.1. First-level cache (L1)
+### 1.1. First-Level Cache (L1)
 
-L1 là **identity map của persistence context**. Khi một entity đã được quản lý trong context, `em.find(Entity.class, id)` lần nữa thường trả **đúng managed Java instance đó** mà không cần SELECT thêm.
+L1 is the **persistence context's identity map**. Once an entity is managed in the context, calling `em.find(Entity.class, id)` again typically returns **that exact managed Java instance** without an extra SELECT.
 
 ~~~java
 InventoryItem first =
@@ -54,11 +54,11 @@ InventoryItem second =
 assertSame(first, second);
 ~~~
 
-Điều được chứng minh ở đây là **identity và phạm vi context**. Không được từ đó suy luận rằng L2 hoặc query cache đã hoạt động.
+What is proven here is **identity and context scope**. Never infer from this that L2 or the query cache is working.
 
-### 1.2. Second-level cache (L2)
+### 1.2. Second-Level Cache (L2)
 
-L2 thường là **shared cache giữa các persistence contexts** của cùng provider/factory, nếu được hỗ trợ và cấu hình. Nó có thể tránh truy vấn database ngay cả khi EntityManager mới chưa quản lý entity đó.
+L2 is typically a **shared cache across persistence contexts** of the same provider/factory, if supported and configured. It can avoid database queries even when a fresh EntityManager does not yet manage that entity.
 
 ~~~text
 EntityManager A                 EntityManager B
@@ -74,13 +74,13 @@ EntityManager A                 EntityManager B
                    Database
 ~~~
 
-Hai EntityManagers **không chia sẻ cùng một managed instance** chỉ vì L2 hit. Một L2 hit giúp tái tạo/trả entity data cho context mới theo provider, còn identity của object vẫn được quản lý riêng trong từng L1.
+Two EntityManagers **do not share the same managed instance** just because of an L2 hit. An L2 hit reconstructs/returns entity data for the new context per provider, while object identity stays managed separately within each L1.
 
-### 1.3. Query cache
+### 1.3. Query Cache
 
-Query cache lưu hoặc tái sử dụng **kết quả của một truy vấn** theo query/parameters và quy tắc invalidation của provider. Với Hibernate, một JPQL query **không tự động được cache** chỉ vì entity bên trong có cache L2.
+Query caching stores or reuses **results of a query** by query/parameters and provider invalidation rules. In Hibernate, a JPQL query **is not automatically cached** merely because the underlying entity has L2 caching.
 
-Ví dụ Hibernate-specific:
+Hibernate-specific example:
 
 ~~~java
 List<InventoryItem> items = em.createQuery(
@@ -97,61 +97,61 @@ List<InventoryItem> items = em.createQuery(
 .getResultList();
 ~~~
 
-Query cache còn cần **được bật và có cache backend phù hợp**. Hint đơn lẻ không phải bằng chứng rằng query result cache đang hoạt động.
+Query caching also needs **to be enabled and backed by a suitable cache backend**. A lone hint is not proof that query result caching is operating.
 
-### 1.4. Bảng đối chiếu
+### 1.4. Comparison Table
 
-| Cơ chế | Phạm vi | Có tự cache mọi JPQL query? | Cách kiểm chứng trọng tâm |
+| Mechanism | Scope | Auto-Caches All JPQL Queries? | Key Verification Method |
 | --- | --- | --- | --- |
-| L1 | Một persistence context | Không | `assertSame`, `em.contains`, delta SQL trong cùng context |
-| L2 | Chia sẻ giữa contexts tùy provider | Không | Hai EM mới, L2 hit/miss, delta SQL load entity |
-| Query cache | Theo provider/query key | Chỉ query được cấu hình và đủ điều kiện | Query miss/hit và SQL SELECT count |
-| Application cache | Tầng service khác JPA | Theo thiết kế riêng | Key, TTL/invalidation, quyền và source-of-truth |
+| L1 | One persistence context | No | `assertSame`, `em.contains`, SQL delta in same context |
+| L2 | Shared across contexts per provider | No | Two fresh EMs, L2 hit/miss, entity-load SQL delta |
+| Query cache | Per provider/query key | Only configured, eligible queries | Query miss/hit and SQL SELECT count |
+| Application cache | Service tier outside JPA | Per custom design | Keys, TTL/invalidation, permissions, and source of truth |
 
-**Không lấy một chỉ số chung “cache hit” để kết luận cả L1, L2 và query cache đều tốt.**
+**Never use one generic "cache hit" metric to conclude L1, L2, and query cache are all healthy.**
 
 ---
 
-## 2. Mục tiêu kiểm chứng: dữ liệu đúng và truy vấn được tránh
+## 2. Verification Goals: Accurate Data and Avoided Queries
 
-Một test có ý nghĩa nên có **hai nhóm assertions**.
+A meaningful test should contain **two assertion groups**.
 
-**Nhóm A — kết quả:**
+**Group A — Results:**
 
-- Đúng entity ID, SKU, quantity, version.
-- Cùng context trả cùng managed instance.
-- Hai contexts trả object Java độc lập.
-- Sau update/commit, context mới nhìn thấy dữ liệu phù hợp với transaction isolation và cache strategy.
-- Không vô tình trả dữ liệu của tenant/user khác.
-- Không mất hàng hoặc sai thứ tự khi query có bộ lọc.
+- Exact entity ID, SKU, quantity, version.
+- Same context returns the same managed instance.
+- Two contexts return independent Java objects.
+- After update/commit, a fresh context sees data matching transaction isolation and cache strategy.
+- Never accidentally return another tenant/user's data.
+- No missing rows or wrong sort order on filtered queries.
 
-**Nhóm B — hành vi:**
+**Group B — Behavior:**
 
-- Lần đầu load một ID khi L1/L2 miss cần bao nhiêu SELECT?
-- Lần thứ hai cùng context có tạo SELECT mới không?
-- Lần đầu load bằng EM mới nhưng L2 warm có tránh được SELECT không?
-- JPQL query có tiếp tục chạy SQL nếu query cache chưa bật?
-- Bật query cache và lặp lại đúng query có tạo query cache hit không?
-- Sau update, cache result có được invalidated/refreshed đúng hay không?
-- Với collection LAZY, số SELECT có tăng theo số parent (N+1) không?
+- How many SELECTs does the first load of an ID need on L1/L2 miss?
+- Does a second load in the same context emit a new SELECT?
+- Does the first load in a fresh EM with warm L2 avoid a SELECT?
+- Does a JPQL query keep running SQL when query caching is off?
+- With query caching on, does repeating the exact query produce a query cache hit?
+- After updates, are cached results invalidated/refreshed properly?
+- With LAZY collections, do SELECT counts scale with parent count (N+1)?
 
-Ví dụ bảng kỳ vọng **giả định với một entity đơn giản, không có eager associations và môi trường thử nghiệm được cô lập**:
+Hypothetical expectation table **assuming a simple entity, no eager associations, and an isolated test environment**:
 
-| Thử nghiệm | Kết quả phải đúng | Kỳ vọng quan sát |
+| Trial | Required Result Accuracy | Observable Expectation |
 | --- | --- | --- |
-| `find(id)` đầu tiên, cold cache | Đúng row | Có DB SELECT khi không có cache hit |
-| `find(id)` lần 2, cùng EM | Cùng instance | Không thêm SELECT entity-by-ID |
-| `find(id)` từ EM khác, L2 bật/warm | Đúng dữ liệu, object khác | Có thể L2 hit, không cần SELECT |
-| `find(id)` từ EM khác, L2 tắt | Đúng dữ liệu, object khác | Thường có SELECT |
-| JPQL filter không query cache | Đúng tập kết quả | Query vẫn có thể chạy SQL mỗi lần |
-| JPQL filter query cache warm | Đúng tập kết quả | Query-cache hit; SELECT thực tế tùy state/cấu hình |
-| Update rồi kiểm tra ở context mới | Giá trị mới | Không nhận dữ liệu stale do cache sai |
+| First `find(id)`, cold cache | Exact row | DB SELECT runs without cache hit |
+| Second `find(id)`, same EM | Same instance | No extra entity-by-ID SELECT |
+| `find(id)` from another EM, L2 on/warm | Accurate data, different object | Potential L2 hit, no SELECT needed |
+| `find(id)` from another EM, L2 off | Accurate data, different object | Usually emits SELECT |
+| Filtered JPQL without query cache | Accurate result set | Query can run SQL each time |
+| Filtered JPQL with warm query cache | Accurate result set | Query-cache hit; actual SELECTs depend on state/config |
+| Update then check in fresh context | New value | No stale data from faulty cache |
 
-Chữ **“thường”, “có thể”, “kỳ vọng”** ở đây rất quan trọng: số SQL là đặc điểm cụ thể của provider, cache backend, dialect, mapping, flush mode và test fixture. Đừng áp một hằng số phổ quát lên mọi JPA implementation.
+Words like **"usually," "may," "expectation"** matter here: exact SQL counts depend on provider, cache backend, dialect, mappings, flush mode, and test fixtures. Never force one universal constant onto every JPA implementation.
 
-## 3. Entity mẫu và dữ liệu thử nghiệm
+## 3. Sample Entity and Test Data
 
-Dùng một entity nhỏ, không có association EAGER, để tách cache behavior khỏi N+1/lazy loading.
+Use a small entity with no EAGER associations to isolate cache behavior from N+1/lazy loading.
 
 ~~~java
 package com.example.inventory.domain;
@@ -219,7 +219,7 @@ public class InventoryItem {
 }
 ~~~
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -232,14 +232,14 @@ CREATE TABLE inventory_items (
 );
 ~~~
 
-Những điều cần hiểu:
+Points to understand:
 
-- `@Cacheable` là metadata JPA về eligibility với shared cache; **nó không tự cài cache provider/backend**.
-- `@Version` giúp kiểm tra optimistic concurrency; không tự đồng bộ mọi L1 contexts đang giữ entity cũ.
-- Entity không khai báo `@ManyToOne`/`@OneToMany`, giúp test entity-by-ID dễ cô lập.
-- Cấu hình `GenerationType.IDENTITY` có thể khiến INSERT được phát sớm; **không đếm SQL của fixture vào số SELECT của phép đo**.
+- `@Cacheable` is JPA metadata for shared-cache eligibility; **it does not install a cache provider/backend by itself**.
+- `@Version` checks optimistic concurrency; it does not auto-sync L1 contexts holding stale entities.
+- Having no `@ManyToOne`/`@OneToMany` keeps entity-by-ID tests cleanly isolated.
+- `GenerationType.IDENTITY` can force early INSERTs; **never include fixture SQL inside measurement SELECT counts**.
 
-### 3.1. Fixture phải được commit trước phép đo
+### 3.1. Fixtures Must Commit Before Measuring
 
 ~~~java
 private static Long createFixture(
@@ -275,47 +275,47 @@ private static Long createFixture(
 }
 ~~~
 
-Đây là helper cho **application-managed RESOURCE_LOCAL EntityManager**. Với Spring/JTA, transaction do framework/container quản lý nên dùng fixture helper tương ứng.
+This helper suits **application-managed RESOURCE_LOCAL EntityManagers**. With Spring/JTA, transactions are managed by the framework/container, so use a matching fixture helper.
 
-Không dùng cùng EntityManager của fixture để đo cold-cache read, bởi persistence context vừa tạo fixture đã có managed instance của entity đó.
+Never reuse the fixture's EntityManager to measure a cold-cache read, because the persistence context that created the fixture already holds a managed instance of that entity.
 
-### 3.2. Giá trị kỳ vọng phải xác định
+### 3.2. Expected Values Must Be Explicit
 
-Giả sử fixture tạo:
+Suppose the fixture creates:
 
 ~~~text
 id       = runtime-generated ID
 sku      = unique SKU
 quantity = 10
-version  = giá trị do provider quản lý
+version  = provider-managed value
 ~~~
 
-Test nên assert ít nhất ID và quantity, khi cần thì SKU/version. Không nên chỉ assert `result != null`: một cache stale vẫn có thể trả object không null.
+Tests should assert at least ID and quantity, plus SKU/version where appropriate. Do not assert merely `result != null`: a stale cache can still return a non-null object.
 
 ---
 
-## 4. Điều gì được xem là “truy vấn thực tế”?
+## 4. What Counts as an "Actual Query"?
 
-Có nhiều counters khác nhau, và chúng **không cùng đơn vị đo**.
+Many counters exist, and they **do not measure the same unit**.
 
-| Chỉ số | Đo cái gì? | Có chắc là số SELECT database không? |
+| Metric | What Does It Measure? | Definitely Database SELECT Count? |
 | --- | --- | --- |
-| Số lần gọi `repository.findById` | Số invocation trong Java | **Không** |
-| `EntityManager.find` count | Số lần gọi API | **Không** |
-| Hibernate `getPrepareStatementCount()` | Số JDBC prepared statements do Hibernate chuẩn bị | **Không**, có cả DML và các lệnh khác |
-| Hibernate entity load/fetch counts | Entity materialization/fetch events | **Không** |
-| L2 hit/miss/put | Tương tác với shared cache | **Không** |
-| Query-cache hit/miss/put | Tương tác query cache | **Không** |
-| SQL logs | SQL ORM gửi qua tầng logging | Gần hơn, nhưng phải phân biệt statement đã thực thi |
-| JDBC proxy/statement listener | SQL execute calls tại JDBC boundary | Có thể đếm đúng theo loại, nếu cấu hình đúng |
-| Database query statistics | Statements database quan sát | Có thể gồm nguồn khác, cần cô lập |
-| Application timing | Độ trễ use case | Không phải số SQL |
+| Calls to `repository.findById` | Java method invocations | **No** |
+| `EntityManager.find` count | API call count | **No** |
+| Hibernate `getPrepareStatementCount()` | JDBC prepared statements prepared by Hibernate | **No**, includes DML and other commands |
+| Hibernate entity load/fetch counts | Entity materialization/fetch events | **No** |
+| L2 hit/miss/put | Shared cache interactions | **No** |
+| Query-cache hit/miss/put | Query cache interactions | **No** |
+| SQL logs | SQL emitted by ORM via logging | Closer, though prepared vs. executed must be checked |
+| JDBC proxy/statement listener | SQL execute calls at the JDBC boundary | Can count accurately by type when configured properly |
+| Database query statistics | Statements observed by the database | May mix external sources; requires isolation |
+| Application timing | Use-case latency | Not SQL count |
 
-Nếu test cần câu khẳng định **“lần thứ hai không gửi SELECT xuống database”**, hãy sử dụng công cụ đủ gần **JDBC execute boundary** hoặc SQL observer có kiểm chứng, không chỉ đếm invocation repository.
+If a test must prove **"the second call sent zero SELECTs to the database,"** use instrumentation close to the **JDBC execute boundary** or a verified SQL observer rather than counting repository invocations.
 
-### 4.1. Hibernate Statistics rất hữu ích nhưng cần đọc đúng
+### 4.1. Hibernate Statistics Is Very Useful When Read Correctly
 
-Hibernate cung cấp `org.hibernate.stat.Statistics`, có các counters:
+Hibernate exposes `org.hibernate.stat.Statistics` with counters:
 
 ~~~java
 SessionFactory sf =
@@ -336,18 +336,18 @@ long queryMisses = stats.getQueryCacheMissCount();
 long queryPuts = stats.getQueryCachePutCount();
 ~~~
 
-Cần imports:
+Required imports:
 
 ~~~java
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 ~~~
 
-Đây là **Hibernate-specific API**, không phải phần bắt buộc của Jakarta Persistence.
+This is a **Hibernate-specific API**, not a mandatory part of Jakarta Persistence.
 
-### 4.2. Prepared-statement count không phải SELECT count
+### 4.2. Prepared-Statement Count Is Not SELECT Count
 
-Nếu một test gọi:
+If a test executes:
 
 ~~~java
 em.persist(item);
@@ -355,38 +355,38 @@ em.flush();
 em.find(InventoryItem.class, id);
 ~~~
 
-counter prepared statements có thể bao gồm INSERT, SELECT, UPDATE, sequence-related commands hoặc những SQL khác.
+the prepared-statement counter may include INSERT, SELECT, UPDATE, sequence commands, or other SQL.
 
-Với entity test cache, nên:
+For entity cache tests:
 
-1. Tạo fixture trước.
-2. Commit fixture và đóng context.
-3. Evict/warm caches theo kịch bản.
-4. Reset counters sau setup.
-5. Chỉ thực hiện thao tác đọc muốn đo.
-6. Phân biệt lệnh SELECT với tổng prepared statements.
+1. Create fixtures first.
+2. Commit fixtures and close context.
+3. Evict/warm caches per scenario.
+4. Reset counters after setup.
+5. Execute only the read operation under measurement.
+6. Distinguish SELECT statements from total prepared statements.
 
-Trong **kịch bản đọc một entity đơn giản không tạo DML**, delta `getPrepareStatementCount()` có thể là một proxy hữu ích cho số lệnh JDBC, nhưng không nên gọi nó là “số SELECT tuyệt đối” trong mọi hoàn cảnh.
+In a **simple entity read scenario producing no DML**, the `getPrepareStatementCount()` delta is a useful proxy for JDBC commands, yet should not be called an "exact SELECT count" in all contexts.
 
-### 4.3. Counters có phạm vi SessionFactory
+### 4.3. Counters Are Scoped to SessionFactory
 
-`Statistics` thường tổng hợp hoạt động của một SessionFactory. Nếu các tests chạy song song hoặc background jobs cùng dùng factory, counters có thể bị nhiễu.
+`Statistics` typically aggregates across an entire `SessionFactory`. If tests run concurrently or background jobs share the factory, counters get polluted.
 
-Vì vậy test dùng `stats.clear()` và so delta cần:
+Thus tests using `stats.clear()` and checking deltas must:
 
-- Chạy cô lập hoặc tạo factory riêng theo class/test.
-- Không có request khác dùng chung factory trong cửa sổ đo.
-- Tránh warm-up/migration/fixture nằm trong vùng đo.
-- Đọc counter ngay sau hành động cần kiểm chứng.
-- Ghi rõ Hibernate/provider version và cache config.
+- Run isolated or use a dedicated factory per class/test.
+- Avoid concurrent requests sharing the factory during the measurement window.
+- Keep warm-up/migrations/fixtures outside the measured window.
+- Read counters immediately after the verified action.
+- Document Hibernate/provider versions and cache config.
 
-Không dùng `stats.clear()` như một thao tác được khuyến nghị tùy ý trong production: đó là instrumentation dùng có chủ đích.
+Never call `stats.clear()` arbitrarily in production: it is deliberate instrumentation.
 
 ---
 
-## 5. Test L1: lần hai trong cùng EntityManager
+## 5. L1 Test: Second Call Inside the Same EntityManager
 
-Đây là thí nghiệm nền tảng, nên thực hiện đầu tiên vì **không cần L2/query cache**.
+This is the foundational experiment and should run first because **it requires neither L2 nor query caching**.
 
 ~~~java
 @Test
@@ -415,20 +415,20 @@ void samePersistenceContextReusesManagedInstance() {
 }
 ~~~
 
-**Bằng chứng correctness:** hai `find` cùng ID trả object có giá trị đúng, và object identity là một.
+**Correctness proof:** two `find` calls for the same ID return objects with accurate values, and object identity is identical.
 
-**Bằng chứng behavior:** nếu SQL observer được đặt quanh **lần find thứ hai**, không nên thấy một SELECT entity-by-ID mới chỉ vì lời gọi `find` đó (giả định entity đã managed hợp lệ và không có flush/query phụ khác).
+**Behavioral proof:** if a SQL observer wraps **the second `find`**, no new entity-by-ID SELECT should appear merely from that `find` call (assuming the entity is validly managed without flushes or secondary queries).
 
-### 5.1. Không nhầm cùng Java reference với L2 hit
+### 5.1. Do Not Confuse Same Java Reference with an L2 Hit
 
-`assertSame(first, second)` kiểm tra identity trong **L1**, không chứng minh shared-cache hit. Thậm chí L2 có thể hoàn toàn tắt mà test vẫn đúng.
+`assertSame(first, second)` verifies **L1** identity, not a shared-cache hit. Even with L2 completely off, this test still passes.
 
-### 5.2. Đặt phép đo chính xác
+### 5.2. Place Measurements Accurately
 
 ~~~java
 InventoryItem first = em.find(InventoryItem.class, id);
 
-// Baseline bắt đầu sau lần load đầu.
+// Baseline starts after the initial load.
 long before = stats.getPrepareStatementCount();
 
 InventoryItem second = em.find(InventoryItem.class, id);
@@ -440,17 +440,17 @@ assertSame(first, second);
 assertEquals(0L, delta);
 ~~~
 
-Assertion delta 0 phù hợp khi:
+Asserting delta 0 is valid when:
 
-- Hibernate Statistics đã bật.
-- Test cô lập.
-- Không có side effects SQL khác trong cửa sổ đo.
-- Entity đã managed.
-- `find` lần hai không bị đặc tả hoặc provider buộc làm việc khác.
+- Hibernate Statistics is enabled.
+- The test is isolated.
+- No other SQL side effects occur in the measurement window.
+- The entity is already managed.
+- The second `find` does not force extra work per spec or provider.
 
-Đó là test hành vi cụ thể của một stack, không phải một assertion portable tuyệt đối giữa mọi JPA provider.
+This tests behavior of a specific stack, not an absolute portable assertion across all JPA providers.
 
-## 6. Test clear(): L1 không còn giữ entity
+## 6. Testing clear(): L1 No Longer Retains the Entity
 
 ~~~java
 @Test
@@ -482,16 +482,16 @@ void clearDetachesAndSubsequentFindReturnsAnotherInstance() {
 }
 ~~~
 
-Điều cần kết luận:
+Takeaways:
 
-- `clear()` làm context quên managed instance cũ.
-- Object cũ vẫn tồn tại trong Java nhưng detached.
-- `find()` sau clear tạo/lấy managed instance mới.
-- **Không thể kết luận sẽ có SQL SELECT chỉ từ `clear`**, vì L2 có thể warm và trả data cho lần find tiếp theo.
+- `clear()` makes the context forget the old managed instance.
+- The old object still exists in Java, now detached.
+- `find()` after clear creates/obtains a new managed instance.
+- **You cannot conclude a SQL SELECT will run solely from `clear`**, because L2 may be warm and serve data to the next `find`.
 
-### 6.1. Vì sao clear chưa đủ làm “cold cache”?
+### 6.1. Why Is clear Not Enough to Create a "Cold Cache"?
 
-L1 đã clear, nhưng L2 chưa chắc bị evict.
+L1 was cleared, yet L2 is not necessarily evicted.
 
 ~~~text
 Before clear:
@@ -506,9 +506,9 @@ Next find:
   L1 miss -> L2 hit -> no SELECT
 ~~~
 
-Muốn kiểm chứng DB SELECT sau clear, phải **cô lập hoặc evict L2** theo test setup.
+To verify a DB SELECT after `clear`, **isolate or evict L2** in the test setup.
 
-## 7. Test hai EntityManager: không chung L1
+## 7. Testing Two EntityManagers: No Shared L1
 
 ~~~java
 @Test
@@ -541,25 +541,25 @@ void twoEntityManagersHaveIndependentManagedInstances() {
 }
 ~~~
 
-Đây là chứng minh **L1 scope** bằng object identity. Nếu em2 không phát SQL, có thể là **L2 hit**, không phải hai contexts chia sẻ một managed object.
+This proves **L1 scope** via object identity. If `em2` emits no SQL, that may be an **L2 hit**, not two contexts sharing one managed object.
 
-### 7.1. Bảng phân biệt trực quan
+### 7.1. Visual Distinction Table
 
-| Hiện tượng | Khả năng liên quan |
+| Observation | Likely Cause |
 | --- | --- |
-| `first == second` trong một context | L1 identity map |
-| `first != second` ở hai contexts | Two independent L1 contexts |
-| Context mới không SELECT | L2 hit hoặc cache/driver behavior khác |
-| Query chạy SQL nhưng trả object đã managed | Query execution và L1 identity cùng tồn tại |
-| Query result lần hai không SELECT | Query cache có thể liên quan nếu đã cấu hình |
+| `first == second` in one context | L1 identity map |
+| `first != second` across two contexts | Two independent L1 contexts |
+| Fresh context emits no SELECT | L2 hit or other cache/driver behavior |
+| Query runs SQL yet returns already-managed object | Query execution and L1 identity coexisting |
+| Second query run emits no SELECT | Query cache may be involved if configured |
 
 ---
 
-## 8. Bật và kiểm chứng L2 theo Hibernate
+## 8. Enabling and Verifying L2 in Hibernate
 
-`@Cacheable` của Jakarta Persistence biểu thị entity có thể sử dụng shared cache theo shared-cache mode. Tuy nhiên, **Hibernate còn cần cấu hình region factory/cache provider** để L2 thực sự hoạt động.
+Jakarta Persistence `@Cacheable` declares the entity may use shared caching under shared-cache mode. Still, **Hibernate also needs a configured region factory/cache provider** for L2 to actually work.
 
-Ví dụ metadata JPA + Hibernate:
+JPA + Hibernate metadata example:
 
 ~~~java
 @Entity
@@ -570,13 +570,13 @@ Ví dụ metadata JPA + Hibernate:
     region = "inventory-item-region"
 )
 public class InventoryItem {
-    // Mapping như entity ví dụ.
+    // Mapping as in the example entity.
 }
 ~~~
 
-Đoạn trên là **cách thay/bổ sung annotation trên cùng entity**, không phải một class InventoryItem thứ hai cần tạo trong project.
+The snippet above shows **how to modify/add annotations on the same entity**, not a second `InventoryItem` class to create in the project.
 
-Cấu hình Hibernate minh họa:
+Illustrative Hibernate configuration:
 
 ~~~properties
 hibernate.generate_statistics=true
@@ -586,34 +586,34 @@ hibernate.cache.region.factory_class=jcache
 jakarta.persistence.sharedCache.mode=ENABLE_SELECTIVE
 ~~~
 
-**Lưu ý tương thích:** tên cấu hình region factory có thể dùng dạng class/alias khác tùy Hibernate 6.x, module `hibernate-jcache` và version. Phải cài cache backend cùng JCache provider (chẳng hạn Ehcache với phiên bản tương thích) hoặc một region factory phù hợp. Các property ở trên chỉ mô tả mục tiêu cấu hình, **không đủ để bảo đảm L2 hoạt động trên một project chưa cài backend**.
+**Compatibility note:** region factory config names/aliases may vary by Hibernate 6.x version, the `hibernate-jcache` module, and provider. Install a cache backend alongside a JCache provider (e.g., a compatible Ehcache version) or an appropriate region factory. These properties merely describe configuration intent and **do not guarantee L2 operates in a project missing backend dependencies**.
 
-### 8.1. CacheConcurrencyStrategy có ý nghĩa gì?
+### 8.1. What Does CacheConcurrencyStrategy Mean?
 
-Các strategies thường gặp của Hibernate:
+Common Hibernate strategies:
 
-| Strategy | Tình huống thường dùng | Cảnh báo |
+| Strategy | Typical Scenario | Warning |
 | --- | --- | --- |
-| `READ_ONLY` | Dữ liệu không thay đổi | Không thích hợp với entity thường xuyên update |
-| `READ_WRITE` | Entity có cập nhật và cần cơ chế đồng bộ cache phù hợp | Có overhead/invalidation semantics |
-| `NONSTRICT_READ_WRITE` | Cho phép mô hình nhất quán lỏng hơn | Không phù hợp nếu đòi hỏi strong consistency |
-| `TRANSACTIONAL` | Khi backend/provider hỗ trợ transactional cache | Phụ thuộc nhiều vào cache provider |
+| `READ_ONLY` | Immutable data | Unsuitable for frequently updated entities |
+| `READ_WRITE` | Updated entities needing appropriate cache synchronization | Has overhead/invalidation semantics |
+| `NONSTRICT_READ_WRITE` | Permits looser consistency models | Unsuitable if strong consistency is required |
+| `TRANSACTIONAL` | When backend/provider supports transactional caches | Heavily dependent on cache provider |
 
-Chọn strategy theo **tính nhất quán dữ liệu**, không chỉ theo hit rate.
+Pick strategies based on **data consistency**, not just hit rate.
 
-Entity `InventoryItem` có thay đổi quantity nên ví dụ dùng `READ_WRITE` để minh họa. Đây không phải lời hứa rằng mọi cache provider và transaction architecture sẽ có consistency hoàn toàn giống nhau.
+Because `InventoryItem` mutates `quantity`, the example illustrates `READ_WRITE`. That is not a promise that all cache providers and transaction architectures guarantee identical consistency.
 
 ---
 
-## 9. Đo L2 cold miss và warm hit bằng hai contexts
+## 9. Measuring L2 Cold Miss and Warm Hit Across Two Contexts
 
-Một test L2 tốt cần ba thời điểm:
+A solid L2 test requires three phases:
 
-1. **Cold:** context mới, shared cache entry được evict trước lần đọc.
-2. **Warm:** context mới đọc cùng entity để đưa data vào cache.
-3. **Hit:** context mới khác đọc lại, query observer thấy không cần SELECT entity-by-ID; L2 hit counter tăng.
+1. **Cold:** fresh context, shared cache entry evicted before reading.
+2. **Warm:** fresh context reads the entity to populate the cache.
+3. **Hit:** another fresh context reads again; query observer sees entity-by-ID SELECT skipped; L2 hit counter increases.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Setup fixture + commit
@@ -639,7 +639,7 @@ EM B find(id)
       close EM B
 ~~~
 
-### 9.1. Evict đúng entry
+### 9.1. Evicting the Exact Entry
 
 JPA shared cache API:
 
@@ -650,17 +650,17 @@ emf.getCache().evict(
 );
 ~~~
 
-Đây là lệnh nhắm tới **L2/shared cache**, không clear L1 trong một EntityManager đang mở.
+This command targets **L2/shared cache**, not clearing L1 in an open EntityManager.
 
-Nếu muốn làm lạnh toàn shared cache:
+To chill the entire shared cache:
 
 ~~~java
 emf.getCache().evictAll();
 ~~~
 
-Dùng `evictAll()` trong một test cô lập, không gọi tùy tiện trên application production có nhiều requests vì nó có thể làm tăng database load toàn hệ thống.
+Use `evictAll()` in isolated tests; never invoke it arbitrarily in production apps serving live traffic because it spikes system-wide database load.
 
-### 9.2. Test khung với Hibernate Statistics
+### 9.2. Test Skeleton with Hibernate Statistics
 
 ~~~java
 @Test
@@ -721,22 +721,22 @@ void warmedSecondLevelCacheServesAnotherContext() {
 }
 ~~~
 
-**Điều kiện để assertion có ý nghĩa:**
+**Conditions for meaningful assertions:**
 
-- L2 thực sự được cấu hình, entity eligible và region hoạt động.
-- Test không chạy song song trên cùng SessionFactory.
-- Không có associations EAGER hay background SQL làm nhiễu.
-- Cache chưa hết hạn hoặc bị invalidated giữa các lần đọc.
-- Provider/strategy có thể cache entity ngay sau lần đọc đầu.
-- Fixture đã commit, và L2 entry được evict trước warm-up.
+- L2 is genuinely configured, the entity is eligible, and the region works.
+- No parallel tests run against the same SessionFactory.
+- No EAGER associations or background SQL pollute counters.
+- Cache entries did not expire or get invalidated between reads.
+- Provider/strategy caches the entity right after the first read.
+- Fixture committed, and L2 entry was evicted prior to warm-up.
 
-Nếu kết quả là `hitsDelta == 0`, cần kiểm tra **cache config và runtime behavior**; đừng sửa test thành “chỉ cần dữ liệu đúng” rồi khẳng định L2 đã hoạt động.
+If `hitsDelta == 0`, inspect **cache config and runtime behavior**; never weaken the test to "just check data correctness" and claim L2 works.
 
-### 9.3. Put count không phải điều kiện duy nhất
+### 9.3. Put Count Is Not the Sole Criterion
 
-Một `L2 hit` ở lần đọc thứ hai là chỉ dấu cụ thể hơn cho reuse. `put` counter có thể thay đổi bởi warm-up, lifecycle, cache region và provider implementation. Đừng buộc mọi test phải có chính xác một put ở một thời điểm nếu stack chưa được đặc tả.
+An `L2 hit` on the second read is a stronger indicator of reuse. `put` counters can vary by warm-up, lifecycle, cache region, and provider implementation. Do not enforce an exact single put at one fixed moment unless your stack guarantees it.
 
-### 9.4. Có thể kiểm tra Cache.contains
+### 9.4. Cache.contains Can Be Checked
 
 ~~~java
 boolean present =
@@ -746,13 +746,13 @@ boolean present =
     );
 ~~~
 
-Nó trả lời câu hỏi **shared cache có entry entity này không** theo API JPA, nhưng không chứng minh JDBC SELECT đã được tránh. Kết hợp nó với counters và SQL observer.
+It answers whether the **shared cache holds an entry for this entity** per the JPA API, yet does not prove JDBC SELECTs were avoided. Pair it with counters and SQL observers.
 
 ---
 
-## 10. L1 có thể che khuất L2: lỗi test kinh điển
+## 10. L1 Masking L2: The Classic Testing Mistake
 
-Một test sai mục tiêu:
+A misaimed test:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -764,37 +764,37 @@ InventoryItem second =
     em.find(InventoryItem.class, id);
 ~~~
 
-rồi thấy không có SQL thứ hai và kết luận **“L2 hit”**.
+sees zero SQL on the second call and concludes **"L2 hit!"**
 
-Sự thật: **L1 đã đủ để giải thích** hiện tượng đó. Muốn kiểm tra L2 phải sử dụng **EntityManager khác** sau khi lần đầu đã warm shared cache.
+Reality: **L1 alone explains** that observation. To test L2, use **another EntityManager** after the first warms the shared cache.
 
-### 10.1. Không reset L2 bằng em.clear
+### 10.1. Do Not Reset L2 with em.clear
 
 ~~~java
 em.clear();
 ~~~
 
-chỉ làm context hiện tại quên managed entities. L2 vẫn có thể giữ dữ liệu. Để test đúng:
+only makes the current context forget managed entities. L2 can still hold data. To test properly:
 
-- Muốn cold L1: dùng EM mới hoặc clear.
-- Muốn cold L2: evict shared cache entry/region theo API hoặc cấu hình backend.
-- Muốn cold query cache: dùng provider API/region invalidation phù hợp.
-- Muốn cold database buffer cache: đây là tầng khác; **không cần** và thường **không nên** thao tác trong JPA cache integration tests.
+- Cold L1: open a fresh EM or clear.
+- Cold L2: evict shared cache entries/regions via API or backend config.
+- Cold query cache: use provider API/region invalidation.
+- Cold database buffer cache: separate layer; **unnecessary** and generally **undesirable** to manipulate in JPA cache integration tests.
 
-Đừng đánh đồng database page cache với JPA L1/L2.
+Never equate the database page cache with JPA L1/L2.
 
 ---
 
-## 11. Kiểm chứng JPQL query có tiếp tục thực thi SQL
+## 11. Verifying Whether a JPQL Query Still Executes SQL
 
-Giả sử L1 đã có một entity:
+Suppose L1 already holds an entity:
 
 ~~~java
 InventoryItem item =
     em.find(InventoryItem.class, id);
 ~~~
 
-Sau đó gọi:
+Then invoke:
 
 ~~~java
 List<InventoryItem> first = em.createQuery(
@@ -810,7 +810,7 @@ List<InventoryItem> first = em.createQuery(
 .getResultList();
 ~~~
 
-Một lần gọi lại cùng JPQL:
+Another identical JPQL call:
 
 ~~~java
 List<InventoryItem> second = em.createQuery(
@@ -826,28 +826,28 @@ List<InventoryItem> second = em.createQuery(
 .getResultList();
 ~~~
 
-**Nếu query cache không bật/không được dùng**, provider vẫn có thể thực thi SELECT để xác định tập rows khớp, dù entity objects sau đó có thể lấy từ L1 identity map.
+**If query caching is off/unused**, the provider can still run SELECT to identify matching rows, even though entity objects afterward can reuse the L1 identity map.
 
-### 11.1. Kết quả giống nhau không chứng minh query cache
+### 11.1. Identical Results Do Not Prove Query Caching
 
 ~~~java
 assertEquals(first.size(), second.size());
 ~~~
 
-chỉ xác nhận hai tập kết quả có kích thước như nhau. Nó không cho biết query được thực thi một hay hai lần.
+only verifies both lists have the same size. It does not tell whether the query executed once or twice.
 
-Muốn kiểm chứng:
+To verify:
 
-- Dùng query cache enabled/disabled như các cấu hình test tách biệt.
-- Đặt SQL observer ở query execution.
-- Assert số SELECT hoặc query-cache hit/miss delta.
-- Xác minh đầy đủ ID/quantity của rows, không chỉ list size.
+- Test query cache enabled vs. disabled as separate test configurations.
+- Attach a SQL observer to query execution.
+- Assert SELECT count or query-cache hit/miss delta.
+- Verify full IDs/quantities of rows, not just list size.
 
-### 11.2. Query cache khác L2 entity cache
+### 11.2. Query Cache Differs from L2 Entity Cache
 
-Hibernate query cache có thể lưu **query result identity information** rồi cần tải entity state qua L2 hoặc DB tùy trường hợp. Một query-cache hit không mặc nhiên có nghĩa **không có bất kỳ SELECT nào**.
+Hibernate's query cache may store **query result identity info** and still load entity state via L2 or DB as needed. A query-cache hit does not guarantee **zero SELECTs**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Query cache hit:
@@ -859,25 +859,25 @@ L2 entity cache:
     103 hit
 ~~~
 
-Vì vậy phải đo cả:
+Therefore measure all of:
 
 - Query-cache hits.
 - L2 hits/misses.
 - JDBC SELECTs.
-- Kết quả returned.
+- Returned results.
 
-Không dùng một query-cache counter để kết luận toàn bộ request không truy vấn DB.
+Never rely solely on a query-cache hit counter to conclude the whole request avoided DB queries.
 
-## 12. Bật query cache và kiểm tra hit
+## 12. Enabling Query Cache and Verifying Hits
 
-Hibernate-specific cấu hình:
+Hibernate-specific configuration:
 
 ~~~properties
 hibernate.cache.use_query_cache=true
 hibernate.generate_statistics=true
 ~~~
 
-Cùng với L2/cache backend phù hợp, query có thể đặt hint:
+Together with compatible L2/cache backend, a query can specify the hint:
 
 ~~~java
 private List<InventoryItem> findAtLeast(
@@ -899,32 +899,32 @@ private List<InventoryItem> findAtLeast(
 }
 ~~~
 
-Một kịch bản kiểm chứng:
+Verification scenario:
 
 ~~~text
 A. Cold query cache + cold/controlled L2.
-B. EM1 gọi query(min=10), assert IDs và quantities.
-C. Đóng EM1.
-D. EM2 gọi lại đúng query(min=10).
-E. Assert kết quả giống hợp đồng.
-F. Assert query cache hit tăng.
-G. Assert SQL theo đúng kỳ vọng cấu hình.
+B. EM1 runs query(min=10), assert IDs and quantities.
+C. Close EM1.
+D. EM2 re-runs identical query(min=10).
+E. Assert results match contract.
+F. Assert query cache hits increase.
+G. Assert SQL matches config expectations.
 ~~~
 
-### 12.1. Query key cần được giữ nhất quán
+### 12.1. Keep Query Keys Consistent
 
-Để so sánh lần đầu/lần sau:
+To compare initial vs. subsequent runs:
 
-- Cùng query text/semantics.
-- Cùng parameter values/types.
-- Cùng pagination, sorting và query hints liên quan.
-- Cùng tenant/authorization scope theo contract.
-- Cùng cache region phù hợp.
-- Không có intervening updates làm query cache invalidated.
+- Identical query text/semantics.
+- Identical parameter values/types.
+- Identical pagination, sorting, and relevant query hints.
+- Identical tenant/authorization scope per contract.
+- Identical target cache region.
+- No intervening updates invalidating the query cache.
 
-Chỉ cần thay `min=10` thành `min=11` thì đó là **query key khác**, không nhất thiết hit.
+Changing `min=10` to `min=11` creates a **different query key**, not expected to hit.
 
-### 12.2. Một test skeleton
+### 12.2. A Test Skeleton
 
 ~~~java
 @Test
@@ -937,9 +937,9 @@ void identicalCachedQueryCanHitOnSecondExecution() {
     Statistics stats = sf.getStatistics();
     stats.setStatisticsEnabled(true);
 
-    // Cần làm lạnh query region bằng provider API
-    // hoặc dùng cache region/test factory cô lập.
-    // Không khẳng định em.clear() sẽ xóa query cache.
+    // Must chill query region via provider API
+    // or use an isolated cache region/test factory.
+    // Do not assume em.clear() clears the query cache.
     stats.clear();
 
     EntityManager em1 = emf.createEntityManager();
@@ -977,15 +977,15 @@ void identicalCachedQueryCanHitOnSecondExecution() {
 }
 ~~~
 
-Đây là skeleton cho **một Hibernate setup đã cấu hình query cache và isolate/warm query region đúng**. Phần “cold query cache” phải được thực hiện theo provider/cache backend cụ thể; `Statistics.clear()` **chỉ reset counters, không xóa cache entries**.
+This is a skeleton for **a Hibernate setup with query cache configured and query regions properly isolated/warmed**. "Cold query cache" setup must use the exact provider/cache backend API; `Statistics.clear()` **only resets counters, not cache entries**.
 
-Đó là sai lầm rất hay gặp trong test: reset số đếm nhưng không reset cache, khiến lần gọi đầu vốn đã là cache hit từ test trước.
+That is a very common testing error: resetting counters without resetting caches, making the first call hit an entry left over from an earlier test.
 
-## 13. Đo SELECT thực qua JDBC proxy
+## 13. Measuring Actual SELECTs via a JDBC Proxy
 
-Nếu yêu cầu chính xác “số SELECT chạy xuống database”, có thể đặt một **JDBC proxy/instrumentation layer** quanh DataSource bằng công cụ phù hợp, ví dụ datasource-proxy hoặc P6Spy, hoặc giám sát từ database.
+If exact "SELECT count sent to the database" is required, wrap the `DataSource` in a **JDBC proxy/instrumentation layer** with an appropriate tool like datasource-proxy or P6Spy, or monitor at the database.
 
-Ý tưởng:
+Concept:
 
 ~~~text
 Service/repository
@@ -994,7 +994,7 @@ Service/repository
 JPA provider
        |
        v
-DataSource / JDBC proxy  <---- đếm execute calls, loại SQL
+DataSource / JDBC proxy  <---- counts execute calls, SQL types
        |
        v
 JDBC driver
@@ -1003,31 +1003,31 @@ JDBC driver
 Database
 ~~~
 
-Phép đo nên phân biệt:
+Measurements should distinguish:
 
 - SELECT.
 - INSERT/UPDATE/DELETE.
-- Transaction control/DDL nếu observer ghi nhận.
+- Transaction control/DDL if recorded by the observer.
 - Prepared/batched statements.
-- Nhiều result sets hoặc procedures.
-- Statements từ request/test khác.
+- Multiple result sets or procedures.
+- Statements from other requests/tests.
 
-### 13.1. Vì sao một SQL log không luôn đủ?
+### 13.1. Why SQL Logs Alone Are Not Always Enough
 
-SQL logger có thể ghi khi statement được chuẩn bị, trước khi JDBC thực thi. Một số logging settings không hiển thị JDBC batches hoặc database-internal SQL như mong muốn.
+SQL loggers may log when statements are prepared, before JDBC execution. Some log configs hide JDBC batches or internal database SQL.
 
-Vì thế phải hiểu observer đang đếm:
+Therefore understand whether your observer counts:
 
-- **SQL text được provider tạo**,
+- **SQL text generated by the provider**,
 - **Prepared statements**,
-- **JDBC execute calls**, hay
-- **Statements thực sự database nhận**.
+- **JDBC execute calls**, or
+- **Statements actually received by the database**.
 
-Một tool tốt vẫn phải được cấu hình/cô lập đúng. Không trộn số của nhiều request vào một test rồi gọi đó là “SELECT count của service A”.
+Even a good tool must be configured/isolated properly. Never mix counts across requests in a test and call it "service A's SELECT count."
 
-### 13.2. StatementInspector của Hibernate
+### 13.2. Hibernate's StatementInspector
 
-Hibernate có `StatementInspector` để quan sát SQL được provider chuẩn bị:
+Hibernate offers `StatementInspector` to observe SQL prepared by the provider:
 
 ~~~java
 package com.example.inventory.test;
@@ -1057,46 +1057,46 @@ public final class SqlInspectionCounter
 }
 ~~~
 
-Có thể đăng ký inspector qua cấu hình Hibernate hoặc programmatic bootstrap theo provider/version.
+You can register the inspector via Hibernate config or programmatic bootstrap per provider/version.
 
-**Giới hạn quan trọng:** `StatementInspector` quan sát câu SQL tại bước chuẩn bị, không phải công cụ bảo đảm một-một với số **JDBC execute calls**. Nó hữu ích cho query shape/count trong test, nhưng nếu tiêu chí là statements thực thi, hãy dùng JDBC proxy hoặc DB-side monitoring.
+**Crucial limitation:** `StatementInspector` observes SQL at preparation time, not strictly 1:1 with **JDBC execute calls**. It helps verify query shapes/counts in tests, yet when true execution count is the criterion, use a JDBC proxy or DB-side monitoring.
 
-### 13.3. Bộ đếm trên inspector toàn cục dễ bị nhiễu
+### 13.3. Global Counters on Inspectors Easily Pollute
 
-Nếu cùng inspector phục vụ nhiều threads/tests:
+If the same inspector serves multiple threads/tests:
 
 ~~~java
 AtomicInteger count;
 ~~~
 
-nó có thể đếm cả câu SQL từ request khác. Cần session/test isolation, thread-specific context hoặc đóng vùng đo rõ. Không gắn một global counter vào production app rồi assert chính xác per-request mà không có correlation.
+it can count SQL from other requests. Use session/test isolation, thread-specific contexts, or explicit measurement boundaries. Never attach a global counter to a production app asserting exact per-request counts without correlation.
 
 ---
 
-## 14. Cách ghi nhận kết quả một thí nghiệm cache
+## 14. How to Document Results of a Cache Experiment
 
-Một bảng kết quả nên đi kèm **điều kiện đo**, không chỉ một số:
+A result table should always include **measurement conditions**, not just a single number:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Scenario | find Item#101, EM mới, L2 warm |
+| Scenario | `find Item#101`, fresh EM, warm L2 |
 | JPA provider | Hibernate 6.x |
-| Database | PostgreSQL (version mục tiêu) |
-| L1 status | Cold (EntityManager mới) |
-| L2 status | Warm sau EM khác |
+| Database | PostgreSQL (target version) |
+| L1 status | Cold (fresh EntityManager) |
+| L2 status | Warm from prior EM |
 | Query cache | Disabled |
-| Entity mapping | `@Cacheable` + region READ_WRITE |
+| Entity mapping | `@Cacheable` + `READ_WRITE` region |
 | Fixture | id=101, quantity=10, version=V |
-| Assertions | id/quantity/version đúng, instance khác |
-| L2 hit delta | 1 trong môi trường cô lập |
-| JDBC SELECT delta | 0 trong môi trường cô lập |
-| Kết luận | L2 đã trả entity state đúng và tránh SELECT ở lần đọc warm |
+| Assertions | id/quantity/version accurate, distinct instance |
+| L2 hit delta | 1 in isolated environment |
+| JDBC SELECT delta | 0 in isolated environment |
+| Conclusion | L2 served accurate entity state and avoided SELECT on warm read |
 
-Đây là **mẫu báo cáo minh họa**, không phải số đo thực tế của bài học. Khi chạy project thật, thay bằng logs/counters đo được.
+This is an **illustrative report template**, not actual measured numbers from this lesson. In real projects, substitute observed logs/counters.
 
-### 14.1. Quan sát cùng một tình huống qua hai chiều
+### 14.1. Observing One Scenario Along Two Dimensions
 
-Nếu:
+If:
 
 ~~~text
 result.quantity = 10
@@ -1104,24 +1104,24 @@ L2 hit delta = 1
 SELECT delta = 0
 ~~~
 
-trong test clean/warm đúng, có cơ sở nói L2 đã phục vụ lần đọc này.
+in a clean/warm test, you have solid evidence L2 served the read.
 
-Nhưng nếu DB đã được cập nhật sang quantity=20 mà cache trả 10, phép kiểm chứng **đã phát hiện correctness failure**, cho dù cache-hit rất tốt.
+Yet if the DB was updated to `quantity=20` and the cache returned `10`, verification **caught a correctness failure**, regardless of how great the hit rate looked.
 
 ---
 
-## 15. Thí nghiệm data correctness sau UPDATE
+## 15. Data Correctness Experiment After UPDATE
 
-Giả sử có hai transactions:
+Suppose two transactions run:
 
 ~~~text
 T1: update Item#101 quantity=10 -> 20, commit.
-T2: đọc Item#101 sau commit trong EM mới.
+T2: read Item#101 after commit in a fresh EM.
 ~~~
 
-Expected result: tùy transaction isolation và cache strategy, trong một **read transaction mới ở trạng thái thông thường có thể thấy commit trước đó**, hệ thống cần trả `quantity=20` theo yêu cầu consistency của nghiệp vụ.
+Expected result: depending on transaction isolation and cache strategy, in a **fresh read transaction normally able to see the prior commit**, the system must return `quantity=20` per business consistency rules.
 
-### 15.1. Test update rồi read từ context mới
+### 15.1. Test: Update Then Read from Fresh Context
 
 ~~~java
 @Test
@@ -1164,11 +1164,11 @@ void committedUpdateIsVisibleToFreshContext() {
 }
 ~~~
 
-Test xác nhận **cache behavior không làm sai kết quả** theo setup của giao dịch đọc mới. Nếu L2 bật, provider phải đồng bộ/invalidate shared cache theo concurrency strategy thích hợp.
+This test verifies **caching does not corrupt results** under the fresh read transaction setup. If L2 is enabled, the provider must sync/invalidate shared cache per its concurrency strategy.
 
-### 15.2. Không chỉ assert cache hit
+### 15.2. Never Assert Cache Hits Alone
 
-Một test chỉ viết:
+A test writing only:
 
 ~~~java
 assertTrue(
@@ -1176,19 +1176,19 @@ assertTrue(
 );
 ~~~
 
-mà không assert quantity/version có thể bỏ qua một lỗi cache staleness.
+without asserting quantity/version can overlook a cache staleness bug.
 
-Tính đúng **luôn quan trọng hơn** số truy vấn tránh được.
+Correctness **always outranks** avoided queries.
 
-### 15.3. Read cũ trong EntityManager đã mở là chuyện khác
+### 15.3. Stale Read in an Already-Open EntityManager Is Different
 
-Nếu một EntityManager đã managed `InventoryItem#101` quantity=10 **trước khi** writer commit, rồi gọi `find` lần nữa, nó có thể vẫn trả 10 vì L1.
+If an EntityManager already managed `InventoryItem#101` at `quantity=10` **before** the writer committed, and then calls `find` again, it can still return 10 due to L1.
 
 ~~~java
 InventoryItem before =
     oldEm.find(InventoryItem.class, id);
 
-// writer commit quantity=20.
+// writer commits quantity=20.
 
 InventoryItem again =
     oldEm.find(InventoryItem.class, id);
@@ -1196,13 +1196,13 @@ InventoryItem again =
 assertSame(before, again);
 ~~~
 
-Không nên coi kết quả này là bằng chứng L2 invalidation sai; **L1 context giữ identity và state theo unit of work**. Muốn thử shared-cache correctness, sử dụng **EntityManager mới**, không dùng context đang giữ entity cũ.
+Do not interpret this as faulty L2 invalidation; **the L1 context preserves identity and state per unit of work**. To test shared-cache correctness, use a **fresh EntityManager**, not a context already holding the old entity.
 
 ---
 
-## 16. Thí nghiệm evict: phân biệt L2 eviction và L1 retention
+## 16. Eviction Experiment: Distinguishing L2 Eviction from L1 Retention
 
-Một case quan trọng:
+An important case:
 
 ~~~java
 InventoryItem held =
@@ -1219,9 +1219,9 @@ InventoryItem again =
 assertSame(held, again);
 ~~~
 
-Dù L2 entry vừa bị evict, `em` vẫn quản lý `held`. Evict L2 **không detach L1**.
+Even though the L2 entry was evicted, `em` still manages `held`. Evicting L2 **does not detach L1**.
 
-Muốn kiểm tra lần đọc DB sau eviction:
+To check DB reads after eviction:
 
 ~~~java
 EntityManager fresh = emf.createEntityManager();
@@ -1234,21 +1234,21 @@ try {
 }
 ~~~
 
-Với L2 entry đã thực sự bị loại, không có cache khác làm nhiễu, observer thường thấy SELECT để lấy row.
+With the L2 entry genuinely evicted and no other caches interfering, observers typically see a SELECT fetching the row.
 
-### 16.1. Counter sau eviction
+### 16.1. Counters After Eviction
 
-Phải đo **sau khi** eviction và từ EM mới. Nếu dùng cùng EM, L1 hit có thể khiến số SELECT vẫn 0, dẫn đến kết luận sai rằng L2 eviction không hoạt động.
+Measure **after** eviction and from a fresh EM. Reusing the same EM lets L1 keep SELECTs at 0, leading to the wrong conclusion that L2 eviction failed.
 
-### 16.2. Evict region hoặc evictAll
+### 16.2. Evict Region or evictAll
 
-Khi cần test vùng dữ liệu rộng hơn, JPA `Cache` hỗ trợ những overload `evict` và `evictAll`. Chỉ dùng trong test có quyền sở hữu cache state; không dọn cache production của toàn hệ thống như một bước kiểm thử thông thường.
+When testing broader ranges, JPA `Cache` supports `evict` and `evictAll` overloads. Use them only in tests owning cache state; never wipe system-wide production caches as a routine test step.
 
 ---
 
-## 17. CacheRetrieveMode và CacheStoreMode
+## 17. CacheRetrieveMode and CacheStoreMode
 
-JPA có hints để điều khiển tương tác với shared cache:
+JPA offers hints to govern shared-cache interaction:
 
 ~~~java
 InventoryItem item = em.find(
@@ -1263,16 +1263,16 @@ InventoryItem item = em.find(
 );
 ~~~
 
-Cần nhớ:
+Remember:
 
-- `CacheRetrieveMode.BYPASS` hướng tới việc không lấy data từ shared L2.
-- `CacheStoreMode.BYPASS` hướng tới việc không đưa state vào shared L2.
-- `CacheStoreMode.REFRESH` mang semantics refresh/update shared cache theo JPA.
-- Các hints không có nghĩa `EntityManager.find` sẽ bỏ qua **managed instance đã có trong L1**.
+- `CacheRetrieveMode.BYPASS` directs not reading data from shared L2.
+- `CacheStoreMode.BYPASS` directs not putting state into shared L2.
+- `CacheStoreMode.REFRESH` carries semantics to refresh/update the shared cache per JPA.
+- These hints do not cause `EntityManager.find` to skip an **already-managed instance in L1**.
 
-### 17.1. Test BYPASS phải dùng context mới
+### 17.1. Testing BYPASS Must Use a Fresh Context
 
-Sai:
+Wrong:
 
 ~~~java
 InventoryItem first = em.find(InventoryItem.class, id);
@@ -1284,24 +1284,24 @@ InventoryItem second = em.find(
 );
 ~~~
 
-rồi đếm SQL và suy ra shared cache đã bypass. Trong cùng context, `first` đã managed.
+then counting SQL and concluding shared cache was bypassed. Within the same context, `first` is already managed.
 
-Đúng hướng:
+Right approach:
 
-1. Xây fixture và commit.
-2. Warm L2 trong EM A.
-3. Đóng EM A.
-4. Đo lần `find` với BYPASS trên EM B mới.
-5. So với lần `find` không BYPASS trên EM C mới.
-6. Assert dữ liệu và delta SQL/L2 tương ứng.
+1. Build fixture and commit.
+2. Warm L2 in EM A.
+3. Close EM A.
+4. Measure `find` with BYPASS in fresh EM B.
+5. Compare against `find` without BYPASS in fresh EM C.
+6. Assert data and SQL/L2 deltas accordingly.
 
-Đừng mặc định provider sẽ báo cùng exact hit/miss counters dưới mọi hint combination.
+Never assume providers report identical hit/miss counters under every hint combination.
 
 ---
 
-## 18. Cache staleness sau native SQL và bulk update
+## 18. Cache Staleness After Native SQL and Bulk Updates
 
-Một case quan trọng cho correctness:
+A critical correctness case:
 
 ~~~java
 InventoryItem item =
@@ -1319,9 +1319,9 @@ int affected = em.createQuery(
 .executeUpdate();
 ~~~
 
-Bulk JPQL/native DML không hoạt động hoàn toàn như sửa managed entity rồi dirty checking. `item` trong L1 có thể vẫn giữ `quantity=10`, dù database đã nhận UPDATE.
+Bulk JPQL/native DML does not work identically to mutating a managed entity with dirty checking. `item` in L1 can still hold `quantity=10`, even though the database executed the UPDATE.
 
-### 18.1. Query count đẹp nhưng dữ liệu có thể sai
+### 18.1. Clean Query Count Yet Wrong Data
 
 ~~~text
 Managed Item#101 quantity=10
@@ -1330,61 +1330,61 @@ em.find(Item#101) -> same managed object quantity=10
 New SELECT count -> 0
 ~~~
 
-0 SELECT không phải bằng chứng cache “đúng”; đó có thể là **stale managed state**.
+0 SELECTs is not proof caching is "correct"; it can be **stale managed state**.
 
-### 18.2. Giải pháp phải theo boundary
+### 18.2. Fixes Must Follow Boundaries
 
-Nếu có pending managed changes, cần cân nhắc `em.flush()` trước bulk DML, rồi `em.clear()` hoặc `em.refresh(item)` phù hợp khi muốn đọc state mới. Không gọi clear mù quáng nếu còn entities đang có changes cần giữ.
+If pending managed edits exist, consider `em.flush()` before bulk DML, then `em.clear()` or `em.refresh(item)` when fresh state is needed. Never call clear blindly if other entities hold edits worth keeping.
 
-Đối với L2, cache invalidation sau bulk/native operations phụ thuộc provider, đường cập nhật và cấu hình. Nếu SQL thay đổi database **ngoài JPA** (job khác, trigger, ETL, direct JDBC), ứng dụng cần chiến lược TTL/eviction/refresh phù hợp; không giả định JPA biết mọi thay đổi.
+For L2, cache invalidation after bulk/native operations depends on provider, write path, and config. When SQL updates the DB **outside JPA** (another job, triggers, ETL, direct JDBC), the app needs proper TTL/eviction/refresh policies—never assume JPA sees every change.
 
-### 18.3. Một test cụ thể về external changes
+### 18.3. A Concrete Test for External Changes
 
-Kịch bản:
+Scenario:
 
-1. Warm L2 với quantity=10.
-2. Dùng **một connection/JDBC unit-of-work khác** UPDATE database thành 40 và commit.
-3. Từ EM mới thử `find(id)`.
-4. Quan sát có trả 10 do stale cache không.
-5. Evict L2 hoặc dùng BYPASS theo contract.
-6. Đọc lại, assert quantity=40 và SQL behavior.
-7. Thiết kế production invalidation policy từ kết quả này.
+1. Warm L2 with `quantity=10`.
+2. Use **another JDBC connection/unit of work** to UPDATE the database to 40 and commit.
+3. From a fresh EM, call `find(id)`.
+4. Observe whether 10 returns due to stale cache.
+5. Evict L2 or use BYPASS per contract.
+6. Re-read, assert `quantity=40` and SQL behavior.
+7. Design production invalidation policies from this result.
 
-**Đây là bài test về chính sách invalidation**, không được xem là bằng chứng L2 mặc định luôn an toàn trước mọi thay đổi ngoài ORM.
+**This is an invalidation-policy test**, not proof that L2 is always safe by default against out-of-band modifications.
 
 ---
 
-## 19. Transaction isolation có thể làm phép đo stale-data sai
+## 19. Transaction Isolation Can Skew Stale-Data Measurements
 
-Giả sử T1 đọc quantity=10 ở isolation giữ snapshot, T2 commit quantity=40, rồi T1 tiếp tục SELECT.
+Suppose T1 reads `quantity=10` under snapshot-holding isolation, T2 commits `quantity=40`, and T1 keeps SELECTing.
 
-Ngay cả khi L1/L2 được bypass, database vẫn có thể trả snapshot cũ theo isolation.
+Even when L1/L2 are bypassed, the database can still return the old snapshot per isolation.
 
-Do đó stale read có ít nhất ba nguồn:
+Thus stale reads have at least three sources:
 
-- L1 vẫn giữ managed instance.
-- L2/query cache có entry stale.
-- Database isolation/snapshot chưa cho transaction nhìn thấy commit mới.
+- L1 still holding a managed instance.
+- L2/query cache holding stale entries.
+- Database isolation/snapshot not yet exposing the new commit to the transaction.
 
-Test nên:
+Tests should:
 
-- Đặt transaction boundaries rõ.
-- So sánh tại **transaction mới** khi muốn kiểm tra committed latest state.
-- Biết isolation level của database.
-- Không tự kết luận cache lỗi khi kết quả do repeatable-read snapshot.
-- Không dùng một transaction dài để đo nhiều trạng thái update khác nhau mà không kiểm soát snapshot.
+- Set clear transaction boundaries.
+- Compare inside a **fresh transaction** when checking latest committed state.
+- Know the database's isolation level.
+- Avoid blaming caches when repeatable-read snapshots explain the output.
+- Avoid using one long transaction to measure multiple sequential updates without managing snapshots.
 
-### 19.1. @Version không tự refresh
+### 19.1. @Version Does Not Auto-Refresh
 
-Entity version field giúp phát hiện stale updates, không đẩy giá trị mới vào mọi persistence contexts ngay khi một transaction khác commit.
+Entity version fields detect stale updates rather than pushing new values into all persistence contexts when another transaction commits.
 
-Khi assert freshness, cần **context/transaction đúng** và thiết kế cache invalidation phù hợp, không dựa riêng vào `@Version`.
+When asserting freshness, use the **right context/transaction** and proper cache invalidation—never rely solely on `@Version`.
 
-## 20. Test cache trong môi trường nhiều người dùng/tenant
+## 20. Testing Caching in Multi-User/Multi-Tenant Environments
 
-Một cache hiệu quả về số truy vấn nhưng **trả kết quả của tenant khác** là lỗi nghiêm trọng.
+A cache cutting query counts yet **returning another tenant's results** is a critical failure.
 
-Ví dụ query:
+Example query:
 
 ~~~jpql
 SELECT i
@@ -1392,35 +1392,35 @@ FROM InventoryItem i
 WHERE i.quantity >= :min
 ~~~
 
-nếu ứng dụng multi-tenant và dữ liệu không được phân vùng/filtered đúng, response có thể bị lẫn dữ liệu.
+in a multi-tenant app, if data isn't properly partitioned/filtered, responses can mix tenants.
 
-Trong test query cache, phải xác nhận:
+In query cache tests, verify:
 
-- Cache key và query semantics tôn trọng tenant scope.
-- Tenant discriminator hoặc database schema được áp đúng.
-- Quyền truy cập được kiểm tra trước khi trả data.
-- Cùng query text ở hai tenant không dẫn tới dùng sai kết quả.
-- L2 entity region được cấu hình hỗ trợ tenancy theo provider/model.
+- Cache keys and query semantics respect tenant scope.
+- Tenant discriminators or database schemas are applied properly.
+- Access permissions are checked before returning data.
+- Identical query text across two tenants never cross-serves results.
+- L2 entity regions are configured for tenancy per provider/model.
 
-Không tự giả định một cache backend chung sẽ ngăn cross-tenant leak.
+Never assume a shared cache backend automatically stops cross-tenant leaks.
 
-### 20.1. Test security và performance cùng lúc
+### 20.1. Test Security and Performance Together
 
-Một test đúng cần assert:
+A solid test asserts:
 
 ~~~text
-Tenant A thấy IDs của A, không thấy IDs của B.
-Tenant B thấy IDs của B, không thấy IDs của A.
+Tenant A sees A's IDs, never B's IDs.
+Tenant B sees B's IDs, never A's IDs.
 Cache hits may occur, but data separation must remain correct.
 ~~~
 
-Sau đó mới kiểm tra số SQL ở từng tenant và trường hợp warm-cache phù hợp.
+Only then inspect SQL counts per tenant and warm-cache cases.
 
 ---
 
-## 21. N+1: cache có thể che vấn đề chứ không sửa fetch plan
+## 21. N+1: Caching Can Hide Symptoms Without Fixing Fetch Plans
 
-Giả sử 100 orders cùng trỏ tới các customers, mapper gọi:
+Suppose 100 orders point to customers, and a mapper runs:
 
 ~~~java
 orders.stream()
@@ -1428,49 +1428,49 @@ orders.stream()
     .toList();
 ~~~
 
-Nếu quan hệ `customer` LAZY:
+If `customer` is LAZY:
 
-- Khi L2 cold, có thể phát nhiều SELECT.
-- Khi L2 warm, số SELECT giảm.
-- Nếu nhiều orders cùng customer, L1 có thể giúp tái sử dụng instance.
-- Nếu test chỉ chạy warm-cache, N+1 của fetch plan có thể bị che giấu.
+- When L2 is cold, many SELECTs can fire.
+- When L2 is warm, SELECT counts drop.
+- If multiple orders share customers, L1 reuses instances.
+- Testing only with a warm cache can hide N+1 in the fetch plan.
 
-**Một endpoint không nên chỉ đạt hiệu năng tốt khi cache đã warm.** Khi cache cold/restarted hoặc dataset có nhiều keys mới, query storm có thể xuất hiện.
+**An endpoint must not perform well only when the cache is warm.** When caches are cold/restarted or datasets introduce fresh keys, a query storm can hit.
 
-### 21.1. Test theo hai nhiệt độ cache
+### 21.1. Test at Different Cache Temperatures
 
-| Test | Trạng thái | Câu hỏi |
+| Test | State | Question |
 | --- | --- | --- |
-| Cold | L1 mới, L2/query cache cold | Fetch plan có tạo N+1 không? |
-| Warm | Cache đã được đọc trước | Cache giúp giảm bao nhiêu SQL? |
-| Mixed | Một phần keys hit, phần còn lại miss | Có query storm khi hit rate thấp không? |
-| After update | Cache invalidated/updated | Correctness có còn đúng? |
+| Cold | Fresh L1, cold L2/query cache | Does the fetch plan cause N+1? |
+| Warm | Cache pre-populated | How much SQL does caching eliminate? |
+| Mixed | Some keys hit, others miss | Is there a query storm under low hit rates? |
+| After update | Cache invalidated/updated | Does correctness still hold? |
 
-Nếu endpoint có N+1 ở cold state, cân nhắc `JOIN FETCH`, `EntityGraph`, DTO projection hoặc batch fetching phù hợp thay vì chỉ mở rộng cache.
+If cold state shows N+1, apply `JOIN FETCH`, `EntityGraph`, DTO projection, or batch fetching rather than just enlarging caches.
 
-### 21.2. Không chỉ đếm SELECT, đo rows và thời gian
+### 21.2. Do Not Count Only SELECTs—Measure Rows and Time
 
-Một query join nhiều collections có thể chỉ là **một SELECT** nhưng trả hàng chục nghìn SQL rows do row multiplication.
+A query joining multiple collections can be **a single SELECT** yet return tens of thousands of SQL rows due to row multiplication.
 
-Cần đo:
+Measure:
 
 - Statements.
 - Rows returned/processed.
 - Bytes transferred.
 - Cache-hit ratio.
 - Database execution time.
-- Application latency và memory.
-- Kích thước response thực.
+- Application latency and memory.
+- Actual response payload size.
 
-0 hoặc 1 SELECT không tự bảo đảm use case nhanh nhất.
+0 or 1 SELECT does not guarantee the fastest use case.
 
 ---
 
-## 22. Thí nghiệm so sánh warm-up và lần đo thật
+## 22. Experiment: Separating Warm-Up from Real Measurements
 
-Một sai lầm phổ biến: dùng lần đo đầu làm benchmark, sau đó kết luận lần hai nhanh hơn hoàn toàn nhờ cache.
+A common error: using the very first run as a baseline, then concluding the second run is faster purely because of caching.
 
-Lần đầu có thể bao gồm:
+The first run may include:
 
 - JPA/metadata initialization.
 - Hibernate query-plan compilation.
@@ -1480,89 +1480,89 @@ Lần đầu có thể bao gồm:
 - Cache provider startup.
 - Prepared statement caches.
 
-Đó là những hiệu ứng **khác với L2/query cache**.
+Those effects are **distinct from L2/query caching**.
 
-### 22.1. Phân tách cold-cache test và timing benchmark
+### 22.1. Separate Cold-Cache Correctness Tests from Timing Benchmarks
 
-Đối với **behavior correctness**:
+For **behavioral correctness**:
 
-- Evict đúng cache region.
+- Evict exact cache regions.
 - Reset observation counters.
-- Quan sát SQL/hits/misses.
+- Observe SQL/hits/misses.
 - Assert returned data.
 
-Đối với **performance benchmark**:
+For **performance benchmarks**:
 
-- Warm-up runtime đủ.
-- Chạy nhiều iterations có thống kê.
-- Dùng dữ liệu/queries đại diện.
-- Đo p50/p95/p99 khi phù hợp.
-- Tránh test khác làm nhiễu.
-- Không dùng một lần chạy 2 ms vs 3 ms để kết luận cache có lợi 33%.
+- Warm up the runtime sufficiently.
+- Run many statistically meaningful iterations.
+- Use representative datasets/queries.
+- Measure p50/p95/p99 where appropriate.
+- Isolate against noisy neighbor tests.
+- Never claim a 33% cache speedup from a single 2 ms vs. 3 ms run.
 
-### 22.2. Cache-hit ratio không phải luôn tốt hơn
+### 22.2. Higher Cache-Hit Ratio Is Not Always Better
 
-Nếu L2 region nhỏ nhưng dữ liệu liên tục thay đổi, chi phí invalidation, serialization và synchronization có thể vượt lợi ích giảm SELECT.
+If an L2 region is small yet data mutates constantly, invalidation, serialization, and synchronization costs can exceed SELECT savings.
 
-Test cần so sánh **latency end-to-end**, throughput, memory và contention, không chỉ nhắm tối đa hit ratio.
+Tests should compare **end-to-end latency**, throughput, memory, and contention—never optimize blindly for maximum hit ratio.
 
-## 23. Test fixture/counters phải được cô lập
+## 23. Fixtures and Counters Must Be Isolated
 
-Một quy trình lặp lại được:
+A repeatable procedure:
 
 ~~~text
-1. Tạo fixture trong transaction riêng.
-2. Commit và đóng EntityManager fixture.
-3. Evict/warm đúng L1/L2/query region theo kịch bản.
-4. Reset observer counters (không nhầm với evict cache).
-5. Mở EntityManager mới.
-6. Thực hiện đúng thao tác cần đo.
-7. Assert đầy đủ dữ liệu.
-8. Đọc counters/SQL trong cùng vùng đo.
-9. Đóng EntityManager / rollback nếu cần.
-10. Ghi nhận điều kiện DB/provider/cache configuration.
+1. Create fixture in its own transaction.
+2. Commit and close fixture EntityManager.
+3. Evict/warm exact L1/L2/query regions per scenario.
+4. Reset observer counters (do not confuse with evicting caches).
+5. Open a fresh EntityManager.
+6. Execute only the operation under measurement.
+7. Assert complete data accuracy.
+8. Read counters/SQL within the same measurement boundary.
+9. Close EntityManager / roll back if needed.
+10. Record DB/provider/cache configuration conditions.
 ~~~
 
-Nếu `stats.clear()` chỉ reset counters mà query cache vẫn warm từ bài test trước, “cold query test” có thể nhận cache hit ngay bước đầu.
+If `stats.clear()` resets counters while the query cache stays warm from a previous test, a "cold query test" can hit cache on step 1.
 
-Nếu chỉ `em.clear()` mà L2 vẫn warm, “DB first read” có thể không SELECT. Do đó **setup state và reset instrumentation là hai thao tác khác nhau**.
+If only `em.clear()` runs while L2 stays warm, a "first DB read" might emit no SELECT. Therefore **state setup and instrumentation reset are two separate steps**.
 
-### 23.1. Tests chạy song song
+### 23.1. Parallel Tests
 
-Hibernate `Statistics` thường có scope factory. Hai tests cùng lúc có thể cùng tăng counter.
+Hibernate `Statistics` is usually factory-scoped. Two concurrent tests increment the same counters.
 
-Giải pháp:
+Solutions:
 
-- Chạy một nhóm đo SQL tuần tự.
-- Dùng factory/database/schema cô lập cho test class nếu cần.
-- Dùng per-request/per-test JDBC observer với correlation.
-- Hạn chế background task trong cửa sổ đo.
-- Không assert số statements tuyệt đối khi không thể cô lập.
+- Run SQL-measuring suites sequentially.
+- Use an isolated factory/database/schema per test class if needed.
+- Use per-request/per-test JDBC observers with correlation.
+- Minimize background tasks during measurement windows.
+- Avoid asserting exact absolute statement counts when isolation isn't possible.
 
-### 23.2. Không dùng @Transactional test như một context vô hạn
+### 23.2. Do Not Treat `@Transactional` Tests as Infinite Contexts
 
-Một test Spring gắn `@Transactional` ở test method có thể khiến fixture và các `find` cùng chung persistence context. Điều này dễ làm test L2 **xanh giả**.
+A Spring test annotated `@Transactional` at the test method level can place fixtures and `find` calls in the same persistence context, easily causing **false-green** L2 tests.
 
-Khi cần hai contexts:
+When two contexts are required:
 
-- Tách fixture/setup transaction.
-- Gọi service methods qua transaction boundaries thật.
-- Dùng `TransactionTemplate` hoặc separate EntityManagers phù hợp.
-- Không dựa vào hai lời gọi repository bên trong cùng transaction.
+- Separate fixture/setup transactions.
+- Invoke service methods across real transaction boundaries.
+- Use `TransactionTemplate` or separate EntityManagers properly.
+- Never rely on two repository calls inside the same transaction.
 
 ---
 
-## 24. L1 test với Hibernate Statistics: ví dụ tập trung
+## 24. L1 Test with Hibernate Statistics: Focused Example
 
-Đây là ví dụ một phép đo có tính chất **kiểm tra hành vi cụ thể**.
+Here is an example of a measurement targeting **specific behavioral verification**.
 
 ~~~java
 @Test
 void secondFindInSameContextDoesNotPrepareAnotherStatement() {
     Long id = createFixture(emf, 10);
 
-    // Nếu L2 bật, có thể giữ nguyên, vì phép đo chỉ
-    // quan sát lần find thứ hai sau khi L1 đã có entity.
+    // If L2 is on, it can stay on because this measurement
+    // only observes the second find once L1 already holds the entity.
     SessionFactory sf =
         emf.unwrap(SessionFactory.class);
 
@@ -1577,7 +1577,7 @@ void secondFindInSameContextDoesNotPrepareAnotherStatement() {
 
         assertEquals(10, first.getQuantity());
 
-        // Chỉ reset counters sau khi L1 được warm.
+        // Reset counters only after L1 is warmed.
         stats.clear();
 
         InventoryItem second =
@@ -1596,13 +1596,13 @@ void secondFindInSameContextDoesNotPrepareAnotherStatement() {
 }
 ~~~
 
-**Điều test này không chứng minh:** không chứng minh có L2 hit, không chứng minh truy vấn JPQL được cache, không chứng minh hiệu năng production.
+**What this test does not prove:** it does not prove an L2 hit, does not prove JPQL queries are cached, and does not prove production performance.
 
-Nếu đang test trong một factory dùng chung với tests khác, `stats.clear()` sẽ tác động counters của toàn factory và phép đo không còn cô lập; cần cơ chế isolate.
+If running on a factory shared with other tests, `stats.clear()` affects counters across the entire factory and breaks measurement isolation; isolation is required.
 
-## 25. Query-cache test phải kiểm tra invalidation sau update
+## 25. Query-Cache Tests Must Verify Post-Update Invalidation
 
-Không đủ để kiểm tra “query chạy hai lần và lần hai hit”. Cần thêm kịch bản:
+Checking "the query ran twice and the second hit" is not enough. Add this scenario:
 
 ~~~text
 Initial dataset:
@@ -1612,25 +1612,25 @@ Initial dataset:
 Cached query: quantity >= 10
 Expected: [A]
 
-Transaction changes B quantity=20, commit
+Transaction updates B quantity=20, commits
 
-Repeat cached query in new transaction/context
+Repeat cached query in fresh transaction/context
 Expected: [A, B]
 ~~~
 
-Nếu cache trả lại `[A]` sau update khi contract yêu cầu dữ liệu mới, có lỗi consistency/invalidation.
+If the cache returns `[A]` after the update when fresh data is contracted, there is a consistency/invalidation bug.
 
-### 25.1. Kiểm tra tập IDs, không chỉ size
+### 25.1. Verify the ID Set, Not Just Size
 
-Sai:
+Wrong:
 
 ~~~java
 assertEquals(2, result.size());
 ~~~
 
-Có thể trả hai records sai.
+Could return two wrong records.
 
-Tốt hơn:
+Better:
 
 ~~~java
 Set<Long> ids = result.stream()
@@ -1640,7 +1640,7 @@ Set<Long> ids = result.stream()
 assertEquals(Set.of(idA, idB), ids);
 ~~~
 
-Khi order matters:
+When order matters:
 
 ~~~java
 assertEquals(
@@ -1651,70 +1651,70 @@ assertEquals(
 );
 ~~~
 
-Hãy chọn assertion phù hợp với `ORDER BY` thật sự trong JPQL.
+Match your assertion to the actual `ORDER BY` in JPQL.
 
-### 25.2. Query cache có thể invalidated vì update nhiều bảng
+### 25.2. Query Caches Can Invalidate Across Multi-Table Updates
 
-Một provider có thể quản lý timestamps/region invalidation liên quan tới những query spaces (tables) bị thay đổi. Hành vi cụ thể tùy Hibernate version/configuration. Test không nên hardcode “lần query thứ ba bắt buộc cache miss đúng một lần” nếu backend/region chưa được mô tả rõ; điều bắt buộc là **dữ liệu đúng** và hành vi thực tế được quan sát.
+A provider may manage timestamps/region invalidation linked to modified query spaces (tables). Exact behavior depends on Hibernate version/config. Tests should not hardcode "the third query must miss cache exactly once" unless backend/region behavior is explicitly specified; what is mandatory is **accurate data** and observing real behavior.
 
 ---
 
-## 26. Cách xử lý khi số truy vấn khác dự kiến
+## 26. Handling Unexpected Query Counts
 
-Một phép kiểm chứng cần điều tra có hệ thống, không lập tức tăng timeout hoặc nới assertion.
+A verification check requires systematic investigation—never immediately loosen timeouts or relax assertions.
 
-| Quan sát | Nguyên nhân khả dĩ | Kiểm tra |
+| Observation | Possible Cause | Check |
 | --- | --- | --- |
-| L1 find lần hai vẫn SELECT | Query khác/flush phụ, context không giống nhau | EM scope, SQL observer |
-| L2 test không hit | Backend không bật, entity không cacheable, entry evicted | Hibernate config, region stats |
-| L2 test hit nhưng SQL vẫn chạy | EAGER association/secondary query, flush, observer đếm loại khác | SQL text, mapping |
-| Query-cache hit = 0 | Query không đánh dấu cacheable, key khác, cache chưa bật | Hint/config/parameters |
-| Query cache hit nhưng SELECT > 0 | Entity data L2 miss, secondary loads | L2 misses và SQL shape |
-| Cold test có 0 SELECT | L2 còn warm, test dùng cùng EM, JDBC observer chưa gắn đúng | Cache eviction, new EM, instrumentation |
-| Warm test có 1 SELECT | Entry hết hạn/evicted, provider strategy, query khác | Region state, logs |
-| Cache trả quantity cũ | L1 stale, L2 invalidation, external SQL, isolation | New context, transaction, evict/refresh |
-| Count tăng khi tăng N | N+1 association | Fetch plan, SQL statements by type |
-| Count tăng khi không có request | Background/test khác dùng chung factory | Isolate statistics and pool |
-| Cache hit cao nhưng latency cao | Serialization/invalidation contention, rows rộng | Timing/CPU/network |
-| Count đúng nhưng API sai dữ liệu | Cache key/tenant/filter bug | Business/result assertions |
+| Second L1 `find` still SELECTs | Different query/extra flush, contexts not identical | EM scope, SQL observer |
+| L2 test does not hit | Backend off, entity not cacheable, entry evicted | Hibernate config, region stats |
+| L2 test hits yet SQL still runs | EAGER association/secondary query, flush, observer counting another type | SQL text, mappings |
+| Query-cache hit = 0 | Query not marked cacheable, different key, cache off | Hint/config/parameters |
+| Query cache hits yet SELECT > 0 | Entity data L2 miss, secondary loads | L2 misses and SQL shape |
+| Cold test has 0 SELECTs | L2 still warm, test reused EM, JDBC observer misattached | Cache eviction, fresh EM, instrumentation |
+| Warm test has 1 SELECT | Entry expired/evicted, provider strategy, different query | Region state, logs |
+| Cache returns stale quantity | Stale L1, L2 invalidation, external SQL, isolation | Fresh context, transactions, evict/refresh |
+| Count scales with N | N+1 association | Fetch plan, SQL statements by type |
+| Count grows with no requests | Background task/other test sharing factory | Isolate statistics and pool |
+| High cache hits yet high latency | Serialization/invalidation contention, wide rows | Timing/CPU/network |
+| Counts match yet API data is wrong | Cache key/tenant/filter bug | Business/result assertions |
 
-### 26.1. Đừng sửa test bằng cách chấp nhận mọi count
+### 26.1. Do Not Fix Tests by Accepting Any Count
 
-Khi kỳ vọng không khớp, nên xác định trước:
+When expectations mismatch, establish first:
 
-- Test đang chứng minh **một yêu cầu portable** hay **hành vi của Hibernate 6 với cấu hình xác định**?
-- SQL observer đếm prepared statements hay JDBC executions?
-- L1/L2/query cache đang cold hay warm?
-- Có transaction khác sửa dữ liệu không?
-- Có eager/lazy associations tạo SQL phụ không?
-- Có background hoạt động trong vùng đo không?
+- Is the test proving a **portable requirement** or **Hibernate 6 behavior under specific configuration**?
+- Does the SQL observer count prepared statements or JDBC executions?
+- Are L1/L2/query caches cold or warm?
+- Did another transaction modify data?
+- Are eager/lazy associations emitting auxiliary SQL?
+- Is background activity hitting the measured region?
 
-Sau khi biết nguyên nhân mới điều chỉnh testcase hoặc expectation.
+Only after pinpointing the cause should test cases or expectations be adjusted.
 
 ---
 
-## 27. Reporting: ma trận kiểm chứng đủ dùng cho code review
+## 27. Reporting: Verification Matrix Sufficient for Code Review
 
-Một báo cáo tốt có thể trình bày:
+A solid report can present:
 
-| Scenario | Correctness assertion | L1 | L2 | Query cache | SQL expectation |
+| Scenario | Correctness Assertion | L1 | L2 | Query Cache | SQL Expectation |
 | --- | --- | --- | --- | --- | --- |
 | Same EM `find` twice | Same reference, expected values | Warm | Any | N/A | Second call: no entity SELECT |
-| New EM, L2 evicted | Different reference, expected values | Cold | Cold | N/A | DB SELECT expected |
-| New EM, L2 warm | Different reference, expected values | Cold | Warm | N/A | Entity SELECT avoided in isolated setup |
-| JPQL no query cache | IDs/filter/order correct | Any | Any | Off | Query SQL may run each time |
-| JPQL cached, same key | IDs/filter/order correct | New EM | Controlled | Warm | Query-cache hit; entity selects depend on L2 |
-| After entity update | New quantity/version | New EM | Updated/invalidate | Controlled | Correct data, no stale response |
-| After external SQL | Expected data per invalidation policy | New EM | May be stale | Controlled | Explicit eviction/bypass test |
-| Cold list with lazy children | Complete DTO; no missing data | Cold | Cold | Off | Detect N+1 by growth vs N |
+| Fresh EM, L2 evicted | Different reference, expected values | Cold | Cold | N/A | DB SELECT expected |
+| Fresh EM, L2 warm | Different reference, expected values | Cold | Warm | N/A | Entity SELECT avoided in isolated setup |
+| JPQL without query cache | IDs/filter/order accurate | Any | Any | Off | Query SQL may run each time |
+| Cached JPQL, same key | IDs/filter/order accurate | Fresh EM | Controlled | Warm | Query-cache hit; entity selects depend on L2 |
+| After entity update | New quantity/version | Fresh EM | Updated/invalidated | Controlled | Accurate data, no stale response |
+| After external SQL | Expected data per invalidation policy | Fresh EM | May be stale | Controlled | Explicit eviction/bypass test |
+| Cold list with lazy children | Complete DTO; no missing data | Cold | Cold | Off | Detect N+1 by growth vs. N |
 
-Không chỉ gửi cho reviewer một screenshot `SecondLevelCacheHitCount = 12` mà thiếu fixture, config và dữ liệu trả về.
+Never hand a reviewer just a screenshot of `SecondLevelCacheHitCount = 12` missing fixtures, configuration, and returned data.
 
 ---
 
-## 28. Spring Data JPA: kiểm chứng ở tầng service
+## 28. Spring Data JPA: Verifying at the Service Layer
 
-Một repository:
+A repository:
 
 ~~~java
 public interface InventoryRepository
@@ -1726,7 +1726,7 @@ public interface InventoryRepository
 }
 ~~~
 
-Khi service gọi:
+When a service invokes:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1743,16 +1743,16 @@ public InventoryDto find(Long id) {
 }
 ~~~
 
-Hai lần gọi service có thể chạy trong **hai transactions/contexts** khác nhau, dù method repository giống nhau. Vì vậy:
+Two service calls may run in **two different transactions/contexts**, even though the repository method is identical. Thus:
 
-- L1 hit của hai calls không được giả định.
-- Nếu second call tránh SQL, có thể do L2.
-- Nếu cả hai calls nằm trong một outer transaction, L1 có thể giải thích.
-- Spring OSIV có thể khiến EntityManager sống lâu hơn service transaction trong một request.
+- L1 hits across two calls cannot be assumed.
+- If the second call avoids SQL, L2 may be responsible.
+- If both calls sit inside an outer transaction, L1 can explain it.
+- Spring OSIV can keep the EntityManager alive past the service transaction within a single request.
 
-### 28.1. Test annotation @Transactional có thể che L2
+### 28.1. Test `@Transactional` Annotations Can Mask L2
 
-Một test:
+A test:
 
 ~~~java
 @Transactional
@@ -1763,37 +1763,37 @@ void testCaching() {
 }
 ~~~
 
-có thể dùng cùng outer transaction. Test này không mặc định chứng minh L2 caching giữa transactions.
+may share a single outer transaction. This test does not inherently prove L2 caching across transactions.
 
-Muốn test **cross-context L2**:
+To test **cross-context L2**:
 
-1. Tạo fixture và commit.
-2. Không giữ một outer transaction bao cả test.
-3. Warm từ transaction/context A.
-4. Đọc từ transaction/context B.
-5. Observe L2 hits và JDBC SQL.
+1. Create fixtures and commit.
+2. Do not wrap the whole test in an outer transaction.
+3. Warm from transaction/context A.
+4. Read from transaction/context B.
+5. Observe L2 hits and JDBC SQL.
 6. Assert DTO values.
 
-Dùng Spring `TransactionTemplate` hoặc transaction propagation đúng, không tự gọi private method có `REQUIRES_NEW` rồi cho rằng proxy advice sẽ chạy.
+Use Spring `TransactionTemplate` or proper transaction propagation; never call a private `REQUIRES_NEW` method internally expecting proxy advice to run.
 
 ---
 
-## 29. Tỷ lệ cache hit và độ trễ production
+## 29. Cache Hit Ratios and Production Latency
 
-Sau khi integration tests xác nhận correctness, hệ thống production có thể theo dõi:
+Once integration tests verify correctness, production systems can monitor:
 
-- L2 hit/miss rate theo region.
-- Query-cache hit/miss rate nếu được dùng.
-- JDBC SELECT counts và duration.
+- L2 hit/miss rate per region.
+- Query-cache hit/miss rate if used.
+- JDBC SELECT counts and durations.
 - Database CPU/read IOPS.
 - Entity load/fetch counts.
-- Cache evictions và memory usage.
-- p95/p99 latency theo endpoint.
-- Tỷ lệ errors, stale read incidents, optimistic conflicts.
+- Cache evictions and memory usage.
+- p95/p99 latency per endpoint.
+- Error rates, stale-read incidents, optimistic conflicts.
 
-### 29.1. Hit rate được tính trên phạm vi xác định
+### 29.1. Hit Rate Is Computed Within a Defined Scope
 
-Một cách tính:
+One formula:
 
 \[
 \mathrm{hitRate} =
@@ -1802,256 +1802,256 @@ Một cách tính:
 \times 100\%
 \]
 
-Nếu 900 hits và 100 misses trong cùng vùng quan sát, hit rate là 90%.
+If 900 hits and 100 misses occur in the same observation window, the hit rate is 90%.
 
-Nhưng:
+However:
 
-- Hit rate cao không bảo đảm đúng dữ liệu.
-- Tỷ lệ này chỉ có ý nghĩa khi biết đang đo L2 hay query cache, trên region/time window nào.
-- Miss của một tập keys lớn ít được dùng có thể bình thường.
-- Cache hiệu quả cũng phụ thuộc chi phí xử lý một miss.
+- High hit rate does not guarantee accurate data.
+- The ratio is meaningful only when specifying L2 vs. query cache, region, and time window.
+- Misses over a vast set of rarely accessed keys can be normal.
+- Cache effectiveness also depends on the cost of handling a miss.
 
-### 29.2. Một cache hit có thể tiết kiệm ít hoặc nhiều
+### 29.2. A Cache Hit Can Save Little or a Lot
 
-Tránh một `SELECT id WHERE pk=?` nhanh có thể ít giá trị hơn tránh một query aggregate đắt đỏ. Nhưng query cache lại có invalidation chi phí cao khi dữ liệu cập nhật liên tục.
+Skipping a fast `SELECT id WHERE pk=?` may yield less value than skipping an expensive aggregate query. Yet query caches carry high invalidation overhead when data updates continuously.
 
-Cần đánh giá **net benefit** trên workload thật, không chỉ số hit tuyệt đối.
+Evaluate **net benefit** on real workloads, not raw hit counts alone.
 
 ---
 
-## 30. Test dưới tải và cold-start
+## 30. Testing Under Load and Cold Starts
 
-Một test tích hợp đơn lẻ chưa mô tả toàn bộ hoạt động khi ứng dụng có nhiều instances và nhiều threads.
+A single integration test does not capture full behavior across multiple instances and threads.
 
-Các bài kiểm tra bổ sung:
+Additional checks:
 
-- Cold start: tất cả cache regions mới rỗng.
-- Warm traffic: tập keys phổ biến đã nằm trong cache.
-- Cache churn: many unique keys, hit ratio thấp.
-- Burst reads một key: tránh cache stampede nếu architecture yêu cầu.
-- Frequent writes: invalidation và read-after-write.
-- Cache provider restart: correctness khi cache empty.
-- Multiple app nodes: consistency policy giữa các instances.
-- Rolling deploy: version/schema change và cache entry compatibility.
+- Cold start: all cache regions start empty.
+- Warm traffic: popular key sets sit in cache.
+- Cache churn: many unique keys, low hit ratio.
+- Single-key read bursts: prevent cache stampedes if required by architecture.
+- Frequent writes: invalidation and read-after-write.
+- Cache provider restart: correctness when caches are empty.
+- Multiple app nodes: cross-instance consistency policy.
+- Rolling deploys: version/schema changes and cache entry compatibility.
 
-**Không chạy load test nặng trên production thiếu kế hoạch**. Dùng môi trường có datasets đại diện, kiểm soát traffic và thu thập metrics tương ứng.
+**Never run unplanned heavy load tests on production.** Use environments with representative datasets, controlled traffic, and matching metrics.
 
-### 30.1. Những rủi ro của distributed cache
+### 30.1. Risks of Distributed Caches
 
-Khi shared cache nằm ngoài JVM, có thêm:
+When shared caches live outside the JVM, additional factors appear:
 
 - Network latency.
-- Serialization formats và class/schema version.
+- Serialization formats and class/schema versions.
 - Cross-node invalidation.
-- TTL.
+- TTLs.
 - Cache provider availability.
 - Clock/expiration semantics.
-- Failure modes khi cache node mất kết nối.
+- Failure modes when cache nodes disconnect.
 
-Các rủi ro này không xuất hiện đầy đủ trong test L1 đơn giản.
+These risks do not surface fully in simple L1 tests.
 
 ---
 
-## 31. Bảo mật instrumentation và cache
+## 31. Security of Instrumentation and Caches
 
-SQL binding/logging có thể lộ dữ liệu cá nhân và thông tin nghiệp vụ.
+SQL binding/logging can expose personal data and business details.
 
-Ví dụ Hibernate 6:
+Hibernate 6 example:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Chỉ bật TRACE trong test/dev được kiểm soát. Khi dùng production observability:
+Only enable TRACE in controlled dev/test environments. For production observability:
 
-- Không log raw passwords/tokens/payment details.
-- Redact parameters và tenant identifiers khi cần.
-- Giới hạn retention và access permissions.
-- Tách metrics tổng hợp khỏi raw SQL logs.
-- Không expose endpoints xóa cache ra Internet.
-- Không để testcase evictAll chạy trên shared production cache.
-- Không cache dữ liệu nhạy cảm ngoài vùng chính sách bảo mật cho phép.
+- Never log raw passwords/tokens/payment details.
+- Redact parameters and tenant identifiers where needed.
+- Restrict retention and access permissions.
+- Separate aggregate metrics from raw SQL logs.
+- Never expose cache-eviction endpoints to the Internet.
+- Never let `evictAll` tests run against a shared production cache.
+- Never cache sensitive data outside permitted security boundaries.
 
-Một hệ thống cache nhanh nhưng lộ dữ liệu xuyên tenant/user là không đạt yêu cầu correctness và security.
+A fast caching system that leaks data across tenants/users fails correctness and security requirements.
 
 ---
 
-## 32. Bài tập thực hành có lời giải
+## 32. Practice Exercises with Solutions
 
-### Bài 1. Hai lần find cùng EM
+### Exercise 1. Two `find` Calls in the Same EM
 
 ~~~java
 InventoryItem a = em.find(InventoryItem.class, id);
 InventoryItem b = em.find(InventoryItem.class, id);
 ~~~
 
-**Đáp án:** `a == b` theo L1 identity map trong context. Nếu không thấy SELECT thứ hai, chưa thể kết luận L2 đã hit.
+**Answer:** `a == b` per the context's L1 identity map. Seeing no second SELECT does not prove L2 hit.
 
-### Bài 2. Hai EM, cùng ID
+### Exercise 2. Two EMs, Same ID
 
-**Đáp án:** Hai managed Java instances độc lập. Nếu EM thứ hai tránh SELECT, shared L2 có thể là nguyên nhân, cần kiểm tra config/counters/SQL.
+**Answer:** Two independent managed Java instances. If the second EM skips SELECT, shared L2 may explain it—verify configs, counters, and SQL.
 
-### Bài 3. Gọi em.clear rồi em.find
+### Exercise 3. Calling `em.clear` Then `em.find`
 
-**Đáp án:** L1 bị clear, nhưng L2 có thể warm. Không đảm bảo find mới sẽ chạy SELECT database.
+**Answer:** L1 was cleared, yet L2 may still be warm. Not guaranteed the fresh `find` runs a database SELECT.
 
-### Bài 4. Gọi emf.getCache().evict
+### Exercise 4. Calling `emf.getCache().evict`
 
-**Đáp án:** Evict L2, không detach managed entity hiện có trong một EM đang mở.
+**Answer:** Evicts L2; does not detach managed entities held in an open EM.
 
-### Bài 5. Statistics.clear
+### Exercise 5. `Statistics.clear`
 
-**Đáp án:** Reset Hibernate counters, **không xóa cache entries**. Không coi đây là cold-cache setup.
+**Answer:** Resets Hibernate counters; **does not delete cache entries**. Never treat this as cold-cache setup.
 
-### Bài 6. PreparedStatementCount = 3
+### Exercise 6. `PreparedStatementCount = 3`
 
-**Đáp án:** Không nhất thiết có 3 SELECT. Có thể gồm INSERT/UPDATE và các JDBC statements khác. Cần phân loại SQL.
+**Answer:** Not necessarily 3 SELECTs. May include INSERT/UPDATE and other JDBC statements. Classify SQL by type.
 
-### Bài 7. Query-cache hit tăng 1 nhưng SELECT vẫn chạy
+### Exercise 7. Query-Cache Hit Increments by 1 Yet SELECT Still Runs
 
-**Đáp án:** Có thể thiếu entity state trong L2 hoặc phát secondary queries. Xem L2 misses và SQL text; không đồng nhất query cache hit với zero SQL.
+**Answer:** Entity state may be missing from L2 or secondary queries fired. Inspect L2 misses and SQL text; never equate query cache hits with zero SQL.
 
-### Bài 8. JPQL query chạy hai lần, list giống nhau
+### Exercise 8. JPQL Query Run Twice Returns Identical Lists
 
-**Đáp án:** Kết quả giống nhau không chứng minh cache. Kiểm tra query-cache hit/miss, SQL executions và query key.
+**Answer:** Identical results do not prove caching. Check query-cache hits/misses, SQL executions, and query keys.
 
-### Bài 9. Thay parameter min
+### Exercise 9. Changing Parameter `min`
 
-**Đáp án:** `min=10` và `min=11` thường là hai cache keys khác nhau. Không kỳ vọng hit từ một query key khác.
+**Answer:** `min=10` and `min=11` normally form two distinct cache keys. Do not expect hits across differing query keys.
 
-### Bài 10. @Cacheable mà không có provider
+### Exercise 10. `@Cacheable` Without a Provider
 
-**Đáp án:** Annotation không tự cài L2 backend. Cần shared cache configuration, region factory và dependencies phù hợp.
+**Answer:** Annotations do not install an L2 backend. Shared cache configuration, region factory, and dependencies are needed.
 
-### Bài 11. L2 hit tăng nhưng dữ liệu quantity sai
+### Exercise 11. L2 Hits Increase Yet `quantity` Is Wrong
 
-**Đáp án:** Test thất bại về correctness. Cache hit cao không bù được stale/incorrect data.
+**Answer:** Test failed correctness. High cache hits never excuse stale/incorrect data.
 
-### Bài 12. Context A giữ quantity cũ sau B commit
+### Exercise 12. Context A Keeps Old `quantity` After B Commits
 
-**Đáp án:** L1 A có thể giữ managed state cũ; không tự kết luận shared L2 invalidation lỗi. Kiểm tra bằng context mới hoặc refresh theo contract.
+**Answer:** A's L1 may retain old managed state; do not conclude L2 invalidation failed. Verify with a fresh context or refresh per contract.
 
-### Bài 13. Bulk UPDATE xong find lại cùng EM
+### Exercise 13. Bulk UPDATE Then `find` in the Same EM
 
-**Đáp án:** Managed instance có thể vẫn cũ. Cần chiến lược refresh/clear và version/invalidation.
+**Answer:** The managed instance can stay stale. Apply refresh/clear and versioning/invalidation strategies.
 
-### Bài 14. COUNT statements khi fixture còn trong vùng đo
+### Exercise 14. Counting Statements While Fixtures Remain in Window
 
-**Đáp án:** INSERT/flush sẽ làm nhiễu count. Commit/đóng fixture trước và reset observer sau setup.
+**Answer:** INSERT/flush pollutes counts. Commit/close fixtures first and reset observers after setup.
 
-### Bài 15. Test query cache có @Transactional bao toàn method
+### Exercise 15. Query Cache Test Wrapped in Method `@Transactional`
 
-**Đáp án:** Có thể chỉ kiểm tra L1 cùng transaction. Muốn cross-context cache, tạo transaction/context riêng cho mỗi lần gọi.
+**Answer:** May only exercise L1 in one transaction. For cross-context caching, create separate transactions/contexts per call.
 
-### Bài 16. Cache cold nhưng test có zero SELECT
+### Exercise 16. Cold Cache Test Shows Zero SELECTs
 
-**Đáp án:** Có thể L2/query cache chưa thực sự cold, dùng lại EM, observer sai scope hoặc database query không được đo. Xác định từng tầng.
+**Answer:** L2/query cache might not actually be cold, EM was reused, observer scoped wrongly, or DB queries bypassed instrumentation. Isolate each layer.
 
-### Bài 17. Tăng số orders từ 10 lên 100, SELECT tăng mạnh
+### Exercise 17. Scaling Orders from 10 to 100 Spikes SELECTs
 
-**Đáp án:** Có thể N+1 lazy loading. Cache warm có thể che, cần test cold và sửa fetch plan nếu cần.
+**Answer:** Likely N+1 lazy loading. Warm caches can hide it; test cold and fix the fetch plan as needed.
 
-### Bài 18. Một SELECT nhưng 100.000 rows
+### Exercise 18. One SELECT Yet 100,000 Rows
 
-**Đáp án:** Số SQL ít không tự đồng nghĩa nhanh; cần đo rows, network, memory và latency.
+**Answer:** Low SQL count does not guarantee speed; measure rows, network, memory, and latency.
 
-### Bài 19. Tenant A thấy entity B sau cache hit
+### Exercise 19. Tenant A Sees Tenant B's Entity After Cache Hit
 
-**Đáp án:** Lỗi correctness/security nghiêm trọng. Kiểm tra tenant scope của query/cache key và authorization, không ưu tiên tăng hit rate.
+**Answer:** Severe correctness/security bug. Audit tenant scoping in query/cache keys and authorization rather than chasing hit rates.
 
-### Bài 20. Đo Hibernate Statistics trong tests parallel
+### Exercise 20. Measuring Hibernate Statistics in Parallel Tests
 
-**Đáp án:** Counters scope SessionFactory có thể bị nhiễu. Cần isolate factory/tests hoặc per-request JDBC instrumentation.
+**Answer:** SessionFactory-scoped counters get polluted. Isolate factories/tests or use per-request JDBC instrumentation.
 
-### Bài 21. CacheRetrieveMode.BYPASS trong cùng EM có entity managed
+### Exercise 21. `CacheRetrieveMode.BYPASS` in an EM Already Managing the Entity
 
-**Đáp án:** Không phải phép đo hợp lệ để chứng minh bypass L2, vì L1 có thể phục vụ entity.
+**Answer:** Invalid measurement to prove L2 bypass, because L1 can serve the entity.
 
-### Bài 22. External JDBC update sau khi L2 warm
+### Exercise 22. External JDBC Update After L2 Is Warmed
 
-**Đáp án:** Provider có thể không biết để invalidated cache; phải thiết kế TTL/evict/refresh và test read-after-write phù hợp.
+**Answer:** The provider may not detect it to invalidate caches; design TTL/evict/refresh and test read-after-write appropriately.
 
-### Bài 23. Tốc độ lần hai nhanh hơn lần đầu
+### Exercise 23. Second Run Faster Than First Run
 
-**Đáp án:** Có thể do JIT, connection pool, DB buffer cache, query plan hoặc L2. Cần đếm SQL/cache counters và benchmark có warm-up.
+**Answer:** Can come from JIT, connection pooling, DB buffer caches, query plans, or L2. Count SQL/cache metrics and benchmark with warm-up.
 
-### Bài 24. Test query cache update invalidation
+### Exercise 24. Testing Query Cache Update Invalidation
 
-**Đáp án:** Warm query `quantity>=10`, commit update đưa một row mới vào tập kết quả, query lại và assert chính xác IDs. Nếu dữ liệu cũ, invalidation chưa đáp ứng contract.
-
----
-
-## 33. Checklist trước khi kết luận cache hoạt động
-
-1. Đã xác định đang test L1, L2 hay query cache?
-2. Cache provider/region backend thực sự được bật chưa?
-3. Entity hoặc query có eligible/cacheable không?
-4. Fixture đã commit trước phép đo chưa?
-5. Test có dùng EntityManager mới đúng chỗ không?
-6. L1/L2/query-cache state được thiết lập rõ là cold hay warm?
-7. `Statistics.clear()` có bị hiểu nhầm là evict cache không?
-8. SQL observer đếm prepared statements hay JDBC executions?
-9. Có phân biệt SELECT với INSERT/UPDATE/DELETE không?
-10. Có background requests/tests làm nhiễu counters không?
-11. Có assert entity ID, quantity, version không?
-12. Có assert đủ tập IDs và thứ tự nếu query yêu cầu không?
-13. Hai contexts có trả managed instances riêng không?
-14. L2 hit/miss/put counters có được quan sát cùng SQL không?
-15. Query cache hit có được kiểm tra với cùng query key không?
-16. Có test entity state khi query cache hit nhưng L2 miss không?
-17. Có kiểm tra stale data sau commit không?
-18. Có kiểm tra bulk/native/external updates không?
-19. Có xác định database isolation và transaction boundaries không?
-20. Có so cold và warm fetch plan để phát hiện N+1 không?
-21. Có đo số rows, latency và memory nếu performance quan trọng không?
-22. Cache key/tenant authorization có đúng không?
-23. Logs/bind parameters có bảo vệ dữ liệu nhạy cảm không?
-24. Test có đang chạy trên database/provider mục tiêu không?
-25. Kết luận có ghi rõ config, fixture, counters và giới hạn không?
+**Answer:** Warm query `quantity>=10`, commit an update bringing a new row into the result set, re-run the query, and assert exact IDs. If data is stale, invalidation failed the contract.
 
 ---
 
-## 34. Kết luận
+## 33. Checklist Before Concluding Caching Works
 
-**Kiểm chứng cache bằng kết quả và số truy vấn thực tế** là một bài toán đo lường có kiểm soát, không phải bài toán “bật annotation rồi thấy ứng dụng nhanh hơn”.
+1. Have you identified whether you are testing L1, L2, or query cache?
+2. Are the cache provider/region backend genuinely enabled?
+3. Is the entity or query eligible/cacheable?
+4. Did fixtures commit before measurements started?
+5. Does the test use fresh EntityManagers at the right points?
+6. Are L1/L2/query-cache states explicitly set up as cold or warm?
+7. Was `Statistics.clear()` mistakenly assumed to evict caches?
+8. Does the SQL observer count prepared statements or JDBC executions?
+9. Are SELECTs distinguished from INSERT/UPDATE/DELETE?
+10. Are background requests/tests polluting counters?
+11. Are entity ID, quantity, and version asserted?
+12. Are full ID sets and ordering asserted if required by the query?
+13. Do two contexts return distinct managed instances?
+14. Are L2 hit/miss/put counters observed alongside SQL?
+15. Are query cache hits verified with identical query keys?
+16. Was entity loading tested when query cache hits yet L2 misses?
+17. Was stale data checked after commits?
+18. Were bulk/native/external updates tested?
+19. Are database isolation and transaction boundaries defined?
+20. Were cold and warm fetch plans compared to catch N+1?
+21. Are row counts, latency, and memory measured if performance matters?
+22. Are cache keys/tenant authorization verified?
+23. Do logs/bind parameters protect sensitive data?
+24. Do tests run against the target database/provider?
+25. Do conclusions explicitly state configs, fixtures, counters, and limitations?
+
+---
+
+## 34. Conclusion
+
+**Verifying caching through results and actual query counts** is a controlled measurement problem, not "enable an annotation and the app looks faster."
 
 ~~~text
-       Test fixture đã commit
+       Committed test fixture
                 |
                 v
-      Thiết lập cache state
+       Establish cache state
        cold / warm / evicted
                 |
                 v
-      Mở đúng context scope
+      Open right context scope
                 |
                 v
-        Chạy use case thật
+        Run real use case
                 |
                 +--------------------+
                 |                    |
                 v                    v
-       Assert dữ liệu đúng     Quan sát SQL/JDBC
-       ID, state, version      SELECT, DML, rows
-       tenant, query set       L2 hit/miss, query hit
+      Assert accurate data     Observe SQL/JDBC
+      ID, state, version       SELECT, DML, rows
+      tenant, query set        L2 hit/miss, query hit
                 |                    |
                 +---------+----------+
                           |
                           v
-              Kết luận cache có
-              đúng và có lợi không
+              Conclude whether cache
+              is accurate & beneficial
 ~~~
 
-Những điểm cốt lõi:
+Core points:
 
-- **L1** được chứng minh qua entity identity trong **một persistence context**; nó không phải L2.
-- **L2** cần kiểm tra qua **hai contexts độc lập**, L2 hit/miss và SQL thực tế, sau khi đã cô lập cache region.
-- **Query cache** khác L2 entity cache; một query-cache hit không bảo đảm zero SQL khi entity state chưa có sẵn.
-- **Kết quả đúng luôn là điều kiện bắt buộc**, đặc biệt sau update, external SQL và trong hệ thống nhiều tenant.
-- **Số lần gọi Java, prepare-statement count và JDBC SELECT count không đồng nhất**; dùng công cụ phù hợp với điều muốn chứng minh.
-- **Fixture, cache state, statistics và transaction boundary phải được cô lập**, nếu không các số đo dễ xanh giả.
-- **Cache warm có thể che N+1 và vấn đề query plan**; kiểm tra cold/warm cùng rows và latency.
-- **Không sử dụng cache metrics làm bằng chứng duy nhất** nếu chưa quan sát dữ liệu và SQL.
+- **L1** is proven via entity identity within **one persistence context**; it is not L2.
+- **L2** must be tested across **two independent contexts**, L2 hits/misses, and actual SQL after isolating cache regions.
+- **Query cache** differs from L2 entity cache; a query-cache hit does not guarantee zero SQL when entity states are absent.
+- **Accurate results are always mandatory**, especially after updates, external SQL, and in multi-tenant systems.
+- **Java call counts, prepared-statement counts, and JDBC SELECT counts are not identical**; use tools matching what you intend to prove.
+- **Fixtures, cache state, statistics, and transaction boundaries must be isolated**, otherwise measurements yield false greens.
+- **Warm caches can mask N+1 and query-plan flaws**; check cold/warm alongside row counts and latency.
+- **Never treat cache metrics as sole proof** without verifying returned data and SQL.
 
-**Một cache được kiểm chứng tốt là cache trả đúng dữ liệu theo hợp đồng nhất quán và quyền truy cập, đồng thời có bằng chứng đo được rằng nó thực sự giảm công việc không cần thiết của database trên workload mục tiêu.**
+**A well-verified cache is one that returns accurate data per consistency and access-control contracts, backed by measurable evidence that it actually eliminates unnecessary database work on the target workload.**

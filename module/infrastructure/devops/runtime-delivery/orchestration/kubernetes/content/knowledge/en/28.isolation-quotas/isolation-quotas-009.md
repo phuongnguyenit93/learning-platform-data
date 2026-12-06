@@ -1,54 +1,54 @@
-# Đối soát sử dụng, chủ sở hữu, vòng đời tài nguyên và phân bổ chi phí
+# Reconciling Usage, Ownership, Resource Lifecycles, and Cost Allocation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học tìm hiểu cách Kubernetes điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling; biết triển khai, cập nhật, giám sát và xử lý sự cố workload theo **trạng thái mong muốn**, đồng thời vận hành cluster an toàn.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners study how Kubernetes orchestrates Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling; and learn to deploy, update, monitor, and troubleshoot workloads using **desired state** while operating clusters safely.
 
-Ở chương **Cách ly và hạn mức**, ta chuyển từ câu hỏi “mỗi Pod được dùng tối đa bao nhiêu CPU và memory?” sang những câu hỏi cần thiết cho vận hành nhiều nhóm:
+In the **Isolation and Quotas** chapter, we move from “how much CPU and memory may each Pod use?” to the questions essential for multi-team operations:
 
-- **Ai chịu trách nhiệm** cho một Deployment, Service, PVC, Job, namespace và chi phí đi kèm?
-- Một workload **đã yêu cầu**, **đang sử dụng**, **được cấp phát trên node** và **được cloud tính phí** bao nhiêu tài nguyên?
-- Dữ liệu Kubernetes, telemetry và hóa đơn cloud có **đối soát** được không?
-- Khi một Pod/namespace bị xóa, những storage volumes, snapshots, load balancers, IP addresses, node capacity hoặc cloud resources nào **có thể tiếp tục phát sinh chi phí**?
-- Chi phí của node chung, DNS, ingress, CNI, monitoring và idle capacity nên phân bổ cho ai để quyết định có thể **giải thích và kiểm tra lại**?
+- **Who is accountable** for a Deployment, Service, PVC, Job, namespace, and its associated spend?
+- How much capacity did a workload **request**, **actually consume**, **reserve on nodes**, and **get billed for by the cloud**?
+- Can Kubernetes data, telemetry, and cloud invoices actually **reconcile**?
+- When a Pod or namespace is deleted, which storage volumes, snapshots, load balancers, IP addresses, node capacity, or cloud resources **may keep accruing charges**?
+- Who should be allocated the cost of shared nodes, DNS, ingress, CNI, monitoring, and idle capacity so decisions remain **explainable and auditable**?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **resource requests**, **limits**, **usage**, **node allocatable/capacity**, **quota** và **chi phí hóa đơn thực tế**.
-2. Thiết kế bộ metadata tối thiểu cho **owner, team, environment, cost center, application, lifecycle/expiry**; hiểu vì sao label hiện tại không đủ để tái lập owner của Pod đã bị xóa.
-3. Theo dõi vòng đời Deployment/ReplicaSet/Pod/Job/CronJob, Service kiểu LoadBalancer, PVC/PV, snapshots và những tài nguyên cloud còn sót.
-4. Xây dựng sơ đồ đối soát giữa Kubernetes API snapshots, metrics/time series, node inventory, cloud billing export và inventory tài nguyên bên ngoài cluster.
-5. Tính **CPU core-hours, memory GiB-hours, shared overhead, idle/unallocated cost** và lập bảng phân bổ chi phí có tổng đúng với cost pool đã chọn.
-6. Phân biệt **showback** (hiển thị chi phí theo nhóm) với **chargeback** (quy trách nhiệm thanh toán), và biết khi nào không đủ bằng chứng để chargeback.
-7. Xử lý tình huống namespace đổi owner, Pod bị recreate, HPA/VPA thay requests, node autoscaling, node Spot/preemptible, tài nguyên dùng chung và dữ liệu metrics bị thiếu.
-8. Dùng các lệnh `kubectl` **chỉ đọc** để lập inventory quyền sở hữu, requests/limits, quota, Pod/node/PVC lifecycle; thực hành phân bổ trên **số liệu giả định**, không cần quyền truy cập billing hay thay đổi workload.
-9. Lập checklist chi phí, bảo mật, vòng đời và quy trình xử lý tài nguyên mồ côi trước khi rollout hoặc hủy một dịch vụ.
+1. Distinguish **resource requests**, **limits**, **usage**, **node allocatable/capacity**, **quotas**, and **actual billed charges**.
+2. Design a minimal metadata schema for **owner, team, environment, cost center, application, and lifecycle/expiry**; explain why current labels alone cannot reconstruct ownership of deleted Pods.
+3. Track lifecycles across Deployments/ReplicaSets/Pods/Jobs/CronJobs, LoadBalancer Services, PVCs/PVs, snapshots, and leftover cloud assets.
+4. Build a reconciliation pipeline connecting Kubernetes API snapshots, metrics/time series, node inventories, cloud billing exports, and external resource inventories.
+5. Calculate **CPU core-hours, memory GiB-hours, shared overhead, and idle/unallocated cost**, producing a cost-allocation table whose total matches the selected cost pool.
+6. Distinguish **showback** (visibility of cost by team) from **chargeback** (financial billing accountability), and recognize when evidence is insufficient for chargeback.
+7. Handle namespace owner transfers, Pod recreations, HPA/VPA request changes, node autoscaling, Spot/preemptible nodes, shared infrastructure, and missing metrics.
+8. Use **read-only** `kubectl` commands to inventory ownership, requests/limits, quotas, and Pod/node/PVC lifecycles; practice allocations on **hypothetical figures** without needing billing access or workload edits.
+9. Build checklists for cost, security, lifecycle, and safe orphan-resource remediation prior to rolling out or decommissioning a service.
 
-> **Phạm vi và cảnh báo:** Bài này là kiến thức vận hành/FinOps cho Kubernetes, **không phải bảng giá của AWS, GCP, Azure hay một công cụ báo giá chính thức**. Các con số tiền đều **giả định để tính tay**. Không xóa node, PVC, PV, snapshot, LoadBalancer, namespace, bucket hoặc cloud resource thật chỉ để tiết kiệm chi phí khi chưa có owner, backup/retention policy và phê duyệt. Việc gắn label `expiry` **không tự động xóa** tài nguyên Kubernetes.
+> **Scope and warnings:** This lesson covers operational/FinOps concepts for Kubernetes; it is **not an AWS, GCP, or Azure price list or an official quoting tool**. All dollar amounts are **hypothetical for hand calculation**. Never delete real nodes, PVCs, PVs, snapshots, LoadBalancers, namespaces, buckets, or cloud resources just to save money without verified ownership, backup/retention review, and approval. Attaching an `expiry` label **does not automatically delete** Kubernetes resources.
 
-## 1. Vì sao Kubernetes “đang chạy đúng” vẫn có thể tốn tiền khó giải thích?
+## 1. Why Can Kubernetes Be “Running Properly” Yet Incur Hard-to-Explain Costs?
 
-Kubernetes quản lý **trạng thái mong muốn**: Deployment có `replicas: 4` thì controller cố tạo đủ Pods; HPA có thể điều chỉnh replicas; scheduler chọn node; storage controller provision PV; Service có thể yêu cầu load balancer từ nhà cung cấp.
+Kubernetes manages **desired state**: a Deployment with `replicas: 4` reconciles four Pods; HPA adjusts replicas; the scheduler places Pods on nodes; storage controllers provision PVs; Services can request cloud load balancers.
 
-Nhưng Kubernetes **không mặc định trả lời**:
+Yet Kubernetes **does not natively answer**:
 
 ```text
-Đơn vị sản phẩm A tốn bao nhiêu tiền trên cluster chung tháng này?
-Trong số đó:
-  bao nhiêu là compute dành cho workload A?
-  bao nhiêu là PVC/volume?
-  bao nhiêu là LoadBalancer và public IP?
-  bao nhiêu là network egress/cross-zone traffic?
-  bao nhiêu là monitoring, ingress và idle node capacity?
-  những khoản nào chưa xác định được owner?
+How much did product unit A cost on our shared cluster this month?
+Of that total:
+  how much was compute for workload A?
+  how much was PVCs/volumes?
+  how much was LoadBalancers and public IPs?
+  how much was network egress / cross-zone traffic?
+  how much was monitoring, ingress, and idle node capacity?
+  which items still lack an identified owner?
 ```
 
-Một Pod có thể bị xóa nhưng chi phí PVC hoặc cloud disk vẫn còn. Một Service kiểu `LoadBalancer` có thể tạo hạ tầng cloud ngoài object Pod. Một namespace đã trống vẫn có thể còn PV với `reclaimPolicy: Retain`, snapshots hoặc tài nguyên ngoài cluster được provision thủ công.
+A Pod can be deleted while PVC or cloud disk charges keep running. A `LoadBalancer` Service provisions cloud infrastructure outside the Pod object. An empty namespace can still leave behind `Retain` PVs, snapshots, or manually provisioned external resources.
 
-### 1.1. Một ví dụ nhiều nhóm
+### 1.1. A Multi-Team Example
 
 ```text
-Cluster production
+Production cluster
 ├── namespace orders-prod
 │   ├── Deployment api (4 Pods)
 │   ├── CronJob export
@@ -62,27 +62,27 @@ Cluster production
 │   ├── Prometheus/collector
 │   └── log pipeline
 └── nodes / network / disks / load balancers
-    └── Phần capacity dùng chung và chưa dùng
+    └── Shared and unallocated capacity
 ```
 
-Một báo cáo chỉ cộng `requests.cpu` từ namespace `orders-prod` chưa thể nói đúng **toàn bộ chi phí Orders**: còn shared observability, network, storage, chi phí node idle và những khoản không nhìn thấy qua Pod resources.
+A report summing only `requests.cpu` in `orders-prod` cannot tell the **full cost of Orders**: shared observability, networking, storage, idle node capacity, and resources invisible in Pod specs all matter.
 
-### 1.2. Bốn câu hỏi cần trả lời riêng
+### 1.2. Four Questions Requiring Separate Data
 
-| Câu hỏi | Dữ liệu chính | Kết quả hợp lý |
+| Question | Primary Data | Reasonable Output |
 | --- | --- | --- |
-| **Ai sở hữu?** | Namespace/app labels, ownerReferences, service catalog, IAM/ownership records | Owner/team/cost center và độ tin cậy |
-| **Đã đặt chỗ bao nhiêu?** | Pod requests, node allocatable, quota | CPU core-hours, memory GiB-hours requested |
-| **Thực dùng bao nhiêu?** | CPU/memory/network/disk metrics theo thời gian | Usage, saturation, over/under-provisioning |
-| **Bị tính phí bao nhiêu?** | Cloud billing export, pricing/discounts, resources inventory | Chi phí thực hoặc ước tính có nguồn/trạng thái |
+| **Who owns it?** | Namespace/app labels, `ownerReferences`, service catalog, IAM/ownership records | Owner/team/cost center and confidence level |
+| **How much was reserved?** | Pod requests, node allocatable, quotas | Requested CPU core-hours, memory GiB-hours |
+| **How much was actually used?** | Time-series CPU/memory/network/disk metrics | Usage, saturation, over/under-provisioning |
+| **How much was billed?** | Cloud billing export, pricing/discounts, resource inventory | Actual or estimated spend with source and status |
 
-**Không dùng một phép đo thay cho cả bốn câu hỏi.** HPA có thể dùng CPU utilization làm tín hiệu scale; quota dùng requests làm budget; cloud tính tiền node theo cơ chế hợp đồng/billing riêng; người chịu trách nhiệm được xác định qua metadata và quy trình tổ chức.
+**Never use one metric to answer all four questions.** HPA uses CPU utilization to scale; quotas use requests for admission budgets; clouds bill nodes per contract/billing rules; accountability comes from metadata and organizational governance.
 
-## 2. Từ điển dữ liệu: request, limit, usage, quota, capacity và cost
+## 2. Data Dictionary: Request, Limit, Usage, Quota, Capacity, and Cost
 
-### 2.1. Resource request
+### 2.1. Resource Request
 
-Trong Pod:
+In a Pod:
 
 ```yaml
 resources:
@@ -91,18 +91,18 @@ resources:
     memory: "256Mi"
 ```
 
-Đây là **nhu cầu được khai báo** cho scheduling và các cơ chế liên quan. CPU `250m = 0,25 CPU core`; `256Mi = 0,25Gi` theo đơn vị nhị phân.
+This is **declared demand** for scheduling and related mechanisms. CPU `250m = 0.25 CPU core`; `256Mi = 0.25Gi` in binary units.
 
-Nếu một Pod có hai containers cùng request `250m CPU` và `256Mi memory`, tổng requests của hai app containers thông thường là:
+If a Pod has two containers each requesting `250m CPU` and `256Mi memory`, the sum for both app containers is typically:
 
 ```text
-CPU = 250m + 250m = 500m = 0,5 core
-Memory = 256Mi + 256Mi = 512Mi = 0,5Gi
+CPU = 250m + 250m = 500m = 0.5 core
+Memory = 256Mi + 256Mi = 512Mi = 0.5Gi
 ```
 
-Với init containers, native sidecars và Pod overhead, **effective Pod resources** không luôn là phép cộng đơn giản mọi containers. Khi làm báo cáo chính thức phải theo semantics của Kubernetes/version đang vận hành.
+With init containers, native sidecars, and Pod overhead, **effective Pod resources** are not always a simple sum across all containers. Official reporting must follow your running Kubernetes version's semantics.
 
-### 2.2. Resource limit
+### 2.2. Resource Limit
 
 ```yaml
 resources:
@@ -111,30 +111,30 @@ resources:
     memory: "512Mi"
 ```
 
-Limit xác định giới hạn thực thi theo cơ chế runtime:
+Limits define runtime caps:
 
-- CPU limit thường gây **throttling** khi vượt trong chu kỳ cgroups quota.
-- Memory limit có thể dẫn tới **OOM kill** khi workload vượt khả năng được cấp.
-- Limit **không phải** lượng CPU/memory chắc chắn đã dùng.
-- Limit **không phải** chi phí cloud tự động được nhân với đơn giá.
+- Exceeding CPU limits normally causes **throttling** within a cgroups quota period.
+- Exceeding memory limits can trigger an **OOM kill**.
+- A limit is **not** guaranteed CPU/memory consumption.
+- A limit is **not** a cloud bill unit automatically multiplied by a price.
 
-Ví dụ, container có CPU limit 500m nhưng usage 30m phần lớn thời gian không có nghĩa nó đã tiêu thụ 500m CPU liên tục.
+For example, a container with a 500m CPU limit using 30m most of the time did not consume 500m continuously.
 
-### 2.3. Resource usage
+### 2.3. Resource Usage
 
-Usage là quan sát runtime:
+Usage comes from runtime observation:
 
-- **CPU usage** thường lấy từ cumulative CPU seconds counter theo thời gian rồi tính rate.
-- **Memory usage/working set** là phép đo tại thời điểm/chuỗi thời gian, có khác biệt giữa các metrics.
-- Network bytes, disk I/O, GPU utilization, ephemeral storage cần metrics/nguồn đo riêng.
+- **CPU usage** is typically derived from cumulative CPU-seconds counters converted into rates over time.
+- **Memory usage/working set** is a point-in-time/time-series measurement whose exact definition varies across metrics.
+- Network bytes, disk I/O, GPU utilization, and ephemeral storage require their own metrics/collectors.
 
-`kubectl top` là công cụ quan sát **mẫu hiện tại/gần đây** nếu Metrics Server có sẵn; nó **không phải** sổ usage lịch sử đầy đủ hay nguồn đơn giá.
+`kubectl top` shows **current/recent samples** if Metrics Server is installed; it is **not** a complete historical ledger or a pricing source.
 
-### 2.4. Node capacity và allocatable
+### 2.4. Node Capacity vs. Allocatable
 
-`capacity` là khả năng phần cứng/node báo cáo. `allocatable` là phần Kubernetes định nghĩa có thể dành cho Pods sau các reservations theo cấu hình, không nhất thiết bằng toàn bộ capacity.
+`capacity` is the raw hardware/node capacity reported. `allocatable` is the slice Kubernetes permits for Pods after configured system/kube reservations, which may be less than total capacity.
 
-Ví dụ:
+Example:
 
 ```text
 Node capacity.cpu     = 8
@@ -143,13 +143,13 @@ Node capacity.memory  = 32Gi
 Node allocatable.memory = 29Gi
 ```
 
-Nếu cloud tính phí **cả VM/node** thì chi phí hạ tầng không biến mất chỉ vì một phần CPU/memory được reserve cho hệ thống, hoặc Pods dùng ít tài nguyên.
+If the cloud bills **the whole VM/node**, infrastructure spend does not vanish just because some CPU/memory is system-reserved or Pods use little CPU.
 
-### 2.5. ResourceQuota và LimitRange
+### 2.5. ResourceQuota and LimitRange
 
-`LimitRange` kiểm soát min/max/default/tỷ lệ theo **Container/Pod/PVC** trong namespace. `ResourceQuota` giới hạn **tổng namespace** như `requests.cpu`, `limits.memory`, `pods`, `persistentvolumeclaims` và `requests.storage`.
+`LimitRange` governs min/max/default/ratio per **Container/Pod/PVC** in a namespace. `ResourceQuota` caps **namespace totals** such as `requests.cpu`, `limits.memory`, `pods`, `persistentvolumeclaims`, and `requests.storage`.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -166,39 +166,39 @@ spec:
     requests.storage: "100Gi"
 ```
 
-Đây là YAML minh họa **không áp production**. Quota được sử dụng để kiểm soát khối lượng resources qua admission, **không tự tính tiền**, không phản ánh hóa đơn, và không chặn được mọi chi phí cloud phát sinh từ egress, load balancer, snapshots hay managed services.
+This YAML is illustrative—**do not apply to production**. Quotas gate resource volumes at admission; **they do not calculate money**, mirror invoices, or cap cloud bills from egress, load balancers, snapshots, or managed services.
 
-### 2.6. Chi phí được cloud tính
+### 2.6. How Cloud Billing Works
 
-Cloud thường tính theo các đơn vị hợp đồng/dịch vụ:
+Clouds usually bill by contract/service units:
 
-- VM/node uptime hoặc mô hình instance billing, discounts/commitments.
-- Managed control plane nếu gói dịch vụ có khoản phí tương ứng.
-- Block/object/file storage provisioned/capacity và IOPS/throughput tùy dịch vụ.
-- Load balancer, IP, traffic processing, data transfer/egress/cross-zone.
-- NAT gateways, endpoints, DNS/monitoring/logging/backup.
-- GPU accelerators, dedicated hardware, managed services và support/taxes/fees khi áp dụng.
+- VM/node uptime or instance billing models, discounts/commitments.
+- Managed control-plane fees where applicable.
+- Provisioned/consumed block/object/file storage plus IOPS/throughput per service.
+- Load balancers, IPs, traffic processing, data transfer, egress, and cross-zone traffic.
+- NAT gateways, private endpoints, DNS, monitoring, logging, and backups.
+- GPU accelerators, dedicated hardware, managed services, and support/taxes/fees where applicable.
 
-**Kubernetes resource requests không trực tiếp xuất hiện dưới dạng CPU-core-hour trên mọi hóa đơn cloud**. Nhiều cluster dùng node/VM billing: chi phí phát sinh cho node **ngay cả khi có không Pod nào đang dùng 100% capacity**.
+**Kubernetes resource requests do not appear directly as CPU-core-hours on most cloud bills.** Many clusters run on node/VM billing: charges accrue for the node **even when no Pod uses 100% of its capacity**.
 
-### 2.7. Giá niêm yết, giá thực và chi phí phân bổ
+### 2.7. List Price, Effective Cost, and Allocated Cost
 
-| Khái niệm | Ý nghĩa | Tránh nhầm |
+| Term | Meaning | Avoid Confusing With |
 | --- | --- | --- |
-| **List price** | Bảng giá công khai/hợp đồng chuẩn | Không chắc bằng khoản thực trả |
-| **Effective cost** | Chi phí sau discounts/credits/commitments theo chính sách kế toán | Có thể cần phân bổ commitment fees |
-| **Allocated cost** | Một phần cost pool được gán cho workload/owner theo quy tắc | Là mô hình, không luôn là nguyên dòng hóa đơn |
-| **Idle/unallocated** | Chi phí node/cost pool chưa được gán cho workload hoặc chưa dùng | Không tự biến mất khỏi hóa đơn |
-| **Shared cost** | Chi phí ingress/monitoring/platform dùng nhiều teams | Cần quy tắc chia minh bạch |
-| **Unit cost** | Chi phí trên một request/giao dịch/đơn vị sản phẩm | Cần metric nghiệp vụ đáng tin |
+| **List price** | Public / standard catalog price | Unlikely to match actual net spend |
+| **Effective cost** | Cost after discounts/credits/commitments per accounting policy | May need commitment-fee amortization |
+| **Allocated cost** | Slice of a cost pool assigned to a workload/owner by rule | An allocation model, not always a raw invoice line item |
+| **Idle/unallocated** | Node/cost-pool spend unassigned to workloads or unused | Does not vanish from the bill |
+| **Shared cost** | Ingress/monitoring/platform spend used by multiple teams | Needs transparent split rules |
+| **Unit cost** | Cost per request, transaction, or business unit | Needs trustworthy business metrics |
 
-Một dashboard đẹp không thay được **định nghĩa kế toán** về những khoản đã cộng, loại trừ hoặc phân bổ.
+A polished dashboard cannot replace a clear **accounting definition** of what was included, excluded, or allocated.
 
-## 3. Chủ sở hữu phải được xác định trước khi có hóa đơn
+## 3. Ownership Must Be Established Before the Bill Arrives
 
-### 3.1. Nhãn tiêu chuẩn cho workload
+### 3.1. Standard Workload Labels
 
-Kubernetes khuyến nghị nhóm nhãn `app.kubernetes.io/*` cho mô tả ứng dụng:
+Kubernetes recommends `app.kubernetes.io/*` labels to describe applications:
 
 ```yaml
 metadata:
@@ -210,7 +210,7 @@ metadata:
     app.kubernetes.io/managed-by: gitops
 ```
 
-Các labels giúp xác định **workload lineage** nhưng chưa nhất thiết có **cost center, email/nhóm chịu trách nhiệm hoặc thời hạn**. Có thể bổ sung keys của tổ chức:
+These labels describe **workload lineage** yet often omit **cost center, responsible team/contact, or lifespan**. Organizations can add custom keys:
 
 ```yaml
 metadata:
@@ -224,29 +224,29 @@ metadata:
     finops.example.invalid/lifecycle: "long-lived"
 ```
 
-`finops.example.invalid/*` là **namespace label ví dụ**, không phải schema/standard bắt buộc của Kubernetes. Khi triển khai thật, tổ chức chọn prefix/domain mình quản lý, quy định allowed values, owner/source of truth và không đưa bí mật/PII vào metadata.
+`finops.example.invalid/*` is an **illustrative label prefix**, not a mandatory Kubernetes schema. In real deployments, pick an organization-owned prefix, validate allowed values, tie to an authoritative catalog, and never store secrets or PII in metadata.
 
-### 3.2. Taxonomy sở hữu nên ít nhưng đủ
+### 3.2. Keep Ownership Taxonomy Minimal Yet Sufficient
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `team` | `orders` | Đội chịu trách nhiệm vận hành |
-| `cost-center` | `cc-orders` | Đơn vị tài chính nhận showback/chargeback |
-| `environment` | `prod` / `staging` / `dev` | Phân biệt rủi ro và ngân sách |
-| `service` | `order-api` | Liên kết ứng dụng với cost |
-| `owner-ref` | `service-catalog:order-platform` | Tra cứu owner thực trong service catalog |
-| `lifecycle` | `long-lived` / `ephemeral` | Giúp áp retention/cleanup |
-| `expires-at` | ISO 8601 UTC ở annotation theo quy ước | Ngày kiểm tra hết hạn của tài nguyên tạm |
-| `managed-by` | `gitops` | Nguồn thay đổi có kiểm soát |
+| `team` | `orders` | Operational team accountable |
+| `cost-center` | `cc-orders` | Financial unit receiving showback/chargeback |
+| `environment` | `prod` / `staging` / `dev` | Distinguishes risk and budgets |
+| `service` | `order-api` | Links app identity to spend |
+| `owner-ref` | `service-catalog:order-platform` | Looks up live owner in service catalog |
+| `lifecycle` | `long-lived` / `ephemeral` | Guides retention and cleanup |
+| `expires-at` | ISO 8601 UTC in annotation per convention | Target expiry check date for temporary assets |
+| `managed-by` | `gitops` | Controlled source of change |
 
-**Cảnh báo:** Kubernetes không có một controller chuẩn tự xóa Pod/namespace chỉ vì annotation `expires-at`. Muốn TTL thực thi cần controller/automation có owner, permission, safety policy và exception flow, hoặc Job TTL cơ chế chuyên biệt cho Job.
+**Warning:** Kubernetes has no built-in controller that deletes Pods or namespaces just because an `expires-at` annotation exists. Enforcing TTLs requires dedicated automation with an owner, scoped permissions, safety checks, and exception handling (or Job TTLs specifically for Jobs).
 
-### 3.3. Cấp owner cho namespace và workload
+### 3.3. Assigning Owners at Namespace and Workload Level
 
-Một namespace thường là đơn vị chargeback/showback hữu ích khi nó có **một owner rõ ràng**:
+A namespace is a clean showback/chargeback unit when it has **one clear owner**:
 
 ```yaml
-# CHỈ MINH HỌA; không tạo namespace này trong production bằng lab.
+# ILLUSTRATIVE ONLY; do not create this in production via lab steps.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -259,42 +259,42 @@ metadata:
     finops.example.invalid/owner-ref: "service-catalog:order-platform"
 ```
 
-Nhưng namespace **không luôn bằng một owner**. Một namespace shared có 12 services của nhiều nhóm cần workload-level labels hoặc service catalog mapping; ngược lại, một service có thể chạy ở nhiều namespaces/clusters.
+Yet a namespace **does not always equal one owner**. A shared namespace running 12 services from different teams requires workload-level labels or service-catalog mappings; conversely, one service may span multiple namespaces or clusters.
 
-Quy tắc nên rõ:
+Establish crisp precedence rules:
 
-1. Nếu **owner ở workload** hợp lệ và được platform tin cậy, gán theo workload.
-2. Nếu workload thiếu, cân nhắc **namespace owner** làm fallback khi namespace thực sự đơn chủ.
-3. Nếu cả hai không có hoặc mâu thuẫn, gán `unknown/unallocated` và tạo ticket xác minh.
-4. Không tự chọn owner ngẫu nhiên để tổng dashboard đẹp hơn.
-5. Bảo vệ **quyền sửa labels/annotations** có tác động chargeback bằng RBAC/admission/GitOps.
+1. If a **workload owner** is valid and platform-trusted, attribute to the workload.
+2. If omitted on the workload, fall back to the **namespace owner** only when the namespace is genuinely single-owner.
+3. If both are missing or conflicting, assign `unknown/unallocated` and open a verification ticket.
+4. Never assign a random owner just to make a dashboard look tidy.
+5. Protect **edit permissions on chargeback-affecting labels/annotations** via RBAC, admission, and GitOps.
 
-### 3.4. Phân quyền thay đổi nhãn chi phí
+### 3.4. Restricting Who Can Modify Cost Labels
 
-Label phân bổ chi phí có thể ảnh hưởng quyết định tài chính; vì thế không nên hoàn toàn tin metadata do workload tùy ý sửa.
+Cost-allocation labels influence financial reporting, so never blindly trust labels freely editable by workloads.
 
-Rủi ro:
+Risk:
 
 ```text
-Một team đổi finops.example.invalid/cost-center
-  từ cc-team-a sang cc-team-b.
-Nếu pipeline tin label hiện tại tuyệt đối,
-  khoản tiền của A có thể bị gán cho B.
+A team changes finops.example.invalid/cost-center
+  from cc-team-a to cc-team-b.
+If the pipeline blindly trusts the current label,
+  Team A's charges can be billed to Team B.
 ```
 
-Biện pháp:
+Safeguards:
 
-- Service catalog/accounting mapping có owner/approver.
-- Admission policy kiểm tra allowed cost center cho namespace/team hoặc binding đáng tin.
-- GitOps protected branches và audit thay đổi labels.
-- Ghi **lịch sử hiệu lực** label theo thời gian thay vì sửa hồi tố.
-- Những khoản mâu thuẫn đưa vào `unattributed` cho tới khi được đối soát.
+- Service catalog / accounting mapping with designated owners and approvers.
+- Admission policies verifying allowed cost centers per namespace/team or trusted binding.
+- GitOps protected branches and audits on label edits.
+- Recording **label validity intervals** over time rather than retroactively rewriting history.
+- Routing conflicting entries to `unattributed` until reconciled.
 
-Admission không thay RBAC cho đọc billing; cũng không nên gắn thông tin cá nhân như email riêng, tên khách hàng nhạy cảm hoặc account secret vào labels.
+Admission does not replace RBAC for reading billing data; likewise, never put personal emails, sensitive customer names, or account secrets into labels.
 
-### 3.5. Labels của Deployment không tự tương đương labels của Pod
+### 3.5. Deployment Labels Do Not Automatically Propagate to Pods
 
-Một Deployment có:
+Suppose a Deployment has:
 
 ```yaml
 metadata:
@@ -307,9 +307,9 @@ spec:
         app: order-api
 ```
 
-Nhãn chỉ nằm ở `Deployment.metadata.labels` **không nhất thiết xuất hiện trong Pod**. Nếu hệ thống tính cost bằng Pod labels, Pod có thể bị gán `unknown`.
+Labels placed only on `Deployment.metadata.labels` **do not automatically appear on Pods**. If cost tools group by Pod labels, the Pods may show up as `unknown`.
 
-Đúng hơn, khi phân bổ theo Pod labels, đặt metadata ở **Pod template** (đồng thời giữ Deployment metadata nếu cần):
+Instead, place cost-attribution metadata in the **Pod template** (while keeping Deployment metadata if desired):
 
 ```yaml
 spec:
@@ -321,13 +321,13 @@ spec:
         finops.example.invalid/cost-center: cc-orders
 ```
 
-Cần test manifest selector consistency: `spec.selector.matchLabels` của Deployment phải khớp labels của Pod, nhưng labels cost-center có thể thay đổi theo quy trình mà không nhất thiết là selector.
+Verify manifest selector consistency: `Deployment.spec.selector.matchLabels` must match Pod labels, while cost-center labels can be added/updated per process without belonging to the selector.
 
-### 3.6. Không dùng tên Pod làm khóa sở hữu duy nhất
+### 3.6. Never Use Pod Name as the Sole Ownership Key
 
-Deployment/ReplicaSet có thể recreate Pods; Job reruns có thể tạo Pod names mới; thậm chí cùng tên Pod có thể được tái sử dụng sau khi object cũ bị xóa.
+Deployments/ReplicaSets recreate Pods; Job reruns generate new Pod names; and an identical Pod name can be reused after an old object is deleted.
 
-Khi phân tích history nên ưu tiên:
+When analyzing history, prioritize:
 
 ```text
 cluster_id
@@ -335,15 +335,15 @@ namespace_uid / namespace_name
 pod_uid
 pod_start_time / pod_deletion_time
 ownerReferences → ReplicaSet → Deployment
-labels với thời gian hiệu lực
-node_uid / node_identity theo thời điểm chạy
+labels with effective validity timestamps
+node_uid / node_identity at execution time
 ```
 
-**Pod UID** đáng tin hơn `pod.name` để phân biệt vòng đời object. OwnerReferences của Pod thường trỏ tới ReplicaSet, không trỏ trực tiếp Deployment; nên muốn phân bổ theo Deployment/service cần giải chuỗi ownership đúng.
+**Pod UID** is far more reliable than `pod.name` for tracking object lifecycles. A Pod's `ownerReferences` normally points to its ReplicaSet rather than directly to its Deployment, so follow the ownership chain completely when attributing to services.
 
-### 3.7. Ownership của Job/CronJob và Pods ngắn hạn
+### 3.7. Ownership of Jobs, CronJobs, and Short-Lived Pods
 
-Ví dụ:
+Example:
 
 ```text
 CronJob nightly-report
@@ -351,41 +351,41 @@ CronJob nightly-report
     → Pod nightly-report-<run>-<suffix>
 ```
 
-Không được gán `Job` và **Pods do Job tạo** thành hai lần compute cost riêng biệt; compute được gán theo mức tiêu thụ/requests của Pods và thời gian chạy. Controller object bản thân thường không tạo một VM bill trực tiếp; tuy nhiên Job có thể provision storage/load balancer/cloud resources bên ngoài.
+Never bill both the `Job` and **the Pods created by that Job** as two separate compute charges; compute is attributed from Pod requests/usage and runtime. The controller object itself does not directly generate a VM bill, though Jobs can provision external storage, load balancers, or cloud assets.
 
-Khi Pod đã bị cleanup bởi Job TTL, nếu không thu thập metrics và lineage **trước khi object biến mất**, hệ thống phân bổ lịch sử có thể mất owner, thời gian chạy và requests.
+When Job TTLs clean up completed Pods quickly, failing to capture metrics and lineage **before objects vanish** can erase ownership, runtimes, and requests from historical reports.
 
-### 3.8. Chủ sở hữu thay đổi giữa tháng
+### 3.8. Ownership Transfers Mid-Month
 
-Ví dụ service `billing-export` chuyển từ team A sang team B vào **15/11 12:00 UTC**.
+Suppose service `billing-export` transfers from Team A to Team B on **15 Nov at 12:00 UTC**.
 
-Sai:
-
-```text
-Ngày 29/11 báo cáo cả tháng:
-  đọc label hiện tại = team B
-  gán 100% tháng 11 cho B
-```
-
-Đúng hơn:
+Wrong:
 
 ```text
-Khoảng trước thời điểm chuyển quyền: theo team A
-Khoảng sau thời điểm chuyển quyền: theo team B
-Những giờ thiếu dữ liệu/chưa có phê duyệt: unknown/review
+Nov 29 monthly report:
+  reads current label = Team B
+  assigns 100% of November to B
 ```
 
-Một ledger chi phí có thể dùng bản ghi:
+Better:
+
+```text
+Hours before transfer timestamp: attributed to Team A
+Hours after transfer timestamp:  attributed to Team B
+Hours missing data/approval:     unknown/review
+```
+
+A cost ledger can store records like:
 
 ```text
 resource_uid | owner_id | valid_from | valid_to | source | approved_by
 ```
 
-Đây là **mô hình dữ liệu** của hệ thống FinOps, không phải Kubernetes API object. Sử dụng timestamp rõ timezone và lưu event/audit để tái lập báo cáo khi có tranh chấp.
+This is a **FinOps data model**, not a Kubernetes API object. Use explicit UTC timestamps and preserve event/audit logs to reproduce reports during disputes.
 
-## 4. Vòng đời tài nguyên: “xóa workload” không đồng nghĩa “ngừng mọi chi phí”
+## 4. Resource Lifecycles: “Deleting a Workload” Does Not Mean “Stopping All Spend”
 
-### 4.1. Đồ thị vòng đời thường gặp
+### 4.1. Typical Lifecycle Graph
 
 ```mermaid
 flowchart TD
@@ -409,42 +409,42 @@ flowchart TD
     F --> I
 ```
 
-Các cạnh trong sơ đồ là **quan hệ nghiệp vụ/chi phí**, không phải mọi quan hệ đều là Kubernetes `ownerReferences`. Ví dụ PVC có thể không thuộc Deployment và cloud disk có thể không còn object Kubernetes quản lý sau một quy trình giữ dữ liệu.
+Edges represent **operational/cost relationships**; not every link is a Kubernetes `ownerReferences` link. For instance, PVCs may not be owned by a Deployment, and cloud disks can outlive Kubernetes management objects under retention policies.
 
-### 4.2. Các trạng thái cần quan tâm
+### 4.2. Lifecycle States Worth Tracking
 
-Một bảng lifecycle nên theo dõi:
+A lifecycle table should track:
 
-| Trạng thái | Định nghĩa nghiệp vụ | Câu hỏi chi phí |
+| State | Operational Definition | Cost Question |
 | --- | --- | --- |
-| **Requested** | Manifest/IaC được đề xuất | Đã phê duyệt budget/resource chưa? |
-| **Provisioning** | API/controller tạo resource | Có cloud resource được cấp phát trong lúc chờ không? |
-| **Active** | Pod chạy/Service hoạt động/PVC Bound | Ai là owner và cost rate là bao nhiêu? |
-| **Idle** | Resource được cấp nhưng ít sử dụng | Có đúng cần giữ để đáp ứng SLO/headroom? |
-| **Terminating** | Kubernetes deletion bắt đầu, finalizer/cleanup còn chạy | Chi phí cloud đã dừng chưa? |
-| **Retained** | Data/snapshot/PV được giữ theo retention | Ai trả chi phí và bao lâu? |
-| **Orphaned** | Không còn owner/references xác đáng nhưng resource vẫn còn | Cần phân loại, kiểm chứng, thu hồi an toàn |
-| **Deprovisioned** | Cloud resource đã thực sự xóa/ngừng billing theo nguồn tin cậy | Billing export đã phản ánh chưa? |
+| **Requested** | Manifest/IaC proposed | Was budget/resource approved? |
+| **Provisioning** | API/controller creating resource | Are cloud charges accruing while waiting? |
+| **Active** | Pod running / Service active / PVC Bound | Who owns it and what is the cost rate? |
+| **Idle** | Provisioned yet lightly used | Is it intentionally held for SLO/headroom? |
+| **Terminating** | Deletion started; finalizer/cleanup running | Have cloud charges actually stopped? |
+| **Retained** | Data/snapshot/PV kept under retention policy | Who pays and for how long? |
+| **Orphaned** | No valid owner/references yet resource still exists | Needs triage, verification, safe reclamation |
+| **Deprovisioned** | Cloud asset confirmed deleted/stopped billing | Does the billing export reflect this yet? |
 
-**Một object có `deletionTimestamp` chưa chứng minh external resource đã bị xóa**. Cost ledger cần ghi trạng thái xác minh ở cả Kubernetes lẫn cloud inventory.
+**A `deletionTimestamp` on an object does not prove the external resource is gone.** Cost ledgers should record verification state across both Kubernetes and cloud inventories.
 
-### 4.3. Deployment, ReplicaSet và Pod
+### 4.3. Deployment, ReplicaSet, and Pod
 
-Khi xóa Deployment theo cơ chế propagation policy:
+When deleting a Deployment under standard propagation policies:
 
-- ReplicaSets/Pods có thể được Garbage Collector xóa theo `ownerReferences` nếu quan hệ phù hợp.
-- Graceful termination, PodDisruptionBudget, node failure, finalizers và controller behavior có thể tạo độ trễ.
-- Cloud VM/node vẫn có thể tồn tại; xóa Pod **không tự scale down VM** trong mọi cluster.
-- Cloud disks, Services, PVCs và snapshots **không chắc** thuộc cùng ownerReferences chain.
+- ReplicaSets and Pods can be garbage-collected via `ownerReferences`.
+- Graceful termination, PodDisruptionBudgets, node failures, finalizers, and controller behavior add delays.
+- Cloud VMs/nodes may keep running; deleting Pods **does not automatically scale down VMs** on every cluster.
+- Cloud disks, Services, PVCs, and snapshots **do not necessarily** sit in the Deployment's `ownerReferences` chain.
 
-Một khoản compute phải được tính theo **thời gian node/capacity phát sinh phí** và attribution window, không đơn giản bằng “Pod hiện đang có” tại thời điểm chạy báo cáo.
+Compute allocation must reflect **billed node/capacity time** and attribution windows, not simply “which Pods exist at report generation time.”
 
-### 4.4. Job và CronJob sau khi hoàn thành
+### 4.4. Jobs and CronJobs After Completion
 
-`Job` đã `Complete` có thể vẫn tồn tại để lưu trạng thái/log metadata; Pod hoàn thành có thể được giữ theo cleanup/history rules. Với Jobs, `ttlSecondsAfterFinished` có thể giúp controller TTL xóa Job sau khi kết thúc theo điều kiện hỗ trợ.
+`Complete` Jobs may linger to preserve status/log metadata; finished Pods may linger per cleanup/history rules. For Jobs, `ttlSecondsAfterFinished` enables the TTL controller to delete finished Jobs where supported.
 
 ```yaml
-# TRÍCH ĐOẠN ĐẶT CHÍNH SÁCH CHO JOB DEMO; KHÔNG APPLY NẾU CHƯA REVIEW.
+# DEMO JOB POLICY EXCERPT; DO NOT APPLY WITHOUT REVIEW.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -468,13 +468,13 @@ spec:
               memory: "64Mi"
 ```
 
-Đây là ví dụ trong namespace `sandbox` giả định. TTLAfterFinished xử lý **Job Kubernetes theo cơ chế TTL**, không xóa mặc định object storage mà Job đã upload hoặc một cloud resource ngoài cluster.
+This is a hypothetical `sandbox` example. `ttlSecondsAfterFinished` cleans up the **Kubernetes Job per TTL semantics**—it does not automatically delete objects the Job uploaded to object storage or external cloud resources.
 
-CronJob có các lựa chọn giới hạn **số Jobs thành công/thất bại được giữ** (`successfulJobsHistoryLimit`/`failedJobsHistoryLimit`). Việc đặt history limits không thay quota/budget cho Jobs đang chạy hoặc không bảo đảm chi phí bên ngoài biến mất khi Job object bị xóa.
+CronJobs expose history caps (**`successfulJobsHistoryLimit`**/**`failedJobsHistoryLimit`**) for retained Jobs. History limits do not replace quotas/budgets for active Jobs or guarantee external costs vanish once Job objects are deleted.
 
-### 4.5. PVC, PV và reclaimPolicy
+### 4.5. PVCs, PVs, and `reclaimPolicy`
 
-Đây là nơi thường phát sinh chi phí sau khi ứng dụng “biến mất”.
+This is where hidden costs most commonly survive after an application “disappears.”
 
 ```text
 Pod
@@ -483,26 +483,26 @@ Pod
       → Cloud disk / network storage / CSI backend
 ```
 
-Kubernetes phân biệt:
+Kubernetes distinguishes:
 
-| Thành phần | Ý nghĩa | Chi phí có thể phát sinh |
+| Component | Meaning | Potential Costs |
 | --- | --- | --- |
-| PVC | Yêu cầu dung lượng/access mode của workload | Có thể dẫn tới provisioned storage |
-| PV | Đại diện khối lưu trữ thực/cấp phát | Cloud disk hoặc backend allocation |
-| StorageClass | Quy tắc provision, binding, expansion và reclaim mặc định cho PV động | Loại/hiệu năng storage chi phối đơn giá |
-| VolumeSnapshot | Snapshot theo CSI snapshot APIs nếu hỗ trợ | Snapshot storage và retention |
-| Backup bên ngoài | Bản sao dữ liệu do hệ thống khác tạo | Object storage/backup service riêng |
+| PVC | Workload's capacity/access-mode claim | Triggers provisioned storage |
+| PV | Allocated storage volume representation | Cloud disk or backend allocation |
+| StorageClass | Provisioning, binding, expansion, and default reclaim rules for dynamic PVs | Performance tier drives unit price |
+| VolumeSnapshot | Snapshot via CSI snapshot APIs if supported | Snapshot storage and retention |
+| External backup | Data copies managed by another tool | Separate object-storage/backup billing |
 
-`persistentVolumeReclaimPolicy` thường có các giá trị:
+`persistentVolumeReclaimPolicy` commonly uses:
 
-- `Delete`: khi claim được giải phóng theo lifecycle và driver hỗ trợ, controller cố xóa PV/backend asset tương ứng. **Không xem là bảo đảm mọi cloud disk bị xóa tức thì** nếu CSI/controller lỗi hoặc resource còn finalizer.
-- `Retain`: PV/backend storage **được giữ lại** để xử lý dữ liệu thủ công; chi phí có thể tiếp tục.
+- `Delete`: when the claim is released per lifecycle and driver support, controllers attempt to delete the PV and backend asset. **Do not assume instant cloud disk deletion** if CSI/controllers fail or finalizers remain.
+- `Retain`: the PV and backend storage **are preserved** for manual data handling; billing can continue.
 
-Một PVC có thể được giữ khi StatefulSet bị xóa hoặc scale down tùy **PVC retention policy**, ownerReferences và phiên bản. Không đồng nhất `scale replicas=0` với `PVC không còn`.
+A PVC may remain when a StatefulSet is deleted or scaled down depending on **PVC retention policy**, `ownerReferences`, and Kubernetes version. Never equate `scale replicas=0` with “PVC is gone.”
 
-### 4.6. StatefulSet và PVC per ordinal
+### 4.6. StatefulSets and Per-Ordinal PVCs
 
-`StatefulSet` thường tạo PVC cho từng replica/ordinal qua `volumeClaimTemplates`:
+`StatefulSet` commonly generates a PVC per ordinal replica via `volumeClaimTemplates`:
 
 ```text
 StatefulSet ledger, replicas=3
@@ -511,38 +511,38 @@ StatefulSet ledger, replicas=3
   ledger-data-ledger-2
 ```
 
-Khi scale down từ 3 xuống 1:
+When scaling down from 3 to 1:
 
-- Pods ordinal 2 và 1 có thể bị xóa.
-- PVCs tương ứng **có thể tiếp tục tồn tại** nếu policy giữ dữ liệu.
-- Cloud disks/PVs có thể vẫn phát sinh storage charges.
+- Pods ordinal 2 and 1 may be deleted.
+- Corresponding PVCs **may persist** if policies retain data.
+- Cloud disks/PVs may keep accruing storage fees.
 
-Các phiên bản Kubernetes mới hỗ trợ `persistentVolumeClaimRetentionPolicy` với lựa chọn khi scale/down/delete theo điều kiện API; phải xem **chính sách cụ thể của StatefulSet** và StorageClass/PV reclaim policy trước khi cleanup.
+Newer Kubernetes versions support `persistentVolumeClaimRetentionPolicy` with options for scale-down vs. deletion; check the **exact StatefulSet policy**, StorageClass, and PV reclaim policy before cleanup.
 
-**Không xóa PVC của database chỉ vì không có Pod Mount tại thời điểm kiểm tra.** Nó có thể là dữ liệu dự phòng được giữ có chủ đích.
+**Never delete a database PVC simply because no Pod currently mounts it.** It may hold intentionally retained standby or recovery data.
 
-### 4.7. VolumeSnapshot và backup
+### 4.7. VolumeSnapshots and Backups
 
-Một app xóa PVC nhưng vẫn có:
+Even after an app deletes its PVC, lingering:
 
 ```text
-VolumeSnapshot theo CSI
-Backup object trong S3/GCS/Azure storage
-Snapshot cloud do scheduler khác quản lý
+CSI VolumeSnapshots
+Backup objects in S3/GCS/Azure storage
+Cloud snapshots managed by another scheduler
 ```
 
-có thể tiếp tục tạo chi phí. Snapshot có chính sách lifecycle/retention riêng; trong một số cơ chế, xóa VolumeSnapshot object không đồng nghĩa xóa snapshot backend nếu deletion policy giữ data.
+can continue generating bills. Snapshots follow independent lifecycle/retention policies; in some setups, deleting a `VolumeSnapshot` object does not delete the backend snapshot if its deletion policy retains data.
 
-Trước khi dọn:
+Before deleting:
 
-1. Ai là data owner?
-2. Retention theo pháp lý/tuân thủ/RPO/RTO là bao lâu?
-3. Snapshot/backup có đang dùng cho restore/DR không?
-4. Có sự kiện backup gần nhất và restore test không?
-5. Chính sách xóa backend khi xóa Kubernetes object là gì?
-6. Có invoice/cloud inventory chứng minh asset đã không còn phí?
+1. Who is the data owner?
+2. What are legal/compliance/RPO/RTO retention rules?
+3. Are snapshots/backups required for restore or DR?
+4. When were the latest backup and restore test verified?
+5. What happens on the backend when the Kubernetes object is deleted?
+6. Will invoices/cloud inventories confirm billing stopped?
 
-### 4.8. Service kiểu LoadBalancer và external resources
+### 4.8. LoadBalancer Services and External Resources
 
 ```yaml
 apiVersion: v1
@@ -560,69 +560,69 @@ spec:
       targetPort: 8080
 ```
 
-Đây là ví dụ **không apply**. Trên nhiều managed clusters, Service kiểu `LoadBalancer` khiến cloud controller tạo hoặc cấu hình load balancer ngoài Kubernetes. Các khoản có thể tính riêng:
+This is an example—**do not apply**. On many managed clusters, a `LoadBalancer` Service causes the cloud controller to create or configure an external load balancer. Separate charges may include:
 
-- Giờ chạy load balancer.
-- Load balancer capacity units/data processing theo provider.
-- Public IP, private endpoint hoặc forwarding rules.
-- Network egress/cross-zone transfer.
-- TLS termination/certificates/logging tùy dịch vụ.
+- Load balancer runtime hours.
+- Capacity units / data processing per provider.
+- Public IPs, private endpoints, or forwarding rules.
+- Network egress and cross-zone transfer.
+- TLS termination, certificates, and access logs depending on service.
 
-Xóa Deployment **không tự xóa Service** nếu Service được quản lý độc lập. Xóa Service thường kích hoạt cleanup external LB theo controller/finalizers, nhưng lỗi/quyền cloud thiếu có thể để lại tài nguyên mồ côi. Cần đối soát **cloud inventory** thay vì chỉ nhìn `kubectl get svc`.
+Deleting a Deployment **does not delete its Service** when managed separately. Deleting the Service normally triggers external LB cleanup via controllers/finalizers, yet permission or API failures can strand orphaned LBs. Reconcile against **cloud inventory** rather than relying solely on `kubectl get svc`.
 
-### 4.9. Ingress, Gateway API và shared LB
+### 4.9. Ingress, Gateway API, and Shared Load Balancers
 
-Một Ingress/Gateway có thể:
+An Ingress or Gateway can:
 
-- Dùng shared L7 load balancer cho nhiều teams.
-- Có dedicated load balancer cho một namespace.
-- Dùng controller chạy trên Pods dùng chung node pool.
-- Có domain/certificate/network processing phí riêng.
+- Share one L7 load balancer across many teams.
+- Dedicate a load balancer to a single namespace.
+- Run controller Pods on shared node pools.
+- Incur separate domain, certificate, and network processing fees.
 
-Không nên charge toàn bộ shared LB cho namespace chứa **Ingress Controller** rồi bỏ qua các teams dùng nó. Cần mô hình phân bổ theo **hostname/routes/traffic bytes/requests**, tỷ lệ đường truyền hoặc một business rule được công bố.
+Never bill an entire shared LB to the namespace hosting the **Ingress Controller** while letting consumer teams pay nothing. Split shared LB charges by **hostnames, routes, traffic bytes, requests**, capacity share, or an explicit published business rule.
 
-Trong shared infrastructure, “owner Kubernetes object” và “beneficiary của chi phí” có thể là **hai thực thể khác nhau**.
+In shared infrastructure, the “Kubernetes object owner” and the “cost beneficiary” are often **two different entities**.
 
-### 4.10. Node/VM và cluster autoscaling
+### 4.10. Nodes/VMs and Cluster Autoscaling
 
-Cluster Autoscaler hoặc một node provisioning controller có thể scale down những node thỏa điều kiện, nhưng:
+Cluster Autoscaler or a node provisioning controller can scale down eligible nodes, yet:
 
-- Node có DaemonSets, PDB/eviction restrictions, local storage, topology constraints hoặc Pods chưa di chuyển có thể không scale down.
-- Node đang trống trong vài phút vẫn có thể bị tính phí cho giờ/phút đó theo cloud.
-- Reserved/committed usage hoặc dedicated instance fees có thể còn dù VM đã bị xóa; cần chính sách financial allocation riêng.
-- GPU/large-memory nodes có unit cost cao; idle capacity không được “miễn phí” chỉ vì không có requests.
+- Nodes hosting DaemonSets, strict PDBs, local storage, topology constraints, or unmovable Pods may stay up.
+- Nodes idle for a few minutes can still incur minimum hourly/minute cloud charges.
+- Reserved/committed capacity or dedicated host fees continue even if VMs are terminated; handle them under an explicit financial allocation rule.
+- GPU and high-memory nodes carry high unit prices; idle capacity is never “free” simply because zero requests exist.
 
-Việc tự `kubectl delete node` **không phải** quy trình cloud deprovisioning an toàn; thao tác đó có thể chỉ xóa Kubernetes Node object hoặc làm scheduler/controller trạng thái sai. Cleanup node phải đi qua cluster autoscaler/node pool/cloud lifecycle của platform.
+Running `kubectl delete node` **is not** safe cloud deprovisioning; it may delete only the Kubernetes Node object or leave controllers/schedulers inconsistent. Node cleanup must flow through the platform's cluster autoscaler, node pool, or cloud lifecycle.
 
-### 4.11. Finalizers và orphan resources
+### 4.11. Finalizers and Orphaned Resources
 
-`metadata.finalizers` giúp controller đảm bảo cleanup trước khi Kubernetes object bị xóa hoàn toàn. Khi external cleanup gặp lỗi, object có thể kẹt `Terminating`.
+`metadata.finalizers` lets controllers finish external cleanup before Kubernetes deletes an object completely. When external cleanup fails, objects can stall in `Terminating`.
 
-Không nên xóa finalizer thủ công chỉ vì object không biến mất:
+Never delete finalizers manually just because an object won't disappear:
 
 ```text
 Kubernetes object stuck Terminating
    ↓
-Finalizer đang chờ cloud disk/LB cleanup
+Finalizer waiting on cloud disk/LB cleanup
    ↓
-Force-remove finalizer không sửa lỗi external cleanup
+Force-removing finalizer does not fix external cleanup failure
    ↓
-Cloud resource có thể bị orphan và tiếp tục tính tiền
+Cloud resource can become orphaned and keep accruing charges
 ```
 
-Quy trình:
+Workflow:
 
-1. Xác định **controller sở hữu finalizer**.
-2. Đọc Events/logs/Cloud API errors theo quyền.
-3. Kiểm tra asset external tồn tại hay đã xóa.
-4. Sửa nguyên nhân IAM/network/CSI/cloud controller lỗi.
-5. Chỉ platform owner quyết định override theo runbook và ghi audit.
+1. Identify the **controller owning the finalizer**.
+2. Inspect Events, controller logs, and Cloud API errors within permissions.
+3. Check the cloud inventory to see whether the external asset still exists.
+4. Fix the underlying IAM, network, CSI, or cloud-controller failure.
+5. Only platform owners should perform runbook overrides, recording an audit entry.
 
-`ownerReferences` và Garbage Collector kiểm soát **Kubernetes objects**; không thay kiểm kê external cloud assets.
+`ownerReferences` and Garbage Collection manage **Kubernetes objects**; they do not audit external cloud assets.
 
-### 4.12. TTL/expiry là chính sách, không phải phép xóa tức thời
+### 4.12. TTL/Expiry Is a Policy Convention, Not Instant Deletion
 
-Một annotation vòng đời:
+A lifecycle annotation:
 
 ```yaml
 metadata:
@@ -631,99 +631,99 @@ metadata:
     finops.example.invalid/cleanup-owner: "service-catalog:team-analytics"
 ```
 
-chỉ là **metadata theo quy ước**. Để tự cleanup namespace preview cần automation thực thi có safeguards:
+is only **metadata by convention**. Automated preview cleanup requires dedicated tooling with safeguards:
 
-- TTL controller/CI workflow có quyền scoped theo namespaces.
-- Owner notification trước khi xóa.
-- Cho phép gia hạn có phê duyệt.
-- Phân biệt stateless data và PVC/backup giữ theo retention.
-- Dry-run và danh sách tài nguyên external.
-- Không áp TTL một cách mù quáng lên namespace có production data.
+- A TTL controller or CI job with permissions scoped to preview namespaces.
+- Pre-deletion owner notifications.
+- Approved renewal paths.
+- Distinction between stateless workloads and retained PVCs/backups.
+- Dry-runs and inventories of external assets.
+- Strict protection against applying TTLs to namespaces holding production data.
 
-**Một expiry label/annotation không được xem là cơ chế security/retention hoàn chỉnh** nếu không có controller, policy và bằng chứng cleanup thật.
+**An expiry label/annotation is never a complete security or retention control** without an enforcing controller, policy, and cleanup verification.
 
-## 5. Bản đồ tất cả cost pools cần đối soát
+## 5. Map of All Cost Pools Requiring Reconciliation
 
-### 5.1. Các nhóm chi phí
+### 5.1. Cost Pool Categories
 
-| Cost pool | Đơn vị hóa đơn/usage phổ biến | Bằng chứng Kubernetes | Nguồn bổ sung để đối soát |
+| Cost Pool | Common Billing / Usage Unit | Kubernetes Evidence | Additional Reconciliation Source |
 | --- | --- | --- | --- |
-| Compute node/VM | VM/node time, instance type | Node metadata, Pod placement/requests | Cloud billing/instance inventory |
-| GPU/special hardware | Accelerator/node time, SKU, sharing | Extended resource requests, node labels | Accelerator billing, plugins/MIG allocations |
-| Block storage | Provisioned GiB-time, performance tier | PVC/PV/StorageClass/CSI | Cloud disk inventory và billing |
-| File/object storage | GiB, operations, requests | App metadata có thể có, không luôn qua PVC | Object/file service billing, bucket tags |
-| Load balancer | Instance/capacity units/time | Service/Ingress/Gateway | Cloud LB resources/billing |
-| Public IP | Address reservation/time | Service status có thể cung cấp IP | Cloud IP allocation inventory |
-| Network egress | Bytes, region/zone path | CNI/flow metrics có thể cung cấp | Cloud network billing/flow logs |
-| NAT/private endpoint | Gateway/runtime/bytes | Không có object Pod tương ứng bắt buộc | Cloud infrastructure/billing |
+| Compute node/VM | VM/node hours, instance type | Node metadata, Pod placement/requests | Cloud billing / instance inventory |
+| GPU/specialized hardware | Accelerator/node time, SKU, sharing | Extended resource requests, node labels | Accelerator billing, plugin/MIG allocations |
+| Block storage | Provisioned GiB-time, performance tier | PVC/PV/StorageClass/CSI | Cloud disk inventory and billing |
+| File/object storage | GiB, operations, requests | Possible app metadata, rarely PVCs | Object/file service billing, bucket tags |
+| Load balancers | Instance/capacity units/time | Service/Ingress/Gateway | Cloud LB resources and billing |
+| Public IPs | Address reservation/time | Service status may expose IP | Cloud IP allocation inventory |
+| Network egress | Bytes, region/zone path | CNI/flow metrics if available | Cloud network billing / flow logs |
+| NAT/private endpoints | Gateway runtime/bytes | No mandatory Pod object | Cloud infrastructure / billing |
 | Logs/metrics/traces | Ingest/storage/queries/retention | Agents, namespace metrics | Observability provider billing |
-| Backups/snapshots | Snapshot bytes/retention | VolumeSnapshot objects nếu có | Cloud backup inventory/billing |
-| Control plane/management | Cluster/service fee nếu có | Cluster inventory | Billing/accounting |
-| Shared platform | DNS/CNI/CSI/ingress/monitoring | System namespaces, shared deployments | Cost pool được duyệt |
-| Discounts/taxes/support | Account-level adjustments | Không nằm trong Pod manifest | Finance/billing export |
+| Backups/snapshots | Snapshot bytes/retention | VolumeSnapshot objects if used | Cloud backup inventory / billing |
+| Control plane/management | Cluster/service fee if applicable | Cluster inventory | Billing/accounting |
+| Shared platform | DNS/CNI/CSI/ingress/monitoring | System namespaces, shared deployments | Approved cost pool rules |
+| Discounts/taxes/support | Account-level adjustments | Absent from Pod manifests | Finance / billing export |
 
-Không phải nhà cung cấp nào cũng tính mọi khoản thành **dòng hóa đơn riêng**. Hãy dùng **billing export thực** và contract của tổ chức, tránh tự nhân nhiều đơn giá giả định rồi vô tình double-count cùng một khoản.
+Not every provider breaks every item into a **separate invoice line**. Always ground models in **actual billing exports** and contracts, avoiding multiplying arbitrary list rates and double-counting overlapping pools.
 
-### 5.2. Direct vs shared vs unallocated
+### 5.2. Direct vs. Shared vs. Unallocated
 
-Chia trước khi tính:
+Partition before computing:
 
 ```text
 Cost pool 1: Directly attributable
-  → Dedicated disk, dedicated LB, node pool dành riêng,
-    nếu có chứng cứ owner rõ.
+  → Dedicated disks, dedicated LBs, dedicated node pools,
+    with verifiable owner evidence.
 
 Cost pool 2: Shared
-  → Ingress chung, monitoring, control plane, network nền.
-  → Cần quy tắc chia phí đã duyệt.
+  → Shared ingress, monitoring, control plane, base networking.
+  → Requires approved cost-splitting rules.
 
 Cost pool 3: Idle / unallocated
-  → Node reserved capacity chưa được gán theo phương pháp requests.
-  → Cloud assets chưa có owner hoặc metrics bị thiếu.
-  → Phải hiện riêng, không “nhét” vào team tùy ý.
+  → Node reserved capacity unassigned under request-weighted method.
+  → Cloud assets lacking owners or missing metrics.
+  → Must stay visible separately, never stuffed randomly onto teams.
 ```
 
-Một **tổng phân bổ khớp hóa đơn** không tự chứng minh từng workload được gán đúng; còn cần xác minh owner, quy tắc phân bổ và nguồn dữ liệu.
+An **allocation sum matching the invoice** does not automatically prove every workload received the right charge; verify ownership, allocation rules, and data provenance too.
 
-### 5.3. Tài nguyên dùng chung và chi phí nền
+### 5.3. Shared Resources and Baseline Overhead
 
-Các cách chia shared costs:
+Ways to split shared costs:
 
-| Cách chia | Phù hợp khi | Hạn chế |
+| Split Rule | Fits Best When | Limitation |
 | --- | --- | --- |
-| Chia đều theo team/namespace | Chi phí nền cố định, số nhóm ít | Không phản ánh tải |
-| Theo CPU/memory requested | Nền tảng phục vụ tỷ lệ workload tương đối | Team request cao chịu nhiều hơn, không phản ánh usage |
-| Theo CPU/memory usage | Có dữ liệu usage đáng tin và workload tiêu thụ khác nhau | Baseline/idle và noisy workload khó xử lý |
-| Theo lưu lượng requests/bytes | Shared LB, gateway/network | Cần metrics lưu lượng có tenant attribution |
-| Theo business units | Chi phí platform theo chiến lược tài chính | Không phản ánh sử dụng kỹ thuật |
-| Dedicated allocation | Có bằng chứng resource chỉ phục vụ một team | Không áp cho hạ tầng chia sẻ |
+| Equal split across teams/namespaces | Fixed baseline spend, few teams | Ignores load differences |
+| Proportional to CPU/memory requested | Platform serves proportional workload footprint | Request-heavy teams pay more regardless of live usage |
+| Proportional to CPU/memory usage | Reliable usage telemetry exists and workloads vary widely | Baseline/idle and bursty loads harder to smooth |
+| Proportional to traffic requests/bytes | Shared LBs, gateways/networks | Needs tenant-attributed traffic telemetry |
+| Proportional to business units | Strategic platform funding | Detached from technical consumption |
+| Dedicated allocation | Clear proof a resource serves one team only | Invalid for shared infrastructure |
 
-**Công bố phương pháp trước khi chargeback**, thống nhất chu kỳ thay đổi và cho team xem số liệu chi tiết để đối chiếu. Việc phân bổ shared cost có thể là chính sách quản trị hơn là phép đo vật lý chính xác.
+**Publish the methodology before enforcing chargeback**, define a change cadence, and give teams granular data to verify. Shared-cost splits are often governance policies rather than exact physical measurements.
 
-### 5.4. Không phân bổ hai lần một khoản phí
+### 5.4. Never Double-Count the Same Cost
 
-Rủi ro thường gặp:
+Common mistake:
 
 ```text
-Cloud hóa đơn VM node = $100.
-Báo cáo A cộng $100 toàn node.
-Báo cáo B tính thêm "CPU request cost" $70 từ cùng node,
-  rồi cộng thành $170.
+Cloud VM node invoice = $100.
+Report A adds $100 for the whole node.
+Report B adds $70 of "CPU request cost" from that same node,
+  summing to $170.
 ```
 
-Nếu $70 CPU allocation là **một phần $100 của node**, nó **không phải khoản hóa đơn mới**. Cần sổ:
+If that $70 CPU allocation is **a slice of the $100 node bill**, it is **not an extra charge**. Enforce the invariant:
 
 ```text
 node_cost = allocated_workload_node_cost + idle_node_cost
 ```
 
-Không cộng `node_cost` lần thứ hai sau khi đã phân bổ hết vào workload/idle. Tương tự, phí block disk không được tính cả từ PVC estimator và cloud disk invoice như hai cost pool độc lập nếu thực chất là cùng resource.
+Never add `node_cost` a second time after allocating it across workloads and idle. Likewise, never add block-disk estimates from PVCs on top of cloud disk invoices if both represent the exact same asset.
 
-### 5.5. Dữ liệu cloud billing có độ trễ
+### 5.5. Cloud Billing Data Has Lag
 
-Hóa đơn có thể chốt muộn, điều chỉnh credits/commitments hoặc backfill usage. Một dashboard 10:00 hôm nay có thể dựa trên **ước tính**, trong khi hóa đơn cuối kỳ có số khác.
+Invoices finalize late, applying retroactive credits, commitments, or usage backfills. A dashboard checked at 10:00 today may show **estimates**, while the month-end finalized export shifts.
 
-Mỗi số chi phí nên có:
+Every cost figure should carry metadata:
 
 ```text
 source: billing_export | rate_card_estimate | allocation_model
@@ -735,66 +735,66 @@ allocation_method_version
 coverage_percent
 ```
 
-Không trình bày chi phí ước tính từ request như **số tiền chắc chắn đã trả**.
+Never present request-based estimates as **finalized settled charges**.
 
-## 6. Công thức cơ bản: CPU core-hours, memory GiB-hours và chi phí node
+## 6. Core Formulas: CPU Core-Hours, Memory GiB-Hours, and Node Cost
 
-### 6.1. Đơn vị tài nguyên theo thời gian
+### 6.1. Time-Weighted Resource Units
 
-Với một container có CPU request `500m` chạy trong 2 giờ:
+For a container requesting `500m` CPU running for 2 hours:
 
 ```text
-CPU request = 500m = 0,5 core
+CPU request = 500m = 0.5 core
 Time        = 2 hours
-CPU requested core-hours = 0,5 × 2 = 1 core-hour
+CPU requested core-hours = 0.5 × 2 = 1 core-hour
 ```
 
-Với memory request `256Mi = 0,25Gi` trong 2 giờ:
+For memory request `256Mi = 0.25Gi` over 2 hours:
 
 ```text
-Memory requested GiB-hours = 0,25 × 2 = 0,5 GiB-hour
+Memory requested GiB-hours = 0.25 × 2 = 0.5 GiB-hour
 ```
 
-Đây là **tài nguyên được yêu cầu theo thời gian**, không phải CPU **thực thi** hay RAM **đã sử dụng** theo telemetry.
+These measure **requested capacity over time**, not **executed CPU** or **consumed RAM** from telemetry.
 
-Với các mốc biến động, phải tính theo từng khoảng:
+When requests change mid-window, integrate piecewise over intervals:
 
 ```text
-Từ 09:00–10:00: request CPU 0,5 core → 0,5 core-hour
-Từ 10:00–12:00: request CPU 1,0 core → 2,0 core-hours
-Tổng trong 3 giờ = 2,5 requested core-hours
+09:00–10:00: CPU request 0.5 core → 0.5 core-hour
+10:00–12:00: CPU request 1.0 core → 2.0 core-hours
+Total across 3 hours = 2.5 requested core-hours
 ```
 
-Không lấy request lúc 12:00 nhân 3 giờ rồi kết luận toàn cửa sổ đã giữ 1 core.
+Never multiply the 12:00 request across all 3 hours assuming 1 core was held the entire time.
 
-### 6.2. Một phương pháp phân bổ node cost theo requests
+### 6.2. Request-Weighted Node Cost Allocation Method
 
-Giả sử ta có **một node cost pool** trong một khoảng đồng nhất:
+Suppose we have **one node cost pool** over a uniform interval:
 
 ```text
-Node price (giả định)             = $1.20 / giờ
-Node allocatable CPU             = 8 cores
-Node allocatable memory          = 32Gi
-Tỷ trọng phân bổ cost CPU        = 60%
-Tỷ trọng phân bổ cost memory     = 40%
+Node price (hypothetical)       = $1.20 / hour
+Node allocatable CPU            = 8 cores
+Node allocatable memory         = 32Gi
+CPU allocation cost weight      = 60%
+Memory allocation cost weight   = 40%
 ```
 
-Để không double-count, tách $1.20/giờ thành hai phần:
+To avoid double-counting, split the $1.20/hour into two buckets:
 
 ```text
 CPU cost pool / hour    = $1.20 × 60% = $0.72
 Memory cost pool / hour = $1.20 × 40% = $0.48
-Total                  = $1.20
+Total                   = $1.20
 ```
 
-Đơn giá **nội bộ cho phân bổ**, không phải giá public cloud CPU/memory:
+Compute **internal allocation rates**, not public cloud CPU/memory prices:
 
 ```text
 Allocated CPU rate    = $0.72 / 8 cores  = $0.09 per core-hour
 Allocated memory rate = $0.48 / 32Gi     = $0.015 per GiB-hour
 ```
 
-Một workload có `2 CPU` và `4Gi` requests, chạy đủ 10 giờ, sẽ được gán:
+A workload requesting `2 CPU` and `4Gi` for 10 hours receives:
 
 ```text
 CPU allocated cost    = 2 cores × 10 h × $0.09  = $1.80
@@ -802,22 +802,22 @@ Memory allocated cost = 4 GiB × 10 h × $0.015   = $0.60
 Total workload node allocation                = $2.40
 ```
 
-**Quan trọng:** Giá $0.09 và $0.015 do chính sách phân bổ **tự tính từ tổng node price**. Không được cộng thêm chúng vào $1.20/giờ lần nữa.
+**Important:** the $0.09 and $0.015 rates are **derived from the total node price**. Never add them on top of the $1.20/hour bill again.
 
-### 6.3. Một cửa sổ 10 giờ với hai workload
+### 6.3. A 10-Hour Window With Two Workloads
 
-Giả định:
+Assumptions:
 
-| Thuộc tính | Workload A (Orders) | Workload B (Payments) |
+| Attribute | Workload A (Orders) | Workload B (Payments) |
 | --- | ---: | ---: |
 | Owner/cost center | `cc-orders` | `cc-payments` |
-| CPU requests liên tục | 2 cores | 1 core |
-| Memory requests liên tục | 4Gi | 8Gi |
-| Thời gian | 10 giờ | 10 giờ |
+| Continuous CPU requests | 2 cores | 1 core |
+| Continuous memory requests | 4Gi | 8Gi |
+| Duration | 10 hours | 10 hours |
 | CPU core-hours | 20 | 10 |
 | Memory GiB-hours | 40 | 80 |
 
-Giá phân bổ như trên:
+Using the rates above:
 
 **Orders/A**
 
@@ -835,7 +835,7 @@ Memory = 80 GiB-hours × $0.015 = $1.20
 Total B node allocation        = $2.10
 ```
 
-**Tổng node spend**
+**Total node spend**
 
 ```text
 Node cost = $1.20/h × 10h = $12.00
@@ -845,39 +845,39 @@ Remaining unallocated/idle = $12.00 - $2.40 - $2.10
                             = $7.50
 ```
 
-Sổ chi phí:
+Cost ledger:
 
-| Đối tượng | CPU allocation | Memory allocation | Tổng |
+| Item | CPU Allocation | Memory Allocation | Total |
 | --- | ---: | ---: | ---: |
 | Orders A | $1.80 | $0.60 | $2.40 |
 | Payments B | $0.90 | $1.20 | $2.10 |
 | **Idle/unallocated pool** | $4.50 | $3.00 | **$7.50** |
-| **Tổng node pool** | **$7.20** | **$4.80** | **$12.00** |
+| **Total node pool** | **$7.20** | **$4.80** | **$12.00** |
 
-Giải thích phần idle theo resource:
+Verifying idle by resource:
 
 ```text
-Tổng allocatable CPU-hours = 8 cores × 10h = 80
-Requested CPU-hours       = 20 + 10 = 30
-Unallocated CPU-hours     = 50
+Total allocatable CPU-hours = 8 cores × 10h = 80
+Requested CPU-hours         = 20 + 10 = 30
+Unallocated CPU-hours       = 50
 50 × $0.09 = $4.50
 
-Tổng allocatable memory GiB-hours = 32Gi × 10h = 320
-Requested memory GiB-hours        = 40 + 80 = 120
-Unallocated memory GiB-hours      = 200
+Total allocatable memory GiB-hours = 32Gi × 10h = 320
+Requested memory GiB-hours         = 40 + 80 = 120
+Unallocated memory GiB-hours       = 200
 200 × $0.015 = $3.00
 
 Idle total = $4.50 + $3.00 = $7.50
 ```
 
-**Cần hiểu chữ “idle”:** Đây là **phần chi phí chưa được gán theo phương pháp request-weighted**. Nó không chứng minh CPU cycles/RAM pages của node không hề được system processes, DaemonSets, kubelet hay ứng dụng sử dụng. Trong ví dụ ta đã chọn allocatable 8 CPU/32Gi và chỉ hai workloads để tính đơn giản. Với cluster thật cần phân bổ system overhead theo chính sách và tránh gán “idle” thành một đo lường usage chính xác.
+**Understanding “idle”:** this is **spend left unassigned under the request-weighted method**. It does not prove zero CPU cycles or RAM pages were touched by system processes, DaemonSets, kubelets, or applications. Here we simplified with 8 CPU/32Gi allocatable and two workloads. Real clusters must account for system overhead per policy and avoid calling “idle” a precise usage reading.
 
-### 6.4. Thêm disk, LoadBalancer và shared monitoring
+### 6.4. Adding Disks, LoadBalancers, and Shared Monitoring
 
-Giả sử cũng trong 10 giờ có:
+Suppose in the same 10 hours we also have:
 
 ```text
-Node pool                       = $12.00
+Node pool                      = $12.00
 Dedicated LoadBalancer Orders  = $2.00
 Dedicated PVC storage Payments = $1.00
 Shared monitoring/platform     = $3.00
@@ -885,36 +885,36 @@ Shared monitoring/platform     = $3.00
 Total cost pool                = $18.00
 ```
 
-Quy tắc công bố:
+Published rules:
 
-- `$2.00` LoadBalancer gán trực tiếp Orders vì có owner/ràng buộc chắc chắn.
-- `$1.00` PVC gán trực tiếp Payments.
-- `$3.00` shared monitoring chia đều cho hai teams: `$1.50` mỗi team.
-- `$7.50` node idle/unallocated **giữ thành khoản riêng**, không tự chuyển hết cho hai team.
+- `$2.00` LoadBalancer attributed directly to Orders with verified ownership.
+- `$1.00` PVC attributed directly to Payments.
+- `$3.00` shared monitoring split 50/50 across the two teams: `$1.50` each.
+- `$7.50` node idle/unallocated **kept as a separate line item**, not forced onto the two teams.
 
-Kết quả:
+Result:
 
-| Khoản | Orders | Payments | Idle/unallocated | Tổng |
+| Item | Orders | Payments | Idle/Unallocated | Total |
 | --- | ---: | ---: | ---: | ---: |
 | Node CPU + memory allocation | $2.40 | $2.10 | $7.50 | $12.00 |
-| LB trực tiếp | $2.00 | $0.00 | $0.00 | $2.00 |
-| PVC trực tiếp | $0.00 | $1.00 | $0.00 | $1.00 |
+| Direct LB | $2.00 | $0.00 | $0.00 | $2.00 |
+| Direct PVC | $0.00 | $1.00 | $0.00 | $1.00 |
 | Shared monitoring (50/50) | $1.50 | $1.50 | $0.00 | $3.00 |
-| **Tổng** | **$5.90** | **$4.60** | **$7.50** | **$18.00** |
+| **Total** | **$5.90** | **$4.60** | **$7.50** | **$18.00** |
 
-Kiểm tra:
+Check:
 
 ```text
 $5.90 + $4.60 + $7.50 = $18.00
 ```
 
-**Không cần gán toàn bộ idle cho Orders/Payments để tổng reconcile.** Đơn vị tài chính/platform có thể chọn charge idle theo quy tắc khác, nhưng phải tách rõ **phần do team dùng** và **phần shared/headroom** nhằm tránh kết luận sai về hiệu quả của ứng dụng.
+**You do not need to force all idle onto Orders/Payments for totals to reconcile.** Finance/platform can adopt another idle rule, yet keeping **team usage** distinct from **shared/headroom** prevents misjudging application efficiency.
 
-### 6.5. Nếu muốn chargeback toàn bộ idle thì sao?
+### 6.5. What If Policy Requires Charging Back All Idle?
 
-Có nhiều mô hình:
+Multiple models exist:
 
-**Mô hình 1 — Platform giữ idle**
+**Model 1 — Platform holds idle**
 
 ```text
 Orders   = $5.90
@@ -922,64 +922,64 @@ Payments = $4.60
 Platform idle budget = $7.50
 ```
 
-Ưu: nhóm ứng dụng thấy phần request attribution rõ. Nhược: platform cần budget cho headroom và có thể thiếu động lực team giảm overprovisioning.
+Pro: app teams see clean request attribution. Con: platform needs a headroom budget and teams may feel less pressure to reduce overprovisioning.
 
-**Mô hình 2 — Chia idle theo requested node allocation**
+**Model 2 — Split idle proportionally to requested node allocation**
 
-Tỷ trọng requests allocation:
+Request allocation shares:
 
 ```text
 A share = 2.40 / (2.40 + 2.10) ≈ 53.33%
 B share = 2.10 / (2.40 + 2.10) ≈ 46.67%
 ```
 
-Đưa `$7.50` idle vào hai team theo tỷ trọng, sau khi phê duyệt quy tắc:
+Allocating `$7.50` idle proportionally under an approved rule:
 
 ```text
-Orders thêm idle ≈ $4.00
-Payments thêm idle ≈ $3.50
+Orders added idle   ≈ $4.00
+Payments added idle ≈ $3.50
 ```
 
-Khi đó:
+Then:
 
 ```text
-Orders charge = 5.90 + 4.00 = $9.90
+Orders charge   = 5.90 + 4.00 = $9.90
 Payments charge = 4.60 + 3.50 = $8.10
 Total = $18.00
 ```
 
-**Hai mô hình đều có tổng khớp cost pool, nhưng động lực quản trị khác nhau.** Không thay đổi chính sách giữa tháng mà không versioning hoặc áp hồi tố không thông báo.
+**Both models sum identically to the cost pool, yet create different behavioral incentives.** Never switch policies mid-month without versioning or apply changes retroactively without notice.
 
-### 6.6. Kiểm tra hệ số phân bổ
+### 6.6. Sanity-Checking Allocation Weights
 
-Để tránh lỗi nhập:
+To catch input bugs:
 
 ```text
 cpu_weight + memory_weight = 1
-0 ≤ allocated_resource_share ≤ 1 nếu không oversubscribed theo phương pháp
+0 ≤ allocated_resource_share ≤ 1 unless oversubscribed under method
 allocated + idle + unassigned = node cost
 direct + shared + node = selected total cost pool
 ```
 
-Trong thực tế CPU requests/memory requests có thể vượt allocatable tổng qua lỗi đo, time window mismatch, stale data hoặc một số semantics quản trị; **đừng clamp âm thành 0 rồi giấu sai lệch**. Tạo mục `reconciliation_error`, điều tra data quality/overlap/price source.
+In practice, CPU/memory requests can exceed total allocatable due to measurement bugs, mismatched time windows, stale snapshots, or administrative overcommit; **never clamp negatives to 0 and hide the discrepancy**. Emit a `reconciliation_error` metric and investigate data quality, overlaps, or pricing inputs.
 
-### 6.7. Cost theo usage khác cost theo requests thế nào?
+### 6.7. How Usage-Based Cost Differs From Request-Based Cost
 
-Xét Pod A:
+Consider Pod A:
 
 ```text
-request CPU = 2 cores
-actual CPU usage trung bình ≈ 0,2 cores
+CPU request = 2 cores
+average actual CPU usage ≈ 0.2 cores
 ```
 
-Nếu phân bổ theo **requests**, A nhận chi phí cho 2 cores reserved theo mô hình. Nếu phân bổ theo **measured usage**, A chỉ được gán theo 0,2 core usage và phần còn lại có thể được tính vào idle/shared theo quy tắc.
+Under **request-based** allocation, A pays for 2 reserved cores. Under **measured-usage** allocation, A pays for 0.2 cores while the remaining capacity sits in idle/shared per rules.
 
-Hai cách trả lời câu hỏi khác nhau:
+They answer different questions:
 
-- **Request-based allocation**: Ai đã **đặt chỗ** cho capacity, khiến scheduler không thể dùng nó cho mục đích khác?
-- **Usage-based allocation**: Ai đã **tiêu thụ được đo** ở thời điểm chạy?
+- **Request-based allocation:** Who **reserved** capacity so the scheduler could not give it to anyone else?
+- **Usage-based allocation:** Who **actually consumed** measured cycles/memory at runtime?
 
-Một dashboard tốt có thể hiển thị **cả hai**:
+A strong dashboard displays **both**:
 
 ```text
 requested_cost_estimate
@@ -989,36 +989,36 @@ idle_allocated
 actual_cloud_cost
 ```
 
-Nhưng không gọi `usage-based proxy` là hóa đơn của riêng workload nếu cloud vẫn tính node theo uptime.
+Yet never label a `usage-based proxy` as the workload's standalone cloud bill if the cloud still bills the node by uptime.
 
-### 6.8. Sự khác nhau giữa efficiency và spend
+### 6.8. The Difference Between Efficiency and Spend
 
-Ví dụ:
+Example:
 
 ```text
-Ngày 1:
-  Node pool 8 cores, giá $12/ngày.
-  Workload dùng CPU trung bình 1 core.
-  Efficiency CPU thấp.
+Day 1:
+  8-core node pool, $12/day.
+  Workloads average 1 core CPU.
+  Low CPU efficiency.
 
-Ngày 2:
-  Workload CPU request giảm, nhưng node pool vẫn chạy 24h.
-  Cloud node spend vẫn $12/ngày.
+Day 2:
+  Workloads lower CPU requests, yet the node pool stays up 24h.
+  Cloud node spend remains $12/day.
 ```
 
-Right-sizing requests **cải thiện khả năng đóng gói** nhưng chỉ giảm cloud bill khi nó dẫn tới hành động **giảm số node/SKU/time**, hoặc giảm dịch vụ tính theo usage/provisioned capacity. Một bảng “estimated savings” không được coi là realized savings nếu autoscaler/node pool không thực sự deprovisioned.
+Right-sizing requests **improves bin-packing** yet only reduces cloud bills when it leads to **fewer nodes/smaller SKUs/shorter uptime**, or cuts usage/provisioned-capacity-billed services. Never report “estimated savings” as realized savings unless autoscalers/node pools actually deprovisioned capacity.
 
-## 7. Dựng pipeline đối soát có thể kiểm tra lại
+## 7. Building an Auditable Reconciliation Pipeline
 
-### 7.1. Sơ đồ dữ liệu
+### 7.1. Data Flow Diagram
 
 ```mermaid
 flowchart TD
     K["Kubernetes API inventory\nnamespace, labels, Pod UID, ownerReferences,\nrequests/limits, node, PVC/PV"]
-    M["Metrics/time series\nCPU, memory, network, disk,\nGPU theo thời gian"]
+    M["Metrics/time series\nCPU, memory, network, disk,\nGPU over time"]
     B["Cloud billing exports\nnode/disk/LB/network/discounts"]
-    C["Service catalog / IAM\nowner, cost-center, thời gian hiệu lực"]
-    N["Cloud asset inventory\nVM, disks, snapshots, LB, IP"]
+    C["Service catalog / IAM\nowner, cost-center, validity window"]
+    N["Cloud asset inventory\nVMs, disks, snapshots, LBs, IPs"]
     T["Normalization\nunits, UTC, resource IDs, time windows"]
     J["Temporal joins\npod_uid + node_id + ownership history"]
     A["Allocation model\nrequest/usage/shared/idle"]
@@ -1032,23 +1032,23 @@ flowchart TD
     T --> J --> A --> R --> S
 ```
 
-Mỗi nguồn có trách nhiệm:
+Each source has clear capabilities and limits:
 
-| Nguồn | Điều xác minh được | Điều không tự chứng minh |
+| Source | Verifies | Does Not Prove Alone |
 | --- | --- | --- |
-| Kubernetes API snapshot | Pod/namespace/owner/requests hiện có | Usage history của Pod đã xóa, cloud price thật |
-| Metrics Server | Usage gần đây nếu sẵn sàng | Monthly billing, dữ liệu quá khứ đầy đủ |
-| Prometheus/cAdvisor/OTel metrics | Usage theo thời gian nếu retention/scrape đầy đủ | Cloud invoice đã trừ discounts |
-| kube-state-metrics | Desired/current object state và resource metadata theo metrics | Không phải hóa đơn và không tự biết owner business thật |
-| Cloud billing export | Chi phí bị tính ở account/project/subscription | Pod UID/team đúng nếu không có mapping |
-| Cloud inventory | Resource external còn tồn tại và metadata | Mọi resource chắc được chia tiền chính xác |
-| Service catalog | Owner/on-call/team và cost center được duyệt | Pod nào từng chạy tại giờ X nếu thiếu history |
+| Kubernetes API snapshot | Live Pods/namespaces/owners/requests | Usage history of deleted Pods, real cloud prices |
+| Metrics Server | Recent usage if available | Monthly billing, complete historical data |
+| Prometheus/cAdvisor/OTel metrics | Usage over time if scrape/retention are complete | Cloud invoices after discounts |
+| `kube-state-metrics` | Desired/current object state and resource metadata as metrics | Not an invoice and lacks authoritative business owners |
+| Cloud billing export | Billed charges by account/project/subscription | Exact Pod UID/team without join mappings |
+| Cloud inventory | Live external assets and metadata | Whether each asset was allocated accurately |
+| Service catalog | Approved owner/on-call/team and cost center | Which Pods ran at hour X without history |
 
-Không nên lấy một snapshot `kubectl get pods` tại cuối tháng để phân bổ **toàn bộ chi phí tháng**: Pods đã bị xóa, node đã scale down và owners đã đổi sẽ mất dấu nếu không có event/history.
+Never run a single `kubectl get pods` snapshot at month-end to allocate **an entire month's spend**: deleted Pods, scaled-down nodes, and ownership transfers vanish without continuous event/history capture.
 
-### 7.2. Chuẩn hóa thời gian và đơn vị
+### 7.2. Normalizing Time and Units
 
-Lưu:
+Store:
 
 ```text
 period_start_utc
@@ -1067,80 +1067,80 @@ unit
 allocation_method_version
 ```
 
-Chuyển CPU millicores sang cores, `Mi/Gi` thành GiB, bytes sang đơn vị cloud invoice theo quy định, timestamp thành UTC hoặc timezone kế toán nhất quán.
+Convert CPU millicores to cores, `Mi/Gi` to GiB, bytes to invoice units per rules, and all timestamps to UTC or a single consistent accounting timezone.
 
-Ví dụ bug:
+Example bugs:
 
 ```text
-CPU 500m bị hiểu là 500 cores → chi phí phóng đại 1000 lần.
-Memory 512Mi bị hiểu là 512Gi → phóng đại 1024 lần.
-Usage sample 5 phút nhân như một giờ → phóng đại 12 lần.
+500m CPU misread as 500 cores → cost inflated 1000×.
+512Mi memory misread as 512Gi → inflated 1024×.
+5-minute usage sample multiplied like 1 hour → inflated 12×.
 ```
 
-Unit conversion là bước kiểm tra bắt buộc, không phải định dạng hiển thị.
+Unit conversion is a mandatory validation step, not cosmetic display formatting.
 
-### 7.3. Khóa join tài nguyên
+### 7.3. Resource Join Keys
 
-Ưu tiên:
+Prioritize:
 
 - Pod `metadata.uid` + cluster ID.
-- Node `spec.providerID` hoặc asset ID cloud được xác minh; tên node có thể tái sử dụng.
-- PVC UID và PV UID, `volumeHandle`/cloud disk ID theo CSI khi có.
+- Node `spec.providerID` or verified cloud asset ID; node names can be reused.
+- PVC UID, PV UID, and CSI `volumeHandle`/cloud disk ID where available.
 - Service UID + cloud LB ID, public IP/forwarding resource ID.
-- Namespace UID và lịch sử tên/owner.
-- OwnerReferences và thời điểm owner chain còn tồn tại.
+- Namespace UID plus name/owner history.
+- `ownerReferences` and the timestamps that chain existed.
 
-Nếu không có cùng một ID giữa systems, cần **mapping table** và provenance. Matching bằng tên chuỗi không có thời điểm có thể gán nhầm Pod của hai lần triển khai hoặc disks được recreate.
+When systems lack a shared ID, maintain an explicit **mapping table** with provenance. Joining purely on string names without time bounds misattributes recreated Pods or disks.
 
-### 7.4. Temporal join chứ không phải latest-label join
+### 7.4. Temporal Joins, Not Latest-Label Joins
 
-Một Pod đổi label/team giữa chu kỳ, Node được thay loại instance, LB được migrate hoặc namespace đổi owner.
+Pods change labels/teams mid-period, Nodes change instance types, LBs migrate, and namespaces change owners.
 
-Phương pháp:
+Approach:
 
 ```text
 cost_record [10:00, 11:00)
   → find Pod/Node/Owner records valid within [10:00, 11:00)
-  → split interval tại các thời điểm thay đổi nếu cần
-  → allocate theo state/price tương ứng
+  → split intervals at change timestamps if needed
+  → allocate using state/price active in each sub-interval
 ```
 
-Không join `cost_record tháng 11` với `namespace label ngày 29/11` rồi giả định đó là owner cả tháng. Sử dụng **valid-from/valid-to** và lưu lịch sử changes.
+Never join `November cost_record` against `Nov 29 namespace label` assuming that owner held the entire month. Use **`valid_from`/`valid_to`** intervals and track change history.
 
-### 7.5. Pod đã bị xóa và metrics retention
+### 7.5. Deleted Pods and Metrics Retention
 
-Pods ngắn hạn có thể tồn tại dưới thời gian scrape:
+Short-lived Pods can finish faster than scrape intervals:
 
 ```text
-Job Pod chạy 20 giây.
-Metrics scrape mỗi 60 giây.
-Pod sinh và mất giữa hai lần scrape.
-→ usage có thể không có sample.
+Job Pod runs 20 seconds.
+Metrics scrape every 60 seconds.
+Pod starts and finishes between two scrapes.
+→ usage may have zero samples.
 ```
 
-Không tự quy `usage=0` cho Job ấy. Có thể dùng:
+Never default that Job's `usage=0`. Use:
 
-- Kubernetes object/events/Job status duration.
-- Requests × runtime như proxy **có ghi là estimate**.
-- Higher-resolution metrics hoặc tracing nếu sẵn có.
-- Log/job execution records có phân quyền, không lộ secrets.
+- Kubernetes object/events/Job status durations.
+- `requests × runtime` as a proxy **explicitly tagged as an estimate**.
+- Higher-resolution metrics or traces if available.
+- Authorized job execution logs/records without leaking secrets.
 
-Khoản không chắc chắn cần được gắn `confidence: low` hoặc `unattributed`, không biến missing metrics thành zero cost.
+Uncertain lines should be flagged `confidence: low` or `unattributed`, never turning missing telemetry into zero cost.
 
-### 7.6. Chọn cửa sổ tính tiền
+### 7.6. Choosing Reconciliation Time Grains
 
-Thực tế có thể:
+Real data arrives at uneven cadences:
 
-- Số liệu Pod theo 1 phút/5 phút.
-- Billing cloud theo giờ/ngày nhưng xuất muộn.
-- IAM/owner mapping đổi giữa ngày.
-- Tháng kế toán cắt ở timezone khác.
+- Pod telemetry at 1-minute or 5-minute intervals.
+- Cloud billing hourly/daily with delayed posting.
+- IAM/owner mappings changing mid-day.
+- Accounting month boundaries in differing timezones.
 
-Để đối soát, chọn một **time grain** phù hợp (ví dụ 1 giờ cho nội bộ) và lưu raw source resolution. Khi dữ liệu billing cuối kỳ tới, thực hiện **reconciliation adjustment** thay vì viết đè số cũ không lưu phiên bản.
+Pick a consistent internal **time grain** (e.g., 1 hour) while retaining raw source resolution. When finalized invoices arrive, post **reconciliation adjustments** rather than silently overwriting prior unversioned figures.
 
-### 7.7. Confidence và coverage
+### 7.7. Confidence and Coverage
 
-Sổ chi phí nên có các cột:
+Ledgers should track:
 
 ```text
 attribution_confidence = high | medium | low | unknown
@@ -1150,20 +1150,20 @@ billing_data_status = estimate | preliminary | finalized
 unallocated_reason
 ```
 
-Ví dụ:
+Example:
 
-| Chi phí | Trạng thái | Lý do |
+| Cost Line | Status | Reason |
 | --- | --- | --- |
-| Dedicated LB có cloud ID và owner được duyệt | High | Mapping 1:1 có audit |
-| Pod CPU request từ snapshot liên tục | Medium/High | Có đủ time-series và UID |
-| Pod Job 20 giây không scrape được | Low | Dùng runtime/request proxy |
-| Cloud snapshot không có owner tag | Unknown | Chưa xác nhận beneficiary |
+| Dedicated LB with cloud ID and approved owner | High | Audited 1:1 mapping |
+| Pod CPU request from continuous snapshots | Medium/High | Complete time-series and UID |
+| Unscraped 20s Job Pod | Low | Runtime/request proxy used |
+| Cloud snapshot lacking owner tag | Unknown | Beneficiary unverified |
 
-Mục tiêu không phải ép 100% chi phí “được gán” nếu bằng chứng yếu, mà là **tăng tỷ lệ attribution có căn cứ**.
+The goal is not forcing 100% of spend to be “attributed” on weak evidence, but **increasing the share backed by verifiable attribution**.
 
-### 7.8. Bất biến đối soát (reconciliation invariants)
+### 7.8. Reconciliation Invariants
 
-Với từng cost pool và kỳ:
+For every cost pool and period:
 
 ```text
 billed_pool =
@@ -1174,9 +1174,9 @@ billed_pool =
   + reconciliation_adjustments
 ```
 
-Trong implementation phải có một số khoản **adjustment âm/dương** (credits, refunds, commitments), nhưng cần ghi rõ nguồn và không dùng adjustment như “thùng rác” che sai số.
+Implementations naturally encounter positive/negative **adjustments** (credits, refunds, commitments), yet always record their source rather than treating adjustments as a “dumping ground” hiding math errors.
 
-Giám sát:
+Monitor:
 
 ```text
 absolute_reconciliation_error
@@ -1188,20 +1188,20 @@ stale_owner_mapping_count
 orphan_cloud_resource_count
 ```
 
-Khi tổng không khớp:
+When totals fail to tie out:
 
-1. Kiểm tra cùng kỳ, timezone, currency và billing statuses.
-2. Kiểm tra asset IDs, không join trùng PVC/VM.
-3. Kiểm tra discounts/credits/commitment fees được xử lý ở đâu.
-4. Kiểm tra metrics gaps và Pods đã xóa.
-5. Kiểm tra owner changes/relabel.
-6. Kiểm tra shared/idle có bị cộng hai lần không.
+1. Verify matching period, timezone, currency, and billing status.
+2. Check asset IDs to ensure PVCs/VMs aren't joined twice.
+3. Check where discounts, credits, and commitment fees were applied.
+4. Inspect metrics gaps and deleted Pods.
+5. Check owner transfers and relabeling.
+6. Verify shared/idle pools were not added twice.
 
-### 7.9. Chi phí theo requests và usage cần versioned method
+### 7.9. Request vs. Usage Models Must Be Versioned
 
-Nếu tháng trước dùng 60% CPU/40% memory theo requests, tháng này dùng 70% CPU/30% memory theo usage, team có thể nhìn thấy biến động dù cloud spend không đổi.
+Switching from 60% CPU / 40% memory by requests last month to 70% CPU / 30% memory by usage this month shifts team reports even when cloud spend didn't budge.
 
-Do đó báo cáo cần:
+Tag reports with:
 
 ```text
 allocation_method = requests-weighted-v1
@@ -1212,80 +1212,80 @@ idle_policy = separate-platform-pool
 valid_from = YYYY-MM-DDTHH:MM:SSZ
 ```
 
-Quy tắc chỉ thay sau review, **không retroactively “di chuyển” tiền giữa teams** nếu không có cơ chế điều chỉnh được công bố.
+Change rules only after review; **never retroactively “shift” money between teams** without a published adjustment process.
 
-## 8. Showback, chargeback và trách nhiệm giải trình
+## 8. Showback, Chargeback, and Accountability
 
-### 8.1. Showback: hiển thị để học và tối ưu
+### 8.1. Showback: Visibility to Learn and Optimize
 
-**Showback** là báo cáo cho team biết ước tính/phân bổ chi phí sử dụng hạ tầng, thường **chưa phải giao dịch thanh toán nội bộ**.
+**Showback** shares estimated/allocated infrastructure spend with teams, normally **without executing internal financial transfers**.
 
-Một bảng showback hợp lý:
+A clean showback table:
 
-| Team | Compute allocated | Storage | Network/LB | Shared overhead | Unallocated/idle | Mức tin cậy |
+| Team | Compute Allocated | Storage | Network/LB | Shared Overhead | Unallocated/Idle | Confidence |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Orders | Có số theo kỳ | Có số theo kỳ | Có số theo kỳ | Theo công thức | Có thể tách riêng | High/Medium |
-| Payments | Có số theo kỳ | Có số theo kỳ | Có số theo kỳ | Theo công thức | Có thể tách riêng | High/Medium |
-| Unknown | Chưa gán | Chưa gán | Chưa gán | Nếu không xác định | Theo lý do | Low/Unknown |
+| Orders | Period figure | Period figure | Period figure | Per formula | Optionally separated | High/Medium |
+| Payments | Period figure | Period figure | Period figure | Per formula | Optionally separated | High/Medium |
+| Unknown | Unassigned | Unassigned | Unassigned | If undetermined | By reason | Low/Unknown |
 
-Khởi đầu bằng showback giúp tìm:
+Starting with showback uncovers:
 
-- Workloads không có owner/cost center.
-- Requests lớn so với usage.
-- HPA max replicas vượt quota/budget.
-- Disks/snapshots/LoadBalancers còn sống sau khi service nghỉ.
-- Chi phí idle từ node pools/commitments khó giải thích.
+- Workloads missing owners or cost centers.
+- Oversized requests relative to live usage.
+- HPA `maxReplicas` outgrowing budgets.
+- Disks, snapshots, and LoadBalancers surviving service retirement.
+- Unexplained idle spend from node pools or commitments.
 
-**Không biến showback thành công cụ đổ lỗi** khi nguồn dữ liệu chưa đủ. Thay vào đó công bố method, giúp team phản hồi ownership và đối chiếu.
+**Never turn showback into a blame weapon** when data quality is weak. Publish the methodology, invite team corrections on ownership, and reconcile openly.
 
-### 8.2. Chargeback: gắn tiền vào ngân sách
+### 8.2. Chargeback: Tying Spend to Financial Budgets
 
-**Chargeback** là phân bổ chi phí thành trách nhiệm tài chính thực cho bộ phận/đơn vị. Điều này đòi hỏi:
+**Chargeback** converts cost allocations into real budget responsibility for departments/business units. It requires:
 
-1. **Quy tắc công bố trước** kỳ tính tiền.
-2. Owner mapping và service catalog có kiểm soát.
-3. Tài khoản/currency/billing exports được finance công nhận.
-4. Xử lý discounts, credits, commitments, refunds và tax/support charges theo chính sách kế toán.
-5. Quy tắc chia idle/shared cost được phê duyệt.
-6. Quy trình khi team đổi owner hoặc dispute.
-7. Audit/khả năng tái lập với cùng input/method version.
-8. Điều kiện kết sổ và điều chỉnh cuối kỳ.
+1. **Rules published before** the billing period begins.
+2. Governed owner mappings and service catalogs.
+3. Finance-recognized accounts, currencies, and billing exports.
+4. Accounting policies for discounts, credits, commitments, refunds, and taxes/support.
+5. Approved rules for splitting idle and shared costs.
+6. Formal workflows for ownership transfers and disputes.
+7. Auditability and reproducibility from identical inputs and method version.
+8. Close-out rules and period-end adjustments.
 
-Một số tổ chức chỉ cần **showback** và quản lý ngân sách tập trung. Không có yêu cầu bắt buộc mọi namespace Kubernetes phải được chargeback 100%.
+Many organizations need only **showback** alongside centralized budget governance; 100% chargeback is not mandatory for every Kubernetes namespace.
 
-### 8.3. Tranh chấp chủ sở hữu
+### 8.3. Ownership Disputes
 
-Giả sử Payments cho rằng một PVC gắn nhãn `cc-payments` thật ra thuộc Orders.
+Suppose Payments claims a PVC tagged `cc-payments` actually belongs to Orders.
 
-Quy trình defensible:
+Defensible workflow:
 
 ```text
-1. Đóng băng record gốc: PVC UID, PV/cloud disk ID, timestamps,
-   labels và mapping source.
-2. Xác định ai tạo, ai sử dụng, ownerReferences/claimRef,
-   volume attachments và service catalog owner.
-3. Kiểm tra lịch sử chuyển quyền (valid_from/valid_to).
-4. Có người có thẩm quyền phê duyệt reclassification.
-5. Ghi adjustment/phiên bản báo cáo thay vì sửa âm thầm raw history.
+1. Freeze original records: PVC UID, PV/cloud disk ID, timestamps,
+   labels, and mapping source.
+2. Verify who created, who mounted/used, ownerReferences/claimRef,
+   volume attachments, and service catalog owner.
+3. Inspect transfer history (valid_from/valid_to).
+4. Obtain authorized approval for reclassification.
+5. Record an adjustment / new report version rather than silently rewriting raw history.
 ```
 
-Một app-team label hiện tại **không đủ** để chuyển khoản phí đã chốt nếu có bằng chứng lịch sử mâu thuẫn.
+A current app-team label **is insufficient** to reassign finalized charges when historical evidence conflicts.
 
-### 8.4. Phân bổ shared platform: công bằng hay động lực?
+### 8.4. Splitting Shared Platform Costs: Fairness vs. Incentives
 
-Một khoản monitoring chung có thể được chia theo:
+Shared monitoring spend might be split by:
 
-- **Equal split** để đơn giản.
-- **Log ingestion bytes** vì nhiều log tạo chi phí lưu trữ cao.
-- **Active services count** nếu chi phí chủ yếu theo dịch vụ.
-- **CPU/memory requests** khi mục tiêu là đặt chỗ hạ tầng.
-- **Business-weighted** khi finance chọn funding model khác.
+- **Equal split** for simplicity.
+- **Log ingestion bytes**, since high log volume drives storage cost.
+- **Active services count** when costs scale per service.
+- **CPU/memory requests** when mirroring infrastructure reservations.
+- **Business-weighted** splits when Finance chooses an executive funding model.
 
-Mỗi lựa chọn có trade-off. Ví dụ dùng log bytes có thể khuyến khích giảm logging cần thiết cho security nếu không có minimum requirements. Dùng requests có thể khuyến khích underrequest nguy hiểm. Vì vậy **quy tắc phân bổ phải đi kèm guardrails an toàn và SLO**, không chỉ tối ưu con số thấp nhất.
+Each option has trade-offs. Billing by log bytes can discourage security logging unless minimum floors exist. Billing by requests can incentivize dangerous under-requesting. Therefore, **allocation rules must pair with safety guardrails and SLOs**, not just minimize bills.
 
-### 8.5. Thước đo unit economics
+### 8.5. Unit Economics Metrics
 
-Để đánh giá cost/value, ghép hạ tầng với metric nghiệp vụ:
+To judge cost vs. value, pair infrastructure spend with business throughput:
 
 ```text
 cost_per_1k_successful_requests
@@ -1295,28 +1295,28 @@ cost_per_active_tenant
 cost_per_batch_completed
 ```
 
-Ví dụ hoàn toàn giả định:
+Purely hypothetical example:
 
 ```text
-Tháng A: service allocated cost = $200, xử lý 2.000.000 requests.
-Cost per 1.000 requests = $200 / 2000 = $0.10.
+Month A: service allocated cost = $200, serving 2,000,000 requests.
+Cost per 1,000 requests = $200 / 2000 = $0.10.
 ```
 
-Với unit cost:
+For unit costs:
 
-- Định nghĩa **request thành công** hay mọi requests; retries có tính không?
-- Dữ liệu về traffic có độ phủ đủ không?
-- Có tính shared/idle cost không?
-- Các mốc thời gian cost và business activity có đồng nhất không?
-- SLO/quality có đổi không? Giảm cost nhưng tăng error rate không phải tối ưu.
+- Define **successful requests** vs. total requests; are retries counted?
+- Ensure traffic telemetry has complete coverage.
+- Clarify whether shared/idle costs are included.
+- Align cost and business-activity time windows.
+- Track SLOs/quality: cutting spend while raising error rates is not optimization.
 
-## 9. Các nguồn công cụ: dùng đúng để tránh suy luận sai
+## 9. Using Tooling Properly to Avoid False Inferences
 
-### 9.1. kubectl và metrics
+### 9.1. `kubectl` and Metrics
 
-`kubectl get/describe` giúp xem Kubernetes object state, quotas, labels, requests. `kubectl top` dùng metrics server cho usage gần thời điểm đọc, **không** tạo hoá đơn hay lịch sử.
+`kubectl get/describe` reveals live Kubernetes object state, quotas, labels, and requests. `kubectl top` queries Metrics Server for recent usage—it **produces neither invoices nor history**.
 
-Ví dụ:
+Example:
 
 ```bash
 kubectl get pods -n YOUR_NAMESPACE
@@ -1324,96 +1324,96 @@ kubectl get resourcequota,limitrange -n YOUR_NAMESPACE
 kubectl top pods -n YOUR_NAMESPACE --containers
 ```
 
-Nếu Metrics Server không được cài hoặc RBAC không cho phép, `kubectl top` có thể thất bại. Dùng pipeline monitoring được phê duyệt hoặc đánh dấu `usage_missing`, không tự điền usage=0.
+If Metrics Server is missing or RBAC denies it, `kubectl top` fails. Use approved monitoring pipelines or mark `usage_missing` rather than filling `usage=0`.
 
-### 9.2. kube-state-metrics
+### 9.2. `kube-state-metrics`
 
-`kube-state-metrics` cung cấp metrics từ trạng thái các Kubernetes resources, chẳng hạn owner/labels/requests/limits mà implementation/version expose. Nó hữu ích cho tracking metadata theo thời gian nếu Prometheus scrape/retention đủ.
+`kube-state-metrics` exposes metrics representing Kubernetes resource state—owners, labels, requests, and limits—as configured/version-supported. It helps retain metadata over time if Prometheus scrape and retention suffice.
 
-Nhưng:
+However:
 
-- Không phải nguồn CPU usage thực của container.
-- Không có cloud price/discounts tự động.
-- Khi Pod biến mất và metrics hết retention, history có thể không còn.
-- Labels cardinality cao có thể làm chi phí Prometheus tăng.
+- It does not measure live container CPU usage.
+- It carries no cloud prices or discounts automatically.
+- Once Pods vanish and retention expires, history disappears.
+- High-cardinality labels drive up Prometheus memory/storage spend.
 
-**Không export mọi label nhạy cảm** vào metrics chỉ để làm chargeback; cấu hình allowlist, tenant privacy và cardinality controls.
+**Never export sensitive labels** into metrics just for chargeback; enforce allowlists, tenant privacy, and cardinality limits.
 
-### 9.3. Prometheus, OpenTelemetry và CNI/flow metrics
+### 9.3. Prometheus, OpenTelemetry, and CNI/Flow Metrics
 
-Prometheus hoặc pipeline tương đương có thể lưu:
+Prometheus or equivalent pipelines can store:
 
 - CPU counter rates.
-- Memory working set/resident/usage theo định nghĩa metric.
-- Network ingress/egress bytes, packet counts.
-- Disk I/O throughput/latency nếu collector expose.
-- Node/pod/container labels liên kết owner, với cardinality kiểm soát.
+- Memory working set/resident/usage per metric definition.
+- Network ingress/egress bytes and packet counts.
+- Disk I/O throughput/latency when exposed by collectors.
+- Node/pod/container labels tied to owners under controlled cardinality.
 
-OpenTelemetry giúp chuẩn hóa/thu thập traces/logs/metrics; nhưng **không tự tạo cloud cost mapping** nếu không có billing và attribution rules. Network bytes từ Pod không nhất thiết bằng egress bytes bị cloud charge (có overhead, zones, direction, NAT, peering/egress tiers).
+OpenTelemetry standardizes trace/log/metric collection, yet **creates no cloud cost mapping** without billing inputs and attribution rules. Pod network bytes do not necessarily equal cloud-billed egress bytes (which include encapsulation overhead, zone boundaries, direction, NAT, peering, and egress tiers).
 
-### 9.4. OpenCost và các nền tảng FinOps
+### 9.4. OpenCost and FinOps Platforms
 
-Các giải pháp như **OpenCost** hoặc nền tảng quản lý chi phí Kubernetes có thể giúp ước tính/phân bổ chi phí cluster theo workload/namespace và kết nối pricing/billing. Chúng **không thay**:
+Tools such as **OpenCost** or Kubernetes cost platforms estimate/allocate cluster costs across workloads/namespaces and connect pricing/billing data. They **do not replace**:
 
-- Service catalog owner mapping.
-- Chính sách idle/shared cost/discounts.
-- Billing export kiểm toán.
-- Lifecycle cleanup cloud assets.
-- Bảo vệ labels và dữ liệu nhạy cảm.
+- Service-catalog owner mappings.
+- Organizational idle/shared-cost/discount policies.
+- Audited billing exports.
+- Cloud asset lifecycle cleanup.
+- Label governance and sensitive-data protections.
 
-Tính năng, schema, hỗ trợ cloud/provider và độ chính xác có thể khác theo phiên bản/configuration. **Không coi số “cost” từ một bảng điều khiển là hóa đơn cloud đã chốt** nếu chưa có reconciliation.
+Capabilities, schemas, provider support, and accuracy vary across versions and configurations. **Never treat a dashboard's “cost” figure as a finalized cloud invoice** without reconciliation.
 
-### 9.5. Cloud billing và cloud inventory
+### 9.5. Cloud Billing and Cloud Inventory
 
-Để tính spend thực, cần dữ liệu cloud được cấp phép đọc:
+Real spend requires authorized cloud data:
 
-- Account/project/subscription và billing period.
+- Account/project/subscription and billing period.
 - Resource ID, usage type, region/zone, instance/disk/LB class.
-- Discounts/credits, commitments/Spot, invoiced amount và currency.
-- Kubernetes cluster mapping, node provider IDs, volume IDs.
-- Data transfer/storage/snapshot/network usage.
+- Discounts/credits, commitments/Spot, invoiced amount, and currency.
+- Kubernetes cluster mappings, node provider IDs, and volume IDs.
+- Data transfer, storage, snapshot, and network usage.
 
-Một cloud invoice có thể thiếu label Kubernetes; cần **join bổ sung**. Nếu resource cloud được tạo ngoài Kubernetes, phải quy owner bằng cloud tags/service catalog hoặc gán `unknown`; không tự gán cho namespace trùng tên.
+Cloud invoice lines may lack Kubernetes labels, requiring **explicit joins**. Cloud assets provisioned outside Kubernetes must be attributed via cloud tags or service catalogs—or flagged `unknown`—never blindly assigned to a same-named namespace.
 
-### 9.6. Quy tắc bảo mật dữ liệu FinOps
+### 9.6. FinOps Data Security Rules
 
-Chi phí và metadata owner có thể nhạy cảm:
+Cost and ownership metadata can be sensitive:
 
-- Không gửi cloud billing exports, account IDs hoặc doanh thu khách hàng lên dịch vụ chưa được phê duyệt.
-- Không đưa access tokens, kubeconfig keys, cloud IAM credentials vào báo cáo.
-- Giới hạn quyền truy cập showback/chargeback theo team/finance.
-- Redact resource names có thể chứa thông tin customer/project bảo mật.
-- Thiết lập retention và encryption cho cost database/audit logs.
-- Chỉ thu thập labels cần thiết; không nhân số series cho toàn bộ Kubernetes metadata.
+- Never send cloud billing exports, account IDs, or customer revenue to unapproved external services.
+- Never embed access tokens, kubeconfig keys, or cloud IAM credentials in reports.
+- Restrict showback/chargeback access by team and finance scope.
+- Redact resource names containing confidential customer or project details.
+- Apply retention and encryption to cost databases and audit logs.
+- Collect only necessary labels; avoid exploding metric series with full Kubernetes metadata.
 
-## 10. Lab chỉ đọc: inventory owner, resources và vòng đời trên namespace được phép
+## 10. Read-Only Lab: Inventorying Owners, Resources, and Lifecycles in an Authorized Namespace
 
-Lab **không tạo/sửa/xóa** bất cứ tài nguyên Kubernetes nào. Chỉ dùng `kubectl get`/`describe`/`auth can-i`/`top` khi có quyền và số liệu giả định để tính cost. Bạn có thể làm phần tính tay hoàn toàn offline nếu không có cluster.
+This lab **creates, modifies, or deletes zero Kubernetes resources**. Use only `kubectl get`/`describe`/`auth can-i`/`top` where permitted, plus hypothetical figures for cost math. You can run the hand calculations completely offline without cluster access.
 
-### 10.1. Điều kiện và an toàn
+### 10.1. Conditions and Safety
 
-- Chọn một namespace **sandbox/test** mà bạn được phép đọc; không mặc định dùng `default` hoặc `kube-system`.
-- Không yêu cầu `cluster-admin`, không đọc Secrets hoặc service account tokens.
-- Không chạy `kubectl get all -A -o yaml` để gửi dữ liệu toàn cluster; đầu ra có thể chứa nội dung nội bộ không phù hợp chia sẻ.
-- Những resource không đọc được vì RBAC thì đánh dấu **“không có quyền/không xác minh”**, không coi là không tồn tại.
-- Các câu lệnh chỉ hiển thị metadata; vẫn không paste toàn bộ kết quả vào kênh public.
+- Pick a **sandbox/test** namespace you are authorized to read; do not default to `default` or `kube-system`.
+- Never request `cluster-admin`, and never read Secrets or service account tokens.
+- Never run `kubectl get all -A -o yaml` to paste cluster-wide output externally; it can expose sensitive internal data.
+- Mark resources blocked by RBAC as **“unauthorized/unverified”** rather than non-existent.
+- Commands display metadata only; still avoid pasting raw outputs into public channels.
 
-### 10.2. Kiểm tra context, namespace và quyền
+### 10.2. Verify Context, Namespace, and Permissions
 
 ```bash
 kubectl config current-context
 kubectl cluster-info
 kubectl get namespaces
 
-# Thay YOUR_NAMESPACE bằng namespace sandbox bạn đã được phép.
+# Replace YOUR_NAMESPACE with your authorized sandbox namespace.
 kubectl auth can-i get pods -n YOUR_NAMESPACE
 kubectl auth can-i list deployments -n YOUR_NAMESPACE
 kubectl auth can-i list persistentvolumeclaims -n YOUR_NAMESPACE
 ```
 
-Nếu không có quyền list namespace toàn cluster, chỉ dùng namespace bạn đã được platform cung cấp; lỗi RBAC không phải lý do xin nâng quyền chỉ cho bài học.
+If you cannot list namespaces cluster-wide, use the specific namespace assigned to you by the platform; RBAC denial is never a reason to request elevated privileges for a lesson.
 
-### 10.3. Đọc nhãn chủ sở hữu
+### 10.3. Inspect Ownership Labels
 
 ```bash
 kubectl get namespace YOUR_NAMESPACE --show-labels
@@ -1421,22 +1421,22 @@ kubectl get deployments -n YOUR_NAMESPACE --show-labels
 kubectl get pods -n YOUR_NAMESPACE --show-labels
 ```
 
-Ghi vào bảng kiểm tra của riêng bạn:
+Record in your personal audit table:
 
-| Resource | UID/name | Team label | Cost center label | Owner source | Độ tin cậy |
+| Resource | UID / Name | Team Label | Cost Center Label | Owner Source | Confidence |
 | --- | --- | --- | --- | --- | --- |
-| Namespace | namespace ID | Có/thiếu | Có/thiếu | Namespace metadata | High nếu được bảo vệ |
-| Deployment | deployment UID | Có/thiếu | Có/thiếu | GitOps/service catalog | Theo bằng chứng |
-| Pod | pod UID | Có/thiếu | Có/thiếu | Pod labels/ownerReferences | Theo bằng chứng |
+| Namespace | namespace ID | Present/missing | Present/missing | Namespace metadata | High if protected |
+| Deployment | deployment UID | Present/missing | Present/missing | GitOps/service catalog | Per evidence |
+| Pod | pod UID | Present/missing | Present/missing | Pod labels/`ownerReferences` | Per evidence |
 
-Nếu Pod không có team label nhưng Deployment có, hãy kiểm tra **`spec.template.metadata.labels`** thay vì tự kết luận Pod đã được gắn nhãn.
+If a Deployment carries a team label while its Pods do not, inspect **`spec.template.metadata.labels`** rather than assuming Pods inherit Deployment labels automatically.
 
-### 10.4. Đọc requests/limits và node placement
+### 10.4. Inspect Requests/Limits and Node Placement
 
 ```bash
 kubectl get pods -n YOUR_NAMESPACE -o wide
 
-# Với một Pod bạn có quyền đọc:
+# For a Pod you are permitted to read:
 kubectl get pod POD_NAME -n YOUR_NAMESPACE \
   -o jsonpath='{.metadata.uid}{"\n"}{.spec.nodeName}{"\n"}'
 
@@ -1444,24 +1444,24 @@ kubectl get pod POD_NAME -n YOUR_NAMESPACE \
   -o jsonpath='{range .spec.containers[*]}{.name}{"\t"}{.resources.requests.cpu}{"\t"}{.resources.requests.memory}{"\t"}{.resources.limits.cpu}{"\t"}{.resources.limits.memory}{"\n"}{end}'
 ```
 
-Theo thứ tự cột trong câu lệnh cuối:
+Column order in the last command:
 
 ```text
 container-name  cpu-request  memory-request  cpu-limit  memory-limit
 ```
 
-Nếu field không có, output có thể trống — đừng tự điền giá trị giả. Kiểm tra Pod spec sau admission, LimitRange và semantics defaulting trên cluster.
+Missing fields yield empty columns—do not invent placeholder values. Verify post-admission Pod specs, LimitRange, and cluster defaulting semantics.
 
-Nếu được phép xem Node:
+If permitted to view Nodes:
 
 ```bash
 kubectl get nodes \
   -o custom-columns='NAME:.metadata.name,CPU_ALLOCATABLE:.status.allocatable.cpu,MEMORY_ALLOCATABLE:.status.allocatable.memory'
 ```
 
-Node allocatable được dùng trong scheduler và trong một số mô hình cost allocation; nó không cho biết cloud bill rate. Đừng lấy Node name làm cloud resource ID nếu cloud inventory có stable provider ID khác.
+Node allocatable feeds the scheduler and certain cost-allocation models; it does not reveal cloud billing rates. Never treat Node names as stable cloud resource IDs if cloud inventories use distinct provider IDs.
 
-### 10.5. Quan sát quota và LimitRange
+### 10.5. Observe Quotas and LimitRanges
 
 ```bash
 kubectl get resourcequota,limitrange -n YOUR_NAMESPACE
@@ -1469,21 +1469,21 @@ kubectl describe resourcequota QUOTA_NAME -n YOUR_NAMESPACE
 kubectl describe limitrange LIMITRANGE_NAME -n YOUR_NAMESPACE
 ```
 
-Nếu namespace không có quota/LimitRange, hoặc bạn không có quyền đọc, ghi kết quả tương ứng; **không cần tạo policy mới** chỉ để hoàn thành lab.
+If the namespace lacks quotas/LimitRanges or you lack read permissions, note that explicitly; **do not create new policies** just to complete this lab.
 
-Ghi rõ:
+Record:
 
 ```text
 requests.cpu: used / hard
 requests.memory: used / hard
-limits.cpu: used / hard nếu policy khai báo
-pods: used / hard nếu quota kiểm soát
-PVC count và requested.storage nếu kiểm soát
+limits.cpu: used / hard if declared
+pods: used / hard if quota-tracked
+PVC count and requested.storage if tracked
 ```
 
-ResourceQuota `used` là **consumption theo quota accounting**, không phải CPU cycles và cũng không phải số tiền provider tính.
+ResourceQuota `used` is **quota-accounted consumption**, neither live CPU cycles nor billed provider dollars.
 
-### 10.6. Quan sát storage và external-facing Services
+### 10.6. Observe Storage and External-Facing Services
 
 ```bash
 kubectl get pvc -n YOUR_NAMESPACE -o wide
@@ -1491,55 +1491,55 @@ kubectl get svc -n YOUR_NAMESPACE -o wide
 kubectl get ingress -n YOUR_NAMESPACE
 ```
 
-Khi cluster không có Ingress resource/API hoặc caller thiếu quyền, bỏ qua tương ứng. Đối với PVC hãy ghi:
+If the cluster lacks Ingress APIs or you lack permissions, skip accordingly. For PVCs, record:
 
 ```text
 name
 UID
 status Pending/Bound/Lost
 requested storage
-volumeName/PV reference nếu có
+volumeName/PV reference if present
 StorageClass
-owner theo workload/service catalog
+owner per workload/service catalog
 ```
 
-Nếu được platform cho đọc PV:
+If platform grants read access to PVs:
 
 ```bash
 kubectl get pv
 ```
 
-**PV là tài nguyên cluster-scoped**, có thể thấy thông tin về storage backend. Không yêu cầu quyền này trong lab nếu không có. Không suy mọi PVC thiếu Pod mount hiện tại đều có thể xóa.
+**PVs are cluster-scoped** and may expose storage-backend details. Do not request this right if you don't already have it. Never assume an unmounted PVC is safe to delete.
 
-Đối với Service kiểu LoadBalancer, việc thấy `EXTERNAL-IP` chỉ là một dấu hiệu có external resource; khoản phí LB/IP thật phải được đối chiếu **cloud inventory và billing**.
+For LoadBalancer Services, seeing an `EXTERNAL-IP` signals an external resource; actual LB/IP charges must be reconciled against **cloud inventory and billing**.
 
-### 10.7. Quan sát usage nếu metrics sẵn sàng
+### 10.7. Observe Usage If Metrics Are Available
 
 ```bash
 kubectl top pods -n YOUR_NAMESPACE --containers
 ```
 
-Khi có metrics, chọn một Pod và ghi:
+When metrics are available, pick one Pod and record:
 
 ```text
 cpu_request
 memory_request
 observed_cpu_usage
 observed_memory_usage
-timestamp/độ trễ của lần đo nếu tool thể hiện
+sample timestamp/lag if shown by the tool
 ```
 
-Nếu thấy `CPU: 50m` và request `200m`:
+If you see `CPU: 50m` against a `200m` request:
 
 ```text
 Instantaneous utilization proxy ≈ 50/200 = 25%
 ```
 
-Không kết luận Pod dùng 25% CPU suốt cả tháng. Một lần `kubectl top` là mẫu gần hiện tại, không phải series đủ để chargeback.
+Never conclude the Pod ran at 25% CPU all month. A single `kubectl top` reading is one recent sample, not a chargeback-grade time series.
 
-### 10.8. Tính core-hours/GiB-hours bằng số liệu **giả định**
+### 10.8. Calculate Core-Hours / GiB-Hours With **Hypothetical** Data
 
-Không cần cloud:
+No cloud access required:
 
 ```text
 Pod A:
@@ -1547,11 +1547,11 @@ Pod A:
   Memory request = 512Mi
   Runtime duration = 6h
 
-CPU requested core-hours = 0,5 × 6 = 3
-Memory requested GiB-hours = 0,5 × 6 = 3
+CPU requested core-hours = 0.5 × 6 = 3
+Memory requested GiB-hours = 0.5 × 6 = 3
 ```
 
-Giả sử **đơn giá phân bổ nội bộ**:
+Using **hypothetical internal allocation rates**:
 
 ```text
 CPU rate = $0.09/core-hour
@@ -1562,13 +1562,13 @@ Pod A request allocation = 3 × $0.09 + 3 × $0.015
                          = $0.315
 ```
 
-Đây là kết quả cost allocation **giả định** theo unit rate, không phải actual provider charge cho Pod A. Cần node cost pool, cloud bill và phần idle để reconcile.
+This is a **hypothetical unit-rate allocation**, not Pod A's actual provider invoice. Reconciliation requires the node cost pool, cloud bill, and idle pool.
 
-### 10.9. Tự tạo showback giả định với hai team
+### 10.9. Build a Hypothetical Two-Team Showback
 
-Dùng data **hoàn toàn giả định**:
+Using **purely hypothetical** data:
 
-| Cột | Orders | Payments |
+| Column | Orders | Payments |
 | --- | ---: | ---: |
 | CPU request | 2 cores | 1 core |
 | Memory request | 4Gi | 8Gi |
@@ -1576,102 +1576,102 @@ Dùng data **hoàn toàn giả định**:
 | CPU cost per core-hour | $0.09 | $0.09 |
 | Memory cost per GiB-hour | $0.015 | $0.015 |
 
-Hãy tính:
+Calculate:
 
-1. CPU core-hours và memory GiB-hours từng team.
-2. Node cost allocation từng team.
-3. Idle còn lại nếu total node pool là `$12.00`.
-4. Thêm Orders LB `$2`, Payments PVC `$1`, shared monitoring `$3` chia đều.
-5. Xác minh tổng `$18`.
+1. CPU core-hours and memory GiB-hours per team.
+2. Node cost allocation per team.
+3. Remaining idle if the total node pool is `$12.00`.
+4. Add Orders LB `$2`, Payments PVC `$1`, and shared monitoring `$3` split evenly.
+5. Verify the `$18` grand total.
 
-**Đáp án:** Orders `$5.90`, Payments `$4.60`, idle/unallocated `$7.50`, tổng `$18.00`. Chi tiết phép tính nằm trong mục 6.
+**Answer:** Orders `$5.90`, Payments `$4.60`, idle/unallocated `$7.50`, total `$18.00`. Full arithmetic appears in Section 6.
 
-### 10.10. Đánh giá một resource mồ côi trên giấy
+### 10.10. Paper Exercise: Evaluating an Orphaned Resource
 
-Tình huống:
+Scenario:
 
 ```text
-Namespace preview cũ đã xóa.
-Cloud inventory vẫn có 1 disk 100Gi và 1 snapshot.
-Không có owner tag.
-PVC/PV không còn trong Kubernetes API.
+An old preview namespace was deleted.
+Cloud inventory still shows 1 × 100Gi disk and 1 snapshot.
+No owner tag exists.
+Neither PVC nor PV remains in the Kubernetes API.
 ```
 
-**Không xóa ngay.** Hãy đề xuất quy trình:
+**Do not delete immediately.** Propose a safe workflow:
 
-1. Xác minh cloud resource IDs, created-at, tags và billing line.
-2. Kiểm tra records của preview pipeline, backup/snapshot owner và IaC.
-3. Tìm dấu vết PV reclaimPolicy/CSI cleanup, finalizer failures và retention policy.
-4. Liên hệ data owner/security/finops.
-5. Nếu đủ điều kiện xóa, có backup/recovery sign-off và change ticket.
-6. Xóa qua công cụ có owner, kiểm tra cloud inventory/billing sau đó.
+1. Verify cloud resource IDs, creation timestamps, tags, and invoice lines.
+2. Inspect preview pipeline records, backup/snapshot owners, and IaC state.
+3. Trace PV `reclaimPolicy`/CSI cleanup logs, finalizer errors, and retention policies.
+4. Contact data owners, security, and FinOps.
+5. Once eligible for deletion, secure backup/recovery sign-off and a change ticket.
+6. Delete via an owner-authorized tool and verify cloud inventory/billing afterward.
 
-Điểm kết luận an toàn là **unknown owner → cần đối soát**, không phải “không thấy Pod → chi phí có thể xóa”.
+The safe default is **unknown owner → reconcile first**, never “no Pod seen → safe to delete.”
 
-### 10.11. Checklist kết quả lab
+### 10.11. Lab Results Checklist
 
-Sau lab bạn nên có:
+After the lab you should have:
 
-- Một namespace được phép xem và owner metadata được ghi nhận.
-- Một hoặc nhiều Pods/Deployments và requests/limits/Pod UID/node placement khi có quyền.
-- Quota/LimitRange state hoặc ghi rõ không có/không được phép đọc.
-- Danh sách PVC/Services LoadBalancer trong phạm vi cho phép, không kết luận cloud costs khi chưa có inventory.
-- Phép tính core-hours/GiB-hours và showback giả định cộng khớp.
-- Danh sách metadata còn thiếu làm attribution confidence thấp.
-- Không tạo, sửa hoặc xóa Kubernetes/cloud resources.
+- One authorized namespace with documented owner metadata.
+- One or more Pods/Deployments with requests/limits/Pod UIDs/node placement where permitted.
+- Quota/LimitRange state (or explicit note that none exist / read access denied).
+- Inventory of PVCs/LoadBalancer Services within scope without guessing cloud charges without inventory data.
+- Verified core-hour/GiB-hour and hypothetical showback calculations that tie out.
+- List of missing metadata lowering attribution confidence.
+- Zero created, modified, or deleted Kubernetes/cloud resources.
 
-## 11. Phát hiện và xử lý tài nguyên mồ côi (orphan resources)
+## 11. Detecting and Handling Orphan Resources
 
-### 11.1. Orphan không đơn giản là “không thấy Pod”
+### 11.1. “Orphan” Is Not Simply “No Attached Pod”
 
-Một tài nguyên có thể **không gắn với Pod đang chạy** nhưng vẫn hợp lệ:
+A resource with **no running Pod** can still be completely legitimate:
 
-- PVC của StatefulSet được giữ để phục hồi dữ liệu khi scale up.
-- Snapshot được giữ để đáp ứng retention/RPO.
-- Public IP được reserve phục vụ failover.
-- Node spare capacity được duy trì để chịu peak hoặc zone failure.
-- Load balancer của một dịch vụ tạm thời scale về 0 nhưng sẽ phục vụ lại.
-- Cloud disk của một DR replica chờ khởi động.
+- A StatefulSet PVC retained for data recovery on scale-up.
+- A snapshot kept to meet retention/RPO requirements.
+- A reserved public IP held for failover.
+- Spare node capacity kept for traffic spikes or zone failures.
+- A LoadBalancer for a service scaled temporarily to 0 yet returning to service.
+- A cloud disk for a standby DR replica.
 
-Chỉ khi đã xác minh **owner, mục đích, retention và không còn dependency**, mới có thể phân loại tài nguyên là **candidate for cleanup**.
+Only after verifying **owner, purpose, retention, and zero remaining dependencies** can an asset be classified as a **candidate for cleanup**.
 
-### 11.2. Phân biệt tài nguyên mồ côi thực và giữ có chủ đích
+### 11.2. Distinguishing Real Orphans From Intentionally Retained Assets
 
-| Dấu hiệu | Có thể là orphan? | Điều phải xác minh |
+| Signal | Possibly Orphaned? | Must Verify |
 | --- | --- | --- |
-| PVC không được Pod nào mount | Có thể | StatefulSet retention, backup/restore, owner |
-| PV `Released` với `Retain` | Có thể còn disk | Reclaim policy, data retention, underlying cloud ID |
-| LB không còn endpoint backend | Có thể | Maintenance, blue/green cutover, traffic, DNS |
-| Public IP không attached | Có thể | Reserved IP for DR/failover, contract |
-| Node không có app Pods | Có thể idle | DaemonSets/system Pods, autoscaler blockers, buffer/SLO |
-| Job `Complete` > 30 ngày | Metadata cleanup candidate | Log/audit retention, output artifacts |
-| Snapshot không có Kubernetes owner | Không đủ thông tin | Backup system ngoài cluster và pháp lý |
-| Namespace label `expires-at` đã qua | Chưa tự đủ | TTL automation, được gia hạn hay chưa, exceptions |
+| PVC mounted by no Pod | Possibly | StatefulSet retention, backup/restore, owner |
+| `Released` PV with `Retain` | Possibly lingering disk | Reclaim policy, data retention, underlying cloud ID |
+| LB with no backend endpoints | Possibly | Maintenance, blue/green cutover, traffic, DNS |
+| Unattached public IP | Possibly | Reserved IP for DR/failover, contract |
+| Node with zero app Pods | Possibly idle | DaemonSets/system Pods, autoscaler blockers, HA buffer/SLO |
+| `Complete` Job > 30 days | Metadata cleanup candidate | Log/audit retention, output artifacts |
+| Snapshot with no Kubernetes owner | Insufficient info | External backup system and legal holds |
+| Namespace `expires-at` label passed | Insufficient alone | TTL automation, approved renewals, exceptions |
 
-**Bất kỳ thuật toán auto-delete nào dựa đơn thuần vào “không mount” hay “không có owner label” có thể xóa dữ liệu cần phục hồi.**
+**Any auto-delete script acting purely on “unmounted” or “missing owner label” risks wiping recovery data.**
 
-### 11.3. Quy trình an toàn sáu bước
+### 11.3. Safe Six-Step Workflow
 
 ```mermaid
 flowchart TD
     A["Discover candidate\nK8s + cloud inventory"]
     B["Classify owner, data sensitivity,\ncriticality, retention"]
-    C["Correlate usage, billing,\ndependencies, backup"]
-    D{"Đủ bằng chứng và\nowner đã phê duyệt?"}
+    C["Correlate usage, billing,\ndependencies, backups"]
+    D{"Sufficient evidence and\nowner approved?"}
     E["Keep / investigate\nunknown owner"]
-    F["Plan change + rollback\ncó audit và backup"]
-    G["Cleanup qua controller/cloud IaC\nđúng owner"]
-    H["Verify asset gone và\nbilling stop/adjust"]
+    F["Plan change + rollback\nwith audit and backups"]
+    G["Clean up via owner\ncontroller/cloud IaC"]
+    H["Verify asset gone and\nbilling stopped/adjusted"]
     A --> B --> C --> D
-    D -->|"Không"| E
-    D -->|"Có"| F --> G --> H
+    D -->|"No"| E
+    D -->|"Yes"| F --> G --> H
 ```
 
-Thông tin tối thiểu trong ticket:
+Minimum ticket fields:
 
 ```text
 resource_id / cloud_asset_id
-cluster_id / namespace / PVC/PV/Service UID nếu có
+cluster_id / namespace / PVC/PV/Service UID if present
 owner/team/cost_center
 last_seen_in_Kubernetes
 last_seen_in_cloud
@@ -1682,61 +1682,61 @@ cleanup_approval / change_window
 verification_time / billing_followup
 ```
 
-Không xóa cloud disk trước khi biết **dữ liệu nào đang ở trong nó**; không remove finalizer để làm biến mất Kubernetes object khi cloud cleanup chưa được xác minh.
+Never delete a cloud disk before knowing **what data resides on it**; never strip finalizers to hide a Kubernetes object before external cleanup is verified.
 
-### 11.4. Khi cloud resource tồn tại sau khi K8s object đã xóa
+### 11.4. When a Cloud Resource Survives After the Kubernetes Object Is Deleted
 
-Khả năng:
+Possible causes:
 
-1. Controller/CSI/cloud controller thiếu IAM permission để xóa.
-2. Network endpoint đến cloud API lỗi hoặc retry chưa thành công.
-3. Reclaim policy được thiết kế `Retain`.
-4. Finalizer bị ép xóa và backend asset trở thành orphan.
-5. IaC/cloud resource được tạo thủ công, không do Kubernetes sở hữu.
-6. Deletion propagation, resource tags/IDs hoặc provider reconciliation có độ trễ.
+1. Controller/CSI/cloud controller lacked IAM permissions to delete.
+2. Network path to cloud API failed or retries haven't completed.
+3. Reclaim policy was intentionally `Retain`.
+4. Finalizer was force-removed, orphaning the backend asset.
+5. IaC/cloud asset was created manually, unowned by Kubernetes.
+6. Deletion propagation, tag updates, or provider reconciliation lag.
 
-Với mỗi trường hợp, hãy xác minh **asset ID** và mechanism tạo/xóa. Không đưa ra kết luận chỉ từ tên PVC/PV hoặc label.
+Verify the exact **asset ID** and creation/deletion path in every case rather than guessing from PVC/PV names or labels.
 
-### 11.5. Khi Kubernetes object còn nhưng cloud resource đã mất
+### 11.5. When the Kubernetes Object Remains While the Cloud Resource Disappeared
 
-Chiều ngược lại cũng xảy ra:
-
-```text
-Kubernetes PVC/PV còn tham chiếu disk.
-Cloud disk đã bị xóa ngoài cluster.
-→ Storage mount lỗi / PV lost / Pod Pending.
-```
-
-Đây là sự cố tính toàn vẹn dữ liệu, không phải một “chi phí tiết kiệm thành công”. Quy trình cần owner/storage platform xử lý, kiểm tra restore khả dụng và khôi phục GitOps/cloud source of truth.
-
-### 11.6. Theo dõi saved cost thực
-
-Một cleanup hoàn tất **chưa chắc** làm cloud bill giảm ngay bởi:
-
-- Billing export bị trễ.
-- Reserved/committed fees không giảm theo việc xóa instance.
-- Disk snapshot/backup còn giữ chi phí.
-- Shared LB/node vẫn chạy phục vụ workload khác.
-- Savings chỉ giải phóng capacity nhưng chưa scale down node.
-
-Phân biệt:
+The reverse also occurs:
 
 ```text
-potential_savings = ước tính trước khi thay đổi
-realized_savings  = thay đổi cost pool thực sau khi đối soát hóa đơn,
-                    đã điều chỉnh seasonality/traffic và discounts
+Kubernetes PVC/PV still references disk.
+Cloud disk was deleted outside the cluster.
+→ Storage mount fails / PV lost / Pod Pending.
 ```
 
-Đừng báo cáo realized savings bằng cách chỉ lấy `requests_before - requests_after` nhân list-price.
+This is a data-integrity incident, not a “successful cost saving.” Engage the owner and storage platform to verify restore options and reconcile GitOps/cloud sources of truth.
 
-## 12. Điều hành ngân sách và vòng đời với ResourceQuota, LimitRange, autoscaling
+### 11.6. Tracking Realized Cost Savings
 
-### 12.1. Quota bảo vệ admission budget, không tự đảm bảo budget tiền
+Completing cleanup **does not guarantee** an immediate invoice drop because:
 
-Ví dụ:
+- Billing exports lag.
+- Reserved/committed fees do not drop when instances terminate.
+- Snapshots/backups may remain billed.
+- Shared LBs/nodes keep running for other workloads.
+- Cleanup may free node capacity without yet scaling down nodes.
+
+Distinguish:
+
+```text
+potential_savings = pre-change estimate
+realized_savings  = actual change in cost pool after invoice reconciliation,
+                    adjusted for seasonality/traffic and discounts
+```
+
+Never report realized savings simply by multiplying `(requests_before - requests_after)` by list price.
+
+## 12. Governing Budgets and Lifecycles With ResourceQuota, LimitRange, and Autoscaling
+
+### 12.1. Quotas Protect Admission Budgets, Not Monetary Budgets
+
+Example:
 
 ```yaml
-# Minh họa cấu hình, KHÔNG apply vào production.
+# Illustrative config, DO NOT apply to production.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -1753,22 +1753,22 @@ spec:
     persistentvolumeclaims: "10"
 ```
 
-Quota giúp phòng ngừa một namespace chiếm quá nhiều requests/objects theo định nghĩa. Tuy nhiên:
+Quotas help prevent a namespace from claiming excessive requests/objects. Still:
 
-- Thực node/VM bill vẫn có thể phát sinh cho capacity nhàn rỗi.
-- LB/NAT/egress có thể tăng mà không chạm quota requests CPU.
-- Object storage và external managed service có thể không nằm trong Kubernetes quota.
-- HPA có thể muốn scale nhiều hơn quota cho phép; Pods mới bị admission từ chối.
-- Một namespace ít Pods vẫn có PVC lớn hoặc dịch vụ network tính tiền.
+- Real node/VM bills can accrue for idle capacity.
+- LB/NAT/egress bills can climb without touching CPU request quotas.
+- Object storage and external managed services sit outside Kubernetes quotas.
+- HPA may try to scale past quota, leaving new Pods rejected at admission.
+- A namespace with few Pods can still hold large PVCs or billed network services.
 
-Vì vậy cần **budget alerts theo billing**, quota về resource, và ownership metadata — ba lớp độc lập.
+Therefore, combine **billing budget alerts**, resource quotas, and ownership metadata as three independent layers.
 
-### 12.2. LimitRange giúp quản lý defaults nhưng không thay sizing
+### 12.2. LimitRange Helps Govern Defaults Without Replacing Sizing
 
-`LimitRange` có thể đặt CPU/memory request/limit mặc định khi một container thiếu resources:
+`LimitRange` can populate default CPU/memory requests/limits when containers omit resources:
 
 ```yaml
-# Ví dụ cấu hình đơn giản.
+# Simple example configuration.
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -1791,20 +1791,20 @@ spec:
         memory: "128Mi"
 ```
 
-Không đem manifest này apply lên environment thật khi chưa có owner. Defaults khiến requests **hiển thị trên Pod** dù Git Deployment template bỏ trống. Nếu FinOps gán chi phí theo requests, một thay đổi LimitRange có thể làm **chi phí phân bổ tăng/giảm** dù usage vật lý chưa thay đổi.
+Never apply this manifest to a live environment without an owner. Defaults make requests **appear on Pods** even when omitted in Git Deployment templates. If FinOps allocates by requests, changing LimitRange can raise or lower **allocated costs** even though physical usage hasn't changed.
 
-### 12.3. HPA và số replicas tăng
+### 12.3. HPA and Rising Replica Counts
 
-Giả sử:
+Suppose:
 
 ```text
-Một Pod:
+One Pod:
   request.cpu = 250m
   request.memory = 256Mi
 HPA minReplicas=2, maxReplicas=20
 ```
 
-Khi HPA scale từ 2 lên 20:
+When HPA scales from 2 to 20:
 
 ```text
 CPU requested:
@@ -1816,43 +1816,43 @@ Memory requested:
   20 × 256Mi = 5120Mi = 5Gi
 ```
 
-**HPA desired replicas** không có nghĩa 20 Pods đều được admission/scheduled; quota/node availability/PDB/rollout constraints còn ảnh hưởng. Cost model phải dùng **Pods thực và thời gian sống**, không lấy `maxReplicas` nhân số giờ cả tháng.
+**HPA desired replicas** does not mean 20 Pods passed admission or scheduled; quotas, node availability, PDBs, and rollout constraints still govern. Cost models must measure **actual running Pods and lifetimes**, never `maxReplicas` multiplied across the whole month.
 
-Nếu HPA tăng demand rồi Cluster Autoscaler tạo thêm VM/nodes, **real cloud spend** có thể tăng. Nếu HPA chỉ chiếm capacity node còn dư, bill compute node có thể không tăng ngay; **allocated cost** vẫn thay theo requests và policy.
+If HPA adds demand and Cluster Autoscaler provisions new VMs/nodes, **real cloud spend** can rise. If HPA merely fills existing idle node capacity, VM compute bills may stay flat while **allocated costs** shift per requests and policy.
 
-### 12.4. VPA có thể làm cost attribution đổi dù replicas giữ nguyên
+### 12.4. VPA Can Shift Cost Attribution While Replicas Stay Constant
 
-VPA khuyến nghị/điều chỉnh `requests.cpu` và `requests.memory` dựa trên sử dụng; khi requests tăng:
+VPA recommends/adjusts `requests.cpu` and `requests.memory` based on usage; when requests rise:
 
-- Scheduler dùng tài nguyên nhiều hơn cho Pod mới/recreated theo mode.
-- Request-based allocation cho workload tăng.
-- ResourceQuota có thể chặn Pod update/recreation.
-- Node autoscaler có thể cần capacity thêm.
-- HPA CPU utilization có thể đổi vì mẫu số CPU request đổi.
+- The scheduler reserves more resources for new/recreated Pods per update mode.
+- Request-based cost allocation rises for the workload.
+- ResourceQuota can reject Pod updates/recreations.
+- The node autoscaler may need extra capacity.
+- HPA CPU utilization shifts because the CPU request denominator changed.
 
-Do đó báo cáo cần gắn:
+Cost records should capture:
 
 ```text
 resource_request_changed_by
 change_timestamp
-vpa_update_mode (nếu có)
+vpa_update_mode (if applicable)
 pod_uid / controller_uid
 attribution_method_version
 ```
 
-Không cộng `VPA recommendation` như tài nguyên đã thực dùng nếu nó chưa được áp lên Pod.
+Never count a `VPA recommendation` as consumed resources if it hasn't actually been applied to Pods.
 
-### 12.5. PodDisruptionBudget, priority và HA headroom
+### 12.5. PodDisruptionBudget, Priority, and HA Headroom
 
-Node idle có thể là **sự đầu tư có chủ ý**:
+Node idle capacity can represent **intentional investment**:
 
-- Giữ capacity để chịu node/zone failure.
-- PDB/ngưỡng min availability khiến Pods không dễ bị evict.
-- Priority classes hoặc taints dành node cho workload critical.
-- Dedicated GPU node dùng theo ca/batch workload.
-- Cluster autoscaler scale-down delays hoặc topology constraints.
+- Keeping headroom for node/zone failures.
+- PDB/min-availability rules preventing easy Pod eviction.
+- Priority classes or taints reserving nodes for critical workloads.
+- Dedicated GPU nodes running scheduled/batch shifts.
+- Cluster autoscaler scale-down delays or topology constraints.
 
-Do đó “idle cost” không mặc nhiên là waste. Hãy phân loại:
+Thus “idle cost” is not automatically waste. Classify it into:
 
 ```text
 required_resilience_headroom
@@ -1862,132 +1862,132 @@ oversized_node_or_workload
 unattributed_telemetry
 ```
 
-Chỉ sau khi hiểu nguyên nhân mới đề xuất giảm capacity/đổi node class.
+Only recommend shrinking capacity or changing node classes after understanding why the idle exists.
 
-### 12.6. Node Spot/preemptible và commitments
+### 12.6. Spot/Preemptible Nodes and Commitments
 
-Với Spot/preemptible, chi phí/khả dụng có thể khác On-Demand; cần gắn **node instance type/lifecycle và effective rate theo thời gian**. Khi Pod được dời giữa node pools, một đơn giá cố định cả tháng có thể sai.
+Spot/preemptible pricing and availability differ from On-Demand; tie **node instance type/lifecycle and effective rate to time intervals**. When Pods move across node pools, one fixed monthly rate distorts allocations.
 
-Discounts/Reserved Instances/Savings Plans/CUD hoặc các cơ chế tương tự cần mô hình:
+Discounts, Reserved Instances, Savings Plans, and CUDs require explicit policy choices:
 
-- Ai nhận benefit của discount?
-- Commitment fee được đưa vào node pool cost hay shared finance cost?
-- Unused commitment có được báo riêng không?
-- Chi phí node đã ngừng chạy có còn commitment obligations?
+- Who receives the discount benefit?
+- Are commitment fees rolled into node pool rates or held as shared finance costs?
+- Are unused commitments reported separately?
+- Do terminated nodes still carry commitment obligations?
 
-Không lấy list price từ Internet rồi trình bày như net billed spend của tổ chức.
+Never pull public list prices off the Internet and present them as net organizational spend.
 
-### 12.7. Tài nguyên chuyên biệt và GPU
+### 12.7. Specialized Resources and GPUs
 
-GPU thường được yêu cầu qua **extended resources** theo node/driver/plugin. Những yếu tố đặc biệt:
+GPUs are typically requested via **extended resources** per node/driver/plugin. Special considerations:
 
-- GPU có thể được phân bổ nguyên device/slices/MIG/sharing theo platform.
-- GPU utilization đo theo workload có thể khó nếu dùng chung một GPU.
-- GPU request count không nhất thiết đồng nghĩa phần trăm thời gian GPU thực bận.
-- GPU node có thể còn tính phí trong lúc không có Pod.
-- ResourceQuotas có thể áp các extended resource requests khi cấu hình.
-- DRA hoặc device allocation APIs có version/feature gates khác nhau.
+- GPUs may be allocated as whole devices, slices, MIG, or shared per platform.
+- Measuring per-workload GPU utilization can be hard when a GPU is shared.
+- GPU request count does not equal percentage of time the GPU is actively computing.
+- GPU nodes continue accruing bills even when zero Pods are scheduled.
+- ResourceQuotas can cap extended resource requests when configured.
+- DRA or device-allocation APIs vary across versions and feature gates.
 
-Phân bổ GPU cost cần chính sách theo **device occupancy/time/slot hoặc request** phù hợp; nếu thiếu GPU telemetry, phải ghi đây là estimate, không tự giả định usage=100%.
+Allocate GPU spend via an explicit policy based on **device occupancy/time/slots or requests**; if GPU telemetry is missing, label it an estimate rather than assuming 100% usage.
 
-### 12.8. Dedicated node pools vs multi-tenant node pools
+### 12.8. Dedicated Node Pools vs. Multi-Tenant Node Pools
 
-**Dedicated node pool:** có thể phân bổ **toàn bộ node cost** cho team được chỉ định theo hợp đồng capacity reservation — kể cả idle — nếu điều này đã được phê duyệt.
+**Dedicated node pool:** you can allocate **the entire node cost**—including idle—to the designated team under a capacity reservation agreement if approved.
 
-**Shared node pool:** cần phân bổ theo workload requests/usage, đồng thời giữ shared/idle residual.
+**Shared node pool:** allocate by workload requests/usage while keeping shared/idle residuals explicit.
 
-Không dùng một công thức requests-only cho cả hai rồi coi kết quả là “chi phí công bằng” mà chưa có business policy. Với node dedicated, idle có thể là chi phí của owner vì họ đặt capacity; với shared pools, idle có thể thuộc platform.
+Never apply a single requests-only formula across both and call it “fair” without an explicit business policy. On dedicated pools, idle reflects the owner's reserved capacity; on shared pools, idle often belongs to platform headroom.
 
-## 13. Quản trị thay đổi và dữ liệu: tránh chi phí bị gán sai
+## 13. Change and Data Governance: Avoiding Misattributed Costs
 
-### 13.1. Ai được sửa owner/cost-center?
+### 13.1. Who Can Edit Owner/Cost-Center Metadata?
 
-Nên phân quyền:
+Segregate duties:
 
-| Role tổ chức | Quyền vận hành phù hợp | Kiểm soát bắt buộc |
+| Organizational Role | Appropriate Operational Rights | Mandatory Control |
 | --- | --- | --- |
-| App team | Xem showback, đề xuất thay labels/requests | Không tự chuyển cost center sang team khác mà không approval |
-| Platform | Tạo namespace/policies, quản lý node pools và integrations | RBAC, GitOps, SLO, audit |
-| Finance/FinOps | Chốt allocation method và billing reports | Reconciliation, disputes, versioning |
-| Security | Kiểm tra access, metadata trust, secret exposure | Least privilege, retention, audit |
-| Data owner | Phê duyệt xóa dữ liệu/backup/volume | Data classification, legal hold, RPO/RTO |
-| SRE/on-call | Xử lý sự cố capacity, drift và cost anomaly | Break-glass có audit, không tự xóa data |
+| App team | View showback, propose label/request edits | Cannot reassign cost center to another team without approval |
+| Platform | Provision namespaces/policies, manage node pools and integrations | RBAC, GitOps, SLOs, audit |
+| Finance/FinOps | Finalize allocation methods and billing reports | Reconciliation, disputes, versioning |
+| Security | Audit access, metadata trust, secret exposure | Least privilege, retention, audit |
+| Data owner | Approve data/backup/volume deletion | Data classification, legal hold, RPO/RTO |
+| SRE/on-call | Mitigate capacity incidents, drift, and cost anomalies | Audited break-glass; never arbitrarily delete data |
 
-Khi nhóm app được quyền sửa mọi `metadata.labels` của namespace, một cost-center label không thể được xem là danh tính tài chính đáng tin **nếu thiếu cơ chế kiểm soát**.
+If app teams can freely edit all namespace `metadata.labels`, cost-center labels cannot serve as trustworthy financial identities **without additional controls**.
 
-### 13.2. GitOps source of truth
+### 13.2. GitOps Source of Truth
 
-Quản lý như code:
+Manage as code:
 
 ```text
 namespace ownership metadata
 Deployment/StatefulSet/CronJob Pod template labels
-LimitRange và ResourceQuota
+LimitRange and ResourceQuota
 HPA/VPA/scheduling/node pool policies
-StorageClass/PVC retention policy
+StorageClass/PVC retention policies
 Service/Ingress/Gateway ownership
-Budget alert thresholds và cleanup policy
+Budget alert thresholds and cleanup policies
 ```
 
-Nhưng cost actual xuất hiện từ **cloud billing**, không phải Git YAML. Source of truth có **hai phía**:
+Yet actual spend comes from **cloud billing**, not Git YAML. Truth has **two sides**:
 
-- Kubernetes/IaC: desired resources/ownership/policies.
-- Cloud billing/inventory: tài nguyên và chi phí thực tế.
+- Kubernetes/IaC: desired resources, ownership, and policies.
+- Cloud billing/inventory: actual live assets and billed spend.
 
-Một hệ thống đối soát cần theo dõi **drift giữa hai phía**, ví dụ PV Retain không còn trong namespace nhưng cloud disk tồn tại.
+Reconciliation must flag **cross-side drift**, such as a `Retain` PV deleted from a namespace whose cloud disk still exists.
 
-### 13.3. Kiểm tra metadata ở admission
+### 13.3. Admission Validation of Metadata
 
-ValidatingAdmissionPolicy/CEL, admission webhooks hoặc chính sách của platform có thể yêu cầu:
+`ValidatingAdmissionPolicy`/CEL, admission webhooks, or platform policies can require:
 
-- Namespace phải có team/cost-center labels.
-- Pod template có app/service/owner metadata theo chuẩn.
-- Workload production phải có requests/limits phù hợp.
-- Ephemeral namespace có TTL/owner được duyệt.
-- Cấm labels sử dụng cost center không thuộc quyền team.
+- Namespaces to carry team/cost-center labels.
+- Pod templates to carry standard app/service/owner metadata.
+- Production workloads to specify valid requests/limits.
+- Ephemeral namespaces to declare approved TTLs/owners.
+- Rejecting labels referencing cost centers outside the team's authorization.
 
-Thực thi phải dựa trên **nguồn quyền đáng tin** (service catalog, RBAC, namespace owner) chứ không chỉ tin giá trị tự khai.
+Enforcement must check against a **trusted authority** (service catalog, RBAC, namespace owner) rather than trusting self-asserted strings.
 
-Một policy bắt buộc mọi Pod có label trong khi cluster có nhiều controller-created Pods cần được **canary**; nếu bật Deny toàn cluster ngay có thể làm Deployments/Jobs/system Pods không tạo được.
+Any policy requiring labels on every Pod in a cluster with controller-created Pods must **canary** first; flipping straight to cluster-wide Deny can break Deployments, Jobs, and system Pods.
 
-### 13.4. Retention theo từng loại tài nguyên
+### 13.4. Retention Controls by Resource Type
 
-| Resource | Có thể dùng cơ chế lifecycle nào? | Điều cần thẩm định |
+| Resource | Available Lifecycle Mechanism | Must Verify |
 | --- | --- | --- |
-| Job | `ttlSecondsAfterFinished` | Job đã hoàn tất, logs/output retention |
-| CronJob | history limits + Job TTL nếu cấu hình phù hợp | Jobs đang chạy không bị xóa nhầm |
-| Pod ephemeral | Controller/namespace lifecycle workflow | Không xóa khi đang phục vụ traffic |
-| Preview namespace | TTL controller/custom automation | Owner approval, Secrets/PVC/DB |
-| StatefulSet PVC | `persistentVolumeClaimRetentionPolicy` khi hỗ trợ | Data survival, scale-down semantics |
-| PV | `persistentVolumeReclaimPolicy` | Delete/Retain, CSI cleanup, backup |
-| Snapshot/backup | Backup platform retention | Legal hold/RPO/RTO/restore |
-| Service LB | Cloud controller + finalizers | Resource ID/cleanup đã hoàn tất |
+| Job | `ttlSecondsAfterFinished` | Job finished; logs/outputs retained |
+| CronJob | History limits + Job TTL if suitably configured | Active Jobs not deleted prematurely |
+| Ephemeral Pod | Controller/namespace lifecycle workflow | Not deleted while serving traffic |
+| Preview namespace | TTL controller/custom automation | Owner approval, Secrets/PVCs/DBs |
+| StatefulSet PVC | `persistentVolumeClaimRetentionPolicy` where supported | Data survival, scale-down semantics |
+| PV | `persistentVolumeReclaimPolicy` | Delete/Retain, CSI cleanup, backups |
+| Snapshot/backup | Backup platform retention | Legal hold, RPO/RTO, restores |
+| LoadBalancer Service | Cloud controller + finalizers | Resource ID and cleanup completion |
 | Node pool | Autoscaler/provider node lifecycle | PDB/HA/reservations/commitments |
 | Cloud public IP/disk | Provider/IaC lifecycle | External dependencies, charges, access |
 
-Không có một TTL annotation chuẩn thay mọi lifecycle controls trên bảng này.
+No single standard TTL annotation replaces all lifecycle mechanisms in this table.
 
-### 13.5. Quy trình thay đổi owner
+### 13.5. Ownership Transfer Workflow
 
-Ví dụ chuyển namespace `analytics-prod` từ team A sang team B:
+Suppose `analytics-prod` moves from Team A to Team B:
 
-1. Xác định thời điểm hiệu lực và approvers.
-2. Cập nhật service catalog ownership.
-3. Cập nhật namespace/workload labels qua GitOps.
-4. Kiểm tra RBAC, IAM trust, on-call, alert routing và budget owner tương ứng.
-5. Ghi timeline cho chargeback lịch sử.
-6. Kiểm tra PVC, LB, Cloud resources ngoài Kubernetes có owner tags/mapping mới hay chưa.
-7. Thực hiện reconciliation và publish report version mới.
+1. Define effective timestamp and approvers.
+2. Update service-catalog ownership.
+3. Update namespace/workload labels via GitOps.
+4. Update RBAC, IAM trust, on-call, alert routing, and budget owners.
+5. Record the transfer timeline for historical chargeback splits.
+6. Verify PVCs, LBs, and external cloud assets also receive updated owner tags/mappings.
+7. Re-run reconciliation and publish the updated report version.
 
-Không chỉ đổi label trên Namespace rồi giả định mọi cloud assets và billing records tự thay owner.
+Never simply change one label on a Namespace assuming all cloud assets and billing exports automatically follow.
 
-### 13.6. Quy trình tắt một service (decommission)
+### 13.6. Service Decommission Workflow
 
-Kế hoạch tắt dịch vụ nên liệt kê:
+A decommission checklist should cover:
 
 ```text
-1. Business owner sign-off, downstream consumers, DNS/traffic.
-2. Backup/data retention/legal hold.
+1. Business owner sign-off, downstream consumers, DNS/traffic cutover.
+2. Backup/data retention/legal hold verification.
 3. Deployment/StatefulSet/CronJob/Jobs/Pods cleanup plan.
 4. Service/Ingress/Gateway/LB/IP cleanup plan.
 5. PVC/PV/CSI volumes/snapshots/backup cleanup plan.
@@ -1998,631 +1998,625 @@ Kế hoạch tắt dịch vụ nên liệt kê:
 10. Billing export follow-up and realized savings calculation.
 ```
 
-**Không thực hiện bước 3–7 nếu các approvals và data retention chưa rõ.** Có thể giữ chi phí dữ liệu hợp lệ sau khi service đã ngừng chạy.
+**Never execute steps 3–7 before approvals and data retention are clear.** Retaining data after stopping the service may still be mandatory.
 
-### 13.7. Kiểm soát chi phí gián tiếp do logging và metrics
+### 13.7. Controlling Indirect Costs From Logging and Metrics
 
-Một quyết định “giảm sampling” có thể tiết kiệm chi phí observability nhưng làm mất dữ liệu cần để **phát hiện sự cố hoặc đối soát chi phí**.
+Aggressive “downsampling” can save observability dollars while erasing data needed to **investigate incidents or reconcile costs**.
 
-Với log/metrics pipeline:
+For log/metrics pipelines:
 
-- Điều chỉnh retention theo giá trị vận hành/compliance.
-- Chọn labels cần thiết, tránh high cardinality per-request/user IDs.
-- Không lưu payload/credentials nhạy cảm để làm báo cáo FinOps.
-- Phân biệt ingest bytes và long-term storage costs.
-- Giám sát tự thân chi phí collection của cost monitoring pipeline.
+- Match retention to operational and compliance value.
+- Keep only necessary labels; avoid high cardinality from per-request/user IDs.
+- Never log sensitive payloads or credentials for FinOps reports.
+- Distinguish ingest-byte fees from long-term storage fees.
+- Monitor the collection cost of the cost-monitoring pipeline itself.
 
-Một FinOps collector dùng nhiều CPU/logs cũng tạo chi phí; hãy đưa nó vào shared platform pool, không coi monitoring là miễn phí.
+A FinOps collector consuming substantial CPU/logs generates spend too; place it in the shared platform pool rather than pretending monitoring is free.
 
-## 14. Runbook: đối soát sai lệch chi phí và điều tra một cost spike
+## 14. Runbook: Reconciling Cost Variances and Investigating Cost Spikes
 
-### 14.1. Bắt đầu bằng đúng câu hỏi
+### 14.1. Start With the Right Question
 
-Khi dashboard ghi “Orders tăng 60% chi phí tuần này”, ít nhất có bốn khả năng khác nhau:
+When a dashboard reads “Orders jumped 60% in cost this week,” at least four distinct explanations exist:
 
-1. **Cloud spend thực tăng:** node count/VM uptime, LB traffic, storage, network egress thật tăng.
-2. **Allocation thay đổi:** requests/labels/weights đổi, nhưng tổng cluster bill gần như không đổi.
-3. **Billing adjustment:** credits/discounts/commitment allocation hoặc export data hồi tố thay đổi.
-4. **Data problem:** Pod UID duplicate, owner label mất, time window sai, missing metrics/price data.
+1. **Actual cloud spend rose:** higher node counts/VM uptime, LB traffic, storage, or network egress.
+2. **Allocation shifted:** requests, labels, or weights changed while total cluster spend barely moved.
+3. **Billing adjustment:** credits, discounts, commitment allocations, or retroactive export updates shifted.
+4. **Data bug:** duplicate Pod UIDs, lost owner labels, wrong time windows, or missing metrics/pricing data.
 
-Không đi thẳng tới thao tác scale down Pods chỉ vì một biểu đồ tăng. Trước hết xác định **trục tiền nào đang thay đổi**.
+Never jump straight to scaling down Pods because a chart spiked. Identify **which financial axis changed** first.
 
-### 14.2. Runbook theo từng tầng
+### 14.2. Layered Runbook
 
 ```mermaid
 flowchart TD
     A["Cost spike / reconciliation gap"]
-    B{"Source là actual billing\nhay request-based estimate?"}
-    C["Billing: lọc resource ID,\nusage type, region, credits"]
-    D["Allocation: kiểm tra\nmethod version, weights, owners"]
-    E{"Cloud resource count/time\ncó thực tăng?"}
-    F["VMs, LB, disks, snapshots,\ntraffic và commitments"]
-    G{"K8s footprint thay đổi?"}
+    B{"Source is actual billing\nor request-based estimate?"}
+    C["Billing: filter resource ID,\nusage type, region, credits"]
+    D["Allocation: check\nmethod version, weights, owners"]
+    E{"Did cloud resource count/time\nactually increase?"}
+    F["VMs, LBs, disks, snapshots,\ntraffic, and commitments"]
+    G{"Did K8s footprint change?"}
     H["Pod UID/time, HPA/VPA,\nJob/CronJob, quota, requests"]
-    I{"Owner/namespace labels\nthay đổi?"}
+    I{"Did owner/namespace labels\nchange?"}
     J["Temporal joins, catalog,\nGitOps, group approval"]
     K["Review idle/shared,\nmissing metrics, duplicates"]
-    L["Tạo finding/owner,\nconfirm with finance"]
+    L["Write finding/owner,\nconfirm with finance"]
     A --> B
     B -->|"Billing"| C --> E
     B -->|"Estimate"| D --> G
-    E -->|"Có"| F --> G
-    E -->|"Không"| K
-    G -->|"Có"| H --> I
-    G -->|"Không"| I
-    I -->|"Có"| J --> K
-    I -->|"Không"| K
+    E -->|"Yes"| F --> G
+    E -->|"No"| K
+    G -->|"Yes"| H --> I
+    G -->|"No"| I
+    I -->|"Yes"| J --> K
+    I -->|"No"| K
     K --> L
 ```
 
-### 14.3. Đối soát cùng kỳ và đơn vị
+### 14.3. Align Time Windows and Units
 
-Trước khi so hai biểu đồ:
+Before comparing two charts:
 
 ```text
 cost_window_start / cost_window_end
-UTC vs timezone kế toán
-currency và exchange-rate assumptions
-gross vs net cost
-invoice vs provisional estimates
+UTC vs. accounting timezone
+currency and exchange-rate assumptions
+gross vs. net cost
+invoice vs. provisional estimates
 commitments/credits/refunds
-cost pool đã chọn
+selected cost pool
 cluster_id/account/project
 allocation_method_version
 ```
 
-Một báo cáo 24 giờ UTC không thể so trực tiếp với báo cáo “ngày địa phương” nếu ranh giới ngày khác nhau. Một cost chart dùng giá list và một chart dùng actual cost sau commitments không có cùng meaning.
+A 24-hour UTC report cannot be compared directly to a “local calendar day” report with shifted boundaries. A list-price chart and an effective post-commitment chart do not represent the same thing.
 
-### 14.4. Phát hiện duplicate attribution
+### 14.4. Catching Duplicate Attribution
 
-Một Pod có thể xuất hiện ở nhiều nơi:
+One Pod appears across multiple objects:
 
 ```text
 Deployment object
 ReplicaSet object
 Pod object
-HPA target Deployment
+HPA targeting Deployment
 ```
 
-Nếu báo cáo cộng resources của **Deployment template × replicas** và lại cộng **Pods thực** của Deployment, compute requests bị tính hai lần.
+If a report sums **Deployment template × replicas** AND also sums **live Pods**, compute requests are double-counted.
 
-Đường đúng:
+Clean separation:
 
-- Workload/controller là **đơn vị phân loại owner**.
-- Pod UID và thời gian tồn tại là **đơn vị quan sát resources**.
-- Node/provider resource ID và billing period là **đơn vị thực thu**.
-- Mỗi physical cost pool chỉ được tính vào ledger **một lần**, sau đó phân bổ.
+- Workloads/controllers serve as **owner classification units**.
+- Pod UIDs and active intervals serve as **resource observation units**.
+- Node/provider resource IDs and billing periods serve as **actual billed units**.
+- Each physical cost pool enters the ledger **once**, then gets allocated.
 
-Tương tự, Cloud disk đang được PVC tham chiếu là **một tài sản**, không phải hai tài sản riêng vì có cả PVC object và PV object.
+Likewise, a cloud disk referenced by a PVC is **one asset**, not two separate assets just because both a PVC object and a PV object exist.
 
-### 14.5. HPA scale-up hay label đổi?
+### 14.5. HPA Scale-Up vs. Label Change?
 
-Hai biểu đồ:
+Two charts:
 
 ```text
-Allocated cost Orders tăng.
-Total cloud spend của cluster không tăng.
+Orders allocated cost increased.
+Total cluster cloud spend stayed flat.
 ```
 
-Khả năng:
+Possibilities:
 
-- Orders có thêm Pods nhưng dùng node idle đang có.
-- Team khác giảm requests nên tỷ lệ phân bổ thay đổi.
-- Label/cost-center được cập nhật khiến attribution chuyển đội.
-- Allocation weights/method đổi.
+- Orders added Pods onto existing idle node capacity.
+- Another team reduced requests, shifting proportional shares.
+- Labels/cost centers updated, shifting attribution between teams.
+- Allocation weights/method changed.
 
-Không ghi đây là “cloud cost tăng” nếu cloud invoice không tăng. Có thể là **allocation shift** hoặc **usage redistribution**.
+Never call this “cloud cost increased” when the cloud invoice didn't grow. It is an **allocation shift** or **usage redistribution**.
 
-### 14.6. Node pool spend tăng nhưng Pods không tăng
+### 14.6. Node Pool Spend Rises While Pods Stay Flat
 
-Kiểm tra:
+Check:
 
-- VM/node mới được provision và vẫn chạy dù thiếu Pods do taints/affinity.
-- Node group min size tăng do capacity buffer/SLO.
-- Autoscaler không scale down vì PDB/DaemonSet/local storage/topology.
-- Instance class/region/discount/lifecycle đổi.
-- Worker nodes vẫn tồn tại sau khi workload bị xóa.
-- Metrics collector thiếu visibility đối với system workloads.
+- Newly provisioned VMs/nodes sitting mostly empty due to taints/affinity.
+- Raised node-group min size for capacity buffers or SLOs.
+- Autoscaler blocked from scaling down by PDBs, DaemonSets, local storage, or topology.
+- Changes in instance class, region, discounts, or Spot/On-Demand lifecycle.
+- Worker nodes lingering after workloads were deleted.
+- Metrics collector blind spots on system workloads.
 
-Giảm node min capacity có thể ảnh hưởng HA; quyết định cần SRE/on-call và capacity plan, không chỉ finance.
+Lowering node min capacity can jeopardize HA; involve SRE/on-call and capacity planning rather than Finance alone.
 
-### 14.7. Storage spend tăng dù không thêm PVC
+### 14.7. Storage Spend Rises Without New PVCs
 
-Các giả thuyết:
+Hypotheses:
 
-- PVC đã được expand.
-- Snapshot retention tăng.
-- Backup/object storage tăng.
-- Storage tier/IOPS/throughput được đổi.
-- Disk orphan giữ lại sau PV reclaim policy.
-- Workload write amplification/log retention tăng.
-- Billing adjustments/historical backfill.
+- Existing PVCs were expanded.
+- Snapshot retention grew.
+- Backups/object storage grew.
+- Storage tier/IOPS/throughput changed.
+- Orphaned disks accumulated under `Retain` reclaim policy.
+- Workload write amplification or log retention grew.
+- Billing adjustments or historical backfills landed.
 
-Xác minh storage assets và backup retention, không xóa PV/PVC dựa vào tổng số PVC.
+Audit actual storage assets and backup retention; never delete PVs/PVCs based solely on PVC counts.
 
-### 14.8. Network spend tăng dù CPU ổn định
+### 14.8. Network Spend Rises While CPU Stays Steady
 
-Network egress có thể tăng do:
+Network egress can climb from:
 
-- Cross-zone/cross-region calls.
-- Chuyển traffic ra internet thay vì private endpoint.
-- Retry storms và dữ liệu trả về lớn hơn.
-- Load balancer traffic processing.
-- NAT gateway/data transfer.
-- CDN/cache miss hoặc data pipeline exports.
+- Cross-zone or cross-region calls.
+- Traffic routing over the public internet instead of private endpoints.
+- Retry storms and larger response payloads.
+- Load balancer data processing.
+- NAT gateway data transfer.
+- CDN/cache misses or data pipeline exports.
 
-CPU/memory requests không cho biết chính xác bytes bị cloud tính phí. Cần cloud network billing/flow logs/correlation với application traffic. Không tự map toàn bộ egress vào một Pod chỉ vì nó có CPU usage cao.
+CPU/memory requests do not predict cloud-billed network bytes. Correlate cloud network billing/flow logs with app traffic rather than blaming the highest-CPU Pod for all egress.
 
-### 14.9. Owner label thiếu sau deploy
+### 14.9. Owner Label Missing After Deploy
 
-Khi một Pod có `app.kubernetes.io/name` nhưng không có cost-center:
+When a Pod carries `app.kubernetes.io/name` yet lacks a cost center:
 
-1. Kiểm tra Deployment/StatefulSet/Job `spec.template.metadata.labels`.
-2. Kiểm tra namespace owner/allowed team mapping.
-3. Kiểm tra Helm/Kustomize/GitOps template có đặt label đúng field không.
-4. Kiểm tra admission mutation/validation nếu platform có.
-5. Truy ngược ownerReferences/Pod UID và service catalog.
-6. Ghi thời điểm mapping được xác minh; không áp hồi tố tùy tiện.
+1. Check Deployment/StatefulSet/Job `spec.template.metadata.labels`.
+2. Check namespace owner and allowed-team mapping.
+3. Check whether Helm/Kustomize/GitOps templates placed the label on the right field.
+4. Check platform admission mutation/validation if configured.
+5. Trace `ownerReferences`, Pod UID, and the service catalog.
+6. Record the timestamp when the mapping was verified; never backdate arbitrarily.
 
-Một collector có thể hiển thị "unknown"; đó là tín hiệu cần sửa, không phải lý do tự gán đội đầu tiên xuất hiện trong namespace.
+A collector displaying `unknown` is a signal to fix metadata, not a reason to assign the first team seen in the namespace.
 
-### 14.10. Thiếu metrics của Job ngắn hạn
+### 14.10. Missing Metrics for Short-Lived Jobs
 
-Nếu Job chạy 10 giây nhưng scrape interval 60 giây, có thể **không có usage sample**. Sửa bằng:
+If a Job runs 10 seconds under a 60-second scrape interval, it may yield **zero usage samples**. Handle via:
 
-- Job duration/controller events.
-- Requested resource hours làm proxy có ghi chú.
-- Scrape/telemetry retention phù hợp khi business value đủ lớn.
-- Sử dụng workflow execution records hoặc batch job metrics nếu có.
-- Mark estimated; không ghi workload cost bằng 0.
+- Job duration and controller events.
+- Requested resource-hours as an explicitly labeled proxy.
+- Higher-frequency scraping/retention where business value warrants it.
+- Workflow execution records or batch job metrics if available.
+- Tagging `estimated`; never recording workload cost as $0.
 
-Với nhiều Jobs, cần thống kê theo `Job UID`/`CronJob owner` để tránh tên Pod liên tục thay đổi tạo series quá lớn.
+For frequent Jobs, aggregate by **`Job UID`/`CronJob owner`** rather than per-Pod names to prevent metric series explosion.
 
-### 14.11. Hóa đơn tăng do commitment/credit thay đổi
+### 14.11. Invoice Rises Because Commitments/Credits Changed
 
-Ví dụ:
+Example:
 
 ```text
-Tháng trước node gross spend = $100, credit = -$30, net = $70.
-Tháng này gross spend = $100, credit = $0, net = $100.
+Last month node gross spend = $100, credit = -$30, net = $70.
+This month gross spend = $100, credit = $0, net = $100.
 ```
 
-Net spend tăng `$30` dù VM usage **không tăng**. Không thể quy lỗi cho team ứng dụng chỉ vì label của họ chiếm nhiều node.
+Net spend jumped `$30` with **zero change in VM usage**. Never blame an application team simply because their labels occupy most of the nodes.
 
-Finance/FinOps cần xác định liệu credit/commitment được đưa vào workload effective cost hay thành một account-level adjustment.
+Finance/FinOps must decide whether credits/commitments adjust workload effective costs or sit as account-level adjustments.
 
-### 14.12. Kết luận một incident cost phải gồm những gì?
+### 14.12. What Must a Cost Incident Finding Include?
 
-Một finding tốt:
+A strong finding:
 
 ```text
 What changed?
-  - Cost pool / actual vs allocated / time window / currency
-Why changed?
+  - Cost pool / actual vs. allocated / time window / currency
+Why did it change?
   - Resource IDs, Pod UID, owner change, autoscaling, billing adjustment
 Evidence:
   - Kubernetes + metrics + cloud billing timestamps
 Confidence:
-  - High/Medium/Low và missing evidence
+  - High/Medium/Low and missing evidence
 Impact:
-  - Spend, SLO, capacity, data retention, cross-team allocations
+  - Spend, SLOs, capacity, data retention, cross-team allocations
 Action:
   - Owner, due date, approval, safe rollback
 Verification:
-  - Billing reconciliation and service health after change
+  - Billing reconciliation and post-change service health
 ```
 
-Không báo cáo **“đã tiết kiệm X USD”** trước khi bằng chứng hạ tầng thực được deprovision và hóa đơn/expected commitments cho phép xác nhận.
+Never report **“saved X USD”** before actual infrastructure deprovisioning and post-change billing/commitment reconciliation confirm it.
 
-## 15. Những tình huống cần phân tích và quyết định
+## 15. Analytical and Decision Scenarios
 
-### 15.1. Namespace không có owner nhưng đã có Prod Pods
+### 15.1. Namespace Has Prod Pods With GPUs Yet No Owner Labels
 
-**Bối cảnh:** namespace `ml-prod` có GPUs và PVCs, nhưng labels owner/cost center đều trống.
+**Context:** namespace `ml-prod` runs GPUs and PVCs, yet owner and cost-center labels are blank.
 
-**Rủi ro:** Compute GPU đắt tiền không có trách nhiệm rõ; khi xảy ra incident không biết ai phê duyệt scale down hoặc xóa disk.
+**Risk:** expensive GPU compute lacks clear accountability; during an incident nobody knows who approves scaling down or deleting disks.
 
-**Hành động:** Dựa trên service catalog, GitOps commit owners, RBAC audit và cloud assets để xác minh. Trước khi gán chi phí, đánh dấu `unknown` và tạo remediation ticket; không tự gán cho platform toàn bộ nếu service thực thuộc team khác.
+**Action:** trace via service catalog, GitOps commit authors, RBAC audits, and cloud assets. Until verified, mark `unknown` and open a remediation ticket; never dump everything onto the platform team if another group owns the service.
 
-### 15.2. Deployment đổi tên, Pods vẫn còn
+### 15.2. Deployment Renamed While Old Pods Drain
 
-**Bối cảnh:** team đổi tên Deployment trong release, các Pods cũ drain dần.
+**Context:** a team renames a Deployment during a release while old Pods drain gradually.
 
-**Rủi ro:** Dùng tên Deployment làm key có thể tạo hai services giả, hoặc mất cost của Pods cũ.
+**Risk:** keying by Deployment name splits one service into two or drops costs of old Pods.
 
-**Hành động:** Phân bổ theo Pod UID/time và service catalog ID ổn định; mapping cả hai controller versions tới cùng service khi đủ bằng chứng.
+**Action:** attribute by Pod UID/time and stable service-catalog ID; map both controller versions to the same service once evidenced.
 
-### 15.3. HPA scale-out trong 30 phút peak
+### 15.3. HPA Scales Out for a 30-Minute Peak
 
-**Bối cảnh:** Pod count tăng từ 5 lên 20 trong nửa giờ rồi giảm.
+**Context:** Pod count rises from 5 to 20 for half an hour, then drops.
 
-**Sai:** `20 Pods × request × 24h` để tính cả ngày.
+**Wrong:** multiplying `20 Pods × request × 24h` for the whole day.
 
-**Đúng:** Tính từng Pod theo `start_time`/`end_time` và khoảng requests có hiệu lực; đối chiếu Node autoscaler có thực tạo VM mới không. HPA desired replicas có thể lớn hơn Pods Ready do quota/capacity.
+**Right:** integrate each Pod across its actual `start_time`/`end_time` and active request intervals; check whether the node autoscaler actually launched VMs. Remember HPA desired replicas can exceed Ready Pods if quotas/capacity blocked scaling.
 
-### 15.4. Node pool còn nhiều idle nhưng team bị charge toàn bộ
+### 15.4. Node Pool Has High Idle Yet Teams Are Billed 100%
 
-**Bối cảnh:** shared node pool với 60% unallocated resource cost. Finance chia 100% cho hai team theo requests mà không công bố.
+**Context:** a shared node pool has 60% unallocated resource cost. Finance splits 100% across two teams by requests without publishing the rule.
 
-**Rủi ro:** Team không phân biệt request inefficiency và platform HA buffer; tranh cãi chargeback.
+**Risk:** teams cannot distinguish request inefficiency from platform HA buffers; chargeback disputes erupt.
 
-**Hành động:** Tách idle pool trước; nếu chính sách charge idle cho teams, nêu công thức, version, approval và impacts. Đánh giá node packing/scale-down trước khi gọi idle là waste.
+**Action:** separate the idle pool first; if policy charges idle back to teams, publish the formula, version, approvals, and impacts. Evaluate bin-packing and scale-down before calling idle “waste.”
 
-### 15.5. Xóa Deployment nhưng LoadBalancer vẫn tồn tại
+### 15.5. Deployment Deleted Yet LoadBalancer Still Exists
 
-**Bối cảnh:** đã xóa app Deployment, `Service type LoadBalancer` vẫn còn trong namespace.
+**Context:** the app Deployment was deleted, while a `LoadBalancer` Service remains in the namespace.
 
-**Rủi ro:** LB/IP/data processing có thể tiếp tục phát sinh phí dù không có endpoints.
+**Risk:** LB/IP/processing charges continue with zero endpoints.
 
-**Hành động:** Xác định Service owner, DNS/routes/dependencies, approval và cloud LB ID. Nếu decommission chính thức, cleanup qua đúng controller/IaC và xác minh billing sau đó. Không xóa Service dùng chung với workload khác.
+**Action:** check Service owner, DNS/routes/dependencies, approval, and cloud LB ID. If formally decommissioned, clean up via the owning controller/IaC and confirm in billing afterward. Never delete a Service shared by other workloads.
 
-### 15.6. StatefulSet scale về 0 nhưng PVC/PV còn
+### 15.6. StatefulSet Scaled to 0 Yet PVCs/PVs Remain
 
-**Bối cảnh:** StatefulSet ledger ngừng hoạt động, PVC retained theo data policy.
+**Context:** StatefulSet `ledger` is scaled down while PVCs remain retained per data policy.
 
-**Rủi ro:** Storage charges tiếp tục; bảng Pod cost không hiển thị.
+**Risk:** storage bills continue while Pod-only cost views show zero.
 
-**Hành động:** Giữ owner charge record cho PVC/PV/cloud disk và retention reason; review expiry/backup sign-off. Không kết luận tài nguyên “rác” chỉ vì Pod count 0.
+**Action:** keep owner charge records for the PVC/PV/cloud disk alongside retention reasons; review expiry and backup sign-offs. Never label assets “trash” just because Pod count is 0.
 
-### 15.7. PV `Retain` và namespace đã xóa
+### 15.7. `Retain` PV After Namespace Deletion
 
-**Bối cảnh:** namespace bị xóa, PV Released còn giữ disk.
+**Context:** namespace was deleted, leaving a `Released` PV holding its cloud disk.
 
-**Rủi ro:** Disk mồ côi, thông tin trong volume vẫn tồn tại, khó xác định owner.
+**Risk:** orphaned disk still holds data and lacks an active Kubernetes owner.
 
-**Hành động:** Gắn với PVC/PV UID/cloud disk ID lịch sử, data classification và retention policy; chỉ xóa khi owner/storage security xác nhận. Theo dõi phí cloud tới lúc resource deprovision.
+**Action:** link historical PVC/PV UID and cloud disk ID, data classification, and retention policy; delete only once owner/storage security confirm. Track cloud charges until deprovisioned.
 
-### 15.8. Snapshot do hệ backup khác tạo
+### 15.8. Snapshots Created by an External Backup System
 
-**Bối cảnh:** Kubernetes VolumeSnapshot object không còn nhưng cloud backup service lưu snapshot.
+**Context:** zero Kubernetes `VolumeSnapshot` objects exist, yet a cloud backup service stores snapshots.
 
-**Rủi ro:** Inventory chỉ đọc Kubernetes bỏ sót; chi phí backup tăng.
+**Risk:** Kubernetes-only inventories miss them while backup spend climbs.
 
-**Hành động:** Đối soát nguồn backup/cloud inventory/billing riêng, không chỉ dựa CRD VolumeSnapshot. Giữ legal hold/restore constraints.
+**Action:** reconcile external backup/cloud inventories and billing independently rather than relying solely on the `VolumeSnapshot` CRD. Honor legal holds and restore requirements.
 
-### 15.9. Một Pod bị OOMKilled, tự restart nhiều lần
+### 15.9. Pod Repeatedly `OOMKilled` and Restarting
 
-**Bối cảnh:** CPU/memory requests giữ nguyên, app restart vì memory limit thấp.
+**Context:** CPU/memory requests stay constant while the app restarts repeatedly due to low memory limits.
 
-**Rủi ro:** Request-based allocated cost có thể ít đổi nhưng service quality giảm, logs/egress tăng do retry.
+**Risk:** request-based cost looks flat while service quality craters and retries spike logs/egress.
 
-**Hành động:** Review app memory, limits, QoS, SLO, restart counts và metrics; không tuyên bố cost efficiency tốt chỉ vì resource requests thấp.
+**Action:** review app memory, limits, QoS, SLOs, restart counts, and metrics; never brag about “cost efficiency” just because resource requests look small.
 
-### 15.10. VPA tăng requests nhưng hóa đơn node chưa tăng
+### 15.10. VPA Raises Requests Yet Node Bill Hasn't Changed
 
-**Bối cảnh:** VPA request memory của app tăng từ 256Mi lên 512Mi, Pods vẫn fit node hiện tại.
+**Context:** VPA raises an app's memory request from 256Mi to 512Mi; Pods still fit on existing nodes.
 
-**Kết quả:** Request-based cost allocation cho app có thể tăng; provider VM bill vẫn cố định.
+**Outcome:** request-based cost allocation to the app rises while the provider VM invoice stays flat.
 
-**Hành động:** Báo cáo đây là **reallocation of reserved capacity**; kiểm tra autoscaler/node pool khi thật sự scale. Không tự khẳng định spend thực tăng do VPA.
+**Action:** report this as **reallocation of reserved capacity**, monitoring the autoscaler/node pool when real scaling occurs. Do not claim actual cloud spend jumped due to VPA alone.
 
-### 15.11. Hai team dùng chung Ingress/Gateway
+### 15.11. Two Teams Share One Ingress/Gateway
 
-**Bối cảnh:** shared L7 load balancer nhận 90% requests của Orders và 10% Payments.
+**Context:** a shared L7 load balancer handles 90% Orders requests and 10% Payments requests.
 
-**Lựa chọn:** Chia shared LB theo request count, bytes, reserved capacity hoặc 50/50; mỗi cách khác nhau. Với network egress, bytes/route có thể phù hợp hơn requests vì payload sizes khác nhau.
+**Options:** split shared LB by request count, bytes, reserved capacity, or 50/50—each shifts numbers. For network egress, bytes/route may fit better than request count when payload sizes differ.
 
-**Hành động:** Chọn method đúng driver của phí, công bố/kiểm tra metrics coverage và không đếm cùng LB hai lần.
+**Action:** pick a rule matching the real cost driver, publish and check metric coverage, and never count the same LB twice.
 
-### 15.12. GPU node không có Pods trong 8 giờ
+### 15.12. GPU Node Sits Empty for 8 Hours
 
-**Bối cảnh:** node GPU dedicated giữ để chạy training theo lịch nhưng bỏ trống qua đêm.
+**Context:** a dedicated GPU node stays provisioned for scheduled training runs yet sits idle overnight.
 
-**Hành động:** Xác định training windows, reservations/commitments, node warmup và deadline. Nếu có thể autoscale-to-zero an toàn thì đánh giá; nếu phải giữ vì SLO hoặc license/HA thì ghi đây là **planned idle** và owner budget rõ.
+**Action:** check training windows, reservations/commitments, node warm-up times, and deadlines. Evaluate autoscale-to-zero if safe; if kept running for SLOs, licensing, or HA, classify it as **planned idle** under a clear owner budget.
 
-### 15.13. Tài nguyên hết hạn nhưng annotation không gây cleanup
+### 15.13. Resource Expired Yet Annotation Triggered No Cleanup
 
-**Bối cảnh:** namespace preview có `finops.example.invalid/expires-at` ngày hôm qua, Pods vẫn chạy.
+**Context:** a preview namespace has `finops.example.invalid/expires-at` set to yesterday, yet Pods are still running.
 
-**Hành động:** Kiểm tra automation có xử lý annotation đó không; xác minh exceptions, owner, data retention và lịch cảnh báo. Không kết luận Kubernetes “lỗi TTL” khi mới chỉ có metadata.
+**Action:** check whether automation enforces that annotation; check exceptions, owner, data retention, and notification schedules. Never claim Kubernetes “has a broken TTL” when only passive metadata exists.
 
-### 15.14. Hóa đơn giảm nhưng traffic cũng giảm
+### 15.14. Invoice Dropped While Traffic Also Dropped
 
-**Bối cảnh:** node cost giảm $100 trong tuần nhưng traffic requests giảm 80%.
+**Context:** weekly node spend dropped $100, yet traffic requests fell 80%.
 
-**Cảnh báo:** Không chắc efficiency cải thiện. Kiểm tra unit cost per successful request, SLO, utilization, autoscaler behavior; so với demand normalized baseline.
+**Warning:** efficiency may not have improved at all. Check unit cost per successful request, SLOs, utilization, and autoscaler behavior against demand-normalized baselines.
 
-### 15.15. Cloud credit hết hạn
+### 15.15. Cloud Credits Expired
 
-**Bối cảnh:** Net bill tăng 40%, VM counts/usage ổn định.
+**Context:** net bill jumped 40% while VM counts and usage stayed steady.
 
-**Hành động:** Tách gross vs net cost và credit line items. Đừng yêu cầu app team xóa resources trước khi xác minh billing adjustment.
+**Action:** separate gross vs. net cost and credit line items. Never tell app teams to delete workloads before confirming billing adjustments.
 
-### 15.16. Metrics Server bị thiếu, cost dashboard gán $0 cho Job
+### 15.16. Missing Metrics Server Causes Dashboard to Assign $0 to a Job
 
-**Bối cảnh:** Job chạy ngắn hơn scrape interval.
+**Context:** Job finished faster than the scrape interval.
 
-**Rủi ro:** Missing usage bị nhầm là zero usage; chi phí bị under-attributed.
+**Risk:** missing usage is mistaken for zero usage; spend is under-attributed.
 
-**Hành động:** Dùng Pod/Job durations và requests làm proxy có confidence thấp, cải thiện collector cho workload quan trọng, giữ unallocated đúng.
+**Action:** use Pod/Job durations and requests as a low-confidence proxy, improve collection for critical workloads, and preserve `unallocated` integrity.
 
-### 15.17. Đổi label cost-center ở cuối kỳ
+### 15.17. Cost-Center Label Changed at Period End
 
-**Bối cảnh:** cost-center A đổi sang B ngày 28, dashboard lấy label hiện tại cho toàn tháng.
+**Context:** cost center A switched to B on the 28th, and the dashboard applied the latest label to the whole month.
 
-**Hành động:** Temporal join owner history; split cost theo valid-from/valid-to; nếu cần điều chỉnh sổ đã chốt, làm qua phê duyệt, không âm thầm overwrite.
+**Action:** temporally join ownership history; split spend by `valid_from`/`valid_to`; if closed books need correction, post approved adjustments rather than silently overwriting history.
 
-### 15.18. Namespace chứa cả app của hai team
+### 15.18. Namespace Hosts Apps From Two Teams
 
-**Bối cảnh:** namespace `shared-apps` có A và B.
+**Context:** namespace `shared-apps` holds both A and B.
 
-**Rủi ro:** Namespace-only allocation dồn hết tiền vào owner namespace, sai team. Đồng thời actor có quyền tạo Pod trong shared namespace có thể sử dụng ServiceAccount có quyền khác nếu thiếu guardrails.
+**Risk:** namespace-only allocation bills the entire namespace to one owner. Furthermore, anyone permitted to create Pods in a shared namespace may leverage ServiceAccounts with extra rights unless guardrails exist.
 
-**Hành động:** Workload-level attribution + service catalog; cân nhắc tách namespace theo security/cost boundary; RBAC/admission ServiceAccount-use controls.
+**Action:** use workload-level attribution + service catalog; consider splitting namespaces for security and cost clarity; enforce RBAC/admission controls over ServiceAccount usage.
 
-### 15.19. Không có Node cost pool thực nhưng estimator vẫn hiện $100
+### 15.19. No Real Node Cost Pool Yet Estimator Shows $100
 
-**Bối cảnh:** dashboard định giá VM bằng list price không xét discounts/credits.
+**Context:** a dashboard prices VMs using public list prices without discounts or credits.
 
-**Hành động:** Gắn `estimated_list_cost`, không gọi actual. Chỉ chuyển thành effective cost khi có billing export/contract và method xử lý discounts.
+**Action:** label it `estimated_list_cost`, never actual. Only call it effective cost once backed by billing exports/contracts and discount-allocation rules.
 
-### 15.20. Hạ requests giúp bớt allocatable allocation nhưng không giảm số nodes
+### 15.20. Lowering Requests Cuts Allocatable Usage Without Dropping Node Count
 
-**Bối cảnh:** teams right-size CPU requests; idle cost tăng nhưng node count chưa giảm.
+**Context:** teams right-size CPU requests; idle cost rises while node count stays unchanged.
 
-**Hành động:** Không gọi ngay là cash savings. Kiểm tra packing, autoscaler scale-down eligibility, node group min capacity và thời gian giảm node; chỉ xác nhận realized savings khi cloud bill thay đổi phù hợp.
+**Action:** do not claim immediate cash savings. Inspect packing, autoscaler scale-down eligibility, node-group min capacity, and node teardown delays; confirm realized savings only when the cloud bill drops accordingly.
 
-### 15.21. ResourceQuota chặn HPA Pods mới
+### 15.21. ResourceQuota Blocks New HPA Pods
 
-**Bối cảnh:** HPA target 30 replicas, quota hard CPU requests chỉ đủ 20 Pods.
+**Context:** HPA targets 30 replicas while hard CPU request quota fits only 20 Pods.
 
-**Hành động:** Xem HPA events, ReplicaSet `FailedCreate`, quota used/hard và node capacity; làm capacity planning/approval thay vì “xóa ResourceQuota”. Cost model chỉ tính thời gian các Pods thật đã tồn tại.
+**Action:** inspect HPA events, ReplicaSet `FailedCreate`, quota `used/hard`, and node capacity; conduct capacity planning and approvals rather than “deleting ResourceQuota.” Cost models must count only actual Pods over their lifetimes.
 
-### 15.22. Cloud disk bị xóa ngoài Kubernetes
+### 15.22. Cloud Disk Deleted Outside Kubernetes
 
-**Bối cảnh:** chi phí disk giảm nhưng StatefulSet Pods không mount volume.
+**Context:** disk spend dropped yet StatefulSet Pods fail to mount volumes.
 
-**Rủi ro:** Incident mất dữ liệu/availability có thể lớn hơn saving.
+**Risk:** data loss / outage cost far outweighs storage savings.
 
-**Hành động:** Khôi phục từ backup theo runbook, reconcile PV/PVC/cloud inventory, chặn IaC drift và truy vết actor cloud; không xem đây là cleanup thành công.
+**Action:** restore from backup per runbook, reconcile PV/PVC/cloud inventory, block IaC drift, and audit the cloud actor; never treat this as successful cleanup.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`requests.cpu` càng lớn thì cloud chắc tính tiền nhiều hơn.” | Node-billed compute có thể giữ nguyên; attribution theo requests thay đổi, không phải lúc nào actual spend cũng đổi. |
-| “`kubectl top` là hóa đơn chi phí Pod.” | Đây là metrics usage gần hiện tại, không phải cloud billing. |
-| “CPU limit bằng 1 nghĩa Pod dùng 1 core liên tục.” | Limit chỉ ràng runtime, usage cần đo. |
-| “`ResourceQuota` là budget USD theo namespace.” | Quota kiểm soát resource quantities/objects, không tự tính tiền. |
-| “`LimitRange` chặn mọi chi phí cloud.” | Nó kiểm soát min/max/default per object, không giới hạn egress/LB/managed services. |
-| “Một Pod đã xóa thì cost mọi thứ liên quan bằng 0.” | PVC, PV, LB, snapshots, backup, VM, commitments có thể tiếp tục. |
-| “StatefulSet scale 0 luôn xóa PVC.” | Retention policy có thể giữ PVC/disk. |
-| “PV `Retain` tự xóa cloud disk khi PVC biến mất.” | Retain được thiết kế giữ backend asset/data. |
-| “Xóa finalizer luôn giải quyết orphan.” | Có thể bỏ qua cleanup và để cloud asset tiếp tục tính phí. |
-| “Snapshot không có Pod là dữ liệu rác.” | Có thể có retention/DR/legal hold hợp lệ. |
-| “Namespace hiện tại có owner B nghĩa cả tháng trước thuộc B.” | Cần ownership history/temporal joins. |
-| “Namespace label tự lan xuống Pod labels.” | Không tự mặc định; Pod template phải được cấu hình hoặc mutate riêng. |
-| “Tên Pod đủ ổn định làm billing key.” | Pod UID và time intervals an toàn hơn khi recreate/name reuse. |
-| “Một Deployment có 4 replicas tính cost từ 4 Pod tên cố định cả tháng.” | Replica counts, replacements và time windows thay đổi liên tục. |
-| “Quyền sửa cost-center label không quan trọng.” | Có thể ảnh hưởng chargeback, cần trust/control. |
-| “Mọi chi phí phải được gán 100% cho teams.” | Idle/shared/unknown nên được giữ riêng nếu chưa có căn cứ/quy tắc. |
-| “Tổng phân bổ khớp hóa đơn nghĩa từng team đúng.” | Còn owner mapping và allocation method/data quality. |
-| “Không có CPU metrics nghĩa Pod không dùng CPU.” | Có thể thiếu telemetry/scrape cho Jobs ngắn hạn. |
-| “Đơn giá core-hour nội bộ là giá trực tiếp của cloud.” | Có thể chỉ là mô hình phân chia node VM spend. |
-| “Node billed $100 cộng CPU allocation $70 = $170.” | Nếu CPU allocation là phần $100 thì không được đếm đôi. |
-| “Idle là tài nguyên chắc chắn thừa có thể xóa.” | Có thể là HA headroom/commitment/platform overhead. |
-| “Xóa node Kubernetes object ngừng cloud billing.” | Node pool/VM lifecycle phải được xử lý đúng qua provider. |
-| “HPA maxReplicas=20 nghĩa luôn có 20 Pods tính phí.” | Phải xét Pods thật/time/scale and scheduling. |
-| “VPA recommendation tăng nghĩa usage thực tăng.” | Recommendation không phải actual usage và chưa chắc đã áp. |
-| “Một lần `kubectl top` đủ làm chargeback tháng.” | Cần history có độ phủ, timestamps và billing reconciliation. |
-| “LoadBalancer trong namespace ingress-controller thuộc chi phí một team.” | Có thể phục vụ nhiều teams, cần shared allocation. |
-| “Lưu mọi nhãn Pod vào Prometheus là miễn phí.” | Cardinality/retention tạo chi phí và rủi ro thông tin. |
-| “Xóa service và đếm resources bằng 0 là realized savings.” | Cần đối soát asset IDs/cloud bill và các khoản retained. |
-| “Billing export hôm nay là dữ liệu đã chốt cuối kỳ.” | Có thể trễ và điều chỉnh credits/usage sau đó. |
-| “Showback và chargeback là một.” | Showback hiển thị; chargeback gắn trách nhiệm tài chính và cần governance. |
-| “Lấy giá public cloud là đủ cho financial chargeback.” | Actual effective cost phụ thuộc hợp đồng/discounts/credits và finance policy. |
-| “`expires-at` tự xóa Kubernetes resources.” | Chỉ metadata, cần automation/controller có safeguard. |
-| “Đọc quyền bị RBAC từ chối nghĩa tài nguyên không có.” | Cần phân biệt missing permission và resource absence. |
-| “Giảm CPU request chắc giảm bill ngay.” | Node pool phải thật sự giảm billed capacity/time mới có cash savings trong mô hình node-billed. |
-| “Cost center unknown nên gán vào platform để sạch báo cáo.” | Ghi unattributed, điều tra và gán có bằng chứng. |
+| “Larger `requests.cpu` always makes the cloud charge more.” | Node-billed compute can stay flat; request-based attribution shifts without always changing actual spend. |
+| “`kubectl top` is a Pod's cost invoice.” | It shows recent usage samples, not cloud billing. |
+| “CPU limit = 1 means the Pod consumes 1 core continuously.” | Limits cap runtime bursts; usage must be measured. |
+| “`ResourceQuota` is a USD budget per namespace.” | Quotas cap resource quantities/objects, not dollars. |
+| “`LimitRange` blocks all cloud costs.” | It checks per-object min/max/defaults; it does not cap egress, LBs, or managed services. |
+| “Once a Pod is deleted, all related costs drop to zero.” | PVCs, PVs, LBs, snapshots, backups, VMs, and commitments can keep billing. |
+| “Scaling a StatefulSet to 0 always deletes its PVCs.” | Retention policies can keep PVCs and disks alive. |
+| “A `Retain` PV deletes its cloud disk when the PVC vanishes.” | `Retain` is designed to preserve backend assets and data. |
+| “Deleting finalizers always resolves orphans.” | It skips cleanup and leaves cloud assets billing as orphans. |
+| “A snapshot without a Pod is garbage data.” | It may exist for valid retention, DR, or legal holds. |
+| “The namespace's current owner is B, so all last month belonged to B.” | Requires ownership history and temporal joins. |
+| “Namespace labels automatically copy down to Pod labels.” | Not automatic; Pod templates must declare them or admission must inject them. |
+| “Pod name is stable enough as a billing key.” | Pod UID and active intervals are safer across recreations and name reuse. |
+| “A 4-replica Deployment bills 4 fixed Pod names all month.” | Replicas, replacements, and time intervals change constantly. |
+| “Permissions to edit `cost-center` labels don't matter.” | Can skew chargeback; requires trust and access controls. |
+| “100% of costs must be forced onto teams.” | Idle, shared, and unknown should remain separate when evidence/rules are lacking. |
+| “Sum of allocations matching invoice proves every team's total is right.” | Owner mappings, allocation methods, and data quality still matter. |
+| “Missing CPU metrics means a Pod used 0 CPU.” | Telemetry/scraping may simply miss short-lived Jobs. |
+| “Internal core-hour rates are direct cloud unit prices.” | They are often derived models splitting node VM bills. |
+| “$100 billed node plus $70 CPU allocation = $170.” | If CPU allocation is a slice of the $100 node bill, never double-count it. |
+| “Idle resources are always waste to delete immediately.” | May reflect HA headroom, commitments, or platform overhead. |
+| “Deleting a Kubernetes Node object stops cloud billing.” | Node pool / VM lifecycles must be managed properly via the provider. |
+| “HPA `maxReplicas=20` means 20 Pods are always billed.” | Measure actual Pods over time across scaling and scheduling. |
+| “Higher VPA recommendations mean real usage climbed.” | Recommendations are not actual usage and may not even be applied. |
+| “One `kubectl top` check suffices for monthly chargeback.” | Needs historical coverage, timestamps, and invoice reconciliation. |
+| “A LoadBalancer in `ingress-controller` belongs to one team's bill.” | Often serves multiple teams and needs shared allocation. |
+| “Exporting every Pod label to Prometheus is free.” | High cardinality/retention drives real cost and information leakage risk. |
+| “Deleting a service and seeing 0 Kubernetes resources means realized savings.” | Reconcile cloud asset IDs, invoices, and retained items. |
+| “Today's billing export is finalized for the period.” | Exports lag and receive retroactive credits/usage adjustments. |
+| “Showback and chargeback are the same thing.” | Showback informs; chargeback executes financial accountability requiring strict governance. |
+| “Public cloud list prices suffice for financial chargeback.” | Effective cost depends on contracts, discounts, credits, and accounting rules. |
+| “`expires-at` automatically deletes Kubernetes resources.” | Metadata only; requires safeguarded automation/controllers. |
+| “RBAC denying read access means a resource doesn't exist.” | Distinguish missing permissions from resource absence. |
+| “Lowering CPU requests cuts bills immediately.” | Node pools must actually reduce billed capacity/uptime for cash savings in node-billed models. |
+| “Assign `unknown` cost centers to Platform to keep reports clean.” | Keep them unattributed, investigate, and assign only with evidence. |
 
-## 17. Checklist đối soát, ownership, lifecycle và phân bổ chi phí
+## 17. Checklist: Reconciliation, Ownership, Lifecycle, and Cost Allocation
 
-### 17.1. Ownership và metadata
+### 17.1. Ownership and Metadata
 
-- [ ] Mỗi namespace có owner/team và cost-center được duyệt, hoặc đánh dấu namespace shared.
-- [ ] Workload có `app.kubernetes.io/name`, `part-of`, `component` và identity ổn định theo service catalog khi phù hợp.
-- [ ] PodTemplate chứa labels cần cho Pod-level attribution; không chỉ Deployment metadata.
-- [ ] Các labels/annotations financial governance không chứa credentials/PII.
-- [ ] Giá trị owner/cost-center được validate với source đáng tin, không chỉ tin input do mọi actor chỉnh được.
-- [ ] RBAC/admission/GitOps giới hạn ai có thể sửa owner labels và namespace ownership.
-- [ ] Có phân biệt owner hiện tại với **owner lịch sử theo thời điểm hiệu lực**.
-- [ ] Pod UID, namespace UID, node/cloud resource IDs được ghi khi có thể.
-- [ ] OwnerReferences được truy từ Pod tới ReplicaSet/Deployment hoặc Job/CronJob đúng.
-- [ ] Những khoản thiếu hoặc mâu thuẫn owner được báo riêng, không tự gán bừa.
+- [ ] Every namespace has an approved owner/team and cost center, or is marked shared.
+- [ ] Workloads carry `app.kubernetes.io/name`, `part-of`, `component`, and stable service-catalog IDs where appropriate.
+- [ ] PodTemplates contain labels needed for Pod-level attribution, not just Deployment metadata.
+- [ ] Financial governance labels/annotations contain no credentials or PII.
+- [ ] Owner/cost-center values are validated against trusted sources rather than trusting any actor's edits.
+- [ ] RBAC/admission/GitOps restrict who can modify owner labels and namespace ownership.
+- [ ] Distinguishes current owner from **historical owner across validity timestamps**.
+- [ ] Pod UID, namespace UID, and node/cloud resource IDs captured wherever possible.
+- [ ] `ownerReferences` resolved accurately from Pods to ReplicaSets/Deployments or Jobs/CronJobs.
+- [ ] Missing or conflicting owners reported separately rather than assigned by guesswork.
 
-### 17.2. Tài nguyên và thời gian
+### 17.2. Resources and Time
 
-- [ ] CPU `m` đã đổi sang cores đúng, `Mi/Gi` đổi sang GiB đúng.
-- [ ] Requests, limits, usage, node capacity và allocatable được lưu thành **các trường khác nhau**.
-- [ ] Các trường Pod-level resources/init/native sidecars/overhead được tính theo semantics đúng version.
-- [ ] Pod resource-time dùng interval thực, không lấy snapshot cuối kỳ nhân nguyên tháng.
-- [ ] HPA desired replicas không bị nhầm thành Pods thật đã chạy.
-- [ ] VPA recommendation không bị nhầm thành requests đã áp/usage thật.
-- [ ] ResourceQuota và LimitRange được ghi rõ như **admission constraints**, không phải tiền USD.
-- [ ] Node pool instance types/lifecycle và price rates có thời gian hiệu lực.
-- [ ] Metrics coverage/scrape interval đủ với Jobs ngắn hạn hoặc có proxy estimate ghi chú.
-- [ ] Missing samples không bị biến thành 0 usage/0 cost.
-- [ ] Tất cả time windows dùng UTC hoặc timezone kế toán có chuyển đổi rõ.
+- [ ] CPU `m` converted accurately to cores; `Mi/Gi` converted accurately to GiB.
+- [ ] Requests, limits, usage, node capacity, and allocatable stored as **distinct fields**.
+- [ ] Pod-level resources, init containers, native sidecars, and overhead follow exact version semantics.
+- [ ] Pod resource-time uses actual active intervals rather than multiplying an end-of-month snapshot.
+- [ ] HPA desired replicas are never mistaken for live running Pods.
+- [ ] VPA recommendations are never mistaken for applied requests or live usage.
+- [ ] ResourceQuota and LimitRange recorded as **admission constraints**, not USD budgets.
+- [ ] Node pool instance types, lifecycles, and price rates carry validity windows.
+- [ ] Metric coverage / scrape intervals handle short-lived Jobs or mark proxy estimates explicitly.
+- [ ] Missing samples are never turned into zero usage or zero cost.
+- [ ] All time windows use UTC or explicitly converted accounting timezones.
 
-### 17.3. Cost pools và reconciliation
+### 17.3. Cost Pools and Reconciliation
 
-- [ ] Cloud billing export có account/project/subscription, resource ID, currency và period.
-- [ ] Phân biệt actual billed/effective cost với list-price/estimated cost.
-- [ ] Node VM bill không bị cộng lần hai cùng CPU/memory allocation rút từ node bill.
-- [ ] PVC/PV/cloud disk cùng asset không bị đếm thành nhiều dòng cost độc lập.
-- [ ] Dedicated LB/IP/storage được map đúng owner có bằng chứng.
-- [ ] Shared ingress/monitoring/control-plane/network có allocation rule được phê duyệt.
-- [ ] Idle/unallocated được tách riêng, không ép 100% vào teams vô căn cứ.
-- [ ] Discounts, credits, commitments/refunds và adjustments được xử lý nhất quán.
-- [ ] Có biến số `allocation_method_version` và hiệu lực khi thay công thức.
-- [ ] Có kiểm tra `allocated + idle + unattributed + adjustments = billed cost pool`.
-- [ ] Reconciliation gap, attribution confidence và data freshness được hiển thị.
-- [ ] Chỉ gọi realized savings sau khi cloud assets/billing thật đã xác minh.
+- [ ] Cloud billing export captures account/project/subscription, resource ID, currency, and period.
+- [ ] Distinguishes actual billed/effective cost from list-price/estimated cost.
+- [ ] Node VM bills are never double-counted alongside CPU/memory allocations carved from those nodes.
+- [ ] A PVC/PV/cloud disk sharing one asset is never counted as multiple independent cost lines.
+- [ ] Dedicated LBs, IPs, and storage mapped to owners with verifiable evidence.
+- [ ] Shared ingress, monitoring, control plane, and networking follow approved allocation rules.
+- [ ] Idle/unallocated separated clearly rather than stuffed arbitrarily onto teams.
+- [ ] Discounts, credits, commitments/refunds, and adjustments handled consistently.
+- [ ] `allocation_method_version` and effective dates tracked across formula updates.
+- [ ] Verified invariant: `allocated + idle + unattributed + adjustments = billed cost pool`.
+- [ ] Reconciliation gaps, attribution confidence, and data freshness surfaced clearly.
+- [ ] Realized savings reported only after cloud assets and billing exports confirm them.
 
-### 17.4. Vòng đời và cleanup
+### 17.4. Lifecycle and Cleanup
 
-- [ ] Preview namespace/Job có owner, retention và expiry workflow rõ.
-- [ ] Annotation expiry có controller/automation riêng hoặc được ghi là thông tin, **không giả định tự xóa**.
-- [ ] Xóa Deployment được kiểm tra với Service/Ingress/Gateway ngoài controller chain.
-- [ ] StatefulSet `persistentVolumeClaimRetentionPolicy` và PVC ownership được review trước scale-down/delete.
-- [ ] PV `reclaimPolicy`, CSI finalizers và actual cloud disk cleanup được xác minh.
-- [ ] VolumeSnapshots, backups, legal hold và RPO/RTO đã được đối soát.
-- [ ] Public IP, cloud LB, NAT/private endpoints còn tồn tại được kiểm kê.
-- [ ] Node autoscaler/min size, PDB/HA buffer và commitments được đánh giá trước tiết kiệm compute.
-- [ ] Không force-remove finalizers hoặc xóa PVC/PV/disks khi owner/data retention chưa rõ.
-- [ ] Cloud assets đã deprovision có verification timestamp và billing follow-up.
-- [ ] Orphan candidates có ticket/owner/approval/rollback, không auto-delete theo heuristics đơn giản.
+- [ ] Preview namespaces/Jobs have explicit owners, retention, and expiry workflows.
+- [ ] Expiry annotations have enforcing controllers/automation or are marked informational—**never assumed auto-deleting**.
+- [ ] Deployment deletions check external Services/Ingresses/Gateways outside controller chains.
+- [ ] StatefulSet `persistentVolumeClaimRetentionPolicy` and PVC ownership reviewed before scale-down/deletion.
+- [ ] PV `reclaimPolicy`, CSI finalizers, and actual cloud disk cleanup verified.
+- [ ] VolumeSnapshots, backups, legal holds, and RPO/RTO reconciled.
+- [ ] Lingering public IPs, cloud LBs, and NAT/private endpoints inventoried.
+- [ ] Node autoscaler/min size, PDB/HA buffers, and commitments evaluated before cutting compute.
+- [ ] Never force-remove finalizers or delete PVCs/PVs/disks when ownership or data retention is unclear.
+- [ ] Deprovisioned cloud assets carry verification timestamps and billing follow-up.
+- [ ] Orphan candidates go through tickets, owners, approvals, and rollbacks—never blind heuristic auto-deletion.
 
-### 17.5. Bảo mật và vận hành
+### 17.5. Security and Operations
 
-- [ ] Các lệnh lab/điều tra dùng namespace và RBAC chỉ đọc khi không cần thay đổi.
-- [ ] Không yêu cầu cluster-admin để đọc quota/metrics cho report.
-- [ ] Không xuất Secrets, tokens, kubeconfig keys hoặc full Pod env values vào FinOps dashboard.
-- [ ] Cost collector chỉ thu metadata cần thiết, tránh high cardinality và lộ customer data.
-- [ ] Team chỉ được xem dữ liệu chi phí thuộc phạm vi được phê duyệt.
-- [ ] Có owner cho billing export/cost database, retention, encryption và access audit.
-- [ ] SLO và availability được kiểm tra cùng đề xuất right-sizing/scale-down.
-- [ ] GitOps drift detection có cả phía Kubernetes và external cloud resources.
-- [ ] Có runbook cho cost spike, billing mismatch, owner dispute và decommission.
-- [ ] Sau cleanup, xác minh application health, data retention và cloud bill adjustment.
+- [ ] Lab and investigation commands use read-only namespaces and RBAC when no edits are needed.
+- [ ] Never request `cluster-admin` to read quotas/metrics for reporting.
+- [ ] Never export Secrets, tokens, kubeconfig keys, or full Pod env values to FinOps dashboards.
+- [ ] Cost collectors pull only necessary metadata to prevent high cardinality and customer-data leaks.
+- [ ] Teams view cost data scoped to their authorized boundaries.
+- [ ] Billing exports and cost databases have clear owners, retention, encryption, and access audits.
+- [ ] SLOs and availability reviewed alongside right-sizing or scale-down proposals.
+- [ ] GitOps drift detection spans both Kubernetes and external cloud resources.
+- [ ] Runbooks cover cost spikes, billing mismatches, owner disputes, and decommissioning.
+- [ ] Post-cleanup checks verify app health, data retention, and cloud invoice adjustments.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Resource request khác resource usage như thế nào?
-2. CPU limit 500m có nghĩa container tiêu thụ 500m liên tục không?
-3. Khi cloud tính phí VM/node theo uptime, giảm CPU request có chắc làm cloud bill giảm ngay không?
-4. Vì sao `ResourceQuota.requests.cpu` không phải hạn mức USD?
-5. `LimitRange` và `ResourceQuota` bổ sung cho nhau thế nào?
-6. Những cost pools nào có thể tiếp tục phát sinh sau khi Pod bị xóa?
-7. Service kiểu `LoadBalancer` có thể tạo tài nguyên cloud nào?
-8. Vì sao phải giữ bảng liên kết Service UID với cloud LB ID?
-9. Xóa Deployment có tự xóa mọi PVC và LB của ứng dụng không?
-10. `persistentVolumeReclaimPolicy: Retain` có hàm ý gì đối với chi phí?
-11. `Delete` reclaim policy có bảo đảm cloud disk biến mất tức thì trong mọi sự cố không?
-12. Khi StatefulSet scale xuống 0, PVC có chắc bị xóa không?
-13. VolumeSnapshot và backup ngoài Kubernetes có thể có vòng đời khác PVC không?
-14. Vì sao không force-remove một finalizer chưa biết owner?
-15. Annotation `expires-at` có tự động kích hoạt deletion trong Kubernetes chuẩn không?
-16. Kubernetes `ttlSecondsAfterFinished` áp cho loại resource nào?
-17. Vì sao CronJob history limits không thay thế storage retention của file export?
-18. Một node không có app Pods có thể vẫn phát sinh phí không? Vì sao?
-19. Idle node cost có luôn là lãng phí có thể xóa ngay không?
-20. Ba nhóm cost pool lớn nên phân loại trước khi phân bổ là gì?
-21. Tại sao `Pod UID` hữu ích hơn `pod.name` trong cost history?
-22. Vì sao cần owner history/temporal join thay vì chỉ dùng namespace label hiện tại?
-23. Nếu Deployment có label team nhưng Pod template không có, Pod có tự nhận label không?
-24. Ai nên có quyền thay label cost-center ảnh hưởng chargeback?
-25. Namespace một team và namespace shared nhiều teams có thể dùng cùng một owner fallback rule không?
-26. Pod request 500m trong 2 giờ tạo bao nhiêu core-hours?
-27. Pod request memory 256Mi trong 2 giờ tạo bao nhiêu GiB-hours?
-28. Vì sao memory `Gi` và `G` không tương đương?
-29. Node cost $1.20/giờ, CPU weight 60%, 8 allocatable cores: rate CPU nội bộ bằng bao nhiêu?
-30. Với node đó, memory weight 40%, 32Gi: rate memory nội bộ bằng bao nhiêu?
-31. Workload A request 2 cores và 4Gi trong 10 giờ sẽ nhận bao nhiêu node allocation theo hai rates trên?
-32. Workload B request 1 core và 8Gi trong 10 giờ nhận bao nhiêu?
-33. Nếu node pool cost $12 trong 10 giờ, sau A và B còn bao nhiêu idle/unallocated?
-34. Thêm LB Orders $2, PVC Payments $1 và shared monitoring $3 chia 50/50: hai team nhận bao nhiêu?
-35. Vì sao không cộng thêm $12 node bill vào $2.40 + $2.10 allocations?
-36. Nếu muốn charge idle $7.50 cho hai team theo tỷ trọng allocation, cần công bố điều gì?
-37. Request-weighted allocation và usage-weighted allocation khác nhau ở câu hỏi nào?
-38. Một metrics sample từ `kubectl top` có đủ để chargeback một tháng không?
-39. CPU usage bị thiếu ở Job 10 giây có nghĩa Job tiêu thụ bằng 0 không?
-40. `kube-state-metrics` có tự cung cấp hóa đơn cloud sau discounts không?
-41. Cloud billing export có tự biết Pod UID và owner Kubernetes không?
-42. Tại sao nên dùng `node providerID` hoặc cloud VM ID khi join cost pool?
-43. Khi cloud billing export bị trễ, report phải ghi trạng thái gì?
-44. `allocated + idle + unattributed + adjustment` phải so với đại lượng nào?
-45. Tổng phân bổ khớp invoice có đủ chứng minh từng team owner đúng không?
-46. Showback và chargeback khác nhau thế nào?
-47. Một team đổi cost center giữa tháng thì chi phí trước ngày đổi thuộc ai?
-48. Khi HPA scale từ 5 đến 20 Pods trong 30 phút, vì sao không nhân 20 Pods với cả 24 giờ?
-49. Khi VPA tăng CPU request nhưng Node count không đổi, actual cloud compute bill có chắc tăng không?
-50. Nếu ResourceQuota chặn Pod mới của HPA, số tiền có thể dựa trên `maxReplicas` không?
-51. Vì sao GPU node cần attribution riêng thay vì chỉ coi GPU request như CPU cores?
-52. Một cloud disk không còn PVC trong cluster có chắc là orphan được phép xóa không?
-53. Một Service không còn endpoints nhưng có LB ngoài cloud có chắc phải xóa ngay không?
-54. Khi network egress tăng nhưng CPU requests không đổi, cần xem nguồn nào?
-55. Credit cloud hết hạn làm net bill tăng, điều đó có chứng minh workloads dùng nhiều hơn không?
-56. Vì sao phải tính chi phí observability pipeline trong shared platform cost?
-57. Những điều kiện nào cần xác minh trước khi kết luận realized savings sau cleanup?
-58. Vì sao ưu tiên owner mapping có audit thay vì tự lấy label do Pod gửi?
-59. Hai lý do không nên xóa namespace hết hạn theo annotation một cách tự động là gì?
-60. Một runbook decommission tối thiểu phải kiểm tra những nhóm tài nguyên và phê duyệt nào?
+1. How does a resource request differ from resource usage?
+2. Does a 500m CPU limit mean a container consumes 500m continuously?
+3. When a cloud bills VMs/nodes by uptime, does lowering CPU requests guarantee an immediate cloud bill drop?
+4. Why is `ResourceQuota.requests.cpu` not a USD budget cap?
+5. How do `LimitRange` and `ResourceQuota` complement each other?
+6. Which cost pools can keep accruing spend after a Pod is deleted?
+7. Which cloud resources can a `LoadBalancer` Service provision?
+8. Why must you maintain a mapping table linking Service UIDs to cloud LB IDs?
+9. Does deleting a Deployment automatically delete all PVCs and LBs for that application?
+10. What cost implication does `persistentVolumeReclaimPolicy: Retain` carry?
+11. Does a `Delete` reclaim policy guarantee a cloud disk vanishes instantaneously during failures?
+12. When a StatefulSet scales to 0, are PVCs guaranteed to be deleted?
+13. Can VolumeSnapshots and external backups have lifecycles separate from PVCs?
+14. Why shouldn't you force-remove a finalizer with an unknown owner?
+15. Does an `expires-at` annotation automatically trigger deletion in standard Kubernetes?
+16. Which resource type does Kubernetes `ttlSecondsAfterFinished` apply to?
+17. Why don't CronJob history limits replace storage retention for exported files?
+18. Can a node running zero app Pods still incur costs? Why?
+19. Is idle node cost always waste you should immediately delete?
+20. What are the three main cost-pool categories to separate before allocating?
+21. Why is `Pod UID` more reliable than `pod.name` in cost history?
+22. Why are ownership history and temporal joins needed instead of current namespace labels?
+23. If a Deployment carries a team label yet its Pod template does not, do Pods automatically inherit that label?
+24. Who should be permitted to edit `cost-center` labels affecting chargeback?
+25. Can a single-team namespace and a multi-team shared namespace use the exact same owner fallback rule?
+26. A Pod requests 500m CPU for 2 hours—how many core-hours is that?
+27. A Pod requests 256Mi memory for 2 hours—how many GiB-hours is that?
+28. Why are `Gi` and `G` memory units not identical?
+29. Node cost $1.20/hour, CPU weight 60%, 8 allocatable cores: what is the internal CPU rate?
+30. For that same node, memory weight 40%, 32Gi: what is the internal memory rate?
+31. Workload A requests 2 cores and 4Gi for 10 hours—what is its node allocation under those rates?
+32. Workload B requests 1 core and 8Gi for 10 hours—what is its allocation?
+33. If the node pool costs $12 over 10 hours, how much idle/unallocated remains after A and B?
+34. Add Orders LB $2, Payments PVC $1, and shared monitoring $3 split 50/50: what does each team get?
+35. Why don't you add the $12 node bill on top of the $2.40 + $2.10 allocations?
+36. If policy charges back the $7.50 idle proportionally by allocation, what must be published?
+37. What different questions do request-weighted allocation and usage-weighted allocation answer?
+38. Is a single `kubectl top` sample enough for monthly chargeback?
+39. Does missing CPU usage on a 10-second Job mean it consumed zero CPU?
+40. Does `kube-state-metrics` automatically supply post-discount cloud invoices?
+41. Does a cloud billing export inherently know Pod UIDs and Kubernetes owners?
+42. Why use `node providerID` or cloud VM IDs when joining cost pools?
+43. When cloud billing exports lag, what status must reports display?
+44. What must `allocated + idle + unattributed + adjustment` reconcile against?
+45. Does total allocated matching the invoice prove every team's owner mapping is right?
+46. How do showback and chargeback differ?
+47. If a team changes cost centers mid-month, who owns spend prior to the change date?
+48. When HPA scales from 5 to 20 Pods for 30 minutes, why shouldn't you multiply 20 Pods across 24 hours?
+49. When VPA raises CPU requests while Node count stays unchanged, is the actual cloud compute bill guaranteed to rise?
+50. If ResourceQuota blocks new HPA Pods, can spend be billed based on `maxReplicas`?
+51. Why do GPU nodes need dedicated attribution instead of treating GPU requests like CPU cores?
+52. Is a cloud disk without a matching cluster PVC automatically an orphan safe to delete?
+53. Is a Service with zero endpoints yet an external cloud LB always safe to delete immediately?
+54. When network egress climbs while CPU requests stay flat, which sources should you inspect?
+55. An expiring cloud credit raises the net bill—does that prove workloads consumed more?
+56. Why include observability pipeline costs in shared platform pools?
+57. Which conditions must be verified before claiming realized savings after cleanup?
+58. Why prefer audited owner mappings over trusting Pod-supplied labels alone?
+59. What are two reasons not to auto-delete expired namespaces based purely on an annotation?
+60. Which resource groups and approvals must a minimal decommission runbook verify?
 
-### 18.1. Gợi ý trả lời
+### 18.1. Suggested Answers
 
-1. Request là tài nguyên được khai báo/đặt chỗ cho scheduling; usage là tiêu thụ được đo trong runtime.
-2. Không; 500m là giới hạn CPU, usage thực phụ thuộc tải.
-3. Không; node vẫn có thể được tính phí cho uptime, chỉ giảm bill khi billed capacity/time hoặc dịch vụ tính theo usage thực thay đổi.
-4. ResourceQuota giới hạn quantities/objects trong namespace, không đo giá tiền cloud.
-5. LimitRange per-object defaults/min/max; ResourceQuota tổng resource/objects.
-6. PVC/PV/disk, snapshots/backup, LB/IP, egress, node, commitments và dịch vụ liên quan.
-7. External load balancer/forwarding resources/IP/network processing theo provider.
-8. Để ghép đúng resource Kubernetes với dòng chi phí và cleanup backend.
-9. Không; mỗi loại có lifecycle, ownerReferences và external cleanup riêng.
-10. Dữ liệu/backend thường được giữ, phí storage có thể tiếp tục.
-11. Không; controller/CSI/IAM/network/finalizers có thể lỗi hoặc delay.
-12. Không; retention policy có thể giữ PVC.
-13. Có, backup/snapshot backend và policies độc lập.
-14. Có thể bỏ qua cleanup, khiến external asset orphan và mất dấu owner.
-15. Không; cần automation/controller riêng.
-16. `Job` sau khi hoàn thành theo TTL controller.
-17. Job object retention không quản lý file/object storage được Job tạo.
-18. Có; cloud có thể tính phí VM/GPU và commitments khi vẫn provisioned.
-19. Không; có thể là HA buffer/DR/SLO/reservation.
-20. Direct, shared và idle/unallocated.
-21. UID phân biệt vòng đời object khi recreate hoặc tên được tái sử dụng.
-22. Owner có thể thay giữa kỳ; latest-label join gây hồi tố sai.
-23. Không tự động; PodTemplate labels cần được khai hoặc mutate có chủ đích.
-24. Owner/platform/finance thông qua RBAC/admission/GitOps và approval workflow.
-25. Không luôn; namespace shared cần workload-level attribution.
-26. `0,5 core × 2h = 1 core-hour`.
-27. `0,25Gi × 2h = 0,5 GiB-hour`.
-28. Gi là binary unit, G là decimal unit.
+1. Request is declared/reserved capacity for scheduling; usage is live consumption measured at runtime.
+2. No; 500m is a CPU cap, while live usage depends on load.
+3. No; nodes may still be billed for uptime—cash bills drop only when billed capacity/uptime or usage-billed services change.
+4. ResourceQuota caps quantities/objects in a namespace, not cloud dollar prices.
+5. LimitRange enforces per-object defaults/min/max; ResourceQuota caps aggregate resources/objects.
+6. PVCs/PVs/disks, snapshots/backups, LBs/IPs, egress, nodes, commitments, and related managed services.
+7. External load balancers, forwarding resources, IPs, and network processing depending on provider.
+8. To link the exact Kubernetes resource to billing lines and backend cleanup.
+9. No; each type has independent lifecycles, `ownerReferences`, and external cleanup paths.
+10. Data/backends are preserved, so storage charges can continue.
+11. No; controller/CSI/IAM/network/finalizer issues can fail or delay deletion.
+12. No; retention policies may preserve PVCs.
+13. Yes, backup/snapshot backends and policies run independently.
+14. Doing so can skip cleanup, stranding external assets as unowned orphans.
+15. No; dedicated automation/controllers are required.
+16. Finished `Job` objects managed by the TTL controller.
+17. Job object retention does not manage files/object storage written by the Job.
+18. Yes; clouds can still bill provisioned VMs/GPUs and commitments.
+19. No; it may be HA buffers, DR, SLO headroom, or intentional reservations.
+20. Direct, shared, and idle/unallocated.
+21. UIDs distinguish object lifecycles across recreations and name reuse.
+22. Owners can transfer mid-period; latest-label joins distort past periods.
+23. Not automatically; PodTemplate labels must be explicitly declared or mutated.
+24. Owners/platform/finance via RBAC, admission, GitOps, and approval workflows.
+25. Not always; shared namespaces require workload-level attribution.
+26. `0.5 core × 2h = 1 core-hour`.
+27. `0.25Gi × 2h = 0.5 GiB-hour`.
+28. `Gi` is binary, `G` is decimal.
 29. `$1.20 × 0.60 / 8 = $0.09/core-hour`.
 30. `$1.20 × 0.40 / 32 = $0.015/GiB-hour`.
 31. `2×10×0.09 + 4×10×0.015 = $2.40`.
 32. `1×10×0.09 + 8×10×0.015 = $2.10`.
-33. `$12.00-$2.40-$2.10=$7.50`.
-34. Orders `$5.90`, Payments `$4.60`; idle `$7.50`; total `$18`.
-35. Vì allocations là **thành phần** của node bill $12, không phải khoản cộng thêm.
-36. Idle allocation rule, method version, recipients, effective date và approval.
-37. Ai đặt chỗ capacity so với ai đã tiêu thụ tài nguyên đo được.
-38. Không; chỉ là metric gần thời điểm đọc, cần historical coverage.
-39. Không; missing metrics cần proxy/estimate có confidence.
-40. Không; kube-state-metrics tập trung object state, không có invoice thật.
-41. Không mặc định; cần Kubernetes/cloud ID mapping.
-42. Stable identity giúp tránh nhầm instance/node recreate, rename.
-43. Estimated/preliminary/finalized, data freshness và source.
-44. Actual/effective billed cost pool đã chọn theo cùng kỳ và currency.
-45. Không; vẫn có thể gán sai owners hoặc double-count nội bộ nếu tổng bị bù trừ.
-46. Showback minh bạch hóa; chargeback ảnh hưởng ngân sách/thu phí nội bộ có kiểm toán.
-47. Theo owner history valid-from/valid-to, trước chuyển quyền thuộc owner cũ nếu được chứng minh.
-48. Phải dùng Pod lifetimes/time intervals thực, không nhân peak count cả ngày.
-49. Không chắc; có thể chỉ thay cost attribution/capacity reserved trong node pool hiện tại.
-50. Không; tính Pods thực theo thời gian và cloud cost pools.
-51. Device sharing/MIG, node GPU pricing, utilization và idle khác CPU.
-52. Không; có thể được giữ theo retention, DR, backup hoặc do controller lỗi.
-53. Không chắc; phải xem DNS/traffic/owner/shared dependencies/maintenance.
-54. Cloud network billing, flow logs, LB/NAT và application traffic.
-55. Không; gross usage có thể giữ nguyên nhưng credits thay.
-56. Observability sử dụng compute/storage/ingest và có cost thực.
-57. Deprovision thực, billing adjustment, commitments, traffic/SLO và thời gian tương ứng.
-58. Label tự khai có thể bị đổi để chuyển tiền, owner phải có provenance.
-59. Có thể có production data/retention hoặc TTL chưa được owner gia hạn/approve; cần safeguards.
-60. Business sign-off, traffic/DNS, workload controllers, Services/LBs/IP, PVC/PV/backup, IAM, node, audit và billing follow-up.
+33. `$12.00 - $2.40 - $2.10 = $7.50`.
+34. Orders `$5.90`, Payments `$4.60`, idle `$7.50`, total `$18`.
+35. Because allocations are **pieces of** the $12 node bill, not extra charges on top.
+36. Idle allocation rule, method version, recipients, effective date, and approvals.
+37. Who reserved capacity vs. who consumed measured resources.
+38. No; it is one recent sample and lacks historical coverage.
+39. No; missing metrics need confidence-tagged proxies/estimates.
+40. No; `kube-state-metrics` exposes object state, not real invoices.
+41. Not by default; requires Kubernetes-to-cloud ID mappings.
+42. Stable identities avoid mismatches when instances/nodes recreate or rename.
+43. `estimated`/`preliminary`/`finalized`, data freshness, and source.
+44. The selected actual/effective billed cost pool for the exact same period and currency.
+45. No; teams could still be misattributed or internally misbalanced if errors cancel out.
+46. Showback creates visibility; chargeback enforces audited financial accountability.
+47. Per `valid_from`/`valid_to` ownership history, spend prior to transfer belongs to the prior owner where evidenced.
+48. Use actual Pod lifetimes and intervals rather than multiplying peak count across the whole day.
+49. Not necessarily; it may merely reallocate reserved capacity within existing nodes.
+50. No; count actual Pods over their active intervals and real cloud cost pools.
+51. Device sharing/MIG, GPU node pricing, utilization, and idle differ from CPUs.
+52. No; it may be held under retention, DR, backups, or a controller failure.
+53. Not necessarily; inspect DNS, traffic, owners, shared dependencies, and maintenance.
+54. Cloud network billing, flow logs, LB/NAT metrics, and app traffic.
+55. No; gross usage may be flat while credits changed.
+56. Observability consumes real compute, storage, and ingest spend.
+57. Real deprovisioning, billing adjustments, commitments, traffic/SLO health, and elapsed billing time.
+58. Self-declared labels can be modified to shift bills; ownership needs provenance.
+59. Production/retained data may exist or owners may have pending renewals/approvals; safeguards are essential.
+60. Business sign-off, traffic/DNS, workload controllers, Services/LBs/IPs, PVCs/PVs/backups, IAM, nodes, auditing, and billing follow-up.
 
-## Tổng kết
+## Summary
 
-**Đối soát chi phí Kubernetes không chỉ là cộng CPU/memory requests.** Một báo cáo có thể tái lập phải nối **danh tính owner và lịch sử sở hữu**, **Pod/resource UID theo thời gian**, **requests/usage/allocatable metrics**, **cloud asset IDs** và **billing exports**. Requests giúp đánh giá capacity được đặt chỗ; usage giúp tối ưu; ResourceQuota/LimitRange đặt guardrails; chỉ **cloud billing/contract** mới giải thích số tiền thực sự bị tính theo cost pool.
+**Kubernetes cost reconciliation requires more than summing CPU/memory requests.** A reproducible report connects **owner identities and ownership history**, **Pod/resource UIDs across time**, **requests/usage/allocatable metrics**, **cloud asset IDs**, and **billing exports**. Requests measure reserved capacity; usage drives optimization; ResourceQuota/LimitRange enforce guardrails; and only **cloud billing/contracts** reveal actual charges per cost pool.
 
-Khi phân bổ, hãy tách **direct costs**, **shared overhead**, **idle/unallocated** và **những khoản chưa rõ owner**, chọn phương pháp đã được phê duyệt, lưu version/độ tin cậy và kiểm tra **tổng phân bổ cộng residual bằng đúng cost pool**. Ví dụ 10 giờ trong bài minh họa node + LB + PVC + monitoring có tổng **$18.00**, được gán **$5.90 cho Orders**, **$4.60 cho Payments** và **$7.50 idle/unallocated**; các con số này là **bài tập giả định**, không phải cloud pricing.
+When allocating, separate **direct costs**, **shared overhead**, **idle/unallocated**, and **unknown-owner items**, publish approved versioned methods with confidence flags, and verify **`allocated + residual = cost pool`**. The 10-hour example spanning nodes + LB + PVC + monitoring totaled **$18.00**, allocating **$5.90 to Orders**, **$4.60 to Payments**, and **$7.50 idle/unallocated**; all figures are **hypothetical exercises**, not real cloud pricing.
 
-Chi phí có thể tiếp tục sau khi ứng dụng tắt vì **PVC/PV `Retain`, snapshots, LoadBalancers, IPs, node capacity và financial commitments** có vòng đời độc lập. Vì vậy hãy quản lý rõ **owner, lifecycle, retention, expiry, finalizers, cloud inventory và cleanup approvals**; không xóa tài nguyên chỉ vì không thấy Pod sử dụng ở thời điểm hiện tại. Trong vận hành an toàn, một thay đổi được coi là tiết kiệm thành công khi **workload vẫn đáp ứng SLO, dữ liệu vẫn được bảo vệ và khoản giảm phí được xác minh bằng đối soát hóa đơn/capacity thực**, không chỉ bằng một dự báo từ requests.
-
-
-
-
-
-
+Costs can continue after apps shut down because **`Retain` PVCs/PVs, snapshots, LoadBalancers, IPs, node capacity, and financial commitments** carry independent lifecycles. Always manage **owners, lifecycles, retention, expiry, finalizers, cloud inventories, and cleanup approvals**—never delete resources just because zero Pods appear right now. In safe operations, a cost optimization succeeds only when **workloads still meet SLOs, data remains protected, and savings are verified against real invoices and deprovisioned capacity**, rather than relying solely on request-based projections.

@@ -1,29 +1,29 @@
-# Tham chiếu tài nguyên mạng có sẵn qua data source
+# Referencing Existing Network Resources via Data Sources
 
-## Mục tiêu
+## Objectives
 
-Trong nhiều hệ thống, Terraform không sở hữu toàn bộ hạ tầng mạng. Một nhóm platform có thể đã tạo VPC, subnet, route table, security group hoặc private DNS zone; các nhóm ứng dụng chỉ cần triển khai workload vào mạng dùng chung đó. Tạo lại những tài nguyên này trong từng module sẽ gây trùng lặp, sai lệch cấu hình và xung đột ownership.
+In many systems, Terraform does not own the entire network infrastructure. A platform team may already have created the VPC, subnets, route tables, security groups, or private DNS zones; application teams simply need to deploy workloads into that shared network. Recreating these resources in each module causes duplication, configuration divergence, and ownership conflicts.
 
-Terraform data source cho phép đọc thông tin của tài nguyên hoặc dữ liệu đã tồn tại từ provider rồi dùng kết quả trong cấu hình. Data source giúp module tham chiếu VPC, subnet, security group hoặc hosted zone mà không nhận trách nhiệm tạo hay quản lý vòng đời của chúng. Để dùng an toàn, cần chọn tiêu chí truy vấn ổn định, kiểm tra số lượng kết quả, hiểu thời điểm provider đọc dữ liệu và bảo đảm quyền đọc của identity chạy Terraform.
+Terraform data sources allow reading information about existing resources or data from a provider and using the results in configuration. Data sources let modules reference VPCs, subnets, security groups, or hosted zones without taking over responsibility for creating or managing their lifecycle. To use them safely, choose stable query criteria, verify result cardinality, understand when the provider reads the data, and ensure the identity running Terraform has read permissions.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Mạng và kết nối`, bài này tập trung tham chiếu tài nguyên mạng có sẵn qua data source để các module có thể tích hợp với mạng dùng chung mà vẫn giữ ranh giới ownership rõ ràng.
+This lesson belongs to module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. The module teaches practical infrastructure management with Terraform and HCL, from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployments. In the `Network Infrastructure` chapter, this lesson focuses on referencing existing network resources via data sources so modules can integrate with shared networks while preserving clear ownership boundaries.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-- Phân biệt `data` block với `resource` block và `terraform import`.
-- Truy vấn VPC, subnet, security group, route table và DNS zone đã tồn tại.
-- Chọn giữa tra cứu bằng ID, filter hoặc tag.
-- Xác minh truy vấn trả về đúng số lượng tài nguyên mong muốn.
-- Dùng `for_each` để đọc thuộc tính của nhiều subnet đã tìm được.
-- Tham chiếu kết quả data source trong resource, module và output.
-- Giải thích thời điểm data source được đọc trong plan/apply và tác động của dependency.
-- Tránh truy vấn mơ hồ, phụ thuộc tên không ổn định hoặc quyền đọc quá rộng.
-- Thiết kế module nhận ID mạng qua input và công bố output có hợp đồng rõ ràng.
-- Xử lý lỗi không tìm thấy, nhiều kết quả, dữ liệu cũ và provider permission.
+- Distinguish `data` blocks from `resource` blocks and `terraform import`.
+- Query existing VPCs, subnets, security groups, route tables, and DNS zones.
+- Choose between lookups by ID, filter, or tag.
+- Verify queries return the expected number of resources.
+- Use `for_each` to read attributes of multiple discovered subnets.
+- Reference data source results in resources, modules, and outputs.
+- Explain when data sources are read during plan/apply and the impact of dependencies.
+- Avoid ambiguous queries, unstable name dependencies, or overly broad read permissions.
+- Design modules that accept network IDs via inputs and publish clear output contracts.
+- Handle not-found errors, multiple results, stale data, and provider permissions.
 
-## Data source là gì?
+## What Is a Data Source?
 
-Data source là một cấu hình chỉ đọc do provider cung cấp. Terraform gọi provider để tìm hoặc đọc dữ liệu, sau đó đưa các thuộc tính trả về vào biểu thức HCL. Data source thường được khai báo bằng `data` block:
+A data source is a read-only construct provided by a provider. Terraform asks the provider to find or read data, then exposes the returned attributes in HCL expressions. Data sources are typically declared with a `data` block:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -31,22 +31,22 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Trong ví dụ, `aws_vpc` là data source type do AWS provider định nghĩa, còn `shared` là local name trong module. Thuộc tính trả về có thể được tham chiếu qua `data.aws_vpc.shared`, ví dụ `data.aws_vpc.shared.cidr_block` hoặc `.id`.
+In the example, `aws_vpc` is the data source type defined by the AWS provider, and `shared` is the local name in the module. Returned attributes can be referenced via `data.aws_vpc.shared`, such as `data.aws_vpc.shared.cidr_block` or `.id`.
 
-Data source không tạo VPC mới và không nhận ownership quản lý VPC. Nó yêu cầu provider đọc một VPC đã có trong account/region mà provider đang sử dụng. Nếu VPC bị thay đổi bên ngoài Terraform, data source có thể trả về giá trị mới ở lần refresh tiếp theo.
+A data source does not create a new VPC and does not take lifecycle ownership of the VPC. It instructs the provider to read an existing VPC in the account/region currently targeted by the provider. If the VPC changes outside Terraform, the data source may return updated values on the next refresh.
 
-### Data source và resource khác nhau thế nào?
+### How Do Data Sources Differ from Resources?
 
-| Tiêu chí | Data source (`data`) | Managed resource (`resource`) |
+| Criterion | Data source (`data`) | Managed resource (`resource`) |
 |---|---|---|
-| Mục đích | Đọc dữ liệu đã tồn tại | Tạo, cập nhật hoặc xóa tài nguyên do state quản lý |
-| Ownership | Không nhận ownership vòng đời | Terraform state theo dõi resource address và lifecycle |
-| Hành động chính | Read/query | Create, read/refresh, update, delete hoặc replace tùy provider |
-| Thay đổi cấu hình | Thay điều kiện truy vấn hoặc cách sử dụng kết quả | Có thể tạo plan thay đổi resource thật |
-| Ví dụ | Đọc VPC theo ID | Tạo VPC mới |
-| Khi không tìm thấy | Provider thường trả lỗi hoặc kết quả rỗng tùy data source | Terraform có thể tạo resource nếu plan yêu cầu |
+| Purpose | Read existing data | Create, update, or delete state-managed resources |
+| Ownership | Takes no lifecycle ownership | Terraform state tracks resource address and lifecycle |
+| Primary action | Read/query | Create, read/refresh, update, delete, or replace depending on provider |
+| Config change | Changes query criteria or how results are used | May generate a plan changing real resources |
+| Example | Read a VPC by ID | Create a new VPC |
+| When not found | Provider typically errors or returns empty results depending on data source | Terraform may create the resource if the plan requires it |
 
-Ví dụ resource tạo VPC mới:
+Example resource creating a new VPC:
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -56,7 +56,7 @@ resource "aws_vpc" "application" {
 }
 ```
 
-Ví dụ data source đọc VPC có sẵn:
+Example data source reading an existing VPC:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -64,38 +64,38 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Không khai báo cả resource và data source cho cùng một mục tiêu với ý định để Terraform “nhận ra” ownership tự động. Nếu muốn Terraform quản lý một resource đã tồn tại, cần dùng quy trình import phù hợp; nếu chỉ cần tham chiếu read-only, dùng data source.
+Do not declare both a resource and a data source for the same target expecting Terraform to "infer" ownership automatically. If you want Terraform to manage an existing resource, follow the appropriate import workflow; if you only need a read-only reference, use a data source.
 
-### Data source không thay thế import
+### Data Sources Do Not Replace Import
 
-`terraform import` gắn một resource đang tồn tại vào một resource address trong state để Terraform bắt đầu quản lý lifecycle của nó. Data source chỉ đọc dữ liệu và không chuyển ownership.
+`terraform import` binds an existing resource to a resource address in state so Terraform begins managing its lifecycle. A data source only reads data and does not transfer ownership.
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate approach |
 |---|---|
-| Ứng dụng cần biết VPC ID để tạo subnet riêng | Data source hoặc input VPC ID |
-| Platform team tiếp tục sở hữu VPC | Data source/reference contract |
-| Chuyển một VPC cũ sang Terraform ownership | Resource block và quy trình import |
-| Chỉ cần lấy CIDR của subnet có sẵn | Data source subnet |
-| Muốn Terraform cập nhật route table hiện có | Import resource phù hợp rồi quản lý bằng resource block |
+| Application needs a VPC ID to create its own subnets | Data source or input VPC ID |
+| Platform team retains ownership of the VPC | Data source/reference contract |
+| Bring a legacy VPC under Terraform ownership | Resource block and import workflow |
+| Only need the CIDR of an existing subnet | Subnet data source |
+| Want Terraform to update an existing route table | Import the appropriate resource and manage with a resource block |
 
-Ranh giới này rất quan trọng trong mô hình shared network: một nhóm sở hữu network foundation, các nhóm consumer tham chiếu output/ID thay vì cùng quản lý một tài nguyên trong nhiều state.
+This boundary is critical in a shared network model: one team owns the network foundation, while consumer teams reference outputs/IDs rather than managing the same resource across multiple states.
 
-## Chọn cách truy vấn tài nguyên mạng
+## Choosing How to Query Network Resources
 
-Provider thường cung cấp một hoặc nhiều cách tra cứu:
+Providers typically offer one or more lookup methods:
 
-- **ID trực tiếp:** ổn định và rõ ràng nếu ID đã được truyền từ workspace/module khác.
-- **Filter:** tìm theo thuộc tính như VPC ID, CIDR, trạng thái hoặc loại tài nguyên.
-- **Tag/label:** tìm theo metadata do tổ chức quản lý, ví dụ `Environment=prod` hoặc `NetworkRole=shared`.
-- **Tên hoặc domain:** phù hợp với dịch vụ có tên định danh, nhưng cần xác định rõ account, region và private/public scope.
+- **Direct ID:** stable and unambiguous when the ID is passed from another workspace/module.
+- **Filter:** search by attributes such as VPC ID, CIDR, state, or resource type.
+- **Tag/label:** search by organization-managed metadata, such as `Environment=prod` or `NetworkRole=shared`.
+- **Name or domain:** suitable for named services, though account, region, and private/public scope must be specified.
 
-Ưu tiên ID rõ ràng khi đã có contract giữa các module hoặc workspace. Dùng filter/tag khi cần discovery có kiểm soát. Tránh tìm theo tên chung như `default`, `main` hoặc một phần chuỗi không duy nhất.
+Prefer explicit IDs when a contract already exists between modules or workspaces. Use filters/tags when controlled discovery is needed. Avoid querying by generic names such as `default`, `main`, or non-unique substrings.
 
-### Tra cứu VPC bằng ID
+### Looking Up a VPC by ID
 
 ```hcl
 variable "shared_vpc_id" {
-  description = "ID của VPC do platform team quản lý."
+  description = "ID of the VPC managed by the platform team."
   type        = string
 }
 
@@ -108,11 +108,11 @@ output "shared_vpc_cidr" {
 }
 ```
 
-Đây là cách trực tiếp và dễ review. Provider phải được cấu hình đúng account và region chứa VPC. Một VPC ID hợp lệ ở account khác hoặc region khác sẽ không được tìm thấy bằng provider hiện tại.
+This is the most direct and review-friendly approach. The provider must be configured for the right account and region containing the VPC. A valid VPC ID in another account or region will not be found by the current provider.
 
-### Tra cứu VPC bằng tag
+### Looking Up a VPC by Tag
 
-Khi ID không được truyền sẵn, có thể tìm VPC theo tag và trạng thái:
+When an ID is not supplied upfront, you can look up a VPC by tag and state:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -128,13 +128,13 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Ví dụ dùng filter theo AWS provider. Cần bảo đảm tag `NetworkRole=shared` là duy nhất trong phạm vi account/region đang truy vấn. Nếu có nhiều VPC phù hợp, data source có thể báo lỗi do kết quả không đơn nhất. Không dùng tag tự do do nhiều nhóm có thể đặt trùng hoặc thay đổi ngoài quy trình quản trị.
+The example uses filters according to the AWS provider. Ensure the tag `NetworkRole=shared` is unique within the queried account/region scope. If multiple VPCs match, the data source may fail due to non-unique results. Do not rely on ad-hoc tags that multiple teams might duplicate or alter outside governance.
 
-### Filter theo nhiều thuộc tính
+### Filtering by Multiple Attributes
 
-Filter thường kết hợp theo logic AND giữa các filter block; mỗi `values` có thể chứa một hoặc nhiều giá trị phù hợp với quy tắc của provider/API. Đọc tài liệu data source của provider để hiểu chính xác semantics, wildcard và thuộc tính được hỗ trợ.
+Filters generally combine with AND logic across filter blocks; each `values` list can contain one or more entries per provider/API rules. Read the provider's data source documentation to understand exact semantics, wildcards, and supported attributes.
 
-Ví dụ, tìm subnet thuộc VPC cụ thể và có tag Tier là private:
+For example, finding subnets belonging to a specific VPC with tag `Tier` set to `private`:
 
 ```hcl
 data "aws_subnets" "private" {
@@ -150,11 +150,11 @@ data "aws_subnets" "private" {
 }
 ```
 
-Kết quả `data.aws_subnets.private.ids` là danh sách subnet ID. Data source này tìm nhiều kết quả, phù hợp khi một VPC có nhiều private subnet ở các Availability Zone.
+The result `data.aws_subnets.private.ids` is a list of subnet IDs. This data source finds multiple results, fitting cases where a VPC has multiple private subnets across Availability Zones.
 
-## Tham chiếu nhiều subnet từ VPC dùng chung
+## Referencing Multiple Subnets from a Shared VPC
 
-Trong nhiều hệ thống, module ứng dụng cần danh sách subnet riêng để gắn load balancer hoặc compute. Có thể kết hợp data source danh sách với data source đọc từng subnet.
+In many systems, an application module needs individual subnet attributes to attach load balancers or compute. You can combine a list data source with a per-subnet data source.
 
 ```hcl
 data "aws_subnets" "private" {
@@ -176,12 +176,12 @@ data "aws_subnet" "private" {
 }
 
 output "private_subnet_ids" {
-  description = "Các subnet private hiện có trong shared VPC."
+  description = "Available private subnets in the shared VPC."
   value       = sort(tolist(data.aws_subnets.private.ids))
 }
 
 output "private_subnet_cidrs" {
-  description = "CIDR của từng private subnet."
+  description = "CIDR of each private subnet."
   value = {
     for subnet_id, subnet in data.aws_subnet.private :
     subnet_id => subnet.cidr_block
@@ -189,30 +189,30 @@ output "private_subnet_cidrs" {
 }
 ```
 
-`aws_subnets` trả về tập ID. `toset` loại bỏ trùng lặp và cung cấp key ổn định cho `for_each`; mỗi instance `data.aws_subnet.private` đọc thêm CIDR, Availability Zone và các thuộc tính khác. Output đầu tiên sắp xếp ID để kết quả ổn định khi hiển thị; output thứ hai trả map từ subnet ID tới CIDR.
+`aws_subnets` returns a collection of IDs. `toset` deduplicates and provides stable keys for `for_each`; each `data.aws_subnet.private` instance reads the CIDR, Availability Zone, and other attributes. The first output sorts IDs for deterministic display; the second returns a map from subnet ID to CIDR.
 
-Không dùng chỉ số của danh sách làm key `for_each` nếu thứ tự kết quả từ API có thể thay đổi. Dùng ID hoặc một định danh ổn định để tránh Terraform xem cùng subnet như một instance khác khi thứ tự danh sách thay đổi.
+Do not use list indexes as `for_each` keys if API return order can change. Use IDs or stable identifiers so Terraform does not treat the same subnet as a different instance when list order changes.
 
-### Kiểm tra số lượng subnet
+### Checking Subnet Count
 
-Một ứng dụng có thể yêu cầu ít nhất hai private subnet ở các Availability Zone khác nhau. Có thể kiểm tra điều kiện này bằng `check` hoặc precondition phù hợp. Ví dụ `check` để cảnh báo:
+An application may require at least two private subnets in different Availability Zones. You can verify this condition with a `check` block or appropriate precondition. Example `check` for warning:
 
 ```hcl
 check "private_subnet_count" {
   assert {
     condition     = length(data.aws_subnets.private.ids) >= 2
-    error_message = "Shared VPC cần ít nhất hai private subnet."
+    error_message = "Shared VPC needs at least two private subnets."
   }
 }
 ```
 
-Check block phát cảnh báo khi assertion sai và không phải hard gate. Nếu số lượng subnet là điều kiện bắt buộc trước khi tạo workload, đặt precondition tại resource hoặc data source downstream phù hợp, hoặc dùng validation/policy gate có hành vi chặn rõ ràng.
+A `check` block emits a warning when an assertion fails and is not a hard gate. If subnet count is a mandatory requirement before creating workloads, place a precondition on the downstream resource or data source, or use a validation/policy gate with explicit blocking behavior.
 
-Ngoài số lượng, kiểm tra subnet thuộc đúng VPC, đúng Tier, đúng Availability Zone và không trùng CIDR theo yêu cầu kiến trúc. Không giả định hai subnet khác ID đồng nghĩa chúng ở hai AZ khác nhau.
+Beyond count, verify that subnets belong to the right VPC, right Tier, right Availability Zones, and do not overlap CIDRs per architectural requirements. Do not assume two subnets with different IDs are in two different AZs.
 
-## Đọc security group đã tồn tại
+## Reading Existing Security Groups
 
-Ứng dụng thường cần tham chiếu security group do network/security team quản lý thay vì tạo rule mới. Có thể truy vấn security group theo VPC và tag:
+Applications often need to reference security groups managed by the network/security team rather than creating new rules. You can query a security group by VPC and tag:
 
 ```hcl
 data "aws_security_group" "application" {
@@ -235,19 +235,19 @@ resource "aws_instance" "api" {
 }
 ```
 
-Data source chỉ lấy ID của security group. Terraform không quản lý hay tự sửa ingress/egress rule của security group đó. Nếu rule cần thay đổi, hãy trao đổi với owner hoặc dùng quy trình ownership/import phù hợp; không tạo một resource security group khác chỉ để “ghi đè” resource đang được nhóm khác quản lý.
+The data source only retrieves the security group ID. Terraform does not manage or automatically modify ingress/egress rules of that security group. If rules need changing, coordinate with the owner or use an appropriate ownership/import workflow; do not create another security group resource just to "override" a resource managed by another team.
 
-Filter cần đủ hẹp để xác định đúng một security group. Nếu tag không duy nhất, hãy thêm điều kiện hoặc chuyển sang truyền ID qua module input. Tránh chọn phần tử đầu tiên của một tập kết quả không xác định.
+Filters must be narrow enough to identify exactly one security group. If tags are not unique, add further conditions or switch to passing the ID via module input. Avoid picking the first element of an indeterminate result set.
 
-## Tham chiếu route table và DNS zone
+## Referencing Route Tables and DNS Zones
 
-### Route table
+### Route Tables
 
-Khi module cần đọc route table có sẵn, dùng data source theo ID hoặc tiêu chí provider hỗ trợ:
+When a module needs to read an existing route table, use a data source by ID or provider-supported criteria:
 
 ```hcl
 variable "private_route_table_id" {
-  description = "Route table do network team quản lý."
+  description = "Route table managed by the network team."
   type        = string
 }
 
@@ -260,11 +260,11 @@ output "private_route_table_routes" {
 }
 ```
 
-Ví dụ đọc thuộc tính route để hiển thị hoặc dùng trong điều kiện. Nếu cần thay đổi route, phải xác định resource owner và cơ chế quản lý route; data source không tạo quyền ghi hoặc ownership cho module consumer.
+This example reads route attributes for display or conditional logic. If routes need modification, identify the resource owner and route management mechanism; a data source does not grant write authority or ownership to a consumer module.
 
-### Route 53 hosted zone
+### Route 53 Hosted Zones
 
-Với DNS, data source có thể tìm hosted zone theo tên và phạm vi private/public:
+For DNS, data sources can find hosted zones by name and private/public scope:
 
 ```hcl
 data "aws_route53_zone" "internal" {
@@ -277,13 +277,13 @@ output "internal_zone_id" {
 }
 ```
 
-Tên domain có dấu chấm cuối theo dạng FQDN. Với private hosted zone, cần xác minh zone được liên kết với VPC mong muốn bằng inventory hoặc API/provider data phù hợp. Nếu có nhiều zone cùng tên trong account, thu hẹp truy vấn bằng zone ID hoặc tag nếu data source/provider version hỗ trợ.
+The domain name ends with a trailing dot in FQDN form. For a private hosted zone, verify the zone is associated with the intended VPC using inventory or appropriate API/provider data. If multiple zones share the same name in an account, narrow the query by zone ID or tags if supported by the data source/provider version.
 
-Data source đọc zone không đồng nghĩa module có quyền tạo record. Resource record cần quyền API riêng và phải tuân theo ownership của nhóm DNS.
+Reading a zone with a data source does not mean the module has permission to create records. Record resources require separate API permissions and must respect the DNS team's ownership.
 
-## Dùng data source trong resource và module
+## Using Data Sources in Resources and Modules
 
-Kết quả data source là biểu thức HCL bình thường. Có thể truyền ID vào resource:
+Data source results are ordinary HCL expressions. You can pass IDs into resources:
 
 ```hcl
 resource "aws_lb" "application" {
@@ -295,7 +295,7 @@ resource "aws_lb" "application" {
 }
 ```
 
-Hoặc truyền qua module:
+Or pass them into modules:
 
 ```hcl
 module "application" {
@@ -307,24 +307,24 @@ module "application" {
 }
 ```
 
-Module consumer chỉ cần contract input: VPC ID, subnet IDs và security group ID. Module không cần biết platform team tìm những tài nguyên đó bằng ID, tag hay service catalog. Điều này giúp module tái sử dụng và kiểm thử dễ hơn.
+The consumer module only needs an input contract: VPC ID, subnet IDs, and security group ID. The module does not need to know whether the platform team looked up those resources by ID, tag, or service catalog. This makes modules more reusable and easier to test.
 
-### Chọn nơi thực hiện discovery
+### Choosing Where to Perform Discovery
 
-Có hai kiểu thiết kế phổ biến:
+There are two common design patterns:
 
-| Thiết kế | Cách làm | Phù hợp khi |
+| Pattern | Approach | Suitable when |
 |---|---|---|
-| Discovery trong root module | Root dùng data source, sau đó truyền ID/list vào child module | Muốn child module đơn giản, dễ test và không tự truy vấn account |
-| Discovery bên trong module | Child module nhận tiêu chí và tự đọc data source | Module được thiết kế rõ ràng để tích hợp provider/account cụ thể |
+| Discovery in root module | Root uses data sources, then passes IDs/lists to child modules | You want child modules simple, testable, and free of direct account queries |
+| Discovery inside module | Child module accepts criteria and reads data sources itself | Module is explicitly designed to integrate with a specific provider/account |
 
-Ưu tiên để root module hoặc lớp composition thực hiện discovery rồi truyền ID vào module dùng chung. Nếu child module tự tìm tài nguyên bằng tag, cần mô tả rõ tag contract, provider alias và yêu cầu quyền đọc trong tài liệu module.
+Prefer performing discovery in the root module or composition layer and passing IDs into shared modules. If a child module discovers resources by tag itself, clearly document the tag contract, provider aliases, and read permission requirements in the module documentation.
 
-## Thời điểm data source được đọc
+## When Data Sources Are Read
 
-Terraform thường đọc data source trong giai đoạn plan nếu các đối số truy vấn đã biết. Khi kết quả phụ thuộc vào giá trị chỉ có sau apply hoặc có dependency chưa hoàn tất, Terraform có thể hoãn việc đọc tới apply. Khi đó thuộc tính data source trong plan có thể hiện unknown.
+Terraform generally reads a data source during the plan phase if all query arguments are known. When results depend on values available only after apply or on incomplete dependencies, Terraform may defer reading until apply. In that case, data source attributes appear as unknown during the plan.
 
-Ví dụ đọc subnet theo VPC ID đã có:
+Example reading subnets from an existing VPC ID:
 
 ```hcl
 data "aws_subnets" "private" {
@@ -335,13 +335,13 @@ data "aws_subnets" "private" {
 }
 ```
 
-Nếu `var.shared_vpc_id` được cung cấp trước plan, provider thường có thể truy vấn ngay trong plan. Nếu data source phụ thuộc ID của một VPC resource vừa tạo trong cùng graph, Terraform có thể phải đợi resource được tạo trước khi đọc.
+If `var.shared_vpc_id` is provided before plan, the provider can usually query during plan. If the data source depends on the ID of a VPC resource created in the same graph, Terraform may have to wait until that resource is created before reading.
 
-### Dependency ngầm và depends_on
+### Implicit Dependencies and depends_on
 
-Tham chiếu trực tiếp vào thuộc tính resource thường tạo dependency tự động. Ví dụ `data.aws_subnets.private` dùng `aws_vpc.shared.id` sẽ được sắp xếp sau khi VPC ID sẵn sàng.
+Direct references to resource attributes automatically create dependencies. For example, `data.aws_subnets.private` using `aws_vpc.shared.id` is ordered after the VPC ID becomes available.
 
-Chỉ dùng `depends_on` khi có dependency thực sự nhưng không thể biểu diễn bằng reference. Ví dụ data source phải được đọc sau khi một resource khác cấu hình xong nhưng không có thuộc tính đầu ra nào được tham chiếu:
+Only use `depends_on` when a real dependency exists that cannot be expressed via a reference. For instance, a data source must be read after another resource finishes configuring even though none of its output attributes are referenced:
 
 ```hcl
 data "aws_subnets" "private" {
@@ -354,27 +354,27 @@ data "aws_subnets" "private" {
 }
 ```
 
-Ví dụ chỉ minh họa dependency ẩn; không thêm `depends_on` theo thói quen. Explicit dependency có thể khiến data source bị hoãn tới apply, làm thuộc tính chưa biết trong plan và hạn chế khả năng dùng kết quả làm `for_each` hoặc count của resource khác.
+This example only illustrates a hidden dependency; do not add `depends_on` out of habit. Explicit dependencies can defer data source reads until apply, leaving attributes unknown during plan and restricting the ability to use results as `for_each` or `count` keys on other resources.
 
-Nếu `for_each` cần danh sách subnet để xác định resource instances, các key phải biết trước khi apply. Hãy tránh làm danh sách ID phụ thuộc vào computed value chưa biết nếu có thể truyền ID ổn định từ platform contract.
+If `for_each` needs a subnet list to determine resource instances, the keys must be known before apply. Avoid making ID lists depend on unknown computed values when stable IDs can be passed from a platform contract.
 
-## Cardinality: không tìm thấy, một hoặc nhiều kết quả
+## Cardinality: Zero, One, or Many Results
 
-Một trong những lỗi phổ biến là filter quá rộng hoặc quá hẹp. Trước khi dùng kết quả, xác định số lượng mong đợi:
+A common mistake is filters that are too broad or too narrow. Before using results, define the expected count:
 
-| Kiểu truy vấn | Kết quả mong đợi | Cách xử lý |
+| Query type | Expected result | Handling |
 |---|---|---|
-| VPC theo ID | Chính xác một | Dùng ID cụ thể và kiểm tra provider/account/region |
-| VPC theo tag | Chính xác một | Tag phải duy nhất trong scope hoặc bổ sung filter |
-| Subnet theo VPC + Tier | Một hoặc nhiều | Xử lý danh sách; kiểm tra số lượng và AZ |
-| Security group theo Purpose | Chính xác một hoặc một tập đã định nghĩa | Không chọn ngẫu nhiên nếu có nhiều kết quả |
-| Hosted zone theo tên | Chính xác một trong scope | Xác định private/public và VPC association |
+| VPC by ID | Exactly one | Use specific ID and check provider/account/region |
+| VPC by tag | Exactly one | Tag must be unique in scope or add filters |
+| Subnets by VPC + Tier | One or more | Handle list; verify count and AZs |
+| Security group by Purpose | Exactly one or a defined set | Do not pick arbitrarily if multiple match |
+| Hosted zone by name | Exactly one in scope | Specify private/public and VPC association |
 
-Data source dạng singular thường báo lỗi nếu không thể xác định duy nhất một đối tượng. Data source dạng plural có thể trả danh sách rỗng; module phải quyết định danh sách rỗng có hợp lệ không.
+Singular data sources usually error if they cannot uniquely identify one object. Plural data sources may return an empty list; the module must decide whether an empty list is valid.
 
-### Dùng one() khi cần đúng một phần tử
+### Using one() When Expecting Zero or One Element
 
-Hàm `one` nhận collection có không hoặc một phần tử: trả `null` nếu rỗng, trả phần tử nếu có một, và báo lỗi nếu có nhiều hơn một. Ví dụ:
+The `one` function takes a collection of zero or one elements: it returns `null` if empty, returns the element if there is one, and errors if there are more than one. Example:
 
 ```hcl
 locals {
@@ -382,24 +382,24 @@ locals {
 }
 ```
 
-Nếu subnet là bắt buộc, không để `null` trôi vào resource downstream. Hãy thêm điều kiện kiểm tra hoặc precondition để thông báo lỗi có ý nghĩa. Nếu cần nhiều subnet, giữ collection và kiểm tra minimum count thay vì dùng `one`.
+If a subnet is mandatory, do not allow `null` to flow into downstream resources. Add a check or precondition to emit a meaningful error. If multiple subnets are required, keep the collection and validate minimum count rather than using `one`.
 
-Không dùng `try` để âm thầm biến mọi lỗi provider thành danh sách rỗng. `try` phù hợp để xử lý một số biểu thức có thể không tồn tại, nhưng che lỗi truy cập, sai region hoặc quyền thiếu có thể khiến module triển khai với cấu hình không mong muốn.
+Do not use `try` to silently convert all provider errors into an empty list. `try` is suitable for handling expressions that might legitimately be absent, whereas swallowing access errors, wrong regions, or missing permissions can cause a module to deploy with unintended configurations.
 
-## Quyền đọc và provider configuration
+## Read Permissions and Provider Configuration
 
-Data source gọi API của provider bằng identity mà provider đang sử dụng. Job chạy Terraform cần quyền đọc tối thiểu để tìm các tài nguyên mạng liên quan, chẳng hạn mô tả VPC, subnet, security group, route table hoặc hosted zone.
+Data sources invoke provider APIs using the provider's configured identity. The Terraform run job needs minimum read permissions to look up relevant network resources, such as describing VPCs, subnets, security groups, route tables, or hosted zones.
 
-Một số lưu ý:
+Notes:
 
-- Provider phải trỏ đúng account/project và region.
-- Provider alias cần được truyền đúng vào child module.
-- Identity plan cần quyền đọc các resource được truy vấn.
-- Không cấp quyền ghi chỉ vì module cần đọc VPC/subnet.
-- Không chia sẻ một credential có quyền đọc toàn bộ network nếu job chỉ cần một VPC.
-- Nếu dùng cross-account role, trust policy và external ID/session policy phải giới hạn theo workload.
+- The provider must point to the right account/project and region.
+- Provider aliases must be passed properly into child modules.
+- The planning identity needs read permissions for queried resources.
+- Do not grant write permissions just because a module needs to read VPCs/subnets.
+- Do not share a credential with read access to the entire network if a job only needs one VPC.
+- When using cross-account roles, trust policies and external ID/session policies must be scoped to the workload.
 
-Ví dụ child module khai báo provider configuration alias:
+Example child module declaring a provider configuration alias:
 
 ```hcl
 terraform {
@@ -417,7 +417,7 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Root module truyền alias:
+Root module passing the alias:
 
 ```hcl
 module "network_lookup" {
@@ -431,102 +431,102 @@ module "network_lookup" {
 }
 ```
 
-Kiểm tra provider alias và account identity trước khi chạy plan. Một data source đúng cú pháp nhưng đọc nhầm account/region vẫn có thể tham chiếu sai network.
+Verify provider aliases and account identity before running a plan. A syntactically valid data source querying the wrong account/region can still reference the wrong network.
 
-## Data source và Terraform state
+## Data Sources and Terraform State
 
-Data source là read-only đối với hạ tầng, nhưng kết quả đọc được có thể được lưu trong Terraform state để Terraform biết các thuộc tính đã dùng. State có thể chứa VPC ID, CIDR, subnet ID, security group rules, DNS metadata hoặc các thuộc tính nhạy cảm do provider trả về.
+Data sources are read-only toward infrastructure, but the data read may be stored in Terraform state so Terraform knows which attributes were used. State can contain VPC IDs, CIDRs, subnet IDs, security group rules, DNS metadata, or sensitive attributes returned by the provider.
 
-Vì vậy:
+Therefore:
 
-- Bảo vệ state backend bằng encryption, IAM/RBAC, locking và audit.
-- Không đưa secret hoặc dữ liệu không cần thiết vào output.
-- Hạn chế quyền đọc raw state vì state có thể chứa nhiều hơn output công bố.
-- Không coi data source là cách tránh lưu dữ liệu trong state.
-- Đánh giá provider data source trước khi dùng để đọc secret hoặc metadata nhạy cảm.
+- Protect the state backend with encryption, IAM/RBAC, locking, and auditing.
+- Do not expose secrets or unnecessary data in outputs.
+- Restrict raw state read permissions because state may contain more than published outputs.
+- Do not treat data sources as a way to avoid storing data in state.
+- Evaluate provider data sources before using them to read secrets or sensitive metadata.
 
-Data source được đọc lại theo cơ chế refresh của Terraform. Kết quả mới có thể thay đổi khi tài nguyên mạng bị sửa ngoài Terraform. Điều đó có thể làm plan downstream thay đổi dù cấu hình module không đổi.
+Data sources are re-read according to Terraform's refresh behavior. New results can change when network resources are modified outside Terraform. That can alter downstream plans even if module configuration did not change.
 
-## Tính ổn định và tránh discovery mơ hồ
+## Stability and Avoiding Ambiguous Discovery
 
-Discovery bằng tag tiện lợi nhưng phụ thuộc chất lượng metadata. Một VPC có thể bị đổi tag, một subnet có thể được thêm vào cùng Tier hoặc một security group có thể được nhân bản. Khi đó data source có thể trả kết quả khác so với lần plan trước.
+Tag-based discovery is convenient but depends on metadata quality. A VPC may have its tags changed, a subnet may be added to the same Tier, or a security group may be duplicated. In such cases, a data source can return different results from the previous plan.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng tag contract có owner và quy tắc uniqueness.
-- Kết hợp tag với VPC ID/account/region.
-- Không dựa vào tên hiển thị có thể đổi nếu có ID ổn định.
-- Kiểm tra số lượng kết quả và các thuộc tính quan trọng.
-- Ghi rõ module cần subnet private/public, AZ count và CIDR range nào.
-- Tránh `most_recent` hoặc chọn phần tử đầu tiên nếu thứ tự không phải contract rõ ràng.
-- Nếu discovery cần một snapshot ổn định, cân nhắc truyền ID từ service catalog hoặc output đã được version hóa.
+- Use a tag contract with owners and uniqueness rules.
+- Combine tags with VPC ID/account/region.
+- Do not rely on mutable display names when stable IDs exist.
+- Check result counts and key attributes.
+- Document explicitly whether the module expects private/public subnets, AZ counts, and CIDR ranges.
+- Avoid `most_recent` or picking the first element if ordering is not a clear contract.
+- If discovery needs a stable snapshot, consider passing IDs from a service catalog or versioned outputs.
 
-### Tác động của thay đổi ngoài Terraform
+### Impact of Changes Outside Terraform
 
-Giả sử platform team thêm subnet mới và gắn tag `Tier=private`. Data source `aws_subnets.private` có thể trả thêm ID ở lần refresh tiếp theo. Nếu module dùng danh sách đó cho load balancer hoặc autoscaling group, plan có thể thêm subnet mới dù source code không đổi.
+Suppose the platform team adds a new subnet and tags it `Tier=private`. `data.aws_subnets.private` may return an extra ID on the next refresh. If a module passes that list to a load balancer or autoscaling group, the plan may add the new subnet even though source code did not change.
 
-Điều này không nhất thiết là lỗi: module được thiết kế để tự động sử dụng mọi subnet private. Nhưng nếu chỉ cho phép một tập subnet đã duyệt, nên truyền ID rõ ràng hoặc kiểm tra danh sách theo contract. Cần quyết định hành vi discovery là dynamic hay pinned.
+This is not necessarily a bug: the module may be designed to adopt every private subnet automatically. However, if only an approved set of subnets is permitted, pass explicit IDs or validate the list against a contract. Decide whether discovery behavior should be dynamic or pinned.
 
-| Chiến lược | Ưu điểm | Rủi ro/chi phí |
+| Strategy | Advantages | Risks/costs |
 |---|---|---|
-| Dynamic discovery theo tag | Tự nhận tài nguyên mới theo quy ước | Kết quả có thể thay đổi khi tag/inventory thay đổi |
-| Explicit IDs | Rõ ràng, review dễ, ít mơ hồ | Cần cập nhật input khi tài nguyên thay đổi |
-| Service catalog/output contract | Có owner và giao diện tích hợp | Cần versioning và quy trình publish/consume |
+| Dynamic discovery by tag | Automatically picks up new resources by convention | Results can change when tags/inventory change |
+| Explicit IDs | Clear, easy to review, low ambiguity | Requires updating inputs when resources change |
+| Service catalog/output contract | Clear owner and integration interface | Requires versioning and publish/consume process |
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| VPC data source không tìm thấy | Sai ID, account, region hoặc identity thiếu quyền đọc | Kiểm tra provider alias, account/region và API permission |
-| VPC filter trả nhiều kết quả | Tag không duy nhất hoặc filter quá rộng | Thêm điều kiện, chuẩn hóa tag hoặc truyền ID cụ thể |
-| Subnet list rỗng | VPC chưa có subnet, tag sai hoặc filter không khớp | Kiểm tra VPC ID, tag contract và trạng thái resource |
-| Subnet mới tự xuất hiện trong plan | Dynamic filter phát hiện resource mới | Xác định đây là hành vi mong muốn hay chuyển sang explicit IDs |
-| `for_each` báo key chưa biết | Data source bị hoãn tới apply hoặc IDs phụ thuộc computed value | Đảm bảo key đã biết trước plan; bỏ dependency thừa hoặc truyền ID ổn định |
-| Security group sai VPC | Filter chỉ theo tên/tag và không ràng buộc VPC | Thêm filter `vpc-id` hoặc dùng ID rõ ràng |
-| Route table không có thuộc tính mong muốn | Data source type/provider version không expose field đó | Kiểm tra provider documentation/schema và chọn resource/data source đúng |
-| Hosted zone tìm nhầm public/private zone | Thiếu `private_zone` hoặc VPC association trong query | Bổ sung scope và kiểm tra zone ID trả về |
-| Data source đọc trong apply thay vì plan | Input chưa biết hoặc có dependency ẩn | Xem plan graph; giảm dependency không cần thiết hoặc chấp nhận deferred read |
-| Plan thay đổi dù HCL không đổi | Tài nguyên mạng bên ngoài đã thay đổi hoặc filter trả kết quả khác | Refresh, review remote change và xác nhận discovery contract |
-| Provider AccessDenied | Role chỉ có quyền ghi hoặc thiếu quyền describe/read | Cấp quyền đọc tối thiểu cho API cần thiết; không cấp quyền admin |
-| Data source lỗi nhưng bị `try` che mất | Biểu thức fallback nuốt lỗi truy vấn | Bỏ fallback quá rộng, hiển thị lỗi gốc và kiểm tra nguyên nhân |
+| VPC data source not found | Wrong ID, account, region, or identity lacks read permission | Check provider alias, account/region, and API permissions |
+| VPC filter returns multiple results | Tag is not unique or filter is too broad | Add criteria, standardize tags, or pass explicit ID |
+| Subnet list is empty | VPC has no subnets, wrong tag, or mismatched filter | Check VPC ID, tag contract, and resource status |
+| New subnet appears automatically in plan | Dynamic filter discovered a new resource | Confirm whether intended or switch to explicit IDs |
+| `for_each` reports unknown keys | Data source deferred to apply or IDs depend on computed values | Ensure keys are known before plan; drop extra dependencies or pass stable IDs |
+| Security group from wrong VPC | Filter uses only name/tag without VPC constraint | Add `vpc-id` filter or use explicit ID |
+| Route table lacks expected attribute | Data source type/provider version does not expose that field | Check provider documentation/schema and pick the right resource/data source |
+| Hosted zone matched wrong public/private zone | Missing `private_zone` or VPC association in query | Add scope and verify returned zone ID |
+| Data source read during apply instead of plan | Unknown inputs or hidden dependencies | Inspect plan graph; reduce unnecessary dependencies or accept deferred read |
+| Plan changes despite unchanged HCL | External network resource changed or filter returned different results | Refresh, review remote changes, and confirm discovery contract |
+| Provider AccessDenied | Role only has write permissions or lacks describe/read permissions | Grant minimum read permissions for needed APIs; do not grant admin |
+| Data source error hidden by `try` | Fallback expression swallowed query failure | Remove overly broad fallback, surface original error, and investigate root cause |
 
-## Checklist review data source mạng
+## Network Data Source Review Checklist
 
-- [ ] Xác định tài nguyên do team nào sở hữu và module chỉ cần đọc hay cần quản lý lifecycle.
-- [ ] Chọn data source thay cho resource nếu chỉ tham chiếu read-only.
-- [ ] Dùng ID rõ ràng hoặc filter/tag đủ hẹp.
-- [ ] Scope query theo account/project, region và VPC phù hợp.
-- [ ] Xác định cardinality: đúng một, ít nhất một hay nhiều kết quả.
-- [ ] Kiểm tra subnet count, Availability Zone, CIDR và Tier khi cần.
-- [ ] Dùng ID làm key `for_each`, không dựa vào thứ tự API không ổn định.
-- [ ] Tham chiếu data source trực tiếp để Terraform tự tạo dependency.
-- [ ] Chỉ dùng `depends_on` khi dependency ẩn thực sự tồn tại.
-- [ ] Đảm bảo mọi `for_each` key cần cho plan đều known trước apply.
-- [ ] Provider alias trỏ đúng account/region và được truyền đúng qua module.
-- [ ] Identity chỉ có quyền đọc resource cần thiết.
-- [ ] State backend được bảo vệ vì data source results có thể nằm trong state.
-- [ ] Quyết định discovery dynamic theo tag hay pinned bằng explicit IDs.
-- [ ] Không dùng `try` để che AccessDenied hoặc query ambiguity.
-- [ ] Output của module chỉ công bố ID/metadata consumer cần thiết.
+- [ ] Identify which team owns the resource and whether the module only needs to read or manage its lifecycle.
+- [ ] Choose a data source instead of a resource when only a read-only reference is needed.
+- [ ] Use explicit IDs or sufficiently narrow filters/tags.
+- [ ] Scope queries to the appropriate account/project, region, and VPC.
+- [ ] Define expected cardinality: exactly one, at least one, or many results.
+- [ ] Verify subnet count, Availability Zones, CIDRs, and Tiers as needed.
+- [ ] Use IDs as `for_each` keys rather than relying on unstable API ordering.
+- [ ] Reference data sources directly so Terraform builds dependencies automatically.
+- [ ] Use `depends_on` only when a hidden dependency genuinely exists.
+- [ ] Ensure all `for_each` keys needed for planning are known before apply.
+- [ ] Provider aliases target the right account/region and are passed properly to modules.
+- [ ] Identity has only read permissions for required resources.
+- [ ] State backend is protected because data source results may be stored in state.
+- [ ] Decide between dynamic discovery by tag and pinned explicit IDs.
+- [ ] Do not use `try` to mask `AccessDenied` or query ambiguity.
+- [ ] Module outputs publish only IDs/metadata needed by consumers.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Data source khác managed resource và `terraform import` ở ownership như thế nào?
-2. Khi nào nên truy vấn VPC bằng ID, khi nào dùng filter/tag?
-3. Vì sao data source singular có thể lỗi khi filter trả nhiều kết quả?
-4. Làm thế nào đọc CIDR và Availability Zone của nhiều private subnet?
-5. Vì sao `for_each` cần key biết trước khi apply?
-6. Khi nào Terraform đọc data source trong plan và khi nào hoãn tới apply?
-7. Vì sao không nên thêm `depends_on` cho mọi data source?
-8. Data source có thể làm state chứa những thông tin gì dù nó không tạo resource?
-9. Dynamic discovery theo tag có thể làm plan thay đổi như thế nào khi platform team thêm subnet?
-10. Nên truyền ID từ root module hay để child module tự discovery trong trường hợp nào?
+1. How does a data source differ from a managed resource and `terraform import` in terms of ownership?
+2. When should you look up a VPC by ID, and when by filter/tag?
+3. Why can a singular data source fail when a filter matches multiple results?
+4. How do you read CIDRs and Availability Zones of multiple private subnets?
+5. Why does `for_each` require keys to be known before apply?
+6. When does Terraform read a data source during plan, and when does it defer until apply?
+7. Why should you not add `depends_on` to every data source?
+8. What information can a data source cause state to store even though it creates no resources?
+9. How can dynamic tag discovery change a plan when the platform team adds a subnet?
+10. In what cases should IDs be passed from the root module versus having a child module perform discovery itself?
 
-Bạn hoàn thành bài khi có thể tích hợp một workload vào VPC dùng chung bằng data source, chọn tiêu chí tìm đúng subnet/security group, kiểm tra cardinality và quyền đọc, rồi giải thích tác động của kết quả discovery tới plan, state và module dependency.
+You have completed this lesson when you can integrate a workload into a shared VPC using data sources, choose accurate lookup criteria for subnets/security groups, verify cardinality and read permissions, and explain the impact of discovery results on plans, state, and module dependencies.
 
-Trong Terraform, data source tạo cầu nối giữa cấu hình mới và tài nguyên mạng đã có mà không chiếm ownership của tài nguyên đó. Hãy dùng ID hoặc filter/tag có phạm vi rõ, xác minh số lượng và thuộc tính kết quả, giữ provider identity ở quyền đọc tối thiểu và thiết kế module contract ổn định. Nhớ rằng dữ liệu được đọc vẫn có thể nằm trong state và thay đổi ngoài Terraform có thể làm kết quả discovery cùng plan thay đổi ở lần refresh tiếp theo.
+In Terraform, data sources bridge new configurations and existing network resources without claiming ownership of those resources. Use IDs or clearly scoped filters/tags, verify result counts and attributes, keep provider identities at least-privilege read access, and design stable module contracts. Remember that read data may still be stored in state and external changes can alter discovery results and plans on subsequent refreshes.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Data sources](https://developer.hashicorp.com/terraform/language/data-sources)
 - [Terraform AWS provider: aws_vpc data source](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/vpc)

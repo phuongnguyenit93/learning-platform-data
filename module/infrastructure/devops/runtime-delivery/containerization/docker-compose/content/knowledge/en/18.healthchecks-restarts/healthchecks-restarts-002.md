@@ -1,29 +1,29 @@
-# Phân biệt CMD với CMD-SHELL trong kiểm tra sức khỏe Docker Compose
+# Distinguishing CMD from CMD-SHELL in Docker Compose healthchecks
 
-Trong Docker Compose, một service có thể ở trạng thái `running` nhưng ứng dụng bên trong chưa phục vụ được request: web server chưa mở cổng, database chưa sẵn sàng hoặc chương trình đã rơi vào trạng thái không phản hồi. **Healthcheck** cho phép Docker định kỳ thực thi một phép thử **bên trong container** và gắn trạng thái `starting`, `healthy` hoặc `unhealthy`.
+In Docker Compose, a service can be in the `running` state while the application inside is not yet able to serve requests: the web server has not opened its port, the database is not ready, or the program has become unresponsive. **Healthchecks** allow Docker to periodically run a check **inside the container** and assign a status of `starting`, `healthy`, or `unhealthy`.
 
-Hai cách viết thường gặp trong `healthcheck.test` là **`CMD`** và **`CMD-SHELL`**. Chúng khác nhau ở **cách chạy lệnh**: `CMD` gọi chương trình trực tiếp bằng danh sách đối số, còn `CMD-SHELL` đưa một chuỗi cho shell xử lý. Khi chọn sai, dấu `||` có thể bị xem là văn bản, biến môi trường không được mở rộng, hoặc lệnh vô tình trả exit code `0` dù kiểm tra thất bại.
+Two common ways to write `healthcheck.test` are **`CMD`** and **`CMD-SHELL`**. They differ in **how the command is executed**: `CMD` invokes a program directly with a list of arguments, whereas `CMD-SHELL` passes a string to a shell for interpretation. Choosing the wrong one can cause `||` to be treated as literal text, environment variables not to expand, or a command to accidentally return exit code `0` even when the check failed.
 
-Bài học thuộc chương **Sức khỏe và khởi động lại** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là viết healthcheck chính xác cho stack nhiều service có network, volume, secrets và phụ thuộc khởi động; biết chẩn đoán probe sai, tránh nhầm `unhealthy` với restart policy và thực hành bằng Docker Compose có thể tái tạo.
+This lesson belongs to the **Health and Restarts** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to write accurate healthchecks for multi-service stacks with networks, volumes, secrets, and startup dependencies; know how to diagnose broken probes; avoid confusing `unhealthy` with restart policies; and practice with reproducible Docker Compose setups.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết đúng `["CMD", "executable", "arg1", ...]` và `["CMD-SHELL", "command ..."]`.
-2. Phân biệt danh sách đối số trực tiếp với chuỗi lệnh do shell diễn giải.
-3. Hiểu cách đánh giá healthcheck bằng exit code, timeout và bộ đếm thất bại.
-4. Dùng `$$` trong Compose khi cần shell **trong container** mở rộng biến môi trường.
-5. Chọn `interval`, `timeout`, `retries` và `start_period` phù hợp với thời gian khởi động.
-6. Phân biệt **healthy/unhealthy** với **running/exited** và chính sách **restart**.
-7. Viết một `depends_on: condition: service_healthy` có ý nghĩa nhưng không phụ thuộc vào nó để tự khôi phục kết nối.
-8. Chạy lab so sánh hai kiểu healthcheck, cố ý tạo một container unhealthy và quan sát sự khác biệt giữa probe lỗi với tiến trình chính lỗi.
+1. Write `["CMD", "executable", "arg1", ...]` and `["CMD-SHELL", "command ..."]` correctly.
+2. Distinguish a direct argument list from a command string interpreted by a shell.
+3. Understand how healthchecks are evaluated using exit codes, timeouts, and failure counters.
+4. Use `$$` in Compose when you need the shell **inside the container** to expand environment variables.
+5. Choose `interval`, `timeout`, `retries`, and `start_period` appropriate for startup duration.
+6. Distinguish **healthy/unhealthy** from **running/exited** and **restart** policies.
+7. Write a meaningful `depends_on: condition: service_healthy` without relying on it to automatically recover connections later.
+8. Run a lab comparing both healthcheck forms, intentionally create an unhealthy container, and observe the difference between a failing probe and a failing main process.
 
-**Điều kiện thực hành:** Docker Engine/Docker Desktop, Docker Compose plugin và quyền sử dụng daemon. Bài dùng `python:3.12-alpine`, có thể cần tải image lần đầu. Các cổng host `8080` và `8081` chỉ bind loopback cho môi trường lab.
+**Prerequisites:** Docker Engine/Docker Desktop, Docker Compose plugin, and permission to use the daemon. The lesson uses `python:3.12-alpine`, which may need to be pulled on the first run. Host ports `8080` and `8081` are bound only to loopback for the lab environment.
 
-## 2. Healthcheck thực thi ở đâu?
+## 2. Where does a healthcheck execute?
 
-Xem ví dụ cấu trúc:
+Consider this structural example:
 
 ```yaml
 services:
@@ -40,38 +40,38 @@ services:
       retries: 3
 ```
 
-Đoạn trên **chỉ minh họa cú pháp**: chưa khai báo server thật sự nghe cổng `8000`. Bài thực hành ở phần sau cung cấp HTTP server hoàn chỉnh.
+The snippet above **only illustrates syntax**: no server is declared listening on port `8000` yet. The lab later in this lesson provides a complete HTTP server.
 
-Ba ranh giới cần ghi nhớ:
+Three boundaries to remember:
 
-- **Nơi chạy:** healthcheck chạy trong chính container được kiểm tra. `127.0.0.1` là loopback **của container**, không phải loopback của máy host hay service khác.
-- **Phần mềm có sẵn:** executable được gọi như `python`, `curl`, `wget` hoặc `sh` phải nằm trong filesystem của image. Công cụ cài trên host không tự xuất hiện trong container.
-- **Tín hiệu:** chương trình kiểm tra phải thoát với **exit code đúng**. Việc in chữ `healthy` không có tác dụng nếu mã thoát là lỗi.
+- **Where it runs:** the healthcheck runs inside the container being checked. `127.0.0.1` is **the container's loopback**, not the host's loopback or another service's.
+- **Available software:** the invoked executable—such as `python`, `curl`, `wget`, or `sh`—must exist in the image's filesystem. Tools installed on the host do not automatically appear inside the container.
+- **Signal:** the check program must exit with the **right exit code**. Printing the word `healthy` has no effect if the exit code indicates failure.
 
-### 2.1. Mã thoát và trạng thái
+### 2.1. Exit codes and states
 
-| Exit code | Diễn giải | Ghi nhớ |
+| Exit code | Interpretation | Note |
 | --- | --- | --- |
-| `0` | Phép thử thành công | Docker có thể đánh dấu `healthy` |
-| `1` | Phép thử thất bại | Docker ghi nhận lỗi của probe |
-| `2` | Giá trị dành riêng trong healthcheck | Không tự dùng để biểu diễn “cảnh báo” |
+| `0` | Check succeeded | Docker can mark the container `healthy` |
+| `1` | Check failed | Docker records a probe failure |
+| `2` | Reserved value in healthchecks | Do not use it to represent a custom "warning" |
 
-Một probe bị `timeout` cũng bị coi là không thành công. Trạng thái `unhealthy` thường chỉ xuất hiện sau **số lần thất bại liên tiếp** theo `retries`, có xét `start_period`.
+A probe that hits `timeout` is also treated as unsuccessful. The `unhealthy` state usually only appears after **consecutive failures** reaching `retries`, taking `start_period` into account.
 
-Đừng đồng nhất:
+Do not equate:
 
-| Docker state | Health state | Tình huống |
+| Docker state | Health state | Situation |
 | --- | --- | --- |
-| `running` | `starting` | PID 1 đang chạy, chưa đủ thông tin về sức khỏe |
-| `running` | `healthy` | PID 1 đang chạy, probe gần đây đạt yêu cầu |
-| `running` | `unhealthy` | PID 1 vẫn chạy, nhưng probe liên tiếp thất bại |
-| `exited` | Không còn probe định kỳ hoạt động | Tiến trình chính đã dừng |
+| `running` | `starting` | PID 1 is running, not enough health information yet |
+| `running` | `healthy` | PID 1 is running, recent probes passed |
+| `running` | `unhealthy` | PID 1 is still running, but probes failed consecutively |
+| `exited` | Periodic probes no longer active | The main process has stopped |
 
-**Healthcheck chỉ phản ánh điều bạn chủ động định nghĩa.** Một phép thử luôn `exit 0` có thể báo healthy dù ứng dụng không hoạt động. Probe nên kiểm tra điều kiện sử dụng thật sự có ý nghĩa.
+**A healthcheck only reflects what you explicitly define.** A check that always runs `exit 0` can report healthy even when the application is down. Probes should verify a genuinely meaningful operational condition.
 
-## 3. CMD: chạy chương trình trực tiếp theo danh sách đối số
+## 3. CMD: running a program directly via an argument list
 
-Cú pháp:
+Syntax:
 
 ```yaml
 healthcheck:
@@ -82,26 +82,26 @@ healthcheck:
     - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
 ```
 
-Có thể viết một dòng:
+It can be written on one line:
 
 ```yaml
 healthcheck:
   test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
 ```
 
-Docker gọi executable `python` với **hai đối số**, `-c` và chuỗi Python code. **Không có shell tự động** để phân tích toàn bộ câu lệnh.
+Docker invokes the `python` executable with **two arguments**: `-c` and the Python code string. **There is no automatic shell** parsing the command.
 
-Vì thế:
+Therefore:
 
-- `&&`, `||`, `|`, `;`, `>` và dấu nháy của shell không tự có ngữ nghĩa đặc biệt trong các phần tử đối số.
-- Không có mở rộng biến shell tự động như `$HOME` hoặc `$POSTGRES_USER`.
-- Không nhất thiết cần `/bin/sh`. Đây là lợi thế nếu image tối giản hoặc distroless, nhưng executable trực tiếp vẫn phải tồn tại.
-- Danh sách đối số tường minh giúp giảm lỗi escape và làm rõ lệnh nào chịu trách nhiệm về exit code.
+- `&&`, `||`, `|`, `;`, `>`, and shell quotes have no special shell meaning inside argument elements.
+- There is no automatic shell variable expansion like `$HOME` or `$POSTGRES_USER`.
+- `/bin/sh` is not strictly required. This is an advantage for minimal or distroless images, though the direct executable must still exist.
+- An explicit argument list reduces escaping mistakes and clarifies which command is responsible for the exit code.
 
-### 3.1. Ví dụ sai điển hình
+### 3.1. Typical mistake
 
 ```yaml
-# SAI Ý ĐỊNH: dấu || không phải toán tử shell.
+# WRONG INTENT: || is not a shell operator here.
 healthcheck:
   test:
     - CMD
@@ -112,22 +112,22 @@ healthcheck:
     - "http://127.0.0.1:8000/health || exit 1"
 ```
 
-Lệnh này đưa chuỗi `http://127.0.0.1:8000/health || exit 1` thành **một đối số URL**, không thực thi phần `exit 1`.
+This passes the string `http://127.0.0.1:8000/health || exit 1` as **a single URL argument**, and never executes `exit 1`.
 
-Nếu `wget` đã có trong image và tự trả exit code thất bại phù hợp, dùng:
+If `wget` is already in the image and returns an appropriate failure exit code on its own, use:
 
 ```yaml
 healthcheck:
   test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
 ```
 
-Nếu bắt buộc dùng `|| exit 1`, cần `CMD-SHELL`.
+If `|| exit 1` is mandatory, use `CMD-SHELL`.
 
-**Một ngoại lệ dễ hiểu sai:** `["CMD", "sh", "-c", "check || exit 1"]` vẫn bắt đầu bằng `CMD`, nhưng **bạn đã yêu cầu thực thi `sh -c` như một chương trình**. Vì thế bên trong vẫn có shell. “CMD không tự chạy shell” không có nghĩa CMD không thể gọi shell một cách tường minh.
+**An easily misunderstood exception:** `["CMD", "sh", "-c", "check || exit 1"]` still starts with `CMD`, but **you explicitly asked to run `sh -c` as a program**. Thus a shell is still invoked inside. "CMD does not automatically run a shell" does not mean CMD cannot invoke a shell explicitly.
 
-## 4. CMD-SHELL: chuỗi lệnh được shell diễn giải
+## 4. CMD-SHELL: a command string interpreted by a shell
 
-Ví dụ:
+Example:
 
 ```yaml
 healthcheck:
@@ -137,74 +137,74 @@ healthcheck:
       python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2)' || exit 1
 ```
 
-Phần thứ hai là **một chuỗi lệnh**. Docker dùng shell thích hợp trong container để chạy chuỗi đó. Trên các image Linux thông thường, cơ chế này dùng `/bin/sh -c`; không mặc định có Bash. Với Windows container, shell và quoting có thể khác.
+The second element is **a single command string**. Docker uses the container's appropriate shell to run that string. On typical Linux images, this uses `/bin/sh -c`; Bash is not present by default. On Windows containers, the shell and quoting may differ.
 
-### 4.1. Khi nào cần shell?
+### 4.1. When is a shell needed?
 
-| Tính năng | Ví dụ | Tác động |
+| Feature | Example | Effect |
 | --- | --- | --- |
-| Kết hợp điều kiện | `check-one && check-two` | Chỉ pass khi chuỗi điều kiện đạt |
-| Thoát khi thất bại | `check || exit 1` | Giữ kết quả lỗi |
-| Mở rộng biến runtime | `"$POSTGRES_USER"` | Shell lấy environment của container |
-| Kiểm tra file | `test -r /run/secrets/example` | Không cần in nội dung file secret |
-| Pipe | `producer \| consumer` | Cần chú ý exit code của lệnh cuối |
-| Redirect | `check > /tmp/output` | Cần quyền ghi, thường không cần trong probe |
+| Chaining conditions | `check-one && check-two` | Passes only when the condition chain succeeds |
+| Exiting on failure | `check || exit 1` | Preserves failure outcome |
+| Runtime variable expansion | `"$POSTGRES_USER"` | Shell reads the container's environment |
+| Checking files | `test -r /run/secrets/example` | Does not need to print secret file contents |
+| Pipes | `producer \| consumer` | Must pay attention to the exit code of the last command |
+| Redirection | `check > /tmp/output` | Requires write permission; usually unnecessary in probes |
 
-**Ví dụ dễ tạo false healthy:**
+**Example that easily causes a false healthy:**
 
 ```yaml
-# KHÔNG NÊN: echo cuối có thể che lỗi của wget.
+# NOT RECOMMENDED: the trailing echo can mask a wget failure.
 healthcheck:
   test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/health; echo checked"]
 ```
 
-Nếu `wget` lỗi, `echo` vẫn chạy và thường kết thúc với `0`. Docker có thể báo healthy sai. Sửa:
+If `wget` fails, `echo` still runs and normally exits with `0`. Docker may falsely report healthy. Fix:
 
 ```yaml
 healthcheck:
   test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/health || exit 1"]
 ```
 
-Nếu chuỗi shell **chỉ có một lệnh** kiểm tra mà lệnh đó trả non-zero đúng, exit code của shell thường đã phản ánh lỗi; `|| exit 1` không bắt buộc nhưng làm rõ ý định.
+If the shell string **has only a single check command** that properly returns non-zero on failure, the shell's exit code usually already reflects the failure; `|| exit 1` is optional but makes the intent explicit.
 
-### 4.2. Dạng chuỗi cũng mang ngữ nghĩa CMD-SHELL
+### 4.2. String form also carries CMD-SHELL semantics
 
 ```yaml
 healthcheck:
   test: "wget -q -O /dev/null http://127.0.0.1:8000/health || exit 1"
 ```
 
-Đây là **string-form** tương đương kiểu CMD-SHELL, không phải dạng exec CMD. Khi muốn reviewer nhìn ngay sự khác biệt, viết danh sách chứa `CMD` hoặc `CMD-SHELL` tường minh.
+This is the **string-form** equivalent to `CMD-SHELL`, not the exec `CMD` form. When you want reviewers to see the distinction immediately, write an explicit list starting with `CMD` or `CMD-SHELL`.
 
-### 4.3. Hạn chế cần xét
+### 4.3. Limitations to consider
 
-- Image cần có shell tương thích; distroless/`scratch` có thể không có.
-- Dễ lỗi dấu nháy, chuỗi điều kiện, pipe hoặc biến.
-- Nếu nhúng dữ liệu không tin cậy vào câu lệnh shell, có nguy cơ **shell injection**.
-- Dữ liệu ghi ra stdout/stderr của probe có thể được Docker lưu trong health history.
-- CMD-SHELL không tự làm probe đúng hơn. Nếu có binary kiểm tra riêng, CMD thường dễ bảo trì hơn.
+- The image needs a compatible shell; distroless/`scratch` images may not have one.
+- Easy to make mistakes with quotes, conditional chains, pipes, or variables.
+- Embedding untrusted data into a shell command string risks **shell injection**.
+- Data written to probe stdout/stderr can be stored by Docker in health history.
+- `CMD-SHELL` does not inherently make a probe more accurate. If a dedicated check binary exists, `CMD` is usually easier to maintain.
 
-## 5. So sánh để chọn đúng
+## 5. Comparing to choose properly
 
-| Tiêu chí | CMD | CMD-SHELL |
+| Criterion | CMD | CMD-SHELL |
 | --- | --- | --- |
-| Hình thức | `["CMD", "tool", "arg"]` | `["CMD-SHELL", "tool && other"]` |
-| Shell tự động | **Không** | **Có** |
-| Cần `/bin/sh` trong Linux container | Không nếu executable khác có sẵn | Thường có |
-| `&&`, `||`, pipe | Không tự hiểu | Shell diễn giải |
-| Mở rộng biến shell | Không | Có sau Compose interpolation |
-| Truyền đối số | Danh sách tường minh | Phụ thuộc quoting trong một chuỗi |
-| Image tối giản | Có thể phù hợp | Có thể lỗi vì thiếu shell |
-| Kiểm tra một công cụ trả exit code rõ ràng | **Nên ưu tiên** | Vẫn được nhưng không cần thiết |
-| Kiểm tra nhiều điều kiện/phụ thuộc biến runtime | Dùng script/binary chuyên dụng | **Phù hợp nếu cần shell** |
+| Form | `["CMD", "tool", "arg"]` | `["CMD-SHELL", "tool && other"]` |
+| Automatic shell | **No** | **Yes** |
+| Needs `/bin/sh` in Linux container | No, if another executable is available | Usually yes |
+| `&&`, `||`, pipes | Not interpreted | Interpreted by the shell |
+| Shell variable expansion | No | Yes, after Compose interpolation |
+| Passing arguments | Explicit list | Depends on quoting within a single string |
+| Minimal images | Can fit well | May fail due to missing shell |
+| Checking one tool with clear exit code | **Preferred** | Works, though unnecessary |
+| Checking multiple conditions / runtime env vars | Use a dedicated script/binary | **Suitable when shell is needed** |
 
-**Nguyên tắc:** chọn CMD khi có thể biểu diễn bằng executable cùng đối số; chọn CMD-SHELL khi thật sự cần logic shell, sau đó kiểm tra exit status của toàn bộ chuỗi.
+**Rule of thumb:** choose `CMD` when the check can be expressed as an executable and arguments; choose `CMD-SHELL` when shell logic is genuinely required, and verify the exit status of the entire command string.
 
-## 6. Nội suy biến trong CMD-SHELL: hai thời điểm khác nhau
+## 6. Variable interpolation in CMD-SHELL: two different phases
 
-Compose xử lý biến ở thời điểm **đọc YAML**, trong khi shell của CMD-SHELL mở rộng biến **khi healthcheck chạy bên trong container**.
+Compose processes variables when **reading YAML**, whereas the `CMD-SHELL` shell expands variables **when the healthcheck runs inside the container**.
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ```yaml
 services:
@@ -223,40 +223,40 @@ services:
       retries: 5
 ```
 
-Mật khẩu trong ví dụ chỉ là chuỗi **giả để học tập**. Với môi trường thật phải cấp credential bằng secrets/secret manager và không in vào log.
+The password in the example is just a **dummy string for learning**. In real environments, supply credentials via secrets/a secret manager and do not print them to logs.
 
-### 6.1. Tại sao phải dùng $$?
+### 6.1. Why must $$ be used?
 
-| Chuỗi trong Compose | Ai xử lý? | Kết quả |
+| String in Compose | Who processes it? | Result |
 | --- | --- | --- |
-| `${POSTGRES_USER}` | Compose interpolation từ env của máy gọi Compose | Có thể bị thay trước khi container tạo |
-| `$${POSTGRES_USER}` | Compose giữ lại `${POSTGRES_USER}`, shell runtime tiếp tục xử lý | Dùng biến `POSTGRES_USER` trong container |
-| `"$POSTGRES_USER"` làm một đối số của CMD | Không có shell tự động | Chỉ là literal nếu executable không tự xử lý |
+| `${POSTGRES_USER}` | Compose interpolation from the host env invoking Compose | May be substituted before the container is created |
+| `$${POSTGRES_USER}` | Compose preserves `${POSTGRES_USER}`, runtime shell processes it | Uses `POSTGRES_USER` inside the container |
+| `"$POSTGRES_USER"` as a CMD argument | No automatic shell | Stays literal unless the executable resolves it itself |
 
-Nếu viết `${POSTGRES_USER}` trong YAML, Compose có thể tìm từ shell/`.env` trên **host**. Nguồn này không bắt buộc giống `environment: POSTGRES_USER: demo` của service. Khi muốn shell trong container tự mở rộng, dùng `$${POSTGRES_USER}`.
+If you write `${POSTGRES_USER}` in YAML, Compose looks in the **host's** shell/`.env`. That source does not necessarily match the service's `environment: POSTGRES_USER: demo`. When you want the container's shell to expand it, use `$${POSTGRES_USER}`.
 
-**CMD không tự mở rộng biến** ngay cả khi đã escape ký tự:
+**CMD does not expand variables** even when escaped:
 
 ```yaml
 healthcheck:
   test: ["CMD", "pg_isready", "-U", "$$POSTGRES_USER"]
 ```
 
-Compose giữ đối số `$POSTGRES_USER` nhưng không có shell tự chuyển thành `demo`. Nếu executable có giao diện tự đọc env, hãy dùng giao diện đó; nếu cần shell expansion, dùng CMD-SHELL hoặc một script được gọi có chủ đích.
+Compose preserves the `$POSTGRES_USER` argument, but there is no shell to convert it to `demo`. If the executable has its own interface for reading env vars, use that interface; if shell expansion is needed, use `CMD-SHELL` or an intentionally invoked script.
 
-### 6.2. Không in bí mật từ probe
+### 6.2. Do not print secrets from probes
 
 ```yaml
-# KHÔNG DÙNG với credential thật.
+# DO NOT USE with real credentials.
 healthcheck:
   test: ["CMD-SHELL", "echo password=$$DB_PASSWORD; check-command"]
 ```
 
-Docker có thể lưu output của probe trong metadata healthcheck. Bất kỳ ai có quyền Docker API thích hợp có thể nhìn thấy. Probe nên chỉ biểu thị **trạng thái**, không in password, token, URL chứa quyền truy cập hay header Authorization.
+Docker can store probe output in healthcheck metadata. Anyone with appropriate Docker API permissions can view it. Probes should only indicate **status**, without printing passwords, tokens, URLs containing credentials, or Authorization headers.
 
-## 7. interval, timeout, retries và start_period
+## 7. interval, timeout, retries, and start_period
 
-Ví dụ:
+Example:
 
 ```yaml
 healthcheck:
@@ -267,43 +267,43 @@ healthcheck:
   start_period: 20s
 ```
 
-Đây chỉ là ví dụ cấu trúc: một probe luôn `exit 0` **không đo readiness ứng dụng**.
+This is only a structural example: a probe that always runs `exit 0` **does not measure application readiness**.
 
-| Thuộc tính | Mục đích | Lưu ý |
+| Property | Purpose | Notes |
 | --- | --- | --- |
-| `test` | Lệnh kiểm tra | Không phải `command` của container |
-| `interval` | Nhịp chạy healthcheck định kỳ | Không bảo đảm đồng hồ chính xác tuyệt đối |
-| `timeout` | Thời gian tối đa một lần probe | Quá hạn được tính thất bại |
-| `retries` | Số lần thất bại liên tiếp để chuyển unhealthy | Một lần fail chưa chắc đủ |
-| `start_period` | Khoảng grace khi service khởi động | Lỗi trong grace không tính thông thường; pass có thể kết thúc grace |
-| `start_interval` | Nhịp kiểm tra trong giai đoạn startup nếu phiên bản hỗ trợ | Xác minh tương thích Docker Engine và Compose plugin |
+| `test` | Check command | Not the container's `command` |
+| `interval` | Periodic healthcheck cadence | Does not guarantee exact wall-clock precision |
+| `timeout` | Maximum time for a single probe | Exceeding it counts as a failure |
+| `retries` | Consecutive failures to transition to unhealthy | A single failure is usually not enough |
+| `start_period` | Grace window during service startup | Failures during grace normally do not count; a pass can end grace |
+| `start_interval` | Check cadence during startup if version supports it | Verify Docker Engine and Compose plugin compatibility |
 
-Không tính thời điểm unhealthy bằng công thức cứng trong mọi trường hợp; thời điểm probe, thời gian chạy, grace và các lần pass xen kẽ đều ảnh hưởng.
+Do not compute the exact unhealthy timestamp with a rigid formula in every case; probe start time, execution duration, grace period, and interleaved passes all affect it.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> starting: Bắt đầu chạy
-    starting --> healthy: Probe exit 0
-    starting --> unhealthy: Đủ lỗi ngoài grace
-    healthy --> unhealthy: Đủ lần lỗi liên tiếp
-    unhealthy --> healthy: Probe exit 0
-    healthy --> healthy: Probe tiếp tục pass
-    unhealthy --> unhealthy: Probe tiếp tục fail
+    [*] --> starting: Starts running
+    starting --> healthy: Probe exits 0
+    starting --> unhealthy: Enough failures outside grace
+    healthy --> unhealthy: Enough consecutive failures
+    unhealthy --> healthy: Probe exits 0
+    healthy --> healthy: Probe continues passing
+    unhealthy --> unhealthy: Probe continues failing
 ```
 
-Một probe phù hợp cần **nhanh**, có timeout, không làm thay đổi dữ liệu, không truy vấn nặng liên tục và không phụ thuộc vào dịch vụ ngoài không cần thiết. Tín hiệu nên đủ ý nghĩa để chỉ ra readiness, nhưng không gây flapping vì lỗi nhỏ ngắn hạn.
+A proper probe should be **fast**, have a timeout, avoid mutating data, avoid heavy repeated queries, and not depend unnecessarily on external services. The signal should be meaningful enough to indicate readiness without causing flapping from brief minor blips.
 
-## 8. Lab: hai kiểu healthy và một probe cố ý unhealthy
+## 8. Lab: two healthy forms and one intentionally unhealthy probe
 
-Ta dùng **một** file `compose.yaml` để dựng ba container HTTP server Python cùng một mã chạy:
+We use **a single** `compose.yaml` file to spin up three Python HTTP server containers running the exact same code:
 
-- `web-cmd`: healthcheck CMD gọi Python trực tiếp.
-- `web-shell`: healthcheck CMD-SHELL gọi Python qua shell và có `|| exit 1`.
-- `web-unhealthy`: cố ý kiểm tra URL trả HTTP 404; tiến trình chính vẫn chạy với `restart: on-failure`.
+- `web-cmd`: `CMD` healthcheck invoking Python directly.
+- `web-shell`: `CMD-SHELL` healthcheck invoking Python through a shell with `|| exit 1`.
+- `web-unhealthy`: intentionally checks a URL returning HTTP 404; the main process continues running with `restart: on-failure`.
 
-### 8.1. File compose.yaml đầy đủ
+### 8.1. Complete compose.yaml file
 
-Tạo thư mục `healthcheck-forms-lab` và file `compose.yaml`:
+Create a `healthcheck-forms-lab` directory and `compose.yaml` file:
 
 ```yaml
 name: healthcheck-forms-lab
@@ -379,21 +379,21 @@ services:
       retries: 2
 ```
 
-**Vì sao lab này phù hợp?**
+**Why does this lab work well?**
 
-1. Image Python có sẵn executable `python`; không cần giả định có `curl` hoặc `wget`.
-2. Python Alpine có `/bin/sh` để hỗ trợ CMD-SHELL.
-3. `&http_server` và `*http_server` là **YAML anchor/alias** để tái sử dụng lệnh khởi động cùng một HTTP server; chúng không thay đổi ý nghĩa probe.
-4. Mỗi container lắng nghe cổng **8000** trong network namespace riêng. Hai cổng **host** 8080 và 8081 chỉ dùng truy cập từ bên ngoài container.
-5. Probe dùng `127.0.0.1:8000` **bên trong container**, không truy cập host published port.
-6. `web-unhealthy` thuộc profile riêng để tránh gây nhiễu cho hai phép thử healthy.
-7. Không có secrets thật hay named volumes; không cần Dockerfile hay tệp code riêng.
+1. The Python image already includes the `python` executable; no need to assume `curl` or `wget` exists.
+2. Python Alpine includes `/bin/sh` to support `CMD-SHELL`.
+3. `&http_server` and `*http_server` are a **YAML anchor/alias** to reuse the startup command for the same HTTP server; they do not change the semantics of the probe.
+4. Each container listens on port **8000** in its own network namespace. The two **host** ports 8080 and 8081 are only for accessing from outside the containers.
+5. Probes use `127.0.0.1:8000` **inside the container**, not the host published ports.
+6. `web-unhealthy` belongs to a separate profile to avoid cluttering the two healthy tests.
+7. No real secrets or named volumes; no Dockerfile or separate code files required.
 
-**Đừng nhầm** `command: *http_server` là lệnh **PID 1/ứng dụng**, còn `healthcheck.test` là lệnh Docker chạy **định kỳ**. Từ `CMD` trong healthcheck cũng không phải Dockerfile `CMD` định nghĩa cách khởi động ứng dụng.
+**Do not confuse** `command: *http_server` (the **PID 1/application** command) with `healthcheck.test` (the command Docker runs **periodically**). Nor is the keyword `CMD` inside healthcheck the Dockerfile `CMD` defining how the application starts.
 
-### 8.2. Dựng hai service khỏe mạnh
+### 8.2. Start the two healthy services
 
-Trong thư mục lab:
+Inside the lab directory:
 
 ```bash
 docker compose version
@@ -402,33 +402,33 @@ docker compose up -d web-cmd web-shell
 docker compose ps
 ```
 
-Sau các lượt probe thành công, cả hai thường xuất hiện trạng thái `healthy`. Trong vài giây đầu có thể còn `starting`.
+After successful probe rounds, both should normally show the `healthy` status. During the first few seconds, they may show `starting`.
 
-Từ máy host:
+From the host machine:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/health
 curl -fsS http://127.0.0.1:8081/health
 ```
 
-Với PowerShell có alias `curl`, dùng `curl.exe` nếu cần. Mỗi request trả nội dung:
+In PowerShell where `curl` may be aliased, use `curl.exe` if needed. Each request returns:
 
 ```text
 ok
 ```
 
-Đây là cùng một mục tiêu HTTP nhưng hai cách gọi: CMD thực thi Python trực tiếp, CMD-SHELL nhờ shell khởi chạy Python.
+This is the exact same HTTP target tested in two ways: `CMD` invokes Python directly, while `CMD-SHELL` launches Python through a shell.
 
-### 8.3. Inspect healthcheck đã được tạo
+### 8.3. Inspect the created healthchecks
 
-Lấy ID:
+Get the IDs:
 
 ```bash
 docker compose ps -q web-cmd
 docker compose ps -q web-shell
 ```
 
-Thay ID thật vào vị trí giữ chỗ:
+Substitute the real IDs for the placeholders:
 
 ```bash
 docker inspect <WEB_CMD_ID> --format '{{json .Config.Healthcheck.Test}}'
@@ -437,34 +437,34 @@ docker inspect <WEB_CMD_ID> --format '{{.State.Health.Status}}'
 docker inspect <WEB_SHELL_ID> --format '{{.State.Health.Status}}'
 ```
 
-Trường `.Config.Healthcheck.Test` cho biết Docker nhận **CMD hay CMD-SHELL**; `.State.Health.Status` cho biết status đang được đánh giá.
+`.Config.Healthcheck.Test` shows whether Docker received **CMD or CMD-SHELL**; `.State.Health.Status` shows the evaluated status.
 
-Để xem exit code các lượt probe gần nhất:
+To see the exit codes of the most recent probe runs:
 
 ```bash
 docker inspect <WEB_CMD_ID> --format '{{range .State.Health.Log}}{{println .ExitCode}}{{end}}'
 ```
 
-Khi thành công, các lượt test sẽ thường trả `0`. **Lưu ý:** output của probe nằm trong **Docker health history**, không mặc định xuất hiện trong `docker compose logs` (lệnh đó chủ yếu xem stdout/stderr của tiến trình ứng dụng).
+When succeeding, checks normally return `0`. **Note:** probe output lives in **Docker health history**, and does not appear by default in `docker compose logs` (which mainly shows the application process's stdout/stderr).
 
-### 8.4. Tạo service cố ý unhealthy
+### 8.4. Run the intentionally unhealthy service
 
-Gọi service thuộc profile một cách **tường minh**:
+Invoke the profile service **explicitly**:
 
 ```bash
 docker compose up -d web-unhealthy
 docker compose ps
 ```
 
-Endpoint `/not-found` trả HTTP 404, Python `urllib.request.urlopen` ném `HTTPError` và probe thoát non-zero. Sau đủ lượt thất bại, Docker đánh dấu `web-unhealthy` là `unhealthy`.
+The `/not-found` endpoint returns HTTP 404, Python's `urllib.request.urlopen` raises `HTTPError`, and the probe exits non-zero. After enough failures, Docker marks `web-unhealthy` as `unhealthy`.
 
-Lấy container ID:
+Get the container ID:
 
 ```bash
 docker compose ps -q web-unhealthy
 ```
 
-Dùng ID thật:
+Use the real ID:
 
 ```bash
 docker inspect <WEB_UNHEALTHY_ID> --format '{{.State.Status}}'
@@ -472,7 +472,7 @@ docker inspect <WEB_UNHEALTHY_ID> --format '{{.State.Health.Status}}'
 docker inspect <WEB_UNHEALTHY_ID> --format '{{.RestartCount}}'
 ```
 
-Nếu HTTP server vẫn ổn, kết quả điển hình:
+While the HTTP server remains fine, typical output is:
 
 ```text
 running
@@ -480,32 +480,32 @@ unhealthy
 0
 ```
 
-Điều này **không mâu thuẫn**. `restart: on-failure` xét PID 1 kết thúc với exit code lỗi; trong lab PID 1 vẫn chạy, chỉ có **probe** fail. Docker không tự restart chỉ vì healthcheck unhealthy.
+This is **not a contradiction**. `restart: on-failure` watches for PID 1 exiting with an error code; in the lab, PID 1 is still running and only the **probe** is failing. Docker does not auto-restart solely because a healthcheck is unhealthy.
 
-Thử endpoint tốt trực tiếp trong container:
+Test the good endpoint directly inside the container:
 
 ```bash
 docker compose exec web-unhealthy python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status)"
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 200
 ```
 
-Dịch vụ trả HTTP bình thường, nhưng **healthcheck chọn sai endpoint**. Đây là tình huống cần sửa probe, không nên vội dùng restart vô hạn.
+The service serves HTTP normally, but **the healthcheck picked the wrong endpoint**. This calls for fixing the probe, not rushing into endless restarts.
 
-### 8.5. Sửa probe và áp dụng lại
+### 8.5. Fix the probe and reapply
 
-Trong phần `web-unhealthy.healthcheck.test` của `compose.yaml`, thay chuỗi URL `/not-found` thành `/health`:
+In `web-unhealthy.healthcheck.test` inside `compose.yaml`, change the URL path `/not-found` to `/health`:
 
 ```yaml
-# Chỉ là dòng cần thay, không phải file Compose độc lập:
+# Just the line to change, not a standalone Compose file:
 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
 ```
 
-Rồi chạy:
+Then run:
 
 ```bash
 docker compose config --quiet
@@ -513,31 +513,31 @@ docker compose up -d web-unhealthy
 docker compose ps
 ```
 
-Compose tạo lại container nếu cần để áp dụng định nghĩa healthcheck mới. Sau lần probe thành công, service chuyển thành `healthy`. **Chỉ chạy `docker compose restart` không bảo đảm file Compose đã thay đổi sẽ được áp dụng**, vì restart giữ cấu hình container cũ.
+Compose recreates the container if needed to apply the new healthcheck definition. After a successful probe, the service transitions to `healthy`. **Running only `docker compose restart` does not guarantee that a modified Compose file will take effect**, because restart keeps the old container configuration.
 
-### 8.6. Dọn lab
+### 8.6. Clean up the lab
 
 ```bash
 docker compose --profile failure-demo down
 ```
 
-Dùng profile khi dọn để bao gồm service lỗi có chủ đích. Không cần `-v`; lab không có named volume. Với stack PostgreSQL thật, tránh `down -v` vì có thể xóa dữ liệu bền vững.
+Include the profile when cleaning up so the intentional failure service is also removed. `-v` is unnecessary; the lab has no named volumes. With a real PostgreSQL stack, avoid `down -v` because it can delete persistent data.
 
-## 9. Healthcheck khác restart policy và depends_on
+## 9. Healthcheck vs. restart policy vs. depends_on
 
-| Cơ chế | Quan sát hoặc điều phối | Có tự restart khi unhealthy? |
+| Mechanism | Observes or coordinates | Auto-restarts on unhealthy? |
 | --- | --- | --- |
-| `healthcheck` | Kết quả các lượt probe và health status | **Không** |
-| `restart: on-failure` | PID 1 thoát non-zero | **Không do healthcheck đơn thuần** |
-| `restart: always` | Vòng đời tiến trình theo quy tắc Engine | **Không do healthcheck đơn thuần** |
-| `restart: unless-stopped` | Vòng đời container, có tính trạng thái dừng | **Không do healthcheck đơn thuần** |
-| `depends_on: condition: service_healthy` | Chờ dependency healthy lúc khởi động | **Không**, không phải controller liên tục |
-| `docker compose restart SERVICE` | Lệnh quản trị restart container hiện tại | Khác với áp dụng cấu hình mới |
-| `docker compose up -d SERVICE` | Đối chiếu cấu hình mong muốn, có thể recreate | Không phải cơ chế tự chữa dựa vào health state |
+| `healthcheck` | Probe run outcomes and health status | **No** |
+| `restart: on-failure` | PID 1 exiting non-zero | **Not from healthcheck alone** |
+| `restart: always` | Process lifecycle per Engine rules | **Not from healthcheck alone** |
+| `restart: unless-stopped` | Container lifecycle, respecting stopped state | **Not from healthcheck alone** |
+| `depends_on: condition: service_healthy` | Waits for dependency to become healthy at startup | **No**, not a continuous controller |
+| `docker compose restart SERVICE` | Administrative command restarting the current container | Distinct from applying a new configuration |
+| `docker compose up -d SERVICE` | Reconciles desired config, may recreate | Not a health-state self-healing mechanism |
 
-**Kết luận:** một container `unhealthy` có thể còn `running` rất lâu. Restart policy của Docker Engine/Compose thông thường **không tự restart chỉ vì healthcheck chuyển unhealthy**. Muốn hành động dựa trên health status cần hệ thống giám sát/controller ngoài với chiến lược tránh restart loop.
+**Conclusion:** an `unhealthy` container can remain `running` for a long time. Standard Docker Engine/Compose restart policies **do not automatically restart merely because a healthcheck turns unhealthy**. Acting on health status requires an external monitoring/controller system with strategies to prevent restart loops.
 
-Ví dụ dependency:
+Dependency example:
 
 ```yaml
 services:
@@ -562,124 +562,124 @@ services:
       retries: 5
 ```
 
-Đây là ví dụ **mô tả cơ chế**, image `example/api:1.0` chỉ là placeholder. Trong triển khai thật, PostgreSQL cần dữ liệu bền vững trong volume và credential phải được bảo vệ.
+This is a **mechanism illustration**; `example/api:1.0` is just a placeholder. In real deployments, PostgreSQL needs persistent data in a volume and credentials must be protected.
 
-- `service_healthy` giúp Compose **chờ DB healthy khi khởi động API**, không tự reconnect nếu DB hỏng sau đó.
-- Healthcheck DB không chứng minh API có **đúng quyền đăng nhập** hoặc schema tương thích.
-- `depends_on` không thay thế network chung, DNS service name hoặc timeout/retry của ứng dụng.
-- `pg_isready` báo mức sẵn sàng kết nối, không thay smoke test nghiệp vụ bằng credential của API.
-- Nếu data directory DB đã có dữ liệu, đổi `POSTGRES_PASSWORD` trong môi trường Compose **không tự đổi** mật khẩu role đã tồn tại.
+- `service_healthy` makes Compose **wait for the DB to be healthy when starting the API**, not automatically reconnect if the DB breaks afterward.
+- A DB healthcheck does not prove the API has the **right login permissions** or a compatible schema.
+- `depends_on` does not replace a shared network, service name DNS, or application timeouts/retries.
+- `pg_isready` indicates connection readiness, not a business smoke test using the API's credentials.
+- If the DB data directory already contains data, changing `POSTGRES_PASSWORD` in the Compose environment **does not automatically change** an existing role's password.
 
-## 10. Chẩn đoán lỗi CMD/CMD-SHELL
+## 10. Troubleshooting CMD/CMD-SHELL errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `CMD` không hiểu `|| exit 1` | Đang truyền chuỗi literal | Đổi CMD-SHELL hoặc chỉ dựa vào exit code executable |
-| `CMD-SHELL` báo không có `/bin/sh` | Image không chứa shell | Dùng CMD và binary/script chuyên dụng |
-| `curl: not found`, `wget: not found` | Tool không có trong image | Dùng executable tồn tại trong container |
-| Lệnh shell in lỗi nhưng health vẫn pass | Lệnh cuối như `echo` trả 0 | Sửa chuỗi và giữ exit code lỗi |
-| Biến `POSTGRES_USER` rỗng/sai | Bị Compose nội suy sớm hoặc CMD thiếu shell expansion | Dùng `$${POSTGRES_USER}` với CMD-SHELL, kiểm tra env |
-| Probe gọi host port thay cho cổng nội bộ | Nhầm network namespace | Trong container dùng đúng target port |
-| HTTP 200 khi thử tay nhưng probe unhealthy | Probe dùng URL khác, timeout hoặc tool khác | Inspect `.Config.Healthcheck.Test` và thử đúng lệnh |
-| Health state vẫn `starting` | Chưa đủ probe/grace hoặc server chưa ready | Xem logs, interval, start_period, timeout |
-| `unhealthy` nhưng `RestartCount=0` | PID 1 vẫn chạy | Hành vi đúng, không phải restart policy bị hỏng |
-| API bị chặn bởi `service_healthy` | Dependency chưa healthy | Debug healthcheck và logs của dependency |
-| Healthy nhưng API vẫn không query DB được | Auth/schema/network riêng không được probe kiểm tra | Tách kiểm tra DNS, TCP, quyền và nghiệp vụ |
-| Sửa healthcheck trong YAML nhưng restart không đổi | Restart giữ cấu hình container | Dùng `docker compose up -d SERVICE` |
-| Token xuất hiện trong Docker inspect | Probe in secrets hoặc command nhúng credential | Sửa probe, rotate/revoke nếu đã lộ |
+| `CMD` does not understand `|| exit 1` | Passed as a literal string | Switch to `CMD-SHELL` or rely solely on the executable's exit code |
+| `CMD-SHELL` reports missing `/bin/sh` | Image has no shell | Use `CMD` with a dedicated binary/script |
+| `curl: not found`, `wget: not found` | Tool missing from image | Use an executable present in the container |
+| Shell command prints error yet health passes | Trailing command like `echo` returns 0 | Fix the command string and preserve the failure exit code |
+| Variable `POSTGRES_USER` empty/wrong | Interpolated early by Compose or CMD lacks shell expansion | Use `$${POSTGRES_USER}` with `CMD-SHELL`, verify env |
+| Probe hits host port instead of internal port | Confused network namespaces | Inside the container, use the target container port |
+| Manual test returns HTTP 200 yet probe is unhealthy | Probe uses a different URL, timeout, or tool | Inspect `.Config.Healthcheck.Test` and run the exact command |
+| Health state remains `starting` | Not enough probes/grace elapsed or server not ready | Check logs, interval, start_period, timeout |
+| `unhealthy` yet `RestartCount=0` | PID 1 is still running | Expected behavior, not a broken restart policy |
+| API blocked by `service_healthy` | Dependency is not healthy yet | Debug the dependency's healthcheck and logs |
+| Healthy yet API cannot query DB | Auth/schema/network details not covered by probe | Test DNS, TCP, permissions, and business logic separately |
+| Changed healthcheck in YAML but restart did not update it | Restart preserves the container config | Use `docker compose up -d SERVICE` |
+| Token appears in Docker inspect | Probe prints secrets or embeds credentials in command | Fix probe, rotate/revoke exposed secrets |
 
-### 10.1. Trình tự debug an toàn
+### 10.1. Safe debugging sequence
 
-1. Chạy `docker compose config --quiet` để kiểm tra mô hình, tránh in toàn bộ cấu hình có secret.
-2. Kiểm tra `docker compose ps -a`: container running hay exited? Health là starting hay unhealthy?
-3. Đọc `docker compose logs --tail=50 SERVICE` để xem lỗi tiến trình chính.
-4. Lấy container ID và quan sát `.Config.Healthcheck.Test`, `.State.Health.Status`, các mã thoát probe.
-5. Chạy **đúng lệnh thử** bên trong container bằng `docker compose exec`, không chỉ chạy trên host.
-6. Kiểm tra executable, quyền file, network namespace, cổng nội bộ và env runtime.
-7. Kiểm tra exit status **thật** của phép thử; đừng để lệnh khác che kết quả.
-8. Sửa Compose rồi áp dụng bằng `docker compose up -d SERVICE` và theo dõi health state.
+1. Run `docker compose config --quiet` to validate the model without printing full configs containing secrets.
+2. Check `docker compose ps -a`: is the container running or exited? Is health starting or unhealthy?
+3. Read `docker compose logs --tail=50 SERVICE` for main process errors.
+4. Grab the container ID and inspect `.Config.Healthcheck.Test`, `.State.Health.Status`, and probe exit codes.
+5. Run the **exact check command** inside the container using `docker compose exec`, not just on the host.
+6. Verify the executable, file permissions, network namespace, internal port, and runtime env.
+7. Verify the **true** exit status of the check; make sure no other command masks it.
+8. Fix Compose, apply with `docker compose up -d SERVICE`, and monitor health state.
 
-**Cẩn trọng:** `docker inspect` và health history có thể chứa output/metadata nhạy cảm. Không dump nguyên môi trường, token hoặc connection string vào CI log, issue hay chat. Nếu một secret đã lộ, cần thu hồi tại nguồn xác thực.
+**Caution:** `docker inspect` and health history can contain sensitive output/metadata. Never dump full environments, tokens, or connection strings into CI logs, issues, or chats. If a secret is exposed, revoke it at the authentication source.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-**Câu 1.** `["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]` có mở shell tự động không?
+**Q1.** Does `["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]` automatically open a shell?
 
-**Đáp án:** Không. Docker chạy curl trực tiếp, dùng exit code của executable; image phải chứa curl.
+**Answer:** No. Docker runs `curl` directly and uses the executable's exit code; the image must contain `curl`.
 
-**Câu 2.** Khi nào nên dùng CMD-SHELL thay cho CMD?
+**Q2.** When should `CMD-SHELL` be used instead of `CMD`?
 
-**Đáp án:** Khi cần toán tử `||`/`&&`, pipe, redirect hoặc shell variable expansion mà không dùng script/binary chuyên dụng.
+**Answer:** When you need `||`/`&&` operators, pipes, redirection, or shell variable expansion without using a dedicated script/binary.
 
-**Câu 3.** `test: "curl -f http://localhost/ || exit 1"` thuộc dạng nào?
+**Q3.** Which form is `test: "curl -f http://localhost/ || exit 1"`?
 
-**Đáp án:** Dạng chuỗi tương đương CMD-SHELL, không phải CMD exec.
+**Answer:** String form equivalent to `CMD-SHELL`, not `CMD` exec.
 
-**Câu 4.** CMD có tự mở rộng một đối số `$POSTGRES_USER` không?
+**Q4.** Does `CMD` automatically expand a `$POSTGRES_USER` argument?
 
-**Đáp án:** Không. Chương trình có thể tự đọc env, nhưng CMD không tự chạy shell expansion.
+**Answer:** No. The program may read env vars on its own, but `CMD` does not perform shell expansion.
 
-**Câu 5.** Vì sao Compose healthcheck với CMD-SHELL thường dùng `$${POSTGRES_USER}`?
+**Q5.** Why do Compose healthchecks using `CMD-SHELL` often write `$${POSTGRES_USER}`?
 
-**Đáp án:** Để Compose giữ dấu `$`, còn shell trong container mới mở rộng biến ở runtime.
+**Answer:** So Compose preserves the `$` sign, allowing the shell inside the container to expand the variable at runtime.
 
-**Câu 6.** Vì sao `check; echo done` có thể sai?
+**Q6.** Why can `check; echo done` be wrong?
 
-**Đáp án:** Exit code của `echo done` thường là 0 và có thể che lỗi của `check`.
+**Answer:** The exit code of `echo done` is usually 0 and can mask a failure from `check`.
 
-**Câu 7.** Một container `running (unhealthy)` với `restart: on-failure` có mâu thuẫn không?
+**Q7.** Is a `running (unhealthy)` container with `restart: on-failure` a contradiction?
 
-**Đáp án:** Không. PID 1 vẫn chạy; restart policy không tự kích hoạt vì probe fail.
+**Answer:** No. PID 1 is still running; restart policies do not trigger merely because a probe fails.
 
-**Câu 8.** Tại sao healthcheck trong lab gọi `127.0.0.1:8000` chứ không phải host port `8080`?
+**Q8.** Why does the healthcheck in the lab call `127.0.0.1:8000` instead of host port `8080`?
 
-**Đáp án:** Probe chạy trong container, server nghe 8000 bên trong; 8080 là cổng publish trên host.
+**Answer:** The probe runs inside the container where the server listens on 8000; 8080 is the published port on the host.
 
-**Câu 9.** `depends_on: service_healthy` có tự reconnect API sau khi DB ngừng một giờ không?
+**Q9.** Does `depends_on: service_healthy` automatically reconnect the API after the DB goes down for an hour?
 
-**Đáp án:** Không. Nó điều phối lúc khởi động; ứng dụng vẫn cần retry và reconnect.
+**Answer:** No. It coordinates startup; the application still needs retry and reconnect logic.
 
-**Câu 10.** Thay test rồi chỉ `docker compose restart` có áp dụng được healthcheck YAML mới không?
+**Q10.** After changing `test`, does running only `docker compose restart` apply the new YAML healthcheck?
 
-**Đáp án:** Không bảo đảm. Dùng `docker compose up -d SERVICE` để cập nhật cấu hình container.
+**Answer:** Not guaranteed. Use `docker compose up -d SERVICE` to update container configuration.
 
-**Câu 11.** Image không có `/bin/sh` nhưng có `/app/check-health` thì nên dùng gì?
+**Q11.** If an image has no `/bin/sh` but has `/app/check-health`, what should be used?
 
-**Đáp án:** `test: ["CMD", "/app/check-health"]` nếu executable trả exit code phù hợp.
+**Answer:** `test: ["CMD", "/app/check-health"]` if the executable returns appropriate exit codes.
 
-**Câu 12.** Vì sao một probe in password nhưng exit code đúng vẫn là lỗi thiết kế?
+**Q12.** Why is a probe that prints a password still a design flaw even if its exit code is right?
 
-**Đáp án:** Output có thể bị lưu trong health history và xem qua Docker inspect, gây rò rỉ. Probe chỉ nên báo trạng thái và không xuất credential.
+**Answer:** Output can be stored in health history and viewed via Docker inspect, causing a leak. Probes should only report status and never output credentials.
 
-## 12. Checklist thực tế
+## 12. Practical checklist
 
-- [ ] Executable của probe tồn tại **trong image**.
-- [ ] CMD dùng với một chương trình/đối số; CMD-SHELL dùng khi cần shell.
-- [ ] Shell của hệ điều hành container phù hợp nếu dùng CMD-SHELL.
-- [ ] Exit code cuối cùng phản ánh **kết quả check**, không bị `echo`/pipe che.
-- [ ] Biến được nội suy đúng ở host hoặc trong container tùy ý định.
-- [ ] Cổng và `localhost` được hiểu theo **container namespace**.
-- [ ] Probe nhẹ, có timeout và không sửa dữ liệu ứng dụng.
-- [ ] Các giá trị interval, retries, start period phù hợp startup.
-- [ ] Log probe không chứa secrets.
-- [ ] Có quan sát Docker health state và exit code khi chẩn đoán.
-- [ ] Không nhầm unhealthy với tiến trình đã thoát hay restart policy.
-- [ ] Consumer có retry/reconnect khi dependency hỏng sau startup.
-- [ ] Không xóa named volume/database chỉ để sửa healthcheck.
+- [ ] The probe executable exists **inside the image**.
+- [ ] `CMD` is used for a single program/arguments; `CMD-SHELL` is used when a shell is required.
+- [ ] The container OS shell matches when using `CMD-SHELL`.
+- [ ] The final exit code reflects **the check result**, not masked by `echo`/pipes.
+- [ ] Variables are interpolated properly on the host or inside the container as intended.
+- [ ] Ports and `localhost` are understood relative to the **container namespace**.
+- [ ] The probe is lightweight, has a timeout, and does not modify application data.
+- [ ] Interval, retries, and start period values suit startup behavior.
+- [ ] Probe logs contain no secrets.
+- [ ] Docker health state and exit codes are inspected during diagnosis.
+- [ ] `unhealthy` is not confused with an exited process or restart policy.
+- [ ] Consumers have retry/reconnect logic when dependencies fail after startup.
+- [ ] Named volumes/databases are never deleted just to fix a healthcheck.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **CMD:** chạy executable và từng đối số trực tiếp; **không có shell tự động**.
-- **CMD-SHELL:** chạy **một chuỗi lệnh qua shell**; hiểu `&&`, `||`, pipe và biến runtime nhưng phụ thuộc shell tồn tại.
-- **String-form** của `healthcheck.test` tương đương CMD-SHELL.
-- **Exit code** quyết định kết quả, không phải chữ được in ra stdout.
-- **Compose interpolation** và **shell runtime expansion** là hai bước; dùng `$$` khi muốn giữ `$` cho shell bên trong container.
-- Probe dùng **công cụ và network của container**, không dùng ngầm tool/cổng của host.
-- **Unhealthy không tự kích hoạt restart policy** nếu tiến trình chính vẫn chạy.
-- **depends_on: condition: service_healthy** giúp điều phối khởi động nhưng không tự khôi phục kết nối về sau.
-- Healthcheck không thay thế xác thực, backup, quản lý secrets hoặc kiểm thử nghiệp vụ.
+- **CMD:** runs an executable and explicit arguments directly; **no automatic shell**.
+- **CMD-SHELL:** runs **a command string through a shell**; understands `&&`, `||`, pipes, and runtime variables, but requires a shell to exist.
+- **String-form** `healthcheck.test` is equivalent to `CMD-SHELL`.
+- **Exit code** determines the outcome, not text printed to stdout.
+- **Compose interpolation** and **shell runtime expansion** are two separate steps; use `$$` when preserving `$` for the container's shell.
+- Probes use **the container's tools and network**, never implicitly the host's tools/ports.
+- **Unhealthy does not automatically trigger a restart policy** if the main process is still running.
+- **depends_on: condition: service_healthy** coordinates startup but does not automatically restore connections later.
+- Healthchecks do not replace authentication, backups, secrets management, or business testing.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Docker Docs — Compose services: healthcheck](https://docs.docker.com/reference/compose-file/services/#healthcheck)
 - [Docker Docs — Dockerfile HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck)
@@ -688,4 +688,4 @@ services:
 - [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 - [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 
-Khi phân biệt **CMD thực thi trực tiếp** với **CMD-SHELL chạy qua shell**, bạn có thể viết phép thử ít gây cảnh báo giả hơn, chẩn đoán đúng các trạng thái container và giữ cho cơ chế healthcheck, restart, dependency và dữ liệu bền vững không bị đánh đồng.
+By distinguishing **CMD direct execution** from **CMD-SHELL execution via a shell**, you can write checks with fewer false alarms, diagnose container states accurately, and avoid conflating healthchecks, restarts, dependencies, and persistent data.

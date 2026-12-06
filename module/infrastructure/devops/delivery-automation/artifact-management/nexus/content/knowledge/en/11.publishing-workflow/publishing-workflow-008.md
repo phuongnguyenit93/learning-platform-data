@@ -1,43 +1,43 @@
-# Liên kết artifact với commit nguồn và lần chạy build
+# Linking Artifacts to Source Commits and Build Runs
 
-## 1. Mục tiêu và bài toán truy vết
+## 1. Objective and the Traceability Problem
 
-Khi Nexus Repository được dùng để quản lý artifact trong pipeline CI/CD, đội vận hành phải trả lời được một câu hỏi quan trọng: **file JAR, package npm hoặc Docker image đang được triển khai được tạo từ commit nào và bởi lần chạy build nào?** Biết một version như `1.4.0` là chưa đủ để chứng minh nguồn gốc binary.
+When Nexus Repository manages artifacts in a CI/CD pipeline, operations teams must be able to answer a critical question: **which source commit and which build run produced the JAR, npm package, or Docker image currently deployed?** Knowing a version string like `1.4.0` is insufficient to prove binary origin.
 
-Trong module vận hành Sonatype Nexus Repository, hosted repository nhận artifact do tổ chức phát hành; proxy và group giúp developer/CI tải lại. Bài học thuộc chương **Quy trình xuất bản** này tập trung vào việc duy trì liên kết bền vững giữa **source code → build → artifact → Nexus → deployment**.
+Within the Sonatype Nexus Repository operations module, hosted repositories receive organization-published artifacts while proxies and groups serve developer/CI downloads. This lesson in the **Publishing Workflow** chapter focuses on maintaining an unbroken link across **source code → build → artifact → Nexus → deployment**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Git commit, Git tag, CI run ID, run attempt, package version và checksum/digest.
-2. Thiết kế bản ghi nguồn gốc build (build record) cho mỗi artifact được publish.
-3. Gắn source revision vào POM/JAR, npm package hoặc Docker image khi phù hợp.
-4. Đối chiếu dữ liệu Nexus với build record và xác minh bytes bằng hash.
-5. Phân biệt metadata tự khai báo với SBOM, chữ ký và provenance attestation.
-6. Điều tra tình huống cùng version nhưng khác bytes, rerun và tag bị thay đổi.
+1. Distinguish Git commits, Git tags, CI run IDs, run attempts, package versions, and checksums/digests.
+2. Design a provenance record (build record) for every published artifact.
+3. Embed source revisions into POM/JAR, npm packages, or Docker images when appropriate.
+4. Reconcile Nexus data against build records and verify bytes by hash.
+5. Distinguish self-asserted metadata from SBOMs, signatures, and provenance attestations.
+6. Investigate cases of identical versions with differing bytes, reruns, and repointed tags.
 
-> **Thông điệp cốt lõi:** Một release đáng truy vết cần ít nhất **source repository + full commit ID + CI run/attempt + artifact identity + digest của bytes đã publish**. Nexus lưu trữ artifact nhưng liên kết đó không tự xuất hiện chỉ vì package có version.
+> **Core takeaway:** A traceable release needs at least **source repository + full commit ID + CI run/attempt + artifact identity + digest of published bytes**. Nexus stores artifacts, but that link does not appear automatically simply because a package carries a version.
 
-## 2. Các định danh không thể thay thế lẫn nhau
+## 2. Identifiers That Cannot Substitute for One Another
 
-| Thông tin | Nó trả lời câu hỏi gì? | Ví dụ minh họa | Giới hạn |
+| Information | Question it answers | Illustrative example | Limitation |
 |---|---|---|---|
-| Source repository | Nơi chứa mã nguồn | `https://git.example.org/platform/billing` | Không xác định phiên bản source |
-| Git commit ID | Snapshot source thực tế | SHA đầy đủ của `git rev-parse HEAD` | Không xác định môi trường/input build |
-| Git ref/tag | Nhánh/tag tham chiếu source | `refs/tags/v1.4.0` | Ref có thể di chuyển nếu không bảo vệ |
-| CI run ID + attempt | Lần chạy pipeline đã thực thi | `run 84271 / attempt 2` | Một run có thể tạo nhiều outputs |
-| Artifact GAV/name/version | Package người dùng yêu cầu | `com.acme:billing-sdk:1.4.0` | Không luôn bất biến khi cho redeploy |
-| Digest | Đúng bytes/manifest nào? | `sha256:<hash>` | Không tự chứng minh ai đã build |
-| Release approval | Ai đã phê duyệt và theo policy nào? | ID của gate/ticket | Cần bằng chứng liên kết đúng digest |
+| Source repository | Where the code lives | `https://git.example.org/platform/billing` | Does not identify source revision |
+| Git commit ID | Exact source snapshot | Full SHA from `git rev-parse HEAD` | Does not identify build environment/inputs |
+| Git ref/tag | Branch/tag referencing source | `refs/tags/v1.4.0` | Refs can move unless protected |
+| CI run ID + attempt | Specific pipeline execution | `run 84271 / attempt 2` | One run can produce multiple outputs |
+| Artifact GAV/name/version | Package consumers request | `com.acme:billing-sdk:1.4.0` | Not always immutable if redeploys are permitted |
+| Digest | Exact bytes/manifest | `sha256:<hash>` | Does not inherently prove who built it |
+| Release approval | Who approved and under which policy | Gate/ticket ID | Needs evidence linking to the exact digest |
 
-Mối quan hệ **không phải 1–1**:
+Relationships are **not 1–1**:
 
-- Một Git commit có thể được build nhiều lần, trên các runner khác nhau.
-- Một CI run có thể tạo POM, JAR, sources JAR, npm tarball, SBOM và nhiều Docker image.
-- Một version Maven hoặc npm có nhiều asset; mỗi asset có bytes và checksum riêng.
-- Một Docker tag có thể trỏ tới digest khác theo thời gian nếu registry cho phép thay đổi.
-- Hai lần build cùng commit có thể tạo bytes khác nếu dependency, timestamp, toolchain hoặc môi trường thay đổi.
+- One Git commit can be built multiple times across different runners.
+- One CI run can produce POM, JAR, sources JAR, npm tarball, SBOM, and multiple Docker images.
+- One Maven or npm version can contain multiple assets, each with its own bytes and checksum.
+- One Docker tag can point to different digests over time if the registry permits updates.
+- Two builds of the same commit can yield different bytes if dependencies, timestamps, toolchains, or environments change.
 
-### 2.1. Sơ đồ truy vết
+### 2.1. Traceability Diagram
 
 ~~~mermaid
 flowchart TD
@@ -46,35 +46,35 @@ flowchart TD
   BUILD --> M["Maven POM / JAR"]
   BUILD --> N["npm tarball"]
   BUILD --> D["Docker OCI manifest / index"]
-  M --> H["Content digest từng output"]
+  M --> H["Content digest per output"]
   N --> H
   D --> H
   H --> NX["Nexus hosted: repository + path + digest"]
   SRC --> REC["Release build record"]
   RUN --> REC
   NX --> REC
-  REC --> CD["CD đối chiếu rồi triển khai"]
+  REC --> CD["CD reconciles then deploys"]
 ~~~
 
-Các mũi tên biểu thị bằng chứng **CI phải ghi nhận**, không có nghĩa Nexus tự thu thập mọi metadata source/run.
+Arrows represent evidence **CI must capture**; Nexus does not automatically collect all source/run metadata on its own.
 
-## 3. Chuẩn dữ liệu tối thiểu của build record
+## 3. Minimum Data Standard for a Build Record
 
-Một bản ghi truy vết cần tìm được **từ artifact quay về source** và **từ một build run đi tới mọi artifact đã tạo**.
+A traceability record must support lookups **from artifact back to source** and **from a build run forward to all generated artifacts**.
 
-| Nhóm | Trường đề xuất | Mục đích |
+| Group | Recommended fields | Purpose |
 |---|---|---|
-| Source | `repositoryUrl`, `commit`, `ref`, `dirty` | Xác định source checkout |
-| CI | `system`, `project`, `workflow`, `runId`, `attempt`, `runUrl` | Truy log và cấu hình build |
-| Artifact | `format`, `hostedRepository`, `coordinate`, `path`, `downloadUrl` | Tìm artifact trên Nexus |
-| Integrity | `sha256` hoặc registry manifest digest | Xác nhận bytes |
-| Input/build | Toolchain, lockfile digest, dependency/base-image digest | Hỗ trợ tái lập |
-| Governance | Checks, approvals, thời điểm publish, publisher | Kiểm soát phát hành |
-| Links | SBOM, attestation, chữ ký, release ticket | Điều tra supply chain |
+| Source | `repositoryUrl`, `commit`, `ref`, `dirty` | Identify checked-out source |
+| CI | `system`, `project`, `workflow`, `runId`, `attempt`, `runUrl` | Locate logs and build configuration |
+| Artifact | `format`, `hostedRepository`, `coordinate`, `path`, `downloadUrl` | Locate artifact in Nexus |
+| Integrity | `sha256` or registry manifest digest | Verify bytes |
+| Input/build | Toolchain, lockfile digest, dependency/base-image digests | Aid reproducibility |
+| Governance | Checks, approvals, publish timestamp, publisher | Control releases |
+| Links | SBOM, attestation, signatures, release ticket | Supply-chain investigation |
 
-### 3.1. Ví dụ manifest liên kết một Maven JAR
+### 3.1. Example Manifest Linking a Maven JAR
 
-Đây là **schema nội bộ minh họa**, không phải cấu trúc JSON mà Nexus tự tạo, cũng chưa phải attestation SLSA:
+This is an **illustrative internal schema**, neither a JSON structure Nexus generates nor an SLSA attestation:
 
 ~~~json
 {
@@ -106,33 +106,33 @@ Một bản ghi truy vết cần tìm được **từ artifact quay về source*
 }
 ~~~
 
-Tất cả SHA và thông tin host/run trong ví dụ là **giả lập**. SHA dài toàn chữ `a` không phải hash của JAR thật. Build thực tế phải lấy SHA từ checkout và tính digest trên **output cuối cùng**. Nếu một release có bốn asset, cần danh sách bốn output hoặc bốn record cùng tham chiếu run và commit.
+All SHAs and host/run values here are **synthetic placeholders**. A string of `a`s is not a real JAR hash. Real builds must extract the SHA from checkout and compute digests on **final outputs**. If a release produces four assets, record all four outputs or four records referencing the same run and commit.
 
-### 3.2. Dùng khóa nhận diện đủ cụ thể
+### 3.2. Using Sufficiently Specific Identification Keys
 
-Đối với Maven:
+For Maven:
 
 ~~~text
 format + nexus repository + groupId + artifactId + version + asset path + sha256
 ~~~
 
-Đối với npm:
+For npm:
 
 ~~~text
 registry + package name + version + tarball URL + integrity/digest
 ~~~
 
-Đối với Docker:
+For Docker:
 
 ~~~text
 registry + image path + manifest/index digest
 ~~~
 
-Chỉ dùng tên `billing-sdk` hoặc version `1.4.0` có thể trỏ tới nhiều binary ở nhiều kho. Đối với Docker multi-platform, phân biệt digest của **index/manifest list** và digest của **manifest mỗi platform**.
+Using only `billing-sdk` or version `1.4.0` can match multiple binaries across multiple repositories. For multi-platform Docker images, distinguish the **index/manifest list** digest from each **platform manifest** digest.
 
-## 4. Lấy đúng commit từ source đã checkout
+## 4. Capturing the Exact Commit from Checked-Out Source
 
-Trên runner có Git checkout thực tế:
+On a runner with an actual Git checkout:
 
 ~~~bash
 git rev-parse --verify HEAD
@@ -140,42 +140,42 @@ git status --porcelain
 git remote get-url origin
 ~~~
 
-- `git rev-parse HEAD` cho full commit ID của cây source checkout.
-- `git status --porcelain` giúp xác định tracked/untracked changes có thể ảnh hưởng build.
-- `git remote get-url origin` cho remote hiện có, nhưng cần chuẩn hóa URL và không vô tình ghi credential được nhúng trong URL.
+- `git rev-parse HEAD` outputs the full commit ID of the checked-out tree.
+- `git status --porcelain` detects tracked/untracked changes that could taint the build.
+- `git remote get-url origin` returns the current remote, though you must normalize the URL and avoid accidentally logging embedded credentials.
 
-**Không dùng tên branch để suy commit sau khi publish**: branch có thể đã tiến lên. Với release từ tag, xác minh tag được bảo vệ, tag trỏ commit đúng và job checkout commit tương ứng.
+**Never infer the commit from a branch name post-publish**: branches move forward. For tag-based releases, verify the tag is protected, points to the right commit, and the job checked out that exact commit.
 
-**Pull request workflows:** một số CI build synthetic merge commit. Vì vậy cần lưu SHA thực sự checkout, không tự kết luận SHA sự kiện bằng SHA của branch contributor. Nếu dùng submodule, lưu commit từng submodule. Nếu source có generated files hoặc dependencies lấy động từ ngoài Git, phải ghi thêm input để hiểu khác biệt giữa hai build cùng commit.
+**Pull request workflows:** some CI systems build a synthetic merge commit. Always store the actual checked-out SHA rather than assuming the event SHA equals the contributor branch SHA. With submodules, record each submodule commit. If builds include generated files or dynamic external dependencies, record extra inputs to explain differences across builds of the same commit.
 
-### 4.1. Phân biệt CI run và attempt
+### 4.1. Distinguishing CI Run and Attempt
 
-Ví dụ GitHub Actions có các biến:
+For example, GitHub Actions exposes:
 
 ~~~text
-GITHUB_REPOSITORY  -> repository của workflow
-GITHUB_SHA         -> SHA theo event
-GITHUB_REF         -> ref theo event
-GITHUB_RUN_ID      -> ID run
-GITHUB_RUN_ATTEMPT -> số lần thực thi/re-run
-GITHUB_SERVER_URL  -> URL instance
+GITHUB_REPOSITORY  -> workflow repository
+GITHUB_SHA         -> event SHA
+GITHUB_REF         -> event ref
+GITHUB_RUN_ID      -> run ID
+GITHUB_RUN_ATTEMPT -> execution/re-run attempt number
+GITHUB_SERVER_URL  -> instance URL
 ~~~
 
-GitHub ghi rõ workflow rerun sử dụng cùng `GITHUB_SHA` và `GITHUB_REF` của event ban đầu; nhưng attempt thay đổi, và môi trường/build output vẫn có thể khác. Với GitLab/Jenkins, ánh xạ các biến tương ứng sang schema chung, không giả định mọi hệ thống đều có các biến tên giống GitHub.
+GitHub documents that workflow reruns reuse the original event's `GITHUB_SHA` and `GITHUB_REF`, yet `attempt` increments and environments/build outputs can still differ. For GitLab/Jenkins, map equivalent variables to your common schema; do not assume identical variable names across systems.
 
-Một khóa build đủ rõ:
+A clear build key:
 
 ~~~text
 <ci-system>/<ci-project>/<workflow>/<run-id>/<attempt>/<output-id>
 ~~~
 
-Cần thêm `output-id` nếu build matrix tạo nhiều image hay JAR khác nhau trong một lần chạy.
+Include `output-id` when a build matrix generates multiple images or JARs in a single run.
 
-## 5. Gắn digest vào bytes cuối cùng
+## 5. Binding Digests to Final Bytes
 
-### 5.1. Maven/npm hoặc các asset dạng file
+### 5.1. Maven/npm or File-Based Assets
 
-Trên môi trường Linux:
+On Linux:
 
 ~~~bash
 sha256sum target/billing-sdk-1.4.0.jar
@@ -183,27 +183,27 @@ sha256sum pom.xml
 sha256sum dist/billing-client-1.4.0.tgz
 ~~~
 
-Tên file là ví dụ; chỉ tính khi file thực sự tồn tại. SHA-256 của file **khác** Git commit SHA. Hash của JAR không bao phủ POM khác đi theo version; do đó với release Maven có ràng buộc cao, ghi digest **cả POM và JAR**, cùng assets đính kèm được phát hành.
+Filenames are examples; compute only when the files exist. File SHA-256 **differs** from Git commit SHA. A JAR's hash does not cover a separate POM file for that version; therefore, for strict Maven releases, record digests for **both POM and JAR**, plus any attached published assets.
 
-### 5.2. Vị trí tính digest trong pipeline
+### 5.2. Where to Compute Digests in the Pipeline
 
-1. Checkout commit cố định và xác minh source.
-2. Resolve dependencies theo policy, build và test.
-3. Đóng gói output hoàn chỉnh.
-4. Tính digest **trước upload**, trên chính file sẽ upload.
-5. Publish tới Nexus hosted.
-6. Tra/download lại output từ Nexus và đối chiếu digest.
-7. Chỉ đánh dấu `verified` sau khi trùng bytes và các kiểm tra cần thiết đạt.
+1. Check out fixed commit and verify source cleanliness.
+2. Resolve dependencies per policy, build, and test.
+3. Package the complete output.
+4. Compute digests **before upload**, on the exact files to be uploaded.
+5. Publish to Nexus hosted.
+6. Query/re-download outputs from Nexus and compare digests.
+7. Mark `verified` only after byte equality and required checks pass.
 
-Nếu pipeline **đóng gói lại** giữa bước hash và bước publish, hash ban đầu có thể không còn đúng. Một bản upload được báo `200/201` cũng không thay thế việc kiểm tra artifact path và checksum của file trên hosted.
+If a pipeline **repackages** between hashing and publishing, the initial hash is invalidated. An upload returning `200/201` also never replaces checking artifact paths and file checksums on hosted.
 
-### 5.3. SHA-256 có chứng minh nguồn gốc không?
+### 5.3. Does SHA-256 Prove Origin?
 
-Không. SHA-256 chỉ liên kết với **nội dung bytes**. Bất kỳ ai cũng có thể tính hash của file giả. Muốn chứng minh hệ thống CI đã build từ commit nào, cần record từ **trusted builder** và có thể dùng chữ ký/attestation với chính sách xác minh.
+No. SHA-256 binds only to **byte content**. Anyone can hash a forged file. To prove which CI system built from which commit, you need records from a **trusted builder** and optionally signatures/attestations with verification policies.
 
-## 6. Maven: lưu SCM trong POM, commit trong JAR nếu cần
+## 6. Maven: Recording SCM in the POM, Commit in the JAR When Needed
 
-### 6.1. Khai báo source trong POM
+### 6.1. Declaring Source in the POM
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -220,11 +220,11 @@ Không. SHA-256 chỉ liên kết với **nội dung bytes**. Bất kỳ ai cũn
 </project>
 ~~~
 
-`scm.url`/`scm.connection` giúp người dùng tìm source repository, `scm.tag` nêu ref release. **Đây là metadata tự khai báo**, không chứng minh chính JAR được build từ tag đó. Build record vẫn lưu commit SHA đầy đủ và digest.
+`scm.url`/`scm.connection` help users find the source repository, while `scm.tag` notes the release ref. **This is self-declared metadata**, not proof the JAR was built from that tag. Build records must still capture the full commit SHA and digests.
 
-### 6.2. Gắn revision vào JAR Manifest
+### 6.2. Embedding Revisions in the JAR Manifest
 
-Nếu muốn người vận hành kiểm tra metadata ngay trong JAR, Maven JAR Plugin có thể nhận biến môi trường do CI cung cấp:
+If operators want to inspect metadata right inside the JAR, Maven JAR Plugin can read CI-provided environment variables:
 
 ~~~xml
 <build>
@@ -246,22 +246,22 @@ Nếu muốn người vận hành kiểm tra metadata ngay trong JAR, Maven JAR 
 </build>
 ~~~
 
-Ví dụ xác minh:
+Example verification:
 
 ~~~bash
 unzip -p target/billing-sdk-1.4.0.jar META-INF/MANIFEST.MF
 sha256sum target/billing-sdk-1.4.0.jar
 ~~~
 
-Chỉ dùng `BUILD_COMMIT`, `BUILD_RUN_ID` nếu đã kiểm tra chúng không rỗng và được lấy từ job đáng tin. Chèn **run ID/timestamp vào bytes** làm cho hai build cùng commit khó tạo binary giống hệt; với mục tiêu reproducible builds, có thể chỉ chèn revision ổn định và lưu run ID trong record **ngoài** JAR.
+Use `BUILD_COMMIT` and `BUILD_RUN_ID` only after verifying they are non-empty and originate from a trusted job. Embedding **run IDs/timestamps inside bytes** makes two builds of the same commit produce different binaries; for reproducible builds, embed only stable revisions and store run IDs in records **outside** the JAR.
 
-### 6.3. Nhớ kiểm chứng các asset riêng biệt
+### 6.3. Remember to Verify Individual Assets
 
-Một `mvn deploy` có thể phát hành POM, JAR, sources, Javadoc, checksums và metadata qua nhiều HTTP requests. Cần ghi rõ digest từng file version quan trọng. `maven-metadata.xml` có thể thay đổi khi các version khác được publish, nên đừng coi nó là bytes bất biến độc quyền của một release.
+One `mvn deploy` can publish POM, JAR, sources, Javadoc, checksums, and metadata across multiple HTTP requests. Record digests for each key versioned file. `maven-metadata.xml` changes whenever other versions are published, so never treat it as exclusive immutable bytes of a single release.
 
-## 7. Gradle: đưa revision vào MavenPublication
+## 7. Gradle: Putting Revisions in `MavenPublication`
 
-Với `maven-publish`, một project Gradle có thể công bố source URL/tag trong metadata POM:
+With `maven-publish`, a Gradle project can publish source URL/tag in POM metadata:
 
 ~~~kotlin
 plugins {
@@ -287,13 +287,13 @@ publishing {
 }
 ~~~
 
-Có thể thêm `Build-Commit` vào JAR manifest bằng cấu hình task Java, nhưng cần bảo đảm giá trị được tính tại thời điểm build và được Gradle theo dõi như **input** để tránh cache/up-to-date logic sai. Một cách đơn giản khác là không ghi run ID vào JAR mà dùng build record độc lập lưu GAV, POM/JAR SHA-256 và CI run.
+You can add `Build-Commit` to the JAR manifest via Java task config, ensuring the value is resolved at build time and tracked by Gradle as an **input** to avoid broken caching/up-to-date checks. Another simple approach is omitting run IDs from the JAR and using an independent build record storing GAV, POM/JAR SHA-256, and CI run.
 
-**Lưu ý:** `mavenJava` là tên publication trong Gradle, không phải một định danh có thể thay thế Nexus hosted repository hoặc artifact GAV.
+**Note:** `mavenJava` is the Gradle publication name, not an identifier replacing the Nexus hosted repository or artifact GAV.
 
-## 8. npm: package version và tarball
+## 8. npm: Package Version and Tarball
 
-`package.json` có thể mô tả repository nguồn:
+`package.json` can describe the source repository:
 
 ~~~json
 {
@@ -306,7 +306,7 @@ Có thể thêm `Build-Commit` vào JAR manifest bằng cấu hình task Java, n
 }
 ~~~
 
-Nhưng `repository` không xác định commit của lần publish. Pipeline cần record:
+However, `repository` does not identify the commit of a specific publish. Pipelines must record:
 
 ~~~text
 source commit + CI run/attempt
@@ -315,7 +315,7 @@ source commit + CI run/attempt
 + tarball digest/integrity
 ~~~
 
-Để quan sát package sẽ chứa gì:
+To inspect what a package will contain:
 
 ~~~bash
 npm ci
@@ -324,20 +324,20 @@ npm pack --dry-run
 npm pack
 ~~~
 
-Sau khi xác định tarball file thực sự được tạo, tính SHA-256. Nếu lệnh `npm publish` **đóng gói lại một workspace đã thay đổi**, tarball đưa lên Nexus có thể khác file trước đó; cần publish đúng bytes đã kiểm chứng hoặc đọc lại tarball từ hosted rồi đối chiếu.
+Once the actual tarball is generated, compute SHA-256. If `npm publish` **repacks a modified workspace**, the uploaded tarball can differ from the earlier file; publish the exact verified bytes or re-download the tarball from hosted to reconcile.
 
-Tính năng `npm publish --provenance` và trusted publishing/OIDC được npm mô tả cho hệ sinh thái npm registry có điều kiện hỗ trợ riêng. **Không giả định Nexus npm hosted tự cung cấp cùng tính năng**. Với Nexus nội bộ, dùng external build record/attestation nếu chưa có cơ chế được xác minh.
+`npm publish --provenance` and trusted publishing/OIDC are documented by npm for ecosystems with specific registry support. **Do not assume Nexus npm hosted provides the exact same built-in feature.** For internal Nexus, use external build records/attestations unless a supported mechanism is verified.
 
-## 9. Docker/OCI: OCI revision label và image digest
+## 9. Docker/OCI: OCI Revision Labels and Image Digests
 
-OCI quy định các nhãn/annotation giúp truy vết nguồn:
+OCI defines standard labels/annotations aiding source traceability:
 
 - `org.opencontainers.image.source`: source URL.
 - `org.opencontainers.image.revision`: source revision.
-- `org.opencontainers.image.version`: version logic.
-- `org.opencontainers.image.created`: ngày/giờ build.
+- `org.opencontainers.image.version`: logical version.
+- `org.opencontainers.image.created`: build date/time.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -350,7 +350,7 @@ COPY build/libs/billing-app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Lệnh minh họa, áp dụng cho connector Docker hosted được cấu hình phù hợp:
+Illustrative commands for a properly configured Docker hosted connector:
 
 ~~~bash
 SOURCE_COMMIT="$(git rev-parse HEAD)"
@@ -361,27 +361,26 @@ docker build \
 docker push registry.example.org:5001/team/billing:1.4.0
 ~~~
 
-`registry.example.org:5001` là địa chỉ mẫu, không phải connector mặc định. Với production nên pin base image bằng digest, tránh `FROM` tag thay đổi ngầm.
+`registry.example.org:5001` is a sample address, not a default connector. In production, pin base images by digest to prevent `FROM` tags from changing silently.
 
-Sau push, lấy **manifest/index digest từ registry** bằng công cụ phù hợp (chẳng hạn `docker buildx imagetools inspect`). Lưu digest trong record và triển khai bằng:
+Post-push, obtain the **manifest/index digest from the registry** using appropriate tooling (such as `docker buildx imagetools inspect`). Store the digest in the record and deploy via:
 
 ~~~text
 registry.example.org:5001/team/billing@sha256:<manifest-or-index-digest>
 ~~~
 
-Docker **tag có thể bị đổi đích**, còn digest định danh manifest/index cụ thể. Nếu multi-platform, ghi loại digest và platform cần thiết. **Label revision không phải chữ ký**: người có quyền build/push hoàn toàn có thể tự ghi SHA sai vào image.
+Docker **tags can be repointed**, whereas digests identify specific manifests/indexes. For multi-platform images, record the digest type and required platforms. **A revision label is not a signature**: anyone with build/push rights can write an arbitrary fake SHA into image labels.
 
+## 10. Finding Artifacts in Nexus and Reconciling Build Records
 
-## 10. Tìm artifact trên Nexus và đối chiếu build record
-
-Nexus hỗ trợ **Browse/Search**, REST API cho **Components** và **Assets**. Các trường thường hữu ích khi đối chiếu:
+Nexus supports **Browse/Search**, plus REST APIs for **Components** and **Assets**. Useful reconciliation fields:
 
 ~~~text
 repository, format, group/name/version,
-asset path, download URL, checksum (nếu API trả về)
+asset path, download URL, checksum (if returned by API)
 ~~~
 
-Các endpoint đọc phổ biến:
+Common read endpoints:
 
 ~~~http
 GET /service/rest/v1/search?repository=maven-releases
@@ -391,9 +390,9 @@ GET /service/rest/v1/components/{id}
 GET /service/rest/v1/assets/{id}
 ~~~
 
-Danh sách có thể có `continuationToken`: không được kết luận đã liệt kê hết nếu mới đọc trang đầu. Với Maven, chọn đúng **hosted repository** và `asset.path`; group có thể phục vụ từ một hosted hoặc proxy member khác. Với Docker, nên tra manifest digest từ registry khi muốn đối chiếu image.
+Listings may paginate via `continuationToken`: never conclude all items were listed after reading only the first page. For Maven, filter by exact **hosted repository** and `asset.path`; groups may serve from another hosted or proxy member. For Docker, fetch the manifest digest from the registry to reconcile images.
 
-Ví dụ JSON asset **rút gọn**, chỉ là một tập trường minh họa:
+**Abbreviated** JSON asset example showing illustrative fields only:
 
 ~~~json
 {
@@ -407,70 +406,70 @@ Ví dụ JSON asset **rút gọn**, chỉ là một tập trường minh họa:
 }
 ~~~
 
-Không phải mọi phiên bản/API đều cung cấp SHA-256. Nếu API thiếu loại hash cần dùng, tải bytes từ Nexus và tính bằng công cụ tin cậy, đừng tự suy SHA-256 từ SHA-1 hoặc từ tên file.
+Not every version/API exposes SHA-256. If the API lacks the hash algorithm you need, download bytes from Nexus and hash them with a trusted tool—never attempt to derive SHA-256 from SHA-1 or filenames.
 
-### 10.1. Nexus Tagging là tính năng theo license
+### 10.1. Nexus Tagging Is a Licensed Feature
 
-Sonatype có tính năng **Tagging** cho một số edition được cấp phép, hỗ trợ gắn tag vào **component** để nhóm các artifact của một CI run hoặc release train.
+Sonatype offers **Tagging** in certain licensed editions to attach tags to **components**, grouping artifacts from a CI run or release train.
 
-Ví dụ tên tag quy ước:
+Example tag naming convention:
 
 ~~~text
 billing-build-84271
 ~~~
 
-Tagging có API và cần privilege `nx-tags` thích hợp. **Tag gắn với component, không phải mỗi asset**, nên chưa đủ chứng minh hash từng file. Không mặc định Nexus Community có tính năng này. Nếu không có Tagging, CI vẫn có thể ghi build record trong release catalog hoặc CI artifact store được bảo vệ.
+Tagging has an API and requires appropriate `nx-tags` privileges. **Tags attach to components, not individual assets**, so they do not prove per-file hashes. Do not assume Nexus Community includes this feature. Without Tagging, CI can still store build records in a release catalog or protected CI artifact store.
 
-## 11. Lưu build record ở đâu và tin được tới mức nào?
+## 11. Where to Store Build Records and How Much to Trust Them
 
-| Cách lưu | Ưu điểm | Giới hạn |
+| Storage approach | Advantages | Limitations |
 |---|---|---|
-| Version/tag hoặc commit trong tên artifact | Dễ tra cứu | Không chứng minh binary hoặc CI run |
-| POM SCM, JAR manifest, OCI revision label | Dễ đọc trực tiếp trên package | Tự khai báo, có thể bị gắn sai |
-| Nexus Tagging (khi có license) | Nhóm nhiều component theo build | Không ký metadata, không gắn tới từng asset |
-| JSON record trong CI/release catalog | Liên kết source/run/output/digest | Cần bảo vệ sửa/xóa, backup và retention |
-| SBOM gắn vào digest | Thông tin thành phần phần mềm | Không tự chứng minh build source |
-| Ký provenance/attestation | Có thể kiểm chứng claim về builder/inputs/output | Cần trusted builder, chữ ký, policy và lưu trữ |
+| Version/tag or commit in artifact name | Easy lookup | Does not prove binary content or CI run |
+| POM SCM, JAR manifest, OCI revision label | Readable directly on the package | Self-declared; easily forged or mis-set |
+| Nexus Tagging (when licensed) | Groups multiple components per build | Unsigned metadata; not per-asset |
+| JSON record in CI/release catalog | Connects source/run/output/digest | Needs tamper/delete protection, backups, and retention |
+| SBOM bound to digest | Software composition visibility | Does not prove source build origin |
+| Signed provenance/attestation | Verifiable claims on builder/inputs/outputs | Requires trusted builders, signing, policies, and storage |
 
-Một quy trình nên có trạng thái riêng:
+Workflows should track explicit states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `candidate` | Build/test xong, có digest local |
-| `published` | Artifact đã được upload lên Nexus |
-| `verified` | Đọc lại từ Nexus, xác nhận bytes khớp |
-| `released` | Approval/policy gate đạt và CD được phép dùng |
-| `partial/failed` | Một phần upload/verify thất bại hoặc bị chặn |
+| `candidate` | Build/tests done; local digest computed |
+| `published` | Artifact uploaded to Nexus |
+| `verified` | Read back from Nexus; bytes confirmed matching |
+| `released` | Approval/policy gates passed; CD authorized to consume |
+| `partial/failed` | Partial upload/verification failed or blocked |
 
-**Không đánh dấu released khi chỉ thấy một file POM đã upload.** Một Maven publication có thể có POM, JAR, sources/Javadoc và metadata; quy trình upload có thể thất bại giữa chừng.
+**Never mark `released` merely because one POM file was uploaded.** A Maven publication can span POM, JAR, sources/Javadoc, and metadata; uploads can fail mid-way.
 
-Build record nên chỉ được sửa bởi trusted CI/publisher, lưu đủ lâu để hỗ trợ rollback/audit, và không chứa secret/token/private key. Nếu cần bảo đảm chống giả mạo, dùng cơ chế ký/attestation hoặc storage có chính sách bất biến.
+Build records should be writable only by trusted CI/publishers, retained long enough for rollback/audits, and free of secrets/tokens/private keys. For tamper resistance, use cryptographic signing/attestations or immutable storage policies.
 
-## 12. SBOM và build provenance không phải một thứ
+## 12. SBOM and Build Provenance Are Not the Same Thing
 
-Theo SLSA, provenance là thông tin có thể xác minh về artifact được tạo **ở đâu, khi nào, như thế nào và bởi builder nào**. Với in-toto statement, subject digest liên kết claim với bytes đầu ra cụ thể.
+Under SLSA, provenance is verifiable information about **where, when, how, and by which builder** an artifact was created. In an in-toto statement, subject digests bind claims to specific output bytes.
 
-Các trường khái niệm thường gặp:
+Common conceptual fields:
 
-- `subject`: artifact name và digest.
-- `predicateType`: `https://slsa.dev/provenance/v1` khi dùng schema SLSA v1.
-- `buildDefinition`: build type, parameters và inputs đã resolve.
+- `subject`: artifact name and digest.
+- `predicateType`: `https://slsa.dev/provenance/v1` when using SLSA v1 schema.
+- `buildDefinition`: build type, parameters, and resolved inputs.
 - `runDetails.builder.id`: builder identity.
-- `runDetails.metadata.invocationId`: ID thực thi nếu được cung cấp.
+- `runDetails.metadata.invocationId`: execution ID if supplied.
 
-**Một JSON build record tự viết không tự trở thành attestation SLSA hợp lệ.** Để có chứng thực đáng tin, builder phải được kiểm soát và statement phải đáp ứng schema, được ký/phát hành bằng identity tin cậy, rồi consumer xác minh chữ ký và policy.
+**A self-written JSON build record does not automatically constitute a valid SLSA attestation.** For trustworthy attestation, the builder must be hardened/controlled, statements must satisfy the schema and be signed/issued by a trusted identity, and consumers must verify signatures and policies.
 
-| Bằng chứng | Kiểm tra được | Không chứng minh một mình |
+| Evidence | Verifies | Cannot prove alone |
 |---|---|---|
-| SHA-256 | Bytes có trùng không? | Ai build |
-| SBOM | Thành phần/dependencies của software | Source commit và run |
-| GAV/version | Package consumer yêu cầu | Bytes không bị ghi đè |
-| Build record | Liên hệ source, run, digest, approvals | Chống sửa nếu không có bảo vệ |
-| Attestation có xác minh | Builder công bố input/workflow/output nào | Code hoàn toàn không có lỗ hổng |
+| SHA-256 | Do bytes match? | Who built it |
+| SBOM | Software components/dependencies | Source commit and run |
+| GAV/version | Package requested by consumer | Bytes were never overwritten |
+| Build record | Links source, run, digest, approvals | Tamper resistance without protection |
+| Verified attestation | What inputs/workflow/outputs the builder declared | Code is completely vulnerability-free |
 
-Sonatype Lifecycle và Repository Firewall hỗ trợ đánh giá rủi ro dependency trong quy trình riêng; chúng không thay thế truy vết commit và build run của output.
+Sonatype Lifecycle and Repository Firewall help assess dependency risk in separate workflows; they do not replace tracing output commits and build runs.
 
-## 13. Quy trình publish có kiểm chứng
+## 13. Verified Publishing Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -480,21 +479,21 @@ sequenceDiagram
   participant NX as Nexus Hosted
   participant REC as Release Catalog
   participant CD as CD/Consumer
-  CI->>Git: Checkout full commit
-  CI->>CI: Build, test, policy gate
-  CI->>CI: Đóng gói + tính digest từng output
-  CI->>NX: Publish tới hosted
-  NX-->>CI: Kết quả upload
-  CI->>NX: Download/inspect và verify digest
-  NX-->>CI: Bytes/digest cần kiểm chứng
-  CI->>REC: Ghi record verified + approvals
-  CD->>REC: Lấy release được duyệt
+  CI->>Git: Check out full commit
+  CI->>CI: Build, tests, policy gates
+  CI->>CI: Package + compute digest per output
+  CI->>NX: Publish to hosted
+  NX-->>CI: Upload response
+  CI->>NX: Download/inspect and verify digest
+  NX-->>CI: Bytes/digest to verify
+  CI->>REC: Write verified record + approvals
+  CD->>REC: Fetch approved release
   REC-->>CD: Reference + digest
-  CD->>NX: Resolve/pull đúng artifact
-  CD->>CD: Kiểm tra integrity rồi deploy
+  CD->>NX: Resolve/pull exact artifact
+  CD->>CD: Verify integrity then deploy
 ~~~
 
-Một mẫu bash ngắn để thu dữ liệu ban đầu (runner Linux lab, các biến CI đã được cấp trước):
+A short Bash snippet to capture initial evidence (Linux lab runner, CI variables pre-populated):
 
 ~~~bash
 set -euo pipefail
@@ -503,9 +502,9 @@ test -n "$SOURCE_COMMIT"
 test -n "$CI_RUN_ID"
 test -n "$CI_RUN_ATTEMPT"
 
-# Kiểm tra workspace sạch TRƯỚC khi build.
+# Check clean workspace BEFORE building.
 if [ -n "$(git status --porcelain)" ]; then
-  echo "Workspace chưa sạch" >&2
+  echo "Workspace is not clean" >&2
   exit 1
 fi
 
@@ -517,121 +516,121 @@ printf 'source=%s run=%s attempt=%s\n' \
   "$SOURCE_COMMIT" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"
 ~~~
 
-Đây chỉ là mẫu ghi evidence, **chưa publish**. Nếu job publish chạy ở runner khác, chuyển chính file đã build/test qua artifact store và verify digest trước upload. Không tự build lại từ cùng commit rồi coi đó là cùng binary.
+This only captures evidence; **it has not published yet**. If publishing runs on a separate runner, transfer the exact built/tested file via an artifact store and verify its digest before uploading. Never rebuild from the same commit and assume identical binaries.
 
-**Hai chiều truy vết:**
+**Two-way traceability:**
 
-- Từ deployment → digest thực tế → Nexus asset → build record → CI run/attempt → commit.
-- Từ commit → mọi build runs/attempts → output digests → releases → môi trường đã triển khai.
+- From deployment → running digest → Nexus asset → build record → CI run/attempt → commit.
+- From commit → all build runs/attempts → output digests → releases → deployed environments.
 
-## 14. Điều tra khi liên kết không nhất quán
+## 14. Investigating Broken or Inconsistent Links
 
-| Hiện tượng | Nguyên nhân cần xem | Bằng chứng |
+| Symptom | Causes to inspect | Evidence |
 |---|---|---|
-| Cùng GAV nhưng SHA-256 khác | Redeploy, nhiều hosted, group order, proxy cache | Repository/path/digest và lịch sử publish |
-| Cùng SHA nguồn nhưng JAR khác | JDK/build tool, timestamp, dependency động, runner | Run attempt, input digests, toolchain |
-| Nexus có file nhưng record chỉ `published` | Verify/record job lỗi | CI stage logs, checksum Nexus |
-| Record `verified` nhưng file không còn | Cleanup/retention, lỗi quyền hoặc ghi sai path | Asset API, cleanup history, backup |
-| Docker tag đã duyệt nhưng digest thay đổi | Tag bị retarget hoặc platform/index khác | Registry digest, image reference CD |
-| npm tarball khác bản `npm pack` | Repack từ workspace đổi, nhầm package | Tarball tải lại và hash |
-| POM SCM đúng nhưng JAR không rõ nguồn | Metadata tự khai không chứng minh build | CI trusted run và binary digest |
-| Không có Nexus Tagging API | Edition/license hoặc quyền `nx-tags` | Phiên bản, entitlement, REST docs |
+| Same GAV, different SHA-256 | Redeploy, multiple hosted repos, group order, proxy cache | Repository/path/digest and publish history |
+| Same source SHA, different JAR | JDK/build tools, timestamps, dynamic deps, runner | Run attempt, input digests, toolchain |
+| Nexus has file, record stuck at `published` | Verify/record job failed | CI stage logs, Nexus checksum |
+| Record `verified`, file missing | Cleanup/retention, permission error, wrong path | Asset API, cleanup history, backups |
+| Approved Docker tag changed digest | Tag retargeted or different platform/index | Registry digest, CD image reference |
+| npm tarball differs from `npm pack` | Repacked from altered workspace, wrong package | Re-downloaded tarball and hash |
+| POM SCM valid, JAR origin unclear | Self-declared metadata proves nothing about build | Trusted CI run and binary digest |
+| Nexus Tagging API missing | Edition/license or `nx-tags` privilege | Version, entitlement, REST docs |
 
-### 14.1. Quy trình khi cùng version nhưng bytes khác
+### 14.1. Procedure When Same Version Has Differing Bytes
 
-1. Ghi lại cả hai URL, repository, GAV và checksum; **không xóa cache ngay**.
-2. Kiểm tra hosted/proxy member nào phục vụ từng request.
-3. Đọc build record theo **digest**, không chỉ theo version.
-4. So sánh full commit, CI run và attempt, toolchain, publish timestamp.
-5. Nếu không xác nhận được bản đã phê duyệt, tạm ngừng promotion.
-6. Xử lý bằng một version mới theo quy trình; tránh ghi đè âm thầm release đã được tiêu thụ.
+1. Record both URLs, repositories, GAVs, and checksums; **do not clear caches immediately**.
+2. Identify which hosted/proxy member served each request.
+3. Look up build records by **digest**, not just by version.
+4. Compare full commits, CI runs and attempts, toolchains, and publish timestamps.
+5. If the approved build cannot be confirmed, pause promotion.
+6. Remediate with a new version per policy; avoid silently overwriting releases already consumed.
 
-### 14.2. Rerun cùng commit nhưng binary khác
+### 14.2. Rerunning Same Commit Produces Different Binaries
 
-Ngay cả khi CI rerun dùng cùng source SHA, bytes có thể đổi do timestamp trong JAR/ZIP, dynamic dependencies, base image tag, toolchain, locale hoặc build run ID nhúng vào file. Khác digest **chưa chắc là tấn công** nhưng là dấu hiệu phải điều tra và đánh giá lại trước khi phát hành.
+Even when a CI rerun uses the exact same source SHA, bytes can change due to JAR/ZIP timestamps, dynamic dependencies, base image tags, toolchains, locales, or embedded build run IDs. A digest difference is **not automatically an attack**, but is a signal requiring investigation and re-evaluation before release.
 
-### 14.3. Docker tag đổi đích
+### 14.3. Docker Tag Repointed
 
-Nếu record phê duyệt digest A nhưng CD pull tag ra digest B, cần xác minh tag history/quyền push, platform và manifest/index. Nên pin image bằng digest, bảo vệ nguồn/registry và đưa việc so digest vào CD gate.
+If the record approved digest A while CD pulls a tag returning digest B, inspect tag history/push permissions, platforms, and manifests/indexes. Pin images by digest, lock down sources/registries, and add digest verification into CD gates.
 
-## 15. Chính sách giữ chuỗi truy vết liên tục
+## 15. Policies to Maintain an Unbroken Traceability Chain
 
-- Release Maven/npm nên có version bất biến; tách release khỏi snapshot.
-- Image production nên dùng manifest/index digest thay vì tag đơn lẻ.
-- Chỉ trusted CI được publish; không cấp tài khoản Nexus admin cho job thông thường.
-- Git release tag/ref được bảo vệ; CI lưu commit thật sự checkout.
-- Mỗi output có digest và record liên kết run + attempt.
-- Lưu policy/test evidence, SBOM/attestation nếu được yêu cầu.
-- Backup Nexus và release catalog; retention bảo đảm đủ thời gian rollback/audit.
-- Xác minh bytes sau publish và trước deployment.
+- Maven/npm releases should enforce immutable versions; separate releases from snapshots.
+- Production images should use manifest/index digests rather than standalone tags.
+- Only trusted CI pipelines may publish; never grant Nexus admin accounts to routine jobs.
+- Protect Git release tags/refs; CI must record the exact checked-out commit.
+- Every output gets a digest and a record linking run + attempt.
+- Retain policy/test evidence and SBOMs/attestations when required.
+- Back up Nexus and the release catalog; align retention with rollback/audit windows.
+- Verify bytes post-publish and pre-deployment.
 
-Không nên coi hash, tag, commit hay một ghi chú trong release ticket là bằng chứng đầy đủ nếu đứng riêng lẻ.
+Never treat a hash, tag, commit, or note in a release ticket as complete proof on its own.
 
-## 16. Bài thực hành: truy nguồn một Maven release
+## 16. Hands-On Exercise: Tracing a Maven Release Back to Source
 
-**Môi trường:** Git repository lab, Nexus `maven-releases` hosted và `maven-public` group, CI có run ID/attempt và tài khoản publisher giới hạn quyền. Không thử ghi đè artifact production.
+**Environment:** Lab Git repo, Nexus `maven-releases` hosted and `maven-public` group, CI with run ID/attempt, and a least-privilege publisher account. Never test overwrites against production artifacts.
 
-### Bài A — Thu thập metadata nguồn
+### Task A — Collect Source Metadata
 
-1. Checkout một commit và ghi full SHA.
-2. Ghi source URL, ref, trạng thái dirty và submodule commits (nếu có).
-3. Ghi CI system, workflow, run ID, attempt và run URL.
-4. Ghi version Maven/JDK và input/lockfile cần thiết.
-5. Chạy build/test của thư viện lab.
+1. Check out a commit and record the full SHA.
+2. Record source URL, ref, dirty status, and submodule commits (if any).
+3. Record CI system, workflow, run ID, attempt, and run URL.
+4. Record Maven/JDK versions and required inputs/lockfiles.
+5. Run build/tests for the lab library.
 
-### Bài B — Publish và xác minh
+### Task B — Publish and Verify
 
-1. Chọn GAV chưa tồn tại, tính hash POM/JAR cuối cùng.
-2. Publish vào đúng hosted `maven-releases`.
-3. Truy vấn Nexus Browse/Search hoặc REST Assets API để tìm đúng đường dẫn.
-4. Tải lại POM/JAR, tính SHA-256 và đối chiếu record.
-5. Đánh dấu record `verified` chỉ khi bytes khớp và bằng chứng đầy đủ.
-6. Dùng consumer tải cùng GAV qua `maven-public` và kiểm tra checksum.
+1. Pick an unused GAV and compute hashes for the final POM/JAR.
+2. Publish to the exact hosted repo `maven-releases`.
+3. Query Nexus Browse/Search or REST Assets API to locate the exact paths.
+4. Re-download POM/JAR, compute SHA-256, and reconcile against the record.
+5. Mark the record `verified` only when bytes match and evidence is complete.
+6. Have a consumer download the same GAV via `maven-public` and verify its checksum.
 
-### Bài C — Tình huống giả lập
+### Task C — Simulated Scenarios
 
-**Tình huống 1:** `run=84271, attempt=1` và `attempt=2` cùng commit nhưng hash khác. Nêu ba nguyên nhân, xác định bản được phát hành theo record và giải thích cách bảo vệ GAV.
+**Scenario 1:** `run=84271, attempt=1` and `attempt=2` share the same commit yet produce different hashes. List three causes, identify which build was released per the record, and explain how to protect the GAV.
 
-**Tình huống 2:** Maven client tải `1.4.0` thành công qua group nhưng digest khác hosted chính. Xác định group member order, cache, quyền và nguồn artifact. Không xóa/overwrite trước khi thu thập bằng chứng.
+**Scenario 2:** A Maven client downloads `1.4.0` successfully via a group, yet its digest differs from the primary hosted repo. Inspect group member order, caches, permissions, and artifact origins. Never delete/overwrite before gathering evidence.
 
-**Tình huống 3:** Docker tag `billing:1.4.0` được một node resolve thành digest khác record; đề xuất cách pin digest và kiểm chứng CD.
+**Scenario 3:** Docker tag `billing:1.4.0` resolves on a node to a digest differing from the record; propose how to pin digests and validate in CD.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | Kết quả cần có |
+| Criterion | Required outcome |
 |---|---|
 | Source | Full commit SHA, repository URL, ref |
 | Build | CI run ID + attempt, workflow, log URL |
-| Output | Hosted repository, artifact path/GAV hoặc image digest |
-| Integrity | SHA-256/digest khớp bytes đã publish |
-| Policy | Publisher có quyền tối thiểu, release immutable |
-| Verification | Consumer tải đúng artifact, build record `verified` |
-| Incident | Giải thích được commit/tag/version/digest khác nhau |
+| Output | Hosted repository, artifact path/GAV, or image digest |
+| Integrity | SHA-256/digest matches published bytes |
+| Policy | Least-privilege publisher, immutable release |
+| Verification | Consumer downloads exact artifact; build record `verified` |
+| Incident | Explains differences across commit/tag/version/digest |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **Commit SHA có đủ định danh JAR?** Không; cần digest bytes và run.
-2. **Vì sao cần attempt bên cạnh run ID?** Để phân biệt các lần chạy lại.
-3. **Tag Docker có bất biến tuyệt đối không?** Không; dùng digest và policy bảo vệ.
-4. **SCM tag trong POM có là chữ ký không?** Không, chỉ là metadata khai báo.
-5. **Nexus Tagging gắn vào component hay asset?** Component; tính năng theo license.
-6. **SBOM có thay thế provenance?** Không; mục đích khác nhau.
-7. **Cùng commit cho hai checksum khác có nghĩa bị tấn công?** Chưa đủ bằng chứng, cần điều tra input.
-8. **Khi nào record ở trạng thái verified?** Sau khi Nexus artifact được đối chiếu digest.
-9. **Một CI run có thể tạo nhiều outputs?** Có; ghi digest từng output.
-10. **Nếu POM và JAR cùng GAV nhưng POM đổi?** Dependency graph có thể thay đổi; cần kiểm tra cả POM.
-11. **Nên đặt release catalog cùng chính sách retention với gì?** Artifact, audit và rollback requirements.
-12. **Từ production tìm source bắt đầu ở đâu?** Reference + digest thực tế đang chạy, sau đó tra record → run → commit.
+1. **Is a commit SHA enough to identify a JAR?** No; byte digests and build runs are needed.
+2. **Why record `attempt` alongside run ID?** To distinguish reruns.
+3. **Are Docker tags strictly immutable?** No; use digests and protective policies.
+4. **Is an SCM tag in a POM a cryptographic signature?** No, only self-declared metadata.
+5. **Does Nexus Tagging attach to components or assets?** Components; it is a licensed feature.
+6. **Does an SBOM replace provenance?** No; they serve different purposes.
+7. **Do two different checksums from the same commit prove an attack?** Insufficient evidence; inspect build inputs first.
+8. **When does a record reach `verified`?** After the Nexus artifact's digest is reconciled.
+9. **Can one CI run produce multiple outputs?** Yes; record a digest for each output.
+10. **What if POM and JAR share the same GAV while the POM changed?** The dependency graph may change; verify the POM too.
+11. **What should release catalog retention align with?** Artifact, audit, and rollback requirements.
+12. **Where do you start when tracing from production back to source?** Running reference + actual digest, then trace record → run → commit.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype – Component Definitions](https://help.sonatype.com/en/nexus-repository-component-definitions.html): component/asset cho các format.
-- [Sonatype – API Reference](https://help.sonatype.com/en/api-reference.html) và [Search API](https://help.sonatype.com/en/search-api.html): tìm component, asset, phân trang.
-- [Sonatype – Tagging](https://help.sonatype.com/en/tagging.html) và [Automation](https://help.sonatype.com/en/automation.html): gắn tag cho component theo entitlement.
-- [Apache Maven – SCM URLs](https://maven.apache.org/pom-scm-urls.html): thông tin SCM trong POM.
+- [Sonatype – Component Definitions](https://help.sonatype.com/en/nexus-repository-component-definitions.html): components/assets across formats.
+- [Sonatype – API Reference](https://help.sonatype.com/en/api-reference.html) and [Search API](https://help.sonatype.com/en/search-api.html): searching components, assets, pagination.
+- [Sonatype – Tagging](https://help.sonatype.com/en/tagging.html) and [Automation](https://help.sonatype.com/en/automation.html): component tagging per entitlement.
+- [Apache Maven – SCM URLs](https://maven.apache.org/pom-scm-urls.html): SCM details in POMs.
 - [OCI – Image Annotations](https://specs.opencontainers.org/image-spec/annotations/): source, revision, version, created.
-- [SLSA – Build Provenance](https://slsa.dev/spec/v1.2/build-provenance): mô hình buildDefinition, runDetails và subject digest.
-- [GitHub – Re-running workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs): SHA/ref và rerun.
-- [npm – Provenance](https://docs.npmjs.com/generating-provenance-statements/) và [Trusted publishing](https://docs.npmjs.com/trusted-publishers/): phạm vi registry hỗ trợ.
+- [SLSA – Build Provenance](https://slsa.dev/spec/v1.2/build-provenance): `buildDefinition`, `runDetails`, and subject digest model.
+- [GitHub – Re-running workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs): SHA/ref and reruns.
+- [npm – Provenance](https://docs.npmjs.com/generating-provenance-statements/) and [Trusted publishing](https://docs.npmjs.com/trusted-publishers/): supported registry scope.
 
-*Hostname, tọa độ Maven, CI run, commit và chuỗi checksum trong bài đều là ví dụ. Phải đối chiếu với phiên bản Nexus, edition/license, registry, CI và chính sách bảo mật/lưu giữ của tổ chức.*
+*Hostnames, Maven coordinates, CI runs, commits, and checksum strings in this lesson are illustrative examples. Always align with your Nexus version, edition/license, registry, CI platform, and organizational security/retention policies.*

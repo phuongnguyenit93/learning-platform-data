@@ -1,22 +1,22 @@
-# Theo dõi vị trí lỗi trong luồng đầu vào
+# Tracking Error Locations in Input Streams
 
-Khi đọc JSON từ file, HTTP request hoặc một nguồn dữ liệu lớn, Jackson thường làm việc trực tiếp với InputStream hoặc Reader. Nếu dữ liệu bị sai cú pháp, không đúng kiểu hoặc bị cắt giữa chừng, việc biết lỗi xảy ra ở đâu giúp tìm nhanh vị trí cần kiểm tra.
+When reading JSON from files, HTTP requests, or large data sources, Jackson often works directly with an InputStream or Reader. If the data has invalid syntax, mismatched types, or is cut off mid-stream, knowing where the error occurred helps quickly pinpoint the section to inspect.
 
-Jackson cung cấp thông tin vị trí thông qua JsonLocation. Khi lỗi xảy ra trong quá trình parse hoặc data binding, các exception của Jackson có thể mang theo vị trí này. Với lỗi ánh xạ vào object lồng nhau, JsonMappingException còn cung cấp đường dẫn property để biết lỗi thuộc trường nào.
+Jackson provides location details through JsonLocation. When an error occurs during parsing or data binding, Jackson exceptions can carry this location. For errors mapping into nested objects, JsonMappingException also provides a property path showing which field failed.
 
-Cần phân biệt ba loại thông tin:
+Three kinds of information should be distinguished:
 
-- **Vị trí trong luồng**: dòng, cột, byte offset hoặc character offset.
-- **Đường dẫn trong cấu trúc JSON/Java**: property và index dẫn đến giá trị gây lỗi.
-- **Nguyên nhân lỗi**: JSON sai cú pháp, kiểu dữ liệu không phù hợp, thiếu creator hoặc lỗi I/O từ nguồn.
+- **Stream location:** line, column, byte offset, or character offset.
+- **Path in JSON/Java structure:** properties and indices leading to the offending value.
+- **Error cause:** malformed JSON syntax, incompatible data type, missing creator, or source I/O error.
 
-Các thông tin này bổ sung cho nhau. Vị trí cho biết lỗi nằm gần đâu trong dữ liệu đầu vào; path cho biết lỗi liên quan đến thuộc tính nào; nguyên nhân cho biết cần sửa cú pháp, dữ liệu, mô hình Java hay nguồn I/O.
+These pieces complement one another. Location tells you roughly where in the input the error sits; path tells you which property is involved; cause tells you whether to fix the syntax, data, Java model, or I/O source.
 
-## 1. Jackson đọc dữ liệu theo luồng như thế nào?
+## 1. How Does Jackson Read Data as a Stream?
 
-Jackson Core cung cấp JsonParser để đọc JSON theo từng token. Khi đọc từ InputStream, parser nhận byte; khi đọc từ Reader, parser nhận ký tự đã được decode.
+Jackson Core provides JsonParser to read JSON token by token. When reading from an InputStream, the parser receives bytes; when reading from a Reader, the parser receives already-decoded characters.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -32,91 +32,91 @@ Ví dụ JSON:
 }
 ~~~
 
-Parser đọc các token như:
-- Bắt đầu object.
-- Tên field orderId.
-- Giá trị string ORD-100.
-- Tên field customer.
-- Bắt đầu object lồng nhau.
-- Tên field name, giá trị string.
-- Tên field age, giá trị number.
-- Bắt đầu array items.
-- Các object và giá trị bên trong array.
-- Kết thúc các cấu trúc.
+The parser reads tokens such as:
+- Object start.
+- Field name orderId.
+- String value ORD-100.
+- Field name customer.
+- Nested object start.
+- Field name name, string value.
+- Field name age, numeric value.
+- Array items start.
+- Objects and values inside the array.
+- Structure closing tokens.
 
-Jackson Databind dùng parser cùng kiểu Java đích để tạo object. Nếu token không đúng cú pháp hoặc không thể ánh xạ vào kiểu đích, exception có thể chứa thông tin vị trí.
+Jackson Databind uses the parser together with the target Java type to construct objects. If a token is syntactically invalid or cannot map to the target type, the exception can carry location information.
 
 ~~~mermaid
 flowchart TD
-    A[InputStream hoặc Reader] --> B[JsonParser]
-    B --> C[Đọc token]
-    C --> D{Token hợp lệ?}
-    D -->|Không| E[JsonParseException / vị trí parse]
-    D -->|Có| F[Jackson Databind]
-    F --> G{Ánh xạ được kiểu Java?}
-    G -->|Không| H[JsonMappingException / path và location]
-    G -->|Có| I[Java object]
+    A[InputStream or Reader] --> B[JsonParser]
+    B --> C[Read token]
+    C --> D{Valid token?}
+    D -->|No| E[JsonParseException / parse location]
+    D -->|Yes| F[Jackson Databind]
+    F --> G{Mappable to Java type?}
+    G -->|No| H[JsonMappingException / path and location]
+    G -->|Yes| I[Java object]
 ~~~
 
-Khi làm việc với stream, parser có thể đã đọc một phần dữ liệu trước khi phát hiện lỗi. Vì vậy, cần sử dụng location gắn với exception hoặc location của token, thay vì chỉ nhìn vị trí hiện tại của stream bên ngoài.
+When working with streams, the parser may have buffered ahead before detecting an error. Therefore, rely on the location attached to the exception or token rather than inspecting the outer stream's current position directly.
 
-## 2. JsonLocation chứa những thông tin gì?
+## 2. What Information Does JsonLocation Contain?
 
-JsonLocation là kiểu dữ liệu của Jackson Core mô tả vị trí trong nguồn JSON.
+JsonLocation is a Jackson Core type describing a position inside the JSON source.
 
-Các thông tin thường dùng:
+Commonly used information:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| getLineNr() | Số dòng tại vị trí |
-| getColumnNr() | Số cột tại vị trí |
-| getByteOffset() | Offset byte nếu parser có thông tin |
-| getCharOffset() | Offset ký tự nếu parser có thông tin |
-| getSourceRef() | Tham chiếu nguồn đầu vào, nếu có |
+| getLineNr() | Line number at the location |
+| getColumnNr() | Column number at the location |
+| getByteOffset() | Byte offset if available from the parser |
+| getCharOffset() | Character offset if available from the parser |
+| getSourceRef() | Reference to the input source, if present |
 
-Dòng và cột thường bắt đầu từ 1. Offset là vị trí tính từ đầu nguồn; nếu parser không thể cung cấp một loại offset, giá trị có thể là -1.
+Lines and columns are normally 1-based. Offsets count from the start of the source; if the parser cannot provide a particular offset type, the value may be -1.
 
-Ví dụ thông tin log:
+Example log output:
 
 ~~~text
 JSON error at line 8, column 17, byte offset 143
 ~~~
 
-Thông tin này giúp mở file hoặc payload tại khu vực gần lỗi.
+This information helps you open the file or payload near the area of the error.
 
-### 2.1. Byte offset và character offset khác nhau
+### 2.1. Byte Offset and Character Offset Differ
 
-Byte và ký tự không phải một đơn vị giống nhau.
+Bytes and characters are not the same unit.
 
-Ví dụ string tiếng Việt:
+Example Vietnamese string:
 
 ~~~text
 Xin chào
 ~~~
 
-Khi mã hóa UTF-8, các ký tự có dấu có thể chiếm nhiều byte. Vì vậy, byte offset có thể khác character offset.
+When encoded in UTF-8, accented characters can take multiple bytes. Therefore, byte offset can differ from character offset.
 
-- Byte offset đếm vị trí trong dữ liệu byte đầu vào.
-- Character offset đếm vị trí theo ký tự mà parser nhận diện.
-- Với InputStream, byte offset thường hữu ích nếu cần định vị trong file hoặc payload byte.
-- Với Reader, parser nhận ký tự đã decode nên character offset thường phù hợp hơn.
-- Giá trị -1 biểu thị loại offset đó không có sẵn.
+- Byte offset counts position in the raw byte input.
+- Character offset counts position by characters recognized by the parser.
+- With InputStream, byte offset is usually helpful for locating positions in files or byte payloads.
+- With Reader, the parser receives decoded characters, so character offset is usually more relevant.
+- A value of -1 indicates that offset type is unavailable.
 
-Không nên lấy byte offset rồi dùng làm chỉ số substring của Java String. Hai đơn vị này có thể khác nhau, đặc biệt với UTF-8 và Unicode.
+Do not take a byte offset and use it as a substring index into a Java String. Those two units can differ, especially with UTF-8 and Unicode.
 
-### 2.2. Vị trí dòng/cột và offset có mục đích khác nhau
+### 2.2. Line/Column Position and Offset Serve Different Purposes
 
-Dòng/cột thuận tiện cho con người đọc log và mở editor. Offset thuận tiện cho công cụ xử lý file hoặc payload nhị phân.
+Line/column is convenient for humans reading logs and opening editors. Offsets are convenient for tools processing files or binary payloads.
 
-Nếu đầu vào có nhiều dòng, line/column giúp định vị nhanh. Nếu đầu vào là một dòng JSON rất dài, offset có thể hữu ích hơn.
+If the input spans multiple lines, line/column locates errors quickly. If the input is a single very long JSON line, an offset can be more useful.
 
-Không phải nguồn đầu vào nào cũng hỗ trợ đầy đủ cả hai loại thông tin. Hãy kiểm tra giá trị trả về trước khi hiển thị.
+Not every input source provides full support for both types of information. Check returned values before displaying them.
 
-## 3. Lấy vị trí từ JsonProcessingException
+## 3. Retrieving Location from JsonProcessingException
 
-Các exception xử lý JSON của Jackson thường kế thừa JsonProcessingException. Có thể lấy vị trí thông qua getLocation().
+Jackson's JSON processing exceptions commonly inherit from JsonProcessingException. You can retrieve the location via getLocation().
 
-Ví dụ đọc JSON từ InputStream:
+Example reading JSON from an InputStream:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonLocation;
@@ -154,18 +154,18 @@ public class JsonLocationExample {
 }
 ~~~
 
-getOriginalMessage() trả về phần thông điệp gốc của exception. getLocation() có thể trả về null tùy loại exception hoặc ngữ cảnh lỗi, vì vậy nên kiểm tra trước khi đọc line, column và offset.
+getOriginalMessage() returns the original message part of the exception. getLocation() may return null depending on the exception type or error context, so check for null before reading line, column, and offsets.
 
-Không nên giả định mọi IOException đều là JsonProcessingException. Nếu file không tồn tại, quyền đọc bị từ chối hoặc kết nối bị ngắt, lỗi có thể là IOException thông thường và không có JsonLocation.
+Do not assume every IOException is a JsonProcessingException. If a file does not exist, read permissions are denied, or a connection drops, the error may be a standard IOException without a JsonLocation.
 
-### 3.1. Phân biệt parse exception và mapping exception
+### 3.1. Distinguishing Parse Exceptions and Mapping Exceptions
 
-Hai nhóm lỗi thường gặp:
+Two common error categories:
 
-- JsonParseException: parser không thể đọc cấu trúc JSON theo cú pháp hiện hành.
-- JsonMappingException: JSON đã được parse đến mức cần thiết nhưng Jackson không thể ánh xạ dữ liệu vào kiểu Java đích hoặc gặp vấn đề trong quá trình ánh xạ.
+- JsonParseException: the parser could not read the JSON structure under the active syntax rules.
+- JsonMappingException: JSON was parsed far enough, yet Jackson could not map the data into the target Java type or encountered a mapping issue.
 
-Ví dụ JSON sai cú pháp:
+Example of syntactically invalid JSON:
 
 ~~~json
 {
@@ -174,9 +174,9 @@ Ví dụ JSON sai cú pháp:
 }
 ~~~
 
-Dấu phẩy cuối object không hợp lệ theo JSON chuẩn. Lỗi xuất hiện trong parser.
+A trailing comma at the end of an object is invalid in standard JSON. The error occurs inside the parser.
 
-Ví dụ JSON đúng cú pháp nhưng sai kiểu:
+Example of syntactically valid JSON with the wrong type:
 
 ~~~json
 {
@@ -187,53 +187,53 @@ Ví dụ JSON đúng cú pháp nhưng sai kiểu:
 }
 ~~~
 
-Nếu field age trong Java là int, JSON object không thể ánh xạ thành int theo quy tắc thông thường. Đây là lỗi mapping.
+If the Java field age is an int, a JSON object cannot map to int under standard rules. This is a mapping error.
 
-Có thể phân loại khi bắt exception:
+You can distinguish them when catching exceptions:
 
 ~~~java
 try {
     Customer customer = mapper.readValue(input, Customer.class);
 } catch (JsonParseException e) {
-    // Lỗi cú pháp hoặc cấu trúc JSON ở tầng parser.
+    // JSON syntax or structural error at the parser layer.
 } catch (JsonMappingException e) {
-    // Lỗi ánh xạ JSON vào kiểu Java.
+    // Error mapping JSON to Java type.
 } catch (JsonProcessingException e) {
-    // Lỗi xử lý JSON khác.
+    // Other JSON processing error.
 }
 ~~~
 
-Trong ví dụ thực tế, JsonParseException và JsonMappingException đều là nhánh của JsonProcessingException. Có thể bắt riêng hai nhóm trước để xử lý khác nhau, sau đó mới bắt lớp cha.
+In practice, both JsonParseException and JsonMappingException are subclasses of JsonProcessingException. Catch the two specific groups first if they need separate handling, followed by the parent class.
 
-## 4. Lấy đường dẫn property từ JsonMappingException
+## 4. Retrieving Property Paths from JsonMappingException
 
-Vị trí dòng/cột cho biết nơi lỗi xuất hiện trong luồng. Với object lồng nhau, cần biết property nào trong Java đang được ánh xạ.
+Line/column indicates where the error occurred in the stream. For nested objects, you also need to know which Java property was being mapped.
 
-JsonMappingException cung cấp path information:
+JsonMappingException provides path information:
 
-- getPath(): danh sách các thành phần đường dẫn.
-- getPathReference(): biểu diễn đường dẫn dạng chuỗi để log.
-- getMessage(): thông điệp lỗi, thường có thêm thông tin path/location tùy exception.
+- getPath(): list of path reference segments.
+- getPathReference(): string representation of the path for logging.
+- getMessage(): error message, often enriched with path/location info depending on the exception.
 
-Ví dụ kiểu Java:
+Java type example:
 
 ~~~java
 public class Order {
     private String orderId;
     private Customer customer;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public class Customer {
     private String name;
     private int age;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-JSON đầu vào:
+Input JSON:
 
 ~~~json
 {
@@ -245,7 +245,7 @@ JSON đầu vào:
 }
 ~~~
 
-Field age yêu cầu int nhưng JSON gửi string không chuyển đổi được. Exception có thể chứa path tương ứng với customer rồi đến age.
+The age field expects an int, yet JSON sends an unconvertible string. The exception can carry a path corresponding to customer followed by age.
 
 ~~~java
 try {
@@ -264,11 +264,11 @@ try {
 }
 ~~~
 
-Path reference thường có dạng mô tả object/property hoặc index. Không nên phụ thuộc chính xác vào format chuỗi đó để làm logic nghiệp vụ; nó chủ yếu phục vụ chẩn đoán.
+Path references usually format object/property names or indices descriptively. Do not depend on the exact string format for business logic; it is primarily intended for diagnostics.
 
-### 4.1. Path có thể chứa index của array
+### 4.1. Paths Can Include Array Indices
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -279,16 +279,16 @@ Ví dụ JSON:
 }
 ~~~
 
-Nếu quantity là int, lỗi ở phần tử thứ hai có thể có path bao gồm:
+If quantity is an int, the error in the second element can produce a path containing:
 - Property orders.
 - Index 1.
 - Property quantity.
 
-Path cho biết cấu trúc lồng nhau gây lỗi. Location cho biết vị trí trong nguồn văn bản. Hai thông tin bổ sung nhau khi log.
+The path identifies the offending nested structure. The location identifies the position in the text source. Both complement each other in logs.
 
-### 4.2. Đọc từng phần tử path
+### 4.2. Reading Individual Path Segments
 
-Nếu cần tạo log có cấu trúc thay vì chỉ in chuỗi:
+If you need structured logging instead of just printing a string:
 
 ~~~java
 for (JsonMappingException.Reference reference : e.getPath()) {
@@ -300,19 +300,19 @@ for (JsonMappingException.Reference reference : e.getPath()) {
 }
 ~~~
 
-Một reference có thể đại diện cho field name hoặc array index. Không phải mọi reference đều có cả hai. Đối tượng nguồn cũng có thể có sẵn nhưng không cần thiết cho log thông thường.
+A reference can represent a field name or an array index. Not every reference contains both. The target object instance may also be available, though it is rarely needed for routine logs.
 
-## 5. Theo dõi vị trí token bằng JsonParser
+## 5. Tracking Token Locations with JsonParser
 
-Khi dùng Streaming API trực tiếp, có thể lấy vị trí token hiện tại hoặc vị trí parser đang đọc.
+When using the Streaming API directly, you can retrieve the current token's location or the parser's current reading position.
 
-Trong Jackson 2.13 trở lên, các method được khuyến nghị là:
-- currentTokenLocation(): vị trí bắt đầu token hiện tại.
-- currentLocation(): vị trí parser hiện đang đọc đến.
+In Jackson 2.13 and newer, the recommended methods are:
+- currentTokenLocation(): starting location of the current token.
+- currentLocation(): location the parser has currently read up to.
 
-Ở các phiên bản cũ hơn, có thể gặp getTokenLocation() và getCurrentLocation(); các method getter này được thay thế dần bởi tên không có tiền tố get trong API mới.
+In older versions, you may encounter getTokenLocation() and getCurrentLocation(); these getter-prefixed methods have gradually been superseded by the unprefixed names in newer APIs.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -332,17 +332,17 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-Sự khác nhau:
+The differences:
 
-| API | Thông tin |
+| API | Information |
 |---|---|
-| currentTokenLocation() | Vị trí bắt đầu token đang được parser chọn |
-| currentLocation() | Vị trí hiện tại của parser sau khi đọc/tiến hành xử lý token |
-| JsonProcessingException.getLocation() | Vị trí gắn với lỗi được ném ra |
+| currentTokenLocation() | Starting position of the token currently selected by the parser |
+| currentLocation() | Parser's current position after reading/processing the token |
+| JsonProcessingException.getLocation() | Location attached to the thrown error |
 
-Khi muốn ghi log vị trí của một value, hãy lấy currentTokenLocation() ngay sau khi parser chuyển tới token đó. Nếu đợi đến khi đã đọc nhiều token tiếp theo, currentLocation() sẽ trỏ tới vị trí mới hơn.
+When you want to log a value's location, capture currentTokenLocation() right after the parser moves onto that token. If you wait until many subsequent tokens are read, currentLocation() will point further ahead.
 
-### 5.1. Ví dụ log từng token
+### 5.1. Example Logging Each Token
 
 ~~~java
 JsonFactory factory = mapper.getFactory();
@@ -371,13 +371,13 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ~~~
 
-Cách này hữu ích khi xử lý file lớn, message stream hoặc khi muốn tự xây dựng pipeline đọc dữ liệu. Không cần tạo toàn bộ JsonNode tree nếu chỉ cần xử lý tuần tự từng record.
+This is useful when processing large files, message streams, or building custom data-reading pipelines. You do not need to construct a full JsonNode tree if you only need to process records sequentially.
 
-## 6. Theo dõi lỗi khi đọc từ InputStream
+## 6. Tracking Errors When Reading from InputStream
 
-Khi parser nhận InputStream, nó đọc byte và giải mã JSON theo encoding được xác định. JSON trao đổi qua mạng thông thường nên dùng UTF-8.
+When the parser accepts an InputStream, it reads bytes and decodes JSON according to the detected or configured encoding. JSON exchanged over networks should normally use UTF-8.
 
-Ví dụ:
+Example:
 
 ~~~java
 Path path = Path.of("data", "orders.json");
@@ -386,7 +386,7 @@ try (InputStream input = Files.newInputStream(path);
      JsonParser parser = mapper.getFactory().createParser(input)) {
 
     while (parser.nextToken() != null) {
-        // Xử lý token theo nhu cầu.
+        // Process tokens as needed.
     }
 
 } catch (JsonProcessingException e) {
@@ -405,17 +405,17 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Khi đọc InputStream:
-- Byte offset thường hữu ích để định vị trong file hoặc payload byte.
-- Character offset có thể được cung cấp tùy parser và nguồn.
-- UTF-8 có ký tự chiếm nhiều byte nên byte offset không nhất thiết bằng character offset.
-- Nếu nguồn là stream mạng, offset tính từ đầu phần dữ liệu mà parser nhận, không phải vị trí toàn bộ kết nối hoặc toàn bộ HTTP message nếu có framing khác.
+When reading an InputStream:
+- Byte offset is typically useful for locating positions in files or byte payloads.
+- Character offset may be provided depending on the parser and source.
+- UTF-8 characters can span multiple bytes, so byte offset does not necessarily equal character offset.
+- For network streams, offsets count from the start of the data slice received by the parser, not necessarily across the entire connection or HTTP message if framing wraps it.
 
-Nếu stream được nén hoặc đã qua một lớp giải mã, offset thường phản ánh dữ liệu mà parser thực sự nhận. Nó không nhất thiết tương ứng offset trong file nén ban đầu.
+If a stream is compressed or has passed through a decoding layer, offsets typically reflect the data the parser actually receives. They do not necessarily correspond to offsets inside the original compressed file.
 
-## 7. Theo dõi lỗi khi đọc từ Reader
+## 7. Tracking Errors When Reading from Reader
 
-Reader cung cấp character đã được decode. Khi mở Reader từ file, nên chỉ định charset rõ ràng:
+A Reader supplies already-decoded characters. When opening a Reader from a file, specify the charset explicitly:
 
 ~~~java
 Path path = Path.of("data", "orders.json");
@@ -428,7 +428,7 @@ try (Reader reader = Files.newBufferedReader(
 }
 ~~~
 
-Khi cần báo vị trí:
+When reporting location:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -449,33 +449,33 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Vì Reader đã thực hiện bước decode byte thành ký tự, byte offset có thể không khả dụng. Nếu cần byte offset chính xác để đối chiếu với file, cân nhắc đọc trực tiếp InputStream và để Jackson xử lý byte stream.
+Because the Reader already decoded bytes to characters, byte offset may be unavailable. If exact byte offsets are needed to cross-reference against a file, consider reading the InputStream directly and letting Jackson handle the byte stream.
 
-Không dùng charset mặc định của hệ điều hành cho JSON file nếu file được trao đổi giữa nhiều môi trường. Dùng UTF-8 tường minh giúp kết quả nhất quán.
+Do not rely on the operating system's default charset for JSON files exchanged across environments. Explicit UTF-8 ensures consistent results.
 
-## 8. Vị trí lỗi không phải lúc nào cũng là ký tự gây lỗi chính xác
+## 8. Error Location Is Not Always the Exact Offending Character
 
-Khi parser phát hiện lỗi, vị trí báo cáo thường chỉ ra vị trí hiện tại hoặc khu vực token nơi lỗi được nhận diện. Trong một số tình huống, lỗi chỉ được phát hiện sau khi parser đọc thêm ký tự.
+When the parser detects an error, the reported location normally points to the current position or token area where the error was recognized. In some situations, the error is detected only after the parser reads further characters.
 
-Ví dụ:
-- Thiếu dấu đóng ngoặc: parser chỉ biết lỗi khi gặp EOF.
-- String chưa đóng: lỗi được phát hiện khi đến cuối nguồn.
-- Giá trị số sai định dạng: parser có thể đọc một phần token trước khi báo lỗi.
-- Object/array lồng nhau không đóng đúng: lỗi có thể xuất hiện tại token tiếp theo hoặc cuối file.
+Examples:
+- Missing closing brace: the parser only discovers the error upon hitting EOF.
+- Unclosed string: the error is detected when reaching the end of source.
+- Malformed number: the parser may read part of the token before failing.
+- Unclosed nested object/array: the error may surface at the next token or end of file.
 
-Vì vậy, location là chỉ dẫn chẩn đoán rất hữu ích nhưng không phải lúc nào cũng là byte đầu tiên của nguyên nhân. Hãy đọc một vùng dữ liệu xung quanh offset hoặc dòng/cột để hiểu ngữ cảnh.
+Thus, location is a very helpful diagnostic guide, though not always the very first byte of the root cause. Inspect a window of data around the reported offset or line/column to understand the context.
 
-### 8.1. Parser có thể đọc trước dữ liệu
+### 8.1. The Parser May Read Ahead
 
-Parser thường dùng buffer để đọc hiệu quả. Vị trí của stream bên ngoài hoặc số byte đã đọc từ InputStream có thể đi xa hơn token cuối cùng mà ứng dụng đã xử lý.
+Parsers typically use internal buffers for efficiency. The outer stream's position or the number of bytes read from InputStream can be ahead of the last token processed by the application.
 
-Nếu cần location gắn với token, dùng currentTokenLocation(). Nếu cần location parser đang đứng, dùng currentLocation(). Nếu lỗi đã xảy ra, ưu tiên getLocation() trên exception.
+If you need the location tied to a token, use currentTokenLocation(). If you need where the parser currently sits, use currentLocation(). Once an error has occurred, prefer getLocation() on the exception.
 
-Không dùng InputStream.available() để suy ra vị trí lỗi. Method này chỉ cho biết ước lượng số byte có thể đọc mà không chặn; nó không phải tổng độ dài nguồn hay offset parser.
+Do not use InputStream.available() to infer error position. That method only estimates how many bytes can be read without blocking; it is neither total source length nor parser offset.
 
-### 8.2. EOF và stream bị cắt
+### 8.2. EOF and Truncated Streams
 
-Nếu JSON bị cắt giữa chừng:
+If JSON is cut off mid-way:
 
 ~~~json
 {
@@ -484,21 +484,21 @@ Nếu JSON bị cắt giữa chừng:
     "name": "An"
 ~~~
 
-Parser có thể báo unexpected end-of-input. Location thường nằm ở cuối nguồn hoặc vị trí parser nhận ra cấu trúc chưa hoàn chỉnh.
+The parser may report unexpected end-of-input. Location typically points near the end of source or where the parser recognized the incomplete structure.
 
-Tuy nhiên, EOF cũng có thể do stream mạng bị đóng bất thường. Nếu exception là IOException từ socket hoặc nguồn dữ liệu, đó có thể là lỗi truyền tải chứ không phải lỗi cú pháp JSON. Cần giữ nguyên nguyên nhân exception để phân biệt.
+However, EOF can also happen when a network stream closes abnormally. If the exception is an IOException from a socket or data source, it may be a transport failure rather than a JSON syntax error. Preserve the original exception cause to distinguish them.
 
-## 9. Ghi log lỗi một cách có ích
+## 9. Logging Errors Helpfully
 
-Một log tốt nên ghi:
-- Tên nguồn hoặc mã request để tìm lại payload.
-- Loại exception.
+A good error log should record:
+- Source name or request ID to trace the payload.
+- Exception type.
 - Original message.
-- Line và column nếu có.
-- Byte/character offset nếu có.
-- Mapping path nếu exception là JsonMappingException.
+- Line and column if present.
+- Byte/character offset if present.
+- Mapping path if the exception is a JsonMappingException.
 
-Ví dụ helper:
+Helper example:
 
 ~~~java
 public final class JsonErrorLogger {
@@ -531,21 +531,21 @@ public final class JsonErrorLogger {
 }
 ~~~
 
-Không nên log toàn bộ payload mặc định nếu payload có thông tin cá nhân, token hoặc dữ liệu nhạy cảm. Thay vào đó, log request ID, nguồn, vị trí và path; chỉ lưu payload đã được kiểm soát hoặc che dữ liệu theo chính sách hệ thống.
+Avoid logging full payloads by default if they contain personal info, tokens, or sensitive data. Instead, log request ID, source, location, and path; store payloads only under controlled access or with masking per system policy.
 
-## 10. Phân biệt lỗi JSON với lỗi I/O
+## 10. Distinguishing JSON Errors from I/O Errors
 
-Không phải mọi lỗi khi đọc stream đều có JsonLocation.
+Not every failure when reading a stream carries a JsonLocation.
 
-| Loại lỗi | Ví dụ | Thông tin vị trí |
+| Error Type | Example | Location Info |
 |---|---|---|
-| Parse error | Dấu phẩy thừa, string chưa đóng | Thường có JsonLocation |
-| Mapping error | String không ánh xạ được vào int | Thường có location và mapping path |
-| Object creation error | Creator không phù hợp hoặc constructor từ chối | Có thể có location/path tùy nguyên nhân |
-| I/O error | File không tồn tại, socket bị ngắt | Thường không có JsonLocation |
-| Validation error sau mapping | Email sai định dạng, số lượng âm | Không phải lỗi parser; cần property path của validation |
+| Parse error | Trailing comma, unclosed string | Usually has JsonLocation |
+| Mapping error | String cannot map to int | Usually has location and mapping path |
+| Object creation error | No suitable creator or constructor rejected | May have location/path depending on cause |
+| I/O error | File not found, socket interrupted | Usually has no JsonLocation |
+| Post-mapping validation error | Invalid email format, negative quantity | Not a parser error; needs validation property path |
 
-Ví dụ xử lý riêng:
+Separate handling example:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -555,22 +555,22 @@ try (InputStream input = Files.newInputStream(path)) {
             validator.validate(order);
 
     if (!violations.isEmpty()) {
-        // Xử lý lỗi validation sau khi object đã được tạo.
+        // Handle validation errors after the object has been constructed.
     }
 } catch (JsonProcessingException e) {
     JsonErrorLogger.log(e);
     throw e;
 } catch (IOException e) {
-    // Lỗi mở hoặc đọc nguồn I/O.
+    // Error opening or reading the I/O source.
     throw new UncheckedIOException("Cannot read order input", e);
 }
 ~~~
 
-Ở đây JsonProcessingException được xử lý riêng để lấy location. IOException còn lại được xem là lỗi I/O. Tùy phiên bản Jackson, hệ thống exception có thể có các lớp con khác; cần giữ thứ tự catch từ lớp cụ thể đến lớp tổng quát.
+Here JsonProcessingException is handled separately to extract location. Remaining IOExceptions are treated as I/O errors. Depending on the Jackson version, the exception hierarchy may include additional subclasses; order catch blocks from most specific to most general if distinct handling is needed.
 
-## 11. Ví dụ tổng hợp: đọc stream và báo lỗi có path/location
+## 11. Comprehensive Example: Reading a Stream and Reporting Errors with Path/Location
 
-Giả sử class:
+Suppose we have classes:
 
 ~~~java
 public class Order {
@@ -622,7 +622,7 @@ public class Customer {
 }
 ~~~
 
-File orders.json có dữ liệu:
+The orders.json file contains:
 
 ~~~json
 {
@@ -634,7 +634,7 @@ File orders.json có dữ liệu:
 }
 ~~~
 
-Chương trình đọc và báo lỗi:
+Program reading and reporting errors:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonLocation;
@@ -697,59 +697,59 @@ public class OrderReader {
 }
 ~~~
 
-Với JSON trên, lỗi thuộc property age bên trong customer. Log path giúp xác định property; location giúp mở file tại vùng dữ liệu tương ứng. Nếu file bị lỗi cú pháp, nhánh parse/process sẽ cung cấp lý do và vị trí parser phát hiện lỗi.
+With the JSON above, the error belongs to the age property inside customer. Logging the path identifies the property; location lets you open the file at the corresponding data region. If the file has a syntax error, the parse/process branch reports the reason and where the parser detected it.
 
-Trong code production, có thể chuyển các thông tin này thành structured log thay vì in trực tiếp ra stderr. Hãy giữ request ID hoặc file identifier để liên kết lỗi với nguồn đầu vào.
+In production code, convert this output into structured logging rather than printing directly to stderr. Include a request ID or file identifier to correlate errors with input sources.
 
-## 12. Những lưu ý khi theo dõi vị trí lỗi
+## 12. Notes When Tracking Error Locations
 
-### 12.1. Đọc bằng InputStream hay Reader?
+### 12.1. Reading with InputStream or Reader?
 
-| Nhu cầu | Lựa chọn |
+| Requirement | Choice |
 |---|---|
-| Cần xử lý byte stream trực tiếp | InputStream |
-| Cần byte offset để đối chiếu file/payload | Ưu tiên InputStream |
-| Đã có dữ liệu dạng ký tự | Reader |
-| Muốn tự kiểm soát charset khi decode | Reader với charset rõ ràng |
-| File lớn hoặc dữ liệu mạng | Streaming parser từ InputStream |
-| Chỉ cần ánh xạ một object | ObjectMapper.readValue(stream, Type.class) |
+| Need to handle byte stream directly | InputStream |
+| Need byte offset to cross-reference file/payload | Prefer InputStream |
+| Already have character data | Reader |
+| Want explicit charset control during decoding | Reader with explicit charset |
+| Large file or network data | Streaming parser from InputStream |
+| Just need to map one object | ObjectMapper.readValue(stream, Type.class) |
 
-Với JSON trao đổi giữa hệ thống, UTF-8 là lựa chọn phổ biến và nên được quy định rõ. Không chuyển byte thành String bằng charset mặc định rồi mới đọc nếu không có lý do cụ thể.
+For JSON exchanged between systems, UTF-8 is the standard choice and should be specified explicitly. Do not convert bytes into a String using the default charset before reading unless there is a specific reason.
 
-### 12.2. Dùng đúng loại location
+### 12.2. Using the Right Kind of Location
 
-- Dùng exception.getLocation() khi thao tác đã thất bại.
-- Dùng parser.currentTokenLocation() để biết vị trí bắt đầu token đang xử lý.
-- Dùng parser.currentLocation() để biết parser hiện đang ở đâu.
-- Dùng JsonMappingException.getPathReference() để bổ sung property/index path.
-- Kiểm tra null và -1 trước khi ghi log các trường vị trí.
+- Use exception.getLocation() when an operation has failed.
+- Use parser.currentTokenLocation() to find the starting position of the token being processed.
+- Use parser.currentLocation() to see where the parser is currently positioned.
+- Use JsonMappingException.getPathReference() to supplement with property/index paths.
+- Check for null and -1 before logging location fields.
 
-### 12.3. Không nhầm path với pointer
+### 12.3. Do Not Confuse Path with Pointer
 
-Mapping path của JsonMappingException mô tả đường dẫn Jackson đi qua khi ánh xạ object Java. Nó không nhất thiết là chuỗi JSON Pointer theo RFC 6901.
+JsonMappingException's mapping path describes the path Jackson traversed while mapping Java objects. It is not necessarily an RFC 6901 JSON Pointer string.
 
-Nếu cần JSON Pointer cho một node trong JsonNode tree, hãy tạo pointer riêng bằng cú pháp RFC 6901. Không lấy getPathReference() rồi truyền trực tiếp cho JsonNode.at() như thể hai định dạng giống nhau.
+If you need a JSON Pointer for a node in a JsonNode tree, construct a separate pointer following RFC 6901 syntax. Do not pass getPathReference() directly to JsonNode.at() as if both formats were identical.
 
-### 12.4. Không dùng vị trí parser hiện tại sau khi đã tiếp tục đọc
+### 12.4. Do Not Use Current Parser Location After Reading Further
 
-Nếu ứng dụng đọc token rồi gọi nextToken() thêm nhiều lần, currentLocation() sẽ tiến lên. Muốn giữ vị trí của một token quan trọng, hãy lưu JsonLocation ngay khi parser đang ở token đó.
+If the application reads a token and then calls nextToken() multiple times, currentLocation() advances. To retain the location of an important token, save JsonLocation immediately while the parser is positioned on that token.
 
-### 12.5. Không coi mọi lỗi là lỗi JSON
+### 12.5. Do Not Treat Every Error as a JSON Error
 
-File không tồn tại, stream bị ngắt hoặc charset decode thất bại có thể phát sinh exception I/O. Cần phân loại nguyên nhân trước khi báo cho client rằng JSON sai cú pháp.
+Missing files, broken streams, or charset decoding failures can throw I/O exceptions. Classify the cause before reporting to a client that its JSON syntax is invalid.
 
-## 13. Trình tự xử lý khi điều tra lỗi đầu vào
+## 13. Investigation Workflow When Input Errors Occur
 
-Khi Jackson báo lỗi trong lúc đọc stream, hãy thực hiện theo trình tự:
+When Jackson reports an error while reading a stream, follow these steps:
 
-1. Xác định nguồn đầu vào là InputStream hay Reader.
-2. Xác định exception cụ thể: parse, mapping, object creation hay I/O.
-3. Nếu là JsonProcessingException, lấy getLocation() và kiểm tra null.
-4. Ghi line, column và loại offset có sẵn; không nhầm byte offset với character offset.
-5. Nếu là JsonMappingException, lấy getPathReference() hoặc duyệt getPath().
-6. Nếu đọc streaming thủ công, lưu currentTokenLocation() tại thời điểm xử lý token.
-7. Mở vùng dữ liệu xung quanh vị trí để hiểu ngữ cảnh, nhất là lỗi EOF hoặc lỗi token.
-8. Giữ request/file identifier trong log và tránh ghi payload nhạy cảm.
-9. Sau khi mapping thành công, tiếp tục validation dữ liệu ở tầng phù hợp.
+1. Determine whether the input source is an InputStream or a Reader.
+2. Identify the specific exception: parse, mapping, object creation, or I/O.
+3. If it is a JsonProcessingException, retrieve getLocation() and check for null.
+4. Log line, column, and available offset types; do not confuse byte offset with character offset.
+5. If it is a JsonMappingException, retrieve getPathReference() or iterate getPath().
+6. If doing manual streaming, save currentTokenLocation() at the moment each token is processed.
+7. Inspect the data region surrounding the location for context, especially for EOF or token errors.
+8. Include request/file identifiers in logs and avoid logging sensitive payloads.
+9. After mapping succeeds, run data validation at the appropriate layer.
 
-Theo dõi vị trí lỗi trong luồng đầu vào không chỉ là lấy số dòng và cột. Cần kết hợp JsonLocation, mapping path và loại exception để biết parser dừng ở đâu, property nào gây lỗi và nguyên nhân thuộc tầng nào. Khi lưu đúng các thông tin này, việc tìm lỗi trong file lớn, request HTTP hoặc message stream sẽ nhanh và có căn cứ hơn.
+Tracking error locations in input streams is more than fetching line and column numbers. Combine JsonLocation, mapping path, and exception type to see where the parser stopped, which property failed, and which layer owns the cause. Capturing these details accurately makes troubleshooting issues in large files, HTTP requests, or message streams faster and better grounded.

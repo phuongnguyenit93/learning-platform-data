@@ -1,14 +1,14 @@
-# Đọc ghi SQLXML và quản lý tài nguyên liên quan trong JDBC
+# Reading and Writing SQLXML and Managing Related Resources in JDBC
 
-Trong JDBC, kiểu **`java.sql.SQLXML`** biểu diễn một giá trị XML được lưu trong cơ sở dữ liệu. Khi ứng dụng cần lưu cấu hình có cấu trúc, tài liệu XML hoặc trao đổi dữ liệu với hệ thống dùng XML, `SQLXML` giúp truyền và nhận giá trị qua các API có kiểu như `PreparedStatement.setSQLXML(...)` và `ResultSet.getSQLXML(...)`. Ngoài việc đọc, ghi, lập trình viên còn phải quản lý **vòng đời của đối tượng `SQLXML`, các stream/reader/writer, statement, result set và kết nối**.
+In JDBC, the **`java.sql.SQLXML`** type represents an XML value stored in a database. When an application needs to store structured configuration, XML documents, or exchange data with XML-based systems, `SQLXML` lets you send and receive values through typed APIs such as `PreparedStatement.setSQLXML(...)` and `ResultSet.getSQLXML(...)`. Beyond reading and writing, developers must also manage the **lifecycle of the `SQLXML` object, its streams/readers/writers, statements, result sets, and connections**.
 
-Bài học thuộc chương **Kiểu SQL nâng cao** của module **JDBC**. Ta sẽ dùng `DataSource` để lấy kết nối, `PreparedStatement` để truyền tham số an toàn, `ResultSet` để đọc dữ liệu, cùng `Connection.createSQLXML()`, `SQLXML.setString()/getString()`, `setCharacterStream()/getCharacterStream()`, `setResult()/getSource()` và `free()`. Mục tiêu là nắm được cách xử lý dữ liệu XML đúng kiểu và đóng tài nguyên có thể kiểm tra được.
+This lesson belongs to the **Advanced SQL Types** chapter of the **JDBC** module. We will use `DataSource` to obtain connections, `PreparedStatement` for safe parameter binding, `ResultSet` to read data, along with `Connection.createSQLXML()`, `SQLXML.setString()/getString()`, `setCharacterStream()/getCharacterStream()`, `setResult()/getSource()`, and `free()`. The goal is to handle XML data with proper typing and verifiable resource cleanup.
 
-> **Ý chính:** `SQLXML` là **một đối tượng JDBC có tài nguyên cần giải phóng**, không phải `String` dùng chung vô hạn. Khi tạo hoặc nhận `SQLXML`, hãy sử dụng nó trong phạm vi kết nối/kết quả phù hợp và gọi `free()` trong `finally` sau khi đã đọc, ghi hoặc truyền thành công.
+> **Key takeaway:** `SQLXML` is **a JDBC object that holds resources requiring release**, not an endlessly reusable `String`. When creating or retrieving a `SQLXML`, use it within the appropriate connection/result scope and call `free()` in a `finally` block once reading, writing, or binding succeeds.
 
-## 1. `SQLXML` giải quyết vấn đề gì?
+## 1. What Problem Does `SQLXML` Solve?
 
-Giả sử bảng `integration_document` chứa XML của một đơn hàng:
+Suppose the `integration_document` table stores the XML of an order:
 
 ```xml
 <order id="1001">
@@ -19,68 +19,68 @@ Giả sử bảng `integration_document` chứa XML của một đơn hàng:
 </order>
 ```
 
-Một ứng dụng có thể lưu XML thành `VARCHAR` hoặc `CLOB`; tuy nhiên, khi CSDL có **kiểu XML chuyên dụng**, `SQLXML` cho phép làm việc với kiểu dữ liệu đó thông qua hợp đồng JDBC và driver.
+An application could store XML as `VARCHAR` or `CLOB`; however, when the database provides a **dedicated XML type**, `SQLXML` lets you work with that data type through the JDBC and driver contract.
 
-Phân biệt những thành phần thường xuất hiện:
+Distinguish the components that commonly appear:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Kiểu cột SQL như `XML` hoặc tên tương đương do DBMS cung cấp | Xác định cách CSDL lưu, kiểm tra và truy vấn giá trị XML. |
-| `java.sql.SQLXML` | Đối tượng Java/JDBC đại diện cho một giá trị XML và cung cấp API truy cập nội dung XML. |
-| `Connection.createSQLXML()` | Tạo đối tượng `SQLXML` mới để ứng dụng ghi nội dung trước khi truyền vào SQL. |
-| `PreparedStatement.setSQLXML(index, xml)` | Bind giá trị `SQLXML` vào placeholder `?` của câu SQL. |
-| `ResultSet.getSQLXML(index/label)` | Lấy đối tượng `SQLXML` từ cột kết quả. Có thể trả `null` nếu giá trị SQL là `NULL`. |
-| `SQLXML.free()` | Yêu cầu giải phóng tài nguyên mà đối tượng XML đang nắm giữ. Không thay thế `Connection.close()`. |
-| `java.sql.Types.SQLXML` | Mã kiểu SQL dùng trong metadata hoặc khi bind `NULL` có kiểu, với driver hỗ trợ. |
+| SQL column type such as `XML` or the equivalent provided by the DBMS | Defines how the database stores, validates, and queries XML values. |
+| `java.sql.SQLXML` | Java/JDBC object representing an XML value and providing APIs to access XML content. |
+| `Connection.createSQLXML()` | Creates a new `SQLXML` object so the application can write content before passing it to SQL. |
+| `PreparedStatement.setSQLXML(index, xml)` | Binds the `SQLXML` value to a `?` placeholder in a SQL statement. |
+| `ResultSet.getSQLXML(index/label)` | Retrieves the `SQLXML` object from a result column. May return `null` if the SQL value is `NULL`. |
+| `SQLXML.free()` | Requests release of resources held by the XML object. Does not replace `Connection.close()`. |
+| `java.sql.Types.SQLXML` | SQL type code used in metadata or when binding a typed `NULL`, where supported by the driver. |
 
-`SQLXML` được bổ sung từ JDBC 4.0. Không phải DBMS nào cũng có cột XML chuyên dụng, và không phải driver nào cũng triển khai mọi phương thức liên quan đến `SQLXML` giống nhau. Ví dụ SQL trong bài giả định một hệ quản trị hỗ trợ kiểu cột `XML`; cần điều chỉnh schema và driver theo môi trường thật.
+`SQLXML` was added in JDBC 4.0. Not every DBMS has a dedicated XML column type, and not every driver implements all `SQLXML`-related methods identically. SQL examples in this lesson assume a DBMS supporting an `XML` column type; adjust schemas and drivers to match your real environment.
 
-### Khi nào nên cân nhắc SQLXML?
+### When Should You Consider SQLXML?
 
-- Hệ thống phải giữ nguyên một tài liệu XML làm bản ghi nghiệp vụ hoặc thông điệp tích hợp.
-- CSDL có kiểu XML và có nhu cầu truy vấn, xác thực hay lập chỉ mục XML bằng chức năng của DBMS.
-- JDBC driver hỗ trợ bind và đọc XML dưới dạng `SQLXML`, tránh ép toàn bộ dữ liệu thành chuỗi SQL tự ghép.
+- The system must preserve an XML document intact as a business record or integration message.
+- The database has an XML type and requires querying, validating, or indexing XML using DBMS capabilities.
+- The JDBC driver supports binding and reading XML as `SQLXML`, avoiding manually concatenating XML into SQL strings.
 
-Nếu dữ liệu vốn có cấu trúc bảng rõ ràng và cần truy vấn quan hệ thường xuyên, thiết kế cột quan hệ vẫn có thể phù hợp hơn. Không nên chọn XML chỉ vì có lớp `SQLXML`; kiểu lưu phải phản ánh yêu cầu dữ liệu và khả năng quản trị.
+If the data naturally has a clear tabular structure and requires frequent relational queries, relational columns may still be a better choice. Do not choose XML merely because the `SQLXML` class exists; the storage format should reflect data requirements and manageability.
 
-## 2. Hai chiều làm việc: tạo để ghi và nhận để đọc
+## 2. Two Directions of Work: Creating to Write and Retrieving to Read
 
-Có hai đường đi phổ biến:
+There are two common paths:
 
 ```mermaid
 flowchart TD
-  A["Ứng dụng tạo XML"] --> B["Connection.createSQLXML()"]
+  A["Application builds XML"] --> B["Connection.createSQLXML()"]
   B --> C["setString / setCharacterStream / setResult"]
   C --> D["PreparedStatement.setSQLXML()"]
   D --> E["executeUpdate()"]
   E --> F["SQLXML.free()"]
   G["PreparedStatement.executeQuery()"] --> H["ResultSet.getSQLXML()"]
   H --> I["getString / getCharacterStream / getSource"]
-  I --> J["Đóng Reader / Stream và free()"]
+  I --> J["Close Reader / Stream and free()"]
 ```
 
-**Chiều ghi:**
+**Write direction:**
 
-1. Lấy một `Connection`.
-2. Tạo đối tượng `SQLXML` bằng `connection.createSQLXML()`.
-3. Ghi dữ liệu qua một cách được driver hỗ trợ, ví dụ `setString(xmlText)`.
-4. Bind đối tượng bằng `preparedStatement.setSQLXML(parameterIndex, sqlxml)`.
-5. Thực thi SQL, đồng thời thực hiện `commit()` nếu ứng dụng đang quản lý transaction thủ công.
-6. Gọi `sqlxml.free()` khi đã dùng xong và đóng statement, kết nối.
+1. Obtain a `Connection`.
+2. Create a `SQLXML` object via `connection.createSQLXML()`.
+3. Write data using a driver-supported method, such as `setString(xmlText)`.
+4. Bind the object with `preparedStatement.setSQLXML(parameterIndex, sqlxml)`.
+5. Execute the SQL statement, and call `commit()` if the application manages transactions manually.
+6. Call `sqlxml.free()` when done and close the statement and connection.
 
-**Chiều đọc:**
+**Read direction:**
 
-1. Chạy câu `SELECT` bằng `PreparedStatement`.
-2. Di chuyển con trỏ `ResultSet` tới một hàng bằng `rs.next()`.
-3. Lấy `SQLXML` bằng `rs.getSQLXML("payload")` hoặc `getSQLXML(columnIndex)`.
-4. Nếu giá trị không `null`, đọc nội dung bằng một phương thức phù hợp.
-5. Đóng stream (nếu có), gọi `sqlxml.free()` rồi đóng `ResultSet`, `PreparedStatement` và `Connection`.
+1. Execute a `SELECT` query using `PreparedStatement`.
+2. Advance the `ResultSet` cursor to a row using `rs.next()`.
+3. Retrieve `SQLXML` via `rs.getSQLXML("payload")` or `getSQLXML(columnIndex)`.
+4. If the value is not `null`, read the content using an appropriate method.
+5. Close any stream (if opened), call `sqlxml.free()`, then close `ResultSet`, `PreparedStatement`, and `Connection`.
 
-**Không dùng lại một `SQLXML` sau `free()`.** Tùy cách driver quản lý vòng đời, đối tượng còn có thể phụ thuộc vào kết nối hoặc `ResultSet` đã tạo ra nó; vì thế tránh trả đối tượng `SQLXML` ra khỏi phương thức DAO sau khi các tài nguyên JDBC đã đóng.
+**Do not reuse a `SQLXML` after `free()`.** Depending on how the driver manages lifecycles, the object may also depend on the connection or `ResultSet` that created it; therefore, avoid returning a `SQLXML` object out of a DAO method after JDBC resources have been closed.
 
-## 3. Chuẩn bị bảng minh họa
+## 3. Preparing the Example Table
 
-Ví dụ SQL:
+Example SQL:
 
 ```sql
 CREATE TABLE integration_document (
@@ -89,28 +89,28 @@ CREATE TABLE integration_document (
 );
 ```
 
-Cú pháp trên mang tính minh họa theo ý tưởng kiểu SQL `XML`. **Không có một DDL XML chạy giống nhau trên mọi CSDL**:
+The syntax above illustrates the concept of an `XML` SQL type. **There is no single XML DDL that runs identically across all databases**:
 
-| Hệ quản trị | Điều cần xác minh |
+| DBMS | What to Verify |
 |---|---|
-| PostgreSQL | Có kiểu `xml`; cần kiểm tra cách PostgreSQL JDBC driver hỗ trợ `SQLXML`, kiểm tra XML và chuyển kiểu khi bind. |
-| SQL Server | Có kiểu `xml`; cách làm việc với `SQLXML` phụ thuộc Microsoft JDBC Driver và cấu hình môi trường. |
-| Oracle Database | Có kiểu `XMLTYPE` và API riêng; cần xác minh cách bind/đọc XML bằng driver Oracle tương ứng. |
-| MySQL | Không có kiểu cột XML chuyên dụng tương đương; có thể lưu dạng văn bản, nhưng không mặc định `getSQLXML/setSQLXML` hỗ trợ như CSDL có kiểu XML. |
-| Các DBMS khác | Tên kiểu, loại XML, giới hạn dung lượng và hỗ trợ driver có thể khác; kiểm tra tài liệu sản phẩm. |
+| PostgreSQL | Has an `xml` type; check how the PostgreSQL JDBC driver supports `SQLXML`, XML validation, and parameter casting when binding. |
+| SQL Server | Has an `xml` type; working with `SQLXML` depends on the Microsoft JDBC Driver and environment configuration. |
+| Oracle Database | Has `XMLTYPE` and its own APIs; verify how XML is bound and read with the corresponding Oracle driver. |
+| MySQL | Lacks an equivalent dedicated XML column type; XML can be stored as text, but do not assume `getSQLXML/setSQLXML` behaves like databases with an XML type. |
+| Other DBMSs | Type names, XML variants, size limits, and driver support may differ; check the product documentation. |
 
-**Không trộn DDL vào transaction ghi dữ liệu của bài thực hành** khi chưa hiểu hành vi DBMS. Một số hệ quản trị có thể commit ngầm khi chạy `CREATE TABLE`; tạo bảng trước rồi mới chạy các thao tác `INSERT`/`SELECT`.
+**Do not mix DDL into data-writing transactions in practice exercises** before understanding DBMS behavior. Some DBMSs implicitly commit when running `CREATE TABLE`; create the table first, then run `INSERT`/`SELECT` operations.
 
-Để thử các ví dụ, giả định:
+To try the examples, assume:
 
-- `DataSource dataSource` đã được cấu hình với driver tương thích.
-- Bảng `integration_document` tồn tại và cột `payload` nhận XML.
-- Tài khoản kết nối có quyền `INSERT`, `SELECT` và `UPDATE` cần thiết.
-- Dữ liệu XML đầu vào là tài liệu hợp lệ theo quy tắc của CSDL.
+- `DataSource dataSource` is configured with a compatible driver.
+- The `integration_document` table exists and the `payload` column accepts XML.
+- The database account has the required `INSERT`, `SELECT`, and `UPDATE` privileges.
+- Input XML data is well-formed according to the database's rules.
 
-## 4. Ghi XML nhỏ bằng `setString()`
+## 4. Writing Small XML with `setString()`
 
-Đối với tài liệu XML nhỏ, `SQLXML.setString(...)` là cách trực quan nhất để ghi nội dung. Sử dụng `PreparedStatement` để tránh ghép nội dung XML trực tiếp vào câu SQL:
+For small XML documents, `SQLXML.setString(...)` is the most straightforward way to write content. Use `PreparedStatement` to avoid concatenating XML content directly into SQL statements:
 
 ```java
 import java.sql.Connection;
@@ -151,7 +151,7 @@ public final class XmlWriter {
 }
 ```
 
-Ví dụ gọi phương thức:
+Example invocation:
 
 ```java
 String xml = "<order id=\"1001\">"
@@ -162,26 +162,26 @@ String xml = "<order id=\"1001\">"
 XmlWriter.insert(dataSource, 1001L, xml);
 ```
 
-**Vì sao phải theo đúng thứ tự?**
+**Why must the order be followed strictly?**
 
-1. `connection.createSQLXML()` tạo một đối tượng XML mới phù hợp với driver/kết nối.
-2. `sqlxml.setString(xmlText)` đưa nội dung vào đối tượng **trước khi bind**.
-3. `ps.setSQLXML(2, sqlxml)` bind dữ liệu XML vào tham số thứ hai, không biến nội dung XML thành một phần cấu trúc SQL.
-4. `ps.executeUpdate()` yêu cầu CSDL thực hiện câu `INSERT`.
-5. `sqlxml.free()` được gọi trong `finally` dù thực thi thành công hoặc phát sinh `SQLException`.
-6. `try-with-resources` đóng `PreparedStatement` và `Connection`.
+1. `connection.createSQLXML()` creates a new XML object compatible with the driver/connection.
+2. `sqlxml.setString(xmlText)` populates the object **before binding**.
+3. `ps.setSQLXML(2, sqlxml)` binds the XML data to the second parameter without turning XML content into part of the SQL structure.
+4. `ps.executeUpdate()` tells the database to execute the `INSERT`.
+5. `sqlxml.free()` is called in `finally` regardless of whether execution succeeds or throws a `SQLException`.
+6. `try-with-resources` closes `PreparedStatement` and `Connection`.
 
-`SQLXML` không phải một `AutoCloseable` chuẩn như `Connection`, `Statement` hoặc `ResultSet`; vì vậy **không thể** thay `free()` bằng `try (SQLXML xml = ...)`. Dùng `finally` để giải phóng rõ ràng.
+`SQLXML` is not a standard `AutoCloseable` like `Connection`, `Statement`, or `ResultSet`; thus, you **cannot** replace `free()` with `try (SQLXML xml = ...)`. Use `finally` to release it explicitly.
 
-Ví dụ trên dùng auto-commit theo cấu hình của kết nối. Nếu thao tác ghi XML phải thành công cùng những câu `INSERT/UPDATE` khác, dùng `connection.setAutoCommit(false)` và một lần `commit()` sau khi mọi bước thành công, hoặc `rollback()` nếu có lỗi.
+The example above uses auto-commit as configured on the connection. If the XML write must succeed atomically with other `INSERT/UPDATE` statements, call `connection.setAutoCommit(false)` and issue a single `commit()` after all steps succeed, or `rollback()` on error.
 
-### Một đối tượng SQLXML chỉ đại diện cho một giá trị
+### One SQLXML Object Represents Only One Value
 
-Sau khi đã cấp dữ liệu cho `SQLXML` bằng một phương thức ghi và bind/excute, đừng dùng lại đối tượng đó để ghi một nội dung XML thứ hai. Khi cần ghi nhiều bản ghi, có thể tạo một `SQLXML` mới cho mỗi giá trị, rồi giải phóng sau khi thao tác của bản ghi kết thúc. Một số driver còn áp dụng ràng buộc chỉ được khởi tạo hoặc đọc dữ liệu một lần đối với từng thể hiện; cách làm an toàn là **một vòng đời rõ ràng cho một giá trị**.
+Once you have populated a `SQLXML` with a write method and bound/executed it, do not reuse that object to write a second XML document. When inserting multiple records, create a new `SQLXML` for each value and free it once that record's operation finishes. Some drivers even enforce a write-once or read-once constraint per instance; the safe approach is **one clear lifecycle per value**.
 
-## 5. Đọc XML từ ResultSet bằng `getSQLXML()`
+## 5. Reading XML from a ResultSet with `getSQLXML()`
 
-`ResultSet.getSQLXML(...)` trả về đối tượng `SQLXML` cho cột được chọn. Nếu SQL chứa `NULL`, phương thức trả `null`; không cần gọi `rs.wasNull()` chỉ để phân biệt trường hợp này.
+`ResultSet.getSQLXML(...)` returns a `SQLXML` object for the selected column. If the SQL value is `NULL`, the method returns `null`; you do not need to call `rs.wasNull()` solely to distinguish that case.
 
 ```java
 import java.sql.Connection;
@@ -208,13 +208,13 @@ public final class XmlReader {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    // Không tồn tại dòng dữ liệu.
+                    // No matching row exists.
                     return null;
                 }
 
                 SQLXML sqlxml = rs.getSQLXML("payload");
                 if (sqlxml == null) {
-                    // Có dòng nhưng giá trị cột là SQL NULL.
+                    // Row exists, but the column value is SQL NULL.
                     return null;
                 }
 
@@ -229,23 +229,23 @@ public final class XmlReader {
 }
 ```
 
-Trong ví dụ, `null` được dùng cho cả hai trường hợp “không có bản ghi” và “cột `payload` là SQL `NULL`”. Đó là lựa chọn đơn giản để trình bày API; nếu nghiệp vụ cần phân biệt hai trạng thái, DAO nên trả kiểu kết quả phù hợp như `Optional` cho sự tồn tại bản ghi và một trường nullable cho XML.
+In this example, `null` is returned for both "row not found" and "`payload` column is SQL `NULL`". That is a simple choice for demonstrating the API; if business logic needs to distinguish those two states, the DAO should return a suitable result type such as an `Optional` for row presence with a nullable field for the XML.
 
-`rs.getSQLXML("payload")` dùng **nhãn cột trong kết quả SQL**, không phải tên bảng. Nếu `SELECT payload AS document_xml`, hãy gọi `rs.getSQLXML("document_xml")`. Cũng có thể gọi `rs.getSQLXML(1)` vì JDBC đánh số cột kết quả từ **1**.
+`rs.getSQLXML("payload")` uses the **column label in the SQL result**, not the table name. If the query uses `SELECT payload AS document_xml`, call `rs.getSQLXML("document_xml")`. You may also call `rs.getSQLXML(1)` because JDBC column indices are **1-based**.
 
-**Lưu ý:** Không lấy `SQLXML` ở trong `try (ResultSet ...)` rồi trả thẳng nó cho tầng dịch vụ sau khi `ResultSet` và `Connection` đã đóng. Khi dữ liệu không lớn, trả về `String` hoặc đối tượng miền đã parse; khi dữ liệu lớn, xử lý stream ngay trong phạm vi tài nguyên còn mở.
+**Note:** Do not retrieve a `SQLXML` inside `try (ResultSet ...)` and return it directly to the service layer after `ResultSet` and `Connection` have closed. When the data is small, return a `String` or a parsed domain object; when the data is large, process the stream while the JDBC resources remain open.
 
-## 6. Khi XML lớn: dùng character stream
+## 6. When XML Is Large: Use Character Streams
 
-`getString()` tạo một chuỗi Java chứa toàn bộ nội dung XML và có thể tốn bộ nhớ khi tài liệu rất lớn. `SQLXML` cung cấp:
+`getString()` allocates a Java string containing the entire XML content and can consume significant memory for very large documents. `SQLXML` provides:
 
-- `setCharacterStream()`: lấy một `Writer` để ghi dữ liệu XML vào đối tượng SQLXML.
-- `getCharacterStream()`: lấy một `Reader` để đọc nội dung XML từ đối tượng SQLXML.
-- `setBinaryStream()` / `getBinaryStream()`: làm việc với luồng byte; cần xử lý đúng encoding.
+- `setCharacterStream()`: returns a `Writer` to write XML data into the SQLXML object.
+- `getCharacterStream()`: returns a `Reader` to read XML content from the SQLXML object.
+- `setBinaryStream()` / `getBinaryStream()`: work with byte streams; require handling encoding properly.
 
-**Ưu tiên stream ký tự** khi tác vụ chỉ cần XML dạng văn bản và tránh được nhầm lẫn về charset. Tuy nhiên, không phải driver nào cũng stream trực tiếp từ/to máy chủ; driver có thể vẫn đệm toàn bộ tài liệu. Hãy đo với driver thật trước khi khẳng định ưu thế bộ nhớ.
+**Prefer character streams** when the task only needs text XML and you want to avoid charset confusion. However, not every driver streams directly to/from the server; a driver may still buffer the entire document. Measure with your real driver before claiming memory advantages.
 
-### Ghi XML thông qua `Writer`
+### Writing XML via `Writer`
 
 ```java
 import java.io.IOException;
@@ -257,7 +257,7 @@ import java.sql.SQLException;
 import java.sql.SQLXML;
 import javax.sql.DataSource;
 
-// Hàm nhận Reader còn mở; caller chịu trách nhiệm đóng nguồn Reader.
+// Method receives an open Reader; the caller is responsible for closing the source Reader.
 public static void insertFromReader(
         DataSource dataSource,
         long documentId,
@@ -272,7 +272,7 @@ public static void insertFromReader(
 
         SQLXML sqlxml = connection.createSQLXML();
         try {
-            // Hoàn tất ghi và đóng Writer trước khi executeUpdate().
+            // Finish writing and close Writer before executeUpdate().
             try (Writer target = sqlxml.setCharacterStream()) {
                 char[] buffer = new char[8192];
                 int length;
@@ -292,11 +292,11 @@ public static void insertFromReader(
 }
 ```
 
-Lưu ý mã ví dụ đặt phương thức trong một lớp thích hợp và đã có đầy đủ `import` ở đầu đoạn. Luồng `source` là đối tượng do **caller cấp**, nên hàm không chủ động đóng nó; còn `target` là `Writer` được lấy từ `SQLXML`, phải đóng khi ghi xong.
+Note that this example places the method inside an appropriate class with the imports shown above. The `source` stream is **supplied by the caller**, so the method does not close it; `target` is the `Writer` obtained from `SQLXML`, which must be closed once writing finishes.
 
-Một số driver có thể sử dụng cơ chế ghi XML khác nhau. Nếu `setCharacterStream()` không được hỗ trợ, driver có thể ném `SQLFeatureNotSupportedException` hoặc `SQLException`. Chuyển sang `setString()` khi tài liệu đủ nhỏ, hoặc sử dụng phương án XML riêng của DBMS đã được kiểm chứng.
+Drivers may use different mechanisms to write XML. If `setCharacterStream()` is unsupported, the driver may throw `SQLFeatureNotSupportedException` or `SQLException`. Fall back to `setString()` when documents are small enough, or use a verified DBMS-specific XML approach.
 
-### Đọc XML và xử lý ngay, không trả Reader đã mất kết nối
+### Reading XML and Processing Immediately, Never Returning a Disconnected Reader
 
 ```java
 import java.io.IOException;
@@ -304,7 +304,7 @@ import java.io.Reader;
 import java.sql.ResultSet;
 import java.sql.SQLXML;
 
-// rs đã trỏ vào một hàng hợp lệ và còn mở.
+// rs already points to a valid row and remains open.
 SQLXML sqlxml = rs.getSQLXML("payload");
 if (sqlxml != null) {
     try {
@@ -312,8 +312,8 @@ if (sqlxml != null) {
             char[] buffer = new char[8192];
             int n;
             while ((n = reader.read(buffer)) != -1) {
-                // Xử lý ngay trong vòng đời ResultSet và Connection.
-                // Ví dụ: đưa buffer[0..n) tới bộ phân tích XML dạng stream.
+                // Process immediately within the ResultSet and Connection lifecycle.
+                // Example: feed buffer[0..n) into a streaming XML parser.
             }
         }
     } finally {
@@ -322,49 +322,49 @@ if (sqlxml != null) {
 }
 ```
 
-Đoạn này là một **mảnh mã minh họa** và có thể phát sinh `SQLException` hoặc `IOException`; phương thức bao ngoài phải xử lý hoặc khai báo các ngoại lệ phù hợp.
+This is an **illustrative snippet** and can throw `SQLException` or `IOException`; the enclosing method must handle or declare the appropriate exceptions.
 
-Điểm quan trọng không phải kích thước buffer cụ thể mà là **thứ tự giải phóng**: đọc stream trong khi `ResultSet`/`Connection` còn hợp lệ, đóng `Reader`, gọi `SQLXML.free()`, rồi mới đóng các tài nguyên JDBC bên ngoài.
+The key point is not the exact buffer size but the **release order**: read the stream while `ResultSet`/`Connection` are valid, close the `Reader`, call `SQLXML.free()`, and only then close the outer JDBC resources.
 
-### Đọc/ghi nhị phân và khai báo encoding
+### Binary Reading/Writing and Encoding Declarations
 
-`XML` có thể chứa khai báo như:
+`XML` can contain a declaration such as:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <message><text>Xin chào</text></message>
 ```
 
-Nếu dùng `setBinaryStream()`, các **byte** phải được mã hóa phù hợp với khai báo XML. Đừng gửi byte UTF-8 trong khi tài liệu khai báo một encoding khác. Với `setString()` hoặc `setCharacterStream()`, ứng dụng làm việc với ký tự Java; driver/DBMS đảm nhiệm chuyển đổi tương ứng, nhưng vẫn cần bảo đảm nội dung XML hợp lệ.
+If using `setBinaryStream()`, the **bytes** must be encoded consistently with the XML declaration. Do not send UTF-8 bytes when the document declares a different encoding. With `setString()` or `setCharacterStream()`, the application works with Java characters; the driver/DBMS handles the corresponding conversion, though the XML content must still be valid.
 
-Khi xử lý dữ liệu lớn bằng stream, chú ý:
+When streaming large data, keep in mind:
 
-1. Tài liệu nguồn có thể chứa encoding declaration cần nhất quán với dữ liệu byte thực tế.
-2. `SQLXML.getBinaryStream()` có thể trả dữ liệu theo encoding do driver quy định; không nên tự ép `new String(bytes)` theo charset mặc định hệ thống.
-3. Nếu bộ phân tích XML cần xử lý trực tiếp byte, dùng parser XML có khả năng nhận biết encoding, với cấu hình bảo mật phù hợp.
-4. Kiểm tra xem driver có hỗ trợ streaming thực sự hay phải đệm trước khi gửi dữ liệu.
+1. The source document may contain an encoding declaration that must match the actual byte data.
+2. `SQLXML.getBinaryStream()` may return bytes in a driver-defined encoding; do not blindly run `new String(bytes)` using the platform default charset.
+3. If the XML parser must process raw bytes directly, use an encoding-aware XML parser configured securely.
+4. Check whether the driver truly streams or buffers the document before sending.
 
-## 7. Chuyển đổi XML bằng `Source` và `Result`
+## 7. Transforming XML with `Source` and `Result`
 
-JDBC hỗ trợ tích hợp với các API XML của Java qua hai phương thức:
+JDBC integrates with Java XML APIs through two methods:
 
-- `SQLXML.getSource(Class<T extends Source>)`: lấy dữ liệu XML ở dạng một `Source` để đọc.
-- `SQLXML.setResult(Class<T extends Result>)`: lấy một `Result` để ghi nội dung XML.
+- `SQLXML.getSource(Class<T extends Source>)`: retrieves XML data as a `Source` for reading.
+- `SQLXML.setResult(Class<T extends Result>)`: obtains a `Result` for writing XML content.
 
-Trong `javax.xml.transform`, những kiểu thường gặp là:
+In `javax.xml.transform`, common types include:
 
-| Kiểu | Dùng cho | Lưu ý |
+| Type | Used For | Notes |
 |---|---|---|
-| `DOMSource` / `DOMResult` | Đọc/ghi cây DOM. | Có thể giữ toàn bộ tài liệu trong bộ nhớ. |
-| `SAXSource` / `SAXResult` | Xử lý theo mô hình sự kiện SAX. | Cần parser/handler thích hợp. |
-| `StreamSource` / `StreamResult` | Đọc/ghi luồng ký tự hoặc byte. | Có thể phù hợp khi muốn xử lý tuyến tính. |
-| `StAXSource` / `StAXResult` | Làm việc với XML streaming API của Java. | Phụ thuộc hỗ trợ của driver và cách cấp reader/writer. |
+| `DOMSource` / `DOMResult` | Reading/writing a DOM tree. | May hold the entire document in memory. |
+| `SAXSource` / `SAXResult` | Event-based SAX processing. | Requires an appropriate parser/handler. |
+| `StreamSource` / `StreamResult` | Reading/writing character or byte streams. | Suitable when linear processing is desired. |
+| `StAXSource` / `StAXResult` | Working with Java's XML streaming API. | Depends on driver support and how readers/writers are provided. |
 
-Driver có thể chỉ hỗ trợ một tập con các kiểu `Source/Result`. Nếu không hỗ trợ kiểu yêu cầu, có thể nhận `SQLFeatureNotSupportedException` hoặc ngoại lệ JDBC/XML liên quan. Tránh giả định mọi cách chuyển đổi đều chạy giống nhau trên mọi CSDL.
+A driver may support only a subset of `Source/Result` types. If a requested type is unsupported, you may receive `SQLFeatureNotSupportedException` or a related JDBC/XML exception. Avoid assuming every transformation works identically across all databases.
 
-### Ví dụ lấy `DOMSource` để duyệt XML nhỏ
+### Example: Obtaining `DOMSource` to Inspect Small XML
 
-Đoạn dưới minh họa cách lấy `Source` sau khi đã nhận `SQLXML` từ một `ResultSet`:
+The snippet below demonstrates obtaining a `Source` after retrieving `SQLXML` from a `ResultSet`:
 
 ```java
 import javax.xml.transform.Source;
@@ -389,13 +389,13 @@ if (sqlxml != null) {
 }
 ```
 
-Đoạn này giả định `rs` đang trỏ vào một hàng hợp lệ, driver hỗ trợ `DOMSource` và dữ liệu đủ nhỏ để DOM. `DOMSource.getNode()` trả về `Node`; không mặc định trong mọi driver nó phải là `Document`.
+This snippet assumes `rs` points to a valid row, the driver supports `DOMSource`, and the data is small enough for DOM. `DOMSource.getNode()` returns a `Node`; do not assume every driver guarantees it is a `Document`.
 
-**Cảnh báo bảo mật quan trọng:** Việc yêu cầu `getSource(DOMSource.class)` có thể khiến driver tự parse XML. Với XML không đáng tin cậy, ứng dụng thường **không kiểm soát được toàn bộ cấu hình parser bên trong driver**. Cần xem tài liệu driver về cách vô hiệu hóa entity ngoài/DTD; nếu không có bảo đảm an toàn, hãy lấy dữ liệu dạng stream/`String` rồi parse bằng parser **do ứng dụng cấu hình an toàn**.
+**Important security warning:** Requesting `getSource(DOMSource.class)` may cause the driver to parse the XML itself. For untrusted XML, the application often **does not control all internal parser settings inside the driver**. Check the driver documentation on disabling external entities/DTDs; if safety cannot be guaranteed, read the data as a stream/`String` and parse it using a parser **securely configured by the application**.
 
-### Ghi XML từ `Result`
+### Writing XML from a `Result`
 
-`setResult(...)` phù hợp khi ứng dụng đã có cơ chế tạo XML bằng DOM/SAX/StAX hoặc `Transformer`. Mẫu khái niệm:
+`setResult(...)` fits when the application already builds XML using DOM/SAX/StAX or a `Transformer`. Conceptual pattern:
 
 ```java
 import javax.xml.transform.Transformer;
@@ -403,8 +403,8 @@ import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
 
-// connection còn mở; document là DOM Document do ứng dụng tạo.
-// Code trong phạm vi xử lý SQLException và TransformerException.
+// connection is open; document is an application-created DOM Document.
+// Code resides within SQLException and TransformerException handling.
 SQLXML sqlxml = connection.createSQLXML();
 try {
     StreamResult target = sqlxml.setResult(StreamResult.class);
@@ -420,58 +420,58 @@ try {
 }
 ```
 
-Đây là **mảnh mã** để minh họa cách dùng `setResult()`, chưa bao gồm toàn bộ khai báo biến, tạo DOM và cấu hình `TransformerFactory`. `document` cần là DOM hợp lệ; `ps` là một `PreparedStatement` đã có placeholder phù hợp với kiểu XML. Nếu driver không hỗ trợ `StreamResult`, chọn phương thức ghi được hỗ trợ.
+This is a **code fragment** illustrating `setResult()`, omitting full variable declarations, DOM construction, and `TransformerFactory` security configuration. `document` must be a valid DOM; `ps` is a `PreparedStatement` with a placeholder matching the XML type. If the driver does not support `StreamResult`, choose a supported write method.
 
-Đối với dữ liệu XML đến từ nguồn bên ngoài, cả parser và transformer phải được cấu hình bảo mật. Không xem `DOMSource` hay `Transformer` tự động an toàn khi xử lý entity, DTD hoặc tài nguyên bên ngoài.
+For XML data originating from external sources, both parsers and transformers must be configured securely. Do not treat `DOMSource` or `Transformer` as automatically safe against entities, DTDs, or external resources.
 
-## 8. Phân biệt `free()`, `close()` và `commit()`
+## 8. Distinguishing `free()`, `close()`, and `commit()`
 
-Ba thao tác có trách nhiệm khác nhau:
+These operations have distinct responsibilities:
 
-| Thao tác | Tác động | Không có tác dụng gì? |
+| Operation | Effect | What It Does Not Do |
 |---|---|---|
-| `SQLXML.free()` | Giải phóng tài nguyên mà đối tượng `SQLXML` đang nắm giữ. | Không commit hoặc rollback dữ liệu. |
-| `Reader.close()` / `Writer.close()` | Đóng tài nguyên luồng ký tự tương ứng. | Không thay thế `SQLXML.free()` hoặc `Connection.close()`. |
-| `ResultSet.close()` / `Statement.close()` | Đóng cursor và tài nguyên thực thi câu SQL. | Không có nghĩa mọi giá trị SQLXML đã được ứng dụng giải phóng đúng lúc. |
-| `Connection.close()` | Đóng/trả kết nối về pool; vòng đời transaction chưa kết thúc còn tùy driver/pool. | Không phải cơ chế rollback tường minh đáng tin cậy. |
-| `Connection.commit()` | Xác nhận transaction chưa commit trên kết nối. | Không tự đóng Reader, SQLXML, ResultSet hoặc Statement. |
-| `Connection.rollback()` | Yêu cầu hủy thay đổi chưa commit của transaction hiện tại. | Không thu hồi mọi tài nguyên XML phía Java thay cho `free()`. |
+| `SQLXML.free()` | Releases resources held by the `SQLXML` object. | Does not commit or roll back data. |
+| `Reader.close()` / `Writer.close()` | Closes the corresponding character stream resource. | Does not replace `SQLXML.free()` or `Connection.close()`. |
+| `ResultSet.close()` / `Statement.close()` | Closes the cursor and SQL execution resources. | Does not imply all `SQLXML` values were timely released by the application. |
+| `Connection.close()` | Closes or returns the connection to the pool; uncommitted transaction behavior depends on the driver/pool. | Not a reliable explicit rollback mechanism. |
+| `Connection.commit()` | Commits the uncommitted transaction on the connection. | Does not automatically close Reader, SQLXML, ResultSet, or Statement. |
+| `Connection.rollback()` | Requests reverting uncommitted changes in the current transaction. | Does not reclaim all Java-side XML resources in place of `free()`. |
 
-**Đóng các tài nguyên theo trình tự hợp lý:**
+**Close resources in a sensible order:**
 
 ```text
-Khi GHI:
-Connection mở
-  ├─ Statement mở
-  │    └─ SQLXML đã tạo
-  │         ├─ Ghi XML xong; đóng Writer nếu đã dùng
+When WRITING:
+Connection open
+  ├─ Statement open
+  │    └─ Created SQLXML
+  │         ├─ Finish writing XML; close Writer if used
   │         ├─ setSQLXML(...); executeUpdate()
   │         └─ SQLXML.free()
-  └─ Commit/rollback tùy transaction; đóng Statement và Connection
+  └─ Commit/rollback per transaction; close Statement and Connection
 
-Khi ĐỌC:
-Connection mở
-  └─ Statement mở
-       └─ ResultSet mở
-            └─ SQLXML từ getSQLXML()
-                 ├─ Đọc XML; đóng Reader/InputStream nếu đã dùng
+When READING:
+Connection open
+  └─ Statement open
+       └─ ResultSet open
+            └─ SQLXML from getSQLXML()
+                 ├─ Read XML; close Reader/InputStream if used
                  └─ SQLXML.free()
-            └─ Đóng ResultSet
-       └─ Đóng Statement
-  └─ Đóng Connection
+            └─ Close ResultSet
+       └─ Close Statement
+  └─ Close Connection
 ```
 
-Trong code thực tế, có thể đóng `Statement` bằng try-with-resources sau khi xử lý xong `SQLXML`. Không dùng `sqlxml.free()` **trước khi** driver đã tiêu thụ giá trị cần ghi và câu lệnh liên quan hoàn tất. Không giữ `Reader` hoặc `SQLXML` ở trường static để các luồng khác sử dụng sau khi tài nguyên JDBC đã đóng.
+In real code, you can close `Statement` via try-with-resources after finishing with `SQLXML`. Do not call `sqlxml.free()` **before** the driver has consumed the value to write and the associated statement has completed. Do not store a `Reader` or `SQLXML` in a static field for other threads to use after JDBC resources have closed.
 
-### Cần tránh che mất ngoại lệ gốc khi dọn tài nguyên
+### Avoid Masking the Original Exception During Resource Cleanup
 
-Mã `try { ... } finally { xml.free(); }` bảo đảm có nỗ lực giải phóng ngay cả khi ghi/đọc lỗi. Nếu `free()` cũng ném `SQLException`, ngoại lệ từ việc dọn tài nguyên có thể thay thế ngoại lệ gốc. Với hệ thống cần lưu nguyên nhân đầu tiên, có thể dùng phương pháp gắn lỗi giải phóng vào *suppressed exceptions*:
+`try { ... } finally { xml.free(); }` ensures cleanup is attempted even if reading or writing fails. If `free()` also throws `SQLException`, the cleanup exception could replace the primary exception. For systems that must preserve the original cause, attach cleanup failures to *suppressed exceptions*:
 
 ```java
-// Minh họa cho trường hợp thao tác chính ném SQLException:
+// Illustrating when the primary operation throws SQLException:
 SQLException primary = null;
 try {
-    // Thao tác JDBC có thể phát sinh SQLException.
+    // JDBC operation that may throw SQLException.
     ps.setSQLXML(2, sqlxml);
     ps.executeUpdate();
 } catch (SQLException e) {
@@ -490,13 +490,13 @@ try {
 }
 ```
 
-Đoạn ví dụ tập trung vào `SQLException`; nếu mã chính có thể ném cả `RuntimeException`, phương thức dọn tài nguyên cần chính sách xử lý tương ứng. Với nhiều tài nguyên `AutoCloseable`, `try-with-resources` có cơ chế tự lưu lỗi đóng dưới dạng suppressed; `SQLXML` lại cần gọi `free()` theo API riêng.
+This snippet focuses on `SQLException`; if the primary code can also throw `RuntimeException`, the cleanup logic needs a corresponding policy. For `AutoCloseable` resources, `try-with-resources` automatically records close errors as suppressed; `SQLXML` requires calling `free()` via its own API.
 
-## 9. SQLXML và transaction: hai trách nhiệm độc lập
+## 9. SQLXML and Transactions: Two Independent Responsibilities
 
-Một transaction JDBC được điều khiển trên `Connection`. Việc dùng `SQLXML` **không** làm thay đổi quy tắc atomicity của các thao tác ghi dữ liệu.
+A JDBC transaction is controlled on the `Connection`. Using `SQLXML` **does not** alter the atomicity rules of data writes.
 
-Ví dụ ghi XML và ghi một bản ghi audit bắt buộc cùng thành công:
+Example of writing XML and a required audit record atomically:
 
 ```sql
 CREATE TABLE document_audit (
@@ -540,7 +540,7 @@ public static void insertWithAudit(
                     docPs.setLong(1, documentId);
                     docPs.setSQLXML(2, sqlxml);
                     if (docPs.executeUpdate() != 1) {
-                        throw new SQLException("Không tạo được tài liệu");
+                        throw new SQLException("Failed to insert document");
                     }
                 } finally {
                     sqlxml.free();
@@ -550,11 +550,11 @@ public static void insertWithAudit(
                 auditPs.setLong(2, documentId);
                 auditPs.setString(3, "CREATED");
                 if (auditPs.executeUpdate() != 1) {
-                    throw new SQLException("Không tạo được audit");
+                    throw new SQLException("Failed to insert audit");
                 }
             }
 
-            // Điểm xác nhận chung của hai INSERT.
+            // Shared commit point for both INSERTs.
             connection.commit();
 
         } catch (SQLException | RuntimeException failure) {
@@ -569,29 +569,29 @@ public static void insertWithAudit(
 }
 ```
 
-Điểm cần nhớ:
+Key points:
 
-- Hai `PreparedStatement` được tạo từ cùng **một `Connection`**.
-- `setAutoCommit(false)` được gọi trước khi ghi; chỉ `commit()` sau khi cả hai `INSERT` thành công.
-- `sqlxml.free()` giải phóng tài nguyên XML ngay sau khi kết thúc câu ghi tài liệu, **không làm commit**.
-- Nếu câu ghi audit thất bại, `rollback()` yêu cầu hoàn tác thay đổi tài liệu chưa commit trên CSDL hỗ trợ transaction.
-- Nếu chính `commit()` bị lỗi kết nối, ứng dụng có thể không biết chắc DBMS đã commit hay chưa. Cần idempotency/đối soát đối với thao tác có thể bị thử lại.
+- Both `PreparedStatement`s are created from the **same `Connection`**.
+- `setAutoCommit(false)` is called before writing; `commit()` runs only after both `INSERT`s succeed.
+- `sqlxml.free()` releases the XML resource immediately after the document write statement completes; it **does not commit**.
+- If the audit insert fails, `rollback()` requests undoing the uncommitted document change on transaction-supporting databases.
+- If `commit()` itself fails due to a connection error, the application may not know whether the DBMS committed. Use idempotency or reconciliation for operations that might be retried.
 
-Nếu CSDL không hỗ trợ kiểu `XML` hoặc driver không hỗ trợ `setSQLXML()`, ứng dụng phải điều chỉnh cách lưu trước khi dùng đoạn mã này. Ngoài ra, nếu cột XML có ràng buộc schema hoặc kích thước, câu `INSERT` có thể thất bại do dữ liệu XML không đáp ứng điều kiện đó.
+If the database does not support the `XML` type or the driver does not support `setSQLXML()`, the application must adapt its storage approach before using this code. Also, if the XML column has schema or size constraints, `INSERT` can fail if the XML fails those rules.
 
-## 10. XML không đáng tin cậy: tính hợp lệ và bảo mật
+## 10. Untrusted XML: Validity and Security
 
-Lưu XML từ người dùng hoặc dịch vụ bên ngoài cần phân biệt ba vấn đề:
+Storing XML from users or external services requires distinguishing three issues:
 
-1. **Well-formed XML:** dữ liệu có cú pháp XML hợp lệ, các thẻ đóng đúng và phần tử gốc hợp lệ. DBMS có kiểu `XML` thường kiểm tra một số tính hợp lệ của dữ liệu khi ghi.
-2. **Schema validation:** tài liệu có tuân thủ XSD/DTD hay quy tắc nghiệp vụ không? Không phải cột XML nào cũng tự kiểm tra XSD; nhiều DBMS chỉ lưu XML well-formed.
-3. **An toàn khi parse:** XML có thể chứa DOCTYPE, external entity hoặc cấu trúc gây tốn tài nguyên. Parser không được cấu hình an toàn có thể dẫn tới XXE hoặc *entity expansion* quá mức.
+1. **Well-formed XML:** the data has valid XML syntax, properly closed tags, and a valid root element. A DBMS with an `XML` type usually performs basic well-formedness checks on write.
+2. **Schema validation:** does the document conform to an XSD/DTD or business rules? Not every XML column automatically checks an XSD; many DBMSs only enforce well-formed XML.
+3. **Parsing safety:** XML may contain `DOCTYPE`, external entities, or structures causing excessive resource consumption. An insecurely configured parser can lead to XXE or excessive *entity expansion*.
 
-`SQLXML` **không tự là một bộ lọc an ninh XML**. Việc dùng `PreparedStatement` bảo vệ cấu trúc câu SQL khi bind dữ liệu, nhưng không ngăn nội dung XML độc hại ảnh hưởng parser lúc đọc, chuyển đổi hoặc kiểm tra.
+`SQLXML` **is not an XML security filter by itself**. Using `PreparedStatement` protects the SQL statement structure when binding data, but does not prevent malicious XML content from affecting parsers during reading, transforming, or validation.
 
-### Mẫu parse XML bằng parser do ứng dụng kiểm soát
+### Pattern for Parsing XML with an Application-Controlled Parser
 
-Nếu cần chuyển XML nhận được sang DOM, có thể đọc stream rồi cấu hình `DocumentBuilderFactory` để từ chối DTD và tham chiếu bên ngoài. Ví dụ sử dụng một parser hỗ trợ các tính năng cấu hình:
+If you need to parse received XML into a DOM, read the stream and configure `DocumentBuilderFactory` to reject DTDs and external references. Example using a parser that supports these configuration features:
 
 ```java
 import java.io.Reader;
@@ -611,7 +611,7 @@ public static Document parseTrustedStructure(Reader xmlReader)
     factory.setExpandEntityReferences(false);
     factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 
-    // Từ chối hoàn toàn DOCTYPE, tránh tải external entity/DTD.
+    // Completely disallow DOCTYPE to prevent loading external entities/DTDs.
     factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl", true);
     factory.setFeature(
@@ -619,7 +619,7 @@ public static Document parseTrustedStructure(Reader xmlReader)
     factory.setFeature(
             "http://xml.org/sax/features/external-parameter-entities", false);
 
-    // Không cho parser dùng URL/file ngoài làm nguồn DTD/schema.
+    // Prevent the parser from using external URLs/files as DTD/schema sources.
     factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
     factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
@@ -628,91 +628,91 @@ public static Document parseTrustedStructure(Reader xmlReader)
 }
 ```
 
-Tên phương thức `parseTrustedStructure` nhấn mạnh việc ứng dụng kiểm soát parser, **không** có nghĩa XML đầu vào vốn đáng tin. Các parser khác nhau có thể từ chối một số tính năng; hãy **fail closed** (báo lỗi thay vì bỏ qua cấu hình bảo vệ). Bản mẫu dùng `throws Exception` để minh họa đủ loại lỗi cấu hình/parse; ứng dụng thực tế nên bắt và chuyển đổi ngoại lệ có chủ đích.
+The method name `parseTrustedStructure` emphasizes that the application controls the parser, **not** that the input XML is inherently trusted. Different parsers may reject certain features; **fail closed** (raise an error rather than ignoring protective settings). The template uses `throws Exception` to illustrate all configuration/parsing error types; production code should catch and translate exceptions deliberately.
 
-Để dùng với SQLXML, mở `Reader` trong phạm vi còn `ResultSet` và `Connection`, gọi parser, đóng reader rồi `free()`. Với XML rất lớn, DOM có thể tiêu tốn nhiều bộ nhớ; cân nhắc parser streaming (SAX hoặc StAX) đã được cấu hình chống truy cập thực thể bên ngoài.
+To use with `SQLXML`, open the `Reader` while `ResultSet` and `Connection` remain valid, invoke the parser, close the reader, and then call `free()`. For very large XML documents, DOM can consume substantial memory; consider a streaming parser (SAX or StAX) configured against external entity access.
 
-### Giới hạn kích thước và xử lý nội dung
+### Size Limits and Content Handling
 
-Ngoài XXE, cần có giới hạn kích thước tài liệu, độ sâu lồng nhau và khối lượng xử lý phù hợp với ứng dụng. Không xây SQL bằng cách nối trực tiếp nội dung XML vào câu `INSERT`. Nếu cần truy vấn XPath/XQuery với dữ liệu đầu vào động, phải kiểm tra cách tham số hóa của DBMS để tránh injection ở lớp biểu thức XML.
+Beyond XXE, enforce document size limits, nesting depth limits, and processing budgets appropriate for the application. Never construct SQL by concatenating XML content directly into an `INSERT`. If running XPath/XQuery queries with dynamic user input, check how the DBMS parameterizes them to avoid XML-expression injection.
 
-Không nên ghi nguyên nội dung tài liệu XML chứa dữ liệu cá nhân hoặc bí mật vào log lỗi; ghi ID bản ghi, kích thước, nguyên nhân và thông tin driver đủ để chẩn đoán.
+Do not log full XML documents containing personal data or secrets on error; logging record ID, payload size, cause, and driver details is sufficient for diagnosis.
 
-## 11. Khả năng hỗ trợ và các lỗi thường gặp
+## 11. Support Matrix and Common Pitfalls
 
-| Tình huống | Vì sao có vấn đề | Cách xử lý |
+| Scenario | Why It Is a Problem | How to Handle |
 |---|---|---|
-| `connection.createSQLXML()` không hỗ trợ | Driver/DBMS không triển khai kiểu SQLXML hoặc không hỗ trợ create. | Kiểm tra phiên bản driver, kiểu cột; cân nhắc API vendor hoặc lưu văn bản theo schema phù hợp. |
-| Gọi `getSQLXML()` trên cột văn bản thông thường | Driver có thể không chuyển đổi `VARCHAR/CLOB` thành `SQLXML`. | Đọc bằng getter phù hợp với kiểu cột; không đoán chuyển kiểu. |
-| Gọi `setString()` hai lần trên cùng `SQLXML` | Một thể hiện SQLXML không phải vùng nhớ XML tùy ý có thể ghi lại vô hạn. | Mỗi giá trị tạo một đối tượng SQLXML mới, ghi một lần rồi sử dụng và `free()`. |
-| Gọi `free()` ngay sau `setSQLXML()` nhưng trước `executeUpdate()` | Driver có thể chưa tiêu thụ giá trị; việc free sớm làm hỏng bind. | Giữ SQLXML cho đến khi thực thi xong câu lệnh liên quan. |
-| Trả `SQLXML` hoặc `Reader` từ DAO đã đóng kết nối | Tài nguyên nền hoặc cursor có thể không còn hợp lệ. | Chuyển thành String/domain object hoặc xử lý stream khi còn trong vòng đời JDBC. |
-| Quên đóng `Reader/Writer` | Rò rỉ tài nguyên, dữ liệu ghi có thể chưa flush hoàn tất. | Dùng try-with-resources cho stream và `free()` cho SQLXML. |
-| Quên `SQLXML.free()` vì đã đóng `Connection` | Bỏ qua cơ chế giải phóng do interface cung cấp. | Luôn có `finally` sau khi nhận/tạo SQLXML. |
-| Coi `free()` là rollback | Tài nguyên Java/JDBC và giao dịch DB là hai trách nhiệm khác. | Sử dụng `Connection.commit()/rollback()` theo nghiệp vụ. |
-| Dùng `getString()` cho XML rất lớn | Có thể chiếm nhiều bộ nhớ ở Java. | Đánh giá `getCharacterStream()`/`getSource()` và đo hành vi streaming thật. |
-| Dùng `getSource(DOMSource.class)` cho XML lạ mà không xét parser | Có nguy cơ XXE hoặc quá tải khi parse không được kiểm soát. | Parser cấu hình an toàn, giới hạn input hoặc API XML được driver chứng nhận an toàn. |
-| Dùng byte stream với encoding không khớp khai báo XML | Parser có thể đọc sai ký tự hoặc từ chối tài liệu. | Đồng bộ charset, khai báo XML và cách giải mã. |
-| Nghĩ dùng cột XML thì tự được kiểm tra XSD | Nhiều hệ chỉ bảo đảm XML well-formed hoặc yêu cầu cấu hình schema riêng. | Xác minh chính sách validation của DBMS và thêm kiểm tra nghiệp vụ. |
-| Để `autoCommit=true` khi ghi XML và audit nhiều bước | Câu đầu có thể đã commit trước khi câu thứ hai thất bại. | Tắt auto-commit và quản lý một transaction trên cùng Connection. |
+| `connection.createSQLXML()` is unsupported | Driver/DBMS does not implement SQLXML or create support. | Check driver version and column type; consider vendor APIs or storing text under a suitable schema. |
+| Calling `getSQLXML()` on a plain text column | Driver may not convert `VARCHAR/CLOB` to `SQLXML`. | Read with a getter matching the column type; do not guess conversions. |
+| Calling `setString()` twice on the same `SQLXML` | A SQLXML instance is not an infinitely rewritable XML buffer. | Create a new SQLXML per value, write once, use it, then `free()`. |
+| Calling `free()` right after `setSQLXML()` before `executeUpdate()` | The driver may not have consumed the value yet; freeing early breaks binding. | Keep SQLXML alive until the associated statement finishes executing. |
+| Returning `SQLXML` or `Reader` from a DAO after closing the connection | Underlying resources or cursor may no longer be valid. | Convert to String/domain object or process the stream within the JDBC lifecycle. |
+| Forgetting to close `Reader/Writer` | Resource leak, written data may not be completely flushed. | Use try-with-resources for streams and `free()` for SQLXML. |
+| Skipping `SQLXML.free()` because `Connection` is closed | Bypasses the interface's explicit release contract. | Always use `finally` after obtaining or creating SQLXML. |
+| Treating `free()` as rollback | Java/JDBC resources and DB transactions are separate concerns. | Use `Connection.commit()/rollback()` per business logic. |
+| Using `getString()` for very large XML | Can consume large amounts of Java heap memory. | Evaluate `getCharacterStream()`/`getSource()` and measure real streaming behavior. |
+| Using `getSource(DOMSource.class)` on untrusted XML without checking the driver | Risk of XXE or overload from uncontrolled parsing. | Use a securely configured parser, input limits, or a driver-verified safe XML API. |
+| Using a binary stream with an encoding mismatching the XML declaration | Parser may misread characters or reject the document. | Align charset, XML declaration, and decoding logic. |
+| Assuming an XML column automatically validates XSD | Many systems only enforce well-formed XML or require explicit schema setup. | Verify DBMS validation policy and add business validation. |
+| Leaving `autoCommit=true` during multi-step XML + audit writes | The first statement may commit before the second fails. | Disable auto-commit and manage one transaction on the same Connection. |
 
-### Phân loại ngoại lệ
+### Exception Categories
 
-- `SQLException` thường đến từ JDBC driver, kết nối, thao tác bind hoặc việc DBMS từ chối tài liệu XML.
-- `SQLFeatureNotSupportedException` là một loại `SQLException` khi driver không hỗ trợ một API/feature; một số driver có thể báo lỗi theo dạng khác.
-- `IOException` có thể xuất hiện khi đọc/ghi `Reader`/`Writer`.
-- Parser/transformer có thể ném `SAXException`, `ParserConfigurationException` hoặc `TransformerException`.
-- Lỗi nghiệp vụ như XML sai quy tắc ứng dụng có thể cần exception riêng ở tầng dịch vụ.
+- `SQLException` typically originates from the JDBC driver, connection issues, binding failures, or the DBMS rejecting the XML document.
+- `SQLFeatureNotSupportedException` is a `SQLException` subtype thrown when a driver does not support an API/feature; some drivers may report lack of support differently.
+- `IOException` can occur when reading/writing `Reader`/`Writer`.
+- Parsers/transformers may throw `SAXException`, `ParserConfigurationException`, or `TransformerException`.
+- Business failures such as XML violating application rules may require dedicated exceptions in the service layer.
 
-Không nên che mất ngoại lệ gốc bằng lỗi đóng tài nguyên. Với transaction thủ công, nếu thao tác thất bại trước commit, cố gắng `rollback()` và lưu lỗi rollback dưới dạng suppressed để chẩn đoán.
+Do not mask the primary exception with a resource-cleanup failure. In manual transactions, if an operation fails before commit, attempt `rollback()` and attach any rollback error as a suppressed exception for diagnostics.
 
-## 12. Thực hành kiểm chứng với JDBC
+## 12. Hands-On Verification with JDBC
 
-Nên thực hành trên DBMS và driver hỗ trợ SQLXML, dùng cơ sở dữ liệu kiểm thử độc lập.
+Practice on a DBMS and driver that support `SQLXML`, using an isolated test database.
 
-**Bài 1 — Ghi và đọc XML nhỏ.** Tạo bảng `integration_document` với kiểu cột mà DBMS hỗ trợ. Gọi `XmlWriter.insert(...)` để ghi một tài liệu XML. Sau đó gọi `XmlReader.findById(...)` để đọc lại, phân tích các phần tử và thuộc tính. So sánh theo **nội dung XML có ý nghĩa**, không ép chuỗi phải giống từng byte vì DBMS có thể thay đổi khoảng trắng hoặc cách chuẩn hóa XML.
+**Exercise 1 — Write and read small XML.** Create the `integration_document` table with a column type supported by your DBMS. Call `XmlWriter.insert(...)` to insert an XML document, then call `XmlReader.findById(...)` to read it back and inspect its elements and attributes. Compare by **meaningful XML content** rather than byte-for-byte string equality, as the DBMS may alter whitespace or normalize XML.
 
-**Bài 2 — SQL NULL.** Chèn một hàng có `payload IS NULL` bằng cách bind:
+**Exercise 2 — SQL NULL.** Insert a row with `payload IS NULL` by binding:
 
 ```java
 import java.sql.Types;
 
-// ps là PreparedStatement tương ứng cột payload kiểu XML.
+// ps is a PreparedStatement targeting the XML payload column.
 ps.setNull(2, Types.SQLXML);
 ```
 
-Kiểm tra `rs.getSQLXML("payload") == null`. Nếu driver không hỗ trợ cách bind này, xem phương thức tương ứng được tài liệu hóa; không nhầm `null` với chuỗi XML rỗng hoặc XML văn bản `"<null/>"`.
+Verify `rs.getSQLXML("payload") == null`. If the driver does not support this binding, check its documented equivalent; do not confuse `null` with an empty XML string or the literal XML `"<null/>"`.
 
-**Bài 3 — Giải phóng tài nguyên.** Tạo `SQLXML`, ghi chuỗi, bind và execute; gọi `free()` trong `finally`. Thử cố ý gọi `getString()` sau `free()` trên môi trường kiểm thử và ghi nhận lỗi/không khả dụng; không xây ứng dụng phụ thuộc vào hành vi sau `free()`.
+**Exercise 3 — Resource release.** Create a `SQLXML`, write a string, bind and execute; call `free()` in `finally`. In a test environment, intentionally call `getString()` after `free()` and record the resulting error/unavailability; never build an application that relies on post-`free()` behavior.
 
-**Bài 4 — Streaming.** Dùng `setCharacterStream()` với một tài liệu lớn được tạo có kiểm soát, rồi đọc qua `getCharacterStream()`. Đo dung lượng heap và thời gian xử lý; kiểm tra có sự khác biệt so với `getString()` không. Kết luận chỉ dựa trên driver/DBMS đang dùng.
+**Exercise 4 — Streaming.** Use `setCharacterStream()` with a controlled large document, then read via `getCharacterStream()`. Measure heap usage and processing time; verify whether there is any difference compared to `getString()`. Base conclusions strictly on your actual driver and DBMS.
 
-**Bài 5 — Unsupported feature.** Thử `sqlxml.getSource(DOMSource.class)`, `sqlxml.setResult(StreamResult.class)` và `getBinaryStream()` trong các kịch bản độc lập. Ghi lại phương thức nào được hỗ trợ, loại ngoại lệ nào xảy ra nếu không hỗ trợ.
+**Exercise 5 — Unsupported features.** Test `sqlxml.getSource(DOMSource.class)`, `sqlxml.setResult(StreamResult.class)`, and `getBinaryStream()` in isolated scenarios. Record which methods are supported and which exception types occur when unsupported.
 
-**Bài 6 — Rollback giao dịch.** Viết XML và audit trong cùng transaction, cố tình gây lỗi khóa trùng ở bảng audit. Nếu bảng/engine hỗ trợ giao dịch và rollback thành công, kiểm tra bản ghi XML mới cũng không tồn tại sau lỗi.
+**Exercise 6 — Transaction rollback.** Write an XML document and an audit row in the same transaction, intentionally triggering a duplicate-key error in the audit table. If the table/engine supports transactions and rollback succeeds, verify that the new XML record does not exist after the error.
 
-**Bài 7 — XML không an toàn.** Sử dụng một tài liệu kiểm thử có `DOCTYPE` và external entity vô hại trong môi trường cách ly. Đảm bảo parser do ứng dụng cấu hình từ chối tài liệu đó, không tải file hoặc URL bên ngoài. Đừng thực hiện thử nghiệm tải tài nguyên ngoài trên dữ liệu sản xuất.
+**Exercise 7 — Unsafe XML.** Use a test document containing a `DOCTYPE` and a harmless external entity in an isolated environment. Confirm that your application-configured parser rejects the document without fetching external files or URLs. Never run external resource-loading tests on production data.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao `SQLXML` cần `free()` dù đã có `Connection.close()`?** — Vì `SQLXML` có hợp đồng giải phóng tài nguyên riêng; đóng kết nối không thay thế thao tác dọn SQLXML đúng lúc.
-2. **Khi nào nên dùng `getString()` và khi nào nên thử `getCharacterStream()`?** — `getString()` đơn giản cho XML nhỏ; stream phù hợp để xử lý tuần tự tài liệu lớn, nhưng hiệu quả thực tế còn tùy driver.
-3. **`PreparedStatement.setSQLXML(...)` có xác nhận transaction không?** — Không. Đây chỉ là bind giá trị; transaction được điều khiển bằng `Connection` và auto-commit/commit/rollback.
-4. **Có được gọi `free()` trước `ps.executeUpdate()` không?** — Không nên, vì driver có thể còn cần nội dung khi thực thi câu lệnh.
-5. **`rs.getSQLXML(...)` trả `null` nghĩa là gì?** — Giá trị SQL của cột là `NULL`; khác với việc truy vấn không có hàng, cần kiểm tra bằng `rs.next()`.
-6. **Vì sao không nên parse XML lạ bằng DOMSource mà không kiểm tra driver?** — Driver có thể tự cấu hình parser, khiến ứng dụng không kiểm soát được DTD/XXE và tiêu thụ tài nguyên.
-7. **Nếu hệ quản trị không có kiểu XML chuyên dụng, dùng `SQLXML` có bắt buộc không?** — Không. Có thể lưu văn bản/LOB theo schema phù hợp và dùng getter/setter của kiểu đó, đồng thời tự kiểm tra XML ở tầng ứng dụng.
+1. **Why does `SQLXML` need `free()` even when `Connection.close()` is called?** — Because `SQLXML` has its own resource-release contract; closing the connection does not replace timely `SQLXML` cleanup.
+2. **When should you use `getString()` vs. trying `getCharacterStream()`?** — `getString()` is simple for small XML; streams suit sequential processing of large documents, though actual memory savings depend on the driver.
+3. **Does `PreparedStatement.setSQLXML(...)` commit a transaction?** — No. It only binds a parameter value; transactions are controlled by `Connection` via auto-commit/commit/rollback.
+4. **Can you call `free()` before `ps.executeUpdate()`?** — You should not, because the driver may still need the content when executing the statement.
+5. **What does `rs.getSQLXML(...)` returning `null` mean?** — The column's SQL value is `NULL`; this differs from a query returning no rows, which must be checked via `rs.next()`.
+6. **Why shouldn't untrusted XML be parsed via `DOMSource` without checking the driver?** — The driver may configure its own parser, leaving the application without control over DTD/XXE settings and resource usage.
+7. **If a DBMS lacks a dedicated XML type, is using `SQLXML` mandatory?** — No. You can store text/LOB under an appropriate schema, use getters/setters for that type, and validate XML at the application layer.
 
-## 13. Checklist khi xây DAO/repository
+## 13. DAO/Repository Checklist
 
-- Cột SQL thực sự có kiểu XML mà driver hỗ trợ, hoặc ứng dụng đã chọn rõ phương thức lưu khác?
-- `SQLXML` được tạo bằng `Connection.createSQLXML()` hoặc nhận từ `ResultSet.getSQLXML()`, và luôn được `free()` sau khi sử dụng?
-- `SQLXML` có được giữ sống đến sau `executeUpdate()` khi ghi, và không bị trả ra ngoài khi `ResultSet/Connection` đã đóng khi đọc?
-- Với stream, `Reader/Writer/InputStream/OutputStream` có được đóng trước khi `free()`, và encoding XML có được quản lý rõ ràng?
-- Dữ liệu SQL được bind qua `PreparedStatement`; XML có được kiểm tra về độ tin cậy, kích thước, cú pháp và bảo mật parser?
-- Nếu cần parse thành DOM hoặc dùng `Source/Result`, driver có hỗ trợ subtype yêu cầu và parser/transformer đã được cấu hình an toàn?
-- Khi XML và các bản ghi liên quan cần cùng thành công, có cùng một `Connection` và transaction rõ ràng không?
-- Lỗi `SQLException`, lỗi luồng, lỗi XML và lỗi rollback có được giữ đủ thông tin để chẩn đoán, không làm mất ngoại lệ gốc?
-- Thực hành ghi–đọc, SQL `NULL`, tài liệu lớn và rollback đã được kiểm tra trên chính DBMS/driver sẽ triển khai?
+- Does the SQL column actually have an XML type supported by the driver, or has the application explicitly chosen another storage approach?
+- Is `SQLXML` created via `Connection.createSQLXML()` or obtained via `ResultSet.getSQLXML()`, and always released with `free()` after use?
+- Is `SQLXML` kept alive until after `executeUpdate()` when writing, and never returned outside once `ResultSet/Connection` are closed when reading?
+- For streams, are `Reader/Writer/InputStream/OutputStream` closed before `free()`, and is XML encoding explicitly managed?
+- Is SQL data bound via `PreparedStatement`, and is XML checked for trustworthiness, size, syntax, and parser security?
+- If parsing to DOM or using `Source/Result`, does the driver support the requested subtype and are parsers/transformers securely configured?
+- When XML and related records must succeed together, do they share one `Connection` and an explicit transaction?
+- Are `SQLException`, stream errors, XML errors, and rollback errors preserved with enough diagnostic info without masking the root exception?
+- Have write-read round-trips, SQL `NULL`, large documents, and rollback been tested against the target DBMS/driver?
 
-**Ghi nhớ:** Dùng `Connection.createSQLXML()` để tạo giá trị XML cần ghi, `PreparedStatement.setSQLXML()` để truyền vào SQL, `ResultSet.getSQLXML()` để nhận kết quả và các API `getString()/setString()`, stream hoặc `Source/Result` để xử lý nội dung. **Đóng stream, gọi `SQLXML.free()` và kết thúc transaction riêng biệt bằng commit/rollback.** Việc phân biệt rõ nội dung XML, tài nguyên JDBC và ranh giới giao dịch giúp ứng dụng Java xử lý kiểu SQL nâng cao an toàn, có thể kiểm chứng và dễ bảo trì.
+**Remember:** Use `Connection.createSQLXML()` to create an XML value for writing, `PreparedStatement.setSQLXML()` to pass it into SQL, `ResultSet.getSQLXML()` to retrieve results, and `getString()/setString()`, streams, or `Source/Result` to process content. **Close streams, call `SQLXML.free()`, and manage transactions separately via commit/rollback.** Clearly separating XML content, JDBC resources, and transaction boundaries keeps Java handling of advanced SQL types safe, verifiable, and maintainable.

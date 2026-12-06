@@ -1,26 +1,26 @@
-# Bảo vệ image bằng nguồn tin cậy, digest và quy trình kiểm chứng
+# Protecting Images via Trusted Sources, Digests, and Verification Workflows
 
-> **Chương: Bảo mật workload.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, với mục tiêu nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**. Ở bài này, “bảo vệ image” không đơn thuần là đổi `:latest` thành số phiên bản, mà là bảo đảm Kubernetes chỉ chạy **đúng nội dung image được phê duyệt**, lấy từ nguồn phù hợp, có bằng chứng xây dựng/kiểm chứng và có khả năng điều tra, thu hồi, cập nhật an toàn.
+> **Chapter: Workload Security.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, focused on mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on a cluster according to **desired state** and **safe operational** principles. Here, "protecting images" is not merely swapping `:latest` for a version number—it ensures Kubernetes runs **only approved image content** fetched from appropriate sources with verified build/check evidence and safe investigation, revocation, and update capabilities.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các ranh giới tin cậy trong chuỗi **source code → build → registry → deployment → kubelet/container runtime → Pod**.
-2. Giải thích khác biệt giữa **registry/repository**, **tag**, **digest SHA-256**, **OCI image manifest** và **multi-platform image index/manifest list**.
-3. Phân biệt **bất biến tham chiếu nội dung bằng digest** với **chứng thực nguồn gốc, chữ ký và đánh giá lỗ hổng**; không nhầm hash thành bằng chứng image an toàn.
-4. Viết image reference có digest đúng dạng `registry.example.test/team/app@sha256:<64-ký-tự-hex>`, và hiểu vì sao pin tag hoặc `imagePullPolicy: Always` không tương đương pin digest.
-5. Thiết kế quy trình chọn nguồn tin cậy, build có kiểm soát, kiểm tra SBOM/vulnerability, xác minh chữ ký và provenance/attestation trước khi triển khai.
-6. Hiểu các lựa chọn **key-based/keyless signing**, identity/issuer, transparency log, attestation gắn digest, chính sách tin cậy và trường hợp cần từ chối deploy.
-7. Sử dụng Kubernetes `imagePullSecrets`/ServiceAccount hoặc credential provider theo nguyên tắc tối thiểu; phân biệt authentication để **pull image** với ServiceAccount token để **gọi Kubernetes API**.
-8. Nhận biết các phương án kiểm soát admission như ValidatingAdmissionPolicy, Gatekeeper, Kyverno hay image-verification webhook; giải thích giới hạn của mỗi giải pháp.
-9. Thực hành **kiểm chứng có kiểm soát** bằng CLI đọc metadata registry, đối chiếu digest/signature/SBOM, sử dụng Pod manifest pin digest và kiểm tra image thực tế trên node.
-10. Chẩn đoán `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName`, denied admission, kiến trúc không tương thích, lỗi TLS/registry credentials và sai khác image tag/digest.
-11. Thiết kế rollback/canary, rotation credential và bằng chứng triển khai có thể kiểm toán mà **không** lộ token, private key, dockerconfigjson hoặc dữ liệu ứng dụng.
+1. Identify trust boundaries across **source code → build → registry → deployment → kubelet/container runtime → Pod**.
+2. Explain differences among **registry/repository**, **tag**, **SHA-256 digest**, **OCI image manifest**, and **multi-platform image index/manifest list**.
+3. Distinguish **content-addressable immutability via digest** from **provenance attestation, signatures, and vulnerability assessment**; avoid mistaking a hash for proof an image is safe.
+4. Write digest-pinned image references correctly (`registry.example.test/team/app@sha256:<64-hex-chars>`), and understand why pinning tags or setting `imagePullPolicy: Always` is not equivalent to digest pinning.
+5. Design workflows for selecting trusted sources, controlled builds, SBOM/vulnerability checks, signature verification, and provenance/attestation before deployment.
+6. Understand **key-based vs. keyless signing**, identity/issuer verification, transparency logs, digest-bound attestations, trust policies, and when to reject deployments.
+7. Use Kubernetes `imagePullSecrets`/`ServiceAccount`s or credential providers under least privilege; separate **image pull** authentication from `ServiceAccount` tokens for **Kubernetes API calls**.
+8. Recognize admission control options such as `ValidatingAdmissionPolicy`, Gatekeeper, Kyverno, and image-verification webhooks; explain each approach's limits.
+9. Practice **controlled verification** via CLIs to inspect registry metadata, verify digests/signatures/SBOMs, deploy digest-pinned Pod manifests, and inspect runtime images on nodes.
+10. Diagnose `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName`, admission denials, architecture mismatches, TLS/registry credential errors, and tag/digest drift.
+11. Design rollbacks/canaries, credential rotation, and auditable deployment evidence **without** leaking tokens, private keys, `.dockerconfigjson`, or app data.
 
-## 1. Vấn đề: YAML nhìn giống nhau nhưng image chạy có thể khác
+## 1. The Problem: Identical YAML Can Run Different Images
 
-Giả sử Deployment có trường:
+Suppose a Deployment declares:
 
 ```yaml
 containers:
@@ -28,326 +28,326 @@ containers:
     image: registry.example.test/platform/web:1.4.2
 ```
 
-Tên `1.4.2` giống một phiên bản phát hành, nhưng **tag về mặt registry chỉ là tên tham chiếu có thể được chuyển sang manifest khác**, trừ khi hạ tầng registry áp chính sách bất biến và quản trị đúng. Nếu một người có quyền push ghi đè tag, hai Pod được tạo ở hai thời điểm có thể dùng nội dung khác nhau dù manifest và Helm values **không đổi**.
+`1.4.2` looks like a fixed release version, yet at the registry level a **tag is merely a mutable pointer to a manifest**, unless the registry enforces tag immutability and strict governance. If someone with push access overwrites the tag, two Pods spawned at different times can run different code even though the manifest and Helm values **never changed**.
 
-Tình huống khác: người triển khai dùng tag `:latest` và `imagePullPolicy: Always`, tin rằng “luôn tải bản mới nhất” là an toàn. Thực tế cách này làm tính tái lập kém, phụ thuộc ai kiểm soát tag, có thể kéo image không được review, và không xác minh chữ ký hay provenance.
+Another pattern: deployers use `:latest` with `imagePullPolicy: Always`, believing "always pulling the newest build" is safe. In reality this undermines reproducibility, depends on whoever controls the tag, risks pulling unreviewed builds, and verifies neither signatures nor provenance.
 
-**Mục tiêu bảo vệ image:** Trả lời được ba câu hỏi độc lập.
+**Goal of image protection:** Answer three independent questions:
 
-1. **Nội dung nào?** Image manifest và các layers chính xác được định danh bằng digest nào?
-2. **Ai/công đoạn nào tạo và chứng thực?** Pipeline nào, source/revision nào, signing identity/issuer/key nào được chính sách cho phép?
-3. **Có được chạy ở đây, vào thời điểm này không?** Scan/policy exceptions, môi trường dev/prod, rủi ro dependency, admission/registry authorization và phê duyệt của owner có phù hợp không?
+1. **Which exact content?** Which digest identifies the exact image manifest and layers?
+2. **Who/what built and attested it?** Which pipeline, source/revision, and signing identity/issuer/key does policy allow?
+3. **Should it run here, right now?** Do scan results/policy exceptions, target environment (`dev`/`prod`), dependency risk, admission/registry authorization, and owner approvals permit it?
 
 ```mermaid
 flowchart LR
-    SRC["Source repository<br/>commit/review"] --> BUILD["Build runner cô lập<br/>dependencies, base image"]
+    SRC["Source repository<br/>commit/review"] --> BUILD["Isolated build runner<br/>dependencies, base image"]
     BUILD --> SCAN["Scan + SBOM + provenance"]
-    SCAN --> SIGN["Ký/attest digest<br/>identity được tin"]
-    SIGN --> REG["Registry được kiểm soát"]
+    SCAN --> SIGN["Sign/attest digest<br/>trusted identity"]
+    SIGN --> REG["Controlled registry"]
     REG --> VERIFY["Policy gate<br/>registry/digest/signature"]
     VERIFY --> DEP["GitOps/Deployment<br/>image@sha256:..."]
     DEP --> ADMIT["Admission check"]
     ADMIT --> KUBE["Kubelet pull + runtime"]
-    KUBE --> POD["Pod chạy image"]
+    KUBE --> POD["Pod runs image"]
     AUDIT["Evidence + monitor + revoke"] -.-> BUILD
     AUDIT -.-> VERIFY
     AUDIT -.-> ADMIT
 ```
 
-**Không có một lớp nào thay thế tất cả lớp khác.** Digest cố định nội dung, nhưng không xác minh ai tạo nội dung; chữ ký xác minh theo quy tắc trust, nhưng người ký đáng tin vẫn có thể ký một image chứa lỗ hổng; registry allowlist không chứng minh artifact chưa từng bị đầu độc trong pipeline.
+**No single layer replaces all others.** Digests lock down content bytes without proving who built them; signatures validate under trust rules, yet a trusted signer can sign a vulnerable image; registry allowlists do not prove artifacts weren't poisoned upstream in a build pipeline.
 
-## 2. Nguồn image tin cậy là gì?
+## 2. What Is a Trusted Image Source?
 
-Một image được coi là “đến từ nguồn tin cậy” khi tổ chức xác định **chính sách và bằng chứng** cho toàn chuỗi cung ứng, không chỉ dựa trên tên miền giống tên công ty.
+An image comes from a "trusted source" only when the organization defines **policies and verifiable evidence** across the entire supply chain—not just a domain name resembling the company name.
 
-### 2.1 Các thực thể cần phân biệt
+### 2.1 Entities to Distinguish
 
-| Khái niệm | Ví dụ minh họa | Vai trò |
-|---|---|---|
-| **Registry** | `registry.example.test` | Dịch vụ lưu/phục vụ manifest, blobs, tags và artifact liên quan; có TLS, authentication, authorization, retention. |
-| **Repository** | `platform/web` | Không gian tên image trong registry, thường có ACL riêng. |
-| **Tag** | `:1.4.2` hoặc `:stable` | Alias/convenient label có thể trỏ tới digest cụ thể tại một thời điểm. |
-| **Digest** | `sha256:...` | Hash của **bytes của đối tượng manifest hoặc index** mà reference trỏ tới, theo thuật toán được khai báo. |
-| **OCI manifest** | Manifest cho một image/platform | Tham chiếu config và layer descriptors/digests. |
-| **OCI index / Docker manifest list** | Image hỗ trợ amd64/arm64 | Chứa nhiều manifest theo architecture/OS/platform; digest của index khác digest từng image manifest con. |
-| **Artifact phụ** | Chữ ký, SBOM, provenance, attestation | Bằng chứng gắn với artifact/digest; cần kiểm chứng theo policy, không chỉ tồn tại trên registry. |
-| **Image runtime** | Image đã được runtime trên node dùng | Cần đối chiếu thông tin runtime/imageID và platform, không chỉ tên tag trong PodSpec. |
+| Concept | Illustrative Example | Role |
+| --- | --- | --- |
+| **Registry** | `registry.example.test` | Service storing/serving manifests, blobs, tags, and related artifacts with TLS, authentication, authorization, and retention. |
+| **Repository** | `platform/web` | Image namespace inside a registry, typically governed by its own ACLs. |
+| **Tag** | `:1.4.2` or `:stable` | Human-friendly alias pointing to a specific digest at a given moment. |
+| **Digest** | `sha256:...` | Cryptographic hash of **the referenced manifest or index bytes** using the declared algorithm. |
+| **OCI manifest** | Single image/platform manifest | References config and layer descriptors/digests. |
+| **OCI index / Docker manifest list** | Multi-arch `amd64`/`arm64` image | Groups multiple per-architecture/OS/platform manifests; the index digest differs from each child manifest digest. |
+| **Attached artifacts** | Signatures, SBOMs, provenance, attestations | Evidence bound to an artifact/digest; must be verified against policy, not merely present in the registry. |
+| **Runtime image** | Actual image loaded by the node runtime | Inspect runtime `imageID` and platform rather than trusting the tag string in `PodSpec`. |
 
-### 2.2 Nguồn tin cậy cần thỏa tiêu chí nào?
+### 2.2 Criteria for a Trusted Source
 
-Một danh sách tiêu chí khả thi:
+A practical baseline:
 
-- **Registry được cho phép**, tên miền chính xác, TLS certificate/CA đáng tin, không dùng endpoint giả hay bỏ xác minh TLS.
-- **Repository được quản trị** bởi owner cụ thể, quyền push/delete/tag hạn chế, audit publish và chính sách retention.
-- **Build pipeline được kiểm soát** (runner, source repo, protected branch/tag, review/approval, dependencies và secrets).
-- **Base image được chọn có chủ đích**, cập nhật bản vá, dùng digest đã kiểm chứng; không lấy image tùy ý từ nguồn public rồi deploy production.
-- **Digest được xác định và lưu lại** tại thời điểm phát hành, không dựa vào tag đang trỏ ở hiện tại.
-- **Chữ ký/attestation được xác minh với trust root/policy đúng**, bao gồm signing identity và issuer hoặc public key đáng tin.
-- **SBOM và kết quả vulnerability scan** gắn với artifact cụ thể; có ngưỡng/ngoại lệ được phê duyệt, không chỉ “có file scan”.
-- **Admission/GitOps policy** ngăn triển khai image không đáp ứng quy tắc ở môi trường bảo vệ cao.
-- **Runtime monitoring và incident response** xác định được image nào đang chạy ở node/namespace nào khi có CVE hoặc digest bị thu hồi.
+- **Approved registry**, exact domain, trusted TLS certificate/CA, with no spoofed endpoints or skipped TLS verification.
+- **Governed repository** with named owners, tight push/delete/tag rights, publish auditing, and retention rules.
+- **Controlled build pipeline** (isolated runners, source repo, protected branches/tags, reviews/approvals, dependencies, and secrets).
+- **Intentionally selected base images**, regularly patched and digest-pinned—never grabbing arbitrary public images straight into production.
+- **Digests resolved and recorded** at release time rather than relying on wherever a tag points later.
+- **Signatures/attestations verified against the proper trust root/policy**, including signing identity and trusted OIDC issuer or public key.
+- **SBOMs and vulnerability scans** bound to the specific artifact, governed by approved thresholds/exceptions rather than merely "a scan file exists."
+- **Admission/GitOps policies** blocking non-compliant images in protected environments.
+- **Runtime monitoring and incident response** able to pinpoint which namespaces/nodes run which digests when a new CVE or compromise emerges.
 
-**Allowlist tên miền là lớp lọc đầu**, không là chứng minh đủ về supply-chain integrity. Một registry riêng có thể vẫn chứa image độc hại nếu tài khoản push, runner build, base image hoặc dependency bị xâm phạm.
+**Domain allowlists are only a first filter**, not proof of supply-chain integrity. Even an internal private registry can host malicious images if push credentials, build runners, base images, or dependencies are compromised.
 
-### 2.3 Chọn registry public, private hay mirror?
+### 2.3 Choosing Public, Private, or Mirrored Registries
 
-| Lựa chọn | Ưu điểm | Rủi ro/cần xác minh |
-|---|---|---|
-| Registry public được duyệt | Dễ lấy image/upstream updates. | Namespace squatting, tag thay đổi, rate limit, nguồn publish, chữ ký/SBOM có thể thiếu. |
-| Registry private của tổ chức | ACL, audit, retention, mirror/proxy và kiểm soát release tốt hơn. | Quyền push quá rộng, shared credentials, registry outage, replication không đồng nhất. |
-| Registry proxy/cache/mirror | Giảm phụ thuộc bên ngoài, tốc độ pull và khả năng kiểm soát artifact. | Mirror có thể làm thay đổi repository reference/signature lookup; phải đối chiếu digest và registry identity theo policy. |
-| Air-gapped registry | Hạn chế egress, quản trị artifact vào môi trường biệt lập. | Cần quy trình import + attest/scan + update CVE + rotation đồng bộ, không thể “scan một lần là mãi mãi”. |
+| Option | Benefits | Risks / Verification Needed |
+| --- | --- | --- |
+| Approved public registry | Easy access to upstream images/updates. | Namespace squatting, mutable tags, rate limits, uncertain publisher provenance, missing signatures/SBOMs. |
+| Organization private registry | Stronger ACLs, auditing, retention, mirroring/proxying, release control. | Overly broad push access, shared creds, registry downtime, replication lag. |
+| Registry proxy/cache/mirror | Lower external dependency, faster pulls, artifact curation. | Mirroring can change repository paths or signature lookups; verify digest and registry identity match policy. |
+| Air-gapped registry | Tight egress control, gated artifact imports into isolated zones. | Needs synced import + attest/scan + CVE DB refresh workflows; "scan once forever" does not work. |
 
-Khi chuyển image qua registry khác, **đừng suy rằng chữ ký luôn được tìm tự động tại vị trí mới**. OCI referrers/registry support, artifact copying, digest preservation và policy identity có thể khác nhau tùy công cụ. Cần kiểm tra lại artifact và chữ ký sau migration/mirroring.
+When copying images across registries, **never assume signatures follow automatically to the new location**. OCI referrers support, artifact copying, digest preservation, and identity policies vary by tool. Always re-verify artifacts and signatures post-mirror/migration.
 
-## 3. Tag, digest và tính tái lập
+## 3. Tags, Digests, and Reproducibility
 
-### 3.1 Tag là tên, digest tham chiếu nội dung
+### 3.1 Tags Name Things; Digests Identify Content
 
-Hai cách khai báo:
+Two reference styles:
 
 ```yaml
-# Tham chiếu theo tag — dễ đọc, nhưng tag có thể đổi đích.
+# Tag reference — readable, yet tag target can change.
 image: registry.example.test/platform/web:1.4.2
 
-# Tham chiếu theo digest — placeholder chưa dùng được.
+# Digest reference — placeholder, not usable as-is.
 image: registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST
 ```
 
-Khi dùng digest đúng, Kubernetes/container runtime yêu cầu một manifest/index có digest đã chỉ định. Registry hoặc một tác nhân trung gian **không thể thay bytes manifest rồi vẫn giữ cùng SHA-256 digest hợp lệ** mà không bị phát hiện bởi cơ chế kiểm tra nội dung bình thường.
+With a real digest, Kubernetes and container runtimes request the manifest/index matching that exact hash. Neither the registry nor an intermediary **can swap manifest bytes while preserving a valid SHA-256 digest** without standard content verification catching it.
 
-**Giới hạn quan trọng:**
+**Key limits:**
 
-- Digest bảo vệ **tính toàn vẹn bytes được băm**, không tự chỉ ra nguồn gốc hoặc chất lượng.
-- Image độc hại cũng có digest ổn định. “Pin digest” không đồng nghĩa “tin cậy image”.
-- Registry có thể **xóa hoặc không còn phục vụ** digest; pin digest không bảo đảm tính sẵn sàng.
-- Digest có thể là **index** cho nhiều architecture, không phải manifest riêng của amd64/arm64.
-- PodSpec muốn cập nhật image phải **thay digest trong desired state**; đó là điều có lợi cho review, nhưng cần quy trình refresh.
-- Artifact được mirror có thể thay đổi cách manifest được serialize hoặc media type; cần xác minh digest thật sau copy, đừng giả định mọi thao tác copy bảo toàn bytes.
+- Digests protect **integrity of hashed bytes**, not origin or safety.
+- Malicious images also have valid immutable digests. "Pinned digest" does not mean "trusted image."
+- Registries can **delete or stop serving** a digest; digest pinning does not guarantee availability.
+- A digest may identify a **multi-arch index** rather than an `amd64`/`arm64` platform manifest directly.
+- Updating an image requires **updating the digest in desired state**—great for reviews, yet requires disciplined refresh workflows.
+- Mirroring can re-serialize manifests or change media types; verify the resulting digest post-copy rather than assuming all copy tools preserve bytes identically.
 
-### 3.2 Tag có thể vừa ở cùng reference với digest
+### 3.2 Combining Tag and Digest in One Reference
 
-Định dạng OCI/Docker-style có thể thấy:
+OCI/Docker-style syntax allows:
 
 ```text
 registry.example.test/platform/web:1.4.2@sha256:<64-hex>
 ```
 
-Khi cả tag và digest xuất hiện, **digest là tiêu chí định danh nội dung được pull** theo semantics reference hỗ trợ; tag phục vụ người đọc. Nhưng để tránh nhầm trong code review và policy parser, nhiều đội chọn cách khai báo **chỉ có `@sha256:...`** trong production manifest.
+When both tag and digest appear, **the digest governs what content gets pulled** per supported reference semantics, while the tag serves human readability. To avoid confusion during reviews and policy parsing, many teams write **only `@sha256:...`** in production manifests.
 
-Không dùng cú pháp giả `image: tag:sha256:...`; phân biệt dấu `:` ở tag với `@sha256:` ở digest.
+Never invent broken syntax like `image:tag:sha256:...`; distinguish `:` before tags from `@sha256:` before digests.
 
-### 3.3 Digest của manifest/index và digest của từng layer
+### 3.3 Manifest/Index Digests vs. Layer Digests
 
-Một container image không phải một file duy nhất. OCI thường có cấu trúc:
+A container image is not a single blob. OCI structures typically look like:
 
 ```mermaid
 flowchart TD
-    REF["registry/team/web@sha256:INDEX_DIGEST"] --> IDX["OCI image index<br/>digest riêng"]
-    IDX --> AMD["linux/amd64 image manifest<br/>digest riêng"]
-    IDX --> ARM["linux/arm64 image manifest<br/>digest riêng"]
+    REF["registry/team/web@sha256:INDEX_DIGEST"] --> IDX["OCI image index<br/>index digest"]
+    IDX --> AMD["linux/amd64 image manifest<br/>platform digest"]
+    IDX --> ARM["linux/arm64 image manifest<br/>platform digest"]
     AMD --> CFG1["Config descriptor"]
     AMD --> LA1["Layer descriptors"]
     ARM --> CFG2["Config descriptor"]
     ARM --> LA2["Layer descriptors"]
 ```
 
-**Hệ quả trong cluster nhiều kiến trúc:**
+**Implications in multi-architecture clusters:**
 
-- Một digest của **multi-platform index** có thể được dùng trên node amd64 và arm64; runtime chọn manifest con thích hợp theo platform nếu index hỗ trợ.
-- Hai node có thể tải **hai manifest con khác nhau** nhưng cùng thuộc index đã pin; điều đó không phải nhất thiết là image drift.
-- `containerStatuses[].imageID` được runtime báo có thể biểu thị manifest digest/platform-specific reference khác với digest index trong `spec.containers[].image`.
-- Nếu node không có architecture/OS được index hỗ trợ, Pod có thể không pull hoặc không chạy được; pin digest không tự tạo image cho architecture thiếu.
-- Một số công cụ ký/chính sách có thể xác minh **index digest** hoặc **platform manifest digest** theo mô hình phát hành; policy phải quy định rõ artifact subject cần tin.
+- A **multi-platform index digest** works across `amd64` and `arm64` nodes; each runtime resolves its matching child manifest when supported.
+- Two nodes can pull **two different child manifests** belonging to the same pinned index—that is not necessarily image drift.
+- Runtime-reported `containerStatuses[].imageID` often reflects the platform-specific manifest digest rather than the index digest in `spec.containers[].image`.
+- If a node lacks a matching OS/architecture inside the index, Pod pulls/runs fail; digest pinning cannot fabricate missing architectures.
+- Signing/policy tools may validate either the **index digest** or **platform manifest digest** depending on release design; policies must specify which subject is trusted.
 
-**Không so sánh chuỗi imageID với PodSpec digest mà bỏ qua khả năng multi-arch**; cần kiểm tra manifest/index và platform thực trước khi kết luận đã chạy sai image.
+**Never compare `imageID` against `PodSpec` digest blindly while ignoring multi-arch indexes**; inspect the OCI index, child manifests, and node platform before claiming drift.
 
-### 3.4 `imagePullPolicy` không phải cơ chế xác minh tính an toàn
+### 3.4 `imagePullPolicy` Is Not a Verification Mechanism
 
-| Chính sách | Hành vi chính | Không cung cấp |
-|---|---|---|
-| `IfNotPresent` | Tận dụng image đã có trên node khi thích hợp, nếu không sẽ pull. | Chữ ký, scan CVE hoặc bảo đảm tag bất biến. |
-| `Always` | Mỗi lần container cần khởi chạy, runtime/kubelet cố resolve image name qua registry (có thể dùng cache layers theo digest). | Chữ ký/provenance và đảm bảo tag không bị thay. |
-| `Never` | Không pull image từ registry, chỉ dùng image có sẵn trên node. | Bảo đảm image cached được build/publish đáng tin. |
+| Policy | Primary Behavior | What It Does Not Provide |
+| --- | --- | --- |
+| `IfNotPresent` | Uses cached node image if present, otherwise pulls. | Signatures, CVE scans, or tag immutability. |
+| `Always` | Queries registry whenever starting a container (may still reuse cached layers by digest). | Signatures/provenance or protection against mutable tags. |
+| `Never` | Never pulls from registry; runs only pre-cached node images. | Proof that cached images came from trusted builds/publishes. |
 
-**Chú ý defaulting:** Khi Pod object được tạo, `imagePullPolicy` thường được default dựa vào cách khai báo image (ví dụ `:latest` hoặc không ghi tag thường đi với `Always`; image khác/digest thường đi với `IfNotPresent`). Việc sửa image field ở Pod template sau này **không mặc nhiên làm API server tự thay giá trị imagePullPolicy đã được default trước đó**; hãy khai báo chủ đích và xem PodSpec thực.
+**Note on defaulting:** Upon Pod creation, `imagePullPolicy` typically defaults based on the image field (`:latest` or tagless defaults to `Always`; explicit non-latest tags or digests default to `IfNotPresent`). Later edits to `image` in a Pod template **do not automatically reset a previously persisted `imagePullPolicy` default**; set it explicitly and verify the resulting `PodSpec`.
 
-**Sai lầm cần tránh:** `Always` không có nghĩa “luôn tải lại toàn bộ bytes”, cũng không có nghĩa “luôn có bản an toàn nhất”. Nếu tag đổi, node có thể pull manifest mới không qua approval. Muốn tái lập release phải pin digest và có gate phù hợp.
+**Common pitfall:** `Always` means neither "re-download every byte every time" nor "always safe." If a mutable tag shifts, nodes happily pull unreviewed manifests. Reproducible releases require digest pinning and policy gates.
 
-### 3.5 Immutable tag không thay thế digest và signature
+### 3.5 Immutable Tags Do Not Replace Digests and Signatures
 
-Một registry có thể bật **immutable tags** để giảm khả năng push lại tên phiên bản. Đây là biện pháp tốt, nhưng vẫn cần:
+Registries can enable **immutable tags** to stop overwrites of versioned tags. This helps, yet you still must:
 
-- kiểm tra quyền sửa/chính sách registry và khả năng bypass của admin;
-- xác minh tag trỏ tới digest nào tại **thời điểm triển khai**;
-- ghi digest trong release record và manifests;
-- ký digest / attest provenance khi chính sách yêu cầu;
-- giữ chính sách retention để artifact không bị xóa trước khi rollback.
+- Audit override privileges/policies and admin bypass paths.
+- Record which digest the tag pointed to at **deployment time**.
+- Pin digests in release records and manifests.
+- Sign digests and attest provenance where required.
+- Set retention rules so rollback digests aren't garbage-collected prematurely.
 
-Tag bất biến là **quy tắc vận hành ở registry**; digest là **định danh nội dung**; signature/attestation là **bằng chứng về chủ thể và quy trình**. Ba lớp bổ sung cho nhau.
+Immutable tags are a **registry operational rule**; digests provide **content identity**; signatures/attestations provide **signer and process proof**. All three reinforce one another.
 
-## 4. Mô hình mối đe dọa của container image
+## 4. Container Image Threat Model
 
-| Nguy cơ | Ví dụ | Lớp giảm thiểu |
-|---|---|---|
-| Tag bị ghi đè | `web:stable` trỏ sang manifest mới chưa review. | Pin digest, immutable tags, protected release. |
-| Typosquatting/nguồn không đáng tin | Kéo nhầm image có tên gần giống project thật. | Allowlist registry/repository, provenance và signature verification. |
-| CI build bị xâm phạm | Runner chèn file độc hại trước khi ký/push. | Runner cô lập, build provenance, protected workflow, key management, monitoring. |
-| Dependency/base image bị đầu độc | Image dựa vào base hoặc package độc hại. | Base image pin digest, dependency policy, SBOM, scan, review. |
-| Registry account bị chiếm | Attacker push/tag/delete artifacts. | MFA/least privilege push, short-lived robot creds, audit, immutable/restricted repos. |
-| Private registry TLS bị làm giả | Client bị chuyển sang endpoint giả. | TLS/CA verification, kiểm soát DNS/network, không dùng insecure registry. |
-| Registry credential bị lộ | Push/pull token trong CI/log/kubeconfig. | Vault/credential provider, rotation, scope riêng, tránh in secret. |
-| Artifact cũ chứa CVE | Image đã được ký nhưng dependency có lỗ hổng mới. | Scan định kỳ/rescan + patch release/exception có hạn. |
-| Chữ ký của principal sai | Image được ký bởi pipeline repo khác. | Verify identity, issuer, key/trust root, repo/branch/workflow policy. |
-| Chỉ kiểm tra ở CI | Workload được áp trực tiếp qua API bằng image khác. | Admission enforcement + audit + GitOps reconciliation. |
-| Bỏ qua init/ephemeral containers | Container chính pin digest nhưng init container dùng `latest`. | Kiểm tra mọi image fields và subresources/Pod templates. |
-| Multi-architecture khác nhau | Index digest giống, manifest con khác kiến trúc. | Kiểm tra platform/index/signing policy, runtime imageID. |
-| Rollback không có artifact | Registry retention xóa digest bản cũ. | Release retention và phương án rollback/restore đã kiểm thử. |
+| Threat | Example | Mitigation Layers |
+| --- | --- | --- |
+| Tag overwrite | `web:stable` repointed to an unreviewed manifest. | Digest pinning, immutable tags, protected releases. |
+| Typosquatting / untrusted source | Pulling a lookalike image name from public hub. | Registry/repo allowlists, provenance and signature verification. |
+| Compromised CI build | Runner injects malicious binaries before signing/pushing. | Isolated runners, build provenance, protected workflows, key management, monitoring. |
+| Poisoned dependency / base image | App inherits compromised base layer or library. | Digest-pinned base images, dependency rules, SBOMs, scans, reviews. |
+| Registry account takeover | Attacker pushes, re-tags, or deletes artifacts. | MFA/least-privilege push, short-lived robot creds, auditing, immutable/restricted repos. |
+| Private registry TLS spoofing | Client redirected to fake endpoint. | TLS/CA verification, DNS/network controls, never disable TLS checks. |
+| Exposed registry credentials | Push/pull tokens leaked in CI, logs, or kubeconfigs. | Vault/credential providers, rotation, narrow scopes, never print secrets. |
+| Aging artifact hits new CVE | Signed image inherits newly disclosed vulnerability. | Scheduled re-scans + patched rebuilds or timeboxed exceptions. |
+| Signature from wrong principal | Image signed by an unrelated test repo pipeline. | Validate signer identity, OIDC issuer, key/trust root, repo/branch/workflow rules. |
+| CI-only enforcement | User bypasses CI and applies directly via Kubernetes API. | Admission enforcement + audits + GitOps reconciliation. |
+| Overlooked init/ephemeral containers | Main container pins digest while init container uses `:latest`. | Validate every image field across subresources and Pod templates. |
+| Multi-architecture mismatch | Same index digest yields wrong/broken arch manifest. | Verify platform/index/signing rules and runtime `imageID`. |
+| Missing rollback artifact | Registry retention deletes prior release digest. | Release retention rules and tested rollback/restore plans. |
 
-**Không lẫn lộn “image chưa bị chỉnh sửa” với “image không có lỗi”.** Một image đã ký hợp lệ vẫn có thể chứa mã nguồn độc hại nếu pipeline hoặc người ký bị chiếm. Chữ ký là tín hiệu tin cậy cần gắn với quy trình và chính sách, không phải chứng nhận tuyệt đối.
+**Never equate "untampered image" with "vulnerability-free or benign image."** A validly signed image can contain malicious code if the pipeline or signer was compromised. Signatures establish trust only within sound process and policy controls.
 
-## 5. Quy trình kiểm chứng image theo từng cổng kiểm soát
+## 5. Multi-Gate Image Verification Workflow
 
-Một quy trình end-to-end gợi ý:
+Recommended end-to-end flow:
 
-1. **Chấp thuận source**: repo, branch/tag, PR, owner, licensing, dependency policy và mức bảo vệ nhánh.
-2. **Build có kiểm soát**: runner cô lập, pin base image/dependencies, secrets ngắn hạn, tối thiểu network egress khi phù hợp.
-3. **Sinh định danh artifact**: push manifest/index và lấy **digest thực do registry xác nhận**.
-4. **Kiểm tra chất lượng/bảo mật**: SBOM, scan dependency/OS package, secret scan, static checks và policy ngoại lệ.
-5. **Sinh provenance/attestation**: gắn build workflow, source commit, artifact digest, builder identity, materials và thời điểm theo schema được hỗ trợ.
-6. **Ký artifact**: ký đúng digest bằng key/trust identity được quản trị, không ký “tên tag” rồi coi tag mãi bất biến.
-7. **Xác minh độc lập**: verifier kiểm tra chữ ký, issuer, identity, trust root, transparency log hoặc trust mechanism tương ứng và subject digest.
-8. **Phê duyệt release**: ghi digest, scan status, exception risk, target environment và reviewer vào release record.
-9. **Cập nhật desired state**: GitOps/Helm manifest pin digest, PR/diff/approval, canary hoặc progressive rollout.
-10. **Admission/runtime gate**: kiểm tra image reference, registry policy và signature/attestation nếu công cụ hỗ trợ; từ chối hoặc cảnh báo theo rollout chính sách.
-11. **Quan sát và đối chiếu**: theo dõi image thực đã pull, Pod readiness, registry errors và image digests trong cluster.
-12. **Thu hồi/thay thế**: khi digest không còn được tin, chặn release mới, cập nhật manifest, rotate credentials/signing keys nếu cần và phối hợp rollback/patch.
+1. **Approve source:** protected repos, branches/tags, PR reviews, owners, licensing, and dependency rules.
+2. **Controlled build:** isolated runners, digest-pinned base images/deps, short-lived credentials, constrained network egress where appropriate.
+3. **Establish artifact identity:** push manifest/index and capture the **exact registry-returned digest**.
+4. **Quality/security checks:** generate SBOM, scan OS/app dependencies, scan for secrets, run static checks, evaluate exceptions.
+5. **Emit provenance/attestations:** bind build workflow, source commit, artifact digest, builder identity, materials, and timestamps in supported schemas.
+6. **Sign artifact:** sign the exact digest using managed keys/identities—never sign a "tag name" assuming tags stay fixed.
+7. **Independent verification:** verifier validates signature, identity, OIDC issuer, trust roots, transparency logs, and subject digest.
+8. **Release approval:** record digest, scan status, approved risk exceptions, target env, and reviewers.
+9. **Update desired state:** commit digest-pinned GitOps/Helm manifest via reviewed PR, deploying via canary or progressive rollout.
+10. **Admission/runtime gate:** validate image format, registry policy, and signatures/attestations where supported; deny or warn per rollout stage.
+11. **Observe and reconcile:** track pulled runtime images, Pod readiness, registry failures, and running digests cluster-wide.
+12. **Revoke/replace:** when a digest loses trust, block new deployments, update manifests, rotate compromised keys/creds, and coordinate rollbacks/patches.
 
 ```mermaid
 flowchart TD
     PR["Protected source + PR approval"] --> BUILD["Build immutable artifact"]
-    BUILD --> PUBLISH["Push registry, lấy digest"]
+    BUILD --> PUBLISH["Push to registry, capture digest"]
     PUBLISH --> SBOM["SBOM + CVE scan + policy"]
     SBOM --> ATTEST["Provenance/attestation + signature"]
     ATTEST --> VERIFY{"Verify identity, issuer,<br/>subject digest, policy"}
-    VERIFY -->|"Không hợp lệ"| STOP["Không promote/deploy<br/>điều tra và ghi evidence"]
-    VERIFY -->|"Hợp lệ"| GIT["Commit image@sha256 vào GitOps"]
+    VERIFY -->|"Invalid"| STOP["Block promotion/deploy<br/>investigate and log evidence"]
+    VERIFY -->|"Valid"| GIT["Commit image@sha256 to GitOps"]
     GIT --> ADMIT{"Admission / image policy"}
     ADMIT -->|"Deny"| STOP
-    ADMIT -->|"Allow"| RUN["Pod pull/chạy + monitor"]
+    ADMIT -->|"Allow"| RUN["Pod pulls/runs + monitor"]
     RUN --> REFRESH["Rescan/patch/rotate/rollback"]
 ```
 
-**Không khẳng định quy trình này tự động có sẵn trong mọi Kubernetes distribution.** CI, scanner, signer, policy engine và admission phải được cài/cấu hình theo nền tảng. Không áp admission deny cluster-wide ngay khi chưa kiểm thử các system workloads, init containers và registry mirrors.
+**Never assume this workflow comes out-of-the-box in any Kubernetes distro.** CI, scanners, signers, policy engines, and admission hooks must be configured per platform. Never enable cluster-wide admission denials before testing system workloads, init containers, and registry mirrors.
 
-## 6. Xác minh chữ ký: key-based và keyless khác nhau thế nào?
+## 6. Signature Verification: Key-Based vs. Keyless
 
-### 6.1 Chữ ký bảo đảm điều gì?
+### 6.1 What Does a Signature Prove?
 
-Chữ ký artifact thường giúp chứng minh:
+Artifact signatures generally prove:
 
-- Có ai đó/identity phù hợp đã ký **subject digest cụ thể**.
-- Nội dung/đối tượng được ký không bị thay đổi so với digest đã xác minh.
-- Với keyless và mô hình tin cậy phù hợp, certificate có thể liên kết một **identity/workflow** với public key tạm thời của phiên ký.
-- Bằng chứng có thể được kiểm tra lại theo policy, trust roots, certificate validity, transparency log và thời điểm ký.
+- A specific key or identity signed a **concrete subject digest**.
+- Signed content bytes have not altered relative to the verified digest.
+- With keyless signing and proper trust roots, short-lived certificates bind an **identity/workflow** to the ephemeral signing key.
+- Evidence remains re-verifiable against policies, trust roots, certificate lifetimes, transparency logs, and timestamps.
 
-**Chữ ký không tự chứng minh:** mã không có backdoor, SBOM đầy đủ, scanner không sai, base image không lỗi, môi trường build không bị chiếm hoặc image phù hợp production.
+**Signatures do NOT prove:** code has no backdoors, SBOMs are complete, scanners were accurate, base images are clean, build runners weren't breached, or the image is production-ready.
 
-### 6.2 Key-based signing
+### 6.2 Key-Based Signing
 
-Một cơ chế phổ biến ký artifact bằng private key do tổ chức quản lý. Verifier sử dụng public key/chain tin cậy.
+Organizations sign digests using private keys held in KMS/HSM/vaults while verifiers trust corresponding public keys:
 
 ```bash
-# VÍ DỤ CLI minh họa: image phải là reference đã có digest thật.
-# --key phải trỏ tới public key đã được quản trị/phê duyệt.
+# ILLUSTRATIVE CLI EXAMPLE: image must reference a real verified digest.
+# --key must point to a platform-governed/approved public key.
 cosign verify \
   --key /trusted/keys/release-signing.pub \
   "registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
 ```
 
-**Không chạy lệnh với placeholder rồi coi là một kiểm chứng thật.** Một kết quả verify thành công chứng minh phù hợp **public key được chỉ định**, nhưng ai quản lý public key, key rotation, key compromise và quyền ký mới là câu hỏi của trust policy.
+**Never run commands with placeholders and call it verification.** Passing verification proves alignment with **the specified public key**, while trust policy still governs key custody, rotation, compromise handling, and authorized signers.
 
-Key có thể được giữ trong KMS/HSM/vault hoặc cơ chế ký được phê duyệt. Không lưu private signing key trong repository, image layer, Dockerfile hoặc biến CI không được bảo vệ.
+Keep private signing keys inside KMS/HSM/vaults or approved signing services—never inside repositories, image layers, Dockerfiles, or unprotected CI variables.
 
-### 6.3 Keyless signing và identity/issuer
+### 6.3 Keyless Signing and Identity/Issuer Checks
 
-Trong mô hình keyless với Sigstore/cosign tương thích, verifier nên kiểm tra **cả certificate identity và OIDC issuer** phù hợp với quy trình release:
+In Sigstore/cosign keyless workflows, verifiers must assert **both certificate identity and OIDC issuer** matching the release workflow:
 
 ```bash
-# VÍ DỤ minh họa, phải thay bằng values do platform định nghĩa.
+# ILLUSTRATIVE EXAMPLE — replace with platform-defined trust values.
 cosign verify \
   --certificate-identity="https://github.com/EXAMPLE_ORG/EXAMPLE_REPO/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   "registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
 ```
 
-Chỉ định issuer/identity là điều kiện thiết yếu để tránh kết luận “bất kỳ ai có thể ký” đều đáng tin. Tổ chức cũng phải hiểu trust roots/Fulcio/Rekor hoặc cơ chế transparency log/fulfillment tương ứng, tùy phiên bản cosign và cách triển khai.
+Specifying both issuer and identity prevents trusting "anyone with any OIDC account." Teams must also understand trust roots, Fulcio/Rekor or equivalent transparency logs, depending on cosign version and deployment setup.
 
-**Lưu ý biến thể:** Cú pháp cosign và cách xác minh transparency/bundle có thể thay đổi theo phiên bản công cụ và cấu hình registry. Luôn kiểm tra tài liệu CLI tương ứng và chính sách supply-chain hiện hành trước khi đưa vào CI.
+**Tooling note:** Cosign flags and transparency bundle verification vary across tool versions and registry configurations. Check your exact CLI version docs and current supply-chain policy before wiring into CI.
 
-### 6.4 Ba mức xác minh khác nhau
+### 6.4 Three Distinct Verification Levels
 
-| Kiểm tra | Ví dụ | Kết luận hợp lý |
-|---|---|---|
-| **Digest match** | Registry trả manifest đúng `sha256:...`. | Artifact đúng bytes tham chiếu. |
-| **Signature cryptographic verification** | Cosign verify theo public key hoặc keyless identity. | Artifact được ký theo trust settings kiểm tra; chưa đủ kết luận nội dung sạch. |
-| **Attestation/policy verification** | Provenance builder/repo/revision + SBOM/vulnerability policy. | Artifact có bằng chứng phù hợp yêu cầu cấp phát và mức rủi ro được chấp nhận. |
+| Check | Example | Valid Conclusion |
+| --- | --- | --- |
+| **Digest match** | Registry serves manifest matching `sha256:...`. | Artifact matches exact expected bytes. |
+| **Cryptographic signature verification** | `cosign verify` against public key or keyless identity. | Signed under checked trust settings; does not prove clean contents. |
+| **Attestation/policy verification** | Provenance builder/repo/revision + SBOM/CVE rules. | Artifact carries policy-compliant build evidence and accepted risk posture. |
 
-Một lệnh verify chữ ký không thay toàn bộ policy engine. Ví dụ chữ ký hợp lệ nhưng source repository ngoài danh sách phê duyệt vẫn phải từ chối theo chính sách.
+A passing signature command does not replace full policy evaluation: e.g., an image validly signed by an unapproved repository must still be denied by policy.
 
-### 6.5 Provenance/attestation và câu chuyện “ai build?”
+### 6.5 Provenance/Attestation: Answering "Who Built It?"
 
-Provenance thường mô tả những yếu tố như:
+Provenance typically records:
 
-- **subject**: artifact digest được xác nhận;
-- **builder identity** và build workflow;
+- **subject:** attested artifact digest;
+- **builder identity** and build workflow;
 - **source repository/commit**;
-- **materials/dependencies** được sử dụng (nếu schema có);
-- **build invocation/environment** được mô tả theo cấp bảo đảm;
-- **thời điểm phát hành** và định danh CI job;
-- chữ ký/identity chứng minh nguồn phát hành attestation.
+- **materials/dependencies** consumed (per schema);
+- **build invocation/environment** at declared assurance level;
+- **timestamps** and CI job IDs;
+- cryptographic signature/identity authenticating the attestation issuer.
 
-Các định dạng thường gặp là **in-toto attestations/SLSA provenance** và SBOM định dạng SPDX/CycloneDX. Tuy nhiên, cấu trúc payload khác nhau theo công cụ/schema/version: **không chỉ grep chuỗi source repo rồi coi là verified provenance**. Verifier phải kiểm tra chữ ký/subject/trust trước, sau đó policy mới giải thích nội dung attestation.
+Common formats include **in-toto attestations / SLSA provenance** alongside **SPDX / CycloneDX** SBOMs. Payload schemas vary across tools and versions: **never merely grep for a repo string and declare provenance verified**. Verifiers must validate signatures, subjects, and trust roots first before policy inspects attestation claims.
 
-### 6.6 SBOM và vulnerability scan
+### 6.6 SBOMs and Vulnerability Scans
 
-SBOM (*Software Bill of Materials*) thường ghi danh sách dependency/OS packages và metadata liên quan, hỗ trợ:
+An SBOM (*Software Bill of Materials*) catalogs packages/dependencies and metadata to support:
 
-- tìm package có CVE mới;
-- truy vết image đang dùng thư viện/OS layer bị ảnh hưởng;
-- kiểm soát license/dependency;
-- lập kế hoạch rebuild khi base image cũ.
+- Finding packages affected by newly disclosed CVEs.
+- Tracing which images contain vulnerable libraries/OS layers.
+- License and dependency auditing.
+- Scheduling rebuilds for aging base images.
 
-Nhưng:
+Limitations:
 
-1. SBOM có thể **không đầy đủ** hoặc bị khai báo sai.
-2. Scanner có thể bỏ sót lỗ hổng, hoặc báo false positive.
-3. CVE severity không tự đại diện khả năng khai thác trong workload thực.
-4. CVE database cập nhật theo thời gian, nên scan image “sạch” hôm nay không bảo đảm tuần sau sạch.
-5. SBOM được tải từ nguồn bất kỳ **không** có giá trị như một attestation đáng tin nếu chưa verify gắn với digest và signer.
-6. Exception phải có owner, lý do, thời hạn, biện pháp giảm thiểu và kế hoạch xử lý.
+1. SBOMs can be **incomplete** or inaccurate.
+2. Scanners can miss vulnerabilities or emit false positives.
+3. Raw CVE severity doesn't measure real runtime exploitability.
+4. Vulnerability databases evolve daily—an image passing scans today can turn vulnerable next week.
+5. Unverified SBOM files downloaded arbitrarily lack attestation weight unless cryptographically bound to the digest and trusted signer.
+6. Any CVE exception requires an owner, rationale, expiration, mitigations, and remediation plan.
 
-**Quan trọng:** Không đòi “0 CVE ở mọi image” nếu điều đó khiến team che scan, dùng scanner sai hoặc không thể vá. Hãy áp chính sách theo severity/exploitability/asset exposure với risk acceptance được kiểm soát và evidence đúng artifact.
+**Important:** Never demand "0 CVEs on every image" if doing so pushes teams to suppress scans, game scanners, or halt patches. Enforce policies grounded in severity, exploitability, and asset exposure with controlled risk acceptance bound to exact artifacts.
 
-## 7. Kiểm soát ở Kubernetes: PodSpec, ServiceAccount và pull credentials
+## 7. Kubernetes Controls: PodSpec, ServiceAccounts, and Pull Credentials
 
-### 7.1 Image được khai báo ở nhiều vị trí
+### 7.1 Images Appear in Multiple Fields
 
-Đối tượng Pod có thể bao gồm:
+A Pod declares images across:
 
 - `spec.containers[].image`;
 - `spec.initContainers[].image`;
-- `spec.ephemeralContainers[].image` (nếu sử dụng ephemeral debug containers qua API/subresource phù hợp).
+- `spec.ephemeralContainers[].image` (when attaching ephemeral debug containers via supported APIs/subresources).
 
-Với controller, các trường này nằm trong **Pod template**:
+For controllers, these live inside **Pod templates**:
 
 - Deployment/ReplicaSet/DaemonSet/StatefulSet: `spec.template.spec...`;
 - Job: `spec.template.spec...`;
 - CronJob: `spec.jobTemplate.spec.template.spec...`.
 
-Một policy chỉ nhìn `Deployment.spec.template.spec.containers` có thể bỏ sót Pod được tạo trực tiếp, Job, initContainers hoặc ephemeralContainers. Một policy chỉ kiểm tra **Pod CREATE** có thể ngăn Pod không đạt yêu cầu được chạy, nhưng việc người dùng tạo **Deployment object** ban đầu có thể vẫn thành công rồi controller liên tục bị admission từ chối khi tạo Pod. Quy trình cần xem cả desired state ở Git và kết quả admission/runtime.
+A policy inspecting only `Deployment.spec.template.spec.containers` misses standalone Pods, Jobs, `initContainers`, and `ephemeralContainers`. Conversely, enforcing only on **Pod CREATE** allows users to create **Deployment objects** that subsequently fail controller Pod creation repeatedly. Governance must combine Git desired state with admission/runtime checks.
 
-### 7.2 Manifest Deployment pin digest (có placeholder)
+### 7.2 Digest-Pinned Deployment Manifest (With Placeholders)
 
 ```yaml
 apiVersion: apps/v1
@@ -369,8 +369,8 @@ spec:
     spec:
       serviceAccountName: verified-web
       automountServiceAccountToken: false
-      # Bỏ imagePullSecrets nếu cluster dùng credential provider
-      # hoặc registry anonymous pull được đội platform phê duyệt.
+      # Omit imagePullSecrets if cluster uses a credential provider
+      # or platform-approved anonymous registry pulls.
       imagePullSecrets:
         - name: approved-registry-pull
       securityContext:
@@ -381,7 +381,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          # THAY bằng digest SHA-256 của image được phép chạy.
+          # REPLACE with verified SHA-256 digest of the approved image.
           image: registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST
           imagePullPolicy: IfNotPresent
           ports:
@@ -414,13 +414,13 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-**Đây là manifest minh họa chưa triển khai được ngay.** Cần thay registry/repository/digest, xác nhận image thật chạy non-root, dùng cổng 8080 và có `/ready`; Secret `approved-registry-pull` phải được platform cấp **trong cùng namespace** hoặc bỏ `imagePullSecrets` nếu có phương thức pull khác. Không tạo Secret chứa credential giả rồi tưởng kubelet sẽ pull được.
+**This illustrative manifest is not deployable verbatim.** Substitute approved registry/repository/digest, verify the real image runs non-root on port `8080` serving `/ready`, ensure `approved-registry-pull` exists **in the same namespace**, or remove `imagePullSecrets` if another pull auth method handles it. Never create fake credential Secrets expecting kubelet to pull.
 
-**Điểm cần phân biệt:** `automountServiceAccountToken: false` giảm khả năng Pod nhận token Kubernetes API server, **không đồng nghĩa** kubelet không thể dùng `imagePullSecrets` để xác thực với registry. Hai credential phục vụ **hai mục tiêu khác nhau**.
+**Crucial distinction:** `automountServiceAccountToken: false` prevents mounting the Kubernetes API server token inside the Pod—**it does not stop kubelet from using `imagePullSecrets` to authenticate to the container registry**. Those credentials serve **two separate paths**.
 
-### 7.3 `imagePullSecrets` là gì?
+### 7.3 What Are `imagePullSecrets`?
 
-Kubelet cần đủ thông tin để pull image private registry. Cấu hình Pod:
+Kubelet requires credentials to pull from private registries:
 
 ```yaml
 spec:
@@ -428,9 +428,9 @@ spec:
     - name: approved-registry-pull
 ```
 
-Secret thường mang loại `kubernetes.io/dockerconfigjson` được tạo/quản lý theo phương pháp bảo mật phù hợp. Nó phải nằm trong namespace của Pod, tồn tại và chứa registry credentials hợp lệ.
+Typically a `kubernetes.io/dockerconfigjson` Secret managed securely in the Pod's namespace with valid registry pull creds.
 
-Có thể gắn pull secret ở ServiceAccount để các Pod dùng ServiceAccount đó được áp imagePullSecrets theo admission/defaulting phù hợp:
+Pull secrets can also live on a `ServiceAccount` so Pods using it inherit `imagePullSecrets` via admission defaulting:
 
 ```yaml
 apiVersion: v1
@@ -443,67 +443,67 @@ imagePullSecrets:
 automountServiceAccountToken: false
 ```
 
-**Không nên nhầm hai loại credential:**
+**Never confuse credential types:**
 
-| Thông tin xác thực | Dùng bởi | Mục đích |
-|---|---|---|
-| `imagePullSecrets` / kubelet credential provider | Kubelet/container runtime trong pull path | Xác thực với **container registry**. |
-| Projected ServiceAccount token trong Pod | Ứng dụng nếu thực sự gọi Kubernetes API hoặc cơ chế federation | Xác thực với **Kubernetes API/đích audience phù hợp**. |
-| CI registry push credential | CI runner/publisher | Push/tag/sign artifact vào repository được phép. |
-| Signing key / keyless CI identity | Signer/attestor | Phát hành bằng chứng về digest, không phải quyền pull image. |
+| Credential | Used By | Purpose |
+| --- | --- | --- |
+| `imagePullSecrets` / kubelet credential provider | Kubelet/container runtime on pull path | Authenticating to the **container registry**. |
+| Projected ServiceAccount token inside Pod | Application (only if calling Kubernetes API or federation) | Authenticating to the **Kubernetes API / target audience**. |
+| CI registry push credential | CI runner/publisher | Pushing/tagging/signing artifacts into authorized repos. |
+| Signing key / keyless CI identity | Signer/attestor | Issuing digest evidence—not image pull authorization. |
 
-Gắn ServiceAccount có quyền `get secrets` cho container **không phải cách chuẩn để kubelet pull một image private**. Và pull secret không tự cấp ứng dụng quyền đọc Kubernetes Secrets API.
+Granting a container's `ServiceAccount` RBAC `get secrets` is **not how kubelet pulls private images**, and pull secrets never grant applications access to read Kubernetes Secrets via the API.
 
-### 7.4 Bảo vệ pull credentials
+### 7.4 Protecting Pull Credentials
 
-- Ưu tiên **read-only pull permission** đúng registry/repository, tách khỏi quyền push/delete.
-- Dùng token ngắn hạn hoặc credential provider tích hợp cloud/registry nếu hạ tầng hỗ trợ.
-- Tránh chia một robot admin token cho toàn cluster; khoanh vùng theo namespace/node pool/workload khi có thể.
-- Rotation credential có kế hoạch; cache trên node và token đang dùng có thể ảnh hưởng thời điểm phát hiện lỗi.
-- Không đưa `.dockerconfigjson` vào Git, Helm values plaintext, ticket hoặc log.
-- Base64 trong Kubernetes Secret **không phải encryption**, cần encryption-at-rest/KMS và RBAC phù hợp.
-- Chỉ cấp quyền đọc Secret cho thành phần thực sự cần, không cho mọi Pod `list secrets` vì mục tiêu pull.
-- Theo dõi `401/403` từ registry, pull failures và quyền push/pull trong audit hệ thống.
-- Nếu dùng credential provider plugin trên node, bảo vệ cấu hình/kubelet/metadata service theo runbook của platform.
+- Prefer **read-only pull permissions** scoped to specific registries/repos, separate from push/delete rights.
+- Use short-lived tokens or node cloud/registry credential providers where supported.
+- Avoid sharing one cluster-wide admin robot token; scope by namespace, node pool, or workload.
+- Plan credential rotation carefully; node caches and active tokens affect when failures surface.
+- Never commit `.dockerconfigjson` to Git, plaintext Helm values, tickets, or logs.
+- Base64 encoding inside Kubernetes Secrets **is not encryption**; enable encryption-at-rest/KMS and strict RBAC.
+- Grant Secret read access strictly where needed—never give every Pod `list secrets` for pulling.
+- Monitor registry `401`/`403` errors, pull failures, and push/pull audit events.
+- If using node credential provider plugins, harden node configs, kubelet flags, and metadata service access per platform runbooks.
 
-### 7.5 TLS và registry insecure
+### 7.5 TLS and Insecure Registries
 
-Khi pull từ registry, runtime cần đường kết nối mạng và chuỗi tin cậy TLS phù hợp. **Không** khuyến nghị sửa lỗi x509 bằng việc cấu hình insecure registry hoặc bỏ TLS verification toàn cluster chỉ để pull một image.
+Image pulls require clean network paths and valid TLS trust chains. **Never** fix `x509` errors by enabling insecure registries or disabling TLS checks cluster-wide just to pull an image.
 
-Thay vào đó kiểm tra:
+Instead check:
 
-1. Tên registry trong manifest và DNS có đúng không?
-2. Certificate SAN/CA và trust của node/container runtime đã đúng chưa?
-3. Proxy/firewall/mTLS/registry gateway có thay đổi đường TLS không?
-4. Secret hoặc credential provider có hợp lệ không?
-5. Registry có cho phép đọc **manifest digest cụ thể** và media type không?
-6. Admission/policy có chặn image trước khi kubelet được pull không?
+1. Are the registry hostname and DNS resolution accurate?
+2. Do node/runtime CA trusts and certificate SANs align?
+3. Did a proxy, firewall, mTLS appliance, or registry gateway alter TLS?
+4. Are the pull Secret or credential provider valid?
+5. Does the registry allow fetching **that manifest digest** and media type?
+6. Did an admission policy block the Pod before kubelet even attempted a pull?
 
-## 8. Chính sách admission: từ kiểm tra cú pháp đến xác minh chữ ký
+## 8. Admission Policies: From Syntax Checks to Signature Verification
 
-Có nhiều cách thực thi policy, cần hiểu **thứ gì được chứng minh**.
+Multiple enforcement mechanisms exist; be clear about **what each actually proves**.
 
-### 8.1 Các tầng kiểm soát
+### 8.1 Enforcement Layers
 
-| Tầng | Ví dụ | Giới hạn |
-|---|---|---|
-| CI lint / static scan | Kiểm tra manifest chỉ dùng registry và `@sha256`. | Không ngăn user bypass CI gọi thẳng Kubernetes API. |
-| GitOps policy/review | PR chỉ promote digest đã scan/ký. | Live drift hoặc client có quyền apply trực tiếp có thể bypass nếu admission không bảo vệ. |
-| ValidatingAdmissionPolicy (CEL) | Kiểm tra Pod image reference theo pattern/allowlist bằng dữ liệu API. | Không tự lấy/chứng thực cosign signature hoặc đọc registry qua mạng. |
-| Gatekeeper/OPA/Kyverno policies | Kiểm soát registry, digest và (tùy engine/extension) xác minh image theo trust rules. | Cần cài, cấu hình, network/cache/trust roots; hành vi tùy phiên bản. |
-| Image verification admission webhook | Truy vấn artifact/attestation, kiểm tra chữ ký và policy trước khi cho Pod. | Availability của webhook, TLS, timeout, fail-open/fail-closed, caching và race conditions cần thiết kế. |
-| Kubelet/container runtime pull | Lấy manifest/blobs đã khai báo, kiểm tra checksum theo implementation. | Không mặc định chạy organizational supply-chain policy. |
-| Runtime observability | ImageID, namespace/workload, behavior, CVE exposure. | Phát hiện/hậu kiểm không thay admission chặn trước khi chạy. |
+| Layer | Example | Limitation |
+| --- | --- | --- |
+| CI lint / static scan | Enforces approved registry prefix and `@sha256`. | Users bypassing CI to call the Kubernetes API directly skip it. |
+| GitOps policy/review | PRs promote only scanned/signed digests. | Live drift or direct-apply users bypass it unless admission guards the cluster. |
+| `ValidatingAdmissionPolicy` (CEL) | Checks Pod image strings against patterns/allowlists using API data. | Cannot contact registries over the network or verify Cosign cryptography natively. |
+| Gatekeeper/OPA/Kyverno policies | Restricts registries/digests and (via supported engines/extensions) verifies signatures. | Requires installation, trust roots, caching/network tuning; behavior varies by version. |
+| Image-verification admission webhook | Fetches signatures/attestations and validates trust rules pre-admission. | Needs careful HA, TLS, timeout, fail-open/closed, caching, and race-condition design. |
+| Kubelet/container runtime pull | Pulls declared manifests/blobs and checks content hashes per implementation. | Does not enforce organizational supply-chain policies by itself. |
+| Runtime observability | Tracks `imageID`, namespaces, behavior, CVE exposure. | Post-facto detection; cannot block unsafe startups up front. |
 
-**Không quảng cáo một regex kiểm tra `@sha256:` là “signature verification”.** Nó chỉ chứng minh format reference phù hợp. Cần policy engine/verifier thực để xác minh **cryptographic signature/provenance**.
+**Never advertise a regex checking `@sha256:` as "signature verification."** Regex checks string formatting only; real cryptographic signature/provenance verification requires a dedicated verifier/engine.
 
-### 8.2 Ví dụ chính sách CEL ở mức khái niệm
+### 8.2 Conceptual CEL Policy Example
 
-Với cluster hỗ trợ API phù hợp, ValidatingAdmissionPolicy có thể yêu cầu trường image của Pod dùng registry được duyệt và digest SHA-256:
+On clusters supporting it, `ValidatingAdmissionPolicy` can require Pods to reference an approved registry and SHA-256 digest:
 
 ```yaml
-# VÍ DỤ ĐÀO TẠO — không áp cluster-wide nếu chưa review.
-# Chỉ kiểm tra HÌNH THỨC tên image, KHÔNG verify chữ ký.
+# TRAINING EXAMPLE ONLY — never apply cluster-wide unreviewed.
+# Validates image string FORMAT only; does NOT verify cryptographic signatures.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -534,45 +534,45 @@ spec:
       message: "Image reference must come from approved registry and include sha256 digest."
 ```
 
-**Cảnh báo về giới hạn mẫu:**
+**Warnings on sample limits:**
 
-- Policy chỉ minh họa **format/registry prefix** ở Pod. Nó không gọi registry, không kiểm tra chữ ký/attestation, không chứng minh digest tồn tại hay image không có CVE.
-- Không áp tự do trên `kube-system` hoặc toàn cluster; Pod của hệ thống, init/debug containers và bootstrap có thể bị chặn. Binding/admission scope phải được thiết kế, kiểm thử và phê duyệt.
-- Phải tạo **ValidatingAdmissionPolicyBinding** phù hợp thì policy mới có tác động lên request; `Warn/Audit/Deny` và `matchResources.namespaceSelector` cần được cân nhắc trước chuyển sang enforce.
-- Một số policy engine/phiên bản CEL có giới hạn về cách xử lý optional fields, update/subresource và resource matching. Đọc schema của version thực, kiểm chứng bằng server dry-run trên **Pod hợp lệ và không hợp lệ trong namespace test** trước khi đưa vào production.
-- Biểu thức là mẫu chặn image không đúng đường dẫn, không parse hoàn chỉnh mọi dạng registry DNS/canonical name/port. Trust policy production nên có parser chuẩn, allowlist chính xác và chống namespace tricks.
-- Nếu Pod image được mutate bởi webhook sau khi một policy kiểm tra hoặc xảy ra các admission interactions khác, cần xét **thứ tự/mutation và trạng thái object cuối cùng** của platform; không coi một check đơn giản là tamper-proof.
+- Validates **prefix/format only** on Pods. It never contacts the registry, verifies signatures/attestations, confirms digest existence, or checks CVEs.
+- Never apply blindly to `kube-system` or cluster-wide; system Pods, init/debug containers, and bootstrap flows could break. Binding scopes must be engineered, tested, and approved.
+- Requires a matching **`ValidatingAdmissionPolicyBinding`** to take effect; weigh `Warn`/`Audit`/`Deny` and `namespaceSelector` carefully before enforcing.
+- CEL engine versions vary in handling optional fields, subresources/updates, and matching. Check live schema docs and test with server dry-run on **compliant and invalid Pods in a test namespace** prior to prod.
+- `startsWith` is illustrative prefix matching, not full parser protection against tricky DNS/port/canonical registry paths. Production policies need strict parsers and anti-spoofing rules.
+- If a mutating webhook modifies image references after validation, verify **admission ordering and final mutated state**—no single check is tamper-proof in isolation.
 
-Để tránh tự phá cluster, bài lab phía sau **không áp** policy mẫu này lên API server.
+To avoid disrupting clusters, the lab below **does not apply** this sample policy to the API server.
 
-### 8.3 Signature verification bằng admission controller
+### 8.3 Signature Verification via Admission Controllers
 
-Một policy xác minh chữ ký thật thường phải có khả năng:
+A real signature-verifying controller typically needs to:
 
-1. Parse canonical image reference và xác định digest.
-2. Tìm signature/attestation artifact tương ứng theo OCI mechanism/registry layout.
-3. Verify cryptographic signature và trust root.
-4. Đánh giá signer identity/OIDC issuer, repository/workflow/source branch.
-5. Kiểm tra subject digest, provenance/SBOM/scan policy và exceptions.
-6. Quyết định `Deny`, `Warn/Audit` hoặc cho phép theo môi trường.
-7. Ghi lý do và bằng chứng đủ để kiểm toán, **không lộ secrets**.
-8. Cache có thời hạn/phương án fallback khi registry/PKI/transparency log unavailable.
+1. Parse canonical image references and extract digests.
+2. Discover signature/attestation artifacts via OCI layout/referrers.
+3. Cryptographically verify signatures against trust roots.
+4. Check signer identity/OIDC issuer, repository, workflow, and branch.
+5. Check subject digest, provenance/SBOM/scan policies, and approved exceptions.
+6. Decide `Deny`, `Warn`/`Audit`, or allow by environment.
+7. Log auditable reasons and evidence **without leaking secrets**.
+8. Handle short-TTL caching or fallback rules during registry/PKI/transparency-log outages.
 
-**Fail-open vs fail-closed:** nếu webhook không liên lạc được, fail-closed tăng tính bảo vệ khỏi image chưa kiểm chứng nhưng có thể chặn cả Pod được tạo trong sự cố; fail-open tăng tính khả dụng nhưng giảm enforcement. Quyết định phải dựa vào threat model, workloads hệ thống, SLO và điều kiện khôi phục, không đặt mặc định bừa bãi.
+**Fail-open vs. fail-closed:** When webhooks become unreachable, fail-closed blocks unverified images at the risk of blocking valid Pod launches during outages; fail-open favors availability while relaxing enforcement temporarily. Decide deliberately from threat models, system Pods, SLOs, and recovery steps—never leave defaults blindly.
 
-### 8.4 Không nhầm signature policy với Pod Security Admission
+### 8.4 Do Not Confuse Signature Policy with Pod Security Admission
 
-Pod Security Admission (*restricted/baseline/privileged*) kiểm soát các thuộc tính bảo mật Pod như privilege escalation, capabilities, host access, seccomp... Nó **không tự xác minh image signature hoặc registry provenance**.
+Pod Security Admission (`restricted`/`baseline`/`privileged`) governs Pod runtime posture like privilege escalation, capabilities, host access, and seccomp. It **does not verify image signatures or registry provenance**.
 
-Vì vậy một workload có `runAsNonRoot: true`, `readOnlyRootFilesystem: true` vẫn có thể pull image từ nguồn không đáng tin nếu thiếu lớp supply-chain control. Ngược lại, image có chữ ký hợp lệ vẫn có thể cần Pod Security, NetworkPolicy, RBAC và Secret protection.
+Thus a Pod with `runAsNonRoot: true` and `readOnlyRootFilesystem: true` can still pull from untrusted sources without supply-chain admission controls. Conversely, a validly signed image still requires Pod Security, NetworkPolicy, RBAC, and Secret protections.
 
-## 9. Lab thực hành: xem metadata → kiểm chứng → triển khai image đã pin
+## 9. Hands-On Lab: Inspect Metadata → Verify → Deploy Pinned Image
 
-> **Phạm vi:** chỉ trong cluster lab đã được cấp quyền; không gọi Docker CLI với quyền admin nếu không cần, không push/ghi đè tag production, không chạy scan tạo tải lớn lên registry công cộng, không tải credential vào ticket. **Không có sẵn digest/signature/trust root thật trong đề bài**, vì vậy manifest dùng placeholder và chỉ có thể apply sau khi người học thay bằng artifact **đã được nền tảng phê duyệt**. Nếu không có registry/tooling/credential được cấp, dừng sau các bước đọc và phân tích — không giả lập kết quả verify thành công.
+> **Scope:** Operate solely inside an authorized lab cluster; avoid admin Docker commands unless needed; never push/overwrite production tags; avoid heavy scans against public registries; never upload credentials to tickets. **Real digests, signatures, and trust roots are not shipped in this text**, so manifests contain placeholders and may be applied only after replacing them with **platform-approved artifacts**. If no registry/tooling/credentials are provisioned, stop after read-only/analysis steps—never fabricate passing verification outputs.
 
-### 9.1 Bước 1 — Đúng cluster, namespace và registry policy
+### 9.1 Step 1 — Confirm Cluster, Namespace, and Registry Policy
 
-Các lệnh chỉ đọc:
+Read-only checks:
 
 ```bash
 kubectl config current-context
@@ -584,80 +584,80 @@ kubectl auth can-i get pods -n image-security-lab
 kubectl get nodes -L kubernetes.io/arch,kubernetes.io/os
 ```
 
-Chỉ tạo namespace trên **cluster lab được phê duyệt** và khi namespace chưa có:
+Create the namespace only on an **approved lab cluster** when absent:
 
 ```bash
-# LỆNH GHI trên cluster lab:
+# WRITE COMMAND on lab cluster:
 kubectl create namespace image-security-lab
 ```
 
-Hãy xác nhận trước:
+Confirm beforehand:
 
-- registry và repository được phê duyệt;
-- image phiên bản/commit nào sẽ được lab;
-- image là một Pod mẫu tương thích securityContext, cổng, readiness;
-- client có được dùng `crane`, `skopeo`, `cosign`/scanner tương ứng không;
-- public key hoặc keyless identity/issuer nào được policy tin;
-- ai chịu trách nhiệm registry pull secret hoặc credential provider;
-- có được phép tạo deployment/pull image trong namespace này không.
+- Approved registry and repository.
+- Target release version/commit for the lab.
+- Whether the image works with non-root `securityContext`, container port, and readiness probe.
+- Which client tools (`crane`, `skopeo`, `cosign`/scanners) are installed and permitted.
+- Which public key or keyless identity/issuer policy trusts.
+- Who manages registry pull Secrets or node credential providers.
+- Permissions to create deployments and pull images in this namespace.
 
-**Không bắt đầu bằng cách lấy một image public ngẫu nhiên rồi gắn nhãn “trusted”.**
+**Never start by picking a random public image and declaring it "trusted."**
 
-### 9.2 Bước 2 — Xác định digest thực từ registry
+### 9.2 Step 2 — Resolve Real Digest from the Registry
 
-Giả sử đội platform đã cấp image tag của release ở registry được duyệt:
+Assuming the platform team provided an approved release tag:
 
 ```bash
-# VÍ DỤ: crane là CLI phụ, chỉ dùng nếu đã được cài/phê duyệt.
-# Thay tag/repository bằng artifact thật đã được platform duyệt.
+# EXAMPLE: crane is an optional helper CLI; use only if installed/approved.
+# Replace tag/repository with your platform-approved artifact.
 crane digest registry.example.test/platform/web:1.4.2
 ```
 
-Kết quả thực thường có dạng:
+Typical real output format:
 
 ```text
 sha256:<64 hexadecimal characters>
 ```
 
-**Lưu ý:** lệnh trên cho biết digest mà tag **đang trỏ tới** theo registry/credentials/platform được truy cập. Nó **không chứng minh** signer hay source. Nếu tag có thể mutable, sau này lệnh có thể trả digest khác. Ghi lại mốc thời gian, registry/repository/tag/digest cho release record và đối chiếu với artifact CI đã ký.
+**Note:** this reports which digest the tag **currently points to** via the accessed registry/credentials/platform. It **does not prove** signer or source. Mutable tags can resolve differently later—record timestamp, registry/repo/tag/digest in release logs and cross-check against signed CI outputs.
 
-Công cụ thay thế nếu có sẵn (phải kiểm tra version/registry auth trước):
+Alternative read-only tools if available (check auth/version first):
 
 ```bash
-# Ví dụ chỉ đọc thông tin manifest raw qua skopeo:
+# Read raw manifest via skopeo:
 skopeo inspect --raw docker://registry.example.test/platform/web:1.4.2
 
-# Hoặc xem metadata đa kiến trúc qua docker buildx:
+# Or inspect multi-arch metadata via docker buildx:
 docker buildx imagetools inspect registry.example.test/platform/web:1.4.2
 ```
 
-Không đăng payload manifest đầy đủ lên ticket công khai nếu có metadata nội bộ. Với private registry, ưu tiên credential helper/cloud identity được duyệt; không truyền password qua lệnh có thể lưu trong shell history.
+Do not post full manifest payloads into public tickets if internal metadata exists. For private registries, use approved credential helpers/cloud identities rather than passing passwords directly in shell-logged CLI flags.
 
-### 9.3 Bước 3 — Đối chiếu platform và digest
+### 9.3 Step 3 — Match Platform and Digest
 
-Cần xác định digest thuộc:
+Identify whether the resolved digest belongs to:
 
-- **image index/manifest list** đa kiến trúc, hay
-- một **platform-specific manifest**.
+- A multi-arch **image index / manifest list**, or
+- A **platform-specific image manifest**.
 
-Dùng công cụ đọc OCI metadata được phép và đối chiếu:
+Inspect OCI metadata via approved tools and verify:
 
-| Thông tin | Kiểm tra |
-|---|---|
-| `digest` | Có đúng 64 hex và cùng repository đã phê duyệt không? |
-| Media type | Là OCI index/Docker manifest list hay image manifest? |
-| `os/architecture` | Có phù hợp node pool `linux/amd64`, `linux/arm64`... không? |
-| Labels/revision | Nếu có, chỉ là metadata; cần verify provenance độc lập. |
-| Base/dependencies | Có SBOM/scan match artifact không? |
-| Registry availability | Manifest/index/layers còn được phục vụ và được phép pull không? |
+| Item | Check |
+| --- | --- |
+| `digest` | Is it 64 hex chars from the approved repository? |
+| Media type | OCI index / Docker manifest list vs. single image manifest? |
+| `os/architecture` | Does it match node pools (`linux/amd64`, `linux/arm64`, etc.)? |
+| Labels/revision | Metadata hints only; verify provenance independently. |
+| Base/dependencies | Do SBOM/scan records match this exact artifact? |
+| Registry availability | Are manifest, index, and layers still served and pullable? |
 
-**Không lấy một digest từ `amd64` manifest rồi giả định có thể chạy trên `arm64`.** Có thể chọn index digest đã verify nếu policy cho phép và các platform được hỗ trợ.
+**Never take an `amd64`-only manifest digest and expect it to run on `arm64`.** Pick a verified multi-arch index digest if policy permits and needed platforms exist.
 
-### 9.4 Bước 4 — Kiểm tra signature và provenance
+### 9.4 Step 4 — Verify Signature and Provenance
 
-Chọn **một** trong các phương thức được nền tảng cấu hình, không dùng một public key bất kỳ tải từ URL không xác minh.
+Choose **one** platform-configured trust method—never download arbitrary public keys from unverified URLs.
 
-Ví dụ key-based:
+Key-based example:
 
 ```bash
 cosign verify \
@@ -665,7 +665,7 @@ cosign verify \
   "registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
 ```
 
-Ví dụ keyless:
+Keyless example:
 
 ```bash
 cosign verify \
@@ -674,56 +674,56 @@ cosign verify \
   "registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
 ```
 
-**Kết quả cần ghi:** success/fail, công cụ/version, trust policy reference, identity/issuer được kiểm tra, digest subject, thời điểm và link release CI. Không lưu output có thể chứa metadata nội bộ lên kênh công khai.
+**Record:** success/failure, tool/version, trust policy reference, checked identity/issuer, subject digest, timestamp, and CI release link. Redact internal metadata before sharing publicly.
 
-**Provenance và SBOM phải được xác minh riêng** nếu policy yêu cầu. Không kết luận “đã verify SLSA provenance” chỉ từ lệnh `cosign verify` chữ ký image. Có thể dùng công cụ verify attestation tương ứng phiên bản cosign và schema được tổ chức hỗ trợ; phải xác nhận attestation subject digest, ký đúng identity và nội dung policy, không tự suy bằng tên tệp `sbom.json`.
+**Provenance and SBOMs require separate verification** if mandated by policy. Never claim "SLSA provenance verified" from an image signature `cosign verify` alone. Run attestation verification matching your cosign version and supported schema, checking subject digest, signer identity, and policy payload rather than trusting filenames like `sbom.json`.
 
-### 9.5 Bước 5 — Vulnerability scan theo chính sách
+### 9.5 Step 5 — Vulnerability Scan Under Policy
 
-Nếu scanner được phê duyệt, có thể dùng image digest đã xác minh:
+If a scanner is approved, scan the verified digest:
 
 ```bash
-# Ví dụ với Trivy nếu platform đã cài và cho phép.
-# Tùy chính sách, scanner có thể tải DB/image và tốn tài nguyên.
+# Example with Trivy if installed and approved by platform.
+# Scanning may fetch CVE databases/images and consume resources.
 trivy image registry.example.test/platform/web@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST
 ```
 
-Đọc:
+Review:
 
-- scanner/version/DB timestamp;
-- artifact digest và platform được scan;
-- severity, exploitability và reachability/context;
-- package/base layer bị ảnh hưởng;
-- có fix version/mitigation hay không;
-- exception đã được approver duyệt, TTL và ticket;
-- SBOM/provenance correspondence.
+- Scanner tool, version, and DB timestamp.
+- Scanned artifact digest and platform.
+- Severity, exploitability, and reachability/context.
+- Affected packages and base layers.
+- Available fixed versions or mitigations.
+- Approved exceptions, TTLs, and tracking tickets.
+- Alignment with SBOM/provenance records.
 
-**Không trích xuất token private registry để “chạy scan nhanh” trong máy không được tin.** Nếu cluster offline/air-gapped, cần quy trình đồng bộ dữ liệu CVE đã được duyệt và ghi nhận độ mới của DB.
+**Never extract private registry tokens to "run quick scans" on untrusted laptops.** Air-gapped environments need governed CVE DB syncs tracking database freshness.
 
-### 9.6 Bước 6 — Tạo manifest Deployment và ServiceAccount đã pin
+### 9.6 Step 6 — Deploy Digest-Pinned Deployment and ServiceAccount
 
-Lưu YAML từ mục 7.2 thành `verified-web.yaml` và thay **tất cả placeholder** theo artifact thực:
+Save section 7.2's YAML as `verified-web.yaml`, substituting **every placeholder** with verified values:
 
-- `registry.example.test/platform/web` → registry/repository được duyệt;
-- `REPLACE_WITH_VERIFIED_64_HEX_DIGEST` → digest thực từ registry, đã verify;
-- `approved-registry-pull` → Secret có sẵn đúng namespace, hoặc bỏ imagePullSecrets khi dùng phương thức khác;
-- `/ready` và port `8080` → endpoint/cổng app thật;
-- securityContext và resource requests → cấu hình image thật có thể chạy.
+- `registry.example.test/platform/web` → approved registry/repo;
+- `REPLACE_WITH_VERIFIED_64_HEX_DIGEST` → verified digest from registry;
+- `approved-registry-pull` → existing Secret in that namespace, or remove `imagePullSecrets` if unnecessary;
+- `/ready` and port `8080` → actual app probe path and port;
+- `securityContext` and resources → settings tested for the real image.
 
-Chỉ thực hiện khi release artifact đã có evidence đầy đủ và không gây chi phí ngoài ngân sách.
+Proceed only once release evidence is complete and within lab budget:
 
 ```bash
-# Trước khi ghi lên API:
+# Before writing to the API:
 kubectl apply --dry-run=server -f verified-web.yaml
 kubectl diff -f verified-web.yaml
 
-# LỆNH GHI, chỉ ở cluster/namespace lab đã được phép.
+# WRITE COMMAND, only in authorized lab cluster/namespace:
 kubectl apply -f verified-web.yaml
 ```
 
-**Ghi chú bảo mật:** server dry-run kiểm tra schema/admission tại thời điểm đó, **không bảo đảm** registry sẽ pull được, runtime sẽ mount đúng hoặc chữ ký thực đã verify nếu cluster không có admission verifier.
+**Security note:** server dry-run checks schema/admission at request time, **not** whether the registry pull succeeds, volumes mount cleanly, or signatures were verified if the cluster lacks a verification engine.
 
-### 9.7 Bước 7 — Xem Pod có chạy đúng image/digest hay không
+### 9.7 Step 7 — Confirm Pods Run the Pinned Image/Digest
 
 ```bash
 kubectl get deployment verified-web -n image-security-lab
@@ -737,10 +737,10 @@ kubectl get events -n image-security-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Chọn **một tên Pod thật** từ kết quả rồi đọc:
+Pick **one actual Pod name** from output and inspect:
 
 ```bash
-# Thay <real-pod-name> bằng Pod đã quan sát.
+# Replace <real-pod-name> with observed Pod name.
 kubectl get pod <real-pod-name> -n image-security-lab \
   -o jsonpath='{.spec.containers[*].image}{"\n"}'
 
@@ -750,182 +750,182 @@ kubectl get pod <real-pod-name> -n image-security-lab \
 kubectl describe pod <real-pod-name> -n image-security-lab
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spec.containers[].image` là **desired image reference** (đã pin digest).
-- `status.containerStatuses[].imageID` là **định danh do runtime báo** cho image thực tế; format khác theo runtime/driver và có thể là platform-specific manifest.
-- Pod vẫn cần image pull, volume/network, liveness/readiness và app logic để đạt Ready.
-- ImageID hữu ích khi điều tra drift, nhưng **không** chứng minh chữ ký/provenance đã verify. Cần đối chiếu với manifest/index và CI evidence.
+- `spec.containers[].image` shows the **desired image reference** (digest-pinned).
+- `status.containerStatuses[].imageID` shows the **runtime-reported identifier** for the loaded image; format depends on runtime/driver and may show the platform-specific manifest digest.
+- The Pod still needs pulls, volumes/network, probes, and healthy app logic to turn `Ready`.
+- `imageID` helps investigate drift, yet **does not** prove signatures/provenance were checked—correlate with manifests/indexes and CI evidence.
 
-**Không cung cấp ví dụ imageID giả rồi coi đó là kết quả lab.** Nếu image không tương thích architecture hoặc policy deny, ghi rõ failed validation và lý do.
+**Never fabricate sample `imageID` strings and pretend they came from a lab run.** If architecture mismatches or policy denies arise, record the exact failure and cause.
 
-### 9.8 Bước 8 — Dọn tài nguyên lab, không dọn registry
+### 9.8 Step 8 — Clean Up Lab Objects Only, Not Registry Artifacts
 
-Nếu và chỉ nếu các tài nguyên là của lab:
+Only if these resources belong strictly to your lab:
 
 ```bash
-# LỆNH GHI trong namespace lab:
+# WRITE COMMAND inside lab namespace:
 kubectl delete deployment verified-web -n image-security-lab \
   --ignore-not-found
 kubectl delete serviceaccount verified-web -n image-security-lab \
   --ignore-not-found
 ```
 
-Không xóa Secret pull do platform cấp, registry repository, tags/digests, ClusterRole, admission policies hoặc namespace dùng chung. Nếu GitOps quản lý Deployment, dọn manifest nguồn trước để không bị controller tạo lại.
+Never delete platform-provided pull Secrets, registry repositories, tags/digests, ClusterRoles, admission policies, or shared namespaces. If GitOps manages the Deployment, remove source manifests first so the controller doesn't recreate it.
 
-## 10. Chẩn đoán lỗi image: lỗi ở tầng nào?
+## 10. Diagnosing Image Failures: Which Layer Broke?
 
-Hình thức biểu hiện có thể giống nhau nhưng nguyên nhân khác nhau:
+Similar symptoms often stem from entirely different layers:
 
-| Dấu hiệu | Tầng/nguyên nhân hay gặp | Bước kiểm tra |
-|---|---|---|
-| `InvalidImageName` | Reference sai cú pháp, placeholder chưa thay hoặc digest không đủ 64 hex. | PodSpec, admission message, image reference parser. |
-| `ErrImagePull` / `ImagePullBackOff` | Registry không truy cập được, unauthorized, digest missing, DNS/TLS hoặc architecture. | `kubectl describe pod` Events; registry logs/credentials/network. |
-| `pull access denied` / `401/403` registry | Secret/token pull thiếu, expired hoặc repository ACL sai. | imagePullSecrets, SA, registry auth scopes, credential provider. |
-| `manifest unknown` / `not found` | Tag hoặc digest không tồn tại/đã bị xóa/không được mirror đúng. | Đối chiếu digest và retention trong registry. |
-| `x509: certificate signed by unknown authority` | Node/runtime không tin CA registry hoặc endpoint TLS sai. | Trusted CA, SAN, proxy, DNS; không bật insecure registry. |
-| `no matching manifest for ... platform` | Image không hỗ trợ OS/arch node. | OCI index platforms, node labels, image architecture. |
-| Admission webhook/policy deny | Image nằm ngoài allowlist, không có digest, signature/provenance sai. | Admission reason, policy source, signer identity/issuer và artifact. |
-| `cosign verify` thất bại | Chữ ký không có, key/issuer/identity sai, artifact mirror không giữ referrers, network/trust root lỗi. | Đúng digest, key/cert identity, registry artifact layout và verifier version. |
-| Pod Running nhưng dùng tag khác kỳ vọng | Tag mutable, default pull policy/cache, rollout chưa xảy ra. | PodSpec vs imageID, ReplicaSet rollout, registry tag history. |
-| Deployment healthy nhưng Pod image chưa cập nhật | Desired digest không đổi, rollout không kích hoạt, GitOps sync chậm hoặc Pod cũ. | Deployment template hash, rollout history, Pod creation times. |
-| Scan thấy CVE mới | Scanner DB cập nhật, base/package risk đã phát sinh. | SBOM/image digest, risk triage, rebuild/rollout. |
-| Signed image nhưng app vẫn nguy hiểm | Chữ ký chỉ chứng minh signer, không nội dung an toàn. | Provenance, scan, source/runner review, runtime controls. |
-| Multi-arch digest khác imageID | Index vs per-platform manifest digest. | Xem OCI index/manifest con và node OS/arch. |
-| Pod không đạt Ready sau pull | App/probes/resources/network/permissions khác image identity. | Container logs, events, readiness, securityContext, không “sửa” digest bừa. |
+| Symptom | Common Layer / Cause | Check Next |
+| --- | --- | --- |
+| `InvalidImageName` | Syntax error, unreplaced placeholder, or digest not 64 hex chars. | `PodSpec`, admission error, image parser. |
+| `ErrImagePull` / `ImagePullBackOff` | Registry unreachable, unauthorized, missing digest, DNS/TLS, or wrong arch. | `kubectl describe pod` Events; registry logs/creds/network. |
+| `pull access denied` / `401`/`403` | Missing/expired pull Secret/token or wrong repo ACLs. | `imagePullSecrets`, SA, registry scopes, credential provider. |
+| `manifest unknown` / `not found` | Tag or digest missing/deleted/unmirrored. | Check digest existence and registry retention. |
+| `x509: certificate signed by unknown authority` | Node/runtime doesn't trust registry CA or wrong TLS endpoint. | Trusted CAs, SANs, proxies, DNS; never disable TLS checks. |
+| `no matching manifest for ... platform` | Image lacks node OS/architecture. | OCI index platforms, node labels, image arch. |
+| Admission webhook/policy deny | Disallowed registry, missing digest, invalid signature/provenance. | Admission reason, policy source, signer identity/issuer, artifact. |
+| `cosign verify` fails | Missing signature, wrong key/issuer/identity, mirror stripped referrers, network/trust-root error. | Exact digest, key/cert identity, registry layout, verifier version. |
+| Pod Running on unexpected image tag | Mutable tag, default pull policy/cache, incomplete rollout. | `PodSpec` vs. `imageID`, ReplicaSet rollout, registry tag log. |
+| Deployment healthy yet Pods run old image | Desired digest unchanged, rollout un-triggered, GitOps lag, stale Pods. | Template hash, rollout history, Pod creation timestamps. |
+| Scan flags new CVEs | Updated CVE DB surfaced fresh base/package risk. | SBOM/digest, risk triage, rebuild/rollout. |
+| Signed image runs dangerous code | Signature proves signer only, not safe logic. | Provenance, scans, source/runner audit, runtime controls. |
+| Multi-arch digest differs from `imageID` | Index vs. per-platform manifest digest. | Check OCI index/child manifests and node OS/arch. |
+| Pod fails `Ready` post-pull | App/probes/resources/network/permissions issue separate from image identity. | Container logs, events, probes, `securityContext`—don't randomly change digest. |
 
-### 10.1 Runbook kiểm tra theo thứ tự
+### 10.1 Ordered Diagnostic Runbook
 
 ```bash
-# 1. Cluster và workload:
+# 1. Cluster and workload:
 kubectl config current-context
 kubectl get deployment verified-web -n image-security-lab -o yaml
 kubectl get pods -n image-security-lab -o wide
 
-# 2. Chi tiết Pod, image pull và admission:
+# 2. Pod details, pull status, and admission events:
 kubectl describe pod <real-pod-name> -n image-security-lab
 kubectl get events -n image-security-lab \
   --sort-by=.metadata.creationTimestamp
 
-# 3. Trường image mong muốn và runtime imageID:
+# 3. Desired image field and runtime imageID:
 kubectl get pod <real-pod-name> -n image-security-lab \
   -o jsonpath='{.spec.containers[*].image}{"\n"}'
 kubectl get pod <real-pod-name> -n image-security-lab \
   -o jsonpath='{.status.containerStatuses[*].imageID}{"\n"}'
 
-# 4. SA/pull credential references (KHÔNG đọc Secret payload):
+# 4. SA/pull credential references (NEVER print Secret payloads):
 kubectl get serviceaccount verified-web -n image-security-lab
 kubectl get pod <real-pod-name> -n image-security-lab \
   -o jsonpath='{.spec.imagePullSecrets[*].name}{"\n"}'
 ```
 
-Khi kubelet trả `ImagePullBackOff`, nguyên nhân cụ thể thường có trong **Events**, không thể suy từ nhãn trạng thái một mình. Nếu admission chặn Pod ngay khi tạo, **có thể không có Pod object** để describe; cần xem error từ `kubectl apply` hoặc Events trên ReplicaSet/Deployment controller.
+During `ImagePullBackOff`, exact causes normally appear in **Events**, never from the status label alone. If admission blocks Pod creation, **no Pod object exists** to describe—inspect `kubectl apply` output or ReplicaSet/Deployment controller Events instead.
 
-### 10.2 Phân biệt lỗi admission và lỗi pull
+### 10.2 Admission Errors vs. Pull Errors
 
-**Lỗi admission:** Kubernetes API không chấp nhận tạo/sửa Pod do policy vi phạm. Image chưa nhất thiết tới bước kubelet pull. Ví dụ: policy yêu cầu digest, nhưng Pod khai báo tag.
+**Admission failure:** Kubernetes API refuses to create/update the Pod due to policy violation. Kubelet may never reach image pull. Example: policy requires a digest, yet Pod specifies a tag.
 
-**Lỗi pull:** Pod đã tồn tại và được scheduler đặt vào node, nhưng kubelet/runtime không lấy được image. Ví dụ: digest không còn trên registry hoặc credential hết hạn.
+**Pull failure:** Pod object exists and is scheduled to a node, yet kubelet/runtime cannot fetch the image. Example: digest purged from registry or pull credential expired.
 
-**Lỗi runtime/startup:** image đã được pull, container không chạy hoặc readiness fail vì entrypoint, architecture, securityContext, filesystem, network hoặc phụ thuộc ứng dụng. Đừng tự đổi image sang tag `latest` để chữa nếu không có release approval.
+**Runtime/startup failure:** Image pulled fine, yet container crashes or fails readiness due to entrypoint, architecture, `securityContext`, filesystem permissions, networking, or app dependencies. Never switch an image to `:latest` as an unapproved workaround.
 
-### 10.3 Registry credential và ImagePullBackOff
+### 10.3 Registry Credentials and ImagePullBackOff
 
-Khi registry private trả Unauthorized:
+When a private registry returns Unauthorized:
 
-1. Xác định Pod dùng đúng namespace/ServiceAccount.
-2. Kiểm tra `spec.imagePullSecrets` tham chiếu Secret thật hay cơ chế credential provider khác.
-3. Kiểm tra Secret type và metadata **mà không in `.dockerconfigjson`**.
-4. Kiểm tra credential chỉ có pull scope cần thiết và không hết hạn.
-5. Kiểm tra repository name/registry host/port, CA và TLS.
-6. Kiểm tra network từ node (không phải chỉ từ Pod), proxy/egress policy.
-7. Kiểm tra image manifest digest vẫn tồn tại.
-8. Sau sửa, dùng quy trình rollout/retry được phép; không xóa loạt Pod production để “ép pull”.
+1. Verify the Pod uses the right namespace and `ServiceAccount`.
+2. Confirm `spec.imagePullSecrets` points to a real Secret or a working node credential provider.
+3. Check Secret type and metadata **without printing `.dockerconfigjson`**.
+4. Verify credentials carry pull scope only and haven't expired.
+5. Verify repository path, registry host/port, CA, and TLS.
+6. Test connectivity from the node (not only from inside a Pod), checking proxies and egress rules.
+7. Confirm the manifest digest still exists in the registry.
+8. Once fixed, use approved rollout/retry flows—never mass-delete production Pods to "force pulls."
 
-**Quan trọng:** Pull diễn ra ở kubelet/node nên **NetworkPolicy egress của Pod ứng dụng không nhất thiết là nơi chặn đường node→registry**. Điều tra đúng network path của cluster/node runtime.
+**Key detail:** Image pulls run from kubelet on the node, so **application Pod egress `NetworkPolicy` does not usually govern the node→registry path**. Investigate node/cluster network routing.
 
-### 10.4 Thế nào là “image thực đang chạy”?
+### 10.4 What Is the "Actual Running Image"?
 
-Các trường có thể giúp:
+Reference points:
 
-| Đầu vào | Ý nghĩa |
-|---|---|
-| Deployment/Pod template `image` | Desired reference tại thời điểm template được tạo. |
-| Pod `spec.containers[].image` | Reference kubelet được yêu cầu dùng. |
-| Pod `status.containerStatuses[].imageID` | Runtime-reported identity của image container đang dùng khi có trạng thái. |
-| Registry digest của tag | Manifest/index tag trỏ tới **tại thời điểm truy vấn**, có thể khác lúc Pod khởi chạy. |
-| Artifact CI provenance | Bằng chứng build/subject digest, phải verify signature/attestation. |
-| Admission audit | Chính sách đã quyết định gì khi Pod được tạo hoặc sửa, nếu có cấu hình log. |
-| Runtime/cloud registry audit | Pull/push/delete của repository/digest, tùy provider. |
+| Input | Meaning |
+| --- | --- |
+| Deployment/Pod template `image` | Desired reference when template was created. |
+| Pod `spec.containers[].image` | Reference kubelet was instructed to pull. |
+| Pod `status.containerStatuses[].imageID` | Runtime-reported identifier of the running image once status exists. |
+| Registry digest for a tag | Manifest/index the tag points to **at query time**—may differ from Pod startup time. |
+| CI artifact provenance | Build claims and subject digest; verify signatures/attestations. |
+| Admission audit | Policy allow/deny decision at create/update time, if logged. |
+| Runtime/cloud registry audit | Pull/push/delete trail per repo/digest, depending on provider. |
 
-Nếu Pod imageID khác digest index, kiểm tra multi-platform hierarchy trước. Nếu PodSpec tag không đổi nhưng imageID khác giữa Pod cũ/mới, điều tra tag mutability và rollout/pull policy.
+When `imageID` differs from an index digest, inspect the multi-platform manifest hierarchy first. If a `PodSpec` tag never changed yet older and newer Pods show different `imageID`s, investigate tag mutability and rollout/pull timing.
 
-## 11. Canary, rollout, rollback và cập nhật lỗ hổng
+## 11. Canary, Rollout, Rollback, and Vulnerability Updates
 
-### 11.1 Promote digest, không promote một tag đang trôi
+### 11.1 Promote Digests, Never Floating Tags
 
-Một chuỗi thay đổi có thể là:
+Clean promotion sequence:
 
 ```text
 Source commit A
   -> build artifact digest D1
   -> scan/sign/attest D1
-  -> staging chạy D1, smoke test PASS
-  -> production PR đổi từ D0 sang D1
+  -> staging runs D1, smoke tests PASS
+  -> production PR updates D0 to D1
   -> canary / progressive rollout D1
-  -> quan sát SLO + readiness + security signals
-  -> giữ D1 hoặc rollback về D0 (nếu D0 còn được chấp nhận)
+  -> monitor SLOs + readiness + security signals
+  -> keep D1 or roll back to D0 (if D0 remains policy-compliant)
 ```
 
-**Không cập nhật source of truth bằng tag rồi hy vọng lúc runtime tag vẫn trỏ D1.** Manifest nên chứa digest đã duyệt.
+**Never commit a tag to source of truth hoping runtime still resolves to D1.** Manifests should pin approved digests.
 
-### 11.2 Rollback phải có artifact và policy tương thích
+### 11.2 Rollbacks Require Retained Artifacts and Compatible Policies
 
-Khi sự cố ứng dụng xuất hiện:
+During an app incident:
 
-- GitOps revert digest sang **D0** đã biết.
-- Đảm bảo registry vẫn còn D0 và các layers tương ứng.
-- Kiểm tra D0 vẫn đáp ứng policy: có thể một digest cũ vừa bị đánh dấu có CVE nghiêm trọng, không nên rollback mù.
-- Xác minh manifests, PodSpec, imageID, readiness và traffic sau rollout.
-- Không nhầm rollback image với rollback **database schema, PV data, external API hay Secrets**; nhiều thay đổi stateful cần recovery riêng.
+- GitOps reverts digest back to known-good **D0**.
+- Ensure the registry still retains **D0** and all its layers.
+- Confirm **D0** still passes policy: an older digest might recently have been blocked for critical CVEs, making blind rollbacks unsafe.
+- Re-verify manifests, `PodSpec`, `imageID`, readiness, and live traffic post-rollback.
+- Never confuse rolling back an image with rolling back **database schemas, PV data, external APIs, or Secrets**; stateful changes require dedicated recovery steps.
 
-**Pin digest giúp rollback có tính tái lập hơn**, nhưng không làm registry bất tử hoặc đảm bảo migration dữ liệu đảo ngược được.
+**Digest pinning makes rollbacks reproducible**, though it cannot prevent registry deletion or magically reverse stateful schema migrations.
 
-### 11.3 Rebuild khi base image có CVE
+### 11.3 Rebuilding When Base Images Hit CVEs
 
-Khi phát hiện CVE mới:
+Upon a critical CVE disclosure:
 
-1. Liệt kê workload chạy digests liên quan qua release inventory/Pod imageID.
-2. Đối chiếu SBOM và phạm vi package thật.
-3. Đánh giá severity, exploitability, exposure và biện pháp tạm.
-4. Cập nhật base/dependency; **build ra digest mới**.
-5. Scan, ký và attest digest mới.
-6. Canary/staging test; PR đổi digest trong GitOps.
-7. Rollout theo kế hoạch; xác nhận workload không còn dùng digest cũ.
-8. Retain/thu hồi artifact theo chính sách, lưu audit và exceptions.
+1. Inventory workloads running affected digests via release records and Pod `imageID`.
+2. Check SBOMs and actual package/layer presence.
+3. Triage severity, exploitability, exposure, and interim mitigations.
+4. Update base images/dependencies; **build a brand-new digest**.
+5. Scan, sign, and attest the new digest.
+6. Test in canary/staging; submit GitOps PR bumping digest.
+7. Roll out deliberately; confirm old digests drain completely.
+8. Retain/revoke older artifacts per policy and update audit/exception logs.
 
-**Không chỉnh nội dung bên dưới cùng digest SHA-256** để “vá nóng” image. Khi bytes thay đổi, digest phải thay. Đó là điều giúp kiểm toán biết phiên bản nào đã chạy.
+**Never mutate contents under an existing SHA-256 digest** to "hot-patch" an image. When bytes change, the digest must change so audits reflect exactly what ran.
 
-### 11.4 Thu hồi image hoặc signing identity bị xâm phạm
+### 11.4 Revoking Compromised Images or Signing Identities
 
-Nếu nghi pipeline/signing key/registry bị chiếm:
+If a pipeline, signing key, or registry is suspected compromised:
 
-- **Dừng promote mới** từ nguồn bị ảnh hưởng.
-- Kiểm kê artifact digests và workloads đang chạy.
-- Thu hồi/rotate key/token tại nguồn phát hành; kiểm tra trust roots/registry ACL.
-- Cập nhật admission/image policy deny/revocation theo khả năng của engine.
-- Rebuild/re-sign từ pipeline đáng tin được khôi phục, không chỉ ký lại artifact bị nghi ngờ.
-- Rollout artifact thay thế sau review; lưu evidence và impact.
-- Đánh giá traffic/data exposure vì Pod cũ có thể đã thực thi code độc hại.
+- **Halt new promotions** from affected sources immediately.
+- Inventory affected digests and live workloads running them.
+- Revoke/rotate keys and tokens at issuance; audit trust roots and registry ACLs.
+- Add digest denylists/revocations in admission/image policies where supported.
+- Rebuild and re-sign from recovered trusted runners—never merely re-sign suspect artifacts.
+- Roll out clean replacements post-review and log evidence and blast radius.
+- Assess traffic/data exposure since older Pods may have executed tampered code.
 
-**Lưu ý:** registry digest denylist/admission chặn **Pod mới**, nhưng không tự tắt các container **đang chạy**. Cần phối hợp incident response, rollout và workload isolation có kiểm soát.
+**Note:** registry/admission denylists block **new Pods**, not **already-running containers**. Coordinate active incident response, rollouts, and controlled workload isolation.
 
-## 12. Kiểm toán và bằng chứng của một image release
+## 12. Auditing and Release Evidence Without Leaking Secrets
 
-### 12.1 Bản ghi thay đổi không lộ bí mật
+### 12.1 Secret-Free Change Record Example
 
 ```yaml
-# MẪU EVIDENCE — không phải cấu hình Kubernetes để apply.
+# EVIDENCE TEMPLATE — NOT A KUBERNETES CONFIG TO APPLY.
 changeId: CHG-IMAGE-EXAMPLE
 environment: lab
 clusterRef: training-cluster
@@ -960,301 +960,302 @@ release:
   reviewerRef: "SECURITY_AND_PLATFORM_REVIEWER"
 ```
 
-**Không ghi `signatureVerified: true` nếu chưa thực hiện verify thật.** Mẫu này chỉ mô tả các trường cần có. Nên lưu manifest/diff/CI job logs/scan summaries vào hệ thống evidence có RBAC/retention và liên kết bằng ID; không upload raw registry tokens, private keys hoặc application Secrets.
+**Never mark `signatureVerified: true` before actually running verification.** This template simply illustrates required fields. Store full diffs, CI logs, and scan summaries in an RBAC/retention-controlled evidence store linked by ID—never upload raw registry tokens, private keys, or application Secrets.
 
-### 12.2 Evidence chứng minh gì?
+### 12.2 What Each Piece of Evidence Proves
 
-| Bằng chứng | Chứng minh được | Không tự chứng minh |
-|---|---|---|
-| PR/commit chứa `image@sha256` | Desired state định danh artifact cụ thể. | Pod đã chạy thành công hay artifact đáng tin. |
-| Registry manifest digest | Bytes manifest/index đúng reference. | Signer/source/scan an toàn. |
-| Signature verification record | Artifact ký bởi key/identity theo trust policy được kiểm tra. | Image không có CVE/backdoor. |
-| Verified provenance | Source/build workflow/materials theo attestation và policy. | Builder không thể bị compromise ngoài mức bảo đảm. |
-| SBOM/scan report | Một góc nhìn dependency/CVE tại thời điểm scan. | Không có lỗ hổng chưa công bố hoặc runtime exploit. |
-| Admission decision/audit | Policy đã allow/deny tại thời điểm request. | Mọi Pod đang chạy đã được kiểm tra theo policy mới. |
-| Pod imageID/ready state | Runtime đã báo image identity và tình trạng khởi chạy. | Signature đã verify nếu không có evidence liên kết. |
-| Release inventory/digest map | Workload/cluster nào dự kiến và thực tế dùng artifact. | Tất cả runtime data/process đã an toàn. |
+| Evidence | Proves | Does Not Prove Alone |
+| --- | --- | --- |
+| PR/commit with `image@sha256` | Desired state names an exact artifact. | Pod started cleanly or artifact is trustworthy. |
+| Registry manifest digest | Manifest/index bytes match reference. | Signer, source, or scans are safe. |
+| Signature verification log | Signed by key/identity matching checked trust policy. | Image is free of CVEs or backdoors. |
+| Verified provenance | Source/build workflow/materials match attestation and policy. | Build runner wasn't compromised outside assurance scope. |
+| SBOM/scan report | Point-in-time dependency/CVE snapshot. | Zero undisclosed flaws or zero runtime exploits. |
+| Admission decision/audit | Policy evaluated allow/deny at request time. | All older running Pods pass the latest policy. |
+| Pod `imageID` / Ready state | Runtime reported running image ID and startup status. | Signature was verified unless linked to verification logs. |
+| Release inventory / digest map | Which clusters/workloads intend and run each digest. | All live process behavior/data are safe. |
 
-### 12.3 Access review của các bên trong image pipeline
+### 12.3 Access Reviews Across the Image Pipeline
 
-Bảo vệ image còn cần rà soát các danh tính có khả năng thay artifact:
+Protecting images requires auditing every identity capable of altering artifacts or policies:
 
-- Ai có quyền push/delete/tag trong registry?
-- Ai được sửa Dockerfile và pipeline workflow?
-- Ai quản lý signing key/KMS hoặc OIDC identity của signer?
-- Ai được tạo/sửa policy admission, override exceptions hoặc disable webhook?
-- Ai có quyền tạo Pod/Deployment bằng kubectl ngoài GitOps?
-- Ai được chỉnh Helm values/repo manifests production?
-- Ai có quyền lấy imagePullSecrets và CI registry credentials?
-- Ai phê duyệt ngoại lệ scan/CVE, exception hết hạn khi nào?
+- Who can push, delete, or re-tag in the registry?
+- Who can edit Dockerfiles and build workflows?
+- Who controls KMS signing keys or OIDC signer identities?
+- Who can edit admission policies, grant exceptions, or disable webhooks?
+- Who holds `kubectl` rights to create Pods/Deployments outside GitOps?
+- Who merges production Helm values and manifests?
+- Who can read `imagePullSecrets` and CI registry push credentials?
+- Who approves CVE/scan exceptions and tracks expirations?
 
-Nếu người dùng có quyền tắt policy hoặc đổi trust roots, việc chỉ xem quyền push vào registry là chưa đủ. Đây là điểm nối giữa **RBAC, workload security và supply-chain governance**.
+Checking registry push permissions alone fails if someone can disable admission policies or tamper with trust roots. This links **RBAC, workload security, and supply-chain governance**.
 
-## 13. Các bẫy phổ biến
+## 13. Common Pitfalls
 
-### 13.1 “Pin digest là đã xác minh nguồn tin cậy”
+### 13.1 "Digest Pinning Proves Trusted Origin"
 
-Sai. Digest chỉ nói “nội dung không đổi so với hash”. Image bị ký bởi kẻ tấn công vẫn có digest. Cần trusted signer, provenance, scan và policy.
+False. Digests prove only "bytes match hash." Even attacker-crafted images have SHA-256 digests. Trusted signers, provenance, scans, and policies are still needed.
 
-### 13.2 “Private registry là mặc định an toàn”
+### 13.2 "Private Registries Are Automatically Safe"
 
-Không. Registry private có thể bị push bởi CI key lộ, credential quá rộng, base image độc hại hoặc account bị chiếm. Kiểm soát ACL, publish policy và signature/provenance.
+False. Private registries can receive poisoned pushes from leaked CI keys, broad push rights, compromised base images, or hijacked accounts. Lock down ACLs, publish policies, and verification.
 
-### 13.3 “Tag semver bất biến theo chuẩn”
+### 13.3 "Semver Tags Are Inherently Immutable"
 
-Không. Semver là quy ước đặt tên phiên bản; registry có thể cho phép overwrite tag `1.4.2`. Cần enforcement ở registry và/hoặc digest pin.
+False. Semver is only a naming convention; registries can still overwrite `:1.4.2`. Enforce immutability in the registry and/or pin digests.
 
-### 13.4 “imagePullPolicy: Always sẽ ngăn code lạ”
+### 13.4 "`imagePullPolicy: Always` Stops Unknown Code"
 
-Không. Nó không kiểm tra chữ ký và còn có thể resolve tag bị thay. Với digest pin, `Always` không thay bản chất định danh nội dung.
+False. It checks no signatures and readily fetches updated mutable tags. With pinned digests, `Always` adds registry lookups without improving provenance guarantees.
 
-### 13.5 “SHA-256 digest của index phải bằng imageID mọi node”
+### 13.5 "Index SHA-256 Must Match `imageID` String Everywhere"
 
-Không. Runtime có thể báo digest của manifest con được chọn theo architecture hoặc kiểu định danh khác. Đọc hierarchy OCI index/platform thay vì kết luận drift ngay.
+False. Runtimes often report the architecture-specific manifest digest or driver-formatted ID. Inspect the OCI index/platform hierarchy before flagging drift.
 
-### 13.6 “Cosign verify thành công nghĩa là có thể deploy”
+### 13.6 "`cosign verify` Passing Means Ready to Deploy"
 
-Chưa đủ. Cần identity/issuer đúng, provenance/source đúng, scan policy, môi trường, approval, và khả năng vận hành an toàn.
+Insufficient. Verify exact signer identity/issuer, provenance/source, scan compliance, target environment approvals, and runtime readiness.
 
-### 13.7 “SBOM là một chứng chỉ an toàn”
+### 13.7 "An SBOM Is a Safety Certificate"
 
-Không. SBOM là danh sách thành phần có thể thiếu và cần đối chiếu digest/chữ ký; nó không tự đánh giá exploitability hay mọi rủi ro runtime.
+False. SBOMs are inventories that can be incomplete and must tie cryptographically to a digest/signer; they do not evaluate exploitability or runtime exposure.
 
-### 13.8 “Chặn image chứa :latest sẽ đủ”
+### 13.8 "Blocking `:latest` Is Enough"
 
-Chỉ chặn `:latest` vẫn cho phép một tag khác mutable. Muốn tính tái lập nên pin digest. Một policy nghiêm hơn phải xét init/ephemeral containers, Pod templates và admission bypass.
+Banning `:latest` still leaves every other tag mutable. Pin digests for reproducibility, covering init containers, ephemeral containers, Pod templates, and admission bypasses.
 
-### 13.9 “Có ValidatingAdmissionPolicy thì tự verify Cosign”
+### 13.9 "`ValidatingAdmissionPolicy` Verifies Cosign Automatically"
 
-Không. CEL policy thuần có thể kiểm tra chuỗi fields và dữ liệu API, **không tự thực hiện registry cryptographic verification**. Cần verifier/engine phù hợp.
+False. Pure CEL policies inspect API object fields—they **do not reach out to registries for cryptographic verification**. Use dedicated verifiers/engines for signatures.
 
-### 13.10 “ImagePullSecrets là token của container để gọi Kubernetes API”
+### 13.10 "`imagePullSecrets` Are Container Tokens for the Kubernetes API"
 
-Không. Kubelet dùng pull credential để xác thực tới registry; Pod API token là credential khác và có thể tắt automount.
+False. Kubelet uses pull creds exclusively for container registries; Pod API tokens serve a separate path and should usually set `automountServiceAccountToken: false`.
 
-### 13.11 “ImagePullBackOff chắc là vì image bị đánh dấu không an toàn”
+### 13.11 "`ImagePullBackOff` Always Means an Unsafe Image Was Blocked"
 
-Không. Có thể lỗi DNS/TLS/registry ACL/digest không tồn tại/arch hoặc rate limit. Đọc Events và admission response.
+False. Common causes include DNS, TLS, registry ACLs, pruned digests, architecture mismatch, or rate limits. Check Events and admission responses.
 
-### 13.12 “Rollback manifest là khôi phục dữ liệu ứng dụng”
+### 13.12 "Rolling Back the Manifest Restores Application Data"
 
-Không. Image rollback không tự khôi phục PV/database schema/Secrets; cần quy trình migration/DR riêng.
+False. Reverting an image digest never restores PVs, database schemas, or Secrets; keep dedicated migration and disaster-recovery procedures.
 
-### 13.13 “Policy deny digest sẽ giết Pod đang chạy”
+### 13.13 "Adding a Digest Denylist Kills Running Pods"
 
-Không. Admission thường kiểm tra **khi tạo/sửa request**. Pod đang chạy cần incident response và rollout/eviction có kiểm soát.
+False. Admission evaluates **create/update requests**. Already-running Pods need deliberate incident response and controlled rollouts/evictions.
 
-### 13.14 “Chạy image đã ký là không cần Pod Security/RBAC”
+### 13.14 "Running Signed Images Eliminates Need for Pod Security or RBAC"
 
-Không. Một image tin cậy vẫn cần giới hạn privilege, token mounts, network egress, filesystem, seccomp và runtime monitoring.
+False. Trusted images still need privilege limits, disabled token automounts, egress controls, read-only filesystems, seccomp, and runtime monitoring.
 
-## 14. Tình huống vận hành
+## 14. Operational Scenarios
 
-### Tình huống A — Tag bị ghi đè giữa hai lần rollout
+### Scenario A — Tag Overwritten Between Rollouts
 
-Hai Pod cùng khai báo `registry.example.test/web:stable`, imageID khác nhau vì tag được push lại.
+Two Pods both declare `registry.example.test/web:stable`, yet display different `imageID`s after someone re-pushed the tag.
 
-**Hỏi:** Có chứng minh được cả hai Pod chạy cùng release không?  
-**Phân tích:** Chưa. Cần đối chiếu tag history/digests và chuyển desired state sang digest đã duyệt, có policy chống overwrite.
+**Question:** Can you prove both Pods run the exact same release?  
+**Analysis:** No. Audit registry tag history/digests, transition desired state to approved digests, and enforce tag immutability.
 
-### Tình huống B — Image có digest hợp lệ nhưng không có chữ ký
+### Scenario B — Valid Digest With Missing Signature
 
-CI có digest từ registry nhưng không tìm được signature artifact/identity phù hợp.
+CI obtained a digest from the registry, yet no matching signature artifact/identity exists.
 
-**Phân tích:** Digest không đủ chứng minh nguồn. Nếu policy yêu cầu chữ ký, không promote; xem publishing/signing step, artifact mirroring và trust root.
+**Question:** Promote or block?  
+**Analysis:** Digests alone don't prove origin. When policy requires signatures, halt promotion and inspect signing steps, mirroring behavior, and trust roots.
 
-### Tình huống C — Signature hợp lệ, workflow không đúng
+### Scenario C — Valid Signature from the Wrong Workflow
 
-Image được ký bởi identity của repository thử nghiệm, không phải protected release workflow.
+An image is cryptographically signed by a test repository identity rather than the protected release workflow.
 
-**Phân tích:** Signature cryptographic có thể hợp lệ nhưng **policy identity/issuer/source** không khớp. Từ chối theo trust policy; không hạ policy để chạy cho kịp deadline.
+**Analysis:** Cryptography succeeded, yet **identity/issuer/source policy** mismatched. Reject per trust policy—never weaken rules just to hit a deadline.
 
-### Tình huống D — Tag được mirror sang private registry
+### Scenario D — Mirroring Changes Digests or Drops Signatures
 
-Digest public và private khác nhau sau khi copy; chữ ký/attestation không xuất hiện ở registry đích.
+After mirroring to a private registry, the digest differs from upstream and signatures/attestations are missing.
 
-**Phân tích:** Kiểm tra media type/manifest serialization, digest preservation, OCI referrers/signature copy semantics. Chỉ promote digest mới sau khi xác minh đúng quy trình và bảo toàn chứng cứ.
+**Analysis:** Inspect manifest serialization/media types, digest preservation, and OCI referrer/signature copy behavior. Re-verify full provenance and only promote once artifacts and signatures align cleanly.
 
-### Tình huống E — Image index signed, node arm64 gặp lỗi
+### Scenario E — Signed Multi-Arch Index Fails on `arm64` Nodes
 
-Manifest index được ký và đã pin, nhưng image chỉ có linux/amd64.
+An index digest is signed and pinned, yet only `linux/amd64` manifests exist inside.
 
-**Phân tích:** Pin index không đảm bảo có manifest cho mọi architecture. Kiểm tra node labels và index platforms; build/sign multi-platform artifact phù hợp.
+**Analysis:** Pinning an index doesn't conjure missing architectures. Check node labels against index platforms and build/sign true multi-arch images.
 
-### Tình huống F — Pod bị ImagePullBackOff sau khi rotate registry token
+### Scenario F — `ImagePullBackOff` After Registry Token Rotation
 
-Pipeline push thành công, nhưng node không pull được private image.
+CI pushes succeed, while cluster nodes fail pulling private images.
 
-**Phân tích:** Push permission khác pull permission, SA imagePullSecrets/credential provider có thể vẫn dùng token cũ. Kiểm tra registry ACL, Secret reference/rotation và node→registry TLS; không gắn CI push secret trực tiếp vào Pod.
+**Analysis:** Push credentials differ from pull credentials; `ServiceAccount` `imagePullSecrets` or node credential providers may still hold expired tokens. Audit registry ACLs, pull Secret references/rotation, and node→registry TLS—never mount CI push creds in Pods.
 
-### Tình huống G — Chặn mọi image không có digest bằng policy toàn cluster
+### Scenario G — Cluster-Wide Digest-Only Enforcement Breaks Control Plane
 
-Sau khi bật enforce, một số system controllers không thể tạo Pod mới; cluster gặp sự cố.
+Enabling `Deny` cluster-wide prevents system controllers from creating new Pods.
 
-**Phân tích:** Policy cần staged audit/warn/canary, ngoại lệ hệ thống được phê duyệt, xem init/ephemeral containers, schema và rollback plan. Không áp enforcement cluster-wide khi chưa hiểu blast radius.
+**Analysis:** Policies need staged `audit`/`warn`/canary rollout, reviewed system exemptions, coverage of init/ephemeral containers, and tested rollbacks—never enforce cluster-wide without assessing blast radius.
 
-### Tình huống H — Có CVE sau khi image đã ký
+### Scenario H — Critical CVE Found in Previously Signed Image
 
-Image đã ký D1 và deploy một tuần trước, scanner DB mới ghi nhận CVE nghiêm trọng.
+Digest `D1` was signed and deployed a week ago; today's scanner DB flags a critical CVE.
 
-**Phân tích:** Ký không làm artifact miễn nhiễm CVE. Truy vết SBOM/digest, risk triage, rebuild digest mới, scan/sign và rollout, có evidence.
+**Analysis:** Signing doesn't grant immunity from future CVEs. Trace affected workloads via SBOM/digests, triage risk, build a patched digest `D2`, scan/sign/roll out with full evidence.
 
-### Tình huống I — Admission cho phép nhưng Pod không Ready
+### Scenario I — Admitted Signed Image Fails Readiness
 
-Image có digest/signature hợp lệ; Pod `CrashLoopBackOff` vì image chạy non-root không viết được vào đường dẫn log.
+Image digest and signature pass, yet Pods hit `CrashLoopBackOff` because non-root execution cannot write image log paths.
 
-**Phân tích:** Supply-chain verification và runtime security khác nhau. Kiểm tra securityContext, writeable volumes, app logs/readiness; không tắt toàn bộ policy nếu có cách sửa image/runtime đúng.
+**Analysis:** Supply-chain verification is separate from runtime hardening. Check `securityContext`, writable `emptyDir` mounts, app logs, and probes rather than disabling supply-chain policies.
 
-### Tình huống J — Lộ signing private key
+### Scenario J — Compromised Signing Private Key
 
-Attacker có thể ký digest bất kỳ bằng key được trust, dù pipeline build gốc chưa bị chiếm.
+An attacker can sign arbitrary digests with a trusted key even though the build runner itself wasn't breached.
 
-**Phân tích:** Dừng promote, rotate/revoke key trong policy/CI/KMS, kiểm kê artifact bị ảnh hưởng, rebuild từ runner an toàn và hậu kiểm; signer trust cần quản trị vòng đời.
+**Analysis:** Halt promotions, revoke/rotate keys across policies/CI/KMS, inventory potentially affected artifacts, rebuild from verified runners, and audit retroactively; trust roots require full lifecycle management.
 
-### Tình huống K — Digest bị xóa do registry retention
+### Scenario K — Rollback Digest Purged by Retention
 
-GitOps rollback từ D2 về D1 nhưng D1 bị retention cleanup, Pod mới không pull được.
+GitOps reverts `D2` to `D1`, yet registry retention already garbage-collected `D1`.
 
-**Phân tích:** Digest pin cải thiện tái lập nhưng không bảo đảm availability. Release retention/rollback artifact phải được quản lý với storage quota, có backup/mirror phù hợp.
+**Analysis:** Digest pinning aids reproducibility, not perpetual storage. Align release retention windows with rollback SLAs, storage quotas, and registry backups/mirrors.
 
-### Tình huống L — User áp trực tiếp Pod bỏ qua GitOps
+### Scenario L — User Bypasses GitOps With Direct `kubectl apply`
 
-CI đã kiểm chứng image nhưng một người có quyền `create pods` triển khai từ registry không duyệt.
+CI enforces digest/signature checks, yet someone with `create pods` deploys directly from an unapproved registry.
 
-**Phân tích:** Gate chỉ ở CI có thể bị bypass. Cần admission enforcement và least-privilege RBAC, monitoring audit, không chỉ PR rules.
+**Analysis:** CI-only checks are bypassable. Pair CI checks with cluster admission enforcement, least-privilege RBAC, and API audit alerts.
 
-### Tình huống M — Pod chính pin digest, init container dùng :latest
+### Scenario M — Main Container Pinned, Init Container Uses `:latest`
 
-Validating policy chỉ xét `containers[]` nên init container không được kiểm tra.
+A validating policy inspects `containers[]` only, leaving `initContainers[]` unchecked.
 
-**Phân tích:** Kiểm soát tất cả image fields và Pod templates, cả `initContainers` và `ephemeralContainers`; test invalid manifests ở namespace lab.
+**Analysis:** Enforce image policies across **all** container fields and Pod templates (`containers`, `initContainers`, `ephemeralContainers`), verifying with invalid test manifests in a lab namespace.
 
-### Tình huống N — Registry TLS lỗi, người trực bật insecure registry
+### Scenario N — On-Call Sets Insecure Registry to Fix TLS Error
 
-Người trực bỏ TLS verification toàn node pool để kéo được image.
+To bypass an `x509` failure quickly, someone disables registry TLS verification across a node pool.
 
-**Phân tích:** Cách này giảm integrity/authenticity của kết nối registry cho nhiều workload. Khôi phục xác minh TLS, sửa CA/SAN/DNS/proxy và kiểm tra có artifact giả từng được pull không.
+**Analysis:** Weakens pull integrity and authenticity for every workload on those nodes. Restore TLS verification, fix CA/SAN/DNS/proxy issues properly, and audit whether untrusted artifacts were pulled meanwhile.
 
-### Tình huống O — Evidence chỉ chứa tag và số CVE
+### Scenario O — Evidence Lists Tag and CVE Count Only
 
-Một báo cáo nói “web:1.4.2, scan 0 Critical”, không ghi digest, scanner version hoặc thời điểm DB.
+A release sign-off reads `"web:1.4.2, 0 Critical"` with no digest, scanner version, or DB timestamp.
 
-**Phân tích:** Không thể gắn kết quả với artifact nào nếu tag mutable. Ghi digest/index, platform, scan DB timestamp, signer identity, provenance, approval và runtime deployment evidence.
+**Analysis:** With mutable tags, that report cannot bind to an exact artifact. Record digest/index, platform, scan DB timestamp, signer identity, provenance, approvals, and runtime `imageID`.
 
-## 15. Checklist cho production
+## 15. Production Checklist
 
-### 15.1 Trước khi chọn/publish image
+### 15.1 Before Selecting or Publishing an Image
 
-1. Xác nhận registry/repository owner, ACL và TLS.
-2. Chọn source repo/branch protected và base image theo chính sách.
-3. Đảm bảo runner build có định danh và không chia sẻ key dài hạn.
-4. Pin dependencies/base image hoặc có cơ chế update kiểm soát.
-5. Scan secrets/dependencies/container image và sinh SBOM.
-6. Đẩy artifact và ghi digest do registry trả.
-7. Sinh provenance/attestation đúng schema và ký digest.
-8. Xác minh chữ ký bằng trust root/identity/issuer được duyệt.
-9. Đánh giá CVE/exception và đúng target environment.
-10. Ghi release record, retention/rollback digests, reviewer.
+1. Confirm registry/repository owner, ACLs, and TLS configuration.
+2. Select protected source repos/branches and policy-approved base images.
+3. Ensure build runners carry verified identities without shared long-lived keys.
+4. Pin dependencies/base images or use controlled update workflows.
+5. Scan secrets, dependencies, and container layers; generate SBOMs.
+6. Push artifacts and record registry-confirmed digests.
+7. Generate schema-compliant provenance/attestations and sign the digest.
+8. Verify signatures against approved trust roots, identities, and issuers.
+9. Triage CVEs/exceptions for the intended environment.
+10. Save release records with retention/rollback digests and reviewer sign-off.
 
-### 15.2 Trước khi apply Deployment
+### 15.2 Before Applying a Deployment
 
-1. Đọc đúng `kubectl config current-context` và namespace.
-2. Review manifest/Helm values/GitOps diff có **digest thật**, không placeholder.
-3. Kiểm tra tất cả images: app, init, ephemeral, sidecars, Jobs/CronJobs.
-4. Kiểm tra image platforms so với node pools.
-5. Xác nhận imagePullSecrets hoặc credential provider phù hợp, không dùng push/admin token.
-6. Kiểm tra admission/policy engine hoạt động và có đường phục hồi.
-7. Kiểm tra Pod Security, SA automount, RBAC, resources, probes và network policy.
-8. Dry-run, staged rollout/canary, quan sát image pull/Pod Ready.
-9. So PodSpec vs runtime imageID và evidence CI.
-10. Có kế hoạch rollback digest/dữ liệu, capacity và retention.
+1. Verify `kubectl config current-context` and target namespace.
+2. Review manifests/Helm values/GitOps diffs for **real digests**, no placeholders.
+3. Audit every image reference: app, init, ephemeral, sidecars, Jobs, and CronJobs.
+4. Match image platforms against target node pool architectures.
+5. Confirm `imagePullSecrets` or credential providers use pull-only scope—never push/admin creds.
+6. Verify admission/policy engines are healthy with defined recovery paths.
+7. Verify Pod Security, disabled SA automounting, RBAC, resources, probes, and NetworkPolicies.
+8. Run server dry-run and canary/progressive rollout, observing pulls and `Ready` status.
+9. Reconcile `PodSpec`, runtime `imageID`, and CI evidence.
+10. Maintain tested digest/data rollback plans, cluster capacity, and artifact retention.
 
-### 15.3 Khi phát hiện CVE/compromise hoặc cần rollback
+### 15.3 Upon CVE Discovery, Compromise, or Rollback
 
-1. Xác định artifact digest/source/signing identity bị ảnh hưởng.
-2. Liệt kê namespace/Pods/Deployments dùng digest đó.
-3. Đánh giá lỗ hổng/khả năng khai thác và ưu tiên remediation.
-4. Nếu compromise, containment registry/CI/key và kiểm tra audit.
-5. Build lại từ nguồn đáng tin, digest mới, scan/sign/attest.
-6. PR promote digest, canary/test, rollout theo SLO.
-7. Xác minh Pod đang chạy digests mới và app Ready.
-8. Thu hồi/quản lý bản cũ theo retention và rollback safety.
-9. Cập nhật allow/deny policy, ngoại lệ, trust roots nếu cần.
-10. Lưu bằng chứng, timeline, root cause và hành động phòng ngừa.
+1. Identify affected artifact digests, sources, and signing identities.
+2. List all namespaces, Deployments, and Pods running affected digests.
+3. Assess vulnerability exploitability and prioritize remediation.
+4. If compromised, isolate registry/CI/keys immediately and preserve audit logs.
+5. Rebuild from clean trusted sources into a new digest; scan, sign, and attest.
+6. Promote new digest via PR/GitOps, testing canary rollouts against SLOs.
+7. Confirm running Pods transitioned to clean digests and passed readiness.
+8. Revoke/quarantine compromised artifacts balancing retention and rollback safety.
+9. Update allow/deny policies, exceptions, and trust roots as needed.
+10. Archive evidence, timelines, root causes, and preventive actions.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Image registry và image repository khác nhau như thế nào?
-2. Tag và digest khác nhau ở tính ổn định/reference?
-3. Digest SHA-256 của OCI manifest/index định danh điều gì?
-4. Vì sao image có digest đúng chưa chắc có nguồn tin cậy?
-5. Vì sao `:1.4.2` không mặc nhiên bất biến?
-6. Immutable tag có thay thế signature/provenance không?
-7. Ý nghĩa cú pháp `image@sha256:...` là gì?
-8. Khi có cả tag và digest trên reference, thành phần nào quyết định nội dung?
-9. OCI index khác image manifest đơn platform ở đâu?
-10. Vì sao imageID runtime có thể khác digest index trong PodSpec?
-11. `imagePullPolicy: Always` có tự verify signature không?
-12. `IfNotPresent` có nghĩa image đang cache luôn được coi là đáng tin không?
-13. Có cần explicit `imagePullPolicy` khi đổi image tag/digest trong Pod template không?
-14. Một nguồn registry private có thể bị xâm phạm theo những cách nào?
-15. Vì sao CI cần pin base image và bảo vệ runner?
-16. Chữ ký key-based và keyless khác nhau ở trust root nào?
-17. Trong keyless cosign verification, vì sao cần xác minh identity và issuer?
-18. Chữ ký thành công có bảo đảm không có CVE không?
-19. Attestation/provenance cần gắn với digest subject ra sao?
-20. SBOM giúp ích gì khi có CVE mới?
-21. SBOM có thay vulnerability scan không?
-22. Vì sao cần ghi scanner version và DB timestamp?
-23. Một CVE exception cần trường nào?
-24. `imagePullSecrets` được sử dụng bởi thành phần nào?
-25. Registry pull secret có phải Kubernetes API SA token không?
-26. Có thể tắt `automountServiceAccountToken` mà vẫn pull registry private không?
-27. Vì sao không dùng CI push credentials làm pull secret chung?
-28. Khi x509 lỗi registry, có nên bật insecure registry không?
-29. Vì sao Pod egress NetworkPolicy không nhất thiết quyết định đường kubelet pull?
-30. Những trường image nào cần kiểm tra ngoài `containers[]`?
-31. Pod Security Admission có tự verify image signature không?
-32. ValidatingAdmissionPolicy CEL có thể tự truy cập registry để xác minh cosign không?
-33. Vì sao một regex `@sha256` không đủ làm supply-chain verifier?
-34. Một webhook fail-closed có rủi ro availability gì?
-35. Khi admission deny Pod, `kubectl describe pod` có luôn tìm được Pod không?
-36. `ImagePullBackOff` và admission deny khác nhau ở bước nào?
-37. Vì sao một manifest đã pin digest vẫn có thể ImagePullBackOff?
-38. Khi tag hiện trỏ digest mới, Pod cũ có tự đổi image không?
-39. Khi rollout, nên so PodSpec với trường runtime nào?
-40. Với multi-arch, tại sao cần biết architecture của node?
-41. Digest pin có bảo đảm registry giữ artifact để rollback không?
-42. Vì sao rollback image không tự rollback database schema?
-43. Scan image đã ký một tuần trước có cần cập nhật không?
-44. Một policy chặn digest có tự kill Pod đang chạy không?
-45. CI-only verification có thể bị bypass thế nào?
-46. Nếu GitOps reconcile sai image, cần sửa ở đâu?
-47. Khi signing key lộ, việc chỉ ký lại image bằng chính key đó có đủ không?
-48. Các bằng chứng tối thiểu của release an toàn là gì?
-49. Vì sao không lưu `.dockerconfigjson` vào ticket?
-50. Trong lab, những bước nào có thể làm chỉ đọc nếu không có quyền triển khai?
+1. How do an image registry and an image repository differ?
+2. How do tags and digests differ in stability and what they reference?
+3. What does an OCI manifest/index SHA-256 digest uniquely identify?
+4. Why does having a matching digest fail to prove a trusted source?
+5. Why isn't `:1.4.2` inherently immutable?
+6. Do immutable tags replace signatures and provenance?
+7. What does `image@sha256:...` mean?
+8. When both a tag and digest appear in one reference, which determines pulled content?
+9. How does an OCI index differ from a single-platform image manifest?
+10. Why can runtime `imageID` differ from an index digest in `PodSpec`?
+11. Does `imagePullPolicy: Always` verify image signatures automatically?
+12. Does `IfNotPresent` guarantee cached node images are trusted?
+13. Why check `imagePullPolicy` explicitly when switching tags to digests in Pod templates?
+14. In what ways can a private registry source be compromised?
+15. Why must CI pin base images and isolate build runners?
+16. Which trust roots distinguish key-based from keyless signing?
+17. In keyless Cosign verification, why validate both identity and OIDC issuer?
+18. Does a valid signature guarantee zero CVEs?
+19. How should attestations/provenance bind to an artifact's subject digest?
+20. How do SBOMs help when new CVEs drop?
+21. Do SBOMs replace vulnerability scans?
+22. Why record scanner version and CVE database timestamp?
+23. What fields belong in a CVE exception record?
+24. Which Kubernetes component consumes `imagePullSecrets`?
+25. Is a registry pull Secret the same as a Kubernetes API `ServiceAccount` token?
+26. Can you set `automountServiceAccountToken: false` and still pull from private registries?
+27. Why shouldn't CI push credentials serve as shared cluster pull secrets?
+28. When hitting registry `x509` TLS errors, should you enable insecure registries?
+29. Why don't application Pod egress `NetworkPolicy` rules typically govern kubelet image pulls?
+30. Which Pod image fields beyond `containers[]` must policies validate?
+31. Does Pod Security Admission verify image signatures?
+32. Can native `ValidatingAdmissionPolicy` CEL query registries directly to verify Cosign?
+33. Why isn't an `@sha256` regex sufficient as a supply-chain verifier?
+34. What availability risk accompanies a fail-closed image verification webhook?
+35. When admission denies a Pod, can you always run `kubectl describe pod` on it?
+36. At which workflow steps do `ImagePullBackOff` and admission denial differ?
+37. Why can a digest-pinned manifest still hit `ImagePullBackOff`?
+38. When a mutable tag updates to a new digest, do running Pods auto-switch images?
+39. During rollout verification, which runtime status field pairs with `PodSpec` image?
+40. With multi-arch workloads, why verify node architectures?
+41. Does pinning a digest guarantee the registry retains that artifact for rollbacks?
+42. Why doesn't rolling back an image digest revert database schemas?
+43. Must scans on an image signed last week be refreshed periodically?
+44. Does enabling a digest denylist policy kill running Pods automatically?
+45. How can CI-only image verification be bypassed?
+46. When GitOps reconciles an unintended image, where must the fix occur?
+47. After a signing key leaks, is re-signing images with the same key enough?
+48. What minimum evidence constitutes a safe release?
+49. Why keep `.dockerconfigjson` out of support tickets?
+50. In labs where you lack deployment rights, which read-only verification steps can still run?
 
-**Đáp án tóm tắt:** (1) Registry lưu/phục vụ artifacts; repository là namespace image. (2) Tag là alias có thể thay; digest tham chiếu bytes nội dung. (3) Manifest/index đã hash. (4) Hash không chứng minh ai build/ký hoặc nội dung sạch. (5) Registry có thể cho phép overwrite. (6) Không. (7) Pin manifest/index theo digest. (8) Digest. (9) Index liệt kê nhiều manifest theo platform. (10) Runtime có thể báo platform manifest digest hoặc định dạng khác. (11) Không. (12) Không. (13) Nên đặt rõ và kiểm tra PodSpec defaulting. (14) Lộ credential, compromised CI, quyền push rộng, base image độc hại. (15) Chống dependency/pipeline drift và injection. (16) Key-based dùng public key trust; keyless xác minh identity/cert/OIDC issuer và trust roots. (17) Để không chấp nhận signer không được duyệt. (18) Không. (19) Subject đúng digest được phát hành, verify chữ ký và policy. (20) Truy vết packages/images bị ảnh hưởng. (21) Không hoàn toàn. (22) Kết quả scan phụ thuộc DB/thời điểm. (23) Owner, risk, TTL, mitigation, approval. (24) Kubelet/pull path. (25) Không. (26) Có, nếu imagePullSecrets/credential provider hợp lệ. (27) Quyền push rộng và shared secret dễ lộ. (28) Không; sửa TLS/CA/SAN. (29) Pull từ node runtime trước khi Pod chạy. (30) initContainers/ephemeralContainers/Pod templates. (31) Không. (32) Không tự; cần verifier/engine hỗ trợ. (33) Chỉ kiểm tra cú pháp. (34) Chặn Pod mới khi webhook lỗi. (35) Không, object có thể bị reject. (36) Admission trước tạo Pod; pull sau scheduler/kubelet. (37) Digest bị xóa, không có quyền, TLS/network/architecture. (38) Không tự; Pod spec và lifecycle/rollout quyết định. (39) imageID và trạng thái container, xét index/platform. (40) Để bảo đảm index có manifest đúng OS/arch. (41) Không. (42) Dữ liệu/migration độc lập. (43) Có, CVE DB cập nhật. (44) Không. (45) User apply trực tiếp API nếu RBAC cho. (46) Source GitOps và policy, không chỉ live patch. (47) Không; phải rotate/revoke trust key và điều tra. (48) Digest, source/CI provenance, trusted signature identity/issuer, scan/SBOM, approval, deployed imageID, audit. (49) Chứa registry credentials nhạy cảm, base64 không mã hóa an toàn. (50) Context/API/PodSpec/imageID, registry metadata, signature verification và scan theo quyền/phê duyệt.
+**Summary Answers:** (1) Registry hosts/serves artifacts; repository namespaces images inside it. (2) Tags are mutable aliases; digests address exact content bytes. (3) Hashed manifest or index bytes. (4) Hashes don't prove who built/signed contents or that code is clean. (5) Registries may permit tag overwrites. (6) No. (7) Pins exact manifest/index by digest. (8) The digest. (9) Indexes point to multiple per-platform manifests. (10) Runtime may report a child platform manifest digest or runtime-specific ID format. (11) No. (12) No. (13) Always set explicitly and check PodSpec defaulting behavior. (14) Leaked creds, compromised CI, broad push rights, poisoned base images. (15) Prevent dependency/pipeline drift and injection. (16) Key-based relies on public key trust; keyless validates cert identity/OIDC issuer and trust roots. (17) To reject untrusted/wrong signers. (18) No. (19) Bind subject to released digest, verify cryptographic signatures and policies. (20) Trace affected packages/images rapidly. (21) Not completely. (22) Scan findings depend on DB freshness. (23) Owner, risk, TTL, mitigation, approval. (24) Kubelet / node pull path. (25) No. (26) Yes, given valid `imagePullSecrets` or node credential providers. (27) Over-privileged push rights and shared blast radius. (28) No; fix TLS/CA/SANs properly. (29) Node runtimes pull before Pods start. (30) `initContainers`, `ephemeralContainers`, Pod templates. (31) No. (32) No natively; requires verifier engines/extensions. (33) Checks syntax only. (34) Blocks new Pods during webhook outages. (35) No, rejected Pods aren't persisted. (36) Admission happens pre-Pod creation; pulls happen post-scheduling on nodes. (37) Pruned digest, bad creds, TLS/network/architecture mismatch. (38) No; Pod spec and lifecycle/rollouts dictate updates. (39) `status.containerStatuses[].imageID` alongside index/platform context. (40) Ensure index covers node OS/arch. (41) No. (42) Persistent data/migrations are independent. (43) Yes, as CVE DBs update. (44) No. (45) Direct API applies if RBAC permits. (46) GitOps source and policies, not just live patches. (47) No; rotate/revoke trust keys and investigate. (48) Digest, source/CI provenance, verified signer identity/issuer, scan/SBOM, approvals, live `imageID`, audits. (49) Holds sensitive creds; Base64 isn't encryption. (50) Context/API/PodSpec/`imageID` inspection, registry metadata reads, signature verification, authorized scans.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/) — image name, tag, digest, imagePullPolicy, image pull credential và multi-architecture.
-- [Kubernetes: Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/) — imagePullSecrets và cấu hình Secret registry.
-- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — ServiceAccount imagePullSecrets và automount.
-- [Kubernetes: Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — CEL admission, bindings, validation actions và phạm vi.
-- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — vị trí admission trong request và quản trị chính sách.
-- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — runtime security posture, độc lập với image signature.
-- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Pod events và các sự cố container runtime/image.
-- [OCI Image Specification](https://github.com/opencontainers/image-spec) — image manifest, image index, descriptors, digest và platform metadata.
-- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec) — registry push/pull, manifests và content addressing.
-- [OCI Artifacts and Referrers](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) — cơ chế registry phục vụ artifacts/referrers theo phiên bản.
-- [Sigstore Cosign](https://docs.sigstore.dev/cosign/verifying/verify/) — xác minh chữ ký, identity/issuer, key/keyless theo mô hình Sigstore.
-- [SLSA Framework](https://slsa.dev/spec/) — provenance, builder/source và chuỗi cung ứng phần mềm.
-- [in-toto Attestation Framework](https://in-toto.io/) — attestations liên kết artifacts và bước build.
-- [SPDX](https://spdx.dev/) và [CycloneDX](https://cyclonedx.org/) — định dạng SBOM phổ biến.
-- [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — quyền tối thiểu, giảm rủi ro bypass và bảo vệ credential.
+- [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/) — image names, tags, digests, `imagePullPolicy`, pull credentials, and multi-architecture images.
+- [Kubernetes: Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/) — `imagePullSecrets` and registry Secret setup.
+- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — `ServiceAccount` `imagePullSecrets` and token automounting.
+- [Kubernetes: Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — CEL admission, bindings, validation actions, and scope.
+- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — request admission pipeline and policy governance.
+- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — runtime security posture, independent of image signatures.
+- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Pod events and runtime/image troubleshooting.
+- [OCI Image Specification](https://github.com/opencontainers/image-spec) — image manifests, indexes, descriptors, digests, and platform metadata.
+- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec) — registry push/pull, manifests, and content addressing.
+- [OCI Artifacts and Referrers](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) — versioned registry support for artifacts and referrers.
+- [Sigstore Cosign](https://docs.sigstore.dev/cosign/verifying/verify/) — signature, identity/issuer, and key/keyless verification.
+- [SLSA Framework](https://slsa.dev/spec/) — provenance, builders/sources, and software supply-chain integrity.
+- [in-toto Attestation Framework](https://in-toto.io/) — attestations binding artifacts to build steps.
+- [SPDX](https://spdx.dev/) and [CycloneDX](https://cyclonedx.org/) — standard SBOM formats.
+- [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) — least privilege, bypass prevention, and credential hygiene.
 
-## Kết luận
+## Conclusion
 
-**Bảo vệ image cần đồng thời bảo vệ nguồn phát hành, định danh nội dung và quá trình kiểm chứng.** Registry/repository được duyệt và quyền push/pull tối thiểu giảm rủi ro nguồn; **digest SHA-256 pin trong PodSpec/GitOps** bảo đảm Kubernetes tham chiếu chính xác manifest/index thay vì phụ thuộc tag mutable; **signature, attestation/provenance và SBOM/vulnerability policy** mới giúp quyết định artifact có được tin và đủ điều kiện triển khai hay không. `imagePullPolicy: Always` không thay thế pin digest hoặc signature verification; CEL regex kiểm tra `@sha256` không tự verify chữ ký; Pod Security/NetworkPolicy/RBAC vẫn là lớp riêng. Khi triển khai, phải kiểm tra cả image của app/init/ephemeral containers, credential pull riêng với Kubernetes API token, multi-architecture, admission/registry events và runtime imageID. **Canary, rollback về digest đã biết, rescan CVE, rotation signing/pull credentials, GitOps và evidence release** tạo chu trình vận hành có thể giải trình. Không tuyên bố một image “an toàn tuyệt đối” chỉ vì có hash hoặc chữ ký: cần chính sách nguồn tin cậy, xác minh thực tế và phản ứng sự cố liên tục để giữ workload Kubernetes bám sát trạng thái mong muốn một cách an toàn.
+**Image protection requires defending publishing sources, content identity, and verification gates together.** Approved registries/repositories and least-privilege push/pull credentials shrink origin risk; **pinning SHA-256 digests in `PodSpec`/GitOps** ensures Kubernetes references exact manifests/indexes rather than mutable tags; **signatures, provenance attestations, and SBOM/vulnerability policies** establish whether an artifact is trusted and authorized to deploy. `imagePullPolicy: Always` never replaces digest pinning or signatures; CEL regexes matching `@sha256` never verify cryptography; Pod Security, NetworkPolicy, and RBAC remain separate defense layers. At rollout, cover app, init, and ephemeral containers, keep pull credentials distinct from Kubernetes API tokens, verify multi-architecture compatibility, monitor admission/registry events, and track runtime `imageID`. **Canaries, rollbacks to known digests, periodic CVE rescans, credential/key rotation, GitOps, and release evidence** form an accountable operational loop. Never declare an image "completely safe" from a hash or signature alone—pair trusted-source policies, live verification, and continuous incident readiness to keep Kubernetes workloads safely aligned with desired state.

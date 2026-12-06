@@ -1,55 +1,55 @@
-# Kiểm thử đầu vào không hợp lệ và các trường hợp được kỳ vọng thất bại
+# Testing Invalid Inputs and Expected Failure Cases
 
-Một bộ kiểm thử Terraform cần xác nhận cả trường hợp hợp lệ lẫn trường hợp phải bị từ chối. Ví dụ, cấu hình phải chặn môi trường không nằm trong danh sách cho phép, không tạo instance khi đầu vào vi phạm chính sách mạng và không tiếp tục khi kết quả provider không đạt một invariant bảo mật. Những trường hợp này là negative tests: kiểm thử rằng Terraform phát hiện đúng lỗi tại đúng điều kiện.
+A Terraform test suite must verify both valid cases and cases that must be rejected. For example, a configuration must block environments outside the allowed list, prevent creating instances when inputs violate network policy, and halt if a provider result violates a security invariant. These are negative tests: testing that Terraform catches the exact right error under the exact right condition.
 
-Terraform có framework kiểm thử tích hợp với file `.tftest.hcl`. Trong test, mỗi `run` block cung cấp biến đầu vào, chọn chạy `plan` hoặc `apply`, và có thể khai báo `expect_failures` để xác nhận một điều kiện cụ thể phải thất bại. Với module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, negative tests giúp chứng minh validation, precondition và postcondition bảo vệ được hạ tầng trước các đầu vào hoặc kết quả không được chấp nhận.
+Terraform has a built-in testing framework with `.tftest.hcl` files. In a test, each `run` block supplies input variables, chooses `plan` or `apply`, and can declare `expect_failures` to verify that a specific condition must fail. For the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, negative tests prove that validations, preconditions, and postconditions protect infrastructure against unacceptable inputs or outcomes.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt positive test và negative test trong Terraform.
-- Tổ chức test file `.tftest.hcl` bằng `run` block.
-- Truyền đầu vào thử nghiệm qua block `variables`.
-- Dùng `expect_failures` để xác nhận validation hoặc condition phải thất bại.
-- Kiểm thử variable validation, precondition và postcondition.
-- Dùng mock provider để mô phỏng kết quả provider mà không tạo hạ tầng thật.
-- Phân biệt lỗi được kỳ vọng với lỗi ngoài dự kiến của test harness/provider.
-- Thiết kế test bao phủ cả trường hợp biên và trường hợp hợp lệ đối chứng.
-- Tích hợp negative tests vào CI/CD và đọc kết quả kiểm thử chính xác.
+- Distinguish positive tests and negative tests in Terraform.
+- Organize `.tftest.hcl` test files using `run` blocks.
+- Pass test inputs via `variables` blocks.
+- Use `expect_failures` to confirm a validation or condition must fail.
+- Test variable validations, preconditions, and postconditions.
+- Use mock providers to simulate provider results without creating real infrastructure.
+- Distinguish expected failures from unexpected test harness/provider errors.
+- Design tests covering both boundary cases and positive control cases.
+- Integrate negative tests into CI/CD and read test results accurately.
 
-## 1. Vì sao cần kiểm thử trường hợp thất bại?
+## 1. Why Test Failure Cases?
 
-Một cấu hình chỉ được kiểm tra bằng các đầu vào hợp lệ chưa chứng minh rằng nó từ chối đúng các trường hợp nguy hiểm. Ví dụ, một biến `environment` có thể được dùng để chọn account hoặc role triển khai. Nếu cấu hình chấp nhận nhầm `prodution` hoặc một tên tùy ý, pipeline có thể chọn sai giá trị mặc định hoặc bỏ qua một nhánh bảo vệ.
+A configuration tested only with valid inputs does not prove it rejects dangerous cases properly. For instance, an `environment` variable might select a deployment account or role. If the configuration mistakenly accepts `prodution` or an arbitrary name, the pipeline could pick the wrong default or bypass a protective branch.
 
-Negative test xác nhận hành vi từ chối là có chủ đích:
+Negative tests verify that rejection behavior is intentional:
 
-- Environment không hợp lệ phải bị variable validation chặn.
-- CIDR hoặc kích thước resource ngoài chính sách phải bị từ chối.
-- Precondition phải chặn thao tác khi giả định đầu vào không đúng.
-- Postcondition phải báo lỗi nếu provider trả về kết quả không đạt yêu cầu.
-- Test phải chỉ ra đúng điều kiện thất bại, thay vì chỉ báo rằng có một lỗi bất kỳ.
+- Invalid environments must be blocked by variable validation.
+- Out-of-policy CIDRs or resource sizes must be rejected.
+- Preconditions must block operations when input assumptions fail.
+- Postconditions must raise errors if the provider returns non-compliant results.
+- Tests must pinpoint the exact failing condition rather than merely reporting any arbitrary error.
 
-Một negative test tốt cần chứng minh hai điều: trường hợp không hợp lệ thực sự bị từ chối, và trường hợp hợp lệ gần kề vẫn được chấp nhận. Nếu chỉ kiểm tra trường hợp thất bại, một cấu hình luôn báo lỗi cũng có thể làm test pass nhưng không hữu dụng.
+A good negative test proves two things: invalid cases are genuinely rejected, and adjacent valid cases are still accepted. Testing only failure cases could let a broken configuration that always errors pass the test uselessly.
 
-## 2. Positive test và negative test
+## 2. Positive Tests and Negative Tests
 
-| Loại kiểm thử | Đầu vào/tình huống | Kết quả mong đợi |
+| Test type | Input/scenario | Expected result |
 | --- | --- | --- |
-| Positive test | Environment là `development` | Plan chạy thành công. |
-| Negative test | Environment là `prodution` | Variable validation thất bại. |
-| Positive test | CIDR hợp lệ và không chồng lấn | Precondition đạt. |
-| Negative test | CIDR nằm ngoài dải được phép | Precondition thất bại. |
-| Positive test | Provider trả về instance ở private subnet | Postcondition đạt. |
-| Negative test | Provider trả về instance ở public subnet | Postcondition thất bại. |
+| Positive test | Environment is `development` | Plan succeeds. |
+| Negative test | Environment is `prodution` | Variable validation fails. |
+| Positive test | CIDR is valid and non-overlapping | Precondition passes. |
+| Negative test | CIDR falls outside allowed range | Precondition fails. |
+| Positive test | Provider returns instance in private subnet | Postcondition passes. |
+| Negative test | Provider returns instance in public subnet | Postcondition fails. |
 
-Positive test xác nhận cấu hình chấp nhận tình huống đúng. Negative test xác nhận cấu hình từ chối tình huống sai theo đúng quy tắc đã khai báo.
+Positive tests confirm the configuration accepts valid scenarios. Negative tests confirm the configuration rejects invalid scenarios according to the declared rules.
 
-## 3. Terraform test framework và cấu trúc file
+## 3. Terraform Test Framework and File Structure
 
-Terraform tích hợp framework kiểm thử từ phiên bản 1.6. Test file thường có phần mở rộng `.tftest.hcl` hoặc `.tftest.json`, thường được đặt trong thư mục `tests` của root module.
+Terraform includes a built-in testing framework starting in version 1.6. Test files typically use the `.tftest.hcl` or `.tftest.json` extension and are placed in the root module's `tests` directory.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 terraform-project/
@@ -64,32 +64,32 @@ terraform-project/
     └── postconditions.tftest.hcl
 ```
 
-Terraform tìm test file trong root configuration directory và thư mục test (mặc định là `tests`). Các `run` block được thực thi tuần tự theo mặc định. Nếu không khai báo `command`, mỗi run mặc định dùng `apply`; vì vậy nên ghi rõ `command = plan` cho các test chỉ cần kiểm tra logic và không cần tạo hạ tầng.
+Terraform looks for test files in the root configuration directory and the test directory (`tests` by default). `run` blocks execute sequentially by default. If `command` is omitted, each run defaults to `apply`; therefore, explicitly declare `command = plan` for tests that only check logic and do not need to provision infrastructure.
 
-Terraform chạy test trong ngữ cảnh test riêng với state và resource ngắn hạn. Tuy vậy, một run dùng provider thật cùng `command = apply` vẫn có thể tạo tài nguyên cloud thật và phát sinh chi phí; hãy dùng mock provider hoặc tài khoản lab cô lập khi cần.
+Terraform executes tests in an isolated test context with ephemeral state and resources. Still, a run using a real provider with `command = apply` can create real cloud resources and incur costs; use mock providers or isolated lab accounts when appropriate.
 
-Có thể chạy:
+You can run:
 
 ```bash
 terraform test
 ```
 
-Các thành phần quan trọng trong test file:
+Key elements in a test file:
 
-- `run`: định nghĩa một lần chạy test với input, command và kỳ vọng.
-- `command`: chọn `plan` hoặc `apply` cho run block.
-- `variables`: cung cấp giá trị biến riêng cho run đó.
-- `assert`: kiểm tra điều kiện phải đúng trong một run thành công.
-- `expect_failures`: khai báo các đối tượng mà test mong đợi sẽ phát sinh lỗi/điều kiện thất bại.
-- `mock_provider`: mô phỏng provider và dữ liệu resource/data source trong các test cần kết quả giả lập (Terraform 1.7+).
+- `run`: defines a test execution with inputs, command, and expectations.
+- `command`: selects `plan` or `apply` for the run block.
+- `variables`: provides variable values specific to that run.
+- `assert`: checks a condition that must be true in a passing run.
+- `expect_failures`: declares objects expected to emit errors/failed conditions.
+- `mock_provider`: simulates providers and resource/data source data in tests needing simulated results (Terraform 1.7+).
 
-Nên chỉ định `command` rõ ràng. Kiểm thử validation và precondition thường chỉ cần `plan`; kiểm thử postcondition phụ thuộc kết quả tạo resource có thể cần `apply`, tốt nhất kết hợp mock provider khi không cần xác minh API cloud thật.
+Specify `command` explicitly. Testing validations and preconditions usually needs only `plan`; testing postconditions that depend on resource creation results may require `apply`, ideally paired with a mock provider when real cloud API verification is unnecessary.
 
-## 4. Cách hoạt động của run block
+## 4. How `run` Blocks Work
 
-Một run block có tên duy nhất trong test file. Nó có thể chọn command, truyền biến, khai báo assertion hoặc kỳ vọng thất bại.
+A run block has a unique name within the test file. It can select a command, pass variables, declare assertions, or expect failures.
 
-Ví dụ:
+Example:
 
 ```hcl
 run "accept_development_environment" {
@@ -101,20 +101,20 @@ run "accept_development_environment" {
 
   assert {
     condition     = var.environment == "development"
-    error_message = "Test phải sử dụng environment development."
+    error_message = "Test must use environment development."
   }
 }
 ```
 
-Run này chạy plan với biến `environment` là `development`, sau đó kiểm tra assertion. Trong test file HCL, `variables` là block và các giá trị được gán bên trong block đó.
+This run executes plan with `environment` set to `development`, then evaluates the assertion. In HCL test files, `variables` is a block and values are assigned inside it.
 
-Một test file có thể có nhiều run block để kiểm tra các tình huống khác nhau. Mỗi run nên có tên mô tả mục tiêu, ví dụ `reject_invalid_region` hoặc `reject_public_subnet`.
+A test file can contain multiple run blocks to test different scenarios. Name each run descriptively, such as `reject_invalid_region` or `reject_public_subnet`.
 
-## 5. expect_failures có ý nghĩa gì?
+## 5. What Does `expect_failures` Mean?
 
-`expect_failures` cho Terraform biết test đang chủ đích kiểm tra một hoặc nhiều đối tượng phải phát sinh failure. Thay vì coi failure đó là lỗi ngoài dự kiến, framework xem nó là kết quả mong đợi nếu đúng đối tượng được liệt kê thất bại.
+`expect_failures` tells Terraform that the test intentionally expects one or more objects to fail. Rather than treating the failure as an unexpected error, the framework considers it the expected outcome if the exact listed object fails.
 
-Ví dụ:
+Example:
 
 ```hcl
 run "reject_unknown_environment" {
@@ -130,24 +130,24 @@ run "reject_unknown_environment" {
 }
 ```
 
-Trong ví dụ, test mong đợi variable `environment` phát sinh lỗi validation. Nếu validation không chạy hoặc giá trị sai được chấp nhận, test sẽ thất bại vì Terraform không quan sát thấy expected failure.
+In this example, the test expects variable `environment` to raise a validation error. If validation does not run or the bad value is accepted, the test fails because Terraform did not observe the expected failure.
 
-`expect_failures` phải chỉ rõ đối tượng có điều kiện được mong đợi thất bại. Không dùng nó như cách nói “bất kỳ lỗi nào cũng được”. Nếu provider không khởi tạo được, file HCL sai cú pháp hoặc test harness gặp lỗi, đó không phải bằng chứng rằng validation hoạt động đúng.
+`expect_failures` must specify the exact object whose condition is expected to fail. Do not use it to say "any error is fine." If the provider fails to initialize, the HCL file has a syntax error, or the test harness breaks, that is not proof that validation works.
 
-Các địa chỉ thường dùng phụ thuộc vào loại điều kiện:
+Common addresses depend on the condition type:
 
-- `var.name` cho variable validation.
-- Resource hoặc data source address cho precondition/postcondition gắn với đối tượng đó.
-- Output address khi kiểm thử precondition của output.
-- Địa chỉ `check` block cho assertion trong check block khi test cần xác nhận cảnh báo tương ứng.
+- `var.name` for variable validation.
+- Resource or data source address for preconditions/postconditions attached to that object.
+- Output address when testing output preconditions.
+- `check` block address when a test needs to confirm the corresponding warning.
 
-Hãy dùng đúng địa chỉ theo cấu hình đang kiểm thử. Với module lồng nhau hoặc resource có `count`/`for_each`, địa chỉ cần phản ánh đúng phạm vi và instance liên quan.
+Use the exact address matching the configuration under test. For nested modules or resources with `count`/`for_each`, the address must reflect the relevant scope and instance.
 
-## 6. Kiểm thử variable validation với đầu vào không hợp lệ
+## 6. Testing Variable Validation with Invalid Inputs
 
-Variable validation thích hợp để từ chối giá trị không thuộc miền hợp lệ trước khi Terraform lập kế hoạch triển khai.
+Variable validation is suited for rejecting out-of-domain values before Terraform plans a deployment.
 
-Ví dụ `variables.tf`:
+Example `variables.tf`:
 
 ```hcl
 variable "environment" {
@@ -158,7 +158,7 @@ variable "environment" {
       ["development", "staging", "production"],
       var.environment
     )
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 
@@ -167,7 +167,7 @@ variable "instance_type" {
 
   validation {
     condition     = can(regex("^t3\\.(small|medium|large)$", var.instance_type))
-    error_message = "instance_type phải thuộc nhóm t3.small, t3.medium hoặc t3.large."
+    error_message = "instance_type must be one of t3.small, t3.medium, or t3.large."
   }
 }
 ```
@@ -207,15 +207,15 @@ run "reject_unsupported_instance_type" {
 }
 ```
 
-Run đầu tiên là positive test, xác nhận một environment hợp lệ được chấp nhận. Hai run còn lại là negative tests, xác nhận đúng biến bị từ chối.
+The first run is a positive test confirming a valid environment is accepted. The remaining two runs are negative tests confirming the right variables are rejected.
 
-Nếu test có nhiều biến bắt buộc khác, hãy cung cấp các giá trị hợp lệ cho chúng trong negative run. Như vậy, test sẽ tập trung vào biến đang được kiểm tra thay vì thất bại do thiếu input không liên quan.
+If the configuration has other required variables, provide valid values for them in negative runs. That focuses the test on the variable being checked rather than failing on unrelated missing inputs.
 
-## 7. Kiểm thử precondition
+## 7. Testing Preconditions
 
-Precondition xác minh giả định trước khi Terraform thực hiện thao tác tương ứng. Có thể kiểm thử nó bằng cách truyền input không thỏa mãn điều kiện và mong đợi resource hoặc data source chứa precondition thất bại.
+Preconditions verify assumptions before Terraform performs the corresponding operation. You can test them by passing inputs that violate the condition and expecting the resource or data source containing the precondition to fail.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```hcl
 variable "allow_public_subnet" {
@@ -229,7 +229,7 @@ resource "terraform_data" "network_guard" {
   lifecycle {
     precondition {
       condition     = var.allow_public_subnet == false
-      error_message = "Workload này không được triển khai vào public subnet."
+      error_message = "This workload must not be deployed into a public subnet."
     }
   }
 }
@@ -259,15 +259,15 @@ run "accept_private_subnet" {
 }
 ```
 
-Negative test xác nhận precondition trên `terraform_data.network_guard` thất bại khi input bật public subnet. Positive test xác nhận input được phép không bị chặn.
+The negative test confirms the precondition on `terraform_data.network_guard` fails when input enables a public subnet. The positive test confirms permitted input is not blocked.
 
-Trong hệ thống thật, điều kiện có thể kiểm tra CIDR, region, account, encryption requirement hoặc một giả định từ dependency. Chọn resource address đúng với nơi precondition được khai báo.
+In real systems, conditions might check CIDRs, regions, accounts, encryption requirements, or dependency assumptions. Select the resource address matching where the precondition is declared.
 
-## 8. Kiểm thử postcondition với mock provider
+## 8. Testing Postconditions with a Mock Provider
 
-Postcondition xác minh kết quả sau khi provider đọc hoặc tạo đối tượng. Để kiểm thử kết quả không đạt yêu cầu mà không tạo resource cloud thật, có thể dùng mock provider của Terraform test framework (Terraform 1.7+).
+Postconditions verify results after the provider reads or creates an object. To test non-compliant outcomes without creating real cloud resources, use the Terraform test framework's mock provider (Terraform 1.7+).
 
-Ví dụ root configuration `main.tf`:
+Example root configuration `main.tf`:
 
 ```hcl
 terraform {
@@ -296,7 +296,7 @@ resource "aws_instance" "application" {
   lifecycle {
     postcondition {
       condition     = self.private_ip != ""
-      error_message = "Instance phải có private IP sau khi tạo."
+      error_message = "Instance must have a private IP after creation."
     }
   }
 }
@@ -306,8 +306,8 @@ Test file:
 
 ```hcl
 mock_provider "aws" {
-  # Giá trị computed được cung cấp trong apply để postcondition
-  # chỉ được đánh giá sau khi mock resource trả kết quả.
+  # Computed values are supplied during apply so the postcondition
+  # is evaluated only after the mock resource returns a result.
   override_during = apply
 
   mock_resource "aws_instance" {
@@ -331,15 +331,15 @@ run "reject_instance_without_private_ip" {
 }
 ```
 
-Mock provider trả về `private_ip` rỗng. Postcondition của resource không đạt và test mong đợi resource address `aws_instance.application` phát sinh failure.
+The mock provider returns an empty `private_ip`. The resource postcondition fails, and the test expects the resource address `aws_instance.application` to emit a failure.
 
-Mock provider giúp kiểm thử logic của cấu hình mà không cần gọi API tạo EC2 thật. Nó không chứng minh provider thật sẽ trả đúng dữ liệu, IAM có quyền phù hợp hoặc dịch vụ cloud hoạt động như kỳ vọng. Những điều đó cần integration test riêng trong môi trường được kiểm soát.
+Mock providers let you test configuration logic without calling APIs to launch real EC2 instances. They do not prove the real provider will return valid data, that IAM permissions are right, or that cloud services behave as expected. Those require separate integration tests in a controlled environment.
 
-## 9. Kiểm thử nhiều điều kiện thất bại
+## 9. Testing Multiple Failure Conditions
 
-Không nên liệt kê nhiều variable/resource/data source trong `expect_failures` của cùng một run khi kiểm thử validation, precondition hoặc postcondition. Các điều kiện này thường dừng quá trình thực thi ngay khi một điều kiện thất bại, nên Terraform có thể không đánh giá các đối tượng còn lại. Với các loại điều kiện chặn này, hãy kiểm tra một checkable object trong mỗi run.
+Do not list multiple variables/resources/data sources in `expect_failures` within a single run when testing validations, preconditions, or postconditions. These blocking checks typically halt execution as soon as one condition fails, so Terraform may not evaluate the remaining objects. For blocking checks, test one checkable object per run.
 
-`check` block là ngoại lệ: assertion của nó phát warning và không dừng toàn bộ workflow, vì vậy một run có thể mong đợi nhiều check block cùng thất bại.
+`check` blocks are an exception: their assertions emit warnings without halting the entire workflow, so a single run can expect multiple check blocks to fail together.
 
 ```hcl
 run "reject_unknown_environment" {
@@ -355,9 +355,9 @@ run "reject_unknown_environment" {
 }
 ```
 
-Nếu cần kiểm tra region, tạo một run riêng:
+To test region, create a separate run:
 
-Giả sử root configuration có biến `region` với custom validation cho danh sách region được phép và các biến bắt buộc khác đã có giá trị hợp lệ.
+Suppose the root configuration has a `region` variable with custom validation for an allowed region list and other required variables have valid values.
 
 ```hcl
 run "reject_unsupported_region" {
@@ -373,14 +373,14 @@ run "reject_unsupported_region" {
 }
 ```
 
-Thực hành này giúp mỗi negative test có một nguyên nhân chính và một địa chỉ failure rõ ràng:
+This practice gives each negative test a single root cause and a clear failure address:
 
 - `reject_unknown_environment`.
 - `reject_unsupported_region`.
 - `reject_public_subnet`.
 - `reject_unencrypted_database`.
 
-Giả sử cấu hình khai báo hai check block có tên `deployment_region` và `ami_policy`. Với `check` block, có thể liệt kê nhiều check address:
+Suppose the configuration declares two check blocks named `deployment_region` and `ami_policy`. With `check` blocks, multiple check addresses can be listed:
 
 ```hcl
 run "report_multiple_advisory_checks" {
@@ -397,37 +397,37 @@ run "report_multiple_advisory_checks" {
 }
 ```
 
-Chỉ dùng nhiều địa chỉ khi chúng thực sự là `check` blocks có thể được đánh giá trong cùng run. Với variable validation, precondition và postcondition, tách run theo từng checkable object.
+Only use multiple addresses when they are genuinely `check` blocks evaluable within the same run. For variable validations, preconditions, and postconditions, split runs by checkable object.
 
-## 10. Kiểm thử check block và phân biệt warning với error
+## 10. Testing `check` Blocks and Distinguishing Warnings from Errors
 
-`check` block thường phát warning khi assertion không đạt, trong khi variable validation, precondition và postcondition có thể tạo lỗi chặn workflow. Đây là khác biệt quan trọng khi viết negative test.
+`check` blocks generally emit warnings when assertions fail, whereas variable validations, preconditions, and postconditions can produce errors that block workflows. This is an important distinction when writing negative tests.
 
-Ví dụ:
+Example:
 
 ```hcl
 check "deployment_region" {
   assert {
     condition     = var.region == "ap-southeast-1"
-    error_message = "Region không nằm trong vùng triển khai được khuyến nghị."
+    error_message = "Region is outside the recommended deployment region."
   }
 }
 ```
 
-Nếu mục tiêu là kiểm tra cảnh báo, test cần xác nhận đúng `check` object được kỳ vọng thất bại theo khả năng của phiên bản Terraform đang dùng. Không coi warning từ `check` block tương đương với lỗi validation hoặc postcondition. Nếu yêu cầu là phải chặn triển khai, dùng cơ chế tạo lỗi phù hợp như variable validation, precondition hoặc postcondition.
+If the goal is to test a warning, the test must verify the exact `check` object expected to fail within the capabilities of the Terraform version in use. Do not treat a warning from a `check` block as equivalent to a validation or postcondition error. If deployment must be blocked, use an error-producing mechanism such as variable validation, a precondition, or a postcondition.
 
-Khi viết test, ghi rõ mức enforcement cần đạt:
+When writing tests, clearly note the required enforcement level:
 
-- **Advisory:** cảnh báo để người vận hành xem xét.
-- **Blocking:** không cho phép run tiếp tục khi invariant không đạt.
+- **Advisory:** warns operators for review.
+- **Blocking:** prevents the run from continuing when an invariant fails.
 
-Không chuyển một chính sách bắt buộc thành check warning rồi xem test thành công là đủ.
+Do not turn a mandatory policy into a check warning and consider a passing warning test sufficient.
 
-## 11. expect_failures không thay thế assert
+## 11. `expect_failures` Does Not Replace `assert`
 
-`expect_failures` xác nhận một đối tượng phải phát sinh failure. `assert` xác nhận một biểu thức phải đúng trong một run không thất bại.
+`expect_failures` verifies an object must raise a failure. `assert` verifies an expression must be true in a non-failing run.
 
-Ví dụ positive assertion:
+Example positive assertion:
 
 ```hcl
 run "accept_private_network" {
@@ -439,12 +439,12 @@ run "accept_private_network" {
 
   assert {
     condition     = var.environment == "development"
-    error_message = "Environment của test phải là development."
+    error_message = "Test environment must be development."
   }
 }
 ```
 
-Ví dụ negative expectation:
+Example negative expectation:
 
 ```hcl
 run "reject_invalid_network" {
@@ -458,67 +458,67 @@ run "reject_invalid_network" {
 }
 ```
 
-Không dùng `assert` để mong Terraform thất bại ở một validation đã chặn plan: khi run dừng trước assertion, test không đạt mục tiêu kiểm tra. Ngược lại, không dùng `expect_failures` cho một kết quả thành công mà chỉ cần so sánh output.
+Do not use `assert` expecting Terraform to fail on a validation that already blocks the plan: when the run stops before reaching assertions, the test fails its verification goal. Conversely, do not use `expect_failures` for a passing case that simply needs output comparison.
 
-## 12. Phân biệt expected failure với lỗi ngoài dự kiến
+## 12. Distinguishing Expected Failures from Unexpected Errors
 
-Một negative test chỉ có giá trị nếu failure đến từ đúng điều kiện được kiểm tra. Các lỗi sau không được nhầm với expected failure:
+A negative test is only valuable if the failure originates from the exact condition under test. The following errors must never be confused with expected failures:
 
-- File HCL hoặc test file sai cú pháp.
-- Provider plugin không cài được hoặc version constraint không hợp lệ.
-- Thiếu credentials hoặc credentials hết hạn.
-- Backend không truy cập được hoặc state lock bị giữ.
-- Data source không đọc được do mạng/API/permission.
-- Test dùng sai resource address trong `expect_failures`.
-- Một biến bắt buộc khác bị thiếu và làm run thất bại trước điều kiện mục tiêu.
+- Syntax errors in HCL or test files.
+- Provider plugin installation failures or invalid version constraints.
+- Missing or expired credentials.
+- Unreachable backend or held state lock.
+- Data source read failure due to network/API/permissions.
+- Wrong resource address in `expect_failures`.
+- Another required variable missing and halting the run before the target condition.
 
-Nếu test mong đợi `var.environment` thất bại nhưng run thực tế dừng vì không khởi tạo được provider, test phải được xem là failed. Không nới `expect_failures` thành một danh sách rộng để che giấu lỗi môi trường.
+If a test expects `var.environment` to fail, yet the run halts because the provider could not initialize, the test must be treated as failed. Do not broaden `expect_failures` into a catch-all list to mask environment errors.
 
-`expect_failures` chỉ áp dụng cho custom conditions của đối tượng được chỉ định. Nó không biến lỗi cú pháp, lỗi cài provider, lỗi backend hoặc lỗi chuyển đổi kiểu dữ liệu thành kết quả được chấp nhận. Ví dụ, nếu biến yêu cầu `bool` nhưng test truyền chuỗi, Terraform báo lỗi type constraint; đó không phải custom validation failure mà `expect_failures` có thể xác nhận.
+`expect_failures` applies only to custom conditions on the specified objects. It does not turn syntax errors, provider install errors, backend errors, or type conversion errors into acceptable outcomes. For instance, if a variable requires `bool` and the test passes a string, Terraform reports a type constraint error; that is not a custom validation failure `expect_failures` can verify.
 
-Kỳ vọng thất bại cũng chỉ áp dụng cho operation được chọn trong `command`:
+Expected failures also apply only to the operation selected in `command`:
 
-- Nếu `command = plan`, Terraform chỉ kỳ vọng custom condition thất bại trong plan.
-- Nếu `command = apply` nhưng condition đã thất bại ngay ở plan, run không thể tiếp tục tới apply và test sẽ thất bại tổng thể dù địa chỉ có trong `expect_failures`.
-- Chỉ dùng `command = apply` khi điều kiện cần kiểm tra phụ thuộc vào computed attribute mà Terraform chỉ biết sau khi provider tạo resource.
+- If `command = plan`, Terraform expects the custom condition to fail during plan.
+- If `command = apply` yet the condition already fails during plan, the run cannot proceed to apply and the test fails overall even if the address is in `expect_failures`.
+- Only use `command = apply` when the condition under test depends on a computed attribute Terraform learns only after the provider creates the resource.
 
-Vì vậy, ưu tiên `command = plan` cho phần lớn negative tests. Với postcondition chỉ đánh giá được sau create, dùng mock provider và `command = apply`, đồng thời bảo đảm mock trả computed value ở apply.
+Therefore, prefer `command = plan` for most negative tests. For postconditions evaluated only after creation, use a mock provider and `command = apply`, ensuring the mock returns the computed value during apply.
 
-## 13. Dùng mock provider đúng mục đích
+## 13. Using Mock Providers for the Right Purpose
 
-Mock provider hữu ích khi cần kiểm soát giá trị provider trả về, đặc biệt với computed attributes chỉ xuất hiện sau apply.
+Mock providers are useful when controlling values returned by the provider, especially computed attributes that appear only after apply.
 
-Có thể dùng mock để:
+Mocks can be used to:
 
-- Mô phỏng thuộc tính resource đạt hoặc không đạt postcondition.
-- Trả về data source values có chủ đích để kiểm tra nhánh logic.
-- Kiểm thử cấu hình mà không tạo tài nguyên cloud.
-- Làm test lặp lại được mà không phụ thuộc API hoặc tài khoản thật.
+- Simulate resource attributes that pass or fail postconditions.
+- Return intentional data source values to test conditional branches.
+- Test configurations without creating cloud resources.
+- Make tests repeatable without relying on live APIs or accounts.
 
-Giới hạn:
+Limitations:
 
-- Mock không kiểm tra IAM, quota, network hoặc API thật.
-- Mock có thể không phản ánh đầy đủ hành vi provider thực.
-- Giá trị mặc định giả lập cần phù hợp schema và loại thuộc tính.
-- Test có mock không thay thế integration test với provider thật.
+- Mocks do not verify IAM, quotas, networking, or real APIs.
+- Mocks may not fully reflect real provider behavior.
+- Simulated default values must match provider schemas and attribute types.
+- Mocked tests do not replace integration tests with real providers.
 
-Mock provider và `mock_resource`/`mock_data` được hỗ trợ trong Terraform 1.7 trở lên. Nếu dự án dùng phiên bản thấp hơn, cần chọn phương án test phù hợp hoặc nâng phiên bản theo quy trình quản lý runtime.
+Mock providers and `mock_resource`/`mock_data` are supported in Terraform 1.7 and later. If a project uses an older version, choose an appropriate testing approach or upgrade according to runtime management procedures.
 
-## 14. Kiểm thử các giá trị biên
+## 14. Testing Boundary Values
 
-Không chỉ kiểm thử một giá trị sai tùy ý. Hãy chọn giá trị biên gần với miền hợp lệ vì chúng dễ bộc lộ lỗi logic.
+Do not test only arbitrary wrong values. Choose boundary values adjacent to the valid domain because they readily expose logic bugs.
 
-Ví dụ với biến số lượng instance:
+Example with an instance count variable:
 
-| Trường hợp | Giá trị | Kết quả mong đợi |
+| Case | Value | Expected result |
 | --- | --- | --- |
-| Giá trị nhỏ nhất hợp lệ | `1` | Chấp nhận |
-| Giá trị lớn nhất hợp lệ | `10` | Chấp nhận |
-| Thấp hơn miền | `0` | Từ chối |
-| Cao hơn miền | `11` | Từ chối |
-| Giá trị âm | `-1` | Từ chối |
+| Minimum valid value | `1` | Accepted |
+| Maximum valid value | `10` | Accepted |
+| Below range | `0` | Rejected |
+| Above range | `11` | Rejected |
+| Negative value | `-1` | Rejected |
 
-Ví dụ variable validation:
+Example variable validation:
 
 ```hcl
 variable "instance_count" {
@@ -526,23 +526,23 @@ variable "instance_count" {
 
   validation {
     condition     = var.instance_count >= 1 && var.instance_count <= 10
-    error_message = "instance_count phải nằm trong khoảng từ 1 đến 10."
+    error_message = "instance_count must be between 1 and 10."
   }
 }
 ```
 
-Test nên có run riêng cho `0`, `11` và `-1`, cùng positive runs cho `1` và `10`. Cách này xác nhận cả hai biên và các giá trị ngay bên ngoài miền cho phép.
+Tests should have separate runs for `0`, `11`, and `-1`, along with positive runs for `1` and `10`. This verifies both boundaries and values immediately outside the allowed range.
 
-## 15. Kiểm thử input có kiểu dữ liệu và nullability
+## 15. Testing Typed Inputs and Nullability
 
-Terraform kiểm tra type constraint trước khi nhiều điều kiện validation có thể chạy. Vì vậy, cần phân biệt:
+Terraform checks type constraints before many validation rules can execute. Therefore, distinguish between:
 
-- Giá trị đúng kiểu nhưng vi phạm validation.
-- Giá trị sai kiểu hoặc không thể chuyển đổi.
-- Giá trị `null` khi biến cho phép hoặc không cho phép null.
-- Collection rỗng hoặc object thiếu thuộc tính bắt buộc.
+- Values of the right type that violate validation.
+- Values of the wrong type or unconvertible values.
+- `null` values when a variable allows or disallows null.
+- Empty collections or objects missing required attributes.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "subnets" {
@@ -550,12 +550,12 @@ variable "subnets" {
 
   validation {
     condition     = length(var.subnets) > 0
-    error_message = "Phải cung cấp ít nhất một subnet ID."
+    error_message = "At least one subnet ID must be provided."
   }
 }
 ```
 
-Negative test có thể dùng list rỗng để xác nhận validation:
+A negative test can use an empty list to verify validation:
 
 ```hcl
 run "reject_empty_subnet_list" {
@@ -569,11 +569,11 @@ run "reject_empty_subnet_list" {
 }
 ```
 
-Nếu cung cấp một giá trị sai kiểu, Terraform có thể báo lỗi type conversion trước khi validation được đánh giá. Test cho trường hợp đó cần mô tả rõ đang kiểm tra type constraint hay custom validation; không kỳ vọng `var.subnets` custom validation thất bại nếu Terraform chưa tới bước đó.
+If an incompatible type is provided, Terraform may raise a type conversion error before validation is evaluated. Tests for such cases must clarify whether they are testing type constraints or custom validation; do not expect `var.subnets` custom validation to fail if Terraform never reaches that step.
 
-## 16. Tổ chức test suite theo quy tắc
+## 16. Organizing Test Suites by Rule
 
-Với module lớn, nên nhóm test theo loại điều kiện và invariant:
+For large modules, group tests by condition type and invariant:
 
 ```text
 tests/
@@ -584,22 +584,22 @@ tests/
 └── module-contracts.tftest.hcl
 ```
 
-Một quy ước tốt:
+Good conventions:
 
-- Tên test nêu rõ hành vi mong đợi, ví dụ `reject_unknown_environment`.
-- Mỗi run kiểm tra một mục tiêu chính.
-- Cung cấp giá trị hợp lệ cho tất cả input không liên quan.
-- Dùng `command = plan` khi không cần thực hiện thao tác apply.
-- Dùng mock cho computed result và postcondition cần kiểm soát.
-- Có positive test đối chứng cho từng negative rule quan trọng.
-- Đặt `error_message` đủ rõ để người đọc hiểu chính sách.
-- Không phụ thuộc vào thứ tự ngẫu nhiên hoặc tài nguyên cloud dùng chung.
+- Test names clearly express expected behavior, e.g., `reject_unknown_environment`.
+- Each run tests one primary objective.
+- Supply valid values for all unrelated inputs.
+- Use `command = plan` when apply operations are unnecessary.
+- Use mocks for computed results and postconditions needing control.
+- Include positive control tests for each major negative rule.
+- Write clear `error_message` values so readers understand the policy.
+- Avoid depending on random ordering or shared cloud resources.
 
-## 17. Chạy Terraform tests trong CI/CD
+## 17. Running Terraform Tests in CI/CD
 
-CI nên chạy test suite trước bước tạo plan triển khai môi trường thật.
+CI should run the test suite before generating a deployment plan for real environments.
 
-Một pipeline đơn giản:
+A simple pipeline:
 
 ```mermaid
 flowchart TD
@@ -614,50 +614,50 @@ flowchart TD
     I --> J[Apply approved plan]
 ```
 
-Các lưu ý:
+Notes:
 
-- Chạy test với đúng Terraform version mà dự án hỗ trợ.
-- Dùng provider mocks cho logic cần kiểm tra mà không cần cloud credentials.
-- Nếu test cần provider thật, dùng tài khoản lab riêng và quyền tối thiểu.
-- Không để negative tests có thể xóa hoặc thay đổi tài nguyên dùng chung.
-- Lưu test output và tên run thất bại làm artifact của pull request.
-- Phân biệt test assertion failure với lỗi provider, backend hoặc runner.
-- Không apply production chỉ vì `terraform test` pass; vẫn cần plan review và approval.
+- Run tests with the exact Terraform version supported by the project.
+- Use provider mocks for logic testable without cloud credentials.
+- If tests need a real provider, use a dedicated lab account with least-privilege permissions.
+- Prevent negative tests from modifying or deleting shared resources.
+- Save test output and failed run names as pull request artifacts.
+- Distinguish test assertion failures from provider, backend, or runner errors.
+- Never apply to production solely because `terraform test` passes; plan review and approval are still required.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Test thất bại dù validation đúng | `expect_failures` trỏ sai địa chỉ | Dùng đúng variable/resource address phát sinh failure. |
-| Test pass khi input sai nhưng không đúng lý do | Expected failure list quá rộng hoặc kiểm tra sai đối tượng | Chỉ định đối tượng cụ thể và tách run theo mục tiêu. |
-| Run dừng trước validation | Provider init, data source hoặc input khác lỗi trước | Cung cấp input hợp lệ cho phần không liên quan và xử lý lỗi setup. |
-| Postcondition test không tạo failure | Mock không trả về giá trị như dự kiến hoặc dùng `command = plan` trong khi thuộc tính chỉ biết sau apply | Cấu hình mock defaults và dùng apply test phù hợp. |
-| Test tạo hạ tầng thật ngoài dự kiến | Dùng `command = apply` với provider thật | Dùng mock hoặc tài khoản lab cô lập; review cleanup và chi phí. |
-| Assertion không được đánh giá | Run đã dừng do expected error hoặc dependency chưa có giá trị | Tách negative test khỏi positive assertion. |
-| Test chỉ kiểm tra giá trị sai xa miền hợp lệ | Thiếu kiểm thử boundary | Thêm giá trị ngay dưới/trên biên hợp lệ. |
-| Check warning bị hiểu là error | Nhầm semantics của `check` block | Xác định rõ advisory hay blocking và dùng condition phù hợp. |
-| Test khác nhau giữa local và CI | Terraform/provider version hoặc input môi trường khác | Pin version, khai báo test inputs rõ và kiểm soát môi trường chạy. |
+| Test fails even though validation is correct | `expect_failures` points to wrong address | Use exact variable/resource address emitting the failure. |
+| Test passes with bad input for the wrong reason | `expect_failures` list too broad or checking wrong object | Target the specific object and split runs by goal. |
+| Run halts before validation | Provider init, data source, or another input fails first | Provide valid inputs for unrelated parts and fix setup errors. |
+| Postcondition test does not fail | Mock does not return expected value or `command = plan` used for post-apply attribute | Configure mock defaults and use apply test as appropriate. |
+| Test creates real infrastructure unexpectedly | `command = apply` used with real provider | Use mock or isolated lab account; review cleanup and costs. |
+| Assertions are not evaluated | Run halted due to expected error or missing dependency value | Separate negative tests from positive assertions. |
+| Tests only check values far outside valid range | Missing boundary tests | Add values immediately below and above valid boundaries. |
+| Check warning mistaken for error | Misunderstood `check` block semantics | Clarify advisory vs. blocking and use the appropriate condition. |
+| Behavior differs between local and CI | Different Terraform/provider versions or environment inputs | Pin versions, declare test inputs explicitly, and control runtime environment. |
 
-## 19. Quy trình thiết kế negative test
+## 19. Process for Designing Negative Tests
 
-Khi thêm một quy tắc mới, thực hiện:
+When adding a new rule, follow these steps:
 
-1. Xác định invariant cần bảo vệ và nơi phù hợp để khai báo: variable validation, precondition, postcondition hay check.
-2. Chọn một input hoặc kết quả cụ thể khiến invariant không đạt.
-3. Xác định đúng object address mà Terraform sẽ báo failure.
-4. Viết negative run với `expect_failures` trỏ đúng object.
-5. Viết positive run đối chứng với input/kết quả hợp lệ.
-6. Bổ sung các giá trị biên và trường hợp null/empty nếu liên quan.
-7. Dùng mock provider nếu cần kiểm soát kết quả computed hoặc tránh cloud API.
-8. Chạy `terraform test` và xác minh test pass vì đúng expected failure.
-9. Kiểm tra test không phụ thuộc vào lỗi setup hoặc credentials ngoài mục tiêu.
-10. Đưa test vào CI và lưu kết quả để reviewer kiểm tra.
+1. Identify the invariant to protect and where to declare it: variable validation, precondition, postcondition, or check.
+2. Choose a specific input or outcome that violates the invariant.
+3. Identify the exact object address where Terraform will report failure.
+4. Write a negative run with `expect_failures` pointing to the exact object.
+5. Write a positive control run with valid inputs/outcomes.
+6. Add boundary values and null/empty cases where relevant.
+7. Use a mock provider if computed results must be controlled or cloud APIs avoided.
+8. Run `terraform test` and confirm the test passes due to the exact expected failure.
+9. Verify the test does not rely on setup errors or unrelated credentials.
+10. Add tests to CI and store results for reviewer inspection.
 
-## 20. Bài thực hành
+## 20. Hands-On Lab
 
-Tạo một root module nhỏ có biến môi trường, số lượng instance và điều kiện cấm triển khai vào public subnet.
+Create a small root module with environment, instance count, and a rule forbidding deployment into public subnets.
 
-Trong `variables.tf`:
+In `variables.tf`:
 
 ```hcl
 variable "environment" {
@@ -665,7 +665,7 @@ variable "environment" {
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 
@@ -674,7 +674,7 @@ variable "instance_count" {
 
   validation {
     condition     = var.instance_count >= 1 && var.instance_count <= 5
-    error_message = "instance_count phải nằm trong khoảng từ 1 đến 5."
+    error_message = "instance_count must be between 1 and 5."
   }
 }
 
@@ -684,7 +684,7 @@ variable "allow_public_subnet" {
 }
 ```
 
-Trong `main.tf`:
+In `main.tf`:
 
 ```hcl
 resource "terraform_data" "deployment_guard" {
@@ -696,13 +696,13 @@ resource "terraform_data" "deployment_guard" {
   lifecycle {
     precondition {
       condition     = var.allow_public_subnet == false
-      error_message = "Không được triển khai workload này vào public subnet."
+      error_message = "This workload must not be deployed into a public subnet."
     }
   }
 }
 ```
 
-Trong `tests/negative-inputs.tftest.hcl`:
+In `tests/negative-inputs.tftest.hcl`:
 
 ```hcl
 run "accept_development" {
@@ -752,33 +752,33 @@ run "reject_public_subnet" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Chạy `terraform init` trong thư mục lab.
-2. Chạy `terraform validate` để kiểm tra cấu trúc cấu hình.
-3. Chạy `terraform test` để thực thi positive và negative runs.
-4. Đọc output để xác nhận từng run pass vì đúng validation/precondition được kỳ vọng.
-5. Thêm test cho `instance_count = 0` và `instance_count = 5` để kiểm tra hai biên.
-6. Thử thay `expect_failures` thành một địa chỉ sai và quan sát test thất bại.
-7. Thêm một postcondition và mock provider để mô phỏng kết quả không đạt yêu cầu.
-8. Ghi lại run nào dùng plan, run nào cần apply và vì sao.
+1. Run `terraform init` in the lab directory.
+2. Run `terraform validate` to check configuration structure.
+3. Run `terraform test` to execute positive and negative runs.
+4. Read the output to confirm each run passes due to the expected validation/precondition.
+5. Add tests for `instance_count = 0` and `instance_count = 5` to verify both boundaries.
+6. Try changing `expect_failures` to an incorrect address and observe the test failure.
+7. Add a postcondition and mock provider to simulate a non-compliant result.
+8. Document which runs use plan, which require apply, and why.
 
-Lab chỉ dùng `terraform_data`, không cần tạo tài nguyên cloud. Khi chuyển sang provider thật, hãy tách tài khoản lab và quyền triển khai khỏi production.
+The lab uses only `terraform_data` and creates no cloud resources. When moving to a real provider, isolate the lab account and deployment permissions from production.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao cần cả positive test và negative test?
-- `run` block và `expect_failures` có vai trò gì?
-- Làm sao xác nhận variable validation thất bại vì đúng biến được kiểm tra?
-- Khi nào nên dùng `command = plan` và khi nào cần `command = apply`?
-- Precondition và postcondition được kiểm thử bằng địa chỉ nào?
-- Mock provider giúp gì và không chứng minh được điều gì?
-- Vì sao một lỗi provider hoặc backend không phải expected failure của validation?
-- Tại sao cần kiểm thử giá trị ngay dưới và ngay trên biên hợp lệ?
-- Check block warning khác blocking error như thế nào?
-- CI nên chạy những bước nào trước khi tạo plan triển khai thật?
+- Why are both positive tests and negative tests necessary?
+- What roles do `run` blocks and `expect_failures` play?
+- How do you confirm variable validation failed for the exact variable under test?
+- When should you use `command = plan` vs. `command = apply`?
+- Which addresses are used to test preconditions and postconditions?
+- What do mock providers help with, and what can they not prove?
+- Why is a provider or backend error not an expected validation failure?
+- Why test values immediately below and above valid boundaries?
+- How does a check block warning differ from a blocking error?
+- Which steps should CI run before generating a real deployment plan?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform Tests: https://developer.hashicorp.com/terraform/language/tests
 - Terraform Provider Mocking: https://developer.hashicorp.com/terraform/language/tests/mocking

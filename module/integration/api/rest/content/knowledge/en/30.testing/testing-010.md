@@ -1,32 +1,32 @@
-# Kiểm thử quyền theo đối tượng, tenant, trường và chức năng
+# Testing Authorization by Object, Tenant, Property, and Function
 
-Một API có thể xác thực JWT thành công, kiểm tra vai trò `USER` hoặc `ADMIN`, chạy đúng logic nghiệp vụ, nhưng vẫn để người dùng đọc hoặc sửa dữ liệu của người khác. Ví dụ: Alice đăng nhập hợp lệ rồi đổi `projectId` trong URL thành ID dự án của Bob; một tenant admin truy cập báo cáo của tenant khác; một người dùng bình thường đưa `"role":"ADMIN"` vào JSON để tự nâng quyền; hoặc gọi trực tiếp endpoint dành cho quản trị viên dù nút chức năng đã bị ẩn trên giao diện.
+An API can validate JWTs successfully, check `USER` or `ADMIN` roles, and run correct business logic, yet still let users read or alter someone else's data. For instance: Alice logs in legitimately and swaps `projectId` in the URL for Bob's project ID; a tenant admin accesses another tenant's reports; a regular user injects `"role":"ADMIN"` into JSON to escalate privileges; or a caller hits an admin-only endpoint directly even though its button is hidden in the UI.
 
-Trong chương **Kiểm thử** của module **INTEGRATION_API_REST**, bài này tập trung vào cách kiểm thử **authorization** ở bốn cấp: **đối tượng (object)**, **tenant**, **trường dữ liệu (property/field)** và **chức năng (function)**. Người học xây dựng ma trận quyền, kiểm tra hợp đồng HTTP và viết kiểm thử tự động với Java, Spring Security, MockMvc và database.
+In the **Testing** chapter of the **INTEGRATION_API_REST** module, this lesson focuses on testing **authorization** across four levels: **object**, **tenant**, **property/field**, and **function**. Learners build permission matrices, verify HTTP contracts, and write automated tests with Java, Spring Security, MockMvc, and a database.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt xác thực (authentication) và phân quyền (authorization), nhận diện BOLA/IDOR, quyền theo tenant, BOPLA và BFLA.
-2. Thiết kế ma trận `subject × tenant × resource × action × property` với cả ca được phép và ca bị từ chối.
-3. Kiểm thử object ownership, ACL, membership, vai trò theo tenant, các đường dẫn lồng nhau, batch/list và quyền đọc/ghi từng trường.
-4. Xác minh HTTP `401`, `403`, `404`, `200/204`, body, các hiệu ứng lưu trữ và side effect; không chỉ kiểm tra status.
-5. Dùng Spring Security Test để mô phỏng danh tính tại tầng web và tổ chức bài kiểm thử tích hợp để chứng minh quyền thực sự được thực thi.
-6. Nhận ra những điểm mù do fake JWT, mock service, cache, kiểm tra quyền không nguyên tử và thay đổi membership trong lúc request đang chạy.
+1. Distinguish authentication from authorization, and recognize BOLA/IDOR, tenant isolation, BOPLA, and BFLA.
+2. Design a `subject × tenant × resource × action × property` matrix covering both allowed and denied cases.
+3. Test object ownership, ACLs, memberships, per-tenant roles, nested paths, batch/list endpoints, and field-level read/write permissions.
+4. Verify HTTP `401`, `403`, `404`, `200/204`, bodies, persistence state, and side effects—never status alone.
+5. Use Spring Security Test to simulate identities at the web layer and structure integration tests proving enforcement truly runs.
+6. Spot blind spots from fake JWTs, mocked services, caching, non-atomic checks, and membership changes mid-request.
 
-## 2. Bốn trục phân quyền thường bị bỏ sót
+## 2. Four Authorization Axes Commonly Missed
 
-| Trục | Câu hỏi phải trả lời ở backend | Lỗ hổng thường gặp | Ví dụ kiểm thử âm tính |
+| Axis | Question the Backend Must Answer | Common Vulnerability | Negative Test Example |
 |---|---|---|---|
-| **Đối tượng** | Người dùng này có được thao tác trên **bản ghi cụ thể** không? | BOLA (Broken Object Level Authorization), IDOR | Alice đoán ID project riêng của Chloe trong cùng tenant |
-| **Tenant** | Dữ liệu và quyền có bị giới hạn vào **tenant đang truy cập** không? | Cross-tenant data access / tenant escape | Admin tenant B đổi URL sang tenant A |
-| **Trường** | Ai được **đọc** hoặc **ghi** từng thuộc tính của object? | BOPLA (Broken Object Property Level Authorization), mass assignment | Gửi `ownerId`, `tenantId` hoặc `billingAccountNumber` trong PATCH |
-| **Chức năng** | Chủ thể này có được **thực hiện hành động/endpoint** không? | BFLA (Broken Function Level Authorization) | Viewer gọi `POST /reports/export` hoặc `DELETE /projects/{id}` |
+| **Object** | Is this user allowed to act on **this specific record**? | BOLA (Broken Object Level Authorization), IDOR | Alice guesses Chloe's private project ID in the same tenant |
+| **Tenant** | Are data and permissions scoped to the **accessed tenant**? | Cross-tenant data access / tenant escape | Tenant B admin changes the URL to tenant A |
+| **Property** | Who may **read** or **write** each attribute of an object? | BOPLA (Broken Object Property Level Authorization), mass assignment | Sending `ownerId`, `tenantId`, or `billingAccountNumber` in PATCH |
+| **Function** | Is this principal allowed to **invoke this action/endpoint**? | BFLA (Broken Function Level Authorization) | Viewer calls `POST /reports/export` or `DELETE /projects/{id}` |
 
-Tên gọi trong OWASP API Security Top 10 (2023) thường được đối chiếu là API1:2023 **Broken Object Level Authorization**, API3:2023 **Broken Object Property Level Authorization** và API5:2023 **Broken Function Level Authorization**. Các nhóm lỗi liên quan nhau nhưng không đồng nhất: có quyền xem một project **không** mặc nhiên có quyền sửa project; có quyền sửa project **không** mặc nhiên có quyền sửa `ownerId`; admin tenant A **không** mặc nhiên là admin tenant B.
+In OWASP API Security Top 10 (2023), these map to API1:2023 **Broken Object Level Authorization**, API3:2023 **Broken Object Property Level Authorization**, and API5:2023 **Broken Function Level Authorization**. They are related yet distinct: permission to view a project **does not** imply permission to edit it; permission to edit a project **does not** imply permission to change `ownerId`; being tenant A admin **does not** make someone tenant B admin.
 
-Một quyết định cho phép nên xét đủ ngữ cảnh:
+An allow decision should evaluate full context:
 
 ```text
 allow(subject, action, resource, tenant, property, context)
@@ -39,13 +39,13 @@ allow(subject, action, resource, tenant, property, context)
     AND businessPreconditionsSatisfied
 ```
 
-Công thức chỉ là mô hình tư duy, không phải lời khuyên triển khai mọi predicate bằng một biểu thức khổng lồ. Trong ứng dụng thực tế, quyền được phân tán hợp lý giữa filter/controller, service policy và câu lệnh truy vấn/cập nhật database; cần kiểm thử xuyên qua các lớp đó.
+This formula is a mental model, not advice to cram all predicates into one giant expression. In real apps, enforcement is distributed sensibly across filters/controllers, service policies, and DB queries/updates; tests must span all of those layers.
 
-**Định danh không phải quyền:** ID ngẫu nhiên dạng UUID giúp khó đoán hơn nhưng không thay cho authorization. JWT đã ký, vai trò `USER`, URL chứa `tenantId` hay sở hữu token hợp lệ đều không tự chứng minh quyền trên từng resource.
+**Identifiers are not permissions:** random UUIDs hinder guessing but never replace authorization. Signed JWTs, `USER` roles, `tenantId` in URLs, or possessing a valid token never by themselves prove access to individual resources.
 
-## 3. Xây dựng fixture nhất quán trước khi kiểm thử
+## 3. Building Consistent Fixtures Before Testing
 
-Xét hệ thống quản lý dự án đa tenant với các endpoint:
+Consider a multi-tenant project management API with these endpoints:
 
 ```http
 GET    /api/tenants/{tenantId}/projects
@@ -56,69 +56,69 @@ POST   /api/tenants/{tenantId}/reports/export
 DELETE /api/tenants/{tenantId}/projects/{projectId}
 ```
 
-**Dữ liệu mẫu cố định:**
+**Fixed sample data:**
 
-| Nhãn | Tenant | Chủ thể | Vai trò trong tenant | Liên hệ với dự án |
+| Label | Tenant | Subject | Role in Tenant | Relationship to Projects |
 |---|---|---|---|---|
-| Alice | A | `alice` | `EDITOR` | Chủ dự án P1 |
-| Bob | A | `bob` | `VIEWER` | Được chia sẻ quyền **đọc** P1 |
-| Chloe | A | `chloe` | `EDITOR` | Chủ P2; không được chia sẻ P1 |
-| Admin A | A | `admin-a` | `TENANT_ADMIN` | Quản lý các dự án của A |
-| Dave | B | `dave` | `TENANT_ADMIN` | Chủ P3 thuộc B; không là thành viên A |
-| Mallory | Không có | `mallory` | Không có membership | Không được truy cập A/B |
+| Alice | A | `alice` | `EDITOR` | Owner of project P1 |
+| Bob | A | `bob` | `VIEWER` | Shared **read** ACL on P1 |
+| Chloe | A | `chloe` | `EDITOR` | Owner of P2; no ACL on P1 |
+| Admin A | A | `admin-a` | `TENANT_ADMIN` | Manages tenant A's projects |
+| Dave | B | `dave` | `TENANT_ADMIN` | Owner of P3 in B; not a member of A |
+| Mallory | None | `mallory` | No membership | No access to A or B |
 
-Các resource:
+Resources:
 
-- **P1:** `tenantId=A`, `owner=alice`, tên `"Portal"`, mô tả thông thường và thuộc tính nhạy cảm `billingAccountNumber`.
-- **P2:** `tenantId=A`, `owner=chloe`, tên `"Analytics"`.
-- **P3:** `tenantId=B`, `owner=dave`, tên `"Inventory"`.
+- **P1:** `tenantId=A`, `owner=alice`, name `"Portal"`, normal description, plus sensitive `billingAccountNumber`.
+- **P2:** `tenantId=A`, `owner=chloe`, name `"Analytics"`.
+- **P3:** `tenantId=B`, `owner=dave`, name `"Inventory"`.
 
-Hợp đồng quyền của ví dụ:
+Authorization contract for this example:
 
-- `GET project`: chủ sở hữu, người được chia sẻ quyền đọc, hoặc `TENANT_ADMIN` **cùng tenant** được đọc dữ liệu công khai.
-- `PATCH project`: chủ sở hữu có vai trò `EDITOR`, hoặc `TENANT_ADMIN` cùng tenant, mới được thay đổi `name`/`description`.
-- `GET project/billing`: chỉ `TENANT_ADMIN` cùng tenant với scope phù hợp được đọc thông tin thanh toán đã giới hạn/mask.
-- `POST reports/export` và `DELETE project`: chỉ `TENANT_ADMIN` cùng tenant, có quyền chức năng tương ứng.
-- Không endpoint cập nhật thông thường nào cho phép client tự sửa `tenantId`, `ownerId`, `status`, `billingAccountNumber` hay quyền thành viên.
-- Với resource ngoài phạm vi nhìn thấy, API thống nhất trả `404` để tránh tiết lộ sự tồn tại. Nếu user đã nhìn thấy object nhưng không được thực hiện một hành động, API có thể trả `403`. Đây là **chính sách hợp đồng của ví dụ**; các API khác có thể chọn `403` nhất quán, miễn là không làm rò rỉ dữ liệu và có test tương ứng.
+- `GET project`: owner, user with shared read ACL, or **same-tenant** `TENANT_ADMIN` may read public fields.
+- `PATCH project`: owner with `EDITOR` role, or same-tenant `TENANT_ADMIN`, may update `name`/`description`.
+- `GET project/billing`: only same-tenant `TENANT_ADMIN` with matching scope may read masked/restricted billing details.
+- `POST reports/export` and `DELETE project`: only same-tenant `TENANT_ADMIN` with the matching functional permission.
+- No ordinary update endpoint permits clients to change `tenantId`, `ownerId`, `status`, `billingAccountNumber`, or membership roles.
+- For resources outside visibility scope, the API consistently returns `404` to conceal existence. If a user can see an object yet lacks permission for an action, the API may return `403`. This is an **example contract policy**; other APIs may choose `403` consistently as long as data never leaks and tests match the policy.
 
-Fixture cần phân biệt ít nhất hai tình huống: **khác tenant** và **cùng tenant nhưng không được cấp quyền object**. Nếu chỉ tạo hai user thuộc hai tenant, bạn sẽ không tìm ra lỗi kiểm tra membership nhưng bỏ sót ACL/ownership.
+Fixtures must distinguish at least two scenarios: **foreign tenant** and **same tenant without object ACL**. Creating only two users in two tenants misses bugs where membership is checked but object ACL/ownership is skipped.
 
-## 4. Thiết kế ma trận kiểm thử quyền
+## 4. Designing an Authorization Test Matrix
 
-Ma trận tối thiểu cho P1:
+Minimum matrix for P1:
 
-| Chủ thể | GET P1 | PATCH P1 (name) | GET P1/billing | Export tenant A |
+| Subject | GET P1 | PATCH P1 (name) | GET P1/billing | Export tenant A |
 |---|---|---|---|---|
-| Alice (A/EDITOR, owner) | Cho phép | Cho phép | Từ chối | Từ chối |
-| Bob (A/VIEWER, read ACL) | Cho phép | Từ chối | Từ chối | Từ chối |
-| Chloe (A/EDITOR, không ACL) | Từ chối | Từ chối | Từ chối | Từ chối |
-| Admin A (A/TENANT_ADMIN) | Cho phép | Cho phép | Cho phép | Cho phép |
-| Dave (B/TENANT_ADMIN) | Từ chối | Từ chối | Từ chối | Từ chối |
-| Mallory (không membership) | Từ chối | Từ chối | Từ chối | Từ chối |
-| Không có access token | `401` | `401` | `401` | `401` |
+| Alice (A/EDITOR, owner) | Allow | Allow | Deny | Deny |
+| Bob (A/VIEWER, read ACL) | Allow | Deny | Deny | Deny |
+| Chloe (A/EDITOR, no ACL) | Deny | Deny | Deny | Deny |
+| Admin A (A/TENANT_ADMIN) | Allow | Allow | Allow | Allow |
+| Dave (B/TENANT_ADMIN) | Deny | Deny | Deny | Deny |
+| Mallory (no membership) | Deny | Deny | Deny | Deny |
+| No access token | `401` | `401` | `401` | `401` |
 
-**Mỗi cặp "chủ thể + hành động" còn phải chạy trên nhiều ID:** P1 thuộc A, P2 thuộc A và P3 thuộc B. Với các quyền ghi, kiểm tra cả **trạng thái database trước/sau**. Với endpoint tạo sự kiện, xuất báo cáo hoặc gửi email, kiểm tra cả việc **không phát sinh side effect** khi bị chặn.
+**Every "subject + action" pair must also run across multiple IDs:** P1 in A, P2 in A, and P3 in B. For write operations, check **database state before and after**. For endpoints emitting events, exporting reports, or sending emails, confirm **zero side effects** when denied.
 
-Nên lưu ma trận dưới dạng nguồn dữ liệu cho parameterized tests. Đừng cố đưa mọi quy tắc vào một hàm test khổng lồ: nhóm bài kiểm thử theo trục object, tenant, property và function để khi một ca thất bại có thể nhận ra loại lỗ hổng.
+Store matrices as data sources for parameterized tests. Do not cram every rule into one massive test method: group tests by object, tenant, property, and function axes so any failure pinpoints the vulnerability class.
 
-### 4.1. Những ca thử cần có cho mỗi resource
+### 4.1. Cases Required for Every Resource
 
-1. **Positive case:** người có đủ quyền gọi thành công và nhận đúng các trường được phép.
-2. **Same-tenant foreign object:** chủ thể có cùng membership nhưng không là owner, không có ACL.
-3. **Cross-tenant object:** chủ thể có quyền cao trong B nhưng truy cập ID resource A.
-4. **Path spoofing:** `tenantId` trên URL khác `tenant_id` thật của object, kể cả user là thành viên của cả A và B.
-5. **Method variation:** thử `GET`, `PATCH`, `PUT`, `DELETE`, `POST`, kể cả endpoint bulk/nested khi route hỗ trợ.
-6. **Mutation denied:** DB, audit/queue, email, payment, webhook đều không bị thay đổi khi authorization từ chối.
-7. **Post-change policy:** sau khi thu hồi membership/ACL hoặc chuyển owner, request mới áp dụng chính sách mới theo yêu cầu độ trễ của hệ thống.
+1. **Positive case:** authorized caller succeeds and receives only allowed fields.
+2. **Same-tenant foreign object:** caller holds tenant membership without ownership or ACL.
+3. **Cross-tenant object:** caller holds high privileges in B while targeting A's resource ID.
+4. **Path spoofing:** `tenantId` in URL differs from the object's true `tenant_id`, even if the user belongs to both A and B.
+5. **Method variations:** try `GET`, `PATCH`, `PUT`, `DELETE`, `POST`, including bulk/nested routes if exposed.
+6. **Denied mutations:** DB, audit/queues, emails, payments, and webhooks remain untouched on rejection.
+7. **Post-change policies:** after revoking membership/ACL or transferring ownership, new requests enforce the updated policy within system latency bounds.
 
-Cũng cần kiểm tra `HEAD` nếu framework tự sinh từ `GET` và `OPTIONS` nếu có metadata nhạy cảm hoặc route tùy biến. HTTP `405 Method Not Allowed` cho phương thức không hỗ trợ **không chứng minh** rằng phương thức có hỗ trợ đã được bảo vệ.
+Also test `HEAD` when generated from `GET` and `OPTIONS` if custom routes or sensitive metadata exist. HTTP `405 Method Not Allowed` on unsupported methods **does not prove** supported methods are protected.
 
-## 5. Kiểm thử quyền theo đối tượng: BOLA/IDOR
+## 5. Testing Object-Level Authorization: BOLA/IDOR
 
-### 5.1. Mẫu lỗi thường gặp
+### 5.1. Common Vulnerability Pattern
 
-Controller chỉ kiểm tra đăng nhập:
+Controller checking authentication only:
 
 ```java
 @GetMapping("/api/tenants/{tenantId}/projects/{projectId}")
@@ -129,13 +129,13 @@ public ProjectResponse get(@PathVariable UUID tenantId,
 }
 ```
 
-Ở đây `tenantId` được nhận nhưng **không dùng để giới hạn truy vấn**, và không có kiểm tra owner/ACL. Người dùng bất kỳ đăng nhập thành công có thể đổi `projectId` để xem dữ liệu người khác.
+Here `tenantId` is accepted yet **never used to scope the query**, and no owner/ACL check runs. Any authenticated user can swap `projectId` to view other people's data.
 
-Một lỗi tinh vi hơn là chỉ kiểm tra `project.tenantId == tenantId` nhưng không kiểm tra quyền của **subject** đối với tenant và project. Kể cả hai điều kiện tenant đều đúng, Chloe vẫn không được xem P1 nếu P1 không cấp ACL cho Chloe.
+A subtler bug checks `project.tenantId == tenantId` while forgetting the **subject's** permission on that tenant and project. Even when both tenant checks pass, Chloe must still be barred from viewing P1 without an ACL.
 
-### 5.2. Mẫu enforcement phía service
+### 5.2. Service-Layer Enforcement Pattern
 
-Mã minh họa giả định có `TenantMembershipRepository`, `ProjectRepository` và `ProjectAclRepository` với các method được ứng dụng hiện thực, và Spring Security xác thực bearer token:
+The snippet assumes `TenantMembershipRepository`, `ProjectRepository`, and `ProjectAclRepository` methods implemented by the app, with Spring Security verifying bearer tokens:
 
 ```java
 @Service
@@ -163,7 +163,7 @@ public class ProjectQueryService {
                 .orElseThrow(() ->
                         new ResponseStatusException(HttpStatus.NOT_FOUND));
 
-        // Query đã ràng buộc tenantId trong WHERE.
+        // Query already constrains tenantId in WHERE.
         Project project = projects.findByIdAndTenantId(projectId, tenantId)
                 .orElseThrow(() ->
                         new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -176,7 +176,7 @@ public class ProjectQueryService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
 
-        // Chỉ map field nằm trong DTO công khai.
+        // Map only fields belonging to the public DTO.
         return new ProjectResponse(
                 project.getId(),
                 project.getName(),
@@ -187,21 +187,21 @@ public class ProjectQueryService {
 public record ProjectResponse(UUID id, String name, String description) {}
 ```
 
-Để ví dụ hoạt động, cần `@EnableMethodSecurity` và một cấu hình security phù hợp. Các method `roleOf`, `findByIdAndTenantId`, `canRead` là contract của repository trong dự án, không phải mọi method đều được Spring Data tự sinh. `subject` phải xuất phát từ identity đã xác thực; không lấy `userId` tùy ý từ query param.
+To make this work, enable `@EnableMethodSecurity` and appropriate security config. `roleOf`, `findByIdAndTenantId`, and `canRead` are project repository contracts—not all are auto-derived by Spring Data. `subject` must come from the verified identity; never read arbitrary `userId` query params.
 
-Điểm quan trọng cần test:
+Key points to test:
 
-- Có scope `projects:read` chưa đủ để đọc P1. ACL/ownership và tenant membership vẫn phải được kiểm tra.
-- `findByIdAndTenantId` giúp chặn trường hợp ID của P1 đi với tenant B.
-- Trả về `ProjectResponse` chỉ chứa ba field; entity có `billingAccountNumber` cũng không được tự động serialize.
-- Một service method được gọi bằng lối đi khác vẫn cần enforcement thích hợp; không thể dựa vào việc nút trên frontend bị ẩn.
-- `@Transactional(readOnly = true)` không phải cơ chế bảo mật, chỉ là ngữ nghĩa transaction/hint về truy cập dữ liệu.
+- Having `projects:read` scope alone is insufficient for P1; ACL/ownership and tenant membership must still be checked.
+- `findByIdAndTenantId` blocks pairing P1's ID with tenant B.
+- Returning `ProjectResponse` with three fields prevents `billingAccountNumber` on the entity from serializing automatically.
+- Calling a service method from another entry point still needs enforcement; never rely on frontend button hiding.
+- `@Transactional(readOnly = true)` is not a security boundary—only a transaction semantics/data-access hint.
 
-**Chú ý về điều kiện cạnh tranh:** nếu ACL hoặc owner bị thay đổi đồng thời với việc ghi dữ liệu, mô hình "đọc quyền → xử lý → UPDATE không điều kiện" có thể tạo TOCTOU. Với thao tác ghi quan trọng, dùng `UPDATE ... WHERE tenant_id=? AND ...` có điều kiện role/owner/version tại database hoặc khóa nhất quán phù hợp, sau đó kiểm tra số dòng cập nhật.
+**Race-condition note:** if ACLs or ownership change concurrently with a write, “read permission → process → unconditional UPDATE” invites TOCTOU. For critical writes, use conditional `UPDATE ... WHERE tenant_id=? AND ...` checking role/owner/version in the DB or appropriate consistent locks, then check affected row counts.
 
-### 5.3. Nested và batch: kiểm tra cả quan hệ cha–con
+### 5.3. Nested and Bulk Routes: Verify Parent–Child Relationships
 
-Ví dụ API:
+Example APIs:
 
 ```http
 GET /api/tenants/A/projects/P1/tasks/T7
@@ -212,46 +212,46 @@ Content-Type: application/json
 {"projectIds":["P1","P3"]}
 ```
 
-Các phép kiểm thử phải xác nhận `T7.projectId == P1`, `P1.tenantId == A` và subject có quyền trên P1/T7. Không được chỉ gọi `taskRepository.findById(T7)` rồi tin vào URL chứa P1.
+Tests must confirm `T7.projectId == P1`, `P1.tenantId == A`, and subject access on P1/T7. Never call `taskRepository.findById(T7)` alone while trusting P1 in the URL.
 
-Với bulk-export, phải xác định chính sách trước: **từ chối toàn bộ batch khi có ID trái quyền**, hay **trả về riêng các item được phép** với hợp đồng rõ ràng. Dù chọn cách nào, tuyệt đối không để item ngoài tenant hoặc ngoài ACL lọt vào kết quả. Test cả request trộn `[P1, P3]`, ID không tồn tại, trùng ID, danh sách rỗng và kích thước vượt giới hạn.
+For bulk-export, define the policy upfront: **reject the whole batch if any ID is unauthorized**, or **return only authorized items** under a clear contract. Either way, foreign-tenant or unpermitted items must never leak into results. Test mixed `[P1, P3]`, nonexistent IDs, duplicate IDs, empty lists, and oversized arrays.
 
-Với list/search, kiểm thử pagination, search filter, sort, tổng số phần tử, cursor và thống kê. Truy vấn `SELECT COUNT(*)` hoặc cache của trang trước vẫn có thể làm lộ số lượng project tenant khác dù danh sách project đã lọc đúng.
+For list/search endpoints, test pagination, search filters, sorting, total counts, cursors, and aggregates. A `SELECT COUNT(*)` or cached prior page can leak foreign-tenant project counts even when the item list is filtered.
 
-## 6. Kiểm thử cô lập tenant
+## 6. Testing Tenant Isolation
 
-Tenant là **ranh giới bảo mật**, không chỉ là một trường `tenant_id` để lọc UI. Các lỗi phổ biến:
+Tenants are **security boundaries**, not merely a UI filter column `tenant_id`. Common mistakes:
 
-- Server tin `X-Tenant-Id`, query param hoặc body do client gửi mà không xác minh membership theo identity đã xác thực.
-- Endpoint list có `WHERE tenant_id=?`, nhưng endpoint detail sử dụng `findById(id)`.
-- Một câu join lấy `task.project_id` đúng nhưng thiếu điều kiện tenant trên bảng liên quan.
-- Admin toàn cục hoặc scope `admin` được áp dụng nhầm thành `TENANT_ADMIN` ở mọi tenant.
-- File/object storage, search index, Redis cache hoặc job export dùng key thiếu tenant.
-- Token chứa membership cũ sau khi đã bị thu hồi, còn server không xác minh ở điểm thực thi.
+- Server trusts client-sent `X-Tenant-Id`, query params, or bodies without checking membership on the verified identity.
+- List endpoint filters `WHERE tenant_id=?`, yet detail endpoint uses `findById(id)`.
+- A join constrains `task.project_id` properly yet omits tenant checks on joined tables.
+- Global admins or an `admin` scope get treated mistakenly as `TENANT_ADMIN` across all tenants.
+- File/object storage, search indexes, Redis caches, or export jobs use keys missing tenant scope.
+- Tokens carry stale memberships after revocation while the server skips enforcement-point verification.
 
-### 6.1. Đừng tin tenant ID chỉ vì nó có trên đường dẫn
+### 6.1. Never Trust a Tenant ID Just Because It Is in the Path
 
-Một request của Dave (admin B):
+A request from Dave (tenant B admin):
 
 ```http
 GET /api/tenants/A/projects/P1 HTTP/1.1
 Authorization: Bearer <dave-token>
 ```
 
-Phải bị chặn vì Dave không có membership A. Dave cũng phải bị chặn nếu cố dùng:
+Must be blocked because Dave lacks membership in A. Dave must also be blocked when trying:
 
 ```http
 GET /api/tenants/B/projects/P1 HTTP/1.1
 Authorization: Bearer <dave-token>
 ```
 
-Lần thứ hai, membership B là thật nhưng P1 thuộc A. **Cả membership của subject và tenant thực của object phải đúng**, không được kiểm tra một trong hai.
+In the second call, membership in B is valid yet P1 belongs to A. **Both subject membership and the object's real tenant must match**—checking only one is broken.
 
-Với user có quyền ở nhiều tenant, đổi tenant trong URL vẫn phải làm thay đổi phạm vi authorization và query tương ứng. Nếu ứng dụng có khái niệm `activeTenant` trong session, phải kiểm tra sự nhất quán giữa activeTenant, membership, tenant URL và object; quy tắc này cần định nghĩa rõ trong hợp đồng.
+For users belonging to multiple tenants, changing the tenant in the URL must switch the authorization and query scope accordingly. If the app tracks an `activeTenant` in session, enforce consistency across activeTenant, membership, URL tenant, and object, and document that rule clearly.
 
-### 6.2. Kiểm thử truy vấn tenant-scoped
+### 6.2. Testing Tenant-Scoped Queries
 
-Một cách đặt ranh giới ở repository:
+One way to set a repository boundary:
 
 ```java
 interface ProjectRepository extends JpaRepository<Project, UUID> {
@@ -261,29 +261,29 @@ interface ProjectRepository extends JpaRepository<Project, UUID> {
 }
 ```
 
-Tuy nhiên, đặt thêm điều kiện trong repository **không tự kiểm tra** user có thuộc tenant đang truy vấn hay không. Service vẫn phải xét membership, vai trò và ACL trên từng object theo chính sách.
+However, adding a repository filter **does not automatically verify** the user belongs to the queried tenant. Services must still enforce membership, roles, and per-object ACLs per policy.
 
-Với native SQL, entity associations, ORM filter, row-level security (RLS), hoặc database-per-tenant, cần tạo test phù hợp với mô hình thực tế. PostgreSQL RLS có thể là một lớp bảo vệ bổ sung; policy sai, kết nối dùng vai trò bypass RLS hoặc session tenant context bị rò qua connection pool vẫn là rủi ro. Tất cả không thay thế integration test theo danh tính cuối.
+For native SQL, entity associations, ORM filters, row-level security (RLS), or database-per-tenant, tailor tests to the actual architecture. PostgreSQL RLS adds defense in depth, yet misconfigured policies, connections using RLS-bypassing roles, or leaked session tenant context across connection pools remain real risks. None replaces identity-based integration tests.
 
-### 6.3. Leak qua cache và các API phụ
+### 6.3. Leaks via Caches and Auxiliary APIs
 
-Các ca cần thử:
+Scenarios to test:
 
-| Nguồn dữ liệu | Kịch bản phá vỡ cô lập |
+| Data Source | Isolation-Breaking Scenario |
 |---|---|
-| Response cache / CDN | Alice gọi GET P1, Dave dùng URL tương tự và nhận body đã cache |
-| Redis | Key chỉ chứa `projectId` trong nơi có thể trùng ID giữa namespace |
-| Search index | Truy vấn theo tên trả về hit từ tenant khác |
-| Download/export | URL tải file hoạt động sau khi quyền bị thu hồi hoặc từ tenant khác |
-| Webhook/job result | Endpoint tra cứu `jobId` không kiểm tra người tạo và tenant |
-| Count/aggregate | `totalElements` hoặc thống kê doanh thu tính từ mọi tenant |
-| Logs/error | Error message trả lại SQL, tên tenant khác hoặc object snapshot |
+| Response cache / CDN | Alice calls GET P1; Dave calls a similar URL and receives Alice's cached body |
+| Redis | Keys use `projectId` alone where IDs collide or cross namespaces |
+| Search index | Name search returns hits from another tenant |
+| Download/export | File download URL still works after permission revocation or from another tenant |
+| Webhook/job result | `jobId` lookup endpoint forgets creator and tenant checks |
+| Count/aggregate | `totalElements` or revenue stats aggregate across all tenants |
+| Logs/errors | Error messages expose SQL, other tenant names, or object snapshots |
 
-Với response nhạy cảm phụ thuộc user/tenant, ưu tiên `Cache-Control: private, no-store` hoặc cấu hình cache có partition quyền rõ ràng. Header `Vary: Authorization` có thể là một yếu tố của HTTP caching nhưng không nên coi là cơ chế authorization hay mặc định đảm bảo cache chia theo mọi claim/ACL.
+For sensitive user/tenant-dependent responses, prefer `Cache-Control: private, no-store` or explicitly permission-partitioned caches. `Vary: Authorization` participates in HTTP caching yet must not be treated as authorization or assumed to segment caches cleanly across all claims/ACLs.
 
-## 7. Kiểm thử quyền theo trường: đọc và ghi là hai bài toán
+## 7. Testing Property-Level Authorization: Reading and Writing Are Separate Problems
 
-Một resource có thể chứa:
+A resource might contain:
 
 ```json
 {
@@ -294,26 +294,26 @@ Một resource có thể chứa:
   "ownerId": "alice",
   "status": "ACTIVE",
   "billingAccountNumber": "1234567890123456",
-  "internalNotes": "Giá chiết khấu nội bộ"
+  "internalNotes": "Internal discount pricing"
 }
 ```
 
-Trong ví dụ, một `GET project` của Bob chỉ được nhận `id`, `name`, `description`. Một `PATCH project` của Alice chỉ được ghi `name` và `description`. Ngay cả Alice là owner cũng không được tự đổi `tenantId`, `ownerId`, `status` hoặc `billingAccountNumber` thông qua endpoint cập nhật nội dung thông thường.
+Here, Bob's `GET project` may return only `id`, `name`, `description`. Alice's `PATCH project` may write only `name` and `description`. Even Alice as owner cannot modify `tenantId`, `ownerId`, `status`, or `billingAccountNumber` via the normal update endpoint.
 
-### 7.1. Kiểm thử đọc trường nhạy cảm
+### 7.1. Testing Sensitive Property Reads
 
-Với mỗi vai trò, không chỉ xác nhận `200` mà còn assert **danh sách trường trả về**:
+For each role, assert not just `200` but the **returned field list**:
 
-- Bob được phép xem P1, nhưng `billingAccountNumber`, `internalNotes`, `ownerId` và metadata quyền nội bộ không xuất hiện nếu hợp đồng không cho phép.
-- `GET /projects/P1/billing` của Bob phải bị từ chối; admin A nhận được đúng dữ liệu được phép (ví dụ chỉ bốn chữ số cuối), không phải toàn bộ account number trừ khi có yêu cầu nghiệp vụ hợp lệ.
-- Test cả collection, detail, search, export CSV, Excel, PDF, download link, error response và websocket/event payload nếu thuộc phạm vi hệ thống. Một DTO an toàn của detail không bảo đảm projection từ endpoint list cũng an toàn.
-- Test việc dùng `fields=billingAccountNumber`, `include=internalNotes`, `sort=billingAccountNumber`, `filter[...]` hoặc nested `expand=...` nếu API hỗ trợ dynamic projection/query. Không để client bypass policy thông qua tham số chọn trường.
+- Bob can view P1, yet `billingAccountNumber`, `internalNotes`, `ownerId`, and internal permission metadata must be absent unless permitted by contract.
+- Bob's `GET /projects/P1/billing` must fail; Admin A receives only permitted masked data (e.g., last four digits), never full account numbers unless validly required.
+- Test collections, details, search, CSV/Excel/PDF exports, download links, error responses, and WebSocket/event payloads in scope. A safe detail DTO does not guarantee list projections are safe.
+- Test `fields=billingAccountNumber`, `include=internalNotes`, `sort=billingAccountNumber`, `filter[...]`, or nested `expand=...` if dynamic projections/queries exist. Never let query parameters bypass field policies.
 
-**Hạn chế kỹ thuật:** việc JSON field "không xuất hiện" không đồng nghĩa giá trị không nằm trong response khác, ví dụ chuyển sang `metadata.billing` hoặc header lỗi. Với thông tin nhạy cảm, kiểm thử cả dữ liệu ở những vị trí trả về khác theo hợp đồng.
+**Technical caveat:** a missing top-level JSON field does not prove the value was not exposed elsewhere—such as `metadata.billing` or an error header. Inspect all contracted output locations for sensitive attributes.
 
-### 7.2. Kiểm thử mass assignment và ghi trái quyền
+### 7.2. Testing Mass Assignment and Unauthorized Writes
 
-Mẫu controller dễ gặp lỗi:
+Vulnerable controller pattern:
 
 ```java
 @PatchMapping("/projects/{id}")
@@ -325,9 +325,9 @@ public Project update(@PathVariable UUID id,
 }
 ```
 
-Nếu client đưa `ownerId` hoặc `tenantId` vào JSON, binding entity hoặc copy toàn bộ thuộc tính có thể cho phép sửa dữ liệu bảo mật. Kiểm tra role ở endpoint **không đủ** nếu endpoint cho phép cập nhật tất cả các field.
+If clients send `ownerId` or `tenantId` in JSON, entity binding or bulk property copying allows overwriting protected fields. Endpoint role checks **are insufficient** when the endpoint updates arbitrary fields.
 
-Mẫu rõ ràng hơn:
+Clearer pattern:
 
 ```java
 public record UpdateProjectRequest(
@@ -344,13 +344,13 @@ public void updateProject(UUID tenantId,
             tenantId, projectId, actor);
     project.setName(request.name());
     project.setDescription(request.description());
-    // Không tự nhận tenantId, ownerId, role, status, billing...
+    // Never accept tenantId, ownerId, role, status, billing...
 }
 ```
 
-`findAndAuthorizeWrite` ở trên là method nghiệp vụ minh họa: nó phải kiểm tra tenant membership, scope/action, ownership hoặc admin tenant và chống race theo yêu cầu. Code không phải service hoàn chỉnh và cần bổ sung `@Valid` trên tham số controller để kích hoạt Bean Validation.
+`findAndAuthorizeWrite` is an illustrative business method: it must check tenant membership, scope/action, ownership or tenant admin, and prevent races as required. This is not a complete service and requires `@Valid` on the controller parameter to activate Bean Validation.
 
-Một payload tấn công:
+Attack payload:
 
 ```http
 PATCH /api/tenants/A/projects/P1 HTTP/1.1
@@ -366,16 +366,16 @@ Content-Type: application/json
 }
 ```
 
-Có hai hợp đồng hợp lệ phổ biến:
+Two common valid contracts exist:
 
-1. **Strict allowlist:** Reject request có field không hỗ trợ, thường `400 Bad Request` và bảo đảm không ghi bất kỳ thay đổi nào.
-2. **Ignore unknown fields:** Bỏ qua field không được hỗ trợ, xử lý field được phép nếu đó là hợp đồng công khai đã thống nhất; tuyệt đối không ghi field bị bỏ qua.
+1. **Strict allowlist:** reject requests containing unsupported fields—typically `400 Bad Request`—and ensure zero changes are persisted.
+2. **Ignore unknown fields:** silently drop unsupported fields and process permitted ones if agreed as the public contract; never persist ignored fields.
 
-Trong ứng dụng cần phát hiện hành vi bất thường, strict validation thường thuận tiện hơn. Nếu dùng Jackson với DTO, phải cấu hình từ chối unknown properties (chẳng hạn bật `FAIL_ON_UNKNOWN_PROPERTIES`) hoặc dùng bộ kiểm tra field tường minh; việc có DTO **không tự đảm bảo** rằng unknown JSON sẽ bị báo lỗi. Thêm test cho cả hai dạng chính sách như đã lựa chọn, không giả định mặc định của thư viện.
+When abnormal input detection is desired, strict validation is usually preferable. With Jackson and DTOs, configure rejection of unknown properties (e.g., `FAIL_ON_UNKNOWN_PROPERTIES`) or explicit field validation; merely using a DTO **does not guarantee** unknown JSON triggers an error. Test whichever policy you adopt rather than assuming library defaults.
 
-### 7.3. PATCH, JSON Patch và nested property
+### 7.3. PATCH, JSON Patch, and Nested Properties
 
-Với `application/json-patch+json`, attacker có thể thử:
+With `application/json-patch+json`, an attacker might send:
 
 ```json
 [
@@ -384,13 +384,13 @@ Với `application/json-patch+json`, attacker có thể thử:
 ]
 ```
 
-Phải **validate allowlist đường dẫn** cho mọi operation, kể cả `move`, `copy`, `test`, array index và nested path. Kiểm thử trường hợp một patch gồm một bước hợp lệ rồi một bước trái quyền: theo hợp đồng cập nhật nguyên tử của API, cả patch phải bị từ chối và không có thay đổi một phần. Với JSON Merge Patch, cần phân biệt null (xóa/đặt null) với field vắng mặt và bảo vệ nested object.
+**Allowlist-validate paths** across all operations, including `move`, `copy`, `test`, array indexes, and nested paths. Test a patch combining one valid step and one unauthorized step: per atomic update contracts, the entire patch must fail with zero partial writes. With JSON Merge Patch, distinguish explicit null (clear/nullify) from omitted fields and protect nested objects.
 
-Nếu client gửi `PUT` thay `PATCH`, không được vì "thay thế toàn bộ resource" mà tự cho phép ghi các field hệ thống. Quyền field áp dụng cho mọi hình thức ghi, kể cả create/import/bulk-update.
+If a client sends `PUT` instead of `PATCH`, “replacing the whole resource” must never unlock system fields. Field permissions apply across all write paths, including create, import, and bulk updates.
 
-## 8. Kiểm thử quyền chức năng: BFLA
+## 8. Testing Function-Level Authorization: BFLA
 
-BFLA xảy ra khi API cho phép gọi chức năng mà chủ thể không đủ quyền, ví dụ:
+BFLA occurs when an API lets an unauthorized caller invoke a function, e.g.:
 
 ```http
 POST /api/tenants/A/reports/export
@@ -399,9 +399,9 @@ POST /api/tenants/A/users/bob/promote
 POST /api/internal/jobs/rebuild-index
 ```
 
-Frontend có thể ẩn các nút `Export`, `Delete`, `Promote`; attacker vẫn có thể gọi URL trực tiếp. Cần kiểm tra ở backend cho **từng route và HTTP method**.
+The frontend may hide `Export`, `Delete`, and `Promote` buttons, yet attackers call URLs directly. Enforce checks backend-side on **every route and HTTP method**.
 
-Một cấu hình Spring Security có thể chặn scope ở tầng HTTP, đồng thời service xét vai trò theo tenant và đối tượng:
+A Spring Security config can enforce scopes at the HTTP layer while the service enforces tenant roles and objects:
 
 ```java
 @Configuration
@@ -411,7 +411,7 @@ class ApiSecurityConfiguration {
     SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
         return http
             .securityMatcher("/api/**")
-            .csrf(csrf -> csrf.disable()) // Chỉ khi API stateless dùng bearer.
+            .csrf(csrf -> csrf.disable()) // Only for stateless bearer APIs.
             .sessionManagement(sm -> sm.sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
@@ -426,35 +426,35 @@ class ApiSecurityConfiguration {
 }
 ```
 
-**Không dừng ở `SCOPE_reports:run`.** Một JWT có scope đó chỉ thể hiện quyền API tương ứng theo issuer; service xuất báo cáo còn phải xác nhận subject đang là `TENANT_ADMIN` của tenant trong URL. Dave là admin tenant B, có `SCOPE_reports:run` vẫn không được export tenant A. Quyền tenant không nên suy từ role toàn cục `ROLE_ADMIN` nếu mô hình nghiệp vụ chỉ cấp admin theo tenant.
+**Do not stop at `SCOPE_reports:run`.** A JWT carrying that scope only indicates API-level issuer authorization; the export service must still verify the subject is `TENANT_ADMIN` of the tenant in the URL. Dave, tenant B admin holding `SCOPE_reports:run`, must still be blocked from exporting tenant A. Never infer tenant rights from a global `ROLE_ADMIN` if admin privileges are tenant-scoped.
 
-`csrf.disable()` chỉ thích hợp khi xác thực bearer token qua header và không có xác thực tự động dựa trên cookie; API dùng session/cookie vẫn cần CSRF protection thích hợp.
+`csrf.disable()` is appropriate only for header-based bearer tokens with zero cookie-based automatic auth; session/cookie APIs still require CSRF protection.
 
-Các ca bắt buộc cho function-level:
+Mandatory function-level cases:
 
-- Viewer gọi export/delete/promote và bị chặn, không có job mới hoặc thay đổi database.
-- Tenant admin A thực thi chức năng tại A thành công; dùng quyền đó ở tenant B thất bại.
-- User thiếu scope chức năng bị chặn **dù** có object ACL.
-- User có scope nhưng không có role tenant tương ứng vẫn bị chặn.
-- Người dùng thử một method khác trỏ vào cùng logic: `POST`, `PUT`, `PATCH`, `DELETE`, version cũ của route, bulk route, internal/admin route.
-- Quản trị viên bị thu hồi quyền không thể tiếp tục thực thi hành động mới sau khi membership được cập nhật.
+- Viewer calls export/delete/promote and is blocked, creating no new jobs or DB edits.
+- Tenant A admin succeeds in A; using the same privilege in tenant B fails.
+- User lacking the functional scope is blocked **even when** holding an object ACL.
+- User holding the scope yet lacking the required tenant role is still blocked.
+- Caller tries alternate HTTP methods hitting the same logic: `POST`, `PUT`, `PATCH`, `DELETE`, legacy route versions, bulk routes, internal/admin routes.
+- An admin whose role was revoked cannot perform new actions once membership updates.
 
-Nếu một chức năng chạy bất đồng bộ, kiểm tra cả quyền **khi tạo job**, quyền **khi đọc/tải kết quả** và bối cảnh quyền mà worker dùng để xử lý. Một job ID khó đoán vẫn cần authorization.
+When a function runs asynchronously, check permissions at **job creation**, **result reading/download**, and **worker execution context**. Unpredictable job IDs still require authorization.
 
-## 9. Hợp đồng HTTP khi bị từ chối
+## 9. HTTP Contract on Denial
 
-| Trường hợp | Mã HTTP thường dùng | Điều phải test |
+| Scenario | Common HTTP Status | What to Test |
 |---|---|---|
-| Không có token/credentials hợp lệ | `401 Unauthorized` | Không trả dữ liệu; với bearer có thể có `WWW-Authenticate` phù hợp |
-| Token hợp lệ nhưng thiếu scope/quyền chức năng | `403 Forbidden` | Không tạo side effect; nội dung lỗi không rò tên resource |
-| Resource không tồn tại **hoặc bị che giấu theo policy** | `404 Not Found` | Cùng cấu trúc lỗi, không lộ khác biệt qua body |
-| Payload sai schema hoặc có field cấm theo strict DTO | `400 Bad Request` | Không ghi bất kỳ field nào |
-| Method HTTP không được hỗ trợ | `405 Method Not Allowed` | Không xem đó là chứng cứ có bảo vệ action tương ứng |
-| Xung đột phiên bản hoặc trạng thái nghiệp vụ | `409 Conflict` hoặc `412 Precondition Failed` | Chỉ xử lý sau khi đã vượt qua authorization theo chính sách chống lộ thông tin |
+| Missing/invalid token/credentials | `401 Unauthorized` | No data returned; bearer schemes include appropriate `WWW-Authenticate` |
+| Valid token lacking scope/function permission | `403 Forbidden` | Zero side effects; error omits resource names |
+| Missing resource **or hidden by policy** | `404 Not Found` | Identical error shape, no distinguishing leaks in body |
+| Schema violation or forbidden fields in strict DTO | `400 Bad Request` | Zero fields persisted |
+| Unsupported HTTP method | `405 Method Not Allowed` | Never treat as proof the underlying action is protected |
+| Version or business state conflict | `409 Conflict` or `412 Precondition Failed` | Checked only after authorization per non-disclosure policy |
 
-`401` nghĩa là chưa xác thực được; `403` là đã biết chủ thể nhưng thiếu quyền. Có API cố ý trả `404` cho object không thuộc phạm vi nhìn thấy, nhưng cần thống nhất error body, logging và quan sát để không lộ object qua thông báo, header hoặc thời gian phản hồi. Không nên ép tất cả API phải dùng `404`: chọn quy tắc rồi kiểm chứng nhất quán.
+`401` means unauthenticated; `403` means identified principal lacks permission. Some APIs intentionally return `404` for out-of-scope objects, requiring uniform error bodies, logging, and timing so existence never leaks through messages, headers, or response times. Do not force every API to use `404`: pick a rule and verify it consistently.
 
-Ví dụ lỗi theo `application/problem+json`:
+Error example using `application/problem+json`:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -468,13 +468,13 @@ Cache-Control: no-store
 }
 ```
 
-Không trả `"projectId P1 belongs to tenant A owned by Alice"` cho caller ngoài tenant. Với trường hợp bị từ chối, còn phải kiểm tra header `Location`, `Link`, redirect, ETag và các body được serialize bởi exception handler không chứa thông tin ngoài quyền.
+Never return `"projectId P1 belongs to tenant A owned by Alice"` to out-of-tenant callers. On rejections, verify `Location`, `Link`, redirects, ETag, and exception-handler bodies never leak unauthorized information.
 
-## 10. Viết kiểm thử Spring Security và MockMvc
+## 10. Writing Spring Security and MockMvc Tests
 
-Dùng `spring-boot-starter-test` và `spring-security-test` phù hợp phiên bản Spring Boot trong dự án. Có thể dùng `@SpringBootTest` + `@AutoConfigureMockMvc` để đi qua security filter, controller và service; dùng database test có dữ liệu fixture cụ thể để giữ nguyên enforcement thật.
+Use `spring-boot-starter-test` and `spring-security-test` matching your project's Spring Boot version. Use `@SpringBootTest` + `@AutoConfigureMockMvc` to traverse security filters, controllers, and services, backed by a test database with concrete fixtures so real enforcement runs.
 
-Ví dụ sau **giả định** đã seed fixture A/B, user và P1/P2/P3 giống mục 3. UUID bên dưới là ID minh họa cho fixture; khi áp dụng vào dự án cần tạo fixture tương ứng. Đoạn code tập trung vào các assertion bảo mật, không thay thế toàn bộ file test/repository.
+The example below **assumes** tenants A/B, users, and P1/P2/P3 from Section 3 are seeded. UUIDs below are illustrative fixture IDs; create matching fixtures in your project. The snippet focuses on security assertions rather than replacing full test/repository files.
 
 ```java
 @SpringBootTest
@@ -527,7 +527,7 @@ class ProjectAuthorizationIT {
                 .with(actor("dave", "projects:read")))
             .andExpect(status().isNotFound());
 
-        // Tenant trên URL là B nhưng object P1 thực sự thuộc A.
+        // URL tenant is B, yet object P1 actually belongs to A.
         mvc.perform(get("/api/tenants/{t}/projects/{p}", TENANT_B, P1)
                 .with(actor("dave", "projects:read")))
             .andExpect(status().isNotFound());
@@ -555,13 +555,13 @@ class ProjectAuthorizationIT {
 }
 ```
 
-Trong ví dụ: `jwt()` được import từ `SecurityMockMvcRequestPostProcessors.jwt`, `get/patch` từ `MockMvcRequestBuilders`, các matcher từ `MockMvcResultMatchers`, `assertThat` từ AssertJ. Imports thông thường được IDE thêm khi triển khai.
+In this example: `jwt()` is imported from `SecurityMockMvcRequestPostProcessors.jwt`, `get/patch` from `MockMvcRequestBuilders`, matchers from `MockMvcResultMatchers`, and `assertThat` from AssertJ. Standard imports are added by the IDE upon implementation.
 
-**Quan trọng:** `jwt()` trong Spring Security Test mô phỏng một `JwtAuthenticationToken` đã được xác thực cho request, nhờ đó test được rule scope và policy object/tenant bên trong ứng dụng. Cơ chế này **không kiểm thử việc kiểm tra chữ ký, issuer, audience, thời hạn hoặc thuật toán JWT thật**. Phải có nhóm integration test riêng gửi bearer token được ký từ issuer test/IdP hoặc kiểm thử cấu hình `JwtDecoder` để xác minh xác thực đầu vào. `@WithMockUser` cũng hữu ích cho kiểm thử role đơn giản nhưng không đại diện cho claim/tenant của JWT thật.
+**Important:** `jwt()` in Spring Security Test simulates an authenticated `JwtAuthenticationToken` for the request, enabling tests of scope rules and in-app object/tenant policies. It **does not test verification of real JWT signatures, issuers, audiences, expirations, or algorithms**. Maintain a separate integration test suite sending signed bearer tokens from a test issuer/IdP or testing `JwtDecoder` configuration to verify ingress authentication. `@WithMockUser` is also handy for simple role tests, yet does not model real JWT claims/tenants.
 
-### 10.1. Bộ kiểm thử trường bất hợp lệ
+### 10.1. Testing Forbidden Fields
 
-Nếu hợp đồng PATCH chọn **strict allowlist**, gửi payload chứa field cấm:
+If the PATCH contract chooses a **strict allowlist**, submit a payload with forbidden fields:
 
 ```java
 @Test
@@ -579,13 +579,13 @@ void cannotMassAssignSecuritySensitiveProperties() throws Exception {
                 """))
         .andExpect(status().isBadRequest());
 
-    // Đọc DB sau request để chứng minh không field nào bị thay đổi.
+    // Read DB after request to prove no field was altered.
 }
 ```
 
-Đây là một method bổ sung cho lớp `ProjectAuthorizationIT` ở trên. Muốn `400` đúng, server phải cấu hình từ chối các property ngoài DTO; nếu hợp đồng cho phép bỏ qua field lạ, điều chỉnh expected status và bắt buộc kiểm tra DB không thay đổi các field bị cấm. Cần thêm ca `PATCH` hợp lệ chỉ cập nhật `name`/`description` để xác minh rằng policy không chặn nhầm chức năng chính.
+This adds a method to `ProjectAuthorizationIT` above. For `400` to work, the server must reject properties outside the DTO; if the contract ignores unknown fields, adjust the expected status and assert DB values for forbidden fields remain unchanged. Also add a valid `PATCH` updating only `name`/`description` to verify the policy does not accidentally block legitimate edits.
 
-### 10.2. Bộ kiểm thử chức năng quản trị
+### 10.2. Testing Administrative Functions
 
 ```java
 @Test
@@ -594,7 +594,7 @@ void scopeAloneDoesNotGrantCrossTenantExport() throws Exception {
             .with(actor("dave", "reports:run")))
         .andExpect(status().isNotFound());
 
-    // Thêm assert không có export job mới trong DB/queue.
+    // Also assert no new export job exists in DB/queue.
 }
 
 @Test
@@ -605,9 +605,9 @@ void tenantRoleAloneDoesNotReplaceRequiredScope() throws Exception {
 }
 ```
 
-Kiểm thử route/function ngoài filter là đặc biệt cần thiết: bài test chỉ mock service xuất báo cáo bằng `when(service.export(...)).thenReturn(...)` có thể bỏ qua logic authorization đặt tại service, và sẽ báo xanh ngay cả khi chính sách backend thực đang sai. Cần ít nhất một đường kiểm thử tích hợp đi qua code enforcement thật.
+Testing routes/functions beyond filters is essential: a test mocking the export service via `when(service.export(...)).thenReturn(...)` bypasses service-level authorization logic and passes even when real backend policies are broken. Keep at least one integration path exercising real enforcement code.
 
-### 10.3. Parameterized test theo ma trận
+### 10.3. Matrix-Driven Parameterized Tests
 
 ```java
 @ParameterizedTest
@@ -627,31 +627,31 @@ void readPermissionMatrix(String subject, int expectedStatus)
 }
 ```
 
-Test này sử dụng helper/constants của lớp ở mục 10; với fixture giống bảng và endpoint áp dụng chính sách `404` cho object bị ẩn, nó bảo vệ đầy đủ hai ranh giới object/tenant. Tuy nhiên, status-only vẫn là một lớp kiểm tra: mỗi quyền quan trọng phải có thêm test body và side effect.
+This test uses the helpers/constants from Section 10; with matching fixtures and a `404` hidden-object policy, it guards both object and tenant boundaries. Still, status-only is just one layer: verify bodies and side effects for every critical permission.
 
-Cần lưu ý việc kiểm tra status của `@PreAuthorize` và repository chạy qua Spring proxy. Test gọi trực tiếp method trong cùng object khi tự tạo instance, hoặc mock service/policy thay cho code thật, có thể không thấy aspect security như production.
+Remember that `@PreAuthorize` and repository checks rely on Spring proxies. Tests instantiating classes directly, calling self-invoked methods inside the same object, or mocking services/policies can miss security aspects active in production.
 
-## 11. Kiểm thử sâu: Không rò rỉ dữ liệu và không có side effect
+## 11. Deep Testing: Zero Data Leaks and Zero Side Effects
 
-Một case "bị từ chối đúng HTTP code" có thể vẫn là lỗ hổng nếu server đã xử lý một phần trước khi từ chối. Với write/export/charge, thứ tự xử lý nên là xác thực → phân quyền → validate có tính đến chính sách chống lộ thông tin → mutation, và các cập nhật cần được transaction hóa phù hợp.
+A case returning “the right denial HTTP code” can still be vulnerable if the server performed partial work before denying. For writes/exports/charges, enforce the sequence: authenticate → authorize → validate with non-disclosure policy → mutate, wrapping updates in proper transactions.
 
-Bảng kiểm tra hậu điều kiện:
+Postcondition checklist:
 
-| Hành động trái quyền | Status chưa đủ; cần xác minh thêm |
+| Unauthorized Action | Status Alone Is Insufficient; Also Verify |
 |---|---|
-| `PATCH P1` bởi Bob | Tên, owner, tenant, status, version và audit event không bị thay đổi ngoài hành vi ghi nhận từ chối hợp lệ |
-| `DELETE P1` bởi Dave | Project vẫn tồn tại; liên kết/tác vụ nền không bị xóa |
-| `POST /reports/export` bởi Viewer | Không có export job mới, không tạo file, không gửi email |
-| Bulk edit với `[P1, P3]` | Không sửa P3; nếu chọn all-or-nothing thì P1 cũng không được đổi |
-| GET detail bởi user ngoài ACL | Không có tên project, owner, billing data trong body/header/error |
-| GET list từ tenant B | Không có P1/P2 trong `items`, `count`, `nextCursor`, `facets` và cache |
-| GET báo cáo sau khi bị thu hồi quyền | Không tải được file cũ qua URL hoặc object storage token ngoài thời hạn/chính sách đã định |
+| `PATCH P1` by Bob | Name, owner, tenant, status, version, and audit events unchanged aside from legitimate denial logging |
+| `DELETE P1` by Dave | Project still exists; linked records/background tasks untouched |
+| `POST /reports/export` by Viewer | No export job created, no file written, no email sent |
+| Bulk edit with `[P1, P3]` | P3 untouched; if all-or-nothing, P1 also untouched |
+| GET detail by user outside ACL | No project name, owner, or billing data in body/headers/errors |
+| GET list from tenant B | No P1/P2 in `items`, `count`, `nextCursor`, `facets`, or caches |
+| GET report after permission revoked | Old download URL or object-storage token fails past expiry/policy |
 
-Việc ghi security audit "user bị từ chối" có thể là side effect **được phép** của hệ thống bảo mật; test không nên đòi mọi bảng log đều bất biến. Hãy định nghĩa "không có side effect nghiệp vụ" cụ thể.
+Writing a security audit entry “user denied” may be an **intended** security side effect; tests should not demand all audit tables remain immutable. Define “zero business side effects” explicitly.
 
-### 11.1. Property-based và mutation testing
+### 11.1. Property-Based and Mutation Testing
 
-Sau khi ma trận cơ bản ổn định, có thể sinh ngẫu nhiên kết hợp:
+Once the basic matrix is solid, randomly generate combinations across:
 
 ```text
 subjects      = [alice, bob, chloe, adminA, dave, mallory]
@@ -661,85 +661,85 @@ actions       = [read, patch, delete, export, readBilling]
 properties    = [name, description, ownerId, tenantId, status, billing]
 ```
 
-Với mỗi tổ hợp, dùng oracle quyền độc lập từ policy đã được định nghĩa để so expected. Tránh sao chép nguyên điều kiện production vào oracle: nếu implementation sai, oracle giống hệt cũng sai theo. Những bất biến mạnh có thể viết trực tiếp:
+For each combination, evaluate expected allow/deny against an independent policy oracle. Avoid copying production conditions into the oracle: if implementation logic is flawed, an identical oracle shares the bug. Express strong invariants directly:
 
-- Không tenant nào đọc object của tenant khác.
-- Chỉ owner có role phù hợp hoặc tenant admin mới sửa nội dung cho phép.
-- Không thể thay `tenantId`/`ownerId` qua endpoint nội dung.
-- Mọi request từ chối không tạo hiệu ứng nghiệp vụ.
-- Khi quyền bị thu hồi, những request mới không được tiếp tục thao tác.
+- No tenant ever reads another tenant's objects.
+- Only owners with proper roles or tenant admins modify allowed content.
+- `tenantId`/`ownerId` can never change through content endpoints.
+- Denied requests produce zero business side effects.
+- Revoked permissions block subsequent requests.
 
-Trong mutation testing, thử cố ý bỏ điều kiện `tenant_id`, bỏ `canRead` hoặc nới allowlist field: bộ test phải thất bại. Đây là cách kiểm tra chất lượng **bộ test**, không chỉ chất lượng mã nguồn.
+In mutation testing, intentionally remove `tenant_id` predicates, drop `canRead`, or widen field allowlists: the suite must fail. This validates **the quality of the test suite**, not just the application code.
 
-### 11.2. Kiểm tra race, revoke và cache
+### 11.2. Testing Races, Revocation, and Caches
 
-Kiểm thử các luồng đồng thời:
+Test concurrent flows:
 
-1. Alice bắt đầu update P1; admin thu hồi quyền Alice trước thời điểm ghi.
-2. Bob vừa bị xóa khỏi ACL nhưng tiếp tục gọi GET qua cache.
-3. Hai yêu cầu cùng chuyển owner/status khi `version` đã thay đổi.
-4. Job export được tạo khi user có quyền, nhưng quyền bị thu hồi trước khi tải file.
+1. Alice starts updating P1; admin revokes Alice's permission before the write commits.
+2. Bob is removed from the ACL yet keeps calling GET via cached responses.
+3. Two requests try transferring owner/status when `version` has already advanced.
+4. Export job created while user was authorized, yet permission is revoked before file download.
 
-Hợp đồng cần quy định điểm kiểm tra quyền: thời điểm bắt đầu request, thời điểm commit thay đổi, thời điểm thực hiện job hay thời điểm tải kết quả. Với giao dịch ghi nhạy cảm, ràng buộc quyền tại thao tác cập nhật/commit bằng điều kiện nguyên tử giúp giảm TOCTOU; với job dài, tái kiểm tra ở bước thực thi hoặc tải xuống tùy mô hình nghiệp vụ.
+Contracts must specify where authorization is checked: at request start, at commit time, at job execution, or at download time. For sensitive writes, enforcing permissions atomically inside the update/commit predicate reduces TOCTOU; for long jobs, re-check at execution or download depending on business rules.
 
-Nếu application cache metadata quyền, phải test thời gian vô hiệu hóa sau revoke. Với membership nhúng trong JWT, vai trò cũ có thể còn tới khi token hết hạn trừ khi có kiểm tra server-side hoặc cơ chế thu hồi. Cần xác định SLA chấp nhận được và test theo SLA đó, không giả định revoke sẽ tức thì khi kiến trúc chưa hỗ trợ.
+If the app caches permission metadata, test invalidation latency after revocation. When memberships are embedded in JWTs, old roles persist until token expiry unless server-side checks or revocation mechanisms exist. Define acceptable SLAs and test against them—never assume instant revocation when the architecture does not support it.
 
-## 12. Những lỗi thường làm bộ test "xanh" giả
+## 12. Common Mistakes That Produce “False-Green” Suites
 
-| Cách kiểm thử | Khoảng trống còn lại | Cách bổ sung |
+| Testing Practice | Remaining Gap | How to Fix |
 |---|---|---|
-| Chỉ thử API không token và token của admin | Không kiểm tra object ownership, tenant A/B, role thấp | Dùng nhiều user/resource đối chứng trong cùng tenant và khác tenant |
-| Chỉ assert `403`/`404` | Mutation có thể đã thực thi trước khi trả lỗi | Assert database, queue/job, side effect không đổi |
-| Dùng mock service trả `403` | Không chứng minh policy thật của service/repository | Integration test qua security filter, service và DB |
-| Dùng `jwt()` là cho rằng JWT validator đã an toàn | MockJwt bỏ qua signature/issuer/audience/expiration | Test JWT thực với decoder/issuer test |
-| Chỉ test detail GET | List, count, export, search, cache, nested bị quên | Test mọi bề mặt có đọc dữ liệu |
-| Chỉ test field ở response | Mass assignment qua POST/PUT/PATCH chưa được kiểm tra | Tấn công input với field cấm, assert persisted state |
-| Chỉ test URL hiển thị ở frontend | Route quản trị có thể gọi trực tiếp | Gọi endpoint/HTTP method trực tiếp từ test |
-| Dùng fixture cùng tenant và cùng ACL cho mọi user | Không phát hiện BOLA | Tạo same-tenant foreign object |
-| Test với H2 trong khi production dùng PostgreSQL RLS | Isolation/locking/RLS khác | Dùng Testcontainers hoặc DB giống production khi cần kiểm chứng SQL/policy |
-| Để `@Transactional` bao cả test và chỉ đọc data trong transaction đó | Dễ gây hiểu sai về commit, event, worker và transaction khác | Kiểm tra trạng thái sau commit ở transaction độc lập |
+| Testing only unauthenticated and admin tokens | Misses object ownership, tenant A/B, lower roles | Use contrasting users/resources within and across tenants |
+| Asserting `403`/`404` only | Mutation may have run before returning error | Assert DB, queues/jobs, and side effects stay unchanged |
+| Mocking services to return `403` | Proves nothing about real service/repository policy | Integration tests through security filters, services, and DB |
+| Assuming `jwt()` proves JWT validation | MockJwt skips signature/issuer/audience/expiration | Test real JWTs with decoder/test issuer |
+| Testing GET detail only | Lists, counts, exports, search, caches, nested routes missed | Test every data-reading surface |
+| Checking response fields only | Mass assignment via POST/PUT/PATCH untested | Send forbidden fields and assert persisted DB state |
+| Testing only frontend-visible URLs | Admin routes can be called directly | Call endpoints/HTTP methods directly from tests |
+| Fixtures share same tenant and ACL for all users | Fails to catch BOLA | Seed same-tenant foreign objects |
+| Testing on H2 while production uses PostgreSQL RLS | Different isolation/locking/RLS semantics | Use Testcontainers or production-like DB for SQL/policy tests |
+| Wrapping whole test in `@Transactional` and reading inside it | Masks commit, event, worker, and cross-TX behavior | Inspect post-commit state from an independent transaction |
 
-Ngoài các test tự động, có thể dùng công cụ proxy để đổi ID, tenant, method, JSON field và scope trong môi trường test được phép. Dù dùng công cụ gì, cần giữ log trace và dữ liệu fixture đủ rõ để tái hiện.
+Beyond automated tests, proxy tools can tamper with IDs, tenants, methods, JSON fields, and scopes in authorized test environments. Regardless of tooling, retain clear trace logs and fixtures for reproducibility.
 
-## 13. Quy trình triển khai test trong dự án
+## 13. Practical Project Testing Workflow
 
-Một lộ trình thực dụng:
+A pragmatic workflow:
 
-1. **Đọc hợp đồng API/OpenAPI**: liệt kê endpoint, method, role/scope, resource hierarchy, request/response schema, field nhạy cảm, hành vi `401/403/404`.
-2. **Vẽ permission matrix**: tạo ít nhất hai tenant, hai object cùng tenant với owner/ACL khác nhau, một admin của tenant khác, một user không có membership.
-3. **Gắn oracle độc lập**: từ yêu cầu nghiệp vụ, viết expected allow/deny và expected visible/writable fields, không copy nguyên implementation.
-4. **Chạy happy path**: Alice, Bob, Admin A được các quyền đã mô tả; tránh viết toàn test âm tính rồi bỏ sót API bị khóa quá mức.
-5. **Chạy negative cases**: IDOR, đổi tenant URL, mixed batch, role thấp, scope thiếu, extra fields, nested ID mismatch, method variation.
-6. **Xác minh hậu điều kiện**: response body/header an toàn, database và side effect không bị thay đổi.
-7. **Chạy tích hợp với security thật**: kiểm tra JWT signature/claims, DB policy, transaction và cache/RLS nếu có; thử revoke và concurrency.
-8. **Đưa vào CI**: test ma trận ổn định mỗi thay đổi, test concurrency/cache nặng hơn ở pipeline thích hợp, báo rõ fixture và endpoint gây thất bại.
+1. **Read the API/OpenAPI contract**: list endpoints, methods, roles/scopes, resource hierarchies, request/response schemas, sensitive fields, and `401/403/404` behaviors.
+2. **Draw the permission matrix**: create at least two tenants, two same-tenant objects with distinct owners/ACLs, another tenant's admin, and an unaffiliated user.
+3. **Attach an independent oracle**: derive expected allow/deny and visible/writable fields from business rules, never copying implementation code.
+4. **Run happy paths**: Alice, Bob, and Admin A succeed on permitted actions so overly strict rules are caught too.
+5. **Run negative cases**: IDOR, URL tenant swapping, mixed batches, lower roles, missing scopes, extra fields, nested ID mismatches, method variations.
+6. **Verify postconditions**: safe response bodies/headers, zero unintended DB or side-effect changes.
+7. **Run real security integration**: test JWT signatures/claims, DB policies, transactions, and caches/RLS if present; test revocation and concurrency.
+8. **Wire into CI**: run deterministic matrix tests on every change, heavier concurrency/cache suites in appropriate pipelines, reporting failing fixtures and endpoints clearly.
 
-### 13.1. Ví dụ bảng theo dõi test trong PR
+### 13.1. Example PR Test-Tracking Table
 
-| ID | Mục tiêu | Input chính | Expected |
+| ID | Goal | Key Input | Expected |
 |---|---|---|---|
-| AUTHZ-01 | Chặn chưa đăng nhập | No token → GET P1 | `401` |
-| AUTHZ-02 | Chủ sở hữu đọc được | Alice/A/P1 | `200`, chỉ field công khai |
+| AUTHZ-01 | Block unauthenticated | No token → GET P1 | `401` |
+| AUTHZ-02 | Owner can read | Alice/A/P1 | `200`, public fields only |
 | AUTHZ-03 | Same-tenant IDOR | Chloe/A/P1 | `404` |
-| AUTHZ-04 | Cross-tenant bằng URL A | Dave/A/P1 | `404` |
-| AUTHZ-05 | Path tenant khác resource | Dave/B/P1 | `404` |
-| AUTHZ-06 | ACL chỉ đọc không sửa | Bob/PATCH P1 | `403`, DB không đổi |
-| AUTHZ-07 | Không được mass assignment | Alice/PATCH P1 có `ownerId` | `400` strict, DB không đổi |
-| AUTHZ-08 | Field nhạy cảm không lộ | Bob/GET P1 | Không có `billingAccountNumber`/`internalNotes` |
-| AUTHZ-09 | Billing chỉ cho tenant admin | Bob/GET P1/billing | `403` theo hợp đồng, không lộ |
-| AUTHZ-10 | Chức năng export giới hạn tenant | Dave có scope/export A | Bị chặn, không tạo job |
-| AUTHZ-11 | Thiếu scope | Admin A không có scope export | `403` |
-| AUTHZ-12 | Mixed bulk | Alice export `[P1,P3]` | Không xuất dữ liệu P3 |
-| AUTHZ-13 | Revoke ACL | Bob mất ACL P1 | Request mới bị chặn theo SLA |
-| AUTHZ-14 | Caching | Sau Alice đọc P1, Dave đọc URL | Không lấy body/cache của Alice |
+| AUTHZ-04 | Cross-tenant via URL A | Dave/A/P1 | `404` |
+| AUTHZ-05 | Path tenant mismatches resource | Dave/B/P1 | `404` |
+| AUTHZ-06 | Read-only ACL cannot write | Bob/PATCH P1 | `403`, DB unchanged |
+| AUTHZ-07 | Prevent mass assignment | Alice/PATCH P1 with `ownerId` | `400` strict, DB unchanged |
+| AUTHZ-08 | Sensitive fields hidden | Bob/GET P1 | No `billingAccountNumber`/`internalNotes` |
+| AUTHZ-09 | Billing restricted to tenant admin | Bob/GET P1/billing | `403` per contract, zero leaks |
+| AUTHZ-10 | Export scoped to tenant | Dave with scope/export A | Blocked, zero jobs created |
+| AUTHZ-11 | Missing scope | Admin A lacking export scope | `403` |
+| AUTHZ-12 | Mixed bulk | Alice exports `[P1,P3]` | Never exports P3 data |
+| AUTHZ-13 | ACL revocation | Bob loses ACL on P1 | New requests blocked within SLA |
+| AUTHZ-14 | Caching | After Alice reads P1, Dave requests URL | Never receives Alice's cached body |
 
-Nếu API có thêm phân quyền dựa trên trạng thái (ví dụ `DRAFT` mới cho sửa, `CLOSED` chỉ cho đọc), bổ sung trạng thái vào ma trận. **Authorization là hàm của dữ liệu và ngữ cảnh hiện tại**, không chỉ một bảng role bất biến.
+If the API adds state-based permissions (e.g., editable only in `DRAFT`, read-only in `CLOSED`), add state to the matrix. **Authorization is a function of live data and context**, not a static role table.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Tìm lỗ hổng BOLA và tenant leak
+### Exercise 1 — Spot BOLA and Tenant Leaks
 
-Cho service:
+Given service:
 
 ```java
 @GetMapping("/tenants/{tenantId}/invoices/{invoiceId}")
@@ -750,40 +750,40 @@ public InvoiceDto getInvoice(@PathVariable UUID tenantId,
 }
 ```
 
-Hãy viết ít nhất sáu test theo ba user: một owner invoice, một user cùng tenant không có quyền invoice, một admin tenant khác. Cần kiểm tra gì ngoài status? Phác thảo phiên bản service có membership, `tenantId` và object ACL; mô tả liệu câu SQL `findByIdAndTenantId` đã đủ hay chưa.
+Write at least six tests across three users: an invoice owner, a same-tenant user lacking access to the invoice, and another tenant's admin. What must be verified beyond HTTP status? Sketch a service version checking membership, `tenantId`, and object ACLs; explain whether `findByIdAndTenantId` alone suffices.
 
-*Đối chiếu:* SQL tenant-scoped là cần nhưng chưa đủ cho membership và quyền object; response phải lọc field; negative tests xác minh không lộ tổng tiền, thông tin khách hàng và metadata của tenant khác.
+*Reference check:* tenant-scoped SQL is necessary yet insufficient for membership and object ACLs; responses must filter fields; negative tests must confirm totals, customer details, and foreign-tenant metadata never leak.
 
-### Bài tập 2 — Bảo vệ field và mass assignment
+### Exercise 2 — Field Protection and Mass Assignment
 
-Một endpoint `PATCH /users/{id}` nhận trực tiếp `UserEntity` gồm `displayName`, `email`, `role`, `tenantId`, `isVerified`. Người dùng chỉ được đổi `displayName` của chính mình. Hãy:
+`PATCH /users/{id}` binds directly to `UserEntity` containing `displayName`, `email`, `role`, `tenantId`, and `isVerified`. Users may only change their own `displayName`. Tasks:
 
-1. Thiết kế `UpdateProfileRequest` chỉ chứa field cho phép.
-2. Chọn hợp đồng xử lý extra field: reject hay ignore; giải thích.
-3. Viết test gửi `role: "ADMIN"`, `tenantId` mới, `isVerified: true` và assert persistent state không đổi.
-4. Viết test một update hợp lệ vẫn thành công.
+1. Design `UpdateProfileRequest` containing only permitted fields.
+2. Choose an extra-field policy (reject vs ignore) and justify it.
+3. Write a test sending `role: "ADMIN"`, a new `tenantId`, and `isVerified: true`, asserting persistent state stays unchanged.
+4. Write a test confirming valid updates still succeed.
 
-### Bài tập 3 — Chặn BFLA trong báo cáo
+### Exercise 3 — Preventing BFLA in Reports
 
-Tenant A có viewer, admin; tenant B có admin. Endpoint `POST /tenants/{id}/reports/export` tạo export job bất đồng bộ và `GET /exports/{jobId}/download` trả file đã tạo. Hãy thiết kế ca test chứng minh viewer A không tạo được job, admin B không thể tạo job cho A, và admin B không thể tải báo cáo do admin A tạo ra khi biết `jobId`.
+Tenant A has a viewer and an admin; tenant B has an admin. `POST /tenants/{id}/reports/export` starts an async export job and `GET /exports/{jobId}/download` returns the generated file. Design test cases proving viewer A cannot start jobs, admin B cannot start jobs for A, and admin B cannot download reports created by admin A even when knowing `jobId`.
 
-*Gợi ý:* cần kiểm tra quyền **cả hai thời điểm**: tạo job và tải file, đồng thời khẳng định không có metadata/file từ tenant A lộ trong error response.
+*Hint:* check permissions at **both points**—job creation and file download—and verify no tenant A metadata/files leak in error responses.
 
-### Bài tập 4 — Viết property-based authorization test
+### Exercise 4 — Property-Based Authorization Test
 
-Tạo danh sách 2 tenant × 3 role × 3 object × 5 action. Viết oracle quyền từ bảng policy độc lập, sinh ngẫu nhiên 500 case, ghi lại seed để tái hiện và assert không có cross-tenant success. Thử cố ý bỏ điều kiện tenant trên repository và chứng minh ít nhất một test phải đỏ.
+Build 2 tenants × 3 roles × 3 objects × 5 actions. Write an independent policy oracle, generate 500 random cases, log the seed for reproducibility, and assert zero cross-tenant successes. Intentionally remove the repository tenant filter and confirm at least one test turns red.
 
-## 15. Checklist trước khi kết luận API đủ bảo vệ
+## 15. Checklist Before Declaring an API Properly Protected
 
-- [ ] Có fixture nhiều tenant, nhiều subject, nhiều object cùng tenant và ACL khác nhau.
-- [ ] Mỗi endpoint/action có test positive và negative theo permission matrix.
-- [ ] Query/detail/list/nested/bulk/search/aggregate/export/download đều bị giới hạn theo tenant và object.
-- [ ] Quyền admin được ràng buộc đúng tenant; scope/JWT không được coi là toàn bộ quyết định ủy quyền.
-- [ ] Field đọc được và field ghi được được whitelist độc lập; test mass assignment, PATCH/PUT/JSON Patch.
-- [ ] Status `401/403/404`, body/header và thông báo lỗi tuân thủ hợp đồng, không tiết lộ dữ liệu ngoài quyền.
-- [ ] Những thao tác bị từ chối không thay đổi trạng thái nghiệp vụ, không tạo export job hay gọi dịch vụ ngoài.
-- [ ] Đã kiểm tra cache/DB query/RLS, thay đổi membership, race condition và job bất đồng bộ khi có liên quan.
-- [ ] Có test qua security filter/controller/service/database thật; có test xác thực JWT độc lập với `jwt()` mock.
-- [ ] Kịch bản regressions chạy được trong CI với fixture và policy rõ ràng.
+- [ ] Fixtures cover multiple tenants, subjects, same-tenant objects, and distinct ACLs.
+- [ ] Every endpoint/action has positive and negative tests matching the permission matrix.
+- [ ] Detail/list/nested/bulk/search/aggregate/export/download paths are all scoped by tenant and object.
+- [ ] Admin privileges are constrained to the proper tenant; scopes/JWTs are never treated as the entire authorization decision.
+- [ ] Readable and writable fields are independently allowlisted; mass assignment, PATCH/PUT/JSON Patch are tested.
+- [ ] `401/403/404` statuses, bodies/headers, and error messages follow contract without leaking unauthorized data.
+- [ ] Denied operations leave business state untouched, create no export jobs, and trigger no external calls.
+- [ ] Caching, DB queries/RLS, membership revocation, race conditions, and async jobs are tested where applicable.
+- [ ] Tests traverse real security filters, controllers, services, and databases; JWT verification is tested independently of `jwt()` mocks.
+- [ ] Regression scenarios run in CI with clear fixtures and policies.
 
-**Nguyên tắc cần nhớ:** Test "người dùng đã đăng nhập có thể gọi API" không chứng minh phân quyền đúng. Một bộ test REST API có giá trị phải chứng minh đồng thời **ai**, **trong tenant nào**, **trên đối tượng nào**, **thực hiện hành động gì**, **được đọc/ghi trường nào**, và quan trọng nhất là **việc bị từ chối không để lại dữ liệu hay hiệu ứng nghiệp vụ trái phép**.
+**Principle to remember:** Testing “a logged-in user can call the API” proves nothing about authorization. A valuable REST API test suite proves **who**, **in which tenant**, **on which object**, **performing which action**, **reading/writing which fields**, and above all that **denials leave zero unauthorized data or business effects behind**.

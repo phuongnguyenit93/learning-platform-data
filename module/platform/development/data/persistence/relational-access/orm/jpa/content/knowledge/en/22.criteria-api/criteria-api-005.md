@@ -1,11 +1,11 @@
-# Dùng ParameterExpression để tách cấu trúc và giá trị trong Criteria API
+# Using ParameterExpression to Separate Structure and Values in Criteria API
 
-Trong **Jakarta Persistence (JPA)**, Criteria API cho phép tạo truy vấn bằng các đối tượng Java thay vì viết toàn bộ câu JPQL dưới dạng chuỗi. Truy vấn thường gồm hai phần có vai trò khác nhau:
+In **Jakarta Persistence (JPA)**, Criteria API lets you construct queries using Java objects instead of writing the entire JPQL query as a string. A query typically consists of two parts with distinct roles:
 
-1. **Cấu trúc truy vấn:** entity nào được đọc, quan hệ nào được join, field nào được lọc, điều kiện được ghép bằng `AND` hay `OR`, kết quả có được sắp xếp và tổng hợp hay không.
-2. **Giá trị đầu vào:** mã danh mục, ngưỡng giá, trạng thái, khoảng thời gian hoặc ID mà một lần thực thi cụ thể cần sử dụng.
+1. **Query structure:** which entity is read, which relationships are joined, which fields are filtered, whether predicates combine with `AND` or `OR`, and whether results are sorted and aggregated.
+2. **Input values:** the category code, price threshold, status, time range, or ID needed by a specific execution.
 
-**`ParameterExpression<T>`** là cơ chế tiêu chuẩn của Criteria API để thể hiện một **vị trí nhận giá trị có kiểu** trong cây truy vấn. Thay vì nhúng sẵn `"ACTIVE"` hoặc `100000` vào biểu thức điều kiện, ta tạo parameter lúc xây query rồi gắn giá trị lúc thực thi:
+**`ParameterExpression<T>`** is the standard Criteria API mechanism for representing a **typed value placeholder** in the query tree. Instead of baking `"ACTIVE"` or `100000` directly into a condition expression, you create a parameter while building the query and bind its value at execution time:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -29,22 +29,22 @@ query.setParameter(minPrice, new BigDecimal("100000.00"));
 List<Product> results = query.getResultList();
 ```
 
-Cấu trúc **`price >= :minPrice`** được dựng bằng Criteria API. Giá trị **100000.00** chỉ được cung cấp khi chạy truy vấn. Ta có thể dùng cùng một cấu trúc truy vấn để chạy với `200000.00`, `500000.00` hoặc giá khác mà không phải dựng lại điều kiện bằng chuỗi.
+The **`price >= :minPrice`** structure is built using Criteria API. The value **100000.00** is supplied only when executing the query. You can run the same query structure with `200000.00`, `500000.00`, or another price without rebuilding the condition via string manipulation.
 
-Bài học này đi từ khái niệm tới ví dụ Java có kiểu, lọc động, tham số ngày giờ, enum, `LIKE`, `IN`, joins, aggregate, bulk update/delete và các lỗi thường gặp.
+This lesson progresses from concepts to typed Java examples, dynamic filtering, temporal parameters, enums, `LIKE`, `IN`, joins, aggregates, bulk updates/deletes, and common pitfalls.
 
-> **Điểm mấu chốt:** `ParameterExpression<T>` biểu diễn **giá trị dữ liệu**, không biểu diễn tên entity, tên field, hướng sắp xếp, toán tử hay một đoạn JPQL tùy ý. Cấu trúc truy vấn do ứng dụng quyết định; giá trị được truyền riêng qua `setParameter(...)`.
+> **Key takeaway:** `ParameterExpression<T>` represents **data values**, not entity names, field names, sort directions, operators, or arbitrary JPQL fragments. Query structure is determined by the application; values are supplied separately via `setParameter(...)`.
 
-## 1. Vì sao cần tách cấu trúc và giá trị?
+## 1. Why separate structure and values?
 
-Giả sử có chức năng tìm sản phẩm:
+Suppose you have a product search feature:
 
-- Danh mục: `"keyboard"`.
-- Giá tối thiểu: `100000.00`.
-- Trạng thái: `ACTIVE`.
-- Tên chứa: `"wireless"`.
+- Category: `"keyboard"`.
+- Minimum price: `100000.00`.
+- Status: `ACTIVE`.
+- Name contains: `"wireless"`.
 
-Cấu trúc logic của truy vấn là:
+The logical structure of the query is:
 
 ```text
 SELECT Product
@@ -57,9 +57,9 @@ WHERE Category.slug = ?
 ORDER BY Product.price ASC
 ```
 
-Các dấu hỏi đại diện cho **dữ liệu đầu vào thay đổi theo request**.
+The question marks represent **input data that varies per request**.
 
-Nếu đưa dữ liệu trực tiếp vào cấu trúc dạng chuỗi:
+If you embed data directly into string-based structure:
 
 ```java
 String jpql =
@@ -67,9 +67,9 @@ String jpql =
     userInput + "'";
 ```
 
-code có thể gặp lỗi escape ký tự, truy vấn khó tái sử dụng và nguy cơ JPQL injection nếu nhận chuỗi không đáng tin từ bên ngoài.
+code can suffer from character-escaping bugs, poor query reusability, and JPQL injection risks when accepting untrusted external strings.
 
-Với Criteria API, ta biểu diễn cấu trúc bằng các đối tượng:
+With Criteria API, you represent structure using objects:
 
 ```java
 Root<Product> p = cq.from(Product.class);
@@ -80,7 +80,7 @@ ParameterExpression<String> nameParam =
 cq.where(cb.equal(p.get("name"), nameParam));
 ```
 
-Sau đó cung cấp giá trị:
+Then supply the value:
 
 ```java
 em.createQuery(cq)
@@ -88,12 +88,12 @@ em.createQuery(cq)
     .getResultList();
 ```
 
-JPA provider kiểm soát cách chuyển câu truy vấn thành SQL và bind giá trị theo cơ chế truy vấn có tham số. Giá trị không được tự diễn giải như một đoạn biểu thức JPQL chỉ vì nó chứa dấu nháy, dấu ngoặc hoặc từ khóa SQL.
+The JPA provider controls how the query is translated to SQL and binds values through parameterized query mechanisms. A value will not be interpreted as a JPQL expression fragment merely because it contains quotes, parentheses, or SQL keywords.
 
-### 1.1. Minh họa hai lớp trách nhiệm
+### 1.1. Illustrating the two layers of responsibility
 
 ```text
-        GIAI ĐOẠN DỰNG TRUY VẤN
+         QUERY BUILDING PHASE
   +-----------------------------------+
   | CriteriaBuilder                   |
   | CriteriaQuery<Product>            |
@@ -102,12 +102,12 @@ JPA provider kiểm soát cách chuyển câu truy vấn thành SQL và bind gi�
   | ParameterExpression<BigDecimal>   |
   +-----------------------------------+
                    |
-                   | cấu trúc ổn định
+                   | stable structure
                    v
   WHERE product.price >= :minPrice
                    |
                    v
-         GIAI ĐOẠN THỰC THI
+           EXECUTION PHASE
   +-----------------------------------+
   | TypedQuery<Product>               |
   | setParameter(minPrice, 100000)    |
@@ -121,22 +121,22 @@ JPA provider kiểm soát cách chuyển câu truy vấn thành SQL và bind gi�
                 Database
 ```
 
-Sự tách biệt này giúp:
+This separation provides:
 
-- **Dễ kiểm soát dữ liệu đầu vào:** các giá trị được bind qua API thay vì nối chuỗi.
-- **Kiểu dữ liệu rõ ràng hơn:** `ParameterExpression<BigDecimal>` khác `ParameterExpression<String>`.
-- **Có thể tái sử dụng logic dựng truy vấn:** thay giá trị mà không thay biểu thức điều kiện.
-- **Dễ viết lọc động:** cấu trúc thay đổi theo những bộ lọc được bật, còn giá trị của các bộ lọc vẫn được bind riêng.
-- **Có cơ hội tận dụng cache kế hoạch truy vấn:** những lần thực thi có cùng hình dạng truy vấn có thể được provider/database tái sử dụng, nhưng không được bảo đảm tuyệt đối trên mọi hệ thống.
+- **Cleaner control over input data:** values are bound via the API instead of string concatenation.
+- **Explicit data types:** `ParameterExpression<BigDecimal>` is distinct from `ParameterExpression<String>`.
+- **Reusable query-building logic:** swap values without altering predicate expressions.
+- **Cleaner dynamic filtering:** structure adapts to enabled filters while filter values remain separately bound.
+- **Opportunities for query plan caching:** executions sharing the same query shape may be reused by the provider/database, though never unconditionally guaranteed on every system.
 
-## 2. Mô hình dữ liệu dùng trong bài
+## 2. Data model used in this lesson
 
-Ta dùng hệ thống danh mục sản phẩm đơn giản, có hai entity:
+We use a simple product catalog system with two entities:
 
-- `Category`: danh mục, có khóa `id`, mã `slug` và tên.
-- `Product`: sản phẩm, có tên, giá, tồn kho, trạng thái, thời gian tạo và tham chiếu `Category`.
+- `Category`: product category with `id`, `slug`, and display name.
+- `Product`: product with name, price, stock quantity, status, creation timestamp, and a `Category` reference.
 
-Sơ đồ:
+Diagram:
 
 ```text
 +-------------------------+
@@ -148,7 +148,7 @@ Sơ đồ:
 +-------------------------+
             1
             |
-            | @ManyToOne từ Product
+            | @ManyToOne from Product
             |
             *
 +-------------------------+
@@ -165,9 +165,9 @@ Sơ đồ:
 +-------------------------+
 ```
 
-### 2.1. Schema quan hệ
+### 2.1. Relational schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE categories (
@@ -194,17 +194,17 @@ CREATE TABLE products (
 );
 ```
 
-Dữ liệu giả định:
+Sample data:
 
-**Danh mục**
+**Categories**
 
 | id | slug | display_name |
 | ---: | --- | --- |
-| 10 | keyboard | Bàn phím |
-| 20 | mouse | Chuột |
-| 30 | monitor | Màn hình |
+| 10 | keyboard | Keyboard |
+| 20 | mouse | Mouse |
+| 30 | monitor | Monitor |
 
-**Sản phẩm**
+**Products**
 
 | id | name | category_id | price | stock_quantity | status |
 | ---: | --- | ---: | ---: | ---: | --- |
@@ -214,9 +214,9 @@ Dữ liệu giả định:
 | 104 | Gaming Mouse | 20 | 780000.00 | 3 | INACTIVE |
 | 105 | 27-inch Monitor | 30 | 4200000.00 | 8 | ACTIVE |
 
-Các ví dụ truy vấn giả định dữ liệu đã persist/commit và không có transaction khác thay đổi hàng trong khi mô tả kết quả.
+Query examples assume data has been persisted/committed and no concurrent transaction modifies rows while describing results.
 
-### 2.2. Enum trạng thái
+### 2.2. Status enum
 
 ```java
 package com.example.catalog;
@@ -228,9 +228,9 @@ public enum ProductStatus {
 }
 ```
 
-Dùng enum trong Java giúp tránh những chuỗi trạng thái không được kiểm soát. JPA sẽ ánh xạ enum theo annotation `@Enumerated` của entity.
+Using a Java enum prevents uncontrolled status strings. JPA maps the enum according to the entity's `@Enumerated` annotation.
 
-### 2.3. Entity Category
+### 2.3. Category entity
 
 ```java
 package com.example.catalog;
@@ -270,7 +270,7 @@ public class Category {
 }
 ```
 
-### 2.4. Entity Product
+### 2.4. Product entity
 
 ```java
 package com.example.catalog;
@@ -340,24 +340,24 @@ public class Product {
 }
 ```
 
-Các ví dụ Java trong bài dùng `jakarta.persistence.*`, tức Jakarta Persistence. Với ứng dụng cũ dùng `javax.persistence.*`, namespace import và môi trường chạy cần được điều chỉnh.
+Java examples in this lesson use `jakarta.persistence.*` (Jakarta Persistence). In legacy applications using `javax.persistence.*`, import namespaces and runtime environments must be adjusted accordingly.
 
-## 3. Những thành phần cốt lõi của Criteria API
+## 3. Core components of Criteria API
 
-Một truy vấn Criteria cơ bản sử dụng:
+A basic Criteria query uses:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `CriteriaBuilder` | Factory để tạo CriteriaQuery, Predicate, ParameterExpression và các expression khác. |
-| `CriteriaQuery<T>` | Đại diện cho cấu trúc truy vấn SELECT trả kiểu `T`. |
-| `Root<T>` | Entity gốc trong mệnh đề FROM. |
-| `Path<T>` | Đường dẫn đến một thuộc tính đã ánh xạ. |
-| `Join<X,Y>` | Biểu diễn phép nối quan hệ từ entity `X` đến `Y`. |
-| `Predicate` | Biểu thức điều kiện trong WHERE, HAVING hoặc ON. |
-| `ParameterExpression<T>` | Placeholder có kiểu cho một giá trị sẽ bind khi thực thi. |
-| `TypedQuery<T>` | Truy vấn đã được tạo từ CriteriaQuery và có thể bind parameter, phân trang, thực thi. |
+| `CriteriaBuilder` | Factory for `CriteriaQuery`, `Predicate`, `ParameterExpression`, and other expressions. |
+| `CriteriaQuery<T>` | Represents a SELECT query structure returning type `T`. |
+| `Root<T>` | Root entity in the FROM clause. |
+| `Path<T>` | Path to a mapped attribute. |
+| `Join<X,Y>` | Represents a relationship join from entity `X` to `Y`. |
+| `Predicate` | Conditional expression in WHERE, HAVING, or ON. |
+| `ParameterExpression<T>` | Typed placeholder for a value bound at execution time. |
+| `TypedQuery<T>` | Executable query created from `CriteriaQuery` supporting parameter binding, pagination, and execution. |
 
-Một ví dụ không có parameter riêng:
+An example without an explicit parameter:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -374,9 +374,9 @@ List<Product> products =
     em.createQuery(cq).getResultList();
 ```
 
-Ví dụ này tạo một điều kiện bằng giá trị Java `ProductStatus.ACTIVE` truyền trực tiếp cho `cb.equal`.
+This example constructs an equality predicate with the Java value `ProductStatus.ACTIVE` passed directly to `cb.equal`.
 
-Nếu ứng dụng muốn **dùng cùng cấu trúc cho nhiều trạng thái**, ta có thể thay bằng `ParameterExpression<ProductStatus>`:
+If the application wants to **reuse the same structure across multiple statuses**, you can substitute `ParameterExpression<ProductStatus>`:
 
 ```java
 ParameterExpression<ProductStatus> statusParam =
@@ -392,17 +392,17 @@ query.setParameter(statusParam, ProductStatus.ACTIVE);
 List<Product> activeProducts = query.getResultList();
 ```
 
-**Không phải mọi giá trị Java đưa vào CriteriaBuilder đều nguy hiểm hoặc trở thành đoạn SQL thô.** `cb.equal(path, value)` vẫn là API có kiểu và provider có thể xử lý giá trị an toàn. Lợi thế riêng của `ParameterExpression` là **thể hiện rõ placeholder tách khỏi cấu trúc truy vấn**, làm việc bind giá trị được quyết định ở giai đoạn thực thi và thuận lợi cho việc tái sử dụng logic.
+**Not every Java value passed to `CriteriaBuilder` is unsafe or becomes raw SQL.** `cb.equal(path, value)` is still a typed API and providers handle values safely. The distinct benefit of `ParameterExpression` is **explicitly representing a placeholder separated from query structure**, deferring value binding to execution time and facilitating logic reuse.
 
-## 4. Tạo ParameterExpression<T>
+## 4. Creating ParameterExpression<T>
 
-Phương thức quan trọng nhất:
+The primary factory method:
 
 ```java
 <T> ParameterExpression<T> parameter(Class<T> paramClass, String name)
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 ParameterExpression<String> nameParam =
@@ -421,22 +421,22 @@ ParameterExpression<LocalDateTime> createdAfterParam =
     cb.parameter(LocalDateTime.class, "createdAfter");
 ```
 
-Mỗi parameter chứa thông tin quan trọng:
+Each parameter holds key metadata:
 
-1. **Kiểu giá trị `T`**, chẳng hạn `BigDecimal` hoặc `ProductStatus`.
-2. **Tên parameter** nếu có, chẳng hạn `"minPrice"`.
-3. **Vị trí trong cấu trúc truy vấn** nơi parameter được dùng.
+1. **Value type `T`**, such as `BigDecimal` or `ProductStatus`.
+2. **Parameter name** if supplied, such as `"minPrice"`.
+3. **Position in the query structure** where the parameter is referenced.
 
-Một `ParameterExpression<T>` là biểu thức có kiểu trong Criteria API và đồng thời cung cấp metadata của query parameter. Khi tạo nó, ta **chưa truyền giá trị**.
+A `ParameterExpression<T>` is a typed expression in Criteria API and also serves as query parameter metadata. When creating it, you **have not yet supplied a value**.
 
-### 4.1. Parameter có tên
+### 4.1. Named parameters
 
 ```java
 ParameterExpression<String> categorySlug =
     cb.parameter(String.class, "categorySlug");
 ```
 
-Có thể hiểu về mặt khái niệm như named parameter `:categorySlug` trong JPQL:
+Conceptually, this corresponds to the named parameter `:categorySlug` in JPQL:
 
 ```jpql
 SELECT p
@@ -445,42 +445,42 @@ JOIN p.category c
 WHERE c.slug = :categorySlug
 ```
 
-Nhưng trong Criteria API, thay vì gõ `:categorySlug` vào chuỗi, ta truyền chính object parameter vào biểu thức:
+In Criteria API, however, instead of typing `:categorySlug` inside a string, you pass the parameter object itself into the expression:
 
 ```java
 cq.where(cb.equal(category.get("slug"), categorySlug));
 ```
 
-### 4.2. Parameter không có tên
+### 4.2. Unnamed parameters
 
-CriteriaBuilder cũng có overload:
+`CriteriaBuilder` also has an overload:
 
 ```java
 ParameterExpression<BigDecimal> price =
     cb.parameter(BigDecimal.class);
 ```
 
-Đây là **unnamed parameter**. Nếu dùng cách này, nên giữ tham chiếu đến object để bind:
+This creates an **unnamed parameter**. When using this form, keep a reference to the object for binding:
 
 ```java
 TypedQuery<Product> query = em.createQuery(cq);
 query.setParameter(price, new BigDecimal("500000.00"));
 ```
 
-Không nên tự suy ra số vị trí `1` hay `2` rồi dùng `setParameter(1, ...)` với unnamed Criteria parameters: việc provider trình bày tham số không tên trong SQL không có nghĩa ứng dụng đã định nghĩa JPQL positional parameter ổn định.
+Do not guess positional numbers `1` or `2` and call `setParameter(1, ...)` for unnamed Criteria parameters: how a provider renders unnamed parameters in SQL does not mean the application defined a stable JPQL positional parameter.
 
-### 4.3. Parameter có tên và không tên: chọn cách nào?
+### 4.3. Named vs unnamed parameters: which to choose?
 
-| Lựa chọn | Ưu điểm | Điều cần lưu ý |
+| Option | Advantages | Points to note |
 | --- | --- | --- |
-| `cb.parameter(T.class, "name")` | Dễ đọc, có thể bind bằng tên hoặc object nếu phù hợp. | Tên phải thống nhất, tránh trùng/nhầm kiểu giữa các parameter. |
-| `cb.parameter(T.class)` | Không phải quản lý tên chuỗi. | Phải giữ `ParameterExpression<T>` để bind; không tự suy diễn positional index. |
+| `cb.parameter(T.class, "name")` | Readable; can bind by name or by object reference when appropriate. | Names must remain consistent; avoid duplicate names or type mismatches. |
+| `cb.parameter(T.class)` | No need to manage string names. | Must retain the `ParameterExpression<T>` reference to bind; never assume positional indices. |
 
-Với nhiều điều kiện động, parameter **có tên ngữ nghĩa rõ** thường giúp đọc và chẩn đoán dễ hơn, nhưng bind bằng object vẫn là lựa chọn có kiểm soát.
+With many dynamic filters, **semantically named** parameters make reading and diagnostics easier, while binding by object reference remains the safest controlled choice.
 
-## 5. Đặt ParameterExpression vào Predicate
+## 5. Placing ParameterExpression inside a Predicate
 
-Giả sử tìm sản phẩm có giá không nhỏ hơn `:minPrice`:
+Suppose you look up products priced at least `:minPrice`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -501,16 +501,16 @@ Predicate priceCondition = cb.greaterThanOrEqualTo(
 cq.select(p).where(priceCondition);
 ```
 
-Ở đây:
+Here:
 
-- `p.<BigDecimal>get("price")` là một `Path<BigDecimal>`.
-- `minPrice` là `ParameterExpression<BigDecimal>`.
-- `cb.greaterThanOrEqualTo(...)` ghép hai expression cùng miền so sánh.
-- `cq.where(...)` đưa predicate vào cấu trúc truy vấn.
+- `p.<BigDecimal>get("price")` is a `Path<BigDecimal>`.
+- `minPrice` is a `ParameterExpression<BigDecimal>`.
+- `cb.greaterThanOrEqualTo(...)` combines two expressions over a comparable domain.
+- `cq.where(...)` attaches the predicate to the query structure.
 
-**Chưa có giá cụ thể nào được gắn** lúc dựng predicate.
+**No concrete price has been bound** while constructing the predicate.
 
-Thực thi:
+Execution:
 
 ```java
 TypedQuery<Product> query = em.createQuery(cq);
@@ -523,58 +523,58 @@ query.setParameter(
 List<Product> results = query.getResultList();
 ```
 
-Với dữ liệu mẫu, kết quả gồm các sản phẩm có giá từ 500000.00 trở lên: #102, #104 và #105, nếu không có điều kiện bổ sung.
+Against the sample dataset, the products priced 500000.00 or higher are #102, #104, and #105, assuming no extra conditions.
 
-### 5.1. Vì sao có `<BigDecimal>get("price")`?
+### 5.1. Why write `<BigDecimal>get("price")`?
 
-Phương thức `Path.get(String)` trả một path dựa trên tên thuộc tính. Khi làm việc với overload generic của CriteriaBuilder, ta có thể chỉ định kiểu:
+`Path.get(String)` returns a path based on the attribute name. When calling generic overloads on `CriteriaBuilder`, you can specify the type witness:
 
 ```java
 p.<BigDecimal>get("price")
 ```
 
-để compiler hiểu đối số là biểu thức `BigDecimal`.
+so the compiler knows the argument is a `BigDecimal` expression.
 
-Nếu dự án có **JPA static metamodel**, có thể dùng dạng:
+If the project uses the **JPA static metamodel**, you can write:
 
 ```java
 p.get(Product_.price)
 ```
 
-để tăng khả năng kiểm tra tên thuộc tính lúc biên dịch. `Product_` cần được annotation processor tạo ra; nó không tự có trong một Java project chưa cấu hình metamodel generation.
+to enable compile-time checks on attribute names. `Product_` must be generated by an annotation processor; it does not exist automatically in a Java project lacking metamodel generation setup.
 
-Dù dùng string-based path hay metamodel, `ParameterExpression<BigDecimal>` vẫn tách phần **giá trị** khỏi phần **cấu trúc**.
+Whether using string-based paths or the metamodel, `ParameterExpression<BigDecimal>` still separates **values** from **structure**.
 
-## 6. Gắn giá trị bằng TypedQuery.setParameter()
+## 6. Binding values with TypedQuery.setParameter()
 
-Sau khi `em.createQuery(cq)` trả `TypedQuery<Product>`, ta bind giá trị.
+Once `em.createQuery(cq)` returns `TypedQuery<Product>`, you bind parameter values.
 
-### 6.1. Bind bằng chính ParameterExpression
+### 6.1. Binding by the ParameterExpression object itself
 
 ```java
 query.setParameter(minPrice, new BigDecimal("100000.00"));
 ```
 
-Đây là cách rất rõ ràng vì object `minPrice` chính là placeholder đã dùng khi dựng query.
+This is very clear because `minPrice` is the exact placeholder object used while building the query.
 
-Dạng chung:
+General signature:
 
 ```java
 query.setParameter(Parameter<T> parameter, T value);
 ```
 
-`ParameterExpression<T>` có thể được truyền vào overload nhận `Parameter<T>`.
+`ParameterExpression<T>` can be passed directly to the overload accepting `Parameter<T>`.
 
-### 6.2. Bind bằng tên
+### 6.2. Binding by name
 
-Nếu tạo named parameter:
+If you created a named parameter:
 
 ```java
 ParameterExpression<BigDecimal> minPrice =
     cb.parameter(BigDecimal.class, "minPrice");
 ```
 
-có thể bind theo tên được khai báo:
+you can bind using the declared name:
 
 ```java
 query.setParameter(
@@ -583,30 +583,30 @@ query.setParameter(
 );
 ```
 
-Tuy nhiên, khi tên bị đổi trong cây truy vấn, một chuỗi `"minPrice"` ở nơi khác có thể không được sửa theo. Vì vậy, **bind bằng tham chiếu parameter** thường giảm khả năng gõ nhầm tên.
+However, if a name changes in the query tree, a string `"minPrice"` elsewhere might be missed. Thus, **binding by parameter reference** reduces typo risks.
 
-### 6.3. Không cần viết dấu hai chấm trong tên
+### 6.3. Do not include a colon in the name
 
-Khi tạo:
+When creating:
 
 ```java
 cb.parameter(BigDecimal.class, "minPrice");
 ```
 
-tên parameter là `"minPrice"`, **không phải `":minPrice"`**.
+the parameter name is `"minPrice"`, **not `":minPrice"`**.
 
-Cú pháp `:minPrice` là cách JPQL text biểu diễn named parameter; còn tên truyền cho CriteriaBuilder/setParameter chỉ là tên logic.
+The `:minPrice` syntax is how JPQL text denotes a named parameter; the name passed to `CriteriaBuilder`/`setParameter` is purely the logical name.
 
-### 6.4. Parameter khác tên field
+### 6.4. Parameter name need not match field name
 
-Có thể đặt:
+You can name it:
 
 ```java
 ParameterExpression<BigDecimal> threshold =
     cb.parameter(BigDecimal.class, "threshold");
 ```
 
-rồi dùng:
+and use:
 
 ```java
 cb.greaterThanOrEqualTo(
@@ -615,11 +615,11 @@ cb.greaterThanOrEqualTo(
 );
 ```
 
-Tên `"threshold"` không cần trùng với tên field `"price"`. Nó mô tả **vai trò giá trị**; còn `get("price")` mô tả **thuộc tính được truy vấn**.
+`"threshold"` does not have to match the `"price"` field name. It describes the **role of the value**, while `get("price")` identifies the **queried attribute**.
 
-## 7. Ví dụ hoàn chỉnh: tìm sản phẩm theo danh mục và giá
+## 7. Complete example: finding products by category and price
 
-Đây là ví dụ end-to-end nhỏ, có thể đặt trong một service Java SE sử dụng `RESOURCE_LOCAL` EntityManagerFactory.
+Here is a small end-to-end example suitable for a Java SE service using a `RESOURCE_LOCAL` `EntityManagerFactory`.
 
 ```java
 package com.example.catalog;
@@ -693,7 +693,7 @@ public final class ProductSearchService {
 }
 ```
 
-Cách gọi:
+Calling it:
 
 ```java
 List<Product> keyboards = service
@@ -703,9 +703,9 @@ List<Product> keyboards = service
     );
 ```
 
-Theo dữ liệu mẫu, hai sản phẩm keyboard có giá ít nhất 400000.00 là #101 và #102. Chúng được sắp xếp theo giá tăng dần.
+In the sample data, the two keyboard products priced at least 400000.00 are #101 and #102, sorted by ascending price.
 
-### 7.1. Truy vấn tương đương trong JPQL
+### 7.1. Equivalent JPQL query
 
 ```jpql
 SELECT p
@@ -716,11 +716,11 @@ WHERE c.slug = :categorySlug
 ORDER BY p.price ASC, p.id ASC
 ```
 
-Viết bằng Criteria API dài hơn, nhưng cấu trúc có thể được tạo theo điều kiện ứng dụng, ghép nhiều predicate và giữ tham chiếu đến các parameter một cách tường minh.
+Criteria API is more verbose, yet the structure can be assembled dynamically by application logic, compose multiple predicates, and retain explicit typed parameter references.
 
-### 7.2. SQL minh họa
+### 7.2. Illustrative SQL
 
-JPA provider có thể tạo SQL tương tự:
+The JPA provider might emit SQL similar to:
 
 ```sql
 SELECT p.id, p.category_id, p.name, p.price,
@@ -733,33 +733,33 @@ WHERE c.slug = ?
 ORDER BY p.price ASC, p.id ASC;
 ```
 
-Hai giá trị `"keyboard"` và `400000.00` được bind riêng. Tên placeholder, SQL dialect, cách chọn cột và phương pháp bind thực tế do provider/driver quyết định.
+The two values `"keyboard"` and `400000.00` are bound separately. Placeholder syntax, SQL dialect, column projection, and exact binding mechanics are determined by the provider and driver.
 
-**Không giả định provider luôn tạo đúng chuỗi SQL trên.** Điều quan trọng là ngữ nghĩa query và việc tham số được cung cấp riêng.
+**Do not assume the provider will always emit this exact SQL string.** What matters is query semantics and keeping parameters supplied separately.
 
-### 7.3. Chỉ mở EntityManager để thực thi
+### 7.3. Opening EntityManager only for execution
 
-Trong ví dụ, mỗi lời gọi tạo và đóng EntityManager. `EntityManagerFactory` có thể được chia sẻ như tài nguyên dùng chung trong ứng dụng; `EntityManager` không được chia sẻ tùy tiện giữa các thread.
+In the example, each invocation opens and closes an `EntityManager`. `EntityManagerFactory` may be shared as an application-wide resource; `EntityManager` must never be shared arbitrarily across threads.
 
-Các truy vấn SELECT có thể chạy không cần explicit transaction trong một số cấu hình, nhưng nếu kết quả cần snapshot nhất quán hoặc phải tham gia luồng đọc-ghi, transaction boundary phải được thiết kế phù hợp. `ParameterExpression` không điều khiển transaction.
+SELECT queries may run without an explicit transaction in some configurations, yet if results require a consistent snapshot or participate in read-write workflows, transaction boundaries must be designed appropriately. `ParameterExpression` does not control transactions.
 
-## 8. Tái sử dụng cấu trúc truy vấn với nhiều bộ giá trị
+## 8. Reusing a query structure with multiple value sets
 
-Giả sử ứng dụng cần cùng một bộ lọc:
+Suppose the application runs the same filter:
 
 ```text
 category.slug = :slug
 AND product.price >= :minPrice
 ```
 
-nhưng chạy cho hai request:
+for two requests:
 
 - Request A: `slug = "keyboard"`, `minPrice = 100000`.
 - Request B: `slug = "mouse"`, `minPrice = 200000`.
 
-Không cần xây query bằng cách nối lại chuỗi giá trị vào `WHERE`.
+There is no need to reconstruct queries by splicing values into `WHERE` strings.
 
-Có thể tạo hai `TypedQuery` từ cùng một cấu trúc Criteria đã hoàn thành:
+You can build two `TypedQuery` instances from the same completed Criteria structure:
 
 ```java
 TypedQuery<Product> queryA = em.createQuery(cq);
@@ -781,11 +781,11 @@ queryB.setParameter(
 List<Product> second = queryB.getResultList();
 ```
 
-Ở đây `cq`, `slugParam` và `minParam` được tạo trong cùng một quá trình dựng query. Cấu trúc giữ nguyên; **hai TypedQuery riêng** có bộ parameter bindings riêng.
+Here `cq`, `slugParam`, and `minParam` were created during the same query-building phase. The structure stays fixed; **two separate `TypedQuery` instances** carry distinct parameter bindings.
 
-### 8.1. Một TypedQuery có thể bind lại giá trị không?
+### 8.1. Can a single TypedQuery rebind values?
 
-Trong một đơn vị công việc, ứng dụng cũng có thể set lại parameter trước lần thực thi mới:
+Within a single unit of work, an application can also rebind parameters before executing again:
 
 ```java
 TypedQuery<Product> query = em.createQuery(cq);
@@ -805,25 +805,25 @@ query.setParameter(
 List<Product> second = query.getResultList();
 ```
 
-Tuy nhiên, không nên chia sẻ cùng `TypedQuery` cho nhiều request/thread. Một `TypedQuery` là đối tượng có **trạng thái mutable** như parameter bindings, giới hạn kết quả và hints.
+However, do not share the same `TypedQuery` across requests or threads. A `TypedQuery` holds **mutable state** such as parameter bindings, result bounds, and hints.
 
-Nếu muốn dùng lại cấu trúc cho nhiều request, có thể giữ **logic dựng query** trong một factory/helper, nhưng mỗi request nên tạo EntityManager/TypedQuery và binding riêng trong phạm vi vòng đời phù hợp.
+To reuse construction logic across requests, keep **the query builder** in a factory/helper while having each request obtain its own `EntityManager`/`TypedQuery` and bindings within an appropriate lifecycle scope.
 
-### 8.2. Đừng sửa cây CriteriaQuery đang được sử dụng bởi nhiều luồng
+### 8.2. Do not mutate a CriteriaQuery tree shared across threads
 
-`CriteriaQuery` có các thao tác thay đổi cấu trúc như `where()`, `select()` và `orderBy()`. Không nên coi một instance CriteriaQuery mutable là đối tượng có thể bị nhiều thread cùng chỉnh sửa an toàn.
+`CriteriaQuery` provides mutating methods like `where()`, `select()`, and `orderBy()`. Never treat a mutable `CriteriaQuery` instance as safe for concurrent modification across threads.
 
-Một lựa chọn rõ ràng là:
+A clean approach:
 
-1. Viết một method tạo CriteriaQuery và các ParameterExpression.
-2. Mỗi request gọi method đó hoặc dùng một cấu trúc đã hoàn tất trong phạm vi được kiểm soát.
-3. Mỗi request tạo TypedQuery riêng từ EntityManager phù hợp.
-4. Bind giá trị riêng.
-5. Không chỉnh sửa cấu trúc sau khi bắt đầu thực thi các query cần tính ổn định.
+1. Write a method creating the `CriteriaQuery` and its `ParameterExpression`s.
+2. Have each request invoke that method or read an immutable completed structure within a controlled scope.
+3. Have each request create its own `TypedQuery` from its `EntityManager`.
+4. Bind values independently.
+5. Never mutate the query structure once execution begins where stability is expected.
 
-## 9. ParameterExpression có tên và tính nhất quán
+## 9. Named ParameterExpressions and consistency
 
-Trong Criteria API, một tên parameter được dùng để xác định một binding logic. Khi có nhiều giá trị khác nhau, nên tạo các parameter có tên phân biệt:
+In Criteria API, a parameter name identifies a logical binding. When handling distinct values, create parameters with distinct names:
 
 ```java
 ParameterExpression<BigDecimal> minPrice =
@@ -833,10 +833,10 @@ ParameterExpression<BigDecimal> maxPrice =
     cb.parameter(BigDecimal.class, "maxPrice");
 ```
 
-Tránh tạo hai parameter có **cùng tên nhưng nghĩa hoặc kiểu khác nhau**:
+Avoid creating two parameters with **the same name but different meanings or types**:
 
 ```java
-// Không nên: cùng tên "amount" nhưng hai ý nghĩa khác.
+// Avoid: same name "amount" for two different concepts.
 ParameterExpression<BigDecimal> first =
     cb.parameter(BigDecimal.class, "amount");
 
@@ -844,11 +844,11 @@ ParameterExpression<Integer> second =
     cb.parameter(Integer.class, "amount");
 ```
 
-Điều này có thể gây mơ hồ hoặc lỗi khi provider xử lý query parameters.
+This causes ambiguity or errors when the provider resolves query parameters.
 
-### 9.1. Một parameter được dùng nhiều lần
+### 9.1. Reusing one parameter in multiple places
 
-Nếu điều kiện dùng cùng **một giá trị logic**, có thể dùng cùng object parameter ở nhiều vị trí:
+If conditions share the **same logical value**, reuse the same parameter object in multiple positions:
 
 ```java
 ParameterExpression<String> keyword =
@@ -863,17 +863,17 @@ Predicate categoryMatches =
 cq.where(cb.or(nameMatches, categoryMatches));
 ```
 
-Sau đó bind **một lần**:
+Then bind **once**:
 
 ```java
 query.setParameter(keyword, "%wireless%");
 ```
 
-Cả hai điều kiện sử dụng cùng mẫu `LIKE`. Hãy reuse chính `ParameterExpression` khi cần cùng giá trị, thay vì tạo hai parameter cùng tên một cách không kiểm soát.
+Both predicates share the same `LIKE` pattern. Reuse the exact `ParameterExpression` instance when the same value is needed, rather than carelessly creating two parameters with the same name.
 
-### 9.2. Có thể kiểm tra metadata parameter
+### 9.2. Inspecting parameter metadata
 
-Các query JPA cung cấp cơ chế xem parameter:
+JPA queries expose parameter inspection methods:
 
 ```java
 for (jakarta.persistence.Parameter<?> parameter
@@ -884,15 +884,15 @@ for (jakarta.persistence.Parameter<?> parameter
 }
 ```
 
-Với parameter có tên, `getName()` trả tên đã khai báo. Query cũng có các API như `isBound(...)` hoặc `getParameterValue(...)` để hỗ trợ kiểm tra binding khi cần.
+For named parameters, `getName()` returns the declared name. `Query` also provides methods like `isBound(...)` or `getParameterValue(...)` for inspecting bindings when needed.
 
-Những API này hữu ích để chẩn đoán nhưng không thay thế việc thiết kế một cấu trúc binding rõ ràng ngay từ đầu.
+These APIs aid diagnostics, though they do not replace designing a clear binding structure upfront.
 
-## 10. So sánh ParameterExpression với literal value
+## 10. Comparing ParameterExpression with literal values
 
-Có ba cách viết gần nhau nhưng cần hiểu sự khác biệt.
+Three closely related styles differ in important ways.
 
-### 10.1. Dùng giá trị trực tiếp
+### 10.1. Passing a value directly
 
 ```java
 cb.equal(
@@ -901,9 +901,9 @@ cb.equal(
 );
 ```
 
-Cấu trúc query chứa một điều kiện được xây với **giá trị Java đã biết lúc dựng**.
+The query structure embeds a predicate constructed with a **Java value known at build time**.
 
-### 10.2. Dùng CriteriaBuilder.literal()
+### 10.2. Using CriteriaBuilder.literal()
 
 ```java
 cb.equal(
@@ -912,9 +912,9 @@ cb.equal(
 );
 ```
 
-`cb.literal(...)` tạo một **literal expression** đại diện giá trị đã biết trong cây Criteria. Nó không tương đương với việc viết một đoạn SQL tùy ý, và provider có thể quyết định biểu diễn literal bằng SQL literal hoặc JDBC bind parameter nội bộ.
+`cb.literal(...)` builds a **literal expression** representing a known value in the Criteria tree. It is not equivalent to emitting raw arbitrary SQL text, and the provider may render it either as an SQL literal or as an internal JDBC bind parameter.
 
-### 10.3. Dùng ParameterExpression
+### 10.3. Using ParameterExpression
 
 ```java
 ParameterExpression<ProductStatus> statusParam =
@@ -923,7 +923,7 @@ ParameterExpression<ProductStatus> statusParam =
 cb.equal(p.get("status"), statusParam);
 ```
 
-Tại đây cấu trúc ghi rõ vị trí **chưa có giá trị cụ thể**. Giá trị sẽ được cung cấp sau:
+Here the structure explicitly marks a slot **whose concrete value is not yet set**. The value is provided later:
 
 ```java
 query.setParameter(
@@ -932,25 +932,25 @@ query.setParameter(
 );
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Cách dùng | Giá trị quyết định khi nào? | Có object parameter để bind lúc chạy? |
+| Usage | When is value decided? | Has parameter object to bind at runtime? |
 | --- | --- | --- |
-| `cb.equal(path, value)` | Khi dựng expression | Không, theo cách này |
-| `cb.literal(value)` | Khi dựng expression | Không |
-| `cb.parameter(Type.class, "name")` | Khi thực thi TypedQuery | Có |
+| `cb.equal(path, value)` | At expression build time | Not explicitly this way |
+| `cb.literal(value)` | At expression build time | No |
+| `cb.parameter(Type.class, "name")` | At `TypedQuery` execution time | Yes |
 
-**Không nên nói rằng `cb.literal(value)` luôn gây SQL injection.** Nó là expression do CriteriaBuilder tạo, không phải tự nối raw JPQL. Tuy nhiên, khi cần một **hình dạng truy vấn dùng với nhiều giá trị**, `ParameterExpression` thể hiện ý định tốt hơn.
+**Do not claim that `cb.literal(value)` always causes SQL injection.** It is a Criteria expression managed by the provider, not raw JPQL string concatenation. Nonetheless, when you want **one query shape reused across multiple values**, `ParameterExpression` communicates that intent better.
 
-## 11. An toàn dữ liệu đầu vào và giới hạn của parameterization
+## 11. Input safety and the limits of parameterization
 
-Giả sử tên tìm kiếm đến từ HTTP:
+Suppose a search term arrives over HTTP:
 
 ```text
 GET /products?name=Wireless%20Keyboard
 ```
 
-Ứng dụng có thể bind trực tiếp:
+The application can bind it directly:
 
 ```java
 ParameterExpression<String> nameParam =
@@ -964,41 +964,41 @@ query.setParameter(
 );
 ```
 
-Giá trị request được đưa vào vị trí **data parameter**, không trở thành tên bảng, alias hay một mệnh đề WHERE mới.
+The request value enters as a **data parameter**, never becoming a table name, alias, or new `WHERE` clause.
 
-### 11.1. Điều parameterization có thể giúp tránh
+### 11.1. What parameterization prevents
 
-Nó giảm nguy cơ ghép chuỗi JPQL không an toàn:
+It eliminates unsafe JPQL string concatenation:
 
 ```java
-// Không nên tự nối input vào cấu trúc query.
+// Do not concatenate input directly into query structure.
 String jpql =
     "SELECT p FROM Product p WHERE p.name = '" +
     requestName +
     "'";
 ```
 
-Nếu input chứa dấu nháy, chuỗi, toán tử hoặc từ khóa, việc nối chuỗi có thể phá cú pháp hoặc thay ý nghĩa query.
+If input contains quotes, strings, operators, or keywords, string concatenation can break syntax or alter query meaning.
 
-Dùng `ParameterExpression` tránh cách xây dựng đó.
+Using `ParameterExpression` avoids that pattern.
 
-### 11.2. Điều parameterization không tự giải quyết
+### 11.2. What parameterization does NOT solve by itself
 
-Parameterization **không tự bảo đảm**:
+Parameterization **does not automatically ensure**:
 
-- Người dùng có quyền xem mọi sản phẩm/tenant.
-- Giá nhập hợp lệ hoặc nằm trong giới hạn nghiệp vụ.
-- Chuỗi `LIKE` được xử lý theo đúng ý muốn với ký tự `%` và `_`.
-- Một danh sách IDs không quá dài.
-- Query không làm lộ dữ liệu nhạy cảm.
-- Cấu trúc sort/filter tùy chọn đã được whitelist.
-- Transaction isolation và concurrency đáp ứng yêu cầu.
+- The user is authorized to view those products/tenants.
+- Entered prices are valid or within business bounds.
+- `LIKE` patterns handle `%` and `_` according to intent.
+- An ID list is bounded in size.
+- The query avoids exposing sensitive data.
+- Dynamic sort/filter structures are properly whitelisted.
+- Transaction isolation and concurrency satisfy requirements.
 
-**Giá trị được bind an toàn** là một tầng bảo vệ quan trọng, nhưng validation, authorization, tenant isolation và giới hạn tài nguyên vẫn phải được xử lý riêng.
+**Safe parameter binding** is an important protective layer, while validation, authorization, tenant isolation, and resource limits still must be enforced separately.
 
-## 12. Dùng parameter với nhiều loại dữ liệu
+## 12. Using parameters across multiple data types
 
-`ParameterExpression<T>` có khả năng kiểm tra kiểu ở mức Java generic và trong runtime/provider. Đây là một trong các lợi ích của Criteria API.
+`ParameterExpression<T>` enforces types via Java generics and runtime/provider checks. This is one of Criteria API's strengths.
 
 ### 12.1. String
 
@@ -1011,7 +1011,7 @@ cq.where(cb.equal(c.<String>get("slug"), slug));
 query.setParameter(slug, "keyboard");
 ```
 
-Không truyền một `Long` vào parameter kiểu `String`.
+Never pass a `Long` into a `String` parameter.
 
 ### 12.2. BigDecimal
 
@@ -1028,7 +1028,7 @@ cq.where(
 query.setParameter(min, new BigDecimal("120000.00"));
 ```
 
-Nên dùng `BigDecimal` cho tiền tệ theo mapping phù hợp, không thay bằng `double` chỉ vì người dùng nhập số thập phân. Khi bind, giữ đúng precision/scale và validation nghiệp vụ.
+Use `BigDecimal` for monetary fields matching the mapping, rather than `double` just because users enter decimals. Preserve precision/scale and business validation when binding.
 
 ### 12.3. Enum
 
@@ -1044,7 +1044,7 @@ cq.where(cb.equal(
 query.setParameter(state, ProductStatus.ACTIVE);
 ```
 
-Dù database lưu `"ACTIVE"` qua `@Enumerated(EnumType.STRING)`, parameter trong Criteria API vẫn có kiểu Java `ProductStatus`. Không nhất thiết phải bind chuỗi `"ACTIVE"` thay cho enum.
+Even though the database stores `"ACTIVE"` via `@Enumerated(EnumType.STRING)`, the Criteria API parameter uses the Java type `ProductStatus`. You do not need to pass the string `"ACTIVE"` instead of the enum.
 
 ### 12.4. Long ID
 
@@ -1060,18 +1060,18 @@ cq.where(cb.equal(
 query.setParameter(id, 101L);
 ```
 
-Giá trị `101L` là `Long`, phù hợp với khóa `Long id`.
+`101L` is a `Long`, matching the `Long id` primary key.
 
 ### 12.5. Boolean
 
-Giả sử một entity khác có field `Boolean enabled`:
+Suppose another entity has a `Boolean enabled` field:
 
 ```java
 ParameterExpression<Boolean> enabled =
     cb.parameter(Boolean.class, "enabled");
 ```
 
-Parameter primitive `boolean` không thể dùng làm generic type `T`; dùng wrapper `Boolean.class`. Nếu field Java là primitive `boolean`, vẫn có thể biểu diễn predicate bằng expression tương ứng và parameter kiểu `Boolean`.
+Primitive `boolean` cannot be used as generic type argument `T`; use wrapper `Boolean.class`. Even if the Java field is primitive `boolean`, predicates can still be built with the matching expression and a `Boolean` parameter.
 
 ### 12.6. LocalDateTime
 
@@ -1092,13 +1092,13 @@ query.setParameter(
 );
 ```
 
-`LocalDateTime` là kiểu trong `java.time`. Jakarta Persistence hỗ trợ nhiều kiểu java.time phổ biến; không cần mặc định chuyển tất cả sang `java.util.Date`.
+`LocalDateTime` belongs to `java.time`. Jakarta Persistence supports common `java.time` types; there is no need to convert everything to `java.util.Date`.
 
-**Chú ý:** `LocalDateTime` không chứa timezone. Nếu ứng dụng phân tích khoảng thời gian theo múi giờ người dùng, phải có quy tắc chuyển múi giờ tại API/domain trước khi bind, hoặc dùng kiểu temporal có thông tin offset/instant và mapping phù hợp.
+**Note:** `LocalDateTime` carries no timezone. If the application interprets time windows in the user's timezone, apply timezone conversion rules in the API/domain layer before binding, or use a temporal type with offset/instant semantics and matching mapping.
 
-## 13. Khoảng giá: nhiều parameter trong BETWEEN
+## 13. Price ranges: multiple parameters in BETWEEN
 
-Một tính năng lọc phổ biến:
+A common filter requirement:
 
 ```text
 minPrice <= product.price <= maxPrice
@@ -1122,7 +1122,7 @@ Predicate priceBetween = cb.between(
 cq.where(priceBetween);
 ```
 
-Bind:
+Binding:
 
 ```java
 query.setParameter(
@@ -1135,9 +1135,9 @@ query.setParameter(
 );
 ```
 
-`BETWEEN` thường bao gồm **cả hai biên**. Với giá tối thiểu 200000 và tối đa 1000000, dữ liệu mẫu cho #101, #103 và #104 nếu không có điều kiện trạng thái.
+`BETWEEN` typically includes **both endpoints**. With minimum 200000 and maximum 1000000, the sample data yields #101, #103, and #104 when no status filter applies.
 
-### 13.1. Kiểm tra trước khi bind
+### 13.1. Validating before binding
 
 ```java
 if (min.compareTo(BigDecimal.ZERO) < 0
@@ -1146,9 +1146,9 @@ if (min.compareTo(BigDecimal.ZERO) < 0
 }
 ```
 
-Dù parameter có kiểu đúng, giá trị vẫn có thể không hợp lệ về nghiệp vụ. `BigDecimal` không tự giới hạn giá âm hay buộc min không lớn hơn max.
+Even when parameter types match, values can still violate business rules. `BigDecimal` does not prevent negative prices or ensure `min <= max`.
 
-### 13.2. Có thể dùng hai điều kiện thay BETWEEN
+### 13.2. Using two conditions instead of BETWEEN
 
 ```java
 Predicate lower = cb.greaterThanOrEqualTo(
@@ -1164,26 +1164,26 @@ Predicate upper = cb.lessThanOrEqualTo(
 cq.where(cb.and(lower, upper));
 ```
 
-Hai predicate cho phép bật/tắt từng biên độc lập. Đây là cơ sở của lọc động khi người dùng chỉ nhập min hoặc chỉ nhập max.
+Separate predicates allow toggling each bound independently. This is the foundation of dynamic filtering when a user enters only `min` or only `max`.
 
-## 14. Lọc động: tạo cấu trúc theo bộ lọc được chọn
+## 14. Dynamic filtering: adapting structure to selected filters
 
-Một trang tìm kiếm thường có những điều kiện **tùy chọn**:
+A search page often has **optional** filters:
 
-- `status`: có hoặc không.
-- `categorySlug`: có hoặc không.
-- `minPrice`: có hoặc không.
-- `maxPrice`: có hoặc không.
-- `nameContains`: có hoặc không.
+- `status`: present or absent.
+- `categorySlug`: present or absent.
+- `minPrice`: present or absent.
+- `maxPrice`: present or absent.
+- `nameContains`: present or absent.
 
-Có hai câu hỏi cần tách:
+Separate two questions:
 
-1. **Predicate nào nên tồn tại trong query?** Đây là quyết định về cấu trúc.
-2. **Giá trị của predicate là gì?** Đây là phần `ParameterExpression`/binding.
+1. **Which Predicates should exist in the query?** This is a structural decision.
+2. **What are the values of those Predicates?** This is the `ParameterExpression`/binding part.
 
-Nếu filter không xuất hiện, thường nên **không tạo predicate** tương ứng, thay vì tạo predicate bằng `= NULL` một cách máy móc.
+When a filter is absent, you generally **omit the corresponding predicate** rather than mechanically inserting `= NULL`.
 
-### 14.1. DTO đầu vào
+### 14.1. Input DTO
 
 ```java
 package com.example.catalog;
@@ -1199,9 +1199,9 @@ public record ProductFilter(
 ) {}
 ```
 
-Một giá trị `null` ở đây có nghĩa **filter đó không được bật**; đây là quy ước của DTO, không phải quy tắc mặc định của JPQL.
+Here `null` means **the filter is disabled**; that is a DTO convention, not a built-in JPQL rule.
 
-### 14.2. Dựng Predicate và lưu cả binding
+### 14.2. Building Predicates while tracking bindings
 
 ```java
 package com.example.catalog;
@@ -1226,7 +1226,7 @@ public final class DynamicProductSearch {
         Root<Product> p = cq.from(Product.class);
         List<Predicate> conditions = new ArrayList<>();
 
-        // 1. Chỉ thêm join nếu có categorySlug.
+        // 1. Add join only if categorySlug is present.
         ParameterExpression<String> categoryParam = null;
         if (filter.categorySlug() != null) {
             Join<Product, Category> c =
@@ -1243,7 +1243,7 @@ public final class DynamicProductSearch {
             );
         }
 
-        // 2. Chỉ thêm status condition nếu có filter.
+        // 2. Add status condition only if provided.
         ParameterExpression<ProductStatus> statusParam = null;
         if (filter.status() != null) {
             statusParam = cb.parameter(
@@ -1257,7 +1257,7 @@ public final class DynamicProductSearch {
             ));
         }
 
-        // 3. Giá tối thiểu.
+        // 3. Minimum price.
         ParameterExpression<BigDecimal> minParam = null;
         if (filter.minPrice() != null) {
             minParam = cb.parameter(
@@ -1273,7 +1273,7 @@ public final class DynamicProductSearch {
             );
         }
 
-        // 4. Giá tối đa.
+        // 4. Maximum price.
         ParameterExpression<BigDecimal> maxParam = null;
         if (filter.maxPrice() != null) {
             maxParam = cb.parameter(
@@ -1289,7 +1289,7 @@ public final class DynamicProductSearch {
             );
         }
 
-        // 5. Tên có chứa chuỗi.
+        // 5. Name substring match.
         ParameterExpression<String> nameParam = null;
         if (filter.nameContains() != null) {
             nameParam =
@@ -1313,7 +1313,7 @@ public final class DynamicProductSearch {
 
         TypedQuery<Product> query = em.createQuery(cq);
 
-        // Binding chỉ các parameter đã đưa vào query.
+        // Bind only parameters included in the query.
         if (categoryParam != null) {
             query.setParameter(
                 categoryParam,
@@ -1358,7 +1358,7 @@ public final class DynamicProductSearch {
 }
 ```
 
-Lời gọi ví dụ:
+Example call:
 
 ```java
 ProductFilter filter = new ProductFilter(
@@ -1373,25 +1373,25 @@ List<Product> products =
     new DynamicProductSearch().search(em, filter);
 ```
 
-Trong dữ liệu mẫu, kết quả là `Wireless Keyboard`.
+On the sample data, the result is `Wireless Keyboard`.
 
-### 14.3. Vì sao chỉ bind những parameter đã dùng?
+### 14.3. Why bind only parameters actually used?
 
-Trong mẫu trên, nếu `filter.maxPrice() == null`:
+In the pattern above, when `filter.maxPrice() == null`:
 
-- Không tạo predicate giới hạn giá tối đa.
-- Không đưa `maxParam` vào cấu trúc query.
-- Không cố bind `maxParam`.
+- No upper-price predicate is created.
+- `maxParam` is not added to the query structure.
+- No attempt is made to bind `maxParam`.
 
-Đây là điểm rất quan trọng: **parameter tồn tại trong query phải được bind trước khi thực thi**, còn một parameter không thuộc query không cần và không nên được bind.
+This is critical: **every parameter present in the query must be bound before execution**, while parameters outside the query need not and must not be bound.
 
-Nhiều lỗi `IllegalArgumentException` xuất hiện do code dùng `setParameter(...)` với một tên/object parameter **không thuộc truy vấn đã dựng**.
+Many `IllegalArgumentException` failures occur because code calls `setParameter(...)` with a parameter name or object **not belonging to the constructed query**.
 
-### 14.4. Có thể ghép các predicate bằng AND
+### 14.4. Combining predicates with AND
 
-`cq.where(Predicate...)` kết hợp những predicate được đưa vào như điều kiện AND theo semantics Criteria API.
+`cq.where(Predicate...)` combines the supplied predicates as an `AND` conjunction per Criteria API semantics.
 
-Một cách khác:
+An explicit alternative:
 
 ```java
 Predicate combined = cb.and(
@@ -1400,30 +1400,30 @@ Predicate combined = cb.and(
 cq.where(combined);
 ```
 
-Nếu danh sách rỗng, query sẽ không áp bộ lọc tùy chọn nào. Không nên tạo một predicate luôn false khi không có filter, trừ khi đó là yêu cầu nghiệp vụ.
+When the list is empty, no optional filters apply. Never emit an always-false predicate when no filters are specified unless required by business rules.
 
-### 14.5. Đừng tạo query mới với toàn bộ các parameter luôn nullable rồi dùng = NULL
+### 14.5. Avoid building one query with all parameters nullable using = NULL
 
-Một cách viết thường gặp:
+A common pattern elsewhere:
 
 ```jpql
 WHERE (:status IS NULL OR p.status = :status)
 ```
 
-Có thể hữu ích trong một số hệ thống, nhưng không phải luôn là lựa chọn tốt nhất:
+This can be useful in certain systems, yet it is not always ideal:
 
-- Cần xử lý kiểu null của parameter rõ ràng.
-- Điều kiện `OR` có thể ảnh hưởng khả năng dùng index và lựa chọn query plan.
-- Một số DBMS/provider xử lý parameter null/type inference khác nhau.
-- Cấu trúc vẫn chứa predicate, dù filter không được bật.
+- Null parameter typing must be handled carefully.
+- `OR` conditions can hinder index usage and query plan selection.
+- Providers and DBMSs differ in null-parameter type inference.
+- Predicates remain in the query structure even when filters are off.
 
-Với Criteria API, **dựng động những predicate thật sự cần** thường thể hiện ý định rõ ràng hơn. Tuy vậy, nếu hệ thống cần một hình dạng query cố định vì lý do đo được, có thể cân nhắc cách dùng parameter nullable và kiểm tra trên database mục tiêu.
+With Criteria API, **building only the predicates actually needed** usually expresses intent more cleanly. Still, if a system needs a fixed query shape for measured plan-caching reasons, nullable parameters can be evaluated and tested against the target database.
 
-## 15. Null: vì sao equal(path, nullParam) dễ sai?
+## 15. Nulls: why equal(path, nullParam) easily goes wrong
 
-Trong SQL, so sánh bằng với `NULL` không hoạt động như so sánh bằng một giá trị bình thường. Biểu thức `column = NULL` thường cho kết quả `UNKNOWN`, không phải TRUE.
+In SQL, comparing equality against `NULL` does not behave like comparing regular values. `column = NULL` evaluates to `UNKNOWN`, not `TRUE`.
 
-Do đó:
+Therefore:
 
 ```java
 ParameterExpression<String> name =
@@ -1434,32 +1434,32 @@ cq.where(cb.equal(p.get("name"), name));
 query.setParameter(name, null);
 ```
 
-**không phải cách đáng tin để tìm các entity có `name IS NULL`**.
+**is not a reliable way to find entities where `name IS NULL`**.
 
-Nếu mục tiêu là tìm field null:
+If the goal is finding null fields:
 
 ```java
 cq.where(cb.isNull(p.get("name")));
 ```
 
-Nếu mục tiêu là tìm field không null:
+If the goal is finding non-null fields:
 
 ```java
 cq.where(cb.isNotNull(p.get("name")));
 ```
 
-### 15.1. Hai nghĩa khác nhau của null từ request
+### 15.1. Two distinct meanings of null in a request
 
-Một request có thể gửi:
+A request might intend:
 
-- **Không cung cấp filter `name`**: không lọc tên.
-- **Yêu cầu field `name` phải null**: lọc `IS NULL`.
+- **`name` filter omitted**: do not filter by name.
+- **Require `name` to be null**: filter `IS NULL`.
 
-Đây là **hai cấu trúc query khác nhau**.
+These are **two different query structures**.
 
-Không dùng cùng một `null` mà không có hợp đồng rõ ràng, vì Criteria API không thể tự biết người dùng muốn **bỏ điều kiện** hay **kiểm tra NULL**.
+Never rely on bare `null` without an explicit contract, because Criteria API cannot guess whether the caller wants to **skip the condition** or **check for `NULL`**.
 
-Ví dụ thiết kế request:
+Example request design:
 
 ```java
 enum NameFilterMode {
@@ -1470,12 +1470,12 @@ enum NameFilterMode {
 }
 ```
 
-Sau đó code chọn predicate dựa trên mode:
+Then choose the predicate from the mode:
 
 ```java
 switch (mode) {
     case ANY -> {
-        // Không thêm predicate.
+        // Add no predicate.
     }
     case IS_NULL ->
         conditions.add(cb.isNull(p.get("name")));
@@ -1485,16 +1485,16 @@ switch (mode) {
         ParameterExpression<String> value =
             cb.parameter(String.class, "name");
         conditions.add(cb.equal(p.get("name"), value));
-        // Lưu value để bind input thực tế.
+        // Track value to bind the actual input.
     }
 }
 ```
 
-Đây là sự tách biệt **cấu trúc** và **giá trị** ở mức nghiệp vụ: null-check là một phép toán riêng, không chỉ là một giá trị của phép bằng.
+This separates **structure** from **values** at the domain level: a null check is a distinct operation, not merely a value passed into equality.
 
-## 16. LIKE với parameter và ký tự đại diện
+## 16. LIKE with parameters and wildcards
 
-Tìm sản phẩm có tên chứa một chuỗi:
+Find products whose name contains a substring:
 
 ```java
 ParameterExpression<String> namePattern =
@@ -1508,24 +1508,24 @@ Predicate condition = cb.like(
 cq.where(condition);
 ```
 
-Bind:
+Binding:
 
 ```java
 query.setParameter(namePattern, "%wireless%");
 ```
 
-Với dữ liệu mẫu, `Wireless Keyboard` và `Wireless Mouse` có thể được chọn.
+On the sample data, `Wireless Keyboard` and `Wireless Mouse` match.
 
-### 16.1. Parameterization không tự escape wildcard
+### 16.1. Parameterization does not automatically escape wildcards
 
-Dù giá trị đã được bind an toàn, trong phép `LIKE`:
+Even when bound safely as a parameter, inside `LIKE`:
 
-- `%` thường khớp một chuỗi ký tự bất kỳ.
-- `_` thường khớp một ký tự bất kỳ.
+- `%` matches any sequence of characters.
+- `_` matches any single character.
 
-Nếu người dùng nhập `"50%"` và mong tìm dấu phần trăm **nguyên văn**, bind `"%50%%"` không có nghĩa giống tìm chuỗi literal `"50%"`.
+If the user types `"50%"` intending a literal percent sign, binding `"%50%%"` does not mean literal `"50%"`.
 
-Một cách dùng ký tự escape rõ ràng:
+An approach using an explicit escape character:
 
 ```java
 ParameterExpression<String> pattern =
@@ -1538,7 +1538,7 @@ Predicate like = cb.like(
 );
 ```
 
-Chuẩn bị giá trị:
+Preparing the value:
 
 ```java
 static String escapeLike(String input) {
@@ -1556,30 +1556,30 @@ String patternValue =
 query.setParameter(pattern, patternValue);
 ```
 
-Lưu ý:
+Notes:
 
-- Cách biểu diễn escape SQL thực tế có thể phụ thuộc dialect.
-- `LOWER` giúp so sánh case-insensitive ở mức biểu thức nhưng không nhất thiết trùng mọi quy tắc Unicode/collation của người dùng.
-- `LOWER(column)` và mẫu bắt đầu bằng `%` có thể hạn chế hiệu quả của index thông thường.
-- Với search full-text lớn, nên cân nhắc chỉ mục/tính năng tìm kiếm chuyên dụng.
+- Exact SQL escape rendering can vary by dialect.
+- `LOWER` provides expression-level case insensitivity, though not necessarily matching every user locale/Unicode collation rule.
+- `LOWER(column)` and leading `%` patterns can limit standard index effectiveness.
+- For large full-text searches, evaluate specialized search indexes or engines.
 
-**Parameter binding chống việc input trở thành cấu trúc câu query, không tự quyết định semantics của phép LIKE.**
+**Parameter binding stops user input from becoming query syntax; it does not alter `LIKE` pattern semantics.**
 
-## 17. IN với danh sách giá trị động
+## 17. IN with a dynamic list of values
 
-Giả sử API nhận một tập product IDs:
+Suppose an API receives a set of product IDs:
 
 ```text
 ids = [101, 103, 105]
 ```
 
-Nghiệp vụ cần:
+Business requirement:
 
 ```jpql
 WHERE p.id IN (:id1, :id2, :id3)
 ```
 
-Trong Criteria API, có thể tạo `IN` predicate với **mỗi giá trị là một ParameterExpression<Long>`. Đây là hướng rõ ràng, portable khi số lượng IDs thay đổi.
+In Criteria API, you can construct an `IN` predicate where **each value is a `ParameterExpression<Long>`**. This is clear and portable as ID counts vary.
 
 ```java
 List<Long> ids = List.of(101L, 103L, 105L);
@@ -1618,76 +1618,76 @@ for (int i = 0; i < ids.size(); i++) {
 List<Product> products = query.getResultList();
 ```
 
-Tất cả IDs vẫn được bind **như dữ liệu**, không phải ghép trực tiếp thành JPQL string.
+Every ID is still bound **as data**, never concatenated into a JPQL string.
 
-### 17.1. Vì sao cấu trúc IN thay đổi khi số phần tử thay đổi?
+### 17.1. Why does the IN structure change when element count changes?
 
-Lần đầu 3 IDs:
+First run with 3 IDs:
 
 ```text
 p.id IN (?, ?, ?)
 ```
 
-Lần sau 5 IDs:
+Next run with 5 IDs:
 
 ```text
 p.id IN (?, ?, ?, ?, ?)
 ```
 
-Đây là hai **hình dạng truy vấn khác nhau**. `ParameterExpression` tách từng ID khỏi cấu trúc, nhưng **số lượng placeholder vẫn là một phần cấu trúc**.
+These are two **different query shapes**. `ParameterExpression` separates each ID value from the structure, yet the **number of placeholders remains part of the structure**.
 
-Không thể giả định một parameter đơn luôn thay thế được mọi danh sách độ dài tùy ý trong mọi JPA provider.
+You cannot assume one scalar parameter can stand in for arbitrary-length lists across all JPA providers.
 
-### 17.2. Có thể bind một Collection vào IN không?
+### 17.2. Can you bind a Collection directly to IN?
 
-Một số provider và dạng JPQL hỗ trợ:
+Some providers and JPQL forms support:
 
 ```jpql
 WHERE p.id IN :ids
 ```
 
-với `setParameter("ids", collection)`. Tuy nhiên, trong Criteria API, tạo một `ParameterExpression<List<Long>>` bằng `List.class` vướng **type erasure** và chi tiết hỗ trợ collection-valued parameter có thể khác giữa provider/phiên bản.
+with `setParameter("ids", collection)`. In Criteria API, however, creating `ParameterExpression<List<Long>>` using `List.class` runs into **type erasure**, and collection-valued parameter support varies across providers and versions.
 
-Nếu cần độ portable cao và số phần tử vừa phải, **một parameter cho mỗi phần tử** là lựa chọn dễ kiểm soát. Nếu muốn dùng collection-valued binding gọn hơn, cần xác nhận đặc tả phiên bản và provider thực tế.
+For maximum portability and moderate list sizes, **one parameter per element** is easy to control. If you prefer concise collection-valued binding, verify behavior with your exact specification version and provider.
 
-### 17.3. Xử lý danh sách rỗng
+### 17.3. Handling empty lists
 
-Không nên tạo:
+Never emit:
 
 ```jpql
 WHERE p.id IN ()
 ```
 
-rồi hy vọng mọi DBMS chấp nhận.
+expecting every DBMS to accept it.
 
-Nếu nghiệp vụ “IDs rỗng” nghĩa là “không có sản phẩm nào được chọn”, trả danh sách rỗng ngay. Hoặc nếu bắt buộc trả query kết quả rỗng, dùng predicate **luôn sai**:
+If "empty IDs" means "no products selected", return an empty list immediately. Or if you must execute a query returning zero rows, use an **always-false** predicate:
 
 ```java
 cq.where(cb.disjunction());
 ```
 
-`cb.disjunction()` không có disjunct là FALSE theo semantics Criteria API.
+`cb.disjunction()` with no disjuncts evaluates to FALSE under Criteria API semantics.
 
-Ngược lại, `cb.conjunction()` không có conjunct là TRUE. Hai phương thức này hữu ích trong các builder cho truy vấn động.
+Conversely, `cb.conjunction()` with no conjuncts is TRUE. Both are helpful in dynamic query builders.
 
-### 17.4. Giới hạn số parameter
+### 17.4. Parameter count limits
 
-Một danh sách hàng chục nghìn IDs có thể vượt giới hạn bind parameters của DBMS/driver hoặc tạo query plan kém.
+A list of tens of thousands of IDs can exceed DBMS/driver bind limits or produce poor execution plans.
 
-Hãy cân nhắc:
+Consider:
 
-- Chia batch theo giới hạn thực tế.
-- Sử dụng bảng tạm/staging table khi phù hợp.
-- Dùng một cách truyền tập dữ liệu đặc thù DBMS nếu cần hiệu năng cao.
-- Hạn chế kích thước request đầu vào.
+- Batching according to practical limits.
+- Using a temporary/staging table when appropriate.
+- Using DBMS-specific set-passing mechanisms when high throughput is needed.
+- Bounding request input size.
 
-`ParameterExpression` không miễn trừ các giới hạn tài nguyên của database.
+`ParameterExpression` does not exempt queries from database resource limits.
 
-## 18. ParameterExpression với JOIN và quan hệ entity
+## 18. ParameterExpression with JOINs and entity relationships
 
-Một predicate có thể kết hợp parameter và join.
+A predicate can combine parameters and joins.
 
-Ví dụ tìm sản phẩm theo `Category.slug` và `Product.status`:
+Example finding products by `Category.slug` and `Product.status`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1715,27 +1715,27 @@ query.setParameter(slug, "keyboard");
 query.setParameter(status, ProductStatus.ACTIVE);
 ```
 
-Cấu trúc **JOIN** vẫn thuộc cây Criteria. `slug` và `status` chỉ là values.
+The **JOIN structure** remains part of the Criteria tree; `slug` and `status` are merely values.
 
-### 18.1. Parameter không thay thế association name
+### 18.1. Parameters cannot replace association names
 
-Không được coi đoạn sau là cách tạo dynamic join portable:
+Do not assume the following is a portable dynamic join:
 
 ```java
 ParameterExpression<String> pathName =
     cb.parameter(String.class, "pathName");
 
-// Không có nghĩa có thể:
+// Not valid:
 // p.join(pathName)
 ```
 
-`p.join("category")` nhận tên association/metamodel attribute để xác định **cấu trúc**. Nếu yêu cầu chọn join tới `category` hay association khác, code cần nhánh logic dựng join tương ứng, không dùng string parameter thay cho tên field.
+`p.join("category")` accepts an association name or metamodel attribute to define **structure**. If a query must choose between joining `category` or another association, code needs conditional branching to build the proper join rather than substituting a string parameter for a field name.
 
-### 18.2. LEFT JOIN và điều kiện ở ON
+### 18.2. LEFT JOIN and conditions in ON
 
-Nếu một entity có association tùy chọn và muốn giữ entity bên trái dù phía phải không khớp, có thể đặt predicate ở `Join.on(...)`.
+When an entity has an optional association and you want to preserve left-side entities even if the right side does not match, place predicates in `Join.on(...)`.
 
-Ví dụ quan hệ tùy chọn `Product.promotion` (một mapping **giả định bổ sung**, không có trong Product mẫu):
+Example optional relation `Product.promotion` (a **hypothetical extension** not present in the sample `Product`):
 
 ```java
 Join<Product, Promotion> promotion =
@@ -1749,31 +1749,31 @@ promotion.on(
 );
 ```
 
-Ở đây cần thực sự định nghĩa entity `Promotion` và association tương ứng nếu muốn chạy. Ví dụ chỉ minh họa rằng **parameter có thể xuất hiện trong `ON`**, không chỉ trong WHERE.
+To run this, you would need an actual `Promotion` entity and mapped association. The snippet simply illustrates that **parameters can appear inside `ON`**, not only in `WHERE`.
 
-Một `LEFT JOIN ... ON condition` có thể giữ Product không có promotion phù hợp; còn đưa điều kiện lên alias phía phải vào `WHERE` có thể loại các sản phẩm ấy. Tách cấu trúc và giá trị không làm thay đổi quy tắc semantics của outer join.
+`LEFT JOIN ... ON condition` preserves products lacking matching promotions, whereas putting a predicate on the right-side alias in `WHERE` can drop those products. Separating structure and values does not alter outer join semantics.
 
-## 19. ParameterExpression trong ORDER BY: giới hạn cần nhớ
+## 19. ParameterExpression in ORDER BY: limits to remember
 
-Giả sử người dùng chọn:
+Suppose a user chooses:
 
 ```text
 sortBy = "price"
 direction = "desc"
 ```
 
-Không nên nghĩ có thể:
+Never imagine you can write:
 
 ```java
 ParameterExpression<String> sortField =
     cb.parameter(String.class, "sortField");
 
-// Không có nghĩa ORDER BY sẽ dùng tên field từ sortField.
+// ORDER BY will NOT resolve a field name from sortField.
 ```
 
-Một parameter giá trị không được dùng để biểu diễn **tên cột hoặc expression cấu trúc**.
+A value parameter cannot represent a **column name or structural expression**.
 
-Hãy whitelist các lựa chọn được phép:
+Whitelist allowed options instead:
 
 ```java
 String requestedSort = inputSort;
@@ -1796,22 +1796,22 @@ cq.orderBy(
 );
 ```
 
-Lưu ý:
+Notes:
 
-- `switch` ở đây quyết định **cấu trúc query** bằng các field được ứng dụng cho phép.
-- `ParameterExpression` vẫn dành cho **giá trị lọc**.
-- Không lấy raw input rồi đưa thẳng vào một hàm tạo SQL expression không an toàn.
-- Có thể thêm `id` làm tie-breaker để phân trang ổn định hơn.
+- `switch` here determines **query structure** over allowed fields.
+- `ParameterExpression` remains reserved for **filter values**.
+- Never pass raw user input into unsafe SQL-expression builders.
+- Adding `id` as a tie-breaker produces deterministic pagination.
 
-### 19.1. Không bind ASC hoặc DESC như giá trị
+### 19.1. Do not bind ASC or DESC as values
 
-`ASC` và `DESC` là **lựa chọn cấu trúc ORDER BY**, không phải hai giá trị dữ liệu được so sánh ở WHERE.
+`ASC` and `DESC` are **ORDER BY structural choices**, not data values compared in `WHERE`.
 
-Do đó không thể thay cả câu `ORDER BY p.price DESC` bằng một parameter như `:sortClause` rồi kỳ vọng provider diễn giải nội dung chuỗi thành JPQL mới.
+Thus, you cannot replace an entire `ORDER BY p.price DESC` clause with a `:sortClause` parameter expecting the provider to parse string content as new JPQL.
 
-## 20. ParameterExpression không dùng cho LIMIT/OFFSET
+## 20. ParameterExpression is not used for LIMIT/OFFSET
 
-Muốn phân trang:
+For pagination:
 
 ```java
 TypedQuery<Product> query = em.createQuery(cq);
@@ -1820,9 +1820,9 @@ query.setFirstResult(offset);
 query.setMaxResults(pageSize);
 ```
 
-`offset` và `pageSize` thường được cung cấp qua API của `Query`, **không phải `ParameterExpression` trong CriteriaQuery**.
+`offset` and `pageSize` are supplied via the `Query` API, **not via `ParameterExpression` inside `CriteriaQuery`**.
 
-Ví dụ:
+Example:
 
 ```java
 int pageIndex = 2;
@@ -1832,25 +1832,25 @@ query.setFirstResult(pageIndex * pageSize);
 query.setMaxResults(pageSize);
 ```
 
-Trong môi trường production cần:
+In production:
 
-- Kiểm tra `pageIndex >= 0`.
-- Giới hạn `pageSize` để tránh truy vấn quá lớn.
-- Kiểm tra overflow khi tính offset.
-- Có `ORDER BY` ổn định để tránh các page không dự đoán được.
-- Xét keyset pagination nếu offset rất lớn hoặc dữ liệu thay đổi nhanh.
+- Validate `pageIndex >= 0`.
+- Bound `pageSize` to prevent oversized queries.
+- Check for integer overflow when computing offset.
+- Include a deterministic `ORDER BY` to prevent unstable pages.
+- Consider keyset pagination when offsets are large or data mutates rapidly.
 
-ParameterExpression giải quyết **giá trị trong biểu thức Criteria**, còn API pagination điều khiển cách lấy một phần kết quả.
+`ParameterExpression` handles **values inside Criteria expressions**, whereas pagination APIs control slicing the result stream.
 
-## 21. ParameterExpression với COUNT, GROUP BY và HAVING
+## 21. ParameterExpression with COUNT, GROUP BY, and HAVING
 
-Ngoài WHERE, parameter có thể xuất hiện trong `HAVING` để so sánh giá trị aggregate.
+Beyond `WHERE`, parameters can appear in `HAVING` to compare aggregate results.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Trong những sản phẩm ACTIVE, danh mục nào có ít nhất `minimumCount` sản phẩm?
+> Among ACTIVE products, which categories have at least `minimumCount` products?
 
-Cách viết Criteria:
+Criteria implementation:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1895,49 +1895,49 @@ List<jakarta.persistence.Tuple> rows =
     query.getResultList();
 ```
 
-Ở đây:
+Here:
 
-- `state` lọc đầu vào trước grouping.
-- `minimumCount` đặt ngưỡng cho aggregate trong HAVING.
-- `cb.count(p)` trả expression kiểu `Long`; vì vậy parameter ngưỡng có kiểu `Long`.
-- `GROUP BY` tạo các nhóm danh mục theo ID/tên.
+- `state` filters rows before grouping.
+- `minimumCount` thresholds the aggregate in `HAVING`.
+- `cb.count(p)` returns a `Long` expression, so the threshold parameter uses `Long`.
+- `GROUP BY` groups categories by ID and name.
 
-Theo dữ liệu mẫu, danh mục keyboard có 2 sản phẩm ACTIVE nên có thể xuất hiện; mouse chỉ có 1 ACTIVE, monitor có 1 ACTIVE.
+On the sample data, `keyboard` has 2 ACTIVE products and qualifies; `mouse` has 1 ACTIVE and `monitor` has 1 ACTIVE.
 
-### 21.1. Đừng nhầm COUNT trả Long với SIZE trả Integer
+### 21.1. Do not confuse COUNT returning Long with SIZE returning Integer
 
-Thông thường trong JPA:
+Typically in JPA:
 
-- `COUNT(...)` trả giá trị kiểu `Long`.
-- `SIZE(collection)` trả giá trị đếm kiểu số nguyên `Integer` theo semantics JPQL.
+- `COUNT(...)` returns `Long`.
+- `SIZE(collection)` returns `Integer` per JPQL semantics.
 
-Vì vậy, khi xây parameter so sánh với `COUNT`, `Long.class` là lựa chọn tự nhiên; khi so sánh ngưỡng `SIZE`, `Integer.class` thường phù hợp.
+Accordingly, when comparing a parameter against `COUNT`, `Long.class` is natural; when thresholding `SIZE`, `Integer.class` fits.
 
-Giữ nhất quán kiểu numeric giúp tránh ép kiểu không cần thiết và lỗi binding.
+Keeping numeric types aligned avoids unnecessary casts and binding errors.
 
-### 21.2. Parameter trong HAVING vẫn phải được bind
+### 21.2. Parameters in HAVING still must be bound
 
-Nếu cấu trúc query có:
+If the query structure includes:
 
 ```java
 cq.having(cb.ge(cb.count(p), minimumCount));
 ```
 
-thì trước `getResultList()` phải:
+you must call:
 
 ```java
 query.setParameter(minimumCount, 2L);
 ```
 
-Không có quy tắc “parameter trong HAVING tự nhận giá trị mặc định” khác WHERE.
+before `getResultList()`. There is no rule where `HAVING` parameters default differently from `WHERE` parameters.
 
-## 22. Subquery dùng chung giá trị parameter
+## 22. Subqueries sharing parameter values
 
-Một query có thể dùng parameter trong subquery tương quan, ví dụ:
+A query can reference parameters inside a correlated subquery, for example:
 
-> Chỉ lấy Category có ít nhất một Product ACTIVE và giá >= một ngưỡng.
+> Return only categories having at least one ACTIVE product priced >= a threshold.
 
-Đây là dạng Criteria có parameter dùng bên trong subquery:
+Criteria structure with parameters inside a subquery:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1983,21 +1983,21 @@ query.setParameter(
 List<Category> categories = query.getResultList();
 ```
 
-Parameter trong subquery vẫn là parameter của **toàn bộ truy vấn thực thi**. Bind một lần trên TypedQuery gốc.
+Parameters inside a subquery are still parameters of the **executable outer query**. Bind them once on the root `TypedQuery`.
 
-### 22.1. Reuse một parameter ở query chính và subquery
+### 22.1. Reusing one parameter across outer query and subquery
 
-Nếu cùng một giá trị ngưỡng được dùng ở cả outer query và subquery, hãy truyền **cùng ParameterExpression** tới những biểu thức cần dùng, thay vì tạo hai parameter khác tên rồi bind trùng dữ liệu.
+If the same threshold value applies in both the outer query and subquery, pass the **exact same `ParameterExpression`** to every expression that needs it, instead of defining two differently named parameters and binding identical data twice.
 
-Nhưng không thể tái sử dụng `Root` của một query hoàn toàn khác như thể đó là một entity Java độc lập. `Root`/`Join` thuộc cấu trúc Criteria query cụ thể; cần dựng đúng scope cho subquery và outer query.
+By contrast, never reuse a `Root` from an unrelated query as if it were an independent Java entity. `Root`/`Join` belong to a specific Criteria tree; construct scopes properly for subqueries and outer queries.
 
-## 23. ParameterExpression trong CriteriaUpdate
+## 23. ParameterExpression in CriteriaUpdate
 
-Criteria API không chỉ có `CriteriaQuery` cho SELECT mà còn có **CriteriaUpdate** cho cập nhật hàng loạt.
+Criteria API offers not only `CriteriaQuery` for SELECT, but also **CriteriaUpdate** for bulk updates.
 
-Ví dụ:
+Example:
 
-> Đổi trạng thái những sản phẩm INACTIVE được tạo trước một ngày cutoff thành DISCONTINUED.
+> Change INACTIVE products created before a cutoff date to DISCONTINUED.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2064,31 +2064,31 @@ try {
 }
 ```
 
-Ví dụ trên giả định EntityManager được tạo từ persistence unit `RESOURCE_LOCAL`, vì vậy ứng dụng có quyền dùng `getTransaction()`. Với Spring/JTA EntityManager do container quản lý, transaction phải được điều phối bởi framework.
+This example assumes an `EntityManager` from a `RESOURCE_LOCAL` persistence unit so the application can use `getTransaction()`. With container-managed Spring/JTA `EntityManager`s, transactions must be coordinated by the framework.
 
-### 23.1. Điều quan trọng về bulk update
+### 23.1. Important facts about bulk updates
 
-`CriteriaUpdate` có semantics của bulk update, không giống sửa từng managed entity:
+`CriteriaUpdate` follows bulk update semantics rather than per-entity managed updates:
 
-- Câu lệnh cập nhật trực tiếp ở database.
-- Không tự đồng bộ giá trị field của các managed instances đã tải trong persistence context.
-- Không chạy mọi lifecycle logic/dirty checking như entity update thông thường.
-- Không tự áp dụng optimistic version checking theo từng entity như thao tác managed update.
-- Với field `@Version`, việc update version cần được thiết kế cụ thể nếu concurrency semantics yêu cầu.
+- Executes directly against the database.
+- Does not automatically synchronize field state on managed instances already loaded in the persistence context.
+- Does not invoke standard entity lifecycle logic or dirty checking.
+- Does not perform optimistic version checks per entity like managed updates.
+- For `@Version` fields, version updates must be handled explicitly if concurrency semantics require it.
 
-`ParameterExpression` giúp **bind values**, nhưng **không làm bulk update trở thành managed-entity update**.
+`ParameterExpression` helps **bind values**, yet **does not turn a bulk update into a managed-entity update**.
 
-Sau bulk update, nếu trong context đã tải Product cũ, state Java có thể lỗi thời. Cần thiết kế `clear`/`refresh`/context mới, lưu ý những thay đổi chưa flush và caching.
+After a bulk update, previously loaded `Product` instances in the context may hold stale Java state. Plan `clear`/`refresh`/fresh contexts carefully, accounting for unflushed changes and second-level caching.
 
-### 23.2. Không cập nhật mọi field tùy ý từ input
+### 23.2. Never allow arbitrary fields to be updated from input
 
-Ví dụ API cho phép người dùng chọn tên cột bất kỳ để update là rủi ro bảo mật và toàn vẹn dữ liệu. ParameterExpression chỉ ràng buộc **giá trị mới**, không ngăn việc ứng dụng tự dựng một cấu trúc `update.set(...)` trên field không được phép.
+An API allowing callers to pass arbitrary column names to update poses security and integrity risks. `ParameterExpression` only constrains **the new value**; it does not prevent the application from building `update.set(...)` on an unauthorized field.
 
-Cần whitelist những field có thể cập nhật theo vai trò của caller.
+Whitelist updatable fields according to caller permissions.
 
-## 24. ParameterExpression trong CriteriaDelete
+## 24. ParameterExpression in CriteriaDelete
 
-JPA còn hỗ trợ bulk delete:
+JPA also supports bulk deletes:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -2116,7 +2116,7 @@ delete.where(
 );
 ```
 
-Bind/thực thi trong transaction:
+Binding and executing inside a transaction:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -2147,57 +2147,57 @@ try {
 }
 ```
 
-Cần chú ý:
+Keep in mind:
 
-- Đây là **bulk delete**, không phải gọi `em.remove(product)` trên từng entity.
-- Không tự thực hiện mọi cascade REMOVE/lifecycle callbacks của từng entity như khi remove managed entity.
-- Foreign key ở database vẫn có thể từ chối thao tác.
-- Managed Product cũ có thể trở nên stale.
-- Chỉ dùng hard delete nếu domain và chính sách lưu trữ cho phép.
+- This is a **bulk delete**, not calling `em.remove(product)` per entity.
+- It does not automatically trigger all entity-level cascade `REMOVE` or lifecycle callbacks.
+- Database foreign keys may still reject the deletion.
+- Previously loaded managed `Product` entities can become stale.
+- Only use hard deletes when domain rules and retention policies allow it.
 
-`ParameterExpression` không quyết định entity nào được phép xóa; nó chỉ truyền ngưỡng/trạng thái vào điều kiện mà ứng dụng đã cho phép.
+`ParameterExpression` does not decide which entities are authorized for deletion; it only passes thresholds/statuses into application-approved conditions.
 
-## 25. Kiểu dữ liệu và type erasure của Java
+## 25. Data types and Java type erasure
 
-`ParameterExpression<T>` có generic type `T` ở Java, nhưng generic không thay thế mọi quy tắc runtime.
+`ParameterExpression<T>` has generic type `T` in Java, yet generics do not bypass every runtime constraint.
 
-Ví dụ:
+For example:
 
 ```java
 ParameterExpression<List<Long>> ids = /* ... */;
 ```
 
-Không thể dễ dàng viết:
+Cannot simply be written as:
 
 ```java
 cb.parameter(List<Long>.class, "ids");
 ```
 
-vì Java không có `List<Long>.class` do **type erasure**.
+because Java does not have `List<Long>.class` due to **type erasure**.
 
-Đây là một lý do vì sao collection-valued IN parameters đôi khi cần cơ chế riêng hoặc cách tạo nhiều `ParameterExpression<Long>` như mục 17.
+That is one reason collection-valued `IN` parameters sometimes require provider-specific handling or creating multiple `ParameterExpression<Long>` instances as shown in section 17.
 
-### 25.1. Đừng ép kiểu runtime bừa bãi
+### 25.1. Do not perform reckless runtime casts
 
-Không nên che lỗi bằng raw cast:
+Never mask errors with raw casts:
 
 ```java
-// Không nên dùng raw ParameterExpression rồi ép bừa sang kiểu khác.
+// Avoid raw ParameterExpression followed by unsafe casting.
 ParameterExpression raw =
     cb.parameter(String.class, "value");
 ```
 
-Kiểu có thể không phù hợp với path và giá trị bind, dẫn đến lỗi runtime hoặc hành vi provider khó hiểu. Hãy để kiểu generic thể hiện đúng kiểu domain đang so sánh.
+The type may mismatch the path and bound value, leading to runtime exceptions or confusing provider behavior. Keep generic types aligned with the domain type under comparison.
 
-### 25.2. Numeric promotion không thay cho thiết kế kiểu rõ
+### 25.2. Numeric promotion is no substitute for clean typing
 
-Nếu `Product.price` là `BigDecimal`, dùng `BigDecimal.class` cho ngưỡng so sánh. Tránh đặt parameter kiểu `Double` rồi hy vọng provider tự đổi chính xác dữ liệu tiền tệ.
+If `Product.price` is `BigDecimal`, use `BigDecimal.class` for comparison thresholds. Avoid declaring a `Double` parameter hoping the provider converts monetary values accurately.
 
-Tương tự, field `Long id` nên dùng `Long.class` thay vì `Integer.class` chỉ vì ID nhỏ.
+Similarly, a `Long id` field should use `Long.class`, not `Integer.class` merely because current IDs happen to be small.
 
-## 26. Các lỗi binding thường gặp
+## 26. Common binding mistakes
 
-### 26.1. Quên bind một parameter
+### 26.1. Forgetting to bind a parameter
 
 ```java
 ParameterExpression<BigDecimal> min =
@@ -2207,72 +2207,72 @@ cq.where(cb.ge(p.<BigDecimal>get("price"), min));
 
 TypedQuery<Product> query = em.createQuery(cq);
 
-// Quên query.setParameter(min, value).
+// Forgot query.setParameter(min, value).
 query.getResultList();
 ```
 
-Truy vấn có parameter bắt buộc nhưng chưa được bind có thể thất bại khi thực thi, tùy thời điểm provider phát hiện.
+A query containing an unbound required parameter can fail at execution time depending on when the provider validates bindings.
 
-Cách xử lý: giữ danh sách những parameter thực sự được đưa vào query và bảo đảm mọi parameter cần thiết đã có giá trị trước khi gọi `getResultList()`/`getSingleResult()`/`executeUpdate()`.
+Remedy: track the list of parameters actually added to the query and ensure every active parameter is bound before invoking `getResultList()`/`getSingleResult()`/`executeUpdate()`.
 
-### 26.2. Bind tên không tồn tại
+### 26.2. Binding a nonexistent name
 
 ```java
 query.setParameter("minimum", new BigDecimal("100000"));
 ```
 
-Nếu query chỉ có tên `"minPrice"`, provider có thể ném `IllegalArgumentException`. Bind bằng object `minPrice` làm giảm rủi ro lỗi chính tả.
+If the query only declares `"minPrice"`, the provider can throw `IllegalArgumentException`. Binding via the `minPrice` object reference reduces spelling errors.
 
-### 26.3. Bind object ParameterExpression của truy vấn khác
+### 26.3. Binding a ParameterExpression object from a different query
 
-Một query được dựng với `minParamA` nhưng code cố dùng `minParamB` tạo ở một query khác:
+Query A was built with `minParamA`, while code attempts to bind `minParamB` created for a different query:
 
 ```java
 queryA.setParameter(minParamB, value);
 ```
 
-Đừng giả định hai object khác nhau có tên giống nhau là cùng placeholder đối với mọi cách bind. Hãy giữ liên kết giữa **cấu trúc Criteria** và **parameter object đã dùng để tạo nó**.
+Do not assume two distinct objects sharing the same name act interchangeably across all binding paths. Keep the link between the **Criteria tree** and the **exact parameter objects used to construct it**.
 
-### 26.4. Bind kiểu không tương thích
+### 26.4. Binding an incompatible type
 
 ```java
 ParameterExpression<ProductStatus> status =
     cb.parameter(ProductStatus.class, "status");
 ```
 
-Không nên bind chuỗi `"ACTIVE"` vào object parameter này; dùng `ProductStatus.ACTIVE`.
+Do not bind the string `"ACTIVE"` to this parameter object; pass `ProductStatus.ACTIVE`.
 
-Compiler có thể bắt được nhiều lỗi khi dùng typed overload; nhưng khi đi qua raw `Query`, cast hoặc input tổng quát, lỗi có thể chỉ lộ ra ở runtime.
+The compiler catches many mismatches through typed overloads; when going through raw `Query`, casts, or generic inputs, errors may surface only at runtime.
 
-### 26.5. Trộn giá trị và tên field
+### 26.5. Mixing up values and field names
 
-`ParameterExpression<String> sortField` không có nghĩa provider sẽ hiểu giá trị `"price"` thành path `p.price` trong ORDER BY. Đây là **nhầm dữ liệu với cấu trúc**, chứ không phải lỗi syntax nhỏ.
+`ParameterExpression<String> sortField` will not make the provider interpret `"price"` as the path `p.price` in `ORDER BY`. That is **confusing data with structure**, not a minor syntax error.
 
-### 26.6. Dùng một tên cho hai mục đích khác nhau
+### 26.6. Reusing one name for two distinct purposes
 
-Không nên dùng cùng tên `"threshold"` cho một parameter `BigDecimal` và một parameter `LocalDateTime`. Đặt tên theo domain: `"minPrice"`, `"createdAfter"`, `"status"`.
+Never reuse `"threshold"` for both a `BigDecimal` parameter and a `LocalDateTime` parameter. Name parameters by domain role: `"minPrice"`, `"createdAfter"`, `"status"`.
 
-### 26.7. Dùng parameter null để bỏ filter mà không đổi cấu trúc
+### 26.7. Passing null parameter to skip a filter without changing structure
 
-`WHERE p.status = :status` với `status = null` không tự biến thành không lọc. Nếu không có filter, hãy bỏ predicate hoặc chủ động viết logic nullable rõ ràng.
+`WHERE p.status = :status` with `status = null` does not automatically become "no filter". When a filter is absent, omit the predicate or write explicit nullable logic intentionally.
 
-### 26.8. Quên phần trăm trong LIKE
+### 26.8. Forgetting percent signs in LIKE
 
-Nếu query là `LIKE :pattern` và bind `"wireless"`, nó không tự tìm mọi chuỗi chứa wireless. Muốn chứa chuỗi, bind `"%wireless%"` và escape wildcard nếu đó là yêu cầu.
+If a query has `LIKE :pattern` and you bind `"wireless"`, it will not perform substring matching. For substring search, bind `"%wireless%"` and escape wildcards if required.
 
-### 26.9. Thực thi khi EntityManager đã đóng
+### 26.9. Executing after EntityManager is closed
 
-`TypedQuery` gắn với EntityManager/persistence context. Không tạo query rồi đóng EntityManager và kỳ vọng dùng query tùy ý ở nơi khác.
+`TypedQuery` is tied to an `EntityManager`/persistence context. Do not build a query, close the `EntityManager`, and expect to use the query freely elsewhere.
 
-### 26.10. Giữ TypedQuery làm singleton
+### 26.10. Retaining TypedQuery as a singleton
 
-`TypedQuery` chứa binding mutable và không dùng an toàn đồng thời giữa thread. Hãy tạo query cho mỗi đơn vị công việc.
+`TypedQuery` holds mutable bindings and is unsafe for concurrent access across threads. Create a query instance per unit of work.
 
-## 27. Tách truy vấn và giá trị trong thiết kế repository
+## 27. Separating queries and values in repository design
 
-Một hệ thống lớn có thể cần tái sử dụng cách dựng query mà không sao chép code bind ở nhiều nơi. Có thể tạo một **cấu trúc kết quả dựng query** gồm CriteriaQuery và các ParameterExpression của nó.
+Large systems often want to reuse query construction without duplicating binding code everywhere. You can bundle a **query construction result** containing the `CriteriaQuery` and its `ParameterExpression`s.
 
-Ví dụ nhỏ cho filter bắt buộc:
+Small example for mandatory filters:
 
 ```java
 package com.example.catalog;
@@ -2288,7 +2288,7 @@ public record ProductQueryTemplate(
 ) {}
 ```
 
-Factory dựng cấu trúc:
+Factory building the structure:
 
 ```java
 public static ProductQueryTemplate buildProductQuery(
@@ -2317,7 +2317,7 @@ public static ProductQueryTemplate buildProductQuery(
 }
 ```
 
-Lưu ý đoạn `buildProductQuery` trên phải được đặt trong một class Java có import tương ứng (`CriteriaBuilder`, `Root`, `Join`, `Product`, `Category`, `BigDecimal`). Nó minh họa method, không phải một compilation unit độc lập.
+Note that `buildProductQuery` must reside inside a Java class with corresponding imports (`CriteriaBuilder`, `Root`, `Join`, `Product`, `Category`, `BigDecimal`). It illustrates a method, not a standalone compilation unit.
 
 Caller:
 
@@ -2337,24 +2337,24 @@ query.setParameter(
 List<Product> products = query.getResultList();
 ```
 
-### 27.1. Vì sao record/template hữu ích?
+### 27.1. Why are records/templates helpful?
 
-Nó giữ **cặp dữ liệu gắn bó**:
+They keep a **tightly coupled pair**:
 
-- CriteriaQuery đã dựng.
-- Các ParameterExpression được dùng trong query ấy.
+- The constructed `CriteriaQuery`.
+- The exact `ParameterExpression` instances embedded within it.
 
-Tầng thực thi không phải đoán parameter nào tồn tại hoặc tên đã được sửa hay chưa.
+The execution layer does not need to guess which parameters exist or whether names changed.
 
-### 27.2. Không biến template thành cache mutable toàn cục không kiểm soát
+### 27.2. Do not turn templates into an uncontrolled global mutable cache
 
-`CriteriaQuery` có thể tiếp tục bị sửa bằng `where`/`orderBy`. Nếu template được chia sẻ giữa request/thread, cần bảo đảm không có code chỉnh sửa nó khi đang thực thi.
+`CriteriaQuery` remains mutable via `where`/`orderBy`. If a template is shared across requests/threads, ensure nothing mutates it while queries run.
 
-Trong nhiều ứng dụng, phương thức factory dựng query theo request là đủ rõ. Chi phí dựng cây Criteria thường nhỏ hơn chi phí database I/O, nhưng điều này không thay thế việc đo đạc với workload thực tế.
+In most applications, a per-request query-building factory method is clear enough. Constructing a Criteria tree typically costs far less than database I/O, though measure against real workloads rather than guessing.
 
-## 28. Query plan caching: lợi ích có điều kiện
+## 28. Query plan caching: conditional benefits
 
-Khi chạy nhiều lần cùng một truy vấn:
+When running the same query repeatedly:
 
 ```text
 SELECT ...
@@ -2362,35 +2362,35 @@ WHERE category_slug = ?
   AND price >= ?
 ```
 
-database có thể tái sử dụng parse/plan hoặc áp dụng prepared statement caching, còn JPA provider có thể tái sử dụng một số biểu diễn query nội bộ. Parameterization thường tạo điều kiện thuận lợi cho việc này.
+the database may reuse parsed trees/execution plans or prepared-statement caches, and the JPA provider may cache internal query representations. Parameterization typically helps enable this.
 
-Nhưng không nên khẳng định:
+However, never assert:
 
-> “Cứ dùng ParameterExpression là database chỉ lập execution plan đúng một lần.”
+> "Using `ParameterExpression` guarantees the database compiles an execution plan only once."
 
-Thực tế còn tùy:
+In practice it depends on:
 
-- JPA provider và phiên bản.
-- JDBC driver và statement cache.
-- Database, thống kê bảng, index và parameter-sensitive optimization.
-- Số lần gọi, kết nối và pool.
-- Query shape: optional predicates, số lượng IN parameters, joins, ORDER BY.
-- Dữ liệu/bộ lọc phân bố rất khác nhau có thể khiến optimizer chọn kế hoạch khác.
+- The JPA provider and version.
+- The JDBC driver and statement cache.
+- The database engine, table statistics, indexes, and parameter-sensitive optimizations.
+- Call frequency, connections, and pooling.
+- Query shape: optional predicates, `IN` list sizes, joins, `ORDER BY`.
+- Skewed data distributions causing the optimizer to select different plans.
 
-Đặc biệt, query với các filter được bật/tắt sẽ có **cấu trúc khác nhau**, dù mỗi giá trị trong cùng một cấu trúc được bind bằng ParameterExpression.
+In particular, queries whose filters toggle on and off produce **different structures**, even when values within each shape use `ParameterExpression`.
 
-### 28.1. Bảo mật và hiệu năng là hai lợi ích khác nhau
+### 28.1. Security and performance are distinct benefits
 
-- **Bảo mật:** dữ liệu không bị tự diễn giải là cú pháp query thông qua cách ghép chuỗi thủ công.
-- **Khả năng tái sử dụng kế hoạch:** có thể được cải thiện khi shape ổn định và dùng bind parameters.
+- **Security:** data is never misinterpreted as query syntax via manual string concatenation.
+- **Plan reuse potential:** can improve when query shape stays stable and bind parameters are used.
 
-Không nên đổi một query có logic đúng thành một query có nhiều `OR :param IS NULL` chỉ vì nghe rằng “ít shape hơn là nhanh hơn”. Hãy dựa trên explain plan và số liệu.
+Never rewrite a clean, logically sound query into one stuffed with `OR :param IS NULL` solely on the rumor that "fewer shapes are always faster". Base decisions on `EXPLAIN` plans and measurements.
 
-## 29. Hỗ trợ nhiều tenant và phân quyền
+## 29. Multi-tenancy and authorization
 
-Một ứng dụng SaaS có thể có field `tenantId` trên Product hoặc các entity khác. Nếu dữ liệu thuộc tenant khác nhau, filter theo tenant là **điều kiện bảo mật bắt buộc**, không phải filter tùy chọn giống minPrice.
+A SaaS application may have a `tenantId` field on `Product` or other entities. When data belongs to distinct tenants, filtering by tenant is a **mandatory security predicate**, not an optional filter like `minPrice`.
 
-Ví dụ một entity có `tenantId`:
+Example entity with `tenantId`:
 
 ```java
 ParameterExpression<Long> tenantId =
@@ -2401,7 +2401,7 @@ conditions.add(
 );
 ```
 
-Bind:
+Binding:
 
 ```java
 query.setParameter(
@@ -2410,29 +2410,29 @@ query.setParameter(
 );
 ```
 
-Giá trị `authenticatedTenantId` phải đến từ **ngữ cảnh xác thực đáng tin**, không trực tiếp lấy từ query parameter mà người dùng có thể đổi tùy ý.
+`authenticatedTenantId` must originate from a **trusted authentication context**, not blindly from a user-modifiable request parameter.
 
-`ParameterExpression` giúp bind tenant ID như một value, nhưng **không tự bảo đảm quyền truy cập**. Cấu trúc query phải luôn chứa predicate đúng phạm vi tenant hoặc sử dụng cơ chế isolation được thiết kế ở tầng database/provider.
+`ParameterExpression` binds the tenant ID as a value, yet **does not automatically enforce access control**. The query structure must always include proper tenant predicates or rely on database/provider-level isolation mechanisms.
 
-Không bao giờ bỏ predicate bắt buộc chỉ vì request không truyền tenant ID. Ngược lại với lọc tùy chọn, thiếu tenant context thường phải được xem là lỗi quyền truy cập hoặc lỗi cấu hình.
+Never drop mandatory predicates just because a request omits a tenant ID. Unlike optional filters, a missing tenant context must typically be treated as an authorization or configuration error.
 
-## 30. Giao dịch và thời điểm quan sát dữ liệu
+## 30. Transactions and data visibility timing
 
-`ParameterExpression` không quyết định dữ liệu mới/cũ được đọc. Ví dụ hai truy vấn với cùng `minPrice` trong một transaction có thể thấy kết quả khác hoặc giống nhau tùy isolation, flush và những thay đổi đang chờ.
+`ParameterExpression` does not govern data freshness. Two queries with identical `minPrice` inside one transaction may observe identical or different rows depending on isolation level, flushing, and pending changes.
 
-Các yếu tố cần xét:
+Factors to consider:
 
-- `FlushModeType.AUTO` có thể khiến provider đồng bộ thay đổi trước một số truy vấn để bảo đảm semantics.
-- Một transaction khác có thể commit thay đổi giữa hai lần query.
-- `READ COMMITTED`, `REPEATABLE READ` và isolation kiểu snapshot có hành vi quan sát khác nhau tùy DBMS.
-- Persistence context có identity map; entity trả về có thể là managed instance đã tồn tại.
-- CriteriaQuery không tự tạo transaction hoặc lock.
+- `FlushModeType.AUTO` may cause the provider to synchronize pending changes before certain queries to preserve semantics.
+- Another transaction may commit changes between two queries.
+- `READ COMMITTED`, `REPEATABLE READ`, and snapshot isolation behave differently across DBMSs.
+- The persistence context has an identity map; returned entities may resolve to existing managed instances.
+- `CriteriaQuery` does not automatically start transactions or acquire locks.
 
-Nếu nghiệp vụ cần cập nhật tồn kho một cách an toàn, dùng `@Version`, locking hoặc atomic update phù hợp. **Parameter binding không phải cơ chế concurrency control.**
+If business logic must update stock safely, use `@Version`, locking, or atomic updates as needed. **Parameter binding is not a concurrency control mechanism.**
 
-### 30.1. Dùng ParameterExpression với lock mode
+### 30.1. Using ParameterExpression with lock modes
 
-`TypedQuery` có thể được cấu hình lock mode khi phù hợp:
+`TypedQuery` can be configured with a lock mode when appropriate:
 
 ```java
 TypedQuery<Product> query = em.createQuery(cq);
@@ -2443,13 +2443,13 @@ query.setLockMode(
 );
 ```
 
-Việc yêu cầu pessimistic lock cần transaction/DBMS hỗ trợ và có thể gặp timeout hoặc lỗi khóa. `idParam` vẫn chỉ là giá trị ID để lọc; lock mode là **thuộc tính thực thi của query**.
+Requesting a pessimistic lock requires transaction/DBMS support and can raise lock timeouts or contention errors. `idParam` remains purely a filter value; the lock mode is an **execution property of the query**.
 
-## 31. Java SE, Spring Data JPA và Criteria API
+## 31. Java SE, Spring Data JPA, and Criteria API
 
 ### 31.1. Java SE
 
-Với `RESOURCE_LOCAL`, ứng dụng thường tạo EntityManager từ EntityManagerFactory, dựng query, bind và thực thi:
+With `RESOURCE_LOCAL`, applications typically create an `EntityManager` from `EntityManagerFactory`, build the query, bind, and execute:
 
 ```java
 EntityManager em = factory.createEntityManager();
@@ -2475,11 +2475,11 @@ try {
 }
 ```
 
-Ví dụ dùng `getResultStream().findFirst()` để không phải bắt `NoResultException`. Nếu ID là khóa chính và không cần cấu trúc query động, `em.find(Product.class, id)` ngắn hơn; ví dụ Criteria ở đây chỉ để minh họa parameter.
+The example uses `getResultStream().findFirst()` to avoid catching `NoResultException`. When looking up by primary key without dynamic structure, `em.find(Product.class, id)` is shorter; the Criteria example here merely illustrates parameters.
 
 ### 31.2. Spring Data JPA
 
-Trong Spring, có thể inject EntityManager:
+In Spring, you can inject `EntityManager`:
 
 ```java
 package com.example.catalog;
@@ -2518,11 +2518,11 @@ public class ProductCriteriaRepository {
 }
 ```
 
-Spring transaction manager và EntityManager lifecycle được quản lý theo cấu hình framework. Không tự gọi `em.getTransaction().begin()` trên injected EntityManager do framework/container quản lý.
+Spring's transaction manager and `EntityManager` lifecycle follow framework configuration. Never manually call `em.getTransaction().begin()` on an injected framework/container-managed `EntityManager`.
 
-### 31.3. Spring Data Specification có cần ParameterExpression không?
+### 31.3. Do Spring Data Specifications need ParameterExpression?
 
-Spring Data JPA cung cấp `Specification<T>` để dựng Criteria predicates, thường qua lambda:
+Spring Data JPA provides `Specification<T>` to construct Criteria predicates, commonly via lambdas:
 
 ```java
 Specification<Product> minPrice(BigDecimal value) {
@@ -2531,142 +2531,142 @@ Specification<Product> minPrice(BigDecimal value) {
 }
 ```
 
-Cách này tiện để ghép filter và provider có thể tự xử lý giá trị truyền trực tiếp. Nếu muốn **tách explicit query parameter** rồi bind tại một bước riêng, repository tự dựng CriteriaQuery và ParameterExpression sẽ cho quyền kiểm soát binding rõ ràng hơn.
+This is convenient for composing filters, and the provider handles directly supplied values. When you want **explicit detached query parameters** bound in a separate step, custom repositories constructing `CriteriaQuery` and `ParameterExpression` offer finer binding control.
 
-`Specification` và `ParameterExpression` không loại trừ nhau về mặt kỹ thuật, nhưng API Specification tự nó không cung cấp một cơ chế binding parameter ở ngoài đơn giản như code truy vấn thủ công. Hãy chọn mức trừu tượng phù hợp, tránh thêm parameter object khi tầng gọi không có cách bind nó.
+`Specification` and `ParameterExpression` are not technically mutually exclusive, yet the `Specification` API itself does not expose an external parameter-binding workflow like manual query construction. Pick the right abstraction level and avoid creating parameter objects when callers have no way to bind them.
 
-## 32. Dùng setParameter theo object hay theo tên?
+## 32. Calling setParameter by object or by name?
 
-Hai cách đều hợp lệ với named parameter thuộc truy vấn:
+Both approaches are valid for named parameters belonging to a query:
 
 ```java
 query.setParameter(minPrice, new BigDecimal("100000"));
 ```
 
-và:
+and:
 
 ```java
 query.setParameter("minPrice", new BigDecimal("100000"));
 ```
 
-Khuyến nghị theo tình huống:
+Recommendations by scenario:
 
-| Tình huống | Cách thường dễ kiểm soát |
+| Scenario | Typically easier to control |
 | --- | --- |
-| Dựng query và bind ngay trong cùng method | Theo object `ParameterExpression<T>` |
-| Truyền template có sẵn cùng các parameter refs | Theo object refs trong template |
-| Một framework tự ánh xạ tên/value từ metadata | Có thể theo tên, nếu tên ổn định |
-| Query được tạo động với nhiều filter optional | Lưu parameter refs thực sự được dùng rồi bind |
-| Unnamed parameter | Theo object parameter |
-| Kết hợp nhiều parameter cùng kiểu | Đặt tên riêng hoặc giữ refs riêng rõ ràng |
+| Building and binding inside the same method | By `ParameterExpression<T>` object |
+| Passing a pre-built template with parameter refs | By object refs in the template |
+| Framework mapping names/values from metadata | By name, when names stay consistent |
+| Dynamic queries with many optional filters | Store actually used parameter refs and bind them |
+| Unnamed parameters | By parameter object |
+| Multiple parameters of the same type | Distinct names or explicit separate refs |
 
-Khi debug lỗi binding, hãy kiểm tra **parameter nào đã xuất hiện trong CriteriaQuery cuối**, không chỉ parameter nào đã được tạo bởi CriteriaBuilder trước đó.
+When debugging binding errors, check **which parameters ended up in the final `CriteriaQuery`**, not merely which parameters were created earlier via `CriteriaBuilder`.
 
-## 33. Kiểm tra và xử lý lỗi truy vấn
+## 33. Testing and query error handling
 
-Một query có thể thất bại ở nhiều giai đoạn:
+A query can fail at several stages:
 
-1. **Dựng cấu trúc:** sai tên field, sai kiểu Path, join association không tồn tại.
-2. **Tạo TypedQuery:** provider kiểm tra query tree, metadata và khả năng dịch.
-3. **Bind:** thiếu parameter, bind sai kiểu hoặc dùng parameter không thuộc query.
-4. **Thực thi:** SQL lỗi, timeout, connection lỗi, constraint hoặc lỗi database.
-5. **Đọc kết quả:** kết quả không đúng cardinality khi dùng `getSingleResult()`.
+1. **Structure construction:** invalid field name, wrong `Path` type, nonexistent association join.
+2. **TypedQuery creation:** provider validates the query tree, metadata, and translation.
+3. **Binding:** missing parameter, incompatible type, or parameter foreign to the query.
+4. **Execution:** SQL error, timeout, connection failure, constraint violation, or database error.
+5. **Reading results:** unexpected cardinality with `getSingleResult()`.
 
-Ví dụ code không nên:
+Code to avoid:
 
 ```java
 try {
     return query.getResultList();
 } catch (RuntimeException ex) {
-    return List.of(); // Che mọi lỗi thành "không có dữ liệu".
+    return List.of(); // Swallows every failure as "no results".
 }
 ```
 
-Một query lỗi không đồng nghĩa query chạy thành công nhưng không có sản phẩm nào.
+A broken query is not equivalent to a valid query returning zero products.
 
-Nên phân biệt:
+Distinguish clearly:
 
-- **Input không hợp lệ:** trả lỗi validation trước khi bind.
-- **Không có kết quả:** `getResultList()` trả danh sách rỗng.
-- **Sai parameter hoặc tên field:** lỗi lập trình, cần sửa.
-- **Database unavailable/timeout:** lỗi hạ tầng, cần log/giám sát.
-- **Optimistic/pessimistic lock conflict:** xử lý transaction/retry theo nghiệp vụ.
+- **Invalid input:** fail with validation errors before binding.
+- **No matches:** `getResultList()` returns an empty list.
+- **Wrong parameter or field name:** programming bug, fix in code.
+- **Database unavailable/timeout:** infrastructure failure, log and alert.
+- **Optimistic/pessimistic lock conflict:** handle transaction/retry per domain policy.
 
-Không log raw tham số chứa dữ liệu nhạy cảm hoặc thông tin cá nhân nếu không có chính sách bảo vệ dữ liệu tương ứng.
+Never log raw parameters containing sensitive data or personal information without appropriate data-protection policies.
 
-## 34. Các hiểu lầm thường gặp
+## 34. Common misconceptions
 
-### “ParameterExpression làm CriteriaQuery tự động chạy”
+### "ParameterExpression makes CriteriaQuery run automatically"
 
-Không. Nó chỉ là expression placeholder. Phải dùng `em.createQuery(cq)` và thực thi `getResultList()`, `getSingleResult()` hoặc phương thức thích hợp.
+No. It is merely an expression placeholder. You must call `em.createQuery(cq)` and execute `getResultList()`, `getSingleResult()`, or the appropriate execution method.
 
-### “Gọi cb.parameter(...) đã có giá trị mặc định”
+### "Calling cb.parameter(...) assigns a default value"
 
-Không. `parameter(Class<T>, name)` chỉ tạo placeholder. Giá trị được gắn riêng qua `setParameter`.
+No. `parameter(Class<T>, name)` only creates a placeholder. Values are supplied via `setParameter` on `Query`/`TypedQuery`.
 
-### “Tên parameter phải giống tên cột SQL”
+### "Parameter names must match SQL column names"
 
-Không. `"minPrice"` là tên logic trong query. `Product.price` là property Java; tên cột SQL có thể khác.
+No. `"minPrice"` is a logical name in the query. `Product.price` is the Java property; the SQL column name may differ.
 
-### “Dùng ParameterExpression cho mọi thứ, kể cả ORDER BY column”
+### "Use ParameterExpression for everything, including ORDER BY columns"
 
-Không. Parameter chỉ mang giá trị; tên field và hướng sắp xếp thuộc cấu trúc Criteria.
+No. Parameters carry values; field names and sort directions belong to the Criteria structure.
 
-### “ParameterExpression luôn giúp query nhanh hơn”
+### "ParameterExpression always makes queries faster"
 
-Không có bảo đảm. Nó có thể giúp ổn định query shape và cơ hội cache, nhưng kế hoạch SQL, index, dữ liệu và provider mới quyết định hiệu năng.
+No guarantee. It can stabilize query shapes and enable caching opportunities, yet SQL plans, indexes, data skew, and the provider determine actual speed.
 
-### “CriteriaBuilder.literal là lỗ hổng injection”
+### "CriteriaBuilder.literal is an injection vulnerability"
 
-Không mặc định. Nó là Criteria expression do provider quản lý. Rủi ro rõ ràng hơn đến từ **tự nối input không tin cậy thành chuỗi JPQL/SQL**.
+Not inherently. It is a provider-managed Criteria expression. Injection risks arise primarily from **manually concatenating untrusted input into JPQL/SQL strings**.
 
-### “Dùng setParameter là không cần validate input”
+### "Using setParameter eliminates the need for input validation"
 
-Sai. Giá âm, date range sai, danh sách quá lớn và thiếu quyền tenant vẫn là vấn đề ứng dụng.
+False. Negative prices, invalid date ranges, oversized lists, and missing tenant authorization remain application concerns.
 
-### “NULL được bind vào equal sẽ tự thành IS NULL”
+### "Binding NULL into equal automatically becomes IS NULL"
 
-Không nên giả định. Dùng `cb.isNull(path)` khi chủ ý kiểm tra null, hoặc bỏ predicate khi filter không xuất hiện.
+Do not assume that. Use `cb.isNull(path)` when intentionally testing for null, or omit the predicate when the filter is absent.
 
-### “LIKE parameter tự coi % và _ là ký tự bình thường”
+### "LIKE parameters automatically treat % and _ as literal characters"
 
-Không. Chúng là wildcard theo semantics LIKE; phải escape nếu nghiệp vụ cần tìm literal substring.
+No. They act as wildcards under `LIKE` semantics; escape them when business logic searches for literal substrings.
 
-### “Cùng tên parameter nhưng khác object luôn chắc chắn bind như một”
+### "Two different ParameterExpression objects with the same name always bind identically"
 
-Không nên dựa vào điều đó. Reuse cùng object ParameterExpression cho một logical value, đặt tên riêng cho những giá trị khác nhau.
+Do not rely on that. Reuse the exact same `ParameterExpression` object for a single logical value, and give distinct names to distinct values.
 
-### “Tạo parameter nhưng không đưa vào where vẫn phải bind”
+### "A created parameter unused in where still must be bound"
 
-Không. Chỉ bind parameter thực sự thuộc query; cố bind parameter không có trong query có thể lỗi.
+No. Only bind parameters actually present in the query; attempting to bind parameters absent from the query can fail.
 
-### “Mọi IN đều có thể dùng một ParameterExpression<List<Long>> portable”
+### "ParameterExpression<List<Long>> is always portable for IN"
 
-Không mặc định. Hỗ trợ collection-valued parameter và type erasure cần được xem xét theo đặc tả/provider; có thể dùng parameter riêng cho từng ID.
+Not guaranteed. Generic collections face Java type erasure and collection-parameter binding varies by specification/provider; create individual `Long` parameters when portability matters.
 
-### “CriteriaUpdate có @Version nên tự kiểm tra version giống entity update”
+### "CriteriaUpdate checks @Version automatically like entity updates"
 
-Không. Bulk update có semantics riêng và không tự kiểm tra lifecycle/version của từng managed entity.
+No. Bulk updates follow distinct semantics and bypass per-entity managed lifecycle/version checks.
 
-### “Dùng query param tenantId là đủ để phân quyền”
+### "Accepting a tenantId query param suffices for authorization"
 
-Không. Giá trị tenant phải lấy từ nguồn xác thực đáng tin và predicate bảo mật phải luôn được áp dụng.
+No. Tenant identity must come from a trusted authentication source and security predicates must always be enforced.
 
-### “EntityManager và TypedQuery dùng chung nhiều thread là bình thường”
+### "Sharing an EntityManager and TypedQuery across threads is fine"
 
-Không. Tránh dùng chung mutable query/persistence context giữa các luồng; quản lý theo đơn vị công việc.
+No. Never share mutable queries or persistence contexts across threads; scope them per unit of work.
 
-### “setParameter quyết định có JOIN nào trong query”
+### "setParameter controls which JOINs appear in a query"
 
-Không. JOIN phải được dựng trong Criteria tree. Parameter chỉ cung cấp giá trị cho điều kiện.
+No. JOINs must be constructed in the Criteria tree. Parameters supply condition values only.
 
-## 35. Bài tập thực hành
+## 35. Practice exercises
 
-### Bài 1 — Tìm sản phẩm có giá từ 1 triệu
+### Exercise 1 — Find products priced at least 1,000,000
 
-**Yêu cầu:** Tạo ParameterExpression có kiểu và bind giá.
+**Task:** Create a typed `ParameterExpression` and bind the value.
 
-**Đáp án:**
+**Solution:**
 
 ```java
 ParameterExpression<BigDecimal> min =
@@ -2678,13 +2678,13 @@ TypedQuery<Product> query = em.createQuery(cq);
 query.setParameter(min, new BigDecimal("1000000.00"));
 ```
 
-### Bài 2 — Thay đổi giá trị mà giữ query shape
+### Exercise 2 — Vary values while preserving query shape
 
-**Yêu cầu:** Dùng một cấu trúc lọc theo giá tối thiểu cho 200000 và 500000.
+**Task:** Use one minimum-price filter structure for 200000 and 500000.
 
-**Gợi ý:** Tạo `CriteriaQuery` và `ParameterExpression<BigDecimal>` một lần trong một đơn vị công việc, sau đó tạo hai TypedQuery hoặc bind lại giá trị trước hai lần thực thi. Không thay predicate `price >= ...`.
+**Hint:** Create the `CriteriaQuery` and `ParameterExpression<BigDecimal>` once within a unit of work, then create two `TypedQuery` objects or rebind before two executions without altering `price >= ...`.
 
-### Bài 3 — Tìm sản phẩm ACTIVE
+### Exercise 3 — Find ACTIVE products
 
 ```java
 ParameterExpression<ProductStatus> state =
@@ -2698,43 +2698,43 @@ cq.where(cb.equal(
 query.setParameter(state, ProductStatus.ACTIVE);
 ```
 
-Giải thích: bind enum `ProductStatus`, không phải một chuỗi nếu field được mapping thành enum.
+Explanation: bind the `ProductStatus` enum, not a string, when the field maps to an enum.
 
-### Bài 4 — Lọc giá theo hai biên
+### Exercise 4 — Two-sided price filter
 
-**Yêu cầu:** Người dùng nhập `min = 100000` và `max = 500000`.
+**Task:** User enters `min = 100000` and `max = 500000`.
 
-**Gợi ý:** Tạo hai parameter `BigDecimal`, dùng `cb.between` hoặc hai điều kiện `>=` và `<=`; kiểm tra `max >= min` trước khi bind.
+**Hint:** Create two `BigDecimal` parameters and use `cb.between` or separate `>=` and `<=` predicates; verify `max >= min` before binding.
 
-### Bài 5 — Filter status không được truyền
+### Exercise 5 — Status filter omitted
 
-**Yêu cầu:** Nếu status null nghĩa là không lọc trạng thái.
+**Task:** If `status` is null, do not filter by status.
 
-**Gợi ý:** Không tạo predicate status trong CriteriaQuery. Đừng bind null vào `p.status = :status` và nghĩ nó tự bỏ điều kiện.
+**Hint:** Omit the status predicate from `CriteriaQuery`. Never bind null into `p.status = :status` expecting it to turn the filter off.
 
-### Bài 6 — Tìm field null
+### Exercise 6 — Find null fields
 
-**Yêu cầu:** Tìm Product có một field tùy chọn `description` bằng null.
+**Task:** Find products where an optional `description` field is null.
 
-**Gợi ý:** `cb.isNull(p.get("description"))`. Đó là cấu trúc khác với `cb.equal(path, parameter)`.
+**Hint:** `cb.isNull(p.get("description"))`. That is a structurally different predicate from `cb.equal(path, parameter)`.
 
-### Bài 7 — Tên chứa ký tự % nguyên văn
+### Exercise 7 — Name contains literal `%`
 
-**Yêu cầu:** User nhập `"50%"` và muốn tìm chính chuỗi đó trong tên.
+**Task:** User enters `"50%"` and wants an exact substring match.
 
-**Gợi ý:** Tạo LIKE với escape character, escape `%`/`_`/ký tự escape trong input, sau đó bind pattern có `%` ở đầu/cuối.
+**Hint:** Create a `LIKE` predicate with an escape character, escape `%`/`_`/escape char in input, then wrap with leading and trailing `%` when binding.
 
-### Bài 8 — Lọc theo ba Product IDs
+### Exercise 8 — Filter by three Product IDs
 
-**Yêu cầu:** Dùng `IN` với ba ID.
+**Task:** Use `IN` with three IDs.
 
-**Gợi ý:** Tạo ba `ParameterExpression<Long>` rồi `CriteriaBuilder.In<Long>.value(parameter)`. Bind từng ID với TypedQuery. Với danh sách rỗng, xử lý từ nghiệp vụ thay vì tạo `IN ()`.
+**Hint:** Create three `ParameterExpression<Long>` objects and pass them to `CriteriaBuilder.In<Long>.value(parameter)`. Bind each ID on `TypedQuery`. Handle empty lists in domain logic rather than emitting `IN ()`.
 
-### Bài 9 — Đếm sản phẩm theo trạng thái
+### Exercise 9 — Count products by status
 
-**Yêu cầu:** Đếm Product ACTIVE có giá tối thiểu 500000.
+**Task:** Count `ACTIVE` products priced at least 500000.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -2753,153 +2753,153 @@ cq.select(cb.count(p))
   );
 ```
 
-Bind cả hai parameter trước `getSingleResult()`.
+Bind both parameters before calling `getSingleResult()`.
 
-### Bài 10 — Sort field tùy chọn
+### Exercise 10 — Optional sort field
 
-**Yêu cầu:** Client chọn sort theo `price`, `name` hoặc `createdAt`.
+**Task:** Client selects sorting by `price`, `name`, or `createdAt`.
 
-**Gợi ý:** Dùng `switch`/whitelist để chọn `Path<?>` và `cb.asc/desc`. Không truyền `"price DESC"` vào `ParameterExpression<String>` rồi dùng như một SQL clause.
+**Hint:** Use a `switch`/whitelist to select `Path<?>` and `cb.asc`/`desc`. Never pass `"price DESC"` into a `ParameterExpression<String>` expecting an SQL clause.
 
-### Bài 11 — Bulk update giá
+### Exercise 11 — Bulk price update
 
-**Yêu cầu:** Tăng giá cố định của một nhóm sản phẩm.
+**Task:** Increase prices by a fixed adjustment for a group of products.
 
-**Gợi ý:** Dùng `CriteriaUpdate<Product>`, parameter cho giá mới hoặc mức điều chỉnh, predicate nhóm rõ ràng và transaction. Sau bulk update, quản lý persistence context bị stale.
+**Hint:** Use `CriteriaUpdate<Product>`, parameters for new price or adjustment, explicit target predicates, and a transaction. After bulk updates, handle stale persistence context state.
 
-### Bài 12 — Tenant filter
+### Exercise 12 — Tenant filter
 
-**Yêu cầu:** Mọi query của một endpoint đều phải bị giới hạn bởi tenant của người dùng đăng nhập.
+**Task:** Every query on an endpoint must be scoped to the logged-in user's tenant.
 
-**Gợi ý:** Thêm predicate tenant bắt buộc và bind giá trị tenant lấy từ authentication context. Không bỏ predicate khi request không cung cấp tenant ID.
+**Hint:** Add a mandatory tenant predicate and bind the tenant ID from the authentication context. Never omit the predicate if a request omits a tenant parameter.
 
-### Bài 13 — Reuse cùng keyword trong hai trường
+### Exercise 13 — Reusing the same keyword across two fields
 
-**Yêu cầu:** Tìm từ khóa trong Product.name hoặc Category.displayName.
+**Task:** Search a keyword in `Product.name` or `Category.displayName`.
 
-**Gợi ý:** Tạo **một** `ParameterExpression<String> keyword`, đưa vào hai `cb.like(...)` rồi bind một pattern đã escape đúng.
+**Hint:** Create **one** `ParameterExpression<String> keyword`, pass it into both `cb.like(...)` predicates, and bind the escaped pattern once.
 
-### Bài 14 — Lỗi bind nhầm parameter
+### Exercise 14 — Binding the wrong parameter
 
-**Tình huống:** Query được dựng với `minPrice` nhưng caller chỉ có một object `maxPrice` tạo từ query khác.
+**Scenario:** A query was built with `minPrice`, yet the caller only holds a `maxPrice` object created in a different query.
 
-**Giải thích:** Không bind nhầm parameter object. Đóng gói CriteriaQuery cùng refs cần thiết hoặc dùng tên có kiểm soát; sửa ở tầng thiết kế factory/query template.
+**Explanation:** Never bind mismatched parameter objects. Encapsulate `CriteriaQuery` alongside its parameter refs or use disciplined naming at the factory/query-template layer.
 
-### Bài 15 — Query plan reuse
+### Exercise 15 — Query plan reuse
 
-**Câu hỏi:** Hai lần gọi cùng cấu trúc `WHERE price >= :min` nhưng giá trị khác có chắc database chỉ lập một execution plan không?
+**Question:** Do two calls with the same `WHERE price >= :min` structure but different values guarantee the database builds only one execution plan?
 
-**Giải thích:** Không bảo đảm. ParameterExpression giúp ổn định hình dạng query và tạo cơ hội cache; provider, driver, DBMS, parameter-sensitive plans và cấu hình quyết định việc reuse thực tế.
+**Explanation:** Not guaranteed. `ParameterExpression` stabilizes query shape and aids caching, while actual plan reuse depends on the provider, driver, DBMS, parameter-sensitive plans, and configuration.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-check questions
 
-**1. `ParameterExpression<T>` là gì?**
+**1. What is `ParameterExpression<T>`?**
 
-Là một biểu thức tham số có kiểu trong Criteria API, đại diện cho vị trí nhận giá trị sẽ được bind khi thực thi truy vấn.
+A typed parameter expression in Criteria API representing a value slot bound at query execution time.
 
-**2. Phương thức nào tạo một named parameter?**
+**2. Which method creates a named parameter?**
 
 `CriteriaBuilder.parameter(Class<T>, String name)`.
 
-**3. Có thể tạo unnamed parameter không?**
+**3. Can you create an unnamed parameter?**
 
-Có, bằng `CriteriaBuilder.parameter(Class<T>)`; nên giữ object để bind.
+Yes, via `CriteriaBuilder.parameter(Class<T>)`; keep the object reference to bind it.
 
-**4. ParameterExpression nhận giá trị ngay khi gọi `cb.parameter` không?**
+**4. Does ParameterExpression hold a value right when `cb.parameter` is called?**
 
-Không. Giá trị được gắn bằng `setParameter` trên Query/TypedQuery.
+No. The value is attached separately via `setParameter` on `Query`/`TypedQuery`.
 
-**5. Nên bind bằng object hay tên?**
+**5. Should you bind by object reference or by name?**
 
-Cả hai có thể dùng với named parameter hợp lệ, nhưng bind bằng chính object `ParameterExpression` giúp giữ sự liên kết có kiểu với cấu trúc đã dựng.
+Both work for valid named parameters, though binding by the `ParameterExpression` object keeps a typed link to the constructed structure.
 
-**6. Có viết `cb.parameter(BigDecimal.class, ":minPrice")` không?**
+**6. Should you write `cb.parameter(BigDecimal.class, ":minPrice")`?**
 
-Không cần dấu hai chấm. Tên logic là `"minPrice"`.
+No colon is needed. The logical name is `"minPrice"`.
 
-**7. Vì sao `ParameterExpression<BigDecimal>` phù hợp hơn `ParameterExpression<Double>` cho Product.price?**
+**7. Why is `ParameterExpression<BigDecimal>` better than `ParameterExpression<Double>` for `Product.price`?**
 
-Vì field được mapping thành `BigDecimal` để biểu diễn số tiền/giá chính xác và tránh conversion sai kiểu.
+Because the field maps to `BigDecimal` to represent currency accurately and avoid imprecise type conversions.
 
-**8. Có thể dùng ParameterExpression để chọn tên cột ORDER BY không?**
+**8. Can ParameterExpression select an ORDER BY column name?**
 
-Không. Tên field và hướng sắp xếp thuộc cấu trúc truy vấn; cần whitelist và dựng `orderBy` tương ứng.
+No. Field names and sort directions are part of query structure; whitelist fields and construct `orderBy` explicitly.
 
-**9. Muốn tìm field NULL thì bind null vào equal có đủ không?**
+**9. When searching for NULL fields, is binding null into equal sufficient?**
 
-Không nên. Dùng `cb.isNull(path)` theo ý định.
+No. Use `cb.isNull(path)` to express intent cleanly.
 
-**10. Nếu một filter tùy chọn không được nhập, nên làm gì?**
+**10. If an optional filter is omitted, what should you do?**
 
-Thường không tạo predicate/parameter của filter đó; chỉ bind những parameter thực sự được dùng.
+Typically omit that filter's predicate and parameter; bind only parameters actually included in the query.
 
-**11. LIKE nhận input người dùng có `%` thì sao?**
+**11. What happens when LIKE input contains `%`?**
 
-`%` là wildcard của LIKE; dùng escape nếu cần tìm dấu phần trăm như ký tự nguyên văn.
+`%` is a `LIKE` wildcard; escape it when searching for a literal percent sign.
 
-**12. Tham số ID kiểu Long nên tạo bằng Class nào?**
+**12. Which Class argument creates a `Long` ID parameter?**
 
 `Long.class`.
 
-**13. Nếu query có hai parameter cùng kiểu BigDecimal, có phải dùng cùng object không?**
+**13. If a query has two `BigDecimal` parameters, must they share one object?**
 
-Không nếu chúng là hai giá trị logic khác nhau. Tạo `minPrice` và `maxPrice` riêng.
+Not if they represent two distinct logical values. Create separate `minPrice` and `maxPrice` parameters.
 
-**14. Khi nào dùng lại cùng ParameterExpression ở nhiều nơi?**
+**14. When should you reuse the same `ParameterExpression` in multiple places?**
 
-Khi nhiều predicates cần chính **một giá trị logic**, chẳng hạn cùng mẫu keyword cho tên Product và Category.
+When multiple predicates require the **same logical value**, such as one keyword pattern searched across Product and Category names.
 
-**15. Vì sao không nên coi `ParameterExpression<List<Long>>` luôn portable cho IN?**
+**15. Why shouldn't `ParameterExpression<List<Long>>` be assumed portable for `IN`?**
 
-Vì generic collection vướng Java type erasure và việc bind collection-valued parameter có những giới hạn theo provider/phiên bản. Có thể tạo các parameter `Long` riêng.
+Generic collections suffer from Java type erasure and collection-parameter binding varies across providers and versions. You can create individual `Long` parameters instead.
 
-**16. Có thể dùng ParameterExpression trong HAVING không?**
+**16. Can `ParameterExpression` be used in `HAVING`?**
 
-Có, ví dụ so sánh `COUNT(p) >= :minimumCount`.
+Yes, for example comparing `COUNT(p) >= :minimumCount`.
 
-**17. ParameterExpression trong subquery được bind ở đâu?**
+**17. Where is a `ParameterExpression` inside a subquery bound?**
 
-Trên Query/TypedQuery thực thi truy vấn chứa subquery.
+On the `Query`/`TypedQuery` executing the enclosing query.
 
-**18. `CriteriaUpdate` với parameter có tự tăng @Version và đồng bộ entity managed không?**
+**18. Does `CriteriaUpdate` with parameters increment `@Version` and sync managed entities automatically?**
 
-Không theo semantics managed update thông thường. Bulk update có giới hạn về version/lifecycle và có thể làm persistence context stale.
+Not like regular managed updates. Bulk updates have version/lifecycle limitations and can leave the persistence context stale.
 
-**19. `setFirstResult` và `setMaxResults` có phải ParameterExpression không?**
+**19. Are `setFirstResult` and `setMaxResults` `ParameterExpression`s?**
 
-Không. Chúng là API phân trang của Query.
+No. They are pagination methods on `Query`.
 
-**20. ParameterExpression có tự ngăn người dùng truy cập dữ liệu tenant khác không?**
+**20. Does `ParameterExpression` automatically block users from accessing another tenant's data?**
 
-Không. Ứng dụng phải thêm predicate bảo mật bắt buộc và bind tenant ID đáng tin cậy.
+No. The application must include mandatory security predicates and bind a trusted tenant ID.
 
-**21. Nếu quên bind một parameter bắt buộc, điều gì xảy ra?**
+**21. What happens if you forget to bind a required parameter?**
 
-Provider có thể ném lỗi khi thực thi. Query phải được bind đầy đủ trước khi lấy kết quả.
+The provider can throw an exception at execution time. Every active query parameter must be bound before fetching results.
 
-**22. Có nên chia sẻ một TypedQuery giữa các request để tiết kiệm tài nguyên không?**
+**22. Should a `TypedQuery` be shared across requests to save resources?**
 
-Không. TypedQuery mutable và gắn với EntityManager; mỗi đơn vị công việc nên có binding/truy vấn phù hợp riêng.
+No. `TypedQuery` is mutable and tied to an `EntityManager`; each unit of work needs its own query/bindings.
 
-**23. Dùng ParameterExpression có bảo đảm không có JPQL injection từ tên field động không?**
+**23. Does using `ParameterExpression` eliminate JPQL injection from dynamic field names?**
 
-Không. Nó chỉ bind values; tên field động vẫn phải được whitelist và dựng như cấu trúc đáng tin.
+No. It only binds values; dynamic field names still must be whitelisted and built as trusted structure.
 
-**24. `CriteriaBuilder.literal(value)` có phải là parameter chờ setParameter không?**
+**24. Is `CriteriaBuilder.literal(value)` a parameter awaiting `setParameter`?**
 
-Không. Nó tạo expression đại diện giá trị đã biết trong cây Criteria.
+No. It constructs an expression representing an already-known value inside the Criteria tree.
 
-## 37. Tổng kết
+## 37. Summary
 
-**`ParameterExpression<T>` là công cụ then chốt để tách phần cấu trúc và phần giá trị trong Criteria API.** Ta xây entity root, joins, predicates, grouping và ordering bằng `CriteriaBuilder`/`CriteriaQuery`; đồng thời tạo các placeholder bằng `cb.parameter(Type.class, "name")`. Khi thực thi, `TypedQuery.setParameter(parameter, value)` truyền đúng giá trị cho từng placeholder mà không phải dựng lại điều kiện bằng nối chuỗi.
+**`ParameterExpression<T>` is the central tool for separating query structure from values in Criteria API.** You build entity roots, joins, predicates, grouping, and ordering using `CriteriaBuilder`/`CriteriaQuery`, while creating placeholders with `cb.parameter(Type.class, "name")`. At execution time, `TypedQuery.setParameter(parameter, value)` supplies concrete values for each slot without rebuilding conditions via string concatenation.
 
-Để sử dụng tốt:
+To use it effectively:
 
-- **Dùng kiểu parameter tương ứng với kiểu thuộc tính**: `BigDecimal` cho giá, enum cho trạng thái, `Long` cho ID, `LocalDateTime` cho mốc thời gian.
-- **Giữ parameter object gắn với cây query** và bind tất cả parameter thực sự được dùng.
-- **Phân biệt cấu trúc với dữ liệu**: tên field, JOIN, sort direction, operator và optional predicate phải do code dựng; không dùng parameter để giả lập đoạn JPQL.
-- **Xử lý null, LIKE và IN theo semantics riêng**: null-check bằng `isNull`, escape wildcard khi cần, và chú ý danh sách rỗng/giới hạn bind parameters.
-- **Cân nhắc hiệu năng và bảo mật**: parameterization không tự tối ưu mọi SQL, không thay authorization, tenant isolation hay validation.
-- **Nhớ giới hạn của bulk DML và transaction**: ParameterExpression chỉ bind giá trị, không biến CriteriaUpdate/Delete thành thao tác trên managed entity có đầy đủ cascade, callback và version checking.
+- **Match parameter types to attribute types:** `BigDecimal` for prices, enums for statuses, `Long` for IDs, `LocalDateTime` for timestamps.
+- **Keep parameter objects tied to their query tree** and bind every parameter actually included.
+- **Separate structure from data:** field names, JOINs, sort directions, operators, and optional predicates belong to code logic; never try to smuggle JPQL fragments inside parameters.
+- **Handle null, `LIKE`, and `IN` per their semantics:** check null with `isNull`, escape wildcards when literal matching is needed, and respect empty lists and bind limits.
+- **Keep security and performance in perspective:** parameterization neither optimizes SQL automatically nor replaces authorization, tenant isolation, or validation.
+- **Remember bulk DML and transaction limits:** `ParameterExpression` only binds values; it does not give `CriteriaUpdate`/`CriteriaDelete` full managed-entity cascades, callbacks, or optimistic version checks.
 
-Khi những nguyên tắc này được tuân thủ, Criteria API không chỉ giúp viết truy vấn động mà còn giúp **định nghĩa rõ phần nào của câu truy vấn do ứng dụng kiểm soát và phần nào là dữ liệu đầu vào thay đổi theo mỗi lần thực thi**. Đó là cơ sở để xây dựng repository JPA có tính bảo trì, rõ kiểu, dễ mở rộng và an toàn hơn.
+When these principles are followed, Criteria API does more than enable dynamic queries — it **draws a clear line between application-controlled query structure and per-execution input values**, forming a maintainable, strongly typed, extensible, and safer JPA repository foundation.

@@ -1,58 +1,58 @@
-# Status, condition, finalizer và vòng đời tài nguyên ngoài cụm
+# Status, Conditions, Finalizers, and Off-Cluster Resource Lifecycles
 
-## 1. Bài toán: Kubernetes quản lý thứ không chạy trong cluster
+## 1. The Problem: Kubernetes Managing Things That Do Not Run in the Cluster
 
-Kubernetes có thể điều phối Pod, Deployment, Service, networking và volume nhờ các controller liên tục so sánh **trạng thái mong muốn** với trạng thái quan sát được. Khi xây dựng **Custom Resource Definition (CRD) và controller/operator**, ta có thể mở rộng mô hình này sang tài nguyên ngoài cụm: bucket object storage, database được nhà cung cấp quản lý, tài khoản của dịch vụ SaaS, DNS record hoặc hàng đợi thông điệp.
+Kubernetes can orchestrate Pods, Deployments, Services, networking, and volumes thanks to controllers continuously comparing **desired state** against observed state. When building a **Custom Resource Definition (CRD) and controller/operator**, we can extend this model to off-cluster resources: object storage buckets, provider-managed databases, SaaS service accounts, DNS records, or message queues.
 
-Khó khăn là API của nhà cung cấp bên ngoài không nằm trong một giao dịch với API server Kubernetes. Một yêu cầu tạo bucket có thể thành công nhưng controller mất kết nối trước khi ghi kết quả về cluster. Một lệnh xóa có thể chỉ trả về “đã tiếp nhận” và cần thêm vài phút mới xóa xong. Có trường hợp người dùng xóa Custom Resource (CR) trong khi tài nguyên ngoài vẫn đang phục vụ dữ liệu thật.
+The challenge is that an external provider's API does not share a single transaction with the Kubernetes API server. A bucket creation request can succeed while the controller loses connectivity before writing the result back to the cluster. A delete command might simply return "accepted" and take several minutes to finish deleting. There are also cases where a user deletes a Custom Resource (CR) while the external resource is still serving live data.
 
-Bốn cơ chế cần phối hợp:
+Four mechanisms must work together:
 
-1. **`spec`** ghi điều người dùng muốn: cấu hình bucket, vị trí đặt, chính sách giữ hay xóa khi CR bị xóa.
-2. **`status`** ghi controller quan sát được gì: ID ngoài cụm, tình trạng sẵn sàng, lỗi, phiên bản `spec` đã xử lý.
-3. **`conditions`** là các nhận định có cấu trúc về trạng thái hiện thời, ví dụ `Ready=True` hoặc `Ready=False` với lý do có thể đọc và tự động hóa.
-4. **`finalizers`** cho controller cơ hội hoàn tất cleanup hoặc bàn giao tài nguyên bên ngoài trước khi đối tượng Kubernetes thực sự biến mất.
+1. **`spec`** records what the user wants: bucket configuration, placement region, and whether to retain or delete when the CR is deleted.
+2. **`status`** records what the controller observed: external ID, readiness state, errors, and the `spec` version processed.
+3. **`conditions`** are structured assertions about current state, such as `Ready=True` or `Ready=False` with a machine-readable and human-actionable reason.
+4. **`finalizers`** give the controller a chance to complete cleanup or hand off external resources before the Kubernetes object actually disappears.
 
-**Mục tiêu học:** phân biệt nguồn trạng thái mong muốn và trạng thái quan sát; đọc `conditions` đúng với `observedGeneration`; triển khai reconcile an toàn khi bị gọi lặp; xử lý xóa bất đồng bộ bằng finalizer; và chẩn đoán các vòng đời bị mắc kẹt mà vẫn bảo vệ dữ liệu cùng quyền truy cập.
+**Learning goal:** distinguish sources of desired state from observed state; read `conditions` alongside `observedGeneration`; implement reconciles safe under repeated invocations; handle asynchronous deletion using finalizers; and diagnose stuck lifecycles while protecting data and access permissions.
 
-**Ví dụ xuyên suốt:** một CR có `kind: ManagedBucket` trong namespace `team-a` mô tả bucket do nhà cung cấp cloud quản lý. Controller `managedbucket-controller` gọi API bên ngoài để tạo/đối chiếu/xóa bucket rồi cập nhật trạng thái CR. Đây là ví dụ học thuật; tên API group, resource và endpoint cloud đều minh họa, cần tích hợp SDK, IAM và cơ chế quản lý tài nguyên thật trước khi sử dụng.
+**Running example:** a CR with `kind: ManagedBucket` in namespace `team-a` describing a cloud-provider-managed bucket. Controller `managedbucket-controller` calls the external API to create/reconcile/delete the bucket and updates CR status. This is an educational example; API group names, resources, and cloud endpoints are illustrative and require real SDKs, IAM, and resource-management integration before production use.
 
-## 2. Mô hình trạng thái mong muốn và vòng lặp reconcile
+## 2. Desired State Model and the Reconciliation Loop
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / GitOps"] -->|"Tạo hoặc thay đổi spec"| API["Kubernetes API server"]
+    U["User / GitOps"] -->|"Create or update spec"| API["Kubernetes API server"]
     API -->|"Watch / enqueue"| Q["Controller work queue"]
     Q --> R["Reconcile CR"]
-    R -->|"Đọc spec / metadata / status"| API
-    R -->|"Create / Read / Update / Delete"| E["API nhà cung cấp bên ngoài"]
-    E -->|"Trả trạng thái hoặc lỗi"| R
+    R -->|"Read spec / metadata / status"| API
+    R -->|"Create / Read / Update / Delete"| E["External provider API"]
+    E -->|"Return state or error"| R
     R -->|"Patch status / conditions"| API
-    R -->|"Requeue sau / retry khi lỗi"| Q
+    R -->|"Requeue later / retry on error"| Q
 ~~~
 
-Controller có thể chạy reconcile nhiều lần cho **cùng một object** vì event bị gom, request bị retry, cache đồng bộ lại, controller restart hoặc lỗi mạng. Vì vậy **reconcile phải hướng tới tính idempotent**: gọi lần thứ hai với cùng `spec` không được tạo thêm một bucket ngoài cụm ngoài ý muốn.
+A controller can run reconcile multiple times for **the same object** due to coalesced events, retried requests, cache resyncs, controller restarts, or network errors. Therefore **reconcile must strive for idempotency**: a second call with the same `spec` must not create a second unintended off-cluster bucket.
 
-Các dữ liệu có vai trò khác nhau:
+Different fields serve distinct roles:
 
-| Trường | Ai thường ghi? | Ý nghĩa | Không nên dùng cho |
+| Field | Who Usually Writes It? | Meaning | Should Not Be Used For |
 | --- | --- | --- | --- |
-| `metadata.name/namespace` | Người tạo CR | Danh tính object trong Kubernetes. | Danh tính duy nhất bất biến qua xóa rồi tạo lại cùng tên. |
-| `metadata.uid` | API server | Danh tính duy nhất của **lần tồn tại** cụ thể của object. | Hiển thị như tên dễ nhớ hay tái sử dụng sau khi tạo lại. |
-| `metadata.generation` | API server | Thế hệ cấu hình mong muốn; thường tăng khi `spec` đổi. | Đếm số lần controller đã reconcile. |
-| `spec` | Người dùng hoặc GitOps | Cấu hình mong muốn. | Lưu ID phát sinh, lỗi tạm thời hay kết quả quan sát runtime. |
-| `status` | Controller | Kết quả đối chiếu với hệ bên ngoài, thời điểm và điều kiện hiện tại. | Thể hiện ý định mới cần được người dùng quyết định. |
-| `status.observedGeneration` | Controller | Generation của `spec` mà controller đã quan sát/xử lý đến bước được mô tả. | Xác nhận tài nguyên đã sẵn sàng nếu `Ready` vẫn `False`. |
-| `metadata.finalizers` | Controller | Tên các bước dọn dẹp phải hoàn thành trước khi xóa object. | “Khóa” không cho phép người dùng yêu cầu xóa. |
-| `metadata.deletionTimestamp` | API server | Object đã nhận yêu cầu xóa, đang chờ hoàn tất các điều kiện xóa. | Thời điểm chính xác tài nguyên ngoài cụm đã biến mất. |
+| `metadata.name/namespace` | CR creator | Object identity in Kubernetes. | Unique immutable identity across delete and recreate under the same name. |
+| `metadata.uid` | API server | Unique identity of a specific **instance lifetime** of the object. | Display as a friendly name or reuse after recreation. |
+| `metadata.generation` | API server | Desired configuration generation; typically increments when `spec` changes. | Counting how many times the controller reconciled. |
+| `spec` | User or GitOps | Desired configuration. | Storing generated IDs, transient errors, or runtime observations. |
+| `status` | Controller | Reconciliation results from external systems, timestamps, and current conditions. | Expressing new intent requiring user decisions. |
+| `status.observedGeneration` | Controller | Generation of `spec` the controller has observed/processed up to the reported state. | Confirming the resource is ready if `Ready` is still `False`. |
+| `metadata.finalizers` | Controller | Cleanup step names that must complete before deleting the object. | "Locking" an object to forbid user deletion requests. |
+| `metadata.deletionTimestamp` | API server | Object received a deletion request and is waiting for deletion conditions to finish. | Exact timestamp when the off-cluster resource vanished. |
 
-**Sự khác nhau cốt lõi:** `spec` là **đầu vào** của hệ điều khiển; `status` là **kết quả quan sát**. Đừng để controller sửa `spec` chỉ để đánh dấu “đã provision”, và đừng coi việc CR tồn tại là bằng chứng dịch vụ ngoài cụm đã hoạt động.
+**Core distinction:** `spec` is the **input** to the control system; `status` is the **observed output**. Never let a controller edit `spec` just to mark "provisioned", and never treat CR existence as proof that the off-cluster service is working.
 
-## 3. Status subresource: ghi trạng thái mà không phá cấu hình
+## 3. Status Subresource: Writing Status Without Clobbering Spec
 
-Với CRD, nên khai báo `subresources.status: {}` để API cung cấp endpoint `/status`. Khi subresource này được bật, cập nhật đối tượng thông qua endpoint tài nguyên chính sẽ không dùng để thay đổi `status`; controller phải ghi trạng thái qua API **status subresource** tương ứng. Nhờ đó người dùng/GitOps có thể quản lý `spec` mà không giẫm lên những cập nhật quan sát do controller thực hiện.
+For CRDs, declare `subresources.status: {}` so the API exposes a `/status` endpoint. When this subresource is enabled, updating the object through the main resource endpoint is not used to change `status`; the controller must write status via the corresponding **status subresource** API. This lets users/GitOps manage `spec` without colliding with controller observation updates.
 
-Một CRD tối giản cho `ManagedBucket`:
+Minimal CRD for `ManagedBucket`:
 
 ~~~yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -126,15 +126,15 @@ spec:
                         format: int64
 ~~~
 
-Lưu ý khi thiết kế schema:
+Schema design notes:
 
-- `status` nằm trong **schema** của custom resource, nhưng controller mới là thành phần nên cập nhật `/status`. API chỉ tự động bảo đảm tách endpoint, không tự quyết định khi nào `Ready=True`.
-- `x-kubernetes-list-type: map` cùng khóa `type` giúp danh sách condition có ngữ nghĩa phần tử theo loại, giảm va chạm khi patch bằng công cụ hỗ trợ. Controller vẫn cần xử lý xung đột cập nhật đúng cách.
-- `externalID` là **tham chiếu không bí mật**, không phải access token hoặc private key. Không đưa credential API ngoài cụm vào status.
-- `deletionPolicy` được khai báo **bắt buộc** trong ví dụ nhằm tránh chọn ngầm một cách xóa có thể hủy dữ liệu.
-- Đặt quyền ghi `status` cho controller service account; người dùng thường chỉ cần quyền đọc CR và status, trong khi quyền thay đổi `spec` được cấp theo vai trò.
+- `status` lives in the custom resource's **schema**, yet the controller is what should update `/status`. The API only enforces endpoint separation; it does not decide when `Ready=True`.
+- `x-kubernetes-list-type: map` with key `type` gives the conditions list per-type element semantics, reducing collisions when patching with supporting tools. The controller still needs proper update conflict handling.
+- `externalID` is a **non-secret reference**, not an access token or private key. Never put external API credentials into status.
+- `deletionPolicy` is declared **required** in the example to avoid silently defaulting to a destructive deletion behavior.
+- Grant write permissions for `status` to the controller service account; users typically only need read permissions for CRs and status, while `spec` modification permissions are scoped by role.
 
-Ví dụ CR người dùng tạo:
+Example CR created by a user:
 
 ~~~yaml
 apiVersion: storage.example.com/v1alpha1
@@ -147,11 +147,11 @@ spec:
   deletionPolicy: Retain
 ~~~
 
-Bản CR trên chỉ mô tả mong muốn. Controller sẽ quản lý finalizer, external ID và các condition trong quá trình xử lý.
+This CR only declares intent. The controller manages the finalizer, external ID, and conditions during processing.
 
-### 3.1. Phân quyền riêng cho status
+### 3.1. Separate Permissions for Status
 
-Ví dụ phân quyền namespace cho controller, giả sử CRD và ServiceAccount đã tồn tại:
+Example namespaced permissions for the controller, assuming the CRD and ServiceAccount already exist:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -182,24 +182,24 @@ roleRef:
   name: managedbucket-controller
 ~~~
 
-Quyền `patch` trên tài nguyên chính cho phép controller thêm/gỡ `metadata.finalizers`; quyền trên `managedbuckets/status` chỉ dùng cho đường cập nhật trạng thái. **Role này không tự cấp quyền gọi cloud API**: IAM/workload identity ngoài cụm là lớp quyền riêng, phải giới hạn theo bucket/region/thao tác thực tế. Với controller theo dõi nhiều namespace, chọn Role/RoleBinding hoặc ClusterRole/ClusterRoleBinding phù hợp, tránh mở quyền không cần thiết.
+`patch` on the main resource allows the controller to add/remove `metadata.finalizers`; permissions on `managedbuckets/status` apply strictly to the status update path. **This Role does not grant cloud API permissions**: off-cluster IAM/workload identity is a separate permission layer and must be scoped to actual buckets, regions, and operations. For controllers watching multiple namespaces, choose an appropriate Role/RoleBinding or ClusterRole/ClusterRoleBinding while avoiding unnecessary privileges.
 
-## 4. Conditions: đọc tình trạng như một hợp đồng API
+## 4. Conditions: Reading Status as an API Contract
 
-`status.conditions` là cách phổ biến để mô tả những khía cạnh độc lập của vòng đời. Mỗi phần tử thường mang các trường:
+`status.conditions` is a standard way to describe independent facets of a lifecycle. Each entry typically carries:
 
-| Trường | Cách hiểu | Quy tắc vận hành |
+| Field | Interpretation | Operational Rule |
 | --- | --- | --- |
-| `type` | Tên nhận định, ví dụ `Ready`, `Reconciling`, `Stalled`. | Định nghĩa ngữ nghĩa cụ thể trong tài liệu controller; không giả định mọi operator dùng giống nhau. |
-| `status` | Một trong `True`, `False`, `Unknown`. | `Unknown` là không xác định, không đồng nghĩa thất bại vĩnh viễn. |
-| `reason` | Mã lý do máy đọc được, ví dụ `Provisioning`, `ProviderUnavailable`, `Available`. | Giữ ổn định, theo quy ước đặt tên nhất quán để automation lọc. |
-| `message` | Giải thích cho người vận hành. | Nêu hướng xử lý; không ghi token, mật khẩu hoặc dữ liệu nhạy cảm. |
-| `lastTransitionTime` | Thời điểm `status` của **condition đó** đổi trạng thái. | Thông thường giữ nguyên nếu chỉ `reason/message` thay đổi mà `status` không đổi. |
-| `observedGeneration` | Generation mà nhận định condition này tương ứng. | Dùng để phân biệt kết quả mới với điều kiện còn sót từ cấu hình trước. |
+| `type` | Assertion name, e.g. `Ready`, `Reconciling`, `Stalled`. | Define exact semantics in controller docs; never assume all operators use identical meanings. |
+| `status` | One of `True`, `False`, `Unknown`. | `Unknown` means undetermined, not equivalent to permanent failure. |
+| `reason` | Machine-readable reason code, e.g. `Provisioning`, `ProviderUnavailable`, `Available`. | Keep stable and consistently named so automation can filter on it. |
+| `message` | Explanation for operators. | Suggest remediation; never include tokens, passwords, or sensitive data. |
+| `lastTransitionTime` | Timestamp when **that condition's** `status` last changed. | Normally preserved unchanged if only `reason/message` updates while `status` stays the same. |
+| `observedGeneration` | Generation to which this condition assertion corresponds. | Used to distinguish fresh results from stale conditions left over from prior config. |
 
-Một hệ thống có thể giữ nhiều condition cùng lúc, ví dụ `Ready=False` và `Reconciling=True`. Tên/ý nghĩa `Ready`, `Reconciling`, `Stalled` **không có cùng ràng buộc cho mọi CRD**; controller cần công bố hợp đồng trạng thái rõ ràng. Không dùng `conditions[0]` như “trạng thái tổng” vì thứ tự mảng không mang ngữ nghĩa ưu tiên.
+A system can maintain multiple conditions concurrently, such as `Ready=False` and `Reconciling=True`. Names and semantics of `Ready`, `Reconciling`, and `Stalled` **do not share a universal constraint across every CRD**; controllers must publish a clear status contract. Never rely on `conditions[0]` as "overall state" because array order has no priority semantics.
 
-Ví dụ status sau khi tạo bucket thành công:
+Example status after successful bucket creation:
 
 ~~~yaml
 status:
@@ -214,30 +214,30 @@ status:
       lastTransitionTime: "2026-11-29T02:00:00Z"
 ~~~
 
-Với một yêu cầu đổi vùng đang chờ xử lý, nếu `metadata.generation=3` mà condition `Ready=True` vẫn `observedGeneration=2`, điều đó chỉ chứng minh generation **cũ** đã sẵn sàng. Công cụ tự động không nên đọc riêng `Ready=True` rồi kết luận thay đổi mới đã thành công.
+During a pending region-change request, if `metadata.generation=3` while `Ready=True` still carries `observedGeneration=2`, that only proves the **previous** generation was ready. Automation must not read `Ready=True` alone and conclude the new change succeeded.
 
-### 4.1. Khi nào cập nhật observedGeneration?
+### 4.1. When Should observedGeneration Be Updated?
 
-Một hợp đồng hợp lý cho controller:
+A sound contract for a controller:
 
-1. Khi nhận `spec` thế hệ mới, xác định controller **đã tiếp nhận** generation đó và bắt đầu điều phối.
-2. Nếu thao tác ngoài cụm chưa xong, đặt `Ready=False`, `reason=Provisioning` hoặc `Reconciling`, với `observedGeneration` tương ứng nếu controller thực sự đang xử lý generation này.
-3. Khi tài nguyên ngoài cụm đã đạt trạng thái yêu cầu, cập nhật `Ready=True`, `reason=Available` và `observedGeneration` bằng `metadata.generation` đã được reconcile.
-4. Khi gặp lỗi tạm thời, đặt `Ready=False` hoặc `Unknown` với lý do phù hợp và kế hoạch retry; không đánh dấu thành công khi chưa xác minh thực tế.
+1. Upon receiving a new `spec` generation, mark that the controller **has picked up** that generation and begun orchestrating.
+2. While off-cluster work is unfinished, set `Ready=False`, `reason=Provisioning` or `Reconciling`, with the corresponding `observedGeneration` if the controller is actively handling that generation.
+3. Once the off-cluster resource matches the requested state, update `Ready=True`, `reason=Available`, and `observedGeneration` equal to the reconciled `metadata.generation`.
+4. On transient errors, set `Ready=False` or `Unknown` with an appropriate reason and retry plan; never mark success before real verification.
 
-Điều kiện **sẵn sàng của generation mới** thường cần cả hai mệnh đề: condition `Ready=True` **và** `Ready.observedGeneration == metadata.generation` (hoặc `status.observedGeneration` theo hợp đồng controller). `observedGeneration` chỉ cho biết version controller đã quan sát, không thay thế điều kiện khả dụng.
+Determining **readiness of a new generation** usually requires both clauses: condition `Ready=True` **and** `Ready.observedGeneration == metadata.generation` (or `status.observedGeneration` per the controller contract). `observedGeneration` only shows which version the controller observed; it does not replace the availability condition.
 
-Với object vừa tạo, có thể chưa có `status`, `conditions` hoặc `observedGeneration`. Đó là trạng thái **chưa được reconcile**, không tự động là lỗi của API server. Sau một thời gian vượt SLO, cần xem log, work queue và event của controller.
+For a newly created object, `status`, `conditions`, or `observedGeneration` may not exist yet. That is **not yet reconciled**, not automatically an API server failure. Once past an SLO threshold, inspect controller logs, work queue, and events.
 
-### 4.2. Vì sao không dùng một field phase duy nhất?
+### 4.2. Why Not Use a Single Phase Field?
 
-Một field như `status.phase: Running` có thể tiện hiển thị nhưng khó biểu diễn nhiều sự thật đồng thời: tài nguyên ngoài đang có, credential hết hạn, đồng bộ cấu hình đang diễn ra và giới hạn quota mới bị chạm. Conditions cho phép phân biệt **khả dụng**, **đang reconcile** và **lỗi cần can thiệp**, miễn là controller định nghĩa ý nghĩa, thứ tự ưu tiên và trường hợp thiếu condition rõ ràng.
+A single field like `status.phase: Running` is convenient for display, yet struggles to express multiple simultaneous truths: the external resource exists, credentials expired, a config sync is ongoing, and a new quota limit was hit. Conditions separate **availability**, **active reconciliation**, and **actionable errors**, provided the controller clearly defines meanings, precedence, and missing-condition cases.
 
-Không suy diễn mọi condition bị thiếu là `False`; khi thiếu dữ liệu, client nên biểu diễn `Unknown`/chưa có thông tin theo contract của CRD.
+Do not infer every missing condition as `False`; when data is absent, clients should represent `Unknown`/unavailable per the CRD contract.
 
-## 5. Finalizer: giao ước dọn dẹp trước khi xóa object
+## 5. Finalizers: Cleanup Covenant Before Object Deletion
 
-Finalizer là chuỗi định danh trong `metadata.finalizers`, ví dụ:
+A finalizer is an identifier string in `metadata.finalizers`, for example:
 
 ~~~yaml
 metadata:
@@ -245,80 +245,80 @@ metadata:
     - storage.example.com/external-resource-cleanup
 ~~~
 
-Đây **không phải hook được API server tự chạy**. API server chỉ thực thi quy tắc: khi object có finalizer nhận yêu cầu `DELETE`, nó đặt `metadata.deletionTimestamp` và giữ object tồn tại cho đến khi danh sách finalizers rỗng. Controller sở hữu finalizer phải tự thực thi công việc bên ngoài rồi gỡ chuỗi đó. Khi deletion đã bắt đầu, không thể “hủy” yêu cầu xóa bằng cách xóa `deletionTimestamp`; cũng không nên cố thêm finalizer mới sau thời điểm này.
+It is **not a hook automatically executed by the API server**. The API server only enforces a rule: when an object with finalizers receives a `DELETE` request, it sets `metadata.deletionTimestamp` and keeps the object alive until the finalizers list is empty. The controller owning the finalizer must execute the off-cluster work itself and then remove that string. Once deletion starts, you cannot "cancel" the deletion request by clearing `deletionTimestamp`; nor should you add new finalizers afterward.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Active: CR được tạo
-    Active --> Protected: Controller thêm finalizer
-    Protected --> Reconciling: Đồng bộ hệ bên ngoài
-    Reconciling --> Protected: Thành công / thử lại
-    Protected --> Terminating: Người dùng DELETE CR
-    Terminating --> Waiting: Xóa hoặc bàn giao tài nguyên ngoài
-    Waiting --> Waiting: API lỗi / thao tác chưa hoàn tất
-    Waiting --> Done: Đã xác minh theo deletionPolicy
-    Done --> [*]: Gỡ finalizer, API xóa CR
+    [*] --> Active: CR created
+    Active --> Protected: Controller adds finalizer
+    Protected --> Reconciling: Sync external system
+    Reconciling --> Protected: Success / retry
+    Protected --> Terminating: User DELETEs CR
+    Terminating --> Waiting: Delete or hand off external resource
+    Waiting --> Waiting: API error / operation incomplete
+    Waiting --> Done: Verified per deletionPolicy
+    Done --> [*]: Remove finalizer, API deletes CR
 ~~~
 
-Khác với `ownerReferences` và garbage collection của Kubernetes, **tài nguyên của cloud/SaaS ở ngoài cluster không tự bị Kubernetes garbage collector xóa**. Controller có trách nhiệm quản lý lifecycle của chúng, hoặc phải lưu rõ rằng chúng được giữ lại.
+Unlike Kubernetes `ownerReferences` and garbage collection, **off-cluster cloud/SaaS resources are not deleted automatically by the Kubernetes garbage collector**. The controller is responsible for managing their lifecycle or explicitly recording that they are retained.
 
-### 5.1. Thứ tự quan trọng: đăng ký finalizer trước khi tạo bên ngoài
+### 5.1. Crucial Ordering: Register the Finalizer Before Creating Externally
 
-Quy trình an toàn khi tạo mới:
+Safe sequence on initial creation:
 
-1. Controller đọc CR và xác nhận **chưa có `deletionTimestamp`**.
-2. Nếu thiếu finalizer do mình quản lý, **patch metadata để thêm finalizer rồi đợi API server xác nhận lưu thành công**.
-3. Sau khi finalizer hiện diện, mới gọi API tạo hoặc nhận diện tài nguyên ngoài cụm.
-4. Ghi `status.externalID` và conditions sau khi đã quan sát kết quả.
+1. Controller reads CR and confirms **`deletionTimestamp` is absent**.
+2. If its managed finalizer is missing, **patch metadata to add the finalizer and wait for the API server to confirm persistence**.
+3. Only after the finalizer is present, call the external API to create or look up the off-cluster resource.
+4. Record `status.externalID` and conditions after observing the outcome.
 
-Nếu tạo bucket **trước** rồi mới thêm finalizer, người dùng có thể xóa CR trong khoảng giữa. CR sẽ biến mất mà controller không còn đối tượng để điều phối cleanup, dẫn tới **orphan resource** và chi phí phát sinh.
+If you create the bucket **first** and add the finalizer afterward, a user can delete the CR in the gap between. The CR disappears, leaving the controller no object to drive cleanup, resulting in an **orphaned resource** and ongoing billing.
 
-Tuy vậy, có finalizer trước vẫn **không bảo đảm thao tác cloud “exactly once”**: controller có thể chết sau khi API tạo bucket thành công nhưng trước khi ghi `externalID`. Vì thế bước tạo còn phải có cơ chế **idempotency và tìm lại tài nguyên bằng danh tính ổn định**.
+Even so, adding the finalizer upfront **does not guarantee "exactly once" cloud operations**: the controller can still crash after the bucket creation API succeeds and before persisting `externalID`. Thus creation also needs **idempotency and rediscovery via stable identity**.
 
-### 5.2. Hai chính sách xóa có ý nghĩa khác nhau
+### 5.2. Two Deletion Policies with Distinct Meanings
 
-Ví dụ CR quy định `spec.deletionPolicy`:
+Suppose the CR specifies `spec.deletionPolicy`:
 
-| Chính sách | Khi người dùng xóa CR | Điều kiện gỡ finalizer |
+| Policy | When User Deletes CR | Condition to Remove Finalizer |
 | --- | --- | --- |
-| **Delete** | Controller gửi yêu cầu xóa tài nguyên ngoài cụm. | Xác minh tài nguyên đã không còn hoặc API báo “không tồn tại” theo ngữ nghĩa nhà cung cấp; lỗi tạm phải retry. |
-| **Retain** | Controller chủ động **giữ tài nguyên ngoài cụm**, có thể ghi nhận thông tin bàn giao. | Xác nhận quy trình bàn giao/ghi nhận đã hoàn tất; không gọi xóa tài nguyên ngoài. |
+| **Delete** | Controller sends request to delete off-cluster resource. | Verify resource is gone or API reports "not found" per provider semantics; retry transient errors. |
+| **Retain** | Controller intentionally **keeps the off-cluster resource**, optionally recording handoff info. | Confirm handoff/recording workflow completed; do not invoke external delete. |
 
-Không coi `Retain` là “quên dọn rác”: phải có hồ sơ chủ sở hữu, external ID, nhãn, chi phí, kiểm soát truy cập và phương án quản lý tiếp. Ngược lại, `Delete` có thể hủy dữ liệu vĩnh viễn; chỉ cung cấp hoặc cho sử dụng chính sách này sau khi làm rõ tác động với resource thực tế. Ví dụ dùng `Retain` mặc định ở tầng quy trình để giảm rủi ro vô tình mất dữ liệu, và **bắt buộc khai báo policy** trong schema để người dùng quyết định rõ ràng.
+Do not treat `Retain` as "forgetting to clean up": maintain records of owner, external ID, labels, billing, access control, and ongoing management. Conversely, `Delete` can destroy data permanently; only offer or allow it after clarifying impact on real resources. For example, defaulting to `Retain` at the process level reduces accidental data loss, and **requiring the policy** in the schema forces users to choose explicitly.
 
-## 6. Reconcile an toàn khi API bên ngoài chậm, lỗi hoặc trả kết quả bất đồng bộ
+## 6. Reconciling Safely When External APIs Are Slow, Failing, or Asynchronous
 
-Khi tạo tài nguyên ngoài cụm, có thể có các kết quả:
+When creating an off-cluster resource, outcomes can include:
 
-- **Thành công tức thời:** API trả external ID và tài nguyên có thể sử dụng.
-- **Accepted/In progress:** API nhận thao tác nhưng provisioning mất thời gian; controller phải kiểm tra lại sau một khoảng.
-- **Timeout/connection reset:** không biết request đã tạo được tài nguyên hay chưa; gửi lặp không kiểm soát có thể gây duplicate.
-- **429/quota hoặc 5xx:** lỗi có thể thử lại, nhưng phải phân biệt rate-limit, quota dài hạn và lỗi cấu hình không thể sửa bằng retry.
-- **403/validation error:** quyền hoặc `spec` sai; không nên retry dồn dập vô hạn mà không phản hồi lỗi rõ trong status.
-- **External drift:** người khác chỉnh hoặc xóa tài nguyên ngoài thông qua console; controller cần chính sách rõ: tái lập theo spec, báo lỗi, hoặc chuyển quyền quản lý.
+- **Immediate success:** API returns an external ID and the resource is usable.
+- **Accepted/In progress:** API accepts the operation, provisioning takes time; controller must recheck after a delay.
+- **Timeout/connection reset:** unknown whether the request created the resource; unguarded retries can create duplicates.
+- **429/quota or 5xx:** retryable failures, though rate limits, long-term quotas, and non-retryable config bugs must be separated.
+- **403/validation error:** permissions or `spec` are wrong; avoid tight infinite retries without surfacing clear errors in status.
+- **External drift:** someone modifies or deletes the external resource via the cloud console; the controller needs a clear policy: restore per spec, error out, or transfer control.
 
-### 6.1. Dùng Kubernetes UID để tránh nhầm vòng đời
+### 6.1. Using Kubernetes UIDs to Avoid Lifecycle Collisions
 
-`metadata.name` có thể được dùng lại sau khi xóa CR rồi tạo CR mới cùng tên, nhưng `metadata.uid` khác. Nếu provider hỗ trợ, truyền một **idempotency token dựa trên UID** và gắn nhãn/tag gồm `namespace`, `name`, `uid` vào tài nguyên ngoài.
+`metadata.name` can be reused after deleting a CR and creating a new CR with the same name, whereas `metadata.uid` differs. Where supported by the provider, pass a **UID-based idempotency token** and attach labels/tags containing `namespace`, `name`, and `uid` to the external resource.
 
-Ví dụ hai lần tồn tại của `team-a/reports-archive`:
+Example of two lifetimes of `team-a/reports-archive`:
 
-| Lần tồn tại | Kubernetes UID | Quy tắc xử lý |
+| Lifetime | Kubernetes UID | Handling Rule |
 | --- | --- | --- |
-| CR cũ | `uid-old-111` | Chỉ được cleanup bucket xác minh thuộc UID cũ. |
-| CR mới cùng tên | `uid-new-222` | Controller phải tránh nhận bucket cũ là của object mới trừ khi có quy trình import rõ ràng. |
+| Old CR | `uid-old-111` | Only clean up the bucket verified to belong to the old UID. |
+| New CR with same name | `uid-new-222` | Controller must avoid claiming the old bucket for the new object unless an explicit import workflow exists. |
 
-Trước khi **xóa** tài nguyên ngoài, controller phải đối chiếu external ID **và danh tính quản lý/ownership** nếu API hỗ trợ. Điều này tránh trường hợp finalizer cũ chạy chậm và vô tình xóa tài nguyên mà người khác đã chuyển giao hoặc gán lại.
+Before **deleting** an external resource, the controller must cross-check both the external ID **and management/ownership identity** if supported by the API. This prevents a delayed old finalizer from accidentally deleting a resource someone else transferred or reassigned.
 
-### 6.2. Pseudocode vòng lặp reconcile
+### 6.2. Reconciliation Loop Pseudocode
 
-Đoạn dưới mô tả thuật toán, **không phải mã Go hoàn chỉnh có thể chạy ngay**. Các hàm `patchMetadata`, `patchStatus`, `provider.*` phải tự xử lý retry, concurrency, IAM và lỗi thực tế.
+The snippet below illustrates the algorithm and **is not complete runnable Go code**. Helpers `patchMetadata`, `patchStatus`, and `provider.*` must handle real-world retries, concurrency, IAM, and errors.
 
 ~~~text
 reconcile(namespace, name):
     cr = kubernetes.getManagedBucket(namespace, name)
     if cr.notFound:
-        return success  # Object đã bị xóa hoàn toàn.
+        return success  # Object has been deleted completely.
 
     ownedFinalizer = "storage.example.com/external-resource-cleanup"
 
@@ -326,7 +326,7 @@ reconcile(namespace, name):
         if ownedFinalizer not in cr.metadata.finalizers:
             return success
 
-        # Chỉ thao tác lên tài nguyên đã xác minh do UID này sở hữu.
+        # Only act on external resources verified as owned by this UID.
         external = provider.findByUID(cr.metadata.uid, cr.status.externalID)
 
         if cr.spec.deletionPolicy == "Delete":
@@ -338,7 +338,7 @@ reconcile(namespace, name):
                 if result.error:
                     patchStatus(cr, Ready=False, reason="DeletionBlocked")
                     return retryWithBackoff(result.error)
-            # Not found cũng là thành công của phép xóa.
+            # Not found also counts as successful deletion.
         else:
             recordRetainedResourceOwnership(cr, external)
 
@@ -383,75 +383,75 @@ reconcile(namespace, name):
     return success
 ~~~
 
-**Các điểm phải làm cẩn thận khi triển khai thật:**
+**Critical implementation details:**
 
-- `patchStatus` cần dùng đúng **`/status` subresource** và cơ chế optimistic concurrency hoặc merge patch an toàn, xử lý lỗi `409 Conflict`. Đừng `Update` nguyên object cũ rồi ghi đè `spec` mới của người dùng.
-- Trước các thao tác có thể gây hậu quả lớn như **xóa**, cần làm mới dữ liệu hoặc kiểm tra UID/generation/deletionPolicy; reconcile có thể đang dùng bản cache cũ trong khi `spec` đã đổi.
-- Nếu một request đến provider bị timeout, hãy **tìm lại theo idempotency key/owner UID** trước khi gửi `create` mới. Nếu provider không có idempotency API hoặc khả năng truy vấn ổn định, cần thiết kế tên tài nguyên duy nhất/tags và quy trình phát hiện orphan.
-- `status` là quan sát **cuối cùng đã ghi**, không phải giao dịch xuyên hệ thống. Sau khi `Ready=True`, nhà cung cấp vẫn có thể hỏng hoặc tài nguyên bị sửa; controller phải định kỳ đối chiếu hoặc nhận event theo mức SLO.
-- Không retry dồn dập liên tục: dùng rate limiting, exponential backoff và jitter phù hợp. Ghi `reason`/event/metrics để trực ca biết đang lỗi gì.
-- Đảm bảo controller hoạt động đúng khi restart, khi nhiều replica tranh cùng một CR và khi lease leader election thay đổi. “Một leader” cũng không thay thế idempotency phía provider.
+- `patchStatus` must use the **`/status` subresource** with optimistic concurrency or safe merge patches, handling `409 Conflict`. Never `Update` an old full object and overwrite a user's newer `spec`.
+- Before high-impact actions like **deletion**, refresh data or verify UID/generation/deletionPolicy; reconcile may hold stale cached data while `spec` changed.
+- If a provider request times out, **look up by idempotency key/owner UID** before issuing a new `create`. If the provider lacks an idempotency API or reliable lookup, design unique resource names/tags and orphan-detection workflows.
+- `status` is the **last recorded observation**, not a cross-system transaction. Even after `Ready=True`, the provider can fail or the resource can be modified out-of-band; the controller must periodically reconcile or receive events per SLOs.
+- Avoid aggressive continuous retries: use rate limiting, exponential backoff, and jitter. Emit `reason`/events/metrics so on-call knows what is failing.
+- Ensure correct behavior across restarts, multiple replicas contending on one CR, and leader election handoffs. "One leader" does not replace provider-side idempotency.
 
-## 7. Status, conditions và finalizer trong một kịch bản đầy đủ
+## 7. Status, Conditions, and Finalizers in a Full Scenario
 
-Giả sử `ManagedBucket` ban đầu có `generation=1` và `deletionPolicy: Retain`.
+Assume `ManagedBucket` starts with `generation=1` and `deletionPolicy: Retain`.
 
-| Thời điểm | Metadata/spec | Status/condition dự kiến | Hành động controller |
+| Time | Metadata/Spec | Expected Status/Condition | Controller Action |
 | --- | --- | --- | --- |
-| T0 — Tạo CR | Chưa có finalizer; generation 1. | Chưa có status. | Đọc CR và thêm finalizer trước mọi side effect ngoài cụm. |
-| T1 — Provisioning | Finalizer đã lưu. | `Ready=False`, `reason=Provisioning`, `observedGeneration=1`. | Tạo bucket bằng khóa idempotent, chờ provider hoàn tất. |
-| T2 — Sẵn sàng | Spec vẫn là generation 1. | `externalID` được ghi, `Ready=True`, `observedGeneration=1`. | Đối chiếu cấu hình, tiếp tục quan sát định kỳ. |
-| T3 — Người dùng thay spec | Generation tăng 2. | Condition cũ có thể còn `Ready=True` cho generation 1. | Reconcile generation mới, đặt status cho bước đang tiến hành. |
-| T4 — Đồng bộ xong | Generation 2. | `Ready=True`, `observedGeneration=2`. | Báo thay đổi đã được hiện thực hóa ngoài cụm. |
-| T5 — Người dùng DELETE | Có `deletionTimestamp`; finalizer còn. | Có thể hiện `Ready=False` / `Deleting` theo contract. | Với `Retain`, ghi nhận bàn giao và gỡ finalizer. |
-| T6 — Hoàn tất | CR biến mất khỏi API. | Không còn CR để đọc status. | Bucket vẫn tồn tại ngoài cụm theo chính sách Retain. |
+| T0 — CR created | No finalizer yet; generation 1. | No status yet. | Read CR and add finalizer before any off-cluster side effect. |
+| T1 — Provisioning | Finalizer persisted. | `Ready=False`, `reason=Provisioning`, `observedGeneration=1`. | Create bucket with idempotency token, wait for provider completion. |
+| T2 — Ready | Spec remains generation 1. | `externalID` written, `Ready=True`, `observedGeneration=1`. | Reconcile configuration, continue periodic observation. |
+| T3 — User updates spec | Generation rises to 2. | Old condition may still show `Ready=True` for generation 1. | Reconcile new generation, update status for in-progress step. |
+| T4 — Sync complete | Generation 2. | `Ready=True`, `observedGeneration=2`. | Report that changes are realized off-cluster. |
+| T5 — User DELETEs | `deletionTimestamp` set; finalizer present. | May show `Ready=False` / `Deleting` per contract. | For `Retain`, record handoff and remove finalizer. |
+| T6 — Complete | CR vanishes from API. | CR no longer exists to read status. | Bucket remains off-cluster under Retain policy. |
 
-Nếu policy là `Delete`, bước T5 phải **chờ provider xác minh xóa xong** mới gỡ finalizer. Trạng thái `Terminating` kéo dài không tự là bug của Kubernetes; nó có thể là cleanup đang làm thật, API provider không phản hồi hoặc controller đã chết.
+Under `Delete` policy, step T5 must **wait for provider confirmation that deletion finished** before removing the finalizer. Prolonged `Terminating` is not automatically a Kubernetes bug; it may reflect real cleanup in progress, an unresponsive provider API, or a crashed controller.
 
-### 7.1. Mối quan hệ giữa deletionTimestamp và ownerReferences
+### 7.1. Relationship Between deletionTimestamp and ownerReferences
 
-Kubernetes garbage collector có thể xóa **những đối tượng Kubernetes** theo `ownerReferences` và propagation policy. Finalizer phục vụ công việc dọn dẹp cần controller thực hiện trước khi xóa object. **OwnerReference không trỏ được tới bucket cloud ở ngoài API Kubernetes** và không thay thế lời gọi delete của provider.
+The Kubernetes garbage collector can delete **Kubernetes objects** via `ownerReferences` and propagation policies. Finalizers serve cleanup tasks the controller must run prior to object deletion. **OwnerReferences cannot point to cloud buckets outside the Kubernetes API** and do not replace provider delete calls.
 
-Với các CR phụ thuộc nhau, thiết kế ownerReferences, propagation và finalizer cần tránh deadlock: CR cha chờ CR con được xóa nhưng CR con lại cần controller/Secret vừa bị xóa để cleanup. Phải bảo đảm các dependency cần cho việc xóa còn hoạt động đến cuối vòng đời.
+For interdependent CRs, design ownerReferences, propagation, and finalizers to avoid deadlocks: e.g., a parent CR waiting on a child CR to delete while the child CR needs a controller/Secret that was already deleted in order to clean up. Ensure dependencies required for deletion stay available until the end of the lifecycle.
 
-## 8. Khi nào finalizer bị kẹt và nên điều tra ra sao?
+## 8. When Do Finalizers Get Stuck and How Should You Investigate?
 
-Lệnh `kubectl delete` có thể chờ hoặc trả về trước nhưng CR vẫn ở trạng thái `Terminating`. Một số nguyên nhân:
+`kubectl delete` can block or return early while the CR stays `Terminating`. Common causes:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Step |
 | --- | --- | --- |
-| `deletionTimestamp` đã có, finalizer không đổi | Controller ngừng chạy, không còn watch được CR, mất leader election hoặc thiếu RBAC patch. | Pod/log controller, leader lease, Role/ClusterRole, metrics work queue. |
-| Log báo `403 Forbidden` từ cloud | Credential hết hạn/thiếu IAM `Delete`. | Workload identity, chính sách IAM, token refresh, scope resource. |
-| Provider báo xóa đang xử lý | Delete bất đồng bộ, bucket chưa rỗng hoặc phải qua retention/lock. | Trạng thái operation, retention rule, dữ liệu còn lại; tránh xóa cưỡng bức. |
-| Controller không tìm thấy external ID | Status chưa lưu trước khi crash, hoặc tài nguyên bị sửa/xóa ngoài ý muốn. | Tra cứu bằng UID/tag/idempotency key và audit provider. |
-| `409 Conflict` khi patch finalizer | Nhiều reconciler hoặc object thay đổi song song. | Fetch bản mới, merge/patch chỉ finalizer của mình, retry có giới hạn. |
-| API Kubernetes hoặc webhook admission lỗi | Không patch được metadata/status. | API health, webhook rules/availability, timeout và quyền controller. |
-| Xóa CR cha/con phụ thuộc lẫn nhau | Finalizer cleanup thiếu ServiceAccount, Secret, controller hoặc CR con. | Đồ thị phụ thuộc, thứ tự xóa và các finalizer đang giữ tài nguyên. |
+| `deletionTimestamp` present, finalizer unchanged | Controller stopped, lost CR watch, lost leader election, or lacks patch RBAC. | Controller Pods/logs, leader lease, Role/ClusterRole, workqueue metrics. |
+| Logs show `403 Forbidden` from cloud | Expired credentials or missing IAM `Delete` permission. | Workload identity, IAM policies, token refresh, resource scope. |
+| Provider reports deletion in progress | Asynchronous delete, bucket non-empty, or retention/object lock active. | Operation state, retention rules, remaining objects; avoid forced deletion. |
+| Controller cannot find external ID | Status not persisted before crash, or resource modified/deleted out-of-band. | Look up by UID/tag/idempotency key and provider audit logs. |
+| `409 Conflict` when patching finalizer | Multiple reconcilers or concurrent object edits. | Fetch latest version, merge/patch only own finalizer, bounded retry. |
+| Kubernetes API or admission webhook failing | Unable to patch metadata/status. | API health, webhook rules/availability, timeouts, controller permissions. |
+| Deleting interdependent parent/child CRs | Finalizer cleanup missing ServiceAccount, Secret, controller, or child CR. | Dependency graph, deletion order, and remaining finalizers. |
 
-**Quy trình điều tra an toàn:**
+**Safe investigation workflow:**
 
-1. Xác định đúng CR, namespace, UID, `deletionTimestamp` và chuỗi finalizer còn lại.
-2. Xem `status.conditions`, `observedGeneration`, event và log controller tại thời điểm xóa.
-3. Kiểm tra IAM, kết nối và trạng thái thực tế của tài nguyên ngoài bằng công cụ có quyền đọc phù hợp.
-4. Xác định cleanup đang **chờ có chủ đích**, gặp lỗi có thể retry, hay bị kẹt bởi vấn đề vận hành.
-5. Khôi phục controller/quyền/kết nối hoặc xử lý retention/operation theo runbook; quan sát đến khi finalizer tự được gỡ.
+1. Identify the exact CR, namespace, UID, `deletionTimestamp`, and remaining finalizer strings.
+2. Inspect `status.conditions`, `observedGeneration`, events, and controller logs around deletion time.
+3. Check IAM, connectivity, and actual external resource state using read-only tools.
+4. Determine whether cleanup is **intentionally waiting**, hitting retryable errors, or stuck due to an operational fault.
+5. Restore controller/permissions/connectivity or handle retention/operations per runbook; observe until the finalizer clears naturally.
 
-**Không gỡ finalizer bằng tay chỉ để CR biến mất nhanh.** Việc đó bảo API server xóa object mà **không đợi cleanup**; bucket/cloud resource có thể bị bỏ rơi, tiếp tục tính phí hoặc chứa dữ liệu chưa xử lý. Nếu buộc phải can thiệp khẩn cấp, cần có quyết định được ghi nhận, xác minh external ownership, kế hoạch xóa/bàn giao ngoài cụm và audit sau thao tác. Những rủi ro này càng nghiêm trọng khi policy `Delete` nhằm đáp ứng yêu cầu bảo vệ dữ liệu.
+**Do not manually strip finalizers just to make a CR disappear faster.** That instructs the API server to delete the object **without waiting for cleanup**; cloud buckets/resources may be abandoned, keep incurring charges, or retain unprocessed data. If emergency intervention is unavoidable, document the decision, verify external ownership, plan off-cluster deletion/handoff, and audit afterward. These risks are even severer when `Delete` policy exists for data protection compliance.
 
-## 9. Lệnh quan sát và kiểm chứng ở môi trường thực hành
+## 9. Observation and Verification Commands in a Lab Environment
 
-Giả sử CRD, controller và namespace `team-a` đã được cài trên cluster thực hành, còn CR `reports-archive` đã được tạo từ manifest ví dụ.
+Assume the CRD, controller, and namespace `team-a` are installed on a lab cluster, and CR `reports-archive` was created from the example manifest.
 
 ~~~bash
-# Kiểm tra đúng cluster trước khi thao tác
+# Verify target cluster before acting
 kubectl config current-context
 
-# Khám phá schema và status subresource qua CRD
+# Explore schema and status subresource via CRD
 kubectl get crd managedbuckets.storage.example.com -o yaml
 kubectl explain managedbucket.spec
 kubectl explain managedbucket.status
 
-# Kiểm tra tài nguyên và trạng thái quan sát
+# Inspect resource and observed state
 kubectl -n team-a get managedbuckets
 kubectl -n team-a get managedbucket reports-archive -o yaml
 kubectl -n team-a get managedbucket reports-archive \
@@ -459,15 +459,15 @@ kubectl -n team-a get managedbucket reports-archive \
 kubectl -n team-a get managedbucket reports-archive \
   -o jsonpath='{.metadata.uid}{"\n"}{.metadata.finalizers}{"\n"}{.metadata.deletionTimestamp}{"\n"}'
 
-# Chờ condition Ready; cần kiểm tra thêm observedGeneration
+# Wait for Ready condition; also inspect observedGeneration
 kubectl -n team-a wait --for=condition=Ready \
   managedbucket/reports-archive --timeout=120s
 
-# Sự kiện Kubernetes cho namespace
+# Kubernetes events for the namespace
 kubectl -n team-a get events --sort-by=.lastTimestamp
 ~~~
 
-Tùy cách controller được triển khai, đọc logs ở namespace/nơi triển khai thực tế. Ví dụ nếu controller Deployment nằm trong `operators-system`:
+Depending on how the controller is deployed, read logs from its actual deployment namespace. For example, if the controller Deployment lives in `operators-system`:
 
 ~~~bash
 kubectl -n operators-system get deployments
@@ -475,115 +475,115 @@ kubectl -n operators-system logs deployment/managedbucket-controller --since=30m
 kubectl -n operators-system describe deployment managedbucket-controller
 ~~~
 
-Lệnh `kubectl wait --for=condition=Ready` kiểm tra condition thông qua API; **không tự kiểm tra `observedGeneration` của generation vừa thay đổi**. Do đó cần đọc cả `metadata.generation` và condition `Ready.observedGeneration` hoặc trường `status.observedGeneration` theo hợp đồng controller.
+`kubectl wait --for=condition=Ready` checks the condition via the API; **it does not automatically verify `observedGeneration` for the newly changed generation**. Always inspect both `metadata.generation` and `Ready.observedGeneration` or `status.observedGeneration` per the controller contract.
 
-Với CRD có `/status` được bật, có thể quan sát trực tiếp endpoint status bằng đường API tương ứng nếu được cấp quyền:
+When the CRD enables `/status`, you can inspect the status endpoint directly via the API path if permitted:
 
 ~~~bash
 kubectl get --raw='/apis/storage.example.com/v1alpha1/namespaces/team-a/managedbuckets/reports-archive/status'
 ~~~
 
-Lệnh trên chỉ đọc và trả lỗi nếu namespace/CR/CRD/API không tồn tại hoặc quyền không đủ.
+This command is read-only and returns an error if the namespace/CR/CRD/API does not exist or permissions are insufficient.
 
-### 9.1. Phép thử tạo, cập nhật và xóa có chủ đích
+### 9.1. Intentional Create, Update, and Delete Tests
 
-Chỉ chạy trong cluster thực hành và với tài nguyên ngoài thử nghiệm đã được phép sử dụng. Có thể tạo từ YAML người dùng quản lý:
+Run only in a lab cluster against authorized test external resources. Apply user-managed YAML:
 
 ~~~bash
 kubectl apply -f managedbucket.yaml
 kubectl -n team-a get managedbucket reports-archive -w
 ~~~
 
-Một phép thử nên gồm:
+A test suite should include:
 
-1. Tạo CR; xác nhận **finalizer xuất hiện trước external ID**, và provider không tạo nhiều bản sao khi reconcile lặp.
-2. Giả lập API provider phản hồi chậm/timeout; kiểm chứng `Ready=False`/reason, retry có backoff và cuối cùng không phát sinh duplicate.
-3. Thay đổi một giá trị `spec` mà provider hỗ trợ cập nhật; chứng minh `generation` tăng, condition được cập nhật theo generation mới và `Ready=True` chỉ đến sau khi thực trạng khớp mong muốn.
-4. Khởi động lại controller giữa một tác vụ đang chạy; kiểm chứng find-by-UID/idempotency giúp tiếp tục mà không tạo lại tài nguyên.
-5. Với `deletionPolicy: Retain`, xóa CR rồi xác minh bucket vẫn hiện diện, có hồ sơ chủ sở hữu mới; với policy `Delete` **chỉ dùng bucket thử nghiệm rỗng**, xóa và chứng minh finalizer chờ đến lúc provider trả xác nhận đã hết tài nguyên.
-6. Thử lỗi quyền xóa hoặc provider unavailable có chủ đích; xác nhận CR còn `Terminating` và finalizer được giữ, sau khi phục hồi dependency thì hoàn tất.
+1. Create CR; confirm **the finalizer appears before external ID**, and the provider does not create duplicates across repeated reconciles.
+2. Simulate slow/timed-out provider API responses; verify `Ready=False`/reason, backoff retries, and zero duplicates ultimately.
+3. Change an updatable `spec` field; verify `generation` increments, conditions reflect the new generation, and `Ready=True` arrives only after actual state matches desired.
+4. Restart the controller mid-operation; verify find-by-UID/idempotency resumes without recreating the resource.
+5. With `deletionPolicy: Retain`, delete the CR and verify the bucket remains with an updated ownership record; with `Delete` policy **using only an empty test bucket**, delete and prove the finalizer waits until the provider confirms deletion.
+6. Intentionally inject delete permission errors or provider unavailability; confirm the CR remains `Terminating` with the finalizer intact, and completes once the dependency recovers.
 
-Không thử xóa bucket thật chứa dữ liệu sản xuất. Đừng dùng thao tác patch finalizer thủ công như ca thử thông thường vì nó bỏ qua logic cleanup mà bài học cần xác minh.
+Never test deletion against real production data buckets. Avoid manually patching out finalizers as a routine test step, as that bypasses the very cleanup logic this lesson verifies.
 
-## 10. Thiết kế API và vận hành controller để tránh mất dấu trạng thái
+## 10. Designing APIs and Operating Controllers to Prevent Losing State Track
 
-### 10.1. Hợp đồng API với người dùng
+### 10.1. User-Facing API Contract
 
-Với mỗi custom resource, tài liệu thiết kế tối thiểu nên trả lời:
+For each custom resource, minimal design documentation should answer:
 
-- `spec` nào **bất biến** sau khi tạo? Nếu người dùng muốn đổi vùng lưu trữ, controller có thể cập nhật hay phải tạo tài nguyên mới?
-- `Ready=True` có nghĩa tài nguyên tồn tại, có thể truy cập, đã đồng bộ policy, hay đã kiểm tra hoạt động end-to-end?
-- `status.externalID` là ID do provider cấp hay tên do người dùng chỉ định? Có thể tìm lại từ owner UID/tags khi status mất không?
-- Khi bị xóa, mặc định **Retain** hay **Delete**? Ai chịu trách nhiệm dữ liệu tồn lưu và chi phí?
-- Khi provider tạm lỗi, condition nào được đặt, bao lâu controller retry và khi nào cảnh báo?
-- Khi thay `spec` giữa quá trình provision hoặc trong lúc xóa, controller giải quyết cạnh tranh thế nào?
-- Khi có nhiều namespace/tenant, quyền cloud có được giới hạn đúng vùng tài nguyên mà mỗi tenant được phép yêu cầu không?
+- Which `spec` fields are **immutable** after creation? If a user changes storage region, can the controller update in place or must a new resource be created?
+- Does `Ready=True` mean the resource exists, is reachable, has policies synced, or passed end-to-end checks?
+- Is `status.externalID` provider-assigned or user-chosen? Can it be rediscovered from owner UID/tags if status is lost?
+- On deletion, is the default **Retain** or **Delete**? Who owns residual data and costs?
+- When the provider fails transiently, which condition is set, how long does the controller retry, and when do alerts fire?
+- When `spec` changes mid-provisioning or during deletion, how does the controller resolve contention?
+- With multiple namespaces/tenants, are cloud permissions scoped to the exact resources each tenant may request?
 
-Không dùng condition thay cho log/audit. `status` là API dành cho người dùng và automation; log, metric, trace, event là dữ liệu để vận hành và gỡ lỗi.
+Do not use conditions as a substitute for logs/audits. `status` is the API for users and automation; logs, metrics, traces, and events are operational and debugging data.
 
-### 10.2. Đo lường và cảnh báo
+### 10.2. Instrumentation and Alerting
 
-| Chỉ số | Ý nghĩa vận hành | Cảnh báo cần cân nhắc |
+| Metric | Operational Meaning | Alert Considerations |
 | --- | --- | --- |
-| Số CR có `Ready=False/Unknown` vượt ngưỡng | Workload ngoài cụm không đáp ứng trạng thái mong muốn. | Theo namespace/loại tài nguyên và `reason`, tránh cảnh báo khi provision bình thường trong thời gian ngắn. |
-| Chênh lệch `metadata.generation - observedGeneration` kéo dài | Controller chưa kịp xử lý yêu cầu mới. | Theo SLO reconcile, ưu tiên generation tăng nhưng không có tiến triển. |
-| CR có `deletionTimestamp` lâu và finalizer còn | Cleanup bị kẹt hoặc chậm bất thường. | Theo deletionPolicy và trạng thái operation bên ngoài. |
-| Tỷ lệ lỗi/429/latency API provider | Tắc nghẽn hoặc giới hạn rate/quota. | Backoff, quota, credential, network. |
-| Reconcile retries/work queue depth | Controller thiếu capacity hoặc có lỗi lặp. | Controller replica, leader, API throttling, lỗi logic. |
-| Tài nguyên ngoài không có owner UID hợp lệ | Nguy cơ orphan hoặc resource bị thay đổi ngoài controller. | Quy trình kiểm kê, bàn giao/xóa có kiểm soát. |
+| CR count with `Ready=False/Unknown` over threshold | Off-cluster workloads do not match desired state. | Group by namespace/resource type and `reason`; avoid alerting during brief normal provisioning. |
+| Prolonged `metadata.generation - observedGeneration` gap | Controller is falling behind on new requests. | Base on reconcile SLOs; prioritize rising generation with zero progress. |
+| CRs with long-standing `deletionTimestamp` and active finalizers | Cleanup stuck or abnormally slow. | Segment by deletionPolicy and external operation state. |
+| Provider API error/429/latency rate | Bottlenecks or rate/quota limits. | Check backoff, quotas, credentials, networking. |
+| Reconcile retries / work queue depth | Controller under-provisioned or looping on errors. | Check replicas, leader, API throttling, logic bugs. |
+| External resources lacking valid owner UID | Orphan risk or out-of-band modification. | Trigger inventory, handoff/controlled cleanup workflow. |
 
-Vì status có thể chậm hơn sự kiện thật, cảnh báo nên kết hợp metrics của controller và nhà cung cấp. Một condition `Ready=True` từ nhiều giờ trước không chứng minh cloud bucket còn khỏe khi provider đã xảy ra outage sau đó.
+Because status can lag behind real events, combine controller metrics with provider metrics. A `Ready=True` condition from hours ago does not prove a cloud bucket is healthy after a subsequent provider outage.
 
-### 10.3. Các trường hợp dễ dẫn tới lỗi nguy hiểm
+### 10.3. Failure Patterns Leading to Dangerous Errors
 
-| Sai lầm | Hậu quả | Thiết kế tốt hơn |
+| Mistake | Consequence | Better Design |
 | --- | --- | --- |
-| Tạo tài nguyên ngoài trước khi thêm finalizer | CR bị xóa trong khoảng trống; resource bị bỏ rơi. | Lưu finalizer trước, rồi mới phát sinh side effect. |
-| Tạo lại khi timeout mà không tìm theo UID/idempotency key | Nhiều bucket/database trùng mục đích, tính phí hoặc rò rỉ dữ liệu. | Token ổn định và tra cứu theo identity. |
-| Coi `Ready=True` bất kể generation | Automation báo hoàn thành cho spec mới khi status còn từ spec cũ. | So `observedGeneration` với `metadata.generation`. |
-| Ghi status bằng update nguyên object | Ghi đè spec/metadata từ người dùng hoặc tranh chấp controller. | Dùng `/status`, patch có kiểm soát và retry conflict. |
-| Đưa credential vào `status.message` | Lộ dữ liệu qua quyền read CR, log/audit/backup. | Dùng Secret manager/IAM, ghi mã lỗi và thông tin đã lược bỏ bí mật. |
-| Finalizer luôn retry không giới hạn với lỗi không thể tự sửa | CR mắc `Terminating` vô thời hạn, không ai biết vì sao. | Condition reason cụ thể, cảnh báo, phân loại lỗi và runbook can thiệp. |
-| Gỡ finalizer trước khi provider xóa xong | Object biến mất, resource bên ngoài còn tồn tại. | Chờ xác nhận theo provider contract và kiểm tra ownership. |
-| Tự động Delete tài nguyên dữ liệu mà không có policy rõ | Mất dữ liệu ngoài mong muốn. | `deletionPolicy` tường minh, bảo vệ/ghi nhận dữ liệu và yêu cầu quyền phù hợp. |
-| Chỉ dựa vào ownerReferences | Kubernetes không cleanup được resource cloud/SaaS. | Controller quản lý lifecycle và finalizer riêng. |
+| Creating external resource before adding finalizer | CR deleted in the gap; resource abandoned. | Persist finalizer first, then perform external side effects. |
+| Recreating on timeout without UID/idempotency lookup | Duplicate buckets/databases, extra billing, or data leakage. | Stable token and identity-based lookup. |
+| Treating `Ready=True` regardless of generation | Automation reports new spec ready using old spec's status. | Compare `observedGeneration` against `metadata.generation`. |
+| Writing status via full-object update | Overwrites user spec/metadata or fights controllers. | Use `/status`, targeted patches, and conflict retries. |
+| Putting credentials in `status.message` | Secret exposure to CR readers, logs/audits/backups. | Use Secret manager/IAM; record sanitized error codes/messages. |
+| Finalizer retrying indefinitely on unfixable errors | CR stuck `Terminating` forever with no clear reason. | Specific condition reasons, alerts, error classification, intervention runbooks. |
+| Removing finalizer before provider finishes deleting | Object vanishes while external resource still exists. | Wait for provider confirmation and verify ownership. |
+| Auto-deleting data resources without explicit policy | Unintended data loss. | Explicit `deletionPolicy`, data safeguards/records, and proper permissions. |
+| Relying solely on ownerReferences | Kubernetes cannot clean up cloud/SaaS resources. | Controller manages lifecycle and dedicated finalizers. |
 
-## 11. Bài thực hành phân tích sự cố
+## 11. Incident Analysis Exercise
 
-**Bối cảnh:** operator quản lý bucket ngoài cluster qua `ManagedBucket`. Người vận hành tạo `team-a/monthly-reports`; controller gọi API provider. Sau khi API trả `201 Created`, controller bị restart trước khi ghi `status.externalID`. Khi khởi động lại, controller lại gọi create. Một lúc sau, người vận hành xóa CR và thấy nó mắc `Terminating`.
+**Context:** an operator manages off-cluster buckets via `ManagedBucket`. An operator creates `team-a/monthly-reports`; the controller calls the provider API. After the API returns `201 Created`, the controller restarts before writing `status.externalID`. On restart, the controller calls create again. Later, the operator deletes the CR and sees it stuck in `Terminating`.
 
-**Dữ kiện:**
+**Facts:**
 
-- `metadata.uid` của CR không đổi trong suốt quá trình restart.
-- Cloud provider có hỗ trợ tag owner UID và API tra cứu tài nguyên theo tag.
-- Có hai bucket gần giống nhau vì tạo lặp; một bucket có tag UID đúng, bucket còn lại chưa được xác định owner.
-- CR có finalizer `storage.example.com/external-resource-cleanup` và `deletionPolicy: Delete`.
-- Log controller ghi `403 Forbidden` khi xóa bucket có tag UID đúng.
+- The CR's `metadata.uid` stayed unchanged across the restart.
+- The cloud provider supports owner UID tags and querying resources by tag.
+- Two nearly identical buckets exist due to duplicate creation; one carries the matching UID tag, while the other's owner is unverified.
+- The CR has finalizer `storage.example.com/external-resource-cleanup` and `deletionPolicy: Delete`.
+- Controller logs record `403 Forbidden` when deleting the bucket carrying the matching UID tag.
 
-**Câu hỏi và hướng giải:**
+**Questions and Solution:**
 
-1. **Sai ở đâu?** Controller không tìm lại tài nguyên bằng UID/idempotency key sau khi crash; việc ghi status không cùng transaction với API provider nên create lặp. Gắn finalizer không giải quyết tự động tính idempotent.
-2. **Có nên gỡ finalizer bằng tay?** Chưa. Trước hết phải xác minh quyền IAM cho hành động delete và vị trí bucket thuộc đúng CR; gỡ sớm làm mất đối tượng điều phối cleanup.
-3. **Xử lý bucket còn lại thế nào?** Dùng audit provider, tag, thời điểm tạo và runbook đối chiếu ownership; không xóa tài nguyên chỉ vì trùng tên nếu chưa xác định chủ sở hữu.
-4. **Cần sửa controller ra sao?** Lưu finalizer trước side effect; dùng stable idempotency token theo UID; tìm resource trước create; ghi status từ kết quả đã quan sát; dùng backoff và condition có lý do; khi Delete xác minh owner UID và sự vắng mặt của resource trước khi gỡ finalizer.
-5. **Tiêu chí hoàn thành?** `Delete` của bucket đúng UID hoàn tất, external object đã được xác minh biến mất; finalizer tự gỡ; tài nguyên nghi orphan được xử lý theo quy trình độc lập, không gây mất dữ liệu của chủ thể khác.
+1. **What went wrong?** The controller failed to look up resources by UID/idempotency key after crashing; writing status does not share a transaction with the provider API, causing duplicate creation. Adding a finalizer does not automatically provide idempotency.
+2. **Should you manually remove the finalizer?** Not yet. First resolve IAM permissions for delete and verify the bucket belonging to the CR; removing it early destroys the object orchestrating cleanup.
+3. **How do you handle the second bucket?** Use provider audit logs, tags, creation timestamps, and ownership verification runbooks; never delete a resource solely by similar name without confirming its owner.
+4. **How should the controller be fixed?** Persist the finalizer before side effects; use a stable UID-derived idempotency token; look up resources before creating; write status from observed results; use backoff and reasoned conditions; on Delete verify owner UID and resource absence before removing the finalizer.
+5. **Completion criteria?** `Delete` on the UID-matched bucket succeeds and the external object is confirmed gone; the finalizer removes itself; suspected orphaned resources follow an independent verification process without risking another owner's data.
 
-Bài học từ tình huống: controller có thể đảm bảo **hành vi cuối cùng hội tụ** thông qua retry và idempotency, nhưng không thể giả định một giao dịch “exactly once” trải từ Kubernetes API sang cloud API.
+Lesson from this scenario: a controller can achieve **eventual convergence** through retries and idempotency, yet cannot assume an "exactly once" transaction spanning from the Kubernetes API to a cloud API.
 
-## 12. Checklist triển khai một controller quản lý tài nguyên ngoài cụm
+## 12. Implementation Checklist for Controllers Managing Off-Cluster Resources
 
-- [ ] `spec` mô tả mong muốn, có validation và chính sách xóa tường minh; `status` chỉ lưu quan sát.
-- [ ] CRD bật `subresources.status` và khai báo schema/conditions đầy đủ.
-- [ ] Controller có RBAC tối thiểu cho CR/status và IAM ngoài cluster đúng phạm vi.
-- [ ] Controller ghi finalizer thành công **trước** khi tạo tài nguyên bên ngoài.
-- [ ] Tạo/cập nhật/xóa có idempotency, tìm lại được theo UID/tags/external ID sau crash.
-- [ ] Status condition có type/status/reason/message/transition time và observedGeneration nhất quán.
-- [ ] Automation đọc Ready kèm generation, xử lý condition thiếu hoặc Unknown.
-- [ ] Xử lý timeout, 429, 403 và eventual consistency của provider theo loại lỗi.
-- [ ] Cleanup khi xóa là bất đồng bộ an toàn, kiểm tra ownership trước thao tác phá hủy.
-- [ ] Finalizer chỉ gỡ sau khi hoàn thành đúng deletionPolicy, có cảnh báo nếu Terminating quá lâu.
-- [ ] Có metric/log/event theo reconcile, cảnh báo drift, orphan và quyền provider.
-- [ ] Đã thử controller restart, retry, spec thay đổi nhanh, tạo-xóa-tạo lại cùng tên và mất kết nối provider.
-- [ ] Có runbook cho lỗi cleanup và can thiệp khẩn cấp, không tùy tiện xóa finalizer hoặc private data.
+- [ ] `spec` expresses intent with validation and an explicit deletion policy; `status` holds only observations.
+- [ ] CRD enables `subresources.status` and declares complete schema/conditions.
+- [ ] Controller holds least-privilege RBAC for CR/status and scoped off-cluster IAM.
+- [ ] Controller persists finalizer **before** creating external resources.
+- [ ] Create/update/delete are idempotent and rediscoverable via UID/tags/external ID after crashes.
+- [ ] Status conditions maintain consistent type/status/reason/message/transition time and observedGeneration.
+- [ ] Automation checks Ready alongside generation, handling missing or Unknown conditions.
+- [ ] Timeouts, 429s, 403s, and provider eventual consistency handled by error class.
+- [ ] Deletion cleanup is safely asynchronous, verifying ownership before destructive actions.
+- [ ] Finalizer removed only after fulfilling `deletionPolicy`, with alerts if `Terminating` persists too long.
+- [ ] Metrics/logs/events cover reconciles, drift alerts, orphans, and provider permissions.
+- [ ] Tested controller restarts, retries, rapid spec edits, delete-recreate with same name, and provider disconnects.
+- [ ] Runbooks exist for cleanup failures and emergency intervention without arbitrarily stripping finalizers or private data.
 
-**Ghi nhớ:** `spec` thể hiện điều muốn có, `status.conditions` giải thích controller đã đạt đến đâu, `observedGeneration` xác nhận kết quả thuộc thế hệ cấu hình nào, còn `finalizers` giữ lại đối tượng đủ lâu để hoàn thành nghĩa vụ với hệ bên ngoài. Khi kết hợp **reconcile idempotent, ownership theo UID, retry có kiểm soát và cleanup được xác minh**, Kubernetes có thể điều phối vòng đời tài nguyên ngoài cụm một cách an toàn ngay cả khi các hệ thống không có giao dịch chung.
+**Remember:** `spec` states what is wanted, `status.conditions` explains how far the controller got, `observedGeneration` confirms which config generation the result belongs to, and `finalizers` keep objects alive long enough to fulfill obligations to external systems. Combining **idempotent reconciliation, UID-based ownership, controlled retries, and verified cleanup** enables Kubernetes to safely orchestrate off-cluster resource lifecycles even without shared transactions across systems.

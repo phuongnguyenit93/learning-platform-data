@@ -1,12 +1,12 @@
-# Kiểm tra docker compose config mà không làm lộ giá trị nhạy cảm
+# Checking `docker compose config` Without Exposing Sensitive Values
 
-## 1. Bài toán: kiểm tra cấu hình mà không vô tình công bố bí mật
+## 1. The Problem: Validating Configuration Without Accidentally Disclosing Secrets
 
-Một dự án Docker Compose thường chứa nhiều service và các lựa chọn được thay đổi theo môi trường: tên image, network, volume, published port, biến môi trường, địa chỉ database, đường dẫn secret và cấu hình healthcheck. Trước khi chạy `docker compose up`, người vận hành muốn biết **tệp YAML có hợp lệ không**, Compose có hiểu các trường hay không và các service phụ thuộc có được tham chiếu đúng không.
+A Docker Compose project typically contains multiple services and options tailored per environment: image names, networks, volumes, published ports, environment variables, database addresses, secret paths, and healthcheck settings. Before running `docker compose up`, operators want to know **whether the YAML file is valid**, whether Compose understands the fields, and whether service dependencies are referenced properly.
 
-Lệnh `docker compose config` rất hữu ích để giải quyết nhu cầu đó. Tuy nhiên, **gọi lệnh không có tùy chọn rồi đưa nguyên kết quả vào terminal recording, CI log hoặc một bình luận pull request có thể làm lộ giá trị nhạy cảm**. Compose có khả năng nội suy biến môi trường và xử lý `env_file`; bản cấu hình được in ra có thể chứa giá trị cụ thể thay vì chỉ là các biểu thức placeholder ban đầu.
+`docker compose config` is very helpful for answering those questions. However, **invoking it without flags and dumping the raw output into a terminal recording, CI log, or pull request comment can expose sensitive values**. Compose interpolates environment variables and resolves `env_file` entries; the printed configuration can contain concrete values rather than only the original placeholder expressions.
 
-Ví dụ một đội có Compose file chứa:
+For example, a team has a Compose file containing:
 
 ```yaml
 services:
@@ -16,106 +16,106 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD}
 ```
 
-Nếu `DATABASE_PASSWORD` đã được cấp trong môi trường của CLI, lệnh in cấu hình có thể thể hiện **giá trị của biến này trong model cuối cùng**. Lúc đó log pipeline, bản paste lên chat, file đính kèm hoặc screenshot đều có thể trở thành nơi lưu trữ thông tin nhạy cảm.
+If `DATABASE_PASSWORD` was supplied in the CLI environment, printing the config can display **that variable's value in the final model**. At that point, pipeline logs, chat pastes, attachments, or screenshots all become unintended storage for sensitive information.
 
-Chủ đề thuộc chương **Cấu hình Compose** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, nơi người học nắm Docker Engine, image, container, network, volume, Dockerfile, BuildKit, Compose và vận hành có kiểm soát bảo mật/tài nguyên.
+This topic belongs to the **Compose Configuration** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, where learners master Docker Engine, images, containers, networks, volumes, Dockerfiles, BuildKit, Compose, and security/resource-controlled operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `docker compose config` làm gì và khác `docker compose up` ở đâu.
-2. Sử dụng **`docker compose config --quiet`** (hoặc `-q`) để kiểm tra cấu hình bằng **exit code** thay vì in toàn bộ model.
-3. Nhận diện những đường rò rỉ phổ biến từ `environment`, `env_file`, nội suy `${VARIABLE}`, giá trị ghi trực tiếp và output CI.
-4. Phân biệt các lựa chọn `--environment`, `--variables`, `--no-interpolate`, `--no-env-resolution`, `--format json` và lý do chúng **không phải công cụ che bí mật tổng quát**.
-5. Thiết kế Compose file dùng **file-backed secrets** hoặc secret manager thay vì nhúng password vào runtime environment khi ứng dụng hỗ trợ.
-6. Viết bước CI chỉ công bố **PASS/FAIL**, không lưu bản cấu hình đầy đủ vào log hoặc artifact.
-7. Kiểm tra cấu hình nhiều file, profiles và nguồn biến mà không làm sai môi trường triển khai.
-8. Khắc phục lỗi cấu hình trong môi trường được phép với **giá trị giả**, sau đó đánh giá ảnh hưởng nếu bí mật thật đã bị ghi log.
+1. Explain what `docker compose config` does and how it differs from `docker compose up`.
+2. Use **`docker compose config --quiet`** (or `-q`) to validate configuration via **exit code** instead of printing the entire model.
+3. Identify common leak paths across `environment`, `env_file`, `${VARIABLE}` interpolation, hardcoded values, and CI output.
+4. Distinguish `--environment`, `--variables`, `--no-interpolate`, `--no-env-resolution`, and `--format json`, and why they are **not general-purpose secret redaction tools**.
+5. Design Compose files using **file-backed secrets** or secret managers instead of embedding passwords in runtime environments where apps support it.
+6. Write CI steps that publish only **PASS/FAIL**, without saving full resolved configurations into logs or artifacts.
+7. Validate multi-file configurations, profiles, and variable sources without corrupting deployment environments.
+8. Troubleshoot configuration errors in authorized environments using **dummy values**, and assess impact if real secrets were already logged.
 
-## 2. `docker compose config` thực hiện công việc gì?
+## 2. What Does `docker compose config` Do?
 
-### 2.1 Compose đọc và xây model ứng dụng
+### 2.1 Compose Reads and Builds the Application Model
 
-Compose đọc một hoặc nhiều tệp cấu hình như `compose.yaml`, xử lý cú pháp và các quy tắc Compose được hỗ trợ, thực hiện nội suy biến môi trường, hợp nhất tệp khi có `-f`, xử lý các giá trị đường dẫn/`env_file` theo tùy chọn, rồi tạo mô hình cấu hình để công cụ có thể sử dụng.
+Compose reads one or more configuration files such as `compose.yaml`, validates syntax and supported Compose rules, performs environment variable interpolation, merges files when `-f` is present, resolves path/`env_file` values according to flags, and constructs a configuration model for tooling to consume.
 
 ```mermaid
 flowchart TD
-    FILE["compose.yaml và override files"] --> PARSE["Compose CLI: đọc YAML và kiểm tra"]
-    ENV["Shell env / .env / --env-file theo quy tắc áp dụng"] --> INTERP["Nội suy và giải quyết giá trị"]
+    FILE["compose.yaml and override files"] --> PARSE["Compose CLI: parse YAML and validate"]
+    ENV["Shell env / .env / --env-file per rules"] --> INTERP["Interpolate and resolve values"]
     PARSE --> INTERP
-    INTERP --> MODEL["Mô hình Compose đã xử lý"]
-    MODEL --> Q{"Chế độ output?"}
-    Q -->|"config mặc định"| PRINT["In model ra stdout: có thể có giá trị nhạy cảm"]
-    Q -->|"config --quiet"| STATUS["Chỉ trả trạng thái kiểm tra, không in model khi thành công"]
-    PRINT --> RISK["Terminal / CI logs / artifact có thể lưu dữ liệu"]
+    INTERP --> MODEL["Processed Compose model"]
+    MODEL --> Q{"Output mode?"}
+    Q -->|"Default config"| PRINT["Print model to stdout: may contain sensitive values"]
+    Q -->|"config --quiet"| STATUS["Return validation status only, no model output on success"]
+    PRINT --> RISK["Terminal / CI logs / artifacts can retain data"]
 ```
 
-Việc **in mô hình đã xử lý** là một tính năng hữu ích khi debug. Nhưng tính năng đó có thể trở thành rủi ro bảo mật nếu có secret trong môi trường hoặc file Compose.
+**Printing the processed model** is useful for debugging. Yet that exact feature becomes a security risk when secrets live in the environment or Compose files.
 
-### 2.2 Hai mục tiêu phải tách biệt
+### 2.2 Two Goals That Must Be Separated
 
-| Mục tiêu | Lệnh/chiến lược phù hợp | Có nên chạy với secret production trong log công khai? |
+| Goal | Appropriate command/strategy | Safe to run with production secrets in public logs? |
 | --- | --- | --- |
-| Kiểm tra cấu hình có hợp lệ không | `docker compose config --quiet` | Ưu tiên không cấp secret production; chỉ xử lý trạng thái kiểm tra |
-| Xem cấu trúc service được khai báo | `docker compose config --services` | Chỉ dùng khi tên service/topology không nhạy cảm |
-| Xem cấu hình cuối đầy đủ để debug | `docker compose config` | **Không** dùng trên kênh/log không được bảo vệ nếu có giá trị nhạy cảm |
-| Kiểm tra thông tin nội suy Compose đang dùng | `docker compose config --environment` | **Không** in ra CI/public logs khi có thông tin nhạy cảm |
-| Xuất JSON/YAML cho hệ thống khác | `docker compose config --format json` hoặc output mặc định | Phải coi output như một tài liệu nhạy cảm |
-| Kiểm tra ứng dụng thật có khởi động/ready không | `docker compose up` cùng smoke tests/healthcheck | Không thể được chứng minh chỉ bằng `config` |
+| Verify whether configuration is valid | `docker compose config --quiet` | Prefer avoiding production secrets; output only validation status |
+| Inspect declared service structure | `docker compose config --services` | Use only when service names/topology are non-sensitive |
+| Inspect full final configuration for debugging | `docker compose config` | **Do not** run on unprotected channels/logs if sensitive values exist |
+| Inspect interpolation environment used by Compose | `docker compose config --environment` | **Do not** print to CI/public logs when sensitive data exists |
+| Export JSON/YAML for another tool | `docker compose config --format json` or default output | Must treat output as a sensitive document |
+| Verify real application starts/becomes ready | `docker compose up` with smoke tests/healthchecks | Cannot be proven by `config` alone |
 
-**Quy tắc mặc định:** khi mục tiêu là *validate*, dùng `--quiet` và xem **exit code**. Chỉ xem cấu hình đã nội suy trong môi trường có quyền phù hợp, với dữ liệu giả hoặc cơ chế xem an toàn được thiết kế riêng.
+**Default rule:** when the goal is *validation*, use `--quiet` and inspect the **exit code**. Only view interpolated configurations in authorized environments, with dummy data, or through purpose-built secure inspection mechanisms.
 
-### 2.3 `config` không đồng nghĩa `up`
+### 2.3 `config` Is Not `up`
 
-`docker compose config` chủ yếu xử lý/kiểm tra **mô hình khai báo**. Theo đường chạy kiểm tra thông thường, nó không tạo container và không chứng minh image có thể pull, port chưa bị chiếm, secret file có thể mount trên mọi backend hay database đã sẵn sàng.
+`docker compose config` primarily parses/validates the **declarative model**. On its normal validation path, it does not create containers and does not prove images can be pulled, ports are free, secret files can mount on every backend, or databases are ready.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose config --quiet
 docker compose up -d
 ```
 
-Hai lệnh có mục đích khác nhau. Lệnh đầu có thể trả mã thành công trong khi lệnh sau lỗi vì registry authentication, dung lượng ổ đĩa, host port, Docker Engine không khả dụng hoặc service process thoát.
+The two commands serve different purposes. The first can exit zero while the second fails due to registry authentication, disk space, host port conflicts, Docker Engine unavailability, or a crashing service process.
 
-Không gọi `docker compose config` là “integration test của toàn bộ môi trường”. Nó là **một lớp kiểm tra tĩnh/điều kiện xử lý cấu hình**, cần bổ sung kiểm thử runtime khi triển khai.
+Never call `docker compose config` a "full-environment integration test." It is a **static/configuration-resolution validation layer** that must be paired with runtime tests upon deployment.
 
-## 3. Rủi ro lộ bí mật xảy ra ở đâu?
+## 3. Where Do Secret Leaks Occur?
 
-### 3.1 Các nguồn giá trị có thể được Compose xử lý
+### 3.1 Value Sources Processed by Compose
 
-Một bản cấu hình có thể nhận dữ liệu từ:
+A rendered configuration can pull data from:
 
-- **Giá trị trực tiếp trong YAML:** ví dụ `API_TOKEN: "..."` trong `environment`; đây đã là một vấn đề quản lý source.
-- **Nội suy từ shell environment:** ví dụ `API_TOKEN: ${API_TOKEN}`.
-- **Tệp `.env` hoặc tệp được chỉ định bằng `--env-file`:** dùng làm nguồn giá trị nội suy theo quy tắc Compose.
-- **`env_file` bên trong service:** các biến được nạp làm environment của container; khi Compose resolve model, chúng có thể xuất hiện với giá trị cụ thể.
-- **Các override Compose files:** có thể thay đổi môi trường, thêm port và cấu hình nhạy cảm.
-- **Secrets/configs:** tệp được mount hoặc tham chiếu; bản model có thể chứa **đường dẫn hoặc metadata** nhạy cảm dù thường không cần in nội dung file secret.
-- **Đường dẫn host, hostname, registry và labels:** có thể bộc lộ thông tin nội bộ về topology, account hoặc tenant dù không phải password.
+- **Direct values in YAML:** e.g., `API_TOKEN: "..."` in `environment`; already a source-management issue.
+- **Shell environment interpolation:** e.g., `API_TOKEN: ${API_TOKEN}`.
+- **`.env` or `--env-file` files:** used as interpolation sources per Compose rules.
+- **Service-level `env_file`:** variables loaded into the container environment; when Compose resolves the model, concrete values can appear.
+- **Compose override files:** can alter environments, add ports, and introduce sensitive settings.
+- **Secrets/configs:** mounted or referenced files; the model can contain sensitive **paths or metadata** even if secret file contents are not printed.
+- **Host paths, hostnames, registries, and labels:** can disclose internal topology, accounts, or tenant info even without passwords.
 
-Cần đánh giá cả **bí mật truy cập** (password, token, private key) và **thông tin nội bộ** (hostname, registry nội bộ, đường dẫn tài khoản, project ID). Một bản cấu hình không chứa password rõ ràng chưa chắc phù hợp để đưa ra nơi công khai.
+Assess both **access secrets** (passwords, tokens, private keys) and **internal metadata** (internal hostnames, private registries, account paths, project IDs). A configuration without obvious passwords is not automatically safe to publish.
 
-### 3.2 Bốn con đường rò rỉ thường gặp
+### 3.2 Four Common Leak Paths
 
 ```mermaid
 flowchart TB
-    SEC["Secret trong môi trường/Compose source"] --> OUTPUT["docker compose config in toàn bộ model"]
+    SEC["Secret in environment/Compose source"] --> OUTPUT["docker compose config prints full model"]
     OUTPUT --> LOG["CI job logs"]
-    OUTPUT --> ART["Artifact config.yaml hoặc config.json"]
-    OUTPUT --> COPY["Paste vào issue/chat/PR"]
-    OUTPUT --> HIST["Shell recording / terminal capture"]
-    SEC --> ENVOUT["--environment hoặc lệnh in env"]
+    OUTPUT --> ART["config.yaml or config.json artifacts"]
+    OUTPUT --> COPY["Pasted into issues/chat/PRs"]
+    OUTPUT --> HIST["Shell recordings / terminal captures"]
+    SEC --> ENVOUT["--environment or env-printing commands"]
     ENVOUT --> LOG
 ```
 
-Một số hệ thống CI có cơ chế **masking** những secret đã đăng ký, nhưng không nên coi masking là ranh giới bảo mật đầy đủ. Giá trị có thể bị biến đổi qua quoting/encoding, tách dòng, serialize, cắt ngắn hoặc ghi vào artifact khác mà cơ chế che không nhận diện.
+Some CI systems offer **masking** for registered secrets, yet masking should never be relied on as a complete security boundary. Values can be transformed through quoting/encoding, line splitting, serialization, truncation, or written into separate artifacts that the masker fails to match.
 
-### 3.3 Ví dụ không nên làm
+### 3.3 Examples to Avoid
 
-Các lệnh sau có thể có ích trong một phiên debug **được cấp quyền** nhưng **không an toàn như mặc định của pipeline chứa credentials thật**:
+The commands below can help in an **authorized** debugging session, yet are **unsafe as pipeline defaults when real credentials are present**:
 
 ```bash
-# Không khuyến nghị trên log CI hoặc kênh chia sẻ công khai:
+# Not recommended in CI logs or public sharing channels:
 docker compose config
 docker compose config --format json
 docker compose config --environment
@@ -123,13 +123,13 @@ docker compose config > resolved-compose.yaml
 docker compose config | tee compose-debug.log
 ```
 
-Đặc biệt, `> resolved-compose.yaml` tạo một **bản sao cấu hình đã được xử lý**. Nếu môi trường có credentials, file này có thể lưu credentials trên disk, bị commit nhầm hoặc được upload như CI artifact.
+In particular, `> resolved-compose.yaml` creates a **processed copy of the configuration**. If the environment holds credentials, that file can persist credentials on disk, get committed accidentally, or be uploaded as a CI artifact.
 
-Không đưa output thô vào ticket hay câu trả lời hỗ trợ khi chưa rà soát và loại dữ liệu nhạy cảm bằng quy trình đáng tin cậy.
+Never paste raw output into support tickets or answers before reviewing and stripping sensitive data using a reliable process.
 
-### 3.4 Thông tin môi trường khác cũng có thể nhạy cảm
+### 3.4 Other Environment Information Can Also Be Sensitive
 
-Không chỉ `DATABASE_PASSWORD`. Những giá trị như:
+It is not only `DATABASE_PASSWORD`. Values such as:
 
 ```text
 AWS_ACCESS_KEY_ID
@@ -143,46 +143,46 @@ DATABASE_URL
 OTEL_EXPORTER_OTLP_HEADERS
 ```
 
-là **ví dụ tên biến** có khả năng mang secret. Kết nối database dạng URL có thể chứa username/password ở bên trong chuỗi. Không chỉ che các key kết thúc bằng `_PASSWORD`; thông tin nhạy cảm có thể nằm trong bất kỳ trường string nào.
+are **example variable names** likely holding secrets. Database URLs can embed usernames/passwords directly inside the string. Do not redact only keys ending in `_PASSWORD`; sensitive data can reside in any string field.
 
-## 4. Cách kiểm tra ưu tiên: `docker compose config --quiet`
+## 4. Preferred Validation Method: `docker compose config --quiet`
 
-### 4.1 Cú pháp
+### 4.1 Syntax
 
-Trong thư mục có Compose file hợp lệ:
+In a directory with a valid Compose file:
 
 ```bash
 docker compose config --quiet
 ```
 
-Hoặc:
+Or:
 
 ```bash
 docker compose config -q
 ```
 
-Ý nghĩa cơ bản của `--quiet`/`-q`: **chỉ xác minh cấu hình, không in model cấu hình ra stdout** khi kiểm tra thành công. Kết quả quan trọng là **exit code**:
+The core purpose of `--quiet`/`-q`: **validate configuration only, printing no model to stdout** when validation succeeds. What matters is the **exit code**:
 
-- **0:** lệnh kiểm tra hoàn tất thành công theo ngữ nghĩa Compose CLI đang chạy.
-- **Khác 0:** cấu hình có vấn đề hoặc công cụ không thể xử lý mô hình do một nguyên nhân liên quan đầu vào/môi trường.
+- **0:** validation completed successfully per the running Compose CLI semantics.
+- **Non-zero:** configuration has issues or the tool could not process the model due to an input/environment problem.
 
-Lệnh thành công **không chứng minh giá trị bí mật đúng**, image đáng tin hoặc service ready.
+Command success **does not prove secret values are correct**, images are trustworthy, or services are ready.
 
-### 4.2 Không tuyệt đối hóa “quiet nghĩa là không thể lộ”
+### 4.2 Do Not Assume "Quiet Means Impossible to Leak"
 
-`--quiet` là cách giảm rủi ro **in cấu hình thành công**, nhưng **lỗi, cảnh báo hoặc chẩn đoán trên stderr** vẫn có thể chứa thông tin từ input, đường dẫn hoặc message do người viết cấu hình cung cấp. Có thể có phiên bản CLI/plugin ghi thông báo bổ sung.
+`--quiet` reduces the risk of **printing a valid configuration**, yet **errors, warnings, or diagnostics on stderr** can still include input values, paths, or custom messages written in the config. Certain CLI/plugin versions may also emit additional notices.
 
-Vì vậy, khi xử lý secret thật:
+Therefore, when handling real secrets:
 
-1. Ưu tiên **không đưa secret production vào quá trình lint/validate không cần thiết**.
-2. Không bật `set -x` (shell tracing) hoặc `docker --debug` một cách tùy tiện.
-3. Kiểm soát nơi stdout/stderr được lưu và ai có quyền xem.
-4. Nếu cần thông tin lỗi chi tiết, tái hiện với **fixture giả**, không gửi raw logs của production cho người không có quyền.
-5. Chỉ đưa **trạng thái PASS/FAIL** vào các kênh CI/PR không tin cậy.
+1. Prefer **not passing production secrets into unnecessary lint/validate stages**.
+2. Never enable `set -x` (shell tracing) or `docker --debug` casually.
+3. Control where stdout/stderr are stored and who can read them.
+4. When detailed error diagnostics are needed, reproduce with **dummy fixtures** rather than sending raw production logs to unauthorized people.
+5. Emit only **PASS/FAIL status** into untrusted CI/PR channels.
 
-### 4.3 Kiểm tra bằng shell và exit code
+### 4.3 Validating via Shell and Exit Code
 
-Trong POSIX shell:
+In POSIX shells:
 
 ```bash
 if docker compose -f compose.yaml config --quiet >/dev/null 2>&1; then
@@ -193,19 +193,19 @@ else
 fi
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `>/dev/null 2>&1` không ghi kết quả/diagnostics vào log thông thường.
-- `if ...; then` sử dụng exit code thay vì parse text output.
-- Chỉ có thông báo PASS/FAIL do script tự tạo.
-- Trong đường chạy này, **không bật shell xtrace** vì xtrace có thể in các câu lệnh khác chứa giá trị nhạy cảm.
-- Nếu kiểm tra thất bại, một môi trường **debug được cấp quyền** cần thu và xem lỗi riêng với dữ liệu giả hoặc kiểm soát access.
+- `>/dev/null 2>&1` prevents output/diagnostics from entering normal logs.
+- `if ...; then` evaluates the exit code rather than parsing text output.
+- Only script-generated PASS/FAIL messages appear.
+- Along this execution path, **never enable shell xtrace**, as xtrace can print other commands containing sensitive values.
+- If validation fails, an **authorized debugging environment** should capture and inspect the error separately using dummy data or strict access controls.
 
-Việc chặn mọi diagnostic làm CI ít thông tin hơn; đây là **đánh đổi có chủ đích** khi log không được phép chứa secret. Không dùng cách này như giải pháp thay thế cho việc thiết kế quản trị bí mật.
+Suppressing diagnostics makes CI logs terser; that is an **intentional trade-off** when logs must stay free of secrets. Do not use this as a substitute for proper secret governance.
 
-### 4.4 PowerShell có cú pháp khác POSIX shell
+### 4.4 PowerShell Uses Different Syntax From POSIX Shells
 
-Trên PowerShell (ví dụ Windows PowerShell 5.1), không dùng nguyên `2>&1` và dấu `; then` của Bash. Một ví dụ tối thiểu:
+In PowerShell (e.g., Windows PowerShell 5.1), do not copy Bash's `2>&1` and `; then` verbatim. A minimal example:
 
 ```powershell
 docker compose -f compose.yaml config --quiet *> $null
@@ -217,96 +217,96 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-`*> $null` chuyển các luồng output theo cơ chế PowerShell trong môi trường hỗ trợ. Các dòng trên không in cấu hình đã xử lý, nhưng pipeline vẫn cần kiểm tra cách CLI/plugin trả diagnostics và cơ chế ghi log của runner thực tế. Đừng cho rằng kết quả với PowerShell 5.1 giống mọi phiên bản PowerShell hiện đại.
+`*> $null` redirects all output streams per PowerShell mechanics in supported environments. These lines do not print the processed configuration, yet pipelines still need to verify how the CLI/plugin emits diagnostics and how the runner logs output. Never assume Windows PowerShell 5.1 behaves identically to every modern PowerShell version.
 
-## 5. Các tùy chọn `config` và mức độ nhạy cảm
+## 5. `config` Options and Sensitivity Levels
 
-### 5.1 Bảng tra nhanh
+### 5.1 Quick Reference Table
 
-| Lệnh hoặc lựa chọn | Công dụng | Mức cẩn trọng khi có secrets |
+| Command or option | Purpose | Caution level when secrets exist |
 | --- | --- | --- |
-| `docker compose config --quiet` | Kiểm tra mà không in cấu hình thành công | **Ưu tiên cho CI**; vẫn quản lý stderr/log và dữ liệu cấp vào |
-| `docker compose config --services` | In tên services | Thường không in environment values; nhưng tên service có thể tiết lộ topology |
-| `docker compose config --volumes` | In tên volumes | Tên có thể chứa thông tin nội bộ; không coi là tài liệu public |
-| `docker compose config --profiles` | In profiles được mô tả | Có thể lộ tên môi trường/tính năng nội bộ |
-| `docker compose config --images` | In danh sách image references | Có thể lộ registry nội bộ, repository hoặc release |
-| `docker compose config --variables` | In thông tin biến dùng trong model và giá trị mặc định theo CLI hỗ trợ | Không coi là safe-by-default nếu defaults chứa dữ liệu nhạy cảm |
-| `docker compose config --environment` | In môi trường dùng cho nội suy | **Rủi ro cao:** có thể chứa giá trị nhạy cảm |
-| `docker compose config --format json` | Xuất model ở JSON | **Rủi ro tương tự YAML**, không phải redaction |
-| `docker compose config --no-interpolate` | Không nội suy biến Compose trong phần được hỗ trợ | **Không bảo đảm** che literal values hoặc mọi nguồn environment |
-| `docker compose config --no-env-resolution` | Không giải quyết nội dung service `env_file` theo khả năng CLI | **Không bảo đảm** ngăn secret từ `environment`/nội suy |
-| `docker compose config --hash` | In hash model service theo cách Compose hỗ trợ | Không dùng hash như bằng chứng không tiết lộ và không có secret |
-| `docker compose config` | In model chuẩn hóa đầy đủ | **Không dùng trên log công khai khi có dữ liệu nhạy cảm** |
+| `docker compose config --quiet` | Validate without printing valid configuration | **Preferred for CI**; still manage stderr/logs and input data |
+| `docker compose config --services` | Print service names | Usually omits environment values; yet service names can reveal topology |
+| `docker compose config --volumes` | Print volume names | Names can hold internal info; do not treat as public docs |
+| `docker compose config --profiles` | Print defined profiles | Can reveal internal environment/feature names |
+| `docker compose config --images` | Print image reference list | Can reveal private registries, repositories, or releases |
+| `docker compose config --variables` | Print model variable metadata and defaults per CLI support | Not safe by default if defaults contain sensitive data |
+| `docker compose config --environment` | Print environment used for interpolation | **High risk:** can contain sensitive values |
+| `docker compose config --format json` | Output model in JSON | **Same risk as YAML**, not redaction |
+| `docker compose config --no-interpolate` | Skip Compose variable interpolation where supported | **Not guaranteed** to hide literal values or all env sources |
+| `docker compose config --no-env-resolution` | Skip resolving service `env_file` contents per CLI support | **Not guaranteed** to block secrets from `environment`/interpolation |
+| `docker compose config --hash` | Print service model hashes per Compose support | Never treat hashes as proof against leaks or secret inclusion |
+| `docker compose config` | Print full normalized model | **Never use on public logs when sensitive data exists** |
 
-Các tùy chọn ít phổ biến có thể phụ thuộc phiên bản Compose CLI; kiểm tra:
+Less common flags may depend on the Compose CLI version; check:
 
 ```bash
 docker compose version
 docker compose config --help
 ```
 
-**Không có một flag “--redact-all-secrets” được bảo đảm trong các ví dụ này.** Cách an toàn nhất để kiểm tra hợp lệ vẫn là **không in model**, sử dụng đầu vào giả và giảm tối đa quyền truy cập.
+**There is no guaranteed `--redact-all-secrets` flag in these examples.** The safest validation strategy remains **not printing the model**, using dummy inputs, and minimizing access.
 
-### 5.2 Vì sao `--no-interpolate` chưa đủ?
+### 5.2 Why Is `--no-interpolate` Not Enough?
 
-Giả sử Compose file có:
+Suppose a Compose file has:
 
 ```yaml
 services:
   worker:
     image: example/worker:dev
     environment:
-      # Giá trị viết thẳng trong YAML — dù không nội suy vẫn hiện khi in model.
+      # Value written directly in YAML — still appears when printing model even without interpolation.
       UNSAFE_EXAMPLE_TOKEN: "example-only-do-not-use-in-production"
 ```
 
-`--no-interpolate` có thể giữ biểu thức tham chiếu biến ở dạng chưa nội suy, nhưng **giá trị ghi thẳng vẫn có mặt trong cấu hình**. Ngoài ra, các nguồn `env_file` và metadata khác còn tùy cơ chế giải quyết ở phiên bản CLI.
+`--no-interpolate` can keep variable-reference expressions uninterpolated, yet **hardcoded literal values remain in the configuration**. Additionally, `env_file` sources and other metadata depend on the CLI version's resolution behavior.
 
-Do đó, đừng dùng:
+Therefore, do not treat:
 
 ```bash
-# Không nên xem đây là thao tác tạo output đã được ẩn toàn bộ bí mật.
+# Do not view this as producing output with all secrets hidden.
 docker compose config --no-interpolate
 ```
 
-như một cách xuất file chia sẻ an toàn.
+as a way to export a safe file for sharing.
 
-### 5.3 Vì sao `--no-env-resolution` chưa đủ?
+### 5.3 Why Is `--no-env-resolution` Not Enough?
 
-`--no-env-resolution` liên quan việc Compose giải quyết nội dung `env_file` của service trong model. Nhưng vẫn có các nguồn khác:
+`--no-env-resolution` affects how Compose resolves service `env_file` contents in the model. Other sources still remain:
 
-- Giá trị literal trong `environment`.
-- Biến môi trường được dùng trong **interpolation**.
-- Host path, URL/label/command chứa thông tin nhạy cảm.
-- Các giá trị đã có sẵn trong tệp override.
+- Literal values in `environment`.
+- Environment variables used in **interpolation**.
+- Host paths, URLs/labels/commands holding sensitive data.
+- Values already present in override files.
 
-Một flag tắt một giai đoạn xử lý không phải phép che bí mật tổng quát.
+A flag disabling one processing stage is not a general-purpose secret redactor.
 
-### 5.4 Khi nào có thể xem `--services`?
+### 5.4 When Is Viewing `--services` Acceptable?
 
-Nếu chỉ cần kiểm tra rằng model có `api`, `cache` và `db`, việc in danh sách service thường giảm diện tích lộ dữ liệu so với in full config:
+If you only need to confirm the model defines `api`, `cache`, and `db`, printing the service list generally reduces exposure compared to printing the full config:
 
 ```bash
 docker compose config --services
 ```
 
-Nhưng tên service hoặc image vẫn có thể bộc lộ kiến trúc nội bộ. Khi cần mức bảo vệ cao nhất trong CI, ưu tiên **`config --quiet`**, và chỉ xuất những trạng thái kiểm thử do script kiểm soát.
+However, service or image names can still disclose internal architecture. When maximum protection is needed in CI, prefer **`config --quiet`**, emitting only script-controlled check statuses.
 
-## 6. Nội suy biến Compose và vì sao dễ nhầm với container environment
+## 6. Compose Variable Interpolation and Why It Is Easily Confused With Container Environment
 
-### 6.1 `.env` không đồng nghĩa mọi container đều nhận mọi biến
+### 6.1 `.env` Does Not Mean Every Container Receives Every Variable
 
-Cần phân biệt:
+Distinguish:
 
-- **Interpolation input:** giá trị trong shell environment, tệp `.env`, `--env-file` và các nguồn Compose hỗ trợ được dùng để thay biểu thức như `${APP_MODE:-dev}` trong model.
-- **Container environment:** các biến được khai báo qua `environment` hoặc `env_file` trên service và thực sự được truyền cho tiến trình trong container.
-- **Secrets:** file/secret data được mount hoặc cấp qua cơ chế phù hợp, tránh đưa password vào environment khi ứng dụng có cách đọc file secret.
+- **Interpolation input:** values in the shell environment, `.env` file, `--env-file`, and Compose-supported sources used to substitute expressions like `${APP_MODE:-dev}` in the model.
+- **Container environment:** variables declared via `environment` or `env_file` on a service and actually passed to the process inside the container.
+- **Secrets:** files/secret data mounted or provisioned via suitable mechanisms, avoiding putting passwords in environment variables when apps can read secret files.
 
-Một biến ở `.env` có thể chỉ dùng để xây giá trị publish port, build arg hoặc path. Nó **không tự động được đưa vào tất cả container** nếu không được service tham chiếu qua cơ chế hỗ trợ.
+A variable in `.env` might only construct a published port, build arg, or path. It **is not automatically injected into all containers** unless referenced by services via supported mechanisms.
 
-### 6.2 Dùng default không nhạy cảm
+### 6.2 Use Non-Sensitive Defaults
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ```yaml
 services:
@@ -316,15 +316,15 @@ services:
       - "127.0.0.1:${HTTP_PORT:-18080}:80"
 ```
 
-Ở đây `HTTP_PORT` chỉ là cổng phục vụ lab; giá trị mặc định `18080` không phải secret. Có thể kiểm tra hợp lệ bằng:
+Here `HTTP_PORT` is solely a lab port; the default `18080` is not a secret. It can be validated with:
 
 ```bash
 docker compose config --quiet
 ```
 
-Khi validation không cần production secrets, nên **chỉ cấp dữ liệu giả và không nhạy cảm**.
+When validation does not need production secrets, **supply only dummy, non-sensitive data**.
 
-### 6.3 Mẫu nguy hiểm: nội suy password thành container environment
+### 6.3 Dangerous Pattern: Interpolating Passwords Into the Container Environment
 
 ```yaml
 services:
@@ -335,13 +335,13 @@ services:
       API_KEY: ${API_KEY}
 ```
 
-Nếu môi trường chứa các giá trị thật, `docker compose config` không có `--quiet` có thể in chúng trong cấu hình đã xử lý. Ngoài ra, bản thân environment của container còn có những bề mặt quan sát riêng, chẳng hạn lệnh inspect và công cụ debug được cấp quyền.
+If the environment holds real values, `docker compose config` without `--quiet` can print them in the processed configuration. Furthermore, the container environment itself has observation surfaces such as `inspect` commands and authorized debug tools.
 
-**Không kết luận rằng chỉ cần chạy config -q thì cách cấu hình secret qua environment đã trở nên an toàn.** `-q` giải quyết **bề mặt output của lệnh kiểm tra**, không thay thiết kế secret runtime.
+**Never conclude that running `config -q` makes configuring secrets via `environment` safe.** `-q` addresses the **validation command's output surface**, not runtime secret design.
 
-### 6.4 Service `env_file` cũng cần bảo vệ
+### 6.4 Service `env_file` Also Needs Protection
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -351,23 +351,23 @@ services:
       - ./config/worker.env
 ```
 
-`./config/worker.env` được dùng để cấp biến cho container. Trong các chế độ/phiên bản Compose mặc định, kết quả `docker compose config` có thể thể hiện những giá trị đã resolve. Nếu file này chứa credential thì việc đưa output ra log vẫn là rủi ro.
+`./config/worker.env` supplies variables to the container. In default Compose modes/versions, `docker compose config` output can display those resolved values. If that file holds credentials, logging the output remains a risk.
 
-Đừng nhầm `env_file` ở **service** với tùy chọn CLI `--env-file` dùng làm nguồn nội suy. Hai cơ chế có mục đích khác nhau dù tên rất giống nhau.
+Never confuse **service `env_file`** with the CLI `--env-file` flag used as an interpolation source. The two mechanisms serve different purposes despite similar names.
 
-### 6.5 Thứ tự ưu tiên và nhiều file
+### 6.5 Precedence and Multiple Files
 
-Nguồn biến, thư mục làm việc, project directory và thứ tự file có thể làm giá trị cuối khác dự kiến. Một trường hợp thường gặp: shell environment đang đặt một biến từ CI, nên nội suy khác với tệp `.env` của developer.
+Variable sources, working directory, project directory, and file order can make final values differ from expectations. A common case: the CI shell environment sets a variable, causing interpolation to differ from a developer's `.env` file.
 
-Với nhiều file, Compose thường thực hiện nội suy theo quy tắc áp dụng cho từng file trước khi hợp nhất; vì vậy đừng dựa vào việc một override về sau sẽ “che” mọi literal hay nguồn secret trước đó trong quá trình xử lý.
+With multiple files, Compose generally applies interpolation rules per file before merging; therefore, never rely on a later override "hiding" an earlier literal or secret source during processing.
 
-Để xác minh đúng cấu hình dự kiến, hãy dùng **cùng danh sách file và nguồn biến không nhạy cảm** như bước triển khai, nhưng không phải chèn secret production vào job validate không tin cậy.
+To verify the exact intended configuration, use the **exact same file list and non-sensitive variable sources** as the deployment step, rather than injecting production secrets into untrusted validation jobs.
 
-## 7. Secrets theo file: giảm lý do nhúng password trong Compose YAML
+## 7. File-Backed Secrets: Reducing Reasons to Embed Passwords in Compose YAML
 
-### 7.1 File-backed secret và mô hình `*_FILE`
+### 7.1 File-Backed Secrets and the `*_FILE` Pattern
 
-Nhiều image chính thức hỗ trợ biến môi trường có hậu tố `_FILE` để đọc credential từ file được mount. Ví dụ PostgreSQL có thể đọc password khởi tạo từ `POSTGRES_PASSWORD_FILE`.
+Many official images support environment variables suffixed with `_FILE` to read credentials from a mounted file. For example, PostgreSQL can read its initialization password from `POSTGRES_PASSWORD_FILE`.
 
 ```yaml
 services:
@@ -390,46 +390,46 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Trong mô hình này:
+In this model:
 
-- `POSTGRES_PASSWORD_FILE` chứa **đường dẫn** tới file secret, không phải bản thân password.
-- Docker Compose local có thể mount nội dung file vào container ở `/run/secrets/db_password` theo cơ chế được hỗ trợ.
-- Output `config` có thể thể hiện **đường dẫn file** và tên secret; không vì vậy mà được phép in toàn bộ model ở nơi công khai.
-- File `./secrets/db_password.txt` vẫn cần bảo vệ ở **filesystem host**, backup, quyền CI và source control.
-- Trên các nền tảng khác nhau, cách bảo đảm mode/UID/GID của file-backed secret có giới hạn riêng. Không coi Compose local là kho secret mã hóa hoặc KMS.
+- `POSTGRES_PASSWORD_FILE` contains the **path** to the secret file, not the password itself.
+- Local Docker Compose can mount the file contents into the container at `/run/secrets/db_password` per supported mechanics.
+- `config` output may still display the **file path** and secret name; do not let that justify printing the full model publicly.
+- `./secrets/db_password.txt` still requires protection on the **host filesystem**, backups, CI permissions, and source control.
+- Across different platforms, enforcing modes/UID/GID on file-backed secrets has specific limits. Never treat local Compose as an encrypted secret vault or KMS.
 
-### 7.2 Không phải image nào cũng có `*_FILE`
+### 7.2 Not Every Image Supports `*_FILE`
 
-Hậu tố `_FILE` **không phải tính năng chung tự động áp dụng cho mọi ứng dụng**. Nó chỉ hoạt động nếu entrypoint/ứng dụng hỗ trợ đọc file theo tên biến đó.
+The `_FILE` suffix **is not a universal feature automatically supported by every application**. It works only if the entrypoint/application explicitly supports reading files via that variable name.
 
-Nếu image không hỗ trợ, cần:
+If an image lacks support, you must:
 
-- Dùng chức năng đọc file secret trong code ứng dụng.
-- Tích hợp secret manager và runtime identity phù hợp.
-- Dùng một cơ chế đưa secret vào process đã được review, tránh ghi ra logs.
-- Không tự viết wrapper `cat secret` rồi `echo`/print ra stdout.
+- Implement file-based secret reading in application code.
+- Integrate a secret manager and appropriate runtime identity.
+- Use a reviewed mechanism to feed secrets to the process without logging them.
+- Never write a wrapper that `cat`s a secret and `echo`/prints it to stdout.
 
-Đưa password vào một file mount có thể giúp tránh một số bề mặt lộ qua environment, nhưng **không xóa mọi rủi ro**. Ai có quyền đọc file trong container/host hoặc điều khiển Docker Engine vẫn cần được kiểm soát.
+Putting passwords into a mounted file avoids certain environment-exposure paths, yet **does not eliminate all risks**. Who can read files in the container/host or control Docker Engine must still be governed.
 
-### 7.3 Tổ chức quyền truy cập secret
+### 7.3 Organizing Secret Access Permissions
 
-Tối thiểu:
+At a minimum:
 
-- Không commit secret files vào Git.
-- Thêm rule ignore thích hợp cho `secrets/`, `.env` chứa secret và file output debug.
-- Dùng quyền filesystem phù hợp; trên POSIX có thể dùng `chmod 600` cho file riêng, nhưng còn phụ thuộc user thực thi.
-- CI dùng credential ngắn hạn theo scope tối thiểu khi có thể.
-- Không tạo bản sao secret trong build context, image layer hoặc Compose config artifact.
-- Có quy trình rotation, revocation và incident response.
-- Phân tách production secrets khỏi job validate PR không đáng tin.
+- Never commit secret files to Git.
+- Add appropriate ignore rules for `secrets/`, `.env` files containing secrets, and debug output files.
+- Set appropriate filesystem permissions; on POSIX use `chmod 600` for private files, while considering the executing user.
+- CI should use short-lived credentials with minimal scope whenever possible.
+- Never copy secrets into build contexts, image layers, or Compose config artifacts.
+- Maintain rotation, revocation, and incident response procedures.
+- Separate production secrets from untrusted PR validation jobs.
 
-## 8. Thực hành A — Xây Compose file có secret giả và kiểm tra bằng `--quiet`
+## 8. Practice A — Building a Compose File With a Dummy Secret and Validating With `--quiet`
 
-**Mục tiêu:** tạo một Compose file **có đường dẫn secret**, chạy validation không in model, kiểm tra exit code và nhận diện sự khác nhau giữa cấu hình nhạy cảm với dữ liệu giả phục vụ lab.
+**Objective:** create a Compose file **with a secret path**, run validation without printing the model, check exit codes, and distinguish sensitive configuration from dummy lab fixtures.
 
-Bài lab chỉ yêu cầu **Docker Compose CLI** và shell để validate; **không cần chạy PostgreSQL container**. Không dùng mật khẩu/registry/token thật.
+This lab requires only the **Docker Compose CLI** and a shell for validation; **no PostgreSQL container needs to run**. Never use real passwords, registries, or tokens.
 
-### 8.1 Cấu trúc thư mục
+### 8.1 Directory Structure
 
 ```text
 config-safe-lab-010/
@@ -440,11 +440,11 @@ config-safe-lab-010/
     └── db_password.txt
 ```
 
-Các tệp dưới `secrets/` chỉ dành cho lab và phải được loại khỏi source control. Nếu thực hành trên Windows/PowerShell, các bước tạo file/quyền cần chuyển sang cú pháp native tương ứng.
+Files under `secrets/` are strictly for the lab and must be excluded from source control. If practicing on Windows/PowerShell, adapt file creation/permission steps to native syntax.
 
-### 8.2 Tạo Compose file
+### 8.2 Create the Compose File
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: config-safe-lab-010
@@ -486,11 +486,11 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Vì mục tiêu là **kiểm tra cấu hình**, không chạy `docker compose up` trong bài lab. Nếu tự quyết định chạy stack, PostgreSQL sẽ khởi tạo database và tạo named volume; khi cleanup cần tránh `down --volumes` nếu còn dữ liệu cần giữ. Image/version và cấu hình này là ví dụ học tập, không phải hardening production hoàn chỉnh.
+Because the goal is **configuration validation**, do not run `docker compose up` in this lab. If you decide on your own to run the stack, PostgreSQL will initialize a database and create a named volume; during cleanup, avoid `down --volumes` if data must be kept. This image/version and setup are a learning example, not complete production hardening.
 
-### 8.3 Tạo một secret giả để thử nghiệm
+### 8.3 Create a Dummy Secret for Testing
 
-Trong thư mục lab với POSIX shell:
+In the lab directory with a POSIX shell:
 
 ```bash
 mkdir -p secrets
@@ -498,15 +498,15 @@ printf '%s\n' 'fixture-only-not-a-real-password' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Chuỗi `fixture-only-not-a-real-password` chỉ là **dữ liệu giả, không dùng cho production**. Tuyệt đối không paste một token/password thật để “thử cho giống”.
+The string `fixture-only-not-a-real-password` is strictly **dummy data, never for production**. Never paste a real token/password to "make the test realistic."
 
-Tạo `.env.example` chỉ chứa giá trị không nhạy cảm:
+Create `.env.example` with non-sensitive values only:
 
 ```dotenv
 APP_MODE=development
 ```
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 secrets/
@@ -518,18 +518,18 @@ resolved-compose.json
 compose-debug.log
 ```
 
-`.gitignore` ngăn Git thêm những file chưa được track theo mẫu, **không xóa bí mật đã commit** và không ngăn mọi công cụ CI/artifact thu thập file. Không coi việc ignore là một hệ thống bảo mật hoàn chỉnh.
+`.gitignore` prevents Git from adding untracked files matching patterns; it **does not remove already-committed secrets** and does not stop CI/artifact tools from collecting files. Do not treat ignoring files as a complete security system.
 
-### 8.4 Kiểm tra không in model
+### 8.4 Validate Without Printing the Model
 
 ```bash
 docker compose version
 docker compose -f compose.yaml config --quiet
 ```
 
-Nếu cấu hình hợp lệ theo bản Compose hiện tại, `config --quiet` thành công và **không in bản YAML hợp nhất**. Một số warnings/errors trên stderr vẫn có thể xuất hiện theo tình huống, cần đối xử thận trọng với log.
+If the configuration is valid under your current Compose version, `config --quiet` succeeds and **does not print the merged YAML**. Certain warnings/errors on stderr may still appear depending on conditions, so treat logs cautiously.
 
-Có thể dùng script in trạng thái:
+You can use a status-printing script:
 
 ```bash
 if docker compose -f compose.yaml config -q >/dev/null 2>&1; then
@@ -540,35 +540,35 @@ else
 fi
 ```
 
-Đây là output có thể công bố trong môi trường học tập vì nó **không chứa giá trị đã nội suy**. Nếu muốn biết nguyên nhân fail, xem phần troubleshooting và dùng dữ liệu giả trong một môi trường debug được kiểm soát.
+This output is safe to publish in a learning environment because it **contains no interpolated values**. To diagnose why it failed, see the troubleshooting section and use dummy data in a controlled debug environment.
 
-### 8.5 Kiểm tra tên service ở phạm vi ít nhạy cảm
+### 8.5 Inspect Service Names at Lower Sensitivity
 
-Trên lab không có thông tin nội bộ cần bảo vệ:
+In the lab, there is no internal info to protect:
 
 ```bash
 docker compose -f compose.yaml config --services
 ```
 
-Dự kiến hiển thị hai service `db` và `inspector`. Đây là thao tác có **phạm vi output nhỏ hơn** full config, nhưng tên vẫn có thể là thông tin nội bộ trên một project thật.
+Expected output shows `db` and `inspector`. This has a **smaller output surface** than the full config, though service names can still be internal information in a real project.
 
-### 8.6 Chứng minh `config` không phải `up`
+### 8.6 Prove `config` Is Not `up`
 
-Sau `config --quiet`, chỉ cần đọc `docker compose ps -a` trong đúng project nếu muốn quan sát; không cần giả định có container vì bài lab chưa gọi `up`.
+After `config --quiet`, simply check `docker compose ps -a` in the same project if you want to observe; no containers exist because the lab never ran `up`.
 
 ```bash
 docker compose -f compose.yaml ps -a
 ```
 
-Với project lab mới và chưa được chạy, kết quả thường không có containers thuộc project. Đừng vì vậy mà gọi `config` thất bại; nó vốn không chịu trách nhiệm khởi chạy dịch vụ.
+For a fresh, unstarted lab project, output normally shows zero project containers. Do not claim `config` failed because of this; `config` is not responsible for starting services.
 
-## 9. Thực hành B — Quan sát rủi ro bằng giá trị giả
+## 9. Practice B — Observing Exposure Risk Using a Dummy Value
 
-**Mục tiêu:** hiểu vì sao command in đầy đủ có thể làm lộ thông tin, nhưng chỉ dùng một chuỗi đánh dấu **không phải bí mật** trong môi trường cách ly. Không chạy trên máy CI chứa credential thật và không lưu output dưới dạng artifact.
+**Objective:** understand why full-print commands can leak data, using only a non-secret **marker string** in an isolated environment. Never run on a CI machine holding real credentials and never save output as an artifact.
 
-### 9.1 Ví dụ YAML cố tình đưa giá trị giả vào environment
+### 9.1 Minimal YAML Intentionally Putting a Dummy Value in `environment`
 
-Trong **một thư mục demo riêng**, tạo `compose.yaml` tối giản:
+In a **separate demo directory**, create a minimal `compose.yaml`:
 
 ```yaml
 name: interpolation-demo-010
@@ -581,37 +581,37 @@ services:
       DEMO_VALUE: ${DEMO_VALUE:-fixture-only-no-secret}
 ```
 
-Dòng `DEMO_VALUE` tuyệt đối **không** chứa password thật.
+`DEMO_VALUE` must **never** contain a real password.
 
-### 9.2 So sánh hai loại output
+### 9.2 Compare Two Types of Output
 
-Với file chỉ chứa giá trị giả, có thể quan sát:
+With a file holding only a dummy value, observe:
 
 ```bash
 docker compose config --quiet
 docker compose config
 ```
 
-Lệnh thứ nhất kiểm tra nhưng không in bản YAML hoàn chỉnh. Lệnh thứ hai hiển thị model đã xử lý, trong đó có thể thấy:
+The first validates without printing the full YAML. The second prints the processed model, which may show:
 
 ```yaml
 environment:
   DEMO_VALUE: fixture-only-no-secret
 ```
 
-Đây là **một trích đoạn output minh họa**, không phải lời cam kết output thật có thụt lề/thứ tự keys giống hệt ở mọi phiên bản Compose.
+This is an **illustrative output excerpt**, not a guarantee that real output uses identical indentation or key ordering across every Compose version.
 
-Hãy tưởng tượng `DEMO_VALUE` là token thật: giá trị có thể xuất hiện trong terminal scrollback, screen recording, job logs hoặc file được redirect.
+Imagine `DEMO_VALUE` were a real token: the value would appear in terminal scrollback, screen recordings, job logs, or redirected files.
 
-### 9.3 Tránh “thử rò rỉ” bằng bí mật thật
+### 9.3 Avoid "Testing Leaks" With Real Secrets
 
-Không cần dùng production token để chứng minh nguy cơ. Một fixture giả đủ cho thấy đường đi của dữ liệu. Nếu bí mật thật từng bị in, đừng tiếp tục paste nó để mô tả lỗi; hãy chuyển sang quy trình incident response và rotation.
+You do not need a production token to prove exposure risk. A dummy fixture suffices to trace the data path. If a real secret was ever printed, never paste it again to describe the bug; move straight to incident response and rotation.
 
-## 10. Kiểm tra nhiều Compose files và môi trường mà không in cấu hình
+## 10. Validating Multiple Compose Files and Environments Without Printing Config
 
-### 10.1 Gọi đúng tập file định triển khai
+### 10.1 Invoke the Exact File Set Planned for Deployment
 
-Nếu project có `compose.yaml` và `compose.prod.yaml`, lệnh validate phải kiểm tra **cùng thứ tự file** dự kiến dùng lúc deploy:
+If a project has `compose.yaml` and `compose.prod.yaml`, validation must test the **exact same file order** intended for deploy:
 
 ```bash
 docker compose \
@@ -620,11 +620,11 @@ docker compose \
   config --quiet
 ```
 
-Một lệnh chỉ kiểm tra `compose.yaml` có thể PASS trong khi override production làm model không hợp lệ. Ngược lại, chỉ kiểm tra override đơn lẻ cũng chưa chứng minh tập hợp cuối đúng.
+Checking `compose.yaml` alone might PASS while the production override renders the model invalid. Conversely, checking the override alone does not prove the final merged set is right.
 
-### 10.2 Chọn nguồn interpolation có chủ đích
+### 10.2 Deliberately Select Interpolation Sources
 
-Khi có file giá trị giả cho CI, sử dụng CLI `--env-file` theo cấu hình/phiên bản hỗ trợ:
+When using a dummy-value file for CI, pass CLI `--env-file` per supported version/configuration:
 
 ```bash
 docker compose \
@@ -634,13 +634,13 @@ docker compose \
   config --quiet
 ```
 
-`.env.validation` ở đây chỉ chứa **giá trị giả hoặc không nhạy cảm**. Nếu shell đang có biến cùng tên, thứ tự ưu tiên có thể làm kết quả khác mong đợi; cần kiểm tra **quy tắc precedence** của phiên bản Compose và runner.
+`.env.validation` here holds **dummy or non-sensitive values only**. If the shell already has variables of the same name, precedence can alter results; verify **precedence rules** for your Compose version and runner.
 
-Không tự kết luận “đã truyền `--env-file` nên mọi giá trị production bị vô hiệu hóa”. Muốn isolation thật, chạy job với môi trường được cấp quyền tối thiểu và chỉ những biến cần thiết.
+Never conclude "since `--env-file` was passed, all production values are neutralized." For real isolation, run the job with least-privilege environment scoping and only needed variables.
 
-### 10.3 Profiles và tập service được kích hoạt
+### 10.3 Profiles and Activated Service Sets
 
-Nếu file có services tùy chọn:
+If the file includes optional services:
 
 ```yaml
 services:
@@ -653,36 +653,36 @@ services:
     command: ["sh", "-c", "sleep 300"]
 ```
 
-Có thể kiểm tra theo profile:
+Validate per profile:
 
 ```bash
 docker compose --profile debug config --quiet
 ```
 
-Việc model đầy đủ hay một tập service theo profile được validate như mong muốn cần xác minh theo Compose CLI, bởi quan hệ `depends_on` qua các profiles có thể tạo tổ hợp không hợp lệ. Không coi validate mặc định là bằng chứng mọi profile/override đều hợp lệ.
+Whether the full model or a profile-filtered service set validates as expected must be verified with the Compose CLI, because cross-profile `depends_on` relationships can produce invalid combinations. Never treat default validation as proof that all profiles/overrides are valid.
 
-### 10.4 Các biến điều khiển Compose cũng có thể đổi bài kiểm tra
+### 10.4 Compose Control Variables Can Also Alter Checks
 
-Biến/thiết lập như project name, Compose files, profiles, environment files và Docker context có thể ảnh hưởng tới việc chọn model hoặc nơi triển khai. Trên CI:
+Settings such as project name, Compose files, profiles, environment files, and Docker context can alter which model is selected or where it runs. In CI:
 
-- Chỉ định rõ `-f` khi có nhiều file để tránh lấy nhầm.
-- Chỉ định profile khi cần.
-- Sử dụng giá trị giả cho interpolation có khả năng nhạy cảm.
-- Giới hạn quyền file secret.
-- Không vô tình mang môi trường của một bước deploy production sang bước validate PR.
+- Explicitly pass `-f` when multiple files exist to avoid picking the wrong one.
+- Explicitly pass profiles when needed.
+- Use dummy values for potentially sensitive interpolation variables.
+- Restrict permissions on secret files.
+- Never accidentally carry a production deploy step's environment into a PR validation step.
 
-Sự ổn định của lệnh kiểm tra phụ thuộc **đầu vào đã được xác định**, không chỉ một flag `--quiet`.
+Validation stability depends on **deterministic inputs**, not solely on `--quiet`.
 
-## 11. Mẫu CI chỉ đưa PASS/FAIL vào log
+## 11. CI Pattern Emitting Only PASS/FAIL to Logs
 
-### 11.1 Một script POSIX nhỏ
+### 11.1 A Small POSIX Script
 
-Dùng trong job có Docker Compose CLI đã được cài, trong workspace chỉ chứa **test fixtures**:
+Use in a job with Docker Compose CLI installed, in a workspace containing only **test fixtures**:
 
 ```bash
 #!/usr/bin/env sh
 
-# Không bật set -x. Không in biến môi trường hay cấu hình đã nội suy.
+# Do not enable set -x. Do not print environment variables or interpolated config.
 set -u
 
 if docker compose -f compose.yaml config --quiet >/dev/null 2>&1; then
@@ -693,108 +693,108 @@ else
 fi
 ```
 
-Script không cài đặt ứng dụng, không pull image trong đường kiểm tra cấu hình thông thường và không đưa model ra log. Môi trường có thể vẫn có những yêu cầu khác khi giải quyết paths/options; do đó hãy kiểm tra Compose CLI thật đang dùng.
+The script installs no applications, pulls no images on its normal validation path, and logs no model. Environments may still impose requirements when resolving paths/options, so test against the real Compose CLI in use.
 
-**Điều kiện an toàn quan trọng nhất là nguồn dữ liệu**: job PR không đáng tin nên dùng fixture và không được cấp production credentials. Nếu secret thật không được nạp, khả năng leak từ output validation cũng giảm đáng kể.
+**The most important safety condition is the data source:** untrusted PR jobs should use fixtures and receive zero production credentials. If real secrets are never loaded, leak risk from validation output drops sharply.
 
-### 11.2 Tách hai pipeline có mức tin cậy khác nhau
+### 11.2 Separating Two Pipelines With Different Trust Levels
 
 ```mermaid
 flowchart LR
-    PR["Pull request / code chưa tin cậy"] --> FIX["Synthetic env + fake secret files"]
+    PR["Pull request / untrusted code"] --> FIX["Synthetic env + fake secret files"]
     FIX --> VALID["compose config --quiet"]
-    VALID --> RESULT["Chỉ PASS/FAIL cho PR"]
+    VALID --> RESULT["PASS/FAIL only for PR"]
     MAIN["Trusted protected branch"] --> APPROVE["Policy / environment approval"]
-    APPROVE --> DEPLOY["Deploy runtime với secret manager"]
-    DEPLOY --> SMOKE["Readiness / integration tests trong môi trường hạn chế"]
+    APPROVE --> DEPLOY["Deploy runtime with secret manager"]
+    DEPLOY --> SMOKE["Readiness / integration tests in restricted environment"]
 ```
 
-Với CI/CD:
+In CI/CD:
 
-- **Job validate PR:** không có production secrets, không có Docker daemon socket quyền cao nếu không cần, không tạo artifact chứa resolved config.
-- **Job deploy:** chỉ chạy theo sự kiện/nhánh được bảo vệ, có review, credentials scope tối thiểu và bước xác minh runtime.
-- **Job incident debug:** dữ liệu và logs được quản lý hạn chế, dùng sample hoặc redaction có kiểm chứng, không đưa vào PR công khai.
+- **PR validation job:** no production secrets, no privileged Docker daemon socket unless required, no artifacts holding resolved config.
+- **Deploy job:** runs only from protected branches/events, requires review, minimal scoped credentials, and runtime verification.
+- **Incident debug job:** data and logs strictly restricted, using samples or verified redaction, never posted to public PRs.
 
-Không nên dùng một bước "diagnostic" tự động in toàn bộ environment để hỗ trợ một job thất bại; nhiều sự cố lộ secret bắt nguồn từ thói quen này.
+Never add an automatic "diagnostic" step that prints the entire environment on job failure; many secret leaks originate from that habit.
 
-### 11.3 Không dựa hoàn toàn vào CI masking
+### 11.3 Do Not Rely Solely on CI Masking
 
-CI masking có thể không che được:
+CI masking may fail to mask:
 
-- Secret đã bị encode/transform.
-- Giá trị xuất hiện thành một phần của URL.
-- Giá trị bị chia nhỏ, thêm escaping hoặc thay dấu xuống dòng.
-- Bí mật nằm trong artifact tải về chứ không phải log.
-- Screenshot, bản sao debug hoặc file có quyền public do pipeline tạo.
+- Encoded/transformed secrets.
+- Values embedded inside a URL.
+- Split, escaped, or multiline values.
+- Secrets written into downloadable artifacts rather than logs.
+- Screenshots, debug copies, or publicly readable pipeline files.
 
-Vì vậy, **không tạo output bí mật ngay từ đầu** có giá trị hơn việc dựa vào bộ lọc log của hệ thống CI.
+Therefore, **never producing secret output in the first place** is far better than relying on CI log filters.
 
-### 11.4 Không ghi file resolved Compose trong job
+### 11.4 Do Not Write Resolved Compose Files in Jobs
 
-Nếu một công cụ downstream cần đọc cấu hình, đừng vội:
+If a downstream tool needs to read config, do not rush into:
 
 ```bash
-# Mẫu không an toàn khi output có thể chứa credentials:
+# Unsafe pattern when output may hold credentials:
 docker compose config > /tmp/resolved-compose.yaml
 ```
 
-Hãy đánh giá xem công cụ đó có thể đọc **bản khai báo gốc + biến giả** hay chỉ cần **một tập metadata allowlist**. Nếu thật sự cần full resolved model, xử lý nó như tài liệu nhạy cảm: giữ trong môi trường được cấp quyền, không upload như artifact, giới hạn retention và xóa theo quy trình khi xong.
+Evaluate whether that tool can read the **raw declarations + dummy variables** or needs only an **allowlisted metadata subset**. If the full resolved model is genuinely required, handle it as a sensitive document: keep it inside an authorized environment, never upload as an artifact, limit retention, and delete securely upon completion.
 
-**Không dùng một biểu thức regex đơn giản để xóa các dòng có chữ PASSWORD rồi coi output đã được redacted.** Secret có thể ở URL, command, labels hoặc những field khác không được regex bắt.
+**Never use a simple regex stripping lines containing `PASSWORD` and assume output is redacted.** Secrets can appear in URLs, commands, labels, or other fields missed by regexes.
 
-## 12. Kiểm tra cấu hình an toàn không đồng nghĩa runtime an toàn
+## 12. Validating Config Safely Does Not Mean Runtime Is Safe
 
-### 12.1 Bốn lớp kiểm tra
+### 12.1 Four Verification Layers
 
-| Lớp | Câu hỏi | Ví dụ công cụ/quan sát |
+| Layer | Question | Example tools/observations |
 | --- | --- | --- |
-| **Compose model** | YAML/cấu trúc/biến/phụ thuộc được Compose chấp nhận không? | `docker compose config --quiet` |
-| **Policy và security** | Có publish port sai, mount Docker socket, chạy root, lộ credentials không? | Review/OPA/linters được phê duyệt, quét secret source |
-| **Container runtime** | Image có pull/build/run được, volume/path/port có hợp lệ không? | Deploy trong lab, `docker compose ps`, Engine logs |
-| **Application behavior** | API/database có ready và xử lý đúng không? | Smoke tests, DB query, health/readiness, integration tests |
+| **Compose model** | Are YAML/structure/variables/dependencies accepted by Compose? | `docker compose config --quiet` |
+| **Policy and security** | Any unsafe published ports, Docker socket mounts, root users, or exposed credentials? | Approved reviews/OPA/linters, secret-source scanning |
+| **Container runtime** | Can images pull/build/run, and are volumes/paths/ports valid? | Deploy in lab, `docker compose ps`, Engine logs |
+| **Application behavior** | Are APIs/databases ready and behaving properly? | Smoke tests, DB queries, health/readiness, integration tests |
 
-Một cấu hình có `ports: ["0.0.0.0:5432:5432"]` có thể **hợp lệ về cú pháp** nhưng không đáp ứng chính sách bảo mật của tổ chức. Một service có image từ registry chưa được tin cậy cũng có thể PASS `config -q`.
+A config with `ports: ["0.0.0.0:5432:5432"]` can be **syntactically valid** yet violate organizational security policy. A service using an image from an untrusted registry can also PASS `config -q`.
 
-### 12.2 `--quiet` không che secret ở runtime
+### 12.2 `--quiet` Does Not Hide Secrets at Runtime
 
-Nếu YAML vẫn khai báo:
+If YAML still declares:
 
 ```yaml
 environment:
   API_TOKEN: ${API_TOKEN}
 ```
 
-thì dù lệnh `config --quiet` không in token, giá trị đó vẫn có thể được cấp làm environment khi container được tạo. Các công cụ giám sát, inspect hoặc những tiến trình có quyền phù hợp có thể quan sát environment theo mô hình bảo mật hệ thống.
+then even though `config --quiet` prints no token, that value is still passed into the environment when the container is created. Monitoring tools, `inspect`, or processes with sufficient privileges can observe the environment per the system security model.
 
-Vì vậy cần giải quyết **hai vấn đề độc lập**:
+Thus **two independent problems** must be solved:
 
-- **Giảm bề mặt lộ trong bước kiểm tra:** dùng `config --quiet`.
-- **Thiết kế quản trị secret runtime:** file-backed secrets, secret manager, runtime identity, phân quyền và audit.
+- **Reduce exposure surface during validation:** use `config --quiet`.
+- **Design runtime secret governance:** file-backed secrets, secret managers, runtime identities, permissions, and auditing.
 
-### 12.3 Bản thân `compose.yaml` là một phần của supply chain
+### 12.3 `compose.yaml` Itself Is Part of the Supply Chain
 
-Nội dung Compose có thể sửa network, volumes, image source, secret mounts và command; một pull request chưa tin cậy có thể thay đổi nơi dữ liệu được gửi đi khi stack được chạy.
+Compose contents can modify networks, volumes, image sources, secret mounts, and commands; an untrusted pull request can redirect where data is sent once a stack runs.
 
-Validate cấu hình **không đủ để cho phép chạy** untrusted Compose file cùng credentials hoặc Docker socket quyền cao. CI phải kiểm soát ai được phép thay đổi deployment manifests, image digest, secrets và môi trường chạy.
+Config validation **is never enough to permit running** an untrusted Compose file alongside credentials or a privileged Docker socket. CI must control who may alter deployment manifests, image digests, secrets, and runtime environments.
 
-## 13. Cách debug lỗi khi đã tắt output đầy đủ
+## 13. How to Debug Errors When Full Output Is Disabled
 
-### 13.1 Một quy trình theo lớp
+### 13.1 A Layered Workflow
 
-Khi `config --quiet` thất bại:
+When `config --quiet` fails:
 
-1. Xác minh file được chọn có đúng không: `compose.yaml` hay một file override khác.
-2. Kiểm tra phiên bản CLI: `docker compose version`.
-3. Xem phần YAML liên quan **trong bản source không chứa secret** và xác nhận indentation/schema.
-4. Kiểm tra đường dẫn file tĩnh, tệp `env_file` và secret file giả có tồn tại không.
-5. Xác nhận biến bắt buộc đã được cung cấp **bằng fixture giả**, không phải password production.
-6. Tái hiện trên môi trường debug được cấp quyền, nơi có thể xem diagnostics không lọt vào CI/public log.
-7. Sửa lỗi, chạy lại `config --quiet` với cùng các flag/overrides dự kiến.
-8. Chỉ khi cấu hình hợp lệ mới sang lớp policy, build/pull và runtime test.
+1. Verify the right file is selected: `compose.yaml` or another override file.
+2. Check CLI version: `docker compose version`.
+3. Inspect the relevant YAML section **in secret-free source** and verify indentation/schema.
+4. Check whether static file paths, `env_file` files, and dummy secret files exist.
+5. Confirm required variables were supplied **with dummy fixtures**, not production passwords.
+6. Reproduce in an authorized debug environment where diagnostics cannot leak to CI/public logs.
+7. Fix the error and rerun `config --quiet` with the exact planned flags/overrides.
+8. Only once config is valid, proceed to policy checks, build/pull, and runtime tests.
 
-### 13.2 Tái hiện lỗi bằng giá trị giả
+### 13.2 Reproducing Errors With Dummy Values
 
-Giả sử YAML yêu cầu:
+Suppose YAML requires:
 
 ```yaml
 services:
@@ -804,194 +804,193 @@ services:
       DATABASE_HOST: ${DATABASE_HOST:?Required DATABASE_HOST}
 ```
 
-Nếu biến chưa được cung cấp, Compose có thể báo lỗi interpolation. Có thể cung cấp **một hostname giả phù hợp cú pháp** để kiểm tra tiếp:
+If the variable is unset, Compose reports an interpolation error. Supply a **syntactically valid dummy hostname** to continue checking:
 
 ```bash
-# Chỉ dùng placeholder không nhạy cảm cho môi trường kiểm tra.
+# Use non-sensitive placeholder only for test environments.
 DATABASE_HOST=db.example.invalid docker compose config --quiet
 ```
 
-Đây là cú pháp POSIX shell; PowerShell cần dùng `$env:DATABASE_HOST` hoặc cách cấu hình environment phù hợp. Domain `example.invalid` chỉ là placeholder không dùng kết nối thật.
+This is POSIX shell syntax; PowerShell requires `$env:DATABASE_HOST` or appropriate env setup. Domain `example.invalid` is strictly a non-routable placeholder.
 
-Thông báo custom error trong biểu thức interpolation cũng có thể xuất hiện ở stderr; **đừng nhúng password, token hoặc dữ liệu cá nhân vào nội dung lỗi**.
+Custom error messages in interpolation expressions can also appear on stderr; **never embed passwords, tokens, or personal data inside error strings**.
 
-### 13.3 Khi nào được chạy full `config`?
+### 13.3 When Is Running Full `config` Acceptable?
 
-Chỉ khi:
+Only when:
 
-- Đã xác minh dữ liệu dùng là **dữ liệu giả/không nhạy cảm**; hoặc
-- Đang ở môi trường debug được ủy quyền, nơi stdout/stderr, terminal recording, history và artifacts được kiểm soát phù hợp.
+- You have confirmed all inputs are **dummy/non-sensitive data**; or
+- You are inside an authorized debug environment where stdout/stderr, terminal recordings, history, and artifacts are properly controlled.
 
-Dù đã ở môi trường được phép, cần giới hạn việc chụp màn hình và chia sẻ output. Nếu phải chuyển thông tin cho một người không có quyền xem secret, hãy **tự tạo một bản báo cáo allowlist** gồm service names, kết quả PASS/FAIL và lỗi cấu hình đã được viết lại, không đưa raw resolved config.
+Even in authorized environments, limit screenshots and output sharing. If you must relay details to someone unauthorized to view secrets, **manually construct an allowlisted report** containing service names, PASS/FAIL status, and rewritten config errors—never raw resolved config.
 
-## 14. Những tình huống thường gặp và cách xử lý
+## 14. Common Scenarios and Safe Handling
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý an toàn |
+| Symptom | Common cause | Safe remediation |
 | --- | --- | --- |
-| Lệnh `config` in password vào CI | Dùng output mặc định với environment chứa secret | Chuyển sang `--quiet`, tách secret khỏi job validate và xử lý lộ credential |
-| `config --quiet` vẫn in cảnh báo | stderr/diagnostic của Compose không bị xem như config model | Hạn chế log, dùng output redirection khi phù hợp; review ở môi trường riêng |
-| `config -q` PASS nhưng `up` lỗi | Runtime/network/image/port/volume không được kiểm thử bởi config | Xem runtime logs/Engine trong môi trường được phép |
-| Dùng `--no-interpolate` nhưng vẫn có token trong output | Token literal hoặc nguồn khác ngoài interpolation | Đừng dùng full output; xóa secret khỏi source và chọn quản trị secrets |
-| Dùng `--no-env-resolution` nhưng password vẫn lộ | Mật khẩu ở `environment` hoặc nguồn nội suy khác | Không coi flag là redaction; dùng `config --quiet` |
-| `--environment` làm lộ secret | In giá trị interpolation environment | Không gọi trên CI/public log khi có credentials |
-| Dùng JSON tưởng ít nhạy cảm hơn YAML | JSON chỉ đổi định dạng output | Không export full resolved model |
-| `.env` không được gửi vào container như kỳ vọng | Nhầm interpolation input và container environment | Kiểm tra `environment`/`env_file` bằng fixture, không log secret |
-| Giá trị Compose khác trên laptop và CI | Shell env precedence, `--env-file`, working dir, override files | Cố định đầu vào, dùng validation fixtures và kiểm tra version |
-| Một file riêng PASS nhưng tổ hợp FAIL | Override phá schema/quan hệ service | Validate đúng chuỗi `-f` theo thứ tự triển khai |
-| Profile debug không bật thì thiếu dependency | Profile/dependency graph thay đổi | Validate từng profile/tổ hợp thực tế |
-| Biến cần thiết chưa đặt | Interpolation yêu cầu `:?` hoặc `?` | Cấp fake value trong CI, secret thật chỉ ở deploy job |
-| `config --services` lộ tên service nội bộ | Topology cũng là thông tin nhạy cảm | Chỉ công bố nếu policy cho phép; dùng PASS/FAIL nếu cần |
-| Secret file path không tồn tại | Chưa tạo fixture hoặc chạy từ directory sai | Tạo file giả trong CI và xác nhận đường dẫn |
-| File secret đã commit dù có .gitignore | Ignore không loại file đã được track | Gỡ khỏi lịch sử theo quy trình, rotate và audit secret |
-| Secret lộ trong log đã xóa nhưng vẫn còn bản sao | CI artifacts, backups, caches hoặc notification | Incident response, revoke/rotate, kiểm soát các bản sao |
-| CI báo PASS nhưng service dùng password trống | Config model hợp lệ không xác minh mật khẩu đúng | Policy kiểm tra presence bằng fixture; runtime test bằng secret được cấp an toàn |
-| Đã che dòng `PASSWORD` nhưng URL vẫn lộ | Regex quá hẹp | Đừng redaction thô; chỉ xuất allowlisted fields |
-| `docker inspect` in environment sau deploy | Secret được đưa vào environment runtime | Dùng file/secret manager, giới hạn quyền Docker Engine |
-| Docker context là host remote | Lệnh config không giống bước chạy runtime, path/mount khác | Xác minh Docker context và host backend trước deploy |
+| `config` prints passwords into CI | Default output used with secret-bearing environment | Switch to `--quiet`, remove secrets from validate job, handle credential leak |
+| `config --quiet` still prints warnings | Compose stderr/diagnostics are not suppressed as model output | Restrict logs, redirect output where appropriate; review privately |
+| `config -q` PASSES yet `up` fails | Runtime/network/image/port/volume not tested by `config` | Inspect runtime/Engine logs in authorized environment |
+| Used `--no-interpolate`, yet token stays in output | Literal token or non-interpolation source | Stop using full output; remove secret from source and adopt secret management |
+| Used `--no-env-resolution`, yet password leaks | Password in `environment` or other interpolation source | Never treat flags as redaction; use `config --quiet` |
+| `--environment` leaks secret | Prints interpolation environment values | Never invoke on CI/public logs when credentials exist |
+| Thought JSON was less sensitive than YAML | JSON changes only output format | Never export full resolved model |
+| `.env` not sent into container as expected | Confusing interpolation input with container environment | Check `environment`/`env_file` using fixtures, never log secrets |
+| Compose values differ between laptop and CI | Shell env precedence, `--env-file`, working dir, override files | Pin inputs, use validation fixtures, check CLI version |
+| Single file PASSES yet combination FAILS | Override breaks schema/service relationships | Validate exact `-f` chain in deployment order |
+| Missing dependency when `debug` profile is off | Profile/dependency graph changed | Validate each actual profile/combination |
+| Required variable unset | Interpolation requires `:?` or `?` | Supply fake values in CI; real secrets only in deploy job |
+| `config --services` leaks internal service names | Topology is also sensitive info | Print only if policy permits; use PASS/FAIL if needed |
+| Secret file path missing | Fixture not created or wrong working directory | Create dummy file in CI and verify path |
+| Secret file committed despite `.gitignore` | Ignore does not untrack already-committed files | Purge from history per procedure, rotate, and audit secret |
+| Secret leaked in deleted log still has copies | CI artifacts, backups, caches, or notifications | Incident response, revoke/rotate, audit all copies |
+| CI reports PASS yet service gets empty password | Valid config model does not validate real password | Policy check presence via fixtures; runtime test via securely provisioned secret |
+| Masked `PASSWORD` line yet URL still leaked | Regex too narrow | Stop ad-hoc redaction; emit only allowlisted fields |
+| `docker inspect` prints environment after deploy | Secret placed in runtime environment | Use files/secret manager, restrict Docker Engine permissions |
+| Docker context is a remote host | `config` differs from runtime host, paths/mounts differ | Verify Docker context and host backend before deploy |
 
-### 14.1 Một checklist điều tra tối thiểu
+### 14.1 Minimal Investigation Checklist
 
-Khi có cảnh báo “secret xuất hiện trong CI log”, đừng bắt đầu bằng việc xóa log rồi cho rằng đã xử lý xong. Cần xác định:
+When alerted that a "secret appeared in CI logs," never start by deleting the log and calling it done. Determine:
 
-- Bí mật nào bị lộ, giá trị còn hiệu lực không và quyền truy cập của nó.
-- Log/artifact/screenshot/bản sao nào chứa secret.
-- Những ai hoặc hệ thống nào có thể đã xem/tải nội dung.
-- Khả năng rotate/revoke và phạm vi ảnh hưởng lên registry, database, cloud resources.
-- Nguyên nhân gây lộ: full `config`, `--environment`, debug mode, shell tracing hay một công cụ khác.
-- Sửa pipeline để **không tạo output đó nữa**, kết hợp kiểm soát access và retention.
+- Which secret leaked, whether it is still valid, and what privileges it holds.
+- Which logs/artifacts/screenshots/copies contain the secret.
+- Who or which systems could have viewed/downloaded the contents.
+- How to rotate/revoke it and the blast radius across registries, databases, and cloud resources.
+- Root cause of the leak: full `config`, `--environment`, debug mode, shell tracing, or another tool.
+- Fix the pipeline so it **never emits that output again**, alongside access and retention controls.
 
-## 15. Nếu đã lộ bí mật: phản ứng đúng cách
+## 15. If a Secret Already Leaked: Respond Properly
 
-### 15.1 Xem bí mật như đã bị tiết lộ
+### 15.1 Treat the Secret as Compromised
 
-Một password hay token từng xuất hiện trong log công khai hoặc accessible artifact nên được xem là **có nguy cơ đã bị truy cập**, kể cả khi log đã bị xóa sau đó.
+A password or token that appeared in a public log or accessible artifact must be treated as **potentially accessed**, even if the log was later deleted.
 
-Quy trình cơ bản:
+Basic procedure:
 
-1. **Ngăn phát tán tiếp:** dừng bước pipeline còn in secret, hạn chế quyền xem log/artifact.
-2. **Thu thập phạm vi:** xác định token/account/service, thời điểm và đường dẫn lưu trữ bị ảnh hưởng mà không paste lại giá trị thật.
-3. **Revoke hoặc rotate** credential theo runbook và mức ưu tiên phù hợp.
-4. **Kiểm tra audit logs** để phát hiện truy cập bất thường; bảo toàn bằng chứng theo chính sách.
-5. **Xử lý bản sao** trong CI artifacts, backups, comments, chats và dashboards theo khả năng quản trị và retention.
-6. **Sửa nguyên nhân gốc:** dùng `config --quiet`, fake fixtures, file-backed secrets hoặc secret manager, quyền tối thiểu và pipeline tách biệt.
-7. **Xác minh hệ thống vẫn hoạt động** sau khi đổi credential và cập nhật cấu hình.
-8. **Ghi incident report** về nguyên nhân, tác động, biện pháp giảm thiểu và bài học.
+1. **Stop further spread:** halt pipeline steps printing secrets; restrict log/artifact access.
+2. **Scope the incident:** identify affected tokens/accounts/services, timestamps, and storage paths without pasting real values again.
+3. **Revoke or rotate** the credential per runbook and priority.
+4. **Check audit logs** for anomalous access; preserve evidence per policy.
+5. **Purge copies** in CI artifacts, backups, comments, chats, and dashboards per governance and retention rules.
+6. **Fix root cause:** adopt `config --quiet`, fake fixtures, file-backed secrets or secret managers, least privilege, and split pipelines.
+7. **Verify systems still operate** after rotating credentials and updating configs.
+8. **Write an incident report** covering root cause, impact, mitigations, and lessons learned.
 
-Chỉ xóa thông báo trong log **không đủ** khi credential còn hiệu lực hoặc đã được sao chép.
+Deleting a log message alone **is never enough** while the credential remains valid or copied.
 
-### 15.2 Không in lại secret để chứng minh đã che
+### 15.2 Never Re-Print a Real Secret to Prove It Is Masked
 
-Khi kiểm tra bản sửa, dùng một **giá trị giả có thể nhận diện** ở môi trường tách biệt. Không chèn lại secret thật vào test, comment, console hoặc issue để so sánh output.
+When testing a fix, use an **identifiable dummy value** in an isolated environment. Never reinsert real secrets into tests, comments, consoles, or issues to compare outputs.
 
-Nếu cần kiểm tra redaction của một hệ thống logging khác, dùng fixture giả có cùng đặc tính định dạng (ví dụ token có dấu gạch, dấu bằng hoặc nhiều dòng) nhưng không có quyền truy cập tài nguyên thật.
+If testing redaction in a separate logging system, use a dummy fixture matching the format characteristics (e.g., dashes, equals signs, or newlines) with zero access to real resources.
 
-## 16. Bảo mật liên quan: không chỉ tránh output config
+## 16. Related Security Concerns: Beyond Avoiding `config` Output
 
-### 16.1 Quyền Docker Engine rất nhạy cảm
+### 16.1 Docker Engine Permissions Are Highly Sensitive
 
-Người dùng có quyền điều khiển Docker Engine thường có khả năng thao tác mạnh đối với container, mounts và environment. Việc giữ `config` không in secret **không ngăn** một tài khoản có quyền quản trị Engine truy cập dữ liệu runtime hoặc tạo container mới với mounts nhạy cảm.
+Users authorized to control Docker Engine generally hold broad power over containers, mounts, and environments. Keeping `config` from printing secrets **does not prevent** an Engine administrator from reading runtime data or launching new containers with sensitive mounts.
 
-Do đó:
+Therefore:
 
-- Không cấp Docker socket/daemon API cho job kiểm tra PR khi không cần.
-- Không chạy container `--privileged` để sửa một lỗi Compose interpolation.
-- Tách quyền quản lý Compose/config khỏi quyền deploy production khi có thể.
-- Áp dụng secret manager, credential scope và audit đối với nơi chạy runtime.
+- Never grant Docker socket/daemon API access to PR check jobs unnecessarily.
+- Never run containers `--privileged` to work around a Compose interpolation issue.
+- Separate Compose/config management permissions from production deployment permissions where possible.
+- Enforce secret managers, credential scoping, and auditing where runtime executes.
 
-### 16.2 Thông tin bảo mật có thể nằm ngoài environment
+### 16.2 Sensitive Information Can Live Outside `environment`
 
-Một Compose model có thể chứa:
+A Compose model can contain:
 
-- Private registry references và internal domain.
-- Host mounts tới file nhạy cảm.
-- HTTP credentials nằm trong URL.
-- Labels có account/project IDs.
-- Command/entrypoint truyền argument nhạy cảm.
-- Custom DNS, network names hoặc internal IP.
-- Build args đã bị cấu hình sai để mang secret.
+- Private registry references and internal domains.
+- Host mounts to sensitive files.
+- HTTP credentials embedded in URLs.
+- Labels carrying account/project IDs.
+- Commands/entrypoints passing sensitive arguments.
+- Custom DNS, network names, or internal IPs.
+- Build args misconfigured to carry secrets.
 
-Vì vậy **chọn output an toàn theo allowlist**, không chỉ dựa vào regex tìm chữ PASSWORD.
+Therefore, **filter safe output using an allowlist**, rather than relying on a regex looking for `PASSWORD`.
 
-### 16.3 Xử lý thông tin trong quá trình build
+### 16.3 Handling Information During Builds
 
-Dockerfile/BuildKit và Compose `build:` có thể sử dụng build args, context và secret mounts. `docker compose config --quiet` **không phát hiện tất cả các rò rỉ bên trong Dockerfile hoặc image layers**. Nếu cần secret khi build, ưu tiên cơ chế build secrets được hỗ trợ, không đưa vào `ARG`/`ENV` làm dữ liệu bền vững trong image.
+Dockerfiles/BuildKit and Compose `build:` can use build args, contexts, and secret mounts. `docker compose config --quiet` **does not detect leaks inside Dockerfiles or image layers**. When secrets are needed at build time, prefer supported build secrets rather than putting them in `ARG`/`ENV` where they persist in images.
 
-Một pipeline an toàn cần tách **kiểm tra model Compose**, **kiểm tra Dockerfile/build**, **quét image** và **kiểm thử runtime**.
+A secure pipeline separates **Compose model checks**, **Dockerfile/build checks**, **image scanning**, and **runtime testing**.
 
-### 16.4 Chính sách repository và review
+### 16.4 Repository and Review Policies
 
-Các thay đổi như mở published port database, thêm privileged mount, đổi registry image hoặc thêm `env_file` chứa credentials cần được review. Trong PR:
+Changes such as publishing database ports, adding privileged mounts, changing registry images, or adding `env_file` with credentials require review. On PRs:
 
-- Validate với fake environment.
-- Scan các file để phát hiện secret vô tình commit.
-- Kiểm tra Dockerfile/build context không chứa credential.
-- Đánh giá quyền của CI job và event triggering.
-- Yêu cầu approval trước khi deploy ở môi trường có secret.
+- Validate using fake environments.
+- Scan files to catch accidentally committed secrets.
+- Verify Dockerfiles/build contexts contain no credentials.
+- Review CI job permissions and triggering events.
+- Require approval before deploying to environments holding secrets.
 
-## 17. Checklist áp dụng trong nhóm
+## 17. Team Adoption Checklist
 
-### Trước khi viết cấu hình
+### Before Writing Configuration
 
-- [ ] Không hardcode password/token/private key trong `compose.yaml` hoặc override file.
-- [ ] Đã phân biệt `.env` dùng nội suy và `env_file` dùng cho container environment.
-- [ ] Khi có thể, ứng dụng đọc secret từ **file/secret manager**, không từ biến môi trường.
-- [ ] File chứa bí mật nằm ngoài source control, có quyền tối thiểu và quy trình rotation.
-- [ ] Không gắn Docker socket, host filesystem hoặc secret file rộng hơn yêu cầu.
-- [ ] Đã xác định những trường topology/URL/path có thể coi là thông tin nội bộ.
+- [ ] No hardcoded passwords/tokens/private keys in `compose.yaml` or override files.
+- [ ] Distinguished `.env` (interpolation) from `env_file` (container environment).
+- [ ] Where possible, applications read secrets from **files/secret managers**, not environment variables.
+- [ ] Secret files live outside source control, with minimal permissions and rotation workflows.
+- [ ] No mounting the Docker socket, host filesystem, or secret files more broadly than required.
+- [ ] Identified topology/URL/path fields that count as internal information.
 
-### Khi validate
+### During Validation
 
-- [ ] Dùng `docker compose config --quiet`/`-q` làm bước mặc định.
-- [ ] Dùng mã thoát để đưa ra trạng thái PASS/FAIL; không parse full output.
-- [ ] Không bật shell tracing hay debug output không cần thiết.
-- [ ] Không gọi `--environment` hoặc xuất JSON/YAML đầy đủ trên log CI.
-- [ ] Không tạo file resolved Compose trong thư mục có thể bị commit/upload.
-- [ ] Dùng fixture giả trong PR job; không cấp credentials production.
-- [ ] Validate đúng thứ tự `-f`, profiles và nguồn biến dự định triển khai.
-- [ ] Chỉ mở diagnostics khi ở môi trường được cấp quyền hoặc trên dữ liệu giả.
-- [ ] Kiểm tra phiên bản Compose CLI và các tùy chọn được hỗ trợ.
+- [ ] Use `docker compose config --quiet`/`-q` as the default step.
+- [ ] Use exit codes to report PASS/FAIL; do not parse full output.
+- [ ] Never enable shell tracing or unnecessary debug output.
+- [ ] Never call `--environment` or output full JSON/YAML in CI logs.
+- [ ] Never write resolved Compose files in directories that can be committed/uploaded.
+- [ ] Use dummy fixtures in PR jobs; never grant production credentials.
+- [ ] Validate with exact `-f` order, profiles, and variable sources planned for deploy.
+- [ ] Open diagnostics only in authorized environments or with dummy data.
+- [ ] Check Compose CLI version and supported flags.
 
-### Trước/sau khi triển khai thật
+### Before/After Real Deployment
 
-- [ ] Đã có bước policy/security kiểm tra port, mounts, image, user và resource limits.
-- [ ] Cấu hình PASS `config` đã được bổ sung smoke tests/health/readiness.
-- [ ] Image digest, secrets, volumes và backup phù hợp với môi trường đích.
-- [ ] Không đăng resolved config, `docker inspect` environment hoặc credential lên ticket/chat.
-- [ ] Logs/artifacts có access control và retention thích hợp.
-- [ ] Có runbook thu hồi/rotate secret nếu lỡ bị lộ.
+- [ ] Policy/security checks verify ports, mounts, images, users, and resource limits.
+- [ ] Config passing `config` is paired with smoke tests/health/readiness checks.
+- [ ] Image digests, secrets, volumes, and backups match the target environment.
+- [ ] Never post resolved configs, `docker inspect` environments, or credentials to tickets/chat.
+- [ ] Logs/artifacts have appropriate access controls and retention.
+- [ ] Have a revocation/rotation runbook ready if secrets ever leak.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **`docker compose config` mặc định có thể làm lộ gì?** Nó có thể in model đã được nội suy và resolve, gồm environment values hoặc metadata nhạy cảm.
-2. **Lệnh nào nên dùng khi chỉ muốn biết cấu hình có hợp lệ?** `docker compose config --quiet` hoặc `-q`.
-3. **`--quiet` bảo vệ khỏi mọi dạng lộ secret chưa?** Chưa. Diagnostics trên stderr, source file, runtime environment và CI hệ thống khác vẫn có rủi ro.
-4. **Exit code 0 của `config -q` chứng minh điều gì?** Compose CLI chấp nhận mô hình theo điều kiện kiểm tra; không chứng minh service chạy được/ready.
-5. **Vì sao `--format json` không phải giải pháp redaction?** Nó chỉ đổi định dạng full output, không loại giá trị nhạy cảm.
-6. **Tại sao `--environment` cần tránh trên CI chứa secret?** Nó có thể in môi trường dùng để nội suy, trong đó có credential.
-7. **`--no-interpolate` có chắc che literal password trong YAML?** Không. Giá trị viết thẳng vẫn tồn tại.
-8. **`--no-env-resolution` có chắc chặn secret từ `environment`?** Không. Đây là cơ chế khác với việc giải quyết service env files.
-9. **`.env` có tự cấp mọi biến cho mọi container không?** Không; container environment phải được khai báo qua cơ chế service tương ứng.
-10. **`env_file` của service khác CLI `--env-file` ra sao?** Một bên cấp environment container, bên kia cung cấp nguồn giá trị interpolation cho Compose CLI.
-11. **Có nên truyền password thật vào job validate pull request chưa tin cậy?** Không. Dùng fixture giả và quyền tối thiểu.
-12. **Vì sao không dùng `config | tee config.log`?** Nó lưu model đã xử lý vào log có thể bị chia sẻ hoặc upload.
-13. **`config --services` có hoàn toàn không nhạy cảm?** Không. Tên service có thể tiết lộ topology, dù không in environment values.
-14. **File-backed secret có tự được mã hóa trong Compose local không?** Không mặc định; file gốc và quyền host vẫn phải được bảo vệ.
-15. **`POSTGRES_PASSWORD_FILE` có hoạt động cho mọi ứng dụng?** Không. Image/entrypoint phải hỗ trợ cú pháp đọc secret từ file đó.
-16. **Vì sao `.gitignore` chưa đủ nếu secret đã commit?** Ignore không xóa giá trị khỏi lịch sử hoặc các bản sao đã được tạo.
-17. **`docker compose config -q` có tự pull image để test registry auth không?** Nó không phải phép kiểm tra pull/runtime theo đường validate thông thường.
-18. **Một tệp Compose chính PASS nhưng production override FAIL có thể xảy ra không?** Có. Phải kiểm tra đúng tập/tầng file dùng khi deploy.
-19. **Vì sao cần định rõ profiles khi validate?** Các tập service và dependency graph có thể khác theo profile.
-20. **Nếu stderr chứa tên biến nhạy cảm, nên làm gì?** Giới hạn log, tái hiện bằng dữ liệu giả và xem trong môi trường được cấp quyền.
-21. **Tại sao không coi CI masking là biện pháp duy nhất?** Secret có thể bị biến đổi, tách dòng hoặc lưu ở artifact nơi mask không áp dụng.
-22. **Làm sao chứng minh vấn đề lộ output mà không dùng secret thật?** Dùng một giá trị giả nhận diện trong môi trường thử nghiệm.
-23. **Nếu password đã được in trong CI log, xóa log là đủ chưa?** Chưa. Cần đánh giá phạm vi, revoke/rotate và xử lý các bản sao/audit.
-24. **Tại sao output có registry URL và host paths cũng cần được bảo vệ?** Chúng có thể tiết lộ hạ tầng, namespace hoặc thông tin nội bộ.
-25. **`docker compose config --quiet` có kiểm tra logic nghiệp vụ/database migration không?** Không; cần integration tests, healthcheck và policy riêng.
-26. **Có nên dùng regex tìm `PASSWORD` để redaction full model?** Không như cơ chế duy nhất, vì secrets có thể nằm ở URL, labels, commands và fields khác.
-27. **Khi nào được dùng full `docker compose config` để debug?** Khi dữ liệu chắc chắn là giả hoặc trong môi trường được phép với logs/output được bảo vệ.
-28. **Tại sao thay thế source bằng fixture giả có ích?** Giữ đúng cấu trúc để phát hiện lỗi cú pháp mà không lộ credentials thật.
-29. **Nếu config PASS nhưng runtime DB không kết nối được, nên xem đâu?** Image, host/network, service credentials qua kênh an toàn, logs, readiness và dependency.
-30. **Nguyên tắc quan trọng nhất của bài?** **Không tạo ra output chứa secret nếu nhiệm vụ chỉ yêu cầu trạng thái xác minh cấu hình**.
+1. **What can default `docker compose config` expose?** It can print the interpolated and resolved model, including sensitive environment values or metadata.
+2. **Which command should be used when you only want to know if a config is valid?** `docker compose config --quiet` or `-q`.
+3. **Does `--quiet` protect against every form of secret leak?** No. Stderr diagnostics, source files, runtime environments, and other CI systems still carry risk.
+4. **What does exit code 0 from `config -q` prove?** The Compose CLI accepted the model under validation checks; it does not prove services can run or are ready.
+5. **Why is `--format json` not a redaction solution?** It only changes full output formatting without removing sensitive values.
+6. **Why should `--environment` be avoided in CI containing secrets?** It can print the environment used for interpolation, including credentials.
+7. **Does `--no-interpolate` guarantee hiding literal passwords in YAML?** No. Hardcoded values still remain.
+8. **Does `--no-env-resolution` guarantee blocking secrets from `environment`?** No. That is a different mechanism from resolving service env files.
+9. **Does `.env` automatically supply every variable to every container?** No; container environments must be declared via corresponding service mechanisms.
+10. **How does service `env_file` differ from CLI `--env-file`?** One supplies the container environment, the other supplies Compose CLI interpolation sources.
+11. **Should real passwords be passed into untrusted pull-request validation jobs?** No. Use dummy fixtures and least privilege.
+12. **Why not run `config | tee config.log`?** It saves the processed model into a log file that may be shared or uploaded.
+13. **Is `config --services` completely non-sensitive?** No. Service names can disclose topology, even without printing environment values.
+14. **Are file-backed secrets automatically encrypted in local Compose?** Not by default; source files and host permissions must still be protected.
+15. **Does `POSTGRES_PASSWORD_FILE` work for every application?** No. The image/entrypoint must explicitly support reading secrets from that file path.
+16. **Why is `.gitignore` insufficient once a secret has been committed?** Ignoring does not remove values from history or already-created copies.
+17. **Does `docker compose config -q` pull images to test registry auth?** It is not a pull/runtime test on its normal validation path.
+18. **Can a main Compose file PASS while a production override FAILS?** Yes. Validate the exact file set/layers used at deploy time.
+19. **Why must profiles be specified when validating?** Active service sets and dependency graphs can vary by profile.
+20. **If stderr contains sensitive variable names, what should you do?** Restrict logs, reproduce with dummy data, and inspect inside an authorized environment.
+21. **Why shouldn't CI masking be relied on as the sole defense?** Secrets can be transformed, split across lines, or saved in artifacts where masking does not apply.
+22. **How do you prove output-leak behavior without using real secrets?** Use an identifiable dummy value in a test environment.
+23. **If a password was printed in a CI log, is deleting the log enough?** No. Assess scope, revoke/rotate, and handle copies/auditing.
+24. **Why must output showing registry URLs and host paths also be protected?** They can reveal infrastructure, namespaces, or internal details.
+25. **Does `docker compose config --quiet` verify business logic or database migrations?** No; separate integration tests, healthchecks, and policies are required.
+26. **Should a regex matching `PASSWORD` be used to redact a full model?** Not as the sole control, since secrets can live in URLs, labels, commands, and other fields.
+27. **When is it acceptable to run full `docker compose config` for debugging?** When inputs are guaranteed dummy data or in an authorized environment with protected logs/outputs.
+28. **Why is replacing sources with dummy fixtures helpful?** It preserves exact structure to catch syntax errors without exposing real credentials.
+29. **If `config` PASSES yet runtime DB connection fails, where should you check?** Image, host/network, service credentials via secure channels, logs, readiness, and dependencies.
+30. **What is the most important principle of this lesson?** **Never produce secret-bearing output when the task only requires configuration validation status**.
 
-**Ghi nhớ:** `docker compose config` rất hữu ích nhưng **bản model đã xử lý có thể chứa giá trị nhạy cảm**. Khi chỉ muốn kiểm tra cấu hình, ưu tiên **`docker compose config --quiet` và exit code**, dùng **giá trị giả** cho lint/PR, không in `--environment` hay xuất YAML/JSON đầy đủ lên CI logs, và không coi `--no-interpolate`/`--no-env-resolution` là giải pháp che bí mật tổng quát. Hãy kết hợp **file-backed secrets/secret manager, quyền truy cập tối thiểu, review manifests, runtime tests và quy trình rotation** để bảo vệ cả bước kiểm tra lẫn hệ thống đang chạy.
-
+**Key takeaway:** `docker compose config` is very useful, yet **its processed model can contain sensitive values**. When you only want to validate configuration, prefer **`docker compose config --quiet` and exit codes**, use **dummy values** for lint/PR jobs, never print `--environment` or full YAML/JSON into CI logs, and never treat `--no-interpolate`/`--no-env-resolution` as general-purpose secret redactors. Combine **file-backed secrets/secret managers, least-privilege access, manifest reviews, runtime tests, and rotation procedures** to protect both validation steps and running systems.

@@ -1,32 +1,32 @@
-# Tổ chức điểm truy cập cho bên sử dụng sau khi phát hành
+# Organizing Consumer Access Points After Release
 
-> **Chương:** Quản lý phát hành  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Release Management  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage, distribute, and control artifacts in the build/release pipeline; covering hosted/proxy/group repositories, Maven, npm, Docker registries, retention, access permissions, CI/CD, backups, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Thiết kế một điểm truy cập ổn định cho developer, CI và môi trường triển khai sau khi artifact được phát hành.
-2. Chọn hosted, proxy hoặc group repository phù hợp với nhu cầu consumer.
-3. Tổ chức hostname, reverse proxy, TLS, URL path và quy ước endpoint thành hợp đồng tiêu thụ rõ ràng.
-4. Cấu hình các client Maven, npm, Docker, NuGet, PyPI, Go và Raw theo đúng endpoint đọc.
-5. Tách điểm truy cập nội bộ, đối tác và công khai; áp dụng authentication, authorization và network policy phù hợp.
-6. Quản lý thay đổi endpoint, migration, versioning và deprecation mà không làm hỏng consumer.
-7. Theo dõi khả năng truy cập, cache, lỗi xác thực và tính sẵn sàng của điểm phân phối.
+After this lesson, you will be able to:
+1. Design stable access points for developers, CI, and deployment environments after artifacts are released.
+2. Select hosted, proxy, or group repositories suited to consumer needs.
+3. Organize hostnames, reverse proxies, TLS, URL paths, and endpoint conventions into clear consumption contracts.
+4. Configure Maven, npm, Docker, NuGet, PyPI, Go, and Raw clients to use the proper read endpoints.
+5. Separate internal, partner, and public access points; apply appropriate authentication, authorization, and network policies.
+6. Manage endpoint changes, migrations, versioning, and deprecation without breaking consumers.
+7. Monitor reachability, caching, authentication errors, and distribution point availability.
 
-## 1. Điểm truy cập sau phát hành là gì?
+## 1. What Is a Post-Release Access Point?
 
-Sau khi CI publish artifact vào hosted repository và release được duyệt, consumer cần một địa chỉ ổn định để tìm, tải và xác minh artifact. Địa chỉ đó là **consumer access point** — điểm truy cập được công bố cho developer, build agent, deployment system hoặc đối tác.
+Once CI publishes artifacts into a hosted repository and a release is approved, consumers need a stable address to locate, download, and verify artifacts. That address is the **consumer access point** — the endpoint published to developers, build agents, deployment systems, or partners.
 
-Điểm truy cập có thể gồm:
-- Hostname ổn định, ví dụ `packages.example.com`.
-- HTTPS/TLS certificate và reverse proxy/load balancer.
-- Repository URL theo format, ví dụ Maven group hoặc npm group.
-- Authentication và quyền read theo user/group/service account.
-- Hướng dẫn cấu hình client, version pinning và checksum/signature verification.
-- Quy tắc network access, rate limit, monitoring và hỗ trợ.
+An access point may encompass:
+- A stable hostname, e.g., `packages.example.com`.
+- HTTPS/TLS certificates and a reverse proxy/load balancer.
+- Format-specific repository URLs, e.g., a Maven group or npm group.
+- Authentication and read permissions per user/group/service account.
+- Client configuration guidance, version pinning, and checksum/signature verification.
+- Network access rules, rate limits, monitoring, and support.
 
-Consumer không nên phải biết topology nội bộ gồm bao nhiêu hosted/proxy member hoặc Nexus node nào đang phục vụ request. Họ cần một URL có chủ sở hữu, mục đích, format và chính sách vận hành được công bố.
+Consumers should not need to know the internal topology of how many hosted/proxy members exist or which Nexus node serves requests. They need a URL with a published owner, purpose, format, and operational policy.
 
 ~~~mermaid
 flowchart LR
@@ -40,46 +40,46 @@ flowchart LR
     P --> U["Approved upstream content"]
 ~~~
 
-Đây là topology logic. Cách triển khai network, connector, routing và high availability phụ thuộc Nexus version/edition cùng hạ tầng của tổ chức.
+This is a logical topology. Actual network, connector, routing, and high-availability implementations depend on your Nexus version/edition and organizational infrastructure.
 
-## 2. Thiết kế repository endpoint theo vai trò consumer
+## 2. Designing Repository Endpoints by Consumer Role
 
-Điểm truy cập nên phản ánh mục đích đọc của consumer, không phơi bày mọi repository nội bộ.
+Access points should reflect consumer reading intent rather than exposing every internal repository.
 
-| Consumer need | Endpoint gợi ý | Mục tiêu |
+| Consumer need | Suggested endpoint | Objective |
 | --- | --- | --- |
-| Maven dependency resolution | Maven group | Gom release nội bộ và proxy upstream được duyệt |
-| npm install | npm group | Cung cấp package nội bộ và package upstream qua một registry URL |
-| Docker/OCI pull | Docker group hoặc registry endpoint được công bố | Pull image từ các nguồn được phép |
-| NuGet restore | NuGet group | Resolve package nội bộ và upstream |
-| Python install | PyPI group | Resolve wheel/sdist từ hosted/proxy |
-| Go module download | Go group | Cung cấp module private và public theo policy |
-| File/bundle download | Raw repository/path hoặc release portal | Phân phối artifact tĩnh có version rõ ràng |
+| Maven dependency resolution | Maven group | Aggregates internal releases and approved upstream proxies |
+| npm install | npm group | Provides internal and upstream packages via one registry URL |
+| Docker/OCI pull | Docker group or published registry endpoint | Pulls images from authorized sources |
+| NuGet restore | NuGet group | Resolves internal and upstream packages |
+| Python install | PyPI group | Resolves wheels/sdists from hosted/proxy |
+| Go module download | Go group | Serves private and public modules per policy |
+| File/bundle download | Raw repository/path or release portal | Distributes explicitly versioned static artifacts |
 
-Group thường là điểm đọc thuận tiện khi consumer cần nhiều nguồn cùng format. Hosted vẫn là đích publish của release pipeline; proxy là điểm lấy/cache upstream. Không cấu hình consumer publish vào group chỉ vì group là URL được dùng để download.
+Groups are usually the convenient read point when consumers need multiple sources of the same format. Hosted remains the publish target for release pipelines; proxy fetches/caches upstream. Do not configure consumers to publish to a group simply because the group URL is used for downloads.
 
-### 2.1. Tạo contract endpoint
+### 2.1. Creating an Endpoint Contract
 
-Mỗi endpoint công bố nên có một record quản trị:
+Each published endpoint should have a governance record:
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | Details to define |
 | --- | --- |
-| Logical name | Tên dễ hiểu, ví dụ `maven-public` |
-| Format | Maven, npm, Docker, NuGet, PyPI, Go hoặc Raw |
-| URL | HTTPS URL chuẩn, trailing slash nếu client yêu cầu |
-| Purpose | Nội dung nào được phục vụ, nhóm consumer nào dùng |
-| Authentication | Anonymous, user token, bearer/API key hoặc cơ chế khác |
-| Authorization | Read scope và repository/group được bao gồm |
-| Network | Internal, partner, VPN, private link hoặc public |
-| Owner | Team chịu trách nhiệm endpoint |
-| SLO/support | Health check, lịch hỗ trợ và thông báo thay đổi |
+| Logical name | Human-friendly name, e.g., `maven-public` |
+| Format | Maven, npm, Docker, NuGet, PyPI, Go, or Raw |
+| URL | Canonical HTTPS URL, trailing slash if clients require |
+| Purpose | Which content is served, which consumer groups use it |
+| Authentication | Anonymous, user token, bearer/API key, or other mechanism |
+| Authorization | Read scope and included repositories/groups |
+| Network | Internal, partner, VPN, private link, or public |
+| Owner | Team accountable for the endpoint |
+| SLO/support | Health checks, support hours, and change notifications |
 | Lifecycle | Created date, review date, deprecation/retirement policy |
 
-Contract giúp nhóm ứng dụng tích hợp mà không cần tự tìm URL từ trang quản trị Nexus hoặc hỏi trực tiếp người vận hành.
+Contracts help application teams integrate without hunting for URLs in the Nexus admin UI or asking operators directly.
 
-## 3. Ổn định hostname và URL
+## 3. Stabilizing Hostnames and URLs
 
-Tránh đưa IP node, port container nội bộ hoặc hostname của một máy Nexus riêng lẻ vào cấu hình ứng dụng. Dùng DNS name ổn định, ví dụ:
+Avoid placing node IPs, internal container ports, or individual Nexus hostnames into application configurations. Use stable DNS names, e.g.:
 
 ~~~text
 packages.example.com
@@ -88,63 +88,63 @@ npm.packages.example.com
 docker.packages.example.com
 ~~~
 
-Có thể dùng một hostname chung với path theo repository hoặc hostname riêng theo format. Chọn mô hình phù hợp với DNS, TLS, routing và khả năng cấu hình client.
+You can use one shared hostname with repository paths or separate hostnames per format. Choose the model aligned with DNS, TLS, routing, and client capabilities.
 
-### 3.1. Một hostname chung hay nhiều hostname?
+### 3.1. One Shared Hostname vs. Multiple Hostnames
 
-| Mô hình | Ưu điểm | Cần cân nhắc |
+| Model | Advantages | Considerations |
 | --- | --- | --- |
-| Một hostname + path | Quản trị certificate/DNS đơn giản; URL có quy ước chung | Reverse proxy phải route path đúng; client có thể cần path cụ thể |
-| Hostname theo format | Phân tách network policy, TLS và log theo hệ sinh thái | Nhiều DNS/certificate và cấu hình hơn |
-| Hostname theo trust zone | Phân biệt internal/partner/public | Cần quản lý endpoint và quyền không bị chồng lấn |
+| Single hostname + path | Simpler certificate/DNS management; uniform URL conventions | Reverse proxy must route paths accurately; clients may require specific paths |
+| Hostname per format | Isolates network policies, TLS, and logs by ecosystem | More DNS records/certificates and configuration |
+| Hostname per trust zone | Separates internal/partner/public | Requires managing endpoints and permissions without overlap |
 
-Không chọn hostname theo tên node hoặc địa chỉ tạm thời. Nếu thay Nexus cluster, reverse proxy hoặc storage topology, consumer URL vẫn nên giữ nguyên khi contract không đổi.
+Never choose hostnames tied to node names or temporary addresses. If you swap Nexus clusters, reverse proxies, or storage topologies, consumer URLs should remain unchanged while the contract stays intact.
 
-### 3.2. Reverse proxy và context path
+### 3.2. Reverse Proxies and Context Paths
 
-Reverse proxy/load balancer thường đảm nhiệm TLS termination, routing, request size/timeouts và access logging. Cần bảo đảm:
+Reverse proxies/load balancers typically handle TLS termination, routing, request size/timeouts, and access logging. Ensure:
 
-- Giữ đúng `Host` và các header forwarding theo cấu hình được hỗ trợ.
-- Không làm mất `Authorization`, `WWW-Authenticate` hoặc redirect cần thiết cho Docker/token flow.
-- Chuyển đúng base path, ví dụ `/repository/<repo-name>/` và `/service/rest/` nếu API được công bố.
-- Hỗ trợ request method và body size phù hợp với upload/download của format.
-- Thiết lập timeout và buffering phù hợp với artifact lớn.
-- Không cache response riêng tư hoặc response mang thông tin xác thực.
-- Không ghi Authorization header, token hoặc password vào access log.
+- Preserve `Host` and forwarding headers per supported configuration.
+- Do not strip `Authorization`, `WWW-Authenticate`, or redirects required by Docker/token flows.
+- Forward base paths accurately, e.g., `/repository/<repo-name>/` and `/service/rest/` if APIs are exposed.
+- Support HTTP methods and body sizes suited to each format's uploads/downloads.
+- Set timeouts and buffering appropriate for large artifacts.
+- Do not cache private responses or responses carrying authentication context.
+- Never log `Authorization` headers, tokens, or passwords in access logs.
 
-Đừng tự viết lại URL path hoặc strip prefix mà chưa kiểm thử bằng client thật. Một browser GET thành công không chứng minh Maven deploy, Docker push hay npm publish sẽ hoạt động qua proxy.
+Never rewrite URL paths or strip prefixes without testing using real clients. A successful browser GET does not prove Maven deploy, Docker push, or npm publish works through the proxy.
 
-## 4. TLS và certificate cho consumer
+## 4. TLS and Certificates for Consumers
 
-Consumer cần trust certificate của hostname công bố. Nếu endpoint nằm sau reverse proxy, certificate mà client thấy thường là certificate của proxy/load balancer.
+Consumers must trust the certificate of the published hostname. If the endpoint sits behind a reverse proxy, the certificate clients see is normally the proxy/load balancer's certificate.
 
 Checklist:
-1. SAN chứa đúng hostname mà client dùng.
-2. Certificate còn hạn và chain được gửi đầy đủ.
-3. CA enterprise đã được cài trong trust store của runtime liên quan.
-4. Maven/Gradle JVM, npm/Node, Docker daemon và OS tools được kiểm tra riêng.
-5. Internal service-to-service TLS cũng được xác minh nếu proxy/Nexus dùng HTTPS ở các hop phía sau.
+1. SAN includes the exact hostname clients use.
+2. Certificate is valid/unexpired and sends the full chain.
+3. Enterprise CA is installed in relevant runtime trust stores.
+4. Maven/Gradle JVMs, npm/Node, Docker daemons, and OS tools are verified individually.
+5. Internal service-to-service TLS is also verified if proxy-to-Nexus hops use HTTPS.
 
-Không yêu cầu consumer tắt certificate validation hoặc dùng `curl -k` để giải quyết lỗi. Hãy phân phối CA đúng theo nền tảng/client và duy trì kế hoạch rotation.
+Never instruct consumers to disable certificate validation or use `curl -k` to work around errors. Distribute the CA properly per platform/client and maintain a rotation schedule.
 
-### 4.1. TLS trust khác nhau theo client
+### 4.1. TLS Trust Varies by Client
 
-| Client | Nơi cần kiểm tra |
+| Client | Where to check |
 | --- | --- |
-| Maven/Gradle | JVM truststore mà tiến trình thực sự dùng |
-| Java deployment agent | JSSE hoặc custom SSLContext của ứng dụng |
-| npm/Node | Node CA configuration và trust behavior của runtime |
-| Docker | Docker daemon/registry CA trust theo OS/container runtime |
-| curl/wget | OS CA bundle hoặc cấu hình riêng của tool |
+| Maven/Gradle | JVM truststore actually used by the process |
+| Java deployment agent | JSSE or application's custom SSLContext |
+| npm/Node | Node CA configuration and runtime trust behavior |
+| Docker | Docker daemon/registry CA trust per OS/container runtime |
+| curl/wget | OS CA bundle or tool-specific configuration |
 | Browser | OS/browser certificate store |
 
-Việc browser truy cập được không chứng minh mọi client khác đã trust endpoint.
+Browser access succeeding does not prove other clients trust the endpoint.
 
-## 5. Công bố endpoint theo format
+## 5. Publishing Endpoints by Format
 
 ### 5.1. Maven
 
-Consumer thường cấu hình mirror tới Maven group trong `settings.xml`:
+Consumers typically configure a mirror pointing to the Maven group in `settings.xml`:
 
 ~~~xml
 <settings>
@@ -158,272 +158,272 @@ Consumer thường cấu hình mirror tới Maven group trong `settings.xml`:
 </settings>
 ~~~
 
-Release publisher sử dụng hosted URL trong `distributionManagement`; endpoint group công bố cho consumer không phải deployment target. Hướng dẫn cần nêu ID server credential, read token/anonymous policy, và cách xác minh version bằng Maven CLI.
+Release publishers use the hosted URL in `distributionManagement`; the consumer-facing group endpoint is not a deployment target. Guidance should specify server credential IDs, read token/anonymous policies, and how to verify versions via Maven CLI.
 
 ### 5.2. npm
 
-Consumer có thể đặt registry group trong `.npmrc`:
+Consumers can configure the registry group in `.npmrc`:
 
 ~~~ini
 registry=https://packages.example.com/repository/npm-all/
 @acme:registry=https://packages.example.com/repository/npm-all/
 ~~~
 
-Token được cấu hình theo registry host/path và quyền đọc package. Publisher dùng npm hosted endpoint riêng được ghi trong publish configuration. Không phát hành token publisher trong tài liệu cấu hình dành cho mọi developer.
+Tokens are configured per registry host/path with package read permissions. Publishers use a separate npm hosted endpoint specified in publishing config. Never distribute publisher tokens in configuration guides meant for all developers.
 
 ### 5.3. Docker/OCI
 
-Consumer pull từ registry/group endpoint đã công bố:
+Consumers pull from the published registry/group endpoint:
 
 ~~~bash
 docker login docker.packages.example.com
 docker pull docker.packages.example.com/team/base-image:1.2.0
 ~~~
 
-Registry URL thực tế phụ thuộc connector/port hoặc reverse proxy. Công bố rõ login server, image namespace, quy tắc tag/digest và CA trust. Nếu Docker Bearer Token flow được dùng, kiểm tra `/v2/` challenge và token service từ network của consumer.
+The actual registry URL depends on connectors/ports or reverse proxy setup. Explicitly publish the login server, image namespace, tag/digest rules, and CA trust. If Docker Bearer Token flow is used, test the `/v2/` challenge and token service from the consumer's network.
 
 ### 5.4. NuGet
 
-Consumer khai báo NuGet source trỏ tới NuGet group trong `NuGet.Config`. Restore source có thể khác URL push vào NuGet hosted. Hướng dẫn endpoint cần ghi rõ URL v2/v3 được Nexus cung cấp, cách lưu credential an toàn và lệnh restore thử nghiệm.
+Consumers declare a NuGet source pointing to the NuGet group in `NuGet.Config`. The restore source may differ from the push URL for NuGet hosted. Endpoint guides must specify the v2/v3 URL provided by Nexus, safe credential storage, and a test restore command.
 
-### 5.5. PyPI và Go
+### 5.5. PyPI and Go
 
-Với PyPI, công bố index/group URL dùng cho install và upload endpoint hosted riêng cho publisher. Với Go, công bố `GOPROXY` trỏ group/proxy; nếu dùng module private, mô tả `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB` theo topology để tránh bypass hoặc tiết lộ module path.
+For PyPI, publish the index/group URL for installs and a separate hosted upload endpoint for publishers. For Go, publish `GOPROXY` pointing to the group/proxy; if using private modules, document `GOPRIVATE`, `GONOPROXY`, and `GONOSUMDB` per topology to avoid bypasses or leaking module paths.
 
 ### 5.6. Raw
 
-Với Raw, URL path là contract phân phối. Công bố quy ước product/component/version/platform, checksum/signature và link manifest. Consumer phải pin version/path cụ thể; Raw không tự cung cấp package version resolution.
+For Raw, the URL path is the distribution contract. Publish conventions for product/component/version/platform, checksums/signatures, and manifest links. Consumers must pin exact versions/paths; Raw does not provide package version resolution itself.
 
-## 6. Phân tách điểm truy cập theo trust zone
+## 6. Segmenting Access Points by Trust Zone
 
-Không phải artifact nào cũng dành cho mọi consumer. Có thể tổ chức endpoint theo trust zone:
+Not every artifact is meant for every consumer. Endpoints can be organized by trust zone:
 
-| Zone | Consumer | Phạm vi nội dung | Kiểm soát gợi ý |
+| Zone | Consumer | Content scope | Suggested controls |
 | --- | --- | --- | --- |
-| Internal | Developer, CI nội bộ, deployment agent | Private package và upstream được phê duyệt | VPN/private network, SSO/token, read scope |
-| Partner | Đối tác hoặc vendor được chọn | Package/bundle được chia sẻ cụ thể | Dedicated group/host, named identity, audit |
-| Public | Consumer bên ngoài | Chỉ artifact public đã duyệt | Anonymous read hoặc public identity, rate limit, metadata review |
+| Internal | Developers, internal CI, deployment agents | Private packages and approved upstream | VPN/private network, SSO/tokens, read scope |
+| Partner | Selected partners or vendors | Explicitly shared packages/bundles | Dedicated group/host, named identities, auditing |
+| Public | External consumers | Approved public artifacts only | Anonymous read or public identity, rate limits, metadata review |
 
-Không tạo một group chung chứa cả public và private hosted member rồi mở anonymous read nếu chưa đánh giá toàn bộ nội dung được group expose. Anonymous access là một identity có quyền; cần kiểm thử browse/search/download chứ không chỉ kiểm tra một URL.
+Never create a shared group containing both public and private hosted members and enable anonymous read without auditing everything the group exposes. Anonymous access is an identity with privileges; test browse/search/download rather than checking a single URL.
 
-### 6.1. Không nhầm endpoint public với artifact public
+### 6.1. Do Not Confuse a Public Endpoint with Public Artifacts
 
-Hostname có thể truy cập từ Internet không có nghĩa mọi repository bên dưới phải công khai. Reverse proxy routing, Nexus anonymous permissions và repository group membership cùng quyết định nội dung nào thực sự lộ ra.
+An Internet-reachable hostname does not mean every underlying repository should be public. Reverse proxy routing, Nexus anonymous permissions, and repository group membership jointly determine what is actually exposed.
 
 Review:
-- Group membership và thứ tự member.
-- Anonymous browse/read privilege.
-- Search API và component metadata có thể làm lộ tên/version.
-- URL trực tiếp tới hosted/proxy repository nếu còn route public.
-- Cache hoặc CDN có thể giữ nội dung sau khi quyền bị thu hồi.
+- Group membership and member order.
+- Anonymous browse/read privileges.
+- Search API and component metadata that may leak names/versions.
+- Direct URLs to hosted/proxy repositories if publicly routed.
+- Caches or CDNs that might retain content after permissions are revoked.
 
-## 7. Discovery và tài liệu dành cho consumer
+## 7. Discovery and Consumer Documentation
 
-Điểm truy cập chỉ hữu ích khi consumer biết cách sử dụng. Một trang catalog nội bộ hoặc runbook nên công bố:
+An access point is only useful when consumers know how to use it. An internal catalog page or runbook should publish:
 
-1. Endpoint chuẩn theo format.
-2. Nhóm package/repository được phục vụ.
-3. Cách xác thực, cấp quyền và yêu cầu CA/TLS.
-4. Ví dụ cấu hình client và lệnh kiểm tra kết nối.
-5. Quy tắc version pinning, snapshot/stable và digest.
-6. Chính sách retention, deprecation và release support.
-7. Cách báo lỗi, owner và SLA/support channel.
-8. Cảnh báo khi endpoint hoặc certificate sắp thay đổi.
+1. Canonical endpoints by format.
+2. Packages/repositories served.
+3. Authentication methods, permissions, and CA/TLS requirements.
+4. Client configuration examples and connection test commands.
+5. Version pinning, snapshot/stable, and digest rules.
+6. Retention, deprecation, and release support policies.
+7. How to report issues, owners, and SLA/support channels.
+8. Advance warnings when endpoints or certificates are about to change.
 
-Không ghi token, password, private key hoặc URL chứa credential vào catalog. Tài liệu public chỉ nên chứa thông tin được phép công khai; internal endpoint và private package naming không nhất thiết đưa ra Internet.
+Never put tokens, passwords, private keys, or URLs containing credentials into catalogs. Public documentation should contain only authorized public details; internal endpoints and private package names do not belong on the public Internet.
 
-### 7.1. Consumer quick-start
+### 7.1. Consumer Quick-Start
 
-Quick-start nên có các bước ít nhất:
+A quick-start should include at least:
 
-- Kiểm tra DNS/TLS tới hostname.
-- Thêm endpoint group đúng format vào package manager.
-- Cấu hình token/read identity theo cơ chế secret an toàn.
-- Thử truy vấn package đã biết.
-- Tải version đã pin và xác minh digest khi policy yêu cầu.
-- Chỉ dẫn troubleshooting 401/403/404/TLS/timeout.
+- Checking DNS/TLS to the hostname.
+- Adding the format-appropriate group endpoint to the package manager.
+- Configuring tokens/read identities via secure secret mechanisms.
+- Querying a known package.
+- Downloading a pinned version and verifying its digest if required by policy.
+- Troubleshooting tips for 401/403/404/TLS/timeouts.
 
-Ví dụ kiểm tra URL HTTP cơ bản:
+Example basic HTTP URL check:
 
 ~~~bash
 curl --fail --silent --show-error --head \
   https://packages.example.com/repository/maven-public/
 ~~~
 
-HEAD có thể không được mọi repository/client hỗ trợ giống nhau; một response 405 không nhất thiết chứng minh endpoint hỏng. Hãy kiểm tra bằng package manager thật, ví dụ Maven dependency resolve hoặc npm view.
+HEAD may not be supported identically across all repositories/clients; a 405 response does not necessarily prove the endpoint is broken. Test with real package managers, such as Maven dependency resolution or `npm view`.
 
-## 8. Endpoint stability và migration
+## 8. Endpoint Stability and Migration
 
-Consumer access point là hợp đồng. Thay đổi URL có thể ảnh hưởng hàng trăm build agent, developer workstation và deployment system.
+Consumer access points are contracts. Changing URLs can impact hundreds of build agents, developer workstations, and deployment systems.
 
-Quy trình migration nên gồm:
+A migration process should include:
 
-1. Xác định lý do thay đổi: hostname, certificate, repository topology, format hoặc trust zone.
-2. Công bố endpoint mới và ngày chuyển đổi.
-3. Duy trì endpoint cũ trong khoảng overlap nếu khả thi.
-4. Cập nhật catalog, base image, CI templates, developer docs và deployment configuration.
-5. Kiểm thử consumer trên endpoint mới bằng các client được hỗ trợ.
-6. Theo dõi traffic còn dùng endpoint cũ.
-7. Thu hồi endpoint cũ sau khi owner xác nhận đã migrate.
-8. Giữ rollback plan và bản ghi thay đổi.
+1. Identifying the reason for change: hostname, certificate, repository topology, format, or trust zone.
+2. Announcing the new endpoint and cutover date.
+3. Maintaining the old endpoint during an overlap window if feasible.
+4. Updating catalogs, base images, CI templates, developer docs, and deployment configs.
+5. Testing consumers on the new endpoint with supported clients.
+6. Monitoring remaining traffic to the old endpoint.
+7. Retiring the old endpoint once owners confirm migration.
+8. Keeping a rollback plan and change record.
 
-Không thay DNS hoặc reverse proxy routing một cách âm thầm nếu consumer đang pin hostname/path cũ.
+Never change DNS or reverse proxy routing silently if consumers pin old hostnames/paths.
 
-### 8.1. Version hóa URL hay giữ URL ổn định?
+### 8.1. Versioned URLs vs. Stable URLs
 
-Thông thường hostname và path repository nên ổn định; version thuộc về package coordinate/tag/digest. Không tạo URL mới cho từng release version nếu package manager đã có cơ chế version selection.
+Normally hostnames and repository paths should stay stable; versions belong in package coordinates/tags/digests. Do not create a new URL for every release version when package managers already provide version selection.
 
-URL versioned có thể phù hợp với file/bundle Raw hoặc release portal cần pin một file. Dù vậy, vẫn nên có canonical catalog và retention policy cho từng path.
+Versioned URLs can fit Raw files/bundles or release portals needing to pin a single file. Even then, maintain a canonical catalog and retention policy per path.
 
-Ví dụ:
+Examples:
 
 ~~~text
-https://packages.example.com/repository/maven-public/       # endpoint ổn định
-https://packages.example.com/repository/npm-all/             # endpoint ổn định
-https://downloads.example.com/edge-agent/1.7.2/linux-amd64/  # artifact path có version
+https://packages.example.com/repository/maven-public/       # stable endpoint
+https://packages.example.com/repository/npm-all/             # stable endpoint
+https://downloads.example.com/edge-agent/1.7.2/linux-amd64/  # versioned artifact path
 ~~~
 
-### 8.2. Deprecation và retirement
+### 8.2. Deprecation and Retirement
 
-Thông báo deprecation cần nêu:
-- Endpoint cũ và endpoint thay thế.
-- Consumer/format bị ảnh hưởng.
-- Thời điểm bắt đầu deprecation và ngày ngừng phục vụ.
-- Cách kiểm tra consumer còn sử dụng endpoint cũ.
-- Hướng dẫn migration theo từng client.
-- Contact/owner và cơ chế exception có thời hạn.
+Deprecation notices should state:
+- Old endpoint and replacement endpoint.
+- Affected consumers/formats.
+- Deprecation start date and retirement date.
+- How to check whether consumers still use the old endpoint.
+- Client-specific migration guides.
+- Contact/owner and time-bound exception mechanisms.
 
-Không giữ endpoint cũ vô thời hạn nếu nó còn policy yếu hoặc certificate hết hạn; cũng không xóa ngay khi chưa kiểm kê consumer.
+Do not keep old endpoints indefinitely if they carry weak policies or expiring certificates; nor delete them before inventorying consumers.
 
-## 9. Availability, performance và caching
+## 9. Availability, Performance, and Caching
 
-Endpoint tốt cần được kiểm soát vận hành:
+Good endpoints require operational controls:
 
-- **Health:** kiểm tra DNS, TLS, reverse proxy và Nexus health bằng probes phù hợp.
-- **Capacity:** theo dõi request rate, concurrent downloads, response size và storage.
-- **Timeout:** đặt timeout tương xứng artifact lớn; tránh proxy đóng kết nối sớm.
-- **Cache:** hiểu cache của Nexus proxy, HTTP proxy/CDN và package manager; tránh cache private response ngoài trust zone.
-- **Rate limit:** bảo vệ endpoint public/partner trước burst hoặc abuse.
-- **Retry:** consumer retry lỗi tạm thời với backoff; không retry vô hạn cho 401/403 hoặc certificate error.
-- **Resilience:** xác định behavior khi Nexus/upstream unavailable; build có thể dùng cache cục bộ nhưng phải có policy.
+- **Health:** check DNS, TLS, reverse proxy, and Nexus health using appropriate probes.
+- **Capacity:** monitor request rates, concurrent downloads, response sizes, and storage.
+- **Timeouts:** set timeouts commensurate with large artifacts; prevent proxies from closing connections prematurely.
+- **Caching:** understand caching across Nexus proxies, HTTP proxies/CDNs, and package managers; avoid caching private responses outside trust zones.
+- **Rate limits:** protect public/partner endpoints against bursts or abuse.
+- **Retries:** consumers retry transient failures with backoff; never retry 401/403 or certificate errors indefinitely.
+- **Resilience:** define behavior when Nexus/upstream is unavailable; builds may use local caches only under explicit policy.
 
-Không dùng một health check chỉ kiểm tra TCP port để kết luận consumer có thể tải package. Nên có synthetic transaction đọc package thử nghiệm qua đúng endpoint/format.
+Do not rely on a simple TCP port check to conclude consumers can download packages. Run synthetic transactions reading test packages through the exact endpoint/format.
 
-### 9.1. Proxy cache và artifact đã phát hành
+### 9.1. Proxy Caches and Released Artifacts
 
-Proxy repository cache nội dung upstream theo semantics của format và Nexus. Hosted release repository giữ artifact do tổ chức sở hữu. Consumer nên dùng group ổn định để truy cập nội dung được phép, nhưng cần biết group chứa member nào và policy thay đổi ra sao.
+Proxy repositories cache upstream content per format and Nexus semantics. Hosted release repositories hold organization-owned artifacts. Consumers should use stable groups to access authorized content, while understanding which members a group includes and how policy changes apply.
 
-Cache stale hoặc negative cache có thể khiến package vừa publish chưa xuất hiện ngay theo kỳ vọng. Khi điều tra, kiểm tra hosted source, group membership, request URL, cache behavior và client local cache; không xóa cache rộng trên production như bước đầu tiên.
+Stale caches or negative caching can prevent newly published packages from appearing immediately as expected. When investigating, check hosted sources, group membership, request URLs, cache behavior, and local client caches; never wipe caches broadly in production as a first step.
 
-## 10. Quan sát và audit điểm truy cập
+## 10. Observing and Auditing Access Points
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-| Chỉ số/sự kiện | Ý nghĩa |
+| Metric/event | Meaning |
 | --- | --- |
-| Request count theo endpoint/format | Mức sử dụng và endpoint bất thường |
-| 401/403/404 theo route | Auth, permission hoặc path errors |
-| 5xx/timeout/latency | Sức khỏe proxy/Nexus/network |
-| Download bytes và concurrency | Capacity và traffic trend |
-| Upstream proxy failures | Khả năng resolve dependency public |
-| Certificate expiry | Rủi ro TLS outage |
-| Consumer/user-agent hoặc identity | Hỗ trợ migration và điều tra |
-| Endpoint version/config change | Audit thay đổi contract |
+| Request count by endpoint/format | Usage levels and anomalous endpoints |
+| 401/403/404 by route | Auth, permission, or path errors |
+| 5xx/timeouts/latency | Proxy/Nexus/network health |
+| Download bytes and concurrency | Capacity and traffic trends |
+| Upstream proxy failures | Ability to resolve public dependencies |
+| Certificate expiry | TLS outage risk |
+| Consumer/user-agent or identity | Supports migration and investigation |
+| Endpoint version/config changes | Contract change auditing |
 
-Log phải loại Authorization header, password, bearer token và API key. Nếu ghi user-agent hoặc identity, tuân theo chính sách privacy/audit của tổ chức.
+Logs must strip `Authorization` headers, passwords, bearer tokens, and API keys. If logging user-agents or identities, comply with organizational privacy/audit policies.
 
-### 10.1. Synthetic consumer test
+### 10.1. Synthetic Consumer Tests
 
-Một kiểm tra tổng hợp nên dùng một account read-only và package đã biết:
+A synthetic check should use a read-only account and a known package:
 
-1. Resolve metadata qua group endpoint.
-2. Download artifact có version cố định.
-3. Kiểm tra status, kích thước và digest.
-4. Ghi latency, repository/endpoint và kết quả.
-5. Không publish hoặc thay đổi artifact trong synthetic test.
+1. Resolve metadata via the group endpoint.
+2. Download a fixed-version artifact.
+3. Verify status, size, and digest.
+4. Record latency, repository/endpoint, and outcome.
+5. Never publish or alter artifacts during synthetic tests.
 
-Chạy riêng theo format quan trọng. `curl` GET một file Raw không thay thế thử nghiệm Maven/npm/Docker client nếu các client có auth/metadata flow riêng.
+Run separately for critical formats. A `curl` GET on a Raw file does not substitute for testing Maven/npm/Docker clients that use distinct auth/metadata flows.
 
-## 11. Quyền truy cập tại điểm consumer
+## 11. Access Permissions at Consumer Points
 
-Endpoint ổn định không có nghĩa một credential dùng được mọi thao tác.
+A stable endpoint does not mean one credential works for every action.
 
-| Persona | Quyền truy cập nên có | Không nên có theo mặc định |
+| Persona | Recommended access | Should not have by default |
 | --- | --- | --- |
-| Developer | Read các group phục vụ phát triển | Publish release, delete |
-| CI consumer | Read group/proxy cần cho build | Publish, repository administration |
-| CI publisher | Publish vào hosted được giao; read dependency cần thiết nếu build | Admin toàn instance, delete nếu không cần |
-| Partner | Read repository/package được chia sẻ | Read toàn bộ internal group |
-| Anonymous public user | Read nội dung public đã duyệt | Private browse/read, write |
-| Operator | Quản trị endpoint/repository trong phạm vi trách nhiệm | Dùng credential operator trong job build |
+| Developer | Read development groups | Release publish, delete |
+| CI consumer | Read groups/proxies needed for builds | Publish, repository administration |
+| CI publisher | Publish to assigned hosted; read needed build dependencies | Instance-wide admin, delete unless required |
+| Partner | Read shared repositories/packages | Read entire internal groups |
+| Anonymous public user | Read approved public content | Private browse/read, write |
+| Operator | Administer endpoints/repositories within scope | Use operator credentials in build jobs |
 
-Kiểm tra cả direct repository URL và group URL. Nếu hosted private vẫn được route trực tiếp ra ngoài, quyền group không đủ để bảo vệ hosted endpoint đó.
+Check both direct repository URLs and group URLs. If a private hosted repository remains directly routed externally, group permissions alone will not protect that hosted endpoint.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| DNS không phân giải | Record sai/chưa propagate hoặc client dùng resolver khác | Kiểm tra DNS từ network consumer |
-| TLS hostname mismatch | SAN không chứa hostname công bố | Kiểm tra certificate trên endpoint thật |
-| `PKIX path building failed` | JVM thiếu CA hoặc chain không đầy đủ | Kiểm tra đúng JVM truststore và intermediate |
-| `401 Unauthorized` | Credential thiếu/sai, token realm/challenge hoặc token path không khớp | Kiểm tra auth flow và secret |
-| `403 Forbidden` | Identity thiếu read privilege hoặc bị giới hạn network | Kiểm tra user/group và repository permission |
-| `404 Not Found` | URL path/repository sai hoặc content chưa có | So sánh catalog, Nexus URL và repository name |
-| Browser được nhưng CLI lỗi | Client dùng truststore/auth/protocol khác | Test bằng đúng Maven/npm/Docker/NuGet client |
-| Consumer lấy package từ nguồn ngoài Nexus | Mirror/proxy config thiếu hoặc fallback không đúng policy | Kiểm tra client configuration và egress |
-| Download chậm | Reverse proxy buffering, timeout, network hoặc storage | Đo latency theo từng hop và file size |
-| Endpoint public lộ package private | Group member/anonymous privilege hoặc route trực tiếp quá rộng | Review trust zone, group và direct URLs |
-| Package vừa publish chưa thấy | Hosted/group/cache/index/client cache chưa đồng bộ | Kiểm tra hosted trước, sau đó group/client |
-| Endpoint cũ vẫn có traffic | Consumer config chưa migrate | Phân tích route/user-agent, liên hệ owner và deprecate có kế hoạch |
+| DNS fails to resolve | Wrong/unpropagated record or client uses another resolver | Check DNS from consumer network |
+| TLS hostname mismatch | SAN excludes published hostname | Inspect certificate on live endpoint |
+| `PKIX path building failed` | JVM lacks CA or incomplete chain | Check exact JVM truststore and intermediates |
+| `401 Unauthorized` | Missing/wrong credentials, token realm/challenge, or mismatched token path | Check auth flow and secrets |
+| `403 Forbidden` | Identity lacks read privilege or network-restricted | Check user/group and repository permissions |
+| `404 Not Found` | Wrong URL path/repository or missing content | Compare catalog, Nexus URL, and repository name |
+| Works in browser, fails in CLI | Client uses different truststore/auth/protocol | Test using actual Maven/npm/Docker/NuGet client |
+| Consumer fetches packages outside Nexus | Missing mirror/proxy config or non-compliant fallback | Check client configuration and egress |
+| Slow downloads | Reverse proxy buffering, timeouts, network, or storage | Measure per-hop latency and file sizes |
+| Public endpoint leaks private packages | Broad group members/anonymous privileges or direct route | Review trust zones, groups, and direct URLs |
+| Newly published package invisible | Hosted/group/cache/index/client cache out of sync | Check hosted first, then group/clients |
+| Old endpoint still gets traffic | Unmigrated consumer configs | Analyze routes/user-agents, contact owners, and deprecate systematically |
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Procedure
 
-1. Thu thập URL đầy đủ, format, client/version, thời điểm và network zone.
-2. Kiểm tra DNS và TLS từ đúng máy/container của consumer.
-3. Xác định request tới reverse proxy hay Nexus trực tiếp.
-4. Kiểm tra auth identity và repository privilege, không thu thập token thô.
-5. Xác nhận group/member và hosted/proxy nguồn chứa artifact.
-6. Thử request metadata rồi download bằng đúng package manager.
-7. So log consumer, reverse proxy và Nexus theo correlation/time window.
-8. Nếu migration, kiểm tra traffic endpoint cũ và trạng thái catalog.
+1. Gather full URL, format, client/version, timestamp, and network zone.
+2. Test DNS and TLS from the consumer's exact host/container.
+3. Determine whether requests hit a reverse proxy or Nexus directly.
+4. Check auth identity and repository privileges without capturing raw tokens.
+5. Confirm group/members and source hosted/proxy containing the artifact.
+6. Test metadata request then download using the right package manager.
+7. Correlate consumer, reverse proxy, and Nexus logs by correlation/time window.
+8. During migrations, inspect old endpoint traffic and catalog status.
 
-## 13. Bài thực hành: công bố điểm truy cập Maven và npm
+## 13. Lab Exercise: Publishing Maven and npm Access Points
 
-**Bối cảnh:** Tổ chức có Nexus nội bộ. Developer và CI cần một endpoint ổn định để lấy package; release pipeline publish vào hosted riêng.
+**Context:** The organization runs an internal Nexus. Developers and CI need a stable endpoint to fetch packages; release pipelines publish to separate hosted repositories.
 
-### Nhiệm vụ A — thiết kế endpoint contract
-1. Chọn hostname ổn định, ví dụ `packages.example.com`.
-2. Tạo Maven group `maven-public` và npm group `npm-all` với member đã được duyệt.
-3. Ghi URL chuẩn, owner, trust zone, TLS và cách authentication.
-4. Xác định hosted repository nào nhận publish; không công bố group làm upload target.
+### Task A — Design Endpoint Contract
+1. Choose a stable hostname, e.g., `packages.example.com`.
+2. Create Maven group `maven-public` and npm group `npm-all` with approved members.
+3. Document canonical URLs, owners, trust zones, TLS, and authentication methods.
+4. Identify which hosted repositories accept publishes; never publish groups as upload targets.
 
-### Nhiệm vụ B — cấu hình consumer
-1. Cấu hình Maven mirror tới `maven-public`.
-2. Cấu hình npm registry tới `npm-all`.
-3. Dùng read-only identity hoặc anonymous read nếu policy cho phép.
-4. Cài CA vào đúng trust store của runner/consumer.
-5. Kiểm tra một dependency đã biết bằng Maven và `npm view`.
+### Task B — Configure Consumers
+1. Configure Maven mirror pointing to `maven-public`.
+2. Configure npm registry pointing to `npm-all`.
+3. Use a read-only identity or anonymous read if allowed by policy.
+4. Install the CA into the proper runner/consumer trust stores.
+5. Verify a known dependency using Maven and `npm view`.
 
-### Nhiệm vụ C — bảo vệ publisher
-1. Tạo publisher identity riêng cho Maven và npm hosted.
-2. Chỉ inject secret trong protected release job.
-3. Thử publish vào hosted đúng và xác nhận publish vào group bị từ chối.
-4. Xác nhận read token không publish được.
-5. Tải lại artifact qua group và so digest với release output.
+### Task C — Protect Publishers
+1. Create separate publisher identities for Maven and npm hosted.
+2. Inject secrets only in protected release jobs.
+3. Test publishing to the right hosted repo and confirm publishing to the group is rejected.
+4. Confirm a read token cannot publish.
+5. Re-download the artifact through the group and compare digest with release output.
 
-### Nhiệm vụ D — diễn tập migration
-1. Tạo endpoint DNS/path thay thế trong lab.
-2. Cập nhật consumer config và chạy synthetic tests.
-3. Theo dõi request endpoint cũ.
-4. Phát hành deprecation notice và rollback plan.
-5. Ngừng endpoint cũ sau khi consumer đã chuyển và owner xác nhận.
+### Task D — Rehearse Migration
+1. Create an alternate DNS/path endpoint in the lab.
+2. Update consumer configs and run synthetic tests.
+3. Monitor requests on the old endpoint.
+4. Issue a deprecation notice and rollback plan.
+5. Retire the old endpoint once consumers have migrated and owners confirm.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Details to record |
 | --- | --- |
 | Endpoint | Hostname, path, format |
-| Repository topology | Group member và hosted publish target |
+| Repository topology | Group members and hosted publish targets |
 | Consumer | Developer, CI, partner/public |
 | Network zone | Internal/partner/public |
 | TLS | Certificate subject/SAN, CA, expiry |
@@ -435,32 +435,32 @@ Kiểm tra cả direct repository URL và group URL. Nếu hosted private vẫn 
 | Migration | Old/new URL, overlap, retirement date |
 | Ownership | Team, support channel, review date |
 
-### Câu hỏi tự đánh giá
-1. Consumer access point khác repository nội bộ như thế nào?
-2. Vì sao group thường phù hợp cho resolve/read còn hosted dành cho publish?
-3. Khi nào nên chọn một hostname chung và khi nào nên tách hostname theo format/trust zone?
-4. Reverse proxy có thể làm hỏng những flow nào nếu bỏ header hoặc rewrite path sai?
-5. Vì sao browser thành công không chứng minh Maven JVM trust TLS?
-6. Những thông tin nào phải có trong endpoint contract?
-7. Vì sao public hostname không đồng nghĩa mọi repository được public?
-8. Cần kiểm tra gì trước khi bật anonymous read trên group?
-9. Khi nào URL nên ổn định và khi nào path nên mang version?
-10. Migration endpoint nên có khoảng overlap và deprecation plan ra sao?
-11. Vì sao synthetic check phải dùng đúng package client?
-12. Làm thế nào phát hiện consumer còn sử dụng endpoint cũ?
+### Self-Assessment Questions
+1. How does a consumer access point differ from internal repositories?
+2. Why are groups typically suited for resolve/read while hosted repos are for publishing?
+3. When should you choose a shared hostname vs. separating hostnames by format/trust zone?
+4. Which flows can a reverse proxy break if it drops headers or rewrites paths incorrectly?
+5. Why doesn't browser success prove a Maven JVM trusts TLS?
+6. What information must be included in an endpoint contract?
+7. Why doesn't a public hostname mean every repository is public?
+8. What must be checked before enabling anonymous read on a group?
+9. When should URLs stay stable and when should paths carry versions?
+10. What overlap window and deprecation plan should an endpoint migration have?
+11. Why must synthetic checks use the actual package client?
+12. How do you detect consumers still using an old endpoint?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Điểm truy cập consumer là hợp đồng phân phối.** Công bố URL ổn định, format, owner, mục đích, TLS, authentication và support policy.
-- Group thường là endpoint đọc/resolve hợp nhất; hosted là đích publish; proxy phục vụ upstream/cache. Không dùng URL group làm upload target theo giả định.
-- Dùng DNS/hostname ổn định thay cho IP/node/port nội bộ; reverse proxy phải giữ auth challenge, header, path, method và upload behavior cần thiết.
-- Mỗi client có TLS trust và auth behavior riêng. Kiểm tra Java, npm/Node, Docker daemon, NuGet/PyPI/Go và native tools từ đúng runtime.
-- Tách internal, partner và public trust zone. Review group membership, anonymous permissions, search metadata và direct hosted routes.
-- Viết quick-start/catalog giúp consumer dùng đúng endpoint, credential, version pinning và checksum verification.
-- Migration cần công bố, overlap, theo dõi traffic cũ, rollback và deprecation/retirement owner.
-- Theo dõi synthetic resolve/download, latency, error, certificate expiry và cache; không dùng TCP health đơn lẻ để kết luận package endpoint hoạt động.
+- **A consumer access point is a distribution contract.** Publish stable URLs, formats, owners, purposes, TLS, authentication, and support policies.
+- Groups are usually aggregated read/resolve endpoints; hosted repos are publish targets; proxies serve upstream/caching. Never assume a group URL is an upload target.
+- Use stable DNS/hostnames instead of internal IPs/nodes/ports; reverse proxies must preserve auth challenges, headers, paths, methods, and required upload behaviors.
+- Each client has distinct TLS trust and auth behaviors. Verify Java, npm/Node, Docker daemon, NuGet/PyPI/Go, and native tools from the right runtime.
+- Separate internal, partner, and public trust zones. Review group membership, anonymous permissions, search metadata, and direct hosted routes.
+- Write quick-starts/catalogs helping consumers use the right endpoints, credentials, version pinning, and checksum verification.
+- Migrations require announcements, overlap windows, monitoring legacy traffic, rollbacks, and deprecation/retirement owners.
+- Monitor synthetic resolves/downloads, latency, errors, certificate expiry, and caches; never use a standalone TCP health check to conclude a package endpoint works.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html)
 - [Sonatype — Repository Formats](https://help.sonatype.com/en/repository-formats.html)

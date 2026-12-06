@@ -1,188 +1,188 @@
-# Thiết kế bổ sung dữ liệu lịch sử và chạy bù (backfill)
+# Designing Historical Data Ingestion and Backfills
 
-Một hệ thống phân tích đơn hàng đang xử lý dữ liệu mới mỗi phút. Sau vài tháng, nhóm phát triển phát hiện một nguồn POS chưa được kết nối, một nhóm giao dịch đến muộn và một lỗi chuẩn hóa danh mục trong phiên bản pipeline cũ. Báo cáo hôm nay có thể tiếp tục cập nhật bình thường, nhưng số liệu từ những ngày trước vẫn sai. Để sửa, hệ thống cần **bổ sung dữ liệu lịch sử** hoặc **chạy bù** (*backfill*) mà không bỏ sót sự kiện mới, không nhân đôi đóng góp và không làm hỏng các bảng tổng hợp đã công bố.
+An order analytics system processes fresh data every minute. Months later, the engineering team discovers an unconnected POS source, a batch of late-arriving transactions, and a category normalization bug in an older pipeline version. Today's reports can continue updating normally, yet numbers from earlier days remain wrong. To fix them, the system needs **historical ingestion** or **backfilling** without dropping new events, double-counting contributions, or breaking published summary tables.
 
-Đây là bài trong chương **Xử lý tăng dần** của module **DATA_PROCESSING**. Nội dung kết nối thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API với batch, streaming, xử lý phân tán, quản lý state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả. Trọng tâm là xác định **ranh giới dữ liệu, hợp đồng cập nhật và quy trình chuyển giao** giữa phần lịch sử với phần tăng dần đang chạy.
+This lesson belongs to the **Incremental Processing** chapter of **DATA_PROCESSING**. It connects normalization, filtering, transformation, joining, grouping, and aggregation pipelines using Java Collections and the Stream API with batch, streaming, distributed processing, state management, time windows, backpressure, failures, and verification. The focus is establishing **data boundaries, update contracts, and handoff procedures** between historical data and live incremental processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **backfill**, **replay**, **reprocessing**, **catch-up** và xử lý tăng dần thường xuyên.
-2. Chọn phạm vi lịch sử cần bổ sung, khóa định danh, phiên bản nguồn và mốc dữ liệu để tránh bỏ sót hoặc xử lý lặp.
-3. Thiết kế luồng từ snapshot lịch sử sang CDC/event stream đang hoạt động mà không mất các thay đổi xảy ra giữa chừng.
-4. Xử lý **upsert**, sửa bản ghi, xóa/tombstone và việc cập nhật ngược những nhóm tổng hợp đã tính.
-5. Dùng Java 17, Collections và Stream API để minh họa cập nhật trạng thái theo phiên bản, không cộng trùng khi retry.
-6. Chọn phương án **rebuild + publish nguyên tử** hoặc **merge delta có kiểm soát** cho dữ liệu lịch sử.
-7. Thiết kế checkpoint, tài nguyên, partition, giới hạn state và kế hoạch rollback cho batch/streaming/phân tán.
-8. Kiểm chứng kết quả bằng bất biến số dòng, phiên bản cuối, tổng tiền, khoảng thời gian và đối soát với nguồn sự thật.
+1. Distinguish **backfill**, **replay**, **reprocessing**, **catch-up**, and regular incremental processing.
+2. Select historical scope, identity keys, source versions, and data cuts to avoid gaps or duplicate processing.
+3. Design a flow from a historical snapshot into a live CDC/event stream without losing changes occurring mid-run.
+4. Handle **upserts**, record corrections, deletes/tombstones, and retroactive updates to already-computed aggregate groups.
+5. Use Java 17, Collections, and the Stream API to demonstrate versioned state updates without double-counting on retries.
+6. Choose between **rebuild + atomic publish** and **controlled delta merges** for historical data.
+7. Design checkpoints, resource caps, partitioning, state bounds, and rollback plans for batch, streaming, and distributed systems.
+8. Verify results via row-count invariants, final versions, monetary totals, time ranges, and reconciliation against the source of truth.
 
-## 2. Backfill giải quyết loại vấn đề nào?
+## 2. Which Problems Do Backfills Solve?
 
-Backfill là quá trình xử lý một **phạm vi dữ liệu quá khứ** nhằm điền phần còn thiếu hoặc dựng lại kết quả theo quy tắc đã xác định. Nó có thể cần thiết khi:
+A backfill processes a **past data range** to fill missing gaps or reconstruct results under defined rules. It is needed when:
 
-- Nguồn mới được tích hợp hôm nay nhưng có dữ liệu hợp lệ từ nhiều tháng trước.
-- Một hệ thống gửi giao dịch muộn; dữ liệu có `eventTime` cũ nhưng mới xuất hiện ở nguồn ingest.
-- Pipeline trước đây bị lỗi parse tiền, chuẩn hóa mã, lọc hoặc join và đã công bố kết quả sai.
-- Schema, bảng đối chiếu hoặc quy tắc nghiệp vụ thay đổi, phải xây dựng lại kết quả lịch sử theo **phiên bản logic mới**.
-- Một partition/batch thất bại, cần chạy lại phần chưa hoàn tất.
-- Hệ thống chuyển từ batch sang streaming, phải khởi tạo trạng thái ban đầu và tiếp tục xử lý các thay đổi mới.
+- A new source is integrated today yet holds valid transactions from months ago.
+- An upstream system sends delayed transactions carrying old `eventTime` values that only just entered ingestion.
+- Earlier pipeline runs had bugs in currency parsing, code normalization, filtering, or joins and published bad numbers.
+- Schemas, lookup tables, or business rules change, requiring rebuilding historical results under **new logic versions**.
+- A partition or batch failed and the unfinished slice must rerun.
+- A system migrates from batch to streaming, needing initial state seeded before consuming live updates.
 
-### Những khái niệm liên quan nhưng không đồng nhất
+### Related Yet Distinct Concepts
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| **Incremental processing** | Xử lý phần dữ liệu hoặc thay đổi mới kể từ một ranh giới đã biết | Đọc các CDC event sau LSN đã checkpoint |
-| **Backfill** | Bổ sung/xử lý lại một phạm vi lịch sử | Nạp toàn bộ giao dịch tháng 10 bị bỏ sót |
-| **Replay** | Phát lại cùng chuỗi sự kiện, thường để khôi phục hoặc kiểm thử | Đọc lại offset 1000–2000 của message log |
-| **Reprocessing** | Tính lại từ dữ liệu gốc, có thể bằng logic mới | Tính lại mã danh mục theo mapping v2 |
-| **Catch-up** | Đuổi kịp các thay đổi phát sinh trong khi đang chạy backfill | Áp CDC từ mốc snapshot đến mốc hiện tại |
-| **Backfill một phần (targeted)** | Chỉ xử lý phạm vi bị ảnh hưởng | Tính lại danh mục PHONE trong ba ngày |
+| **Incremental processing** | Process only new data/changes since a known boundary | Read CDC events past a checkpointed LSN |
+| **Backfill** | Fill in or reprocess a historical range | Load all missed October transactions |
+| **Replay** | Re-read the same event stream, typically for recovery or testing | Re-read offsets 1000–2000 of a message log |
+| **Reprocessing** | Recompute from raw data, often under new logic | Recompute category codes with mapping v2 |
+| **Catch-up** | Close the gap of changes emitted while a backfill ran | Apply CDC from snapshot cut to current head |
+| **Targeted backfill** | Reprocess only the affected slice | Recompute PHONE category for three days |
 
-**Không phải backfill nào cũng có thể thực hiện bằng “đọc lại và append”.** Nếu bảng đích lưu tổng doanh thu và một sự kiện đã được tính, cộng tiếp sự kiện đó lần thứ hai là sai. Nếu dữ liệu lịch sử có bản sửa hoặc xóa, kết quả phải được **thay thế hoặc điều chỉnh**, không chỉ thêm dòng mới.
+**Not every backfill can be done by "re-reading and appending."** If a target table holds revenue totals and an event was already counted, adding it a second time is wrong. When historical data contains edits or deletes, outputs must be **replaced or adjusted**, not merely appended.
 
-## 3. Bài toán thực tế: dữ liệu lịch sử và dữ liệu mới gặp nhau
+## 3. Real-World Problem: Historical Data Meets Live Data
 
-Giả sử bảng sự kiện chuẩn lưu doanh thu theo `eventId`; pipeline live đang tiếp nhận CDC từ hệ thống nguồn.
+Suppose a canonical event table tracks revenue by `eventId`, while a live pipeline ingests CDC from the source system.
 
-| Thời điểm logic | Sự kiện | Phiên bản nguồn | Giá trị |
+| Logical point | Event | Source revision | Value |
 |---|---|---:|---|
-| Dữ liệu lịch sử | E-01 | 1 | 1.000 cent, PHONE |
-| Dữ liệu lịch sử | E-02 | 1 | 2.000 cent, LAPTOP |
-| Trong khi chạy backfill | E-01 được sửa | 2 | 1.200 cent, PHONE |
-| Trong khi chạy backfill | E-02 bị xóa | 2 | Tombstone |
-| Dữ liệu mới | E-03 | 1 | 700 cent, PHONE |
+| Historical data | E-01 | 1 | 1,000 cents, PHONE |
+| Historical data | E-02 | 1 | 2,000 cents, LAPTOP |
+| During backfill | E-01 edited | 2 | 1,200 cents, PHONE |
+| During backfill | E-02 deleted | 2 | Tombstone |
+| New live data | E-03 | 1 | 700 cents, PHONE |
 
-Nếu job backfill nạp phiên bản 1 của E-01 **sau** khi pipeline live đã áp phiên bản 2, việc ghi đè thiếu kiểm soát sẽ khiến doanh thu quay về 1.000. Nếu backfill coi E-02 phiên bản 1 là một dòng mới sau tombstone, giao dịch đã bị xóa lại xuất hiện. Nếu xử lý các bản sửa như **cộng thêm** thay vì thay thế đóng góp cũ, tổng có thể bị tăng hoặc giảm sai.
+If a backfill job loads version 1 of E-01 **after** the live pipeline applied version 2, an unguarded overwrite reverts revenue to 1,000. If the backfill treats E-02 version 1 as a new row after a tombstone, the deleted transaction reappears. If edits are processed as **additive deltas** instead of replacing old contributions, totals inflate or shrink wrongly.
 
-Do đó phải xác định hai thứ:
+You must therefore define two truths:
 
-1. **Nguồn sự thật của bản ghi:** cùng một `eventId`, phiên bản nào thắng và một thao tác xóa được biểu diễn ra sao?
-2. **Nguồn sự thật của kết quả tổng hợp:** có thể dựng lại từ trạng thái bản ghi cuối cùng hay phải áp các delta `-old + new` có kiểm chứng?
+1. **Record-level source of truth:** for a given `eventId`, which version wins and how are deletes represented?
+2. **Aggregate-level source of truth:** can aggregates rebuild from final record state, or must validated `-old + new` deltas apply?
 
-### Event time không phải thời điểm sự kiện được nhận
+### Event Time Is Not Ingestion Time
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `eventTime` | Khi nghiệp vụ xảy ra; dùng cho báo cáo/cửa sổ theo thời gian sự kiện |
-| `ingestedAt` | Khi dữ liệu đi vào pipeline; hữu ích theo dõi trễ và vận hành |
-| `sourceRevision` hoặc CDC sequence | Trật tự thay đổi **của cùng một thực thể** theo nguồn, nếu nguồn cung cấp bảo đảm |
-| `sourceOffset` / LSN / cursor | Vị trí trong log nguồn để checkpoint và catch-up |
-| `processingTime` | Khi worker xử lý; không mặc định quyết định thứ tự nghiệp vụ |
+| `eventTime` | When the business event happened; drives event-time reports/windows |
+| `ingestedAt` | When data entered the pipeline; tracks lag and operations |
+| `sourceRevision` or CDC sequence | Mutation order **for the same entity** per source guarantees |
+| `sourceOffset` / LSN / cursor | Position in source log for checkpoints and catch-up |
+| `processingTime` | When a worker processes it; does not determine business order |
 
-Một sự kiện có `eventTime` tháng 10 nhưng đến tháng 11 vẫn là dữ liệu cần backfill hoặc cập nhật kết quả tháng 10. Chỉ lọc theo `ingestedAt >= hôm nay` sẽ không giúp xác định đúng ngày báo cáo. Ngược lại, chỉ đọc `eventTime < hôm nay` khi chuyển giao live có thể **bỏ sót các thay đổi đến muộn**; cần vị trí nguồn/CDC và chính sách overlap rõ ràng.
+An event with an October `eventTime` arriving in November still belongs to October's backfill or update. Filtering solely by `ingestedAt >= today` misassigns report dates. Conversely, reading only `eventTime < today` for live handoff can **miss late-arriving changes**; you need source/CDC positions and explicit overlap policies.
 
-## 4. Hợp đồng bắt buộc trước khi chạy bù
+## 4. Mandatory Contract Before Backfilling
 
-| Thành phần | Cần định nghĩa | Lỗi nếu bỏ qua |
+| Component | Must define | Risk if omitted |
 |---|---|---|
-| Phạm vi nguồn | Bảng, tenant, partition, tháng/ngày, lịch sử đến đâu | Chạy thiếu hoặc quét sai dữ liệu |
-| Khóa duy nhất | `(sourceSystem, eventId)` hoặc khóa nghiệp vụ thích hợp | Dedup sai, ghi đè thực thể khác |
-| Đơn vị dữ liệu | Sự kiện bất biến, dòng order line hay trạng thái cuối của entity | Nhầm append-only với upsert |
-| Phiên bản nguồn | Revision/sequence có thứ tự và điều kiện so sánh rõ | Bản lịch sử cũ ghi đè bản mới |
-| Xóa dữ liệu | Tombstone/delete event và thời gian giữ dấu xóa | Bản đã xóa xuất hiện trở lại |
-| Thời gian | Event time, processing time, timezone, cửa sổ và lateness | Ghi nhầm ngày, bỏ late event |
-| Logic chuyển đổi | Version parser, chuẩn hóa, mapping, join, FX và rounding | Replay cùng input ra kết quả khác |
-| Chiến lược ghi | Upsert có điều kiện, replace partition, staging + publish | Append trùng và kết quả nửa chừng |
-| Tiến độ | Offset/LSN của nguồn và checkpoint theo partition | Mất dữ liệu trong lúc cutover |
-| Kiểm chứng | Số bản ghi, tiền, phiên bản, sai lệch cho phép | Công bố dữ liệu chưa hoàn chỉnh |
-| Rollback | Bảng/version cũ và nguồn có thể replay | Không thể quay lại khi backfill lỗi |
+| Source scope | Tables, tenants, partitions, dates, how far back | Incomplete runs or wrong scan range |
+| Unique key | `(sourceSystem, eventId)` or proper business key | Wrong dedup, overwriting unrelated entities |
+| Data grain | Immutable event, order line row, or entity latest state | Confusing append-only with upsert |
+| Source version | Ordered revision/sequence and comparison rules | Stale historical record overwrites newer state |
+| Deletion | Tombstone/delete events and marker retention | Deleted rows resurrect |
+| Time | Event time, processing time, timezone, windows, lateness | Wrong date attribution, dropped late events |
+| Transform logic | Parser version, normalization, mappings, joins, FX, rounding | Replaying identical inputs yields different results |
+| Write strategy | Conditional upsert, partition replace, staging + publish | Duplicate appends and partial outputs |
+| Progress | Source offsets/LSNs and per-partition checkpoints | Data loss during cutover |
+| Verification | Record counts, totals, versions, acceptable tolerance | Publishing incomplete data |
+| Rollback | Old tables/versions and replayable sources | Unable to recover from broken backfills |
 
-**Cần chọn rõ dữ liệu là append-only hay mutable.** Với sự kiện bất biến, `eventId` có thể là khóa dedup. Với CDC từ bảng thay đổi, mỗi khóa entity có thể có nhiều phiên bản; việc chỉ giữ bản đầu tiên sẽ bỏ sót cập nhật hợp lệ. Hai trường hợp cần logic ghi hoàn toàn khác nhau.
+**Clarify whether data is append-only or mutable.** For immutable events, `eventId` can act as a dedup key. For CDC from mutable tables, each entity key can span many revisions; keeping only the first seen drops valid updates. Both require completely different write logic.
 
-## 5. Bốn bước lớn của một kế hoạch backfill an toàn
+## 5. Four Major Phases of a Safe Backfill Plan
 
 ```mermaid
 flowchart TD
-    A[Chốt phạm vi và hợp đồng nguồn] --> B[Chụp snapshot lịch sử với vị trí CDC C]
-    B --> C[Backfill vào staging / state có phiên bản]
-    C --> D[Đọc các thay đổi CDC kể từ ranh giới C]
-    D --> E[Hợp nhất theo khóa và revision, xử lý tombstone]
-    E --> F[Rebuild hoặc cập nhật kết quả tổng hợp]
-    F --> G[Kiểm chứng phạm vi, số dòng và số tiền]
-    G --> H{Đạt tiêu chí publish?}
-    H -->|Có| I[Chuyển pointer/version đích một cách kiểm soát]
-    H -->|Không| J[Giữ output cũ, điều tra và chạy lại phần lỗi]
-    I --> K[Chuyển giao chế độ live + theo dõi lệch]
+    A[Pin scope and source contract] --> B[Capture historical snapshot at CDC position C]
+    B --> C[Backfill into versioned staging / state]
+    C --> D[Read CDC changes starting at boundary C]
+    D --> E[Merge by key and revision, handle tombstones]
+    E --> F[Rebuild or update aggregate results]
+    F --> G[Verify scope, row counts, and amounts]
+    G --> H{Passes publish criteria?}
+    H -->|Yes| I[Switch target pointer/version in controlled manner]
+    H -->|No| J[Keep old output, investigate and rerun failed scope]
+    I --> K[Hand off to live mode + monitor drift]
 ```
 
-### 5.1. Chốt điểm bắt đầu CDC cùng snapshot lịch sử
+### 5.1. Pinning the CDC Start Point Alongside the Historical Snapshot
 
-Một chiến lược phổ biến khi nguồn hỗ trợ **snapshot nhất quán với log thay đổi**:
+A common strategy when the source supports **CDC-consistent snapshots**:
 
-1. Tạo snapshot dữ liệu nguồn tại ranh giới logic `C`, đồng thời xác định vị trí CDC tương ứng (LSN/sequence/offset).
-2. Quét snapshot đó và nạp vào vùng staging hoặc bảng đích phiên bản mới.
-3. Đọc và áp mọi thay đổi **sau vị trí C** (hoặc từ vị trí tiếp theo theo đúng semantics của connector).
-4. Khi đã đuổi gần kịp live, chuyển sang tiêu thụ liên tục bằng chính luồng CDC và ghi checkpoint.
+1. Take a source snapshot at logical cut `C` while recording the matching CDC position (LSN/sequence/offset).
+2. Scan that snapshot into staging or a new target table version.
+3. Read and apply all changes **after position C** (or from the next position per connector semantics).
+4. Once nearly caught up to live, transition to continuous consumption on the CDC stream and checkpoint.
 
-**Cần sử dụng chính sách ranh giới của connector/DB**, vì vị trí CDC đôi khi là “đã đọc tới”, “tiếp theo cần đọc” hoặc đại diện cho một transaction. Không tự cộng 1 vào LSN/offset trừ khi API của nguồn quy định rõ.
+**Follow the connector/DB boundary semantics**, because a CDC marker can mean "last read," "next to read," or a transaction boundary. Never blindly add 1 to an LSN/offset unless the source API explicitly specifies doing so.
 
-Nếu không thể lấy snapshot nhất quán với CDC, phương án khác là **bắt đầu ghi nhận CDC trước**, sau đó quét bảng lịch sử, đệm/hợp nhất các thay đổi theo revision và giải quyết overlap. Phương án này phức tạp hơn: cần chống trùng, xử lý thứ tự đến đảo lộn và kiểm chứng không có khoảng trống giữa hai luồng.
+If CDC-consistent snapshots are impossible, an alternative is **recording CDC first**, then scanning historical tables, buffering/merging changes by revision, and resolving overlaps. That is more complex: it requires deduplication, out-of-order handling, and proving zero gaps between streams.
 
-### 5.2. Backfill vào nơi có thể kiểm tra trước khi công bố
+### 5.2. Backfilling Into a Verifiable Staging Area Before Publishing
 
-Thay vì ghi đè bảng báo cáo đang phục vụ người dùng ngay từ đầu, có thể nạp vào:
+Instead of overwriting user-facing report tables immediately, load into:
 
-- Bảng **staging** có `jobId`, `backfillRunId` và dữ liệu chuẩn hóa.
-- Bảng phiên bản `report_v2` chạy song song với `report_v1`.
-- Partition đã tính lại, nhưng chỉ **replace** sau khi kiểm tra hoàn chỉnh.
+- A **staging** table tagged with `jobId`, `backfillRunId`, and normalized data.
+- A parallel versioned table `report_v2` alongside `report_v1`.
+- Recomputed partitions that **replace** live partitions only after complete validation.
 
-Lợi ích là có thể đối soát chéo, phát hiện thiếu tỷ giá/mapping hoặc overflow trước khi chuyển ứng dụng đọc sang kết quả mới. Thao tác publish cần có ranh giới phù hợp, ví dụ transaction đổi pointer/view hoặc thay partition có tính nguyên tử trên hệ lưu trữ hỗ trợ. Không giả định một chuỗi nhiều câu lệnh ghi là nguyên tử nếu không có transaction.
+This lets you cross-check totals and catch missing FX rates, bad mappings, or overflows before switching readers. Publishing needs an appropriate boundary, such as a transactional view/pointer swap or atomic partition replacement on storage engines that support it. Never assume sequential write statements are atomic without a transaction.
 
-### 5.3. Catch-up các thay đổi phát sinh trong lúc backfill
+### 5.3. Catching Up Changes Emitted During Backfill
 
-Backfill có thể kéo dài nhiều giờ. Trong lúc đó, sự kiện mới và bản sửa/xóa vẫn xuất hiện. Khi tiếp tục xử lý live:
+Backfills can run for hours while new events, edits, and deletes keep arriving. During live catch-up:
 
-- Các record thay đổi phải được áp **đúng một lần về tác dụng phụ** hoặc idempotent theo khóa và revision.
-- Bản cũ đến sau không được ghi đè bản mới.
-- Tất cả partition cần có vị trí/tiến độ riêng; không dùng một timestamp chung thay cho checkpoint.
-- Bản xóa (tombstone) phải có thứ tự và retention phù hợp để backfill cũ không làm sống lại bản đã xóa.
-- Kết quả aggregate phải được tính từ dữ liệu **sau khi** hợp nhất các phiên bản, không chỉ cộng riêng tập snapshot và tập CDC.
+- Change records must apply **effectively once in side effects** or idempotently by key and revision.
+- Stale records arriving later must not overwrite newer ones.
+- Every partition keeps its own position/progress; never use one shared timestamp as a global checkpoint.
+- Tombstones need proper ordering and retention so older backfill chunks never resurrect deleted rows.
+- Aggregates must derive from data **after** merging versions, rather than summing snapshot and CDC outputs separately.
 
-Nếu pipeline live vẫn ghi vào bảng cũ trong thời gian backfill, cần xác định chiến lược **dual-write**, replay CDC vào version mới hoặc một pha chuyển giao có kiểm soát. Dual-write vào hai hệ đích không tự mang lại tính nguyên tử giữa chúng; mỗi bên cần giám sát lag và idempotency.
+If the live pipeline keeps writing to the old table during backfill, define a **dual-write** strategy, CDC replay into the new version, or a controlled cutover phase. Dual-writing to two destinations is not automatically atomic; monitor lag and enforce idempotency on each side.
 
-### 5.4. Chuyển giao và giám sát sau publish
+### 5.4. Cutover and Post-Publish Monitoring
 
-Sau khi backfill được đối soát và catch-up đạt điều kiện đã định, mới chuyển người dùng hoặc pipeline downstream sang phiên bản kết quả mới. Giữ mốc/phiên bản trước đó để rollback khi cần. Sau chuyển giao, tiếp tục so sánh số liệu tại các mốc gần nhất, watermark, queue lag, số revision cũ bị bỏ qua và số lỗi ghi.
+Switch users or downstream jobs to the new output version only after reconciliation and catch-up meet criteria. Retain the prior snapshot/version for rollback. Post-cutover, keep monitoring recent figures, watermarks, queue lag, ignored stale revisions, and write failures.
 
-“Chạy xong job” không đồng nghĩa “backfill xong”: cần xác nhận tất cả phạm vi nguồn đã đọc đủ, các thay đổi mới đã được áp, đầu ra hợp lệ và không còn một số worker đang ghi theo quy tắc cũ.
+"Job finished" does not equal "backfill complete": verify all source partitions were read, fresh changes applied, outputs pass invariants, and no stray workers still write using old rules.
 
-## 6. Chọn cách ghi: append, upsert, replace hay retraction?
+## 6. Choosing the Write Mode: Append, Upsert, Replace, or Retraction?
 
-| Tình huống | Chiến lược thường phù hợp | Lưu ý |
+| Scenario | Typically appropriate strategy | Note |
 |---|---|---|
-| Sự kiện bất biến, ID duy nhất | Append vào bảng sự kiện + dedup theo ID | Không cộng lại khi replay |
-| Bản ghi thực thể có revision | Upsert có điều kiện theo revision | Bản cũ không ghi đè bản mới |
-| Sửa giá trị đã góp vào tổng | Trừ đóng góp cũ, cộng đóng góp mới | Cần biết đóng góp cũ hoặc dựng lại từ bảng fact |
-| Xóa sự kiện/thực thể | Tombstone + trừ đóng góp cũ | Duy trì dấu xóa đủ lâu để chặn bản cũ |
-| Thay đổi logic toàn tháng | Rebuild partition/report_v2 rồi replace | Tránh sót trường hợp sửa nhiều cấp nhóm |
-| Thay đổi join mapping có hiệu lực lịch sử | Recompute theo snapshot mapping/version đã chọn | Không chỉ cộng CDC mới, vì cả record cũ có thể đổi nhóm |
+| Immutable events, unique ID | Append to event table + dedup by ID | Never double-add on replay |
+| Versioned entity records | Conditional upsert by revision | Older versions cannot overwrite newer ones |
+| Editing an amount already summed | Subtract old contribution, add new contribution | Must know old contribution or rebuild from facts |
+| Deleting event/entity | Tombstone + retract old contribution | Retain deletion marker long enough to block stale events |
+| Month-wide logic change | Rebuild partition/report_v2 then replace | Avoids missing multi-level group edits |
+| Historical join mapping change | Recompute per chosen mapping/version snapshot | Reading new CDC alone misses old unchanged facts that switched groups |
 
-### Công thức điều chỉnh tổng hợp
+### Aggregate Adjustment Formula
 
-Nếu một bản ghi đã đóng góp `old` và phiên bản mới có đóng góp `new`:
+If a record previously contributed `old` and its new version contributes `new`:
 
 ```text
 newAggregate = oldAggregate - oldContribution + newContribution
 ```
 
-Khi bản ghi bị xóa, `newContribution = 0`. Khi bản ghi được chuyển từ danh mục PHONE sang LAPTOP hoặc từ ngày 27 sang ngày 28, phải **trừ ở nhóm cũ** rồi **cộng ở nhóm mới**.
+When deleted, `newContribution = 0`. When moved from PHONE to LAPTOP or from day 27 to day 28, **subtract from the old group** and **add to the new group**.
 
-Đây không phải lúc nào cũng là một phép trừ số học đơn giản: với `COUNT(DISTINCT)`, median, top-k hoặc trạng thái join phức tạp, cần giữ state đủ để đảo/điều chỉnh hoặc **rebuild** nhóm/cửa sổ bị ảnh hưởng. Không thể lấy trung bình cũ rồi “trừ trung bình của bản ghi”.
+This is not always plain arithmetic subtraction: `COUNT(DISTINCT)`, medians, top-k, or complex joins require retaining state to invert/adjust or **rebuilding** affected groups/windows. You cannot take an old average and "subtract a record's average."
 
-### Đổi logic không đồng nghĩa tăng revision nguồn
+### Logic Changes Do Not Increment Source Revisions
 
-Một record có thể vẫn là `sourceRevision = 3` nhưng phiên bản pipeline mới phân loại nó khác vì bảng mapping đã đổi. **`sourceRevision` và `transformationVersion` là hai trục phiên bản khác nhau.** Upsert chỉ dựa vào revision nguồn không thể tự cập nhật lại mọi kết quả khi logic thay đổi. Khi backfill do đổi quy tắc, thường cần tạo output theo phiên bản logic mới và đối chiếu trước khi publish.
+A record may still hold `sourceRevision = 3` while a new pipeline version classifies it differently due to an updated mapping table. **`sourceRevision` and `transformationVersion` are two orthogonal version axes.** Upserts keyed solely on source revision fail to update unchanged source rows when pipeline logic evolves. When backfilling for logic changes, write outputs under the new transformation version and reconcile before publishing.
 
-## 7. Java 17: minh họa backfill hợp nhất theo revision và cập nhật lại tổng
+## 7. Java 17: Demonstrating Revision-Based Merge Backfill and Re-Aggregation
 
-Ví dụ mô phỏng một tập bản ghi lịch sử và những thay đổi đến trong lúc backfill. Mỗi bản ghi có `eventId` duy nhất, `sourceRevision` tăng theo ID, ngày nghiệp vụ, danh mục, số tiền cent và cờ xóa. Hợp đồng giả định:
+This example simulates a historical dataset alongside changes arriving during backfill. Each record has a unique `eventId`, per-ID increasing `sourceRevision`, business date, category, amount in cents, and a deletion flag. Assumed contract:
 
-1. Với một `eventId`, revision lớn hơn luôn mới hơn; revision bằng nhau phải mang **cùng payload nghiệp vụ**.
-2. Tombstone chứa ID và revision, được giữ để chặn phiên bản cũ xuất hiện lại.
-3. Bản ghi không xóa có `businessDate` và `categoryCode` hợp lệ; `amountCents` không âm.
-4. Mỗi bản ghi cuối cùng không xóa đóng góp đúng một lần vào `(businessDate, categoryCode)`.
-5. Toàn bộ thay đổi trong một batch được áp lên **bản sao state**, chỉ trả về state mới khi batch thành công; không mô phỏng transaction với nguồn/sink bên ngoài.
+1. For any `eventId`, higher revision is always newer; equal revisions must carry **identical business payloads**.
+2. Tombstones carry ID and revision and are retained to block older versions from reappearing.
+3. Non-deleted records require valid `businessDate` and `categoryCode`, and non-negative `amountCents`.
+4. Each surviving non-deleted record contributes exactly once to `(businessDate, categoryCode)`.
+5. All changes in a batch apply to **a state copy**, returning new state only if the batch succeeds; external source/sink transactions are not simulated.
 
 ```java
 import java.time.LocalDate;
@@ -222,7 +222,7 @@ public class IncrementalBackfillDemo {
         if (fact == null || fact.eventId() == null
                 || fact.eventId().isBlank()
                 || fact.sourceRevision() <= 0) {
-            throw new IllegalArgumentException("ID/revision không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID/revision");
         }
         if (!fact.deleted()
                 && (fact.businessDate() == null
@@ -230,7 +230,7 @@ public class IncrementalBackfillDemo {
                     || fact.categoryCode().isBlank()
                     || fact.amountCents() < 0)) {
             throw new IllegalArgumentException(
-                    "Bản ghi chưa xóa có dữ liệu không hợp lệ");
+                    "Non-deleted record has invalid fields");
         }
     }
 
@@ -262,19 +262,19 @@ public class IncrementalBackfillDemo {
             Fact old = latest.get(incoming.eventId());
             if (old != null) {
                 if (incoming.sourceRevision() < old.sourceRevision()) {
-                    continue; // Lịch sử cũ, không hồi sinh record.
+                    continue; // Stale history; do not resurrect/regress.
                 }
                 if (incoming.sourceRevision() == old.sourceRevision()) {
                     if (!incoming.equals(old)) {
                         throw new IllegalStateException(
-                                "Cùng revision nhưng payload khác nhau");
+                                "Same revision with differing payload");
                     }
-                    continue; // Retry trùng, không tính thêm.
+                    continue; // Duplicate retry; do not double-count.
                 }
-                adjust(totals, old, false); // Rút đóng góp cũ.
+                adjust(totals, old, false); // Retract old contribution.
             }
 
-            adjust(totals, incoming, true); // Thêm bản mới nếu chưa xóa.
+            adjust(totals, incoming, true); // Add new if not deleted.
             latest.put(incoming.eventId(), incoming);
         }
         return new State(latest, totals);
@@ -307,8 +307,8 @@ public class IncrementalBackfillDemo {
                 fact("E-03", 1, "2026-11-28", "PHONE", 500)
         );
 
-        // Những thay đổi có thể đến trong lúc backfill,
-        // bao gồm sửa, xóa, record mới và replay bản cũ.
+        // Changes arriving during backfill, including edits,
+        // deletes, new records, and stale/duplicate replays.
         List<Fact> catchUp = List.of(
                 fact("E-01", 2, "2026-11-27", "PHONE", 1200),
                 new Fact("E-02", 2, null, null, 0, true),
@@ -325,7 +325,7 @@ public class IncrementalBackfillDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 2026-11-27 | LAPTOP | 500
@@ -333,39 +333,39 @@ Kết quả:
 2026-11-28 | PHONE  | 700
 ```
 
-Tổng cuối bằng **2.400 cent**. Giải thích theo từng thay đổi:
+Final total equals **2,400 cents**. Step-by-step explanation:
 
-- Ban đầu lịch sử có tổng `1.000 + 2.000 + 500 = 3.500` cent.
-- E-01 được sửa từ 1.000 thành 1.200: tổng tăng 200.
-- E-02 bị xóa: tổng giảm 2.000; **tombstone revision 2** vẫn được giữ.
-- E-04 xuất hiện: tổng tăng 700.
-- E-03 chuyển từ nhóm `(2026-11-28, PHONE)` sang `(2026-11-27, LAPTOP)`; tổng toàn bộ không đổi nhưng **hai nhóm** thay đổi.
-- E-01 revision 2 bị gửi lại: không cộng thêm.
-- E-01 revision 1 đến muộn sau đó: không ghi đè revision 2.
+- Historical data starts at `1,000 + 2,000 + 500 = 3,500` cents.
+- E-01 is edited from 1,000 to 1,200: total rises by 200.
+- E-02 is deleted: total drops by 2,000; **tombstone revision 2** is retained.
+- E-04 arrives: total rises by 700.
+- E-03 moves from `(2026-11-28, PHONE)` to `(2026-11-27, LAPTOP)`; grand total stays flat while **two groups** change.
+- E-01 revision 2 replays: not added again.
+- E-01 revision 1 arrives late afterward: does not overwrite revision 2.
 
-Vì vậy `3.500 + 200 - 2.000 + 700 = 2.400`. Mỗi nhóm cuối chỉ chứa đóng góp của **bản còn hiệu lực có revision lớn nhất** theo hợp đồng.
+Thus `3,500 + 200 - 2,000 + 700 = 2,400`. Each final group holds only the contributions of **surviving records at their highest revision** per contract.
 
-### Giới hạn của ví dụ
+### Example Limitations
 
-Ví dụ dùng `Map<String, Fact>` trong RAM để giải thích thuật toán. Nó **chưa** có kết nối CDC, giao dịch database, lưu bền vững checkpoint, phối hợp nhiều worker, retention tombstone hoặc xuất sink. Những yêu cầu ấy phải được triển khai ở hệ thống thật.
+This demo uses an in-RAM `Map<String, Fact>` to explain the algorithm. It **lacks** CDC connectors, database transactions, durable checkpoints, multi-worker coordination, tombstone retention, and sink output. Those belong in real production systems.
 
-Đặc biệt:
+Specifically:
 
-- Revision chỉ có ý nghĩa nếu nguồn cung cấp **thứ tự tin cậy cho cùng eventId**. Một timestamp do các máy khác nhau sinh ra không mặc định là revision đơn điệu.
-- `State.applyBatch()` là một phép chuyển đổi trong bộ nhớ; nó không bảo đảm atomic giữa state mới, offset nguồn và database đích.
-- State `latestById` tăng theo số ID khác nhau; trong stream vô hạn cần state store/retention và chính sách tombstone, không giữ mãi trên heap.
-- Khi schema hoặc logic phân loại thay đổi mà `sourceRevision` không đổi, phải tính lại báo cáo bằng version mới của phép chuyển đổi; đoạn demo không làm tự động.
-- Nếu một nguồn có hai bản cùng revision nhưng nội dung khác nhau, code báo lỗi để tránh chọn bản theo thứ tự đến. Không tiếp tục cộng tiền bằng một lựa chọn ngẫu nhiên.
-- Tiền là `long` cent chỉ để minh họa phép tổng; dữ liệu tài chính thật có thể cần currency/unit và `BigDecimal`, cùng kiểm tra overflow.
+- Revisions are meaningful only if the source provides **reliable ordering per `eventId`**. Machine-generated timestamps are not monotonic revisions by default.
+- `State.applyBatch()` is an in-memory transformation; it does not ensure atomicity across new state, source offsets, and destination databases.
+- `latestById` grows with distinct IDs; unbounded streams require persistent state stores/retention and tombstone policies rather than unlimited heap growth.
+- When schemas or classification logic change without incrementing `sourceRevision`, reports must recompute under the new transformation version; the demo does not automate that.
+- When two records share a revision with differing content, the code throws to avoid arrival-order bias rather than adding money arbitrarily.
+- Using `long` cents simplifies totals; real financial data may need currencies/units, `BigDecimal`, and overflow guards.
 
-## 8. Backfill trong database: staging và upsert có điều kiện
+## 8. Database Backfills: Staging and Conditional Upsert
 
-Ví dụ minh họa kiểu SQL **PostgreSQL** cho bảng fact cập nhật theo phiên bản nguồn:
+Illustrative **PostgreSQL**-style SQL for a versioned fact table:
 
 ```sql
--- Bảng staging đã được chuẩn hóa và kiểm tra duy nhất:
--- mỗi (source_system, event_id) có đúng một bản cuối
--- trong đợt áp dụng, và có source_revision tin cậy.
+-- Normalized and deduplicated staging table:
+-- each (source_system, event_id) has at most one final row
+-- in this batch, with a trustworthy source_revision.
 
 INSERT INTO canonical_event AS current_event (
     source_system,
@@ -396,23 +396,23 @@ DO UPDATE SET
 WHERE current_event.source_revision < EXCLUDED.source_revision;
 ```
 
-Điều kiện `ON CONFLICT` cần một **unique constraint hoặc unique index** tương ứng. Trước khi chạy, staging phải có **tối đa một dòng cho mỗi khóa** trong cùng lệnh: PostgreSQL có thể báo lỗi khi một `INSERT ... ON CONFLICT DO UPDATE` cố cập nhật một dòng đích nhiều lần trong một statement.
+`ON CONFLICT` requires a matching **unique constraint or unique index**. Before running, `backfill_staging` must contain **at most one row per key** per command: PostgreSQL errors if `INSERT ... ON CONFLICT DO UPDATE` attempts to affect the same target row twice in one statement.
 
-Quy trình ở tầng chuẩn bị phải phát hiện hai payload khác nhau có cùng `sourceRevision` thay vì bỏ qua âm thầm. Câu lệnh trên chỉ chặn revision cũ ghi đè revision mới; **không tự phát hiện mọi bất đồng dữ liệu cùng revision**.
+Preparation steps must detect differing payloads sharing the same `sourceRevision` instead of silently skipping them. The `WHERE` clause prevents stale revisions from overwriting newer ones; it **does not detect same-revision content conflicts** automatically.
 
-Lưu tombstone dưới dạng `is_deleted = TRUE` và revision mới giúp chặn một snapshot lịch sử cũ làm “sống lại” dòng đã bị xóa. Không tự xóa mọi tombstone ngay sau khi áp CDC: nếu snapshot/backfill cũ còn có thể đến, thiếu tombstone có thể khiến một bản cũ được insert trở lại.
+Persisting tombstones as `is_deleted = TRUE` with the new revision blocks older historical snapshots from "resurrecting" deleted rows. Never purge tombstones immediately after applying CDC if stale historical snapshots/backfills might still arrive.
 
-### Ghi fact đúng chưa đồng nghĩa aggregate đúng
+### Writing Facts Correctly Does Not Guarantee Correct Aggregates
 
-Nếu bảng `canonical_event` thay đổi từ 1.000 lên 1.200, một bảng daily sales materialized đã cộng 1.000 trước đó **chưa tự chuyển thành 1.200**, trừ khi có logic cập nhật phù hợp. Có hai hướng:
+If `canonical_event` updates from 1,000 to 1,200, a pre-materialized daily sales table that previously summed 1,000 **does not automatically become 1,200** unless explicitly updated. Two options:
 
-1. **Rebuild theo partition/nhóm bị ảnh hưởng:** đọc các fact cuối cùng còn hiệu lực và tính lại sum/count, rồi publish kết quả thay thế.
-2. **Incremental delta:** biết phiên bản cũ/new và áp `-old + new` trong transaction hoặc cơ chế idempotent phù hợp, đảm bảo mỗi thay đổi góp đúng một lần.
+1. **Rebuild affected partitions/groups:** read surviving merged facts, recompute sum/count, and publish replacement outputs.
+2. **Incremental deltas:** know old/new versions and apply `-old + new` within an appropriate transaction or idempotent mechanism so each change contributes once.
 
-Ví dụ SQL dựng lại subtotal từ fact đã hợp nhất:
+Example SQL rebuilding subtotals from merged facts:
 
 ```sql
--- Đọc từ ảnh chụp dữ liệu / transaction nhất quán.
+-- Read from a consistent snapshot / transaction.
 SELECT
     business_date,
     category_code,
@@ -425,50 +425,50 @@ WHERE is_deleted = FALSE
 GROUP BY business_date, category_code;
 ```
 
-**Không nên** `DELETE` kết quả cũ rồi `INSERT` từng phần trong khi người dùng đang đọc nếu hệ lưu trữ không hỗ trợ transaction hoặc versioned publication. Sử dụng staging và chuyển đổi phiên bản theo cơ chế được hệ đích hỗ trợ.
+**Do not** `DELETE` old results and `INSERT` piecemeal while users query the table if storage lacks snapshot transactions or versioned publication. Use staging and swap versions using mechanisms supported by the target store.
 
-## 9. Backfill do đổi quy tắc: khi nào phải rebuild toàn phạm vi?
+## 9. Logic-Driven Backfills: When Must You Rebuild the Entire Scope?
 
-Một pipeline đổi hàm chuẩn hóa `categoryAlias` hoặc bảng đối chiếu mã danh mục. Không có event nguồn mới; `sourceRevision` của tất cả event vẫn giữ nguyên. Nhưng một số giao dịch trước đây nhóm vào `OTHER` giờ phải nhóm vào `PHONE`.
+A pipeline updates its `categoryAlias` normalizer or category lookup table. No new source events arrive; every event's `sourceRevision` stays identical. Yet transactions formerly grouped into `OTHER` must now move to `PHONE`.
 
-Nếu chỉ chạy incremental dựa trên CDC mới, dữ liệu lịch sử **không được sửa**. Hướng đúng thường là:
+Running incremental CDC alone leaves historical data **unfixed**. The right workflow is typically:
 
-1. Chốt phạm vi bị ảnh hưởng: tất cả event dùng alias đó trong khoảng hiệu lực mapping.
-2. Chọn phiên bản logic mới, mapping snapshot và các dữ liệu tham chiếu cần thiết.
-3. Tái xử lý từ **dữ liệu gốc đáng tin cậy** hoặc từ fact đủ thông tin để biến đổi lại.
-4. Ghi vào bảng/partition đầu ra version mới; đối chiếu số lượng và tổng tiền ở cùng phạm vi.
-5. Publish atomically hoặc chuyển pointer theo quy tắc, không trộn phiên bản vào cùng một báo cáo.
+1. Pin the affected scope: all events using that alias within the mapping's effective range.
+2. Pin the new logic version, mapping snapshot, and needed reference tables.
+3. Reprocess from **authoritative raw data** or facts retaining enough attributes to re-transform.
+4. Write into newly versioned output tables/partitions; reconcile counts and totals over the same scope.
+5. Publish atomically or swap pointers per rules without mixing two logic versions in one report.
 
-**Điều kiện ảnh hưởng có thể rộng hơn một partition:** nếu một bản sửa làm đổi `eventTime` từ ngày 27 sang ngày 28, phải tính lại **cả ngày 27 và ngày 28**. Nếu đổi mapping theo lịch sử hiệu lực, một sự kiện cũ có thể bị đổi nhóm dù không có CDC event nào của chính nó.
+**Blast radius can exceed one partition:** if a fix shifts `eventTime` from day 27 to day 28, recompute **both day 27 and day 28**. If historical effective mappings change, older events can switch groups without emitting any fact CDC events.
 
-Đừng lẫn lộn **tính lại cùng dữ liệu theo logic mới** với **xử lý bản ghi source revision mới**. Cả hai có thể xảy ra trong cùng chiến dịch backfill, nhưng cần kiểm tra và version riêng.
+Never confuse **recomputing existing data under new logic** with **processing new source revisions**. Both can occur in one backfill campaign, yet each needs separate verification and versioning.
 
-## 10. Cắt lát phạm vi lịch sử và điều phối công việc
+## 10. Slicing Historical Scope and Orchestrating Work
 
-Backfill nhiều tháng thường phải chia nhỏ để kiểm soát tài nguyên và có thể retry:
+Multi-month backfills must be sliced for resource control and retryability:
 
-| Cách chia | Ví dụ | Điểm cần chú ý |
+| Slicing axis | Example | Key caution |
 |---|---|---|
-| Theo ngày/tháng event time | `[2026-10-01, 2026-10-02)` | Event đến muộn hoặc đổi ngày cần cập nhật partition cũ |
-| Theo khoảng khóa ID | `eventId` từ A đến F | Phù hợp khi khóa có phân bố đều; cần ranh giới không chồng lấn |
-| Theo partition nguồn | CDC partition 0–N, file bucket | Phải lưu tiến độ riêng, tránh bỏ khoảng chưa quét |
-| Theo tenant/nguồn | POS miền A, POS miền B | Khóa dedup có thể trùng giữa tenant; cần namespace đầy đủ |
-| Theo shard + ngày | `(day, hash(eventId) mod P)` | Hỗ trợ song song nhưng cần hợp nhất kết quả đúng |
+| Event-time day/month | `[2026-10-01, 2026-10-02)` | Late events or date edits require updating older partitions |
+| ID key range | `eventId` A through F | Suits uniform keys; requires non-overlapping bounds |
+| Source partition | CDC partitions 0–N, file buckets | Track per-partition progress to avoid skipped ranges |
+| Tenant/source | POS region A, POS region B | Dedup keys can collide across tenants; namespace fully |
+| Shard + day | `(day, hash(eventId) mod P)` | Enables parallelism yet needs clean result merging |
 
-**Chia phạm vi không đồng nghĩa chia độc lập được mọi phép tính.** Nếu khử trùng lặp theo ID trên cả hai ngày, xử lý mỗi ngày độc lập có thể đếm một sự kiện hai lần. Nếu join theo khoảng hiệu lực hoặc session window vượt ranh giới ngày, các partition cần thêm **overlap** hoặc state đầu/cuối; sau đó phải tránh xuất trùng phần overlap.
+**Slicing ranges does not make every computation independent.** If deduplication spans across days, processing days independently can double-count boundary events. If effective-range joins or session windows cross midnight, slices need **overlaps** or boundary state, then must avoid emitting overlapping outputs twice.
 
-### Ranh giới và checkpoint
+### Boundaries and Checkpoints
 
-Dùng khoảng **nửa mở** `[start, end)` để hai lát liên tiếp không chồng lấn:
+Use **half-open** intervals `[start, end)` so adjacent slices neither overlap nor leave gaps:
 
 ```text
-Ngày 1: [2026-11-27T00:00Z, 2026-11-28T00:00Z)
-Ngày 2: [2026-11-28T00:00Z, 2026-11-29T00:00Z)
+Day 1: [2026-11-27T00:00Z, 2026-11-28T00:00Z)
+Day 2: [2026-11-28T00:00Z, 2026-11-29T00:00Z)
 ```
 
-Nếu hợp đồng ngày sử dụng múi giờ Việt Nam hoặc timezone theo khách hàng, phải tính ranh giới theo `ZoneId` tương ứng rồi đổi về `Instant` khi cần. Không mặc định mọi ngày đều dài chính xác 24 giờ ở các múi giờ có chuyển đổi DST.
+If daily contracts use Vietnam time or customer timezones, compute boundaries via the proper `ZoneId` and convert to `Instant` when needed. Never assume every day is exactly 24 hours in DST-observing timezones.
 
-Một manifest cho từng lát có thể ghi:
+A slice manifest might record:
 
 ```text
 backfillRunId
@@ -480,191 +480,191 @@ attempt, status, rowCount, checksum/summary
 completedAt
 ```
 
-Chỉ đánh dấu `COMPLETED` cho lát khi phần dữ liệu và kết quả ghi đã được xác nhận theo hợp đồng. Nếu worker chết sau khi ghi nhưng trước khi đánh dấu thành công, lần chạy lại phải **không nhân đôi kết quả**.
+Mark a slice `COMPLETED` only after data and writes are verified per contract. If a worker dies after writing yet before marking success, rerunning must **not duplicate outputs**.
 
-## 11. Batch, streaming và hệ phân tán
+## 11. Batch, Streaming, and Distributed Systems
 
 ### 11.1. Batch
 
-Với batch, có thể chốt snapshot nguồn và xử lý phạm vi theo thứ tự, lưu checksum/count theo partition. Các tác vụ backfill nên có `backfillRunId` và **đầu ra idempotent**: retry cùng một lát phải thay thế cùng một phiên bản, không append thêm một phần nữa vào bảng đang sử dụng.
+In batch, pin source snapshots, process ranges systematically, and record per-partition checksums/counts. Backfill tasks should carry `backfillRunId` and **idempotent outputs**: retrying a slice replaces its exact version rather than appending another partial chunk to live tables.
 
-Nếu backfill đọc nhiều file, đừng dựa vào thứ tự liệt kê thư mục để quyết định record nào mới nhất; cần khóa và nguồn phiên bản. Nếu tính toán bằng Java Stream API, `groupingBy` và `sum` chỉ là các phép tổng hợp trong JVM; để xử lý dữ liệu lớn, cần đọc theo phần hoặc dùng hệ phân tán phù hợp.
+When reading multiple files, never rely on directory listing order to decide which record is newest; use keys and source versions. With the Java Stream API, `groupingBy` and `sum` run strictly within a JVM; large volumes require chunked reads or distributed engines.
 
-### 11.2. Streaming đang hoạt động
+### 11.2. Active Streaming
 
-Luồng live tiếp tục nhận sự kiện trong khi backfill chạy. Điểm cần bảo vệ là **ranh giới chồng lấn** giữa dữ liệu lịch sử và thay đổi mới:
+Live streams continue ingesting while backfills run. Guard the **overlap boundary** between historical loads and new changes:
 
-- Lấy một snapshot nhất quán với CDC position nếu nền tảng hỗ trợ.
-- Giữ hoặc replay mọi thay đổi sau vị trí snapshot và áp theo revision tin cậy.
-- Với sự kiện đến muộn, cập nhật đúng cửa sổ event time theo chính sách late data; kết quả có thể cần upsert/retraction.
-- Khi logic chuyển đổi thay đổi, phối hợp phiên bản mới ở backfill và live; tránh việc backfill v2 chạy sau nhưng live vẫn ghi v1 vào đích v2.
-- Chỉ chuyển traffic sau khi state/offset của live đã được khôi phục hoặc đồng bộ đúng theo version mới.
+- Take a CDC-position-consistent snapshot if supported by the platform.
+- Retain or replay all changes past the snapshot cut and apply using trusted revisions.
+- Update appropriate event-time windows for late records per late-data policy via upserts/retractions.
+- When transformation logic changes, coordinate versions between backfill and live; prevent v2 backfill from running while v1 live keeps writing into v2 targets.
+- Shift traffic only after live state/offsets restore or sync to the new version.
 
-Watermark dùng để quản lý tiến độ **event time** và thời điểm có thể chốt cửa sổ; nó **không thay thế offset CDC** để chứng minh đã đọc đủ mọi thay đổi nguồn. Một sự kiện có `eventTime` cũ nhưng mới phát sinh trong CDC cần được phân loại theo chính sách lịch sử, không tự coi là đã có trong snapshot.
+Watermarks manage **event-time** progress and window emission; they **do not replace CDC offsets** to prove full source coverage. An event with an old `eventTime` newly appearing in CDC must follow historical policies rather than being assumed already in the snapshot.
 
-### 11.3. Phân tán
+### 11.3. Distributed
 
-Trong hệ nhiều worker:
+Across multiple workers:
 
-- Phân chia khóa nhất quán để mọi revision của một entity được hợp nhất có kiểm soát.
-- Sử dụng partition/checkpoint riêng, không dùng một biến `lastProcessedTimestamp` chung để suy tiến độ tất cả nguồn.
-- Đảm bảo đầu ra từng lát có thể **commit một lần theo hiệu lực** hoặc replace idempotent.
-- Giữ ràng buộc `sourceRevision` ở nơi lưu cuối, không chỉ trong bộ nhớ worker.
-- Đo độ lệch khóa, độ nở join, spill và áp lực lên database khi nạp lịch sử.
-- Khi đổi số worker, bảo toàn mapping khóa/state và khả năng retry những lát chưa hoàn thành.
+- Partition consistently by key so all revisions of an entity merge cleanly.
+- Maintain separate per-partition checkpoints; never let one shared `lastProcessedTimestamp` represent all sources.
+- Ensure each slice commits **effectively once** or via idempotent replacement.
+- Enforce `sourceRevision` checks at durable storage, not only in worker RAM.
+- Monitor key skew, join fan-out, spilling, and DB load during historical scans.
+- When scaling workers, preserve key/state mappings and retryability for unfinished slices.
 
-Việc tăng số worker không tự giảm thời gian backfill nếu nguồn chỉ cho số kết nối hoặc throughput hạn chế. Một job đọc lại nhiều tháng có thể ảnh hưởng luồng live nếu quét bảng nguồn, chiếm I/O hoặc bão hòa sink.
+Adding workers does not speed up backfills if the source caps connections or throughput. Scanning months of history can starve live streams by saturating table locks, I/O, or sinks.
 
-## 12. Điều tiết tải, giới hạn trạng thái và backpressure
+## 12. Throttling, State Bounds, and Backpressure
 
-Backfill chạy càng nhanh càng tốt **không phải lúc nào cũng là mục tiêu**. Nếu nó làm luồng live bị chậm hoặc database sản xuất hết connection, hệ thống có thể tạo thêm backlog và mất SLA.
+Running backfills as fast as possible **is not always optimal**. Starving live streams or exhausting production DB connections builds backlogs and breaches SLAs.
 
-| Nguồn tải | Biện pháp |
+| Load source | Mitigation |
 |---|---|
-| Đọc database nguồn | Giới hạn query concurrency, scan theo range có index, đọc replica/snapshot nếu phù hợp |
-| Network và shuffle | Chia partition hợp lý, partial aggregation, giới hạn batch byte |
-| Bảng tham chiếu | Dùng snapshot/cache có phiên bản, tránh N+1 remote lookup |
-| Sink | Giới hạn write concurrency, batch/upsert theo khóa, kiểm tra deadlock/transaction |
-| State dedup/aggregate | Đặt TTL/retention theo hợp đồng, state backend phù hợp, đo cardinality |
-| Streaming live | Ưu tiên tài nguyên cho đường live, theo dõi consumer lag và watermark |
-| Retry khi lỗi | Exponential backoff có jitter, giới hạn attempt, tránh retry storm |
+| Source DB reads | Cap query concurrency, scan indexed ranges, read replicas/snapshots where appropriate |
+| Network & shuffle | Sensible partitioning, partial aggregation, bounded batch bytes |
+| Reference tables | Versioned snapshots/caches, avoid N+1 remote lookups |
+| Sink | Cap write concurrency, keyed batch/upserts, watch deadlocks/transactions |
+| Dedup/aggregate state | Contracted TTLs/retention, proper state backends, measure cardinality |
+| Live streaming | Prioritize live resources, monitor consumer lag and watermarks |
+| Failure retries | Exponential backoff with jitter, max attempts, avoid retry storms |
 
-Nếu backfill quá lớn để giữ mọi `eventId` trên heap, hãy đưa state vào storage bền vững có index hoặc phân vùng có kiểm soát. Dọn tombstone và metadata revision chỉ khi có bằng chứng rằng không còn backfill/replay cũ có thể ghi lại bản thấp hơn; việc tiết kiệm bộ nhớ không được biến một record đã xóa thành record mới.
+When backfills exceed heap capacity for retaining all `eventId`s, offload state to durable indexed storage or controlled partitions. Purge tombstones and revision metadata only when confident no older backfill/replay can overwrite newer state; saving memory must never resurrect deleted records.
 
-### Ước lượng dung lượng
+### Capacity Estimation
 
-Nếu phải đọc lại `N` sự kiện và tốc độ xử lý an toàn là `r` sự kiện/giây, thời gian chạy lý tưởng tối thiểu phụ thuộc `N/r`, chưa tính join, network, retry, checkpoint và publish. Dung lượng state có thể tăng theo số **khóa riêng biệt**, không chỉ theo số batch đang đọc. Cần đo độ phân biệt khóa, fanout join, dung lượng WAL/CDC giữ trong lúc catch-up và backlog sau khi giảm tốc độ.
+Re-reading `N` events at a safe sustained rate `r` events/sec sets a minimum runtime floor driven by `N/r`, excluding joins, network, retries, checkpoints, and publishing. State footprint scales with **distinct keys**, not just batch size. Estimate key cardinality, join fan-out, WAL/CDC retention size during catch-up, and backlog recovery time after throttling.
 
-## 13. Kiểm chứng sau backfill
+## 13. Post-Backfill Verification
 
-### 13.1. Bất biến về tập bản ghi
+### 13.1. Record-Set Invariants
 
-Với mô hình latest-revision và tombstone, gọi `E` là tập ID phân biệt đã quan sát trong phạm vi và `latest(e)` là bản có revision lớn nhất hợp lệ của ID `e`. Khi dữ liệu đã catch-up đầy đủ:
+Under latest-revision + tombstones, let `E` be the distinct IDs observed in scope, and `latest(e)` be the highest valid revision for ID `e`. Once caught up:
 
 ```text
 expectedActiveFacts
-  = { latest(e) | e thuộc E và latest(e).deleted = false }
+  = { latest(e) | e in E and latest(e).deleted = false }
 
 expectedTotals[group]
-  = SUM(contribution(fact) cho mỗi fact thuộc expectedActiveFacts
-        và thuộc group)
+  = SUM(contribution(fact) for each fact in expectedActiveFacts
+        belonging to group)
 ```
 
-Đối với một bảng fact cập nhật, không nên chỉ kiểm tra `rowCount` vì tombstone có thể vẫn được lưu để ngăn hồi sinh. Phân biệt **tổng số khóa/version được giữ để phục hồi** với **số fact đang hoạt động có thể góp báo cáo**.
+For mutable fact tables, avoid checking `rowCount` alone because tombstones may stay stored to block resurrection. Distinguish **retained keys/versions for recovery** from **active contributing facts**.
 
-### 13.2. Đối chiếu tổng hợp
+### 13.2. Aggregate Reconciliation
 
-Cho cùng phạm vi và cùng phiên bản logic:
+For identical scope and logic version:
 
 ```text
-Aggregate(rebuild từ latest active facts)
-   == Aggregate(sau khi áp các thay đổi delta)
+Aggregate(rebuild from latest active facts)
+   == Aggregate(after applying delta changes)
 ```
 
-Trong ví dụ Java:
+In the Java example:
 
 ```text
-Historical total: 3.500 cent
-Corrected total:  2.400 cent
+Historical total: 3,500 cents
+Corrected total:  2,400 cents
 
-27/11 LAPTOP:  500 cent
-27/11 PHONE:  1.200 cent
-28/11 PHONE:    700 cent
-Tổng:         2.400 cent
+27/11 LAPTOP:  500 cents
+27/11 PHONE:  1,200 cents
+28/11 PHONE:    700 cents
+Total:        2,400 cents
 ```
 
-Nếu hai phía khác nhau, kiểm tra bản ghi bị loại, xung đột revision, tombstone, thay đổi nhóm/ngày, mapping/tỷ giá, duplicate join, offset thiếu và chính sách rounding. Với số tiền nhiều currency, chỉ đối chiếu tổng trong **cùng currency hoặc cùng hệ quy đổi đã xác nhận**.
+If both sides differ, check rejected records, revision conflicts, tombstones, group/day moves, mappings/FX, join duplicates, missing offsets, and rounding rules. With multi-currency amounts, reconcile totals **within identical currencies or verified conversion bases**.
 
-### 13.3. Bộ test cần có
+### 13.3. Required Test Suite
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Chạy cùng một lát hai lần | Kết quả nghiệp vụ không thay đổi |
-| Snapshot cũ chồng lấn CDC mới | Latest revision được giữ, không mất update |
-| Bản revision thấp đến sau revision cao | Không ghi đè bản mới |
-| Cùng revision nhưng payload khác | Báo xung đột; không tự chọn |
-| Tombstone đến trước bản lịch sử cũ | Bản lịch sử không hồi sinh record |
-| Correction đổi amount | Trừ đóng góp cũ, cộng số mới |
-| Correction đổi ngày/danh mục | Trừ nhóm cũ và cộng nhóm mới |
-| Một change đến nhiều lần do retry | Chỉ ảnh hưởng tổng một lần |
-| Backfill bị lỗi giữa batch | Chạy lại từ checkpoint/manifest, không append trùng |
-| Logic v1 và v2 khác nhau | Dựng output v2 riêng, không dùng sourceRevision giả tạo |
-| Event đến muộn thuộc cửa sổ đã công bố | Xử lý theo late-data policy và điều chỉnh sink nếu được phép |
-| Join bảng mapping một-nhiều bất ngờ | Chặn/đối soát fanout trước aggregate |
-| Kết quả đọc từ hai phiên bản | Không trộn dữ liệu report_v1/report_v2 trong một câu trả lời |
-| Tăng/giảm số worker | Retry và keyed state bảo toàn kết quả |
-| CDC bị rơi log do retention | Phát hiện khoảng trống, không tuyên bố catch-up thành công |
+| Run the same slice twice | Business output unchanged |
+| Old snapshot overlaps new CDC | Latest revision retained, no lost updates |
+| Lower revision arrives after higher revision | Newer record not overwritten |
+| Same revision, differing payload | Conflict raised; never chosen arbitrarily |
+| Tombstone arrives before old history | Historical record does not resurrect entity |
+| Correction edits amount | Old contribution subtracted, new added |
+| Correction edits date/category | Old group subtracted, new group added |
+| Change redelivered via retry | Affects total only once |
+| Backfill fails mid-batch | Resumes from checkpoint/manifest without duplicate appends |
+| Logic v1 and v2 differ | Builds separate v2 output without faking `sourceRevision` |
+| Late event in published window | Handled per late-data policy; sink adjusted if permitted |
+| Unexpected 1-to-many mapping join | Fan-out blocked/reconciled prior to aggregate |
+| Dual-version read | Never mix `report_v1`/`report_v2` data in one response |
+| Scale workers up/down | Retries and keyed state preserve results |
+| CDC log lost to retention | Gap detected; catch-up never falsely reported complete |
 
-### 13.4. Quan sát vận hành
+### 13.4. Operational Observability
 
-Các metric thiết yếu:
+Essential metrics:
 
-- `backfill_rows_scanned`, `rows_valid`, `rows_rejected` và `partitions_completed`.
-- `cdc_lag`, `source_offsets`, `last_completed_checkpoint` và tuổi snapshot nguồn.
-- `upsert_inserted`, `upsert_updated`, `stale_revision_ignored`, `duplicate_revision_ignored` và `revision_conflict`.
-- `tombstones_seen`, `late_events`, `retractions_applied` và `aggregate_diff`.
-- Lưu lượng và độ trễ của job live trong khi backfill chạy; queue backlog, DB I/O, write latency, state size.
-- Phiên bản logic/mapping ở từng worker, số partition staging đã xác minh và trạng thái publish.
+- `backfill_rows_scanned`, `rows_valid`, `rows_rejected`, and `partitions_completed`.
+- `cdc_lag`, `source_offsets`, `last_completed_checkpoint`, and source snapshot age.
+- `upsert_inserted`, `upsert_updated`, `stale_revision_ignored`, `duplicate_revision_ignored`, and `revision_conflict`.
+- `tombstones_seen`, `late_events`, `retractions_applied`, and `aggregate_diff`.
+- Live job throughput and latency during backfill; queue backlog, DB I/O, write latency, state size.
+- Per-worker logic/mapping versions, verified staging partition counts, and publish state.
 
-Không sử dụng từng `eventId` làm nhãn metric vì cardinality quá cao. Khi cần điều tra một ID cụ thể, dùng audit log hoặc truy vấn có kiểm soát quyền truy cập.
+Never use raw `eventId` as a metric label due to extreme cardinality. Investigate individual IDs via audit logs or access-controlled queries.
 
-## 14. Phương án phát hành và rollback
+## 14. Release and Rollback Plan
 
-Một kế hoạch triển khai có thể gồm:
+A deployment plan typically follows:
 
-1. **Prepare:** mô tả lỗi/phạm vi, đo dữ liệu ảnh hưởng, chốt schema và version; xác nhận nguồn có lịch sử/CDC đủ để replay.
-2. **Build:** tạo staging/report v2, chạy backfill theo lát, ghi checkpoint và thống kê từng lát.
-3. **Catch-up:** tiếp nhận CDC từ ranh giới nguồn, merge theo revision/tombstone, kiểm tra backlog về mức chấp nhận được.
-4. **Validate:** so sánh fact mới và aggregate với snapshot nguồn và kết quả kỳ vọng; điều tra chênh lệch có nguyên nhân.
-5. **Publish:** chuyển truy vấn/người dùng sang version mới qua thao tác có ranh giới rõ ràng; đồng bộ writer live.
-6. **Monitor:** theo dõi dữ liệu mới và sự kiện muộn, số liệu v1/v2 trong giai đoạn kiểm soát.
-7. **Rollback:** nếu sai, quay pointer về output cũ **chỉ khi** bản cũ vẫn còn được cập nhật hoặc có thể catch-up đúng; không coi rollback là đổi tên bảng đơn giản nếu live writes đã đổi hướng.
-8. **Retire:** sau thời gian theo dõi và retention, mới dọn staging/checkpoint/phiên bản cũ theo chính sách.
+1. **Prepare:** document bug/scope, size affected data, lock schema and versions; confirm source history/CDC suffices for replay.
+2. **Build:** create staging/report v2, backfill by slice, record per-slice checkpoints and stats.
+3. **Catch-up:** consume CDC from source cut, merge by revision/tombstone, bring lag down to acceptable limits.
+4. **Validate:** compare new facts and aggregates against source snapshots and expectations; explain all discrepancies.
+5. **Publish:** switch queries/consumers to the new version via clean boundaries; align live writers.
+6. **Monitor:** track fresh data, late events, and v1/v2 parity during stabilization.
+7. **Rollback:** revert pointers to old output **only if** the old version stayed updated or can catch up accurately; never treat rollback as a simple table rename once live writes moved on.
+8. **Retire:** after monitoring and retention windows pass, purge old staging/checkpoints/versions per policy.
 
-**Khi không thể publish nguyên tử:** phải đặt pipeline downstream vào chế độ đọc version rõ ràng, hoặc có cơ chế ngăn người dùng nhìn thấy kết quả nửa cũ nửa mới. Cần nêu rõ giới hạn nhất quán mà hệ đích thực sự hỗ trợ.
+**When atomic publish is unavailable:** configure downstream pipelines to read explicit versions or guard against readers seeing half-old, half-new data. Document the exact consistency limits your target storage actually supports.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **Đọc lịch sử rồi append vào bảng aggregate.** Bản ghi cũ đã tính bị cộng lần nữa.
-2. **Chỉ dùng `eventTime` để chuyển giao lịch sử–live.** Bỏ các cập nhật đến muộn có event time cũ.
-3. **Không giữ CDC position ứng với snapshot nguồn.** Có thể tạo khoảng trống giữa backfill và live.
-4. **Ghi đè bản mới bằng bản lịch sử cũ.** Upsert không có revision hoặc thứ tự nguồn đáng tin cậy.
-5. **Xóa tombstone quá sớm.** Dữ liệu cũ chạy bù làm hồi sinh bản đã xóa.
-6. **Chỉ cộng bản sửa vào tổng.** Không trừ đóng góp trước đó.
-7. **Quên nhóm cũ khi bản ghi đổi ngày hoặc danh mục.** Một nhóm bị giữ dư và nhóm mới được cộng thêm.
-8. **Cho rằng mọi phép đo hỗ trợ phép trừ delta.** Distinct, percentile, join phức tạp có thể cần rebuild.
-9. **Dùng `sourceRevision` để đánh dấu đổi logic pipeline.** Không tái xử lý đúng những record không đổi ở nguồn.
-10. **Backfill vào bảng production trực tiếp rồi để người dùng đọc giữa chừng.** Kết quả có thể nửa cũ nửa mới.
-11. **Chia ngày độc lập dù dedup/join/cửa sổ vượt ranh giới.** Bỏ state cần thiết hoặc tính trùng overlap.
-12. **Tăng song song vô hạn để “chạy nhanh hơn”.** Gây nghẽn database, live stream và sink.
-13. **Chỉ kiểm tra job thành công mà không kiểm tra dữ liệu.** Dữ liệu trùng/thiếu vẫn được publish.
-14. **Không lưu version mapping/FX/rule.** Backfill không thể tái lập hoặc so với báo cáo cũ.
-15. **Rollback mà không xét writer live.** Bản cũ đã ngừng cập nhật có thể thiếu các sự kiện mới nhất.
+1. **Reading history and appending to aggregate tables.** Previously counted records get summed again.
+2. **Using only `eventTime` for history–live handoff.** Drops late updates carrying old event times.
+3. **Not keeping the CDC position tied to the source snapshot.** Creates gaps between backfill and live.
+4. **Overwriting newer records with older historical ones.** Unguarded upserts lacking reliable revisions or source order.
+5. **Purging tombstones too early.** Stale backfill data resurrects deleted records.
+6. **Adding edited amounts directly to totals.** Fails to subtract prior contributions.
+7. **Forgetting the old group when date or category changes.** Old group keeps phantom amounts while new group adds.
+8. **Assuming every metric supports delta subtraction.** Distinct counts, percentiles, and complex joins may need rebuilds.
+9. **Using `sourceRevision` to signal pipeline logic changes.** Fails to reprocess records unchanged at the source.
+10. **Backfilling directly into production tables while users read.** Exposes half-old, half-new numbers.
+11. **Splitting days independently when dedup/joins/windows cross midnight.** Drops needed state or double-counts overlaps.
+12. **Scaling parallelism blindly to "go faster."** Starves databases, live streams, and sinks.
+13. **Checking job exit status without checking data.** Duplicates or gaps still get published.
+14. **Omitting mapping/FX/rule versions.** Backfills become irreproducible and incomparable to prior reports.
+15. **Rolling back without considering live writers.** Un-updated old tables miss recent events.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — Ranh giới snapshot/CDC.** Một snapshot nguồn được chốt ở LSN C, job backfill mất 3 giờ. Trong khoảng đó có thêm 20.000 cập nhật và 500 thao tác xóa. Hãy mô tả cách catch-up để không bỏ những thay đổi này, đồng thời giải thích vì sao chỉ dùng `eventTime >= thời điểm chốt` chưa đủ.
+**Exercise 1 — Snapshot/CDC boundary.** A source snapshot pins at LSN C; the backfill takes 3 hours. During those 3 hours, 20,000 updates and 500 deletes happen. Describe how to catch up without losing them, and explain why `eventTime >= snapshotTime` is insufficient.
 
-**Bài 2 — Upsert có revision.** E-01 phiên bản 2 đã được ghi vào bảng đích. Worker backfill gửi E-01 phiên bản 1 sau đó. Hãy nêu điều kiện cập nhật đúng và điều gì xảy ra nếu nguồn không có revision đáng tin cậy.
+**Exercise 2 — Versioned upsert.** E-01 version 2 is already in the target table. A backfill worker later sends E-01 version 1. Specify the proper update condition and what happens if the source lacks trustworthy revisions.
 
-**Bài 3 — Tombstone.** E-02 bị xóa ở revision 5. Một snapshot cũ chứa E-02 revision 3 được nạp muộn. Vì sao phải giữ thông tin xóa và revision, thay vì chỉ xóa vật lý E-02 khỏi bảng đích?
+**Exercise 3 — Tombstones.** E-02 was deleted at revision 5. An old snapshot carrying E-02 revision 3 loads late. Why retain deletion metadata and revision instead of physically deleting E-02 from the target table?
 
-**Bài 4 — Tính lại tổng.** Một giao dịch PHONE 1.000 cent ở ngày 27 được sửa thành LAPTOP 1.400 cent ở ngày 28. Hãy liệt kê các thay đổi cần thực hiện với hai nhóm và các cấp subtotal liên quan; nêu rủi ro nếu chỉ cộng 1.400 vào ngày 28.
+**Exercise 4 — Recomputing totals.** A PHONE transaction of 1,000 cents on day 27 is corrected to LAPTOP 1,400 cents on day 28. List all adjustments across both groups and related subtotals; state the error if you simply add 1,400 to day 28.
 
-**Bài 5 — Backfill logic mới.** Quy tắc chuẩn hóa của danh mục `"DT"` đổi từ OTHER sang PHONE nhưng sourceRevision không thay đổi. Thiết kế cách backfill v2 để các đơn cũ được phân loại lại và báo cáo không trộn v1/v2.
+**Exercise 5 — New-logic backfill.** Normalization for category `"DT"` shifts from OTHER to PHONE without incrementing `sourceRevision`. Design a v2 backfill so older orders reclassify cleanly and reports never mix v1/v2.
 
-**Bài 6 — Retry.** Job xử lý lát `[2026-11-27, 2026-11-28)`, ghi một nửa output rồi chết trước khi đánh dấu hoàn tất. Hãy đề xuất cơ chế staging/transaction/replace để retry an toàn, cùng các trường cần lưu trong manifest.
+**Exercise 6 — Retries.** A job processes slice `[2026-11-27, 2026-11-28)`, writes half its output, then crashes before marking completion. Propose staging/transaction/replacement mechanics for safe retries plus manifest fields to track.
 
-**Bài 7 — Streaming.** Một late event có event time ở cửa sổ đã công bố, được ingest sau hai ngày. Khi nào hệ thống nên cập nhật kết quả, khi nào đưa vào đối soát riêng? Những điều kiện về watermark, allowed lateness và chính sách báo cáo phải được xác định trước?
+**Exercise 7 — Streaming.** A late event belongs to an already-published window and arrives two days late. When should the system update published results vs. route to separate reconciliation? Which parameters for watermarks, allowed lateness, and reporting policies must be defined upfront?
 
-**Bài 8 — Tài nguyên.** Một chiến dịch cần nạp 500 triệu bản ghi trong khi consumer live chỉ có biên CPU/I/O nhỏ. Hãy thiết kế giới hạn số worker, batch size, tốc độ ghi, ưu tiên live, checkpoint và cảnh báo; giải thích vì sao tối đa hóa throughput backfill không luôn tối ưu.
+**Exercise 8 — Resources.** A campaign backfills 500 million rows while live consumers have tight CPU/I/O headroom. Design worker caps, batch sizes, write throttling, live priority, checkpoints, and alerts; explain why maximizing backfill throughput is not always optimal.
 
-**Bài 9 — Kiểm chứng.** Một đợt backfill có 1 triệu ID nguồn, 950.000 fact còn hoạt động sau khi chọn revision cuối, 50.000 tombstone. Hãy phân biệt số khóa trong state với số fact được tổng hợp, thiết kế các bất biến và cách so tổng với một phép rebuild độc lập.
+**Exercise 9 — Verification.** A backfill has 1 million source IDs, 950,000 active facts after picking final revisions, and 50,000 tombstones. Distinguish state key count from aggregated fact count, define invariants, and describe total reconciliation against an independent rebuild.
 
-**Bài 10 — Phân vùng.** Hai job xử lý hai ngày liên tiếp, nhưng cùng `eventId` có revision mới đổi `businessDate` từ ngày trước sang ngày sau. Tại sao không được chỉ rebuild ngày sau? Cần làm gì để sửa cả đầu ra ngày trước?
+**Exercise 10 — Partitioning.** Two jobs process consecutive days, yet a new revision of `eventId` moves `businessDate` from day 1 to day 2. Why isn't rebuilding day 2 alone sufficient? What is required to fix day 1's output as well?
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-**Backfill không đơn thuần là “chạy lại dữ liệu cũ”.** Đó là một quá trình đưa lịch sử và luồng thay đổi mới về **một trạng thái cuối nhất quán**, rồi công bố kết quả đã kiểm chứng. Thiết kế đúng cần khóa và revision nguồn, snapshot gắn với CDC position, xử lý overlap, tombstone, correction và ranh giới thời gian; đồng thời phân biệt rõ **phiên bản dữ liệu nguồn** với **phiên bản logic chuyển đổi**.
+**A backfill is not merely "rerunning old data."** It is the controlled convergence of history and live changes toward **one consistent final state**, followed by verified publication. Sound designs align source keys and revisions, CDC-bound snapshots, overlap handling, tombstones, corrections, and time boundaries; while strictly separating **source data versions** from **transformation logic versions**.
 
-Trong module DATA_PROCESSING, dữ liệu lịch sử có thể tác động đến mọi công đoạn: chuẩn hóa mã, lọc, dedup, join, groupBy, tổng hợp và cửa sổ event time. Hãy ưu tiên **staging + kiểm chứng + publish có kiểm soát**, hoặc **delta idempotent** khi có đủ state và cơ chế transaction. Giới hạn tài nguyên để không làm nghẽn luồng live, lưu checkpoint từng phạm vi, và kiểm chứng bằng phép **rebuild độc lập từ latest active facts**. Chỉ coi một chiến dịch backfill hoàn thành khi không còn khoảng trống nguồn, không có đóng góp bị cộng trùng, kết quả sau publish có thể đối soát và kế hoạch khôi phục/rollback đã được xác nhận.
+In DATA_PROCESSING, historical data touches every stage: normalization, filtering, deduplication, joins, `groupBy`, aggregations, and event-time windows. Prefer **staging + verification + controlled publish**, or **idempotent deltas** when state and transaction support exist. Throttle resources to protect live streams, checkpoint every slice, and verify via **independent rebuilds from latest active facts**. Declare a backfill complete only when zero source gaps remain, zero duplicate contributions exist, post-publish numbers reconcile, and rollback plans are confirmed.

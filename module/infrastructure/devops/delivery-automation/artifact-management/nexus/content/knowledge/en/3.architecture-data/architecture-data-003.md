@@ -1,187 +1,187 @@
-# Mối liên hệ giữa dữ liệu nhị phân với siêu dữ liệu trong Sonatype Nexus Repository
+# Relationship Between Binary Data and Metadata in Sonatype Nexus Repository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong kiến trúc **Sonatype Nexus Repository**, artifact không chỉ là một tệp được đặt trên ổ đĩa. Để có thể tìm kiếm, kiểm soát quyền, xác minh phiên bản, tải lại và phân phối artifact qua CI/CD, hệ thống còn phải quản lý **siêu dữ liệu (metadata)** mô tả artifact đó.
+In the **Sonatype Nexus Repository** architecture, an artifact is not merely a file sitting on disk. To support search, access control, version verification, re-downloading, and distribution through CI/CD, the system must also manage **metadata** describing that artifact.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nội dung artifact**, **siêu dữ liệu cấp repository**, **metadata thuộc định dạng package** và **thông tin cấu hình/quản trị**.
-2. Giải thích cách Nexus liên kết blob chứa byte thực tế với thành phần, asset, đường dẫn và phiên bản mà client nhìn thấy.
-3. Theo dõi một luồng publish và download có sự phối hợp giữa metadata, dữ liệu nhị phân, phân quyền và checksum/digest.
-4. Nhận biết sự khác nhau của Maven, npm và Docker trong cách đặt tên, lập chỉ mục, tham chiếu và phân phối nội dung.
-5. Phân tích nguy cơ dữ liệu không nhất quán, thiết kế sao lưu/khôi phục và điều tra lỗi mà không can thiệp trực tiếp vào cấu trúc lưu trữ nội bộ.
+1. Distinguish between **artifact content**, **repository-level metadata**, **package-format metadata**, and **configuration/administrative information**.
+2. Explain how Nexus links blobs containing actual bytes to the components, assets, paths, and versions seen by clients.
+3. Trace a publish and download flow involving coordination between metadata, binary data, authorization, and checksums/digests.
+4. Recognize differences among Maven, npm, and Docker in naming, indexing, referencing, and content distribution.
+5. Analyze data inconsistency risks, design backups/restores, and troubleshoot issues without directly modifying internal storage structures.
 
-## 1. Hai lớp dữ liệu luôn đi cùng nhau
+## 1. Two Data Layers That Always Travel Together
 
-Một hệ thống artifact repository phục vụ đồng thời hai câu hỏi:
+An artifact repository system simultaneously answers two questions:
 
-- **“Cần lấy artifact nào?”** — do thông tin định danh, phiên bản, loại repository, trạng thái, quyền truy cập và metadata hỗ trợ.
-- **“Những byte chính xác nào sẽ được trả về?”** — do nội dung artifact và cơ chế lưu trữ blob đảm nhận.
+- **“Which artifact should be retrieved?”** — supported by identity info, version, repository type, status, access permissions, and metadata.
+- **“Which exact bytes should be returned?”** — handled by artifact content and the blob storage mechanism.
 
-Ví dụ, một pipeline Maven yêu cầu `org.example:payment-core:1.4.0`. Chuỗi này giúp xác định thành phần và phiên bản; bản JAR cụ thể mới là các byte được tải về và thực thi. Nếu chỉ còn metadata mà mất byte của JAR, build sẽ không tải được dependency. Nếu chỉ còn byte JAR mà mất thông tin đường dẫn và mapping của repository, client cũng không có cách đáng tin cậy để tìm JAR qua tọa độ Maven.
+For example, a Maven pipeline requests `org.example:payment-core:1.4.0`. That string identifies the component and version; the specific JAR holds the bytes that get downloaded and executed. If only metadata remains while the JAR bytes are lost, builds will fail to download the dependency. If only the JAR bytes remain while repository path and mapping info are lost, clients have no reliable way to locate the JAR via Maven coordinates.
 
-| Khái niệm | Chức năng | Ví dụ |
+| Concept | Function | Example |
 | --- | --- | --- |
-| **Nội dung artifact / binary data** | Byte được lưu và truyền cho client; có thể là file nén, binary hoặc file văn bản mang nội dung package | `.jar`, `.tgz`, Docker manifest, Docker layer |
-| **Metadata cấp repository** | Gắn nội dung với repository, đường dẫn, thành phần, phiên bản, kích thước, checksum và thông tin quản trị/trạng thái | Repository `maven-releases`, path tới JAR, timestamp |
-| **Metadata theo giao thức/định dạng** | Cho Maven/npm/Docker hiểu phiên bản, dependency, file, tag, manifest và quan hệ giữa các phần | Maven `.pom` / `maven-metadata.xml`, npm packument, OCI/Docker manifest |
-| **Cấu hình và dữ liệu quản trị** | Quy định repository nào tồn tại và ai được thực hiện thao tác gì; có thể lưu ở các nơi khác nhau tùy phiên bản | Định nghĩa hosted/proxy/group, role, privilege, cleanup policy |
+| **Artifact content / binary data** | Bytes stored and transmitted to clients; may be archives, binaries, or text files carrying package content | `.jar`, `.tgz`, Docker manifest, Docker layer |
+| **Repository-level metadata** | Binds content to repository, path, component, version, size, checksum, and administrative/state info | `maven-releases` repository, path to JAR, timestamp |
+| **Protocol/format metadata** | Enables Maven/npm/Docker to understand versions, dependencies, files, tags, manifests, and relationships between parts | Maven `.pom` / `maven-metadata.xml`, npm packument, OCI/Docker manifest |
+| **Configuration and administrative data** | Governs which repositories exist and who can perform which actions; may be stored in different places depending on version | Hosted/proxy/group definitions, roles, privileges, cleanup policies |
 
-**Điểm cần phân biệt:** “metadata” không có nghĩa mọi thông tin đều nằm trong một bảng cơ sở dữ liệu. Metadata có thể là bản ghi nội bộ Nexus, chỉ mục tìm kiếm, tệp/response metadata theo định dạng package hoặc cấu hình quản trị. Một tệp POM hoặc Docker manifest, dù mang ý nghĩa mô tả, vẫn được lưu/truyền như **nội dung byte**. Cách Nexus hiện thực các cấu trúc nội bộ phụ thuộc phiên bản, edition và định dạng repository.
+**Key distinction:** “metadata” does not mean everything lives in a single database table. Metadata can be internal Nexus records, search indexes, package-format metadata files/responses, or administrative configuration. A POM file or Docker manifest, though descriptive in purpose, is still stored and transmitted as **byte content**. How Nexus implements internal structures depends on version, edition, and repository format.
 
-## 2. Mô hình dữ liệu logic: repository, component, asset và blob
+## 2. Logical Data Model: Repository, Component, Asset, and Blob
 
-Trong mô hình khái niệm thường dùng khi tìm hiểu Nexus Repository 3:
+In the conceptual model commonly used when studying Nexus Repository 3:
 
-- **Repository** là không gian lưu trữ/điểm truy cập với định dạng và vai trò xác định, như Maven hosted hoặc npm proxy.
-- **Component** đại diện cho một đơn vị package/version logic khi định dạng có khái niệm này; cách nhóm component khác nhau tùy định dạng.
-- **Asset** là một đơn vị tài nguyên có đường dẫn/tên mà client có thể truy cập, ví dụ JAR, POM, tarball hoặc manifest.
-- **Blob** là nội dung byte thực tế được backend lưu trữ, cùng dữ liệu hỗ trợ cần thiết để quản lý blob.
+- **Repository** is a storage space / access point with a defined format and role, such as Maven hosted or npm proxy.
+- **Component** represents a logical package/version unit when the format defines such a concept; component grouping differs by format.
+- **Asset** is a resource unit with a path/name accessible to clients, such as a JAR, POM, tarball, or manifest.
+- **Blob** is the actual byte content stored by the backend, along with supporting data needed to manage the blob.
 
-Một quan hệ trực quan:
+Visual overview of the relationships:
 
 ```mermaid
 flowchart TD
-    C["Client: tên gói + phiên bản / đường dẫn / digest"]
+    C["Client: package name + version / path / digest"]
     A["Repository endpoint"]
-    X["Kiểm tra quyền và quy tắc repository"]
-    M["Metadata logic: component, asset, path, checksum"]
-    B["Blob store: nội dung byte"]
-    R["Phản hồi: metadata phù hợp hoặc luồng byte artifact"]
+    X["Check permissions and repository rules"]
+    M["Logical metadata: component, asset, path, checksum"]
+    B["Blob store: byte content"]
+    R["Response: matching metadata or artifact byte stream"]
 
     C --> A
     A --> X
     X --> M
-    M -->|"tham chiếu nội dung"| B
+    M -->|"references content"| B
     B --> R
-    M -->|"khi yêu cầu metadata"| R
+    M -->|"when metadata is requested"| R
 ```
 
-*Sơ đồ mô tả quan hệ chức năng, không phải sơ đồ bảng hoặc thứ tự gọi nội bộ bắt buộc của mọi phiên bản Nexus. Một yêu cầu còn có thể đi qua proxy cache, group repository, chỉ mục tìm kiếm và các lớp xử lý riêng của từng định dạng.*
+*This diagram illustrates functional relationships, not a table schema or mandatory internal call sequence across every Nexus version. A request may also pass through proxy caches, group repositories, search indexes, and format-specific processing layers.*
 
-### 2.1. Component không đồng nghĩa một file
+### 2.1. A Component Does Not Equal One File
 
-Một bản phát hành Maven có thể bao gồm `payment-core-1.4.0.jar`, `payment-core-1.4.0.pom` và các checksum/metadata tương ứng. Nhiều asset có thể cùng phục vụ **một thành phần logic**.
+A Maven release can consist of `payment-core-1.4.0.jar`, `payment-core-1.4.0.pom`, and their corresponding checksums/metadata. Multiple assets can serve **a single logical component**.
 
-Ngược lại, với Docker registry, một image tag liên quan đến manifest, config và nhiều layer; các layer có thể được dùng lại giữa nhiều image. Không được suy luận “một phiên bản package = một file vật lý = một blob”, vì quan hệ có thể là một-nhiều hoặc được chia sẻ theo nội dung và giao thức.
+Conversely, in a Docker registry, an image tag relates to a manifest, a config, and multiple layers; layers can be reused across multiple images. Do not infer “one package version = one physical file = one blob,” because the relationship can be one-to-many or content-shared per protocol semantics.
 
-### 2.2. Đường dẫn client nhìn thấy khác địa chỉ vật lý
+### 2.2. Client-Visible Paths Differ from Physical Locations
 
-Maven client có thể dùng URL:
+A Maven client may use the URL:
 
 ```text
 https://nexus.example/repository/maven-releases/
   org/example/payment-core/1.4.0/payment-core-1.4.0.jar
 ```
 
-Ở đây tên repository và phần path thuộc **giao diện truy cập logic**. Người vận hành không nên giả định trên đĩa phải có đúng cây thư mục `org/example/...` chứa JAR. Backend blob store có thể dùng tên định danh và bố cục riêng; Nexus quản lý mapping từ tài nguyên logic đến nội dung vật lý.
+Here, the repository name and path belong to the **logical access interface**. Operators should not assume the disk contains an exact `org/example/...` directory tree holding the JAR. The blob store backend may use its own identifiers and layout; Nexus manages the mapping from logical resources to physical content.
 
-Hệ quả: **không khôi phục hay di chuyển một artifact bằng cách tự chép tệp tùy ý vào thư mục blob store**. Cách đó có thể bỏ qua metadata, checksum và giao dịch quản lý nội dung.
+Consequence: **never restore or move an artifact by arbitrarily copying files into the blob store directory**. That bypasses metadata, checksums, and content management transactions.
 
-## 3. Metadata thực sự giúp làm những việc gì?
+## 3. What Does Metadata Actually Enable?
 
-### 3.1. Định danh và phân giải dependency
+### 3.1. Identification and Dependency Resolution
 
-Khi Maven yêu cầu một tọa độ GAV (**groupId, artifactId, version**), hoặc npm yêu cầu `@acme/ui@2.3.1`, client cần biết package/version nào tồn tại, có những tài nguyên nào và tìm chúng ở đâu.
+When Maven requests GAV coordinates (**groupId, artifactId, version**), or npm requests `@acme/ui@2.3.1`, the client needs to know which packages/versions exist, which resources they contain, and where to fetch them.
 
-Metadata giữ vai trò chỉ đường:
+Metadata serves as the directory:
 
 ```text
-Định danh package / phiên bản
+Package / version identifier
         |
         v
-Repository và quy tắc phân giải
+Repository and resolution rules
         |
         v
-Đường dẫn asset / manifest / metadata định dạng
+Asset path / manifest / format metadata
         |
         v
-Tham chiếu blob chứa byte cần tải
+Blob reference containing the bytes to download
 ```
 
-Nếu metadata chỉ tới sai nội dung hoặc đã bị xóa, yêu cầu có thể thất bại dù vẫn còn dữ liệu khác trên đĩa.
+If metadata points to the wrong content or has been deleted, requests can fail even when other data remains on disk.
 
-### 3.2. Kiểm soát quyền và chính sách
+### 3.2. Access Control and Policy Enforcement
 
-Nexus phải biết yêu cầu đang hướng đến repository nào và thao tác nào đang diễn ra: đọc, publish, xóa hay quản trị. Quyền truy cập được áp dụng theo cấu hình người dùng, role, privilege và ngữ cảnh repository/format; không đơn giản là permission của file vật lý trong blob store.
+Nexus must know which repository a request targets and what operation is occurring: read, publish, delete, or admin. Permissions are enforced based on user, role, privilege, and repository/format context—not simply filesystem permissions on files inside the blob store.
 
-Ví dụ, job CI có quyền publish vào `maven-snapshots` nhưng chỉ được đọc `maven-releases`. Khi thực thi upload, Nexus cần xác định endpoint và quyền trước khi chấp nhận cập nhật nội dung và thông tin liên quan.
+For example, a CI job may have permission to publish to `maven-snapshots` while only having read access to `maven-releases`. During an upload, Nexus must resolve the endpoint and permissions before accepting updates to content and related records.
 
-**Không nhầm lẫn:** metadata của artifact có thể cho biết tên hoặc đường dẫn, nhưng không thay thế cơ chế IAM/RBAC. Thông tin audit ai publish một phiên bản và từ pipeline nào có thể cần phối hợp log Nexus, CI run, tag và dữ liệu provenance bên ngoài.
+**Do not confuse:** artifact metadata can show a name or path, but it does not replace IAM/RBAC mechanisms. Auditing who published a version and from which pipeline may require correlating Nexus logs, CI runs, tags, and external provenance data.
 
-### 3.3. Tìm kiếm, duyệt và đo đạc
+### 3.3. Search, Browsing, and Reporting
 
-Trang quản trị hoặc API tìm kiếm giúp duyệt package theo tên, phiên bản, repository, đôi khi theo định dạng. Những khả năng này dựa trên metadata và cơ chế lập chỉ mục phù hợp. **Search và download không nhất thiết đi qua cùng đường xử lý**; vì vậy kết quả tìm kiếm không xuất hiện ngay hoặc có độ trễ không luôn chứng minh blob đã mất.
+The admin UI or search API enables browsing packages by name, version, repository, and sometimes format. These capabilities rely on metadata and appropriate indexing mechanisms. **Search and download do not necessarily follow the same execution path**; therefore, delayed or missing search results do not always prove a blob is lost.
 
-Metadata cũng hỗ trợ tính toán kích thước, thống kê theo kho, lựa chọn asset cho cleanup và rà soát phiên bản. Cần phân biệt **dữ liệu được báo qua API/UI** với **dung lượng blob store thực tế**: xóa logic, cache, layer dùng chung hoặc cơ chế compact có thể làm hai con số khác nhau.
+Metadata also supports size calculations, per-repository statistics, asset selection for cleanup, and version auditing. Distinguish **data reported through the API/UI** from **actual blob store disk usage**: logical deletion, caches, shared layers, or compaction mechanisms can cause those two numbers to differ.
 
-### 3.4. Toàn vẹn nội dung và truy xuất bản phát hành
+### 3.4. Content Integrity and Release Traceability
 
-Checksum hoặc digest cho phép so sánh byte mà client nhận với byte mong đợi. Ví dụ:
+Checksums or digests allow comparing bytes received by a client with expected bytes. For example:
 
 ```text
-Tên:           payment-core
-Phiên bản:     1.4.0
+Name:          payment-core
+Version:       1.4.0
 Repository:    maven-releases
 Asset:         payment-core-1.4.0.jar
-Kích thước:    2 048 000 byte
-Checksum:      SHA-256: <64 ký tự hex>
-Build/run:     8174  (tham chiếu được CI duy trì)
+Size:          2,048,000 bytes
+Checksum:      SHA-256: <64 hex chars>
+Build/run:     8174  (reference maintained by CI)
 ```
 
-*Đây là bản ghi minh họa để giải thích mối quan hệ, không phải schema JSON/YAML thực tế của Nexus.*
+*This is an illustrative record to explain relationships, not an actual Nexus JSON/YAML schema.*
 
-Checksum trả lời câu hỏi **byte có đúng nội dung mong đợi không**. Nó không tự chứng minh artifact do tác giả đáng tin cậy tạo ra hoặc dependency không có lỗ hổng. Muốn xác minh nguồn gốc cần các kiểm soát bổ sung như chữ ký, quy trình CI đáng tin cậy, SBOM, provenance và chính sách phát hành. Các checksum cũ như MD5/SHA-1 vẫn có thể xuất hiện vì tương thích hệ sinh thái, nhưng không nên coi là cơ chế an toàn mật mã hiện đại; ưu tiên digest mạnh hơn như SHA-256 khi workflow hỗ trợ.
+A checksum answers **whether the bytes match expected content**. It does not by itself prove the artifact was produced by a trusted author or that dependencies are vulnerability-free. Proving origin requires additional controls such as signatures, trusted CI pipelines, SBOMs, provenance, and release policies. Legacy checksums like MD5/SHA-1 may still appear for ecosystem compatibility, but should not be relied upon as modern cryptographic security; prefer stronger digests like SHA-256 where workflows support them.
 
-## 4. Một lần publish cần phối hợp metadata và blob như thế nào?
+## 4. How Must Metadata and Blobs Coordinate During a Publish?
 
-Xét một CI job phát hành thư viện Maven `org.example:payment-core:1.4.0` lên hosted repository.
+Consider a CI job releasing the Maven library `org.example:payment-core:1.4.0` to a hosted repository.
 
 ```mermaid
 sequenceDiagram
     participant CI as CI/CD publisher
     participant NX as Nexus hosted repository
-    participant META as Metadata / chỉ mục logic
+    participant META as Metadata / logical index
     participant BLOB as Blob store
-    participant CLIENT as Client tải artifact
+    participant CLIENT as Download client
 
-    CI->>NX: Upload POM / JAR và thông tin định danh
-    NX->>NX: Xác thực, kiểm quyền, kiểm định dạng/chính sách
-    NX->>BLOB: Lưu nội dung và thông tin blob cần thiết
-    NX->>META: Ghi/đồng bộ tham chiếu asset, package, checksum...
-    NX-->>CI: Kết quả publish
-    CLIENT->>NX: Yêu cầu đúng package / path / version
-    NX->>META: Phân giải tài nguyên logic
-    META-->>NX: Tham chiếu nội dung và metadata
-    NX->>BLOB: Đọc nội dung tương ứng
-    BLOB-->>NX: Luồng byte
-    NX-->>CLIENT: Artifact và thông tin HTTP phù hợp
+    CI->>NX: Upload POM / JAR and identity info
+    NX->>NX: Authenticate, authorize, validate format/policies
+    NX->>BLOB: Store content and required blob info
+    NX->>META: Write/sync asset, package, checksum references...
+    NX-->>CI: Publish result
+    CLIENT->>NX: Request exact package / path / version
+    NX->>META: Resolve logical resource
+    META-->>NX: Content reference and metadata
+    NX->>BLOB: Read corresponding content
+    BLOB-->>NX: Byte stream
+    NX-->>CLIENT: Artifact and appropriate HTTP info
 ```
 
-*Sơ đồ là các bước logic. Thứ tự ghi, cơ chế transaction, tính bất biến và hành vi retry phụ thuộc định dạng và phiên bản; không giả định database và blob store có một transaction ACID chung.*
+*The diagram shows logical steps. Write ordering, transaction mechanisms, immutability, and retry behavior depend on format and version; do not assume the database and blob store share a single atomic ACID transaction.*
 
-Các điều kiện cần đồng thời đúng:
+All of the following conditions must hold simultaneously:
 
-1. **Có quyền publish:** job được phép ghi vào đúng hosted repository.
-2. **Định danh hợp lệ:** tọa độ Maven và tên/path tuân theo định dạng; metadata POM nhất quán với package phát hành.
-3. **Nội dung được lưu:** byte JAR/POM đầy đủ và có cơ chế kiểm tra toàn vẹn phù hợp.
-4. **Tham chiếu đọc được:** tài nguyên đã xuất bản được repository phân giải đúng cho client.
-5. **Chính sách phiên bản được tôn trọng:** release đã cố định không nên bị ghi đè tùy ý; snapshot được xử lý theo quy trình riêng.
+1. **Publish permission:** the job is authorized to write to the target hosted repository.
+2. **Valid identity:** Maven coordinates and names/paths conform to format rules; POM metadata is consistent with the published package.
+3. **Content persisted:** JAR/POM bytes are complete and accompanied by appropriate integrity verification.
+4. **Resolvable references:** published resources resolve properly for clients via the repository.
+5. **Version policies respected:** finalized releases should not be overwritten arbitrarily; snapshots follow their own lifecycle.
 
-Nếu CI nhận lỗi ở giữa quá trình, **không vội publish lại bằng cách ghi đè hoặc thao tác trực tiếp blob store**. Kiểm tra kết quả thực tế từ API/đường tải được hỗ trợ, đối chiếu checksum và áp dụng retry an toàn với chính sách của từng định dạng. Một lần gọi API thất bại không đủ để kết luận hệ thống đã ghi cả blob và metadata thành công hay chưa.
+If CI fails mid-process, **do not rush to republish by overwriting or touching the blob store directly**. Inspect the actual state via supported APIs/download paths, verify checksums, and apply retries safe for that format’s policies. A single failed API call does not tell you whether the system wrote both the blob and metadata.
 
-### 4.1. Khi client tải lại
+### 4.1. When Clients Download Back
 
-Đối với một yêu cầu download, Nexus tìm repository đích, xác định tài nguyên từ path hoặc tọa độ theo định dạng, kiểm quyền, rồi đọc và stream nội dung. Nếu đó là **group repository**, truy vấn có thể phải phân giải qua các thành viên group; nếu là **proxy repository**, Nexus có thể phục vụ từ cache hoặc tìm tới upstream khi phù hợp.
+For a download request, Nexus locates the target repository, resolves the resource from path or format coordinates, verifies permissions, and reads and streams the content. If it is a **group repository**, the lookup may resolve across group members; if it is a **proxy repository**, Nexus may serve from cache or query upstream as appropriate.
 
-Lưu ý: các thiết lập về thứ tự thành viên group và chính sách cache ảnh hưởng artifact được trả về. Khi nhiều repository có tài nguyên trùng tên/path, cần khảo sát cấu hình và hành vi phân giải để tránh lấy nhầm phiên bản mong đợi.
+Note: group member ordering and cache policies affect which artifact is returned. When multiple repositories contain resources with the same name/path, examine configuration and resolution behavior to avoid serving an unintended version.
 
-## 5. Ba hệ sinh thái: Maven, npm, Docker
+## 5. Three Ecosystems: Maven, npm, Docker
 
-### 5.1. Maven: tọa độ GAV, POM, JAR và metadata phiên bản
+### 5.1. Maven: GAV Coordinates, POM, JAR, and Version Metadata
 
-Với Maven, một artifact thường được nhận dạng bằng `groupId:artifactId:version`, kèm `packaging` và tùy chọn `classifier`.
+In Maven, an artifact is typically identified by `groupId:artifactId:version`, plus `packaging` and optional `classifier`.
 
 ```text
 org.example:payment-core:1.4.0
@@ -192,25 +192,25 @@ maven-releases/
     └── payment-core-1.4.0.pom
 ```
 
-Cây trên biểu thị **đường dẫn Maven logic** mà client sử dụng; không phải thư mục blob store vật lý.
+The tree above represents the **logical Maven path** used by clients, not a physical blob store directory.
 
-- **JAR** chứa các byte mã/nguồn lực được build.
-- **POM** là tệp nội dung XML có metadata dependency, tên và phiên bản để Maven hiểu cách tiêu thụ package; POM cũng là một asset phải được lưu và phân phối.
-- **`maven-metadata.xml`** có thể mô tả danh sách phiên bản hoặc thông tin snapshot theo quy tắc Maven; có thể được tạo/cập nhật từ các thao tác repository.
-- **Metadata nội bộ Nexus** liên kết đường dẫn logic, repository và nội dung lưu trữ với thông tin cần phục vụ API và quản trị.
+- **JAR** contains the built code/resource bytes.
+- **POM** is an XML file containing dependency metadata, name, and version so Maven understands how to consume the package; the POM is also an asset that must be stored and distributed.
+- **`maven-metadata.xml`** can list versions or snapshot info per Maven conventions; it may be generated or updated by repository operations.
+- **Nexus internal metadata** links logical paths, repositories, and stored content with information needed for APIs and administration.
 
-Tệp `.pom` là “metadata theo giao thức” về mặt ý nghĩa, nhưng xét kỹ thuật vẫn là **dữ liệu byte** mà Nexus phải lưu hoặc trả về. Tương tự, `maven-metadata.xml` có thể là tài nguyên/response metadata mà Maven client tải về; không được đồng nhất với mọi bản ghi metadata nội bộ Nexus.
+A `.pom` file is “protocol metadata” semantically, yet technically it is still **byte data** that Nexus must store or return. Similarly, `maven-metadata.xml` can be a metadata resource/response downloaded by Maven clients; it should not be equated with all internal Nexus metadata records.
 
-**Ví dụ:** cùng phiên bản `1.4.0`, JAR tải được nhưng POM thiếu sẽ khiến một số workflow dependency resolution gặp vấn đề. Kết luận “artifact đầy đủ” phải dựa trên bộ asset theo định dạng và nhu cầu sử dụng, không chỉ kiểm tra một file JAR.
+**Example:** for the same version `1.4.0`, being able to download the JAR while the POM is missing will break certain dependency resolution workflows. Concluding an “artifact is complete” must be based on the full set of format-required assets and usage needs, not just checking a single JAR file.
 
-### 5.2. npm: metadata package và tarball
+### 5.2. npm: Package Metadata and Tarball
 
-Một npm package `@acme/ui@2.3.1` thường liên quan hai loại tài nguyên:
+An npm package `@acme/ui@2.3.1` typically involves two resource types:
 
-- **Package metadata** trả về từ registry: các version, dependency, thông tin phân phối, dist-tags... tùy cách client yêu cầu.
-- **Tarball `.tgz`** chứa nội dung của phiên bản package mà client tải để cài đặt.
+- **Package metadata** returned by the registry: versions, dependencies, distribution info, dist-tags, etc., depending on how the client requests it.
+- **Tarball `.tgz`** containing the package version’s content that the client downloads to install.
 
-Ví dụ minh họa một phần metadata theo giao thức npm:
+Illustrative example of partial npm protocol metadata:
 
 ```json
 {
@@ -233,15 +233,15 @@ Ví dụ minh họa một phần metadata theo giao thức npm:
 }
 ```
 
-*JSON chỉ nhằm minh họa quan hệ version → tarball; không phải mẫu response Nexus hoàn chỉnh hay URL tarball bắt buộc. Đường dẫn thực phụ thuộc registry và cách cấu hình endpoint.*
+*This JSON only illustrates the version → tarball relationship; it is not a complete Nexus response sample or a mandatory tarball URL format. Actual paths depend on the registry and endpoint configuration.*
 
-Một tình huống quan trọng là **dist-tag `latest` có thể thay đổi để trỏ tới version khác**, trong khi byte của một tarball cũ không đổi. Do đó, thay đổi metadata có thể thay đổi kết quả `npm install @acme/ui@latest` mà không cần thay nội dung package đã lưu. Để build có khả năng lặp lại, cần lockfile và chính sách registry tương ứng.
+An important scenario is that **the `latest` dist-tag can move to point to another version**, while the bytes of an older tarball remain unchanged. Hence, changing metadata can alter the result of `npm install @acme/ui@latest` without altering stored package content. For repeatable builds, lockfiles and corresponding registry policies are required.
 
-Ngoài ra, thông tin dependency trong `package.json` nằm bên trong tarball; metadata registry có thể chứa bản thể hiện riêng để phục vụ việc phân giải package. Hai nguồn có vai trò liên quan nhưng không phải cùng một đối tượng lưu trữ.
+Additionally, dependency info in `package.json` resides inside the tarball; registry metadata can hold a separate representation to support package resolution. Both sources play related roles but are not the same stored object.
 
-### 5.3. Docker / OCI: tag, manifest, digest và layer
+### 5.3. Docker / OCI: Tag, Manifest, Digest, and Layer
 
-Đối với Docker/OCI image, cần chú ý đến **cấu trúc tham chiếu theo nội dung**:
+For Docker/OCI images, pay attention to the **content-addressable reference structure**:
 
 ```mermaid
 flowchart TD
@@ -258,185 +258,185 @@ flowchart TD
     MAN --> L3
 ```
 
-- **Tag** là tên tham chiếu dễ đọc, ví dụ `1.4.0` hoặc `latest`; tùy chính sách registry, tag có thể được chuyển sang manifest khác.
-- **Manifest** là tài liệu JSON theo định dạng registry/OCI, khai báo config và các layer cần thiết; bản thân manifest cũng có byte và digest.
-- **Config và layer** là các blob có digest riêng. Nội dung có thể dùng lại giữa nhiều image, nên tổng kích thước image client thấy không bằng tổng dung lượng vật lý mới cần cấp phát.
-- **Digest** cho phép định danh một đối tượng nội dung cụ thể theo hàm băm; trong workflow cần tính bất biến, triển khai theo digest đáng tin cậy hơn chỉ dùng tag.
+- **Tag** is a human-readable reference name, such as `1.4.0` or `latest`; depending on registry policy, a tag can be reassigned to a different manifest.
+- **Manifest** is a JSON document per registry/OCI specification declaring the config and required layers; the manifest itself also has bytes and a digest.
+- **Config and layers** are blobs with their own digests. Content can be reused across multiple images, so total image size seen by clients does not equal total new physical space required.
+- **Digest** identifies a specific content object via cryptographic hash; in workflows requiring immutability, deploying by digest is more reliable than using tags alone.
 
-Ví dụ image được ghi nhận trong manifest triển khai:
+Example image recorded in a deployment manifest:
 
 ```text
 registry.example/team/api@sha256:<digest-64-hex>
 ```
 
-*Chuỗi trên là khuôn dạng minh họa, không phải digest thực tế để pull.*
+*The string above is an illustrative format, not a real digest to pull.*
 
-Đừng nhầm hai lớp tham chiếu:
+Do not confuse two reference layers:
 
-1. Ở **giao thức Docker/OCI**, tag trỏ đến manifest; manifest trỏ đến config/layer bằng digest.
-2. Ở **lớp lưu trữ Nexus**, hệ thống còn quản lý repository, quyền, ánh xạ nội dung và backend blob store. Digest mà client thấy **không nhất thiết là đường dẫn file vật lý** trên ổ đĩa Nexus.
+1. At the **Docker/OCI protocol layer**, a tag points to a manifest; a manifest points to config/layers by digest.
+2. At the **Nexus storage layer**, the system also manages repositories, permissions, content mappings, and the blob store backend. Client-visible digests **are not necessarily physical file paths** on the Nexus disk.
 
-Để chạy Docker registry qua Nexus, endpoint, TLS, reverse proxy hoặc connector cần được cấu hình phù hợp với Docker client và phiên bản Nexus. Một URL Maven/npm dạng `/repository/<name>/` không được tự động áp dụng nguyên xi cho mọi Docker deployment.
+To run a Docker registry via Nexus, endpoints, TLS, reverse proxy, or connectors must be configured appropriately for the Docker client and Nexus version. A Maven/npm-style URL like `/repository/<name>/` does not automatically apply verbatim to every Docker deployment.
 
-### 5.4. So sánh nhanh
+### 5.4. Quick Comparison
 
-| Định dạng | Khóa định danh mà client quan tâm | Metadata giúp phân giải | Nội dung cần đọc/lưu |
+| Format | Client-facing identifier keys | Metadata enabling resolution | Content to read/store |
 | --- | --- | --- | --- |
-| Maven | `groupId:artifactId:version[:classifier]` và packaging | POM, danh sách version/snapshot, thông tin repository | JAR/WAR, POM, checksum và asset liên quan |
-| npm | Tên package, version, dist-tag | Package document/packument, dependency, URL tarball | Tarball `.tgz` và nội dung metadata được phục vụ |
-| Docker / OCI | Tên image, tag hoặc digest | Tag → manifest; manifest → config/layer | Manifest, config, layer và blob theo digest |
+| Maven | `groupId:artifactId:version[:classifier]` and packaging | POM, version/snapshot lists, repository info | JAR/WAR, POM, checksums, and related assets |
+| npm | Package name, version, dist-tag | Package document/packument, dependencies, tarball URL | `.tgz` tarball and served metadata content |
+| Docker / OCI | Image name, tag, or digest | Tag → manifest; manifest → config/layers | Manifest, config, layers, and digest-addressed blobs |
 
-Cách thiết kế của từng định dạng quyết định **cái gì là một asset**, **cái gì là metadata theo giao thức** và **cách client tham chiếu đến dữ liệu**. Không nên thiết kế retention, backup hoặc kiểm tra tính toàn vẹn bằng giả định một định dạng giống định dạng khác.
+Each format’s design determines **what constitutes an asset**, **what constitutes protocol metadata**, and **how clients reference data**. Do not design retention, backup, or integrity checks assuming one format behaves like another.
 
-## 6. Hosted, proxy và group ảnh hưởng mối quan hệ dữ liệu ra sao?
+## 6. How Do Hosted, Proxy, and Group Affect Data Relationships?
 
-### 6.1. Hosted repository
+### 6.1. Hosted Repository
 
-Hosted lưu artifact do tổ chức publish. Nexus quản lý thông tin phiên bản, đường dẫn asset và tham chiếu blob tương ứng để hỗ trợ download, kiểm soát quyền, search và cleanup. Khi cần rollback, điều quan trọng là **giữ cả bộ nội dung cần thiết và quan hệ metadata**, cùng khả năng biết pipeline nào đã sinh ra artifact.
+Hosted stores artifacts published by the organization. Nexus manages version info, asset paths, and corresponding blob references to support downloads, access control, search, and cleanup. When rollback is needed, it is critical to **retain both the required content set and metadata relationships**, along with knowing which pipeline produced the artifact.
 
-### 6.2. Proxy repository
+### 6.2. Proxy Repository
 
-Proxy là lớp trung gian và cache trước repository bên ngoài. Khi một dependency được yêu cầu:
+A proxy acts as an intermediary and cache in front of an external repository. When a dependency is requested:
 
-1. Nexus xét nội dung/metadata cache và chính sách làm mới.
-2. Nếu cần, Nexus kết nối upstream để lấy thông tin hoặc nội dung.
-3. Dữ liệu được phục vụ và có thể được cache cho các yêu cầu tương lai theo hành vi định dạng/cấu hình.
+1. Nexus checks cached content/metadata and refresh policies.
+2. If needed, Nexus connects to upstream to retrieve information or content.
+3. Data is served and may be cached for future requests per format/configuration behavior.
 
-Vì vậy, cache có thể chứa **một phần** các package và metadata từng được yêu cầu. Có metadata về phiên bản ở upstream không bảo đảm mọi byte của phiên bản đó đang nằm cục bộ. Khi mất upstream, package chưa cache có thể không tải được; một số metadata cần refresh cũng có thể gây khác biệt trong phân giải.
+Consequently, the cache may hold a **partial subset** of previously requested packages and metadata. Having metadata about an upstream version does not guarantee all bytes of that version reside locally. When upstream is unavailable, uncached packages may fail to download; certain metadata needing refresh can also affect resolution.
 
-**Tình huống:** metadata upstream vừa thêm một phiên bản mới, nhưng Nexus đang giữ cache metadata cũ. Client có thể không nhìn thấy phiên bản mới ngay; kiểm tra chính sách TTL/refresh, upstream và cơ chế cache thay vì sửa trực tiếp cơ sở dữ liệu.
+**Scenario:** upstream metadata just added a new version, while Nexus still holds stale cached metadata. Clients may not see the new version right away; check TTL/refresh policies, upstream, and cache behavior rather than editing the database directly.
 
-### 6.3. Group repository
+### 6.3. Group Repository
 
-Group tạo endpoint đọc tổng hợp các repository thành viên tương thích định dạng. Khi client hỏi một path hoặc package, Nexus phân giải qua tập thành viên theo cơ chế của định dạng/cấu hình.
+A group creates a consolidated read endpoint across format-compatible member repositories. When a client requests a path or package, Nexus resolves across the member set according to format/configuration rules.
 
-**Group không phải bản sao vật lý độc lập** chứa mọi byte của hosted/proxy thành viên. Quan hệ logic group → repository thành viên → asset → blob giúp hiểu vì sao thay đổi cấu hình thành viên hoặc thứ tự phân giải có thể ảnh hưởng artifact được client nhìn thấy, dù byte ở các repository nguồn vẫn còn.
+**A group is not an independent physical copy** containing all bytes of its hosted/proxy members. The logical chain group → member repository → asset → blob explains why changing member configuration or resolution order can alter the artifact seen by clients, even though bytes in the source repositories remain untouched.
 
-## 7. Tính nhất quán: có metadata chưa chắc có nội dung, và ngược lại
+## 7. Consistency: Having Metadata Does Not Guarantee Content, and Vice Versa
 
-Do metadata và nội dung có vòng đời lưu trữ khác nhau, các lỗi có thể biểu hiện khác nhau.
+Because metadata and content have different storage lifecycles, failures can manifest in different ways.
 
-| Tình huống | Triệu chứng có thể gặp | Cách điều tra phù hợp |
+| Scenario | Possible symptoms | Appropriate investigation |
 | --- | --- | --- |
-| Metadata/asset còn, blob bị mất hoặc không đọc được | Search vẫn thấy version nhưng download lỗi | Kiểm tra log, health blob store, dung lượng và backup; liên hệ quy trình khôi phục được hỗ trợ |
-| Blob còn, tham chiếu metadata bị mất | Dung lượng còn chiếm chỗ nhưng path không phân giải được | Đối chiếu backup/restore và công cụ quản trị được hỗ trợ; không tự chèn bản ghi DB |
-| Chỉ mục tìm kiếm chậm cập nhật | Search chưa thấy artifact, nhưng URL chính xác có thể tải được | Kiểm tra API, trạng thái tác vụ/index và phiên bản Nexus trước khi kết luận mất dữ liệu |
-| Proxy metadata đã cũ hoặc cache miss | Không thấy version mới, lỗi upstream hoặc timeout | Kiểm tra kết nối upstream, cache và chính sách metadata theo định dạng |
-| Artifact bị thay thế dưới cùng tag/version | Client khác nhau có thể lấy nội dung không mong đợi | Đối chiếu digest/checksum, cấu hình quyền ghi và chính sách bất biến |
-| Cleanup chọn nhầm bản cần giữ | Artifact đang dùng trong production biến mất khỏi endpoint | Kiểm tra quy tắc retention, danh sách đang triển khai và bản backup trước khi điều chỉnh |
+| Metadata/asset intact, blob missing or unreadable | Search still shows version, but download fails | Check logs, blob store health, capacity, and backups; follow supported recovery procedures |
+| Blob intact, metadata reference lost | Storage space still occupied, but path cannot resolve | Check backup/restore and supported admin tools; do not manually insert DB records |
+| Search index slow to update | Search does not yet show artifact, though exact URL downloads | Check API, task/index status, and Nexus version before concluding data loss |
+| Stale proxy metadata or cache miss | New version not visible, upstream error or timeout | Check upstream connectivity, cache, and format metadata policies |
+| Artifact replaced under the same tag/version | Different clients pull unexpected content | Compare digests/checksums, write permissions, and immutability policies |
+| Cleanup targets versions that should be kept | Artifact in production use disappears from endpoint | Review retention rules, active deployment inventory, and backups before adjusting |
 
-**Lưu ý về giao dịch:** cập nhật dữ liệu và metadata cần được Nexus điều phối. Không nên mặc định hai nơi có transaction nguyên tử chung hay mọi lỗi giữa chừng đều được tự sửa. Khi có mất điện, hết dung lượng, lỗi backend hoặc thao tác khôi phục không nhất quán, cần xem log và tài liệu vận hành cho đúng phiên bản/edition, dùng API/task được hỗ trợ, tránh sửa blob store hoặc cơ sở dữ liệu bằng tay.
+**Note on transactions:** updates to data and metadata must be orchestrated by Nexus. Do not assume both places share an atomic transaction or that mid-flight failures self-heal automatically. After power loss, disk exhaustion, backend errors, or inconsistent restores, inspect logs and operational documentation for the exact version/edition, use supported APIs/tasks, and avoid editing the blob store or database by hand.
 
-### 7.1. Phân biệt “mất nội dung” với “không tìm thấy”
+### 7.1. Distinguishing “Content Lost” from “Not Found”
 
-Ba câu hỏi điều tra theo thứ tự:
+Three investigation questions in order:
 
-1. **Có được truy cập không?** Kiểm tra authentication, authorization, endpoint, tên repository, kiểu định dạng và chứng chỉ TLS. `401`/`403` có thể là vấn đề danh tính/quyền, không phải mất blob.
-2. **Có phân giải được tài nguyên logic không?** Kiểm tra chính xác name, version, classifier, tag/digest, URL và thông tin từ API/UI phù hợp. `404` chưa đủ để kết luận lỗi vật lý.
-3. **Nếu tham chiếu tồn tại, blob có đọc được và đúng byte không?** Dùng log, các công cụ kiểm tra được hỗ trợ, checksum/digest và quy trình backup/restore đã kiểm thử để xác minh.
+1. **Is access permitted?** Check authentication, authorization, endpoint, repository name, format type, and TLS certificates. `401`/`403` may indicate an identity/permission issue rather than a missing blob.
+2. **Can the logical resource be resolved?** Check the exact name, version, classifier, tag/digest, URL, and info from the appropriate API/UI. A `404` alone is not enough to conclude physical data loss.
+3. **If the reference exists, is the blob readable with the right bytes?** Use logs, supported verification tools, checksums/digests, and tested backup/restore procedures to verify.
 
-Lỗi HTTP `5xx` có thể đến từ nhiều tầng khác nhau (server, blob store, upstream, proxy ngược); phải đọc thông báo và ngữ cảnh, không suy nguyên nhân chỉ từ mã trạng thái.
+HTTP `5xx` errors can originate from multiple layers (server, blob store, upstream, reverse proxy); read error messages and context rather than guessing root cause from the status code alone.
 
-### 7.2. Bất biến artifact và tính tái lập build
+### 7.2. Artifact Immutability and Build Reproducibility
 
-Cùng một tên phiên bản không đảm bảo cùng byte nếu quy trình cho phép ghi đè. Muốn có kết quả tái lập:
+Having the same version name does not guarantee identical bytes if the workflow allows overwrites. To achieve reproducible results:
 
-- Khóa phiên bản dependency theo cơ chế của hệ sinh thái (Maven pin version, npm lockfile, Docker digest khi cần).
-- Xác định repository chính thức và tránh các nguồn có cùng tên nhưng khác nội dung.
-- Cấm hoặc hạn chế ghi đè các bản release cần bất biến; snapshots/tags thử nghiệm có vòng đời riêng.
-- Lưu checksum/digest cùng thông tin CI run, commit, kiểm thử và môi trường triển khai.
-- Giữ artifact trong thời hạn phù hợp với chính sách rollback.
+- Pin dependency versions using ecosystem mechanisms (Maven version pinning, npm lockfiles, Docker digests where needed).
+- Designate authoritative repositories and avoid sources sharing names with differing contents.
+- Prohibit or restrict overwriting releases that require immutability; experimental snapshots/tags have separate lifecycles.
+- Store checksums/digests alongside CI run, commit, test, and deployment environment metadata.
+- Retain artifacts long enough to satisfy rollback policies.
 
-Metadata giúp **tìm và liên kết**, digest giúp **xác định byte**, còn kiểm soát pipeline giúp **đảm bảo cách byte được tạo và phê duyệt**. Cần đủ cả ba khi yêu cầu truy xuất và kiểm toán phát hành.
+Metadata helps **locate and link**, digests help **verify bytes**, and pipeline controls **govern how bytes are built and approved**. All three are needed when release traceability and auditing are required.
 
-## 8. Cleanup, xóa và thu hồi dung lượng
+## 8. Cleanup, Deletion, and Space Reclamation
 
-Một cleanup policy thường dựa trên thuộc tính/metadata của asset hoặc component, ví dụ tuổi, thời điểm sử dụng hoặc đặc tính định dạng theo khả năng được phiên bản Nexus hỗ trợ. Khi asset bị xóa ở mức logic, dữ liệu lưu trữ vật lý có thể chưa được thu hồi ngay.
+A cleanup policy typically evaluates asset or component metadata/attributes—such as age, last-used time, or format-specific criteria supported by the Nexus version. When an asset is logically deleted, physical storage space may not be reclaimed right away.
 
 ```mermaid
 flowchart LR
-    POLICY["Policy và thông tin sử dụng/version"] --> SELECT["Xác định nội dung đủ điều kiện xóa"]
-    SELECT --> LOGIC["Xóa/đánh dấu xóa theo cơ chế Nexus"]
-    LOGIC --> RECLAIM["Tác vụ dọn blob / compact phù hợp"]
-    RECLAIM --> SPACE["Dung lượng vật lý có thể được thu hồi"]
+    POLICY["Policy and usage/version info"] --> SELECT["Identify content eligible for deletion"]
+    SELECT --> LOGIC["Delete/mark deleted via Nexus mechanism"]
+    LOGIC --> RECLAIM["Appropriate blob cleanup / compact task"]
+    RECLAIM --> SPACE["Physical space can be reclaimed"]
 ```
 
-Vì blob có thể được dùng lại, hoặc backend có cơ chế xóa trễ, **không cộng kích thước tất cả tag/image rồi xem đó là dung lượng chắc chắn thu hồi được**. Cần theo dõi không gian sử dụng trên backend sau cleanup và tính tới trường hợp dọn dẹp nền cần thời gian hoặc tác vụ riêng.
+Because blobs may be shared or backends may use deferred deletion, **do not sum the sizes of all tags/images and treat that as guaranteed reclaimable space**. Monitor backend usage after cleanup and account for background tasks needing time or separate execution.
 
-**Ví dụ nguy hiểm:** hệ thống tự xóa mọi Docker tag cũ hơn 14 ngày, trong khi production đang chạy image 30 ngày tuổi. Khi cần scale-out hoặc rollback, registry có thể không còn cung cấp nội dung cần thiết. Phải bổ sung danh sách artifact/digest đang được triển khai và cửa sổ giữ rollback vào chính sách.
+**Hazardous example:** a system automatically deletes every Docker tag older than 14 days, while production is running a 30-day-old image. During scale-out or rollback, the registry may no longer supply the required content. Actively deployed artifact/digest lists and rollback retention windows must be factored into policies.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Phân chia retention giữa snapshot, artifact thử nghiệm và release cần giữ dài hạn.
-- Kiểm tra tác động trước khi áp dụng cleanup diện rộng.
-- Theo dõi repository tăng trưởng, dung lượng backend, thời gian/tình trạng tác vụ cleanup.
-- Không dùng lệnh hệ điều hành xóa file trong blob store như một “cleanup” thay thế cho Nexus.
+- Separate retention across snapshots, experimental artifacts, and releases needing long-term retention.
+- Assess impact before applying broad cleanup rules.
+- Monitor repository growth, backend storage, and cleanup task duration/status.
+- Never use OS commands to delete files inside the blob store as a “cleanup” substitute for Nexus.
 
-## 9. Sao lưu và khôi phục: bảo vệ mối liên hệ, không chỉ bảo vệ byte
+## 9. Backup and Restore: Protect the Relationship, Not Just the Bytes
 
-Giả sử chỉ sao lưu thư mục chứa blob mà không sao lưu các thành phần metadata/cấu hình cần thiết. Sau sự cố, có thể còn phần lớn byte artifact nhưng không khôi phục được các repository và tham chiếu mà client cần để tải chúng. Chiều ngược lại, bản sao database/metadata mà thiếu blob sẽ có thông tin về artifact nhưng không còn nội dung để phục vụ.
+Suppose you back up only the blob directory without backing up the required metadata/configuration components. After an outage, most artifact bytes may survive, yet you cannot restore the repositories and references clients need to download them. Conversely, a database/metadata backup without blobs contains artifact records with no content left to serve.
 
-Một phương án phục hồi phải bảo vệ **một trạng thái hệ thống nhất quán**, bao gồm các thành phần mà kiến trúc Nexus và phiên bản triển khai yêu cầu:
+A recovery strategy must protect **a consistent system state**, covering the components required by your Nexus architecture and deployment version:
 
-- **Nội dung blob store** và các phụ thuộc lưu trữ liên quan.
-- **Metadata/cơ sở dữ liệu** dùng để phân giải repository, component/asset và vị trí nội dung.
-- **Cấu hình hệ thống** cần thiết để tái lập endpoint, kết nối, chính sách, tài khoản dịch vụ và các tích hợp (bảo vệ secret theo quy trình riêng).
-- **Thông tin ngoài Nexus** nếu cần tái dựng lịch sử phát hành, ví dụ CI run, commit, manifest triển khai hoặc kết quả kiểm thử.
+- **Blob store content** and related storage dependencies.
+- **Metadata/database** used to resolve repositories, components/assets, and content locations.
+- **System configuration** needed to rebuild endpoints, connections, policies, service accounts, and integrations (protecting secrets via dedicated processes).
+- **External information outside Nexus** if needed to reconstruct release history—such as CI runs, commits, deployment manifests, or test results.
 
-Sao lưu blob và metadata tại **hai thời điểm không nhất quán** có thể tạo bản khôi phục chứa tham chiếu mồ côi hoặc nội dung không được tham chiếu. Do đó, nên dùng quy trình backup/snapshot **được nhà cung cấp hỗ trợ cho phiên bản, backend và mô hình triển khai cụ thể**; phối hợp checkpoint/quiesce nếu phương án yêu cầu và kiểm tra khả năng restore. Không áp dụng tùy tiện một cách copy file khi server đang ghi dữ liệu liên tục.
+Backing up blobs and metadata at **two inconsistent points in time** can yield a restored state with orphaned references or unreferenced content. Therefore, use **vendor-supported backup/snapshot procedures for the specific version, backend, and deployment model**; coordinate checkpoints/quiescing if required and test restore capability. Never rely on ad-hoc file copying while the server is continuously writing data.
 
-### 9.1. Bài diễn tập restore tối thiểu
+### 9.1. Minimum Restore Drill
 
-1. Xác định **RPO** (mức mất dữ liệu cho phép) và **RTO** (thời gian phục hồi mục tiêu).
-2. Chọn một bản backup có thông tin phiên bản/config khớp với môi trường kiểm thử cách ly.
-3. Restore các thành phần theo đúng quy trình được hỗ trợ; khởi động và kiểm tra health.
-4. Đăng nhập bằng danh tính thử nghiệm, xem danh sách repository, kiểm tra quyền đọc.
-5. Tải một phiên bản Maven, một npm tarball và một image bằng digest đã được ghi nhận từ trước.
-6. Đối chiếu checksum/digest và xác nhận pipeline thử nghiệm có thể sử dụng artifact phục hồi.
-7. Ghi nhận thời gian, lỗi, dữ liệu không khôi phục được và cải tiến runbook.
+1. Define **RPO** (acceptable data loss) and **RTO** (target recovery time).
+2. Select a backup whose version/config metadata matches an isolated test environment.
+3. Restore components following supported procedures; start Nexus and check health.
+4. Log in with a test identity, inspect the repository list, and verify read permissions.
+5. Download a known Maven version, an npm tarball, and an image by previously recorded digest.
+6. Verify checksums/digests and confirm a test pipeline can consume the restored artifacts.
+7. Record duration, errors, and unrecoverable data, and refine the runbook.
 
-Không nên chỉ kết luận restore thành công vì tiến trình Nexus đã khởi động hoặc trang quản trị đã truy cập được. **Phải kiểm chứng đường truy xuất từ metadata đến nội dung thật**.
+Do not declare a restore successful merely because the Nexus process started or the admin UI is reachable. **You must verify the retrieval path from metadata down to actual content.**
 
-### 9.2. Không nhầm backup với cache
+### 9.2. Do Not Confuse Backups with Caches
 
-Proxy repository có thể cache lại dữ liệu công khai khi upstream còn tồn tại, nhưng:
+A proxy repository can re-cache public data while upstream exists, however:
 
-- Upstream có thể bị xóa, thay đổi, giới hạn truy cập hoặc mất kết nối.
-- Artifact nội bộ ở hosted không có nơi nào khác để lấy lại nếu không lưu bản nguồn độc lập.
-- Metadata cache, trạng thái phiên bản và quy trình cấp quyền có thể ảnh hưởng khả năng tái tạo.
+- Upstream may be deleted, altered, access-restricted, or unreachable.
+- Internal artifacts in hosted have nowhere else to be fetched from if no independent source backup is kept.
+- Cached metadata, version state, and authorization workflows can affect reproducibility.
 
-Vì vậy, phạm vi backup phải do yêu cầu kinh doanh, khả năng tái tạo và chính sách dữ liệu quyết định; không được giả định mọi thứ trong proxy đều bỏ qua được hoặc mọi artifact đều dễ build lại.
+Therefore, backup scope must be driven by business requirements, reproducibility, and data policies; do not assume everything in a proxy is expendable or every artifact is easy to rebuild.
 
-## 10. Quan sát và vận hành dựa trên quan hệ metadata–blob
+## 10. Observability and Operations Grounded in the Metadata–Blob Relationship
 
-Khi Nexus phục vụ nhiều nhóm phát triển, nên theo dõi tối thiểu:
+When Nexus serves multiple development teams, monitor at minimum:
 
-| Chỉ số / kiểm tra | Ý nghĩa đối với quan hệ metadata–blob |
+| Metric / check | Significance for metadata–blob relationship |
 | --- | --- |
-| Tỷ lệ download thành công, lỗi `4xx/5xx` | Phát hiện vấn đề phân giải, quyền, upstream hoặc đọc nội dung |
-| Độ trễ metadata và download | Phân biệt chậm phân giải/version với chậm truyền blob lớn |
-| Dung lượng blob store và xu hướng tăng | Phát hiện retention chưa hiệu quả hoặc nguy cơ đầy đĩa |
-| Tình trạng DB, lưu trữ và tác vụ nền | Phát hiện tầng metadata hoặc blob có vấn đề |
-| Lỗi proxy/upstream và cache miss | Xác định phần phụ thuộc vào nguồn bên ngoài |
-| Kết quả backup/restore định kỳ | Chứng minh có thể khôi phục cùng lúc tham chiếu và byte |
-| Tỷ lệ checksum/digest mismatch khi kiểm tra | Phát hiện lỗi toàn vẹn hoặc phân phối sai artifact |
+| Download success rate, `4xx/5xx` errors | Detects resolution, permission, upstream, or content-read issues |
+| Metadata vs. download latency | Distinguishes slow version/metadata resolution from slow large-blob transfers |
+| Blob store usage and growth trend | Identifies ineffective retention or disk exhaustion risk |
+| DB, storage, and background task health | Detects issues at the metadata or blob layer |
+| Proxy/upstream errors and cache misses | Identifies external source dependencies |
+| Periodic backup/restore test results | Proves references and bytes can be restored together |
+| Checksum/digest mismatch rate on checks | Detects integrity failures or wrong artifact delivery |
 
-**Runbook mẫu: “Artifact hiển thị trong UI nhưng tải lỗi”**
+**Sample runbook: “Artifact appears in UI but download fails”**
 
-1. Ghi lại repository, format, version, URL/manifest digest, thời điểm và CI run liên quan.
-2. Thử bằng một tài khoản đọc hợp lệ, xác nhận endpoint, role và đường dẫn.
-3. Đối chiếu metadata/UI/API với yêu cầu của client và log Nexus quanh thời điểm lỗi.
-4. Kiểm tra tình trạng lưu trữ backend, dung lượng đĩa, lỗi I/O và lỗi upstream nếu qua proxy.
-5. Nếu nghi mất blob hoặc hỏng tham chiếu, dừng thao tác dọn dẹp/migration có thể làm tình hình xấu hơn; xác minh backup và áp dụng công cụ/quy trình hỗ trợ đúng phiên bản.
-6. Khi phục hồi xong, tải nội dung thật, kiểm checksum/digest và chạy lại pipeline tiêu biểu.
+1. Record the repository, format, version, URL/manifest digest, timestamp, and related CI run.
+2. Test with a valid read account, confirming endpoint, role, and path.
+3. Cross-check metadata/UI/API against the client request and Nexus logs around the error time.
+4. Inspect backend storage health, disk capacity, I/O errors, and upstream errors if using a proxy.
+5. If missing blobs or broken references are suspected, halt cleanup/migration tasks that could worsen the state; check backups and apply version-appropriate supported tools/procedures.
+6. Once recovered, download the real content, verify checksum/digest, and rerun a representative pipeline.
 
-Không thao tác trực tiếp trên các bảng DB nội bộ, file blob hoặc cấu trúc chứa metadata để sửa đường dẫn. Những thay đổi này có thể phá vỡ đồng bộ hoặc bị phiên bản Nexus sau không nhận diện.
+Never manipulate internal DB tables, blob files, or metadata structures directly to patch paths. Such edits can break synchronization or fail recognition in future Nexus versions.
 
-## 11. Bài tập tình huống
+## 11. Case Exercises
 
-### Bài tập 1 — Xác định đâu là byte, đâu là metadata
+### Exercise 1 — Identify What Is Bytes vs. Metadata
 
-Một pipeline ghi nhận:
+A pipeline records:
 
 ```text
 Repository: maven-releases
@@ -447,34 +447,34 @@ File:       payment-core-1.4.0.jar
 CI run:     build-8174
 ```
 
-Hãy chỉ ra dữ liệu nào là byte artifact, thông tin nào hỗ trợ phân giải asset và thông tin nào cần CI duy trì để truy xuất nguồn gốc.
+Identify which data represents artifact bytes, which supports asset resolution, and which CI must maintain for provenance.
 
-**Đáp án gợi ý:** nội dung file JAR là byte thực; repository, tọa độ, path và checksum giúp nhận diện/xác thực asset; build-8174 là tham chiếu thuộc luồng CI/provenance. Không kết luận rằng mọi thông tin đều thuộc một bảng metadata hoặc đều nằm trong một blob duy nhất.
+**Suggested answer:** the JAR file content is the actual bytes; repository, coordinates, path, and checksum identify/verify the asset; `build-8174` is a CI/provenance reference. Do not conclude that all items reside in a single metadata table or a single blob.
 
-### Bài tập 2 — Tình huống Docker tag thay đổi
+### Exercise 2 — Changing Docker Tag Scenario
 
-Ngày thứ Hai, tag `team/api:stable` trỏ đến manifest digest A. Ngày thứ Ba, cùng tag được chuyển sang digest B. Sáng thứ Tư, một pod mới pull `:stable`.
+On Monday, tag `team/api:stable` points to manifest digest A. On Tuesday, the same tag is moved to digest B. On Wednesday morning, a new pod pulls `:stable`.
 
-**Câu hỏi:** có thể đảm bảo pod mới dùng đúng byte của A không? Nếu muốn bảo đảm cùng image giữa staging và production, lưu và truyền nhận dạng nào?
+**Question:** can we guarantee the new pod runs the exact bytes of A? To ensure the same image across staging and production, which identifier should be stored and passed?
 
-**Đáp án gợi ý:** không thể đảm bảo nếu tag được phép thay đích. Dùng tham chiếu bằng **manifest digest** (ví dụ `image@sha256:...`), lưu digest đã kiểm thử và kiểm tra quyền/retention để nội dung đó vẫn tải được. Với image đa kiến trúc, chú ý digest của index/manifest list và manifest theo nền tảng.
+**Suggested answer:** no guarantee if tags are allowed to change targets. Reference by **manifest digest** (for example `image@sha256:...`), store the tested digest, and check permissions/retention so that content remains pullable. For multi-architecture images, note the digest of the index/manifest list versus platform-specific manifests.
 
-### Bài tập 3 — Khôi phục chỉ từ blob store
+### Exercise 3 — Restoring Only from the Blob Store
 
-Sau sự cố, đội vận hành còn bản sao blob store của ngày hôm qua nhưng mất metadata/cơ sở dữ liệu liên quan đến các repository. Hãy nêu hai rủi ro và thiết kế thêm ba kiểm tra cho backup sau này.
+After an outage, operations has yesterday’s blob store copy but lost the metadata/database for the repositories. State two risks and design three additional checks for future backups.
 
-**Đáp án gợi ý:** không phân giải được path/version đến blob, thiếu trạng thái repository/quyền; các blob hiện diện không chứng minh release tải lại được. Thực hiện backup nhất quán DB–blob–config theo quy trình hỗ trợ, restore thử trên môi trường cách ly, tải package Maven/npm/Docker và kiểm chứng checksum/digest.
+**Suggested answer:** inability to resolve paths/versions to blobs, and missing repository state/permissions; present blobs do not prove releases can be re-downloaded. Perform consistent DB–blob–config backups via supported procedures, rehearse restores in an isolated environment, download Maven/npm/Docker packages, and verify checksums/digests.
 
-### Bài tập 4 — Phân loại nguyên nhân
+### Exercise 4 — Classifying Causes
 
-Một phiên bản npm xuất hiện khi tìm kiếm nhưng `npm install` thất bại. Hãy nêu ít nhất bốn nhóm nguyên nhân cần kiểm tra trước khi tuyên bố “blob đã hỏng”.
+An npm version appears in search results, yet `npm install` fails. List at least four cause categories to check before declaring “the blob is corrupted.”
 
-**Đáp án gợi ý:** URL/registry và xác thực, quyền đọc repository, metadata dist/tarball không khớp hoặc cache lỗi thời, upstream không khả dụng, lỗi mạng/TLS, chính sách cleanup, lỗi đọc blob hoặc mất dung lượng. Thu thập log và kết quả request thực tế để phân biệt.
+**Suggested answer:** registry URL and authentication, repository read permission, mismatched dist/tarball metadata or stale cache, unavailable upstream, network/TLS errors, cleanup policy, or blob read failure/disk exhaustion. Collect logs and actual request responses to differentiate.
 
-## 12. Tổng kết
+## 12. Summary
 
-Trong Nexus Repository, **metadata cho biết artifact là gì, được tìm ở đâu, thuộc repository nào và liên hệ với phiên bản ra sao**; **blob store cung cấp nội dung byte để client tải về**. Hai lớp chỉ có giá trị khi quan hệ giữa chúng nhất quán và có khả năng phục hồi.
+In Nexus Repository, **metadata tells what an artifact is, where to find it, which repository owns it, and how it relates to versions**; **the blob store supplies the byte content for clients to download**. Both layers are only valuable when the relationship between them is consistent and recoverable.
 
-Với Maven, POM và metadata phiên bản hỗ trợ phân giải JAR và dependency; với npm, package metadata và dist-tags dẫn tới tarball; với Docker/OCI, tag dẫn tới manifest, từ đó đến config và layer theo digest. Hosted/proxy/group bổ sung các cách lưu, cache và tổng hợp tài nguyên, nhưng không loại bỏ nhu cầu kiểm soát toàn vẹn, quyền truy cập và vòng đời artifact.
+With Maven, POMs and version metadata enable resolving JARs and dependencies; with npm, package metadata and dist-tags lead to tarballs; with Docker/OCI, tags resolve to manifests, and from there to configs and layers by digest. Hosted/proxy/group add mechanisms for storing, caching, and aggregating resources, without removing the need for integrity controls, access management, and artifact lifecycle governance.
 
-Đối với vận hành CI/CD, nguyên tắc quan trọng nhất là: **xác định artifact bằng định danh và checksum/digest phù hợp; quản lý nội dung qua API/quy trình được hỗ trợ; sao lưu và kiểm chứng restore cả metadata lẫn blob; luôn kiểm tra khả năng tải byte thật trước khi tuyên bố một bản phát hành đã an toàn.**
+For CI/CD operations, the most important rule is: **identify artifacts with appropriate identifiers and checksums/digests; manage content through supported APIs/workflows; back up and test-restore both metadata and blobs; and always verify real byte downloads before declaring a release safe.**

@@ -1,31 +1,31 @@
-# Kiểm tra cấu hình khi triển khai bằng WAR hoặc ứng dụng Spring Boot
+# Checking Configuration When Deploying as a WAR or Spring Boot App
 
-Spring Web Flow chạy bên trong ứng dụng web Spring MVC. Một flow có thể được định nghĩa đúng nhưng vẫn không hoạt động sau khi triển khai nếu servlet không nhận request, flow registry không tìm thấy file định nghĩa, handler mapping bị cấu hình sai thứ tự hoặc view không được đóng gói vào artifact. Vì vậy, kiểm tra triển khai cần bao quát cả cấu hình Spring MVC, tài nguyên flow, view, session và môi trường servlet container.
+Spring Web Flow runs inside a Spring MVC web application. A flow may be defined properly and still fail after deployment if the servlet does not receive requests, the flow registry cannot find definition files, handler mappings are misordered, or views are missing from the packaged artifact. Therefore, deployment verification must cover Spring MVC configuration, flow resources, views, sessions, and the servlet container environment.
 
-Bài học thuộc chương **Tích hợp Spring MVC** của module **Spring Web Flow**. Module này hướng dẫn mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Spring MVC Integration** chapter of the **Spring Web Flow** module. The module teaches modeling multi-step web journeys with states, events, transitions, and subflows; practicing form binding, validation, scope and session management, Spring MVC integration, testing, and recovering flows on errors.
 
-## 1. Các thành phần phải hoạt động cùng nhau
+## 1. Components That Must Work Together
 
-Khi một request đi vào flow, Spring MVC tiếp nhận request qua DispatcherServlet. Handler mapping nhận diện URL thuộc flow và chọn FlowHandlerAdapter. Adapter chuyển request cho FlowExecutor, thành phần điều phối việc khôi phục hoặc khởi chạy flow execution. Flow registry cung cấp định nghĩa flow; flow builder services cung cấp các dịch vụ cần thiết khi xây dựng flow, chẳng hạn view factory và conversion service.
+When a request enters a flow, Spring MVC accepts the request via `DispatcherServlet`. Handler mapping recognizes the URL as belonging to a flow and picks `FlowHandlerAdapter`. The adapter passes the request to `FlowExecutor`, which coordinates restoring or launching the flow execution. The flow registry provides flow definitions; flow builder services supply components needed while building flows, such as the view factory and conversion service.
 
-Các thành phần chính:
+Primary components:
 
-| Thành phần | Vai trò khi triển khai |
+| Component | Role during deployment |
 |---|---|
-| DispatcherServlet | Điểm tiếp nhận request của Spring MVC |
-| FlowHandlerMapping | Nhận diện URL được ánh xạ tới flow |
-| FlowHandlerAdapter | Chuyển request đã định tuyến tới FlowExecutor |
-| FlowExecutor | Khởi chạy hoặc tiếp tục flow execution |
-| FlowDefinitionRegistry | Đăng ký và tra cứu định nghĩa flow |
-| FlowExecutionRepository | Lưu và khôi phục trạng thái flow execution giữa các request |
-| FlowBuilderServices | Cung cấp dịch vụ dùng khi xây dựng flow, như view factory và conversion service |
-| ViewResolver / view technology | Tìm và render view mà flow yêu cầu |
+| `DispatcherServlet` | Spring MVC request entry point |
+| `FlowHandlerMapping` | Recognizes URLs mapped to flows |
+| `FlowHandlerAdapter` | Forwards routed requests to `FlowExecutor` |
+| `FlowExecutor` | Launches or resumes flow executions |
+| `FlowDefinitionRegistry` | Registers and looks up flow definitions |
+| `FlowExecutionRepository` | Saves and restores flow execution state across requests |
+| `FlowBuilderServices` | Supplies services used when building flows, such as view factory and conversion service |
+| `ViewResolver` / view technology | Locates and renders views requested by flows |
 
-Có thể hình dung luồng request:
+Request path overview:
 
 ~~~mermaid
 flowchart TD
-    A["Trình duyệt gửi request"] --> B["Servlet container"]
+    A["Browser sends request"] --> B["Servlet container"]
     B --> C["DispatcherServlet"]
     C --> D["FlowHandlerMapping"]
     D --> E["FlowHandlerAdapter"]
@@ -33,17 +33,17 @@ flowchart TD
     F --> G["FlowExecutionRepository"]
     F --> H["FlowDefinitionRegistry"]
     F --> I["Flow state / event / transition"]
-    I --> J["ViewResolver và view"]
-    J --> K["Response về trình duyệt"]
+    I --> J["ViewResolver and view"]
+    J --> K["Response to browser"]
 ~~~
 
-FlowHandlerMapping và FlowHandlerAdapter là cầu nối giữa Spring MVC và Web Flow. Nếu thiếu một trong hai hoặc chúng không cùng tham chiếu đúng registry/executor, URL flow có thể bị xử lý như một controller thông thường hoặc không tìm được handler.
+`FlowHandlerMapping` and `FlowHandlerAdapter` are the bridge between Spring MVC and Web Flow. If either is missing or references the wrong registry/executor, flow URLs can be routed to a regular controller or fail with no handler found.
 
-## 2. Kiểm tra cấu hình khi đóng gói WAR truyền thống
+## 2. Checking Configuration in Traditional WAR Packaging
 
-Với ứng dụng Spring MVC triển khai thành WAR lên Tomcat, Jetty hoặc servlet container tương thích, cần xác nhận servlet được đăng ký và Spring application context được khởi tạo đúng.
+For a Spring MVC application deployed as a WAR to Tomcat, Jetty, or a compatible servlet container, verify that the servlet is registered and the Spring application context initializes properly.
 
-Một cấu hình web.xml điển hình:
+Typical `web.xml` configuration:
 
 ~~~xml
 <web-app>
@@ -77,18 +77,18 @@ Một cấu hình web.xml điển hình:
 </web-app>
 ~~~
 
-Đây là ví dụ tối giản để minh họa hai application context:
+This minimal example illustrates the two application contexts:
 
-- Root context được tạo bởi ContextLoaderListener, thường chứa service, repository và các bean dùng chung.
-- DispatcherServlet tạo servlet context, chứa cấu hình Spring MVC như handler mapping, handler adapter và view resolver.
-- Servlet context có thể sử dụng bean từ root context thông qua quan hệ context cha - con.
-- Các bean FlowHandlerMapping và FlowHandlerAdapter phải được đăng ký trong context mà DispatcherServlet dùng để định tuyến và xử lý request. Flow registry và executor có thể được đặt trong cùng context hoặc context cha mà servlet context nhìn thấy được.
+- The root context is created by `ContextLoaderListener`, typically holding services, repositories, and shared beans.
+- `DispatcherServlet` creates the servlet context, holding Spring MVC configuration such as handler mappings, handler adapters, and view resolvers.
+- The servlet context can access beans from the root context via the parent–child context hierarchy.
+- `FlowHandlerMapping` and `FlowHandlerAdapter` beans must be registered in the context `DispatcherServlet` uses to route and handle requests. The flow registry and executor can live in that same context or in a parent context visible to the servlet context.
 
-Không nên khai báo cùng một bean ở cả root context và servlet context nếu không có chủ đích, vì có thể tạo hai instance với trạng thái hoặc cấu hình khác nhau.
+Do not declare the same bean in both the root context and servlet context unintentionally, as that can create two instances with different state or configuration.
 
-### Cấu hình flow registry và handler
+### Flow Registry and Handler Configuration
 
-Một ví dụ cấu hình XML cho Web Flow:
+Example XML configuration for Web Flow:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry"
@@ -109,19 +109,19 @@ Một ví dụ cấu hình XML cho Web Flow:
 </bean>
 ~~~
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-1. Namespace và schema Web Flow được khai báo đúng trong file XML chứa cấu hình.
-2. base-path trỏ tới thư mục thực sự chứa flow definition trong WAR đã đóng gói.
-3. flow-location-pattern khớp tên file flow, ví dụ booking-flow.xml.
-4. FlowHandlerMapping tham chiếu đúng flowRegistry.
-5. FlowHandlerAdapter tham chiếu đúng flowExecutor.
-6. Thứ tự FlowHandlerMapping cho phép nó nhận diện URL flow trước các mapping tổng quát có thể bắt cùng đường dẫn.
-7. Các view được tham chiếu trong flow definition tồn tại và được view resolver xử lý.
+1. Web Flow namespace and schema are declared properly in the configuration XML file.
+2. `base-path` points to the actual directory containing flow definitions inside the packaged WAR.
+3. `flow-location-pattern` matches flow filenames, such as `booking-flow.xml`.
+4. `FlowHandlerMapping` references the right `flowRegistry`.
+5. `FlowHandlerAdapter` references the right `flowExecutor`.
+6. `FlowHandlerMapping`'s order lets it recognize flow URLs before catch-all mappings that might match the same path.
+7. Views referenced in flow definitions exist and are resolved by the view resolver.
 
-Giá trị order phụ thuộc vào toàn bộ các handler mapping trong ứng dụng. Ví dụ đặt -1 giúp mapping flow có độ ưu tiên cao hơn mapping mặc định có order 0; hãy kiểm tra lại nếu ứng dụng đã có mapping tùy chỉnh với độ ưu tiên cao hơn.
+The `order` value depends on all handler mappings in the application. Setting `-1`, for example, gives the flow mapping higher priority than default mappings at order `0`; double-check if your application already registers custom mappings with higher priority.
 
-Với JSP, view resolver thường trỏ tới thư mục không cho phép truy cập trực tiếp từ trình duyệt:
+For JSP, the view resolver typically points to a directory blocked from direct browser access:
 
 ~~~xml
 <bean class="org.springframework.web.servlet.view.InternalResourceViewResolver">
@@ -130,13 +130,13 @@ Với JSP, view resolver thường trỏ tới thư mục không cho phép truy 
 </bean>
 ~~~
 
-Ví dụ view booking/review có thể được ánh xạ thành /WEB-INF/views/booking/review.jsp. Đường dẫn thực tế phải khớp cách ứng dụng tổ chức view và cách flow khai báo view.
+For instance, view `booking/review` maps to `/WEB-INF/views/booking/review.jsp`. The actual path must match how the application organizes views and how flows declare them.
 
-## 3. Kiểm tra cấu hình khi chạy bằng Spring Boot
+## 3. Checking Configuration When Running with Spring Boot
 
-Spring Boot tự cấu hình DispatcherServlet và nhiều thành phần Spring MVC cơ bản. Tuy nhiên, không nên mặc định rằng mọi cấu hình Spring Web Flow đã tự xuất hiện chỉ vì thêm dependency. Ứng dụng vẫn phải đăng ký flow registry, flow executor, FlowHandlerMapping và FlowHandlerAdapter theo phiên bản thư viện đang dùng.
+Spring Boot auto-configures `DispatcherServlet` and many core Spring MVC components. However, never assume all Spring Web Flow configuration appears automatically just by adding the dependency. The application must still register the flow registry, flow executor, `FlowHandlerMapping`, and `FlowHandlerAdapter` according to your library version.
 
-Một cách tích hợp là giữ cấu hình Web Flow trong XML rồi import vào application context của Boot:
+One integration approach keeps Web Flow configuration in XML and imports it into Boot's application context:
 
 ~~~java
 @SpringBootApplication
@@ -149,7 +149,7 @@ public class BookingApplication {
 }
 ~~~
 
-File XML được import phải chứa các bean registry/executor và handler mapping/adapter cần thiết. Nếu dùng Java configuration, có thể khai báo hai bean MVC sau khi đã có FlowDefinitionRegistry và FlowExecutor:
+The imported XML file must declare the required registry/executor and handler mapping/adapter beans. With Java configuration, you can declare the two MVC beans once `FlowDefinitionRegistry` and `FlowExecutor` are available:
 
 ~~~java
 @Configuration
@@ -174,46 +174,46 @@ public class WebFlowMvcConfiguration {
 }
 ~~~
 
-Đoạn Java chỉ thể hiện phần kết nối Spring MVC. Ứng dụng vẫn cần tạo FlowDefinitionRegistry, FlowExecutor và cấu hình flow builder services phù hợp. API khởi tạo registry và builder có thể khác theo phiên bản Spring Web Flow, vì vậy hãy dùng đúng tài liệu của phiên bản đã chọn.
+The Java snippet shows only the Spring MVC wiring. The application still needs to create `FlowDefinitionRegistry`, `FlowExecutor`, and configure `FlowBuilderServices` appropriately. APIs for creating registries and builders can differ across Spring Web Flow versions, so follow the documentation for your chosen version.
 
-Không thêm @EnableWebMvc một cách máy móc vào ứng dụng Boot. Annotation này chuyển quyền cấu hình MVC sang ứng dụng và có thể làm một phần auto-configuration của Boot không còn được áp dụng. Chỉ dùng khi chủ động quản lý toàn bộ cấu hình MVC và đã kiểm tra các cấu hình view, static resource, message converter và handler mapping cần thiết.
+Never add `@EnableWebMvc` mechanically to a Boot application. That annotation hands full MVC configuration control back to the application and can disable parts of Boot's MVC auto-configuration. Use it only when intentionally managing all MVC configuration and verifying all views, static resources, message converters, and handler mappings.
 
-## 4. Chọn vị trí flow definition và view cho từng kiểu đóng gói
+## 4. Choosing Flow Definition and View Locations per Packaging Style
 
-Một lỗi thường gặp là cấu hình đường dẫn tài nguyên chạy được trong môi trường IDE nhưng không tồn tại sau khi đóng gói.
+A frequent mistake is resource path configuration that works in the IDE but vanishes after packaging.
 
-| Kiểu triển khai | Vị trí tài nguyên thường dùng | Điểm cần xác minh |
+| Deployment type | Typical resource locations | What to verify |
 |---|---|---|
-| WAR truyền thống | Flow dưới /WEB-INF/flows, view JSP dưới /WEB-INF/views | Các file được đưa vào đúng vị trí trong WAR |
-| Boot executable JAR | Flow definition trong classpath, ví dụ src/main/resources/flows | Registry dùng đường dẫn classpath và pattern khớp tài nguyên trong JAR |
-| Boot executable WAR | Flow definition trong classpath hoặc vị trí web application được cấu hình có chủ đích | Kiểm tra cả cách chạy bằng java -jar và khi triển khai vào servlet container |
+| Traditional WAR | Flows under `/WEB-INF/flows`, JSP views under `/WEB-INF/views` | Files land in the expected paths inside the WAR |
+| Boot executable JAR | Flow definitions on classpath, e.g., `src/main/resources/flows` | Registry uses classpath paths and patterns match resources in the JAR |
+| Boot executable WAR | Flow definitions on classpath or explicitly configured web app location | Test both running via `java -jar` and deploying to a servlet container |
 
-Nếu flow definition nằm trong src/main/resources/flows, registry có thể dùng base path theo classpath, chẳng hạn classpath:/flows. Cần xác minh pattern quét tài nguyên hoạt động với cách đóng gói đang dùng, đặc biệt khi chạy từ JAR. Không nên giả định một đường dẫn /WEB-INF/... luôn có thể truy cập như file hệ thống trong executable JAR.
+If flow definitions reside in `src/main/resources/flows`, the registry can use a classpath base path such as `classpath:/flows`. Verify that resource-scanning patterns work with your packaging format, especially when running from a JAR. Never assume `/WEB-INF/...` paths are always accessible as filesystem paths inside an executable JAR.
 
-Với view JSP, cần chú ý giới hạn đóng gói của Spring Boot: JSP không phù hợp với executable JAR chạy bằng embedded container. Nếu cần JSP, thường triển khai dưới dạng WAR với servlet container hỗ trợ JSP. Nếu muốn chạy executable JAR, hãy cân nhắc view technology được hỗ trợ tốt trong mô hình đó, chẳng hạn Thymeleaf, và cấu hình view resolver tương ứng.
+For JSP views, note Spring Boot's packaging limitation: JSPs are poorly suited to executable JARs running embedded containers. When JSPs are required, deploy as a WAR onto a servlet container that supports JSP. If deploying as an executable JAR, prefer a view technology well supported in that model, such as Thymeleaf, with the matching view resolver configured.
 
-Ngoài flow definition và view, hãy kiểm tra các tài nguyên liên quan:
+Beyond flow definitions and views, verify related resources:
 
-- File message bundle phục vụ thông báo validation và nhãn giao diện.
-- Template, fragment và static resource như CSS, JavaScript, hình ảnh.
-- File cấu hình locale, timezone và conversion service nếu flow sử dụng.
-- Tài nguyên upload hoặc file mẫu mà action trong flow cần đọc.
-- Tên flow ID, tên view và đường dẫn tương đối giữa các flow/subflow.
+- Message bundles for validation messages and UI labels.
+- Templates, fragments, and static assets such as CSS, JavaScript, and images.
+- Locale, timezone, and conversion service configuration files if used by flows.
+- Uploaded files or template files read by flow actions.
+- Flow IDs, view names, and relative paths across flows/subflows.
 
-## 5. Kiểm tra dependency và tương thích phiên bản
+## 5. Checking Dependencies and Version Compatibility
 
-Spring Web Flow phụ thuộc vào Spring Framework, Spring MVC và Servlet API. Trước khi triển khai, cần kiểm tra các phiên bản có tương thích với nhau hay không.
+Spring Web Flow depends on Spring Framework, Spring MVC, and the Servlet API. Before deploying, verify that all versions are mutually compatible.
 
-Các điểm cần rà soát:
+Points to review:
 
-- Phiên bản Spring Web Flow tương thích với phiên bản Spring Framework và Spring MVC mà ứng dụng sử dụng.
-- Spring Boot BOM quản lý các dependency Spring Boot, nhưng không nên mặc định BOM đó đã quản lý phiên bản Spring Web Flow. Kiểm tra dependency management và khai báo phiên bản Web Flow rõ ràng nếu cần.
-- Phiên bản Java phù hợp với yêu cầu của Spring Framework và Spring Boot đã chọn.
-- Servlet API phải cùng hệ namespace mà container và thư viện sử dụng. Không trộn javax.servlet và jakarta.servlet trong cùng một cấu hình không tương thích.
-- Trong WAR chạy trên container bên ngoài, servlet container dependency thường được đánh dấu provided để không đóng gói một bản servlet container thứ hai vào ứng dụng.
-- Tránh đưa nhiều phiên bản khác nhau của cùng thư viện Spring vào WAR hoặc executable JAR.
+- The Spring Web Flow version is compatible with the Spring Framework and Spring MVC versions in use.
+- Spring Boot's BOM manages Boot dependencies, but never assume it manages the Spring Web Flow version. Inspect dependency management and declare the Web Flow version explicitly if needed.
+- The Java version satisfies the requirements of the chosen Spring Framework and Spring Boot versions.
+- The Servlet API matches the namespace used by your container and libraries. Never mix `javax.servlet` and `jakarta.servlet` incompatibly.
+- In a WAR deployed to an external container, servlet container dependencies are normally scoped as `provided` so a second servlet container is not packaged into the app.
+- Avoid bundling multiple differing versions of the same Spring library inside a WAR or executable JAR.
 
-Với Maven, dependency Web Flow có thể được khai báo như sau; phiên bản cần chọn theo ma trận tương thích của dự án:
+With Maven, the Web Flow dependency can be declared as follows, selecting the version per your project's compatibility matrix:
 
 ~~~xml
 <dependency>
@@ -223,127 +223,127 @@ Với Maven, dependency Web Flow có thể được khai báo như sau; phiên b
 </dependency>
 ~~~
 
-Đừng chỉ kiểm tra dependency tree ở máy phát triển. Hãy kiểm tra artifact cuối để phát hiện thư viện bị loại trừ, trùng phiên bản hoặc thiếu trong quá trình đóng gói.
+Do not inspect the dependency tree only on a developer machine. Inspect the final packaged artifact to catch excluded, duplicate-version, or missing libraries.
 
-## 6. Cấu hình servlet mapping và thứ tự handler
+## 6. Servlet Mapping and Handler Ordering
 
-FlowHandlerMapping cần nhận các URL thuộc flow trước khi một handler mapping tổng quát xử lý chúng. Nếu controller có mapping rộng như /**, hoặc có mapping cùng đường dẫn với flow, request có thể bị định tuyến sai.
+`FlowHandlerMapping` must match flow URLs before a catch-all handler mapping intercepts them. If a controller has a broad mapping such as `/**` or shares the flow's path, requests can be misrouted.
 
-Khi rà soát, hãy kiểm tra:
+When reviewing, check:
 
-1. URL flow có được nhận diện bởi FlowHandlerMapping không?
-2. Thứ tự handler mapping có ưu tiên đúng không?
-3. URL controller và URL flow có bị trùng không?
-4. Servlet mapping có đúng với context path và servlet path khi deploy không?
-5. Static resource có bị handler mapping flow nhận nhầm không?
-6. Các URL forward tới JSP có còn hoạt động không?
+1. Are flow URLs recognized by `FlowHandlerMapping`?
+2. Is handler mapping order prioritized properly?
+3. Do any controller URLs collide with flow URLs?
+4. Does the servlet mapping match the deployed context path and servlet path?
+5. Are static resources accidentally captured by the flow handler mapping?
+6. Do internal forwards to JSPs still work?
 
-Với ứng dụng Spring MVC thông thường, servlet mapping / thường dễ phối hợp với view resolver hơn mapping /*. Mapping /* có thể can thiệp vào request forward tới JSP và các servlet khác, dẫn tới lỗi render khó phát hiện. Nếu ứng dụng có nhiều DispatcherServlet hoặc servlet riêng, hãy xác định rõ servlet nào chịu trách nhiệm xử lý flow.
+In typical Spring MVC apps, servlet mapping `/` integrates more cleanly with view resolvers than `/*`. Mapping `/*` can intercept forwarded requests to JSPs and other servlets, causing subtle rendering failures. If the app has multiple `DispatcherServlet` instances or separate servlets, clarify which servlet owns flows.
 
-## 7. Session, execution repository và triển khai nhiều node
+## 7. Sessions, Execution Repository, and Multi-Node Deployment
 
-Flow execution cần được lưu và khôi phục giữa các request. Cấu hình repository và conversation manager quyết định trạng thái execution được quản lý ra sao. Trong cấu hình web phổ biến, dữ liệu conversation gắn với HTTP session, vì vậy session timeout hoặc mất session có thể khiến người dùng không tiếp tục được flow cũ.
+Flow executions must be persisted and restored across requests. Repository and conversation manager configuration governs how execution state is managed. In common web setups, conversation state is stored in the HTTP session, so session timeouts or lost sessions prevent users from resuming older flows.
 
-Trong môi trường có load balancer và nhiều node:
+In load-balanced multi-node environments:
 
-- Nếu session lưu trong bộ nhớ của từng node, cần cơ chế định tuyến ổn định như session affinity để request của cùng session đến đúng node.
-- Nếu hạ tầng hỗ trợ session dùng chung hoặc replication, hãy xác minh dữ liệu session và đối tượng được lưu có thể được tuần tự hóa theo yêu cầu của nền tảng.
-- Kiểm tra chính sách timeout, cookie session, HTTPS và cấu hình SameSite phù hợp với cách ứng dụng được truy cập.
-- Không lưu dữ liệu nghiệp vụ lớn hoặc bí mật dài hạn vào flow scope hay session chỉ để tránh truy vấn lại.
-- Nếu cần tiếp tục hồ sơ sau khi session hết hạn, hãy lưu bản nháp bền vững trong database và tạo flow execution mới sau khi xác thực người dùng.
+- If sessions live in each node's local memory, enable sticky routing such as session affinity so requests for a session reach the same node.
+- If infrastructure provides shared sessions or replication, verify that session data and stored objects are serializable per platform requirements.
+- Verify timeout policies, session cookies, HTTPS, and `SameSite` settings match how the app is accessed.
+- Never store large business payloads or long-lived secrets in flow scope or session just to avoid re-querying.
+- If users must resume applications after session expiration, save durable drafts in a database and launch a fresh flow execution after authenticating the user.
 
-Session affinity giúp các request tiếp tục truy cập cùng trạng thái trong mô hình session cục bộ, nhưng không thay thế thiết kế phục hồi khi node dừng hoặc session hết hạn. Hãy thử nghiệm hành vi khi một node bị restart và khi người dùng tiếp tục một URL execution cũ.
+Session affinity keeps requests hitting the same state in local-session models, but it does not replace recovery design when a node restarts or a session expires. Test both node-restart behavior and resuming a stale execution URL.
 
-## 8. Bảo mật request và dữ liệu của flow
+## 8. Request and Data Security for Flows
 
-Các URL flow vẫn là endpoint của ứng dụng web và cần được bảo vệ theo cùng chính sách bảo mật với các controller khác.
+Flow URLs are web application endpoints and must follow the same security policies as other controllers.
 
-- Áp dụng authentication và authorization cho URL khởi chạy flow cũng như URL tiếp tục execution.
-- Với form POST, giữ bảo vệ CSRF của Spring Security và bảo đảm token được render vào form.
-- Không loại trừ toàn bộ đường dẫn flow khỏi security filter chain chỉ để tránh lỗi binding.
-- Kiểm tra quyền truy cập tài nguyên trong service nghiệp vụ ở mỗi bước quan trọng; biết execution key không đồng nghĩa có quyền đọc hoặc sửa dữ liệu.
-- Escape nội dung render và encode dữ liệu đưa vào URL.
-- Dùng HTTPS, cookie session an toàn và giới hạn thời gian tồn tại của session theo chính sách ứng dụng.
-- Với upload file, kiểm tra kích thước, loại nội dung và quyền truy cập; không dựa vào tên file do client gửi.
+- Enforce authentication and authorization on both flow launch URLs and execution continuation URLs.
+- For POST forms, keep Spring Security CSRF protection enabled and ensure tokens render in forms.
+- Never exclude all flow paths from the security filter chain simply to bypass binding issues.
+- Enforce resource access permissions in business services at every critical step; knowing an execution key does not imply permission to read or mutate data.
+- Escape rendered content and encode data embedded in URLs.
+- Use HTTPS, secure session cookies, and session lifetimes matching application policy.
+- For file uploads, validate size, content type, and permissions; never trust client-supplied filenames.
 
-Nếu dùng filter như CharacterEncodingFilter, security filter hoặc multipart support, kiểm tra thứ tự filter để request được giải mã, xác thực và phân tích multipart trước khi flow xử lý dữ liệu. Với Spring Boot, cấu hình filter và multipart nên dùng cơ chế cấu hình của Boot thay vì đăng ký thêm một servlet hoặc filter trùng lặp.
+When using filters such as `CharacterEncodingFilter`, security filters, or multipart support, verify filter ordering so requests are decoded, authenticated, and multipart-parsed before flows process data. With Spring Boot, configure filters and multipart support using Boot's configuration properties/beans rather than registering duplicate servlets or filters.
 
-## 9. Kiểm tra view resolver và tích hợp MVC
+## 9. Checking View Resolvers and MVC Integration
 
-Một flow có thể chạy qua state đúng nhưng vẫn trả lỗi khi render vì view resolver không tìm thấy template hoặc tên view không khớp. Hãy kiểm tra:
+A flow can advance through the right states and still fail on render if the view resolver cannot locate templates or view names mismatch. Check:
 
-- View ID trong flow definition có được ánh xạ tới đúng file JSP/template không?
-- Prefix và suffix của view resolver có khớp vị trí tài nguyên sau đóng gói không?
-- JSP có nằm dưới WEB-INF để không bị truy cập trực tiếp ngoài luồng MVC không?
-- Message source có được nạp để hiển thị lỗi conversion và validation không?
-- Locale resolver có tạo locale mong muốn cho người dùng không?
-- Conversion service được cấu hình cho flow builder có chứa converter cần thiết không?
-- Static resources có được phục vụ qua đường dẫn và handler phù hợp không?
+- Do view IDs in flow definitions map to the right JSP/template files?
+- Do view resolver prefixes and suffixes match packaged resource locations?
+- Are JSPs kept under `WEB-INF` so they cannot be accessed directly outside MVC?
+- Is the message source loaded to render conversion and validation errors?
+- Does the locale resolver produce the expected user locale?
+- Does the conversion service configured on the flow builder contain required converters?
+- Are static resources served through matching paths and handlers?
 
-Đối với ứng dụng Boot, hãy kiểm tra cấu hình view technology sau khi chạy từ artifact thực tế. Một trang hoạt động trong IDE không chứng minh view sẽ được tìm thấy khi chạy từ JAR/WAR hoặc trong servlet container bên ngoài.
+For Spring Boot apps, verify view technology configuration when running from the actual packaged artifact. A page working in the IDE does not prove views will be found when running from a JAR/WAR or an external servlet container.
 
-## 10. Quy trình kiểm tra trước và sau triển khai
+## 10. Pre- and Post-Deployment Verification Workflow
 
-Có thể chia kiểm tra thành ba giai đoạn.
+Verification can be split into three stages.
 
-**Trước khi đóng gói**
+**Before packaging**
 
-1. Xác nhận dependency và phiên bản Spring Web Flow, Spring MVC, Spring Boot, Java và Servlet API tương thích.
-2. Kiểm tra FlowDefinitionRegistry tìm thấy tất cả flow definition và subflow.
-3. Kiểm tra FlowExecutor, FlowHandlerMapping, FlowHandlerAdapter và thứ tự mapping.
-4. Kiểm tra view resolver, conversion service, message source và security.
-5. Chạy flow test cho các đường đi chính, validation lỗi và event không hợp lệ.
+1. Confirm compatible versions of dependencies: Spring Web Flow, Spring MVC, Spring Boot, Java, and Servlet API.
+2. Verify `FlowDefinitionRegistry` locates all flow definitions and subflows.
+3. Verify `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and mapping order.
+4. Verify view resolvers, conversion services, message sources, and security.
+5. Run flow tests covering happy paths, validation errors, and invalid events.
 
-**Sau khi tạo artifact**
+**After building the artifact**
 
-1. Mở WAR/JAR và xác nhận flow definition, view, message bundle và dependency cần thiết có mặt.
-2. Kiểm tra không có dependency Spring hoặc Servlet API bị đóng gói trùng phiên bản.
-3. Kiểm tra cấu hình đường dẫn tài nguyên tương ứng với kiểu đóng gói.
-4. Với JSP, xác nhận ứng dụng được đóng gói theo kiểu triển khai hỗ trợ JSP.
+1. Inspect the WAR/JAR to confirm flow definitions, views, message bundles, and required dependencies are present.
+2. Verify no duplicate versions of Spring or Servlet API dependencies are packaged.
+3. Verify resource path configuration matches the packaging layout.
+4. For JSP, verify the app is packaged in a deployment format supporting JSP.
 
-**Sau khi triển khai lên môi trường**
+**After deploying to the environment**
 
-1. Kiểm tra log khởi động để xác nhận registry và flow builder được tạo thành công.
-2. Truy cập URL khởi chạy một flow và xác nhận view đầu tiên được render.
-3. Gửi event qua form và liên kết để xác nhận execution được tiếp tục.
-4. Thử validation thất bại, quay lại, hủy và hoàn tất flow.
-5. Kiểm tra request sau session timeout và URL execution cũ.
-6. Thử nhiều tab và request đồng thời.
-7. Nếu chạy nhiều node, kiểm tra định tuyến session và hành vi khi node restart.
-8. Kiểm tra log, health endpoint và thông báo lỗi để bảo đảm không lộ stack trace hoặc dữ liệu nhạy cảm.
+1. Inspect startup logs to confirm the registry and flow builder initialized cleanly.
+2. Visit a flow launch URL and verify the initial view renders.
+3. Submit events via forms and links to confirm executions resume.
+4. Test validation failures, back navigation, cancellation, and completion.
+5. Test requests after session timeout and stale execution URLs.
+6. Test multiple tabs and concurrent requests.
+7. If running multiple nodes, test session routing and node-restart behavior.
+8. Check logs, health endpoints, and error messages to ensure no stack traces or sensitive data leak.
 
-Bảng chẩn đoán nhanh:
+Quick troubleshooting table:
 
-| Triệu chứng | Khu vực cần kiểm tra đầu tiên |
+| Symptom | First area to inspect |
 |---|---|
-| URL flow trả về 404 | FlowHandlerMapping, flow ID, servlet mapping và flow registry |
-| URL bị controller xử lý | Thứ tự handler mapping và các mapping wildcard |
-| Flow không khởi chạy | Flow definition location, registry và log khởi tạo |
-| Flow chạy nhưng không render được view | View ID, view resolver và vị trí template/JSP |
-| Lỗi khi gửi form | FlowExecutionUrl, event ID, binding, converter, validation và CSRF |
-| Chạy được ở IDE nhưng lỗi khi đóng gói | Resource path, WAR/JAR contents và dependency |
-| Request sau một thời gian không tiếp tục được | Session timeout, execution repository và conversation lifecycle |
-| Lỗi chỉ xuất hiện khi chạy nhiều node | Session affinity, session replication và khả năng tuần tự hóa |
+| Flow URL returns 404 | `FlowHandlerMapping`, flow ID, servlet mapping, and flow registry |
+| URL handled by a controller | Handler mapping order and wildcard mappings |
+| Flow fails to launch | Flow definition location, registry, and startup logs |
+| Flow runs but fails to render view | View ID, view resolver, and template/JSP location |
+| Error when submitting form | `flowExecutionUrl`, event ID, binding, converters, validation, and CSRF |
+| Works in IDE but fails when packaged | Resource paths, WAR/JAR contents, and dependencies |
+| Requests fail to resume after a pause | Session timeout, execution repository, and conversation lifecycle |
+| Errors appear only in multi-node setup | Session affinity, session replication, and serializability |
 
-## 11. Checklist triển khai
+## 11. Deployment Checklist
 
-Trước khi phát hành, có thể dùng checklist sau để rà soát:
+Before releasing, review using this checklist:
 
-- [ ] Flow registry tìm thấy flow gốc và subflow.
-- [ ] Flow executor được cấu hình với đúng registry.
-- [ ] FlowHandlerMapping và FlowHandlerAdapter được đăng ký trong MVC context phù hợp.
-- [ ] Thứ tự mapping không xung đột với controller hoặc mapping tổng quát.
-- [ ] Servlet mapping và context path đúng với môi trường triển khai.
-- [ ] Flow definition, JSP/template, message bundle và static resource có trong artifact.
-- [ ] View resolver, conversion service và locale resolver hoạt động.
-- [ ] Dependency Spring, Web Flow, Java và Servlet API tương thích.
-- [ ] Security, CSRF, HTTPS và session cookie được cấu hình.
-- [ ] Session timeout và lỗi execution hết hạn có đường xử lý rõ ràng.
-- [ ] Các luồng chính, validation, nhiều tab và request đồng thời đã được kiểm thử.
-- [ ] Artifact đã được chạy thử trong môi trường gần với production.
+- [ ] Flow registry locates root flows and subflows.
+- [ ] Flow executor is configured with the right registry.
+- [ ] `FlowHandlerMapping` and `FlowHandlerAdapter` are registered in the appropriate MVC context.
+- [ ] Mapping order does not conflict with controllers or catch-all mappings.
+- [ ] Servlet mapping and context path match the deployment environment.
+- [ ] Flow definitions, JSPs/templates, message bundles, and static resources are present in the artifact.
+- [ ] View resolvers, conversion service, and locale resolver work properly.
+- [ ] Spring, Web Flow, Java, and Servlet API dependencies are compatible.
+- [ ] Security, CSRF, HTTPS, and session cookies are configured.
+- [ ] Session timeouts and expired-execution errors have clear handling paths.
+- [ ] Primary paths, validation, multiple tabs, and concurrent requests are tested.
+- [ ] The packaged artifact has been tested in a production-like environment.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Triển khai Spring Web Flow thành công đòi hỏi sự phối hợp giữa servlet container, Spring MVC, flow registry, flow executor, execution repository và view technology. Với WAR truyền thống, cần kiểm tra web.xml, application context và vị trí tài nguyên trong web application. Với Spring Boot, DispatcherServlet được auto-configure nhưng phần tích hợp Web Flow vẫn cần được đăng ký và kiểm tra rõ ràng.
+Successful Spring Web Flow deployment requires coordination across the servlet container, Spring MVC, flow registry, flow executor, execution repository, and view technology. For traditional WARs, verify `web.xml`, application contexts, and resource locations inside the web application. For Spring Boot, `DispatcherServlet` is auto-configured, yet Web Flow integration still must be explicitly registered and verified.
 
-Hãy xác minh artifact thực tế thay vì chỉ dựa vào cấu hình trong IDE. Khi flow definition, handler mapping, view resolver, session, dependency và bảo mật đều được kiểm tra sau đóng gói, các hành trình nhiều bước sẽ có khả năng hoạt động ổn định hơn khi chuyển từ môi trường phát triển sang môi trường triển khai.
+Always test the actual packaged artifact rather than relying solely on IDE runs. When flow definitions, handler mappings, view resolvers, sessions, dependencies, and security are all verified after packaging, multi-step journeys operate reliably as they move from development into deployment.

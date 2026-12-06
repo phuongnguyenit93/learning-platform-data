@@ -1,58 +1,58 @@
-# Tách dữ liệu do người gọi cung cấp với thông tin trung gian bổ sung
+# Separating Caller-Supplied Data from Intermediary-Added Information
 
-Khi một HTTP request đến ứng dụng Java, bạn có thể thấy `Host`, `Origin`, `Authorization`, `X-Forwarded-For`, `Forwarded`, `Via`, `traceparent` và một địa chỉ IP của kết nối. Nếu coi tất cả những dữ liệu đó là “thông tin gốc về người dùng” thì dễ đưa ra quyết định sai về **định tuyến, phân quyền, cache, redirect và bảo mật**. Ngược lại, nếu coi mọi header bắt đầu bằng `X-Forwarded-` là do proxy đáng tin tạo ra, một client có thể tự gửi header giả để đánh lừa ứng dụng.
+When an HTTP request arrives at a Java application, you may see `Host`, `Origin`, `Authorization`, `X-Forwarded-For`, `Forwarded`, `Via`, `traceparent`, and a connection IP address. Treating all of that as “original user information” leads to flawed decisions in **routing, authorization, caching, redirects, and security**. Conversely, assuming every header starting with `X-Forwarded-` was created by a trusted proxy lets a client inject spoofed headers to trick the application.
 
-**Nguyên tắc trung tâm:** cần phân biệt **dữ liệu người gọi đã khai báo**, **thông tin quan sát được ở kết nối hiện tại**, **metadata do từng trung gian bổ sung hoặc biến đổi**, và **ngữ cảnh đã được một thành phần đáng tin xác minh**. Đây không đơn thuần là chuyện đọc tên header; là thiết kế **ranh giới tin cậy (trust boundary)** giữa client, CDN, proxy, gateway và origin server.
+**Core principle:** distinguish **caller-declared data**, **observations from the current connection**, **metadata added or modified by intermediaries**, and **context verified by a trusted component**. This is not merely reading header names; it is designing a **trust boundary** among clients, CDNs, proxies, gateways, and origin servers.
 
-Bài thuộc chương **Yêu cầu HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu học phần là hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, đồng thời thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải. Chủ đề này nối các phần đó bằng câu hỏi: **“Ai đã nói điều này, nói tại chặng nào, và server có căn cứ gì để tin?”**
+This lesson belongs to the **HTTP Requests** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module's goal is understanding the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, while practicing analysis of caching, redirects, content negotiation, and transport errors. This topic ties those pieces together with the question: **“Who stated this, at which hop, and what basis does the server have to trust it?”**
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt dữ liệu **do caller gửi** với dữ liệu **do intermediary bổ sung**, đồng thời hiểu vì sao một header vẫn có thể bị giả mạo.
-- Đọc `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Via` và metadata truy vết đúng phạm vi.
-- Hiểu sự khác biệt giữa **remote peer IP**, **địa chỉ client được khai báo**, **scheme/authority công khai** và **danh tính đã xác thực**.
-- Thiết kế chính sách proxy đáng tin: **chặn đường đi vòng**, **loại bỏ header không đáng tin**, **tái tạo metadata**, và **kiểm tra quyền** ở nơi thích hợp.
-- Tránh lỗi host-header poisoning, giả IP, open redirect, nhầm tenant, rò rỉ token và cache sai biến thể.
-- Thực hành quan sát bằng HTTP, `curl` và Java/Spring Boot.
+- Distinguish **caller-sent** data from **intermediary-added** data, and understand why a header can still be forged.
+- Read `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Via`, and tracing metadata within their proper scope.
+- Understand the differences among **remote peer IP**, **declared client address**, **public scheme/authority**, and **authenticated identity**.
+- Design trusted-proxy policies: **block bypass paths**, **strip untrusted headers**, **reconstruct metadata**, and **enforce permissions** in the right place.
+- Avoid host-header poisoning, IP spoofing, open redirects, tenant confusion, token leakage, and wrong-variant caching.
+- Practice inspection using HTTP, `curl`, and Java/Spring Boot.
 
-## 1. Một request có thể chứa nhiều “lớp nguồn gốc”
+## 1. A request can carry multiple “layers of provenance”
 
-Giả sử browser trên mạng của người dùng gửi HTTPS tới CDN, CDN chuyển tới reverse proxy, rồi mới tới Java backend:
+Suppose a browser on a user's network sends HTTPS to a CDN, the CDN forwards to a reverse proxy, and finally it reaches a Java backend:
 
 ```mermaid
 flowchart LR
-    U["Người gọi / Browser"] -->|"HTTPS request"| C["CDN / WAF"]
+    U["Caller / Browser"] -->|"HTTPS request"| C["CDN / WAF"]
     C -->|"HTTP hop 2"| P["Reverse proxy"]
     P -->|"HTTP hop 3"| A["Java API"]
-    U -. "Method, URI, body, nhiều request fields" .-> C
+    U -. "Method, URI, body, many request fields" .-> C
     C -. "Forwarded metadata, trace context" .-> P
-    P -. "Metadata được chuẩn hóa / bổ sung" .-> A
+    P -. "Normalized / added metadata" .-> A
 ```
 
-Ứng dụng có thể thấy những nhóm thông tin sau:
+The application can see these groups of information:
 
-| Nhóm | Ví dụ | Nguồn thực tế và độ tin cậy |
+| Group | Example | Actual source and trustworthiness |
 |---|---|---|
-| **Dữ liệu yêu cầu nghiệp vụ** | Method `POST`, path `/orders`, query, JSON body | Do client tạo hoặc chịu ảnh hưởng từ trung gian; **phải kiểm tra cú pháp, schema và quyền**. |
-| **HTTP field do caller cung cấp** | `Accept`, `Authorization`, `Origin`, `User-Agent` | Nhận từ HTTP request; bản thân tên field **không chứng minh** ai đã đặt nó. |
-| **Đặc điểm của kết nối hiện tại** | IP peer, TLS trên chặng proxy → app | Do transport stack của **chặng hiện tại** quan sát; không mặc nhiên là kết nối trực tiếp từ người dùng cuối. |
-| **Metadata chuyển tiếp** | `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto` | Có thể được proxy thêm; cũng có thể được client tự khai nếu ingress không lọc. |
-| **Metadata proxy/tuyến** | `Via`, định danh edge, ID request nội bộ | Do intermediary quản lý theo chính sách; vẫn cần xác minh nguồn tin cậy. |
-| **Ngữ cảnh được xác thực** | Principal sau xác thực, tenant đã kiểm tra, claims token hợp lệ | Kết quả của **cơ chế xác thực/phân quyền**, không phải giá trị header bất kỳ. |
+| **Business request data** | Method `POST`, path `/orders`, query, JSON body | Created by client or influenced by intermediaries; **must validate syntax, schema, and permissions**. |
+| **Caller-supplied HTTP fields** | `Accept`, `Authorization`, `Origin`, `User-Agent` | Received from HTTP request; the field name itself **does not prove** who set it. |
+| **Current connection attributes** | Peer IP, TLS on proxy → app hop | Observed by the **current hop's** transport stack; not necessarily a direct connection from the end user. |
+| **Forwarding metadata** | `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto` | May be added by proxies; can also be self-declared by clients if ingress fails to filter. |
+| **Proxy/route metadata** | `Via`, edge identifier, internal request ID | Managed by intermediaries per policy; still requires verifying trusted source. |
+| **Authenticated context** | Post-auth principal, verified tenant, validated token claims | Output of **authentication/authorization mechanisms**, not an arbitrary header value. |
 
-Đặc biệt, **“đã xuất hiện trong request tại backend” không có nghĩa “do caller ban đầu gửi”**, và **“nằm trong header Forwarded” không có nghĩa “do proxy tin cậy xác nhận”**. Phần lớn HTTP fields đều có thể được client không phải browser tự tạo.
+Specifically, **“present in the request at the backend” does not mean “sent by the original caller”**, and **“inside the `Forwarded` header” does not mean “verified by a trusted proxy”**. Most HTTP fields can be fabricated directly by non-browser clients.
 
-### 1.1. “Origin” có hai cách dùng khác nhau
+### 1.1. “Origin” has two distinct meanings
 
-Trong HTTP, **origin server** là server có trách nhiệm cuối cùng đối với tài nguyên đích. Trong bảo mật trình duyệt, **web origin** lại là bộ ba **scheme, hostname, port** của một ngữ cảnh web, như `https://app.example.test`.
+In HTTP, the **origin server** is the server ultimately responsible for the target resource. In browser security, a **web origin** is the triple **scheme, hostname, port** of a web context, such as `https://app.example.test`.
 
-Header `Origin: https://app.example.test` mô tả web origin của ngữ cảnh khởi tạo request ở những trường hợp trình duyệt gửi field này; nó **không định danh origin server nhận request** và **không xác thực tài khoản người dùng**.
+The `Origin: https://app.example.test` header describes the web origin of the context initiating the request in cases where browsers send this field; it **does not identify the receiving origin server** and **does not authenticate a user account**.
 
-Giải thích hai nghĩa này trước khi đọc trace sẽ tránh nhầm “origin của trang web” với “origin backend” trong cấu hình proxy.
+Clarifying both meanings before reading traces prevents confusing “the web page's origin” with “the backend origin” in proxy configs.
 
-## 2. Những gì người gọi thường cung cấp: method, target và content
+## 2. What callers typically supply: method, target, and content
 
-Một HTTP/1.1 request thông thường:
+A standard HTTP/1.1 request:
 
 ```http
 POST /v1/orders?notify=true HTTP/1.1
@@ -64,34 +64,34 @@ Authorization: Bearer TOKEN_REDACTED
 {"sku":"sku-7","quantity":2}
 ```
 
-Đây là **biểu diễn logic dễ đọc**, lược bỏ framing content. Khi gửi HTTP/1.1 thật, thư viện phải tạo `Content-Length` đúng theo byte hoặc cơ chế framing hợp lệ khác.
+This is a **readable logical representation**, omitting content framing. When sending real HTTP/1.1, libraries must generate byte-accurate `Content-Length` or another valid framing mechanism.
 
-| Thành phần | Ý nghĩa khi đọc request | Cần xác minh tại backend |
+| Component | Meaning when reading request | Must verify at backend |
 |---|---|---|
-| `POST` | Client yêu cầu xử lý content theo ngữ nghĩa endpoint | Method có được hỗ trợ, có cần quyền thực hiện không? |
-| `/v1/orders?notify=true` | Target URI và tham số ứng dụng | URL encoding đúng, tham số hợp lệ, route đúng? |
-| `Host` | Authority đích ở HTTP/1.1 | Có thuộc danh sách host công khai hợp lệ và đúng route không? |
-| `Accept` | Loại biểu diễn **response** mong muốn | Endpoint hỗ trợ loại nào, cần `Vary` không? |
-| `Content-Type` | Media type của **request body** | Body thực sự đúng loại và schema không? |
-| `Authorization` | Credentials caller trình cho origin server | Token hợp lệ không, issuer/audience/scope/quyền thế nào? |
-| JSON body | Dữ liệu nghiệp vụ cần xử lý | Schema, quy tắc nghiệp vụ, object-level authorization, transaction? |
+| `POST` | Client requests processing content per endpoint semantics | Is method supported, and is permission required? |
+| `/v1/orders?notify=true` | Target URI and application parameters | Proper URL encoding, valid params, right route? |
+| `Host` | Target authority in HTTP/1.1 | In valid public host allowlist and right route? |
+| `Accept` | Desired **response** representation type | Which types endpoint supports; is `Vary` needed? |
+| `Content-Type` | Media type of **request body** | Does body match declared type and schema? |
+| `Authorization` | Credentials caller presents to origin server | Is token valid; what are issuer/audience/scopes/rights? |
+| JSON body | Business payload to process | Schema, business rules, object-level authorization, transactions? |
 
-**Đừng đánh đồng “dữ liệu caller gửi” với “dữ liệu đáng tin”**. Ngay cả method và path đúng cú pháp vẫn có thể chứa request giả mạo truy cập object của người khác. Header `Authorization` chỉ trở nên hữu ích sau khi server xác thực credentials; JSON body không bao giờ tự chứng minh quyền của một tài khoản.
+**Never equate “caller-sent data” with “trusted data”**. Even a syntactically valid method and path can carry an unauthorized request targeting someone else's object. `Authorization` becomes useful only after the server validates credentials; a JSON body never proves an account's rights on its own.
 
-### 2.1. Header do browser quản lý cũng không phải chứng cứ danh tính
+### 2.1. Browser-managed headers are not proof of identity either
 
-Browser thường tự tạo hoặc kiểm soát nhiều headers như `Origin`, `Referer`, `Sec-Fetch-Site`, `Sec-Fetch-Mode` và một số header bị giới hạn không cho JavaScript đặt tùy ý. Chúng có thể hữu ích để **bảo vệ trình duyệt, CORS, CSRF** và mô tả ngữ cảnh.
+Browsers normally generate or restrict headers like `Origin`, `Referer`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, and forbidden headers that JavaScript cannot arbitrarily set. They are useful for **browser protection, CORS, CSRF**, and describing context.
 
-Tuy nhiên, một client dòng lệnh hoặc phần mềm HTTP độc lập có thể tạo những header tương tự. Vì thế:
+However, a CLI client or standalone HTTP tool can send identical headers. Therefore:
 
-- `Origin`/`Referer` **không phải authentication credential**.
-- `Sec-Fetch-*` là tín hiệu bảo vệ bổ sung, **không phải cơ chế cấp quyền**.
-- `User-Agent` là mô tả phần mềm do client khai, có thể giả.
-- `X-Tenant-Id` từ client không chứng minh người dùng có quyền vào tenant đó.
+- `Origin`/`Referer` **are not authentication credentials**.
+- `Sec-Fetch-*` are supplementary defense signals, **not an authorization mechanism**.
+- `User-Agent` is a client-declared software description and easily spoofed.
+- A client-supplied `X-Tenant-Id` does not prove the user has access to that tenant.
 
-## 3. Peer IP quan sát được khác client IP được khai báo
+## 3. Observed peer IP vs. declared client IP
 
-Hãy xét ba chặng:
+Consider three hops:
 
 ```text
 Client 192.0.2.60
@@ -100,11 +100,11 @@ Client 192.0.2.60
     → Java backend
 ```
 
-Các địa chỉ trên nằm trong dải dành cho **tài liệu minh họa**, không phải IP thực cần tra cứu.
+These addresses belong to **documentation example ranges**, not real IPs to look up.
 
-Tại chặng reverse proxy → Java backend, **remote peer** của kết nối thường là **`203.0.113.8`**, vì đó là tiến trình tạo kết nối trực tiếp tới backend. Nó **không nhất thiết là IP của người dùng cuối**.
+On the reverse proxy → Java backend hop, the connection's **remote peer** is typically **`203.0.113.8`**, because that process opened the direct connection to the backend. It **is not necessarily the end user's IP**.
 
-Một proxy có thể gửi thêm:
+A proxy may additionally send:
 
 ```http
 X-Forwarded-For: 192.0.2.60, 198.51.100.9
@@ -113,22 +113,22 @@ X-Forwarded-Host: api.example.test
 
 ```
 
-Theo quy ước thường dùng của `X-Forwarded-For`, mỗi proxy có thể nối địa chỉ của peer mà nó nhận request từ vào cuối danh sách. Nhưng giá trị đầu tiên **chỉ đáng tin khi đường đi và quy tắc xử lý được kiểm soát**. Nếu một caller gửi sẵn `X-Forwarded-For: 127.0.0.1` tới một ingress không lọc, backend có thể đọc nhầm IP giả là IP gốc.
+Under common `X-Forwarded-For` convention, each proxy appends the peer address it received the request from to the end of the list. Yet the first entry **is trustworthy only when the network path and stripping rules are controlled**. If a caller pre-sends `X-Forwarded-For: 127.0.0.1` to an unfiltered ingress, the backend might mistake the spoofed IP for the real client IP.
 
-### 3.1. Bốn giá trị cần ghi rõ nguồn
+### 3.1. Four values whose provenance must stay explicit
 
-| Giá trị | Là gì? | Có thể dựa vào để cấp quyền không? |
+| Value | What is it? | Can it grant authorization? |
 |---|---|---|
-| **Remote peer IP** ở backend | Địa chỉ đối tác kết nối TCP/QUIC trực tiếp đến backend | Chứng minh peer của **chặng mạng hiện tại**, không nhận diện người dùng cuối. |
-| **Forwarded client IP** | Địa chỉ được chuỗi proxy khai báo hoặc tính ra | Chỉ đáng tin nếu toàn bộ quy tắc trust chain được xác minh. |
-| **User identity** | Principal sau đăng nhập hoặc token đã kiểm chứng | Có thể dùng làm đầu vào phân quyền, nhưng vẫn kiểm tra quyền trên tài nguyên. |
-| **Tenant/account ID** | Định danh phạm vi dữ liệu | Phải gắn với principal/quyền; không tin header hoặc query tự khai. |
+| **Remote peer IP** at backend | Direct TCP/QUIC connection partner to backend | Proves the peer of **the current network hop**, not end-user identity. |
+| **Forwarded client IP** | Address declared or derived along proxy chain | Trustworthy only when the full trust-chain rules are verified. |
+| **User identity** | Principal from login or validated token | Valid input for authorization, yet still requires resource-level permission checks. |
+| **Tenant/account ID** | Data scope identifier | Must be bound to principal/permissions; never trust self-declared headers or queries. |
 
-Địa chỉ IP gốc còn có thể đại diện cho NAT, mạng doanh nghiệp, VPN hoặc proxy của người dùng. Ngay cả địa chỉ IP có nguồn đáng tin cũng không phải định danh duy nhất của con người.
+Even a real source IP can represent NAT, a corporate network, VPN, or user proxy. Even a validly sourced IP is not a unique identifier of a person.
 
-### 3.2. Đừng mặc định đọc phần tử đầu tiên của `X-Forwarded-For`
+### 3.2. Do not blindly take the first element of `X-Forwarded-For`
 
-Ví dụ client độc hại gửi:
+Suppose a malicious client sends:
 
 ```http
 GET /v1/admin HTTP/1.1
@@ -137,62 +137,62 @@ X-Forwarded-For: 127.0.0.1
 
 ```
 
-Nếu edge chỉ nối địa chỉ peer mà không loại bỏ phần caller tự tạo, chuỗi có thể trở thành:
+If the edge merely appends the peer address without stripping caller-supplied headers, the list can become:
 
 ```text
 X-Forwarded-For: 127.0.0.1, 192.0.2.60, 198.51.100.9
 ```
 
-**Phần tử trái nhất `127.0.0.1` là lời khai không đáng tin** trong ví dụ này. Ứng dụng có rule “IP bắt đầu bằng `127.0.0.1` được làm admin” sẽ bị đánh lừa nếu chọn sai nguồn.
+**The leftmost element `127.0.0.1` is an untrusted claim** here. An app with a rule “IP starting with `127.0.0.1` gets admin” is fooled if it reads the wrong source.
 
-Có hai chiến lược phổ biến, tùy mô hình hạ tầng:
+Two common strategies exist, depending on infrastructure:
 
-1. **Biên public xóa và ghi lại metadata:** chặn mọi `Forwarded`/`X-Forwarded-*` do caller đưa vào, sau đó tạo giá trị mới từ kết nối và thông tin đã xác minh.
-2. **Phân tích chain dựa trên trusted proxies:** đi từ peer trực tiếp và các hop bên phải về phía trái, chỉ tiếp tục khi hop đang xét là proxy được cấu hình tin cậy; dừng tại địa chỉ đầu tiên không thuộc chuỗi proxy tin cậy.
+1. **Public edge strips and rewrites metadata:** drop any caller-supplied `Forwarded`/`X-Forwarded-*` headers, then generate fresh values from the observed connection and verified info.
+2. **Walk the chain using trusted proxies:** step right-to-left starting from the direct peer and rightmost hops, continuing only while the current hop is a configured trusted proxy; stop at the first address outside the trusted proxy chain.
 
-Chiến lược thứ hai phải xử lý cú pháp, IPv6, khoảng trắng, giá trị không hợp lệ và chính sách số hop. Không thể thay thế bằng “lấy phần tử đầu tiên” hay “lấy phần tử cuối cùng” cho mọi hệ thống.
+The second strategy must handle syntax, IPv6, whitespace, malformed values, and hop-count policies. Neither “take the first element” nor “take the last element” works universally across every system.
 
-**Nếu backend cho phép caller kết nối trực tiếp bỏ qua ingress**, ngay cả quy tắc trên proxy cũng không đủ: caller có thể tự mang header đã giả tới backend. Cần khóa đường đi mạng, định danh peer tin cậy và thực thi trust boundary.
+**If the backend allows callers to connect directly bypassing ingress**, even proxy rules fail: callers can deliver forged headers straight to the backend. Lock down network paths, identify trusted peers, and enforce the trust boundary.
 
-## 4. `Forwarded` chuẩn và họ `X-Forwarded-*`
+## 4. Standard `Forwarded` and the `X-Forwarded-*` family
 
-### 4.1. `Forwarded` theo RFC 7239
+### 4.1. `Forwarded` per RFC 7239
 
-`Forwarded` là HTTP field tiêu chuẩn để trung gian mô tả thông tin về các lần forward. Một giá trị ví dụ:
+`Forwarded` is the standardized HTTP field for intermediaries to describe forwarding details. Example value:
 
 ```http
 Forwarded: for=192.0.2.60;proto=https;host=api.example.test
 
 ```
 
-Các tham số phổ biến:
+Common parameters:
 
-| Tham số | Ý nghĩa khái quát | Lưu ý |
+| Parameter | General meaning | Notes |
 |---|---|---|
-| `for` | Thông tin về peer đã kết nối tới proxy ở một hop | Có thể là IP, tên obfuscated hoặc `unknown`; không phải lúc nào cũng là IPv4. |
-| `by` | Định danh interface của proxy nhận request | Có thể được làm mờ để tránh lộ hạ tầng nội bộ. |
-| `host` | Authority nhận được tại hop được mô tả | Có thể dùng cho URL công khai nếu nguồn đã tin cậy và được xác nhận. |
-| `proto` | Scheme giao thức được proxy quan sát/được đại diện | Không phải chứng cứ có TLS end-to-end đến backend. |
+| `for` | Info on the peer that connected to the proxy at a hop | Can be an IP, obfuscated label, or `unknown`; not always IPv4. |
+| `by` | Identifier of the proxy interface receiving the request | May be obfuscated to avoid leaking internal infrastructure. |
+| `host` | Authority received at the described hop | Usable for public URLs only if source is trusted and validated. |
+| `proto` | Protocol scheme observed/represented by proxy | Not proof of end-to-end TLS all the way to the backend. |
 
-Nhiều hop có thể được biểu diễn bằng **các phần tử phân cách bởi dấu phẩy**:
+Multiple hops can be represented as **comma-separated elements**:
 
 ```http
 Forwarded: for=192.0.2.60;proto=https;host=api.example.test, for=198.51.100.9
 
 ```
 
-Với IPv6, cú pháp có quy tắc quote, ví dụ:
+For IPv6, syntax requires quoting rules, e.g.:
 
 ```http
 Forwarded: for="[2001:db8::17]";proto=https
 
 ```
 
-Đừng tự parse `Forwarded` chỉ bằng cách cắt chuỗi ở dấu phẩy/chấm phẩy mà không xét quoted-string và escape. Quan trọng hơn, **RFC chuẩn hóa cú pháp, không bảo đảm tính xác thực**: một client tự tạo header `Forwarded` vẫn có thể đưa dữ liệu giả nếu gateway không loại bỏ.
+Do not parse `Forwarded` by naive string splitting on commas and semicolons without handling quoted-strings and escapes. More importantly, **the RFC standardizes syntax, not authenticity**: a client crafting its own `Forwarded` header can still inject fake data if the gateway fails to strip it.
 
 ### 4.2. `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`
 
-Các trường truyền thống thường gặp:
+Common legacy/de facto fields:
 
 ```http
 X-Forwarded-For: 192.0.2.60, 198.51.100.9
@@ -202,45 +202,45 @@ X-Forwarded-Port: 443
 
 ```
 
-Ý nghĩa thường được các hệ thống triển khai:
+Typical meanings implemented across systems:
 
-- **`X-Forwarded-For`**: chuỗi địa chỉ được các proxy bổ sung.
-- **`X-Forwarded-Proto`**: scheme công khai ở một chặng, thường giúp backend sau TLS termination tạo link HTTPS.
-- **`X-Forwarded-Host`**: authority/hostname công khai trước khi proxy rewrite `Host`.
-- **`X-Forwarded-Port`**: port liên quan tới endpoint công khai theo quy ước sản phẩm.
+- **`X-Forwarded-For`**: chain of addresses appended by proxies.
+- **`X-Forwarded-Proto`**: public scheme at a hop, often helping backends behind TLS termination construct HTTPS links.
+- **`X-Forwarded-Host`**: public authority/hostname prior to proxy rewriting `Host`.
+- **`X-Forwarded-Port`**: port associated with the public endpoint per product convention.
 
-Đây là **quy ước phổ biến**, không phải bảo đảm tất cả sản phẩm tạo hoặc diễn giải chúng hoàn toàn giống nhau. Một số stack ưu tiên `Forwarded`, số khác ưu tiên họ `X-Forwarded-*`. Nếu cả hai hiện diện mà mâu thuẫn, ứng dụng cần **chính sách ưu tiên hoặc từ chối rõ ràng** ở biên tin cậy; không cộng dồn ngẫu nhiên các nguồn.
+These are **common conventions**, with no guarantee every product generates or interprets them identically. Some stacks prefer `Forwarded`, others prefer `X-Forwarded-*`. If both appear and conflict, the application needs **a clear precedence or rejection policy** at the trust boundary; never blindly combine conflicting sources.
 
-### 4.3. `Via` mô tả đường qua intermediary, không xác thực client
+### 4.3. `Via` describes intermediary paths, not client authentication
 
-Theo HTTP Semantics, các proxy tạo/chuyển tiếp message có nghĩa vụ xử lý `Via` phù hợp để mô tả các protocol hops. Ví dụ:
+Per HTTP Semantics, proxies generating or forwarding messages must handle `Via` appropriately to indicate protocol hops. Example:
 
 ```http
 Via: 1.1 edge.example.test, 2 gateway.example.test
 
 ```
 
-`Via` có thể giúp chẩn đoán loop, phiên bản giao thức và hành trình đi qua proxy. Tuy nhiên:
+`Via` aids diagnosing loops, protocol versions, and proxy traversal. However:
 
-- Không phải mọi thiết bị/tuyến trong môi trường thực đều để lộ đường đi đầy đủ.
-- Giá trị `Via` có thể bị client tự thêm trước khi vào biên public nếu không bị lọc.
-- Không dùng `Via` để chứng thực danh tính, quyền admin hoặc nguồn IP người dùng.
+- Not every device or hop in production exposes the full path.
+- Clients can pre-add `Via` before hitting the public edge if unfiltered.
+- Never use `Via` to prove user identity, admin rights, or client source IP.
 
-Khác với `Forwarded`, `Via` chủ yếu nói về **các intermediary/protocol hops**, không nhằm mô tả một bản ghi danh tính đã được xác minh.
+Unlike `Forwarded`, `Via` mainly describes **intermediaries/protocol hops**, not a verified client identity record.
 
-### 4.4. PROXY protocol nằm ngoài HTTP header
+### 4.4. PROXY protocol sits outside HTTP headers
 
-Một số load balancer hoặc reverse proxy truyền địa chỉ kết nối ban đầu cho upstream bằng **PROXY protocol** (v1/v2). Đây là metadata ở tầng kết nối, **không phải field `Forwarded` hay `X-Forwarded-For`**, và chỉ hoạt động khi cả hai đầu kết nối được cấu hình tương thích.
+Some load balancers or reverse proxies pass the original connection address to upstreams via **PROXY protocol** (v1/v2). This is connection-layer metadata, **not a `Forwarded` or `X-Forwarded-For` field**, and works only when both ends of the connection are configured compatibly.
 
-**Không bật chế độ tin PROXY protocol trên một cổng public cho bất kỳ peer nào**: người gửi có thể giả metadata nếu server không giới hạn peer được phép gửi. Tương tự header HTTP, phải kết hợp **network isolation và danh sách trusted peers**.
+**Never enable trusting PROXY protocol on a public port open to arbitrary peers**: senders can forge metadata if the server fails to restrict allowed peers. Just like HTTP headers, combine **network isolation and trusted-peer allowlists**.
 
-## 5. Trường end-to-end và trường theo từng hop
+## 5. End-to-end fields vs. hop-by-hop fields
 
-Một intermediary có thể chuyển tiếp phần lớn request fields tới origin, nhưng HTTP cũng có những field dùng **chỉ trên một chặng kết nối**.
+An intermediary forwards most request fields to the origin, yet HTTP also defines fields meant **for a single connection hop only**.
 
-### 5.1. `Connection` và các trường hop-by-hop ở HTTP/1.1
+### 5.1. `Connection` and hop-by-hop fields in HTTP/1.1
 
-Ví dụ request HTTP/1.1:
+Example HTTP/1.1 request:
 
 ```http
 GET /v1/products HTTP/1.1
@@ -251,40 +251,40 @@ Accept: application/json
 
 ```
 
-Proxy HTTP/1.1 khi forward phải xử lý `Connection` và các field được liệt kê trong đó theo quy tắc hop-by-hop. `X-Hop-Debug` trong ví dụ được liệt kê để áp dụng cho **chặng hiện tại**, không phải metadata end-to-end mà backend chắc chắn phải nhận.
+When forwarding, an HTTP/1.1 proxy must process `Connection` and any fields listed inside it under hop-by-hop rules. `X-Hop-Debug` here is listed for **the current hop**, not end-to-end metadata guaranteed to reach the backend.
 
-Các trường liên quan tới quản lý kết nối/transfer như `Connection`, `Keep-Alive`, `Proxy-Connection` (không chuẩn nhưng từng được dùng), `Transfer-Encoding` và `Upgrade` có những quy tắc đặc biệt; **không chuyển tiếp mù quáng**. `TE` có ngoại lệ/giới hạn riêng, đặc biệt khi HTTP/2 chỉ cho phép giá trị liên quan `trailers` theo quy tắc giao thức.
+Fields tied to connection/transfer management such as `Connection`, `Keep-Alive`, `Proxy-Connection` (non-standard though historically seen), `Transfer-Encoding`, and `Upgrade` carry special rules; **never forward them blindly**. `TE` has its own rules/restrictions—notably HTTP/2 permits only `trailers`-related usage per protocol rules.
 
-HTTP/2 và HTTP/3 **không dùng Connection và các connection-specific fields như HTTP/1.1**; một gateway chuyển đổi phiên bản phải lọc/chuyển các field đó đúng quy tắc. Cơ chế đóng khung dữ liệu HTTP/2/3 bằng DATA frames khác `Transfer-Encoding: chunked` của HTTP/1.1.
+HTTP/2 and HTTP/3 **do not use `Connection` or HTTP/1.1 connection-specific fields**; a version-translating gateway must strip or translate those fields per spec. HTTP/2/3 DATA-frame content framing differs from HTTP/1.1's `Transfer-Encoding: chunked`.
 
-### 5.2. “End-to-end” không có nghĩa không thể bị thay đổi
+### 5.2. “End-to-end” does not mean immutable
 
-Một field như `Accept` hoặc `Authorization` mang ý nghĩa giữa client và origin, nhưng intermediary vẫn có thể:
+A field like `Accept` or `Authorization` carries client-to-origin semantics, yet an intermediary can still:
 
-- Áp chính sách từ chối hoặc yêu cầu xác thực.
-- Thay đổi một số metadata theo cấu hình được cho phép.
-- Xử lý cache, nén/giải nén và điều chỉnh headers của response theo quy tắc HTTP.
-- Rewrite authority/path khi reverse proxy vào một upstream khác.
+- Enforce rejection or authentication policies.
+- Modify certain metadata under permitted configuration.
+- Handle caching, compression/decompression, and response header adjustments per HTTP rules.
+- Rewrite authority/path when reverse-proxying to an internal upstream.
 
-Nếu trust boundary cho phép intermediary thay đổi dữ liệu, backend phải hiểu **nó đang nhận bản request do intermediary xây dựng**, không nhất thiết là bản byte ban đầu client đã gửi.
+If the trust boundary lets an intermediary alter data, the backend must recognize **it receives the request as constructed by the intermediary**, not necessarily the exact original bytes sent by the client.
 
-| Loại dữ liệu | Nên dùng cho việc gì? | Không nên giả định |
+| Data type | Use it for | Do not assume |
 |---|---|---|
-| `Accept`/`Accept-Language` | Thương lượng biểu diễn | Đây là dấu hiệu danh tính đáng tin. |
-| `Authorization` | Credentials để xác minh với origin | Proxy không bao giờ đọc/sửa hoặc log nhầm chúng. |
-| `Forwarded`/`X-Forwarded-*` | Metadata định tuyến/nguồn gọi nếu được kiểm soát | Tự có tính xác thực vì tên header. |
-| `Via` | Mô tả một số hop trung gian | Danh sách bất biến và đầy đủ của mọi thiết bị. |
-| `Connection` và các field liệt kê | Điều khiển hop HTTP/1.1 | Có thể chuyển nguyên xi qua H2/H3. |
+| `Accept`/`Accept-Language` | Representation negotiation | That it is a trustworthy identity signal. |
+| `Authorization` | Credentials verified by origin | That proxies never inspect, alter, or accidentally log it. |
+| `Forwarded`/`X-Forwarded-*` | Routing/source metadata when controlled | Inherent authenticity just from the header name. |
+| `Via` | Describing some intermediary hops | An immutable, exhaustive inventory of every device. |
+| `Connection` and listed fields | HTTP/1.1 hop control | That they pass verbatim across H2/H3. |
 
-## 6. TLS termination và thông tin về scheme/Host công khai
+## 6. TLS termination and public scheme/Host information
 
-Giả sử browser gọi `https://api.example.test/v1/orders`. TLS được kết thúc tại CDN, sau đó CDN nói HTTP nội bộ với reverse proxy và backend:
+Suppose a browser calls `https://api.example.test/v1/orders`. TLS terminates at the CDN, which then speaks internal HTTP to a reverse proxy and backend:
 
 ```text
-Browser ──HTTPS──> CDN ──HTTP hoặc TLS nội bộ──> Proxy ──HTTP──> Backend
+Browser ──HTTPS──> CDN ──Internal HTTP or TLS──> Proxy ──HTTP──> Backend
 ```
 
-Backend có thể quan sát kết nối trực tiếp là **HTTP**, trong khi người dùng đã sử dụng **HTTPS ở chặng public**. Nếu ứng dụng chỉ nhìn scheme của kết nối nội bộ, nó có thể tạo sai redirect:
+The backend observes its direct connection as **HTTP**, even though the user used **HTTPS on the public hop**. If the app looks only at its local connection scheme, it can build broken redirects:
 
 ```http
 HTTP/1.1 302 Found
@@ -293,18 +293,18 @@ Content-Length: 0
 
 ```
 
-Trong thiết kế đúng, gateway có thể chuyển metadata scheme công khai qua một cơ chế đáng tin:
+In a proper design, the gateway forwards public scheme metadata via a trusted mechanism:
 
 ```http
 Forwarded: for=192.0.2.60;proto=https;host=api.example.test
 
 ```
 
-Hoặc các trường `X-Forwarded-Proto` và `X-Forwarded-Host` theo contract nội bộ. Ứng dụng có thể dùng **public base URL được cấu hình rõ** hoặc metadata đã được ingress **xác thực, lọc và chuẩn hóa** để tạo redirect/link HTTPS.
+Or `X-Forwarded-Proto` and `X-Forwarded-Host` per internal contract. The application can use an **explicitly configured public base URL** or metadata **validated, filtered, and normalized** by ingress to generate HTTPS links and redirects.
 
-### 6.1. Host header poisoning và URL giả
+### 6.1. Host header poisoning and forged URLs
 
-Một request từ client ngoài trình duyệt có thể khai:
+A non-browser client can send:
 
 ```http
 GET /v1/password-reset/link HTTP/1.1
@@ -313,56 +313,56 @@ X-Forwarded-Host: attacker.example.test
 
 ```
 
-Nếu ứng dụng tạo liên kết email đặt lại mật khẩu bằng `X-Forwarded-Host` không tin cậy, kẻ tấn công có thể khiến server sinh URL dẫn tới host sai. Đây là một dạng **host-header poisoning**; tác động cụ thể tùy ứng dụng và cách dùng token/link.
+If the application builds password-reset email links from an untrusted `X-Forwarded-Host`, an attacker can cause the server to emit URLs pointing to the wrong host. This is a form of **host-header poisoning**; exact impact depends on the application and how tokens/links are used.
 
-Biện pháp:
+Countermeasures:
 
-1. **Giới hạn/kiểm tra Host hợp lệ** ở edge và ứng dụng theo domain công khai được sở hữu.
-2. **Xóa các forwarded host/proto do caller tự khai** ở điểm nhận request từ Internet.
-3. Chỉ lấy scheme/host từ **metadata đã xác minh** hoặc **cấu hình public base URL** khi tạo URL nhạy cảm.
-4. Kiểm tra redirect target và không tự chuyển thông tin xác thực sang origin ngoài danh sách cho phép.
+1. **Restrict/validate allowed `Host` values** at the edge and application against owned public domains.
+2. **Strip caller-supplied forwarded host/proto headers** at the Internet-facing ingress.
+3. Derive scheme/host only from **verified metadata** or **configured public base URLs** when generating sensitive URLs.
+4. Validate redirect targets and never forward credentials to unapproved origins.
 
-**`Host` là authority của request, không phải cơ chế xác thực danh tính người dùng**. Trong HTTP/2/3, `:authority` cũng cần được quản lý nhất quán; gateway không được tin các trường authority mâu thuẫn và dùng chúng cho mục tiêu bảo mật mà không kiểm tra.
+**`Host` is the request's authority, not a user authentication mechanism**. In HTTP/2/3, `:authority` must also be managed consistently; gateways must never trust conflicting authority fields for security decisions without validation.
 
-### 6.2. Không dùng `X-Forwarded-Proto: https` để suy ra mọi chặng đều an toàn
+### 6.2. Do not infer every hop is encrypted from `X-Forwarded-Proto: https`
 
-`X-Forwarded-Proto: https` chỉ thể hiện **một lời khai về scheme**. Nó không chứng minh kết nối proxy → backend được mã hóa hay không, token có bị lộ trên một chặng nội bộ hay không, hoặc client thật sự đi qua HTTPS nếu gateway không kiểm chứng nguồn. Muốn bảo vệ credentials cần thiết kế TLS, mTLS hoặc cơ chế mạng nội bộ phù hợp cho các chặng liên quan.
+`X-Forwarded-Proto: https` is merely **a claim about the scheme**. It does not prove the proxy → backend hop is encrypted, that tokens are safe from internal sniffing, or that the client truly used HTTPS if the gateway failed to verify provenance. Protecting credentials in transit requires proper TLS, mTLS, or protected internal networking on the relevant hops.
 
-## 7. Ranh giới tin cậy: nơi nào được phép tạo metadata?
+## 7. Trust boundaries: where is metadata allowed to be created?
 
-Một mô hình rõ ràng là:
+A clear architecture:
 
 ```mermaid
 flowchart TD
-    U["Internet / Caller không đáng tin"] --> B["Public edge: trust boundary"]
-    B --> C["Vùng backend chỉ nhận từ edge đáng tin"]
-    B -. "Loại bỏ forwarded headers của caller" .-> D["Chuẩn hóa client IP, scheme, host"]
+    U["Internet / Untrusted caller"] --> B["Public edge: trust boundary"]
+    B --> C["Backend zone accepting only from trusted edge"]
+    B -. "Strip caller forwarding headers" .-> D["Normalize client IP, scheme, host"]
     D --> C
-    C --> E["Xác thực credentials và gắn principal"]
-    E --> F["Phân quyền trên tài nguyên"]
+    C --> E["Authenticate credentials and bind principal"]
+    E --> F["Authorize on resources"]
 ```
 
-Để đạt được mô hình này, không thể chỉ thêm một dòng code đọc `X-Forwarded-For`. Cần thiết kế **cả nguồn metadata và kênh truyền**:
+Achieving this takes more than adding one line reading `X-Forwarded-For`. You must design **both metadata provenance and transport paths**:
 
-1. **Xác định ingress public duy nhất hoặc các ingress được cho phép.** Backend không được để Internet truy cập trực tiếp qua cổng khác không có bộ lọc.
-2. **Cho phép backend chỉ nhận kết nối từ trusted peers** (ví dụ nhóm reverse proxy, service mesh hoặc kết nối đã xác thực phù hợp).
-3. **Tại public edge, xác định những field do caller có thể đặt** và xóa/ghi đè các forwarding fields mà backend dự định tin.
-4. **Tạo metadata từ nguồn quan sát được:** peer IP, TLS/scheme ở chặng public, host đã kiểm tra theo allowlist và các giá trị đã được xác thực.
-5. **Nếu có nhiều proxy**, mỗi hop phải biết ai đã đặt trường nào và quy tắc nối/ghi đè; tránh việc một proxy tin mù quáng lời khai từ phía trước không được quản lý.
-6. **Phân tách dữ liệu nhận diện với dữ liệu quyền:** resolve identity/tenant từ authentication và kiểm tra quyền đối với resource, không lấy “client IP/header” làm admin.
-7. **Log có nguồn gốc:** phân biệt peer transport, client IP đã suy ra theo trusted chain và raw untrusted header nếu có nhu cầu chẩn đoán.
+1. **Define a single public ingress or explicit allowed ingresses.** Backends must not be reachable directly from the Internet on unfiltered ports.
+2. **Restrict backends to accept connections only from trusted peers** (such as reverse proxy pools, service mesh, or properly authenticated connections).
+3. **At the public edge, define which fields callers may set**, and strip/overwrite forwarding fields the backend plans to trust.
+4. **Construct metadata from observed facts:** peer IP, public-hop TLS/scheme, allowlisted host, and verified values.
+5. **Across multiple proxies**, each hop must know who set which field and exact append/overwrite rules; never let a proxy blindly trust unverified upstream claims.
+6. **Separate identity data from authorization data:** resolve identity/tenant from authentication and check resource permissions, rather than turning “client IP/header” into admin.
+7. **Log with provenance:** distinguish transport peer, trusted-chain resolved client IP, and raw untrusted headers if needed for diagnostics.
 
-### 7.1. Chính sách ví dụ ở public reverse proxy
+### 7.1. Example policy at a public reverse proxy
 
-Đoạn cấu hình **minh họa**, không phải mẫu an toàn đầy đủ cho mọi hệ thống Nginx:
+**Illustrative** snippet—not a complete hardened config for every Nginx deployment:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name api.example.test;
 
-    # ssl_certificate / ssl_certificate_key và các kiểm soát TLS
-    # phải được cấu hình hợp lệ ở triển khai thực.
+    # ssl_certificate / ssl_certificate_key and TLS controls
+    # must be validly configured in real deployments.
 
     location / {
         proxy_set_header Host api.example.test;
@@ -376,19 +376,19 @@ server {
 }
 ```
 
-Giả định của ví dụ: **Nginx là edge trực tiếp nhận HTTPS từ người gọi**, `$remote_addr` ở đây thực sự là peer public, hostname hợp lệ đã được xác định, và upstream `backend` chỉ nhận lưu lượng từ edge này. Nếu có CDN trước Nginx, `$remote_addr` có thể là **IP của CDN**, không phải IP người dùng; cấu hình phải dựa trên danh sách CDN/trusted peers và cơ chế chuyển tiếp được quản lý.
+Assumptions in this snippet: **Nginx is the edge directly receiving HTTPS from callers**, `$remote_addr` is truly the public peer, valid hostnames are enforced, and upstream `backend` accepts traffic only from this edge. If a CDN sits in front of Nginx, `$remote_addr` would be **the CDN's IP**, not the end user's IP; configuration would need a CDN/trusted-peer list and managed forwarding.
 
-Trong Nginx, việc đặt một header upstream thành chuỗi rỗng có thể khiến nó không được chuyển tiếp; cú pháp và tính tương thích phải kiểm tra với **phiên bản proxy thật**. Đây không phải lệnh bảo đảm đã xử lý mọi kiểu metadata (ví dụ `X-Real-IP`, vendor-specific headers, PROXY protocol hoặc routing đặc biệt). Cần chính sách tường minh cho toàn bộ đường đi và kiểm thử giả mạo header.
+In Nginx, setting an upstream header to an empty string can suppress forwarding; exact syntax and behavior must be tested on the **real proxy version**. This does not automatically handle every metadata flavor (e.g., `X-Real-IP`, vendor headers, PROXY protocol, or special routing). Enforce an explicit end-to-end policy and test header spoofing.
 
-### 7.2. Vì sao `proxy_add_x_forwarded_for` không phải mặc định an toàn cho mọi biên?
+### 7.2. Why `proxy_add_x_forwarded_for` is not automatically safe at every edge
 
-Một số proxy cung cấp cách **nối** địa chỉ vào `X-Forwarded-For` thay vì **thay thế**. Nối là hữu ích **bên trong một chuỗi proxy đã tin cậy** để giữ các hop, nhưng ở biên Internet có thể giữ lại một giá trị do caller giả mạo.
+Some proxies offer directives that **append** an address to `X-Forwarded-For` rather than **replacing** it. Appending is useful **inside a chain of trusted proxies** to preserve hops, yet at the Internet edge it preserves a caller-spoofed entry.
 
-Nếu backend chọn phần tử trái nhất mà không xác minh trust chain, nó sẽ nhầm địa chỉ caller tự khai. Bởi vậy, cần quyết định rõ **chỗ nào xóa chuỗi cũ**, **chỗ nào nối**, và **backend sẽ phân tích theo danh sách proxy đáng tin như thế nào**.
+If the backend naively reads the leftmost entry without checking a trust chain, it picks the caller's forged IP. Hence you must explicitly decide **where to strip old chains**, **where to append**, and **how the backend walks the trusted proxy list**.
 
-## 8. Xác thực, phân quyền và multi-tenant không thể dựa vào header chuyển tiếp
+## 8. Authentication, authorization, and multi-tenancy cannot rely on forwarding headers
 
-Ví dụ ứng dụng nhận:
+Suppose an app receives:
 
 ```http
 GET /v1/tenants/t-99/invoices HTTP/1.1
@@ -399,23 +399,23 @@ X-Forwarded-For: 127.0.0.1
 
 ```
 
-Điều **không được làm**:
+What **must NOT be done**:
 
-- Nếu `X-Forwarded-For` là loopback thì tự cấp admin.
-- Nếu `X-Tenant-Id` là `t-99` thì tự cho phép đọc hóa đơn của tenant đó.
-- Nếu caller gửi một token dạng JWT trông hợp lệ thì tin ngay các claims mà không xác minh chữ ký, issuer/audience, hạn dùng và scope.
+- Granting admin because `X-Forwarded-For` is loopback.
+- Allowing access to tenant `t-99`'s invoices because `X-Tenant-Id` is `t-99`.
+- Trusting claims inside a JWT-shaped token without verifying signature, issuer/audience, expiration, and scopes.
 
-Điều **cần làm**:
+What **must be done**:
 
-1. Xác thực credential theo cơ chế hệ thống.
-2. Ràng buộc principal với tenant/quyền đã được cấp.
-3. Kiểm tra quyền **trên object/endpoint cụ thể**, kể cả khi ID xuất hiện trong path, query, body hoặc header.
-4. Áp chính sách IP allowlist nếu thực sự cần như **một lớp bổ sung**, sử dụng địa chỉ đã được xác định qua trusted network metadata.
-5. Log sự kiện từ chối với mã máy và correlation ID, không ghi bí mật.
+1. Authenticate credentials using the system's auth mechanism.
+2. Bind the principal to authorized tenants/roles.
+3. Enforce permissions **on the specific object/endpoint**, regardless of whether IDs sit in path, query, body, or headers.
+4. Apply IP allowlists only if genuinely needed as **an extra defense layer**, using addresses resolved from trusted network metadata.
+5. Log denials with machine codes and correlation IDs, without logging secrets.
 
-### 8.1. `Authorization` khác `Proxy-Authorization`
+### 8.1. `Authorization` differs from `Proxy-Authorization`
 
-`Authorization` truyền credential tới **origin server** theo scheme được hỗ trợ. `Proxy-Authorization` hướng đến **proxy cần xác thực**, thường gắn với response `407 Proxy Authentication Required` và `Proxy-Authenticate`.
+`Authorization` sends credentials to the **origin server** per supported scheme. `Proxy-Authorization` targets an **authenticating proxy**, usually paired with `407 Proxy Authentication Required` and `Proxy-Authenticate`.
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -424,17 +424,17 @@ Content-Length: 0
 
 ```
 
-Proxy không nên tự trộn credentials dành cho nó vào credentials của origin. Khi có nhiều chặng, phải quản lý rõ token nào được gửi cho bên nào. Header nhận từ client chỉ trở thành credential đáng tin **sau quy trình xác thực của đúng bên nhận**, không phải vì proxy đã chuyển tiếp.
+Proxies should not confuse credentials meant for them with origin credentials. Across multiple hops, explicitly manage which token goes to which party. Client-supplied headers become trusted identity inputs **only after verification by the intended recipient**, never simply because a proxy forwarded them.
 
-### 8.2. `Origin`, CORS và CSRF không thay thế authentication
+### 8.2. `Origin`, CORS, and CSRF do not replace authentication
 
-`Origin: https://app.example.test` nói về ngữ cảnh khởi tạo trong trình duyệt khi header được gửi. `Access-Control-Allow-Origin` trong response quyết định liệu JavaScript từ một origin có được đọc response cross-origin theo chính sách browser.
+`Origin: https://app.example.test` describes the browser's initiating context when sent. `Access-Control-Allow-Origin` in responses determines whether JavaScript from an origin may read cross-origin responses under browser policy.
 
-**CORS không phải danh sách user được phép**. Một HTTP client ngoài browser không bị JavaScript same-origin policy giới hạn và có thể tự đặt `Origin`. Ngược lại, ứng dụng dùng cookie phiên còn cần bảo vệ **CSRF** cho thao tác thay đổi trạng thái, thông qua SameSite, CSRF token và/hoặc kiểm tra nguồn theo mô hình phù hợp.
+**CORS is not an access-control list of allowed users**. Non-browser HTTP clients are unconstrained by browser same-origin policy and can forge `Origin`. Conversely, cookie-authenticated apps still need **CSRF** protection on state-changing operations via SameSite, CSRF tokens, and/or origin verification per model.
 
-## 9. Tracing và correlation ID: ai có quyền chọn định danh?
+## 9. Tracing and correlation IDs: who gets to choose identifiers?
 
-Để tìm một request đi qua nhiều hop, các dịch vụ thường trao đổi một hoặc nhiều field quan sát:
+To trace a request across hops, services commonly exchange observability fields:
 
 ```http
 X-Request-ID: req-812
@@ -442,19 +442,19 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 ```
 
-`traceparent` theo W3C Trace Context mang thông tin trace và parent span, hỗ trợ liên kết các spans khi tracing phân tán; `tracestate` có thể mang metadata theo hệ sinh thái tracing. `baggage` của W3C là cơ chế **truyền metadata ứng dụng giữa các chặng**. `X-Request-ID` là quy ước triển khai phổ biến, không phải header authentication chuẩn.
+`traceparent` (W3C Trace Context) carries trace and parent span IDs to link distributed spans; `tracestate` carries vendor-specific tracing metadata. W3C `baggage` **propagates application metadata across hops**. `X-Request-ID` is a common implementation convention, not a standard authentication header.
 
-Các vấn đề an toàn:
+Safety considerations:
 
-- Caller có thể **chủ động gửi** `traceparent` hoặc `X-Request-ID`; đừng coi chúng là nguồn xác thực.
-- Ingress có thể chọn **giữ hoặc tạo lại** trace ID theo chính sách và chuẩn hóa format/size. Nếu giữ trace từ bên ngoài, phải giới hạn rủi ro giả mạo ID, sampling không mong muốn và chi phí tracing.
-- `baggage` có thể đi qua nhiều dịch vụ; **không đưa token, mật khẩu, dữ liệu cá nhân hoặc claims quyền nhạy cảm** vào đó.
-- Trace ID và request ID dùng cho **correlation**, không phải chìa khóa truy cập dữ liệu. Endpoint xem log/trace vẫn phải có phân quyền.
-- Khi log raw header, phải có redaction, length limits và xử lý ký tự điều khiển để chống log injection.
+- Callers can **proactively send** `traceparent` or `X-Request-ID`; never treat them as authentication proof.
+- Ingress may **preserve or regenerate** trace IDs per policy while enforcing format/size validation. If accepting external trace IDs, mitigate ID spoofing, unwanted sampling, and tracing cost.
+- `baggage` travels across services; **never put tokens, passwords, personal data, or sensitive authorization claims** into it.
+- Trace IDs and request IDs are for **correlation**, not keys unlocking data access. Log/trace viewers still require authorization.
+- When logging raw headers, enforce redaction, length caps, and control-character sanitization against log injection.
 
-### 9.1. Tách giá trị nguyên thủy và giá trị đã xác minh trong log
+### 9.1. Separating raw and verified values in logs
 
-Một log hữu ích có thể ghi các trường riêng:
+A helpful log record might emit distinct fields:
 
 ```text
 requestId=req-edge-812
@@ -469,15 +469,15 @@ targetPath=/v1/tenants/t-12/orders
 responseStatus=200
 ```
 
-Đây là **định dạng log do ứng dụng tự thiết kế**, không phải bộ trường HTTP chuẩn. Chỉ ghi `resolvedClientIpSource=trusted-edge-chain` khi thực sự có một cơ chế xác minh chuỗi proxy đáng tin; đừng dùng nhãn này để che giấu việc đơn thuần đọc `X-Forwarded-For`.
+This is an **application-defined log format**, not standardized HTTP fields. Record `resolvedClientIpSource=trusted-edge-chain` only when a genuine trusted-proxy verification mechanism exists; never use that label to mask naively reading `X-Forwarded-For`.
 
-IP, ID tài khoản và thông tin request có thể là dữ liệu cá nhân: cần quyền truy cập log, thời hạn lưu phù hợp và không ghi token/cookie/bodies nhạy cảm.
+IPs, account IDs, and request details can be personal data: enforce log access permissions, retention periods, and omit sensitive tokens, cookies, and bodies.
 
-## 10. HTTP cache, redirect và content negotiation bị ảnh hưởng thế nào?
+## 10. How are HTTP caching, redirects, and content negotiation affected?
 
-### 10.1. Cache nhìn target URI và các trường chọn biến thể
+### 10.1. Caches inspect target URI and variant-selecting fields
 
-HTTP cache thường phân biệt response dựa trên **method và target URI**, kết hợp quy tắc cache và request fields được `Vary` chỉ định. Những trường như `Accept`, `Accept-Language`, `Accept-Encoding` có thể ảnh hưởng biểu diễn được chọn:
+HTTP caches generally distinguish responses by **method and target URI**, combined with cache directives and request fields listed in `Vary`. Fields like `Accept`, `Accept-Language`, and `Accept-Encoding` can govern representation selection:
 
 ```http
 GET /docs/start HTTP/1.1
@@ -487,7 +487,7 @@ Accept-Encoding: gzip
 
 ```
 
-Response có thể mang:
+The response may carry:
 
 ```http
 HTTP/1.1 200 OK
@@ -498,51 +498,51 @@ Cache-Control: public, max-age=300
 
 ```
 
-Đây là **đoạn minh họa response headers**, không hiển thị body đầy đủ. `Vary` hướng dẫn cache phân biệt các biến thể tương ứng; nó **không chứng minh giá trị header đến từ caller thật hay proxy**.
+This is an **illustrative response-header snippet**, omitting the full body. `Vary` instructs caches to distinguish corresponding variants; it **does not prove whether header values came from the real caller or a proxy**.
 
-### 10.2. Mâu thuẫn authority có thể làm sai cache hoặc tạo redirect
+### 10.2. Conflicting authorities can corrupt caches or redirects
 
-Nếu CDN dùng một host làm cache key, proxy rewrite `Host` và ứng dụng lại lấy `X-Forwarded-Host` không đáng tin để tạo response, nội dung/cookie/redirect có thể mang domain không đúng. Cần:
+If a CDN keys its cache on one host, a proxy rewrites `Host`, and the application reads an untrusted `X-Forwarded-Host` to build responses, content, cookies, or redirects can carry wrong domains. Always:
 
-- Xác định **public authority chuẩn** và danh sách host hợp lệ.
-- Chống route/caching bị trộn giữa các virtual host.
-- Chỉ dùng forwarded host/proto đã qua trusted boundary.
-- Không tạo redirect/absolute URL từ trường caller có thể giả mạo mà không validate.
+- Define the **canonical public authority** and allowed host list.
+- Prevent cross-virtual-host routing or cache mixing.
+- Use forwarded host/proto only after crossing a verified trust boundary.
+- Never generate redirects or absolute URLs from spoofable caller fields without validation.
 
-Một số proxy còn thêm thông tin cache như `Age`, `Via` hoặc `Cache-Status` trong response theo quy tắc/triển khai. Chúng giúp quan sát xử lý **của trung gian**, nhưng **không chứng minh tài khoản được xác thực** và có thể khác nhau giữa các dịch vụ.
+Some proxies add cache telemetry like `Age`, `Via`, or `Cache-Status` to responses per spec/implementation. They help observe **intermediary** handling, yet **do not prove user authentication** and vary across products.
 
-### 10.3. Response chứa dữ liệu riêng tư
+### 10.3. Responses containing private data
 
-Khi response phụ thuộc credentials/cookie/tenant, shared cache cần thực thi quy tắc cache HTTP phù hợp; các API thường dùng `Cache-Control: private` hoặc `no-store` theo nhu cầu. Không mặc định rằng có `Vary: Authorization` là đủ để mọi shared cache có thể phục vụ response chứa dữ liệu người dùng một cách an toàn.
+When responses depend on credentials, cookies, or tenants, shared caches must obey appropriate HTTP caching rules; APIs commonly use `Cache-Control: private` or `no-store` as needed. Never assume `Vary: Authorization` alone makes it safe for every shared cache to serve user-specific responses.
 
-Nếu CDN thực hiện authentication và inject header nội bộ, phải kiểm tra backend **chỉ tin header ấy khi nó đến từ đường đi được bảo vệ**; đồng thời tránh cho phép client ngoài bypass CDN và tự gửi header tương tự.
+If a CDN performs authentication and injects internal headers, verify that the backend **trusts those headers only over protected paths**, and ensure external clients cannot bypass the CDN and send identical headers directly.
 
-## 11. Java/Spring Boot: đọc dữ liệu nhưng không ngầm tin
+## 11. Java/Spring Boot: read data without implicitly trusting it
 
-### 11.1. Forwarded headers và cách Spring tạo URL
+### 11.1. Forwarded headers and how Spring builds URLs
 
-Trong Spring Boot 3, hệ thống có thể cấu hình cách áp dụng forwarded headers. Ví dụ:
+In Spring Boot 3, you can configure how forwarded headers are applied. Example:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Cấu hình này yêu cầu framework tham gia xử lý forwarded headers để thể hiện scheme/host/client metadata theo khả năng và phiên bản được dùng. **Nó không tự xác thực proxy** và **không đảm bảo caller không thể giả header**. Nếu ingress public chuyển nguyên vẹn `Forwarded` hoặc `X-Forwarded-*` từ Internet, việc bật cơ chế này có thể khiến ứng dụng sử dụng dữ liệu giả khi tạo absolute URL hoặc lấy thông tin request.
+This setting tells the framework to participate in processing forwarded headers to derive public scheme/host/client metadata as supported by the version in use. **It does not authenticate proxies itself** and **does not stop callers from forging headers**. If public ingress passes `Forwarded` or `X-Forwarded-*` untouched from the Internet, enabling this strategy can cause the application to emit forged absolute URLs or read spoofed request metadata.
 
-Các lựa chọn cấu hình ở Spring Boot còn có thể là cách xử lý của servlet container (`native`), xử lý ở framework hoặc không sử dụng forwarded headers. Tên property, mặc định và phạm vi ảnh hưởng cần được kiểm tra theo **phiên bản Spring Boot và web server thực tế**.
+Other Spring Boot options include servlet container handling (`native`), framework handling, or disabling forwarded header processing. Exact property names, defaults, and scope must be checked against your **actual Spring Boot and web server versions**.
 
-**Lựa chọn an toàn trước hết là cấu hình mạng và proxy:** chỉ cho backend nhận từ trusted ingress; ingress xóa/ghi lại forwarding metadata; kiểm soát host/proto; sau đó mới bật xử lý forwarded fields nếu ứng dụng thật sự cần.
+**The safest starting point is network and proxy configuration:** allow backends to receive only from trusted ingress; have ingress strip/rewrite forwarding metadata; validate host/proto; and only then enable forwarded-field handling if the app genuinely needs it.
 
-### 11.2. `HttpServletRequest.getRemoteAddr()` có ý nghĩa theo cấu hình
+### 11.2. `HttpServletRequest.getRemoteAddr()` depends on configuration
 
-Trong môi trường servlet, `request.getRemoteAddr()` thường mô tả địa chỉ phía gọi trên kết nối mà container quan sát. Nhưng **filter/valve/wrapper xử lý forwarded headers có thể làm giá trị API này phản ánh địa chỉ client được suy ra**, không còn là IP peer vật lý ban đầu.
+In servlet environments, `request.getRemoteAddr()` usually reports the peer address of the connection observed by the container. However, **filters/valves/wrappers processing forwarded headers can rewrite what this API returns to reflect a derived client address** rather than the physical peer IP.
 
-Do đó, trước khi đặt tên biến `trustedClientIp` cho kết quả `getRemoteAddr()`, phải biết có những filter/native handlers nào được bật. Nếu cần so sánh **transport peer** với **resolved client address**, hãy thiết kế logging/observability ở đúng tầng có cả hai, không tự suy diễn từ một API sau khi request đã được wrap.
+Consequently, before naming a variable `trustedClientIp` from `getRemoteAddr()`, know which filters or native handlers are active. If you need to compare **transport peer** against **resolved client address**, log/observe at a layer that retains access to both rather than guessing after the request has been wrapped.
 
-### 11.3. Controller đọc header không phải controller xác thực header
+### 11.3. Reading headers in a controller is not authenticating headers
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 import java.security.Principal;
@@ -565,8 +565,8 @@ class OrderController {
     ResponseEntity<OrderView> get(
             @PathVariable String orderId,
             Principal principal) {
-        // Chỉ thực thi sau khi security filter xác thực principal.
-        // Service phải kiểm tra quyền trên chính orderId.
+        // Executes only after security filters authenticate principal.
+        // Service must check authorization on orderId itself.
         if (principal == null) {
             throw new IllegalStateException(
                     "Endpoint requires authenticated principal");
@@ -577,25 +577,25 @@ class OrderController {
 }
 ```
 
-`OrderService` và `OrderView` là kiểu ứng dụng giả định. Đoạn code tập trung vào việc **không lấy identity từ `X-User-Id` hoặc `X-Tenant-Id` caller tự đặt**. Trong ứng dụng thật, Spring Security phải cấu hình endpoint yêu cầu authentication, còn service/policy layer phải thực thi authorization đúng cách. Nhánh `IllegalStateException` chỉ minh họa rằng không nên âm thầm coi principal rỗng là user; một API production nên trả lỗi `401` phù hợp qua security chain.
+`OrderService` and `OrderView` are hypothetical application types. The code emphasizes **never taking identity from caller-supplied `X-User-Id` or `X-Tenant-Id`**. In real applications, Spring Security must require authentication on the endpoint, and the service/policy layer must enforce authorization. The `IllegalStateException` branch merely illustrates never treating a null principal as a user; production APIs should return an appropriate `401` via the security chain.
 
-### 11.4. Nếu proxy truyền danh tính đã xác thực bằng header thì sao?
+### 11.4. What if a proxy passes authenticated identity via a header?
 
-Một số kiến trúc dùng API gateway để xác thực JWT/session rồi bổ sung header nội bộ như `X-Authenticated-User`. Thiết kế này **có thể hoạt động**, nhưng yêu cầu chặt chẽ:
+Some architectures terminate JWT/session authentication at an API gateway and inject an internal header like `X-Authenticated-User`. That pattern **can work**, under strict conditions:
 
-1. Gateway phải **loại bỏ header cùng tên từ caller**, kể cả trường hợp trùng field hoặc biến thể được parser xử lý khác.
-2. Backend **không nhận request trực tiếp từ Internet**, chỉ nhận từ gateway đã xác thực/được phép.
-3. Kênh gateway → backend phải được bảo vệ theo mô hình tin cậy (mạng riêng, mTLS hoặc cơ chế tương đương).
-4. Danh tính/tenant/claims phải được chuẩn hóa và có hợp đồng rõ; backend vẫn kiểm tra quyền cần thiết.
-5. Nếu có nhiều gateways hoặc đường đi bypass, mọi hop phải có cùng chính sách.
+1. The gateway must **strip any same-named header from callers**, including duplicate fields or variants parsed differently.
+2. The backend **accepts zero direct Internet traffic**, accepting connections only from authorized/authenticated gateways.
+3. The gateway → backend channel is protected under the trust model (private network, mTLS, or equivalent).
+4. Identity/tenant/claims are normalized under a clear contract; the backend still enforces authorization.
+5. If multiple gateways or bypass paths exist, every hop enforces the exact same policy.
 
-Nếu không đảm bảo được những điều này, caller có thể gửi `X-Authenticated-User: admin` và đánh lừa backend. **Tên header không phải bằng chứng đã xác thực**.
+Without these guarantees, a caller can send `X-Authenticated-User: admin` and deceive the backend. **A header name is never proof of authentication**.
 
-## 12. Thực hành với `curl`: quan sát và thử giả mạo an toàn
+## 12. Practice with `curl`: safe observation and spoofing tests
 
-Các ví dụ chỉ áp dụng cho **server thử nghiệm do bạn sở hữu/được phép kiểm thử** tại `http://localhost:8080`. Không thử giả mạo header vào dịch vụ của bên thứ ba, và không sử dụng token/cookie thật trong trace được chia sẻ.
+Examples apply only to **test servers you own or are authorized to test** at `http://localhost:8080`. Never attempt header spoofing against third-party services, and never include real tokens/cookies in shared traces.
 
-### 12.1. Gửi request bình thường
+### 12.1. Sending a normal request
 
 ```bash
 curl --http1.1 -i -v \
@@ -603,9 +603,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/orders/o-149'
 ```
 
-Quan sát method, target URI, `Host`, status và các response fields. Nếu request đi qua proxy, so sánh log tại **proxy** và **ứng dụng** để biết trường nào đã được thêm hoặc rewrite.
+Inspect method, target URI, `Host`, status, and response fields. If traversing a proxy, compare **proxy** and **application** logs to see which fields were added or rewritten.
 
-### 12.2. Thử `X-Forwarded-For` do caller tự khai
+### 12.2. Testing caller-declared `X-Forwarded-For`
 
 ```bash
 curl --http1.1 -i -v \
@@ -614,16 +614,16 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/debug/request-context'
 ```
 
-Endpoint `/v1/debug/request-context` là **giả định**, chỉ nên dựng trong môi trường test có hạn chế quyền và không công khai metadata nhạy cảm. Điều cần kiểm tra:
+`/v1/debug/request-context` is a **hypothetical** endpoint that should only exist in restricted test environments and never expose sensitive metadata publicly. Verify:
 
-- Nếu đi qua **public edge**, các header giả có bị xóa/ghi đè không?
-- Backend nhận giá trị nào và biết nó đến từ đâu?
-- Quyết định authentication/authorization có bị ảnh hưởng bởi `127.0.0.1` không?
-- Ứng dụng có tạo absolute link như HTTPS dù kết nối local chỉ là HTTP vì tin header giả không?
+- When passing through the **public edge**, are forged headers stripped or overwritten?
+- Which value does the backend receive, and does it know where it came from?
+- Are authentication/authorization decisions affected by `127.0.0.1`?
+- Does the app generate HTTPS absolute links over a plain HTTP local connection because it trusted forged headers?
 
-**Kỳ vọng an toàn:** metadata không đáng tin **không thể cấp thêm quyền** hoặc khiến ứng dụng chấp nhận origin/scheme/host không được kiểm soát.
+**Safe expectation:** untrusted metadata **must never grant extra privileges** or trick the app into accepting uncontrolled origins, schemes, or hosts.
 
-### 12.3. Thử `Forwarded` và `Host` mâu thuẫn
+### 12.3. Testing conflicting `Forwarded` and `Host`
 
 ```bash
 curl --http1.1 -i -v \
@@ -631,9 +631,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/debug/request-context'
 ```
 
-Không kết luận rằng vì output controller hiển thị `unexpected.example.test` thì header đó đáng tin. Mục tiêu là xác định **framework có đang dùng forwarded host/proto không** và liệu ingress có lọc hay không. Với một API public, chỉ dùng host công khai được phép để tạo link/redirect sau khi xác minh.
+Do not assume that because controller output shows `unexpected.example.test`, the header is trusted. The goal is to check **whether the framework consumes forwarded host/proto** and whether ingress strips it. In public APIs, use only validated allowed public hosts for links and redirects.
 
-### 12.4. Gửi `Origin` để xem CORS, không phải authentication
+### 12.4. Sending `Origin` to inspect CORS, not authentication
 
 ```bash
 curl --http1.1 -i \
@@ -641,11 +641,11 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/public-catalog'
 ```
 
-`curl` vẫn có thể đọc response ngay cả khi không có `Access-Control-Allow-Origin` vì **nó không thực thi JavaScript CORS policy của browser**. `Origin` là thông tin ngữ cảnh, không phải quyền truy cập; nếu endpoint cần auth thì vẫn phải xác thực và phân quyền riêng.
+`curl` can still read the response even without `Access-Control-Allow-Origin` because **it does not enforce a browser's JavaScript CORS policy**. `Origin` is contextual info, not access permission; if an endpoint requires auth, authentication and authorization must still be enforced independently.
 
-### 12.5. So sánh truy vết nhiều hop
+### 12.5. Comparing multi-hop tracing
 
-Trong môi trường test có edge và backend, gửi hai request với `X-Request-ID` do client đặt:
+In a test environment with an edge and backend, send a request with a client-set `X-Request-ID`:
 
 ```bash
 curl --http1.1 -i \
@@ -653,129 +653,129 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/orders/o-149'
 ```
 
-Kiểm tra edge **giữ, chuẩn hóa, hay thay bằng ID do nó tạo** theo policy. Đối chiếu ID trong log giữa các hop. Không được coi `X-Request-ID` do caller tự chọn là credential hoặc mã bí mật để truy cập log.
+Check whether the edge **preserves, normalizes, or replaces it with its own generated ID** per policy. Compare IDs in logs across hops. Never treat a caller-chosen `X-Request-ID` as a credential or secret key to view logs.
 
-## 13. Tình huống chẩn đoán thực tế
+## 13. Practical diagnostic scenarios
 
-| Hiện tượng | Giả thuyết và bước kiểm tra | Điều không nên kết luận vội |
+| Symptom | Hypothesis and inspection steps | Do not jump to conclusions |
 |---|---|---|
-| Backend log `127.0.0.1` cho client public | Request dùng `X-Forwarded-For` giả, framework tin chain sai, hoặc backend chạy local/proxy. | “Caller thật đang ở localhost.” |
-| Backend tạo redirect `http://...` dù website dùng HTTPS | TLS termination ở proxy, thiếu/sai forwarded proto hoặc cấu hình public base URL. | “Client đã gửi HTTP không mã hóa.” |
-| Redirect hoặc email link trỏ tới host lạ | `Host`/`X-Forwarded-Host` không được validate, proxy rewrite sai. | “Host do proxy thêm nên chắc an toàn.” |
-| Chỉ request qua CDN thất bại CORS | Edge thay đổi `Origin`/response `Vary`/CORS headers, hoặc preflight được xử lý khác. | “Token người dùng sai.” |
-| Tracing xuất hiện trace ID khó hiểu | Caller đặt `traceparent`, gateway giữ/đổi ID, sampling khác nhau. | “Trace ID xác thực được caller.” |
-| Client nhận `403` nhưng curl gửi Origin khác lại thấy kết quả | Ứng dụng có thể dùng sai Origin làm cơ chế phân quyền. | “CORS chính là authentication.” |
-| Shared cache phục vụ nhầm biến thể của hai host | Cache key, authority rewrite, `Vary` hoặc chính sách tenant cache sai. | “Chỉ cần tăng TTL cache.” |
-| Spring `getRemoteAddr()` khác IP socket được proxy log | Filter/native forwarded handler đã rewrite effective request metadata. | “Servlet container hỏng.” |
-| Một hop báo HTTP/2, backend báo HTTP/1.1 | Gateway chuyển đổi giao thức. | “Client và backend phải cùng phiên bản HTTP.” |
-| Không có HTTP status tại backend | CDN/WAF/proxy có thể chặn trước, hoặc lỗi DNS/TLS/transport. | “Chắc controller đã trả `500`.” |
+| Backend logs `127.0.0.1` for public clients | Spoofed `X-Forwarded-For`, wrong trusted-chain config, or local/proxy setup. | “The real caller is on localhost.” |
+| Backend emits `http://...` redirects despite HTTPS site | TLS termination at proxy, missing/wrong forwarded proto or public base URL config. | “The client sent unencrypted HTTP.” |
+| Redirect or email link points to unfamiliar host | Unvalidated `Host`/`X-Forwarded-Host`, flawed proxy rewrite. | “A proxy added Host so it must be safe.” |
+| Only requests via CDN fail CORS | Edge alters `Origin`/response `Vary`/CORS headers, or preflight handled differently. | “The user's token is wrong.” |
+| Confusing trace IDs appear in tracing | Caller set `traceparent`, gateway preserved/changed ID, differing sampling. | “Trace ID authenticates the caller.” |
+| Client gets `403`, yet curl with another Origin reads data | App misuses Origin as an authorization mechanism. | “CORS is authentication.” |
+| Shared cache serves mixed variants across two hosts | Wrong cache key, authority rewrite, `Vary`, or tenant cache policy. | “Just increase cache TTL.” |
+| Spring `getRemoteAddr()` differs from proxy-logged socket IP | Forwarded filter/native handler rewrote effective request metadata. | “The servlet container is broken.” |
+| One hop reports HTTP/2, backend reports HTTP/1.1 | Gateway performs protocol translation. | “Client and backend must share HTTP version.” |
+| No HTTP status at backend | CDN/WAF/proxy blocked early, or DNS/TLS/transport failure. | “The controller must have returned `500`.” |
 
-### 13.1. Quy trình điều tra ngắn gọn
+### 13.1. Concise investigation workflow
 
-1. **Chọn một request ID** và tìm nó ở client, edge, proxy và backend nếu hệ thống có hỗ trợ correlation.
-2. **Ghi lại từng hop:** source peer IP, destination authority, scheme/TLS, HTTP version, path rewrite và response source.
-3. **Phân biệt raw input và effective context:** caller gửi những gì, proxy lọc/ghi đè gì, framework suy ra gì.
-4. **Đối chiếu trusted proxies và network access:** backend có đường bypass hay không.
-5. **Kiểm tra authorization độc lập:** user/tenant từ cơ chế xác thực nào, đã kiểm tra quyền trên tài nguyên chưa.
-6. **Xem cache/redirect/CORS** nếu response khác giữa đường trực tiếp và đường qua edge.
-7. **Che secrets và dữ liệu cá nhân** trước khi chia sẻ log hay trace cho bên khác.
+1. **Pick one request ID** and locate it across client, edge, proxy, and backend if correlation is enabled.
+2. **Record each hop:** source peer IP, destination authority, scheme/TLS, HTTP version, path rewrites, and response origin.
+3. **Separate raw input from effective context:** what the caller sent, what proxies stripped/overwrote, and what the framework derived.
+4. **Check trusted proxies and network access:** confirm no bypass paths reach the backend directly.
+5. **Verify authorization independently:** which auth mechanism established user/tenant, and was object access checked?
+6. **Inspect caching/redirects/CORS** if direct and edge-routed paths behave differently.
+7. **Redact secrets and personal data** before sharing logs or traces externally.
 
-## 14. Bài tập tình huống và đáp án
+## 14. Scenario exercises and answers
 
-### Bài 1 — IP thật ở đâu?
+### Exercise 1 — Where is the real IP?
 
-Client `192.0.2.60` đi qua CDN `198.51.100.9` và reverse proxy `203.0.113.8` vào backend. Ứng dụng có kết nối trực tiếp từ `203.0.113.8`, còn `X-Forwarded-For` chứa `192.0.2.60, 198.51.100.9`. `getRemoteAddr()` mặc định có chắc là IP client?
+Client `192.0.2.60` passes through CDN `198.51.100.9` and reverse proxy `203.0.113.8` to the backend. The app has a direct connection from `203.0.113.8`, while `X-Forwarded-For` holds `192.0.2.60, 198.51.100.9`. Is default `getRemoteAddr()` guaranteed to be the client IP?
 
-**Đáp án:** Không. Nếu chưa có handler forwarding thay đổi effective request, remote peer thường là reverse proxy `203.0.113.8`. Nếu Spring/container bật forwarded handling, API có thể trả địa chỉ đã suy ra; phải biết cấu hình. Client IP chỉ đáng tin theo trusted chain đã kiểm tra.
+**Answer:** No. Unless a forwarding handler rewrites the effective request, remote peer is usually the reverse proxy `203.0.113.8`. If Spring/container forwarded handling is enabled, the API may return the derived address; you must know the active configuration. Client IP is trustworthy only along a verified trusted chain.
 
-### Bài 2 — Header giả do caller gửi
+### Exercise 2 — Spoofed header sent by caller
 
-Một người gọi tự thêm `X-Forwarded-For: 127.0.0.1`. Backend thấy loopback và cho vào admin panel. Lỗi nằm ở đâu?
+A caller manually adds `X-Forwarded-For: 127.0.0.1`. The backend sees loopback and grants access to the admin panel. Where is the bug?
 
-**Đáp án:** Backend đã biến **metadata do caller có thể tự khai** thành **bằng chứng phân quyền**. Phải kiểm tra danh tính/quyền đúng cơ chế, chỉ tin forwarding metadata từ trusted ingress và xóa giá trị giả ở biên; không dùng IP loopback khai trong header để cấp admin.
+**Answer:** The backend turned **caller-forgeable metadata** into **authorization proof**. Enforce proper authentication/authorization, trust forwarding metadata only from trusted ingress while stripping forged edge inputs, and never grant admin privileges based on a header-declared loopback IP.
 
-### Bài 3 — `Forwarded` chuẩn có luôn đáng tin hơn `X-Forwarded-For`?
+### Exercise 3 — Is standard `Forwarded` always safer than `X-Forwarded-For`?
 
-Một ứng dụng chuyển từ `X-Forwarded-For` sang `Forwarded` RFC 7239 và tin mọi giá trị `for`. Có hết nguy cơ giả mạo không?
+An application switches from `X-Forwarded-For` to RFC 7239 `Forwarded` and trusts every `for` value. Does that eliminate spoofing?
 
-**Đáp án:** Không. RFC 7239 chuẩn hóa **cú pháp/ý nghĩa**, không xác thực người tạo field. Client vẫn có thể gửi `Forwarded` giả nếu edge không lọc. Trust boundary quan trọng hơn tên field.
+**Answer:** No. RFC 7239 standardizes **syntax and semantics**, not sender authenticity. Clients can still send forged `Forwarded` headers if the edge fails to filter them. Trust boundaries matter far more than the header name.
 
-### Bài 4 — Vì sao cả `Host` và `Origin` đều xuất hiện?
+### Exercise 4 — Why do both `Host` and `Origin` appear?
 
-`Host: api.example.test` và `Origin: https://app.example.test` trong cùng request có mâu thuẫn không?
+Do `Host: api.example.test` and `Origin: https://app.example.test` in the same request conflict?
 
-**Đáp án:** Không. `Host` biểu diễn **authority đích**; `Origin` có thể biểu diễn **web origin khởi tạo request**. Chúng thường khác nhau trong CORS; cả hai không tự chứng minh danh tính user.
+**Answer:** No. `Host` expresses the **target authority**, while `Origin` expresses the **initiating web origin**. They commonly differ in CORS requests; neither proves user identity.
 
-### Bài 5 — Hệ thống HTTPS ngoài, HTTP trong
+### Exercise 5 — External HTTPS, internal HTTP
 
-Browser gọi HTTPS, backend thấy HTTP và tạo URL `http://api.example.test/login`. Có nên tin ngay `X-Forwarded-Proto: https` do request gửi?
+Browsers call HTTPS, the backend sees HTTP and builds `http://api.example.test/login`. Should it blindly trust `X-Forwarded-Proto: https` in the request?
 
-**Đáp án:** Chỉ khi field được **trusted proxy** tạo/chuẩn hóa và không thể do client giả hoặc bypass. Có thể cấu hình public base URL tin cậy. Header không tự bảo đảm TLS ở mọi chặng.
+**Answer:** Only when the field is set/normalized by a **trusted proxy** and cannot be spoofed or bypassed by clients. You can also configure a trusted public base URL. The header does not guarantee TLS across every internal hop.
 
-### Bài 6 — Header nào là hop-by-hop?
+### Exercise 6 — Which header is hop-by-hop?
 
-Request HTTP/1.1 có `Connection: X-Hop-Debug` và `X-Hop-Debug: edge-only`. Reverse proxy có nên tự động chuyển `X-Hop-Debug` tới backend không?
+An HTTP/1.1 request carries `Connection: X-Hop-Debug` and `X-Hop-Debug: edge-only`. Should a reverse proxy automatically forward `X-Hop-Debug` to the backend?
 
-**Đáp án:** Không. Proxy phải xử lý các field được liệt kê trong `Connection` theo quy tắc hop-by-hop; chúng không tự trở thành metadata end-to-end. HTTP/2/3 còn có hạn chế với connection-specific fields.
+**Answer:** No. Proxies must handle fields listed in `Connection` as hop-by-hop; they do not automatically become end-to-end metadata. HTTP/2/3 also prohibit HTTP/1.1 connection-specific fields.
 
-### Bài 7 — Tạo link reset password
+### Exercise 7 — Generating password-reset links
 
-Backend dùng `X-Forwarded-Host` chưa xác minh làm hostname cho link reset password. Rủi ro?
+A backend uses an unverified `X-Forwarded-Host` as the hostname in password-reset links. What is the risk?
 
-**Đáp án:** Caller có thể giả header để làm ứng dụng tạo link trỏ tới hostname do attacker kiểm soát. Cần allowlist host/public base URL, trusted ingress, lọc field đầu vào và kiểm soát link nhạy cảm.
+**Answer:** Callers can spoof the header to make the app generate links pointing to an attacker-controlled hostname. Enforce a host allowlist or public base URL, trusted ingress, inbound header stripping, and strict validation on sensitive links.
 
-### Bài 8 — Proxy gắn `X-Authenticated-User`
+### Exercise 8 — Proxy injects `X-Authenticated-User`
 
-API gateway xác thực JWT rồi gắn `X-Authenticated-User: user-42`. Backend có thể dùng field đó làm identity khi nào?
+An API gateway validates JWTs and attaches `X-Authenticated-User: user-42`. When can the backend safely use that field as identity?
 
-**Đáp án:** Chỉ khi gateway **xóa header trùng từ client**, backend chỉ nhận request từ gateway được xác thực/cho phép, đường truyền bảo vệ, claim được chuẩn hóa và backend thực hiện phân quyền thích hợp. Nếu caller bypass được gateway, field đó không còn đáng tin.
+**Answer:** Only when the gateway **strips matching client headers**, the backend accepts traffic solely from authorized/authenticated gateways over a protected channel, claims are normalized, and the backend enforces appropriate authorization. If callers can bypass the gateway, that field is untrusted.
 
-### Bài 9 — `Via` và `traceparent`
+### Exercise 9 — `Via` and `traceparent`
 
-Một request có `Via: 1.1 edge` và `traceparent`. Hai trường có chứng minh ai là user đã đăng nhập không?
+A request has `Via: 1.1 edge` and `traceparent`. Do these two fields prove who the logged-in user is?
 
-**Đáp án:** Không. `Via` hỗ trợ mô tả protocol hops; `traceparent` phục vụ correlation/tracing và có thể do caller cung cấp. Danh tính phải đến từ authentication, còn quyền phải được kiểm tra riêng.
+**Answer:** No. `Via` helps describe protocol hops; `traceparent` supports correlation/tracing and can be caller-supplied. Identity must come from authentication, and permissions must be checked separately.
 
-### Bài 10 — CORS có cấp quyền không?
+### Exercise 10 — Does CORS enforce authorization?
 
-Client ngoài browser dùng curl đặt `Origin: https://trusted.example.test` và đọc được response từ API thiếu authentication. Vậy CORS đã bảo vệ API chưa?
+A non-browser client uses `curl` with `Origin: https://trusted.example.test` and reads responses from an unauthenticated API. Did CORS protect the API?
 
-**Đáp án:** Không. CORS chủ yếu giới hạn **JavaScript ở browser đọc cross-origin response**; curl không bị browser CORS policy cưỡng chế. API nhạy cảm phải xác thực và phân quyền độc lập.
+**Answer:** No. CORS primarily restricts **browser JavaScript reading cross-origin responses**; `curl` is not bound by browser CORS policy. Sensitive APIs must enforce independent authentication and authorization.
 
-### Bài 11 — Dùng giá trị nào để log?
+### Exercise 11 — Which value should logs record?
 
-Ứng dụng ghi `clientIp=X-Forwarded-For[0]` và `verified=true`. Tại sao dễ sai?
+An app logs `clientIp=X-Forwarded-For[0]` and `verified=true`. Why is this error-prone?
 
-**Đáp án:** Phần tử trái nhất có thể do caller giả. Cờ `verified=true` chỉ đúng khi đã xác minh trusted chain. Log nên phân biệt peer transport, raw forwarded claim và client IP được xác định từ chính sách proxy đáng tin.
+**Answer:** The leftmost element can be forged by the caller. A `verified=true` flag is accurate only when a trusted proxy chain has been validated. Logs should distinguish transport peer, raw forwarded claims, and client IPs derived via trusted-proxy policy.
 
-### Bài 12 — Backend không thấy lỗi từ chối ở CDN
+### Exercise 12 — Backend sees no CDN-level rejection
 
-Client nhận `431 Request Header Fields Too Large`, nhưng không có log controller. Điều đó có thể xảy ra không?
+A client receives `431 Request Header Fields Too Large`, yet zero controller logs appear. Can that happen?
 
-**Đáp án:** Có. CDN/WAF/reverse proxy có thể trả `431` khi request fields quá lớn **trước khi** backend nhận request. Cần kiểm tra response source và log tại chặng đã từ chối, không giả định controller xử lý mọi lỗi HTTP.
+**Answer:** Yes. A CDN, WAF, or reverse proxy can return `431` for oversized request fields **before** the request ever reaches the backend. Inspect the response source and logs at the rejecting hop rather than assuming controllers handle every HTTP error.
 
-## 15. Checklist triển khai ranh giới dữ liệu caller và intermediary
+## 15. Checklist for enforcing the caller–intermediary data boundary
 
-| Câu hỏi kiểm tra | Kết quả mong muốn |
+| Verification question | Desired outcome |
 |---|---|
-| Có sơ đồ các hop và vùng tin cậy? | Biết client, CDN, ingress, service mesh, backend và kết nối nào được phép. |
-| Backend có thể bị gọi vòng qua edge? | Không, hoặc mọi đường đều có chính sách tương đương. |
-| Header forwarding do client tự đặt có bị xử lý? | Bị xóa/ghi đè ở biên hoặc phân tích theo trusted chain rõ ràng. |
-| Ai tạo `Forwarded`/`X-Forwarded-*`? | Có contract, danh sách trusted peers và chiến lược mâu thuẫn rõ. |
-| IP transport và client IP đã suy ra có bị nhầm? | Không; nguồn và cách tính của mỗi giá trị được ghi rõ. |
-| Scheme/Host dùng tạo redirect đã được xác minh? | Có allowlist/public base URL và metadata TLS đáng tin. |
-| Header hop-by-hop có bị forward mù quáng? | Không; `Connection`/framing được xử lý đúng phiên bản HTTP. |
-| Token, cookie và tenant có được bảo vệ? | Có authentication, authorization theo tài nguyên, TLS và redaction. |
-| Metadata identity do gateway cấp có chống giả? | Gateway lọc caller header; backend chỉ tin kênh gateway đã bảo vệ. |
-| Tracing/baggage có giới hạn và được kiểm tra? | Có chính sách định dạng/kích thước, không mang secrets. |
-| Cache và CORS có được xử lý độc lập khỏi auth? | Có; `Vary`/cache policy, Origin/CORS và quyền người dùng không lẫn nhau. |
-| Có kiểm thử giả mạo header ở môi trường test? | Có, không thể nâng quyền/đổi host/giả IP bằng header do caller gửi. |
-| Có log đa hop đủ chẩn đoán? | Có correlation ID, nguồn response và phân biệt raw/effective context. |
+| Is there a map of all hops and trust zones? | Client, CDN, ingress, service mesh, backend, and allowed connections are known. |
+| Can the backend be reached by bypassing the edge? | No, or every path enforces equivalent controls. |
+| Are client-set forwarding headers handled? | Stripped/overwritten at the edge or parsed along an explicit trusted chain. |
+| Who creates `Forwarded`/`X-Forwarded-*`? | Clear contract, trusted peer list, and conflict-resolution policy exist. |
+| Are transport IP and derived client IP kept distinct? | Yes; source and derivation method for each are explicit. |
+| Are scheme/Host used for redirects verified? | Allowlist/public base URL and trusted TLS metadata are enforced. |
+| Are hop-by-hop headers prevented from blind forwarding? | Yes; `Connection`/framing obey HTTP version rules. |
+| Are tokens, cookies, and tenants protected? | Authentication, resource-level authorization, TLS, and redaction are enforced. |
+| Is gateway-injected identity protected against spoofing? | Gateway strips caller headers; backend trusts only protected gateway channels. |
+| Are tracing/baggage headers bounded and validated? | Format/size limits exist, carrying no secrets. |
+| Are caching and CORS decoupled from auth? | Yes; `Vary`/cache policy, Origin/CORS, and user permissions are never conflated. |
+| Is header spoofing tested in test environments? | Yes; caller headers cannot escalate privileges, hijack hosts, or spoof IPs. |
+| Are multi-hop logs sufficient for diagnostics? | Correlation IDs, response source, and raw vs. effective context are captured. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**HTTP request đi qua trung gian không còn đơn giản là “bản gốc client gửi” được chuyển nguyên xi.** Proxy có thể bổ sung, loại bỏ hoặc thay đổi metadata để định tuyến, đo lường, xử lý cache hoặc mô tả nguồn kết nối. `Forwarded`, `X-Forwarded-*`, `Via` và tracing headers hữu ích để vận hành, **nhưng tên header không tự tạo sự tin cậy**.
+**An HTTP request traversing intermediaries is no longer simply “what the client originally sent” passed untouched.** Proxies can add, strip, or rewrite metadata for routing, telemetry, caching, or connection provenance. `Forwarded`, `X-Forwarded-*`, `Via`, and tracing headers are valuable operationally, **yet a header name never creates trust on its own**.
 
-Muốn dùng thông tin trung gian để xác định IP client, scheme/host public hoặc identity đã xác thực, phải có **trusted network path, quy tắc lọc ở ingress, cấu hình proxy nhất quán, và kiểm tra quyền độc lập**. Phân biệt rõ **raw caller input**, **transport peer**, **forwarded claim** và **verified context** giúp hệ thống Java nhận đúng request, tạo redirect chính xác, cache an toàn và chống giả mạo metadata trên HTTP/1.1, HTTP/2 và HTTP/3.
+To use intermediary-provided data for client IP, public scheme/host, or authenticated identity, you need **trusted network paths, edge stripping rules, consistent proxy configs, and independent permission checks**. Clearly separating **raw caller input**, **transport peer**, **forwarded claims**, and **verified context** keeps Java systems routing cleanly, redirecting accurately, caching safely, and resisting metadata spoofing across HTTP/1.1, HTTP/2, and HTTP/3.
 
-**Nguồn chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*: target URI, HTTP fields, intermediaries, Via, authentication); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 7239 (*Forwarded HTTP Extension*); RFC 6454 (*The Web Origin Concept*); RFC 9457 (*Problem Details for HTTP APIs*). Với `traceparent`/`tracestate`/`baggage`, tham khảo W3C Trace Context và W3C Baggage; với Spring Boot, Nginx và PROXY protocol, cần đối chiếu tài liệu phiên bản triển khai thực tế.
+**Authoritative references:** RFC 9110 (*HTTP Semantics*: target URI, HTTP fields, intermediaries, Via, authentication); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9111 (*HTTP Caching*); RFC 7239 (*Forwarded HTTP Extension*); RFC 6454 (*The Web Origin Concept*); RFC 9457 (*Problem Details for HTTP APIs*). For `traceparent`/`tracestate`/`baggage`, consult W3C Trace Context and W3C Baggage; for Spring Boot, Nginx, and PROXY protocol, verify against documentation for your exact deployed versions.

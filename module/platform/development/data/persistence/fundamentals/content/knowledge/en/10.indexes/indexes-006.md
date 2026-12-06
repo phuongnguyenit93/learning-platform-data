@@ -1,27 +1,27 @@
-# Thứ tự trường trong chỉ mục và dạng điều kiện truy vấn
+# Column Order in an Index and Query Predicate Shapes
 
-Trong một ứng dụng Java, hai câu SQL cùng dùng các trường của một bảng có thể có thời gian thực thi rất khác nhau. Một nguyên nhân thường gặp là **thứ tự cột trong chỉ mục ghép** không phù hợp với điều kiện lọc và thứ tự sắp xếp của truy vấn. Hiểu cách cơ sở dữ liệu đi qua các khóa trong chỉ mục giúp thiết kế truy vấn có thể mở rộng khi số bản ghi tăng lên, đồng thời tránh tạo chỉ mục thừa.
+In a Java application, two SQL statements referencing fields of the same table can have vastly different execution times. A common cause is that **column order in a composite index** does not align with the query's filter predicates and sort order. Understanding how a database traverses keys in an index helps design queries that scale as record counts grow, while avoiding unnecessary indexes.
 
-Bài này thuộc phần **Chỉ mục** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Kiến thức được đặt trong bối cảnh thiết kế ranh giới persistence cho Java: lựa chọn mô hình dữ liệu và truy vấn, tối ưu truy cập, giữ tính đúng đắn của phân trang và kiểm tra hiệu năng trên dữ liệu thực tế. Ví dụ dùng cú pháp **PostgreSQL và B-tree** để giải thích cụ thể; các nguyên lý tổ chức khóa có ích với nhiều hệ quản trị quan hệ, nhưng quy tắc tối ưu hóa, hỗ trợ chỉ mục và kế hoạch thực thi có thể khác nhau giữa các hệ.
+This lesson belongs to the **Indexes** section of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The material is framed in the context of designing the Java persistence boundary: choosing data models and queries, optimizing access, preserving pagination correctness, and verifying performance on realistic data. Examples use **PostgreSQL and B-tree** syntax for concreteness; key-organization principles apply to many relational systems, though optimizer rules, index support, and execution plans may vary across engines.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao chỉ mục ghép **(a, b, c)** thường hữu ích nhất khi truy vấn ràng buộc các cột bên trái trước.
-- Phân biệt điều kiện bằng, danh sách giá trị, khoảng, tiền tố chuỗi, phủ định và biểu thức trên cột; dự đoán khả năng tận dụng chỉ mục.
-- Chọn thứ tự cột theo **tập truy vấn thực tế**, bao gồm điều kiện lọc, **ORDER BY** và **LIMIT**.
-- Tạo một truy vấn có tham số từ Java, sử dụng phân trang ổn định và đánh giá kế hoạch thực thi trước khi quyết định giữ một chỉ mục.
+- Explain why a composite index **(a, b, c)** is usually most useful when queries constrain the leftmost columns first.
+- Distinguish equality conditions, value lists, ranges, string prefixes, negations, and column expressions, and predict index usability.
+- Choose column order based on **actual query sets**, including filter predicates, **ORDER BY**, and **LIMIT**.
+- Build a parameterized query in Java using stable pagination and evaluate the execution plan before deciding to keep an index.
 
-## 2. Cách một chỉ mục nhiều cột sắp xếp dữ liệu
+## 2. How a Multi-Column Index Orders Data
 
-Giả sử bảng có chỉ mục B-tree trên **(tenant_id, status, created_at)**. Có thể hình dung các mục chỉ mục được sắp xếp theo bộ khóa:
+Suppose a table has a B-tree index on **(tenant_id, status, created_at)**. Index entries can be pictured as sorted by the key tuple:
 
-1. So sánh **tenant_id** trước.
-2. Khi **tenant_id** bằng nhau, so sánh **status**.
-3. Khi hai cột đầu bằng nhau, so sánh **created_at**.
+1. Compare **tenant_id** first.
+2. When **tenant_id** is equal, compare **status**.
+3. When the first two columns are equal, compare **created_at**.
 
-Ví dụ các khóa được sắp xếp tăng dần:
+Example keys sorted in ascending order:
 
 ~~~text
 (10, 'CANCELLED', 2026-01-03)
@@ -31,33 +31,33 @@ Ví dụ các khóa được sắp xếp tăng dần:
 (20, 'PAID',      2026-01-05)
 ~~~
 
-Với **tenant_id = 10 AND status = 'PAID'**, cơ sở dữ liệu có thể tìm đến một vùng khóa liên tiếp tương ứng, rồi đọc các bản ghi theo thời gian. Nếu chỉ có **status = 'PAID'**, những khóa phù hợp nằm rải rác giữa các tenant; chỉ mục này khó cung cấp một khoảng tìm kiếm liên tục nhỏ. Tùy hệ quản trị và thống kê, trình tối ưu vẫn có thể quét chỉ mục, sử dụng kỹ thuật như skip scan hoặc chọn cách truy cập khác. Vì vậy, **quy tắc tiền tố trái là nguyên tắc thiết kế, không phải lời khẳng định rằng mọi truy vấn thiếu cột đầu đều không thể dùng chỉ mục**.
+With **tenant_id = 10 AND status = 'PAID'**, the database can locate a contiguous range of matching keys and read the records chronologically. With only **status = 'PAID'**, matching keys are scattered across tenants; this index cannot easily provide a small contiguous search range. Depending on the DBMS and statistics, the optimizer may still scan the index, use a technique like skip scan, or choose another access path. Thus, **the leftmost prefix rule is a design guideline, not a claim that every query missing the leading column can never use the index**.
 
-Phải phân biệt ba khả năng của một cột trong chỉ mục:
+Three roles of a column in an index must be distinguished:
 
-| Khả năng | Ý nghĩa | Ví dụ |
+| Capability | Meaning | Example |
 | --- | --- | --- |
-| **Giới hạn vùng tìm kiếm** | Giúp xác định vị trí bắt đầu/kết thúc cần đọc trong B-tree | tenant_id = 10, status = 'PAID' |
-| **Lọc trong khi đọc** | Có thể loại bớt mục sau khi đã tới một vùng rộng hơn, không nhất thiết thu hẹp vùng ban đầu | tenant_id = 10 AND created_at >= mốc, khi status nằm giữa hai cột |
-| **Cung cấp thứ tự hoặc dữ liệu** | Có thể tránh sắp xếp lại hoặc hỗ trợ đọc cột có sẵn trong chỉ mục | ORDER BY created_at, id; truy vấn chỉ lấy các cột có trong chỉ mục |
+| **Bound the search region** | Helps pinpoint the start/end positions to read in the B-tree | `tenant_id = 10`, `status = 'PAID'` |
+| **Filter during read** | Can discard entries after reaching a broader region, without necessarily narrowing the initial range | `tenant_id = 10 AND created_at >= cutoff`, when `status` lies between the two columns |
+| **Provide order or data** | Can avoid re-sorting or support reading columns already present in the index | `ORDER BY created_at, id`; query selects only columns present in the index |
 
-Một cột không còn giúp thu hẹp khoảng tìm kiếm vẫn có thể hữu ích cho hai khả năng còn lại. Kế hoạch thực thi cụ thể phụ thuộc vào bộ tối ưu.
+A column that no longer narrows the search range can still be helpful for the other two capabilities. The exact execution plan depends on the optimizer.
 
-## 3. Tiền tố trái, điều kiện bằng và điều kiện khoảng
+## 3. Leftmost Prefix, Equality Conditions, and Range Conditions
 
-Xét chỉ mục **(a, b, c)** trong B-tree:
+Consider a B-tree index **(a, b, c)**:
 
-| Điều kiện WHERE | Cách tận dụng điển hình |
+| `WHERE` condition | Typical index usage |
 | --- | --- |
-| a = ? | Có tiền tố **a**, tìm được nhóm khóa theo a |
-| a = ? AND b = ? | Tìm được nhóm khóa theo **(a, b)** |
-| a = ? AND b = ? AND c = ? | Có thể giới hạn theo cả ba cột |
-| a = ? AND b BETWEEN ? AND ? | Dùng a bằng và một khoảng trên b; c phía sau thường không tiếp tục thu hẹp một khoảng tìm kiếm đơn giản |
-| a = ? AND c = ? | a giới hạn vùng tìm; c có thể được kiểm tra trong vùng đó nhưng b chưa được ràng buộc |
-| b = ? AND c = ? | Không có tiền tố a; có thể phải quét rộng hoặc dùng kế hoạch khác |
-| a IN (?, ?) AND b = ? | Có thể xử lý thành nhiều nhánh tìm kiếm; không đồng nghĩa với một giá trị bằng duy nhất của a |
+| `a = ?` | Has prefix **a**, locates key group by `a` |
+| `a = ? AND b = ?` | Locates key group by **(a, b)** |
+| `a = ? AND b = ? AND c = ?` | Can bound by all three columns |
+| `a = ? AND b BETWEEN ? AND ?` | Uses equality on `a` and a range on `b`; trailing `c` usually does not further narrow a simple single search range |
+| `a = ? AND c = ?` | `a` bounds the search region; `c` can be checked within that region, though `b` is unconstrained |
+| `b = ? AND c = ?` | Lacks prefix `a`; may require a broad scan or a different plan |
+| `a IN (?, ?) AND b = ?` | Can be processed as multiple lookup branches; not identical to a single equality value for `a` |
 
-Một quy tắc thực dụng cho truy vấn tìm kiếm theo khoảng là **các điều kiện bằng trên tiền tố trước, rồi đến cột khoảng**. Chẳng hạn, với **(tenant_id, status, created_at)**:
+A pragmatic rule for range-search queries is **equality conditions on the prefix first, then the range column**. For example, with **(tenant_id, status, created_at)**:
 
 ~~~sql
 WHERE tenant_id = 10
@@ -66,20 +66,20 @@ WHERE tenant_id = 10
   AND created_at <  TIMESTAMPTZ '2026-02-01 00:00:00+00'
 ~~~
 
-Cơ sở dữ liệu có thể giới hạn vùng quét theo tenant, trạng thái, rồi theo thời điểm. Ngược lại:
+The database can bound the scan region by tenant, then status, then timestamp. Conversely:
 
 ~~~sql
 WHERE tenant_id = 10
   AND created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00'
 ~~~
 
-với cùng chỉ mục sẽ thiếu điều kiện trên **status**, khiến các bản ghi của nhiều trạng thái trong tenant xen kẽ nhau trước khi xét **created_at**. Khi truy vấn này phổ biến, một chỉ mục **(tenant_id, created_at)** thường phù hợp hơn.
+with the same index lacks a predicate on **status**, causing records of multiple statuses within the tenant to interleave before **created_at** is considered. When this query is common, an index **(tenant_id, created_at)** is usually a better fit.
 
-**Lưu ý về cột sau điều kiện khoảng:** Câu nói “gặp khoảng là các cột sau vô dụng” là sai. Ví dụ chỉ mục **(tenant_id, status, created_at DESC, id DESC)** vẫn có thể trả dữ liệu đúng thứ tự **created_at DESC, id DESC** sau khi lọc bằng tenant và status, kể cả khi có điều kiện khoảng trên **created_at**. Điều thường bị hạn chế là khả năng dùng cột sau khoảng để **thu hẹp thêm vùng tìm kiếm**, không phải mọi công dụng của cột đó.
+**Note on columns after a range predicate:** The statement "once a range condition appears, all subsequent columns are useless" is false. For instance, `(tenant_id, status, created_at DESC, id DESC)` can still return data in **(created_at DESC, id DESC)** order after filtering by tenant and status, even with a range predicate on **created_at**. What is typically restricted is the ability of columns after the range to **further narrow the search region**, not every use of those columns.
 
-## 4. Bài toán đơn hàng: chọn chỉ mục theo câu truy vấn
+## 4. Order Query Case Study: Choosing Index Order by Query
 
-Giả sử hệ thống nhiều khách hàng tổ chức (multi-tenant) có bảng:
+Suppose a multi-tenant system has the table:
 
 ~~~sql
 CREATE TABLE orders (
@@ -92,7 +92,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Màn hình vận hành cần hiển thị **50 đơn PAID mới nhất của một tenant**, trong khoảng thời gian nhất định:
+An operations screen needs to display the **50 newest PAID orders of a tenant** within a time window:
 
 ~~~sql
 SELECT id, status, created_at, total_amount
@@ -105,30 +105,30 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-Một ứng viên hợp lý:
+A reasonable candidate:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_recent
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-Cấu trúc này có chủ đích:
+This structure is deliberate:
 
-- **tenant_id** và **status** là hai điều kiện bằng giúp đi đến nhóm khóa cần tìm.
-- **created_at DESC** hỗ trợ quét các đơn mới trước, đồng thời phục vụ khoảng thời gian.
-- **id DESC** tạo thứ tự duy nhất khi nhiều đơn có cùng **created_at**; điều này quan trọng cho phân trang.
-- **LIMIT 50** cho phép dừng sớm nếu tìm đủ bản ghi phù hợp; mức tiết kiệm phụ thuộc kế hoạch, điều kiện và phân bố dữ liệu.
+- **tenant_id** and **status** are two equality predicates that jump to the target key group.
+- **created_at DESC** supports scanning newest orders first while also serving the time range.
+- **id DESC** provides deterministic ordering when multiple orders share **created_at**; this matters for pagination.
+- **LIMIT 50** enables early stopping once enough matching records are found; actual savings depend on the plan, predicates, and data distribution.
 
-Hình dung đường đi của truy vấn:
+Visualizing the query path:
 
 ~~~text
 Index (tenant_id, status, created_at DESC, id DESC)
-          |           |           |              |
-        bằng        bằng       khoảng +        khóa phụ
-                               sắp xếp        sắp xếp
+          |         |           |              |
+      equality   equality    range +       tie-breaker
+                             sorting        sort key
 ~~~
 
-Không có nghĩa đây là chỉ mục tốt cho mọi truy vấn trên bảng **orders**. Nếu màn hình khác liệt kê tất cả đơn mới nhất **không phân biệt status**:
+This does not mean it is a good index for every query on **orders**. If another screen lists all newest orders **regardless of status**:
 
 ~~~sql
 SELECT id, status, created_at
@@ -138,56 +138,56 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-thì chỉ mục **(tenant_id, status, created_at DESC, id DESC)** sắp xếp các đơn theo **status trước created_at**. Nó không đảm bảo toàn bộ các trạng thái đã được đan xen theo thời gian như yêu cầu. Một ứng viên đúng hướng là:
+then `(tenant_id, status, created_at DESC, id DESC)` orders records by **status before created_at**. It does not guarantee all statuses are interleaved chronologically as requested. An index aligned with this need is:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_recent
 ON orders (tenant_id, created_at DESC, id DESC);
 ~~~
 
-Hai chỉ mục phục vụ hai nhu cầu khác nhau. Chỉ nên giữ cả hai nếu khối lượng truy vấn, hiệu năng đo được và chi phí ghi dữ liệu biện minh cho điều đó.
+The two indexes serve different needs. Keep both only if query volume, measured performance, and write costs justify doing so.
 
-### Khi nào cần đổi thứ tự hai cột đều dùng dấu bằng?
+### When Should Two Equality Columns Swap Order?
 
-Ví dụ **(tenant_id, status, created_at)** và **(status, tenant_id, created_at)** đều có thể giới hạn tốt truy vấn luôn truyền **tenant_id = ? AND status = ?**. Việc đặt cột “có độ chọn lọc cao nhất” trước **không phải luật bất biến**. Hãy xem những truy vấn khác có dùng riêng tiền tố **tenant_id** hay **status**; trong hệ thống nhiều tenant, điều kiện tenant thường là đường truy cập phổ biến và còn là ranh giới dữ liệu cần duy trì nhất quán.
+For example, **(tenant_id, status, created_at)** and **(status, tenant_id, created_at)** can both bound a query that always passes **tenant_id = ? AND status = ?**. Putting the "most selective column" first **is not an immutable rule**. Look at what other queries use the prefix **tenant_id** or **status** alone; in multi-tenant systems, tenant filtering is usually a pervasive access path and also a data boundary that must be consistently enforced.
 
-## 5. Dạng điều kiện WHERE thay đổi khả năng sử dụng B-tree
+## 5. How `WHERE` Predicate Shapes Change B-tree Usability
 
-| Dạng điều kiện | Đặc điểm và gợi ý |
+| Predicate shape | Characteristics and guidance |
 | --- | --- |
-| **=** | Thường thích hợp nhất để cố định từng cột đầu trong khóa ghép |
-| **IN (...)** | Có thể mở thành nhiều giá trị/nhánh; hiệu quả phụ thuộc số phần tử, thống kê và truy vấn đi kèm |
-| **>, >=, <, <=, BETWEEN** | Tạo điều kiện khoảng; hay đặt sau các cột bằng. **BETWEEN** lấy cả hai đầu, nên với thời gian thường ưu tiên **>= đầu AND < cuối** |
-| **IS NULL** | Nhiều hệ B-tree, trong đó có PostgreSQL, lưu khóa NULL và có thể tìm theo NULL; vẫn cần kiểm tra thống kê và kế hoạch |
-| **<> / != / NOT IN** | Thường khó thu hẹp một vùng nhỏ nếu phần lớn bảng thỏa mãn; không mặc định rằng index scan sẽ nhanh |
-| **LIKE 'abc%'** | Tìm tiền tố có thể dùng B-tree với cấu hình collation/operator class thích hợp; cần kiểm tra theo hệ quản trị |
-| **LIKE '%abc' hoặc '%abc%'** | B-tree thông thường không đi thẳng đến phần bắt đầu chuỗi; cân nhắc full-text hoặc trigram khi cần tìm đoạn con |
-| **OR** giữa nhiều cột | Bộ tối ưu có thể kết hợp nhiều chỉ mục, dùng bitmap hoặc quét bảng; không bảo đảm một chỉ mục ghép xử lý tối ưu |
-| **Hàm/cast trên cột** | Có thể làm điều kiện không còn sử dụng trực tiếp thứ tự khóa gốc; cân nhắc viết lại điều kiện hoặc chỉ mục biểu thức |
+| **=** | Usually best suited for fixing leading columns in a composite key |
+| **IN (...)** | Can expand into multiple values/branches; effectiveness depends on list length, statistics, and accompanying predicates |
+| **>, >=, <, <=, BETWEEN** | Forms range conditions; typically placed after equality columns. **BETWEEN** is inclusive on both ends, so for timestamps **>= start AND < end** is usually preferred |
+| **IS NULL** | Many B-tree implementations, including PostgreSQL, store `NULL` keys and can search for `NULL`; still verify statistics and plans |
+| **<> / != / NOT IN** | Usually poor at narrowing to a small region if most of the table matches; do not assume an index scan will be fast |
+| **LIKE 'abc%'** | Prefix matching can use a B-tree with appropriate collation/operator class settings; verify per DBMS |
+| **LIKE '%abc' or '%abc%'** | Standard B-trees cannot jump directly to substring starts; consider full-text or trigram indexes when substring search is needed |
+| **OR** across multiple columns | Optimizer may combine multiple indexes, use bitmaps, or scan the table; a single composite index is not guaranteed to handle it optimally |
+| **Functions/casts on columns** | Can prevent conditions from directly using the raw key order; consider rewriting the condition or an expression index |
 
-### 5.1. Ví dụ với thời điểm
+### 5.1. Timestamp Example
 
-Điều kiện sau chuyển đổi trực tiếp cột **created_at**:
+The following predicate directly transforms the **created_at** column:
 
 ~~~sql
--- Ví dụ PostgreSQL: cột được chuyển thành DATE.
+-- PostgreSQL example: the column is cast to DATE.
 WHERE created_at::date = DATE '2026-01-15'
 ~~~
 
-Chỉ mục B-tree thường trên **created_at** không lưu sẵn kết quả biểu thức **created_at::date**. Nếu nghiệp vụ tính ngày theo **UTC**, hãy chuyển ngày thành khoảng nửa mở trên cột gốc:
+A standard B-tree index on **created_at** does not pre-store the expression result **created_at::date**. If the business defines days in **UTC**, convert the day into a half-open interval on the raw column:
 
 ~~~sql
 WHERE created_at >= TIMESTAMPTZ '2026-01-15 00:00:00+00'
   AND created_at <  TIMESTAMPTZ '2026-01-16 00:00:00+00'
 ~~~
 
-Khoảng **[đầu ngày, đầu ngày kế tiếp)** tránh bỏ sót các mốc có phần giây nhỏ và không cần đoán “thời điểm cuối ngày”. Nếu nghiệp vụ dùng múi giờ khác UTC, phải chuyển đúng **hai ranh giới ngày địa phương** sang thời điểm tuyệt đối; ngày có đổi giờ mùa hè có thể không dài đúng 24 giờ.
+The half-open interval **[day_start, next_day_start)** avoids missing sub-second timestamps and removes the need to guess the "end-of-day instant." If the business uses a time zone other than UTC, convert **both local day boundaries** accurately to absolute instants; a day with daylight saving transitions may not be exactly 24 hours long.
 
-Khi thực sự cần truy vấn theo một biểu thức cố định, PostgreSQL còn hỗ trợ **expression index**, nhưng biểu thức trong truy vấn phải tương thích với chỉ mục và quy tắc của hệ quản trị. Không nên thêm chỉ mục biểu thức chỉ để sửa một truy vấn có thể viết bằng điều kiện khoảng đơn giản.
+When querying by a fixed expression is truly necessary, PostgreSQL also supports an **expression index**, though the query expression must match the index and DBMS rules. Do not add an expression index merely to patch a query that can be expressed as a simple range predicate.
 
-### 5.2. Điều kiện IN và thứ tự sắp xếp
+### 5.2. `IN` Conditions and Sort Order
 
-Với chỉ mục **(tenant_id, status, created_at DESC)**, câu lệnh:
+With the index **(tenant_id, status, created_at DESC)**, the clause:
 
 ~~~sql
 WHERE tenant_id = 10
@@ -195,29 +195,29 @@ WHERE tenant_id = 10
 ORDER BY created_at DESC
 ~~~
 
-có thể lấy dữ liệu từ nhiều nhóm **status**. Mỗi nhóm được sắp theo thời gian, nhưng ghép hai nhóm lại **chưa chắc** đã theo thời gian toàn cục. Bộ tối ưu có thể phải sắp xếp/ghép kết quả. Đừng coi **IN** nhiều giá trị tương đương một dấu **=** khi đánh giá khả năng phục vụ **ORDER BY**.
+can retrieve data from multiple **status** groups. Each group is sorted by time, yet merging the two groups is **not automatically** globally ordered by time. The optimizer may have to sort or merge results. Do not treat a multi-value **IN** as equivalent to a single **=** when assessing **ORDER BY** support.
 
-## 6. Kết hợp WHERE, ORDER BY và LIMIT
+## 6. Combining `WHERE`, `ORDER BY`, and `LIMIT`
 
-Để một chỉ mục phục vụ đồng thời việc lọc và thứ tự trả về, cần xem **cả thứ tự khóa và điều kiện cố định phía trước**.
+For an index to serve both filtering and output ordering simultaneously, **both key order and preceding fixed predicates** must be examined.
 
-Với chỉ mục **(tenant_id, status, created_at DESC, id DESC)**:
+With the index **(tenant_id, status, created_at DESC, id DESC)**:
 
-| Truy vấn | Nhận xét |
+| Query | Observation |
 | --- | --- |
-| tenant_id = ? AND status = ?; ORDER BY created_at DESC, id DESC | Phù hợp để đọc theo đúng thứ tự từ nhóm khóa đã giới hạn |
-| tenant_id = ?; ORDER BY created_at DESC, id DESC | status không cố định nên thứ tự thời gian toàn tenant không được bảo đảm từ chỉ mục này |
-| tenant_id = ? AND status = ?; ORDER BY created_at ASC, id ASC | PostgreSQL có thể quét ngược B-tree để phục vụ hai chiều đảo đồng thời |
-| tenant_id = ? AND status = ?; ORDER BY created_at DESC, id ASC | Hai chiều trộn khác cấu hình khóa; có thể cần chỉ mục theo chiều trộn hoặc một bước sort |
-| tenant_id = ? AND status = ?; ORDER BY total_amount DESC | total_amount không thuộc thứ tự khóa; thường cần sort hoặc chỉ mục khác |
+| `tenant_id = ? AND status = ?; ORDER BY created_at DESC, id DESC` | Suitable for reading in exact order from the bounded key group |
+| `tenant_id = ?; ORDER BY created_at DESC, id DESC` | `status` is not fixed, so tenant-wide chronological order is not guaranteed by this index |
+| `tenant_id = ? AND status = ?; ORDER BY created_at ASC, id ASC` | PostgreSQL can scan the B-tree backward to invert both directions simultaneously |
+| `tenant_id = ? AND status = ?; ORDER BY created_at DESC, id ASC` | Mixed directions differ from the key definition; may require a mixed-direction index or an extra sort step |
+| `tenant_id = ? AND status = ?; ORDER BY total_amount DESC` | `total_amount` is not part of key order; usually requires a sort or another index |
 
-Hệ quản trị có thể hỗ trợ **backward scan**, **incremental sort** hay lựa chọn kế hoạch tương đương. Khi có **NULL**, collation hoặc biểu thức trong ORDER BY, cần kiểm tra chính xác quy tắc thứ tự tương ứng.
+The DBMS may support **backward scan**, **incremental sort**, or equivalent plan options. When **NULL** values, collations, or expressions appear in `ORDER BY`, check the exact ordering rules carefully.
 
-### Phân trang ổn định bằng keyset
+### Stable Pagination With Keyset
 
-Phân trang kiểu **OFFSET 100000 LIMIT 50** vẫn phải xử lý số lượng lớn mục trước trang cần lấy, kể cả khi có chỉ mục phù hợp. Với dữ liệu tăng liên tục, cách **keyset/cursor** thường tốt hơn nếu người dùng chủ yếu bấm “xem tiếp”.
+Pagination like **OFFSET 100000 LIMIT 50** still has to process a large number of entries before the target page, even with a suitable index. For continuously growing datasets, **keyset/cursor** pagination is usually preferable when users primarily click "next/load more."
 
-Trang đầu:
+First page:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -228,7 +228,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-Giả sử bản ghi cuối trang đầu có **created_at = :lastCreatedAt** và **id = :lastId**. Trong PostgreSQL, trang tiếp theo có thể dùng so sánh bộ:
+Suppose the last record on the first page has **created_at = :lastCreatedAt** and **id = :lastId**. In PostgreSQL, the next page can use a tuple comparison:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -240,13 +240,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ~~~
 
-Đây là cú pháp tham số đặt tên thường dùng trong JPA/Spring Data; với JDBC thuần cần thay bằng dấu **?**. Vì **created_at** và **id** đều **NOT NULL** và được sắp giảm dần, so sánh bộ **<** có ý nghĩa “đứng sau con trỏ” trong thứ tự này. Các hệ quản trị khác có thể cần diễn đạt lại điều kiện hoặc có cách tối ưu khác.
+Named parameter syntax shown here is common in JPA/Spring Data; in plain JDBC, replace with **?** placeholders. Because both **created_at** and **id** are **NOT NULL** and sorted descending, the tuple comparison **<** means "comes after the cursor" in this order. Other DBMSs may require rewriting the condition or have different optimization behaviors.
 
-Luôn truyền đủ **tenant_id** và các điều kiện lọc của trang trước; lưu cả hai thành phần của con trỏ. Chỉ dùng **created_at** sẽ có nguy cơ bỏ sót/trùng bản ghi cùng thời điểm. Keyset vẫn cần một quy tắc nhất quán để xử lý bản ghi mới hoặc bản ghi bị sửa giữa hai lần tải; khi cần một ảnh chụp dữ liệu cố định, phải kết hợp cơ chế snapshot/transaction phù hợp với nghiệp vụ.
+Always pass **tenant_id** and all filter conditions from the previous page, and store both components of the cursor. Using **created_at** alone risks skipping or duplicating records with identical timestamps. Keyset pagination still needs a consistent rule for records inserted or modified between fetches; when a fixed data snapshot is required, combine it with an appropriate snapshot/transaction mechanism per business rules.
 
-## 7. Đưa truy vấn vào Java an toàn và đúng kiểu
+## 7. Bringing Queries Into Java Safely and Type-Correctly
 
-Tầng persistence nên truyền điều kiện dưới dạng **tham số**, không nối trực tiếp chuỗi SQL từ dữ liệu người dùng. Ví dụ JDBC sau tương ứng với chỉ mục của màn hình tìm đơn theo status và thời gian:
+The persistence layer should pass predicates as **parameters**, never concatenating user-supplied strings into SQL. The JDBC example below matches the index for the screen searching orders by status and time:
 
 ~~~java
 import java.math.BigDecimal;
@@ -281,7 +281,7 @@ public final class OrderRepository {
             int pageSize
     ) throws SQLException {
         if (pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("pageSize phải trong [1, 100]");
+            throw new IllegalArgumentException("pageSize must be within [1, 100]");
         }
 
         String sql = """
@@ -320,26 +320,26 @@ public final class OrderRepository {
 }
 ~~~
 
-Mẫu này giả định Java hỗ trợ **text block/record** và PostgreSQL JDBC hỗ trợ ánh xạ **TIMESTAMPTZ ↔ OffsetDateTime**. Ứng dụng thực tế còn cần xác thực quyền truy cập tenant trước khi gọi repository, kiểm tra khoảng ngày hợp lệ, giới hạn kích thước trang và phân loại lỗi kết nối/truy vấn theo chính sách của tầng persistence. **Chỉ mục giúp tăng tốc; chỉ mục không thay thế kiểm soát quyền truy cập hoặc xử lý lỗi.**
+This sample assumes Java supports **text blocks/records** and PostgreSQL JDBC supports mapping **TIMESTAMPTZ ↔ OffsetDateTime**. Production applications must also authorize tenant access before calling the repository, validate date ranges, bound page sizes, and classify connection/query errors per the persistence layer policy. **Indexes improve speed; indexes do not replace access control or error handling.**
 
-Nếu dùng ORM như JPA, vẫn cần xem SQL cuối cùng ORM tạo ra, đặc biệt khi có truy vấn động, eager loading, JOIN, phân trang và chuyển đổi kiểu dữ liệu. Tên method trong repository không nói lên việc truy vấn có tận dụng được chỉ mục hay không.
+When using an ORM such as JPA, still inspect the final SQL emitted by the ORM, especially with dynamic queries, eager loading, joins, pagination, and type conversions. Repository method names do not tell you whether the query actually uses an index.
 
-## 8. Khi một chỉ mục chưa đủ: cân bằng đọc, ghi và kích thước
+## 8. When One Index Isn't Enough: Balancing Reads, Writes, and Size
 
-### 8.1. Các mẫu truy vấn khác nhau có thể cần khóa khác nhau
+### 8.1. Different Query Patterns May Need Different Keys
 
-| Nhu cầu thường xuyên | Chỉ mục ứng viên |
+| Frequent requirement | Candidate index |
 | --- | --- |
-| Đơn của một tenant theo một status, mới nhất trước | **(tenant_id, status, created_at DESC, id DESC)** |
-| Tất cả đơn của một tenant, mới nhất trước | **(tenant_id, created_at DESC, id DESC)** |
-| Lịch sử đơn của một khách hàng trong tenant | **(tenant_id, customer_id, created_at DESC, id DESC)** |
-| Tìm theo khoảng giá trong một danh mục | **(category_id, price, id)** trên bảng sản phẩm phù hợp |
+| A tenant's orders for one status, newest first | **(tenant_id, status, created_at DESC, id DESC)** |
+| All orders of a tenant, newest first | **(tenant_id, created_at DESC, id DESC)** |
+| A customer's order history within a tenant | **(tenant_id, customer_id, created_at DESC, id DESC)** |
+| Price range search within a category | **(category_id, price, id)** on an appropriate products table |
 
-Không tạo cả bốn chỉ mục chỉ dựa trên bảng gợi ý. Hãy đo tần suất, số bản ghi trả về, thời gian đích, phân bố giá trị và chi phí ghi. Mỗi lần **INSERT**, **UPDATE** cột thuộc chỉ mục hoặc **DELETE** đều có thể tạo thêm công việc bảo trì chỉ mục, tăng dung lượng và ảnh hưởng cache.
+Do not create all four indexes based merely on a suggestion table. Measure frequency, returned row counts, target latency, value distribution, and write overhead. Every **INSERT**, **UPDATE** of an indexed column, or **DELETE** can create index maintenance work, consume storage, and affect cache behavior.
 
-### 8.2. Covering index và cột INCLUDE
+### 8.2. Covering Index and `INCLUDE` Columns
 
-PostgreSQL cho phép lưu cột chỉ dùng để trả kết quả mà không biến nó thành thành phần sắp xếp của khóa:
+PostgreSQL allows storing columns solely for returning results without making them part of the key's sort order:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_recent_cover
@@ -347,11 +347,11 @@ ON orders (tenant_id, status, created_at DESC, id DESC)
 INCLUDE (total_amount);
 ~~~
 
-Nếu truy vấn chỉ cần các cột này, hệ quản trị **có thể** chọn index-only scan. Trong PostgreSQL, việc có thật sự tránh đọc heap còn phụ thuộc trạng thái visibility map của MVCC; INCLUDE cũng làm chỉ mục lớn hơn. Đây là ứng viên **thay thế** cho chỉ mục tương đương thiếu INCLUDE khi đo đạc chứng minh lợi ích, không phải mặc định giữ cả hai.
+If a query needs only these columns, the DBMS **may** choose an index-only scan. In PostgreSQL, whether heap reads are actually avoided also depends on the MVCC visibility map; `INCLUDE` also enlarges the index. Treat this as a **replacement** candidate for the equivalent index without `INCLUDE` once measurements prove a benefit, rather than keeping both by default.
 
-### 8.3. Partial index và truy vấn có tham số
+### 8.3. Partial Index and Parameterized Queries
 
-Nếu phần lớn lưu lượng chỉ đọc đơn đã thanh toán và nhóm này chiếm tỷ lệ nhỏ, PostgreSQL hỗ trợ chỉ mục có điều kiện:
+If most traffic reads only paid orders and that group is a small fraction, PostgreSQL supports conditional indexes:
 
 ~~~sql
 CREATE INDEX idx_orders_paid_recent
@@ -359,11 +359,11 @@ ON orders (tenant_id, created_at DESC, id DESC)
 WHERE status = 'PAID';
 ~~~
 
-Chỉ mục này chỉ chứa hàng có **status = 'PAID'**. Bộ tối ưu cần chứng minh truy vấn thỏa điều kiện của partial index; khi status được truyền qua tham số và PostgreSQL chọn **generic plan**, không phải lúc nào điều đó cũng chứng minh được. Vì thế, phải kiểm tra với cách ứng dụng thật sự gửi truy vấn và với giá trị tham số điển hình.
+This index contains only rows with **status = 'PAID'**. The optimizer must prove the query satisfies the partial index predicate; when `status` is passed as a parameter and PostgreSQL picks a **generic plan**, that proof is not always possible. Therefore, test with the exact way the application sends queries and with typical parameter values.
 
-## 9. Kiểm tra bằng kế hoạch thực thi
+## 9. Verifying With Execution Plans
 
-Thiết kế chỉ mục là một **giả thuyết cần đo**, không phải bằng chứng rằng truy vấn sẽ nhanh. Trên cơ sở dữ liệu thử nghiệm có lượng dữ liệu và phân bố đủ giống thực tế:
+An index design is a **hypothesis to measure**, not proof that a query will be fast. On a test database with realistic data volume and distribution:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -377,53 +377,53 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-**EXPLAIN ANALYZE thực sự chạy câu lệnh**, vì vậy nên thực hiện trên môi trường phù hợp, có kiểm soát tải. Khi đọc kết quả, tập trung vào:
+**EXPLAIN ANALYZE actually executes the statement**, so run it in an appropriate environment with controlled load. When reading the output, focus on:
 
-- **Index Scan / Index Only Scan / Bitmap Heap Scan / Seq Scan:** PostgreSQL chọn cách truy cập nào; quét tuần tự đôi khi tốt hơn khi bảng nhỏ hoặc truy vấn lấy tỷ lệ lớn bản ghi.
-- **Index Cond** so với **Filter:** điều kiện nào đã giúp giới hạn/lọc trong đường truy cập chỉ mục, điều kiện nào còn được lọc sau.
-- **Sort:** có phát sinh bước sắp xếp vì thứ tự khóa không phù hợp không; số dòng và bộ nhớ/đĩa dùng cho sort.
-- **actual rows, loops, actual time, Buffers:** lượng việc thật và lượng dữ liệu đọc; so với ước lượng để nhận biết thống kê sai lệch hoặc phân bố không đồng đều.
-- **Giá trị tham số và dữ liệu lệch (skew):** tenant rất lớn, status phổ biến và tenant nhỏ có thể nhận kế hoạch khác nhau. Đo cả trường hợp điển hình lẫn trường hợp xấu.
+- **Index Scan / Index Only Scan / Bitmap Heap Scan / Seq Scan:** which access path PostgreSQL chose; sequential scan is sometimes better when the table is small or the query retrieves a large fraction of records.
+- **Index Cond** vs. **Filter:** which predicates bounded/filtered in the index access path, and which were only filtered afterward.
+- **Sort:** whether a sort step occurred because the key order did not match; row counts and memory/disk used for sorting.
+- **actual rows, loops, actual time, Buffers:** actual work and data read; compare against estimates to spot stale statistics or uneven distributions.
+- **Parameter values and data skew:** very large tenants, common statuses, and small tenants may receive different plans. Measure both typical cases and worst cases.
 
-Quy trình đánh giá có thể thực hiện như sau:
+An evaluation process can proceed as follows:
 
-1. Ghi nhận truy vấn chậm thật, SQL thực tế, kích thước dữ liệu, số lần gọi và mục tiêu độ trễ.
-2. Kiểm tra kế hoạch hiện tại; ghi nhận sort, số bản ghi quét, số bản ghi trả về và I/O.
-3. Đề xuất thứ tự cột theo **WHERE + ORDER BY + LIMIT**; tạo một chỉ mục ứng viên trong môi trường thử nghiệm.
-4. Đo lại với cùng tập dữ liệu và tham số, cả lúc dữ liệu thường xuyên được cập nhật; xem tác động đến truy vấn khác và tốc độ ghi.
-5. Chỉ triển khai chỉ mục khi lợi ích được đo có ý nghĩa; theo dõi hiệu năng và dung lượng sau khi triển khai.
+1. Record the actual slow query, actual SQL, data size, call frequency, and latency target.
+2. Inspect the current plan; record sorts, scanned rows, returned rows, and I/O.
+3. Propose column order from **WHERE + ORDER BY + LIMIT**; create one candidate index in a test environment.
+4. Re-measure with the same dataset and parameters, including while data is actively updated; observe impact on other queries and write speed.
+5. Deploy the index only when measured benefits are meaningful; monitor performance and storage afterward.
 
-Nếu **Index Scan** không xuất hiện, điều đó chưa tự động chứng minh chỉ mục sai: bảng nhỏ, truy vấn thiếu tính chọn lọc, thống kê cũ, truy vấn dùng biểu thức không tương thích, kiểu tham số, hoặc chi phí đọc ngẫu nhiên đều có thể khiến bộ tối ưu chọn kế hoạch khác.
+If **Index Scan** does not appear, that alone does not prove the index is wrong: small tables, low query selectivity, stale statistics, incompatible expressions, parameter types, or random I/O cost can all lead the optimizer to pick another plan.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-1. **Đặt cột lọc theo khoảng trước các điều kiện bằng thường xuyên dùng.** Ví dụ ưu tiên **(created_at, tenant_id)** cho màn hình luôn lọc tenant và khoảng ngày có thể khiến phạm vi đọc lớn hơn **(tenant_id, created_at)**.
-2. **Chỉ xét WHERE, bỏ qua ORDER BY.** Chỉ mục có status nằm trước created_at chưa chắc sắp được toàn bộ đơn của tenant theo thời gian.
-3. **Áp dụng máy móc “cột chọn lọc nhất đứng đầu”.** Với nhiều dấu bằng, hiệu quả thực tế còn phụ thuộc các truy vấn sử dụng từng tiền tố và nhu cầu sắp xếp.
-4. **Xem điều kiện khoảng là điểm kết thúc mọi lợi ích.** Cột phía sau vẫn có thể phục vụ sắp xếp, lọc bổ sung hay cung cấp dữ liệu.
-5. **Dùng hàm trực tiếp trên cột khóa dù có thể viết điều kiện khoảng.** Ví dụ ép created_at sang ngày có thể làm mất khả năng tìm theo B-tree thông thường.
-6. **Phân trang chỉ theo một cột không duy nhất.** Khi nhiều bản ghi cùng created_at, thứ tự thiếu id sẽ không ổn định.
-7. **Thêm hàng loạt chỉ mục chồng lắp mà không đo.** Chỉ mục tiêu tốn lưu trữ, cache và chi phí ghi; một thiết kế tối ưu cho đọc chưa chắc tối ưu tổng thể.
-8. **Dựa vào giả định an toàn từ chỉ mục hoặc bộ lọc tại giao diện.** Ứng dụng phải kiểm tra quyền tenant ở tầng nghiệp vụ/truy cập dữ liệu và tham số hóa SQL.
+1. **Putting range-filtered columns ahead of frequently used equality predicates.** For example, favoring **(created_at, tenant_id)** for a screen that always filters by tenant and date range can enlarge the scan range compared to **(tenant_id, created_at)**.
+2. **Looking only at `WHERE` and ignoring `ORDER BY`.** An index with `status` before `created_at` cannot sort all of a tenant's orders chronologically.
+3. **Mechanically applying "most selective column first."** With multiple equality conditions, real effectiveness also depends on which queries use each prefix and on sorting needs.
+4. **Treating a range condition as the end of all utility.** Trailing columns can still serve sorting, extra filtering, or covering payload needs.
+5. **Applying functions directly to key columns when a range condition is possible.** Casting `created_at` to a date can defeat standard B-tree lookups.
+6. **Paginating by a single non-unique column.** When multiple rows share `created_at`, ordering without `id` is unstable.
+7. **Adding batches of overlapping indexes without measuring.** Indexes consume storage, cache, and write cost; a read-optimized setup is not necessarily optimal overall.
+8. **Relying on assumed safety from indexes or UI filters.** The application must enforce tenant permissions in the business/data-access layer and parameterize SQL.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Tình huống A.** Có chỉ mục **(department_id, salary, employee_id)**. Truy vấn lọc **department_id = ? AND salary BETWEEN ? AND ?**, rồi sắp theo **salary ASC, employee_id ASC**. Chỉ mục có thể hỗ trợ điều gì?
+**Scenario A.** An index **(department_id, salary, employee_id)** exists. A query filters **department_id = ? AND salary BETWEEN ? AND ?**, then sorts by **salary ASC, employee_id ASC**. What can the index support?
 
-**Gợi ý đáp án:** Điều kiện bằng cố định phòng ban; salary giới hạn khoảng; thứ tự salary rồi employee_id có thể được đọc theo chỉ mục, tránh sort tùy kế hoạch. **employee_id** không nhất thiết tiếp tục thu hẹp khoảng salary, nhưng vẫn giúp sắp xếp ổn định.
+**Answer hint:** The equality condition fixes the department; `salary` bounds the range; ordering by `salary` then `employee_id` can be read straight from the index, avoiding a sort depending on the plan. **employee_id** does not necessarily narrow the `salary` range further, yet it helps provide deterministic sorting.
 
-**Tình huống B.** Có chỉ mục **(tenant_id, status, created_at DESC)**. Truy vấn lọc **tenant_id = ?** và lấy 20 đơn mới nhất **bất kể status**. Có thể giả định chỉ mục cung cấp ORDER BY created_at DESC không?
+**Scenario B.** An index **(tenant_id, status, created_at DESC)** exists. A query filters **tenant_id = ?** and fetches the 20 newest orders **regardless of status**. Can you assume the index provides `ORDER BY created_at DESC`?
 
-**Gợi ý đáp án:** Không. Các khóa được nhóm theo status trước, nên không tạo một dãy thời gian duy nhất của tenant. Cân nhắc **(tenant_id, created_at DESC, id DESC)** nếu mẫu truy vấn này quan trọng.
+**Answer hint:** No. Keys are grouped by `status` first, so they do not form a single chronological sequence for the tenant. Consider **(tenant_id, created_at DESC, id DESC)** if this query shape is important.
 
-**Tình huống C.** Truy vấn **WHERE tenant_id = ? AND status IN ('NEW', 'PAID') ORDER BY created_at DESC LIMIT 30** được đề xuất chạy trên chỉ mục **(tenant_id, status, created_at DESC)**. Cần kiểm tra điều gì?
+**Scenario C.** The query **WHERE tenant_id = ? AND status IN ('NEW', 'PAID') ORDER BY created_at DESC LIMIT 30** is proposed to run on **(tenant_id, status, created_at DESC)**. What should be checked?
 
-**Gợi ý đáp án:** Hai nhóm status có thể phải hợp nhất và sắp lại theo created_at; kiểm tra bước Sort/Merge, lượng dòng đọc, tỷ lệ lọc và chi phí so với phương án khác.
+**Answer hint:** The two status groups may have to be merged and re-sorted by `created_at`; check for Sort/Merge steps, rows read, filter ratio, and cost relative to alternatives.
 
-**Tình huống D.** Người dùng yêu cầu thêm chỉ mục **(tenant_id, status, created_at)** và **(status, tenant_id, created_at)** vì “hai cột đầu đều rất chọn lọc”. Bạn nên phản hồi thế nào?
+**Scenario D.** Someone asks to add both **(tenant_id, status, created_at)** and **(status, tenant_id, created_at)** because "both leading columns are very selective." How should you respond?
 
-**Gợi ý đáp án:** Phân tích truy vấn sử dụng tiền tố nào, tần suất, ORDER BY và kế hoạch thực thi. Nếu hầu hết truy vấn luôn ràng buộc cả hai cột, hai chỉ mục có thể trùng công dụng đáng kể; thêm cả hai mà chưa đo sẽ tăng chi phí ghi.
+**Answer hint:** Analyze which prefixes queries actually use, their frequency, `ORDER BY`, and execution plans. If most queries always constrain both columns, the two indexes overlap heavily in purpose; adding both without measuring increases write overhead.
 
-## 12. Ghi nhớ khi thiết kế persistence
+## 12. Persistence Design Takeaways
 
-Với B-tree ghép, hãy bắt đầu bằng **hình dạng câu truy vấn thực tế**: cột nào được cố định bằng, cột nào tạo khoảng, kết quả phải sắp theo gì, có LIMIT hay phân trang không, và dữ liệu phân bố ra sao. Từ đó đề xuất thứ tự khóa, viết SQL để tận dụng chỉ mục, rồi **xác minh bằng kế hoạch và số đo**. Thứ tự cột quyết định những vùng khóa có thể đi tới hiệu quả; sự phù hợp giữa **WHERE, ORDER BY và cách truy cập của ứng dụng Java** mới quyết định lợi ích trong hệ thống chạy thật.
+With composite B-trees, start from **actual query shapes**: which columns are equality-fixed, which form ranges, how results must be sorted, whether there is a `LIMIT` or pagination, and how data is distributed. From there, propose key order, write SQL to align with the index, and **verify with plans and measurements**. Column order determines which key regions can be reached efficiently; alignment among **WHERE, ORDER BY, and Java application access patterns** determines real-world benefit in production systems.

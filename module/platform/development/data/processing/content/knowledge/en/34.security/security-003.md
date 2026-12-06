@@ -1,94 +1,94 @@
-# Tách dữ liệu theo quyền truy cập và đơn vị thuê
+# Isolating Data by Access Permissions and Tenant
 
-Trong chương **Bảo mật** của module **DATA_PROCESSING**, chúng ta thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API, SQL hoặc các công cụ batch, streaming và phân tán. Một pipeline có thể tính đúng về mặt số học nhưng vẫn gây sự cố nghiêm trọng nếu trộn dữ liệu giữa hai khách hàng doanh nghiệp, trả về bản ghi mà người gọi không có quyền xem, hoặc xuất báo cáo chứa thông tin nhạy cảm ngoài phạm vi được phép.
+In the **Security** chapter of the **DATA_PROCESSING** module, we design pipelines for normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections, the Stream API, SQL, or batch, streaming, and distributed tools. A pipeline can be arithmetically accurate and still cause a serious incident if it mixes data between two enterprise customers, returns records the caller is not permitted to see, or outputs reports containing sensitive information beyond the authorized scope.
 
-**Đơn vị thuê (tenant)** là ranh giới sở hữu và cách ly dữ liệu, ví dụ một công ty sử dụng nền tảng SaaS. **Quyền truy cập (authorization)** xác định chủ thể nào được thực hiện thao tác nào trên tài nguyên nào trong tenant đó. Hai cơ chế cần phối hợp: người dùng có quyền xem báo cáo của công ty A không đương nhiên được xem báo cáo công ty B, và ngay trong A, quyền xem báo cáo tổng hợp không nhất thiết cho phép đọc dữ liệu chi tiết hoặc sửa giao dịch.
+A **tenant** is a boundary of data ownership and isolation—for example, a company using a SaaS platform. **Authorization** determines which principal may perform which operation on which resource within that tenant. The two mechanisms must work together: a user authorized to view Company A's reports is not automatically allowed to view Company B's reports, and even within A, permission to view aggregated reports does not necessarily permit reading detailed records or modifying transactions.
 
-Mục tiêu của bài là giữ được ranh giới này **xuyên suốt** từ truy vấn nguồn, các bước join/dedup/grouping, hàng đợi và worker bất đồng bộ đến cache, writer, báo cáo và log truy vết. Đây cũng là điều kiện để thực hiện kiểm chứng kết quả mà không để lộ dữ liệu qua các phép thống kê.
+The goal of this lesson is to preserve this boundary **end-to-end**, from source queries, join/dedup/grouping steps, queues, and asynchronous workers to caches, writers, reports, and audit logs. This is also a prerequisite for verifying results without leaking data through statistics.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác thực danh tính, quyền thao tác, phạm vi tenant và quyền truy cập ở mức hàng/cột.
-- Thiết kế khóa và điều kiện truy vấn để dữ liệu tenant A không bị ghép, tổng hợp hoặc khử trùng lặp cùng dữ liệu tenant B.
-- Viết ví dụ Java 17 lọc theo ngữ cảnh truy cập đáng tin cậy trước khi biến đổi hoặc tổng hợp.
-- Hiểu cách dùng phân quyền SQL và PostgreSQL Row-Level Security (RLS) như một lớp bảo vệ bổ sung.
-- Bảo vệ tenant context qua batch worker, sự kiện, cache, file xuất và pipeline phân tán.
-- Kiểm thử cách ly dữ liệu, phân quyền, thất bại an toàn (*fail closed*) và đối soát theo tenant.
+- Distinguish identity authentication, operation permissions, tenant scope, and row/column-level access control.
+- Design keys and query predicates so Tenant A's data is never joined, aggregated, or deduplicated with Tenant B's data.
+- Write a Java 17 example that filters using a trusted access context before transforming or aggregating.
+- Understand how to use SQL privileges and PostgreSQL Row-Level Security (RLS) as an additional defense layer.
+- Preserve tenant context across batch workers, events, caches, exported files, and distributed pipelines.
+- Test data isolation, authorization, fail-closed behavior, and per-tenant reconciliation.
 
-## 1. Làm rõ các khái niệm
+## 1. Clarifying the Concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **Authentication** (xác thực) | Ai đang yêu cầu? | Người dùng đã đăng nhập, service có danh tính đáng tin cậy |
-| **Authorization** (phân quyền) | Chủ thể được làm gì? | `orders:read`, `report:read`, `orders:write` |
-| **Tenant isolation** (cách ly đơn vị thuê) | Dữ liệu của tổ chức nào được phép tham chiếu? | User thuộc A chỉ được đọc dữ liệu A |
-| **Row-level access** | Được xem những bản ghi nào? | Chỉ đơn hàng thuộc chi nhánh mà user phụ trách |
-| **Column/field-level access** | Được xem những trường nào? | Được xem tổng doanh thu, không được xem số điện thoại |
-| **Data lineage / audit** | Quyết định truy cập và kết quả được tạo ra từ đâu? | `tenantId`, `runId`, nguồn, phiên bản quy tắc, kết quả kiểm tra |
+| **Authentication** | Who is making the request? | Logged-in user, service with a trusted identity |
+| **Authorization** | What is the principal allowed to do? | `orders:read`, `report:read`, `orders:write` |
+| **Tenant isolation** | Which organization's data may be referenced? | A user belonging to A may only read A's data |
+| **Row-level access** | Which records may be viewed? | Only orders belonging to branches assigned to the user |
+| **Column/field-level access** | Which fields may be viewed? | May view total revenue, may not view phone numbers |
+| **Data lineage / audit** | Where did access decisions and results come from? | `tenantId`, `runId`, source, rule version, check result |
 
-**Xác thực không thay thế phân quyền.** Một người dùng đăng nhập hợp lệ vẫn có thể gửi URL hoặc `orderId` thuộc tenant khác. Dù request có một token hợp lệ, service phải xác minh cả **hành động**, **tenant**, **tài nguyên cụ thể** và những điều kiện nghiệp vụ khác trước khi đọc hoặc sửa.
+**Authentication does not replace authorization.** A validly logged-in user can still send a URL or `orderId` belonging to another tenant. Even when a request carries a valid token, the service must verify the **action**, **tenant**, **specific resource**, and any other business conditions before reading or modifying data.
 
-**Tenant ID không phải một bí mật.** Việc đoán hay biết `tenantId` của công ty khác không được mở ra quyền truy cập. Ngược lại, không được tin `tenantId` từ query parameter, body hoặc tên file chỉ vì giá trị đó có hình thức hợp lệ.
+**A tenant ID is not a secret.** Guessing or knowing another company's `tenantId` must never grant access. Conversely, never trust a `tenantId` from a query parameter, request body, or filename merely because it looks well-formed.
 
-## 2. Mô hình quyền: ai, thao tác gì, trên dữ liệu nào?
+## 2. Permission Model: Who, What Action, on Which Data?
 
-Một quyết định truy cập có thể được biểu diễn:
+An access decision can be expressed as:
 
 ```text
 allow(subject, action, resource, context)
-  = identity hợp lệ
-    AND subject có quyền action
-    AND resource thuộc tenant được phép
-    AND các điều kiện bổ sung đều thỏa
+  = valid identity
+    AND subject has action permission
+    AND resource belongs to an authorized tenant
+    AND all additional conditions hold
 ```
 
-Ví dụ:
+Examples:
 
-- Nhân viên tài chính của A có quyền `report:read` trong tenant A: được xem bảng tổng hợp của A.
-- Nhân viên nhập liệu của A chỉ có `orders:write`: được ghi đơn hàng theo phạm vi được giao, chưa chắc được xem báo cáo tài chính.
-- Quản trị viên B có vai trò `ADMIN` của tenant B: vẫn **không** được xem dữ liệu A chỉ vì là admin của B.
-- Service chạy batch có danh tính riêng, quyền đọc nguồn/ghi đích đúng mục đích; không nên dùng thông tin đăng nhập superuser của database.
+- Finance staff at A with `report:read` in Tenant A: permitted to view A's summary tables.
+- Data-entry staff at A with only `orders:write`: permitted to write orders within their assigned scope, not necessarily permitted to view financial reports.
+- Administrator B with `ADMIN` role in Tenant B: still **not** permitted to view A's data merely by being an admin of B.
+- A batch service runs with its own identity and source-read/sink-write permissions scoped to its purpose; it should not use database superuser credentials.
 
-Có hai kiểu mô hình thường phối hợp:
+Two models are commonly combined:
 
-**RBAC (Role-Based Access Control)** gắn quyền với vai trò, như `VIEWER`, `ANALYST`, `EDITOR`. **ABAC (Attribute-Based Access Control)** xem thêm thuộc tính: tenant, chi nhánh, phân loại dữ liệu, mức độ nhạy cảm hoặc mục đích xử lý. RBAC dễ vận hành khi vai trò rõ; ABAC giúp biểu đạt ràng buộc tinh hơn.
+**RBAC (Role-Based Access Control)** binds permissions to roles such as `VIEWER`, `ANALYST`, `EDITOR`. **ABAC (Attribute-Based Access Control)** also inspects attributes: tenant, branch, data classification, sensitivity level, or processing purpose. RBAC is straightforward to operate when roles are clear; ABAC expresses finer-grained constraints.
 
-Ví dụ một vai trò `ANALYST` được xem tổng doanh thu của tenant A, nhưng việc xuất danh sách giao dịch có số điện thoại còn phụ thuộc quyền `pii:export` và mục đích được duyệt. Hãy coi chính sách truy cập là một phần của **hợp đồng pipeline**, không phải một bước trang trí ở giao diện.
+For example, an `ANALYST` role may view Tenant A's total revenue, while exporting a transaction list containing phone numbers also depends on `pii:export` permission and an approved purpose. Treat access policy as part of the **pipeline contract**, not a decorative check in the UI.
 
-### Ngữ cảnh truy cập phải đến từ đâu?
+### Where Must the Access Context Come From?
 
 ```mermaid
 flowchart LR
-    U["User / service"] --> I["Xác thực + xác định tenant được phép"]
-    I --> P["Kiểm tra quyền thao tác"]
-    P --> Q["Truy vấn nguồn theo tenant"]
+    U["User / service"] --> I["Authenticate + resolve allowed tenant"]
+    I --> P["Check action permissions"]
+    P --> Q["Query source scoped by tenant"]
     Q --> T["Normalize / filter / join / dedup"]
-    T --> W["Writer có scope tenant"]
-    W --> O["Output / báo cáo được bảo vệ"]
+    T --> W["Tenant-scoped writer"]
+    W --> O["Protected output / report"]
 ```
 
-Ngữ cảnh đáng tin cậy thường do lớp xác thực và cơ chế thành viên tổ chức cung cấp, sau khi đã kiểm tra token/phiên, quan hệ thành viên và quyền. Nếu ứng dụng hỗ trợ người dùng chuyển giữa nhiều tenant, giá trị tenant đang chọn chỉ là **yêu cầu chọn phạm vi**: phải kiểm tra người dùng có quyền với tenant đó trước khi cấp ngữ cảnh.
+A trusted context is normally supplied by the authentication layer and organization membership mechanism after verifying the token/session, membership, and permissions. If an application allows switching between tenants, the selected tenant value is only a **scope selection request**: the user's permission for that tenant must be verified before issuing the context.
 
-Với worker nền, không có request HTTP trực tiếp. Worker phải nhận một **ngữ cảnh công việc được cấp quyền rõ ràng**, gồm tenant, mục đích, quyền dịch vụ và phạm vi dữ liệu; khi tin nhắn đến từ hàng đợi không đáng tin cậy, cần xác minh nguồn, chữ ký/ủy quyền hoặc tra cứu lại job đã được cấp quyền. Không lấy tenant từ payload dữ liệu do khách hàng tự khai rồi mặc nhiên tin nó.
+Background workers have no direct HTTP request. A worker must receive an **explicitly authorized job context** containing tenant, purpose, service permissions, and data scope; when messages arrive from an untrusted queue, verify the source, signature/authorization, or look up the authorized job record. Do not extract a tenant from a customer-submitted payload and blindly trust it.
 
-## 3. Chọn mô hình lưu trữ đa tenant
+## 3. Choosing a Multi-Tenant Storage Model
 
-| Cách tổ chức | Ưu điểm | Rủi ro và chi phí |
+| Organization Strategy | Advantages | Risks and Costs |
 | --- | --- | --- |
-| **Bảng dùng chung, có `tenant_id`** | Chi phí thấp, quản lý schema và query tập trung | Phải luôn giới hạn scope; lỗi filter/join có thể làm lộ tenant khác |
-| **Schema riêng cho từng tenant** | Phân tách cấu trúc và quyền DB dễ hơn ở một số hệ thống | Migration/schema drift, mapping schema, quản lý quyền phức tạp |
-| **Database riêng cho từng tenant** | Ranh giới vận hành, backup và quota rõ hơn | Chi phí connection/metadata/vận hành cao, khó tổng hợp liên tenant |
-| **Hệ thống lưu trữ phân vùng theo tenant** | Có thể chia tải, lưu trữ, quyền và retention theo tenant | Cần bảo vệ routing, prefix/object ACL, partition và dữ liệu trung gian |
+| **Shared tables with `tenant_id`** | Low cost, centralized schema and query management | Scope must always be enforced; missing filter/join predicates can leak other tenants |
+| **Dedicated schema per tenant** | Easier structural and DB privilege separation in some systems | Migration/schema drift, schema mapping, complex privilege management |
+| **Dedicated database per tenant** | Clearer operational, backup, and quota boundaries | High connection/metadata/operational cost; hard to aggregate cross-tenant |
+| **Tenant-partitioned storage** | Can isolate load, storage, permissions, and retention per tenant | Must protect routing, prefix/object ACLs, partitions, and intermediate data |
 
-Không có mô hình duy nhất đúng cho mọi dịch vụ. Với bảng dùng chung, các lớp **application authorization**, **SQL tenant predicate**, **database privileges/RLS** và **kiểm thử cách ly** nên được thiết kế phối hợp. Với database riêng, lỗi chọn sai connection hoặc chọn nhầm kho vẫn có thể gây lộ dữ liệu; cần kiểm tra mapping tenant → nguồn kết nối.
+No single model fits every service. With shared tables, **application authorization**, **SQL tenant predicates**, **database privileges/RLS**, and **isolation testing** should work together. With dedicated databases, picking the wrong connection or store can still leak data; verify the tenant-to-connection mapping.
 
-**Định danh và khóa nên thể hiện ranh giới tenant.** Với đơn hàng có mã chỉ duy nhất trong từng tenant, một khóa chính phù hợp có thể là `(tenant_id, order_id)`; khóa ngoại tới khách hàng cũng cần `(tenant_id, customer_id)`. Như vậy DB không cho phép một đơn hàng của A tham chiếu nhầm khách hàng B chỉ vì trùng `customer_id`.
+**Identifiers and keys should reflect tenant boundaries.** If order IDs are only unique within a tenant, an appropriate primary key is `(tenant_id, order_id)`; the foreign key to customers also needs `(tenant_id, customer_id)`. That way, the DB forbids an order of A from mistakenly referencing a customer of B simply due to a colliding `customer_id`.
 
-## 4. Dữ liệu mẫu: một lỗi join có thể trộn hai công ty
+## 4. Sample Data: One Missing Join Predicate Can Mix Two Companies
 
-Giả sử có hai tenant **A** và **B**. Cả hai đều có khách hàng mã `C01` và đơn hàng mã `O-001`:
+Suppose there are two tenants, **A** and **B**. Both have customer ID `C01` and order ID `O-001`:
 
-**Bảng đơn hàng**
+**Orders table**
 
 | tenant_id | order_id | customer_id | amount_vnd | status |
 | --- | --- | --- | ---: | --- |
@@ -96,28 +96,28 @@ Giả sử có hai tenant **A** và **B**. Cả hai đều có khách hàng mã 
 | A | O-002 | C02 | 30000 | PAID |
 | B | O-001 | C01 | 900000 | PAID |
 
-**Bảng khách hàng**
+**Customers table**
 
 | tenant_id | customer_id | customer_name | segment |
 | --- | --- | --- | --- |
-| A | C01 | Khách A1 | RETAIL |
-| A | C02 | Khách A2 | VIP |
-| B | C01 | Khách B1 | ENTERPRISE |
+| A | C01 | Customer A1 | RETAIL |
+| A | C02 | Customer A2 | VIP |
+| B | C01 | Customer B1 | ENTERPRISE |
 
-Yêu cầu của report trong tenant A: **2 đơn, 150.000 VND**, gồm `RETAIL = 120000` và `VIP = 30000`. Tenant B có **1 đơn, 900.000 VND** thuộc `ENTERPRISE`.
+Expected report for Tenant A: **2 orders, 150,000 VND**, consisting of `RETAIL = 120000` and `VIP = 30000`. Tenant B has **1 order, 900,000 VND** in `ENTERPRISE`.
 
-Một phép join thiếu điều kiện tenant:
+A join missing the tenant predicate:
 
 ```sql
--- SAI nếu customer_id chỉ duy nhất trong phạm vi một tenant:
+-- WRONG if customer_id is only unique within a single tenant:
 SELECT o.tenant_id, o.order_id, c.customer_name, o.amount_vnd
 FROM orders o
 JOIN customers c ON c.customer_id = o.customer_id;
 ```
 
-Đơn `A/O-001` sẽ ghép cả `A/C01` và `B/C01`, có thể làm lộ tên khách hàng B và nhân đôi doanh thu A. Nếu query chưa lọc tenant ngay từ đầu, kết quả còn có thể chứa cả đơn B.
+Order `A/O-001` will match both `A/C01` and `B/C01`, potentially exposing Customer B's name and doubling A's revenue. If the query also failed to filter by tenant up front, the result would include B's orders as well.
 
-Phép join đúng với bảng dùng chung:
+The correct join for shared tables:
 
 ```sql
 SELECT
@@ -130,34 +130,34 @@ JOIN customers c
 WHERE o.tenant_id = :authorizedTenantId;
 ```
 
-`:authorizedTenantId` là placeholder của một thư viện hỗ trợ named parameter (ví dụ Spring JDBC). Với JDBC `PreparedStatement` thuần, dùng `?` và bind bằng tham số; **không nối trực tiếp tenant ID từ client vào SQL**. Giá trị phải được lấy từ ngữ cảnh truy cập đã kiểm chứng.
+`:authorizedTenantId` is a placeholder for a library supporting named parameters (e.g., Spring JDBC). With plain JDBC `PreparedStatement`, use `?` and bind by parameter; **never concatenate a client-supplied tenant ID directly into SQL**. The value must come from a verified access context.
 
-Khi bảng được lưu trong DB, nên **giới hạn dữ liệu ở truy vấn nguồn** thay vì `SELECT *` tất cả tenant rồi mới dùng Java `filter`. Điều đó giảm lượng dữ liệu nhạy cảm đi qua bộ nhớ, mạng, cache hoặc log của những bước không có quyền xem.
+When tables live in a DB, **filter data in the source query** rather than running `SELECT *` across all tenants and applying Java `filter` afterward. This reduces the amount of sensitive data passing through memory, networks, caches, or logs of stages not authorized to view it.
 
-## 5. Các phép biến đổi dữ liệu phải giữ ranh giới tenant
+## 5. Data Transformations Must Preserve Tenant Boundaries
 
-### 5.1. Filter và projection
+### 5.1. Filter and Projection
 
-Ở bước đọc, áp dụng tenant predicate và quyền ở mức dòng. Ở bước projection, chỉ chọn những trường cần dùng, ví dụ `order_id`, `amount_vnd`, `segment`; không tự tải `phone`, `address` hoặc dữ liệu nhận dạng vào báo cáo khi không cần.
+At the read step, apply tenant predicates and row-level permissions. At the projection step, select only needed fields such as `order_id`, `amount_vnd`, `segment`; do not load `phone`, `address`, or identifying details into a report when unneeded.
 
-Khi dùng Java Stream API, đảm bảo các phép biến đổi tiếp theo chỉ nhận **tập đã được cấp quyền**. Với code xử lý nội bộ, kiểm tra `tenantId` cả tại điểm đọc và trước khi ghi kết quả để phát hiện input bị định tuyến nhầm.
+When using the Java Stream API, ensure downstream transformations receive only **authorized subsets**. In internal processing code, validate `tenantId` both on read and before writing results to catch misrouted inputs.
 
 ### 5.2. Join
 
-Khóa join trong môi trường dùng chung thường là **(tenantId, businessKey)**, không chỉ `businessKey`. Nếu tạo `Map<String, Customer>` theo `customerId` trên tập gồm nhiều tenant, một bản ghi có thể ghi đè bản ghi của tenant khác. Hãy dùng khóa phức hợp hoặc bảo đảm tập dữ liệu đã được cách ly trước khi xây map.
+The join key in a multi-tenant environment is normally **(tenantId, businessKey)**, not `businessKey` alone. Building a `Map<String, Customer>` keyed by `customerId` over a multi-tenant dataset lets one record overwrite another tenant's record. Use a composite key or ensure the dataset is isolated before building the map.
 
 ```java
 record CustomerKey(String tenantId, String customerId) {}
 
 Map<CustomerKey, Customer> customersByKey = new HashMap<>();
-// Khi xây map, xác minh không có key trùng trái hợp đồng.
+// When building the map, verify there are no duplicate keys violating the contract.
 ```
 
-Đoạn ngắn này minh họa kiểu khóa; `Customer` giả định là model nghiệp vụ đã có. Nếu quan hệ khách hàng là một-nhiều theo lịch sử, phải thêm phiên bản/khoảng hiệu lực vào quy tắc join; không ép `put` rồi âm thầm mất dữ liệu.
+This short snippet illustrates the key type; `Customer` is assumed to be an existing domain model. If the customer relationship is one-to-many over history, include version/validity range in the join rule rather than forcing `put` and silently dropping data.
 
 ### 5.3. Dedup
 
-Khử trùng lặp chỉ theo `orderId` trên nhiều tenant có thể **xóa nhầm đơn hàng hợp lệ** vì cả A và B đều có `O-001`. Khóa dedup phải chứa tenant và tiêu chí chọn phiên bản có thứ tự ổn định:
+Deduplicating solely by `orderId` across multiple tenants can **accidentally drop valid orders** since both A and B have `O-001`. The deduplication key must include the tenant and a deterministic version-selection rule:
 
 ```sql
 ROW_NUMBER() OVER (
@@ -166,11 +166,11 @@ ROW_NUMBER() OVER (
 )
 ```
 
-`ingest_seq` là khóa phân giải hòa nếu nó thực sự ổn định và duy nhất. Khi quy tắc xử lý sử dụng event time hoặc sequence từ nguồn, phải định nghĩa tính ưu tiên tương ứng; "đến sau" không nhất thiết có nghĩa "phiên bản mới hơn".
+`ingest_seq` works as a tie-breaker only if it is truly stable and unique. When processing rules rely on event time or source sequences, define precedence accordingly; "arrived later" does not necessarily mean "newer version."
 
-### 5.4. Grouping và aggregation
+### 5.4. Grouping and Aggregation
 
-Khi kết quả được xử lý cho nhiều tenant trong cùng một job được cấp phép, phải gộp theo `tenantId` **trước** rồi mới đến nhóm nghiệp vụ:
+When results are processed for multiple tenants in a single authorized job, group by `tenantId` **first**, then by business dimensions:
 
 ```sql
 SELECT tenant_id, segment,
@@ -180,13 +180,13 @@ FROM authorized_report_rows
 GROUP BY tenant_id, segment;
 ```
 
-`authorized_report_rows` ở đây là tập dữ liệu đã kiểm tra phạm vi truy cập theo job (ví dụ bảng staging hoặc view được bảo vệ). Không được hiểu việc đưa `tenant_id` vào `GROUP BY` là đã tự cấp quyền đọc mọi tenant. Nếu API chỉ trả báo cáo tenant A, nguồn phải được lọc/kiểm soát cho A và chỉ trả các nhóm của A.
+Here `authorized_report_rows` is a dataset whose job access scope has already been verified (e.g., a protected staging table or view). Putting `tenant_id` in `GROUP BY` must not be mistaken for granting permission to read all tenants. If an API returns only Tenant A's report, the source must be filtered/controlled for A and return only A's groups.
 
-**Rò rỉ qua số liệu tổng hợp:** Một báo cáo chỉ có tổng cũng có thể tiết lộ thông tin nhạy cảm nếu người dùng không có quyền xem nhóm đó, hoặc nhóm chỉ gồm một người. Có thể cần chính sách tối thiểu kích thước nhóm, ẩn trường, làm tròn hoặc hạn chế drill-down theo yêu cầu nghiệp vụ và quyền dữ liệu.
+**Leakage through aggregated metrics:** Even a summary-only report can reveal sensitive details if a user lacks permission to view that group or if a group contains only one individual. Minimum group size thresholds, field suppression, rounding, or drill-down restrictions may be needed depending on business rules and data permissions.
 
-## 6. Ví dụ Java 17 chạy độc lập: giữ tenant khi dedup và tổng hợp
+## 6. Standalone Java 17 Example: Preserving Tenant Across Dedup and Aggregation
 
-Ví dụ sau cố tình chứa bản ghi của hai tenant và mã đơn hàng giống nhau, nhằm kiểm tra rằng việc dùng Stream API tuần tự hoặc song song **không thay đổi phạm vi được phép**. Trong hệ thống thật, nên bảo vệ ngay tầng đọc; tập hỗn hợp trong ví dụ chỉ phục vụ kiểm thử mô hình.
+The following example intentionally mixes records from two tenants with identical order IDs to verify that sequential or parallel Stream API execution **never alters the authorized scope**. In a real system, protection should occur at the read layer; the mixed input here is solely for testing the model.
 
 ```java
 import java.util.Comparator;
@@ -225,9 +225,9 @@ public class TenantScopedPipelineExample {
         Objects.requireNonNull(actor.permissions(), "permissions");
         Objects.requireNonNull(source, "source");
 
-        // Quyền phải được kiểm tra trước khi thực hiện truy vấn/báo cáo.
+        // Permissions must be checked before querying/reporting.
         if (!actor.permissions().contains(REPORT_READ)) {
-            throw new SecurityException("Thiếu quyền xem báo cáo");
+            throw new SecurityException("Missing report read permission");
         }
 
         Comparator<Payment> byVersion = Comparator
@@ -237,8 +237,8 @@ public class TenantScopedPipelineExample {
         Stream<Payment> stream =
             parallel ? source.parallelStream() : source.stream();
 
-        // Đầu tiên giới hạn theo tenant đã được xác thực/ủy quyền.
-        // Sau đó dedup bằng khóa ghép (tenantId, orderId).
+        // First restrict to the authenticated/authorized tenant.
+        // Then deduplicate using the composite key (tenantId, orderId).
         Map<PaymentKey, Payment> latest = stream
             .filter(p -> actor.tenantId().equals(p.tenantId()))
             .peek(p -> {
@@ -246,7 +246,7 @@ public class TenantScopedPipelineExample {
                         || p.region() == null || p.region().isBlank()
                         || p.amountVnd() < 0L) {
                     throw new IllegalArgumentException(
-                        "Bản ghi thanh toán không hợp lệ"
+                        "Invalid payment record"
                     );
                 }
             })
@@ -257,15 +257,15 @@ public class TenantScopedPipelineExample {
                     int compared = byVersion.compare(a, b);
                     if (compared == 0 && !a.equals(b)) {
                         throw new IllegalStateException(
-                            "Hai phiên bản không có thứ tự phân giải"
+                            "Two versions have no deterministic tie-breaker"
                         );
                     }
                     return compared >= 0 ? a : b;
                 }
             ));
 
-        // Với dữ liệu chỉ có các giá trị không âm trong miền long,
-        // Math.addExact phát hiện tràn số khi cộng tổng.
+        // With non-negative values in the long range,
+        // Math.addExact detects overflow when summing.
         return latest.values().stream()
             .collect(Collectors.groupingBy(
                 Payment::region,
@@ -320,39 +320,39 @@ public class TenantScopedPipelineExample {
                 payments,
                 false
             );
-            throw new AssertionError("Phải từ chối người thiếu quyền");
+            throw new AssertionError("Should reject actor lacking permission");
         } catch (SecurityException expected) {
-            System.out.println("PASS: từ chối thiếu quyền");
+            System.out.println("PASS: rejected missing permission");
         }
 
-        System.out.println("PASS: cách ly tenant khi chạy tuần tự/song song");
+        System.out.println("PASS: tenant isolation in sequential/parallel execution");
     }
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
-PASS: từ chối thiếu quyền
-PASS: cách ly tenant khi chạy tuần tự/song song
+PASS: rejected missing permission
+PASS: tenant isolation in sequential/parallel execution
 ```
 
-Giải thích:
+Explanation:
 
-1. `AccessContext` trong ví dụ đóng vai ngữ cảnh **đã được cấp quyền**. Khi đưa vào ứng dụng, lớp xác thực/ủy quyền phải tạo context này; **không** cho người gọi tự dựng một tenant ID bất kỳ rồi coi đó là bằng chứng được truy cập.
-2. `PaymentKey` gồm `tenantId` và `orderId`. Vì vậy `A/O-001` và `B/O-001` là hai đơn khác nhau dù có cùng business ID.
-3. `Collectors.toMap` có phép gộp theo thứ tự phiên bản, tránh dựa vào thời điểm worker hoàn thành. Nếu hai bản ghi có cùng độ ưu tiên nhưng nội dung mâu thuẫn, ví dụ chủ động báo lỗi.
-4. `parallelStream()` cho phép tổ chức phép biến đổi khác nhau theo thời gian, nhưng chính sách lọc theo tenant và chọn phiên bản thắng phải cho kết quả nhất quán.
-5. `TreeMap` giữ thứ tự vùng ở đầu ra để dễ đọc; việc so `Map.equals` không phụ thuộc thứ tự duyệt. `Math.addExact` ngăn một phép cộng vượt miền `long` mà không được phát hiện.
-6. Việc lọc đầu vào hỗn hợp trong bộ nhớ **không thay thế bảo vệ nguồn DB/API**. Đối với request thực, hãy kiểm tra quyền rồi truy vấn đúng tenant, hạn chế các bản ghi không được phép xuất hiện trong service.
+1. `AccessContext` acts as an **already-authorized** context. In a real application, the authentication/authorization layer creates this context; **never** allow callers to construct an arbitrary tenant ID and treat it as proof of access.
+2. `PaymentKey` includes `tenantId` and `orderId`. Thus `A/O-001` and `B/O-001` are distinct orders despite sharing the same business ID.
+3. `Collectors.toMap` merges by version order rather than depending on which worker finishes first. If two records share identical precedence with conflicting contents, the example fails explicitly.
+4. `parallelStream()` may schedule transformations in varying time orders, but tenant filtering and winner selection must yield identical results.
+5. `TreeMap` keeps regions ordered in the output for readability; `Map.equals` does not depend on iteration order. `Math.addExact` prevents silent `long` overflow during summation.
+6. In-memory filtering of mixed inputs **does not replace DB/API source protection**. For real requests, verify permissions first and query only the target tenant so unauthorized records never enter the service.
 
-Đây là ví dụ về **lọc và tổng hợp**; nó không tự cung cấp transaction, policy database, xác minh token hay quyền trên tài nguyên cụ thể. Những điều đó phải được kiểm soát tại tầng gọi và tầng lưu trữ.
+This is an example of **filtering and aggregation**; it does not by itself provide transactions, database policies, token verification, or per-resource permissions. Those must be enforced at the calling and storage layers.
 
-## 7. PostgreSQL Row-Level Security: lớp bảo vệ ở database
+## 7. PostgreSQL Row-Level Security: A Database Defense Layer
 
-Với mô hình nhiều tenant dùng chung bảng PostgreSQL, **Row-Level Security (RLS)** có thể giới hạn những hàng mà một database role được đọc/ghi. RLS là **phòng thủ nhiều lớp** cùng với phân quyền ở ứng dụng và ràng buộc schema; không thể thay thế việc xác minh danh tính và tenant.
+In multi-tenant models sharing PostgreSQL tables, **Row-Level Security (RLS)** restricts which rows a database role can read or write. RLS provides **defense in depth** alongside application authorization and schema constraints; it cannot replace verifying identity and tenant.
 
-### 7.1. Dùng khóa phức hợp để ngăn tham chiếu xuyên tenant
+### 7.1. Using Composite Keys to Prevent Cross-Tenant References
 
 ```sql
 CREATE TABLE customers (
@@ -374,11 +374,11 @@ CREATE TABLE orders (
 );
 ```
 
-Composite foreign key bảo đảm đơn hàng cùng `tenant_id` với khách hàng được tham chiếu. Nếu chỉ dùng khóa ngoại `customer_id`, quy tắc schema có thể không chặn nhầm tenant khi ID được tái sử dụng.
+The composite foreign key guarantees an order shares the same `tenant_id` as the referenced customer. A foreign key on `customer_id` alone might fail to block cross-tenant mistakes if IDs are reused.
 
-### 7.2. Thiết lập policy cho runtime role
+### 7.2. Configuring Policies for the Runtime Role
 
-Giả sử database đã tạo role ứng dụng `app_runtime` với quyền tối thiểu và role tạo schema/migration được tách riêng:
+Assume the database has created a least-privilege application role `app_runtime`, separate from the schema/migration owner role:
 
 ```sql
 ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
@@ -420,21 +420,21 @@ GRANT SELECT ON customers TO app_runtime;
 GRANT SELECT, INSERT, UPDATE ON orders TO app_runtime;
 ```
 
-**Các điều kiện quan trọng:**
+**Key conditions:**
 
-- `current_setting('app.tenant_id', true)` lấy tenant context mà ứng dụng phải thiết lập từ **ngữ cảnh đã được xác thực**. Nếu thiếu giá trị, biểu thức so sánh với `NULL` không cho phép hàng nào đi qua policy; UUID không hợp lệ gây lỗi thay vì tự chọn tenant khác.
-- `USING` kiểm soát những hàng nhìn thấy/được sửa trong thao tác phù hợp; `WITH CHECK` kiểm tra hàng mới hoặc hàng sau cập nhật, giúp chặn ghi sang tenant khác.
-- `ENABLE ROW LEVEL SECURITY` kích hoạt RLS; `FORCE ROW LEVEL SECURITY` còn áp dụng RLS cho **table owner** thông thường. **Superuser** hoặc role có `BYPASSRLS` vẫn có thể bỏ qua policy; runtime role không được có các đặc quyền đó.
-- Policy chỉ hữu ích khi quyền cơ sở và `GRANT` được cấu hình đúng. Ví dụ trên không cấp quyền `DELETE` cho runtime role; một policy `FOR ALL` không tự cấp quyền truy cập bảng.
-- View, function (đặc biệt `SECURITY DEFINER`), owner role, connection pooling và logic nâng quyền có thể ảnh hưởng cách policy được thực thi. Cần rà soát các đường đi này theo kiến trúc thực tế.
+- `current_setting('app.tenant_id', true)` retrieves the tenant context that the application must set from an **authenticated context**. If unset, comparing against `NULL` allows zero rows through the policy; an invalid UUID raises an error instead of defaulting to another tenant.
+- `USING` controls which rows are visible/modifiable for relevant operations; `WITH CHECK` validates new or updated rows, blocking writes to another tenant.
+- `ENABLE ROW LEVEL SECURITY` enables RLS; `FORCE ROW LEVEL SECURITY` also enforces RLS on normal **table owners**. A **superuser** or role with `BYPASSRLS` still bypasses policies; the runtime role must never have those privileges.
+- Policies only help when base privileges and `GRANT` statements are properly configured. The example above does not grant `DELETE` to the runtime role; a `FOR ALL` policy does not itself grant table access.
+- Views, functions (especially `SECURITY DEFINER`), owner roles, connection pooling, and privilege-escalation logic can affect how policies execute. Review all such paths for your actual architecture.
 
-**Giới hạn tin cậy:** Giá trị cấu hình tùy biến `app.tenant_id` có thể được gán bởi các câu SQL có đủ khả năng thực thi dưới cùng DB role. Nếu cho khách hàng tùy ý gửi SQL trực tiếp bằng `app_runtime`, họ có thể tự đổi tenant context; RLS kiểu này **không** phải ranh giới hoàn chỉnh trước khách hàng có khả năng điều khiển SQL. Ứng dụng phải giữ quyền thiết lập context, chống SQL injection, chỉ cho phép truy vấn có kiểm soát; khi cần ranh giới mạnh hơn, cân nhắc thông tin đăng nhập và quyền DB tách biệt theo tenant hoặc thiết kế gateway tin cậy.
+**Trust limitation:** Custom configuration settings like `app.tenant_id` can be modified by SQL statements executing under the same DB role. If customers are allowed to submit arbitrary SQL directly using `app_runtime`, they could change the tenant context themselves; this style of RLS is **not** a complete boundary against clients able to execute arbitrary SQL. The application must retain exclusive control over setting the context, prevent SQL injection, and permit only controlled queries; where stronger boundaries are required, consider separate DB credentials/privileges per tenant or a trusted gateway design.
 
-### 7.3. Thiết lập ngữ cảnh theo transaction với JDBC
+### 7.3. Setting Transaction-Scoped Context with JDBC
 
-Khi ứng dụng dùng connection pool, **không** gán tenant theo session rồi quên xóa: connection có thể được tái sử dụng cho request khác. Một cách phù hợp trong PostgreSQL là gán tenant context **cục bộ cho transaction** bằng `set_config(..., true)`, rồi chạy truy vấn trước khi commit/rollback.
+When using a connection pool, **never** set tenant context at session scope and forget to clear it: connections can be reused by other requests. A suitable PostgreSQL approach is setting tenant context **locally for the transaction** using `set_config(..., true)`, then running queries before committing or rolling back.
 
-Ví dụ Java 17, giả định đã có `DataSource` và một `AccessContext` do tầng xác thực/ủy quyền cấp:
+Java 17 example, assuming a `DataSource` and an `AccessContext` issued by the authentication/authorization layer:
 
 ```java
 import java.math.BigDecimal;
@@ -472,14 +472,14 @@ public class TenantOrderRepository {
 
         if (actor.permissions() == null
                 || !actor.permissions().contains("orders:read")) {
-            throw new SecurityException("Không có quyền xem đơn hàng");
+            throw new SecurityException("Missing orders read permission");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             boolean oldAutoCommit = connection.getAutoCommit();
             connection.setAutoCommit(false);
             try {
-                // Chỉ có hiệu lực trong transaction hiện tại.
+                // Valid only within the current transaction.
                 try (PreparedStatement setContext =
                         connection.prepareStatement(
                             "SELECT set_config('app.tenant_id', ?, true)"
@@ -488,7 +488,7 @@ public class TenantOrderRepository {
                     try (ResultSet rs = setContext.executeQuery()) {
                         if (!rs.next()) {
                             throw new SQLException(
-                                "Không đặt được tenant context"
+                                "Failed to set tenant context"
                             );
                         }
                     }
@@ -531,23 +531,23 @@ public class TenantOrderRepository {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Lớp gọi đã xác minh rằng actor có quyền đối với tenant tương ứng. `tenantId` được lấy từ context đó; không bind tùy ý từ body/query parameter của request.
-2. `setAutoCommit(false)` bắt đầu chế độ transaction tường minh; `set_config('app.tenant_id', ?, true)` đặt cấu hình **cục bộ cho transaction**. Câu `SELECT` sau đó hoạt động trong cùng transaction và connection.
-3. Query vẫn có `WHERE tenant_id = ?` như một lớp giới hạn tường minh, bên cạnh RLS. Câu lệnh sử dụng binding để tránh ghép giá trị trực tiếp vào SQL.
-4. `commit` hoặc `rollback` kết thúc transaction; thiết lập local không nên tồn tại sang transaction khác. `finally` khôi phục chế độ auto-commit cũ cho connection trước khi trả về pool.
-5. Quy tắc khôi phục trạng thái connection và transaction còn phụ thuộc pooling/framework; trong Spring, nên dùng transaction manager và cơ chế gắn tenant context tương thích với vòng đời transaction, không tự chuyển auto-commit trên connection đang được framework quản lý.
+1. The caller has already verified that the actor has permission for that tenant. `tenantId` comes from that context—never bound directly from a request body or query parameter.
+2. `setAutoCommit(false)` starts explicit transaction mode; `set_config('app.tenant_id', ?, true)` sets the configuration **locally to the transaction**. The subsequent `SELECT` runs within the same transaction and connection.
+3. The query also keeps `WHERE tenant_id = ?` as an explicit restriction alongside RLS, using parameter binding to avoid string concatenation in SQL.
+4. `commit` or `rollback` ends the transaction; the local setting does not persist to the next transaction. `finally` restores the original auto-commit mode before returning the connection to the pool.
+5. Connection state and transaction restoration rules also depend on the pooling/framework layer; in Spring, use the transaction manager and a tenant-context hook compatible with transaction lifecycles rather than toggling auto-commit manually on framework-managed connections.
 
-**Thận trọng với tối ưu hóa:** Không gửi từng lệnh chọn tenant và query trên hai connection khác nhau. Không dùng `SET app.tenant_id` ở phạm vi session nếu không có cơ chế reset đáng tin cậy. Nếu ứng dụng dùng nhiều connection hoặc reader/writer khác nhau trong cùng pipeline, mỗi transaction phải được cấp scope phù hợp.
+**Optimization caution:** Never issue the tenant-setting statement and the query on two different connections. Never use session-wide `SET app.tenant_id` without a reliable reset mechanism. If an application uses multiple connections or separate reader/writer connections in one pipeline, every transaction must receive the appropriate scope.
 
-## 8. Batch, streaming và công việc bất đồng bộ
+## 8. Batch, Streaming, and Asynchronous Work
 
-### 8.1. Worker chạy nền phải mang tenant context tường minh
+### 8.1. Background Workers Must Carry an Explicit Tenant Context
 
-Một job không luôn được thực thi trên thread đã nhận request. `CompletableFuture`, `ExecutorService` và consumer xử lý sự kiện có thể chạy trên thread khác, nơi `ThreadLocal`, MDC hoặc biến request scope ban đầu không được truyền tự động.
+A job does not always execute on the thread that received the request. `CompletableFuture`, `ExecutorService`, and event consumers can run on different threads where `ThreadLocal`, MDC, or request-scoped variables do not propagate automatically.
 
-Ví dụ một lệnh công việc rõ ràng:
+Example of an explicit job command:
 
 ```java
 record ProcessCommand(
@@ -558,121 +558,121 @@ record ProcessCommand(
 ) {}
 ```
 
-`ProcessCommand` chỉ là dữ liệu mô tả công việc; trước khi chạy, worker phải xác minh job đã được cấp quyền cho tenant, nguồn, đích và thao tác tương ứng. Không dùng chuỗi tenant từ event payload làm bằng chứng authorization. Với hệ thống có nhiều thành phần, có thể gắn danh tính service và scope của job theo một cơ chế ủy quyền có thể kiểm tra.
+`ProcessCommand` is only job-description data; before executing, the worker must verify that the job is authorized for the corresponding tenant, source, destination, and operation. Do not treat a tenant string inside an event payload as proof of authorization. In multi-component systems, bind service identity and job scope via a verifiable authorization mechanism.
 
-Điều kiện kiểm tra tại các ranh giới:
+Checks at boundaries:
 
-- **Đọc:** job chỉ đọc nguồn, snapshot, prefix hoặc partition của tenant được cấp quyền.
-- **Xử lý:** dedup/join/aggregation dùng khóa chứa tenant; các dữ liệu tham chiếu phải cùng phạm vi.
-- **Ghi:** writer ghi đúng tenant và resource được cấp, kiểm tra lại tenant trên từng batch.
-- **Retry/restart:** context gốc được giữ nguyên hoặc được xác thực lại; không dùng tenant context còn sót từ tác vụ trước.
-- **Kiểm chứng:** đếm số input/output theo tenant, phát hiện item có `tenantId` khác context; chặn publish nếu có lệch.
+- **Read:** the job reads only sources, snapshots, prefixes, or partitions of the authorized tenant.
+- **Process:** dedup/join/aggregation keys include the tenant; reference datasets share the same scope.
+- **Write:** writers target only the authorized tenant and resource, re-checking tenant on each batch.
+- **Retry/restart:** original context is preserved or re-verified; never reuse leftover tenant context from a prior task.
+- **Verification:** count inputs/outputs per tenant, detect items whose `tenantId` differs from the context, and block publishing on mismatch.
 
-### 8.2. Đừng dùng chung trạng thái nhầm tenant
+### 8.2. Do Not Share State Across Tenants by Mistake
 
-Các thành phần có thể chia sẻ giữa nhiều worker gồm thread pool, connection pool, bộ nhớ đệm, bảng tra cứu và retry queue. **Chia sẻ tài nguyên tính toán** không có nghĩa được chia sẻ **phạm vi dữ liệu**.
+Components shared across workers include thread pools, connection pools, caches, lookup tables, and retry queues. **Sharing compute resources** does not mean sharing **data scope**.
 
-Một cache key cần đủ chiều để định danh kết quả theo quyền và tenant, ví dụ:
+A cache key needs enough dimensions to identify results by permission and tenant, for example:
 
 ```text
 tenant_id + resource_type + resource_id + policy_version
 ```
 
-Nếu response còn phụ thuộc người dùng, chi nhánh hoặc mức quyền, cache key và invalidation phải phản ánh những yếu tố đó; chỉ có tenant ID vẫn có thể làm lộ dữ liệu giữa hai vai trò trong cùng tenant. Trong nhiều hệ thống, cách an toàn nhất là lưu dữ liệu thô đã tách quyền và chỉ cache kết quả sau khi đã phân loại rõ phạm vi.
+If a response also depends on user, branch, or permission level, the cache key and invalidation logic must reflect those factors; `tenant_id` alone can still leak data between two roles within the same tenant. In many systems, the safest pattern is storing permission-isolated raw data and caching results only after scope is clearly separated.
 
-### 8.3. Một topic sự kiện có thể chứa nhiều tenant
+### 8.3. An Event Topic May Contain Multiple Tenants
 
-Nếu message broker chứa event của nhiều tenant:
+If a message broker holds events from multiple tenants:
 
-- Dùng `tenantId` từ metadata đã xác thực/kiểm chứng hoặc từ job đã cấp quyền; không tin payload tự khai.
-- Khi partition, quyết định dùng khóa `(tenantId, businessKey)` nếu cần giữ thứ tự theo thực thể trong phạm vi tenant.
-- Consumer phải xác minh quyền thực hiện bước xử lý, scope sink và chính sách giữ/lưu trữ.
-- Dead-letter queue và retry queue cũng chứa dữ liệu cần bảo vệ; không cho operator không liên quan đọc payload tùy ý.
-- Khi dùng stateful window/aggregation, khóa state nên bao gồm tenant trước khi thêm group/window key.
+- Use `tenantId` from verified/authenticated metadata or an authorized job context; do not trust self-asserted payloads.
+- When partitioning, consider `(tenantId, businessKey)` if per-entity ordering within a tenant is needed.
+- Consumers must verify permissions for the processing step, sink scope, and retention/storage policies.
+- Dead-letter queues and retry queues also hold protected data; do not let unrelated operators inspect payloads arbitrarily.
+- With stateful windows/aggregations, state keys should include the tenant before the group/window key.
 
-Đối với streaming, sự kiện đến trễ, replay và checkpoint có thể làm cập nhật lại kết quả; không cho dữ liệu của tenant khác trở thành một phần cùng state/window chỉ vì business key giống nhau.
+For streaming, late events, replays, and checkpoints can update results; never allow another tenant's data into the same state/window simply because a business key matches.
 
-## 9. Giới hạn tài nguyên để tenant không ảnh hưởng nhau
+## 9. Resource Limits So Tenants Do Not Impact Each Other
 
-Cách ly dữ liệu còn liên quan đến **khả năng phục vụ**. Một tenant phát sinh quá nhiều batch hoặc API call có thể chiếm hết worker thread, connection, bộ nhớ hoặc quota của tenant khác (*noisy neighbor*).
+Data isolation also involves **availability**. A tenant generating excessive batches or API calls can exhaust worker threads, connections, memory, or quotas for other tenants (*noisy neighbor*).
 
-| Tài nguyên | Rủi ro | Hướng kiểm soát |
+| Resource | Risk | Control Strategy |
 | --- | --- | --- |
-| Executor queue | Một tenant đưa vào quá nhiều task | Queue/nhóm worker theo tenant hoặc scheduler có quota công bằng |
-| DB connection | Một batch chiếm hết pool | Limit theo tenant và tổng pool, timeout khi lấy connection |
-| HTTP API quota | Tenant A tiêu hết request quota toàn hệ thống | Rate/concurrency limit theo tenant và giới hạn toàn cụm |
-| Bộ nhớ/cache | Cache của tenant lớn đẩy hết dữ liệu tenant khác | Quota/eviction/namespace riêng, thống kê sử dụng |
-| Lưu trữ/exports | Tenant giữ file lớn hoặc xuất quá nhiều | Quota storage, retention và hạn mức thao tác |
-| Phân tán nhiều worker | Một tenant có partition rất lớn làm lệch tải | Theo dõi skew, phân bổ worker và quota theo tenant |
+| Executor queue | One tenant floods tasks | Per-tenant queues/worker pools or fair-share scheduler |
+| DB connections | One batch exhausts the pool | Per-tenant and global pool limits, connection acquisition timeouts |
+| HTTP API quota | Tenant A consumes system-wide request quota | Per-tenant rate/concurrency limits plus cluster-wide caps |
+| Memory/cache | A large tenant's cache evicts other tenants | Per-tenant quotas/eviction/namespaces, usage tracking |
+| Storage/exports | A tenant retains huge files or exports excessively | Storage quotas, retention, and operation limits |
+| Distributed workers | One huge tenant partition causes load skew | Monitor skew, partition allocation, and per-tenant quotas |
 
-Hệ thống có thể cần **hai tầng giới hạn**: ngân sách riêng cho mỗi tenant và ngân sách tổng của tài nguyên chung. Ví dụ mỗi tenant tối đa 3 lời gọi DB đồng thời, nhưng toàn bộ dịch vụ không quá 20 lời gọi; chỉ có một trong hai giới hạn là chưa đủ.
+Systems often need **two-tier limits**: a budget per tenant and a global budget for shared resources. For example, at most 3 concurrent DB calls per tenant, and at most 20 across the whole service; either limit alone is insufficient.
 
-Đo `queue_wait`, latency p95/p99, rejection, số connection đang dùng và throughput **theo tenant hoặc theo nhóm tenant** với mức phân quyền phù hợp. Metric cho vận hành cần tránh nhãn chứa ID bản ghi/cá nhân gây cardinality cao; người dùng tenant A cũng không được xem số liệu nội bộ nhạy cảm của B qua endpoint metrics.
+Measure `queue_wait`, p95/p99 latency, rejections, active connections, and throughput **by tenant or tenant group** with proper access controls. Operational metrics should avoid labels containing record/personal IDs that create high cardinality; Tenant A users must never view Tenant B's internal metrics via metrics endpoints.
 
-## 10. Bảo vệ dữ liệu ở cache, file, log và kết quả trung gian
+## 10. Protecting Data in Caches, Files, Logs, and Intermediate Outputs
 
-Một pipeline được bảo vệ tại DB vẫn có thể lộ thông tin ở bước sau. Hãy kiểm tra toàn bộ đường đi dữ liệu:
+A pipeline protected at the DB can still leak data at later steps. Inspect the entire data path:
 
 ```mermaid
 flowchart TD
-    DB["DB / object storage có scope tenant"] --> J["Reader / job"]
-    J --> C["Cache / bảng staging"]
+    DB["Tenant-scoped DB / object storage"] --> J["Reader / job"]
+    J --> C["Cache / staging table"]
     J --> L["Log / tracing / audit"]
     C --> W["Writer / export"]
     W --> D["Download / API / dashboard"]
-    J -. "Tenant + quyền" .-> C
-    C -. "Tenant + quyền" .-> W
-    W -. "Kiểm tra khi truy cập" .-> D
+    J -. "Tenant + permissions" .-> C
+    C -. "Tenant + permissions" .-> W
+    W -. "Check on access" .-> D
 ```
 
-**Cache và bảng staging:** dùng khóa/partition có tenant; đặt retention; chỉ người hoặc service có quyền mới đọc được. Tên bảng tạm, file tạm và object key cũng cần được chọn theo namespace an toàn.
+**Caches and staging tables:** use tenant-scoped keys/partitions; set retention; allow only authorized users or services to read. Temporary table names, temporary files, and object keys should also follow safe namespacing.
 
-**File xuất báo cáo:** đường dẫn tải về không tự động bảo vệ dữ liệu. Kiểm tra quyền tại thời điểm tạo export và khi tải; dùng URL ký có thời hạn nếu phù hợp, scope theo tenant và kiểm tra hạn sử dụng/thu hồi quyền. Không coi tên file `tenant-a.csv` là một ACL.
+**Exported report files:** download URLs do not automatically protect data. Check permissions both when generating an export and when downloading; use short-lived signed URLs where appropriate, scoped by tenant, and enforce expiration/revocation. Do not treat a filename like `tenant-a.csv` as an ACL.
 
-**Log và trace:** log sự kiện ra quyết định, mã lỗi và tham chiếu `runId`/`tenantId` khi cần điều tra. Hạn chế ghi trực tiếp toàn bộ payload, token, mật khẩu, số định danh cá nhân hoặc dữ liệu tài chính chi tiết; cấu hình phân quyền truy cập log, thời gian giữ và cơ chế che/mã hóa nhạy cảm.
+**Logs and traces:** log access decisions, error codes, and `runId`/`tenantId` references when needed for investigation. Avoid logging full payloads, tokens, passwords, personal IDs, or detailed financial figures; configure log access controls, retention, and sensitive-data masking/encryption.
 
-**Bản sao và backup:** chính sách tenant phải áp dụng với snapshot, read replica, data lake, môi trường kiểm thử và công cụ phục hồi. Khi tải dữ liệu thật sang môi trường thử nghiệm, cần masking/anonymization theo chính sách thay vì dựa vào việc ứng dụng production có bộ lọc tenant.
+**Copies and backups:** tenant policies must extend to snapshots, read replicas, data lakes, test environments, and recovery tools. When copying real data to test environments, apply policy-compliant masking/anonymization rather than relying on production application filters.
 
-**Mã hóa:** TLS bảo vệ khi truyền; mã hóa lưu trữ và quản lý khóa giảm tác động khi mất quyền kiểm soát media. Mã hóa không thay thế phân quyền: một service có khóa giải mã vẫn cần được kiểm soát những bản ghi mà nó được phép truy cập.
+**Encryption:** TLS protects data in transit; storage encryption and key management reduce impact if physical media control is lost. Encryption does not replace authorization: a service holding decryption keys still needs controls over which records it may access.
 
-## 11. Quyền xuyên tenant phải là ngoại lệ có kiểm soát
+## 11. Cross-Tenant Access Must Be a Controlled Exception
 
-Một số tác vụ như tính phí nền tảng, vận hành hỗ trợ hoặc kiểm toán có thể cần xử lý dữ liệu của nhiều tenant. Không nên xử lý bằng cách bỏ tenant predicate vô điều kiện trong endpoint thông thường.
+Tasks such as platform billing, support operations, or auditing may require processing data across multiple tenants. Do not solve this by unconditionally removing tenant predicates on ordinary endpoints.
 
-Một quy trình nâng quyền hợp lý cần:
+A sound privilege-escalation workflow requires:
 
-1. Danh tính service hoặc vai trò đặc biệt được cấp quyền riêng cho tác vụ.
-2. Mục đích và phạm vi được ghi rõ: chỉ các tenant/cột/cửa sổ thời gian cần thiết.
-3. Phê duyệt hoặc quy tắc kiểm soát theo loại dữ liệu, đặc biệt dữ liệu cá nhân và tài chính.
-4. Thao tác có thời hạn, ghi audit đầy đủ và có thể truy nguyên ai chạy.
-5. Kết quả tổng hợp vẫn được kiểm tra trước khi chia sẻ; loại bỏ dữ liệu chi tiết không cần thiết.
+1. A dedicated service identity or special role granted permissions solely for that task.
+2. Explicitly documented purpose and scope: only the required tenants, columns, and time windows.
+3. Approval or governance rules based on data type, especially personal and financial data.
+4. Time-bound execution with full audit logging traceable to who ran it.
+5. Aggregated outputs still inspected before sharing; strip unnecessary detailed data.
 
-Nếu cần tổng hợp toàn nền tảng, cân nhắc một pipeline hệ thống riêng, đọc dữ liệu đã được giảm định danh hoặc các số liệu được cho phép, kèm quality gate và quản trị quyền. Tránh cho request API thông thường tùy ý thêm tham số `includeAllTenants=true`.
+If platform-wide aggregation is needed, consider a separate system pipeline reading de-identified data or approved metrics, complete with quality gates and access governance. Avoid letting ordinary API requests pass an arbitrary `includeAllTenants=true` flag.
 
-## 12. Kiểm thử bảo mật và đối soát dữ liệu
+## 12. Security Testing and Data Reconciliation
 
-Các kiểm thử sau nên chạy với ít nhất hai tenant có **ID nghiệp vụ trùng nhau**, nhiều quyền và bản ghi nhạy cảm:
+Run the following tests with at least two tenants sharing **identical business IDs**, multiple roles, and sensitive records:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| User A có `report:read` xem A | Chỉ có báo cáo A, không xuất hàng/nhóm B |
-| User A thử truy cập URL/ID thuộc B | Từ chối hoặc trả kết quả không tiết lộ sự tồn tại tài nguyên theo chính sách |
-| User A gửi `tenantId=B` trong request | Không cấp quyền B; luôn xác minh membership/scope |
-| User A không có quyền báo cáo | Từ chối **trước** khi truy vấn hoặc tạo export |
-| Hai tenant dùng chung `orderId` | Dedup giữ hai thực thể độc lập |
-| Hai tenant dùng chung `customerId` | Join không ghép chéo hoặc nhân dòng |
-| Worker tái sử dụng thread/connection | Tenant context không rò sang job tiếp theo |
-| RLS thiếu `app.tenant_id` | Không đọc/ghi được dòng nào trong scope policy |
-| Ghi/update sang tenant khác | Bị chặn bởi kiểm tra ứng dụng, RLS/constraint hoặc cả hai |
-| Cache có cùng resource ID giữa A và B | Không trả response của tenant khác |
-| Job retry/restart giữa các tenant | Scope không đổi, output không bị ghép/trùng |
-| Export/download thuộc tenant B | User A không tải được ngay cả khi biết URL |
-| Bảng tổng hợp cho một tenant | Count/sum không chứa dữ liệu ngoài tenant |
-| Quyền truy cập bị thu hồi | Cơ chế token/session/cache/job áp dụng chính sách thu hồi đã định |
+| User A with `report:read` views A | Receives only A's report; no rows/groups from B |
+| User A requests URL/ID belonging to B | Denied or returns response not revealing resource existence per policy |
+| User A sends `tenantId=B` in request | Does not grant B access; membership/scope always verified |
+| User A lacks report permission | Denied **before** querying or generating export |
+| Two tenants share `orderId` | Dedup preserves two independent entities |
+| Two tenants share `customerId` | Join does not cross-match or multiply rows |
+| Worker reuses thread/connection | Tenant context never leaks to next job |
+| RLS missing `app.tenant_id` | Zero rows readable/writable under policy scope |
+| Insert/update targeting another tenant | Blocked by app check, RLS/constraints, or both |
+| Cache holds identical resource ID for A and B | Never serves another tenant's response |
+| Job retry/restart across tenants | Scope unchanged; outputs never merged/duplicated |
+| Export/download belonging to Tenant B | User A cannot download even if URL is known |
+| Summary table for one tenant | Count/sum contains zero cross-tenant data |
+| Access revoked | Tokens/sessions/caches/jobs enforce revocation policy |
 
-### 12.1. Đối soát dữ liệu sau các bước xử lý
+### 12.1. Reconciling Data After Processing Steps
 
-Với dữ liệu mẫu ở mục 4, bất biến cho báo cáo tenant A là:
+Using the sample data from Section 4, the invariants for Tenant A's report are:
 
 ```text
 tenant=A:
@@ -687,67 +687,67 @@ tenant=B:
     output_segments    = {ENTERPRISE: 900000}
 ```
 
-Sau join, dedup hoặc aggregation cần kiểm tra:
+After joins, deduplication, or aggregation, verify:
 
-- **Không có bản ghi ngoại tenant:** mọi output có `tenantId` giống scope của job; nếu job xử lý nhiều tenant hợp lệ thì từng nhóm output phải được kiểm tra theo tenant tương ứng.
-- **Count/sum theo tenant:** tổng mỗi tenant sau biến đổi bằng đầu vào được phép, sau khi giải thích rõ filtered/rejected/superseded/unmatched.
-- **Uniqueness:** không có khóa trùng theo `(tenantId, businessId)` nếu hợp đồng yêu cầu một bản ghi trên khóa.
-- **Lineage:** mỗi record hoặc aggregate đầu ra có thể truy về nguồn cùng tenant, snapshot và phiên bản quy tắc.
-- **Publish gate:** nếu phát hiện kết quả lẫn tenant, chặn xuất bản toàn phần liên quan và báo lỗi để điều tra; không tự sửa bằng cách ẩn cột tenant trên output sai.
+- **No foreign-tenant records:** every output matches the job's `tenantId` scope; if a job validly processes multiple tenants, each output group must be checked per tenant.
+- **Per-tenant count/sum:** post-transform totals per tenant match authorized inputs after accounting for filtered, rejected, superseded, and unmatched records.
+- **Uniqueness:** no duplicate keys per `(tenantId, businessId)` when the contract requires one record per key.
+- **Lineage:** each output record or aggregate traces back to sources of the same tenant, snapshot, and rule version.
+- **Publish gate:** if cross-tenant mixing is detected, block publishing of all affected outputs and raise an error for investigation; never patch around it by hiding the tenant column on bad output.
 
-### 12.2. Thử lỗi theo lớp bảo vệ
+### 12.2. Failure Testing by Defense Layer
 
-Với database RLS, dùng tài khoản runtime thực tế (không phải superuser hay owner bypass) và thử:
+For database RLS, test using the actual runtime account (not superuser or bypassing owner):
 
-1. Không đặt tenant context: truy vấn không nhìn thấy hàng theo policy; insert/update không hợp lệ bị chặn.
-2. Đặt tenant A trong transaction, truy vấn: chỉ thấy A.
-3. Kết thúc transaction rồi dùng lại connection cho tenant B: context cũ không còn; thiết lập B phải cho kết quả B.
-4. Thử insert bản ghi có `tenant_id=B` khi context là A: `WITH CHECK` phải từ chối.
-5. Kiểm tra view, procedure, reporting user, export và connection pool không có đường bypass ngoài ý muốn.
+1. Missing tenant context: queries return no rows under the policy; invalid inserts/updates are blocked.
+2. Set Tenant A in transaction, query: only A is visible.
+3. End transaction and reuse connection for Tenant B: old context is gone; setting B returns only B.
+4. Attempt inserting a row with `tenant_id=B` while context is A: `WITH CHECK` must reject it.
+5. Check views, stored procedures, reporting users, exports, and connection pools for unintended bypass paths.
 
-Lưu ý: các bước trên chỉ xác nhận **cấu hình policy và quy trình ứng dụng** với vai trò đã chọn. Để có ranh giới bảo mật trước client có thể gửi SQL tùy ý, cần thiết kế quyền DB độc lập phù hợp, không chỉ dựa vào biến phiên `app.tenant_id`.
+Note: these steps only verify **policy configuration and application flow** for the chosen role. For a security boundary against clients able to run arbitrary SQL, design independent DB privileges rather than relying solely on the `app.tenant_id` session variable.
 
-### 12.3. Kiểm thử song song và phân tán
+### 12.3. Concurrency and Distributed Testing
 
-Tạo hai job A và B chạy đồng thời, cho cùng `orderId`, cùng `customerId` và khác số tiền. Thay thứ tự hoàn tất, số worker, kích thước chunk và thời điểm retry; kết quả từng tenant phải **không đổi**. Với hệ thống nhiều node, kiểm tra partition key chứa tenant, tính nhất quán của cache phân tán và quota toàn cụm.
+Run two concurrent jobs A and B with identical `orderId`, identical `customerId`, and different amounts. Vary completion order, worker count, chunk sizes, and retry timing; each tenant's result must remain **unchanged**. For multi-node systems, verify partition keys include the tenant, distributed cache consistency, and cluster-wide quotas.
 
-Không nên chỉ kiểm thử tổng doanh thu nền tảng vì lỗi rò hai tenant có thể không làm thay đổi tổng. Hãy so số lượng, tập ID và giá trị theo từng tenant, rồi đối chiếu cả quyền truy cập thực tế của caller.
+Do not test only platform-wide total revenue because a two-tenant swap bug might leave the grand total unchanged. Compare counts, ID sets, and values per tenant, and verify actual caller access permissions.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Tin `tenantId` do client gửi:** Một user có thể tự đổi tham số để xem dữ liệu khác. Luôn đối chiếu với danh tính và quan hệ được cấp quyền.
-2. **Chỉ kiểm tra quyền ở giao diện:** API, batch worker, export hoặc truy vấn nội bộ có thể bị gọi trực tiếp.
-3. **Join chỉ theo `customerId`:** Có thể ghép người dùng của tenant khác nếu ID tái sử dụng; thêm tenant vào join key.
-4. **Dedup chỉ theo `orderId`:** Có thể làm mất bản ghi hợp lệ của tenant khác; chọn khóa ghép.
-5. **Group theo `region` nhưng quên tenant:** Có thể cộng chéo dữ liệu nhiều công ty vào một nhóm.
-6. **Cache chỉ theo business ID:** Dễ trả kết quả của tenant hoặc vai trò khác; scope cache phải phản ánh quyền.
-7. **Không reset transaction/session context khi tái dùng connection:** Có thể khiến request B hoạt động dưới context A.
-8. **Cho batch dùng superuser DB:** Có thể vô hiệu hóa chính sách RLS; dùng runtime role có quyền tối thiểu.
-9. **Tin RLS GUC khi client được chạy SQL tùy ý:** Client có thể đổi cấu hình tenant nếu có khả năng thực thi SQL; cần ranh giới tin cậy mạnh hơn.
-10. **Log payload nhạy cảm khi báo lỗi:** Làm lộ dữ liệu qua hệ thống observability dù API được bảo vệ.
-11. **Xuất CSV rồi coi URL là bí mật đủ mạnh:** Quyền tải cần được kiểm tra và URL có thể bị chia sẻ/rò rỉ.
-12. **Đếm chung toàn cluster để xác nhận cách ly:** Tổng chung có thể đúng trong khi một tenant bị thiếu và tenant khác bị dư.
-13. **Bỏ qua retry/quarantine/DLQ:** Dữ liệu nằm trong queue lỗi vẫn cần quyền truy cập, retention và kiểm soát tenant.
-14. **Lạm dụng tài khoản đa tenant cho mọi job:** Tăng phạm vi ảnh hưởng nếu một bước xử lý gặp lỗi hoặc bị khai thác.
+1. **Trusting client-supplied `tenantId`:** A user can alter parameters to view other data. Always validate against verified identity and memberships.
+2. **Checking permissions only in the UI:** APIs, batch workers, exports, or internal queries can be invoked directly.
+3. **Joining solely on `customerId`:** Can match another tenant's user if IDs are reused; include tenant in the join key.
+4. **Deduplicating solely on `orderId`:** Can drop valid records of another tenant; use a composite key.
+5. **Grouping by `region` and forgetting tenant:** Can aggregate multiple companies' data into one bucket.
+6. **Caching solely by business ID:** Risks returning another tenant's or role's response; cache scope must reflect permissions.
+7. **Failing to reset transaction/session context on connection reuse:** Can cause Request B to execute under A's context.
+8. **Running batch jobs as DB superuser:** Disables RLS policies; use a least-privilege runtime role.
+9. **Relying on RLS GUCs when clients run arbitrary SQL:** Clients can change tenant settings if they can execute SQL; use a stronger trust boundary.
+10. **Logging sensitive payloads on errors:** Leaks data into observability systems even when APIs are protected.
+11. **Exporting CSVs and assuming the URL is secret enough:** Download permissions must be checked and URLs can leak or be shared.
+12. **Verifying isolation only by cluster-wide counts:** Grand totals can look right while one tenant loses rows and another gains them.
+13. **Ignoring retry/quarantine/DLQ paths:** Records in error queues still require access controls, retention, and tenant checks.
+14. **Overusing multi-tenant accounts for every job:** Expands blast radius if any single processing step has a bug or is compromised.
 
-## 14. Bài tập tự thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Bảo vệ join:** Tạo dữ liệu hai tenant cùng `customerId=C01`. Chạy `JOIN` chỉ theo customer ID và ghi lại số dòng dư/giá trị rò. Sửa bằng điều kiện `tenant_id`, kiểm tra count và sum của từng tenant.
+**Exercise 1 — Protecting joins:** Create data for two tenants sharing `customerId=C01`. Run a `JOIN` on customer ID alone and record the extra rows and leaked values. Fix it with the `tenant_id` predicate and verify counts and sums per tenant.
 
-**Bài 2 — Kiểm thử Stream API:** Chạy `TenantScopedPipelineExample`, thêm một đơn ở tenant B có cùng `orderId=O-002` và số tiền lớn. Khẳng định kết quả A không đổi ở cả tuần tự lẫn song song. Sau đó thử actor thiếu `report:read`.
+**Exercise 2 — Stream API testing:** Run `TenantScopedPipelineExample`, add an order in Tenant B with the same `orderId=O-002` and a large amount. Verify Tenant A's result is unchanged in both sequential and parallel runs. Then test an actor lacking `report:read`.
 
-**Bài 3 — PostgreSQL RLS:** Trong môi trường thực hành, tạo schema/role và policy ở mục 7. Thử query thiếu context, context A/B, insert sai tenant và tái dùng connection qua hai transaction. Ghi lại hành vi khi role là table owner và khi bật `FORCE ROW LEVEL SECURITY`.
+**Exercise 3 — PostgreSQL RLS:** In a lab environment, create the schema, roles, and policies from Section 7. Test queries with missing context, context A/B, wrong-tenant inserts, and connection reuse across two transactions. Observe behavior when the role is table owner vs. when `FORCE ROW LEVEL SECURITY` is enabled.
 
-**Bài 4 — Cache theo quyền:** Thiết kế cache cho `GET /reports/{reportId}` với hai vai trò `REPORT_VIEWER` và `PII_VIEWER` trong cùng tenant. Mô tả cache key, kiểm tra tại thời điểm đọc, thời hạn và invalidation khi quyền bị thu hồi.
+**Exercise 4 — Permission-scoped caching:** Design a cache for `GET /reports/{reportId}` with two roles `REPORT_VIEWER` and `PII_VIEWER` in the same tenant. Describe cache keys, read-time checks, TTL, and invalidation upon permission revocation.
 
-**Bài 5 — Batch đa tenant:** Có 1 triệu giao dịch từ 50 tenant, thực hiện chuẩn hóa, dedup, join và tổng hợp theo ngày. Chọn khóa partition, khóa dedup, snapshot, giới hạn tài nguyên theo tenant và chính sách kiểm chứng trước publish. Giải thích cách một worker không thể ghi kết quả sang tenant khác.
+**Exercise 5 — Multi-tenant batch:** Given 1 million transactions from 50 tenants, run normalization, dedup, join, and daily aggregation. Choose partition keys, dedup keys, snapshots, per-tenant resource limits, and pre-publish verification policies. Explain how a worker is prevented from writing results to another tenant.
 
-**Bài 6 — Streaming và retry:** Sự kiện của A và B có cùng `eventId`, cùng `orderId` nhưng khác số tiền. Thiết kế keyed state, window và sink upsert theo tenant. Kiểm tra event bị gửi lại, đến trễ và job restart không trộn state.
+**Exercise 6 — Streaming and retries:** Events for A and B share the same `eventId` and `orderId` with different amounts. Design keyed state, windows, and tenant-scoped sink upserts. Verify retried events, late events, and job restarts never mix state.
 
-**Bài 7 — Audit và truy vết:** Định nghĩa mẫu audit theo `runId`, `actorId`, `tenantId`, `action`, `decision`, `sourceSnapshot`, `ruleVersion` và số bản ghi đã xử lý. Chỉ rõ trường nào phải che khỏi log chung, đồng thời xây dựng phép đối soát count/sum theo tenant.
+**Exercise 7 — Audit and lineage:** Define an audit schema with `runId`, `actorId`, `tenantId`, `action`, `decision`, `sourceSnapshot`, `ruleVersion`, and processed record count. Specify which fields must be omitted from general logs, and design per-tenant count/sum reconciliation.
 
-## Ghi nhớ
+## Summary
 
-**Tách dữ liệu theo đơn vị thuê** là giữ ranh giới sở hữu từ khóa dữ liệu, truy vấn, join, dedup, grouping đến output, cache, log và tài nguyên xử lý. **Phân quyền** bổ sung câu hỏi ai được đọc hoặc thay đổi những dữ liệu đó, ở độ chi tiết nào và với mục đích gì. Trong Java, cần kiểm tra quyền từ ngữ cảnh đáng tin cậy và giữ tenant trong khóa nghiệp vụ; trong SQL, dùng điều kiện tenant, khóa ngoại ghép, quyền tối thiểu và RLS khi phù hợp.
+**Tenant isolation** means preserving ownership boundaries across data keys, queries, joins, deduplication, grouping, outputs, caches, logs, and compute resources. **Authorization** adds who is allowed to read or modify that data, at what granularity, and for what purpose. In Java, enforce permissions from a trusted context and include the tenant in business keys; in SQL, use tenant predicates, composite foreign keys, least-privilege roles, and RLS where appropriate.
 
-Với module **DATA_PROCESSING**, bảo mật phải đồng hành cùng chuẩn hóa, lọc, tổng hợp, điều tiết tải, phục hồi và kiểm chứng kết quả. Một pipeline chỉ đáng tin cậy khi nó vừa tạo đúng kết quả **vừa chứng minh được rằng không có dữ liệu hay quyền truy cập của tenant khác xuất hiện ngoài phạm vi được phép**.
+In **DATA_PROCESSING**, security must accompany normalization, filtering, aggregation, load throttling, recovery, and result verification. A pipeline is trustworthy only when it both computes accurate results **and proves that no other tenant's data or access leaks outside its authorized scope**.

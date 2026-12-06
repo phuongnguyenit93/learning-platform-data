@@ -1,16 +1,16 @@
-# Đánh giá rủi ro quyền đọc rộng khi dùng terraform_remote_state
+# Evaluating Broad Read-Permission Risks When Using terraform_remote_state
 
-**Chương: Môi trường và workspace**
+**Chapter: Environments and Workspaces**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi chia hạ tầng thành nhiều root module hoặc state riêng, một stack đôi khi cần sử dụng thông tin do stack khác tạo ra. Data source **terraform_remote_state** cho phép đọc root outputs từ state của một cấu hình khác, nhưng quyền truy cập backend để đọc dữ liệu đó có thể rộng hơn nhiều so với những giá trị mà HCL consumer sử dụng.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL—from providers, resources, and modules to plan/apply workflows and dependency graphs. When infrastructure is split into multiple root modules or separate states, one stack sometimes needs information created by another stack. The **terraform_remote_state** data source allows reading root outputs from another configuration's state, but the backend permissions needed to read that data can be far broader than the values the consuming HCL uses.
 
-Điểm cần đánh giá là ranh giới bảo mật của state. Một consumer có thể chỉ tham chiếu **vpc_id**, nhưng danh tính dùng để đọc remote state thường phải có quyền truy cập snapshot state đầy đủ. Snapshot có thể chứa thuộc tính nhạy cảm của nhiều resource và output khác. Vì vậy, không nên xem **terraform_remote_state** như một cơ chế cấp quyền riêng cho từng output.
+The key security boundary to evaluate is the state itself. A consumer may reference only **vpc_id**, yet the identity reading remote state typically must hold permission to access the full state snapshot. That snapshot can contain sensitive attributes of many other resources and outputs. Therefore, never treat **terraform_remote_state** as a per-output authorization mechanism.
 
-Bài học này phân tích cách hoạt động của data source, phạm vi dữ liệu có thể bị lộ, cách giới hạn quyền đọc theo state key hoặc workspace, cách tách state theo trust boundary và những lựa chọn khác để chia sẻ dữ liệu giữa các stack.
+This lesson analyzes how the data source works, what scope of data can be exposed, how to restrict read access by state key or workspace, how to split state along trust boundaries, and alternative options for sharing data across stacks.
 
-## 1. Vì sao cần chia sẻ dữ liệu giữa các state?
+## 1. Why Share Data Across States?
 
-Một hệ thống Terraform có thể chia thành nhiều root module để tách vòng đời, quyền sở hữu, backend hoặc nhóm vận hành. Ví dụ:
+A Terraform system can be divided into multiple root modules to separate lifecycles, ownership, backends, or operations teams. For example:
 
 ~~~text
 network stack
@@ -29,17 +29,17 @@ data stack
   └── backup configuration
 ~~~
 
-Application stack có thể cần VPC ID và subnet IDs do network stack tạo. Data stack có thể cần security group ID hoặc subnet IDs. Những thông tin này tạo mối liên hệ giữa các stack dù chúng có state độc lập.
+The application stack may need the VPC ID and subnet IDs created by the network stack. The data stack may need security group IDs or subnet IDs. These references link stacks together even though their states are independent.
 
-Một cách truyền dữ liệu là dùng output của stack nguồn rồi đọc bằng **terraform_remote_state** trong stack đích. Cách này thuận tiện vì consumer nhận được giá trị trực tiếp từ state mà Terraform đã cập nhật.
+One way to pass data is to export outputs from the source stack and read them with **terraform_remote_state** in the target stack. This is convenient because the consumer receives values directly from the state updated by Terraform.
 
-Tuy nhiên, chia state không tự động tạo ranh giới bảo mật. Nếu mọi stack đều được cấp quyền đọc toàn bộ state của nhau, việc tách state chỉ còn mang ý nghĩa tổ chức và vòng đời; dữ liệu bên trong vẫn có thể bị truy cập rộng.
+However, splitting state does not automatically establish a security boundary. If every stack is granted permission to read every other stack's full state, separating states achieves only organizational and lifecycle separation; the data inside remains broadly accessible.
 
-## 2. terraform_remote_state hoạt động như thế nào?
+## 2. How Does terraform_remote_state Work?
 
-**terraform_remote_state** là data source tích hợp của Terraform, dùng backend được chỉ định để đọc state snapshot từ một cấu hình khác. Trong biểu thức HCL, consumer truy cập các root outputs của snapshot thông qua thuộc tính **outputs**.
+**terraform_remote_state** is a built-in Terraform data source that uses the specified backend to read a state snapshot from another configuration. In HCL expressions, the consumer accesses the snapshot's root outputs through the **outputs** attribute.
 
-Ví dụ stack network công bố output:
+Example network stack publishing outputs:
 
 ~~~hcl
 output "vpc_id" {
@@ -56,7 +56,7 @@ output "private_subnet_ids" {
 }
 ~~~
 
-Stack application đọc state của network:
+Application stack reading the network state:
 
 ~~~hcl
 data "terraform_remote_state" "network" {
@@ -75,61 +75,61 @@ locals {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **backend** chỉ định loại backend dùng để đọc state.
-- **config** cung cấp các tham số cần thiết để định vị state.
-- **outputs** là map chứa các root outputs của state snapshot.
-- **locals** đặt tên lại dữ liệu để consumer sử dụng trong cấu hình.
+- **backend** specifies the backend type used to read state.
+- **config** provides the parameters needed to locate the state.
+- **outputs** is a map containing the root outputs of the state snapshot.
+- **locals** aliases the data for use throughout the consumer's configuration.
 
-Data source không tạo một provider configuration AWS để đọc state. Nó dùng backend được khai báo trong chính data source và credential mà backend đó nhận từ môi trường chạy Terraform. Cần phân biệt credential truy cập state với credential của AWS provider dùng để tạo tài nguyên.
+This data source does not create an AWS provider configuration to read state. It uses the backend declared inside the data source itself and the credentials that backend receives from the Terraform runtime environment. Distinguish credentials used to access state from credentials of the AWS provider used to create resources.
 
-## 3. Chỉ dùng output không có nghĩa chỉ đọc được output
+## 3. Consuming Only Outputs Does Not Mean Only Outputs Are Readable
 
-Đây là điểm bảo mật quan trọng nhất khi dùng **terraform_remote_state**.
+This is the single most important security point when using **terraform_remote_state**.
 
-Trong HCL, consumer chỉ được cung cấp giao diện root outputs thông qua **data.terraform_remote_state.network.outputs**. Tuy nhiên, để lấy các output đó, Terraform phải truy cập state snapshot ở backend. Quyền backend được cấp cho danh tính chạy Terraform thường là quyền đọc snapshot state, chứ không phải một quyền riêng chỉ đọc một output cụ thể.
+In HCL, the consumer is exposed only to the root outputs interface via **data.terraform_remote_state.network.outputs**. However, to retrieve those outputs, Terraform must fetch the state snapshot from the backend. Backend permissions granted to the identity running Terraform are typically permissions to read the state snapshot, not a fine-grained permission limited to one specific output.
 
-State snapshot có thể chứa:
+A state snapshot can contain:
 
-- Thuộc tính của resource và data source đã được quản lý.
-- Các giá trị do provider trả về.
-- Output của root module.
-- Giá trị nhạy cảm được lưu trong state.
-- Metadata cần cho Terraform theo dõi resource và provider.
+- Attributes of managed resources and data sources.
+- Values returned by providers.
+- Root module outputs.
+- Sensitive values stored in state.
+- Metadata needed by Terraform to track resources and providers.
 
-Do đó, nếu consumer được cấp quyền đọc state của network stack, người có thể sử dụng cùng credential hoặc danh tính đó có thể truy cập dữ liệu state rộng hơn VPC ID mà HCL đang tham chiếu.
+Consequently, if a consumer is granted permission to read the network stack's state, anyone able to use those same credentials or identity can access far more state data than the VPC ID referenced in HCL.
 
-Hãy phân biệt hai phạm vi:
+Distinguish the two scopes:
 
-| Phạm vi | Ý nghĩa |
+| Scope | Meaning |
 |---|---|
-| Giao diện HCL | Consumer tham chiếu root outputs qua thuộc tính outputs |
-| Quyền backend | Danh tính phải có quyền đọc state snapshot theo cơ chế của backend |
+| HCL interface | Consumer references root outputs via the outputs attribute |
+| Backend permission | Identity must have permission to read the state snapshot per backend mechanism |
 
-Không suy luận quyền backend từ những thuộc tính mà HCL consumer đang sử dụng. Việc một module chỉ đọc một output không làm backend tự giới hạn quyền ở output đó.
+Do not infer backend permissions from the attributes referenced in the consuming HCL. Reading a single output in a module does not cause the backend to restrict access to that output alone.
 
-## 4. Vì sao state có thể chứa dữ liệu nhạy cảm?
+## 4. Why Can State Contain Sensitive Data?
 
-State không chỉ lưu những giá trị được khai báo trong output. Nó còn ghi nhận nhiều thuộc tính resource mà provider trả về hoặc Terraform cần cho vòng đời quản lý.
+State does not store only values declared in outputs. It also records many resource attributes returned by providers or needed by Terraform for lifecycle management.
 
-Ví dụ, state có thể chứa:
+For example, state can contain:
 
-- Database endpoint, username hoặc thuộc tính cấu hình kết nối.
-- Connection string hoặc password do một resource/data source quản lý.
-- Thông tin định danh tài khoản, project, subscription hoặc mạng nội bộ.
-- Các giá trị được đánh dấu sensitive trong HCL.
-- Thông tin chi tiết về cấu hình hạ tầng và quan hệ giữa các resource.
+- Database endpoints, usernames, or connection configuration attributes.
+- Connection strings or passwords managed by a resource/data source.
+- Account, project, subscription, or internal network identifiers.
+- Values marked sensitive in HCL.
+- Detailed infrastructure topology and relationships between resources.
 
-Một số giá trị không phải secret theo nghĩa mật khẩu nhưng vẫn có thể nhạy cảm về vận hành hoặc bảo mật, chẳng hạn internal hostname, private IP, tên bucket, cấu trúc mạng, account ID hoặc policy.
+Some values are not secrets in the password sense yet are still operationally or security-sensitive, such as internal hostnames, private IPs, bucket names, network layouts, account IDs, or policies.
 
-Khi đánh giá dữ liệu trong state, cần xem xét cả bí mật xác thực và thông tin có thể giúp người khác lập bản đồ hệ thống.
+When evaluating state contents, consider both authentication secrets and metadata that could help someone map out the system.
 
-## 5. Thuộc tính sensitive không phải ranh giới truy cập
+## 5. The sensitive Attribute Is Not an Access Boundary
 
-Khai báo **sensitive = true** giúp Terraform che giá trị trong một số đầu ra hiển thị, chẳng hạn plan hoặc output CLI. Nó không có nghĩa giá trị bị loại khỏi state hoặc được mã hóa riêng khỏi người có quyền đọc state.
+Declaring **sensitive = true** causes Terraform to mask values in certain displayed outputs, such as plan or CLI output. It does not mean the value is excluded from state or encrypted separately from anyone with state read access.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 output "database_password" {
@@ -139,75 +139,75 @@ output "database_password" {
 }
 ~~~
 
-Giá trị password vẫn có thể được lưu trong state snapshot. Người có quyền đọc state cần được xem là có khả năng tiếp cận dữ liệu đó, bất kể CLI có che giá trị hay không.
+The password value can still be stored inside the state snapshot. Anyone with state read access should be assumed capable of reading that data, regardless of whether the CLI masks it.
 
-Tương tự, đánh dấu một output sensitive không biến **terraform_remote_state** thành cơ chế phân quyền theo output. Không dùng sensitive để thay thế IAM, RBAC, quyền backend hoặc kho bí mật chuyên dụng.
+Likewise, marking an output sensitive does not turn **terraform_remote_state** into a per-output authorization mechanism. Never use sensitive as a substitute for IAM, RBAC, backend permissions, or a dedicated secret store.
 
-Nguyên tắc an toàn:
+Safety principles:
 
-- Không đưa password, token, private key hoặc secret vào output chỉ để chia sẻ giữa stack.
-- Không xuất dữ liệu nhạy cảm nếu consumer không thực sự cần.
-- Không cho rằng giá trị bị che trong CLI thì không thể đọc từ state.
-- Bảo vệ state và backup state theo cùng mức độ nhạy cảm với dữ liệu bên trong.
+- Never put passwords, tokens, private keys, or secrets into outputs just to share across stacks.
+- Do not export sensitive data if consumers do not genuinely need it.
+- Do not assume a value redacted in CLI output cannot be read from state.
+- Protect state and state backups at the sensitivity level of the data inside them.
 
-## 6. Mô hình đe dọa khi cấp quyền đọc state rộng
+## 6. Threat Model When Granting Broad State Read Permissions
 
-Rủi ro xuất hiện khi danh tính consumer có thể đọc state của một stack vượt quá nhu cầu công việc.
+Risk arises when a consumer identity can read a stack's state beyond what its job requires.
 
-Một số tình huống:
+Examples of risky scenarios:
 
-1. Pipeline application chỉ cần VPC ID nhưng role của nó có quyền đọc mọi object trong bucket state.
-2. Một team được cấp quyền đọc toàn bộ workspace dù chỉ cần một output từ workspace network.
-3. Credential dùng để đọc state bị lộ trong log, runner hoặc máy developer; kẻ có credential có thể tải snapshot state.
-4. Một state chứa database password và private endpoint được chia sẻ cho nhiều consumer không cùng mức tin cậy.
-5. Một bucket policy cấp quyền đọc theo wildcard cho toàn bộ prefix môi trường production.
-6. Bản state cũ hoặc version backup vẫn chứa secret đã bị loại khỏi cấu hình hiện tại.
+1. An application pipeline needs only the VPC ID, yet its role can read every object in the state bucket.
+2. A team is granted read access to an entire workspace even though it only needs one output from the network workspace.
+3. Credentials used to read state leak in logs, runners, or developer machines; anyone holding those credentials can download the state snapshot.
+4. A state containing database passwords and private endpoints is shared across multiple consumers with different trust levels.
+5. A bucket policy grants wildcard read access across the entire production environment prefix.
+6. Old state snapshots or backup versions still retain secrets removed from current configuration.
 
-Tác động có thể gồm lộ secret, lộ sơ đồ hạ tầng, truy cập thông tin nội bộ, tăng khả năng dò tìm tài nguyên hoặc mở rộng phạm vi của một sự cố credential.
+Impacts can include secret exposure, infrastructure topology disclosure, access to internal endpoints, easier resource enumeration, or widening the blast radius of a credential compromise.
 
-Rủi ro không chỉ đến từ người dùng độc hại. Một job CI/CD chạy với role quá rộng, một log được chia sẻ không đúng nhóm hoặc một credential cũ chưa bị thu hồi cũng có thể làm dữ liệu state bị lộ.
+Risk does not come only from malicious actors. A CI/CD job running with an overly broad role, logs shared with the wrong group, or unrevoked stale credentials can also expose state data.
 
-## 7. Đánh giá phạm vi quyền trước khi dùng terraform_remote_state
+## 7. Evaluating Permission Scope Before Using terraform_remote_state
 
-Trước khi cấp quyền đọc state, hãy trả lời:
+Before granting state read permissions, answer:
 
-- Consumer cần chính xác những giá trị nào?
-- State nguồn đang lưu những thuộc tính hoặc output nhạy cảm nào?
-- Ai có thể sử dụng credential của consumer?
-- Danh tính đó có quyền đọc state key, prefix, bucket hoặc workspace nào?
-- Có thể giới hạn quyền tới một object hoặc một workspace riêng không?
-- Backend có yêu cầu quyền bổ sung như list, decrypt hoặc truy cập metadata không?
-- State có version cũ chứa dữ liệu nhạy cảm không?
-- Consumer có thực sự cần đọc state trực tiếp hay có thể nhận dữ liệu qua một giao diện hẹp hơn?
+- Exactly which values does the consumer need?
+- Which sensitive attributes or outputs does the source state store?
+- Who can use the consumer's credentials?
+- Which state keys, prefixes, buckets, or workspaces can that identity read?
+- Can permissions be restricted to a single object or single workspace?
+- Does the backend require extra permissions such as list, decrypt, or metadata access?
+- Do older state versions contain sensitive data?
+- Does the consumer truly need to read state directly, or can it receive data through a narrower interface?
 
-Đánh giá theo danh tính thực thi, không chỉ theo mã HCL. Cùng một đoạn terraform_remote_state có thể có phạm vi truy cập rất khác tùy IAM role, service account, Azure identity, workspace permission hoặc credential trên runner.
+Evaluate based on the runtime identity, not just HCL code. The same terraform_remote_state block can carry vastly different access scopes depending on IAM roles, service accounts, Azure identities, workspace permissions, or runner credentials.
 
-## 8. Nguyên tắc least privilege cho remote state
+## 8. Least Privilege Principles for Remote State
 
-Danh tính đọc state chỉ nên được cấp quyền cần thiết để đọc đúng state mà consumer cần.
+An identity reading state should only be granted the permissions needed to read the exact state the consumer requires.
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng danh tính riêng cho từng pipeline hoặc nhóm consumer có trust level tương tự.
-2. Giới hạn quyền đọc theo bucket, container, object key, prefix hoặc workspace khi backend hỗ trợ.
-3. Không cấp quyền ghi, xóa hoặc quản trị backend cho consumer chỉ cần đọc.
-4. Không dùng wildcard bao phủ mọi môi trường nếu consumer chỉ cần một môi trường.
-5. Tách quyền đọc state khỏi quyền tạo hoặc xóa tài nguyên cloud khi phù hợp.
-6. Dùng credential ngắn hạn hoặc workload identity thay cho access key dài hạn.
-7. Bật audit log và theo dõi các lần đọc state.
-8. Thu hồi quyền khi pipeline hoặc consumer không còn cần dữ liệu.
+1. Use separate identities per pipeline or consumer group sharing a trust level.
+2. Scope read permissions by bucket, container, object key, prefix, or workspace when supported by the backend.
+3. Never grant backend write, delete, or admin permissions to a read-only consumer.
+4. Avoid wildcards spanning all environments when a consumer needs only one environment.
+5. Separate state read permissions from permissions to create or delete cloud resources where appropriate.
+6. Use short-lived credentials or workload identities instead of long-lived access keys.
+7. Enable audit logs and monitor state read events.
+8. Revoke access when a pipeline or consumer no longer needs the data.
 
-Quyền cụ thể khác nhau theo backend. Ví dụ S3 có thể cần quyền đọc object và quyền giải mã nếu object dùng SSE-KMS; GCS và AzureRM có mô hình IAM/RBAC riêng; HCP Terraform dùng quyền workspace và state tương ứng. Không sao chép một policy mẫu giữa các backend mà không xác minh các API thực tế mà Terraform gọi.
+Exact permissions vary by backend. For example, S3 may require object read permissions and decrypt permissions if SSE-KMS is used; GCS and AzureRM have their own IAM/RBAC models; HCP Terraform uses workspace and state permissions. Never copy a sample policy across backends without verifying the actual APIs Terraform calls.
 
-## 9. Ví dụ: giới hạn quyền đọc S3 state theo object key
+## 9. Example: Restricting S3 State Read Permissions by Object Key
 
-Giả sử network production state được lưu ở:
+Suppose the production network state is stored at:
 
 ~~~text
 s3://company-terraform-state/network/production/terraform.tfstate
 ~~~
 
-Pipeline application chỉ cần đọc state object này. IAM policy có thể được thiết kế để chỉ cấp quyền đọc object được chỉ định và các quyền bổ sung thực sự cần cho cấu hình backend. Ví dụ khái niệm:
+The application pipeline only needs to read this state object. An IAM policy can be crafted to grant read access only to the designated object plus any additional permissions genuinely required by the backend configuration. Conceptual example:
 
 ~~~json
 {
@@ -224,15 +224,15 @@ Pipeline application chỉ cần đọc state object này. IAM policy có thể 
 }
 ~~~
 
-Đây là ví dụ minh họa phạm vi object, không phải policy triển khai đầy đủ cho mọi cấu hình. Backend, workspace, lock file, mã hóa KMS và các tính năng bucket có thể yêu cầu thêm quyền. Hãy kiểm tra tài liệu S3 backend và CloudTrail/IAM Access Analyzer để xác định quyền thực tế cần thiết.
+This example illustrates object scoping, not a complete production policy for every setup. Backends, workspaces, lock files, KMS encryption, and bucket features may require extra permissions. Check the S3 backend documentation and CloudTrail/IAM Access Analyzer to determine exact required permissions.
 
-Không cấp **s3:GetObject** cho toàn bộ bucket nếu consumer chỉ cần một key. Cũng cần xem xét quyền **s3:ListBucket**, quyền đọc các object version và quyền giải mã KMS; chỉ cấp khi quy trình thực tế yêu cầu.
+Never grant **s3:GetObject** across the entire bucket when a consumer needs a single key. Also evaluate **s3:ListBucket**, object version read permissions, and KMS decrypt permissions; grant them only when actually required by the workflow.
 
-## 10. Tách state theo trust boundary
+## 10. Splitting State Along Trust Boundaries
 
-Giới hạn IAM theo key là một lớp kiểm soát. Một cách giảm rủi ro sâu hơn là thiết kế state boundary phù hợp với nhóm người và hệ thống được phép đọc dữ liệu.
+Key-level IAM restrictions are one layer of control. A deeper way to reduce risk is designing state boundaries aligned with the people and systems authorized to read the data.
 
-Ví dụ:
+Example:
 
 ~~~text
 state storage
@@ -244,21 +244,21 @@ state storage
     └── production.tfstate
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Network contract chỉ chứa dữ liệu cần chia sẻ và được phép đọc rộng hơn.
-- Application state giữ thuộc tính nội bộ của workload.
-- Data state có quyền đọc hạn chế vì có thể chứa thông tin nhạy cảm hơn.
+- The network contract holds only shared data and can be read more broadly.
+- The application state holds internal workload attributes.
+- The data state has restricted read access because it may hold more sensitive details.
 
-Không nên tạo một state khổng lồ chứa tất cả tài nguyên rồi cấp quyền đọc cho mọi consumer chỉ vì một số output được chia sẻ. Hãy chia state theo ownership, vòng đời và mức độ tin cậy.
+Avoid creating one massive state holding every resource and then granting read access to every consumer just because some outputs are shared. Split state by ownership, lifecycle, and trust level.
 
-Việc tách state có chi phí: cần quản lý dependency giữa stack, quy trình apply theo thứ tự, xử lý drift và phối hợp thay đổi giao diện. Ranh giới nên phản ánh nhu cầu thực tế, không tách nhỏ đến mức mọi thao tác đều cần nhiều stack phối hợp.
+Splitting state has costs: cross-stack dependencies, ordered apply workflows, drift handling, and interface coordination. Boundaries should reflect real needs without fragmenting so finely that every change requires coordinating multiple stacks.
 
-## 11. Công bố contract dữ liệu riêng để chia sẻ
+## 11. Publishing a Separate Data Contract for Sharing
 
-Nếu nhiều consumer chỉ cần một số định danh hạ tầng, có thể tạo một giao diện dữ liệu riêng thay vì cấp quyền đọc state nội bộ.
+If multiple consumers only need a few infrastructure identifiers, create a dedicated data interface instead of granting read access to internal state.
 
-Ví dụ network stack xuất thông tin không bí mật vào một kho cấu hình:
+Example network stack exporting non-secret data to a configuration store:
 
 ~~~hcl
 resource "aws_ssm_parameter" "network_contract" {
@@ -268,7 +268,7 @@ resource "aws_ssm_parameter" "network_contract" {
 }
 ~~~
 
-Consumer đọc giá trị qua data source phù hợp:
+Consumers read the value using an appropriate data source:
 
 ~~~hcl
 data "aws_ssm_parameter" "network_vpc_id" {
@@ -280,39 +280,39 @@ locals {
 }
 ~~~
 
-Ví dụ dùng AWS Systems Manager Parameter Store để công bố một giá trị cụ thể. IAM có thể cấp quyền đọc parameter đó thay vì cấp quyền đọc toàn bộ Terraform state. Cần chọn loại parameter, mã hóa và policy phù hợp với độ nhạy của dữ liệu.
+This example uses AWS Systems Manager Parameter Store to publish a specific value. IAM can grant read permission on that parameter rather than on the full Terraform state. Select parameter type, encryption, and policy according to data sensitivity.
 
-Với secret, dùng kho quản lý secret như AWS Secrets Manager, Azure Key Vault hoặc Google Secret Manager theo nền tảng. Không dùng output Terraform hay state làm nơi phân phối secret cho consumer.
+For secrets, use a platform secret manager such as AWS Secrets Manager, Azure Key Vault, or Google Secret Manager. Never use Terraform outputs or state as a secret distribution channel to consumers.
 
-## 12. Các lựa chọn thay thế khác
+## 12. Other Alternative Options
 
-Tùy loại dữ liệu, có thể dùng:
+Depending on the data class, you can use:
 
-| Nhu cầu | Cơ chế phù hợp | Lưu ý |
+| Need | Appropriate mechanism | Notes |
 |---|---|---|
-| ID hoặc endpoint được công bố cho nhiều stack | Parameter Store, config registry hoặc service catalog | Phân quyền theo parameter/key |
-| Password, token hoặc private key | Secrets Manager, Key Vault hoặc Secret Manager | Dùng quyền truy cập secret và rotation |
-| Địa chỉ dịch vụ động | DNS hoặc service discovery | Phù hợp với dữ liệu định tuyến |
-| Metadata triển khai không nhạy cảm | CI/CD artifact hoặc hệ thống configuration | Kiểm soát thời hạn và quyền đọc |
-| Chia sẻ output trong hệ sinh thái HCP Terraform | Remote state sharing/workspace permissions | Xác minh phạm vi quyền state theo nền tảng |
-| Giá trị được tính lại an toàn | Data source từ API của dịch vụ | Có thể tránh phụ thuộc vào state khác |
+| IDs or endpoints published to multiple stacks | Parameter Store, config registry, or service catalog | Permissions scoped per parameter/key |
+| Passwords, tokens, or private keys | Secrets Manager, Key Vault, or Secret Manager | Uses secret access controls and rotation |
+| Dynamic service addresses | DNS or service discovery | Fits routing data |
+| Non-sensitive deployment metadata | CI/CD artifacts or configuration systems | Control retention and read permissions |
+| Sharing outputs in the HCP Terraform ecosystem | Remote state sharing/workspace permissions | Verify state permission scope on the platform |
+| Safely recomputed or queryable values | Provider service API data sources | Can avoid depending on another state |
 
-Nếu dùng HCP Terraform hoặc nền tảng tương tự, hãy xác minh quyền đọc workspace/state được cấp ở mức nào. Không giả định rằng giao diện hiển thị một số output đồng nghĩa hệ thống có thể áp dụng ACL riêng cho từng output.
+When using HCP Terraform or a similar platform, verify at what level workspace/state read permissions are granted. Never assume that displaying certain outputs in a UI means the system applies per-output ACLs underneath.
 
-## 13. Giữ output nhỏ và ổn định
+## 13. Keeping Outputs Small and Stable
 
-Nếu vẫn cần dùng **terraform_remote_state**, hãy thiết kế output như một contract công khai giữa các stack.
+If **terraform_remote_state** is still required, design outputs as a public contract between stacks.
 
-Một output phù hợp thường:
+A well-designed output typically:
 
-- Không chứa secret.
-- Có ý nghĩa ổn định với consumer.
-- Chỉ cung cấp dữ liệu cần thiết để tích hợp.
-- Có description rõ ràng.
-- Có kiểu dữ liệu nhất quán.
-- Không phụ thuộc quá sâu vào tên resource nội bộ.
+- Contains no secrets.
+- Has stable semantics for consumers.
+- Exposes only the data needed for integration.
+- Has clear descriptions.
+- Has consistent data types.
+- Does not depend deeply on internal resource names.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 output "network_contract" {
@@ -327,7 +327,7 @@ output "network_contract" {
 }
 ~~~
 
-Consumer tham chiếu contract:
+Consumer referencing the contract:
 
 ~~~hcl
 locals {
@@ -335,53 +335,53 @@ locals {
 }
 ~~~
 
-Gom các giá trị liên quan vào một object có thể giúp contract rõ ràng. Tuy nhiên, output gọn không làm quyền backend hẹp hơn. Nếu snapshot vẫn chứa dữ liệu nhạy cảm khác, người đọc state vẫn có thể truy cập chúng.
+Grouping related values into an object makes contracts clearer. However, tidy outputs do not narrow backend permissions. If the snapshot still contains other sensitive data, state readers can still access it.
 
-## 14. Backend credentials và provider credentials là hai quyền khác nhau
+## 14. Backend Credentials and Provider Credentials Are Separate Permissions
 
-Trong một cấu hình Terraform, có thể tồn tại ít nhất hai nhóm quyền:
+Within a Terraform configuration, at least two permission groups exist:
 
-- **Backend identity:** truy cập nơi lưu state, lock object hoặc workspace state.
-- **Provider identity:** gọi API của nền tảng để đọc hoặc thay đổi tài nguyên cloud.
+- **Backend identity:** accesses state storage, lock objects, or workspace states.
+- **Provider identity:** calls platform APIs to read or modify cloud resources.
 
-Ví dụ, pipeline có thể dùng một role để đọc network state trong S3 và một role khác để tạo tài nguyên application trong AWS. Việc tách hai danh tính giúp giới hạn phạm vi quyền và audit rõ hơn.
+For example, a pipeline can use one role to read network state in S3 and another role to create application resources in AWS. Separating these two identities scopes permissions tighter and makes auditing clearer.
 
-Không nên cấp quyền quản trị toàn bộ cloud chỉ để pipeline đọc một state object. Ngược lại, không nên cấp quyền ghi/xóa state cho consumer chỉ cần tham chiếu output.
+Do not grant full cloud admin permissions just so a pipeline can read a state object. Conversely, do not grant state write/delete permissions to a consumer that only references outputs.
 
-Hãy kiểm tra credential thực tế được dùng trong CI/CD. Một job có thể nhận quyền backend từ environment hoặc role của runner và quyền provider từ assume role riêng. Nếu cả hai cùng dùng một role rộng, việc tách trong HCL không tạo ra ranh giới quyền thật.
+Inspect actual credentials used in CI/CD. A job may receive backend permissions from the environment or runner role and provider permissions from a separate role assumption. If both use the same broad role, separating them in HCL does not create a real permission boundary.
 
-## 15. Rủi ro từ workspace và state key dùng chung
+## 15. Risks from Shared Workspaces and State Keys
 
-Workspace là cách tách state theo backend, nhưng không tự động bảo đảm mỗi workspace có một ranh giới quyền độc lập.
+Workspaces separate state in a backend, yet do not automatically guarantee an independent permission boundary per workspace.
 
-Một số rủi ro:
+Risks include:
 
-- Một role có quyền đọc mọi state trong bucket hoặc workspace organization.
-- Quy tắc key/prefix dùng chung giữa staging và production.
-- Consumer dùng nhầm workspace hoặc state key.
-- Một workspace chứa nhiều loại tài nguyên với mức độ nhạy cảm khác nhau.
-- Quyền quản trị backend cho phép đọc các phiên bản state cũ.
+- A single role allowed to read every state in a bucket or workspace organization.
+- Shared key/prefix conventions between staging and production.
+- Consumers selecting the wrong workspace or state key.
+- One workspace holding resources of mixed sensitivity levels.
+- Backend admin rights allowing access to old state versions.
 
-Hãy tách workspace, bucket, container, account hoặc project khi cần ranh giới bảo mật rõ hơn. Với production và môi trường có dữ liệu nhạy cảm, có thể dùng backend hoặc tài khoản riêng cùng role riêng.
+Separate workspaces, buckets, containers, accounts, or projects when clearer security boundaries are required. For production and sensitive environments, dedicated backends or accounts with dedicated roles can be used.
 
-Tên workspace không phải cơ chế phân quyền. Cần kiểm tra policy của backend và danh tính đang thực thi.
+A workspace name is not an authorization control. Inspect backend policies and the executing identity.
 
-## 16. Kiểm soát terraform_remote_state trong CI/CD
+## 16. Controlling terraform_remote_state in CI/CD
 
-Pipeline là nơi thường xuyên đọc remote state bằng service identity. Nên xây dựng các guardrail:
+Pipelines regularly read remote state using service identities. Establish guardrails:
 
-1. Mỗi pipeline dùng identity riêng hoặc identity theo nhóm workload có cùng trust level.
-2. Chỉ cấp quyền đọc state nguồn cụ thể.
-3. Xác nhận môi trường và backend key trước plan.
-4. Không in state JSON hoặc credential ra log.
-5. Lưu plan artifact ở kho riêng tư và giới hạn thời hạn.
-6. Bật audit log cho backend và identity provider.
-7. Kiểm tra dependency giữa stack để tránh consumer dùng state sai môi trường.
-8. Thu hồi credential và quyền đọc khi pipeline ngừng hoạt động.
+1. Each pipeline uses its own identity or an identity scoped to workloads sharing a trust level.
+2. Grant read access only to specific source states.
+3. Verify environment and backend key before planning.
+4. Never print state JSON or credentials to logs.
+5. Store plan artifacts privately with limited retention.
+6. Enable audit logging for the backend and identity provider.
+7. Validate cross-stack dependencies so consumers cannot target a state from the wrong environment.
+8. Revoke credentials and read access when a pipeline is retired.
 
-Có thể thêm kiểm tra policy để phát hiện các cấu hình **terraform_remote_state** trỏ vào state key rộng hoặc sai môi trường. Policy nên kiểm tra cả nguồn state và quy tắc identity ở backend; chỉ quét HCL không đủ để chứng minh quyền thực tế.
+Policy checks can detect **terraform_remote_state** blocks pointing to overly broad or wrong-environment state keys. Policies should inspect both state sources and backend identity rules; scanning HCL alone cannot prove effective permissions.
 
-Ví dụ quy ước key:
+Example key naming convention:
 
 ~~~text
 network/production/terraform.tfstate
@@ -390,73 +390,73 @@ application/production/terraform.tfstate
 application/staging/terraform.tfstate
 ~~~
 
-Consumer production chỉ nên đọc key production được phê duyệt. Không dùng wildcard key khi không có nhu cầu rõ ràng.
+Production consumers should read only approved production keys. Avoid wildcard keys unless there is an explicit need.
 
-## 17. Quản lý thay đổi và vòng đời output
+## 17. Managing Output Changes and Lifecycles
 
-Output là hợp đồng giữa producer và consumer. Khi producer đổi tên hoặc xóa output, consumer có thể không còn đọc được dữ liệu và plan sẽ thất bại.
+Outputs are a contract between producer and consumer. When a producer renames or deletes an output, consumers may fail to read the data and plans will break.
 
-Quy trình thay đổi nên gồm:
+A change workflow should include:
 
-1. Xác định consumer nào đang sử dụng output.
-2. Thêm output mới trước khi loại output cũ nếu cần chuyển đổi.
-3. Cập nhật consumer và triển khai theo thứ tự.
-4. Xác nhận consumer đã chuyển sang contract mới.
-5. Chỉ sau đó mới xóa output cũ.
+1. Identifying which consumers use the output.
+2. Adding the new output before removing the old output when a transition is needed.
+3. Updating consumers and deploying in sequence.
+4. Confirming consumers have moved to the new contract.
+5. Only then deleting the old output.
 
-Không nên dùng remote state để tạo dependency ngầm không được tài liệu hóa. Ghi rõ producer, consumer, output contract, môi trường và nhóm sở hữu.
+Avoid using remote state to create undocumented implicit dependencies. Document producers, consumers, output contracts, environments, and owning teams.
 
-Khi khôi phục state cũ, cần xem xét các output đã thay đổi và các consumer đang dựa trên giá trị mới. Khôi phục snapshot không tự động khôi phục tài nguyên hoặc đồng bộ các stack phụ thuộc.
+When rolling back to an older state, check which outputs changed and which consumers rely on newer values. Restoring a snapshot does not automatically restore resources or sync dependent stacks.
 
-## 18. Xử lý khi nghi ngờ state bị đọc trái phép
+## 18. Responding to Suspected Unauthorized State Access
 
-Nếu phát hiện identity không phù hợp đã đọc state:
+If you discover an unauthorized identity has read state:
 
-1. Xác định backend, state key/workspace và thời điểm truy cập.
-2. Tra cứu audit log để xác định identity, nguồn truy cập và hành động.
-3. Thu hồi hoặc xoay vòng credential có liên quan.
-4. Đánh giá state snapshot và version cũ có chứa secret nào.
-5. Xoay vòng secret có nguy cơ bị lộ; không chỉ xóa output khỏi HCL.
-6. Thu hẹp IAM/RBAC và kiểm tra các role/pipeline khác có cùng quyền.
-7. Kiểm tra log, artifact, cache và backup có thể chứa state.
-8. Ghi nhận sự cố và cập nhật ranh giới state hoặc cơ chế chia sẻ dữ liệu.
+1. Identify the backend, state key/workspace, and time of access.
+2. Inspect audit logs to determine identity, access source, and actions.
+3. Revoke or rotate the implicated credentials.
+4. Assess what secrets were present in the state snapshot and earlier versions.
+5. Rotate potentially exposed secrets; do not merely delete the output from HCL.
+6. Tighten IAM/RBAC and inspect other roles/pipelines holding similar permissions.
+7. Check logs, artifacts, caches, and backups that might contain state.
+8. Document the incident and revise state boundaries or data-sharing mechanisms.
 
-Xóa một output khỏi cấu hình không làm secret biến mất khỏi mọi state version, backup hoặc artifact đã tạo trước đó. Nếu secret có thể đã bị đọc, hãy xử lý như một sự cố lộ credential và xoay vòng theo quy trình.
+Removing an output from configuration does not erase secrets from prior state versions, backups, or artifacts. If a secret may have been read, treat it as a credential exposure incident and rotate it per procedure.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Nghĩ consumer chỉ đọc output nên chỉ cần quyền output | Quyền backend có thể cho phép đọc toàn bộ snapshot | Đánh giá quyền đọc state đầy đủ |
-| Dùng sensitive như cơ chế bảo mật state | Giá trị vẫn có thể nằm trong snapshot | Bảo vệ backend và không lưu secret không cần thiết |
-| Cấp quyền đọc cả bucket cho một consumer | Lộ state của nhiều môi trường hoặc stack | Giới hạn theo key/prefix/workspace |
-| Dùng một state cho nhiều trust level | Consumer ít tin cậy có thể đọc dữ liệu nội bộ | Tách state theo trust boundary |
-| Dùng remote state làm secret store | Mở rộng quyền đọc secret cho consumer | Dùng dịch vụ quản lý secret |
-| Dùng chung backend và role cho mọi pipeline | Khó giới hạn và audit | Tách identity và quyền theo workload |
-| Chỉ kiểm tra HCL mà không kiểm tra IAM | Cấu hình trông hẹp nhưng credential vẫn rộng | Kiểm tra policy và danh tính thực thi |
-| Không kiểm tra state version cũ | Secret cũ vẫn có thể được đọc | Quản lý retention, quyền đọc version và rotation |
-| Dùng workspace name như ranh giới bảo mật | Workspace không tự giới hạn quyền | Cấu hình RBAC/backend policy riêng |
-| Không tài liệu hóa output contract | Consumer phụ thuộc ngầm và dễ hỏng khi nâng cấp | Quản lý version và quy trình thay đổi output |
+| Thinking consumers only read outputs so only output access is granted | Backend permissions may allow reading the full snapshot | Evaluate full state read permissions |
+| Using `sensitive` as state security | Values can still reside in the snapshot | Protect the backend and avoid unnecessary secrets in state |
+| Granting read access to the entire bucket for one consumer | Exposes state across multiple environments or stacks | Restrict by key/prefix/workspace |
+| Mixing multiple trust levels in one state | Less-trusted consumers can read internal data | Split state along trust boundaries |
+| Using remote state as a secret store | Broadens secret read access to consumers | Use a dedicated secret management service |
+| Sharing one backend and role across all pipelines | Hard to scope and audit | Separate identities and permissions per workload |
+| Auditing only HCL without checking IAM | Config looks narrow while credentials remain broad | Verify policies and runtime identities |
+| Ignoring old state versions | Old secrets remain readable | Manage retention, version read access, and rotation |
+| Treating workspace names as security boundaries | Workspaces do not restrict permissions automatically | Configure separate RBAC/backend policies |
+| Leaving output contracts undocumented | Consumers develop hidden dependencies and break on upgrades | Version outputs and follow a change process |
 
-## 20. Checklist trước khi cấp quyền đọc remote state
+## 20. Pre-Approval Checklist for Granting Remote State Read Access
 
-- [ ] Đã xác định chính xác consumer cần output nào.
-- [ ] Đã kiểm kê dữ liệu nhạy cảm trong state nguồn.
-- [ ] Đã hiểu quyền backend cần thiết để đọc snapshot.
-- [ ] Đã xác định identity thực tế của local run hoặc CI/CD job.
-- [ ] Quyền đọc được giới hạn theo state key, prefix hoặc workspace khi backend hỗ trợ.
-- [ ] Consumer không có quyền ghi hoặc xóa state nếu không cần.
-- [ ] Secret không được phân phối qua remote state.
-- [ ] Sensitive được xem là kiểm soát hiển thị, không phải quyền truy cập.
-- [ ] Đã xem xét state version, backup và audit log.
-- [ ] Có phương án thay thế nếu consumer không nên đọc state đầy đủ.
-- [ ] Producer và consumer có contract, owner và quy trình nâng cấp rõ ràng.
-- [ ] Quyền được rà soát và thu hồi khi không còn cần thiết.
+- [ ] Identified the exact outputs the consumer requires.
+- [ ] Inventoried sensitive data in the source state.
+- [ ] Understood the backend permissions needed to read the snapshot.
+- [ ] Identified the actual runtime identity of local runs or CI/CD jobs.
+- [ ] Read permissions are restricted by state key, prefix, or workspace where supported by the backend.
+- [ ] Consumer lacks state write or delete permissions unless needed.
+- [ ] Secrets are not distributed via remote state.
+- [ ] `sensitive` is treated as display control, not access control.
+- [ ] Reviewed state versions, backups, and audit logs.
+- [ ] Considered alternatives if the consumer should not read the full state.
+- [ ] Producer and consumer have clear contracts, owners, and upgrade procedures.
+- [ ] Permissions are reviewed and revoked when no longer needed.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**terraform_remote_state** giúp các root module chia sẻ root outputs từ một state khác, nhưng quyền đọc backend không được giới hạn tự động theo output mà HCL consumer tham chiếu. Người có quyền đọc snapshot state có thể tiếp cận nhiều dữ liệu hơn, bao gồm thuộc tính resource và giá trị nhạy cảm được lưu trong state.
+**terraform_remote_state** enables root modules to share root outputs from another state, yet backend read permissions are not automatically scoped to only the outputs referenced in consuming HCL. Anyone permitted to read a state snapshot can access far more data, including resource attributes and sensitive values stored in state.
 
-Trước khi sử dụng, hãy đánh giá nội dung state, identity thực thi và quyền backend thực tế. Áp dụng least privilege theo key hoặc workspace, tách state theo trust boundary, giữ output nhỏ và không dùng state làm secret store. Với dữ liệu cần chia sẻ rộng hơn, hãy cân nhắc Parameter Store, configuration registry, service discovery hoặc cơ chế chuyên dụng có thể cấp quyền ở mức dữ liệu cần thiết.
+Before using it, evaluate state contents, runtime identity, and actual backend permissions. Apply least privilege by key or workspace, split state along trust boundaries, keep outputs minimal, and never use state as a secret store. For data requiring broader sharing, consider Parameter Store, configuration registries, service discovery, or dedicated mechanisms capable of granting access at the exact data granularity needed.
 
-Thiết kế đúng ranh giới state giúp các stack vẫn có thể kết hợp với nhau mà không buộc mọi consumer phải được tin cậy như nhóm sở hữu toàn bộ hạ tầng nguồn.
+Designing state boundaries properly allows stacks to integrate with one another without forcing every consumer to be trusted at the same level as the team owning the entire source infrastructure.

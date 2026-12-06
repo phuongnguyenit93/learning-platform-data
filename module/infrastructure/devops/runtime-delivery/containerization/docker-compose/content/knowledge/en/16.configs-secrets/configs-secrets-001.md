@@ -1,28 +1,28 @@
-# Phân biệt cấu hình thông thường với dữ liệu bí mật
+# Distinguishing Regular Configuration from Secret Data
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**, bạn dùng Docker Compose để vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck. Ngoài image và cổng mạng, mỗi ứng dụng còn cần **cấu hình**: tên môi trường, mức log, hostname Redis, thời gian timeout, định dạng dữ liệu... Một số giá trị khác lại là **bí mật**: mật khẩu database, API token, private key hoặc khóa ký.
+In the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module, you use Docker Compose to operate multi-container applications with services, networks, volumes, environment variables, and healthchecks. Beyond images and network ports, every application also needs **configuration**: environment name, log level, Redis hostname, timeout durations, data formats, etc. Other values are **secrets**: database passwords, API tokens, private keys, or signing keys.
 
-Nếu đặt tất cả vào cùng một file `.env` và commit lên Git, bạn có thể vô tình phát tán thông tin xác thực. Nếu nhầm mọi biến cấu hình đều là secret, việc review, debug và tái tạo stack lại trở nên khó khăn. Docker Compose có các cơ chế `environment`, `env_file`, `configs` và `secrets`; cần hiểu mỗi cơ chế phục vụ mục đích gì và **không tự bảo đảm điều gì**.
+If you put everything into the same `.env` file and commit it to Git, you can accidentally leak credentials. If you mistake every configuration variable for a secret, reviewing, debugging, and reproducing the stack becomes unnecessarily difficult. Docker Compose provides the `environment`, `env_file`, `configs`, and `secrets` mechanisms; you need to understand what each mechanism is for and **what it does not guarantee on its own**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện một giá trị là **cấu hình thông thường** hay **dữ liệu bí mật** dựa trên tác hại khi bị tiết lộ.
-- Giải thích sự khác nhau giữa biến môi trường container, Compose `configs` và Compose `secrets`.
-- Khai báo file cấu hình và secret nguồn từ host, cấp quyền sử dụng cho **đúng service**, đọc chúng qua các đường dẫn mount.
-- Hiểu giới hạn bảo mật của Docker Compose chạy trên một Docker Engine đơn lẻ, phân biệt với cơ chế Docker Swarm secrets.
-- Kiểm tra secret được **cấp cho API nhưng không cấp cho service khác**, mà không in giá trị bí mật.
-- Thực hành stack Python API + Redis + inspector, dùng `configs`, `secrets`, `healthcheck` và named volume.
-- Thiết kế quy trình review, lưu trữ, luân chuyển và thu hồi secrets an toàn hơn.
+- Identify whether a value is **regular configuration** or **secret data** based on the harm caused if exposed.
+- Explain the differences between container environment variables, Compose `configs`, and Compose `secrets`.
+- Declare configuration files and secret sources from the host, grant access to the **right services**, and read them via mount paths.
+- Understand the security boundaries of Docker Compose running on a single Docker Engine, distinguishing them from Docker Swarm secrets.
+- Verify that a secret is **granted to the API but not to other services** without printing the secret value.
+- Practice with a Python API + Redis + inspector stack using `configs`, `secrets`, `healthcheck`, and a named volume.
+- Design safer workflows for reviewing, storing, rotating, and revoking secrets.
 
-**Nguyên tắc:** Hãy phân loại theo **mức độ nhạy cảm của giá trị**, sau đó dùng cơ chế truyền cấu hình phù hợp. Tên biến `PASSWORD` không tự làm giá trị được bảo vệ; khai báo một giá trị qua `secrets` cũng không thay thế quản trị quyền và quản lý vòng đời bí mật.
+**Principle:** Classify data according to the **sensitivity of the value**, then use the appropriate configuration delivery mechanism. Naming a variable `PASSWORD` does not automatically protect the value; declaring a value via `secrets` also does not replace access governance and secret lifecycle management.
 
-## 1. Cấu hình thông thường và bí mật khác nhau ở đâu?
+## 1. How Do Regular Configuration and Secrets Differ?
 
-### 1.1. Cấu hình thông thường: thông tin điều khiển hành vi
+### 1.1. Regular Configuration: Information Controlling Behavior
 
-Ví dụ:
+Examples:
 
 ~~~dotenv
 APP_ENV=development
@@ -33,13 +33,13 @@ HTTP_TIMEOUT_SECONDS=5
 FEATURE_REPORTING_ENABLED=false
 ~~~
 
-Những giá trị này quyết định ứng dụng chạy thế nào. Trong nhiều dự án, chúng có thể được công khai cho nhóm phát triển hoặc lưu trong repository. Việc sửa cấu hình có thể ảnh hưởng đến **tính sẵn sàng** hoặc **tính đúng đắn**, nhưng bản thân giá trị không nhất thiết là thông tin xác thực.
+These values determine how the application behaves. In many projects, they can be shared with the development team or stored in the repository. Modifying configuration can affect **availability** or **correctness**, but the values themselves are not necessarily credentials.
 
-Không phải cấu hình thông thường luôn vô hại: hostname nội bộ, tên hệ thống khách hàng, feature flag dành cho chức năng chưa công bố hoặc đường dẫn hạ tầng có thể vẫn là **thông tin nội bộ cần giới hạn chia sẻ**. Phân loại dữ liệu cần dựa vào chính sách tổ chức, không chỉ dựa vào cú pháp.
+Not all regular configuration is harmless: internal hostnames, customer system names, feature flags for unreleased capabilities, or infrastructure paths can still be **internal information requiring restricted sharing**. Data classification must be based on organizational policy, not just syntax.
 
-### 1.2. Dữ liệu bí mật: tiết lộ có thể cấp quyền hoặc gây tổn hại
+### 1.2. Secret Data: Exposure Can Grant Access or Cause Harm
 
-Ví dụ:
+Examples:
 
 ~~~text
 DATABASE_PASSWORD
@@ -50,23 +50,23 @@ CLOUD_SERVICE_CREDENTIALS
 THIRD_PARTY_WEBHOOK_SECRET
 ~~~
 
-Nếu một giá trị bị lộ có thể cho phép kẻ khác xác thực, ký dữ liệu giả mạo, gọi API trái phép hoặc truy cập tài nguyên, hãy xem nó là **secret**. Bí mật cần được quản lý về nguồn phát hành, quyền đọc, lưu trữ, thời hạn, rotation, revocation và khả năng audit.
+If exposing a value could allow someone else to authenticate, forge signed data, make unauthorized API calls, or access resources, treat it as a **secret**. Secrets must be managed across issuance source, read permissions, storage, expiration, rotation, revocation, and auditability.
 
-| Tiêu chí | Cấu hình thông thường | Dữ liệu bí mật |
+| Criterion | Regular Configuration | Secret Data |
 | --- | --- | --- |
-| Ví dụ | `LOG_LEVEL=info`, `CACHE_HOST=cache` | Mật khẩu Redis, API token, private key |
-| Hậu quả khi lộ | Có thể lộ kiến trúc hoặc thông tin nội bộ | Có thể bị sử dụng để truy cập, giả mạo hoặc leo thang quyền |
-| Nguồn dữ liệu | File cấu hình, biến môi trường, Compose `configs` | Secret manager, file an toàn, Compose `secrets` hoặc cơ chế tương đương |
-| Có nên commit Git? | Có thể, sau review về dữ liệu nhạy cảm | **Không** commit giá trị secret thật |
-| Có thể in ra log? | Chỉ nếu phù hợp và không chứa thông tin nội bộ nhạy cảm | **Không** in giá trị hoặc để lộ trong thông báo lỗi |
-| Cần rotation? | Tùy thay đổi cấu hình | Có kế hoạch rotation và thu hồi khi hết hạn/bị lộ |
-| Quyền truy cập | Theo người/ứng dụng cần sử dụng | **Least privilege**, chỉ cấp cho thành phần cần bí mật |
+| Examples | `LOG_LEVEL=info`, `CACHE_HOST=cache` | Redis password, API token, private key |
+| Impact of exposure | May expose architecture or internal details | Can be used to access, forge, or escalate privileges |
+| Data source | Config files, environment variables, Compose `configs` | Secret manager, secure file, Compose `secrets`, or equivalent mechanism |
+| Should it be committed to Git? | Possible, after reviewing for sensitive data | **Do not** commit real secret values |
+| Can it be printed to logs? | Only if appropriate and free of sensitive internal info | **Do not** print values or expose them in error messages |
+| Needs rotation? | Depends on configuration changes | Requires a rotation and revocation plan on expiration or compromise |
+| Access permissions | Based on people/applications that need it | **Least privilege**, granted only to components that need the secret |
 
-**Một biến có cùng tên vẫn có thể mang giá trị thuộc hai lớp khác nhau.** `API_TOKEN=lab-placeholder` là chuỗi giả lập có thể công khai trong bài học; `API_TOKEN=<giá-trị-thật>` là dữ liệu bí mật cần xử lý theo quy trình bảo mật.
+**Variables with the same name can still hold values belonging to different classes.** `API_TOKEN=lab-placeholder` is a dummy string safe to publish in a lesson; `API_TOKEN=<real-value>` is secret data that must follow security procedures.
 
-## 2. Bốn cơ chế thường gặp trong Compose
+## 2. Four Common Mechanisms in Compose
 
-Xét một service đơn giản:
+Consider a simple service:
 
 ~~~yaml
 services:
@@ -90,27 +90,27 @@ secrets:
     file: ./.private/api_token.txt
 ~~~
 
-Bảng phân biệt:
+Comparison table:
 
-| Cơ chế | Compose cung cấp cho container bằng cách nào? | Dùng khi nào? |
+| Mechanism | How does Compose provide it to the container? | When to use? |
 | --- | --- | --- |
-| `environment:` | Biến môi trường `KEY=VALUE` | Cấu hình ngắn, rõ tên, không cần file |
-| `env_file:` | Đọc file `KEY=VALUE` và đặt biến môi trường | Nhiều biến cấu hình của cùng service |
-| `configs:` | File cấu hình được cấp cho service tại đường dẫn mount | File INI/YAML/JSON/properties hoặc dữ liệu cấu hình dạng file |
-| `secrets:` | File bí mật được cấp cho service tại đường dẫn mount | Token, password, private key cần giới hạn service nhận |
+| `environment:` | `KEY=VALUE` environment variables | Short, clearly named settings that do not require a file |
+| `env_file:` | Reads `KEY=VALUE` file and sets environment variables | Multiple configuration variables for the same service |
+| `configs:` | Configuration file granted to a service at a mount path | INI/YAML/JSON/properties files or file-based configuration data |
+| `secrets:` | Secret file granted to a service at a mount path | Tokens, passwords, private keys that must be restricted to specific receiving services |
 
-Cần phân biệt rõ:
+Key distinctions to make:
 
-1. **`environment` và `env_file` không phải kho bí mật.** Giá trị biến môi trường có thể bị nhìn thấy qua thông tin cấu hình container, công cụ kiểm tra môi trường, process dump hoặc log nếu chương trình in ra.
-2. **`configs` phù hợp cho dữ liệu không cần cơ chế bảo vệ secret.** Nội dung config có thể được mọi tiến trình đủ quyền trong service được cấp đọc; đừng lưu mật khẩu thật vào file `configs` chỉ vì muốn dùng mount file.
-3. **`secrets` thể hiện ý định cung cấp bí mật cho đúng service**, theo file mount thay vì nhét trực tiếp vào biến môi trường. Tuy nhiên, chính tiến trình được cấp secret vẫn có thể đọc nó; nếu service bị xâm nhập, bí mật có thể bị lộ.
-4. Dù dùng cơ chế nào, **ứng dụng phải tự đọc và sử dụng** đúng biến/đường dẫn. Compose không tự thực hiện đăng nhập database hay cấu hình thư viện của bạn.
+1. **`environment` and `env_file` are not secret stores.** Environment variable values can be viewed via container configuration metadata, environment inspection tools, process dumps, or logs if the program prints them.
+2. **`configs` is suitable for data that does not require secret protection.** Config contents can be read by any sufficiently privileged process within a granted service; do not store real passwords in `configs` files just because you want a file mount.
+3. **`secrets` expresses the intent to deliver secrets to the right services**, via a file mount rather than placing them directly in environment variables. However, the granted process itself can still read it; if the service is compromised, the secret can be exposed.
+4. Regardless of the mechanism used, **the application must read and use** the right variable/path itself. Compose does not log into your database or configure your libraries automatically.
 
-## 3. Compose `configs`: dữ liệu cấu hình cấp theo service
+## 3. Compose `configs`: Configuration Data Granted per Service
 
-### 3.1. Khai báo config từ một file
+### 3.1. Declaring a Config from a File
 
-Ví dụ file host `app.conf`:
+Example host file `app.conf`:
 
 ~~~dotenv
 APP_TITLE=Demo Compose
@@ -118,7 +118,7 @@ CACHE_HOST=cache
 CACHE_PORT=6379
 ~~~
 
-Tệp `compose.yaml`:
+`compose.yaml` file:
 
 ~~~yaml
 services:
@@ -133,34 +133,34 @@ configs:
     file: ./app.conf
 ~~~
 
-Compose khai báo tài nguyên logic `app_settings` từ file `./app.conf`, rồi cấp tài nguyên đó cho service `api` tại `/etc/demo-app.conf`.
+Compose declares the logical resource `app_settings` from `./app.conf`, then grants that resource to the `api` service at `/etc/demo-app.conf`.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Mục `configs:` ở cấp cao nhất **định nghĩa nguồn**. Nó chưa có nghĩa mọi service đều nhận được file.
-- Mục `services.api.configs:` **cấp quyền sử dụng** config cho service `api`.
-- `target:` xác định đường dẫn bên trong container. Nếu không ghi target, Compose có vị trí mặc định theo tên config; dùng đường dẫn tường minh giúp mã ứng dụng dễ hiểu.
-- Config thường được mount **chỉ đọc**; ứng dụng không nên cố ghi ngược vào file config đó.
-- File nguồn `./app.conf` phải tồn tại và có nội dung hợp lệ theo định dạng mà ứng dụng mong đợi.
-- Có thể cấp một config cho nhiều service nếu họ cùng cần thông tin đó.
+- The top-level `configs:` section **defines the source**. It does not mean every service receives the file.
+- The `services.api.configs:` section **grants permission to use** the config to the `api` service.
+- `target:` specifies the path inside the container. If target is omitted, Compose uses a default location based on the config name; using an explicit path makes application code easier to understand.
+- Configs are normally mounted **read-only**; the application should not try to write back to that config file.
+- The source file `./app.conf` must exist and have valid content in the format expected by the application.
+- A single config can be granted to multiple services if they all need that information.
 
-### 3.2. `configs` không tự làm ứng dụng hiểu nội dung file
+### 3.2. `configs` Does Not Make the Application Understand File Contents Automatically
 
-Nếu Nginx được cấp file `/etc/demo-app.conf` chứa `APP_TITLE=Demo`, Nginx **không tự thay trang web** vì file tồn tại. Ứng dụng cần đọc file hoặc được cấu hình trỏ đến file theo cú pháp mà ứng dụng hỗ trợ.
+If Nginx is granted `/etc/demo-app.conf` containing `APP_TITLE=Demo`, Nginx **does not change its web page automatically** just because the file exists. The application must read the file or be configured to point to it in a syntax the application supports.
 
-Tương tự, nếu bạn mount một file YAML vào sai đường dẫn, Compose có thể tạo mount thành công nhưng ứng dụng vẫn chạy với giá trị mặc định. Hãy kiểm tra **đúng đường dẫn và định dạng**, không chỉ nhìn việc container đã running.
+Similarly, if you mount a YAML file at the wrong path, Compose may create the mount successfully while the application still runs with default values. Always check the **exact path and format**, not just whether the container is running.
 
-### 3.3. Về `uid`, `gid`, `mode`
+### 3.3. About `uid`, `gid`, and `mode`
 
-Compose Specification có cú pháp dài cho `configs` với `uid`, `gid` và `mode`. Tuy nhiên, trên triển khai Docker Compose local với nguồn `file:`, config thường được thực hiện bằng **bind mount**; khả năng áp dụng chính xác `uid`, `gid`, `mode` có giới hạn và phụ thuộc nền tảng. Không dùng các thuộc tính đó như một bảo đảm bảo mật khi chưa kiểm tra trên Docker Engine thực tế.
+The Compose Specification includes long syntax for `configs` with `uid`, `gid`, and `mode`. However, in local Docker Compose deployments with a `file:` source, configs are often implemented using **bind mounts**; exact enforcement of `uid`, `gid`, and `mode` has limitations and is platform-dependent. Do not rely on those attributes as a security guarantee without testing on the actual Docker Engine.
 
-Nếu ứng dụng chạy dưới user không phải root, bạn phải kiểm tra tiến trình **có đọc được** file đúng đường dẫn hay không. Một config được khai báo chính xác vẫn có thể gặp lỗi quyền truy cập ở runtime.
+If the application runs under a non-root user, you must verify whether the process **can read** the file at the target path. A properly declared config can still encounter permission errors at runtime.
 
-## 4. Compose `secrets`: cấp bí mật dưới dạng file cho service
+## 4. Compose `secrets`: Delivering Secrets as Files to Services
 
-### 4.1. Khai báo secret từ file nguồn
+### 4.1. Declaring a Secret from a Source File
 
-Giả sử host có file `.private/api_token.txt` chứa token (không commit giá trị thật vào Git):
+Suppose the host has `.private/api_token.txt` containing a token (do not commit real values to Git):
 
 ~~~yaml
 services:
@@ -174,13 +174,13 @@ secrets:
     file: ./.private/api_token.txt
 ~~~
 
-Khi Compose cấp secret `api_token` cho `api`, đường dẫn mặc định trong container Linux là:
+When Compose grants the secret `api_token` to `api`, the default path inside a Linux container is:
 
 ~~~text
 /run/secrets/api_token
 ~~~
 
-Ứng dụng đọc file này khi cần sử dụng token. Ví dụ Python:
+The application reads this file when it needs to use the token. Python example:
 
 ~~~python
 from pathlib import Path
@@ -190,13 +190,13 @@ token = token_path.read_text(encoding="utf-8").strip()
 if not token:
     raise RuntimeError("API token is missing or empty")
 
-# Truyền token vào thư viện xác thực theo API của ứng dụng;
-# không print(token), không nhúng vào exception hoặc log.
+# Pass the token to the authentication library per the application's API;
+# do not print(token), and do not embed it in exceptions or logs.
 ~~~
 
-**Đừng cho rằng biến môi trường `API_TOKEN` tự xuất hiện trong container** chỉ vì đã khai báo `secrets:`. Secret file và environment là hai cơ chế khác nhau.
+**Do not assume the `API_TOKEN` environment variable appears automatically in the container** just because `secrets:` was declared. Secret files and environment variables are two separate mechanisms.
 
-### 4.2. Cấp secret có chọn lọc
+### 4.2. Selective Secret Granting
 
 ~~~yaml
 services:
@@ -214,21 +214,21 @@ secrets:
     file: ./.private/api_token.txt
 ~~~
 
-`api` được cấp secret. `inspector` **không** được cấp secret vì không khai báo trong `services.inspector.secrets`.
+`api` is granted the secret. `inspector` is **not** granted the secret because it is not declared under `services.inspector.secrets`.
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn secret trên host<br/>.private/api_token.txt"] --> D["Compose top-level secrets<br/>api_token"]
+    S["Secret source on host<br/>.private/api_token.txt"] --> D["Compose top-level secrets<br/>api_token"]
     D --> A["api<br/>/run/secrets/api_token"]
-    D -. "Không cấp quyền mặc định" .-> B["inspector<br/>không có secret mount"]
-    C["Nguồn config<br/>app.conf"] --> E["Compose configs"]
+    D -. "Not granted by default" .-> B["inspector<br/>no secret mount"]
+    C["Config source<br/>app.conf"] --> E["Compose configs"]
     E --> A
     E --> B
 ~~~
 
-**Quan trọng:** việc `inspector` không nhận secret qua Compose không làm file nguồn trên host trở thành an toàn tuyệt đối. Người có quyền truy cập host/Docker Engine, một volume được chia sẻ không hợp lý hoặc lỗ hổng trong service có thể tạo đường truy cập khác. Cần đánh giá toàn bộ quyền quản trị và mount của hệ thống.
+**Important:** the fact that `inspector` does not receive the secret via Compose does not make the source file on the host completely secure. Someone with host/Docker Engine privileges, an improperly shared volume, or a vulnerability in a service can create another access path. You must evaluate all administrative permissions and mounts across the system.
 
-### 4.3. Cú pháp dài của secret
+### 4.3. Long Syntax for Secrets
 
 ~~~yaml
 services:
@@ -243,34 +243,34 @@ secrets:
     file: ./.private/api_token.txt
 ~~~
 
-Với target ở ví dụ này, ứng dụng thường đọc:
+With `target` in this example, the application typically reads:
 
 ~~~text
 /run/secrets/service_token
 ~~~
 
-Tên `api_token` là tên **nguồn logical trong Compose**; `service_token` là tên file đích. Các tùy chọn khác của cú pháp dài như `uid`, `gid`, `mode` được Compose Specification mô tả, nhưng triển khai standalone với nguồn file có thể bị hạn chế bởi cách Docker dùng bind mount. Hãy kiểm tra quyền đọc thực tế, không tự tin rằng chỉ đặt `mode: 0400` trong YAML đã bảo vệ được bí mật ở mọi nền tảng.
+The name `api_token` is the **logical source name in Compose**; `service_token` is the destination filename. Other long-syntax options such as `uid`, `gid`, and `mode` are described by the Compose Specification, but standalone deployments with file sources can be constrained by how Docker uses bind mounts. Verify actual read permissions rather than assuming setting `mode: 0400` in YAML protects the secret on every platform.
 
-## 5. Không nhầm secrets của Compose local với Docker Swarm secrets
+## 5. Do Not Confuse Local Compose Secrets with Docker Swarm Secrets
 
-Từ `docker compose up` trên một Docker Engine đơn lẻ và `docker stack deploy` trong Docker Swarm là **hai bối cảnh vận hành khác nhau**.
+Running `docker compose up` on a single Docker Engine and `docker stack deploy` in Docker Swarm are **two different operating contexts**.
 
-| Khía cạnh | Docker Compose local với secret từ `file:` | Docker Swarm secret |
+| Aspect | Local Docker Compose with `file:` secret | Docker Swarm secret |
 | --- | --- | --- |
-| Nguồn bí mật | File host được chỉ định, có thể ở dạng văn bản rõ | Secret được tạo/quản lý bởi Swarm |
-| Cách service nhận | File được mount vào container theo Compose | Secret được cấp cho task/service Swarm khi được phép |
-| Hạn chế service | Chỉ service khai báo secret được cấp qua Compose | Quyền truy cập theo service/task đã được cấu hình |
-| Mã hóa ở trạng thái nghỉ | **Không tự được Compose bảo đảm** cho file host | Swarm có cơ chế bảo vệ secret trong hệ thống quản lý của nó |
-| Mã hóa khi phân phối | Không được suy đoán có cùng bảo đảm với Swarm | Swarm áp dụng cơ chế truyền và quản lý secret riêng |
-| Quyền host/admin | Người có quyền cao trên host/Engine vẫn là mối đe dọa quan trọng | Quyền quản trị Swarm và chính sách truy cập vẫn cần bảo vệ |
+| Secret source | Specified host file, potentially in plaintext | Secret created/managed by Swarm |
+| How the service receives it | File mounted into container by Compose | Secret granted to Swarm task/service when permitted |
+| Service restriction | Only services declaring the secret receive it via Compose | Access permissions per configured service/task |
+| Encryption at rest | **Not automatically guaranteed by Compose** for host files | Swarm has mechanisms protecting secrets within its management store |
+| Encryption in transit | Do not assume the same guarantees as Swarm | Swarm applies its own secret transport and management mechanisms |
+| Host/admin privileges | Privileged users on the host/Engine remain a major threat | Swarm admin privileges and access policies still require protection |
 
-Nói cách khác, **đổi từ `environment:` sang `secrets:` trong Compose local thường là một cải tiến về cách cấp bí mật và giới hạn service nhận**, nhưng không có nghĩa Compose đã tự tạo một kho KMS mã hóa, tự rotation hay tự quản lý truy cập theo người dùng.
+In other words, **switching from `environment:` to `secrets:` in local Compose is generally an improvement in how secrets are delivered and how receiving services are scoped**, but it does not mean Compose has created an encrypted KMS store, automatic rotation, or per-user access management.
 
-Nếu tổ chức dùng Vault, cloud secret manager hoặc hệ thống secrets nội bộ, hãy xác định cách **lấy bí mật an toàn vào lúc chạy** mà không đưa giá trị thật vào Git, log, artifact CI hoặc file host không được bảo vệ. Đừng mặc định rằng mọi nơi chạy Docker Compose đều hỗ trợ y hệt các tính năng external secret/config.
+If your organization uses Vault, a cloud secret manager, or an internal secrets system, define how to **fetch secrets securely at runtime** without putting real values into Git, logs, CI artifacts, or unprotected host files. Do not assume every environment running Docker Compose supports external secret/config features identically.
 
-## 6. So sánh rủi ro giữa `environment` và secret mount
+## 6. Comparing Risks Between `environment` and Secret Mounts
 
-Giả sử một ứng dụng cần mật khẩu database. Ví dụ sau **không phải lựa chọn ưu tiên cho mật khẩu thật**:
+Suppose an application needs a database password. The following example is **not the preferred choice for a real password**:
 
 ~~~yaml
 services:
@@ -280,9 +280,9 @@ services:
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Set DATABASE_PASSWORD}"
 ~~~
 
-Giá trị `DATABASE_PASSWORD` có thể được nội suy vào mô hình Compose và cấu hình container. Các lệnh như `docker compose config`, `docker inspect`, `printenv` hoặc log của ứng dụng có thể khiến giá trị bị lộ nếu người thực hiện không kiểm soát đầu ra.
+The `DATABASE_PASSWORD` value can be interpolated into the Compose model and container configuration. Commands such as `docker compose config`, `docker inspect`, `printenv`, or application logs can expose the value if operators do not control output.
 
-Dạng file secret:
+File-based secret form:
 
 ~~~yaml
 services:
@@ -296,17 +296,17 @@ secrets:
     file: ./.private/db_password.txt
 ~~~
 
-Ở dạng này, container có thể đọc `/run/secrets/db_password`, còn giá trị không cần được đặt trực tiếp trong `environment:`.
+In this form, the container can read `/run/secrets/db_password`, and the value does not need to be placed directly in `environment:`.
 
-Tuy nhiên, cần chú ý ba điểm:
+However, note three points:
 
-1. Nếu **ứng dụng chỉ hỗ trợ `DATABASE_PASSWORD`** mà không hỗ trợ file, Compose không tự chuyển file secret thành biến. Bạn cần cơ chế của image như `DATABASE_PASSWORD_FILE` nếu được hỗ trợ, hoặc một entrypoint đọc file và khởi chạy ứng dụng theo cách an toàn.
-2. **Nội dung secret vẫn nằm ở file nguồn** trên host khi dùng `secrets.file`; nếu file này được commit Git, backup công khai hoặc cấp quyền đọc rộng, Compose không thể đảo ngược việc rò rỉ.
-3. Người có quyền quản trị Docker, quyền truy cập container đang dùng secret hoặc quyền đọc file nguồn vẫn có thể tiếp cận nó. Không xem secret mount là biện pháp bảo mật tuyệt đối.
+1. If **the application only supports `DATABASE_PASSWORD`** and not reading from a file, Compose does not automatically convert a secret file into an environment variable. You need an image-supported mechanism such as `DATABASE_PASSWORD_FILE`, or an entrypoint that reads the file and launches the application safely.
+2. **The secret content still resides in the source file** on the host when using `secrets.file`; if that file is committed to Git, backed up publicly, or given overly broad read permissions, Compose cannot undo the leak.
+3. Anyone with Docker admin privileges, access to the container using the secret, or read access to the source file can still access it. Do not treat a secret mount as absolute security.
 
-### Mẫu `*_FILE` nếu image có hỗ trợ
+### The `*_FILE` Pattern When Supported by the Image
 
-Một số image hỗ trợ biến cấu hình trỏ tới file secret, ví dụ quy ước `SOME_PASSWORD_FILE`. Khi **đúng image/ứng dụng đã tài liệu hóa** cách đọc biến này, bạn có thể:
+Some images support a configuration variable pointing to a secret file, such as the `SOME_PASSWORD_FILE` convention. When **the exact image/application documents** how it reads this variable, you can write:
 
 ~~~yaml
 services:
@@ -322,21 +322,21 @@ secrets:
     file: ./.private/app_password.txt
 ~~~
 
-Image `example/app:1.0` chỉ để minh họa, không phải image thực hành. Tên `SOME_PASSWORD_FILE` **không phải chuẩn bắt buộc** cho mọi ứng dụng; bạn phải kiểm tra tài liệu image thật.
+The image `example/app:1.0` is for illustration only, not a lab image. The name `SOME_PASSWORD_FILE` is **not a universal mandatory standard** across all applications; you must check the real image documentation.
 
-## 7. Bài thực hành: configs dùng chung, secret chỉ cấp cho API
+## 7. Hands-On Lab: Shared Configs, Secret Granted Only to API
 
-Lab dựng ba service trong project `configs-secrets-lab`:
+This lab deploys three services in the `configs-secrets-lab` project:
 
-- **`api`** chạy Python HTTP server, đọc file cấu hình tại `/etc/demo-app.conf` và token demo từ `/run/secrets/demo_token`. API kiểm tra token trong header HTTP bằng phép so sánh không phụ thuộc vào việc in giá trị ra log.
-- **`cache`** chạy Redis với healthcheck và named volume `redis_data`. Redis không nhận secret của API.
-- **`inspector`** chạy Alpine để kiểm tra file cấu hình được cấp, nhưng **không được cấp secret**.
+- **`api`** runs a Python HTTP server, reading a config file at `/etc/demo-app.conf` and a demo token from `/run/secrets/demo_token`. The API checks the token in the HTTP header using constant-time comparison without printing the value to logs.
+- **`cache`** runs Redis with a healthcheck and a named volume `redis_data`. Redis does not receive the API secret.
+- **`inspector`** runs Alpine to inspect the granted configuration file, but **is not granted the secret**.
 
-**Điều kiện:** Docker Engine/Desktop và `docker compose` hoạt động, có thể pull image, cổng TCP `18150` trên host chưa bị sử dụng. Chỉ dùng **token giả lập** do bài hướng dẫn cung cấp; không dùng bí mật thật.
+**Prerequisites:** Docker Engine/Desktop and `docker compose` working, able to pull images, and TCP port `18150` on the host unused. Use only the **dummy token** provided by the lesson; never use real secrets.
 
-### Bước 1: Tạo thư mục và hai file nguồn
+### Step 1: Create the Directory and Two Source Files
 
-Cấu trúc trong một thư mục riêng:
+Structure in a dedicated directory:
 
 ~~~text
 configs-secrets-lab/
@@ -347,7 +347,7 @@ configs-secrets-lab/
 └── .gitignore
 ~~~
 
-Nội dung `app.conf` là **cấu hình thông thường**:
+The contents of `app.conf` are **regular configuration**:
 
 ~~~dotenv
 APP_TITLE=Demo Compose configs
@@ -355,13 +355,13 @@ CACHE_HOST=cache
 CACHE_PORT=6379
 ~~~
 
-Nội dung `.private/demo_token.txt` chỉ là **giá trị giả lập**, không sử dụng ở môi trường khác:
+The contents of `.private/demo_token.txt` are **dummy values only**, not used in any other environment:
 
 ~~~text
 demo-only-token-123
 ~~~
 
-Ví dụ `.gitignore`:
+Example `.gitignore`:
 
 ~~~gitignore
 .private/
@@ -369,9 +369,9 @@ Ví dụ `.gitignore`:
 .env.production
 ~~~
 
-Khi dùng source control, **không commit file chứa bí mật thật**. `.gitignore` chỉ giúp tránh add nhầm file chưa được theo dõi; nó không gỡ giá trị đã commit trước đó và không thay thế quy trình quản lý secrets của tổ chức.
+When using source control, **do not commit files containing real secrets**. `.gitignore` only prevents accidentally adding untracked files; it does not remove values committed earlier and does not replace organizational secrets management processes.
 
-### Bước 2: Tạo `compose.yaml`
+### Step 2: Create `compose.yaml`
 
 ~~~yaml
 name: configs-secrets-lab
@@ -488,17 +488,17 @@ volumes:
   redis_data:
 ~~~
 
-**Giải thích phạm vi cấp:**
+**Grant scope explanation:**
 
-| Service | Nhận config `app_settings`? | Nhận secret `demo_token`? | Mục đích |
+| Service | Receives `app_settings` config? | Receives `demo_token` secret? | Purpose |
 | --- | --- | --- | --- |
-| `api` | Có, tại `/etc/demo-app.conf` | **Có**, tại `/run/secrets/demo_token` | Đọc cấu hình và xác thực request |
-| `cache` | Không | **Không** | Lưu dữ liệu Redis; không cần token API |
-| `inspector` | **Có**, tại `/etc/demo-app.conf` | **Không** | Kiểm tra phân phối config theo service |
+| `api` | Yes, at `/etc/demo-app.conf` | **Yes**, at `/run/secrets/demo_token` | Reads configuration and authenticates requests |
+| `cache` | No | **No** | Stores Redis data; does not need API token |
+| `inspector` | **Yes**, at `/etc/demo-app.conf` | **No** | Verifies per-service config distribution |
 
-**Chú ý:** Mặc dù ba service cùng tham gia default network, việc cùng network **không tự cấp quyền truy cập file secret** của service khác. Đây là hai ranh giới khác nhau: network quyết định đường liên lạc, còn `secrets:` của service quyết định secret mount được Compose cấp cho container nào.
+**Note:** Although all three services join the default network, sharing a network **does not grant access to another service's secret files**. These are two separate boundaries: the network determines communication paths, while a service's `secrets:` determines which secret mounts Compose provides to that container.
 
-### Bước 3: Kiểm tra cấu hình trước khi khởi động
+### Step 3: Validate Configuration Before Startup
 
 ~~~bash
 docker compose config --quiet
@@ -506,17 +506,17 @@ docker compose config --services
 docker compose config
 ~~~
 
-Xác nhận:
+Verify:
 
-- `configs.app_settings.file` trỏ đến đúng file `app.conf`.
-- `secrets.demo_token.file` trỏ đến file trong `.private`.
-- `api` và `inspector` có `configs`, nhưng chỉ `api` có `secrets`.
-- `cache` có Redis healthcheck và named volume.
-- API publish host port `18150` tới cổng container `8000`.
+- `configs.app_settings.file` points to the right `app.conf` file.
+- `secrets.demo_token.file` points to the file inside `.private`.
+- `api` and `inspector` have `configs`, while only `api` has `secrets`.
+- `cache` has a Redis healthcheck and a named volume.
+- API publishes host port `18150` to container port `8000`.
 
-**Không dùng đầu ra `config` như bản kiểm toán bảo mật hoàn chỉnh.** Với nguồn secret từ file, nó thường hiển thị tham chiếu/đường dẫn nguồn chứ không cần in nội dung file; dù vậy những đường dẫn, biến nội suy và dữ liệu cấu hình khác vẫn có thể nhạy cảm. Không đăng output thô lên hệ thống công khai.
+**Do not treat `config` output as a complete security audit.** With file-sourced secrets, it typically shows the reference/source path rather than printing file contents; even so, paths, interpolated variables, and other configuration data can still be sensitive. Do not post raw output to public systems.
 
-### Bước 4: Khởi động stack và kiểm tra healthcheck
+### Step 4: Start the Stack and Check Healthchecks
 
 ~~~bash
 docker compose up -d
@@ -525,149 +525,149 @@ docker compose logs --tail=20 api
 docker compose exec cache redis-cli PING
 ~~~
 
-Kết quả Redis dự kiến `PONG`. Compose dùng `depends_on.condition: service_healthy` để khởi động API sau khi Redis healthy; API có healthcheck riêng qua `/healthz`.
+The expected Redis result is `PONG`. Compose uses `depends_on.condition: service_healthy` to start API after Redis is healthy; API has its own healthcheck via `/healthz`.
 
-Trong mã ví dụ, API không in token. Tuy vậy, Python HTTP server có thể log thông tin request (đường dẫn và status) tới stdout/stderr; **không đặt token trong URL** để tránh lọt vào access log.
+In the example code, the API does not print the token. Still, the Python HTTP server can log request details (path and status) to stdout/stderr; **never place tokens in URLs** to avoid leaking them into access logs.
 
-### Bước 5: Kiểm chứng config và secret được cấp đúng service
+### Step 5: Verify Config and Secret Are Granted to the Right Services
 
-Trong API, chỉ kiểm tra **sự tồn tại**, không in nội dung secret:
+In API, check only **existence**, do not print the secret contents:
 
 ~~~bash
 docker compose exec api python -c "from pathlib import Path; print('config:', Path('/etc/demo-app.conf').is_file()); print('secret:', Path('/run/secrets/demo_token').is_file())"
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 config: True
 secret: True
 ~~~
 
-Trong inspector:
+In inspector:
 
 ~~~bash
 docker compose exec inspector sh -c 'test -f /etc/demo-app.conf && echo config-present'
 docker compose exec inspector sh -c 'test ! -e /run/secrets/demo_token && echo secret-not-granted'
 ~~~
 
-Kết quả mong đợi là `config-present` và `secret-not-granted`. Inspector không có secret mount vì không được cấp.
+Expected output is `config-present` and `secret-not-granted`. Inspector has no secret mount because it was not granted one.
 
-Trong Redis:
+In Redis:
 
 ~~~bash
 docker compose exec cache sh -c 'test ! -e /run/secrets/demo_token && echo secret-not-granted'
 ~~~
 
-Kết quả mong đợi là `secret-not-granted`. Redis chỉ cần dữ liệu của mình và không được cấp token API.
+Expected output is `secret-not-granted`. Redis only needs its own data and is not granted the API token.
 
-**Giới hạn kết luận:** những phép thử trên chứng minh file có/không có **ở các đường dẫn dự kiến trong ba container của lab**, không phải chứng minh bí mật hoàn toàn không thể bị lấy qua quyền host hoặc một đường tấn công khác.
+**Scope of conclusions:** these checks prove the files are present/absent **at the expected paths inside the three lab containers**, not that the secret is completely unreachable via host privileges or another attack vector.
 
-### Bước 6: Kiểm tra hành vi API với token giả lập
+### Step 6: Test API Behavior with the Dummy Token
 
-Không cung cấp token:
+Without providing a token:
 
 ~~~bash
 curl -i http://127.0.0.1:18150/
 ~~~
 
-Kết quả kỳ vọng: HTTP `401 Unauthorized` và body `unauthorized`.
+Expected result: HTTP `401 Unauthorized` with body `unauthorized`.
 
-Chỉ dùng **token demo** đã ghi trong file lab:
+Use only the **demo token** written in the lab file:
 
 ~~~bash
 curl -i -H 'Authorization: Bearer demo-only-token-123' http://127.0.0.1:18150/
 ~~~
 
-Kết quả kỳ vọng: HTTP `200 OK`, body tương tự:
+Expected result: HTTP `200 OK`, body similar to:
 
 ~~~text
 title=Demo Compose configs
 redis=+PONG
 ~~~
 
-- `APP_TITLE`, `CACHE_HOST` và `CACHE_PORT` được Python **đọc từ config file**.
-- Token demo được Python **đọc từ secret mount**, không phải từ `environment`.
-- Redis `PING` được Python chủ động gửi tới `cache:6379` trên Docker network.
-- Phản hồi không chứa token; service chỉ dùng nó để quyết định trả `401` hay `200`.
+- `APP_TITLE`, `CACHE_HOST`, and `CACHE_PORT` are **read from the config file** by Python.
+- The demo token is **read from the secret mount** by Python, not from `environment`.
+- Redis `PING` is actively sent by Python to `cache:6379` over the Docker network.
+- The response contains no token; the service only uses it to decide whether to return `401` or `200`.
 
-**Tuyệt đối không đưa token thật trực tiếp vào dòng lệnh demo như trên.** Với token thật, giá trị trong shell history, process arguments hoặc log có thể bị lộ. Dùng client quản lý thông tin xác thực phù hợp và chính sách bảo vệ credential của tổ chức.
+**Never pass real tokens directly on the command line as in this demo.** With real tokens, values in shell history, process arguments, or logs can be exposed. Use an appropriate credential management client and follow your organization's credential protection policy.
 
-### Bước 7: Thử thiếu file bí mật để hiểu cơ chế lỗi
+### Step 7: Test a Missing Secret File to Understand Error Behavior
 
-Sau khi ghi nhận kết quả tốt, có thể **thử trong thư mục lab** bằng cách đổi tạm tên file nguồn `.private/demo_token.txt` để Compose không tìm thấy file đã khai báo.
+After recording the successful result, you can **test in the lab directory** by temporarily renaming `.private/demo_token.txt` so Compose cannot find the declared file.
 
-Kiểm tra cấu hình:
+Validate configuration:
 
 ~~~bash
 docker compose config --quiet
 ~~~
 
-Tùy phiên bản và thời điểm kiểm tra, `config` có thể chỉ xác nhận model hợp lệ mà **chưa xác nhận file source có thể được mount**. Khi tạo hoặc tạo lại API, việc thiếu secret file sẽ gây lỗi, hoặc chương trình khởi động không đọc được đường dẫn yêu cầu.
+Depending on the version and when validation runs, `config` may only confirm the model is valid without **verifying that the source file can be mounted**. When creating or recreating the API, a missing secret file will fail, or the startup program will be unable to read the required path.
 
-**Không thực hiện bước này trên stack thật**; hãy khôi phục tên file đúng trước khi tiếp tục. Mục đích của phép thử là hiểu rằng Compose không tự sinh ra một token hợp lệ nếu thiếu file nguồn.
+**Do not run this step on a real stack**; restore the correct filename before continuing. The purpose of this experiment is to understand that Compose does not generate a valid token automatically if the source file is missing.
 
-### Bước 8: Thay đổi cấu hình hoặc rotation token
+### Step 8: Changing Configuration or Rotating the Token
 
-Để đổi **cấu hình thường**, sửa `APP_TITLE` trong `app.conf`. Để đổi **token demo**, sửa nội dung `.private/demo_token.txt`. Sau đó, với lab này, tạo lại API để bảo đảm tiến trình Python đọc lại cả hai file:
+To change **regular configuration**, edit `APP_TITLE` in `app.conf`. To change the **demo token**, edit `.private/demo_token.txt`. Then, in this lab, recreate the API so the Python process re-reads both files:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Ứng dụng Python đọc file **lúc khởi động**, nên chỉ đổi file nguồn chưa chắc khiến chương trình đang chạy nhận giá trị mới. Với hệ thống thật, rotation còn đòi hỏi phối hợp phía client, hạn sử dụng, khả năng chấp nhận token cũ/mới trong thời gian chuyển tiếp và thu hồi token cũ.
+The Python app reads the files **at startup**, so modifying the source file alone will not necessarily make the running process pick up the new values. In real systems, rotation also requires client-side coordination, expiration windows, grace periods accepting both old and new tokens, and revoking the old token.
 
-Đặc biệt:
+Specifically:
 
-- **Không giả định `docker compose restart` sẽ tạo lại secret/config mount hoặc tải lại mọi giá trị.**
-- Nếu image/ứng dụng hỗ trợ reload động, phải dùng đúng cơ chế reload được tài liệu hóa.
-- File secret local có thể được bind mount từ host; quyền và thời điểm cập nhật có thể khác theo nền tảng. **Tạo lại container là cách dễ kiểm chứng trong lab**, nhưng quy trình production cần được thiết kế cụ thể.
+- **Do not assume `docker compose restart` will recreate secret/config mounts or reload all values.**
+- If an image/application supports dynamic reload, use its documented reload mechanism.
+- Local secret files may be bind-mounted from the host; permissions and update timing can vary by platform. **Recreating the container is easy to verify in a lab**, but production workflows need dedicated design.
 
-### Bước 9: Dọn môi trường thực hành
+### Step 9: Clean Up the Lab Environment
 
-Giữ named volume Redis:
+Preserve the Redis named volume:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh `down` gỡ các container/network của project nhưng **mặc định giữ** named volume `redis_data`. Các file `app.conf` và `.private/demo_token.txt` trên host **không bị Compose xóa**.
+The `down` command removes project containers and networks, while **preserving by default** the named volume `redis_data`. Host files `app.conf` and `.private/demo_token.txt` **are not deleted by Compose**.
 
-Nếu bạn xác nhận toàn bộ Redis data chỉ là dữ liệu thử nghiệm và có thể xóa:
+If you confirm all Redis data is only test data and can be removed:
 
 ~~~bash
 docker compose down --volumes
 ~~~
 
-Tùy chọn `--volumes` có thể xóa named volume Redis. **Nó không có nghĩa Compose sẽ xóa file secret/config nguồn trên host**; việc xóa, thu hồi hoặc luân chuyển secrets phải được thực hiện theo quy trình riêng.
+The `--volumes` option can remove the Redis named volume. **It does not mean Compose will delete host secret/config source files**; deleting, revoking, or rotating secrets must follow a separate process.
 
-## 8. Các nguyên tắc bảo mật khi làm việc với configs và secrets
+## 8. Security Principles When Working with Configs and Secrets
 
-### 8.1. Không commit bí mật thật vào repository
+### 8.1. Do Not Commit Real Secrets to the Repository
 
-Hãy commit **template** hoặc tài liệu cách tạo file, ví dụ:
+Commit a **template** or instructions on how to create the file instead, for example:
 
 ~~~text
 .private/demo_token.txt.example
 ~~~
 
-File template chỉ nên mô tả giá trị giả lập:
+The template file should only describe a dummy value:
 
 ~~~text
 replace-with-a-non-production-test-token
 ~~~
 
-Giữ file chứa bí mật thật ngoài Git và kiểm soát quyền truy cập theo tổ chức. Nếu secret đã bị commit, chỉ thêm `.gitignore` hoặc xóa dòng khỏi commit mới **không đủ**: giá trị có thể vẫn nằm trong Git history, cache CI, logs hoặc bản clone. Khi đó cần coi bí mật là **đã lộ**, thu hồi/rotation và xử lý lịch sử theo quy trình được phê duyệt.
+Keep files containing real secrets out of Git and control access according to organizational policy. If a secret has already been committed, simply adding `.gitignore` or deleting the line in a new commit is **not enough**: the value may still exist in Git history, CI caches, logs, or clones. Treat the secret as **compromised**, revoke/rotate it, and scrub history according to approved procedures.
 
-### 8.2. Cấp đúng secret cho đúng service
+### 8.2. Grant the Right Secret to the Right Service
 
-Nếu `api` cần token gọi external API nhưng `cache` chỉ lưu dữ liệu Redis, đừng khai báo secret cho `cache`. Quyền đọc secret nên đi theo **nhu cầu sử dụng thực tế**, không theo thói quen cấp mọi thứ cho mọi container.
+If `api` needs a token to call an external API while `cache` only stores Redis data, do not declare that secret for `cache`. Secret read access should follow **actual operational need**, not a habit of granting everything to every container.
 
-Đồng thời cần tối thiểu hóa quyền của container: user không phải root khi tương thích, giảm Linux capabilities, không mount Docker socket không cần thiết, tránh chế độ privileged, giới hạn network và quyền host. Secret mount không thể thay thế các biện pháp đó.
+Also minimize container privileges: use non-root users when compatible, drop Linux capabilities, avoid unnecessary Docker socket mounts, avoid privileged mode, and restrict network and host permissions. Secret mounts cannot replace these controls.
 
-### 8.3. Hạn chế in giá trị trong log và công cụ chẩn đoán
+### 8.3. Avoid Printing Values in Logs and Diagnostic Tools
 
-Các lệnh sau có thể làm lộ thông tin nếu dùng tùy tiện:
+The following commands can expose sensitive information if used carelessly:
 
 ~~~bash
 docker compose config
@@ -676,116 +676,116 @@ docker compose exec api printenv
 docker compose logs api
 ~~~
 
-`docker inspect` có thể lộ giá trị environment hoặc đường dẫn mount; `config` có thể in các biến đã nội suy. Ứng dụng có thể log header `Authorization`, connection string hoặc exception chứa dữ liệu nhạy cảm nếu không được cấu hình an toàn.
+`docker inspect` can reveal environment values or mount paths; `config` can print interpolated variables. Applications can log `Authorization` headers, connection strings, or exceptions containing sensitive data if not configured safely.
 
-Khi xác minh secret, ưu tiên kiểm tra **file tồn tại, đọc được, đúng đường dẫn hoặc hoạt động xác thực**, thay vì `cat /run/secrets/... ` để in giá trị.
+When verifying a secret, prefer checking **file existence, readability, exact path, or authentication behavior** rather than running `cat /run/secrets/...` to print the value.
 
-### 8.4. Secret file nguồn cần bảo vệ thực sự
+### 8.4. Source Secret Files Need Real Protection
 
-Với secret nguồn `file:`, cần xem:
+For `file:` secret sources, check:
 
-- Ai có quyền đọc file trên host?
-- File có bị đồng bộ vào thư mục chia sẻ, backup hoặc artifacts CI không?
-- CI lấy file từ nguồn nào? Ai được phép đọc secrets trong pipeline?
-- Nếu file nằm trong workspace chung, có người hoặc container khác cùng quyền truy cập không?
-- Secret có thời hạn và cơ chế thu hồi/rotation không?
-- Có phương án phục hồi khi secret bị mất nhưng **không giữ bản sao văn bản rõ ngoài kiểm soát** không?
+- Who has read permissions on the file on the host?
+- Is the file synced to shared folders, backups, or CI artifacts?
+- Where does CI obtain the file? Who is permitted to read secrets in the pipeline?
+- If the file is in a shared workspace, do other users or containers share access?
+- Does the secret have an expiration and a revocation/rotation mechanism?
+- Is there a recovery plan if the secret is lost **without keeping uncontrolled plaintext copies**?
 
-Không chỉ dựa vào đuôi `.secret`, tên thư mục `.private` hoặc file `.gitignore` để suy ra một file đã được mã hóa.
+Do not rely merely on a `.secret` extension, a `.private` directory name, or a `.gitignore` file to assume a file is encrypted.
 
-### 8.5. Phân biệt secret với dữ liệu bền vững của ứng dụng
+### 8.5. Distinguish Secrets from Persistent Application Data
 
-Named volume thường dùng cho dữ liệu Redis/PostgreSQL, tệp upload hoặc state. Đây là **dữ liệu ứng dụng có vòng đời riêng**, không phải nơi tự động an toàn để lưu token.
+Named volumes are typically used for Redis/PostgreSQL data, uploads, or state. This is **application data with its own lifecycle**, not an automatically secure place to store tokens.
 
-- `docker compose down` giữ named volume theo mặc định.
-- `docker compose down -v` có thể xóa named volume do Compose quản lý.
-- Cả hai lệnh không tự thu hồi một token đã phát hành.
-- File secret nguồn trên host có thể còn nguyên sau `down -v`.
+- `docker compose down` keeps named volumes by default.
+- `docker compose down -v` can delete Compose-managed named volumes.
+- Neither command revokes an issued token.
+- Source secret files on the host can remain intact after `down -v`.
 
-Khi cần xóa môi trường thử nghiệm, hãy phân biệt **xóa container/volume** và **thu hồi/xóa secret nguồn**. Đây là hai quy trình khác nhau.
+When tearing down a test environment, distinguish between **deleting containers/volumes** and **revoking/deleting source secrets**. They are two separate processes.
 
-## 9. Khi nào dùng biến môi trường, configs, secrets hoặc secret manager?
+## 9. When to Use Environment Variables, Configs, Secrets, or a Secret Manager?
 
-| Tình huống | Phương án nên cân nhắc | Ghi chú |
+| Scenario | Option to Consider | Notes |
 | --- | --- | --- |
-| `LOG_LEVEL`, `APP_ENV`, cổng nội bộ, feature flag không nhạy cảm | `environment`, `env_file` | Dễ đọc trong Compose và kiểm thử |
-| File JSON/YAML/properties cấu hình ứng dụng | Compose `configs` | Không phải secret store; kiểm tra đúng target và định dạng |
-| API token/password/private key cần cấp cho một service | Compose `secrets` hoặc tích hợp secret manager | Tránh để giá trị thật trong Git và log |
-| Ứng dụng chỉ hỗ trợ biến `PASSWORD` | Dùng `*_FILE` nếu image hỗ trợ, hoặc entrypoint an toàn được kiểm tra | Không tự giả định image biết đọc `/run/secrets` |
-| Bí mật cần rotation tập trung, audit, TTL, chính sách quyền chi tiết | Secret manager của tổ chức | Compose có thể là lớp tích hợp; không thay thế nền tảng quản trị bí mật |
-| Dữ liệu Redis/PostgreSQL cần sống qua lần recreate | Named volume / hệ thống lưu trữ bền vững | Không đồng nhất volume với secrets |
-| Giá trị giả lập trong integration tests | File secret demo riêng mỗi job | Không tái sử dụng credential production; dọn theo chính sách |
+| `LOG_LEVEL`, `APP_ENV`, internal ports, non-sensitive feature flags | `environment`, `env_file` | Easy to read in Compose and tests |
+| Application configuration JSON/YAML/properties files | Compose `configs` | Not a secret store; verify exact target and format |
+| API token/password/private key needed by one service | Compose `secrets` or secret manager integration | Keep real values out of Git and logs |
+| Application only supports a `PASSWORD` variable | Use `*_FILE` if the image supports it, or a vetted safe entrypoint | Do not assume images automatically know to read `/run/secrets` |
+| Secrets requiring centralized rotation, audit, TTL, fine-grained access policies | Organizational secret manager | Compose can be an integration layer; it does not replace a secret governance platform |
+| Redis/PostgreSQL data that must survive container recreation | Named volume / persistent storage system | Do not equate volumes with secrets |
+| Dummy values in integration tests | Dedicated per-job demo secret file | Never reuse production credentials; clean up per policy |
 
-Sử dụng `secrets` không làm giảm yêu cầu bảo mật các thông số **không phải secret** nhưng có thể ảnh hưởng nguy hiểm: ví dụ đặt `APP_ENV=production` nhầm, cho phép truy cập database thật hoặc bật endpoint debug. Các giá trị thường cũng phải được review và kiểm thử.
+Using `secrets` does not reduce the need to secure **non-secret** parameters that can still have dangerous effects: for example, accidentally setting `APP_ENV=production`, allowing access to a real database, or enabling debug endpoints. Regular values must also be reviewed and tested.
 
-## 10. Khắc phục sự cố thường gặp
+## 10. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Verification and Resolution |
 | --- | --- | --- |
-| `api` không thấy `/run/secrets/api_token` | Quên cấp `services.api.secrets`, sai tên secret hoặc container chưa được tạo lại | Kiểm tra `docker compose config`, đúng service và đường dẫn |
-| Compose lỗi do không tìm thấy file secret | `secrets.*.file` trỏ sai đường dẫn hoặc file nguồn chưa được tạo | Xác định vị trí file tương đối với Compose file, kiểm tra quyền |
-| File config có nhưng ứng dụng vẫn dùng mặc định | Mount sai `target`, định dạng sai hoặc app không đọc file | Kiểm tra đường dẫn/định dạng và cách app nạp cấu hình |
-| `inspector` không đọc được config | Chưa cấp `configs`, sai target hoặc lỗi quyền đọc | Kiểm tra `services.inspector.configs` và mount |
-| `inspector` không thấy secret | Không được cấp secret | Đây có thể là **kết quả đúng**, không tự thêm quyền |
-| Ứng dụng cần `DB_PASSWORD` nhưng chỉ có file secret | App không hỗ trợ tự đọc secret file | Dùng cơ chế `DB_PASSWORD_FILE` nếu image hỗ trợ, hoặc script khởi động an toàn |
-| Sửa token file nhưng API vẫn chấp nhận token cũ | Ứng dụng đã đọc và cache token lúc khởi động | Reload theo tài liệu hoặc tạo lại container, kiểm tra client và thu hồi |
-| Secret xuất hiện trong log | Ứng dụng in biến/header hoặc lỗi chứa giá trị | Dừng xuất log nhạy cảm, thu hồi token bị lộ, hạn chế quyền log |
-| `docker compose config` làm lộ connection string | Bí mật đã được nội suy vào `environment`/model | Tránh in/chia sẻ output; chuyển sang secret mount khi phù hợp |
-| Đặt `mode: 0400` nhưng quyền file không như mong đợi | Giới hạn triển khai file-backed secrets/configs bằng bind mount | Kiểm tra quyền thực tế trên runtime; bảo vệ file nguồn/host |
-| `down --volumes` xóa Redis nhưng vẫn còn token file | Cờ `-v` quản lý Docker volumes, không xóa file source trên host | Thu hồi/xóa token theo quy trình riêng |
-| Đã đưa secret vào `.gitignore` nhưng vẫn thấy trên Git | File từng được track/commit hoặc đã phát tán trước đó | Coi secret có khả năng lộ; rotation và xử lý history |
-| Khai báo top-level `secrets` nhưng container không thấy | Chưa cấp secret ở từng service | Bổ sung `services.<service>.secrets` chỉ nơi cần dùng |
-| Secret đã mount nhưng API trả `401` | Client gửi sai token, chương trình đọc/so sánh sai hoặc token đã rotation | Kiểm tra hành vi xác thực mà không in token thật |
-| API trả `503 cache-unavailable` trong lab | Redis/network/config `CACHE_HOST`/port chưa đúng | `docker compose ps`, `logs cache`, `redis-cli PING`, DNS và cổng container |
+| `api` cannot find `/run/secrets/api_token` | Forgot to grant `services.api.secrets`, wrong secret name, or container not recreated | Check `docker compose config`, exact service, and path |
+| Compose fails because secret file is not found | `secrets.*.file` points to wrong path or source file not created yet | Locate file relative to Compose file and check permissions |
+| Config file exists but app still uses defaults | Wrong `target` mount, invalid format, or app does not read the file | Check path/format and how the app loads configuration |
+| `inspector` cannot read config | Config not granted, wrong target, or read permission error | Check `services.inspector.configs` and mount |
+| `inspector` cannot see secret | Secret was not granted | This may be the **intended result**; do not add permissions blindly |
+| App needs `DB_PASSWORD` but only has secret file | App does not support reading secret files natively | Use `DB_PASSWORD_FILE` if image supports it, or a safe startup script |
+| Token file edited but API still accepts old token | App read and cached the token at startup | Reload per documentation or recreate container; update clients and revoke |
+| Secret appears in logs | App prints variables/headers or errors contain the value | Stop sensitive logging, revoke exposed token, restrict log access |
+| `docker compose config` exposes connection string | Secret was interpolated into `environment`/model | Avoid printing/sharing output; switch to secret mounts where appropriate |
+| Set `mode: 0400` but file permissions differ from expected | Implementation limitation of bind-mounted file-backed secrets/configs | Check actual runtime permissions; protect source file/host |
+| `down --volumes` removed Redis data but token file remains | `-v` manages Docker volumes, does not delete host source files | Revoke/delete token via dedicated process |
+| Added secret to `.gitignore` but still visible in Git | File was previously tracked/committed or already distributed | Treat secret as potentially exposed; rotate and scrub history |
+| Declared top-level `secrets` but container cannot see it | Secret not granted to the individual service | Add `services.<service>.secrets` only where needed |
+| Secret is mounted but API returns `401` | Client sent wrong token, program read/compared incorrectly, or token rotated | Verify authentication behavior without printing real token |
+| API returns `503 cache-unavailable` in lab | Redis/network/`CACHE_HOST`/port misconfigured | `docker compose ps`, `logs cache`, `redis-cli PING`, DNS, and container port |
 
-### Quy trình chẩn đoán ba lớp
+### Three-Layer Diagnostic Workflow
 
-1. **Compose model:** kiểm tra khai báo nguồn ở top-level, quyền cấp ở service, `target`, `ports`, healthcheck và `depends_on`.
-2. **Container runtime:** xác minh file config/secret tồn tại **đúng nơi** trong service cần dùng, nhưng **không in nội dung bí mật**.
-3. **Hành vi ứng dụng:** thử endpoint/operation có xác thực, kiểm tra status code, Redis/network và log đã ẩn dữ liệu nhạy cảm.
+1. **Compose model:** check top-level source declarations, service-level grants, `target`, `ports`, healthchecks, and `depends_on`.
+2. **Container runtime:** verify config/secret files exist **in the right place** inside the services that need them, **without printing secret contents**.
+3. **Application behavior:** test authenticated endpoints/operations, check status codes, Redis/network connectivity, and confirm logs redact sensitive data.
 
-Một Compose file hợp lệ không tự chứng minh ứng dụng đọc được secret; một secret file tồn tại cũng không tự chứng minh hệ thống đã cấu hình xác thực chính xác.
+A valid Compose file alone does not prove the application can read the secret; an existing secret file alone does not prove authentication is configured properly.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Check
 
-**Câu 1.** `LOG_LEVEL=info` và `API_TOKEN=<giá-trị-thật>` có nên đặt chung vào `configs` không?  
-**Đáp án:** Không nên. `LOG_LEVEL` là cấu hình thông thường; API token thật là dữ liệu bí mật nên cần cơ chế và quyền truy cập phù hợp.
+**Q1.** Should `LOG_LEVEL=info` and `API_TOKEN=<real-value>` be placed together in `configs`?  
+**A:** No. `LOG_LEVEL` is regular configuration; a real API token is secret data and requires appropriate mechanisms and access controls.
 
-**Câu 2.** Nếu `secrets.api_token` được khai báo ở top-level, mọi service có tự nhận token không?  
-**Đáp án:** Không. Mỗi service cần được cấp qua `services.<service>.secrets`.
+**Q2.** If `secrets.api_token` is declared at the top level, does every service automatically receive the token?  
+**A:** No. Each service must be granted it via `services.<service>.secrets`.
 
-**Câu 3.** Đường dẫn mặc định của secret tên `db_password` trong container Linux là gì?  
-**Đáp án:** `/run/secrets/db_password`, trừ khi được cấu hình target khác.
+**Q3.** What is the default path of a secret named `db_password` inside a Linux container?  
+**A:** `/run/secrets/db_password`, unless a different target is configured.
 
-**Câu 4.** `environment: {API_TOKEN: "..."}` và secret mount khác nhau ở điểm quan trọng nào?  
-**Đáp án:** Biến môi trường đưa giá trị trực tiếp vào môi trường container; secret mount đưa nội dung dưới dạng file được cấp cho service. Secret mount giảm một số rủi ro nhưng không tuyệt đối bảo mật.
+**Q4.** What is the key difference between `environment: {API_TOKEN: "..."}` and a secret mount?  
+**A:** Environment variables place the value directly into the container's environment; secret mounts deliver the content as a file granted to the service. Secret mounts reduce some exposure risks but do not provide absolute security.
 
-**Câu 5.** File config ở `/etc/demo-app.conf` có làm Nginx tự thay nội dung trang không?  
-**Đáp án:** Không. Ứng dụng phải hỗ trợ hoặc có logic đọc file đúng đường dẫn.
+**Q5.** Does a config file at `/etc/demo-app.conf` automatically make Nginx change its page content?  
+**A:** No. The application must support or implement logic to read the file at the exact path.
 
-**Câu 6.** Trong lab, vì sao `inspector` đọc được config nhưng không có `/run/secrets/demo_token`?  
-**Đáp án:** Nó được cấp `configs: [app_settings]` nhưng không được cấp `secrets: [demo_token]`.
+**Q6.** In the lab, why can `inspector` read the config while not having `/run/secrets/demo_token`?  
+**A:** It was granted `configs: [app_settings]` but not `secrets: [demo_token]`.
 
-**Câu 7.** Dùng Compose `secrets.file` có tự mã hóa file secret trên host không?  
-**Đáp án:** Không. Với Docker Compose local, không suy ra có cùng cơ chế bảo vệ của Docker Swarm; vẫn phải bảo vệ file nguồn và quyền quản trị host.
+**Q7.** Does using Compose `secrets.file` automatically encrypt the secret file on the host?  
+**A:** No. With local Docker Compose, do not assume Docker Swarm's protection mechanisms apply; you must still protect source files and host administrative privileges.
 
-**Câu 8.** Có nên `cat /run/secrets/api_token` để ghi giá trị vào log CI kiểm tra không?  
-**Đáp án:** Không. Nên kiểm tra sự tồn tại/khả năng đọc hoặc phép xác thực, không in giá trị bí mật.
+**Q8.** Should you run `cat /run/secrets/api_token` to record its value in CI verification logs?  
+**A:** No. Verify existence/readability or authentication behavior instead, without printing secret values.
 
-**Câu 9.** Chỉ sửa `.gitignore` sau khi token thật đã bị commit có đủ an toàn không?  
-**Đáp án:** Không. Token có thể đã nằm trong lịch sử hoặc bản sao. Cần thu hồi/rotation và xử lý theo quy trình sự cố.
+**Q9.** Is simply editing `.gitignore` after a real token was committed secure enough?  
+**A:** No. The token may already reside in history or clones. You must revoke/rotate it and follow incident response procedures.
 
-**Câu 10.** `docker compose down --volumes` có tự xóa file `.private/api_token.txt` trên host không?  
-**Đáp án:** Không. Nó xóa Docker volumes trong phạm vi được hỗ trợ, không tự xóa file nguồn secret trên host.
+**Q10.** Does `docker compose down --volumes` automatically delete `.private/api_token.txt` on the host?  
+**A:** No. It deletes Docker volumes within supported scope, not source secret files on the host.
 
-**Ghi nhớ:** Cấu hình thông thường định hướng hành vi của ứng dụng; secret cấp quyền truy cập và cần bảo vệ vòng đời. **Compose `configs` và `secrets` đều cấp dữ liệu dưới dạng file, nhưng khác nhau về mục đích, phân loại và cách cấp quyền.** Bảo vệ bí mật đòi hỏi thêm chính sách host, Git, CI, ứng dụng, luân chuyển và thu hồi.
+**Key takeaway:** Regular configuration guides application behavior; secrets grant access and require lifecycle protection. **Compose `configs` and `secrets` both deliver data as files, but differ in purpose, classification, and granting.** Protecting secrets also requires host, Git, CI, application, rotation, and revocation policies.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Use secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/): khai báo, cấp secrets cho service, file mount và ví dụ với ứng dụng.
-- Docker Docs — [Compose file reference: Secrets](https://docs.docker.com/reference/compose-file/secrets/): top-level `secrets`, nguồn `file`, `environment` và external resources.
-- Docker Docs — [Compose file reference: Configs](https://docs.docker.com/reference/compose-file/configs/): top-level `configs`, nguồn và định nghĩa config.
-- Docker Docs — [Compose services: `configs` và `secrets`](https://docs.docker.com/reference/compose-file/services/): cấp tài nguyên theo từng service, cú pháp ngắn/dài, target và quyền file.
-- Docker Docs — [Docker Swarm secrets](https://docs.docker.com/engine/swarm/secrets/): quản lý và bảo vệ secrets trong Swarm, khác với Compose local file-backed.
-- Docker Docs — [Set environment variables within containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): rủi ro và giới hạn của `environment`, `env_file`.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/) và [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): kiểm tra model và dọn stack.
+- Docker Docs — [Use secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/): declaring, granting secrets to services, file mounts, and application examples.
+- Docker Docs — [Compose file reference: Secrets](https://docs.docker.com/reference/compose-file/secrets/): top-level `secrets`, `file`, `environment` sources, and external resources.
+- Docker Docs — [Compose file reference: Configs](https://docs.docker.com/reference/compose-file/configs/): top-level `configs`, sources, and config definitions.
+- Docker Docs — [Compose services: `configs` and `secrets`](https://docs.docker.com/reference/compose-file/services/): per-service resource grants, short/long syntax, target, and file permissions.
+- Docker Docs — [Docker Swarm secrets](https://docs.docker.com/engine/swarm/secrets/): managing and protecting secrets in Swarm, distinct from local file-backed Compose.
+- Docker Docs — [Set environment variables within containers](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): risks and limits of `environment` and `env_file`.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/) and [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): validating the model and cleaning up the stack.

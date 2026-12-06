@@ -1,42 +1,42 @@
-# Dùng cache mount cho trình quản lý gói hoặc công cụ biên dịch
+# Using Cache Mounts for Package Managers or Compilers
 
-Trong chương **Build image, tối ưu cache và tổ chức multi-stage build**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi build image, trình quản lý gói và công cụ biên dịch thường tải dependency hoặc tạo artifact trung gian. Nếu các dữ liệu này phải tải lại sau mỗi lần build, thời gian build có thể tăng đáng kể.
+In the **Image Build, Cache Optimization, and Multi-Stage Build Organization** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. During image builds, package managers and compilers frequently download dependencies or generate intermediate artifacts. If this data must be re-downloaded on every build, build times can grow significantly.
 
-BuildKit cung cấp **cache mount** thông qua `RUN --mount=type=cache`. Cache mount cho phép một bước build dùng lại dữ liệu như package download, dependency repository, compiler cache hoặc object file giữa nhiều lần chạy. Dữ liệu cache được lưu ở builder và không trở thành nội dung của image layer chỉ vì được ghi vào mount đó. Nhờ vậy, bước `RUN` vẫn có thể chạy lại khi source code thay đổi nhưng không nhất thiết phải tải lại toàn bộ dependency.
+BuildKit provides **cache mounts** via `RUN --mount=type=cache`. A cache mount lets a build step reuse data such as package downloads, dependency repositories, compiler caches, or object files across multiple runs. Cached data is stored on the builder and does not become part of the image layer simply because it was written into that mount. As a result, a `RUN` step can still rerun when source code changes without necessarily re-downloading all dependencies.
 
-## 1. Phân biệt layer cache và cache mount
+## 1. Distinguishing Layer Cache from Cache Mounts
 
-Docker build có nhiều cơ chế cache với mục đích khác nhau. Hai cơ chế thường bị nhầm là **layer/build cache** và **cache mount**.
+Docker builds involve multiple caching mechanisms with different purposes. Two mechanisms often confused are **layer/build cache** and **cache mounts**.
 
-- **Layer cache** cho phép builder bỏ qua một bước build nếu chỉ thị và các đầu vào liên quan không thay đổi. Ví dụ, nếu `package-lock.json` không đổi, builder có thể tái sử dụng kết quả bước `RUN npm ci`.
-- **Cache mount** cung cấp một thư mục cache có thể dùng lại khi bước `RUN` thực sự phải chạy lại. Ví dụ, khi source code thay đổi, bước build chạy lại nhưng npm vẫn có thể dùng các package đã tải trong cache.
+- **Layer cache** lets the builder skip a build step if the instruction and relevant inputs have not changed. For example, if `package-lock.json` is unchanged, the builder can reuse the result of `RUN npm ci`.
+- **Cache mount** provides a reusable cache directory when a `RUN` step actually has to execute again. For example, when source code changes, the build step reruns, yet npm can still use already-downloaded packages from the cache.
 
 ```mermaid
 flowchart TD
-    A[Dockerfile và build context] --> B{Đầu vào bước RUN có thay đổi?}
-    B -->|Không| C[Layer cache hit: bỏ qua RUN]
-    B -->|Có| D[Chạy lại RUN]
-    D --> E[Cache mount được gắn vào target]
-    E --> F[Package manager đọc cache cũ]
-    F --> G[Chỉ tải hoặc biên dịch phần còn thiếu]
-    G --> H[Image layer ghi kết quả ngoài cache mount]
+    A[Dockerfile and build context] --> B{Did RUN step inputs change?}
+    B -->|No| C[Layer cache hit: skip RUN]
+    B -->|Yes| D[Rerun RUN]
+    D --> E[Cache mount attached at target]
+    E --> F[Package manager reads prior cache]
+    F --> G[Download or compile only missing parts]
+    G --> H[Image layer records outputs outside cache mount]
 ```
 
-Ví dụ: nếu Dockerfile sao chép toàn bộ source trước khi cài dependency, một thay đổi nhỏ trong source có thể làm bước cài dependency mất layer cache. Sắp xếp `COPY` file khai báo dependency trước giúp giữ layer cache khi manifest không đổi. Cache mount bổ sung khả năng tái sử dụng package đã tải khi bước cài đặt vẫn phải thực thi.
+For instance, if a Dockerfile copies all source code before installing dependencies, a small source edit can cause the dependency installation step to lose layer cache. Ordering `COPY` of dependency manifests first preserves layer cache when manifests do not change. Cache mounts complement this by reusing downloaded packages when the install step still has to run.
 
-| Tiêu chí | Layer cache | Cache mount |
+| Criterion | Layer Cache | Cache Mount |
 | --- | --- | --- |
-| Cách hoạt động | Tái sử dụng kết quả của một bước build | Giữ dữ liệu trong thư mục cache để bước build dùng lại |
-| Khi được dùng | Khi builder xác định bước có thể được cache | Khi `RUN` thực thi và mount cache được gắn |
-| Dữ liệu lưu ở đâu | Build cache của builder | Cache storage do BuildKit quản lý |
-| Có đi vào image không? | Kết quả bước được cache có thể là layer image | Nội dung ghi trong cache mount không được commit như nội dung của layer đó |
-| Ví dụ | Bỏ qua `npm ci` khi lockfile và đầu vào không đổi | Dùng lại package tarball khi `npm ci` phải chạy lại |
+| How it works | Reuses the result of a build step | Retains data in a cache directory for build steps to reuse |
+| When used | When the builder determines the step can be cached | When `RUN` executes and the cache mount is attached |
+| Where data is stored | Builder's build cache | Cache storage managed by BuildKit |
+| Included in the image? | Cached step result can be an image layer | Contents written inside the cache mount are not committed as part of that layer |
+| Example | Skipping `npm ci` when lockfile and inputs are unchanged | Reusing package tarballs when `npm ci` must rerun |
 
-Hai cơ chế bổ sung cho nhau. Dockerfile tốt thường tối ưu thứ tự layer cache và dùng cache mount cho những dữ liệu trung gian có thể tái tạo.
+The two mechanisms complement each other. A good Dockerfile optimizes layer cache ordering and uses cache mounts for regenerable intermediate data.
 
-## 2. Cú pháp `RUN --mount=type=cache`
+## 2. Syntax of `RUN --mount=type=cache`
 
-Cache mount được khai báo ngay trong chỉ thị `RUN`:
+A cache mount is declared directly on a `RUN` instruction:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -44,63 +44,63 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install -r requirements.txt
 ```
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `type=cache` | Chọn loại mount là cache do BuildKit quản lý |
-| `target` | Đường dẫn bên trong môi trường thực thi `RUN` nơi cache được gắn |
-| `id` | Định danh cache; nếu không khai báo, mặc định thường dựa trên target |
-| `sharing` | Quy định cách nhiều build cùng dùng cache: `shared`, `private` hoặc `locked` |
-| `uid`, `gid` | UID và GID sở hữu thư mục cache khi được tạo |
-| `mode` | Quyền truy cập của thư mục cache khi được tạo |
+| `type=cache` | Selects a cache mount managed by BuildKit |
+| `target` | Path inside the `RUN` execution environment where the cache is mounted |
+| `id` | Cache identifier; if omitted, defaults based on `target` |
+| `sharing` | Controls how concurrent builds share the cache: `shared`, `private`, or `locked` |
+| `uid`, `gid` | UID and GID owning the cache directory when created |
+| `mode` | File permissions of the cache directory when created |
 
-Ví dụ khai báo id và chế độ chia sẻ:
+Example specifying `id` and sharing mode:
 
 ```dockerfile
 RUN --mount=type=cache,id=pip-wheel-cache,target=/root/.cache/pip,sharing=locked \
     python -m pip install -r requirements.txt
 ```
 
-`target` phải là đường dẫn mà công cụ thực sự sử dụng. Nếu mount cache vào `/root/.cache/pip` nhưng pip đang dùng một cache directory khác, cache mount sẽ không mang lại hiệu quả như mong muốn. Có thể cấu hình công cụ bằng biến môi trường hoặc tham số dòng lệnh để hai đường dẫn khớp nhau.
+`target` must match the path the tool actually uses. If you mount cache at `/root/.cache/pip` while pip is configured to use a different cache directory, the cache mount will not deliver the intended effect. You can configure the tool via environment variables or CLI flags so both paths align.
 
-### Chọn `id` cho cache
+### Choosing a Cache `id`
 
-`id` cho phép tách cache theo dự án, công cụ, phiên bản hoặc kiến trúc. Ví dụ:
+`id` lets you isolate caches by project, tool, version, or architecture. Example:
 
 ```dockerfile
 RUN --mount=type=cache,id=orders-api-npm,target=/root/.npm \
     npm ci
 ```
 
-Một cache dùng chung có thể tiết kiệm dung lượng nếu nhiều build thực sự tương thích. Tuy nhiên, tách cache theo toolchain hoặc nền tảng có thể tránh xung đột giữa các phiên bản compiler, định dạng cache hoặc kiến trúc CPU. Khi thiết kế id, hãy chọn quy ước dễ hiểu và tránh tạo quá nhiều cache không cần thiết.
+A shared cache can save disk space if builds are genuinely compatible. However, separating caches by toolchain or platform avoids conflicts across compiler versions, cache formats, or CPU architectures. When designing IDs, choose clear conventions and avoid creating excessive redundant caches.
 
-### Chọn `sharing`
+### Choosing `sharing`
 
-BuildKit hỗ trợ ba chế độ chia sẻ chính:
+BuildKit supports three main sharing modes:
 
-- `shared`: nhiều build có thể cùng sử dụng một cache. Đây là giá trị mặc định.
-- `private`: nếu có nhiều build đồng thời, mỗi build có thể nhận một cache riêng thay vì cùng ghi vào một cache đang được dùng.
-- `locked`: build khác phải chờ cho tới khi cache được giải phóng. Hữu ích với công cụ không an toàn khi nhiều tiến trình cùng thao tác trên một cache.
+- `shared`: multiple builds can use the same cache concurrently. This is the default.
+- `private`: when concurrent builds occur, each build can receive a separate cache instead of writing into one currently in use.
+- `locked`: other builds must wait until the cache is released. Useful for tools that are unsafe when multiple processes access one cache simultaneously.
 
-Ví dụ, cache APT thường dùng `sharing=locked` vì thao tác package database và cache của APT cần tránh nhiều tiến trình cập nhật đồng thời. Với npm hoặc pip, chế độ chia sẻ phù hợp phụ thuộc hành vi công cụ và cách builder tổ chức các build đồng thời.
+For example, APT caches commonly use `sharing=locked` because APT package database and cache operations must avoid concurrent updates. For npm or pip, the suitable sharing mode depends on tool behavior and how the builder schedules concurrent builds.
 
-### Quyền sở hữu cache
+### Cache Ownership
 
-Cache mount được tạo với quyền mặc định phù hợp cho user root trong nhiều ví dụ. Nếu bước `RUN` chạy bằng user không đặc quyền, có thể chỉ định `uid`, `gid` và `mode` để user đó đọc/ghi được cache:
+Cache mounts are created with default permissions suited for root in many examples. If a `RUN` step runs as a non-privileged user, specify `uid`, `gid`, and `mode` so that user can read and write the cache:
 
 ```dockerfile
 RUN --mount=type=cache,target=/home/app/.cache/pip,uid=10001,gid=10001,mode=0755 \
     python -m pip install -r requirements.txt
 ```
 
-Đường dẫn và quyền phải phù hợp với user thực tế của bước build. Không nên chuyển toàn bộ thao tác build sang root chỉ để giải quyết một cache directory sai quyền.
+Path and permissions must match the actual user of the build step. Do not switch the entire build back to root solely to work around a cache directory permission mismatch.
 
-## 3. Cache mount không phải dữ liệu đầu ra của image
+## 3. Cache Mounts Are Not Image Output Data
 
-Cache mount chỉ tồn tại trong thời gian thực thi bước `RUN` và được BuildKit quản lý bên ngoài filesystem layer thông thường. File được ghi vào cache mount không tự động xuất hiện trong image cuối cùng.
+A cache mount exists only during the execution of the `RUN` step and is managed by BuildKit outside standard filesystem layers. Files written into a cache mount do not automatically appear in the final image.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -115,13 +115,13 @@ COPY . .
 RUN npm run build
 ```
 
-Trong ví dụ, package download được giữ trong cache `/root/.npm`. `node_modules` được tạo bởi `npm ci` ở đường dẫn thông thường `/app/node_modules`, nằm ngoài cache mount và có thể trở thành nội dung của layer. Nếu đặt cache mount trực tiếp lên `/app/node_modules`, nội dung node_modules có thể chỉ tồn tại trong cache builder và không có trong image cuối, trừ khi quy trình build sao chép artifact ra một đường dẫn bình thường trước khi kết thúc bước `RUN`.
+In this example, downloaded packages stay in the `/root/.npm` cache. `node_modules` is created by `npm ci` at the normal path `/app/node_modules`, outside the cache mount, and becomes part of the layer's contents. If you place a cache mount directly on `/app/node_modules`, `node_modules` contents would live only in the builder cache and be absent from the final image unless the build copies artifacts out to a regular path before the `RUN` step finishes.
 
-Nguyên tắc quan trọng: **cache chỉ giúp tăng tốc, không được là nơi duy nhất lưu dữ liệu bắt buộc để image chạy**. Nếu builder xóa cache, build vẫn phải có khả năng tái tạo dependency hoặc artifact từ nguồn đã khai báo.
+Important rule: **a cache only accelerates builds; it must never be the sole location storing data required for the image to run**. If the builder clears the cache, the build must still be able to reconstruct dependencies or artifacts from declared sources.
 
-## 4. Dùng cache mount cho APT
+## 4. Using Cache Mounts for APT
 
-APT lưu package archive và metadata danh sách package. Trong một image Ubuntu hoặc Debian, có thể mount các thư mục cache của APT:
+APT stores downloaded package archives and package list metadata. In an Ubuntu or Debian image, you can mount APT's cache directories:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -136,20 +136,20 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
        ca-certificates curl git
 ```
 
-Trong ví dụ:
+In this example:
 
-- `/var/cache/apt` chứa package archive được tải xuống.
-- `/var/lib/apt/lists` chứa metadata package được lấy từ repository.
-- `sharing=locked` tránh nhiều build cùng cập nhật dữ liệu APT trên một cache tại cùng thời điểm.
-- File cấu hình `docker-clean` được gỡ để APT không tự xóa package archive cache sau khi cài đặt.
+- `/var/cache/apt` holds downloaded package archives.
+- `/var/lib/apt/lists` holds package metadata fetched from repositories.
+- `sharing=locked` prevents multiple builds from updating APT data on the same cache simultaneously.
+- Removing `docker-clean` prevents APT from automatically deleting downloaded package archive caches after installation.
 
-Với cache mount, việc xóa `/var/lib/apt/lists/*` trong bước `RUN` cần được cân nhắc theo mục đích. Nếu thư mục này là cache mount, thao tác xóa sẽ xóa dữ liệu trong cache mount và làm giảm khả năng tái sử dụng metadata ở lần build sau. Khi dùng mẫu cache mount APT, có thể bỏ bước xóa danh sách trong cùng lệnh để cache giữ lại metadata; dữ liệu này vẫn nằm trong cache builder chứ không đi vào image layer. Nếu không dùng cache mount cho lists, cách xóa danh sách sau cài đặt vẫn hữu ích để giảm kích thước image.
+With cache mounts, deleting `/var/lib/apt/lists/*` inside the `RUN` step should be reconsidered based on intent. If that directory is a cache mount, deleting it wipes cached data and reduces metadata reuse in future builds. When using the APT cache mount pattern, you can omit deleting the lists in the same command so the cache preserves metadata; this data stays in the builder cache rather than entering the image layer. If not using a cache mount for lists, deleting them after installation remains useful for shrinking image size.
 
-Không nên cache toàn bộ `/var/lib/dpkg` hoặc trạng thái database package như một cách tăng tốc tùy tiện. APT cần giữ tính nhất quán giữa package database, metadata và package archive. Dùng đúng các thư mục cache mà package manager hỗ trợ.
+Do not arbitrarily cache all of `/var/lib/dpkg` or package database state as a shortcut. APT must maintain consistency between the package database, metadata, and package archives. Mount only the cache directories supported by the package manager.
 
-## 5. Dùng cache mount cho npm
+## 5. Using Cache Mounts for npm
 
-npm lưu package tarball và metadata trong cache directory. Với image Node.js chạy bằng root, cache mặc định thường ở `/root/.npm`.
+npm stores package tarballs and metadata in a cache directory. In Node.js images running as root, the default cache is typically `/root/.npm`.
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -164,13 +164,13 @@ COPY . .
 RUN npm run build
 ```
 
-`npm ci` cài dependency theo lockfile và phù hợp với build tự động. Cache mount giữ package đã tải để giảm lượng tải mạng ở lần build sau. Khi `package-lock.json` không đổi, layer cache có thể giúp bỏ qua hoàn toàn `npm ci`; khi source thay đổi làm bước build chạy lại, npm cache vẫn có thể được tận dụng.
+`npm ci` installs dependencies according to the lockfile and is suited for automated builds. The cache mount retains downloaded packages to reduce network traffic on subsequent builds. When `package-lock.json` is unchanged, layer caching can skip `npm ci` altogether; when source changes force the step to rerun, the npm cache can still be leveraged.
 
-Nếu build bằng user không phải root, npm cache có thể nằm ở home directory khác. Hãy xác định đường dẫn thực tế bằng `npm config get cache` và mount đúng vị trí. Không nên mount cache root vào thư mục cache của user khác nếu quyền sở hữu không phù hợp.
+If building as a non-root user, the npm cache may reside in another home directory. Check the actual path using `npm config get cache` and mount the exact location. Do not mount the root cache into a non-root user's cache directory if ownership does not match.
 
-## 6. Dùng cache mount cho pip
+## 6. Using Cache Mounts for pip
 
-pip có thể lưu wheel và package download trong cache directory. Có thể cấu hình đường dẫn tường minh để dễ gắn cache:
+pip can store wheels and package downloads in a cache directory. You can configure an explicit path to simplify mounting:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -184,7 +184,7 @@ RUN --mount=type=cache,id=orders-api-pip,target=/root/.cache/pip \
 COPY . .
 ```
 
-Trong ví dụ, pip cache được lưu ở `/root/.cache/pip`, còn package đã cài đặt được ghi vào `/install`. Cache mount không chứa kết quả cài đặt cuối cùng vì `/install` nằm ngoài mount. Với multi-stage build, có thể sao chép `/install` sang stage runtime:
+In this example, the pip cache resides at `/root/.cache/pip`, while installed packages are written to `/install`. The cache mount does not hold the final installed output because `/install` lies outside the mount. In a multi-stage build, `/install` can be copied into the runtime stage:
 
 ```dockerfile
 FROM python:3.12-slim AS runtime
@@ -194,13 +194,13 @@ COPY --from=build /app/ /app/
 CMD ["python", "app.py"]
 ```
 
-Đường dẫn cài đặt cần phù hợp với cách package được cài và phiên bản Python của runtime. Nếu cần biên dịch native extension, stage build phải có compiler và header cần thiết; stage runtime chỉ cần các thư viện runtime tương ứng.
+Installation paths must match how packages are installed and the runtime Python version. If native extensions need compiling, the build stage must have the required compiler and headers; the runtime stage needs only the corresponding runtime libraries.
 
-## 7. Dùng cache mount cho Maven và Gradle
+## 7. Using Cache Mounts for Maven and Gradle
 
 ### Maven
 
-Maven lưu dependency trong local repository, thường ở `~/.m2/repository`. Có thể mount thư mục `.m2`:
+Maven stores dependencies in a local repository, usually `~/.m2/repository`. You can mount the `.m2` directory:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -216,11 +216,11 @@ RUN --mount=type=cache,id=orders-api-maven,target=/root/.m2 \
     mvn -B package -DskipTests
 ```
 
-Cache mount giữ các dependency Maven đã tải. Khi source thay đổi, Maven vẫn có thể sử dụng local repository cache thay vì tải lại mọi dependency. Lệnh `dependency:go-offline` cố gắng tải trước dependency và plugin cần thiết, nhưng không bảo đảm mọi plugin hoặc profile tùy điều kiện đều đã có sẵn; bước build cuối vẫn cần xử lý dependency còn thiếu.
+The cache mount keeps downloaded Maven dependencies. When source changes, Maven can reuse the local repository cache instead of re-downloading all dependencies. `dependency:go-offline` attempts to pre-download dependencies and plugins, though not all conditional plugins or profiles are guaranteed to be resolved upfront; the final build step still handles any missing dependencies.
 
 ### Gradle
 
-Gradle lưu dependency, wrapper distribution và một số dữ liệu build trong Gradle user home, mặc định thường là `~/.gradle`. Có thể gắn cache ở thư mục này:
+Gradle stores dependencies, wrapper distributions, and build data in the Gradle user home, defaulting to `~/.gradle`. You can mount the cache there:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -238,16 +238,16 @@ RUN --mount=type=cache,id=orders-api-gradle,target=/home/gradle/.gradle,uid=1000
     ./gradlew --no-daemon build
 ```
 
-Ví dụ giả định user `gradle` trong image có UID/GID 1000 và dự án dùng các file cấu hình đã liệt kê. Cần điều chỉnh theo image nền và cấu trúc dự án thực tế. Không đưa thư mục output bắt buộc duy nhất vào cache mount; artifact cần sao chép sang stage runtime phải được tạo ở đường dẫn nằm ngoài cache mount, chẳng hạn `build/libs` trong workspace.
+This example assumes the `gradle` user in the image has UID/GID 1000 and the project uses the listed config files. Adjust for your actual base image and project layout. Do not put the sole required output directory inside a cache mount; artifacts copied to the runtime stage must be written to paths outside the cache mount, such as `build/libs` in the workspace.
 
-## 8. Dùng cache mount cho Go
+## 8. Using Cache Mounts for Go
 
-Go thường sử dụng hai vùng cache chính:
+Go typically uses two main cache areas:
 
-- Module cache, mặc định thường là `/go/pkg/mod` trong image Go chính thức.
-- Build cache, thường nằm trong `GOCACHE`, mặc định dưới thư mục cache của user.
+- Module cache, usually defaulting to `/go/pkg/mod` in official Go images.
+- Build cache, stored in `GOCACHE`, usually under the user's cache directory.
 
-Có thể mount riêng hai vùng:
+Both areas can be mounted separately:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -265,15 +265,15 @@ RUN --mount=type=cache,id=orders-api-go-mod,target=/go/pkg/mod \
     && CGO_ENABLED=0 go build -o /out/orders-api ./cmd/orders-api
 ```
 
-Trong ví dụ, `/out/orders-api` là output nằm ngoài các cache mount nên có thể được dùng ở stage sau. `go mod download` sử dụng module cache; `go build` sử dụng cả module cache và build cache. Khi source thay đổi, Go có thể biên dịch lại phần bị ảnh hưởng và tái sử dụng kết quả build còn hợp lệ.
+In this example, `/out/orders-api` is output outside the cache mounts so it can be used in a later stage. `go mod download` uses the module cache; `go build` uses both the module cache and build cache. When source changes, Go can recompile affected packages and reuse still-valid build results.
 
-Nếu build cần CGO, toolchain C và thư viện hệ thống phải tương thích với target. Cache object không thay thế việc cung cấp compiler hoặc dependency hệ thống cần thiết.
+If the build requires CGO, the C toolchain and system libraries must match the target. Object caching does not substitute for providing the required compiler or system dependencies.
 
-## 9. Dùng cache mount cho Rust và compiler cache
+## 9. Using Cache Mounts for Rust and Compiler Caches
 
 ### Cargo
 
-Cargo thường lưu registry index, package archive và git checkout dưới Cargo home; thư mục `target` chứa artifact build. Có thể cache riêng các vùng này:
+Cargo typically stores its registry index, package archives, and git checkouts under Cargo home; the `target` directory holds build artifacts. You can cache these separately:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -292,9 +292,9 @@ RUN --mount=type=cache,id=orders-api-cargo-registry,target=/usr/local/cargo/regi
     cargo build --release
 ```
 
-Trong ví dụ, `target` là cache của artifact trung gian Cargo; vì vậy executable được tạo trong `/app/target/release` nằm trong cache mount. Nếu cần đưa binary vào image cuối, hãy sao chép nó ra một đường dẫn không phải cache mount ngay trong cùng bước `RUN`, hoặc dùng chiến lược build khác để artifact được lưu trong stage filesystem.
+In this example, `target` is a cache for intermediate Cargo artifacts; consequently, the compiled executable in `/app/target/release` resides inside the cache mount. If you need to bring the binary into the final image, copy it out to a non-cache-mount path in the same `RUN` step, or use a build strategy where artifacts are saved in the stage filesystem.
 
-Ví dụ điều chỉnh để lưu binary ra `/out`:
+Adjusted example saving the binary to `/out`:
 
 ```dockerfile
 RUN --mount=type=cache,id=orders-api-cargo-registry,target=/usr/local/cargo/registry \
@@ -305,11 +305,11 @@ RUN --mount=type=cache,id=orders-api-cargo-registry,target=/usr/local/cargo/regi
     && cp /app/target/release/orders-api /out/orders-api
 ```
 
-`/out/orders-api` nằm ngoài cache mount và được lưu trong layer của build stage, nên stage runtime có thể dùng `COPY --from=build /out/orders-api /usr/local/bin/orders-api`. Tên executable và thư mục source cần khớp với project.
+`/out/orders-api` sits outside the cache mount and is saved in the build stage's layer, so the runtime stage can run `COPY --from=build /out/orders-api /usr/local/bin/orders-api`. Executable name and source directory must match the project.
 
-### ccache cho C/C++
+### ccache for C/C++
 
-Compiler cache như `ccache` lưu kết quả biên dịch để có thể tái sử dụng khi source và tham số biên dịch tương thích. Ví dụ:
+A compiler cache like `ccache` saves compilation results for reuse when source and compiler flags match. Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -327,39 +327,39 @@ RUN --mount=type=cache,id=orders-api-ccache,target=/root/.cache/ccache \
     && cmake --build build --parallel
 ```
 
-Ví dụ giả định dự án dùng CMake và có cấu hình compiler launcher tương thích. `ccache` chỉ có thể tái sử dụng object khi compiler, flags, header và các đầu vào liên quan khớp theo cơ chế kiểm tra của nó. Nếu thay đổi compiler hoặc toolchain, nên tách cache id để tránh dùng chung dữ liệu không phù hợp.
+The example assumes the project uses CMake and compatible compiler launcher settings. `ccache` reuses object files only when compiler, flags, headers, and related inputs match according to its checks. If you change compilers or toolchains, separate cache IDs to avoid sharing incompatible data.
 
-## 10. Chọn cache target theo trình quản lý gói
+## 10. Choosing Cache Targets by Package Manager
 
-Trước khi thêm cache mount, cần xác định công cụ lưu cache ở đâu và cache đó chứa loại dữ liệu nào. Có thể dùng lệnh cấu hình hoặc biến môi trường của công cụ để kiểm tra.
+Before adding a cache mount, determine where the tool stores its cache and what data that cache holds. You can run the tool's config commands or inspect environment variables to verify.
 
-| Công cụ | Thư mục cache thường gặp | Nội dung có thể tái sử dụng |
+| Tool | Common Cache Directories | Reusable Contents |
 | --- | --- | --- |
-| APT | `/var/cache/apt`, `/var/lib/apt/lists` | Package archive và metadata repository |
-| npm | `~/.npm` | Package tarball và metadata |
-| pip | `~/.cache/pip` | HTTP response và wheel/package cache |
-| Maven | `~/.m2/repository` | Dependency và plugin đã tải |
-| Gradle | `~/.gradle` | Dependency, wrapper và build cache của Gradle |
-| Go | `/go/pkg/mod`, `GOCACHE` | Module download và kết quả build |
-| Cargo | `~/.cargo/registry`, `~/.cargo/git`, `CARGO_TARGET_DIR` | Registry, Git dependency và artifact build |
-| ccache | Giá trị `CCACHE_DIR` | Kết quả biên dịch có thể tái sử dụng |
+| APT | `/var/cache/apt`, `/var/lib/apt/lists` | Package archives and repository metadata |
+| npm | `~/.npm` | Package tarballs and metadata |
+| pip | `~/.cache/pip` | HTTP responses and wheel/package caches |
+| Maven | `~/.m2/repository` | Downloaded dependencies and plugins |
+| Gradle | `~/.gradle` | Dependencies, wrapper, and Gradle build cache |
+| Go | `/go/pkg/mod`, `GOCACHE` | Module downloads and build results |
+| Cargo | `~/.cargo/registry`, `~/.cargo/git`, `CARGO_TARGET_DIR` | Registry, Git dependencies, and build artifacts |
+| ccache | Value of `CCACHE_DIR` | Reusable compilation outputs |
 
-Đường dẫn mặc định phụ thuộc user, image nền và cấu hình công cụ. Hãy kiểm tra bên trong đúng stage build, đặc biệt khi dùng `USER` hoặc image nền đã đổi home directory.
+Default paths depend on the user, base image, and tool configuration. Verify inside the exact build stage, especially when using `USER` or base images that alter the home directory.
 
-## 11. Tổ chức cache trong multi-stage build
+## 11. Organizing Caches in Multi-Stage Builds
 
-Cache mount thường được dùng ở stage build, nơi có compiler và package manager. Stage runtime chỉ nhận artifact cần chạy, không cần nhận package download cache hoặc compiler cache.
+Cache mounts are usually used in the build stage, where compilers and package managers live. The runtime stage receives only runnable artifacts and should not receive package download caches or compiler caches.
 
 ```mermaid
 flowchart TD
     A[Build stage] --> B[Package manager / compiler]
     C[BuildKit cache mount] <--> B
-    B --> D[Artifact trong filesystem stage]
+    B --> D[Artifact in stage filesystem]
     D --> E[COPY --from=build]
-    E --> F[Runtime stage gọn nhẹ]
+    E --> F[Lean runtime stage]
 ```
 
-Ví dụ Node.js:
+Node.js example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -377,35 +377,35 @@ FROM nginx:alpine AS runtime
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ```
 
-Cache npm chỉ được sử dụng trong stage build. Stage runtime nhận thư mục `dist` đã build và không chứa package manager cache. Điều này giúp giảm kích thước image cuối và giảm số thành phần không cần thiết trong môi trường chạy.
+The npm cache is used only inside the `build` stage. The `runtime` stage receives the built `dist` folder without any package manager cache. This shrinks the final image and reduces unneeded components in the runtime environment.
 
-Khi cần kiểm tra cache, hãy nhớ cache mount được quản lý bởi builder. Chuyển sang builder khác, dùng máy CI khác hoặc xóa build cache có thể khiến cache mount trống. Image vẫn phải build được khi cache rỗng.
+When testing caches, remember cache mounts are managed by the builder. Switching builders, running on a different CI machine, or pruning build caches can leave cache mounts empty. The image must still build cleanly when the cache is empty.
 
-## 12. Cache, tính đúng đắn và khả năng build khi cache rỗng
+## 12. Caching, Correctness, and Building with an Empty Cache
 
-Cache mount là dữ liệu tăng tốc có thể bị xóa hoặc thu gom. BuildKit có thể loại bỏ cache khi cần dung lượng; người vận hành cũng có thể prune cache. Do đó:
+Cache mounts are acceleration data that can be evicted or garbage-collected. BuildKit may reclaim cache space when needed; operators can also prune caches. Therefore:
 
-- Không lưu source code duy nhất, file cấu hình bắt buộc hoặc artifact cuối cùng chỉ trong cache mount.
-- Không giả định cache luôn tồn tại giữa các máy hoặc builder.
-- Package manager và compiler phải có khả năng tải hoặc tạo lại dữ liệu khi cache rỗng.
-- Không dùng cache để thay thế lockfile, version pinning hoặc khai báo dependency.
-- Kiểm tra build trên builder mới hoặc sau khi cache bị xóa để xác nhận tính độc lập.
+- Never store unique source code, mandatory configuration files, or final artifacts solely inside a cache mount.
+- Do not assume caches persist across machines or builders.
+- Package managers and compilers must be able to fetch or regenerate data when the cache is empty.
+- Do not use caches to replace lockfiles, version pinning, or dependency declarations.
+- Test builds on a fresh builder or after pruning cache to confirm independence.
 
-Layer cache và cache mount cũng có hành vi khác nhau khi dùng `--no-cache`. Tùy chọn này yêu cầu builder không tái sử dụng kết quả layer cache cho build; cache mount là vùng lưu trữ riêng và có thể vẫn chứa dữ liệu được tích lũy từ lần trước. Không nên dựa vào `--no-cache` như một cách xóa sạch mọi cache mount. Khi cần kiểm thử cache lạnh, dùng builder/cache mới hoặc prune cache phù hợp rồi xác minh lại.
+Layer cache and cache mounts also behave differently with `--no-cache`. That option instructs the builder not to reuse layer cache results for the build; cache mounts are separate storage and may still hold accumulated data from earlier runs. Do not rely on `--no-cache` as a way to wipe every cache mount. When you need to test a cold cache, use a fresh builder/cache or prune the cache appropriately and re-verify.
 
-### Cache mount và build song song
+### Cache Mounts and Parallel Builds
 
-Nếu nhiều build cùng ghi vào một cache, cần chọn `sharing` theo tính an toàn của công cụ. `shared` có thể cho phép thao tác đồng thời; `locked` tuần tự hóa quyền sử dụng; `private` tách cache cho các build cạnh tranh. Một cache bị ghi đồng thời không an toàn có thể hỏng hoặc làm build thất bại. Hãy xem tài liệu package manager và thử nghiệm với mức song song thực tế.
+If multiple builds write to the same cache concurrently, choose `sharing` based on the tool's concurrency safety. `shared` allows concurrent access; `locked` serializes access; `private` isolates caches for competing builds. Unsafe concurrent writes can corrupt a cache or break builds. Consult the package manager's documentation and test at your actual concurrency level.
 
-### Cache phụ thuộc kiến trúc và toolchain
+### Architecture- and Toolchain-Dependent Caches
 
-Một số cache chứa binary, object file hoặc kết quả biên dịch phụ thuộc kiến trúc CPU, hệ điều hành, compiler version hoặc flags. Nếu dùng chung cache giữa `linux/amd64` và `linux/arm64`, hoặc giữa hai toolchain không tương thích, có thể phát sinh lỗi hoặc tái sử dụng kết quả không phù hợp. Dùng `id` khác nhau theo platform/toolchain khi cần, ví dụ `ccache-linux-amd64-gcc14` và `ccache-linux-arm64-gcc14`.
+Some caches hold binaries, object files, or compilation outputs tied to CPU architecture, OS, compiler version, or flags. Sharing a cache between `linux/amd64` and `linux/arm64`, or between incompatible toolchains, can cause errors or reuse invalid outputs. Use distinct `id` values per platform/toolchain when needed, such as `ccache-linux-amd64-gcc14` and `ccache-linux-arm64-gcc14`.
 
-## 13. Bảo mật cache và thông tin xác thực
+## 13. Cache Security and Credentials
 
-Cache có thể chứa package nội bộ, source artifact, metadata repository hoặc dữ liệu riêng của tổ chức. Người có quyền truy cập builder có thể có khả năng đọc dữ liệu cache. Cần áp dụng chính sách phân quyền và cách ly cache phù hợp với môi trường.
+Caches can contain internal packages, source artifacts, repository metadata, or proprietary organizational data. Users with access to the builder may be able to read cached data. Apply access controls and cache isolation appropriate for the environment.
 
-Không ghi token, mật khẩu registry hoặc credential riêng vào cache mount hay Dockerfile. Khi build cần tải package từ registry riêng, dùng BuildKit secret hoặc SSH mount để cung cấp thông tin xác thực tạm thời:
+Do not write tokens, registry passwords, or private credentials into cache mounts or the Dockerfile. When a build needs to fetch packages from a private registry, use BuildKit secret or SSH mounts to supply temporary authentication:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -415,81 +415,81 @@ RUN --mount=type=secret,id=repo_token \
     python -m pip install -r requirements-private.txt
 ```
 
-Lệnh ví dụ cần được điều chỉnh để package manager thực sự nhận token theo cơ chế xác thực của repository. Tránh in token ra log, đưa token vào URL hoặc ghi nó vào file nằm ngoài secret mount. Secret mount không tự bảo vệ các package riêng đã tải vào cache; cần giới hạn quyền truy cập cache nếu các package đó có tính nhạy cảm.
+Adjust the example command so the package manager actually receives the token via the repository's authentication mechanism. Avoid printing tokens to logs, embedding them in URLs, or writing them to files outside the secret mount. Secret mounts do not automatically protect private packages downloaded into a cache; restrict cache access if those packages are sensitive.
 
-## 14. Quan sát và chẩn đoán cache mount
+## 14. Observing and Diagnosing Cache Mounts
 
-BuildKit có thể hiển thị các bước thực thi và thông tin cache qua log tiến trình chi tiết:
+BuildKit can display execution steps and cache status through detailed progress logs:
 
 ```bash
 docker buildx build --progress=plain --load -t cache-lab:dev .
 ```
 
-Với builder phù hợp, có thể xem dung lượng cache:
+With a supporting builder, you can inspect cache disk usage:
 
 ```bash
 docker buildx du
 docker buildx inspect --bootstrap
 ```
 
-Một số dấu hiệu và hướng điều tra:
+Common symptoms and investigation paths:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Build vẫn tải lại toàn bộ dependency | Mount sai target hoặc package manager dùng cache path khác | Kiểm tra cấu hình cache của công cụ và đường dẫn trong `target` |
-| Cache không được dùng sau khi đổi user | Cache nằm trong home directory khác hoặc không đủ quyền | Kiểm tra `HOME`, `uid`, `gid`, `mode` và user của bước `RUN` |
-| Build song song thỉnh thoảng lỗi | Công cụ không an toàn khi nhiều build cùng ghi cache | Thử `sharing=locked` hoặc tách `id` |
-| Build trên máy CI khác không có cache | Cache thuộc builder khác hoặc chưa được chia sẻ | Chấp nhận cache lạnh, dùng builder/cache phù hợp hoặc cơ chế cache export riêng |
-| Image cuối chứa cache ngoài ý muốn | Mount target đặt sai hoặc cache được sao chép ra filesystem thường | Kiểm tra `target`, `COPY` và lệnh build/output |
-| Build lỗi sau khi prune cache | Quy trình phụ thuộc dữ liệu cache như dữ liệu bắt buộc | Sửa build để có thể tái tạo cache từ dependency khai báo |
+| Build still re-downloads all dependencies | Wrong `target` mounted or package manager uses a different cache path | Check tool cache configuration and the `target` path |
+| Cache unused after switching user | Cache sits in a different home directory or lacks permissions | Check `HOME`, `uid`, `gid`, `mode`, and the `RUN` step's user |
+| Parallel builds intermittently fail | Tool is unsafe when multiple builds write the cache concurrently | Try `sharing=locked` or separate `id` values |
+| Builds on another CI runner lack cache | Cache belongs to another builder or is unshared | Expect a cold cache, use an appropriate builder/cache, or use a separate cache export mechanism |
+| Final image unexpectedly contains cache | Mount `target` placed incorrectly or cache copied to regular filesystem | Inspect `target`, `COPY`, and build/output commands |
+| Build fails after pruning cache | Workflow treats cached data as mandatory input | Fix the build so cache can be regenerated from declared dependencies |
 
-Để xác nhận cache thực sự có ích, chạy cùng một build hai lần và so sánh log, thời gian tải dependency hoặc lượng dữ liệu tải xuống. Lần đầu thường tạo cache; lần sau có thể tái sử dụng. Thử thay đổi source mà không đổi lockfile để quan sát layer cache và cache mount hoạt động khác nhau.
+To verify whether caching truly helps, run the same build twice and compare logs, dependency download durations, or transferred data volume. The first run populates the cache; the second can reuse it. Try editing source without changing the lockfile to observe how layer caching and cache mounts operate differently.
 
-## 15. Dọn dẹp cache có kiểm soát
+## 15. Controlled Cache Cleanup
 
-Cache mount không phải dữ liệu ứng dụng cần backup. Khi builder thiếu dung lượng, có thể xem dung lượng và dọn build cache theo chính sách:
+Cache mounts are not application data that requires backup. When a builder runs low on disk space, inspect usage and prune build cache per policy:
 
 ```bash
 docker buildx du
 docker buildx prune
 ```
 
-`docker buildx prune` có thể xóa dữ liệu cache thuộc builder hiện tại, bao gồm dữ liệu có ích cho các dự án khác. Hãy kiểm tra phạm vi, xác nhận builder đang được chọn và cân nhắc ảnh hưởng trước khi chạy trong môi trường dùng chung. Sau khi prune, build phải có thể tải lại dependency hoặc tạo lại compiler cache.
+`docker buildx prune` can remove cache data belonging to the current builder, including data useful to other projects. Check scope, confirm the selected builder, and consider impact before running in shared environments. After pruning, builds must still be able to re-download dependencies or rebuild compiler caches.
 
-Không dùng cache mount để lưu file upload, database, artifact cần bàn giao hoặc dữ liệu duy nhất của ứng dụng. Các dữ liệu đó cần nằm trong image layer phù hợp, artifact store, volume hoặc hệ thống lưu trữ riêng theo vòng đời mong muốn.
+Do not use cache mounts to store uploads, databases, deliverable artifacts, or unique application data. Such data belongs in appropriate image layers, artifact stores, volumes, or dedicated storage systems aligned with their lifecycle.
 
-## 16. Checklist thiết kế cache mount
+## 16. Cache Mount Design Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| Công cụ lưu cache ở đâu? | Xác định đúng thư mục bằng cấu hình hoặc lệnh của package manager/compiler |
-| Cache có phải đầu ra bắt buộc không? | Nếu cần đưa vào image, ghi artifact ra ngoài mount |
-| Layer cache đã được tối ưu chưa? | Sao chép manifest/lockfile trước source khi phù hợp |
-| Có cần `id` riêng không? | Tách dự án, kiến trúc hoặc toolchain khi dữ liệu không tương thích |
-| Build chạy đồng thời không? | Chọn `shared`, `private` hoặc `locked` theo hành vi công cụ |
-| User có quyền truy cập cache không? | Kiểm tra `HOME`, `uid`, `gid` và `mode` |
-| Cache có chứa dữ liệu nhạy cảm không? | Giới hạn truy cập và dùng secret mount cho credential |
-| Build có chạy được khi cache rỗng không? | Thử trên builder mới hoặc sau khi dọn cache |
-| Cache có làm image phình ra không? | Kiểm tra mount target và artifact được sao chép vào stage cuối |
+| Where does the tool store its cache? | Identify the exact directory via package manager/compiler config or commands |
+| Is the cache a required output? | If needed in the image, write artifacts outside the mount |
+| Is layer caching already optimized? | Copy manifests/lockfiles before source where appropriate |
+| Is a separate `id` needed? | Separate projects, architectures, or toolchains when data is incompatible |
+| Do builds run concurrently? | Choose `shared`, `private`, or `locked` based on tool behavior |
+| Does the user have cache access? | Verify `HOME`, `uid`, `gid`, and `mode` |
+| Could the cache hold sensitive data? | Restrict access and use secret mounts for credentials |
+| Does the build work when cache is empty? | Test on a fresh builder or after pruning cache |
+| Does caching bloat the image? | Inspect mount targets and artifacts copied to the final stage |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Cache mount và layer cache là một.”** Layer cache có thể bỏ qua cả bước `RUN`; cache mount cung cấp dữ liệu tái sử dụng khi bước `RUN` thực sự chạy.
+**"Cache mounts and layer cache are the same."** Layer cache can skip an entire `RUN` step; cache mounts provide reusable data when the `RUN` step actually runs.
 
-**“File ghi vào cache mount sẽ nằm trong image.”** Nội dung ghi trong cache mount được BuildKit quản lý riêng và không trở thành nội dung layer thông thường. Artifact cần chạy phải được ghi ra đường dẫn ngoài mount.
+**"Files written to a cache mount end up in the image."** Contents written inside a cache mount are managed separately by BuildKit and do not become part of regular layer contents. Artifacts needed at runtime must be written to paths outside the mount.
 
-**“Cache mount luôn tồn tại.”** Builder có thể thu gom cache, máy CI có thể dùng builder khác và cache có thể bị xóa. Build phải hoạt động đúng khi cache rỗng.
+**"Cache mounts always persist."** Builders can garbage-collect caches, CI machines may switch builders, and caches can be pruned. Builds must succeed when the cache is empty.
 
-**“Dùng `--no-cache` là xóa sạch cache mount.”** `--no-cache` tác động tới việc tái sử dụng layer cache; cache mount là vùng lưu trữ riêng và có thể vẫn còn dữ liệu.
+**"Running `--no-cache` wipes cache mounts."** `--no-cache` affects reusing layer cache; cache mounts are separate storage and may still retain data.
 
-**“Mọi package manager đều dùng chung một target.”** Mỗi công cụ có cache directory và quy tắc đồng bộ riêng. Phải mount đúng đường dẫn và chọn chế độ chia sẻ phù hợp.
+**"Every package manager uses the same target."** Each tool has its own cache directory and concurrency rules. Mount the right path and select an appropriate sharing mode.
 
-**“Cache có thể lưu secret vì nó không vào image.”** Cache vẫn nằm trên builder và có thể được truy cập bởi người hoặc build có quyền. Credential nên được cung cấp bằng secret/SSH mount, còn cache riêng tư cần được bảo vệ.
+**"Caches can store secrets since they do not enter the image."** Caches remain on the builder and may be accessible to authorized users or builds. Credentials should be supplied via secret/SSH mounts, and private caches should be protected.
 
-**“Có cache mount thì không cần lockfile.”** Cache chỉ tăng tốc. Lockfile và version pinning mới xác định dependency cần cài để build có thể tái lập.
+**"With cache mounts, lockfiles are unnecessary."** Caches only speed up builds. Lockfiles and version pinning define which dependencies to install for reproducible builds.
 
-## Kết luận
+## Conclusion
 
-BuildKit cache mount giúp trình quản lý gói và công cụ biên dịch tái sử dụng dữ liệu trung gian giữa các lần build. Khai báo `RUN --mount=type=cache,target=...` tại đúng cache directory, chọn `id` và `sharing` phù hợp, đồng thời thiết lập quyền truy cập đúng user. Cache mount bổ sung cho layer cache: layer cache bỏ qua bước build khi đầu vào không đổi, còn cache mount tăng tốc khi bước đó phải chạy lại.
+BuildKit cache mounts allow package managers and compilers to reuse intermediate data across builds. Declare `RUN --mount=type=cache,target=...` at the exact cache directory, choose an appropriate `id` and `sharing` mode, and set permissions matching the user. Cache mounts complement layer caching: layer caching skips build steps when inputs are unchanged, while cache mounts accelerate steps when they must rerun.
 
-Hãy dùng cache mount cho package download, dependency repository và compiler cache; ghi artifact cần chạy ra filesystem thông thường để có thể đưa vào image hoặc stage runtime. Không lưu dữ liệu duy nhất hoặc credential trong cache, không giả định cache luôn tồn tại và luôn kiểm tra build trên cache rỗng. Khi được tổ chức đúng, cache mount giảm thời gian tải và biên dịch mà vẫn giữ image gọn và quy trình build có thể tái tạo.
+Use cache mounts for package downloads, dependency repositories, and compiler caches; write runnable artifacts to the regular filesystem so they can enter the image or runtime stage. Never store unique data or credentials in caches, never assume caches always exist, and always test builds against an empty cache. When structured properly, cache mounts cut download and compilation time while keeping images lean and builds reproducible.

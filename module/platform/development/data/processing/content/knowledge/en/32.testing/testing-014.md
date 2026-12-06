@@ -1,156 +1,156 @@
-# Kiểm thử tải với kích thước và phân bố dữ liệu đại diện
+# Load Testing with Representative Data Sizes and Distributions
 
-## 1. Bài toán: nhiều bản ghi chưa chắc là tải thật
+## 1. Problem: Many Records Do Not Automatically Equal Realistic Load
 
-Trong **DATA_PROCESSING**, một pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch, streaming, xử lý phân tán. Kiểm thử với vài bản ghi nhỏ và đáp án tính tay giúp chứng minh logic đúng; **kiểm thử tải** giúp trả lời logic ấy còn đúng, kịp thời và ổn định khi số lượng, tốc độ đến và **phân bố dữ liệu** giống môi trường sử dụng thực tế hay không.
+In **DATA_PROCESSING**, pipelines typically read data, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or batch, streaming, and distributed engines. Testing with a handful of hand-calculated records proves business logic is right; **load testing** answers whether that logic remains accurate, timely, and stable when volume, arrival rates, and **data distributions** match real production environments.
 
-Giả sử hai tập đều có **10 triệu sự kiện**:
+Suppose two datasets both contain **10 million events**:
 
-- **Tập A:** 10 triệu sự kiện được phân đều cho 100.000 khách hàng, kích thước mỗi sự kiện gần như nhau.
-- **Tập B:** 80% sự kiện thuộc 1% khách hàng, một số sự kiện rất lớn, sự kiện đến dồn thành đợt và có cập nhật muộn.
+- **Set A:** 10 million events distributed evenly across 100,000 customers, with nearly uniform event sizes.
+- **Set B:** 80% of events belong to 1% of customers, some events are huge, traffic arrives in bursts, and late updates occur.
 
-Hai tập có cùng số lượng nhưng rất khác nhau khi thực thi: với phép `groupingBy`, tập B có thể tạo khóa nóng (hot key), lệch tải giữa các worker, tăng hàng đợi và độ trễ đuôi. Với join, tỷ lệ trùng khóa cao có thể làm số hàng sau join tăng đột biến. Với cửa sổ thời gian, sự kiện đến muộn có thể buộc pipeline cập nhật trạng thái cũ.
+Both datasets have identical row counts yet behave drastically differently at runtime: under `groupingBy`, Set B creates hot keys, skews worker load, grows queues, and spikes tail latency. Under joins, high key duplication can explode post-join row counts. Under time windows, late arrivals can force the pipeline to update old state.
 
-**Ý chính:** Tập kiểm thử đại diện cần mô tả **độ lớn, phân bố, thứ tự, nhịp đến, khóa, lỗi và trạng thái**, thay vì chỉ tăng `N` từ 1.000 lên 1.000.000.
+**Key takeaway:** A representative test dataset must model **volume, distribution, ordering, arrival cadence, keys, errors, and state**, rather than merely scaling `N` from 1,000 to 1,000,000.
 
-### Sau bài học, người học có thể
+### After This Lesson, Learners Can
 
-- Lập hồ sơ workload (workload profile) cho pipeline dữ liệu thực tế.
-- Thiết kế bộ dữ liệu kiểm thử theo kích thước, cardinality, skew, độ rộng record và biến động theo thời gian.
-- Đo throughput, latency, tài nguyên, backlog và tính đúng khi tải tăng.
-- Tổ chức kịch bản batch, streaming và xử lý phân tán, phân biệt lỗi tính toán với giới hạn tài nguyên.
-- Sinh tải có seed cố định bằng Java, ghi lại kết quả và tìm nguyên nhân nghẽn.
-- Đưa ra ngưỡng chấp nhận phù hợp với mục tiêu nghiệp vụ, thay vì chỉ báo “chạy được”.
+- Build a workload profile for a real data pipeline.
+- Design test datasets across volume, cardinality, skew, record width, and temporal variations.
+- Measure throughput, latency, resource usage, backlog, and correctness under rising load.
+- Organize batch, streaming, and distributed test scenarios, distinguishing computation bugs from resource bottlenecks.
+- Generate load with fixed seeds in Java, record results, and diagnose bottlenecks.
+- Establish acceptance thresholds aligned with business objectives rather than merely reporting “it ran.”
 
-## 2. Xác định mục tiêu và ranh giới hệ thống
+## 2. Defining System Goals and Boundaries
 
-Trước khi phát tải, viết ra câu trả lời cho bốn câu hỏi:
+Before generating load, write down answers to four questions:
 
-1. **Đơn vị công việc là gì?** Một bản ghi nguồn, một sự kiện sau khi parse, một dòng sau join hay một nhóm được cập nhật? Nếu đếm khác cấp, các con số throughput không so sánh được.
-2. **Đường đi nào được đo?** Chỉ hàm Java trong bộ nhớ, toàn bộ pipeline từ nguồn đến đích, hay cả mạng, kho lưu trữ, checkpoint và hệ thống nhận sự kiện?
-3. **Mức tải mong muốn là gì?** Tổng số bản ghi cần xử lý (batch), tốc độ trung bình/đỉnh (streaming), số partition/worker, số khóa và lưu lượng byte.
-4. **Tiêu chí đạt là gì?** Deadline xử lý, độ trễ phần trăm vị, bộ nhớ, sự kiện lỗi, tính chính xác, khả năng phục hồi và độ trễ tồn đọng (lag).
+1. **What is the unit of work?** One raw source record, one parsed event, one post-join row, or one updated group? Throughput figures across different units cannot be compared.
+2. **Which path is measured?** Only an in-memory Java method, the full source-to-sink pipeline, or also networking, storage, checkpoints, and downstream sinks?
+3. **What is the target load?** Total records per job (batch), sustained/peak rates (streaming), partition/worker counts, key counts, and byte throughput.
+4. **What are the passing criteria?** Processing deadlines, latency percentiles, memory bounds, error budgets, data accuracy, recovery behavior, and backlog lag.
 
-Ví dụ minh họa **mục tiêu giả định** cho một pipeline cập nhật doanh thu theo khách hàng:
+Illustrative **hypothetical targets** for a customer-revenue aggregation pipeline:
 
-| Mục tiêu | Ngưỡng giả định để xây test | Cách kiểm chứng |
+| Goal | Hypothetical Target for Test Design | Verification Method |
 |---|---:|---|
-| Batch hoàn thành | 10 triệu dòng trong tối đa 5 phút | Đồng hồ wall-clock, bao gồm đọc và ghi |
-| Streaming input ổn định | 20.000 sự kiện/giây trong 30 phút | Đếm event do nguồn thực sự phát |
-| Streaming peak | 50.000 sự kiện/giây trong 60 giây | Đếm event đến, đo lag và thời gian hồi phục |
-| Độ trễ đầu-cuối ở tải ổn định | p95 ≤ 500 ms, p99 ≤ 2 giây | Timestamp từ lúc nhận/ingest đến lúc output có hiệu lực |
-| Độ chính xác | Không thiếu, nhân đôi hoặc sai tổng ngoài chính sách đã công bố | Đối soát `count`, `sum`, khóa nhóm và ID |
-| An toàn tài nguyên | Không OOM, không tăng state vô hạn sau khi tải giảm | Heap, GC, state store, queue và spill |
+| Batch completion | 10 million rows in at most 5 minutes | Wall-clock time including read and write |
+| Sustained streaming input | 20,000 events/sec for 30 minutes | Count events actually emitted by source |
+| Streaming peak | 50,000 events/sec for 60 seconds | Count incoming events, measure lag and recovery time |
+| End-to-end latency at sustained load | p95 ≤ 500 ms, p99 ≤ 2 seconds | Timestamp from ingest to effective sink output |
+| Accuracy | Zero missing, duplicated, or wrong sums beyond published policy | Reconcile `count`, `sum`, group keys, and IDs |
+| Resource safety | No OOM, no unbounded state growth after load subsides | Heap, GC, state store, queues, and disk spill |
 
-**Đây chỉ là ví dụ thiết lập SLO**, không phải ngưỡng chung cho mọi hệ thống. Với batch không có yêu cầu phản hồi tức thời, ưu tiên deadline và throughput; với streaming tương tác, độ trễ và lag thường quan trọng hơn. Ngưỡng phải dựa trên nghiệp vụ, tài nguyên và cam kết vận hành thật.
+**These are only example SLO setups**, not universal thresholds for every system. For non-interactive batch jobs, deadlines and throughput take priority; for interactive streaming, latency and lag usually matter most. Thresholds must reflect actual business requirements, infrastructure, and operational commitments.
 
-Khi dùng p95/p99, cần nói rõ **độ trễ của cái gì**. p99 của thời gian chạy hàm `map` khác p99 từ thời điểm sự kiện được nhận đến khi kết quả có thể truy vấn ở đích. Tránh báo một con số “latency” không định nghĩa điểm bắt đầu/kết thúc.
+When quoting p95/p99, define **latency of what**. The p99 runtime of a `map` method differs from p99 from event ingestion to queryable sink state. Avoid reporting an undefined “latency” number without clear start and end points.
 
-## 3. Lập hồ sơ dữ liệu đại diện
+## 3. Profiling Representative Data
 
-### 3.1. Những chiều cần mô tả
+### 3.1. Dimensions to Characterize
 
-| Chiều dữ liệu/tải | Điều cần quan sát ở nguồn | Tác động đến pipeline |
+| Data / Load Dimension | What to Observe at Source | Pipeline Impact |
 |---|---|---|
-| Kích thước `N` | Số record mỗi file, lô, giờ/ngày | Thời gian đọc, CPU, tổng lượng dữ liệu |
-| Kích thước byte | Trung bình, p95/p99, record lớn nhất | Băng thông, serialization, heap, GC |
-| Cardinality khóa | Số `customer_id`, `sku`, khóa join/nhóm duy nhất | Kích thước hash map, state, index |
-| Phân bố tần suất | Khóa phổ biến nhất, top 1%/5%, đuôi dài | Hot key, mất cân bằng partition/worker |
-| Phân bố giá trị | Giá trị 0, âm, lớn, ngoại lệ, độ chính xác | Tính đúng sum/average, overflow |
-| Thiếu/sai dữ liệu | `null`, đơn vị sai, record không hợp lệ | Nhánh filter, vùng cách ly, chi phí validation |
-| Khóa join | Tỷ lệ tìm thấy, khóa trùng, fan-out | Số hàng trung gian, bộ nhớ và độ trễ |
-| Thời gian sự kiện | Phân bố event time, trễ đến, out-of-order | State cửa sổ, watermark, cập nhật lại |
-| Nhịp đến | Ổn định, theo giờ, burst, đồng thời | Backpressure, backlog, hàng đợi |
-| Trùng lặp và sửa đổi | Event retry, replay, update/retraction | Deduplication, idempotency, tổng hợp chính xác |
-| Cấu hình thực thi | Số worker, thread, partition, heap, sink | Độ song song và điểm nghẽn |
+| Size `N` | Records per file, batch, hour/day | Read duration, CPU, total data volume |
+| Byte size | Average, p95/p99, largest record | Bandwidth, serialization, heap, GC |
+| Key cardinality | Distinct `customer_id`, `sku`, join/group keys | Hash map size, state size, index footprint |
+| Frequency distribution | Hottest keys, top 1%/5% share, long tail | Hot keys, partition/worker imbalance |
+| Value distribution | Zeros, negatives, large numbers, outliers, precision | Sum/average correctness, overflow |
+| Missing/corrupt data | `null`s, wrong units, invalid records | Filter branches, quarantine, validation overhead |
+| Join keys | Match rate, duplicate keys, fan-out | Intermediate row counts, memory, latency |
+| Event time | Event-time spread, arrival lateness, out-of-order | Window state, watermarks, re-emissions |
+| Arrival cadence | Steady, hourly peaks, bursts, concurrent spikes | Backpressure, backlog, queue growth |
+| Duplicates & mutations | Retries, replays, updates/retractions | Deduplication, idempotency, accurate aggregation |
+| Execution config | Workers, threads, partitions, heap, sink config | Parallelism and bottlenecks |
 
-**Cardinality khác phân bố tần suất.** Hai tập đều có 50.000 khóa có thể tiêu thụ bộ nhớ trạng thái tương đương nhau trong một phép `groupBy`, nhưng tập mà một khóa nhận 60% sự kiện có thể làm một partition nghẽn dù các partition khác nhàn rỗi.
+**Cardinality differs from frequency distribution.** Two datasets both having 50,000 keys can consume similar `groupBy` state memory, yet a dataset where one key receives 60% of events can saturate one partition while others sit idle.
 
-**Kích thước logic khác kích thước bộ nhớ.** Một triệu JSON record trung bình 300 byte tương đương khoảng 300 MB dữ liệu thô (hệ thập phân), nhưng biểu diễn thành object Java, `String`, boxed key, hash table và các bản sao trung gian có thể cần nhiều bộ nhớ hơn. Không ước lượng heap bằng kích thước file nhân một hệ số cố định mà thiếu đo đạc.
+**Logical size differs from heap memory size.** One million JSON records averaging 300 bytes equal roughly 300 MB of raw text (decimal), yet Java objects, `String`s, boxed keys, hash tables, and intermediate copies can require far more heap. Never estimate memory simply by multiplying file size by a fixed factor without measuring.
 
-### 3.2. Tìm phân bố thực tế từ dữ liệu đã được phép dùng
+### 3.2. Gathering Real Distributions from Permitted Data
 
-Trước khi tạo fixture, thống kê trên dữ liệu nguồn hoặc mẫu đã được xử lý an toàn:
+Before generating fixtures, gather summary statistics from authorized production data or safe samples:
 
-- `count(*)`, số byte, p50/p95/p99 kích thước dòng, số lượng khóa duy nhất.
-- Top khóa và tỷ trọng event của nhóm top 1%, top 5%; số record/khóa ở phần đuôi.
-- `null_rate`, `invalid_rate`, `duplicate_rate`, số record không tìm được khóa join.
-- Số event mỗi giây/phút, các đỉnh theo lịch và độ dài từng đợt tăng tải.
-- Phân bố độ trễ `ingest_time − event_time` để chọn tập dữ liệu đến muộn.
-- Phân bố theo tenant, loại sự kiện, phiên bản schema, miền giá trị và quy tắc nghiệp vụ.
+- `count(*)`, byte volume, p50/p95/p99 record size, unique key counts.
+- Top keys and share of events in the top 1% and top 5%; tail key density.
+- `null_rate`, `invalid_rate`, `duplicate_rate`, unmatched join-key rate.
+- Events per second/minute, scheduled traffic spikes, and burst durations.
+- Lateness distribution `ingest_time − event_time` to calibrate late-data generators.
+- Breakdown by tenant, event type, schema version, value ranges, and business rules.
 
-Nếu không thể dùng dữ liệu thật, tạo **dữ liệu tổng hợp (synthetic)** từ các thống kê đã được phép chia sẻ; giữ đúng tỷ trọng và tương quan cần thiết. Không lấy giá trị nhận dạng nhạy cảm của người dùng rồi đưa nguyên xi vào bộ kiểm thử.
+When real data cannot be used directly, build **synthetic data** matching approved statistics, preserving key proportions and correlations. Never copy sensitive user identifiers straight into test fixtures.
 
-Ví dụ, khách hàng có nhiều sự kiện cũng có thể tạo giỏ hàng lớn, hoặc một loại sự kiện thường phát sinh muộn. Nếu sinh ngẫu nhiên độc lập tất cả trường, các mối liên hệ ấy sẽ biến mất, khiến kết quả kiểm thử lạc quan.
+For example, high-volume customers may also have larger carts, or certain event types may routinely arrive late. Generating every field independently destroys these correlations and paints an overly optimistic picture.
 
-### 3.3. Các phân bố nên kiểm thử
+### 3.3. Distributions Worth Testing
 
-| Mẫu | Đặc trưng | Lỗi/nút thắt thường phát lộ |
+| Pattern | Characteristics | Bottlenecks / Bugs Exposed |
 |---|---|---|
-| Đồng đều (uniform) | Sự kiện phân đều giữa các khóa | Baseline CPU và cấu trúc nhóm |
-| Lệch (skewed) | 80% sự kiện tập trung ở 1% khóa | Partition nóng, worker chậm |
-| Khóa mới liên tục | Cardinality tăng theo thời gian | State/hash map phình, áp lực GC |
-| Giá trị đuôi dài | Một số record rất lớn hoặc số đo cực lớn | Serialization, buffer, overflow |
-| Dữ liệu bẩn | Có null, sai đơn vị, thiếu khóa join | Nhánh lỗi, dead-letter queue/quarantine |
-| Nhiều-nhiều khi join | Một khóa bên trái khớp nhiều hàng bên phải | Phình số hàng trung gian |
-| Out-of-order | Event time và thời gian nhận khác nhau | Watermark, cửa sổ, retention |
-| Burst | Đến dồn 5–10 lần tốc độ nền trong thời gian ngắn | Queue, backpressure, thời gian phục hồi |
+| Uniform | Events spread evenly across keys | Baseline CPU and grouping overhead |
+| Skewed | 80% of events concentrated in 1% of keys | Hot partitions, straggler workers |
+| Continuously growing keys | Cardinality grows over time | Bloating state/hash maps, GC pressure |
+| Long-tail values | Occasional huge records or extreme metrics | Serialization, buffers, integer overflow |
+| Dirty data | Nulls, wrong units, missing join keys | Error paths, dead-letter queues / quarantine |
+| Many-to-many joins | One left key matches many right rows | Exploding intermediate row counts |
+| Out-of-order | Event time diverges from arrival time | Watermarks, windows, state retention |
+| Burst | Brief 5–10× surge over baseline rate | Queues, backpressure, recovery time |
 
-Không có một “phân bố đại diện” duy nhất cho mọi ngày. Nên có baseline cho tải thường thấy, tải đỉnh có thể xảy ra và một số trường hợp đối nghịch để biết biên an toàn.
+There is no single “representative distribution” for every day. Maintain a baseline for typical load, a peak profile for expected spikes, and adversarial cases to map safety limits.
 
-## 4. Lập ma trận kích thước và phân bố
+## 4. Building a Size and Distribution Matrix
 
-Thay vì chạy một phép benchmark với tham số `N`, xây ma trận có **giả thuyết riêng cho từng kịch bản**.
+Instead of running one benchmark parameterized by `N`, design a matrix with **an explicit hypothesis per scenario**.
 
-Bảng sau là **số liệu minh họa để thiết kế bài thực hành**, cần thay bằng profile thực tế khi triển khai:
+The numbers below are **illustrative values for designing practice exercises**; substitute your real workload profile in production:
 
-| Kịch bản | Số sự kiện | Khóa nhóm | Phân bố | Mục tiêu quan sát |
+| Scenario | Event Count | Group Keys | Distribution | Observation Goal |
 |---|---:|---:|---|---|
-| S0 – sanity | 20 | 4 | Có dữ liệu sai, trùng và đúng | Đối soát bằng tay |
-| S1 – baseline | 100.000 | 1.000 | Uniform, record nhỏ | Kết quả và throughput cơ sở |
-| S2 – representative | 1.000.000 | 50.000 | 80% event vào 1% khóa | Hot key, heap, GC |
-| S3 – high cardinality | 1.000.000 | 800.000 | Nhiều khóa gần duy nhất | State và chi phí hash |
-| S4 – wide records | 1.000.000 | 50.000 | p99 record lớn, payload biến độ dài | Byte throughput, parse/GC |
-| S5 – burst | 5.000.000 | 50.000 | Đầu vào tăng đột ngột | Backlog, thời gian hồi phục |
-| S6 – dirty and late | 1.000.000 | 50.000 | 2% invalid; 3% late; có duplicate | Lỗi, dedup, cập nhật cửa sổ |
-| S7 – join fan-out | 100.000 khóa join | Theo hợp đồng | Một số khóa khớp nhiều dòng | Số hàng sau join, peak memory |
+| S0 – sanity | 20 | 4 | Mix of invalid, duplicate, valid | Manual hand reconciliation |
+| S1 – baseline | 100,000 | 1,000 | Uniform, small records | Baseline correctness and throughput |
+| S2 – representative | 1,000,000 | 50,000 | 80% events on 1% keys | Hot keys, heap, GC |
+| S3 – high cardinality | 1,000,000 | 800,000 | Mostly near-unique keys | State footprint and hashing cost |
+| S4 – wide records | 1,000,000 | 50,000 | Large p99 records, variable payloads | Byte throughput, parsing/GC |
+| S5 – burst | 5,000,000 | 50,000 | Sudden input rate spike | Backlog and recovery time |
+| S6 – dirty and late | 1,000,000 | 50,000 | 2% invalid; 3% late; duplicates | Error handling, dedup, window updates |
+| S7 – join fan-out | 100,000 join keys | Per contract | Some keys match multiple rows | Post-join row count, peak memory |
 
-**Không nhất thiết thử toàn bộ tổ hợp** của các chiều; số trường hợp sẽ tăng rất nhanh. Trước tiên thay đổi một chiều để tìm quan hệ nguyên nhân – kết quả, sau đó kết hợp những chiều thực tế có tương quan như skew + burst, high cardinality + late events, wide rows + join fan-out.
+**You do not need every combination** across all dimensions; combinatorics explode quickly. First vary one dimension at a time to isolate cause and effect, then combine correlated real-world stresses such as skew + burst, high cardinality + late events, or wide rows + join fan-out.
 
-Số lượng **khóa có thể xuất hiện** (key space) khác số khóa **thật sự đã xuất hiện** trong một lần chạy. Cần ghi cả hai, vì state của phép nhóm dựa trên khóa được nhìn thấy, không chỉ tham số cấu hình của bộ sinh.
+The configured **key space** differs from the **actual distinct keys observed** in a run. Record both, since grouping state reflects keys actually encountered rather than generator config alone.
 
-## 5. Tạo oracle nhỏ trước khi mở rộng dữ liệu
+## 5. Build a Small Oracle Before Scaling Up Data
 
-Dù đang kiểm thử tải, **đúng dữ liệu** là một điều kiện bắt buộc. Dùng một fixture đủ nhỏ để tính tay các phép transform, filter, join và aggregate, sau đó mới mở rộng lên hàng triệu event.
+Even during load tests, **data correctness** remains mandatory. Verify transformations, filters, joins, and aggregations on a tiny hand-calculable fixture before scaling to millions of events.
 
-Giả sử mỗi event có `event_id`, `customer_id`, `amount_cents` và `status`; nghiệp vụ chỉ tổng hợp các event `VALID` và đếm `event_id` duy nhất. Một event replay giống hệt được coi là bản phát lại.
+Suppose each event carries `event_id`, `customer_id`, `amount_cents`, and `status`; business aggregates only `VALID` events while counting unique `event_id`s. An identical replayed event counts as a duplicate delivery.
 
-| Thứ tự nhận | Event ID | Khách hàng | Amount (cent) | Status | Quyết định |
+| Arrival Order | Event ID | Customer | Amount (cents) | Status | Decision |
 |---|---|---|---:|---|---|
-| 1 | E1 | C1 | 1.000 | VALID | Nhận |
-| 2 | E2 | C1 | 500 | VALID | Nhận |
-| 3 | E3 | C2 | 700 | VALID | Nhận |
-| 4 | E4 | C1 | 900 | CANCELLED | Loại |
-| 5 | E5 | C2 | 300 | VALID | Nhận |
-| 6 | E3 | C2 | 700 | VALID | Replay: không tính thêm |
+| 1 | E1 | C1 | 1,000 | VALID | Accept |
+| 2 | E2 | C1 | 500 | VALID | Accept |
+| 3 | E3 | C2 | 700 | VALID | Accept |
+| 4 | E4 | C1 | 900 | CANCELLED | Exclude |
+| 5 | E5 | C2 | 300 | VALID | Accept |
+| 6 | E3 | C2 | 700 | VALID | Replay: do not add again |
 
-Đáp án tính tay sau lọc và deduplicate:
+Hand-calculated oracle after filtering and deduplication:
 
-| Nhóm | `countDistinct(event_id)` | `sum(amount_cents)` |
+| Group | `countDistinct(event_id)` | `sum(amount_cents)` |
 |---|---:|---:|
-| C1 | 2 | 1.500 |
-| C2 | 2 | 1.000 |
-| **Tổng** | **4** | **2.500** |
+| C1 | 2 | 1,500 |
+| C2 | 2 | 1,000 |
+| **Total** | **4** | **2,500** |
 
-Có 6 lần nhận, 5 ID khác nhau và 4 event hợp lệ duy nhất; 1 event bị loại theo status, 1 event hợp lệ là bản phát lại. Khi chạy với tải lớn, phép kiểm tra cũng phải phân biệt **lần nhận**, **event duy nhất**, **event hợp lệ** và **output đã được ghi thành công**.
+There are 6 deliveries, 5 distinct IDs, and 4 unique valid events; 1 event is excluded by status, and 1 valid event is a replay. At high scale, checks must likewise distinguish **deliveries**, **unique events**, **valid events**, and **successfully committed outputs**.
 
-Cần biết trước chính sách với các event cùng ID nhưng payload khác nhau: chọn phiên bản mới nhất, cập nhật bằng hiệu số/retraction, hay từ chối xung đột. Không âm thầm lấy hàng đầu tiên nếu hợp đồng không nói rõ.
+Know the conflict policy upfront for events sharing an ID with different payloads: latest version wins, delta/retraction update, or conflict rejection. Never silently keep the first arrival unless the contract explicitly says so.
 
-## 6. Ví dụ Java 17: sinh workload tái lập được và đo aggregation
+## 6. Java 17 Example: Generating Reproducible Workloads and Measuring Aggregation
 
-Ví dụ dưới đây tạo event theo seed cố định bằng `SplittableRandom`, cho phép đổi số bản ghi, số khóa và dạng phân bố. Nó thực hiện nhánh lọc đơn giản rồi cập nhật `HashMap` theo khách hàng. Dùng kiểu `long` lưu số tiền theo cent để tránh sai số `double` trong ví dụ; `Math.addExact` giúp phát hiện overflow.
+The example below uses `SplittableRandom` with a fixed seed to vary event count, key space, and distribution skew. It applies a simple filter and updates an in-memory `HashMap` per customer. Money uses `long` cents to avoid `double` rounding bugs; `Math.addExact` catches overflow.
 
-Ví dụ cố tình giữ trong một tiến trình và một thread để tập trung vào **ảnh hưởng của cardinality và skew đối với một phép groupBy trong bộ nhớ**. Nó là thí nghiệm học tập, chưa phải phép đo đầu-cuối của Kafka, database, network, join hay cluster. Để đo hệ thống thật, cần phát nguồn bên ngoài và quan sát sink, state store, queue và worker.
+The program stays deliberately single-process and single-threaded to isolate **the impact of cardinality and skew on an in-memory groupBy**. It is a learning experiment, not an end-to-end benchmark of Kafka, databases, networking, joins, or clusters. Measuring a real system requires external load generators and monitoring sinks, state stores, queues, and workers.
 
 ```java
 import java.util.HashMap;
@@ -216,7 +216,7 @@ public class RepresentativeLoadProbe {
         double elapsedSeconds =
                 (System.nanoTime() - startNanos) / 1_000_000_000.0;
 
-        // Kiểm tra không làm rơi/nhân đôi số đo qua quá trình group.
+        // Verify grouping neither dropped nor doubled measures.
         long actualCount = 0;
         long actualSum = 0;
         for (Aggregate agg : byCustomer.values()) {
@@ -241,7 +241,7 @@ public class RepresentativeLoadProbe {
         boolean skew = args.length > 2
                 ? Boolean.parseBoolean(args[2]) : true;
 
-        // Warm-up nhỏ: làm nóng các đường chạy phổ biến của JVM.
+        // Small warm-up: exercise common JVM code paths.
         run(30_000, 1_000, false, 7);
         Result result = run(n, keys, skew, 42);
 
@@ -257,7 +257,7 @@ public class RepresentativeLoadProbe {
 }
 ```
 
-Thử ba cấu hình tham khảo (các số sau là **tham số chạy**, không phải kết quả benchmark):
+Try three reference configurations (these numbers are **run arguments**, not benchmark results):
 
 ```text
 java RepresentativeLoadProbe 100000 1000 false
@@ -265,112 +265,112 @@ java RepresentativeLoadProbe 1000000 50000 true
 java RepresentativeLoadProbe 1000000 800000 false
 ```
 
-Trong các lần chạy, giữ cùng môi trường/JDK/heap và ghi lại `input`, `accepted`, `groups`, `elapsed`, throughput, CPU, heap và GC. Nếu muốn khảo sát chỉ ảnh hưởng của phân bố, giữ nguyên `N` và `keySpace` rồi đổi `skew=false/true`; so sánh các lần chạy lặp lại, không kết luận từ một số đơn lẻ.
+Across runs, hold environment/JDK/heap constant and record `input`, `accepted`, `groups`, `elapsed`, throughput, CPU, heap, and GC. To isolate the effect of skew alone, hold `N` and `keySpace` constant and toggle `skew=false/true`; compare repeated runs rather than concluding from a single trial.
 
-### Điểm cần hiểu khi diễn giải ví dụ
+### How to Interpret the Example
 
-1. **Tỷ trọng hot key**: với `skew=true`, về mặt bộ sinh khoảng 80% event hướng đến 1% khóa; tỷ trọng từng lần chạy dao động nhẹ do ngẫu nhiên. Chế độ `false` chọn khóa đồng đều.
-2. **Phép kiểm tra tổng sau khi group** xác minh phép gom nhóm không làm mất số lượng và tổng so với các bộ đếm được cập nhật trong cùng vòng lặp. Nó **không thay thế oracle tính tay độc lập** và không thể tự phát hiện một quy tắc lọc bị hiểu sai.
-3. **`distinctGroups`** phản ánh số khóa thực tế được nhìn thấy sau lọc; nó thường nhỏ hơn tham số `keySpace`.
-4. **`generatedThroughput`** bao gồm cả chi phí sinh event, lọc và tổng hợp trong cùng JVM. Kết quả này **không phải throughput của một pipeline sản xuất**, và không đo latency của từng event, mạng hay khả năng chịu burst.
-5. **`HashMap` và `Aggregate` ở đây không an toàn cho ghi đồng thời**. Nếu kiểm thử nhiều thread, cần thiết kế phân vùng khóa, aggregator riêng cho mỗi partition hoặc cơ chế đồng bộ đúng; không chia sẻ map này để đo rồi diễn giải lỗi race là kết quả nghiệp vụ.
-6. **Một lần warm-up nhỏ chưa đủ cho đánh giá chính thức.** JVM có JIT, GC và trạng thái heap; khi benchmark nghiêm túc, cần nhiều lần chạy, giai đoạn làm nóng phù hợp, profiler và cấu hình ổn định.
+1. **Hot-key share**: with `skew=true`, roughly 80% of events target 1% of keys; exact percentages fluctuate slightly per seed. `false` picks keys uniformly.
+2. **Post-grouping reconciliation** verifies that grouping conserved counts and sums relative to loop counters. It **does not replace an independent hand-calculated oracle** and cannot catch misunderstood filter rules.
+3. **`distinctGroups`** reflects keys actually seen post-filter; it is often smaller than the configured `keySpace`.
+4. **`generatedThroughput`** includes event generation, filtering, and aggregation in one JVM. It is **not production pipeline throughput**, nor does it measure per-event latency, networking, or burst resilience.
+5. **`HashMap` and `Aggregate` here are not thread-safe for concurrent writes**. Multi-threaded tests require keyed partitioning, per-partition aggregators, or proper synchronization; never share this map across threads and misinterpret race corruption as business numbers.
+6. **A brief warm-up does not suffice for formal benchmarking.** The JVM has JIT compilation, GC, and heap state; serious benchmarks need multiple iterations, proper warm-up phases, profiling, and stable configs.
 
-Đối với phép toán mức hàm (microbenchmark), có thể dùng JMH để giảm sai lệch từ warm-up, dead-code elimination và cách đo JVM. Với **kiểm thử tải đầu-cuối**, dùng load generator bên ngoài và đo cả input, output, lag, CPU/GC và sink; không lấy số JMH làm cam kết throughput toàn hệ thống.
+For function-level microbenchmarks, use JMH to avoid warm-up distortion, dead-code elimination, and flawed JVM timing. For **end-to-end load tests**, use an external load generator and measure inputs, outputs, lag, CPU/GC, and sinks; never treat JMH numbers as system-wide throughput guarantees.
 
-## 7. Đo đúng thứ cần đo
+## 7. Measuring What Matters
 
-### 7.1. Throughput, latency, lỗi và tài nguyên
+### 7.1. Throughput, Latency, Errors, and Resources
 
-| Metric | Định nghĩa | Lưu ý |
+| Metric | Definition | Notes |
 |---|---|---|
-| `input_rate` | Số sự kiện nguồn phát/giây | Phân biệt tốc độ dự định và thực sự phát |
-| `accepted_rate` | Số sự kiện hợp lệ hệ thống tiếp nhận/giây | Có thể thấp hơn input vì lọc |
-| `output_rate` | Số output hoặc update được commit/giây | Một output có thể đại diện nhiều event |
-| `processing_latency` | Thời gian chạy phần xử lý đã định nghĩa | Không tính thời gian xếp hàng nếu đo trong hàm |
-| `end_to_end_latency` | Từ mốc đầu vào quy định đến output có hiệu lực | Có queue, I/O, checkpoint tùy hệ thống |
-| `backlog/consumer_lag` | Công việc chưa xử lý theo đơn vị cụ thể | Cần biết backlog đang tăng hay giảm |
-| `error_rate` | Số lỗi / mẫu số được định nghĩa | Phân biệt lỗi dữ liệu bị từ chối hợp lệ với lỗi hệ thống |
-| `heap/GC` | Heap used, allocation rate, pause time, GC count | Đo peak và xu hướng, không chỉ heap sau chạy |
-| `state_size` | Số khóa, byte hoặc bản ghi state | Rất quan trọng với group/window/join |
-| `CPU, disk, network` | Sử dụng tài nguyên theo worker | Tìm worker nóng hoặc sink nghẽn |
+| `input_rate` | Events emitted by source per second | Distinguish intended rate from actual emitted rate |
+| `accepted_rate` | Valid events admitted by system per second | May be lower than input due to filtering |
+| `output_rate` | Outputs or updates committed per second | One output may summarize many events |
+| `processing_latency` | Time inside defined processing logic | Excludes queuing wait if measured in-function |
+| `end_to_end_latency` | From defined input mark to effective output | Includes queues, I/O, and checkpoints depending on system |
+| `backlog/consumer_lag` | Unprocessed work in specific units | Track whether backlog is rising or draining |
+| `error_rate` | Errors / defined denominator | Separate validly rejected data from system faults |
+| `heap/GC` | Heap used, allocation rate, pause times, GC counts | Track peaks and trends, not just post-run heap |
+| `state_size` | Key count, bytes, or state records | Critical for grouping/windowing/joins |
+| `CPU, disk, network` | Resource utilization per worker | Spot hot workers or sink bottlenecks |
 
-Nên quan sát **p50, p95, p99** (và giá trị tối đa khi phù hợp) thay vì chỉ average latency. Một pipeline trung bình rất nhanh vẫn có thể làm một phần người dùng/sự kiện chờ lâu vì pause GC hoặc partition nóng. p99 nghĩa là khoảng 99% mẫu đo có độ trễ không vượt mức percentile ước lượng; cần đủ mẫu và cùng định nghĩa phép đo để so sánh.
+Track **p50, p95, p99** (and max when appropriate) rather than averages alone. A fast average pipeline can still stall subsets of events behind GC pauses or hot partitions. p99 means roughly 99% of sampled observations have latency at or below the estimated percentile; adequate sample sizes and identical measurement definitions are required to compare runs.
 
-Trong kiểm thử tải **closed-loop**, client thường chờ xong mới phát việc tiếp theo. Khi hệ thống chậm, tải thực tế tự giảm và độ trễ xấu có thể bị che khuất. Nếu yêu cầu là “20.000 event/s bất kể response”, cần kiểm thử theo **open-loop/arrival-rate** và quan sát chênh lệch giữa tốc độ yêu cầu với tốc độ thực sự phát. Đo đúng **thời gian ở queue** để tránh tình trạng *coordinated omission* (chỉ đo những request/event đã có cơ hội chạy, bỏ qua thời gian chờ của phần còn lại).
+In **closed-loop** load tests, clients wait for responses before sending the next item. When the system slows down, input load throttles automatically and hides worst-case latency. If the requirement is “20,000 events/sec regardless of response,” run **open-loop/arrival-rate** tests and watch gaps between target and actual emission rates. Measure **queue wait time** properly to avoid *coordinated omission* (measuring only items that got a chance to run while ignoring queue delays).
 
-### 7.2. Đọc backlog bằng tính toán đơn giản
+### 7.2. Calculating Backlog Simply
 
-Nếu nguồn phát `20.000 event/s` nhưng pipeline chỉ xử lý được `15.000 event/s`, backlog tăng xấp xỉ:
-
-\[
-20{,}000 - 15{,}000 = 5{,}000 \text{ event/s}
-\]
-
-Sau 5 phút (300 giây), nếu không có thay đổi đáng kể khác, backlog tăng khoảng:
+If the source emits `20,000 events/sec` while the pipeline sustains only `15,000 events/sec`, backlog grows at roughly:
 
 \[
-5{,}000 \times 300 = 1{,}500{,}000 \text{ event}
+20{,}000 - 15{,}000 = 5{,}000 \text{ events/s}
 \]
 
-Việc pipeline “không crash” sau 5 phút không có nghĩa nó chịu tải thành công: nếu backlog tăng liên tục, hệ thống không theo kịp đầu vào và độ trễ có thể ngày càng lớn.
+After 5 minutes (300 seconds), assuming steady conditions, backlog reaches roughly:
 
-Đo thêm **recovery time**: sau khi peak kết thúc và tải trở về mức nền, mất bao lâu để backlog quay lại ngưỡng bình thường? Với yêu cầu thời gian thực, đây thường là tiêu chí quan trọng ngang throughput đỉnh.
+\[
+5{,}000 \times 300 = 1{,}500{,}000 \text{ events}
+\]
 
-### 7.3. Nhìn tài nguyên theo các cấu phần
+The pipeline “not crashing” after 5 minutes does not mean it passed load testing: if backlog climbs steadily, the system cannot keep up and latency will grow indefinitely.
 
-- **CPU cao, heap ổn:** có thể nghẽn parse, encode, hash, phép chuyển đổi nặng hoặc cạnh tranh CPU.
-- **GC nhiều, heap dao động mạnh:** có thể tạo quá nhiều object trung gian, boxing, copy, `String`, `collect(toList())`.
-- **Heap/state tăng theo số khóa:** xét cardinality, TTL, cửa sổ chưa đóng, join state và dedup state; tránh để state giữ vô hạn.
-- **Một worker 100% CPU, worker khác rảnh:** xem lại phân vùng và hot key.
-- **Input nhanh, output chậm:** đo sink throughput, transaction, checkpoint, retry, lưu đĩa và mạng.
-- **Đầu ra bất thường sau join:** kiểm tra số hàng trung gian và cardinality trước khi tăng phần cứng.
+Also measure **recovery time**: once a peak ends and traffic returns to baseline, how long does backlog take to drain back to normal? For real-time SLAs, recovery time matters just as much as peak throughput.
 
-Các dấu hiệu trên là **giả thuyết điều tra**, chưa phải chẩn đoán. Cần kết hợp profiler, metrics và dữ liệu trace đúng chỗ.
+### 7.3. Reading Resource Signals by Component
 
-## 8. Tổ chức một đợt kiểm thử tải đáng tin
+- **High CPU, stable heap:** likely bottlenecked on parsing, encoding, hashing, heavy transforms, or CPU contention.
+- **Frequent GC, oscillating heap:** excessive intermediate objects, boxing, copying, `String` churn, or `collect(toList())`.
+- **Heap/state growing with key count:** inspect cardinality, TTLs, unclosed windows, join state, and dedup retention; prevent unbounded state.
+- **One worker at 100% CPU while others idle:** investigate partitioning and hot keys.
+- **Fast input, slow output:** measure sink throughput, transactions, checkpoints, retries, disk I/O, and network.
+- **Abnormal output volume after joins:** inspect intermediate row counts and join cardinality before scaling hardware.
 
-Một đợt thực nghiệm nên đi theo vòng lặp sau:
+These signals are **diagnostic hypotheses**, not final verdicts. Confirm with profilers, metrics, and targeted traces.
 
-1. **Cố định hợp đồng:** đầu vào hợp lệ, kiểu dữ liệu, định nghĩa filter, khóa join, group, điều kiện window, ngữ nghĩa event replay.
-2. **Chuẩn bị môi trường:** phiên bản Java, số core, heap, số worker, partition, phiên bản code, cấu hình GC, storage, network và sink.
-3. **Chuẩn bị workload:** số lượng, tốc độ, seed, phân bố khóa, độ rộng payload, tỷ lệ dữ liệu sai, thứ tự event, tỷ lệ late/replay. Cố định cả snapshot dữ liệu tham chiếu của join.
-4. **Khởi động và làm nóng:** nạp schema/cache/index, làm nóng JVM và đường xử lý; tách kết quả khởi động lạnh nếu đó là một kịch bản cần đo.
-5. **Chạy baseline:** dùng dữ liệu nhỏ để đối soát và tải bình thường để xác định điểm tham chiếu.
-6. **Chạy tăng tải có kiểm soát:** tăng theo bước hoặc phát tải giữ ở mức mục tiêu, ghi đủ metrics đầu vào và đầu ra.
-7. **Chạy skew/cardinality/burst riêng:** thay một chiều một lần, sau đó kết hợp các chiều nguy cơ.
-8. **Thử tải duy trì (soak):** đủ dài để nhận thấy tích lũy state, rò rỉ bộ nhớ, checkpoint lớn, log tăng và thay đổi hiệu năng.
-9. **Đối soát dữ liệu:** kiểm tra số ID, tổng tiền, số nhóm, window, bản ghi lỗi và các hiệu ứng replay/late.
-10. **Lặp lại và báo cáo:** ít nhất vài lượt trong điều kiện tương đương; so sánh cả giá trị trung tâm và biến thiên, nêu giới hạn đo.
+## 8. Running a Trustworthy Load Test Campaign
 
-### 8.1. Phân biệt các loại test
+Follow an iterative experimental loop:
 
-| Kiểu test | Câu hỏi |
+1. **Lock down the contract:** valid inputs, data types, filter rules, join keys, groups, window boundaries, and replay semantics.
+2. **Prepare the environment:** Java version, CPU cores, heap, worker/partition counts, code version, GC settings, storage, network, and sinks.
+3. **Prepare the workload:** counts, rates, seeds, key skew, payload widths, invalid rates, event ordering, late/replay ratios. Freeze reference join tables as well.
+4. **Start and warm up:** populate caches/schemas/indexes, warm up the JVM and processing paths; separate cold-start measurements if cold starts are in scope.
+5. **Run baseline:** verify correctness on small data and establish baseline metrics on normal load.
+6. **Ramp load cleanly:** step up or sustain target rates while logging full input and output metrics.
+7. **Run isolated skew/cardinality/burst tests:** vary one dimension at a time first, then test correlated risk combinations.
+8. **Run soak tests:** long enough to expose state accumulation, memory leaks, bloating checkpoints, growing logs, and performance drift.
+9. **Reconcile data:** verify ID counts, monetary totals, group counts, windows, rejected records, and replay/late behavior.
+10. **Repeat and report:** run multiple comparable iterations; report both central tendency and variance alongside test limitations.
+
+### 8.1. Distinguishing Test Types
+
+| Test Type | Question Answered |
 |---|---|
-| Baseline | Hệ thống xử lý workload bình thường với mức tài nguyên nào? |
-| Load | Ở tốc độ/số lượng dự kiến, SLO có đạt không? |
-| Stress | Khi tăng quá tải dự kiến, điểm gãy và cách thất bại là gì? |
-| Spike/burst | Hệ thống phản ứng và phục hồi ra sao trước tải tăng nhanh? |
-| Soak | Chạy lâu có làm state, heap, lag hoặc lỗi tích tụ không? |
-| Scalability | Tăng partition/worker có tăng năng lực tương xứng không, và vì sao không? |
+| Baseline | What resources does normal workload consume? |
+| Load | At target rates/volumes, do SLOs hold? |
+| Stress | When pushing past expected load, where is the breaking point and how does it fail? |
+| Spike/burst | How does the system absorb and recover from sudden surges? |
+| Soak | Does long-running execution accumulate state, heap, lag, or errors? |
+| Scalability | Does adding partitions/workers scale capacity proportionally, and why or why not? |
 
-Thử nghiệm **scalability** phải giữ rõ cái gì được cố định: *strong scaling* giữ tổng workload rồi tăng tài nguyên; *weak scaling* tăng workload cùng tài nguyên để xem hiệu năng trên một đơn vị có giữ được không. Không so sánh hai thí nghiệm này như thể chúng cùng mục tiêu.
+**Scalability** tests must specify what is held fixed: *strong scaling* fixes total workload and adds resources; *weak scaling* scales workload alongside resources to check whether per-unit performance holds. Never compare strong and weak scaling experiments as if they shared the same goal.
 
-### 8.2. Tránh sai lệch trong lần chạy
+### 8.2. Avoiding Run Biases
 
-- Không vừa chạy benchmark vừa có job khác tranh CPU/disk trên cùng môi trường nếu mục tiêu là đo năng lực ổn định.
-- Để bộ sinh tải nằm ngoài hệ thống được đo nếu muốn biết năng lực xử lý độc lập; kiểm tra load generator có đủ sức thực sự phát đúng tốc độ.
-- Không đo toàn bộ thời gian đọc file từ đĩa rồi gọi đó là “CPU transform throughput” nếu ý định chỉ đo phép biến đổi.
-- Không so sánh một lần chạy cache lạnh với một lần cache nóng mà bỏ qua khác biệt.
-- Không chỉ nhìn throughput khi có retry: một event bị xử lý ba lần có thể làm số thao tác tăng mà số kết quả hợp lệ không tăng.
-- Không dùng `System.currentTimeMillis()` để đo thời lượng ngắn trong Java; `System.nanoTime()` phù hợp cho elapsed time. Timestamp sự kiện dùng API thời gian phù hợp như `Instant`.
-- Nếu cần so sánh thay đổi code, dùng cùng seed/dataset, môi trường, số lần lặp và điều kiện bắt đầu; công bố thay đổi cấu hình khi có.
+- Never run benchmarks while competing jobs share CPU/disk on the same environment if measuring steady capacity.
+- Host load generators outside the system under test to measure independent capacity; verify the generator actually keeps up with its target rate.
+- Never measure full disk-read time and label it “CPU transform throughput” if you meant to measure transformations alone.
+- Never compare a cold-cache run directly against a warm-cache run without accounting for the difference.
+- Never look solely at throughput when retries happen: an event processed three times inflates operation counts without increasing valid outputs.
+- Never use `System.currentTimeMillis()` to time short durations in Java; use `System.nanoTime()` for elapsed time, and `Instant` for event timestamps.
+- When comparing code changes, reuse the exact same seeds/datasets, environment, iteration counts, and starting state; declare any configuration changes.
 
-## 9. Tính đúng trong batch, streaming và phân tán khi chịu tải
+## 9. Correctness Under Load in Batch, Streaming, and Distributed Systems
 
-### 9.1. Batch: áp lực bộ nhớ và deadline
+### 9.1. Batch: Memory Pressure and Deadlines
 
-Với batch, kiểm tra cả `N`, **kích thước byte**, số hàng sau join và kích thước các nhóm. Một pipeline dùng:
+In batch, test `N`, **byte size**, post-join row counts, and group sizes. A pipeline doing:
 
 ```java
 List<Row> rows = source.stream()
@@ -379,115 +379,114 @@ List<Row> rows = source.stream()
         .toList();
 ```
 
-có thể giữ toàn bộ kết quả trung gian trong bộ nhớ; khả năng chịu tải phụ thuộc cả độ rộng và số lượng hàng. Trong ví dụ chỉ là mã minh họa cấu trúc: phương thức `normalize` và `isValid` do ứng dụng định nghĩa.
+holds all intermediate rows in memory; load tolerance depends on both row width and row count. This snippet only illustrates structure: `normalize` and `isValid` are application-defined methods.
 
-Tùy kiến trúc, có thể cân nhắc xử lý từng phần (chunk), streaming iterator, spill ra đĩa hoặc aggregate sớm khi phép toán cho phép. Nhưng thay đổi chiến lược thực thi phải được xác minh bằng **oracle kết quả**: tối ưu để nhanh hơn mà đổi grouping/filter là lỗi.
+Depending on architecture, consider chunked processing, streaming iterators, disk spilling, or early pre-aggregation when operations permit. Every execution optimization must be validated against the **result oracle**: speeding up by breaking grouping or filtering is a bug.
 
-Ví dụ, một join một-nhiều làm 1 triệu dòng nguồn trở thành 5 triệu dòng sau join sẽ tạo workload khác hẳn chỉ vì số dòng input ban đầu giống nhau. Đo `input_rows`, `matched_rows`, `joined_rows` và `output_groups`.
+For example, a one-to-many join expanding 1 million source rows into 5 million joined rows produces a completely different workload despite identical input counts. Measure `input_rows`, `matched_rows`, `joined_rows`, and `output_groups`.
 
-### 9.2. Streaming: tốc độ, watermark và state
+### 9.2. Streaming: Rates, Watermarks, and State
 
-Trong streaming, ghi lại:
+In streaming, track:
 
-- Event được phát theo **event time** hay theo thời gian tạo của load generator?
-- Bao nhiêu event đến muộn so với watermark và chính sách giữ state?
-- Khi cửa sổ đóng, có nhận **late update** hay bị drop theo hợp đồng?
-- Có bao nhiêu ID trùng do retry và hệ thống dedup theo khóa nào?
-- State tích lũy thế nào khi cardinality tăng hoặc các cửa sổ chồng nhau?
+- Are events emitted by **event time** or by load-generator wall-clock creation time?
+- How many events arrive late relative to watermarks and state retention?
+- After window closure, are **late updates** accepted or dropped per contract?
+- How many duplicate IDs arise from retries and what key drives deduplication?
+- How does state grow as cardinality rises or overlapping windows accumulate?
 
-Một workload “1 triệu event đến đúng thứ tự” không thay thế được trường hợp 1 triệu event nhưng 3% đến muộn và hàng nghìn khóa không còn xuất hiện. Khi load test thay đổi tốc độ, watermark hoặc logic kết thúc cửa sổ có thể tác động đến đầu ra; không được so sánh bản kết quả tạm với bảng tổng cuối như thể chúng cùng trạng thái hoàn thành.
+A “1 million in-order events” workload cannot substitute for 1 million events with 3% late arrivals and thousands of disappearing keys. When load tests alter rates, watermarks or window-closing behavior can change outputs; never compare interim snapshots against final totals as if both represented completed state.
 
-**Backpressure** là cơ chế điều tiết để hệ thống không bị nguồn làm ngập. Một hệ thống có backpressure hiệu quả vẫn có thể có lag dưới tải vượt công suất; đánh giá thêm trễ đầu-cuối và tốc độ phục hồi, không lấy “không OOM” làm tiêu chí duy nhất.
+**Backpressure** throttles ingestion so sources do not overwhelm the system. Even with effective backpressure, a pipeline under sustained overload builds lag; evaluate end-to-end latency and recovery speed rather than using “no OOM” as the only pass criterion.
 
-### 9.3. Phân tán: skew và merge
+### 9.3. Distributed: Skew and Merging
 
-Giả sử `80%` của một triệu event thuộc `1%` khóa. Nếu partition theo hash của `customer_id`, số event đến một số partition có thể lớn hơn đáng kể những partition khác; tăng số worker không tự động loại bỏ điểm nghẽn của một khóa rất nóng.
+Suppose `80%` of one million events belong to `1%` of keys. Hashing by `customer_id` sends far more events to certain partitions than others; adding workers does not automatically cure a hot-key bottleneck.
 
-Các cách tối ưu có thể gồm:
+Potential optimizations include:
 
-- Gộp cục bộ (local pre-aggregation) trước khi shuffle nếu phép tổng hợp hỗ trợ.
-- Phân tách khóa nóng bằng salt rồi merge cuối đối với các phép toán có thể kết hợp.
-- Cân bằng lại partition và kiểm tra độ lệch theo worker.
-- Tăng tài nguyên hoặc thiết kế lại state khi mỗi khóa mang state lớn.
+- Local pre-aggregation before shuffling when supported by the aggregation.
+- Splitting hot keys with salting followed by a final merge for associative operations.
+- Rebalancing partitions and monitoring per-worker skew.
+- Scaling resources or redesigning state when individual keys hold large state.
 
-**Không phải phép tổng hợp nào cũng merge bằng cách cộng scalar.** `sum` và `count` có thể merge từ các subtotal không trùng; `average` cần merge `(sum, count)` rồi chia. `countDistinct` cần tập ID/giải pháp distinct phù hợp; cộng distinct count của từng partition sẽ sai nếu cùng khóa xuất hiện ở nhiều nơi. Với tiền hoặc số liệu cần chính xác, phải công bố precision và quy tắc rounding; đừng che sai lệch số học dưới lớp tối ưu phân tán.
+**Not every aggregation merges by scalar addition.** `sum` and `count` merge across non-overlapping subtotals; `average` requires merging `(sum, count)` before dividing. `countDistinct` needs ID sets or suitable distinct algorithms; adding per-partition distinct counts fails when keys span partitions. For money or exact metrics, publish precision and rounding rules; never hide arithmetic drift under distributed optimizations.
 
-## 10. Phát hiện vấn đề từ kết quả thử tải
+## 10. Diagnosing Problems from Load Test Results
 
-| Quan sát | Giả thuyết cần kiểm tra | Phép đo/thử tiếp theo |
+| Observation | Hypothesis to Test | Next Measurement / Experiment |
 |---|---|---|
-| Tăng `N` thì thời gian tăng nhanh hơn tuyến tính | Cardinality, sort, join fan-out, spill | Giữ key space cố định rồi thay `N`; xem profile |
-| Với cùng `N`, high-cardinality chậm và tốn heap | Nhiều entry/state, hash resize, GC | Đo `distinctGroups`, heap peak, allocation |
-| Uniform đạt nhưng skew không đạt | Hot partition/lock/contention | Vẽ throughput và lag **theo partition** |
-| Throughput cao nhưng p99 rất lớn | Queue, pause GC, batch/sink chờ lâu | Đo queue time, GC pause, sink latency |
-| Đầu vào tăng, đầu ra không tăng | Sink/worker hết công suất, retry | So sánh input/accepted/output, retry, lag |
-| Kết quả sum tăng sai khi replay | Trùng event, thiếu idempotency | Re-run với event ID trùng và oracle |
-| Join làm số hàng tăng bất thường | Fan-out do dữ liệu lookup không unique | Đếm cardinality hai phía và joined rows |
-| Khi burst kết thúc lag không giảm | Tốc độ nền ≥ công suất thực | Đo service rate khi source giảm |
-| Chạy dài mới OOM | State/TTL/checkpoint/log tích lũy | Soak test, state key count, heap profile |
+| Time grows faster than linearly with `N` | Cardinality, sorting, join fan-out, disk spill | Fix key space and vary `N`; inspect profiler |
+| At equal `N`, high-cardinality is slow and heap-heavy | Many state entries, hash resizing, GC | Measure `distinctGroups`, peak heap, allocation rate |
+| Uniform passes yet skew fails | Hot partitions, lock/resource contention | Plot throughput and lag **per partition** |
+| High throughput yet terrible p99 | Queues, GC pauses, batch/sink stalls | Measure queue time, GC pauses, sink latency |
+| Input grows while output plateaus | Saturated sink/worker, retries | Compare input/accepted/output, retries, lag |
+| Sums overcount during replays | Duplicate events, missing idempotency | Rerun with duplicate event IDs against oracle |
+| Joins inflate row counts unexpectedly | Fan-out from non-unique lookup data | Count cardinalities on both sides and joined rows |
+| Lag does not drain after burst ends | Baseline rate ≥ true capacity | Measure service rate once source drops |
+| OOM only on long runs | Accumulating state/TTL/checkpoints/logs | Run soak test; track state key count and heap profile |
 
-Cần giữ **tính đúng** như một trục độc lập: bài kiểm thử tải thất bại nếu kết quả lệch hợp đồng, kể cả thông số thời gian và CPU đều đạt.
+Keep **correctness** as an independent pass/fail axis: a load test fails if outputs deviate from contract, even when latency and CPU targets are met.
 
-## 11. Mẫu báo cáo có thể đối chiếu
+## 11. Comparable Report Template
 
-Sau mỗi thí nghiệm, nên ghi cấu hình và kết quả trong cùng một mẫu:
+After each experiment, record configurations and metrics in a consistent template:
 
 ```text
-Run ID / thời điểm:
-Phiên bản code / Java / cấu hình JVM:
-Nguồn, sink, số worker/partition, CPU, memory:
+Run ID / timestamp:
+Code version / Java / JVM flags:
+Source, sink, worker/partition count, CPU, memory:
 Scenario: baseline | representative | high-cardinality | skew | burst | soak
 Seed / dataset version:
-N sự kiện, tổng byte, kích thước record (avg/p95/p99):
-Số khóa có thể có / số khóa thực tế, tỷ lệ hot keys:
+N events, total bytes, record size (avg/p95/p99):
+Key space / actual distinct keys, hot-key share:
 Invalid/duplicate/late rate, join fan-out:
-Input rate thực tế (avg/peak), thời gian test:
+Actual input rate (avg/peak), test duration:
 Output rate, p50/p95/p99 E2E latency, queue lag, recovery time:
-CPU/GC/heap peak/state size/disk/network (theo worker nếu có):
-Count, sum, group keys và checksum đối soát với oracle:
-SLO đạt/chưa đạt:
-Quan sát chính, giả thuyết nguyên nhân, lần kiểm thử kế tiếp:
+CPU/GC/peak heap/state size/disk/network (per worker if available):
+Counts, sums, group keys, and checksums reconciled with oracle:
+SLO pass/fail:
+Key observations, root-cause hypotheses, next test:
 ```
 
-Không nên chỉ ghi “đạt 100.000 event/s” mà thiếu số byte, phân bố và latency. Một pipeline xử lý 100.000 record nhỏ đồng đều mỗi giây chưa chắc chịu nổi 100.000 record lớn và lệch khóa mỗi giây.
+Never report just “reached 100,000 events/sec” without bytes, distribution, and latency. A pipeline sustaining 100,000 small uniform records/sec may collapse under 100,000 large skewed records/sec.
 
-## 12. Bài tập thực hành có đáp án
+## 12. Hands-On Exercise with Answers
 
-Một pipeline streaming nhận event với nhịp cố định:
+A streaming pipeline receives events at fixed rates:
 
-- **Tải nguồn:** 20.000 event/s trong 10 phút.
-- **Năng lực xử lý:** tối đa 16.000 event/s trong giai đoạn trên.
-- Sau đó nguồn giảm xuống **8.000 event/s**, năng lực vẫn **16.000 event/s**.
-- Giả sử queue không giới hạn trong thời gian xem xét, không có lỗi, retry, lọc hoặc biến động tốc độ khác.
+- **Source rate:** 20,000 events/s for 10 minutes.
+- **Processing capacity:** max 16,000 events/s during that period.
+- Afterward, the source drops to **8,000 events/s**, while capacity stays **16,000 events/s**.
+- Assume an unbounded queue over this interval with zero errors, retries, filtering, or other rate variations.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Sau 10 phút, backlog tăng bao nhiêu?
-2. Sau khi nguồn giảm, cần bao lâu để xử lý hết backlog này?
-3. Nếu hệ thống có giới hạn backlog 2 triệu event và không điều tiết nguồn, test dự báo điều gì?
-4. Có thể kết luận hệ thống đạt SLO chỉ vì không bị crash trong 10 phút không?
+1. After 10 minutes, how large is the backlog?
+2. After the source rate drops, how long does it take to drain the backlog completely?
+3. If the system has a 2-million-event backlog cap with no source backpressure, what does the test predict?
+4. Can we conclude the system met its SLO simply because it did not crash during those 10 minutes?
 
-**Tính tay:**
+**Hand calculation:**
 
-1. Mỗi giây backlog tăng `20.000 − 16.000 = 4.000 event`. Sau 600 giây: `4.000 × 600 = 2.400.000 event`.
-2. Khi nguồn giảm, tốc độ rút backlog thuần là `16.000 − 8.000 = 8.000 event/s`. Thời gian xử lý hết là `2.400.000 / 8.000 = 300 giây = 5 phút`, nếu giả định vẫn giữ năng lực và nguồn liên tục như đề bài.
-3. Backlog vượt ngưỡng 2 triệu sau `2.000.000 / 4.000 = 500 giây` (8 phút 20 giây). Tùy kiến trúc, queue có thể đầy, chặn nguồn, từ chối đầu vào hoặc mất dữ liệu nếu không có cơ chế phù hợp.
-4. **Không.** Hệ thống chậm hơn nguồn, backlog tăng liên tục và có thể vi phạm mục tiêu latency/lag trước khi kết thúc thí nghiệm.
+1. Each second backlog grows by `20,000 − 16,000 = 4,000 events`. After 600 seconds: `4,000 × 600 = 2,400,000 events`.
+2. Once source drops, net drain rate is `16,000 − 8,000 = 8,000 events/s`. Time to drain is `2,400,000 / 8,000 = 300 seconds = 5 minutes`, assuming steady capacity and source rates as stated.
+3. Backlog hits 2 million after `2,000,000 / 4,000 = 500 seconds` (8 minutes 20 seconds). Depending on architecture, the queue fills, blocks the source, drops incoming records, or loses data without proper safeguards.
+4. **No.** The system is slower than the source, backlog climbs steadily, and latency/lag SLOs likely breach well before the experiment ends.
 
-Mở rộng bài tập: giữ nguyên 20.000 event/s và cùng `N` nhưng đổi phân bố từ uniform sang 80% sự kiện dồn vào 1% khóa. Đo lại tốc độ xử lý, lag từng worker và p99; giải thích vì sao thông số `N` giống nhau mà hiệu năng có thể khác.
+Extended exercise: keep 20,000 events/s and the same `N`, but switch from uniform to 80% of events hitting 1% of keys. Re-measure throughput, per-worker lag, and p99; explain why identical `N` produces dramatically different performance.
 
-## 13. Checklist trước khi kết luận kiểm thử tải
+## 13. Checklist Before Concluding Load Testing
 
-- [ ] Đã nêu workload và SLO dựa trên nghiệp vụ, định nghĩa chính xác đơn vị đo.
-- [ ] Có dữ liệu nhỏ đối soát bằng tay và bài test kết quả đúng dưới tải.
-- [ ] Đã đo cả số lượng bản ghi **và** byte/payload width.
-- [ ] Có profile cardinality, hot keys, phần đuôi, tỷ lệ null/sai/trùng.
-- [ ] Với join đã kiểm tra khóa lookup, cardinality và fan-out.
-- [ ] Với streaming có nhịp đến, burst, late/replay, watermark, backlog và recovery.
-- [ ] Với phân tán có metrics theo worker/partition và phép merge đúng semantics.
-- [ ] Đã kiểm soát seed, phiên bản code, JDK, môi trường và nguồn tải.
-- [ ] Đã ghi throughput, latency percentile, lỗi, bộ nhớ, GC, state và số liệu đối soát.
-- [ ] Đã lặp lại đủ lần để tránh kết luận từ dao động nhất thời, ghi nhận giới hạn thử nghiệm.
+- [ ] Workload and SLOs are grounded in business requirements with precisely defined measurement units.
+- [ ] Small hand-reconciled datasets and correctness tests run under load.
+- [ ] Both record counts **and** byte/payload widths are measured.
+- [ ] Profiles cover cardinality, hot keys, tails, and null/invalid/duplicate rates.
+- [ ] For joins, lookup keys, cardinality, and fan-out are verified.
+- [ ] For streaming, arrival cadence, bursts, late/replay data, watermarks, backlog, and recovery are tested.
+- [ ] For distributed execution, per-worker/partition metrics and semantically valid merges are verified.
+- [ ] Seeds, code versions, JDK, environment, and load sources are controlled.
+- [ ] Throughput, latency percentiles, errors, memory, GC, state, and reconciliation numbers are logged.
+- [ ] Runs repeat enough times to avoid transient-noise conclusions, with test limits documented.
 
-**Ghi nhớ:** Một bộ kiểm thử tải **đại diện** không phải bộ dữ liệu có nhiều dòng nhất; đó là bộ dữ liệu phản ánh những đặc điểm gây ảnh hưởng thật đến pipeline: **kích thước, độ rộng, cardinality, skew, join fan-out, nhịp đến, trễ sự kiện và trạng thái**. Chỉ khi đo cả năng lực xử lý **và tính đúng của kết quả**, ta mới có cơ sở để quyết định pipeline DATA_PROCESSING sẵn sàng vận hành ở quy mô mục tiêu.
-
+**Takeaway:** A **representative** load test dataset is not the one with the most rows; it is the one reflecting the traits that truly stress the pipeline: **volume, width, cardinality, skew, join fan-out, arrival cadence, lateness, and state**. Only by measuring both processing capacity **and output correctness** do we gain solid grounds to declare a DATA_PROCESSING pipeline ready for target scale.

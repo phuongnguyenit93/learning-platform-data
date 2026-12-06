@@ -1,52 +1,52 @@
-# Ngừng quản lý một cluster với đánh giá ảnh hưởng đến Application liên quan
+# Decommissioning a Cluster with Impact Assessment on Related Applications
 
-Ngừng quản lý một cluster bằng Argo CD là thay đổi quan hệ giữa hệ thống GitOps, Application và Kubernetes API đích. Nó không nhất thiết là xóa cluster, cũng không tự nói rõ workload phải được giữ hay xóa. Cần quyết định kết quả mong muốn trước, rồi chọn thứ tự thay đổi phù hợp.
+Stopping management of a cluster with Argo CD changes the relationship among the GitOps system, Applications, and the target Kubernetes API. It does not necessarily delete the cluster, nor does it automatically specify whether workloads must be kept or deleted. Decide the desired outcome first, then choose the right sequence of changes.
 
-Trong module **DEVOPS_ARGO_CD**, Git lưu trạng thái mong muốn và Argo CD đối soát trạng thái đó với cluster. Vì vậy, gỡ một đăng ký cluster có thể ảnh hưởng cả những Application đang tồn tại, generator tạo Application và nguồn Git đang quản lý đăng ký. Một lệnh thành công chưa chứng minh mọi phụ thuộc đã được xử lý.
+In the **DEVOPS_ARGO_CD** module, Git stores desired state and Argo CD reconciles that state with the cluster. Consequently, removing a cluster registration can affect existing Applications, generators creating Applications, and Git sources managing the registration. A single command succeeding does not prove all dependencies have been handled.
 
-Bài học xây dựng cách kiểm kê ảnh hưởng, ba nhánh thực hiện và phép thử bằng ConfigMap dùng thử. Các tên `management`, `workload-retire`, `team-a` và URL trong bài là dữ liệu minh họa cần thay bằng môi trường lab. Các lệnh xóa chỉ được dùng sau khi chọn đúng nhánh và xác nhận các đối tượng liên quan thuộc phép thử.
+This lesson builds an impact inventory method, three execution branches, and a lab test using dummy ConfigMaps. The names `management`, `workload-retire`, `team-a`, and URLs in this lesson are illustrative data to replace with your lab environment. Deletion commands must only be run after choosing the right branch and confirming the relevant objects belong to the test.
 
-## 1. Chọn đúng kết quả cần đạt
+## 1. Choosing the right target outcome
 
-Có ít nhất bốn yêu cầu thường bị gọi chung là “remove cluster”:
+At least four distinct requests are commonly grouped together as "remove cluster":
 
-| Yêu cầu thực tế | Kết quả mong muốn | Đăng ký/credential cần xử lý |
+| Actual request | Desired outcome | Registration/credential handling |
 |---|---|---|
-| Tạm dừng đối soát khi bảo trì | Giữ Application và workload, có thể tiếp tục sau | Thường giữ đăng ký; chưa nhất thiết thu hồi credential |
-| Bàn giao sang hệ thống khác | Workload còn, ownership được chuyển rõ ràng | Gỡ quản lý cũ sau khi hệ thống mới nhận đúng phạm vi |
-| Dọn ứng dụng rồi ngừng quản lý | Workload thuộc kế hoạch đã được xóa/giữ có chủ đích | Giữ kết nối tới khi hoàn tất cleanup cần thiết |
-| Cluster hạ tầng đã hoặc sẽ bị hủy | Dữ liệu, phụ thuộc và đối tượng quản lý được xử lý riêng | Không suy rằng hủy hạ tầng đã dọn sạch nguồn Git và credential |
+| Pause reconciliation during maintenance | Keep Applications and workloads, able to resume later | Typically keep registration; no need to revoke credential yet |
+| Hand over to another system | Workloads remain, ownership cleanly transferred | Remove old management after the new system takes the right scope |
+| Clean up apps then stop managing | Planned workloads intentionally deleted/kept | Keep connectivity until required cleanup completes |
+| Underlying cluster already or about to be destroyed | Data, dependencies, and management objects handled separately | Do not assume destroying infrastructure cleaned up Git sources and credentials |
 
-Nếu chỉ cần tạm dừng, xóa Cluster Secret có thể đưa thêm thay đổi vòng đời không cần thiết. Nếu cần xóa workload, thu hồi quyền trước có thể khiến finalizer không hoàn thành được việc xóa. Nếu cần giữ workload, một lần cascade delete Application có thể đi ngược mục tiêu.
+If you only need a pause, deleting the Cluster Secret can trigger unwanted lifecycle changes. If you need to delete workloads, revoking permissions first can prevent finalizers from completing deletion. If you need to keep workloads, a cascading Application delete can work against your goal.
 
-Một bản kế hoạch nên ghi rõ: cluster ID/name/server; Argo CD instance quản lý; những namespace/workload thuộc phạm vi; giữ hay xóa dữ liệu; hệ thống nhận bàn giao; mốc cuối cùng còn cần credential cũ; và điều kiện xác nhận hoàn tất.
+A plan should clearly state: cluster ID/name/server; managing Argo CD instance; namespaces/workloads in scope; whether to keep or delete data; receiving system if handing over; last milestone still needing old credentials; and completion verification criteria.
 
-## 2. Hiểu chuỗi tác động từ đăng ký đến workload
+## 2. Understanding the impact chain from registration to workloads
 
 ```mermaid
 flowchart TD
-    S[Cluster Secret hoặc metadata đăng ký thay đổi] --> G[Cluster generator thay đổi tập tham số]
-    G --> A[ApplicationSet có thể thêm, giữ hoặc xóa Application]
-    A --> F{Application bị xóa có finalizer?}
-    F -->|Có và đường cascade được thực hiện| W[Argo CD xóa resource được quản lý]
-    F -->|Không hoặc non-cascade được chọn| K[Resource có thể còn nhưng cần owner mới]
-    S --> C[Kết nối và cache tới API đích thay đổi]
-    C --> H[Application có thể mất khả năng diff, sync, health]
+    S[Cluster Secret or registration metadata changes] --> G[Cluster generator changes parameter set]
+    G --> A[ApplicationSet may add, keep, or delete Applications]
+    A --> F{Does deleted Application have finalizer?}
+    F -->|Yes and cascade path runs| W[Argo CD deletes managed resources]
+    F -->|No or non-cascade chosen| K[Resources may remain but need a new owner]
+    S --> C[Connection and cache to target API change]
+    C --> H[Applications may lose diff, sync, and health capability]
 ```
 
-Với Application độc lập, gỡ đăng ký không tự đồng nghĩa xóa Application. Đối tượng đó có thể tiếp tục tồn tại nhưng không còn kết nối hợp lệ để đối soát. Với ApplicationSet dùng Cluster generator, mất Secret hoặc không còn khớp selector có thể làm Application biến mất khỏi đầu ra generator; việc xử lý tiếp phụ thuộc policy hiệu lực.
+For standalone Applications, removing a registration does not automatically delete Applications. Those objects can continue existing without a valid connection to reconcile. For an ApplicationSet using the Cluster generator, losing the Secret or no longer matching the selector can drop the Application from generator output; what happens next depends on the effective policy.
 
-Nếu Application bị xóa có `resources-finalizer.argocd.argoproj.io` hoặc biến thể `/background`, application-controller có thể thực hiện xóa resource theo cơ chế cascade. Nếu API đích đã mất kết nối hoặc credential đã bị thu hồi, bước xử lý finalizer có thể bị kẹt.
+If a deleted Application carries `resources-finalizer.argocd.argoproj.io` or the `/background` variant, `application-controller` can perform cascading resource deletion. If the target API already lost connectivity or the credential was revoked, finalizer processing can get stuck.
 
-Kubernetes tại cluster đích vẫn có những controller riêng. Việc Argo CD ngừng đối soát không mặc nhiên dừng Pod hay tắt toàn bộ khả năng phục hồi của Deployment/StatefulSet. Nhưng drift detection, đồng bộ từ Git và thao tác vòng đời qua Argo CD không còn được bảo đảm như trước.
+Kubernetes on the target cluster still has its own controllers. Argo CD stopping reconciliation does not inherently stop Pods or turn off Deployment/StatefulSet self-healing. However, drift detection, Git synchronization, and lifecycle operations through Argo CD are no longer guaranteed as before.
 
-Vì có các đường tác động khác nhau, không kết luận “xóa đăng ký luôn giữ workload”, cũng không kết luận “xóa đăng ký luôn xóa workload”. Phải đánh giá theo nguồn quản lý Application và cấu hình xóa thực tế.
+Because different impact paths exist, never conclude "deleting a registration always keeps workloads" or "deleting a registration always deletes workloads". Evaluate based on how Applications are managed and the actual deletion configuration.
 
-## 3. Kiểm kê đầy đủ Application theo tên lẫn server
+## 3. Full inventory of Applications by both name and server
 
-Một Application có thể dùng `destination.server` hoặc `destination.name`. Chỉ tìm chuỗi tên cluster trong một namespace có thể bỏ sót nhiều đối tượng.
+An Application can reference `destination.server` or `destination.name`. Searching only for the cluster name string in one namespace can miss many objects.
 
-Bắt đầu bằng quyền đọc đủ phạm vi quản lý:
+Start with read permissions covering the management scope:
 
 ```bash
 kubectl --context management auth can-i list applications.argoproj.io --all-namespaces
@@ -54,16 +54,16 @@ argocd cluster list
 kubectl --context management get applications.argoproj.io --all-namespaces
 ```
 
-Nếu tài khoản chỉ nhìn thấy một phần Application qua Argo CD RBAC, danh sách rỗng không chứng minh không có phụ thuộc. Khi cài Applications in any namespace, cần xét các namespace được phép chứa Application, không chỉ namespace `argocd`.
+If an account only sees a subset of Applications through Argo CD RBAC, an empty list does not prove zero dependencies. When Applications-in-any-namespace is enabled, check all namespaces allowed to hold Applications, not just `argocd`.
 
-Ví dụ PowerShell lọc theo tên đăng ký và endpoint đã xác nhận:
+PowerShell example filtering by confirmed registration name and endpoint:
 
 ```powershell
 $retiringName = 'workload-retire'
 $retiringServer = 'https://api.retire.example.com:6443'
 $applicationList = kubectl --context management get applications.argoproj.io `
   --all-namespaces -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc đủ danh sách Application' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read full Application list' }
 
 $affectedApplications = @($applicationList.items | Where-Object {
   $_.spec.destination.server -eq $retiringServer -or
@@ -86,40 +86,40 @@ $affectedApplications | ForEach-Object {
 } | Format-Table -AutoSize
 ```
 
-Đây là điểm bắt đầu kiểm kê live. Cần mở rộng danh sách tên/server nếu cùng hạ tầng có nhiều đăng ký, alias hoặc đăng ký theo project. Đồng thời xem nguồn mong muốn: một ApplicationSet hay pipeline chưa tạo Application hôm nay vẫn có thể tạo lại vào ngày mai.
+This is the starting point for live inventory. Expand the name/server list if the same infrastructure has multiple registrations, aliases, or project-scoped registrations. Also check desired sources: an ApplicationSet or pipeline that has not generated an Application today can still recreate one tomorrow.
 
-Không xuất Cluster Secret credential vào báo cáo kiểm kê. Tên Secret, namespace, nhãn phân loại và nguồn sở hữu thường đủ cho việc đánh giá ảnh hưởng ban đầu.
+Do not print Cluster Secret credentials into inventory reports. Secret name, namespace, classification labels, and owning source are normally sufficient for initial impact assessment.
 
-## 4. Tìm nguồn sở hữu và các nguồn có thể tạo lại đối tượng
+## 4. Finding owning sources and sources that can recreate objects
 
-Với từng Application, cần biết ai quyết định sự tồn tại của nó:
+For each Application, know what controls its existence:
 
-| Nguồn sở hữu | Điều cần kiểm tra khi ngừng quản lý |
+| Owning source | What to check when decommissioning |
 |---|---|
-| ApplicationSet Cluster generator | Selector, nhãn Secret, policy giữ/xóa Application |
-| ApplicationSet List/Git generator | Phần tử hoặc file cấu hình vẫn tham chiếu cluster |
-| App of Apps | Manifest Application con và prune/finalizer của luồng cha |
-| Application khai báo độc lập trong Git | File có còn được apply bởi luồng quản lý nào không |
-| CLI hoặc pipeline | Job định kỳ, bootstrap hoặc script có tạo lại không |
-| Hệ thống quản lý Cluster Secret | Git, secret controller, công cụ hạ tầng có phục hồi đăng ký không |
+| ApplicationSet Cluster generator | Selector, Secret labels, Application retention/deletion policy |
+| ApplicationSet List/Git generator | Element or config file still referencing the cluster |
+| App of Apps | Child Application manifests and parent prune/finalizer flow |
+| Standalone declarative Application in Git | Whether the file is still applied by any management flow |
+| CLI or pipeline | Whether scheduled jobs, bootstraps, or scripts recreate it |
+| Cluster Secret management system | Whether Git, secret controller, or infra tooling restores the registration |
 
-`ownerReferences` tới ApplicationSet là bằng chứng hữu ích, nhưng không có owner reference không có nghĩa không có nguồn quản lý. App of Apps và công cụ GitOps có thể dùng tracking metadata hoặc nguồn Git theo cách khác.
+`ownerReferences` pointing to an ApplicationSet is useful evidence, yet absence of an owner reference does not mean there is no managing source. App of Apps and GitOps tools can use tracking metadata or Git sources differently.
 
-Đọc ApplicationSet liên quan và Application cha theo tên đã xác định. Tìm cả nguồn đăng ký cluster: nếu Secret do Git hoặc một secret controller sở hữu, xóa live có thể chỉ tồn tại tạm thời rồi bị tạo lại.
+Inspect the relevant ApplicationSets and parent Applications by identified names. Also find the cluster registration source: if the Secret is owned by Git or a secret controller, live deletion may only be temporary before it is recreated.
 
-Những tham chiếu ngoài Argo CD cũng cần được kiểm kê: DNS, ingress/load balancer, kết nối database, message queue, identity cloud, backup, giám sát và các hệ thống CI. Chúng không nhất thiết xuất hiện trong resource tree của Application nhưng vẫn quyết định việc bàn giao hoặc hủy cluster có hoàn tất hay chưa.
+External references outside Argo CD must also be inventoried: DNS, ingress/load balancers, database connections, message queues, cloud identities, backups, monitoring, and CI systems. They may not appear in an Application's resource tree yet still determine whether handover or cluster teardown is complete.
 
-## 5. Đọc đúng policy và finalizer trước khi thay tập cluster
+## 5. Checking effective policy and finalizers before changing the cluster set
 
-Có ba câu hỏi riêng biệt:
+There are three separate questions:
 
-1. ApplicationSet có được xóa Application khi phần tử generator biến mất không?
-2. Application bị xóa có yêu cầu xóa workload qua finalizer không?
-3. Resource cụ thể có chính sách giữ/xóa riêng nào không?
+1. Can the ApplicationSet delete Applications when a generator element disappears?
+2. Does a deleted Application request workload deletion via finalizers?
+3. Do specific resources have their own retention/deletion policies?
 
-`applicationsSync: create-update` có thể ngăn ApplicationSet xóa Application trong đối soát đầu ra generator, nếu policy đó thực sự hiệu lực. Nó không đóng băng Application và không bảo vệ mọi đường xóa, chẳng hạn khi xóa owner ApplicationSet. Cần kiểm tra cờ policy/override của controller theo phiên bản, không chỉ đọc một field trong Git. Xem [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+`applicationsSync: create-update` can stop an ApplicationSet from deleting Applications during generator reconciliation, provided that policy is actually effective. It does not freeze Applications and does not protect against all deletion paths, such as deleting the owner ApplicationSet. Check controller policy/override flags for your version rather than reading only a field in Git. See [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-`preserveResourcesOnDeletion: true` liên quan việc ApplicationSet không thêm resource deletion finalizer vào Application theo cấu hình đó. Khi sửa một bộ đã tồn tại, phải đọc lại finalizer **live** của từng Application; không giả định một thay đổi YAML đã tự xử lý mọi finalizer cũ hoặc mọi đường xóa khác.
+`preserveResourcesOnDeletion: true` controls whether ApplicationSet skips adding the resource deletion finalizer to Applications under that setting. When modifying an existing set, re-read **live** finalizers on every Application; do not assume a YAML change automatically cleared old finalizers or covered other deletion paths.
 
 ```bash
 kubectl --context management -n argocd get application APP_NAME \
@@ -128,151 +128,151 @@ kubectl --context management -n argocd get application APP_NAME \
   -o jsonpath='{.metadata.ownerReferences}'
 ```
 
-Tài liệu [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/) mô tả quan hệ ownerReference, Application finalizer và workload. Đừng coi xóa ApplicationSet theo orphan là đã bỏ finalizer của Application con; đó là hai cấp vòng đời khác nhau.
+[Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/) describes the relationship among `ownerReference`, Application finalizers, and workloads. Do not assume orphan-deleting an ApplicationSet removes finalizers on child Applications; those are two different lifecycle levels.
 
-Ngoài ra, xem những resource có ownerReferences Kubernetes, finalizer riêng, hook, operator hoặc cơ chế quản lý bên ngoài. Xóa một custom resource có thể yêu cầu operator dọn tài nguyên cloud; xóa operator quá sớm có thể để lại finalizer không được xử lý.
+Also check resources with Kubernetes `ownerReferences`, custom finalizers, hooks, operators, or external management mechanisms. Deleting a custom resource may require the operator to clean up cloud resources; deleting the operator too early can leave finalizers unprocessed.
 
-## 6. Đánh giá dữ liệu và tài nguyên cần giữ
+## 6. Assessing data and resources to retain
 
-Với workload có trạng thái, “giữ PVC” và “dữ liệu khôi phục được” là hai tiêu chí khác nhau. Cần kiểm kê PVC/PV, reclaim policy, snapshot, bản sao database, khóa mã hóa và người có quyền phục hồi. Một snapshot chưa từng thử restore chưa đủ cho kế hoạch chuyển cluster.
+For stateful workloads, "PVC kept" and "data recoverable" are two different criteria. Inventory PVCs/PVs, reclaim policies, snapshots, database replicas, encryption keys, and who holds recovery permissions. An untested snapshot is insufficient for a cluster migration plan.
 
-| Nhóm tài nguyên | Câu hỏi cần trả lời |
+| Resource group | Questions to answer |
 |---|---|
-| Deployment/StatefulSet | Giữ phục vụ, di chuyển hay dừng? Ai quản lý replica sau bàn giao? |
-| PVC/PV và storage asset | Xóa claim có dẫn tới xóa storage không? Có backup và khóa cần thiết không? |
-| Service/Ingress/load balancer | Endpoint nào phải chuyển, ai sở hữu IP/DNS và tài nguyên cloud? |
-| Secret và danh tính | Credential nào được bàn giao, credential nào phải thu hồi? |
-| CR/operator | Hành động xóa CR có tác động ngoài Kubernetes không? |
-| Namespace | Có chia sẻ với workload khác không? Xóa namespace kéo theo những resource nào? |
+| Deployment/StatefulSet | Keep serving, migrate, or stop? Who manages replicas after handover? |
+| PVC/PV and storage assets | Does deleting the claim delete storage? Are backups and needed keys available? |
+| Service/Ingress/load balancer | Which endpoints must move, who owns IPs/DNS and cloud resources? |
+| Secrets and identities | Which credentials are handed over, which must be revoked? |
+| CRs/operators | Does deleting a CR have side effects outside Kubernetes? |
+| Namespace | Shared with other workloads? Which resources get pulled along if deleted? |
 
-PV reclaim policy ảnh hưởng việc storage được giữ hay xóa khi claim được giải phóng. Không dùng một giả định chung cho tất cả StorageClass. Tham khảo [Persistent Volumes — Reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming).
+PV reclaim policies affect whether storage is retained or deleted when claims are released. Do not apply one blanket assumption across all StorageClasses. See [Persistent Volumes — Reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming).
 
-Trong Argo CD, `Prune=false` liên quan prune khi resource không còn trong desired state; `Delete=false` liên quan cleanup khi Application bị xóa. Hai tùy chọn phục vụ các ngữ cảnh khác nhau. Chúng không ngăn một quản trị viên xóa namespace trực tiếp hoặc một operator khác thực hiện hành động riêng. Nếu dùng chính sách giữ resource, phải kiểm tra nó đã có trên resource live trước thao tác liên quan. Xem [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+In Argo CD, `Prune=false` governs pruning when a resource leaves desired state; `Delete=false` governs cleanup when an Application is deleted. The two options serve different contexts. Neither prevents an administrator from deleting a namespace directly or another operator from acting independently. When using resource retention policies, verify they already exist on live resources before taking action. See [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Lập danh sách ngoại lệ giữ lại cùng owner và thời hạn xử lý. Resource không bị xóa nhưng không có ai quản lý vẫn là công việc chưa hoàn tất.
+Maintain a list of retained exceptions with owners and handling deadlines. Resources left un-deleted without an owner remain unfinished work.
 
-## 7. Nhánh A: tạm dừng đối soát, giữ đăng ký
+## 7. Branch A: pause reconciliation, keep registration
 
-Nếu mục tiêu chỉ là bảo trì hoặc tạm ngừng Argo CD đối soát một cluster, tài liệu hiện hành có cơ chế annotation trên Cluster Secret:
+If the goal is merely maintenance or temporarily halting Argo CD reconciliation for a cluster, current documentation provides a Cluster Secret annotation mechanism:
 
 ```bash
 kubectl --context management -n argocd annotate secret CLUSTER_SECRET \
   argocd.argoproj.io/skip-reconcile=true --overwrite
 ```
 
-Cluster vẫn được liệt kê, còn controller bỏ qua đối soát các Application trỏ tới nó. Khi tiếp tục:
+The cluster remains listed while the controller skips reconciling Applications targeting it. To resume:
 
 ```bash
 kubectl --context management -n argocd annotate secret CLUSTER_SECRET \
   argocd.argoproj.io/skip-reconcile-
 ```
 
-Kiểm tra cơ chế này trong phiên bản thực cài trước khi dùng. Nếu Secret có nguồn quản lý khai báo, cập nhật theo nguồn đó hoặc cơ chế ngoại lệ được cho phép để annotation không bị ghi lại ngoài ý muốn. Xem [Skipping cluster reconciliation](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/#skipping-cluster-reconciliation).
+Verify this mechanism on your installed version before use. If the Secret has a declarative management source, update through that source or an approved exception flow so the annotation is not accidentally overwritten. See [Skipping cluster reconciliation](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-management/#skipping-cluster-reconciliation).
 
-Đây không phải thu hồi credential và không phải thay đổi selector của ApplicationSet. Cluster Secret vẫn tồn tại nên Cluster generator có thể vẫn nhìn thấy nó. Cũng không coi annotation là bằng chứng một operation đang chạy đã được hủy hay mọi đường truy cập API đã bị chặn; phải kiểm tra operation cụ thể.
+This is neither credential revocation nor an ApplicationSet selector change. The Cluster Secret still exists, so the Cluster generator may still see it. Do not treat the annotation as proof that a running operation was canceled or all API access paths were blocked; check active operations explicitly.
 
-Nếu cần hoàn tất cascade cleanup qua Argo CD, không giữ cơ chế skip đối soát rồi chờ controller tự xóa xong workload. Cần đưa hệ thống về trạng thái cho phép thực hiện cleanup có kiểm soát hoặc chọn đường xử lý khác đã định rõ.
+If cascading cleanup through Argo CD must finish, do not leave reconcile-skipping active and expect the controller to finish deleting workloads. Return the system to a state allowing controlled cleanup or pick another defined path.
 
-## 8. Nhánh B: giữ workload và bàn giao ownership
+## 8. Branch B: keep workloads and hand over ownership
 
-Với mục tiêu giữ workload, điều kiện quan trọng là ngăn đường xóa resource ngoài dự định và ngăn nguồn cũ tạo lại Application sau khi đã gỡ. Chỉ tắt automated sync chưa đủ cho cả hai việc.
+When keeping workloads, the key requirement is preventing unintended resource deletion paths and preventing the old source from recreating the Application after removal. Turning off automated sync alone is insufficient for both.
 
-Thứ tự thực hiện nên gồm:
+Execution order should include:
 
-1. Chốt inventory và hệ thống/người nhận quản lý workload.
-2. Ngăn promotion hoặc thao tác sync mới từ các luồng liên quan; xử lý operation đang chạy.
-3. Điều chỉnh nguồn sở hữu Application/ApplicationSet để đường xóa được kiểm soát và đối tượng không bị tạo lại ngoài kế hoạch.
-4. Kiểm tra finalizer live, policy giữ resource và các resource cần giữ đặc biệt.
-5. Gỡ Application theo non-cascade khi đó là đường đã chọn.
-6. Kiểm tra workload còn, dữ liệu và endpoint vẫn đúng, hệ thống nhận bàn giao đã nhận ownership.
-7. Gỡ đăng ký và thu hồi credential cũ khi không còn cần cho đối soát/chuyển giao.
+1. Finalize the inventory and the receiving system/person taking over workload management.
+2. Block new promotions or syncs from relevant pipelines; handle any running operations.
+3. Adjust Application/ApplicationSet owning sources so deletion paths are controlled and objects are not unexpectedly recreated.
+4. Inspect live finalizers, resource retention policies, and specially preserved resources.
+5. Delete Applications non-cascadingly when that is the chosen path.
+6. Verify workloads remain, data and endpoints still work, and the receiving system has assumed ownership.
+7. Remove old registration and revoke old credentials once no longer needed for reconciliation/handover.
 
-Với một Application độc lập đã kiểm soát nguồn tạo lại, lệnh non-cascade có dạng:
+For a standalone Application whose recreation sources are controlled, the non-cascade delete command looks like:
 
 ```bash
 argocd app delete APP_NAME --cascade=false
 ```
 
-Theo [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/), đây là đường xóa Application mà không cascade xóa resource. Phải phân biệt nó với lệnh xóa mặc định có cascade. Cũng không dùng một patch xóa toàn bộ mảng finalizer như thao tác tiêu chuẩn cho mọi Application; có thể làm mất finalizer của thành phần khác.
+Per [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/), this deletes the Application without cascading resource deletion. Distinguish it from default deletion, which cascades. Also do not patch away the entire `finalizers` array as a blanket habit for all Applications; doing so can strip finalizers belonging to other components.
 
-Nếu Application do nguồn cha quản lý, không xóa con rồi hy vọng cha không tạo lại. Cần điều chỉnh nguồn cha cùng cơ chế giữ/xóa trước. Với Cluster generator, việc bỏ nhãn hoặc xóa đăng ký là thay tập generator; chỉ thực hiện sau khi đã xác nhận hậu quả của thay đổi đó.
+If the Application is managed by a parent source, do not delete the child and hope the parent ignores it. Adjust the parent source and retention/deletion mechanics first. With the Cluster generator, removing labels or deleting the registration alters the generator set; only do so after confirming the consequences of that change.
 
-Khi hệ thống mới nhận quản lý cùng resource, đối chiếu manifest, tracking/ownership và prune trước lần sync đầu. Tránh hai Argo CD cùng tự đồng bộ và prune một tập resource mà chưa có ranh giới trách nhiệm rõ. Giữ workload chạy không đồng nghĩa đã bàn giao thành công việc sửa drift hoặc xử lý sự cố.
+When the new system takes over managing the same resources, reconcile manifests, tracking/ownership metadata, and pruning before the first sync. Avoid two Argo CD instances simultaneously auto-syncing and pruning the same resource set without clear responsibility boundaries. Keeping workloads running does not mean drift remediation or incident handling has been successfully handed over.
 
-## 9. Nhánh C: dọn workload rồi gỡ kết nối
+## 9. Branch C: clean up workloads then remove connection
 
-Với mục tiêu xóa workload thuộc phạm vi, giữ API đích reachable và giữ quyền cần thiết tới khi cleanup hoàn tất. Nếu thu hồi token hoặc xóa RoleBinding trước, controller có thể không xóa được resource và Application có thể ở trạng thái Terminating.
+When deleting workloads in scope, keep the target API reachable and preserve needed permissions until cleanup finishes. If you revoke the token or delete the RoleBinding first, the controller may fail to delete resources and the Application can remain stuck in `Terminating`.
 
-Đối với Application độc lập đã xác định đúng phạm vi xóa:
+For a standalone Application whose deletion scope is confirmed:
 
 ```bash
 argocd app resources APP_NAME
 argocd app delete APP_NAME --cascade
 ```
 
-Không dùng danh sách tên đã lọc sơ bộ để chạy một vòng lặp xóa hàng loạt. Trước mỗi nhóm thao tác, kiểm tra resource chung, namespace, dữ liệu và hệ thống sở hữu. Một Application có Namespace hoặc CR quan trọng có thể kéo theo tác động lớn hơn số dòng trong manifest.
+Do not feed a loosely filtered name list into a bulk deletion loop. Before each group of operations, check shared resources, namespaces, data, and owning systems. An Application containing a Namespace or critical CR can have far greater impact than the line count in its manifest suggests.
 
-Nếu dùng ApplicationSet, có thể để thay đổi generator và policy thực hiện việc xóa đã định, hoặc tách đối tượng theo quy trình phù hợp. Dù chọn cách nào, phải kiểm tra trạng thái thực và không xóa ApplicationSet đang quản lý các cluster khác chỉ để loại một cluster khỏi fleet.
+With ApplicationSet, you can let generator and policy changes perform the intended deletion, or separate the objects via your defined workflow. Either way, verify live state and do not delete an ApplicationSet managing other clusters just to remove one cluster from the fleet.
 
-Với resource giữ lại bằng chính sách retention, xác nhận chúng có owner mới hoặc ngoại lệ đã ghi nhận. Application đã biến mất không chứng minh mọi tài nguyên cloud được cleanup, cũng không chứng minh dữ liệu cần giữ đã an toàn.
+For resources kept via retention policies, confirm they have a new owner or documented exception. An Application disappearing does not prove all cloud resources were cleaned up, nor does it prove retained data is safe.
 
-Nếu cần xóa cluster hạ tầng, đợi những cleanup phụ thuộc controller trong cluster hoàn tất trước. Xóa toàn bộ hạ tầng trong khi operator còn cần xử lý finalizer có thể để lại load balancer, disk hoặc tài nguyên ngoài cluster chưa được dọn.
+If the underlying cluster infrastructure must be deleted, wait for cleanup dependent on in-cluster controllers to finish first. Destroying entire infrastructure while operators still need to process finalizers can leave orphaned load balancers, disks, or external resources uncleaned.
 
-## 10. Gỡ đăng ký và hiểu tác dụng thực tế của CLI
+## 10. Removing registration and understanding actual CLI effects
 
-Sau khi xử lý Application và các nguồn tham chiếu theo nhánh đã chọn, mới gỡ đăng ký. Với đăng ký CLI, lệnh có dạng:
+Only remove the registration after handling Applications and references per your chosen branch. For a CLI-managed registration, the command is:
 
 ```bash
 argocd cluster rm workload-retire
 ```
 
-Không thêm `--yes` vào một thao tác cần đọc kỹ tác động. `workload-retire` ở đây là tên đăng ký trong Argo CD, không tự bảo đảm context kubeconfig cùng tên đang trỏ đúng cluster.
+Do not add `--yes` to an operation whose impact requires careful reading. `workload-retire` here is the Argo CD registration name, which does not automatically guarantee a kubeconfig context of the same name points to the right cluster.
 
-Hành vi dọn phía đích phụ thuộc phiên bản. Mã nguồn nhánh stable được đối chiếu cho thấy CLI lấy thông tin cluster, xóa đăng ký qua Argo CD API, rồi lấy kubeconfig theo tên cluster để gọi dọn RBAC mặc định. Hàm dọn mặc định xử lý ClusterRoleBinding, ClusterRole và ServiceAccount `argocd-manager` trong `kube-system`. Nó không đại diện cho mọi RoleBinding, ServiceAccount tùy chỉnh hoặc IAM/cloud identity đã được dùng.
+Target-side cleanup behavior depends on version. The referenced `stable` branch source code shows the CLI fetching cluster info, deleting the registration via the Argo CD API, and then resolving a kubeconfig by cluster name to invoke default RBAC cleanup. The default cleanup targets the ClusterRoleBinding, ClusterRole, and `argocd-manager` ServiceAccount in `kube-system`. It does not cover every custom RoleBinding, custom ServiceAccount, or IAM/cloud identity in use.
 
-Vì vậy có hai điểm phải kiểm tra trước khi chạy:
+Check two things before running:
 
-- Context kubeconfig mà bước cleanup sẽ dùng có trỏ đúng API đích, và người chạy có quyền cleanup phù hợp không.
-- Các RBAC mặc định có được dùng chung bởi Argo CD instance hoặc tích hợp khác không.
+- Does the kubeconfig context used by the cleanup step point to the right target API, and does the caller hold appropriate cleanup permissions?
+- Is that default RBAC shared by another Argo CD instance or integration?
 
-Nếu bước xóa đăng ký thành công nhưng bước kubeconfig/RBAC sau đó thất bại, lệnh có thể kết thúc lỗi trong trạng thái **thành công một phần**. Không chạy lại mù hoặc suy rằng đăng ký chắc chắn còn nguyên. Đọc lại hai phía: danh sách cluster Argo CD và RBAC/danh tính tại cluster đích.
+If deleting the registration succeeds while the subsequent kubeconfig/RBAC step fails, the command can exit with an error in a **partial success** state. Do not blindly re-run or assume the registration is still intact. Inspect both sides: the Argo CD cluster list and RBAC/identities on the target cluster.
 
-Tham khảo [cluster rm](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_rm/), [mã CLI cluster](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/cluster.go) và [hàm dọn RBAC](https://github.com/argoproj/argo-cd/blob/stable/util/clusterauth/clusterauth.go). Khi vận hành, đối chiếu tag đúng với binary đang dùng thay vì mặc định nhánh stable luôn trùng bản cài.
+See [cluster rm](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_rm/), [cluster CLI code](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/cluster.go), and [RBAC cleanup helper](https://github.com/argoproj/argo-cd/blob/stable/util/clusterauth/clusterauth.go). In operations, check the exact tag matching your binary rather than assuming `stable` matches your installation.
 
-Với đăng ký do khai báo quản lý, gỡ từ đúng nguồn sở hữu Cluster Secret và thực hiện riêng quy trình thu hồi credential/RBAC. Xóa Secret live trong khi Git vẫn khai báo nó có thể chỉ làm đăng ký xuất hiện lại ở vòng reconcile sau. Ngược lại, xóa Secret cũng có thể kích hoạt thay đổi Cluster generator ngay; phần đánh giá ảnh hưởng phải hoàn tất từ trước.
+For declaratively managed registrations, remove from the source owning the Cluster Secret and run your credential/RBAC revocation workflow separately. Deleting a live Secret while Git still declares it may only cause the registration to reappear on the next reconcile. Conversely, deleting the Secret can immediately trigger Cluster generator changes; impact assessment must finish beforehand.
 
-Local cluster mặc định `in-cluster` có cơ chế riêng; tài liệu mô tả dùng cấu hình `cluster.inClusterEnabled` để vô hiệu thay vì dùng `cluster rm` như một cluster từ xa. Ngừng quản lý local cluster cũng có thể ảnh hưởng chính Argo CD hoặc luồng tự quản lý Argo CD, nên phải đánh giá riêng.
+The default local cluster `in-cluster` has separate mechanics; documentation describes using the `cluster.inClusterEnabled` setting to disable it rather than running `cluster rm` as on a remote cluster. Stopping management of the local cluster can also affect Argo CD itself or self-managed Argo CD flows, so assess it separately.
 
-## 11. Kiểm tra sau gỡ theo từng nhánh
+## 11. Post-removal checks by branch
 
-Bằng chứng sau cùng không chỉ là cluster biến mất khỏi một bảng. Cần kiểm tra tất cả các lớp đã thay đổi:
+Final evidence is not merely a cluster disappearing from a table. Verify all changed layers:
 
-| Lớp | Nhánh giữ workload | Nhánh xóa workload |
+| Layer | Keep-workload branch | Delete-workload branch |
 |---|---|---|
-| Application | Đã gỡ/chuyển quản lý theo kế hoạch; không bị tạo lại | Đã xóa hoặc có ngoại lệ giữ được ghi rõ |
-| Generator/nguồn Git | Không tiếp tục sinh Application cũ ngoài kế hoạch | Không tự tái tạo ứng dụng đã dọn |
-| Workload | Resource, endpoint, dữ liệu còn và có owner | Đã dọn đúng phạm vi, tài nguyên giữ lại có owner |
-| Đăng ký | Không còn ở hệ thống quản lý cũ khi đã bàn giao | Không còn đăng ký không cần thiết |
-| Credential/RBAC | Quyền cũ thu hồi theo kế hoạch, hệ thống mới vẫn hoạt động | Credential và quyền không cần thiết được thu hồi |
-| Quan sát | Hệ thống mới theo dõi health và drift | Alert/backup/inventory được cập nhật theo việc ngừng hoạt động |
+| Application | Removed/transferred as planned; not recreated | Deleted or retained exception documented |
+| Generator/Git source | Does not keep generating old Applications unexpectedly | Does not recreate cleaned-up apps |
+| Workload | Resources, endpoints, data intact with an owner | Cleaned up in scope; retained resources have an owner |
+| Registration | Gone from old management system after handover | No unnecessary registrations remain |
+| Credential/RBAC | Old permissions revoked per plan, new system still works | Unneeded credentials and permissions revoked |
+| Observability | New system monitors health and drift | Alerts/backups/inventory updated for retirement |
 
-Chạy lại kiểm kê Application theo tên/server để phát hiện đối tượng sót. Đọc nguồn đăng ký và ApplicationSet liên quan sau ít nhất một vòng reconcile phù hợp để xác minh chúng không khôi phục cấu hình cũ. Thời gian chờ phụ thuộc cơ chế poll/webhook và bản cài; không đặt một khoảng ngủ tùy ý rồi xem đó là bằng chứng.
+Re-run Application inventory by name/server to catch stragglers. Inspect registration sources and relevant ApplicationSets after at least one full reconciliation cycle to confirm they do not restore old configs. Wait duration depends on polling/webhooks and installation settings; do not pick an arbitrary sleep and treat it as proof.
 
-Trạng thái Unknown hoặc lỗi kết nối của Application còn sót cần được giải thích: đó có thể là dấu hiệu đối tượng chưa được bàn giao hoặc gỡ, không phải một trạng thái hoàn tất mong muốn chỉ vì đăng ký đã xóa.
+An `Unknown` status or connection error on a leftover Application must be investigated: it can signal an object not yet handed over or removed, not a desired completion state just because the registration was deleted.
 
-Với nhánh giữ workload, ghi lại người/nhóm quản lý sau bàn giao và cách triển khai bản mới. Với nhánh xóa, kiểm tra tài nguyên ngoài cluster, dữ liệu và chi phí liên quan theo inventory. Điều chỉnh giám sát đúng đối tượng đã nghỉ, không tắt cảnh báo rộng của những cluster vẫn hoạt động.
+On the keep-workload branch, record the new managing person/team and how future releases deploy. On the delete branch, inspect out-of-cluster resources, data, and related costs in inventory. Adjust monitoring for the retired target specifically rather than muting broad alerts covering active clusters.
 
-## 12. Lab: chuẩn bị hai Application độc lập để so sánh
+## 12. Lab: preparing two standalone Applications to compare
 
-Lab chỉ dùng ConfigMap, không có PVC, Namespace hay resource cloud trong hai Application. Dùng một cluster được đăng ký riêng cho lab nếu muốn thực hiện đến bước gỡ đăng ký; không gỡ một đăng ký dùng chung với bài khác.
+The lab uses only ConfigMaps, with no PVCs, Namespaces, or cloud resources in either Application. Use a dedicated lab cluster registration if you plan to go all the way to deregistration; do not remove a registration shared with other lessons.
 
-Điều kiện: namespace workload `offboard-lab` đã tồn tại trên cluster đích, Argo CD có quyền đọc/ghi ConfigMap trong namespace này, repo lab đọc được và credential còn hạn. Context cluster quản lý là `management`; context truy cập đích là `workload-retire`.
+Prerequisites: workload namespace `offboard-lab` already exists on the target cluster, Argo CD can read/write ConfigMaps in this namespace, the lab repo is readable, and credentials are valid. Management cluster context is `management`; target access context is `workload-retire`.
 
 ```bash
 kubectl --context workload-retire create namespace offboard-lab
 ```
 
-Nếu namespace đã có, kiểm tra đúng môi trường lab rồi bỏ qua lệnh tạo. Repo có hai đường dẫn:
+If the namespace exists, verify it belongs to the lab environment and skip creating it. The repo has two paths:
 
 ```text
 lab/
@@ -304,7 +304,7 @@ data:
   decision: remove-workload
 ```
 
-Tạo AppProject có repo và destination cụ thể, chỉ cho ConfigMap:
+Create an AppProject with the specific repo and destination, allowing only ConfigMaps:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -323,7 +323,7 @@ spec:
       kind: ConfigMap
 ```
 
-Thay repo/server bằng dữ liệu thật. Hai Application được người vận hành tạo trực tiếp từ manifest, không thuộc ApplicationSet, App of Apps hoặc luồng tự apply lại. Điều kiện này giúp phép thử chỉ đo hành vi xóa Application; chưa đo các nguồn cha.
+Replace repo/server with real data. Both Applications are created directly by the operator from manifests, not owned by an ApplicationSet, App of Apps, or an auto-reapply loop. This setup ensures the test measures only Application deletion behavior; parent sources are not tested here.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -337,7 +337,7 @@ spec:
   project: offboard-lab
   source:
     repoURL: https://git.example.com/platform/offboard-lab.git
-    targetRevision: '<COMMIT_SHA_THUC_CUA_LAB>'
+    targetRevision: '<ACTUAL_LAB_COMMIT_SHA>'
     path: lab/keep
   destination:
     name: workload-retire
@@ -354,14 +354,14 @@ spec:
   project: offboard-lab
   source:
     repoURL: https://git.example.com/platform/offboard-lab.git
-    targetRevision: '<COMMIT_SHA_THUC_CUA_LAB>'
+    targetRevision: '<ACTUAL_LAB_COMMIT_SHA>'
     path: lab/delete
   destination:
     name: workload-retire
     namespace: offboard-lab
 ```
 
-Thay commit placeholder, tạo project rồi hai Application trong cluster quản lý. Không bật automated sync và không thêm bất kỳ Namespace/PVC nào vào repo thử. Kiểm tra diff trước khi sync:
+Replace the commit placeholder, create the project, then create both Applications on the management cluster. Do not enable automated sync and do not add any Namespace/PVC to the test repo. Inspect diff before syncing:
 
 ```bash
 argocd app diff offboard-keep
@@ -371,11 +371,11 @@ argocd app sync offboard-delete
 kubectl --context workload-retire -n offboard-lab get configmaps
 ```
 
-Ghi lại UID của hai ConfigMap trước thử nghiệm. UID giúp phân biệt “resource cũ vẫn còn” với “resource đã bị xóa rồi tạo lại cùng tên”.
+Record the UID of both ConfigMaps before testing. UIDs distinguish "the old resource remained" from "the resource was deleted and recreated with the same name".
 
-## 13. Lab: xóa Application nhưng giữ ConfigMap
+## 13. Lab: deleting the Application while keeping the ConfigMap
 
-Kiểm tra `offboard-keep` không có nguồn tự tạo lại và đúng destination. Đọc finalizer live:
+Confirm `offboard-keep` has no source recreating it and points to the right destination. Read live finalizers:
 
 ```bash
 kubectl --context management -n argocd get application offboard-keep \
@@ -384,13 +384,13 @@ kubectl --context workload-retire -n offboard-lab get configmap keep-probe \
   -o jsonpath='{.metadata.uid}'
 ```
 
-Xóa theo nhánh non-cascade:
+Delete using the non-cascade path:
 
 ```bash
 argocd app delete offboard-keep --cascade=false
 ```
 
-Sau đó kiểm tra hai phía:
+Then inspect both sides:
 
 ```bash
 kubectl --context management -n argocd get application offboard-keep
@@ -398,22 +398,22 @@ kubectl --context workload-retire -n offboard-lab get configmap keep-probe \
   -o jsonpath='{.metadata.uid}'
 ```
 
-Kỳ vọng Application không còn, ConfigMap vẫn còn và giữ nguyên UID đã ghi. Một lỗi đọc do mất kết nối không được xem là resource đã mất hoặc còn; cần kết nối đủ để xác nhận.
+Expect the Application to be gone while the ConfigMap remains with the exact recorded UID. A read failure caused by disconnection must not be interpreted as the resource being gone or still present; sufficient connectivity is needed to verify.
 
-ConfigMap được giữ lại nhưng không còn Application quản lý. Ghi rõ nó thuộc người vận hành lab hoặc hệ thống nhận bàn giao. Trong môi trường thật, bước này phải đi kèm kiểm tra khả năng tiếp tục triển khai, xử lý drift và giữ an toàn dữ liệu; ConfigMap chỉ minh họa cơ chế giữ resource.
+The ConfigMap is retained but no longer managed by an Application. Note that it belongs to the lab operator or receiving system. In real environments, this step must accompany checks on continued deployability, drift handling, and data safety; the ConfigMap only illustrates resource retention mechanics.
 
-Không apply lại manifest Application cũ sau thử nghiệm nếu mục tiêu là giữ trạng thái đã ngừng quản lý. Nếu có một nguồn GitOps liên tục apply manifest đó, điều kiện của lab đã không còn đúng và Application có thể được tạo lại.
+Do not re-apply the old Application manifest after testing if the goal is maintaining the unmanaged state. If a GitOps source continuously re-applies that manifest, the lab's precondition no longer holds and the Application can be recreated.
 
-## 14. Lab: cascade delete và đánh giá ApplicationSet liên quan
+## 14. Lab: cascade delete and assessing related ApplicationSets
 
-Với `offboard-delete`, xem resource tree và xác nhận chỉ có `delete-probe` thuộc phạm vi xóa. Giữ credential/kết nối tới đích hoạt động:
+For `offboard-delete`, inspect the resource tree and confirm only `delete-probe` is within deletion scope. Keep target credentials/connectivity active:
 
 ```bash
 argocd app resources offboard-delete
 argocd app delete offboard-delete --cascade
 ```
 
-Đợi xử lý xóa hoàn tất rồi đọc lại:
+Wait for deletion processing to finish and query again:
 
 ```bash
 kubectl --context management -n argocd get application offboard-delete
@@ -421,39 +421,39 @@ kubectl --context workload-retire -n offboard-lab get configmap delete-probe
 kubectl --context workload-retire -n offboard-lab get configmap keep-probe
 ```
 
-Kỳ vọng `offboard-delete` và `delete-probe` không còn, còn `keep-probe` vẫn có. Chỉ tiếp tục gỡ đăng ký khi đã kiểm kê rằng không còn Application khác hoặc nguồn nào tiếp tục cần nó. ConfigMap giữ lại cần có owner và đường truy cập sau gỡ.
+Expect `offboard-delete` and `delete-probe` to be gone while `keep-probe` remains. Only proceed to remove the registration after inventory confirms no other Applications or sources still rely on it. Retained ConfigMaps need an owner and access path post-removal.
 
-Đối với ApplicationSet dùng Cluster generator, bổ sung một đánh giá riêng trước khi thay nhãn/xóa Secret:
+For an ApplicationSet using the Cluster generator, add a dedicated assessment before changing labels or deleting the Secret:
 
-| Thay đổi đầu vào | Policy/finalizer cần đọc | Kết quả phải dự kiến trước |
+| Input change | Policy/finalizers to inspect | Outcome to predict beforehand |
 |---|---|---|
-| Secret không còn hoặc không khớp selector | Policy cho phép delete, Application có finalizer | Application có thể bị xóa và dẫn tới cleanup resource |
-| Mất phần tử nhưng policy hiệu lực là create-update | Application cũ vẫn tồn tại | Có thể còn Application cần xử lý thủ công |
-| Application bị xóa nhưng không có resource deletion finalizer | Policy retention và các cơ chế khác | Resource có thể còn và cần owner |
-| Xóa ApplicationSet cha | ownerReference, finalizer cha/con, propagation | Không suy kết quả chỉ từ applicationsSync |
+| Secret gone or no longer matches selector | Policy allows delete, Application has finalizer | Application can be deleted and trigger resource cleanup |
+| Element dropped yet effective policy is `create-update` | Old Application remains | Leftover Application may require manual handling |
+| Application deleted without resource deletion finalizer | Retention policy and other mechanisms | Resources may remain and need an owner |
+| Parent ApplicationSet deleted | `ownerReference`, parent/child finalizers, propagation | Do not infer outcome from `applicationsSync` alone |
 
-Bảng này không thay phép thử thực tế trên bản cài, nhưng buộc người thực hiện giải thích trước chuỗi tác động. Nếu cần diễn tập ApplicationSet, dùng một tập riêng chỉ chứa resource lab và kiểm tra finalizer live trước khi rút phần tử. Không lấy việc hai Application độc lập vừa hoạt động đúng để suy rằng mọi luồng ApplicationSet có cùng hành vi.
+This table does not replace live testing on your installed version, yet forces the operator to explain the impact chain beforehand. If rehearsing ApplicationSet, use an isolated set containing only lab resources and inspect live finalizers before dropping an element. Never extrapolate from two standalone Applications behaving properly to assume every ApplicationSet flow behaves identically.
 
-Sau khi lab hoàn tất, có thể dọn riêng `keep-probe` bằng người vận hành đã nhận ownership nếu không cần giữ nữa. Đây là thao tác dọn resource được quyết định riêng, không phải một tác dụng ngầm của non-cascade delete.
+Once the lab finishes, `keep-probe` can be cleaned up separately by the operator who took ownership if no longer needed. That is an explicit cleanup decision, not an implicit side effect of non-cascade deletion.
 
-## 15. Xử lý lỗi, khôi phục và tiêu chí kết thúc
+## 15. Troubleshooting, recovery, and completion criteria
 
-| Hiện tượng | Kiểm tra nguyên nhân | Hướng xử lý theo mục tiêu đã chọn |
+| Symptom | Cause to investigate | Direction aligned with chosen goal |
 |---|---|---|
-| Application Terminating | API đích, quyền delete, resource/finalizer con | Khôi phục điều kiện cleanup hoặc chọn retention có đánh giá |
-| Cluster biến mất nhưng CLI báo lỗi | Bước xóa đăng ký và bước cleanup RBAC riêng | Xác định trạng thái hai phía, xử lý phần còn thiếu |
-| Đăng ký xuất hiện lại | Git/secret controller/automation vẫn khai báo | Sửa nguồn sở hữu, không lặp lại xóa live |
-| Application xuất hiện lại | ApplicationSet, App of Apps, pipeline | Điều chỉnh nguồn cha và policy vòng đời |
-| Resource bị giữ ngoài dự kiến | Delete/Prune option, finalizer, operator | Xác định owner, cleanup hoặc giữ có chủ đích |
-| Resource mất ngoài dự kiến | Cascade, generator removal, namespace deletion | Dừng tác động tiếp và phục hồi từ nguồn/backup phù hợp |
-| Không thể diff/sync sau khi phục hồi Secret | Credential, CA, server/name, project hoặc quyền đã đổi | Đối chiếu toàn bộ cấu hình kết nối và nguồn tham chiếu |
+| Application stuck `Terminating` | Target API, delete permissions, child resources/finalizers | Restore cleanup conditions or choose an assessed retention path |
+| Cluster gone yet CLI returned error | Registration deletion and RBAC cleanup are separate steps | Determine state on both sides, finish missing part |
+| Registration reappears | Git/secret controller/automation still declares it | Fix owning source; do not repeat live deletes |
+| Application reappears | ApplicationSet, App of Apps, pipeline | Adjust parent source and lifecycle policy |
+| Resources unexpectedly kept | Delete/Prune options, finalizers, operators | Identify owner, clean up or keep deliberately |
+| Resources unexpectedly lost | Cascade, generator removal, namespace deletion | Halt further impact and restore from right source/backup |
+| Cannot diff/sync after restoring Secret | Credentials, CA, server/name, project, or permissions changed | Reconcile full connection configuration and references |
 
-Nếu cluster còn tồn tại và cần khôi phục quản lý, chuẩn bị lại đăng ký với đúng identity, endpoint, CA, tên tham chiếu và credential hợp lệ. Nhưng trước khi bật lại đối soát, xem desired state hiện tại có chứa thao tác prune/delete hoặc revision mới chưa được đánh giá không. Khôi phục kết nối có thể làm những thay đổi đang chờ trở nên thực thi được.
+If the cluster still exists and management must be restored, re-prepare the registration with the right identity, endpoint, CA, reference name, and valid credential. Before re-enabling reconciliation, check whether current desired state contains unassessed prune/delete operations or new revisions. Restoring connectivity can allow pending changes to execute immediately.
 
-Khôi phục Cluster Secret không phục hồi tự động workload đã bị xóa, dữ liệu storage hoặc tài nguyên cloud đã cleanup. Khôi phục Application cũng không phải rollback dữ liệu. Chọn nguồn manifest và backup phù hợp rồi kiểm tra kết quả thực tế.
+Restoring a Cluster Secret does not automatically restore deleted workloads, storage data, or cleaned-up cloud assets. Restoring an Application is also not a data rollback. Select appropriate manifest sources and backups and verify live results.
 
-Không gỡ finalizer chỉ vì thấy Terminating lâu. Cần biết finalizer đang bảo đảm điều gì và hậu quả nếu bỏ qua cleanup. Nếu quyết định giữ resource và gỡ quản lý thủ công, ghi lại các resource được bỏ lại, owner mới và công việc còn thiếu. Không xóa toàn bộ finalizer của nhiều Application bằng một vòng lặp chung.
+Do not strip finalizers merely because `Terminating` takes a while. Know what the finalizer guards and the consequences of skipping cleanup. If choosing to keep resources and manually drop management, document orphaned resources, the new owner, and remaining work. Never strip all finalizers across multiple Applications in a generic loop.
 
-Một lần ngừng quản lý hoàn tất khi: kết quả giữ/xóa workload đúng quyết định; Application và nguồn tạo lại đã được xử lý; dữ liệu và phụ thuộc có bằng chứng bàn giao hoặc cleanup; đăng ký/credential/RBAC cũ không còn quyền ngoài kế hoạch; inventory và giám sát đã cập nhật; không còn finalizer kẹt hoặc ngoại lệ chưa có owner.
+Decommissioning is complete when: workload retention/deletion matches the decision; Applications and recreation sources are handled; data and dependencies have handover or cleanup evidence; old registrations/credentials/RBAC retain no unintended permissions; inventory and monitoring are updated; and no stuck finalizers or unowned exceptions remain.
 
-Thứ tự hợp lý thường là đánh giá ảnh hưởng, kiểm soát nguồn mong muốn, xử lý Application/workload, kiểm chứng kết quả rồi mới thu hồi kết nối không còn cần. Nếu có sự cố credential cần thu hồi ngay, ưu tiên xử lý sự cố theo quy trình tương ứng và ghi rõ cleanup còn thiếu để hoàn tất sau. Mục tiêu cuối cùng là ngừng quản lý có kết quả giải thích được, thay vì chỉ làm một dòng cluster biến mất khỏi giao diện.
+The sound order is usually assessing impact, controlling desired sources, handling Applications/workloads, verifying results, and only then revoking unneeded connections. During a credential compromise requiring immediate revocation, prioritize incident containment per procedure and record remaining cleanup to finish afterward. The ultimate goal is decommissioning with an explainable outcome, rather than merely making a cluster row vanish from the UI.

@@ -1,209 +1,209 @@
-# Lựa chọn cơ sở dữ liệu được hỗ trợ theo phiên bản và edition
+# Selecting a Supported Database by Version and Edition
 
-## 1. Bối cảnh: chọn database trước khi đưa Nexus vào vận hành
+## 1. Context: Choosing a Database Before Putting Nexus into Operation
 
-**Sonatype Nexus Repository** phục vụ các artifact trong chuỗi build và phát hành: Maven JAR/POM, npm package, Docker/OCI image cùng các định dạng repository được phiên bản sản phẩm hỗ trợ. Đằng sau giao diện web, REST API và các endpoint hosted/proxy/group repository, Nexus phải lưu **trạng thái và metadata** để xác định một artifact là gì, thuộc repository nào, ai được truy cập và nội dung nhị phân nằm ở đâu.
+**Sonatype Nexus Repository** serves artifacts in the build and release pipeline: Maven JARs/POMs, npm packages, Docker/OCI images, and other repository formats supported by the product version. Behind the web UI, REST API, and hosted/proxy/group repository endpoints, Nexus must store **state and metadata** to determine what an artifact is, which repository it belongs to, who has access, and where the binary content resides.
 
-Chọn cơ sở dữ liệu (database, DB) vì vậy là quyết định kiến trúc quan trọng ngay từ khi cài mới. Đối với hệ thống đã hoạt động, nó còn quyết định đường nâng cấp, cách sao lưu, khả năng mở rộng và rủi ro ngừng dịch vụ. **Không được chọn DB chỉ dựa trên thói quen dùng PostgreSQL, H2 hay OrientDB**: mỗi phiên bản Nexus và edition có những điều kiện hỗ trợ khác nhau.
+Choosing a database (DB) is therefore a critical architectural decision right from initial installation. For an existing running system, it also determines the upgrade path, backup strategy, scalability, and downtime risk. **Do not choose a DB based solely on familiarity with PostgreSQL, H2, or OrientDB**: each Nexus version and edition has different support conditions.
 
-Sau bài học thuộc chương **Lưu trữ**, người đọc có thể:
+After completing this lesson in the **Storage** chapter, readers will be able to:
 
-1. Phân biệt DB metadata với blob store chứa nội dung artifact.
-2. Nhận diện H2, PostgreSQL và OrientDB trong lịch sử Nexus Repository 3.
-3. Xác định lựa chọn DB theo **phiên bản Nexus, edition, quy mô tải và cách triển khai**.
-4. Lập quyết định cho instance mới, bản Community Edition và bản Pro/Pro+/Enterprise.
-5. Xây dựng kế hoạch migration, backup và kiểm thử khi thay đổi DB hoặc nâng cấp Nexus.
+1. Distinguish the metadata DB from the blob store that holds artifact content.
+2. Identify H2, PostgreSQL, and OrientDB in the history of Nexus Repository 3.
+3. Determine the DB choice by **Nexus version, edition, workload scale, and deployment model**.
+4. Make decisions for a new instance, Community Edition, and Pro/Pro+/Enterprise editions.
+5. Build a migration, backup, and testing plan when changing the DB or upgrading Nexus.
 
-**Phạm vi phiên bản:** Những mốc lịch sử và yêu cầu sản phẩm dưới đây dựa trên tài liệu Sonatype được tra cứu tại thời điểm **30/11/2026**. Sonatype có thể thay đổi điều kiện hỗ trợ hoặc giới hạn trong release notes mới; trước khi cài đặt/nâng cấp production phải kiểm tra tài liệu đúng phiên bản đích và edition đang có giấy phép.
+**Version scope:** The historical milestones and product requirements below are based on Sonatype documentation consulted as of **30/11/2026**. Sonatype may change support conditions or limits in newer release notes; before installing or upgrading production, you must verify the documentation for the exact target version and licensed edition.
 
-## 2. Database và blob store là hai lớp dữ liệu khác nhau
+## 2. Database and Blob Store Are Two Distinct Data Layers
 
-Một triển khai Nexus gồm dịch vụ ứng dụng, database và một hoặc nhiều blob store:
+A Nexus deployment consists of the application service, a database, and one or more blob stores:
 
 ~~~mermaid
 flowchart LR
     C["Maven / npm / Docker / CI-CD"] --> A["Nexus Repository Application"]
-    A <--> D[("Database: metadata / cấu hình / trạng thái")]
-    A <--> B[("Blob store: payload artifact")]
+    A <--> D[("Database: metadata / configuration / state")]
+    A <--> B[("Blob store: artifact payload")]
     A <-. "Proxy request" .-> U["Upstream registry"]
 ~~~
 
-| Thành phần | Chứa nội dung gì? | Mất dữ liệu gây hậu quả gì? |
+| Component | What does it contain? | What is the consequence of data loss? |
 |---|---|---|
-| **Database** | Metadata về component, asset, repository, cấu hình và trạng thái liên quan; thông tin tham chiếu nội dung | Nexus có thể không xác định được artifact, quyền hoặc cấu hình tương ứng |
-| **Blob store** | Byte nhị phân của artifact: JAR, tarball npm, layer/manifest container, file Raw... | Có thể vẫn thấy metadata nhưng không tải được payload |
-| **Ứng dụng và cấu hình runtime** | Logic API, task, driver, cấu hình kết nối DB, đường dẫn dữ liệu và secret | Dịch vụ có thể không khởi động hoặc không truy cập được đúng dữ liệu |
+| **Database** | Metadata about components, assets, repositories, configuration, and related state; content reference information | Nexus may be unable to identify the corresponding artifact, permissions, or configuration |
+| **Blob store** | Binary bytes of artifacts: JARs, npm tarballs, container layers/manifests, Raw files... | Metadata may still be visible, but the payload cannot be downloaded |
+| **Application and runtime configuration** | API logic, tasks, drivers, DB connection configuration, data paths, and secrets | The service may fail to start or fail to access the right data |
 
-Ví dụ, Maven client yêu cầu <code>com.example:catalog-api:1.8.0</code>: Nexus dùng metadata để tìm asset JAR/POM, sau đó lấy payload ở blob store. Với Docker, một image có thể liên quan nhiều manifest/layer và không tương ứng với một file vật lý duy nhất.
+For example, when a Maven client requests <code>com.example:catalog-api:1.8.0</code>: Nexus uses metadata to locate the JAR/POM asset, then retrieves the payload from the blob store. For Docker, an image may involve multiple manifests/layers and does not correspond to a single physical file.
 
-**Thay DB không có nghĩa chuyển blob store.** Migration có thể di chuyển cấu hình, chỉ mục và tham chiếu metadata mà vẫn sử dụng nội dung blob đang có. Dù vậy, DB và blob store phải thuộc **cùng một trạng thái logic nhất quán** khi backup hoặc khôi phục. Không được chỉ copy riêng tệp DB rồi giả định đã có một bản sao lưu Nexus đầy đủ.
+**Changing the DB does not mean moving the blob store.** A migration can move configuration, indexes, and metadata references while continuing to use existing blob contents. Even so, the DB and blob store must belong to the **same consistent logical state** when backing up or restoring. Never copy only the DB file and assume you have a complete Nexus backup.
 
-## 3. Ba loại database cần nhận diện
+## 3. Three Database Types to Identify
 
-### H2: database nhúng
+### H2: Embedded Database
 
-H2 là hệ quản trị quan hệ chạy nhúng cùng tiến trình Java của Nexus, thường lưu trên filesystem của data directory. Trong các bản Nexus hiện đại, **cài mới mặc định sử dụng H2** trừ khi cấu hình một database khác trước lần khởi động đầu.
+H2 is a relational database management system running embedded inside the Nexus Java process, typically stored on the filesystem of the data directory. In modern Nexus versions, **a fresh installation uses H2 by default** unless another database is configured before first startup.
 
-Ưu điểm:
+Advantages:
 
-- Không cần vận hành thêm PostgreSQL server.
-- Dễ dựng môi trường học tập, demo, thử nghiệm và các workload nhỏ.
-- Ít thành phần hạ tầng, chi phí vận hành ban đầu thấp.
+- No need to operate a separate PostgreSQL server.
+- Easy to set up for learning environments, demos, testing, and small workloads.
+- Fewer infrastructure components and lower initial operational overhead.
 
-Giới hạn cần chú ý:
+Limitations to note:
 
-- Theo yêu cầu hệ thống Sonatype, workload H2 được hỗ trợ đến **200.000 request/ngày hoặc 100.000 component**; vượt giới hạn đó không nằm trong phạm vi hỗ trợ.
-- Sonatype ghi rõ **triển khai Nexus dạng container không được hỗ trợ với H2** trong yêu cầu hệ thống hiện hành.
-- H2 không phù hợp cho high availability (HA) và production có tính trọng yếu hoặc tải đồng thời lớn.
-- Khi vận hành file DB nhúng, việc shutdown, storage và quy trình backup phải được thực hiện đúng hướng dẫn để tránh mất tính nhất quán.
+- According to Sonatype system requirements, H2 workloads are supported up to **200,000 requests/day or 100,000 components**; exceeding those limits is outside the support scope.
+- Sonatype explicitly states that **container-based Nexus deployments are not supported with H2** in current system requirements.
+- H2 is not suitable for high availability (HA) or production environments that are mission-critical or have high concurrent load.
+- When operating an embedded DB file, shutdown, storage, and backup procedures must strictly follow documentation to avoid losing consistency.
 
-Các giới hạn trên nói về **backend H2**; chúng chưa tính giới hạn sử dụng riêng của **edition**. Ví dụ Community Edition hiện có giới hạn sử dụng thấp hơn: **40.000 component và 100.000 request/ngày** theo bảng edition của Sonatype. Khi nhiều giới hạn cùng áp dụng, phải thỏa **tất cả**.
+The limits above apply to the **H2 backend**; they do not yet account for usage limits specific to an **edition**. For example, Community Edition currently has lower usage limits: **40,000 components and 100,000 requests/day** per Sonatype's edition matrix. When multiple limits apply, **all** of them must be satisfied.
 
-### PostgreSQL: database bên ngoài
+### PostgreSQL: External Database
 
-PostgreSQL là database quan hệ chạy ngoài tiến trình Nexus, trên máy chủ hoặc dịch vụ quản lý độc lập. Sonatype **khuyến nghị PostgreSQL cho triển khai production**, đặc biệt khi cần workload lớn, mô hình container/Kubernetes được hỗ trợ và quản trị dữ liệu chuyên nghiệp.
+PostgreSQL is a relational database running outside the Nexus process, on an independent server or managed service. Sonatype **recommends PostgreSQL for production deployments**, especially when large workloads, supported container/Kubernetes models, and professional data management are required.
 
-Ưu điểm:
+Advantages:
 
-- Quản lý backup, point-in-time recovery và replication theo các cơ chế của PostgreSQL/nhà cung cấp dịch vụ.
-- Tách tài nguyên DB khỏi JVM của Nexus; thuận lợi cho theo dõi, dung lượng và tuning.
-- Phù hợp hơn với kiến trúc đòi hỏi độ bền và tính sẵn sàng cao theo cấu hình Nexus/edition được hỗ trợ.
+- Backup, point-in-time recovery, and replication managed using PostgreSQL or cloud provider mechanisms.
+- Separates DB resources from the Nexus JVM; easier for monitoring, capacity planning, and tuning.
+- Better suited for architectures requiring durability and high availability under supported Nexus/edition configurations.
 
-Yêu cầu điển hình:
+Typical requirements:
 
-- Phiên bản PostgreSQL nằm trong thời hạn được cộng đồng PostgreSQL hỗ trợ và phù hợp yêu cầu của release Nexus.
-- Kết nối **độ trễ thấp** giữa Nexus và DB; khi chạy trên cloud nên đặt ở cùng region.
-- **Database user của Nexus phải là owner của database**, phục vụ thao tác schema/migration khi nâng cấp.
-- Phải có extension PostgreSQL <code>pg_trgm</code> theo tài liệu Sonatype.
-- Cần theo dõi connections, dung lượng, transaction, index, autovacuum và backup.
+- A PostgreSQL version within the PostgreSQL community support window and matching the Nexus release requirements.
+- **Low-latency** connectivity between Nexus and the DB; when running in the cloud, place them in the same region.
+- **The Nexus database user must be the owner of the database**, to support schema/migration operations during upgrades.
+- The PostgreSQL <code>pg_trgm</code> extension must be installed per Sonatype documentation.
+- Connections, disk capacity, transactions, indexes, autovacuum, and backups must be monitored.
 
-**Không nên suy diễn rằng Nexus hỗ trợ mọi sơ đồ HA PostgreSQL.** Theo yêu cầu hiện hành, Nexus không hỗ trợ PostgreSQL active/active hoặc dùng Pgpool để load balance yêu cầu tới nhiều DB server; phương án primary/standby hoặc dịch vụ cloud multi-AZ phải theo mô hình được Sonatype hỗ trợ. Nexus cũng không dùng DB standby làm nguồn đọc trong vận hành bình thường.
+**Do not assume Nexus supports every PostgreSQL HA topology.** Under current requirements, Nexus does not support active/active PostgreSQL or using Pgpool to load-balance requests across multiple DB servers; primary/standby or cloud multi-AZ services must follow a Sonatype-supported model. Nexus also does not use a standby DB as a read source during normal operation.
 
-### OrientDB: database nhúng đời cũ
+### OrientDB: Legacy Embedded Database
 
-OrientDB từng là database nhúng của Nexus Repository 3. Đây là **phương án legacy**, cần nhận diện khi nâng cấp instance lâu năm, không phải lựa chọn cho triển khai mới:
+OrientDB used to be the embedded database of Nexus Repository 3. It is a **legacy option** that must be identified when upgrading long-lived instances, not a choice for new deployments:
 
-- **3.70.x** là nhánh Nexus Repository cuối cùng hỗ trợ OrientDB.
-- **3.71.0 trở lên không hỗ trợ OrientDB**; phải chuyển DB theo lộ trình được Sonatype hướng dẫn trước hoặc trong quá trình nâng cấp.
-- Sonatype thông báo OrientDB đi vào giai đoạn bảo trì mở rộng từ tháng 8/2024 và đã kết thúc vòng đời hỗ trợ chính thức trong năm 2026.
+- **3.70.x** is the final Nexus Repository branch supporting OrientDB.
+- **3.71.0 and later do not support OrientDB**; the DB must be migrated along a Sonatype-documented path before or during the upgrade.
+- Sonatype announced OrientDB entered extended maintenance in August 2024 and reached the end of official support in 2026.
 
-Không coi việc nâng phiên bản file cài Nexus như một cách tự động chuyển OrientDB thành H2 hoặc PostgreSQL. Chuyển đổi schema và dữ liệu metadata cần **migrator tương thích** cùng các bước kiểm chứng riêng.
+Do not treat upgrading the Nexus installation binary as an automatic way to convert OrientDB into H2 or PostgreSQL. Converting schemas and metadata requires a **compatible migrator** along with dedicated verification steps.
 
-## 4. Ma trận quyết định theo mốc phiên bản Nexus
+## 4. Decision Matrix by Nexus Version Milestone
 
-Sự hỗ trợ cho H2/PostgreSQL đã từng phụ thuộc vào **edition**. Những hướng dẫn cũ về bản OSS/Community có thể mâu thuẫn với khả năng của các bản hiện tại nếu bỏ qua mốc phiên bản.
+Support for H2/PostgreSQL has historically depended on **edition**. Older guides for OSS/Community editions may conflict with the capabilities of current releases if version milestones are ignored.
 
-| Phiên bản Nexus Repository 3 | OrientDB | H2 | PostgreSQL và điều kiện edition |
+| Nexus Repository 3 Version | OrientDB | H2 | PostgreSQL and Edition Conditions |
 |---|---|---|---|
-| **Đến 3.70.x** (legacy) | Có thể tồn tại ở instance cũ; không chọn cho cài mới | Có trong các lộ trình được hỗ trợ tương ứng thời kỳ | Việc sử dụng/migration phụ thuộc edition và hướng dẫn của nhánh 3.70; một số thao tác yêu cầu Pro |
-| **3.71.0 đến 3.77.1** | **Không được hỗ trợ** | Phương án nhúng, đặc biệt cho Community | Hỗ trợ không giống nhau giữa Community và Pro; Community chưa có PostgreSQL như các bản mới |
-| **Từ 3.77.2 trở lên** | **Không được hỗ trợ** | Vẫn có nhưng bị giới hạn workload và mô hình triển khai | **PostgreSQL có sẵn cho Community Edition từ 3.77.2**; Pro và các edition cao hơn cũng có lựa chọn PostgreSQL |
-| **Các bản 2026 hiện hành** | Không dùng | Thích hợp cho thử nghiệm/tải nhỏ trong giới hạn | PostgreSQL là lựa chọn Sonatype khuyến nghị cho production; đối chiếu thêm chức năng, licensing và khả năng HA theo edition |
+| **Up to 3.70.x** (legacy) | May exist on old instances; do not choose for new installs | Available on corresponding supported paths of that era | Usage/migration depends on edition and 3.70 branch guidance; some operations require Pro |
+| **3.71.0 to 3.77.1** | **Not supported** | Embedded option, especially for Community | Support differs between Community and Pro; Community did not yet have PostgreSQL as in newer versions |
+| **From 3.77.2 onward** | **Not supported** | Still available but constrained by workload and deployment model limits | **PostgreSQL is available for Community Edition from 3.77.2**; Pro and higher editions also have the PostgreSQL option |
+| **Current 2026 releases** | Do not use | Suitable for testing/small loads within limits | PostgreSQL is Sonatype's recommended choice for production; cross-check features, licensing, and HA capabilities by edition |
 
-**Đọc bảng đúng cách:**
+**Reading the table correctly:**
 
-1. Mốc **3.71** quyết định có thể tiếp tục chạy OrientDB hay không.
-2. Mốc **3.77.2** quyết định Community Edition có thể chọn PostgreSQL hay không.
-3. Việc PostgreSQL xuất hiện trong bảng **không tự cấp quyền dùng HA, cloud blob store, cluster hoặc các tính năng thương mại**. Những khả năng này có điều kiện edition/license riêng.
-4. Đối với nhánh cũ, tài liệu migration của từng phiên bản có thể chỉ rõ các bước trung gian. Không suy từ chữ “có hỗ trợ PostgreSQL hiện nay” thành khả năng đổi trực tiếp trên mọi release lịch sử.
+1. Milestone **3.71** determines whether OrientDB can continue running.
+2. Milestone **3.77.2** determines whether Community Edition can select PostgreSQL.
+3. Seeing PostgreSQL in the table **does not automatically grant permission to use HA, cloud blob stores, clustering, or commercial features**. Those capabilities have separate edition/license conditions.
+4. For older branches, per-version migration documentation may specify intermediate steps. Do not infer from "PostgreSQL is supported today" that you can switch directly on every historical release.
 
-**Ví dụ:** một instance Community mới dùng bản 3.98.x có thể cân nhắc H2 và PostgreSQL về mặt lựa chọn DB. Nhưng nếu cùng bản đó chạy container cho CI/CD nội bộ lâu dài thì **PostgreSQL** phù hợp với yêu cầu hỗ trợ; đồng thời vẫn phải tôn trọng giới hạn Community Edition. Một instance Pro chạy 3.70.x với OrientDB lại là **bài toán migration**, không phải cài PostgreSQL mới rồi đổi JDBC URL.
+**Example:** A new Community instance on 3.98.x can consider both H2 and PostgreSQL as DB choices. However, if that same release runs in containers for long-term internal CI/CD, **PostgreSQL** aligns with support requirements—while still respecting Community Edition limits. Conversely, a Pro instance running 3.70.x on OrientDB is a **migration problem**, not a matter of installing a new PostgreSQL instance and changing the JDBC URL.
 
-Các mốc ở trên cần được đối chiếu với [Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html), [Database Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) và release notes của version đích.
+The milestones above should be cross-checked against [Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html), [Database Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html), and the release notes for the target version.
 
-## 5. Edition ảnh hưởng đến lựa chọn thế nào?
+## 5. How Does Edition Affect the Choice?
 
-Nexus Repository có các edition như **Community**, **Pro**, **Pro+** và **Enterprise** trong danh mục sản phẩm năm 2026. Phiên bản nhị phân, license và các quyền sử dụng tính năng phải được xác định riêng.
+Nexus Repository offers editions such as **Community**, **Pro**, **Pro+**, and **Enterprise** in its 2026 product lineup. Binary version, license, and feature entitlements must be verified separately.
 
-| Trường hợp | Điều cần đối chiếu | Hệ quả cho DB |
+| Case | What to verify | Impact on DB |
 |---|---|---|
-| **Community Edition** | Version tối thiểu cho PostgreSQL; giới hạn component/request; nhu cầu container | Từ 3.77.2 có thể chọn PostgreSQL; vẫn phải tuân thủ giới hạn edition |
-| **Pro Edition** | Nhu cầu production, HA, backup và loại storage | PostgreSQL thường phù hợp; HA phải được triển khai theo hướng dẫn và license Pro |
-| **Pro+ Edition** | Khả năng của Pro cộng các tính năng quản trị chuỗi cung ứng theo entitlement | DB không tự thay đổi vì thêm tính năng governance; vẫn theo requirements của release |
-| **Enterprise Edition** | Mô hình vận hành quy mô lớn và quyền dùng tính năng nâng cao | Chọn DB theo topology được hỗ trợ; xem tài liệu edition và thiết kế triển khai |
+| **Community Edition** | Minimum version for PostgreSQL; component/request limits; container needs | Can choose PostgreSQL from 3.77.2; must still comply with edition limits |
+| **Pro Edition** | Production needs, HA, backup, and storage types | PostgreSQL is generally appropriate; HA must be deployed per Pro guidance and license |
+| **Pro+ Edition** | Pro capabilities plus supply chain governance features per entitlement | DB does not change automatically just because governance features are added; still follow release requirements |
+| **Enterprise Edition** | Large-scale operational models and advanced feature entitlements | Choose DB per supported topology; consult edition documentation and deployment design |
 
-Tránh nhầm **“PostgreSQL được hỗ trợ”** với **“không giới hạn workload”**. Ví dụ, một Community Edition chạy PostgreSQL vẫn có giới hạn sử dụng mà chính sách edition công bố. Ngược lại, dùng H2 trên một bản có giấy phép Pro **không xóa bỏ giới hạn kỹ thuật của H2**.
+Avoid confusing **"PostgreSQL is supported"** with **"unlimited workload"**. For example, a Community Edition instance running PostgreSQL is still subject to the usage limits published in the edition policy. Conversely, using H2 on a licensed Pro instance **does not remove H2's technical limits**.
 
-Những bảng giới hạn có thể được Sonatype cập nhật. Khi lập sizing hoặc chứng minh tuân thủ license, lấy số liệu từ [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) và thông tin license đang áp dụng.
+Limit tables may be updated by Sonatype. When sizing or proving license compliance, pull figures from [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) and your active license details.
 
-## 6. Sơ đồ chọn database cho instance mới
+## 6. Database Selection Flowchart for a New Instance
 
 ~~~mermaid
 flowchart TD
-    A["Xác định version + edition + release notes"] --> B{"Cài mới hay nâng cấp dữ liệu cũ?"}
-    B -- "Nâng cấp" --> M["Nhận diện DB hiện tại và chọn lộ trình migrator"]
-    B -- "Cài mới" --> C{"Production quan trọng, container, HA hoặc tải lớn?"}
-    C -- "Có" --> P["Ưu tiên PostgreSQL bên ngoài"]
-    C -- "Không" --> H{"H2 đáp ứng cả giới hạn DB lẫn edition?"}
-    H -- "Có" --> T["Có thể cân nhắc H2 cho môi trường nhỏ / thử nghiệm"]
-    H -- "Không" --> P
-    M --> V["Backup + rehearsal + xác minh tương thích"]
+    A["Identify version + edition + release notes"] --> B{"Fresh install or upgrading legacy data?"}
+    B -- "Upgrade" --> M["Identify current DB and choose migrator path"]
+    B -- "Fresh install" --> C{"Critical production, container, HA, or heavy load?"}
+    C -- "Yes" --> P["Prefer external PostgreSQL"]
+    C -- "No" --> H{"Does H2 satisfy both DB limits and edition limits?"}
+    H -- "Yes" --> T["Can consider H2 for small / test environments"]
+    H -- "No" --> P
+    M --> V["Backup + rehearsal + compatibility verification"]
     P --> V
     T --> V
-    V --> Z["Ghi quyết định / vận hành / RPO-RTO"]
+    V --> Z["Record decision / operations / RPO-RTO"]
 ~~~
 
-### Những câu hỏi cần trả lời trước khi chốt
+### Questions to Answer Before Finalizing
 
-1. **Version/edition:** Đây là Nexus 3.70.x, 3.77.2, 3.98.x hay bản khác? Community, Pro hay edition cao hơn?
-2. **Mô hình triển khai:** Máy chủ đơn, VM, container Docker, Kubernetes, managed database hay HA?
-3. **Quy mô dự kiến:** Bao nhiêu repository, component, request/ngày, CI job đồng thời và dung lượng metadata tăng mỗi tháng?
-4. **Tầm quan trọng nghiệp vụ:** CI/CD có cần chạy liên tục để phát hành/rollback không? RPO/RTO là bao nhiêu?
-5. **Nhân lực quản trị DB:** Có đội vận hành PostgreSQL, chính sách backup, monitoring và patching hay không?
-6. **Nguồn dữ liệu đang có:** DB cũ là gì, có bao nhiêu blob, sử dụng plugin/community format nào?
-7. **Khả năng phục hồi:** Đã từng restore đồng thời database, blob store và cấu hình về một trạng thái nhất quán chưa?
+1. **Version/edition:** Is this Nexus 3.70.x, 3.77.2, 3.98.x, or another release? Community, Pro, or a higher edition?
+2. **Deployment model:** Single server, VM, Docker container, Kubernetes, managed database, or HA?
+3. **Expected scale:** How many repositories, components, requests/day, concurrent CI jobs, and monthly metadata growth?
+4. **Business criticality:** Does CI/CD need continuous uptime for releases/rollbacks? What are the RPO/RTO targets?
+5. **DB administration staffing:** Is there a team to operate PostgreSQL, backups, monitoring, and patching?
+6. **Existing data source:** What is the legacy DB, how many blobs exist, and what plugins/community formats are in use?
+7. **Recoverability:** Have you ever restored the database, blob store, and configuration together to a consistent state?
 
-Nếu thiếu bất kỳ thông tin quyết định nào, cần ghi rõ **chưa xác nhận** trong biên bản lựa chọn; không giả định rằng DB được cài mặc định sẽ phù hợp với production.
+If any decision input is missing, explicitly mark it **unconfirmed** in the selection record; do not assume the default installed DB is suitable for production.
 
-## 7. Ví dụ lựa chọn cho bốn môi trường thực tế
+## 7. Selection Examples for Four Real-World Environments
 
-### Tình huống A — Phòng lab Maven trên một VM
+### Scenario A — Maven Lab on a Single VM
 
-Một nhóm học cách dựng hosted/proxy/group repository, dùng dữ liệu giả và chạy ít request mỗi ngày. Nexus phiên bản hiện đại hỗ trợ H2, không chạy container và workload nhỏ hơn giới hạn được công bố.
+A team is learning how to build hosted/proxy/group repositories, using dummy data and running few requests per day. A modern Nexus version supports H2, is not running in containers, and the workload is below published limits.
 
-**Lựa chọn khả thi:** H2 cho thử nghiệm. Ghi nhận rằng cấu hình này không đại diện cho production HA; vẫn cần data directory bền vững nếu muốn giữ dữ liệu sau khi restart.
+**Viable choice:** H2 for testing. Note that this setup does not represent HA production; a persistent data directory is still needed if data must survive restarts.
 
-### Tình huống B — Registry cho pipeline Docker và npm
+### Scenario B — Registry for Docker and npm Pipelines
 
-Tổ chức dùng Nexus theo mô hình container, có nhiều job build, pull image và yêu cầu khôi phục sau sự cố.
+An organization runs Nexus in containers, has many build jobs, image pulls, and incident recovery requirements.
 
-**Lựa chọn nên đánh giá:** PostgreSQL bên ngoài với topology, version và latency được hỗ trợ. H2 không phù hợp với yêu cầu hệ thống hiện hành cho container deployment. Kiểm tra riêng quyền dùng HA hoặc cloud blob store theo edition.
+**Choice to evaluate:** External PostgreSQL with a supported topology, version, and latency. H2 does not match current system requirements for container deployments. Separately verify entitlements for HA or cloud blob stores by edition.
 
-### Tình huống C — Community Edition hiện đại
+### Scenario C — Modern Community Edition
 
-Một nhóm sử dụng Community Edition 3.98.x, cần database ngoài vì muốn duy trì service trên một nền tảng container đã chuẩn hóa.
+A team uses Community Edition 3.98.x and needs an external database to keep the service on a standardized container platform.
 
-**Lựa chọn khả thi:** PostgreSQL đã được hỗ trợ cho Community từ 3.77.2. Tuy nhiên, đội phải theo dõi **giới hạn 40.000 component và 100.000 request/ngày** của edition nếu thông số này vẫn áp dụng tại thời điểm triển khai. DB mạnh hơn không loại bỏ giới hạn edition.
+**Viable choice:** PostgreSQL has been supported for Community since 3.77.2. However, the team must track the edition's **40,000 components and 100,000 requests/day limit** if those thresholds remain in effect at deployment time. A stronger DB does not lift edition limits.
 
-### Tình huống D — Instance OrientDB cũ chứa hàng năm artifact
+### Scenario D — Legacy OrientDB Instance Holding Years of Artifacts
 
-Hệ thống vẫn ở nhánh 3.70.x, có Maven releases và Docker image dùng cho production. Tổ chức muốn nâng lên release mới.
+The system is still on the 3.70.x branch, holding production Maven releases and Docker images. The organization wants to upgrade to a modern release.
 
-**Quyết định đúng:** xác nhận edition, loại database, format và plugin; chọn **Database Migrator** hoặc **Instance Migrator** theo cặp phiên bản nguồn/đích; sao lưu toàn bộ và chạy thử trên bản sao. Không nâng thẳng binary lên 3.71+ khi metadata vẫn là OrientDB. Nếu không có đường migrate hợp lệ, phải giữ instance cũ ở trạng thái kiểm soát rủi ro trong thời gian hoàn thiện kế hoạch.
+**Correct decision:** Confirm edition, database type, formats, and plugins; select the **Database Migrator** or **Instance Migrator** matching the source/target version pair; back up everything and rehearse on a copy. Do not upgrade binaries straight to 3.71+ while metadata is still on OrientDB. If no valid migration path exists, keep the old instance under controlled risk while finalizing the plan.
 
-## 8. Kiểm tra Nexus hiện đang dùng database nào
+## 8. Checking Which Database Nexus Currently Uses
 
-Không xác định loại DB chỉ bằng tên thư mục hay thói quen của người cài cũ.
+Do not determine the DB type solely from directory names or the habits of whoever installed it previously.
 
-### Bước 1 — Ghi version và edition
+### Step 1 — Record Version and Edition
 
-Trong UI quản trị hoặc thông tin triển khai, ghi **phiên bản đầy đủ**, edition/license và số node. Đối chiếu với release notes để biết một DB có còn được hỗ trợ trong phiên bản đó không.
+In the admin UI or deployment info, record the **full version**, edition/license, and node count. Cross-check release notes to see whether a given DB is still supported in that version.
 
-### Bước 2 — Xem Data Store bằng giao diện quản trị
+### Step 2 — Inspect Data Store in the Admin UI
 
-Theo tài liệu cài PostgreSQL của Sonatype, có thể dùng **Data Store view** trong phần Settings để xác định mode của instance đã khởi tạo:
+Per Sonatype's PostgreSQL installation documentation, you can use the **Data Store view** under Settings to identify the mode of an initialized instance:
 
-- JDBC URL liên quan H2 gợi ý mode H2.
-- JDBC URL PostgreSQL gợi ý đang sử dụng PostgreSQL.
-- Nếu là bản legacy OrientDB, cần đối chiếu với cấu hình và hướng dẫn riêng cho 3.70.x.
+- An H2-related JDBC URL indicates H2 mode.
+- A PostgreSQL JDBC URL indicates PostgreSQL is in use.
+- If it is a legacy OrientDB release, cross-check against 3.70.x-specific configuration and guidance.
 
-Tên menu/đường dẫn có thể thay đổi ở giao diện Nexus One của bản mới; dùng tài liệu phiên bản đang chạy để tìm mục tương ứng.
+Menu names and paths may vary in the newer Nexus One UI; use the documentation for the running version to find the corresponding section.
 
-### Bước 3 — Đối chiếu cấu hình runtime, log và hạ tầng
+### Step 3 — Cross-Check Runtime Config, Logs, and Infrastructure
 
-PostgreSQL có thể được khai báo qua **biến môi trường**, **JVM arguments** hoặc **properties file**. Tài liệu Sonatype cho biết thứ tự ưu tiên hiện hành là: biến môi trường → JVM arguments → properties file; không được trộn các phương thức cấu hình theo cách không được hỗ trợ.
+PostgreSQL can be declared via **environment variables**, **JVM arguments**, or **properties files**. Sonatype documentation states the current precedence order is: environment variables → JVM arguments → properties files; do not mix configuration methods in unsupported ways.
 
-Ví dụ các tên biến được tài liệu sản phẩm sử dụng:
+Example variable names used in product documentation:
 
 ~~~text
 NEXUS_DATASTORE_NEXUS_JDBCURL
@@ -211,163 +211,163 @@ NEXUS_DATASTORE_NEXUS_USERNAME
 NEXUS_DATASTORE_NEXUS_PASSWORD
 ~~~
 
-**Không in giá trị password/token** vào output CI, ticket hoặc bản ghi khảo sát. Đọc cấu hình qua kênh quản trị được phép, che thông tin nhạy cảm, xác minh kết nối trong log và đối chiếu DB server thực tế.
+**Never print password/token values** into CI output, tickets, or inspection notes. Read configuration through authorized admin channels, mask sensitive fields, verify the connection in logs, and cross-check the actual DB server.
 
-Tệp <code>nexus.mv.db</code> trong data directory có thể là dấu hiệu H2, nhưng không nên dựa riêng vào sự tồn tại của một file cũ. Sau migration, thư mục có thể còn dữ liệu lưu trữ từ backend trước; điều quan trọng là **database đang được tiến trình Nexus sử dụng**.
+A <code>nexus.mv.db</code> file in the data directory can be an indicator of H2, but you should not rely solely on the presence of an old file. After a migration, the directory may still contain leftover files from a previous backend; what matters is **the database actively used by the Nexus process**.
 
-## 9. Yêu cầu vận hành PostgreSQL đáng kiểm tra
+## 9. PostgreSQL Operational Requirements Worth Checking
 
-Chọn PostgreSQL nghĩa là Nexus phụ thuộc vào một hệ thống DB bên ngoài. DBA và DevOps phải thiết kế, bảo vệ và giám sát kết nối này.
+Choosing PostgreSQL means Nexus depends on an external DB system. DBAs and DevOps engineers must design, protect, and monitor this link.
 
-### Khả năng tương thích và quyền DB
+### Compatibility and DB Permissions
 
-Trước khi chạy service:
+Before running the service:
 
-- Chọn một **PostgreSQL major version còn được PostgreSQL hỗ trợ** và được chấp nhận theo hướng dẫn Sonatype hiện hành.
-- Database user của Nexus là **owner**, không chỉ có vài quyền SELECT/INSERT; thao tác upgrade/schema cần quyền owner.
-- Cài extension <code>pg_trgm</code> đúng database/schema và bảo đảm account kết nối có quyền phù hợp.
-- Cấu hình secret qua secret store, thiết lập mạng và TLS theo chính sách nội bộ.
-- Đặt Nexus và DB đủ gần để tránh độ trễ cao trên mỗi truy vấn; theo khuyến nghị cloud nên cùng region.
+- Choose a **PostgreSQL major version still supported by PostgreSQL** and accepted by current Sonatype guidance.
+- The Nexus database user must be the **owner**, not merely granted a few SELECT/INSERT privileges; upgrade/schema operations require owner privileges.
+- Install the <code>pg_trgm</code> extension in the proper database/schema and ensure the connecting account has appropriate permissions.
+- Configure secrets through a secret store, and set up networking and TLS per internal policy.
+- Place Nexus and the DB close enough to avoid high per-query latency; cloud guidance recommends the same region.
 
-SQL dưới đây **chỉ minh họa điều kiện schema cho bản cài mới**, không phải một migration script được phép chạy trên DB đã có dữ liệu:
+The SQL below **only illustrates schema conditions for a fresh installation**, not a migration script permitted to run on an existing populated DB:
 
 ~~~sql
--- Chạy có kiểm soát với đúng owner và schema của bản cài đặt mới.
--- Ví dụ giả định database đã tồn tại và session ở database đó.
+-- Run in a controlled manner with the proper owner and schema for a new installation.
+-- Assumes the database already exists and the session is connected to that database.
 CREATE SCHEMA nexus;
 CREATE EXTENSION pg_trgm SCHEMA nexus;
 ~~~
 
-Không chạy nguyên xi trên hệ thống hiện hữu: schema/extension có thể đã có, owner và search_path có thể khác. Tài liệu của đúng version có các lệnh và quyền cần thiết.
+Do not run this verbatim on an existing system: the schema/extension may already exist, and the owner or `search_path` may differ. Version-specific documentation provides the exact required commands and privileges.
 
-### Availability, backup và theo dõi
+### Availability, Backups, and Monitoring
 
-| Điều cần giám sát | Câu hỏi |
+| What to monitor | Questions to ask |
 |---|---|
-| **Kết nối/pool** | Có timeout, pool cạn hoặc vượt <code>max_connections</code> khi CI upload đồng thời không? |
-| **Độ trễ** | DB ở cùng region? Network có thất thường hoặc TLS handshake lỗi không? |
-| **Dung lượng** | Data files, WAL, backup và transaction log tăng đến đâu? |
-| **Maintenance** | Autovacuum/index và chính sách bảo trì có ảnh hưởng thời gian chạy CI/CD không? |
-| **Phục hồi** | Có backup toàn DB, WAL/PITR, bài diễn tập restore và điểm phục hồi nhất quán với blob store không? |
-| **HA PostgreSQL** | Failover primary/standby có nằm trong topology được Nexus/Sonatype hỗ trợ không? |
+| **Connections/pool** | Are there timeouts, pool exhaustion, or <code>max_connections</code> breaches during concurrent CI uploads? |
+| **Latency** | Is the DB in the same region? Is the network unstable or are TLS handshakes failing? |
+| **Storage capacity** | How fast are data files, WAL, backups, and transaction logs growing? |
+| **Maintenance** | Do autovacuum/indexes and maintenance policies impact CI/CD execution windows? |
+| **Recovery** | Are full DB backups, WAL/PITR, restore drills, and recovery points consistent with the blob store? |
+| **PostgreSQL HA** | Is primary/standby failover within a topology supported by Nexus/Sonatype? |
 
-Không mặc định rằng thêm <code>pgpool</code>, phân phối truy vấn đọc tới replica hoặc tự dựng cluster active/active sẽ được hỗ trợ. Dịch vụ quản lý như RDS/Aurora PostgreSQL, Azure Flexible Server, Google Cloud SQL có thể được dùng khi đáp ứng yêu cầu kết nối và cấu hình tương ứng.
+Do not assume adding <code>pgpool</code>, routing read queries to a replica, or building a custom active/active cluster is supported. Managed services such as RDS/Aurora PostgreSQL, Azure Flexible Server, or Google Cloud SQL can be used when they satisfy the corresponding connectivity and configuration requirements.
 
-## 10. Chuyển database khác với nâng cấp binary Nexus
+## 10. Database Migration Is Different from Upgrading Nexus Binaries
 
-Hai thay đổi này thường đi kèm nhưng không đồng nghĩa:
+These two changes often accompany each other, but they are not synonymous:
 
-| Công việc | Đầu vào | Rủi ro nếu nhầm quy trình |
+| Task | Inputs | Risk of confusing the procedures |
 |---|---|---|
-| **Upgrade Nexus binary** | Bản cài hiện tại, version đích, Java/runtime, release notes | Runtime mới có thể không đọc backend DB cũ |
-| **Database migration** | Dữ liệu hiện tại, migrator đúng version, DB đích | Metadata/quan hệ asset bị thiếu, sai đường dẫn hoặc index |
-| **Chuyển host/storage** | DB, blob store, cấu hình, network, secret | DB tham chiếu đến blob không còn ở vị trí mong đợi |
-| **Đổi edition/license** | Entitlement và giới hạn sử dụng | Tính năng không khả dụng hoặc sử dụng vượt chính sách |
+| **Upgrade Nexus binary** | Current install, target version, Java/runtime, release notes | The new runtime may be unable to read the old DB backend |
+| **Database migration** | Current data, version-matched migrator, target DB | Missing metadata/asset relationships, wrong paths, or broken indexes |
+| **Move host/storage** | DB, blob store, configuration, network, secrets | DB references blobs that are no longer at the expected location |
+| **Change edition/license** | Entitlements and usage limits | Features become unavailable or usage violates policy |
 
-**Không chuyển OrientDB sang PostgreSQL bằng cách chỉ sửa JDBC URL.** Tương tự, backup file H2 không thể phục hồi thành PostgreSQL chỉ nhờ đổi phần mở rộng hoặc chạy SQL tùy ý.
+**Do not migrate OrientDB to PostgreSQL simply by editing the JDBC URL.** Likewise, an H2 file backup cannot be restored into PostgreSQL by renaming file extensions or running ad-hoc SQL.
 
-### Các đường migration thường gặp
+### Common Migration Paths
 
-- **OrientDB → H2 hoặc PostgreSQL:** dùng công cụ được Sonatype hỗ trợ cho phiên bản nguồn; nhánh 3.70.x có các yêu cầu đặc biệt về Java và migrator. Trong một số lộ trình Community cũ, phải qua H2 trước khi có thể dùng PostgreSQL ở bản mới.
-- **OrientDB 3.70.5 → self-hosted 3.90.2+ hoặc Sonatype Cloud:** Sonatype có **Instance Migrator** dành cho những lộ trình cụ thể. Đây là quy trình khác với Database Migrator.
-- **H2 → PostgreSQL:** dùng **Database Migrator** phù hợp version đang chạy, không chỉ tạo database trống và trỏ Nexus đến đó.
-- **PostgreSQL → H2:** có công cụ migration ở những tình huống được hỗ trợ, nhưng cần xét lại giới hạn H2 trước khi chọn đích; giảm khả năng chịu tải không phải phương án mặc định cho production.
+- **OrientDB → H2 or PostgreSQL:** Use the Sonatype-supported tool for the source version; the 3.70.x branch has specific Java and migrator requirements. In some older Community paths, you must go through H2 before using PostgreSQL on a newer release.
+- **OrientDB 3.70.5 → self-hosted 3.90.2+ or Sonatype Cloud:** Sonatype provides **Instance Migrator** for specific paths. This is a different workflow from Database Migrator.
+- **H2 → PostgreSQL:** Use the **Database Migrator** matching the running version—do not just create an empty database and point Nexus at it.
+- **PostgreSQL → H2:** Migration tooling exists for supported scenarios, but re-evaluate H2 limits before picking that target; reducing load capacity is not a default production move.
 
-**Lưu ý phiên bản 2026 đối với OCI:** tại thời điểm biên soạn, tài liệu migration của Sonatype ghi nhận lỗi đã biết khi dùng **Database Migrator 3.94.0–3.98.0** để chuyển H2 ↔ PostgreSQL trên instance có OCI repositories: một số bảng OCI có thể chuyển không đúng, dẫn đến lỗi pull HTTP 500 hoặc thiếu dữ liệu. Không dùng những bản migrator bị ảnh hưởng cho tình huống đó; hãy xác minh lại tình trạng lỗi, release đã sửa và hướng dẫn Sonatype trước khi thay đổi production.
+**2026 version note for OCI:** At the time of writing, Sonatype migration documentation notes a known issue when using **Database Migrator 3.94.0–3.98.0** to migrate H2 ↔ PostgreSQL on instances with OCI repositories: certain OCI tables may migrate incorrectly, causing HTTP 500 pull errors or missing data. Do not use affected migrator versions in that scenario; verify the bug status, fixed releases, and Sonatype guidance before changing production.
 
-### Quy trình migration mẫu ở mức vận hành
+### Sample Operational Migration Workflow
 
 ~~~mermaid
 flowchart TD
-    S["Inventory version, edition, DB, format, plugin"] --> K["Xác minh đường upgrade/migrator chính thức"]
-    K --> B["Backup DB + blob store + config/secret có phối hợp"]
-    B --> R["Diễn tập trên bản sao cách ly"]
-    R --> T{"Kiểm thử Maven/npm/Docker, quyền, index có đạt?"}
-    T -- "Không" --> F["Phân tích và chỉnh kế hoạch trên bản sao"]
+    S["Inventory version, edition, DB, formats, plugins"] --> K["Verify official upgrade/migrator path"]
+    K --> B["Coordinated backup of DB + blob store + config/secrets"]
+    B --> R["Rehearse on an isolated copy"]
+    R --> T{"Do Maven/npm/Docker, permissions, and index tests pass?"}
+    T -- "No" --> F["Analyze and adjust plan on the copy"]
     F --> R
-    T -- "Có" --> P["Chốt downtime/change window hoặc quy trình cutover được hỗ trợ"]
-    P --> X["Thực hiện migration theo đúng runbook/version"]
-    X --> V["Kiểm tra hậu migration + post-migration tasks"]
-    V --> C["Mở CI/CD theo mức kiểm soát và theo dõi"]
+    T -- "Yes" --> P["Lock downtime/change window or supported cutover procedure"]
+    P --> X["Execute migration strictly per runbook/version"]
+    X --> V["Post-migration checks + post-migration tasks"]
+    V --> C["Re-open CI/CD with controls and monitoring"]
 ~~~
 
-Trong mỗi thay đổi thật, kế hoạch cần có:
+Every real change plan needs:
 
-1. **Inventory:** số lượng repository hosted/proxy/group, format, blob store, component, phiên bản DB và các plugin/script custom.
-2. **Ràng buộc:** backend/edition hỗ trợ, phiên bản Java, migrator, thời gian dự kiến, dung lượng RAM/disk cần cho migration.
-3. **Backup:** DB, blob store, cấu hình cùng secret liên quan; ghi thời điểm và kiểm tra khôi phục được.
-4. **Freeze phù hợp:** dừng hoặc kiểm soát ghi theo đúng tài liệu của từng công cụ; không tùy tiện chạy hai instance cùng sửa một DB/blob store.
-5. **Migration:** chạy đúng phiên bản và chế độ; đọc log, kiểm tra lỗi bảng/asset/format. Không chỉnh tay schema để vượt lỗi mà không có quy trình được hỗ trợ.
-6. **Post-migration:** chờ tác vụ xây dựng lại browse/search index và các task do phiên bản yêu cầu hoàn tất trước khi nâng cấp tiếp.
-7. **Acceptance:** tải và đối chiếu checksum JAR/POM, npm tarball và Docker/OCI manifest/layer; thử publish/pull mới bằng CI/CD service accounts; kiểm tra group resolution, cleanup policy và quyền.
-8. **Rollback/cutover:** giữ bản sao nguồn và kế hoạch quay lại được kiểm chứng; khi nguồn và đích phát sinh ghi khác nhau, không thể “đảo lại URL” mà coi dữ liệu giống nhau.
+1. **Inventory:** Count of hosted/proxy/group repositories, formats, blob stores, components, DB version, and custom plugins/scripts.
+2. **Constraints:** Supported backend/edition, Java version, migrator, estimated duration, and RAM/disk required for migration.
+3. **Backup:** DB, blob store, configuration, and related secrets; record the timestamp and verify restorability.
+4. **Appropriate freeze:** Stop or gate writes strictly per each tool's documentation; never casually run two instances mutating the same DB/blob store.
+5. **Migration:** Run the exact version and mode; inspect logs and check for table/asset/format errors. Do not manually alter schemas to bypass errors without a supported procedure.
+6. **Post-migration:** Wait for browse/search index rebuild tasks and version-required tasks to complete before upgrading further.
+7. **Acceptance:** Download and verify checksums of JARs/POMs, npm tarballs, and Docker/OCI manifests/layers; test fresh publish/pull with CI/CD service accounts; verify group resolution, cleanup policies, and permissions.
+8. **Rollback/cutover:** Keep the source copy and a tested rollback plan; once source and target diverge with different writes, you cannot simply "flip the URL back" and expect identical data.
 
-**Không xem bản backup DB là toàn bộ dữ liệu Nexus:** payload trong blob store phải hiện diện và nhất quán. Một test restore chỉ khởi động được UI nhưng không tải được artifact production vẫn là thất bại.
+**Do not treat a DB backup as the entirety of Nexus data:** blob store payloads must be present and consistent. A restore test where the UI boots but production artifacts cannot be downloaded is still a failure.
 
-## 11. Case study: hai lần chọn DB và tác động tới CI/CD
+## 11. Case Study: Two DB Choices and Their Impact on CI/CD
 
-Một đơn vị đang dùng Nexus Community Edition cho Java/npm. Sau sáu tháng, họ chuyển các pipeline lên Kubernetes và muốn thêm Docker hosted registry. Ban đầu Nexus cài mặc định bằng H2 trên một máy ảo, tất cả artifact quan trọng nằm trong file blob store.
+A team runs Nexus Community Edition for Java/npm. After six months, they move pipelines to Kubernetes and want to add a Docker hosted registry. Initially Nexus was installed with the default H2 on a VM, with all critical artifacts in a file blob store.
 
-### Phương án 1 — Mang nguyên H2 vào container
+### Option 1 — Carry H2 Directly into a Container
 
-Nhóm đóng gói ứng dụng và mount data directory cũ vào pod. Dù pod có thể chạy được trong vài thử nghiệm, **yêu cầu hệ thống Sonatype hiện hành không hỗ trợ container-based deployment với H2**. Mô hình còn thiếu kế hoạch tách DB, xử lý I/O, backup và recovery. Không nên chọn làm kiến trúc production chỉ vì “trong lab chạy bình thường”.
+The team packages the app and mounts the old data directory into a pod. Although the pod may start during a few trials, **current Sonatype system requirements do not support container-based deployments with H2**. The design also lacks a plan for separating the DB, handling I/O, backups, and recovery. Do not adopt it as a production architecture just because it "worked in the lab."
 
-### Phương án 2 — Chuyển sang PostgreSQL có kiểm soát
+### Option 2 — Controlled Migration to PostgreSQL
 
-Nhóm xác nhận bản Nexus và edition hỗ trợ PostgreSQL, định nghĩa DB owner cùng <code>pg_trgm</code>, chọn dịch vụ PostgreSQL ở cùng region và chuẩn bị backup đầy đủ. Họ dựng bản sao cách ly, sử dụng migrator tương thích, kiểm tra Maven/npm và thực hiện Docker push/pull với checksum/digest. Sau khi các post-migration task hoàn tất, họ mới chuyển endpoint CI/CD sang instance mới.
+The team verifies that their Nexus version and edition support PostgreSQL, defines the DB owner and <code>pg_trgm</code>, provisions a PostgreSQL service in the same region, and prepares full backups. They spin up an isolated copy, run a compatible migrator, test Maven/npm, and verify Docker push/pull with checksums/digests. Only after post-migration tasks finish do they switch CI/CD endpoints to the new instance.
 
-**Kết quả mong muốn:** cùng các Maven coordinates và npm package vẫn tải được; Docker image đã phát hành giữ đúng manifest digest; role CI/CD tiếp tục có đúng quyền; backup mới có thể phục hồi cùng blob store.
+**Expected outcome:** The same Maven coordinates and npm packages remain downloadable; published Docker images preserve their manifest digests; CI/CD roles retain exact permissions; new backups can be restored together with the blob store.
 
-Tuy nhiên, nhóm vẫn phải theo dõi **giới hạn Community Edition**: nếu lượng component hoặc request dự kiến tăng vượt mức được phép, việc chuyển DB chưa giải quyết vấn đề edition. Cần đánh giá kiến trúc và nâng edition theo chính sách sử dụng.
+However, the team must still monitor **Community Edition limits**: if expected components or requests grow past allowed thresholds, switching DBs alone does not solve the edition constraint. Architecture and edition upgrades must be evaluated under usage policy.
 
-## 12. Ma trận chẩn đoán sau khi chọn hoặc đổi database
+## 12. Diagnostic Matrix After Choosing or Changing a Database
 
-| Triệu chứng | Khả năng liên quan | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Nexus không khởi động sau đổi JDBC | DB chưa sẵn sàng, sai quyền/schema, lỗi kết nối hoặc migration chưa chạy | Kiểm tra startup log, loại DB thực, user owner, extension <code>pg_trgm</code> và lộ trình chính thức |
-| UI mở nhưng tìm kiếm artifact thiếu kết quả | Index hoặc post-migration task chưa hoàn tất | Xem task log, trạng thái rebuild, kiểm tra asset qua endpoint đúng |
-| Thấy component nhưng tải JAR/OCI layer lỗi | DB metadata tham chiếu blob thiếu hoặc storage đọc lỗi | Kiểm tra DB ↔ blob store, permissions, nội dung tải và checksum |
-| CI tải dependency chậm khi DB chuyển cloud | Latency mạng, connection pool, query/index hoặc resource DB | Kiểm tra cùng region, metrics DB và response time theo endpoint |
-| PostgreSQL báo thiếu extension hoặc lỗi schema | Owner/privilege, <code>pg_trgm</code>, search path hoặc DB version | Đối chiếu yêu cầu DB của release; không tự sửa schema ứng dụng |
-| Snapshot DB khôi phục nhưng artifact không xuất hiện | Backup DB/blob lệch thời điểm hoặc thiếu file cấu hình | Restore bản sao có phối hợp, xác nhận metadata và payload |
-| Database Migrator báo lỗi ở OCI | Known issue của version migrator hoặc format/plugin không tương thích | Kiểm tra release notes/known issues trước khi chạy lại |
-| H2 vượt quy mô tải | Giới hạn H2 hoặc giới hạn edition, I/O và concurrency | Đo request/ngày, component; xem xét PostgreSQL và edition phù hợp |
+| Nexus fails to start after changing JDBC | DB not ready, wrong permissions/schema, connection error, or migration not run | Check startup logs, actual DB type, owner user, <code>pg_trgm</code> extension, and official path |
+| UI opens but artifact search misses results | Index or post-migration task incomplete | Check task logs, rebuild status, and query assets via proper endpoint |
+| Component visible but JAR/OCI layer download fails | DB metadata references missing blob or storage read error | Check DB ↔ blob store, permissions, downloaded content, and checksums |
+| CI dependency downloads slow after moving DB to cloud | Network latency, connection pool, queries/indexes, or DB resources | Check same-region placement, DB metrics, and per-endpoint response time |
+| PostgreSQL reports missing extension or schema error | Owner/privileges, <code>pg_trgm</code>, search path, or DB version | Cross-check release DB requirements; do not manually edit app schema |
+| DB snapshot restored but artifacts do not appear | DB/blob backups out of sync in time or missing config files | Restore a coordinated copy; verify metadata and payloads |
+| Database Migrator reports error on OCI | Known issue in migrator version or incompatible format/plugin | Check release notes/known issues before re-running |
+| H2 exceeds workload scale | H2 limits or edition limits, I/O, and concurrency | Measure requests/day and components; evaluate PostgreSQL and appropriate edition |
 
-Tránh phản ứng bằng cách xóa thư mục DB, chỉnh sửa tệp SQL nội bộ hoặc di chuyển thủ công payload blob. Những thao tác đó có thể làm mất khả năng rollback và khiến phân tích sự cố khó hơn.
+Avoid reacting by deleting DB directories, editing internal SQL files, or manually moving blob payloads. Such actions can destroy rollback capability and make incident analysis harder.
 
-## 13. Bài thực hành: lập biên bản lựa chọn DB
+## 13. Practical Exercise: Writing a DB Selection Record
 
-Giả sử bạn được giao thiết kế Nexus cho một đội có Maven, npm và Docker:
+Suppose you are tasked with designing Nexus for a team using Maven, npm, and Docker:
 
-- Dự kiến chạy bằng Kubernetes và dùng PostgreSQL managed service.
-- Kho đã có một lượng artifact nội bộ cần giữ để rollback.
-- Tài khoản CI cần upload hosted, CD cần pull image, developer cần resolve dependency qua group.
-- Tổ chức hiện có license Community và muốn xác định có cần nâng edition không.
+- Planned to run on Kubernetes with a managed PostgreSQL service.
+- The repository already holds internal artifacts needed for rollback.
+- CI accounts need hosted upload, CD needs image pulls, and developers need dependency resolution via groups.
+- The organization currently has a Community license and wants to determine if an edition upgrade is needed.
 
-Hãy tạo bản ghi quyết định kiến trúc (ADR) như ví dụ:
+Create an Architecture Decision Record (ADR) like this example:
 
 ~~~yaml
 decision: "Nexus Repository database backend"
 date: "YYYY-MM-DD"
 nexus:
-  version: "VERSION_DA_XAC_NHAN"
+  version: "CONFIRMED_VERSION"
   edition: "Community"
 workload:
   deployment: "Kubernetes"
-  estimated_components: "CAN_DO_DEM"
-  estimated_requests_per_day: "CAN_DO_DEM"
+  estimated_components: "TO_BE_MEASURED"
+  estimated_requests_per_day: "TO_BE_MEASURED"
 database:
   selected: "PostgreSQL"
-  postgres_major: "VERSION_DUOC_HO_TRO"
-  region: "CUNG_REGION_VOI_NEXUS"
+  postgres_major: "SUPPORTED_VERSION"
+  region: "SAME_REGION_AS_NEXUS"
   owner_and_pg_trgm_checked: false
 storage:
-  blob_store: "KIEM_TRA_BACKEND"
+  blob_store: "VERIFY_BACKEND"
   consistent_backup_tested: false
 migration:
   required: true
-  source_backend: "CAN_XAC_MINH"
-  tool_and_version: "CAN_XAC_MINH"
+  source_backend: "TO_BE_VERIFIED"
+  tool_and_version: "TO_BE_VERIFIED"
 validation:
   maven_download_checksum: "PENDING"
   npm_install: "PENDING"
@@ -376,42 +376,42 @@ validation:
 approval: "PENDING"
 ~~~
 
-Đây là **bản ghi minh họa**, không phải cấu hình Nexus có thể triển khai. Các giá trị <code>PENDING</code> và <code>CAN_XAC_MINH</code> phải được điền từ quan sát thật. Không đánh dấu phê duyệt khi chưa kiểm tra tương thích, backup và các phép thử.
+This is an **illustrative record**, not a deployable Nexus configuration. Values like <code>PENDING</code> and <code>TO_BE_VERIFIED</code> must be filled from actual observations. Do not mark approved until compatibility, backups, and validation tests are complete.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao không thể chọn OrientDB cho Nexus 3.71 trở lên?
-2. Mốc phiên bản nào mở PostgreSQL cho Community Edition?
-3. H2 có thể phù hợp cho môi trường lab nhưng vì sao không nên mặc định dùng cho container production?
-4. DB chứa byte JAR và Docker layer hay chỉ giữ thông tin giúp Nexus tìm nội dung?
-5. Vì sao Pro dùng H2 vẫn chịu giới hạn kỹ thuật của H2, còn Community dùng PostgreSQL vẫn chịu giới hạn edition?
-6. Tại sao không thể migration OrientDB chỉ bằng sửa JDBC URL?
-7. Sau migration, vì sao phải kiểm tra checksum/digest và trạng thái tác vụ rebuild index?
-8. Nếu PostgreSQL hoạt động nhưng blob store mất, Maven hoặc Docker client sẽ gặp vấn đề gì?
+1. Why can't OrientDB be chosen for Nexus 3.71 and above?
+2. Which version milestone opened PostgreSQL support to Community Edition?
+3. Why may H2 fit a lab environment yet should not be defaulted for container production?
+4. Does the DB store JAR bytes and Docker layers, or only information helping Nexus locate the content?
+5. Why does Pro on H2 still face H2's technical limits, while Community on PostgreSQL still faces edition limits?
+6. Why can't OrientDB be migrated simply by editing the JDBC URL?
+7. After migration, why must you verify checksums/digests and index rebuild task status?
+8. If PostgreSQL is healthy but the blob store is lost, what problem will Maven or Docker clients encounter?
 
-## 14. Checklist quyết định trước khi triển khai
+## 14. Pre-Deployment Decision Checklist
 
-- [ ] Đã xác nhận **version đầy đủ**, edition/license và tài liệu tương ứng.
-- [ ] Đã phân biệt **H2/PostgreSQL/legacy OrientDB**, xác nhận backend thực tế.
-- [ ] Đã kiểm tra **giới hạn workload H2** và **giới hạn sử dụng theo edition**.
-- [ ] Mô hình máy đơn/container/HA phù hợp với backend được hỗ trợ.
-- [ ] Nếu dùng PostgreSQL: version, owner, <code>pg_trgm</code>, độ trễ, security, connection pool và topology failover đã được xét.
-- [ ] Nếu nâng cấp: migrator và lộ trình cho chính xác cặp phiên bản nguồn/đích đã được kiểm tra; known issue có liên quan được xử lý.
-- [ ] Có bản backup **DB + blob store + cấu hình/secret** nhất quán, kèm bài diễn tập restore.
-- [ ] Sau chuyển đổi, các thao tác Maven/npm/Docker và CI/CD đạt yêu cầu, checksum/digest khớp.
-- [ ] Đã ghi quyết định, người phê duyệt, RPO/RTO và quy trình rollback.
+- [ ] Confirmed **full version**, edition/license, and corresponding documentation.
+- [ ] Distinguished **H2/PostgreSQL/legacy OrientDB** and verified the actual backend.
+- [ ] Checked **H2 workload limits** and **edition usage limits**.
+- [ ] Single-host/container/HA model matches a supported backend.
+- [ ] If using PostgreSQL: version, owner, <code>pg_trgm</code>, latency, security, connection pool, and failover topology reviewed.
+- [ ] If upgrading: migrator and path for the exact source/target version pair verified; relevant known issues addressed.
+- [ ] Have a consistent **DB + blob store + config/secrets** backup with a restore drill.
+- [ ] After switching, Maven/npm/Docker and CI/CD operations pass with matching checksums/digests.
+- [ ] Recorded the decision, approver, RPO/RTO, and rollback procedure.
 
-Nguyên tắc cốt lõi: **version quyết định công nghệ nào được Nexus hỗ trợ, edition quyết định quyền sử dụng và giới hạn bổ sung, còn workload quyết định công nghệ nào phù hợp để vận hành.** Database chỉ là một phần của hệ thống lưu trữ; một Nexus đáng tin cậy cần dữ liệu metadata, blob payload và cấu hình được bảo vệ cùng nhau.
+Core principle: **version determines which technology Nexus supports, edition determines entitlements and additional limits, and workload determines which technology is fit to operate.** The database is only one part of the storage system; a reliable Nexus requires metadata, blob payloads, and configuration to be protected together.
 
-## 15. Tài liệu tham chiếu chính thức
+## 15. Official References
 
-Các trang Sonatype dưới đây cần được kiểm tra lại trước mỗi lần triển khai hoặc migration:
+The Sonatype pages below should be re-checked before every deployment or migration:
 
-1. [Sonatype Nexus Repository System Requirements — Database Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): lựa chọn H2/PostgreSQL, giới hạn H2, yêu cầu DB và OrientDB legacy.
-2. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): giới hạn Community, khác biệt khả năng của Pro/Pro+/Enterprise.
-3. [Install Nexus Repository with a PostgreSQL Database](https://help.sonatype.com/en/install-nexus-repository-with-a-postgresql-database.html): owner, <code>pg_trgm</code>, cấu hình kết nối và cách xác định database mode.
-4. [Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): mốc OrientDB 3.70.x, chuyển sang H2/PostgreSQL và phiên bản Community được dùng PostgreSQL.
-5. [Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): đường Database Migrator, điều kiện thực thi, post-migration tasks và known issues.
-6. [Nexus Repository Database](https://help.sonatype.com/en/database-options.html): khác biệt backend, khuyến nghị sử dụng và ảnh hưởng tới plugin/backup.
+1. [Sonatype Nexus Repository System Requirements — Database Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): H2/PostgreSQL selection, H2 limits, DB requirements, and legacy OrientDB.
+2. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): Community limits and capability differences across Pro/Pro+/Enterprise.
+3. [Install Nexus Repository with a PostgreSQL Database](https://help.sonatype.com/en/install-nexus-repository-with-a-postgresql-database.html): owner, <code>pg_trgm</code>, connection configuration, and how to identify database mode.
+4. [Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html): 3.70.x OrientDB milestone, moving to H2/PostgreSQL, and the version where Community gained PostgreSQL support.
+5. [Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html): Database Migrator paths, execution requirements, post-migration tasks, and known issues.
+6. [Nexus Repository Database](https://help.sonatype.com/en/database-options.html): backend differences, usage recommendations, and impact on plugins/backups.
 
-Các đường dẫn là nguồn tham khảo cho việc học và lập kế hoạch, không thay cho release notes và support matrix của chính bản Nexus đang vận hành.
+These links serve as learning and planning references; they do not replace the release notes and support matrix for the exact Nexus version you operate.

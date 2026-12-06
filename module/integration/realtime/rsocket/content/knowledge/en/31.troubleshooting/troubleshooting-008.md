@@ -1,40 +1,40 @@
-# Mất kết nối định kỳ do keepalive, proxy hoặc thời gian chờ nhàn rỗi
+# Periodic Disconnects Caused by Keepalive, Proxies, or Idle Timeouts
 
-Một ứng dụng RSocket có thể hoạt động bình thường khi vừa kết nối, nhưng sau một khoảng không truyền dữ liệu lại bị đóng kết nối. Hiện tượng này thường xuất hiện theo chu kỳ khá ổn định: kết nối mất sau 60 giây, 5 phút hoặc 1 giờ; gửi request liên tục thì không gặp lỗi, nhưng để connection idle thì bị ngắt. Client sau đó reconnect và mọi thứ lại hoạt động cho đến lần idle tiếp theo.
+An RSocket application may work properly right after connecting, only to drop the connection after a period of inactivity. This pattern often repeats on a fairly consistent schedule: dropping after 60 seconds, 5 minutes, or 1 hour; sending continuous requests hits no errors, yet leaving the connection idle disconnects it. The client then reconnects and everything works until the next idle window.
 
-Nguyên nhân thường nằm ở một trong các lớp sau: RSocket `KEEPALIVE`, TCP keepalive, WebSocket ping/pong, proxy/load balancer, NAT/firewall hoặc timeout của chính ứng dụng. Những cơ chế này kiểm tra các loại trạng thái khác nhau và có thể có giá trị timeout độc lập. Chỉ tăng timeout ở một lớp không bảo đảm connection được giữ sống xuyên suốt đường truyền.
+The cause usually lies in one of these layers: RSocket `KEEPALIVE`, TCP keepalive, WebSocket ping/pong, proxies/load balancers, NAT/firewalls, or application timeouts. These mechanisms check different forms of liveness and may enforce independent timeout values. Raising the timeout at just one layer does not guarantee the connection stays alive across the entire path.
 
-## 1. Nhận diện đúng triệu chứng
+## 1. Identify the Exact Symptom Pattern
 
-Trước khi thay đổi cấu hình, hãy xác định mẫu lỗi:
+Before changing settings, classify the failure pattern:
 
-| Triệu chứng | Hướng điều tra ban đầu |
+| Symptom | Initial investigation direction |
 |---|---|
-| Mất sau khoảng thời gian idle gần như cố định | Proxy/LB/NAT idle timeout hoặc RSocket keepalive lifetime. |
-| Request đang chạy liên tục vẫn bị đóng | Network reset, server restart, overload, timeout request hoặc lỗi transport. |
-| Chỉ WebSocket bị lỗi, TCP trực tiếp ổn định | WebSocket proxy, HTTP Upgrade, ping/pong hoặc L7 idle timeout. |
-| Chỉ một số mạng/VPN gặp lỗi | Firewall, NAT, VPN gateway hoặc policy mạng trung gian. |
-| Chỉ browser tab nền hoặc mobile gặp lỗi | Timer throttling, page suspension hoặc browser lifecycle. |
-| Reconnect về node khác thì resume thất bại | Session/resumption state gắn với node cũ hoặc routing affinity. |
-| Cả client và server log timeout gần cùng thời điểm | Kiểm tra keepalive interval/lifetime và event-loop stall. |
+| Drops after a nearly fixed idle interval | Proxy/LB/NAT idle timeout or RSocket keepalive lifetime. |
+| Drops even while requests run continuously | Network reset, server restart, overload, request timeout, or transport error. |
+| Only WebSocket fails while direct TCP is stable | WebSocket proxy, HTTP Upgrade, ping/pong, or L7 idle timeout. |
+| Only specific networks/VPNs fail | Firewall, NAT, VPN gateway, or intermediate network policy. |
+| Only background browser tabs or mobile devices fail | Timer throttling, page suspension, or browser lifecycle. |
+| Reconnecting to another node fails resume | Session/resumption state pinned to old node or missing routing affinity. |
+| Client and server log timeouts around the same time | Inspect keepalive interval/lifetime and event-loop stalls. |
 
-Một dấu hiệu rất hữu ích là so sánh connection idle với connection có traffic. Nếu stream đang truyền dữ liệu đều không bị ngắt nhưng connection không có payload lại bị đóng sau một khoảng cố định, hãy kiểm tra các timeout nhàn rỗi trước khi thay đổi business timeout.
+A helpful signal is comparing idle connections against active traffic. If actively streaming connections stay up while idle connections drop after a fixed duration, inspect idle timeouts before adjusting business timeouts.
 
-## 2. Có nhiều loại keepalive và timeout khác nhau
+## 2. Keepalives and Timeouts Come in Different Forms
 
-Không nên dùng chung từ “heartbeat” cho mọi cơ chế. Mỗi lớp có mục tiêu và phạm vi riêng:
+Do not lump every mechanism under the word "heartbeat." Each layer serves a distinct purpose and scope:
 
-| Cơ chế | Lớp | Mục tiêu |
+| Mechanism | Layer | Purpose |
 |---|---|---|
-| RSocket `KEEPALIVE` | RSocket protocol | Kiểm tra peer/session RSocket còn hoạt động; có thể mang position phục vụ resumption. |
-| WebSocket Ping/Pong | WebSocket | Kiểm tra transport WebSocket giữa hai endpoint. |
-| TCP keepalive | TCP/OS | Phát hiện peer TCP không còn phản hồi sau thời gian idle dài. |
-| Proxy/LB idle timeout | Hạ tầng trung gian | Đóng connection/tunnel không có traffic trong thời hạn cấu hình. |
-| NAT/firewall state timeout | Mạng | Xóa mapping hoặc state của flow khi không thấy traffic đủ lâu. |
-| Application heartbeat | Tầng nghiệp vụ | Xác minh service hoặc luồng nghiệp vụ còn đáp ứng. |
-| Request timeout | Tầng request | Giới hạn thời gian chờ kết quả của một request cụ thể. |
+| RSocket `KEEPALIVE` | RSocket protocol | Checks whether the RSocket peer/session is alive; can carry position for resumption. |
+| WebSocket Ping/Pong | WebSocket | Checks the WebSocket transport between two endpoints. |
+| TCP keepalive | TCP/OS | Detects dead TCP peers after prolonged idleness. |
+| Proxy/LB idle timeout | Intermediate infrastructure | Closes connections/tunnels with no traffic within the configured limit. |
+| NAT/firewall state timeout | Network | Drops flow mappings or state after prolonged inactivity. |
+| Application heartbeat | Business layer | Verifies a service or business flow remains responsive. |
+| Request timeout | Request layer | Caps wait time for a specific request's result. |
 
-Ví dụ một kết nối RSocket qua WebSocket có thể đi qua:
+For example, an RSocket over WebSocket connection may traverse:
 
 ```text
 RSocket client
@@ -52,21 +52,21 @@ Ingress / reverse proxy / load balancer
 RSocket server
 ```
 
-RSocket `KEEPALIVE` có thể giữ hoạt động tunnel nếu các frame được truyền qua WebSocket và proxy coi chúng là traffic. TCP keepalive có thể phát hiện peer TCP không phản hồi nhưng thường không thay thế được RSocket protocol keepalive. Một proxy vẫn có thể đóng tunnel nếu idle timeout ngắn hơn khoảng traffic thực tế mà proxy quan sát được.
+RSocket `KEEPALIVE` can keep tunnels active if frames travel over WebSocket and proxies count them as traffic. TCP keepalive can detect dead TCP peers, yet generally cannot replace RSocket protocol keepalive. Proxies may still close tunnels if their idle timeout is shorter than the actual traffic interval observed by the proxy.
 
-## 3. RSocket KEEPALIVE hoạt động như thế nào?
+## 3. How Does RSocket KEEPALIVE Work?
 
-RSocket protocol định nghĩa frame `KEEPALIVE` để peer kiểm tra trạng thái của session. Frame được gửi trên cùng transport connection và có thể mang thông tin vị trí đã nhận trong session resumption.
+The RSocket protocol defines a `KEEPALIVE` frame for peers to check session liveness. Frames travel over the same transport connection and can carry received-frame positions for session resumption.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `KEEPALIVE` là frame ở tầng RSocket, không phải TCP keepalive hay WebSocket control Ping.
-- Frame có cờ `RESPOND`; khi cờ này được đặt, peer nhận cần gửi một frame `KEEPALIVE` phản hồi với cờ yêu cầu phản hồi được bỏ.
-- Khi resumption được sử dụng, frame có thể mang vị trí frame đã nhận để hỗ trợ theo dõi/replay.
-- Runtime dùng khoảng thời gian keepalive và giới hạn lifetime để phát hiện peer im lặng quá lâu.
-- Cấu hình được thương lượng/trao đổi trong quá trình RSocket SETUP theo giao thức và implementation.
+- `KEEPALIVE` is an RSocket-layer frame, not TCP keepalive or a WebSocket control Ping.
+- The frame carries a `RESPOND` flag; when set, the receiving peer must reply with a `KEEPALIVE` frame with the respond flag cleared.
+- When resumption is enabled, the frame can carry the last received frame position to support tracking/replay.
+- The runtime uses the keepalive interval and max lifetime to detect silent peers.
+- Settings are negotiated/exchanged during RSocket SETUP per protocol and implementation rules.
 
-Minh họa:
+Illustration:
 
 ```text
 Requester                                      Responder
@@ -77,139 +77,139 @@ Requester                                      Responder
     |                                               |
     |---------- KEEPALIVE ------------------------->|
     |                                               |
-    |       không có response nếu không được yêu cầu|
+    |        no response if not requested           |
 ```
 
-Không phải mỗi frame keepalive đều nhất thiết yêu cầu một frame phản hồi. Việc gửi định kỳ và yêu cầu response phụ thuộc runtime/flags. Khi chẩn đoán, cần kiểm tra frame thực tế hoặc log của implementation thay vì giả định cứ có traffic keepalive là luôn có cặp request-response.
+Not every keepalive frame necessarily demands a reply. Periodic sending and response flags depend on runtime/flags. When diagnosing, inspect actual frames or implementation logs rather than assuming every keepalive exchange is a request-response pair.
 
-### Keepalive interval và max lifetime
+### Keepalive Interval and Max Lifetime
 
-Hai giá trị quan trọng:
+Two crucial values:
 
-- **Keepalive interval:** khoảng thời gian runtime chờ trước khi gửi keepalive tiếp theo.
-- **Keepalive max lifetime:** khoảng thời gian tối đa peer có thể không được quan sát là còn sống trước khi session bị coi là mất.
+- **Keepalive interval:** how long the runtime waits before sending the next keepalive.
+- **Keepalive max lifetime:** maximum duration a peer can go unobserved before the session is considered lost.
 
-Ví dụ minh họa:
+Illustrative timeline:
 
 ```text
-Keepalive interval = 20 giây
-Max lifetime       = 90 giây
+Keepalive interval = 20 seconds
+Max lifetime       = 90 seconds
 
 0s       20s       40s       60s       80s       90s
 |---------|---------|---------|---------|---------|
 SETUP   KA #1     KA #2     KA #3     KA #4    lifetime
 ```
 
-Đây chỉ là timeline khái niệm. Runtime còn chịu ảnh hưởng của scheduler, network delay và việc có yêu cầu phản hồi hay không. `maxLifetime` cần đủ lớn để chịu được jitter và một số lần keepalive bị trễ, nhưng cũng phải đủ ngắn để phát hiện connection chết trong thời gian sản phẩm chấp nhận.
+This is a conceptual timeline only. Runtimes are also affected by schedulers, network delay, and whether replies are requested. `maxLifetime` must be large enough to tolerate jitter and occasional delayed keepalives, yet short enough to detect dead connections within product tolerances.
 
-## 4. Phân biệt TCP keepalive với RSocket KEEPALIVE
+## 4. Distinguish TCP Keepalive from RSocket KEEPALIVE
 
-TCP keepalive là tính năng của socket/OS. Khi bật, hệ điều hành có thể gửi probe trên TCP connection để phát hiện peer không phản hồi. Nó không biết RSocket stream nào đang hoạt động, không xác nhận handler nghiệp vụ và không thay thế timeout ở tầng ứng dụng.
+TCP keepalive is a socket/OS feature. When enabled, the OS can send probes on a TCP connection to detect an unresponsive peer. It knows nothing about active RSocket streams, does not verify business handlers, and cannot replace application-layer timeouts.
 
-RSocket `KEEPALIVE` chạy ở tầng protocol. Nó kiểm tra peer RSocket và có thể tham gia semantics của resumption. Nó được gửi như dữ liệu của transport, do RSocket runtime quản lý.
+RSocket `KEEPALIVE` runs at the protocol layer. It checks the RSocket peer and can participate in resumption semantics. It is sent as transport data managed by the RSocket runtime.
 
-| Tiêu chí | TCP keepalive | RSocket KEEPALIVE |
+| Criterion | TCP keepalive | RSocket KEEPALIVE |
 |---|---|---|
-| Được quản lý bởi | Hệ điều hành/socket | RSocket runtime |
-| Vị trí | TCP | Payload/frame của transport ở tầng RSocket |
-| Kiểm tra | Peer TCP có phản hồi probe không | Peer RSocket/session có phản hồi theo protocol không |
-| Nhận biết stream nghiệp vụ | Không | Không kiểm tra logic handler; chỉ ở tầng session/protocol |
-| Thời gian mặc định | Phụ thuộc OS và socket options, có thể khá dài | Do RSocket setup/runtime cấu hình |
-| Có thay thế nhau không? | Không | Không |
+| Managed by | OS/socket | RSocket runtime |
+| Layer | TCP | Transport payload/frame at RSocket layer |
+| Checks | Whether TCP peer responds to probes | Whether RSocket peer/session responds per protocol |
+| Aware of business streams | No | Does not check handler logic; session/protocol layer only |
+| Default timing | Depends on OS and socket options, often quite long | Configured by RSocket setup/runtime |
+| Interchangeable? | No | No |
 
-TCP keepalive có thể được bật nhưng probe đầu tiên xảy ra sau một thời gian dài hơn idle timeout của load balancer. Khi đó proxy đã đóng flow trước khi TCP keepalive kịp phát hiện. Nếu cần giữ flow sống, hãy dùng cơ chế traffic phù hợp với timeout của đường truyền và xác minh nó thực sự đi qua proxy.
+TCP keepalive may be enabled while its first probe fires after a longer delay than the load balancer's idle timeout. In that case, the proxy closes the flow before TCP keepalive ever detects anything. To keep a flow alive, choose traffic intervals matching the path's timeouts and verify frames actually cross the proxy.
 
-## 5. WebSocket Ping/Pong khác RSocket KEEPALIVE
+## 5. WebSocket Ping/Pong Differs from RSocket KEEPALIVE
 
-WebSocket định nghĩa control frame Ping và Pong. Một endpoint có thể gửi Ping và peer phải phản hồi Pong theo WebSocket protocol. Các frame này thuộc transport WebSocket, không phải RSocket payload frame.
+WebSocket defines Ping and Pong control frames. An endpoint can send a Ping and the peer must respond with a Pong per the WebSocket protocol. These belong to the WebSocket transport, not RSocket payload frames.
 
-RSocket chạy bên trong WebSocket thường gửi `KEEPALIVE` dưới dạng dữ liệu của RSocket transport. Browser WebSocket API không cung cấp API JavaScript phổ thông để ứng dụng tự gửi control Ping; browser/runtime có thể quản lý ping/pong nội bộ ở tầng WebSocket tùy implementation.
+RSocket running inside WebSocket typically sends `KEEPALIVE` as RSocket transport data. Browser WebSocket APIs do not expose a universal JavaScript method for applications to send control Pings manually; browsers/runtimes may manage internal WebSocket ping/pong depending on implementation.
 
-Do đó:
+Consequently:
 
-- WebSocket Ping/Pong kiểm tra peer ở tầng WebSocket.
-- RSocket KEEPALIVE kiểm tra session ở tầng RSocket.
-- Một proxy có thể xử lý hoặc tạo WebSocket Ping/Pong độc lập với RSocket runtime.
-- Ứng dụng JavaScript không nên giả định có thể gọi `socket.ping()` trên WebSocket browser API.
+- WebSocket Ping/Pong checks the peer at the WebSocket layer.
+- RSocket KEEPALIVE checks the session at the RSocket layer.
+- A proxy may handle or generate WebSocket Ping/Pong independently of the RSocket runtime.
+- JavaScript applications should not assume they can call `socket.ping()` on browser WebSocket APIs.
 
-Nếu dùng WebSocket qua reverse proxy, hãy xác minh proxy hỗ trợ HTTP Upgrade, giữ tunnel lâu dài và không áp idle timeout ngắn hơn khoảng traffic. Cần kiểm tra cả timeout đọc từ upstream và timeout ghi về upstream vì một số proxy cấu hình hai hướng riêng.
+When running WebSocket through a reverse proxy, verify the proxy supports HTTP Upgrade, preserves long-lived tunnels, and does not enforce an idle timeout shorter than the traffic interval. Check both upstream read and upstream write timeouts because some proxies configure the two directions independently.
 
-## 6. Proxy và load balancer idle timeout
+## 6. Proxy and Load Balancer Idle Timeouts
 
-Proxy/LB thường có giới hạn thời gian connection không có dữ liệu. Với HTTP request ngắn, timeout này ít lộ rõ; với WebSocket hoặc RSocket connection dài hạn, nó trở thành yếu tố quan trọng.
+Proxies and load balancers usually cap how long a connection can remain idle without data. For short HTTP requests, this timeout rarely shows up; for long-lived WebSocket or RSocket connections, it becomes critical.
 
-Các tên cấu hình có thể gặp:
+Common setting names:
 
-- `idle timeout` hoặc `connection idle timeout`.
-- `backend timeout`, `upstream timeout` hoặc `read timeout`.
+- `idle timeout` or `connection idle timeout`.
+- `backend timeout`, `upstream timeout`, or `read timeout`.
 - `stream idle timeout`.
 - `WebSocket idle timeout`.
-- `client timeout` và `server timeout`.
-- `maximum connection duration` hoặc connection lifetime.
+- `client timeout` and `server timeout`.
+- `maximum connection duration` or connection lifetime.
 
-Tên gọi và semantics khác nhau theo nhà cung cấp. Có proxy tính khoảng im lặng kể từ byte cuối cùng theo một hướng; có hệ thống reset idle timer khi có traffic ở bất kỳ hướng nào; một số giới hạn riêng thời gian đọc upstream, thời gian ghi downstream hoặc tuổi thọ connection tối đa.
+Names and semantics vary by vendor. Some proxies measure silence since the last byte in one direction; others reset the idle timer on traffic in either direction; some enforce separate caps for upstream reads, downstream writes, or maximum connection age.
 
-Đừng chỉ tìm một trường có chữ “timeout” rồi tăng giá trị. Hãy xác định:
+Do not simply find any field containing "timeout" and raise it. Determine:
 
-1. Timeout bắt đầu tính từ lúc nào: accept, handshake hoàn tất hay byte cuối cùng?
-2. Traffic theo hướng client-to-server có reset timer không?
-3. Traffic server-to-client có reset timer không?
-4. WebSocket control frames có được tính là activity không?
-5. RSocket binary `KEEPALIVE` có được proxy coi là data activity không?
-6. Có giới hạn tuổi thọ tuyệt đối dù vẫn có traffic không?
-7. Timeout được áp dụng ở listener, frontend, backend pool hay từng route?
+1. When does the timeout start counting: accept, handshake completion, or last byte?
+2. Does client-to-server traffic reset the timer?
+3. Does server-to-client traffic reset the timer?
+4. Do WebSocket control frames count as activity?
+5. Do binary RSocket `KEEPALIVE` frames count as data activity for the proxy?
+6. Is there an absolute maximum connection age regardless of ongoing traffic?
+7. Does the timeout apply at the listener, frontend, backend pool, or per route?
 
-## 7. NAT, firewall và VPN cũng có thể xóa flow
+## 7. NAT, Firewalls, and VPNs Can Also Expire Flows
 
-Ngay cả khi client và server đều giữ socket mở, thiết bị mạng trung gian có thể xóa state của một flow sau thời gian idle. Khi client gửi dữ liệu tiếp theo, NAT mapping cũ không còn hoặc firewall từ chối flow, dẫn đến reset, timeout hoặc packet bị drop.
+Even when both client and server keep the socket open, intermediate network devices can purge flow state after idle periods. When the client next sends data, the old NAT mapping is gone or the firewall rejects the flow, causing resets, timeouts, or dropped packets.
 
-Các tình huống phổ biến:
+Common scenarios:
 
-- Client ở mạng di động chuyển cell hoặc đổi địa chỉ IP.
-- Wi-Fi router xóa NAT mapping sau một khoảng idle.
-- VPN gateway áp idle timeout riêng.
-- Firewall state table đầy hoặc policy đóng flow lâu không hoạt động.
-- Corporate proxy chỉ cho phép WebSocket theo policy cụ thể.
-- TLS inspection thiết lập giới hạn riêng cho tunnel.
+- Mobile clients switching cells or changing IP addresses.
+- Wi-Fi routers expiring NAT mappings after idle periods.
+- VPN gateways applying their own idle timeouts.
+- Firewall state tables filling up or policies closing stale flows.
+- Corporate proxies allowing WebSocket only under specific policies.
+- TLS inspection appliances imposing tunnel limits.
 
-TCP keepalive hoặc RSocket keepalive có thể giúp duy trì state nếu probe/frame được gửi đủ thường xuyên và được phép đi qua. Tuy nhiên, một số mạng chặn hoặc xử lý khác các gói keepalive; phải kiểm tra trên đường truyền thật.
+TCP keepalive or RSocket keepalive can help keep state fresh if probes/frames are sent frequently enough and pass through. However, some networks block or handle keepalives differently; test over the real network path.
 
-## 8. Căn chỉnh các giá trị timeout
+## 8. Aligning Timeout Values
 
-Giả sử đường truyền có proxy idle timeout ngắn nhất là 60 giây. Nếu RSocket keepalive interval là 90 giây, proxy có thể đóng tunnel trước khi keepalive tiếp theo được gửi.
+Suppose the shortest proxy idle timeout along the path is 60 seconds. If the RSocket keepalive interval is 90 seconds, the proxy can close the tunnel before the next keepalive is sent.
 
-Một nguyên tắc thiết kế thường dùng:
+A common design rule of thumb:
 
 ```text
 keepAliveInterval + worstCaseScheduling/networkDelay
     < shortestIdleTimeoutOnPath
 ```
 
-Giữ một khoảng đệm đáng kể, không đặt interval sát đúng timeout. Ví dụ nếu timeout nhàn rỗi ngắn nhất đã xác minh là 60 giây, có thể bắt đầu thử interval 15–20 giây, sau đó đo CPU, traffic và hành vi trên thiết bị thực tế. Đây là ví dụ tuning, không phải giá trị mặc định phù hợp cho mọi hệ thống.
+Leave generous headroom rather than setting the interval right up against the timeout. For example, if the shortest verified idle timeout is 60 seconds, you might start testing an interval of 15–20 seconds, then measure CPU, traffic, and real-device behavior. This is a tuning example, not a universal default for every system.
 
-Đồng thời:
+At the same time:
 
-- `maxLifetime` phải lớn hơn interval đủ để chịu được một số lần trễ hoặc mất keepalive.
-- `maxLifetime` phải phù hợp với thời gian ứng dụng chấp nhận phát hiện peer chết.
-- Request timeout cần độc lập với session keepalive lifetime.
-- Proxy maximum connection duration có thể đóng connection dù keepalive vẫn đều; phải có reconnect/resume strategy.
-- Browser tab nền có thể bị throttle/suspend, vì vậy interval quá ngắn cũng không bảo đảm timer luôn chạy đúng lịch.
+- `maxLifetime` must exceed the interval by enough to tolerate multiple delayed or lost keepalives.
+- `maxLifetime` must align with how quickly the application expects to detect dead peers.
+- Request timeouts should remain independent of session keepalive lifetime.
+- Proxy maximum connection duration may close connections despite steady keepalives; a reconnect/resume strategy is still mandatory.
+- Background browser tabs can be throttled or suspended, so overly short intervals cannot guarantee timers fire on schedule.
 
-Một bảng cấu hình minh họa:
+Illustrative configuration table:
 
-| Thành phần | Giá trị minh họa | Quan hệ cần kiểm tra |
-|---|---:|---|
-| Proxy idle timeout | 60 giây | Timeout nhàn rỗi ngắn nhất trên đường truyền. |
-| RSocket keepalive interval | 20 giây | Nhỏ hơn proxy timeout với khoảng đệm. |
-| RSocket max lifetime | 90 giây | Lớn hơn interval và chịu được jitter. |
-| TCP keepalive initial delay | Theo OS/socket config | Không để probe đầu tiên đến sau proxy idle timeout nếu muốn dùng nó để giữ flow. |
-| Request timeout | 3 giây | Chỉ áp dụng cho một request, không phải connection lifetime. |
+| Component | Illustrative value | Relationship to verify |
+|---|---|---|
+| Proxy idle timeout | 60 seconds | Shortest idle timeout on the path. |
+| RSocket keepalive interval | 20 seconds | Shorter than proxy timeout with headroom. |
+| RSocket max lifetime | 90 seconds | Larger than interval and tolerates jitter. |
+| TCP keepalive initial delay | Per OS/socket config | Do not let first probe arrive after proxy idle timeout if relying on it to keep flows alive. |
+| Request timeout | 3 seconds | Applies to a single request, not connection lifetime. |
 
-Không sao chép nguyên bảng này vào production. Hãy lấy timeout thực từ nhà cung cấp LB, gateway, NAT/firewall và runtime đang triển khai.
+Do not copy this table verbatim into production. Gather actual timeouts from your LB vendor, gateway, NAT/firewall, and deployed runtime.
 
-## 9. Cấu hình keepalive trong RSocket Java
+## 9. Configuring Keepalive in RSocket Java
 
-Với RSocket Java, client connector cho phép cấu hình keepalive interval và max lifetime. Tên API có thể khác theo phiên bản thư viện, nên kiểm tra Javadoc/dependency đang dùng.
+In RSocket Java, the client connector allows configuring keepalive interval and max lifetime. Exact API names can vary by library version, so check the Javadoc for your dependency.
 
 ```java
 Duration keepAliveInterval = Duration.ofSeconds(20);
@@ -219,34 +219,34 @@ RSocketConnector connector = RSocketConnector.create()
     .keepAlive(keepAliveInterval, keepAliveMaxLifetime);
 ```
 
-Khi kết nối qua TCP, connector có thể được dùng cùng transport TCP:
+When connecting over TCP, the connector can be paired with a TCP transport:
 
 ```java
 Mono<RSocket> connection = connector.connect(
     TcpClientTransport.create("rsocket.internal", 7000));
 ```
 
-Phía server cũng cần cấu hình keepalive phù hợp với client và deployment:
+The server side must also configure keepalive compatible with clients and deployment constraints:
 
 ```java
 RSocketServer server = RSocketServer.create(acceptor)
     .keepAlive(keepAliveInterval, keepAliveMaxLifetime);
 ```
 
-Đây là ví dụ API ở tầng RSocket Java; phần bind transport và cấu hình Spring Boot tùy ứng dụng. Nếu dùng Spring Boot starter, hãy xác minh cách phiên bản đang dùng expose cấu hình server/client trước khi thêm property tùy ý. Không giả định một property YAML không có trong phiên bản hiện tại sẽ được runtime áp dụng.
+This is a Java-level RSocket API example; transport binding and Spring Boot configuration depend on the application. When using Spring Boot starters, verify how your version exposes server/client properties before adding custom YAML keys. Do not assume an undocumented YAML property takes effect at runtime.
 
-### Chọn giá trị ban đầu
+### Choosing Initial Values
 
-1. Lấy idle timeout ngắn nhất đã biết trên toàn tuyến.
-2. Đặt keepalive interval nhỏ hơn timeout đó với khoảng đệm.
-3. Đặt max lifetime đủ lớn để chịu jitter và scheduling delay nhưng vẫn đáp ứng yêu cầu phát hiện lỗi.
-4. Kiểm tra tải tăng thêm do frame định kỳ khi có nhiều connection.
-5. Kiểm tra hành vi khi event loop bị block hoặc browser tab bị suspend.
-6. Đo reconnect rate và false timeout trước/sau thay đổi.
+1. Find the shortest known idle timeout along the entire path.
+2. Set keepalive interval lower than that timeout with headroom.
+3. Set max lifetime large enough for jitter and scheduling delays while meeting failure-detection goals.
+4. Measure added overhead from periodic frames at peak connection count.
+5. Test behavior when event loops stall or browser tabs are suspended.
+6. Measure reconnect rates and false timeouts before and after changes.
 
-## 10. Cấu hình reverse proxy cho WebSocket
+## 10. Reverse Proxy Configuration for WebSocket
 
-Ví dụ Nginx minh họa các thành phần thường cần có cho WebSocket tunnel:
+Nginx example illustrating components commonly needed for WebSocket tunnels:
 
 ```nginx
 location /rsocket {
@@ -260,250 +260,250 @@ location /rsocket {
 }
 ```
 
-`proxy_read_timeout` và `proxy_send_timeout` có semantics riêng về thời gian giữa các thao tác đọc/ghi; chúng không nhất thiết là một maximum connection lifetime tổng quát. Cấu hình chính xác còn phụ thuộc phiên bản Nginx, upstream, ingress controller và các LB đứng trước/sau nó.
+`proxy_read_timeout` and `proxy_send_timeout` govern intervals between read/write operations; they are not necessarily a global maximum connection lifetime. Exact settings also depend on Nginx version, upstream, ingress controller, and any load balancers in front or behind it.
 
-Nếu có nhiều tầng proxy, tăng timeout ở Nginx không giúp ích khi cloud load balancer phía trước vẫn đóng tunnel sau 60 giây. Hãy lập sơ đồ toàn bộ tuyến và kiểm tra timeout ở từng hop.
+With multi-hop proxies, raising timeouts in Nginx will not help if an upstream cloud load balancer still drops tunnels after 60 seconds. Map the entire path and check timeouts at every hop.
 
-## 11. Vì sao mất kết nối theo chu kỳ?
+## 11. Why Do Periodic Disconnects Happen on a Schedule?
 
-Một số mẫu thời gian giúp khoanh vùng:
+Timing patterns help narrow down causes:
 
-| Thời điểm mất | Giả thuyết cần kiểm tra |
+| Drop timing | Hypothesis to check |
 |---|---|
-| Gần đúng 30/60 giây | Idle timeout ngắn ở proxy, gateway hoặc NAT. |
-| Gần 5 phút | Default idle timeout của một LB/firewall hoặc policy VPN. |
-| Gần đúng `maxLifetime` của RSocket | Peer không nhận được keepalive theo ngưỡng session. |
-| Đúng một maximum connection age dù vẫn có traffic | Connection lifetime/rotation policy của LB. |
-| Chỉ sau deploy/scale event | Drain, pod termination, backend health hoặc session affinity. |
-| Thời gian không cố định, tăng khi server bận | Event-loop starvation, GC pause, CPU saturation hoặc network congestion. |
+| Roughly 30/60 seconds | Short idle timeout on a proxy, gateway, or NAT. |
+| Roughly 5 minutes | Default idle timeout of a load balancer/firewall or VPN policy. |
+| Roughly RSocket `maxLifetime` | Peer missed keepalives beyond the session threshold. |
+| Exact maximum connection age despite traffic | LB connection lifetime/rotation policy. |
+| Only after deploy/scale events | Drain, pod termination, backend health, or session affinity. |
+| Irregular timing, worsens under server load | Event-loop starvation, GC pauses, CPU saturation, or network congestion. |
 
-Các mốc trên chỉ là dấu hiệu để điều tra, không phải fingerprint chắc chắn của một nhà cung cấp. Nhiều hệ thống có thể cấu hình cùng một khoảng timeout.
+These timings are clues to investigate, not definitive fingerprints of a particular vendor. Multiple systems can share identical timeout defaults.
 
-## 12. Half-open connection và peer im lặng
+## 12. Half-Open Connections and Silent Peers
 
-Half-open connection là trường hợp một phía nghĩ socket vẫn mở nhưng phía kia hoặc đường truyền đã mất. Ví dụ laptop chuyển Wi-Fi, router bị reset hoặc server process bị kill mà FIN/RST không tới client.
+A half-open connection occurs when one side believes the socket is still open while the other side or network path has disappeared. Examples include a laptop switching Wi-Fi, a router rebooting, or a server process being killed without FIN/RST reaching the client.
 
-Khi đó:
+When that happens:
 
-- `isConnected()` hoặc trạng thái object local có thể vẫn báo kết nối.
-- Không có exception ngay khi không gửi dữ liệu.
-- Request tiếp theo có thể treo đến TCP retransmission timeout hoặc application timeout.
-- Keepalive có thể phát hiện peer không phản hồi sau lifetime.
-- Proxy/NAT có thể đã xóa state dù hai process chưa biết.
+- `isConnected()` or local object state may still report connected.
+- No immediate exception fires while idle.
+- The next request may hang until TCP retransmission timeout or application timeout.
+- Keepalive can detect the unresponsive peer once lifetime expires.
+- A proxy/NAT may already have dropped state unbeknownst to either process.
 
-Không dùng một boolean local làm nguồn sự thật duy nhất cho connection health. Theo dõi signal close/error, keepalive timeout, request timeout và trạng thái reconnect; khi gửi request quan trọng, luôn có deadline phù hợp.
+Never rely on a single local boolean as the source of truth for connection health. Track close/error signals, keepalive timeouts, request timeouts, and reconnect state; always enforce appropriate deadlines on critical requests.
 
-## 13. Phân biệt lỗi keepalive với request timeout
+## 13. Distinguish Keepalive Timeouts from Request Timeouts
 
-Request timeout có nghĩa một interaction không hoàn thành trong thời gian cho phép. Session keepalive timeout có nghĩa peer/session không được quan sát còn sống. Hai lỗi có thể xảy ra độc lập:
+A request timeout means a single interaction did not finish within its allotted window. A session keepalive timeout means the peer/session was no longer observed as alive. The two failures can occur independently:
 
-| Tình huống | Request | Session |
+| Situation | Request | Session |
 |---|---|---|
-| Handler xử lý chậm nhưng connection khỏe | Có thể timeout | Vẫn connected |
-| Peer chết hoặc tunnel bị đóng | Request đang chờ có thể fail | Session mất |
-| Proxy idle timeout khi không có request | Không có request nào đang chờ | Connection bị đóng |
-| Server event loop bị block | Request chậm; keepalive cũng có thể trễ | Có thể bị timeout nhầm |
+| Slow handler on a healthy connection | May time out | Remains connected |
+| Dead peer or closed tunnel | Pending requests fail | Session lost |
+| Proxy idle timeout while no requests run | No pending requests | Connection closed |
+| Server event loop blocked | Slow requests; keepalives also delayed | May trigger false keepalive timeout |
 
-Không tăng request timeout để chữa idle disconnect. Cũng không tăng keepalive max lifetime để chữa handler xử lý quá chậm nếu session vẫn khỏe.
+Do not raise request timeouts to cure idle disconnects. Likewise, do not raise keepalive max lifetime to excuse slow handlers when the session itself is healthy.
 
-## 14. Chẩn đoán theo từng lớp
+## 14. Layer-by-Layer Diagnosis
 
-Một quy trình có thứ tự giúp tìm đúng lớp gây lỗi:
+An ordered workflow isolates the failing layer:
 
-### Bước 1: Ghi lại thời điểm và trạng thái
+### Step 1: Record Timing and State
 
-Ghi nhận:
+Capture:
 
-- Thời điểm connection được tạo và thời điểm bị đóng.
-- Connection có traffic hay idle trước khi mất.
-- Client/server close code, error type và reason nếu có.
-- RSocket error/keepalive timeout và transport error.
-- Instance ID của server xử lý connection.
-- Browser/OS, loại mạng và việc tab có ở background hay không.
+- Connection open timestamp, close timestamp, and last idle duration.
+- Whether traffic flowed or the connection sat idle before dropping.
+- Client/server close codes, error types, and reasons if available.
+- RSocket error/keepalive timeouts and transport errors.
+- Server instance ID handling the connection.
+- Browser/OS, network type, and whether tabs were backgrounded.
 
-Không log access token, resume token hoặc payload nhạy cảm.
+Never log access tokens, resume tokens, or sensitive payloads.
 
-### Bước 2: So sánh đường truyền trực tiếp và qua proxy
+### Step 2: Compare Direct Paths vs. Proxied Paths
 
-Nếu có thể, chạy cùng client tới endpoint trực tiếp trong môi trường kiểm soát và tới endpoint qua ingress/LB. Nếu direct ổn định nhưng qua proxy bị ngắt sau một khoảng idle cố định, tập trung vào proxy/LB và WebSocket tunnel.
+If possible, run the same client against a direct endpoint in a controlled environment and against the ingress/LB endpoint. If direct stays stable while proxied drops after a fixed idle interval, focus on the proxy/LB and WebSocket tunnel.
 
-Không bỏ qua firewall hoặc NAT chỉ vì proxy đã được kiểm tra; các thiết bị này có thể nằm trên đường đi của cả hai trường hợp.
+Do not ignore firewalls or NATs just because you checked the proxy; those devices may sit on both paths.
 
-### Bước 3: So sánh idle và active traffic
+### Step 3: Compare Idle vs. Active Traffic
 
-Thử ba trường hợp:
+Test three scenarios:
 
-1. Giữ connection mở nhưng không gửi application payload.
-2. Gửi application heartbeat định kỳ.
-3. Chỉ bật RSocket keepalive và không gửi application payload.
+1. Keep the connection open without sending application payloads.
+2. Send periodic application heartbeats.
+3. Enable RSocket keepalive only without application payloads.
 
-Nếu trường hợp 3 ổn định nhưng trường hợp 1 bị ngắt, RSocket keepalive có thể đang giữ tunnel. Nếu cả 2 và 3 đều bị ngắt, hãy kiểm tra proxy có nhìn thấy frame, cấu hình keepalive, direction và timer thực tế.
+If case 3 is stable while case 1 drops, RSocket keepalive is keeping the tunnel alive. If both 2 and 3 drop, check whether the proxy sees frames, keepalive settings, directionality, and actual timers.
 
-### Bước 4: Đối chiếu log các hop
+### Step 4: Correlate Logs Across Hops
 
-So sánh timestamp giữa client, proxy, load balancer và server. Xác định bên nào chủ động đóng trước, hoặc bên nào ghi nhận timeout trước. Đồng bộ clock bằng NTP và dùng correlation/connection ID để ghép log.
+Compare timestamps across client, proxy, load balancer, and server. Identify which side closed first or logged a timeout first. Sync clocks with NTP and match entries using correlation/connection IDs.
 
-### Bước 5: Quan sát packet/frame
+### Step 5: Inspect Packets/Frames
 
-Trong môi trường test, packet capture hoặc log protocol có thể xác nhận:
+In a test environment, packet captures or protocol logs can confirm:
 
-- TCP FIN/RST đến từ phía nào.
-- Có dữ liệu RSocket KEEPALIVE đi qua không.
-- WebSocket Ping/Pong có xuất hiện không nếu transport dùng chúng.
-- Có khoảng trống traffic dài hơn idle timeout không.
-- Connection bị đóng ngay sau một proxy-generated close/reset hay sau keepalive lifetime.
+- Which side sent TCP FIN/RST.
+- Whether RSocket KEEPALIVE traffic is crossing the wire.
+- Whether WebSocket Ping/Pong frames appear when used by the transport.
+- Whether traffic gaps exceed any idle timeout.
+- Whether closure immediately follows a proxy-generated close/reset or keepalive lifetime expiration.
 
-Nếu dùng TLS, packet capture thường không hiển thị nội dung RSocket frame nếu không có giải mã phù hợp; vẫn có thể quan sát thời điểm, kích thước và hướng packet. Không tắt TLS trên production chỉ để đọc payload.
+With TLS, packet captures usually hide RSocket frame contents without proper decryption; you can still observe timing, sizes, and packet direction. Never disable TLS in production just to read payloads.
 
-## 15. Checklist log và metrics
+## 15. Logging and Metrics Checklist
 
-Các chỉ số hữu ích:
+Helpful indicators:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `rsocket.connections.active` | Số connection RSocket đang mở. |
-| `rsocket.connections.closed` | Số connection đóng theo thời gian. |
-| `rsocket.keepalive.sent` | Số keepalive frame được gửi. |
-| `rsocket.keepalive.received` | Số keepalive frame nhận được. |
-| `rsocket.keepalive.timeout` | Số session bị đóng do keepalive lifetime. |
-| `rsocket.transport.error` | Lỗi TCP/WebSocket/transport. |
-| `websocket.close.count` | Số lần WebSocket đóng, phân theo close code khi có thể. |
-| `proxy.upstream.reset` | Reset từ backend hoặc upstream theo metric của proxy. |
-| `connection.duration` | Tuổi thọ connection trước khi đóng. |
-| `reconnect.attempt` | Số lần client thử kết nối lại. |
-| `resume.success` / `resume.rejected` | Kết quả resumption nếu runtime hỗ trợ. |
+| `rsocket.connections.active` | Count of open RSocket connections. |
+| `rsocket.connections.closed` | Count of closed connections over time. |
+| `rsocket.keepalive.sent` | Count of sent keepalive frames. |
+| `rsocket.keepalive.received` | Count of received keepalive frames. |
+| `rsocket.keepalive.timeout` | Sessions closed due to keepalive lifetime. |
+| `rsocket.transport.error` | TCP/WebSocket/transport errors. |
+| `websocket.close.count` | WebSocket closures, broken down by close code if possible. |
+| `proxy.upstream.reset` | Resets from backends or upstreams per proxy metrics. |
+| `connection.duration` | Connection lifetime prior to closing. |
+| `reconnect.attempt` | Client reconnection attempts. |
+| `resume.success` / `resume.rejected` | Resumption outcomes when supported by runtime. |
 
-Log nên chứa connection ID, remote endpoint đã được phép ghi, transport, server instance, close code/reason, elapsed idle duration và loại timeout. Tránh dùng connection ID hoặc IP đầy đủ làm metric label cardinality cao; có thể giữ chi tiết trong log/trace.
+Logs should include connection ID, permitted remote endpoint, transport, server instance, close code/reason, elapsed idle duration, and timeout type. Avoid high-cardinality metric labels like connection IDs or full IPs; keep those details in logs/traces.
 
-Nếu reconnect rate tăng cùng thời điểm deploy, scale event hoặc proxy config change, đối chiếu với event vận hành trước khi chỉnh keepalive.
+If reconnect rates spike alongside deploys, scaling events, or proxy config changes, correlate with operational events before tuning keepalive.
 
-## 16. Browser tab nền và mobile sleep
+## 16. Background Browser Tabs and Mobile Sleep
 
-Browser có thể throttle timer khi tab ở background. Trên mobile, hệ điều hành có thể freeze hoặc suspend browser process khi khóa màn hình/chuyển sang ứng dụng khác. Nếu RSocket JavaScript runtime phụ thuộc timer trong event loop để phát keepalive, frame có thể bị trễ hoặc không được gửi trong thời gian trang bị suspend.
+Browsers can throttle timers when tabs move to the background. On mobile, operating systems can freeze or suspend browser processes when locking screens or switching apps. If an RSocket JavaScript runtime relies on event-loop timers to emit keepalives, frames can be delayed or suppressed while suspended.
 
-Khi đó server có thể kết luận client đã mất sau `maxLifetime`, dù người dùng chỉ chuyển ứng dụng trong một thời gian. Khi quay lại foreground, client cần kiểm tra connection, thử resume nếu runtime hỗ trợ và session còn hiệu lực, nếu không thì reconnect và khôi phục subscription/cursor ở tầng ứng dụng.
+The server may then conclude the client died after `maxLifetime` even though the user merely switched apps briefly. Upon returning to the foreground, the client should inspect the connection, attempt resume if supported and valid, or reconnect and restore subscriptions/cursors at the application layer.
 
-Không đặt `maxLifetime` quá ngắn chỉ để phát hiện peer chết nhanh trong môi trường browser. Cân bằng giữa khả năng phát hiện lỗi và hành vi background của nền tảng. Nếu sản phẩm cần nhận sự kiện khi browser không chạy, dùng cơ chế push phù hợp thay vì dựa vào WebSocket luôn sống trong tab bị suspend.
+Do not set `maxLifetime` overly tight just to detect dead browser peers quickly. Balance failure-detection speed against platform background behavior. If the product needs events when the browser is inactive, use an appropriate push mechanism rather than relying on an always-open WebSocket inside suspended tabs.
 
-## 17. Reconnect và resumption sau idle disconnect
+## 17. Reconnect and Resumption After Idle Disconnects
 
-Keepalive giúp phát hiện connection chết; nó không tự khôi phục session. Khi connection đóng:
+Keepalive detects dead connections; it does not restore sessions by itself. When a connection closes:
 
-1. Dừng gửi request mới trên connection lỗi.
-2. Phát signal lỗi tới các request/stream đang chạy theo contract runtime.
-3. Đợi reconnect với exponential backoff và jitter.
-4. Thử RSocket resumption nếu client/server hỗ trợ và session state còn được giữ.
-5. Nếu resume thất bại, mở session mới.
-6. Khôi phục subscription bằng cursor hoặc application checkpoint.
-7. Retry command có tác dụng phụ bằng cùng idempotency key.
+1. Stop sending new requests on the broken connection.
+2. Signal errors to active requests/streams per runtime contract.
+3. Wait to reconnect using exponential backoff with jitter.
+4. Attempt RSocket resumption if supported by client/server and session state remains available.
+5. If resume fails, establish a new session.
+6. Restore subscriptions using cursors or application checkpoints.
+7. Retry side-effecting commands using the same idempotency key.
 
-Nếu load balancer route reconnect tới node khác, node mới có thể không có resume state/replay buffer. Cần affinity về node cũ hoặc cơ chế state dùng chung mà implementation thực sự hỗ trợ. Không giả định bật resumption tự động tạo cluster-wide session store.
+If a load balancer routes reconnects to another node, the new node may lack the resume state/replay buffer. You need affinity back to the original node or a shared state mechanism actually supported by the implementation. Never assume enabling resumption automatically creates a cluster-wide session store.
 
-## 18. Chính sách reconnect tránh tạo bão kết nối
+## 18. Reconnect Policies to Avoid Connection Storms
 
-Khi proxy đóng hàng nghìn connection cùng lúc, tất cả client có thể reconnect đồng thời. Điều này tạo tải đột biến lên TLS handshake, authentication, SETUP, service discovery và subscription restoration.
+When a proxy closes thousands of connections simultaneously, all clients may try reconnecting at once. That creates traffic spikes across TLS handshakes, authentication, SETUP, service discovery, and subscription restoration.
 
-Dùng exponential backoff có jitter:
+Use exponential backoff with jitter:
 
 \[
 delay_n = \min(maxDelay, baseDelay \times 2^n) + jitter
 \]
 
-Ví dụ một client có thể chờ 0,5 giây, 1 giây, 2 giây, 4 giây rồi tăng tới giới hạn 30 giây; thêm jitter ngẫu nhiên để client không đồng bộ. Reset backoff sau khi connection ổn định một khoảng thời gian, không chỉ ngay sau handshake.
+For instance, a client might wait 0.5s, 1s, 2s, 4s up to a 30s cap, adding random jitter so clients stay desynchronized. Reset backoff only after a connection stays healthy for a sustained period, not immediately after handshake.
 
-Không retry lỗi authentication hoặc authorization vô hạn. Refresh credential nếu cần rồi tạo session mới theo chính sách bảo mật.
+Never retry authentication or authorization failures infinitely. Refresh credentials if needed and open a new session per security policy.
 
-## 19. Kiểm tra server event-loop và GC pause
+## 19. Check Server Event Loops and GC Pauses
 
-Keepalive timeout không phải lúc nào cũng do mạng. Server có thể khỏe về kết nối nhưng event loop bị block bởi:
+Keepalive timeouts are not always network issues. A server may have healthy connectivity while its event loop is blocked by:
 
-- Gọi blocking database/HTTP API trên event-loop thread.
-- CPU-bound computation không offload.
-- GC pause dài hoặc native memory pressure.
-- Quá nhiều connection/stream trên một event loop.
-- Scheduler starvation hoặc thread pool cạn.
-- Logging đồng bộ chậm.
+- Blocking database/HTTP API calls on event-loop threads.
+- Unoffloaded CPU-bound computation.
+- Long GC pauses or native memory pressure.
+- Too many connections/streams sharing one event loop.
+- Scheduler starvation or thread pool exhaustion.
+- Slow synchronous logging.
 
-Nếu keepalive frame đến nhưng event loop không xử lý kịp hoặc không gửi response đúng hạn, peer có thể timeout. So sánh keepalive timeout với CPU, GC pause, event-loop pending tasks và latency cùng thời điểm. Đừng chỉ tăng interval nếu nguyên nhân là event-loop bị nghẽn; cần loại bỏ blocking work và giới hạn concurrency.
+If keepalive frames arrive yet the event loop cannot process or reply in time, the peer can time out. Compare keepalive timeouts against CPU, GC pauses, event-loop pending tasks, and latency over the same window. Do not just raise intervals when the cause is a stalled event loop; eliminate blocking work and bound concurrency.
 
-## 20. Kiểm thử timeout nhàn rỗi có kiểm soát
+## 20. Controlled Idle-Timeout Testing
 
-Tạo test matrix cho đường truyền thực:
+Build a test matrix for the real path:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Connection idle dưới timeout | Không bị đóng sớm. |
-| Connection idle lâu hơn proxy timeout nhưng có RSocket keepalive | Proxy giữ tunnel nếu frame được tính là activity. |
-| Tắt RSocket keepalive trong test | Quan sát idle timeout thực và xác định hop đóng. |
-| Keepalive interval lớn hơn proxy idle timeout | Tái hiện lỗi để xác nhận giả thuyết. |
-| Keepalive response bị chặn/mất | Runtime phát hiện peer chết theo max lifetime. |
-| Event loop bị block có kiểm soát | Đánh giá false timeout khi scheduler trễ. |
-| Browser tab background/mobile sleep | Quan sát timer throttle và reconnect khi foreground. |
-| Node restart hoặc connection drain | Client reconnect/resume hoặc resync đúng cách. |
-| Resume tới node khác | Xác minh affinity/shared-state behavior. |
-| Nhiều client cùng reconnect | Backoff/jitter tránh connection storm. |
+| Connection idle below timeout | Not closed prematurely. |
+| Connection idle past proxy timeout with RSocket keepalive | Proxy keeps tunnel alive if frames count as activity. |
+| RSocket keepalive disabled in test | Observe actual idle timeout and identify which hop closes. |
+| Keepalive interval longer than proxy idle timeout | Reproduce failure to confirm hypothesis. |
+| Keepalive replies blocked/dropped | Runtime detects dead peer at max lifetime. |
+| Controlled event-loop blocking | Evaluate false timeouts under scheduler lag. |
+| Background browser tab / mobile sleep | Observe timer throttling and foreground reconnect. |
+| Node restart or connection drain | Client reconnects/resumes or resyncs cleanly. |
+| Resume hitting a different node | Verify affinity or shared-state behavior. |
+| Many clients reconnecting together | Backoff/jitter prevents connection storms. |
 
-Đối với unit test logic Reactor, có thể dùng virtual time cho timeout/retry. Nhưng virtual time không điều khiển timer của proxy, TCP stack hoặc Netty event loop. Các tình huống idle timeout thực phải dùng integration test với thời gian thật và giới hạn thời gian test rõ ràng.
+For Reactor unit tests, virtual time works for timeouts/retries. However, virtual time does not drive proxy, TCP stack, or Netty event-loop timers. Real idle-timeout scenarios require integration tests in wall-clock time with clear test timeouts.
 
-## 21. Những lỗi cấu hình thường gặp
+## 21. Common Configuration Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Keepalive interval lớn hơn proxy idle timeout | Proxy đóng tunnel trước keepalive kế tiếp. | Giảm interval với khoảng đệm hoặc tăng timeout proxy. |
-| Chỉ bật TCP keepalive | Probe OS có thể đến quá muộn; không kiểm tra RSocket session. | Cấu hình RSocket keepalive phù hợp và hiểu TCP options riêng. |
-| Nghĩ WebSocket Ping/Pong là RSocket KEEPALIVE | Chẩn đoán nhầm tầng và API. | Xác định frame thuộc WebSocket hay RSocket. |
-| Chỉ tăng `maxLifetime` | Proxy vẫn có thể đóng tunnel theo idle timeout. | Căn chỉnh traffic interval với timeout từng hop. |
-| Đặt max lifetime quá ngắn | Mất kết nối giả khi scheduler/network trễ. | Tính jitter, latency, browser background và event-loop delay. |
-| Bỏ qua timeout ở một hop trung gian | Một LB/NAT khác vẫn đóng connection. | Lập sơ đồ toàn tuyến và kiểm tra mọi timeout. |
-| Chỉ thử khi có request liên tục | Không phát hiện idle timeout. | Thử connection im lặng trong thời gian dài. |
-| Dùng application heartbeat quá thường xuyên | Tăng traffic và tải mà không cần thiết. | Ưu tiên protocol keepalive khi phù hợp; đo tần suất. |
-| Giả định browser luôn gửi keepalive khi tab nền | Timer có thể bị throttle hoặc suspend. | Test browser/mobile thực và có reconnect/resume. |
-| Retry reconnect ngay lập tức | Connection storm khi nhiều client cùng mất. | Exponential backoff và jitter. |
-| Nghĩ keepalive timeout tự resume session | Connection đóng nhưng state không tự khôi phục. | Triển khai resume hoặc reconnect và app-level resync. |
-| Chỉ nhìn client log | Không biết proxy/server bên nào đóng trước. | Correlate log giữa client, ingress, LB và server. |
+| Keepalive interval exceeds proxy idle timeout | Proxy closes tunnel before next keepalive. | Lower interval with headroom or raise proxy timeout. |
+| Enabling only TCP keepalive | OS probes may fire too late; does not verify RSocket session. | Configure RSocket keepalive appropriately and manage TCP options separately. |
+| Confusing WebSocket Ping/Pong with RSocket KEEPALIVE | Wrong layer and API diagnosed. | Distinguish WebSocket frames from RSocket frames. |
+| Raising only `maxLifetime` | Proxy can still close tunnel on idle timeout. | Align traffic interval with every hop's timeout. |
+| Setting max lifetime too short | False disconnects during scheduler/network lag. | Account for jitter, latency, browser backgrounding, and event-loop delay. |
+| Overlooking timeout at an intermediate hop | Another LB/NAT still closes connections. | Map the whole route and inspect every timeout. |
+| Testing only under continuous requests | Misses idle timeouts completely. | Test silent connections over extended durations. |
+| Overly frequent application heartbeats | Unnecessary traffic and load. | Prefer protocol keepalives when appropriate; measure frequency. |
+| Assuming browsers always send keepalives in background tabs | Timers can be throttled or suspended. | Test real browsers/mobile and implement reconnect/resume. |
+| Retrying reconnect immediately | Connection storms when many clients drop together. | Exponential backoff with jitter. |
+| Assuming keepalive timeout auto-resumes sessions | Connection closes without restoring state. | Implement resume or reconnect plus app-level resync. |
+| Checking only client logs | Cannot tell whether proxy or server closed first. | Correlate logs across client, ingress, LB, and server. |
 
-## 22. Quy trình xử lý một incident
+## 22. Incident Handling Procedure
 
-Khi production có báo cáo “RSocket mất kết nối mỗi vài phút”, thực hiện theo thứ tự:
+When production reports "RSocket disconnects every few minutes," follow these steps in order:
 
-1. Thu thập thời gian connection mở/đóng và thời gian idle cuối cùng.
-2. Xác định transport TCP hay WebSocket và liệt kê mọi hop.
-3. Lấy idle timeout, maximum connection age và read/write timeout của từng hop.
-4. Lấy keepalive interval/max lifetime thực tế của client và server, không chỉ giá trị trong file cấu hình.
-5. So sánh active traffic với idle connection.
-6. Correlate close/error/timeout log giữa các thành phần.
-7. Thử endpoint trực tiếp và qua proxy trong môi trường kiểm soát.
-8. Kiểm tra event-loop lag, GC pause và CPU nếu lỗi không theo chu kỳ cố định.
-9. Thử giá trị interval nhỏ hơn timeout ngắn nhất với khoảng đệm.
-10. Kiểm thử reconnect/resumption và command retry an toàn.
-11. Theo dõi connection duration, timeout count và reconnect rate sau thay đổi.
+1. Collect connection open/close timestamps and last idle duration.
+2. Identify TCP vs. WebSocket transport and list every hop.
+3. Gather idle timeouts, maximum connection ages, and read/write timeouts at every hop.
+4. Gather actual runtime keepalive interval/max lifetime on client and server, not just config file defaults.
+5. Compare active traffic against idle connections.
+6. Correlate close/error/timeout logs across components.
+7. Test direct vs. proxied endpoints in a controlled environment.
+8. Check event-loop lag, GC pauses, and CPU if failures are not strictly periodic.
+9. Test an interval shorter than the shortest timeout with headroom.
+10. Test reconnect/resumption and safe command retries.
+11. Monitor connection duration, timeout counts, and reconnect rates after changes.
 
-Ghi lại cấu hình trước/sau, phạm vi rollout và kết quả trên từng loại client. Thay đổi một nhóm timeout tại một thời điểm để biết yếu tố nào thực sự làm thay đổi triệu chứng.
+Document before/after settings, rollout scope, and behavior per client type. Change one timeout group at a time to identify which factor actually resolves the symptom.
 
-## 23. Checklist phòng ngừa
+## 23. Prevention Checklist
 
-- Phân biệt RSocket KEEPALIVE, WebSocket Ping/Pong, TCP keepalive và application heartbeat.
-- Biết idle timeout ngắn nhất trên toàn bộ đường truyền.
-- Đặt keepalive interval thấp hơn timeout đó với khoảng đệm đủ lớn.
-- Đặt max lifetime phù hợp với interval, jitter và mục tiêu phát hiện peer chết.
-- Xác minh proxy tính traffic theo hướng nào và có tính RSocket frame là activity không.
-- Kiểm tra cả read timeout, write timeout, idle timeout và maximum connection duration.
-- Kiểm tra NAT, firewall, VPN và mobile network policy.
-- Theo dõi close code, transport error, keepalive timeout và connection duration.
-- Không block Netty event loop; theo dõi GC/event-loop lag.
-- Có reconnect backoff/jitter, resumption hoặc app-level resync.
-- Giữ idempotency key ổn định khi retry command có tác dụng phụ.
-- Kiểm thử connection idle thật, browser background và node restart.
-- Không dùng virtual time để kết luận proxy/TCP/Netty timer đã được kiểm thử.
+- Distinguish RSocket KEEPALIVE, WebSocket Ping/Pong, TCP keepalive, and application heartbeats.
+- Know the shortest idle timeout across the entire path.
+- Set keepalive interval lower than that timeout with sufficient headroom.
+- Set max lifetime appropriately for interval, jitter, and dead-peer detection goals.
+- Verify which traffic directions proxies track and whether RSocket frames count as activity.
+- Inspect read timeouts, write timeouts, idle timeouts, and maximum connection durations.
+- Check NAT, firewall, VPN, and mobile network policies.
+- Monitor close codes, transport errors, keepalive timeouts, and connection durations.
+- Never block Netty event loops; monitor GC and event-loop lag.
+- Implement reconnect backoff/jitter, resumption, or app-level resync.
+- Keep idempotency keys stable when retrying side-effecting commands.
+- Test real idle connections, browser backgrounding, and node restarts.
+- Never use virtual time to claim proxy/TCP/Netty timers are tested.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol](https://rsocket.io/about/protocol/) — frame KEEPALIVE, SETUP và connection resumption.
-- [RSocket Java](https://github.com/rsocket/rsocket-java) — API connector/server và cấu hình runtime.
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455) — WebSocket Ping/Pong và control frames.
-- [RFC 1122 — Requirements for Internet Hosts](https://www.rfc-editor.org/rfc/rfc1122) — TCP keepalive behavior và các yêu cầu liên quan.
-- [NGINX WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) — cấu hình tunnel WebSocket qua reverse proxy.
+- [RSocket Protocol](https://rsocket.io/about/protocol/) — KEEPALIVE frames, SETUP, and connection resumption.
+- [RSocket Java](https://github.com/rsocket/rsocket-java) — connector/server APIs and runtime configuration.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455) — WebSocket Ping/Pong and control frames.
+- [RFC 1122 — Requirements for Internet Hosts](https://www.rfc-editor.org/rfc/rfc1122) — TCP keepalive behavior and requirements.
+- [NGINX WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) — configuring WebSocket tunnels through reverse proxies.
 
-## Kết luận
+## Conclusion
 
-Mất kết nối định kỳ khi idle thường do timeout ở một lớp trên đường truyền hoặc do RSocket peer không nhận được keepalive trong thời hạn cho phép. RSocket KEEPALIVE, WebSocket Ping/Pong và TCP keepalive kiểm tra các lớp khác nhau; proxy, NAT và firewall lại có idle timeout riêng. Hãy xác định timeout ngắn nhất trên toàn tuyến, đặt keepalive interval thấp hơn với khoảng đệm, chọn max lifetime phù hợp và xác minh frame thực sự đi qua proxy. Khi điều tra, so sánh connection idle với active traffic, correlate log các hop và kiểm tra event-loop/GC nếu lỗi không theo chu kỳ. Keepalive chỉ phát hiện session mất; ứng dụng vẫn cần reconnect/resumption, phục hồi subscription và retry command có idempotency để chịu được gián đoạn.
+Periodic disconnects while idle usually stem from a timeout at a path layer or an RSocket peer missing keepalives within its allowed lifetime. RSocket KEEPALIVE, WebSocket Ping/Pong, and TCP keepalive verify different layers; proxies, NATs, and firewalls enforce their own idle timeouts. Identify the shortest timeout across the path, configure a lower keepalive interval with headroom, choose an appropriate max lifetime, and confirm frames pass through proxies. When investigating, compare idle connections against active traffic, correlate logs across hops, and inspect event loops/GC when drops are irregular. Keepalive only detects lost sessions; applications still require reconnect/resumption, subscription recovery, and idempotent command retries to withstand disruptions.

@@ -1,57 +1,57 @@
-# Xác định mốc bắt đầu, kết thúc và nguồn dữ liệu của từng chỉ số
+# Defining Start Boundaries, End Boundaries, and Data Sources for Each Metric
 
-Trong một incident review, hai dashboard có thể báo thời gian khôi phục khác nhau. Dashboard A tính từ lúc alert đầu tiên đến lúc pod Ready; dashboard B tính từ lúc khách hàng đầu tiên bị ảnh hưởng đến lúc giao dịch thành công trở lại. Cả hai phép đo đều có thể tính đúng theo công thức của chúng, nhưng đang trả lời hai câu hỏi khác nhau.
+During an incident review, two dashboards may report different recovery times. Dashboard A measures from the first alert firing to when pods become Ready; Dashboard B measures from when the first customer is impacted to when transactions succeed again. Both measurements may be calculated accurately according to their own formulas, yet they answer two different questions.
 
-Một báo cáo ghi MTTR là 18 phút, báo cáo khác ghi 47 phút. Nguyên nhân có thể không phải do dữ liệu sai mà vì một bên dùng thời điểm incident được khai báo, bên kia dùng thời điểm tác động bắt đầu; một bên kết thúc khi mitigation được áp dụng, bên kia kết thúc khi business journey phục hồi. Nếu không xác định ranh giới thời gian và nguồn dữ liệu, số liệu vận hành dễ tạo ra kết luận sai, so sánh không công bằng và quyết định cải tiến sai hướng.
+One report records MTTR as 18 minutes, while another records 47 minutes. The discrepancy may not be caused by bad data, but because one uses the time the incident was declared while the other uses the time impact began; one stops when mitigation is applied while the other stops when the business journey recovers. Without defining time boundaries and data sources, operational metrics easily lead to false conclusions, unfair comparisons, and misguided improvement decisions.
 
-**Mỗi chỉ số cần một hợp đồng đo lường rõ ràng: đo điều gì, bắt đầu khi nào, kết thúc khi nào, dùng nguồn nào, áp dụng cho phạm vi nào và xử lý dữ liệu thiếu/trễ ra sao.** Công thức chỉ là một phần. Ý nghĩa của timestamp, denominator, cohort, timezone, độ tin cậy và người chịu trách nhiệm mới quyết định chỉ số có thể dùng để điều hành hay không.
+**Every metric needs an explicit measurement contract: what it measures, when it starts, when it ends, which data source it uses, what scope it applies to, and how missing or late data is handled.** The formula is only part of the definition. The semantics of timestamps, denominators, cohorts, timezones, reliability, and ownership determine whether a metric can actually be used to guide operations.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào cách xác định mốc bắt đầu, kết thúc và nguồn dữ liệu của từng chỉ số để các đội có thể đo, giải thích và cải thiện hiệu quả vận hành nhất quán.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on how to define start boundaries, end boundaries, and data sources for each metric so teams can measure, interpret, and improve operational effectiveness consistently.
 
-> **Nguyên tắc:** Không có timestamp “đúng” cho mọi metric. Chọn timestamp phản ánh đúng câu hỏi mà metric cần trả lời; ghi rõ nguồn, độ chính xác, timezone, phạm vi và quy tắc xử lý ngoại lệ. Không đổi định nghĩa giữa kỳ chỉ để làm kết quả trông tốt hơn.
+> **Principle:** There is no single "correct" timestamp for every metric. Choose timestamps that accurately reflect the question the metric needs to answer; explicitly document the source, accuracy, timezone, scope, and exception-handling rules. Never change a definition mid-period simply to make results look better.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Viết metric contract gồm tên, mục đích, đơn vị, công thức, start/end boundary, denominator, source of truth và owner.
-2. Phân biệt thời điểm sự cố thực sự bắt đầu, thời điểm được phát hiện, được acknowledge, được khai báo, được giảm thiểu, phục hồi và đóng.
-3. Xác định ranh giới phù hợp cho MTTD, MTTA, time to mitigate, time to recover, incident duration, detection coverage và các chỉ số vận hành khác.
-4. Phân biệt event time, ingestion time, processing time, observation time và report time.
-5. Chọn nguồn dữ liệu phù hợp giữa monitoring, alert manager, logs, traces, deployment history, incident timeline, ticket, customer report và business systems.
-6. Xử lý clock skew, timezone, timestamp thiếu, event đến trễ, duplicate, correction và dữ liệu không chắc chắn.
-7. Xác định denominator, cohort, severity, service boundary và aggregation window để tránh so sánh sai.
-8. Thiết kế dashboard, incident timeline và metric catalog có thể audit.
-9. Giải thích giới hạn của metric, phân biệt số liệu kỹ thuật với tác động nghiệp vụ.
-10. Dùng số liệu trong postmortem để tìm cơ hội cải tiến mà không biến metric thành công cụ đổ lỗi cá nhân.
+1. Write a metric contract containing the name, purpose, unit, formula, start/end boundaries, denominator, source of truth, and owner.
+2. Distinguish when an incident actually began, when it was detected, acknowledged, declared, mitigated, recovered, and closed.
+3. Define appropriate boundaries for MTTD, MTTA, time to mitigate, time to recover, incident duration, detection coverage, and other operational metrics.
+4. Distinguish event time, ingestion time, processing time, observation time, and report time.
+5. Select appropriate data sources across monitoring, alert managers, logs, traces, deployment history, incident timelines, tickets, customer reports, and business systems.
+6. Handle clock skew, timezones, missing timestamps, late-arriving events, duplicates, corrections, and uncertain data.
+7. Define denominators, cohorts, severities, service boundaries, and aggregation windows to avoid invalid comparisons.
+8. Design auditable dashboards, incident timelines, and metric catalogs.
+9. Explain metric limitations and distinguish technical metrics from business impact.
+10. Use metrics in postmortems to identify improvement opportunities without turning metrics into tools for blaming individuals.
 
-## 1. Metric contract: hợp đồng định nghĩa một chỉ số
+## 1. Metric Contract: The Definition Agreement for a Metric
 
-Trước khi tạo dashboard hoặc truy vấn, hãy viết metric contract. Nếu hai đội không thống nhất metric đang đo điều gì, việc so sánh số liệu sẽ không có ý nghĩa.
+Before creating a dashboard or writing a query, write a metric contract. If two teams do not agree on what a metric is measuring, comparing numbers becomes meaningless.
 
-### Các trường tối thiểu
+### Minimum Fields
 
-| Trường | Nội dung cần định nghĩa |
+| Field | What Needs to Be Defined |
 | --- | --- |
-| **Metric name** | Tên duy nhất, dễ hiểu, có đơn vị nếu cần. |
-| **Question/purpose** | Câu hỏi vận hành mà metric trả lời. |
-| **Population/scope** | Service, environment, region, severity, customer cohort hoặc operation. |
-| **Start boundary** | Event/timestamp nào đánh dấu bắt đầu. |
-| **End boundary** | Event/timestamp nào đánh dấu kết thúc. |
-| **Formula** | Phép tính, percentile/aggregation và đơn vị. |
-| **Denominator** | Tập sự kiện/requests/incidents dùng làm mẫu số. |
-| **Source of truth** | Hệ thống và field cung cấp timestamp/value chuẩn. |
-| **Fallback/unknown rule** | Xử lý thiếu, trễ, sai thứ tự hoặc không xác minh được. |
-| **Window** | Khoảng thời gian tổng hợp và timezone hiển thị. |
-| **Owner** | Người/đội chịu trách nhiệm định nghĩa và chất lượng dữ liệu. |
-| **Version/effective date** | Phiên bản định nghĩa và thời điểm áp dụng. |
+| **Metric name** | Unique, clear name, including unit if needed. |
+| **Question/purpose** | The operational question the metric answers. |
+| **Population/scope** | Service, environment, region, severity, customer cohort, or operation. |
+| **Start boundary** | Which event/timestamp marks the start. |
+| **End boundary** | Which event/timestamp marks the end. |
+| **Formula** | Calculation, percentile/aggregation, and unit. |
+| **Denominator** | The set of events/requests/incidents used as the denominator. |
+| **Source of truth** | The system and field providing the authoritative timestamp/value. |
+| **Fallback/unknown rule** | Handling missing, late, out-of-order, or unverifiable data. |
+| **Window** | Aggregation period and display timezone. |
+| **Owner** | The person/team responsible for the definition and data quality. |
+| **Version/effective date** | Definition version and the date it takes effect. |
 
-### Ví dụ metric contract rút gọn
+### Abbreviated Metric Contract Example
 
 ~~~yaml
 metric_id: "incident.time_to_mitigate.v1"
 name: "Time to mitigate"
-question: "Từ khi tác động bắt đầu tới khi tác động được giảm xuống dưới ngưỡng"
+question: "Elapsed time from when impact starts until impact is reduced below threshold"
 unit: "minutes"
 scope:
   service: "checkout-api"
@@ -76,11 +76,11 @@ definition_version: 1
 effective_from: "2026-12-01"
 ~~~
 
-Metric contract này không phải cấu hình chạy trực tiếp cho một nền tảng cụ thể; nó minh họa các trường cần thống nhất. Nếu metric thay đổi định nghĩa, tăng version và ghi ngày hiệu lực để báo cáo lịch sử không bị diễn giải lại âm thầm.
+This metric contract is not a runnable configuration for a specific platform; it illustrates the fields that must be agreed upon. If a metric definition changes, increment the version and record the effective date so historical reports are not silently reinterpreted.
 
-## 2. Vòng đời sự cố và các mốc thời gian
+## 2. Incident Lifecycle and Milestones
 
-Một incident có nhiều mốc, không phải chỉ có “start” và “end”.
+An incident has many milestones, not just a single "start" and "end".
 
 ~~~mermaid
 flowchart LR
@@ -95,390 +95,390 @@ flowchart LR
     I --> J["Closed"]
 ~~~
 
-Các mốc có thể xảy ra theo thứ tự khác trong một số quy trình. Ví dụ, user report có thể đến trước alert; một responder có thể bắt đầu mitigation trước khi incident được khai báo chính thức; service có thể phục hồi trước khi Business Owner xác nhận reconciliation. Không ép timestamp vào một thứ tự giả định; lưu sự kiện thực tế và quan hệ giữa chúng.
+Milestones can occur in a different order in some workflows. For example, a user report may arrive before an alert; a responder may begin mitigation before the incident is formally declared; a service may recover before the Business Owner confirms reconciliation. Do not force timestamps into an assumed sequence; record actual events and the relationships between them.
 
-| Mốc | Ý nghĩa | Nguồn thường gặp |
+| Milestone | Meaning | Common Sources |
 | --- | --- | --- |
-| **Impact began** | Thời điểm user/service bắt đầu chịu tác động theo định nghĩa. | SLI breach, transaction logs, synthetic, customer evidence. |
-| **Detected** | Hệ thống/người lần đầu nhận biết tín hiệu sự cố. | Alert firing, monitor event, support report. |
-| **Acknowledged** | Một người/đội xác nhận đã nhận và chịu trách nhiệm xử lý cảnh báo. | Alert manager/on-call system. |
-| **Incident declared** | Sự kiện được quản lý chính thức theo incident process. | Incident management record. |
-| **Response started** | Hoạt động ứng cứu có trách nhiệm bắt đầu. | Timeline, bridge/task log. |
-| **Mitigation applied** | Thay đổi/biện pháp giảm tác động đã được thực hiện. | Change/audit/deployment record. |
-| **Mitigation verified** | Bằng chứng cho thấy tác động đã giảm theo tiêu chí. | SLI, synthetic, business metrics. |
-| **Service recovered** | Service đạt tiêu chí kỹ thuật đã định nghĩa. | SLO/SLI, service health. |
-| **Business recovered** | User journey và trạng thái nghiệp vụ đạt tiêu chí. | Business owner, transaction reconciliation. |
-| **Resolved** | IC xác nhận incident không còn cần response chủ động theo policy. | Incident record/IC decision. |
-| **Closed** | Ghi chép, owner, follow-up và quy trình đóng đã hoàn tất. | Incident management system. |
+| **Impact began** | Time when users/services began experiencing impact as defined. | SLI breach, transaction logs, synthetic checks, customer evidence. |
+| **Detected** | Time when a system or human first recognizes an incident signal. | Alert firing, monitor event, support report. |
+| **Acknowledged** | A person/team confirms receipt and responsibility for handling the alert. | Alert manager/on-call system. |
+| **Incident declared** | The event is formally managed under the incident process. | Incident management record. |
+| **Response started** | Accountable response activity begins. | Timeline, bridge/task log. |
+| **Mitigation applied** | A change/action to reduce impact has been executed. | Change/audit/deployment record. |
+| **Mitigation verified** | Evidence shows that impact has dropped according to criteria. | SLI, synthetic checks, business metrics. |
+| **Service recovered** | The service meets defined technical criteria. | SLO/SLI, service health. |
+| **Business recovered** | User journeys and business state meet criteria. | Business owner, transaction reconciliation. |
+| **Resolved** | The IC confirms the incident no longer requires active response per policy. | Incident record/IC decision. |
+| **Closed** | Documentation, ownership, follow-ups, and closure workflow are complete. | Incident management system. |
 
-### Không gộp các mốc chỉ để có một con số đẹp
+### Do Not Collapse Milestones Just to Get a Pretty Number
 
-- Detected không đồng nghĩa impact began.
-- Acknowledged không đồng nghĩa response đã bắt đầu.
-- Mitigation applied không đồng nghĩa mitigation hiệu quả.
-- Pod Ready không đồng nghĩa service recovered.
-- Service recovered không đồng nghĩa business recovered.
-- Resolved không đồng nghĩa mọi postmortem action đã hoàn tất.
-- Closed là trạng thái quản trị hồ sơ, không phải thời điểm người dùng hết bị ảnh hưởng.
+- Detected does not mean impact began.
+- Acknowledged does not mean response has started.
+- Mitigation applied does not mean mitigation was effective.
+- Pod Ready does not mean service recovered.
+- Service recovered does not mean business recovered.
+- Resolved does not mean all postmortem actions are complete.
+- Closed is a record-administration state, not the moment users stopped being affected.
 
-## 3. Event time, ingestion time và processing time
+## 3. Event Time, Ingestion Time, and Processing Time
 
-Timestamp có thể mô tả các thời điểm khác nhau. Dữ liệu metric thường đi qua agent, collector, queue, stream processor và warehouse; thời điểm event xảy ra có thể khác thời điểm hệ thống nhận hoặc xử lý event.
+Timestamps can describe different moments. Metric data often travels through agents, collectors, queues, stream processors, and warehouses; the time an event occurred may differ from when the system received or processed it.
 
-| Loại timestamp | Ý nghĩa | Ví dụ |
+| Timestamp Type | Meaning | Example |
 | --- | --- | --- |
-| **Occurred/event time** | Khi sự kiện thực sự xảy ra theo nguồn phát. | Request thất bại lúc 10:02:11. |
-| **Observed time** | Khi một monitor/agent quan sát thấy điều kiện. | Probe ghi nhận lỗi lúc 10:02:15. |
-| **Ingestion/received time** | Khi collector/backend nhận event. | Log backend nhận lúc 10:02:19. |
-| **Processing time** | Khi pipeline xử lý hoặc tính toán event. | Stream processor xử lý lúc 10:02:25. |
-| **Acknowledged time** | Khi người trực acknowledge alert. | On-call bấm nhận lúc 10:05:03. |
-| **Recorded time** | Khi hệ thống incident ghi event vào timeline. | Scribe nhập lúc 10:06:20. |
-| **Report time** | Khi dashboard/report tạo hoặc cập nhật kết quả. | Báo cáo tháng tổng hợp ngày hôm sau. |
+| **Occurred/event time** | When the event actually happened according to the origin source. | Request failed at 10:02:11. |
+| **Observed time** | When a monitor/agent observed the condition. | Probe recorded failure at 10:02:15. |
+| **Ingestion/received time** | When the collector/backend received the event. | Log backend received at 10:02:19. |
+| **Processing time** | When the pipeline processed or computed the event. | Stream processor handled at 10:02:25. |
+| **Acknowledged time** | When the on-call responder acknowledged the alert. | On-call clicked ack at 10:05:03. |
+| **Recorded time** | When the incident system recorded the event on the timeline. | Scribe entered at 10:06:20. |
+| **Report time** | When a dashboard/report generated or updated the result. | Monthly report aggregated the next day. |
 
-### Timestamp nào dùng cho metric nào?
+### Which Timestamp for Which Metric?
 
-- Time to detect nên dùng mốc impact bắt đầu và detection được xác định theo contract; không thay event time bằng ingestion time nếu pipeline lag lớn.
-- Alert delivery latency có thể dùng observed/firing time tới received/delivered time.
-- Acknowledgement time dùng alert notification/acknowledgement event.
-- Incident response time dùng response-start event đã định nghĩa, không suy từ chat message đầu tiên nếu không có quy tắc.
-- Data pipeline freshness dùng event time so với ingestion/processing time.
-- Reporting freshness dùng report update time so với latest included event time.
+- Time to detect should use the impact start and detection milestones defined in the contract; do not substitute ingestion time for event time if pipeline lag is significant.
+- Alert delivery latency can use observed/firing time to received/delivered time.
+- Acknowledgement time uses the alert notification/acknowledgement event.
+- Incident response time uses the defined response-start event, not inferred from the first chat message unless a rule specifies it.
+- Data pipeline freshness uses event time versus ingestion/processing time.
+- Reporting freshness uses report update time versus the latest included event time.
 
-### Lưu cả timestamp gốc và timestamp chuẩn hóa
+### Store Both Raw Timestamps and Normalized Timestamps
 
-Khi có thể, giữ:
-- raw timestamp từ source;
+Whenever possible, retain:
+- raw timestamp from the source;
 - normalized UTC timestamp;
 - source system/event ID;
-- timezone/offset gốc nếu có;
+- original timezone/offset if available;
 - ingest/processing timestamp;
 - correction/quality flag.
 
-Đừng ghi đè raw timestamp khi chuẩn hóa. Điều đó giúp điều tra clock drift, parser bug và dữ liệu đến trễ.
+Do not overwrite the raw timestamp during normalization. Doing so helps investigate clock drift, parser bugs, and late-arriving data.
 
-## 4. Xác định mốc bắt đầu: impact bắt đầu khi nào?
+## 4. Defining the Start Boundary: When Did Impact Begin?
 
-Đây thường là ranh giới khó nhất. Incident có thể bắt đầu trước alert, trước khi on-call nhận biết và trước khi được khai báo.
+This is often the hardest boundary to establish. An incident can begin before an alert fires, before on-call notices, and before the incident is declared.
 
-### Các cách xác định impact start
+### Ways to Determine Impact Start
 
-| Cách xác định | Phù hợp khi | Hạn chế |
+| Method | Suitable When | Limitations |
 | --- | --- | --- |
-| **First SLI breach** | Có SLI rõ và telemetry đủ coverage. | Sampling/window có thể làm trễ hoặc bỏ sót thời điểm đầu. |
-| **First failed user transaction** | Có business event và request outcome tin cậy. | Chỉ bao phủ luồng đã instrument. |
-| **First synthetic failure** | Probe chạy đều, hành trình đại diện. | Probe interval và vị trí có thể không đại diện mọi cohort. |
-| **Customer-reported onset** | Không có telemetry tốt hoặc vấn đề chỉ xuất hiện ở cohort. | User có thể nhớ thời điểm gần đúng; cần đánh dấu độ tin cậy. |
-| **Known change/trigger time** | Có quan hệ nhân quả được xác minh. | Deploy/change không tự chứng minh impact bắt đầu cùng lúc. |
-| **Estimated interval** | Chỉ biết tác động xảy ra giữa hai quan sát. | Không nên giả vờ có một timestamp chính xác. |
+| **First SLI breach** | Clear SLI exists and telemetry has sufficient coverage. | Sampling/windows can delay or miss the initial moment. |
+| **First failed user transaction** | Reliable business events and request outcomes exist. | Only covers instrumented flows. |
+| **First synthetic failure** | Probes run regularly and test representative journeys. | Probe interval and location may not represent all cohorts. |
+| **Customer-reported onset** | Telemetry is lacking or issue only affects a specific cohort. | Users may recall approximate times; confidence must be flagged. |
+| **Known change/trigger time** | Verified causal relationship exists. | Deploy/change alone does not prove impact started simultaneously. |
+| **Estimated interval** | Only known that impact occurred between two observations. | Should not pretend to have an exact point timestamp. |
 
-### First observed failure không luôn bằng impact start
+### First Observed Failure Does Not Always Equal Impact Start
 
-Nếu probe chạy mỗi 60 giây, lần đầu fail lúc 10:03 có thể chỉ cho biết tác động bắt đầu trong khoảng từ lần probe thành công 10:02 đến lần fail 10:03. Nên lưu:
-- lower bound: lần cuối xác nhận healthy;
-- upper bound: lần đầu xác nhận impacted;
-- chosen estimate nếu metric yêu cầu một điểm;
+If a probe runs every 60 seconds, a first failure at 10:03 may only tell you that impact started between the last successful probe at 10:02 and the failed probe at 10:03. You should record:
+- lower bound: last confirmed healthy timestamp;
+- upper bound: first confirmed impacted timestamp;
+- chosen estimate if the metric requires a single point;
 - confidence/source.
 
-Đối với báo cáo chính xác, có thể ghi khoảng bất định thay vì timestamp đơn lẻ.
+For accurate reporting, you can record an uncertainty interval instead of a single timestamp.
 
-### Quy tắc start mẫu
+### Example Start Rule
 
-Metric “time to impact” có thể dùng first verified user impact event. Metric “time to detect” nên dùng start boundary là impact onset đã xác định, end boundary là first valid detection event. Nếu impact onset chỉ ước lượng, ghi confidence và không trình bày kết quả như thời gian chính xác tuyệt đối.
+A "time to impact" metric can use the first verified user impact event. A "time to detect" metric should use the identified impact onset as the start boundary and the first valid detection event as the end boundary. If impact onset is only estimated, record the confidence level and do not present the result as exact to the second.
 
-## 5. Xác định mốc kết thúc: kết thúc ở mitigation, recovery hay closure?
+## 5. Defining the End Boundary: Mitigation, Recovery, or Closure?
 
-Một incident có thể có nhiều “end” tùy câu hỏi:
+An incident can have multiple "ends" depending on the question:
 
-- **Mitigation end:** tác động đã giảm dưới ngưỡng tạm thời.
-- **Service recovery end:** service đạt SLI/SLO technical criteria.
-- **Business recovery end:** user journey và business state đúng.
-- **Incident resolved:** IC kết thúc response chủ động theo policy.
-- **Incident closed:** record và governance tasks đã hoàn tất.
+- **Mitigation end:** impact has been reduced below a temporary threshold.
+- **Service recovery end:** service meets technical SLI/SLO criteria.
+- **Business recovery end:** user journeys and business state are correct.
+- **Incident resolved:** the IC ends active response per policy.
+- **Incident closed:** records and governance tasks are complete.
 
-### Chọn end boundary
+### Choosing the End Boundary
 
-| Metric/question | End event phù hợp |
+| Metric/Question | Appropriate End Event |
 | --- | --- |
-| Bao lâu để giảm tác động? | Mitigation verified. |
-| Bao lâu để API phục hồi? | Service recovered theo SLI/SLO. |
-| Bao lâu để user hoàn thành công việc lại? | Business recovery verified. |
-| Bao lâu incident response được kết thúc? | Resolved/IC decision. |
-| Bao lâu hồ sơ được hoàn tất? | Closed. |
-| Bao lâu backlog được xử lý hết? | Backlog/business queue completion verified. |
+| How long to reduce impact? | Mitigation verified. |
+| How long for the API to recover? | Service recovered per SLI/SLO. |
+| How long until users can complete their tasks again? | Business recovery verified. |
+| How long was active incident response? | Resolved/IC decision. |
+| How long until the incident record was finalized? | Closed. |
+| How long until the backlog was cleared? | Backlog/business queue completion verified. |
 
-### Mitigation applied và mitigation verified
+### Mitigation Applied vs. Mitigation Verified
 
-Ví dụ, lúc 10:20 đội chuyển traffic sang region B. Đây là mitigation applied. Lúc 10:24 error rate và synthetic journey trở lại dưới ngưỡng trong cửa sổ xác minh, đó mới là mitigation verified theo contract. Nếu chỉ dùng thời điểm command chạy, metric sẽ đánh giá thấp thời gian thực sự cần để tác động giảm.
+For example, at 10:20 the team shifts traffic to Region B. That is mitigation applied. At 10:24, the error rate and synthetic journey return below thresholds across the verification window—only then is it mitigation verified per the contract. Using only the command execution timestamp will underestimate the actual time required to reduce impact.
 
-### Recovery có thể kéo dài sau khi user impact chấm dứt
+### Recovery May Continue After User Impact Stops
 
-Ví dụ, API phục hồi lúc 10:30 nhưng reconciliation payment hoàn tất lúc 13:00. Có thể báo:
+For example, the API recovers at 10:30, but payment reconciliation finishes at 13:00. You can report:
 - time to service recovery;
 - time to business recovery;
 - time to reconciliation completion.
-Không thay thế cả ba bằng một con số MTTR không giải thích.
+Do not replace all three with a single unexplained MTTR number.
 
-## 6. Nguồn dữ liệu và source of truth
+## 6. Data Sources and Source of Truth
 
-Mỗi timestamp nên có nguồn dữ liệu được chỉ định. Nguồn tốt nhất là nguồn ghi nhận trực tiếp event có semantics rõ và audit trail.
+Every timestamp should have a designated data source. The best source is one that directly records the event with clear semantics and an audit trail.
 
-| Nguồn | Sự kiện phù hợp | Điểm cần kiểm tra |
+| Source | Appropriate Events | Things to Check |
 | --- | --- | --- |
 | **Monitoring/SLI backend** | SLI breach, latency, error rate, availability. | Sampling, aggregation window, retention, labels. |
 | **Alert manager** | Alert firing, routing, delivery, acknowledgement, resolve. | Deduplication, grouping, silence, delivery lag. |
 | **Incident management system** | Declare, role assignment, decision, mitigation, resolved, closed. | Manual entry delay, audit history, timezone. |
 | **Logs** | Request outcome, exception, transaction event. | Clock, sampling, retention, parsing, duplicate logs. |
-| **Distributed traces** | End-to-end request path và span timing. | Sampling, missing spans, clock alignment. |
-| **Deployment/change system** | Deploy, rollback, config change, approval, execution. | Planned vs actual time, audit and target scope. |
+| **Distributed traces** | End-to-end request path and span timing. | Sampling, missing spans, clock alignment. |
+| **Deployment/change system** | Deploy, rollback, config change, approval, execution. | Planned vs. actual time, audit and target scope. |
 | **Customer support/feedback** | User-reported onset and recovery. | Approximate time, affected cohort, duplicate tickets. |
 | **Business database/ledger** | Order/payment/inventory/identity state. | Authoritative record, commit time, correction history. |
-| **Queue/stream platform** | Publish, consume, ack, offset, backlog. | Event time vs broker time, partition, replay. |
+| **Queue/stream platform** | Publish, consume, ack, offset, backlog. | Event time vs. broker time, partition, replay. |
 | **Synthetic monitoring** | Journey success/failure from probe location. | Probe interval, identity, test data, regional coverage. |
-| **On-call platform** | Notification and acknowledgement. | Delivery vs view vs acknowledgement semantics. |
+| **On-call platform** | Notification and acknowledgement. | Delivery vs. view vs. acknowledgement semantics. |
 
-### Source of truth không nhất thiết là một hệ thống duy nhất
+### Source of Truth Is Not Necessarily a Single System
 
-Incident timeline có thể là source of truth cho declare/resolved; monitoring backend cho SLI breach; alert manager cho acknowledgement; deployment audit cho mitigation execution; business ledger cho transaction outcome. Hãy xác định owner và field cho từng event. Không chọn một dashboard làm source of truth cho mọi timestamp chỉ vì thuận tiện.
+The incident timeline can be the source of truth for declare/resolved; the monitoring backend for SLI breach; the alert manager for acknowledgement; deployment audit for mitigation execution; and the business ledger for transaction outcomes. Define an owner and field for each event. Never pick one dashboard as the source of truth for all timestamps merely out of convenience.
 
-### Thứ tự ưu tiên khi nguồn mâu thuẫn
+### Precedence Order When Sources Conflict
 
-1. Xác định event semantics: các nguồn có đang nói cùng một sự kiện không?
-2. Kiểm tra raw event và audit history.
-3. Kiểm tra clock/offset và ingestion delay.
-4. So correlation ID/event ID/business ID.
-5. Chọn nguồn authoritative theo metric contract.
-6. Ghi conflict, uncertainty và cách xử lý; không âm thầm chọn con số có lợi.
+1. Clarify event semantics: are the sources referring to the exact same event?
+2. Inspect raw events and audit history.
+3. Check clock/offset and ingestion delay.
+4. Compare correlation IDs/event IDs/business IDs.
+5. Select the authoritative source according to the metric contract.
+6. Document the conflict, uncertainty, and resolution; never silently pick the most flattering number.
 
-## 7. Công thức và ranh giới của các chỉ số incident response
+## 7. Formulas and Boundaries of Incident Response Metrics
 
-Các chữ viết tắt như MTTD, MTTA và MTTR được dùng với nhiều nghĩa giữa các tổ chức. Metric catalog phải ghi đầy đủ tên, start/end và formula thay vì chỉ ghi acronym.
+Acronyms like MTTD, MTTA, and MTTR are used with different meanings across organizations. A metric catalog must state the full name, start/end boundaries, and formula rather than just the acronym.
 
-| Metric | Câu hỏi | Start | End |
+| Metric | Question | Start | End |
 | --- | --- | --- | --- |
-| **Time to detect / MTTD** | Mất bao lâu để nhận biết tác động? | Impact began. | First valid detection. |
-| **Time to acknowledge / MTTA** | Mất bao lâu để có người nhận alert? | Alert delivered/fired theo contract. | Acknowledged by responder. |
-| **Time to engage/respond** | Mất bao lâu để response thực sự bắt đầu? | Detection hoặc incident declaration theo contract. | First meaningful response action/role engaged. |
-| **Time to mitigate** | Mất bao lâu để giảm tác động? | Impact began hoặc response start, phải ghi rõ. | Mitigation verified. |
-| **Time to service recovery** | Mất bao lâu để service đạt technical recovery? | Impact began. | Service recovered verified. |
-| **Time to business recovery** | Mất bao lâu để workflow nghiệp vụ đúng trở lại? | Impact began. | Business recovery verified. |
-| **Incident duration** | Incident response kéo dài bao lâu? | Incident declared. | Resolved. |
-| **Time to close** | Hồ sơ incident mất bao lâu để đóng? | Declared hoặc resolved, tùy contract. | Closed. |
-| **Time to reconcile** | Mất bao lâu để xử lý các record/tác vụ tồn? | Reconciliation started/impact window end. | Reconciliation verified complete. |
+| **Time to detect / MTTD** | How long did it take to recognize the impact? | Impact began. | First valid detection. |
+| **Time to acknowledge / MTTA** | How long did it take for someone to acknowledge the alert? | Alert delivered/fired per contract. | Acknowledged by responder. |
+| **Time to engage/respond** | How long until response actually started? | Detection or incident declaration per contract. | First meaningful response action/role engaged. |
+| **Time to mitigate** | How long did it take to reduce impact? | Impact began or response start, must be specified. | Mitigation verified. |
+| **Time to service recovery** | How long for the service to reach technical recovery? | Impact began. | Service recovered verified. |
+| **Time to business recovery** | How long until business workflows work properly again? | Impact began. | Business recovery verified. |
+| **Incident duration** | How long did incident response last? | Incident declared. | Resolved. |
+| **Time to close** | How long did it take to close the incident record? | Declared or resolved, per contract. | Closed. |
+| **Time to reconcile** | How long to clear backlogged records/tasks? | Reconciliation started/impact window end. | Reconciliation verified complete. |
 
-### Công thức cơ bản
+### Basic Formulas
 
-Với một incident i:
+For a single incident `i`:
 
-- Time to detect = detected_at − impact_started_at
-- Time to acknowledge = acknowledged_at − alert_delivered_at
-- Time to mitigate = mitigation_verified_at − impact_started_at
-- Time to service recovery = service_recovered_at − impact_started_at
-- Time to business recovery = business_recovered_at − impact_started_at
-- Incident response duration = resolved_at − declared_at
-- Time to close = closed_at − declared_at (nếu contract chọn declared làm start)
+- Time to detect = `detected_at` − `impact_started_at`
+- Time to acknowledge = `acknowledged_at` − `alert_delivered_at`
+- Time to mitigate = `mitigation_verified_at` − `impact_started_at`
+- Time to service recovery = `service_recovered_at` − `impact_started_at`
+- Time to business recovery = `business_recovered_at` − `impact_started_at`
+- Incident response duration = `resolved_at` − `declared_at`
+- Time to close = `closed_at` − `declared_at` (if the contract picks `declared` as start)
 
-Đơn vị phải thống nhất: seconds, minutes hoặc hours. Lưu timestamp ở độ chính xác đủ; làm tròn ở tầng hiển thị, không làm tròn trước phép tính nếu cần phân tích chi tiết.
+Units must be consistent: seconds, minutes, or hours. Store timestamps with sufficient precision; round only at the presentation layer, not before calculations when detailed analysis is required.
 
-### Mean, median và percentile
+### Mean, Median, and Percentiles
 
-- Mean nhạy với incident rất dài hoặc outlier.
-- Median mô tả incident điển hình trong phân phối lệch.
-- p90/p95 cho thấy phần incident lâu hơn và tail risk.
-- Count và distribution cần hiển thị cùng average.
-- Weighted average theo số user/request bị ảnh hưởng trả lời câu hỏi khác với average theo incident.
+- Mean is sensitive to very long incidents or outliers.
+- Median describes a typical incident in a skewed distribution.
+- p90/p95 reveal longer incidents and tail risk.
+- Counts and distributions should be shown alongside averages.
+- A weighted average by affected users/requests answers a different question than an unweighted per-incident average.
 
-Không chỉ báo cáo một con số MTTR trung bình.
+Never report only a single average MTTR figure.
 
-## 8. Phân biệt MTTR: repair, restore, recover hay resolve?
+## 8. Distinguishing MTTR: Repair, Restore, Recover, or Resolve?
 
-MTTR thường được mở rộng thành Mean Time to Repair, Restore, Recover hoặc Resolve. Các từ này không đồng nghĩa.
+MTTR is commonly expanded as Mean Time to Repair, Restore, Recover, or Resolve. These terms are not synonymous.
 
-| Tên đầy đủ | Ý nghĩa nên ghi rõ | End boundary gợi ý |
+| Full Name | Meaning to Specify | Suggested End Boundary |
 | --- | --- | --- |
-| **Mean Time to Repair** | Thời gian sửa lỗi/root cause theo quy trình đã định. | Fix được triển khai và xác minh. |
-| **Mean Time to Restore** | Thời gian đưa service trở lại mức phục vụ chấp nhận được. | Service recovery verified. |
-| **Mean Time to Recover** | Thời gian phục hồi dịch vụ/hệ thống theo định nghĩa tổ chức. | Recovery criteria đạt. |
-| **Mean Time to Resolve** | Thời gian xử lý incident tới trạng thái resolved. | IC/incident record resolved. |
+| **Mean Time to Repair** | Time to fix the fault/root cause per defined process. | Fix deployed and verified. |
+| **Mean Time to Restore** | Time to bring the service back to an acceptable level of service. | Service recovery verified. |
+| **Mean Time to Recover** | Time to recover the service/system per organizational definition. | Recovery criteria met. |
+| **Mean Time to Resolve** | Time to handle the incident until it reaches resolved status. | IC/incident record resolved. |
 
-Nếu tổ chức chỉ dùng “MTTR”, metric contract phải nêu rõ expansion và boundary. Không so MTTR Restore của đội A với MTTR Resolve của đội B.
+If an organization only uses "MTTR", the metric contract must explicitly state the expansion and boundaries. Do not compare Team A's MTTR (Restore) with Team B's MTTR (Resolve).
 
-### Temporary mitigation và permanent fix
+### Temporary Mitigation vs. Permanent Fix
 
-Một workaround có thể restore service trước khi root cause được sửa. Ví dụ, rollback release giúp API phục vụ lại; permanent fix được triển khai ngày hôm sau. Hãy đo riêng:
+A workaround may restore service before the root cause is fixed. For example, rolling back a release gets the API serving again; the permanent fix is deployed the next day. Measure separately:
 - time to mitigate;
 - time to restore;
 - time to permanent remediation;
-- time to close/postmortem completion nếu cần.
+- time to close/postmortem completion if needed.
 
-## 9. Detection: mốc phát hiện và chất lượng cảnh báo
+## 9. Detection: Detection Milestones and Alert Quality
 
-Detection có thể đến từ automated alert, synthetic, support, internal staff, partner hoặc business monitoring.
+Detection can come from automated alerts, synthetic checks, support, internal staff, partners, or business monitoring.
 
-### Các mốc detection khác nhau
+### Different Detection Milestones
 
-- Signal observed: monitor lần đầu thấy điều kiện.
-- Alert condition met: rule vượt threshold và đủ evaluation duration.
-- Alert fired: alert manager phát event.
-- Alert delivered: notification được gửi tới target.
-- Alert received/viewed: người trực nhận hoặc mở notification.
-- Alert acknowledged: responder nhận trách nhiệm.
-- Incident declared: incident process được kích hoạt.
+- Signal observed: monitor first sees the condition.
+- Alert condition met: rule exceeds threshold for the required evaluation duration.
+- Alert fired: alert manager emits the event.
+- Alert delivered: notification is sent to the target.
+- Alert received/viewed: on-call receives or opens the notification.
+- Alert acknowledged: responder accepts responsibility.
+- Incident declared: incident process is triggered.
 
-Metric “time to detect” không nên dùng alert delivered làm detection end nếu hệ thống đã biết lỗi trước đó. Ngược lại, metric “time to notify on-call” cần dùng alert delivered.
+A "time to detect" metric should not use alert delivered as the detection end if the system already recognized the fault earlier. Conversely, a "time to notify on-call" metric should use alert delivered.
 
-### Detection quality metrics
+### Detection Quality Metrics
 
-| Metric | Start/end hoặc công thức |
+| Metric | Start/End or Formula |
 | --- | --- |
-| Detection coverage | Incidents detected by monitoring / total known incidents, theo phạm vi đã định. |
-| Alert precision | Actionable alerts / alerts reviewed, theo quy tắc phân loại. |
-| False positive rate | Alerts không có điều kiện cần action / alerts evaluated. |
+| Detection coverage | Incidents detected by monitoring / total known incidents, within defined scope. |
+| Alert precision | Actionable alerts / alerts reviewed, per classification rules. |
+| False positive rate | Alerts with no actionable condition / alerts evaluated. |
 | Alert delivery latency | Delivered time − fired time. |
 | Acknowledgement latency | Acknowledged time − delivered time. |
-| Detection source mix | Số incident theo monitoring, customer, partner, internal report. |
-| Silent failure rate | Known incidents không có alert trước report/impact threshold, theo định nghĩa. |
+| Detection source mix | Incident counts by monitoring, customer, partner, internal report. |
+| Silent failure rate | Known incidents with no alert before report/impact threshold, per definition. |
 
-False positive/negative cần định nghĩa rõ; một alert không tạo incident vẫn có thể là cảnh báo hữu ích nếu ngăn sự cố.
+False positives/negatives must be clearly defined; an alert that did not result in a declared incident can still be useful if it prevented an outage.
 
-## 10. Response và acknowledgement: không nhầm “đã thấy” với “đã xử lý”
+## 10. Response and Acknowledgement: Do Not Confuse "Seen" with "Handled"
 
-Một notification có thể được gửi tới nhiều người; một người có thể mở nhưng chưa nhận ownership. Một người khác có thể bắt đầu điều tra qua dashboard trước khi bấm acknowledge.
+A notification may be sent to multiple people; someone may open it without taking ownership. Another person may begin investigating on a dashboard before clicking acknowledge.
 
-Metric contract cần xác định:
-- notification delivered hay alert fired là start;
-- acknowledged event có nghĩa là responder chịu trách nhiệm hay chỉ click;
-- có đo first responder engaged riêng không;
-- alert được deduplicate/group như thế nào;
-- reassign/escalation có reset MTTA không;
-- một incident có nhiều alerts thì tính alert-level hay incident-level.
+The metric contract must specify:
+- whether notification delivered or alert fired is the start;
+- whether an acknowledged event means the responder took responsibility or merely clicked a button;
+- whether first responder engaged is measured separately;
+- how alerts are deduplicated/grouped;
+- whether reassignment/escalation resets MTTA;
+- whether an incident with multiple alerts is measured at alert-level or incident-level.
 
-### Ví dụ
+### Example
 
-Alert A fired lúc 10:00, delivered tới primary on-call 10:00:05, được acknowledge lúc 10:03. Người trực đã bắt đầu xem dashboard lúc 10:01 nhưng chưa bấm acknowledge. Khi đó:
-- alert delivery latency = 5 giây;
-- acknowledgement latency = 2 phút 55 giây;
-- first investigation action có thể là 1 phút nếu event được ghi nhận đáng tin.
-Ba số liệu trả lời ba câu hỏi khác nhau.
+Alert A fired at 10:00, was delivered to primary on-call at 10:00:05, and was acknowledged at 10:03. The on-call engineer started checking dashboards at 10:01 before clicking acknowledge. Then:
+- alert delivery latency = 5 seconds;
+- acknowledgement latency = 2 minutes 55 seconds;
+- first investigation action could be 1 minute if that event is reliably recorded.
+Three metrics answer three different questions.
 
-## 11. Mitigation, recovery và resolution
+## 11. Mitigation, Recovery, and Resolution
 
 ### Mitigation
 
-Biện pháp giảm tác động có thể là:
-- rollback/disable feature;
-- route traffic sang healthy region;
-- rate limit/load shed;
-- tắt một integration;
-- dùng read-only/degraded mode;
-- restart một instance;
-- restore capacity;
-- invalidate cache hoặc tạm bypass;
-- chặn thao tác có nguy cơ gây thêm dữ liệu sai.
+Impact-reduction actions may include:
+- rollback/disabling a feature;
+- routing traffic to a healthy region;
+- rate limiting/load shedding;
+- disabling an integration;
+- switching to read-only/degraded mode;
+- restarting an instance;
+- restoring capacity;
+- invalidating or temporarily bypassing a cache;
+- blocking operations that risk creating further corrupted data.
 
-Metric end phải là thời điểm biện pháp được xác minh có hiệu quả, không chỉ thời điểm command được chạy.
+The metric end must be when the action is verified effective, not merely when the command was run.
 
-### Service recovery
+### Service Recovery
 
-Định nghĩa dựa trên technical SLI/SLO:
-- error rate trở về dưới threshold;
-- latency đạt target;
-- throughput/capacity ổn;
-- dependency connections hoạt động;
+Defined based on technical SLI/SLO criteria:
+- error rate returns below threshold;
+- latency meets target;
+- throughput/capacity is stable;
+- dependency connections are healthy;
 - synthetic/API checks pass;
-- không có retry/restart storm.
+- no retry or restart storms.
 
-Cần cửa sổ xác minh đủ dài để tránh một spike ngắn làm metric kết thúc quá sớm.
+A sufficiently long verification window is needed to prevent a brief green blip from ending the metric prematurely.
 
-### Business recovery
+### Business Recovery
 
-Định nghĩa dựa trên outcome:
-- user journey hoàn tất;
-- transaction/order/payment state đúng;
-- queue/webhook/batch backlog có tiến triển và không có tồn đọng không owner;
-- permissions/tenant isolation đúng;
-- data reconciliation đạt;
-- customer cohort bị ảnh hưởng được kiểm tra.
+Defined based on outcomes:
+- user journeys complete end-to-end;
+- transaction/order/payment state is accurate;
+- queue/webhook/batch backlogs are draining with no unowned items;
+- permissions/tenant isolation are correct;
+- data reconciliation passes;
+- affected customer cohorts are verified.
 
 ### Resolution
 
-IC kết thúc response chủ động theo policy sau khi DoD đạt hoặc phần tồn được chuyển thành follow-up có owner. Resolution time không phải thời điểm postmortem action cuối cùng hoàn tất.
+The IC ends active response per policy once the Definition of Done (DoD) is met or remaining work is handed off to owned follow-up items. Resolution time is not when the final postmortem action item is completed.
 
-## 12. Định nghĩa SLI/SLO và cửa sổ đo
+## 12. Defining SLI/SLO and Measurement Windows
 
-- **SLI:** phép đo mức dịch vụ quan sát được, ví dụ tỷ lệ request thành công, latency hoặc journey completion.
-- **SLO:** mục tiêu cho SLI trong một cửa sổ.
-- **SLA:** cam kết với khách hàng/đối tác, có thể có điều khoản và hậu quả riêng.
-- **Error budget:** phần không đạt mục tiêu SLO được phép trong kỳ theo cách định nghĩa của tổ chức.
+- **SLI:** an observed measure of service level, such as request success rate, latency, or journey completion.
+- **SLO:** the target for an SLI over a measurement window.
+- **SLA:** a commitment to customers/partners, which may carry separate terms and consequences.
+- **Error budget:** the allowable amount of failure to meet the SLO target within a period, as defined by the organization.
 
-### Cần ghi rõ
+### Must Specify
 
-- eligible events và excluded events;
+- eligible events and excluded events;
 - numerator/denominator;
 - success criteria;
 - window (rolling 30 days, calendar month, per release);
 - aggregation method;
-- labels/cohort;
-- treatment of retries, canceled requests, synthetic traffic;
+- labels/cohorts;
+- treatment of retries, canceled requests, and synthetic traffic;
 - source and data freshness.
 
-### Ví dụ availability SLI
+### Availability SLI Example
 
-Nếu contract định nghĩa eligible request là request production của operation checkout, numerator là request kết thúc thành công theo business/API contract và denominator là tất cả eligible requests trong window:
+If a contract defines eligible requests as production requests for the checkout operation, the numerator as requests completing successfully per the business/API contract, and the denominator as all eligible requests in the window:
 
 Availability SLI = successful eligible requests / total eligible requests.
 
-Không tự loại 5xx, timeout hoặc request thất bại khỏi denominator vì chúng làm SLI xấu. Exclusions phải được định nghĩa trước, có lý do và audit.
+Never ad-hoc exclude 5xx responses, timeouts, or failed requests from the denominator because they make the SLI look bad. Exclusions must be predefined, justified, and audited.
 
-## 13. Denominator: mẫu số quan trọng không kém tử số
+## 13. Denominator: Just as Important as the Numerator
 
-Hai báo cáo có thể có cùng số success nhưng tỷ lệ khác nhau vì denominator khác. Denominator phải phản ánh population thực sự được đo.
+Two reports can have the exact same number of successes yet report different rates because their denominators differ. The denominator must reflect the population actually being measured.
 
-### Những quyết định cần định nghĩa
+### Decisions to Define
 
-- request hay unique user?
-- incident hay alert?
-- transaction intent hay HTTP attempt?
-- tất cả tenants hay chỉ active tenants?
-- production hay cả staging?
-- retry có tính là request riêng?
-- synthetic probe có tính vào user traffic?
-- canceled/abandoned journey có thuộc population?
-- internal health checks có loại khỏi denominator?
-- partial success/pending tính thế nào?
+- requests or unique users?
+- incidents or alerts?
+- transaction intents or HTTP attempts?
+- all tenants or only active tenants?
+- production only or including staging?
+- are retries counted as separate requests?
+- are synthetic probes counted in user traffic?
+- do canceled/abandoned journeys belong in the population?
+- are internal health checks excluded from the denominator?
+- how are partial successes/pending states counted?
 
-### Ví dụ
+### Example
 
-Trong một giờ:
-- 9.500 request thành công;
-- 300 request lỗi;
-- 200 retry request thành công sau lần đầu lỗi.
+In one hour:
+- 9,500 successful requests;
+- 300 failed requests;
+- 200 retry requests that succeeded after an initial failure.
 
-Nếu denominator là tất cả attempts: 10.000 request, success rate có thể tính theo 9.700/10.000 = 97%.
-Nếu denominator là logical business intents: cần deduplicate 200 retry theo intent ID và xác định outcome cuối cùng; tỷ lệ có thể khác đáng kể.
+If the denominator is all attempts: 10,000 requests, success rate may be calculated as 9,700/10,000 = 97%.
+If the denominator is logical business intents: the 200 retries must be deduplicated by intent ID to determine the final outcome; the resulting rate may differ significantly.
 
-Không trộn request attempts và business intents trong cùng metric.
+Never mix request attempts and business intents in the same metric.
 
-## 14. Incident-level, alert-level, request-level và user-level metrics
+## 14. Incident-Level, Alert-Level, Request-Level, and User-Level Metrics
 
-| Grain | Một dòng đại diện cho | Dùng khi |
+| Grain | One Row Represents | Used When |
 | --- | --- | --- |
-| **Alert-level** | Một alert instance/firing. | Delivery, acknowledgement, alert noise. |
-| **Incident-level** | Một incident được quản lý. | MTTD, MTTA theo incident, duration, severity. |
-| **Request-level** | Một request attempt. | Availability, latency, error rate. |
-| **Transaction-level** | Một business intent/transaction. | Completion, duplicate, payment outcome. |
-| **User-level** | Một người dùng hoặc account trong cohort. | User impact, affected population, journey success. |
-| **Service-level** | Một service/operation/region trong window. | SLI/SLO, saturation, throughput. |
-| **Change-level** | Một deployment/config/feature change. | Change failure rate, rollback, lead time. |
+| **Alert-level** | One alert instance/firing. | Delivery, acknowledgement, alert noise. |
+| **Incident-level** | One managed incident. | MTTD, MTTA per incident, duration, severity. |
+| **Request-level** | One request attempt. | Availability, latency, error rate. |
+| **Transaction-level** | One business intent/transaction. | Completion, duplicates, payment outcomes. |
+| **User-level** | One user or account in a cohort. | User impact, affected population, journey success. |
+| **Service-level** | One service/operation/region in a window. | SLI/SLO, saturation, throughput. |
+| **Change-level** | One deployment/config/feature change. | Change failure rate, rollback, lead time. |
 
-Một incident có thể có 30 alerts và hàng triệu requests. Không lấy số alert làm số incident; không lấy số request làm số user bị ảnh hưởng. Chọn grain trước khi tính.
+A single incident can trigger 30 alerts and affect millions of requests. Do not treat alert count as incident count; do not treat request count as affected user count. Choose the grain before calculating.
 
-## 15. Nguồn dữ liệu: event catalog và mapping
+## 15. Data Sources: Event Catalog and Mapping
 
-Hãy lập event catalog cho các mốc được dùng trong metric.
+Build an event catalog for milestones used in metrics.
 
-| Event type | Timestamp chuẩn | Source | Owner |
+| Event Type | Canonical Timestamp | Source | Owner |
 | --- | --- | --- | --- |
-| impact_started | occurred_at hoặc interval bounds | SLI/business evidence | Service/SRE |
+| impact_started | occurred_at or interval bounds | SLI/business evidence | Service/SRE |
 | detected | observed_at/fired_at | Monitoring/alert manager | Observability |
 | acknowledged | acknowledged_at | On-call platform | On-call owner |
 | declared | declared_at | Incident management system | IC/Scribe |
@@ -490,246 +490,246 @@ Hãy lập event catalog cho các mốc được dùng trong metric.
 | resolved | resolved_at | Incident management system | IC |
 | closed | closed_at | Incident management system | Incident process owner |
 
-### Mapping phải có schema version
+### Mappings Must Have a Schema Version
 
-Nếu hệ thống đổi field từ timestamp sang occurred_at, hoặc đổi semantics của event, cần version schema/mapping. Không tái sử dụng field có tên giống nhau nhưng ý nghĩa khác nhau.
+If a system renames a field from `timestamp` to `occurred_at`, or changes the semantics of an event, version the schema/mapping. Never reuse a field with the same name for a different meaning.
 
-## 16. Đồng bộ đồng hồ và timezone
+## 16. Clock Synchronization and Timezones
 
-Timestamp chỉ so sánh được khi hiểu timezone, precision và clock accuracy.
+Timestamps are only comparable when you understand timezone, precision, and clock accuracy.
 
-### Quy tắc thực hành
+### Practical Rules
 
-- Lưu timestamp chuẩn ở UTC với offset/format rõ ràng.
-- Hiển thị theo timezone địa phương phù hợp người đọc; không đổi giá trị gốc.
-- Ghi nguồn đồng hồ và trạng thái NTP/chrony khi metric nhạy với giây.
-- Đồng bộ host/container/provider clocks.
-- Không trộn local time không offset với UTC.
-- Lưu precision thực tế; không giả định timestamp có microsecond chính xác nếu source chỉ ghi giây.
-- Xử lý daylight saving time nếu hệ thống có vùng áp dụng.
-- Ghi clock uncertainty nếu nguồn có thể lệch.
+- Store canonical timestamps in UTC with explicit offset/format.
+- Display in the reader's local timezone; never alter the stored raw value.
+- Record the clock source and NTP/chrony status when metrics are sensitive to seconds.
+- Synchronize host/container/provider clocks.
+- Never mix local times without offsets with UTC.
+- Store actual precision; do not assume microsecond accuracy if the source only logs seconds.
+- Handle daylight saving time in regions where it applies.
+- Document clock uncertainty if sources can drift.
 
-### Clock skew
+### Clock Skew
 
-Nếu node A nhanh 40 giây, node B chậm 25 giây, thứ tự log có thể trông sai. Với event cross-service, ưu tiên trace context, broker sequence/offset, transaction ID và authoritative commit time khi phù hợp; không chỉ sort raw timestamps rồi kết luận nhân quả.
+If Node A is 40 seconds fast and Node B is 25 seconds slow, log ordering can appear inverted. For cross-service events, prioritize trace context, broker sequences/offsets, transaction IDs, and authoritative commit times where applicable; do not simply sort raw timestamps and infer causality.
 
-### Precision không phải accuracy
+### Precision Is Not Accuracy
 
-Timestamp có 6 chữ số thập phân không có nghĩa đồng hồ chính xác tới microsecond. Phân biệt:
-- precision: độ chi tiết biểu diễn;
-- accuracy: gần với thời điểm thật;
-- resolution: bước đo nhỏ nhất;
-- uncertainty: khoảng sai số có thể có.
+A timestamp with 6 decimal places does not mean the clock is accurate to the microsecond. Distinguish:
+- precision: level of representation detail;
+- accuracy: closeness to true time;
+- resolution: smallest measurement step;
+- uncertainty: potential margin of error.
 
-Không báo MTTD 3.274 giây như thể chính xác tuyệt đối nếu probe interval là 60 giây.
+Do not report MTTD as 3.274 seconds as if it were exact to the millisecond when the probe interval is 60 seconds.
 
-## 17. Late-arriving events, duplicate và out-of-order data
+## 17. Late-Arriving Events, Duplicates, and Out-of-Order Data
 
-Event có thể đến trễ do buffering, network partition, offline agent, retry hoặc pipeline backlog.
+Events can arrive late due to buffering, network partitions, offline agents, retries, or pipeline backlogs.
 
-### Xử lý event đến trễ
+### Handling Late-Arriving Events
 
-- Tính metric theo occurred/event time khi câu hỏi cần thời điểm sự kiện xảy ra.
-- Dùng ingestion time để đo pipeline lag.
-- Cho phép watermark/grace period nếu pipeline stream cần chờ event trễ.
-- Khi báo cáo đã publish được cập nhật, ghi revision và thời điểm sửa.
-- Không âm thầm sửa số liệu lịch sử mà không audit.
+- Compute metrics by occurred/event time when the question concerns when the event happened.
+- Use ingestion time to measure pipeline lag.
+- Allow watermarks/grace periods if stream pipelines need to wait for late events.
+- When a published report is updated, record the revision and correction timestamp.
+- Never silently alter historical figures without an audit trail.
 
-### Duplicate events
+### Duplicate Events
 
-Một alert có thể được gửi lại; incident system có thể nhận webhook duplicate. Cần deduplicate bằng event ID hoặc stable key có semantics rõ. Không deduplicate hai sự kiện khác nhau chỉ vì timestamp và message giống nhau.
+An alert may be re-sent; an incident system may receive duplicate webhooks. Deduplicate using an event ID or stable key with clear semantics. Do not deduplicate two distinct events solely because their timestamps and messages look identical.
 
-### Out-of-order events
+### Out-of-Order Events
 
-Ví dụ mitigation_verified đến pipeline trước mitigation_applied do collector delay. Không tự đảo timeline dựa trên ingest order. Dùng event time và causal reference; nếu không xác định được, gắn quality flag.
+For example, `mitigation_verified` reaches the pipeline before `mitigation_applied` due to collector delay. Do not reorder the timeline based on ingest order. Use event time and causal references; if indeterminable, attach a quality flag.
 
-## 18. Missing data và estimated timestamps
+## 18. Missing Data and Estimated Timestamps
 
-Không phải mọi incident đều có đủ start/end timestamp.
+Not every incident has complete start/end timestamps.
 
-### Các trạng thái dữ liệu
+### Data States
 
-- **Verified:** có evidence trực tiếp và source đáng tin.
-- **Estimated:** ước lượng từ khoảng hoặc nguồn gián tiếp.
-- **Unknown:** không đủ evidence để xác định.
-- **Not applicable:** metric không áp dụng cho incident.
-- **Invalid:** timestamp không thể dùng do corruption/schema error.
-- **Corrected:** giá trị đã được sửa có audit và lý do.
+- **Verified:** direct evidence and trustworthy source exist.
+- **Estimated:** estimated from an interval or indirect source.
+- **Unknown:** insufficient evidence to determine.
+- **Not applicable:** the metric does not apply to this incident.
+- **Invalid:** timestamp unusable due to corruption/schema error.
+- **Corrected:** value corrected with audit trail and reason.
 
-### Quy tắc báo cáo
+### Reporting Rules
 
-- Không thay Unknown bằng 0.
-- Không gán start = detected nếu không có bằng chứng rằng impact bắt đầu lúc đó.
-- Không gán end = resolved nếu metric cần business recovery.
-- Báo coverage: số incident có metric hợp lệ / tổng incident thuộc population.
-- Báo riêng count và reason của missing/estimated.
-- Có thể dùng lower/upper bounds cho start/end interval.
-- Không loại incident thiếu dữ liệu khỏi báo cáo mà không thể hiện coverage.
+- Never replace Unknown with 0.
+- Never set start = detected without evidence that impact began then.
+- Never set end = resolved if the metric requires business recovery.
+- Report coverage: incidents with valid metric / total incidents in the population.
+- Report counts and reasons for missing/estimated values separately.
+- Lower/upper bounds may be used for start/end intervals.
+- Never drop incidents with missing data from reports without disclosing coverage.
 
-### Ví dụ
+### Example
 
-Một khách hàng báo lúc 10:30 rằng lỗi đã xảy ra “khoảng 10 phút”. Alert đầu tiên lúc 10:24, lần probe cuối thành công lúc 10:20. Có thể ghi:
-- impact start nằm trong khoảng 10:20–10:24 hoặc ước lượng theo evidence;
-- detection tại 10:24;
-- customer report tại 10:30;
-- confidence thấp/trung bình tùy source.
-Không ghi start chính xác 10:20 chỉ vì đó là lần probe thành công cuối cùng.
+A customer reports at 10:30 that an error has been occurring for "about 10 minutes". The first alert fired at 10:24, and the last successful probe was at 10:20. You can record:
+- impact start lies within 10:20–10:24 or is estimated from evidence;
+- detection at 10:24;
+- customer report at 10:30;
+- low/medium confidence depending on source.
+Do not record an exact start of 10:20 just because that was the last successful probe.
 
-## 19. Aggregation: mean, median, percentile và weighted metrics
+## 19. Aggregation: Mean, Median, Percentiles, and Weighted Metrics
 
 ### Mean
 
-Tổng thời gian / số incidents hợp lệ. Dễ hiểu nhưng bị kéo bởi incident rất dài.
+Total duration / number of valid incidents. Easy to understand, but pulled upward by very long incidents.
 
 ### Median
 
-Giá trị giữa phân phối. Hữu ích cho incident điển hình khi dữ liệu lệch.
+Middle value of the distribution. Useful for representing a typical incident when data is skewed.
 
 ### Percentile
 
-p90/p95 cho thấy tail: 90%/95% quan sát nằm bằng hoặc thấp hơn ngưỡng đó theo cách tính percentile đã chọn. Cần ghi thuật toán percentile nếu hệ thống khác nhau.
+p90/p95 show the tail: 90%/95% of observations fall at or below that threshold under the chosen percentile method. Document the percentile algorithm if systems differ.
 
-### Weighted metrics
+### Weighted Metrics
 
-Có thể tính thời gian impact có trọng số theo request/user/transaction bị ảnh hưởng. Câu hỏi sẽ khác với average per incident.
+Impact duration can be weighted by affected requests, users, or transactions. This answers a different question than a per-incident average.
 
-Ví dụ:
-- Mean time to restore theo incident: mỗi incident trọng số như nhau.
-- User-weighted impact duration: incident ảnh hưởng 100.000 user có trọng số lớn hơn incident ảnh hưởng 10 user.
-- Request-weighted error budget burn: tính theo eligible request volume.
+Example:
+- Mean time to restore per incident: each incident has equal weight.
+- User-weighted impact duration: an incident affecting 100,000 users carries far more weight than one affecting 10 users.
+- Request-weighted error budget burn: calculated over eligible request volume.
 
-Không dùng weighted và unweighted metric thay thế nhau mà không ghi rõ.
+Do not substitute weighted and unweighted metrics for each other without stating it clearly.
 
-## 20. Aggregation window và cohort
+## 20. Aggregation Windows and Cohorts
 
-Metric theo giờ/ngày/tháng cần xác định window boundary:
-- rolling window hay calendar window;
-- UTC hay local timezone;
-- incident được tính theo start time, end time hay overlap với window;
-- incident kéo dài qua hai tháng tính vào tháng nào;
-- reopened incident tính là một hay nhiều episode;
-- multi-service incident có một record hay nhiều service-level records;
-- severity thay đổi giữa incident có dùng severity tại declare hay peak severity;
-- canceled/duplicate incident có loại không.
+Hourly/daily/monthly metrics require defining window boundaries:
+- rolling window or calendar window;
+- UTC or local timezone;
+- whether incidents are attributed by start time, end time, or window overlap;
+- which month receives an incident spanning two months;
+- whether a reopened incident counts as one episode or multiple;
+- whether a multi-service incident creates one record or multiple service-level records;
+- when severity changes mid-incident, whether to use declaration severity or peak severity;
+- whether canceled/duplicate incidents are excluded.
 
-### Ví dụ incident qua hai tháng
+### Example of an Incident Spanning Two Months
 
-Incident bắt đầu 31/01 lúc 23:50 UTC và resolved 01/02 lúc 00:30 UTC:
-- report theo start month có thể gán toàn incident cho tháng 1;
-- report theo resolution month có thể gán cho tháng 2;
-- service impact minutes có thể phân bổ theo từng window;
-- monthly incident count cần một quy tắc rõ.
+An incident begins on Jan 31 at 23:50 UTC and resolves on Feb 1 at 00:30 UTC:
+- reporting by start month assigns the entire incident to January;
+- reporting by resolution month assigns it to February;
+- service impact minutes can be prorated across each window;
+- monthly incident count requires a clear rule.
 
-Không đổi quy tắc tùy dashboard.
+Do not vary rules from dashboard to dashboard.
 
-## 21. Severity, multi-service incidents và reopened incidents
+## 21. Severity, Multi-Service Incidents, and Reopened Incidents
 
 ### Severity
 
-Metric theo SEV cần xác định dùng:
-- severity tại thời điểm declare;
-- highest severity đạt trong incident;
-- severity tại từng time interval;
-- customer impact-based severity theo policy.
+Metrics broken down by SEV must specify whether they use:
+- severity at declaration;
+- highest severity reached during the incident;
+- severity per time interval;
+- customer impact-based severity per policy.
 
-Nếu incident được nâng từ SEV-3 lên SEV-1, báo cáo cần giữ lịch sử thay đổi và chọn một quy tắc cho từng loại metric.
+If an incident is upgraded from SEV-3 to SEV-1, reporting should preserve the transition history and choose one consistent rule per metric type.
 
-### Multi-service incident
+### Multi-Service Incidents
 
-Một incident có thể ảnh hưởng API gateway, identity, checkout và payment:
-- incident-level duration tính một lần;
-- service-level impact duration có thể khác nhau;
-- mỗi service có start/end khác nhau;
-- dependency root cause và customer impact không nhất thiết cùng thời điểm.
+One incident may affect the API gateway, identity, checkout, and payments:
+- incident-level duration is counted once;
+- service-level impact durations may differ;
+- each service has its own start/end;
+- dependency root cause and customer impact do not necessarily occur at the same time.
 
-### Reopened incident
+### Reopened Incidents
 
-Nếu incident được resolved rồi mở lại:
-- có tính một incident với nhiều response episodes?
-- hay hai incident liên quan?
-- duration tổng bao gồm khoảng không bị ảnh hưởng không?
-- thời điểm business recovery lần đầu hay lần cuối?
+If an incident is resolved and later reopened:
+- does it count as one incident with multiple response episodes?
+- or two linked incidents?
+- does total duration include the unimpacted gap?
+- is business recovery measured at the first or final recovery?
 
-Metric contract cần định nghĩa. Giữ cả first resolved, reopened và final resolved timestamps.
+The metric contract must define this. Preserve first resolved, reopened, and final resolved timestamps.
 
-## 22. Business impact metrics và customer experience
+## 22. Business Impact Metrics and Customer Experience
 
-Operational metrics không nên chỉ dừng ở infrastructure. Để biết incident ảnh hưởng gì, cần đo:
-- số unique users/accounts bị ảnh hưởng;
-- số business intents/transactions thất bại;
-- thời lượng cohort bị ảnh hưởng;
-- giao dịch pending/unknown/duplicate;
-- revenue/financial impact theo nguồn có thẩm quyền;
-- số support contacts;
-- tỷ lệ user journey completion;
+Operational metrics should not stop at infrastructure. To understand what an incident actually affected, measure:
+- number of unique affected users/accounts;
+- number of failed business intents/transactions;
+- cohort impact duration;
+- pending/unknown/duplicate transactions;
+- revenue/financial impact from authoritative sources;
+- number of support contacts;
+- user journey completion rate;
 - data integrity/permission violations;
-- thời gian tới khi cohort cuối cùng phục hồi.
+- time until the last cohort recovers.
 
-### Cẩn trọng với privacy
+### Privacy Caution
 
-Dùng aggregate/cohort IDs có kiểm soát. Không đưa email, số điện thoại, payment details hoặc raw user IDs vào metric labels/dashboard công khai. Cardinality cao vừa làm hệ thống metrics đắt, vừa có thể làm lộ dữ liệu cá nhân.
+Use controlled aggregate/cohort IDs. Never put emails, phone numbers, payment details, or raw user IDs into metric labels or public dashboards. High cardinality both makes metrics infrastructure expensive and risks leaking personal data.
 
-### Impact không chỉ là số người
+### Impact Is Not Just User Count
 
-Một user bị lộ dữ liệu hoặc một payment bị charge trùng có thể nghiêm trọng hơn hàng nghìn lỗi retry tự hồi phục. Severity cần theo policy và loại tác động, không chỉ volume.
+A single user experiencing a data leak or a duplicate payment charge can be more severe than thousands of errors that automatically recover on retry. Severity must follow policy and impact type, not just volume.
 
-## 23. Operational metrics ngoài thời gian incident
+## 23. Operational Metrics Outside Incident Windows
 
-Metric vận hành rộng hơn MTTD/MTTR. Mỗi loại vẫn cần start/end và source.
+Operational metrics go beyond MTTD/MTTR. Every category still needs start/end boundaries and sources.
 
-| Nhóm | Metric | Start/end hoặc cách đo |
+| Category | Metric | Start/End or Measurement Approach |
 | --- | --- | --- |
-| **Availability** | Availability/uptime | Eligible successful time/request so với total eligible. |
-| **Latency** | p50/p95/p99 | Request start tới response/terminal outcome. |
+| **Availability** | Availability/uptime | Eligible successful time/requests vs. total eligible. |
+| **Latency** | p50/p95/p99 | Request start to response/terminal outcome. |
 | **Errors** | Error rate | Failed eligible attempts / eligible attempts. |
-| **Throughput** | Requests/sec, jobs/min | Count trong window chia duration. |
-| **Saturation** | CPU, memory, pool utilization | Sampled gauge theo timestamp/window. |
-| **Queue** | Oldest message age | Now − occurred/enqueued time của oldest pending item. |
+| **Throughput** | Requests/sec, jobs/min | Count in window divided by duration. |
+| **Saturation** | CPU, memory, pool utilization | Sampled gauge by timestamp/window. |
+| **Queue** | Oldest message age | Now − occurred/enqueued time of oldest pending item. |
 | **Freshness** | Data freshness lag | Ingestion/processing time − event time. |
-| **Change** | Change failure rate | Failed/rolled-back changes / total changes theo cohort. |
-| **Deployment** | Lead time | Commit/ready-for-deploy boundary tới production deployment verified. |
-| **Restore** | Recovery time | Impact start tới service/business recovery theo contract. |
-| **On-call** | Acknowledgement latency | Alert delivered tới acknowledged. |
-| **Postmortem** | Time to publish | Resolved tới postmortem published/approved. |
-| **Action items** | Completion rate/age | Due/created tới verified completion. |
+| **Change** | Change failure rate | Failed/rolled-back changes / total changes per cohort. |
+| **Deployment** | Lead time | Commit/ready-for-deploy boundary to production deployment verified. |
+| **Restore** | Recovery time | Impact start to service/business recovery per contract. |
+| **On-call** | Acknowledgement latency | Alert delivered to acknowledged. |
+| **Postmortem** | Time to publish | Resolved to postmortem published/approved. |
+| **Action items** | Completion rate/age | Due/created to verified completion. |
 
-Đừng ép mọi metric thành duration. Gauge, counter, histogram và ratio có semantics khác nhau; mỗi loại cần sampling/aggregation và reset behavior riêng.
+Do not force every metric into a duration. Gauges, counters, histograms, and ratios have distinct semantics; each requires its own sampling/aggregation and reset handling.
 
-## 24. Metric types: counter, gauge, histogram và event
+## 24. Metric Types: Counter, Gauge, Histogram, and Event
 
-| Kiểu | Ý nghĩa | Ví dụ | Pitfall |
+| Type | Meaning | Example | Pitfall |
 | --- | --- | --- | --- |
-| **Counter** | Tăng đơn điệu trong vòng đời process/series. | Requests total, errors total. | Reset khi process restart; cần rate/increase semantics. |
-| **Gauge** | Giá trị tại một thời điểm, có thể tăng/giảm. | Queue depth, memory used. | Snapshot có thể bỏ lỡ spike giữa hai lần scrape. |
-| **Histogram** | Phân phối quan sát trong buckets/count/sum. | Request latency. | Bucket boundaries và aggregation phải nhất quán. |
-| **Summary** | Quantile được tính tại client theo implementation. | Latency quantiles. | Không phải lúc nào cũng aggregate được giữa replicas. |
-| **Event** | Sự kiện rời rạc có timestamp/context. | Incident declared, deploy completed. | Late, duplicate, missing, schema drift. |
-| **State transition** | Chuyển trạng thái có before/after. | Order Pending → Paid. | Event ordering, correction, concurrent update. |
+| **Counter** | Monotonically increasing over process/series lifetime. | Requests total, errors total. | Resets on process restart; requires rate/increase semantics. |
+| **Gauge** | Value at a point in time, can go up or down. | Queue depth, memory used. | Snapshots can miss spikes between scrapes. |
+| **Histogram** | Distribution of observations across buckets/count/sum. | Request latency. | Bucket boundaries and aggregation must be consistent. |
+| **Summary** | Client-computed quantiles per implementation. | Latency quantiles. | Often cannot be aggregated across replicas. |
+| **Event** | Discrete occurrence with timestamp/context. | Incident declared, deploy completed. | Late, duplicate, missing, schema drift. |
+| **State transition** | State change with before/after. | Order Pending → Paid. | Event ordering, corrections, concurrent updates. |
 
-### Restart ảnh hưởng metric thế nào?
+### How Do Restarts Affect Metrics?
 
-Counter trong process có thể reset khi restart; backend cần xử lý reset đúng. Gauge có thể biến mất khi target ngừng scrape. Histogram cần aggregate đúng qua replicas. Event timeline có thể bị gap nếu buffer chưa ship. Khi đo restart incidents, kiểm tra exporter/process restart để tránh coi counter reset là giảm traffic hoặc error.
+In-process counters can reset on restart; the backend must handle resets properly. Gauges can disappear when targets stop being scraped. Histograms must be aggregated properly across replicas. Event timelines can have gaps if buffers have not been shipped. When measuring restart-related incidents, check exporter/process restarts to avoid misinterpreting a counter reset as a drop in traffic or errors.
 
-## 25. Dashboard và incident timeline
+## 25. Dashboards and Incident Timelines
 
-Một dashboard tốt không chỉ hiển thị con số mà còn cho phép truy ngược về event và nguồn.
+A good dashboard not only displays numbers, it also lets you trace back to events and sources.
 
-### Dashboard nên có
+### A Dashboard Should Include
 
-- metric name và definition version;
-- start/end boundary;
-- unit, aggregation và time window;
-- scope, filters và cohort;
+- metric name and definition version;
+- start/end boundaries;
+- unit, aggregation, and time window;
+- scope, filters, and cohort;
 - data freshness/last update;
 - coverage/missing data count;
-- source links và event IDs;
-- owner và contact;
-- annotation cho deploy, mitigation, failover và severity changes;
-- confidence/quality flags nếu có.
+- source links and event IDs;
+- owner and contact;
+- annotations for deploys, mitigations, failovers, and severity changes;
+- confidence/quality flags where applicable.
 
-### Incident timeline nên ghi
+### An Incident Timeline Should Record
 
-| Timestamp UTC | Event | Source | Confidence | Actor/owner | Reference |
+| Timestamp UTC | Event | Source | Confidence | Actor/Owner | Reference |
 | --- | --- | --- | --- | --- | --- |
 | 10:02:11 | First impact evidence | SLI backend | Verified | Observability | Event ID |
 | 10:03:00 | Alert fired | Alert manager | Verified | Monitor | Alert ID |
@@ -741,52 +741,52 @@ Một dashboard tốt không chỉ hiển thị con số mà còn cho phép truy
 | 10:29:00 | Business recovery verified | Business system | Verified | Business Owner | Reconciliation ID |
 | 10:35:00 | Resolved | Incident system | Verified | IC | Timeline event |
 
-Các mốc minh họa, không phải thứ tự bắt buộc. Nếu một timestamp estimated/unknown, hiển thị trạng thái đó thay vì trình bày như verified.
+These milestones are illustrative, not a mandatory order. If a timestamp is estimated or unknown, display that status instead of presenting it as verified.
 
-## 26. Tránh metric gaming và hành vi sai lệch
+## 26. Avoiding Metric Gaming and Distorted Behavior
 
-Metric trở thành mục tiêu có thể làm đội tối ưu con số thay vì kết quả.
+When a metric becomes a target, teams may optimize the number instead of the outcome.
 
-### Anti-pattern
+### Anti-Patterns
 
-- Đợi khai báo incident muộn để MTTR tính từ mốc muộn hơn.
-- Resolve incident ngay khi API xanh dù business backlog còn.
-- Chia một incident dài thành nhiều incident nhỏ để giảm duration.
-- Không khai báo incident hoặc severity thấp để tránh báo cáo.
-- Loại các incident thiếu timestamp khỏi denominator mà không công bố coverage.
-- Chỉ đo alert acknowledgement thay vì response thực tế.
-- Chọn time window ngắn để bỏ qua tail.
-- Dùng average để che một số incident rất dài.
-- Gắn nhãn “customer canceled” cho request thất bại để tăng success rate.
-- Thay metric definition giữa kỳ mà không versioning.
+- Waiting to declare an incident so MTTR starts from a later timestamp.
+- Resolving an incident as soon as the API turns green while business backlogs remain.
+- Splitting one long incident into several small incidents to reduce duration.
+- Failing to declare incidents or lowering severity to stay out of reports.
+- Dropping incidents with missing timestamps from the denominator without disclosing coverage.
+- Measuring only alert acknowledgement instead of actual response.
+- Picking short time windows to hide the tail.
+- Using averages to conceal a few very long incidents.
+- Labeling failed requests as "customer canceled" to inflate success rates.
+- Changing metric definitions mid-period without versioning.
 
-### Cách bảo vệ
+### Safeguards
 
-- Metric definition được review bởi Service/SRE/Incident Owner.
-- Audit timestamp changes và incident status changes.
-- Hiển thị coverage, count, distribution và cohort.
-- Dùng nhiều chỉ số cân bằng: technical, business, customer impact, quality.
-- Không gắn thưởng/phạt cá nhân trực tiếp vào một metric đơn lẻ.
-- Postmortem tập trung vào hệ thống, điều kiện và cơ hội cải tiến.
+- Have metric definitions reviewed by Service/SRE/Incident Owners.
+- Audit timestamp changes and incident status changes.
+- Display coverage, counts, distributions, and cohorts.
+- Use balanced metrics: technical, business, customer impact, and quality.
+- Never tie individual rewards or penalties directly to a single metric.
+- Keep postmortems focused on systems, conditions, and improvement opportunities.
 
-## 27. Data quality và confidence scoring
+## 27. Data Quality and Confidence Scoring
 
-Không phải event nào cũng có độ tin cậy như nhau. Có thể dùng quality flags:
+Not all events have equal reliability. You can use quality flags:
 
-| Flag | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
-| **Verified** | Có timestamp/event ID từ nguồn authoritative và audit được. |
-| **Corroborated** | Nhiều nguồn độc lập hỗ trợ cùng khoảng thời gian. |
-| **Estimated** | Ước lượng có phương pháp và khoảng sai số. |
-| **Unknown** | Không đủ bằng chứng. |
-| **Corrected** | Giá trị sửa có người, lý do và lịch sử. |
-| **Disputed** | Nguồn mâu thuẫn chưa giải quyết. |
+| **Verified** | Has an auditable timestamp/event ID from an authoritative source. |
+| **Corroborated** | Multiple independent sources support the same time window. |
+| **Estimated** | Estimated with a defined method and error margin. |
+| **Unknown** | Insufficient evidence. |
+| **Corrected** | Value edited with actor, reason, and history. |
+| **Disputed** | Unresolved conflict between sources. |
 
-Có thể báo tỷ lệ metric verified, estimated và unknown. Đừng tạo điểm số confidence giả chính xác nếu không có mô hình được định nghĩa. Ghi lý do confidence thấp: sampling gap, clock uncertainty, customer recollection, missing logs hoặc manual entry.
+You can report the percentage of verified, estimated, and unknown metrics. Do not invent pseudo-precise confidence scores without a defined model. Document reasons for low confidence: sampling gaps, clock uncertainty, customer recollection, missing logs, or manual entry.
 
-## 28. Ví dụ tính metric từ một incident
+## 28. Example Metric Calculations from an Incident
 
-Giả sử timeline đã xác minh:
+Assume a verified timeline:
 
 | Event | Timestamp |
 | --- | --- |
@@ -801,69 +801,69 @@ Giả sử timeline đã xác minh:
 | Service recovered | 10:25:00 |
 | Business recovered | 10:29:00 |
 | Incident resolved | 10:35:00 |
-| Incident closed | 2 ngày sau |
+| Incident closed | 2 days later |
 
-Từ các mốc này:
+From these milestones:
 
-- Detection delay theo impact observed = 1 phút.
-- Alert delivery latency = 5 giây.
-- Acknowledgement latency = 2 phút 55 giây.
-- Time to mitigate từ impact observed = 20 phút.
-- Time to service recovery từ impact observed = 23 phút.
-- Time to business recovery từ impact observed = 27 phút.
-- Incident response duration từ declared tới resolved = 27 phút.
-- Time to close từ declared tới closed dài hơn nhiều và đo quy trình hồ sơ.
+- Detection delay from impact observed = 1 minute.
+- Alert delivery latency = 5 seconds.
+- Acknowledgement latency = 2 minutes 55 seconds.
+- Time to mitigate from impact observed = 20 minutes.
+- Time to service recovery from impact observed = 23 minutes.
+- Time to business recovery from impact observed = 27 minutes.
+- Incident response duration from declared to resolved = 27 minutes.
+- Time to close from declared to closed is much longer and measures administrative record handling.
 
-Nếu impact thực sự bắt đầu trước 10:00 nhưng chỉ biết nằm trong khoảng 10:00–10:02, detection delay chính xác chưa biết. Cần ghi interval/estimate; không gọi 1 phút là thời gian phát hiện chính xác tuyệt đối.
+If impact actually began before 10:00—or is only known to fall between 10:00 and 10:02—the exact detection delay is unknown. Record the interval/estimate; do not claim 1 minute is an exact detection time.
 
-## 29. Ví dụ: hai MTTR khác nhau nhưng đều hợp lệ
+## 29. Example: Two Different MTTRs, Both Valid
 
-Incident bắt đầu 09:00:
+Incident starts at 09:00:
 - mitigation verified 09:15;
 - service recovered 09:22;
 - business recovery verified 10:05;
 - incident resolved 10:20.
 
-Các metric có thể là:
-- time to mitigate: 15 phút;
-- time to service restore: 22 phút;
-- time to business recover: 65 phút;
-- incident response duration nếu declared lúc 09:08: 72 phút.
+Possible metrics:
+- time to mitigate: 15 minutes;
+- time to service restore: 22 minutes;
+- time to business recover: 65 minutes;
+- incident response duration if declared at 09:08: 72 minutes.
 
-Báo cáo chỉ ghi “MTTR = 22 phút” sẽ che mất 43 phút business recovery còn lại. Báo cáo chỉ ghi “MTTR = 72 phút” lại không cho biết service đã được restore sớm hơn. Dùng tên đầy đủ và end boundary để tránh nhập nhằng.
+Reporting only "MTTR = 22 minutes" hides the remaining 43 minutes of business recovery. Reporting only "MTTR = 72 minutes" hides the fact that the service was restored much earlier. Use full names and explicit end boundaries to eliminate ambiguity.
 
-## 30. Incident có nhiều đợt impact và recovery
+## 30. Incidents with Multiple Waves of Impact and Recovery
 
-Một incident có thể giảm tác động, tái phát, rồi phục hồi cuối cùng. Ví dụ:
-- 10:00 impact bắt đầu;
-- 10:20 mitigation giảm lỗi;
-- 10:35 lỗi tái phát ở một region;
-- 10:50 mitigation thứ hai;
+An incident may have impact drop, recur, and then finally recover. Example:
+- 10:00 impact begins;
+- 10:20 mitigation reduces errors;
+- 10:35 errors recur in one region;
+- 10:50 second mitigation;
 - 11:10 service recovery;
 - 11:30 business recovery.
 
-Metric có thể cần:
+Metrics may need:
 - first impact start;
 - first mitigation verified;
 - recurrence count/duration;
 - final service recovery;
 - final business recovery;
-- total impacted minutes, tính hợp nhất các khoảng impact để tránh đếm overlap hai lần.
+- total impacted minutes, computed as the union of impact intervals to avoid double-counting overlaps.
 
-Không chọn mitigation đầu tiên làm end của “time to recover” nếu tác động tái phát. Giữ event episodes để phân tích recurrence.
+Do not pick the first mitigation as the end of "time to recover" if impact recurred. Preserve event episodes to analyze recurrence.
 
-## 31. Source hierarchy cho các chỉ số phổ biến
+## 31. Source Hierarchy for Common Metrics
 
-| Metric | Primary source | Corroborating source |
+| Metric | Primary Source | Corroborating Source |
 | --- | --- | --- |
-| Impact start | SLI/business transaction evidence | Synthetic, customer report, logs |
+| Impact start | SLI/business transaction evidence | Synthetic checks, customer reports, logs |
 | Detection | Monitor/alert event | Incident timeline |
 | Alert delivery | On-call notification audit | Routing logs |
 | Acknowledgement | On-call platform ack event | Responder timeline |
 | Declaration | Incident system audit | Bridge/timeline |
 | Mitigation executed | Change/deployment audit | Operator timeline |
 | Mitigation verified | SLI + synthetic/business evidence | Incident timeline |
-| Service recovery | SLI/SLO backend | Synthetic, service owner |
+| Service recovery | SLI/SLO backend | Synthetic checks, service owner |
 | Business recovery | Business system/source of truth | Business owner confirmation |
 | Resolution | Incident system | IC decision/timeline |
 | Closure | Incident system audit | Postmortem workflow |
@@ -871,32 +871,32 @@ Không chọn mitigation đầu tiên làm end của “time to recover” nếu
 | Financial reconciliation | Authoritative ledger/provider | Payments/Finance owner |
 | Customer impact | Privacy-safe user/transaction cohort | Support records |
 
-Source hierarchy là lựa chọn theo semantics và governance, không phải thứ tự tuyệt đối. Nếu primary source lỗi hoặc thiếu, ghi fallback source và quality flag.
+Source hierarchy is a semantic and governance choice, not an absolute ranking. If the primary source fails or is missing, record the fallback source and a quality flag.
 
-## 32. Governance: ai định nghĩa, ai xác nhận và ai được sửa?
+## 32. Governance: Who Defines, Who Confirms, and Who Can Edit?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Metric owner** | Định nghĩa câu hỏi, công thức, scope, boundary và version. |
-| **Source owner** | Bảo đảm event schema, timestamp, retention và access. |
-| **Service/SRE owner** | Xác nhận SLI/SLO, service boundary và operational interpretation. |
-| **Incident Manager/IC** | Xác nhận incident timeline events theo process. |
-| **Business/Data Owner** | Xác nhận business start/end và data outcome. |
-| **Observability/Data Engineering** | Pipeline, normalization, deduplication, late events và quality. |
-| **Reviewer** | Review metric contract và thay đổi định nghĩa. |
-| **Report consumer** | Dùng metric theo scope/limitations đã công bố. |
+| **Metric owner** | Defines the question, formula, scope, boundaries, and version. |
+| **Source owner** | Ensures event schema, timestamps, retention, and access. |
+| **Service/SRE owner** | Confirms SLI/SLO, service boundaries, and operational interpretation. |
+| **Incident Manager/IC** | Confirms incident timeline events per process. |
+| **Business/Data Owner** | Confirms business start/end and data outcomes. |
+| **Observability/Data Engineering** | Pipeline, normalization, deduplication, late events, and quality. |
+| **Reviewer** | Reviews metric contracts and definition changes. |
+| **Report consumer** | Uses metrics within published scope and limitations. |
 
-Mọi correction của incident timestamp nên có:
-- old value và new value;
+Every incident timestamp correction should include:
+- old value and new value;
 - source/reference;
 - reason;
 - actor/approver;
-- changed_at;
-- metric definition version chịu ảnh hưởng.
+- `changed_at`;
+- affected metric definition versions.
 
-Không sửa timestamp lịch sử trực tiếp trong database mà không audit.
+Never edit historical timestamps directly in the database without an audit trail.
 
-## 33. Mẫu metric catalog cho incident management
+## 33. Sample Metric Catalog for Incident Management
 
 ~~~yaml
 metrics:
@@ -958,143 +958,143 @@ metrics:
     timezone: "UTC"
 ~~~
 
-Mẫu catalog có thể được mở rộng theo công nghệ. Không đưa credential, raw customer identifiers hoặc dữ liệu nhạy cảm vào metric definition.
+This catalog template can be expanded to fit specific technologies. Never include credentials, raw customer identifiers, or sensitive data in metric definitions.
 
-## 34. Bài tập thực hành
+## 34. Practical Exercises
 
-### Bài tập A — Chọn start boundary
+### Exercise A — Choosing the Start Boundary
 
-Probe cuối cùng thành công lúc 10:00, probe đầu tiên fail lúc 10:01, alert fired lúc 10:02, khách hàng báo lúc 10:05. Bạn ghi impact start là thời điểm nào?
+The last successful probe was at 10:00, the first failing probe was at 10:01, the alert fired at 10:02, and a customer reported the issue at 10:05. What do you record as impact start?
 
-*Gợi ý:* Impact start nằm trong khoảng 10:00–10:01 nếu probe đại diện và cadence đúng. Alert fired là detection event; customer report là một detection source khác. Ghi uncertainty thay vì khẳng định start chính xác.
+*Hint:* Impact start lies within 10:00–10:01 if the probe is representative and its cadence is accurate. Alert fired is a detection event; customer report is another detection source. Record the uncertainty instead of asserting an exact start timestamp.
 
-### Bài tập B — MTTA hay response time?
+### Exercise B — MTTA or Response Time?
 
-On-call nhận notification lúc 11:00, mở dashboard lúc 11:01, acknowledge lúc 11:04, Incident Commander được gọi lúc 11:06. Có những metric nào?
+On-call receives a notification at 11:00, opens the dashboard at 11:01, acknowledges at 11:04, and the Incident Commander is paged at 11:06. What metrics exist here?
 
-*Gợi ý:* Notification delivery, first investigation action nếu có event đáng tin, acknowledgement latency, incident escalation/engagement. Không gộp chúng.
+*Hint:* Notification delivery, first investigation action (if reliably logged), acknowledgement latency, and incident escalation/engagement. Do not merge them.
 
-### Bài tập C — Mitigation hay recovery?
+### Exercise C — Mitigation or Recovery?
 
-Traffic được chuyển sang region khác lúc 12:10. Error rate giảm lúc 12:13, synthetic pass liên tục tới 12:18, business transactions ổn định lúc 12:25. End time nào dùng?
+Traffic is shifted to another region at 12:10. Error rate drops at 12:13, synthetic checks pass continuously until 12:18, and business transactions stabilize at 12:25. Which end time is used?
 
-*Gợi ý:* 12:10 là mitigation applied; 12:18 có thể là mitigation/service verification theo window; 12:25 là business recovery nếu business evidence xác nhận.
+*Hint:* 12:10 is mitigation applied; 12:18 may be mitigation/service verification per window; 12:25 is business recovery if confirmed by business evidence.
 
-### Bài tập D — Event đến trễ
+### Exercise D — Late-Arriving Event
 
-Alert fired 09:05 nhưng collector chỉ ingest lúc 09:12. Nên dùng timestamp nào cho detection và metric nào dùng ingest time?
+An alert fires at 09:05, but the collector only ingests it at 09:12. Which timestamp is used for detection, and which metric uses ingest time?
 
-*Gợi ý:* Detection theo fired/observed event time; pipeline ingestion lag = ingest time − event time.
+*Hint:* Detection uses fired/observed event time; pipeline ingestion lag = ingest time − event time.
 
-### Bài tập E — Incident qua tháng
+### Exercise E — Incident Spanning Months
 
-Incident bắt đầu 31/03 23:50 UTC, service recovery 01/04 00:20 UTC, business recovery 01/04 02:00 UTC. Báo cáo tháng nào nhận incident count và impact minutes?
+An incident starts Mar 31 23:50 UTC, service recovers Apr 1 00:20 UTC, and business recovers Apr 1 02:00 UTC. Which month receives the incident count and impact minutes?
 
-*Gợi ý:* Metric contract quyết định incident count theo start/declaration/resolution month; impact minutes có thể phân bổ theo từng calendar window. Công bố quy tắc.
+*Hint:* The metric contract decides whether incident count follows start, declaration, or resolution month; impact minutes can be allocated across each calendar window. Publish the rule.
 
-### Bài tập F — MTTR giảm nhưng business outcome xấu
+### Exercise F — MTTR Drops While Business Outcomes Worsen
 
-Đội giảm MTTR từ 40 xuống 15 phút bằng cách resolve incident khi API xanh; backlog và payment pending tăng. Đây có phải cải thiện?
+A team reduces MTTR from 40 to 15 minutes by resolving incidents as soon as the API is green; backlogs and pending payments grow. Is this an improvement?
 
-*Gợi ý:* Không thể kết luận chỉ từ MTTR. So service restore với business recovery, pending/unknown, duplicate, customer impact và closure quality.
+*Hint:* You cannot conclude improvement from MTTR alone. Compare service restore with business recovery, pending/unknown counts, duplicates, customer impact, and closure quality.
 
-### Bài tập G — Game Day 30 phút
+### Exercise G — 30-Minute Game Day
 
-Phân vai IC, SRE, On-call, Observability, Business Owner, Data Owner và Scribe. Người hướng dẫn đưa inject:
-1. **Phút 0:** synthetic journey bắt đầu fail nhưng aggregate error rate vẫn thấp.
-2. **Phút 4:** alert firing và ingestion timestamps lệch 90 giây.
-3. **Phút 8:** on-call mở dashboard nhưng chưa acknowledge.
-4. **Phút 12:** incident được khai báo; timeline thiếu impact start.
-5. **Phút 16:** mitigation command đã chạy, nhưng chưa có verification window.
-6. **Phút 20:** service SLI phục hồi; business queue còn pending.
-7. **Phút 24:** hai dashboard báo MTTR khác nhau vì end boundary khác.
-8. **Phút 27:** Business Owner xác nhận cohort chính đã phục hồi, một cohort nhỏ còn unknown.
-9. **Phút 30:** nhóm phải công bố metric values, confidence, coverage, definitions và next action.
+Assign roles: IC, SRE, On-call, Observability, Business Owner, Data Owner, and Scribe. The facilitator introduces injects:
+1. **Minute 0:** Synthetic journeys begin failing, but aggregate error rate remains low.
+2. **Minute 4:** Alert firing and ingestion timestamps differ by 90 seconds.
+3. **Minute 8:** On-call opens the dashboard without acknowledging.
+4. **Minute 12:** Incident is declared; timeline is missing impact start.
+5. **Minute 16:** Mitigation command has been executed, but no verification window exists yet.
+6. **Minute 20:** Service SLI recovers; business queue still has pending items.
+7. **Minute 24:** Two dashboards report different MTTRs due to different end boundaries.
+8. **Minute 27:** Business Owner confirms the primary cohort recovered, while a small cohort remains unknown.
+9. **Minute 30:** The team must publish metric values, confidence, coverage, definitions, and next actions.
 
-Đánh giá: nhóm có phân biệt event time/ingestion time, impact/detection/ack, mitigation/recovery/business recovery và unknown/estimated không?
+Evaluation: did the team distinguish event time/ingestion time, impact/detection/ack, mitigation/recovery/business recovery, and unknown/estimated states?
 
-## 35. Checklist trước khi công bố một metric
+## 35. Pre-Publication Checklist for a Metric
 
 ### Definition
 
-- [ ] Tên metric và câu hỏi rõ ràng.
-- [ ] Grain/population/scope được xác định.
-- [ ] Start/end boundary là event cụ thể, không mơ hồ.
-- [ ] Công thức, đơn vị, aggregation và window được ghi.
-- [ ] Denominator và exclusions có lý do.
-- [ ] Metric definition có version/effective date.
+- [ ] Metric name and question are clear.
+- [ ] Grain/population/scope are defined.
+- [ ] Start/end boundaries are specific events, not ambiguous.
+- [ ] Formula, unit, aggregation, and window are documented.
+- [ ] Denominator and exclusions are justified.
+- [ ] Metric definition has a version/effective date.
 
 ### Data
 
-- [ ] Source of truth cho từng event/field được nêu.
-- [ ] Event time và ingestion time được phân biệt.
-- [ ] UTC/timezone, clock accuracy và precision được kiểm tra.
-- [ ] Duplicate, late, out-of-order và missing data có quy tắc.
-- [ ] Estimated/unknown/corrected có quality flags.
-- [ ] Coverage và count được báo cùng aggregate.
+- [ ] Source of truth for each event/field is specified.
+- [ ] Event time and ingestion time are distinguished.
+- [ ] UTC/timezone, clock accuracy, and precision are checked.
+- [ ] Rules exist for duplicate, late, out-of-order, and missing data.
+- [ ] Estimated/unknown/corrected values carry quality flags.
+- [ ] Coverage and counts are reported alongside aggregates.
 
 ### Interpretation
 
-- [ ] Không gộp detected, acknowledged, mitigation và recovery.
-- [ ] Không nhầm service recovery với business recovery.
-- [ ] Mean đi kèm median/percentile và distribution khi phù hợp.
-- [ ] Cohort/SEV/service boundaries được so sánh công bằng.
-- [ ] Metric limitations và owner được hiển thị.
-- [ ] Không dùng một metric đơn lẻ để đánh giá cá nhân hoặc tuyên bố thành công.
+- [ ] Detected, acknowledged, mitigated, and recovered are not conflated.
+- [ ] Service recovery is not confused with business recovery.
+- [ ] Mean is accompanied by median/percentiles and distributions where appropriate.
+- [ ] Cohort/SEV/service boundaries are compared fairly.
+- [ ] Metric limitations and owner are displayed.
+- [ ] No single metric is used to evaluate individuals or declare success.
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Proper Practice |
 | --- | --- | --- |
-| MTTR không có expansion/boundary. | Đội khác nhau tính khác nhau. | Dùng tên đầy đủ và metric contract. |
-| Dùng incident declared làm impact start. | Bỏ qua thời gian tác động trước khi khai báo. | Đo impact onset riêng. |
-| Dùng command executed làm mitigation end. | Đánh giá mitigation sớm hơn thực tế. | Dùng mitigation verified. |
-| Dùng Pod Ready làm business recovery. | Che backlog/data/transaction lỗi. | Business journey và reconciliation. |
-| Dùng ingestion time làm event time. | Pipeline lag bị tính nhầm thành detection delay. | Lưu cả hai timestamp. |
-| Thay missing timestamp bằng 0. | Làm metric sai và bias. | Unknown/missing riêng, báo coverage. |
-| Chỉ báo mean. | Outlier và tail bị che. | Median, p90/p95, count, distribution. |
-| Không định nghĩa denominator. | Tỷ lệ không thể so sánh. | Ghi eligible population và exclusions. |
-| Trộn alert-level với incident-level. | Count và duration sai grain. | Chọn grain trước khi tính. |
-| Sửa lịch sử không audit. | Mất khả năng giải thích báo cáo. | Correction event và versioned definition. |
-| Chỉ xem aggregate. | Cohort nhỏ vẫn lỗi. | Segment theo impact-relevant dimensions. |
-| Đổi định nghĩa giữa kỳ. | Trend giả và báo cáo lịch sử lệch. | Version metric và ghi effective date. |
+| MTTR without expansion/boundaries. | Different teams calculate differently. | Use full name and metric contract. |
+| Using incident declared as impact start. | Ignores impact duration prior to declaration. | Measure impact onset separately. |
+| Using command executed as mitigation end. | Assesses mitigation earlier than reality. | Use mitigation verified. |
+| Using Pod Ready as business recovery. | Masks backlog/data/transaction failures. | Verify business journeys and reconciliation. |
+| Using ingestion time as event time. | Pipeline lag is miscounted as detection delay. | Store both timestamps. |
+| Replacing missing timestamps with 0. | Distorts and biases metrics. | Separate unknown/missing and report coverage. |
+| Reporting only the mean. | Outliers and tails are hidden. | Median, p90/p95, count, distribution. |
+| Not defining the denominator. | Rates cannot be compared. | Document eligible population and exclusions. |
+| Mixing alert-level with incident-level. | Wrong grain for counts and durations. | Choose grain before computing. |
+| Editing history without audit. | Reports lose explainability. | Correction events and versioned definitions. |
+| Looking only at aggregates. | Small cohorts remain broken. | Segment along impact-relevant dimensions. |
+| Changing definitions mid-period. | Artificial trends and skewed history. | Version metrics and record effective dates. |
 
-## 37. Postmortem và cải tiến metric system
+## 37. Postmortems and Improving the Metric System
 
-Postmortem nên hỏi không chỉ “MTTD/MTTR là bao nhiêu?” mà còn “timestamp nào đáng tin, điều gì chưa được đo, và metric có phản ánh đúng trải nghiệm người dùng không?”
+Postmortems should ask not only "What were MTTD and MTTR?" but also "Which timestamps are reliable, what was not measured, and do the metrics reflect real user experience?"
 
-### Câu hỏi hậu kiểm
+### Post-Incident Review Questions
 
-1. Impact start được xác định từ evidence nào?
-2. Detection event là observed, alert fired hay customer report?
-3. Alert delivery và acknowledgement có bị gộp không?
-4. Mitigation applied có được phân biệt với mitigation verified?
-5. Service recovery và business recovery có timestamp riêng?
-6. Nguồn dữ liệu có clock skew, ingestion lag, sampling hoặc retention gap?
-7. Denominator, grain và cohort có đúng?
-8. Event duplicate/late/out-of-order có làm lệch timeline?
-9. Missing/estimated timestamps có được công bố?
-10. Metric definition có được version hóa và owner review?
-11. Dashboard có thể truy ngược về evidence/event IDs?
-12. Metric có tạo động lực khai báo/resolve sai thời điểm?
-13. Có business KPI/data integrity measure đi kèm technical SLI?
-14. Corrective action có owner, deadline và test?
+1. What evidence established impact start?
+2. Was the detection event observed, alert fired, or a customer report?
+3. Were alert delivery and acknowledgement merged?
+4. Was mitigation applied distinguished from mitigation verified?
+5. Do service recovery and business recovery have separate timestamps?
+6. Did data sources have clock skew, ingestion lag, sampling, or retention gaps?
+7. Were the denominator, grain, and cohort right?
+8. Did duplicate/late/out-of-order events distort the timeline?
+9. Were missing/estimated timestamps disclosed?
+10. Are metric definitions versioned and reviewed by owners?
+11. Can the dashboard trace back to evidence/event IDs?
+12. Did metrics incentivize declaring or resolving at the wrong time?
+13. Are business KPIs/data integrity measures paired with technical SLIs?
+14. Do corrective actions have owners, deadlines, and tests?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Không biết impact start chính xác. | Synthetic cadence và business event instrumentation. | Game Day với impact giữa hai probe. |
-| Alert ingest trễ. | Theo dõi event-to-ingest latency. | Inject collector backlog. |
-| MTTA bị nhầm với response. | Tách delivered/ack/first action. | Tabletop on-call flow. |
-| Mitigation time kết thúc quá sớm. | Yêu cầu verification event/window. | Test mitigation command chạy nhưng không hiệu quả. |
-| Business recovery thiếu timestamp. | Business owner verification event. | Payment/queue reconciliation drill. |
-| Denominator không thống nhất. | Versioned eligible-event definition. | So dashboard với raw sample. |
-| Late/duplicate event gây timeline sai. | Event IDs, watermark, dedupe và correction audit. | Replay event out of order. |
-| Metric không có owner. | Metric catalog/RACI. | Review hàng quý và sign-off. |
+| Exact impact start unknown. | Synthetic cadence and business event instrumentation. | Game Day with impact between two probes. |
+| Alert ingestion delayed. | Monitor event-to-ingest latency. | Inject collector backlog. |
+| MTTA confused with response. | Separate delivered/ack/first action. | On-call flow tabletop. |
+| Mitigation time ended too early. | Require verification event/window. | Test mitigation command running without effect. |
+| Business recovery missing timestamp. | Business owner verification event. | Payment/queue reconciliation drill. |
+| Inconsistent denominator. | Versioned eligible-event definition. | Reconcile dashboard against raw sample. |
+| Late/duplicate events skewed timeline. | Event IDs, watermarks, dedupe, and correction audit. | Replay out-of-order events. |
+| Metric has no owner. | Metric catalog/RACI. | Quarterly review and sign-off. |
 
-Mỗi action cần owner, deadline, tiêu chí hoàn thành và phép thử lại. Không đổ lỗi cho người nhập timestamp muộn; hãy cải thiện event model, automation, source ownership, clock sync và quy trình correction.
+Every action needs an owner, deadline, completion criteria, and retest. Do not blame people for entering timestamps late; improve the event model, automation, source ownership, clock sync, and correction workflow.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một chỉ số chỉ đáng tin khi start, end, denominator, scope và source of truth được định nghĩa rõ.** Phân biệt impact began, detected, acknowledged, declared, mitigation applied/verified, service recovered, business recovered, resolved và closed. Lưu event time riêng với observed, ingestion, processing và report time; chuẩn hóa UTC nhưng giữ raw timestamp, kiểm tra clock skew, precision và timezone. Dùng nguồn phù hợp cho từng event: monitoring cho SLI, alert manager cho delivery/ack, incident system cho declare/resolve, change audit cho action, business source of truth cho outcome. Xử lý late/duplicate/missing/estimated data minh bạch; báo coverage và confidence. Không gộp MTTR Restore với MTTR Resolve, không thay business recovery bằng Pod Ready và không dùng một metric đơn lẻ để đánh giá cá nhân. **Metric contract có owner, version, audit và giới hạn diễn giải giúp incident review công bằng, dashboard nhất quán và cải tiến vận hành dựa trên bằng chứng.**
+**A metric is only trustworthy when its start, end, denominator, scope, and source of truth are clearly defined.** Distinguish impact began, detected, acknowledged, declared, mitigation applied/verified, service recovered, business recovered, resolved, and closed. Store event time separately from observed, ingestion, processing, and report time; normalize to UTC while preserving raw timestamps, and verify clock skew, precision, and timezones. Use the right source for each event: monitoring for SLIs, alert manager for delivery/ack, incident system for declare/resolve, change audit for actions, and business sources of truth for outcomes. Handle late/duplicate/missing/estimated data transparently; report coverage and confidence. Never conflate MTTR Restore with MTTR Resolve, never substitute Pod Ready for business recovery, and never use a single metric to evaluate individuals. **A metric contract with an owner, version, audit trail, and clear interpretation limits enables fair incident reviews, consistent dashboards, and evidence-based operational improvements.**

@@ -1,36 +1,36 @@
-# Triển khai trên một host
+# Single-Host Deployment
 
-## Chuẩn bị host, runtime, registry và quyền thực thi
+## Preparing the Host, Runtime, Registry, and Execution Permissions
 
-Một Docker Compose file có thể hợp lệ nhưng triển khai thất bại trên máy chủ: Docker Engine chưa chạy, CLI chọn nhầm Docker context, image không có ở registry, tài khoản deploy thiếu quyền, host hết disk, cổng host đã bị chiếm hoặc ứng dụng thiếu secrets. Ngay cả khi **docker compose up -d** báo thành công, container vẫn có thể unhealthy, kết nối Redis/PostgreSQL thất bại hoặc dữ liệu chưa được backup.
+A Docker Compose file can be valid yet fail to deploy on a server: Docker Engine is not running, the CLI selected the wrong Docker context, the image is missing from the registry, the deploy account lacks permissions, the host is out of disk space, the host port is already taken, or the application lacks secrets. Even when **docker compose up -d** reports success, containers can still be unhealthy, Redis/PostgreSQL connections can fail, or data may remain unbacked up.
 
-Bài thuộc chương **Triển khai trên một host** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets, dữ liệu bền vững và xử lý sự cố. Bài này tập trung vào **bốn lớp tiền triển khai**: **host**, **runtime**, **registry** và **quyền thực thi**, rồi kiểm chứng chúng qua một stack Compose có thể tái tạo.
+This lesson belongs to the **Single-Host Deployment** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches how to declare and operate multi-container stacks with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, persistent data, and troubleshooting. This lesson focuses on **four pre-deployment layers**: **host**, **runtime**, **registry**, and **execution permissions**, then verifies them through a reproducible Compose stack.
 
-> **Quy tắc:** Xác minh đúng **host → Engine/context → Compose model → registry image → quyền thao tác → health/smoke và dữ liệu**. Một lệnh CLI thành công không thể thay thế toàn bộ những bằng chứng đó.
+> **Rule:** Properly verify **host → Engine/context → Compose model → registry image → execution permissions → health/smoke and data**. A single succeeding CLI command cannot replace all of that evidence.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Kiểm kê OS, kiến trúc CPU, CPU/RAM/disk, network, clock và tài nguyên host trước deploy.
-2. Phân biệt Docker CLI, Docker Engine/daemon, Compose v2 plugin và Docker context.
-3. Chẩn đoán lỗi CLI có sẵn nhưng daemon chưa chạy, socket bị từ chối hoặc context trỏ sai host.
-4. Đánh giá quyền rootful/rootless, docker group, sudo, Docker socket và CI deploy identity.
-5. Xác thực private registry, phân biệt image tag với digest, kiểm tra quyền pull và kiến trúc.
-6. Tách build/test/push trong CI khỏi pull/up trên deploy host.
-7. Chuẩn bị Compose project với image từ local build hoặc registry mà không lưu token trong YAML.
-8. Triển khai lab Python API + Redis + Nginx gateway, healthchecks, network DNS và named volume.
-9. Kiểm tra cấu hình, container/image, logs, health và smoke từ đúng host.
-10. Lập runbook go/no-go về backup, TLS, firewall, secrets, rollout và rollback.
+1. Inventory OS, CPU architecture, CPU/RAM/disk, network, clock, and host resources before deployment.
+2. Distinguish between Docker CLI, Docker Engine/daemon, Compose v2 plugin, and Docker context.
+3. Diagnose errors where the CLI is present but the daemon is not running, socket access is denied, or context points to the wrong host.
+4. Evaluate rootful/rootless privileges, docker group, sudo, Docker socket, and CI deploy identities.
+5. Authenticate to a private registry, distinguish image tags from digests, and check pull permissions and platform architecture.
+6. Separate build/test/push in CI from pull/up on the deploy host.
+7. Prepare a Compose project with images from local builds or a registry without storing tokens in YAML.
+8. Deploy a Python API + Redis + Nginx gateway lab with healthchecks, network DNS, and a named volume.
+9. Inspect configuration, containers/images, logs, health, and smoke tests from the right host.
+10. Create a go/no-go runbook covering backups, TLS, firewall, secrets, rollout, and rollback.
 
-### 2. Mô hình triển khai trên một host
+### 2. Single-Host Deployment Model
 
 ~~~mermaid
 flowchart LR
     Source["Source + CI build/test"] --> Image["Image tag + digest"]
-    Image --> Registry["Registry public/private"]
-    Registry -->|"docker pull"| Engine["Docker Engine trên host"]
-    Operator["Operator/CI được ủy quyền"] --> CLI["Docker CLI + Compose v2"]
+    Image --> Registry["Public/private registry"]
+    Registry -->|"docker pull"| Engine["Docker Engine on host"]
+    Operator["Authorized operator/CI"] --> CLI["Docker CLI + Compose v2"]
     CLI --> Engine
     Engine --> Network["Compose network"]
     Network --> Gateway["gateway: Nginx"]
@@ -40,22 +40,22 @@ flowchart LR
     Host["Host OS/disk/RAM/network"] --> Engine
 ~~~
 
-Stack trên **một host** phụ thuộc chung vào máy đó. Nếu host hoặc disk hỏng, mọi service và volumes tại host đều có thể bị ảnh hưởng. Docker Compose không tự cung cấp high availability đa host.
+A stack on **a single host** shares dependency on that machine. If the host or disk fails, all services and volumes on that host can be affected. Docker Compose does not inherently provide multi-host high availability.
 
-| Lớp | Câu hỏi quan trọng | Bằng chứng |
+| Layer | Key Question | Evidence |
 |---|---|---|
-| Host | OS/arch, dung lượng, network và đồng hồ đã sẵn sàng? | uname, df, free, firewall |
-| Runtime | Daemon có chạy và có tương thích CLI/plugin? | docker version/info |
-| Context | CLI điều khiển daemon nào? | docker context show/ls |
-| Artifact | Image nào được duyệt, có đúng digest/platform? | pull/inspect/manifest |
-| Quyền | Ai được SSH, gọi Docker, pull registry, đọc secret? | id, groups, policy |
-| Compose | File set, service, port, network và volume nào hiệu lực? | docker compose config |
-| Ứng dụng | Cache/API/gateway đã healthy và có smoke test? | ps, logs, curl |
-| Dữ liệu | Named volume có backup/restore plan? | volume inventory, backup ID |
+| Host | Are OS/arch, disk capacity, network, and clock ready? | uname, df, free, firewall |
+| Runtime | Is the daemon running and compatible with CLI/plugin? | docker version/info |
+| Context | Which daemon is the CLI controlling? | docker context show/ls |
+| Artifact | Which image is approved, with right digest/platform? | pull/inspect/manifest |
+| Permissions | Who can SSH, invoke Docker, pull from registry, read secrets? | id, groups, policy |
+| Compose | Which file set, services, ports, networks, and volumes are active? | docker compose config |
+| Application | Are cache/API/gateway healthy and smoke-tested? | ps, logs, curl |
+| Data | Do named volumes have a backup/restore plan? | volume inventory, backup ID |
 
-### 3. Kiểm kê OS, kiến trúc và user
+### 3. Inventorying OS, Architecture, and Users
 
-Trên Linux host được phép quản trị:
+On an authorized Linux host:
 
 ~~~bash
 uname -a
@@ -65,19 +65,19 @@ date -u
 id
 ~~~
 
-Ghi lại:
+Record:
 
-- **Distro/release** được Docker Engine và security support phù hợp.
-- **CPU arch** như amd64/x86_64 hoặc arm64/aarch64; image registry phải có platform phù hợp.
-- **Clock/NTP** đúng cho TLS certificates, log correlation và token expiration.
-- **Host identity** là VM nào, bare metal hay Docker Desktop Linux VM.
-- **User identity** thực hiện deploy và cơ chế cấp quyền Docker/SSH của họ.
+- **Distro/release** supported by Docker Engine with appropriate security support.
+- **CPU arch** such as amd64/x86_64 or arm64/aarch64; registry images must provide the matching platform.
+- **Clock/NTP** accuracy for TLS certificates, log correlation, and token expiration.
+- **Host identity**: whether it is a VM, bare metal, or Docker Desktop Linux VM.
+- **User identity** performing the deploy and their Docker/SSH privilege mechanism.
 
-Nếu host là Docker Desktop/WSL, daemon có thể nằm trong Linux VM với cấp phát RAM/disk riêng; các lệnh của hệ điều hành desktop không nhất thiết mô tả đúng data-root của daemon.
+If the host is Docker Desktop/WSL, the daemon may reside inside a Linux VM with its own RAM/disk allocations; desktop OS commands do not necessarily reflect the daemon's data-root.
 
-### 4. CPU, RAM, disk và lưu trữ
+### 4. CPU, RAM, Disk, and Storage
 
-Lệnh quan sát trên Linux:
+Inspection commands on Linux:
 
 ~~~bash
 free -h
@@ -86,7 +86,7 @@ df -i
 nproc
 ~~~
 
-Khi Docker chạy:
+When Docker is running:
 
 ~~~bash
 docker info --format '{{.DockerRootDir}}'
@@ -94,32 +94,32 @@ docker system df
 docker volume ls
 ~~~
 
-Không mặc định data-root là **/var/lib/docker**: rootless Docker hoặc cấu hình riêng có thể dùng đường dẫn khác.
+Do not assume data-root is **/var/lib/docker**: rootless Docker or custom configurations may use a different path.
 
 ~~~text
-Host storage cần tính:
-- Image hiện tại và image mới
-- Image cũ cần giữ cho rollback
-- Container writable layers và logs
-- Named volumes của database/cache
-- Build cache nếu host cũng build
-- Backup staging và khoảng trống dự phòng
+Host storage must account for:
+- Current images and new images
+- Previous images kept for rollback
+- Container writable layers and logs
+- Database/cache named volumes
+- Build cache if the host also builds
+- Backup staging and headroom buffer
 ~~~
 
-Ví dụ nếu image mới 1 GiB, logs 500 MiB và database dự kiến tăng nhanh nhưng disk chỉ còn 300 MiB, chưa nên deploy. **Không dùng docker system prune -a --volumes để chữa cháy**: đó có thể xóa dữ liệu, artifact hoặc khả năng rollback. Kiểm kê và dọn đúng tài nguyên.
+For example, if a new image is 1 GiB, logs are 500 MiB, and the database is expected to grow quickly while only 300 MiB of disk remains, do not deploy yet. **Do not use docker system prune -a --volumes as an emergency fix**: it can delete data, artifacts, or rollback capability. Inventory and clean only specific resources.
 
-CPU/RAM phải tính tải cực đại của cả gateway, API, Redis/database và OS, không lấy mức tiêu thụ lúc rảnh làm bằng chứng đủ tài nguyên production.
+CPU/RAM sizing must account for peak load across the gateway, API, Redis/database, and OS—not idle consumption as proof of production capacity.
 
-### 5. Network, cổng host và firewall
+### 5. Network, Host Ports, and Firewall
 
-Trước khi chạy, xác định:
+Before running, determine:
 
-- **Inbound**: dịch vụ cần chỉ ở localhost/VPN hay phục vụ Internet qua HTTPS?
-- **Outbound**: host có truy cập DNS, registry, monitoring, backup storage và NTP?
-- **Service DNS**: API có gọi Redis bằng **cache:6379** trong Compose network?
-- **Port conflicts**: port 80/443 hoặc port của gateway đã bị process khác giữ?
-- **TLS**: ai quản lý certificate, trust chain và renewal?
-- **Firewall**: cloud security group và firewall trong host có đúng quy tắc?
+- **Inbound**: should the service stay on localhost/VPN or serve the Internet via HTTPS?
+- **Outbound**: can the host reach DNS, registry, monitoring, backup storage, and NTP?
+- **Service DNS**: does the API call Redis using **cache:6379** inside the Compose network?
+- **Port conflicts**: are port 80/443 or the gateway port already bound by another process?
+- **TLS**: who manages certificates, trust chains, and renewal?
+- **Firewall**: are cloud security groups and host firewalls configured with the right rules?
 
 ~~~bash
 ip address
@@ -128,20 +128,20 @@ ss -lnt
 getent hosts registry-1.docker.io
 ~~~
 
-Không phải Linux tối giản nào cũng cài sẵn các công cụ này; dùng công cụ tương đương của distro khi cần.
+Not all minimal Linux distributions include these tools; use equivalent distro tools where needed.
 
-**Không publish Redis 6379 hoặc PostgreSQL 5432 ra Internet chỉ để app kết nối.** Các service cùng Compose network có thể gọi nhau qua DNS và cổng nội bộ mà không cần host **ports**.
+**Do not publish Redis 6379 or PostgreSQL 5432 to the Internet just so the app can connect.** Services on the same Compose network can call each other via DNS and internal ports without host **ports**.
 
-### 6. Docker CLI, Engine, Compose v2 và context
+### 6. Docker CLI, Engine, Compose v2, and Context
 
-| Thành phần | Lệnh | Chứng minh |
+| Component | Command | Proves |
 |---|---|---|
-| Docker CLI | docker --version | Có client binary |
-| Docker Engine | docker version; docker info | Có thể nói chuyện với Server |
-| Compose plugin v2 | docker compose version | Có plugin hỗ trợ Compose |
-| Docker context | docker context show/ls | Endpoint daemon được chọn |
-| Buildx nếu cần | docker buildx version | Có khả năng build chuyên biệt |
-| Image store | docker image ls | Images cục bộ của daemon hiện tại |
+| Docker CLI | docker --version | Client binary exists |
+| Docker Engine | docker version; docker info | Can communicate with the Server |
+| Compose plugin v2 | docker compose version | Compose-capable plugin exists |
+| Docker context | docker context show/ls | Selected daemon endpoint |
+| Buildx if needed | docker buildx version | Specialized build capability exists |
+| Image store | docker image ls | Local images on current daemon |
 
 ~~~bash
 docker --version
@@ -152,23 +152,23 @@ docker context show
 docker context ls
 ~~~
 
-**docker --version thành công không đồng nghĩa Engine đang chạy.** Khi gặp **Cannot connect to the Docker daemon**, kiểm tra service, endpoint, context, DOCKER_HOST, permission và network của daemon từ xa.
+**docker --version succeeding does not mean the Engine is running.** When encountering **Cannot connect to the Docker daemon**, check the service, endpoint, context, DOCKER_HOST, permissions, and remote daemon networking.
 
-Các ví dụ trong bài dùng plugin **docker compose** (có dấu cách), không giả định binary legacy **docker-compose** có cùng phiên bản/tính năng.
+Examples in this lesson use the **docker compose** plugin (with a space) and do not assume the legacy **docker-compose** binary has the same version or features.
 
-### 7. Cài runtime từ nguồn được quản lý
+### 7. Installing the Runtime from Managed Sources
 
-Quy trình chuẩn cho host mới:
+Standard procedure for a new host:
 
-1. Xác minh distro/release/CPU và các packages cũ có thể xung đột.
-2. Sử dụng repository Docker Engine chính thức hoặc nguồn package nội bộ đã duyệt với signing key đúng.
-3. Cài Engine, CLI và Compose v2 plugin tương thích.
-4. Ghi nhận version và kế hoạch cập nhật bảo mật.
-5. Bật/kiểm tra daemon theo cơ chế OS, xác minh storage/network.
-6. Chỉ cấp Docker access cho deploy identity được ủy quyền.
-7. Chạy preflight/khởi động một workload test trước khi dùng image nghiệp vụ.
+1. Verify distro/release/CPU and conflicting legacy packages.
+2. Use the official Docker Engine repository or an approved internal package source with proper signing keys.
+3. Install compatible Engine, CLI, and Compose v2 plugin versions.
+4. Record versions and a security update plan.
+5. Enable/verify the daemon via OS mechanisms and verify storage/networking.
+6. Grant Docker access only to authorized deploy identities.
+7. Run preflight checks / start a test workload before deploying business images.
 
-Trên Linux có systemd với **rootful Docker đã cài packages**:
+On Linux with systemd and **packaged rootful Docker**:
 
 ~~~bash
 sudo systemctl status docker
@@ -177,13 +177,13 @@ docker version
 docker compose version
 ~~~
 
-Nếu dùng **rootless daemon**, phải làm việc với user-level service/socket và quy tắc networking riêng. Không chuyển máy rootless thành rootful chỉ vì lệnh **sudo systemctl status docker** không phản ánh user daemon.
+If using a **rootless daemon**, work with user-level services/sockets and specific networking rules. Do not switch a rootless machine to rootful simply because **sudo systemctl status docker** does not reflect the user daemon.
 
-Không nâng cấp Engine/Compose giữa release ứng dụng mà không có kiểm tra tương thích, maintenance window và rollback plan.
+Do not upgrade Engine/Compose mid-application release without compatibility testing, a maintenance window, and a rollback plan.
 
-### 8. Docker context: deploy nhầm host nguy hiểm hơn sai cú pháp
+### 8. Docker Context: Deploying to the Wrong Host Is More Dangerous Than a Syntax Error
 
-Một laptop có thể có context local, staging và production. Kiểm tra ngay trước lệnh tác động runtime:
+A laptop may have local, staging, and production contexts. Check right before any runtime-changing command:
 
 ~~~bash
 docker context ls
@@ -191,7 +191,7 @@ docker context show
 docker info --format '{{.Name}}'
 ~~~
 
-Ví dụ deployment record cần xác nhận bằng dữ liệu thực:
+Example deployment record to verify against real data:
 
 ~~~text
 Environment: staging
@@ -199,31 +199,31 @@ Expected host: staging-vm-01
 Expected context: staging-remote
 Project name: shop-staging
 Compose files: compose.yaml + compose.staging.yaml
-Release image digest: sha256:<digest-thực>
+Release image digest: sha256:<actual-digest>
 ~~~
 
-Các tên ở trên chỉ minh họa. **Tên context không phải bằng chứng đang trỏ tới host phù hợp**; kiểm tra endpoint và host identity. Với remote Docker context, một lệnh **docker compose down** có thể tác động daemon ở máy khác, nên phải xác minh cả **host/context/project/file set**.
+The names above are illustrative only. **A context name is not proof it points to the intended host**; verify the endpoint and host identity. With a remote Docker context, a **docker compose down** command can affect a daemon on another machine, so verify **host/context/project/file set** together.
 
-### 9. SSH access, quyền hệ điều hành và quyền Docker là ba lớp riêng
+### 9. SSH Access, OS Permissions, and Docker Permissions Are Three Separate Layers
 
-Một người có thể SSH được vào host nhưng không có quyền Docker daemon. Một người có quyền Docker daemon cũng không mặc nhiên phải được phép pull mọi registry repository hoặc truy cập mọi secret ứng dụng.
+Someone may be able to SSH onto a host without having Docker daemon privileges. Someone with Docker daemon privileges should also not automatically be allowed to pull every registry repository or access every application secret.
 
-| Identity | Nhu cầu | Không nên cấp mặc định |
+| Identity | Need | Should Not Be Granted by Default |
 |---|---|---|
-| Developer | Build/test trên máy cá nhân | Quyền daemon production |
-| CI build identity | Build, test, scan, push image vào repository đã duyệt | Quyền runtime của production host |
-| Deploy identity | SSH/TLS tới host, pull image và thao tác project đã được phê duyệt | Registry push token và app secrets không cần thiết |
-| App container | Gọi API, database và cache theo chức năng | Docker socket, deploy SSH key, registry admin token |
-| Backup identity | Backup/restore theo retention và policy | Full Docker daemon access nếu không cần |
-| Auditor | Kiểm tra release record/config/logs | Quyền sửa hạ tầng không liên quan |
+| Developer | Build/test on personal machine | Production daemon access |
+| CI build identity | Build, test, scan, push images to approved repo | Production host runtime access |
+| Deploy identity | SSH/TLS to host, pull images, operate approved project | Registry push tokens and unnecessary app secrets |
+| App container | Call API, database, and cache per function | Docker socket, deploy SSH keys, registry admin tokens |
+| Backup identity | Backup/restore per retention and policy | Full Docker daemon access if unnecessary |
+| Auditor | Inspect release records/configs/logs | Unrelated infrastructure modification privileges |
 
-**Project name -p không tạo authorization boundary cho Docker daemon.** Nhiều Compose projects dùng chung rootful daemon vẫn nằm trong phạm vi kiểm soát của những người có Docker API access.
+**The project name -p does not create an authorization boundary on the Docker daemon.** Multiple Compose projects sharing a rootful daemon remain within the control scope of anyone with Docker API access.
 
-### 10. Quyền docker group và Docker socket rất nhạy cảm
+### 10. docker Group and Docker Socket Privileges Are Highly Sensitive
 
-Trên rootful Docker Linux thông thường, Docker CLI giao tiếp với Engine qua một Unix socket, thường là **/var/run/docker.sock**. Một user thuộc nhóm **docker** có thể được cấp quyền gửi yêu cầu tới daemon. Daemon thường có quyền rất mạnh trên host, nên Docker group thường được coi gần tương đương **quyền quản trị host**.
+On standard rootful Linux Docker, the Docker CLI talks to the Engine over a Unix socket, typically **/var/run/docker.sock**. A user in the **docker** group can be granted permission to send requests to the daemon. The daemon usually holds extensive privileges on the host, so membership in the docker group is widely treated as nearly equivalent to **host administrative access**.
 
-Kiểm tra trên Linux rootful:
+Check on rootful Linux:
 
 ~~~bash
 id
@@ -232,46 +232,46 @@ ls -l /var/run/docker.sock
 docker context show
 ~~~
 
-**Không thực hiện cách sửa permission sau:**
+**Do not apply the following permission workaround:**
 
 ~~~bash
-# NGUY HIỂM: KHÔNG CHẠY
+# DANGEROUS: DO NOT RUN
 sudo chmod 666 /var/run/docker.sock
 ~~~
 
-Điều này có thể mở daemon cho mọi user local. Lệnh thêm user vào nhóm docker cũng phải được phê duyệt như một quyết định cấp quyền hạ tầng, **không phải mẹo vô hại để hết Permission denied**.
+This can expose the daemon to every local user. Adding a user to the docker group must also be approved as an infrastructure privilege decision, **not treated as a harmless trick to clear Permission denied**.
 
-**Không mount Docker socket vào app container**, kể cả hậu tố **:ro**. Read-only filesystem mount **không biến Docker Engine API thành một API chỉ đọc**; nếu process kết nối được endpoint, quyền thực tế phụ thuộc API/daemon authorization.
+**Do not mount the Docker socket into an app container**, even with the **:ro** suffix. A read-only filesystem mount **does not turn the Docker Engine API into a read-only API**; if a process can connect to the endpoint, actual permissions depend on API/daemon authorization.
 
-### 11. So sánh rootful, rootless và remote daemon
+### 11. Comparing Rootful, Rootless, and Remote Daemons
 
-**Rootful Engine** chạy daemon với quyền cao trên host. Người được quyền gửi yêu cầu tới daemon thường có thể thao tác containers, images, networks và volumes trên host đó.
+**Rootful Engine** runs the daemon with elevated privileges on the host. Anyone authorized to send requests to the daemon can typically manipulate containers, images, networks, and volumes on that host.
 
-**Rootless Engine** chạy daemon trong user context. Nó có thể giảm phạm vi quyền đối với nhiều host resources, nhưng người có quyền điều khiển rootless daemon vẫn thao tác được workloads/volumes mà daemon ấy quản lý. Cần chuẩn bị user systemd, socket, storage và networking/cgroups theo nền tảng.
+**Rootless Engine** runs the daemon in a user context. It can reduce the scope of privileges over many host resources, though anyone controlling the rootless daemon can still manipulate workloads/volumes managed by that daemon. User systemd, sockets, storage, and networking/cgroups must be prepared per platform.
 
-**Docker Desktop** thường sử dụng Linux VM. Ảnh hưởng lên OS desktop phụ thuộc filesystem sharing và quyền VM, không mặc định giống host Linux native.
+**Docker Desktop** typically runs inside a Linux VM. Effects on the desktop OS depend on filesystem sharing and VM permissions, and do not behave identically to a native Linux host by default.
 
-**Remote Docker context** có thể dùng SSH/TLS endpoint. Không thấy Docker socket local **không chứng minh CLI không điều khiển một daemon có quyền cao** ở máy khác.
+**Remote Docker context** can use SSH/TLS endpoints. Not seeing a local Docker socket **does not prove the CLI is not controlling a privileged daemon** on another machine.
 
-Không dùng **sudo docker compose** theo phản xạ khi gặp lỗi: sudo có thể đổi **HOME, registry credentials, Docker context** hoặc daemon được lựa chọn. Cần giải quyết quyền theo identity đã được ủy quyền và endpoint thực.
+Do not reflexively run **sudo docker compose** when encountering errors: sudo can change **HOME, registry credentials, Docker context**, or the selected daemon. Resolve permissions via the authorized identity and actual endpoint.
 
-### 12. Chuẩn bị SSH và deploy identity
+### 12. Preparing SSH and Deploy Identities
 
-Một host deploy đáng tin cần:
+A trustworthy deploy host needs:
 
-1. Tài khoản deploy riêng, authentication mạnh và host key verification.
-2. Quyền OS/daemon được ghi rõ; tách người quản trị hệ thống khỏi job build không tin cậy.
-3. Quyền registry **pull** theo repository tối thiểu.
-4. Application secrets cấp bằng cơ chế tách biệt, không đưa vào deploy SSH key.
-5. Log/audit ai triển khai release nào, vào host nào, thời điểm nào.
-6. Quy trình rotate/revoke keys/tokens nếu identity bị compromise.
-7. Xác nhận bản build và approval gate trước khi operator được phép thay đổi production.
+1. A dedicated deploy account, strong authentication, and host key verification.
+2. Documented OS/daemon permissions; separating system administrators from untrusted build jobs.
+3. Least-privilege registry **pull** access scoped to the repository.
+4. Application secrets delivered via a separate mechanism, not bundled with the deploy SSH key.
+5. Logging/auditing of who deployed which release, to which host, and when.
+6. Procedures to rotate/revoke keys/tokens if an identity is compromised.
+7. Build verification and an approval gate before operators are permitted to change production.
 
-Không tắt **StrictHostKeyChecking** chỉ để tiện SSH. Nếu CI chạy code của pull request bên ngoài trên **self-hosted runner dùng chung với deploy host**, rủi ro tăng mạnh khi runner có full Docker Engine access.
+Do not disable **StrictHostKeyChecking** just for SSH convenience. If CI runs external pull request code on a **self-hosted runner shared with the deploy host**, risk rises sharply when the runner has full Docker Engine access.
 
-### 13. Registry cung cấp image, không bảo đảm image chạy đúng
+### 13. The Registry Supplies Images, Not Runtime Guarantees
 
-Pipeline triển khai điển hình:
+Typical deployment pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -283,36 +283,36 @@ flowchart LR
     C --> H["Health/smoke + release record"]
 ~~~
 
-**CI build/test/push** thường tách khỏi **deploy host pull/run**. Host production không cần source checkout, compiler hay registry push token chỉ để chạy ứng dụng. Registry artifact vẫn cần đáp ứng test, code review, scanning, SBOM/signature/provenance khi chính sách yêu cầu.
+**CI build/test/push** is usually separated from **deploy host pull/run**. Production hosts do not need a source checkout, compilers, or registry push tokens just to run the application. Registry artifacts must still meet testing, code review, scanning, and SBOM/signature/provenance requirements per policy.
 
-Một image có thể tồn tại trong registry nhưng **không có CPU architecture của host**, bị lỗi lúc startup hoặc yêu cầu database schema chưa được migration. Vì vậy **docker pull thành công không đồng nghĩa deploy thành công**.
+An image may exist in the registry yet **lack the host's CPU architecture**, crash at startup, or expect an unmigrated database schema. Thus **docker pull succeeding does not mean deploy succeeded**.
 
-### 14. Tags, digests và khả năng rollback
+### 14. Tags, Digests, and Rollback Capability
 
-Các tham chiếu minh họa:
+Illustrative references:
 
 ~~~text
 registry.example.org/team/api:1.4.2
 registry.example.org/team/api:2026-11-30-abc123
-registry.example.org/team/api@sha256:<digest-thực>
+registry.example.org/team/api@sha256:<actual-digest>
 ~~~
 
-Đây là placeholder, **không phải image thật**. Trong thực tế cần ghi registry repository, version, commit, digest được công bố và kết quả test.
+These are placeholders, **not real images**. In practice, record the registry repository, version, commit, published digest, and test results.
 
-| Image reference | Lợi ích | Rủi ro |
+| Image Reference | Benefit | Risk |
 |---|---|---|
-| **latest** | Dễ gõ | Không xác định release, dễ thay đổi âm thầm |
-| **Version tag** | Dễ vận hành | Có thể bị ghi đè nếu registry không khóa tag |
-| **Commit SHA tag** | Liên hệ artifact với source | Vẫn cần tag immutability/digest evidence |
-| **sha256 digest** | Gắn với image manifest cụ thể | Cần quản lý manifest, multi-platform và retention |
+| **latest** | Easy to type | Unidentifiable release, easily changed silently |
+| **Version tag** | Easy to operate | Can be overwritten if registry does not lock tags |
+| **Commit SHA tag** | Links artifact to source | Still needs tag immutability / digest evidence |
+| **sha256 digest** | Bound to a specific image manifest | Requires managing manifests, multi-platform, and retention |
 
-**Rollback đáng tin cần cả image cũ và dữ liệu/schema tương thích**. Việc thay image digest về bản trước không tự rollback migration database đã commit.
+**Reliable rollback requires both the old image and compatible data/schema.** Reverting an image digest to a prior version does not automatically roll back committed database migrations.
 
-### 15. Xác thực registry private an toàn
+### 15. Secure Private Registry Authentication
 
-Image public như **python:3.12-slim**, **redis:7-alpine**, **nginx:stable-alpine** có thể pull theo quyền/rate limits của registry. Để pull private image, deploy host cần credentials có quyền thích hợp.
+Public images like **python:3.12-slim**, **redis:7-alpine**, and **nginx:stable-alpine** can be pulled subject to registry permissions and rate limits. To pull private images, the deploy host needs appropriately scoped credentials.
 
-Ví dụ cú pháp trên shell POSIX, **chỉ dùng khi các biến đã được cấp bằng kênh bảo mật**:
+Example POSIX shell syntax, **only when variables are supplied over a secure channel**:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -321,18 +321,18 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ~~~
 
-- **REGISTRY_HOST** là hostname/endpoint registry thật.
-- **REGISTRY_USER** là deploy identity; **REGISTRY_TOKEN** nên chỉ có quyền pull đúng repository.
-- **--password-stdin** tránh đặt token vào CLI password argument; nó không tự xóa mọi nguy cơ từ process environment/logs.
-- Docker có thể lưu credentials qua credential helper hoặc **~/.docker/config.json**. Khi thiếu helper, auth data có thể chỉ được encode, không phải mã hóa an toàn theo nghĩa secret vault.
-- Login dưới **sudo** và login dưới user hiện tại có thể dùng hai credential stores khác nhau.
-- Không commit token vào YAML, .env, Dockerfile hoặc shell script trong Git; dùng secret store và rotation/expiration phù hợp.
+- **REGISTRY_HOST** is the actual registry hostname/endpoint.
+- **REGISTRY_USER** is the deploy identity; **REGISTRY_TOKEN** should have pull-only access to the target repository.
+- **--password-stdin** avoids putting the token in CLI password arguments; it does not eliminate all exposure from process environments/logs.
+- Docker may store credentials via a credential helper or **~/.docker/config.json**. Without a helper, auth data may merely be encoded rather than securely encrypted like a secret vault.
+- Logging in under **sudo** vs. the current user can use two different credential stores.
+- Never commit tokens into YAML, .env, Dockerfiles, or shell scripts in Git; use a secret store with proper rotation and expiration.
 
-Nếu gặp **unauthorized**, kiểm tra identity/token/RBAC và repository path. Nếu gặp **x509**, kiểm tra CA chain, registry hostname và TLS trust. **Không mở private repository thành public hoặc tắt TLS verification làm cách chữa lỗi mặc định**.
+If you encounter **unauthorized**, check identity/token/RBAC and repository path. If you encounter **x509**, check CA chain, registry hostname, and TLS trust. **Do not make a private repository public or disable TLS verification as a default fix.**
 
-### 16. Xác minh khả năng pull và platform
+### 16. Verifying Pull Capability and Platform
 
-Sau khi có image thật và registry credentials:
+Once you have a real image and registry credentials:
 
 ~~~bash
 APP_IMAGE="registry.example.org/team/api:2026-11-30-abc123"
@@ -344,23 +344,23 @@ docker image inspect "$APP_IMAGE" \
   --format '{{json .RepoDigests}}'
 ~~~
 
-Image reference trên là **ví dụ**, không thể pull nếu registry/repository không tồn tại. Với image đã build local chưa push, **RepoDigests** có thể không giống image được pull từ registry.
+The image reference above is an **example** and cannot be pulled if the registry/repository does not exist. For locally built images not yet pushed, **RepoDigests** may differ from images pulled from a registry.
 
-Preflight cần xác minh:
+Preflight checks must verify:
 
-- DNS/TLS/network tới registry.
-- Quyền pull của deploy identity và thời hạn token.
-- Image tag/digest khớp release đã được phê duyệt.
-- Manifest hỗ trợ **linux/amd64**, **linux/arm64** hoặc platform của host.
-- Disk có chỗ tải image mới và giữ image rollback.
-- Registry retention giữ release cũ đủ lâu.
-- Artifact trust/scanning và image source phù hợp policy.
+- DNS/TLS/network connectivity to the registry.
+- Pull permissions of the deploy identity and token validity.
+- Image tag/digest matches the approved release.
+- Manifest supports **linux/amd64**, **linux/arm64**, or the host's platform.
+- Disk space exists to download the new image and retain rollback images.
+- Registry retention keeps older releases long enough.
+- Artifact trust/scanning and image origin comply with policy.
 
-Không mặc định giải quyết lỗi platform bằng **platform: linux/amd64** trên mọi ARM host: emulation có giới hạn và không thay thế build image phù hợp kiến trúc.
+Do not default to solving platform mismatches with **platform: linux/amd64** on every ARM host: emulation has limitations and does not replace building architecture-native images.
 
-### 17. Biến dùng nội suy không phải nơi cất secrets
+### 17. Interpolation Variables Are Not Secret Storage
 
-Một Compose service có thể dùng:
+A Compose service may use:
 
 ~~~yaml
 services:
@@ -370,37 +370,37 @@ services:
       APP_RELEASE: "${APP_RELEASE:-local}"
 ~~~
 
-**APP_IMAGE** là release artifact reference; **APP_RELEASE** là metadata không bí mật. Khi biến chưa đặt, lab dùng image local có tag **single-host-demo-api:dev**.
+**APP_IMAGE** is the release artifact reference; **APP_RELEASE** is non-secret metadata. When unset, the lab falls back to the local image tagged **single-host-demo-api:dev**.
 
-Một file **.env** có thể chứa:
+An **.env** file might contain:
 
 ~~~dotenv
 APP_IMAGE=registry.example.org/team/api:1.4.2
 APP_RELEASE=1.4.2
 ~~~
 
-Không chứa registry token, DB password hoặc SSH private key ở đây. **.env dùng cho Compose interpolation** khác với **services.api.env_file** cấp biến vào container; cả hai không phải secret vault. Trên deploy host, yêu cầu image release được chỉ định tường minh, tránh vô tình dùng fallback lab:
+Do not place registry tokens, DB passwords, or SSH private keys here. **.env used for Compose interpolation** is distinct from **services.api.env_file** injecting variables into a container; neither is a secret vault. On a deploy host, require the release image to be specified explicitly to avoid accidentally falling back to the lab tag:
 
 ~~~bash
-: "${APP_IMAGE:?Cần APP_IMAGE đã duyệt}"
+: "${APP_IMAGE:?Approved APP_IMAGE is required}"
 docker compose -f compose.yaml config --images
 ~~~
 
-Lệnh thuộc shell POSIX và cần chạy với release metadata thật. Nó chặn deploy thiếu APP_IMAGE nhưng chưa thay policy kiểm tra image thuộc đúng registry và digest.
+This command uses POSIX shell syntax and must run with real release metadata. It blocks deployments missing APP_IMAGE, though it does not replace policies checking image origin registry and digest.
 
-### 18. Lab: một host với Python API, Redis và Nginx
+### 18. Lab: Single Host with Python API, Redis, and Nginx
 
-Lab gồm ba services:
+The lab consists of three services:
 
-| Service | Image và vai trò | Truy cập | Dữ liệu |
+| Service | Image and Role | Access | Data |
 |---|---|---|---|
-| **cache** | Redis 7 Alpine, đáp ứng PING | Chỉ network nội bộ, **không publish 6379** | Named volume **cache_data** |
-| **api** | Python HTTP app; image build local hoặc lấy từ registry | Chỉ **api:8000** trong Compose network | Không giữ dữ liệu nghiệp vụ trong container |
-| **gateway** | Nginx, chuyển HTTP tới API | Host loopback **127.0.0.1:8087** | Mount cấu hình Nginx read-only |
+| **cache** | Redis 7 Alpine, responds to PING | Internal network only, **does not publish 6379** | Named volume **cache_data** |
+| **api** | Python HTTP app; locally built or from registry | **api:8000** only on Compose network | No business data stored in container |
+| **gateway** | Nginx, forwards HTTP to API | Host loopback **127.0.0.1:8087** | Mounts Nginx config read-only |
 
-Bài cố ý dùng public images và app Python nhỏ không có authentication để có thể kiểm tra runtime mà không cần private registry thật. **Đừng mở gateway minh họa này ra Internet**; khi triển khai dịch vụ production phải có TLS/auth và chính sách mạng phù hợp.
+This lesson intentionally uses public images and a small Python app without authentication so you can test the runtime without needing a real private registry. **Do not expose this demo gateway to the Internet**; production services require TLS/auth and appropriate network policies.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 single-host-delivery-lab/
@@ -414,11 +414,11 @@ single-host-delivery-lab/
     └── default.conf
 ~~~
 
-Mọi lệnh lab bên dưới chạy từ **single-host-delivery-lab**. Dùng project name **singlehost-lab** để giảm nguy cơ ảnh hưởng project khác.
+Run all lab commands below from **single-host-delivery-lab**. Use project name **singlehost-lab** to reduce the risk of affecting other projects.
 
-### 19. Tạo Python API gọi Redis thật
+### 19. Create a Python API That Calls Real Redis
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -475,17 +475,17 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- API lắng nghe **0.0.0.0:8000 trong container**; nếu chỉ bind 127.0.0.1, gateway ở container khác có thể không gọi được.
-- API truy cập Redis bằng **cache:6379**, DNS service nội bộ do Docker Compose cung cấp.
-- **/health** trả HTTP 200 khi nhận PONG và 503 khi Redis lỗi; đây là readiness probe hữu ích nhưng không kiểm thử mọi nghiệp vụ.
-- **/** trả metadata release không chứa secrets để operator biết app đang sử dụng cấu hình nào.
-- Redis PING dùng một client nhỏ dựa trên Python socket. Sản phẩm thật nên dùng thư viện Redis hỗ trợ authentication/TLS, pooling, retry và reconnect khi phù hợp.
+- The API listens on **0.0.0.0:8000 inside the container**; if it bound only to 127.0.0.1, the gateway in another container could not call it.
+- The API accesses Redis at **cache:6379**, the internal service DNS provided by Docker Compose.
+- **/health** returns HTTP 200 on PONG and 503 if Redis fails; this is a useful readiness probe, though it does not test all business logic.
+- **/** returns non-secret release metadata so operators know which configuration the app is using.
+- Redis PING uses a small Python socket client. Production systems should use a Redis library supporting authentication/TLS, pooling, retries, and reconnects as appropriate.
 
-### 20. Dockerfile: ứng dụng chạy non-root
+### 20. Dockerfile: Running the Application as Non-Root
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -506,9 +506,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-**USER 10001:10001** giảm quyền của process bên trong API container. **EXPOSE 8000** mô tả container port, **không publish 8000 ra host**. Việc chạy non-root không có nghĩa image tự an toàn tuyệt đối: vẫn phải quản lý runtime isolation, packages, dependencies, network và secrets.
+**USER 10001:10001** reduces process privileges inside the API container. **EXPOSE 8000** documents the container port and **does not publish 8000 to the host**. Running as non-root does not make an image inherently completely secure: runtime isolation, packages, dependencies, networks, and secrets still need management.
 
-Tạo **api/.dockerignore**:
+Create **api/.dockerignore**:
 
 ~~~text
 .git/
@@ -522,11 +522,11 @@ __pycache__/
 *.log
 ~~~
 
-Do build context của API là **./api**, tệp **api/.dockerignore** ngăn các file phù hợp trong context đó tham gia build. Nếu sau này đổi context thành repository root, phải điều chỉnh ignore file ở đúng context root. **Không mặc định .gitignore sẽ bảo vệ build context khỏi secrets**.
+Because the API build context is **./api**, **api/.dockerignore** prevents matching files in that context from entering the build. If you later change the context to the repository root, adjust the ignore file at the new context root. **Do not assume .gitignore protects the build context from secrets.**
 
-### 21. Cấu hình gateway Nginx dùng Docker DNS
+### 21. Configure the Nginx Gateway Using Docker DNS
 
-Tạo **nginx/default.conf**:
+Create **nginx/default.conf**:
 
 ~~~nginx
 server {
@@ -550,11 +550,11 @@ server {
 }
 ~~~
 
-Nginx nghe **cổng 80 trong gateway container**, proxy tới **api:8000** trên Docker network. DNS Docker trong network do Compose tạo thường dùng **127.0.0.11**. Biến **$api_upstream** buộc Nginx giải tên qua resolver lúc runtime, tránh giữ một địa chỉ backend đã thay đổi sau recreate.
+Nginx listens on **port 80 inside the gateway container** and proxies to **api:8000** on the Docker network. Docker DNS in Compose-created networks typically runs at **127.0.0.11**. The **$api_upstream** variable forces Nginx to resolve the name via the resolver at runtime, avoiding holding onto a stale backend IP after recreation.
 
-Đây chỉ là HTTP demo loopback, **không có TLS, authentication, rate limiting hay health-aware load balancing production**. Một gateway duy nhất cũng là điểm hỏng riêng.
+This is only a loopback HTTP demo, **without TLS, authentication, rate limiting, or production health-aware load balancing**. A single gateway is also a single point of failure.
 
-### 22. Tạo compose.yaml ba service
+### 22. Create the Three-Service compose.yaml
 
 ~~~yaml
 services:
@@ -614,25 +614,25 @@ volumes:
   cache_data:
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| **cache.image** | Redis lấy từ registry public |
-| **cache_data** | Named volume giúp dữ liệu Redis còn qua recreate |
-| **api.image** | Local image cho lab; image registry thật khi APP_IMAGE được cấp |
-| **depends_on service_healthy** | Đợi cache ready trước API, API ready trước gateway lúc startup |
-| **api.read_only, tmpfs, cap_drop** | Giảm một số quyền ghi và capabilities; app không cần root |
-| **gateway.ports** | Chỉ gateway mở cổng trên host loopback |
-| **Không publish Redis/API** | Backend chỉ giao tiếp qua Compose network |
-| **Không gắn docker.sock** | Workload không được cấp Docker API |
-| **restart: unless-stopped** | Docker quản lý một số trường hợp restart process/daemon, không tự restart chỉ vì unhealthy |
+| **cache.image** | Redis pulled from public registry |
+| **cache_data** | Named volume preserves Redis data across recreates |
+| **api.image** | Local image for the lab; real registry image when APP_IMAGE is set |
+| **depends_on service_healthy** | Waits for cache readiness before API, API readiness before gateway at startup |
+| **api.read_only, tmpfs, cap_drop** | Reduces write permissions and capabilities; app does not need root |
+| **gateway.ports** | Only the gateway exposes a port on host loopback |
+| **Redis/API not published** | Backends communicate only over the Compose network |
+| **No docker.sock mount** | Workloads are not granted Docker API access |
+| **restart: unless-stopped** | Docker manages some process/daemon restarts, does not auto-restart solely for unhealthy |
 
-**Lưu ý:** Healthcheck đo tại từng container; **restart policy không tự coi healthcheck unhealthy là điều kiện bắt buộc restart**. **Named volume persistence cũng không phải backup**: cần kế hoạch bảo vệ dữ liệu riêng.
+**Note:** Healthchecks measure each container individually; **restart policies do not treat an unhealthy check as a mandatory restart trigger**. **Named volume persistence is also not a backup**: a separate data protection plan is required.
 
-### 23. compose.build.yaml chỉ dùng khi build local
+### 23. compose.build.yaml Used Only for Local Builds
 
-Tạo **compose.build.yaml**:
+Create **compose.build.yaml**:
 
 ~~~yaml
 services:
@@ -642,13 +642,13 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-File này **chỉ bổ sung build config** khi được chỉ định tường minh. Quy trình lab có hai pha: **build image** với base + build override, sau đó **run image** chỉ với base.
+This file **only adds build config** when explicitly specified. The lab workflow has two phases: **build image** using base + build override, then **run image** using base alone.
 
-Trong production, CI thường build/test/scan/push image. Deploy host chỉ **pull image đã duyệt** và chạy base file. Không tự xây image trên production host từ source đang thay đổi tại thời điểm deploy.
+In production, CI typically builds, tests, scans, and pushes the image. The deploy host only **pulls the approved image** and runs the base file. Do not build images on a production host from changing source code at deployment time.
 
-### 24. Preflight Compose, context và image reference
+### 24. Preflight Compose, Context, and Image References
 
-Chạy từ thư mục lab:
+Run from the lab directory:
 
 ~~~bash
 id
@@ -666,20 +666,20 @@ docker compose -p singlehost-lab \
   -f compose.yaml config --images
 ~~~
 
-**Kỳ vọng:** base có ba service **cache**, **api**, **gateway**; image API mặc định là **single-host-demo-api:dev** nếu APP_IMAGE chưa được đặt. **config --quiet** chỉ kiểm tra model, không khẳng định daemon có quyền pull/build hoặc ứng dụng healthy.
+**Expected:** base has three services **cache**, **api**, **gateway**; the API image defaults to **single-host-demo-api:dev** if APP_IMAGE is unset. **config --quiet** only validates the model; it does not confirm the daemon has pull/build rights or that the app will become healthy.
 
-Nếu shell hoặc file **.env** từ workspace đã định nghĩa APP_IMAGE, nó có thể thay đổi image được dùng. Hãy **xem config --images** trước khi build/up để tránh dùng nhầm registry image sản xuất trong lab.
+If your shell or a **.env** file in the workspace already defines APP_IMAGE, it can alter the image used. Always **inspect config --images** before building/starting to avoid accidentally referencing a production registry image in the lab.
 
-### 25. Build local image và kiểm tra metadata
+### 25. Build the Local Image and Inspect Metadata
 
-Dùng file build override:
+Use the build override file:
 
 ~~~bash
 docker compose -p singlehost-lab \
   -f compose.yaml -f compose.build.yaml build api
 ~~~
 
-Kỳ vọng image local **single-host-demo-api:dev** được tạo. Kiểm tra:
+Expect the local image **single-host-demo-api:dev** to be created. Inspect:
 
 ~~~bash
 docker image inspect single-host-demo-api:dev \
@@ -689,13 +689,13 @@ docker image inspect single-host-demo-api:dev \
   --format '{{.Config.User}}'
 ~~~
 
-Field **Config.User** dự kiến là **10001:10001**. Đây là image metadata, không thay thế việc kiểm tra runtime mounts, quyền dữ liệu hay chính sách OS.
+The **Config.User** field should be **10001:10001**. This is image metadata and does not replace checking runtime mounts, data permissions, or OS policies.
 
-Nếu build lỗi, phân biệt vấn đề permission của Docker daemon, thiếu storage, registry pull, platform và Dockerfile. Đừng mặc định chạy sudo hoặc sửa socket permission để bỏ qua lỗi.
+If the build fails, distinguish between Docker daemon permissions, low storage, registry pull issues, platform mismatches, and Dockerfile errors. Do not default to running sudo or relaxing socket permissions to bypass errors.
 
-### 26. Run base image không build lại ở runtime
+### 26. Run Base Image Without Rebuilding at Runtime
 
-Sau khi image API local đã có:
+Once the local API image exists:
 
 ~~~bash
 docker compose -p singlehost-lab \
@@ -708,27 +708,27 @@ docker compose -p singlehost-lab \
   -f compose.yaml logs --tail=80 cache api gateway
 ~~~
 
-Image Redis/Nginx public có thể được pull ở lần đầu. Trình tự dự kiến:
+Public Redis/Nginx images may be pulled on the first run. Expected sequence:
 
-1. Compose tạo network và volume **cache_data**.
-2. Redis khởi động và healthcheck **redis-cli ping**.
-3. Sau khi cache healthy, Compose tạo API.
-4. API ping Redis và phản hồi /health HTTP 200.
-5. Sau khi API healthy, Compose tạo Nginx gateway.
-6. Gateway lắng nghe host loopback **127.0.0.1:8087**.
+1. Compose creates the network and **cache_data** volume.
+2. Redis starts and passes the **redis-cli ping** healthcheck.
+3. Once cache is healthy, Compose creates the API.
+4. API pings Redis and responds to /health with HTTP 200.
+5. Once API is healthy, Compose creates the Nginx gateway.
+6. Gateway listens on host loopback **127.0.0.1:8087**.
 
-**Đợi các probe hoàn tất thay vì chỉ xem trạng thái running**. Nếu cache hoặc API không healthy, đọc logs, healthcheck và phụ thuộc thực tế. Trên host lab chưa có internet để pull images public, cần chuẩn bị image cache/registry mirror được phê duyệt trước.
+**Wait for probes to complete rather than merely checking running status.** If cache or API fails to become healthy, read logs, healthchecks, and actual dependencies. On lab hosts without internet access to pull public images, pre-stage images in an approved cache/registry mirror.
 
-### 27. Smoke test host → gateway → API → Redis
+### 27. Smoke Test host → gateway → API → Redis
 
-Trên **chính host có Docker daemon chạy stack**:
+On the **same host running the Docker daemon for the stack**:
 
 ~~~bash
 curl -i http://127.0.0.1:8087/health
 curl -i http://127.0.0.1:8087/
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -739,63 +739,63 @@ Ví dụ response:
 }
 ~~~
 
-HTTP status mong đợi là **200** khi API/Redis hoạt động. Smoke test xác nhận đường **gateway → API → Redis PING**, nhưng chưa kiểm tra các chức năng nghiệp vụ có ghi dữ liệu hoặc backup.
+Expected HTTP status is **200** when API/Redis are operational. The smoke test confirms the **gateway → API → Redis PING** path, though it does not test business operations that write data or backups.
 
-Kiểm tra Redis trong container:
+Check Redis inside its container:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml \
   exec cache redis-cli ping
 ~~~
 
-Kỳ vọng **PONG**. Kiểm tra health từ chính API container:
+Expect **PONG**. Check health from within the API container itself:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml \
   exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status)"
 ~~~
 
-Kỳ vọng **200**.
+Expect **200**.
 
-**127.0.0.1 trong API container là loopback container**, khác **127.0.0.1 của host**. Tên **cache** trong API là Docker DNS service name, không nhất thiết phân giải từ terminal host.
+**127.0.0.1 inside the API container is the container's loopback**, distinct from **the host's 127.0.0.1**. The name **cache** inside the API is a Docker DNS service name, which will not necessarily resolve from the host terminal.
 
-### 28. Tại sao host loopback không truy cập được trực tiếp từ laptop khác?
+### 28. Why Is Host Loopback Not Directly Reachable from Another Laptop?
 
-Mapping:
+The mapping:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8087:80"
 ~~~
 
-chỉ mở cổng trên loopback của **Docker host**. Nếu chạy stack trên VM từ xa, **http://127.0.0.1:8087** ở laptop trỏ về laptop, không tự trỏ tới VM.
+opens the port only on the **Docker host's** loopback. If the stack runs on a remote VM, **http://127.0.0.1:8087** on your laptop points to your laptop, not the VM.
 
-Nếu chính sách cho phép, dùng SSH local port forwarding để kiểm tra:
+If policy permits, use SSH local port forwarding to inspect:
 
 ~~~bash
 ssh -L 8087:127.0.0.1:8087 deployer@your-host.example
 ~~~
 
-Thay account và hostname, xác minh SSH host key và local port 8087 còn trống. Trong lúc SSH session tồn tại, laptop có thể gọi **http://127.0.0.1:8087/** qua tunnel.
+Replace the account and hostname, verify the SSH host key, and ensure local port 8087 is free. While the SSH session is active, your laptop can reach **http://127.0.0.1:8087/** through the tunnel.
 
-**Đừng đổi gateway thành 0.0.0.0:8087 chỉ để debug** khi service demo chưa có HTTPS/auth. Khi phục vụ public traffic, cần cấu hình TLS ingress, firewall, application auth và bảo mật proxy theo kiến trúc thật.
+**Do not change gateway to 0.0.0.0:8087 just to debug** when the demo service lacks HTTPS/auth. When serving public traffic, configure TLS ingress, firewall, application auth, and proxy hardening per real architecture.
 
-### 29. Từ lab local sang registry deployment
+### 29. From Local Lab to Registry Deployment
 
-Luồng chính thức trên host deploy nên là:
+The official workflow on a deploy host should be:
 
 ~~~text
 CI checkout source
   → test/build/scan image
-  → push image và ghi nhận digest
+  → push image and record digest
   → release approval
-  → deploy identity xác minh host/context
-  → docker login/pull image được duyệt
+  → deploy identity verifies host/context
+  → docker login/pull approved image
   → docker compose up -d --no-build
-  → health/smoke, logs và release record
+  → health/smoke, logs, and release record
 ~~~
 
-Ví dụ các lệnh CI minh họa **không chạy được khi chưa có registry thực**:
+Illustrative CI commands **that will not run without a real registry**:
 
 ~~~bash
 APP_IMAGE="registry.example.org/team/single-host-api:1.0.0-abc123"
@@ -806,16 +806,16 @@ docker push "$APP_IMAGE"
 docker image inspect "$APP_IMAGE" --format '{{json .RepoDigests}}'
 ~~~
 
-CI production cần test và scanning trước push, credentials chỉ có quyền push tới đúng repository và quy trình signature/provenance nếu tổ chức yêu cầu.
+Production CI needs testing and scanning before pushing, credentials restricted to pushing to the target repository, and signing/provenance workflows if required by the organization.
 
-**Không coi docker push thành công là bằng chứng image chạy được hoặc có thể rollback database.** Artifact cần được test và quản lý retention.
+**Do not treat docker push succeeding as proof the image runs properly or that database rollback is possible.** Artifacts must be tested and retention-managed.
 
-### 30. Lệnh pull/up trên deploy host
+### 30. Pull/Up Commands on the Deploy Host
 
-Khi image registry thật đã được publish, APP_IMAGE đã được xác nhận và operator đăng nhập đúng registry, mô hình deploy:
+Once a real registry image is published, APP_IMAGE is verified, and the operator is logged into the right registry, the deploy pattern is:
 
 ~~~bash
-: "${APP_IMAGE:?Cần APP_IMAGE đã duyệt}"
+: "${APP_IMAGE:?Approved APP_IMAGE is required}"
 
 docker compose -p shop-staging -f compose.yaml config --quiet
 docker compose -p shop-staging -f compose.yaml config --images
@@ -828,21 +828,21 @@ docker compose -p shop-staging -f compose.yaml ps -a
 docker compose -p shop-staging -f compose.yaml logs --tail=80 api gateway
 ~~~
 
-**shop-staging** chỉ là ví dụ project name. Đối với production, chuẩn bị cấu hình môi trường riêng cho TLS, ports, volumes, secrets và backup; **không dùng nguyên gateway HTTP loopback như giải pháp ingress công khai**.
+**shop-staging** is merely an example project name. For production, prepare separate environment configurations for TLS, ports, volumes, secrets, and backups; **do not use the loopback HTTP gateway as-is for public ingress**.
 
-**docker compose pull** cố tải image references mà model chỉ định. Nếu image API có tag local-only **single-host-demo-api:dev**, pull từ registry sẽ không thành công; đó là lý do bước deploy bắt buộc đặt APP_IMAGE thành image registry thật.
+**docker compose pull** attempts to fetch image references specified in the model. If the API image uses the local-only tag **single-host-demo-api:dev**, pulling from a registry will fail; that is why deployment requires setting APP_IMAGE to a real registry image.
 
-**up -d --no-build** áp dụng model và có thể recreate containers khi image/config thay đổi. Lệnh không phải công cụ tự chứng minh phiên bản ứng dụng đã đổi: xác minh image ID, release metadata và health/smoke sau đó.
+**up -d --no-build** applies the model and can recreate containers when image/config changes. The command does not automatically prove the application version changed: verify the image ID, release metadata, and health/smoke tests afterward.
 
-### 31. Xác minh image container thật đang dùng
+### 31. Verify Which Image the Container Actually Uses
 
-Lấy API container ID:
+Get the API container ID:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml ps -q api
 ~~~
 
-Thay **CONTAINER_ID** bằng giá trị thực:
+Replace **CONTAINER_ID** with the actual value:
 
 ~~~bash
 docker inspect --format '{{.Image}}' CONTAINER_ID
@@ -851,88 +851,88 @@ docker inspect --format '{{.State.Status}}' CONTAINER_ID
 docker inspect --format '{{.State.Health.Status}}' CONTAINER_ID
 ~~~
 
-- **.Config.Image** là image reference đã chỉ định lúc tạo container.
-- **.Image** là image ID cụ thể của container.
-- **RepoDigests** của registry image và release record giúp truy vết artifact khi tag mutable.
-- **Health.Status** cho biết probe có pass, chưa bảo đảm mọi chức năng nghiệp vụ đều đúng.
+- **.Config.Image** is the image reference specified when the container was created.
+- **.Image** is the specific image ID used by the container.
+- **RepoDigests** of registry images and release records help trace artifacts when tags are mutable.
+- **Health.Status** indicates whether the probe passed, not that every business function works correctly.
 
-Không dùng tag string duy nhất làm bằng chứng bytes đang chạy nếu registry cho phép tag bị ghi đè. Khi cần audit chặt, ghi digest, source commit, image label và timestamp triển khai.
+Do not rely solely on a tag string as proof of running bytes if the registry permits overwriting tags. For strict audits, record the digest, source commit, image labels, and deployment timestamp.
 
-### 32. Khởi động lại sau reboot và giới hạn restart policy
+### 32. Restarting After Reboot and Restart Policy Limits
 
-Một single-host deployment cần biết chuyện gì xảy ra nếu host/daemon restart.
+A single-host deployment needs to know what happens if the host/daemon restarts.
 
-Trên Linux host dùng systemd và rootful Docker, có thể khảo sát:
+On a Linux host using systemd and rootful Docker, inspect:
 
 ~~~bash
 sudo systemctl is-enabled docker
 sudo systemctl is-active docker
 ~~~
 
-Docker service phải được quản lý đúng chính sách host. Trong lab, **restart: unless-stopped** cho phép Engine khởi động lại container trong một số tình huống tiến trình/daemon, nhưng **container đã được stop thủ công có thể không tự khởi động** theo cách operator kỳ vọng.
+The Docker service must be managed according to host policy. In the lab, **restart: unless-stopped** allows the Engine to restart containers in some process/daemon scenarios, though **containers stopped manually may not restart automatically** as an operator might expect.
 
-**Healthcheck khác restart policy:** Container API có thể running nhưng unhealthy nếu Redis PING lỗi. Healthcheck thất bại **không tự khiến Docker khởi động lại container** nếu PID 1 vẫn chạy. Cần logging, alerts, timeout/retry và chiến lược xử lý dependency ngoài trạng thái ban đầu của Compose.
+**Healthchecks differ from restart policies:** The API container can remain running yet unhealthy if Redis PING fails. A failing healthcheck **does not automatically make Docker restart the container** while PID 1 stays alive. Logging, alerts, timeouts/retries, and dependency-handling strategies beyond Compose's initial startup are required.
 
-Trong môi trường rootless, daemon và autostart có thể phụ thuộc user-level systemd/linger; phải kiểm tra service và chính sách đăng nhập của account chạy daemon. **Không tự reboot production host để test restart policy** nếu chưa có kế hoạch bảo trì và backup.
+In rootless environments, the daemon and autostart may depend on user-level systemd/linger; check the service and login policies of the daemon's account. **Do not reboot a production host to test restart policies** without a maintenance plan and backups.
 
-### 33. Registry outage có làm ứng dụng đang chạy dừng không?
+### 33. Does a Registry Outage Stop Running Applications?
 
-**Không nhất thiết.** Container đã khởi động từ image trong Docker image store có thể tiếp tục chạy khi registry mất kết nối, miễn host và dependencies vẫn hoạt động.
+**Not necessarily.** Containers already started from images in the Docker image store can keep running if the registry becomes unreachable, provided the host and dependencies keep functioning.
 
-| Tình huống | Ảnh hưởng thường gặp |
+| Scenario | Typical Impact |
 |---|---|
-| Registry lỗi, containers đã chạy | Có thể tiếp tục phục vụ |
-| Pull bản release mới | Thất bại nếu không truy cập được artifact |
-| Recreate bằng image còn trong local cache | Có thể chạy được theo chính sách pull/config |
-| Recreate bằng image chưa có trên host | Không thực hiện được nếu không pull |
-| Rollback sang digest cũ | Cần image cũ còn ở local store hoặc registry |
-| Host mất disk/data-root | Local images có thể mất; cần recovery bên ngoài |
+| Registry down, containers already running | Can continue serving |
+| Pulling a new release | Fails if artifact cannot be reached |
+| Recreating with an image still in local cache | Can succeed depending on pull/config policy |
+| Recreating with an image not yet on the host | Cannot proceed without pulling |
+| Rolling back to an older digest | Requires old image in local store or registry |
+| Host loses disk/data-root | Local images may be lost; requires external recovery |
 
-Không đặt **pull_policy: always** trên mọi stack mà không hiểu registry availability, release immutability và thời điểm deploy. Một deployment đáng tin cần xác định **image nào có sẵn trước khi chuyển traffic**, có retention và phương án rollback.
+Do not set **pull_policy: always** across every stack without understanding registry availability, release immutability, and deployment timing. Reliable deployments verify **which images are available before shifting traffic**, maintain retention, and keep a rollback path.
 
-### 34. Single host không tự có high availability
+### 34. A Single Host Does Not Automatically Provide High Availability
 
-Cả gateway, API, cache và Docker volumes trong lab đều nằm trên một Docker environment. Nếu host bị mất nguồn, disk corruption, sự cố OS hoặc mạng của VM, **mọi replica/container trên host đó có thể cùng hỏng**.
+The gateway, API, cache, and Docker volumes in the lab all reside in a single Docker environment. If the host loses power, suffers disk corruption, or hits an OS or VM network failure, **every replica/container on that host can fail together**.
 
-**restart: unless-stopped** không giúp khi host hỏng hoàn toàn. **docker compose up --scale api=3** có thể tăng số container nhưng chưa tạo failover qua nhiều host. Một gateway Nginx duy nhất cũng có thể trở thành single point of failure.
+**restart: unless-stopped** does not help when the host dies completely. **docker compose up --scale api=3** increases container count but does not create failover across hosts. A single Nginx gateway can also become a single point of failure.
 
-Đối với hệ thống cần RTO/RPO hoặc availability cao:
+For systems requiring strict RTO/RPO or high availability:
 
-- Cần backup/restore đã diễn tập và địa điểm lưu backup độc lập host.
-- Có thể cần database replication, failover hoặc một nền tảng orchestration đa host phù hợp.
-- Cần ingress và DNS failover, TLS, health checking, connection draining.
-- Cần xác định nguồn dữ liệu chuẩn, quyền truy cập và consistency của shared state.
-- Phải đo thời gian khôi phục thực tế, không chỉ suy luận từ việc đã có Docker images.
+- Rehearsed backups/restores and off-host backup storage are needed.
+- Database replication, failover, or an appropriate multi-host orchestration platform may be needed.
+- Ingress and DNS failover, TLS, health checking, and connection draining are needed.
+- Canonical data sources, access control, and shared-state consistency must be defined.
+- Actual recovery times must be measured, not inferred from merely having Docker images.
 
-**Compose trên một host vẫn phù hợp** cho nhiều hệ thống nhỏ hoặc môi trường dev/test nếu yêu cầu rủi ro được chấp nhận và có vận hành/backup đúng mức.
+**Compose on a single host remains appropriate** for many small systems or dev/test environments if the risk profile is accepted and proper operations/backups are in place.
 
-### 35. Cấu hình cổng khi chuyển từ lab sang phục vụ người dùng
+### 35. Port Configuration When Moving from Lab to Serving Users
 
-Lab publish:
+The lab publishes:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8087:80"
 ~~~
 
-Điều này giới hạn listener ở IPv4 loopback của **Docker host**, không mở cổng 8087 ra tất cả network interfaces.
+This restricts the listener to the **Docker host's** IPv4 loopback rather than opening port 8087 on all network interfaces.
 
-Khi hệ thống thật cần phục vụ Internet:
+When a real system needs to serve the Internet:
 
-1. Cấu hình hostname/domain và DNS.
-2. Dùng một ingress/reverse proxy có TLS HTTPS và certificate rotation.
-3. Mở đúng cổng cần thiết (thường 443) ở firewall và security group.
-4. Không publish Redis/PostgreSQL hoặc API nội bộ trực tiếp ra Internet.
-5. Áp dụng authentication, authorization và chính sách trusted proxy headers.
-6. Cấu hình request limits, timeouts, access logs, monitoring và alerts.
-7. Xem xét TLS termination, WAF/rate limiting theo threat model.
-8. Kiểm thử smoke từ điểm truy cập thực của người dùng sau deploy.
+1. Configure hostname/domain and DNS.
+2. Use an ingress/reverse proxy with TLS HTTPS and certificate rotation.
+3. Open only required ports (typically 443) in firewalls and security groups.
+4. Never publish Redis/PostgreSQL or internal APIs directly to the Internet.
+5. Enforce authentication, authorization, and trusted proxy header policies.
+6. Configure request limits, timeouts, access logs, monitoring, and alerts.
+7. Consider TLS termination and WAF/rate limiting per threat model.
+8. Run smoke tests from real user entry points after deployment.
 
-**Không đổi loopback thành 0.0.0.0 chỉ vì muốn test nhanh từ laptop** nếu endpoint demo thiếu TLS/auth. Để debug host xa, ưu tiên đường truy cập được phê duyệt như SSH tunnel/VPN.
+**Do not change loopback to 0.0.0.0 just for a quick test from your laptop** if the demo endpoint lacks TLS/auth. For remote host debugging, prefer approved paths like SSH tunnels or VPNs.
 
-### 36. Project name, file set và đường dẫn release
+### 36. Project Names, File Sets, and Release Paths
 
-Một host có thể chạy nhiều Compose projects, ví dụ staging/prod. Nên có thư mục và release metadata ổn định:
+One host may run multiple Compose projects, such as staging and prod. Use stable directories and release metadata:
 
 ~~~text
 /opt/apps/shop-staging/
@@ -944,37 +944,37 @@ Một host có thể chạy nhiều Compose projects, ví dụ staging/prod. Nê
   release.env
 ~~~
 
-**release.env chỉ nên chứa version/image reference và metadata không bí mật**. App secrets thuộc secret manager/file bảo mật riêng. Project name và file set phải được ghi trong runbook và được dùng nhất quán:
+**release.env should only contain versions/image references and non-secret metadata.** App secrets belong in a secret manager or separate secured files. The project name and file set must be documented in runbooks and used consistently:
 
 ~~~bash
 docker compose -p shop-staging -f compose.yaml config --quiet
 docker compose -p shop-staging -f compose.yaml config --services
 ~~~
 
-Hai projects khác tên vẫn **có thể xung đột host port** hoặc cùng dùng external volume/bind mount có tên cố định. Tránh hardcode **container_name** và external resources không cần thiết; không coi **-p** là network security isolation hoặc authorization boundary.
+Two differently named projects **can still collide on host ports** or share fixed-name external volumes/bind mounts. Avoid hard-coding **container_name** and unnecessary external resources; do not treat **-p** as network security isolation or an authorization boundary.
 
-### 37. Permission cho file cấu hình, credentials và volumes
+### 37. Permissions for Config Files, Credentials, and Volumes
 
-| Tài sản | Ai cần quyền? | Chú ý |
+| Asset | Who Needs Access? | Notes |
 |---|---|---|
-| Compose YAML và release metadata | Deploy operator/CI được duyệt | Không đưa registry token/DB password vào |
-| Nginx config | Gateway cần đọc | Bind mount read-only nếu không cần ghi |
-| Registry credentials | Docker deploy identity | Credential helper/config file cần bảo vệ |
-| Application secrets | Chỉ service được cấp | Cần rotation và hạn chế in log |
-| Named volume database/cache | Runtime process theo UID/GID cần thiết | Không chmod 777 hoặc xóa để sửa lỗi |
-| Backup repository | Backup/restore identity, quyền tách biệt | Encryption, retention và restore drill |
-| Docker socket/daemon | Operator thật sự được ủy quyền | Không mount vào ứng dụng |
-| SSH key | Deploy identity/CI phù hợp | Không COPY vào image hoặc app container |
+| Compose YAML and release metadata | Approved deploy operator/CI | Do not put registry tokens/DB passwords inside |
+| Nginx config | Gateway needs read access | Read-only bind mount if writing is unnecessary |
+| Registry credentials | Docker deploy identity | Protect credential helper / config file |
+| Application secrets | Only granted services | Rotate and avoid printing in logs |
+| Database/cache named volumes | Runtime process per required UID/GID | Do not chmod 777 or delete to fix errors |
+| Backup repository | Backup/restore identity, separate rights | Encryption, retention, and restore drills |
+| Docker socket/daemon | Truly authorized operators | Never mount into applications |
+| SSH keys | Appropriate deploy identity/CI | Never COPY into images or app containers |
 
-**Read-only bind mount** có thể hạn chế ghi qua mount, nhưng **không bảo vệ tính bí mật nếu process vẫn đọc được file**. User non-root giảm quyền trong container, không đồng nghĩa có quyền Docker Engine được giới hạn ở host.
+A **read-only bind mount** restricts writes through the mount, but **does not protect confidentiality if the process can still read the file**. A non-root user limits permissions inside the container, which does not mean host-level Docker Engine permissions are restricted.
 
-Khi volume mount không ghi được do UID/GID, kiểm tra ownership và container user, xử lý đúng target. **Không dùng chmod -R 777 trên dữ liệu có giá trị** chỉ để vượt Permission denied.
+When a volume mount fails writes due to UID/GID, inspect ownership and the container user, fixing the target properly. **Never run chmod -R 777 on valuable data** just to bypass Permission denied.
 
-### 38. Registry token khác application secret
+### 38. Registry Tokens Differ from Application Secrets
 
-**Registry credential** phục vụ Docker CLI/daemon lúc pull image. **Application secret** phục vụ tiến trình trong container lúc kết nối database, cloud API hoặc dịch vụ khác. Hai loại này có vòng đời, scope và nơi lưu khác nhau.
+**Registry credentials** are used by the Docker CLI/daemon when pulling images. **Application secrets** are used by processes inside containers to connect to databases, cloud APIs, or other services. These two types have different lifecycles, scopes, and storage locations.
 
-Ví dụ mẫu Compose secrets:
+Illustrative Compose secrets example:
 
 ~~~yaml
 secrets:
@@ -988,44 +988,44 @@ services:
       - app_password
 ~~~
 
-**Đây là cấu hình minh họa**, không phải một image có thể pull để chạy bài lab. File-backed secret trong local Compose vẫn có file nguồn trên host; Compose không tự mã hóa file đó. Chỉ service cần secret mới được cấp, và image/process bị compromise vẫn có thể đọc secret khi đã được cấp quyền.
+**This is an illustrative config**, not a pullable image to run the lab. File-backed secrets in local Compose still store the source file on the host; Compose does not encrypt that file itself. Grant secrets only to services that need them, keeping in mind a compromised image/process can still read secrets granted to it.
 
-**Không mount ~/.docker/config.json, deploy SSH key hoặc Docker socket vào API** chỉ vì host cần pull image. Ứng dụng không cần quyền quản trị hạ tầng để trả HTTP request.
+**Do not mount ~/.docker/config.json, deploy SSH keys, or the Docker socket into the API** just because the host needs to pull images. Applications do not need infrastructure administrative privileges to serve HTTP requests.
 
-### 39. Backup và dữ liệu bền vững trước khi thay đổi
+### 39. Backups and Persistent Data Before Making Changes
 
-Trong lab, Redis dùng:
+In the lab, Redis uses:
 
 ~~~yaml
 volumes:
   cache_data:
 ~~~
 
-Khi **docker compose down** hoặc recreate container mà không xóa volume, dữ liệu Redis có thể tiếp tục tồn tại. Nhưng **volume persistence không phải backup**; lỗi update, xóa dữ liệu qua API, corruption, mất disk/host hoặc xóa volume nhầm vẫn gây mất dữ liệu.
+When running **docker compose down** or recreating containers without deleting volumes, Redis data can persist. However, **volume persistence is not a backup**; bad updates, API data deletions, corruption, disk/host failure, or accidental volume deletion still cause data loss.
 
-Trước migration/database upgrade:
+Before migrations or database upgrades:
 
-1. Ghi lại schema/app version và trạng thái dữ liệu cần bảo vệ.
-2. Tạo **recovery point trước thay đổi** bằng công cụ DB phù hợp.
-3. Lưu backup ở storage khác failure domain của host khi dữ liệu quan trọng.
-4. Kiểm tra checksum, quyền truy cập, encryption và retention.
-5. **Restore thử** vào môi trường/volume tách biệt, đối chiếu schema/dữ liệu.
-6. Xác định RPO/RTO, thời gian ngừng ghi và ảnh hưởng của transactions sau backup.
-7. Chỉ sau đó chạy migration có phê duyệt và theo dõi kết quả.
+1. Record schema/app versions and the state of data requiring protection.
+2. Create a **pre-change recovery point** using appropriate DB tools.
+3. Store backups in storage outside the host's failure domain for critical data.
+4. Verify checksums, access controls, encryption, and retention.
+5. **Test a restore** into an isolated environment/volume and verify schema/data.
+6. Determine RPO/RTO, write-pause windows, and impact on post-backup transactions.
+7. Only then execute approved migrations and monitor results.
 
-**Không dùng docker compose down -v** để chữa API unhealthy, lỗi cổng hoặc lỗi permission. Lệnh đó có thể xóa named volumes của project. Việc rollback image cũng **không tự rollback schema/data** nếu migration đã commit.
+**Do not run docker compose down -v** to fix an unhealthy API, port conflict, or permission error. That command can delete the project's named volumes. Rolling back an image also **does not automatically roll back schema/data** if migrations have committed.
 
-### 40. Runbook go/no-go theo từng chặng
+### 40. Staged Go/No-Go Runbook
 
 ~~~text
 A. Verify target
    - Host identity, Docker context, operator, Compose project
 
 B. Verify capacity
-   - OS/arch, CPU/RAM/disk, cổng, DNS, time, firewall
+   - OS/arch, CPU/RAM/disk, ports, DNS, time, firewall
 
 C. Verify runtime
-   - Docker daemon, Compose v2, storage/network drivers, quyền
+   - Docker daemon, Compose v2, storage/network drivers, permissions
 
 D. Verify artifact
    - Registry source, image tag/digest, credentials, platform, trust
@@ -1046,73 +1046,73 @@ I. Observe and record
    - Time UTC, operator, image digest, result, rollback window
 ~~~
 
-**No-go** nếu host không đủ disk, Docker context chưa xác nhận, image không đúng platform, registry credential không được cấp, schema migration thiếu recovery point hoặc bảo mật public endpoint chưa sẵn sàng.
+**No-go** if the host lacks disk space, Docker context is unverified, image platform mismatches, registry credentials are missing, schema migration lacks a recovery point, or public endpoint security is unready.
 
-Không cần nhất thiết tự động hóa mọi quyết định thành một shell script. Những thay đổi dữ liệu/production có thể cần approval và coordination giữa application, SRE, security và database owners.
+Not every decision needs to be automated into a single shell script. Data/production changes often require approval and coordination across application, SRE, security, and database owners.
 
-### 41. Khi đổi image hoặc cập nhật config
+### 41. Changing Images or Updating Configurations
 
-Một lần cập nhật API đáng tin cần:
+A reliable API update requires:
 
-1. Chọn image digest đã được duyệt, biết app version/commit.
-2. Đảm bảo registry còn image cũ phục vụ rollback.
-3. Đánh giá migration/backup/schema compatibility.
-4. Kiểm tra APP_IMAGE trong shell/file release metadata và **config --images**.
-5. Pull image, up -d --no-build bằng đúng project/context.
-6. Xác minh container mới có image ID/release metadata dự kiến.
-7. Kiểm tra health/smoke và theo dõi errors/latency một khoảng đủ hữu ích.
-8. Ghi release record, rollback decision và sự cố nếu có.
+1. Selecting an approved image digest with known app version/commit.
+2. Ensuring the registry still retains the old image for rollback.
+3. Evaluating migration/backup/schema compatibility.
+4. Checking APP_IMAGE in shell/release metadata files and **config --images**.
+5. Pulling the image and running `up -d --no-build` with the exact project/context.
+6. Verifying the new container runs the expected image ID and release metadata.
+7. Checking health/smoke tests and observing errors/latency for a meaningful interval.
+8. Recording the release record, rollback decision, and any incidents.
 
-**docker compose restart** chỉ restart containers hiện có; nó **không phải cách chắc chắn áp dụng thay đổi image/environment/port/mount trong Compose model**. Khi image hoặc config thay đổi, thường cần **docker compose up -d** để Compose recreate đúng service.
+**docker compose restart** only restarts existing containers; it **is not a reliable way to apply image/environment/port/mount changes in the Compose model**. When images or configs change, **docker compose up -d** is generally needed so Compose recreates the right services.
 
-**Rollback app image không tự rollback DB.** Nếu schema mới không còn tương thích image cũ, một lần revert image có thể làm lỗi nặng hơn. Với migration nên dùng chiến lược expand/contract hoặc recovery data đã kiểm chứng.
+**Rolling back an app image does not roll back the DB.** If the new schema is incompatible with the old image, reverting the image can make errors worse. For migrations, use expand/contract strategies or verified data recovery.
 
-### 42. Troubleshooting theo đúng lớp
+### 42. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Khả năng | Bước xác minh/xử lý |
+| Symptom | Possibility | Verification/Action |
 |---|---|---|
-| docker --version chạy nhưng docker info lỗi | Daemon không chạy, context/socket/endpoint sai | systemd/user service, context, permissions |
-| **permission denied** tới Docker socket | Identity chưa có quyền Docker | Xác minh policy; không chmod 666 |
-| **docker compose: command not found** | Compose v2 plugin thiếu/sai install | Cài plugin đúng distro và version |
-| Docker host không đúng | Context hoặc DOCKER_HOST sai | Xem context show/ls và daemon host identity |
-| **no space left on device** | Data-root hoặc filesystem đầy | df -h/df -i/docker system df, cleanup có kiểm soát |
-| **unauthorized/denied** khi pull | Credentials/RBAC/registry repository sai | Kiểm tra deploy identity, token scope, path |
-| **manifest unknown** | Tag/digest không tồn tại hoặc bị xóa | Release record, registry retention |
-| **no matching manifest for platform** | Image sai kiến trúc host | OS/arch và multi-platform manifest |
-| TLS **x509** lỗi | CA/hostname/proxy TLS không phù hợp | Kiểm tra trust chain; không bỏ TLS |
-| Registry timeout | DNS/firewall/network/proxy | Kiểm tra từng lớp kết nối |
-| Compose config invalid | File set/version/schema lỗi | config --quiet và plugin version |
-| APP_IMAGE trỏ nhầm image local | Biến môi trường/.env nội suy sai | config --images và release env |
-| Port 8087 bị chiếm | Service host/project khác giữ binding | ss -lnt, ps -a, đổi mapping có chủ đích |
-| Redis healthy nhưng API unhealthy | App/network/Redis DNS/timeout | logs api/cache, healthcheck, exec |
-| Gateway trả 502/504 | API chưa ready, resolver hoặc proxy timeout | logs gateway/api, nginx config, DNS |
-| Down/up mà dữ liệu vẫn còn | Named volume được giữ | Hành vi đúng, không phải deploy thất bại |
-| Down -v làm mất dữ liệu | Xóa volume trong project | Cần backup/restore; không dùng để dọn thường xuyên |
-| User non-root ghi volume lỗi | UID/GID/mount ownership không khớp | Kiểm tra quyền đúng volume, không chmod rộng |
-| Health unhealthy nhưng container running | Health không tự trigger restart | Chẩn đoán dependency/process và monitoring |
-| Revert image nhưng app vẫn lỗi | Schema/data không tương thích | Recovery point và app/data migration strategy |
+| docker --version runs, docker info fails | Daemon stopped, wrong context/socket/endpoint | systemd/user service, context, permissions |
+| **permission denied** on Docker socket | Identity lacks Docker privileges | Verify policy; do not chmod 666 |
+| **docker compose: command not found** | Compose v2 plugin missing/misinstalled | Install correct plugin for distro and version |
+| Wrong Docker host | Wrong context or DOCKER_HOST | Check context show/ls and daemon host identity |
+| **no space left on device** | Data-root or filesystem full | df -h/df -i/docker system df, controlled cleanup |
+| **unauthorized/denied** on pull | Wrong credentials/RBAC/registry repo | Check deploy identity, token scope, path |
+| **manifest unknown** | Tag/digest does not exist or was deleted | Release record, registry retention |
+| **no matching manifest for platform** | Image built for wrong host architecture | OS/arch and multi-platform manifest |
+| TLS **x509** error | Mismatched CA/hostname/TLS proxy | Check trust chain; do not disable TLS |
+| Registry timeout | DNS/firewall/network/proxy | Check connectivity layer by layer |
+| Compose config invalid | File set/version/schema error | config --quiet and plugin version |
+| APP_IMAGE points to local image by mistake | Wrong env variable / .env interpolation | config --images and release env |
+| Port 8087 occupied | Another host service/project holds binding | ss -lnt, ps -a, intentionally change mapping |
+| Redis healthy, API unhealthy | App/network/Redis DNS/timeout | logs api/cache, healthcheck, exec |
+| Gateway returns 502/504 | API not ready, resolver or proxy timeout | logs gateway/api, nginx config, DNS |
+| Data persists across down/up | Named volume preserved | Expected behavior, not a failed deploy |
+| Down -v caused data loss | Project volumes deleted | Needs backup/restore; do not use for routine cleanup |
+| Non-root user volume write error | UID/GID/mount ownership mismatch | Fix permissions on exact volume, no broad chmod |
+| Health unhealthy while container running | Health does not auto-trigger restart | Diagnose dependency/process and monitoring |
+| Reverted image, app still errors | Incompatible schema/data | Recovery point and app/data migration strategy |
 
-**Quy trình chẩn đoán:** Chọn đúng context → xem quyền/daemon → xem config/images → xem pull output → xem ps/health/logs → kiểm tra kết nối network → xác minh dữ liệu và release ID. Tránh nhảy thẳng sang sudo, prune hoặc down -v.
+**Diagnostic flow:** Select right context → check permissions/daemon → check config/images → check pull output → check ps/health/logs → test network connectivity → verify data and release ID. Avoid jumping straight to sudo, prune, or down -v.
 
-### 43. Khi deployment thất bại giữa chừng
+### 43. When a Deployment Fails Mid-Way
 
-Compose có thể đã tạo một số containers trước khi một service lỗi. Chẳng hạn, cache khởi động thành công nhưng API image private bị từ chối pull. **Không suy rằng mọi thứ đã rollback**; kiểm tra **docker compose ps -a** và các images/volumes đã tồn tại.
+Compose may have created some containers before another service errored. For example, cache starts successfully, but pulling the private API image fails authorization. **Do not assume everything rolled back**; check **docker compose ps -a** and existing images/volumes.
 
-Nên làm:
+Recommended actions:
 
-1. Giữ lại thông điệp lỗi, thời điểm UTC, image reference và Docker context.
-2. Xác định container nào đã tạo, service nào chưa sẵn sàng.
-3. Kiểm tra dữ liệu/backup trước khi recreate hoặc xóa tài nguyên.
-4. Nếu registry auth lỗi, sửa credentials/permissions thay vì mở registry public.
-5. Nếu image/config không tương thích, chọn image cũ đã được duyệt và schema compatible.
-6. Chạy lại **pull/up** sau khi vấn đề được xử lý, rồi health/smoke.
-7. Ghi nhận sự cố để không lặp lại trong release sau.
+1. Preserve error messages, UTC timestamp, image reference, and Docker context.
+2. Identify which containers were created and which services are not ready.
+3. Check data/backups before recreating or removing resources.
+4. If registry auth failed, fix credentials/permissions rather than making the registry public.
+5. If image/config is incompatible, select an approved, schema-compatible prior image.
+6. Re-run **pull/up** after resolving the issue, then check health/smoke.
+7. Document the incident so it does not repeat in future releases.
 
-**Không sửa lỗi bằng cách xóa source_data/volume database** nếu không biết chính xác hậu quả. Các lỗi Docker host hoặc registry không phải lý do để phá bỏ dữ liệu nghiệp vụ.
+**Do not resolve errors by deleting source_data/database volumes** without knowing exact consequences. Docker host or registry failures are never reasons to destroy business data.
 
-### 44. Logs, metrics và quan sát
+### 44. Logs, Metrics, and Observability
 
-Dùng đúng project lab:
+Use the exact lab project:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml ps -a
@@ -1122,13 +1122,13 @@ docker compose -p singlehost-lab -f compose.yaml top
 docker stats --no-stream
 ~~~
 
-Để kiểm tra health chi tiết, lấy ID:
+To inspect detailed health, get the ID:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml ps -q api
 ~~~
 
-Sau đó dùng ID thực thay **CONTAINER_ID**:
+Then substitute the real ID for **CONTAINER_ID**:
 
 ~~~bash
 docker inspect --format '{{.State.Status}}' CONTAINER_ID
@@ -1136,96 +1136,96 @@ docker inspect --format '{{.State.Health.Status}}' CONTAINER_ID
 docker inspect --format '{{json .State.Health.Log}}' CONTAINER_ID
 ~~~
 
-**Không chia sẻ nguyên logs, inspect outputs hoặc config của production lên kênh công khai** nếu chứa credential, network details hay dữ liệu nhạy cảm. Nên có log rotation, monitoring disk/CPU/RAM, health/latency/error alerts, restart counts, backup success và event trail.
+**Do not share raw production logs, inspect outputs, or configs on public channels** if they contain credentials, network details, or sensitive data. Implement log rotation, disk/CPU/RAM monitoring, health/latency/error alerts, restart counts, backup success tracking, and event trails.
 
-### 45. Bài tập vận dụng
+### 45. Applied Exercises
 
-**Bài 1 — Docker CLI và daemon.** Docker CLI có sẵn nhưng docker info không lấy được Server. Hãy nêu ít nhất bốn nguyên nhân, cùng trình tự kiểm tra không cần nâng quyền tùy tiện.
+**Exercise 1 — Docker CLI and daemon.** Docker CLI is present, but docker info fails to reach the Server. List at least four causes along with a check sequence that avoids unnecessary privilege escalation.
 
-**Bài 2 — Sai host.** Operator có context local, staging và production. Vì sao chạy compose down khi chưa kiểm tra context có thể nguy hiểm? Ghi ba thông tin bắt buộc phải xác nhận.
+**Exercise 2 — Wrong host.** An operator has local, staging, and production contexts. Why is running compose down without checking context dangerous? List three mandatory items to verify.
 
-**Bài 3 — Capacity.** Host còn 400 MiB disk, image mới 800 MiB và Redis volume tăng nhanh. Bạn có cho deploy không? Cần xác minh data-root, logs, image rollback và backup như thế nào?
+**Exercise 3 — Capacity.** A host has 400 MiB of disk left, the new image is 800 MiB, and the Redis volume is growing rapidly. Should you deploy? How do you inspect data-root, logs, rollback images, and backups?
 
-**Bài 4 — Platform.** Host ARM64, image chỉ có linux/amd64. Hãy giải thích cách kiểm tra manifest và đề xuất CI publish đúng platform thay vì bật emulation bừa bãi.
+**Exercise 4 — Platform.** The host is ARM64, while the image only has linux/amd64. Explain how to inspect the manifest and propose CI publishing the right platform instead of indiscriminately enabling emulation.
 
-**Bài 5 — Docker group.** Vì sao cấp docker group trên rootful host không phải quyền “chỉ chạy ứng dụng”? Tại sao chmod 666 docker.sock là cách sửa lỗi sai?
+**Exercise 5 — Docker group.** Why is granting docker group access on a rootful host not a "run apps only" permission? Why is chmod 666 docker.sock the wrong fix?
 
-**Bài 6 — Private registry.** Build identity có quyền push và deploy identity chỉ cần pull. Hãy thiết kế token scopes và các nơi không được lưu token.
+**Exercise 6 — Private registry.** The build identity needs push rights and the deploy identity only needs pull rights. Design token scopes and list places where tokens must never be stored.
 
-**Bài 7 — Tag vs digest.** Phân biệt latest, semantic version, commit SHA tag và SHA-256 digest. Vì sao tag có thể thay đổi bytes và ảnh hưởng rollback?
+**Exercise 7 — Tag vs. digest.** Distinguish latest, semantic versions, commit SHA tags, and SHA-256 digests. Why can a tag change bytes and affect rollback?
 
-**Bài 8 — Local lab.** Vì sao cần file compose.build.yaml cho bước build, nhưng khi chạy container ta chỉ dùng compose.yaml và --no-build?
+**Exercise 8 — Local lab.** Why do we use compose.build.yaml for the build step, yet run containers with only compose.yaml and --no-build?
 
-**Bài 9 — Healthcheck.** Redis đang running nhưng redis-cli ping fail. API có depends_on service_healthy. Khi nào Compose tạo API? Vì sao healthcheck không phải restart controller liên tục?
+**Exercise 9 — Healthcheck.** Redis is running, but redis-cli ping fails. API has depends_on service_healthy. When does Compose create the API? Why is a healthcheck not a continuous restart controller?
 
-**Bài 10 — Network.** Gateway gọi api:8000, API gọi cache:6379 và host gọi 127.0.0.1:8087. Phân tích ba ngữ cảnh DNS/loopback khác nhau.
+**Exercise 10 — Networking.** Gateway calls api:8000, API calls cache:6379, and the host calls 127.0.0.1:8087. Analyze these three distinct DNS/loopback contexts.
 
-**Bài 11 — SSH tunnel.** Docker chạy trên remote VM và gateway chỉ bind 127.0.0.1. Vì sao laptop không truy cập trực tiếp bằng localhost? Hãy giải thích tunnel có kiểm soát.
+**Exercise 11 — SSH tunnel.** Docker runs on a remote VM and gateway binds only 127.0.0.1. Why can't your laptop access it directly via localhost? Explain a controlled tunnel.
 
-**Bài 12 — Volume.** Redis named volume giữ dữ liệu sau recreate. Vì sao nó không bảo đảm backup và RPO/RTO? Nêu quy trình restore test.
+**Exercise 12 — Volumes.** A Redis named volume preserves data across recreations. Why does it not guarantee backups or RPO/RTO? Outline a restore test procedure.
 
-**Bài 13 — Secrets.** Docker host cần registry credential để pull nhưng API không cần registry. Vì sao không mount docker.sock hoặc ~/.docker/config.json vào API container?
+**Exercise 13 — Secrets.** The Docker host needs registry credentials to pull, while the API does not need the registry. Why should docker.sock or ~/.docker/config.json never be mounted into the API container?
 
-**Bài 14 — Restart/recreate.** Operator đổi APP_IMAGE/APP_RELEASE nhưng chỉ chạy docker compose restart. Vì sao app vẫn có thể chạy phiên bản cũ?
+**Exercise 14 — Restart/recreate.** An operator updates APP_IMAGE/APP_RELEASE, then only runs docker compose restart. Why might the app still run the old version?
 
-**Bài 15 — Registry outage.** Registry offline nhưng app đang chạy. Điều gì vẫn hoạt động, điều gì có thể không, và vì sao retention/image cache quan trọng?
+**Exercise 15 — Registry outage.** The registry goes offline while the app is running. What continues working, what might fail, and why do retention/image caches matter?
 
-**Bài 16 — CI security.** Một self-hosted runner chạy pull requests không tin cậy được cấp Docker daemon production. Hãy mô tả blast radius và cách tách runner/deploy identity.
+**Exercise 16 — CI security.** A self-hosted runner executing untrusted pull requests is granted production Docker daemon access. Describe the blast radius and how to separate runner and deploy identities.
 
-**Bài 17 — Project isolation.** Staging/prod khác -p nhưng cùng publish host port 8087. Xung đột có xảy ra không? Vì sao?
+**Exercise 17 — Project isolation.** Staging and prod use different -p flags yet both publish host port 8087. Does a conflict occur? Why?
 
-**Bài 18 — Rollback.** Image v1 còn trong registry nhưng DB đã migration v2. Vì sao pull lại v1 không đủ để phục hồi service?
+**Exercise 18 — Rollback.** Image v1 remains in the registry, but the DB already ran a v2 migration. Why is pulling v1 insufficient to restore the service?
 
-**Bài 19 — Go/no-go.** Daemon healthy, nhưng disk gần đầy, backup chưa restore thử và image tag không rõ digest. Hãy viết quyết định go/no-go và hành động cần làm.
+**Exercise 19 — Go/no-go.** The daemon is healthy, but disk is nearly full, backups have never been restore-tested, and the image tag lacks a known digest. Write a go/no-go decision and required actions.
 
-**Bài 20 — Quyền ghi volume.** App chạy UID 10001, volume thuộc UID 0 và ghi dữ liệu lỗi. Hãy đề xuất cách sửa quyền theo đúng phạm vi mà không mở chmod 777 toàn hệ thống.
+**Exercise 20 — Volume write permissions.** The app runs as UID 10001, the volume is owned by UID 0, and writes fail. Propose a properly scoped permission fix without opening chmod 777 across the system.
 
-### 46. Checklist trước khi deploy
+### 46. Pre-Deployment Checklist
 
-- [ ] Tôi xác minh đúng host/VM, Docker context và deploy identity.
-- [ ] Tôi biết OS/arch và image có đúng platform của host.
-- [ ] Tôi kiểm tra disk/data-root, inode, CPU/RAM, clock và port conflicts.
-- [ ] Tôi kiểm tra DNS, registry TLS và firewall inbound/outbound.
-- [ ] Tôi phân biệt Docker CLI, Engine/daemon và Compose v2 plugin.
-- [ ] Tôi không nhầm CLI version với bằng chứng daemon đang chạy.
-- [ ] Tôi đã kiểm tra context show/ls trước thao tác production.
-- [ ] Tôi hiểu Docker group và socket là quyền hạ tầng rộng.
-- [ ] Tôi không chmod 666 docker.sock và không mount socket vào ứng dụng.
-- [ ] Tôi biết rootful/rootless/remote daemon có quyền và đường socket khác nhau.
-- [ ] Tôi phân quyền SSH, Docker, registry pull, registry push và app secrets riêng.
-- [ ] Tôi không chạy code PR không tin cậy với quyền Docker production.
-- [ ] Tôi xác minh image tag/digest, manifest platform và artifact retention.
-- [ ] Tôi không dùng latest làm bằng chứng release duy nhất.
-- [ ] Tôi giữ registry token trong credential store/secret manager, không lưu vào YAML.
-- [ ] Tôi chọn đúng Compose file set và project name, kiểm tra config --quiet.
-- [ ] Tôi tách build/test/push CI khỏi pull/up deploy host.
-- [ ] Tôi không publish database/cache ports ra public host khi không cần.
-- [ ] Tôi có ingress/TLS/auth/firewall phù hợp trước khi mở truy cập Internet.
-- [ ] Tôi kiểm tra healthcheck, depends_on và smoke endpoint.
-- [ ] Tôi biết container running không đồng nghĩa ứng dụng ready.
-- [ ] Tôi biết named volume persistence không thay backup/restore.
-- [ ] Tôi có recovery point, dữ liệu/schema compatible và rollback plan.
-- [ ] Tôi không dùng down -v hoặc prune để sửa lỗi thiếu disk/quyền tùy tiện.
-- [ ] Tôi phân biệt restart container với recreate khi image/config đổi.
-- [ ] Tôi có logs/metrics, release record và on-call/escalation.
-- [ ] Tôi hiểu một host Compose không tự mang lại HA đa host.
+- [ ] I verified the target host/VM, Docker context, and deploy identity.
+- [ ] I know the OS/arch and confirmed the image supports the host platform.
+- [ ] I checked disk/data-root, inodes, CPU/RAM, clock, and port conflicts.
+- [ ] I checked DNS, registry TLS, and inbound/outbound firewalls.
+- [ ] I distinguish Docker CLI, Engine/daemon, and Compose v2 plugin.
+- [ ] I do not confuse CLI version output with proof the daemon is running.
+- [ ] I checked context show/ls before running production commands.
+- [ ] I understand the docker group and socket represent broad infrastructure privileges.
+- [ ] I never chmod 666 docker.sock and never mount the socket into applications.
+- [ ] I know rootful/rootless/remote daemons have different privileges and socket paths.
+- [ ] I separate SSH, Docker, registry pull, registry push, and app secret permissions.
+- [ ] I never run untrusted PR code with production Docker privileges.
+- [ ] I verified image tag/digest, manifest platform, and artifact retention.
+- [ ] I do not rely on latest as sole release proof.
+- [ ] I keep registry tokens in a credential store/secret manager, never in YAML.
+- [ ] I select the exact Compose file set and project name, and check config --quiet.
+- [ ] I separate CI build/test/push from deploy host pull/up.
+- [ ] I do not publish database/cache ports on public hosts unnecessarily.
+- [ ] I have proper ingress/TLS/auth/firewall before opening Internet access.
+- [ ] I verify healthchecks, depends_on, and smoke endpoints.
+- [ ] I know container running does not mean application ready.
+- [ ] I know named volume persistence does not replace backup/restore.
+- [ ] I have a recovery point, compatible data/schema, and rollback plan.
+- [ ] I do not use down -v or prune arbitrarily to fix disk/permission errors.
+- [ ] I distinguish container restart from recreate when image/config changes.
+- [ ] I have logs/metrics, release records, and on-call/escalation.
+- [ ] I understand single-host Compose does not automatically provide multi-host HA.
 
-### 47. Kết thúc lab không phá hủy dữ liệu
+### 47. Non-Destructive Lab Cleanup
 
-Dừng và dọn **đúng project lab**:
+Stop and remove **only the lab project**:
 
 ~~~bash
 docker compose -p singlehost-lab -f compose.yaml down
 ~~~
 
-Lệnh **down** mặc định xóa container/network của project, **giữ named volume cache_data**. Nếu chạy lại, Redis có thể dùng dữ liệu cũ. Không thêm **--volumes/-v** chỉ để dọn container; việc xóa volume cần xác nhận loại dữ liệu và backup.
+By default, **down** removes project containers and networks while **preserving the named volume cache_data**. If started again, Redis can reuse the previous data. Do not add **--volumes/-v** just to clear containers; deleting volumes requires confirming data classification and backups.
 
-Nếu muốn dọn image local **single-host-demo-api:dev** sau lab, trước tiên kiểm tra container nào còn dùng và có cần image cho rollback/rebuild không. **Không dùng prune toàn cục** như một lệnh cleanup mặc định.
+If you want to clean up the local **single-host-demo-api:dev** image after the lab, first check whether any containers still use it and whether it is needed for rollback/rebuilds. **Do not use global prune** as a default cleanup command.
 
-### 48. Tổng kết
+### 48. Summary
 
-Một host có thể sẵn sàng chạy Docker Compose khi **OS/CPU/RAM/disk/network hợp lệ**, Docker daemon/Compose plugin hoạt động, **context trỏ đúng host**, operator có **quyền Docker đã được phê duyệt**, registry cung cấp **đúng image và digest**, config được kiểm tra, và dữ liệu/secrets/backup đã được chuẩn bị.
+A host is ready to run Docker Compose when **OS/CPU/RAM/disk/network are sound**, the Docker daemon and Compose plugin work, **context points to the right host**, the operator holds **approved Docker permissions**, the registry supplies **the right image and digest**, configurations are validated, and data/secrets/backups are prepared.
 
-Lab đã minh họa một đường deploy có thể tái tạo: **build Python API image riêng → chạy base Compose với Nginx + Redis + API → kiểm tra health/smoke → quan sát image ID và logs → dọn đúng project không xóa volume**. Với production, build/test/push thường thuộc CI còn deploy host chỉ pull/run image đã duyệt; phải bổ sung TLS, monitoring, access control, backup và kế hoạch khôi phục phù hợp.
+The lab demonstrated a reproducible deployment path: **build the Python API image separately → run base Compose with Nginx + Redis + API → verify health/smoke → inspect image ID and logs → tear down the right project without deleting volumes**. In production, build/test/push usually belong in CI while the deploy host pulls and runs approved images; proper TLS, monitoring, access controls, backups, and recovery plans must be added.
 
-**Kết quả mong đợi:** Bạn biết chuẩn bị host, runtime, registry và quyền thực thi như những điều kiện **bắt buộc kiểm tra trước docker compose up -d**, thay vì coi một YAML hợp lệ hoặc một container đang chạy là bằng chứng triển khai an toàn, đúng phiên bản và có khả năng phục hồi.
+**Expected outcome:** You know how to prepare the host, runtime, registry, and execution permissions as **mandatory pre-checks before docker compose up -d**, rather than treating valid YAML or a running container as proof of a secure, accurate, and recoverable deployment.

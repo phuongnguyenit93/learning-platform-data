@@ -1,78 +1,78 @@
-# Xử lý undefined variable, biểu thức điều kiện và lỗi template trong Ansible
+# Handling Undefined Variables, Conditional Expressions, and Template Errors in Ansible
 
-## 1. Vì sao lỗi biến và Jinja2 thường khó chẩn đoán?
+## 1. Why Are Variable and Jinja2 Errors Hard to Diagnose?
 
-Trong quản lý cấu hình hạ tầng bằng Ansible, **inventory** quyết định host và biến theo môi trường; **playbook/role** dùng các biến đó để chọn task và mô tả trạng thái mong muốn; **Jinja2** biến dữ liệu thành tham số module hoặc nội dung file. Một tên biến sai, dữ liệu có kiểu không mong đợi, hoặc biểu thức điều kiện viết sai có thể làm task bị bỏ qua, gửi cấu hình sai đến nhiều máy hoặc khiến playbook thất bại trước khi kịp kết nối.
+In Ansible infrastructure configuration management, **inventory** defines hosts and environment variables; **playbooks/roles** use those variables to select tasks and declare desired state; and **Jinja2** turns data into module parameters or file contents. A misspelled variable name, an unexpected data type, or a poorly written conditional expression can cause tasks to be skipped, send broken configs to many hosts, or fail the playbook before it even connects.
 
-Ví dụ trong inventory, người vận hành khai báo `app_enabled: "false"` (chuỗi), nhưng playbook dùng điều kiện không chuyển kiểu. Một task có thể chạy ngoài ý muốn. Hoặc template dùng `database['password']` dù biến được khai báo thực tế là `db_credentials`, khiến Ansible báo biến chưa được định nghĩa và không tạo file. Các lỗi tương tự xuất hiện khi role được tái sử dụng giữa staging, production và những host có cấu trúc biến khác nhau.
+For instance, in inventory an operator declares `app_enabled: "false"` (a string), yet the playbook evaluates a conditional without type conversion. A task may run unexpectedly. Or a template references `database['password']` when the variable actually declared is `db_credentials`, causing Ansible to report an undefined variable and skip creating the file. Similar errors surface when roles are reused across staging, production, and hosts with differing variable shapes.
 
-Bài học thuộc chương **Chẩn đoán** trong lộ trình Ansible; mục tiêu là:
+This lesson belongs to the **Diagnostics** chapter in the Ansible track; its objectives are:
 
-- Đọc đúng thông báo lỗi `'variable' is undefined` và tìm **nguồn biến cần có**.
-- Phân biệt **undefined**, `null`, chuỗi rỗng, số `0`, `false` và một khóa dictionary không tồn tại.
-- Sử dụng `is defined`, `is undefined`, `default`, `mandatory`, `omit`, `assert` để xác định rõ dữ liệu tùy chọn và bắt buộc.
-- Viết điều kiện `when`, `failed_when`, `changed_when` an toàn, phân biệt chuỗi với boolean và số.
-- Chẩn đoán lỗi cú pháp YAML, render template, sai kiểu dữ liệu, sai đường dẫn template và lỗi `validate`.
-- Dùng `ansible-inventory`, `ansible-doc`, `debug`, `type_debug`, `--syntax-check`, `--check --diff` mà không làm lộ secret.
-- Xây dựng một lab trên `localhost` để tái hiện, giải thích và sửa lỗi.
+- Read `'variable' is undefined` messages accurately and trace the **expected variable source**.
+- Distinguish **undefined**, `null`, empty strings, `0`, `false`, and missing dictionary keys.
+- Use `is defined`, `is undefined`, `default`, `mandatory`, `omit`, and `assert` to separate optional and required inputs.
+- Write safe `when`, `failed_when`, and `changed_when` conditionals, distinguishing strings from booleans and numbers.
+- Diagnose YAML syntax errors, template rendering failures, type mismatches, missing template paths, and `validate` errors.
+- Use `ansible-inventory`, `ansible-doc`, `debug`, `type_debug`, `--syntax-check`, and `--check --diff` without leaking secrets.
+- Build a `localhost` lab to reproduce, explain, and fix errors.
 
-Các ví dụ giả định controller Linux có `ansible-core`, Python 3 và quyền tạo file trong `/tmp`. Không cần kết nối cloud hoặc sửa production.
+Examples assume a Linux controller with `ansible-core`, Python 3, and permission to create files under `/tmp`. No cloud connections or production changes are needed.
 
-## 2. Nhìn lỗi theo đúng tầng: parser, biến, điều kiện hay module
+## 2. Read Errors by Layer: Parser, Variable, Conditional, or Module
 
-Khi Ansible báo task failed, bước đầu tiên là xác định **lỗi ở tầng nào**, vì mỗi tầng cần cách kiểm tra khác nhau.
+When Ansible reports a task failure, the first step is identifying **which layer failed**, because each layer calls for a different check.
 
-| Triệu chứng | Tầng có thể lỗi | Ví dụ | Cách kiểm chứng đầu tiên |
+| Symptom | Possible Failing Layer | Example | First Verification Step |
 | --- | --- | --- | --- |
-| `Syntax Error while loading YAML` | YAML parser | Bỏ dấu quote quanh `{{ app_path }}` ở đầu giá trị YAML. | `ansible-playbook --syntax-check`, kiểm tra dòng và thụt lề. |
-| `'app_port' is undefined` | Biến / Jinja rendering | Template dùng biến không có trong scope của host. | `debug: var`, inventory hostvars, role defaults/vars. |
-| `dict object has no attribute 'port'` | Dữ liệu lồng nhau | `app_config.port` nhưng dictionary không có key `port`. | `debug: var=app_config` (chỉ khi không có secret), `is defined`. |
-| `The conditional check ... failed` | Biểu thức điều kiện | Sai toán tử, sai type, dùng tên biến không tồn tại. | Tách điều kiện và thử bằng `debug: var` hoặc `assert`. |
-| Task bị `skipping` | `when` trả false / scope | Dữ liệu là `"false"` và cách ép kiểu chưa đúng. | Kiểm tra giá trị và kiểu dữ liệu, `--list-hosts`, tag. |
-| `template error while templating string` | Jinja syntax/filter/test | Đóng/mở `{% if %}` sai hoặc filter không tồn tại. | Đọc file `.j2` và kiểm tra phần template được báo. |
-| `Could not find or access '...j2'` | Đường dẫn source trên controller | `src` sai hoặc template không nằm trong role. | Kiểm tra layout role và đường dẫn `src`. |
-| `validation failed` | Công cụ kiểm tra nội dung render | File tạm được tạo nhưng lệnh `validate` báo JSON/Nginx sai. | Kiểm tra nội dung dự kiến trong lab và lệnh validation. |
-| `Permission denied` | Host/remote file/module | User không có quyền ghi `dest`. | Kiểm tra owner/mode và `become`, không sửa biến mù quáng. |
-| `UNREACHABLE` | Kết nối SSH/WinRM | Sai host, khóa, cổng hoặc firewall. | Kiểm tra inventory connection, mạng và auth trước Jinja. |
+| `Syntax Error while loading YAML` | YAML parser | Omitting quotes around `{{ app_path }}` at start of YAML value. | `ansible-playbook --syntax-check`, inspect line and indentation. |
+| `'app_port' is undefined` | Variable / Jinja rendering | Template references a variable absent from host scope. | `debug: var`, inventory hostvars, role defaults/vars. |
+| `dict object has no attribute 'port'` | Nested data | `app_config.port` where dictionary lacks key `port`. | `debug: var=app_config` (only if no secrets), `is defined`. |
+| `The conditional check ... failed` | Conditional expression | Wrong operator, wrong type, or non-existent variable. | Split condition and test with `debug: var` or `assert`. |
+| Task reported `skipping` | `when` evaluated false / scope | Input is `"false"` without proper type coercion. | Check value and type, `--list-hosts`, tags. |
+| `template error while templating string` | Jinja syntax/filter/test | Mismatched `{% if %}` tags or unknown filter. | Read `.j2` file and inspect the reported template snippet. |
+| `Could not find or access '...j2'` | Source path on controller | Wrong `src` or template not inside role. | Check role layout and `src` path. |
+| `validation failed` | Rendered-content validator | Temp file created, yet `validate` reports invalid JSON/Nginx config. | Inspect intended output in lab and validation command. |
+| `Permission denied` | Host/remote file/module | User lacks permission to write `dest`. | Check owner/mode and `become`; do not blindly tweak variables. |
+| `UNREACHABLE` | SSH/WinRM connectivity | Wrong host, key, port, or firewall. | Check inventory connection, network, and auth before Jinja. |
 
-Một lỗi template có thể xuất hiện khi Ansible đang xử lý tham số **trên controller**, trước khi module được gửi xuống host. Vì vậy không nên mặc định mọi lỗi có task name là lỗi của máy đích.
+A template error can occur while Ansible evaluates parameters **on the controller**, before sending any module to the target host. Never assume every error carrying a task name originated on the target machine.
 
 ```mermaid
 flowchart TD
-    A["Playbook lỗi hoặc task bị skip bất thường"] --> B{"YAML parse được?"}
-    B -->|"Không"| C["Sửa YAML, quote và indent"]
-    B -->|"Có"| D{"Host/inventory và biến đúng?"}
-    D -->|"Không"| E["Kiểm tra scope, precedence, defined/default"]
-    D -->|"Có"| F{"when / failed_when đúng type?"}
-    F -->|"Không"| G["Chuyển kiểu, tách điều kiện, debug an toàn"]
-    F -->|"Có"| H{"Jinja render được?"}
-    H -->|"Không"| I["Sửa biểu thức/filter/template path"]
-    H -->|"Có"| J{"Module/validate/target chạy được?"}
-    J -->|"Không"| K["Kiểm tra quyền, dependency, nội dung file"]
-    J -->|"Có"| L["Assert hậu điều kiện và idempotency"]
+    A["Playbook fails or task skips unexpectedly"] --> B{"Can YAML parse?"}
+    B -->|"No"| C["Fix YAML, quotes, and indentation"]
+    B -->|"Yes"| D{"Are host/inventory and variables right?"}
+    D -->|"No"| E["Check scope, precedence, defined/default"]
+    D -->|"Yes"| F{"Are when / failed_when types right?"}
+    F -->|"No"| G["Convert types, split conditions, debug safely"]
+    F -->|"Yes"| H{"Does Jinja render cleanly?"}
+    H -->|"No"| I["Fix expression/filter/template path"]
+    H -->|"Yes"| J{"Do module/validate/target succeed?"}
+    J -->|"No"| K["Check permissions, dependencies, file content"]
+    J -->|"Yes"| L["Assert postconditions and idempotency"]
 ```
 
-**Quy tắc chẩn đoán:** sửa lỗi từ **đầu vào và logic** trước khi tăng quyền, tắt validation hoặc bỏ qua kết quả thất bại. Một `default` đặt bừa bãi có thể làm playbook chạy “xanh” nhưng cấu hình sai production.
+**Diagnostic rule:** fix errors at **inputs and logic** before escalating privileges, disabling validation, or ignoring failures. A careless `default` can make a playbook pass "green" while misconfiguring production.
 
-## 3. Undefined khác null, empty, false và zero
+## 3. Undefined Differs from Null, Empty, False, and Zero
 
-Một biến **undefined** nghĩa là Ansible/Jinja không tìm thấy tên biến/thuộc tính được yêu cầu trong scope. Nó **không** tương đương với biến đã có nhưng chứa `null`, `""`, `false`, `0`, `[]` hoặc `{}`.
+An **undefined** variable means Ansible/Jinja could not find the requested variable or attribute name in scope. It is **not** equivalent to a variable that exists and holds `null`, `""`, `false`, `0`, `[]`, or `{}`.
 
 ```yaml
 ---
 vars:
-  app_name: ""         # Defined, chuỗi rỗng
+  app_name: ""         # Defined, empty string
   app_enabled: false    # Defined, boolean false
   app_count: 0         # Defined, integer 0
-  app_options: {}      # Defined, dictionary rỗng
-  optional_value: null # Defined, giá trị None/null
-  # app_port chưa được khai báo: undefined
+  app_options: {}      # Defined, empty dictionary
+  optional_value: null # Defined, None/null value
+  # app_port is undeclared: undefined
 ```
 
-Dùng Jinja2 tests:
+Using Jinja2 tests:
 
 ```yaml
-- name: Phân biệt các trạng thái
+- name: Distinguish variable states
   ansible.builtin.debug:
     msg:
       - "app_name defined={{ app_name is defined }}"
@@ -83,35 +83,35 @@ Dùng Jinja2 tests:
       - "app_port undefined={{ app_port is undefined }}"
 ```
 
-Bảng quyết định:
+Decision table:
 
-| Giá trị thực tế | `is defined` | `is none` | `default('x')` | `default('x', true)` |
+| Actual Value | `is defined` | `is none` | `default('x')` | `default('x', true)` |
 | --- | --- | --- | --- | --- |
-| Không tồn tại | false | Không nên truy cập trực tiếp nếu chưa guard | `x` | `x` |
-| `null` | true | true | Giữ `None` | `x` |
-| `""` | true | false | Giữ `""` | `x` |
-| `false` | true | false | Giữ `false` | `x` |
-| `0` | true | false | Giữ `0` | `x` |
-| `[]` hoặc `{}` | true | false | Giữ list/dict rỗng | `x` |
-| `"hello"` | true | false | Giữ `hello` | Giữ `hello` |
+| Does not exist | false | Do not access directly unguarded | `x` | `x` |
+| `null` | true | true | Keeps `None` | `x` |
+| `""` | true | false | Keeps `""` | `x` |
+| `false` | true | false | Keeps `false` | `x` |
+| `0` | true | false | Keeps `0` | `x` |
+| `[]` or `{}` | true | false | Keeps empty list/dict | `x` |
+| `"hello"` | true | false | Keeps `hello` | Keeps `hello` |
 
-Tham số thứ hai của filter `default` được minh họa bằng `true` để sử dụng fallback cả khi giá trị đã định nghĩa nhưng *falsey*. Đừng đặt nó một cách máy móc: số `0` có thể là giá trị hợp lệ, và `false` có thể biểu thị yêu cầu tắt tính năng.
+The second parameter to `default`, shown as `true`, applies the fallback even when the variable is defined yet *falsey*. Do not enable it mechanically: `0` can be a valid numeric value, and `false` often signals disabling a feature.
 
-## 4. Tìm xem biến phải được khai báo từ đâu
+## 4. Finding Where a Variable Should Be Declared
 
-Một câu báo `'service_port' is undefined` mới chỉ nói **giá trị thiếu tại điểm được sử dụng**. Nó chưa cho biết vì sao thiếu. Biến có thể đến từ:
+`'service_port' is undefined` only tells you **the value is missing where it was referenced**. It does not explain why it is missing. A variable can come from:
 
-- `roles/<role>/defaults/main.yml`: giá trị tùy chọn với độ ưu tiên thấp, phù hợp đặt default có ý nghĩa.
-- `roles/<role>/vars/main.yml`: cấu hình role ưu tiên cao hơn defaults, ít phù hợp cho tham số người dùng cần ghi đè dễ dàng.
-- `inventories/staging/group_vars/all.yml`, `group_vars/webservers.yml`: biến cho nhóm/môi trường.
-- `host_vars/<inventory_hostname>.yml`: dữ liệu riêng từng host, có thể ghi đè nhóm.
-- `vars` trong play, block, task hoặc `vars_files`: biến trong phạm vi khai báo tương ứng.
-- `set_fact`: biến được tính khi play chạy, có mặt **sau** task đã đặt fact.
-- `register`: kết quả task, có thể mang `rc`, `stdout`, `results`, `failed` hoặc `skipped` tùy tác vụ.
-- Facts từ `gather_facts: true` hoặc `ansible.builtin.setup`: trạng thái hệ thống.
-- Extra vars `-e`: độ ưu tiên rất cao; hữu ích khi thử nghiệm nhưng có thể che thiếu biến trong inventory thật.
+- `roles/<role>/defaults/main.yml`: low-precedence optional settings, suited for sensible defaults.
+- `roles/<role>/vars/main.yml`: higher-precedence role config, less suited for parameters users should easily override.
+- `inventories/staging/group_vars/all.yml`, `group_vars/webservers.yml`: group/environment variables.
+- `host_vars/<inventory_hostname>.yml`: per-host overrides of group settings.
+- `vars` in play, block, task, or `vars_files`: variables scoped to that declaration.
+- `set_fact`: computed during play execution, available **after** the task setting the fact.
+- `register`: task results, carrying `rc`, `stdout`, `results`, `failed`, or `skipped` depending on the task.
+- Facts from `gather_facts: true` or `ansible.builtin.setup`: system state.
+- Extra vars `-e`: very high precedence; handy for testing, yet can mask missing variables in real inventories.
 
-Một cấu trúc rõ ràng cho lab:
+A clean lab layout:
 
 ```text
 diagnostics-lab/
@@ -155,32 +155,32 @@ app_enabled: true
 app_port: 8081
 ```
 
-Khi dùng inventory trên, host `web01` có `app_port=8081` do host var ghi đè group var tương ứng. Đây là IP tài liệu, không phải máy có thể SSH thật.
+With this inventory, `web01` receives `app_port=8081` because the host var overrides the group var. This IP is a documentation address, not a real SSH target.
 
-Để nhìn biến hiệu lực theo một host:
+To view effective inventory variables for a single host:
 
 ```bash
 ansible-inventory -i inventory/hosts.yml --graph
 
-# Có thể xuất dữ liệu nhạy cảm: chỉ dùng trong môi trường được phép.
+# May emit sensitive data: run only in an authorized environment.
 ansible-inventory -i inventory/hosts.yml \
   --host web01
 ```
 
-**Chú ý:** `ansible-inventory --host` chỉ hiển thị dữ liệu inventory mà công cụ tải được, không có mọi biến được sinh thêm trong khi playbook đang thực thi như `set_fact` hoặc kết quả `register`. Một số giá trị cần kiểm tra bên trong play. Đừng xuất toàn bộ hostvars của production ra log chung.
+**Note:** `ansible-inventory --host` shows only inventory data loaded by the tool, missing variables generated during playbook execution like `set_fact` or `register` outputs. Runtime values must be checked inside the play. Never dump all production `hostvars` to shared logs.
 
-### 4.1. Variable precedence không phải lỗi của Jinja2
+### 4.1. Variable Precedence Is Not a Jinja2 Bug
 
-Nếu biến **có khai báo nhưng không đúng giá trị**, hãy kiểm tra precedence. Ví dụ một play viết:
+If a variable **is defined yet holds the wrong value**, check precedence. For example, a play containing:
 
 ```yaml
 vars:
   app_port: 9000
 ```
 
-Thì nó có thể ghi đè `app_port` của `group_vars` theo thứ tự ưu tiên của Ansible. Extra vars `-e app_port=9999` thường ghi đè tất cả những nơi này. Không suy đoán giá trị cuối chỉ vì tìm thấy một dòng trong `group_vars/all.yml`.
+can override `app_port` from `group_vars` per Ansible precedence order. Extra vars `-e app_port=9999` normally override all of those. Never guess the final value simply by reading one line in `group_vars/all.yml`.
 
-Trong role dùng nhiều lần, `vars` có thể được truyền vào lúc gọi role và ghi đè defaults:
+In reusable roles, `vars` passed at role invocation override role defaults:
 
 ```yaml
 roles:
@@ -189,16 +189,16 @@ roles:
       app_port: 8082
 ```
 
-Hãy định nghĩa **một nơi ưu tiên** cho mỗi biến cấu hình quan trọng, sử dụng namespace/tên rõ và chỉ override khi có chủ đích. Nếu có nhiều nguồn, ghi nhận nơi cuối cùng thắng theo chính sách biến của project.
+Establish **one canonical source** per critical config variable, use clear names/namespaces, and override only intentionally. When multiple sources exist, document which layer wins under project policy.
 
-### 4.2. Lỗi do host context
+### 4.2. Host Context Errors
 
-`inventory_hostname` là tên host trong inventory; `ansible_host` có thể là địa chỉ kết nối. Đường dẫn `host_vars` cần khớp tên host inventory, không mặc định khớp IP hoặc FQDN thật nếu hai giá trị khác nhau.
+`inventory_hostname` is the host name in inventory; `ansible_host` can be the connection address. `host_vars` filenames must match the inventory host name, not necessarily the IP or real FQDN if they differ.
 
-Biến host khác có thể được truy cập qua `hostvars`:
+Variables of another host can be read via `hostvars`:
 
 ```yaml
-- name: Đọc biến của một host khác khi đã tồn tại
+- name: Read variable of another host when present
   ansible.builtin.debug:
     msg: "{{ hostvars['web01']['app_port'] }}"
   when:
@@ -206,44 +206,44 @@ Biến host khác có thể được truy cập qua `hostvars`:
     - hostvars['web01']['app_port'] is defined
 ```
 
-Không giả định facts của host khác đã có: khi `gather_facts: false`, facts như OS family có thể chưa được thu thập, trừ khi có cache hợp lệ hoặc task `setup` chạy trước. Khi play có nhiều nhóm, kiểm tra thật sự host đang tồn tại trong inventory.
+Do not assume another host's facts are available: with `gather_facts: false`, facts like OS family will be absent unless a valid cache or `setup` task ran earlier. In multi-group plays, verify the target host actually exists in inventory.
 
-## 5. Required variable phải thất bại rõ, optional variable mới nên dùng default
+## 5. Required Variables Must Fail Clearly; Only Optional Variables Need Defaults
 
-Một chiến lược tốt là phân loại đầu vào:
+A solid strategy classifies inputs:
 
-- **Bắt buộc:** thông tin phải đến từ người triển khai/secret manager/inventory; thiếu phải fail trước khi sửa host.
-- **Tùy chọn:** có giá trị mặc định an toàn và phù hợp mọi môi trường role được dùng.
-- **Tính toán:** chỉ xuất hiện sau task/fact hoặc logic parse; cần kiểm tra thời điểm dùng.
+- **Required:** must come from the deployer, secret manager, or inventory; missing values must fail before modifying hosts.
+- **Optional:** has a safe default suitable across all environments where the role runs.
+- **Computed:** exists only after a task, fact, or parsing step; must be checked at usage time.
 
-Ví dụ `db_host` bắt buộc và `db_port` tùy chọn:
+Example with required `db_host` and optional `db_port`:
 
 ```yaml
-- name: Kiểm tra dữ liệu đầu vào trước khi áp dụng cấu hình
+- name: Validate input data before applying configuration
   ansible.builtin.assert:
     that:
       - db_host is defined
       - db_host | default('', true) | string | trim | length > 0
       - db_port | default(5432) | int > 0
       - db_port | default(5432) | int < 65536
-    fail_msg: "Thiếu db_host hoặc db_port không hợp lệ."
+    fail_msg: "Missing db_host or invalid db_port."
 ```
 
-Task này dùng `default('')` **chỉ để làm phép kiểm tra an toàn**, không tự điền hostname thật. Khi thiếu `db_host`, Ansible dừng sớm thay vì ghi một file database trỏ tới endpoint sai. Nếu `db_host` có giá trị secret (chẳng hạn URL nhúng mật khẩu), tránh in ra log.
+This task uses `default('')` **purely to make the assertion expression safe**, never to supply a real hostname. When `db_host` is missing, Ansible stops early instead of writing a database config pointing to a bogus endpoint. If `db_host` can hold secrets (e.g., an embedded password URL), keep it out of logs.
 
-Filter `mandatory` có thể dùng ở nơi cần fail ngay nếu một biến undefined, nhất là khi dự án có cấu hình không fail với undefined:
+The `mandatory` filter can fail immediately when a variable is undefined, especially if a project disables strict undefined behavior:
 
 ```yaml
-- name: Yêu cầu biến bắt buộc có mặt
+- name: Require mandatory variable to be present
   ansible.builtin.debug:
-    msg: "Đã khai báo DB host={{ db_host | mandatory }}"
+    msg: "Declared DB host={{ db_host | mandatory }}"
 ```
 
-**Không dùng mẫu `debug` ở trên cho mật khẩu hoặc secret**; nó chỉ minh họa filter với giá trị không nhạy cảm. `mandatory` kiểm tra **có định nghĩa** chứ không thay thế kiểm tra chuỗi rỗng, giá trị null hoặc format hợp lệ. `assert` rõ ràng phù hợp hơn cho việc kiểm tra schema/điều kiện phức tạp.
+**Never use that `debug` pattern for passwords or secrets**; it only illustrates the filter with non-sensitive values. `mandatory` checks **definedness**, not empty strings, `null`, or valid formats. Explicit `assert` tasks are better for schema/range checks.
 
-### 5.1. Role defaults
+### 5.1. Role Defaults
 
-Khi một role có giá trị mặc định hợp lý, đặt trong `roles/myorg.web_app/defaults/main.yml` (nếu dùng role directory tên đúng theo quy ước project):
+When a role has sensible defaults, place them in `roles/myorg.web_app/defaults/main.yml` (matching your project's role naming convention):
 
 ```yaml
 ---
@@ -252,35 +252,35 @@ web_tls_enabled: false
 web_allowed_hosts: []
 ```
 
-Nếu người dùng không khai báo `web_listen_port`, role có giá trị an toàn có thể dự đoán. Không mặc định credentials production, tên database production hoặc token vào `defaults/main.yml`. Với secret bắt buộc, dùng `assert` và Vault/secret manager.
+If callers omit `web_listen_port`, the role uses a safe, predictable value. Never put production credentials, production database names, or tokens in `defaults/main.yml`. For required secrets, use `assert` and Vault/secret managers.
 
-## 6. `default`: bảo vệ đầu vào mà không che lỗi
+## 6. `default`: Guarding Inputs Without Masking Bugs
 
-Filter `default` của Jinja2 là công cụ hữu ích nhất khi một biến **thật sự tùy chọn**:
+Jinja2's `default` filter is best reserved for variables that are **genuinely optional**:
 
 ```yaml
-- name: Sử dụng default cho tùy chọn log level
+- name: Use default for optional log level
   ansible.builtin.debug:
     msg: "{{ app_log_level | default('info') }}"
 ```
 
-Nếu `app_log_level` undefined, kết quả là `info`; nếu biến có giá trị `"debug"`, kết quả là `debug`.
+If `app_log_level` is undefined, the result is `info`; if set to `"debug"`, the result is `debug`.
 
-Trường hợp hay gây lỗi:
+Pitfall to watch for:
 
 ```yaml
-# Đúng khi false là một giá trị hợp lệ.
+# Right when false is a valid value.
 enabled: "{{ requested_enabled | default(false) | bool }}"
 
-# Cẩn thận: true có nghĩa dùng fallback cả khi false/0/chuỗi rỗng.
+# Caution: true triggers fallback even for false, 0, or empty string.
 port: "{{ requested_port | default(8080, true) | int }}"
 ```
 
-Nếu `requested_port=0` có ý nghĩa riêng như “chọn port động”, mẫu thứ hai âm thầm thay bằng 8080. Hãy thiết kế giá trị thiếu và giá trị đặc biệt khác nhau.
+If `requested_port=0` carries special meaning like "pick an ephemeral port," the second expression silently replaces it with `8080`. Keep "missing" distinct from valid special values.
 
-### 6.1. Dictionary lồng nhau
+### 6.1. Nested Dictionaries
 
-Với dữ liệu:
+Given:
 
 ```yaml
 app_config:
@@ -288,21 +288,21 @@ app_config:
     host: db.internal.example
 ```
 
-Có thể đọc một key tùy chọn an toàn:
+An optional nested key can be read safely as:
 
 ```yaml
-- name: Lấy port DB tùy chọn
+- name: Read optional DB port
   ansible.builtin.debug:
     msg: >-
       {{ (app_config | default({})).get('database', {}).get('port', 5432) }}
 ```
 
-Cách này giả định `app_config` và `database` (nếu có) đều là dictionary. Nếu một bên chứa `null` hoặc chuỗi, `.get` có thể lỗi; cần validate schema trước khi thao tác. Trên Ansible/Jinja hiện đại, chuỗi truy cập lồng nhau như `app_config.database.port | default(5432)` thường có thể fallback khi thuộc tính chưa có, nhưng **đừng dựa vào default để biến dữ liệu sai kiểu thành hợp lệ**.
+This assumes `app_config` and `database` (if present) are dictionaries. If either is `null` or a string, `.get` can fail; validate schema first. On modern Ansible/Jinja, chained access like `app_config.database.port | default(5432)` often falls back when intermediate attributes are missing, yet **do not rely on `default` to turn wrongly typed data into valid input**.
 
-Một cách rõ hơn cho schema chặt:
+For stricter schema enforcement:
 
 ```yaml
-- name: Kiểm tra cấu trúc app_config
+- name: Validate app_config structure
   ansible.builtin.assert:
     that:
       - app_config is defined
@@ -312,34 +312,34 @@ Một cách rõ hơn cho schema chặt:
       - app_config['database']['host'] is defined
 ```
 
-Dùng dấu ngoặc vuông để truy cập dictionary, nhất là khi tên key trùng method/attribute như `items`, `keys`, `values`, `update`. Ví dụ `data['items']` rõ ràng hơn `data.items`, vì biểu thức sau có thể trỏ tới method của dictionary.
+Use bracket notation for dictionary access, especially when key names collide with dict methods/attributes such as `items`, `keys`, `values`, or `update`. For example, `data['items']` is unambiguous compared to `data.items`, which can resolve to the dictionary method.
 
-## 7. `omit`: bỏ tham số module, không phải giá trị cấu hình chung
+## 7. `omit`: Dropping a Module Parameter, Not a General Config Value
 
-Khi module có tùy chọn và bạn không muốn gửi tham số đó nếu biến không tồn tại, dùng `default(omit)`:
+When a module option should be omitted entirely if its variable is unset, use `default(omit)`:
 
 ```yaml
-- name: Tạo user với shell tùy chọn
+- name: Create user with optional shell
   ansible.builtin.user:
     name: "{{ service_user_name }}"
     shell: "{{ service_user_shell | default(omit) }}"
     state: present
 ```
 
-Nếu `service_user_shell` không khai báo, Ansible bỏ hẳn tham số `shell`, để module/hệ thống áp dụng hành vi mặc định. Điều này **khác** gửi chuỗi `""` hoặc giá trị `null`.
+If `service_user_shell` is undefined, Ansible drops the `shell` parameter completely so the module/OS applies its default. This is **different** from passing `""` or `null`.
 
-Không dùng `omit` làm chuỗi để ghi vào file JSON/template. `omit` là marker đặc biệt cho tham số module. Nếu phải kết hợp filter sau default, Ansible khuyến nghị dùng mẫu như `default(None) | some_filter or omit` trong những tình huống cụ thể, nhưng mẫu đó có thể bỏ nhầm những giá trị falsey hợp lệ. Hãy giữ logic đơn giản hoặc dùng hai task/`when` riêng khi ý nghĩa “bỏ” thật sự quan trọng.
+Never use `omit` as a string value written into JSON or templates. `omit` is a special placeholder for module parameters. When chaining filters after `default`, Ansible docs mention patterns like `default(None) | some_filter or omit` for specific cases, though `or omit` can accidentally drop valid falsey values. Keep logic simple or split into separate tasks/`when` blocks when omitting truly matters.
 
-**Ví dụ nguy hiểm:** đặt `password: "{{ secret | default('changeme') }}"` cho tài khoản production để tránh lỗi undefined. Khi secret manager không cấp biến, playbook có thể tạo password yếu thay vì dừng. Bắt buộc phải fail và khắc phục nguồn secret.
+**Dangerous anti-pattern:** setting `password: "{{ secret | default('changeme') }}"` on production accounts just to avoid undefined errors. When the secret manager fails to supply the variable, the playbook creates a weak password instead of stopping. Always fail and fix the secret source.
 
-## 8. `undef()`: chủ động vô hiệu hóa giá trị kế thừa
+## 8. `undef()`: Explicitly Undefining Inherited Values
 
-Ansible có hàm Jinja2 `undef()` (được thêm từ ansible-core 2.12) để biểu thị một biến undefined, đặc biệt khi muốn vô hiệu hóa một giá trị từ scope có độ ưu tiên thấp hơn.
+Ansible provides the Jinja2 function `undef()` (added in `ansible-core` 2.12) to mark a variable undefined, notably to disable a value inherited from a lower-precedence scope.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
-- name: Chạy với biến credential bị vô hiệu hóa trong block
+- name: Run with credential variable undefined inside block
   hosts: localhost
   connection: local
   gather_facts: false
@@ -348,72 +348,72 @@ Ví dụ minh họa:
     api_credential: "PLACEHOLDER_LAB_ONLY"
 
   tasks:
-    - name: Ví dụ biến trong block
+    - name: Block-scoped variable example
       block:
-        - name: Chứng minh biến đã undefined
+        - name: Prove variable is now undefined
           ansible.builtin.assert:
             that:
               - api_credential is undefined
       vars:
-        api_credential: "{{ undef('Credential khối này không được kế thừa') }}"
+        api_credential: "{{ undef('Credential for this block must not be inherited') }}"
 ```
 
-Mẫu này chỉ minh họa **semantics của `undef()`**, không phải cơ chế xoay hoặc xóa secret đã bị lộ. Khi tổ chức thay đổi credential, vẫn cần thu hồi, xoay token và xem quyền truy cập thực.
+This pattern demonstrates **only the semantics of `undef()`**, not a mechanism to rotate or purge exposed secrets. When rotating credentials, revoke/rotate tokens and audit actual access.
 
-Không dùng `undef()` như cách sửa phổ biến cho lỗi typo hoặc source inventory sai. Nó dành cho các trường hợp có chủ đích về scope và precedence. Nếu muốn biết một biến đến từ đâu, hãy kiểm tra role defaults, host/group vars, play vars và extra vars thay vì xóa nó.
+Do not use `undef()` as a routine workaround for typos or broken inventory sources. It is meant for deliberate scope and precedence control. To find where a variable originates, inspect role defaults, host/group vars, play vars, and extra vars rather than masking it.
 
-## 9. `when` là biểu thức Jinja2, không dùng thêm `{{ }}`
+## 9. `when` Is a Jinja2 Expression—Do Not Wrap in `{{ }}`
 
-Trong Ansible, tham số `when` được đánh giá như **biểu thức Jinja2 thô**. Đây là khác biệt quan trọng so với chuỗi template trong `msg` hoặc `dest`.
+In Ansible, `when` is evaluated as a **raw Jinja2 expression**. This is an important difference from templated strings in `msg` or `dest`.
 
-Viết đúng:
+Correct:
 
 ```yaml
-- name: Chạy cấu hình khi feature được bật
+- name: Run configuration when feature is enabled
   ansible.builtin.debug:
-    msg: "Feature đã bật"
+    msg: "Feature is enabled"
   when: feature_enabled | bool
 ```
 
-Không nên viết:
+Avoid:
 
 ```yaml
-# Sai thông lệ: không đặt {{ }} bên trong when.
-- name: Mẫu cần sửa
+# Bad practice: do not put {{ }} inside when.
+- name: Pattern to fix
   ansible.builtin.debug:
-    msg: "Feature đã bật"
+    msg: "Feature is enabled"
   when: "{{ feature_enabled }}"
 ```
 
-Cách thứ hai có thể gây cảnh báo về conditional chứa templating delimiter hoặc lỗi tùy giá trị/version. Hãy viết điều kiện trực tiếp, sử dụng ngoặc nếu cần nhóm phép toán.
+The second form can trigger conditional-templating warnings or fail depending on value and Ansible version. Write the expression directly, using parentheses to group operations when needed.
 
-Với `changed_when` và `failed_when` cũng tương tự: viết biểu thức, **không** bọc trong `{{ }}`.
+The same applies to `changed_when` and `failed_when`: write expressions directly, **without** wrapping in `{{ }}`.
 
-### 9.1. Biểu thức đơn, and/or/not và danh sách điều kiện
+### 9.1. Single Expressions, `and`/`or`/`not`, and Condition Lists
 
 ```yaml
-- name: Chỉ chạy khi đã bật và cổng hợp lệ
+- name: Run only when enabled and port is valid
   ansible.builtin.debug:
-    msg: "Cho phép cấu hình dịch vụ"
+    msg: "Allowed to configure service"
   when:
     - app_enabled | default(false) | bool
     - (app_port | default(0) | int) >= 1024
     - (app_port | default(0) | int) <= 65535
 ```
 
-Một **list** ở `when` có ý nghĩa tất cả điều kiện đều phải đúng, tương đương logical `and`. Nếu muốn `or`, dùng biểu thức:
+A **list** under `when` requires all conditions to be true, equivalent to logical `and`. For `or`, write an expression:
 
 ```yaml
-- name: Chạy cho hai môi trường được phép
+- name: Run for two permitted environments
   ansible.builtin.debug:
-    msg: "Có thể chạy tác vụ"
+    msg: "Task permitted"
   when: environment_name in ['staging', 'lab']
 ```
 
-Hoặc kết hợp:
+Or combine them:
 
 ```yaml
-- name: Chỉ cho phép bảo trì khi được phê duyệt
+- name: Allow maintenance only when approved
   ansible.builtin.debug:
     msg: "Maintenance gate passed"
   when: >
@@ -421,122 +421,122 @@ Hoặc kết hợp:
     and (maintenance_approved | default(false) | bool)
 ```
 
-`when: >` là YAML folded scalar; Ansible nhận biểu thức Jinja2 sau khi YAML xử lý, không có double curly braces. Tránh diễn đạt dài, khó review với nhiều `and`/`or` không có ngoặc.
+`when: >` is a YAML folded scalar; Ansible receives the Jinja2 expression after YAML folding, with no double curly braces. Avoid long, hard-to-review chains of unparenthesized `and`/`or`.
 
-### 9.2. Bảo vệ trường hợp undefined trước khi so sánh
+### 9.2. Guarding Against Undefined Before Comparing
 
-Một điều kiện có thể fail ngay nếu tham chiếu tới biến không có:
+A conditional can fail immediately if it references an absent variable:
 
 ```yaml
-# Lỗi khi app_enabled không tồn tại (tùy version/cấu hình strict undefined).
+# Fails when app_enabled does not exist (depending on version/strict undefined config).
 when: app_enabled
 
-# An toàn khi đây là biến tùy chọn.
+# Safe when this variable is optional.
 when: app_enabled | default(false) | bool
 
-# Chỉ dùng nếu biến bắt buộc phải có (không nên thay bằng skip).
+# Use only if required (prefer assert over silent skipping).
 when: app_enabled is defined and (app_enabled | bool)
 ```
 
-Nếu `app_enabled` là **bắt buộc**, nên chạy `ansible.builtin.assert` trước và báo lỗi rõ ràng, thay vì dùng default false làm task âm thầm skip.
+If `app_enabled` is **required**, run `ansible.builtin.assert` beforehand with a clear error message rather than using `default(false)` and letting the task silently skip.
 
-### 9.3. Chuỗi `"false"` không phải boolean false
+### 9.3. String `"false"` Is Not Boolean False
 
-Dữ liệu từ extra vars dạng `-e flag=false` hoặc hệ thống CI thường là **chuỗi**. Với logic boolean, dùng kiểu YAML đúng (`true`/`false` không quote) hoặc filter `bool`.
+Inputs from extra vars like `-e flag=false` or CI variables are often **strings**. For boolean logic, use real YAML booleans (unquoted `true`/`false`) or the `bool` filter.
 
 ```yaml
 vars:
-  service_enabled: "false"  # Chuỗi
-  service_paused: false     # Boolean YAML
+  service_enabled: "false"  # String
+  service_paused: false     # YAML boolean
 
 tasks:
-  - name: Diễn giải đúng biến dạng chuỗi
+  - name: Interpret string boolean properly
     ansible.builtin.debug:
-      msg: "Chỉ chạy khi enabled thật"
+      msg: "Runs only when genuinely enabled"
     when: service_enabled | bool
 
-  - name: Chạy khi dịch vụ không bị paused
+  - name: Run when service is not paused
     ansible.builtin.debug:
-      msg: "Dịch vụ không bị paused"
+      msg: "Service is not paused"
     when: not service_paused
 ```
 
-Task đầu **bị skip** vì `"false" | bool` là false. Task sau chạy vì `service_paused` là boolean false. Không dùng `when: service_enabled == "true"` nếu nguồn có thể gửi `"True"`, `"yes"` hoặc kiểu boolean; xác định contract dữ liệu trước.
+The first task **is skipped** because `"false" | bool` is false. The second runs because `service_paused` is boolean `false`. Avoid `when: service_enabled == "true"` if callers might pass `"True"`, `"yes"`, or a boolean; define the data contract first.
 
-Filter `bool` chỉ nên dùng cho dạng giá trị boolean được Ansible hỗ trợ. Chuỗi lạ như `"enabled-for-sure"` không nên coi là true; hãy validate input thuộc danh sách giá trị được phép rồi mới chuyển kiểu:
+Use `bool` only on valid boolean-like inputs. Arbitrary strings like `"enabled-for-sure"` should not slip through silently; validate allowed values before converting:
 
 ```yaml
-- name: Xác nhận biến bật tắt thuộc tập cho phép
+- name: Verify toggle variable is within allowed boolean values
   ansible.builtin.assert:
     that:
       - service_enabled | string | lower in ['true', 'false', 'yes', 'no', '1', '0']
-    fail_msg: "service_enabled phải là giá trị boolean hợp lệ."
+    fail_msg: "service_enabled must be a valid boolean value."
 ```
 
-Chính sách ngặt về kiểu dữ liệu đôi khi yêu cầu `service_enabled is boolean` nếu đầu vào phải là YAML boolean thật. Chọn **một quy ước đầu vào** nhất quán, tránh đổi giữa chuỗi và boolean tùy người chạy.
+Strict type policies sometimes require `service_enabled is boolean` when callers must pass real YAML booleans. Pick **one consistent input convention** rather than mixing strings and booleans unpredictably.
 
-### 9.4. So sánh số phải chuyển kiểu
+### 9.4. Numeric Comparisons Require Type Conversion
 
 ```yaml
 vars:
   app_port: "8080"
 
 tasks:
-  - name: Kiểm tra port thuộc khoảng TCP hợp lệ
+  - name: Check port is in valid TCP range
     ansible.builtin.assert:
       that:
         - (app_port | int) >= 1
         - (app_port | int) <= 65535
 ```
 
-Không dùng phép so sánh string như `"100" > "20"` để suy ra giá trị số lớn hơn; so sánh từ điển có thể cho kết quả khác. Với dữ liệu quan trọng, nên validate là số nguyên hợp lệ trước khi dùng `int`, vì ép kiểu có thể trả giá trị fallback không như mong đợi.
+Do not compare strings like `"100" > "20"` expecting numeric ordering; lexicographical comparison yields the opposite result. For critical inputs, validate integer format before calling `int`, since casting invalid text can fall back to `0` unexpectedly.
 
-## 10. Các điều kiện phụ thuộc facts, register và loop
+## 10. Conditionals Depending on Facts, `register`, and Loops
 
-### 10.1. `gather_facts: false` khiến facts chưa chắc tồn tại
+### 10.1. `gather_facts: false` Means Facts Might Not Exist
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Sai giả định rằng facts luôn có
+- name: Wrong assumption that facts always exist
   hosts: all
   gather_facts: false
 
   tasks:
-    - name: Task phụ thuộc OS
+    - name: OS-dependent task
       ansible.builtin.debug:
         msg: "Debian family"
       when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Với host chưa có fact cache và play chưa chạy `setup`, `ansible_facts['os_family']` không tồn tại. Thay vì dùng `default('Debian')` khiến mọi host bị coi là Debian, hãy bật fact gathering hoặc thu thập rõ ràng:
+On hosts without cached facts and without `setup` running first, `ansible_facts['os_family']` does not exist. Instead of using `default('Debian')`—which would treat every host as Debian—enable fact gathering or run `setup` explicitly:
 
 ```yaml
-- name: Thu thập facts rồi chọn module phù hợp
+- name: Gather facts then pick matching branch
   hosts: all
   gather_facts: true
 
   tasks:
-    - name: Kiểm tra hệ điều hành
+    - name: Verify OS fact is available
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] is defined
-        fail_msg: "Không lấy được thông tin os_family."
+        fail_msg: "Could not retrieve os_family fact."
 
-    - name: Chỉ chạy task cho Debian family
+    - name: Run only for Debian family
       ansible.builtin.debug:
-        msg: "Host dùng Debian family"
+        msg: "Host is Debian family"
       when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Đối với bootstrap host chưa có Python, có thể cần `gather_facts: false` lúc đầu và dùng `raw` để chuẩn bị interpreter, **sau đó** chạy `ansible.builtin.setup` trong play riêng. Đừng giải quyết thiếu facts bằng cách đoán hệ điều hành production.
+When bootstrapping hosts without Python, you may need `gather_facts: false` initially while `raw` installs Python, **followed by** `ansible.builtin.setup` in a subsequent play. Never guess production OS families to work around missing facts.
 
-### 10.2. `register` có thể tồn tại khi task skipped
+### 10.2. `register` Exists Even When a Task Is Skipped
 
-Một task `register` ghi kết quả, nhưng cấu trúc phụ thuộc loại module và việc task có thực sự chạy hay không. Với task bị skip, có thể có `skipped: true` nhưng không có `rc` hoặc `stdout`. Vì thế:
+A `register` task records a result, yet its fields depend on the module and whether the task actually executed. When skipped, it may contain `skipped: true` with no `rc` or `stdout`. Hence:
 
 ```yaml
-- name: Chạy kiểm tra chỉ khi có phép thử
+- name: Run check only when enabled
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -547,28 +547,28 @@ Một task `register` ghi kết quả, nhưng cấu trúc phụ thuộc loại m
   failed_when: false
   when: perform_marker_check | default(false) | bool
 
-- name: In khi phép thử thực sự chạy và tìm thấy file
+- name: Print only if check ran and found the file
   ansible.builtin.debug:
-    msg: "Marker file có tồn tại"
+    msg: "Marker file exists"
   when:
     - marker_check is defined
     - marker_check is not skipped
     - (marker_check.rc | default(1) | int) == 0
 ```
 
-Ở đây `failed_when: false` chỉ phù hợp vì `test -f` trả mã khác 0 để **biểu thị file không tồn tại**, một nhánh trạng thái được dự kiến. Đừng áp dụng `failed_when: false` lên các task cài gói hoặc cập nhật cấu hình để che lỗi thật.
+Here `failed_when: false` is appropriate only because `test -f` returns non-zero to **signal file absence**, an expected branch. Never place `failed_when: false` on package installation or config update tasks to mask real errors.
 
-### 10.3. `when` trong loop được đánh giá riêng cho từng phần tử
+### 10.3. `when` Inside a Loop Evaluates per Item
 
 ```yaml
-- name: Chỉ xử lý service đã enabled
+- name: Process only enabled services
   ansible.builtin.debug:
-    msg: "Triển khai {{ item['name'] }}"
+    msg: "Deploying {{ item['name'] }}"
   loop: "{{ services | default([]) }}"
   when: item['enabled'] | default(false) | bool
 ```
 
-Ví dụ data:
+Sample data:
 
 ```yaml
 services:
@@ -578,49 +578,49 @@ services:
     enabled: false
 ```
 
-Chỉ phần tử `api` chạy. Nếu danh sách `services` undefined, `default([])` khiến toàn loop bỏ qua; đây là lựa chọn hợp lý **nếu services là tham số tùy chọn**. Nếu bắt buộc có ít nhất một service, dùng `assert` trước:
+Only `api` executes. If `services` is undefined, `default([])` skips the entire loop; that is reasonable **if `services` is genuinely optional**. If at least one service is required, assert first:
 
 ```yaml
-- name: Bắt buộc có danh sách dịch vụ
+- name: Require non-empty service list
   ansible.builtin.assert:
     that:
       - services is defined
       - services is sequence
       - services is not string
       - services | default([]) | length > 0
-    fail_msg: "services phải là list không rỗng."
+    fail_msg: "services must be a non-empty list."
 ```
 
-### 10.4. Static import và dynamic include có thể khiến `when` khác dự đoán
+### 10.4. Static Import vs Dynamic Include Changes `when` Behavior
 
-Với `ansible.builtin.import_tasks` (tĩnh), điều kiện được áp cho các task import và có thể được **đánh giá lại ở từng task**. Với `ansible.builtin.include_tasks` (động), điều kiện quyết định **có include file tại thời điểm đó không**; không tự động áp cho mọi task bên trong theo cùng cách.
+With `ansible.builtin.import_tasks` (static), the condition is attached to each imported task and can be **re-evaluated per task**. With `ansible.builtin.include_tasks` (dynamic), the condition decides **whether to include the file at that moment**, without automatically attaching itself to every task inside in the same way.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Import task file khi feature chưa sẵn sàng
+- name: Import task file when feature is not ready
   ansible.builtin.import_tasks: prepare.yml
   when: feature_ready is not defined
 ```
 
-Nếu task đầu trong `prepare.yml` tạo `feature_ready`, những task import tiếp theo có thể bị skip vì điều kiện không còn đúng. Đây là vấn đề **thời điểm đánh giá**, không phải Ansible bỏ qua thứ tự task.
+If the first task in `prepare.yml` sets `feature_ready`, subsequent imported tasks can skip because the condition is no longer true. That is an **evaluation timing** behavior, not Ansible ignoring task order.
 
-Khi muốn quyết định **có chạy toàn bộ file task hay không**, có thể dùng:
+When you want to decide **whether to run the entire task file once**, use:
 
 ```yaml
-- name: Include một lần theo điều kiện
+- name: Include once based on condition
   ansible.builtin.include_tasks: prepare.yml
   when: feature_ready is not defined
 ```
 
-Cần đọc đúng behavior của include/import đang dùng, nhất là khi điều kiện nằm ở role hoặc playbook tái sử dụng.
+Always check the behavior of `import` vs `include`, especially inside reusable roles or playbooks.
 
-## 11. `failed_when` và `changed_when` dùng biểu thức thô
+## 11. `failed_when` and `changed_when` Take Raw Expressions
 
-Không chỉ `when`, hai trường này cũng là expression, không bọc thêm `{{ }}`.
+Just like `when`, these two fields are expressions—never wrap them in `{{ }}`.
 
 ```yaml
-- name: Chạy lệnh kiểm tra cấu hình
+- name: Run configuration verification command
   ansible.builtin.command:
     argv:
       - /usr/local/bin/my-app
@@ -630,12 +630,12 @@ Không chỉ `when`, hai trường này cũng là expression, không bọc thêm
   failed_when: verify_result.rc != 0
 ```
 
-`/usr/local/bin/my-app` chỉ là đường dẫn ví dụ cho công cụ kiểm tra thực tế mà người triển khai phải cung cấp. Với task chỉ kiểm tra, `changed_when: false` làm recap phản ánh đúng bản chất không thay đổi cấu hình.
+`/usr/local/bin/my-app` is an illustrative path for an actual validation binary provided by the deployer. On read-only checks, `changed_when: false` keeps the recap accurate.
 
-Một list điều kiện dưới `failed_when` được kết hợp theo `and`. Nếu cần lỗi khi **một trong nhiều điều kiện** đúng, dùng `or` tường minh:
+A list of conditions under `failed_when` is combined with logical `and`. To fail when **any one of several conditions** is true, use `or` explicitly:
 
 ```yaml
-- name: Kiểm tra output hợp lệ
+- name: Verify valid command output
   ansible.builtin.command:
     argv:
       - /usr/bin/printf
@@ -648,62 +648,62 @@ Một list điều kiện dưới `failed_when` được kết hợp theo `and`.
     or 'READY' not in app_status.stdout
 ```
 
-Không viết `failed_when: "{{ app_status.rc != 0 }}"`. Nếu expression gây lỗi undefined, cần kiểm tra lại kết quả task và tên trường, không biến mọi thất bại thành `failed_when: false`.
+Never write `failed_when: "{{ app_status.rc != 0 }}"`. If the expression raises an undefined error, check the task result structure and field names rather than setting `failed_when: false`.
 
-## 12. Jinja2 render ở controller, file đích ở managed host
+## 12. Jinja2 Renders on the Controller; Target Files Live on Managed Hosts
 
-Module `ansible.builtin.template` lấy source `.j2` **ở controller** (thường từ thư mục `templates/` của role hoặc đường dẫn gần playbook), render Jinja2 rồi chuyển nội dung tới `dest` trên host đích. Một số filter/lookup và biến đều được xử lý trước khi file đến target.
+`ansible.builtin.template` reads the `.j2` source **on the controller** (usually from a role's `templates/` directory or relative to the playbook), renders Jinja2, and transfers the content to `dest` on the target host. Filters, lookups, and variables are evaluated before the file reaches the target.
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 flowchart LR
-    A["Inventory, play vars, facts, registered values"] --> B["Jinja2 context trên controller"]
-    C["templates/app.conf.j2 trên controller"] --> B
-    B --> D{"Render hợp lệ?"}
-    D -->|Không| E["Task fail: undefined / syntax / filter"]
-    D -->|Có| F["Nội dung render"]
-    F --> G{"Validate / quyền ghi dest đạt?"}
-    G -->|Không| H["Task fail: không thay đích"]
-    G -->|Có| I["Host nhận file cấu hình"]
-    I --> J["Health check / handler nếu cần"]
+    A["Inventory, play vars, facts, registered values"] --> B["Jinja2 context on controller"]
+    C["templates/app.conf.j2 on controller"] --> B
+    B --> D{"Valid render?"}
+    D -->|No| E["Task fails: undefined / syntax / filter"]
+    D -->|Yes| F["Rendered content"]
+    F --> G{"Validate / dest write permissions pass?"}
+    G -->|No| H["Task fails: target unchanged"]
+    G -->|Yes| I["Host receives config file"]
+    I --> J["Health check / handler if needed"]
 ```
 
-Vì Jinja render trên controller, lỗi thiếu biến không được khắc phục bằng cách cài Jinja2 thêm trên target. Tuy nhiên module `template` vẫn cần cơ chế kết nối và khả năng thực thi module trên managed host phù hợp. File template phải được lưu dưới dạng UTF-8.
+Because Jinja renders on the controller, missing-variable errors are not fixed by installing Jinja2 on the target host. Still, `template` requires a working connection and module execution capability on the managed host. Template files must be saved as UTF-8.
 
-### 12.1. Jinja delimiters và vị trí dùng
+### 12.1. Jinja Delimiters and Where They Belong
 
-| Cú pháp | Ý nghĩa | Ví dụ |
+| Syntax | Meaning | Example |
 | --- | --- | --- |
-| `{{ expression }}` | Xuất kết quả biểu thức ra nội dung template/chuỗi. | `port={{ app_port }}` |
-| `{% if condition %}` | Điều khiển nhánh trong file template. | `{% if app_enabled %}...{% endif %}` |
-| `{% for item in items %}` | Lặp khi render nội dung template. | `{% for host in backends %}...{% endfor %}` |
-| `{# comment #}` | Comment Jinja không được render ra output. | `{# generated file #}` |
-| `{% raw %} ... {% endraw %}` | Giữ nguyên đoạn cú pháp Jinja trong file kết quả. | Dùng khi cần xuất chính `{{ another_engine }}`. |
+| `{{ expression }}` | Outputs expression result into template/string. | `port={{ app_port }}` |
+| `{% if condition %}` | Conditional branch inside a template file. | `{% if app_enabled %}...{% endif %}` |
+| `{% for item in items %}` | Loops while rendering template content. | `{% for host in backends %}...{% endfor %}` |
+| `{# comment #}` | Jinja comment omitted from output. | `{# generated file #}` |
+| `{% raw %} ... {% endraw %}` | Preserves literal Jinja-like syntax in output. | Used when outputting `{{ another_engine }}` literally. |
 
-**Phân biệt:** `when` ở playbook là biểu thức thô, không bọc `{{ }}`; còn nội dung file `.j2` thường cần `{{ }}` để **in giá trị**. Không đưa cấu trúc Jinja block `{% for %}` như một vòng lặp YAML task bên trong playbook; dùng `loop`/`with_...` đúng cách.
+**Distinction:** `when` in a playbook is a raw expression with no `{{ }}`; inside a `.j2` file, `{{ }}` is needed to **emit values**. Never use Jinja `{% for %}` blocks as a YAML task loop inside a playbook; use `loop`/`with_...` instead.
 
-### 12.2. YAML cần quote khi giá trị bắt đầu bằng Jinja expression
+### 12.2. YAML Requires Quotes When a Value Begins with a Jinja Expression
 
-Sai cú pháp:
+Syntax error:
 
 ```yaml
 vars:
   rendered_path: {{ app_root }}/config.json
 ```
 
-Đúng:
+Valid:
 
 ```yaml
 vars:
   rendered_path: "{{ app_root }}/config.json"
 ```
 
-YAML parser có thể hiểu cặp ngoặc nhọn đầu chuỗi là biểu thức mapping/flow, gây lỗi trước khi Jinja2 được render. Với tham số module, nếu giá trị bắt đầu bằng `{{ ... }}`, nên quote toàn bộ scalar.
+The YAML parser treats leading curly braces as a flow mapping, failing before Jinja2 ever runs. For module parameters, whenever a value starts with `{{ ... }}`, quote the entire scalar.
 
-### 12.3. Thụt lề, whitespace và output là dữ liệu cấu hình thật
+### 12.3. Indentation, Whitespace, and Output as Real Config Data
 
-Ví dụ template Nginx:
+Example Nginx template:
 
 ```jinja2
 upstream backend {
@@ -713,43 +713,43 @@ upstream backend {
 }
 ```
 
-Nếu `backend_nodes` undefined hoặc là chuỗi thay cho list dictionary, render có thể fail hoặc tạo cấu hình sai. Với output phụ thuộc whitespace như YAML, Python hoặc Nginx, chèn thêm dòng trống/tab có thể gây lỗi validation. Dùng template test, filter đúng kiểu và công cụ kiểm tra syntax của ứng dụng.
+If `backend_nodes` is undefined or a string instead of a list of dictionaries, rendering can fail or produce invalid configuration. For whitespace-sensitive formats like YAML, Python, or Nginx, extra blank lines or tabs can break validation. Use template tests, typed filters, and application syntax validators.
 
-Jinja2 có cú pháp `{%-` và `-%}` để cắt whitespace. Chúng rất hữu ích trong một số template nhưng cũng có thể **dồn hai dòng cấu hình thành một dòng**, khiến file đích không hợp lệ. Không dùng các ký tự cắt whitespace tràn lan để “làm output đẹp” trước khi xác minh cấu trúc.
+Jinja2 supports `{%-` and `-%}` for whitespace trimming. While useful in some templates, they can also **collapse two config lines into one**, breaking the target file. Never sprinkle whitespace-trimming markers everywhere just to "beautify output" without validating the rendered structure.
 
-## 13. Các lỗi filter và kiểu dữ liệu khi render
+## 13. Filter and Data-Type Errors During Rendering
 
-Một số lỗi Jinja nhìn giống undefined nhưng thực chất là **dữ liệu sai kiểu**:
+Some Jinja errors look like undefined variables yet are actually **wrong data types**:
 
-| Biểu thức | Lỗi/điểm bất ngờ | Hướng sửa |
+| Expression | Error / Surprise | Proper Fix |
 | --- | --- | --- |
-| `app['port']` | `app` chưa có hoặc thiếu key. | Kiểm tra `app is mapping`, key tồn tại, dùng `assert`. |
-| `app.items` | Trỏ tới method của dict thay vì key `items`. | Dùng `app['items']`. |
-| `"8080" > 1024` | String và integer không so sánh theo nghĩa số. | Dùng `app_port | int` sau khi validate. |
-| `"false"` trong điều kiện | Chuỗi có nội dung, không phải boolean false. | Dùng `bool` với input hợp lệ hoặc YAML boolean không quote. |
-| `service_list | join(',')` | `service_list` chưa có hoặc là object không mong đợi. | Kiểm tra `is sequence`, `is not string` trước khi join. |
-| `undefined_val | int` | Không thể suy ra số từ biến không tồn tại. | Required → `assert`; optional → `default(0) | int` nếu có ý nghĩa. |
-| `data | from_json` | Data có thể không phải JSON hợp lệ. | Xác minh nguồn và format; không che lỗi parse. |
-| `some_filter` không có | Filter thuộc collection khác hoặc sai tên FQCN. | `ansible-doc -t filter <name>`, cài collection phù hợp. |
-| `lookup('env', 'KEY')` trả rỗng | Biến môi trường không được export vào tiến trình Ansible. | Kiểm tra môi trường controller/runner và policy secret. |
-| `lookup('file', '/path')` không thấy file | Lookup chạy ở controller, không phải managed host. | Dùng đường dẫn trên controller hoặc `slurp` khi cần file remote. |
+| `app['port']` | `app` missing or lacks key. | Verify `app is mapping` and key existence using `assert`. |
+| `app.items` | Resolves to dict method instead of key `items`. | Use `app['items']`. |
+| `"8080" > 1024` | String and integer do not compare numerically. | Cast `app_port | int` after validation. |
+| `"false"` in conditional | Non-empty string, not boolean false. | Use `bool` on valid input or unquoted YAML boolean. |
+| `service_list | join(',')` | `service_list` missing or unexpected type. | Check `is sequence` and `is not string` before joining. |
+| `undefined_val | int` | Cannot cast non-existent variable to int. | Required → `assert`; optional → `default(0) | int` if meaningful. |
+| `data | from_json` | Data may not be valid JSON. | Verify source and format; do not swallow parse errors. |
+| Missing `some_filter` | Filter belongs to another collection or wrong FQCN. | Run `ansible-doc -t filter <name>`, install matching collection. |
+| `lookup('env', 'KEY')` empty | Environment variable not exported to Ansible process. | Check controller/runner environment and secret policy. |
+| `lookup('file', '/path')` not found | Lookup runs on controller, not managed host. | Use controller path or `slurp` for remote files. |
 
-Khi cần giữ kiểu native, tránh chuyển mọi giá trị thành chuỗi quá sớm. Ví dụ `to_json` giúp render đúng boolean, integer và chuỗi đã được escape trong file JSON. Không xây JSON bằng cách nối chuỗi tùy ý nếu dữ liệu có quote, backslash hoặc ký tự Unicode.
+To preserve native types, avoid converting everything to strings prematurely. For instance, `to_json` properly renders booleans, integers, and escaped strings in JSON files. Never build JSON via string concatenation when values can contain quotes, backslashes, or Unicode characters.
 
-### 13.1. Cẩn thận với secret trong filter và lookup
+### 13.1. Caution with Secrets in Filters and Lookups
 
-`lookup('ansible.builtin.env', 'APP_TOKEN')` thường đọc môi trường **controller**, không phải môi trường target. Trên AWX/Automation Controller, đó là environment của job/Execution Environment, và cơ chế cấp secret phải được quản lý bởi platform. Khi biến thiếu, không dùng `default('dummy-password')` rồi cho playbook tiếp tục.
+`lookup('ansible.builtin.env', 'APP_TOKEN')` reads the **controller's** environment, not the target's. In AWX/Automation Controller, that means the job/Execution Environment container, where secret injection must be managed by the platform. When missing, never use `default('dummy-password')` and let the playbook proceed.
 
-Với credentials, nên dùng Ansible Vault hoặc secret manager và kiểm tra biến bắt buộc trước khi chạy. `no_log: true` giảm rủi ro lộ qua task output, nhưng không tự ngăn lộ trong file đích, debug khác, logs hệ thống hoặc chương trình nhận secret.
+For credentials, use Ansible Vault or a secret manager and validate required variables beforehand. `no_log: true` reduces exposure in task output, yet does not stop leaks in target files, other debug tasks, system logs, or downstream programs consuming the secret.
 
-## 14. Dùng `template.validate` để chặn cấu hình render sai
+## 14. Using `template.validate` to Block Broken Rendered Configs
 
-Một template không báo lỗi Jinja **chưa chắc** tạo ra cấu hình mà ứng dụng chấp nhận. Có thể Jinja render thành công nhưng JSON/YAML/Nginx syntax sai, hoặc một giá trị tuy có mặt nhưng ngoài phạm vi cho phép. Module `ansible.builtin.template` có tham số `validate` để chạy công cụ kiểm tra trên **file tạm ở host đích** trước khi thay thế file `dest`.
+A template that renders without Jinja errors **does not guarantee** valid application configuration. Jinja can succeed while producing invalid JSON/YAML/Nginx syntax or out-of-range values. `ansible.builtin.template` provides `validate` to run a validation command against **a temporary file on the target host** before replacing `dest`.
 
-Ví dụ tạo file JSON và nhờ Python kiểm tra cú pháp:
+Example generating JSON and checking syntax with Python:
 
 ```yaml
-- name: Render JSON và chỉ cập nhật khi hợp lệ
+- name: Render JSON and update only if valid
   ansible.builtin.template:
     src: ../templates/app.json.j2
     dest: /tmp/ansible-diagnostics/app.json
@@ -757,22 +757,22 @@ Ví dụ tạo file JSON và nhờ Python kiểm tra cú pháp:
     validate: "/usr/bin/python3 -m json.tool %s"
 ```
 
-Ý nghĩa:
+How it works:
 
-- `src` là file template ở controller, được tìm tương đối theo playbook/role phù hợp; `dest` là file trên host chạy task.
-- Ansible render nội dung trước, gửi nó vào file tạm, sau đó chạy lệnh validation trên host đích. Nếu validation thất bại, module không thay thế `dest` bằng candidate sai.
-- `%s` là placeholder để module thay bằng đường dẫn file tạm. Lệnh `validate` **không** được thực hiện bằng shell; không đặt pipeline, redirect hoặc shell expansion vào đây.
-- `/usr/bin/python3` giả định có Python tại đường dẫn đó trên host lab. Với một máy khác, kiểm tra đường dẫn interpreter/công cụ thật.
-- `validate` chỉ xác minh điều kiện mà lệnh kiểm tra thực sự đo được. `python3 -m json.tool` kiểm tra **cú pháp JSON**, không chứng minh service sẽ khởi động, schema nghiệp vụ đúng hoặc secret an toàn.
+- `src` is the template on the controller, resolved relative to the playbook/role; `dest` is the target file on the host executing the task.
+- Ansible renders content first, writes it to a temp file, and runs the validation command on the target host. If validation fails, `dest` is not replaced with the broken candidate.
+- `%s` is the placeholder Ansible replaces with the temp file path. The `validate` command is **not** run through a shell; do not include pipes, redirects, or shell expansions.
+- `/usr/bin/python3` assumes Python exists at that path on the lab host. On other hosts, verify the real interpreter/tool path.
+- `validate` verifies only what the checker actually tests. `python3 -m json.tool` checks **JSON syntax**, not that the service will start, business schema is right, or secrets are safe.
 
-Đối với file cấu hình của Nginx/HAProxy, thay validation bằng công cụ syntax test tương ứng đã được cài trên host và kiểm tra việc dùng **file tạm** có hợp lệ với chương trình đó không. Một số công cụ yêu cầu toàn bộ cây include/config và không thể validate một file đơn lẻ; phải thiết kế phép kiểm phù hợp, không lạm dụng lệnh test “pass” giả.
+For Nginx/HAProxy configs, substitute the corresponding syntax checker installed on the host and verify whether checking an isolated **temp file** works for that tool. Some tools require the full include tree and cannot validate a single temp file standalone; design checks appropriately rather than faking a passing command.
 
-### 14.1. Dự phòng và cập nhật an toàn
+### 14.1. Backups and Safe Updates
 
-Với file quan trọng, có thể dùng `backup: true` trong module `template` để tạo bản backup của file `dest` cũ nếu cần:
+For critical files, `backup: true` on `template` keeps a backup of the previous `dest` file when changed:
 
 ```yaml
-- name: Render cấu hình lab có bản sao cũ
+- name: Render lab config keeping old backup
   ansible.builtin.template:
     src: ../templates/app.json.j2
     dest: /tmp/ansible-diagnostics/app.json
@@ -781,11 +781,11 @@ Với file quan trọng, có thể dùng `backup: true` trong module `template` 
     validate: "/usr/bin/python3 -m json.tool %s"
 ```
 
-Lưu backup có thể hỗ trợ điều tra hoặc rollback file, nhưng **không đồng nghĩa** rollback toàn bộ dịch vụ. Khi thay đổi ảnh hưởng service thật, còn phải kiểm tra reload/restart, health endpoint, dependency và cách khôi phục nếu lỗi sau khi áp dụng.
+Keeping a backup aids investigation or file rollback, yet **does not equal** rolling back an entire service. For changes affecting live services, also check reloads/restarts, health endpoints, dependencies, and post-apply recovery plans.
 
-## 15. Lab thực hành: tái hiện undefined và sửa bằng assert, convert type, validate
+## 15. Hands-On Lab: Reproducing Undefined and Fixing with `assert`, Type Casting, and `validate`
 
-Lab này được thiết kế để chạy **trên controller Linux**, không chạm inventory production và không cần Ansible Vault hay quyền root. Một thư mục giả định:
+This lab runs **on a Linux controller** without touching production inventory or requiring Ansible Vault or root privileges. Assumed directory layout:
 
 ```text
 diagnostics-lab/
@@ -795,13 +795,13 @@ diagnostics-lab/
     └── app.json.j2
 ```
 
-### 15.1. Viết playbook với một biến bắt buộc còn thiếu
+### 15.1. Write a Playbook with a Missing Required Variable
 
-File `playbooks/render.yml`:
+`playbooks/render.yml`:
 
 ```yaml
 ---
-- name: Lab chẩn đoán biến, điều kiện và template
+- name: Variable, conditional, and template diagnostics lab
   hosts: localhost
   connection: local
   gather_facts: false
@@ -811,26 +811,26 @@ File `playbooks/render.yml`:
     app_enabled: "false"
 
   tasks:
-    - name: Kiểm tra cổng app bắt buộc phải được cung cấp
+    - name: Require app_port to be supplied
       ansible.builtin.assert:
         that:
           - app_port is defined
           - (app_port | default(0) | int) >= 1
           - (app_port | default(0) | int) <= 65535
-        fail_msg: "Hãy cung cấp app_port trong khoảng 1..65535."
+        fail_msg: "Please provide app_port in range 1..65535."
 
-    - name: Xác nhận app_enabled được hiểu là false
+    - name: Confirm app_enabled evaluates to false
       ansible.builtin.assert:
         that:
           - not (app_enabled | bool)
 
-    - name: Tạo thư mục dành riêng cho lab
+    - name: Create dedicated lab directory
       ansible.builtin.file:
         path: /tmp/ansible-diagnostics
         state: directory
         mode: "0700"
 
-    - name: Render cấu hình JSON có validation
+    - name: Render JSON config with validation
       ansible.builtin.template:
         src: ../templates/app.json.j2
         dest: /tmp/ansible-diagnostics/app.json
@@ -838,25 +838,25 @@ File `playbooks/render.yml`:
         backup: true
         validate: "/usr/bin/python3 -m json.tool %s"
 
-    - name: Đọc file sau khi render
+    - name: Read rendered file back
       ansible.builtin.slurp:
         src: /tmp/ansible-diagnostics/app.json
       register: config_file
 
-    - name: Xác nhận dữ liệu render sau khi chuyển kiểu
+    - name: Verify rendered data after type conversion
       ansible.builtin.assert:
         that:
           - (config_file.content | b64decode | from_json)['name'] == app_name
           - (config_file.content | b64decode | from_json)['enabled'] == false
           - (config_file.content | b64decode | from_json)['port'] == (app_port | int)
-        success_msg: "JSON hợp lệ và giá trị đã được kiểm chứng."
+        success_msg: "JSON is valid and values are verified."
 ```
 
-Trong Ansible, biểu thức `app_port is defined` chỉ kiểm tra có giá trị trong scope, còn phép `int` giúp so sánh và render theo kiểu số. `app_enabled: "false"` cố ý là **chuỗi**, để bạn thấy vì sao cần chuyển kiểu trước khi đưa vào điều kiện và JSON.
+Here `app_port is defined` verifies scope presence, while `int` enables numeric comparison and JSON rendering. `app_enabled: "false"` is intentionally a **string** so you can see why type conversion is needed before conditionals and JSON output.
 
-### 15.2. Viết template JSON đúng kiểu
+### 15.2. Write a Properly Typed JSON Template
 
-File `templates/app.json.j2`:
+`templates/app.json.j2`:
 
 ```jinja2
 {
@@ -866,35 +866,35 @@ File `templates/app.json.j2`:
 }
 ```
 
-Các cặp `{{ ... }}` ở đây là **đúng**, vì chúng nằm trong file Jinja2 template và phải xuất giá trị ra JSON. `to_json` đảm bảo string được quote/escape và boolean thành `true` hoặc `false` của JSON, còn port là số nguyên chứ không phải chuỗi chứa chữ số.
+The `{{ ... }}` pairs here are **correct** because they live inside a Jinja2 template file and emit values into JSON. `to_json` ensures strings are quoted/escaped, booleans become JSON `true`/`false`, and `port` renders as an integer rather than a digit string.
 
-### 15.3. Chạy kiểm tra cú pháp rồi cố ý gặp lỗi thiếu biến
+### 15.3. Run Syntax Check, Then Intentionally Hit the Missing Variable Error
 
-Từ thư mục `diagnostics-lab`:
+From `diagnostics-lab`:
 
 ```bash
 ansible-playbook -i localhost, playbooks/render.yml --syntax-check
 
-# Dự kiến FAIL với thông báo cần app_port.
+# Expected to FAIL reporting app_port is required.
 ansible-playbook -i localhost, playbooks/render.yml
 ```
 
-`--syntax-check` có thể thành công dù `app_port` chưa được khai báo, vì nó kiểm tra cú pháp/khả năng phân tích playbook chứ **không** thực thi tất cả logic Jinja/giá trị trên host. Lần chạy thật dừng ở task `assert` đầu tiên, trước khi tạo file cấu hình.
+`--syntax-check` can succeed even when `app_port` is undeclared because it checks playbook syntax/parsability rather than evaluating all Jinja logic/values on hosts. The real run stops at the first `assert` task before creating the config file.
 
-Điều này minh họa lợi ích của validation trước thao tác: thay vì một lỗi undefined sâu bên trong file template, người vận hành nhận thông báo “cần app_port” có chủ đích.
+This illustrates pre-action validation: instead of a cryptic undefined failure deep inside a template, the operator gets a clear, deliberate message requiring `app_port`.
 
-### 15.4. Cấp đúng biến và đọc kết quả
+### 15.4. Supply the Variable and Inspect the Output
 
 ```bash
-# -e app_port=8080 truyền một giá trị từ CLI.
+# -e app_port=8080 passes a value from CLI.
 ansible-playbook -i localhost, playbooks/render.yml \
   -e app_port=8080
 
-# Trên controller lab, kiểm tra file được tạo.
+# On the lab controller, inspect the generated file.
 cat /tmp/ansible-diagnostics/app.json
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
@@ -904,61 +904,61 @@ Kết quả mong đợi:
 }
 ```
 
-Khi chạy `-e app_port=8080` theo dạng `key=value`, Ansible thường nhận `app_port` là chuỗi và filter `int` chuyển thành số; kết quả JSON có số `8080`. Bạn có thể dùng `type_debug` trong lab để xác nhận kiểu đầu vào.
+Passing `-e app_port=8080` in `key=value` format usually supplies `app_port` as a string, and `int` converts it to a number; the resulting JSON has numeric `8080`. You can use `type_debug` in the lab to inspect the input type.
 
-Chạy lại cùng lệnh và quan sát task `template`: với cùng dữ liệu và file chưa bị sửa, module nên báo không thay đổi, minh họa idempotency.
+Re-run the same command and observe `template`: with identical inputs and an untouched file, the module should report `ok` (unchanged), demonstrating idempotency.
 
-### 15.5. Tạo một lỗi template khác và quan sát hậu điều kiện
+### 15.5. Introduce Another Template Bug and Observe Validation Protection
 
-Trên bản sao lab, tạm sửa một dòng của `templates/app.json.j2` thành:
+On the lab copy, temporarily change one line of `templates/app.json.j2` to:
 
 ```jinja2
 "name": {{ app_name }},
 ```
 
-Do `app_name=diagnostics-demo` không được quote thành chuỗi JSON, nội dung render sẽ là JSON **không hợp lệ**. Chạy lại lệnh có `-e app_port=8080`. Jinja render có thể thành công, nhưng `validate: "/usr/bin/python3 -m json.tool %s"` sẽ thất bại. File `dest` cũ hợp lệ cần được giữ nguyên nếu tồn tại.
+Because `app_name=diagnostics-demo` is not quoted as a JSON string, the rendered output is **invalid JSON**. Re-run with `-e app_port=8080`. Jinja rendering succeeds, yet `validate: "/usr/bin/python3 -m json.tool %s"` fails. The previous valid `dest` file should remain untouched if it existed.
 
-Kiểm tra:
+Verify:
 
 ```bash
 cat /tmp/ansible-diagnostics/app.json
 /usr/bin/python3 -m json.tool /tmp/ansible-diagnostics/app.json
 ```
 
-Sau khi quan sát, khôi phục template về `"name": {{ app_name | to_json }}` rồi chạy lại. **Đừng cố tình làm hỏng file của dịch vụ thật để tái hiện tình huống này.**
+After observing, restore the template to `"name": {{ app_name | to_json }}` and re-run. **Never intentionally break a live service's config file to reproduce this.**
 
-Thử thêm lỗi undefined trong template bằng `{{ variable_does_not_exist }}` ở một dòng mới. Lần này Ansible phải thất bại ở bước **render** trước validation; hai lỗi có điểm kiểm tra khác nhau. Xóa dòng thử nghiệm sau khi học.
+Next, add an undefined error inside the template with `{{ variable_does_not_exist }}` on a new line. This time Ansible must fail at the **rendering** stage prior to validation; the two errors occur at different gates. Remove the test line afterward.
 
-### 15.6. Phân tích một điều kiện bị skip bất thường
+### 15.6. Inspect an Unexpectedly Skipped Conditional
 
-Thêm vào playbook lab:
+Add to the lab playbook:
 
 ```yaml
-    - name: Chỉ debug khi tính năng bật
+    - name: Debug only when feature is enabled
       ansible.builtin.debug:
         msg: "Service enabled"
       when: app_enabled | bool
 ```
 
-Vì `app_enabled` là `"false"`, task phải `skipped`. Đổi giá trị thành YAML boolean `true` hoặc truyền input kiểu có kiểm soát, rồi quan sát kết quả. Tránh dùng `when: app_enabled` với chuỗi tùy ý vì semantics boolean có thể không đúng như tác giả mong đợi.
+Because `app_enabled` is `"false"`, the task must show `skipped`. Change the value to YAML boolean `true` or pass a controlled input and observe. Avoid `when: app_enabled` on arbitrary strings whose boolean semantics may diverge from intent.
 
-## 16. Bộ lệnh chẩn đoán thực tế và ý nghĩa của từng lệnh
+## 16. Practical Diagnostic Command Set and What Each Proves
 
-| Lệnh/công cụ | Dùng khi | Không chứng minh được |
+| Command / Tool | When to Use | What It Does Not Prove |
 | --- | --- | --- |
-| `ansible --version` | Xác định ansible-core, Python, config file, collection paths. | Không chứng minh role hoặc inventory đúng. |
-| `ansible-inventory -i ... --graph` | Kiểm tra host/group thực sự được load. | Không biết mọi biến runtime hoặc một task có chạy không. |
-| `ansible-inventory -i ... --host HOST` | Xem biến inventory hiệu lực của một host. | Không nên xuất ra log nếu hostvars có secret; thiếu set_fact runtime. |
-| `ansible-playbook ... --syntax-check` | Phát hiện YAML/task definition/syntax cơ bản. | Không chạy task, không đảm bảo template render đúng với mọi input. |
-| `ansible-playbook ... --list-hosts` | Biết playbook nhắm vào host nào. | Không xác minh condition per host hoặc quyền kết nối. |
-| `ansible-playbook ... --list-tasks` | Kiểm tra danh sách task có thể liệt kê tĩnh. | Dynamic include/loop có thể không hiện đầy đủ. |
-| `ansible-playbook ... --check --diff` | Dự đoán thay đổi khi module hỗ trợ check/diff. | Không thay cho thực thi thật, có thể lộ nội dung diff nhạy cảm. |
-| `ansible-doc -t filter ...` | Tra filter collection và options. | Không xác minh input của bạn phù hợp filter. |
-| `ansible-playbook ... -v/-vv` | Xem thêm thông tin failure trên lab. | Có nguy cơ lộ mật khẩu/host vars/response. |
-| `ansible.builtin.debug` / `assert` | In dữ liệu *không nhạy cảm*, kiểm tra type và điều kiện. | Không cho phép log biến chứa password/token. |
-| `ansible-lint` | Cảnh báo anti-pattern và quy tắc dự án. | Không tự chứng minh logic nghiệp vụ đúng. |
+| `ansible --version` | Identify `ansible-core`, Python, config file, collection paths. | Does not prove roles or inventory are valid. |
+| `ansible-inventory -i ... --graph` | Verify loaded hosts/groups. | Does not reveal runtime vars or whether tasks will run. |
+| `ansible-inventory -i ... --host HOST` | Inspect effective inventory variables for one host. | Never log if hostvars contain secrets; lacks runtime `set_fact`. |
+| `ansible-playbook ... --syntax-check` | Catch basic YAML/task/syntax errors. | Does not run tasks or prove templates render for all inputs. |
+| `ansible-playbook ... --list-hosts` | See which hosts the play targets. | Does not verify per-host conditionals or connectivity. |
+| `ansible-playbook ... --list-tasks` | Inspect statically listable tasks. | Dynamic includes/loops may not be shown fully. |
+| `ansible-playbook ... --check --diff` | Preview changes when modules support check/diff. | Not a substitute for real execution; can expose sensitive diffs. |
+| `ansible-doc -t filter ...` | Look up collection filters and options. | Does not verify your input matches the filter. |
+| `ansible-playbook ... -v/-vv` | See more failure context in lab. | Risks exposing passwords/host vars/responses. |
+| `ansible.builtin.debug` / `assert` | Print *non-sensitive* data, check types and conditions. | Never log variables containing passwords/tokens. |
+| `ansible-lint` | Warn on anti-patterns and project rules. | Does not prove business logic is right. |
 
-Lệnh ví dụ theo thứ tự tăng dần mức ảnh hưởng:
+Example commands in increasing order of impact:
 
 ```bash
 ansible --version
@@ -971,19 +971,19 @@ ansible-playbook -i inventory/hosts.yml \
 ansible-playbook -i inventory/hosts.yml \
   playbooks/site.yml --list-hosts
 
-# Chỉ dùng khi output không chứa secret nhạy cảm.
+# Use only when output contains no sensitive secrets.
 ansible-playbook -i inventory/hosts.yml \
   playbooks/site.yml --check --diff --limit web01
 ```
 
-Các đường dẫn `inventory/hosts.yml`, `playbooks/site.yml` và `web01` là ví dụ; phải thay theo project thật và phê duyệt phạm vi trước khi chạy. Với môi trường có nhiều máy, bắt đầu từ canary hoặc lab.
+`inventory/hosts.yml`, `playbooks/site.yml`, and `web01` are examples; substitute your real project paths and obtain scope approval before running. In multi-host environments, start with a canary or lab.
 
-### 16.1. `debug: var` và `type_debug`
+### 16.1. `debug: var` and `type_debug`
 
-`debug.var` nhận **tên biến hoặc biểu thức** và tự đánh giá Jinja, không cần bọc `{{ }}`:
+`debug.var` takes a **variable name or expression** and evaluates Jinja directly without wrapping in `{{ }}`:
 
 ```yaml
-- name: Kiểm tra biến và kiểu ở lab
+- name: Inspect variable and type in lab
   ansible.builtin.debug:
     msg:
       - "app_port={{ app_port | default('UNDEFINED') }}"
@@ -991,25 +991,25 @@ Các đường dẫn `inventory/hosts.yml`, `playbooks/site.yml` và `web01` là
       - "is_defined={{ app_port is defined }}"
 ```
 
-Hoặc:
+Or:
 
 ```yaml
-- name: Debug một điều kiện cụ thể
+- name: Debug a specific condition
   ansible.builtin.debug:
     var: "(app_port | default(0) | int) > 1024"
 ```
 
-Cách này đặc biệt hữu ích khi `when` bất ngờ skip: đánh giá chính điều kiện với dữ liệu trên host. Không dùng `debug: var=hostvars` trong production nếu tập biến có secrets; cần tối thiểu hóa biến in ra.
+This is especially useful when `when` skips unexpectedly: evaluate the exact condition against host data. Never run `debug: var=hostvars` in production if variables include secrets; minimize printed fields.
 
-### 16.2. Mở rộng verbosity có kiểm soát
+### 16.2. Increasing Verbosity Safely
 
-`-vvv` hoặc `-vvvv` có thể giúp chẩn đoán plugin kết nối hoặc template, nhưng cũng có thể đưa tên host, thông tin endpoint và dữ liệu ứng dụng vào output. Khi lỗi chứa mật khẩu/token, dùng cơ chế log bí mật của controller, `no_log` ở task liên quan, lọc/masking theo quy trình tổ chức và không chia sẻ nguyên log ra kênh công khai.
+`-vvv` or `-vvvv` can assist connection or template debugging, yet can also emit hostnames, endpoints, and application data into output. When errors involve passwords/tokens, rely on controller secret logging, `no_log` on relevant tasks, and organizational masking/filtering—never paste raw logs into public channels.
 
-**Không** đặt `DEFAULT_UNDEFINED_VAR_BEHAVIOR = false` trong ansible.cfg chỉ để tránh mọi lỗi missing variable. Điều này có thể khiến lỗi cấu hình bị che và output bất thường; nên sửa contract biến, role defaults và `assert`.
+**Do not** set `DEFAULT_UNDEFINED_VAR_BEHAVIOR = false` in `ansible.cfg` just to suppress missing-variable errors. That masks misconfigurations and produces corrupted output; fix variable contracts, role defaults, and `assert` checks instead.
 
-## 17. Xây dựng role chống lỗi undefined theo hợp đồng dữ liệu
+## 17. Building Roles That Prevent Undefined Errors via Data Contracts
 
-Đối với role tái sử dụng ở nhiều môi trường, nên tách **default hợp lý** và **validation bắt buộc**:
+For roles reused across environments, separate **sensible defaults** from **required validation**:
 
 ```text
 roles/
@@ -1035,7 +1035,7 @@ web_listen_port: 8080
 
 ```yaml
 ---
-- name: Kiểm tra biến bắt buộc của web_config
+- name: Validate required web_config variables
   ansible.builtin.assert:
     that:
       - web_service_name is defined
@@ -1043,15 +1043,15 @@ web_listen_port: 8080
       - (web_listen_port | int) >= 1
       - (web_listen_port | int) <= 65535
       - web_tls_enabled is boolean
-    fail_msg: "Thiếu web_service_name hoặc cấu hình role không hợp lệ."
+    fail_msg: "Missing web_service_name or invalid role configuration."
 
-- name: Tạo thư mục cấu hình ứng dụng
+- name: Create application config directory
   ansible.builtin.file:
     path: /srv/web-config
     state: directory
     mode: "0750"
 
-- name: Ghi file JSON của dịch vụ
+- name: Write service JSON file
   ansible.builtin.template:
     src: web.json.j2
     dest: /srv/web-config/web.json
@@ -1059,7 +1059,7 @@ web_listen_port: 8080
     validate: "/usr/bin/python3 -m json.tool %s"
 ```
 
-Ở đây `web_service_name` **không có default**, nên phải được khai báo từ inventory hoặc lúc gọi role. `web_tls_enabled` phải là boolean YAML thật; người dùng truyền `-e web_tls_enabled=false` dạng string có thể thất bại theo contract, thay vì âm thầm ép kiểu. Nếu cần hỗ trợ extra vars kiểu string, hãy công bố chính sách nhận chuỗi và dùng `bool` + validation tương ứng.
+Here `web_service_name` **has no default**, so it must come from inventory or role invocation. `web_tls_enabled` must be a genuine YAML boolean; passing `-e web_tls_enabled=false` as a string will fail per the contract rather than coercing silently. If string extra vars must be supported, document the string policy and use `bool` plus validation consistently.
 
 `roles/web_config/templates/web.json.j2`:
 
@@ -1072,74 +1072,74 @@ web_listen_port: 8080
 }
 ```
 
-Đặt task `assert` ở **đầu role** để mọi lỗi required/type xuất hiện trước khi tạo thư mục hoặc thay file. Nếu role có dữ liệu từ secret manager, xác minh secret tồn tại nhưng không in nội dung. Tách rõ permission và owner của file khi role chạy trên production; ví dụ này minh họa schema, chưa phải baseline bảo mật hoàn chỉnh.
+Place `assert` tasks at the **top of the role** so required/type errors fire before creating directories or touching files. If the role consumes secret-manager data, verify the secret exists without printing its contents. Define explicit file ownership and permissions for production; this example demonstrates schema validation, not a full security baseline.
 
-## 18. Bảng xử lý nhanh: từ thông báo lỗi tới thay đổi cần làm
+## 18. Quick Reference Table: From Error Message to Fix
 
-| Lỗi hoặc biểu hiện | Nguyên nhân hay gặp | Cách giải quyết đúng |
+| Error or Symptom | Common Cause | Proper Fix |
 | --- | --- | --- |
-| `'app_port' is undefined` | Không khai báo tại đúng scope hoặc typo. | Tra inventory/role defaults/hostvars, thêm `assert` required hoặc default có ý nghĩa. |
-| `dict object has no attribute 'host'` | Key thiếu hoặc là dữ liệu lồng nhau sai dạng. | Kiểm tra `is mapping` và key bằng `['host']`, validate schema. |
-| `'ansible_facts' has no attribute 'os_family'` | `gather_facts: false`, bootstrap chưa có Python hoặc thiếu fact. | Bật gather_facts hoặc chạy `setup` sau bootstrap. |
-| `when` báo lỗi templating delimiter | Dùng `when: "{{ flag }}"`. | Đổi thành `when: flag | bool` hoặc expression đúng. |
-| `when` chạy dù input là `"false"` | Chuỗi được hiểu khác boolean. | Dùng YAML bool thật hoặc `| bool` và validate input. |
-| Task bị skip dù tưởng đã có biến | Biến khác scope, bị override hoặc điều kiện sai kiểu. | `debug: var`, `type_debug`, kiểm tra effective vars. |
-| `register.rc` undefined | Task skipped hoặc output module không có `rc`. | Guard `is not skipped` và `rc | default(...)`, hiểu contract module. |
-| `'item' is undefined` | Dùng `item` ngoài loop hoặc loop var đổi tên. | Kiểm tra `loop`/`loop_control.loop_var` và scope task. |
-| `Invalid data passed to loop` | Biến loop là chuỗi/dict thay vì list. | Validate input list, không chỉ dùng `default([])` để che kiểu sai. |
-| YAML parser lỗi ở `{{ ... }}` | Giá trị bắt đầu Jinja expression nhưng không quote. | Bọc giá trị trong `"..."`. |
-| Jinja2 `unexpected 'endif'` hoặc `unknown tag` | Cặp `if/for/endif/endfor` sai. | Kiểm tra file `.j2`, indent và delimiter. |
-| `No filter named ...` | Sai filter, thiếu collection hoặc version không tương thích. | `ansible-doc -t filter`, kiểm tra dependency/collection path. |
-| `Could not find or access template` | Sai `src` trên controller/đường dẫn role. | Xem layout role và path tương đối. |
-| `validate failed` | File đã render nhưng ứng dụng không chấp nhận syntax. | Kiểm tra file tạm/lệnh validate trên lab, sửa dữ liệu hoặc template. |
-| JSON/YAML render có sai quote | Nối chuỗi thay vì dùng serializer. | `to_json`/`to_nice_yaml` phù hợp, kiểm tra format. |
-| Một host thành công, host khác failed | Biến/fact khác nhau theo group/host. | So sánh hostvars và fact có lọc, hạn chế `--limit`. |
-| `debug` làm lộ password/SSH key | In toàn bộ vars hoặc log output chứa secret. | Thu hồi log, dùng `no_log`, giảm phạm vi và xoay secret nếu lộ. |
-| `--check` pass nhưng chạy thật lỗi | Module không mô phỏng đầy đủ, dependency chưa tồn tại. | Dùng staging/canary thật và hậu điều kiện; không suy luận quá check mode. |
+| `'app_port' is undefined` | Undeclared in scope or typo. | Check inventory/role defaults/hostvars; add required `assert` or meaningful default. |
+| `dict object has no attribute 'host'` | Missing key or wrong nested data type. | Verify `is mapping` and key via `['host']`; validate schema. |
+| `'ansible_facts' has no attribute 'os_family'` | `gather_facts: false`, pre-bootstrap host without Python, or missing fact. | Enable `gather_facts` or run `setup` after bootstrap. |
+| `when` warns on templating delimiter | Using `when: "{{ flag }}"`. | Rewrite as `when: flag | bool` or valid expression. |
+| `when` executes even with `"false"` | String evaluated differently from boolean. | Use true YAML boolean or `| bool` with input validation. |
+| Task skips despite variable seeming set | Different scope, overridden value, or wrong condition type. | Use `debug: var`, `type_debug`, check effective vars. |
+| `register.rc` undefined | Task skipped or module does not return `rc`. | Guard with `is not skipped` and `rc | default(...)`; check module contract. |
+| `'item' is undefined` | Using `item` outside loop or renamed loop var. | Inspect `loop`/`loop_control.loop_var` and task scope. |
+| `Invalid data passed to loop` | Loop variable is string/dict instead of list. | Validate list type rather than hiding bad type with `default([])`. |
+| YAML parser fails on `{{ ... }}` | Value starts with Jinja expression without quotes. | Quote the value with `"..."`. |
+| Jinja2 `unexpected 'endif'` or `unknown tag` | Mismatched `if/for/endif/endfor` tags. | Inspect `.j2` file, indentation, and delimiters. |
+| `No filter named ...` | Wrong filter name, missing collection, or version mismatch. | Run `ansible-doc -t filter`, check dependencies/collection path. |
+| `Could not find or access template` | Wrong `src` on controller/role path. | Check role layout and relative paths. |
+| `validate failed` | Rendered output rejected by app syntax checker. | Inspect temp file/validate command in lab; fix data or template. |
+| JSON/YAML output has broken quotes | String concatenation instead of serializer. | Use `to_json`/`to_nice_yaml` and validate format. |
+| One host passes, another fails | Group/host variables or facts differ. | Compare filtered hostvars and facts; scope with `--limit`. |
+| `debug` leaks password/SSH key | Dumping full vars or unredacted log output. | Revoke/purge logs, apply `no_log`, narrow scope, rotate leaked secrets. |
+| `--check` passes yet real run fails | Module simulation incomplete or missing runtime dependency. | Test on real staging/canary with postconditions; don't over-rely on check mode. |
 
-Không gộp mọi lỗi vào `ignore_errors: true`. Với chẩn đoán, một lỗi rõ ràng và dừng sớm thường an toàn hơn job “xanh” nhưng cấu hình thiếu dữ liệu quan trọng.
+Do not blanket-ignore failures with `ignore_errors: true`. For diagnostics, a clear early failure is far safer than a "green" job leaving critical config missing.
 
-## 19. Chẩn đoán biến và template trong AWX/Automation Controller hoặc CI
+## 19. Diagnosing Variables and Templates in AWX/Automation Controller or CI
 
-Trong môi trường AWX/Automation Controller, cùng một playbook có thể hoạt động khi chạy CLI nhưng thất bại trong job template. Đừng vội cho rằng Jinja2 thay đổi. Hãy so sánh **dữ liệu đầu vào và bối cảnh thực thi**:
+In AWX/Automation Controller, a playbook can work via local CLI yet fail in a job template. Do not immediately blame Jinja2. Compare **inputs and execution context**:
 
-| Khía cạnh | Chạy CLI trên laptop | Chạy AWX/Controller/CI | Lỗi có thể phát sinh |
+| Aspect | Local Laptop CLI | AWX / Controller / CI | Potential Failures |
 | --- | --- | --- | --- |
-| Inventory | File inventory cục bộ. | Inventory/sync source và nhóm host của job. | `host_vars`/`group_vars` không giống, sai tên host. |
-| Extra vars | `-e` do người vận hành truyền. | Job template extra vars, survey, workflow node hoặc CI input. | Biến không được truyền; boolean đổi thành chuỗi. |
-| Playbook revision | Workspace Git local. | SCM revision đã sync hoặc job project update. | Code và template khác phiên bản. |
-| Collections/filter | Python/Ansible local. | Execution Environment image cụ thể. | Thiếu filter plugin hoặc behavior khác phiên bản. |
-| Facts | Facts collect ở lần chạy hiện tại. | Có/không có fact cache, task chọn phạm vi khác. | `ansible_facts` không đủ hoặc không có. |
-| Secret | Môi trường shell/Vault prompt. | Credential plugin, secret manager, controller injection. | Lookup env thiếu hoặc biến mật khẩu không được inject. |
-| Connection | User/SSH/WinRM và quyền cá nhân. | Machine credential/instance group/network của job. | Lỗi kết nối hoặc `become`, không phải undefined. |
-| Runtime | Controller do người dùng chọn. | EE + runner + cấu hình callback/logging. | Đường dẫn local cho lookup/template sai. |
+| Inventory | Local inventory file. | Synced inventory source and job host groups. | Different `host_vars`/`group_vars`, wrong hostname. |
+| Extra vars | Operator-supplied `-e`. | Job template extra vars, survey, workflow node, or CI inputs. | Variable not passed; boolean turns into string. |
+| Playbook revision | Local Git workspace. | Synced SCM revision or project update job. | Code and templates out of sync by version. |
+| Collections/filters | Local Python/Ansible. | Specific Execution Environment image. | Missing filter plugin or version behavioral change. |
+| Facts | Facts gathered in current run. | Presence/absence of fact cache, different play scope. | Missing or incomplete `ansible_facts`. |
+| Secrets | Shell environment / Vault prompt. | Credential plugins, secret manager, controller injection. | Missing env lookup or uninjected password variable. |
+| Connection | Personal SSH/WinRM user and keys. | Machine credential, instance group, job network. | Connection or `become` error rather than undefined var. |
+| Runtime | User-selected controller. | EE + runner + callback/logging config. | Wrong local path for lookup/template. |
 
-Quy trình điều tra đề xuất:
+Recommended investigation sequence:
 
-1. Ghi **job ID, tên template, SCM revision, EE image/version, inventory và danh sách host đã chọn**, tránh ghi giá trị secret.
-2. Xem task nào đầu tiên failed/skipped, đọc phần lỗi có tên biến hoặc điều kiện cụ thể.
-3. Kiểm tra tên biến đầu vào ở survey/template, nhóm inventory, role defaults và `set_fact`/`register` trước task lỗi.
-4. Nếu loại dữ liệu do survey/CI cung cấp thay đổi, ghi nhận `type_debug` của **biến không nhạy cảm**, so sánh với contract playbook.
-5. Nếu lỗi template/lookup, kiểm tra file nằm ở **project revision** của job, plugin/filter có trong EE, source path và runtime environment.
-6. Tái hiện trên canary/lab với cùng EE, SCM revision và input không nhạy cảm. Không đưa secret vào tài liệu tái hiện.
-7. Thay đúng nguồn lỗi, bổ sung `assert` và test có đầu vào hỏng, chạy lại sau khi được phê duyệt.
-8. Ghi kết quả cuối cùng và cập nhật runbook để lỗi lặp lại dễ nhận diện.
+1. Record **job ID, template name, SCM revision, EE image/version, inventory, and targeted host list**, avoiding secret values.
+2. Identify the first failed/skipped task and read the specific variable name or condition in the message.
+3. Check input variable names in survey/template, inventory groups, role defaults, and `set_fact`/`register` prior to the failing task.
+4. If survey/CI data types changed, inspect `type_debug` on **non-sensitive variables** and compare against the playbook contract.
+5. For template/lookup errors, verify the file exists at the job's **project revision**, plugins/filters exist in the EE, and source paths/runtime match.
+6. Reproduce in canary/lab with the exact EE, SCM revision, and non-sensitive inputs. Never put secrets in reproduction docs.
+7. Fix the root source, add `assert` and negative-input tests, and re-run after approval.
+8. Record the final result and update runbooks for faster recognition next time.
 
-**Một ví dụ:** Job template staging dùng survey nhập `app_enabled=false`. Nếu survey xuất chuỗi `"false"`, task có `when: app_enabled | bool` sẽ skip theo mong muốn, nhưng role dùng `app_enabled is boolean` lại fail vì nhận string. Hai thiết kế không thể đồng thời đúng nếu chưa thống nhất schema. Giải pháp là chọn loại đầu vào được hỗ trợ, chuyển kiểu ở một điểm xác định, rồi test cả input dạng boolean và chuỗi.
+**Example:** A staging job template uses a survey with `app_enabled=false`. If the survey emits string `"false"`, a task using `when: app_enabled | bool` skips as intended, yet a role asserting `app_enabled is boolean` fails on the string. Both assumptions cannot hold until the schema is unified. Pick one supported input type, normalize at a single boundary, and test both boolean and string inputs.
 
-Không in toàn bộ `hostvars`, `environment` hoặc `ansible_failed_result` để debug trong job production khi chúng có thể chứa dữ liệu nhạy cảm. Ngay cả thông tin lỗi template cũng có thể tiết lộ đường dẫn hoặc một phần giá trị. Hãy tuân thủ phân quyền logs và kiểm tra nội dung trước khi chia sẻ.
+Never dump full `hostvars`, `environment`, or `ansible_failed_result` in production jobs when they may contain sensitive data. Even template error messages can leak paths or partial values. Follow log access controls and review contents before sharing.
 
-## 20. Bài tập thực hành và các kịch bản lỗi có chủ đích
+## 20. Hands-On Exercises and Deliberate Failure Scenarios
 
-### Bài A — Lỗi undefined ở hai thời điểm
+### Exercise A — Undefined Error at Two Different Stages
 
-Dùng lab `render.yml` tại phần 15, chạy lần đầu khi chưa có `app_port`. Ghi lại task fail, số task đã chạy và việc file `/tmp/ansible-diagnostics/app.json` có được tạo mới hay không. Sau đó cung cấp `-e app_port=8080` rồi chạy lại.
+Using `render.yml` from Section 15, run it first without `app_port`. Record the failing task, how many tasks ran, and whether `/tmp/ansible-diagnostics/app.json` was created. Then pass `-e app_port=8080` and re-run.
 
-**Câu hỏi:** vì sao `--syntax-check` thành công nhưng `ansible.builtin.assert` dừng playbook? Nếu bỏ `assert`, lỗi sẽ xảy ra ở bước nào của template?
+**Question:** Why did `--syntax-check` pass while `ansible.builtin.assert` stopped the playbook? If `assert` were removed, at which stage inside the template would failure occur?
 
-### Bài B — Undefined, None và giá trị falsey
+### Exercise B — Undefined, None, and Falsey Values
 
-Tạo một playbook lab có các biến:
+Create a lab playbook with:
 
 ```yaml
 vars:
@@ -1149,7 +1149,7 @@ vars:
   optional_value: null
 ```
 
-Dự đoán kết quả của:
+Predict the output of:
 
 ```jinja2
 {{ max_workers | default(4) }}
@@ -1160,24 +1160,24 @@ Dự đoán kết quả của:
 {{ optional_value | default('fallback', true) }}
 ```
 
-**Yêu cầu:** giải thích trường hợp nào làm thay đổi giá trị `0` hoặc `false` hợp lệ; chọn default theo ý nghĩa nghiệp vụ thay vì chỉ để tránh lỗi.
+**Requirement:** explain which cases alter valid `0` or `false` values; choose defaults based on operational semantics rather than merely silencing errors.
 
-### Bài C — Boolean và so sánh số
+### Exercise C — Booleans and Numeric Comparison
 
-Sử dụng hai input `"false"` và `false` cho biến `feature_enabled`. So sánh kết quả của:
+Test both `"false"` and `false` for `feature_enabled`. Compare the result of:
 
 ```yaml
-- name: Kiểm tra boolean sau chuẩn hóa
+- name: Check boolean after normalization
   ansible.builtin.debug:
     msg: "Enabled"
   when: feature_enabled | bool
 ```
 
-Tiếp theo, so sánh `"100"` với `"20"` dưới dạng chuỗi và sau `| int`. Giải thích tại sao không nên dùng toán tử so sánh số khi biến còn là chuỗi.
+Next, compare `"100"` against `"20"` as strings versus after `| int`. Explain why numeric operators must not be used on uncast strings.
 
-### Bài D — Lỗi dictionary lồng nhau
+### Exercise D — Nested Dictionary Errors
 
-Với biến:
+Given:
 
 ```yaml
 app_config:
@@ -1185,72 +1185,72 @@ app_config:
     host: db.lab.example
 ```
 
-Hãy viết hai cách xử lý port:
+Write two ways to handle `port`:
 
-1. `app_config['database']['port']` là biến **bắt buộc**: dùng `assert` để fail rõ ràng.
-2. Port **tùy chọn**: dùng `default(5432)` hoặc `.get` sau khi xác nhận kiểu dictionary.
+1. `app_config['database']['port']` is **required**: use `assert` to fail clearly.
+2. `port` is **optional**: use `default(5432)` or `.get` after confirming dictionary types.
 
-Thử thay `database` thành `null` để thấy `default` và `.get` có thể không giải quyết **sai kiểu dữ liệu**.
+Try replacing `database` with `null` to observe how `default` and `.get` may not resolve **data type mismatches**.
 
-### Bài E — Lỗi template có và không có lỗi Jinja
+### Exercise E — Template Errors With and Without Jinja Failure
 
-Trên lab, tạo hai tình huống riêng:
+In the lab, trigger two distinct failures:
 
-- Dùng `{{ missing_key }}` để trigger lỗi undefined khi render.
-- Bỏ `to_json` quanh tên ứng dụng để render thành công nhưng file JSON sai cú pháp, khiến `validate` fail.
+- Use `{{ missing_key }}` to trigger an undefined error during rendering.
+- Remove `to_json` around the application name so Jinja renders cleanly yet produces invalid JSON, causing `validate` to fail.
 
-**Kết quả mong đợi:** hiểu rằng lỗi thứ nhất thuộc bước Jinja, lỗi thứ hai thuộc bước xác minh định dạng. Sau cả hai tình huống, xác nhận file `dest` hợp lệ trước đó không bị thay bằng candidate không đạt.
+**Expected takeaway:** recognize the first fails at Jinja rendering and the second at format validation. In both cases, confirm a previously valid `dest` file is not overwritten by the broken candidate.
 
-### Bài F — Registered result bị skip
+### Exercise F — Skipped Registered Result
 
-Tạo một task `command` có `register: result` và `when: false`, sau đó cố truy cập `result.rc` không có guard để quan sát lỗi. Sửa bằng `result is not skipped` và `result.rc | default(...)`.
+Create a `command` task with `register: result` and `when: false`, then attempt to read `result.rc` unguarded to observe the error. Fix it using `result is not skipped` and `result.rc | default(...)`.
 
-**Câu hỏi:** tại sao `result is defined` chưa đủ để bảo đảm trường `rc` tồn tại? Vì sao không nên dùng `ignore_errors` cho toàn bộ play?
+**Question:** Why is `result is defined` insufficient to guarantee `rc` exists? Why should `ignore_errors` not be applied across an entire play?
 
-### Bài G — Precedence giữa inventory và extra vars
+### Exercise G — Precedence Between Inventory and Extra Vars
 
-Với inventory `web01` trong phần 4, chạy một playbook chỉ đọc in `app_port` không nhạy cảm. Quan sát giá trị từ `host_vars` rồi thử `-e app_port=9090`. Đặt một `vars` ở cấp play với `app_port: 9000` và ghi lại nguồn biến nào thắng.
+Using inventory `web01` from Section 4, run a read-only playbook printing non-sensitive `app_port`. Observe the value from `host_vars`, then test `-e app_port=9090`. Add play-level `vars: app_port: 9000` and record which source wins.
 
-**Yêu cầu:** viết bảng precedence phù hợp cấu hình đang dùng. Sau khi thử xong, loại các override để tránh ảnh hưởng bài lab khác.
+**Requirement:** write out the precedence order for your setup. Remove temporary overrides afterward so other lab exercises are unaffected.
 
-### Bài H — Chẩn đoán CI/AWX không tiết lộ secret
+### Exercise H — Diagnosing CI/AWX Without Exposing Secrets
 
-Giả định một job AWX fail với thông báo `'db_password' is undefined` nhưng cùng playbook chạy được trên laptop. Hãy lập kế hoạch kiểm tra **không in mật khẩu**, tập trung vào injection từ credential/secret manager, survey extra vars, Execution Environment, project revision và scope của role. Đề xuất `assert` phát hiện thiếu mật khẩu mà không đưa giá trị vào log, và mô tả cách cung cấp biến đúng từ nguồn được phép.
+Suppose an AWX job fails with `'db_password' is undefined` while the same playbook passes on a laptop. Design an inspection plan **that never prints the password**, covering credential/secret-manager injection, survey extra vars, Execution Environment, project revision, and role scope. Propose an `assert` that catches a missing password without logging its value, and describe supplying it properly from an authorized source.
 
-## 21. Checklist sửa lỗi và nghiệm thu trước khi triển khai
+## 21. Pre-Deployment Verification and Acceptance Checklist
 
-Một thay đổi khắc phục lỗi variable/template chỉ nên được coi là hoàn tất khi thỏa các tiêu chí phù hợp dưới đây:
+A fix for variable/template bugs is complete only when the applicable criteria below are met:
 
-| Kiểm tra | Điều kiện đạt | Nếu chưa đạt |
+| Check | Pass Condition | If Not Met |
 | --- | --- | --- |
-| **Cú pháp** | Playbook pass `--syntax-check`, file YAML đúng quote/indent. | Sửa parser trước khi chạy module. |
-| **Scope** | Biến có nguồn rõ ràng, tồn tại ở host/task được dùng. | Kiểm tra inventory, role vars/defaults, set_fact/register, -e. |
-| **Schema dữ liệu** | Required vars được `assert`, optional vars có default hợp lý. | Không dùng fallback tùy tiện che thiếu dữ liệu. |
-| **Boolean/số** | Có contract kiểu và chuyển kiểu tại vị trí xác định. | Xử lý `"false"`/`false`, `"8080"`/`8080`. |
-| **Điều kiện** | `when`/`failed_when`/`changed_when` không bọc `{{ }}` và có test negative path. | Tách expression, debug có kiểm soát. |
-| **Template render** | Jinja syntax/filter tồn tại; dữ liệu lồng nhau đúng schema. | Kiểm tra file `.j2`, dependencies của EE. |
-| **Format validation** | Output qua công cụ kiểm tra cú pháp/ứng dụng thích hợp. | Bổ sung `validate` hoặc test riêng trong lab. |
-| **An toàn dữ liệu** | Không in secret trong debug/diff/log; file có mode/owner hợp lý. | Dùng Vault/secret manager, `no_log`, phân quyền logs. |
-| **Host targeting** | Inventory/`--limit`/job template chỉ chọn đúng host được duyệt. | Dừng trước khi thay production. |
-| **Idempotency** | Chạy lại với cùng dữ liệu không thay đổi ngoài ý muốn. | Kiểm tra template whitespace, dữ liệu động và handlers. |
-| **Runtime** | Test lab/canary với đúng ansible-core/collection/EE và quyền. | Không coi CLI local và AWX job là cùng context. |
-| **Hậu điều kiện** | Dịch vụ chấp nhận cấu hình và health check đạt khi cần. | Không kết luận chỉ từ task template `ok`. |
+| **Syntax** | Playbook passes `--syntax-check`; YAML quotes/indentation valid. | Fix parser issues before running modules. |
+| **Scope** | Variables have clear sources and exist on target hosts/tasks. | Check inventory, role vars/defaults, `set_fact`/`register`, `-e`. |
+| **Data Schema** | Required vars enforced by `assert`; optional vars have safe defaults. | Do not hide missing inputs with careless fallbacks. |
+| **Booleans/Numbers** | Clear type contracts and normalization at defined boundaries. | Handle `"false"`/`false`, `"8080"`/`8080`. |
+| **Conditionals** | `when`/`failed_when`/`changed_when` omit `{{ }}` and test negative paths. | Split expressions; debug safely. |
+| **Template Render** | Valid Jinja syntax/filters; nested data matches schema. | Inspect `.j2` files and EE dependencies. |
+| **Format Validation** | Output passes app-specific syntax/config checker. | Add `validate` or dedicated lab tests. |
+| **Data Security** | No secrets in debug/diff/logs; files have proper mode/owner. | Use Vault/secret manager, `no_log`, log access controls. |
+| **Host Targeting** | Inventory/`--limit`/job template targets only approved hosts. | Stop before touching production. |
+| **Idempotency** | Re-runs with same inputs cause no unintended changes. | Check template whitespace, dynamic values, and handlers. |
+| **Runtime** | Tested in lab/canary with exact `ansible-core`/collections/EE and privileges. | Do not assume local CLI matches AWX job context. |
+| **Postconditions** | Service accepts config and health checks pass where applicable. | Do not rely solely on `template` returning `ok`. |
 
-**Quy trình ngắn gọn:** xác định task đầu tiên báo lỗi → phân loại parser/biến/điều kiện/template/module → kiểm chứng kiểu và nguồn biến → sửa đúng contract → chạy syntax/check/lab → kiểm tra file/health → thử trên canary → ghi bằng chứng thay đổi. Cách này thường hiệu quả hơn việc thêm hàng loạt `default` và `ignore_errors` để job ngừng báo đỏ.
+**Concise workflow:** locate first failing task → classify parser/variable/conditional/template/module → verify variable types and origins → fix at the contract → run syntax/check/lab → verify files/health → test on canary → record change evidence. This is far more effective than scattering `default` and `ignore_errors` just to turn jobs green.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): khai báo, truy cập dictionary, nguồn biến và precedence.
-- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when`, `defined`, boolean, loops, import/include và debug điều kiện.
-- [Ansible — Templating (Jinja2)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating.html): biểu thức, template context, lookup/filter và xử lý trên controller.
-- [Ansible — Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): `default`, `mandatory`, `omit`, xử lý kiểu và dữ liệu.
-- [Ansible — The undef function](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating_undef.html): cố ý vô hiệu hóa biến precedence thấp hơn bằng `undef()`.
-- [Ansible — Template module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `src`, `dest`, `backup`, `validate` và render Jinja2.
-- [Ansible — Assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): ràng buộc dữ liệu trước khi thay đổi host.
-- [Ansible — Debug module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): `var`, `msg` và cách in kết quả để chẩn đoán.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, skip, unreachable và lựa chọn dừng lỗi.
-- [Ansible — Controlling precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence giữa configuration, command-line, playbook keywords và variables.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn kiểm thử mô phỏng.
-- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): delimiter, filter, tests và cách kiểm soát whitespace.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): declaring variables, dictionary access, sources, and precedence.
+- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when`, `defined`, booleans, loops, import/include, and debugging conditionals.
+- [Ansible — Templating (Jinja2)](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating.html): expressions, template context, lookups/filters, and controller-side evaluation.
+- [Ansible — Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): `default`, `mandatory`, `omit`, type and data handling.
+- [Ansible — The undef function](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_templating_undef.html): intentionally undefining lower-precedence variables with `undef()`.
+- [Ansible — Template module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `src`, `dest`, `backup`, `validate`, and Jinja2 rendering.
+- [Ansible — Assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): validating inputs before modifying hosts.
+- [Ansible — Debug module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): `var`, `msg`, and diagnostic printing.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, skip, unreachable, and failure-stop options.
+- [Ansible — Controlling precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence across configuration, command line, playbook keywords, and variables.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): limits of simulated checks.
+- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): delimiters, filters, tests, and whitespace control.
 
-**Ghi nhớ:** Lỗi `undefined variable` là tín hiệu cần làm rõ **nguồn và tính bắt buộc** của dữ liệu; `when` phải được viết như biểu thức Jinja2, còn file `.j2` phải render ra cấu hình có kiểu và cú pháp hợp lệ. Dùng `assert` để fail sớm cho biến bắt buộc, `default`/`omit` cho tùy chọn thật sự, kiểm tra precedence và type, rồi xác minh nội dung render/health trên môi trường lab trước khi triển khai nhiều máy.
+**Key Takeaway:** An `undefined variable` error signals a need to clarify **data origin and requirement status**; `when` must be written as a raw Jinja2 expression, while `.j2` templates must render valid types and syntax. Use `assert` to fail early on required inputs, `default`/`omit` for genuinely optional ones, verify precedence and types, and validate rendered output and health in a lab before rolling out across multiple machines.

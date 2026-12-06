@@ -1,70 +1,70 @@
-# KafkaTransactionManager và giao dịch đọc, xử lý, ghi
+# KafkaTransactionManager and Read-Process-Write Transactions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một consumer Kafka có thể đọc event, xử lý nghiệp vụ rồi ghi kết quả sang topic khác. Nếu output đã được ghi nhưng input offset chưa commit, consumer có thể đọc lại input và tạo output trùng. Nếu input offset đã commit nhưng output chưa được ghi, kết quả có thể bị mất. Spring for Apache Kafka hỗ trợ phối hợp hai thao tác này bằng Kafka transaction và `KafkaTransactionManager`.
+A Kafka consumer can read an event, execute business processing, and write results to another topic. If the output is written before the input offset commits, the consumer may re-read the input and produce duplicate output. If the input offset commits before the output is written, the result may be lost. Spring for Apache Kafka supports coordinating both operations with Kafka transactions and `KafkaTransactionManager`.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `KafkaTransactionManager` và transactional `ProducerFactory`.
-- Cấu hình transaction ID prefix trong Spring Boot và Spring Java configuration.
-- Dùng `@Transactional` và `KafkaTemplate` để gửi nhiều record trong một Kafka transaction.
-- Dùng `executeInTransaction()` khi cần điều khiển transaction bằng code.
-- Cấu hình listener container để transaction bao trùm việc đọc, xử lý, ghi output và commit input offset.
-- Hiểu hành vi commit, rollback, retry và redelivery khi listener lỗi.
-- Phân biệt Kafka transaction với transaction database và giới hạn của việc đồng bộ nhiều resource.
-- Cấu hình downstream consumer với `read_committed`.
-- Kiểm thử failure window và thiết kế idempotency cho side effect ngoài Kafka.
+- Explain the roles of `KafkaTransactionManager` and a transactional `ProducerFactory`.
+- Configure the transaction ID prefix in Spring Boot and Spring Java configuration.
+- Use `@Transactional` and `KafkaTemplate` to send multiple records within a single Kafka transaction.
+- Use `executeInTransaction()` when programmatic transaction control is needed.
+- Configure listener containers so transactions encompass reading, processing, writing outputs, and committing input offsets.
+- Understand commit, rollback, retry, and redelivery behavior when a listener fails.
+- Distinguish Kafka transactions from database transactions and the limits of coordinating multiple resources.
+- Configure downstream consumers with `read_committed`.
+- Test failure windows and design idempotency for side effects outside Kafka.
 
-## 1. Vì sao cần transaction trong ứng dụng Spring Kafka?
+## 1. Why Are Transactions Needed in Spring Kafka Applications?
 
-Một pipeline consume-transform-produce thường thực hiện các bước:
+A consume-transform-produce pipeline typically performs these steps:
 
 ```text
 Input topic
     |
     v
-Consumer đọc record
+Consumer reads record
     |
     v
-Xử lý / transform
+Process / transform
     |
     v
-Producer ghi output topic
+Producer writes output topic
     |
     v
 Commit input offset
 ```
 
-Nếu ghi output và commit input offset là hai thao tác độc lập, process có thể crash giữa chúng.
+If writing output and committing the input offset are two independent operations, the process can crash between them.
 
-| Thứ tự và thời điểm lỗi | Hệ quả |
+| Order and Timing of Failure | Consequence |
 |---|---|
-| Output được ghi, process crash trước khi commit input offset | Input được đọc lại, có thể tạo output trùng |
-| Input offset được commit, process crash trước khi ghi output | Input không được đọc lại, output có thể bị mất |
-| Output và input offset cùng một Kafka transaction | Cả hai được commit hoặc transaction bị abort |
+| Output written, process crashes before committing input offset | Input is re-read, potentially producing duplicate output |
+| Input offset committed, process crashes before writing output | Input is not re-read, potentially losing output |
+| Output and input offset share one Kafka transaction | Both commit together or the transaction aborts |
 
-Kafka transaction cho phép ghi output record và cập nhật input offset như một đơn vị nguyên tử trong Kafka. Spring Kafka cung cấp `KafkaTransactionManager` và listener container transaction để tích hợp cơ chế đó vào mô hình Spring.
+Kafka transactions allow writing output records and updating input offsets as an atomic unit within Kafka. Spring Kafka provides `KafkaTransactionManager` and listener container transactions to integrate this mechanism into the Spring model.
 
-Phạm vi bảo đảm này là Kafka-to-Kafka. Nếu listener còn cập nhật database, gửi email hoặc gọi HTTP service, các side effect đó không tự động nằm trong Kafka transaction.
+This guarantee is scoped to Kafka-to-Kafka. If the listener also updates a database, sends an email, or calls an HTTP service, those side effects do not automatically participate in the Kafka transaction.
 
-## 2. `KafkaTransactionManager` là gì?
+## 2. What Is `KafkaTransactionManager`?
 
-`KafkaTransactionManager<K, V>` là implementation của Spring `PlatformTransactionManager`, quản lý transaction dựa trên một Kafka `ProducerFactory` có bật transaction.
+`KafkaTransactionManager<K, V>` is a Spring `PlatformTransactionManager` implementation that manages transactions backed by a transaction-enabled Kafka `ProducerFactory`.
 
-Khi Spring bắt đầu transaction:
+When Spring starts a transaction:
 
-1. Transaction manager lấy transactional producer từ factory.
-2. Producer bắt đầu transaction Kafka.
-3. `KafkaTemplate` trong cùng transaction sử dụng producer đã được bind vào transaction context.
-4. Khi transaction Spring commit, Kafka producer commit transaction.
-5. Khi transaction Spring rollback, Kafka producer abort transaction.
+1. The transaction manager obtains a transactional producer from the factory.
+2. The producer begins a Kafka transaction.
+3. `KafkaTemplate` within the same transaction uses the producer bound to the transaction context.
+4. When the Spring transaction commits, the Kafka producer commits the transaction.
+5. When the Spring transaction rolls back, the Kafka producer aborts the transaction.
 
-`KafkaTransactionManager` quản lý transaction cho Kafka producer. Nó không thay thế Kafka broker, không quản lý consumer group độc lập và không tự biến database thành một resource trong cùng transaction.
+`KafkaTransactionManager` manages transactions for Kafka producers. It does not replace the Kafka broker, manage consumer groups independently, or turn a database into a participant in the same transaction.
 
-### 2.1. ProducerFactory phải được cấu hình transactional
+### 2.1. ProducerFactory Must Be Configured as Transactional
 
-`KafkaTransactionManager` cần một `ProducerFactory` tạo transactional producer. Với `DefaultKafkaProducerFactory`, cần cấu hình transaction ID prefix.
+`KafkaTransactionManager` requires a `ProducerFactory` that produces transactional producers. With `DefaultKafkaProducerFactory`, configure a transaction ID prefix.
 
 ```java
 DefaultKafkaProducerFactory<String, String> producerFactory =
@@ -73,34 +73,34 @@ DefaultKafkaProducerFactory<String, String> producerFactory =
 producerFactory.setTransactionIdPrefix("order-service-instance-1-");
 ```
 
-Prefix được dùng để tạo transactional ID cho producer. Với nhiều instance ứng dụng, mỗi instance đang hoạt động cần một prefix duy nhất để tránh producer fencing ngoài ý muốn.
+The prefix is used to generate transactional IDs for producers. With multiple application instances, each active instance needs a unique prefix to avoid unintended producer fencing.
 
-Khi factory được cấu hình transactional, Spring Kafka quản lý việc lấy, sử dụng và trả producer theo transaction lifecycle. Không tự tạo một `KafkaProducer` mới bên trong mỗi listener method.
+When a factory is configured as transactional, Spring Kafka manages acquiring, using, and returning producers across the transaction lifecycle. Do not create a new `KafkaProducer` inside each listener method.
 
-### 2.2. Transaction ID prefix khác group ID
+### 2.2. Transaction ID Prefix vs. Group ID
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 |---|---|
-| `group.id` | Định danh consumer group và tiến độ đọc theo topic-partition |
-| `transactionIdPrefix` | Sinh transactional ID cho producer và hỗ trợ fencing/recovery |
+| `group.id` | Identifies the consumer group and read progress per topic-partition |
+| `transactionIdPrefix` | Generates transactional IDs for producers and supports fencing/recovery |
 
-Một ứng dụng consume-transform-produce thường có cả hai. Group ID được dùng để quản lý consumer và input offset; transaction ID prefix định danh producer thực hiện transaction.
+A consume-transform-produce application typically uses both. Group ID manages consumers and input offsets; transaction ID prefix identifies the producer executing transactions.
 
-### 2.3. Transactional producer và idempotence
+### 2.3. Transactional Producers and Idempotence
 
-Transactional producer cần producer idempotence để hỗ trợ tính nhất quán transaction. Kafka client bật các cấu hình liên quan phù hợp khi transaction được cấu hình; không nên tùy tiện tắt idempotence hoặc override các producer property xung đột.
+Transactional producers require producer idempotence to support transactional consistency. The Kafka client enables the relevant settings when transactions are configured; do not arbitrarily disable idempotence or override conflicting producer properties.
 
-Producer idempotence và transaction có phạm vi khác nhau:
+Producer idempotence and transactions have different scopes:
 
-- Idempotence ngăn duplicate do retry của cùng producer sequence trong phạm vi Kafka hỗ trợ.
-- Transaction kết hợp nhiều output record và input offset thành một đơn vị commit/abort.
-- Cả hai không tự deduplicate side effect ở database hoặc HTTP service.
+- Idempotence prevents duplicates caused by retries of the same producer sequence within Kafka's supported scope.
+- Transactions combine multiple output records and input offsets into one atomic commit/abort unit.
+- Neither automatically deduplicates side effects in databases or HTTP services.
 
-## 3. Cấu hình transaction trong Spring Boot
+## 3. Configuring Transactions in Spring Boot
 
-### 3.1. Khai báo `transaction-id-prefix`
+### 3.1. Declaring `transaction-id-prefix`
 
-Với Spring Boot, có thể cấu hình transactional producer qua `spring.kafka.producer.transaction-id-prefix`:
+With Spring Boot, configure transactional producers via `spring.kafka.producer.transaction-id-prefix`:
 
 ```yaml
 spring:
@@ -118,11 +118,11 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 ```
 
-`INSTANCE_ID` cần có giá trị duy nhất giữa các instance đang chạy đồng thời, ví dụ pod name hoặc một instance identifier được nền tảng cấp. Giá trị `local` chỉ phù hợp cho một instance local tại một thời điểm.
+`INSTANCE_ID` must be unique among concurrently running instances, such as a pod name or a platform-assigned instance identifier. The value `local` is suitable only for a single local instance at a time.
 
-Khi transaction ID prefix được cấu hình, Spring Boot có thể tạo transactional `ProducerFactory` và các bean transaction liên quan theo phiên bản Boot đang dùng. Hãy kiểm tra bean thực tế trong ApplicationContext. Nếu ứng dụng cần một bean manager có tên hoặc cấu hình cụ thể, có thể khai báo tường minh như phần tiếp theo.
+When a transaction ID prefix is configured, Spring Boot can create a transactional `ProducerFactory` and related transaction beans depending on the Boot version. Verify the actual beans in the ApplicationContext. If the application needs a manager bean with a specific name or configuration, declare it explicitly as shown next.
 
-### 3.2. Khai báo `KafkaTransactionManager`
+### 3.2. Declaring `KafkaTransactionManager`
 
 ```java
 @Configuration
@@ -136,15 +136,15 @@ public class KafkaTransactionConfiguration {
 }
 ```
 
-Bean manager dùng cùng `ProducerFactory` với `KafkaTemplate`. Khi có nhiều transaction manager trong ứng dụng, đặt tên rõ ràng và chỉ định manager trong `@Transactional` để Spring không chọn nhầm.
+The manager bean uses the same `ProducerFactory` as `KafkaTemplate`. When an application has multiple transaction managers, name them clearly and specify the manager in `@Transactional` so Spring does not pick the wrong one.
 
-Không tạo `KafkaTransactionManager` trên một factory không có transaction ID prefix. Nếu factory không transactional, manager không thể mở Kafka transaction hợp lệ.
+Do not create a `KafkaTransactionManager` over a factory without a transaction ID prefix. If the factory is not transactional, the manager cannot open valid Kafka transactions.
 
-Spring Boot thường đã bật annotation-driven transaction management khi có transaction infrastructure phù hợp. Với ứng dụng Spring Framework không dùng Boot, bật `@EnableTransactionManagement` để `@Transactional` được xử lý qua proxy.
+Spring Boot typically enables annotation-driven transaction management when appropriate transaction infrastructure is present. In Spring Framework applications without Boot, enable `@EnableTransactionManagement` so `@Transactional` is processed via proxy.
 
-### 3.3. Cấu hình bằng Java khi không dùng Boot
+### 3.3. Java Configuration Without Boot
 
-Với ứng dụng Spring không dùng Boot, cần tự cấu hình producer properties, factory, template và transaction manager:
+In Spring applications without Boot, manually configure producer properties, factory, template, and transaction manager:
 
 ```java
 @Configuration
@@ -179,13 +179,13 @@ public class KafkaConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình tối thiểu. Production cần bổ sung security, retry, timeout, serializer phù hợp và một transaction ID prefix duy nhất theo instance.
+This is a minimal configuration example. Production requires security, retries, timeouts, matching serializers, and a unique transaction ID prefix per instance.
 
-## 4. Gửi nhiều record trong `@Transactional`
+## 4. Sending Multiple Records in `@Transactional`
 
-### 4.1. Transaction cho một service method
+### 4.1. Transaction for a Service Method
 
-Khi method được đánh dấu `@Transactional` với `KafkaTransactionManager`, các lệnh gửi qua `KafkaTemplate` dùng cùng Kafka transaction đang hoạt động trên thread đó.
+When a method is annotated with `@Transactional` referencing `KafkaTransactionManager`, sends via `KafkaTemplate` share the Kafka transaction active on that thread.
 
 ```java
 @Service
@@ -207,13 +207,13 @@ public class OrderEventService {
 }
 ```
 
-Khi method kết thúc bình thường, Spring commit Kafka transaction. Nếu method ném exception phù hợp với rollback rule, Spring rollback transaction và các record đã gửi trong transaction không được công bố như output đã commit.
+When the method returns normally, Spring commits the Kafka transaction. If the method throws an exception matching rollback rules, Spring rolls back the transaction and records sent within it are not exposed as committed output.
 
-### 4.2. Exception phải được truyền đến transaction boundary
+### 4.2. Exceptions Must Propagate to the Transaction Boundary
 
-Nếu code bắt exception rồi chỉ ghi log và trả về bình thường, Spring có thể commit transaction vì method đã kết thúc thành công theo góc nhìn transaction interceptor.
+If code catches an exception, logs it, and returns normally, Spring may commit the transaction because the method completed cleanly from the transaction interceptor's perspective.
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ```java
 @Transactional(transactionManager = "kafkaTransactionManager")
@@ -223,41 +223,41 @@ public void publish(String key, String value) {
         validateBusinessRule();
     } catch (RuntimeException ex) {
         log.error("Publish failed", ex);
-        // Nuốt exception: transaction có thể commit nếu không đánh dấu rollback.
+        // Swallowing the exception: the transaction may commit unless marked rollback-only.
     }
 }
 ```
 
-Nếu cần bắt lỗi để bổ sung log, hãy ném lại exception hoặc đánh dấu transaction rollback-only theo API Spring phù hợp. Đồng thời chú ý quy tắc mặc định: Spring thường rollback với unchecked exception và `Error`; checked exception cần rollback rule tường minh nếu đó là yêu cầu.
+If you catch an exception for extra logging, rethrow it or mark the transaction rollback-only using Spring's API. Also remember the default rule: Spring normally rolls back on unchecked exceptions and `Error`; checked exceptions require explicit rollback rules if rollback is desired.
 
-### 4.3. Gửi bất đồng bộ không có nghĩa transaction đã commit
+### 4.3. Asynchronous Sending Does Not Mean the Transaction Has Committed
 
-`KafkaTemplate.send()` trả về kết quả bất đồng bộ. Việc method trả về future không có nghĩa broker đã commit transaction. Transaction manager hoàn tất transaction khi method kết thúc; lỗi gửi có thể được quan sát ở future hoặc xuất hiện khi flush/commit.
+`KafkaTemplate.send()` returns an asynchronous result. Returning a future does not mean the broker has committed the transaction. The transaction manager finishes the transaction when the method exits; send errors may surface in the future or during flush/commit.
 
-Trong ứng dụng thực tế:
+In real applications:
 
-- Không bỏ qua exception phát sinh từ quá trình gửi hoặc commit.
-- Không tạo fire-and-forget task chạy sau khi transaction method đã kết thúc nếu task đó phải tham gia transaction hiện tại.
-- Giữ việc gửi record trong cùng transaction boundary và thread context.
-- Nếu cần chờ kết quả từng send để kiểm tra, xử lý future có kiểm soát nhưng tránh chờ không giới hạn.
+- Do not ignore exceptions raised during sending or committing.
+- Do not spawn fire-and-forget tasks running after the transactional method finishes if those tasks must participate in the current transaction.
+- Keep record sends within the same transaction boundary and thread context.
+- If waiting on individual send futures to inspect outcomes, handle futures in a controlled manner without unbounded waits.
 
-### 4.4. Phạm vi của `@Transactional`
+### 4.4. Scope of `@Transactional`
 
-Spring transaction thường được áp dụng qua proxy. Gọi một method transactional từ method khác trong cùng object (self-invocation) có thể bỏ qua proxy và không mở transaction mới như mong đợi. Đặt transaction boundary ở service bean được gọi qua Spring proxy hoặc dùng cách quản lý transaction tường minh.
+Spring transactions are typically applied via proxies. Calling a transactional method from another method on the same object (self-invocation) bypasses the proxy and will not start a new transaction as expected. Place transaction boundaries on service beans invoked through Spring proxies or use explicit programmatic transaction management.
 
-Nếu một listener container đã mở Kafka transaction và listener gọi một service method có `@Transactional` dùng cùng `KafkaTransactionManager` với propagation mặc định `REQUIRED`, method service tham gia transaction hiện tại. Nếu service chỉ định một transaction manager khác, đó là resource transaction khác và không tự động trở thành một phần của Kafka transaction.
+If a listener container has already opened a Kafka transaction and the listener calls a `@Transactional` service method using the same `KafkaTransactionManager` with default `REQUIRED` propagation, the service method joins the active transaction. If the service specifies a different transaction manager, that is a separate resource transaction and does not automatically become part of the Kafka transaction.
 
-Nếu có nhiều `PlatformTransactionManager`, luôn chỉ định đúng manager:
+When multiple `PlatformTransactionManager` beans exist, always specify the exact manager:
 
 ```java
 @Transactional(transactionManager = "kafkaTransactionManager")
 ```
 
-Không mặc định rằng `@Transactional` sẽ chọn Kafka manager chỉ vì method đang gọi `KafkaTemplate`.
+Never assume `@Transactional` will automatically pick the Kafka manager just because the method calls `KafkaTemplate`.
 
-## 5. Dùng `KafkaTemplate.executeInTransaction()`
+## 5. Using `KafkaTemplate.executeInTransaction()`
 
-Nếu không muốn đặt transaction boundary bằng annotation, có thể dùng callback:
+If you prefer not to define transaction boundaries via annotations, you can use a callback:
 
 ```java
 public void publishOrder(String orderId,
@@ -271,39 +271,39 @@ public void publishOrder(String orderId,
 }
 ```
 
-`executeInTransaction()` bắt đầu và kết thúc một Kafka transaction quanh callback. Callback hoàn tất bình thường thì transaction được commit; callback ném exception thì transaction được abort và exception được truyền ra ngoài.
+`executeInTransaction()` begins and ends a Kafka transaction around the callback. If the callback finishes normally, the transaction commits; if it throws an exception, the transaction aborts and the exception propagates.
 
-`executeInTransaction()` tạo transaction cục bộ cho callback; không dùng nó bên trong listener với kỳ vọng transaction đó tự bao gồm input offset của listener container. Trong listener đã có container-managed transaction, hãy gửi bằng `KafkaTemplate` thông thường để tham gia transaction đang hoạt động.
+`executeInTransaction()` creates a transaction local to the callback; do not use it inside a listener expecting that transaction to automatically include the listener container's input offset. Inside a listener already running a container-managed transaction, send normally with `KafkaTemplate` to join the active transaction.
 
-Chọn giữa hai cách:
+Choosing between the two approaches:
 
-| Cách | Phù hợp khi |
+| Approach | Best Suited When |
 |---|---|
-| `@Transactional` + `KafkaTransactionManager` | Muốn transaction boundary theo service method và tích hợp với Spring transaction abstraction |
-| `KafkaTemplate.executeInTransaction()` | Muốn một transaction Kafka cục bộ, ngắn và được bao quanh trực tiếp bằng callback |
+| `@Transactional` + `KafkaTransactionManager` | You want service-method transaction boundaries integrated with Spring transaction abstraction |
+| `KafkaTemplate.executeInTransaction()` | You want a short, local Kafka transaction wrapped directly in a callback |
 
-`executeInTransaction()` không tự đưa input consumer offset vào transaction. Với consume-transform-produce, nên dùng transaction của listener container hoặc API quản lý offset transaction phù hợp. Cũng không giả định callback này tự tham gia transaction database hoặc biến hai resource thành một transaction phân tán.
+`executeInTransaction()` does not automatically put input consumer offsets into the transaction. For consume-transform-produce, use listener container transactions or an appropriate transactional offset management API. Likewise, do not assume this callback joins database transactions or turns two resources into a distributed transaction.
 
-## 6. Transaction cho listener container
+## 6. Transactions for Listener Containers
 
-### 6.1. Container bắt đầu transaction trước khi gọi listener
+### 6.1. The Container Starts a Transaction Before Calling the Listener
 
-Đối với consume-process-produce, cách tích hợp tự nhiên là cấu hình `KafkaTransactionManager` trên listener container factory.
+For consume-process-produce, the natural integration is configuring `KafkaTransactionManager` on the listener container factory.
 
-Container thực hiện:
+The container performs:
 
-1. Poll record từ Kafka.
-2. Bắt đầu Kafka transaction cho lần xử lý listener.
-3. Gọi method `@KafkaListener`.
-4. Các lệnh gửi bằng `KafkaTemplate` tham gia transaction đang hoạt động.
-5. Nếu listener hoàn tất thành công, container gửi input offset vào transaction và commit.
-6. Nếu listener ném exception, container rollback transaction; input offset không được commit trong transaction đó.
+1. Poll records from Kafka.
+2. Start a Kafka transaction for the listener invocation.
+3. Invoke the `@KafkaListener` method.
+4. Sends via `KafkaTemplate` join the active transaction.
+5. If the listener completes normally, the container sends input offsets into the transaction and commits.
+6. If the listener throws an exception, the container rolls back the transaction; input offsets are not committed in that transaction.
 
-Với record listener, transaction thường bao quanh lần gọi listener cho record; với batch listener, transaction bao quanh lần gọi xử lý batch. Chi tiết phụ thuộc listener type và cấu hình container.
+With record listeners, the transaction typically wraps each record invocation; with batch listeners, it wraps the batch processing call. Exact details depend on listener type and container configuration.
 
-### 6.2. Cấu hình listener container factory
+### 6.2. Configuring the Listener Container Factory
 
-Ví dụ với API Spring Kafka hiện đại:
+Example with modern Spring Kafka APIs:
 
 ```java
 @Configuration
@@ -324,11 +324,11 @@ public class TransactionalListenerConfiguration {
 }
 ```
 
-`setKafkaAwareTransactionManager()` dùng với các phiên bản Spring Kafka hiện đại. Ở các phiên bản cũ, API cấu hình transaction manager trên `ContainerProperties` có thể mang tên `setTransactionManager()`; kiểm tra Javadoc đúng version của dự án vì API cũ đã được thay thế/deprecate trong các bản mới.
+`setKafkaAwareTransactionManager()` is used in modern Spring Kafka versions. In older versions, the `ContainerProperties` transaction manager setter may be named `setTransactionManager()`; check Javadoc for your exact project version because the older API was replaced/deprecated in newer releases.
 
-Nếu ứng dụng dùng Spring Boot, có thể tùy biến factory mặc định bằng `ConcurrentKafkaListenerContainerFactoryConfigurer` để giữ các thiết lập Boot rồi gắn transaction manager. Tránh vô tình bỏ mất deserializer, error handler hoặc cấu hình consumer khi thay factory mặc định.
+When using Spring Boot, you can customize the default factory using `ConcurrentKafkaListenerContainerFactoryConfigurer` to keep Boot defaults and attach the transaction manager. Avoid accidentally dropping deserializers, error handlers, or consumer settings when replacing the default factory.
 
-### 6.3. Listener đọc, xử lý và ghi output
+### 6.3. Listener Reading, Processing, and Writing Output
 
 ```java
 @Component
@@ -348,13 +348,13 @@ public class OrderTransformer {
 }
 ```
 
-Khi listener container đã được cấu hình với `KafkaTransactionManager`, lệnh `send()` tham gia transaction do container bắt đầu. Khi method trả về bình thường, container đưa offset của input record vào cùng transaction rồi commit.
+When the listener container is configured with `KafkaTransactionManager`, the `send()` call joins the container-started transaction. When the method returns normally, the container includes the input record's offset in the same transaction and commits.
 
-Nếu `enrich()` hoặc listener ném exception trước commit, transaction rollback. Output record gửi trong transaction không trở thành output đã commit; input offset cũng không được commit bởi transaction đó.
+If `enrich()` or the listener throws an exception before commit, the transaction rolls back. Output records sent inside the transaction do not become committed output, nor is the input offset committed by that transaction.
 
-### 6.4. Consumer downstream phải dùng `read_committed`
+### 6.4. Downstream Consumers Must Use `read_committed`
 
-Để chỉ đọc output của transaction đã commit, consumer downstream cần:
+To read only outputs of committed transactions, downstream consumers need:
 
 ```yaml
 spring:
@@ -363,66 +363,66 @@ spring:
       isolation-level: read_committed
 ```
 
-Consumer `read_uncommitted` có thể nhìn thấy record thuộc transaction chưa commit hoặc đã abort. Khi pipeline dựa vào transaction để bảo đảm output và input offset nhất quán, downstream nên dùng `read_committed` để quan sát đúng kết quả đã commit.
+`read_uncommitted` consumers can observe records from uncommitted or aborted transactions. When a pipeline relies on transactions to keep outputs and input offsets consistent, downstream consumers should use `read_committed` to observe only committed results.
 
-`read_committed` có thể chờ khi có transaction đang mở trên partition vì Last Stable Offset chưa tiến qua transaction đó. Transaction nên ngắn và được kết thúc kịp thời.
+`read_committed` consumers may wait when an open transaction exists on a partition because the Last Stable Offset has not advanced past that transaction. Keep transactions short and complete them promptly.
 
-## 7. Rollback, retry và redelivery
+## 7. Rollback, Retry, and Redelivery
 
-### 7.1. Listener ném exception
+### 7.1. Listener Throws an Exception
 
-Khi listener container quản lý Kafka transaction và listener ném exception:
+When a listener container manages a Kafka transaction and the listener throws an exception:
 
-- Kafka transaction hiện tại bị rollback/abort.
-- Output record thuộc transaction không được consumer `read_committed` xem là output đã commit.
-- Input offset trong transaction không được commit.
-- Container thực hiện recovery/retry theo cấu hình; record có thể được giao lại.
+- The current Kafka transaction rolls back/aborts.
+- Output records in the transaction are not exposed to `read_committed` consumers as committed outputs.
+- Input offsets in the transaction are not committed.
+- The container executes recovery/retries per configuration; records may be redelivered.
 
-Việc rollback không xóa log record đã ghi vật lý ngay lập tức. Kafka dùng transaction marker và isolation level để xác định record nào được coi là committed.
+Rollback does not immediately delete physically appended log records. Kafka uses transaction markers and isolation levels to determine which records count as committed.
 
-### 7.2. Retry sau rollback
+### 7.2. Retries After Rollback
 
-Spring Kafka hỗ trợ cơ chế xử lý sau rollback như `DefaultAfterRollbackProcessor`. Có thể cấu hình retry/backoff và sau số lần thử đưa record sang Dead Letter Topic bằng recoverer.
+Spring Kafka supports post-rollback handling via `DefaultAfterRollbackProcessor`. You can configure retries/backoff and, after exhausting attempts, route records to a Dead Letter Topic via a recoverer.
 
-Ví dụ về chính sách ở mức khái niệm:
+Conceptual policy diagram:
 
 ```text
-Listener xử lý record
+Listener processes record
        |
-       +-- Thành công --> commit output + input offset
+       +-- Success --> commit output + input offset
        |
        +-- Exception --> rollback transaction
                             |
                             v
-                     Retry theo backoff
+                     Retry per backoff
                             |
                   +---------+---------+
                   |                   |
-               Còn retry           Hết retry
+           Retries left         Exhausted
                   |                   |
                   v                   v
               Redeliver          Recover / DLT
 ```
 
-Nếu DLT recoverer cũng gửi bằng Kafka, có thể cấu hình recovery trong transaction theo khả năng của phiên bản Spring Kafka và error handler. Cần xác minh `commitRecovered`, transaction manager và recoverer phối hợp đúng; không giả định mọi DLT flow mặc định đều nguyên tử.
+If the DLT recoverer also publishes via Kafka, recovery can be configured inside a transaction according to your Spring Kafka version and error handler capabilities. Verify that `commitRecovered`, the transaction manager, and the recoverer coordinate properly; do not assume every DLT flow is atomic by default.
 
-### 7.3. Retry không thay thế idempotency
+### 7.3. Retries Do Not Replace Idempotency
 
-Record có thể được xử lý lại do rollback, rebalance hoặc restart. Nếu listener cập nhật database trước khi Kafka transaction commit, database update có thể đã hoàn tất dù Kafka transaction rollback.
+Records can be reprocessed due to rollbacks, rebalances, or restarts. If a listener updates a database before the Kafka transaction commits, the database update may have already committed even though the Kafka transaction rolled back.
 
-Để chịu được redelivery:
+To survive redelivery:
 
-- Gắn event ID ổn định vào mỗi event.
-- Dùng inbox/deduplication table với unique constraint.
-- Thực hiện deduplication và business update trong cùng database transaction.
-- Chỉ thực hiện side effect sau khi đã xác định event chưa được xử lý.
-- Với HTTP/payment API, truyền idempotency key nếu hệ thống đích hỗ trợ.
+- Attach a stable event ID to every event.
+- Use an inbox/deduplication table with a unique constraint.
+- Perform deduplication and business updates inside the same database transaction.
+- Execute side effects only after confirming the event has not yet been processed.
+- For HTTP/payment APIs, pass an idempotency key if supported by the target system.
 
-## 8. Kafka transaction và database transaction
+## 8. Kafka Transactions vs. Database Transactions
 
-### 8.1. `KafkaTransactionManager` chỉ quản lý Kafka
+### 8.1. `KafkaTransactionManager` Only Manages Kafka
 
-Giả sử listener vừa cập nhật database vừa ghi output topic:
+Suppose a listener both updates a database and writes to an output topic:
 
 ```text
 Input Kafka
@@ -437,53 +437,53 @@ Update database      Send output Kafka
 DB commit            Kafka commit + input offset
 ```
 
-Database transaction và Kafka transaction là hai resource transaction riêng. `KafkaTransactionManager` không thể rollback một database transaction đã commit; `DataSourceTransactionManager` cũng không thể tự rollback một Kafka transaction đã commit.
+Database transactions and Kafka transactions are two separate resource transactions. `KafkaTransactionManager` cannot roll back a committed database transaction; `DataSourceTransactionManager` cannot automatically roll back a committed Kafka transaction either.
 
-### 8.2. Transaction synchronization không phải distributed atomic commit
+### 8.2. Transaction Synchronization Is Not Distributed Atomic Commit
 
-Spring có cơ chế đồng bộ transaction giữa các transaction manager trong một số cách phối hợp. Cơ chế này có thể điều phối thứ tự commit/rollback giữa các resource, nhưng không tạo ra một XA transaction nguyên tử giữa Kafka và database.
+Spring offers transaction synchronization across transaction managers in certain setups. While that can coordinate commit/rollback ordering between resources, it does not create an atomic XA transaction spanning Kafka and a database.
 
-Nếu resource thứ nhất commit thành công nhưng resource thứ hai thất bại, hệ thống vẫn có cửa sổ không nhất quán. Không mô tả cấu hình nhiều transaction manager là exactly-once end-to-end nếu chưa có giao thức phân tán thực sự và khả năng recovery tương ứng.
+If the first resource commits and the second fails, an inconsistency window still exists. Do not describe multi-transaction-manager configurations as end-to-end exactly-once without an actual distributed commit protocol and matching recovery capabilities.
 
-### 8.3. Inbox pattern cho Kafka-to-database
+### 8.3. Inbox Pattern for Kafka-to-Database
 
-Nếu consumer cập nhật database, dùng inbox pattern:
+When a consumer updates a database, use the inbox pattern:
 
-1. Bắt đầu database transaction.
-2. Insert event ID vào bảng inbox có unique constraint.
-3. Nếu event ID mới, thực hiện business update.
-4. Commit database transaction.
-5. Sau đó để Kafka listener container commit input offset.
-6. Nếu process crash giữa bước 4 và 5, record được giao lại nhưng inbox nhận diện duplicate và không áp dụng business update lần nữa.
+1. Start a database transaction.
+2. Insert the event ID into an inbox table with a unique constraint.
+3. If the event ID is new, execute the business update.
+4. Commit the database transaction.
+5. Then let the Kafka listener container commit the input offset.
+6. If the process crashes between steps 4 and 5, the record is redelivered, yet the inbox recognizes the duplicate and skips reapplying the business update.
 
-Kết quả là Kafka có thể giao nhiều lần, nhưng database chỉ áp dụng hiệu quả nghiệp vụ một lần theo event ID.
+As a result, Kafka can deliver multiple times, while the database applies the business effect once per event ID.
 
-### 8.4. Outbox pattern cho database-to-Kafka
+### 8.4. Outbox Pattern for Database-to-Kafka
 
-Khi một request cập nhật database và cần phát event, ghi business state và outbox row trong cùng database transaction. Một publisher hoặc CDC connector đọc outbox rồi gửi event đến Kafka. Nếu publisher crash sau khi Kafka nhận event nhưng trước khi đánh dấu outbox đã gửi, event có thể được gửi lại; consumer downstream vẫn cần idempotency.
+When a request updates a database and must emit an event, write business state and an outbox row inside the same database transaction. A publisher or CDC connector reads the outbox and sends the event to Kafka. If the publisher crashes after Kafka accepts the event but before marking the outbox row sent, the event may be sent again; downstream consumers still need idempotency.
 
-Outbox bảo đảm event không bị tách khỏi transaction ghi database. Nó không yêu cầu Kafka transaction manager quản lý database.
+Outbox ensures events are not detached from database write transactions. It does not require a Kafka transaction manager to manage the database.
 
-## 9. Chọn transaction boundary phù hợp
+## 9. Choosing the Right Transaction Boundary
 
-| Nhu cầu | Cách triển khai thường phù hợp |
+| Requirement | Typically Appropriate Implementation |
 |---|---|
-| Service publish nhiều record Kafka như một đơn vị | `@Transactional` với `KafkaTransactionManager` |
-| Một đoạn code cần transaction Kafka cục bộ | `KafkaTemplate.executeInTransaction()` |
-| Listener đọc input, ghi output topic và commit input offset cùng nhau | Kafka transaction trên listener container |
-| Listener chỉ cập nhật database | Database transaction + inbox/idempotency; Kafka offset do container quản lý sau khi listener thành công |
-| Listener vừa cập nhật database vừa ghi Kafka | Inbox/outbox hoặc quy trình phối hợp có recovery; không giả định atomicity xuyên resource |
-| Stream processing Kafka-to-Kafka phức tạp | Kafka Streams với processing guarantee phù hợp hoặc listener transaction theo thiết kế |
+| Service publishes multiple Kafka records as a unit | `@Transactional` with `KafkaTransactionManager` |
+| A block of code needs a local Kafka transaction | `KafkaTemplate.executeInTransaction()` |
+| Listener reads input, writes output topic, and commits input offset together | Kafka transaction on the listener container |
+| Listener only updates a database | Database transaction + inbox/idempotency; container manages Kafka offset after listener succeeds |
+| Listener updates both a database and Kafka | Inbox/outbox or coordinated recovery workflow; do not assume cross-resource atomicity |
+| Complex Kafka-to-Kafka stream processing | Kafka Streams with suitable processing guarantees or designed listener transactions |
 
-Không mở transaction quá rộng. Một transaction nên bao quanh nhóm thao tác Kafka cần commit/abort cùng nhau, không giữ transaction trong lúc chờ người dùng, gọi API bên ngoài lâu hoặc thực hiện tác vụ không liên quan.
+Do not open overly broad transactions. A transaction should wrap only the Kafka operations that must commit/abort together; never hold a transaction open while waiting on users, calling slow external APIs, or doing unrelated work.
 
-## 10. Cấu hình và vận hành transaction trong Spring Kafka
+## 10. Configuring and Operating Transactions in Spring Kafka
 
-### 10.1. Transaction ID prefix duy nhất
+### 10.1. Unique Transaction ID Prefix
 
-Mỗi application instance có thể chạy nhiều listener thread và producer. Spring Kafka dùng transaction ID prefix để sinh ID transactional cho các producer được quản lý. Prefix phải được phân biệt giữa các instance đang hoạt động đồng thời.
+Each application instance can run multiple listener threads and producers. Spring Kafka uses the transaction ID prefix to generate transactional IDs for managed producers. The prefix must be distinct across concurrently active instances.
 
-Ví dụ triển khai:
+Deployment example:
 
 ```text
 order-transformer-pod-a-
@@ -491,17 +491,17 @@ order-transformer-pod-b-
 order-transformer-pod-c-
 ```
 
-Không dùng cùng một prefix cố định cho mọi pod nếu việc đó khiến các producer tạo cùng transactional ID. Producer fencing sẽ xảy ra khi producer mới tiếp quản cùng ID; fencing ngoài dự kiến có thể làm listener lỗi liên tục.
+Do not reuse the same static prefix across all pods if doing so causes producers to generate identical transactional IDs. Producer fencing occurs when a new producer takes over the same ID; unexpected fencing can cause repeated listener failures.
 
-### 10.2. Transaction timeout
+### 10.2. Transaction Timeout
 
-`transaction.timeout.ms` giới hạn thời gian một Kafka transaction được phép mở; broker áp dụng `transaction.max.timeout.ms` làm giới hạn tối đa. Chọn timeout đủ cho xử lý bình thường nhưng không quá dài vì transaction bỏ dở có thể giữ Last Stable Offset và làm consumer `read_committed` chờ.
+`transaction.timeout.ms` bounds how long a Kafka transaction may stay open; brokers enforce `transaction.max.timeout.ms` as an upper limit. Choose a timeout long enough for normal processing but not excessively long, as lingering open transactions hold back the Last Stable Offset and block `read_committed` consumers.
 
-Đo thời gian xử lý record/batch, gửi output và commit trong điều kiện tải đỉnh trước khi chọn timeout.
+Measure record/batch processing time, output sends, and commits under peak load before choosing a timeout.
 
-### 10.3. Consumer auto commit
+### 10.3. Consumer Auto-Commit
 
-Khi dùng listener container transaction, không bật auto commit offset của Kafka consumer. Container phối hợp offset với Kafka transaction. Cấu hình thường dùng:
+When using listener container transactions, do not enable Kafka consumer offset auto-commit. The container coordinates offsets with the Kafka transaction. Typical configuration:
 
 ```yaml
 spring:
@@ -510,105 +510,105 @@ spring:
       enable-auto-commit: false
 ```
 
-Không gọi `consumer.commitSync()` thủ công trong listener đang dùng container-managed transaction để commit cùng offset ngoài transaction boundary.
+Do not call `consumer.commitSync()` manually inside a listener using container-managed transactions to commit the same offsets outside the transaction boundary.
 
-### 10.4. Security và ACL
+### 10.4. Security and ACLs
 
-Producer transactional cần quyền phù hợp để ghi topic và sử dụng transactional ID. Consumer cần quyền đọc topic, tham gia group và các quyền liên quan. Nếu transaction không khởi tạo được, kiểm tra cả ACL trên topic/group lẫn transactional ID; không chỉ kiểm tra quyền produce thông thường.
+Transactional producers need permissions to write to topics and use transactional IDs. Consumers need permissions to read topics, join groups, and related operations. If transactions fail to initialize, check ACLs on topics, groups, and transactional IDs—not just standard produce permissions.
 
-## 11. Quan sát và troubleshooting
+## 11. Observability and Troubleshooting
 
-Khi transaction không commit hoặc listener bị lặp, kiểm tra theo thứ tự:
+When transactions fail to commit or listeners loop, check in order:
 
-1. ProducerFactory đã có transaction ID prefix chưa?
-2. `KafkaTransactionManager` có dùng đúng ProducerFactory với `KafkaTemplate` không?
-3. Listener container có được cấu hình Kafka-aware transaction manager không?
-4. `@Transactional` có chỉ định đúng manager và đi qua Spring proxy không?
-5. Exception có bị catch/nuốt trước transaction boundary không?
-6. Có producer instance khác dùng cùng transaction ID prefix/ID và fence producer hiện tại không?
-7. Transaction duration có vượt `transaction.timeout.ms` không?
-8. Consumer downstream có dùng `read_committed` không?
-9. Listener có bị rollback liên tục do poison message hoặc lỗi database không?
-10. Nếu có database side effect, đã có inbox/idempotency để xử lý redelivery chưa?
+1. Does ProducerFactory have a transaction ID prefix?
+2. Does `KafkaTransactionManager` share the same ProducerFactory as `KafkaTemplate`?
+3. Is the listener container configured with the Kafka-aware transaction manager?
+4. Does `@Transactional` specify the right manager and go through a Spring proxy?
+5. Are exceptions caught/swallowed before reaching the transaction boundary?
+6. Is another producer instance sharing the same transaction ID prefix/ID and fencing the active producer?
+7. Does transaction duration exceed `transaction.timeout.ms`?
+8. Are downstream consumers using `read_committed`?
+9. Is the listener rolling back repeatedly due to a poison message or database failure?
+10. If database side effects exist, are inbox/idempotency protections in place for redelivery?
 
-Metric/log hữu ích:
+Useful metrics/logs:
 
-- Transaction commit/abort và thời gian transaction.
-- Lỗi producer send, commit, abort và fencing.
-- Listener error, retry count và số record vào DLT.
-- Consumer lag và thời gian partition không tiến triển.
-- Transaction coordinator request latency và lỗi coordinator.
-- Event ID, topic, partition, offset, group ID và transaction ID trong log.
+- Transaction commits/aborts and transaction duration.
+- Producer send, commit, abort, and fencing errors.
+- Listener errors, retry counts, and DLT record counts.
+- Consumer lag and duration of stalled partition progress.
+- Transaction coordinator request latency and coordinator errors.
+- Event ID, topic, partition, offset, group ID, and transaction ID in logs.
 
-Tên metric cụ thể tùy Kafka client, Spring Kafka và hệ thống monitoring. Không log toàn bộ payload nếu có dữ liệu cá nhân hoặc bí mật.
+Exact metric names depend on the Kafka client, Spring Kafka, and monitoring stack. Do not log full payloads if they contain personal data or secrets.
 
-## 12. Kiểm thử các failure scenario
+## 12. Testing Failure Scenarios
 
-Một bài kiểm thử transaction cần xác minh cả output topic lẫn input offset, không chỉ kiểm tra listener method được gọi.
+Transaction tests must verify both output topics and input offsets, not just that the listener method was invoked.
 
-| Kịch bản | Kết quả mong đợi với Kafka transaction |
+| Scenario | Expected Outcome with Kafka Transactions |
 |---|---|
-| Listener xử lý thành công | Output và input offset cùng commit |
-| Listener ném exception sau khi gửi output | Transaction rollback; output không được `read_committed` thấy như committed, input được đọc lại |
-| Process crash giữa transaction | Transaction cũ được coordinator resolve; input được xử lý lại nếu offset chưa commit |
-| Producer bị fencing | Instance cũ không tiếp tục commit; cần dừng/restart đúng logical instance |
-| Downstream dùng `read_committed` | Chỉ nhận output transaction đã commit |
-| Downstream dùng `read_uncommitted` | Có thể thấy record chưa commit/đã abort; không phù hợp để xác minh EOS |
-| Database commit xong, Kafka rollback | Input redelivery không tạo business update trùng nhờ inbox |
+| Listener succeeds | Output and input offset commit together |
+| Listener throws exception after sending output | Transaction rolls back; `read_committed` consumers do not see committed output, input is re-read |
+| Process crashes mid-transaction | Old transaction is resolved by coordinator; input reprocesses if offset was not committed |
+| Producer is fenced | Old instance cannot keep committing; stop/restart the proper logical instance |
+| Downstream uses `read_committed` | Receives only committed transaction outputs |
+| Downstream uses `read_uncommitted` | May see uncommitted/aborted records; unsuitable for verifying EOS |
+| Database commits, Kafka rolls back | Input redelivery does not repeat business updates thanks to inbox |
 
-Nên kiểm thử bằng broker thật hoặc môi trường integration tương đương, có khả năng tạo transaction, restart process và kiểm tra offset. Mock `KafkaTemplate` không xác minh được transaction coordinator, transaction marker hay read isolation.
+Test against a real broker or equivalent integration environment capable of running transactions, restarting processes, and inspecting offsets. Mocking `KafkaTemplate` cannot verify the transaction coordinator, transaction markers, or read isolation.
 
-## 13. Các lỗi và anti-pattern thường gặp
+## 13. Common Mistakes and Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Appropriate Practice |
 |---|---|---|
-| Tạo `KafkaTransactionManager` với non-transactional ProducerFactory | Không mở được Kafka transaction | Cấu hình transaction ID prefix trước |
-| Dùng cùng transactional ID giữa nhiều instance đang chạy | Producer fence lẫn nhau | Dùng prefix duy nhất theo instance |
-| Gọi `KafkaTemplate` nhưng không có transaction boundary | Các send có thể không cùng transaction như mong muốn | Dùng `@Transactional`, container transaction hoặc `executeInTransaction()` |
-| `@Transactional` chọn nhầm database manager | Kafka send không tham gia Kafka transaction | Chỉ định `transactionManager = "kafkaTransactionManager"` |
-| Bắt exception rồi nuốt | Spring có thể commit transaction | Ném lại hoặc đánh dấu rollback-only |
-| Gọi `executeInTransaction()` và nghĩ input offset tự commit cùng | Output và input offset không cùng transaction | Dùng listener container transaction cho consume-transform-produce |
-| Bật auto commit trong transactional listener | Offset có thể commit độc lập | Tắt auto commit và để container quản lý offset |
-| Gọi `commitSync()` thủ công trong listener transaction | Làm lệch transaction boundary | Để container gửi offset vào transaction |
-| Downstream dùng `read_uncommitted` | Có thể đọc output chưa commit/đã abort | Dùng `read_committed` |
-| Nghĩ Kafka transaction rollback database | DB side effect vẫn có thể đã commit | Dùng inbox/outbox và idempotency |
-| Giữ transaction mở trong lúc gọi API ngoài lâu | Timeout, LSO bị chặn và latency tăng | Rút ngắn transaction, tách side effect ngoài Kafka |
-| Retry vô hạn poison message | Partition bị kẹt và lag tăng | Retry hữu hạn, backoff và DLT |
+| Creating `KafkaTransactionManager` with a non-transactional ProducerFactory | Cannot start Kafka transactions | Configure transaction ID prefix first |
+| Sharing the same transactional ID across multiple running instances | Producers fence one another | Use a unique prefix per instance |
+| Calling `KafkaTemplate` without a transaction boundary | Sends may not share a transaction as intended | Use `@Transactional`, container transactions, or `executeInTransaction()` |
+| `@Transactional` selects the wrong database manager | Kafka sends do not join the Kafka transaction | Specify `transactionManager = "kafkaTransactionManager"` |
+| Catching and swallowing exceptions | Spring may commit the transaction | Rethrow or mark rollback-only |
+| Calling `executeInTransaction()` expecting input offsets to commit together | Output and input offsets are not in the same transaction | Use listener container transactions for consume-transform-produce |
+| Enabling auto-commit in transactional listeners | Offsets can commit independently | Disable auto-commit and let the container manage offsets |
+| Calling `commitSync()` manually in a transactional listener | Breaks transaction boundaries | Let the container send offsets into the transaction |
+| Downstream using `read_uncommitted` | May read uncommitted/aborted output | Use `read_committed` |
+| Thinking Kafka transactions roll back databases | DB side effects may still commit | Use inbox/outbox and idempotency |
+| Keeping transactions open across slow external API calls | Timeouts, blocked LSO, and higher latency | Keep transactions short and separate external side effects |
+| Retrying poison messages forever | Partitions stall and lag spikes | Use bounded retries, backoff, and DLT |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- ProducerFactory được cấu hình transactional bằng transaction ID prefix.
-- Prefix duy nhất giữa các application instance đang hoạt động.
-- `KafkaTransactionManager` dùng cùng ProducerFactory với KafkaTemplate.
-- Các method `@Transactional` chỉ định đúng transaction manager.
-- Listener container được cấu hình Kafka-aware transaction manager khi cần read-process-write.
-- Consumer auto commit được tắt khi container quản lý offset trong transaction.
-- Output Kafka và input offset nằm trong cùng transaction boundary.
-- Downstream consumer dùng `read_committed` khi cần chỉ thấy output đã commit.
-- Listener không nuốt exception khiến transaction commit ngoài ý muốn.
-- Retry/backoff/DLT có giới hạn và được kiểm thử.
-- Transaction timeout phù hợp với thời gian xử lý và broker max timeout.
-- Database/HTTP side effect có inbox/outbox hoặc idempotency riêng.
-- Có log/metric cho commit, abort, fencing, retry, DLT và lag.
-- Đã kiểm thử crash, rollback, producer fencing và redelivery.
+- ProducerFactory is configured as transactional with a transaction ID prefix.
+- Prefix is unique across active application instances.
+- `KafkaTransactionManager` shares the same ProducerFactory as KafkaTemplate.
+- `@Transactional` methods specify the right transaction manager.
+- Listener containers are configured with a Kafka-aware transaction manager when read-process-write is needed.
+- Consumer auto-commit is disabled when the container manages offsets transactionally.
+- Kafka outputs and input offsets share the same transaction boundary.
+- Downstream consumers use `read_committed` when they must see only committed outputs.
+- Listeners never swallow exceptions in ways that cause unintended commits.
+- Retries, backoff, and DLT are bounded and tested.
+- Transaction timeout fits processing time and broker max timeout.
+- Database/HTTP side effects have dedicated inbox/outbox or idempotency.
+- Logs/metrics cover commits, aborts, fencing, retries, DLT, and lag.
+- Crashes, rollbacks, producer fencing, and redelivery have been tested.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `KafkaTransactionManager` quản lý resource nào?
-2. Vì sao ProducerFactory cần transaction ID prefix?
-3. `transactionIdPrefix` khác `group.id` như thế nào?
-4. Khi dùng `@Transactional`, `KafkaTemplate` tham gia transaction hiện tại bằng cách nào?
-5. Vì sao nuốt exception có thể làm transaction commit ngoài ý muốn?
-6. `executeInTransaction()` khác transaction do listener container quản lý ở điểm nào?
-7. Listener container phối hợp output record và input offset như thế nào?
-8. Vì sao consumer downstream nên dùng `read_committed`?
-9. Điều gì xảy ra khi listener ném exception sau khi đã gửi output?
-10. Retry sau rollback có thể làm side effect database lặp như thế nào?
-11. Vì sao KafkaTransactionManager không tạo transaction nguyên tử với database?
-12. Inbox và outbox giải quyết các failure window nào?
-13. Tại sao không nên bật auto commit khi container đang quản lý offset bằng Kafka transaction?
-14. Những metric nào giúp phát hiện transaction kéo dài hoặc producer fencing?
+1. Which resource does `KafkaTransactionManager` manage?
+2. Why does ProducerFactory need a transaction ID prefix?
+3. How does `transactionIdPrefix` differ from `group.id`?
+4. When using `@Transactional`, how does `KafkaTemplate` join the active transaction?
+5. Why can swallowing exceptions cause a transaction to commit unexpectedly?
+6. How does `executeInTransaction()` differ from transactions managed by a listener container?
+7. How does the listener container coordinate output records and input offsets?
+8. Why should downstream consumers use `read_committed`?
+9. What happens when a listener throws an exception after already sending output?
+10. How can retries after rollback cause database side effects to repeat?
+11. Why does KafkaTransactionManager not create atomic transactions with databases?
+12. Which failure windows do inbox and outbox solve?
+13. Why should auto-commit be disabled when the container manages offsets with Kafka transactions?
+14. Which metrics help detect long-running transactions or producer fencing?
 
-## Kết luận
+## Conclusion
 
-`KafkaTransactionManager` kết nối transaction Kafka với Spring transaction abstraction. Với producer service, `@Transactional` hoặc `KafkaTemplate.executeInTransaction()` có thể gom nhiều lần gửi thành một Kafka transaction. Với consume-process-produce, listener container cần được cấu hình transaction manager để output record và input offset được commit cùng nhau; lỗi listener làm transaction rollback và record có thể được giao lại. Downstream cần `read_committed` để chỉ thấy output đã commit. Khi xử lý thêm database hoặc HTTP, cần inbox/outbox và idempotency vì Kafka transaction không tự bao trùm các hệ thống ngoài Kafka.
+`KafkaTransactionManager` connects Kafka transactions with Spring's transaction abstraction. In producer services, `@Transactional` or `KafkaTemplate.executeInTransaction()` can group multiple sends into one Kafka transaction. In consume-process-produce pipelines, the listener container must be configured with the transaction manager so output records and input offsets commit together; listener errors roll back the transaction and allow records to redeliver. Downstream consumers need `read_committed` to see only committed outputs. When also updating databases or calling HTTP APIs, use inbox/outbox and idempotency because Kafka transactions do not automatically span systems outside Kafka.

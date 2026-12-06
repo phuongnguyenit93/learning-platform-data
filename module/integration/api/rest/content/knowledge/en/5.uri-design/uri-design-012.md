@@ -1,19 +1,19 @@
-# Đổi URI, redirect và giữ liên kết cũ hoạt động
+# Changing URIs, Redirects, and Keeping Legacy Links Working
 
-## 1. Mục tiêu và tình huống xuyên suốt
+## 1. Objectives and Running Scenario
 
-Trong chương **Thiết kế URI** của module **INTEGRATION_API_REST**, bài này tập trung vào cách thay địa chỉ tài nguyên mà vẫn duy trì các tích hợp đang sử dụng địa chỉ cũ. Mục tiêu là thiết kế một quá trình chuyển đổi có hợp đồng HTTP rõ ràng, có thể triển khai với Java/Spring hoặc công nghệ tương đương.
+In the **URI Design** chapter of the `INTEGRATION_API_REST` module, this lesson focuses on changing resource addresses while keeping existing integrations working on old addresses. The goal is designing a migration process with a clear HTTP contract, implementable in Java/Spring or an equivalent stack.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thay địa chỉ tài nguyên với thay hợp đồng dữ liệu hoặc thay danh tính tài nguyên.
-- Chọn giữa duy trì alias, rewrite/proxy nội bộ và trả redirect.
-- Lựa chọn mã trạng thái phù hợp với phương thức HTTP và khả năng của client.
-- Giữ đúng định danh, query, phân trang, quyền truy cập và hành vi ghi dữ liệu khi chuyển URI.
-- Công bố lộ trình chuyển đổi qua tài liệu, OpenAPI và các header vòng đời.
-- Xác định các phép kiểm tra cần có trước khi đưa chuyển đổi vào môi trường thực tế.
+- Distinguish changing a resource's address from changing the data contract or changing resource identity.
+- Choose among maintaining aliases, internal rewrites/proxying, and returning redirects.
+- Select appropriate status codes based on HTTP methods and client capabilities.
+- Preserve identifiers, queries, pagination, access control, and write behavior during URI transitions.
+- Publish migration roadmaps via documentation, OpenAPI, and lifecycle headers.
+- Identify checks required before rolling a transition into production.
 
-Giả sử hệ thống bán hàng đã công bố:
+Suppose a sales system has published:
 
 ```http
 GET /purchases/8427
@@ -21,7 +21,7 @@ POST /purchases
 GET /purchases?customerId=27&page=2&size=20
 ```
 
-Nhóm phát triển muốn dùng danh từ thống nhất là `orders`:
+The development team wants to standardize on the noun `orders`:
 
 ```http
 GET /orders/8427
@@ -29,111 +29,111 @@ POST /orders
 GET /orders?customerId=27&page=2&size=20
 ```
 
-Trong tình huống này, `purchases/8427` và `orders/8427` cùng chỉ đơn hàng có định danh `8427`. Schema dữ liệu, ý nghĩa nghiệp vụ, quyền và quy ước phân trang ban đầu được giữ tương đương. Nếu những điều kiện này không đúng, việc đổi URI cần thêm một lớp tương thích hoặc kế hoạch chuyển hợp đồng dữ liệu.
+In this scenario, `purchases/8427` and `orders/8427` refer to the same order with identifier `8427`. Data schemas, business semantics, permissions, and pagination conventions are initially kept equivalent. If those conditions do not hold, changing URIs requires an added compatibility layer or a data-contract migration plan.
 
-Một SDK cũ có thể vẫn gọi `/purchases` nhiều tháng sau khi máy chủ đã hỗ trợ `/orders`. Một hệ thống đối tác cũng có thể lưu URI đơn hàng trong cơ sở dữ liệu. Vì vậy, công việc không kết thúc ở việc đổi annotation của controller.
+An old SDK may keep calling `/purchases` months after the server supports `/orders`. A partner system may also store order URIs in its database. Thus, the job does not end with editing controller annotations.
 
-## 2. Xem URI đã công bố như một phần của hợp đồng
+## 2. Treat Published URIs as Part of the Contract
 
-### 2.1. Đổi cấu trúc nội bộ không bắt buộc đổi URI công khai
+### 2.1. Internal Refactoring Does Not Force Changing Public URIs
 
-Việc đổi tên lớp `PurchaseController` thành `OrderController`, tách một service hoặc đổi bảng dữ liệu không tự tạo ra nhu cầu đổi URI. Có thể giữ URI công khai ổn định trong khi thay toàn bộ cách triển khai phía sau.
+Renaming `PurchaseController` to `OrderController`, splitting a service, or changing database tables does not automatically create a need to change URIs. You can keep public URIs stable while replacing the entire implementation behind them.
 
-Trước khi đổi URI, cần trả lời được lợi ích cụ thể: giải quyết thuật ngữ gây hiểu nhầm, thống nhất mô hình tài nguyên, chuyển hostname hay loại bỏ cấu trúc đường dẫn gắn chặt với một hệ thống cũ.
+Before changing a URI, identify a concrete benefit: resolving misleading terminology, unifying the resource model, migrating hostnames, or removing path structures tightly coupled to a legacy system.
 
-Nếu chỉ muốn tên mã nguồn đẹp hơn, giữ URI thường là lựa chọn ít tốn chi phí vận hành hơn.
+If you merely want cleaner source code names, keeping the URI is usually much cheaper operationally.
 
-### 2.2. Có ba loại thay đổi cần xử lý khác nhau
+### 2.2. Three Kinds of Changes Require Different Handling
 
-| Loại thay đổi | Ví dụ | Hướng xử lý ban đầu |
+| Change type | Example | Initial approach |
 | --- | --- | --- |
-| Cùng tài nguyên, cùng hợp đồng, khác địa chỉ | `/purchases/8427` → `/orders/8427` | Alias hoặc redirect có kiểm soát |
-| Cùng nghiệp vụ nhưng khác hợp đồng | `/v1/orders` dùng số tiền thập phân; `/v2/orders` dùng số nguyên theo đơn vị nhỏ nhất | Phiên bản hoặc adapter dữ liệu, kế hoạch nâng cấp client |
-| Tài nguyên không còn tồn tại hoặc không có đích tương đương | Một báo cáo đã bị xóa, không có báo cáo thay thế tương ứng | Phản hồi lỗi theo hợp đồng, có thể dùng `410` khi biết việc mất là lâu dài |
+| Same resource, same contract, different address | `/purchases/8427` → `/orders/8427` | Controlled alias or redirect |
+| Same domain concept, different contract | `/v1/orders` uses decimal amounts; `/v2/orders` uses integer minor units | Versioning or data adapter, client upgrade plan |
+| Resource no longer exists or has no equivalent target | A deleted report with no replacement | Contracted error response, possibly `410` when permanent removal is known |
 
-Không chuyển tất cả URI đã biến mất về một endpoint tổng quát chỉ để tránh lỗi. Chuyển `/purchases/8427` tới `/orders` có thể làm client nhận danh sách thay vì chi tiết đơn hàng. Một phản hồi HTTP thành công như vậy vẫn làm hỏng tích hợp.
+Never redirect all vanished URIs to a generic endpoint just to avoid errors. Redirecting `/purchases/8427` to `/orders` can cause clients to receive a list instead of order details. Such a successful HTTP status still breaks the integration.
 
-Không tái sử dụng URI cũ cho một đối tượng nghiệp vụ khác. Client có thể giữ địa chỉ đó lâu hơn dự kiến.
+Never reuse an old URI for a different business entity. Clients may retain that address longer than expected.
 
-## 3. Ba cách duy trì đường dẫn cũ
+## 3. Three Ways to Maintain Legacy Paths
 
-### 3.1. Alias: cả hai URI đều được máy chủ xử lý
+### 3.1. Alias: Both URIs Are Handled by the Server
 
 ```text
 GET /purchases/8427 ──┐
-                     ├──> OrderApplicationService ──> cùng đơn hàng
+                     ├──> OrderApplicationService ──> same order
 GET /orders/8427 ─────┘
 ```
 
-Client cũ tiếp tục nhận phản hồi nghiệp vụ trực tiếp. Máy chủ có thể phát thêm thông tin ngừng khuyến nghị dùng đường dẫn cũ.
+Legacy clients continue receiving business responses directly. The server can emit deprecation notices discouraging use of the old path.
 
-Alias phù hợp khi:
+Aliases fit when:
 
-- Client không tự theo redirect hoặc không sửa được cấu hình HTTP.
-- Endpoint nhận webhook từ đối tác có chính sách redirect chưa được xác nhận.
-- Request ghi có chữ ký phụ thuộc đường dẫn hoặc body không thể phát lại.
-- Cần duy trì dữ liệu đầu ra của hợp đồng cũ trong khi đường dẫn mới tiến hóa riêng.
+- Clients do not auto-follow redirects or cannot update HTTP configuration.
+- Endpoints receive webhooks from partners whose redirect handling is unverified.
+- Write requests use signatures tied to the path or bodies that cannot be replayed.
+- Output must preserve the legacy data contract while the new path evolves separately.
 
-Hai controller nên gọi chung application service hoặc một adapter có mục đích rõ ràng. Sao chép toàn bộ logic xử lý sẽ làm hai đường dẫn khác nhau dần theo thời gian.
+Both controllers should call a shared application service or a purposeful adapter. Duplicating full business logic causes the two paths to drift apart over time.
 
-### 3.2. Rewrite hoặc proxy: chuyển tuyến bên trong hạ tầng
+### 3.2. Rewrite or Proxy: Internal Routing Inside Infrastructure
 
-Gateway có thể nhận `/purchases/8427` rồi chuyển đến backend ở `/orders/8427`. Client vẫn chỉ gửi một request tới địa chỉ cũ và nhận phản hồi cuối.
+The gateway can receive `/purchases/8427` and forward it to the backend at `/orders/8427`. Clients still send one request to the old address and receive the final response.
 
-Cần mô tả rõ vị trí xác thực, nơi kiểm tra chữ ký và đường dẫn mà backend dùng để sinh liên kết. Một rewrite chỉ sửa request có thể để lọt `Location` trỏ tới hostname nội bộ hoặc tạo các liên kết phân trang sai.
+Define clearly where authentication occurs, where signatures are verified, and which path the backend uses to generate links. A rewrite that modifies only the incoming request can leak `Location` pointing to an internal hostname or generate broken pagination links.
 
-Nếu gateway chuyển tiếp sang hệ thống khác, cần giữ chính sách timeout, kích thước body, phân quyền và quan sát lỗi nhất quán. Đây là trách nhiệm của một tuyến tương thích, không chỉ là phép thay chuỗi.
+If the gateway forwards to another system, keep timeouts, body size limits, authorization, and error observability consistent. This is a compatibility route responsibility, not just string substitution.
 
-### 3.3. Redirect: yêu cầu client tạo request tiếp theo
+### 3.3. Redirect: Asking the Client to Issue a Follow-Up Request
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant L as URI cũ
-    participant N as URI chuẩn
+    participant L as Legacy URI
+    participant N as Canonical URI
     C->>L: GET /purchases/8427
     L-->>C: 308 + Location: /orders/8427
-    Note over C: Kiểm tra chính sách redirect
+    Note over C: Check redirect policy
     C->>N: GET /orders/8427
-    N-->>C: 200 + biểu diễn đơn hàng
+    N-->>C: 200 + order representation
 ```
 
-Server trả mã redirect cùng `Location`; việc phát request tiếp theo thuộc client. Một thư viện có thể tự thực hiện, yêu cầu bật tùy chọn hoặc trả nguyên phản hồi redirect cho ứng dụng. Cần kiểm tra client thực tế thay vì suy từ hành vi của trình duyệt. Xem [MDN: Redirections in HTTP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections).
+The server returns a redirect status with `Location`; issuing the follow-up request belongs to the client. A library may do this automatically, require enabling an option, or return the raw redirect response to application code. Test actual clients instead of assuming browser behavior. See [MDN: Redirections in HTTP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections).
 
-Redirect có thêm một lượt trao đổi khi client còn dùng đường dẫn cũ. Ưu điểm là server có thể chỉ rõ địa chỉ nên dùng về sau mà không vận hành hai bản xử lý nghiệp vụ độc lập.
+Redirects add an extra round trip while clients still use the old path. The benefit is telling clients which address to use going forward without running two independent business-processing paths.
 
-## 4. Chọn đúng mã trạng thái
+## 4. Choosing the Right Status Code
 
-Hai câu hỏi cần trả lời là: địa chỉ mới có tính lâu dài không, và request tiếp theo có cần giữ phương thức/body không?
+Two questions must be answered: is the new address permanent, and must the follow-up request preserve the method and body?
 
-| Mã | Ý nghĩa chính | Điểm cần nhớ khi chuyển API |
+| Code | Primary meaning | Key point during API transitions |
 | --- | --- | --- |
-| [301 Moved Permanently](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301) | Địa chỉ mới lâu dài | Không dùng để bảo đảm giữ `POST` |
-| [302 Found](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/302) | Địa chỉ thay thế tạm thời | Có thể dẫn đến `POST` chuyển thành `GET` |
-| [303 See Other](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/303) | Xem tài nguyên khác để lấy kết quả | Phù hợp luồng đọc kết quả, không phải phát lại thao tác ghi |
-| [307 Temporary Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307) | Chuyển tạm thời | Giữ phương thức và body khi theo redirect |
-| [308 Permanent Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308) | Chuyển lâu dài | Giữ phương thức và body khi theo redirect |
+| [301 Moved Permanently](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301) | Permanent new address | Do not rely on it to preserve `POST` |
+| [302 Found](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/302) | Temporary alternate address | Clients may switch `POST` to `GET` |
+| [303 See Other](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/303) | View another resource to retrieve a result | Fits reading results, not replaying a write |
+| [307 Temporary Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307) | Temporary move | Preserves method and body when following |
+| [308 Permanent Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308) | Permanent move | Preserves method and body when following |
 
-### 4.1. Khi nào chọn 301 hoặc 302?
+### 4.1. When to Choose 301 or 302?
 
-Với endpoint chỉ đọc, `301` có thể diễn đạt việc chuyển lâu dài; `302` có thể diễn đạt việc chuyển tạm thời. Tuy nhiên, với `POST`, HTTP cho phép client đổi sang `GET` khi theo hai mã này. Không thiết kế luồng ghi dựa vào giả định mọi client đều giữ phương thức. Hành vi này cũng được giải thích trong tài liệu [301](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301) và [302](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/302) của MDN.
+For read-only endpoints, `301` can express a permanent move; `302` can express a temporary move. However, for `POST`, HTTP permits clients to switch to `GET` when following these two codes. Never design write flows assuming every client preserves the method. This behavior is also explained in MDN's documentation for [301](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301) and [302](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/302).
 
-Ví dụ, điều cần tránh là:
+For example, avoid:
 
 ```text
 POST /purchases
     -> 302 Location: /orders
-    -> client gửi GET /orders
-    -> nhận danh sách đơn hàng, không tạo đơn hàng
+    -> client sends GET /orders
+    -> receives orders list, no order created
 ```
 
-Người vận hành có thể chỉ nhìn thấy mã cuối `200` và tưởng yêu cầu tạo đơn đã thành công. Vì vậy, kiểm tra chuyển đổi phải theo dõi cả phương thức và kết quả nghiệp vụ.
+An operator might see only the final `200` and assume order creation succeeded. Therefore, migration tests must verify both the method and the business outcome.
 
-### 4.2. Khi nào chọn 307 hoặc 308?
+### 4.2. When to Choose 307 or 308?
 
-Dùng `307` cho tuyến thay thế tạm thời; dùng `308` khi đã quyết định địa chỉ mới là lâu dài. Với hai mã này, request theo redirect giữ phương thức và body. Điều đó không có nghĩa client bắt buộc tự theo redirect hoặc luôn phát lại được body dạng stream. Xem mô tả [307](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307) và [308](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308).
+Use `307` for temporary alternate routes; use `308` once the new address is committed permanently. With both codes, the follow-up request preserves method and body. That does not mean clients are forced to auto-follow redirects or can always replay streaming bodies. See [307](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307) and [308](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/308).
 
-Trong ví dụ bán hàng, phản hồi chuyển lâu dài cho request đọc có thể là:
+In the sales example, a permanent redirect response for a read request can be:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -142,11 +142,11 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-Đây là lựa chọn minh họa cho một hợp đồng đã quyết định chuyển lâu dài nhưng chưa muốn lưu phản hồi redirect vào cache trong giai đoạn đầu.
+This illustrates a contract committed to a permanent move while opting not to cache the redirect response during the initial rollout.
 
-### 4.3. Dùng 303 để đọc kết quả, không để chuyển một lệnh ghi
+### 4.3. Use 303 to Read Results, Not to Forward a Write Command
 
-Một API tạo báo cáo có thể thực hiện:
+A report-generation API might do:
 
 ```text
 POST /report-requests
@@ -154,75 +154,75 @@ POST /report-requests
     -> GET /reports/519
 ```
 
-`303` hướng client tới thao tác lấy một tài nguyên khác, thường bằng `GET`; `HEAD` cũng là phương thức lấy metadata phù hợp trong HTTP. Đây là mô hình đọc kết quả sau thao tác, khác mục tiêu giữ nguyên một `POST` sang URI mới. Xem [RFC 9110, mục 15.4.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4).
+`303` directs the client to retrieve another resource, typically via `GET`; `HEAD` is also an appropriate metadata-retrieval method in HTTP. This is a pattern for reading an operation's result, distinct from preserving a `POST` to a new URI. See [RFC 9110, Section 15.4.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4).
 
-Tương tự, `201 Created` kèm `Location` là phản hồi tạo tài nguyên thành công. Việc có `Location` trong `201` không biến nó thành một phản hồi redirect.
+Similarly, `201 Created` with `Location` is a successful resource-creation response. Having `Location` in `201` does not turn it into a redirect response.
 
-## 5. Thiết kế phép ánh xạ giữa URI cũ và mới
+## 5. Designing the Mapping Between Old and New URIs
 
-Không viết một quy tắc chuyển tuyến trước khi xác định rõ điều gì phải được giữ lại. Với ví dụ xuyên suốt, có thể lập bảng hợp đồng:
+Never write a routing rule before defining exactly what must be preserved. For the running example, build a contract table:
 
-| Thành phần | Quy tắc chuyển đổi của ví dụ |
+| Component | Example's transition rule |
 | --- | --- |
-| Định danh `8427` | Giữ nguyên; không sinh một đơn hàng mới |
-| Tenant và khách hàng | Giữ đúng phạm vi dữ liệu ban đầu |
-| Phương thức | Giữ nguyên với tuyến redirect cần bảo toàn thao tác |
-| Query `customerId`, `page`, `size` | Giữ giá trị và ý nghĩa |
-| Body JSON | Giữ tương thích với schema cũ |
-| Header điều kiện | Đánh giá lại tính tương thích của `If-Match`, `If-None-Match` |
-| Khóa chống lặp | Cùng một thao tác nghiệp vụ trên cả hai tuyến |
-| Liên kết server trả ra | Đường dẫn mới cho các liên kết thuộc hợp đồng mới |
+| Identifier `8427` | Preserved intact; do not generate a new order |
+| Tenant and customer | Keep original data scope |
+| Method | Preserved on redirect routes that retain the operation |
+| Queries `customerId`, `page`, `size` | Preserve values and meanings |
+| JSON body | Keep compatibility with legacy schema |
+| Conditional headers | Re-evaluate compatibility of `If-Match`, `If-None-Match` |
+| Idempotency key | Shared business operation across both routes |
+| Server-returned links | New paths for links under the new contract |
 
-### 5.1. Query không phải chi tiết có thể bỏ qua
+### 5.1. Queries Are Not Details You Can Drop
 
-Với request:
+For the request:
 
 ```http
 GET /purchases?customerId=27&page=2&size=20
 ```
 
-Đích tương ứng theo hợp đồng của ví dụ là:
+the corresponding target under the example contract is:
 
 ```http
 Location: /orders?customerId=27&page=2&size=20
 ```
 
-Nếu `Location` chỉ là `/orders`, client không tự biết cần phục hồi bộ lọc hoặc trang nào. Kết quả có thể chứa dữ liệu rộng hơn dự kiến.
+If `Location` is only `/orders`, the client cannot know how to restore the filter or page. Results could return far broader data than intended.
 
-Không sao chép mọi query một cách mù quáng. Hãy liệt kê tham số được hỗ trợ, quy tắc cho tham số lặp, giá trị rỗng và cách báo lỗi cho tham số chưa hợp lệ. Khi đổi tên query, cần có ánh xạ được tài liệu hóa; chẳng hạn `customer_id` sang `customerId`.
+Do not copy all queries blindly. List supported parameters, rules for repeated keys, empty values, and error handling for invalid parameters. When renaming query parameters, document the mapping explicitly—for example, `customer_id` to `customerId`.
 
-Không nối chuỗi thủ công với giá trị chưa mã hóa. Một giá trị chứa dấu `&` phải nằm trong một giá trị query, không được vô tình trở thành tham số khác.
+Never concatenate unencoded values manually. A value containing `&` must stay inside a single query value rather than accidentally becoming another parameter.
 
-### 5.2. Phân trang cần giữ ngữ nghĩa, không chỉ giữ tên tham số
+### 5.2. Pagination Must Preserve Semantics, Not Just Parameter Names
 
-Nếu URI cũ dùng `page=1` cho trang đầu còn URI mới dùng `page=0`, chép nguyên query không giữ tương thích. Cần adapter hoặc một hợp đồng phiên bản riêng.
+If the old URI uses `page=1` for the first page while the new URI uses `page=0`, copying the query verbatim breaks compatibility. You need an adapter or a dedicated versioned contract.
 
-Cursor có thể mã hóa bộ lọc, thứ tự sắp xếp hoặc phiên bản định dạng. Đừng giả định token phân trang do tuyến cũ sinh ra sẽ hợp lệ ở tuyến mới. Có thể duy trì bộ giải mã cũ trong thời gian chuyển đổi hoặc cho tuyến cũ tiếp tục xử lý cursor cũ qua alias.
+Cursors may encode filters, sort orders, or format versions. Never assume a pagination token issued by the old route is valid on the new route. You can maintain the legacy decoder during transition or let the old route continue handling legacy cursors via an alias.
 
-Các liên kết `next`, `prev` và `self` phải được kiểm tra cùng với dữ liệu trang. Client thường đi tiếp bằng các liên kết này mà không dựng URI bằng tay.
+Test `next`, `prev`, and `self` links alongside page data. Clients often navigate using those links rather than building URIs by hand.
 
-### 5.3. Định danh và slug
+### 5.3. Identifiers and Slugs
 
-Nếu đổi:
+If migrating:
 
 ```text
 /articles/huong-dan-rest
     -> /articles/912
 ```
 
-cần một ánh xạ xác định slug cũ thuộc bài nào. Nếu tiêu đề tiếp tục thay đổi, mọi slug cũ còn được hỗ trợ nên đi thẳng tới URI chuẩn hiện tại.
+you need a deterministic mapping from old slugs to articles. If titles continue changing, every still-supported old slug should point directly to the current canonical URI.
 
-Định danh bền vững giúp giảm số lần phải sửa liên kết. Tuy nhiên, không nên âm thầm làm mất các slug cũ đã xuất hiện trong email, tài liệu hay dữ liệu của đối tác.
+Durable identifiers reduce how often links break. Still, never silently drop old slugs already embedded in emails, docs, or partner data.
 
-### 5.4. ETag và request có điều kiện
+### 5.4. ETag and Conditional Requests
 
-Giả sử client đã đọc `/purchases/8427`, nhận ETag rồi gửi `If-Match` khi cập nhật. Nếu tuyến mới có cách biểu diễn hoặc sinh ETag khác, giá trị cũ có thể không còn phù hợp.
+Suppose a client reads `/purchases/8427`, gets an ETag, and sends `If-Match` when updating. If the new route computes representations or ETags differently, the old value may no longer match.
 
-Cần xác định validator đang đại diện cho biểu diễn nào và cách thực hiện optimistic locking. Không bỏ `If-Match` để vượt qua lỗi trong thời gian chuyển đổi; làm vậy có thể khiến cập nhật cũ ghi đè dữ liệu mới hơn. Nếu không bảo toàn được hợp đồng điều kiện, dùng lớp tương thích thay vì hứa rằng đổi địa chỉ là hoàn toàn trong suốt.
+Clarify which representation validators represent and how optimistic locking works. Never drop `If-Match` just to bypass errors during transition; doing so lets stale updates overwrite newer data. If conditional contracts cannot be preserved, use a compatibility layer instead of promising a fully transparent address change.
 
-## 6. Request ghi: redirect không thay thế idempotency
+## 6. Write Requests: Redirects Do Not Replace Idempotency
 
-Xét yêu cầu:
+Consider the request:
 
 ```http
 POST /purchases HTTP/1.1
@@ -233,104 +233,104 @@ Idempotency-Key: checkout-27-0042
 {"customerId":27,"items":[{"productId":501,"quantity":2}]}
 ```
 
-Nếu tuyến cũ chỉ có nhiệm vụ redirect, nó nên trả redirect **trước khi thực hiện tạo đơn**. Sau đó, tuyến mới mới thực hiện nghiệp vụ.
+If the old route's sole role is redirecting, it must return the redirect **before executing order creation**. Only the new route executes the business operation.
 
-Một thiết kế sai là tạo đơn tại `/purchases`, trả `308` tới `/orders` rồi để client phát lại `POST`. Khi đó, cùng một lần gọi có thể tạo hai đơn.
+A flawed design creates the order at `/purchases`, returns `308` to `/orders`, and lets the client replay `POST`. A single call could then create two orders.
 
-Ngay cả thiết kế không xử lý ở tuyến cũ cũng cần đối phó với retry do timeout. Ví dụ: tuyến mới đã tạo đơn nhưng client không nhận được phản hồi, rồi gửi lại request qua tuyến cũ.
+Even a design that performs no work on the old route must handle retries caused by timeouts: for instance, the new route created the order, the client missed the response, and retried via the old route.
 
-Trong hợp đồng minh họa, `Idempotency-Key` là cơ chế do API quy định. Nó chỉ có tác dụng khi server lưu và kiểm tra trạng thái tương ứng. Có thể thiết kế khóa nghiệp vụ dạng:
+In the illustrative contract, `Idempotency-Key` is an API-defined mechanism. It works only when the server stores and checks corresponding state. You can design a business key such as:
 
 ```text
 (tenantId, operation="CREATE_ORDER", idempotencyKey)
 ```
 
-Không chia riêng kho chống lặp thành `POST /purchases` và `POST /orders` nếu hai đường dẫn đại diện cùng một lệnh tạo đơn. Cùng khóa trong hai đường dẫn cần được nhận diện theo cùng quy tắc nghiệp vụ.
+Do not partition the deduplication store into separate `POST /purchases` and `POST /orders` buckets if both paths represent the same order-creation command. The same key across both paths must resolve under the same business rule.
 
-Cũng phải quy định:
+Also specify:
 
-- Cùng khóa nhưng body khác thì bị từ chối như thế nào.
-- Thời gian duy trì kết quả chống lặp.
-- Hành vi khi hai request cùng khóa đến đồng thời.
-- Cách trả kết quả khi lần thực hiện trước đang xử lý hoặc đã hoàn tất.
+- How the same key with a different body is rejected.
+- Retention lifetime of deduplication results.
+- Behavior when two requests with the same key arrive concurrently.
+- How responses are returned while the first attempt is in flight or completed.
 
-Đây là những quyết định của API, không phải đảm bảo tự có từ mã `307` hoặc `308`.
+These are API decisions, not guarantees automatically provided by `307` or `308`.
 
-Nếu client không thể phát lại body lớn hoặc chữ ký bao gồm đường dẫn request, alias/proxy tương thích thường phù hợp hơn redirect cho tuyến ghi. Khi cần thay chữ ký, client phải hiểu và ký lại request theo giao thức đã thống nhất.
+If clients cannot replay large bodies or signatures include the request path, a compatibility alias or proxy usually fits write routes better than redirects. When signatures must change, clients must understand and re-sign requests per the agreed protocol.
 
-## 7. Cache và khả năng quay lui
+## 7. Caching and Rollback Readiness
 
-`301` và `308` có thể được cache theo suy luận khi đủ điều kiện; `307` cũng không đồng nghĩa tuyệt đối cấm cache. Phải xét phương thức và header cụ thể. Xem [RFC 9110, mục 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
+`301` and `308` are heuristically cacheable when conditions are met; `307` does not forbid caching outright either. Check specific methods and headers. See [RFC 9110, Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
 
-Trong một đợt chuyển đổi còn cần kiểm soát chặt, có thể trả:
+During a transition requiring tight control, you can return:
 
 ```http
 Cache-Control: no-store
 ```
 
-Khi việc ánh xạ GET đã ổn định và hoàn toàn độc lập với người dùng, có thể cân nhắc một thời gian cache hữu hạn theo chính sách hệ thống, ví dụ:
+Once GET mappings stabilize and are completely user-independent, a bounded cache lifetime per system policy can be considered, for example:
 
 ```http
 Cache-Control: public, max-age=300
 ```
 
-`no-store` yêu cầu cache không lưu phản hồi; `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi tái sử dụng. `public` cần được cân nhắc kỹ với dữ liệu xác thực hoặc đích phụ thuộc tenant/người dùng. Các chỉ thị được mô tả trong [RFC 9111, mục 5.2.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
+`no-store` forbids caches from storing the response; `no-cache` permits storage while requiring revalidation before reuse. `public` must be weighed carefully against authenticated data or tenant/user-dependent targets. Directives are specified in [RFC 9111, Section 5.2.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2).
 
-Con số `300` chỉ là ví dụ lựa chọn vận hành, không phải thời hạn được HTTP khuyến nghị cho mọi hệ thống.
+`300` is merely an operational example, not an HTTP-recommended TTL for all systems.
 
-Một kế hoạch quay lui cần tính đến các client đã biết URI mới:
+A rollback plan must account for clients that already learned the new URI:
 
-1. Giữ URI mới hoạt động ngay cả khi tạm ngừng phát redirect từ URI cũ.
-2. Giữ khả năng xóa cache tại CDN/gateway trong phạm vi mình kiểm soát.
-3. Không kỳ vọng thay header hôm nay sẽ thu hồi ngay các redirect đã lưu trước đó ở mọi client.
-4. Theo dõi lỗi tại cả địa chỉ cũ và mới để không bỏ sót client đã chuyển.
+1. Keep the new URI operational even if you pause emitting redirects from the old URI.
+2. Retain the ability to purge caches at CDNs/gateways under your control.
+3. Do not expect changing headers today to immediately revoke redirects cached earlier on every client.
+4. Monitor errors on both old and new addresses so migrated clients are not overlooked.
 
-Chọn mã tạm thời khi bản chất chuyển tuyến là tạm thời. Nếu quyết định chuyển lâu dài đã được chốt, mã lâu dài vẫn cần một chiến lược cache rõ ràng.
+Choose temporary codes when the routing change is inherently temporary. Even when a permanent move is finalized, permanent codes still need an explicit cache strategy.
 
-## 8. Xác thực, phân quyền và an toàn của Location
+## 8. Authentication, Authorization, and `Location` Safety
 
-### 8.1. Quyền tại URI mới phải đầy đủ
+### 8.1. Permissions on the New URI Must Be Complete
 
-Giả sử người dùng chỉ được xem đơn của khách hàng `27`. Việc biết `/orders/8427` không tạo thêm quyền truy cập. Endpoint mới phải tự kiểm tra quyền tài nguyên, tenant và scope theo chính sách của API.
+Suppose a user may view only orders for customer `27`. Knowing `/orders/8427` grants no extra permission. The new endpoint must enforce resource, tenant, and scope checks per API policy.
 
-Cũng cần kiểm tra matcher bảo mật của đường dẫn cũ. Một thay đổi controller có thể bỏ sót cấu hình bảo vệ `/orders/**` hoặc giữ quy tắc rộng hơn dự kiến ở `/purchases/**`.
+Also check security matchers on the old path. Changing controllers can miss protecting `/orders/**` or leave overly broad rules on `/purchases/**`.
 
-Nếu `Location` tiết lộ sự tồn tại của một tài nguyên mà người gọi không được biết, phải xác định điểm kiểm tra quyền trước khi trả redirect. Không dùng chung một quy tắc redirect công khai cho mọi tài nguyên nhạy cảm.
+If `Location` would disclose the existence of a resource the caller cannot know about, enforce authorization before returning the redirect. Never apply a blanket public redirect rule to sensitive resources.
 
-### 8.2. Redirect khác origin cần kế hoạch riêng
+### 8.2. Cross-Origin Redirects Need a Separate Plan
 
-Chuyển từ `https://api.example.com` sang `https://api2.example.com` ảnh hưởng nhiều hơn một path:
+Moving from `https://api.example.com` to `https://api2.example.com` affects more than a path:
 
-- Token có thể có audience không phù hợp với dịch vụ mới.
-- Cookie có thể không được gửi theo miền mới.
-- Client có thể không chuyển tiếp thông tin xác thực.
-- Trình duyệt có thể cần cấu hình CORS và xử lý preflight phù hợp.
-- Chữ ký request và danh sách hostname được phép có thể phải cập nhật.
+- Tokens may have an audience incompatible with the new service.
+- Cookies may not be sent to the new domain.
+- Clients may withhold credentials when following cross-host redirects.
+- Browsers may require updated CORS configuration and preflight handling.
+- Request signatures and allowed-hostname lists may need updates.
 
-Ví dụ, curl không mặc định chuyển tiếp credential sang đích khác host trong luồng redirect; tùy chọn `--location-trusted` thay đổi hành vi này và có thể làm lộ bí mật nếu dùng thiếu kiểm soát. Xem [tài liệu curl về --location](https://curl.se/docs/manpage.html#-L) và [--location-trusted](https://curl.se/docs/manpage.html#--location-trusted).
+For example, curl does not forward credentials to different hosts during redirects by default; `--location-trusted` changes this behavior and can leak secrets if used carelessly. See [curl documentation on --location](https://curl.se/docs/manpage.html#-L) and [--location-trusted](https://curl.se/docs/manpage.html#--location-trusted).
 
-Vì vậy, một phép thử GET không xác thực trên trình duyệt chưa đủ để xác nhận chuyển hostname an toàn cho hệ thống đối tác.
+Thus, an unauthenticated GET test in a browser is not enough to prove changing hostnames is safe for partner integrations.
 
-### 8.3. Tạo đích từ quy tắc do server kiểm soát
+### 8.3. Generate Targets Only from Server-Controlled Rules
 
-Tránh thiết kế:
+Avoid designs like:
 
 ```text
 GET /purchases/8427?redirectTo=https://untrusted.example
-    -> Location lấy trực tiếp từ redirectTo
+    -> Location taken directly from redirectTo
 ```
 
-Đây có thể trở thành open redirect. Ưu tiên template cố định và dữ liệu định danh đã kiểm tra. Nếu cần đích bên ngoài, kiểm tra các thành phần URI đã parse với danh sách được phép; không kiểm tra bằng một phép tìm chuỗi hostname. Xem [OWASP: Unvalidated Redirects and Forwards](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html).
+This can become an open redirect. Prefer fixed templates and validated identifier data. If external destinations are needed, validate parsed URI components against an allowlist; never rely on substring searches for hostnames. See [OWASP: Unvalidated Redirects and Forwards](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html).
 
-Với ví dụ cùng origin, `Location: /orders/8427` giúp tránh dựng hostname từ dữ liệu request không tin cậy. Tuy nhiên, nếu API được xuất bản sau prefix như `/api`, đích công khai có thể phải là `/api/orders/8427`. Cần thống nhất prefix ở gateway và ứng dụng.
+In a same-origin example, `Location: /orders/8427` avoids constructing hostnames from untrusted request data. However, if the API is published behind a prefix such as `/api`, the public target may need to be `/api/orders/8427`. Align prefixes across the gateway and application.
 
-Không lấy `Host` hoặc `X-Forwarded-Host` tùy ý để tạo URI tuyệt đối. Khi thật sự cần URI tuyệt đối, dùng base URL cấu hình hoặc cấu hình trusted proxy rõ ràng.
+Never read arbitrary `Host` or `X-Forwarded-Host` headers to build absolute URIs. When absolute URIs are truly required, use a configured base URL or explicit trusted-proxy setup.
 
-Không hạ từ HTTPS về HTTP trong lộ trình chuyển đổi.
+Never downgrade from HTTPS to HTTP during a migration.
 
-## 9. Ví dụ triển khai redirect đọc trong Spring MVC
+## 9. Spring MVC Example Implementing a Read Redirect
 
-Ví dụ sau chỉ chuyển URI chi tiết đơn hàng. Nó giả định API được công bố ở root của cùng origin, tuyến `/orders/{id}` đã hoạt động và chính sách bảo mật cho cả hai đường dẫn đã được cấu hình.
+The following example redirects only the order-detail URI. It assumes the API is published at the root of the same origin, `/orders/{id}` is already operational, and security policies for both paths are configured.
 
 ```java
 import java.net.URI;
@@ -368,19 +368,19 @@ public class LegacyPurchaseController {
 }
 ```
 
-`ResponseEntity` cho phép biểu diễn rõ mã trạng thái và header của phản hồi. `UriComponentsBuilder` hỗ trợ dựng URI theo thành phần và mở rộng biến template. Xem tài liệu Spring về [ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html) và [UriComponentsBuilder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/util/UriComponentsBuilder.html).
+`ResponseEntity` lets you express response status codes and headers clearly. `UriComponentsBuilder` supports component-based URI assembly and template expansion. See Spring docs for [ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html) and [UriComponentsBuilder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/util/UriComponentsBuilder.html).
 
-Trong ví dụ:
+In this example:
 
-- Controller cũ không gọi thao tác tạo hoặc cập nhật đơn hàng.
-- `id` được đọc dưới dạng số, không được dùng làm một URL tùy ý.
-- Đích lấy từ template cố định, không lấy từ query do người gọi truyền.
-- Quy tắc chỉ được khai báo cho request đọc; không tự biến nó thành quy tắc chung cho mọi phương thức.
-- `no-store` là chính sách giai đoạn đầu đã chọn cho ví dụ.
+- The legacy controller never creates or updates orders.
+- `id` is parsed as a number, not accepted as an arbitrary URL.
+- The target comes from a fixed template, never from caller-supplied query params.
+- The rule is declared only for read requests; never generalize it blindly to all methods.
+- `no-store` is the initial-phase policy chosen for this example.
 
-Controller không kiểm tra đơn hàng có tồn tại. Nó chỉ công bố phép đổi địa chỉ; endpoint mới quyết định phản hồi nghiệp vụ cuối. Nếu chính sách bảo mật yêu cầu kiểm tra quyền hoặc che giấu sự tồn tại trước redirect, phải bổ sung kiểm tra thích hợp trước khi sinh `Location`.
+The controller does not check whether the order exists. It only publishes the address mapping; the new endpoint decides the final business outcome. If security policy requires authorization checks or existence hiding before redirecting, add appropriate checks before generating `Location`.
 
-Ví dụ cũng không xử lý query cho collection. Có thể dựng URI collection riêng bằng builder sau khi đã kiểm tra các tham số:
+The example also does not handle collection queries. You can build a collection URI separately with the builder after validating parameters:
 
 ```java
 String customerId = "27";
@@ -397,27 +397,27 @@ URI target = UriComponentsBuilder
         .toUri();
 ```
 
-Đoạn này minh họa cách dựng URI, không thay thế validation về quyền khách hàng, giới hạn `size` và quy ước `page`.
+This snippet illustrates URI construction; it does not replace validating customer permissions, `size` bounds, and `page` conventions.
 
-Nếu cần giữ client cũ không theo redirect, thay vì controller trên, có thể để tuyến cũ gọi chung service:
+If legacy clients that do not follow redirects must be kept working, instead of the controller above, have the old route call the shared service:
 
 ```text
-LegacyPurchaseController -> adapter hợp đồng cũ ──┐
-                                                ├-> OrderApplicationService
-OrderController -> hợp đồng hiện tại ────────────┘
+LegacyPurchaseController -> legacy contract adapter ──┐
+                                                    ├-> OrderApplicationService
+OrderController -> current contract ────────────────┘
 ```
 
-Khi hai hợp đồng hoàn toàn giống nhau, lớp adapter có thể rất mỏng. Khi khác nhau, phải xác định rõ phép chuyển đổi dữ liệu và lỗi; tránh làm nó thành một nơi sửa dữ liệu ngầm không có tài liệu.
+When both contracts are identical, the adapter layer can be very thin. When they differ, define data and error translations explicitly; avoid turning it into an undocumented silent data-patching layer.
 
-## 10. Thông báo deprecation và thời điểm dừng phục vụ
+## 10. Announcing Deprecation and Sunset Dates
 
-### 10.1. Phân biệt hai thông điệp vòng đời
+### 10.1. Distinguish the Two Lifecycle Messages
 
-**Deprecation** thông báo tài nguyên đã hoặc sẽ không còn được khuyến nghị sử dụng. Nó không tự thay đổi hành vi endpoint. Theo RFC 9745, giá trị `Deprecation` là ngày theo Structured Fields, viết dạng `@` cùng số giây Unix. Ví dụ `@1798761600` tương ứng 00:00:00 UTC ngày 01/01/2027. Xem [RFC 9745, mục 2](https://www.rfc-editor.org/rfc/rfc9745.html#section-2).
+**Deprecation** announces that a resource is or will no longer be recommended for use. It does not change endpoint behavior by itself. Per RFC 9745, the `Deprecation` header value is a Structured Fields date formatted as `@` followed by Unix seconds. For example, `@1798761600` corresponds to 00:00:00 UTC on 2027-01-01. See [RFC 9745, Section 2](https://www.rfc-editor.org/rfc/rfc9745.html#section-2).
 
-**Sunset** thông báo thời điểm dự kiến tài nguyên không còn đáp ứng. Giá trị là HTTP-date. Chỉ công bố thời hạn khi có kế hoạch dừng phục vụ thực tế. Xem [RFC 8594, mục 3](https://www.rfc-editor.org/rfc/rfc8594.html#section-3).
+**Sunset** announces the expected time after which the resource will become unresponsive. Its value is an HTTP-date. Publish a sunset date only when an actual retirement plan exists. See [RFC 8594, Section 3](https://www.rfc-editor.org/rfc/rfc8594.html#section-3).
 
-Một phản hồi minh họa từ alias cũ có thể là:
+An illustrative response from a legacy alias could be:
 
 ```http
 HTTP/1.1 200 OK
@@ -430,31 +430,31 @@ Link: <https://docs.example.com/migrations/purchases-to-orders>; rel="deprecatio
 {"id":8427,"status":"CONFIRMED"}
 ```
 
-Đây là thời gian giả định của bài học. Header `Deprecation` và `Sunset` dùng hai định dạng khác nhau; không viết `Deprecation: true` như thể đó là cú pháp ngày của RFC 9745.
+These timestamps are hypothetical lesson examples. `Deprecation` and `Sunset` use two different formats; never write `Deprecation: true` as if it were RFC 9745 date syntax.
 
-Header `Link` với quan hệ `deprecation` dẫn tới tài liệu chuyển đổi. Tài liệu cần nêu rõ các endpoint chịu ảnh hưởng và cách thay thế. Xem [RFC 9745, mục 3](https://www.rfc-editor.org/rfc/rfc9745.html#section-3).
+The `Link` header with relation `deprecation` points to migration docs. Docs should list affected endpoints and their replacements. See [RFC 9745, Section 3](https://www.rfc-editor.org/rfc/rfc9745.html#section-3).
 
-### 10.2. Nội dung thông báo cần giúp client hành động được
+### 10.2. Notices Must Help Clients Take Action
 
-Một thông báo hữu ích cho tình huống này nên ghi:
+A useful notice for this scenario should include:
 
-1. Các đường dẫn cũ bị ảnh hưởng: collection, chi tiết và tài nguyên con nào.
-2. Phép ánh xạ tới đường dẫn mới, gồm query và tham số đường dẫn.
-3. Phần nào giữ nguyên và phần nào thay đổi trong schema, lỗi, phân trang, quyền.
-4. Hành vi thực tế của tuyến cũ: trả dữ liệu qua alias hay trả mã redirect nào.
-5. Ngày bắt đầu deprecation và thời điểm dừng phục vụ, nếu có.
-6. Cách cập nhật SDK, cấu hình và kiểm tra tích hợp.
-7. Kênh hỗ trợ và cơ chế phản hồi khi phát hiện client chưa chuyển được.
+1. Affected legacy paths: which collections, details, and child resources.
+2. Mapping to new paths, including query and path parameters.
+3. What remains unchanged and what changes in schemas, errors, pagination, and permissions.
+4. Actual legacy route behavior: returning data via alias or returning which redirect code.
+5. Deprecation start date and sunset date, if any.
+6. How to update SDKs, configs, and test integrations.
+7. Support channels and feedback process if a client cannot migrate yet.
 
-Không phụ thuộc hoàn toàn vào header: một số client không đọc hoặc không hiển thị chúng. Cần phối hợp với tài liệu dành cho người tích hợp và quy trình thông báo đã thống nhất.
+Never rely solely on headers: some clients never read or surface them. Coordinate with integrator docs and agreed notification processes.
 
-Nếu cam kết giữ URI cũ lâu dài bằng redirect, có thể công bố deprecation để khuyến khích chuyển đi mà không ấn định Sunset. Không tự đặt ngày dừng chỉ vì endpoint đã bị đánh dấu deprecated.
+If you commit to keeping the old URI long-term via redirects, you can announce deprecation to encourage migration without setting a Sunset date. Never invent a shutdown date solely because an endpoint was marked deprecated.
 
-### 10.3. Khi đã dừng tuyến cũ
+### 10.3. After Retiring the Legacy Route
 
-Nếu một URI đã được rút vĩnh viễn và không còn được chuyển tiếp, `410 Gone` có thể diễn đạt việc mất tài nguyên được biết là lâu dài; `404` cũng có vai trò theo chính sách công bố tài nguyên. Xem [RFC 9110, mục 15.5.10 và 15.5.11](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.10).
+Once a URI has been permanently retired and is no longer forwarded, `410 Gone` can communicate that removal is known to be permanent; `404` also has its role depending on resource-disclosure policy. See [RFC 9110, Sections 15.5.10 and 15.5.11](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.10).
 
-Hợp đồng có thể trả lỗi dạng `application/problem+json` với nội dung hướng dẫn chuyển đổi, chẳng hạn:
+The contract can return an `application/problem+json` error guiding migration, such as:
 
 ```http
 HTTP/1.1 410 Gone
@@ -463,24 +463,24 @@ Cache-Control: no-store
 
 {
   "type": "https://docs.example.com/problems/legacy-uri-retired",
-  "title": "Đường dẫn cũ đã ngừng phục vụ",
+  "title": "Legacy path is no longer served",
   "status": 410,
-  "detail": "Dùng /orders/8427 theo hướng dẫn chuyển đổi.",
+  "detail": "Use /orders/8427 per the migration guide.",
   "instance": "/purchases/8427"
 }
 ```
 
-Phản hồi này là thông báo lỗi, không duy trì khả năng đọc đơn hàng cho client cũ. Nếu mục tiêu vẫn là giữ liên kết hoạt động, phải tiếp tục alias hoặc redirect tới một đích có thể phục vụ.
+This response is an error notice; it no longer allows legacy clients to read orders. If the goal is still keeping links functional, continue serving via alias or redirecting to a working target.
 
-Không biến lỗi xác thực hoặc lỗi backend tạm thời thành `410`; làm vậy mô tả sai vòng đời tài nguyên.
+Never turn authentication failures or temporary backend outages into `410`; doing so misrepresents the resource lifecycle.
 
-## 11. Công bố hành vi chuyển đổi trong OpenAPI và liên kết dữ liệu
+## 11. Publishing Transition Behavior in OpenAPI and Data Links
 
-Không xóa đường dẫn cũ khỏi mô tả API ngay khi bắt đầu chuyển đổi. Client cần biết hợp đồng của cả hai tuyến trong giai đoạn hỗ trợ song song.
+Do not delete legacy paths from the API spec the moment migration begins. Clients need contracts for both routes during the parallel support phase.
 
-Trong OpenAPI, `deprecated: true` đánh dấu operation không còn được khuyến nghị. Nó không tự triển khai redirect, không xác định thời hạn dừng và không bảo đảm SDK sinh ra sẽ tự theo `308`. Có thể mô tả phản hồi cùng các header trong Responses Object. Xem [OpenAPI 3.0.3: Operation Object](https://spec.openapis.org/oas/v3.0.3.html#operation-object).
+In OpenAPI, `deprecated: true` marks an operation as no longer recommended. It does not implement redirects, set a retirement deadline, or guarantee generated SDKs will follow `308`. Document responses and headers in the Responses Object. See [OpenAPI 3.0.3: Operation Object](https://spec.openapis.org/oas/v3.0.3.html#operation-object).
 
-Ví dụ sau là **trích đoạn** đặt trong tài liệu OpenAPI 3.0.3 đang có:
+The following example is an **excerpt** to place inside an existing OpenAPI 3.0.3 document:
 
 ```yaml
 paths:
@@ -488,10 +488,10 @@ paths:
     get:
       operationId: getLegacyPurchase
       deprecated: true
-      summary: Đọc đơn hàng qua đường dẫn cũ
+      summary: Read an order via legacy path
       description: >
-        Đường dẫn này chuyển lâu dài tới /orders/{id}.
-        Client cần kiểm tra hỗ trợ 308 và chuyển sang gọi URI mới.
+        This path permanently redirects to /orders/{id}.
+        Clients should verify 308 support and migrate to the new URI.
       parameters:
         - name: id
           in: path
@@ -502,10 +502,10 @@ paths:
             minimum: 1
       responses:
         '308':
-          description: Dùng URI chuẩn trong Location
+          description: Use canonical URI in Location
           headers:
             Location:
-              description: Đích cùng origin theo đường dẫn công khai của API
+              description: Same-origin target under the API's public path
               schema:
                 type: string
                 example: /orders/8427
@@ -514,12 +514,12 @@ paths:
                 type: string
                 example: no-store
         '400':
-          description: Định danh không hợp lệ
+          description: Invalid identifier
 
   /orders/{id}:
     get:
       operationId: getOrder
-      summary: Đọc đơn hàng
+      summary: Read an order
       parameters:
         - name: id
           in: path
@@ -530,75 +530,75 @@ paths:
             minimum: 1
       responses:
         '200':
-          description: Biểu diễn đơn hàng
+          description: Order representation
         '404':
-          description: Không tìm thấy đơn hàng theo chính sách API
+          description: Order not found per API policy
 ```
 
-Khi ghép vào hợp đồng thật, cần bổ sung schema nội dung, security và các phản hồi như `401`, `403`, `429` nếu chúng thuộc chính sách API. Trích đoạn không thay thế tài liệu đầy đủ của một hệ thống sản xuất.
+When integrating into a real contract, add payload schemas, security, and responses such as `401`, `403`, and `429` if part of the API policy. Excerpts do not replace complete production documentation.
 
-Cùng lúc, sửa nơi **sinh ra** URI:
+At the same time, update where URIs are **generated**:
 
-- Header `Location` sau khi tạo đơn hàng tại tuyến mới.
-- Trường liên kết `self` trong dữ liệu trả về nếu API có thiết kế này.
-- Liên kết phân trang và liên kết tài nguyên con.
-- Ví dụ trong tài liệu, SDK và cấu hình tích hợp mẫu.
+- The `Location` header after creating an order on the new route.
+- `self` link fields in returned payloads if the API includes them.
+- Pagination links and child-resource links.
+- Examples in documentation, SDKs, and sample integration configs.
 
-Nếu đang duy trì một adapter hợp đồng cũ, cần xem việc đổi các liên kết trả về có tương thích với client cũ không. Một client có thể theo liên kết nhưng không hỗ trợ đường dẫn mới hoặc redirect; khi đó adapter phải tiếp tục đáp ứng hợp đồng đã cam kết.
+If maintaining a legacy contract adapter, check whether changing returned links stays compatible with legacy clients. A client might follow links without supporting the new path or redirects; in that case, the adapter must continue honoring the promised contract.
 
-Redirect là nơi đỡ cho các tham chiếu cũ, còn các phản hồi và tài liệu mới nên hướng client tới địa chỉ chuẩn theo lộ trình đã công bố.
+Redirects act as a safety net for old references, while new responses and documentation steer clients toward the canonical address along the published roadmap.
 
-## 12. Kiểm tra hành vi chuyển đổi
+## 12. Testing Transition Behavior
 
-Các đoạn dưới đây là ví dụ để người học thực hiện trong môi trường có API tương ứng. Chúng không phải tuyên bố rằng API đã được triển khai hoặc các phép thử đã chạy.
+The snippets below are examples for learners to run in an environment with a matching API. They are not claims that an API is deployed or that tests were run here.
 
-### 12.1. Quan sát riêng phản hồi ở URI cũ
+### 12.1. Inspecting Only the Legacy URI's Response
 
-Lệnh một dòng dùng được với `curl.exe` trên Windows; trên môi trường khác có thể dùng `curl`:
+Single-line command compatible with `curl.exe` on Windows; on other environments use `curl`:
 
 ```shell
 curl.exe --silent --show-error --dump-header - --output NUL "https://api.example.com/purchases/8427"
 ```
 
-Không có `--location` nên phép thử quan sát trực tiếp phản hồi đầu. Với controller minh họa, cần thấy `308` và `Location: /orders/8427`. `NUL` là đích bỏ nội dung trên Windows; có thể thay bằng `/dev/null` trên Linux/macOS.
+Without `--location`, the check observes the first response directly. With the illustrative controller, expect `308` and `Location: /orders/8427`. `NUL` discards output on Windows; replace with `/dev/null` on Linux/macOS.
 
-Sau đó kiểm tra cả chuỗi:
+Then test the full chain:
 
 ```shell
 curl.exe --silent --show-error --location --max-redirs 3 --proto-redir =https --dump-header - "https://api.example.com/purchases/8427"
 ```
 
-Lệnh thứ hai cho phép theo redirect, giới hạn số lần và chỉ cho phép giao thức HTTPS ở đích chuyển tiếp. Xem [tài liệu curl](https://curl.se/docs/manpage.html#-L).
+The second command follows redirects, bounds hops, and permits only HTTPS on redirect targets. See [curl documentation](https://curl.se/docs/manpage.html#-L).
 
-Với hệ thống cần xác thực, phải bổ sung credential của môi trường thử theo cách được hệ thống hỗ trợ. Không sử dụng token sản xuất trong ví dụ chia sẻ.
+For authenticated systems, add test-environment credentials via the supported mechanism. Never use production tokens in shared examples.
 
-Không chỉ nhìn mã cuối: cần xem chuỗi header có vòng lặp hay chuyển hostname ngoài dự kiến không.
+Do not inspect only the final status code: inspect the header chain for loops or unexpected hostname shifts.
 
-### 12.2. Thử request ghi mà không che lỗi đổi phương thức
+### 12.2. Testing Write Requests Without Masking Method-Switch Bugs
 
-Trong môi trường thử cô lập, có thể dùng:
+In an isolated test environment, you can run:
 
 ```shell
 curl.exe --location --max-redirs 3 --proto-redir =https --header "Content-Type: application/json" --header "Idempotency-Key: migration-lab-0042" --data-raw '{"customerId":27,"items":[{"productId":501,"quantity":2}]}' "https://api.example.com/purchases"
 ```
 
-`--data-raw` làm curl gửi `POST`. Cố ý không ép `-X POST`, vì `--request` có thể ghi đè cách curl chọn phương thức sau redirect và che mất lỗi khi server dùng `301/302`. Hành vi các tùy chọn được giải thích trong [tài liệu --location của curl](https://curl.se/docs/manpage.html#-L).
+`--data-raw` makes curl send `POST`. Intentionally omit `-X POST`, because `--request` can override how curl picks methods after redirects and hide bugs when a server uses `301/302`. Option behavior is explained in [curl's --location docs](https://curl.se/docs/manpage.html#-L).
 
-Đây là cú pháp shell minh họa; khả năng truyền dấu nháy cho chương trình native phụ thuộc shell và phiên bản PowerShell. Có thể nạp JSON từ file dữ liệu của môi trường thực hành nếu shell làm thay đổi body. Phép kiểm tra cuối cùng phải dựa trên request máy chủ nhận và trạng thái nghiệp vụ.
+This is illustrative shell syntax; passing quotes to native programs depends on the shell and PowerShell version. Load JSON from a lab file if the shell alters the body. Final verification must inspect the request received by the server and the resulting business state.
 
-Cần đối chiếu ở server:
+Verify on the server:
 
-- Tuyến cũ chưa thực hiện thao tác tạo trước khi trả redirect.
-- Tuyến mới nhận đúng phương thức, body và thông tin xác thực cần thiết.
-- Chỉ một đơn hàng được tạo.
-- Gửi lại cùng khóa vào cả URI cũ lẫn URI mới cho kết quả theo cùng hợp đồng chống lặp.
-- Gửi cùng khóa với body khác bị xử lý theo chính sách đã công bố.
+- The old route did not perform creation before returning the redirect.
+- The new route received the exact method, body, and required credentials.
+- Exactly one order was created.
+- Resending the same key to both old and new URIs produces outcomes per the same deduplication contract.
+- Sending the same key with a different body is handled per published policy.
 
-Không dùng `--location-trusted` để làm biến mất lỗi xác thực khi chưa xác định và tin cậy đích chuyển tiếp.
+Never use `--location-trusted` to silence authentication errors before identifying and trusting the redirect destination.
 
-### 12.3. Kiểm tra controller với MockMvc
+### 12.3. Testing the Controller with MockMvc
 
-Ví dụ JUnit 5 sau kiểm tra phản hồi của controller đọc ở mục 9:
+The following JUnit 5 example tests the read controller's response from Section 9:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -632,86 +632,86 @@ class LegacyPurchaseControllerTest {
 }
 ```
 
-`standaloneSetup` trong ví dụ không nạp đầy đủ gateway hoặc cấu hình Spring Security của ứng dụng. Hai test này chỉ kiểm tra quy tắc trả phản hồi tại controller. Kiểm tra quyền, tenant, prefix và chuỗi chuyển tiếp cần được thực hiện trong ngữ cảnh tích hợp tương ứng.
+`standaloneSetup` in the example does not load the full gateway or Spring Security configuration. These two tests verify only the controller's response rules. Permissions, tenants, prefixes, and redirect chains must be verified in matching integration contexts.
 
-### 12.4. Ma trận kiểm tra tối thiểu
+### 12.4. Minimal Test Matrix
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| GET URI cũ, không theo redirect | Mã và Location đúng hợp đồng |
-| GET và HEAD có theo redirect | Đúng tài nguyên; HEAD không trả body nghiệp vụ |
-| Collection có filter và phân trang | Không mất bộ lọc, trang, thứ tự hoặc cursor |
-| Ghi dữ liệu qua URI cũ | Không mất body, không đổi phương thức ngoài dự kiến |
-| Retry qua cả hai URI | Không tạo trùng theo hợp đồng idempotency |
-| Client không hỗ trợ redirect | Có alias hoặc lộ trình nâng cấp rõ ràng |
-| Request không có quyền, sai tenant | Không vượt quyền hoặc lộ thông tin trái chính sách |
-| URL triển khai có prefix | Location dùng đúng địa chỉ công khai |
-| Redirect có cache và khi rollback | Không đưa client tới đích đã bị tắt |
-| URI không có đích tương đương | Lỗi rõ nghĩa, không chuyển bừa về collection |
-| Liên kết trong response | Không tiếp tục sinh URI cũ ngoài cam kết tương thích |
+| GET legacy URI, not following redirects | Status code and `Location` match contract |
+| GET and HEAD following redirects | Correct resource; HEAD returns no business body |
+| Collection with filters and pagination | No loss of filters, page, sort order, or cursor |
+| Write via legacy URI | No lost body, no unexpected method switch |
+| Retry across both URIs | No duplicates per idempotency contract |
+| Client without redirect support | Alias or clear upgrade path exists |
+| Unauthorized or wrong-tenant request | No privilege escalation or policy-violating disclosure |
+| Deployment URL with prefix | `Location` uses the exact public address |
+| Cached redirect and rollback | Does not send clients to a disabled target |
+| URI with no equivalent target | Meaningful error; never blindly redirected to a collection |
+| Links inside responses | Stops emitting legacy URIs outside compatibility commitments |
 
-## 13. Lộ trình triển khai và quan sát vận hành
+## 13. Rollout Roadmap and Operational Observability
 
-Có thể triển khai chuyển đổi của ví dụ theo các giai đoạn sau.
+The example migration can roll out across these phases.
 
-### Giai đoạn 1: Lập danh sách phụ thuộc
+### Phase 1: Inventory Dependencies
 
-Kiểm kê các đường dẫn chi tiết, collection, tài nguyên con, liên kết phân trang, callback và SDK có liên quan. Ghi lại từng nhóm client, khả năng theo redirect, hỗ trợ phương thức ghi và chu kỳ phát hành.
+Catalog affected detail paths, collections, child resources, pagination links, callbacks, and SDKs. Record each client group, redirect capability, write-method support, and release cadence.
 
-Danh sách cần dựa trên cả lưu lượng và thông tin tích hợp. Một client chạy cuối tháng có thể không xuất hiện trong vài ngày quan sát.
+Base the inventory on both live traffic and integration records. A month-end batch client might not appear during a few days of observation.
 
-### Giai đoạn 2: Cho URI mới hoạt động trước
+### Phase 2: Bring the New URI Live First
 
-Triển khai `/orders` với đầy đủ nghiệp vụ, quyền, lỗi và khả năng quan sát. Trong giai đoạn hỗ trợ song song, giữ tuyến cũ bằng alias nếu chưa có đủ bằng chứng rằng client theo redirect an toàn.
+Deploy `/orders` with complete business logic, authorization, error handling, and observability. During parallel support, maintain the old route as an alias until there is sufficient evidence that clients follow redirects safely.
 
-Chỉ phát redirect sau khi đích đã sẵn sàng. Việc triển khai tuyến cũ trước có thể đưa toàn bộ client tới một đường dẫn chưa tồn tại.
+Issue redirects only after the target is ready. Deploying the legacy redirect first can send all clients to a nonexistent path.
 
-### Giai đoạn 3: Ngừng tạo phụ thuộc mới vào URI cũ
+### Phase 3: Stop Creating New Dependencies on the Legacy URI
 
-Cập nhật tài liệu và SDK, hướng các liên kết mới tới URI chuẩn. Công bố deprecation với phạm vi cụ thể.
+Update documentation and SDKs, pointing new links to the canonical URI. Publish deprecation notices with an explicit scope.
 
-Nếu hỗ trợ cả alias và redirect cho các nhóm client khác nhau, tiêu chí phân nhóm phải rõ ràng và kiểm tra được. Tránh đoán khả năng của client chỉ từ một User-Agent không đáng tin.
+If serving both aliases and redirects to different client groups, make routing criteria explicit and testable. Avoid guessing client capabilities solely from an unreliable `User-Agent`.
 
-### Giai đoạn 4: Chuyển các tuyến đủ điều kiện
+### Phase 4: Migrate Eligible Routes
 
-Chọn mã theo tính lâu dài và phương thức, đồng thời áp dụng chính sách cache đã quyết định. Cập nhật quy tắc cũ để đi thẳng tới đích chuẩn.
+Select status codes based on permanence and method, applying the chosen cache policy. Update legacy rules to point straight to the canonical target.
 
-Ví dụ, khi từng có:
+For example, where you once had:
 
 ```text
 /purchases/8427 -> /sales-orders/8427 -> /orders/8427
 ```
 
-hãy hướng cả hai URI cũ trực tiếp tới `/orders/8427` nếu hợp đồng và quyền cho phép. Tránh tích lũy chuỗi redirect qua từng lần đổi tên.
+point both legacy URIs directly to `/orders/8427` if contracts and permissions allow. Avoid accumulating redirect chains across multiple renames.
 
-Kiểm tra đặc biệt lỗi cấu hình đối nghịch: gateway ép bỏ dấu gạch chéo cuối trong khi ứng dụng ép thêm lại có thể tạo vòng lặp. Mỗi tầng cần thống nhất một quy tắc URI chuẩn.
+Check specifically for conflicting configurations: a gateway stripping trailing slashes while the application forces them back creates an infinite loop. Every layer must agree on one canonical URI rule.
 
-### Giai đoạn 5: Quyết định duy trì hay dừng tuyến cũ
+### Phase 5: Decide Whether to Keep or Retire the Legacy Route
 
-Một tiêu chí dừng có thể dựa trên:
+Retirement criteria can be based on:
 
-- Các client được hỗ trợ đã xác nhận chuyển đổi.
-- Lưu lượng còn lại đã được phân loại, không chỉ nhìn số tổng.
-- Đã quan sát đủ ít nhất các chu kỳ sử dụng có ý nghĩa với hệ thống.
-- Hết thời hạn hỗ trợ đã cam kết.
-- Có kế hoạch xử lý client còn sót và khả năng phục hồi cần thiết.
+- Supported clients have confirmed migration.
+- Remaining traffic has been classified rather than looking only at totals.
+- Observation has covered at least meaningful business usage cycles.
+- The committed support period has ended.
+- A handling plan for straggling clients and needed rollback readiness is in place.
 
-Không có quy tắc HTTP bắt buộc xóa redirect sau một số ngày cố định. Nếu chi phí thấp và liên kết cũ vẫn có giá trị, có thể duy trì ánh xạ lâu dài.
+No HTTP rule forces removing a redirect after a fixed number of days. If maintenance cost is low and old links retain value, mappings can stay active long-term.
 
-### Các tín hiệu cần theo dõi
+### Signals to Monitor
 
-| Tín hiệu | Ý nghĩa vận hành |
+| Signal | Operational meaning |
 | --- | --- |
-| Lưu lượng URI cũ theo client và phương thức | Nhóm nào còn phụ thuộc tuyến cũ |
-| Số redirect và lỗi tại đích | Chuyển tuyến có thực sự đưa tới tài nguyên dùng được |
-| `401/403` sau khi chuyển | Có thể có vấn đề token, scope, cookie hoặc tenant |
-| `404/405` tại URI mới | Có thể ánh xạ sai tài nguyên hoặc mất phương thức |
-| Độ trễ và số hop | Tác động của chuyển tiếp lên thời gian đáp ứng |
-| Số nghiệp vụ tạo trùng | Bất thường trong xử lý ghi hoặc chống lặp |
-| Tỷ lệ dùng URI cũ theo thời gian | Tiến độ chuyển đổi và thời điểm cần hỗ trợ |
+| Legacy URI traffic by client and method | Which groups still depend on the old route |
+| Redirect count and errors at target | Whether routing actually reaches a working resource |
+| `401/403` after redirect | Possible token, scope, cookie, or tenant issues |
+| `404/405` at new URI | Possible wrong resource mapping or dropped method |
+| Latency and hop count | Impact of forwarding on response times |
+| Duplicate business creations | Anomalies in write handling or deduplication |
+| Legacy URI share over time | Migration progress and when outreach is needed |
 
-Số request tới tuyến cũ giảm chưa chứng minh mọi client đã nâng cấp: cache redirect có thể khiến chúng đi thẳng tới URI mới. Cần kết hợp lưu lượng tại đích, phiên bản SDK và thông tin nhóm tích hợp.
+Falling request counts on the legacy route do not prove all clients upgraded: cached redirects can send them straight to the new URI. Combine target-endpoint traffic, SDK versions, and integrator updates.
 
-Dùng route template cho nhãn metric, chẳng hạn `/purchases/{id}`, thay vì đưa từng URI định danh vào nhãn. Không ghi credential hoặc dữ liệu nhạy cảm chỉ để theo dấu chuyển đổi. Nếu cần nối các lượt gọi trong chuỗi redirect, phải có cơ chế correlation phù hợp với client; không mặc định các request tự chia sẻ cùng một trace.
+Use route templates for metric labels—such as `/purchases/{id}`—instead of putting per-identifier URIs in labels. Never log credentials or sensitive data just to trace a migration. If calls across a redirect chain need linking, use a client-compatible correlation mechanism; never assume separate requests share a trace automatically.
 
-Một chuyển đổi hoàn chỉnh giữ được đường đi của client cũ, đưa các tích hợp mới tới URI chuẩn và bảo toàn ý nghĩa tài nguyên, thao tác HTTP, dữ liệu cùng quyền truy cập trong suốt lộ trình.
+A complete migration preserves paths for legacy clients, guides new integrations to the canonical URI, and maintains resource semantics, HTTP operations, data, and access control throughout the transition.

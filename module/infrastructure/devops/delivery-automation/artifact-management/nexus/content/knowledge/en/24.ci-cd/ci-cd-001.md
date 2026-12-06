@@ -1,57 +1,57 @@
-# Tách giai đoạn tải phụ thuộc khỏi giai đoạn xuất bản
+# Separating Dependency Resolution from Artifact Publishing
 
-> **Chương:** CI/CD  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành. Nội dung bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** CI/CD  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build and release pipeline. Contents include hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích vì sao pipeline cần tách quyền và luồng tải dependency khỏi luồng xuất bản artifact.
-2. Thiết kế endpoint đọc qua group/proxy và endpoint publish vào hosted theo từng format.
-3. Cấu hình Maven/Gradle, npm, Docker và NuGet để dùng đúng nguồn restore và đích publish.
-4. Tách read-only credential khỏi publisher credential; chỉ cấp secret publish cho job được bảo vệ.
-5. Xây dựng pipeline gồm resolve, build/test, package, approval, publish và readback verification.
-6. Ngăn pull request không tin cậy sử dụng publisher secret hoặc ghi đè release đã phát hành.
-7. Chẩn đoán lỗi do sai endpoint, thiếu privilege, dependency cache và cấu hình CI.
+After this lesson, you will be able to:
+1. Explain why pipelines need to separate permissions and flows for dependency resolution from artifact publishing.
+2. Design read endpoints via group/proxy and publish endpoints to hosted repositories by format.
+3. Configure Maven/Gradle, npm, Docker, and NuGet to use the correct restore sources and publish targets.
+4. Separate read-only credentials from publisher credentials; only grant publish secrets to protected jobs.
+5. Build a pipeline consisting of resolve, build/test, package, approval, publish, and readback verification.
+6. Prevent untrusted pull requests from using publisher secrets or overwriting published releases.
+7. Diagnose errors caused by wrong endpoints, missing privileges, dependency caches, and CI configuration.
 
-## 1. Vì sao cần tách tải dependency và xuất bản?
+## 1. Why Separate Dependency Resolution and Publishing?
 
-Một pipeline phần mềm thường thực hiện hai nhóm thao tác có mục đích và mức rủi ro khác nhau:
+A software pipeline typically performs two groups of operations with different purposes and risk levels:
 
-- **Tải/resolve dependency:** đọc package từ repository đã được tổ chức cho phép để biên dịch, kiểm thử và đóng gói.
-- **Xuất bản artifact:** ghi package mới vào repository hosted để các nhóm, pipeline hoặc môi trường triển khai tiêu thụ.
+- **Resolving/downloading dependencies:** reading packages from organization-approved repositories to compile, test, and package.
+- **Publishing artifacts:** writing new packages to a hosted repository for consumption by teams, pipelines, or deployment environments.
 
-Consumer cần quyền đọc. Publisher cần quyền ghi vào một đích cụ thể. Nếu dùng chung một tài khoản có quyền read/write cho cả pipeline, bất kỳ bước build nào bị khai thác cũng có thể trở thành đường ghi artifact độc hại vào repository release.
+Consumers need read permissions. Publishers need write permissions to a specific target. If a single account with read/write permissions is shared across the entire pipeline, any compromised build step can become a path to write malicious artifacts into the release repository.
 
-| Luồng | Endpoint điển hình | Credential | Mức quyền |
+| Flow | Typical Endpoint | Credential | Permission Level |
 | --- | --- | --- | --- |
-| Restore dependency | Group hoặc proxy được quản trị | Read identity | Browse/read cần thiết |
-| Build/test/package | Thường thao tác workspace/cache cục bộ | Không cần publisher secret | Không cần quyền ghi Nexus |
-| Publish | Hosted repository đích | Publisher identity | Add/deploy vào đúng hosted |
-| Verify/readback | Group hoặc hosted theo policy | Read identity | Browse/read |
+| Restore dependencies | Managed group or proxy | Read identity | Required browse/read |
+| Build/test/package | Usually local workspace/cache operations | No publisher secret needed | No Nexus write permission needed |
+| Publish | Target hosted repository | Publisher identity | Add/deploy to the right hosted repository |
+| Verify/readback | Group or hosted per policy | Read identity | Browse/read |
 
-**Nguyên tắc:** build job nhận quyền đọc dependency; release job được bảo vệ mới nhận quyền publish. Việc build thành công không phải lý do để cấp quyền ghi cho mọi job.
+**Principle:** build jobs receive dependency read permissions; only protected release jobs receive publish permissions. A successful build is not a reason to grant write permissions to every job.
 
 ~~~mermaid
 flowchart TD
     A["Source revision / pull request"] --> B["Resolve dependencies: Nexus group"]
     B --> C["Build, test, scan"]
     C --> D["Package artifact + metadata"]
-    D --> E{"Release được duyệt?"}
-    E -->|Không| F["Lưu build output; không có publish secret"]
-    E -->|Có| G["Protected release job"]
-    G --> H["Publish vào Nexus hosted"]
-    H --> I["Readback qua hosted/group"]
-    I --> J{"Artifact/version/checksum đúng?"}
-    J -->|Không| K["Fail, quarantine, điều tra"]
-    J -->|Có| L["Promote/deploy theo policy"]
+    D --> E{"Release approved?"}
+    E -->|No| F["Save build output; no publish secret"]
+    E -->|Yes| G["Protected release job"]
+    G --> H["Publish to Nexus hosted"]
+    H --> I["Readback via hosted/group"]
+    I --> J{"Artifact/version/checksum valid?"}
+    J -->|No| K["Fail, quarantine, investigate"]
+    J -->|Yes| L["Promote/deploy per policy"]
 ~~~
 
-## 2. Repository topology: đọc qua group, ghi vào hosted
+## 2. Repository Topology: Read via Group, Write to Hosted
 
-Trong Nexus, hosted repository lưu artifact do tổ chức publish; proxy repository truy cập upstream và cache nội dung; group repository cung cấp một endpoint tổng hợp các repository cùng format theo cách Nexus hỗ trợ.
+In Nexus, a hosted repository stores artifacts published by the organization; a proxy repository accesses upstream and caches content; a group repository provides an aggregated endpoint of repositories of the same format in the way Nexus supports.
 
-Topology Maven ví dụ:
+Example Maven topology:
 
 ~~~text
 maven-public (group)       <-- dependency resolution
@@ -63,59 +63,59 @@ maven-releases (hosted)    <-- release deployment
 maven-snapshots (hosted)   <-- snapshot deployment
 ~~~
 
-Consumer cấu hình `maven-public` làm mirror/resolution endpoint. Dự án khai báo đích deployment release/snapshot riêng trong `distributionManagement`. Tài liệu Sonatype mô tả Maven group là cách cung cấp nội dung từ hosted/proxy qua một URL và hướng dẫn tách mirror khỏi deployment target.
+Consumers configure `maven-public` as the mirror/resolution endpoint. Projects declare separate release/snapshot deployment targets in `distributionManagement`. Sonatype documentation describes Maven groups as a way to serve content from hosted/proxy repositories through a single URL and instructs separating the mirror from the deployment target.
 
-Không deploy lên group hoặc proxy theo giả định endpoint đọc cũng là endpoint ghi. Với mỗi format, hãy tra URL do Nexus hiển thị và xác nhận repository recipe hỗ trợ thao tác nào.
+Do not deploy to a group or proxy by assuming a read endpoint is also a write endpoint. For each format, check the URL displayed by Nexus and verify which operations the repository recipe supports.
 
-### 2.1. Ma trận đọc/ghi theo format
+### 2.1. Read/Write Matrix by Format
 
-| Format | Endpoint đọc thường dùng | Endpoint xuất bản thường dùng |
+| Format | Commonly Used Read Endpoint | Commonly Used Publish Endpoint |
 | --- | --- | --- |
-| Maven | Maven group chứa hosted/proxy được phép | Maven hosted releases hoặc snapshots |
-| npm | npm group/proxy | npm hosted nội bộ |
-| Docker | Docker group/proxy hoặc hosted được phép pull | Docker hosted registry/repository |
+| Maven | Maven group containing approved hosted/proxy | Maven hosted releases or snapshots |
+| npm | npm group/proxy | Internal npm hosted |
+| Docker | Docker group/proxy or permitted hosted for pull | Docker hosted registry/repository |
 | NuGet | NuGet group/proxy | NuGet hosted |
 | PyPI | PyPI group/proxy | PyPI hosted |
-| Go | Go group/proxy | Go hosted nếu Nexus version/deployment hỗ trợ |
-| Raw | Raw repository/path đã cấp quyền đọc | Raw hosted/path được giao |
+| Go | Go group/proxy | Go hosted if supported by Nexus version/deployment |
+| Raw | Raw repository/path granted read permission | Assigned Raw hosted/path |
 
-Đây là topology tham khảo. Tên endpoint, cơ chế push và quyền thực tế phụ thuộc format, Nexus version/edition và cách triển khai (connector, reverse proxy, token realm).
+This is a reference topology. Actual endpoint names, push mechanisms, and permissions depend on the format, Nexus version/edition, and deployment method (connector, reverse proxy, token realm).
 
-## 3. Tách stage và tách identity trong CI
+## 3. Separating Stages and Identities in CI
 
-Một cách triển khai rõ ràng là chia pipeline thành các stage/job có credential riêng:
+A clear implementation approach is to split the pipeline into stages/jobs with separate credentials:
 
-| Stage/job | Nhiệm vụ | Credential được phép dùng | Điều kiện chạy |
+| Stage/job | Responsibility | Allowed Credential | Run Condition |
 | --- | --- | --- | --- |
-| Validate/PR | Lint, unit test, kiểm tra source | Không có secret publish; read credential nếu cần | Pull request hoặc commit |
-| Resolve/build | Tải dependency và build | Read-only Nexus identity | Source đã được checkout |
-| Test/scan | Test, SCA, secret scan, quality gate | Thường không cần credential Nexus ghi | Build output đã tạo |
-| Release approval | Xác nhận version, tag, policy và người duyệt | Không cần publisher secret ở bước chờ duyệt | Branch/tag được bảo vệ |
-| Publish | Upload artifact vào hosted | Publisher identity giới hạn repository | Approval và quality gate đạt |
-| Verify/promote | Tải lại, so checksum/metadata, ghi release record | Read-only identity hoặc cơ chế promote riêng | Publish thành công |
+| Validate/PR | Lint, unit tests, source checks | No publish secret; read credential if needed | Pull request or commit |
+| Resolve/build | Download dependencies and build | Read-only Nexus identity | Source checked out |
+| Test/scan | Tests, SCA, secret scan, quality gate | Usually no Nexus write credential needed | Build output created |
+| Release approval | Confirm version, tag, policy, and approver | No publisher secret needed at approval wait step | Protected branch/tag |
+| Publish | Upload artifact to hosted | Repository-scoped publisher identity | Approval and quality gate passed |
+| Verify/promote | Re-download, compare checksum/metadata, record release | Read-only identity or separate promote mechanism | Publish succeeded |
 
-Không nhất thiết mỗi hàng phải là một job riêng nếu CI platform không hỗ trợ hoặc dự án nhỏ. Điều quan trọng là publisher secret chỉ xuất hiện ở phạm vi nhỏ nhất có thể và chỉ sau các gate cần thiết.
+Each row does not necessarily have to be a separate job if the CI platform does not support it or the project is small. What matters is that the publisher secret appears only in the narrowest possible scope and only after the required gates.
 
-### 3.1. Vì sao không cấp publisher token cho pull request?
+### 3.1. Why Not Grant a Publisher Token to Pull Requests?
 
-Pull request có thể chạy mã do contributor cung cấp: build script, plugin, test, dependency hook hoặc shell command. Nếu job đó nhận publisher token, mã được thực thi có thể đọc và gửi token ra ngoài hoặc sử dụng token để publish package.
+Pull requests can run contributor-supplied code: build scripts, plugins, tests, dependency hooks, or shell commands. If that job receives a publisher token, executed code can read and exfiltrate the token or use it to publish packages.
 
-Thiết kế an toàn hơn:
-- PR từ fork chạy không có publisher secret.
-- Read credential, nếu cần, chỉ có quyền trên dependency group được phép và có thể dùng anonymous read nếu policy cho phép.
-- Release job chỉ chạy trên branch/tag được bảo vệ hoặc workflow được phê duyệt.
-- Publisher secret được inject sau approval, chỉ vào job publish.
-- Không in environment, settings file hoặc HTTP Authorization header vào log.
+Safer design:
+- PRs from forks run without publisher secrets.
+- Read credentials, if needed, only have permissions on approved dependency groups and may use anonymous read if policy allows.
+- Release jobs run only on protected branches/tags or approved workflows.
+- Publisher secrets are injected after approval, only into the publish job.
+- Do not print the environment, settings files, or HTTP Authorization headers to logs.
 
-## 4. Cấu hình Maven: mirror để đọc, distributionManagement để ghi
+## 4. Configuring Maven: mirror for Reading, distributionManagement for Writing
 
-Maven dùng hai nhóm cấu hình khác nhau:
+Maven uses two different configuration groups:
 
-- `mirrors` trong `settings.xml` định tuyến repository resolution tới Nexus group.
-- `distributionManagement` trong `pom.xml` chỉ ra nơi deploy artifact của dự án.
-- `servers` trong `settings.xml` cung cấp credentials có `id` khớp với repository ID cần xác thực.
+- `mirrors` in `settings.xml` routes repository resolution to the Nexus group.
+- `distributionManagement` in `pom.xml` specifies where to deploy the project's artifacts.
+- `servers` in `settings.xml` provides credentials whose `id` matches the repository ID requiring authentication.
 
-Ví dụ `settings.xml` cho consumer:
+Example `settings.xml` for a consumer:
 
 ~~~xml
 <settings>
@@ -136,9 +136,9 @@ Ví dụ `settings.xml` cho consumer:
 </settings>
 ~~~
 
-Trong thực tế, credential `server` được dùng khi repository hoặc mirror có ID tương ứng cần xác thực. Ở ví dụ này, mirror có ID `nexus-public`, vì vậy server credential đọc cũng phải có ID `nexus-public`. Tách file settings của build và release: build settings chỉ có read identity; release settings được tạo trong protected job và có thêm server entry `nexus-releases` chứa publisher credential. Không đưa entry publisher vào settings dùng cho PR/build thông thường.
+In practice, `server` credentials are used when a repository or mirror with the corresponding ID requires authentication. In this example, the mirror has ID `nexus-public`, so the read server credential must also have ID `nexus-public`. Separate the build and release settings files: build settings contain only the read identity; release settings are generated in the protected job and add a `nexus-releases` server entry containing the publisher credential. Do not include publisher entries in settings used for regular PR/build jobs.
 
-Ví dụ `distributionManagement` trong `pom.xml`:
+Example `distributionManagement` in `pom.xml`:
 
 ~~~xml
 <distributionManagement>
@@ -153,23 +153,23 @@ Ví dụ `distributionManagement` trong `pom.xml`:
 </distributionManagement>
 ~~~
 
-Release job chạy `mvn deploy` với settings chứa publisher identity được cấp cho hosted tương ứng. ID trong `distributionManagement` phải khớp `server/id` để Maven tìm credential đúng. Không đưa password vào `pom.xml` hoặc commit settings chứa secret.
+The release job runs `mvn deploy` with settings containing the publisher identity granted for the corresponding hosted repository. The ID in `distributionManagement` must match `server/id` so Maven finds the right credential. Do not put passwords into `pom.xml` or commit settings containing secrets.
 
-### 4.1. Một lệnh Maven có thể vừa tải vừa deploy
+### 4.1. One Maven Command Can Both Download and Deploy
 
-`mvn deploy` là lifecycle command: trước khi deploy, Maven có thể resolve plugin/dependency, compile, test, package rồi upload artifact. Việc một lệnh CLI thực hiện nhiều phase không có nghĩa các quyền phải dùng chung.
+`mvn deploy` is a lifecycle command: before deploying, Maven can resolve plugins/dependencies, compile, test, package, and then upload artifacts. Having a single CLI command execute multiple phases does not mean permissions have to be shared.
 
-Trong CI, có thể:
-1. Chạy build/test bằng settings chỉ có read credentials.
-2. Lưu artifact đã build thành pipeline artifact nội bộ của CI.
-3. Sau approval, chạy publish job chỉ triển khai output đã được xác minh hoặc tái tạo có kiểm soát.
-4. Dùng settings publisher riêng cho bước deploy.
+In CI, you can:
+1. Run build/test using settings with only read credentials.
+2. Save the built artifact as an internal CI pipeline artifact.
+3. After approval, run the publish job that only deploys the verified output or performs a controlled rebuild.
+4. Use separate publisher settings for the deploy step.
 
-Nếu publish job phải build lại, bảo đảm source commit, toolchain, dependency lock và build inputs giống với lần đã duyệt; ghi lại output digest để đối chiếu.
+If the publish job must rebuild, ensure the source commit, toolchain, dependency lock, and build inputs match the approved run; record the output digest for comparison.
 
-## 5. Cấu hình Gradle: repository resolution và publishing
+## 5. Configuring Gradle: Repository Resolution and Publishing
 
-Gradle có thể khai báo repository cho resolve dependencies và repository đích trong `publishing` riêng. Ví dụ minh họa Kotlin DSL:
+Gradle can declare repositories for dependency resolution and target repositories in `publishing` separately. Illustrative Kotlin DSL example:
 
 ~~~kotlin
 repositories {
@@ -196,23 +196,23 @@ publishing {
 }
 ~~~
 
-Ví dụ trên minh họa hai mục đích và dùng environment providers; tên task/publishing plugin và cú pháp có thể cần điều chỉnh theo project. Không đặt publisher variables trong job build thông thường. Tránh ghi credential vào `build.gradle` hoặc `gradle.properties` được commit.
+The example above illustrates the two purposes and uses environment providers; task/publishing plugin names and syntax may need adjustment for the project. Do not set publisher variables in regular build jobs. Avoid writing credentials into committed `build.gradle` or `gradle.properties`.
 
-## 6. npm: install từ group, publish vào hosted
+## 6. npm: Install from Group, Publish to Hosted
 
-Consumer có thể cấu hình registry group:
+Consumers can configure the group registry:
 
 ~~~ini
 registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-Với package scope riêng, có thể cấu hình registry theo scope nếu tổ chức cần:
+For private scopes, a scoped registry can be configured if required by the organization:
 
 ~~~ini
 @acme:registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-Publish dùng registry hosted, ví dụ qua `publishConfig` hoặc lệnh publish có registry chỉ định:
+Publishing uses the hosted registry, for example via `publishConfig` or a publish command with an explicit registry:
 
 ~~~json
 {
@@ -224,96 +224,96 @@ Publish dùng registry hosted, ví dụ qua `publishConfig` hoặc lệnh publis
 }
 ~~~
 
-npm token/credential phải được gắn đúng registry host/path trong `.npmrc` hoặc được cấp bởi CI secret mechanism. Read token dùng cho group; publish token dùng cho hosted. Đừng dùng một `.npmrc` chứa token publish trong job PR. Kiểm tra cả install và publish vì client có thể gửi metadata request và tarball request tới URL khác nhau.
+npm tokens/credentials must be bound to the correct registry host/path in `.npmrc` or provided by the CI secret mechanism. Read tokens are used for the group; publish tokens are used for hosted. Do not use an `.npmrc` containing a publish token in PR jobs. Test both install and publish because clients may send metadata requests and tarball requests to different URLs.
 
-## 7. Docker: pull và push
+## 7. Docker: Pull and Push
 
-Docker/OCI registry thường tách endpoint hoặc repository permission cho pull và push. Consumer pull từ group/proxy hoặc hosted endpoint được phép; release job push vào Docker hosted registry đã chỉ định.
+Docker/OCI registries typically separate endpoints or repository permissions for pull and push. Consumers pull from an allowed group/proxy or hosted endpoint; release jobs push to the designated Docker hosted registry.
 
-Ví dụ workflow minh họa:
+Illustrative workflow example:
 
 ~~~bash
-# Build/test job: chỉ xác thực bằng identity có quyền pull
+# Build/test job: authenticate only with an identity that has pull permission
 printf '%s' "$DOCKER_READ_PASSWORD" | docker login docker.example.com \\
   --username "$DOCKER_READ_USER" --password-stdin
 docker pull docker.example.com/team/base-image:1.2.0
 
-# Protected release job: credential khác, có quyền push
+# Protected release job: different credential, with push permission
 printf '%s' "$DOCKER_PUBLISH_PASSWORD" | docker login docker.example.com \
   --username "$DOCKER_PUBLISH_USER" --password-stdin
 docker push docker.example.com/team/service:2.8.1
 ~~~
 
-Trong ví dụ, registry host là placeholder và cách định tuyến group/hosted phụ thuộc connector/port hoặc reverse proxy. Không cấp publisher credential vào build job chỉ cần base image. Ưu tiên ghi nhận image digest sau push; tag có thể mutable và không phải bằng chứng nội dung bất biến.
+In the example, the registry host is a placeholder and group/hosted routing depends on connectors/ports or reverse proxies. Do not grant publisher credentials to build jobs that only need base images. Prefer recording the image digest after push; tags can be mutable and are not proof of immutable content.
 
-## 8. NuGet, PyPI, Go và Raw
+## 8. NuGet, PyPI, Go, and Raw
 
-Nguyên tắc tương tự áp dụng cho các hệ sinh thái khác:
+The same principle applies to other ecosystems:
 
-| Format | Cấu hình đọc | Cấu hình publish | Lưu ý |
+| Format | Read Configuration | Publish Configuration | Notes |
 | --- | --- | --- | --- |
-| NuGet | `NuGet.Config` package source trỏ group | `dotnet nuget push`/`nuget push` trỏ hosted | Source/service index v3 không nhất thiết là upload URL |
-| PyPI | `pip index-url` trỏ group | Twine upload endpoint của hosted | URL Simple API khác upload endpoint |
-| Go | `GOPROXY` trỏ group/proxy | REST upload tới Go hosted nếu được hỗ trợ | Go hosted phụ thuộc Nexus version/deployment |
-| Raw | URL path repository được cấp quyền read | Upload vào Raw hosted/path được giao | Tổ chức phải quản lý version/manifest/integrity |
+| NuGet | `NuGet.Config` package source pointing to group | `dotnet nuget push`/`nuget push` pointing to hosted | v3 source/service index is not necessarily the upload URL |
+| PyPI | `pip index-url` pointing to group | Twine upload endpoint of hosted | Simple API URL differs from upload endpoint |
+| Go | `GOPROXY` pointing to group/proxy | REST upload to Go hosted if supported | Go hosted depends on Nexus version/deployment |
+| Raw | Repository path URL granted read permission | Upload to assigned Raw hosted/path | Organization must manage versions/manifests/integrity |
 
-Đừng sao chép endpoint giữa các format. Restore/install và upload/publish là những client operation riêng; kiểm tra URL được Nexus cung cấp và test bằng đúng CLI đang dùng trong pipeline.
+Do not copy endpoints across formats. Restore/install and upload/publish are separate client operations; check the URLs provided by Nexus and test with the exact CLI used in the pipeline.
 
-## 9. Quản lý credential và secret trong pipeline
+## 9. Managing Credentials and Secrets in the Pipeline
 
-Thiết kế credential theo nguyên tắc:
+Design credentials according to these principles:
 
-- **Một identity cho một mục đích:** read dependency không dùng chung publisher.
-- **Phạm vi hẹp:** publisher chỉ ghi vào repository hosted cần thiết; không có quyền delete/admin nếu không yêu cầu.
-- **Thời gian ngắn:** dùng token có hạn hoặc secret injection theo job nếu nền tảng hỗ trợ.
-- **Không xuất hiện trong source/log:** không commit password, không echo settings, không bật HTTP trace có Authorization header.
-- **Rotation/revocation:** có owner, lịch rotate và quy trình thu hồi khi pipeline ngừng dùng hoặc nghi bị lộ.
-- **Tách môi trường:** dev/staging/prod có repository và credential phù hợp; tránh reuse production publisher token trong sandbox.
+- **One identity per purpose:** dependency read does not share the publisher identity.
+- **Narrow scope:** the publisher only writes to the required hosted repository; no delete/admin permissions unless required.
+- **Short-lived:** use expiring tokens or per-job secret injection if supported by the platform.
+- **Absent from source/logs:** do not commit passwords, do not echo settings, do not enable HTTP tracing with Authorization headers.
+- **Rotation/revocation:** have an owner, rotation schedule, and revocation procedure when a pipeline is retired or suspected of compromise.
+- **Environment separation:** dev/staging/prod have appropriate repositories and credentials; avoid reusing production publisher tokens in sandboxes.
 
-Ví dụ shell cấp secret qua biến môi trường và `--password-stdin` tránh đưa Docker password trực tiếp vào argument:
+Shell example providing secrets via environment variables and `--password-stdin` to avoid passing Docker passwords directly in arguments:
 
 ~~~bash
 set -eu
 : "${NEXUS_PUBLISH_USER:?missing publisher user}"
 : "${NEXUS_PUBLISH_PASSWORD:?missing publisher password}"
 
-# Chỉ chạy trong protected publish job.
-# Không in biến hoặc file credential ra log.
+# Run only in the protected publish job.
+# Do not print variables or credential files to logs.
 ~~~
 
-Với Maven/Gradle/npm/NuGet, dùng secret store hoặc tạo file cấu hình tạm với permission phù hợp, rồi xóa sau job. Đảm bảo log/debug không in nội dung file. Nếu có thể, dùng credential provider/token mechanism do công cụ hỗ trợ.
+For Maven/Gradle/npm/NuGet, use a secret store or generate temporary configuration files with appropriate permissions, then delete them after the job. Ensure debug/logs do not print file contents. When possible, use credential providers/token mechanisms supported by the tool.
 
-## 10. Publish bất biến, versioning và promotion
+## 10. Immutable Publishing, Versioning, and Promotion
 
-Artifact release cần có định danh ổn định:
+Release artifacts need stable identifiers:
 
-1. Version release được tạo từ tag/release policy.
-2. Snapshot có thể thay đổi theo policy snapshot; release version nên được giữ bất biến.
-3. Pipeline kiểm tra coordinate/version chưa tồn tại hoặc tuân thủ quy tắc redeploy của repository.
-4. Lưu checksum và metadata build trước hoặc cùng quá trình publish.
-5. Sau publish, đọc lại artifact và so digest với output đã được duyệt.
-6. Chỉ promote/deploy sau khi verification và approval đạt.
+1. Release versions are created from tags/release policy.
+2. Snapshots may change per snapshot policy; release versions should be kept immutable.
+3. The pipeline checks that the coordinate/version does not yet exist or complies with the repository's redeploy rules.
+4. Save checksums and build metadata before or during publishing.
+5. After publishing, read back the artifact and compare its digest against the approved output.
+6. Only promote/deploy after verification and approval pass.
 
-Không bật redeploy hoặc cấp edit/delete rộng chỉ để pipeline retry thuận tiện. Nếu upload thất bại một phần, kiểm tra trạng thái component trước khi chạy lại; một phần asset có thể đã được ghi. Retry phải idempotent hoặc có bước reconciliation.
+Do not enable redeploy or grant broad edit/delete permissions merely to make pipeline retries convenient. If an upload partially fails, check component state before re-running; some assets may already have been written. Retries must be idempotent or include a reconciliation step.
 
-### 10.1. Staging và promotion
+### 10.1. Staging and Promotion
 
-Ở môi trường có staging workflow, pipeline có thể publish vào staging repository, kiểm tra, rồi promote/release theo quy trình Nexus phù hợp. Nexus Repository Maven Plugin hỗ trợ deploy, move và delete package trong staging functionality của các edition/triển khai được tài liệu nêu; plugin và khả năng staging có điều kiện edition/version riêng.
+In environments with a staging workflow, the pipeline can publish to a staging repository, verify, and then promote/release according to the appropriate Nexus process. The Nexus Repository Maven Plugin supports deploying, moving, and deleting packages within the staging functionality of the documented editions/deployments; plugin and staging capabilities have specific edition/version requirements.
 
-Đối với pipeline không dùng staging plugin, có thể dùng repository hosted riêng cho candidate và releases, cùng quy trình kiểm tra/approval rõ ràng. Không coi việc copy file giữa hai URL là promotion an toàn nếu chưa xác minh semantics, metadata và checksum.
+For pipelines not using a staging plugin, separate hosted repositories can be used for candidates and releases along with a clear verification/approval process. Do not treat copying files between two URLs as safe promotion without verifying semantics, metadata, and checksums.
 
-## 11. Verify sau publish
+## 11. Post-Publish Verification
 
-Upload trả HTTP success chỉ là một bước. Release job cần kiểm tra artifact có thể được tiêu thụ theo đúng endpoint:
+An HTTP success response from upload is only one step. The release job needs to verify that the artifact can be consumed from the expected endpoint:
 
-- Component/package/version xuất hiện trong repository dự kiến.
-- Tất cả asset mong muốn đã được publish, không thiếu POM/metadata/signature hoặc package manifest.
-- Download URL qua hosted/group trả đúng nội dung.
-- Digest của nội dung tải lại khớp output đã được xác minh.
-- Client consumer có quyền read và có thể resolve package.
-- Release record lưu repository, coordinate, version, digest, source commit và CI run.
+- The component/package/version appears in the expected repository.
+- All expected assets have been published, with no missing POM/metadata/signature or package manifest.
+- The download URL via hosted/group returns the correct content.
+- The digest of the downloaded content matches the verified output.
+- A consumer client has read access and can resolve the package.
+- The release record stores the repository, coordinates, version, digest, source commit, and CI run.
 
-Ví dụ dùng Search API để xác minh component Maven theo repository và tọa độ (query parameter có thể khác theo format/Nexus version; kiểm tra OpenAPI của instance):
+Example using the Search API to verify a Maven component by repository and coordinates (query parameters may vary by format/Nexus version; check the instance's OpenAPI):
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -325,11 +325,11 @@ curl --fail --silent --show-error \
   --data-urlencode "version=2.8.1"
 ~~~
 
-Search API xác minh component hiện diện; để xác minh file bytes, tải asset và tính hash. Với repository index/cache, có thể cần retry giới hạn nếu metadata chưa sẵn sàng ngay sau publish.
+The Search API verifies component presence; to verify file bytes, download the asset and compute its hash. For repository indexes/caches, bounded retries may be needed if metadata is not immediately ready after publishing.
 
-## 12. Ví dụ pipeline tổng thể
+## 12. End-to-End Pipeline Example
 
-Pipeline dưới đây là pseudocode trung lập với nền tảng CI:
+The pipeline below is CI-platform-agnostic pseudocode:
 
 ~~~yaml
 stages:
@@ -386,123 +386,123 @@ verify:
     - compare-digest-with-build-output
 ~~~
 
-Đây không phải YAML có thể chạy nguyên trạng trên GitHub Actions, GitLab CI, Jenkins hay Azure DevOps; mỗi nền tảng có cú pháp stage, protected environment, secret masking và artifact passing riêng. Dịch các bước sang cú pháp CI đang dùng và kiểm tra rằng job publish không thể được kích hoạt bởi PR không tin cậy.
+This is not YAML that can run verbatim on GitHub Actions, GitLab CI, Jenkins, or Azure DevOps; each platform has its own syntax for stages, protected environments, secret masking, and artifact passing. Translate the steps into your CI's syntax and verify that the publish job cannot be triggered by untrusted PRs.
 
-### 12.1. Artifact transfer giữa các job
+### 12.1. Artifact Transfer Between Jobs
 
-Không nên build một lần để test nhưng build lại nội dung khác để publish mà không có liên kết kiểm chứng. Các mô hình thường dùng:
+Do not build once for testing and build different content for publishing without a verification link. Common models:
 
-- CI artifact store: job build upload output; release job tải đúng pipeline artifact cùng build ID.
-- Rebuild có kiểm soát: release job tái tạo từ commit/tag/toolchain/dependencies đã khóa rồi so digest với artifact đã duyệt.
-- Promotion từ staging: publish candidate, verify, rồi promote cùng component theo cơ chế được hỗ trợ.
+- CI artifact store: the build job uploads outputs; the release job downloads the exact pipeline artifact for the same build ID.
+- Controlled rebuild: the release job rebuilds from the locked commit/tag/toolchain/dependencies and compares the digest against the approved artifact.
+- Promotion from staging: publish the candidate, verify, and promote the same component using a supported mechanism.
 
-Dù chọn mô hình nào, release record phải liên kết source commit, build run, artifact version và digest. Không tin chỉ vào tên file giống nhau.
+Regardless of the model chosen, the release record must link the source commit, build run, artifact version, and digest. Do not rely on matching filenames alone.
 
-## 13. Troubleshooting và failure handling
+## 13. Troubleshooting and Failure Handling
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Build không tải được dependency | Group URL sai, proxy/upstream lỗi, read privilege thiếu | Kiểm tra mirror/source, repository health, 401/403 và TLS |
-| Build được nhưng publish 401 | Publisher credential thiếu/sai/hết hạn | Kiểm tra secret injection, server ID và auth flow |
-| Publish 403 | Identity hợp lệ nhưng thiếu add/deploy privilege | Xác minh role và hosted repository target |
-| Publish 404 | Sai URL, repository name hoặc context path | Lấy URL publish từ Nexus UI/API và kiểm tra reverse proxy |
-| Publish vào group/proxy bị từ chối | Chọn sai endpoint | Dùng hosted repository được chỉ định cho publish |
-| Maven deploy không dùng credential | `distributionManagement` ID không khớp `settings.xml` server ID | So khớp ID chính xác |
-| npm install được, publish lỗi | Read token dùng thay publisher token hoặc registry sai | Tách `.npmrc`/token và hosted target |
-| Docker pull được, push lỗi | Chỉ có pull/read privilege hoặc push endpoint sai | Kiểm tra hosted registry, bearer flow và publisher role |
-| CI read token có thể publish | Role/group thừa quyền hoặc secret bị dùng nhầm | Thu hồi/rotate token, rà group membership và pipeline scope |
-| Publish thành công nhưng consumer không resolve | Thiếu metadata/asset, group chưa chứa hosted hoặc client cache | Kiểm tra component/asset và restore qua group |
-| Retry tạo version trùng hoặc overwrite | Pipeline không idempotent/repository cho phép redeploy | Kiểm tra trạng thái trước retry; giữ release immutable |
-| Job publish không tìm thấy output | Artifact không được chuyển giữa job hoặc path khác | Dùng CI artifact transfer và xác minh digest |
+| Build cannot download dependencies | Wrong group URL, proxy/upstream error, missing read privilege | Check mirror/source, repository health, 401/403, and TLS |
+| Build succeeds but publish returns 401 | Publisher credential missing/wrong/expired | Check secret injection, server ID, and auth flow |
+| Publish returns 403 | Valid identity but missing add/deploy privilege | Verify role and hosted repository target |
+| Publish returns 404 | Wrong URL, repository name, or context path | Get publish URL from Nexus UI/API and check reverse proxy |
+| Publish to group/proxy rejected | Wrong endpoint selected | Use the hosted repository designated for publishing |
+| Maven deploy does not use credentials | `distributionManagement` ID does not match `settings.xml` server ID | Match IDs exactly |
+| npm install works, publish fails | Read token used instead of publisher token or wrong registry | Separate `.npmrc`/token and hosted target |
+| Docker pull works, push fails | Only pull/read privilege or wrong push endpoint | Check hosted registry, bearer flow, and publisher role |
+| CI read token can publish | Excessive role/group permissions or wrong secret used | Revoke/rotate token, audit group membership and pipeline scope |
+| Publish succeeds but consumer cannot resolve | Missing metadata/asset, group does not include hosted, or client cache | Check component/assets and restore via group |
+| Retry creates duplicate version or overwrites | Non-idempotent pipeline / repository allows redeploy | Check state before retry; keep releases immutable |
+| Publish job cannot find output | Artifact not transferred between jobs or different path | Use CI artifact transfer and verify digest |
 
-### 13.1. Quy trình xử lý
+### 13.1. Resolution Procedure
 
-1. Ghi CI run ID, commit, package coordinate/version và repository URL.
-2. Xác định lỗi xảy ra ở resolve, build, upload hay readback.
-3. Xác minh identity thật của từng job; không chia sẻ token trong log.
-4. Kiểm tra endpoint đọc và endpoint ghi có bị dùng nhầm không.
-5. Kiểm tra privilege theo hosted/group, format và action.
-6. Trước retry publish, tìm component/asset đã ghi một phần.
-7. Sau khi sửa, chạy build bằng read identity và publish bằng publisher identity riêng.
-8. Verify readback và checksum trước khi cho phép deploy/promote.
+1. Record the CI run ID, commit, package coordinate/version, and repository URL.
+2. Identify whether the failure occurred during resolve, build, upload, or readback.
+3. Verify the actual identity of each job; do not share tokens in logs.
+4. Check whether read and write endpoints were mixed up.
+5. Check privileges by hosted/group, format, and action.
+6. Before retrying publish, search for partially written components/assets.
+7. After fixing, run the build with the read identity and publish with the separate publisher identity.
+8. Verify readback and checksum before allowing deploy/promote.
 
-Không chữa lỗi 403 bằng cách cấp quyền admin hoặc wildcard. Không đưa publisher secret vào PR để “thử nhanh”.
+Do not fix 403 errors by granting admin permissions or wildcards. Do not put publisher secrets into a PR for a "quick test".
 
-## 14. Bài thực hành: tách dependency restore và release publish
+## 14. Lab Exercise: Separating Dependency Restore and Release Publish
 
-**Bối cảnh:** Dự án `payment-api` dùng Maven. Nexus có `maven-public` group, `maven-releases` hosted và `maven-snapshots` hosted. CI hiện dùng một tài khoản có cả read và write cho mọi repository.
+**Scenario:** Project `payment-api` uses Maven. Nexus has the `maven-public` group, `maven-releases` hosted, and `maven-snapshots` hosted. CI currently uses a single account with both read and write permissions for all repositories.
 
-### Nhiệm vụ A — thiết kế lại quyền
-1. Tạo service account `ci-dependency-reader` chỉ có browse/read trên `maven-public`.
-2. Tạo `ci-release-publisher` chỉ có quyền deploy vào `maven-releases`.
-3. Nếu có snapshot pipeline, tạo identity/role riêng cho `maven-snapshots`.
-4. Xác nhận build/test job không nhận publisher secret.
-5. Xác nhận pull request từ fork không được truy cập release secret.
+### Task A — Redesign Permissions
+1. Create service account `ci-dependency-reader` with only browse/read on `maven-public`.
+2. Create `ci-release-publisher` with only deploy permission to `maven-releases`.
+3. If there is a snapshot pipeline, create a separate identity/role for `maven-snapshots`.
+4. Verify build/test jobs do not receive publisher secrets.
+5. Verify pull requests from forks cannot access release secrets.
 
-### Nhiệm vụ B — cấu hình Maven
-1. Cấu hình mirror `maven-public` trong settings dùng bởi build job.
-2. Khai báo `distributionManagement` với URL hosted releases/snapshots.
-3. Kiểm tra server ID khớp repository ID trong Maven settings.
-4. Tạo settings publisher tạm trong protected release job.
-5. Không commit credential hoặc in settings ra log.
+### Task B — Configure Maven
+1. Configure the `maven-public` mirror in the settings used by the build job.
+2. Declare `distributionManagement` with hosted releases/snapshots URLs.
+3. Check that server IDs match repository IDs in Maven settings.
+4. Generate temporary publisher settings in the protected release job.
+5. Do not commit credentials or print settings to logs.
 
-### Nhiệm vụ C — chạy pipeline và xác minh
-1. Chạy PR/build với read identity; xác nhận resolve dependency thành công.
-2. Thử publish bằng read identity và xác nhận bị từ chối.
-3. Chạy release tag qua protected job với publisher identity.
-4. Search component/version trên `maven-releases`.
-5. Tải lại JAR/POM, so SHA-256 với build output.
-6. Dùng `maven-public` để thực hiện một consumer resolve sạch.
-7. Ghi build ID, commit SHA, GAV, digest và kết quả approval vào release record.
+### Task C — Run the Pipeline and Verify
+1. Run PR/build with the read identity; confirm dependency resolution succeeds.
+2. Attempt to publish with the read identity and confirm it is denied.
+3. Run a release tag through the protected job with the publisher identity.
+4. Search for the component/version on `maven-releases`.
+5. Re-download the JAR/POM and compare SHA-256 against the build output.
+6. Use `maven-public` to perform a clean consumer resolve.
+7. Record the build ID, commit SHA, GAV, digest, and approval result in the release record.
 
-### Nhiệm vụ D — kiểm thử lỗi
-- Đổi repository ID trong settings để quan sát lỗi credential mapping.
-- Dùng publisher identity với hosted repository ngoài phạm vi và xác nhận bị từ chối.
-- Mô phỏng artifact thiếu POM hoặc output transfer lỗi giữa job.
-- Thực hiện retry sau upload một phần và kiểm tra không ghi đè release.
-- Xác nhận log không chứa password, token hoặc Authorization header.
+### Task D — Failure Testing
+- Change the repository ID in settings to observe a credential mapping error.
+- Use the publisher identity against an out-of-scope hosted repository and confirm it is denied.
+- Simulate a missing POM artifact or failed output transfer between jobs.
+- Perform a retry after a partial upload and verify the release is not overwritten.
+- Confirm logs do not contain passwords, tokens, or Authorization headers.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Nexus topology | Group, proxy và hosted repository |
+| Nexus topology | Group, proxy, and hosted repositories |
 | Read identity | Owner, role, repository scope |
 | Publisher identity | Owner, hosted target, expiry/rotation |
 | Client config | Maven mirror, distributionManagement, server ID |
 | CI stages | Resolve, build, test, approve, publish, verify |
-| Secret scope | Job/environment được phép nhận publisher secret |
-| Positive tests | Dependency resolve, publish hợp lệ, readback |
-| Negative tests | Read-only publish bị từ chối; publish sai hosted bị từ chối |
+| Secret scope | Jobs/environments permitted to receive publisher secret |
+| Positive tests | Dependency resolve, valid publish, readback |
+| Negative tests | Read-only publish denied; wrong hosted publish denied |
 | Artifact evidence | Coordinate/version, asset list, SHA-256 |
-| Traceability | Commit, pipeline ID, approval và release record |
+| Traceability | Commit, pipeline ID, approval, and release record |
 
-### Câu hỏi tự đánh giá
-1. Vì sao dependency resolution và artifact publication cần identity khác nhau?
-2. Hosted, proxy và group đảm nhận vai trò gì trong pipeline?
-3. Vì sao không deploy Maven artifact vào group endpoint?
-4. `mirrors` và `distributionManagement` giải quyết hai việc nào?
-5. Vì sao Maven `server/id` phải khớp repository ID?
-6. `mvn deploy` có thể thực hiện những phase nào trước upload?
-7. Vì sao pull request không tin cậy không được nhận publisher secret?
-8. npm read token và publish token cần gắn với endpoint nào?
-9. Vì sao Docker pull thành công không chứng minh push được phép?
-10. Làm thế nào đảm bảo artifact test chính là artifact được publish?
-11. Readback verification cần kiểm tra những gì ngoài HTTP success?
-12. Retry publish cần bảo vệ release immutable ra sao?
+### Self-Assessment Questions
+1. Why do dependency resolution and artifact publication need different identities?
+2. What roles do hosted, proxy, and group repositories play in a pipeline?
+3. Why should Maven artifacts not be deployed to a group endpoint?
+4. Which two problems do `mirrors` and `distributionManagement` solve?
+5. Why must Maven `server/id` match the repository ID?
+6. Which phases can `mvn deploy` execute before uploading?
+7. Why must untrusted pull requests not receive publisher secrets?
+8. Which endpoints should npm read tokens and publish tokens be bound to?
+9. Why does a successful Docker pull not prove push is permitted?
+10. How do you ensure the tested artifact is the exact artifact published?
+11. What must readback verification check beyond HTTP success?
+12. How must publish retries protect immutable releases?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Tải dependency là quyền đọc; xuất bản là quyền ghi.** Tách endpoint, identity và stage để giảm phạm vi ảnh hưởng khi build job bị xâm nhập.
-- Consumer thường resolve qua group/proxy; publisher deploy vào hosted được giao. Không coi endpoint đọc là endpoint ghi.
-- Với Maven, mirror trong settings phục vụ resolution; `distributionManagement` chỉ đích deploy; server ID phải khớp để lấy đúng credential.
-- Tách read-only credential khỏi publisher secret. PR/fork và job chạy mã không tin cậy không được nhận credential publish.
-- Test, scan và approval phải hoàn tất trước protected publish job; chỉ cấp publisher secret trong phạm vi job cần thiết.
-- Sau publish, search component/asset, tải lại artifact và so digest; upload HTTP success chưa đủ làm bằng chứng release đúng.
-- Giữ release immutable, xử lý retry có reconciliation, lưu commit/build ID/version/digest và audit record để truy vết.
-- Tùy format, URL restore/pull và upload/push khác nhau; xác nhận endpoint, privilege và client flow trên Nexus instance thực tế.
+- **Downloading dependencies is a read permission; publishing is a write permission.** Separate endpoints, identities, and stages to reduce the blast radius if a build job is compromised.
+- Consumers normally resolve via group/proxy; publishers deploy to an assigned hosted repository. Do not treat a read endpoint as a write endpoint.
+- For Maven, mirrors in settings serve resolution; `distributionManagement` specifies the deploy target; server IDs must match to pick up the right credentials.
+- Separate read-only credentials from publisher secrets. PRs/forks and jobs running untrusted code must not receive publish credentials.
+- Tests, scans, and approvals must complete before the protected publish job; inject publisher secrets only within the required job scope.
+- After publishing, search for components/assets, re-download artifacts, and compare digests; HTTP upload success alone is not proof of a valid release.
+- Keep releases immutable, handle retries with reconciliation, and store commit/build ID/version/digest and audit records for traceability.
+- Depending on format, restore/pull and upload/push URLs differ; verify endpoints, privileges, and client flows on the actual Nexus instance.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html)
 - [Sonatype — Nexus Repository Maven Plugin](https://help.sonatype.com/en/nexus-repository-maven-plugin.html)

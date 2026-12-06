@@ -1,16 +1,16 @@
-# Ánh xạ một-một với khóa chính chia sẻ trong JPA
+# Mapping One-to-One Relationships with Shared Primary Keys in JPA
 
-Trong Jakarta Persistence (JPA), quan hệ **một-một (one-to-one)** mô tả việc một entity liên kết với tối đa một entity khác. Một cách thiết kế đặc biệt là **khóa chính chia sẻ (shared primary key)**: khóa chính của entity phụ đồng thời là **khóa ngoại** tham chiếu đến khóa chính của entity chính.
+In Jakarta Persistence (JPA), a **one-to-one** relationship describes an entity associating with at most one other entity. A specialized design pattern is the **shared primary key**: the primary key of the child entity is simultaneously a **foreign key** referencing the primary key of the principal entity.
 
-Ví dụ, hệ thống quản lý người dùng lưu tài khoản ở bảng `app_users` và thông tin hồ sơ mở rộng ở bảng `user_profiles`. Mỗi hồ sơ thuộc đúng một tài khoản, mỗi tài khoản có tối đa một hồ sơ. Với shared primary key, một hồ sơ không có khóa `profile_id` độc lập: giá trị `user_profiles.user_id` vừa là **PRIMARY KEY**, vừa là **FOREIGN KEY** tới `app_users.id`.
+For example, a user management system stores accounts in the `app_users` table and extended profile information in the `user_profiles` table. Each profile belongs to exactly one account, and each account has at most one profile. With a shared primary key, a profile does not have an independent `profile_id` key: the value `user_profiles.user_id` serves as both **PRIMARY KEY** and **FOREIGN KEY** to `app_users.id`.
 
-Trong JPA, lựa chọn thường dùng và rõ ràng nhất cho kiểu ánh xạ này là kết hợp **`@OneToOne` + `@MapsId`** trên phía phụ thuộc. Nó cho phép JPA sử dụng định danh của entity chính làm định danh của entity phụ, thay vì phải tự quản lý hai bộ khóa.
+In JPA, the most common and explicit option for this kind of mapping is combining **`@OneToOne` + `@MapsId`** on the dependent side. It allows JPA to use the principal entity's identifier as the dependent entity's identifier, instead of manually managing two sets of keys.
 
-Bài học trình bày cấu trúc quan hệ, cách thiết kế hai entity, vòng đời tạo/đọc/xóa, quan hệ một chiều và hai chiều, những khác biệt với quan hệ một-một dùng khóa ngoại riêng, cùng các lỗi thường gặp.
+This lesson covers the relationship structure, how to design both entities, the create/read/delete lifecycle, unidirectional and bidirectional relationships, differences from one-to-one relationships using a separate foreign key, and common pitfalls.
 
-## 1. Shared primary key là gì?
+## 1. What Is a Shared Primary Key?
 
-Giả sử mỗi người dùng có một bản ghi tài khoản và có thể có thêm hồ sơ:
+Suppose every user has an account record and may optionally have a profile:
 
 ~~~text
         app_users                          user_profiles
@@ -26,27 +26,27 @@ Giả sử mỗi người dùng có một bản ghi tài khoản và có thể c
              +--------- profile.user ---------------+
 ~~~
 
-Các ràng buộc được hiểu như sau:
+The constraints are interpreted as follows:
 
-- `app_users.id` là khóa chính của tài khoản.
-- `user_profiles.user_id` là khóa chính của hồ sơ, đồng thời là khóa ngoại tới `app_users.id`.
-- Một `user_id` không thể xuất hiện hai lần trong bảng hồ sơ vì có ràng buộc PRIMARY KEY.
-- Hồ sơ không thể tham chiếu tới tài khoản không tồn tại nếu FOREIGN KEY được thực thi.
-- Một tài khoản **có thể chưa có hồ sơ**: khóa ngoại từ bảng hồ sơ sang bảng tài khoản không buộc mọi tài khoản phải có dòng hồ sơ.
+- `app_users.id` is the account's primary key.
+- `user_profiles.user_id` is the profile's primary key and simultaneously a foreign key to `app_users.id`.
+- A `user_id` cannot appear twice in the profiles table due to the PRIMARY KEY constraint.
+- A profile cannot reference a non-existent account if the FOREIGN KEY is enforced.
+- An account **may not have a profile yet**: the foreign key from the profile table to the account table does not force every account to have a profile row.
 
-Dữ liệu minh họa:
+Illustrative data:
 
 | `app_users.id` | `email` | `user_profiles.user_id` | `display_name` |
 | ---: | --- | ---: | --- |
 | 101 | an@example.test | 101 | An |
 | 102 | binh@example.test | 102 | Bình |
-| 103 | chi@example.test | *(không có hồ sơ)* | *(không có)* |
+| 103 | chi@example.test | *(no profile)* | *(none)* |
 
-Với user 101, cả hai entity có cùng giá trị định danh `101`, nhưng **chúng vẫn là hai entity thuộc hai bảng khác nhau**, có kiểu Java và vòng đời persistence riêng. “Chia sẻ khóa” không có nghĩa hai object Java là cùng một instance hay cùng một persistence context entry.
+For user 101, both entities share the identifier value `101`, yet **they remain two distinct entities belonging to two separate tables**, with their own Java types and persistence lifecycles. "Sharing a key" does not mean the two Java objects are the same instance or the same persistence context entry.
 
-### 1.1. SQL minh họa
+### 1.1. Illustrative SQL
 
-Ví dụ schema PostgreSQL:
+Example PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE app_users (
@@ -64,26 +64,26 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-Điểm quyết định là **một cột duy nhất `user_id`** của `user_profiles` đảm nhận cả hai vai trò. Không có `id BIGINT GENERATED ...` riêng trong bảng `user_profiles`.
+The defining point is that **a single column `user_id`** in `user_profiles` performs both roles. There is no separate `id BIGINT GENERATED ...` in the `user_profiles` table.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~sql
 INSERT INTO app_users (email)
 VALUES ('an@example.test');
 
--- Giả sử tài khoản vừa tạo có id = 101.
+-- Suppose the newly created account receives id = 101.
 INSERT INTO user_profiles (user_id, display_name, biography)
-VALUES (101, 'An', 'Yêu thích công nghệ');
+VALUES (101, 'An', 'Loves technology');
 ~~~
 
-SQL trên minh họa nguyên tắc: chỉ tạo hồ sơ **sau khi** đã có tài khoản và biết ID của tài khoản. Khi dùng JPA với `@MapsId` và cascade phù hợp, provider có thể thực hiện việc sắp xếp này.
+The SQL above illustrates the principle: a profile is created only **after** the account exists and its ID is known. When using JPA with `@MapsId` and appropriate cascades, the provider can handle this ordering.
 
-## 2. So sánh với one-to-one có khóa ngoại riêng
+## 2. Comparison with One-to-One Using a Separate Foreign Key
 
-Cùng một quan hệ nghiệp vụ có thể được ánh xạ bằng hai cách thiết kế database.
+The same business relationship can be mapped using two database designs.
 
-### 2.1. Khóa ngoại riêng
+### 2.1. Separate Foreign Key
 
 ~~~sql
 CREATE TABLE user_profiles (
@@ -94,9 +94,9 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-Một profile có ID riêng `id`, còn `user_id` chỉ đóng vai trò foreign key. Ràng buộc `UNIQUE(user_id)` giới hạn tối đa một profile cho một user.
+A profile has its own ID `id`, while `user_id` only acts as a foreign key. The `UNIQUE(user_id)` constraint limits each user to at most one profile.
 
-### 2.2. Khóa chính chia sẻ
+### 2.2. Shared Primary Key
 
 ~~~sql
 CREATE TABLE user_profiles (
@@ -106,25 +106,25 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-Khóa riêng `id` không còn cần thiết; định danh hồ sơ chính là định danh user được liên kết.
+A separate `id` key is no longer needed; the profile's identifier is simply the linked user's identifier.
 
-| Tiêu chí | One-to-one có FK riêng | One-to-one dùng shared PK |
+| Criterion | One-to-One with Separate FK | One-to-One Using Shared PK |
 | --- | --- | --- |
-| Khóa chính của hồ sơ | `id` riêng | `user_id`, lấy từ khóa cha |
-| Khóa ngoại | `user_id` | Chính `user_id` đó |
-| Cần `UNIQUE(user_id)` riêng? | Có, để cưỡng chế tối đa một hồ sơ/user | Không, PRIMARY KEY đã bảo đảm unique |
-| Vòng đời ID của hồ sơ | Có thể độc lập với user | Phụ thuộc định danh của user |
-| Có thể chuyển hồ sơ sang user khác? | Có thể cập nhật FK nếu nghiệp vụ cho phép | Thay user đồng nghĩa đổi PK, thường không làm trực tiếp |
-| Ánh xạ JPA phổ biến | `@OneToOne` + `@JoinColumn(unique=true)` | `@OneToOne` + `@MapsId` |
-| Phù hợp | Hồ sơ có định danh/đời sống riêng | Hồ sơ là phần mở rộng một-một của chính user |
+| Profile primary key | Separate `id` | `user_id`, derived from parent key |
+| Foreign key | `user_id` | That same `user_id` |
+| Separate `UNIQUE(user_id)` needed? | Yes, to enforce at most one profile/user | No, PRIMARY KEY already guarantees uniqueness |
+| Lifecycle of profile ID | Can be independent of user | Dependent on user's identifier |
+| Can profile be transferred to another user? | Can update FK if business rules allow | Changing user means changing PK, generally not done directly |
+| Common JPA mapping | `@OneToOne` + `@JoinColumn(unique=true)` | `@OneToOne` + `@MapsId` |
+| Best suited for | Profile has its own identity/lifecycle | Profile is a one-to-one extension of the user itself |
 
-**Shared PK phù hợp khi định danh của entity phụ có ý nghĩa hoàn toàn phụ thuộc entity chính.** Nếu entity phụ cần được chuyển giữa các entity chính hoặc phải có ID độc lập, khóa ngoại riêng thường dễ thích ứng hơn.
+**Shared PK fits when the dependent entity's identity depends entirely on the principal entity.** If the dependent entity needs to be transferred between principal entities or must have an independent ID, a separate foreign key is usually easier to adapt.
 
-## 3. Mô hình entity với @MapsId
+## 3. Entity Model with @MapsId
 
-Ví dụ dùng Java 17+ và Jakarta Persistence 3.x, với các class ở package `com.example.shop.domain`. Cách tiếp cận này cũng có trong JPA 2.x, nhưng các phiên bản cũ dùng import `javax.persistence.*` thay vì `jakarta.persistence.*`.
+The examples use Java 17+ and Jakarta Persistence 3.x, with classes in package `com.example.shop.domain`. This approach also exists in JPA 2.x, though older versions use `javax.persistence.*` imports instead of `jakarta.persistence.*`.
 
-### 3.1. Entity chính: AppUser
+### 3.1. Principal Entity: AppUser
 
 ~~~java
 package com.example.shop.domain;
@@ -159,7 +159,7 @@ public class AppUser {
     private UserProfile profile;
 
     protected AppUser() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public AppUser(String email) {
@@ -192,13 +192,13 @@ public class AppUser {
 }
 ~~~
 
-Ở đây, `AppUser` là **entity chính**, có ID sinh bằng `IDENTITY`. Thuộc tính `profile` là phía **inverse** của quan hệ hai chiều, được đánh dấu `mappedBy = "user"`.
+Here, `AppUser` is the **principal entity**, with an ID generated by `IDENTITY`. The `profile` property is the **inverse** side of the bidirectional relationship, marked `mappedBy = "user"`.
 
-`mappedBy` phải tham chiếu **tên trường liên kết ở entity còn lại** (là `UserProfile.user`), không phải tên cột `user_id` trong database. Vì là phía inverse, `AppUser.profile` **không khai báo `@JoinColumn`** để quản lý khóa ngoại.
+`mappedBy` must reference the **association field name on the other entity** (`UserProfile.user`), not the `user_id` column name in the database. Because it is the inverse side, `AppUser.profile` **does not declare `@JoinColumn`** to manage the foreign key.
 
-`cascade = CascadeType.PERSIST` cho phép gọi `em.persist(user)` và đồng thời persist hồ sơ mới được gắn vào user. Ở ví dụ này, chúng ta chủ động chỉ cascade PERSIST để các thao tác xóa và cập nhật có ranh giới riêng; `CascadeType.ALL` không phải lựa chọn bắt buộc cho mọi quan hệ một-một.
+`cascade = CascadeType.PERSIST` allows calling `em.persist(user)` and simultaneously persisting the newly attached profile. In this example, we intentionally cascade only PERSIST so that delete and update operations have separate boundaries; `CascadeType.ALL` is not a mandatory choice for every one-to-one relationship.
 
-### 3.2. Entity phụ: UserProfile
+### 3.2. Dependent Entity: UserProfile
 
 ~~~java
 package com.example.shop.domain;
@@ -237,7 +237,7 @@ public class UserProfile {
     private String biography;
 
     protected UserProfile() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public UserProfile(String displayName, String biography) {
@@ -273,26 +273,26 @@ public class UserProfile {
 }
 ~~~
 
-Đây là **phía owning** của quan hệ: `UserProfile.user` có `@JoinColumn` và chịu trách nhiệm biểu diễn khóa ngoại trong DB. Cũng chính trường đó được gắn `@MapsId` để ràng buộc khóa của profile với khóa user.
+This is the **owning side** of the relationship: `UserProfile.user` has `@JoinColumn` and is responsible for representing the foreign key in the DB. That same field is annotated with `@MapsId` to bind the profile's key to the user's key.
 
-### 3.3. Ý nghĩa từng annotation trên UserProfile
+### 3.3. Meaning of Each Annotation on UserProfile
 
-| Annotation/field | Vai trò |
+| Annotation/Field | Role |
 | --- | --- |
-| `@Id private Long id` | Đây vẫn là khóa chính của entity `UserProfile` |
-| `@Column(name="user_id")` trên `id` | Thể hiện khóa chính của profile nằm tại cột `user_id` |
-| `@OneToOne(optional=false)` trên `user` | Mỗi profile phải có một user tham chiếu; không thể có profile hợp lệ không có cha |
-| `@JoinColumn(name="user_id", referencedColumnName="id")` | Cột `user_profiles.user_id` tham chiếu `app_users.id` |
-| `@MapsId` | Giá trị khóa chính `UserProfile.id` được suy ra từ ID của `UserProfile.user` |
-| Không có `@GeneratedValue` ở profile | Profile không tự sinh ID bằng sequence/identity riêng |
-| `@OneToOne(mappedBy="user")` ở AppUser | Định nghĩa chiều truy cập ngược; không sở hữu FK |
-| `cascade = PERSIST` ở AppUser | Cho phép tạo profile cùng user qua thao tác persist trên cha |
+| `@Id private Long id` | Still the primary key of the `UserProfile` entity |
+| `@Column(name="user_id")` on `id` | Indicates the profile's primary key resides in column `user_id` |
+| `@OneToOne(optional=false)` on `user` | Every profile must reference a user; a valid profile cannot exist without a parent |
+| `@JoinColumn(name="user_id", referencedColumnName="id")` | Column `user_profiles.user_id` references `app_users.id` |
+| `@MapsId` | The primary key value `UserProfile.id` is derived from the ID of `UserProfile.user` |
+| No `@GeneratedValue` on profile | Profile does not generate its own ID via a separate sequence/identity |
+| `@OneToOne(mappedBy="user")` on AppUser | Defines the reverse navigation direction; does not own the FK |
+| `cascade = PERSIST` on AppUser | Allows creating the profile together with the user by persisting the parent |
 
-**Không tạo thêm `@GeneratedValue` cho `UserProfile.id`.** Hai generator độc lập có thể sinh ra hai số khác nhau, làm mất ý nghĩa chia sẻ định danh. Với `@MapsId`, JPA provider đồng bộ ID của entity phụ từ đối tượng cha được tham chiếu.
+**Do not add `@GeneratedValue` to `UserProfile.id`.** Two independent generators could produce two different numbers, defeating the purpose of sharing an identifier. With `@MapsId`, the JPA provider synchronizes the dependent entity's ID from the referenced parent object.
 
-### 3.4. @MapsId không có tham số nghĩa là gì?
+### 3.4. What Does `@MapsId` Without Arguments Mean?
 
-Trong ví dụ này, khóa của `UserProfile` chỉ gồm một `Long`, và toàn bộ khóa đó được mượn từ `AppUser.id`. Vì vậy chỉ cần:
+In this example, `UserProfile`'s key consists of a single `Long`, and that entire key is borrowed from `AppUser.id`. Therefore, you only need:
 
 ~~~java
 @MapsId
@@ -301,13 +301,13 @@ Trong ví dụ này, khóa của `UserProfile` chỉ gồm một `Long`, và to�
 private AppUser user;
 ~~~
 
-`@MapsId` **không đối số** được dùng khi association cung cấp **toàn bộ khóa** của entity phụ.
+`@MapsId` **with no arguments** is used when the association supplies the **entire key** of the dependent entity.
 
-Với một khóa ghép `@EmbeddedId` mà chỉ **một thành phần** được lấy từ entity khác, JPA có thể dùng `@MapsId("tenThanhPhan")`. Đây là trường hợp derived identity phức tạp hơn, không phải cú pháp bắt buộc cho shared PK đơn giản.
+With a composite key `@EmbeddedId` where only **one component** is taken from another entity, JPA can use `@MapsId("componentName")`. That is a more complex derived identity case, not required syntax for a simple shared PK.
 
-## 4. Trình tự tạo dữ liệu: một ID cho hai entity
+## 4. Data Creation Sequence: One ID for Two Entities
 
-Giả sử đã có `EntityManagerFactory emf` với persistence unit được cấu hình theo `RESOURCE_LOCAL`.
+Suppose an `EntityManagerFactory emf` is available with a `RESOURCE_LOCAL` persistence unit.
 
 ~~~java
 import com.example.shop.domain.AppUser;
@@ -322,11 +322,11 @@ try {
 
     AppUser user = new AppUser("an@example.test");
     UserProfile profile =
-        new UserProfile("An", "Kỹ sư phần mềm");
+        new UserProfile("An", "Software Engineer");
 
     user.attachProfile(profile);
 
-    // CascadeType.PERSIST sẽ persist cả profile.
+    // CascadeType.PERSIST will also persist profile.
     em.persist(user);
 
     em.flush();
@@ -349,55 +349,55 @@ try {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `new AppUser(...)` tạo user mới, chưa có ID từ database.
-2. `new UserProfile(...)` tạo profile mới, cũng chưa có ID.
-3. `user.attachProfile(profile)` thiết lập **cả hai phía của quan hệ trong Java**: `user.profile` và `profile.user`.
-4. `em.persist(user)` đưa user vào trạng thái managed; `CascadeType.PERSIST` áp dụng tới profile.
-5. Provider lấy ID của user từ cơ chế `IDENTITY`, rồi dùng ID đó cho profile theo `@MapsId`.
-6. Sau `flush()` thành công, hai ID khớp nhau; transaction `commit()` hoàn tất thay đổi.
+1. `new AppUser(...)` creates a new user without a database ID yet.
+2. `new UserProfile(...)` creates a new profile, also without an ID yet.
+3. `user.attachProfile(profile)` sets **both sides of the relationship in Java**: `user.profile` and `profile.user`.
+4. `em.persist(user)` moves user into the managed state; `CascadeType.PERSIST` applies to profile.
+5. The provider obtains the user's ID via the `IDENTITY` mechanism, then uses that ID for profile per `@MapsId`.
+6. After a successful `flush()`, both IDs match; transaction `commit()` finalizes the changes.
 
-SQL minh họa về mặt phụ thuộc:
+SQL illustrating the dependency order:
 
 ~~~sql
 INSERT INTO app_users (email)
 VALUES ('an@example.test');
--- DB cấp id của user, ví dụ 101.
+-- DB allocates user's id, e.g., 101.
 
 INSERT INTO user_profiles (user_id, display_name, biography)
-VALUES (101, 'An', 'Kỹ sư phần mềm');
+VALUES (101, 'An', 'Software Engineer');
 ~~~
 
-**Không suy luận rằng cả hai lệnh SQL luôn chạy đúng lúc gọi `persist()`.** Với `IDENTITY`, provider thường cần INSERT cha để lấy ID, nhưng thứ tự flush và thời điểm lấy khóa là chi tiết do provider điều phối phù hợp với ràng buộc. Điều có ý nghĩa là sau khi transaction thành công, child ID phải trùng parent ID.
+**Do not infer that both SQL statements always execute at the exact moment `persist()` is called.** With `IDENTITY`, the provider often needs to INSERT the parent to obtain its ID, but flush ordering and key retrieval timing are coordinated by the provider in accordance with constraints. What matters is that once the transaction succeeds, the child ID matches the parent ID.
 
-Nếu không cấu hình cascade, ứng dụng cần chủ động persist cả hai entity trong transaction hợp lệ. Ví dụ:
+If cascade is not configured, the application must explicitly persist both entities within a valid transaction. For example:
 
 ~~~java
 em.persist(user);
 em.persist(profile);
 ~~~
 
-Nhưng trước đó vẫn cần thiết lập `profile.user`, vì chỉ đặt giá trị `profile.id` mà không đặt quan hệ owning side sẽ không tạo đầy đủ một derived identity hợp lệ.
+Even then, `profile.user` must be set beforehand, because merely setting `profile.id` without setting the owning-side relationship will not establish a complete valid derived identity.
 
-### 4.1. Vì sao phải đồng bộ cả hai phía trong Java?
+### 4.1. Why Must Both Sides Be Synchronized in Java?
 
-JPA quan hệ hai chiều có **owning side** và **inverse side**. Ở cấu hình này, owning side là `UserProfile.user`. Nếu code chỉ gán:
+Bidirectional JPA relationships have an **owning side** and an **inverse side**. In this configuration, the owning side is `UserProfile.user`. If code only assigns:
 
 ~~~java
-// Ý tưởng sai: chỉ cập nhật quan hệ phía inverse.
+// Wrong idea: updating only the inverse side.
 // user.profile = profile;
 ~~~
 
-mà `profile.user` vẫn `null`, provider thiếu dữ liệu cần thiết để lấy shared ID và khóa ngoại cho profile.
+while `profile.user` remains `null`, the provider lacks the data needed to derive the shared ID and foreign key for the profile.
 
-Ngược lại, chỉ gán `profile.user = user` có thể đủ để mapping DB xác định FK, nhưng `user.getProfile()` ở object graph trong cùng phiên làm việc có thể không phản ánh quan hệ mới. Phương thức tiện ích `attachProfile(...)` giúp giữ cả hai chiều nhất quán trong bộ nhớ.
+Conversely, setting only `profile.user = user` may suffice for the DB mapping to determine the FK, but `user.getProfile()` in the object graph during the same session may not reflect the new relationship. The convenience method `attachProfile(...)` keeps both directions consistent in memory.
 
-Một quy tắc hữu ích: **quan hệ owning side quyết định ghi FK**, còn helper method đảm bảo **trạng thái Java hai chiều** nhất quán.
+A useful rule: **the owning-side relationship determines FK writes**, while helper methods ensure **bidirectional Java state** remains consistent.
 
-## 5. Đọc dữ liệu qua ID chia sẻ
+## 5. Reading Data via the Shared ID
 
-Do `UserProfile.id` có cùng kiểu và giá trị với `AppUser.id`, khi đã biết user ID có thể tìm trực tiếp profile:
+Because `UserProfile.id` has the same type and value as `AppUser.id`, once the user ID is known, the profile can be looked up directly:
 
 ~~~java
 Long userId = 101L;
@@ -410,9 +410,9 @@ if (profile != null) {
 }
 ~~~
 
-Hai lệnh `find` tìm **hai loại entity khác nhau** bằng cùng giá trị khóa. Persistence context vẫn quản lý chúng riêng theo **entity type + ID**.
+The two `find` calls look up **two different entity types** using the same key value. The persistence context still manages them separately by **entity type + ID**.
 
-Ngoài cách dùng `find`, có thể viết JPQL:
+Besides `find`, JPQL can be written:
 
 ~~~java
 UserProfile profile = em.createQuery(
@@ -429,7 +429,7 @@ UserProfile profile = em.createQuery(
 .orElse(null);
 ~~~
 
-`p.user.id` là đường dẫn Java từ profile sang user. Do quan hệ chia sẻ khóa, `p.id` cũng chính là ID của user:
+`p.user.id` is the Java path from profile to user. Because the relationship shares keys, `p.id` is also the user's ID:
 
 ~~~jpql
 SELECT p
@@ -437,11 +437,11 @@ FROM UserProfile p
 WHERE p.id = :userId
 ~~~
 
-Trong trường hợp chỉ lấy một profile bằng khóa đã biết, `em.find(UserProfile.class, userId)` thường gọn hơn JPQL.
+When merely fetching a single profile by a known key, `em.find(UserProfile.class, userId)` is usually cleaner than JPQL.
 
-### 5.1. Đọc từ phía user khi profile có thể chưa tồn tại
+### 5.1. Reading from the User Side When the Profile Might Not Exist
 
-Để tải một user cùng profile (nếu có):
+To load a user along with its profile (if present):
 
 ~~~java
 List<AppUser> results = em.createQuery(
@@ -463,13 +463,13 @@ if (user != null && user.getProfile() != null) {
 }
 ~~~
 
-`LEFT JOIN FETCH` giữ lại user ngay cả khi không có profile. Dùng `JOIN FETCH` (inner join) sẽ loại user không có profile khỏi kết quả truy vấn, điều này đôi khi **không đúng** yêu cầu nghiệp vụ.
+`LEFT JOIN FETCH` preserves the user even when no profile exists. Using `JOIN FETCH` (inner join) would exclude users without profiles from the query results, which is sometimes **incorrect** for business requirements.
 
-Một điểm cần chú ý: với quan hệ một-một, nhất là **phía inverse có thể null**, provider có thể cần truy vấn bổ sung để xác định có child tồn tại hay không. `FetchType.LAZY` trong annotation là lựa chọn định hướng tải; khả năng lazy thật sự còn phụ thuộc provider, enhancement và cách truy vấn. Không mặc định rằng `@OneToOne(fetch = LAZY)` luôn loại bỏ mọi truy vấn phụ.
+One point to note: with one-to-one relationships, especially an **inverse side that may be null**, the provider might need an extra query to determine whether a child exists. `FetchType.LAZY` in the annotation is a directional fetch hint; true laziness depends on the provider, enhancement, and query style. Do not assume `@OneToOne(fetch = LAZY)` always eliminates extra queries.
 
-### 5.2. Projection chỉ lấy dữ liệu cần cho API
+### 5.2. Projections to Fetch Only Data Needed for an API
 
-Nếu màn hình chỉ cần email và display name:
+If a screen only needs email and display name:
 
 ~~~java
 package com.example.shop.dto;
@@ -482,7 +482,7 @@ public record UserSummary(
 }
 ~~~
 
-Có thể truy vấn bằng constructor expression:
+It can be queried using a constructor expression:
 
 ~~~java
 List<UserSummary> summaries = em.createQuery(
@@ -500,13 +500,13 @@ List<UserSummary> summaries = em.createQuery(
 ).getResultList();
 ~~~
 
-`UserSummary` chỉ là DTO record, **không phải entity**. Projection thường giúp trả đúng các trường cần hiển thị và tránh serializer vô tình duyệt toàn bộ quan hệ.
+`UserSummary` is just a DTO record, **not an entity**. Projections generally return the exact fields needed for display and prevent serializers from accidentally traversing the entire relationship graph.
 
-## 6. Phân biệt quan hệ một chiều và hai chiều
+## 6. Distinguishing Unidirectional and Bidirectional Relationships
 
-### 6.1. Một chiều từ profile sang user
+### 6.1. Unidirectional from Profile to User
 
-Nếu nghiệp vụ thường tìm profile bằng user ID và không cần `user.getProfile()`, chỉ cần ánh xạ owning side:
+If business logic typically looks up the profile by user ID and does not need `user.getProfile()`, only map the owning side:
 
 ~~~java
 @Entity
@@ -522,37 +522,37 @@ public class UserProfile {
     @JoinColumn(name = "user_id", referencedColumnName = "id")
     private AppUser user;
 
-    // Các thuộc tính, constructor/getters...
+    // Properties, constructors/getters...
 }
 ~~~
 
-Lúc này `AppUser` **không cần** thuộc tính `profile` và không khai báo `mappedBy`. Tạo và persist user, profile phải do service xử lý rõ ràng hoặc bằng cascade ở một hướng khác phù hợp.
+Here `AppUser` **does not need** a `profile` field and does not declare `mappedBy`. Creating and persisting user and profile must be handled explicitly by the service or via an appropriate cascade in another direction.
 
-Ưu điểm: object model đơn giản hơn, tránh phải giữ hai tham chiếu nhất quán, phù hợp khi profile chủ yếu là phần mở rộng truy cập riêng. Vẫn giữ **một-một với shared PK**, vì constraint SQL không thay đổi.
+Advantages: simpler object model, avoids keeping two references consistent, suitable when profile is mainly an extension accessed separately. It still retains **one-to-one with a shared PK**, because the SQL constraints remain unchanged.
 
-### 6.2. Hai chiều: cho phép đi từ cả hai phía
+### 6.2. Bidirectional: Allowing Navigation from Both Sides
 
-Khi cần `user.getProfile()` và `profile.getUser()`, dùng hai field:
+When both `user.getProfile()` and `profile.getUser()` are needed, use two fields:
 
 ~~~java
-// Bên AppUser: inverse
+// On AppUser: inverse
 @OneToOne(mappedBy = "user")
 private UserProfile profile;
 
-// Bên UserProfile: owning
+// On UserProfile: owning
 @MapsId
 @OneToOne(optional = false)
 @JoinColumn(name = "user_id")
 private AppUser user;
 ~~~
 
-Không đặt `@MapsId` ở bên `AppUser.profile`: ID của **profile** mới là ID được suy ra từ **user**, và foreign key nằm ở bảng `user_profiles`.
+Do not place `@MapsId` on `AppUser.profile`: the **profile's** ID is what gets derived from the **user**, and the foreign key resides in the `user_profiles` table.
 
-Không nên đồng thời đặt `@JoinColumn` ở cả hai phía của cùng quan hệ nếu mục tiêu là một FK/shared PK duy nhất. Làm vậy có thể khiến provider hiểu thành hai liên kết độc lập hoặc tạo mapping không như ý.
+Do not place `@JoinColumn` on both sides of the same relationship when the goal is a single FK/shared PK. Doing so can cause the provider to interpret them as two independent associations or generate an unintended mapping.
 
-## 7. Shared PK và vòng đời xóa dữ liệu
+## 7. Shared PK and Deletion Lifecycle
 
-Để xóa riêng hồ sơ mà giữ tài khoản:
+To delete only the profile while keeping the account:
 
 ~~~java
 em.getTransaction().begin();
@@ -565,19 +565,19 @@ if (profile != null) {
 em.getTransaction().commit();
 ~~~
 
-Nếu đang giữ một instance `AppUser` managed và đã tải `profile` trong cùng persistence context, ứng dụng cần giữ object graph nhất quán với thay đổi quan hệ; sau khi xóa trực tiếp child, tham chiếu inverse `user.profile` có thể vẫn giữ object cũ cho tới khi đồng bộ hoặc làm mới phù hợp. Vì thế nên chọn một API nghiệp vụ có trách nhiệm cập nhật trạng thái hai chiều rõ ràng.
+If holding a managed `AppUser` instance whose `profile` is already loaded in the same persistence context, the application must keep the object graph consistent with the relationship change; after deleting the child directly, the inverse reference `user.profile` may still hold the old object until synchronized or refreshed appropriately. Therefore, choose a business API responsible for updating bidirectional state cleanly.
 
-Khi xóa **user**, schema đang có FOREIGN KEY từ profile sang user. Nếu profile còn tồn tại, xóa user đơn lẻ có thể vi phạm ràng buộc khóa ngoại. Có một số chiến lược:
+When deleting a **user**, the schema has a FOREIGN KEY from profile to user. If the profile still exists, deleting the user alone can violate the foreign key constraint. Several strategies exist:
 
-1. **Xóa profile trước rồi xóa user** trong cùng transaction.
-2. Cấu hình cascade remove từ user sang profile, ví dụ `cascade = {CascadeType.PERSIST, CascadeType.REMOVE}` nếu child hoàn toàn thuộc vòng đời parent.
-3. Sử dụng chính sách `ON DELETE CASCADE` ở database nếu kiến trúc và ORM/provider đồng ý với việc DB thực hiện cascade; cần tránh trạng thái persistence context bị lệch khi database tự xóa dữ liệu.
+1. **Delete the profile first, then delete the user** within the same transaction.
+2. Configure remove cascade from user to profile, e.g., `cascade = {CascadeType.PERSIST, CascadeType.REMOVE}`, if the child belongs completely to the parent's lifecycle.
+3. Use a database `ON DELETE CASCADE` policy if the architecture and ORM/provider agree with DB-level cascading; avoid persistence context state skew when the database deletes data automatically.
 
-Cấu hình `CascadeType.ALL` sẽ bao gồm cả REMOVE; chỉ dùng khi việc xóa user **phải kéo theo xóa profile** đúng theo nghiệp vụ.
+Configuring `CascadeType.ALL` includes REMOVE; only use it when deleting a user **must entail deleting the profile** according to business rules.
 
-### 7.1. orphanRemoval khác cascade remove
+### 7.1. orphanRemoval vs. Cascade Remove
 
-Có thể khai báo ở phía parent:
+Can be declared on the parent side:
 
 ~~~java
 @OneToOne(
@@ -588,49 +588,49 @@ Có thể khai báo ở phía parent:
 private UserProfile profile;
 ~~~
 
-- `CascadeType.REMOVE` truyền lệnh xóa parent sang child khi `em.remove(parent)` được gọi.
-- `orphanRemoval = true` biểu diễn ý định xóa child khi quan hệ sở hữu bị ngắt, với các điều kiện và ngữ nghĩa vòng đời mà JPA quy định.
+- `CascadeType.REMOVE` propagates a parent remove command to the child when `em.remove(parent)` is called.
+- `orphanRemoval = true` expresses the intent to delete the child when the owning relationship is severed, under the conditions and lifecycle semantics specified by JPA.
 
-Với shared primary key, **không chuyển một profile hiện có sang user khác bằng cách đổi association**, bởi điều đó đồng thời thay đổi primary key của profile. Nếu cần chuyển, nên mô hình hóa thành xóa profile cũ rồi tạo profile mới, hoặc xem lại việc dùng shared PK.
+With a shared primary key, **do not move an existing profile to another user by changing the association**, because doing so simultaneously changes the profile's primary key. If transfer is needed, model it as deleting the old profile and creating a new one, or reconsider using a shared PK.
 
-Không áp dụng `orphanRemoval` chỉ để khắc phục một lỗi constraint; hãy dùng nó khi đúng với ý nghĩa **child phụ thuộc hoàn toàn vào owner** và việc ngắt liên kết phải dẫn tới xóa child.
+Do not apply `orphanRemoval` merely to work around a constraint error; use it when it genuinely matches the meaning that **the child depends completely on the owner** and severing the link must lead to deleting the child.
 
-### 7.2. Xóa hồ sơ có làm mất user không?
+### 7.2. Does Deleting a Profile Delete the User?
 
-Không. Quan hệ phụ thuộc theo FK là **profile → user**. Xóa profile không buộc phải xóa user. Chỉ khi ứng dụng định nghĩa cascade remove từ profile tới user (thường không mong muốn) hoặc logic nghiệp vụ riêng mới xuất hiện hành vi xóa user. Tránh khai báo `CascadeType.REMOVE` trên phía child `UserProfile.user` khi user là entity chính được nhiều nghiệp vụ sử dụng.
+No. The FK dependency direction is **profile → user**. Deleting a profile does not force deleting the user. User deletion happens only if the application defines remove cascade from profile to user (usually undesirable) or custom business logic does so. Avoid declaring `CascadeType.REMOVE` on the child side `UserProfile.user` when user is a core entity used across many workflows.
 
-## 8. Optionality: 1–1 có phải luôn bắt buộc cả hai phía?
+## 8. Optionality: Must One-to-One Always Be Mandatory on Both Sides?
 
-Một shared PK relationship phổ biến thể hiện **AppUser (1) → UserProfile (0..1)**:
+A common shared PK relationship expresses **AppUser (1) → UserProfile (0..1)**:
 
 ~~~text
 User 101 -------- Profile 101
 User 102 -------- Profile 102
-User 103 -------- (chưa có profile)
+User 103 -------- (no profile yet)
 ~~~
 
-Bảng `user_profiles` có `user_id` là PK/FK và `NOT NULL`, nên **mọi hồ sơ phải tham chiếu một user**. Nhưng hệ thống vẫn có thể tạo user trước, hoàn thiện hồ sơ sau. `optional=false` đặt trên `UserProfile.user` đúng với điều kiện phụ thuộc đó.
+The `user_profiles` table has `user_id` as PK/FK and `NOT NULL`, so **every profile must reference a user**. Yet the system can still create a user first and complete the profile later. `optional=false` placed on `UserProfile.user` matches that dependency condition.
 
-Ngược lại, đặt `optional=false` tại phía `AppUser.profile` chỉ thể hiện kỳ vọng ở cấp mapping/object model và có thể ảnh hưởng behavior của provider; **không tự làm database bảo đảm mỗi user luôn có profile**, vì FK được khai báo theo chiều profile → user. Để cưỡng chế có profile cho mọi user ngay từ đầu, cần thiết kế nghiệp vụ, transaction hoặc ràng buộc bổ sung thích hợp, khó thực hiện bằng một FK thông thường từ child.
+Conversely, putting `optional=false` on `AppUser.profile` only expresses an expectation at the mapping/object model level and may affect provider behavior; **it does not make the database guarantee every user always has a profile**, because the FK is declared in the profile → user direction. Enforcing a profile for every user from the start requires appropriate business design, transactions, or supplementary constraints, which cannot easily be achieved with a regular FK from child to parent.
 
-**Ràng buộc tối đa một** được PRIMARY KEY của child bảo đảm. **Ràng buộc tối thiểu một** ở chiều user → profile là vấn đề khác, không thể suy ra chỉ từ tên “one-to-one”.
+The **at-most-one constraint** is guaranteed by the child's PRIMARY KEY. The **at-least-one constraint** in the user → profile direction is a separate problem and cannot be inferred merely from the name "one-to-one."
 
-## 9. Hiểu đúng @MapsId và derived identity
+## 9. Properly Understanding `@MapsId` and Derived Identity
 
-`@MapsId` là cơ chế JPA cho **derived identity**: định danh của một entity được suy ra từ quan hệ tới entity khác.
+`@MapsId` is JPA's mechanism for **derived identity**: an entity's identifier is derived from a relationship to another entity.
 
-Tại thời điểm tạo:
+At creation time:
 
 ~~~java
 AppUser user = new AppUser("new@example.test");
 UserProfile profile = new UserProfile("New", null);
 user.attachProfile(profile);
 
-// Trước khi JPA cấp khóa, cả user.id và profile.id
-// có thể chưa có giá trị.
+// Before JPA assigns keys, both user.id and profile.id
+// may not have values yet.
 ~~~
 
-Sau khi persist/flush với provider tương thích:
+After persist/flush with a compatible provider:
 
 ~~~text
 AppUser.id = 505
@@ -640,22 +640,22 @@ AppUser.id = 505
     +--> UserProfile.id = 505
 
 SQL:
-app_users.id         = 505 (PK)
-user_profiles.user_id = 505 (PK và FK)
+app_users.id          = 505 (PK)
+user_profiles.user_id = 505 (PK and FK)
 ~~~
 
-Một số lưu ý:
+A few notes:
 
-- `@MapsId` không phải một chiến lược `@GeneratedValue` mới.
-- Provider vẫn dùng chiến lược sinh ID được khai báo trên **AppUser**.
-- `UserProfile` mượn ID đó để làm khóa của chính nó.
-- Chỉ lưu một quan hệ Java đủ để xác định nguồn ID; không cần tạo generator thứ hai.
-- Giá trị khóa sau khi tạo cần ổn định trong vòng đời managed entity.
-- `@MapsId` không tạo ràng buộc PK/FK trong một database đã có schema nếu ứng dụng không dùng schema generation; cần migration thực tế.
+- `@MapsId` is not a new `@GeneratedValue` strategy.
+- The provider still uses the ID generation strategy declared on **AppUser**.
+- `UserProfile` borrows that ID as its own key.
+- Storing just the Java relationship suffices to identify the ID source; there is no need to create a second generator.
+- Key values after creation must remain stable throughout the managed entity's lifecycle.
+- `@MapsId` does not create PK/FK constraints in a database with an existing schema if schema generation is not used; actual migrations are needed.
 
-### 9.1. Khi parent dùng khóa tự cấp
+### 9.1. When the Parent Uses an Application-Assigned Key
 
-Shared PK không bắt buộc parent phải có `IDENTITY`. Nếu ứng dụng cấp ID trước khi persist:
+Shared PK does not require the parent to use `IDENTITY`. If the application assigns the ID before persisting:
 
 ~~~java
 @Entity
@@ -677,7 +677,7 @@ public class AppUser {
 }
 ~~~
 
-Ở phía child, ID và cột FK phải có kiểu tương thích:
+On the child side, the ID and FK column must have compatible types:
 
 ~~~java
 @Id
@@ -690,13 +690,13 @@ private java.util.UUID id;
 private AppUser user;
 ~~~
 
-Đây là **biến thể về kiểu khóa**. Nếu triển khai biến thể UUID này, toàn bộ entity/schema và các constructor phải được điều chỉnh đồng bộ, không trộn với định nghĩa `Long id` của ví dụ chính.
+This is a **key type variation**. If implementing this UUID variation, all entities/schemas and constructors must be adjusted consistently, without mixing them with the `Long id` definition from the main example.
 
-Điều kiện cơ bản vẫn là: **PK của child và PK được tham chiếu của parent phải tương thích về kiểu và giá trị**.
+The fundamental condition remains: **the child's PK and the parent's referenced PK must be compatible in type and value**.
 
-### 9.2. Khóa ghép với @MapsId
+### 9.2. Composite Keys with `@MapsId`
 
-Trong mô hình đa tenant, khóa của user có thể là một kiểu ghép:
+In a multi-tenant model, a user's key might be a composite type:
 
 ~~~java
 @Embeddable
@@ -707,18 +707,18 @@ public class UserId implements java.io.Serializable {
     protected UserId() {
     }
 
-    // Constructor, getters, equals và hashCode tương ứng.
+    // Appropriate constructor, getters, equals, and hashCode.
 }
 ~~~
 
-Nếu `AppUser` có:
+If `AppUser` has:
 
 ~~~java
 @EmbeddedId
 private UserId id;
 ~~~
 
-thì `UserProfile` có thể dùng cùng kiểu khóa:
+then `UserProfile` can use the same key type:
 
 ~~~java
 @EmbeddedId
@@ -739,13 +739,13 @@ private UserId id;
 private AppUser user;
 ~~~
 
-Đoạn code trên là **minh họa một biến thể**: các cột khóa của `UserId` cần được ánh xạ tường minh và nhất quán ở cả hai entity, đồng thời bảng phải có PK/FK ghép đúng cặp cột. Khi **toàn bộ embedded ID của profile** được dẫn xuất từ parent, `@MapsId` không cần chỉ ra tên thành phần.
+The snippet above **illustrates a variation**: `UserId` key columns must be mapped explicitly and consistently on both entities, and tables must have matching composite PK/FK column pairs. When the **entire embedded ID of the profile** is derived from the parent, `@MapsId` does not need to specify a component name.
 
-Trái lại, khi child có composite ID gồm **một phần từ parent, một phần riêng**, có thể dùng `@MapsId("tenThanhPhan")` để chỉ định thành phần ID nào do association cung cấp. Đó là thiết kế khóa ghép phụ thuộc, khác với trường hợp hai bảng có **toàn bộ khóa chính giống nhau** đang học.
+By contrast, when the child has a composite ID consisting of **one part from the parent and one part of its own**, `@MapsId("componentName")` can be used to indicate which ID component is supplied by the association. That is a dependent composite key design, different from the case of two tables sharing the **entire identical primary key** studied here.
 
-## 10. Phân biệt @MapsId với @PrimaryKeyJoinColumn
+## 10. Distinguishing `@MapsId` from `@PrimaryKeyJoinColumn`
 
-Trong một số code JPA/Hibernate cũ, shared primary key có thể được mô tả bằng `@PrimaryKeyJoinColumn`:
+In some older JPA/Hibernate code, a shared primary key might be described using `@PrimaryKeyJoinColumn`:
 
 ~~~java
 @Entity
@@ -763,13 +763,13 @@ public class LegacyProfile {
     )
     private AppUser user;
 
-    // Constructor/getters, cách đồng bộ id cần tự quản lý...
+    // Constructor/getters, id synchronization must be managed manually...
 }
 ~~~
 
-`@PrimaryKeyJoinColumn` diễn tả phép nối sử dụng cột khóa chính; **nó không tự mang ý nghĩa sao chép định danh của parent sang trường `id` giống `@MapsId`** trong mọi trường hợp. Nếu chọn cách cấu hình cũ, ứng dụng thường phải gán và đồng bộ ID của child theo ID của parent, dễ gặp khó khăn khi parent sử dụng `IDENTITY` và chưa có khóa trước khi insert.
+`@PrimaryKeyJoinColumn` expresses a join using primary key columns; **it does not automatically carry the semantics of copying the parent's identifier to the `id` field like `@MapsId`** in all cases. If choosing the older configuration style, the application often has to assign and synchronize the child's ID with the parent's ID, easily running into trouble when the parent uses `IDENTITY` and has no key before insert.
 
-Đối với derived identity của shared PK, `@MapsId` thường cho biểu đạt rõ hơn:
+For derived identity in a shared PK, `@MapsId` usually provides a clearer expression:
 
 ~~~java
 @Id
@@ -781,20 +781,20 @@ private Long id;
 private AppUser user;
 ~~~
 
-Hai phong cách đều liên quan đến quan hệ qua PK nhưng không nên trộn các cấu hình chỉ vì chúng cùng nhắc tới primary key. Chọn một chiến lược mapping nhất quán và kiểm tra schema phù hợp với nó.
+Both styles involve relationships via PK, but configurations should not be mixed simply because they both mention primary keys. Choose one consistent mapping strategy and verify the matching schema.
 
-## 11. Cách truy vấn và tính năng lazy loading
+## 11. Querying and Lazy Loading Behavior
 
-### 11.1. Truy vấn từ child sang parent
+### 11.1. Querying from Child to Parent
 
 ~~~java
 UserProfile profile = em.find(UserProfile.class, 101L);
 AppUser user = profile == null ? null : profile.getUser();
 ~~~
 
-`UserProfile.user` là phía owning có khóa FK chính là PK, vì thế provider đã biết giá trị ID của user. Tuy nhiên, thời điểm nó cần thực hiện SQL để tải object user tùy cách fetch.
+`UserProfile.user` is the owning side whose FK is its own PK, so the provider already knows the user's ID value. However, when it needs to execute SQL to load the user object depends on the fetch strategy.
 
-### 11.2. Truy vấn từ parent sang child
+### 11.2. Querying from Parent to Child
 
 ~~~java
 AppUser user = em.find(AppUser.class, 101L);
@@ -802,9 +802,9 @@ UserProfile profile =
     user == null ? null : user.getProfile();
 ~~~
 
-Với quan hệ một-một phía inverse, nếu không phải mọi user đều có profile, provider có thể cần xác định **có hay không** dòng profile. Ngay cả khi khai báo `fetch = FetchType.LAZY`, hành vi thực tế còn phụ thuộc provider và bytecode enhancement.
+With an inverse-side one-to-one, if not every user has a profile, the provider may need to determine **whether or not** a profile row exists. Even when `fetch = FetchType.LAZY` is declared, actual behavior depends on the provider and bytecode enhancement.
 
-Khi cần profile trong một màn hình cụ thể, có thể dùng:
+When the profile is needed on a specific screen, you can use:
 
 ~~~jpql
 SELECT u
@@ -813,17 +813,17 @@ LEFT JOIN FETCH u.profile
 WHERE u.id = :id
 ~~~
 
-Khi chỉ cần một vài cột, dùng DTO projection để giảm ràng buộc vào lifecycle của entity. Không dựa vào việc shared PK tự động loại mọi trường hợp N+1 queries.
+When only a few columns are needed, use a DTO projection to reduce coupling to entity lifecycles. Do not rely on a shared PK automatically eliminating all N+1 query cases.
 
-### 11.3. First-level cache không biến hai entity thành một
+### 11.3. First-Level Cache Does Not Turn Two Entities into One
 
-Cả `AppUser#101` và `UserProfile#101` đều được lưu trong persistence context theo **entity class + primary key**. Một giá trị số `101` trùng nhau không làm JPA trả về cùng một object ở cả hai loại.
+Both `AppUser#101` and `UserProfile#101` are stored in the persistence context by **entity class + primary key**. Sharing the numeric value `101` does not cause JPA to return the same object for both types.
 
-Nếu ứng dụng gọi lặp `em.find(UserProfile.class, 101L)` trong cùng persistence context, provider có thể trả lại cùng managed instance của **UserProfile** mà không cần query lại DB. Tính chất này tách biệt với việc `AppUser` và `UserProfile` chia sẻ giá trị ID.
+If the application repeatedly calls `em.find(UserProfile.class, 101L)` within the same persistence context, the provider can return the same managed instance of **UserProfile** without querying the DB again. This property is independent of `AppUser` and `UserProfile` sharing an ID value.
 
-## 12. Transaction và thứ tự thao tác khi cập nhật
+## 12. Transactions and Operation Order When Updating
 
-Giả sử một user đã có profile ID `101`. Cập nhật tên hiển thị:
+Suppose a user already has profile ID `101`. Updating the display name:
 
 ~~~java
 em.getTransaction().begin();
@@ -837,7 +837,7 @@ profile.changeDisplayName("An Nguyen");
 em.getTransaction().commit();
 ~~~
 
-Để hỗ trợ đoạn này, thêm phương thức nghiệp vụ vào `UserProfile`:
+To support this snippet, add a business method to `UserProfile`:
 
 ~~~java
 public void changeDisplayName(String newDisplayName) {
@@ -849,13 +849,13 @@ public void changeDisplayName(String newDisplayName) {
 }
 ~~~
 
-Trong transaction, JPA theo dõi thay đổi trên managed `UserProfile` và có thể thực hiện `UPDATE user_profiles ... WHERE user_id = 101` khi flush/commit.
+Within the transaction, JPA tracks changes on the managed `UserProfile` and can execute `UPDATE user_profiles ... WHERE user_id = 101` upon flush/commit.
 
-**Không đổi `profile.user` sang một user khác** để “chuyển hồ sơ” bởi `profile.id` sẽ phải đổi theo, mà JPA không thiết kế cập nhật primary key của một managed entity như sửa một trường thông thường. Thiết kế nghiệp vụ phù hợp hơn là tạo profile mới theo owner mới và xóa/cập nhật profile cũ theo quy tắc toàn vẹn.
+**Do not change `profile.user` to another user** to "transfer the profile," because `profile.id` would have to change as well, and JPA is not designed to update a managed entity's primary key like modifying an ordinary field. A more appropriate business design is creating a new profile under the new owner and deleting/updating the old profile according to integrity rules.
 
-### 12.1. Tạo profile sau khi user đã tồn tại
+### 12.1. Creating a Profile After the User Already Exists
 
-Một account có thể được tạo trước, chưa có hồ sơ. Sau đó ứng dụng thêm profile trong một transaction:
+An account may be created beforehand without a profile. Later, the application adds a profile inside a transaction:
 
 ~~~java
 em.getTransaction().begin();
@@ -875,31 +875,31 @@ em.persist(profile);
 em.getTransaction().commit();
 ~~~
 
-Ở đây, `em.persist(profile)` là thao tác trực tiếp để bảo đảm profile mới được đưa vào context. `@MapsId` cho phép provider sử dụng ID của `existing` để cấp `profile.id`.
+Here, `em.persist(profile)` is the direct operation ensuring the new profile enters the context. `@MapsId` lets the provider use `existing`'s ID to assign `profile.id`.
 
-Nếu code cũng dùng helper `attachProfile` và cascade PERSIST như ví dụ chính, không nên mặc định rằng việc chỉ gắn thêm child vào một parent **đã managed từ trước** sẽ luôn tự được cascade persist ngay như thao tác `em.persist(parent)` trên entity mới. Persist child một cách tường minh làm ranh giới tạo dữ liệu dễ hiểu.
+Even if the code uses the `attachProfile` helper and PERSIST cascade as in the main example, do not assume that merely attaching a child to a **previously managed** parent will always trigger cascade persist in the same way as calling `em.persist(parent)` on a new entity. Persisting the child explicitly makes the data creation boundary clear.
 
-Để chống hai transaction đồng thời cùng thêm profile, constraint `PRIMARY KEY(user_id)` là lớp bảo vệ cuối cùng. Kiểm tra `find(...) != null` giúp báo lỗi sớm nhưng không thay thế ràng buộc database trong trường hợp race condition.
+To prevent two concurrent transactions from adding a profile simultaneously, the `PRIMARY KEY(user_id)` constraint is the final line of defense. Checking `find(...) != null` helps fail fast with an early error, but does not replace the database constraint in a race condition.
 
-## 13. Kiểm tra schema và ràng buộc khi triển khai
+## 13. Verifying Schema and Constraints at Deployment
 
-Một số quy tắc có thể được triển khai ở cả Java và SQL, nhưng chức năng của hai tầng không giống nhau:
+Some rules can be implemented in both Java and SQL, but the roles of the two layers differ:
 
-| Quy tắc | JPA | Database |
+| Rule | JPA | Database |
 | --- | --- | --- |
-| User có ID riêng | `@Id`, `@GeneratedValue` trên AppUser | `app_users.id PRIMARY KEY` |
-| Profile dùng ID của user | `@Id` + `@MapsId` trên UserProfile | `user_profiles.user_id PRIMARY KEY` |
-| Profile tham chiếu user | `@OneToOne(optional=false)` + `@JoinColumn` | `FOREIGN KEY (user_id) REFERENCES app_users(id)` |
-| Không có hai profile cùng user | Ánh xạ one-to-one | PRIMARY KEY của `user_profiles.user_id` bảo đảm unique |
-| User có thể chưa có profile | Inverse association có thể null | Không có child row tương ứng |
-| Xóa user khi đang có profile | Cần thao tác/cascade thích hợp | FK có thể chặn nếu chưa xóa child |
-| Cập nhật thông tin profile | Dirty checking của managed entity | UPDATE hàng có `user_id` tương ứng |
+| User has its own ID | `@Id`, `@GeneratedValue` on AppUser | `app_users.id PRIMARY KEY` |
+| Profile uses user's ID | `@Id` + `@MapsId` on UserProfile | `user_profiles.user_id PRIMARY KEY` |
+| Profile references user | `@OneToOne(optional=false)` + `@JoinColumn` | `FOREIGN KEY (user_id) REFERENCES app_users(id)` |
+| No two profiles for same user | One-to-one mapping | `user_profiles.user_id` PRIMARY KEY guarantees uniqueness |
+| User may lack a profile | Inverse association may be null | No corresponding child row |
+| Deleting user while profile exists | Needs appropriate operation/cascade | FK may block if child is not deleted first |
+| Updating profile details | Dirty checking of managed entity | UPDATE row with matching `user_id` |
 
-JPA annotation **không tự sửa một schema đã tồn tại** trừ khi hệ thống có cấu hình schema generation thích hợp. Khi dùng migration tool như Flyway hoặc Liquibase, cần tạo PK/FK và tên cột thật nhất quán với annotation. Với môi trường production, quản lý thay đổi schema bằng migration thường dễ kiểm soát hơn việc để ORM thay đổi tự động không có kế hoạch.
+JPA annotations **do not automatically alter an existing schema** unless the system has appropriate schema generation configured. When using migration tools like Flyway or Liquibase, create actual PK/FKs and column names consistent with the annotations. In production environments, managing schema changes via migrations is usually easier to control than letting the ORM make unplanned automatic changes.
 
-### 13.1. Migration từ khóa ngoại riêng sang shared primary key
+### 13.1. Migrating from a Separate Foreign Key to a Shared Primary Key
 
-Giả sử bảng hiện hữu:
+Suppose the existing table is:
 
 ~~~sql
 CREATE TABLE user_profiles (
@@ -910,66 +910,66 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-Nếu muốn chuyển sang shared PK, **không chỉ đổi annotation Java**. Cần xem:
+If you want to switch to a shared PK, **do not change only the Java annotations**. Check:
 
-1. Có dữ liệu profile nào chứa `user_id` null hoặc tham chiếu user không tồn tại không?
-2. Có bảng khác đang tham chiếu `user_profiles.id` cũ không?
-3. Có dữ liệu trùng `user_id` chưa được unique constraint bảo vệ không?
-4. API/client có phụ thuộc vào `profile.id` độc lập trước đây không?
-5. Việc đổi primary key ảnh hưởng index, FK, audit table và các event lưu ID như thế nào?
+1. Are there any profile rows with null `user_id` or referencing a non-existent user?
+2. Are other tables referencing the old `user_profiles.id`?
+3. Is there duplicate `user_id` data not yet protected by a unique constraint?
+4. Do APIs/clients rely on the previous independent `profile.id`?
+5. How does changing the primary key affect indexes, FKs, audit tables, and events storing IDs?
 
-Mô hình đích là `user_profiles.user_id` có PRIMARY KEY và FOREIGN KEY tới `app_users.id`. Để migration an toàn, trước hết phải chuyển hoặc cập nhật tất cả liên kết đang dùng profile ID cũ, rồi mới bỏ cột ID cũ và chuyển ràng buộc. Thao tác đổi primary key cần kế hoạch theo database, dung lượng dữ liệu và khả năng downtime, không thể xem như một lệnh tự động vô hại.
+The target model has `user_profiles.user_id` as both PRIMARY KEY and FOREIGN KEY to `app_users.id`. To migrate safely, first migrate or update all links using the old profile ID, then drop the old ID column and switch constraints. Changing a primary key requires planning based on database engine, data volume, and downtime tolerance—it cannot be treated as a harmless automatic command.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Profile được tạo với ID khác user | Profile đang có generator ID riêng | Dùng `@MapsId`, bỏ `@GeneratedValue` của child |
-| Lỗi `null value in column user_id` | Chưa gán `profile.user` ở owning side | Dùng helper thiết lập hai phía trước persist |
-| Lỗi duplicate key trên `user_profiles.user_id` | Đã có profile cho user đó | Kiểm tra quy tắc nghiệp vụ và constraint PK |
-| Lỗi foreign key khi persist profile | Parent chưa tồn tại hoặc chưa được persist đúng thứ tự | Persist parent trước hoặc cascade persist phù hợp |
-| Lỗi foreign key khi xóa user | Profile vẫn tham chiếu user | Xóa child trước hoặc dùng cascade/remove policy có chủ đích |
-| `mappedBy` không hoạt động | Nhầm tên cột `user_id` với tên field `user` | Viết `mappedBy = "user"` |
-| ORM tạo hai cột `id` và `user_id` ở profile | Mapping PK/FK không thống nhất | Khai báo `@Id` và `@JoinColumn` cùng ý nghĩa cột, dùng `@MapsId` đúng phía |
-| `user.getProfile()` là null sau khi gắn child | Chỉ gán phía owning hoặc phía inverse | Duy trì nhất quán hai phía bằng helper |
-| Lấy profile của user chưa có profile trả null | Quan hệ là 1 → 0..1 | Xử lý thiếu profile như tình huống hợp lệ nếu nghiệp vụ cho phép |
-| `LAZY` nhưng vẫn có SQL bổ sung | Provider cần xác định child tồn tại, hoặc chưa có enhancement | Đánh giá fetch join/projection và cấu hình provider |
-| Đổi `profile.user` gây lỗi định danh | Shared PK khiến đổi owner tương đương đổi PK | Không reparent managed profile; thiết kế lại thao tác |
-| Schema khác với annotation | Chưa chạy migration hoặc đang trỏ nhầm schema | Kiểm tra table, PK, FK, column và cấu hình persistence unit |
-| Hai user tạo profile cùng lúc gây race | Kiểm tra tồn tại tại ứng dụng không khóa được cạnh tranh | Dùng ràng buộc PRIMARY KEY/unique và xử lý lỗi giao dịch |
+| Profile created with different ID from user | Profile has its own ID generator | Use `@MapsId`, remove `@GeneratedValue` from child |
+| Error `null value in column user_id` | Forgot to set `profile.user` on owning side | Use helper setting both sides before persist |
+| Duplicate key error on `user_profiles.user_id` | User already has a profile | Check business rules and PK constraint |
+| Foreign key error when persisting profile | Parent does not exist or not persisted in proper order | Persist parent first or use appropriate persist cascade |
+| Foreign key error when deleting user | Profile still references user | Delete child first or use intentional cascade/remove policy |
+| `mappedBy` does not work | Confused column name `user_id` with field name `user` | Write `mappedBy = "user"` |
+| ORM creates two columns `id` and `user_id` in profile | Inconsistent PK/FK mapping | Declare `@Id` and `@JoinColumn` targeting same column semantics, use `@MapsId` on right side |
+| `user.getProfile()` is null after attaching child | Assigned only owning side or only inverse side | Maintain bidirectional consistency with a helper |
+| Fetching profile of user without profile returns null | Relationship is 1 → 0..1 | Handle missing profile as valid if business rules allow |
+| `LAZY` yet still issues extra SQL | Provider needs to determine child existence, or lacks enhancement | Evaluate fetch join/projection and provider configuration |
+| Changing `profile.user` causes identity error | Shared PK makes changing owner equivalent to changing PK | Do not reparent a managed profile; redesign operation |
+| Schema differs from annotations | Migration not run or pointing to wrong schema | Check table, PK, FK, columns, and persistence unit config |
+| Two users create profile concurrently causing race | Application existence check cannot lock out concurrency | Use PRIMARY KEY/unique constraint and handle transaction error |
 
-## 15. Khi nào nên chọn shared primary key?
+## 15. When Should You Choose a Shared Primary Key?
 
-**Nên cân nhắc shared PK** khi:
+**Consider a shared PK** when:
 
-- Entity phụ là **phần mở rộng thông tin 1–1** của entity chính, ví dụ tài khoản và hồ sơ, đơn hàng và metadata đặc thù, hợp đồng và thông số bổ sung.
-- Entity phụ không cần ID độc lập và không cần chuyển sang owner khác.
-- Việc child phụ thuộc vào parent là một invariant ổn định lâu dài.
-- Muốn schema ràng buộc một-một gọn: một cột vừa PK vừa FK.
+- The dependent entity is a **1–1 information extension** of the principal entity, such as account and profile, order and specialized metadata, contract and supplementary specs.
+- The dependent entity does not need an independent ID and never needs to be transferred to another owner.
+- Child dependence on parent is a long-term stable invariant.
+- You want a clean one-to-one schema constraint: a single column serving as both PK and FK.
 
-**Cân nhắc khóa ngoại riêng** khi:
+**Consider a separate foreign key** when:
 
-- Child có định danh nghiệp vụ riêng được API hoặc các bảng khác tham chiếu.
-- Child có thể được chuyển cho owner khác mà không phải tạo entity mới.
-- Child cần có vòng đời độc lập với owner.
-- Hệ thống đã có nhiều liên kết tới khóa chính riêng của child và chi phí migration lớn.
+- The child has its own business identifier referenced by APIs or other tables.
+- The child can be transferred to another owner without creating a new entity.
+- The child needs a lifecycle independent of the owner.
+- The system already has many links to the child's own primary key and migration cost is high.
 
-Nếu hai đối tượng không có lý do lưu riêng bảng và vòng đời riêng, đôi khi **`@Embedded`** hoặc nhóm cột trong cùng bảng là thiết kế phù hợp hơn. `@Embedded` dành cho **value object không có identity riêng**, còn `@OneToOne @MapsId` vẫn biểu diễn **hai entity có bảng và persistence identity riêng**, dù trùng giá trị khóa chính.
+If two objects have no reason to live in separate tables with separate lifecycles, sometimes **`@Embedded`** or grouping columns in the same table is a better design. `@Embedded` is for a **value object with no separate identity**, while `@OneToOne @MapsId` still represents **two entities with separate tables and persistence identities**, even though they share the same primary key value.
 
-## 16. Câu hỏi thực hành
+## 16. Practice Questions
 
-### Bài 1. Vì sao profile không có @GeneratedValue?
+### Exercise 1. Why Does Profile Have No `@GeneratedValue`?
 
-Có hai bảng:
+There are two tables:
 
 ~~~text
 app_users.id = 10
 user_profiles.user_id = 10
 ~~~
 
-**Trả lời:** User được cấp ID theo chiến lược riêng; `UserProfile` phải nhận ID đó nhờ `@MapsId`. Nếu profile tự sinh ID khác, không còn bảo đảm PK của profile đúng bằng PK của user.
+**Answer:** User is assigned an ID by its own strategy; `UserProfile` must receive that ID via `@MapsId`. If profile generated another ID on its own, there would no longer be any guarantee that profile's PK equals user's PK.
 
-### Bài 2. Ai sở hữu FK?
+### Exercise 2. Who Owns the FK?
 
 ~~~java
 // AppUser
@@ -983,44 +983,44 @@ private UserProfile profile;
 private AppUser user;
 ~~~
 
-**Trả lời:** `UserProfile.user` là owning side, vì FK nằm ở bảng `user_profiles`. `AppUser.profile` là inverse side, dùng `mappedBy` để trỏ về field owning đó.
+**Answer:** `UserProfile.user` is the owning side, because the FK resides in the `user_profiles` table. `AppUser.profile` is the inverse side, using `mappedBy` to point to that owning field.
 
-### Bài 3. Có thể tồn tại user không có profile?
+### Exercise 3. Can a User Exist Without a Profile?
 
-**Trả lời:** Có, trong schema của bài. PK/FK ở bảng profile chỉ yêu cầu **profile phải thuộc một user tồn tại**. Nó không yêu cầu mọi user đều có profile. Ở Java, `user.getProfile()` có thể null.
+**Answer:** Yes, in the article's schema. The PK/FK on the profile table only requires that **a profile must belong to an existing user**. It does not require every user to have a profile. In Java, `user.getProfile()` can be null.
 
-### Bài 4. Đã biết user ID thì tìm profile bằng cách nào?
+### Exercise 4. How Do You Look Up a Profile When the User ID Is Known?
 
 ~~~java
 UserProfile profile = em.find(UserProfile.class, userId);
 ~~~
 
-**Trả lời:** Đúng, vì `UserProfile.id` bằng `AppUser.id`. Cần dùng đúng loại entity `UserProfile.class` để JPA tra cứu trong bảng profile.
+**Answer:** Correct, because `UserProfile.id` equals `AppUser.id`. Make sure to pass the exact entity class `UserProfile.class` so JPA looks up the profile table.
 
-### Bài 5. Mọi one-to-one có thể dùng shared PK?
+### Exercise 5. Can Every One-to-One Use a Shared PK?
 
-**Trả lời:** Không phải mọi trường hợp đều phù hợp. Shared PK ràng buộc identity child với identity parent. Nếu child cần ID độc lập, có thể chuyển owner hoặc có lifecycle riêng, dùng one-to-one với khóa ngoại riêng và ràng buộc UNIQUE thường linh hoạt hơn.
+**Answer:** Not every case fits. Shared PK binds the child's identity to the parent's identity. If the child needs an independent ID, may change owners, or has an independent lifecycle, a one-to-one with a separate foreign key and UNIQUE constraint is usually more flexible.
 
-### Bài 6. Xóa user có tự xóa profile?
+### Exercise 6. Does Deleting a User Automatically Delete Its Profile?
 
-**Trả lời:** Không tự động chỉ vì có `@MapsId`. Cần cascade remove/orphan removal được cấu hình phù hợp, thao tác xóa child rõ ràng hoặc chính sách database như `ON DELETE CASCADE`. Nếu không, FOREIGN KEY có thể chặn việc xóa user khi child còn tồn tại.
+**Answer:** Not automatically just because `@MapsId` is present. Appropriately configured remove cascade/orphan removal, explicit child deletion, or a database policy like `ON DELETE CASCADE` is required. Otherwise, the FOREIGN KEY may block deleting the user while the child exists.
 
-### Bài 7. Chỉ thêm @PrimaryKeyJoinColumn có tự đồng bộ ID?
+### Exercise 7. Does Adding Only `@PrimaryKeyJoinColumn` Automatically Sync the ID?
 
-**Trả lời:** Không được xem `@PrimaryKeyJoinColumn` như công cụ sinh/đồng bộ ID child theo parent. Với derived identity chuẩn, `@MapsId` biểu diễn việc lấy ID từ association rõ ràng hơn.
+**Answer:** `@PrimaryKeyJoinColumn` must not be treated as a tool for generating/syncing child IDs from the parent. For standard derived identity, `@MapsId` expresses deriving the ID from the association much more clearly.
 
-### Bài 8. Cần cập nhật cả hai phía của quan hệ hai chiều?
+### Exercise 8. Must Both Sides of a Bidirectional Relationship Be Updated?
 
-**Trả lời:** Có. Khi tạo, `profile.user` phải trỏ về user để owning side có cơ sở ánh xạ FK. `user.profile` nên đồng thời trỏ về profile để object graph Java nhất quán. Helper `attachProfile(...)` giúp thực hiện cả hai.
+**Answer:** Yes. On creation, `profile.user` must point to user so the owning side has the basis to map the FK. `user.profile` should simultaneously point to profile so the Java object graph stays consistent. The `attachProfile(...)` helper handles both.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Shared primary key one-to-one** dùng một cột của bảng child làm **vừa PRIMARY KEY, vừa FOREIGN KEY** tới parent.
-- Với JPA, **`@Id` + `@MapsId` + `@OneToOne` + `@JoinColumn`** ở child là cách chuẩn và rõ để mô hình hóa định danh phụ thuộc.
-- **Không sinh khóa độc lập cho child**; child dùng giá trị ID của parent.
-- Phía child có `@JoinColumn` là **owning side**. Nếu quan hệ hai chiều, phía parent có `mappedBy` và nên dùng helper để đồng bộ hai tham chiếu.
-- Ràng buộc PK của child bảo đảm **tối đa một** profile trên một user; nó **không** tự buộc mọi user phải có profile.
-- Cascade và orphan removal là lựa chọn **vòng đời** riêng; shared PK không tự động xóa child khi xóa parent.
-- Shared PK là lựa chọn phù hợp khi child là phần mở rộng 1–1 và **định danh luôn gắn với parent**. Khi cần ID hoặc vòng đời độc lập, hãy cân nhắc one-to-one với FK riêng.
+- A **shared primary key one-to-one** uses a single column in the child table as **both PRIMARY KEY and FOREIGN KEY** to the parent.
+- In JPA, **`@Id` + `@MapsId` + `@OneToOne` + `@JoinColumn`** on the child is the standard, clear way to model a dependent identity.
+- **Do not generate an independent key for the child**; the child uses the parent's ID value.
+- The child side holding `@JoinColumn` is the **owning side**. If bidirectional, the parent side uses `mappedBy` and a helper should synchronize both references.
+- The child's PK constraint guarantees **at most one** profile per user; it **does not** force every user to have a profile.
+- Cascade and orphan removal are separate **lifecycle** choices; shared PK does not automatically delete the child when the parent is deleted.
+- Shared PK is a good choice when the child is a 1–1 extension and **its identity always remains tied to the parent**. When an independent ID or lifecycle is needed, consider a one-to-one with a separate FK.
 
-Cách hình dung cốt lõi: **`AppUser#101` và `UserProfile#101` là hai entity khác nhau, nhưng profile “mượn” chính khóa `101` của user làm khóa của mình**. `@MapsId` khai báo sự phụ thuộc đó ở tầng JPA, còn **PRIMARY KEY + FOREIGN KEY trên cùng cột** bảo vệ nó ở tầng cơ sở dữ liệu.
+The core mental model: **`AppUser#101` and `UserProfile#101` are two distinct entities, but the profile "borrows" the user's key `101` as its own key**. `@MapsId` declares that dependency at the JPA layer, while **PRIMARY KEY + FOREIGN KEY on the same column** enforces it at the database layer.

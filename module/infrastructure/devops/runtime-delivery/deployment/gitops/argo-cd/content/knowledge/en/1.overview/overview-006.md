@@ -1,225 +1,225 @@
-# Vai trò của lập trình viên, nhóm nền tảng và người vận hành
+# Roles of Developers, Platform Teams, and Operators
 
-Argo CD tự động đối soát ứng dụng Kubernetes với cấu hình mong muốn, nhưng con người vẫn phải quyết định cấu hình nào được chấp nhận, ai được thay đổi và ai chịu trách nhiệm khi dịch vụ có vấn đề. Một hệ thống có thể chạy đồng bộ rất nhanh mà vẫn khó vận hành nếu các nhóm không biết giới hạn trách nhiệm của mình.
+Argo CD automatically reconciles Kubernetes applications with desired configuration, yet humans must still decide which configuration is acceptable, who may change it, and who is accountable when a service has problems. A system can sync very quickly and still be difficult to operate if teams do not know the boundaries of their responsibilities.
 
-Trong phần **Tổng quan** của module Argo CD, bài học này tập trung vào cách phối hợp giữa lập trình viên, nhóm nền tảng và người vận hành. Những khái niệm Application, ApplicationSet, Helm/Kustomize, RBAC, drift, rollback và nâng cấp được đặt vào bối cảnh công việc của từng vai trò.
+In the **Overview** section of the Argo CD module, this lesson focuses on collaboration among developers, platform teams, and operators. Concepts like Application, ApplicationSet, Helm/Kustomize, RBAC, drift, rollback, and upgrades are placed in the context of each role's daily work.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định người sở hữu hành vi ứng dụng, hệ thống phân phối và quá trình ứng phó sự cố.
-- Phân biệt quyền kỹ thuật, quyền phê duyệt và trách nhiệm về kết quả.
-- Thiết kế cách bàn giao từ thay đổi Git tới triển khai và xác nhận dịch vụ.
-- Phân công xử lý drift, rollback, sự cố quyền truy cập và nâng cấp Argo CD.
-- Viết một thỏa thuận trách nhiệm đủ cụ thể để dùng trong công việc hằng ngày.
+- Identify owners of application behavior, the delivery platform, and incident response.
+- Distinguish technical permissions, approval authority, and accountability for outcomes.
+- Design handoffs from Git changes to deployment and service verification.
+- Assign handling of drift, rollbacks, access incidents, and Argo CD upgrades.
+- Write a responsibility agreement concrete enough for daily operations.
 
-## 1. Vai trò là một tập trách nhiệm
+## 1. Roles Are Sets of Responsibilities
 
-Ba vai trò trong bài không nhất thiết tương ứng với ba phòng ban:
+The three roles in this lesson do not necessarily correspond to three separate departments:
 
-- **Lập trình viên hoặc nhóm ứng dụng** sở hữu dịch vụ và hiểu hành vi mà dịch vụ cần cung cấp.
-- **Nhóm nền tảng** xây dựng, chuẩn hóa và duy trì khả năng phân phối ứng dụng bằng Argo CD cùng hạ tầng liên quan.
-- **Người vận hành** theo dõi hoạt động, điều phối thay đổi có ảnh hưởng vận hành và phục hồi khi có sự cố.
+- **Developers or application teams** own the service and understand the behavior it must provide.
+- **Platform teams** build, standardize, and maintain application delivery capabilities using Argo CD and supporting infrastructure.
+- **Operators** monitor operations, coordinate operationally impactful changes, and drive recovery during incidents.
 
-Một nhóm sản phẩm có thể vừa phát triển vừa trực vận hành dịch vụ. Trong tổ chức nhỏ, cùng một người có thể đảm nhiệm cả ba vai trò. Việc cần làm vẫn là xác định họ đang thực hiện trách nhiệm nào, bằng quyền nào và với bằng chứng gì.
+A product team may both develop and operate on-call for its service. In a small organization, one person might wear all three hats. What still matters is identifying which responsibility they are exercising, under which permissions, and with what evidence.
 
-Các phân công dưới đây là **mô hình tổ chức minh họa**, không phải quy định bắt buộc của Argo CD. Mỗi tổ chức cần điều chỉnh theo năng lực, quy mô và yêu cầu kiểm soát thay đổi.
+The assignments below are **illustrative organizational models**, not mandatory Argo CD rules. Each organization should adapt them to its capabilities, scale, and change-control requirements.
 
-### Ba câu hỏi để kiểm tra một cách phân công
+### Three Questions to Audit a Responsibility Split
 
-| Câu hỏi | Nội dung cần xác định |
+| Question | What to determine |
 |---|---|
-| Ai hiểu điều đúng cần đạt? | Hành vi ứng dụng, điều kiện sẵn sàng, tính tương thích và yêu cầu phục vụ |
-| Ai duy trì khả năng thực hiện? | Argo CD, quyền truy cập, nguồn cấu hình, cluster và công cụ hỗ trợ |
-| Ai quyết định và theo dõi lúc có rủi ro? | Người chấp thuận thay đổi, người điều phối sự cố và người xác nhận phục hồi |
+| Who understands the right behavior to achieve? | Application behavior, readiness conditions, compatibility, and serving requirements |
+| Who maintains the capability to execute? | Argo CD, access permissions, configuration sources, clusters, and supporting tooling |
+| Who decides and monitors when risk arises? | Change approvers, incident coordinators, and recovery verifiers |
 
-Nếu câu trả lời chỉ là “DevOps làm”, cách phân công chưa đủ để biết ai sẽ sửa một readiness probe sai, ai xoay vòng credential Git và ai chấp nhận kết quả rollback.
+If the only answer is "DevOps does it," the assignment is insufficient to know who fixes a broken readiness probe, who rotates Git credentials, and who signs off on a rollback outcome.
 
-## 2. Lập trình viên sở hữu điều gì?
+## 2. What Do Developers Own?
 
-### 2.1. Hành vi và khả năng vận hành của ứng dụng
+### 2.1. Application Behavior and Operability
 
-Nhóm ứng dụng hiểu rõ một thay đổi mã có làm dịch vụ hoạt động đúng hay không. Trách nhiệm này tiếp tục sau khi image được build:
+The application team understands whether a code change keeps the service working properly. This responsibility continues after the image is built:
 
-- Xác định cổng, lệnh khởi động, biến cấu hình và dependency cần thiết.
-- Thiết kế startup, readiness và liveness probe phù hợp với ứng dụng.
-- Đề xuất requests/limits dựa trên hiểu biết và đo đạc.
-- Cung cấp log, metric và cách kiểm tra chức năng.
-- Giải thích tính tương thích của phiên bản mới với dữ liệu và các dịch vụ liên quan.
-- Duy trì hướng dẫn chẩn đoán những lỗi đặc thù của dịch vụ.
+- Define ports, startup commands, configuration variables, and required dependencies.
+- Design startup, readiness, and liveness probes suited to the application.
+- Propose requests/limits grounded in understanding and measurement.
+- Provide logs, metrics, and functional verification methods.
+- Explain compatibility of new versions with data and related services.
+- Maintain troubleshooting guides for service-specific failures.
 
-Ví dụ, nếu readiness probe trả thành công trong khi ứng dụng chưa kết nối được dependency bắt buộc, Argo CD có thể nhìn thấy các điều kiện tài nguyên có vẻ ổn nhưng người dùng vẫn gặp lỗi. Nhóm nền tảng có thể cung cấp mẫu probe; nhóm ứng dụng vẫn phải xác nhận mẫu đó diễn đạt đúng sự sẵn sàng của dịch vụ.
+For instance, if a readiness probe returns success before the application connects to a mandatory dependency, Argo CD may see resource conditions looking fine while users still hit errors. The platform team can supply probe templates; the application team must still verify that those templates accurately express service readiness.
 
-### 2.2. Thay đổi cấu hình ứng dụng trong phạm vi được giao
+### 2.2. Application Configuration Changes Within Delegated Scope
 
-Lập trình viên có thể đề xuất thay đổi Helm values, Kustomize overlay hoặc manifest của dịch vụ thông qua pull request. Thay đổi cần giải thích được:
+Developers can propose changes to Helm values, Kustomize overlays, or service manifests via pull requests. Changes should explain:
 
-1. Vì sao cần sửa.
-2. Môi trường nào bị ảnh hưởng.
-3. Artifact và cấu hình nào sẽ chạy.
-4. Cách xác nhận sau triển khai.
-5. Cách khôi phục hoặc xử lý nếu phát sinh lỗi.
+1. Why the change is needed.
+2. Which environments are affected.
+3. Which artifacts and configurations will run.
+4. How to verify after deployment.
+5. How to revert or mitigate if errors occur.
 
-Quyền đề xuất không đồng nghĩa quyền tự phê duyệt mọi thay đổi. Một nhóm có thể được tự phục vụ môi trường dev, còn thay đổi namespace, chính sách truy cập hay tài nguyên dùng chung cần reviewer khác.
+Permission to propose does not imply permission to self-approve every change. A team may self-serve in dev, whereas changes to namespaces, access policies, or shared resources require different reviewers.
 
-Nhóm ứng dụng cũng cần biết cấu hình đang được sinh từ đâu. Nếu Application do ApplicationSet tạo, sửa một trường trực tiếp trên Application có thể chỉ tạo ra thay đổi tạm thời rồi bị controller ghi đè. Đề xuất lâu dài phải đi vào template hoặc dữ liệu nguồn thích hợp.
+The application team also needs to know where configuration is generated from. If an Application is created by an ApplicationSet, editing a field directly on the Application may only create a temporary change before the controller overwrites it. Lasting proposals must go into the appropriate template or source data.
 
-### 2.3. Bằng chứng bàn giao
+### 2.3. Handoff Evidence
 
-Một lần bàn giao tốt có thể gồm:
+A solid handoff may include:
 
-| Thông tin | Ví dụ nội dung |
+| Information | Example content |
 |---|---|
-| Phiên bản | Commit mã nguồn và image digest đầy đủ |
-| Thay đổi triển khai | Pull request cấu hình và môi trường đích |
-| Kết quả kiểm tra | Pipeline, test tích hợp và các cổng chất lượng liên quan |
-| Tính tương thích | Có migration, thay đổi schema hoặc dependency cần phối hợp hay không |
-| Xác minh | Thao tác nghiệp vụ, metric hoặc log cần quan sát |
-| Khôi phục | Artifact trước đó và điều kiện để dùng lại an toàn |
-| Liên hệ | Nhóm sở hữu dịch vụ và ca trực hỗ trợ |
+| Version | Source commit and full image digest |
+| Deployment change | Configuration pull request and target environment |
+| Verification results | Pipeline, integration tests, and relevant quality gates |
+| Compatibility | Any migrations, schema changes, or dependencies needing coordination |
+| Validation | Business operations, metrics, or logs to observe |
+| Recovery | Previous artifact and conditions to reuse it safely |
+| Contacts | Service owning team and on-call support rotation |
 
-Thông tin này giúp người nhận đánh giá quyết định phát hành mà không cần suy đoán từ tên image hoặc một dòng “CI xanh”.
+This information helps recipients evaluate a release decision without guessing from an image name or a single "CI green" line.
 
-## 3. Nhóm nền tảng sở hữu điều gì?
+## 3. What Does the Platform Team Own?
 
-### 3.1. Khả năng phân phối ứng dụng
+### 3.1. Application Delivery Capability
 
-Nhóm nền tảng tạo ra một con đường đáng tin cậy để nhiều nhóm ứng dụng sử dụng Argo CD:
+The platform team builds a reliable path for multiple application teams to use Argo CD:
 
-- Cài đặt, cấu hình và duy trì các thành phần Argo CD.
-- Quản lý tích hợp danh tính, RBAC và phạm vi AppProject.
-- Thiết lập truy cập repository và cluster theo mô hình được chọn.
-- Cung cấp cấu trúc Application/ApplicationSet và quy ước tổ chức cấu hình.
-- Chuẩn hóa cách render Helm/Kustomize và kiểm tra cấu hình.
-- Theo dõi tình trạng của chính hệ thống GitOps.
-- Chuẩn bị sao lưu, khôi phục và kế hoạch nâng cấp phù hợp.
+- Install, configure, and maintain Argo CD components.
+- Manage identity integration, RBAC, and AppProject scopes.
+- Set up repository and cluster access per the chosen model.
+- Provide Application/ApplicationSet structures and config organization conventions.
+- Standardize Helm/Kustomize rendering and configuration validation.
+- Monitor the health of the GitOps system itself.
+- Prepare backups, recovery procedures, and upgrade plans.
 
-Mục tiêu thực tế là nhóm ứng dụng có thể triển khai trong giới hạn đã được thiết kế, đồng thời nhóm nền tảng quản lý được các thay đổi ảnh hưởng nhiều dịch vụ.
+The practical goal is enabling application teams to deploy within designed guardrails while allowing the platform team to manage changes affecting multiple services.
 
-Một mẫu Application tốt cần dễ hiểu về repository, revision, path, project, destination và sync policy. Nếu người dùng phải sửa trực tiếp hệ thống nền tảng để đổi một image của dịch vụ, trải nghiệm tự phục vụ còn thiếu phần bàn giao.
+A good Application template makes repository, revision, path, project, destination, and sync policy easy to read. If users must directly edit platform infrastructure to swap a service image, the self-service experience is missing part of its handoff.
 
-### 3.2. Phạm vi được phép
+### 3.2. Permitted Scope
 
-AppProject cho phép giới hạn các nguồn cấu hình, đích triển khai và loại tài nguyên Application có thể dùng. Nhóm nền tảng cần chuyển các ranh giới tổ chức thành cấu hình cụ thể, rồi kiểm tra chúng cùng quyền Kubernetes và Argo CD RBAC. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+AppProject allows restricting source configurations, deployment targets, and resource kinds an Application can use. The platform team must translate organizational boundaries into concrete configurations and verify them alongside Kubernetes and Argo CD RBAC. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-Ví dụ, nhóm `orders` có thể được triển khai Deployment và Service trong namespace của mình. Việc thêm một ClusterRole hoặc sửa ingress controller dùng chung cần được xét như thay đổi nền tảng vì phạm vi tác động rộng hơn.
+For example, the `orders` team may deploy Deployments and Services within its own namespace. Adding a ClusterRole or modifying a shared ingress controller must be reviewed as a platform change due to its broader blast radius.
 
-Đặt tên project theo nhóm giúp tổ chức tài nguyên, nhưng tên gọi không tự tạo ra sự cô lập. Phải xem toàn bộ nguồn được tin cậy, tài nguyên có thể tạo và quyền thực tế của controller.
+Naming a project after a team helps organize resources, but naming alone does not create isolation. You must review all trusted sources, creatable resource kinds, and the controller's actual permissions.
 
-### 3.3. Chuẩn hóa có người sở hữu
+### 3.3. Standardization with Clear Ownership
 
-Các quy ước chung cần có người duy trì:
+Shared conventions need maintainers:
 
-| Quy ước hoặc thành phần | Câu hỏi nhóm nền tảng cần trả lời |
+| Convention or component | Questions the platform team must answer |
 |---|---|
-| Template Application | Trường nào nhóm ứng dụng được thay đổi? Trường nào là ranh giới bảo vệ? |
-| Helm chart dùng chung | Ai phát hành phiên bản? Ai xác nhận tương thích? |
-| Kustomize base dùng chung | Những overlay nào chịu ảnh hưởng khi sửa base? |
-| ApplicationSet | Generator lấy dữ liệu từ đâu? Ai kiểm soát dữ liệu đó? |
-| RBAC | Nhóm danh tính nào được thao tác lên phạm vi nào? |
-| Chính sách sync | Khi nào auto-sync, prune hoặc self-heal được phép? |
-| Credential | Ai cấp, lưu, xoay vòng và thu hồi? |
-| Nâng cấp Argo CD | Ai đánh giá thay đổi, thử nghiệm và quyết định triển khai? |
+| Application template | Which fields can application teams change? Which fields are protective boundaries? |
+| Shared Helm chart | Who releases versions? Who verifies compatibility? |
+| Shared Kustomize base | Which overlays are impacted when the base changes? |
+| ApplicationSet | Where do generators pull data from? Who controls that data? |
+| RBAC | Which identity groups can act on which scopes? |
+| Sync policy | When are auto-sync, prune, or self-heal permitted? |
+| Credentials | Who issues, stores, rotates, and revokes them? |
+| Argo CD upgrades | Who evaluates changes, tests, and decides rollout? |
 
-Một thay đổi template dùng chung có thể ảnh hưởng nhiều ứng dụng dù diff chỉ có một dòng. Vì vậy, nhóm nền tảng cần xác định tập ứng dụng bị ảnh hưởng và thông báo cách chuyển đổi.
+A shared template change can impact many applications even with a one-line diff. Therefore, the platform team must identify affected applications and communicate transition paths.
 
-## 4. Người vận hành sở hữu điều gì?
+## 4. What Do Operators Own?
 
-### 4.1. Quan sát và điều phối
+### 4.1. Observation and Coordination
 
-Người vận hành cần theo dõi cả khả năng phân phối lẫn chất lượng dịch vụ:
+Operators must monitor both delivery capability and service quality:
 
-- Argo CD có truy cập nguồn và cluster được không?
-- Application đang Synced, OutOfSync hay gặp lỗi so sánh?
-- Tài nguyên đang Healthy, Progressing hoặc Degraded?
-- Dịch vụ có đáp ứng tiêu chí phục vụ thực tế?
-- Có thay đổi hoặc can thiệp nào đang diễn ra?
-- Ai đang điều tra, ai quyết định bước tiếp theo và khi nào cần phối hợp thêm?
+- Can Argo CD access sources and clusters?
+- Are Applications Synced, OutOfSync, or hitting comparison errors?
+- Are resources Healthy, Progressing, or Degraded?
+- Does the service meet real-world serving criteria?
+- Are any changes or interventions currently underway?
+- Who is investigating, who decides next steps, and when is further escalation needed?
 
-Một Application OutOfSync có thể do thay đổi Git chưa được sync, drift hoặc điều kiện khác cần kiểm tra. Đây là thông tin để điều tra; chưa đủ để kết luận dịch vụ đang gián đoạn.
+An OutOfSync Application may stem from an unsynced Git change, drift, or other conditions worth checking. It is a signal to investigate, not sufficient to conclude the service is down.
 
-Ngược lại, trạng thái Synced không bảo đảm mọi chức năng nghiệp vụ hoạt động. Người vận hành cần kết hợp thông tin Argo CD với event Kubernetes, log, metric và kiểm tra dịch vụ.
+Conversely, Synced status does not guarantee all business functions work. Operators must combine Argo CD information with Kubernetes events, logs, metrics, and service checks.
 
-### 4.2. Tổ chức quá trình phục hồi
+### 4.2. Organizing Recovery
 
-Trong một sự cố đa nhóm, người điều phối giúp giữ một bức tranh chung:
+During a multi-team incident, a coordinator helps maintain a shared picture:
 
-1. Xác định mức ảnh hưởng và phạm vi dịch vụ.
-2. Ghi nhận phiên bản đang chạy, thay đổi gần nhất và trạng thái hệ thống.
-3. Giao các nhánh điều tra cho người có chuyên môn.
-4. Chốt phương án giảm ảnh hưởng theo thẩm quyền đã định.
-5. Theo dõi kết quả sau mỗi thay đổi.
-6. Xác nhận phục hồi bằng tiêu chí thống nhất.
-7. Bàn giao công việc sửa lâu dài và khôi phục chính sách bình thường.
+1. Assess impact severity and service scope.
+2. Record the currently running version, most recent change, and system state.
+3. Assign investigation tracks to domain specialists.
+4. Confirm mitigation steps within defined authority.
+5. Monitor outcomes after each change.
+6. Confirm recovery using agreed criteria.
+7. Hand off permanent fixes and restore normal policies.
 
-Điều phối không có nghĩa người trực phải tự sửa mọi lỗi. Với lỗi xử lý dữ liệu của ứng dụng, nhóm ứng dụng cung cấp phân tích và phương án. Với credential Git hết hạn, nhóm quản lý kết nối xử lý. Người điều phối giữ cho các hoạt động không xung đột và không bị bỏ sót.
+Coordinating does not mean the on-call engineer must personally fix every bug. For application data-processing errors, the application team provides analysis and remediation. For expired Git credentials, the credential-owning team resolves access. The coordinator ensures actions do not conflict or get missed.
 
-### 4.3. Duy trì khả năng trực
+### 4.3. Maintaining On-Call Readiness
 
-Runbook cần chỉ ra nơi lấy bằng chứng, dấu hiệu cần nâng mức xử lý, người cần liên hệ và cách xác nhận phục hồi. Một runbook chỉ chứa lệnh sync hoặc restart chưa đủ nếu không giải thích khi nào dùng, tác động gì và kết quả cần quan sát.
+Runbooks should specify where to gather evidence, escalation triggers, contacts, and recovery verification methods. A runbook containing only sync or restart commands is insufficient without explaining when to use them, their impact, and what outcomes to observe.
 
-Người trực cũng cần một đường truy cập khi Git hoặc giao diện Argo CD có vấn đề. Quyền khẩn cấp phải có phạm vi, thời hạn và cơ chế ghi nhận được tổ chức quy định trước.
+On-call personnel also need an access path when Git or the Argo CD UI has issues. Emergency permissions must have scope, expiration, and auditing defined by the organization beforehand.
 
-## 5. Ma trận trách nhiệm minh họa
+## 5. Illustrative Responsibility Matrix
 
-Có thể dùng RACI để làm rõ phân công:
+RACI can be used to clarify assignments:
 
-- **R — Responsible:** thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng cho quyết định hoặc kết quả của công việc đó.
-- **C — Consulted:** được tham vấn.
-- **I — Informed:** được thông báo.
+- **R — Responsible:** performs the work.
+- **A — Accountable:** holds ultimate accountability for the decision or outcome of that work.
+- **C — Consulted:** provides input.
+- **I — Informed:** kept updated.
 
-Trong bảng dưới, `A/R` nghĩa là cùng vai trò vừa thực hiện vừa chịu trách nhiệm cuối cùng. Mỗi dòng có một đầu mối A; một công việc có thể có nhiều người thực hiện.
+In the table below, `A/R` means the same role both executes and holds ultimate accountability. Each row has one `A` owner; a task can have multiple `R` executors.
 
-| Công việc | Nhóm ứng dụng | Nhóm nền tảng | Vận hành |
+| Task | Application team | Platform team | Operations |
 |---|---|---|---|
-| Thiết kế hành vi, probe và cách kiểm tra dịch vụ | A/R | C | C |
-| Build, kiểm tra và công bố artifact ứng dụng | A/R | C | I |
-| Thiết lập đường triển khai cho dịch vụ mới | R | A/R | C |
-| Duy trì AppProject và chính sách quyền chung | C | A/R | C |
-| Đề xuất phát hành ứng dụng trong phạm vi được giao | A/R | I | C |
-| Duy trì template hoặc chart dùng chung | C | A/R | C |
-| Duy trì runbook đặc thù của dịch vụ | A/R | C | C |
-| Tổ chức trực, định tuyến cảnh báo và điều phối sự cố | C | R | A/R |
-| Phục hồi sự cố đa nhóm theo phương án đã chốt | R | R | A/R |
-| Nâng cấp và xác minh hệ thống Argo CD | C | A/R | R |
-| Ngừng cung cấp một dịch vụ | A/R | R | C |
+| Design service behavior, probes, and verification methods | A/R | C | C |
+| Build, test, and publish application artifacts | A/R | C | I |
+| Establish delivery pipeline for a new service | R | A/R | C |
+| Maintain AppProjects and shared permission policies | C | A/R | C |
+| Propose application releases within delegated scope | A/R | I | C |
+| Maintain shared templates or charts | C | A/R | C |
+| Maintain service-specific runbooks | A/R | C | C |
+| Organize on-call, alert routing, and incident coordination | C | R | A/R |
+| Recover multi-team incidents per agreed plan | R | R | A/R |
+| Upgrade and verify the Argo CD system | C | A/R | R |
+| Decommission a service | A/R | R | C |
 
-Bảng cần điều chỉnh khi lập trình viên cũng trực dịch vụ hoặc khi người phê duyệt production thuộc một vai trò khác. RACI không tự cấp quyền kỹ thuật và không thay thế quy định phê duyệt.
+Adjust the table when developers also go on-call for their service or when production approvers belong to a different role. RACI does not automatically grant technical permissions and does not replace approval rules.
 
-Để ma trận có ích, mỗi dòng phải đi kèm nhóm hoặc người liên hệ thực tế. “Nhóm nền tảng” là tên vai trò; trong vận hành cần biết đó là nhóm nào và liên hệ bằng cách nào.
+To make the matrix actionable, every row must map to real teams or contacts. "Platform team" is a role label; in operations you must know which team it is and how to reach them.
 
-## 6. Quyền truy cập phải khớp với trách nhiệm
+## 6. Access Permissions Must Match Responsibilities
 
-### 6.1. Ba lớp cần phân biệt
+### 6.1. Three Layers to Distinguish
 
 ~~~mermaid
 flowchart TD
-    Human["Danh tính người hoặc automation"]
-    Human --> Git["Quyền Git: đề xuất, duyệt, merge"]
-    Human --> Argo["Quyền Argo CD: xem, sync, sửa cấu hình"]
-    Human --> Direct["Quyền Kubernetes trực tiếp"]
-    Git --> Desired["Nguồn trạng thái mong muốn"]
+    Human["Human or automation identity"]
+    Human --> Git["Git permissions: propose, approve, merge"]
+    Human --> Argo["Argo CD permissions: view, sync, edit config"]
+    Human --> Direct["Direct Kubernetes permissions"]
+    Git --> Desired["Source of desired state"]
     Desired --> Controller["Argo CD controller"]
     Argo --> Controller
-    Controller --> Kube["Kubernetes API trong phạm vi được cấp"]
+    Controller --> Kube["Kubernetes API within granted scope"]
     Direct --> Kube
 ~~~
 
-Ba lớp này phục vụ các mục đích khác nhau:
+These three layers serve different purposes:
 
-| Lớp quyền | Câu hỏi |
+| Permission layer | Question |
 |---|---|
-| Git | Ai có thể thay đổi cấu hình được tin cậy? Ai phê duyệt thay đổi đó? |
-| Argo CD | Ai có thể xem, sync hoặc quản lý các đối tượng của hệ thống phân phối? |
-| Kubernetes | Controller và người dùng có thể thực hiện thao tác nào trên API cluster? |
+| Git | Who can modify trusted configuration? Who approves those changes? |
+| Argo CD | Who can view, sync, or manage delivery system objects? |
+| Kubernetes | Which operations can controllers and users run on the cluster API? |
 
-Một người không có nút sync vẫn có thể ảnh hưởng triển khai nếu họ merge được cấu hình của Application đang auto-sync. Quyền Git vì vậy cần được xem cùng quyền triển khai. Tài liệu bảo mật Argo CD cũng nêu rằng khả năng ghi vào repository được tin cậy có thể làm thay đổi tài nguyên được triển khai. [Security Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/)
+Someone without a sync button can still affect deployments if they can merge configuration for an Application using auto-sync. Git permissions must therefore be evaluated alongside deployment permissions. Argo CD security documentation also notes that write access to trusted repositories can alter deployed resources. [Security Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/)
 
-Ngược lại, cấp quyền xem Application không có nghĩa cấp quyền xem mọi log hoặc chạy exec vào workload. Các thao tác có mức ảnh hưởng và khả năng tiếp cận dữ liệu khác nhau cần được xem xét riêng.
+Conversely, granting view access to an Application does not imply granting access to view all logs or exec into workloads. Operations with different blast radii and data exposure must be evaluated separately.
 
-### 6.2. Ví dụ quyền thao tác theo vai trò
+### 6.2. Example Role-Based Action Policies
 
-Đoạn dưới minh họa các dòng trong `policy.csv`, giả định Application ở cách tổ chức namespace thông thường và object được định danh bằng `<project>/<application>`:
+The snippet below illustrates lines in `policy.csv`, assuming Applications follow standard namespace organization and objects are identified as `<project>/<application>`:
 
 ~~~csv
 p, role:orders-dev, applications, get, orders/*, allow
@@ -231,213 +231,213 @@ p, role:orders-oncall, applications, sync, orders/orders-prod, allow
 g, org:orders-oncall, role:orders-oncall
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Nhóm phát triển xem các Application thuộc project `orders` và được sync Application dev.
-- Nhóm trực xem cùng phạm vi và được sync Application production.
-- Tên nhóm SSO là minh họa; cấu hình thật phải khớp claim danh tính mà hệ thống nhận được.
+- The development group views Applications in project `orders` and can sync the dev Application.
+- The on-call group views the same scope and can sync the production Application.
+- SSO group names are illustrative; real configs must match identity claims received by the system.
 
-Đây là đoạn trích để giải thích ý tưởng, không phải cấu hình RBAC hoàn chỉnh. Nếu dùng Applications in any namespace, cấu trúc object và phạm vi policy cần được điều chỉnh theo cấu hình tương ứng.
+This is an excerpt to explain the concept, not a complete RBAC configuration. When using Applications in any namespace, object structure and policy scopes must be adjusted accordingly.
 
-Argo CD hỗ trợ ánh xạ người dùng hoặc nhóm sang role và khai báo policy theo resource, action, object. Quyền mặc định từ `policy.default` cũng ảnh hưởng quyền hiệu lực, nên các dòng hẹp ở trên không tự thu hồi quyền đã có từ nơi khác. Cần kiểm tra policy thực tế với các danh tính đại diện. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
+Argo CD supports mapping users or groups to roles and declaring policies by resource, action, and object. Default permissions from `policy.default` also affect effective permissions, so narrow rules above do not automatically revoke permissions granted elsewhere. Test real policies with representative identities. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
 
-Quyền `sync` cũng không thay thế việc kiểm tra nội dung đã merge. Nếu source đang trỏ tới revision không phù hợp, người có quyền sync cần biết chính xác mình đang yêu cầu triển khai cái gì.
+`sync` permission also does not replace reviewing merged content. If the source points to an unintended revision, whoever triggers sync needs to know precisely what they are requesting to deploy.
 
-### 6.3. Quyền quản lý ApplicationSet
+### 6.3. ApplicationSet Management Permissions
 
-ApplicationSet có thể tác động nhiều Application và nguồn dữ liệu generator cũng có thể ảnh hưởng kết quả sinh. Vì vậy, tổ chức phải kiểm soát cả quyền sửa ApplicationSet lẫn quyền ghi vào các đầu vào mà nó tin cậy.
+An ApplicationSet can impact many Applications, and generator data sources can influence generated outputs. Thus, the organization must control both permissions to edit ApplicationSets and write access to inputs they trust.
 
-Tài liệu bảo mật ApplicationSet yêu cầu quyền tạo, sửa, xóa ApplicationSet được cấp cho quản trị viên, đồng thời nhấn mạnh kiểm soát nguồn đầu vào, đặc biệt khi trường project được template hóa. Đây là lý do công việc quản trị ApplicationSet cần ranh giới chặt hơn việc cập nhật một tham chiếu image trong phạm vi dịch vụ. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
+ApplicationSet security documentation requires restricting create, update, and delete permissions on ApplicationSets to administrators, while emphasizing control over input sources—especially when the project field is templated. This is why ApplicationSet administration needs tighter boundaries than updating a single service's image reference. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
 
-Một mô hình tự phục vụ có thể cho nhóm ứng dụng đề xuất file dữ liệu theo schema hạn chế, còn nhóm nền tảng quản lý template và quyền chấp thuận. Phạm vi sửa file cần được đánh giá dựa trên khả năng nó tạo ra Application nào.
+A self-service model can allow application teams to propose data files conforming to a restricted schema while the platform team controls templates and approval rights. File edit permissions should be assessed based on which Applications they can generate.
 
-## 7. Phối hợp trong một thay đổi bình thường
+## 7. Collaboration During a Normal Change
 
-Xét dịch vụ `orders` cần tăng phiên bản image và bổ sung một cấu hình mới.
+Consider service `orders` needing an image version bump and a new configuration setting.
 
-### Bước 1: Nhóm ứng dụng chuẩn bị
+### Step 1: Application Team Prepares
 
-Nhóm ứng dụng cung cấp artifact đã kiểm tra, giải thích biến cấu hình mới và xác định phiên bản cũ có còn tương thích hay không. Pull request cấu hình cần chỉ rõ môi trường đích và cách kiểm tra sau triển khai.
+The application team provides a tested artifact, explains the new configuration variable, and confirms whether the old version remains compatible. The configuration pull request should specify target environments and post-deployment verification steps.
 
-Nếu thay đổi chỉ nằm trong các trường mà nhóm đã được giao quyền, quy trình có thể vận hành tự phục vụ. Nếu cần namespace mới, quyền truy cập mới hoặc tài nguyên dùng chung, nhóm nền tảng tham gia trước khi triển khai.
+If the change stays strictly within fields delegated to the team, the process can run self-service. If a new namespace, new access rights, or shared resources are needed, the platform team engages before deployment.
 
-### Bước 2: Quy trình kiểm tra và review áp dụng đúng phạm vi
+### Step 2: Automated Checks and Scoped Review
 
-Kiểm tra tự động có thể render Helm/Kustomize, kiểm tra schema và chính sách. Reviewer xem diff cùng các môi trường phụ thuộc phần dùng chung.
+Automated checks can render Helm/Kustomize, validate schemas, and enforce policies. Reviewers inspect the diff along with environments depending on shared components.
 
-Người duyệt cần hiểu quyền phê duyệt của mình. Review hành vi ứng dụng, review ranh giới nền tảng và quyết định triển khai trong một cửa sổ vận hành là những trách nhiệm khác nhau; có thể cùng một người thực hiện nếu được giao rõ.
+Approvers must understand their approval authority. Reviewing application behavior, reviewing platform boundaries, and deciding to deploy within an operational window are distinct responsibilities; the same person may perform them if explicitly delegated.
 
-### Bước 3: Argo CD thực hiện theo chính sách
+### Step 3: Argo CD Executes Per Policy
 
-Sau khi thay đổi vào nguồn được theo dõi, Argo CD đối soát. Người vận hành hoặc người trực của nhóm ứng dụng quan sát revision, kết quả sync và health trong phạm vi trách nhiệm.
+Once the change enters the tracked source, Argo CD reconciles. Operators or the application team's on-call observe revision, sync results, and health within their scope of responsibility.
 
-Nếu dùng cửa sổ sync, nhóm cần giải thích thời điểm và điều kiện được áp dụng. Sync window là cơ chế kiểm soát khi nào đồng bộ được cho phép hoặc bị chặn theo cấu hình, không tự chứng minh nội dung phát hành đã được phê duyệt. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
+If sync windows are used, teams must explain when and under what conditions they apply. A sync window is a mechanism controlling when syncs are allowed or blocked per configuration; it does not prove release contents were approved. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
 
-### Bước 4: Nhóm ứng dụng xác nhận kết quả
+### Step 4: Application Team Verifies Outcomes
 
-Nhóm ứng dụng xác nhận chức năng, dependency và chỉ số liên quan. Người theo dõi phát hành ghi nhận kết quả và chốt hoàn tất theo tiêu chí của dịch vụ.
+The application team validates functionality, dependencies, and relevant metrics. Release trackers record results and sign off per the service's completion criteria.
 
-Có thể biểu diễn quá trình phối hợp như sau:
+This collaboration can be represented as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Nhóm ứng dụng
-    participant Git as Quy trình Git và review
-    participant Plat as Nhóm nền tảng
+    participant App as Application Team
+    participant Git as Git and Review Flow
+    participant Plat as Platform Team
     participant Argo as Argo CD
-    participant Ops as Vận hành hoặc ca trực
-    App->>Git: Đề xuất artifact và cấu hình
-    opt Thay đổi chạm ranh giới nền tảng
-        Git->>Plat: Yêu cầu đánh giá phạm vi
-        Plat-->>Git: Quyết định và điều kiện áp dụng
+    participant Ops as Operations or On-Call
+    App->>Git: Propose artifact and configuration
+    opt Change touches platform boundaries
+        Git->>Plat: Request scope assessment
+        Plat-->>Git: Decision and conditions
     end
-    Git->>Git: Kiểm tra và chấp nhận thay đổi
-    Argo->>Git: Đọc revision được theo dõi
-    Argo-->>Ops: Trạng thái sync và health
-    Ops->>App: Phối hợp xác minh dịch vụ
-    App-->>Ops: Kết quả chức năng và tiêu chí phục vụ
+    Git->>Git: Validate and approve change
+    Argo->>Git: Read tracked revision
+    Argo-->>Ops: Sync and health status
+    Ops->>App: Coordinate service verification
+    App-->>Ops: Functional results and serving criteria
 ~~~
 
-Với dịch vụ do nhóm phát triển trực tiếp vận hành, App và Ops có thể là cùng một nhóm. Sơ đồ vẫn hữu ích vì nó giữ riêng bước tạo thay đổi, bước thực thi và bước xác nhận.
+For services operated directly by the development team, App and Ops may be the same team. The diagram remains useful because it keeps change creation, execution, and verification distinct.
 
-## 8. Phối hợp khi xảy ra sự cố
+## 8. Collaboration During Incidents
 
-### 8.1. Sau sync, ứng dụng lỗi khởi động
+### 8.1. Application Fails to Start After Sync
 
-Giả sử Argo CD đã áp dụng đúng image được chọn, nhưng Pod liên tục khởi động lại:
+Suppose Argo CD applied the chosen image properly, yet Pods keep restarting:
 
-- Người trực ghi nhận mức ảnh hưởng, revision cấu hình, image và thời điểm phát hành.
-- Nhóm ứng dụng đọc log, kiểm tra lệnh khởi động, cấu hình và tính tương thích của phiên bản.
-- Nhóm nền tảng hỗ trợ nếu có dấu hiệu lỗi render, admission, quyền, node hoặc kết nối thuộc phạm vi họ quản lý.
-- Người có trách nhiệm quyết định phương án giảm ảnh hưởng dựa trên bằng chứng.
-- Nhóm ứng dụng và người trực xác nhận kết quả sau thay đổi.
+- On-call records impact severity, config revision, image, and release timestamp.
+- Application team reads logs, inspects startup commands, configuration, and version compatibility.
+- Platform team assists if there are signs of rendering, admission, permission, node, or connectivity failures in their scope.
+- Responsible decision-maker selects mitigation based on evidence.
+- Application team and on-call verify outcomes after changes.
 
-Cách phối hợp này tránh gửi mọi vấn đề về Argo CD chỉ vì sự cố xuất hiện sau một lần sync. Argo CD có thể đã thực hiện đúng một cấu hình chưa phù hợp với ứng dụng.
+This coordination avoids routing every issue to Argo CD just because an incident followed a sync. Argo CD may have faithfully applied a configuration unsuitable for the application.
 
-### 8.2. Repository không truy cập được
+### 8.2. Repository Unreachable
 
-Nếu nhiều Application cùng lỗi lấy nguồn sau một lần xoay vòng credential:
+If multiple Applications fail source retrieval simultaneously after a credential rotation:
 
-- Người trực xác định các Application và repository bị ảnh hưởng.
-- Nhóm quản lý credential kiểm tra quyền, thời hạn, kết nối và cấu hình mới.
-- Nhóm nền tảng khôi phục khả năng truy cập theo quy trình.
-- Nhóm ứng dụng phối hợp xác nhận các lần phát hành bị chậm và mức ảnh hưởng dịch vụ.
+- On-call identifies affected Applications and repositories.
+- Credential-managing team verifies permissions, expiration, connectivity, and updated config.
+- Platform team restores access following procedures.
+- Application teams coordinate around delayed releases and service impact.
 
-Lỗi lấy nguồn không tự chứng minh mọi workload đang chạy đều dừng. Cần tách ảnh hưởng tới khả năng triển khai khỏi ảnh hưởng tới khả năng phục vụ hiện tại.
+Source retrieval errors do not prove running workloads have stopped. Separate deployment-capability impact from live-serving impact.
 
-### 8.3. Drift do thay đổi trực tiếp
+### 8.3. Drift from Direct Intervention
 
-Người trực tăng replica để giảm tải, trong khi Git vẫn khai báo giá trị khác. Nếu self-heal hoạt động và trường đó thuộc phạm vi Argo CD quản lý, thay đổi trực tiếp có thể bị đưa về giá trị mong muốn.
+On-call increases replicas to relieve load while Git still declares another value. If self-heal is active and Argo CD manages that field, direct edits may be reverted to the desired value.
 
-Quy trình xử lý cần xác định:
+Response procedures should establish:
 
-1. Ai được phép can thiệp trong sự cố.
-2. Controller nào đang quản lý trường dữ liệu.
-3. Có cần điều chỉnh đối soát theo quy trình khẩn cấp không.
-4. Ai đưa quyết định lâu dài trở lại Git.
-5. Ai khôi phục chính sách bình thường sau sự cố.
+1. Who is authorized to intervene during an incident.
+2. Which controller manages the data field.
+3. Whether reconciliation needs adjustment under emergency procedures.
+4. Who brings the lasting decision back to Git.
+5. Who restores normal policies after the incident.
 
-Đừng tắt một cơ chế đối soát diện rộng chỉ vì chưa tìm ra nguồn của một trường. Trong hệ thống có ApplicationSet, HPA hoặc operator, cần xem đầy đủ chuỗi sở hữu.
+Do not disable broad reconciliation mechanisms just because you haven't found the source of one field yet. In systems with ApplicationSet, HPA, or operators, inspect the complete ownership chain.
 
-### 8.4. Rollback cần nhiều hơn quyền bấm nút
+### 8.4. Rollback Requires More Than Button-Clicking Rights
 
-Người có quyền thực hiện rollback chưa chắc là người đủ thông tin để kết luận rollback an toàn.
+Someone authorized to execute a rollback is not necessarily equipped to conclude that rolling back is safe.
 
-Nhóm ứng dụng cần giải thích khả năng dùng lại artifact cũ, đặc biệt khi có migration dữ liệu hoặc thay đổi giao thức. Người trực phối hợp thời điểm và theo dõi ảnh hưởng. Nhóm nền tảng hỗ trợ điều chỉnh nguồn hoặc cơ chế đối soát khi cần.
+The application team must explain whether older artifacts can still be reused, especially when data migrations or protocol changes occurred. On-call coordinates timing and monitors impact. The platform team assists in adjusting sources or reconciliation controls as needed.
 
-Một phương án thường dùng là tạo thay đổi Git đưa cấu hình tới trạng thái phục hồi đã được chọn. Sau đó Argo CD thực hiện như một thay đổi được quản lý. Nếu phải dùng thao tác khẩn cấp ngoài luồng này, cần hòa giải nguồn quản lý sau khi giảm ảnh hưởng.
+A common approach is creating a Git change bringing configuration to the chosen recovery state. Argo CD then executes it as a managed change. If emergency out-of-band action is required, reconcile the managed source after impact is mitigated.
 
-Bằng chứng hoàn tất phục hồi phải bao gồm dịch vụ hoạt động và các thay đổi tạm thời đã được xử lý. Chỉ nhìn thấy image cũ trong Deployment chưa đủ.
+Evidence of complete recovery must include a functioning service and resolved temporary workarounds. Simply seeing the old image in the Deployment is not enough.
 
-## 9. Nâng cấp Argo CD là công việc phối hợp
+## 9. Upgrading Argo CD Is a Joint Effort
 
-Nhóm nền tảng thường chủ trì nâng cấp Argo CD vì đây là thay đổi hệ thống phân phối dùng chung. Nhóm ứng dụng và vận hành cung cấp các trường hợp cần xác minh.
+The platform team typically leads Argo CD upgrades since it changes shared delivery infrastructure. Application and operations teams provide verification cases.
 
-| Vai trò | Đóng góp trước nâng cấp | Đóng góp sau nâng cấp |
+| Role | Pre-upgrade contribution | Post-upgrade contribution |
 |---|---|---|
-| Nhóm nền tảng | Đọc hướng dẫn theo lộ trình phiên bản, đánh giá cấu hình và tính năng bị ảnh hưởng, chuẩn bị phương án khôi phục | Kiểm tra controller, nguồn, xác thực, quyền và các luồng phân phối |
-| Nhóm ứng dụng | Cung cấp ứng dụng đại diện, chart/overlay đặc thù và tiêu chí chức năng | Xác nhận render, triển khai và hành vi dịch vụ phù hợp |
-| Vận hành | Thống nhất thời điểm, cách theo dõi và người điều phối | Theo dõi lỗi, cảnh báo, khả năng thao tác và các dấu hiệu bất thường |
+| Platform team | Read version-path upgrade guides, assess affected configs/features, prepare rollback plan | Verify controllers, sources, auth, permissions, and delivery pipelines |
+| Application team | Supply representative apps, custom charts/overlays, and functional criteria | Confirm rendering, deployment, and service behavior match expectations |
+| Operations | Agree on timing, monitoring approach, and incident coordinator | Monitor errors, alerts, operational usability, and anomalies |
 
-Cần tham khảo hướng dẫn nâng cấp tương ứng với đường đi phiên bản thực tế, thay vì giả định mọi lần nâng cấp đều có cùng bước. Tài liệu chính thức tổ chức hướng dẫn tổng quan và hướng dẫn chuyển phiên bản để phục vụ việc đánh giá này. [Upgrading Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
+Consult the upgrade guide matching your exact version path rather than assuming every upgrade shares identical steps. Official documentation organizes overview and version-migration guides for this assessment. [Upgrading Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
 
-Bộ ứng dụng đại diện nên bao phủ những cách triển khai đang dùng: Helm, Kustomize, ApplicationSet và các tích hợp đặc thù có ảnh hưởng. Mức kiểm tra phải phù hợp phạm vi thay đổi; không cần biến một nâng cấp nhỏ thành việc kiểm tra lại toàn bộ nghiệp vụ nếu không có cơ sở.
+The representative app suite should cover active deployment methods: Helm, Kustomize, ApplicationSet, and impactful custom integrations. Testing scope should match change scope; avoid turning a minor upgrade into an unwarranted full business regression without basis.
 
-Ngoài việc thành phần Argo CD chạy lại, cần xác nhận quyền của người dùng vẫn đúng và các nhóm vẫn thực hiện được thao tác đã được giao.
+Beyond verifying Argo CD components restart cleanly, confirm user permissions remain intact and teams can still perform their delegated actions.
 
-## 10. Viết thỏa thuận trách nhiệm cho một dịch vụ
+## 10. Writing a Responsibility Agreement for a Service
 
-Một tài liệu ngắn, có người cập nhật, thường hữu ích hơn một sơ đồ tổ chức chung. Với dịch vụ `orders`, có thể ghi:
+A short, actively maintained document is often more practical than a generic org chart. For service `orders`, you might record:
 
 ~~~text
-Dịch vụ: orders
-Nhóm sở hữu: nhóm ứng dụng Orders
-Nhóm hỗ trợ nền tảng: nhóm Platform
-Đầu mối trực: ca trực Orders, phối hợp trực Platform khi cần
+Service: orders
+Owning team: Orders application team
+Platform support team: Platform team
+On-call contact: Orders on-call rotation, coordinating with Platform on-call as needed
 
-Nguồn triển khai:
-- Repository cấu hình và đường dẫn theo từng môi trường
-- Application/ApplicationSet liên quan
-- Cluster, namespace và AppProject
+Deployment sources:
+- Configuration repository and paths per environment
+- Related Application/ApplicationSet
+- Cluster, namespace, and AppProject
 
-Quyền thay đổi:
-- Ai đề xuất, ai duyệt, ai được merge
-- Ai được sync trong mỗi môi trường
-- Những thay đổi cần review nền tảng
+Change authority:
+- Who proposes, who approves, who can merge
+- Who can sync in each environment
+- Changes requiring platform review
 
-Tiêu chí hoàn tất:
-- Revision cấu hình dự kiến đã được đối soát
-- Workload đạt điều kiện sẵn sàng
-- Kiểm tra chức năng và chỉ số dịch vụ đạt yêu cầu
+Completion criteria:
+- Expected config revision reconciled
+- Workload reaches readiness conditions
+- Functional checks and service metrics pass
 
-Xử lý sự cố:
-- Ai điều phối, ai quyết định phương án khôi phục
-- Cách liên hệ và điều kiện chuyển cấp hỗ trợ
-- Cách dùng, thu hồi quyền khẩn cấp
-- Ai cập nhật Git và khôi phục chính sách tạm thay đổi
+Incident handling:
+- Who coordinates, who decides recovery plan
+- Contact channels and escalation criteria
+- How to use and revoke emergency permissions
+- Who updates Git and restores temporarily altered policies
 
-Bảo trì:
-- Người sở hữu credential và lịch xoay vòng
-- Người sở hữu chart/base/template dùng chung
-- Người xác nhận khi nâng cấp Argo CD
+Maintenance:
+- Credential owner and rotation schedule
+- Shared chart/base/template owners
+- Verification contacts for Argo CD upgrades
 ~~~
 
-Các đường dẫn và đầu mối phải điền bằng dữ liệu thực. Với dịch vụ chưa có người trực riêng, cần ghi rõ cơ chế hỗ trợ được thống nhất thay vì để trống.
+Fill in paths and contacts with real data. For services without a dedicated on-call rotation, explicitly document the agreed support arrangement rather than leaving it blank.
 
-### Khi nào cần cập nhật thỏa thuận?
+### When Should the Agreement Be Updated?
 
-Cập nhật khi dịch vụ đổi nhóm sở hữu, chuyển cluster, đổi mô hình ApplicationSet, thêm môi trường, thay đổi quyền production hoặc thay đổi cơ chế trực. Thu hồi quyền cũ là một phần của việc chuyển giao sở hữu.
+Update it when a service changes owning teams, moves clusters, changes its ApplicationSet model, adds environments, alters production permissions, or updates on-call mechanics. Revoking stale permissions is part of ownership handoff.
 
-Khi ngừng dịch vụ, phải xác định ai chấp thuận xóa workload, dữ liệu nào cần giữ và Application/ApplicationSet nào tạo ra tài nguyên. Cách xóa ứng dụng có thể liên quan finalizer, prune và tài nguyên có trạng thái; cần đánh giá trước khi thực hiện.
+When decommissioning a service, determine who approves deleting workloads, which data must be retained, and which Application/ApplicationSet creates the resources. App deletion behavior may involve finalizers, pruning, and stateful resources; evaluate before executing.
 
-## 11. Dấu hiệu mô hình phối hợp đang gặp vấn đề
+## 11. Signs the Collaboration Model Needs Attention
 
-| Dấu hiệu | Điều cần xem lại |
+| Sign | What to review |
 |---|---|
-| Nhóm nền tảng phải sửa từng image cho mọi đội | Phạm vi tự phục vụ và khả năng kiểm tra tự động |
-| Không ai biết ai duyệt thay đổi production | Trách nhiệm A và quy trình phê duyệt thực tế |
-| Mọi người dùng chung tài khoản admin | Danh tính cá nhân, quyền theo vai trò và khả năng truy vết |
-| Lỗi sau deploy luôn được chuyển qua lại giữa các nhóm | Bằng chứng bàn giao và tiêu chí phân loại sự cố |
-| Người trực biết dịch vụ lỗi nhưng không có quyền quan sát | Quyền xem trạng thái, log và công cụ chẩn đoán cần thiết |
-| Sửa tay thường bị hoàn nguyên mà không rõ lý do | Nguồn trạng thái mong muốn và chuỗi controller sở hữu |
-| Template thay đổi làm nhiều dịch vụ lỗi cùng lúc | Phạm vi review, kiểm tra tương thích và cách phát hành thay đổi chung |
-| Đã phục hồi nhưng auto-sync vẫn bị tắt nhiều ngày | Bàn giao sau sự cố và người chịu trách nhiệm khôi phục chính sách |
+| Platform team must manually update every team's image | Self-service scope and automated validation capability |
+| Nobody knows who approves production changes | `A` accountability and actual approval workflows |
+| Everyone shares an admin account | Individual identities, role-based access, and auditability |
+| Post-deploy failures bounce back and forth between teams | Handoff evidence and incident triage criteria |
+| On-call sees a failing service without view permissions | Read access to status, logs, and required diagnostic tools |
+| Manual fixes keep getting reverted mysteriously | Source of desired state and controller ownership chain |
+| Template changes break multiple services simultaneously | Review scope, compatibility checks, and shared rollout practices |
+| Recovery finished, yet auto-sync stays disabled for days | Post-incident handoff and owner for restoring policies |
 
-Các chỉ số có thể theo dõi gồm thời gian từ đề xuất tới triển khai, thời gian chờ review, số lần chuyển trách nhiệm trong sự cố và số thay đổi khẩn cấp chưa được hòa giải về Git. Chúng nên giúp tìm điểm nghẽn của quy trình, không dùng để quy lỗi máy móc cho một vai trò.
+Trackable metrics include lead time from proposal to deployment, review wait time, incident handoff bounces, and unreconciled emergency changes against Git. Use them to uncover workflow bottlenecks, not to mechanically blame a role.
 
-## 12. Thực hành phân công trước khi cấp quyền
+## 12. Hands-On: Assigning Responsibilities Before Granting Access
 
-Chọn một dịch vụ dev hoặc một ví dụ giả lập, rồi thực hiện các bước sau:
+Pick a dev service or simulated example and carry out these steps:
 
-1. Ghi tên nhóm ứng dụng, nhóm nền tảng và đầu mối vận hành thực tế.
-2. Liệt kê các đầu vào đang được Argo CD tin cậy: repository, chart, base, template và dữ liệu generator nếu có.
-3. Xác định ai có thể sửa từng đầu vào và ai phê duyệt thay đổi.
-4. Lập ma trận trách nhiệm cho tạo dịch vụ, phát hành, chẩn đoán, rollback, nâng cấp và ngừng dịch vụ.
-5. Mô tả các quyền Git, Argo CD và Kubernetes cần cho từng vai trò.
-6. Dùng danh tính thực hành để xác minh các quyền quan sát và thao tác trong phạm vi được phép.
-7. Diễn tập trên bàn một lần rollout lỗi và một lần credential nguồn hết hạn.
-8. Ghi nhận thông tin còn thiếu, đầu mối chưa rõ hoặc quyền chưa phù hợp rồi cập nhật thỏa thuận.
+1. Write down the actual application team, platform team, and operational contact names.
+2. List all inputs Argo CD trusts: repositories, charts, bases, templates, and generator data if any.
+3. Identify who can edit each input and who approves changes.
+4. Build a responsibility matrix for onboarding, releasing, diagnosing, rolling back, upgrading, and decommissioning.
+5. Describe Git, Argo CD, and Kubernetes permissions needed per role.
+6. Use test identities to verify read and action permissions within permitted boundaries.
+7. Run tabletop drills for one failed rollout and one expired source credential incident.
+8. Capture missing info, unclear contacts, or misaligned permissions and update the agreement.
 
-Không cần gây gián đoạn hệ thống thật để hoàn thành bài tập. Với diễn tập trên bàn, kết quả cần có là một chuỗi quyết định rõ: ai nhận tín hiệu, ai thu thập bằng chứng, ai chọn cách xử lý, ai thực hiện và ai xác nhận kết quả.
+You do not need to disrupt live systems to complete this exercise. In a tabletop drill, the expected deliverable is a clear decision chain: who receives the signal, who gathers evidence, who selects remediation, who executes, and who verifies the outcome.
 
-Khi ba vai trò có thể trả lời thống nhất các câu hỏi đó, Argo CD trở thành một phần dễ hiểu trong quy trình vận hành: nhóm ứng dụng biết cách đưa thay đổi của mình vào hệ thống, nhóm nền tảng duy trì con đường thực hiện, và người vận hành có đủ thông tin để phối hợp khi kết quả không như mong đợi.
+When all three roles answer those questions consistently, Argo CD becomes an understandable piece of operations: application teams know how to ship changes safely, platform teams maintain the delivery path, and operators have the clarity needed to coordinate when outcomes diverge from expectations.

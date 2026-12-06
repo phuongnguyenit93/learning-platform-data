@@ -1,22 +1,22 @@
-# Tín hiệu onSubscribe, onNext, onError và onComplete
+# The onSubscribe, onNext, onError, and onComplete Signals
 
-Trong lập trình reactive, dữ liệu được truyền dưới dạng một chuỗi tín hiệu bất đồng bộ. Thay vì gọi một hàm rồi chờ kết quả trả về ngay, bên tiêu thụ đăng ký nhận dữ liệu và xử lý từng tín hiệu khi chúng xuất hiện. Reactive Streams định nghĩa giao thức trao đổi này; Project Reactor hiện thực giao thức bằng các kiểu <code>Flux</code> và <code>Mono</code>, thường được dùng trong ứng dụng Spring Boot và giao tiếp RSocket.
+In reactive programming, data is transmitted as a sequence of asynchronous signals. Instead of calling a function and waiting for an immediate return value, the consumer subscribes to receive data and handles each signal as it arrives. Reactive Streams defines this exchange protocol; Project Reactor implements the protocol with the <code>Flux</code> and <code>Mono</code> types, commonly used in Spring Boot applications and RSocket communication.
 
-Bốn tín hiệu <code>onSubscribe</code>, <code>onNext</code>, <code>onError</code> và <code>onComplete</code> mô tả vòng đời cơ bản của một lần đăng ký. Hiểu đúng ý nghĩa và thứ tự của chúng giúp ta kiểm soát nhu cầu dữ liệu, xử lý lỗi, giải phóng tài nguyên và chẩn đoán các luồng realtime.
+The four signals <code>onSubscribe</code>, <code>onNext</code>, <code>onError</code>, and <code>onComplete</code> describe the fundamental lifecycle of a subscription. Understanding their exact meaning and ordering helps us control data demand, handle errors, release resources, and diagnose realtime streams.
 
-## 1. Các thành phần tham gia vào luồng reactive
+## 1. Participants in a Reactive Stream
 
-Reactive Streams có ba thành phần chính:
+Reactive Streams has three primary components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| <code>Publisher&lt;T&gt;</code> | Nguồn phát ra các phần tử kiểu <code>T</code> và thông báo kết thúc hoặc lỗi. |
-| <code>Subscriber&lt;T&gt;</code> | Bên đăng ký nhận và xử lý các phần tử, lỗi và tín hiệu hoàn tất. |
-| <code>Subscription</code> | Đại diện cho một lần đăng ký; cho phép Subscriber yêu cầu số phần tử và hủy đăng ký. |
+| <code>Publisher&lt;T&gt;</code> | Source that emits elements of type <code>T</code> and notifies completion or error. |
+| <code>Subscriber&lt;T&gt;</code> | Party that subscribes to receive and handle elements, errors, and completion signals. |
+| <code>Subscription</code> | Represents a single subscription; allows the Subscriber to request elements and cancel the subscription. |
 
-Khi Subscriber gọi <code>publisher.subscribe(subscriber)</code>, Publisher tạo một Subscription và chuyển Subscription đó cho Subscriber thông qua <code>onSubscribe</code>. Sau đó, dữ liệu chỉ được phát theo nhu cầu mà Subscriber đã yêu cầu.
+When a Subscriber calls <code>publisher.subscribe(subscriber)</code>, the Publisher creates a Subscription and passes that Subscription to the Subscriber via <code>onSubscribe</code>. Afterward, data is emitted only according to the demand requested by the Subscriber.
 
-Một luồng thông thường có dạng:
+A typical flow looks like:
 
 ~~~text
 Subscriber                 Publisher
@@ -24,27 +24,27 @@ Subscriber                 Publisher
     |-------- subscribe() ---->|
     |<----- onSubscribe(s) ----|
     |                          |
-    |------ request(n) ------->|  Subscriber yêu cầu tối đa n phần tử
+    |------ request(n) ------->|  Subscriber requests up to n elements
     |<------- onNext(a) -------|
     |<------- onNext(b) -------|
     |<------- onNext(c) -------|
     |                          |
-    |<------ onComplete() -----|  hoặc onError(error)
+    |<------ onComplete() -----|  or onError(error)
 ~~~
 
-Publisher có thể phát không phần tử nào, một phần tử hoặc nhiều phần tử. Một lần đăng ký chỉ kết thúc theo một trong hai cách: phát <code>onComplete</code> để báo hoàn tất bình thường, hoặc phát <code>onError</code> để báo lỗi. Hai tín hiệu kết thúc này loại trừ lẫn nhau.
+A Publisher can emit zero elements, one element, or multiple elements. A single subscription terminates in only one of two ways: emitting <code>onComplete</code> to signal normal completion, or emitting <code>onError</code> to signal an error. These two terminal signals are mutually exclusive.
 
-## 2. Tín hiệu onSubscribe
+## 2. The onSubscribe Signal
 
-<code>onSubscribe(Subscription subscription)</code> là tín hiệu đầu tiên mà Subscriber nhận được trong một lần đăng ký hợp lệ. Publisher dùng nó để trao quyền điều khiển luồng dữ liệu cho Subscriber.
+<code>onSubscribe(Subscription subscription)</code> is the first signal a Subscriber receives in a valid subscription. The Publisher uses it to hand over control of the data stream to the Subscriber.
 
-Trong <code>onSubscribe</code>, Subscriber thường thực hiện một hoặc nhiều việc sau:
+Inside <code>onSubscribe</code>, the Subscriber typically does one or more of the following:
 
-- Lưu Subscription để có thể yêu cầu thêm dữ liệu hoặc hủy đăng ký về sau.
-- Gọi <code>request(n)</code> để yêu cầu tối đa <code>n</code> phần tử.
-- Gọi <code>cancel()</code> nếu không còn cần nhận dữ liệu.
+- Stores the Subscription so it can request more data or cancel the subscription later.
+- Calls <code>request(n)</code> to request at most <code>n</code> elements.
+- Calls <code>cancel()</code> if it no longer needs to receive data.
 
-Ví dụ một Subscriber yêu cầu từng phần tử:
+Example of a Subscriber requesting one element at a time:
 
 ~~~java
 public final class OneByOneSubscriber<T> implements Subscriber<T> {
@@ -64,174 +64,174 @@ public final class OneByOneSubscriber<T> implements Subscriber<T> {
 
     @Override
     public void onError(Throwable error) {
-        log.error("Luồng dữ liệu thất bại", error);
+        log.error("Data stream failed", error);
     }
 
     @Override
     public void onComplete() {
-        log.info("Luồng dữ liệu đã hoàn tất");
+        log.info("Data stream completed");
     }
 
     private void process(T value) {
-        log.info("Đang xử lý: {}", value);
+        log.info("Processing: {}", value);
     }
 }
 ~~~
 
-<code>request(1)</code> trong <code>onSubscribe</code> cho phép Publisher phát tối đa một phần tử ban đầu. Sau khi xử lý phần tử đó, Subscriber yêu cầu thêm một phần tử trong <code>onNext</code>. Cách này minh họa backpressure: tốc độ phát dữ liệu được điều tiết theo khả năng tiếp nhận của bên tiêu thụ.
+<code>request(1)</code> inside <code>onSubscribe</code> allows the Publisher to emit at most one initial element. After processing that element, the Subscriber requests one more element inside <code>onNext</code>. This illustrates backpressure: the data emission rate is regulated according to the consumer's capacity to receive.
 
-Tham số của <code>request</code> phải là số dương. Gọi <code>request(0)</code> hoặc <code>request</code> với số âm vi phạm giao thức và dẫn đến lỗi theo quy tắc Reactive Streams. <code>request(Long.MAX_VALUE)</code> biểu thị nhu cầu không giới hạn; cách gọi này thuận tiện nhưng làm mất lợi ích điều tiết theo số lượng yêu cầu hữu hạn.
+The argument to <code>request</code> must be a positive number. Calling <code>request(0)</code> or <code>request</code> with a negative number violates the protocol and leads to an error under Reactive Streams rules. <code>request(Long.MAX_VALUE)</code> expresses unbounded demand; this call is convenient, but loses the benefit of finite demand-based throttling.
 
-Nếu Subscriber không còn quan tâm đến luồng, nó gọi <code>subscription.cancel()</code>. Hủy đăng ký không phải là <code>onComplete</code>: Publisher không có nghĩa vụ gửi tín hiệu hoàn tất cho một Subscriber đã hủy. Việc hủy cũng có thể cần thời gian để lan truyền đến nguồn dữ liệu, vì vậy ứng dụng không nên giả định rằng mọi công việc đang chạy dừng tức thì.
+If the Subscriber is no longer interested in the stream, it calls <code>subscription.cancel()</code>. Unsubscribing is not <code>onComplete</code>: the Publisher is not obligated to send a completion signal to a canceled Subscriber. Cancellation may also take time to propagate to the data source, so the application should not assume all running work stops instantaneously.
 
-## 3. Tín hiệu onNext
+## 3. The onNext Signal
 
-<code>onNext(T value)</code> được gọi mỗi khi Publisher phát một phần tử đến Subscriber. Một luồng có thể phát không, một hoặc nhiều lần <code>onNext</code>, tùy loại Publisher và kết quả thực tế.
+<code>onNext(T value)</code> is called each time the Publisher emits an element to the Subscriber. A stream can emit zero, one, or many <code>onNext</code> signals, depending on the Publisher type and actual outcome.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<String> events = Flux.just("CONNECTED", "MESSAGE", "DISCONNECTED");
 
-events.subscribe(event -> log.info("Nhận sự kiện: {}", event));
+events.subscribe(event -> log.info("Received event: {}", event));
 ~~~
 
-Subscriber nhận ba lần <code>onNext</code>, lần lượt với các giá trị <code>CONNECTED</code>, <code>MESSAGE</code> và <code>DISCONNECTED</code>, sau đó nhận <code>onComplete</code>. Một Publisher tuân thủ Reactive Streams không được phát <code>null</code> qua <code>onNext</code>; nếu cần biểu diễn trạng thái không có dữ liệu, hãy dùng một luồng rỗng hoặc kiểu dữ liệu miền phù hợp.
+The Subscriber receives three <code>onNext</code> calls, with values <code>CONNECTED</code>, <code>MESSAGE</code>, and <code>DISCONNECTED</code> in order, and then receives <code>onComplete</code>. A Reactive Streams–compliant Publisher must not emit <code>null</code> via <code>onNext</code>; if you need to represent the absence of data, use an empty stream or an appropriate domain type.
 
-Số lần <code>onNext</code> bị giới hạn bởi nhu cầu đã được yêu cầu qua Subscription. Nếu Subscriber đã yêu cầu ba phần tử, Publisher chỉ được phát tối đa ba phần tử cho đến khi có yêu cầu bổ sung. Đây là điểm khác biệt quan trọng giữa luồng reactive có backpressure và một cơ chế đẩy dữ liệu không có kiểm soát.
+The number of <code>onNext</code> calls is bounded by the demand requested via the Subscription. If the Subscriber has requested three elements, the Publisher may emit at most three elements until additional demand is requested. This is the key difference between a backpressured reactive stream and an uncontrolled data-push mechanism.
 
-Trong callback <code>onNext</code>, nên xử lý nhanh và tránh thao tác chặn luồng như gọi I/O đồng bộ lâu, chờ khóa hoặc thực hiện tính toán nặng. Callback chặn có thể làm chậm việc tiêu thụ các phần tử tiếp theo. Với Reactor, có thể tổ chức lại nơi thực thi bằng các toán tử như <code>publishOn</code> hoặc <code>subscribeOn</code> khi phù hợp; cần hiểu rõ toán tử nào thay đổi luồng thực thi và vị trí áp dụng của nó.
+Inside the <code>onNext</code> callback, processing should be fast and avoid blocking operations such as long synchronous I/O calls, waiting on locks, or heavy computation. Blocking callbacks can slow down consumption of subsequent elements. With Reactor, execution placement can be reorganized using operators such as <code>publishOn</code> or <code>subscribeOn</code> when appropriate; you must understand clearly which operator changes the execution thread and where it applies.
 
-## 4. Tín hiệu onError
+## 4. The onError Signal
 
-<code>onError(Throwable error)</code> thông báo rằng Publisher không thể tiếp tục phát luồng theo cách bình thường. Đây là tín hiệu kết thúc: sau khi phát <code>onError</code>, Publisher không được phát thêm <code>onNext</code> hoặc <code>onComplete</code> cho cùng lần đăng ký.
+<code>onError(Throwable error)</code> notifies that the Publisher cannot continue emitting the stream normally. This is a terminal signal: after emitting <code>onError</code>, the Publisher must not emit any further <code>onNext</code> or <code>onComplete</code> for the same subscription.
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Kết nối tới dịch vụ hoặc cơ sở dữ liệu bị lỗi.
-- Dữ liệu đầu vào không hợp lệ trong quá trình chuyển đổi.
-- Một thao tác bất đồng bộ hoàn thành bằng exception.
-- Hệ thống downstream từ chối hoặc không thể xử lý dữ liệu.
+- Connection to a service or database failed.
+- Invalid input data during transformation.
+- An asynchronous operation completed with an exception.
+- A downstream system rejected or could not process the data.
 
-Trong Reactor, có thể ghi log lỗi bằng <code>doOnError</code> và thay thế luồng lỗi bằng các toán tử phục hồi:
+In Reactor, you can log errors with <code>doOnError</code> and replace a failed stream using recovery operators:
 
 ~~~java
 Flux<Integer> result = Flux.just(1, 2)
-    .concatWith(Mono.error(new IllegalStateException("Nguồn dữ liệu gặp lỗi")))
-    .doOnError(error -> log.error("Đã nhận lỗi từ nguồn", error))
+    .concatWith(Mono.error(new IllegalStateException("Data source failed")))
+    .doOnError(error -> log.error("Received error from source", error))
     .onErrorResume(error -> Flux.just(99));
 
 result.subscribe(
-    value -> log.info("Giá trị: {}", value),
-    error -> log.error("Luồng kết thúc bằng lỗi", error),
-    () -> log.info("Luồng hoàn tất")
+    value -> log.info("Value: {}", value),
+    error -> log.error("Stream terminated with error", error),
+    () -> log.info("Stream completed")
 );
 ~~~
 
-Nguồn phát hai giá trị <code>1</code> và <code>2</code>, sau đó phát lỗi. <code>doOnError</code> chỉ thực hiện tác vụ phụ như ghi log; nó không tự xử lý hoặc loại bỏ lỗi. <code>onErrorResume</code> chuyển sang Publisher dự phòng phát giá trị <code>99</code>. Vì lỗi đã được phục hồi trong pipeline, Subscriber cuối cùng nhận <code>onNext(1)</code>, <code>onNext(2)</code>, <code>onNext(99)</code> rồi <code>onComplete</code>, thay vì nhận <code>onError</code>.
+The source emits two values <code>1</code> and <code>2</code>, then emits an error. <code>doOnError</code> only performs side effects such as logging; it does not handle or swallow the error itself. <code>onErrorResume</code> switches to a fallback Publisher that emits <code>99</code>. Because the error was recovered inside the pipeline, the final Subscriber receives <code>onNext(1)</code>, <code>onNext(2)</code>, <code>onNext(99)</code>, and then <code>onComplete</code>, instead of receiving <code>onError</code>.
 
-Một số toán tử xử lý lỗi thường dùng:
+Common error-handling operators:
 
-| Toán tử | Công dụng |
+| Operator | Purpose |
 | --- | --- |
-| <code>onErrorReturn(value)</code> | Thay lỗi bằng một giá trị dự phòng cố định. |
-| <code>onErrorResume(fn)</code> | Chọn một Publisher khác dựa trên lỗi để tiếp tục luồng. |
-| <code>onErrorMap(fn)</code> | Chuyển lỗi hiện tại thành một loại lỗi khác. |
-| <code>retry(...)</code> hoặc <code>retryWhen(...)</code> | Đăng ký lại nguồn khi có lỗi theo chính sách thử lại. |
+| <code>onErrorReturn(value)</code> | Replace an error with a fixed fallback value. |
+| <code>onErrorResume(fn)</code> | Choose another Publisher based on the error to continue the stream. |
+| <code>onErrorMap(fn)</code> | Transform the current error into another error type. |
+| <code>retry(...)</code> or <code>retryWhen(...)</code> | Resubscribe to the source on error according to a retry policy. |
 
-Thử lại có thể khiến nguồn được thực thi nhiều lần. Vì vậy, chỉ nên retry những thao tác có thể lặp lại an toàn hoặc đã được thiết kế idempotent. Không nên dùng <code>doOnError</code> như một cách thay thế cho xử lý lỗi; nếu không phục hồi, lỗi vẫn đi tới Subscriber.
+Retrying can cause the source to execute multiple times. Therefore, only retry operations that can be repeated safely or have been designed to be idempotent. Do not use <code>doOnError</code> as a substitute for error handling; without recovery, the error still propagates to the Subscriber.
 
-## 5. Tín hiệu onComplete
+## 5. The onComplete Signal
 
-<code>onComplete()</code> báo rằng Publisher đã phát xong dữ liệu một cách bình thường. Đây cũng là tín hiệu kết thúc. Sau <code>onComplete</code>, không được có thêm <code>onNext</code> hoặc <code>onError</code> trong cùng lần đăng ký.
+<code>onComplete()</code> signals that the Publisher has finished emitting data normally. This is also a terminal signal. After <code>onComplete</code>, there must be no further <code>onNext</code> or <code>onError</code> within the same subscription.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux.range(1, 3)
-    .doOnNext(value -> log.info("Nguồn phát: {}", value))
-    .doOnComplete(() -> log.info("Nguồn đã phát hết dữ liệu"))
+    .doOnNext(value -> log.info("Source emitted: {}", value))
+    .doOnComplete(() -> log.info("Source finished emitting data"))
     .subscribe(
-        value -> log.info("Subscriber nhận: {}", value),
-        error -> log.error("Subscriber nhận lỗi", error),
-        () -> log.info("Subscriber nhận hoàn tất")
+        value -> log.info("Subscriber received: {}", value),
+        error -> log.error("Subscriber received error", error),
+        () -> log.info("Subscriber received completion")
     );
 ~~~
 
-Trong ví dụ này, Publisher phát ba phần tử rồi hoàn tất. <code>doOnComplete</code> là hook quan sát việc hoàn tất thành công của <code>Flux</code>; callback hoàn tất trong <code>subscribe</code> cũng được gọi khi Subscriber nhận <code>onComplete</code>.
+In this example, the Publisher emits three elements and then completes. <code>doOnComplete</code> is a hook that observes successful completion of the <code>Flux</code>; the completion callback in <code>subscribe</code> is also invoked when the Subscriber receives <code>onComplete</code>.
 
-Hoàn tất không có nghĩa là luồng nhất thiết phải có dữ liệu. Với <code>Mono</code>, ba trường hợp điển hình là:
+Completion does not mean the stream must contain data. For <code>Mono</code>, three typical cases are:
 
-| Publisher | Chuỗi tín hiệu quan sát được |
+| Publisher | Observed Signal Sequence |
 | --- | --- |
 | <code>Mono.just("OK")</code> | <code>onSubscribe</code> → <code>onNext("OK")</code> → <code>onComplete</code> |
 | <code>Mono.empty()</code> | <code>onSubscribe</code> → <code>onComplete</code> |
 | <code>Mono.error(error)</code> | <code>onSubscribe</code> → <code>onError(error)</code> |
 
-Vì vậy, cần phân biệt “không có kết quả” với “có lỗi”. <code>Mono.empty()</code> là kết thúc bình thường không có giá trị; <code>Mono.error(...)</code> là kết thúc do lỗi. Với <code>Mono</code>, hook <code>doOnSuccess</code> thường được dùng để quan sát kết quả thành công; callback của nó nhận <code>null</code> khi Mono hoàn tất rỗng. Cần xử lý trường hợp đó nếu dùng hook này.
+Therefore, distinguish "no result" from "error". <code>Mono.empty()</code> is normal completion with no value; <code>Mono.error(...)</code> is termination due to error. For <code>Mono</code>, the <code>doOnSuccess</code> hook is often used to observe a successful outcome; its callback receives <code>null</code> when the Mono completes empty. Handle that case if you use this hook.
 
-## 6. Thứ tự tín hiệu và các quy tắc cần nhớ
+## 6. Signal Ordering and Rules to Remember
 
-Đối với một lần đăng ký, trình tự hợp lệ có thể tóm tắt như sau:
+For a single subscription, the valid sequence can be summarized as follows:
 
 ~~~text
 onSubscribe
     |
-    +---- 0..n lần onNext
+    +---- 0..n times onNext
     |
     +---- onComplete
-    hoặc
+    or
     +---- onError(error)
 ~~~
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. <code>onSubscribe</code> phải đến trước mọi tín hiệu khác và chỉ xuất hiện một lần cho lần đăng ký đó.
-2. <code>onNext</code> có thể xuất hiện không lần nào hoặc nhiều lần, nhưng không vượt quá nhu cầu Subscriber đã yêu cầu.
-3. Một luồng kết thúc bằng đúng một trong hai tín hiệu <code>onComplete</code> hoặc <code>onError</code>.
-4. Không có tín hiệu dữ liệu hoặc tín hiệu kết thúc nào được phát sau tín hiệu kết thúc.
-5. Các tín hiệu gửi tới cùng một Subscriber phải được tuần tự hóa; Subscriber không phải xử lý hai callback tín hiệu đồng thời cho cùng một Subscription.
-6. <code>cancel()</code> là thao tác hủy từ Subscriber, không phải một tín hiệu kết thúc thay thế cho <code>onComplete</code> hay <code>onError</code>.
+1. <code>onSubscribe</code> must arrive before all other signals and appear only once for that subscription.
+2. <code>onNext</code> may appear zero or more times, but never exceeding the demand requested by the Subscriber.
+3. A stream terminates with exactly one of <code>onComplete</code> or <code>onError</code>.
+4. No data signals or terminal signals may be emitted after a terminal signal.
+5. Signals sent to the same Subscriber must be serialized; a Subscriber must not have to process two signal callbacks concurrently for the same Subscription.
+6. <code>cancel()</code> is a cancellation operation from the Subscriber, not a terminal signal replacing <code>onComplete</code> or <code>onError</code>.
 
-Một điểm dễ nhầm là <code>doOnComplete</code> và <code>doOnError</code> chỉ quan sát hai nhánh kết thúc tương ứng. Nếu muốn quan sát cả hoàn tất, lỗi và hủy đăng ký, Reactor cung cấp <code>doFinally</code>, với <code>SignalType</code> cho biết luồng kết thúc theo cách nào. Điều này hữu ích khi cần dừng bộ đếm, ghi nhận thời lượng hoặc giải phóng tài nguyên bất kể kết quả.
+A common point of confusion is that <code>doOnComplete</code> and <code>doOnError</code> observe only their respective terminal branches. If you need to observe completion, error, and cancellation together, Reactor provides <code>doFinally</code>, with <code>SignalType</code> indicating how the stream ended. This is useful when you need to stop timers, record durations, or release resources regardless of the outcome.
 
-## 7. Liên hệ với giao tiếp RSocket
+## 7. Relation to RSocket Communication
 
-RSocket sử dụng mô hình tương tác reactive và phối hợp với backpressure để truyền dữ liệu giữa client và server. Các tín hiệu Reactive Streams vẫn là cách ứng dụng quan sát vòng đời của Publisher trả về từ các thao tác RSocket.
+RSocket uses a reactive interaction model and coordinates with backpressure to transfer data between client and server. Reactive Streams signals remain the way an application observes the lifecycle of Publishers returned from RSocket operations.
 
-| Kiểu tương tác RSocket | Kiểu kết quả thường gặp trong Java | Ý nghĩa tín hiệu |
+| RSocket Interaction Type | Common Result Type in Java | Signal Semantics |
 | --- | --- | --- |
-| Request-response | <code>Mono&lt;T&gt;</code> | Có thể nhận một giá trị rồi hoàn tất, hoàn tất rỗng hoặc kết thúc bằng lỗi. |
-| Request-stream | <code>Flux&lt;T&gt;</code> | Có thể nhận nhiều giá trị theo nhu cầu, rồi hoàn tất hoặc lỗi. |
-| Request-channel | <code>Flux&lt;T&gt;</code> | Hai phía trao đổi các luồng dữ liệu; mỗi phía có vòng đời và nhu cầu nhận dữ liệu riêng. |
-| Fire-and-forget | Không có luồng phản hồi cho bên gửi | Bên gửi không nhận chuỗi <code>onNext</code> phản hồi từ bên nhận. |
+| Request-response | <code>Mono&lt;T&gt;</code> | May receive one value then complete, complete empty, or terminate with an error. |
+| Request-stream | <code>Flux&lt;T&gt;</code> | May receive multiple values based on demand, then complete or error. |
+| Request-channel | <code>Flux&lt;T&gt;</code> | Both sides exchange data streams; each side has its own lifecycle and receive demand. |
+| Fire-and-forget | No response stream for the sender | The sender receives no sequence of response <code>onNext</code> signals from the receiver. |
 
-Ví dụ một handler Spring Boot trả về luồng giá realtime:
+Example of a Spring Boot handler returning a realtime price stream:
 
 ~~~java
 @MessageMapping("prices.stream")
 public Flux<Price> streamPrices(String symbol) {
     return priceService.watch(symbol)
         .doOnSubscribe(subscription ->
-            log.info("Bắt đầu theo dõi giá: {}", symbol))
+            log.info("Started watching prices: {}", symbol))
         .doOnNext(price ->
-            log.debug("Giá mới của {}: {}", symbol, price))
+            log.debug("New price for {}: {}", symbol, price))
         .doOnError(error ->
-            log.warn("Luồng giá {} gặp lỗi", symbol, error))
+            log.warn("Price stream {} encountered an error", symbol, error))
         .doOnComplete(() ->
-            log.info("Luồng giá {} đã hoàn tất", symbol));
+            log.info("Price stream {} completed", symbol));
 }
 ~~~
 
-Khi client đăng ký route <code>prices.stream</code>, client nhận các giá trị dưới dạng <code>onNext</code>. Khi nguồn giá đóng bình thường, client nhận <code>onComplete</code>; khi nguồn gặp lỗi không được phục hồi, client nhận <code>onError</code>. Nếu client hủy đăng ký, luồng bị cancel và không nên chờ <code>onComplete</code> như một xác nhận hủy.
+When a client subscribes to the <code>prices.stream</code> route, the client receives values as <code>onNext</code>. When the price source closes normally, the client receives <code>onComplete</code>; when the source encounters an unrecovered error, the client receives <code>onError</code>. If the client unsubscribes, the stream is canceled and you should not wait for <code>onComplete</code> as a confirmation of cancellation.
 
-Nhu cầu mà Subscriber tạo ra được Reactor truyền ngược về nguồn. Với các tương tác stream của RSocket, nhu cầu này được phối hợp với cơ chế flow control của giao thức, trong đó các yêu cầu bổ sung được biểu diễn bằng <code>REQUEST_N</code>. Nhờ vậy, bên gửi có thể điều tiết số phần tử truyền đi theo khả năng tiêu thụ của bên nhận thay vì đẩy vô hạn dữ liệu vào bộ đệm.
+Demand generated by the Subscriber is propagated back to the source by Reactor. For RSocket stream interactions, this demand coordinates with protocol flow control, where additional requests are represented by <code>REQUEST_N</code>. As a result, the sender can throttle elements transmitted according to the receiver's consumption capacity instead of pushing unbounded data into buffers.
 
-Trong ứng dụng thực tế, nên để tầng framework hoặc tầng biên của ứng dụng thực hiện subscribe. Một service thường trả về <code>Mono</code> hoặc <code>Flux</code> để caller quyết định cách kết hợp, xử lý lỗi và hủy luồng. Nếu tự gọi <code>subscribe()</code> bên trong service rồi bỏ qua Publisher, luồng công việc có thể tách khỏi vòng đời của request RSocket; lỗi và cancellation cũng khó được truyền ngược đúng cách.
+In real applications, let the framework or the application boundary perform subscription. A service should typically return a <code>Mono</code> or <code>Flux</code> so the caller decides how to compose, handle errors, and cancel the stream. Calling <code>subscribe()</code> manually inside a service and discarding the Publisher can detach the workflow from the RSocket request lifecycle; errors and cancellation also become harder to propagate back properly.
 
-## 8. Kiểm thử các tín hiệu
+## 8. Testing Signals
 
-Có thể dùng <code>StepVerifier</code> từ thư viện <code>reactor-test</code> để kiểm tra dữ liệu và tín hiệu kết thúc mà không cần dựa vào log:
+You can use <code>StepVerifier</code> from the <code>reactor-test</code> library to verify data and terminal signals without relying on logs:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 3))
@@ -243,7 +243,7 @@ StepVerifier.create(Flux.error(new IllegalStateException("boom")))
     .verify();
 ~~~
 
-Để kiểm tra backpressure, có thể bắt đầu với nhu cầu bằng không rồi yêu cầu từng nhóm phần tử:
+To test backpressure, you can start with zero demand and request batches of elements:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 3), 0)
@@ -254,25 +254,25 @@ StepVerifier.create(Flux.range(1, 3), 0)
     .verifyComplete();
 ~~~
 
-Kiểu kiểm thử này xác nhận rằng Publisher chỉ phát dữ liệu sau khi có demand và cuối cùng gửi đúng tín hiệu hoàn tất. Có thể viết trường hợp tương tự cho nhánh lỗi, luồng rỗng và cancellation để bao phủ các trạng thái vòng đời mà ứng dụng cần xử lý.
+This testing style verifies that the Publisher emits data only after receiving demand and finally sends the expected completion signal. Similar tests can be written for error branches, empty streams, and cancellation to cover all lifecycle states the application must handle.
 
-## 9. Lỗi thường gặp khi đọc và xử lý tín hiệu
+## 9. Common Issues When Reading and Handling Signals
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không thấy <code>onNext</code> | Chưa có Subscriber, chưa có demand, nguồn chưa phát hoặc Publisher là luồng rỗng. | Xác nhận có subscribe, kiểm tra <code>request(n)</code> và trạng thái nguồn. |
-| Không thấy <code>onComplete</code> | Luồng vẫn đang mở, nguồn không phát tín hiệu kết thúc, luồng đã lỗi hoặc Subscriber đã cancel. | Quan sát thêm <code>onError</code> và cancellation; kiểm tra điều kiện đóng nguồn. |
-| Subscriber nhận <code>onError</code> | Một thao tác upstream phát sinh lỗi chưa được phục hồi. | Đọc stack trace và quyết định retry, fallback hoặc truyền lỗi lên tầng gọi. |
-| Dữ liệu được xử lý nhiều lần | Có nhiều lần subscribe hoặc nguồn được kết nối tới nhiều Subscriber. | Kiểm tra vị trí gọi <code>subscribe()</code> và đặc tính cold/hot của nguồn. |
-| Luồng chậm khi tải tăng | Callback xử lý chặn hoặc Subscriber yêu cầu dữ liệu quá nhanh so với khả năng xử lý. | Rút ngắn callback, xem lại scheduler và áp dụng demand phù hợp. |
+| No <code>onNext</code> observed | No Subscriber yet, no demand yet, source has not emitted, or Publisher is an empty stream. | Confirm subscription occurred, check <code>request(n)</code> and source state. |
+| No <code>onComplete</code> observed | Stream is still open, source never emits a terminal signal, stream errored, or Subscriber canceled. | Also observe <code>onError</code> and cancellation; check source closing conditions. |
+| Subscriber receives <code>onError</code> | An upstream operation threw an unrecovered error. | Read the stack trace and decide on retry, fallback, or propagating the error to the caller. |
+| Data processed multiple times | Multiple subscriptions occurred or the source is connected to multiple Subscribers. | Check where <code>subscribe()</code> is called and the cold/hot behavior of the source. |
+| Stream slows down under load | Blocking callback or Subscriber requesting data faster than it can process. | Shorten callbacks, review schedulers, and apply appropriate demand. |
 
-Khi debug, hãy xác định tín hiệu cuối cùng mà Subscriber nhận được, sau đó lần ngược lên Publisher và các toán tử trong pipeline. Ghi log ở <code>doOnSubscribe</code>, <code>doOnNext</code>, <code>doOnError</code> và <code>doOnComplete</code> có thể giúp quan sát từng giai đoạn; dùng <code>doFinally</code> khi cần phân biệt hoàn tất, lỗi và hủy đăng ký.
+When debugging, identify the last signal the Subscriber received, then trace upward through the Publisher and pipeline operators. Logging in <code>doOnSubscribe</code>, <code>doOnNext</code>, <code>doOnError</code>, and <code>doOnComplete</code> helps observe each stage; use <code>doFinally</code> when you need to distinguish completion, error, and cancellation.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- <code>onSubscribe</code> trao Subscription để Subscriber yêu cầu dữ liệu hoặc hủy đăng ký.
-- <code>onNext</code> mang từng phần tử và bị giới hạn bởi demand.
-- <code>onError</code> kết thúc luồng do lỗi; cần phục hồi bằng toán tử phù hợp hoặc chuyển lỗi tới caller.
-- <code>onComplete</code> kết thúc luồng bình thường, kể cả khi luồng không phát phần tử nào.
-- <code>cancel()</code> là thao tác hủy, không đồng nghĩa với hoàn tất.
-- Trong RSocket, các tín hiệu này giúp ứng dụng quản lý vòng đời request-response, request-stream và request-channel; backpressure phối hợp với flow control để điều tiết dữ liệu realtime.
+- <code>onSubscribe</code> hands over the Subscription so the Subscriber can request data or cancel the subscription.
+- <code>onNext</code> carries each element and is bounded by demand.
+- <code>onError</code> terminates the stream due to error; recover with appropriate operators or propagate the error to the caller.
+- <code>onComplete</code> terminates the stream normally, even when the stream emits no elements.
+- <code>cancel()</code> is a cancellation operation, not synonymous with completion.
+- In RSocket, these signals help applications manage request-response, request-stream, and request-channel lifecycles; backpressure coordinates with flow control to regulate realtime data.

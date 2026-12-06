@@ -1,10 +1,10 @@
-# `consumes`, `produces` và lỗi thương lượng nội dung
+# `consumes`, `produces`, and Content Negotiation Errors
 
-> **Module:** `INTEGRATION_API_REST` — chương **Spring MVC**. Bài này giải thích cách REST API dựa trên resource/URI và ngữ nghĩa HTTP sử dụng `Content-Type`, `Accept`, `consumes`, `produces` và `HttpMessageConverter` để trao đổi JSON hoặc các định dạng khác. Người học triển khai Java/Spring MVC, phân biệt lỗi **415/406/400**, tài liệu hóa OpenAPI, bảo vệ endpoint và kiểm thử hành vi ở HTTP boundary.
+> **Module:** `INTEGRATION_API_REST` — **Spring MVC** chapter. This lesson explains how resource/URI-based REST APIs and HTTP semantics use `Content-Type`, `Accept`, `consumes`, `produces`, and `HttpMessageConverter` to exchange JSON or other formats. Learners implement Java/Spring MVC controllers, distinguish **415/406/400** errors, document OpenAPI, secure endpoints, and test behavior at the HTTP boundary.
 
-## 1. Tình huống mở đầu: URI đúng nhưng vẫn nhận lỗi
+## 1. Opening Scenario: Valid URI, Still Getting an Error
 
-Giả sử cửa hàng có endpoint `POST /v1/orders`. Client gửi:
+Suppose a store exposes `POST /v1/orders`. A client sends:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -16,9 +16,9 @@ Accept: application/json
 {"productId":"p_17","quantity":2}
 ~~~
 
-Body trông giống JSON, nhưng client **tự khai** đó là `text/plain`. Controller chỉ nhận `application/json` nên Spring có thể trả **`415 Unsupported Media Type`** trước khi gọi phương thức tạo đơn. Đổi `Content-Type` sang `application/json`, request có thể qua bước kiểm tra định dạng đầu vào.
+The body looks like JSON, yet the client **declares** it as `text/plain`. Because the controller only accepts `application/json`, Spring can return **`415 Unsupported Media Type`** before invoking the order creation method. Changing `Content-Type` to `application/json` allows the request past the input format check.
 
-Ngược lại, khi client gửi đúng JSON nhưng yêu cầu XML:
+Conversely, when the client sends valid JSON but requests XML:
 
 ~~~http
 GET /v1/orders/ord_916 HTTP/1.1
@@ -27,34 +27,34 @@ Authorization: Bearer <access-token>
 Accept: application/xml
 ~~~
 
-Nếu API chỉ có JSON representation, kết quả phù hợp là **`406 Not Acceptable`**: server không thể cung cấp representation theo các loại nội dung client chấp nhận.
+If the API only provides a JSON representation, the proper outcome is **`406 Not Acceptable`**: the server cannot provide a representation matching the media types accepted by the client.
 
-**Hai header độc lập:** `Content-Type` mô tả **body client đang gửi**; `Accept` mô tả **response client muốn nhận**. Sai chiều là nguyên nhân phổ biến của lỗi tích hợp.
+**Two independent headers:** `Content-Type` describes the **body the client is sending**; `Accept` describes the **response the client wants to receive**. Mixing up the directions is a frequent cause of integration errors.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Đọc đúng `Content-Type`, `Accept`, media range, wildcard và hệ số ưu tiên `q`.
-- Hiểu `consumes`/`produces` hạn chế chọn handler và vai trò **message converter** ở Spring MVC.
-- Phân biệt `415`, `406` với `400`, `422`, `401/403` và lỗi server.
-- Viết controller Java/Spring xử lý JSON, có response `201 Location` và Problem Details phù hợp.
-- Kiểm tra content negotiation, bảo mật và khả năng tương thích bằng MockMvc/OpenAPI.
+- Read `Content-Type`, `Accept`, media ranges, wildcards, and quality weights `q` accurately.
+- Understand how `consumes`/`produces` constrain handler selection and the role of **message converters** in Spring MVC.
+- Distinguish `415` and `406` from `400`, `422`, `401/403`, and server errors.
+- Write Java/Spring controllers handling JSON with `201 Location` responses and appropriate Problem Details.
+- Verify content negotiation, security, and compatibility using MockMvc/OpenAPI.
 
-## 2. Cú pháp HTTP: loại nội dung gửi và loại nội dung nhận
+## 2. HTTP Syntax: Sent Content Type vs. Accepted Content Type
 
-| Header | Ai gửi? | Ý nghĩa | Ví dụ |
+| Header | Who Sends It? | Meaning | Example |
 |---|---|---|---|
-| `Content-Type` | Client trong request có body; server trong response có body | Media type của **representation đang truyền** | `Content-Type: application/json` |
-| `Accept` | Thường là client | Media types mà client chấp nhận ở **response** | `Accept: application/json` |
-| `Accept-Encoding` | Client | Content codings chấp nhận, ví dụ gzip; **không phải** JSON/XML | `Accept-Encoding: gzip` |
-| `Content-Encoding` | Bên gửi body | Content coding đã áp dụng | `Content-Encoding: gzip` |
-| `Accept-Language` | Client | Ngôn ngữ mong muốn, không quyết định JSON/XML | `Accept-Language: vi` |
-| `Vary` | Server/caches | Các request headers ảnh hưởng việc chọn representation | `Vary: Accept` |
+| `Content-Type` | Client on requests with body; server on responses with body | Media type of the **representation in transit** | `Content-Type: application/json` |
+| `Accept` | Usually client | Media types the client accepts for the **response** | `Accept: application/json` |
+| `Accept-Encoding` | Client | Accepted content codings, e.g., gzip; **not** JSON/XML | `Accept-Encoding: gzip` |
+| `Content-Encoding` | Body sender | Content coding applied to the payload | `Content-Encoding: gzip` |
+| `Accept-Language` | Client | Preferred language; does not choose JSON/XML | `Accept-Language: vi` |
+| `Vary` | Server/caches | Request headers influencing representation selection | `Vary: Accept` |
 
-Một `GET` không có request body **không cần** `Content-Type`. Thêm `Content-Type: application/json` vào GET không giúp server trả JSON; header thích hợp để yêu cầu response là `Accept: application/json`.
+A `GET` without a request body **does not need** `Content-Type`. Adding `Content-Type: application/json` to a GET does not ask the server to return JSON; the right header to request a response format is `Accept: application/json`.
 
-### 2.1. Media type và suffix `+json`
+### 2.1. Media Types and the `+json` Suffix
 
-Media type gồm type/subtype, có thể kèm parameter:
+A media type consists of type/subtype, optionally followed by parameters:
 
 ~~~http
 Content-Type: application/json
@@ -63,14 +63,14 @@ Content-Type: application/vnd.example.order+json
 Content-Type: multipart/form-data; boundary=abc123
 ~~~
 
-- `application/json`: JSON thông thường.
-- `application/merge-patch+json`: JSON Merge Patch, **ngữ nghĩa cập nhật** khác JSON document thông thường.
-- `application/vnd.example.order+json`: vendor media type dùng structured syntax suffix `+json`.
-- `multipart/form-data`: dùng boundary để chia các form part; không giống JSON body.
+- `application/json`: standard JSON.
+- `application/merge-patch+json`: JSON Merge Patch, with **update semantics** distinct from a plain JSON document.
+- `application/vnd.example.order+json`: vendor media type using the `+json` structured syntax suffix.
+- `multipart/form-data`: uses a boundary to separate form parts; not like a single JSON body.
 
-Không suy ra mọi `*+json` đều có **cùng ý nghĩa nghiệp vụ**, dù nhiều message converter có thể dùng Jackson để đọc/ghi chúng.
+Do not assume every `*+json` carries the **same business semantics**, even though many message converters can read/write them using Jackson.
 
-### 2.2. Media range, wildcard và `q` trong Accept
+### 2.2. Media Ranges, Wildcards, and `q` in Accept
 
 ~~~http
 Accept: application/json
@@ -79,21 +79,21 @@ Accept: application/*;q=0.8, text/plain;q=0.2
 Accept: */*
 ~~~
 
-`q` là mức ưu tiên tương đối từ 0 đến 1 (mặc định 1); `q=0` nghĩa là **không chấp nhận** loại nội dung đó theo phạm vi tương ứng. Wildcard có thể khớp nhiều media type; quy tắc chọn còn phụ thuộc mức cụ thể của media range và khả năng thực tế của server.
+`q` is the relative quality factor from 0 to 1 (defaulting to 1); `q=0` means **not acceptable** for that range. Wildcards match multiple media types; selection also depends on media range specificity and actual server capabilities.
 
-Ví dụ, với controller chỉ `produces="application/json"`:
+For example, with a controller specifying only `produces="application/json"`:
 
-| `Accept` của client | Hành vi kỳ vọng |
+| Client `Accept` | Expected Behavior |
 |---|---|
-| Không có `Accept` hoặc `*/*` | Có thể trả JSON |
-| `application/json` | JSON được chấp nhận |
-| `application/json;q=0.8, application/xml;q=1` | JSON vẫn chấp nhận vì `q>0` và server không hỗ trợ XML |
-| `application/xml` | `406` nếu không có representation XML |
-| `application/json;q=0`, không có range khác cho JSON | Không chọn JSON, thường `406` |
+| Missing `Accept` or `*/*` | JSON can be returned |
+| `application/json` | JSON is accepted |
+| `application/json;q=0.8, application/xml;q=1` | JSON is still acceptable since `q>0` and the server does not support XML |
+| `application/xml` | `406` if no XML representation exists |
+| `application/json;q=0`, no other range covering JSON | JSON rejected, typically `406` |
 
-**Accept là yêu cầu về định dạng, không phải lệnh buộc server phải hỗ trợ nó.** Tương tự, client không thể gửi `Content-Type: application/xml` vào endpoint JSON rồi yêu cầu server tự đoán body.
+**Accept is a format preference, not a command forcing the server to support it.** Likewise, a client cannot send `Content-Type: application/xml` to a JSON endpoint expecting the server to guess the body.
 
-## 3. Trong Spring MVC, `consumes` và `produces` làm gì?
+## 3. What Do `consumes` and `produces` Do in Spring MVC?
 
 ~~~java
 @PostMapping(
@@ -106,41 +106,41 @@ public OrderView create(@RequestBody CreateOrderRequest request) {
 }
 ~~~
 
-- `consumes` là điều kiện media type của **request representation**. Body phải phù hợp với loại input handler chấp nhận.
-- `produces` là điều kiện media type của **response representation**. Spring đối chiếu với `Accept` để quyết định handler có thể phục vụ loại response yêu cầu hay không.
-- `@RequestBody` yêu cầu Spring dùng một `HttpMessageConverter` phù hợp để **đọc body** thành Java object.
-- Khi trả object từ `@RestController` hoặc `@ResponseBody`, Spring tìm converter để **ghi response** theo media type đã thương lượng.
+- `consumes` constrains the **request representation** media type. The body must match an input type the handler accepts.
+- `produces` constrains the **response representation** media type. Spring compares against `Accept` to decide whether the handler can serve the requested response type.
+- `@RequestBody` asks Spring to pick a matching `HttpMessageConverter` to **read the body** into a Java object.
+- When returning an object from `@RestController` or `@ResponseBody`, Spring picks a converter to **write the response** in the negotiated media type.
 
-Nếu đường dẫn và method khớp nhưng `Content-Type` không thỏa `consumes`, thường nhận **415**; nếu `Accept` không thỏa `produces`, thường nhận **406**. Đây là lỗi xảy ra **trước hoặc trong quá trình chọn/ghi handler**, không cần service nghiệp vụ đã chạy.
+If path and method match while `Content-Type` fails `consumes`, the typical result is **415**; if `Accept` fails `produces`, the typical result is **406**. These errors happen **before or during handler selection/writing**, without needing business service logic to run.
 
-### 3.1. Luồng chọn handler và chuyển đổi dữ liệu
+### 3.1. Handler Selection and Conversion Flow
 
 ~~~mermaid
 flowchart TD
     A["HTTP request: URI, method, headers, body"] --> B["Spring MVC handler mapping"]
-    B --> C{"Request media type phù hợp consumes?"}
-    C -- "Không" --> X["415 Unsupported Media Type"]
-    C -- "Có" --> D{"Accept phù hợp produces?"}
-    D -- "Không" --> Y["406 Not Acceptable"]
-    D -- "Có" --> E["HttpMessageConverter đọc @RequestBody"]
-    E --> F{"Body parse/validate được?"}
-    F -- "Sai JSON" --> Z["400 Bad Request"]
-    F -- "Hợp lệ" --> G["Controller -> service -> DTO"]
-    G --> H["HttpMessageConverter ghi response"]
-    H --> I["2xx + Content-Type phù hợp"]
+    B --> C{"Request media type matches consumes?"}
+    C -- "No" --> X["415 Unsupported Media Type"]
+    C -- "Yes" --> D{"Accept matches produces?"}
+    D -- "No" --> Y["406 Not Acceptable"]
+    D -- "Yes" --> E["HttpMessageConverter reads @RequestBody"]
+    E --> F{"Body parseable/valid?"}
+    F -- "Invalid JSON" --> Z["400 Bad Request"]
+    F -- "Valid" --> G["Controller -> service -> DTO"]
+    G --> H["HttpMessageConverter writes response"]
+    H --> I["2xx + matching Content-Type"]
 ~~~
 
-Sơ đồ là **mô hình học tập**: Spring MVC có nhiều bước như security filters, argument resolvers, validation, exception resolvers và các điều kiện mapping khác. Nếu request cùng lúc sai nhiều điều kiện, thứ tự lỗi cụ thể phụ thuộc quá trình chọn handler và converter; khi kiểm thử nên **cố định các điều kiện còn lại** để xác định nguyên nhân.
+This diagram is a **teaching model**: Spring MVC includes additional steps such as security filters, argument resolvers, validation, exception resolvers, and other mapping conditions. If a request fails multiple conditions simultaneously, the exact error order depends on handler matching and converter resolution; when testing, **hold other conditions constant** to isolate the cause.
 
-### 3.2. Mapping và converter là hai “cửa” khác nhau
+### 3.2. Mapping and Converters Are Two Separate "Gates"
 
-Spring có thể có Jackson converter hỗ trợ `application/json` lẫn `application/*+json`, nhưng handler:
+Spring may have a Jackson converter supporting both `application/json` and `application/*+json`, yet a handler:
 
 ~~~java
 @PostMapping(consumes = "application/json")
 ~~~
 
-**không tự nhiên** nhận mọi `application/vnd.example.order+json` chỉ vì Jackson biết parse JSON. Điều kiện `consumes` của handler được xét **trước** converter. Nếu muốn hỗ trợ vendor type, phải công bố rõ, ví dụ:
+does **not automatically** accept `application/vnd.example.order+json` simply because Jackson knows how to parse JSON. The handler's `consumes` condition is evaluated **before** the converter. To support a vendor type, declare it explicitly, for example:
 
 ~~~java
 @PostMapping(
@@ -153,41 +153,41 @@ Spring có thể có Jackson converter hỗ trợ `application/json` lẫn `appl
 )
 ~~~
 
-Tương tự, khai báo `produces="application/xml"` không làm Spring tự sinh XML nếu chưa có converter và kiểu dữ liệu thích hợp. Nếu thiếu converter phù hợp khi ghi, có thể gặp lỗi server-side (ví dụ lỗi ghi representation), chứ không nên tự kết luận chỉ cần đổi annotation là hỗ trợ định dạng.
+Similarly, declaring `produces="application/xml"` does not make Spring automatically generate XML without an XML converter and suitable data bindings. Without a matching writer converter, a server-side failure (e.g., failing to write the representation) can occur rather than magic format conversion—never assume changing an annotation alone enables a format.
 
-## 4. Ma trận lỗi: 415, 406 và các lỗi dễ nhầm
+## 4. Error Matrix: 415, 406, and Easily Confused Errors
 
-| Tình huống | Ví dụ | HTTP status thường phù hợp |
+| Situation | Example | Appropriate HTTP Status |
 |---|---|---|
-| Body có media type không được hỗ trợ | POST gửi `text/plain` vào handler chỉ `consumes=application/json` | **415 Unsupported Media Type** |
-| Client không chấp nhận response có thể tạo | GET `Accept: application/xml` khi API chỉ JSON | **406 Not Acceptable** |
-| Media type đúng nhưng JSON hỏng cú pháp | `Content-Type: application/json`, body `{"id":` | **400 Bad Request** |
-| JSON parse được nhưng thiếu field bắt buộc/sai validation | `quantity=0`; phụ thuộc hợp đồng | **400** hoặc **422 Unprocessable Content** |
-| Request không có quyền | Token thiếu/hết hạn hoặc thiếu scope | **401** hoặc **403** |
-| Resource đúng media type nhưng trạng thái nghiệp vụ không cho thay đổi | Hủy đơn đã giao | **409 Conflict** |
-| `If-Match` không còn khớp | Client chỉnh từ ETag lỗi thời | **412 Precondition Failed** |
-| Server không ghi được representation do lỗi converter/cấu hình | Chỉ khai báo XML nhưng không có converter phù hợp | Lỗi **5xx** do server, không che bằng 406 vô điều kiện |
+| Unsupported request body media type | POST sends `text/plain` to a handler with `consumes=application/json` | **415 Unsupported Media Type** |
+| Client rejects available response types | GET `Accept: application/xml` when API is JSON-only | **406 Not Acceptable** |
+| Valid media type but broken JSON syntax | `Content-Type: application/json`, body `{"id":` | **400 Bad Request** |
+| Parseable JSON missing required fields / failing validation | `quantity=0`; depends on contract | **400** or **422 Unprocessable Content** |
+| Unauthenticated or unauthorized request | Missing/expired token or missing scope | **401** or **403** |
+| Right media type, but business state disallows change | Canceling an already-delivered order | **409 Conflict** |
+| `If-Match` no longer matches | Client edits using stale ETag | **412 Precondition Failed** |
+| Server cannot write representation due to converter/config bug | Declares XML without an XML converter | Server **5xx**, never mask indiscriminately as 406 |
 
-`415` nói về **loại nội dung request**; `406` nói về **loại nội dung response**. `400` nói về request không đọc/hiểu được dù media type đã phù hợp. Validation có thể được quy ước trả `400` hoặc `422`; API cần định nghĩa và kiểm thử thống nhất.
+`415` refers to **the request content type**; `406` refers to **the response content type**. `400` refers to an unreadable/unparseable request even when the media type is valid. Validation may follow `400` or `422` by convention; the API must define and test it consistently.
 
-### 4.1. Cách cô lập lỗi
+### 4.1. How to Isolate Errors
 
-Với `POST` có JSON hợp lệ và `Accept: application/json`, thay **chỉ Content-Type** sang `text/plain` → 415. Giữ Content-Type JSON nhưng thay **chỉ Accept** sang `application/xml` → 406 khi API chỉ trả JSON. Giữ hai header đúng nhưng làm JSON malformed → 400. Thử từng thay đổi riêng để biết lỗi ở tầng nào.
+Starting from a valid JSON `POST` with `Accept: application/json`, change **only `Content-Type`** to `text/plain` → 415. Keep JSON `Content-Type` and change **only `Accept`** to `application/xml` → 406 when the API only returns JSON. Keep both headers valid and make the JSON malformed → 400. Vary one variable at a time to identify which layer rejected the request.
 
-### 4.2. Header thiếu, sai cú pháp và body rỗng
+### 4.2. Missing Headers, Bad Syntax, and Empty Bodies
 
-- POST có body nhưng không có `Content-Type`: nếu `consumes` yêu cầu JSON, request thường không khớp và có thể nhận `415`; không giả định server tự sniff JSON.
-- `Content-Type: application/json` nhưng body rỗng trong khi `@RequestBody` là bắt buộc: thường là `400` do thiếu body có thể đọc.
-- `Content-Type: application/json; charset=UTF-8`: có parameter charset nhưng vẫn là JSON; các parser UTF-8 chuẩn xử lý bình thường. Không dùng một danh sách charset không được hỗ trợ để che khác biệt về media type.
-- Body nén bằng `Content-Encoding` sai/không được hỗ trợ cần xử lý ở tầng tương ứng; **không** đánh đồng cơ chế nén với `Accept` hoặc `consumes`.
+- POST with a body but no `Content-Type`: if `consumes` requires JSON, the request usually fails to match and may get `415`; do not assume the server sniffs JSON.
+- `Content-Type: application/json` with an empty body when `@RequestBody` is required: typically `400` because no readable body is present.
+- `Content-Type: application/json; charset=UTF-8`: includes a charset parameter yet remains JSON; standard UTF-8 parsers handle it normally. Do not use an unsupported charset list to obscure media type differences.
+- Bodies compressed with a bad/unsupported `Content-Encoding` must be handled at the decoding layer; **do not** conflate compression with `Accept` or `consumes`.
 
-Không gửi `406` chỉ vì **request payload sai kiểu**. Và không gửi `415` vì client muốn một **response format** mà server không tạo được.
+Never send `406` merely because the **request payload has invalid types**. And never send `415` because the client wants a **response format** the server cannot produce.
 
-## 5. Triển khai controller Java/Spring MVC
+## 5. Implementing a Java/Spring MVC Controller
 
-Ví dụ dùng Spring Boot 3.x/Spring MVC 6.x, Java 17+, Bean Validation và Spring Security. Resource là đơn hàng, request đầu vào chỉ chứa thông tin client được phép cung cấp; response là DTO độc lập. Các class được trình bày theo lát cắt, không phải một ứng dụng hoàn chỉnh có sẵn database/configuration.
+Examples use Spring Boot 3.x/Spring MVC 6.x, Java 17+, Bean Validation, and Spring Security. The resource is an order; input DTOs carry only client-permitted fields, and responses use independent DTOs. Classes are shown as slices, not a complete runnable application with database/config.
 
-### 5.1. DTO: tách request, response và domain
+### 5.1. DTOs: Separating Request, Response, and Domain
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -207,9 +207,9 @@ public record OrderView(
 ) {}
 ~~~
 
-DTO không cho client đặt `ownerId`, `tenantId`, `status=PAID` hoặc `totalAmount`. Service tính giá và kiểm tra quyền tại backend. `@Valid` kiểm tra các điều kiện đã được khai báo, nhưng **không biến dữ liệu đầu vào thành đáng tin**: vẫn phải kiểm tra product tồn tại, quota, tenant và nghiệp vụ.
+DTOs do not let clients supply `ownerId`, `tenantId`, `status=PAID`, or `totalAmount`. The service computes prices and enforces backend permissions. `@Valid` checks declared annotations, yet **does not make input trustworthy**: you still must verify product existence, quotas, tenant, and business rules.
 
-### 5.2. Controller cho GET và POST JSON
+### 5.2. Controller for JSON GET and POST
 
 ~~~java
 import jakarta.validation.Valid;
@@ -258,7 +258,7 @@ public class OrderController {
         OrderView created = orders.createAuthorized(
             caller.getSubject(), request);
 
-        // ID do server cấp và đã bảo đảm là path-segment an toàn.
+        // Server-issued ID guaranteed to be a safe path segment.
         URI location = URI.create("/v1/orders/" + created.id());
         return ResponseEntity.created(location)
             .contentType(MediaType.APPLICATION_JSON)
@@ -274,54 +274,54 @@ interface OrderService {
 }
 ~~~
 
-**Hành vi cần ghi nhớ:**
+**Key behaviors to remember:**
 
-- `GET` có `produces` nhưng **không có `consumes`** vì không cần request body.
-- `POST` có cả hai điều kiện: input JSON, output JSON.
-- Khi tạo thành công, `201 Created` và `Location` trỏ resource mới. URI tương đối như ví dụ được phép; hệ thống có thể cung cấp URI tuyệt đối qua cấu hình public base URL đáng tin nếu hợp đồng yêu cầu.
-- Với `@RestController`, Java object được serialize thành response; không phải trả một chuỗi JSON viết tay.
-- `@PreAuthorize` cần cấu hình **method security** hoạt động, JWT đã được Resource Server xác minh; service phải kiểm tra quyền trên object/tenant. `consumes`/`produces` **không** phải cơ chế authentication/authorization.
-- Không trả entity JPA trực tiếp: nó có thể lộ field nội bộ, gây lazy-loading/N+1 hoặc thay đổi schema khi DB đổi.
+- `GET` declares `produces` and **no `consumes`** because it takes no request body.
+- `POST` declares both: JSON input, JSON output.
+- On creation, `201 Created` and `Location` point to the new resource. A relative URI as shown is valid; a system can return an absolute URI built from a trusted configured public base URL if the contract requires it.
+- With `@RestController`, Java objects serialize into the response; never hand-concatenate JSON strings.
+- `@PreAuthorize` requires active **method security** configuration and a Resource Server-verified JWT; the service must check object/tenant permissions. `consumes`/`produces` are **not** authentication/authorization mechanisms.
+- Never return JPA entities directly: doing so risks leaking internal fields, lazy-loading/N+1 bugs, or breaking schemas when DB columns change.
 
-### 5.3. Muốn hỗ trợ nhiều định dạng thì phải công bố rõ
+### 5.3. Supporting Multiple Formats Requires Explicit Publication
 
-Có thể khai báo `produces={"application/json","application/vnd.example.order+json"}` nếu cả hai thực sự có cùng schema/semantics và converter hỗ trợ. Nếu định dạng khác nhau, cần handler/DTO/converter phù hợp, không chỉ thêm chuỗi media type. Khi có nhiều handler chung path+method, kiểm thử `Accept: */*` và trường hợp thiếu Accept để tránh mapping mơ hồ; API chỉ có JSON thường dùng một `produces`.
+You can declare `produces={"application/json","application/vnd.example.order+json"}` when both genuinely share schema/semantics and converter support. If formats differ, provide appropriate handlers/DTOs/converters rather than merely appending media type strings. When multiple handlers share path+method, test `Accept: */*` and missing `Accept` to avoid ambiguous mappings; JSON-only APIs usually stick to one `produces`.
 
-### 5.4. Dùng media type có ngữ nghĩa đúng
+### 5.4. Use Media Types with Accurate Semantics
 
-Với `PATCH` theo JSON Merge Patch, hãy khai báo `consumes="application/merge-patch+json"` và áp dụng đúng RFC 7396, `If-Match`, allowlist field, authorization. Một converter parse được JSON **không** tự thực thi quy tắc merge: trong Merge Patch, `null` thường có nghĩa xóa property.
+For `PATCH` via JSON Merge Patch, declare `consumes="application/merge-patch+json"` and properly implement RFC 7396, `If-Match`, field allowlists, and authorization. A converter capable of parsing JSON **does not** implement merge semantics on its own: in Merge Patch, `null` usually means deleting a property.
 
-## 6. Vai trò của `HttpMessageConverter` và cấu hình thương lượng nội dung
+## 6. Role of `HttpMessageConverter` and Content Negotiation Config
 
-`@RequestBody` và `@ResponseBody` đi qua cơ chế message converters. Thông thường, ứng dụng có Jackson trên classpath sẽ có converter JSON; `StringHttpMessageConverter` có thể xử lý văn bản; converter cho XML cần dependency/configuration riêng nếu API hỗ trợ.
+`@RequestBody` and `@ResponseBody` go through message converters. Typically, an app with Jackson on the classpath registers a JSON converter; `StringHttpMessageConverter` handles plain text; XML converters require dedicated dependencies/config if the API supports XML.
 
-| Thành phần | Nó giải quyết | Nó **không** giải quyết |
+| Component | What It Solves | What It **Does Not** Solve |
 |---|---|---|
-| `consumes` | Handler có nhận media type đầu vào này không? | Không tự parse JSON hay kiểm tra schema |
-| `produces` | Handler có thể phục vụ media type response được yêu cầu không? | Không tự thêm serializer XML/CSV |
-| `HttpMessageConverter` | Chuyển bytes ↔ Java object theo media type/kiểu Java | Không thay security, validation và business semantics |
-| `@Valid` | Kiểm tra Bean Validation đã khai báo | Không xác thực quyền hoặc ngữ nghĩa nghiệp vụ |
-| `@RestControllerAdvice` | Xử lý exception/Problem Details | Không bảo đảm response error có định dạng client chấp nhận nếu Accept không tương thích |
+| `consumes` | Does the handler accept this input media type? | Does not parse JSON or validate schemas |
+| `produces` | Can the handler serve the requested response media type? | Does not add XML/CSV serializers on its own |
+| `HttpMessageConverter` | Converts bytes ↔ Java objects by media type/Java type | Does not replace security, validation, or business semantics |
+| `@Valid` | Checks declared Bean Validation constraints | Does not verify permissions or business rules |
+| `@RestControllerAdvice` | Handles exceptions/Problem Details | Does not ensure clients accept the error format when `Accept` conflicts |
 
-### 6.1. Không bật XML chỉ bằng annotation
+### 6.1. Annotations Alone Do Not Enable XML
 
-Khai báo `produces={"application/json","application/xml"}` mà thiếu XML converter có thể khiến bước ghi response **thất bại**; annotation không tự cung cấp XML serialization.
+Declaring `produces={"application/json","application/xml"}` without an XML converter causes response writing to **fail**; annotations do not supply XML serialization.
 
-### 6.2. Cấu hình không nên tự động đoán định dạng từ URL
+### 6.2. Do Not Guess Formats from URL Extensions Automatically
 
-Ưu tiên `Accept` và media type đã công bố. Nếu hỗ trợ `?format=xml` hoặc suffix `.xml`, phải cấu hình rõ độ ưu tiên với Accept, kiểm tra converter và cách trả 406. Không dựa vào extension từ người dùng để quyết định kiểu nội dung có thể gây hại.
+Prefer `Accept` and explicitly published media types. If supporting `?format=xml` or `.xml` suffixes, explicitly configure precedence relative to `Accept`, verify converters, and check 406 behavior. Never rely on user-supplied extensions to serve potentially dangerous content types.
 
-### 6.3. `Content-Type` của response và cache
+### 6.3. Response `Content-Type` and Caching
 
-Server phải đặt `Content-Type` theo representation thực tế. Nếu cùng URI có JSON và CSV/XML tùy `Accept`, dùng `Vary: Accept` khi phù hợp để các cache phân biệt phiên bản representation. Nếu representation cũng thay theo ngôn ngữ, cân nhắc `Vary: Accept-Language`; nếu thay theo quyền người dùng, phân vùng cache/`Cache-Control: private` hoặc `no-store` theo chính sách, **không chỉ dựa vào Vary để bảo vệ dữ liệu**.
+The server must set `Content-Type` to match the actual representation. When the same URI serves JSON vs. CSV/XML based on `Accept`, emit `Vary: Accept` where appropriate so caches separate representations. If representations also vary by language, consider `Vary: Accept-Language`; if they vary by user permissions, partition caches or use `Cache-Control: private` or `no-store` per policy—**never rely solely on `Vary` to protect private data**.
 
-Nếu có strong `ETag`, validator phải phản ánh representation được chọn, không tái sử dụng sai một strong ETag cho JSON và CSV có byte khác. Không dùng cùng mã cache công khai cho kết quả cá nhân có chứa thông tin đơn hàng.
+When emitting strong `ETag` validators, ensure they reflect the selected representation rather than reusing a strong ETag across byte-different JSON and CSV responses. Never share public cache keys for personalized order data.
 
-## 7. Trả lỗi đúng khi client và server không thỏa thuận được
+## 7. Returning Proper Errors When Client and Server Cannot Agree
 
-### 7.1. Cấu trúc lỗi bằng Problem Details
+### 7.1. Structuring Errors with Problem Details
 
-Khi client chấp nhận JSON và server có thể tạo Problem Details, phản hồi 415 có thể như sau:
+When the client accepts JSON and the server can emit Problem Details, a 415 response can look like:
 
 ~~~http
 HTTP/1.1 415 Unsupported Media Type
@@ -333,11 +333,11 @@ Cache-Control: no-store
   "title": "Unsupported Media Type",
   "status": 415,
   "code": "REQUEST_MEDIA_TYPE_NOT_SUPPORTED",
-  "detail": "Endpoint này nhận application/json."
+  "detail": "This endpoint accepts application/json."
 }
 ~~~
 
-Với 406, cần thận trọng: nếu client nói `Accept: application/xml` và server **không thể tạo XML**, việc cố ép một error body `application/problem+json` có thể lại trái với lựa chọn định dạng của client. Một phản hồi `406` **không có body** hoặc một representation lỗi được client chấp nhận là cách đơn giản, hợp lệ.
+For 406, be careful: if a client sends `Accept: application/xml` and the server **cannot generate XML**, forcing an `application/problem+json` error body may still conflict with the client's format preference. A `406` response **with no body** or an error representation the client accepts is simple and valid.
 
 ~~~http
 HTTP/1.1 406 Not Acceptable
@@ -345,9 +345,9 @@ Cache-Control: no-store
 Content-Length: 0
 ~~~
 
-Không bắt một JSON exception handler phải serialize JSON dưới mọi giá. Trong HTTP, body lỗi vẫn là representation và cần tuân theo quy tắc tương thích khi có thể; trong một số bối cảnh server có thể chọn giải thích lỗi thay vì tuân chính xác Accept, nhưng chính sách phải rõ và không gây vòng lặp lỗi converter.
+Do not force a JSON exception handler to serialize JSON at all costs. In HTTP, an error body is still a representation and should respect compatibility rules where feasible; in some contexts servers choose to explain errors rather than strictly honoring `Accept`, yet policy must be explicit and avoid converter error loops.
 
-### 7.2. Spring `@RestControllerAdvice` minh họa
+### 7.2. Illustrative Spring `@RestControllerAdvice`
 
 ~~~java
 import java.net.URI;
@@ -365,7 +365,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class MediaTypeErrorAdvice {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     ResponseEntity<Void> unsupportedRequestMediaType() {
-        // Body rỗng tránh ép một response type không được chấp nhận.
+        // Empty body avoids forcing an unaccepted response media type.
         return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
             .cacheControl(CacheControl.noStore())
             .build();
@@ -386,7 +386,7 @@ public class MediaTypeErrorAdvice {
             "https://api.example.test/problems/malformed-body"));
         problem.setTitle("Invalid request body");
         problem.setProperty("code", "MALFORMED_REQUEST_BODY");
-        // Không trả exception.getMessage(): có thể lộ payload.
+        // Do not return exception.getMessage(): may leak payload details.
         return ResponseEntity.badRequest()
             .cacheControl(CacheControl.noStore())
             .body(problem);
@@ -394,25 +394,25 @@ public class MediaTypeErrorAdvice {
 }
 ~~~
 
-Snippet chọn `415` và `406` **không body** để tránh ép response type. Với `400`/`ProblemDetail`, nếu `Accept` không tương thích, cần kiểm thử fallback. Spring có thể hỗ trợ Problem Details qua `ResponseEntityExceptionHandler`/cấu hình Boot; tránh các handler chồng chéo.
+This snippet opts for **bodyless** `415` and `406` to avoid forcing a response type. For `400`/`ProblemDetail`, test fallback behavior when `Accept` is incompatible. Spring supports Problem Details via `ResponseEntityExceptionHandler`/Boot config; avoid overlapping handlers.
 
-`HttpMessageNotWritableException` là lỗi **server ghi representation**, không tự đổi thành 406 khi client đã chấp nhận media type. Với `400` do malformed body, không phản chiếu nguyên body hay stack trace.
+`HttpMessageNotWritableException` is a **server response-writing error**, not a 406 when the client already accepted the media type. For `400` from malformed bodies, never echo raw bodies or stack traces.
 
-## 8. Bảo mật: media type không phải ranh giới tin cậy
+## 8. Security: Media Types Are Not a Trust Boundary
 
-`Content-Type: application/json` **không bảo đảm** body hợp lệ/đáng tin. Validate DTO, giới hạn size/depth và không bind thẳng JPA entity hay nhận `isAdmin`/`tenantId` từ caller.
+`Content-Type: application/json` **does not guarantee** a valid or trustworthy body. Validate DTOs, limit size/depth, and never bind directly onto JPA entities or accept `isAdmin`/`tenantId` from callers.
 
-Các tình huống cần kiểm tra:
+Scenarios to check:
 
-- **Authentication/authorization:** kiểm tra token, scope, owner/tenant và quyền trên resource; 401/403 không phải lỗi negotiation. Bảo vệ endpoint ở security filter và service, không chỉ dùng `produces` để che response.
-- **Cross-origin:** `application/json` trong một số request trình duyệt có thể dẫn tới CORS preflight; CORS không phải cơ chế xác thực. Với cookie/session, cấu hình CSRF phù hợp; không dựa vào Content-Type để thay CSRF protection.
-- **Content-type confusion:** không “đoán” JSON từ một `text/plain` tùy ý; với tệp tải xuống, phát `Content-Type` và `X-Content-Type-Options: nosniff` khi thích hợp. Không render dữ liệu chưa làm sạch như HTML chỉ vì client yêu cầu `text/html`.
-- **Giới hạn tài nguyên:** kiểm soát `Content-Length`/kích thước byte thực, decompression và số request; payload JSON hợp kiểu nhưng quá lớn vẫn có thể gây cạn bộ nhớ.
-- **Log và Problem Details:** log mã lỗi/endpoint template/correlation ID; không ghi token hoặc body chứa PII để giải thích lỗi 415/400.
+- **Authentication/authorization:** verify tokens, scopes, owner/tenant, and resource permissions; 401/403 are not negotiation errors. Protect endpoints in security filters and services rather than using `produces` to hide responses.
+- **Cross-origin:** `application/json` in certain browser requests triggers CORS preflight; CORS is not authentication. With cookies/sessions, configure proper CSRF protections; never rely on `Content-Type` as a substitute for CSRF protection.
+- **Content-type confusion:** never "sniff" JSON out of an arbitrary `text/plain` payload; for file downloads, emit `Content-Type` and `X-Content-Type-Options: nosniff` where appropriate. Never render unsanitized data as HTML just because a client asks for `text/html`.
+- **Resource limits:** cap `Content-Length`/actual byte sizes, decompression ratios, and request rates; a validly typed yet huge JSON payload can still exhaust memory.
+- **Logs and Problem Details:** log error codes, endpoint templates, and correlation IDs; never log tokens or PII-laden bodies to explain 415/400 failures.
 
-Không trả cùng một response chứa dữ liệu riêng tư cho mọi caller chỉ vì họ cùng gửi `Accept: application/json`. Content negotiation **chọn biểu diễn**, còn security **chọn dữ liệu được phép công bố**.
+Never return the same private-data response to every caller just because they all send `Accept: application/json`. Content negotiation **selects the representation**, while security **selects what data may be disclosed**.
 
-## 9. OpenAPI 3.1 mô tả input/output media types
+## 9. OpenAPI 3.1 Describing Input/Output Media Types
 
 ~~~yaml
 openapi: 3.1.0
@@ -422,7 +422,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn, nhận và trả JSON
+      summary: Create order, consume and produce JSON
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -432,7 +432,7 @@ paths:
               $ref: '#/components/schemas/CreateOrder'
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               required: true
@@ -441,14 +441,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
-        '400': {description: JSON hoặc dữ liệu đầu vào không hợp lệ}
-        '401': {description: Chưa xác thực}
-        '403': {description: Không có quyền tạo}
-        '406': {description: Không thể tạo response phù hợp Accept}
-        '415': {description: Request media type không được hỗ trợ}
+        '400': {description: Invalid JSON or input}
+        '401': {description: Unauthenticated}
+        '403': {description: Forbidden to create}
+        '406': {description: Cannot produce response matching Accept}
+        '415': {description: Unsupported request media type}
   /v1/orders/{id}:
     get:
-      summary: Đọc đơn ở định dạng JSON
+      summary: Read order in JSON format
       security: [{bearerAuth: []}]
       parameters:
         - name: id
@@ -457,13 +457,13 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Representation đơn hàng
+          description: Order representation
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
-        '404': {description: Không tìm thấy hoặc không công bố}
-        '406': {description: Không hỗ trợ response media type yêu cầu}
+        '404': {description: Not found or not disclosed}
+        '406': {description: Requested response media type not supported}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
@@ -485,16 +485,16 @@ components:
         totalAmount: {type: string}
 ~~~
 
-Trong OpenAPI 3.x, `requestBody.content` công bố các **media type request** mà endpoint hỗ trợ; `responses.*.content` công bố **media type response**. Đây là mặt hợp đồng tương ứng với `consumes`/`produces`. Header `Accept` và `Content-Type` là phần của HTTP negotiation; không cần thêm chúng như các parameter thông thường chỉ để mô tả JSON.
+In OpenAPI 3.x, `requestBody.content` declares supported **request media types**; `responses.*.content` declares **response media types**. This mirrors `consumes`/`produces`. `Accept` and `Content-Type` belong to HTTP negotiation; do not add them as ordinary parameters just to describe JSON.
 
-Tài liệu không tự cài converter hoặc bảo đảm Spring trả status mong muốn: cần test controller thật, đặc biệt `406/415`. Đừng tuyên bố hỗ trợ `application/xml` trong OpenAPI khi runtime chỉ có JSON converter; các lỗi có thể trả `application/problem+json` **khi client chấp nhận được**, hoặc không có body theo policy.
+Documentation does not install converters or ensure Spring returns the intended status: test the real controller, especially `406/415`. Never advertise `application/xml` in OpenAPI when runtime only has a JSON converter; error responses can return `application/problem+json` **when accepted by the client**, or omit a body per policy.
 
-## 10. Kiểm thử với Spring MockMvc
+## 10. Testing with Spring MockMvc
 
-Ví dụ assertion dưới đây giả định `@WebMvcTest` hoặc integration test đã bật Spring Security, có `spring-security-test`, mock `OrderService` và thiết lập fixture; đây **không phải test class độc lập**.
+The assertions below assume a `@WebMvcTest` or integration test with Spring Security active, `spring-security-test`, a mocked `OrderService`, and fixtures; this is **not a standalone test class**.
 
 ~~~java
-// Static imports từ MockMvcRequestBuilders, MockMvcResultMatchers,
+// Static imports from MockMvcRequestBuilders, MockMvcResultMatchers,
 // SecurityMockMvcRequestPostProcessors.jwt, Mockito, MediaType...
 
 mockMvc.perform(get("/v1/orders/ord_916")
@@ -528,31 +528,31 @@ mockMvc.perform(post("/v1/orders")
     .andExpect(status().isBadRequest()); // 400
 ~~~
 
-Các bài test cần thêm: POST hợp lệ → `201` + Location + JSON; GET thiếu Accept → JSON; GET `Accept: application/json;q=0` → `406` nếu không có media range khác; POST vendor `+json` → `415` nếu `consumes` chỉ nhận JSON thường; POST `Content-Type: application/json` và `Accept: application/xml` → `406` nếu chỉ tạo JSON.
+Additional tests to include: valid POST → `201` + Location + JSON; GET without `Accept` → JSON; GET `Accept: application/json;q=0` → `406` if no other media range matches; POST vendor `+json` → `415` when `consumes` only allows standard JSON; POST `Content-Type: application/json` with `Accept: application/xml` → `406` when producing JSON only.
 
-**Quan trọng:** khi kiểm tra `406/415`, assert **service tạo đơn không được gọi** để tránh side effect trước lúc nhận ra không thể đáp ứng content negotiation. Test với auth hợp lệ để không nhầm 401/403 với 406/415. Test body malformed phải dùng `Content-Type` và `Accept` đúng, nếu không request có thể bị chặn trước bước parse.
+**Important:** when testing `406/415`, assert that **the order-creation service is never called**, preventing side effects before realizing content negotiation cannot succeed. Test with valid authentication so 401/403 is not confused with 406/415. Malformed body tests must pass valid `Content-Type` and `Accept`, or the request may be stopped before parsing.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-**Bối cảnh:** Hệ thống có `POST /v1/products` nhận JSON và `GET /v1/products/{id}` trả JSON. Một đối tác muốn gửi YAML, một browser gửi `Accept: text/html`, client khác gửi JSON có field sai kiểu. Nhóm API dự định bổ sung vendor JSON `application/vnd.example.product+json`.
+**Context:** A system exposes `POST /v1/products` accepting JSON and `GET /v1/products/{id}` returning JSON. One partner wants to send YAML, a browser sends `Accept: text/html`, and another client sends JSON with wrongly typed fields. The API team plans to add vendor JSON `application/vnd.example.product+json`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thiết kế controller Spring với `consumes=application/json` và `produces=application/json`; POST tạo resource trả `201 Location`.
-2. Viết bốn request HTTP: JSON hợp lệ, `Content-Type: text/plain`, `Accept: application/xml` và JSON malformed; dự đoán **201/415/406/400** khi xác thực hợp lệ.
-3. Giải thích tại sao có Jackson JSON converter không đồng nghĩa `consumes=application/json` nhận mọi `*+json`, và tại sao `produces=application/xml` chưa đủ để ghi XML.
-4. Thêm vendor JSON có chủ đích: điều chỉnh mapping, converter/test và OpenAPI cho đúng contract; kiểm tra response khi `Accept: */*`.
-5. Viết ít nhất tám MockMvc cases, gồm body rỗng, `q=0`, thiếu Accept, 401/403 và kiểm tra service **không chạy khi 406/415**.
-6. Đề xuất chính sách Problem Details, `Vary: Accept` nếu có nhiều representation, cùng biện pháp bảo vệ đầu vào và tenant.
+1. Design a Spring controller with `consumes=application/json` and `produces=application/json`; POST creation returns `201 Location`.
+2. Write four HTTP requests: valid JSON, `Content-Type: text/plain`, `Accept: application/xml`, and malformed JSON; predict **201/415/406/400** under valid authentication.
+3. Explain why having a Jackson JSON converter does not mean `consumes=application/json` accepts all `*+json`, and why `produces=application/xml` alone is not enough to serialize XML.
+4. Deliberately add vendor JSON: update mappings, converter/tests, and OpenAPI to match the contract; check responses when `Accept: */*`.
+5. Write at least eight MockMvc cases, including empty body, `q=0`, missing `Accept`, 401/403, and verifying the service **does not execute on 406/415**.
+6. Propose a Problem Details policy, `Vary: Accept` when serving multiple representations, and input/tenant protections.
 
-**Gợi ý:** Chỉ đổi `Accept` thành XML không làm server tự có XML converter. Không dùng 415 cho lỗi JSON malformed, cũng không dùng 406 vì request Content-Type sai. Đầu ra phải đúng với kiểu thực sự serialize và chỉ xuất hiện sau khi authorization/validation thành công.
+**Hint:** Changing `Accept` to XML does not give the server an XML converter. Never use 415 for malformed JSON, nor 406 for an unsupported request `Content-Type`. Outputs must match what is truly serialized and appear only after authorization/validation succeed.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `Content-Type` mô tả body **đang gửi**, `Accept` mô tả response **muốn nhận**.
-- `consumes` xét media type đầu vào; `produces` xét khả năng response. Converter chịu trách nhiệm biến bytes ↔ object.
-- **415** cho request media type không hỗ trợ; **406** cho response không thể đáp ứng Accept; **400** cho body không đọc được dù media type đúng.
-- Annotation không thay serializer, authorization, validation, cache policy hay OpenAPI contract.
-- Kiểm thử 406/415 cùng request hợp lệ về các mặt còn lại; bảo đảm side effect chưa xảy ra.
+- `Content-Type` describes the body **being sent**; `Accept` describes the response **desired**.
+- `consumes` evaluates input media types; `produces` evaluates response capabilities. Converters handle bytes ↔ objects.
+- **415** is for unsupported request media types; **406** is for responses unable to satisfy `Accept`; **400** is for unreadable bodies despite valid media types.
+- Annotations do not replace serializers, authorization, validation, cache policies, or OpenAPI contracts.
+- Test `406/415` with requests valid in all other respects; verify no side effects occurred.
 
-Nắm vững các ranh giới này giúp REST API Spring MVC **thương lượng nội dung nhất quán**, chẩn đoán lỗi chính xác và phát triển định dạng mới mà không vô tình phá hợp đồng hoặc mở rộng quyền truy cập.
+Mastering these boundaries enables Spring MVC REST APIs to **negotiate content consistently**, diagnose errors accurately, and evolve formats without accidentally breaking contracts or widening access.

@@ -1,41 +1,41 @@
-# METADATA_PUSH và metadata ở phạm vi kết nối
+# METADATA_PUSH and Connection-Scoped Metadata
 
-RSocket có thể gửi metadata gắn với một request hoặc gửi metadata độc lập ở phạm vi connection. `METADATA_PUSH` là frame dành cho trường hợp thứ hai: một peer gửi metadata tới peer còn lại mà không mở stream request mới. Frame này dùng `stream ID = 0`, chỉ mang metadata và không có payload phản hồi theo giao thức.
+RSocket can send metadata attached to a single request or send standalone metadata at connection scope. `METADATA_PUSH` is the frame for the second case: one peer sends metadata to the other peer without opening a new request stream. This frame uses `stream ID = 0`, carries metadata only, and has no protocol-level response payload.
 
-Điểm quan trọng là RSocket chỉ vận chuyển metadata tới connection peer. Ý nghĩa của metadata, cách lưu nó thành ngữ cảnh phiên và việc áp dụng nó cho các request tiếp theo do ứng dụng quyết định. Vì vậy, `METADATA_PUSH` hữu ích cho ngữ cảnh thay đổi theo thời gian, nhưng cần thiết kế rõ quyền sở hữu trạng thái, bảo mật và cách xác nhận cập nhật.
+The key point is that RSocket merely transports the metadata to the connection peer. What the metadata means, how it is stored as session context, and how it applies to subsequent requests are decided by the application. Thus, `METADATA_PUSH` is useful for time-varying context, but requires clear design around state ownership, security, and update acknowledgment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện `METADATA_PUSH` và giải thích vì sao frame này có `stream ID = 0`.
-- Phân biệt metadata trong `SETUP`, metadata của từng request và metadata được đẩy ở phạm vi connection.
-- Mô tả nội dung frame, hướng gửi và giới hạn của cơ chế không có phản hồi.
-- Thiết kế cách receiver xác thực, diễn giải và lưu metadata connection-scoped.
-- Tránh race condition, rò rỉ ngữ cảnh giữa các tenant và lỗi khi reconnect.
-- Gọi API `RSocket.metadataPush(...)` và lựa chọn cơ chế request-response khi cần xác nhận cập nhật.
+- Recognize `METADATA_PUSH` and explain why this frame has `stream ID = 0`.
+- Distinguish metadata in `SETUP`, per-request metadata, and connection-scoped pushed metadata.
+- Describe frame contents, sending direction, and limitations of having no protocol response.
+- Design how a receiver validates, interprets, and stores connection-scoped metadata.
+- Avoid race conditions, cross-tenant context leaks, and reconnect bugs.
+- Call the `RSocket.metadataPush(...)` API and choose request-response when update confirmation is needed.
 
-## 1. Vì sao cần metadata ở phạm vi connection?
+## 1. Why Is Connection-Scoped Metadata Needed?
 
-Hãy hình dung một client mở một RSocket connection tới server để theo dõi nhiều thiết bị. Trên connection đó, client có thể tạo nhiều stream: đọc trạng thái, nhận số đo liên tục và gửi lệnh điều khiển. Một số thông tin có thể áp dụng chung cho các tương tác trên connection, chẳng hạn phiên bản ngữ cảnh client, locale mặc định hoặc một context đã được xác thực.
+Imagine a client opening an RSocket connection to a server to monitor multiple devices. Over that connection, the client can open multiple streams: reading status, receiving continuous measurements, and sending control commands. Certain information may apply broadly across interactions on the connection, such as client context version, default locale, or an authenticated context.
 
-Nếu thông tin này thay đổi trong khi connection vẫn đang hoạt động, ứng dụng có thể cần gửi cập nhật mà không tạo một request nghiệp vụ mới. `METADATA_PUSH` cung cấp frame connection-level để chuyển metadata đó.
+If this information changes while the connection remains open, the application may need to send an update without creating a new business request. `METADATA_PUSH` provides a connection-level frame to deliver that metadata.
 
-Ví dụ, client có thể thông báo rằng context hiển thị đã chuyển sang locale `vi-VN`. Server nhận metadata, xác thực giá trị và cập nhật context gắn với connection. Các handler sau đó có thể đọc context này nếu ứng dụng được thiết kế để dùng giá trị mặc định theo connection.
+For example, the client might announce that the display context switched to locale `vi-VN`. The server receives the metadata, validates the value, and updates the context bound to the connection. Subsequent handlers can read this context if the application is designed to use connection-level defaults.
 
-Đây là quy ước ở tầng ứng dụng. `METADATA_PUSH` tự nó không tự động thay đổi locale, tenant, danh tính, quyền truy cập hay metadata của các stream đang chạy.
+This is an application-layer convention. `METADATA_PUSH` itself does not automatically change locale, tenant, identity, permissions, or metadata of running streams.
 
-## 2. `METADATA_PUSH` là frame connection-level
+## 2. `METADATA_PUSH` Is a Connection-Level Frame
 
-`METADATA_PUSH` là một loại frame trong RSocket protocol. Frame này có những đặc điểm cốt lõi:
+`METADATA_PUSH` is a frame type in the RSocket protocol. Its core characteristics are:
 
-- **Stream ID bằng 0**: frame không thuộc một stream request/response cụ thể. Trong RSocket, stream ID 0 được dùng cho các frame ở phạm vi connection.
-- **Chỉ mang metadata**: frame chứa phần metadata; không có phần data nghiệp vụ như payload của một request thông thường.
-- **Không mở stream mới**: gửi frame không cấp một stream ID dương và không tạo một interaction model mới.
-- **Không có phản hồi theo giao thức**: receiver xử lý metadata; sender không nhận payload ACK cho frame này.
-- **Có thể được gửi bởi một trong hai peer**: client hoặc server có thể đẩy metadata tới peer bên kia sau khi phiên RSocket được thiết lập.
+- **Stream ID equals 0**: the frame does not belong to a specific request/response stream. In RSocket, stream ID 0 is used for connection-scoped frames.
+- **Carries metadata only**: the frame contains metadata; there is no business data section like an ordinary request payload.
+- **Does not open a new stream**: sending the frame does not allocate a positive stream ID and creates no new interaction model.
+- **No protocol-level response**: the receiver processes the metadata; the sender receives no ACK payload for this frame.
+- **Can be sent by either peer**: client or server can push metadata to the other peer after the RSocket session is established.
 
-Mô hình rút gọn của frame:
+Simplified model of the frame:
 
 ```text
 +------------------------------------+
@@ -49,142 +49,142 @@ Mô hình rút gọn của frame:
 +------------------------------------+
 ```
 
-`METADATA_PUSH` có frame type `0x0C` trong RSocket protocol. Trường metadata length cho biết số byte metadata tiếp theo. Cấu trúc chi tiết của header và cách đóng gói trên wire được quy định bởi RSocket protocol; sơ đồ trên chỉ nhấn mạnh các trường liên quan tới ý nghĩa của frame.
+`METADATA_PUSH` has frame type `0x0C` in the RSocket protocol. The metadata length field specifies the number of metadata bytes that follow. Detailed header layout and wire encoding are defined by the RSocket protocol; the diagram above highlights only fields relevant to the frame's meaning.
 
-Vì stream ID là 0, không được xử lý frame này như một `REQUEST_RESPONSE`, `REQUEST_FNF` hay `PAYLOAD` trên một stream. Nó là tín hiệu metadata riêng ở phạm vi connection.
+Because stream ID is 0, do not process this frame as a `REQUEST_RESPONSE`, `REQUEST_FNF`, or stream `PAYLOAD`. It is a dedicated metadata signal at connection scope.
 
-## 3. Metadata push khác metadata trong SETUP và metadata theo request
+## 3. How Metadata Push Differs from SETUP Metadata and Per-Request Metadata
 
-Ba vị trí metadata thường gặp có phạm vi và vòng đời khác nhau:
+Three common metadata locations have different scopes and lifecycles:
 
-| Loại metadata | Thời điểm gửi | Phạm vi | Cách dùng điển hình |
+| Metadata kind | When sent | Scope | Typical use |
 |---|---|---|---|
-| Metadata trong `SETUP` payload | Khi khởi tạo RSocket session | Ngữ cảnh ban đầu của phiên, theo quy ước ứng dụng | Thông tin khởi tạo client hoặc context ban đầu |
-| Metadata trong request/payload | Khi gửi một tương tác hoặc payload cụ thể | Request, stream hoặc payload tương ứng | Route, correlation ID, locale riêng của request, thông tin nghiệp vụ |
-| `METADATA_PUSH` | Sau khi connection đã thiết lập | Connection | Cập nhật hoặc thông báo metadata chung cho connection |
+| Metadata in `SETUP` payload | When initializing the RSocket session | Initial session context, by application convention | Client initialization info or initial context |
+| Metadata in request/payload | When sending a specific interaction or payload | Corresponding request, stream, or payload | Route, correlation ID, per-request locale, business metadata |
+| `METADATA_PUSH` | After the connection is established | Connection | Updating or announcing shared connection metadata |
 
-### Metadata trong SETUP
+### Metadata in SETUP
 
-`SETUP` khởi tạo phiên RSocket và khai báo các MIME type được dùng cho data và metadata. Setup payload có thể mang data và metadata ban đầu. Thông tin này được gửi trong giai đoạn mở phiên; `METADATA_PUSH` là cơ chế gửi metadata mới sau đó.
+`SETUP` initializes the RSocket session and declares the MIME types used for data and metadata. The setup payload can carry initial data and metadata. This information is sent during session opening; `METADATA_PUSH` is the mechanism for sending new metadata afterward.
 
-Không nên giả định mọi metadata trong setup payload tự động trở thành trạng thái dùng chung cho các request. Server phải diễn giải và lưu context ban đầu theo chính sách của ứng dụng.
+Do not assume all metadata in the setup payload automatically becomes shared state for requests. The server must interpret and store initial context per application policy.
 
-### Metadata theo request
+### Per-Request Metadata
 
-Metadata theo request gắn với một tương tác cụ thể. Ví dụ, route `devices.sensor.readings` có thể được gửi dưới dạng routing metadata, trong khi data chứa truy vấn khoảng thời gian. Metadata đó thuộc request hiện tại; request khác có thể có route hoặc metadata khác.
+Per-request metadata is tied to a specific interaction. For example, route `devices.sensor.readings` can be sent as routing metadata while data contains a time-range query. That metadata belongs to the current request; another request can carry a different route or metadata.
 
-### Metadata ở phạm vi connection
+### Connection-Scoped Metadata
 
-`METADATA_PUSH` không có stream ID và không được gắn vào một request đang chạy. Receiver có thể diễn giải nó như một cập nhật cho context của connection, nhưng phải tự quyết định có lưu, hợp nhất, thay thế, bỏ qua hay từ chối metadata đó.
+`METADATA_PUSH` has no stream ID and is not attached to a running request. The receiver may interpret it as an update to the connection's context, but must decide whether to store, merge, replace, ignore, or reject that metadata.
 
-**RSocket không tự động chèn metadata đã push vào mọi request tiếp theo.** Nếu muốn handler đọc metadata connection-scoped, ứng dụng cần lưu context theo đúng connection và cung cấp context đó cho handler một cách an toàn.
+**RSocket does not automatically inject pushed metadata into subsequent requests.** If handlers should read connection-scoped metadata, the application must store context per connection and expose it to handlers safely.
 
-## 4. MIME type và cách diễn giải metadata
+## 4. MIME Types and Interpreting Metadata
 
-Metadata không phải chuỗi văn bản tùy ý mà mọi peer đều tự hiểu. Khi thiết lập phiên, hai peer cần thống nhất metadata MIME type trong `SETUP`. Sender phải mã hóa metadata theo định dạng đã khai báo; receiver dùng đúng định dạng đó để giải mã.
+Metadata is not arbitrary text that any peer understands automatically. During session setup, both peers must agree on the metadata MIME type in `SETUP`. The sender must encode metadata in the declared format; the receiver uses that format to decode it.
 
-Một số dạng metadata thường gặp:
+Common metadata formats include:
 
-- Metadata đơn theo MIME type đã khai báo, chẳng hạn `application/json` nếu cả hai bên thống nhất dùng JSON.
-- Composite metadata, trong đó một payload metadata chứa nhiều entry và mỗi entry có thể chỉ rõ MIME type riêng, ví dụ routing metadata hoặc authentication metadata.
+- Single metadata using the declared MIME type, such as `application/json` if both sides agreed on JSON.
+- Composite metadata, where one metadata payload holds multiple entries and each entry can specify its own MIME type, such as routing metadata or authentication metadata.
 
-Với composite metadata, receiver phải đọc đúng cấu trúc entry và MIME type tương ứng. Không được coi toàn bộ byte metadata là một chuỗi JSON duy nhất nếu metadata MIME type đã khai báo là composite.
+With composite metadata, the receiver must parse the entry structure and each entry's MIME type properly. Do not treat the entire metadata byte buffer as a single JSON string if the declared metadata MIME type is composite.
 
-Metadata push sử dụng metadata MIME type của phiên RSocket đã thiết lập. Do đó, hai peer cần cấu hình tương thích trước khi gửi frame. Nếu không có metadata MIME type phù hợp hoặc hai bên hiểu khác định dạng, receiver không thể diễn giải dữ liệu một cách đáng tin cậy.
+Metadata push uses the metadata MIME type of the established RSocket session. Therefore, both peers must be compatibly configured before sending the frame. Without a matching metadata MIME type or shared format understanding, the receiver cannot interpret the data reliably.
 
-## 5. Vòng đời của một lần metadata push
+## 5. Lifecycle of a Metadata Push
 
-Một trình tự đơn giản có thể diễn ra như sau:
+A simple sequence can unfold as follows:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SETUP (metadata MIME type, setup payload)
-    Note over C,S: RSocket connection đã được thiết lập
+    Note over C,S: RSocket connection established
     C->>S: METADATA_PUSH (stream ID 0, metadata context)
-    Note over S: Kiểm tra, giải mã và cập nhật context của connection
-    Note over C,S: Không có ACK frame cho METADATA_PUSH
+    Note over S: Validate, decode, and update connection context
+    Note over C,S: No ACK frame for METADATA_PUSH
     C->>S: REQUEST_RESPONSE (stream ID 1, request payload)
-    S-->>C: PAYLOAD (stream ID 1, kết quả)
+    S-->>C: PAYLOAD (stream ID 1, result)
 ```
 
-Các bước tương ứng:
+Corresponding steps:
 
-1. Client và server mở transport, sau đó thiết lập RSocket session bằng `SETUP`.
-2. Một peer tạo metadata theo MIME type đã khai báo và gửi `METADATA_PUSH` với stream ID 0.
-3. Peer nhận giải mã metadata, kiểm tra schema, xác thực các giá trị có liên quan và cập nhật context gắn với connection nếu chính sách cho phép.
-4. Những request tiếp theo có thể tham chiếu context này nếu handler được thiết kế để đọc nó.
+1. Client and server open the transport, then establish an RSocket session via `SETUP`.
+2. One peer encodes metadata per the declared MIME type and sends `METADATA_PUSH` with stream ID 0.
+3. The receiving peer decodes the metadata, validates the schema and relevant values, and updates the connection-bound context if policy allows.
+4. Subsequent requests can reference this context if handlers are designed to read it.
 
-Frame metadata push không yêu cầu stream credit `REQUEST_N`, vì nó không phải phần tử dữ liệu trên một request-stream. Tuy nhiên, ứng dụng vẫn phải giới hạn kích thước, tần suất và chi phí xử lý metadata để tránh tiêu hao bộ nhớ hoặc CPU.
+A metadata push frame does not require `REQUEST_N` stream credits because it is not a data item on a request-stream. Nevertheless, applications must still limit metadata size, frequency, and processing cost to avoid exhausting memory or CPU.
 
-## 6. Không có ACK: điều gì sender có thể kết luận?
+## 6. No ACK: What Can the Sender Conclude?
 
-API gửi metadata push có thể cho biết thao tác gửi đã hoàn tất ở phía client/runtime, nhưng giao thức không cung cấp một response payload để xác nhận rằng server đã áp dụng cập nhật vào context ứng dụng.
+The API for sending a metadata push can signal that the send operation completed locally at the client/runtime, yet the protocol provides no response payload confirming the server applied the update to application context.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- **Frame đã được gửi qua API**: thao tác gửi ở phía local đã hoàn tất theo semantics của implementation.
-- **Peer đã nhận frame**: dữ liệu đã tới peer theo trạng thái transport/giao thức.
-- **Ứng dụng đã áp dụng metadata**: receiver đã giải mã, kiểm tra và cập nhật trạng thái thành công.
+- **Frame submitted via API**: the local send operation completed per implementation semantics.
+- **Peer received the frame**: bytes reached the peer per transport/protocol state.
+- **Application applied the metadata**: the receiver decoded, validated, and updated state successfully.
 
-Hai điều sau không thể được xác nhận chỉ bằng việc `Mono<Void>` gửi metadata push hoàn tất. Nếu nghiệp vụ cần xác nhận, hãy thiết kế một request-response riêng, ví dụ route `session.context.update`, trả về version hoặc trạng thái cập nhật. Request-response này tạo một stream riêng và có thể trả lỗi nghiệp vụ rõ ràng.
+The latter two cannot be confirmed merely because the metadata push `Mono<Void>` completed. If the business flow needs confirmation, design a dedicated request-response—such as route `session.context.update`—returning a version or update status. That request-response opens its own stream and can return explicit business errors.
 
-Ví dụ, client gửi `METADATA_PUSH` với `contextVersion = 12`, sau đó gửi request-response `session.context.status` để hỏi server đã áp dụng version 12 chưa. Cách này thêm một tương tác có xác nhận, phù hợp khi việc cập nhật context là điều kiện bắt buộc trước thao tác tiếp theo.
+For example, the client sends `METADATA_PUSH` with `contextVersion = 12`, or sends a `session.context.status` request-response to ask whether the server has applied version 12. This adds a confirmed interaction, appropriate when updating context is a mandatory precondition for subsequent operations.
 
-## 7. Cập nhật context an toàn và tránh race condition
+## 7. Updating Context Safely and Avoiding Race Conditions
 
-Transport có thứ tự giúp frame được chuyển theo thứ tự gửi trên cùng connection, nhưng điều đó không đảm bảo công việc xử lý bất đồng bộ ở server đã hoàn tất trước khi một request khác được handler xử lý. Ví dụ, server nhận metadata push rồi lên lịch cập nhật context trên một scheduler; request kế tiếp có thể được dispatch trước khi cập nhật hoàn tất.
+Ordered transports deliver frames in send order over the same connection, but that does not guarantee asynchronous server processing finishes before another request reaches a handler. For instance, the server receives a metadata push and schedules a context update on a scheduler; the next request may be dispatched before the update completes.
 
-Nếu request phụ thuộc vào metadata mới, có ba cách thiết kế thường dùng:
+If a request depends on new metadata, three common design patterns help:
 
-1. **Dùng metadata theo request**: gửi context/version ngay trong request cần nó. Đây là lựa chọn rõ ràng nhất khi context chỉ áp dụng cho một số tương tác.
-2. **Dùng request-response để cập nhật**: gửi một request cập nhật context và chờ ACK trước khi phát request phụ thuộc vào context đó.
-3. **Dùng version và đồng bộ**: metadata push mang version tăng dần; receiver bỏ qua bản cũ, xử lý bản mới và cung cấp cơ chế xác nhận trạng thái qua một request riêng.
+1. **Use per-request metadata**: send the context/version directly on the request that needs it. This is the clearest option when context applies only to certain interactions.
+2. **Use request-response for updates**: send a context-update request and await ACK before issuing requests that depend on that context.
+3. **Use versioning and synchronization**: metadata push carries an increasing version; the receiver ignores stale versions, applies newer ones, and offers a separate request to verify state.
 
-Không nên dựa vào giả định rằng “đã gọi `metadataPush()` trước `requestResponse()`” thì handler chắc chắn đã nhìn thấy context mới. Hãy dùng cơ chế xác nhận nếu thứ tự xử lý là yêu cầu nghiệp vụ.
+Do not rely on the assumption that "calling `metadataPush()` before `requestResponse()`" guarantees the handler already sees the new context. Use explicit confirmation when processing order is a business requirement.
 
-## 8. Phạm vi lưu trữ và cách ly connection
+## 8. Storage Scope and Connection Isolation
 
-Nếu ứng dụng quyết định lưu metadata push thành context, trạng thái phải được gắn với đúng RSocket connection. Một thiết kế thường có cấu trúc như sau:
+If the application stores pushed metadata as context, state must be bound to the exact RSocket connection. A typical design looks like this:
 
 ```mermaid
 flowchart TB
     CONN1[Connection A] --> CTX1[Context A<br/>tenant, locale, version]
     CONN2[Connection B] --> CTX2[Context B<br/>tenant, locale, version]
-    REQ1[Streams trên A] --> CTX1
-    REQ2[Streams trên B] --> CTX2
+    REQ1[Streams on A] --> CTX1
+    REQ2[Streams on B] --> CTX2
 ```
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Không lưu context connection-scoped vào biến mutable dùng chung toàn ứng dụng nếu nhiều connection có thể mang danh tính hoặc tenant khác nhau.
-- Không dùng một connection được chia sẻ giữa các principal không liên quan nếu metadata push thay đổi context bảo mật hoặc tenant.
-- Khi một connection đóng, giải phóng context và tài nguyên liên quan.
-- Nếu connection được tạo lại, gửi lại metadata cần thiết hoặc tái lập context theo cơ chế xác thực/khởi tạo phiên. Không giả định metadata của connection cũ tự xuất hiện trên connection mới.
-- Nếu có nhiều request đồng thời trên một connection, xác định rõ metadata nào là mặc định chung và metadata nào phải được gửi riêng cho từng request.
+- Never store connection-scoped context in a shared application-wide mutable variable if multiple connections can carry different identities or tenants.
+- Never share one connection across unrelated principals if metadata push alters security or tenant context.
+- When a connection closes, release its context and associated resources.
+- If a connection is recreated, resend needed metadata or re-establish context through session auth/initialization. Never assume old connection metadata appears automatically on a new connection.
+- When multiple concurrent requests run on one connection, clarify which metadata acts as a shared default and which must be sent per request.
 
-Đặc biệt, metadata push không nên được xem là cơ chế chuyển tenant tùy ý cho một connection đã xác thực. Nếu client gửi `tenantId`, server phải kiểm tra danh tính đã xác thực có quyền truy cập tenant đó hay không. Không để metadata do client cung cấp tự nâng quyền hoặc thay đổi phạm vi dữ liệu mà không qua authorization.
+In particular, metadata push must not be treated as an arbitrary tenant-switching mechanism on an authenticated connection. If a client sends `tenantId`, the server must verify the authenticated principal has permission to access that tenant. Never allow client-supplied metadata to escalate privileges or alter data scope without authorization.
 
-## 9. Bảo mật và xác thực dữ liệu được push
+## 9. Security and Validation of Pushed Data
 
-Metadata có thể chứa dữ liệu nhạy cảm hoặc ảnh hưởng đến quyết định bảo mật. Hãy áp dụng các nguyên tắc sau:
+Metadata can contain sensitive data or influence security decisions. Apply these practices:
 
-- Dùng TLS để bảo vệ dữ liệu trên transport channel.
-- Xác thực peer và kiểm tra quyền trước khi chấp nhận metadata có ảnh hưởng tới danh tính, tenant hoặc chính sách truy cập.
-- Xác thực schema, MIME type, kích thước, trường bắt buộc và giá trị cho phép.
-- Không ghi token, credential hoặc dữ liệu nhạy cảm vào log ở dạng rõ.
-- Giới hạn tần suất push để tránh bị lạm dụng làm tăng tải connection.
-- Đặt thời hạn hoặc version cho context có thể thay đổi để tránh dùng trạng thái cũ vô thời hạn.
-- Không xem metadata push là bằng chứng xác thực độc lập; nó chỉ là dữ liệu do peer gửi qua connection đã thiết lập.
+- Use TLS to protect data on the transport channel.
+- Authenticate the peer and check permissions before accepting metadata affecting identity, tenant, or access policy.
+- Validate schema, MIME type, size, required fields, and allowed values.
+- Never log tokens, credentials, or sensitive data in plaintext.
+- Rate-limit pushes to prevent abuse that increases connection load.
+- Set expiration or versions on mutable context to avoid relying on stale state indefinitely.
+- Never treat metadata push as independent proof of authentication; it is simply data sent by a peer over an established connection.
 
-Ví dụ, nếu metadata push chứa `locale`, server có thể kiểm tra giá trị nằm trong danh sách locale hỗ trợ. Nếu metadata push chứa `tenantId`, server phải đối chiếu với principal đã xác thực và chính sách truy cập. Nếu metadata push chứa token mới, phải dùng quy trình xác thực và luân chuyển credential được thiết kế rõ ràng; không tự động tin token chỉ vì nó đến từ connection hiện tại.
+For example, if metadata push carries `locale`, the server can check the value against supported locales. If metadata push carries `tenantId`, the server must verify it against the authenticated principal and access policy. If metadata push carries a new token, use an explicitly designed authentication and credential-rotation flow; never trust a token automatically just because it arrived on the current connection.
 
-## 10. Gửi metadata push bằng Java
+## 10. Sending Metadata Push in Java
 
-Ở tầng API RSocket Java, `RSocket` cung cấp thao tác `metadataPush(Payload)` trả về `Mono<Void>`. Payload truyền vào phải chứa metadata được mã hóa theo metadata MIME type đã khai báo khi thiết lập phiên. Phần data không được dùng làm nội dung của frame metadata push.
+At the RSocket Java API layer, `RSocket` provides `metadataPush(Payload)`, returning `Mono<Void>`. The passed `Payload` must contain metadata encoded according to the metadata MIME type declared at session setup. The data portion is not used as the content of a metadata push frame.
 
-Ví dụ minh họa dưới đây giả định connection đã được thiết lập với metadata MIME type là `application/json`:
+The illustrative snippet below assumes the connection was set up with metadata MIME type `application/json`:
 
 ```java
 import io.rsocket.RSocket;
@@ -194,27 +194,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Map;
 import reactor.core.publisher.Mono;
 
-// objectMapper được inject từ cấu hình ứng dụng.
+// objectMapper is injected from application configuration.
 private final ObjectMapper objectMapper;
 
 public Mono<Void> pushLocale(RSocket connection, String locale) {
     return Mono.fromCallable(() -> objectMapper.writeValueAsString(
                     Map.of("type", "locale", "value", locale, "version", 3)))
             .flatMap(metadataJson -> {
-                // Data rỗng; JSON là metadata theo MIME type đã khai báo.
+                // Empty data; JSON is metadata per declared MIME type.
                 Payload metadataOnly = DefaultPayload.create("", metadataJson);
                 return connection.metadataPush(metadataOnly);
             });
 }
 ```
 
-Đoạn mã minh họa cách gọi API. Trong ứng dụng thực tế, `locale` nên được kiểm tra và serialize từ đối tượng có cấu trúc thay vì ghép chuỗi; MIME type phải khớp cấu hình SETUP. Với composite metadata, cần tạo metadata theo định dạng composite thay vì gửi JSON thuần.
+This snippet illustrates calling the API. In production applications, `locale` should be validated and serialized from a structured object rather than string concatenation; the MIME type must match SETUP configuration. With composite metadata, construct metadata in composite format rather than sending plain JSON.
 
-Không nên gọi `.subscribe()` tùy tiện bên trong service chỉ để kích hoạt push. Hãy trả `Mono<Void>` cho tầng gọi để nó kết hợp với vòng đời reactive, xử lý lỗi và quyết định có cần đợi thao tác gửi hoàn tất hay không. Dù Mono hoàn tất, nó vẫn không phải ACK xác nhận server đã cập nhật context.
+Do not arbitrarily call `.subscribe()` inside a service just to trigger a push. Return `Mono<Void>` to the caller so it composes with the reactive lifecycle, handles errors, and decides whether to wait for completion. Even when the `Mono` completes, it is still not an ACK confirming the server updated context.
 
-### Phía nhận xử lý metadata push
+### Receiver Handling of Metadata Push
 
-Ở mức RSocket Java thấp hơn, peer nhận có thể xử lý metadata push trong hook `metadataPush(Payload)`. Logic minh họa:
+At the lower-level RSocket Java layer, the receiving peer can handle metadata push in the `metadataPush(Payload)` hook. Illustrative logic:
 
 ```java
 @Override
@@ -225,43 +225,43 @@ public Mono<Void> metadataPush(Payload payload) {
 }
 ```
 
-`connectionContext` ở đây đại diện cho kho context gắn riêng với connection hiện tại. Handler thực tế cần xác thực dữ liệu, quản lý vòng đời `Payload` theo quy tắc reference-count của phiên bản RSocket Java đang dùng và chuyển lỗi giải mã/xác thực thành lỗi vận hành phù hợp. API tích hợp cụ thể trong Spring có thể khác theo phiên bản; `METADATA_PUSH` là frame protocol-level, không phải một route `@MessageMapping` thông thường.
+Here `connectionContext` represents the context store bound specifically to the current connection. Real handlers must validate the data, manage `Payload` lifecycle according to the reference-counting rules of the RSocket Java version in use, and translate decoding/validation errors into appropriate operational errors. Specific Spring integration APIs may vary by version; `METADATA_PUSH` is a protocol-level frame, not an ordinary `@MessageMapping` route.
 
-## 11. Khi nào nên dùng METADATA_PUSH?
+## 11. When Should You Use METADATA_PUSH?
 
-| Tình huống | Có phù hợp không? | Lý do |
+| Scenario | Suitable? | Reason |
 |---|---|---|
-| Cập nhật context mặc định cho một connection | Có thể phù hợp | Metadata không cần gắn với một request cụ thể |
-| Thông báo locale hoặc capability thay đổi theo phiên | Có thể phù hợp | Receiver có thể cập nhật context connection-scoped |
-| Gửi route cho một request | Không phù hợp | Route nên nằm trong metadata của request đó |
-| Truyền correlation ID riêng cho từng request | Không phù hợp | Mỗi request có correlation ID riêng, không phải context chung |
-| Yêu cầu server xác nhận đã cập nhật thành công | Không đủ nếu dùng riêng | Frame không có ACK; dùng request-response nếu cần xác nhận |
-| Thay đổi tenant hoặc principal mà không xác thực lại | Không phù hợp | Metadata do peer gửi không tự cấp quyền truy cập |
-| Gửi chuỗi dữ liệu nghiệp vụ | Không phù hợp | Dùng request-stream hoặc request-channel |
+| Updating default context for a connection | Potentially suitable | Metadata does not need to be tied to a specific request |
+| Announcing session-wide locale or capability changes | Potentially suitable | Receiver can update connection-scoped context |
+| Sending the route for one request | Not suitable | Route belongs in that request's metadata |
+| Passing a per-request correlation ID | Not suitable | Each request has its own correlation ID, not shared context |
+| Requiring server confirmation that an update succeeded | Insufficient alone | Frame has no ACK; use request-response if confirmation is needed |
+| Switching tenant or principal without re-authenticating | Not suitable | Peer-sent metadata does not itself grant access permissions |
+| Sending a business data stream | Not suitable | Use request-stream or request-channel |
 
-`METADATA_PUSH` có giá trị khi dữ liệu thật sự có phạm vi connection và ứng dụng có một chính sách rõ ràng cho việc tiếp nhận. Nếu metadata chỉ dùng một lần, hãy đặt nó trên request. Nếu cần phản hồi hoặc kết quả xử lý, hãy dùng một interaction model có phản hồi.
+`METADATA_PUSH` is valuable when data genuinely has connection scope and the application has a clear policy for receiving it. If metadata is used only once, attach it to the request. If a reply or processing result is required, use a response-bearing interaction model.
 
-## 12. Kiểm thử và chẩn đoán
+## 12. Testing and Diagnostics
 
-Khi kiểm thử metadata push, cần xác minh cả frame protocol lẫn trạng thái mà ứng dụng xây dựng từ metadata.
+When testing metadata push, verify both the protocol frame and the state the application builds from metadata.
 
-1. **Kiểm tra frame**: xác minh loại frame là `METADATA_PUSH`, stream ID bằng 0 và metadata được mã hóa đúng MIME type.
-2. **Kiểm tra không mở stream**: việc push không tạo stream ID dương và không sinh response payload.
-3. **Kiểm tra hai chiều**: nếu hệ thống cần cả client và server push, kiểm tra từng hướng riêng.
-4. **Kiểm tra cập nhật context**: gửi metadata hợp lệ, sau đó kiểm tra handler đọc được context đúng connection.
-5. **Kiểm tra dữ liệu không hợp lệ**: sai MIME type, sai schema, metadata quá lớn, version cũ hoặc tenant không được phép.
-6. **Kiểm tra đồng thời**: gửi metadata push và request gần nhau để phát hiện race condition.
-7. **Kiểm tra vòng đời**: đóng connection, reconnect và xác minh context cũ được giải phóng, context mới được thiết lập lại đúng cách.
-8. **Kiểm tra tài nguyên**: push liên tục hoặc metadata lớn để xác minh giới hạn kích thước, rate limit và logging.
+1. **Verify frame**: confirm frame type is `METADATA_PUSH`, stream ID is 0, and metadata is encoded with the proper MIME type.
+2. **Verify no stream opened**: pushing does not allocate a positive stream ID and produces no response payload.
+3. **Verify bidirectional support**: if the system needs both client and server pushes, test each direction separately.
+4. **Verify context update**: send valid metadata, then confirm handlers read the context on the right connection.
+5. **Verify invalid inputs**: wrong MIME type, invalid schema, oversized metadata, stale version, or unauthorized tenant.
+6. **Verify concurrency**: send metadata push and requests close together to catch race conditions.
+7. **Verify lifecycle**: close the connection, reconnect, and verify old context is freed and new context is re-established properly.
+8. **Verify resources**: push repeatedly or send large metadata to test size limits, rate limits, and logging.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to investigate |
 |---|---|
-| Receiver không giải mã được metadata | MIME type hoặc định dạng metadata không khớp với SETUP |
-| Push gửi thành công nhưng request sau vẫn thấy context cũ | Chưa có handler cập nhật context, xử lý bất đồng bộ chưa hoàn tất hoặc context gắn sai connection |
-| Context của user/tenant này xuất hiện ở request khác | Dùng chung mutable state giữa các connection hoặc connection pool chia sẻ sai phạm vi |
-| Client tưởng cập nhật đã được áp dụng nhưng server chưa xử lý | Nhầm completion của thao tác gửi với ACK ở tầng ứng dụng |
-| Sau reconnect context biến mất | Metadata push thuộc connection cũ; ứng dụng chưa khởi tạo lại context cho connection mới |
+| Receiver fails to decode metadata | MIME type or metadata format mismatches SETUP |
+| Push succeeds but subsequent request still sees old context | Missing context-update handler, async processing unfinished, or context bound to wrong connection |
+| One user/tenant's context appears on another request | Shared mutable state across connections or improperly scoped connection pool |
+| Client assumes update was applied but server hasn't processed it | Confusing local send completion with application-layer ACK |
+| Context vanishes after reconnect | Metadata push belonged to the old connection; app did not re-initialize context on the new connection |
 
-## Kết luận
+## Conclusion
 
-`METADATA_PUSH` là frame connection-level của RSocket, có `stream ID = 0`, chỉ mang metadata và không có response ACK theo giao thức. Nó cho phép một peer chuyển metadata tới peer còn lại mà không mở request stream. Metadata được nhận chỉ trở thành context dùng chung khi ứng dụng chủ động xác thực, lưu trữ và áp dụng nó theo đúng connection. Khi cần xác nhận cập nhật, đồng bộ thứ tự hoặc bảo vệ dữ liệu theo tenant, hãy bổ sung request-response, versioning và authorization phù hợp.
+`METADATA_PUSH` is an RSocket connection-level frame with `stream ID = 0`, carrying only metadata and no protocol-level ACK response. It allows one peer to deliver metadata to the other peer without opening a request stream. Received metadata becomes shared context only when the application actively validates, stores, and applies it to the right connection. When update confirmation, ordering synchronization, or tenant isolation is required, add request-response flows, versioning, and proper authorization.

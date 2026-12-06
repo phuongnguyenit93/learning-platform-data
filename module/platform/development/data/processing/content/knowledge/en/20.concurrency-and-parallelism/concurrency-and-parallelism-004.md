@@ -1,59 +1,59 @@
-# Quyền sở hữu dữ liệu và trạng thái giữa các tác vụ
+# Data and State Ownership Across Tasks
 
-Khi một pipeline đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp trên **nhiều tác vụ chạy đồng thời**, tốc độ có thể cải thiện nhưng tính đúng đắn không còn chỉ phụ thuộc vào từng hàm. Một bản ghi có thể được hai luồng xử lý; hai worker có thể cập nhật cùng một bộ đếm; một task đang ghi kết quả thì task khác đã xóa trạng thái hoặc nhận lại cùng sự kiện. Nếu không xác định **ai sở hữu dữ liệu, ai được quyền thay đổi trạng thái, và khi nào quyền đó được chuyển**, kết quả có thể mất cập nhật, bị nhân đôi hoặc không thể tái lập.
+When a pipeline reads, normalizes, filters, transforms, groups, joins, and aggregates data across **multiple concurrent tasks**, speed may improve, yet correctness no longer depends on individual functions alone. A record could be processed by two threads; two workers could update the same counter; one task could be writing results while another clears state or receives the same event again. Without defining **who owns the data, who is permitted to mutate state, and when ownership is transferred**, results can suffer lost updates, duplication, or non-reproducibility.
 
-Trong chương **Đồng thời và song song** thuộc module **DATA_PROCESSING**, bài này xây dựng một hợp đồng **data ownership / state ownership** áp dụng cho Java Collections, Stream API, batch, streaming và xử lý phân tán. Nội dung bao gồm vùng dữ liệu được phép chia sẻ, state cục bộ hoặc theo khóa, nguyên tắc *single writer*, thiết kế chuyển giao giữa tác vụ, Java Memory Model, backpressure, checkpoint, rebalance, idempotency và kiểm thử các tình huống cạnh tranh.
+In the **Concurrency and Parallelism** chapter of **DATA_PROCESSING**, this lesson establishes a **data ownership / state ownership** contract applicable to Java Collections, the Stream API, batch, streaming, and distributed processing. Topics include safely shareable data, local or keyed state, the *single-writer* principle, inter-task handoff design, the Java Memory Model, backpressure, checkpoints, rebalancing, idempotency, and concurrency testing.
 
-> **Nguyên tắc nền tảng:** một đối tượng bất biến có thể được nhiều task cùng đọc; với trạng thái có thể thay đổi, phải có **một cơ chế sở hữu hoặc phối hợp cập nhật được chứng minh đúng**. Chạy song song không đồng nghĩa mọi task được phép tự do đọc–ghi cùng một `HashMap` hay cùng một biến tổng.
+> **Foundational principle:** an immutable object can be read concurrently by multiple tasks; for mutable state, there must be **a proven ownership or coordinated update mechanism**. Running in parallel does not mean every task can freely read and write the same `HashMap` or the same sum variable.
 
-## 1. Quyền sở hữu dữ liệu khác quyền sở hữu công việc
+## 1. Data Ownership Differs from Task Ownership
 
-Một **tác vụ** (*task*) là đơn vị thực thi: một lời gọi trong thread pool, một partition consumer, một operator instance hoặc một job con. **Dữ liệu** là những bản ghi được truyền giữa các stage. **State** là thông tin tích lũy để xử lý những bản ghi sau, như:
+A **task** is an execution unit: a call in a thread pool, a partition consumer, an operator instance, or a sub-job. **Data** consists of records flowing between stages. **State** is accumulated information used to process future records, such as:
 
-| Tài nguyên | Ví dụ | Có thể chia sẻ đọc? | Ai được phép ghi? |
+| Resource | Example | Can reads be shared? | Who is allowed to write? |
 |---|---|---|---|
-| Bản ghi đã chuẩn hóa, bất biến | `PaymentEvent` với khóa, số cent và `Instant` | Nhiều task có thể đọc an toàn nếu được công bố đúng cách | Không sửa tại chỗ |
-| Bảng tham chiếu snapshot | `Map<SKU, Price>` bất biến theo version | Có, nếu giá trị bên trong cũng bất biến | Task xây snapshot mới rồi chuyển phiên bản |
-| Accumulator theo khách hàng | `count`, `totalCents` | Có thể tạo snapshot để các stage khác đọc | Chủ sở hữu của `CustomerKey` hoặc transaction tương đương |
-| State khử gửi lại | `seen(eventId)`, kết quả đã áp dụng | Cần API tra cứu nhất quán | Chủ sở hữu event key hoặc kho idempotency nguyên tử |
-| Buffer join | Các bản ghi trái/phải chờ match | Đọc/ghi có điều phối | Owner của join key/window |
-| Checkpoint, offset, timer | Mốc xử lý an toàn của partition | Phục vụ quan sát/restore | Coordinator hoặc backend có fencing/CAS |
-| Ghi sink | UPSERT kết quả theo key/version | Nhiều client có thể gọi API | Sink phải thực thi thứ tự/điều kiện commit phù hợp |
+| Normalized, immutable record | `PaymentEvent` with keys, cents, and `Instant` | Multiple tasks can read safely if properly published | Never mutated in place |
+| Reference snapshot table | Versioned immutable `Map<SKU, Price>` | Yes, if values inside are also immutable | Task building a new snapshot before swapping version |
+| Per-customer accumulator | `count`, `totalCents` | Snapshots can be produced for other stages to read | Owner of `CustomerKey` or equivalent transaction |
+| Deduplication state | `seen(eventId)`, applied outcome | Requires consistent lookup API | Owner of event key or atomic idempotency store |
+| Join buffers | Left/right records awaiting a match | Coordinated read/write | Owner of join key/window |
+| Checkpoints, offsets, timers | Safe progress watermark of a partition | Exposed for observability/restore | Coordinator or backend with fencing/CAS |
+| Sink writes | Keyed/versioned UPSERT of results | Multiple clients may call API | Sink must enforce valid ordering/commit conditions |
 
-**Ownership không nhất thiết là một thread vật lý cố định mãi mãi.** Nó là quy tắc: **tại một thời điểm và trong một phạm vi state, ai có quyền tạo ra thay đổi có hiệu lực**. Một keyed state có thể chuyển từ worker A sang B khi rescale; trong quá trình chuyển phải tránh hai owner cùng ghi hoặc worker cũ ghi đè sau khi bàn giao.
+**Ownership is not necessarily a fixed physical thread forever.** It is a rule defining **who holds authority to produce valid mutations at a given time and within a given state scope**. Keyed state can move from worker A to B during rescaling; during transfer, both owners must be prevented from writing concurrently or allowing the old worker to overwrite after handoff.
 
-### Bốn câu hỏi cho mỗi stage
+### Four questions for every stage
 
-1. Đơn vị sở hữu là **bản ghi**, **khóa entity**, **cửa sổ**, **partition** hay **toàn job**?
-2. State là **immutable**, **thread-confined**, **shared mutable** hay **durable/distributed**?
-3. Khi một task giao đầu ra cho task khác, giao **bản sao dữ liệu**, **tham chiếu bất biến** hay **quyền cập nhật state**?
-4. Nếu một task crash sau khi ghi output nhưng trước checkpoint, **ai chịu trách nhiệm xử lý lại** và làm sao tránh áp dụng tác động hai lần?
+1. Is the ownership unit a **record**, **entity key**, **window**, **partition**, or **whole job**?
+2. Is state **immutable**, **thread-confined**, **shared mutable**, or **durable/distributed**?
+3. When a task hands output to the next task, is it passing a **data copy**, an **immutable reference**, or **state-update authority**?
+4. If a task crashes after writing output but before checkpointing, **who is responsible for reprocessing** and how do you avoid applying the effect twice?
 
-Không trả lời các câu hỏi trên mà chỉ cấu hình `threads=8` hoặc gọi `parallelStream()` thì chưa có thiết kế đồng thời đúng.
+Merely configuring `threads=8` or calling `parallelStream()` without answering these four questions does not produce a sound concurrent design.
 
-## 2. Một lỗi mất cập nhật rất dễ xảy ra
+## 2. A Very Easy Lost-Update Bug
 
-Giả sử một payment có `amountCents=1000` và hai payment khác nhau, mỗi payment làm tăng số sự kiện của cùng khách. Hai task cùng chạy:
+Suppose a payment has `amountCents=1000` and two distinct payments each increment the event count for the same customer. Two tasks run concurrently:
 
 ```java
 import java.util.Map;
 
-// VÍ DỤ SAI: shared HashMap không có phối hợp đọc–ghi.
+// WRONG EXAMPLE: shared HashMap with uncoordinated reads and writes.
 Map<String, Long> totals = new java.util.HashMap<>();
 totals.put("KH01", 0L);
 
-// Task A và Task B cùng thực hiện:
-long old = totals.get("KH01"); // cả hai có thể đọc 0
-long next = old + 1000L;       // cả hai tính 1000
-totals.put("KH01", next);      // cuối cùng chỉ còn 1000, đáng ra 2000
+// Task A and Task B both execute:
+long old = totals.get("KH01"); // both may read 0
+long next = old + 1000L;       // both compute 1000
+totals.put("KH01", next);      // ends at 1000 instead of 2000
 ```
 
-Lỗi không chỉ nằm ở `HashMap`: kể cả thay bằng `ConcurrentHashMap`, chuỗi **`get -> tính -> put`** vẫn gồm nhiều thao tác riêng và không tự trở thành phép tăng nguyên tử. Ngoài mất cập nhật, `HashMap` dùng chung không đồng bộ còn tạo **data race**, thiếu bảo đảm nhìn thấy cập nhật và những hành vi nguy hiểm khác khi thao tác đồng thời.
+The bug is not only `HashMap`: even if replaced with `ConcurrentHashMap`, the sequence **`get -> compute -> put`** remains multiple separate steps and does not become an atomic increment. Beyond lost updates, an unsynchronized shared `HashMap` creates **data races**, missing visibility guarantees, and dangerous structural corruption under concurrent operations.
 
-### Interleaving làm sai mà không ném ngoại lệ
+### Interleaving fails silently without throwing an exception
 
 ```text
-Số tiền ban đầu: 0
+Initial amount: 0
 
 Task A: read total -> 0
 Task B: read total -> 0
@@ -62,15 +62,15 @@ Task B: compute 0 + 1000
 Task A: write total = 1000
 Task B: write total = 1000
 
-Kết quả mong đợi: 2000
-Kết quả có thể nhận: 1000
+Expected result: 2000
+Possible observed result: 1000
 ```
 
-Ngay cả khi mỗi phép ghi là một giá trị `long` hợp lệ, **bất biến nghiệp vụ** vẫn bị phá vỡ. Lỗi này thường không tái hiện trong test chỉ chạy một thread, và thêm `Thread.sleep` vào test không tạo chứng minh đúng về concurrency.
+Even though every write is a valid `long`, the **business invariant** is broken. This bug often fails to reproduce in single-threaded tests, and sprinkling `Thread.sleep` into tests does not prove concurrency correctness.
 
-### Nhiều biến cùng tạo thành một trạng thái
+### Multiple fields forming a single state
 
-Với một nhóm, ta thường cần đồng thời giữ:
+For a group, we often need to track simultaneously:
 
 ```text
 eventCount = 2
@@ -78,26 +78,26 @@ totalCents = 2000
 lastEventId = "e02"
 ```
 
-Nếu một task đã tăng `eventCount` nhưng chưa tăng `totalCents`, task khác đọc giữa chừng có thể thấy một tổ hợp chưa nhất quán. Một `AtomicLong` cho count và một `AtomicLong` cho total **không tự** cung cấp snapshot nguyên tử của **cả hai**. Cần một boundary cập nhật/snapshot phù hợp.
+If a task increments `eventCount` before updating `totalCents`, another reader peeking mid-update sees an inconsistent combination. One `AtomicLong` for count and a second `AtomicLong` for total **do not automatically** provide an atomic snapshot of **both**. You need a proper update/snapshot boundary.
 
-## 3. Hợp đồng ownership theo khóa nghiệp vụ
+## 3. Ownership Contracts by Business Key
 
-Trong DATA_PROCESSING, nhóm, dedup, join và window thường tự nhiên có **khóa**:
+In DATA_PROCESSING, grouping, dedup, joins, and windows naturally have **keys**:
 
-| Công đoạn | Khóa/ownership gợi ý | Bất biến cần bảo vệ |
+| Stage | Suggested key/ownership | Invariant to protect |
 |---|---|---|
-| Tổng theo khách hàng | `(tenantId, customerId)` | Mọi đóng góp của một khách được áp đúng một lần |
-| Trạng thái đơn hàng | `(sourceId, orderId)` | Revision cũ không ghi đè revision mới |
-| Khử trùng sự kiện | `(sourceId, eventId)` theo phạm vi namespace | Cùng event không tạo hai tác động |
-| Cửa sổ doanh thu | `(tenantId, customerId, windowStart, windowEnd)` | Cùng accumulator được cập nhật tuần tự/nhất quán |
-| Join chờ theo SKU | `(tenantId, sku, referenceVersion)` | Pending được ghép với đúng phiên bản và không mất bản ghi |
-| Checkpoint nguồn | `(sourceId, partition)` | Offset không nhảy qua output chưa xác nhận |
+| Customer totals | `(tenantId, customerId)` | Every contribution for a customer is applied once |
+| Order status | `(sourceId, orderId)` | Old revisions do not overwrite newer revisions |
+| Event deduplication | `(sourceId, eventId)` within namespace scope | Same event creates no duplicate effects |
+| Revenue windows | `(tenantId, customerId, windowStart, windowEnd)` | Same accumulator updated sequentially/consistently |
+| Pending join by SKU | `(tenantId, sku, referenceVersion)` | Pending facts match the right version without drops |
+| Source checkpoint | `(sourceId, partition)` | Offset never jumps past unconfirmed output |
 
-**Khóa sở hữu phải đủ namespace.** Nếu hai tenant đều có `customerId=42`, hash chỉ theo `customerId` có thể vừa gộp sai dữ liệu vừa gây rò rỉ qua một state dùng chung. Tách tenant ở khóa, kiểm quyền truy cập và thống nhất chuẩn hóa giữa các worker.
+**Ownership keys must include full namespaces.** If two tenants both have `customerId=42`, hashing by `customerId` alone can both corrupt data merges and leak across shared state. Include tenant in keys, check access controls, and standardize normalization across workers.
 
-### Phân vùng theo key (*keyed partitioning*)
+### Keyed partitioning
 
-Một cách tổ chức:
+One structural layout:
 
 ```text
                        key hash / stable routing
@@ -107,48 +107,48 @@ Source -> validate --------------------------------------+
             +-> owner-1 -> state keys B, E, ...           |
             +-> owner-2 -> state keys C, F, ...           |
                          |                               |
-                         +--> kết quả immutable ---------+--> sink
+                         +--> immutable results ---------+--> sink
 ```
 
-Các event của **cùng key** được đưa tới cùng một owner; những key độc lập có thể xử lý song song. Mô hình này thường dễ lập luận hơn việc để mọi task cùng sửa một map chung. Tuy nhiên:
+Events sharing **the same key** are routed to the same owner; independent keys run in parallel. This model is usually easier to reason about than letting every task mutate a single shared map. However:
 
-- Routing nhất quán chỉ đảm bảo các event **đến cùng owner**, chưa chứng minh chúng đến theo **revision/event-time** mong muốn.
-- Một owner có thể chứa nhiều key; **một key nóng** vẫn có thể nghẽn.
-- Khi rescale, hash/owner mapping có thể đổi; state phải được di chuyển đúng khóa.
-- Nếu một nghiệp vụ sửa **hai key cùng lúc**, single-writer cho từng key **không tự tạo transaction xuyên hai key**.
+- Consistent routing only guarantees events **reach the same owner**, not that they arrive in the desired **revision/event-time** order.
+- An owner can hold many keys; **one hot key** can still bottleneck it.
+- On rescale, hash/owner mappings can shift; state must migrate accurately per key.
+- If a business operation updates **two keys at once**, per-key single-writers **do not automatically provide a cross-key transaction**.
 
-## 4. Các mô hình sở hữu state thường dùng
+## 4. Common State Ownership Models
 
-| Mô hình | Cách hoạt động | Phù hợp | Giới hạn |
+| Model | How it works | Suitable for | Limitations |
 |---|---|---|---|
-| **Immutable / copy-on-write** | Mỗi task nhận snapshot và tạo giá trị mới | Parse, normalize, map/filter, snapshot tham chiếu | Copy có chi phí; trạng thái lớn cần cấu trúc chia sẻ hiệu quả |
-| **Thread confinement** | State chỉ được truy cập từ một thread | Accumulator cục bộ, worker pipeline | Phải điều phối việc gửi task vào đúng thread |
-| **Single-writer / actor** | Một owner xử lý các thông điệp của key theo hàng đợi | Keyed aggregation, dedup, session state | Queue có thể nghẽn; chưa tự có durability |
-| **Lock / synchronized** | Nhiều thread dùng state chung nhưng khóa thao tác | Đoạn cập nhật đơn giản trong cùng JVM | Lock contention, deadlock, phạm vi nguyên tử phải đúng |
-| **Atomic/CAS per key** | Conditional update theo version/điều kiện | Một state per-key trong `ConcurrentHashMap` hoặc DB | Không tự có atomicity giữa nhiều key/sink |
-| **Transactional store** | Kho bền kiểm ACID/conditional writes | Multi-key invariants, output + checkpoint cùng DB | Chi phí transaction, isolation và contention |
-| **Partitioned state backend** | Runtime phân phối state theo key, checkpoint, rescale | Streaming phân tán | Phụ thuộc contract framework, sink và source |
+| **Immutable / copy-on-write** | Each task reads a snapshot and produces new values | Parse, normalize, map/filter, reference snapshots | Copying has cost; large states need efficient structural sharing |
+| **Thread confinement** | State is accessed by only one thread | Local accumulators, pipeline workers | Requires routing tasks to the right thread |
+| **Single-writer / actor** | One owner processes a key's messages from a queue | Keyed aggregation, dedup, session state | Queues can back up; lacks durability by itself |
+| **Lock / synchronized** | Multiple threads share state while locking operations | Simple update sections within one JVM | Lock contention, deadlocks, atomic scope must match |
+| **Atomic/CAS per key** | Conditional update by version/predicate | Single per-key state in `ConcurrentHashMap` or DB | No built-in atomicity across multiple keys/sinks |
+| **Transactional store** | Durable store supporting ACID/conditional writes | Multi-key invariants, output + checkpoint in same DB | Transaction overhead, isolation, and contention |
+| **Partitioned state backend** | Runtime distributes keyed state, checkpoints, rescales | Distributed streaming | Depends on framework, sink, and source contracts |
 
-Không có mô hình nào luôn tốt nhất. Với bước `map` thuần, chia sẻ immutable event là đủ. Với phép tổng theo `customerId`, một owner/key hoặc reduction cục bộ–merge an toàn thường hợp lý. Với chuyển tiền giữa hai tài khoản có yêu cầu bảo toàn tổng, transaction hoặc giao thức phân tán là cần thiết; hai `ConcurrentHashMap.compute` riêng không đủ.
+No single model fits all cases. For a pure `map` stage, sharing immutable events is enough. For summing by `customerId`, one owner/key or local reduction + safe merge works well. For a balance transfer between two accounts requiring sum conservation, transactions or distributed protocols are required; two separate `ConcurrentHashMap.compute` calls are not enough.
 
-## 5. Sở hữu dữ liệu: bất biến thật sự và aliasing
+## 5. Data Ownership: True Immutability and Aliasing
 
-Java `record` giúp mô tả dữ liệu có các trường `final`, nhưng **record không tự làm mọi đối tượng được tham chiếu trở thành bất biến sâu**.
+Java `record`s help declare `final` fields, yet **a record does not automatically make referenced objects deeply immutable**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 record UnsafeEnvelope(String eventId, byte[] payload) {}
 
 byte[] bytes = { 1, 2, 3 };
 UnsafeEnvelope e = new UnsafeEnvelope("E01", bytes);
-bytes[0] = 99;              // Đối tượng record bị ảnh hưởng gián tiếp.
-e.payload()[1] = 88;       // Bên nhận cũng sửa cùng mảng.
+bytes[0] = 99;              // The record is mutated indirectly.
+e.payload()[1] = 88;       // The receiver also mutates the same array.
 ```
 
-Tương tự, `List.copyOf(items)` chỉ tạo **danh sách không cho thêm/xóa/thay phần tử**, không tự copy sâu các đối tượng mutable bên trong. Nếu một `Payment` chứa `Map<String,MutableValue>` rồi truyền qua queue giữa task, producer vẫn có thể thay đổi dữ liệu sau khi consumer đọc.
+Similarly, `List.copyOf(items)` only creates an **unmodifiable list view preventing add/remove/replace**, without deep-copying mutable elements inside. If a `Payment` holds a `Map<String,MutableValue>` passed across a task queue, the producer can still mutate it after the consumer reads it.
 
-### Java 17: tạo bản ghi an toàn để chia sẻ
+### Java 17: creating records safe to share
 
 ```java
 import java.math.BigDecimal;
@@ -175,13 +175,13 @@ record NormalizedPayment(
         if (amountCents < 0) {
             throw new IllegalArgumentException("Negative amount");
         }
-        // Chỉ an toàn khi các phần tử String là bất biến.
+        // Safe only because String elements are immutable.
         tags = List.copyOf(tags);
     }
 }
 ```
 
-`String`, `Instant` và `BigDecimal` là các kiểu bất biến phù hợp để chia sẻ nếu giá trị đã được kiểm chứng. Đối với mảng byte, cần copy tại lúc nhận và khi trả về:
+`String`, `Instant`, and `BigDecimal` are immutable types suitable for sharing once validated. For byte arrays, defensively copy on construction and return:
 
 ```java
 import java.util.Arrays;
@@ -206,40 +206,40 @@ final class ImmutablePayload {
 }
 ```
 
-Sau khi xây dữ liệu bất biến, mỗi stage nên **tạo bản ghi mới** cho các trường được biến đổi, thay vì sửa object nguồn mà một task khác có thể đang đọc. Với payload lớn, copy có chi phí: có thể dùng buffer read-only/reference counting/ownership transfer được quản lý chặt, nhưng phải chứng minh bên gửi không còn sửa và bên nhận không bị dùng khi tài nguyên đã giải phóng.
+Once immutable data is constructed, each stage should **create a new record** for transformed fields rather than mutating source objects another task may be reading. For large payloads, copying incurs overhead: read-only buffers, reference counting, or strictly managed ownership transfer can be used, provided you can prove the sender no longer mutates and the receiver does not read freed resources.
 
-## 6. Java Memory Model: an toàn nhìn thấy không đồng nghĩa nguyên tử
+## 6. Java Memory Model: Visibility Safety Is Not Atomicity
 
-Trong một JVM, **Java Memory Model (JMM)** mô tả cách các thao tác đọc/ghi từ nhiều thread được quan sát. Khi không có quan hệ đồng bộ phù hợp, thread B không được bảo đảm thấy cập nhật của thread A theo thứ tự bạn mong đợi.
+Within a JVM, the **Java Memory Model (JMM)** defines how reads and writes across multiple threads are observed. Without proper synchronization relationships, thread B is not guaranteed to observe thread A's updates in the expected order.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-- `final` hỗ trợ xây giá trị bất biến và cách công bố an toàn theo quy tắc JMM, nhưng không đóng băng phần tử mutable được tham chiếu.
-- `volatile` cho các biến đọc/ghi đơn lẻ bảo đảm visibility và một số thứ tự, **không** biến `count++` thành phép tăng nguyên tử.
-- `synchronized` và `Lock` có thể bảo vệ một nhóm thao tác trong cùng critical section.
-- `AtomicLong`, `AtomicReference`, CAS giúp thao tác nguyên tử trên một ô/điều kiện, không mặc nhiên bảo vệ bất biến nhiều đối tượng.
-- Hàng đợi đồng thời và `ExecutorService` cung cấp cơ chế chuyển giao/công bố dữ liệu giữa thread; vẫn phải tránh producer sửa payload sau khi gửi.
-- `Future.get()` hoặc cơ chế hoàn tất tương thích giúp caller chờ task thực hiện xong; **đợi hoàn tất** không chứng minh sink bên ngoài đã commit bền.
+- `final` supports immutable value construction and safe publication under JMM rules, but does not freeze mutable referenced objects.
+- `volatile` guarantees visibility and certain ordering for single reads/writes, **without** making `count++` atomic.
+- `synchronized` and `Lock` guard groups of operations within a critical section.
+- `AtomicLong`, `AtomicReference`, and CAS provide atomic operations on a single cell/condition, not multi-object invariants by default.
+- Concurrent queues and `ExecutorService` provide handoff/publication mechanics across threads; producers must still avoid mutating payloads after submission.
+- `Future.get()` or compatible completion hooks let callers wait for task completion; **waiting for completion** does not prove external sinks durably committed.
 
-### `volatile` không sửa được lost update
+### `volatile` does not fix lost updates
 
 ```java
 class WrongCounter {
     volatile long count;
 
     void increment() {
-        count++; // Đọc -> cộng -> ghi; không nguyên tử.
+        count++; // Read -> add -> write; not atomic.
     }
 }
 ```
 
-Nếu chỉ cần một counter không liên quan tới các trường khác, `AtomicLong.incrementAndGet()` có thể phù hợp. Nếu cần cập nhật **count và amount cùng lúc**, hãy dùng một trạng thái bất biến thay thế bằng CAS, critical section, hoặc single-owner.
+If you only need a counter independent of other fields, `AtomicLong.incrementAndGet()` fits. If you must update **both count and amount together**, swap an immutable state via CAS, a critical section, or a single owner.
 
-**Đặc biệt trong pipeline:** việc một task thấy dữ liệu `amount` mới nhất không có nghĩa tác động output tương ứng đã ghi tới sink. Tính nhất quán bộ nhớ và tính bền vững giao dịch là hai vấn đề khác nhau.
+**Specifically in pipelines:** a task seeing the latest `amount` does not mean the corresponding output effect reached the sink. Memory consistency and transactional durability are two distinct problems.
 
-## 7. Stream API: song song hóa phép biến đổi thuần
+## 7. Stream API: Parallelizing Pure Transformations
 
-Một công đoạn `map/filter` không có side effect thường dễ song song hóa nhất:
+A side-effect-free `map/filter` stage is typically easiest to parallelize:
 
 ```java
 import java.util.List;
@@ -256,9 +256,9 @@ List<NormalizedPayment> eligible = source.parallelStream()
     .toList();
 ```
 
-Hàm `filter` và `map` trên chỉ đọc input và tạo output; không sửa map/counter dùng chung. Dù vậy, không nên mặc định `parallelStream` nhanh hơn: tạo task, chia nguồn, kết hợp kết quả, truy cập bộ nhớ và contention có thể tốn hơn công việc xử lý một phần tử.
+`filter` and `map` above only read inputs and produce outputs; they mutate no shared maps or counters. Still, never assume `parallelStream` is automatically faster: task creation, source splitting, result merging, memory traffic, and contention can cost more than processing each element.
 
-### Sai: side effect trong `forEach`
+### Wrong: side effects inside `forEach`
 
 ```java
 import java.util.HashMap;
@@ -266,16 +266,16 @@ import java.util.Map;
 
 Map<String, Long> totals = new HashMap<>();
 
-// SAI khi chạy đồng thời trên map thường:
+// WRONG when executed concurrently against a plain map:
 source.parallelStream().forEach(p -> {
     long old = totals.getOrDefault(p.accountId(), 0L);
     totals.put(p.accountId(), old + p.amountCents());
 });
 ```
 
-Đây vừa có race của `HashMap` vừa có lost update. Đổi `forEach` thành `forEachOrdered` có thể hạn chế thực thi song song ở một phần pipeline nhưng **không phải thiết kế ownership rõ ràng**, và thường làm mất lợi ích song song.
+This suffers from both `HashMap` data races and lost updates. Changing `forEach` to `forEachOrdered` restricts parallel execution in part of the pipeline, yet **is not a clear ownership design** and typically defeats parallel speedups.
 
-### Đúng hơn: reduction bằng collector có combiner
+### Better: reduction via a collector with a combiner
 
 ```java
 import java.util.Map;
@@ -293,55 +293,55 @@ Map<PaymentGroup, Long> byAccount =
     );
 ```
 
-Collector được dùng theo hợp đồng `Stream.collect` để tích lũy/ghép kết quả phần việc; không có việc nhiều thread tự sửa một `HashMap` bên ngoài luồng. Với `long`, `Math.addExact` giúp phát hiện overflow thay vì lặng lẽ quay vòng. Kết quả có thể có thứ tự duyệt map khác nhau; nếu cần output có thứ tự ổn định, sort theo khóa sau khi tổng hợp.
+The collector obeys `Stream.collect` contracts to accumulate and combine branch results; no threads concurrently mutate an external `HashMap`. With `long`, `Math.addExact` catches overflow instead of silently wrapping around. Map iteration order may vary; if stable output ordering is required, sort by key after aggregation.
 
-**Tiền điều kiện quan trọng:** nguồn đã được chuẩn hóa, lọc và **khử replay đúng theo event identity** nếu mỗi event chỉ được tính một lần. Collector `toMap` ở trên **không tự dedup** các event trùng. Nếu hai payment hợp lệ khác event ID cùng account, chúng phải đều đóng góp; nếu một event được giao hai lần, nó phải được chống trùng ở đúng phạm vi.
+**Important precondition:** the source is already normalized, filtered, and **replays deduplicated by event identity** if each event counts once. The `toMap` collector above **does not automatically dedup** duplicate events. Two valid payments with distinct event IDs on the same account should both contribute; one event delivered twice must be deduplicated in the proper scope.
 
-## 8. Tính kết hợp, giao hoán và thứ tự reduction
+## 8. Associativity, Commutativity, and Reduction Order
 
-Khi chia một phép tổng hợp thành nhiều task rồi merge, phép gộp phải có tính chất phù hợp:
+When splitting an aggregation across tasks and merging, the combiner must satisfy suitable properties:
 
-| Phép toán | Có thể chia rồi merge? | Lưu ý |
+| Operation | Can split then merge? | Notes |
 |---|---|---|
-| `COUNT` số nguyên | Có nếu các partition không đếm trùng | Cần chống replay, kiểm overflow |
-| `SUM` cents nguyên | Có nếu đủ miền và các phần tử được tính đúng một lần | `Math.addExact` phát hiện tràn |
-| `MIN/MAX` trên giá trị hợp lệ | Có | Chính sách `null`, NaN, tie-break cần rõ |
-| Trung bình cộng | Gộp **(sum,count)** rồi mới chia | Không lấy trung bình các trung bình không trọng số |
-| Exact distinct | Gộp các tập identity hoặc cơ chế exact tương đương | Chỉ cộng distinct count của partition là sai khi có key trùng |
-| Top-K | Có thể merge các candidate nếu thuật toán đúng | Phải xét tie-break và dữ liệu cập nhật |
-| Median/percentile exact | Thường không gộp từ một số scalar nhỏ tùy ý | Cần dữ liệu đủ, thuật toán chuyên dụng hoặc chấp nhận xấp xỉ |
-| Cập nhật `SET` rồi `MULTIPLY` | **Không** tùy ý đổi thứ tự | Phải giữ thứ tự revision/transition |
+| Integer `COUNT` | Yes, if partitions do not double-count | Needs replay protection, overflow checks |
+| Integer-cents `SUM` | Yes, if range suffices and elements count once | `Math.addExact` detects overflow |
+| `MIN/MAX` over valid values | Yes | `null`, NaN, and tie-break policies must be explicit |
+| Arithmetic mean | Merge **(sum,count)** then divide | Never take unweighted average of averages |
+| Exact distinct | Merge identity sets or exact equivalent | Summing per-partition distinct counts fails when keys overlap |
+| Top-K | Can merge candidates with right algorithm | Must address tie-breaking and updates |
+| Exact median/percentile | Usually cannot merge from arbitrary small scalars | Needs full distribution, specialized structure, or approximation |
+| `SET` then `MULTIPLY` updates | **Cannot** reorder arbitrarily | Must preserve revision/transition order |
 
-**Phép cộng số thực** có sai số làm tròn: `(a+b)+c` có thể khác `a+(b+c)` với `double`. Vì vậy cùng dữ liệu chạy với số thread khác nhau có thể cho các chữ số cuối khác nhau. Với số đếm/tiền cần chính xác, dùng cent nguyên, `BigInteger`/`BigDecimal` hoặc cơ chế phù hợp; với đo đạc `double`, xác định sai số và thuật toán ổn định nếu cần.
+**Floating-point addition** has rounding error: `(a+b)+c` can differ from `a+(b+c)` in `double`. Running the same data with different thread counts can change the last digits. For counts/money requiring exactness, use integer cents, `BigInteger`/`BigDecimal`, or suitable representations; for `double` measurements, bound errors and use numerically stable algorithms where needed.
 
-### Local aggregation và merge
+### Local aggregation and merge
 
 ```text
 Task A -> {KH01: 1000, KH02: 2000}
 Task B -> {KH01: 3000, KH03: 4000}
                      |
                      v
-          merge theo CÙNG khóa:
+          merge by SAME key:
           {KH01: 4000, KH02: 2000, KH03: 4000}
 ```
 
-Khi merge, cần xác định **owner của output cuối**, đảm bảo không có hai task cùng publish một nhóm như hai kết quả độc lập. Partial aggregates của các chunk có thể được ghi bền và merge, nhưng phải có khóa partial stable; nếu replay một chunk và cộng partial của nó hai lần, kết quả vẫn sai dù phép cộng có tính kết hợp.
+When merging, designate **one owner of the final output** so two tasks never publish the same group as two independent totals. Chunk partial aggregates can be persisted and merged, provided partials carry stable keys; replaying a chunk and merging its partial twice still corrupts results despite addition being associative.
 
-## 9. Java 17: một chủ sở hữu state cho mỗi shard
+## 9. Java 17: One State Owner per Shard
 
-Ví dụ hoàn chỉnh dưới đây mô phỏng **dữ liệu thanh toán append-only**, mỗi event chỉ thuộc **một tài khoản**. Ta phân công event theo `AccountKey(tenantId,accountId)` tới một trong nhiều **executor đơn luồng**. Mỗi executor sở hữu một `ShardState` riêng; các task của cùng account được **xử lý tuần tự** trên cùng executor. Các account thuộc shard khác có thể chạy song song.
+The complete example below simulates **append-only payment data**, where each event belongs to **one account**. Events are routed by `AccountKey(tenantId,accountId)` to one of several **single-threaded executors**. Each executor owns an isolated `ShardState`; tasks for the same account run **sequentially** on the same executor. Accounts in different shards run in parallel.
 
-Ví dụ có:
+Features:
 
-- **Immutable input/output records**, không trả reference tới `Map` mutable nội bộ.
-- **Bộ đếm count và tổng cents** với `Math.addExact`.
-- **Dấu event đã áp dụng** theo `(sourceId,eventId)` **trong phạm vi account**, kiểm replay và xung đột amount.
-- **Queue có giới hạn** cho mỗi owner; khi đầy, từ chối rõ ràng.
-- `CompletableFuture` báo kết quả tính toán cho caller; **không cam kết sink output bền**.
+- **Immutable input/output records**, never exposing references to internal mutable `Map`s.
+- **Count and total cents counters** guarded by `Math.addExact`.
+- **Applied-event tracking** by `(sourceId,eventId)` **per account**, checking replays and conflicting amounts.
+- **Bounded queue** per owner; rejects explicitly when full.
+- `CompletableFuture` delivers computation results to the caller; **makes no durable sink commit guarantee**.
 
-Đây là **mẫu JVM đơn tiến trình phục vụ giải thích ownership**, không phải một distributed exactly-once engine.
+This is a **single-process JVM pattern illustrating ownership**, not a distributed exactly-once engine.
 
-### 9.1. Một ví dụ có thể biên dịch với Java 17
+### 9.1. A compilable Java 17 example
 
 ```java
 import java.util.HashMap;
@@ -375,7 +375,7 @@ record ApplyOutcome(
 ) {}
 
 public final class KeyedOwnershipExample {
-    // Chỉ có owner thread được dùng ShardState tương ứng.
+    // Only the owning thread may access its ShardState.
     private static final class ShardState {
         private final Map<AccountKey, AccountTotals> accounts =
             new HashMap<>();
@@ -403,7 +403,7 @@ public final class KeyedOwnershipExample {
                 return new ApplyOutcome(false, key, current);
             }
 
-            // Tính cả hai trường TRƯỚC khi sửa state.
+            // Compute both fields BEFORE mutating state.
             AccountTotals next = new AccountTotals(
                 Math.addExact(current.eventCount(), 1L),
                 Math.addExact(current.totalCents(), p.amountCents())
@@ -469,7 +469,7 @@ public final class KeyedOwnershipExample {
                 }
             });
         } catch (RejectedExecutionException fullOrClosed) {
-            // Chưa nhận event. Caller phải retry/điều tiết.
+            // Event not admitted. Caller must retry/throttle.
             result.completeExceptionally(fullOrClosed);
         }
         return result;
@@ -509,29 +509,29 @@ public final class KeyedOwnershipExample {
 }
 ```
 
-### 9.2. Vì sao owner đơn luồng giúp logic dễ chứng minh?
+### 9.2. Why does a single-threaded owner make logic easier to prove?
 
-- Các lời gọi `apply` của **cùng shard** chạy tuần tự; `HashMap` nội bộ không bị nhiều owner thread sửa đồng thời.
-- Routing tính từ **cùng `AccountKey`**, nên mọi event của một account đi tới cùng shard trong một run với số owner cố định.
-- Dữ liệu trả về là `ApplyOutcome` và `AccountTotals` **bất biến**, không để consumer lấy `Map` rồi sửa.
-- `Math.addExact` làm lỗi tràn số rõ ràng **trước khi cập nhật count/total**.
-- Queue `ArrayBlockingQueue` hữu hạn và `AbortPolicy` từ chối nếu quá tải. **Không dùng `CallerRunsPolicy`** cho mẫu single-owner: để producer bất chợt thực thi `apply` trên thread gọi có thể phá vỡ quyền sở hữu một thread.
-- Caller chỉ nhận `CompletableFuture` hoàn tất sau khi operator tính xong. Nếu queue từ chối, future hoàn tất lỗi và event **chưa được nhận**, caller phải giữ quyền sở hữu dữ liệu đầu vào để retry/ghi log bền hoặc fail an toàn.
+- Calls to `apply` for the **same shard** execute sequentially; internal `HashMap`s are never mutated by multiple owner threads concurrently.
+- Routing hashes **the same `AccountKey`**, so all events for one account hit the same shard within a fixed-owner run.
+- Returned `ApplyOutcome` and `AccountTotals` are **immutable**, preventing consumers from obtaining and mutating internal `Map`s.
+- `Math.addExact` surfaces overflow **before mutating count/total**.
+- The finite `ArrayBlockingQueue` and `AbortPolicy` reject under overload. **Never use `CallerRunsPolicy`** in a single-owner pattern: letting a producer abruptly run `apply` on the calling thread breaks single-thread ownership.
+- The caller receives a completed `CompletableFuture` only after the operator finishes computing. If the queue rejects, the future completes exceptionally and the event **was never admitted**; the caller retains input ownership to retry, durably log, or fail safely.
 
-### 9.3. Những bảo đảm ví dụ **không** cung cấp
+### 9.3. Guarantees this example does **NOT** provide
 
-1. `HashMap`/`seen` chỉ nằm trong RAM; restart làm mất state, replay có thể được áp lại. Cần checkpoint/durable idempotency nếu yêu cầu.
-2. Queue chỉ giới hạn **số tác vụ chờ**, không bao gồm task đang chạy, kích thước payload/bytes hay kết quả in-flight.
-3. Số shard cố định trong run; thay `ownerCount` khiến routing thay đổi. Dùng `hashCode` của record làm route demo, **không dùng trực tiếp làm giao thức partition bền qua mọi JVM, phiên bản hay lần rescale** nếu chưa cam kết thuật toán hash/version.
-4. Mã không xử lý cập nhật/DELETE, order revision, event-time window hay việc hai sự kiện độc lập cùng event ID nhưng thuộc **hai account**. Hợp đồng ví dụ xác định identity theo `(tenantId,accountId,sourceId,eventId)`.
-5. `CompletableFuture.join()` báo task đã xong **trong RAM**, không phải output đã commit và không có checkpoint/offset.
-6. Tác vụ gửi cùng key từ **hai producer đồng thời** được tuần tự hóa theo thứ tự vào executor, nhưng đó **không nhất thiết** là thứ tự commit, revision hay event-time ở nguồn.
-7. Việc ghi hai map `seen` và `accounts` chưa phải transaction crash-safe. Các lỗi nghiêm trọng như hết bộ nhớ hoặc tiến trình chết giữa các cập nhật không được xử lý; production cần state backend có checkpoint/transaction và đường khôi phục đúng.
-8. Không có cơ chế dọn `seen`; trong streaming vô hạn, state sẽ tăng vô hạn nếu không có TTL/durable idempotency policy.
+1. `HashMap`/`seen` live only in RAM; restarts lose state, so replays can re-apply. Durable checkpoints/idempotency are required when needed.
+2. The queue bounds **queued task count** only, excluding active tasks, payload byte sizes, or in-flight results.
+3. Shard count is fixed per run; changing `ownerCount` alters routing. Using record `hashCode` is for demo routing—**never use it directly as a durable partition protocol across JVMs, versions, or rescales** without a versioned hash contract.
+4. Code does not handle updates/DELETEs, out-of-order revisions, event-time windows, or two independent events sharing an event ID across **two accounts**. The example contract scopes identity to `(tenantId,accountId,sourceId,eventId)`.
+5. `CompletableFuture.join()` signals completion **in RAM**, not committed output or source checkpoints.
+6. Tasks for the same key sent by **two concurrent producers** serialize in executor submission order, which is **not necessarily** source commit, revision, or event-time order.
+7. Writing `seen` and `accounts` maps is not crash-safe transactional. Fatal errors like OOM or process death between updates are unhandled; production needs a checkpointed/transactional state backend with proper recovery.
+8. There is no `seen` cleanup; in unbounded streaming, state grows forever without TTL or durable idempotency policies.
 
-## 10. Handoff: khi nào quyền sở hữu được chuyển?
+## 10. Handoff: When Does Ownership Transfer?
 
-Một pipeline thường có nhiều stage:
+A pipeline typically spans multiple stages:
 
 ```text
 Source reader
@@ -557,24 +557,24 @@ Sink writer + durable acknowledgment
 Checkpoint/progress coordinator
 ```
 
-**Chuyển một reference trong RAM không đồng nghĩa chuyển trách nhiệm bền vững.** Sau khi nguồn gửi event vào queue RAM, nếu worker crash thì queue mất; nếu nguồn đã ack/delete event mà không có cơ chế replay, dữ liệu bị mất.
+**Passing an in-RAM reference does not transfer durable responsibility.** Once a source pushes an event into an in-RAM queue, if the worker crashes the queue is lost; if the source already acked/deleted the event without replayability, data is lost.
 
-Hợp đồng handoff nên định nghĩa:
+Handoff contracts should define:
 
-| Ranh giới | Người gửi cam kết | Người nhận cam kết |
+| Boundary | Sender commits to | Receiver commits to |
 |---|---|---|
-| Reader → validator | Event có source position và ID, có thể đọc lại | Phân loại hợp lệ/không hợp lệ |
-| Validator → keyed owner | Event chuẩn hóa bất biến; khóa đầy đủ | Nhận theo admission/backpressure, không double-apply |
-| Keyed owner → sink | Output có result key/version và provenance | Ghi idempotent/transactional, trả receipt theo contract |
-| Sink → checkpoint | Receipt chỉ chứng minh phần đã commit | Chỉ nâng frontier của phần đầu vào an toàn |
+| Reader → validator | Event carries source position & ID, replayable | Classify valid/invalid |
+| Validator → keyed owner | Immutable normalized event; complete key | Admit per capacity/backpressure, no double-apply |
+| Keyed owner → sink | Output carries result key/version and provenance | Idempotent/transactional write, receipt per contract |
+| Sink → checkpoint | Receipt proves only committed portion | Advance frontier only over safe inputs |
 
-### Quyền cập nhật và quyền đọc không giống nhau
+### Update authority and read authority are not the same
 
-Một task làm dashboard có thể cần đọc tổng theo khách. Đừng cho task ấy giữ reference đến `ShardState.accounts`. Thay vào đó owner trả `AccountTotals` bất biến hoặc một snapshot có version. Với yêu cầu đọc nhất quán giữa nhiều account, cần một **snapshot barrier/transaction**; hai lời gọi lấy snapshot lần lượt từ hai owner có thể phản ánh hai mốc khác nhau.
+A dashboard task may need to read per-customer totals. Never grant it a reference to `ShardState.accounts`. Instead, the owner returns an immutable `AccountTotals` or a versioned snapshot. For consistent reads across multiple accounts, use a **snapshot barrier/transaction**; sequential snapshot calls across two owners can reflect two different points in time.
 
-## 11. `ConcurrentHashMap`, `compute` và giới hạn atomicity
+## 11. `ConcurrentHashMap`, `compute`, and Atomicity Limits
 
-Khi một state cần dùng chung trong JVM, `ConcurrentHashMap` có thể hỗ trợ thao tác cập nhật nguyên tử **theo một key**:
+When state must be shared in-JVM, `ConcurrentHashMap` supports atomic updates **per individual key**:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -602,51 +602,51 @@ final class ConcurrentAccountCounters {
 }
 ```
 
-Trong phạm vi **một account key**, callback `compute` được phối hợp để thay giá trị atomically theo hợp đồng của `ConcurrentHashMap`. Tuy nhiên:
+Within **one account key**, the `compute` callback is coordinated to replace the value atomically per `ConcurrentHashMap`'s contract. However:
 
-- Đoạn code **chưa dedup eventId**: gọi lại cùng event sẽ cộng hai lần.
-- Callback không nên thực hiện I/O/blocking lâu hoặc tác động sink bên ngoài; khi logic giữ lock/serialization trên bin/key, có thể gây contention và nguy cơ lỗi.
-- `compute` cho key A và `compute` cho key B **không tạo transaction chung**.
-- Đọc toàn bộ `entrySet()` trong khi các thread ghi có thể thấy một **bức tranh không đại diện cho cùng một thời điểm**.
-- Một `ConcurrentHashMap<String,Long>` dùng `get` rồi `put` vẫn có lost update. **Phải chọn đúng thao tác atomic**.
+- This code **does not dedup `eventId`**: calling with the same event adds twice.
+- Callbacks must not perform slow/blocking I/O or external sink calls; holding bin/key locks causes contention and deadlock risks.
+- `compute` on key A and `compute` on key B **do not form a joint transaction**.
+- Reading `entrySet()` while writers mutate can observe a **non-point-in-time picture**.
+- A `ConcurrentHashMap<String,Long>` using `get` then `put` still loses updates. **You must pick the right atomic operation.**
 
-### `LongAdder` không phải đáp án cho mọi metric
+### `LongAdder` is not the answer for every metric
 
-`LongAdder` hữu ích cho các counter cập nhật đồng thời với contention cao, nhưng `sum()` khi các thread đang cập nhật không phải snapshot nguyên tử của mọi thay đổi đang diễn ra; cũng không đảm bảo bất biến count và total nhất quán với nhau. Dùng nó cho **metric vận hành** thường phù hợp hơn cho một tài khoản thanh toán cần transaction, idempotency và audit chặt.
+`LongAdder` is helpful for high-contention counters, yet calling `sum()` while threads are updating is not an atomic snapshot of concurrent changes; nor does it keep `count` and `total` mutually consistent. Use it for **operational metrics** rather than payment accounts needing strict transactions, idempotency, and auditing.
 
-## 12. Bất biến xuyên nhiều key: khóa cục bộ chưa đủ
+## 12. Multi-Key Invariants: Local Locks Are Not Enough
 
-Giả sử chuyển 500 cent từ tài khoản A sang B:
+Suppose we transfer 500 cents from account A to B:
 
 ```text
-Trước: A=1000, B=2000
-Sau:   A=500,  B=2500
-Bất biến: A+B = 3000
+Before: A=1000, B=2000
+After:  A=500,  B=2500
+Invariant: A+B = 3000
 ```
 
-Nếu A thuộc owner-0, B thuộc owner-1:
+If A belongs to owner-0 and B belongs to owner-1:
 
 ```text
-Owner-0: A -= 500   (thành công)
+Owner-0: A -= 500   (succeeded)
         --- CRASH ---
-Owner-1: B += 500   (chưa chạy)
+Owner-1: B += 500   (never ran)
 ```
 
-Mỗi owner tự cập nhật đúng account của mình nhưng **toàn giao dịch** vẫn sai. Các cách giải phụ thuộc yêu cầu:
+Each owner updated its own account properly, yet the **overall transaction** failed. Solutions depend on requirements:
 
-1. **Database transaction** bao trùm cả hai account với isolation thích hợp.
-2. **Ledger bất biến** có transaction ID; xây các projection có idempotency, đối soát debit/credit và cơ chế bù trừ rõ ràng.
-3. **Saga/điều phối** cho các hệ phân tán không có transaction chung; phải chấp nhận và quản lý các trạng thái trung gian/compensation.
-4. **Co-location** những key phải thay đổi nguyên tử về cùng một phạm vi transaction, nếu bài toán cho phép và chứng minh được.
+1. **Database transaction** covering both accounts with appropriate isolation.
+2. **Immutable ledger** with transaction IDs; build projections with idempotency, debit/credit reconciliation, and explicit compensation.
+3. **Saga/orchestration** for distributed systems lacking shared transactions; embrace and manage intermediate states/compensation.
+4. **Co-location** of keys that must mutate atomically into the same transaction scope, where problem semantics allow and prove it.
 
-Đây là lý do cần định nghĩa **ranh giới bất biến** trước khi chọn partition key. Không nên tuyên bố “mỗi account có một owner” là đủ cho nghiệp vụ nhiều account.
+That is why **invariant boundaries** must be defined before choosing partition keys. Never assume "one owner per account" suffices for multi-account business rules.
 
-## 13. Batch: chia việc rồi merge theo hợp đồng
+## 13. Batch: Partition Work, Then Merge by Contract
 
-Trong batch hữu hạn, có thể chia nguồn theo file/chunk cho nhiều task độc lập:
+In finite batches, a source can be split by file/chunk across independent tasks:
 
 ```text
-Snapshot bất biến
+Immutable snapshot
     |
     +--> Chunk 0 -> transform, validate -> partial aggregates
     +--> Chunk 1 -> transform, validate -> partial aggregates
@@ -659,56 +659,56 @@ Snapshot bất biến
                           verify and publish final output
 ```
 
-Để an toàn:
+To stay safe:
 
-- **Nguồn phải chốt snapshot/cutoff** và mỗi chunk có range/key rõ; worker không được tự hiểu một file đang thay đổi như snapshot cố định.
-- **Mỗi task sở hữu output tạm của chính chunk**; không cùng sửa một file kết quả chưa có giao thức đồng bộ.
-- **Partial result có khóa ổn định** `(runId,chunkId,groupKey)` để replay chunk không append tác động lần hai.
-- **Merge theo khóa và phép gộp đúng**: COUNT/SUM với cùng đơn vị; average bằng tổng và số lượng; distinct bằng identity, không cộng distinct count không có điều kiện.
-- **Chỉ publish kết quả toàn job** khi các chunk cần thiết đã xác nhận, rejected branch được đối soát và lỗi đã xử lý theo contract.
-- Nếu chunk finish không theo thứ tự, **checkpoint chỉ tiến qua khoảng liên tục đã xác nhận** hoặc ghi marker độc lập per-chunk, không lấy offset lớn nhất và bỏ qua chunk còn thiếu.
+- **Source snapshot/cutoff must be frozen**, with clear chunk ranges/keys; workers must never treat a mutating file as a fixed snapshot.
+- **Each task owns its chunk's temporary output**; never concurrently mutate a shared output file without a synchronization protocol.
+- **Partials carry stable keys** `(runId,chunkId,groupKey)` so chunk retries do not append effects a second time.
+- **Merge by key with valid combiners**: COUNT/SUM in matching units; average via sum and count; distinct via identity, never unconditionally summing distinct counts.
+- **Publish job output only** once all required chunks confirm, rejected branches reconcile, and errors follow the contract.
+- If chunks finish out of order, **checkpoints advance only across contiguous confirmed ranges** or record per-chunk markers independently—never advance to the highest offset while skipping missing chunks.
 
-### Tránh aliasing giữa chunk
+### Avoid aliasing across chunks
 
-Nếu `List.subList` tạo view trên một `ArrayList` mutable, một thread sửa list gốc khi thread khác đang đọc chunk có thể gây dữ liệu không nhất quán. Hãy đóng băng nguồn, dùng snapshot bất biến hoặc copy phù hợp. Tránh dùng `Stream` trên một Collection bị sửa đồng thời nếu API không có hợp đồng concurrency rõ.
+If `List.subList` creates a view over a mutable `ArrayList`, one thread modifying the backing list while another reads a chunk causes inconsistent data. Freeze the source, use immutable snapshots, or copy appropriately. Avoid running `Stream` over concurrently modified collections lacking explicit concurrency contracts.
 
-## 14. Streaming: keyed state, window và join ownership
+## 14. Streaming: Keyed State, Windows, and Join Ownership
 
-Streaming có thêm vấn đề **thời gian và vòng đời state**:
+Streaming introduces **time and state lifecycle** concerns:
 
-| State | Owner nên được xác định theo | Phải kiểm thêm |
+| State | Owner should be keyed by | Must also check |
 |---|---|---|
-| Window sum | `(tenant,key,windowStart,windowEnd)` | Event-time, watermark, allowed lateness, update/retraction |
-| Seen event set | Namespace event identity | Retention replay, consistency giữa state và sink |
-| Entity revision | `(sourceId,entityId)` | Full after-image vs delta/patch, tombstone/version fence |
-| Stream join buffers | Join key và cửa sổ/thời gian | Hai phía gặp cùng owner, match multiplicity, thời hạn cleanup |
-| Session state | Key phiên và session boundaries | Event muộn có thể nối hai session |
+| Window sum | `(tenant,key,windowStart,windowEnd)` | Event time, watermark, allowed lateness, updates/retractions |
+| Seen event set | Event identity namespace | Replay retention, consistency between state and sink |
+| Entity revision | `(sourceId,entityId)` | Full after-image vs. delta/patch, tombstones/version fencing |
+| Stream join buffers | Join key and window/time interval | Both sides meet same owner, match multiplicity, cleanup expiration |
+| Session state | Session key and boundaries | Late events can merge two sessions |
 
-**Route theo key không đồng nghĩa order theo event-time.** Owner có thể nhận event 10:06 rồi event 10:03. Với phép cộng append-only đã dedup, thứ tự đến có thể không đổi tổng cuối; nhưng với window, thời điểm nhận so với **watermark** quyết định event có còn hạn hay không. Với changelog revision, phải so revision/log position đáng tin; không lấy “event đến cuối” làm bản mới nhất.
+**Key routing does not mean event-time ordering.** An owner may receive a 10:06 event followed by a 10:03 event. For deduplicated append-only addition, arrival order might not alter the final sum; for windows, arrival relative to the **watermark** determines expiration. For changelog revisions, compare authoritative revisions/log positions—never treat "last arrived" as latest.
 
-### State window và chuyển quyền sở hữu
+### Window state and ownership transfer
 
-Nếu operator phát INITIAL ở watermark `10:05` nhưng cho phép late updates đến `10:07`, owner của window phải giữ accumulator để áp event muộn. Khi rescale, timer, watermark-relevant state và emission version cần đi cùng accumulator. Nếu worker B nhận key sau khi A đã emit nhưng chưa chuyển state, B có thể tính lại từ 0 hoặc phát thêm INITIAL, dẫn đến tổng sai.
+If an operator emits INITIAL at watermark `10:05` while allowing late updates until `10:07`, the window owner must retain the accumulator to apply late events. On rescale, timers, watermark-relevant state, and emission versions must migrate with the accumulator. If worker B takes over the key after A emitted without migrating state, B can recompute from 0 or re-emit INITIAL, corrupting totals.
 
-### Join hai luồng
+### Two-stream joins
 
-Với join một order và payment theo `orderId`, cả hai phía phải gặp cùng join owner hoặc một backend có lookup/transaction tương thích. Nếu order đến sau payment, pending payment không được xóa trước hạn match theo event-time. Nếu join là N:M, số cặp đầu ra còn phụ thuộc `L(k)×R(k)`; single-owner chỉ giúp tránh race, **không** sửa sai cardinality.
+When joining orders and payments by `orderId`, both sides must meet the same join owner or a backend supporting compatible lookups/transactions. If an order arrives after its payment, the pending payment must not expire before the event-time match window closes. For N:M joins, output pair count also depends on `L(k)×R(k)`; single-owner prevents races, **not** cardinality errors.
 
-## 15. Phân tán: lease, epoch và fencing khi đổi owner
+## 15. Distributed: Leases, Epochs, and Fencing on Owner Changes
 
-Trong một JVM, một `ThreadPoolExecutor` có thể quản lý một shard. Trong cluster, quyền sở hữu key/partition cần có **giao thức chuyển giao**:
+Within one JVM, a `ThreadPoolExecutor` can guard a shard. Across a cluster, key/partition ownership requires a **handoff protocol**:
 
 ```text
-Epoch 7: worker A sở hữu partition P
-  -> A checkpoint state + offset
-  -> coordinator cấp lại partition P
-Epoch 8: worker B restore state + offset, trở thành owner
+Epoch 7: worker A owns partition P
+  -> A checkpoints state + offset
+  -> coordinator reassigns partition P
+Epoch 8: worker B restores state + offset, becomes owner
 
-Worker A có thể vẫn sống nhưng bị cách mạng/chậm mạng.
-Nếu A ghi sink sau khi B đã nhận epoch 8 -> stale write.
+Worker A may still be alive though partitioned/slowed by network.
+If A writes to sink after B took epoch 8 -> stale write.
 ```
 
-Một **fencing token** (*epoch/generation*) tăng mỗi lần cấp quyền mới giúp sink/state store từ chối các thao tác từ owner cũ:
+A **fencing token** (*epoch/generation*) incremented on every ownership grant lets sinks/state stores reject stale-owner operations:
 
 ```text
 conditionalWrite(
@@ -718,152 +718,152 @@ conditionalWrite(
     resultVersion=12
 )
 
-Sink chỉ chấp nhận nếu epoch/version hợp lệ
-theo hợp đồng bền đã lưu.
+Sink accepts only if epoch/version is valid
+according to the persisted contract.
 ```
 
-**Lease expiration** một mình không đủ nếu worker cũ tạm dừng lâu rồi thức dậy, vẫn tin mình là owner. Worker cũ phải bị **fence tại nơi ghi có hiệu lực**, không chỉ qua biến `isLeader` nằm trong RAM của nó.
+**Lease expiration** alone is insufficient if the old worker pauses and wakes up still believing it is owner. The old worker must be **fenced at the authoritative write target**, not merely via an in-RAM `isLeader` flag.
 
-### Rescale và nhất quán partition
+### Rescaling and partition consistency
 
-- Cần thuật toán routing/key-group ổn định, được versioning; `hashCode() % workerCount` là demo, không phải giao thức restore lâu dài không đổi.
-- Tại thời điểm bàn giao, state của một key phải đi tới đúng owner mới, cùng tiến độ nguồn, dedup markers, window timers và version.
-- Nếu nguồn là nhiều partition độc lập, không tự giả định thứ tự toàn cục; checkpoint có thể là **vector offsets**.
-- Thay đổi normalized key có thể đổi partition owner và làm mất state cũ nếu không migration.
-- Snapshot tham chiếu broadcast cần cùng version giữa worker để join và enrichment nhất quán.
+- Use a stable, versioned routing/key-group algorithm; `hashCode() % workerCount` is for demos, not a durable cross-restart restore protocol.
+- At handoff, a key's state must move to the exact new owner along with source progress, dedup markers, window timers, and versions.
+- Across independent source partitions, do not assume global order; checkpoints may be **offset vectors**.
+- Changing key normalization can shift partition owners and orphan old state if un-migrated.
+- Broadcast reference snapshots must share the same version across workers so joins and enrichments stay consistent.
 
-### Hot key và công bằng tài nguyên
+### Hot keys and resource fairness
 
-Một account cực nóng có thể làm một owner chậm trong khi các owner khác rảnh. Tăng worker count không tự giúp nếu key vẫn được route vào một owner. Có thể cần:
+An extremely hot account can slow one owner while others sit idle. Increasing worker count does not help if the key still routes to one owner. You may need:
 
-- Phân chia bài toán theo subkey với phép gộp **có tính kết hợp**, rồi merge chính xác.
-- Kiểm quota per-key, per-tenant, bytes và backlog; áp backpressure upstream.
-- Dùng local pre-aggregation nếu mỗi event chỉ phải đóng góp một lần và phép toán merge hợp lệ.
-- Tránh phân mảnh state khi có invariant cần **thứ tự hoặc transaction theo entity**.
+- Splitting by subkey for **associative** aggregations, then merging accurately.
+- Enforcing per-key, per-tenant, byte, and backlog quotas; applying upstream backpressure.
+- Local pre-aggregation if each event contributes once and the merge operation is valid.
+- Avoiding state sharding where invariants demand **per-entity ordering or transactions**.
 
-Một khoản chuyển tiền hoặc sequence patch không được chia tùy tiện cho nhiều owner chỉ để tăng throughput.
+A balance transfer or sequential patch must never be arbitrarily sharded across multiple owners just to boost throughput.
 
-## 16. Ack, retry, checkpoint và quyền sở hữu khi có lỗi
+## 16. Acks, Retries, Checkpoints, and Ownership Under Failures
 
-**Quyền thực thi** và **quyền công bố kết quả bền vững** phải được thiết kế cùng nhau. Một task có thể:
+**Execution authority** and **durable result publication authority** must be designed together. A task may:
 
 ```text
-1. Nhận event E
-2. Cập nhật keyed state
-3. Phát output R
-4. Sink commit R
-5. Lưu checkpoint/offset
+1. Receive event E
+2. Update keyed state
+3. Emit output R
+4. Sink commits R
+5. Save checkpoint/offset
 ```
 
-Nếu crash ở giữa (4) và (5), nguồn phát lại E. Nếu state/checkpoint cũng restore về trước E, E có thể được xử lý lại. Do đó:
+If a crash occurs between (4) and (5), the source replays E. If state/checkpoint also restores to before E, E can be reprocessed. Therefore:
 
-- Giữ **stable eventId / resultKey / output version**.
-- Sử dụng sink **idempotent/transactional** hoặc giao thức checkpoint có tích hợp sink.
-- Phân biệt `Task completed` với `Sink durably acknowledged`.
-- **Không ack nguồn chỉ vì event đã vào queue RAM** hoặc future của phép tính đã completed.
-- Khi sink commit outcome không rõ vì timeout, retry theo khóa idempotency hoặc truy vấn trạng thái commit; không đoán “chưa ghi”.
-- Checkpoint chỉ tiến qua những dữ liệu mà kết quả hoặc nhánh reject bắt buộc đã được xác nhận an toàn.
+- Retain **stable `eventId` / `resultKey` / output version**.
+- Use an **idempotent/transactional** sink or checkpoint protocol integrated with the sink.
+- Distinguish `Task completed` from `Sink durably acknowledged`.
+- **Never ack the source merely because an event entered an in-RAM queue** or its computation future completed.
+- When sink commit outcome is unknown after a timeout, retry using the idempotency key or query commit status; never guess "not written."
+- Advance checkpoints only past data whose outputs or mandatory reject paths are durably confirmed.
 
-### Lỗi và trách nhiệm còn lại
+### Failures and remaining responsibilities
 
-| Điểm lỗi | Owner/nguồn cần làm gì? | Điều không được làm |
+| Failure point | What owner/source must do | What must NEVER happen |
 |---|---|---|
-| Queue đầy | Giữ event để retry, backpressure hoặc fail rõ | Bỏ event rồi ack |
-| Task bị từ chối | Không coi event đã nhận vào keyed state | Tự tăng offset |
-| State overflow | Phát lỗi và không commit update dở | Ép `long` về giá trị sai |
-| Worker crash | Restore state/offset phù hợp, replay | Bắt đầu với map rỗng và coi mọi replay là mới |
-| Sink timeout | Retry idempotent/tra commit marker | Append lại tác động không có khóa |
-| Coordinator cấp owner mới | Fence owner cũ ở sink/backend | Tin rằng owner cũ sẽ tự ngừng ngay |
-| Late event sau cleanup | Theo policy late/correction/backfill | Tạo cửa sổ cũ từ 0 rồi append một tổng mới |
+| Queue full | Hold event for retry, apply backpressure, or fail explicitly | Drop event and ack |
+| Task rejected | Do not treat event as admitted to keyed state | Advance offset anyway |
+| State overflow | Raise error and avoid committing partial update | Wrap `long` to bogus value |
+| Worker crash | Restore state/offset properly, replay | Start with empty map and treat all replays as new |
+| Sink timeout | Idempotent retry / inspect commit marker | Append unkeyed duplicate effect |
+| Coordinator assigns new owner | Fence old owner at sink/backend | Trust old owner to stop immediately on its own |
+| Late event after cleanup | Follow late/correction/backfill policy | Spin up a fresh zeroed old window and append new total |
 
-**Exactly-once end-to-end** là tuyên bố về một phạm vi nguồn–state–sink đã được xác minh, không phải thuộc tính mặc định của `synchronized`, `ConcurrentHashMap`, `CompletableFuture` hay một framework chỉ vì nó có checkpoint.
+**End-to-end exactly-once** is a verified property of an entire source–state–sink scope, not a default feature of `synchronized`, `ConcurrentHashMap`, `CompletableFuture`, or any framework simply because it has checkpoints.
 
-## 17. Backpressure và giới hạn tác vụ đang chạy
+## 17. Backpressure and Bounded In-Flight Work
 
-Chia sẻ state an toàn nhưng queue vô hạn vẫn có thể làm JVM hết RAM. Mỗi owner cần:
+Even with safe state ownership, unbounded queues can exhaust JVM RAM. Each owner needs:
 
-| Hạn mức | Ví dụ | Điều bảo vệ |
+| Limit | Example | What it protects |
 |---|---|---|
-| `maxQueuedPerOwner` | 128 task chờ | Giảm nguy cơ queue phình |
-| `maxInFlightOutputs` | 256 kết quả chờ ack sink | Không đẩy sink quá tải |
-| `maxQueuedBytes` | 64 MiB payload | Chặn một ít phần tử rất lớn |
-| `maxStateKeys` | 200.000 keyed states/worker | Bảo vệ state backend |
-| `maxPendingJoinPerKey` | 1.000 bản ghi chờ | Không để một key chiếm toàn bộ buffer |
-| `stateRetention` | Theo window/watermark hoặc replay SLA | Dọn đúng hạn, không giữ vô hạn |
-| `taskTimeout` / `maxRetryAge` | Theo SLA và loại lỗi | Chặn retry chờ vô hạn |
+| `maxQueuedPerOwner` | 128 waiting tasks | Prevents queue bloat |
+| `maxInFlightOutputs` | 256 results awaiting sink ack | Prevents overloading sink |
+| `maxQueuedBytes` | 64 MiB payload | Stops a few huge elements from exhausting memory |
+| `maxStateKeys` | 200,000 keyed states/worker | Protects state backend |
+| `maxPendingJoinPerKey` | 1,000 buffered records | Stops one key from monopolizing buffers |
+| `stateRetention` | Per window/watermark or replay SLA | Timely eviction instead of unbounded retention |
+| `taskTimeout` / `maxRetryAge` | Per SLA and failure class | Stops infinite retry waits |
 
-Trong ví dụ `ThreadPoolExecutor`, `AbortPolicy` ném `RejectedExecutionException` khi queue đầy hoặc executor đã dừng. Caller nhận future lỗi, nhưng nguồn vẫn phải biết **event nào chưa được nhận**. **Không** bắt mọi exception rồi trả `SUCCESS` hoặc lưu checkpoint; điều đó phá tính đầy đủ của dữ liệu.
+In the `ThreadPoolExecutor` example, `AbortPolicy` throws `RejectedExecutionException` when the queue is full or the executor is stopped. The caller gets a failed future, yet the source must know **which events were never admitted**. **Never** catch all exceptions and return `SUCCESS` or save checkpoints; that breaks data completeness.
 
-**Bộ đếm queue-depth** không phản ánh số task đang chạy; **byte quota** không thể suy từ count nếu payload có kích thước thay đổi. Khi dùng async sink, mỗi result cần biết ai đang sở hữu trách nhiệm retry cho đến lúc có ack bền.
+**Queue-depth counts** do not reflect running tasks; **byte quotas** cannot be inferred from record counts when payload sizes vary. With async sinks, every result must track who owns retry responsibility until a durable ack arrives.
 
-## 18. Đối soát và giám sát quyền sở hữu
+## 18. Reconciliation and Monitoring Ownership
 
-Một số metric nên được thiết kế theo **worker/shard/partition/contract version**, không dùng từng eventId làm label:
+Design metrics around **worker/shard/partition/contract version**, avoiding individual `eventId`s as labels:
 
-| Metric | Cách dùng |
+| Metric | Usage |
 |---|---|
-| `keyed_owner_assignments` / `owner_epoch` | Truy vết giao quyền, phát hiện nhiều owner |
-| `keys_per_shard` | Phân bố state giữa các owner |
-| `hot_key_processing_lag` | Phát hiện key nghẽn |
-| `queue_depth` / `queued_bytes` | Backpressure và ngân sách bộ đệm |
-| `inflight_count` / `sink_ack_lag` | Phần đã tính nhưng chưa ghi bền |
-| `state_entries` / `state_bytes` | Dung lượng và TTL/cleanup |
-| `duplicate_attempts` / `identity_conflicts` | Replay và xung đột ID |
-| `revision_stale_count` | Sai thứ tự của change |
-| `fenced_stale_writes` | Owner cũ cố ghi sau khi bị thu hồi quyền |
-| `checkpoint_duration` / `restore_failures` | Khả năng phục hồi |
-| `repartitioned_keys` | Quy mô state migration |
-| `reconciliation_mismatches` | So kết quả với batch đã chốt |
+| `keyed_owner_assignments` / `owner_epoch` | Track ownership grants, detect split-brain owners |
+| `keys_per_shard` | State distribution across owners |
+| `hot_key_processing_lag` | Detect bottlenecked keys |
+| `queue_depth` / `queued_bytes` | Backpressure and buffer budgets |
+| `inflight_count` / `sink_ack_lag` | Computed work not yet durably persisted |
+| `state_entries` / `state_bytes` | Capacity and TTL/cleanup tracking |
+| `duplicate_attempts` / `identity_conflicts` | Replays and ID conflicts |
+| `revision_stale_count` | Out-of-order changes |
+| `fenced_stale_writes` | Old owners attempting writes after revocation |
+| `checkpoint_duration` / `restore_failures` | Recovery health |
+| `repartitioned_keys` | Scale of state migration |
+| `reconciliation_mismatches` | Compare results against finalized batches |
 
-### Kiểm bất biến theo grain
+### Checking invariants at the right grain
 
-Với mô hình thanh toán append-only của ví dụ Java:
+For the append-only payment model in the Java example:
 
 ```text
 acceptedUniqueEventCount =
-    tổng eventCount của những account trong cùng snapshot
+    sum of eventCount across accounts in the same snapshot
 
 acceptedUniqueAmountCents =
-    tổng totalCents của những account trong cùng snapshot
+    sum of totalCents across accounts in the same snapshot
 
 deliveryAttempts =
     acceptedAttempts + replayAttempts + invalidAttempts
     + rejectedBeforeAdmissionAttempts + conflictAttempts
-    (khi các nhánh rời nhau, cùng cutoff)
+    (when branches are disjoint, at the same cutoff)
 ```
 
-Nếu một event có thể chuyển account hoặc cập nhật amount, không thể dùng mô hình chỉ cộng append-only như trên; cần rút contribution cũ và thêm contribution mới một cách nguyên tử. Các phép đối soát cũng phải phân biệt **delivery attempts** với **unique business events**.
+If events can switch accounts or update amounts, an append-only additive model cannot be used; old contributions must be retracted and new ones added atomically. Reconciliation must also distinguish **delivery attempts** from **unique business events**.
 
-Với nhiều worker, đọc từng owner ở các thời điểm khác nhau không tạo một **snapshot nhất quán toàn job**. Nên dùng checkpoint barrier/version/cutoff đã chốt hoặc cơ chế snapshot ở backend khi so với bản tính lại.
+With multiple workers, reading individual owners at different times does not form a **job-wide consistent snapshot**. Use checkpoint barriers/versions/cutoffs or backend snapshot mechanisms when comparing against recomputation.
 
-## 19. Ma trận kiểm thử concurrency và ownership
+## 19. Concurrency and Ownership Test Matrix
 
-Một bài kiểm thử đơn luồng đạt không có nghĩa pipeline song song an toàn. Cần kiểm theo **thứ tự tác vụ, chuyển quyền, crash và tải cao**.
+Passing a single-threaded test does not mean a parallel pipeline is safe. Test across **task ordering, ownership transfers, crashes, and high load**.
 
-| Trường hợp | Cách kích hoạt | Kỳ vọng |
+| Case | How to trigger | Expectation |
 |---|---|---|
-| Hai event cùng key | Hai producer gửi đồng thời | Không mất cập nhật; count và amount đúng |
-| Hai key khác nhau | Gửi vào nhiều shard | Có thể xử lý song song; không trộn state |
-| Tenant trùng account ID | `T1/KH01` và `T2/KH01` | Không gộp nhầm, không rò dữ liệu |
-| Replay cùng event | Gửi lại cùng identity và payload | Không cộng lần hai |
-| Cùng ID khác payload | Cùng identity, amount khác | Báo `CONFLICT`, không chọn bản đến sau |
-| Shared mutable array | Producer sửa payload sau handoff | Bị chặn bằng immutable copy/hợp đồng ownership |
-| Race lost update | Thay `get-put` trên map chung bằng nhiều thread | Test/phân tích phải chỉ ra nguy cơ và giải đúng |
-| Atomic một key | Dùng `compute` trên cùng key | Không lost update ở key, nhưng kiểm dedup riêng |
-| Multi-key invariant | Chuyển tiền A→B giữa hai owner | Transaction/compensation bảo toàn tổng |
-| Queue đầy | Đẩy nhiều event hơn capacity | Rejected rõ, input còn quyền retry |
-| Executor shutdown | Gửi event sau khi dừng | Thất bại có kiểm soát, không ack sai |
-| Task overflow | Tổng `long` vượt miền | Không ghi state sai |
-| Hot key | Phần lớn event đi một key | Thấy lag/quota, không bỏ dữ liệu |
-| Same key out of order | Revision 3 trước revision 2 | Owner tuần tự nhưng version guard mới quyết định đúng |
-| Late event/window | Event-time cũ sau watermark | Xử lý theo allowed lateness/correction |
-| Join hai nguồn | Hai phía nhận lệch thời điểm | State cùng key, không mất match hợp lệ |
-| Worker A chậm sau rescale | A viết sau khi B nhận epoch mới | Bản ghi A bị fence |
-| Crash sau sink commit | Checkpoint chưa bền, source replay | Không nhân tác động ở sink |
-| Restore state | Replay từ offset cũ | Dedup/revision/window state khôi phục đúng |
-| Parallel reduction | Chạy cùng dữ liệu với nhiều độ song song | Tổng cents/count đúng, không phụ thuộc interleaving |
+| Two events same key | Two producers submit concurrently | No lost updates; accurate count and amount |
+| Two different keys | Submit across shards | Processed in parallel; no state mixing |
+| Same account ID across tenants | `T1/KH01` and `T2/KH01` | Never merged together; no data leakage |
+| Replay same event | Re-send identical identity and payload | Never counted a second time |
+| Same ID different payload | Same identity, different amount | Reports `CONFLICT`; never picks later arrival |
+| Shared mutable array | Producer mutates payload after handoff | Prevented via immutable copy/ownership contract |
+| Lost-update race | Multi-threaded `get-put` on shared map | Test/analysis exposes risk and fixes properly |
+| Single-key atomicity | Concurrent `compute` on same key | No key lost update, though dedup checked separately |
+| Multi-key invariant | Transfer A→B across two owners | Transaction/compensation preserves total |
+| Queue full | Push more events than capacity | Clean rejection; input retains retry ownership |
+| Executor shutdown | Submit events after shutdown | Controlled failure; no false ack |
+| Task overflow | `long` sum exceeds range | Refuses to write corrupt state |
+| Hot key | Majority of events hit one key | Lag/quotas observed; no dropped data |
+| Out-of-order same key | Revision 3 before revision 2 | Sequential owner needs version guard to decide right |
+| Late event/window | Old event time after watermark | Handled per allowed lateness/correction |
+| Two-source join | Both sides arrive staggered | State meets on same key; no missed valid matches |
+| Slow worker A after rescale | A writes after B gets new epoch | A's write is fenced |
+| Crash after sink commit | Checkpoint not persisted, source replays | Sink avoids double effect |
+| State restore | Replay from older offset | Dedup/revision/window state restores cleanly |
+| Parallel reduction | Run same data at varying parallelism | Cents/count match regardless of interleaving |
 
-### Ví dụ kiểm công đoạn reduction
+### Example test for the reduction stage
 
 ```java
 import java.time.Instant;
@@ -897,24 +897,24 @@ if (parallelSums.get(new PaymentGroup("T1", "KH01")) != 3000L
 }
 ```
 
-Kiểm này xác nhận phép tổng hợp của tập nhỏ có khóa đúng; nó **không** chứng minh phần phân phối, checkpoint, idempotent sink và race trong pipeline thực. Cần kiểm stress với nhiều worker, chạy lặp lại bằng các thứ tự arrival khác nhau, thay đổi partition mapping, inject crash và so với **batch reference trên cùng snapshot/cutoff**.
+This check verifies keyed aggregation on a small set; it **does not** prove distributed partitioning, checkpoints, idempotent sinks, or real-pipeline races. Stress-test with many workers, repeat with varied arrival orders, change partition mappings, inject crashes, and compare against a **batch reference on the same snapshot/cutoff**.
 
-## 20. Checklist thiết kế trước production
+## 20. Pre-Production Design Checklist
 
-1. **Dữ liệu nào immutable?** Có array, collection hay object mutable ẩn trong record được chia sẻ giữa thread không?
-2. **Đơn vị state ownership** là key, window, partition, task hay transaction nhiều key? Đã ghi rõ namespace/tenant?
-3. **Chỉ một owner có quyền ghi state tại một thời điểm?** Nếu không, lock/CAS/transaction nào bảo vệ bất biến?
-4. **Thao tác nào cần nguyên tử?** Chỉ một counter, bộ `(count,sum)`, hay nhiều account/partition/sink?
-5. **Handoff** có đúng từ event immutable đến queue bounded, owner, sink và checkpoint? Ack được đặt ở ranh giới nào?
-6. **Song song hóa Stream API** có tránh side effect bên ngoài và dùng collector/combiner đúng không?
-7. **Aggregation** có thể merge an toàn theo tính kết hợp/đơn vị và chính sách overflow không?
-8. **Replay/dedup/version** đã định nghĩa key và thời hạn state? Owner tuần tự có bị nhầm với đảm bảo đúng revision không?
-9. **Rescale/rebalance** có chuyển đầy đủ state, timers, watermark, offsets và có fencing worker cũ không?
-10. **Multi-key invariants** có transaction hoặc giao thức điều phối/bù trừ phù hợp không?
-11. **Queue và state quota** có giới hạn theo count, bytes, age, hot key và in-flight không?
-12. **Sink** có stable output key, idempotency hoặc commit protocol để replay không nhân tác động không?
-13. **Checkpoint** có chỉ tiến qua dữ liệu đã được xác nhận theo hợp đồng, không đồng nhất “task finished” với “output durable” không?
-14. **Observability** có chỉ ra owner epoch, skew, rejected tasks, replay, conflict, restore và sink ack lag không?
-15. **Kiểm thử** đã bao gồm race, contention, hot key, crash, rescale, event-time late và đối soát với một snapshot đã chốt chưa?
+1. **Which data is immutable?** Are arrays, collections, or mutable objects hidden inside records shared across threads?
+2. **What is the unit of state ownership**—key, window, partition, task, or multi-key transaction? Are namespaces/tenants explicit?
+3. **Does only one owner hold write authority at a time?** If not, which lock/CAS/transaction protects invariants?
+4. **Which operations must be atomic?** A single counter, a `(count,sum)` pair, or multiple accounts/partitions/sinks?
+5. **Are handoffs sound** from immutable events to bounded queues, owners, sinks, and checkpoints? Where do acks sit?
+6. **Does Stream API parallelization** avoid external side effects and use valid collectors/combiners?
+7. **Are aggregations** safely mergeable by associativity, units, and overflow policies?
+8. **Are replay/dedup/versioning** keys and state retention defined? Is a sequential owner mistaken for revision ordering?
+9. **Do rescale/rebalances** migrate full state, timers, watermarks, offsets, and fence old workers?
+10. **Do multi-key invariants** have suitable transactions or coordination/compensation protocols?
+11. **Are queues and state quotas** bounded by counts, bytes, age, hot keys, and in-flight work?
+12. **Does the sink** have stable output keys, idempotency, or a commit protocol so replays never multiply effects?
+13. **Do checkpoints** advance only past contract-confirmed data, never confusing "task finished" with "durable output"?
+14. **Does observability** expose owner epochs, skew, rejected tasks, replays, conflicts, restores, and sink ack lag?
+15. **Does testing** cover races, contention, hot keys, crashes, rescales, late event times, and reconciliation against a frozen snapshot?
 
-**Kết luận:** quyền sở hữu dữ liệu và trạng thái là cách làm rõ **ranh giới cho phép thay đổi** trong pipeline đồng thời. Với stage không trạng thái, ưu tiên giá trị bất biến và hàm thuần; với keyed aggregation, dedup, window và join, chọn một owner hoặc cơ chế cập nhật nguyên tử đã xác minh; với nghiệp vụ xuyên nhiều key, dùng transaction hay giao thức bù trừ phù hợp. Quyền sở hữu phải được duy trì qua **handoff, backpressure, checkpoint, restore, rescale và ghi sink**, vì an toàn thread chỉ là một phần của tính đúng đắn. Khi hợp đồng được thiết kế và kiểm thử theo đúng grain, pipeline DATA_PROCESSING có thể tăng độ song song mà không đánh đổi số liệu, khả năng phục hồi hay tính tái lập kết quả.
+**Conclusion:** data and state ownership clarifies **where mutation is permitted** in concurrent pipelines. For stateless stages, prefer immutable values and pure functions; for keyed aggregations, dedup, windows, and joins, choose a single owner or verified atomic update mechanism; for multi-key business rules, use transactions or compensation protocols. Ownership must hold across **handoffs, backpressure, checkpoints, restores, rescales, and sink writes**, because thread safety is only part of correctness. Once contracts are designed and tested at the right grain, a DATA_PROCESSING pipeline can scale parallelism without sacrificing accuracy, recoverability, or reproducibility.

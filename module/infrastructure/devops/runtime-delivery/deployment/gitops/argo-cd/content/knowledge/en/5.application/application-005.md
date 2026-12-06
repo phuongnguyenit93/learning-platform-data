@@ -1,19 +1,19 @@
-# Phân biệt namespace của Application và namespace tài nguyên đích
+# Distinguishing Application Namespace from Target Resource Namespace
 
-Một Application là đối tượng quản lý của Argo CD. Deployment, Service và các tài nguyên ứng dụng là đối tượng mà Application phân phối. Hai nhóm đối tượng có thể ở namespace khác nhau và thậm chí ở hai cluster khác nhau.
+An Application is an Argo CD management object. Deployments, Services, and application resources are the objects that the Application delivers. The two groups of objects can live in different namespaces and even on two different clusters.
 
-Vì vậy, `metadata.namespace` của Application không có cùng ý nghĩa với `spec.destination.namespace`. Nhầm hai trường này có thể làm Argo CD không xử lý Application, làm workload tới sai nơi hoặc mở quyền quản trị ngoài dự kiến.
+Therefore, an Application's `metadata.namespace` does not mean the same thing as `spec.destination.namespace`. Confusing these two fields can prevent Argo CD from processing the Application, send workloads to the wrong place, or grant unintended administrative privileges.
 
-Bài học thuộc chương **Application**. Sau bài học, bạn có thể:
+This lesson belongs to the **Application** chapter. After this lesson, you will be able to:
 
-- Xác định cluster và namespace chứa đối tượng Application.
-- Xác định cluster và namespace mà workload sẽ được triển khai.
-- Giải thích namespace mặc định của manifest và namespace đã khai báo rõ.
-- Chọn cách chuẩn bị namespace workload.
-- Hiểu điều kiện của Applications in any namespace.
-- Dùng đúng namespace khi truy vấn, phân quyền và chẩn đoán.
+- Identify the cluster and namespace holding the Application object.
+- Identify the cluster and namespace where workloads will be deployed.
+- Explain default manifest namespaces vs. explicitly declared namespaces.
+- Choose how workload namespaces are prepared.
+- Understand the requirements for Applications in any namespace.
+- Use the right namespace when querying, authorizing, and troubleshooting.
 
-## 1. Đọc hai trường trong một ví dụ
+## 1. Reading Both Fields in an Example
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -32,60 +32,60 @@ spec:
     namespace: orders-dev
 ~~~
 
-URL trong bài là minh họa, cần thay bằng repository thật.
+URLs in this lesson are illustrative and must be replaced with real repositories.
 
-| Trường | Câu hỏi được trả lời |
+| Field | Question answered |
 |---|---|
-| `metadata.namespace: argocd` | Đối tượng Application này được lưu ở namespace nào? |
-| `spec.destination.server` | Workload được gửi tới Kubernetes API nào? |
-| `spec.destination.namespace: orders-dev` | Namespace đích mặc định của các tài nguyên workload có namespace là gì? |
-| `spec.project: orders` | Application sử dụng phạm vi chính sách AppProject nào? |
+| `metadata.namespace: argocd` | Which namespace stores this Application object? |
+| `spec.destination.server` | Which Kubernetes API are workloads sent to? |
+| `spec.destination.namespace: orders-dev` | What is the default target namespace for namespaced workload resources? |
+| `spec.project: orders` | Which AppProject policy scope does the Application use? |
 
-Trong mô hình cài đặt thông thường, Application ở namespace quản trị Argo CD, thường là `argocd`. Workload ở namespace riêng, chẳng hạn `orders-dev`. Hai tên không cần giống nhau.
+In a standard installation model, the Application sits in the Argo CD management namespace, usually `argocd`. Workloads live in a separate namespace, such as `orders-dev`. The two names do not have to match.
 
-Tham chiếu Application mô tả metadata của đối tượng quản lý và destination của workload ở các phần khác nhau. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/)
+The Application specification describes management-object metadata and workload destination in separate sections. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/)
 
-### Một cách gọi rõ ràng
+### Clear Terminology
 
-Trong bài, dùng hai thuật ngữ:
+This lesson uses two terms:
 
-- **Namespace Application:** namespace của chính custom resource Application.
-- **Namespace workload:** namespace đích của Deployment, Service và tài nguyên ứng dụng.
+- **Application namespace:** the namespace of the Application custom resource itself.
+- **Workload namespace:** the destination namespace of Deployments, Services, and application resources.
 
-“Namespace Argo CD” thường là nơi các thành phần Argo CD được cài. Với mô hình thông thường, nó cũng là namespace Application. Khi bật tính năng mở rộng, hai khái niệm đó có thể khác nhau.
+"Argo CD namespace" usually refers to where Argo CD components are installed. In the standard model, it is also the Application namespace. When the extended feature is enabled, those two concepts can differ.
 
-## 2. Phân biệt cả cluster, không chỉ namespace
+## 2. Distinguish Clusters Too, Not Just Namespaces
 
 ~~~mermaid
 flowchart LR
-    subgraph Management["Cluster quản trị"]
+    subgraph Management["Management cluster"]
         subgraph Control["Namespace argocd"]
             Server["Argo CD components"]
             App["Application orders-dev"]
         end
     end
-    subgraph Destination["Cluster workload"]
+    subgraph Destination["Workload cluster"]
         subgraph WorkNS["Namespace orders-dev"]
             Deployment["Deployment orders"]
             Service["Service orders"]
         end
     end
-    App -->|"source và destination"| Server
-    Server -->|"đối soát qua Kubernetes API"| Deployment
-    Server -->|"đối soát qua Kubernetes API"| Service
+    App -->|"source and destination"| Server
+    Server -->|"reconciles via Kubernetes API"| Deployment
+    Server -->|"reconciles via Kubernetes API"| Service
 ~~~
 
-Cluster quản trị và cluster workload có thể là cùng một cluster hoặc hai cluster khác nhau.
+The management cluster and the workload cluster can be the same cluster or two different clusters.
 
-### Cùng cluster
+### Same Cluster
 
-`https://kubernetes.default.svc` được hiểu từ môi trường Argo CD như địa chỉ Kubernetes API nội bộ của cluster đó. Application có thể ở `argocd` và workload ở `orders-dev` trong cùng cluster.
+`https://kubernetes.default.svc` is resolved from the Argo CD environment as that cluster's internal Kubernetes API address. The Application can sit in `argocd` while workloads live in `orders-dev` within the same cluster.
 
-### Khác cluster
+### Different Clusters
 
-Application vẫn được lưu ở cluster nơi Argo CD quản lý các đối tượng của nó. Destination có thể là API server đã đăng ký của một cluster khác.
+The Application remains stored on the cluster where Argo CD manages its objects. The destination can be the registered API server of another cluster.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -97,11 +97,11 @@ spec:
     namespace: orders-dev
 ~~~
 
-Đây là trích đoạn, không phải manifest đầy đủ.
+This is an excerpt, not a complete manifest.
 
-Tạo Application trực tiếp trong namespace `argocd` của cluster workload không tự khiến một instance Argo CD ở cluster quản trị tìm thấy nó. Instance cần theo dõi Application ở nơi nó được cấu hình quản lý.
+Creating an Application directly in the `argocd` namespace of a workload cluster does not cause an Argo CD instance on a management cluster to discover it. The instance only watches Applications where it is configured to manage them.
 
-### Luôn dùng cặp cluster–namespace
+### Always Use Cluster–Namespace Pairs
 
 ~~~text
 Application:
@@ -115,15 +115,15 @@ Workload:
   kind/name = Deployment/orders
 ~~~
 
-Chỉ ghi “namespace orders-dev” là chưa đủ khi hệ thống có nhiều cluster.
+Writing just "namespace `orders-dev`" is not enough when systems span multiple clusters.
 
-## 3. Namespace của manifest workload được quyết định ra sao?
+## 3. How Are Workload Manifest Namespaces Determined?
 
-Có ba trường hợp chính.
+There are three main cases.
 
-### 3.1. Tài nguyên có namespace nhưng không ghi metadata.namespace
+### 3.1. Namespaced Resource Without `metadata.namespace`
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -134,11 +134,11 @@ spec:
   replicas: 1
 ~~~
 
-Đây là trích đoạn giải thích. Khi một tài nguyên namespaced không khai báo namespace, destination namespace của Application được dùng cho việc triển khai theo cơ chế Argo CD.
+This is an explanatory excerpt. When a namespaced resource omits a namespace, the Application's destination namespace is used for deployment according to Argo CD's mechanism.
 
-Trong ví dụ đầu bài, đích là `orders-dev`.
+In the opening example, the target is `orders-dev`.
 
-### 3.2. Tài nguyên ghi namespace rõ ràng
+### 3.2. Resource with an Explicit Namespace
 
 ~~~yaml
 apiVersion: v1
@@ -154,15 +154,15 @@ spec:
       targetPort: 8080
 ~~~
 
-Namespace đã xuất hiện trong manifest là một phần cần được review. Đừng giả định thay destination sẽ tự viết lại mọi namespace đã được render rõ.
+A namespace present in the manifest is something that must be reviewed. Do not assume changing destination will automatically rewrite every explicitly rendered namespace.
 
-Một Application có thể có đầu ra ở nhiều namespace khi thiết kế và quyền cho phép. Điều đó cần được khai báo, cho phép và quản lý có chủ đích, thay vì phát sinh do file cũ còn sót namespace.
+A single Application can output resources into multiple namespaces when design and permissions permit. That should be intentionally declared, permitted, and managed—rather than happening because an old file had a leftover namespace.
 
-### 3.3. Tài nguyên cấp cluster
+### 3.3. Cluster-Scoped Resources
 
-Namespace, ClusterRole, CRD và nhiều tài nguyên khác không thuộc namespace workload.
+Namespace, ClusterRole, CRD, and many other resources do not belong to a workload namespace.
 
-Ví dụ tạo một namespace:
+Example creating a namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -171,41 +171,41 @@ metadata:
   name: orders-dev
 ~~~
 
-Ở đây tên namespace là `metadata.name` của đối tượng Namespace. Không đặt `metadata.namespace` như thể Namespace là tài nguyên nằm bên trong chính nó.
+Here the namespace name is the `metadata.name` of the Namespace object. Do not set `metadata.namespace` as if a Namespace lived inside itself.
 
-Destination namespace không biến một tài nguyên cấp cluster thành tài nguyên namespaced.
+Destination namespace does not convert a cluster-scoped resource into a namespaced resource.
 
-## 4. Helm và Kustomize thêm một lớp xử lý
+## 4. Helm and Kustomize Add Another Processing Layer
 
-Với đầu vào có template, cần xem **manifest cuối cùng**, không chỉ đọc Application.
+With templated inputs, inspect the **final manifests**, not just the Application.
 
 ### Helm
 
-Chart có thể dùng namespace của lần render, có thể không khai báo metadata.namespace, hoặc có values/template ghi namespace rõ. Application cũng có các thiết lập Helm ảnh hưởng đầu ra.
+A chart may use the render namespace, omit `metadata.namespace`, or have values/templates that hardcode namespaces. The Application can also specify Helm settings that affect output.
 
-Không nên suy ra namespace mọi tài nguyên chỉ từ tên Helm release hoặc tên Application. Render để kiểm tra các giá trị có hiệu lực.
+Do not assume every resource's namespace solely from the Helm release name or Application name. Render to inspect effective values.
 
 ### Kustomize
 
-Kustomize có thể dùng trường `namespace` để biến đổi namespace của tài nguyên. Overlay dev và prod có thể tạo đầu ra khác nhau dù dùng chung base.
+Kustomize can use the `namespace` field to transform resource namespaces. Dev and prod overlays can produce different outputs despite sharing the same base.
 
-Nếu overlay render `orders-prod` nhưng Application dự kiến triển khai dev, cần sửa thiết kế nguồn trước khi sync.
+If an overlay renders `orders-prod` while the Application is intended for dev, fix the source design before syncing.
 
-### Namespace trong tham chiếu và chuỗi dữ liệu
+### Namespaces Inside References and Data Strings
 
-Có những chuỗi cũng chứa namespace nhưng không phải metadata.namespace của đối tượng:
+Some strings also contain namespaces without being an object's `metadata.namespace`:
 
-- Namespace của ServiceAccount trong subject của RoleBinding/ClusterRoleBinding.
-- Tên DNS dịch vụ như `database.data-dev.svc`.
-- Cấu hình kết nối chứa địa chỉ theo namespace.
-- Giá trị được ứng dụng đọc từ ConfigMap.
-- Reference do một custom resource định nghĩa.
+- ServiceAccount namespaces inside subjects of a RoleBinding/ClusterRoleBinding.
+- Service DNS names like `database.data-dev.svc`.
+- Connection strings containing namespace-based addresses.
+- Values read by the application from a ConfigMap.
+- References defined by a custom resource.
 
-Không giả định Argo CD sẽ tự hiểu và viết lại mọi chuỗi này khi destination đổi. Công cụ render có thể xử lý một số tham chiếu theo quy tắc của nó, nhưng đầu ra vẫn cần được kiểm tra.
+Do not assume Argo CD will understand and rewrite all such strings when destination changes. Rendering tools may transform certain references according to their rules, but output still needs checking.
 
-## 5. Destination namespace không tự có nghĩa namespace đã tồn tại
+## 5. Destination Namespace Does Not Mean the Namespace Already Exists
 
-Khai báo:
+Declaring:
 
 ~~~yaml
 spec:
@@ -213,31 +213,31 @@ spec:
     namespace: orders-dev
 ~~~
 
-là chọn đích; không nên coi đó là bằng chứng namespace đã được tạo.
+selects a target; it must not be treated as proof that the namespace has been created.
 
-Có ba cách tổ chức thường gặp:
+Three common organizational approaches:
 
-| Cách | Ai quản lý Namespace? | Điều cần làm rõ |
+| Approach | Who manages the Namespace? | What to clarify |
 |---|---|---|
-| Nền tảng chuẩn bị trước | Quy trình nền tảng | Namespace tồn tại và được cấp đúng policy |
-| Manifest Namespace riêng | Application hoặc cơ chế nền tảng được giao | Quyền cấp cluster, vòng đời và phạm vi xóa |
-| `CreateNamespace=true` | Argo CD theo sync option | Quyền tạo và ý định quản lý metadata |
+| Platform pre-provisions | Platform process | Namespace exists and has required policies applied |
+| Separate Namespace manifest | Application or delegated platform mechanism | Cluster-scoped permissions, lifecycle, and deletion impact |
+| `CreateNamespace=true` | Argo CD via sync option | Creation permissions and metadata management intent |
 
-### Namespace được tạo trước
+### Pre-Created Namespace
 
-Phù hợp khi nhóm nền tảng muốn quản lý quota, label chính sách, NetworkPolicy và những điều kiện chung.
+Suitable when the platform team wants to manage quotas, policy labels, NetworkPolicies, and shared prerequisites.
 
-Application workload chỉ quản lý Deployment, Service và các tài nguyên ứng dụng được cho phép.
+The workload Application only manages Deployments, Services, and permitted application resources.
 
-### Namespace nằm trong nguồn
+### Namespace in Source
 
-Nếu đầu ra Application có Namespace, cần xem nó như tài nguyên cấp cluster. AppProject và Kubernetes phải cho phép thao tác tương ứng.
+If an Application's output includes a Namespace, treat it as a cluster-scoped resource. Both AppProject and Kubernetes must permit the corresponding operations.
 
-Cần đánh giá rõ tác động khi bỏ Namespace khỏi nguồn hoặc xóa Application. Xóa namespace có phạm vi lớn hơn xóa một Deployment.
+Clearly assess the impact of removing the Namespace from the source or deleting the Application. Deleting a namespace has a far wider blast radius than deleting a Deployment.
 
 ### CreateNamespace
 
-Trích đoạn:
+Excerpt:
 
 ~~~yaml
 spec:
@@ -249,49 +249,49 @@ spec:
       - CreateNamespace=true
 ~~~
 
-Tùy chọn này hỗ trợ tạo namespace trong destination nếu chưa có. Nó không tạo namespace chứa chính Application. Các manifest con trong mô hình này cần bỏ namespace hoặc khớp namespace đích theo hướng dẫn. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+This option supports creating the destination namespace if it does not yet exist. It does not create the namespace holding the Application itself. Child manifests in this pattern should omit namespaces or match the destination namespace as documented. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-Nó cũng không tự tạo mọi namespace khác mà một manifest ghi rõ. Nếu nguồn cố ý quản lý nhiều namespace, cần kế hoạch chuẩn bị và vòng đời riêng cho chúng.
+Nor does it automatically create arbitrary other namespaces explicitly written in manifests. If a source intentionally manages multiple namespaces, prepare and manage their lifecycle separately.
 
-### Quyền vẫn phải đủ
+### Permissions Must Still Be Sufficient
 
-Sync option không phải credential. Controller vẫn cần quyền phù hợp; project và các chính sách tại cluster vẫn cần đáp ứng.
+A sync option is not a credential. The controller still needs the right permissions; project and cluster policies must still be satisfied.
 
-Nếu namespace đã tồn tại, việc quản lý label/annotation cũng cần có chủ thể rõ. Tránh để nhiều Application cùng tranh quyền quản lý một namespace dùng chung.
+If the namespace already exists, management of its labels/annotations also needs a clear owner. Avoid having multiple Applications competing to manage a shared namespace.
 
-## 6. Vì sao không đặt mọi workload vào argocd?
+## 6. Why Not Put All Workloads into `argocd`?
 
-Namespace quản trị chứa các thành phần và cấu hình điều khiển hệ thống phân phối. Triển khai workload nhóm ứng dụng vào đó làm phạm vi quản lý khó phân biệt.
+The management namespace holds components and configurations that control the delivery platform itself. Deploying team workloads there blurs management boundaries.
 
-Các câu hỏi cần tách:
+Questions to keep separate:
 
-- Ai quản trị hệ thống Argo CD?
-- Ai chỉ phát hành ứng dụng?
-- Nguồn Git nào được phép tạo tài nguyên quản trị?
-- Credential và cấu hình nhạy cảm nằm ở phạm vi nào?
+- Who administers the Argo CD system?
+- Who only releases applications?
+- Which Git sources are allowed to create administrative resources?
+- Where do credentials and sensitive configurations reside?
 
-Tài liệu declarative setup xem project có thể triển khai vào namespace Argo CD là phạm vi quản trị cao và yêu cầu bảo vệ người dùng cùng quyền ghi nguồn. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
+Declarative setup documentation treats projects allowed to deploy into the Argo CD namespace as high-privilege administrative scope requiring protection of users and source write permissions. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
 
-Với ứng dụng Orders, một cấu trúc dễ kiểm tra hơn là:
+For the Orders application, an easier-to-audit layout is:
 
 ~~~text
 argocd:
-  Application, AppProject và các thành phần quản trị được cho phép
+  Applications, AppProjects, and permitted administrative components
 
 orders-dev:
-  Deployment, Service và tài nguyên Orders dev
+  Deployments, Services, and Orders dev resources
 
 orders-prod:
-  Workload production theo cơ chế quyền riêng
+  Production workloads under separate permission controls
 ~~~
 
-Các namespace là một phần của thiết kế. NetworkPolicy, quota, Pod Security và quyền Kubernetes cần được cấu hình thêm theo yêu cầu, không tự có chỉ từ tên namespace.
+Namespaces are one part of the design. NetworkPolicies, quotas, Pod Security, and Kubernetes permissions must be configured separately as needed; they do not arise automatically from namespace names.
 
-## 7. Applications in any namespace là một tính năng riêng
+## 7. Applications in Any Namespace Is a Separate Feature
 
-Argo CD hỗ trợ đặt Application ngoài namespace control plane khi tính năng được bật và cấu hình phù hợp. Đây không phải hành vi mặc định có thể đạt bằng việc đổi một trường YAML.
+Argo CD supports placing Applications outside the control plane namespace when the feature is enabled and configured appropriately. This is not default behavior achieved merely by editing one YAML field.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -310,32 +310,32 @@ spec:
     namespace: orders-dev
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `team-orders` chứa đối tượng Application ở cluster quản trị.
-- `argocd` vẫn có thể là namespace cài các thành phần Argo CD và AppProject.
-- `orders-dev` là namespace workload ở cluster đích.
+- `team-orders` holds the Application object on the management cluster.
+- `argocd` can still be the namespace where Argo CD components and AppProjects are installed.
+- `orders-dev` is the workload namespace on the destination cluster.
 
-### Các điều kiện cần phối hợp
+### Conditions That Must Align
 
-1. Cài đặt Argo CD hỗ trợ phạm vi theo dõi cần thiết.
-2. API server và application controller được cấu hình cho phép namespace Application đó.
-3. AppProject cho phép namespace nguồn của Application qua `sourceNamespaces`.
-4. Kubernetes RBAC của các thành phần và người dùng phù hợp.
-5. Argo CD RBAC cùng tracking được đánh giá cho mô hình tên mở rộng.
+1. The Argo CD installation supports the needed watch scope.
+2. API server and application controller are configured to permit that Application namespace.
+3. The AppProject permits the Application's source namespace via `sourceNamespaces`.
+4. Kubernetes RBAC for components and users is aligned.
+5. Argo CD RBAC and resource tracking are evaluated for the extended naming model.
 
-Tài liệu tính năng yêu cầu đồng thời cấu hình namespace Application ở toàn hệ thống và `sourceNamespaces` của project; bản cài chỉ giới hạn namespace không phải mô hình hỗ trợ tính năng này. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
+Feature documentation requires both system-wide Application namespace configuration and project `sourceNamespaces`; namespace-scoped installs do not support this feature. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
 
-### Ví dụ cấu hình ở mức ý định
+### Intent-Level Configuration Example
 
-Cấu hình tham số hệ thống có thể dùng giá trị tương ứng:
+System parameter configuration can use the corresponding value:
 
 ~~~yaml
 data:
   application.namespaces: team-orders
 ~~~
 
-Project có thể chứa:
+The project can include:
 
 ~~~yaml
 spec:
@@ -343,75 +343,75 @@ spec:
     - team-orders
 ~~~
 
-Đây là các trích đoạn để giải thích hai lớp cho phép, không phải bộ cài đầy đủ. Việc áp dụng, cập nhật quyền, restart thành phần khi cần và xác minh phải do người quản trị thực hiện qua nguồn cấu hình phù hợp.
+These are excerpts explaining the two authorization layers, not a complete installation config. Applying changes, updating permissions, restarting components as needed, and verifying must be performed by administrators through the appropriate configuration source.
 
-Không bật mọi namespace bằng wildcard chỉ để một Application thử nghiệm được nhìn thấy nếu mục tiêu thực sự chỉ là một namespace nhóm.
+Do not enable all namespaces with a wildcard just so a test Application becomes visible when the actual goal is a single team namespace.
 
-## 8. sourceNamespaces không phải destination namespace
+## 8. `sourceNamespaces` Is Not Destination Namespace
 
-Ba trường có chữ “source” hoặc “namespace” nhưng phục vụ ba việc khác nhau:
+Three fields contain the words "source" or "namespace," yet serve three distinct purposes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `Application.spec.source` | Nguồn manifest như Git/chart và tham số |
-| `AppProject.spec.sourceNamespaces` | Namespace nào được phép chứa Application sử dụng project khi dùng tính năng mở rộng |
-| `Application.spec.destination.namespace` | Namespace workload đích |
+| `Application.spec.source` | Manifest source such as Git/chart and parameters |
+| `AppProject.spec.sourceNamespaces` | Which namespaces may hold Applications using this project when the extended feature is enabled |
+| `Application.spec.destination.namespace` | Target workload namespace |
 
-Ví dụ:
+Example:
 
 ~~~text
-Application ở team-orders
-Project orders cho sourceNamespaces = team-orders
-Git source là orders-runtime.git
-Destination namespace là orders-dev
+Application in team-orders
+Project orders allows sourceNamespaces = team-orders
+Git source is orders-runtime.git
+Destination namespace is orders-dev
 ~~~
 
-Không cần đặt `sourceNamespaces: orders-dev` chỉ vì workload chạy ở orders-dev. Chỉ làm vậy nếu bạn chủ định cho phép Application được lưu ở namespace đó và cấu hình toàn hệ thống tương ứng.
+You do not need `sourceNamespaces: orders-dev` just because workloads run in `orders-dev`. Only set it if you intentionally permit Applications to be stored in that namespace and configure system settings to match.
 
-### Namespace quản trị có tính chất đặc biệt
+### The Management Namespace Has Special Semantics
 
-Các Application ở namespace control plane có hành vi tương thích ngược đối với việc sử dụng AppProject. Không nên dùng sourceNamespaces như cơ chế duy nhất hạn chế người đã có quyền trực tiếp tạo/sửa Application trong namespace quản trị.
+Applications in the control plane namespace retain backward-compatible behavior with respect to AppProject usage. Do not rely on `sourceNamespaces` as the sole restriction on users who already have direct permission to create/edit Applications in the management namespace.
 
-Vì vậy, quyền Kubernetes ở `argocd` cần được bảo vệ theo phạm vi quản trị. Quyền tự phục vụ ở namespace nhóm phải được kết nối với các project đủ hẹp.
+Therefore, Kubernetes permissions in `argocd` must be protected as administrative scope. Self-service permissions in team namespaces should be paired with sufficiently narrow projects.
 
-## 9. Định danh và RBAC khi Application nằm ở namespace nhóm
+## 9. Identity and RBAC When Applications Live in Team Namespaces
 
-Tên Application có thể cần kèm namespace để tránh mơ hồ.
+Application names may need a namespace qualifier to avoid ambiguity.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 argocd app get team-orders/orders-dev
 ~~~
 
-Hoặc dùng cờ namespace Application theo lệnh hỗ trợ:
+Or use the Application namespace flag on commands that support it:
 
 ~~~powershell
 argocd app get orders-dev --app-namespace team-orders
 ~~~
 
-Đây là namespace của Application, không phải namespace Deployment.
+This is the Application namespace, not the Deployment namespace.
 
-### Object trong policy
+### Objects in Policy
 
-Với Application ngoài namespace quản trị, định dạng object RBAC xét namespace Application, chẳng hạn:
+For Applications outside the management namespace, the RBAC object format includes the Application namespace, for example:
 
 ~~~csv
 p, role:orders-reader, applications, get, orders/team-orders/orders-dev, allow
 g, org:orders-developers, role:orders-reader
 ~~~
 
-Ứng dụng ở namespace control plane vẫn có quy tắc tương thích cho dạng object truyền thống. Khi đánh giá wildcard, cần xem nó có match nhiều namespace ngoài ý định không. Tham chiếu RBAC mô tả định dạng object cho Applications in any namespace và cách policy được áp dụng. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
+Applications in the control plane namespace retain compatibility rules for the traditional object format. When evaluating wildcards, check whether they match unintended namespaces. The RBAC reference describes object formatting for Applications in any namespace and how policies apply. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
 
-### Tracking cũng cần được xem lại
+### Tracking Should Also Be Reviewed
 
-Tên có thêm namespace có thể dài hơn và ảnh hưởng cách định danh tài nguyên. Khi triển khai tính năng, đánh giá phương thức tracking phù hợp của Argo CD thay vì dựa vào label theo giả định cũ.
+Names prefixed with a namespace can be longer and affect how resources are identified. When enabling this feature, evaluate the appropriate Argo CD tracking method rather than relying on labels under old assumptions.
 
-Việc đổi phương thức hoặc namespace Application có thể ảnh hưởng quyền sở hữu tài nguyên; đây là thay đổi cấu hình quản trị cần kế hoạch.
+Changing tracking methods or an Application's namespace can affect resource ownership; this is an administrative configuration change requiring planning.
 
-## 10. Truy vấn đúng nơi để chẩn đoán
+## 10. Querying the Right Place to Diagnose
 
-### Mô hình thông thường, cùng cluster
+### Standard Model, Same Cluster
 
 ~~~powershell
 kubectl --context MANAGEMENT_CONTEXT --namespace argocd get application orders-dev
@@ -419,7 +419,7 @@ kubectl --context MANAGEMENT_CONTEXT --namespace argocd get application orders-d
 kubectl --context MANAGEMENT_CONTEXT --namespace orders-dev get deployment orders
 ~~~
 
-### Application ở namespace nhóm, workload ở cluster khác
+### Application in Team Namespace, Workload on Another Cluster
 
 ~~~powershell
 kubectl --context MANAGEMENT_CONTEXT --namespace team-orders get application orders-dev
@@ -427,121 +427,121 @@ kubectl --context MANAGEMENT_CONTEXT --namespace team-orders get application ord
 kubectl --context WORKLOAD_CONTEXT --namespace orders-dev get deployment orders
 ~~~
 
-Các context là placeholder cần thay bằng giá trị thật. Quyền của người chạy kubectl khác quyền mà controller đang dùng.
+Contexts are placeholders to be replaced with real values. The permissions of the person running kubectl differ from the permissions the controller uses.
 
-### Vì sao kubectl -n không chuyển workload?
+### Why `kubectl -n` Does Not Move the Workload
 
-Khi chạy:
+When you run:
 
 ~~~text
 kubectl --namespace team-orders apply --filename application.yaml
 ~~~
 
-Bạn đang thao tác đối tượng trong file Application qua Kubernetes. Cờ namespace liên quan tới nơi lưu đối tượng đó và phải phù hợp namespace đã ghi trong file; nó không sửa trường destination để chuyển Deployment tới team-orders.
+You are acting on the object inside the Application file via Kubernetes. The namespace flag applies to where that object is stored and must match the namespace written in the file; it does not rewrite `spec.destination` to send the Deployment to `team-orders`.
 
-Tương tự, context dùng để tạo Application quyết định cluster nơi lưu custom resource, không tự ghi đè cluster trong destination.
+Similarly, the context used to create the Application determines the cluster where the custom resource is stored; it does not overwrite the cluster in `destination`.
 
-## 11. Đổi namespace không phải một phép đổi tên đơn giản
+## 11. Changing Namespaces Is Not a Simple Rename
 
-### Đổi namespace workload
+### Changing Workload Namespace
 
-Nếu Deployment chuyển từ orders-dev sang orders-test, nó trở thành một đối tượng ở namespace khác. Cần đánh giá:
+If a Deployment moves from `orders-dev` to `orders-test`, it becomes an object in a different namespace. Evaluate:
 
-- Namespace mới đã được chuẩn bị chưa.
-- Project và Kubernetes credential có cho phép không.
-- Secret, ServiceAccount và cấu hình tham chiếu có tồn tại không.
-- Service DNS và các dependency có đổi không.
-- Tài nguyên cũ được giữ, chuyển giao hay prune.
-- Có dữ liệu bền vững cần xử lý riêng không.
+- Has the new namespace been prepared?
+- Do the project and Kubernetes credentials permit it?
+- Do referenced Secrets, ServiceAccounts, and configs exist?
+- Do Service DNS names and dependencies change?
+- Will old resources be kept, migrated, or pruned?
+- Is there persistent data requiring separate handling?
 
-Chỉ đổi destination trong khi manifest vẫn ghi namespace cũ có thể không đạt kết quả mong muốn.
+Changing `destination` alone while manifests still hardcode the old namespace may not yield the expected result.
 
-### Đổi namespace Application
+### Changing Application Namespace
 
-Đối tượng Application ở namespace mới là một danh tính Kubernetes khác. Cần đánh giá:
+An Application object in a new namespace is a different Kubernetes identity. Evaluate:
 
-- Instance có theo dõi namespace mới không.
-- Project có cho phép không.
-- RBAC và tên CLI/API thay đổi ra sao.
-- Tracking của tài nguyên hiện có được xử lý thế nào.
-- Application cũ có tiếp tục đối soát cùng tài nguyên không.
-- Chính sách xóa/finalizer có gây tác động không.
+- Does the instance watch the new namespace?
+- Does the project permit it?
+- How do RBAC and CLI/API names change?
+- How is tracking of existing resources handled?
+- Will the old Application continue reconciling the same resources?
+- Do deletion/finalizer policies trigger side effects?
 
-Không tạo hai Application cùng quản lý một tập tài nguyên rồi xóa một đối tượng tùy ý để thử chuyển đổi. Cần thiết kế chuyển giao chủ sở hữu và vòng đời trước.
+Do not create two Applications managing the same set of resources and arbitrarily delete one to attempt a migration. Design ownership transfer and lifecycle beforehand.
 
-### ApplicationSet hoặc Application cha
+### ApplicationSet or Parent Application
 
-Nếu đối tượng được sinh từ template hoặc quản lý bởi một nguồn khác, phải sửa đúng tầng nguồn. Chỉnh namespace trực tiếp không thay được danh tính của đối tượng đã tồn tại theo cách cập nhật thông thường; thường sẽ liên quan tạo đối tượng mới và xử lý đối tượng cũ.
+If the object is templated or managed by another source, edit the right upstream layer. Editing namespace directly does not update an existing object's identity in place; it typically involves creating a new object and handling the old one.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| Application ở argocd nên Pod cũng ở argocd | Pod nằm theo manifest/destination workload |
-| Chọn destination namespace là đã tạo namespace | Cần namespace tồn tại hoặc cơ chế tạo được thiết kế |
-| CreateNamespace tạo cả namespace Application | Tùy chọn nhắm namespace destination |
-| Đổi kubectl -n là đổi nơi ứng dụng chạy | Cờ áp dụng cho đối tượng đang gửi tới Kubernetes, không sửa spec.destination |
-| sourceNamespaces là danh sách namespace workload | Nó liên quan nơi lưu Application khi dùng tính năng mở rộng |
-| Bất kỳ namespace nào có CRD Application đều được Argo CD theo dõi | Cần cấu hình controller/server, project và quyền phù hợp |
-| Namespace cùng tên ở hai cluster là một | Chúng là hai phạm vi riêng |
-| Destination sẽ viết lại mọi chuỗi namespace trong chart | Phải kiểm tra đầu ra và tham chiếu cụ thể |
-| Namespace ngăn được mọi ảnh hưởng chéo | Cần phối hợp quyền, policy, mạng và tài nguyên cấp cluster |
-| Không thấy Application trong UI nghĩa là không có đối tượng | Có thể sai namespace, scope theo dõi hoặc quyền người xem |
+| The Application is in `argocd`, so the Pods are in `argocd` | Pods are placed according to workload manifests/destination |
+| Setting destination namespace creates the namespace | Requires the namespace to exist or a designed creation mechanism |
+| `CreateNamespace` also creates the Application namespace | The option targets the destination namespace |
+| Changing `kubectl -n` moves where the app runs | The flag applies to the object sent to Kubernetes, not `spec.destination` |
+| `sourceNamespaces` lists workload namespaces | It governs where Applications may live when the extended feature is used |
+| Any namespace containing an Application CRD object is watched by Argo CD | Requires appropriate controller/server configuration, project, and permissions |
+| Namespaces with the same name on two clusters are identical | They are two separate scopes |
+| Destination rewrites every namespace string inside a chart | Must inspect rendered output and specific references |
+| Namespaces isolate against all cross-impact | Requires aligning permissions, policies, networking, and cluster-scoped resources |
+| Application not visible in UI means the object does not exist | Could be wrong namespace, watch scope, or viewer permissions |
 
-## 13. Quy trình chẩn đoán ngắn
+## 13. Short Diagnostic Workflow
 
-Khi Application không được xử lý hoặc workload tới sai nơi:
+When an Application is not processed or workloads land in the wrong place:
 
-1. Xác định cluster và namespace thực sự chứa Application.
-2. Kiểm tra instance Argo CD có theo dõi nơi đó không.
-3. Đọc project và sourceNamespaces nếu dùng tính năng mở rộng.
-4. Xác định destination server/name và namespace.
-5. Render nguồn để xem namespace tài nguyên cuối cùng.
-6. Kiểm tra project destinations và resource kind.
-7. Kiểm tra namespace workload tồn tại, cùng credential và quyền.
-8. Xem lỗi operation/conditions trước khi sửa cấu hình.
-9. Đối chiếu dữ liệu bằng kubectl ở đúng cặp cluster–namespace.
-10. Sửa nguồn quản lý và xác minh lại.
+1. Identify the cluster and namespace that actually hold the Application.
+2. Check whether the Argo CD instance watches that location.
+3. Read the project and `sourceNamespaces` if the extended feature is used.
+4. Identify `destination` server/name and namespace.
+5. Render the source to see final resource namespaces.
+6. Check project destinations and resource kinds.
+7. Verify the workload namespace exists along with credentials and permissions.
+8. Inspect operation/conditions errors before editing configuration.
+9. Cross-check data using kubectl against the exact cluster–namespace pair.
+10. Fix the authoritative source and re-verify.
 
-Không chữa lỗi namespace của một Application bằng cách mở project cho mọi namespace hoặc bật quyền toàn cluster nếu chưa xác định đúng nguyên nhân.
+Never fix a single Application's namespace error by opening a project to all namespaces or granting cluster-wide permissions before identifying the root cause.
 
-## 14. Thực hành lập bản đồ vị trí
+## 14. Practice: Location Mapping Exercise
 
-Chọn một Application dev có sẵn và điền bảng:
+Pick an existing dev Application and fill in the table:
 
 ~~~text
-Instance Argo CD:
-Cluster quản trị:
-Namespace cài Argo CD:
+Argo CD instance:
+Management cluster:
+Argo CD install namespace:
 
 Application:
   name:
   namespace:
-  nguồn định nghĩa:
+  definition source:
   project:
 
 Workload:
-  destination server hoặc name:
+  destination server or name:
   destination namespace:
-  namespace xuất hiện rõ trong đầu ra render:
+  explicit namespaces appearing in rendered output:
 
 Project:
   destinations:
-  sourceNamespaces nếu dùng:
+  sourceNamespaces if used:
 
-Cách tạo namespace workload:
-Người sở hữu namespace:
-Cơ chế quyền và tracking liên quan:
+How the workload namespace is created:
+Namespace owner:
+Related permissions and tracking mechanism:
 ~~~
 
-Sau đó:
+Then:
 
-1. Dùng CLI đọc Application và destination.
-2. Dùng kubectl ở cluster quản trị để xem đúng Application.
-3. Dùng kubectl ở cluster đích để xem Deployment/Service.
-4. Giải thích một tài nguyên không ghi namespace sẽ được đặt ở đâu.
-5. Kiểm tra một tham chiếu namespace trong ServiceAccount, DNS hoặc cấu hình.
-6. Mô tả điều phải thay đổi nếu workload chuyển namespace.
-7. Mô tả các điều kiện bổ sung nếu Application chuyển sang namespace nhóm.
+1. Use the CLI to read the Application and its destination.
+2. Use kubectl on the management cluster to inspect the exact Application.
+3. Use kubectl on the target cluster to inspect the Deployment/Service.
+4. Explain where a resource without an explicit namespace will be placed.
+5. Inspect one namespace reference in a ServiceAccount, DNS name, or configuration.
+6. Describe what must change if the workload switches namespaces.
+7. Describe the additional requirements if the Application moves into a team namespace.
 
-Không cần di chuyển tài nguyên thật để hoàn thành bài. Kết quả cần chỉ rõ vị trí của đối tượng quản lý và vị trí của workload, cùng các lớp quyền nối hai vị trí đó.
+You do not need to migrate live resources to complete this exercise. Results must pinpoint both the management object's location and the workload's location, along with the permission layers connecting them.

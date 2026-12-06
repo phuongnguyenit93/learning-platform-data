@@ -1,18 +1,18 @@
-# Tạo tài nguyên có điều kiện và xử lý đầu ra khi tài nguyên không tồn tại
+# Conditional Resource Creation and Handling Outputs When Resources Do Not Exist
 
-Các đoạn HCL trong bài là ví dụ theo từng tình huống. Khi kết hợp chúng vào một module thực tế, hãy hợp nhất các khai báo biến và resource trùng tên thành một khai báo duy nhất, đồng thời bổ sung các input/output của module con theo giao diện mà ví dụ sử dụng.
+The HCL snippets in this lesson are scenario-specific examples. When combining them into an actual module, merge duplicate variable and resource declarations into a single declaration, and add the child module's inputs/outputs according to the interface used in the examples.
 
-Trong Terraform, không phải tài nguyên nào cũng cần tồn tại ở mọi môi trường hoặc mọi lần triển khai. Một máy chủ giám sát có thể chỉ cần ở môi trường production; một log group có thể chỉ được tạo khi bật audit; một module backup có thể chỉ được dùng cho hệ thống lưu trữ quan trọng. HCL cung cấp `count` và `for_each` để tạo resource, data source hoặc module theo điều kiện.
+In Terraform, not every resource needs to exist in every environment or every deployment. A monitoring server may only be needed in production; a log group may only be created when auditing is enabled; a backup module may only be used for critical storage systems. HCL provides `count` and `for_each` to conditionally create resources, data sources, or modules.
 
-Khi một đối tượng có thể không được tạo, cách tham chiếu và công bố đầu ra cũng phải tính đến trường hợp không có instance. Nếu cấu hình vẫn truy cập phần tử `[0]` khi số instance bằng không, Terraform sẽ báo lỗi. Bài này trình bày cách tạo tài nguyên có điều kiện, chọn giữa `count` và `for_each`, và thiết kế output an toàn khi tài nguyên không tồn tại trong module Terraform.
+When an object may not be created, referencing and publishing outputs must also account for the zero-instance case. If the configuration still accesses element `[0]` when the instance count is zero, Terraform will report an error. This lesson explains how to create resources conditionally, choose between `count` and `for_each`, and design safe outputs when resources do not exist in a Terraform module.
 
-## 1. Tạo tài nguyên tùy chọn với count
+## 1. Creating Optional Resources with count
 
-`count` xác định số instance của một resource, data source hoặc module. Với tài nguyên tùy chọn chỉ có hai trạng thái bật/tắt, biểu thức điều kiện thường trả về `1` hoặc `0`:
+`count` determines the number of instances of a resource, data source, or module. For an optional resource with only two states (enabled/disabled), a conditional expression typically returns `1` or `0`:
 
 ```hcl
 variable "enable_monitoring" {
-  description = "Có tạo máy chủ giám sát hay không"
+  description = "Whether to create the monitoring server"
   type        = bool
   default     = false
 }
@@ -37,15 +37,15 @@ resource "aws_instance" "monitoring" {
 }
 ```
 
-Khi `enable_monitoring` là `true`, Terraform quản lý một instance có địa chỉ `aws_instance.monitoring[0]`. Khi giá trị là `false`, `count` bằng `0`, resource không có instance nào trong cấu hình hiện tại.
+When `enable_monitoring` is `true`, Terraform manages one instance at `aws_instance.monitoring[0]`. When the value is `false`, `count` is `0` and the resource has no instances in the current configuration.
 
-`count` cũng có thể tạo nhiều instance bằng một số nguyên lớn hơn một. Trong trường hợp đó, Terraform gắn chỉ số từ `0` đến `count - 1` cho từng instance. Với mục đích bật/tắt một resource đơn lẻ, mẫu `condition ? 1 : 0` là cách phổ biến và dễ đọc.
+`count` can also create multiple instances using an integer greater than one. In that case, Terraform assigns indices from `0` to `count - 1` to each instance. For toggling a single resource on or off, the `condition ? 1 : 0` pattern is common and easy to read.
 
-## 2. Tránh truy cập phần tử khi count bằng không
+## 2. Avoiding Element Access When count Is Zero
 
-Resource dùng `count` được tham chiếu như một collection. Vì vậy, biểu thức `aws_instance.monitoring.id` không hợp lệ khi resource có `count`; cần tham chiếu một instance cụ thể hoặc dùng splat expression để lấy thuộc tính từ tất cả instance.
+A resource using `count` is referenced as a collection. Therefore, the expression `aws_instance.monitoring.id` is invalid when the resource uses `count`; you must reference a specific instance or use a splat expression to retrieve attributes from all instances.
 
-Ví dụ sau có thể gây lỗi khi `enable_monitoring` là `false`:
+The following example can cause an error when `enable_monitoring` is `false`:
 
 ```hcl
 output "monitoring_instance_id" {
@@ -53,32 +53,32 @@ output "monitoring_instance_id" {
 }
 ```
 
-Khi `count = 0`, không có phần tử ở chỉ số `0`. Terraform không thể lấy `id` của một instance không tồn tại. Có một số cách xử lý phù hợp tùy hợp đồng output mà module muốn công bố.
+When `count = 0`, there is no element at index `0`. Terraform cannot retrieve `id` from a non-existent instance. There are several appropriate ways to handle this depending on the output contract the module wants to expose.
 
-### Dùng one với splat expression
+### Using one with a Splat Expression
 
-Với resource tùy chọn chỉ có tối đa một instance, `one` là cách ngắn gọn để trả về một giá trị hoặc `null`:
+For an optional resource that has at most one instance, `one` is a concise way to return either a single value or `null`:
 
 ```hcl
 output "monitoring_instance_id" {
-  description = "ID máy chủ giám sát; null nếu không tạo"
+  description = "Monitoring server ID; null if not created"
   value       = one(aws_instance.monitoring[*].id)
 }
 ```
 
-Splat expression `aws_instance.monitoring[*].id` tạo danh sách ID của các instance. Hàm `one` xử lý danh sách đó như sau:
+The splat expression `aws_instance.monitoring[*].id` produces a list of instance IDs. The `one` function handles that list as follows:
 
-| Số phần tử | Kết quả của `one(...)` |
+| Element Count | Result of `one(...)` |
 | --- | --- |
 | 0 | `null` |
-| 1 | Giá trị duy nhất trong danh sách |
-| Lớn hơn 1 | Lỗi vì hàm yêu cầu tối đa một phần tử |
+| 1 | The single value in the list |
+| Greater than 1 | Error because the function requires at most one element |
 
-Cách này thể hiện rõ ý nghĩa của output: module có thể cung cấp một ID nếu tài nguyên được bật, hoặc `null` nếu tài nguyên không được tạo. Chỉ dùng `one` khi logic bảo đảm danh sách có tối đa một phần tử.
+This clearly expresses the meaning of the output: the module can provide an ID if the resource is enabled, or `null` if the resource was not created. Only use `one` when logic guarantees the list has at most one element.
 
-### Dùng biểu thức điều kiện
+### Using a Conditional Expression
 
-Có thể kiểm tra cùng điều kiện dùng để tạo resource:
+You can check the same condition used to create the resource:
 
 ```hcl
 output "monitoring_instance_id" {
@@ -86,11 +86,11 @@ output "monitoring_instance_id" {
 }
 ```
 
-Khi điều kiện là `false`, nhánh truy cập `[0]` không được chọn và output là `null`. Cách này dễ hiểu khi điều kiện tạo resource đơn giản và được dùng nhất quán. Tuy nhiên, nếu logic tạo resource thay đổi mà biểu thức output không được cập nhật tương ứng, hai điều kiện có thể lệch nhau. `one` gắn trực tiếp với collection instance nên thường ít lặp logic hơn.
+When the condition is `false`, the `[0]` access branch is not evaluated and the output is `null`. This approach is easy to understand when the resource creation condition is simple and applied consistently. However, if the resource creation logic changes without updating the output expression accordingly, the two conditions can drift out of sync. `one` binds directly to the instance collection and therefore typically avoids duplicating logic.
 
-### Dùng try cho trường hợp truy cập có thể phát sinh lỗi
+### Using try When Access Might Error
 
-`try` có thể trả về giá trị dự phòng nếu biểu thức truy cập gặp lỗi động:
+`try` can return a fallback value if an access expression encounters a dynamic error:
 
 ```hcl
 output "monitoring_instance_id" {
@@ -98,43 +98,43 @@ output "monitoring_instance_id" {
 }
 ```
 
-Ví dụ này trả `null` khi không có phần tử `[0]`. `try` hữu ích khi xử lý cấu trúc đầu vào không đồng nhất hoặc khóa có thể vắng mặt. Với resource có `count` và mục tiêu là lấy giá trị duy nhất hoặc `null`, `one(resource[*].attribute)` thường diễn đạt ý định rõ hơn.
+This example returns `null` when element `[0]` does not exist. `try` is useful when handling heterogeneous input structures or keys that may be absent. For a resource with `count` where the goal is to get a single value or `null`, `one(resource[*].attribute)` usually expresses intent more clearly.
 
-`try` không phải cơ chế bỏ qua mọi lỗi Terraform. Nó xử lý lỗi phát sinh trong quá trình đánh giá biểu thức; lỗi tham chiếu tĩnh như tên resource không tồn tại vẫn cần sửa trong cấu hình.
+`try` is not a mechanism to ignore all Terraform errors. It handles errors arising during expression evaluation; static reference errors such as a non-existent resource name still need to be fixed in the configuration.
 
-## 3. Sơ đồ quyết định và kết quả output
+## 3. Decision Diagram and Output Results
 
-Luồng đơn giản của một resource tùy chọn dùng `count`:
+Simple flow of an optional resource using `count`:
 
 ```mermaid
 flowchart TD
-  A[Đọc biến enable_monitoring] --> B{Có bật không?}
-  B -->|Có| C[count = 1]
-  B -->|Không| D[count = 0]
-  C --> E[Tạo instance]
-  D --> F[Không có instance]
-  E --> G[one(splat) trả ID]
-  F --> H[one(splat) trả null]
+  A[Read enable_monitoring variable] --> B{Is it enabled?}
+  B -->|Yes| C[count = 1]
+  B -->|No| D[count = 0]
+  C --> E[Create instance]
+  D --> F[No instance]
+  E --> G[one(splat) returns ID]
+  F --> H[one(splat) returns null]
 ```
 
-Điểm quan trọng là output phải phù hợp với số instance thực tế. Nếu tài nguyên có thể có nhiều instance, hãy trả về danh sách ID thay vì dùng `one`:
+The key point is that the output must match the actual number of instances. If a resource can have multiple instances, return a list of IDs instead of using `one`:
 
 ```hcl
 output "monitoring_instance_ids" {
-  description = "Danh sách ID các máy chủ giám sát"
+  description = "List of monitoring server IDs"
   value       = aws_instance.monitoring[*].id
 }
 ```
 
-Khi không có instance, output danh sách trả về danh sách rỗng. Đây là hợp đồng khác với output đơn trả về `null`; hãy chọn kiểu kết quả phù hợp với cách module gọi sẽ sử dụng dữ liệu.
+When there are no instances, the list output returns an empty list. This is a different contract from a single output returning `null`; choose the result type that matches how calling modules will consume the data.
 
-## 4. Dùng for_each khi cần định danh instance ổn định
+## 4. Using for_each When Stable Instance Identifiers Are Needed
 
-`for_each` tạo một instance cho mỗi phần tử trong map hoặc set(string). Mỗi instance được định danh bằng key thay vì chỉ số:
+`for_each` creates one instance per element in a map or `set(string)`. Each instance is identified by a key rather than an index:
 
 ```hcl
 variable "create_optional_services" {
-  description = "Tập tên các dịch vụ tùy chọn cần tạo"
+  description = "Set of optional service names to create"
   type        = set(string)
   default     = []
 }
@@ -147,22 +147,22 @@ resource "aws_cloudwatch_log_group" "service" {
 }
 ```
 
-Nếu set rỗng, Terraform không tạo log group nào. Nếu set chứa `api` và `worker`, Terraform tạo hai instance với địa chỉ:
+If the set is empty, Terraform creates no log groups. If the set contains `api` and `worker`, Terraform creates two instances with addresses:
 
 - `aws_cloudwatch_log_group.service["api"]`
 - `aws_cloudwatch_log_group.service["worker"]`
 
-`each.key` là khóa hoặc phần tử định danh; `each.value` là giá trị tương ứng khi dùng map. Với set(string), key và value là cùng một chuỗi.
+`each.key` is the key or identifying element; `each.value` is the corresponding value when using a map. With `set(string)`, the key and value are the same string.
 
-`for_each` phù hợp khi mỗi instance có danh tính riêng, chẳng hạn tên dịch vụ, subnet, nhóm quyền hoặc cấu hình theo môi trường. Key ổn định giúp Terraform theo dõi đúng instance khi tập phần tử thay đổi.
+`for_each` is suitable when each instance has its own identity, such as a service name, subnet, permission group, or per-environment configuration. Stable keys help Terraform track the right instances as the set of elements changes.
 
-## 5. Tạo hoặc bỏ toàn bộ nhóm tài nguyên bằng điều kiện
+## 5. Conditionally Creating or Omitting an Entire Resource Group
 
-Để bật/tắt một nhóm tài nguyên dùng `for_each`, có thể trả về map hoặc set rỗng khi điều kiện tắt:
+To toggle a group of resources using `for_each`, you can return an empty map or set when the condition is off:
 
 ```hcl
 variable "enable_audit" {
-  description = "Có tạo log group audit hay không"
+  description = "Whether to create the audit log group"
   type        = bool
   default     = false
 }
@@ -179,9 +179,9 @@ resource "aws_cloudwatch_log_group" "audit" {
 }
 ```
 
-Khi `enable_audit` là `true`, collection có key `audit` và một log group được tạo. Khi biến là `false`, collection rỗng và không có instance. Cách này giữ địa chỉ instance ổn định theo key, không phụ thuộc vị trí phần tử trong danh sách.
+When `enable_audit` is `true`, the collection has the `audit` key and one log group is created. When the variable is `false`, the collection is empty and there are no instances. This keeps instance addresses stable by key, independent of list element position.
 
-Với nhiều cấu hình khác nhau, dùng map để mỗi key gắn với một object cấu hình:
+For multiple distinct configurations, use a map so each key binds to a configuration object:
 
 ```hcl
 variable "enable_optional_endpoints" {
@@ -193,11 +193,11 @@ locals {
   optional_endpoints = var.enable_optional_endpoints ? {
     internal = {
       path        = "/internal"
-      description = "Endpoint nội bộ"
+      description = "Internal endpoint"
     }
     health = {
       path        = "/health"
-      description = "Endpoint kiểm tra tình trạng"
+      description = "Health check endpoint"
     }
   } : {}
 }
@@ -211,34 +211,34 @@ resource "example_endpoint" "optional" {
 }
 ```
 
-Các resource `example_endpoint` là ví dụ tổng quát; trong module thật, thay bằng resource do provider đang dùng cung cấp. Khi điều kiện tắt, map rỗng nên không có endpoint nào được tạo. Khi bật, mỗi key là một địa chỉ ổn định và mỗi value chứa cấu hình tương ứng.
+The `example_endpoint` resource is a generic example; in a real module, replace it with a resource provided by the provider in use. When the condition is off, the map is empty so no endpoints are created. When enabled, each key is a stable address and each value holds the corresponding configuration.
 
-## 6. Chọn count hay for_each?
+## 6. Choosing count or for_each?
 
-Hai meta-argument đều có thể tạo tài nguyên có điều kiện, nhưng phù hợp với cách định danh khác nhau:
+Both meta-arguments can create resources conditionally, but they fit different identity models:
 
-| Tiêu chí | `count` | `for_each` |
+| Criterion | `count` | `for_each` |
 | --- | --- | --- |
-| Định danh instance | Chỉ số `[0]`, `[1]`, ... | Key của map hoặc phần tử của set(string) |
-| Trường hợp phù hợp | Một resource tùy chọn hoặc nhiều instance tương đương | Tập tài nguyên có danh tính hoặc cấu hình riêng |
-| Truy cập | `resource.name[0]` hoặc splat `[*]` | `resource.name["key"]` |
-| Khi bỏ một phần tử | Các chỉ số phía sau có thể thay đổi theo danh sách | Các key còn lại giữ danh tính |
-| Output nhiều instance | Danh sách qua splat | Map qua biểu thức `for` |
+| Instance identifier | Index `[0]`, `[1]`, ... | Map key or `set(string)` element |
+| Suitable case | One optional resource or multiple equivalent instances | A set of resources with distinct identities or configurations |
+| Access | `resource.name[0]` or splat `[*]` | `resource.name["key"]` |
+| When an element is removed | Subsequent indices may shift according to the list | Remaining keys keep their identities |
+| Multiple-instance output | List via splat | Map via `for` expression |
 
-Quy tắc thực hành:
+Practical rules:
 
-- Chọn `count = condition ? 1 : 0` cho một resource đơn lẻ chỉ có trạng thái bật/tắt.
-- Chọn `for_each` khi các instance có tên hoặc key riêng, hoặc cần cấu hình theo từng phần tử.
-- Không dùng cả `count` và `for_each` trong cùng một resource hoặc module block.
-- Tránh dùng `count` cho danh sách có phần tử thường xuyên thêm/xóa ở giữa nếu danh tính instance cần ổn định.
+- Choose `count = condition ? 1 : 0` for a single resource that only has an on/off state.
+- Choose `for_each` when instances have distinct names or keys, or need per-element configuration.
+- Never use both `count` and `for_each` in the same resource or module block.
+- Avoid using `count` for a list whose elements are frequently added or removed in the middle if instance identity must remain stable.
 
-## 7. Xử lý output của resource dùng for_each
+## 7. Handling Outputs of Resources Using for_each
 
-Resource dùng `for_each` được biểu diễn như một map các instance. Có thể công bố toàn bộ kết quả dưới dạng map bằng biểu thức `for`:
+A resource using `for_each` is represented as a map of instances. You can publish all results as a map using a `for` expression:
 
 ```hcl
 output "service_log_group_names" {
-  description = "Tên log group theo từng dịch vụ"
+  description = "Log group names by service"
   value = {
     for key, log_group in aws_cloudwatch_log_group.service :
     key => log_group.name
@@ -246,24 +246,24 @@ output "service_log_group_names" {
 }
 ```
 
-Nếu không có instance, biểu thức `for` trên map rỗng trả về map rỗng. Đây thường là lựa chọn tốt khi người gọi cần xử lý toàn bộ tập tài nguyên và muốn phân biệt rõ "không có phần tử" với "không có một giá trị đơn".
+If there are no instances, the `for` expression over an empty map returns an empty map. This is usually the best choice when callers need to process the entire set of resources and want to clearly distinguish "no elements" from "missing a single value".
 
-Nếu module chỉ quan tâm một key cụ thể có thể không tồn tại, dùng `try` để trả `null`:
+If the module only cares about one specific key that might not exist, use `try` to return `null`:
 
 ```hcl
 output "audit_log_group_name" {
-  description = "Tên log group audit; null nếu không bật audit"
+  description = "Audit log group name; null if audit is disabled"
   value       = try(aws_cloudwatch_log_group.audit["audit"].name, null)
 }
 ```
 
-Chỉ truy cập key `audit` khi nó tồn tại. Nếu key không có, `try` trả về `null`. Khi cần kiểm tra một key tùy chọn từ map đầu vào, hãy dùng đúng key nghiệp vụ thay vì lấy phần tử đầu tiên theo vị trí.
+Access the `audit` key only when it exists. If the key is absent, `try` returns `null`. When checking an optional key from an input map, use the exact business key instead of taking the first element by position.
 
-## 8. Xử lý output khi module có count hoặc for_each
+## 8. Handling Outputs When a Module Uses count or for_each
 
-Module block cũng hỗ trợ `count` và `for_each`. Vì vậy, output của module có thể trở thành collection instance thay vì một object đơn.
+Module blocks also support `count` and `for_each`. Therefore, module outputs can become a collection of instances instead of a single object.
 
-Ví dụ module tùy chọn dùng `count`:
+Example of an optional module using `count`:
 
 ```hcl
 module "monitoring" {
@@ -274,14 +274,14 @@ module "monitoring" {
 }
 
 output "monitoring_endpoint" {
-  description = "Endpoint monitoring; null nếu module không được tạo"
+  description = "Monitoring endpoint; null if module is not created"
   value       = one(module.monitoring[*].endpoint)
 }
 ```
 
-Khi `count` bằng `0`, splat trả danh sách rỗng và `one` trả `null`. Khi `count` bằng `1`, `one` trả output `endpoint` của module instance duy nhất.
+When `count` is `0`, the splat returns an empty list and `one` returns `null`. When `count` is `1`, `one` returns the `endpoint` output of the single module instance.
 
-Với module dùng `for_each`, có thể công bố map output:
+With a module using `for_each`, you can publish a map output:
 
 ```hcl
 module "service" {
@@ -300,13 +300,13 @@ output "service_endpoints" {
 }
 ```
 
-Output `service_endpoints` giữ key của từng module instance. Khi map đầu vào rỗng, kết quả cũng là map rỗng.
+The `service_endpoints` output preserves each module instance's key. When the input map is empty, the result is also an empty map.
 
-## 9. Điều kiện tạo tài nguyên phải biết được khi lập kế hoạch
+## 9. Resource Creation Conditions Must Be Known During Planning
 
-Terraform cần biết số lượng instance hoặc tập key của `count`/`for_each` trong giai đoạn plan để xây dựng đồ thị. Vì vậy, điều kiện bật/tắt và các key phải được xác định trước khi Terraform thực hiện các thao tác tạo resource.
+Terraform needs to know the instance count or key set for `count`/`for_each` during the plan phase to build the graph. Therefore, enable/disable conditions and keys must be determined before Terraform executes resource creation operations.
 
-Ví dụ có thể dùng biến đầu vào:
+For example, an input variable can be used:
 
 ```hcl
 variable "create_database" {
@@ -317,17 +317,17 @@ variable "create_database" {
 resource "aws_db_instance" "application" {
   count = var.create_database ? 1 : 0
 
-  # Các thuộc tính cấu hình database được khai báo tại đây.
+  # Database configuration attributes are declared here.
 }
 ```
 
-Ngược lại, nếu `count` phụ thuộc vào một thuộc tính chỉ được biết sau khi tạo resource khác, Terraform có thể không xác định được số instance trong plan và báo lỗi. Với `for_each`, các key của map hoặc các phần tử của set phải biết trước; giá trị cấu hình đi kèm có thể có một số thuộc tính chưa biết cho đến apply.
+Conversely, if `count` depends on an attribute only known after creating another resource, Terraform may not be able to determine the instance count during plan and will report an error. With `for_each`, map keys or set elements must be known beforehand; accompanying configuration values may have some attributes unknown until apply.
 
-Thiết kế đầu vào sao cho quyết định tạo hay không tạo tài nguyên đến từ biến, cấu hình môi trường hoặc dữ liệu đã biết trong plan. Không dùng output chỉ có sau apply để quyết định số instance trong cùng đồ thị triển khai.
+Design inputs so that the decision of whether to create a resource comes from variables, environment configuration, or data already known during plan. Do not use outputs only available after apply to decide instance counts within the same deployment graph.
 
-## 10. Biểu thức điều kiện và kiểu dữ liệu của hai nhánh
+## 10. Conditional Expressions and Data Types of Both Branches
 
-Khai báo biến đầu vào cho ví dụ:
+Declare an input variable for the example:
 
 ```hcl
 variable "use_large_instance" {
@@ -336,7 +336,7 @@ variable "use_large_instance" {
 }
 ```
 
-Biểu thức điều kiện có dạng `condition ? true_value : false_value`. Hai nhánh phải có kiểu tương thích để Terraform xác định kiểu kết quả. Khi trả về giá trị tùy chọn, `null` thường được dùng để thể hiện không có kết quả:
+A conditional expression has the form `condition ? true_value : false_value`. Both branches must have compatible types so Terraform can determine the result type. When returning an optional value, `null` is commonly used to represent the absence of a result:
 
 ```hcl
 locals {
@@ -344,43 +344,43 @@ locals {
 }
 ```
 
-Nếu biểu thức được dùng trong thuộc tính resource, hãy kiểm tra provider có chấp nhận `null` và có quy tắc mặc định phù hợp hay không. `null` không giống chuỗi rỗng, số `0` hay boolean `false`; nó biểu thị không cung cấp giá trị cho thuộc tính hoặc output đó.
+If the expression is used in a resource attribute, verify whether the provider accepts `null` and has appropriate default rules. `null` is not the same as an empty string, the number `0`, or boolean `false`; it indicates omitting a value for that attribute or output.
 
-Không nên dùng một nhánh trả về chuỗi và nhánh còn lại trả về một object có cấu trúc không tương thích rồi kỳ vọng Terraform tự chọn kiểu theo nhánh chạy. Hãy làm rõ kiểu dữ liệu đầu ra, hoặc tách biểu thức thành các local có kiểu nhất quán.
+Do not have one branch return a string and the other return an object with an incompatible structure expecting Terraform to pick a type at runtime. Make the output data type explicit, or split the expression into locals with consistent types.
 
-## 11. Output null, collection rỗng và giá trị mặc định
+## 11. Null Outputs, Empty Collections, and Default Values
 
-Khi resource không tồn tại, có ba kiểu hợp đồng output thường gặp:
+When a resource does not exist, there are three common output contracts:
 
-| Kiểu output | Ý nghĩa | Ví dụ |
+| Output Type | Meaning | Example |
 | --- | --- | --- |
-| `null` | Không có một giá trị đơn | ID resource tùy chọn chưa được tạo |
-| Collection rỗng | Không có instance trong tập kết quả | Danh sách ID hoặc map endpoint rỗng |
-| Giá trị mặc định | Người gọi luôn nhận một giá trị thay thế | Chuỗi mô tả mặc định hoặc cổng mặc định |
+| `null` | Absence of a single value | ID of an optional resource not created |
+| Empty collection | No instances in the result set | Empty list of IDs or empty map of endpoints |
+| Default value | Caller always receives a fallback value | Default description string or default port |
 
-Hãy chọn theo ý nghĩa dữ liệu. Không nên trả chuỗi `"none"` để thay cho `null` nếu output được dùng như ID hoặc ARN, vì chuỗi đó vẫn là một giá trị và có thể bị truyền nhầm vào resource khác.
+Choose according to data semantics. Do not return the string `"none"` instead of `null` if the output is used as an ID or ARN, because that string is still a value and could accidentally be passed to another resource.
 
-Ví dụ output rõ ràng:
+Clear output examples:
 
 ```hcl
 output "optional_bucket_arn" {
-  description = "ARN bucket; null nếu không tạo bucket"
+  description = "Bucket ARN; null if bucket is not created"
   value       = one(aws_s3_bucket.optional[*].arn)
 }
 
 output "worker_instance_ids" {
-  description = "Danh sách ID worker, có thể rỗng"
+  description = "List of worker IDs, may be empty"
   value       = aws_instance.worker[*].id
 }
 ```
 
-Output đơn và output collection có hợp đồng khác nhau. Mô tả output nên nói rõ trường hợp không có tài nguyên để module gọi không phải đoán.
+Single outputs and collection outputs have different contracts. Output descriptions should state clearly what happens when no resource exists so calling modules do not have to guess.
 
-## 12. Kết hợp điều kiện với validation và precondition
+## 12. Combining Conditions with Validation and Preconditions
 
-Điều kiện tạo resource thường dựa trên input variable. Nên kiểm tra đầu vào để tránh cấu hình mâu thuẫn, ví dụ yêu cầu bật monitoring nhưng chưa cung cấp subnet hoặc AMI hợp lệ.
+Resource creation conditions are often based on input variables. Validate inputs to avoid conflicting configurations, such as requesting monitoring to be enabled without supplying a valid subnet or AMI.
 
-Ví dụ validation cho biến:
+Variable validation example:
 
 ```hcl
 variable "ami_id" {
@@ -388,12 +388,12 @@ variable "ami_id" {
 
   validation {
     condition     = length(trimspace(var.ami_id)) > 0
-    error_message = "ami_id không được để trống."
+    error_message = "ami_id must not be empty."
   }
 }
 ```
 
-Nếu một giá trị chỉ bắt buộc khi bật tính năng, có thể kiểm tra điều kiện kết hợp trong validation của biến phù hợp hoặc dùng precondition ở resource/module. Ví dụ:
+If a value is only required when a feature is enabled, you can validate the combined condition in the appropriate variable validation or use a `precondition` on the resource/module. Example:
 
 ```hcl
 variable "monitoring_subnet_id" {
@@ -411,42 +411,42 @@ resource "aws_instance" "monitoring" {
   lifecycle {
     precondition {
       condition     = !var.enable_monitoring || var.monitoring_subnet_id != null
-      error_message = "Cần subnet ID khi bật monitoring."
+      error_message = "A subnet ID is required when monitoring is enabled."
     }
   }
 }
 ```
 
-Validation và precondition giúp phát hiện đầu vào không đáp ứng hợp đồng sớm hơn. Chúng không thay thế điều kiện `count` hoặc `for_each`; chúng kiểm tra tính hợp lệ của cấu hình đã chọn. Trong module thực tế, hãy bảo đảm mọi biến được tham chiếu đều được khai báo và có type constraint phù hợp.
+Validation and preconditions catch inputs that violate the contract earlier. They do not replace `count` or `for_each` conditions; they verify the validity of the chosen configuration. In real modules, ensure every referenced variable is declared with an appropriate type constraint.
 
-## 13. Những lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Invalid index khi output | Resource có `count = 0` nhưng vẫn truy cập `[0]` | Dùng `one(resource[*].attribute)`, điều kiện hoặc `try` |
-| Không truy cập được resource bằng `.id` | Resource dùng `count` hoặc `for_each` nên là collection | Dùng `[index]`, `["key"]`, splat hoặc biểu thức `for` |
-| Instance bị thay thế ngoài dự kiến | Dùng `count` cho danh sách mà phần tử thường xuyên bị xóa/thêm ở giữa | Chuyển sang `for_each` với key ổn định |
-| Invalid count argument | Giá trị count chưa biết trong giai đoạn plan | Dùng input hoặc giá trị đã biết khi plan |
-| for_each không xác định được key | Key hoặc phần tử set phụ thuộc vào giá trị chỉ có sau apply | Tạo key từ dữ liệu đã biết trước plan |
-| Output trả chuỗi không mong muốn | Dùng `"none"` hoặc `""` thay cho trạng thái không có giá trị | Chọn `null` hoặc collection rỗng theo hợp đồng |
-| `one` báo lỗi | Collection có nhiều hơn một phần tử | Dùng output danh sách/map hoặc bảo đảm tối đa một instance |
+| Invalid index on output | Resource has `count = 0` but `[0]` is still accessed | Use `one(resource[*].attribute)`, a conditional, or `try` |
+| Cannot access resource with `.id` | Resource uses `count` or `for_each`, so it is a collection | Use `[index]`, `["key"]`, splat, or a `for` expression |
+| Instance replaced unexpectedly | Using `count` on a list where elements are frequently added/removed in the middle | Switch to `for_each` with stable keys |
+| Invalid count argument | `count` value is unknown during the plan phase | Use an input or value known at plan time |
+| `for_each` cannot determine keys | Keys or set elements depend on values only available after apply | Derive keys from data known before plan |
+| Output returns unexpected string | Using `"none"` or `""` to represent missing value | Choose `null` or an empty collection according to contract |
+| `one` throws an error | Collection has more than one element | Use a list/map output or guarantee at most one instance |
 
-Khi gặp lỗi, hãy kiểm tra `count`/`for_each` thực tế, kiểu collection của resource, key hoặc index đang truy cập và hợp đồng output. Không nên chỉ bọc mọi biểu thức trong `try` vì điều đó có thể che khuất lỗi thiết kế.
+When troubleshooting errors, inspect the actual `count`/`for_each`, the resource's collection type, the key or index being accessed, and the output contract. Do not simply wrap every expression in `try`, as that can hide design flaws.
 
-## 14. Quy trình thiết kế tài nguyên tùy chọn
+## 14. Workflow for Designing Optional Resources
 
-Khi xây dựng module có resource bật/tắt theo môi trường, có thể làm theo trình tự:
+When building a module with resources toggled per environment, follow this sequence:
 
-1. Xác định tài nguyên là một instance tùy chọn hay một tập instance có danh tính riêng.
-2. Chọn `count` cho trường hợp đơn giản bật/tắt; chọn `for_each` cho map hoặc set có key ổn định.
-3. Bảo đảm điều kiện và key có thể xác định trong giai đoạn plan.
-4. Thiết kế output trả `null`, collection rỗng hoặc giá trị mặc định theo ý nghĩa dữ liệu.
-5. Dùng `one` cho collection tối đa một phần tử; dùng splat hoặc biểu thức `for` cho nhiều instance.
-6. Kiểm tra input bằng validation hoặc precondition khi có điều kiện phụ thuộc lẫn nhau.
-7. Chạy `terraform fmt -check`, `terraform validate` và `terraform plan` với cả trạng thái bật và tắt.
-8. Đọc plan để xác nhận khi tắt tính năng, Terraform chỉ đề xuất xóa đúng tài nguyên liên quan và không ảnh hưởng tài nguyên khác.
+1. Determine whether the resource is a single optional instance or a set of instances with distinct identities.
+2. Choose `count` for simple on/off cases; choose `for_each` for maps or sets with stable keys.
+3. Ensure conditions and keys can be determined during the plan phase.
+4. Design outputs to return `null`, an empty collection, or a default value according to data semantics.
+5. Use `one` for collections of at most one element; use splats or `for` expressions for multiple instances.
+6. Validate inputs with variable validation or preconditions when conditions depend on each other.
+7. Run `terraform fmt -check`, `terraform validate`, and `terraform plan` for both enabled and disabled states.
+8. Read the plan to confirm that when a feature is disabled, Terraform proposes deleting only the intended resource and does not affect other resources.
 
-Ví dụ kiểm tra:
+Example verification commands:
 
 ```bash
 terraform fmt -check
@@ -455,33 +455,33 @@ terraform plan -var="enable_monitoring=true"
 terraform plan -var="enable_monitoring=false"
 ```
 
-Các lệnh plan cần có đầy đủ biến bắt buộc khác của module và môi trường thử nghiệm phù hợp. Không chạy apply chỉ để xác minh nhánh điều kiện nếu chưa có yêu cầu triển khai và phê duyệt tương ứng.
+The `plan` commands require all other mandatory variables of the module and an appropriate test environment. Do not run `apply` just to verify a conditional branch without a deployment request and corresponding approval.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**"Resource có `count = 0` vẫn tồn tại để tham chiếu `[0]`."** Không đúng. Khi count bằng không, collection instance rỗng và không có phần tử ở chỉ số 0.
+**"A resource with `count = 0` still exists for `[0]` references."** Incorrect. When count is zero, the instance collection is empty and there is no element at index 0.
 
-**"Dùng `try` là đủ để xử lý mọi output tùy chọn."** Không đúng. `try` chỉ xử lý lỗi đánh giá phù hợp; với resource `count` tối đa một instance, `one(splat)` thể hiện ý định rõ hơn.
+**"Using `try` is enough to handle every optional output."** Incorrect. `try` only handles appropriate evaluation errors; for a `count` resource with at most one instance, `one(splat)` expresses intent more clearly.
 
-**"`count` và `for_each` có thể dùng cùng nhau trong một block."** Không đúng. Mỗi resource hoặc module block chỉ chọn một cơ chế tạo instance.
+**"`count` and `for_each` can be used together in one block."** Incorrect. Each resource or module block may choose only one instance-creation mechanism.
 
-**"`for_each` luôn tương đương `count`."** Không đúng. `for_each` định danh instance bằng key, còn `count` dùng chỉ số; điều này ảnh hưởng đến cách Terraform theo dõi instance khi tập đầu vào thay đổi.
+**"`for_each` is always equivalent to `count`."** Incorrect. `for_each` identifies instances by key, whereas `count` uses indices; this affects how Terraform tracks instances when the input collection changes.
 
-**"Output rỗng và output null có cùng ý nghĩa."** Không đúng. `null` biểu thị không có một giá trị đơn; collection rỗng biểu thị tập kết quả hiện không có phần tử.
+**"An empty output and a null output have the same meaning."** Incorrect. `null` represents the absence of a single value; an empty collection represents a result set that currently has zero elements.
 
-**"Có thể quyết định count bằng một ID chỉ xuất hiện sau apply."** Không đúng. Terraform cần biết số instance trong plan để xây dựng đồ thị.
+**"You can decide count using an ID that only appears after apply."** Incorrect. Terraform needs to know the instance count during plan to build the graph.
 
-**"depends_on có thể thay thế điều kiện tạo resource."** Không đúng. `depends_on` điều khiển thứ tự; `count` và `for_each` quyết định số instance và tập instance.
+**"`depends_on` can replace a resource creation condition."** Incorrect. `depends_on` controls ordering; `count` and `for_each` determine the number and set of instances.
 
-## 16. Tự kiểm tra mức độ hiểu bài
+## 16. Self-Check Questions
 
-1. Khi nào nên dùng `count = condition ? 1 : 0` để tạo resource tùy chọn?
-2. Vì sao tham chiếu `resource.example[0].id` có thể gây lỗi khi `count = 0`?
-3. `one(resource.example[*].id)` trả kết quả gì khi collection rỗng, có một phần tử hoặc có nhiều phần tử?
-4. Vì sao `for_each` phù hợp hơn `count` khi mỗi tài nguyên có một key ổn định?
-5. Làm thế nào để công bố map output cho resource dùng `for_each`?
-6. Vì sao key của `for_each` phải biết trong giai đoạn plan?
-7. Nên chọn `null` hay collection rỗng cho output khi resource không tồn tại? Hãy giải thích theo hợp đồng module.
-8. Phân biệt vai trò của `count`, `for_each`, validation và `depends_on`.
+1. When should `count = condition ? 1 : 0` be used to create an optional resource?
+2. Why can referencing `resource.example[0].id` fail when `count = 0`?
+3. What does `one(resource.example[*].id)` return when the collection is empty, has one element, or has multiple elements?
+4. Why is `for_each` more suitable than `count` when each resource has a stable key?
+5. How do you publish a map output for a resource using `for_each`?
+6. Why must `for_each` keys be known during the plan phase?
+7. Should you choose `null` or an empty collection for an output when the resource does not exist? Explain according to the module contract.
+8. Distinguish the roles of `count`, `for_each`, validation, and `depends_on`.
 
-Khi trả lời được các câu hỏi này, người học có thể tạo resource và module theo điều kiện, chọn đúng cơ chế định danh instance, thiết kế output an toàn khi không có tài nguyên và dự đoán được thay đổi mà Terraform sẽ đề xuất trong plan.
+Once able to answer these questions, learners can create resources and modules conditionally, choose the right instance identification mechanism, design safe outputs when resources are absent, and predict the changes Terraform will propose in a plan.

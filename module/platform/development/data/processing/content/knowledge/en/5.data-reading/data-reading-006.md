@@ -1,121 +1,121 @@
-# Chọn ảnh chụp dữ liệu nhất quán khi nguồn đang thay đổi
+# Choosing a Consistent Snapshot When the Source Is Changing
 
-Trong một pipeline xử lý dữ liệu, đọc được từng bản ghi hợp lệ chưa bảo đảm **toàn bộ tập dữ liệu đã đọc đại diện cho một trạng thái có thật**. Một bước đọc bảng đơn hàng lúc 09:00, sau đó đọc bảng chi tiết lúc 09:03 có thể ghép đơn hàng cũ với chi tiết mới. Việc phân trang một bảng đang được cập nhật có thể bỏ sót hoặc đọc trùng dòng. Nếu dùng dữ liệu ấy để lọc, join, gom nhóm và tổng hợp, kết quả đôi khi vẫn chạy thành công nhưng không thể đối soát với bất kỳ thời điểm thực tế nào.
+In a data processing pipeline, successfully reading each individual valid record does not guarantee that **the overall dataset read represents a real point-in-time state**. Reading the orders table at 09:00 and then reading order line items at 09:03 can join an old order header with new details. Paginating an actively updated table can skip or duplicate rows. Feeding such data into filtering, joining, grouping, and aggregation can still succeed technically while failing to reconcile with any actual point in time.
 
-Trong chương **Đọc dữ liệu** của module **DATA_PROCESSING**, mục tiêu là chọn cách đọc tạo ra **ảnh chụp (snapshot) phù hợp với yêu cầu nhất quán** khi nguồn liên tục ghi, sửa hoặc xóa. Java Collections và Stream API giúp xử lý tập kết quả; JDBC và cơ chế lưu trữ của nguồn mới quyết định những phiên bản dữ liệu nào được phép nhìn thấy. Với streaming, CDC và xử lý phân tán, cần thêm ranh giới tiến độ, trạng thái, checkpoint và quy tắc đồng bộ giữa các nguồn.
+In the **Data Reading** chapter of **DATA_PROCESSING**, the goal is to choose a reading strategy that yields **a snapshot matching consistency requirements** while the source continuously inserts, updates, or deletes. Java Collections and the Stream API process the retrieved set; JDBC and the source's storage mechanisms determine which record versions are visible. For streaming, CDC, and distributed processing, progress boundaries, state, checkpoints, and cross-source coordination rules are also required.
 
-## 1. “Ảnh chụp nhất quán” nghĩa là gì?
+## 1. What Does a "Consistent Snapshot" Mean?
 
-Hãy xét trạng thái dữ liệu ở từng thời điểm. Một **ảnh chụp nhất quán theo thời điểm** là tập các phiên bản bản ghi tương ứng với **một ranh giới quan sát đã định nghĩa**, ví dụ một database snapshot được tạo bởi MVCC ở thời điểm logic của giao dịch đọc. Một công đoạn có thể truy vấn nhiều trang hoặc nhiều bảng mà vẫn nhìn vào cùng ranh giới ấy.
+Consider data state at successive points in time. A **point-in-time consistent snapshot** is a set of record versions corresponding to **a defined observation boundary**, such as a database snapshot created by MVCC at the logical start of a read transaction. A stage can query multiple pages or multiple tables while still observing that same boundary.
 
-Giả sử hệ thống có một đơn hàng, tổng tiền và hai dòng chi tiết:
+Suppose a system stores an order, its total, and two line items:
 
-| Thời điểm | Dữ liệu tại nguồn | Kết quả nếu đọc lệch thời điểm |
+| Time | Data at source | Result if read across skewed times |
 |---|---|---|
-| T0 | `order.total=100`; chi tiết `40 + 60` | Dữ liệu khớp |
-| T1 | Pipeline đọc bảng `orders`, lấy `total=100` | Đã giữ phần đầu của bản cũ |
-| T2 | Giao dịch khác cập nhật nguyên tử cả đơn và chi tiết thành `total=150`, `90 + 60` | Trạng thái mới hợp lệ |
-| T3 | Pipeline đọc `order_items`, lấy `90 + 60` | Ghép `100` với `150`, sai đối soát |
+| T0 | `order.total=100`; items `40 + 60` | Consistent |
+| T1 | Pipeline reads `orders`, gets `total=100` | Captured the old header |
+| T2 | Another transaction atomically updates both order and items to `total=150`, `90 + 60` | Valid new state |
+| T3 | Pipeline reads `order_items`, gets `90 + 60` | Pairs `100` with `150`, reconciliation fails |
 
-Hai câu lệnh đọc riêng lẻ đều có thể thành công; lỗi nằm ở việc **kết hợp hai phiên bản không thuộc cùng trạng thái**. Một snapshot phù hợp phải bảo đảm các câu lệnh đó thấy cùng một trạng thái dữ liệu, **trong phạm vi bảo đảm của nguồn**.
+Both read statements succeed independently; the bug lies in **combining two versions that do not belong to the same state**. A proper snapshot guarantees those queries observe the same data state, **within the guarantees provided by the source**.
 
-Không nên đồng nhất các khái niệm sau:
+Do not conflate the following concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Nhất quán theo snapshot** | Các bản ghi được đọc theo cùng điểm nhìn hoặc phiên bản được nguồn xác nhận |
-| **Đầy đủ (completeness)** | Không thiếu bản ghi thuộc phạm vi dữ liệu đã thỏa thuận |
-| **Mới nhất (freshness)** | Khoảng trễ giữa thời điểm phản ánh và thời điểm người dùng nhận kết quả |
-| **Đúng ngữ nghĩa nghiệp vụ** | Đúng mã trạng thái, đơn vị, tiền tệ, múi giờ, quy tắc join và thời điểm hiệu lực |
-| **Có thể tái lập (reproducibility)** | Đọc lại được đúng phiên bản dữ liệu và quy tắc xử lý đã dùng |
+| **Snapshot consistency** | Records are read from a single source-confirmed point of view or version |
+| **Completeness** | No records belonging to the agreed scope are missing |
+| **Freshness** | Lag between when events occur and when users receive results |
+| **Business correctness** | Accurate status codes, units, currencies, time zones, join rules, and effective dates |
+| **Reproducibility** | Ability to re-read the exact data version and processing rules used |
 
-Một snapshot có thể rất nhất quán nhưng đã cũ. Nó cũng có thể bỏ sót sự kiện đến muộn **theo phạm vi hoàn tất nghiệp vụ**, dù hệ thống đã chụp đúng trạng thái nguồn. Vì vậy cần định nghĩa cả ranh giới kỹ thuật lẫn ý nghĩa nghiệp vụ.
+A snapshot can be perfectly consistent yet stale. It can also omit late events **relative to business completion**, even though the system captured source state cleanly. Therefore, define both technical boundaries and business semantics.
 
-## 2. Điều gì có thể hỏng khi nguồn thay đổi giữa các lượt đọc?
+## 2. What Can Break When the Source Changes Between Reads?
 
-### 2.1. Đọc lại thấy giá trị khác và tập bản ghi thay đổi
+### 2.1. Re-reads seeing different values and shifting sets
 
-- **Non-repeatable read:** cùng một dòng được đọc hai lần nhưng giữa hai lần có giao dịch khác sửa rồi commit, khiến kết quả khác nhau.
-- **Phantom:** truy vấn cùng điều kiện hai lần có thêm/bớt bản ghi vì giao dịch khác insert/delete/update thuộc điều kiện.
-- **Read skew:** đọc những phần liên quan tại các thời điểm khác nhau, khiến phép đối soát không còn đúng như ví dụ đơn hàng.
-- **Đọc trùng hoặc bỏ sót khi phân trang:** vị trí dòng trên các trang thay đổi do insert/delete hoặc cách sắp xếp thiếu ổn định.
+- **Non-repeatable read:** the same row is read twice, but another transaction commits an update in between, yielding different values.
+- **Phantom:** running the same query condition twice sees rows appear or disappear due to concurrent inserts/deletes/updates matching the predicate.
+- **Read skew:** reading related data at different times, breaking reconciliation invariants as in the order example above.
+- **Duplicates or gaps during pagination:** row positions shift across pages due to inserts/deletes or unstable sorting.
 
-Ví dụ truy vấn:
+Example query:
 
 ```sql
--- Lần 1
+-- Pass 1
 SELECT id, amount_cents FROM payments
 ORDER BY created_at DESC LIMIT 100 OFFSET 0;
 
--- Lần 2, sau khi có payment mới được chèn lên đầu danh sách
+-- Pass 2, after a new payment is inserted at the top
 SELECT id, amount_cents FROM payments
 ORDER BY created_at DESC LIMIT 100 OFFSET 100;
 ```
 
-Nếu có bản ghi mới trước trang đầu, vị trí các bản ghi cũ bị đẩy xuống: bản ghi ở cuối trang đầu có thể lặp lại ở trang hai. Nếu có xóa, có thể có khoảng trống. Ngoài ra, `ORDER BY created_at` không đủ xác định thứ tự duy nhất nếu nhiều bản ghi trùng thời gian. Một khóa sắp xếp ổn định như `(created_at, id)` giúp phân trang xác định, nhưng **không tự tạo snapshot**.
+If a new record is inserted ahead of page 1, older rows shift downward: the last row of page 1 may reappear on page 2. Deletes create gaps. Moreover, `ORDER BY created_at` is non-deterministic when timestamps tie. A stable sort key like `(created_at, id)` makes pagination deterministic, **but does not create a snapshot by itself**.
 
-### 2.2. Đọc tập lớn bằng nhiều truy vấn không mặc nhiên tạo một snapshot
+### 2.2. Multiple queries over a large set do not automatically form a snapshot
 
-Các ví dụ sau **chưa đủ để cam kết cùng một điểm nhìn**:
+The following **are insufficient to guarantee a single point of view**:
 
-- Gọi `SELECT` nhiều lần trong transaction `READ COMMITTED` nếu engine cho snapshot riêng ở từng statement.
-- Mở nhiều kết nối JDBC, mỗi kết nối đọc một bảng, rồi gộp kết quả; transaction riêng không tự chia sẻ snapshot.
-- Dùng `OFFSET/LIMIT` hoặc keyset pagination trong nhiều HTTP request mà API không có snapshot token.
-- Đọc hai file “cập nhật gần cùng lúc” dựa vào tên file hoặc `lastModified`.
-- Lấy offset cuối của mỗi Kafka partition rồi gọi đó là một ảnh chụp trạng thái nghiệp vụ liên bảng.
-- Gọi `stream().toList()` và cho rằng Java đã chụp ảnh nhất quán của database đang thay đổi.
+- Running multiple `SELECT` statements inside a `READ COMMITTED` transaction when the engine assigns a fresh snapshot per statement.
+- Opening separate JDBC connections per table and merging results; separate transactions do not automatically share a snapshot.
+- Calling `OFFSET/LIMIT` or keyset pagination across multiple HTTP requests without an API snapshot token.
+- Reading two files "updated around the same time" based on filenames or `lastModified`.
+- Grabbing end offsets of every Kafka partition and calling that an atomic cross-table business snapshot.
+- Calling `stream().toList()` and assuming Java snapped a consistent picture of a mutating database.
 
-Điểm chung: **thao tác thu thập dữ liệu và bảo đảm chọn phiên bản dữ liệu là hai trách nhiệm khác nhau**.
+Common thread: **fetching records and guaranteeing version isolation are two separate responsibilities**.
 
-## 3. Xác định hợp đồng snapshot trước khi chọn kỹ thuật
+## 3. Defining the Snapshot Contract Before Choosing a Technique
 
-Một hợp đồng đọc nên trả lời những câu hỏi sau:
+A read contract should answer:
 
-1. **Phạm vi:** một bảng, nhiều bảng trong cùng database, nhiều shard, hay nhiều hệ thống độc lập? Có cần gồm cả bảng tham chiếu giá, tỷ giá, danh mục?
-2. **Điểm chốt:** snapshot theo transaction, commit sequence/LSN, phiên bản export, timestamp lịch sử được nguồn hỗ trợ, manifest hay một tập offset?
-3. **Tập dữ liệu:** lọc theo khoảng ngày/event-time, trạng thái, tenant, khóa nghiệp vụ nào? Dữ liệu xóa có nằm trong phạm vi đối soát không?
-4. **Tính nguyên tử:** cần cùng thấy các cập nhật của một transaction liên bảng hay chỉ cần dữ liệu chốt theo từng nguồn?
-5. **Mức mới:** chấp nhận trễ bao lâu? Kết quả có được gắn `asOf` hoặc `snapshotId` để người dùng biết điểm nhìn không?
-6. **Tài nguyên:** snapshot tồn tại bao lâu? Transaction dài có ảnh hưởng vacuum, log retention, bộ nhớ hoặc tốc độ ghi không?
-7. **Khôi phục:** job hỏng giữa trang 17 sẽ đọc lại từ cùng snapshot hay khởi động lại bằng snapshot khác?
-8. **Chuyển tiếp sang stream:** cần bắt những thay đổi xảy ra trong lúc backfill thế nào để không hở hoặc tính trùng?
-9. **Dữ liệu tham chiếu:** schema, quy tắc đơn vị, khóa join và bảng tra cứu được cố định theo phiên bản nào?
-10. **Bằng chứng:** cần lưu ID/phiên bản snapshot, số bản ghi, tổng kiểm soát và tiến độ đọc nào?
+1. **Scope:** one table, multiple tables in one database, multiple shards, or multiple independent systems? Must price, FX rate, or catalog lookup tables be included?
+2. **Cutoff point:** transaction snapshot, commit sequence/LSN, export version, source-supported historical timestamp, manifest, or an offset set?
+3. **Dataset:** filters on date/event-time range, status, tenant, business keys? Are deleted records included in reconciliation?
+4. **Atomicity:** must cross-table updates from one transaction appear together, or is per-source cutoff enough?
+5. **Freshness:** how much lag is acceptable? Should outputs carry `asOf` or `snapshotId` so consumers know the point of view?
+6. **Resources:** how long does the snapshot live? Will long transactions impact vacuuming, log retention, memory, or write throughput?
+7. **Recovery:** if the job fails on page 17, does it resume from the same snapshot or restart with a new one?
+8. **Transition to stream:** how are changes occurring during backfill captured without gaps or double-counting?
+9. **Reference data:** which versions of schemas, unit rules, join keys, and lookup tables are pinned?
+10. **Evidence:** which snapshot ID/version, row counts, control totals, and progress markers must be persisted?
 
-Hợp đồng có thể ghi rõ: “Đọc toàn bộ payment ở trạng thái `SETTLED`, các bản ghi phải thuộc một snapshot transaction của database PostgreSQL; báo cáo lưu mã lần đọc; tính tổng bằng `amount_cents`, chỉ công bố khi đã đọc đủ tất cả trang và commit kết quả ở sink”. Đây là một phát biểu có thể kiểm tra; câu “đọc bảng nhanh nhất có thể” thì không.
+A contract might state: "Read all `SETTLED` payments within a single PostgreSQL transaction snapshot; persist the run's snapshot ID; sum `amount_cents`, and publish only after all pages complete and sink commits." That statement is testable; "read the table as fast as possible" is not.
 
-## 4. Chọn cơ chế theo loại nguồn dữ liệu
+## 4. Choosing Mechanisms by Data Source Type
 
-| Nguồn | Cơ chế thường dùng | Nhất quán có thể đạt | Giới hạn cần xác minh |
+| Source | Common mechanisms | Achievable consistency | Limits to verify |
 |---|---|---|---|
-| **Database có MVCC** | Read transaction dùng mức cô lập có snapshot ổn định; snapshot export | Nhiều query trong cùng điểm nhìn thuộc phạm vi transaction/snapshot | Phụ thuộc engine, isolation, thời gian giữ transaction, phạm vi kết nối |
-| **Database hỗ trợ time travel** | Truy vấn `AS OF` theo version/timestamp được hệ thống quản lý | Đọc lại trạng thái lịch sử theo chính sách retention | Mốc lịch sử còn tồn tại không, các bảng dùng cùng mốc không |
-| **Kho dữ liệu có snapshot/transactional table** | Table version hoặc commit ID | Nhiều file của một table version nhất quán | Thay đổi schema/metadata, quy tắc đa bảng, retention |
-| **File/object storage** | File bất biến + manifest liệt kê các object/version đã chốt | Tập file xác định, kiểm tra được sự đầy đủ | Manifest có được publish nguyên tử không; object có bị sửa/xóa không |
-| **REST/GraphQL API** | Snapshot token, export job version, cursor gắn vào snapshot | Phân trang ổn định nếu API cam kết | Thời hạn token, quyền truy cập, trường hợp hết hạn giữa job |
-| **Append-only log** | Vị trí đọc theo offset từng partition, commit boundary phù hợp | Phạm vi sự kiện trong log được định nghĩa | Offset theo partition không tự là trạng thái giao dịch đồng bộ nhiều nguồn |
-| **Database + CDC** | Snapshot/backfill phối hợp với vị trí CDC theo cơ chế của nguồn | Cơ sở ban đầu nhất quán và tiếp tục nhận thay đổi | Cần chống hở/đếm trùng, áp dụng update/delete theo thứ tự |
+| **MVCC database** | Read transaction at snapshot-capable isolation; snapshot export | Multiple queries share one view within transaction/snapshot scope | Engine specifics, isolation level, transaction duration, connection scope |
+| **Time-travel database** | `AS OF` queries by system-managed version/timestamp | Re-reads historical state within retention window | Whether history is retained and whether all tables share the timestamp |
+| **Transactional table / warehouse** | Table version or commit ID | Consistent multi-file view of one table version | Schema/metadata changes, multi-table rules, retention |
+| **File / object storage** | Immutable files + manifest listing finalized objects/versions | Deterministic file set, verifiable completeness | Atomic manifest publishing; whether objects can be overwritten/deleted |
+| **REST / GraphQL API** | Snapshot token, export job version, snapshot-pinned cursor | Stable pagination if guaranteed by API | Token TTL, permissions, mid-job expiration behavior |
+| **Append-only log** | Per-partition offset positions, explicit commit boundaries | Well-defined event slice in log | Partition offsets do not automatically form atomic multi-source transactions |
+| **Database + CDC** | Snapshot/backfill aligned with source CDC position | Consistent baseline followed by continuous changes | Preventing gaps/duplicates, ordered update/delete application |
 
-**Không có một kỹ thuật đúng cho mọi nguồn.** Nếu chỉ chạy phép lọc từng bản ghi không phụ thuộc trạng thái khác, có thể không cần snapshot toàn cục. Nếu phải đối soát số dư hay join nhiều bảng để xuất báo cáo tài chính, ranh giới nhất quán mạnh thường là một yêu cầu thiết yếu.
+**No single technique fits all sources.** Independent per-record filtering may not need a global snapshot. Reconciling balances or joining multiple tables for financial reports typically requires strong consistency boundaries.
 
-## 5. Snapshot khi đọc database: transaction và MVCC
+## 5. Snapshots When Reading Databases: Transactions and MVCC
 
-### 5.1. Mức cô lập và phạm vi cam kết
+### 5.1. Isolation levels and commit visibility
 
-Nhiều database lưu các phiên bản hàng để người đọc và người ghi có thể cùng hoạt động. **MVCC (Multi-Version Concurrency Control)** cho phép query chọn phiên bản hàng thích hợp theo snapshot của mình; nhưng quy tắc tạo và giữ snapshot tùy mức cô lập cùng engine.
+Many databases store multiple row versions so readers and writers can run concurrently. **MVCC (Multi-Version Concurrency Control)** lets queries select row versions belonging to their snapshot; however, snapshot creation and retention depend on isolation level and engine.
 
-| Isolation | Ý nghĩa thường gặp đối với pipeline đọc | Lưu ý |
+| Isolation | Typical meaning for read pipelines | Notes |
 |---|---|---|
-| `READ UNCOMMITTED` | Có thể đọc dữ liệu chưa commit ở hệ quản trị cho phép | Không dùng cho báo cáo cần dữ liệu đã xác nhận |
-| `READ COMMITTED` | Tránh đọc dữ liệu chưa commit; mỗi statement có thể thấy phiên bản mới | Trên PostgreSQL, mỗi statement có snapshot mới; nhiều statement không cùng điểm nhìn |
-| `REPEATABLE READ` | Giữ ổn định nhiều quan sát trong transaction tại một số engine | **Phải đọc tài liệu DB cụ thể**: ngữ nghĩa phantom/snapshot khác nhau giữa hệ |
-| `SERIALIZABLE` | Mục tiêu là kết quả tương đương một thứ tự tuần tự hợp lệ của transaction | Có thể phải retry transaction khi serialization failure; không miễn trừ quy tắc nghiệp vụ |
+| `READ UNCOMMITTED` | May read uncommitted data where supported | Never use for reports requiring committed facts |
+| `READ COMMITTED` | Avoids dirty reads; each statement may see newer commits | On PostgreSQL, each statement gets a fresh snapshot; multiple statements do not share a view |
+| `REPEATABLE READ` | Stabilizes multiple reads within a transaction on some engines | **Read specific DB docs**: phantom/snapshot semantics vary across DBMSs |
+| `SERIALIZABLE` | Outcomes equivalent to some serial execution order | May require retrying serialization failures; does not replace business rules |
 
-Trong **PostgreSQL**, transaction `REPEATABLE READ` nhìn một snapshot nhất quán cho các truy vấn tiếp theo trong transaction, kể từ snapshot được thiết lập cho truy vấn phù hợp đầu tiên. Vì thế có thể đọc nhiều trang và nhiều bảng liên quan dưới cùng điểm nhìn. Không được suy rộng rằng tên mức cô lập `REPEATABLE READ` có bảo đảm hoàn toàn giống nhau trên mọi DBMS. Cũng không nên coi snapshot isolation là kiểm chứng mọi bất biến nghiệp vụ: khi **ghi**, một số thiết kế có thể gặp write skew và cần `SERIALIZABLE` hoặc khóa/constraint tương ứng.
+In **PostgreSQL**, a `REPEATABLE READ` transaction observes a consistent snapshot across subsequent queries within that transaction, established at the first snapshot-taking query. Thus multiple pages and related tables can be read from the same view. Do not assume `REPEATABLE READ` guarantees identical behavior across all DBMSs. Nor does snapshot isolation guarantee all write invariants: concurrent writes under certain patterns can hit write skew requiring `SERIALIZABLE` or explicit locks/constraints.
 
-### 5.2. Ví dụ Java 17 + JDBC: đọc nhiều trang trong một snapshot
+### 5.2. Java 17 + JDBC example: reading multiple pages in one snapshot
 
-Ví dụ này **giả định PostgreSQL**, schema `payments(id BIGINT PRIMARY KEY, customer_id TEXT, amount_cents BIGINT, status TEXT)`, `id > 0` và tất cả `amount_cents` đã được chuẩn hóa cùng một đồng tiền. Mục tiêu là tính tổng tiền của payment có `status='SETTLED'` theo khách hàng; kết quả phản ánh cùng một snapshot, ngay cả khi transaction khác tiếp tục insert/update/delete.
+This example **assumes PostgreSQL**, schema `payments(id BIGINT PRIMARY KEY, customer_id TEXT, amount_cents BIGINT, status TEXT)`, `id > 0`, and all `amount_cents` normalized to one currency. The goal is summing `status='SETTLED'` payments by customer within one snapshot even while other transactions concurrently insert/update/delete.
 
 ```java
 import java.sql.Connection;
@@ -133,14 +133,14 @@ class SnapshotPaymentReader {
 
     static SnapshotTotals read(DataSource source) throws SQLException {
         try (Connection conn = source.getConnection()) {
-            // Cấu hình phải được đặt trước truy vấn đầu tiên của transaction.
+            // Configure before the first query of the transaction.
             conn.setReadOnly(true);
             conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             conn.setAutoCommit(false);
 
             Map<String, Long> totals = new HashMap<>();
             long count = 0;
-            long lastId = 0; // Hợp đồng nguồn bảo đảm id dương.
+            long lastId = 0; // Source contract guarantees positive ids.
             String sql = """
                 SELECT id, customer_id, amount_cents
                   FROM payments
@@ -192,52 +192,52 @@ class SnapshotPaymentReader {
 }
 ```
 
-Giải thích vì sao ví dụ giữ được một điểm nhìn (theo giả định PostgreSQL):
+Why this preserves a single view (under PostgreSQL assumptions):
 
-1. Các truy vấn đọc page chạy trên **cùng một `Connection`** và cùng một read-only transaction với `REPEATABLE READ`; giao dịch khác commit sau khi snapshot được thiết lập không làm thay đổi tập nhìn thấy.
-2. `id` là khóa duy nhất và tăng trong thứ tự sắp xếp; mỗi page dùng `id > lastId` nên không lặp lại ID đã đọc. Chỉ số `id` cần là khóa ổn định, không bị tái sử dụng theo cách phá hợp đồng.
-3. `ORDER BY id` xác định thứ tự duy nhất; `LIMIT` chia dữ liệu để tránh phải tải tất cả bản ghi vào một `List`.
-4. `Math.addExact` phát hiện tràn số; dữ liệu sai miền bị từ chối thay vì đi vào tổng. `Map.copyOf` giúp kết quả được trả về không bị sửa qua reference của map.
-5. Chỉ xuất `SnapshotTotals` **sau khi đọc hết và commit**; lỗi ở page giữa khiến transaction rollback và không công bố tổng thiếu.
+1. All page queries run on **the same `Connection`** and within one read-only `REPEATABLE READ` transaction; commits occurring after snapshot establishment do not alter visible rows.
+2. `id` is a unique, monotonically increasing sort key; each page queries `id > lastId`, preventing re-reading IDs. `id` must remain stable and never be recycled in ways violating the contract.
+3. `ORDER BY id` defines a unique order; `LIMIT` chunks reads so all rows need not fit in a `List`.
+4. `Math.addExact` catches overflow; invalid domains throw instead of entering sums. `Map.copyOf` prevents mutation of the returned map reference.
+5. `SnapshotTotals` is returned **only after all pages complete and commit**; mid-run page errors roll back the transaction and publish no partial totals.
 
-**Giới hạn của code:** đây là ví dụ dạy cách đọc nhất quán, không phải thư viện ingestion hoàn chỉnh. Nó giả định `id` dương và ổn định, dữ liệu đã được chuẩn hóa, một database PostgreSQL, một kết nối/transaction. Nó gom kết quả theo số khóa trong bộ nhớ, nên cần thiết kế spill hoặc tổng hợp phía DB cho số khóa rất lớn. Nếu cần đọc nhiều bảng, đặt **các truy vấn liên quan trong cùng transaction**. Một transaction `REPEATABLE READ` riêng trên một kết nối khác không mặc nhiên chia sẻ cùng snapshot.
+**Code limitations:** this teaches consistent reading, not a complete ingestion library. It assumes positive stable `id`s, normalized data, a single PostgreSQL database, and one connection/transaction. It aggregates keys in memory, so very high key counts need spilling or DB-side aggregation. When reading multiple tables, place **all related queries inside the same transaction**. A separate `REPEATABLE READ` transaction on another connection does not automatically share the same snapshot.
 
-Không nên giữ transaction đọc mở quá lâu: snapshot dài có thể giữ phiên bản hàng cũ, làm tăng áp lực vacuum/storage và ảnh hưởng vận hành. Khi tập rất lớn, cân nhắc **export snapshot** hoặc phương án nguồn hỗ trợ để tách việc đọc khỏi transaction dài; cơ chế chia snapshot cho nhiều kết nối và thời hạn hợp lệ phải dùng đúng API của nguồn. Cần cấu hình query timeout, theo dõi thời gian giữ transaction và thông lượng để quyết định ngưỡng phù hợp.
+Avoid keeping read transactions open too long: long snapshots pin old row versions, increasing vacuum/storage pressure and operational risk. For very large tables, consider **snapshot exports** or source-supported features to decouple reading from long transactions; sharing snapshots across connections and validity lifetimes must use the source's exact APIs. Configure query timeouts and monitor transaction durations and throughput to set appropriate bounds.
 
-### 5.3. Keyset pagination giúp ổn định vị trí, nhưng không thay isolation
+### 5.3. Keyset pagination stabilizes position, not isolation
 
-Trong ví dụ, trang sau dùng khóa `id > lastId` thay vì `OFFSET`. Cách đó tránh một lớp lỗi do vị trí thay đổi và thường hiệu quả hơn với index. Tuy nhiên, **nếu mỗi trang chạy ở một snapshot khác**, keyset vẫn có thể bỏ bản ghi vừa được cập nhật sang điều kiện lọc, hoặc đưa vào một bản ghi mới không thuộc điểm nhìn trang đầu. Do đó:
+In the example, subsequent pages filter by `id > lastId` instead of `OFFSET`. This prevents row-shift errors and typically indexes well. Yet **if each page runs under a different snapshot**, keyset pagination can still miss rows updated into the filter predicate or include newly inserted rows absent from page 1's view. Hence:
 
 ```text
-Ảnh chụp nhất quán = bảo đảm phiên bản từ nguồn
-Phân trang ổn định    = thứ tự duy nhất + cursor/khóa tiếp theo
-Đọc đầy đủ           = tiêu chí hoàn tất + kiểm tra/đối soát
+Consistent snapshot   = version guarantee from source
+Stable pagination     = unique ordering + next cursor/key
+Complete read         = termination criteria + verification/reconciliation
 ```
 
-Ba thuộc tính hỗ trợ nhau nhưng **không thể thay thế nhau**.
+These three properties complement one another and **cannot substitute for one another**.
 
-## 6. Đọc file và object storage: manifest bất biến
+## 6. Reading Files and Object Storage: Immutable Manifests
 
-Một pipeline batch có thể nhận 1.000 file Parquet/CSV trong một thư mục. Nếu writer vẫn đang sinh file, thao tác `list` có thể lấy một tập chưa hoàn chỉnh; nếu file cũ bị ghi đè trong lúc đọc, dữ liệu có thể thay đổi giữa các lượt mở.
+A batch pipeline may receive 1,000 Parquet/CSV files in a directory. If a writer is still creating files, `list` can observe an incomplete set; if existing files are overwritten during reading, contents can shift between opens.
 
-Một thiết kế phổ biến là: ghi các file dữ liệu như **object bất biến**, kiểm tra hoàn tất, rồi **publish một manifest** tham chiếu chính xác tới phiên bản file được phép đọc.
+A common pattern is: write data files as **immutable objects**, verify completion, and then **publish a manifest** pointing to the exact allowed file versions.
 
 ```text
 Writer:
   data/part-0001-<version>.parquet
   data/part-0002-<version>.parquet
   ...
-  manifests/batch-20261129-v3.json   <- chứa danh sách object + version/checksum
-  latest-manifest pointer            <- publish sau khi file hoàn tất
+  manifests/batch-20261129-v3.json   <- lists objects + versions/checksums
+  latest-manifest pointer            <- published after files complete
 
 Reader:
-  (1) đọc manifest version v3 đúng một lần
-  (2) chỉ đọc object được manifest chỉ rõ
-  (3) xác minh version/checksum/rowCount theo hợp đồng
-  (4) tổng hợp và ghi kết quả kèm snapshotId=v3
+  (1) read manifest version v3 once
+  (2) read only objects explicitly named in the manifest
+  (3) verify version/checksum/rowCount per contract
+  (4) aggregate and write results tagged with snapshotId=v3
 ```
 
-Manifest minh họa:
+Illustrative manifest:
 
 ```json
 {
@@ -262,17 +262,17 @@ Manifest minh họa:
 }
 ```
 
-Các chuỗi `version` và `sha256` ở trên là **giá trị chỗ trống minh họa**, khi triển khai phải dùng định danh phiên bản và checksum thực. `totalRows` là số dòng trước các phép lọc nghiệp vụ nếu hợp đồng quy định như vậy.
+The `version` and `sha256` strings above are **illustrative placeholders**; real implementations must use genuine version IDs and checksums. `totalRows` reflects row count prior to business filters if specified by contract.
 
-**Điều kiện của mô hình này:** manifest phải được publish theo quy tắc nguyên tử phù hợp với nơi lưu; mỗi object được trỏ tới phải có thể đọc theo đúng phiên bản đã công bố; manifest không được sửa lặng lẽ. Nếu writer dùng tên cố định và ghi đè object không có versioning, manifest chứa mỗi đường dẫn là **chưa đủ** để bảo đảm dữ liệu bất biến. Một chiến lược đáng tin cậy là ghi phiên bản mới, kiểm chứng, rồi đổi pointer tới manifest mới bằng thao tác có điều kiện/atomic theo khả năng hệ thống.
+**Preconditions for this model:** manifests must be published atomically per storage capabilities; every referenced object must be readable at its published version; manifests must never be silently edited. If writers reuse fixed names and overwrite objects without versioning, a manifest containing only paths is **insufficient** to guarantee immutability. A reliable strategy writes new versions, verifies them, and updates the manifest pointer conditionally/atomically as supported by the store.
 
-Nếu job bị dừng sau file thứ 527, có thể khởi chạy lại **cùng snapshotId** với manifest không đổi, khôi phục checkpoint theo file, dòng hoặc row group. Nếu job tự list thư mục lại, một số file mới có thể xuất hiện và kết quả lần chạy lại không còn cùng snapshot.
+If a job crashes after file 527, it can restart with **the exact same `snapshotId`** and immutable manifest, resuming from a file, line, or row-group checkpoint. Re-listing the directory instead could pick up newer files and break snapshot identity.
 
-## 7. API phân trang: snapshot token hay export job?
+## 7. Paginated APIs: Snapshot Token or Export Job?
 
-Một API trả `nextPageToken` chưa chắc token đó gắn vào một snapshot. Có hệ thống dùng token chỉ là vị trí hiện tại trong danh sách đang thay đổi. Cần đọc hợp đồng API trước khi xem các trang là một tập hoàn chỉnh.
+An API returning `nextPageToken` does not guarantee that the token is pinned to a snapshot. Some APIs use tokens merely as offsets into a live mutating list. Read the API contract before treating pages as a coherent whole.
 
-Ví dụ API có snapshot token:
+Example API with a snapshot token:
 
 ```http
 POST /exports
@@ -281,32 +281,32 @@ Content-Type: application/json
 {"resource":"payments","filters":{"status":"SETTLED"}}
 ```
 
-API giả định trả lại `exportId`/`snapshotId` và `nextCursor`, sau đó client chỉ đọc:
+Suppose the API returns `exportId`/`snapshotId` and `nextCursor`, and the client simply reads:
 
 ```http
 GET /exports/{exportId}/pages?cursor={nextCursor}
 ```
 
-Đó là **thiết kế giao thức minh họa**, không phải endpoint của một dịch vụ cụ thể. Hợp đồng phải xác định:
+This is an **illustrative protocol design**, not a specific vendor endpoint. The contract must specify:
 
-- Export giữ dữ liệu cố định từ lúc nào? Có đọc nhất quán giữa các bảng liên quan không?
-- `cursor` là vị trí trong tập bất biến hay chỉ là offset trong kết quả hiện hành?
-- Token còn hiệu lực bao lâu, có thể dùng lại sau restart không, và cần xử lý gì khi hết hạn?
-- Kết quả có trang cuối được đánh dấu hoàn tất, tổng số bản ghi, ID xuất và checksum không?
-- Bản ghi xóa, cập nhật, quyền truy cập thay đổi hoặc giới hạn tốc độ ảnh hưởng ra sao?
+- When does the export freeze data? Is it consistent across related resources?
+- Is `cursor` a position within an immutable set or just an offset over live state?
+- How long does the token remain valid, can it survive restarts, and what happens on expiration?
+- Does the last page mark completion, total record count, export ID, and checksum?
+- How do deletes, updates, permission changes, or rate limits behave?
 
-Nếu API **không hỗ trợ snapshot**, có thể chấp nhận *eventual consistency* với phạm vi rõ ràng, chạy nhiều lượt đối soát, hoặc yêu cầu nguồn tạo export nhất quán. Đọc từ “từ `updatedAt <= now`” chỉ đáng tin nếu nguồn định nghĩa trường ấy, clock, việc cập nhật đồng thời, version và xóa; tự áp điều kiện timestamp không bảo đảm snapshot như transaction.
+If an API **lacks snapshots**, accept *eventual consistency* within explicit bounds, run multi-pass reconciliation, or request a consistent export endpoint from the source owner. Filtering by `updatedAt <= now` is trustworthy only if the source defines that field, clock semantics, concurrent updates, versioning, and deletes; client-side timestamp filters do not replicate transactional snapshots.
 
-## 8. Từ snapshot sang CDC: xử lý thay đổi trong lúc backfill
+## 8. From Snapshot to CDC: Handling Changes During Backfill
 
-Snapshot rất phù hợp để tạo **trạng thái ban đầu**, nhưng thường mất thời gian để đọc hết. Trong lúc backfill, nguồn tiếp tục thay đổi. Để chuyển sang streaming mà không hở dữ liệu, cần phối hợp snapshot với **Change Data Capture (CDC)** hoặc change log có vị trí đọc xác định.
+Snapshots excel at building **initial state**, yet reading them takes time. During backfill, the source keeps changing. To transition seamlessly into streaming without gaps, pair the snapshot with **Change Data Capture (CDC)** or a positioned change log.
 
 ```text
-Database nguồn
+Source database
   |                         |
-  | trạng thái tại cut C     | log thay đổi theo commit order
+  | state at cut C          | change log in commit order
   v                         v
-[Snapshot/backfill C]   [CDC từ ranh giới liên hệ với C]
+[Snapshot/backfill C]   [CDC from boundary aligned with C]
   |                         |
   +------------+------------+
                |
@@ -317,23 +317,23 @@ Database nguồn
        [normalize -> filter -> group/join -> aggregate]
 ```
 
-Hợp đồng phải chọn **cặp ranh giới snapshot/CDC do hệ thống nguồn hỗ trợ**. Nếu lấy snapshot tại thời điểm S rồi bắt CDC từ một offset bất kỳ sau S, có thể mất các cập nhật trong khoảng trống. Nếu bắt CDC trước snapshot, có thể có sự kiện trùng với dữ liệu snapshot, nên cần quy tắc gộp và chống ghi đè bằng version/commit position.
+The contract must pick a **snapshot/CDC boundary pair supported by the source system**. Taking a snapshot at time S and starting CDC at an arbitrary later offset loses updates in the gap. Starting CDC before the snapshot introduces overlaps with snapshot rows, requiring merge rules and version/commit-position overwrite protection.
 
-Một luồng triển khai khái niệm:
+Conceptual implementation flow:
 
-1. Thiết lập điểm bắt đầu CDC gắn với cơ chế snapshot của database/connector. Không tùy ý ghép timestamp của máy ứng dụng với offset của log.
-2. Đọc trạng thái ban đầu tại ranh giới đã chọn; ghi nhận `snapshotId` và tiến độ.
-3. Thu nhận và lưu những thay đổi diễn ra trong lúc backfill, theo thứ tự/commit metadata mà nguồn cung cấp.
-4. Áp dụng `INSERT`, `UPDATE` và **`DELETE/tombstone`** theo khóa cùng thứ tự phiên bản, xử lý overlap và duplicate. Xóa là thay đổi trạng thái cần phản ánh, không thể chỉ xử lý các bản ghi còn tồn tại.
-5. Khi trạng thái ban đầu và thay đổi nối liền không có khoảng trống, chuyển sang tiêu thụ CDC bình thường; checkpoint tiến độ nguồn cùng trạng thái xử lý theo mức bảo đảm đã cam kết.
+1. Anchor the CDC start position using the database/connector's snapshot mechanism. Never arbitrarily match application wall-clock timestamps against log offsets.
+2. Read initial state at the chosen boundary; record `snapshotId` and progress.
+3. Capture and buffer changes occurring during backfill in the source's commit order.
+4. Apply `INSERT`, `UPDATE`, and **`DELETE/tombstone`** by key and version order, resolving overlaps and duplicates. Deletes are state changes that must be applied, not ignored.
+5. Once initial state and buffered changes join seamlessly without gaps, switch to normal CDC consumption; checkpoint source positions and processing state per delivery guarantees.
 
-Ví dụ: payment `P1` có `amountCents=1000` trong snapshot, sau đó CDC thông báo sửa thành `1500`. Nếu mục tiêu là tổng **trạng thái hiện tại**, cần cập nhật đóng góp từ 1000 sang 1500 (hoặc tái tính), **không được cộng thêm 1500** để thành 2500. Nếu mục tiêu là sổ giao dịch append-only, việc “sửa” có thể phải được mô hình thành bản điều chỉnh riêng; **ngữ nghĩa nguồn quyết định phép tổng**.
+Example: payment `P1` has `amountCents=1000` in the snapshot, then CDC emits an update to `1500`. If the goal is **current-state totals**, update the contribution from 1000 to 1500 (or recompute)—**do not add 1500** to get 2500. If the goal is an append-only ledger, an "edit" might instead be modeled as an adjustment entry; **source semantics govern aggregation**.
 
-Các yếu tố phải đo: `source_lag`, thời hạn giữ CDC/WAL, số bản ghi backfill, số thay đổi đang chờ, duplicate/conflict, số tombstone áp dụng và thời gian đến khi bắt kịp nguồn. Nếu log đã bị cắt trước khi đọc hết, không thể giả định phần thiếu sẽ tự xuất hiện; cần quay lại từ snapshot thích hợp.
+Metrics to track: `source_lag`, CDC/WAL retention window, backfill row count, pending change count, duplicates/conflicts, tombstones applied, and time to catch up. If logs expire before catching up, missing history will not magically appear; restart from a fresh snapshot.
 
-## 9. Append-only log và hệ thống phân tán: điểm cắt là một tập vị trí
+## 9. Append-Only Logs and Distributed Systems: A Cut Is a Position Vector
 
-Trong một log có nhiều partition, vị trí đọc thường được biểu diễn bằng **vector offset**, ví dụ:
+In a multi-partition log, a read position is typically represented by an **offset vector**, e.g.:
 
 ```text
 topic payments
@@ -344,93 +344,93 @@ topic payments
 cut = {p0:120, p1:205, p2:97}
 ```
 
-Phải xác định rõ offset là **vị trí cuối đã đọc** hay **vị trí tiếp theo sẽ đọc**. Trong Kafka, *committed consumer offset* thường chỉ **offset của bản ghi kế tiếp** sẽ xử lý. Vì vậy quy ước `cut` ở ví dụ chỉ minh họa ý tưởng, không tự là cú pháp API.
+Clarify whether an offset is **last read** or **next to read**. In Kafka, *committed consumer offsets* usually indicate the **next record offset** to process. Hence `cut` above illustrates the idea rather than prescribing API syntax.
 
-Ghi vector offset giúp job batch biết phạm vi log cần lấy và có thể cố định một lần đọc. Nhưng việc chốt offset tại các partition khác nhau **không mặc nhiên đại diện cho một trạng thái nghiệp vụ nguyên tử liên partition**. Nếu producer phát một giao dịch liên quan nhiều partition hoặc nhiều topic, cần cơ chế transaction/commit visibility phù hợp. Kafka `read_committed` có ngữ nghĩa riêng về việc chỉ trả những bản ghi giao dịch đã commit theo cơ chế Kafka; vẫn cần thiết kế phạm vi và quan hệ dữ liệu mà báo cáo cam kết.
+Recording an offset vector lets a batch job fix its log slice and read deterministically. Yet snapping offsets across partitions **does not automatically represent an atomic cross-partition business state**. If a producer emits transactions spanning partitions or topics, proper transaction/commit-visibility support is required. Kafka `read_committed` has specific semantics returning only committed transactional records; reports must still define the cross-record scope and guarantees promised.
 
-Khi nhiều shard/database cùng thay đổi, muốn một snapshot toàn cục thực sự nhất quán cần nguồn hỗ trợ **distributed snapshot/global transaction timestamp/consistent cut**, hoặc một giao thức phối hợp của ứng dụng. Nếu chỉ chụp riêng từng shard vào những thời điểm khác nhau, phải gọi đúng là **tập ảnh chụp theo từng nguồn**, ghi các mốc và chấp nhận mức lệch đã định nghĩa; không được quảng bá là snapshot nguyên tử toàn hệ thống.
+When multiple shards or databases mutate together, obtaining a true global consistent snapshot requires source support for **distributed snapshots, global transaction timestamps, or consistent cuts**, or an application-level coordination protocol. Snapshotting each shard independently at different times must be labeled accurately as a **per-source snapshot collection**, recording each timestamp and bounded skew—never advertised as a globally atomic snapshot.
 
-## 10. Chọn snapshot trong pipeline batch và streaming
+## 10. Choosing Snapshots in Batch and Streaming Pipelines
 
-| Bài toán | Cách đọc hợp lý | Khi nào cần nâng mức bảo đảm? |
+| Task | Reasonable reading approach | When to strengthen guarantees? |
 |---|---|---|
-| Chuẩn hóa từng dòng của file đã đóng và bất biến | Đọc theo manifest/phiên bản file | Khi kết quả còn join sang dữ liệu tham chiếu có thể đổi |
-| Báo cáo tổng tiền theo khách trên một DB đang ghi | Transaction read snapshot trong phạm vi DB | Khi cần phối hợp nhiều DB/shard hoặc chạy lâu hơn retention |
-| Import tập lớn rồi chuyển sang theo dõi cập nhật | Snapshot/backfill gắn với vị trí CDC | Khi có update/delete và cần trạng thái hiện tại không mất dữ liệu |
-| Crawl API danh sách sản phẩm thay đổi liên tục | Export/snapshot token nếu API hỗ trợ | Khi cần số lượng đầy đủ, không trùng/thiếu giữa các trang |
-| Tính thống kê theo event-time mỗi 5 phút | Stream + window + watermark/late-data policy | Khi đòi hỏi kết quả cuối có thể đối soát với snapshot lịch sử |
-| Phân tích gần thời gian thực, chấp nhận trễ vài phút | Bounded staleness cùng nhãn `asOf` rõ ràng | Khi báo cáo cần đúng tuyệt đối tại một điểm chốt |
+| Normalize rows of closed, immutable files | Read via manifest/file version | When joining against mutable reference data |
+| Customer revenue report on live writing DB | Read transaction snapshot within DB scope | When spanning multiple DBs/shards or exceeding retention |
+| Large initial import followed by live updates | Snapshot/backfill aligned with CDC position | When updates/deletes occur and current state needs zero loss |
+| Crawl continuously changing product API | Export/snapshot token if API supports it | When exact counts without page drift are required |
+| 5-minute event-time statistics | Stream + windows + watermark/late-data policy | When final outputs must reconcile against historical snapshots |
+| Near-real-time analytics tolerating slight staleness | Bounded staleness with explicit `asOf` label | When reports require strict point-in-time cutoffs |
 
-**Event-time window khác snapshot database.** Một cửa sổ `[10:00, 10:05)` gom sự kiện theo thời điểm xảy ra; watermark quyết định khi nào hệ thống tin có thể phát kết quả theo chính sách. Snapshot DB xác định những transaction/phiên bản bản ghi đã được nhìn thấy. Một snapshot tại 10:06 vẫn có thể chưa chứa sự kiện xảy ra lúc 10:04 nhưng được gửi từ thiết bị lúc 10:07. Vì vậy khi báo cáo theo event-time cần cả **quy tắc snapshot/đầu vào** và **quy tắc sự kiện đến muộn**.
+**Event-time windows differ from database snapshots.** A `[10:00, 10:05)` window groups events by occurrence time; watermarks decide when results can be emitted per policy. A DB snapshot determines which committed row versions are visible. A snapshot at 10:06 may still omit an event that occurred at 10:04 yet arrived from a device at 10:07. Therefore, event-time reporting requires both **snapshot/input rules** and **late-event rules**.
 
-Trong Java, lệnh `List.copyOf(source)` chỉ tạo **bản sao nông các tham chiếu** trong một tập đã có tại thời điểm copy; nó không đóng băng các đối tượng phần tử có thể thay đổi, không đồng bộ hóa một danh sách đang bị sửa đồng thời và càng không tạo snapshot ở database. Tương tự, một terminal operation trên `java.util.stream.Stream` xử lý dữ liệu theo nguồn/spliterator được cung cấp; nó **không tự cấp** transaction isolation, CDC checkpoint hay nhất quán giữa các nguồn.
+In Java, `List.copyOf(source)` creates only a **shallow copy of references** from an existing collection at copy time; it does not freeze mutable element objects, synchronize a concurrently modified list, or snapshot a database. Likewise, a terminal operation on `java.util.stream.Stream` reads from its supplied spliterator; it **does not grant** transaction isolation, CDC checkpoints, or cross-source consistency.
 
-## 11. Tái lập, đối soát và dấu vết của lần đọc
+## 11. Reproducibility, Reconciliation, and Read Provenance
 
-Nên phát một **read manifest/run metadata** cùng kết quả, ít nhất có:
+Emit a **read manifest / run metadata** alongside outputs, containing at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `runId` / `snapshotId` | Xác định lần đọc và ranh giới đã chốt |
-| `sourceSystem` / `sourceVersion` | Xác định nguồn và phiên bản/schema đang dùng |
-| `snapshotPosition` hoặc `asOf` | Transaction snapshot, table version, manifest hay offset vector tương ứng |
-| `readStartedAt`, `readFinishedAt` | Theo dõi thời gian chạy; **không thay thế snapshot position** |
-| `filters` và `businessZone` | Giải thích phạm vi dữ liệu và kỳ báo cáo |
-| `inputRows`, `acceptedRows`, `rejectedRows` | Đối soát số lượng từng bước |
-| `controlTotals` / checksum | Phát hiện thiếu file, thiếu trang, cộng nhầm |
-| `referenceVersions` | Phiên bản mapping, bảng giá, tỷ giá hoặc hợp đồng chuyển đổi |
-| `checkpoint` và trạng thái xuất bản | Khôi phục khi đọc/ghi lỗi, tránh công bố kết quả chưa hoàn tất |
+| `runId` / `snapshotId` | Identifies the read run and fixed boundary |
+| `sourceSystem` / `sourceVersion` | Identifies the source and schema/version used |
+| `snapshotPosition` or `asOf` | Transaction snapshot, table version, manifest, or offset vector |
+| `readStartedAt`, `readFinishedAt` | Tracks runtime; **does not substitute for snapshot position** |
+| `filters` and `businessZone` | Explains data scope and reporting period |
+| `inputRows`, `acceptedRows`, `rejectedRows` | Reconciles row counts per stage |
+| `controlTotals` / checksum | Detects missing files, missing pages, or arithmetic drift |
+| `referenceVersions` | Versions of mappings, price tables, FX rates, or conversion contracts |
+| `checkpoint` and publish status | Recovers from read/write failures without publishing partial results |
 
-Ví dụ báo cáo ghi `snapshotId=batch-20261129-v3`, `inputRows=1800`, `acceptedRows=1780`, `rejectedRows=20`. Nếu hợp đồng nói mỗi đầu vào được phân loại vào đúng một nhánh thì kiểm tra `1800 = 1780 + 20`. Trong streaming có replay/at-least-once, các counter này phải thống nhất đang đếm **lượt xử lý** hay **sự kiện duy nhất** trước khi đối soát.
+For instance, a report logs `snapshotId=batch-20261129-v3`, `inputRows=1800`, `acceptedRows=1780`, `rejectedRows=20`. If the contract routes every input into exactly one branch, assert `1800 = 1780 + 20`. In streaming with replays/at-least-once delivery, agree beforehand whether counters track **processing attempts** or **unique events** before reconciling.
 
-Nếu cần tính lại một báo cáo tháng trước, phải giữ được **snapshot nguồn cùng phiên bản logic chuẩn hóa và dữ liệu tham chiếu**. Chỉ lưu file kết quả cuối hoặc thời gian job chạy không đủ chứng minh đầu vào nào đã được dùng.
+To recompute last month's report, you must retain **source snapshots alongside normalization logic versions and reference data**. Saving only the final report file or job start timestamp cannot prove which inputs produced it.
 
-## 12. Lỗi thường gặp và biện pháp
+## 12. Common Mistakes and Mitigations
 
-| Sai lầm | Hậu quả | Biện pháp phù hợp |
+| Mistake | Consequence | Proper mitigation |
 |---|---|---|
-| `SELECT` nhiều lần ở `READ COMMITTED` rồi cho là cùng snapshot | Đọc lệch phiên bản giữa trang/bảng | Dùng mức isolation hoặc snapshot API của nguồn, kiểm chứng bảo đảm |
-| Dùng `OFFSET` khi bảng đang insert/delete | Trùng, bỏ sót bản ghi | Keyset + snapshot ổn định, hoặc snapshot cursor của API |
-| Coi `ORDER BY created_at` là thứ tự duy nhất | Phân trang không xác định khi trùng timestamp | Thêm khóa tie-break ổn định, ví dụ `(created_at,id)` |
-| Gọi `new ArrayList<>(rows)` là ảnh chụp database | Chỉ copy dữ liệu đã có trong RAM | Chụp ở tầng nguồn; nếu cần đồng thời trong RAM phải có đồng bộ hóa |
-| Snapshot file bằng cách list thư mục đang ghi | Thiếu file hoặc lấy cả file mới | Manifest bất biến, marker hoàn tất, version/checksum |
-| Đọc trang API sau khi token hết hạn nhưng tiếp tục bằng token mới | Trộn hai snapshot | Restart theo chính sách, không nhập nhằng kết quả |
-| Snapshot tại S, CDC bắt đầu sau S | Mất thay đổi giữa hai mốc | Phối hợp snapshot và commit position theo API hỗ trợ |
-| Chỉ xử lý CDC insert/update | Bản ghi đã xóa vẫn tồn tại trong trạng thái phân tích | Xử lý delete/tombstone và đối soát |
-| Chốt offset độc lập từng partition rồi tuyên bố toàn cục | Cắt ngang giao dịch/quan hệ liên partition | Định nghĩa consistent cut/global protocol hoặc hạn chế phạm vi cam kết |
-| Không có ID snapshot khi ghi sink | Chạy lại khó phân biệt hai lần đọc | Lưu runId, version, snapshot position và idempotent output key |
-| Giữ transaction đọc hàng giờ không giám sát | Áp lực lưu trữ phiên bản cũ, timeout | Giới hạn thời gian, export/time-travel nếu nguồn hỗ trợ |
+| Multiple `SELECT`s under `READ COMMITTED` assumed to share a snapshot | Version skew across pages/tables | Use snapshot-capable isolation or source snapshot API, and verify guarantees |
+| Using `OFFSET` while rows insert/delete | Duplicate or skipped rows | Keyset + stable snapshot, or API snapshot cursor |
+| Treating `ORDER BY created_at` as unique ordering | Non-deterministic pagination on timestamp ties | Add stable tie-breaker, e.g. `(created_at, id)` |
+| Calling `new ArrayList<>(rows)` a database snapshot | Copies only RAM references | Snapshot at the source; synchronize in-RAM copies if concurrent |
+| Snapshotting files by listing an active write folder | Missing or partial files | Immutable manifests, completion markers, versions/checksums |
+| Continuing API pagination with a fresh token after expiry | Mixes two snapshots | Restart per policy; never blend results silently |
+| Snapshot at S, CDC starting after S | Loses changes in the gap | Pair snapshot and commit position via supported APIs |
+| Handling only CDC inserts/updates | Deleted rows linger in analytics state | Handle deletes/tombstones and reconcile |
+| Fixing partition offsets independently and claiming global atomicity | Slices across multi-partition transactions | Use consistent cut/global protocols or narrow claimed scope |
+| Writing to sink without snapshot ID | Hard to distinguish reruns | Store `runId`, version, snapshot position, and idempotent keys |
+| Holding read transactions open for hours unmonitored | Version bloat, timeouts | Bound duration; use exports or time travel where supported |
 
-## 13. Kiểm chứng ranh giới nhất quán
+## 13. Verifying Consistency Boundaries
 
-Một bài kiểm thử đúng cần **cho nguồn thay đổi ngay trong lúc reader hoạt động**. Kiểm thử chỉ trên file tĩnh dễ bỏ qua vấn đề chính.
+Effective tests must **mutate the source while the reader is running**. Testing solely against static files misses the core failure modes.
 
-| Thử nghiệm | Cách tạo tình huống | Điều cần chứng minh |
+| Test | How to trigger | What to prove |
 |---|---|---|
-| Đọc hai bảng liên quan | Reader đọc header, writer commit cập nhật header + detail, reader đọc detail | Nếu yêu cầu snapshot nhất quán thì hai phía cùng phiên bản |
-| Insert giữa hai page | Reader hoàn tất trang 1; writer thêm dòng; reader đọc trang 2 | Không có bản ghi trùng/thiếu so với snapshot đã chốt |
-| Delete/update giữa page | Writer xóa/sửa dòng nằm sát ranh giới trang | Kết quả phản ánh đúng phiên bản nguồn được cam kết |
-| Cùng `created_at` | Nhiều dòng có cùng timestamp | Thứ tự và phạm vi trang xác định bằng tie-break |
-| Job bị gián đoạn | Dừng sau 3/10 file; restart | Tiếp tục hoặc đọc lại từ cùng snapshot, không phát kết quả thiếu |
-| Manifest bị thiếu file | File trong manifest không đọc được hoặc checksum sai | Báo lỗi rõ; không công bố báo cáo hoàn tất |
-| Snapshot + CDC overlap | Update xảy ra trong lúc backfill | Không mất thay đổi; không đếm hai lần |
-| CDC delete | Bản ghi có trong snapshot bị xóa trong log sau điểm chốt | Trạng thái hiện tại loại đúng bản ghi; tổng được cập nhật |
-| Nguồn trễ | Event-time cũ đến sau khi chốt snapshot | Kết quả theo đúng chính sách late-data và đối soát |
-| Multi-source skew | Nguồn A chốt trước B, giao dịch liên quan cả hai | Không tự nhận là global atomic snapshot; xác định giới hạn nhất quán |
-| Retention hết hạn | Snapshot token/log position không còn | Phát hiện và chọn quy trình khởi động lại có kiểm soát |
+| Read two related tables | Reader reads header, writer commits header + detail update, reader reads detail | If snapshot consistency is required, both sides match one version |
+| Insert between pages | Reader finishes page 1; writer inserts row; reader reads page 2 | No duplicates or gaps relative to the fixed snapshot |
+| Delete/update at page boundary | Writer deletes/updates row near page boundary | Results reflect exact committed source version |
+| Identical `created_at` | Multiple rows share timestamp | Ordering and page boundaries deterministic via tie-breaker |
+| Interrupted job | Kill after 3/10 files; restart | Resumes or re-reads the exact same snapshot without partial publish |
+| Missing manifest file | Manifest file unreadable or checksum mismatch | Fails loudly; never publishes completed report |
+| Snapshot + CDC overlap | Updates occur during backfill | Zero lost changes; zero double-counting |
+| CDC delete | Snapshot row deleted in log after cutoff | Current state removes row; totals update cleanly |
+| Late source data | Older event-time arrives post-cutoff | Handled per late-data policy and reconciled |
+| Multi-source skew | Source A cuts before B on cross-source transactions | Not claimed as global atomic snapshot; skew bounds documented |
+| Expired retention | Snapshot token/log position purged | Detected and triggers controlled restart |
 
-Ngoài sự đúng đắn, đo **thời gian giữ snapshot**, tốc độ đọc, tốc độ ghi nguồn, dung lượng các phiên bản lịch sử, số retry, độ trễ CDC, backlog, độ lệch giữa `readFinishedAt` và `asOf`. Nếu chi phí giữ snapshot vượt ngưỡng, cần đổi thiết kế (export bất biến hoặc thay đổi chiến lược backfill), không đơn giản hạ isolation mà bỏ qua yêu cầu nhất quán.
+Beyond correctness, measure **snapshot hold time**, read rate, source write impact, old-version storage growth, retries, CDC lag, backlog, and drift between `readFinishedAt` and `asOf`. If snapshot overhead exceeds limits, change architecture (immutable exports or revised backfill strategy) rather than silently lowering isolation and breaking consistency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao hai câu `SELECT` đều trả kết quả hợp lệ nhưng phép join giữa chúng vẫn có thể sai khi nguồn cập nhật liên tục?
-2. Dùng keyset pagination có loại bỏ được mọi lỗi do dữ liệu thay đổi giữa các trang không? Vì sao cần phân biệt nó với snapshot?
-3. Trong PostgreSQL, cần giữ điều gì để nhiều trang được đọc theo cùng một snapshot của transaction?
-4. Một manifest chứa danh sách tên file nhưng các file có thể bị ghi đè. Vì sao đó chưa phải ảnh chụp đủ tin cậy?
-5. Nếu backfill chốt trạng thái ở S còn CDC bắt đầu sau S, sự kiện trong khoảng trống sẽ đi đâu?
-6. Làm sao cập nhật tổng hiện tại khi CDC báo một khoản tiền bị sửa hoặc một bản ghi bị xóa?
-7. Vì sao tập offset của ba partition chưa chắc là trạng thái nguyên tử của giao dịch phân tán?
-8. Timestamp của một event-time window có giải quyết cùng vấn đề với snapshot database không?
-9. Cần lưu những metadata nào để một báo cáo có thể kiểm toán và tái tạo sau nhiều tháng?
+1. Why can two individually valid `SELECT` queries still produce a broken join when the source updates continuously?
+2. Does keyset pagination eliminate all issues from data changing between pages? Why must it be distinguished from a snapshot?
+3. In PostgreSQL, what must be maintained so multiple paginated queries read from the same transaction snapshot?
+4. A manifest lists filenames, yet files can be overwritten in place. Why is that not a reliable snapshot?
+5. If backfill captures state at S while CDC starts after S, what happens to events in the gap?
+6. How should current totals be updated when CDC reports an amount modification or record deletion?
+7. Why might a vector of offsets across three partitions not represent an atomic state for distributed transactions?
+8. Does an event-time window timestamp solve the same problem as a database snapshot?
+9. What metadata must be saved so a report can be audited and reproduced months later?
 
-**Nguyên tắc thiết kế:** trước khi đọc nguồn đang thay đổi, hãy xác định **tập phiên bản nào phải được nhìn thấy cùng nhau**, **bằng chứng nào chứng minh đã đọc đủ tập ấy**, và **cách nối những thay đổi phát sinh sau điểm chốt**. Chọn transaction snapshot, table version, manifest, snapshot token hay CDC theo đúng khả năng của nguồn và phạm vi nghiệp vụ; sau đó mới thực hiện phép lọc, join, gom nhóm và tổng hợp.
+**Design principle:** before reading a changing source, determine **which versions must be observed together**, **what evidence proves the full set was read**, and **how post-cutoff changes attach**. Choose transaction snapshots, table versions, manifests, snapshot tokens, or CDC according to source capabilities and business scope; only then execute filtering, joining, grouping, and aggregation.

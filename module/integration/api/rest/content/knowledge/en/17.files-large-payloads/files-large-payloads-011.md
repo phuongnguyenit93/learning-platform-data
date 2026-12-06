@@ -1,36 +1,36 @@
-# Phân quyền, thời hạn liên kết và dọn tệp không hoàn tất
+# Authorization, Link Expiration, and Cleaning Up Incomplete Files
 
-Một khách hàng upload tệp 3 GB qua URL đã ký. Mạng mất giữa chừng, link hết hạn, client thử lại bằng phiên mới và bỏ quên các part cũ. Nếu link bị lộ hoặc API thiếu kiểm tra quyền, dữ liệu có thể bị truy cập sai phạm vi. Thiết kế an toàn phải kết hợp **phân quyền, TTL, tính nhất quán và cleanup**.
+A customer uploads a 3 GB file via a signed URL. The network drops mid-transfer, the link expires, and the client retries with a new session, leaving old parts behind. If a link leaks or the API lacks authorization checks, data can be accessed out of scope. A safe design must combine **authorization, TTLs, consistency, and cleanup**.
 
-Bài thuộc chương **Tệp và dữ liệu lớn** của **INTEGRATION_API_REST**: kết hợp resource/URI/HTTP status với Java/Spring, bảo mật và kiểm thử thực tế.
+This lesson belongs to the **Files and Large Payloads** chapter of **INTEGRATION_API_REST**: uniting resources/URIs/HTTP statuses with Java/Spring, security, and practical testing.
 
-## 1. Mục tiêu và ba lớp bảo vệ
+## 1. Objectives and three protective invariants
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Thiết kế upload session, metadata, finalize và download qua HTTP mà không giữ toàn bộ file trong bộ nhớ ứng dụng.
-2. Phân biệt **quyền truy cập vào API** với **quyền sử dụng một URL đã ký**; giới hạn quyền theo user/tenant, thao tác và đối tượng.
-3. Chọn thời hạn cho liên kết upload/download, hiểu cách gia hạn và những giới hạn của thu hồi sớm.
-4. Xây cơ chế dọn staging object, upload multipart chưa hoàn tất và metadata mồ côi khi client bỏ dở hoặc hệ thống restart.
-5. Kiểm soát race giữa finalize, retry và cleanup; chỉ công bố file sau khi kiểm chứng đầy đủ.
-6. Tạo hợp đồng Spring MVC với service/repository thực thi quyền, TTL, idempotency và trạng thái bền vững.
-7. Kiểm thử cross-tenant, link bị lộ, quá hạn, crash và chu kỳ dọn rác.
+1. Design upload sessions, metadata, finalization, and downloads over HTTP without holding entire files in application memory.
+2. Distinguish **API access permissions** from **signed URL capabilities**; restrict access by user/tenant, operation, and object.
+3. Choose link expiration windows for uploads/downloads, understand renewal, and recognize the limits of early revocation.
+4. Build cleanup mechanisms for staging objects, incomplete multipart uploads, and orphaned metadata when clients abandon transfers or systems restart.
+5. Guard against races across finalization, retries, and cleanup; publish files only after thorough verification.
+6. Build Spring MVC contracts backed by services/repositories enforcing permissions, TTLs, idempotency, and durable state.
+7. Test cross-tenant access, leaked links, expirations, crashes, and garbage-collection cycles.
 
-Ba bất biến xuyên suốt:
+Three overarching invariants:
 
-- **A — Access:** chỉ principal được phép mới khởi tạo, xem, hoàn tất hoặc tải file; tệp trong staging **không tự động trở thành tài nguyên công khai**.
-- **B — Publish:** file được công bố ở trạng thái **READY** chỉ khi dữ liệu và kiểm tra bảo mật phù hợp, có bản ghi metadata bền vững liên kết với đúng owner/tenant.
-- **C — Cleanup:** phiên không hoàn tất cuối cùng sẽ giải phóng quota và dữ liệu tạm, kể cả khi server/worker chết; cleanup **không được xóa file vừa được finalize hợp lệ**.
+- **A — Access:** only authorized principals can initiate, view, complete, or download a file; files in staging **never become public resources automatically**.
+- **B — Publish:** a file is published as **READY** only when data and security checks pass, with a durable metadata record linked to the exact owner/tenant.
+- **C — Cleanup:** incomplete sessions eventually release quota and temporary data, even across server/worker crashes; cleanup **must never delete a validly finalized file**.
 
-## 2. Chọn luồng truyền file phù hợp
+## 2. Choosing the right file-transfer flow
 
-| Mô hình | Luồng byte | Phù hợp | Điểm cần đánh đổi |
+| Model | Byte path | Best suited for | Trade-offs |
 |---|---|---|---|
-| **Upload qua API** | Client → Spring → storage | File nhỏ/vừa, cần inspection trực tiếp | Băng thông/connection pool của API chịu tải |
-| **Upload trực tiếp bằng URL đã ký** | Client → object storage; API quản lý quyền/metadata | File lớn, nhiều upload đồng thời | URL là khả năng truy cập tạm, phải kiểm chứng trước publish |
-| **Multipart/resumable** | Client upload nhiều part rồi complete | File rất lớn, kết nối kém | Part mồ côi, trạng thái/ETag/checksum, abort và recovery |
+| **API-proxied upload** | Client → Spring → storage | Small/medium files, direct inspection | API bandwidth/connection pools absorb the load |
+| **Direct upload via signed URL** | Client → object storage; API manages permissions/metadata | Large files, many concurrent uploads | URL is a temporary capability; must verify before publishing |
+| **Multipart/resumable** | Client uploads multiple parts then completes | Very large files, unstable networks | Orphan parts, part states/ETags/checksums, abort and recovery |
 
-Ví dụ dùng **direct-to-object-storage** với staging key riêng, không trao storage credentials cho client. Chi tiết ký URL, checksum và multipart **phụ thuộc provider**.
+Examples use **direct-to-object-storage** with private staging keys, without handing storage credentials to clients. Details of URL signing, checksums, and multipart **depend on the provider**.
 
 ~~~mermaid
 sequenceDiagram
@@ -41,23 +41,23 @@ sequenceDiagram
     participant S as Private object storage
     participant W as Verify / Cleanup worker
     C->>A: POST /v1/uploads + metadata + auth
-    A->>D: Lưu session INITIATED + owner + expiry
-    A-->>C: 201 + uploadId + URL PUT ngắn hạn
-    C->>S: PUT bytes lên staging object
-    S-->>C: 200/201 theo provider
+    A->>D: Save INITIATED session + owner + expiry
+    A-->>C: 201 + uploadId + short-lived PUT URL
+    C->>S: PUT bytes to staging object
+    S-->>C: 200/201 per provider
     C->>A: POST /v1/uploads/{id}/complete
-    A->>D: Chuyển sang VERIFYING có điều kiện
-    W->>S: HEAD/checksum, scan, kiểm tra dữ liệu
+    A->>D: Conditionally transition to VERIFYING
+    W->>S: HEAD/checksum, scan, inspect data
     W->>D: Commit READY + final object reference
     C->>A: GET /v1/files/{id}
-    A-->>C: Metadata hoặc link tải ngắn hạn
+    A-->>C: Metadata or short-lived download link
 ~~~
 
-Storage báo ghi thành công **chưa có nghĩa file READY**; backend vẫn phải xác minh nội dung, phiên, kích thước và bảo mật.
+Storage reporting write success **does not mean the file is READY**; the backend still must verify content, session, size, and security.
 
-## 3. Hợp đồng HTTP cho upload session
+## 3. HTTP contract for upload sessions
 
-### 3.1. Tạo phiên
+### 3.1. Creating a session
 
 ~~~http
 POST /v1/uploads HTTP/1.1
@@ -75,7 +75,7 @@ Idempotency-Key: upload-invoice-2026-118
 }
 ~~~
 
-Sau khi kiểm tra quyền, quota, loại và kích thước dự kiến, API ghi session bền vững:
+After checking permissions, quota, type, and expected size, the API persists the session durably:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -102,13 +102,13 @@ Cache-Control: no-store
 }
 ~~~
 
-**Session** tồn tại tới 11:00, **URL PUT** chỉ tới 10:15. Các mốc minh họa dùng UTC và thời hạn hiệu lực do signer/provider bảo đảm.
+The **session** lasts until 11:00, while the **PUT URL** expires at 10:15. Illustrative timestamps use UTC, and validity is enforced by the signer/provider.
 
-**_links** là quy ước JSON riêng, không phải HAL chuẩn; **complete** dùng POST theo hợp đồng. URL ký là bí mật tạm thời: không ghi query chữ ký vào log/metric.
+**_links** is a custom JSON convention, not standard HAL; **complete** uses POST per contract. Signed URLs are temporary secrets: never log signature query strings in logs/metrics.
 
-### 3.2. Truyền byte tới storage
+### 3.2. Transferring bytes to storage
 
-Client dùng **method, URL và những header được ký** chính xác như hợp đồng:
+The client uses the **exact method, URL, and signed headers** from the contract:
 
 ~~~http
 PUT /staging/opaque-key?signature=... HTTP/1.1
@@ -119,9 +119,9 @@ Content-Length: 7340032
 <binary bytes>
 ~~~
 
-Tùy nhà cung cấp, một số header (Content-Type, checksum, Content-Length hoặc điều kiện ghi) có thể nằm trong chữ ký. **Không mặc định chỉ cần đúng URL là được phép thay đổi headers**. Cũng không gửi access token ứng dụng tới host storage; chính URL đã ký và policy storage là cơ chế ủy quyền của thao tác này.
+Depending on the provider, certain headers (Content-Type, checksum, Content-Length, or write preconditions) may be part of the signature. **Never assume having the right URL lets you alter headers.** Also never send the application access token to the storage host; the signed URL and storage policy authorize this operation.
 
-### 3.3. Finalize và kiểm tra trạng thái
+### 3.3. Finalize and check status
 
 ~~~http
 POST /v1/uploads/upl-8d9/complete HTTP/1.1
@@ -141,7 +141,7 @@ Content-Type: application/json
 {"uploadId":"upl-8d9","status":"VERIFYING"}
 ~~~
 
-Server **không tin** checksum hoặc expectedSize từ client như bằng chứng nội dung đã lưu. Nó đối chiếu metadata và nội dung theo khả năng storage, tính/kiểm chứng checksum ở một ranh giới đáng tin, rồi thực hiện scan/quy tắc domain trước khi chuyển **READY**. Với S3 multipart, **ETag không phải lúc nào cũng là MD5**; không dùng ETag làm checksum SHA-256 theo suy đoán.
+The server **does not trust** client-supplied checksums or expectedSize as proof of stored content. It checks metadata and content via storage capabilities, computes/verifies checksums at a trusted boundary, and applies scans/domain rules before transitioning to **READY**. With S3 multipart, **ETag is not always MD5**; never treat ETag as a SHA-256 checksum by assumption.
 
 ~~~http
 GET /v1/uploads/upl-8d9 HTTP/1.1
@@ -156,71 +156,71 @@ Content-Type: application/json
 {"uploadId":"upl-8d9","status":"READY","fileId":"file-2a6"}
 ~~~
 
-| Thao tác | HTTP status minh họa | Ý nghĩa |
+| Operation | Illustrative HTTP status | Meaning |
 |---|---|---|
-| Tạo upload session thành công | **201 Created** + Location | Session resource đã tồn tại |
-| Hoàn tất đang kiểm tra | **202 Accepted** | Chưa công bố file |
-| Đọc trạng thái session | **200 OK** | Body chứa INITIATED/VERIFYING/READY/EXPIRED… |
-| Hủy session hợp lệ | **204 No Content** | Hủy nhận thêm dữ liệu; cleanup có thể chạy sau |
-| Session đã hết hạn | **410 Gone** hoặc 404 theo contract | Không cho complete |
-| Complete sai trạng thái | **409 Conflict** | Không làm hỏng phiên hợp lệ |
-| File vượt giới hạn | **413 Content Too Large** | Chặn tại tầng phù hợp; có thể xác định từ metadata |
-| Media type không được hỗ trợ | **415 Unsupported Media Type** hoặc lỗi validation | Phân biệt request JSON với loại file thực |
-| Rate/quota hoặc sự cố tạm | **429/503** | Có Retry-After khi phù hợp |
+| Upload session created | **201 Created** + Location | Session resource exists |
+| Finalization under verification | **202 Accepted** | File not yet published |
+| Read session status | **200 OK** | Body holds INITIATED/VERIFYING/READY/EXPIRED… |
+| Cancel valid session | **204 No Content** | Stops accepting new data; cleanup may run later |
+| Session expired | **410 Gone** or 404 per contract | Cannot complete |
+| Complete in wrong state | **409 Conflict** | Preserves valid session integrity |
+| File exceeds size limit | **413 Content Too Large** | Blocked at appropriate tier; may be caught from metadata |
+| Unsupported media type | **415 Unsupported Media Type** or validation error | Distinguishes JSON request from actual file type |
+| Rate/quota or transient issue | **429/503** | Include Retry-After where suitable |
 
-**201/202 không đồng nghĩa file đã publish**. Sau timeout, retry bằng **cùng Idempotency-Key** hoặc tra session cũ; đừng tự tạo key mới.
+**201/202 does not mean the file is published.** After a timeout, retry with the **same Idempotency-Key** or query the existing session; never invent a new key automatically.
 
-## 4. Phân quyền: hai ranh giới, hai loại bằng chứng
+## 4. Authorization: two boundaries, two types of proof
 
-**Tại Spring API**, mọi request tạo/xem/renew/complete/hủy session phải xác thực principal và kiểm tra quyền theo **tenant, chủ sở hữu, mục đích và trạng thái**. Người được thêm hóa đơn cho hợp đồng X không mặc nhiên được tải file của hợp đồng Y.
+**At the Spring API**, every create/read/renew/complete/cancel session request must authenticate the principal and check permissions by **tenant, owner, purpose, and state**. Someone authorized to attach invoices to contract X is not automatically allowed to download files from contract Y.
 
-**Tại object storage**, URL ký hoạt động như **bearer capability**: ai giữ URL còn hiệu lực có thể thực hiện thao tác đã ký trong giới hạn policy của storage, **không cần access token của ứng dụng**. Vì vậy:
+**At object storage**, signed URLs act as **bearer capabilities**: anyone holding an unexpired URL can perform the signed operation within storage policy limits **without needing the application's access token**. Therefore:
 
-- Link rò qua log, browser history, analytics, chat hoặc Referer có thể bị dùng lại.
-- ID khó đoán, URL khó đoán hay CORS **không thay thế phân quyền**.
-- Chỉ ký đúng **method, staging object key, header/điều kiện cần thiết, thời hạn ngắn**.
-- Không tạo presigned URL cho bucket public hoặc object key trực tiếp từ tên file do client cung cấp.
-- Mỗi lần cấp **link mới** phải kiểm tra lại quyền, tenant, quota và trạng thái session.
+- Links leaked via logs, browser history, analytics, chat, or Referer headers can be replayed.
+- Hard-to-guess IDs, hard-to-guess URLs, or CORS **never replace authorization**.
+- Sign only the exact **method, staging object key, required headers/conditions, and short TTL**.
+- Never generate presigned URLs against a public bucket or an object key built straight from a client filename.
+- Every time a **new link** is issued, recheck permissions, tenant, quota, and session state.
 
-Object key nên được server sinh, không chứa thông tin cá nhân, ví dụ **staging/{opaqueTenant}/{uploadId}/{attemptId}**. Tên file có thể chứa chuỗi **../../secrets.pdf**; coi đó là metadata không đáng tin, không ghép trực tiếp thành filesystem path hoặc storage key.
+Object keys should be server-generated without PII, such as **staging/{opaqueTenant}/{uploadId}/{attemptId}**. A filename can contain **../../secrets.pdf**; treat it as untrusted metadata and never join it into filesystem paths or storage keys.
 
-### 4.1. Quyền phải kiểm tra ở mỗi resource
+### 4.1. Required checks per resource
 
-| Resource/operation | Kiểm tra bắt buộc | Không được chỉ dựa vào |
+| Resource/operation | Mandatory checks | Must NOT rely solely on |
 |---|---|---|
-| POST /uploads | Principal, tenant, role, mục đích, size/quota | Tên file hoặc tenantId client tự gửi |
-| GET /uploads/{id} | Owner/tenant, quyền đọc trạng thái | Upload ID dạng UUID |
-| POST /uploads/{id}/complete | Owner/tenant, trạng thái, deadline, phiên/phiên bản | Client đã sở hữu presigned PUT |
-| POST /uploads/{id}/renew | Owner/tenant, session còn hạn, giới hạn renew | URL cũ đã hết hạn |
-| GET /files/{id} | Quyền hiện tại với tài liệu nghiệp vụ | Quyền tại lúc tạo file |
-| GET /files/{id}/download | Quyền hiện tại, trạng thái READY | ID khó đoán hoặc URL đã phát trước đó |
+| POST /uploads | Principal, tenant, role, purpose, size/quota | Client-supplied filename or tenantId |
+| GET /uploads/{id} | Owner/tenant, status read permission | UUID-formatted upload ID |
+| POST /uploads/{id}/complete | Owner/tenant, state, deadline, session/version | Client possessing presigned PUT |
+| POST /uploads/{id}/renew | Owner/tenant, unexpired session, renew limit | Old URL having expired |
+| GET /files/{id} | Current permission on business document | Permission at file creation time |
+| GET /files/{id}/download | Current permission, READY state | Hard-to-guess ID or previously issued URL |
 
-Truy vấn phải lọc **tenant_id + upload_id** và quyền trên resource nghiệp vụ. Có thể trả 404 thay 403 để che giấu sự tồn tại theo policy.
+Queries must filter by **tenant_id + upload_id** and business-resource permissions. Returning 404 instead of 403 may be used to hide existence per policy.
 
-### 4.2. Content-Type và hiển thị là dữ liệu không tin cậy
+### 4.2. Content-Type and rendering are untrusted inputs
 
-Client khai báo **Content-Type: application/pdf** không chứng minh byte là PDF. Sau upload cần xác minh cấu trúc định dạng, quét malware theo chính sách, giới hạn giải nén và có thể chuyển dạng trước khi publish. Khi download:
+Client-declared **Content-Type: application/pdf** does not prove bytes are PDF. Post-upload, verify format structure, scan for malware per policy, cap decompression, and optionally transform before publishing. On download:
 
-- Cân nhắc **Content-Disposition: attachment**; sanitize/encode tên file, không phản chiếu raw filename vào header.
-- Đặt **X-Content-Type-Options: nosniff** ở nơi trả byte khi phù hợp.
-- Chỉ dùng Content-Type của **nội dung đã xác minh**; không tin mù metadata do client khai.
-- File HTML/SVG xem trực tiếp cần origin cách ly/sandbox và CSP phù hợp để giảm XSS.
+- Consider **Content-Disposition: attachment**; sanitize/encode filenames and never echo raw filenames into headers.
+- Set **X-Content-Type-Options: nosniff** wherever bytes are served, when appropriate.
+- Use only the Content-Type of **verified content**; never blindly trust client-declared metadata.
+- Directly viewed HTML/SVG files require an isolated/sandboxed origin and proper CSP to mitigate XSS.
 
-Các header bảo vệ phải được áp dụng tại **storage hoặc proxy thực sự trả byte**, không chỉ ở API trả JSON/redirect.
+Protective headers must be applied by the **storage or proxy actually serving the bytes**, not solely by the API returning JSON or redirects.
 
-## 5. Thời hạn URL ký, gia hạn và thu hồi
+## 5. Signed URL expiration, renewal, and revocation
 
-### 5.1. URL hết hạn khác với phiên upload hết hạn
+### 5.1. URL expiration differs from upload session expiration
 
-| Thành phần | TTL minh họa | Khi hết hạn |
+| Component | Illustrative TTL | On expiration |
 |---|---|---|
-| **Presigned PUT** | 5–15 phút | Không bắt đầu request mới với link cũ theo policy storage |
-| **Upload session** | 1 giờ | Không renew/finalize; đưa vào cleanup |
-| **File READY** | Theo retention của tài liệu | Không phụ thuộc TTL của signed URL |
+| **Presigned PUT** | 5–15 minutes | Cannot start new requests with the old link per storage policy |
+| **Upload session** | 1 hour | Cannot renew/finalize; enters cleanup |
+| **READY file** | Per document retention | Independent of signed URL TTL |
 
-Hiệu lực thực tế của URL còn có thể bị giới hạn bởi **credential dùng để ký, bucket policy hoặc quy tắc provider**. Một số storage kiểm tra hạn **khi request bắt đầu**, nên truyền tệp đã bắt đầu trước lúc URL hết hạn có thể vẫn tiếp tục. Vì vậy không dùng expiry của URL làm bằng chứng rằng không còn byte đang được ghi. Dùng thời điểm UTC tuyệt đối và tính khoảng đệm do clock skew; client không thể tự kéo dài chữ ký.
+Effective URL validity can also be capped by the **signing credential, bucket policy, or provider rules**. Some storage systems check expiration **when a request begins**, meaning transfers started prior to expiry may continue running. Never use URL expiry as proof that bytes are no longer being written. Use absolute UTC timestamps with clock-skew buffer; clients cannot extend signatures themselves.
 
-### 5.2. Renew qua API đã xác thực
+### 5.2. Renewing through the authenticated API
 
 ~~~http
 POST /v1/uploads/upl-8d9/renew HTTP/1.1
@@ -231,23 +231,23 @@ Content-Type: application/json
 {}
 ~~~
 
-Server chỉ cấp URL mới nếu phiên còn **INITIATED**, còn hạn, người gọi còn quyền, và giới hạn số lần renew chưa bị vượt. URL mới chỉ cho phép thao tác trên đúng staging object/part của phiên; **không mở rộng hạn session vô hạn**. Response có thể là 200 cùng URL/expiry mới và **Cache-Control: no-store**.
+The server issues a new URL only if the session is still **INITIATED**, unexpired, the caller retains permission, and the renewal limit has not been exceeded. The new URL targets only that session's exact staging object/part and **never extends the session deadline indefinitely**. The response can be 200 with the new URL/expiry and **Cache-Control: no-store**.
 
-Việc cấp URL mới **không tự thu hồi link cũ**. Muốn vô hiệu hóa trước hạn phải dựa trên cơ chế provider-specific như thay credential hoặc policy, với phạm vi ảnh hưởng/độ trễ cần hiểu rõ. Mặc định hãy dùng **TTL ngắn, staging riêng, kiểm tra trạng thái trước publish**, và không trao quyền PUT tới final object.
+Issuing a new URL **does not automatically revoke the old link**. Early invalidation relies on provider-specific mechanisms like rotating credentials or policies, whose blast radius and propagation delay must be understood. By default, rely on **short TTLs, isolated staging, pre-publication verification**, and never granting clients PUT permission on final keys.
 
-### 5.3. Chống ghi đè khi link còn hiệu lực
+### 5.3. Preventing overwrites while links remain valid
 
-Presigned PUT thường có thể **được gửi lại**; nếu storage cho overwrite cùng key, client hoặc kẻ giữ URL có thể sửa staging **sau khi server HEAD/scan nhưng trước khi publish** (race kiểu TOCTOU). Cách bảo vệ:
+A presigned PUT can often **be replayed**; if storage permits overwriting the same key, a client or holder of a leaked URL could alter staging **after server HEAD/scan but before publication** (a TOCTOU race). Defenses:
 
-1. Cấp key riêng cho **upload attempt**, dùng điều kiện write-once nếu provider hỗ trợ.
-2. Khi finalize, xác định **object version/snapshot bất biến**, size và checksum đáng tin.
-3. Scan và copy đúng version đó vào **final key riêng không cấp quyền ghi cho client**.
-4. Commit READY chỉ khi bản final đã được kiểm chứng; file READY không tham chiếu staging mutable.
-5. Quét dọn staging độc lập, kể cả upload muộn bằng URL cũ.
+1. Issue a unique key per **upload attempt**, using write-once conditions if supported by the provider.
+2. At finalization, pin an **immutable object version/snapshot**, verified size, and trusted checksum.
+3. Scan and copy that exact version to a **separate final key without client write permissions**.
+4. Commit READY only once the final copy is verified; READY files never reference mutable staging.
+5. Clean up staging independently, including late uploads arriving via old URLs.
 
-**ETag của multipart object không được mặc định xem là MD5/SHA-256**. Hãy kiểm chứng checksum theo cơ chế provider hỗ trợ hoặc tính qua một tiến trình đáng tin, có giới hạn tài nguyên.
+**A multipart object's ETag must never be assumed to be MD5/SHA-256.** Verify checksums via provider-supported mechanisms or compute them in a trusted, resource-bounded process.
 
-### 5.4. Download sau khi kiểm tra quyền
+### 5.4. Downloading after permission checks
 
 ~~~http
 GET /v1/files/file-2a6/download HTTP/1.1
@@ -261,33 +261,33 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Đây là một phương án redirect; API cũng có thể trả URL qua JSON hoặc proxy streaming. Signed GET phải giới hạn **object/version, method và TTL**. Người đã nhận link thường có thể dùng nó tới khi hết hiệu lực, ngay cả khi quyền trong ứng dụng thay đổi sau đó. Nếu cần thu hồi tức thời hoặc kiểm tra quyền cho **mỗi Range request**, cân nhắc download qua proxy xác thực hoặc cơ chế revocation đặc thù đã kiểm chứng.
+This is a redirect approach; the API could also return the URL in JSON or proxy-stream. Signed GETs must constrain **object/version, method, and TTL**. A recipient can normally reuse a link until it expires, even if app permissions change afterward. When instant revocation or **per-Range-request** authorization is needed, consider authenticated proxy downloads or tested provider revocation mechanisms.
 
-**No-store trên 303 không lan sang response của storage**: cấu hình cache/Content-Disposition tại nơi trả byte. Download lớn có thể cần **Range/206/416**; chú ý header nào bị ràng buộc trong chữ ký.
+**`no-store` on 303 does not propagate to the storage response**: configure cache and Content-Disposition headers where bytes are served. Large downloads may need **Range/206/416**; pay attention to which headers are bound into the signature.
 
-## 6. Trạng thái bền vững và finalize an toàn
+## 6. Durable state and safe finalization
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> INITIATED: Tạo session
-    INITIATED --> VERIFYING: Complete hợp lệ
+    [*] --> INITIATED: Create session
+    INITIATED --> VERIFYING: Valid complete
     VERIFYING --> READY: Verify + scan + publish
-    VERIFYING --> REJECTED: Nội dung không đạt
-    INITIATED --> CANCELLED: Client hủy
+    VERIFYING --> REJECTED: Content failed checks
+    INITIATED --> CANCELLED: Client cancels
     INITIATED --> EXPIRED: Deadline
-    VERIFYING --> FAILED: Lỗi vĩnh viễn
+    VERIFYING --> FAILED: Permanent failure
     CANCELLED --> CLEANING
     EXPIRED --> CLEANING
     REJECTED --> CLEANING
     FAILED --> CLEANING
-    CLEANING --> CLEANED: Xóa dữ liệu tạm
+    CLEANING --> CLEANED: Delete temporary data
     READY --> [*]
     CLEANED --> [*]
 ~~~
 
-Trạng thái nằm trong **DB**, không chỉ RAM. Với direct upload, backend có thể không biết chính xác lúc PUT bắt đầu nên phiên vẫn **INITIATED** cho tới complete. Không tin một boolean **uploaded=true** do client gửi để chuyển thẳng READY.
+State lives in the **DB**, not just RAM. With direct uploads, the backend may not know precisely when PUT started, so the session stays **INITIATED** until complete. Never trust a client-supplied **uploaded=true** boolean to jump straight to READY.
 
-Metadata cơ bản:
+Core metadata:
 
 ~~~text
 uploads(
@@ -300,14 +300,14 @@ uploads(
 UNIQUE (tenant_id, purpose, idempotency_key)
 ~~~
 
-Unique constraint chống hai POST đồng thời cùng key. Khi key đã tồn tại, so **fingerprint request chuẩn hóa** (purpose, size, type, target, checksum…) trước khi trả lại cùng session; key trùng với payload khác trả 409. Scope có thể cần thêm operation/user theo yêu cầu; không mở rộng quyền truy cập bằng một key do client đoán.
+The unique constraint blocks two concurrent POSTs with the same key. When a key already exists, compare a **canonicalized request fingerprint** (purpose, size, type, target, checksum…) before returning the existing session; a matching key with a different payload returns 409. Scope may also need operation/user depending on requirements; never widen access via a client-guessed key.
 
-### 6.1. Race: complete và cleanup cùng tới lúc expiry
+### 6.1. Race: complete and cleanup arriving right at expiry
 
-Hai bước dưới phải tranh quyền qua **cập nhật có điều kiện nguyên tử**, không dùng SELECT rồi sửa rời rạc:
+These two transitions must compete via **atomic conditional updates**, never separate SELECT-then-UPDATE logic:
 
 ~~~sql
--- Complete chỉ được chuyển khi phiên còn hạn.
+-- Complete may transition only while the session is unexpired.
 UPDATE uploads
 SET status = 'VERIFYING', state_version = state_version + 1
 WHERE upload_id = :id AND tenant_id = :tenant
@@ -315,85 +315,85 @@ WHERE upload_id = :id AND tenant_id = :tenant
 ~~~
 
 ~~~sql
--- Sweeper chỉ được nhận phiên chưa finalize đã hết hạn.
+-- Sweeper may claim only unfinalized expired sessions.
 UPDATE uploads
 SET status = 'EXPIRED', state_version = state_version + 1
 WHERE upload_id = :id
   AND status = 'INITIATED' AND expires_at <= now();
 ~~~
 
-Nếu số row cập nhật bằng 0, đọc lại trạng thái và xử lý theo hợp đồng. **Không delete object trước khi giành quyền cleanup**; cũng không cho worker finalize cũ ghi READY khi phiên đã đổi sang REJECTED/CLEANING. Worker cần lease/fencing token hoặc compare-and-set trên phiên bản trạng thái.
+If affected row count is 0, re-read state and respond per contract. **Never delete objects before winning cleanup ownership**; similarly, block stale finalizer workers from marking READY after the session shifted to REJECTED/CLEANING. Workers need leases/fencing tokens or compare-and-set on state version.
 
-### 6.2. DB và storage không có transaction chung
+### 6.2. DB and storage lack a shared transaction
 
-Một quy trình publish bền vững:
+A durable publication workflow:
 
-1. Chuyển DB sang VERIFYING, ghi outbox event hoặc cho scanner phát hiện.
-2. Worker kiểm tra bản staging xác định, scan và copy vào **final key bất biến**.
-3. Commit metadata READY gồm file ID, owner/tenant, key/version và checksum; chỉ sau đó mới cấp download.
-4. Nếu copy xong nhưng DB commit lỗi, reconciliation phát hiện **final object mồ côi**; nếu DB còn VERIFYING sau crash, worker có thể tiếp tục idempotently.
+1. Transition DB to VERIFYING and write an outbox event (or let scanner poll).
+2. Worker inspects exact staging copy, scans, and copies to an **immutable final key**.
+3. Commit READY metadata including file ID, owner/tenant, key/version, and checksum; allow downloads only after this commit.
+4. If copy succeeds but DB commit fails, reconciliation detects the **orphaned final object**; if DB stays VERIFYING after a crash, the worker can resume idempotently.
 
-Do copy storage và commit DB **không atomic**, phải thiết kế checkpoint/trạng thái bền vững và cleanup cho cả hai chiều lỗi. Không giữ transaction database mở suốt quá trình stream gigabyte hoặc scan tệp.
+Because storage copies and DB commits **are not atomic**, design durable checkpoints/states and cleanup for both failure directions. Never hold DB transactions open while streaming gigabytes or scanning files.
 
-## 7. Dọn file không hoàn tất: sweeper + storage lifecycle
+## 7. Cleaning up incomplete files: sweeper + storage lifecycle
 
-Client có thể đóng tab, mất điện hoặc không bao giờ gọi complete. Job dọn rác định kỳ (*sweeper*) là một phần của thiết kế, không phải công việc thủ công sau khi ổ đĩa đầy.
+Clients close tabs, lose power, or never call complete. Periodic garbage collection (*sweeper*) is a core design component, not manual cleanup after disks fill up.
 
-**Quy trình đề xuất:**
+**Recommended process:**
 
-1. Scanner tìm session **INITIATED đã quá expires_at**; dùng compare-and-set để chuyển **EXPIRED/CLEANING** và giành lease cho một worker.
-2. Chặn renew/complete mới cho session đã bị claim. Chờ **grace period** đủ cho các PUT đã bắt đầu gần deadline, tùy SLA và đặc tính provider.
-3. Liệt kê các staging object version/part thuộc session, **abort multipart upload chưa complete**, xóa staging object theo key/version đã lưu.
-4. Ghi tiến độ cleanup bền vững; nếu provider timeout, **retry idempotent**, không đánh dấu CLEANED quá sớm.
-5. Khi xác nhận phần dữ liệu tạm đã được giải phóng theo policy, cập nhật **CLEANED**, hoàn quota reservation và giữ metadata tombstone đủ lâu để chống retry tạo lại ngoài ý muốn.
-6. Scanner độc lập quét **staging orphan** và **final object orphan** dựa trên DB/manifest để xử lý các lần crash giữa storage và DB.
+1. Scanner finds **INITIATED sessions past expires_at**; uses compare-and-set to transition to **EXPIRED/CLEANING** and acquire a worker lease.
+2. Block new renewals/completions for claimed sessions. Wait a **grace period** sufficient for PUTs started near the deadline, based on SLAs and provider behavior.
+3. List staging object versions/parts belonging to the session, **abort incomplete multipart uploads**, and delete staging objects by stored key/version.
+4. Persist cleanup progress durably; on provider timeout, **retry idempotently** rather than marking CLEANED prematurely.
+5. Once temporary data release is confirmed per policy, update to **CLEANED**, release quota reservations, and retain tombstone metadata long enough to block accidental recreation on retry.
+6. An independent scanner audits **staging orphans** and **final object orphans** against DB/manifests to catch crashes between storage and DB.
 
-Không tin rằng DELETE đã gửi đi nghĩa là object chắc chắn biến mất: lệnh có thể timeout sau khi xóa hoặc trước khi xóa. **Lặp delete cùng key/version** thường là thao tác an toàn nếu provider/hợp đồng hỗ trợ; đừng dọn key chỉ dựa trên prefix rộng khiến xóa cả file đang READY.
+Never assume sending DELETE means the object is gone: the call can time out after or before deletion. **Repeating deletes on the exact key/version** is typically safe if supported by provider/contract; never wipe keys using overly broad prefixes that could delete READY files.
 
-### 7.1. Hai biện pháp dọn rác bổ sung cho nhau
+### 7.1. Two complementary cleanup mechanisms
 
-| Cơ chế | Vai trò | Giới hạn |
+| Mechanism | Role | Limitations |
 |---|---|---|
-| **Application sweeper** | Hiểu owner, session status, quota, uploadId, lease; quyết định theo nghiệp vụ | Có thể tạm ngừng khi DB/worker lỗi |
-| **Object storage lifecycle** | Xóa staging object cũ, abort multipart upload chưa hoàn tất theo age | Không hiểu hoàn toàn các transaction/status nghiệp vụ |
-| **Reconciliation job** | So sánh manifest DB với object/part thực tế, phát hiện orphan | Cần bảo vệ quyền list/delete và quản lý chi phí scan |
+| **Application sweeper** | Understands owner, session status, quota, uploadId, leases; makes business decisions | Can pause if DB/workers go down |
+| **Object storage lifecycle** | Deletes aged staging objects, aborts incomplete multipart uploads by age | Unaware of business transactions/statuses |
+| **Reconciliation job** | Compares DB manifests with actual objects/parts to detect orphans | Must protect list/delete permissions and control scan costs |
 
-Đặt lifecycle storage **sau thời gian phiên hợp lệ + buffer/grace** để không xóa part của người đang upload. Provider có thể đo tuổi multipart từ lúc **initiate upload**, khác thời điểm refresh signed URL; cấu hình lifecycle phải xét thời gian tuyệt đối của toàn session, không chỉ TTL từng link.
+Set storage lifecycle rules **past valid session duration + grace buffer** so active uploads never lose parts. Providers may measure multipart age from **upload initiation**, which differs from signed URL refresh time; configure lifecycle against absolute total session duration, not individual link TTLs.
 
-### 7.2. Chống race giữa cleanup và client PUT muộn
+### 7.2. Preventing races between cleanup and late client PUTs
 
-Ngay cả khi sweeper đã xóa staging key, một request PUT bắt đầu trước lúc URL hết hạn có thể hoàn thành **sau khi cleanup chạy** và làm object xuất hiện lại. Không chỉ xóa một lần rồi giả định staging sạch:
+Even after the sweeper deletes a staging key, a PUT started before URL expiration can finish **after cleanup runs** and recreate the object. Do not delete once and assume staging stays clean:
 
-- **READY không được trỏ vào staging**; final key chỉ do backend kiểm soát.
-- Giữ tombstone session và **lặp sweeper/lifecycle** sau cửa sổ có thể có upload muộn.
-- Nếu provider hỗ trợ, dùng điều kiện ghi/versioning/policy để giảm khả năng ghi muộn.
-- Tách prefix staging với final, giới hạn quyền DeleteObject của cleanup worker theo prefix và identity thích hợp.
+- **READY never points into staging**; final keys are strictly backend-controlled.
+- Keep session tombstones and **re-run sweeper/lifecycle** past the late-upload window.
+- Where supported by the provider, use write conditions/versioning/policies to curb late writes.
+- Separate staging and final prefixes, and restrict cleanup worker DeleteObject permissions to the staging prefix and proper identity.
 
-Metric cần có: **orphan bytes, số multipart upload mở, tuổi job chưa hoàn tất, cleanup error/retry, quota chưa giải phóng**. Mục tiêu không chỉ là “xóa cho hết”, mà là **không xóa nhầm và dọn được sau restart**.
+Metrics to track: **orphan bytes, open multipart upload count, incomplete job age, cleanup errors/retries, unreleased quota**. The goal is not just "delete everything," but **never delete the wrong file and recover cleanly after restarts**.
 
-## 8. Multipart/resumable: phần chưa hoàn tất phải được quản lý riêng
+## 8. Multipart/resumable: incomplete parts require dedicated management
 
-Với file vài GB, provider có thể hỗ trợ multipart:
+For multi-GB files, providers may support multipart:
 
 ~~~text
 POST /v1/uploads (metadata, auth, idempotency key)
-  -> server tạo session và multipart upload ID tại storage
-  -> cấp signed URLs cho từng partNumber cụ thể
-PUT part 1, PUT part 2, ... qua storage
-POST /v1/uploads/{id}/complete (client báo parts đã gửi)
-  -> server đối chiếu part list/size/checksum
-  -> provider complete multipart; server verify/scan/publish
+  -> server creates session and storage multipart upload ID
+  -> issues signed URLs for specific partNumbers
+PUT part 1, PUT part 2, ... directly to storage
+POST /v1/uploads/{id}/complete (client reports sent parts)
+  -> server cross-checks part list/size/checksums
+  -> provider completes multipart; server verifies/scans/publishes
 ~~~
 
-**Multipart upload ID của storage** cũng cần được lưu bền vững trong metadata. Nếu client đã upload 20/30 phần rồi mất mạng, server có thể cấp lại URL cho phần thiếu sau khi kiểm tra quyền và session còn hạn. Không lập một multipart upload mới cho cùng logical session mỗi lần client refresh.
+The **storage multipart upload ID** must also be durably stored in metadata. If a client uploaded 20/30 parts before dropping offline, the server can re-sign URLs for missing parts after verifying permissions and active session state. Never create a brand-new multipart upload for the same logical session on every client refresh.
 
-Nếu client hủy giữa chừng, gọi **abort multipart upload** theo API của provider và chạy cleanup lặp theo policy. Một số provider có thể còn các phần đang upload *in-flight* khi abort, nên dọn lại/lifecycle là lớp bảo vệ bổ sung. **Part ETag** thường có vai trò trong complete multipart nhưng không thay cho checksum toàn file có ý nghĩa bảo mật.
+If the client cancels mid-way, invoke the provider's **abort multipart upload** API and run repeated cleanup per policy. Some providers may leave *in-flight* parts running during abort, making re-sweeps/lifecycle essential. **Part ETags** are typically needed for completing multipart, yet do not replace security-meaningful whole-file checksums.
 
-Không nhận tin tuyệt đối vào danh sách parts từ client: server kiểm tra **part number, checksum, thứ tự, tổng size, tính đầy đủ và trạng thái session** trước khi gọi complete. Quy trình provider complete có thể timeout sau khi đã ghép object; hãy **HEAD/query trạng thái** để đối soát trước khi tạo thêm một upload khác.
+Never trust the client's part list unconditionally: the server verifies **part numbers, checksums, ordering, total size, completeness, and session status** before calling complete. Provider completion can time out after assembling the object; **HEAD/query status** to reconcile before starting another upload.
 
-## 9. Java/Spring Boot: API quản lý phiên, không truyền toàn bộ byte
+## 9. Java/Spring Boot: session management API without transferring all bytes
 
-Ví dụ dùng **Spring Boot 3 / Java 17**, với interface độc lập provider. Controller thể hiện HTTP contract; transaction, storage signer, scanner, lease và authorization phải được hiện thực ở tầng service.
+Example using **Spring Boot 3 / Java 17** with provider-independent interfaces. The controller defines the HTTP contract; transactions, storage signing, scanning, leases, and authorization must be implemented in the service layer.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -498,52 +498,52 @@ class UploadController {
 }
 ~~~
 
-**Các điều kiện mà UploadWorkflow phải thực hiện:**
+**Conditions UploadWorkflow must enforce:**
 
-- **create:** kiểm tra quyền/quota; fingerprint payload, UNIQUE key và DB transaction. Retry cùng key/payload trả **cùng uploadId**. Controller minh họa luôn trả 201, kể cả replay; API cũng có thể trả 200 nếu hợp đồng quy định.
-- **get/renew/complete/cancel:** lấy tenant từ Authentication, truy vấn trong scope quyền; không cấp URL mới cho session READY/CANCELLED/EXPIRED.
-- **complete:** dùng compare-and-set; verify/scan/publish bất đồng bộ; lặp request không tạo một file READY thứ hai.
-- **issueSignedDownload:** kiểm tra quyền hiện tại, trạng thái READY, object/version, TTL; không log URL chứa chữ ký.
-- **Worker:** transaction DB ngắn; storage copy/scan được checkpoint riêng, có retry và khôi phục khi crash.
+- **create:** check permissions/quota; payload fingerprint, UNIQUE key, and DB transaction. Retries with same key/payload return **same uploadId**. The illustrative controller always returns 201 even on replay; APIs may return 200 if specified by contract.
+- **get/renew/complete/cancel:** extract tenant from Authentication, query within authorized scope; never issue new URLs for READY/CANCELLED/EXPIRED sessions.
+- **complete:** use compare-and-set; verify/scan/publish asynchronously; duplicate requests never create a second READY file.
+- **issueSignedDownload:** check current permissions, READY state, object/version, TTL; never log signed URLs.
+- **Worker:** short DB transactions; storage copies/scans checkpointed separately, with retries and crash recovery.
 
-Đây là mẫu code, **chưa chạy độc lập**: cần implementation service, DB, storage SDK, Spring Security/Validation và error handler. Một REST API production nên trả lỗi theo **Problem Details** với mã ứng dụng ổn định. Nếu chọn truyền file qua Spring bằng **MultipartFile**, phải giới hạn kích thước, timeout và sử dụng streaming, không đọc toàn bộ file lớn vào heap.
+This is a code template, **not standalone runnable**: it needs service implementations, DB, storage SDK, Spring Security/Validation, and error handlers. Production REST APIs should return **Problem Details** with stable application codes. If transferring files via Spring **MultipartFile**, enforce size limits, timeouts, and streaming—never load large files into the heap.
 
-## 10. Ma trận kiểm thử và fault injection
+## 10. Test matrix and fault injection
 
-| Tình huống | Bằng chứng PASS |
+| Scenario | Passing evidence |
 |---|---|
-| Hai POST cùng key/payload đồng thời | Chỉ một session/quota reservation |
-| Key cũ, payload khác | 409, session cũ không đổi |
-| Tenant B đoán uploadId/fileId của A | Không đọc, renew, complete hoặc tải được |
-| Lộ presigned PUT trong thời gian còn hạn | Chỉ ghi được staging key/method đã ký, không đọc final |
-| Signed URL hết hạn | Không tạo PUT mới; renew chỉ qua API đã xác thực |
-| PUT cuối đến sau cancel/expiry | Không được publish; sweeper dọn được object muộn |
-| Complete và sweeper chạy đồng thời | Chỉ một state transition thắng |
-| Worker crash sau copy trước commit READY | Reconcile không publish sai hoặc bỏ lại final orphan |
-| Multipart chưa complete, storage/broker restart | Resume/abort đúng upload ID, part orphan được dọn |
-| Tệp giả PDF/chứa malware hoặc size lệch | REJECTED, không có download READY |
-| Quyền bị thu hồi sau khi cấp signed GET | API không cấp link mới; link cũ chỉ sống trong TTL đã công bố |
-| Cleanup timeout hoặc gọi hai lần | Có thể retry, không xóa nhầm file READY, giải phóng quota |
+| Two concurrent POSTs with same key/payload | Only one session/quota reservation |
+| Existing key, differing payload | 409, original session untouched |
+| Tenant B guesses Tenant A's uploadId/fileId | Cannot read, renew, complete, or download |
+| Presigned PUT leaked while still valid | Writes only to signed staging key/method, cannot read final |
+| Signed URL expired | No new PUT accepted; renew works only through authenticated API |
+| Late PUT arrives after cancel/expiry | Never published; sweeper cleans up late object |
+| Complete and sweeper race simultaneously | Only one state transition wins |
+| Worker crashes after copy before READY commit | Reconciliation neither mis-publishes nor leaves final orphan |
+| Incomplete multipart, storage/broker restarts | Resumes/aborts exact upload ID; orphan parts cleaned |
+| Spoofed PDF / malware / size mismatch | REJECTED, no READY download |
+| Permissions revoked after signed GET issued | API issues no new links; old link lives only within published TTL |
+| Cleanup times out or runs twice | Safely retried, never deletes READY files, releases quota |
 
-Kiểm thử Spring MockMvc xác minh status/Location/ủy quyền; nhưng **không chứng minh** crash recovery nếu chưa dùng storage giả lập có fault injection hoặc môi trường staging thực. Đặc biệt phải cắt kết nối **sau khi PUT thành công** và cho worker chết **giữa copy và DB commit**.
+Spring MockMvc tests verify status/Location/authorization, yet **cannot prove crash recovery** without a fault-injecting storage stub or real staging environment. Specifically drop connections **after PUT succeeds** and crash workers **between copy and DB commit**.
 
-## 11. Bài tập thực hành
+## 11. Practical exercise
 
-Một hệ thống lưu hồ sơ tuyển dụng nhận tệp tối đa **5 GB**, có **300 phiên upload đồng thời**. Phiên tồn tại 2 giờ, link PUT sống 10 phút, file chỉ được tải khi quét xong. Một client mất mạng ở part 8/12 và có thể retry sau khi ứng dụng restart.
+A recruiting system accepts applicant files up to **5 GB**, supporting **300 concurrent upload sessions**. Sessions last 2 hours, PUT links live 10 minutes, and files become downloadable only after scanning. A client loses connectivity at part 8/12 and may retry after an app restart.
 
-Hãy thiết kế **(1)** hợp đồng POST/GET/renew/complete/download; **(2)** bảng trạng thái và unique key chống trùng; **(3)** permission theo user/tenant; **(4)** lease cleanup và storage lifecycle; **(5)** quy trình scan/publish không bị overwrite; **(6)** sáu test lỗi quan trọng.
+Design: **(1)** POST/GET/renew/complete/download contract; **(2)** state table and unique key preventing duplicates; **(3)** per-user/tenant permissions; **(4)** cleanup leases and storage lifecycle; **(5)** overwrite-proof scan/publish pipeline; **(6)** six critical failure tests.
 
-**Gợi ý:** giữ multipartUploadId và danh sách part/checksum trong nguồn bền vững, ký lại URL cho part thiếu khi session còn hạn, không dùng signed URL làm bằng chứng quyền sở hữu. Tại complete, kiểm chứng snapshot rồi chuyển VERIFYING; chỉ READY sau scan. Sweeper đánh dấu hết hạn bằng compare-and-set trước khi abort part; thêm lifecycle phòng orphan.
+**Hint:** persist multipartUploadId and part/checksum lists durably, re-sign URLs for missing parts while the session is valid, and never treat a signed URL as proof of ownership. At complete, verify the snapshot before moving to VERIFYING; mark READY only after scanning. The sweeper marks expired via compare-and-set before aborting parts; add lifecycle rules to catch orphans.
 
-## 12. Checklist và tham khảo
+## 12. Checklist and references
 
-- [ ] Auth/tenant/owner được kiểm tra ở mọi metadata operation và trước khi phát link.
-- [ ] Signed URL giới hạn method/key/TTL; staging tách final; không log chữ ký.
-- [ ] Finalize xác minh size/checksum/scan trên object version ổn định.
-- [ ] Session, multipart ID, lease, quota và kết quả được lưu bền vững.
-- [ ] Complete/cleanup cạnh tranh nguyên tử; có sweeper, lifecycle và reconciliation.
-- [ ] Có test cross-tenant, expired link, race, restart và upload muộn.
+- [ ] Auth/tenant/owner checked on every metadata operation and before issuing links.
+- [ ] Signed URLs scoped by method/key/TTL; staging separated from final; never log signatures.
+- [ ] Finalize verifies size/checksum/scan on a stable object version.
+- [ ] Session, multipart ID, lease, quota, and outcomes stored durably.
+- [ ] Competing complete/cleanup operations are atomic; sweeper, lifecycle, and reconciliation exist.
+- [ ] Tests cover cross-tenant access, expired links, races, restarts, and late uploads.
 
-Tham khảo: **RFC 9110 HTTP Semantics** (201/202/303, Range), https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **OWASP File Upload Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html; **Spring MVC Multipart**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html; tài liệu ký URL và abort multipart của **provider object storage đang sử dụng**.
+References: **RFC 9110 HTTP Semantics** (201/202/303, Range), https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **OWASP File Upload Cheat Sheet**, https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html; **Spring MVC Multipart**, https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html; and URL-signing and multipart-abort documentation of the **object storage provider in use**.
 
-**Kết luận:** signed URL không đủ để bảo vệ file lớn. Cần kiểm tra quyền trước khi cấp link, tách TTL của link và session, verify trước publish, dọn upload dang dở sau crash. **Quyền, trạng thái bền vững và cleanup chống race** quyết định tính đúng của REST API quản lý tệp.
+**Conclusion:** signed URLs alone are not enough to protect large files. Enforce authorization before issuing links, separate link TTL from session TTL, verify before publishing, and clean up incomplete uploads after crashes. **Authorization, durable state, and race-safe cleanup** determine the correctness of a file-management REST API.

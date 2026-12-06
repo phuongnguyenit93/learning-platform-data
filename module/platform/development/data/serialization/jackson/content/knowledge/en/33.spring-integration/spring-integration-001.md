@@ -1,28 +1,28 @@
-# Phân biệt mapper tự tạo và mapper do ứng dụng Spring quản lý
+# Distinguishing Self-Created Mappers from Spring-Managed Mappers
 
-Trong ứng dụng Spring, Jackson thường được dùng ở nhiều nơi: controller đọc request JSON, converter ghi response, service đọc message, job nạp file cấu hình và code nghiệp vụ chuyển đổi object. Vì vậy, lựa chọn ObjectMapper không chỉ ảnh hưởng đến một lời gọi readValue() hay writeValueAsString(); nó còn quyết định các thành phần trong ứng dụng có cùng hiểu một hợp đồng JSON hay không.
+In a Spring application, Jackson is often used in many places: controllers reading JSON requests, converters writing responses, services reading messages, jobs loading configuration files, and business code converting objects. Therefore, the choice of `ObjectMapper` does not affect only a single `readValue()` or `writeValueAsString()` call; it also determines whether components across the application share the same understanding of a JSON contract.
 
-Một mapper được tạo bằng new ObjectMapper() có cấu hình mặc định của Jackson và những gì code tự đăng ký trực tiếp lên instance đó. Mapper do Spring Boot cấu hình thường được tạo từ cơ chế auto-configuration và builder của Spring, có thể nhận các property, Module bean, customizer và thiết lập mà ứng dụng đã khai báo. Nếu tự tạo mapper trong service hoặc controller, code có thể vô tình bỏ qua những thiết lập đang được dùng ở tầng HTTP.
+A mapper created with `new ObjectMapper()` has Jackson's default configuration plus whatever the code directly registers on that instance. A mapper configured by Spring Boot is typically created from Spring's auto-configuration and builder, and can receive properties, `Module` beans, customizers, and settings declared by the application. If you create a mapper manually inside a service or controller, your code may inadvertently bypass settings that are being applied at the HTTP layer.
 
-**Nguyên tắc thực hành là tái sử dụng mapper do ứng dụng Spring cung cấp cho các luồng cần cùng chính sách serialization; tùy chỉnh mapper đó tại điểm cấu hình của Spring.** Chỉ tạo mapper riêng khi có một ranh giới dữ liệu thực sự cần chính sách khác, chẳng hạn YAML thay JSON, một định dạng legacy hoặc một nguồn dữ liệu có trust boundary riêng. Khi đó, hãy đặt tên bean rõ ràng, cấu hình đầy đủ và inject bằng qualifier.
+**The practical principle is to reuse the mapper provided by the Spring application for flows that require the same serialization policy; customize that mapper at Spring's configuration point.** Only create a separate mapper when there is a real data boundary that requires a different policy—such as YAML instead of JSON, a legacy format, or a data source with its own trust boundary. In that case, give the bean a clear name, configure it completely, and inject it using a qualifier.
 
-Bài học này sử dụng ví dụ Spring Boot 3 với Jackson 2 để minh họa các API quen thuộc như ObjectMapper, Jackson2ObjectMapperBuilderCustomizer và MappingJackson2HttpMessageConverter. Tên lớp và cách tích hợp có thể thay đổi ở các major version mới, đặc biệt khi dự án chuyển sang Jackson 3; luôn đối chiếu với dependency và framework version thực tế của dự án.
+This lesson uses Spring Boot 3 with Jackson 2 in its examples to illustrate familiar APIs such as `ObjectMapper`, `Jackson2ObjectMapperBuilderCustomizer`, and `MappingJackson2HttpMessageConverter`. Class names and integration mechanisms may change in newer major versions, especially when a project migrates to Jackson 3; always verify against your project's actual dependencies and framework version.
 
-## 1. ObjectMapper là gì trong ứng dụng Spring?
+## 1. What Is ObjectMapper in a Spring Application?
 
-ObjectMapper là trung tâm databinding của Jackson. Nó phối hợp các thành phần để đọc JSON thành object Java và ghi object Java thành JSON. Cấu hình của mapper có thể bao gồm:
+`ObjectMapper` is the center of Jackson databinding. It coordinates the components that read JSON into Java objects and write Java objects to JSON. A mapper's configuration can include:
 
-- Module cho các kiểu dữ liệu bổ sung như java.time, Optional hoặc kiểu từ thư viện khác.
-- SerializationFeature và DeserializationFeature.
-- Naming strategy, visibility và inclusion policy.
-- Mix-in annotation và subtype registry.
-- Custom serializer, deserializer, key serializer và key deserializer.
-- Coercion rules, null handling và parser/generator configuration.
-- Các cache serializer/deserializer và metadata đã phân giải.
+- Modules for additional data types such as `java.time`, `Optional`, or types from other libraries.
+- `SerializationFeature` and `DeserializationFeature`.
+- Naming strategy, visibility, and inclusion policy.
+- Mix-in annotations and subtype registry.
+- Custom serializers, deserializers, key serializers, and key deserializers.
+- Coercion rules, null handling, and parser/generator configuration.
+- Serializer/deserializer caches and resolved metadata.
 
-Một ứng dụng Spring thường có một hoặc nhiều mapper với chính sách xác định. Spring quản lý vòng đời bean; Jackson cung cấp hành vi đọc/ghi và quy tắc thread-safety của mapper. Hai trách nhiệm này cần được phân biệt: Spring tạo và inject instance; Jackson quyết định cách instance xử lý dữ liệu.
+A Spring application usually has one or more mappers with well-defined policies. Spring manages the bean lifecycle; Jackson provides reading/writing behavior and mapper thread-safety rules. These two responsibilities should be kept distinct: Spring creates and injects the instance; Jackson decides how the instance processes data.
 
-Ví dụ một service nhận mapper qua constructor:
+Example of a service receiving a mapper via constructor injection:
 
 ~~~java
 @Service
@@ -39,30 +39,30 @@ public class OrderJsonService {
 }
 ~~~
 
-Service không cần tự quyết định module, naming strategy hay feature. Nó dùng chính sách do composition root của ứng dụng cung cấp.
+The service does not need to decide modules, naming strategies, or features itself. It uses the policy provided by the application's composition root.
 
-## 2. Mapper tự tạo bằng new ObjectMapper()
+## 2. Self-Created Mapper with new ObjectMapper()
 
-Đây là một cách tạo mapper độc lập:
+Here is one way to create an independent mapper:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 ~~~
 
-Instance này được tạo trực tiếp từ Jackson. Nó không tự động trở thành bean trong Spring ApplicationContext và không tự nhận mọi cấu hình mà Spring Boot đang áp dụng cho mapper của ứng dụng.
+This instance is created directly from Jackson. It does not automatically become a bean in the Spring `ApplicationContext` and does not automatically receive all configurations that Spring Boot applies to the application's mapper.
 
-Nếu code cần hỗ trợ java.time, có thể đăng ký module:
+If the code needs `java.time` support, you can register the module:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper()
         .registerModule(new JavaTimeModule());
 ~~~
 
-Nếu cần naming strategy, inclusion policy hoặc custom serializer, code cũng phải tự cấu hình chúng trên instance này. Khi ứng dụng thêm module hoặc thay đổi policy ở cấu hình Spring, mapper được tạo thủ công trong service không tự cập nhật theo.
+If naming strategies, inclusion policies, or custom serializers are needed, the code must also configure them on this instance manually. When the application adds a module or changes a policy in Spring configuration, a manually created mapper inside a service does not update automatically.
 
-Mapper tự tạo không phải lúc nào cũng sai. Nó phù hợp khi cần một codec độc lập, một tool nhỏ không chạy trong Spring, một mapper chuyên biệt cho định dạng khác hoặc một chính sách serialization tách biệt có chủ ý. Vấn đề xuất hiện khi mapper riêng được tạo vô tình trong một luồng vốn phải tuân theo cấu hình chung của ứng dụng.
+A self-created mapper is not always wrong. It is appropriate when you need a standalone codec, a small tool not running inside Spring, a specialized mapper for a different format, or an intentionally isolated serialization policy. Problems arise when a separate mapper is created accidentally in a flow that is supposed to follow the application's shared configuration.
 
-### 2.1. Anti-pattern: tạo mapper trong mỗi method
+### 2.1. Anti-pattern: creating a mapper in every method
 
 ~~~java
 @Service
@@ -74,9 +74,9 @@ public class OrderJsonService {
 }
 ~~~
 
-Mỗi lần gọi, method lại tạo mapper mới. Điều này lặp chi phí khởi tạo, không tận dụng cache của instance dùng chung và làm cấu hình khó đồng nhất. Nếu một endpoint khác dùng mapper do Spring quản lý, hai đường xử lý có thể cho kết quả khác nhau với cùng JSON.
+On every call, the method creates a new mapper. This repeats initialization cost, fails to leverage the caches of a shared instance, and makes configuration hard to keep consistent. If another endpoint uses the Spring-managed mapper, the two processing paths can produce different results for the same JSON.
 
-### 2.2. Mapper static tự tạo cũng có thể gây lệch cấu hình
+### 2.2. A self-created static mapper can also cause configuration drift
 
 ~~~java
 public final class JsonUtils {
@@ -91,29 +91,29 @@ public final class JsonUtils {
 }
 ~~~
 
-Cách này tránh tạo mapper mỗi lần, nhưng vẫn tạo một mapper ngoài Spring. Nó có thể bỏ qua customizer, module bean và property mà ứng dụng đã cấu hình. Static mapper còn khó thay thế trong test và khó phân biệt chính sách cho từng trust boundary.
+This avoids creating a mapper on every call, yet still creates a mapper outside Spring. It can miss customizers, module beans, and properties configured by the application. A static mapper is also hard to replace in tests and makes it difficult to separate policies across trust boundaries.
 
-Nếu helper cần dùng cấu hình ứng dụng, hãy biến nó thành component nhận ObjectMapper qua constructor hoặc nhận ObjectWriter đã cấu hình. Không nên dùng static mapper mặc định chỉ vì tiện gọi.
+If a helper needs to use the application configuration, turn it into a component that receives `ObjectMapper` via constructor or receives a configured `ObjectWriter`. Do not use a default static mapper merely for call-site convenience.
 
-## 3. Mapper do Spring Boot quản lý được hình thành như thế nào?
+## 3. How Is a Spring Boot-Managed Mapper Formed?
 
-Khi các dependency Jackson phù hợp có trên classpath, Spring Boot có thể auto-configure Jackson integration. Trong các ứng dụng Spring Boot 3/Jackson 2 thông dụng, cơ chế này thường tạo ObjectMapper từ Jackson2ObjectMapperBuilder và cung cấp nó dưới dạng bean trong ApplicationContext.
+When the appropriate Jackson dependencies are on the classpath, Spring Boot can auto-configure Jackson integration. In typical Spring Boot 3 / Jackson 2 applications, this mechanism usually builds an `ObjectMapper` from `Jackson2ObjectMapperBuilder` and exposes it as a bean in the `ApplicationContext`.
 
-Quá trình cấu hình có thể kết hợp:
+The configuration process can combine:
 
-- Các property thuộc nhóm spring.jackson.*.
-- Module bean trong ApplicationContext.
-- Jackson2ObjectMapperBuilderCustomizer.
-- Các cấu hình và auto-configuration do framework cung cấp.
-- Điều kiện auto-configuration, chẳng hạn việc ứng dụng đã khai báo bean tương ứng hay chưa.
+- Properties under `spring.jackson.*`.
+- `Module` beans in the `ApplicationContext`.
+- `Jackson2ObjectMapperBuilderCustomizer`.
+- Framework-provided configurations and auto-configuration.
+- Auto-configuration conditions, such as whether the application has already declared a corresponding bean.
 
-Nhờ đó, mapper được inject vào service có thể dùng cùng module và policy đã được thiết lập cho ứng dụng. Trong Spring Boot, bean mặc định thường có scope singleton, nghĩa là các consumer nhận cùng một instance trừ khi ứng dụng định nghĩa thêm mapper hoặc qualifier khác.
+As a result, a mapper injected into a service can use the same modules and policies established for the application. In Spring Boot, the default bean usually has singleton scope, meaning consumers receive the same instance unless the application defines additional mappers or qualifiers.
 
-Không nên giả định mọi phiên bản Spring đều tạo mapper theo cùng một chi tiết nội bộ. Hãy xem cấu hình auto-configuration của đúng phiên bản dự án nếu cần biết chính xác bean nào được tạo và converter nào đang dùng instance nào.
+Do not assume every Spring version creates the mapper with the exact same internal details. Check the auto-configuration of your project's exact version if you need to know precisely which beans are created and which instance each converter uses.
 
-## 4. Inject mapper do Spring quản lý
+## 4. Injecting the Spring-Managed Mapper
 
-Cách thông thường là constructor injection:
+The standard approach is constructor injection:
 
 ~~~java
 @Service
@@ -134,21 +134,21 @@ public class CustomerJsonService {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-1. Service dùng mapper đã được cấu hình tại một điểm tập trung.
-2. Dependency thể hiện rõ trong constructor, dễ kiểm thử và thay thế.
-3. Không lặp module registration ở từng class.
-4. Có thể kiểm soát mapper bằng Spring profile hoặc cấu hình ứng dụng.
-5. Cùng một chính sách có thể được tái sử dụng bởi nhiều service.
+1. The service uses a mapper configured in a single centralized place.
+2. The dependency is explicit in the constructor, making it easy to test and substitute.
+3. No repeated module registration across individual classes.
+4. The mapper can be controlled via Spring profiles or application configuration.
+5. The same policy can be reused across multiple services.
 
-Nếu chỉ cần một mapper chính, injection theo type thường đủ. Nếu có nhiều ObjectMapper bean, cần dùng @Qualifier để tránh Spring không biết phải inject instance nào.
+If only one primary mapper is needed, injection by type is usually sufficient. If there are multiple `ObjectMapper` beans, use `@Qualifier` so Spring knows unambiguously which instance to inject.
 
-## 5. Mapper được Spring quản lý không có nghĩa được phép thay đổi mãi mãi
+## 5. A Spring-Managed Mapper Does Not Mean Mutable Forever
 
-ObjectMapper của Jackson được thiết kế để dùng đồng thời từ nhiều thread khi cấu hình đã hoàn tất trước khi bắt đầu đọc/ghi. Spring singleton bean giúp chia sẻ instance, nhưng không tự làm cho việc sửa cấu hình sau startup trở nên an toàn.
+Jackson's `ObjectMapper` is designed for concurrent use across multiple threads once configuration is complete before reading or writing begins. A Spring singleton bean shares the instance, but it does not automatically make post-startup configuration changes safe.
 
-Không nên làm:
+Do not do this:
 
 ~~~java
 @Service
@@ -168,9 +168,9 @@ public class ExportService {
 }
 ~~~
 
-Nếu hai request chạy đồng thời, một request có thể quan sát feature mà request kia vừa bật hoặc tắt. Output sẽ phụ thuộc thời điểm thực thi.
+If two requests run concurrently, one request can observe the feature that the other request just enabled or disabled. The output will depend on execution timing.
 
-Hãy cấu hình mapper ở giai đoạn khởi động. Với một biến thể theo thao tác, dùng ObjectWriter hoặc ObjectReader:
+Configure the mapper during startup. For a per-operation variation, use `ObjectWriter` or `ObjectReader`:
 
 ~~~java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
@@ -180,13 +180,13 @@ String pretty = prettyWriter.writeValueAsString(value);
 String compact = compactWriter.writeValueAsString(value);
 ~~~
 
-Reader/writer giữ cấu hình riêng mà không sửa mapper singleton. Custom serializer/deserializer cũng phải an toàn đồng thời; việc mapper thread-safe không tự làm component tùy biến có state mutable trở nên thread-safe.
+Readers and writers hold their own configuration without mutating the singleton mapper. Custom serializers and deserializers must also be concurrency-safe; a thread-safe mapper does not automatically make a custom component with mutable state thread-safe.
 
-## 6. Tùy chỉnh mapper Spring Boot bằng property
+## 6. Customizing the Spring Boot Mapper with Properties
 
-Với những thiết lập phổ biến, nên ưu tiên property cấu hình của Spring Boot thay vì tự tạo mapper mới.
+For common settings, prefer Spring Boot configuration properties instead of creating a new mapper.
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -199,9 +199,9 @@ spring:
     default-property-inclusion: non_null
 ~~~
 
-Tên property và các feature được hỗ trợ phụ thuộc Spring Boot version. Hãy kiểm tra metadata/configuration reference của phiên bản dự án trước khi dùng một key cụ thể.
+Exact property names and supported features depend on the Spring Boot version. Check the configuration metadata/reference for your project's version before using a specific key.
 
-Các property phù hợp cho cấu hình đơn giản, khai báo và dễ thay đổi theo profile:
+Properties are well-suited for simple, declarative configuration that is easy to vary by profile:
 
 ~~~yaml
 # application-dev.yml
@@ -219,11 +219,11 @@ spring:
       indent-output: false
 ~~~
 
-Cấu hình theo profile giúp phân biệt môi trường mà không cần service tự bật/tắt feature trên mapper dùng chung. Không đưa các giá trị do request gửi trực tiếp vào property cấu hình toàn cục.
+Profile-based configuration distinguishes environments without requiring services to toggle features on a shared mapper. Never feed values sent directly by a request into global configuration properties.
 
-## 7. Tùy chỉnh bằng Jackson2ObjectMapperBuilderCustomizer
+## 7. Customizing with Jackson2ObjectMapperBuilderCustomizer
 
-Khi property không đủ diễn đạt hoặc cần cấu hình nâng cao, Spring Boot 3/Jackson 2 hỗ trợ customizer cho Jackson2ObjectMapperBuilder.
+When properties are not expressive enough or advanced configuration is needed, Spring Boot 3 / Jackson 2 supports customizers for `Jackson2ObjectMapperBuilder`.
 
 ~~~java
 @Configuration
@@ -244,17 +244,17 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Customizer bổ sung cấu hình vào builder do Spring Boot quản lý. Cách này thường phù hợp hơn với việc khai báo một ObjectMapper hoàn toàn mới chỉ để đổi một feature, vì ứng dụng vẫn đi theo cơ chế cấu hình chung của framework.
+A customizer adds configuration to the builder managed by Spring Boot. This is usually preferable to declaring a completely new `ObjectMapper` just to change one feature, because the application still follows the framework's standard configuration mechanism.
 
-Có thể đăng ký nhiều customizer, nhưng nên giữ chúng có mục đích rõ ràng và tránh cấu hình chồng chéo. Nếu hai customizer bật và tắt cùng một feature, kết quả có thể phụ thuộc thứ tự áp dụng. Tập trung policy liên quan vào một nơi hoặc đặt thứ tự rõ ràng khi thật sự cần.
+Multiple customizers can be registered, but keep them clearly scoped and avoid overlapping configurations. If two customizers enable and disable the same feature, the result may depend on application order. Centralize related policies in one place or specify an explicit order when genuinely needed.
 
-API customizer trong ví dụ thuộc hệ sinh thái Jackson 2. Khi dự án chuyển sang Spring Boot/Jackson major version khác, tên lớp và cơ chế tích hợp có thể đổi; không sao chép import từ dự án cũ mà không kiểm tra dependency hiện tại.
+The customizer API in this example belongs to the Jackson 2 ecosystem. When a project moves to another Spring Boot/Jackson major version, class names and integration mechanisms may change; do not copy imports from an older project without checking current dependencies.
 
-## 8. Đăng ký Module bean thay vì đăng ký lặp trong từng service
+## 8. Registering Module Beans Instead of Registering Repeatedly per Service
 
-Jackson module mở rộng khả năng serialization/deserialization cho kiểu dữ liệu. Với Spring Boot, có thể khai báo module như một bean để framework tích hợp vào quá trình cấu hình mapper theo phiên bản hỗ trợ.
+A Jackson module extends serialization/deserialization capabilities for data types. With Spring Boot, you can declare a module as a bean so the framework integrates it into the mapper configuration process according to the supported version.
 
-Ví dụ một SimpleModule chứa serializer tùy biến:
+Example of a `SimpleModule` containing a custom serializer:
 
 ~~~java
 @Configuration
@@ -276,21 +276,21 @@ public class CustomJacksonModuleConfiguration {
 }
 ~~~
 
-Các class MoneySerializer và MoneyDeserializer là implementation của ứng dụng. Bean Module được Spring quản lý và có thể được builder/auto-configuration tích hợp vào mapper theo cơ chế của Spring Boot version đang dùng.
+The `MoneySerializer` and `MoneyDeserializer` classes are application implementations. The `Module` bean is managed by Spring and can be integrated into the mapper by the builder/auto-configuration according to the Spring Boot version in use.
 
-Không gọi registerModule() trên mapper ở mỗi request. Không đăng ký cùng module ở nhiều nơi nếu không hiểu thứ tự và hành vi duplicate registration. Hãy xác định một điểm sở hữu module và kiểm thử mapper sau khi ApplicationContext khởi tạo.
+Do not call `registerModule()` on a mapper per request. Do not register the same module in multiple places unless you understand the ordering and duplicate registration behavior. Establish a single owner for the module and test the mapper after the `ApplicationContext` initializes.
 
-### 8.1. Module bean có thể ảnh hưởng nhiều mapper
+### 8.1. A Module bean can affect multiple mappers
 
-Trong một số cấu hình Spring Boot, Module bean được áp dụng cho các mapper được tạo từ builder chung. Nếu ứng dụng có nhiều mapper với chính sách khác nhau, cần xem rõ phạm vi module nào được áp dụng. Một module tùy biến dành cho API công khai có thể không phù hợp với mapper import legacy hoặc YAML.
+In some Spring Boot configurations, `Module` beans are applied to mappers built from the shared builder. If the application has multiple mappers with different policies, inspect which mappers receive which modules. A custom module meant for a public API might not be suitable for a legacy import mapper or YAML mapper.
 
-Khi cần giới hạn phạm vi, có thể tạo mapper chuyên biệt và đăng ký module một cách tường minh trên mapper đó. Hãy dùng qualifier để consumer không vô tình nhận nhầm mapper.
+When you need to restrict scope, create a dedicated mapper and register the module explicitly on that mapper. Use qualifiers so consumers do not accidentally receive the wrong mapper.
 
-## 9. Phân biệt ObjectMapper bean với Jackson message converter
+## 9. Distinguishing the ObjectMapper Bean from the Jackson Message Converter
 
-Trong Spring MVC, HTTP request/response JSON thường đi qua HttpMessageConverter. Với Jackson 2, converter phổ biến là MappingJackson2HttpMessageConverter. Converter sử dụng ObjectMapper để đọc body thành DTO và ghi DTO thành response body.
+In Spring MVC, JSON HTTP requests/responses usually pass through an `HttpMessageConverter`. With Jackson 2, the common converter is `MappingJackson2HttpMessageConverter`. The converter uses an `ObjectMapper` to read the request body into a DTO and write a DTO into the response body.
 
-Luồng đơn giản:
+Simple flow:
 
 ~~~text
 HTTP request JSON
@@ -302,7 +302,7 @@ DispatcherServlet / Spring MVC
 MappingJackson2HttpMessageConverter
        |
        v
-ObjectMapper của converter
+Converter's ObjectMapper
        |
        v
 Request DTO
@@ -311,17 +311,17 @@ Request DTO
 Controller / Service
 ~~~
 
-Chiều response đi ngược lại qua converter để serialize object thành JSON.
+On the response path, the flow reverses through the converter to serialize the object to JSON.
 
-Điểm quan trọng: mapper được inject vào một service và mapper đang được HTTP converter dùng không tự động là cùng instance trong mọi cấu hình tùy biến. Spring Boot thường cấu hình các thành phần này thông qua builder/auto-configuration, nhưng nếu ứng dụng khai báo converter hoặc mapper bean riêng, cần kiểm tra converter thực tế đang dùng instance nào.
+Important point: the mapper injected into a service and the mapper used by the HTTP converter are not automatically the same instance in every custom configuration. Spring Boot usually configures these components via builder/auto-configuration, but if the application declares custom converters or mapper beans, verify which instance the converter actually uses.
 
-Không nên chỉ test service với mapper inject rồi kết luận endpoint HTTP có cùng JSON behavior. Nếu contract được phục vụ qua MVC, hãy kiểm thử qua MockMvc hoặc integration test để xác nhận message converter thực tế.
+Do not test only the service with an injected mapper and conclude that the HTTP endpoint has the same JSON behavior. If the contract is served via MVC, test through `MockMvc` or an integration test to verify the actual message converter.
 
-## 10. Tránh tạo converter riêng không cần thiết
+## 10. Avoiding Unnecessary Custom Converters
 
-Nếu ứng dụng đã dùng Spring Boot auto-configuration, không nên tự tạo converter chỉ để đăng ký lại mapper mặc định mà chưa hiểu cấu hình hiện tại. Việc khai báo converter mới có thể làm thay đổi danh sách converter, thứ tự ưu tiên hoặc media type được hỗ trợ.
+If the application already uses Spring Boot auto-configuration, do not create a custom converter just to re-register the default mapper without understanding the current setup. Declaring a new converter can alter the converter list, precedence order, or supported media types.
 
-Khi thật sự cần converter Jackson 2 riêng, hãy truyền mapper đã cấu hình rõ ràng:
+When a dedicated Jackson 2 converter is genuinely needed, pass an explicitly configured mapper:
 
 ~~~java
 @Bean
@@ -331,22 +331,22 @@ public MappingJackson2HttpMessageConverter customJsonConverter(
 }
 ~~~
 
-Đây là ví dụ cho một converter chuyên biệt. Việc thêm nó vào MVC converter list cần theo cơ chế cấu hình phù hợp với Spring Boot/Spring MVC version của dự án. Trước khi làm, hãy xác định converter mặc định nào đang tồn tại và có cần thay thế hay chỉ cần tùy chỉnh builder.
+This is an example for a specialized converter. Adding it to the MVC converter list must follow the appropriate configuration mechanism for your project's Spring Boot/Spring MVC version. Before doing so, check which default converters already exist and whether you need to replace one or simply customize the builder.
 
-Nếu chỉ cần đổi serialization feature, module hoặc naming policy chung, customizer/property thường ít gây tác động phụ hơn việc thay toàn bộ converter.
+If you only need to change a serialization feature, module, or shared naming policy, a customizer or property usually has fewer side effects than replacing the entire converter.
 
-## 11. Khi nào nên tạo mapper riêng?
+## 11. When Should You Create a Separate Mapper?
 
-Mapper riêng hợp lý khi chính sách dữ liệu thật sự khác biệt và cần được cô lập. Một số trường hợp:
+A separate mapper is justified when data policies genuinely differ and need isolation. Examples include:
 
-- Đọc YAML bằng YAMLFactory thay vì JSON factory.
-- Đọc file legacy có coercion hoặc naming policy riêng.
-- Một đối tác có contract cũ khác API công khai.
-- Dữ liệu nội bộ đã phát hành có subtype/type metadata riêng và cần allowlist giới hạn.
-- Một công việc import/export cần format hoặc null policy riêng.
-- Cần parser constraints hoặc duplicate-key policy khác cho một boundary cụ thể.
+- Reading YAML with `YAMLFactory` instead of the JSON factory.
+- Reading legacy files with distinct coercion or naming policies.
+- A partner with an older contract that differs from the public API.
+- Published internal data with specific subtype/type metadata requiring a restricted allowlist.
+- An import/export job needing its own format or null policy.
+- Needing different parser constraints or duplicate-key policies for a specific boundary.
 
-Ví dụ mapper JSON riêng cho một định dạng legacy:
+Example of a separate JSON mapper for a legacy format:
 
 ~~~java
 @Bean("legacyMapper")
@@ -358,13 +358,13 @@ public ObjectMapper legacyMapper() {
 }
 ~~~
 
-Mapper này được tạo một lần khi Spring khởi tạo context, không phải mỗi lần đọc file. Cấu hình riêng cần có lý do và được ghi rõ trong tên bean, class sử dụng và test.
+This mapper is created once when Spring initializes the context, not every time a file is read. Separate configurations should have a clear rationale and be documented in bean names, consuming classes, and tests.
 
-Không tạo mapper riêng chỉ để đổi một writer sang pretty printing; dùng ObjectWriter. Không tạo mapper riêng chỉ để bỏ qua một field trong một lần đọc; dùng reader variant hoặc DTO phù hợp.
+Do not create a separate mapper just to switch one writer to pretty printing; use `ObjectWriter`. Do not create a separate mapper just to ignore one field in a single read; use a reader variant or an appropriate DTO.
 
-## 12. Inject nhiều mapper bằng @Qualifier
+## 12. Injecting Multiple Mappers with @Qualifier
 
-Khi có nhiều mapper, injection theo type đơn thuần trở nên mơ hồ. Hãy đặt tên bean và dùng @Qualifier.
+When there are multiple mappers, injection by type alone becomes ambiguous. Name the beans and use `@Qualifier`.
 
 ~~~java
 @Configuration
@@ -388,7 +388,7 @@ public class MultiMapperConfiguration {
 }
 ~~~
 
-Consumer chỉ rõ mapper cần dùng:
+The consumer specifies which mapper it needs:
 
 ~~~java
 @Service
@@ -406,9 +406,9 @@ public class PartnerImportService {
 }
 ~~~
 
-Một mapper khác có thể được inject vào service public API. Không dựa vào tên bean mặc định hoặc thứ tự khai báo để chọn instance. @Primary có thể chỉ định một bean mặc định khi injection theo type, nhưng @Qualifier thường diễn đạt ý định rõ hơn tại nơi có nhiều policy.
+Another mapper can be injected into the public API service. Do not rely on default bean names or declaration order to select an instance. `@Primary` can designate a default bean for type-based injection, but `@Qualifier` usually expresses intent more clearly where multiple policies coexist.
 
-### 12.1. Dùng @Primary có chủ đích
+### 12.1. Using @Primary intentionally
 
 ~~~java
 @Bean
@@ -420,11 +420,11 @@ public ObjectMapper applicationMapper() {
 }
 ~~~
 
-@Primary giúp Spring chọn mapper này khi có injection theo type mà không có qualifier. Tuy nhiên, nó không tự bảo đảm mọi converter, client hoặc codec đều sử dụng mapper đó. Hãy kiểm tra cấu hình của từng integration point.
+`@Primary` helps Spring select this mapper for unqualified type injection. However, it does not automatically guarantee that every converter, client, or codec uses that mapper. Check the configuration of each integration point.
 
-## 13. Mapper JSON và mapper YAML là hai bộ cấu hình khác format
+## 13. JSON and YAML Mappers Are Different Format Configurations
 
-Nếu ứng dụng đọc cả JSON và YAML, thường cần factory tương ứng:
+If an application reads both JSON and YAML, separate corresponding factories are typically required:
 
 ~~~java
 @Bean("jsonMapper")
@@ -441,7 +441,7 @@ public ObjectMapper yamlMapper() {
 }
 ~~~
 
-Consumer chọn mapper theo định dạng:
+The consumer selects the mapper by format:
 
 ~~~java
 @Service
@@ -459,15 +459,15 @@ public class ConfigurationImportService {
 }
 ~~~
 
-Hai mapper có thể dùng chung DTO và module, nhưng YAML parser có scalar resolution, tag và alias semantics riêng. Đừng thay factory của mapper đang dùng; tạo mapper riêng một lần cho mỗi format.
+Both mappers can share DTOs and modules, but the YAML parser has its own scalar resolution, tag, and alias semantics. Never swap the factory of a mapper in use; create a dedicated mapper once per format.
 
-Nếu mapper YAML cần dùng chung custom serializer/deserializer với mapper JSON, hãy đăng ký module tương ứng trên cả hai theo một cấu hình được quản lý tập trung. Đừng giả định module được gắn vào một mapper sẽ tự xuất hiện trên mọi mapper do ứng dụng tạo thủ công.
+If the YAML mapper needs to share custom serializers/deserializers with the JSON mapper, register the corresponding module on both from a centrally managed configuration. Do not assume a module attached to one mapper automatically appears on every manually created mapper.
 
-## 14. Không để mapper riêng làm lệch date/time behavior
+## 14. Do Not Let a Separate Mapper Diverge on Date/Time Behavior
 
-Một lỗi thường gặp là Spring mapper đã được đăng ký JavaTimeModule và cấu hình ISO-8601, trong khi mapper tự tạo không có module đó.
+A common mistake is having the Spring mapper configured with `JavaTimeModule` and ISO-8601, while a self-created mapper lacks that module.
 
-Ví dụ service dùng mapper Spring:
+Example service using the Spring mapper:
 
 ~~~java
 @Service
@@ -484,7 +484,7 @@ public class EventService {
 }
 ~~~
 
-Một utility khác tự tạo mapper:
+Another utility creates its own mapper:
 
 ~~~java
 public final class EventJsonUtil {
@@ -496,39 +496,39 @@ public final class EventJsonUtil {
 }
 ~~~
 
-Nếu Event chứa Instant, LocalDate hoặc OffsetDateTime, hai mapper có thể khác hành vi do module và feature. Một nơi ghi ra timestamp, nơi khác mong ISO string; hoặc mapper thiếu module không đọc được kiểu Java Time.
+If `Event` contains `Instant`, `LocalDate`, or `OffsetDateTime`, the two mappers can behave differently due to modules and features. One writes a numeric timestamp while the other expects an ISO string; or the mapper missing the module cannot read Java Time types at all.
 
-Giải pháp là dùng cùng mapper Spring khi cùng contract, hoặc cấu hình mapper chuyên biệt với module/feature tương đương khi có lý do tách biệt. Test phải kiểm tra cả hai chiều và đúng format mong muốn.
+The solution is to use the same Spring mapper when sharing the contract, or configure the specialized mapper with equivalent modules/features when there is a valid reason to separate them. Tests should verify both directions and the expected format.
 
-## 15. Naming strategy và annotation cũng có thể bị bỏ qua
+## 15. Naming Strategies and Annotations Can Also Be Missed
 
-Ứng dụng có thể cấu hình snake_case:
+The application might configure snake_case:
 
 ~~~java
 builder.propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 ~~~
 
-Khi đó property Java customerId có thể được ghi/đọc theo tên JSON customer_id tùy cấu hình và annotation.
+Then the Java property `customerId` can be read/written under the JSON name `customer_id` depending on configuration and annotations.
 
-Một mapper tự tạo mặc định có thể vẫn dùng camelCase. Do đó, cùng một DTO có thể được ghi thành:
+A default self-created mapper will likely still use camelCase. Thus, the same DTO could be written as:
 
 ~~~json
 {"customer_id":"cus-7"}
 ~~~
 
-bởi mapper Spring và:
+by the Spring mapper, and:
 
 ~~~json
 {"customerId":"cus-7"}
 ~~~
 
-bởi mapper thủ công.
+by the manual mapper.
 
-Tương tự, mix-in, visibility, inclusion và custom annotation introspector có thể chỉ tồn tại trên mapper đã được cấu hình. Đừng cho rằng annotation trên class là yếu tố duy nhất quyết định output; cấu hình mapper cũng có thể tham gia.
+Similarly, mix-ins, visibility, inclusion, and custom annotation introspectors may exist only on the configured mapper. Do not assume annotations on a class are the sole determinant of output; mapper configuration participates as well.
 
-## 16. Custom serializer/deserializer: cấu hình ở đúng mapper
+## 16. Custom Serializers/Deserializers: Configure on the Right Mapper
 
-Nếu ứng dụng có custom serializer cho Money:
+If the application has a custom serializer for `Money`:
 
 ~~~java
 public final class MoneySerializer extends JsonSerializer<Money> {
@@ -543,28 +543,28 @@ public final class MoneySerializer extends JsonSerializer<Money> {
 }
 ~~~
 
-Serializer này chỉ có hiệu lực trên mapper đã đăng ký module chứa nó. Mapper mới tạo bằng new ObjectMapper() không tự biết serializer đó.
+This serializer only takes effect on a mapper that has registered the module containing it. A mapper newly created with `new ObjectMapper()` does not automatically know about that serializer.
 
-Hãy đăng ký module qua cấu hình Spring nếu đó là policy chung. Nếu chỉ một integration cần representation khác, đăng ký trên mapper riêng và đặt tên rõ. Không đăng ký serializer bằng cách mutate mapper sau khi ứng dụng đã bắt đầu xử lý request.
+Register the module via Spring configuration if it is a shared policy. If only one integration needs a different representation, register it on a dedicated mapper and name it clearly. Never register a serializer by mutating a mapper after the application has started handling requests.
 
-Custom serializer/deserializer được cache và có thể dùng đồng thời; tránh giữ state theo request trong field instance.
+Custom serializers/deserializers are cached and can be used concurrently; avoid storing per-request state in instance fields.
 
-## 17. Ảnh hưởng tới RestTemplate, WebClient và các integration khác
+## 17. Impact on RestTemplate, WebClient, and Other Integrations
 
-ObjectMapper được inject vào service không nhất thiết tự động điều khiển mọi HTTP client trong ứng dụng.
+An `ObjectMapper` injected into a service does not necessarily control every HTTP client in the application automatically.
 
-- RestTemplate dùng danh sách HttpMessageConverter của nó. Converter Jackson có thể giữ mapper riêng.
-- WebClient dùng codec configuration. Jackson encoder/decoder có thể được cấu hình qua ExchangeStrategies hoặc cơ chế codec của framework.
-- Kafka/message listener có thể dùng JsonDeserializer hoặc converter riêng.
-- Batch/file import có thể dùng mapper được tạo trực tiếp trong reader/writer của job.
+- `RestTemplate` uses its own list of `HttpMessageConverter`s. Its Jackson converter may hold a separate mapper.
+- `WebClient` uses codec configuration. Jackson encoders/decoders may be configured via `ExchangeStrategies` or the framework's codec mechanism.
+- Kafka/message listeners may use their own `JsonDeserializer` or converter.
+- Batch/file imports may use a mapper created directly in a job reader/writer.
 
-Nếu một integration cần cùng JSON contract, hãy cấu hình converter/codec của integration bằng mapper tương ứng hoặc builder chung. Đừng giả định rằng có ObjectMapper bean nghĩa là tất cả thư viện bên thứ ba đều tự tìm và dùng nó.
+If an integration needs the same JSON contract, configure that integration's converter/codec with the corresponding mapper or shared builder. Do not assume having an `ObjectMapper` bean means all third-party libraries automatically find and use it.
 
-Khi nâng cấp Spring Boot hoặc framework, kiểm tra integration point thực tế vì cách auto-configure converter/codec có thể thay đổi theo phiên bản.
+When upgrading Spring Boot or frameworks, check actual integration points because converter/codec auto-configuration can change across versions.
 
-## 18. Kiểm tra mapper mà ApplicationContext thực sự cung cấp
+## 18. Verifying What Mapper the ApplicationContext Actually Provides
 
-Có thể viết test để xác nhận bean tồn tại và đã có policy mong đợi:
+You can write tests to verify that the bean exists and has the expected policies:
 
 ~~~java
 @SpringBootTest
@@ -590,9 +590,9 @@ class JacksonConfigurationTest {
 }
 ~~~
 
-Test này cần DTO Event phù hợp với dự án và cấu hình JavaTimeModule. Mục tiêu là kiểm tra mapper được Spring inject, không phải một mapper mới được tạo bên trong test.
+This test needs an `Event` DTO matching the project and `JavaTimeModule` configuration. The goal is to test the mapper injected by Spring, not a new mapper created inside the test.
 
-Nếu ứng dụng có nhiều mapper, test bean theo qualifier:
+If the application has multiple mappers, test beans by qualifier:
 
 ~~~java
 @Autowired
@@ -600,11 +600,11 @@ Nếu ứng dụng có nhiều mapper, test bean theo qualifier:
 ObjectMapper legacyMapper;
 ~~~
 
-Có thể kiểm tra từng mapper có module, naming strategy và feature đúng với contract tương ứng.
+You can verify that each mapper has the right modules, naming strategy, and features for its corresponding contract.
 
-## 19. Kiểm thử HTTP converter bằng MockMvc
+## 19. Testing the HTTP Converter with MockMvc
 
-Service test không xác nhận HTTP converter đang dùng mapper nào. Với Spring MVC, dùng MockMvc để đi qua đường xử lý HTTP thực tế:
+Service tests do not verify which mapper the HTTP converter uses. With Spring MVC, use `MockMvc` to go through the actual HTTP processing path:
 
 ~~~java
 @SpringBootTest
@@ -627,13 +627,13 @@ class OrderControllerJsonTest {
 }
 ~~~
 
-Có thể dùng jsonPath để kiểm tra field tập trung. Nếu cần kiểm tra toàn bộ payload, lấy response content, parse thành JsonNode và so sánh với expected tree. Cách này bỏ qua whitespace và object property order nhưng vẫn phát hiện field dư/thiếu theo equality.
+You can use `jsonPath` for targeted field assertions. If you need to verify the full payload, extract the response content, parse it into a `JsonNode`, and compare it against an expected tree. This ignores whitespace and object property order while still detecting missing or extra fields by equality.
 
-Nếu converter đã bị ứng dụng thay thế hoặc thêm mới, test MVC sẽ giúp phát hiện sự khác biệt giữa mapper trong service và mapper ở HTTP boundary.
+If the converter was replaced or added by the application, MVC tests will help detect discrepancies between the mapper in services and the mapper at the HTTP boundary.
 
-## 20. Khi nào cần cung cấp converter với cùng mapper bean?
+## 20. When Should You Provide a Converter with the Same Mapper Bean?
 
-Nếu ứng dụng chủ động tạo converter Jackson 2, có thể truyền mapper bean vào constructor:
+If the application intentionally creates a Jackson 2 converter, you can pass the mapper bean into its constructor:
 
 ~~~java
 @Bean
@@ -643,21 +643,21 @@ public MappingJackson2HttpMessageConverter apiJsonConverter(
 }
 ~~~
 
-Điều này làm quan hệ giữa converter và mapper rõ ràng. Tuy nhiên, việc đăng ký converter vào danh sách MVC cần thực hiện đúng extension point của phiên bản Spring đang dùng; không chỉ khai báo bean rồi giả định nó luôn thay thế converter mặc định.
+This makes the relationship between the converter and mapper explicit. However, registering the converter into the MVC list must use the proper extension point for your Spring version; do not simply declare a bean and assume it always replaces the default converter.
 
-Trước khi thay converter, hãy kiểm tra:
+Before replacing a converter, check:
 
-- Converter mặc định có đang hoạt động không?
-- Có cần hỗ trợ thêm media type hay thay thế toàn bộ JSON converter?
-- Thứ tự converter có ảnh hưởng tới request/response không?
-- Mapper có module, naming policy và subtype registry đúng không?
-- Các endpoint hiện tại có thay đổi behavior ngoài ý muốn không?
+- Is the default converter already working?
+- Do you need to support an extra media type or replace the entire JSON converter?
+- Does converter ordering affect requests/responses?
+- Does the mapper have the right modules, naming policy, and subtype registry?
+- Do existing endpoints change behavior unexpectedly?
 
-Nếu chỉ cần tùy chỉnh mapper chung, customizer hoặc Module bean thường là lựa chọn ít xâm lấn hơn.
+If you only need to customize the shared mapper, a customizer or `Module` bean is usually a less invasive option.
 
-## 21. Tránh thay ObjectMapper bean mặc định chỉ để đổi một feature
+## 21. Avoid Replacing the Default ObjectMapper Bean Just to Change One Feature
 
-Một cấu hình như sau có thể làm ứng dụng có mapper bean do chính mình sở hữu:
+A configuration like the following gives the application an `ObjectMapper` bean it owns completely:
 
 ~~~java
 @Bean
@@ -666,13 +666,13 @@ public ObjectMapper objectMapper() {
 }
 ~~~
 
-Tùy điều kiện auto-configuration và phiên bản Spring Boot, bean này có thể khiến auto-configuration mặc định lùi lại hoặc thay đổi cách builder/converter được cấu hình. Nếu mapper mới không đăng ký lại các module và feature cần thiết, ứng dụng có thể mất những behavior mà trước đó framework cung cấp.
+Depending on auto-configuration conditions and the Spring Boot version, this bean may cause default auto-configuration to back off or alter how builders/converters are configured. If the new mapper does not re-register the necessary modules and features, the application may lose behavior previously provided by the framework.
 
-Nếu mục tiêu chỉ là tắt timestamp cho date/time hoặc đổi inclusion, hãy dùng property hoặc customizer. Nếu mục tiêu là custom serializer, hãy cân nhắc Module bean. Chỉ định nghĩa ObjectMapper bean hoàn chỉnh khi thật sự muốn sở hữu toàn bộ cấu hình và đã hiểu ảnh hưởng tới MVC, client và các integration khác.
+If the goal is just to disable date/time timestamps or change inclusion, use properties or a customizer. If the goal is custom serializers, consider a `Module` bean. Only define a complete `ObjectMapper` bean when you truly want to own the entire configuration and understand the impact on MVC, clients, and other integrations.
 
-## 22. Test không nên tự tạo mapper khác với production
+## 22. Tests Should Not Create a Different Mapper from Production
 
-Một test như sau có thể kiểm tra sai cấu hình:
+A test like the following may test the wrong configuration:
 
 ~~~java
 @Test
@@ -683,15 +683,15 @@ void writesEvent() throws Exception {
 }
 ~~~
 
-Nếu production dùng mapper do Spring quản lý với JavaTimeModule, custom naming strategy hoặc mix-in, test này không đại diện cho runtime.
+If production uses a Spring-managed mapper with `JavaTimeModule`, a custom naming strategy, or mix-ins, this test does not represent runtime behavior.
 
-Với Spring integration test, inject mapper từ context. Với unit test thuần không khởi tạo Spring, hãy tạo mapper qua cùng factory/configuration method mà ứng dụng sử dụng, hoặc dùng một test fixture được chia sẻ có cấu hình tương đương. Tránh copy một phần cấu hình vào từng test vì các bản sao có thể lệch nhau.
+For Spring integration tests, inject the mapper from the context. For plain unit tests without starting Spring, create the mapper via the same factory/configuration method used by the application, or use a shared test fixture with equivalent configuration. Avoid copying partial configuration into individual tests, as copies can drift over time.
 
-## 23. Cấu hình mapper theo ranh giới tin cậy
+## 23. Configuring Mappers by Trust Boundary
 
-Không phải mọi nguồn JSON đều nên dùng cùng policy. Một public API, một message nội bộ và một file import do người dùng tải lên có thể có yêu cầu khác nhau về subtype, unknown property, coercion, duplicate key và giới hạn parser.
+Not every JSON source should share the same policy. A public API, an internal message, and a user-uploaded import file may have different requirements regarding subtypes, unknown properties, coercion, duplicate keys, and parser limits.
 
-Một thiết kế có thể có:
+A design might look like:
 
 ~~~text
 Public HTTP API
@@ -700,112 +700,112 @@ Public HTTP API
 
 Legacy partner import
     -> legacyMapper
-    -> compatibility policy đã giới hạn
+    -> bounded compatibility policy
 
 YAML configuration
     -> yamlMapper
-    -> YAMLFactory và schema phù hợp
+    -> YAMLFactory and appropriate schema
 
 Internal event stream
     -> eventMapper
-    -> subtype allowlist riêng
+    -> dedicated subtype allowlist
 ~~~
 
-Mỗi mapper được tạo một lần và inject rõ ràng. Không tái sử dụng một mapper permissive cho public input chỉ vì mapper đó tiện dùng cho dữ liệu nội bộ. Cũng không dùng một mapper khác nhau một cách vô tình cho cùng một contract.
+Each mapper is created once and injected explicitly. Never reuse a permissive mapper for public input just because it is convenient for internal data. Nor should you accidentally use a different mapper for the same contract.
 
-Nếu các mapper cần chung module, có thể trích cấu hình module thành bean hoặc factory dùng chung; sau đó mỗi mapper áp dụng đúng tập module được phép.
+If mappers need shared modules, extract module configuration into a shared bean or factory; then each mapper applies only its allowed set of modules.
 
-## 24. Quản lý vòng đời và hiệu năng
+## 24. Lifecycle and Performance Management
 
-Spring bean mặc định thường có scope singleton. Một ObjectMapper được cấu hình xong có thể được nhiều thread dùng đồng thời. Việc tái sử dụng giúp tận dụng cache serializer/deserializer và tránh lặp chi phí khởi tạo.
+Default Spring beans usually have singleton scope. A fully configured `ObjectMapper` can be used concurrently by multiple threads. Reusing it leverages serializer/deserializer caches and avoids repeated initialization overhead.
 
-Các nguyên tắc:
+Principles:
 
-- Tạo mapper ở startup, không tạo trong request method.
-- Cấu hình xong trước lần đọc/ghi đầu tiên.
-- Không bật/tắt feature trên mapper singleton theo request.
-- Tạo ObjectReader/ObjectWriter cho type và policy thường dùng.
-- Không chia sẻ readerForUpdating() đang giữ một object mutable cụ thể giữa các request.
-- Custom serializer/deserializer phải an toàn đồng thời.
-- Parser/generator tự tạo phải được đóng đúng cách.
-- Chỉ tạo mapper riêng khi có policy/format khác biệt thực sự.
+- Create mappers at startup, not inside request methods.
+- Finish configuration before the first read/write.
+- Never toggle features on a singleton mapper per request.
+- Create `ObjectReader`/`ObjectWriter` for commonly used types and policies.
+- Never share a `readerForUpdating()` holding a specific mutable object across requests.
+- Custom serializers/deserializers must be concurrency-safe.
+- Manually created parsers/generators must be closed properly.
+- Only create a separate mapper when there is a real policy/format difference.
 
-Mapper reuse không có nghĩa mọi thao tác đều miễn phí. Parse vẫn tạo DTO, collection và string; serialize vẫn phải duyệt object graph. Với payload lớn, cân nhắc streaming. Với tối ưu hiệu năng, đo bằng workload thực tế thay vì chỉ suy luận từ số lần tạo mapper.
+Mapper reuse does not mean every operation is free. Parsing still allocates DTOs, collections, and strings; serialization still traverses object graphs. For large payloads, consider streaming. For performance tuning, measure with realistic workloads rather than reasoning solely from mapper instantiation counts.
 
-## 25. Quy trình quyết định: dùng mapper Spring hay mapper riêng?
+## 25. Decision Process: Spring Mapper or Separate Mapper?
 
-Khi cần thêm code Jackson vào ứng dụng Spring, có thể đi theo trình tự:
+When adding Jackson code to a Spring application, you can follow this sequence:
 
-1. **Xác định nơi dữ liệu đi qua:** MVC controller, RestTemplate, WebClient, message broker, batch hay file import?
-2. **Kiểm tra mapper hiện có:** inject ObjectMapper và xem cấu hình auto-configuration của dự án.
-3. **Xác định policy cần thiết:** module, date/time, naming, null, unknown property, subtype và parser constraints.
-4. **Ưu tiên cấu hình Spring:** property, Module bean hoặc customizer cho policy chung.
-5. **Tạo mapper riêng nếu cần:** chỉ khi có định dạng hoặc trust boundary khác biệt rõ.
-6. **Đặt tên bean:** dùng @Qualifier cho từng mapper chuyên biệt.
-7. **Liên kết converter/codec:** xác nhận HTTP client/server hoặc message integration dùng đúng mapper.
-8. **Hoàn tất cấu hình trước startup:** không mutate mapper sau khi đã publish.
-9. **Kiểm thử context:** xác nhận bean, module và feature thực tế.
-10. **Kiểm thử boundary:** dùng MockMvc hoặc integration test cho converter/codec.
-11. **Kiểm tra version:** đối chiếu API Spring Boot và Jackson đúng major version.
-12. **Đo hiệu năng khi cần:** tránh tạo mapper lặp lại và chỉ tối ưu sau profiling.
+1. **Identify where data flows:** MVC controller, `RestTemplate`, `WebClient`, message broker, batch, or file import?
+2. **Inspect existing mappers:** inject `ObjectMapper` and check the project's auto-configuration.
+3. **Determine required policies:** modules, date/time, naming, nulls, unknown properties, subtypes, and parser constraints.
+4. **Prefer Spring configuration:** properties, `Module` beans, or customizers for shared policies.
+5. **Create a separate mapper if needed:** only when there is a clear format or trust boundary difference.
+6. **Name the beans:** use `@Qualifier` for each specialized mapper.
+7. **Wire converters/codecs:** verify HTTP clients/servers or message integrations use the right mapper.
+8. **Finalize configuration before startup:** do not mutate a mapper after it has been published.
+9. **Test the context:** verify actual beans, modules, and features.
+10. **Test boundaries:** use `MockMvc` or integration tests for converters/codecs.
+11. **Check versions:** cross-check Spring Boot and Jackson APIs for the exact major version.
+12. **Measure performance when needed:** avoid repeated mapper creation and optimize only after profiling.
 
-## 26. So sánh hai cách tiếp cận
+## 26. Comparing the Two Approaches
 
-| Tiêu chí | Mapper tự tạo | Mapper Spring quản lý |
+| Criterion | Self-Created Mapper | Spring-Managed Mapper |
 |---|---|---|
-| Vòng đời | Do code tự quyết định | Do ApplicationContext quản lý |
-| Cấu hình | Phải tự đăng ký | Có thể nhận property, customizer và Module bean |
-| Tái sử dụng | Phụ thuộc cách lưu giữ instance | Thường được cung cấp như singleton bean |
-| Tích hợp MVC | Không tự động là mapper của converter | Có thể được tích hợp qua auto-configuration/builder |
-| Kiểm thử | Dễ tạo nhưng có nguy cơ khác production | Có thể kiểm tra đúng cấu hình trong context |
-| Nhiều policy | Tạo nhiều instance theo ý code | Dùng nhiều bean có tên và qualifier |
-| Trường hợp phù hợp | Tool độc lập, format hoặc policy chuyên biệt | Chính sách serialization chung của ứng dụng |
-| Rủi ro thường gặp | Bỏ qua module/feature Spring, lệch contract | Mutate singleton hoặc ghi đè auto-configuration thiếu chủ ý |
+| Lifecycle | Decided directly by code | Managed by `ApplicationContext` |
+| Configuration | Must be registered manually | Can receive properties, customizers, and `Module` beans |
+| Reuse | Depends on how the instance is held | Usually provided as a singleton bean |
+| MVC Integration | Not automatically the converter's mapper | Can be integrated via auto-configuration/builder |
+| Testing | Easy to instantiate but risks differing from production | Can be tested with exact configuration in context |
+| Multiple Policies | Create multiple instances in code | Use multiple named beans and qualifiers |
+| Suitable Use Cases | Standalone tools, specialized formats or policies | Shared application-wide serialization policy |
+| Common Risks | Missing Spring modules/features, contract drift | Mutating singleton or unintentionally overriding auto-config |
 
-## 27. Những lỗi thường gặp
+## 27. Common Mistakes
 
-### 27.1. Tạo new ObjectMapper() trong service
+### 27.1. Creating new ObjectMapper() in a service
 
-Mapper riêng bỏ qua cấu hình chung và lặp khởi tạo. Inject mapper do Spring cung cấp.
+A separate mapper misses shared configuration and repeats initialization. Inject the mapper provided by Spring.
 
-### 27.2. Nghĩ mọi ObjectMapper trong ứng dụng là cùng một instance
+### 27.2. Assuming every ObjectMapper in the application is the same instance
 
-Một bean, một static mapper và một mapper nằm trong converter có thể là các instance khác nhau. Xác định rõ bean và integration point.
+A bean, a static mapper, and a mapper inside a converter can be different instances. Identify beans and integration points explicitly.
 
-### 27.3. Định nghĩa ObjectMapper bean mới để đổi một feature
+### 27.3. Defining a new ObjectMapper bean to change a single feature
 
-Có thể làm auto-configuration lùi lại hoặc tạo lệch cấu hình. Ưu tiên property, customizer hoặc Module bean.
+This can cause auto-configuration to back off or create configuration drift. Prefer properties, customizers, or `Module` beans.
 
-### 27.4. Bật/tắt feature trên mapper singleton
+### 27.4. Toggling features on a singleton mapper
 
-Thao tác này tạo trạng thái dùng chung có thể bị thread khác quan sát. Dùng ObjectWriter/ObjectReader variant.
+This introduces shared mutable state visible to other threads. Use `ObjectWriter`/`ObjectReader` variants.
 
-### 27.5. Chỉ test service mà không test HTTP converter
+### 27.5. Testing only services without testing the HTTP converter
 
-Service có thể dùng mapper đúng trong khi converter dùng cấu hình khác. Dùng MockMvc/integration test cho contract HTTP.
+A service may use the right mapper while the converter uses a different configuration. Use `MockMvc`/integration tests for HTTP contracts.
 
-### 27.6. Cho rằng mapper bean tự điều khiển WebClient hoặc Kafka
+### 27.6. Assuming the mapper bean automatically controls WebClient or Kafka
 
-Mỗi integration có thể có codec/converter riêng. Cấu hình mapper ở đúng integration point.
+Each integration may have its own codec/converter. Configure the mapper at the proper integration point.
 
-### 27.7. Đăng ký module lặp ở nhiều nơi
+### 27.7. Registering modules repeatedly in multiple places
 
-Khó biết module nào được áp dụng và theo thứ tự nào. Chọn một điểm sở hữu module, kiểm thử mapper cuối cùng.
+It becomes hard to tell which modules are applied and in what order. Choose one owner for the module and test the resulting mapper.
 
-### 27.8. Dùng một mapper permissive cho mọi nguồn
+### 27.8. Using one permissive mapper for every source
 
-Policy của dữ liệu nội bộ có thể không phù hợp public input. Tách mapper theo trust boundary.
+Policies meant for internal data may be inappropriate for public input. Separate mappers by trust boundary.
 
-### 27.9. Dùng qualifier không nhất quán
+### 27.9. Using qualifiers inconsistently
 
-Khi có nhiều mapper, injection theo type có thể mơ hồ hoặc nhận nhầm bean. Đặt tên và dùng qualifier tại consumer.
+When multiple mappers exist, type injection can be ambiguous or pick the wrong bean. Name beans and use qualifiers at consumers.
 
-### 27.10. Sao chép cấu hình mapper vào test
+### 27.10. Copying mapper configuration into tests
 
-Test có thể khác production theo thời gian. Inject mapper từ Spring context hoặc dùng chung factory cấu hình.
+Tests can diverge from production over time. Inject the mapper from the Spring context or share a configuration factory.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Mapper tự tạo bằng new ObjectMapper() là một instance Jackson độc lập; nó chỉ có những module, feature và policy mà code đăng ký trực tiếp. Mapper do Spring Boot quản lý thường được tạo từ builder và auto-configuration, có thể kết hợp spring.jackson.* properties, Module bean và customizer, rồi được inject vào các thành phần ứng dụng. Vì vậy, với cùng một contract JSON, hãy ưu tiên dùng mapper do Spring cung cấp và tùy chỉnh tại điểm cấu hình chung thay vì tạo mapper mới trong từng service.
+A mapper created manually with `new ObjectMapper()` is an independent Jackson instance; it only has the modules, features, and policies that code registers on it directly. A mapper managed by Spring Boot is typically built from the builder and auto-configuration, combining `spring.jackson.*` properties, `Module` beans, and customizers, and is then injected into application components. Therefore, for a shared JSON contract, prefer using the Spring-provided mapper and customizing it at a central configuration point instead of instantiating new mappers in individual services.
 
-Mapper Spring quản lý vẫn cần được cấu hình xong trước khi dùng và không nên bị mutate theo request. HTTP message converter, RestTemplate, WebClient và message integration có thể giữ mapper/codec riêng; hãy xác nhận đúng integration point đang xử lý dữ liệu. Khi cần một format hoặc trust boundary khác, tạo mapper riêng một lần, đặt tên bean rõ và inject bằng @Qualifier. Kiểm thử cả mapper trong ApplicationContext lẫn đường HTTP thực tế để bảo đảm mọi thành phần cùng tuân thủ contract dự kiến.
+A Spring-managed mapper still needs to be fully configured before use and must not be mutated per request. HTTP message converters, `RestTemplate`, `WebClient`, and message integrations may hold separate mappers/codecs; verify the exact integration point handling your data. When a different format or trust boundary is needed, create a separate mapper once, give it a clear bean name, and inject it with `@Qualifier`. Test both the mapper in the `ApplicationContext` and the actual HTTP path to ensure every component adheres to the expected contract.

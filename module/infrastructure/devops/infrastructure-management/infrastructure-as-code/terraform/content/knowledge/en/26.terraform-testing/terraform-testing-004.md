@@ -1,40 +1,40 @@
-# Truyền biến và viết assertion cho hành vi quan trọng của module
+# Passing Variables and Writing Assertions for Critical Module Behaviors
 
-Một Terraform module có thể được gọi với nhiều bộ biến và được dùng ở nhiều môi trường. Cùng một module cần xử lý đúng cấu hình hợp lệ, từ chối input sai, giữ các output ổn định và tạo resource theo những giả định đã công bố. Chỉ chạy `terraform validate` không chứng minh được các hành vi đó: validate kiểm tra cấu trúc và kiểu cấu hình, còn hành vi cần được kiểm tra bằng những kịch bản có input và kết quả mong đợi.
+A Terraform module can be called with many sets of variables and used across multiple environments. The same module must handle valid configurations correctly, reject bad inputs, keep outputs stable, and create resources according to its published assumptions. Running `terraform validate` alone does not prove those behaviors: validate checks configuration structure and types, whereas behavior must be tested through scenarios with inputs and expected results.
 
-Terraform Test cho phép viết test bằng file `.tftest.hcl`. Trong file test, `variables` truyền dữ liệu vào module, `run` mô tả một lần chạy với lệnh `plan` hoặc `apply`, và `assert` xác minh kết quả quan trọng. Có thể kiểm tra output, thuộc tính resource, data source hoặc kỳ vọng một điều kiện thất bại. Với mock provider và override, nhóm có thể kiểm tra logic module mà không cần tạo hạ tầng thật cho mỗi test.
+Terraform Test lets you write tests in `.tftest.hcl` files. In a test file, `variables` passes data into the module, `run` describes an execution with `plan` or `apply`, and `assert` verifies critical results. You can inspect outputs, resource attributes, data sources, or expect specific failure conditions. With mock providers and overrides, teams can test module logic without creating real infrastructure for every test.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Tổ chức file `.tftest.hcl` và hiểu phạm vi của từng test run.
-- Truyền biến mặc định ở cấp file và ghi đè biến theo từng run.
-- Viết assertion cho output, resource và dữ liệu quan trọng của module.
-- Kiểm tra cả trường hợp hợp lệ lẫn trường hợp phải thất bại bằng `expect_failures`.
-- Dùng mock provider, mock data và override để tạo dữ liệu test có tính xác định.
-- Phân biệt kiểm thử logic bằng `plan` với kiểm thử apply/integration.
-- Kiểm tra input contract, output contract và các giả định quan trọng của module.
-- Đưa Terraform Test vào CI mà không vô tình triển khai lên môi trường thật.
+- Organize `.tftest.hcl` files and understand the scope of each test run.
+- Pass default variables at the file level and override variables per run.
+- Write assertions for outputs, resources, and critical module data.
+- Test both valid cases and cases expected to fail using `expect_failures`.
+- Use mock providers, mock data, and overrides to produce deterministic test data.
+- Distinguish logic testing with `plan` from apply/integration testing.
+- Test input contracts, output contracts, and key module assumptions.
+- Integrate Terraform Test into CI without accidentally deploying to real environments.
 
-## 1. Vì sao cần truyền biến và viết assertion?
+## 1. Why Pass Variables and Write Assertions?
 
-Module Terraform thường nhận các input như environment, region, CIDR, instance type, subnet map hoặc feature flag. Những input này quyết định resource nào được tạo, giá trị nào được truyền cho provider và output nào được công bố.
+Terraform modules typically accept inputs such as environment, region, CIDR, instance type, subnet maps, or feature flags. These inputs determine which resources are created, what values are passed to providers, and which outputs are published.
 
-Một module có thể vượt qua `terraform validate` nhưng vẫn có lỗi hành vi:
+A module can pass `terraform validate` yet still have behavioral bugs:
 
-- `environment = "prod"` lại tạo tên resource theo quy ước `dev`.
-- Production không bật encryption dù module yêu cầu.
-- Danh sách subnet rỗng khiến module tạo cấu hình không đáp ứng yêu cầu.
-- Output trả về sai endpoint hoặc thiếu một key bắt buộc.
-- Một biến tùy chọn làm thay đổi số lượng resource ngoài dự kiến.
-- Input không hợp lệ không bị từ chối tại module boundary.
+- `environment = "prod"` creates resource names using the `dev` convention.
+- Production does not enable encryption even though the module requires it.
+- An empty subnet list causes the module to build a configuration that violates requirements.
+- Outputs return the wrong endpoint or omit a required key.
+- An optional variable alters resource counts unexpectedly.
+- Invalid inputs are not rejected at the module boundary.
 
-Test cần mô tả input và kết quả mong đợi để những lỗi này được phát hiện trước khi module được phát hành hoặc áp dụng vào môi trường thật.
+Tests must specify inputs and expected outcomes so these bugs are caught before the module is released or applied to real environments.
 
-## 2. Terraform Test và file `.tftest.hcl`
+## 2. Terraform Test and `.tftest.hcl` Files
 
-Terraform Test được tích hợp trong Terraform CLI từ phiên bản 1.6. Test được mô tả trong file `.tftest.hcl` hoặc `.tftest.json`. Bài này tập trung vào HCL.
+Terraform Test has been built into the Terraform CLI since version 1.6. Tests are defined in `.tftest.hcl` or `.tftest.json` files. This lesson focuses on HCL.
 
-Terraform tìm các file test ở thư mục root module và thư mục `tests/` nếu có. Một cấu trúc phổ biến:
+Terraform looks for test files in the root module directory and the `tests/` directory if present. A common structure:
 
 ```text
 modules/application/
@@ -48,9 +48,9 @@ modules/application/
     └── outputs.tftest.hcl
 ```
 
-Root module được kiểm thử là module trong working directory nơi chạy `terraform test`. Mỗi file test chứa một hoặc nhiều `run` block. Các run được thực hiện theo thứ tự khai báo trong file; mỗi run có tên để kết quả và lỗi có thể được truy vết rõ ràng.
+The root module under test is the module in the working directory where `terraform test` runs. Each test file contains one or more `run` blocks. Runs execute in the order declared in the file; each run is named so results and errors can be traced clearly.
 
-Lệnh chạy test:
+Commands to run tests:
 
 ```bash
 terraform init -backend=false
@@ -58,24 +58,24 @@ terraform validate
 terraform test
 ```
 
-`-backend=false` thường phù hợp với kiểm thử module độc lập không cần kết nối backend state production. Việc init vẫn cần tải provider và module theo cấu hình. Nếu test cần backend hoặc môi trường integration cụ thể, phải thiết kế profile test riêng và kiểm soát quyền truy cập.
+`-backend=false` is usually appropriate for standalone module tests that do not need to connect to a production state backend. Initialization still downloads providers and modules per the configuration. If tests require a specific backend or integration environment, design a dedicated test profile and control access permissions.
 
-## 3. Các thành phần chính của test file
+## 3. Core Components of a Test File
 
-Một test file thường có các thành phần:
+A test file typically contains these components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `variables` ở cấp file | Cung cấp input mặc định dùng chung cho các run trong file. |
-| `run` | Khai báo một kịch bản kiểm thử và lệnh Terraform cần thực hiện. |
-| `variables` bên trong `run` | Ghi đè hoặc bổ sung input riêng cho kịch bản đó. |
-| `assert` | Kiểm tra điều kiện đúng và cung cấp thông điệp khi sai. |
-| `expect_failures` | Khai báo đối tượng được kỳ vọng sẽ phát sinh diagnostic/failure. |
-| `mock_provider` | Cung cấp provider giả lập cho test. |
-| `mock_resource` / `mock_data` | Tùy chỉnh giá trị giả lập cho resource hoặc data source. |
-| `override_resource` / `override_data` | Ghi đè một đối tượng cụ thể trong test. |
+| File-level `variables` | Supplies default inputs shared across runs in the file. |
+| `run` | Declares a test scenario and the Terraform command to execute. |
+| `variables` inside `run` | Overrides or adds inputs specific to that scenario. |
+| `assert` | Verifies a condition holds and provides a message on failure. |
+| `expect_failures` | Declares objects expected to emit diagnostics/failures. |
+| `mock_provider` | Supplies a simulated provider for testing. |
+| `mock_resource` / `mock_data` | Customizes simulated values for resources or data sources. |
+| `override_resource` / `override_data` | Overrides a specific target object in testing. |
 
-Ví dụ đơn giản:
+Simple example:
 
 ```hcl
 variables {
@@ -88,18 +88,18 @@ run "valid_configuration" {
 
   assert {
     condition     = output.environment == "dev"
-    error_message = "Module phải công bố đúng environment đã truyền vào."
+    error_message = "Module must publish the exact environment passed in."
   }
 }
 ```
 
-Test file truyền `environment` và `instance_type` vào module đang được kiểm thử. `run` yêu cầu Terraform lập plan, sau đó assertion kiểm tra output `environment`.
+The test file passes `environment` and `instance_type` into the module under test. `run` instructs Terraform to generate a plan, and the assertion checks the `environment` output.
 
-Các output trong test được tham chiếu bằng `output.<output_name>`. Resource và data source có thể được tham chiếu bằng resource address tương ứng trong cấu hình module.
+Outputs in tests are referenced via `output.<output_name>`. Resources and data sources can be referenced by their corresponding addresses in the module configuration.
 
-## 4. Truyền biến ở cấp file và cấp run
+## 4. Passing Variables at the File Level and Run Level
 
-`variables` ở cấp file giúp khai báo bộ input dùng chung. Điều này hữu ích khi nhiều test run cần cùng một môi trường cơ sở.
+File-level `variables` declares a shared set of inputs. This is useful when multiple test runs share the same baseline environment.
 
 ```hcl
 variables {
@@ -117,7 +117,7 @@ run "application_plan" {
 }
 ```
 
-Hai run dùng cùng các biến ở cấp file. Nếu một run cần input khác, khai báo `variables` bên trong run:
+Both runs use the same file-level variables. If one run needs different inputs, declare `variables` inside the run:
 
 ```hcl
 variables {
@@ -139,18 +139,18 @@ run "larger_application" {
 
   assert {
     condition     = output.instance_type == "t3.medium"
-    error_message = "Run này phải dùng instance type đã ghi đè."
+    error_message = "This run must use the overridden instance type."
   }
 }
 ```
 
-Trong ví dụ, run `larger_application` ghi đè `instance_type` của cấp file. Những biến không được ghi đè tiếp tục dùng giá trị chung.
+In this example, `larger_application` overrides the file-level `instance_type`. Variables not overridden continue using the shared values.
 
-### Test variables không phải variable declarations
+### Test Variables Are Not Variable Declarations
 
-File `.tftest.hcl` chỉ truyền giá trị cho input variables mà module đã khai báo trong `variables.tf`. Nó không thay thế việc định nghĩa `type`, `description`, `default`, `validation` hoặc contract đầu vào của module.
+`.tftest.hcl` files only pass values to input variables already declared by the module in `variables.tf`. They do not replace defining `type`, `description`, `default`, `validation`, or the module's input contract.
 
-Ví dụ module có:
+For example, the module has:
 
 ```hcl
 variable "environment" {
@@ -162,7 +162,7 @@ variable "instance_type" {
 }
 ```
 
-Test file truyền giá trị:
+The test file passes values:
 
 ```hcl
 variables {
@@ -171,11 +171,11 @@ variables {
 }
 ```
 
-Nếu tên biến sai hoặc kiểu dữ liệu không tương thích, Terraform sẽ báo lỗi khi đánh giá test. Test nên truyền rõ các biến quan trọng để không vô tình phụ thuộc vào default mà consumer production không sử dụng.
+If a variable name is wrong or the data type is incompatible, Terraform reports an error while evaluating the test. Tests should explicitly pass critical variables rather than accidentally relying on defaults that production consumers do not use.
 
-## 5. Viết assertion cho output của module
+## 5. Writing Assertions for Module Outputs
 
-Assertion nên kiểm tra hành vi có ý nghĩa đối với consumer, không chỉ xác nhận một output tồn tại. Ví dụ module application công bố tên service, environment và danh sách subnet:
+Assertions should verify behavior meaningful to consumers, not merely confirm an output exists. For example, an application module publishes service name, environment, and a subnet list:
 
 ```hcl
 run "outputs_match_inputs" {
@@ -189,26 +189,26 @@ run "outputs_match_inputs" {
 
   assert {
     condition     = output.service_name == "orders-dev"
-    error_message = "service_name phải ghép project và environment theo quy ước."
+    error_message = "service_name must combine project and environment per convention."
   }
 
   assert {
     condition     = output.environment == "dev"
-    error_message = "Output environment phải giữ đúng giá trị đầu vào."
+    error_message = "Output environment must preserve the input value."
   }
 
   assert {
     condition     = length(output.subnet_ids) == 2
-    error_message = "Module phải công bố đủ hai subnet được truyền vào."
+    error_message = "Module must publish both subnets passed in."
   }
 }
 ```
 
-Assertion này bảo vệ public output contract. Nếu module đổi cách tạo resource bên trong nhưng output vẫn đáp ứng các điều kiện, consumer có thể tiếp tục sử dụng mà không cần biết implementation đã thay đổi.
+These assertions protect the public output contract. If the module changes how it creates resources internally while its outputs still satisfy these conditions, consumers can continue using it without knowing the implementation changed.
 
-### Kiểm tra output map theo key
+### Checking Map Outputs by Key
 
-Nếu output là map, kiểm tra key và giá trị theo ý nghĩa:
+If an output is a map, check meaningful keys and values:
 
 ```hcl
 run "subnet_map_has_required_keys" {
@@ -223,23 +223,23 @@ run "subnet_map_has_required_keys" {
 
   assert {
     condition     = contains(keys(output.private_subnet_ids), "app_a")
-    error_message = "Output phải có key app_a."
+    error_message = "Output must include key app_a."
   }
 
   assert {
     condition     = output.private_subnet_ids["app_b"] == "subnet-bbb"
-    error_message = "Key app_b phải giữ đúng subnet ID được truyền vào."
+    error_message = "Key app_b must retain the provided subnet ID."
   }
 }
 ```
 
-Với output collection, kiểm tra số lượng, tập key và giá trị quan trọng. Tránh kiểm tra thứ tự list nếu thứ tự không phải một phần của contract.
+For collection outputs, check counts, key sets, and critical values. Avoid asserting list ordering if order is not part of the contract.
 
-## 6. Assertion cho thuộc tính resource
+## 6. Assertions for Resource Attributes
 
-Test có thể kiểm tra thuộc tính resource trong plan. Điều này giúp xác nhận input được truyền đúng tới resource block.
+Tests can verify resource attributes during plan. This confirms inputs are passed accurately into resource blocks.
 
-Ví dụ module khai báo:
+Suppose a module declares:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -270,51 +270,51 @@ run "instance_configuration_is_correct" {
 
   assert {
     condition     = aws_instance.application.instance_type == "t3.small"
-    error_message = "Instance phải sử dụng instance_type được test truyền vào."
+    error_message = "Instance must use the instance_type passed by the test."
   }
 
   assert {
     condition     = aws_instance.application.tags["Environment"] == "dev"
-    error_message = "Resource phải được gắn đúng environment tag."
+    error_message = "Resource must be tagged with the right environment."
   }
 }
 ```
 
-`command = plan` cho phép kiểm tra giá trị dự kiến mà không cần tạo instance thật. Nếu thuộc tính chỉ có sau apply hoặc do provider tính toán, giá trị có thể unknown; khi đó cần mock hoặc một test integration phù hợp.
+`command = plan` allows checking expected values without creating a real instance. If an attribute is only available after apply or computed by the provider, the value may be unknown; in that case, use mocks or an appropriate integration test.
 
-### Kiểm tra số lượng resource
+### Checking Resource Counts
 
-Với resource dùng `for_each`, có thể kiểm tra từng instance hoặc output tổng hợp. Nếu cần xác nhận số lượng, module nên công bố output có ý nghĩa hoặc kiểm tra collection theo address phù hợp. Hãy tránh phụ thuộc vào chi tiết nội bộ nếu mục tiêu là bảo vệ contract công khai.
+For resources using `for_each`, you can inspect individual instances or aggregated outputs. If you need to verify counts, the module should publish a meaningful output or inspect collections via appropriate addresses. Avoid coupling to internal details when the goal is protecting the public contract.
 
-## 7. Kiểm tra input hợp lệ
+## 7. Testing Valid Inputs
 
-Module nên định nghĩa input contract rõ ràng bằng type constraint và validation. Test cần chứng minh các input hợp lệ được chấp nhận.
+Modules should define clear input contracts using type constraints and validation rules. Tests must demonstrate that valid inputs are accepted.
 
-Ví dụ module:
+Example module:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 
 variable "replicas" {
-  description = "Số instance ứng dụng"
+  description = "Number of application instances"
   type        = number
 
   validation {
     condition     = var.replicas >= 1 && var.replicas <= 10
-    error_message = "replicas phải nằm trong khoảng từ 1 đến 10."
+    error_message = "replicas must be between 1 and 10."
   }
 }
 ```
 
-Test với input hợp lệ:
+Test with valid inputs:
 
 ```hcl
 run "accepts_valid_inputs" {
@@ -327,23 +327,23 @@ run "accepts_valid_inputs" {
 
   assert {
     condition     = output.environment == "staging"
-    error_message = "Module phải giữ environment staging."
+    error_message = "Module must preserve staging environment."
   }
 
   assert {
     condition     = output.replica_count == 3
-    error_message = "Module phải công bố đúng số replica."
+    error_message = "Module must publish the correct replica count."
   }
 }
 ```
 
-Test này xác nhận input hợp lệ đi qua module và tạo output đúng. Để kiểm tra module từ chối input sai, dùng `expect_failures`.
+This test confirms valid inputs flow through the module and produce expected outputs. To verify the module rejects bad inputs, use `expect_failures`.
 
-## 8. Kiểm tra input không hợp lệ bằng `expect_failures`
+## 8. Testing Invalid Inputs with `expect_failures`
 
-Một test âm cần chứng minh đúng validation hoặc condition được kỳ vọng đã thất bại. Nếu chỉ đặt input sai mà không khai báo `expect_failures`, Terraform Test xem lỗi là test thất bại ngoài dự kiến.
+A negative test must prove that the exact expected validation or condition failed. If you merely supply invalid input without declaring `expect_failures`, Terraform Test treats the error as an unexpected test failure.
 
-Ví dụ `environment` không được phép có giá trị `qa`:
+For example, `environment` is not allowed to be `qa`:
 
 ```hcl
 run "rejects_unknown_environment" {
@@ -360,11 +360,11 @@ run "rejects_unknown_environment" {
 }
 ```
 
-`expect_failures` nêu đối tượng mà test mong đợi phát sinh failure. Với variable validation, tham chiếu đến biến bị vi phạm. Nếu validation không thất bại, hoặc một lỗi không mong muốn khác xảy ra trước đó, test không đạt như mong đợi.
+`expect_failures` names the object expected to produce a failure. For variable validation, reference the violated variable. If validation does not fail, or a different unexpected error occurs beforehand, the test fails.
 
-### Kiểm tra precondition
+### Testing Preconditions
 
-Giả sử resource chỉ được tạo khi encryption bật trong production:
+Suppose a resource can only be created when encryption is enabled in production:
 
 ```hcl
 resource "aws_db_instance" "application" {
@@ -377,13 +377,13 @@ resource "aws_db_instance" "application" {
   lifecycle {
     precondition {
       condition     = var.environment != "production" || var.storage_encrypted
-      error_message = "Production bắt buộc bật storage_encrypted."
+      error_message = "Production requires storage_encrypted to be enabled."
     }
   }
 }
 ```
 
-Test mong đợi precondition thất bại:
+Test expecting the precondition to fail:
 
 ```hcl
 run "rejects_unencrypted_production_database" {
@@ -402,13 +402,13 @@ run "rejects_unencrypted_production_database" {
 }
 ```
 
-Đối tượng được liệt kê phải tương ứng với điều kiện dự kiến thất bại. Khi viết test cho precondition, hãy xác nhận diagnostic được gắn với resource/data source đúng, không chỉ đơn giản mong đợi bất kỳ lỗi nào.
+Listed objects must correspond to the condition expected to fail. When writing precondition tests, confirm the diagnostic is attached to the right resource/data source rather than merely expecting any error.
 
-## 9. Tách test case theo hành vi
+## 9. Splitting Test Cases by Behavior
 
-Không nên gom mọi assertion và mọi bộ biến vào một run quá lớn. Mỗi run nên có một mục tiêu dễ hiểu.
+Do not cram all assertions and variable sets into one oversized run. Each run should have a single, clear objective.
 
-Ví dụ test file:
+Example test file:
 
 ```hcl
 run "development_defaults" {
@@ -421,7 +421,7 @@ run "development_defaults" {
 
   assert {
     condition     = output.replica_count == 1
-    error_message = "Development mặc định cần một replica."
+    error_message = "Development defaults require one replica."
   }
 }
 
@@ -450,18 +450,18 @@ run "production_accepts_encryption" {
 
   assert {
     condition     = output.storage_encrypted
-    error_message = "Production phải công bố trạng thái encryption đã bật."
+    error_message = "Production must publish enabled encryption status."
   }
 }
 ```
 
-Các run mô tả ba hành vi độc lập: default dev, từ chối production không mã hóa và chấp nhận production đã mã hóa. Cấu trúc này giúp báo cáo test chỉ ra kịch bản nào cần sửa.
+These runs describe three independent behaviors: dev defaults, rejecting unencrypted production, and accepting encrypted production. This structure ensures test reports pinpoint which scenario needs attention.
 
-## 10. Kiểm thử với mock provider
+## 10. Testing with Mock Providers
 
-Terraform 1.7 trở lên hỗ trợ mock provider trong Terraform Test. Mock provider mô phỏng phản hồi provider để test không cần gọi cloud API hoặc tạo resource thật. Terraform tự tạo giá trị giả cho nhiều thuộc tính; có thể khai báo giá trị mặc định để test có kết quả xác định.
+Terraform 1.7 and later support mock providers in Terraform Test. Mock providers simulate provider responses so tests do not need to call cloud APIs or create real resources. Terraform automatically generates dummy values for many attributes; you can declare defaults so tests produce deterministic results.
 
-Ví dụ:
+Example:
 
 ```hcl
 mock_provider "aws" {
@@ -481,21 +481,21 @@ run "creates_expected_network_configuration" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.50.0.0/16"
-    error_message = "VPC phải dùng CIDR được truyền vào."
+    error_message = "VPC must use the provided CIDR."
   }
 
   assert {
     condition     = output.network_id == "vpc-test-123456"
-    error_message = "Output network_id phải phản ánh ID từ mock provider."
+    error_message = "Output network_id must reflect the ID from the mock provider."
   }
 }
 ```
 
-Mock provider thay thế provider thật trong test. `mock_resource` đặt giá trị mặc định cho thuộc tính resource để assertion không phụ thuộc vào giá trị ngẫu nhiên được sinh tự động.
+A mock provider replaces the real provider during testing. `mock_resource` sets default values for resource attributes so assertions do not depend on randomly generated values.
 
-### Mock data source
+### Mocking Data Sources
 
-Data source cũng có thể được mô phỏng:
+Data sources can also be simulated:
 
 ```hcl
 mock_provider "aws" {
@@ -517,30 +517,30 @@ run "uses_approved_ami_lookup" {
 
   assert {
     condition     = data.aws_ami.application.id == "ami-test-123456"
-    error_message = "Module phải sử dụng AMI được data source trả về."
+    error_message = "Module must use the AMI returned by the data source."
   }
 }
 ```
 
-Mock data source giúp kiểm tra cách module tiêu thụ dữ liệu. Nó không chứng minh truy vấn thực tế của provider trả về đúng AMI hoặc cloud account có quyền đọc AMI.
+Mocking data sources lets you verify how a module consumes lookup data. It does not prove the real provider query returns the expected AMI or that the cloud account has permission to read the AMI.
 
-### Khi nào cần giá trị mock xác định?
+### When Are Deterministic Mock Values Needed?
 
-Nên định nghĩa `defaults` khi assertion phụ thuộc vào:
+Define `defaults` when assertions depend on:
 
-- ID hoặc ARN được provider tạo.
-- Endpoint hoặc DNS name.
-- Thuộc tính computed dùng làm input cho resource khác.
-- Giá trị data source cần có để kiểm tra output.
-- Thuộc tính có thể được mock ngẫu nhiên và làm test thiếu ổn định.
+- Provider-generated IDs or ARNs.
+- Endpoints or DNS names.
+- Computed attributes used as inputs to other resources.
+- Data source values needed to verify outputs.
+- Attributes that could be randomly mocked and make tests flaky.
 
-Chỉ mock các thuộc tính cần thiết. Nếu mock quá nhiều dữ liệu, test có thể vô tình kiểm tra fixture thay vì hành vi module.
+Only mock the attributes that are necessary. Mocking excessive data can cause tests to verify fixtures rather than module behavior.
 
-## 11. Dùng `override_resource` và `override_data`
+## 11. Using `override_resource` and `override_data`
 
-Khi cần thay đổi phản hồi của một đối tượng cụ thể trong một test, có thể dùng override block.
+When you need to alter the response of a specific object in a test, use override blocks.
 
-Ví dụ override data source:
+Example overriding a data source:
 
 ```hcl
 override_data {
@@ -557,14 +557,14 @@ run "uses_selected_ami" {
 
   assert {
     condition     = aws_instance.application.ami == "ami-approved-123"
-    error_message = "Instance phải dùng AMI được test override."
+    error_message = "Instance must use the AMI overridden by the test."
   }
 }
 ```
 
-Override giúp kiểm tra module với một phản hồi có kiểm soát. Nó không thay đổi cấu hình production và chỉ có hiệu lực trong test run phù hợp.
+Overrides let you test a module with controlled responses. They do not change production configuration and apply only within the appropriate test scope.
 
-### Override resource
+### Overriding a Resource
 
 ```hcl
 override_resource {
@@ -580,40 +580,40 @@ run "consumer_receives_vpc_id" {
 
   assert {
     condition     = output.network_id == "vpc-override-123"
-    error_message = "Consumer output phải nhận đúng VPC ID được override."
+    error_message = "Consumer output must receive the overridden VPC ID."
   }
 }
 ```
 
-Override resource hữu ích khi kiểm tra cách module truyền thuộc tính đã có hoặc kết quả của dependency. Hãy nhớ test này không xác nhận resource thật có thể được tạo với ID đó.
+Overriding resources is useful when verifying how a module passes existing attributes or dependency results. Remember that this test does not verify a real resource can be created with that ID.
 
-## 12. Mock provider không thay thế integration test
+## 12. Mock Providers Do Not Replace Integration Tests
 
-Mock test tập trung vào logic module: biến được truyền đúng, resource arguments đúng, output đúng và điều kiện được đánh giá đúng. Nó không xác nhận mọi hành vi bên ngoài của provider.
+Mock tests focus on module logic: variables are passed accurately, resource arguments are right, outputs are accurate, and conditions evaluate properly. They do not verify external provider behavior.
 
-Mock không chứng minh:
+Mocks do not prove:
 
-- Cloud API chấp nhận request.
-- Credential có quyền thực tế.
-- Quota và service limits đủ.
-- Resource có thể được tạo trong region/account mục tiêu.
-- Network connectivity hoặc DNS hoạt động thật.
-- Provider đọc đúng remote object và xử lý eventual consistency.
+- The cloud API accepts the request.
+- Credentials have real permissions.
+- Quotas and service limits are sufficient.
+- Resources can be created in the target region/account.
+- Network connectivity or DNS works in reality.
+- The provider reads remote objects properly and handles eventual consistency.
 
-Vì vậy, module quan trọng thường có nhiều lớp test:
+Therefore, critical modules usually have multiple test layers:
 
-| Lớp | Mục tiêu | Môi trường |
+| Layer | Objective | Environment |
 | --- | --- | --- |
-| Static checks | Format, syntax, type và cấu hình hợp lệ. | Local/CI, không cần cloud. |
-| Mock-based Terraform Test | Input/output contract và logic plan. | Mock provider, không tạo cloud resource. |
-| Integration test | Kiểm tra provider/API và tương tác giữa resource. | Account/project test cô lập. |
-| Acceptance/operational test | Kiểm tra hành vi dịch vụ sau triển khai. | Môi trường integration hoặc staging. |
+| Static checks | Format, syntax, types, and valid configuration. | Local/CI, no cloud needed. |
+| Mock-based Terraform Test | Input/output contracts and plan logic. | Mock provider, no cloud resources created. |
+| Integration test | Verify provider/API and cross-resource interactions. | Isolated test account/project. |
+| Acceptance/operational test | Verify service behavior after deployment. | Integration or staging environment. |
 
-Không nên dùng một test apply vào production để thay thế các lớp kiểm thử rẻ và an toàn hơn.
+Do not use an apply test against production to replace cheaper and safer test layers.
 
-## 13. Phân biệt `command = plan` và `command = apply`
+## 13. Distinguishing `command = plan` and `command = apply`
 
-Trong run block, `command` xác định Terraform thực hiện plan hay apply.
+Inside a run block, `command` determines whether Terraform runs plan or apply.
 
 ```hcl
 run "plan_only" {
@@ -621,7 +621,7 @@ run "plan_only" {
 }
 ```
 
-`plan` thường phù hợp cho unit/contract test vì kiểm tra được các giá trị dự kiến mà không tạo hoặc cập nhật resource thật. Tuy nhiên, plan có thể gọi data source và provider thật nếu không dùng mock.
+`plan` is usually suitable for unit/contract tests because it checks projected values without creating or updating real resources. However, plan can still invoke real data sources and providers if mocks are not used.
 
 ```hcl
 run "apply_in_test_environment" {
@@ -629,40 +629,40 @@ run "apply_in_test_environment" {
 }
 ```
 
-`apply` thực hiện thao tác provider. Nếu dùng provider thật, test có thể tạo, cập nhật hoặc xóa hạ tầng. Chỉ dùng trong account/project test cô lập, có quota, quyền và cleanup rõ ràng. Không chạy test apply với credential production chỉ để kiểm tra output đơn giản.
+`apply` executes provider operations. With a real provider, tests can create, update, or destroy infrastructure. Only use it in an isolated test account/project with clear quotas, permissions, and cleanup. Do not run apply tests with production credentials just to check simple outputs.
 
-### Chọn lệnh theo mục tiêu
+### Choosing the Command by Goal
 
-- Kiểm tra input/output và resource arguments: ưu tiên `plan` với mock provider.
-- Kiểm tra validation/precondition thất bại: thường dùng `plan` và `expect_failures`.
-- Kiểm tra behavior cần giá trị sau apply: cân nhắc mock apply hoặc integration apply trong môi trường cô lập.
-- Kiểm tra dịch vụ thật: dùng integration/acceptance test ngoài phạm vi mock.
+- Checking inputs/outputs and resource arguments: prefer `plan` with a mock provider.
+- Testing validation/precondition failures: typically use `plan` with `expect_failures`.
+- Testing behavior requiring post-apply values: consider mocked apply or integration apply in an isolated environment.
+- Testing real services: use integration/acceptance tests outside the scope of mocks.
 
-## 14. Kiểm tra nhiều kịch bản với run blocks
+## 14. Testing Multiple Scenarios with Run Blocks
 
-Một module nên có test case đại diện cho các nhóm input và hành vi quan trọng. Không cần liệt kê mọi tổ hợp có thể có; hãy chọn các biên và tình huống rủi ro cao.
+A module should have test cases covering key input groups and behaviors. You do not need to enumerate every possible combination; choose boundaries and high-risk scenarios.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Kịch bản | Input chính | Kết quả mong đợi |
+| Scenario | Key inputs | Expected result |
 | --- | --- | --- |
-| Dev nhỏ | `environment=dev`, `replicas=1` | Plan hợp lệ, output giữ đúng input. |
-| Staging HA | `environment=staging`, `replicas=2` | Có đủ subnet và replica. |
-| Production an toàn | `environment=production`, `encryption=true` | Plan hợp lệ và encryption bật. |
-| Production không mã hóa | `environment=production`, `encryption=false` | Precondition thất bại. |
-| Environment không hợp lệ | `environment=qa` | Variable validation thất bại. |
-| Replicas vượt giới hạn | `replicas=20` | Variable validation thất bại. |
-| Thiếu subnet | `subnet_ids=[]` | Input contract hoặc precondition ở đúng tầng thất bại. |
+| Small dev | `environment=dev`, `replicas=1` | Plan valid, outputs match inputs. |
+| Staging HA | `environment=staging`, `replicas=2` | Sufficient subnets and replicas. |
+| Secure production | `environment=production`, `encryption=true` | Plan valid and encryption enabled. |
+| Unencrypted production | `environment=production`, `encryption=false` | Precondition fails. |
+| Invalid environment | `environment=qa` | Variable validation fails. |
+| Replicas over limit | `replicas=20` | Variable validation fails. |
+| Missing subnets | `subnet_ids=[]` | Input contract or precondition fails at the right layer. |
 
-### Kiểm tra biên
+### Boundary Testing
 
-Với `replicas` từ 1 đến 10, nên test các giá trị 1, 10 và một giá trị ngoài miền như 0 hoặc 11. Với list subnet cần ít nhất hai phần tử, test 1 phần tử và 2 phần tử. Boundary tests thường phát hiện lỗi điều kiện `>=`/`>` hoặc `<=`/`<`.
+For `replicas` from 1 to 10, test values 1, 10, and out-of-range values like 0 or 11. For a subnet list requiring at least two elements, test 1 element and 2 elements. Boundary tests frequently expose `>=`/`>` or `<=`/`<` logic errors.
 
-## 15. Sử dụng kết quả của run trước
+## 15. Using Results from Previous Runs
 
-Trong một test file, các run block được thực hiện theo thứ tự khai báo. Một run sau có thể tham chiếu output từ run trước bằng `run.<run_name>.<output_name>` khi cần dùng kết quả của một setup run.
+Within a test file, run blocks execute in declaration order. A later run can reference an output from an earlier run using `run.<run_name>.<output_name>` when consuming results from a setup run.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```hcl
 run "create_test_network" {
@@ -683,38 +683,38 @@ run "application_uses_test_network" {
 
   assert {
     condition     = output.network_id == run.create_test_network.network_id
-    error_message = "Application phải sử dụng network ID do setup run công bố."
+    error_message = "Application must use the network ID published by the setup run."
   }
 }
 ```
 
-Đây là mẫu cho test có quan hệ giữa các run. Run setup dùng `apply` có thể tạo tài nguyên thật nếu không sử dụng mock provider hoặc môi trường giả lập phù hợp. Chỉ dùng pattern này khi vòng đời test, state và cleanup đã được thiết kế rõ. Với kiểm thử đơn giản, truyền giá trị cố định hoặc dùng mock thường dễ hiểu và ít rủi ro hơn.
+This pattern handles tests with dependencies across runs. Setup runs using `apply` can create real resources unless a mock provider or simulated environment is used. Only use this pattern when test lifecycle, state, and cleanup are clearly designed. For simpler tests, passing fixed values or using mocks is usually clearer and less risky.
 
-## 16. Assertion nên kiểm tra hành vi, không kiểm tra implementation tùy tiện
+## 16. Assertions Should Test Behavior, Not Arbitrary Implementation Details
 
-Một assertion tốt gắn với cam kết mà module công bố cho consumer. Ví dụ:
+A good assertion ties directly to a promise the module makes to consumers. For example:
 
-- Output `network_id` phải là ID mạng được sử dụng.
-- Production phải bật encryption.
-- Map subnet phải có các key logic đã công bố.
-- Tên service phải tuân theo naming contract.
-- Input sai phải bị từ chối bằng validation hoặc precondition tương ứng.
+- Output `network_id` must be the network ID used.
+- Production must enable encryption.
+- Subnet map must include the published logical keys.
+- Service name must follow the naming contract.
+- Invalid inputs must be rejected by the corresponding validation or precondition.
 
-Tránh assertion quá chặt vào chi tiết dễ thay đổi nếu đó không phải contract:
+Avoid assertions tightly coupled to easily changed details that are not part of the contract:
 
-- Tên local variable nội bộ.
-- Số lượng resource phụ trợ không có ý nghĩa với consumer.
-- Thứ tự collection không được cam kết.
-- Giá trị computed ngẫu nhiên từ mock provider.
-- Cấu trúc module con chỉ là implementation detail.
+- Internal local variable names.
+- Counts of auxiliary resources meaningless to consumers.
+- Uncommitted collection ordering.
+- Random computed values from a mock provider.
+- Child module layout that is purely an implementation detail.
 
-Nếu module cam kết một số thuộc tính resource vì đây là hành vi vận hành quan trọng, test trực tiếp các thuộc tính đó. Nhưng với public module, ưu tiên kiểm tra output và input contract trước.
+If a module guarantees certain resource attributes as critical operational behavior, test those attributes directly. For public modules, prioritize output and input contracts first.
 
-## 17. Test output nhạy cảm và thông tin bí mật
+## 17. Testing Sensitive Outputs and Secret Data
 
-Terraform Test có thể hiển thị diagnostic và kết quả trong terminal/CI log. Không truyền secret production vào test file hoặc ghi secret trực tiếp vào assertion message.
+Terraform Test may display diagnostics and results in terminal/CI logs. Never pass production secrets into test files or embed secrets directly in assertion messages.
 
-Ví dụ kiểm tra metadata của secret:
+Example checking secret metadata:
 
 ```hcl
 run "publishes_secret_reference" {
@@ -722,18 +722,18 @@ run "publishes_secret_reference" {
 
   assert {
     condition     = can(regex("^arn:aws:secretsmanager:", output.database_secret_arn))
-    error_message = "Module phải công bố ARN của secret, không công bố secret value."
+    error_message = "Module must publish the secret ARN, not the secret value."
   }
 }
 ```
 
-Assertion này kiểm tra module công bố reference có định dạng mong đợi. Nó không đọc hoặc xác minh secret value. Ưu tiên mock/reference giả cho test; nếu integration test cần credential, cấp qua secret manager hoặc workload identity và bảo vệ log/artifact.
+This assertion verifies the module publishes a reference with the expected format. It does not read or verify the secret value. Favor mocks or dummy references for testing; if integration tests require credentials, provide them via a secret manager or workload identity and protect logs/artifacts.
 
-`sensitive = true` che giá trị trong một số đầu ra Terraform nhưng không loại bỏ nó khỏi state hoặc plan. Test không nên làm lộ giá trị nhạy cảm chỉ để chứng minh một output tồn tại.
+`sensitive = true` masks values in some Terraform outputs, but it does not strip them from state or plans. Tests must never expose sensitive values merely to prove an output exists.
 
-## 18. Đưa Terraform Test vào CI
+## 18. Integrating Terraform Test into CI
 
-CI nên chạy các kiểm tra nhanh trước, sau đó chạy Terraform Test với provider mock nếu phù hợp. Một pipeline đơn giản:
+CI should run fast checks first, then run Terraform Test with mock providers where appropriate. A simple pipeline:
 
 ```yaml
 name: Terraform module tests
@@ -763,87 +763,87 @@ jobs:
         run: terraform test
 ```
 
-Đây là mẫu minh họa; workflow thực tế cần ghim phiên bản action theo chính sách repository, cấu hình Terraform version và khởi tạo provider/module phù hợp. Không cấp production credential cho job unit test dùng mock provider.
+This is an illustrative template; actual workflows must pin action versions per repository policy, configure Terraform versions, and initialize providers/modules properly. Never grant production credentials to unit test jobs running with mock providers.
 
-### Tách unit test và integration test
+### Separating Unit Tests and Integration Tests
 
-Unit test có thể chạy trên mọi pull request với mock provider và không cần quyền cloud. Integration test nên chạy ở account/project riêng, có approval hoặc trigger phù hợp và cleanup. Không để test chạy song song trên cùng state hoặc cùng resource name nếu chúng có thể xung đột.
+Unit tests can run on every pull request with mock providers and no cloud permissions. Integration tests should run in a dedicated account/project with appropriate approvals or triggers and cleanup. Do not run tests in parallel against the same state or resource names if they can collide.
 
-### Đọc kết quả test
+### Interpreting Test Results
 
-Khi một assertion thất bại, xác định:
+When an assertion fails, determine:
 
-1. Run nào thất bại?
-2. Input nào được truyền vào run đó?
-3. Assertion nào không đạt?
-4. Giá trị thực tế khác mong đợi ở đâu?
-5. Đây là lỗi module, lỗi fixture/mock hay lỗi provider/API?
-6. Có test nào khác phụ thuộc vào giả định bị thay đổi không?
+1. Which run failed?
+2. Which inputs were passed to that run?
+3. Which assertion failed?
+4. How does the actual value differ from the expected value?
+5. Is this a module bug, a fixture/mock error, or a provider/API error?
+6. Do any other tests depend on the changed assumption?
 
-Không sửa assertion để làm test xanh nếu hành vi module chưa đáp ứng contract. Nếu contract thay đổi có chủ đích, cập nhật tài liệu và test cùng lúc.
+Do not alter an assertion to make a test green if module behavior does not meet its contract. If the contract changes intentionally, update documentation and tests together.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Test báo thiếu input variable | Test không truyền biến bắt buộc và module không có default. | Thêm biến ở cấp file hoặc run tương ứng. |
-| Run dùng sai giá trị | Nhầm phạm vi biến chung và biến ghi đè. | Kiểm tra `variables` cấp file và trong run; chỉ override giá trị cần khác. |
-| Assertion không tìm thấy output | Output name sai hoặc module chưa công bố output. | Đối chiếu output contract trong module. |
-| Assertion luôn unknown | Thuộc tính chỉ biết sau apply hoặc mock chưa đặt giá trị. | Dùng mock defaults, thay assertion hoặc integration test phù hợp. |
-| Negative test thất bại ngoài dự kiến | Không khai báo `expect_failures` đúng đối tượng hoặc lỗi phát sinh ở chỗ khác. | Xác định diagnostic và tham chiếu chính xác variable/resource cần fail. |
-| Mock test không ổn định | Assertion phụ thuộc computed value được mock ngẫu nhiên. | Khai báo `mock_resource`/`mock_data` defaults. |
-| Test tạo tài nguyên cloud ngoài ý muốn | Run dùng `command = apply` với provider thật. | Chuyển sang `plan`/mock hoặc dùng account test cô lập. |
-| Test dùng nhầm credential production | CI job kế thừa credential rộng từ runner. | Tách job mock khỏi job integration và không cấp production identity. |
-| Test quá phụ thuộc implementation | Assertion kiểm tra tên local hoặc cấu trúc nội bộ. | Kiểm tra public output và hành vi consumer cần. |
-| Terraform Test không nhận file | File sai extension hoặc không nằm ở root/tests. | Dùng `.tftest.hcl` và đặt đúng vị trí được Terraform tìm kiếm. |
-| Plan test vẫn gọi API | Không dùng mock provider hoặc data source thật được cấu hình. | Dùng mock/override hoặc môi trường test có quyền giới hạn. |
+| Test reports missing input variable | Test omits a required variable and module has no default. | Add the variable at file level or in the corresponding run. |
+| Run uses wrong value | Confusion between shared and overridden variables. | Check file-level and run-level `variables`; override only values that should differ. |
+| Assertion cannot find output | Wrong output name or module does not expose output. | Check the module's output contract. |
+| Assertion always sees unknown | Attribute only known after apply or mock lacks default. | Use mock defaults, adjust assertion, or use an appropriate integration test. |
+| Negative test fails unexpectedly | `expect_failures` targets wrong object or error occurs elsewhere. | Inspect diagnostics and reference the exact variable/resource expected to fail. |
+| Flaky mock test | Assertion depends on randomly mocked computed value. | Define `mock_resource`/`mock_data` defaults. |
+| Test creates unexpected cloud resources | Run uses `command = apply` with real provider. | Switch to `plan`/mock or use an isolated test account. |
+| Test accidentally uses production credentials | CI job inherits broad credentials from runner. | Separate mock jobs from integration jobs and omit production identities. |
+| Test overly coupled to implementation | Assertions inspect local names or internal layout. | Test public outputs and behaviors consumers rely on. |
+| Terraform Test does not find file | Wrong extension or not in root/tests. | Use `.tftest.hcl` and place in locations Terraform searches. |
+| Plan test still calls APIs | Mock provider not used or real data source configured. | Use mocks/overrides or a test environment with restricted permissions. |
 
-## 20. Quy trình thiết kế test cho một module
+## 20. Process for Designing Tests for a Module
 
-1. **Xác định contract:** input nào bắt buộc, output nào quan trọng và điều kiện nào phải đúng?
-2. **Chọn kịch bản:** input hợp lệ, input biên, input sai và môi trường đặc biệt.
-3. **Tạo test file:** đặt `.tftest.hcl` trong root hoặc thư mục `tests/`.
-4. **Truyền biến chung:** dùng `variables` cấp file cho cấu hình cơ sở.
-5. **Ghi đè theo run:** dùng `variables` bên trong run cho từng kịch bản.
-6. **Chọn command:** ưu tiên `plan` cho logic và contract; dùng `apply` chỉ khi cần và có môi trường an toàn.
-7. **Viết assertion:** kiểm tra output, resource argument và điều kiện quan trọng.
-8. **Viết negative test:** dùng `expect_failures` cho validation/precondition cần thất bại.
-9. **Cấu hình mock:** đặt giá trị xác định cho thuộc tính computed/data source cần kiểm tra.
-10. **Kiểm tra ranh giới:** test giá trị nhỏ nhất, lớn nhất, rỗng và không hợp lệ.
-11. **Chạy static checks:** fmt, validate và terraform test trong CI.
-12. **Bổ sung integration:** chỉ cho hành vi cần provider/API thật và dùng account test riêng.
-13. **Review test:** xác nhận assertion phản ánh contract thay vì chi tiết implementation không ổn định.
+1. **Identify the contract:** which inputs are required, which outputs matter, and which conditions must hold?
+2. **Select scenarios:** valid inputs, boundary inputs, invalid inputs, and special environments.
+3. **Create test files:** place `.tftest.hcl` in root or `tests/`.
+4. **Pass shared variables:** use file-level `variables` for baseline configuration.
+5. **Override per run:** use `variables` inside runs for individual scenarios.
+6. **Choose commands:** prefer `plan` for logic and contracts; use `apply` only when needed and in a safe environment.
+7. **Write assertions:** verify outputs, resource arguments, and critical conditions.
+8. **Write negative tests:** use `expect_failures` for validations/preconditions that must fail.
+9. **Configure mocks:** set deterministic values for computed/data source attributes under test.
+10. **Check boundaries:** test minimum, maximum, empty, and invalid values.
+11. **Run static checks:** fmt, validate, and terraform test in CI.
+12. **Add integration tests:** only for behaviors requiring real providers/APIs, using a dedicated test account.
+13. **Review tests:** confirm assertions reflect contracts rather than brittle implementation details.
 
-## 21. Checklist review assertion
+## 21. Assertion Review Checklist
 
-**Input**
+**Inputs**
 
-- Test truyền đủ biến bắt buộc chưa?
-- Kiểu dữ liệu và giá trị biên đã được kiểm tra chưa?
-- Có run riêng cho input hợp lệ và không hợp lệ không?
-- Override theo run có chủ đích và dễ hiểu không?
+- Does the test pass all required variables?
+- Are data types and boundary values tested?
+- Are there separate runs for valid and invalid inputs?
+- Are per-run overrides intentional and easy to follow?
 
-**Assertion**
+**Assertions**
 
-- Assertion có kiểm tra hành vi quan trọng của module không?
-- Có kiểm tra output mà consumer thực sự sử dụng không?
-- Có xác nhận resource argument quan trọng được truyền đúng không?
-- Error message có nói rõ điều kiện mong đợi không?
-- Có tránh phụ thuộc vào thứ tự collection hoặc giá trị mock ngẫu nhiên không?
+- Do assertions check critical module behaviors?
+- Do they verify outputs that consumers actually use?
+- Do they confirm key resource arguments are passed accurately?
+- Do error messages clearly state the expected condition?
+- Do they avoid depending on collection ordering or random mock values?
 
 **Failure cases**
 
-- `expect_failures` có tham chiếu đúng đối tượng dự kiến thất bại không?
-- Test có thất bại nếu điều kiện đáng lẽ sai lại được chấp nhận không?
-- Có phân biệt validation, precondition và lỗi provider không?
+- Does `expect_failures` reference the exact object expected to fail?
+- Would the test fail if a condition that should reject input actually accepted it?
+- Are validation, precondition, and provider errors distinguished?
 
-**Provider và môi trường**
+**Providers and environments**
 
-- Unit test có dùng mock provider khi phù hợp không?
-- Test apply có thể tạo resource thật không?
-- Integration test có account riêng, quyền giới hạn và cleanup không?
-- CI job có tránh production credential không?
+- Do unit tests use mock providers where appropriate?
+- Can apply tests create real resources?
+- Do integration tests have dedicated accounts, restricted permissions, and cleanup?
+- Do CI jobs avoid production credentials?
 
-## Kết luận
+## Conclusion
 
-Terraform Test giúp biến input và hành vi quan trọng của module thành các kịch bản có thể lặp lại. Dùng `variables` cấp file cho bộ dữ liệu chung, `variables` trong run để ghi đè theo tình huống, `assert` để kiểm tra output/resource và `expect_failures` để xác nhận module từ chối điều kiện sai. Mock provider và override tạo phản hồi xác định để test logic mà không gọi cloud API. Hãy ưu tiên `plan` cho kiểm tra contract, chỉ dùng `apply` trong môi trường được cô lập, và bổ sung integration test khi cần xác nhận hành vi provider thật. Assertion nên bảo vệ điều module cam kết với consumer, giúp refactor và nâng cấp mà vẫn giữ hành vi quan trọng ổn định.
+Terraform Test turns module inputs and critical behaviors into repeatable scenarios. Use file-level `variables` for shared datasets, `variables` inside runs to override per scenario, `assert` to check outputs/resources, and `expect_failures` to confirm the module rejects invalid conditions. Mock providers and overrides produce deterministic responses to test logic without calling cloud APIs. Favor `plan` for contract checks, reserve `apply` for isolated environments, and add integration tests when real provider behavior must be verified. Assertions should protect what the module promises consumers, enabling safe refactoring and upgrades while keeping critical behavior stable.

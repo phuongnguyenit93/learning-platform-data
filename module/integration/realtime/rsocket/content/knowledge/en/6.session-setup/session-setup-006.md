@@ -1,245 +1,244 @@
-# Đăng ký dùng leasing và resumption trong bước thiết lập
+# Registering Leasing and Resumption During Setup
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của các cờ `LEASE` và `RESUME` trong frame `SETUP` của RSocket.
-- Mô tả cách một peer cấp lease với thời hạn và số request được phép.
-- Giải thích cách resume token và thông tin vị trí frame giúp khôi phục một phiên sau khi transport bị gián đoạn.
-- Phân biệt leasing, backpressure và resumption để chọn đúng cơ chế.
-- Xác định các điều kiện cấu hình, giới hạn vận hành và trường hợp cần kiểm thử khi dùng hai tính năng này trong Java/Spring Boot.
+- Explain the role of the `LEASE` and `RESUME` flags in the RSocket `SETUP` frame.
+- Describe how a peer grants a lease with a duration and permitted request count.
+- Explain how a resume token and frame position info help restore a session after transport interruption.
+- Distinguish leasing, backpressure, and resumption to choose the right mechanism.
+- Identify configuration requirements, operational limits, and test cases when using these two features in Java/Spring Boot.
 
-## Vì sao cần đăng ký tính năng trong bước SETUP?
+## Why Register Features in the SETUP Step?
 
-Khi một kết nối RSocket mới được tạo, peer khởi tạo gửi frame `SETUP` để bắt đầu một phiên giao tiếp. Frame này mang phiên bản giao thức, thông số keepalive, MIME type của metadata và data, cùng payload khởi tạo nếu ứng dụng cần truyền dữ liệu ban đầu.
+When a new RSocket connection is created, the initiating peer sends a `SETUP` frame to start a communication session. This frame carries the protocol version, keepalive parameters, metadata and data MIME types, plus an initialization payload if the application needs to pass initial data.
 
-`SETUP` cũng có các cờ tùy chọn để thông báo khả năng hoặc nhu cầu sử dụng một số phần mở rộng của giao thức. Trong bài này, hai cờ quan trọng là:
+`SETUP` also has optional flags to announce the capability or desire to use certain protocol extensions. In this lesson, the two key flags are:
 
-- **LEASE:** peer gửi `SETUP` muốn nhận quyền gửi request do peer còn lại cấp. Peer cấp quyền sẽ gửi frame `LEASE` với thời hạn và số request được phép.
-- **RESUME:** peer gửi `SETUP` muốn hỗ trợ tiếp tục phiên khi kết nối transport bị mất. Frame `SETUP` khi đó có kèm resume token để nhận diện phiên có thể khôi phục.
+- **LEASE:** the peer sending `SETUP` wants to receive request-sending permission granted by the other peer. The granting peer will send `LEASE` frames specifying duration and allowed request count.
+- **RESUME:** the peer sending `SETUP` wants to support continuing the session if the transport connection is lost. The `SETUP` frame then includes a resume token to identify the recoverable session.
 
-Hai tính năng này độc lập. Một ứng dụng có thể dùng leasing mà không dùng resumption, dùng resumption mà không dùng leasing, hoặc bật cả hai nếu thư viện và kiến trúc triển khai hỗ trợ.
+These two features are independent. An application can use leasing without resumption, resumption without leasing, or enable both if the library and deployment architecture support them.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SETUP (LEASE, RESUME, resume token)
-    S-->>C: LEASE (TTL, số request)
-    C->>S: REQUEST_* trong giới hạn lease
-    Note over C,S: Phiên tiếp tục trao đổi các stream
-    Note over C,S: Nếu transport mất, client thử RESUME
-    C->>S: RESUME (token, vị trí frame)
-    S-->>C: RESUME_OK hoặc RESUME_REJECTED
+    S-->>C: LEASE (TTL, request count)
+    C->>S: REQUEST_* within lease limit
+    Note over C,S: Session continues exchanging streams
+    Note over C,S: If transport drops, client tries RESUME
+    C->>S: RESUME (token, frame position)
+    S-->>C: RESUME_OK or RESUME_REJECTED
 ```
 
-Các cờ trong `SETUP` chỉ thể hiện việc đăng ký sử dụng phần mở rộng. Ứng dụng vẫn phải cấu hình chính sách cấp lease, thời gian giữ phiên, bộ đệm và hành vi reconnect tương ứng.
+The flags in `SETUP` only express registration to use the extensions. The application still must configure the lease-granting policy, session retention period, buffers, and corresponding reconnect behavior.
 
-## Leasing: cấp quyền khởi tạo request theo hạn mức
+## Leasing: Granting Request Initiation Quotas
 
-### Lease hoạt động như thế nào?
+### How Does Lease Work?
 
-Leasing là cơ chế admission control ở cấp kết nối. Peer nhận lease chỉ được khởi tạo số request tối đa trong một khoảng thời gian do peer cấp lease quy định.
+Leasing is a connection-level admission control mechanism. A peer receiving a lease may initiate at most a specified number of requests within a time window defined by the lease-granting peer.
 
-Một frame `LEASE` mang hai thông tin chính:
+A `LEASE` frame carries two primary pieces of information:
 
-- **TTL (time to live):** thời gian lease còn hiệu lực.
-- **Request count:** số request tối đa peer nhận lease được phép khởi tạo trong thời hạn đó.
+- **TTL (time to live):** how long the lease remains valid.
+- **Request count:** maximum number of requests the lease-receiving peer is permitted to initiate within that duration.
 
-Ví dụ, server cấp cho client lease có TTL 10 giây và request count bằng 20. Trong thời hạn này, client có thể khởi tạo tối đa 20 request thuộc các kiểu tương tác được tính là request. Khi hết số lượng hoặc lease hết hạn, client phải chờ lease tiếp theo trước khi gửi thêm request nếu phiên đang sử dụng cơ chế leasing.
+For example, the server grants the client a lease with a TTL of 10 seconds and a request count of 20. Within this window, the client can initiate up to 20 requests across interaction types counted as requests. Once the count is exhausted or the lease expires, the client must wait for the next lease before sending more requests if the session uses leasing.
 
-Request count đếm lần khởi tạo tương tác, không đếm số payload trả về trong một stream. Chẳng hạn, một request-stream có thể tạo ra hàng trăm phần tử phản hồi nhưng vẫn là một request được khởi tạo.
+Request count counts interaction initiations, not the number of payloads returned in a stream. For instance, a request-stream may produce hundreds of response items yet still counts as one initiated request.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client gửi `SETUP` với cờ `LEASE` để báo rằng nó muốn nhận lease.
-2. Server quyết định có cấp lease hay không và gửi frame `LEASE` chứa TTL cùng request count.
-3. Client theo dõi số request còn lại và thời điểm hết hạn.
-4. Khi không còn quyền gửi request, client chờ lease mới hoặc áp dụng chính sách chờ/từ chối ở tầng ứng dụng.
+1. The client sends `SETUP` with the `LEASE` flag to indicate it wants to receive leases.
+2. The server decides whether to grant a lease and sends a `LEASE` frame containing TTL and request count.
+3. The client tracks the remaining request count and expiration timestamp.
+4. When no request allowance remains, the client waits for a new lease or applies an application-level wait/reject policy.
 
-Nếu client đã đăng ký leasing, nó không được tự ý gửi request vượt hạn mức hoặc khi lease không còn hiệu lực. Việc xếp hàng request, giới hạn thời gian chờ hay trả lỗi cho người dùng là quyết định của ứng dụng.
+If the client has registered for leasing, it must not unilaterally send requests beyond the quota or when the lease is no longer valid. Queuing requests, bounding wait times, or returning an error to the user is an application decision.
 
-### Ví dụ về chính sách cấp lease
+### Example of a Lease-Granting Policy
 
-Giả sử một dịch vụ xử lý đơn hàng có năng lực xử lý thay đổi theo tải. Server có thể cấp lease nhỏ khi hệ thống gần quá tải và cấp lease lớn hơn khi còn nhiều tài nguyên.
+Suppose an order-processing service has capacity that varies with load. The server can grant small leases when the system is near overload and larger leases when plenty of resources are available.
 
-| Trạng thái server | TTL | Request count | Ý nghĩa |
+| Server State | TTL | Request Count | Meaning |
 |---|---:|---:|---|
-| Đang tải cao | 5 giây | 5 | Giới hạn tốc độ khởi tạo request |
-| Tải ổn định | 10 giây | 20 | Cho phép lượng request vừa phải |
-| Còn nhiều tài nguyên | 10 giây | 50 | Tăng hạn mức tạm thời |
+| High load | 5 seconds | 5 | Throttle request initiation rate |
+| Steady load | 10 seconds | 20 | Allow moderate request volume |
+| Plenty of capacity | 10 seconds | 50 | Temporarily raise quota |
 
-Các con số chỉ minh họa chính sách. Trong hệ thống thật, cần xác định hạn mức dựa trên năng lực xử lý, độ trễ mục tiêu, số client đồng thời và mức tiêu thụ tài nguyên.
+The numbers only illustrate policy. In a real system, determine quotas based on processing capacity, target latency, concurrent client count, and resource consumption.
 
-### Leasing kiểm soát điều gì?
+### What Does Leasing Control?
 
-Leasing giới hạn số lần khởi tạo request trong một khoảng thời gian. Nó hữu ích để kiểm soát lượng tương tác mới đi vào một peer, đặc biệt khi nhiều client cùng kết nối tới một dịch vụ.
+Leasing limits the number of new request initiations within a time window. It is useful for controlling the rate of incoming new interactions to a peer, especially when many clients connect to a single service.
 
-Leasing không giới hạn trực tiếp số byte của payload, tốc độ phát từng phần tử trong một stream hay lượng dữ liệu mà subscriber đang yêu cầu. Vì vậy, một request-stream được phép khởi tạo vẫn có thể phát ra nhiều dữ liệu. Ứng dụng cần kết hợp giới hạn kích thước payload, timeout, giới hạn tài nguyên và cơ chế backpressure.
+Leasing does not directly limit payload byte size, the emission rate of individual items in a stream, or the volume of data a subscriber demands. Therefore, an allowed request-stream can still emit large amounts of data. Applications need to combine payload size limits, timeouts, resource limits, and backpressure mechanisms.
 
-## Resumption: tiếp tục phiên sau khi mất kết nối
+## Resumption: Continuing a Session After Disconnect
 
-### Vấn đề khi transport bị gián đoạn
+### The Problem When Transport Is Interrupted
 
-Một kết nối TCP hoặc WebSocket có thể bị ngắt do mạng chập chờn, thiết bị chuyển mạng, proxy đóng kết nối hoặc một instance được triển khai lại. Nếu chỉ thiết lập một phiên mới, trạng thái của các stream đang chạy và những frame chưa được xác nhận có thể không còn.
+A TCP or WebSocket connection can drop due to flaky networks, device network handoffs, proxy disconnects, or an instance redeployment. If you simply establish a new session, the state of running streams and unacknowledged frames may be lost.
 
-Resumption cho phép hai peer tiếp tục một phiên RSocket đã được đăng ký trước đó, nếu trạng thái phiên vẫn còn được lưu và cả hai phía chấp nhận khôi phục.
+Resumption allows two peers to continue a previously registered RSocket session, provided session state is still retained and both sides accept recovery.
 
-### Resume token và quá trình khôi phục
+### Resume Token and Recovery Process
 
-Trong lần thiết lập ban đầu, client bật cờ `RESUME` và cung cấp một resume token. Token là định danh opaque để hai phía tìm lại trạng thái phiên. Khi transport bị mất, client thiết lập một kết nối transport mới và gửi frame `RESUME` cùng token và thông tin vị trí frame mà hai phía đã trao đổi.
+During initial setup, the client sets the `RESUME` flag and supplies a resume token. The token is an opaque identifier enabling both sides to look up session state. When transport is lost, the client establishes a new transport connection and sends a `RESUME` frame with the token and frame position info exchanged by both sides.
 
-Server kiểm tra token, trạng thái phiên và dữ liệu frame còn được giữ. Nếu có thể tiếp tục, server trả `RESUME_OK`; hai phía đồng bộ vị trí và truyền lại những frame cần thiết. Nếu không thể khôi phục, server trả `RESUME_REJECTED`.
+The server checks the token, session state, and retained frame data. If continuation is possible, the server returns `RESUME_OK`; both sides synchronize positions and retransmit needed frames. If recovery is not possible, the server returns `RESUME_REJECTED`.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SETUP (RESUME, token T)
-    S-->>C: SETUP đã được chấp nhận
+    S-->>C: SETUP accepted
     C->>S: REQUEST / PAYLOAD
     S-->>C: PAYLOAD
-    Note over C,S: Transport bị gián đoạn
-    C->>S: Kết nối transport mới
-    C->>S: RESUME (token T, vị trí đã nhận)
-    alt Trạng thái phiên còn hợp lệ
+    Note over C,S: Transport interrupted
+    C->>S: New transport connection
+    C->>S: RESUME (token T, received position)
+    alt Session state still valid
         S-->>C: RESUME_OK
-        Note over C,S: Tiếp tục stream và truyền lại frame cần thiết
-    else Không thể khôi phục
+        Note over C,S: Continue streams and retransmit needed frames
+    else Cannot recover
         S-->>C: RESUME_REJECTED
-        Note over C,S: Ứng dụng phải thiết lập phiên mới hoặc phục hồi nghiệp vụ
+        Note over C,S: Application must open new session or perform business recovery
     end
 ```
 
-Resume token phải được giữ ổn định trong các lần thử resume của cùng một phiên. Không tạo token mới cho mỗi lần reconnect nếu mục tiêu là khôi phục phiên cũ. Khi bắt đầu một phiên hoàn toàn mới, ứng dụng sử dụng token mới theo cơ chế của implementation.
+The resume token must remain stable across resume attempts for the same session. Do not generate a new token on every reconnect if the goal is to recover the old session. When starting an entirely new session, the application uses a new token according to the implementation's mechanism.
 
-### Resumption cần lưu những gì?
+### What Must Resumption Store?
 
-Để khôi phục, hai peer cần duy trì trạng thái giao thức và dữ liệu frame cần thiết trong một khoảng thời gian. Các thành phần thường phải được tính đến gồm:
+To recover, both peers must retain protocol state and necessary frame data for a period of time. Components that typically must be accounted for include:
 
-- Resume token và trạng thái phiên tương ứng.
-- Vị trí frame đã gửi, đã nhận hoặc đã được xác nhận ở mỗi hướng.
-- Các frame đã gửi nhưng chưa được peer xác nhận để có thể truyền lại.
-- Thời gian lưu phiên và giới hạn dung lượng bộ đệm.
-- Chính sách reconnect và thời điểm dừng thử resume.
+- Resume token and corresponding session state.
+- Positions of frames sent, received, or acknowledged in each direction.
+- Frames sent but not yet acknowledged by the peer so they can be retransmitted.
+- Session retention duration and buffer capacity limits.
+- Reconnect policy and when to stop attempting resume.
 
-Việc giữ frame và trạng thái phiên tiêu tốn bộ nhớ. Nếu client mất kết nối quá lâu, phiên hết thời gian lưu, token không còn hợp lệ hoặc bộ đệm không còn đủ dữ liệu cần thiết, yêu cầu resume có thể bị từ chối.
+Retaining frames and session state consumes memory. If the client stays disconnected too long, the session expires, the token becomes invalid, or the buffer lacks the required data, the resume request may be rejected.
 
-Resumption là khả năng của phiên giao thức, không phải cơ chế lưu trữ nghiệp vụ bền vững. Nếu ứng dụng cần khôi phục trạng thái đơn hàng, lịch sử sự kiện hoặc dữ liệu sau khi cả tiến trình server bị mất, hãy lưu dữ liệu đó trong database, event log hoặc message broker phù hợp.
+Resumption is a protocol-session capability, not a durable business storage mechanism. If the application needs to recover order state, event history, or data after an entire server process dies, store that data in a database, event log, or appropriate message broker.
 
-## Leasing và resumption có thể dùng cùng nhau
+## Leasing and Resumption Can Be Used Together
 
-Hai cơ chế giải quyết hai vấn đề khác nhau:
+The two mechanisms solve two different problems:
 
-| Cơ chế | Câu hỏi được giải quyết | Dữ liệu/chính sách chính |
+| Mechanism | Question Solved | Key Data / Policy |
 |---|---|---|
-| Leasing | Peer được phép khởi tạo bao nhiêu request trong thời gian nào? | TTL và request count |
-| Resumption | Có thể tiếp tục phiên cũ sau khi transport bị gián đoạn không? | Resume token, vị trí frame, trạng thái phiên và bộ đệm |
-| Backpressure | Subscriber muốn nhận thêm bao nhiêu phần tử trong stream? | Demand trên từng stream |
+| Leasing | How many requests is the peer allowed to initiate within what time window? | TTL and request count |
+| Resumption | Can the old session continue after transport interruption? | Resume token, frame position, session state, and buffer |
+| Backpressure | How many additional items does the subscriber want in a stream? | Per-stream demand |
 
-Khi dùng đồng thời, client có thể được server cấp lease để kiểm soát lượng request mới, đồng thời sử dụng resumption để tiếp tục các stream đang chạy khi mạng gián đoạn. Sau khi resume thành công, ứng dụng vẫn phải tuân thủ hạn mức lease còn hiệu lực theo trạng thái giao thức của phiên và implementation đang dùng; không tự suy luận rằng reconnect đồng nghĩa được cấp thêm hạn mức.
+When used together, the client can receive server leases to control new request volume while using resumption to continue running streams across network interruptions. After a successful resume, the application must still respect the remaining valid lease quota according to the session's protocol state and implementation in use; do not assume reconnecting automatically grants fresh quota.
 
-Cần đặc biệt phân biệt ba khái niệm:
+Be careful to distinguish the three concepts:
 
-- **Leasing** điều tiết số tương tác mới được khởi tạo.
-- **Backpressure** điều tiết số phần tử được yêu cầu trong một stream.
-- **Resumption** khôi phục trạng thái trao đổi frame của phiên sau gián đoạn.
+- **Leasing** throttles the number of newly initiated interactions.
+- **Backpressure** throttles the number of items requested within a stream.
+- **Resumption** restores session frame-exchange state after an interruption.
 
-Không cơ chế nào thay thế hoàn toàn hai cơ chế còn lại.
+None of the three completely replaces the other two.
 
-## Thiết kế trong ứng dụng Java và Spring Boot
+## Designing in Java and Spring Boot Applications
 
-Trong ứng dụng Java, phần cấu hình leasing và resumption thường nằm ở tầng tạo kết nối RSocket hoặc cấu hình server/client, bên cạnh cấu hình transport và keepalive. `RSocketRequester` giúp gửi request theo route; phần đăng ký extension và chính sách phiên cần được cấu hình ở connector/server tương ứng.
+In Java applications, configuration for leasing and resumption usually lives at the RSocket connection-creation layer or server/client configuration, alongside transport and keepalive settings. `RSocketRequester` helps send requests by route; registering extensions and session policies must be configured on the corresponding connector/server.
 
-Các API cụ thể thay đổi theo phiên bản `rsocket-java`, Spring Framework và Spring Boot. Khi triển khai, hãy đối chiếu phiên bản dependency thực tế để xác nhận cách bật lease, cách cấp lease ở server, cách tạo resume token, cấu hình bộ đệm và chiến lược reconnect. Không nên sao chép cấu hình từ phiên bản khác mà chưa kiểm tra.
+Specific APIs vary across versions of `rsocket-java`, Spring Framework, and Spring Boot. When implementing, check your actual dependency versions to confirm how to enable lease, how the server grants leases, how resume tokens are generated, buffer settings, and reconnect strategies. Do not copy configuration from another version without verifying.
 
-Có thể mô tả luồng cấu hình ở mức khái niệm như sau:
+The configuration flow can be described conceptually as follows:
 
 ```text
-Tạo RSocket client
-  ├─ Chọn transport: TCP hoặc WebSocket
-  ├─ Cấu hình keepalive và timeout
-  ├─ Đăng ký nhận LEASE nếu client cần hạn mức từ server
-  ├─ Đăng ký RESUME và cung cấp resume token
-  ├─ Cấu hình thời gian giữ phiên và giới hạn resume buffer
-  └─ Cấu hình chiến lược reconnect/resume
+Create RSocket client
+  ├─ Choose transport: TCP or WebSocket
+  ├─ Configure keepalive and timeouts
+  ├─ Register to receive LEASE if client needs quotas from server
+  ├─ Register RESUME and provide resume token
+  ├─ Configure session retention time and resume buffer limits
+  └─ Configure reconnect/resume strategy
 
-Tạo RSocket server
-  ├─ Chọn transport và endpoint
-  ├─ Xác định chính sách cấp LEASE
-  ├─ Cấu hình hỗ trợ resumption và lưu trạng thái phiên
-  └─ Theo dõi tải, bộ đệm và vòng đời kết nối
+Create RSocket server
+  ├─ Choose transport and endpoint
+  ├─ Define LEASE granting policy
+  ├─ Configure resumption support and session state retention
+  └─ Monitor load, buffers, and connection lifecycle
 ```
 
-Trong triển khai thật, hãy cấu hình rõ ai là bên cấp lease, ai là bên nhận lease, giới hạn request count/TTL, thời gian lưu phiên, dung lượng buffer và hành vi khi resume thất bại. Các giá trị này cần phù hợp với tải và tài nguyên của hệ thống.
+In real deployments, clearly configure who grants leases, who receives leases, request count/TTL limits, session retention time, buffer capacity, and behavior when resume fails. These values must fit the system's load and resources.
 
-### Xử lý khi không có lease
+### Handling Missing Leases
 
-Nếu client đã yêu cầu leasing nhưng chưa nhận được lease hợp lệ, tầng gửi request cần có một chính sách rõ ràng:
+If the client requested leasing but has not received a valid lease, the request-sending layer needs a clear policy:
 
-- Chờ lease tiếp theo trong một khoảng thời gian giới hạn.
-- Đưa request vào hàng đợi có giới hạn và xử lý khi lease được cấp.
-- Từ chối sớm khi hàng đợi đầy hoặc thời gian chờ đã hết.
+- Wait for the next lease within a bounded duration.
+- Place requests in a bounded queue and process them when a lease is granted.
+- Reject early when the queue is full or the wait timeout expires.
 
-Không nên để hàng đợi tăng vô hạn vì điều đó chỉ chuyển tình trạng quá tải từ server sang bộ nhớ của client.
+Do not let the queue grow unbounded, because that merely shifts overload from the server into the client's memory.
 
-### Xử lý khi resume bị từ chối
+### Handling Rejected Resume
 
-Khi nhận `RESUME_REJECTED`, client cần coi phiên cũ không thể tiếp tục ở cấp giao thức. Tùy nghiệp vụ, ứng dụng có thể:
+Upon receiving `RESUME_REJECTED`, the client must treat the old session as unrecoverable at the protocol level. Depending on business needs, the application can:
 
-- Thiết lập một phiên RSocket mới.
-- Đăng ký lại các stream cần thiết.
-- Đọc lại trạng thái hiện tại từ API hoặc database.
-- Dùng offset, event ID hoặc sequence nghiệp vụ để tiếp tục từ điểm an toàn.
-- Bỏ qua hoặc xử lý lại thao tác đang ở trạng thái chưa xác định theo chính sách idempotency.
+- Establish a new RSocket session.
+- Re-subscribe to necessary streams.
+- Re-read current state from an API or database.
+- Use offsets, event IDs, or business sequences to continue from a safe point.
+- Skip or reprocess operations in an uncertain state according to idempotency policy.
 
-Không nên tự động phát lại mọi lệnh nghiệp vụ mà không xem xét tác dụng phụ. Resumption không đảm bảo exactly-once cho toàn bộ nghiệp vụ.
+Do not automatically replay every business command without evaluating side effects. Resumption does not guarantee end-to-end business exactly-once semantics.
 
-## Bảo mật và vận hành
+## Security and Operations
 
-Resume token là thông tin định danh phiên. Không ghi token đầy đủ vào log, không đưa token vào telemetry công khai và cần bảo vệ đường truyền bằng TLS hoặc WSS khi đi qua mạng không tin cậy. Token cũng không thay thế xác thực và phân quyền: sau khi kết nối được khôi phục, ứng dụng vẫn phải bảo đảm danh tính và quyền truy cập phù hợp.
+A resume token is session-identifying information. Do not log full tokens, do not put tokens into public telemetry, and protect the transport with TLS or WSS over untrusted networks. Nor does a token replace authentication and authorization: after a connection is restored, the application must still enforce proper identity and access permissions.
 
-Với leasing, cần theo dõi số lease được cấp, TTL, số request còn lại, request bị chặn do hết hạn mức và độ dài hàng đợi chờ lease.
+For leasing, monitor granted lease counts, TTL, remaining request counts, requests blocked due to exhausted quota, and lease-wait queue depth.
 
-Với resumption, cần theo dõi số lần thử resume, tỷ lệ thành công/từ chối, thời gian reconnect, dung lượng resume buffer, số frame phải truyền lại và số phiên hết hạn. Các chỉ số này giúp phát hiện cấu hình buffer quá nhỏ, thời gian lưu phiên không phù hợp hoặc mạng thường xuyên gián đoạn.
+For resumption, monitor resume attempts, success/rejection rates, reconnect duration, resume buffer usage, retransmitted frame counts, and expired session counts. These metrics help spot undersized buffers, inappropriate session retention times, or frequent network disruptions.
 
-Keepalive có vai trò phát hiện kết nối không còn hoạt động theo chu kỳ đã cấu hình. Keepalive hỗ trợ phát hiện sự cố để bắt đầu quy trình phục hồi, nhưng không tự bảo đảm phiên sẽ resume thành công.
+Keepalive detects when a connection is no longer active on the configured cadence. Keepalive helps detect failures to kick off recovery, but does not by itself guarantee a session will resume successfully.
 
-## Các tình huống cần kiểm thử
+## Scenarios to Test
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Client bật LEASE và server cấp lease | Client chỉ khởi tạo request trong giới hạn TTL và request count |
-| Lease hết số request trước TTL | Request mới được chờ hoặc từ chối theo chính sách |
-| Lease hết TTL | Client không dùng hạn mức đã hết hiệu lực |
-| Server cấp lease tiếp theo | Client cập nhật quyền gửi theo lease mới |
-| Client bật RESUME, kết nối bị ngắt ngắn hạn | Phiên được khôi phục khi token và buffer còn hợp lệ |
-| Phiên hết thời gian lưu | Server từ chối resume và client chuyển sang phục hồi nghiệp vụ |
-| Resume buffer không đủ | Hành vi từ chối/khởi tạo phiên mới được xử lý rõ ràng |
-| Client không bật RESUME | Không giả định có thể tiếp tục phiên cũ sau reconnect |
-| Bật đồng thời LEASE và RESUME | Sau khi resume, trạng thái lease và các stream được xử lý nhất quán |
+| Client enables LEASE and server grants lease | Client initiates requests only within TTL and request count limits |
+| Lease exhausts request count before TTL | New requests wait or reject per policy |
+| Lease TTL expires | Client does not use expired quota |
+| Server grants next lease | Client updates sending permission to the new lease |
+| Client enables RESUME, connection drops briefly | Session is restored while token and buffer remain valid |
+| Session exceeds retention duration | Server rejects resume and client falls back to business recovery |
+| Resume buffer insufficient | Rejection / new-session initialization behavior is handled cleanly |
+| Client does not enable RESUME | Do not assume the old session can continue after reconnect |
+| LEASE and RESUME enabled together | After resume, lease state and streams are handled consistently |
 
-Nên kiểm thử cả lỗi mạng có chủ đích, chẳng hạn ngắt socket giữa lúc stream đang phát, trì hoãn reconnect, làm đầy buffer và để lease hết hạn trong khi ứng dụng có request đang chờ.
+Also test intentional network faults, such as dropping the socket mid-stream, delaying reconnect, filling buffers, and letting leases expire while the application has pending requests.
 
-## Checklist trước khi đưa vào môi trường thật
+## Pre-Production Checklist
 
-- [ ] Hai phía dùng phiên bản thư viện có hỗ trợ extension cần thiết.
-- [ ] Client bật đúng cờ LEASE nếu cần nhận lease từ server.
-- [ ] Chính sách cấp lease có TTL và request count phù hợp.
-- [ ] Ứng dụng có giới hạn hàng đợi khi hết lease.
-- [ ] RESUME được đăng ký từ phiên ban đầu và token được giữ ổn định cho lần khôi phục.
-- [ ] Thời gian lưu phiên và resume buffer được cấu hình theo thời gian gián đoạn dự kiến.
-- [ ] Có chính sách khi `RESUME_REJECTED` hoặc phiên hết hạn.
-- [ ] Nghiệp vụ có cơ chế phục hồi trạng thái và idempotency khi cần.
-- [ ] TLS/WSS, xác thực, phân quyền và bảo vệ token đã được cấu hình.
-- [ ] Có metric và log đủ để theo dõi lease, reconnect và resumption.
+- [ ] Both sides use library versions supporting the required extensions.
+- [ ] Client sets the `LEASE` flag properly if it needs to receive leases from the server.
+- [ ] Lease-granting policy has appropriate TTL and request count.
+- [ ] Application has a bounded queue when leases are exhausted.
+- [ ] RESUME is registered from the initial session and the token stays stable for recovery attempts.
+- [ ] Session retention duration and resume buffer are sized for expected outage durations.
+- [ ] A policy exists for `RESUME_REJECTED` or expired sessions.
+- [ ] Business logic has state recovery and idempotency mechanisms where needed.
+- [ ] TLS/WSS, authentication, authorization, and token protection are configured.
+- [ ] Metrics and logs are sufficient to track leases, reconnects, and resumption.
 
-## Kết luận
+## Conclusion
 
-Leasing giúp peer kiểm soát lượng request mới được khởi tạo trong một khoảng thời gian. Resumption giúp hai peer tiếp tục phiên RSocket khi transport bị gián đoạn và trạng thái phiên vẫn còn khả dụng. Cả hai đều cần được đăng ký ngay từ bước thiết lập ban đầu, được cấu hình cùng chính sách vận hành và được kiểm thử với các tình huống quá tải hoặc mất kết nối thực tế.
+Leasing helps a peer control the volume of new requests initiated within a time window. Resumption helps two peers continue an RSocket session when transport is interrupted and session state remains available. Both must be registered right at initial setup, configured alongside operational policies, and tested against real overload or disconnect scenarios.
 
-Khi thiết kế client/server Java hoặc Spring Boot, hãy xem leasing là hạn mức admission control, resumption là khả năng khôi phục phiên giao thức, còn backpressure là điều tiết dữ liệu trên từng stream. Phân biệt đúng ba cơ chế sẽ giúp ứng dụng realtime có hành vi dễ dự đoán hơn khi tải thay đổi hoặc kết nối không ổn định.
-
+When designing Java or Spring Boot clients/servers, treat leasing as an admission-control quota, resumption as a protocol session-recovery capability, and backpressure as per-stream data throttling. Properly distinguishing these three mechanisms makes realtime applications far more predictable under changing load or unstable connectivity.

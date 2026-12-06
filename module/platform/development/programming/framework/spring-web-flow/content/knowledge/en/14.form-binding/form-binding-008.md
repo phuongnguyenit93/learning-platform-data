@@ -1,14 +1,14 @@
-# Tắt binding cho sự kiện bằng bind=false
+# Disabling Binding for an Event with `bind=false`
 
-Trong chương **Liên kết biểu mẫu**, thuộc tính `bind` trên một transition cho phép quyết định dữ liệu của view có được bind vào model khi transition đó được thực thi hay không. Mặc định, transition từ view state thường bind dữ liệu form vào model trước khi tiếp tục. Khi một sự kiện không cần sử dụng dữ liệu người dùng vừa nhập, chẳng hạn `cancel` hoặc một thao tác bỏ qua form, có thể đặt `bind="false"` riêng cho transition đó.
+In the **Form Binding** chapter, the `bind` attribute on a transition decides whether view data is bound to the model when that transition executes. By default, transitions from a view state bind form data to the model before proceeding. When an event does not need the user's newly entered input—such as `cancel` or a skip action—you can set `bind="false"` specifically on that transition.
 
-Module `SPRING_WEB_FLOW` dùng state, event, transition và subflow để mô hình hóa hành trình web nhiều bước; đồng thời thực hành form binding, validation, scope, phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng. Vì vậy, kiểm soát binding theo từng sự kiện giúp tránh việc một thao tác điều hướng vô tình ghi dữ liệu chưa hoàn chỉnh vào model. Nó cũng làm rõ hợp đồng của mỗi nút trên form: sự kiện nào cần nhận dữ liệu, sự kiện nào chỉ cần điều hướng.
+The `SPRING_WEB_FLOW` module uses states, events, transitions, and subflows to model multi-step web journeys alongside form binding, validation, scopes, sessions, Spring MVC integration, testing, and flow recovery. Controlling binding per event prevents a navigation action from accidentally writing incomplete data to the model. It also clarifies each form button's contract: which events capture data, and which merely navigate.
 
-## 1. Binding xảy ra ở đâu trong view state?
+## 1. Where Does Binding Occur in a View State?
 
-Một `view-state` thường gắn với một view và một model. Ví dụ, view nhập thông tin đặt chỗ có thể bind các trường form vào đối tượng `booking`. Khi người dùng gửi một event như `continue`, Spring Web Flow xử lý transition tương ứng. Với binding được bật, dữ liệu gửi từ view được ánh xạ vào model theo quy tắc binding và sau đó validation có thể được thực hiện trước khi flow chuyển sang state tiếp theo.
+A `view-state` is typically paired with a view and a model. For example, a booking input view might bind form fields onto a `booking` object. When the user submits an event such as `continue`, Spring Web Flow processes the matching transition. With binding enabled, submitted view data maps into the model per binding rules, and validation may then run before the flow moves to the next state.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```xml
 <view-state id="enterDetails"
@@ -18,13 +18,13 @@ Ví dụ đơn giản:
 </view-state>
 ```
 
-Transition `continue` dùng hành vi binding mặc định. Nếu người dùng sửa tên hoặc ngày đặt chỗ rồi gửi form, các giá trị được bind vào model `booking` trước khi flow tiếp tục, theo cấu hình binding và validation của ứng dụng.
+The `continue` transition uses default binding behavior. If the user edits a name or booking date and submits the form, those values bind to the `booking` model before the flow proceeds, subject to the application's binding and validation configuration.
 
-Binding hữu ích khi transition cần sử dụng dữ liệu vừa nhập. Tuy nhiên, không phải event nào trên view cũng mang ý nghĩa cập nhật model. Nút hủy, quay lại hoặc bỏ qua có thể chỉ yêu cầu điều hướng. Nếu vẫn bind form ở những event đó, dữ liệu chưa hoàn chỉnh hoặc không hợp lệ có thể làm thay đổi model, gây lỗi validation hoặc tạo ra thay đổi mà người dùng không định xác nhận.
+Binding makes sense when the transition relies on newly submitted data. However, not every event on a view implies updating the model. Cancel, Back, or Skip buttons may only request navigation. If the form still binds on those events, incomplete or invalid input can mutate the model, trigger validation errors, or cause changes the user never meant to confirm.
 
-## 2. Dùng `bind="false"` trên đúng transition
+## 2. Applying `bind="false"` to the Right Transition
 
-Đặt `bind="false"` trực tiếp trên transition cần bỏ qua quá trình bind dữ liệu view vào model. Các transition khác trong cùng view state vẫn có thể giữ binding mặc định.
+Place `bind="false"` directly on the transition that should skip binding view data into the model. Other transitions in the same view state can keep default binding.
 
 ```xml
 <view-state id="enterDetails"
@@ -40,33 +40,33 @@ Binding hữu ích khi transition cần sử dụng dữ liệu vừa nhập. Tu
 </view-state>
 ```
 
-Trong ví dụ:
+In this example:
 
-- Khi người dùng gửi `continue`, dữ liệu form được bind vào `booking`; validation theo cấu hình của transition được thực hiện trước khi đi tới `review`.
-- Khi người dùng gửi `cancel`, `bind="false"` ngăn dữ liệu form được bind vào model trong transition này. `validate="false"` thể hiện rõ rằng nhánh hủy không cần validation form trước khi điều hướng tới `cancelled`.
+- When the user triggers `continue`, form data binds to `booking`; validation runs per transition configuration before moving to `review`.
+- When the user triggers `cancel`, `bind="false"` prevents form data from binding to the model during this transition. `validate="false"` explicitly signals that the cancel branch requires no form validation before navigating to `cancelled`.
 
-`bind` là thuộc tính của transition, không phải một thiết lập tắt binding cho toàn bộ flow hoặc toàn bộ view state. Đây là điểm quan trọng: cùng một form có thể có nút tiếp tục cần binding và nút hủy không cần binding.
+`bind` is a transition attribute, not a setting that disables binding across an entire flow or whole view state. That distinction matters: the same form can have a Continue button that binds and a Cancel button that does not.
 
-## 3. Binding và validation là hai quyết định liên quan nhưng khác nhau
+## 3. Binding and Validation Are Related Yet Distinct Decisions
 
-Binding trả lời câu hỏi: dữ liệu gửi từ view có được ánh xạ vào model ở transition này không? Validation trả lời câu hỏi: các ràng buộc trên model có được kiểm tra ở thời điểm này không?
+Binding answers: should data submitted from the view be mapped onto the model during this transition? Validation answers: should constraints on the model be checked at this point?
 
-Spring Web Flow cho phép cấu hình cả `bind` và `validate` trên transition. Với hành vi mặc định thông thường, binding và validation được bật cho transition từ view state. Khi thiết kế nhánh đặc biệt, hãy quyết định cả hai thuộc tính theo mục đích nghiệp vụ.
+Spring Web Flow lets you configure both `bind` and `validate` on a transition. Under typical defaults, both binding and validation are enabled for transitions out of a view state. When designing special branches, decide both attributes intentionally according to business needs.
 
-| Nhu cầu của event | `bind` | `validate` | Ý nghĩa |
+| Event requirement | `bind` | `validate` | Meaning |
 |---|---:|---:|---|
-| Tiếp tục với dữ liệu form vừa nhập | `true` | `true` | Bind dữ liệu và kiểm tra hợp lệ trước khi chuyển bước |
-| Quay lại nhưng muốn giữ dữ liệu người dùng vừa nhập | `true` | `false` | Cập nhật model nhưng bỏ qua validation ở bước quay lại |
-| Hủy form, bỏ qua mọi thay đổi đang nhập | `false` | `false` | Không bind dữ liệu form và không yêu cầu validation form cho event này |
-| Chuyển bước không nhận dữ liệu form nhưng vẫn cần kiểm tra model đã có | `false` | `true` | Không bind dữ liệu gửi lên; validation được yêu cầu theo cấu hình transition |
+| Continue with newly entered form data | `true` | `true` | Bind data and validate before moving to next step |
+| Go back while preserving newly typed data | `true` | `false` | Update model yet skip validation when going back |
+| Cancel form, ignoring all current edits | `false` | `false` | Do not bind form data and do not require form validation for this event |
+| Advance without taking form input, yet still check existing model | `false` | `true` | Do not bind submitted data; validation is requested per transition config |
 
-Tổ hợp cuối cần được dùng có chủ đích: model có thể chứa dữ liệu đã có từ trước, và validation có thể kiểm tra dữ liệu đó dù không bind request hiện tại. Cách validation được gọi và các ràng buộc áp dụng phụ thuộc cấu hình/version, vì vậy cần xác minh bằng kiểm thử với phiên bản Spring Web Flow đang sử dụng.
+Use that final combination deliberately: the model may already contain earlier data, and validation can check it even without binding the current request. How validation is invoked and which constraints apply depend on your configuration/version, so verify with tests on your target Spring Web Flow version.
 
-Không nên xem `bind="false"` là cách tắt validation cho mọi tình huống. Nếu event không cần kiểm tra dữ liệu form, đặt `validate="false"` tường minh để hợp đồng dễ đọc. Ngược lại, nếu vẫn cần kiểm tra model hiện tại, hãy giữ validation theo chủ đích và xác nhận hành vi bằng test.
+Do not treat `bind="false"` as a blanket way to turn off validation in all cases. If an event should skip checking form data, set `validate="false"` explicitly so the contract stays readable. Conversely, if the existing model still needs checking, keep validation intentional and verify behavior with tests.
 
-## 4. Trường hợp điển hình: nút Cancel
+## 4. Typical Case: The Cancel Button
 
-Giả sử form đặt chỗ có các trường bắt buộc như tên người đặt, ngày nhận phòng và số khách. Người dùng nhập dở rồi quyết định hủy. Nếu transition `cancel` vẫn bind và validate như transition `continue`, flow có thể giữ lại dữ liệu dở dang hoặc từ chối cho hủy vì form không hợp lệ.
+Suppose a booking form has required fields such as guest name, check-in date, and guest count. A user enters partial input and decides to cancel. If the `cancel` transition still binds and validates like `continue`, the flow could keep partial edits or refuse cancellation because the form is invalid.
 
 ```xml
 <view-state id="editBooking"
@@ -87,15 +87,15 @@ Giả sử form đặt chỗ có các trường bắt buộc như tên người 
 </action-state>
 ```
 
-Ở đây, thao tác hủy không cần các trường người dùng đang nhập. Flow bỏ qua binding và validation của form cho event `cancel`, sau đó xử lý hủy bản nháp ở action-state. Service vẫn phải kiểm tra bản nháp thuộc người dùng hiện tại, trạng thái có thể hủy và các điều kiện nghiệp vụ khác. `bind="false"` không thay thế authorization hoặc validation nghiệp vụ.
+Here, canceling does not need the fields the user is currently typing. The flow skips form binding and validation for `cancel`, then handles draft cancellation in an `action-state`. The service must still verify that the draft belongs to the current user, is in a cancellable state, and satisfies other business rules. `bind="false"` does not replace authorization or business validation.
 
-Nếu thao tác hủy chỉ cần kết thúc flow mà không phải gọi service, transition có thể đi thẳng tới end state. Nếu hủy cần ghi dữ liệu, thu hồi tài nguyên hoặc gọi hệ thống ngoài, hãy xử lý qua service có transaction và cơ chế chống lặp phù hợp.
+If cancelling merely ends the flow without calling a service, the transition can go straight to an `end-state`. If cancelling writes data, releases resources, or calls external systems, handle it through a transactional service with proper idempotency guards.
 
-## 5. Trường hợp Back: giữ hay bỏ dữ liệu vừa nhập?
+## 5. The Back Case: Keep or Discard Newly Entered Data?
 
-Nút `back` có hai cách hiểu khác nhau tùy trải nghiệm người dùng.
+A `back` button can carry two different meanings depending on user experience.
 
-**Quay lại và giữ dữ liệu vừa nhập:** người dùng muốn sửa một lựa chọn trước đó nhưng vẫn giữ thông tin đã điền ở bước hiện tại. Có thể bind dữ liệu nhưng bỏ qua validation để họ quay lại ngay cả khi form hiện tại chưa hoàn chỉnh:
+**Go back and preserve newly entered data:** the user wants to adjust an earlier choice while keeping what they typed on the current step. You can bind data while skipping validation so they can go back even if the current form is incomplete:
 
 ```xml
 <transition on="back"
@@ -104,7 +104,7 @@ Nút `back` có hai cách hiểu khác nhau tùy trải nghiệm người dùng.
             validate="false" />
 ```
 
-**Quay lại và bỏ các thay đổi của bước hiện tại:** người dùng muốn trở về trạng thái model trước khi sửa form. Có thể tắt binding:
+**Go back and discard changes on the current step:** the user wants to revert to the model state before editing this form. You can disable binding:
 
 ```xml
 <transition on="back"
@@ -113,29 +113,29 @@ Nút `back` có hai cách hiểu khác nhau tùy trải nghiệm người dùng.
             validate="false" />
 ```
 
-Hai hành vi này khác nhau về dữ liệu được giữ lại. Cần chọn theo yêu cầu sản phẩm và giải thích nhất quán qua nhãn nút, thông báo hoặc xác nhận nếu việc bỏ thay đổi có thể gây bất ngờ.
+These two behaviors differ in what data survives. Choose based on product requirements and communicate consistently through button labels, messages, or confirmations when discarding edits could surprise users.
 
-Lưu ý rằng `bind="false"` chỉ ngăn dữ liệu của view được bind vào model trong transition đó. Nó không tự khôi phục model về snapshot trước khi hiển thị form. Nếu model đã bị thay đổi bởi action khác hoặc dữ liệu đã được lưu ở service, cần cơ chế rollback/khôi phục riêng.
+Note that `bind="false"` only prevents view data from binding into the model on that transition. It does not automatically restore the model to a pre-render snapshot. If the model was mutated by another action or saved by a service, you need an explicit rollback/restore mechanism.
 
-## 6. Những gì `bind="false"` không làm
+## 6. What `bind="false"` Does Not Do
 
-Thuộc tính này có phạm vi hẹp: kiểm soát binding dữ liệu view cho một transition. Nó không phải cơ chế bảo mật tổng quát hoặc thao tác hoàn tác.
+This attribute has a narrow scope: controlling view data binding for one transition. It is not a general security mechanism or undo operation.
 
-- Không ngăn event được gửi tới flow và không tự hủy transition.
-- Không xóa các giá trị đã có trong model hoặc `flowScope`.
-- Không khôi phục bản sao model trước đó.
-- Không ngăn action trong transition hoặc state tiếp theo đọc dữ liệu hiện có.
-- Không ngăn action tự đọc request parameters qua `externalContext`.
-- Không thay thế kiểm tra quyền, CSRF protection, kiểm tra dữ liệu trong service hoặc quy tắc domain.
-- Không thay đổi binding của những transition khác trong cùng view state.
+- Does not block the event from being sent to the flow and does not cancel the transition itself.
+- Does not clear values already present in the model or `flowScope`.
+- Does not restore a previous copy of the model.
+- Does not stop actions on the transition or subsequent states from reading existing data.
+- Does not prevent actions from reading request parameters directly via `externalContext`.
+- Does not replace authorization checks, CSRF protection, service-layer validation, or domain rules.
+- Does not change binding on other transitions in the same view state.
 
-Nếu action sau transition tự đọc tham số HTTP, dữ liệu đó vẫn có thể được truy cập dù binding form đã tắt. Do đó, không dùng `bind="false"` để bảo vệ một trường nhạy cảm hoặc để ngăn client gửi dữ liệu giả mạo. Mọi dữ liệu do client cung cấp phải được kiểm tra nguồn gốc, định dạng và quyền sử dụng ở ranh giới nghiệp vụ.
+If a post-transition action reads HTTP parameters directly, that data remains accessible even with form binding off. Therefore, never use `bind="false"` to protect a sensitive field or stop clients from sending forged values. All client-supplied data must have its origin, format, and permissions verified at business boundaries.
 
-## 7. Kết hợp với model, allowed fields và validation
+## 7. Combining with Model, Allowed Fields, and Validation
 
-`bind="false"` điều khiển việc binding cho toàn bộ view model của transition. Với transition cần binding, vẫn phải giới hạn thuộc tính được phép cập nhật. Không nên cho phép một form gửi trực tiếp mọi thuộc tính của entity, đặc biệt các trường như `ownerId`, `approved`, `totalPrice`, `role` hoặc trạng thái thanh toán.
+`bind="false"` controls binding for the entire view model on that transition. For transitions that do bind, you must still restrict which properties are permitted to update. Never let a form submit directly onto every property of an entity, especially fields like `ownerId`, `approved`, `totalPrice`, `role`, or payment status.
 
-Một thiết kế an toàn thường dùng DTO hoặc form object riêng:
+A safe design typically uses a separate DTO or form object:
 
 ```java
 public class BookingForm {
@@ -147,9 +147,9 @@ public class BookingForm {
 }
 ```
 
-Sau khi form được bind và validate, service tải dữ liệu đáng tin cậy, kiểm tra quyền và áp dụng các trường được phép lên domain object. Cách này tránh mass assignment và giữ model trong flow ở mức dữ liệu cần thiết cho hành trình.
+Once the form is bound and validated, a service loads trusted data, checks permissions, and applies allowed fields onto the domain object. This prevents mass assignment and keeps the flow model focused on data needed for the journey.
 
-Ví dụ định nghĩa flow có thể dùng form object làm model:
+Example flow definition using a form object as the model:
 
 ```xml
 <var name="bookingForm" class="com.example.web.BookingForm" />
@@ -164,92 +164,92 @@ Ví dụ định nghĩa flow có thể dùng form object làm model:
 </view-state>
 ```
 
-Validation ở view state giúp phản hồi sớm cho người dùng, nhưng không thay thế kiểm tra ở service/domain layer. Dữ liệu có thể thay đổi giữa lúc hiển thị form và lúc lưu; service vẫn cần xác minh lại các điều kiện quan trọng tại thời điểm ghi.
+Validation in a view state provides early user feedback, yet never replaces service/domain validation. Data can change between rendering the form and saving; the service must still re-verify critical conditions at write time.
 
-## 8. Xử lý trường hợp binding lỗi
+## 8. Handling Binding Error Cases
 
-Khi binding được bật, dữ liệu gửi lên có thể không chuyển đổi được sang kiểu của model. Ví dụ, người dùng gửi chuỗi không phải ngày hợp lệ cho trường `checkIn`, hoặc gửi giá trị không phải số cho `guestCount`. Spring Web Flow kết hợp cơ chế binding/conversion và validation để đưa lỗi vào message context, cho phép view hiển thị thông báo phù hợp.
+When binding is enabled, submitted input may fail to convert to the model's types. For instance, a user submits an invalid date string for `checkIn`, or non-numeric text for `guestCount`. Spring Web Flow coordinates binding/conversion and validation to record errors in the message context so the view can show helpful feedback.
 
-Nếu event `continue` cần dữ liệu đó, lỗi binding phải ngăn flow chuyển sang bước review. Người dùng có thể sửa form rồi gửi lại. Nếu event `cancel` không cần dữ liệu form, `bind="false"` cho phép flow đi theo nhánh hủy mà không phụ thuộc vào việc các trường đang nhập có chuyển đổi được hay không.
+If the `continue` event requires that data, binding errors must prevent moving to the review step. The user can fix the form and resubmit. If the `cancel` event does not need form data, `bind="false"` lets the flow follow the cancellation branch regardless of whether currently typed fields can convert cleanly.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Lỗi chuyển đổi/binding:** dữ liệu không thể ánh xạ sang kiểu thuộc tính model.
-- **Lỗi validation:** dữ liệu đã bind nhưng vi phạm ràng buộc, ví dụ ngày nhận phòng ở quá khứ.
-- **Lỗi nghiệp vụ:** dữ liệu hợp lệ về mặt hình thức nhưng không đáp ứng quy tắc như hết phòng hoặc người dùng không có quyền sửa booking.
+- **Conversion/binding error:** input cannot map to the model property's type.
+- **Validation error:** input bound cleanly yet violates a constraint, e.g., check-in date in the past.
+- **Business error:** input is structurally valid yet fails domain rules such as no rooms left or user lacks permission to edit the booking.
 
-Binding và validation thuộc giai đoạn xử lý view transition; lỗi nghiệp vụ và quyền truy cập vẫn cần được xử lý trong service/domain layer. Nếu nhánh hủy có tác dụng phụ, service hủy phải độc lập với dữ liệu form đang lỗi.
+Binding and validation belong to view transition processing; business errors and access control still belong in the service/domain layer. If cancellation triggers side effects, the cancellation service must be independent of broken form input.
 
-## 9. Kiểm thử hành vi `bind=false`
+## 9. Testing `bind=false` Behavior
 
-Kiểm thử nên xác minh dữ liệu model trước và sau từng event, không chỉ kiểm tra state cuối cùng. Một test cho `cancel` cần chứng minh dữ liệu người dùng gửi lên không được bind vào model; một test cho `continue` cần chứng minh binding vẫn diễn ra bình thường.
+Tests should verify model values before and after each event, not just the final state. A test for `cancel` must prove submitted user data was not bound into the model; a test for `continue` must prove binding still works normally.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| `continue` với dữ liệu hợp lệ | Dữ liệu form được bind, validation thành công và flow tới state review |
-| `continue` với dữ liệu không hợp lệ | Flow ở lại view state; lỗi binding/validation được hiển thị |
-| `cancel` với dữ liệu form hợp lệ | Flow rời view state mà không cập nhật model từ dữ liệu submit |
-| `cancel` với dữ liệu sai định dạng | Nhánh hủy vẫn hoạt động vì không cần binding form; xác minh validation được cấu hình đúng |
-| `back` với bind=true, validate=false | Dữ liệu đã nhập được giữ theo model và không bị chặn bởi validation form |
-| `back` với bind=false | Dữ liệu submit không ghi vào model; lưu ý đây không phải rollback snapshot |
-| Action sau transition đọc request parameter | Kiểm tra riêng dữ liệu đọc trực tiếp từ request vì `bind=false` không chặn đường này |
-| Hai execution hoặc nhiều tab | Model và dữ liệu flow không bị trộn giữa các lần thực thi |
+| `continue` with valid data | Form data binds, validation passes, and flow reaches review state |
+| `continue` with invalid data | Flow remains in view state; binding/validation errors render |
+| `cancel` with valid form data | Flow leaves view state without updating the model from submitted data |
+| `cancel` with malformed data | Cancel branch still succeeds because form binding is unnecessary; verify validation config |
+| `back` with `bind=true, validate=false` | Entered data is retained in model without being blocked by form validation |
+| `back` with `bind=false` | Submitted input is not written to model; note this is not a snapshot rollback |
+| Post-transition action reads request parameter | Test direct request reading separately because `bind="false"` does not block it |
+| Two executions or multiple tabs | Models and flow data do not leak across executions |
 
-Ví dụ các khẳng định cần có trong test (mã giả):
+Example assertions to include in tests (pseudocode):
 
 ```java
-// Model ban đầu có guestName = "An".
-// Người dùng gửi cancel cùng guestName = "Binh".
+// Model initially has guestName = "An".
+// User sends cancel with guestName = "Binh".
 assertThat(flow.currentState()).isEqualTo("cancelled");
 assertThat(flow.flowScope().get("bookingForm").getGuestName())
         .isEqualTo("An");
 
-// Với continue, dữ liệu gửi lên được bind trước khi tới review.
+// With continue, submitted data binds before entering review.
 assertThat(continueFlow.currentState()).isEqualTo("reviewBooking");
 assertThat(continueFlow.flowScope().get("bookingForm").getGuestName())
         .isEqualTo("Binh");
 ```
 
-Đây là mã giả mô tả điều cần kiểm tra; cách khởi chạy execution, gửi event và truy cập flow scope phải dùng test support/API của phiên bản Spring Web Flow trong dự án. Có thể dùng một form object khởi tạo sẵn và kiểm tra giá trị trước/sau transition, kết hợp kiểm thử tích hợp để xác nhận cấu hình XML thực sự được áp dụng.
+This is pseudocode showing what to assert; launching executions, signaling events, and accessing flow scope must use the test support/APIs for your project's Spring Web Flow version. Use pre-populated form objects to check values before/after transitions, paired with integration tests verifying the XML configuration actually takes effect.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-### Tắt binding cho cả view state
+### Disabling Binding for an Entire View State
 
-Một form có nút `continue` cần dữ liệu nhưng developer tắt binding ở mọi transition hoặc xử lý binding thủ công ở nhiều nơi. Kết quả là model không nhận giá trị như mong đợi. Hãy đặt `bind="false"` chỉ trên event không cần dữ liệu.
+A form has a `continue` button that needs data, yet the developer turns off binding on every transition or binds manually in multiple places. As a result, the model stops receiving expected values. Place `bind="false"` only on events that do not need form data.
 
-### Cho rằng `bind=false` tự hoàn tác thay đổi
+### Assuming `bind=false` Automatically Undoes Changes
 
-Nếu model đã được cập nhật trước đó hoặc service đã lưu dữ liệu, tắt binding ở event hiện tại không hoàn tác những thay đổi đó. Dùng bản nháp, transaction hoặc thao tác khôi phục rõ ràng nếu nghiệp vụ yêu cầu.
+If the model was updated earlier or a service already persisted data, disabling binding on the current event does not revert those edits. Use drafts, transactions, or explicit restore actions if business logic requires undo.
 
-### Dùng `bind=false` như một biện pháp bảo mật
+### Using `bind=false` as a Security Control
 
-Client vẫn có thể gửi request parameters, headers hoặc event khác. Action có thể đọc trực tiếp các giá trị này. Phân quyền và kiểm tra dữ liệu phải được thực hiện ở service/domain layer; bảo vệ request bằng cơ chế CSRF và security phù hợp.
+Clients can still send request parameters, headers, or other events. Actions can read those values directly. Authorization and input checks must live in the service/domain layer; protect requests with proper CSRF and security mechanisms.
 
-### Nhầm lẫn giữa Back và Cancel
+### Confusing Back and Cancel
 
-Back có thể cần giữ dữ liệu người dùng đã nhập để quay lại sửa bước trước; Cancel thường có ý nghĩa bỏ thay đổi. Hai event không nhất thiết dùng cùng cấu hình `bind` và `validate`. Hãy mô tả hành vi mong đợi và kiểm thử riêng.
+Back may need to preserve entered input when returning to edit an earlier step; Cancel usually discards edits. The two events do not have to share the same `bind` and `validate` settings. Document expected behavior and test each separately.
 
-### Để validation chặn thao tác điều hướng không cần dữ liệu form
+### Letting Validation Block Navigation That Needs No Form Data
 
-Một nút hủy không nên bị chặn bởi trường bắt buộc đang trống nếu nghiệp vụ cho phép hủy. Cấu hình `bind` và `validate` phù hợp cho event đó, đồng thời bảo đảm service hủy vẫn kiểm tra quyền và trạng thái nghiệp vụ.
+A Cancel button should not be blocked by empty required fields if business rules permit cancelling. Configure `bind` and `validate` appropriately for that event while ensuring the cancellation service still enforces permissions and business state.
 
-## 11. Checklist trước khi dùng `bind=false`
+## 11. Checklist Before Using `bind=false`
 
-Với mỗi transition từ view state, hãy trả lời:
+For each transition out of a view state, answer:
 
-1. Event có cần dữ liệu form mới nhất không?
-2. Nếu không bind, model hiện tại có đủ dữ liệu cho action và state tiếp theo không?
-3. Event có cần validation form không, hay chỉ cần điều hướng?
-4. Nếu quay lại, người dùng mong muốn giữ hay bỏ dữ liệu vừa nhập?
-5. Có action nào đọc request parameters trực tiếp và cần kiểm tra chúng riêng không?
-6. Service có kiểm tra quyền, trạng thái nghiệp vụ và dữ liệu tại thời điểm ghi không?
-7. Test đã xác minh model không bị cập nhật ở nhánh `bind=false` và vẫn bind ở nhánh cần thiết chưa?
+1. Does this event need the latest form input?
+2. Without binding, does the existing model hold enough data for subsequent actions and states?
+3. Does this event require form validation, or only navigation?
+4. When going back, do users expect newly typed input to be preserved or discarded?
+5. Do any actions read request parameters directly and need to validate them independently?
+6. Does the service verify permissions, business state, and data at write time?
+7. Do tests verify the model stays unchanged on the `bind=false` path and still binds on paths that need it?
 
-`bind="false"` có ích nhất khi được dùng như một quyết định theo event: chỉ bỏ binding ở nơi dữ liệu form không thuộc trách nhiệm của sự kiện đó. Cấu hình rõ cả `bind` và `validate` làm flow dễ đọc hơn, đặc biệt với các nút Continue, Back và Cancel có hành vi khác nhau.
+`bind="false"` is most effective when used as a per-event decision: skip binding only where form data is not that event's responsibility. Configuring both `bind` and `validate` explicitly makes the flow easier to read, especially when Continue, Back, and Cancel behave differently.
 
-## Kết luận
+## Conclusion
 
-`bind="false"` trên transition của view state tắt việc bind dữ liệu view vào model cho chính event đó. Nó hữu ích với thao tác hủy hoặc điều hướng không cần dữ liệu form, giúp người dùng rời form ngay cả khi các trường đang nhập chưa hoàn chỉnh. Những transition khác vẫn có thể bind và validate bình thường.
+`bind="false"` on a view-state transition disables binding view data to the model for that specific event. It is ideal for cancellations or navigation that do not need form input, allowing users to leave a form even while fields are incomplete or invalid. Other transitions continue binding and validating as normal.
 
-Hãy quyết định riêng binding và validation cho từng event, phân biệt hành vi Back với Cancel, và nhớ rằng tắt binding không xóa dữ liệu cũ, không rollback model và không thay thế bảo mật hay kiểm tra nghiệp vụ. Kiểm thử giá trị model trước/sau từng transition sẽ xác nhận `bind=false` đang bảo vệ đúng ranh giới dữ liệu mà flow cần.
+Decide binding and validation independently per event, distinguish Back from Cancel, and remember that disabling binding neither clears old data, rolls back the model, nor replaces security or business checks. Testing model values before and after each transition confirms `bind="false"` enforces the exact data boundary your flow needs.

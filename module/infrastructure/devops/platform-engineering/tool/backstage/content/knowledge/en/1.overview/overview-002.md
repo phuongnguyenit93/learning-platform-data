@@ -1,121 +1,121 @@
-# Cổng thông tin lập trình viên nội bộ và trải nghiệm tự phục vụ
+# Internal Developer Portal and Self-Service Experience
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao tổ chức cần **Internal Developer Portal** (cổng thông tin lập trình viên nội bộ) khi số lượng dịch vụ, nhóm và công cụ DevOps tăng lên.
-2. Mô tả cách **Backstage** kết nối Software Catalog, metadata sở hữu, Software Templates, TechDocs và plugin để tạo hành trình tự phục vụ.
-3. Phân biệt vai trò của portal, nền tảng kỹ thuật bên dưới và nhóm Platform Engineering; xác định đâu là thao tác tra cứu, đâu là thao tác cần quyền thực thi.
-4. Thiết kế hành trình mẫu từ tìm kiếm dịch vụ, tạo service theo mẫu, xem tài liệu đến theo dõi vận hành, với các kiểm soát quyền và tiêu chí đánh giá rõ ràng.
+1. Explain why organizations need an **Internal Developer Portal** as the number of services, teams, and DevOps tools grows.
+2. Describe how **Backstage** connects the Software Catalog, ownership metadata, Software Templates, TechDocs, and plugins to create a self-service journey.
+3. Distinguish the roles of the portal, the underlying technical platform, and the Platform Engineering team; identify which actions are read-only lookups and which require execution permissions.
+4. Design a sample journey from discovering a service, scaffolding a service from a template, viewing documentation, to monitoring operations, with clear permission controls and evaluation criteria.
 
-Trong phạm vi mô-đun **DEVOPS_BACKSTAGE**, Backstage là framework nguồn mở dùng để xây dựng developer portal cho ứng dụng và nền tảng DevOps. Mục tiêu xuyên suốt là kết hợp **Software Catalog**, metadata về chủ sở hữu, **Software Templates**, **TechDocs**, phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn thành một trải nghiệm nhất quán.
+Within the **DEVOPS_BACKSTAGE** module, Backstage is an open-source framework for building a developer portal for applications and DevOps platforms. The overarching goal is to combine the **Software Catalog**, owner metadata, **Software Templates**, **TechDocs**, plugin development, DevOps tool integration, identity management, and secure portal deployment into a cohesive experience.
 
-## 1. Vấn đề mà developer portal giải quyết
+## 1. The Problem a Developer Portal Solves
 
-Một tổ chức có vài ứng dụng thường có thể tìm repository, tài liệu và người phụ trách bằng cách hỏi trực tiếp đồng nghiệp. Khi hệ thống lớn dần thành hàng trăm service, API, pipeline, dashboard và môi trường, cách làm này tạo ra các vấn đề lặp lại:
+An organization with just a few applications can usually locate repositories, documentation, and owners by asking colleagues directly. As the system grows into hundreds of services, APIs, pipelines, dashboards, and environments, this approach creates recurring problems:
 
-- **Khó tìm thông tin:** lập trình viên không biết service nào đã tồn tại, repository nằm ở đâu, API nào có thể tái sử dụng.
-- **Không rõ trách nhiệm:** sự cố xảy ra nhưng không rõ nhóm sở hữu hệ thống, kênh liên hệ hoặc người trực.
-- **Quy trình tạo mới rời rạc:** muốn tạo service phải xin repository, chọn cấu trúc project, cấu hình CI/CD, bổ sung monitoring và nhờ người khác đăng ký hạ tầng.
-- **Tài liệu phân tán:** hướng dẫn khởi chạy, sơ đồ kiến trúc, runbook và tiêu chuẩn triển khai nằm trên nhiều wiki, repository hoặc tin nhắn.
-- **Gánh nặng hỗ trợ tăng:** nhóm nền tảng liên tục xử lý những yêu cầu giống nhau thay vì cải tiến khả năng dùng chung.
+- **Hard-to-find information:** Developers do not know which services already exist, where repositories live, or which APIs can be reused.
+- **Unclear accountability:** When an incident occurs, it is unclear which team owns the system, what their contact channel is, or who is on call.
+- **Fragmented creation workflows:** Creating a service requires requesting a repository, choosing a project layout, configuring CI/CD, adding monitoring, and asking someone else to provision infrastructure.
+- **Scattered documentation:** Startup guides, architecture diagrams, runbooks, and deployment standards live across multiple wikis, repositories, or chat messages.
+- **Growing support burden:** The platform team repeatedly handles identical requests instead of improving shared capabilities.
 
-Ví dụ, một lập trình viên mới cần tạo API hóa đơn. Họ phải tự tìm mẫu Spring Boot đang dùng, hỏi cách đặt tên repository, liên hệ nhóm DevOps để có pipeline, tìm nơi đăng ký service và dò dashboard sau khi triển khai. Các bước này có thể đúng về kỹ thuật nhưng tạo nhiều điểm chờ, phụ thuộc vào kiến thức truyền miệng và dễ thiếu kiểm soát thống nhất.
+For example, a new developer needs to create an invoice API. They have to track down the current Spring Boot template, ask about repository naming conventions, contact the DevOps team for a pipeline, find where to register the service, and hunt for dashboards after deployment. These steps may be technically sound, but they create wait times, depend on tribal knowledge, and often lack consistent controls.
 
-Developer portal cung cấp **một điểm bắt đầu có cấu trúc**: tìm dịch vụ hiện có, xem owner và tài liệu, sử dụng mẫu tạo mới đã được phê duyệt, truy cập công cụ liên quan và theo dõi kết quả của chính thao tác mình thực hiện.
+A developer portal provides **a structured starting point**: find existing services, view owners and docs, use approved creation templates, reach related tools, and track the results of your own actions.
 
-## 2. Portal, nền tảng nội bộ và Backstage liên hệ với nhau thế nào?
+## 2. How Do the Portal, Internal Platform, and Backstage Relate?
 
-**Internal Developer Portal (IDP)** là giao diện và tập trải nghiệm giúp lập trình viên khám phá, thao tác, tìm hỗ trợ và sử dụng năng lực kỹ thuật đã được tổ chức cung cấp.
+An **Internal Developer Portal (IDP)** is the interface and set of experiences that help developers discover, act, find support, and use technical capabilities provided by the organization.
 
-**Internal Developer Platform** là tập hợp những dịch vụ, API, quy trình tự động hóa và hạ tầng phục vụ việc xây dựng, triển khai, vận hành phần mềm. Hai khái niệm đều thường được viết tắt là *IDP*; khi trao đổi nên nói rõ **portal** hay **platform**.
+An **Internal Developer Platform** is the collection of services, APIs, automation workflows, and infrastructure that support building, deploying, and operating software. Both concepts are frequently abbreviated as *IDP*; when discussing them, specify **portal** or **platform**.
 
-**Backstage** cung cấp framework để xây portal: frontend, backend, hệ thống plugin và các tính năng nền tảng. Các hệ thống Git, CI/CD, cloud, Kubernetes, secret management và observability tiếp tục cung cấp chức năng thực thi chuyên môn; portal tích hợp chúng thành hành trình chung.
+**Backstage** provides the framework for building the portal: frontend, backend, plugin system, and core features. Git, CI/CD, cloud, Kubernetes, secret management, and observability systems continue to provide specialized execution capabilities; the portal integrates them into a shared journey.
 
-| Nhu cầu của lập trình viên | Năng lực Backstage phù hợp | Hệ thống hoặc nguồn dữ liệu liên quan |
+| Developer Need | Matching Backstage Capability | Related Systems or Data Sources |
 | --- | --- | --- |
-| “Ai sở hữu `invoice-api`? Mã nguồn ở đâu?” | Software Catalog và entity metadata | `catalog-info.yaml`, nhà cung cấp Git, nguồn tổ chức |
-| “Tạo service mới theo chuẩn công ty” | Software Templates / Scaffolder | Git provider, repository mẫu, CI/CD, API provisioning |
-| “Đọc hướng dẫn deploy và xử lý sự cố” | TechDocs và liên kết tài liệu | Markdown, MkDocs, kho lưu tài liệu đã build |
-| “Pipeline, deployment, cảnh báo có ổn không?” | Plugin tích hợp DevOps | CI/CD, Kubernetes, monitoring, incident management |
-| “Tôi được phép tạo hoặc sửa tài nguyên nào?” | Đăng nhập, danh tính, permission framework | Identity Provider (IdP), chính sách quyền, quyền của hệ thống đích |
+| "Who owns `invoice-api`? Where is the source code?" | Software Catalog and entity metadata | `catalog-info.yaml`, Git provider, organization directory |
+| "Create a new service meeting company standards" | Software Templates / Scaffolder | Git provider, starter repositories, CI/CD, provisioning APIs |
+| "Read deployment guides and incident procedures" | TechDocs and documentation links | Markdown, MkDocs, built documentation storage |
+| "Are pipelines, deployments, and alerts healthy?" | DevOps integration plugins | CI/CD, Kubernetes, monitoring, incident management |
+| "Which resources am I allowed to create or modify?" | Sign-in, identity, permission framework | Identity Provider (IdP), permission policies, target system permissions |
 
-Đặc điểm cốt lõi của portal hiệu quả là **giảm số quyết định lặp lại** mà mỗi nhóm ứng dụng phải tự giải. Nhóm Platform Engineering xây dựng những quy trình chuẩn có thể sử dụng lại, thường gọi là **golden paths**: đường đi được khuyến nghị để tạo, kiểm thử, triển khai và vận hành một loại phần mềm.
+A core trait of an effective portal is **reducing the number of repeated decisions** each application team has to make on their own. The Platform Engineering team builds reusable standard workflows, commonly called **golden paths**: recommended paths for creating, testing, deploying, and operating a class of software.
 
-Golden path nên đủ hữu ích để nhóm sản phẩm chủ động lựa chọn. Các trường hợp khác chuẩn vẫn có thể tồn tại nếu có cơ chế phê duyệt và quản trị phù hợp.
+A golden path should be useful enough that product teams choose it willingly. Non-standard cases can still exist if appropriate approval and governance mechanisms are in place.
 
-## 3. Một trải nghiệm “tự phục vụ” có những bước nào?
+## 3. What Steps Make Up a "Self-Service" Experience?
 
-**Self-service** nghĩa là người dùng có thể hoàn thành một tác vụ đã được chuẩn hóa thông qua giao diện hoặc API với quyền hạn phù hợp, nhận kết quả và biết cách xử lý khi tác vụ thất bại. Một nút bấm chỉ tạo ticket rồi chờ xử lý thủ công mới tự động hóa được phần gửi yêu cầu; năng lực tự phục vụ đầy đủ cần có hệ thống thực thi phía sau.
+**Self-service** means users can complete a standardized task through a UI or API with appropriate permissions, receive results, and know how to recover when a task fails. A button that merely opens a ticket for manual fulfillment only automates request submission; full self-service capability requires execution systems behind it.
 
-Một hành trình hữu ích thường gồm năm giai đoạn:
+A useful journey typically consists of five stages:
 
-1. **Discover – khám phá:** tìm service, API, hướng dẫn hoặc template; xác định chủ sở hữu và trạng thái vòng đời.
-2. **Choose – chọn đường đi:** xem mô tả, điều kiện đầu vào, tiêu chuẩn áp dụng và quyền cần có.
-3. **Execute – thực thi:** gửi tham số vào workflow; hệ thống thực hiện các bước đã định nghĩa qua API hoặc pipeline.
-4. **Observe – quan sát:** theo dõi trạng thái công việc, lỗi, lịch sử thực thi và liên kết đến tài nguyên được tạo.
-5. **Operate – sử dụng và duy trì:** mở tài liệu, truy cập dashboard, cập nhật metadata, xử lý sự cố và cải tiến service.
+1. **Discover:** Find services, APIs, guides, or templates; identify owners and lifecycle status.
+2. **Choose:** Review descriptions, input requirements, applicable standards, and required permissions.
+3. **Execute:** Submit parameters to a workflow; the system executes defined steps via APIs or pipelines.
+4. **Observe:** Track job status, errors, execution history, and links to created resources.
+5. **Operate:** Open documentation, access dashboards, update metadata, handle incidents, and improve the service.
 
-Ví dụ, thao tác “Tạo Spring Boot service” nên tạo được repository theo cấu trúc chuẩn, đính kèm pipeline và tài liệu ban đầu, đăng ký Catalog, sau đó trả về liên kết đến repository và trang service. Tùy chính sách, việc cấp tài nguyên cloud có thể do bước riêng đảm nhiệm và cần được phê duyệt.
+For instance, the "Create Spring Boot service" action should create a repository with standard structure, attach initial pipeline and documentation, register in the Catalog, and return links to the repository and service page. Depending on policy, cloud resource provisioning may be handled by a separate step requiring approval.
 
-Những câu hỏi xác định mức độ tự phục vụ thực chất gồm: **ai được dùng**, **đầu vào được kiểm tra thế nào**, **hệ thống nào thực hiện**, **kết quả có thể truy vết ở đâu**, và **lỗi được khắc phục ra sao**.
+Questions that determine genuine self-service include: **who is allowed to use it**, **how inputs are validated**, **which system executes it**, **where results can be traced**, and **how failures are remediated**.
 
-## 4. Kiến trúc chức năng: Backstage kết nối các hệ thống
+## 4. Functional Architecture: Backstage Connecting Systems
 
-Sơ đồ sau mô tả các vai trò chính, không ràng buộc vào một cách triển khai hay nhà cung cấp cụ thể:
+The following diagram illustrates the main roles without tying them to a specific deployment model or vendor:
 
 ```mermaid
 flowchart TB
-    DEV["Lập trình viên / Nhóm sản phẩm"] --> UI["Backstage Frontend"]
-    IDP["Identity Provider / SSO"] -. "Đăng nhập" .-> UI
-    UI --> BACK["Backstage Backend và plugins"]
-    POLICY["Permission policy"] -. "Quyết định quyền" .-> BACK
+    DEV["Developers / Product Teams"] --> UI["Backstage Frontend"]
+    IDP["Identity Provider / SSO"] -. "Sign in" .-> UI
+    UI --> BACK["Backstage Backend and plugins"]
+    POLICY["Permission policy"] -. "Permission decisions" .-> BACK
 
     BACK --> CAT["Software Catalog"]
     BACK --> SCAF["Software Templates / Scaffolder"]
     BACK --> DOCS["TechDocs"]
-    BACK --> PLUG["Plugin DevOps"]
+    BACK --> PLUG["DevOps Plugins"]
 
     GIT["Git repositories + metadata"] --> CAT
     SCAF --> GIT
-    SCAF --> PIPE["CI/CD và API tạo tài nguyên"]
+    SCAF --> PIPE["CI/CD and resource provisioning APIs"]
     PIPE --> CLOUD["Cloud / Kubernetes"]
-    GIT --> BUILD["CI build tài liệu"]
-    BUILD --> STORE["Kho tài liệu đã build"]
+    GIT --> BUILD["CI documentation build"]
+    BUILD --> STORE["Built documentation storage"]
     STORE --> DOCS
     PLUG --> OPS["Monitoring / CI/CD / Incident tools"]
 ```
 
-Trong kiến trúc này:
+In this architecture:
 
-- **Frontend** là nơi tìm kiếm và thao tác. **Backend** xử lý dữ liệu và kết nối đến hệ thống ngoài bằng plugin hoặc dịch vụ tích hợp.
-- **Catalog** tập hợp metadata về tài sản phần mềm và quan hệ giữa chúng. Metadata có thể được đọc từ file trong Git hoặc nguồn tích hợp khác.
-- **Scaffolder** chạy các bước tạo tài nguyên như kết xuất project mẫu, xuất bản repository và đăng ký entity.
-- **TechDocs** hiển thị tài liệu được viết cùng mã nguồn. Trong cấu hình triển khai được khuyến nghị, CI/CD build tài liệu và xuất bản vào nơi lưu trữ để Backstage phục vụ nội dung.
-- **Plugin** mở rộng portal bằng giao diện, API và tích hợp nghiệp vụ, chẳng hạn hiển thị kết quả kiểm thử hoặc thông tin deployment.
-- **Danh tính, quyền và audit** cần được thiết kế xuyên suốt từ thao tác trên portal đến API của công cụ đích.
+- **Frontend** is where users search and interact. **Backend** processes data and connects to external systems via plugins or integration services.
+- **Catalog** aggregates metadata about software assets and their relationships. Metadata can be read from files in Git or other integrated sources.
+- **Scaffolder** runs resource-creation steps such as rendering a starter project, publishing a repository, and registering an entity.
+- **TechDocs** displays documentation written alongside source code. In the recommended deployment mode, CI/CD builds the documentation and publishes it to storage for Backstage to serve.
+- **Plugins** extend the portal with UI, APIs, and domain integrations, such as showing test results or deployment details.
+- **Identity, permissions, and auditing** must be designed end-to-end from portal actions down to target tool APIs.
 
-Các đường nối là **luồng dữ liệu hoặc lời gọi tích hợp**, không hàm ý rằng mọi tính năng đã tự hoạt động ngay khi cài Backstage. Tổ chức phải cấu hình nguồn dữ liệu, kết nối, credential, workflow và chính sách tương ứng.
+The arrows represent **data flows or integration calls**, not an implication that every feature works automatically right after installing Backstage. Organizations must configure the corresponding data sources, connections, credentials, workflows, and policies.
 
-## 5. Software Catalog: tìm đúng phần mềm và đúng người sở hữu
+## 5. Software Catalog: Finding the Right Software and Owner
 
-Software Catalog dùng các **entity** để biểu diễn tài sản kỹ thuật và tổ chức. Những `kind` thường gặp là:
+The Software Catalog uses **entities** to represent technical and organizational assets. Common `kind` values include:
 
-| Entity | Ý nghĩa và ví dụ |
+| Entity | Meaning and Examples |
 | --- | --- |
-| `Component` | Đơn vị phần mềm như service, website, library hoặc pipeline |
-| `API` | Giao diện được cung cấp/tiêu thụ, ví dụ REST API hóa đơn |
-| `Resource` | Phụ thuộc hạ tầng, ví dụ database hoặc object storage |
-| `System` | Tập hợp component và resource cùng phục vụ một hệ thống |
-| `Domain` | Miền nghiệp vụ chứa các system liên quan |
-| `Group` / `User` | Nhóm và thành viên, phục vụ metadata sở hữu, điều hướng và ngữ cảnh danh tính |
+| `Component` | A software unit such as a service, website, library, or pipeline |
+| `API` | An interface provided or consumed, e.g., an invoicing REST API |
+| `Resource` | Infrastructure dependency, e.g., a database or object storage |
+| `System` | A group of components and resources serving one system |
+| `Domain` | A business domain containing related systems |
+| `Group` / `User` | Teams and members, supporting ownership metadata, navigation, and identity context |
 
-Entity có tên tham chiếu theo dạng **`kind:namespace/name`**, chẳng hạn `component:default/invoice-api` hoặc `group:default/team-billing`. Việc dùng tên và phân loại nhất quán giúp tránh trùng lặp và tạo quan hệ có ý nghĩa.
+Entities have reference names in the form **`kind:namespace/name`**, such as `component:default/invoice-api` or `group:default/team-billing`. Consistent naming and classification prevent duplicates and create meaningful relationships.
 
-### Ví dụ metadata của một service
+### Example Metadata for a Service
 
-Một repository có thể chứa file `catalog-info.yaml`:
+A repository can contain a `catalog-info.yaml` file:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -123,7 +123,7 @@ kind: Component
 metadata:
   name: invoice-api
   title: Invoice API
-  description: Dịch vụ phát hành và tra cứu hóa đơn
+  description: Service for issuing and querying invoices
   tags:
     - java
     - spring-boot
@@ -136,24 +136,24 @@ spec:
   system: billing
 ```
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-- `apiVersion` và `kind` chỉ ra định dạng và loại entity mà Catalog xử lý.
-- `metadata.name` là định danh máy đọc; `title` và `description` giúp người dùng tìm hiểu dịch vụ.
-- `spec.type` phân loại component; `spec.lifecycle` mô tả giai đoạn vòng đời.
-- `spec.owner` thể hiện nhóm chịu trách nhiệm chính về service; đây là **metadata sở hữu**, tự nó không cấp quyền thao tác vào Git hay Kubernetes.
-- `spec.system` liên kết service với entity `System` tên `billing`; mối quan hệ này có ý nghĩa đầy đủ khi entity được đăng ký phù hợp.
-- `backstage.io/techdocs-ref: dir:.` chỉ vị trí nguồn tài liệu TechDocs tương đối với file khai báo entity.
+- `apiVersion` and `kind` indicate the format and entity type processed by the Catalog.
+- `metadata.name` is the machine-readable identifier; `title` and `description` help users understand the service.
+- `spec.type` classifies the component; `spec.lifecycle` describes its lifecycle stage.
+- `spec.owner` indicates the team primarily responsible for the service; this is **ownership metadata** and does not by itself grant permissions to Git or Kubernetes.
+- `spec.system` links the service to the `System` entity named `billing`; this relationship is fully meaningful when the entity is registered appropriately.
+- `backstage.io/techdocs-ref: dir:.` specifies the TechDocs documentation source path relative to the entity descriptor file.
 
-Để entity xuất hiện trong Catalog, Backstage cần **được cấu hình để nạp nguồn metadata tương ứng** hoặc người vận hành đăng ký location phù hợp. Việc chỉ tạo file trong repository chưa đảm bảo Catalog đã đọc file.
+For an entity to appear in the Catalog, Backstage must **be configured to ingest the corresponding metadata source** or an operator must register the appropriate location. Simply creating the file in a repository does not guarantee the Catalog has read it.
 
-Catalog hữu ích khi dữ liệu được duy trì: mỗi component có owner thực tế, mô tả đủ tìm kiếm, liên kết đúng repository, vòng đời rõ ràng và quy trình xử lý service đã ngừng hoạt động. Tổ chức có thể thêm quan hệ `providesApis`, `consumesApis` hoặc `dependsOn` khi những entity liên quan đã được mô hình hóa.
+The Catalog is useful when data is maintained: every component has a real owner, a searchable description, an accurate repository link, a clear lifecycle, and a process for handling retired services. Organizations can add `providesApis`, `consumesApis`, or `dependsOn` relations once related entities are modeled.
 
-## 6. Software Templates: biến quy trình chuẩn thành thao tác tạo mới
+## 6. Software Templates: Turning Standard Processes into Creation Actions
 
-Software Templates là tính năng thường xuất hiện tại trang **`/create`**. Một template mô tả **thông tin người dùng nhập**, **các bước thực thi** và **đường dẫn kết quả**. Bộ xử lý Scaffolder gọi các action sẵn có hoặc custom action của tổ chức.
+Software Templates are typically found on the **`/create`** page. A template defines **user inputs**, **execution steps**, and **output links**. The Scaffolder processor calls built-in actions or the organization's custom actions.
 
-Ví dụ khung template sau thể hiện các bước chính. Đây là **mẫu minh họa**, chỉ hoạt động sau khi ứng dụng Backstage đã cài plugin Scaffolder, cấu hình Git integration, credential, quyền và thư mục `./skeleton`:
+The following template skeleton illustrates the main steps. This is an **illustrative example** and only works once the Backstage app has the Scaffolder plugin installed, Git integration, credentials, permissions, and the `./skeleton` directory configured:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -161,19 +161,19 @@ kind: Template
 metadata:
   name: spring-service
   title: Spring Boot Service
-  description: Tạo repository cho service theo chuẩn đội nền tảng
+  description: Create a repository for a service following platform team standards
 spec:
   owner: group:default/platform
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service Information
       required: [name, owner, repoUrl]
       properties:
         name:
-          title: Tên service
+          title: Service Name
           type: string
         owner:
-          title: Nhóm sở hữu
+          title: Owning Team
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -187,7 +187,7 @@ spec:
             allowedHosts: [github.com]
   steps:
     - id: fetchBase
-      name: Kết xuất project mẫu
+      name: Render starter project
       action: fetch:template
       input:
         url: ./skeleton
@@ -195,32 +195,32 @@ spec:
           name: ${{ parameters.name }}
           owner: ${{ parameters.owner }}
     - id: publish
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
     - id: register
-      name: Đăng ký vào Catalog
+      name: Register in Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
         catalogInfoPath: /catalog-info.yaml
   output:
     links:
-      - title: Repository mới
+      - title: New repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Trang service
+      - title: Service page
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-Thư mục `skeleton` cần cung cấp các file nguồn thực tế, bao gồm `catalog-info.yaml` với giá trị được kết xuất từ `values.name` và `values.owner`, cấu trúc project, hướng dẫn khởi chạy và cấu hình CI phù hợp. `fetch:template` tạo nội dung, `publish:github` xuất bản repository và `catalog:register` đăng ký entity. Nếu một action thất bại, người dùng cần xem được lỗi và biết tài nguyên nào đã được tạo để xử lý.
+The `skeleton` directory must provide the actual source files, including `catalog-info.yaml` with values rendered from `values.name` and `values.owner`, project structure, startup instructions, and appropriate CI configuration. `fetch:template` generates the content, `publish:github` publishes the repository, and `catalog:register` registers the entity. If an action fails, users need to see the error and know which resources were already created to handle them.
 
-Trong tổ chức thực tế, golden path còn có thể bổ sung kiểm tra quy tắc đặt tên, cấu hình policy, kiểm thử bảo mật, dependency scanning, yêu cầu review hoặc bước cấp tài nguyên. Các bước gây tác động lớn cần kiểm soát quyền, giới hạn phạm vi và lưu dấu vết hoạt động.
+In real-world organizations, golden paths can also add naming convention checks, policy configuration, security testing, dependency scanning, review requirements, or resource provisioning steps. High-impact steps require permission checks, scope limits, and activity audit trails.
 
-## 7. TechDocs: tài liệu được duy trì cùng vòng đời mã nguồn
+## 7. TechDocs: Documentation Maintained Alongside the Source Code Lifecycle
 
-TechDocs theo cách tiếp cận **docs as code**: tác giả viết Markdown trong repository, review qua pull request và công bố qua quy trình build tài liệu. Với entity ở ví dụ trên, cấu trúc tối thiểu có thể là:
+TechDocs follows the **docs as code** approach: authors write Markdown in the repository, review via pull requests, and publish through a documentation build pipeline. For the entity in the example above, a minimal structure could be:
 
 ```text
 invoice-api/
@@ -233,133 +233,133 @@ invoice-api/
 └── src/
 ```
 
-File `mkdocs.yml` minh họa:
+Illustrative `mkdocs.yml` file:
 
 ```yaml
 site_name: Invoice API
 nav:
-  - Giới thiệu: index.md
-  - Kiến trúc: architecture.md
-  - Xử lý sự cố: runbook.md
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Runbook: runbook.md
 plugins:
   - techdocs-core
 ```
 
-Người dùng mở entity trong Catalog rồi truy cập trang Docs để xem tài liệu. Chất lượng trải nghiệm phụ thuộc vào quy ước nội dung: mô tả mục đích, cách chạy local, contract API, sơ đồ phụ thuộc, quy trình deploy/rollback, dashboard quan sát, hướng xử lý lỗi và liên hệ owner.
+Users open an entity in the Catalog and go to the Docs tab to read documentation. Experience quality depends on content conventions: describing purpose, local run instructions, API contracts, dependency diagrams, deploy/rollback procedures, observability dashboards, troubleshooting steps, and owner contacts.
 
-Đối với môi trường dùng chung hoặc production, nên cân nhắc cách triển khai TechDocs được tài liệu chính thức khuyến nghị: **CI/CD build tài liệu, đẩy bản đã build lên kho lưu trữ và Backstage đọc nội dung từ đó**. Chế độ build tại Backstage có thể phù hợp để thử nghiệm và làm quen.
+For shared or production environments, consider the TechDocs deployment approach recommended in the official documentation: **CI/CD builds the documentation, pushes the built output to storage, and Backstage reads the content from there**. Building inside Backstage itself can be suitable for experimentation and onboarding.
 
-## 8. Plugin và tích hợp công cụ DevOps
+## 8. Plugins and DevOps Tool Integration
 
-Backstage được mở rộng qua plugin. Một trang service có thể kết hợp:
+Backstage is extended via plugins. A service page can bring together:
 
-- **Thông tin mã nguồn:** repository, pull request, thay đổi gần đây.
-- **Trạng thái chất lượng:** kết quả CI, test, code quality, lỗ hổng đã phát hiện.
-- **Trạng thái vận hành:** deployment, môi trường, metric, log, cảnh báo và incident.
-- **Tác vụ thường dùng:** mở pipeline, xem runbook, tạo môi trường thử nghiệm hoặc gửi yêu cầu được tự động hóa.
+- **Source code details:** Repository, pull requests, recent changes.
+- **Quality status:** CI results, tests, code quality, discovered vulnerabilities.
+- **Operational status:** Deployments, environments, metrics, logs, alerts, and incidents.
+- **Common actions:** Opening pipelines, viewing runbooks, creating test environments, or submitting automated requests.
 
-Tích hợp tốt nên trả lời một câu hỏi của người dùng ngay tại nơi họ đang xem service. Chẳng hạn, trên trang `invoice-api`, plugin CI/CD cần biết repository hoặc project tương ứng qua metadata/annotation, có xử lý khi dữ liệu chưa tồn tại và có đường dẫn về hệ thống nguồn để xem chi tiết.
+A good integration answers a user's question right where they are viewing the service. For example, on the `invoice-api` page, a CI/CD plugin needs to identify the corresponding repository or project via metadata/annotations, handle missing data gracefully, and link back to the source system for full details.
 
-**Một trang tổng hợp thông tin không đồng nghĩa với quyền thực thi.** Khi plugin cho phép chạy deployment hoặc tạo tài nguyên, backend và API đích phải kiểm tra quyền của người yêu cầu, hạn chế thao tác theo môi trường và ghi nhận lịch sử. Không dựa vào việc ẩn nút trên giao diện để bảo vệ API.
+**An aggregated info page does not equate to execution permission.** When a plugin allows running deployments or creating resources, the backend and target API must verify the requester's permissions, restrict actions by environment, and record audit logs. Never rely on hiding UI buttons to protect an API.
 
-## 9. Hành trình thực tế: từ nhu cầu đến service được quản lý
+## 9. Real-World Journey: From Need to Managed Service
 
-Giả sử nhóm `team-billing` cần tạo `invoice-api` bằng Backstage. Hành trình mong muốn:
+Suppose `team-billing` needs to create `invoice-api` using Backstage. The desired journey:
 
-| Bước | Hành động của developer | Kết quả có thể kiểm tra |
+| Step | Developer Action | Verifiable Outcome |
 | --- | --- | --- |
-| 1. Khám phá | Tìm “invoice”, kiểm tra các service/API hiện có | Biết có thể tái sử dụng hay cần tạo mới |
-| 2. Chọn mẫu | Mở mẫu “Spring Boot Service” và xem điều kiện | Chọn đúng golden path của tổ chức |
-| 3. Nhập thông tin | Điền tên, nhóm sở hữu, vị trí repository | Dữ liệu được xác thực, owner rõ ràng |
-| 4. Thực thi | Chạy template với quyền được cấp | Repository và skeleton được tạo; có log tác vụ |
-| 5. Đăng ký | Template đăng ký `catalog-info.yaml` | Tìm thấy `component:default/invoice-api` |
-| 6. Hoàn thiện | Kiểm tra CI, thêm tài liệu, dashboard | Service có pipeline, TechDocs và liên kết vận hành |
-| 7. Vận hành | Theo dõi cảnh báo, cập nhật runbook và ownership | Nhóm chịu trách nhiệm và thông tin được duy trì |
+| 1. Discover | Search for "invoice", check existing services/APIs | Know whether to reuse or create a new one |
+| 2. Choose template | Open the "Spring Boot Service" template and review prerequisites | Follow the organization's golden path |
+| 3. Enter details | Fill in name, owning team, repository location | Inputs are validated, owner is clear |
+| 4. Execute | Run the template with granted permissions | Repository and skeleton are created; task logs are available |
+| 5. Register | Template registers `catalog-info.yaml` | `component:default/invoice-api` is discoverable |
+| 6. Finalize | Check CI, add documentation, dashboards | Service has pipeline, TechDocs, and operational links |
+| 7. Operate | Monitor alerts, update runbook and ownership | Team maintains accountability and up-to-date information |
 
-Đây là một **kịch bản mục tiêu**, không phải lời khẳng định rằng mọi bản cài Backstage sẵn có đầy đủ các bước. Khả năng tạo pipeline, cấp hạ tầng và hiển thị monitoring phụ thuộc vào công cụ, plugin và workflow mà tổ chức đã tích hợp.
+This is a **target scenario**, not a claim that every Backstage installation has all steps out of the box. The ability to create pipelines, provision infrastructure, and show monitoring depends on the tools, plugins, and workflows the organization has integrated.
 
-Khi thiết kế biểu mẫu tự phục vụ, nên yêu cầu vừa đủ thông tin để tự động hóa an toàn. Ví dụ chọn nhóm sở hữu từ Catalog sẽ ít lỗi hơn nhập chuỗi tùy ý; lựa chọn môi trường production nên được kiểm tra quyền và có quy trình phê duyệt nếu tổ chức yêu cầu.
+When designing self-service forms, ask for just enough information to automate safely. For instance, picking an owning team from the Catalog is less error-prone than entering free-form strings; selecting a production environment should be permission-checked and pass through an approval process if required by the organization.
 
-## 10. Vận hành portal như một sản phẩm nội bộ
+## 10. Operating the Portal as an Internal Product
 
-Developer portal có người dùng, nhu cầu, vòng đời sản phẩm và chi phí vận hành. Nhóm Platform Engineering thường chịu trách nhiệm thiết kế trải nghiệm, duy trì tích hợp, hỗ trợ người dùng và cải tiến golden paths. Nhóm ứng dụng duy trì metadata, tài liệu và chất lượng service mà họ sở hữu.
+A developer portal has users, needs, a product lifecycle, and operational costs. The Platform Engineering team typically owns experience design, integration maintenance, user support, and golden path improvements. Application teams maintain the metadata, documentation, and service quality for what they own.
 
-### Các nguyên tắc quản trị
+### Governance Principles
 
-1. **Nguồn dữ liệu rõ ràng:** xác định metadata nào lấy từ Git, nguồn nhân sự/nhóm, CMDB hoặc hệ thống đích; quy định ai được cập nhật và cách đồng bộ.
-2. **Owner có trách nhiệm:** gắn `Group`/`User` phù hợp, thiết lập quy trình chuyển giao khi thay đổi tổ chức hoặc ngừng vận hành service.
-3. **Danh tính nhất quán:** tích hợp SSO/IdP và ánh xạ user sang nhóm; phân biệt danh tính portal với quyền thực tế của Git, cloud và hệ thống DevOps.
-4. **Quyền theo hành động và tài nguyên:** định nghĩa policy cho đọc dữ liệu nhạy cảm, chạy template, tạo repository, triển khai production và các thao tác nguy hiểm. Backstage cung cấp permission framework để tích hợp chính sách; tổ chức cần cấu hình và kiểm tra enforcement.
-5. **Bảo vệ bí mật:** giữ token và credential trong cơ chế quản lý bí mật phù hợp; tránh đưa vào metadata, template công khai, log hoặc output của tác vụ.
-6. **Quan sát và truy vết:** lưu trạng thái tác vụ, lỗi, actor, thời điểm và liên kết đến tài nguyên bên ngoài; đo thời gian phản hồi của các tích hợp.
-7. **Duy trì nội dung:** có lịch rà soát metadata, tài liệu, link hỏng, ownership thiếu và template lỗi thời.
+1. **Clear data sources:** Define which metadata comes from Git, HR/directory sources, CMDB, or target systems; specify who can update it and how it syncs.
+2. **Accountable owners:** Assign appropriate `Group`/`User` entities and establish handover procedures during organizational changes or service decommissioning.
+3. **Consistent identity:** Integrate SSO/IdP and map users to groups; distinguish portal identity from actual permissions in Git, cloud, and DevOps systems.
+4. **Action- and resource-based permissions:** Define policies for reading sensitive data, running templates, creating repositories, deploying to production, and high-risk actions. Backstage provides a permission framework for integrating policies; organizations must configure and verify enforcement.
+5. **Secret protection:** Keep tokens and credentials in a proper secret management mechanism; avoid placing them in metadata, public templates, logs, or task outputs.
+6. **Observability and traceability:** Record task status, errors, actor, timestamp, and links to external resources; measure integration response times.
+7. **Content maintenance:** Schedule reviews for stale metadata, documentation, broken links, missing owners, and outdated templates.
 
-Portal thường hiển thị dữ liệu do các hệ thống khác quản lý. Vì vậy cần xử lý được tình huống nguồn ngoài bị lỗi, quá hạn, thiếu permission hoặc thay đổi API: hiển thị trạng thái phù hợp, cho biết nguồn dữ liệu và cung cấp đường dẫn hỗ trợ. Những workflow có tác động cần thiết kế khả năng chạy lại an toàn, tránh tạo trùng tài nguyên và cung cấp cách xử lý kết quả thực thi dở dang.
+The portal often displays data managed by other systems. Therefore, it must handle cases where an external source fails, times out, lacks permissions, or changes its API: display an appropriate status, indicate the data source, and provide a support path. State-mutating workflows must be designed for safe retries, avoid creating duplicate resources, and handle partial execution outcomes.
 
-### Chọn chỉ số đo hiệu quả
+### Choosing Effectiveness Metrics
 
-| Chỉ số | Cách đo gợi ý | Ý nghĩa |
+| Metric | Suggested Measurement | Meaning |
 | --- | --- | --- |
-| **Tỷ lệ bao phủ Catalog** | Số service thuộc phạm vi đã đăng ký / tổng service được xác nhận trong phạm vi | Mức độ tìm thấy tài sản |
-| **Độ đầy đủ metadata** | % entity có owner hợp lệ, mô tả, lifecycle, liên kết repository | Chất lượng thông tin |
-| **Thời gian đến service đầu tiên** | Từ lúc bắt đầu yêu cầu đến khi có repository và pipeline sử dụng được | Hiệu quả onboarding/tạo mới |
-| **Tỷ lệ thành công template** | Số lần chạy hoàn tất / số lần chạy được khởi tạo, có phân loại hủy bỏ | Độ tin cậy tự phục vụ |
-| **Mức độ dùng golden path** | Số service mới tạo bằng template chuẩn / tổng service mới trong phạm vi | Mức độ chấp nhận chuẩn |
-| **Khả năng tìm và dùng tài liệu** | Tỷ lệ entity có tài liệu hữu ích, phản hồi tìm kiếm và tỷ lệ link lỗi | Chất lượng TechDocs |
+| **Catalog coverage** | Registered in-scope services / total confirmed in-scope services | Asset discoverability |
+| **Metadata completeness** | % of entities with valid owner, description, lifecycle, repository link | Information quality |
+| **Time to first service** | From request start to usable repository and pipeline | Onboarding/creation efficiency |
+| **Template success rate** | Completed runs / initiated runs, distinguishing user cancellations | Self-service reliability |
+| **Golden path adoption** | New services created via standard templates / total new services in scope | Standard adoption rate |
+| **Documentation findability and usability** | % of entities with useful docs, search feedback, and broken-link rate | TechDocs quality |
 
-Cần xác định cùng một phạm vi và thời gian đo, đồng thời kết hợp phản hồi định tính. Ví dụ, số lượt đăng nhập cao chưa chắc chứng minh developer hoàn thành việc nhanh hơn; nên theo dõi cả thời gian, tỷ lệ thành công và mức độ hài lòng sau khi thực hiện tác vụ.
+Define a consistent scope and measurement window, and combine with qualitative feedback. For example, high login counts do not prove developers finish work faster; also track completion time, success rates, and post-task satisfaction.
 
-### Lộ trình triển khai khả thi
+### Viable Rollout Roadmap
 
-**Giai đoạn 1 – Khảo sát:** chọn vài hành trình tốn công nhất, chẳng hạn tìm owner, tạo service hoặc tìm runbook. Ghi nhận thời gian và lỗi hiện tại.
+**Phase 1 – Discovery:** Pick a few high-friction journeys, such as finding an owner, creating a service, or locating a runbook. Record current time and errors.
 
-**Giai đoạn 2 – Nền móng Catalog:** tích hợp đăng nhập, nhóm người dùng, nguồn metadata; thống nhất quy ước tên, loại entity, owner và vòng đời.
+**Phase 2 – Catalog foundation:** Integrate sign-in, user groups, and metadata sources; standardize naming, entity kinds, owners, and lifecycles.
 
-**Giai đoạn 3 – Golden path đầu tiên:** xây một Software Template trọn vẹn, kèm repository mẫu, CI, TechDocs và quy trình đăng ký Catalog. Thử nghiệm với một số nhóm có nhu cầu thực.
+**Phase 3 – First golden path:** Build one complete Software Template with starter repository, CI, TechDocs, and Catalog registration. Pilot with a few teams that have a real need.
 
-**Giai đoạn 4 – Mở rộng có kiểm soát:** bổ sung plugin vận hành và các workflow ưu tiên theo dữ liệu sử dụng; đưa audit, permission, hỗ trợ sự cố và đo lường vào quy trình quản trị.
+**Phase 4 – Controlled expansion:** Add operational plugins and prioritized workflows based on usage data; embed auditing, permissions, incident support, and metrics into governance processes.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Catalog chỉ là danh sách tên:** thiếu owner, tài liệu và quan hệ khiến người dùng vẫn phải đi hỏi qua tin nhắn.
-- **Template tạo repository nhưng bỏ sót vận hành:** chưa có pipeline, hướng dẫn chạy, quy ước logging hoặc đăng ký Catalog; người dùng phải hoàn thiện thủ công quá nhiều.
-- **Metadata không được cập nhật:** service đổi tên, chuyển nhóm hoặc ngừng hoạt động nhưng dữ liệu trên portal vẫn giữ trạng thái cũ.
-- **Đồng nhất đăng nhập với phân quyền:** người dùng đã SSO không mặc nhiên có quyền chạy mọi Scaffolder action hoặc quản lý mọi tài nguyên.
-- **Plugin quá nhiều và rời rạc:** thêm màn hình cho từng công cụ mà không nối dữ liệu theo service hoặc nhu cầu của developer.
-- **Thiếu xử lý khi tác vụ thất bại:** không biết repository đã được tạo hay chưa, ai xử lý và có thể thử lại an toàn như thế nào.
+- **Catalog is just a list of names:** Missing owners, documentation, and relationships force users back into asking via chat messages.
+- **Template creates a repository but skips operations:** Lacks pipelines, run instructions, logging conventions, or Catalog registration; users end up doing too much manual finishing work.
+- **Metadata is never updated:** Services get renamed, change teams, or are decommissioned, yet portal data retains old states.
+- **Equating sign-in with authorization:** SSO-authenticated users do not automatically have permission to run every Scaffolder action or manage every resource.
+- **Too many disconnected plugins:** Adding UI screens for every tool without tying data to services or developer needs.
+- **No failure handling for tasks:** Unclear whether a repository was created, who cleans up, and how to retry safely.
 
-Khi gặp những vấn đề này, nên kiểm tra lại từng hành trình người dùng và dữ liệu đầu vào/đầu ra trước khi bổ sung thêm tính năng.
+When encountering these issues, review each user journey and its input/output data before adding more features.
 
-## 12. Bài thực hành thiết kế
+## 12. Design Exercise
 
-**Bối cảnh:** tổ chức có ba nhóm ứng dụng dùng Git và CI/CD, có một số service Spring Boot và tài liệu nằm rải rác. Bạn cần đề xuất trải nghiệm self-service đầu tiên với Backstage.
+**Context:** An organization has three application teams using Git and CI/CD, several Spring Boot services, and scattered documentation. You need to propose the first self-service experience with Backstage.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Xác định ba câu hỏi mà trang Catalog của mỗi service phải trả lời được, gồm chủ sở hữu và cách tìm tài liệu.
-2. Viết hoặc phác thảo `catalog-info.yaml` cho `invoice-api`, gắn `owner`, `lifecycle` và TechDocs annotation.
-3. Mô tả form tạo service mới, các Scaffolder action cần có và đầu ra người dùng nhận được.
-4. Chỉ ra nơi áp dụng xác thực đầu vào, permission, credential, audit và xử lý lỗi.
-5. Chọn hai chỉ số dùng để so sánh trước/sau khi có portal, giải thích cách thu thập.
+1. Identify three questions each service's Catalog page must answer, including ownership and how to find documentation.
+2. Write or sketch `catalog-info.yaml` for `invoice-api`, attaching `owner`, `lifecycle`, and a TechDocs annotation.
+3. Describe the new-service form, required Scaffolder actions, and outputs the user receives.
+4. Indicate where input validation, permissions, credentials, auditing, and error handling apply.
+5. Choose two metrics to compare before and after launching the portal, explaining how to collect them.
 
-**Tiêu chí hoàn thành:** một đồng nghiệp có thể dùng bản thiết kế để trả lời “tìm gì ở đâu”, “bấm gì để tạo mới”, “sau khi bấm nhận được gì”, “ai chịu trách nhiệm” và “hệ thống kiểm soát rủi ro ra sao”. Với môi trường demo, kết quả tốt nhất là tạo được repository bằng template, đăng ký entity và đọc được trang TechDocs từ liên kết Catalog.
+**Completion criteria:** A colleague can use your design to answer "where to find what", "what to click to create new", "what you get after clicking", "who is accountable", and "how the system controls risk." In a demo environment, the best result is creating a repository via template, registering the entity, and reading the TechDocs page from the Catalog link.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao việc tập trung liên kết tới nhiều công cụ vẫn có thể chưa tạo ra self-service thực chất?
-2. `spec.owner` trong Catalog giải quyết vấn đề gì? Vì sao vẫn cần kiểm tra quyền ở backend và hệ thống đích?
-3. Những bước nào nối một Software Template với một entity hiển thị trong Software Catalog?
-4. TechDocs sử dụng nguồn tài liệu và quy trình xuất bản như thế nào?
-5. Nếu tỷ lệ thành công của template thấp, bạn sẽ kiểm tra những dữ liệu và điểm tích hợp nào trước?
+1. Why might centralizing links to many tools still fail to deliver genuine self-service?
+2. What problem does `spec.owner` in the Catalog solve? Why are permission checks still needed in the backend and target systems?
+3. Which steps connect a Software Template to an entity displayed in the Software Catalog?
+4. How does TechDocs use documentation sources and publishing workflows?
+5. If a template's success rate is low, which data and integration points would you inspect first?
 
-**Gợi ý:** self-service cần hành động hoàn tất và quan sát được; owner là trách nhiệm/metadata; Scaffolder kết xuất → xuất bản → đăng ký; TechDocs dùng tài liệu dạng mã nguồn và có thể build bằng CI/CD; khi lỗi template cần xem input, quyền, action log, kết nối Git, trạng thái đăng ký và tài nguyên đã tạo.
+**Hints:** Self-service requires completed, observable actions; owner is responsibility/metadata; Scaffolder renders → publishes → registers; TechDocs uses docs-as-code and can be built via CI/CD; for template errors, check inputs, permissions, action logs, Git connectivity, registration status, and created resources.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – What is Backstage?](https://backstage.io/docs/overview/what-is-backstage/)
 - [Backstage – Software Catalog descriptor format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
-- [Backstage – Software Templates](https://backstage.io/docs/features/software-templates/) và [Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
-- [Backstage – TechDocs](https://backstage.io/docs/features/techdocs/) và [TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/)
+- [Backstage – Software Templates](https://backstage.io/docs/features/software-templates/) and [Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
+- [Backstage – TechDocs](https://backstage.io/docs/features/techdocs/) and [TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/)
 - [Backstage – Permission Framework](https://backstage.io/docs/permissions/overview/)
 
-Các ví dụ dùng cú pháp minh họa từ tài liệu Backstage; cấu hình plugin, danh tính, quyền và action khả dụng cần được kiểm tra theo phiên bản Backstage và môi trường tổ chức đang sử dụng.
+Examples use illustrative syntax from Backstage documentation; plugin configurations, identity, permissions, and available actions must be verified against the Backstage version and organizational environment in use.

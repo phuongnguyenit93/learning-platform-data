@@ -1,27 +1,27 @@
-# Tách mô hình miền khỏi chi tiết công nghệ lưu trữ
+# Decoupling the Domain Model from Storage Technology Details
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **mô hình miền (domain model)**, **mô hình lưu trữ (persistence model)**, **hợp đồng truy cập dữ liệu (port)** và **thành phần hiện thực công nghệ (adapter)**.
-- Giải thích vì sao quy tắc nghiệp vụ cần tồn tại độc lập với JDBC, JPA, ORM, câu lệnh SQL và cấu trúc bảng.
-- Thiết kế một đối tượng miền, một repository interface và một adapter JDBC cho quy trình xác nhận đơn hàng bằng Java.
-- Nhận diện nơi đặt ranh giới giao dịch, kiểm soát đồng thời, ánh xạ lỗi và ràng buộc toàn vẹn dữ liệu mà không làm rò rỉ chi tiết persistence vào logic nghiệp vụ.
-- Đánh giá đánh đổi giữa thiết kế tách biệt nghiêm ngặt và cách tổ chức đơn giản hơn, từ đó kiểm thử và tiến hóa lược đồ có kiểm soát.
+- Distinguish between a **domain model**, a **persistence model**, a **data access contract (port)**, and a **technology implementation component (adapter)**.
+- Explain why business rules must exist independently of JDBC, JPA, ORM, SQL statements, and table structures.
+- Design a domain object, a repository interface, and a JDBC adapter for an order confirmation workflow in Java.
+- Identify where to place transaction boundaries, concurrency control, error mapping, and data integrity constraints without leaking persistence details into business logic.
+- Evaluate the trade-offs between strict separation and simpler organization, enabling controlled testing and schema evolution.
 
-## 1. Vì sao cần tách mô hình miền khỏi cách dữ liệu được lưu?
+## 1. Why Decouple the Domain Model from How Data Is Stored?
 
-Một hệ thống đơn hàng có quy tắc: **chỉ đơn ở trạng thái `DRAFT` mới được xác nhận**. Quy tắc này thuộc nghiệp vụ; nó vẫn đúng dù dữ liệu đang nằm trong PostgreSQL, MySQL, một dịch vụ từ xa hay bộ nhớ của bài kiểm thử.
+An order system has a rule: **only orders in the `DRAFT` status can be confirmed**. This rule belongs to the business domain; it remains true whether the data lives in PostgreSQL, MySQL, a remote service, or the memory of a test suite.
 
-Nếu phương thức `confirm()` gọi thẳng `EntityManager.persist()` hoặc chứa `UPDATE sales_order ...`, quy tắc nghiệp vụ bị gắn vào một công nghệ và vòng đời kết nối cụ thể. Khi đổi ORM, điều chỉnh schema, bổ sung cache hay kiểm thử mà không mở database, lập trình viên phải đụng đến cả logic xác nhận đơn. Đây là **ghép chặt (coupling)** không cần thiết.
+If the `confirm()` method calls `EntityManager.persist()` directly or contains `UPDATE sales_order ...`, the business rule becomes tied to a specific technology and connection lifecycle. When switching ORMs, adjusting the schema, adding a cache, or testing without starting a database, developers have to touch the order confirmation logic as well. This is unnecessary **coupling**.
 
-Trong module `DATA_PERSISTENCE_FUNDAMENTALS`, người học tìm hiểu từ mô hình dữ liệu, lược đồ, truy vấn, chỉ mục đến giao dịch, cô lập, kết nối, bảo mật và độ bền. **Ranh giới ứng dụng** nối các chủ đề đó với mã Java: nghiệp vụ nói *điều gì phải đúng*, còn tầng persistence quyết định *đọc, ghi và khôi phục dữ liệu bằng cơ chế nào*.
+In the `DATA_PERSISTENCE_FUNDAMENTALS` module, learners study everything from data modeling, schemas, queries, and indexes to transactions, isolation, connections, security, and durability. **Application boundaries** connect those topics to Java code: the domain states *what must be true*, while the persistence layer decides *by what mechanism data is read, written, and recovered*.
 
-Ví dụ cách trộn trách nhiệm, chỉ nhằm chỉ ra vấn đề:
+Example of mixing responsibilities, shown solely to illustrate the problem:
 
 ```java
-// VÍ DỤ KHÔNG NÊN SAO CHÉP: một object làm cả nghiệp vụ và persistence.
+// ANTI-PATTERN (DO NOT COPY): one object handles both domain logic and persistence.
 public void confirm(EntityManager entityManager) {
     if (!"DRAFT".equals(status)) {
         throw new IllegalStateException("Order is not draft");
@@ -31,20 +31,20 @@ public void confirm(EntityManager entityManager) {
 }
 ```
 
-Phương thức này vừa ra quyết định nghiệp vụ, vừa cần một `EntityManager`, trạng thái entity và ngữ nghĩa lưu của JPA. Nếu phát sinh lỗi persistence, đối tượng miền còn phải biết cách xử lý một phần của hạ tầng. Thiết kế phù hợp hơn là giữ phép chuyển trạng thái trong domain, còn việc ghi dữ liệu ở một thành phần riêng.
+This method both makes a business decision and requires an `EntityManager`, entity state, and JPA persistence semantics. If a persistence error occurs, the domain object also has to know how to handle part of the infrastructure. A better design keeps the state transition inside the domain while placing data writes in a separate component.
 
-**Tách biệt không có nghĩa bỏ database constraint.** Các ràng buộc `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` và cơ chế transaction vẫn cần tồn tại ở nơi dữ liệu được ghi. Domain giữ quy tắc nghiệp vụ dễ diễn đạt, còn database bảo vệ toàn vẹn trước các writer cạnh tranh, dữ liệu cũ hoặc đường ghi ngoài ứng dụng.
+**Separation does not mean dropping database constraints.** `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` constraints, and transaction mechanisms must still exist where data is written. The domain keeps business rules expressive, while the database protects integrity against concurrent writers, stale data, or write paths outside the application.
 
-## 2. Bốn vai trò chính trong ranh giới ứng dụng
+## 2. Four Core Roles at the Application Boundary
 
-| Thành phần | Điều nó biết | Điều nó không nên phụ thuộc trực tiếp |
+| Component | What It Knows | What It Should Not Depend On Directly |
 | --- | --- | --- |
-| **Domain model** | Định danh, trạng thái, hành vi và bất biến nghiệp vụ | `Connection`, `ResultSet`, `@Entity`, tên bảng, HTTP request |
-| **Application service / use case** | Trình tự công việc: tải aggregate, gọi hành vi miền, lưu, phát sự kiện sau commit | Cách thực thi SQL và các cột của bảng |
-| **Repository port** | Khả năng cần từ nơi lưu trữ, ví dụ tìm hoặc cập nhật một đơn | `DataSource`, SQL cụ thể, tên schema |
-| **Persistence adapter** | JDBC/JPA, mapping, query, transaction binding, lỗi và resource | Quyết định lại quy tắc nghiệp vụ mà domain đã sở hữu |
+| **Domain model** | Identity, state, behavior, and business invariants | `Connection`, `ResultSet`, `@Entity`, table names, HTTP requests |
+| **Application service / use case** | Workflow sequence: load aggregate, invoke domain behavior, save, publish post-commit events | How SQL is executed and table columns |
+| **Repository port** | Capabilities needed from storage, such as finding or updating an order | `DataSource`, specific SQL, schema names |
+| **Persistence adapter** | JDBC/JPA, mapping, queries, transaction binding, errors, and resources | Re-deciding business rules already owned by the domain |
 
-Một **port** là interface do phía nghiệp vụ/ứng dụng định nghĩa theo nhu cầu; **adapter** là thành phần hiện thực interface đó bằng công nghệ cụ thể. Mũi tên phụ thuộc ở cấp mã nguồn hướng từ adapter về interface:
+A **port** is an interface defined by the domain/application side according to its needs; an **adapter** is a component that implements that interface using a concrete technology. Source-code dependency arrows point from the adapter toward the interface:
 
 ```mermaid
 flowchart LR
@@ -53,28 +53,28 @@ flowchart LR
     APP --> PORT[Port: OrderRepository]
     JDBC[JDBC Adapter] -. implements .-> PORT
     JDBC --> DB[(PostgreSQL)]
-    JPA[JPA Adapter khác] -. implements .-> PORT
+    JPA[Another JPA Adapter] -. implements .-> PORT
     JPA --> DB
 ```
 
-Trong một ứng dụng, cấu hình dependency injection chọn đúng adapter ở lúc khởi động. Domain và application **không cần tạo** một `JdbcOrderRepository` hay tự đọc URL kết nối. Định nghĩa port có thể nằm trong package `application.port` hoặc `domain.repository` tùy kiến trúc; điều quan trọng là **hướng phụ thuộc**.
+In an application, dependency injection configuration selects the right adapter at startup. The domain and application **do not need to instantiate** a `JdbcOrderRepository` or read a connection URL themselves. The port definition can live in the `application.port` or `domain.repository` package depending on the architecture; what matters is the **dependency direction**.
 
-### Mô hình miền không phải mô hình trả về API
+### The Domain Model Is Not the API Response Model
 
-Một `Order` có thể chứa hành vi `confirm()` và bất biến tổng tiền; HTTP API lại cần JSON như `{"orderId":"...", "status":"CONFIRMED"}`. Đó là **response DTO**, không phải hợp đồng trực tiếp của database hay domain. Tương tự, entity JPA hoặc hàng từ `ResultSet` là biểu diễn phục vụ lưu trữ, không mặc nhiên là object nên gửi ra ngoài.
+An `Order` may contain the `confirm()` behavior and total amount invariant; an HTTP API, meanwhile, needs JSON like `{"orderId":"...", "status":"CONFIRMED"}`. That is a **response DTO**, not a direct database or domain contract. Similarly, a JPA entity or a row from a `ResultSet` is a representation for storage, not automatically an object that should be sent externally.
 
-Đừng cố ép một class duy nhất làm đồng thời **domain entity, JPA entity, request DTO, response DTO và cache model**. Cách đó có thể nhanh lúc đầu nhưng dần tạo phụ thuộc ngược khó kiểm soát khi schema hoặc API thay đổi.
+Do not force a single class to serve simultaneously as **domain entity, JPA entity, request DTO, response DTO, and cache model**. That approach may be quick at first, but it gradually creates hard-to-control reverse dependencies when the schema or API changes.
 
-## 3. Ví dụ miền: đơn hàng có thể được xác nhận đúng một lần
+## 3. Domain Example: An Order Can Be Confirmed Exactly Once
 
-Giả sử ứng dụng xử lý đơn hàng cho nhiều tenant, với yêu cầu:
+Suppose an application processes orders for multiple tenants, with the requirements:
 
-1. Đơn có `id` và `tenantId`; truy cập phải được giới hạn theo tenant.
-2. Tổng tiền của đơn phải lớn hơn 0.
-3. Chỉ `DRAFT` được chuyển sang `CONFIRMED`; gọi xác nhận lần thứ hai phải báo lỗi nghiệp vụ.
-4. Khi hai request sửa cùng một phiên bản, hệ thống không được **ghi đè âm thầm** quyết định đã commit trước đó.
+1. An order has an `id` and `tenantId`; access must be scoped by tenant.
+2. The order total must be greater than 0.
+3. Only `DRAFT` can transition to `CONFIRMED`; calling confirm a second time must raise a business error.
+4. When two requests modify the same version, the system must not **silently overwrite** the previously committed decision.
 
-Chọn một model thuần Java (ví dụ dùng Java 17+). Không có annotation ORM, connection hay lệnh SQL:
+Choose a pure Java model (for example using Java 17+). No ORM annotations, connections, or SQL statements:
 
 ```java
 import java.math.BigDecimal;
@@ -105,7 +105,7 @@ public record Order(
         if (status != OrderStatus.DRAFT) {
             throw new IllegalStateException("Only a draft order can be confirmed");
         }
-        // Trả object mới; version hiện tại dùng để phát hiện ghi cạnh tranh.
+        // Return a new object; the current version is used to detect concurrent writes.
         return new Order(id, tenantId, OrderStatus.CONFIRMED, total, version);
     }
 
@@ -119,19 +119,19 @@ enum OrderStatus {
 }
 ```
 
-`Order.confirm()` chứa **quy tắc miền**. Nó không biết ai gọi, dữ liệu được lấy từ đâu hay được lưu bằng SQL nào. Có thể gọi trực tiếp phương thức này trong unit test mà không mở kết nối.
+`Order.confirm()` contains the **domain rule**. It does not know who called it, where the data came from, or what SQL will persist it. You can invoke this method directly in a unit test without opening a connection.
 
-Ở đây `version` là một **token kiểm soát đồng thời**, không chứa API của công nghệ lưu trữ. Có thể giữ nó trong domain model để phục vụ optimistic concurrency. Nếu đội ngũ muốn domain hoàn toàn không biết về version lưu trữ, một phương án khác là để adapter hoặc application port mang `expectedVersion` riêng. Điều quan trọng là chọn hợp đồng nhất quán, không biến domain thành một bản sao schema vô thức.
+Here `version` is a **concurrency control token**, containing no storage-technology API. It can be kept in the domain model to support optimistic concurrency. If the team wants the domain completely unaware of storage versions, another option is to let the adapter or application port carry `expectedVersion` separately. The important thing is choosing a consistent contract rather than turning the domain into a mindless copy of the schema.
 
-### Bất biến của aggregate và bất biến của database
+### Aggregate Invariants vs. Database Invariants
 
-`Order.confirm()` bảo vệ chuyển trạng thái với một object đã được nạp. Nhưng hai request có thể cùng nạp bản nháp ở version 4, cùng gọi `confirm()` và cùng muốn ghi. Domain không thể tự khóa database chỉ bằng một lệnh `if`. Việc **điều phối ghi cạnh tranh** thuộc hợp đồng persistence và cơ chế transaction; ta sẽ xử lý bằng `WHERE version = ?` ở adapter.
+`Order.confirm()` protects the state transition for an already-loaded object. However, two requests can load the draft at version 4 simultaneously, both call `confirm()`, and both try to write. The domain cannot lock the database on its own with just an `if` statement. **Coordinating concurrent writes** belongs to the persistence contract and transaction mechanism; we will handle it using `WHERE version = ?` in the adapter.
 
-Ngoài ra, nếu business rule liên quan **nhiều đơn hàng** (ví dụ tổng đơn đang mở không vượt hạn mức), chỉ một object `Order` không tự bảo vệ được bất biến toàn tập. Khi đó cần xác định aggregate boundary, constraint/cập nhật có điều kiện, locking hoặc isolation phù hợp với transaction.
+Moreover, if a business rule spans **multiple orders** (for example, total open orders cannot exceed a credit limit), a single `Order` object cannot protect the set-wide invariant on its own. In that case, you must define the aggregate boundary, conditional updates/constraints, locking, or isolation appropriate to the transaction.
 
-## 4. Repository port: định nghĩa năng lực thay vì công nghệ
+## 4. Repository Port: Defining Capabilities Instead of Technology
 
-Ở phía application, tạo interface thể hiện đúng nhu cầu của use case:
+On the application side, create an interface that expresses the exact needs of the use case:
 
 ```java
 import java.util.Optional;
@@ -140,15 +140,15 @@ import java.util.UUID;
 public interface OrderRepository {
     Optional<Order> findById(UUID tenantId, UUID orderId);
 
-    // order.version() là version mong đợi hiện tại;
-    // trả về object với version mới khi cập nhật thành công.
+    // order.version() is the current expected version;
+    // returns an object with the new version when the update succeeds.
     Order update(Order order);
 }
 ```
 
-Interface không trả về `ResultSet`, `EntityManager` hoặc `JpaRepository`, không nhận SQL string và không yêu cầu người gọi quản lý `Connection`. Nó nói *đọc đơn theo tenant* và *cập nhật một đơn có kiểm soát version*.
+The interface does not return `ResultSet`, `EntityManager`, or `JpaRepository`, does not accept SQL strings, and does not require the caller to manage a `Connection`. It says *read an order by tenant* and *update an order with version control*.
 
-Một application service có thể sử dụng repository qua constructor:
+An application service can use the repository via its constructor:
 
 ```java
 import java.util.UUID;
@@ -171,13 +171,13 @@ public final class ConfirmOrderUseCase {
 }
 ```
 
-Một adapter có thể lấy dữ liệu từ PostgreSQL, một adapter test có thể giữ dữ liệu trong `Map`, còn một adapter khác có thể dùng JPA. Use case không phải sửa khi đổi hiện thực, miễn là **ngữ nghĩa của port vẫn được giữ**.
+One adapter can fetch data from PostgreSQL, a test adapter can hold data in a `Map`, and another adapter can use JPA. The use case does not need to change when swapping implementations, provided the **port semantics are preserved**.
 
-**Điểm cần thận trọng:** dùng `Optional.empty()` cho bản ghi không tồn tại và bản ghi không thuộc tenant có thể là một quyết định bảo mật phù hợp để tránh lộ định danh cross-tenant. Lỗi ghi cạnh tranh, mất kết nối hoặc constraint violation **không nên bị nuốt thành `Optional.empty()`** vì chúng có cách xử lý khác.
+**Point for caution:** returning `Optional.empty()` for both non-existent records and records belonging to another tenant can be an appropriate security decision to avoid leaking cross-tenant identifiers. Concurrent write errors, lost connections, or constraint violations **must not be swallowed into `Optional.empty()`**, because they require different handling.
 
-## 5. Persistence model và lược đồ là chi tiết của adapter
+## 5. Persistence Model and Schema Are Details of the Adapter
 
-Ví dụ schema PostgreSQL:
+Example PostgreSQL schema:
 
 ```sql
 CREATE TABLE sales_order (
@@ -195,23 +195,23 @@ CREATE INDEX idx_sales_order_tenant_status
     ON sales_order (tenant_id, status);
 ```
 
-Tên `sales_order`, kiểu `UUID`, cách biểu diễn status, precision của `NUMERIC`, chỉ mục và cách đánh số version là **lựa chọn persistence**. Domain quan tâm một đơn có định danh, tổng tiền dương và trạng thái hợp lệ; nó không cần biết câu `CREATE TABLE` nào được chạy.
+The table name `sales_order`, the `UUID` type, how status is represented, the `NUMERIC` precision, the index, and the version numbering are **persistence choices**. The domain cares that an order has an identifier, a positive total, and a valid status; it does not need to know which `CREATE TABLE` statement was executed.
 
-| Domain | Persistence | Chính sách ánh xạ |
+| Domain | Persistence | Mapping Policy |
 | --- | --- | --- |
-| `Order.id` | `sales_order.id UUID` | Giữ định danh ổn định qua nhiều lần ghi |
-| `Order.tenantId` | `tenant_id UUID` | Mọi truy vấn/ghi đều giới hạn tenant |
-| `OrderStatus.CONFIRMED` | `status = 'CONFIRMED'` | Adapter chuyển enum ↔ mã lưu trữ |
-| `Order.total` | `NUMERIC(18,2)` | Có quy tắc làm tròn, precision/scale rõ |
-| `Order.version` | `version BIGINT` | Dùng compare-and-set, tăng version khi ghi |
+| `Order.id` | `sales_order.id UUID` | Keep identity stable across writes |
+| `Order.tenantId` | `tenant_id UUID` | Every query/write is scoped to the tenant |
+| `OrderStatus.CONFIRMED` | `status = 'CONFIRMED'` | Adapter converts enum ↔ storage code |
+| `Order.total` | `NUMERIC(18,2)` | Explicit rounding rules, precision/scale |
+| `Order.version` | `version BIGINT` | Used for compare-and-set, incremented on write |
 
-Đây là ví dụ tối giản. Nếu tổng tiền có đơn vị tiền tệ, miền nên có `Money(amount, currency)` và các ràng buộc tiền tệ; adapter sẽ ánh xạ sang nhiều cột. Không được suy luận rằng `BigDecimal` và một cột `NUMERIC` đơn lẻ là đủ cho mọi quy tắc tài chính.
+This is a minimal example. If totals involve currencies, the domain should have `Money(amount, currency)` and currency constraints; the adapter will map that to multiple columns. Do not infer that `BigDecimal` and a single `NUMERIC` column suffice for all financial rules.
 
-Trong hệ thống thật, schema có thể chứa thêm khóa ngoại, unique, audit timestamp hoặc cột phục vụ truy vấn. Không nên đưa từng cột audit, cột index và tên bảng vào domain chỉ vì chúng xuất hiện trong database.
+In real systems, the schema may also include foreign keys, unique constraints, audit timestamps, or query-support columns. Do not pull every audit column, index column, and table name into the domain merely because they appear in the database.
 
-## 6. JDBC adapter: map ở ranh giới, đóng tài nguyên tại nơi sở hữu
+## 6. JDBC Adapter: Map at the Boundary, Close Resources Where Owned
 
-Một hiện thực có thể dùng `DataSource` và `PreparedStatement`. Các đoạn sau giả định `Order` và `OrderRepository` đã được định nghĩa như trên; tách class ra file Java tương ứng khi triển khai thật.
+An implementation can use `DataSource` and `PreparedStatement`. The following snippets assume `Order` and `OrderRepository` are already defined as above; separate classes into their corresponding Java files in actual implementation.
 
 ```java
 import java.sql.Connection;
@@ -297,30 +297,30 @@ class ConcurrentOrderModification extends RuntimeException {
 }
 ```
 
-**Vì sao cách này có tác dụng?**
+**Why does this approach work?**
 
-- Adapter đóng `ResultSet`, `PreparedStatement` và `Connection` qua `try-with-resources`, kể cả khi SQL lỗi hoặc mapper ném ngoại lệ. Đối với connection pool, `close()` thường trả connection logic về pool.
-- `WHERE tenant_id = ? AND id = ?` bảo vệ phạm vi tenant ngay cả trên lệnh ghi. Không dựa duy nhất vào kiểm tra quyền ở controller.
-- `WHERE version = ?` cộng với `version = version + 1` là một thao tác **optimistic concurrency** nguyên tử trên hàng. Nếu request khác đã ghi và tăng version, lần cập nhật stale sẽ không sửa hàng.
-- Giá trị version mới được trả về qua cú pháp `RETURNING` của **PostgreSQL**; DBMS khác có thể cần API/SQL khác. Use case vẫn chỉ thấy một `Order` mới.
-- Lỗi `SQLException` được bao trong lỗi tầng persistence; không bắt use case phải biết `SQLSTATE`, connection pool hay tên bảng.
+- The adapter closes `ResultSet`, `PreparedStatement`, and `Connection` via `try-with-resources`, even if SQL fails or the mapper throws an exception. With a connection pool, `close()` normally returns the logical connection to the pool.
+- `WHERE tenant_id = ? AND id = ?` enforces tenant scope even on writes. Do not rely solely on authorization checks in the controller.
+- `WHERE version = ?` combined with `version = version + 1` is an atomic **optimistic concurrency** operation on the row. If another request has already written and incremented the version, the stale update will not modify the row.
+- The new version value is returned via **PostgreSQL's** `RETURNING` syntax; other DBMSs may need a different API/SQL. The use case still only sees a new `Order`.
+- `SQLException` is wrapped in a persistence-layer error; the use case is not forced to know `SQLSTATE`, connection pools, or table names.
 
-**Giới hạn cần hiểu:** Hai phương thức trong adapter mẫu mỗi phương thức tự mượn connection, nên `findById` và `update` không tự nằm trong một transaction lớn. Với use case chỉ cập nhật một hàng có điều kiện version, câu `UPDATE` nguyên tử bảo vệ việc ghi đè cạnh tranh. Nếu nghiệp vụ cần nhiều bước **cùng commit hoặc cùng rollback**, phải thiết kế ranh giới transaction riêng ở application/infrastructure (mục 8). Trong Spring, muốn tham gia một transaction đã được `@Transactional` quản lý, dùng API JDBC tích hợp transaction như `JdbcTemplate` hoặc kết nối lấy qua `DataSourceUtils` đúng cấu hình; tự gọi `dataSource.getConnection()` như mẫu độc lập này **không mặc nhiên dùng cùng connection đang được Spring ràng buộc**.
+**Limitations to understand:** Each method in the sample adapter borrows its own connection, so `findById` and `update` are not automatically inside one larger transaction. For a use case that only updates a single row conditionally by version, the atomic `UPDATE` protects against concurrent overwrites. If the business flow requires multiple steps to **commit together or roll back together**, a separate transaction boundary must be designed at the application/infrastructure level (Section 8). In Spring, to participate in a transaction managed by `@Transactional`, use a transaction-integrated JDBC API such as `JdbcTemplate` or connections obtained through properly configured `DataSourceUtils`; calling `dataSource.getConnection()` directly as in this standalone sample **does not automatically reuse the connection bound by Spring**.
 
-Một adapter production còn cần cân nhắc lỗi null/enum không hợp lệ, rollback, retry, timeout, query plan, conversion precision, các ràng buộc unique và logging phù hợp. Đừng dịch **mọi** lỗi database thành một “không tìm thấy”: lỗi kết nối và ghi cạnh tranh cần chính sách phản hồi khác nhau.
+A production adapter must also consider null/invalid enum errors, rollbacks, retries, timeouts, query plans, conversion precision, unique constraints, and appropriate logging. Do not translate **every** database error into "not found": connection failures and concurrent writes require different response policies.
 
-## 7. Khi dùng JPA: có nên để domain đồng thời là entity?
+## 7. When Using JPA: Should the Domain Also Be the Entity?
 
-JPA có mô hình đối tượng riêng: `@Entity`, `@Id`, `@Column`, `@OneToMany`, persistence context, lazy loading và dirty checking. Một lựa chọn là để domain entity cũng là JPA entity; lựa chọn khác là giữ **JPA entity riêng** rồi map sang domain.
+JPA has its own object model: `@Entity`, `@Id`, `@Column`, `@OneToMany`, persistence context, lazy loading, and dirty checking. One choice is to make the domain entity also the JPA entity; another choice is to keep a **separate JPA entity** and map it to the domain.
 
-### Hai cách tổ chức phổ biến
+### Two Common Approaches
 
-| Cách làm | Lợi ích | Giới hạn và đánh đổi |
+| Approach | Benefits | Limitations and Trade-offs |
 | --- | --- | --- |
-| **Chung một class domain/JPA** | Ít class, giảm code mapping, nhanh với CRUD đơn giản | Domain phụ thuộc annotation và yêu cầu vòng đời JPA; lazy proxies, constructor, quan hệ dữ liệu có thể chi phối mô hình |
-| **Tách domain và JPA entity** | Domain thuần Java, quy tắc dễ kiểm thử; lược đồ có thể tiến hóa với adapter | Thêm mã mapping, cần quyết định xử lý identity, version và thay đổi collection |
+| **Shared domain/JPA class** | Fewer classes, less mapping code, fast for simple CRUD | Domain depends on JPA annotations and lifecycle requirements; lazy proxies, constructors, and data relationships can dictate the model |
+| **Separate domain and JPA entity** | Pure Java domain, easy-to-test rules; schema can evolve with the adapter | More mapping code; must decide how to handle identity, versions, and collection changes |
 
-Một JPA entity tách riêng có thể bắt đầu như sau (minh họa cấu trúc, chưa phải implementation đầy đủ):
+A separate JPA entity might start like this (structural illustration, not a complete implementation):
 
 ```java
 import jakarta.persistence.*;
@@ -346,19 +346,19 @@ public class OrderJpaEntity {
     @Version
     long version;
 
-    protected OrderJpaEntity() { } // Yêu cầu của JPA.
+    protected OrderJpaEntity() { } // Required by JPA.
 }
 ```
 
-Adapter có trách nhiệm **map** `OrderJpaEntity` ↔ `Order`. Không để domain gọi `EntityManager` hoặc `JpaRepository`. Với `@Version`, provider JPA có thể phát hiện ghi cạnh tranh bằng optimistic locking; adapter chuyển lỗi tương ứng thành một tín hiệu ổn định cho application thay vì đẩy `OptimisticLockException` ra mọi nơi.
+The adapter is responsible for **mapping** `OrderJpaEntity` ↔ `Order`. Do not let the domain call `EntityManager` or `JpaRepository`. With `@Version`, the JPA provider can detect concurrent writes via optimistic locking; the adapter translates the corresponding error into a stable signal for the application instead of letting `OptimisticLockException` leak everywhere.
 
-**Cần thống nhất cơ chế version:** nếu adapter dùng `@Version` thì để JPA quản lý việc tăng version; nếu adapter JDBC dùng `version = version + 1` thì quy tắc tăng nằm trong SQL. Không vừa tự tăng version trong domain vừa cấu hình JPA tăng tự động rồi không đối chiếu kết quả.
+**Version mechanisms must be consistent:** if the adapter uses `@Version`, let JPA manage version increments; if a JDBC adapter uses `version = version + 1`, the increment rule lives in SQL. Do not manually increment version in the domain while also configuring JPA to auto-increment it without reconciling the result.
 
-Đừng hiểu tách class là một yêu cầu bắt buộc của mọi ứng dụng. Với CRUD nhỏ, một JPA entity có quy tắc nghiệp vụ đơn giản có thể là lựa chọn cân bằng. Khi quy tắc miền phức tạp, cần độc lập ORM hoặc có nhiều đường lưu trữ, mapping riêng thường tạo ranh giới rõ hơn.
+Do not treat class separation as a mandatory rule for every application. For small CRUD apps, a JPA entity with simple business rules can be a balanced choice. When domain rules grow complex, ORM independence is needed, or multiple storage paths exist, separate mapping usually creates clearer boundaries.
 
-### Tại sao không đưa trực tiếp entity JPA ra API?
+### Why Not Expose JPA Entities Directly to the API?
 
-Nếu controller serialize một entity JPA, nó có thể gặp **lazy loading ngoài transaction**, truy vấn N+1, vòng tham chiếu khi serialize, hoặc vô tình lộ cột nhạy cảm. API cũng bị buộc vào schema/entity lifecycle. Nên dùng DTO phù hợp với use case, và map ở ranh giới HTTP:
+If a controller serializes a JPA entity, it can encounter **lazy loading outside a transaction**, N+1 queries, circular references during serialization, or accidental exposure of sensitive columns. The API also becomes coupled to the schema/entity lifecycle. Use a DTO tailored to the use case, and map at the HTTP boundary:
 
 ```java
 public record ConfirmOrderResponse(String orderId, String status) {
@@ -369,13 +369,13 @@ public record ConfirmOrderResponse(String orderId, String status) {
 }
 ```
 
-DTO ở đây chỉ chứa thông tin cần cho client; nó không bao gồm `DataSource`, entity JPA, tenant nội bộ hoặc toàn bộ bản ghi database.
+The DTO here contains only the information needed by the client; it excludes `DataSource`, JPA entities, internal tenant details, or the full database record.
 
-## 8. Transaction là ranh giới của use case, không phải của từng hàm SQL
+## 8. Transaction Is a Use-Case Boundary, Not a Per-SQL-Function Boundary
 
-Một use case có thể phải **cập nhật đơn hàng, ghi một outbox event và trừ hạn mức** trong một giao dịch. Nếu mỗi repository method tự mở connection, chạy một câu SQL rồi auto-commit riêng, bước đầu có thể thành công trong khi bước sau thất bại, để lại trạng thái không nhất quán.
+A use case may need to **update an order, insert an outbox event, and deduct a quota** within one transaction. If each repository method opens its own connection, runs one SQL statement, and auto-commits independently, the first step can succeed while a later step fails, leaving an inconsistent state.
 
-**Nguyên tắc:** application/use case quyết định *những thay đổi nào phải cùng thành công*. Infrastructure quyết định *làm sao tạo và kết thúc transaction trên hệ quản trị đang dùng*.
+**Principle:** the application/use case decides *which changes must succeed together*. Infrastructure decides *how to start and end a transaction on the underlying DBMS*.
 
 ```mermaid
 sequenceDiagram
@@ -384,19 +384,19 @@ sequenceDiagram
     participant OR as Order adapter
     participant OB as Outbox adapter
     participant DB as Database
-    UC->>TX: Chạy một đơn vị nghiệp vụ
+    UC->>TX: Run one business unit of work
     TX->>DB: BEGIN
     UC->>OR: update(Order)
     OR->>DB: UPDATE sales_order ...
     UC->>OB: enqueue(OrderConfirmed)
     OB->>DB: INSERT outbox_event ...
-    TX->>DB: COMMIT nếu đều thành công
-    Note over TX,DB: Nếu lỗi, ROLLBACK toàn bộ thay đổi trong cùng DB transaction
+    TX->>DB: COMMIT if all succeed
+    Note over TX,DB: On error, ROLLBACK all changes in the same DB transaction
 ```
 
-### Port điều phối transaction khi cần độc lập framework
+### A Transaction Coordination Port When Framework Independence Is Needed
 
-Ứng dụng có thể khai báo một hợp đồng nhỏ:
+The application can declare a small contract:
 
 ```java
 import java.util.function.Supplier;
@@ -406,7 +406,7 @@ public interface TransactionRunner {
 }
 ```
 
-Application service gọi `transactionRunner.inTransaction(() -> { ... })` để bao nhiều thao tác của các port. Trong Spring, adapter có thể dùng `TransactionTemplate`:
+The application service calls `transactionRunner.inTransaction(() -> { ... })` to wrap multiple port operations. In Spring, the adapter can use `TransactionTemplate`:
 
 ```java
 import java.util.function.Supplier;
@@ -426,91 +426,91 @@ public final class SpringTransactionRunner implements TransactionRunner {
 }
 ```
 
-**Điều kiện bắt buộc:** các adapter JDBC/JPA tham gia transaction phải sử dụng cơ chế kết nối/context do cùng transaction manager điều phối. Với Spring JDBC, dùng `JdbcTemplate` hoặc `DataSourceUtils` theo cấu hình, thay vì mỗi adapter tự gọi `getConnection()` và commit độc lập như ví dụ JDBC tối giản ở mục 6. Chỉ có `TransactionRunner` trong interface **không tự tạo ra tính nguyên tử** nếu các adapter không chia sẻ cùng transaction thật.
+**Mandatory requirement:** JDBC/JPA adapters participating in the transaction must use connections/contexts coordinated by the same transaction manager. With Spring JDBC, use properly configured `JdbcTemplate` or `DataSourceUtils`, rather than each adapter calling `getConnection()` and committing independently as in the minimal JDBC example in Section 6. Having `TransactionRunner` in an interface **does not create atomicity by itself** if the adapters do not share the same underlying transaction.
 
-Đối với ứng dụng đã phụ thuộc Spring, một phương thức service mỏng gắn `@Transactional` cũng có thể là lựa chọn thực tế. Khi ấy annotation nằm trong application adapter hoặc lớp service sát biên framework; đội ngũ cần chấp nhận và hiểu mức phụ thuộc đó. Với Spring AOP mặc định, lời gọi nội bộ qua `this.method()` có thể bỏ qua proxy nên không kích hoạt transaction như kỳ vọng.
+For applications already depending on Spring, a thin service method annotated with `@Transactional` can also be a practical choice. In that case, the annotation lives in an application adapter or a service layer near the framework boundary; the team should accept and understand that level of coupling. With default Spring AOP, internal calls via `this.method()` can bypass the proxy and fail to trigger the transaction as expected.
 
-### Giới hạn của transaction một database
+### Limits of a Single-Database Transaction
 
-Transaction của PostgreSQL không tự bao phủ email, HTTP API, Kafka hoặc file ghi ngoài database. Nếu use case cần thông báo sau khi xác nhận đơn, có thể ghi **outbox event trong cùng DB transaction**, rồi một worker gửi ra ngoài sau commit. Consumer vẫn cần idempotency vì retry có thể tạo thông báo trùng. Không gọi dịch vụ ngoài khi giữ lock/connection quá lâu nếu chưa có lý do nghiệp vụ rõ ràng.
+A PostgreSQL transaction does not automatically cover email, HTTP APIs, Kafka, or files written outside the database. If a use case needs to send a notification after confirming an order, it can write an **outbox event in the same DB transaction**, and a worker can send it externally after commit. Consumers still need idempotency because retries can produce duplicate notifications. Do not call external services while holding locks/connections for too long without a clear business reason.
 
-## 9. Mapping không chỉ là đổi tên trường
+## 9. Mapping Is More Than Renaming Fields
 
-Adapter là nơi xử lý chênh lệch giữa miền và mô hình lưu trữ:
+The adapter is where mismatches between the domain and the storage model are handled:
 
-| Vấn đề | Domain mong muốn | Việc adapter phải đảm nhận |
+| Issue | What the Domain Expects | What the Adapter Must Handle |
 | --- | --- | --- |
-| Mã trạng thái | `OrderStatus.CONFIRMED` | Chuyển mã cột, hỗ trợ dữ liệu lịch sử và thay đổi enum |
-| Tiền tệ | Giá trị tiền hợp lệ, đúng đơn vị | Precision, scale, rounding và loại tiền lưu trong schema |
-| Thiếu dữ liệu | Một kết quả `Optional.empty()` hoặc lỗi miền phù hợp | Phân biệt không tồn tại, không thuộc tenant và lỗi kết nối |
-| Ghi đồng thời | Không ghi đè trạng thái mới bằng phiên bản cũ | `@Version` hoặc `WHERE version = ?`, diễn giải conflict |
-| Đọc danh sách | Tập kết quả theo một tiêu chí nghiệp vụ | Paging, sort, index, query plan và giới hạn số hàng |
-| Lỗi lưu trữ | Tín hiệu để ứng dụng quyết định retry/response | Ánh xạ SQLSTATE và exception của driver/ORM |
-| Dữ liệu cũ | Domain luôn nhận giá trị hợp lệ | Validation và chính sách xử lý bản ghi không hợp lệ |
+| Status code | `OrderStatus.CONFIRMED` | Convert column codes, support historical data and enum changes |
+| Currency | Valid monetary values with proper units | Precision, scale, rounding, and currency types stored in schema |
+| Missing data | `Optional.empty()` or an appropriate domain error | Distinguish non-existent, wrong tenant, and connection errors |
+| Concurrent writes | Never overwrite newer state with an older version | `@Version` or `WHERE version = ?`, interpret conflicts |
+| List reads | Result set matching a business criterion | Paging, sorting, indexes, query plans, and row limits |
+| Storage errors | Signals for the application to decide retry/response | Map `SQLSTATE` and driver/ORM exceptions |
+| Legacy data | Domain always receives valid values | Validation and policies for handling invalid records |
 
-Không phải mọi chuyển đổi đều an toàn. Ví dụ chuyển `NUMERIC(18,2)` sang `double` có thể gây sai lệch số thập phân; chuyển enum bằng `valueOf()` có thể ném lỗi khi gặp mã cũ chưa được migration; lấy thời gian lưu ở DB mà không định rõ timezone dễ gây lỗi khi triển khai nhiều vùng.
+Not every conversion is safe. For example, converting `NUMERIC(18,2)` to `double` can introduce decimal rounding inaccuracies; converting enums with `valueOf()` can throw errors when encountering old unmigrated codes; reading timestamps stored in the DB without clarifying timezones easily causes bugs in multi-region deployments.
 
-Nên đặt mapping tại adapter, có một chính sách nhất quán và kiểm tra dữ liệu thực tế trước khi đổi schema. Đừng để converter riêng biệt tự sửa giá trị nghiệp vụ một cách âm thầm.
+Keep mapping inside the adapter with a consistent policy and verify real data before changing schemas. Do not let isolated converters silently alter business values.
 
-### Phân biệt ba nhóm mô hình để tránh rò rỉ phụ thuộc
+### Distinguishing Three Model Groups to Avoid Dependency Leaks
 
 ```text
 HTTP request DTO
-    -> dữ liệu đầu vào và kiểm tra định dạng
+    -> input data and format validation
 Application command / use case
-    -> điều phối nghiệp vụ, quyền truy cập và transaction
+    -> business orchestration, authorization, and transaction
 Domain Order
-    -> hành vi confirm(), bất biến trạng thái/tổng tiền
+    -> confirm() behavior, state/total invariants
 Repository port
-    -> yêu cầu đọc/ghi ở ngôn ngữ miền
+    -> read/write requirements in domain language
 JDBC/JPA persistence model
-    -> bảng, cột, khóa, SQL, mapping và driver
+    -> tables, columns, keys, SQL, mapping, and driver
 Database
 ```
 
-Một DTO sai định dạng có thể bị từ chối ở HTTP layer; một lệnh chuyển trạng thái bất hợp lệ bị từ chối ở domain; một cập nhật stale bị từ chối ở persistence; mất kết nối được xử lý theo chính sách infrastructure và application. Đặt đúng trách nhiệm giúp log và phản hồi lỗi rõ ràng hơn.
+A malformed DTO can be rejected at the HTTP layer; an invalid state transition is rejected in the domain; a stale update is rejected at persistence; connection loss is handled per infrastructure and application policies. Assigning responsibilities properly makes logs and error responses clearer.
 
-## 10. Bảo mật và đa tenant phải được giữ xuyên qua ranh giới
+## 10. Security and Multi-Tenancy Must Hold Across the Boundary
 
-Domain thuần Java **không có nghĩa mọi kiểm tra bảo mật chỉ nằm ở controller**. Trong ví dụ, repository port yêu cầu `tenantId` và mọi truy vấn SQL lọc theo tenant. Nếu adapter quên điều kiện `tenant_id = ?` ở lệnh `UPDATE`, một ID bị đoán hoặc lộ có thể khiến thao tác chạm dữ liệu tenant khác.
+A pure Java domain **does not mean all security checks belong only in the controller**. In our example, the repository port requires `tenantId` and every SQL query filters by tenant. If the adapter forgets `tenant_id = ?` in the `UPDATE` statement, a guessed or leaked ID could allow modifying another tenant's data.
 
-Các nguyên tắc thực dụng:
+Practical principles:
 
-- **Không tin dữ liệu tenant từ body tùy ý:** xác định tenant từ danh tính đã xác thực hoặc ngữ cảnh phân quyền, kiểm tra quyền của người gọi tại application boundary.
-- **Giữ điều kiện tenant ở đọc và ghi:** dùng parameterized SQL, kiểm tra row count và cân nhắc Row Level Security nếu hệ thống đòi hỏi lớp bảo vệ tại DB.
-- **Không ghép SQL trực tiếp từ đầu vào:** adapter sử dụng `PreparedStatement`/binding đúng kiểu; truy vấn có ORDER BY động cần allowlist tên cột thay vì nối chuỗi bất kỳ.
-- **Ẩn thông tin nội bộ trong lỗi:** không trả nguyên `SQLException`, chuỗi kết nối, stack trace, SQL chứa PII hoặc tên bảng nhạy cảm cho client.
-- **Giới hạn tài nguyên:** timeout, connection pool, page size và số hàng trả về là trách nhiệm của persistence/adapter và application, không phải domain entity.
-- **Audit phù hợp:** ghi nhận ai xác nhận đơn và khi nào theo chính sách hệ thống; nếu audit phải commit cùng dữ liệu chính, đặt nó trong cùng transaction.
+- **Never trust tenant data from an arbitrary body:** derive the tenant from the authenticated identity or authorization context, and verify caller permissions at the application boundary.
+- **Keep tenant conditions on both reads and writes:** use parameterized SQL, check row counts, and consider Row Level Security if the system requires a database-level defense layer.
+- **Never concatenate user input directly into SQL:** adapters use `PreparedStatement`/typed bindings; queries with dynamic `ORDER BY` need a column-name allowlist instead of arbitrary string concatenation.
+- **Hide internal details in errors:** never return raw `SQLException`, connection strings, stack traces, SQL containing PII, or sensitive table names to the client.
+- **Resource limits:** timeouts, connection pools, page sizes, and returned row limits are responsibilities of persistence/adapters and the application, not the domain entity.
+- **Appropriate auditing:** record who confirmed an order and when according to system policy; if the audit record must commit with the primary data, place it in the same transaction.
 
-Adapter không tự quyết định người dùng có quyền xác nhận đơn nào; đó là trách nhiệm application/authorization. Nhưng adapter vẫn có thể và nên **thực thi rào chắn theo tenant** ở mọi truy cập để tránh phụ thuộc vào đúng một lớp bảo vệ.
+The adapter does not decide on its own which user has permission to confirm an order; that is the responsibility of the application/authorization layer. Still, the adapter can and should **enforce tenant guardrails** on every access to avoid relying on a single layer of defense.
 
-## 11. Tiến hóa schema mà không kéo theo sửa quy tắc miền
+## 11. Evolving the Schema Without Pulling Changes into Domain Rules
 
-Giả sử bảng `sales_order` cần đổi `status VARCHAR` thành mã trạng thái khác hoặc tách dữ liệu thanh toán sang bảng mới. Nếu domain đã dùng `OrderStatus` và repository port ổn định, ta có thể thay mapping/SQL của adapter trong khi hành vi `confirm()` vẫn như cũ.
+Suppose the `sales_order` table needs to change `status VARCHAR` into a different status code or split payment data into a new table. If the domain already uses `OrderStatus` and a stable repository port, we can update the adapter's mapping/SQL while `confirm()` behavior remains unchanged.
 
-Một migration an toàn trong hệ thống đang vận hành thường cần các bước:
+A safe migration in a running system typically involves these steps:
 
-1. **Xác định hợp đồng domain và ứng dụng còn phải hỗ trợ.** Ví dụ `DRAFT` → `CONFIRMED` vẫn là quy tắc bắt buộc.
-2. **Thêm khả năng tương thích:** tạo cột/bảng mới hoặc mã trạng thái mới với default/ràng buộc phù hợp; tránh ngay lập tức xóa cột mà phiên bản ứng dụng cũ còn đọc.
-3. **Triển khai adapter biết đọc/ghi định dạng mới:** có thể cần giai đoạn chuyển tiếp có kiểm soát, đảm bảo chỉ một nguồn sự thật cho mỗi thời điểm.
-4. **Backfill và kiểm tra dữ liệu:** so row count, checksum/tập khóa, ràng buộc toàn vẹn, null/enum và giá trị không hợp lệ.
-5. **Chuyển truy cập sang lược đồ mới:** giám sát latency, truy vấn, index, WAL, replication lag và lỗi mapping.
-6. **Loại bỏ đường cũ sau khi tất cả phiên bản ứng dụng không còn phụ thuộc.** Dùng migration Flyway/Liquibase có kiểm soát và chuẩn bị rollback phù hợp.
+1. **Identify the domain and application contracts that must remain supported.** For instance, `DRAFT` → `CONFIRMED` remains a mandatory rule.
+2. **Add compatibility:** create new columns/tables or new status codes with appropriate defaults/constraints; avoid immediately dropping columns still read by older application versions.
+3. **Deploy an adapter capable of reading/writing the new format:** a controlled transition phase may be needed, ensuring a single source of truth at any given time.
+4. **Backfill and verify data:** compare row counts, checksums/key sets, integrity constraints, nulls/enums, and invalid values.
+5. **Switch reads/writes to the new schema:** monitor latency, queries, indexes, WAL, replication lag, and mapping errors.
+6. **Remove the old path once no application version depends on it.** Use controlled Flyway/Liquibase migrations and prepare an appropriate rollback plan.
 
-Đó là mẫu **expand–migrate–contract**; chi tiết phụ thuộc DBMS và yêu cầu không gián đoạn. Thay đổi cột hoặc index có thể giữ khóa bảng, gây I/O, làm chậm transaction hoặc phát sinh lỗi ở replica. Tách domain không làm các chi phí vận hành biến mất, nhưng **giúp giới hạn vùng mã phải thay đổi**.
+This is the **expand–migrate–contract** pattern; specifics depend on the DBMS and zero-downtime requirements. Altering columns or indexes can hold table locks, cause I/O, slow transactions, or trigger replica errors. Decoupling the domain does not eliminate these operational costs, but it **helps confine the area of code that must change**.
 
-### Bảo trì performance vẫn thuộc adapter
+### Maintaining Performance Still Belongs to the Adapter
 
-Domain nên nói “lấy đơn nháp theo tenant”, không nói “dùng index `idx_sales_order_tenant_status`”. Khi workload thay đổi, adapter và migration có thể điều chỉnh SQL, index, phân trang, batching hoặc cơ chế cache. Tuy nhiên, lựa chọn kỹ thuật vẫn phải đáp ứng cùng ngữ nghĩa nghiệp vụ và thứ tự kết quả đã cam kết.
+The domain should say "fetch draft orders for tenant", not "use index `idx_sales_order_tenant_status`". When workloads change, adapters and migrations can tune SQL, indexes, pagination, batching, or caching mechanisms. However, technical choices must still satisfy the promised business semantics and result ordering.
 
-Nếu thay đổi đọc qua cache, phải định nghĩa staleness và invalidation; đừng âm thầm dùng cache cũ trong quyết định yêu cầu dữ liệu mới nhất. Một cache adapter không được phép làm yếu bất biến về trạng thái hoặc phiên bản mà port đã hứa.
+If switching reads to a cache, define staleness and invalidation; never silently serve stale cache data for decisions requiring the latest state. A cache adapter must not weaken state or version invariants promised by the port.
 
-## 12. Kiểm thử từng ranh giới bằng loại kiểm thử phù hợp
+## 12. Testing Each Boundary with the Right Kind of Test
 
-### 12.1. Kiểm thử domain không cần database
+### 12.1. Testing the Domain Without a Database
 
-Một unit test có thể tạo `Order` và gọi hành vi trực tiếp:
+A unit test can construct an `Order` and invoke behavior directly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -529,8 +529,8 @@ class OrderTest {
 
         assertEquals(OrderStatus.CONFIRMED, confirmed.status());
         assertEquals(draft.id(), confirmed.id());
-        assertEquals(3, confirmed.version()); // DB chưa ghi nên chưa tăng.
-        assertEquals(OrderStatus.DRAFT, draft.status()); // Bản gốc bất biến.
+        assertEquals(3, confirmed.version()); // Not yet written to DB, so not incremented.
+        assertEquals(OrderStatus.DRAFT, draft.status()); // Original remains immutable.
     }
 
     @Test
@@ -544,11 +544,11 @@ class OrderTest {
 }
 ```
 
-Đây là ví dụ JUnit 5. Nó kiểm tra **bất biến nghiệp vụ**, không cần bật PostgreSQL, khởi tạo `EntityManager` hay mock `ResultSet`.
+This is a JUnit 5 example. It verifies **business invariants** without starting PostgreSQL, initializing an `EntityManager`, or mocking a `ResultSet`.
 
-### 12.2. Kiểm thử application bằng một adapter giả
+### 12.2. Testing the Application with a Fake Adapter
 
-Port cho phép tạo một adapter in-memory trong phạm vi test:
+The port allows creating an in-memory adapter scoped to tests:
 
 ```java
 import java.util.HashMap;
@@ -585,77 +585,77 @@ final class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Adapter này giúp kiểm tra luồng `ConfirmOrderUseCase` như “không tìm thấy”, “không thuộc tenant”, “xác nhận thành công” và “version không còn mới”. Nó chỉ phục vụ kiểm thử **application behavior** trên một thread; `HashMap` này không mô phỏng transaction, SQL isolation, connection hoặc tính cạnh tranh của database. Không dùng kết quả test in-memory để khẳng định adapter JDBC xử lý race condition đúng.
+This adapter helps test `ConfirmOrderUseCase` flows such as "not found", "wrong tenant", "confirmation succeeds", and "stale version". It only serves to test **application behavior** on a single thread; this `HashMap` does not simulate transactions, SQL isolation, connections, or database concurrency. Do not use in-memory test results to claim that the JDBC adapter handles race conditions properly.
 
-### 12.3. Kiểm thử adapter trên database thật
+### 12.3. Testing the Adapter Against a Real Database
 
-Một integration test với PostgreSQL phù hợp phải xác nhận:
+A proper integration test with PostgreSQL must verify:
 
-- Mapping `NUMERIC` ↔ `BigDecimal` không sai precision/scale; enum/timestamp/null theo hợp đồng đã chọn.
-- `findById` luôn ràng buộc tenant; ID của tenant A không truy cập được qua tenant B.
-- Cập nhật version 4 một lần trả về version 5; lần thứ hai dùng version 4 bị từ chối.
-- Khi `UPDATE` bị lỗi constraint hoặc database disconnect, adapter không báo thành “không tồn tại” hay che lỗi quan trọng.
-- Resource JDBC được đóng/trả pool trên đường thành công, lỗi SQL và mapper lỗi.
-- Migration schema, index và SQL thực tế tương thích với phiên bản PostgreSQL đang chạy.
+- `NUMERIC` ↔ `BigDecimal` mapping preserves precision/scale; enums/timestamps/nulls follow the chosen contract.
+- `findById` always enforces tenant scope; tenant A's ID cannot be accessed via tenant B.
+- Updating version 4 once returns version 5; a second attempt using version 4 is rejected.
+- When `UPDATE` hits a constraint error or database disconnect, the adapter does not report "not found" or mask critical failures.
+- JDBC resources are closed/returned to the pool on success paths, SQL failures, and mapper failures.
+- Schema migrations, indexes, and actual SQL are compatible with the running PostgreSQL version.
 
-Các kiểm thử cạnh tranh cần điều khiển **hai connection/transaction độc lập** và lịch thực thi, thay vì hy vọng hai thread tình cờ ghi cùng lúc. Nếu use case có nhiều repository call cần cùng commit, kiểm tra rằng lỗi ở bước cuối làm rollback **tất cả** thay đổi trước đó.
+Concurrency tests must coordinate **two independent connections/transactions** and execution schedules, rather than hoping two threads happen to write at the exact same moment. If a use case has multiple repository calls that must commit together, verify that an error in the final step rolls back **all** prior changes.
 
-## 13. Những dấu hiệu ranh giới đang bị phá vỡ
+## 13. Signs That Boundaries Are Breaking Down
 
-| Dấu hiệu trong mã | Vấn đề có thể gây ra | Cách chỉnh |
+| Sign in Code | Potential Problem | How to Fix |
 | --- | --- | --- |
-| Domain method nhận `Connection`/`EntityManager` | Domain biết công nghệ lưu trữ | Đưa đọc/ghi sang adapter qua port |
-| Controller trả trực tiếp JPA entity | Lộ schema, quan hệ lazy và dữ liệu không cần thiết | Tạo response DTO theo yêu cầu API |
-| Application service nối chuỗi SQL | Use case phụ thuộc schema và DBMS | Di chuyển câu SQL vào adapter |
-| Repository interface có `ResultSet`/`Pageable` ở mọi method | Hợp đồng nghiệp vụ bị kéo theo công nghệ | Dùng đối tượng phân trang/tiêu chí thuộc application nếu cần; adapter chuyển đổi |
-| Repository tự commit từng câu SQL trong use case nhiều bước | Không có ranh giới atomic cho toàn nghiệp vụ | Điều phối một transaction chung, cho các adapter cùng tham gia |
-| Ngoại lệ SQL được bắt thành `Optional.empty()` | Lỗi hạ tầng biến thành “không có dữ liệu” | Phân loại not found, conflict, transient failure và permanent failure |
-| Chỉ validate ở Java, bỏ constraint DB | Writer khác hoặc race có thể phá bất biến | Giữ constraint và kiểm soát đồng thời ở DB |
-| Domain mirror mọi cột/index và bảng trung gian | Mô hình bị chi phối bởi schema vật lý | Chỉ đưa khái niệm có ý nghĩa nghiệp vụ vào domain |
-| Đổi schema bắt sửa hàng loạt lớp nghiệp vụ | Phụ thuộc đang rò rỉ qua ranh giới | Đặt mapping và truy vấn sau port ổn định |
+| Domain method takes `Connection`/`EntityManager` | Domain knows storage technology | Move reads/writes to an adapter via a port |
+| Controller returns JPA entity directly | Exposes schema, lazy relations, and unneeded data | Create a response DTO matching API requirements |
+| Application service concatenates SQL strings | Use case depends on schema and DBMS | Move SQL statements into the adapter |
+| Repository interface has `ResultSet`/`Pageable` on every method | Business contract pulled toward technology | Use application-owned paging/criteria objects if needed; adapter converts |
+| Repository auto-commits each SQL statement in a multi-step use case | No atomic boundary for the whole business operation | Coordinate one shared transaction and have adapters participate |
+| SQL exceptions caught and turned into `Optional.empty()` | Infrastructure error disguised as "no data" | Classify not found, conflict, transient failure, and permanent failure |
+| Validating only in Java, dropping DB constraints | Other writers or races can break invariants | Keep constraints and concurrency control in the DB |
+| Domain mirrors every column/index and join table | Model dictated by physical schema | Only include domain-meaningful concepts in the domain |
+| Schema change forces edits across many business classes | Dependencies leaking across boundaries | Place mapping and queries behind a stable port |
 
-### Không biến mọi lớp thành abstraction chỉ vì kiến trúc
+### Do Not Turn Every Class Into an Abstraction Just for Architecture's Sake
 
-Tách biệt có chi phí thật: nhiều interface, mapper, DTO, lớp exception và công việc đồng bộ ngữ nghĩa. Nếu ứng dụng chỉ là CRUD đơn giản, ít quy tắc nghiệp vụ và không có nhu cầu độc lập khỏi ORM, dùng JPA entity trong service có thể là lựa chọn phù hợp. Khi dùng abstraction, hãy tạo nó theo **khả năng mà application thật sự cần**, không tạo interface một-một cho mọi bảng hay mọi method chỉ để đủ sơ đồ.
+Separation has real costs: more interfaces, mappers, DTOs, exception classes, and semantic synchronization work. If an application is purely simple CRUD with few business rules and no need for ORM independence, using JPA entities in services can be a suitable choice. When introducing abstractions, design them around the **capabilities the application genuinely needs** rather than creating one-to-one interfaces for every table or method just to satisfy a diagram.
 
-Tín hiệu nên đầu tư ranh giới rõ hơn là: quy tắc nghiệp vụ tăng, nhiều nguồn dữ liệu, cần kiểm thử nhanh không có DB, vòng đời giao dịch phức tạp, thay đổi schema liên tục, hoặc nhiều đội cùng phát triển domain và infrastructure.
+Signals that justify investing in clearer boundaries include: growing business rules, multiple data sources, needing fast DB-free tests, complex transaction lifecycles, frequent schema changes, or separate teams developing domain and infrastructure.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-**Tình huống A — Thay PostgreSQL bằng một dịch vụ lưu trữ khác.** `ConfirmOrderUseCase` đang gọi `OrderRepository.findById()` và `update()`. Hãy xác định lớp nào phải thay khi chuyển từ JDBC sang một adapter gọi API nội bộ, và hợp đồng nào phải giữ nguyên.
+**Scenario A — Replacing PostgreSQL with another storage service.** `ConfirmOrderUseCase` calls `OrderRepository.findById()` and `update()`. Identify which classes must change when switching from JDBC to an adapter calling an internal API, and which contracts must remain unchanged.
 
-**Tình huống B — Hai request cùng xác nhận đơn.** Cả hai nạp đơn `DRAFT` ở version 7. T1 cập nhật thành `CONFIRMED` và tăng version lên 8. T2 cũng cập nhật bằng version 7. T2 cần nhận kết quả gì, và vì sao kiểm tra trong `Order.confirm()` không đủ để giải quyết cạnh tranh?
+**Scenario B — Two requests confirm an order concurrently.** Both load the `DRAFT` order at version 7. T1 updates it to `CONFIRMED` and increments version to 8. T2 also attempts to update with version 7. What result must T2 receive, and why is the check inside `Order.confirm()` insufficient to resolve concurrency?
 
-**Tình huống C — Nhiều thay đổi trong một use case.** Xác nhận đơn cần cập nhật `sales_order` và thêm `outbox_event`. Hai repository tự mở connection và commit riêng. Điều gì có thể sai khi bước thứ hai thất bại? Cần sửa ở ranh giới nào?
+**Scenario C — Multiple changes in one use case.** Confirming an order requires updating `sales_order` and inserting `outbox_event`. The two repositories each open their own connection and commit separately. What can go wrong when the second step fails? At which boundary should this be fixed?
 
-**Tình huống D — Lộ dữ liệu giữa tenant.** Adapter có câu `SELECT` lọc `tenant_id`, nhưng `UPDATE` chỉ có `WHERE id = ?`. Đây là lỗi thuộc trách nhiệm lớp nào và cần thêm rào chắn gì?
+**Scenario D — Cross-tenant data leak.** An adapter has a `SELECT` query filtering by `tenant_id`, but `UPDATE` only has `WHERE id = ?`. Which layer's responsibility is this bug, and what guardrails must be added?
 
-**Tình huống E — Cột trạng thái đổi tên.** Migration đổi `status` thành `order_state`. Domain đang dùng `OrderStatus`. Những lớp nào thường cần sửa và cần chiến lược triển khai nào để ứng dụng cũ/mới cùng tồn tại trong giai đoạn chuyển đổi?
+**Scenario E — Status column renamed.** A migration renames `status` to `order_state`. The domain uses `OrderStatus`. Which classes typically need edits, and what deployment strategy allows old and new application versions to coexist during the transition?
 
-**Tình huống F — Domain và ORM.** Một hệ thống CRUD nhỏ đang dùng JPA entity trực tiếp, logic nghiệp vụ rất ít. Có nhất thiết tạo một domain record riêng cho mọi bảng không? Khi nào việc tách thêm lớp đáng giá?
+**Scenario F — Domain and ORM.** A small CRUD system uses JPA entities directly with minimal business logic. Is it mandatory to create a separate domain record for every table? When is adding separate layers worthwhile?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Tạo adapter mới hiện thực `OrderRepository`, cùng mapping và xử lý lỗi của công nghệ mới. Domain `Order`, quy tắc `confirm()` và use case không đổi **nếu** port còn giữ được hợp đồng về tenant, version, lỗi và độ nhất quán. Nếu lưu trữ mới không đáp ứng cùng ngữ nghĩa, phải đánh giá lại thiết kế thay vì giả vờ hoán đổi hoàn toàn.
-2. T2 phải nhận **conflict/stale version**; câu `UPDATE ... WHERE version = 7` của T2 không sửa hàng sau khi T1 đã tăng lên 8. Phương thức `confirm()` chỉ kiểm tra snapshot object đã nạp, không điều phối giữa các transaction.
-3. Đơn có thể đã `CONFIRMED` nhưng không có event tương ứng. Phải đặt hai thay đổi trong **một transaction DB**, bảo đảm các adapter thật sự tham gia cùng transaction manager. Worker gửi event ra ngoài sau commit, có xử lý retry và idempotency.
-4. Adapter bỏ sót ranh giới tenant trong lệnh ghi. Giữ điều kiện tenant ở cả đọc/ghi, sử dụng parameter binding và xem xét Row Level Security nếu yêu cầu. Application vẫn cần kiểm tra quyền dựa trên danh tính đã xác thực.
-5. Ưu tiên đổi migration/SQL/mapping trong adapter, giữ `OrderStatus` và use case. Dùng giai đoạn expand–migrate–contract, backfill, kiểm tra dữ liệu và rollout tương thích trước khi bỏ cột cũ.
-6. **Không nhất thiết.** Với CRUD nhỏ, một JPA entity có thể là lựa chọn phù hợp. Tách khi domain có hành vi/bất biến phức tạp, cần độc lập ORM, có nhiều đường lưu trữ hoặc chi phí thay đổi schema đang lan vào nghiệp vụ.
+1. Create a new adapter implementing `OrderRepository`, along with mapping and error handling for the new technology. The `Order` domain, `confirm()` rule, and use case stay unchanged **if** the port's tenant, version, error, and consistency contracts are preserved. If the new storage cannot satisfy the same semantics, re-evaluate the design rather than pretending full interchangeability.
+2. T2 must receive a **conflict/stale version** error; T2's `UPDATE ... WHERE version = 7` updates no rows after T1 has incremented it to 8. The `confirm()` method only checks the loaded object snapshot and does not coordinate across transactions.
+3. The order could become `CONFIRMED` without a corresponding event. Both changes must be placed inside **one DB transaction**, ensuring the adapters truly participate in the same transaction manager. A worker delivers the event externally after commit, handling retries and idempotency.
+4. The adapter omitted the tenant boundary in the write statement. Keep tenant conditions on both reads and writes, use parameter binding, and consider Row Level Security if required. The application still needs authorization checks based on authenticated identity.
+5. Prefer changing migrations/SQL/mapping inside the adapter while keeping `OrderStatus` and the use case intact. Use expand–migrate–contract phases, backfill, data verification, and compatible rollouts before dropping the old column.
+6. **Not necessarily.** For small CRUD, a JPA entity can be an appropriate choice. Separate when the domain has complex behavior/invariants, requires ORM independence, has multiple storage paths, or when schema-change costs are leaking into business logic.
 
-## 15. Checklist thiết kế ranh giới persistence
+## 15. Persistence Boundary Design Checklist
 
-- [ ] Quy tắc và trạng thái nghiệp vụ được biểu diễn bằng **ngôn ngữ miền**, không bằng tên bảng hay chi tiết JDBC/JPA.
-- [ ] Application service điều phối use case qua interface có hợp đồng cụ thể; adapter hiện thực công nghệ.
-- [ ] Không trả `ResultSet`, `EntityManager`, entity JPA hoặc exception driver ra domain/API khi không cần.
-- [ ] Mapping giữa domain, persistence model và HTTP DTO được đặt ở biên thích hợp.
-- [ ] Mọi đường đọc/ghi có kiểm tra tenant và quyền truy cập tương ứng.
-- [ ] Các thao tác cạnh tranh có optimistic locking, row lock, cập nhật có điều kiện hoặc mức cô lập phù hợp.
-- [ ] Các cập nhật phải cùng thành công nằm trong **cùng transaction thật**, dùng chung cơ chế quản lý connection.
-- [ ] Ràng buộc toàn vẹn vẫn được thực thi tại database và lỗi được phân loại có ý nghĩa.
-- [ ] Kế hoạch schema migration kiểm soát tương thích phiên bản, dữ liệu cũ, index, lock và rollback.
-- [ ] Domain test chạy không cần DB; adapter được kiểm chứng bằng integration test trên hệ quản trị thật.
-- [ ] Connection, transaction, thời gian truy vấn, retry và logging nhạy cảm được quản lý ở đúng ranh giới.
-- [ ] Số lớp trừu tượng được lựa chọn theo độ phức tạp thực tế, tránh tạo mapping/interface chỉ để tăng hình thức kiến trúc.
+- [ ] Business rules and states are expressed in **domain language**, not table names or JDBC/JPA details.
+- [ ] Application services orchestrate use cases through interfaces with concrete contracts; adapters implement the technology.
+- [ ] `ResultSet`, `EntityManager`, JPA entities, or driver exceptions are not returned to the domain/API unnecessarily.
+- [ ] Mapping between domain, persistence model, and HTTP DTOs lives at the appropriate boundary.
+- [ ] Every read/write path enforces tenant scoping and corresponding access permissions.
+- [ ] Concurrent operations use optimistic locking, row locks, conditional updates, or appropriate isolation levels.
+- [ ] Updates that must succeed together execute inside **one real transaction** sharing connection management.
+- [ ] Integrity constraints are still enforced at the database and errors are meaningfully classified.
+- [ ] Schema migration plans account for version compatibility, legacy data, indexes, locks, and rollbacks.
+- [ ] Domain tests run without a DB; adapters are verified via integration tests on a real DBMS.
+- [ ] Connections, transactions, query durations, retries, and sensitive logging are managed at the right boundaries.
+- [ ] The number of abstraction layers matches actual complexity, avoiding mappers/interfaces created solely for architectural formality.
 
-**Ghi nhớ:** **Domain model** mô tả quy tắc kinh doanh; **application service** quyết định trình tự và ranh giới công việc; **repository port** nêu khả năng lưu trữ cần thiết; **persistence adapter** thực hiện JDBC/JPA, SQL, mapping và phối hợp transaction. Việc tách đúng giúp thay công nghệ và tiến hóa schema với tác động nhỏ hơn, đồng thời vẫn phải bảo vệ nhất quán, đồng thời, độ bền, tài nguyên và bảo mật ở nơi dữ liệu thực sự được lưu.
+**Takeaway:** The **domain model** describes business rules; the **application service** decides workflow order and boundaries; the **repository port** declares needed storage capabilities; and the **persistence adapter** implements JDBC/JPA, SQL, mapping, and transaction participation. Proper separation enables swapping technologies and evolving schemas with smaller impact, while still protecting consistency, concurrency, durability, resources, and security where data actually resides.

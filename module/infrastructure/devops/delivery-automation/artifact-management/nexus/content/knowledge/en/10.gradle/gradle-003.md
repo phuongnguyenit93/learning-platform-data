@@ -1,47 +1,47 @@
-# Phân biệt pluginManagement với dependencyResolutionManagement
+# Distinguishing pluginManagement from dependencyResolutionManagement
 
-> **Chương:** Gradle
-> **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
-> **Phạm vi:** Sử dụng Sonatype Nexus Repository để cung cấp repository hosted, proxy và group cho Gradle; kiểm soát đường tải plugin, dependency, quyền đọc, tích hợp CI/CD và xử lý sự cố.
+> **Chapter:** Gradle
+> **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
+> **Scope:** Using Sonatype Nexus Repository to provide hosted, proxy, and group repositories for Gradle; controlling plugin download paths, dependencies, read permissions, CI/CD integration, and troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt vai trò của `pluginManagement` và `dependencyResolutionManagement` trong `settings.gradle` hoặc `settings.gradle.kts`.
-2. Giải thích **plugin được tìm và tải theo cơ chế riêng**, còn thư viện của dự án dùng repository cấu hình cho dependency resolution.
-3. Cấu hình Nexus **Maven proxy / hosted / group** để Gradle đọc plugin marker, plugin implementation và dependency ứng dụng qua các endpoint thích hợp.
-4. Sử dụng `repositoriesMode` để tập trung hóa repository và hiểu giới hạn của từng chế độ.
-5. Biết nơi khai báo phiên bản plugin, version catalog và lý do chúng không làm thay đổi đường tải plugin.
-6. Phân biệt cấu hình **đọc** với `publishing.repositories` dùng để **đẩy artifact** lên Nexus hosted.
-7. Chẩn đoán lỗi bằng thông điệp Gradle, log Nexus, trạng thái proxy, cache và kiểm tra trên runner CI.
+1. Distinguish the roles of `pluginManagement` and `dependencyResolutionManagement` in `settings.gradle` or `settings.gradle.kts`.
+2. Explain why **plugins are discovered and downloaded via a separate mechanism**, whereas project libraries use the repositories configured for dependency resolution.
+3. Configure Nexus **Maven proxy / hosted / group** repositories so Gradle can read plugin markers, plugin implementations, and application dependencies through the appropriate endpoints.
+4. Use `repositoriesMode` to centralize repositories and understand the limits of each mode.
+5. Know where plugin versions and version catalogs are declared, and why they do not alter the plugin download path.
+6. Distinguish **read** configuration from `publishing.repositories` used to **push artifacts** to a Nexus hosted repository.
+7. Diagnose issues using Gradle messages, Nexus logs, proxy status, caches, and clean CI runner checks.
 
-**Bối cảnh ví dụ:** Tổ chức có Nexus Repository 3 với Maven 2 hosted, Maven 2 proxy tới Maven Central, Maven 2 proxy tới Gradle Plugin Portal và Maven group cho client. Các tên repository, tài khoản và hostname dùng trong bài là **giả định minh họa**, phải tạo và xác minh trước khi chạy.
+**Example context:** The organization operates Nexus Repository 3 with Maven 2 hosted repositories, a Maven 2 proxy to Maven Central, a Maven 2 proxy to the Gradle Plugin Portal, and Maven groups for clients. Repository names, accounts, and hostnames used in this lesson are **illustrative placeholders** that must be created and verified before execution.
 
-## 2. Hai vùng cấu hình, hai luồng tải khác nhau
+## 2. Two Configuration Blocks, Two Distinct Download Flows
 
-Gradle có nhiều loại mã cần tải trong quá trình build. Hai loại phổ biến nhất:
+Gradle downloads multiple categories of code during a build. The two most common are:
 
-- **Plugin Gradle**: mở rộng Gradle, tạo task và convention. Ví dụ `org.springframework.boot`, `com.diffplug.spotless` hoặc plugin nội bộ `com.acme.quality`. Plugin có thể chạy ngay ở giai đoạn configuration của build.
-- **Project dependency**: thư viện nằm trong các configuration như `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, ví dụ `com.fasterxml.jackson.core:jackson-databind:2.17.2` hoặc `org.junit.jupiter:junit-jupiter:5.11.4`.
+- **Gradle plugins**: extend Gradle, create tasks, and apply conventions—for example `org.springframework.boot`, `com.diffplug.spotless`, or an internal plugin `com.acme.quality`. Plugins can execute as early as the build configuration phase.
+- **Project dependencies**: libraries attached to configurations such as `compileClasspath`, `runtimeClasspath`, and `testRuntimeClasspath`, for example `com.fasterxml.jackson.core:jackson-databind:2.17.2` or `org.junit.jupiter:junit-jupiter:5.11.4`.
 
-Cùng là artifact Maven với POM/JAR, nhưng **Gradle quyết định repository cần dùng dựa trên mục đích tải**.
+Both are Maven artifacts with POMs/JARs, yet **Gradle chooses which repository set to query based on the download purpose**.
 
-| Nội dung | `pluginManagement { }` | `dependencyResolutionManagement { }` |
+| Aspect | `pluginManagement { }` | `dependencyResolutionManagement { }` |
 | --- | --- | --- |
-| **Mục đích** | Chọn kho tìm **Gradle plugins** sử dụng `plugins { }` và quy tắc/version plugin | Chọn kho tìm **dependency của project** và quản lý version catalog |
-| **Vị trí** | `settings.gradle` hoặc `settings.gradle.kts`; phải là block đầu tiên | `settings.gradle` hoặc `settings.gradle.kts` |
-| **Nguồn khai báo chính** | `repositories { }` bên trong `pluginManagement` | `repositories { }` bên trong `dependencyResolutionManagement` |
-| **Khách hàng sử dụng** | `plugins { id("...") version "..." }` trong settings/project builds | `dependencies { implementation("group:name:version") }` và configurations của project |
-| **Chọn version** | `plugins { }`, `resolutionStrategy` hoặc version được yêu cầu | `versionCatalogs { }`, constraints và metadata dependency |
-| **Giới hạn repository project** | Không có `repositoriesMode` tương đương | `PREFER_PROJECT`, `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS` |
-| **Mặc định liên quan** | Nếu không tự cấu hình, Plugins DSL tìm ở Gradle Plugin Portal cho plugin bên ngoài | Không có Maven Central tự động cho mọi project; phải khai báo các repository cần thiết |
-| **Nexus endpoint phù hợp** | Group có plugin marker, implementation và các dependency liên quan | Maven group chứa hosted nội bộ và proxy các nguồn dependency cần dùng |
-| **Có thay thế publish?** | Không | Không |
+| **Purpose** | Selects repositories for **Gradle plugins** used in `plugins { }` and sets plugin rules/versions | Selects repositories for **project dependencies** and manages version catalogs |
+| **Location** | `settings.gradle` or `settings.gradle.kts`; must be the first block | `settings.gradle` or `settings.gradle.kts` |
+| **Primary repository block** | `repositories { }` inside `pluginManagement` | `repositories { }` inside `dependencyResolutionManagement` |
+| **Consumers** | `plugins { id("...") version "..." }` in settings/project builds | `dependencies { implementation("group:name:version") }` and project configurations |
+| **Version selection** | `plugins { }`, `resolutionStrategy`, or requested versions | `versionCatalogs { }`, constraints, and dependency metadata |
+| **Project repo restriction** | No equivalent `repositoriesMode` | `PREFER_PROJECT`, `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS` |
+| **Related default** | If unconfigured, Plugins DSL queries Gradle Plugin Portal for external plugins | No Maven Central enabled automatically; required repositories must be declared |
+| **Appropriate Nexus endpoint** | Group containing plugin markers, implementations, and related dependencies | Maven group containing internal hosted repos and required dependency proxies |
+| **Replaces publishing?** | No | No |
 
-### Ví dụ hành vi sai
+### Example of Misconfigured Behavior
 
-Dự án chỉ có:
+Suppose a project only has:
 
 ```kotlin
 // settings.gradle.kts
@@ -65,17 +65,17 @@ dependencies {
 }
 ```
 
-Dependency Jackson có thể đi qua Nexus, nhưng **plugin Spotless chưa được hướng qua Nexus bằng `pluginManagement`**. Nếu không có cấu hình khác, Gradle có thể truy cập Plugin Portal mặc định; khi runner không có Internet, lỗi có thể xảy ra trước cả lúc dependency ứng dụng được tải. Mẫu này còn giả định plugin Java thích hợp đã được áp dụng để có configuration `implementation`; ví dụ bên dưới sẽ bổ sung `java-library` cho đầy đủ.
+Jackson may go through Nexus, but **the Spotless plugin has not been routed through Nexus via `pluginManagement`**. Without other configuration, Gradle may reach out to the default Plugin Portal; if the runner has no Internet access, the build can fail before application dependencies are even resolved. This snippet also assumes an appropriate Java plugin is applied so `implementation` exists; fuller examples below include `java-library`.
 
-### Tại sao plugin cần được giải quyết sớm?
+### Why Must Plugins Be Resolved Early?
 
-Gradle thường trải qua ba giai đoạn:
+Gradle typically executes in three phases:
 
-1. **Initialization**: xử lý settings, danh sách project và cơ chế plugin resolution ban đầu.
-2. **Configuration**: nạp project build scripts, xử lý `plugins { }`, tạo task, dependency graph và cấu hình.
-3. **Execution**: thực thi task như `compileJava`, `test`, `publish`.
+1. **Initialization**: evaluates settings, project hierarchy, and initial plugin resolution mechanisms.
+2. **Configuration**: loads project build scripts, resolves `plugins { }`, creates tasks, dependency graphs, and configurations.
+3. **Execution**: runs tasks such as `compileJava`, `test`, and `publish`.
 
-Plugin dùng để tạo chính các task và convention đó nên phải được tìm trước hoặc trong giai đoạn cấu hình. Dependency ứng dụng sẽ được resolve khi một configuration cần tới chúng, tùy cách sử dụng và tính lazy của Gradle. Hai luồng có thể giao nhau về **hệ thống lưu trữ Nexus**, nhưng không dùng chung khai báo repository một cách tự động.
+Plugins create those very tasks and conventions, so they must be located before or during configuration. Application dependencies are resolved when a configuration requires them, subject to task usage and Gradle laziness. The two flows may converge on the **Nexus storage system**, but they do not automatically share repository declarations.
 
 ```mermaid
 flowchart TD
@@ -88,18 +88,18 @@ flowchart TD
     DEPS --> BUILD
     PM --> PG["Nexus plugin Maven group"]
     DRM --> DG["Nexus dependency Maven group"]
-    PG --> HP["Hosted plugin nội bộ"]
-    PG --> GP["Proxy Gradle Plugin Portal"]
-    PG --> MC["Proxy Maven Central"]
-    DG --> HI["Hosted Maven nội bộ"]
+    PG --> HP["Internal hosted plugins"]
+    PG --> GP["Gradle Plugin Portal proxy"]
+    PG --> MC["Maven Central proxy"]
+    DG --> HI["Internal Maven hosted"]
     DG --> MC
 ```
 
-Một group Nexus có thể phục vụ **cả hai** luồng nếu chứa đầy đủ nguồn tương ứng, nhưng để kiểm toán rõ ràng, tổ chức có thể tách `gradle-plugins` và `maven-public`.
+A single Nexus group can serve **both** flows if it contains all required sources, though organizations often separate `gradle-plugins` and `maven-public` for clearer auditing.
 
-## 3. Plugin marker artifact: vì sao plugin không đơn giản là một JAR?
+## 3. Plugin Marker Artifacts: Why Isn't a Plugin Just a Single JAR?
 
-Với `plugins { id("com.acme.quality") version "1.2.0" }`, Gradle thường cần xác định **artifact thực thi** của plugin. Mặc định, nó tìm một **plugin marker** theo tọa độ Maven:
+With `plugins { id("com.acme.quality") version "1.2.0" }`, Gradle needs to determine the plugin's **implementation artifact**. By default, it looks for a **plugin marker** at the Maven coordinates:
 
 ```text
 groupId    = com.acme.quality
@@ -109,10 +109,10 @@ version    = 1.2.0
 => com.acme.quality:com.acme.quality.gradle.plugin:1.2.0
 ```
 
-Marker thường là POM chỉ đến implementation, ví dụ:
+The marker is usually a POM pointing to the implementation, for example:
 
 ```xml
-<!-- Minh họa ý tưởng plugin marker POM -->
+<!-- Illustrative plugin marker POM -->
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.acme.quality</groupId>
@@ -129,27 +129,27 @@ Marker thường là POM chỉ đến implementation, ví dụ:
 </project>
 ```
 
-**Marker và implementation có thể ở hai tọa độ khác nhau**, thậm chí cần nguồn khác nhau. Vì vậy:
+**The marker and implementation can live at different coordinates**, and may even require different sources. Consequently:
 
-- Nexus `gradle-plugins` phải phục vụ marker `com.acme.quality:com.acme.quality.gradle.plugin:1.2.0`.
-- Nexus cũng phải phục vụ `com.acme.build:quality-gradle-plugin:1.2.0` và những dependency cần cho implementation.
-- Nếu chỉ upload JAR implementation vào hosted mà không có marker, request theo `plugins { }` có thể báo **plugin not found** dù JAR đã tồn tại.
-- Khi publish plugin tự phát triển bằng `java-gradle-plugin` và `maven-publish` theo cấu hình phù hợp, Gradle có thể tạo và publish marker publications cùng plugin implementation.
-- Nếu cần ánh xạ plugin ID trực tiếp sang implementation khi marker không có, sử dụng `pluginManagement.resolutionStrategy` có kiểm soát (xem mục 7).
+- Nexus `gradle-plugins` must serve the marker `com.acme.quality:com.acme.quality.gradle.plugin:1.2.0`.
+- Nexus must also serve `com.acme.build:quality-gradle-plugin:1.2.0` and all dependencies required by the implementation.
+- Uploading only the implementation JAR to a hosted repository without a marker causes `plugins { }` requests to report **plugin not found** even though the JAR exists.
+- When publishing custom internal plugins using `java-gradle-plugin` and `maven-publish` properly configured, Gradle generates and publishes marker publications alongside the plugin implementation.
+- If you need to map a plugin ID directly to an implementation when no marker exists, use `pluginManagement.resolutionStrategy` intentionally (see Section 7).
 
-**Plugin core** như `java`, `java-library`, `application` và `maven-publish` thuộc Gradle distribution, không yêu cầu Nexus có marker bên ngoài cho những plugin này.
+**Core plugins** such as `java`, `java-library`, `application`, and `maven-publish` ship inside the Gradle distribution and do not require external markers in Nexus.
 
-### Plugin Portal qua Nexus
+### Plugin Portal Through Nexus
 
-Gradle Plugin Portal có endpoint tương thích Maven repository:
+The Gradle Plugin Portal exposes a Maven-compatible repository endpoint:
 
 ```text
 https://plugins.gradle.org/m2/
 ```
 
-Để cache bằng Nexus, tạo **Maven 2 proxy** tới endpoint này, ví dụ `gradle-plugin-portal-proxy`. Plugin Portal có thể chuyển hướng download artifact tới `https://plugins-artifacts.gradle.org/`; firewall/outbound proxy cần cho phép hostname thực tế cần thiết.
+To cache it with Nexus, create a **Maven 2 proxy** pointing to this endpoint, such as `gradle-plugin-portal-proxy`. The Plugin Portal may redirect artifact downloads to `https://plugins-artifacts.gradle.org/`; firewalls and outbound proxies must allow the actual required hostnames.
 
-Một số implementation hoặc dependency của plugin được phát hành trên **Maven Central**. Vì thế, proxy Portal **một mình** có thể chưa đủ. Giải pháp thực tế thường là group Maven cho plugin bao gồm Maven Central proxy, Gradle Plugin Portal proxy và hosted plugin nội bộ.
+Some plugin implementations or their dependencies are published on **Maven Central**. Therefore, a Portal proxy **alone** may be insufficient. A practical setup is a plugin Maven group combining a Maven Central proxy, a Gradle Plugin Portal proxy, and an internal plugin hosted repository.
 
 ```text
 Nexus Repository
@@ -167,26 +167,26 @@ Nexus Repository
       includes internal application hosted + central proxy
 ```
 
-Những tên trên chỉ là **mẫu kiến trúc**. Nếu group không có đúng member chứa plugin marker và implementation, việc cấu hình Gradle đúng URL vẫn không khiến plugin tải được. Cần xét group member order, repository routing, release/snapshot policy và quyền đọc theo định dạng Maven.
+These names are an **architectural pattern**. If the group omits a member holding the plugin marker or implementation, configuring the right URL in Gradle still will not resolve the plugin. Verify group member order, repository routing, release/snapshot policies, and read permissions for the Maven format.
 
-## 4. Vị trí và thứ tự block trong settings
+## 4. Block Placement and Order in settings
 
-`pluginManagement { }` phải là **block đầu tiên trong `settings.gradle(.kts)`** theo quy tắc Gradle. Không đặt `rootProject.name`, `include`, `dependencyResolutionManagement` hoặc biến tùy ý ở phía trước.
+By Gradle's rules, `pluginManagement { }` must be the **first block in `settings.gradle(.kts)`**. Do not place `rootProject.name`, `include`, `dependencyResolutionManagement`, or arbitrary variables before it.
 
-Cấu trúc khuyến nghị:
+Recommended structure:
 
 ```kotlin
 // settings.gradle.kts
 pluginManagement {
     repositories {
-        // Các repository dùng để resolve plugin
+        // Repositories used to resolve plugins
     }
-    // plugins { } và resolutionStrategy { } nếu cần
+    // plugins { } and resolutionStrategy { } if needed
 }
 
 dependencyResolutionManagement {
     repositories {
-        // Các repository dùng để resolve dependency của project
+        // Repositories used to resolve project dependencies
     }
 }
 
@@ -194,11 +194,11 @@ rootProject.name = "orders-service"
 include(":app", ":core")
 ```
 
-**Thứ tự này quan trọng về mặt cú pháp lẫn vòng đời:** settings được xử lý sớm để biết cách resolve plugin trong build. Nếu có `plugins { }` áp dụng **settings plugin**, Gradle cũng sẽ cần plugin repository ở giai đoạn xử lý settings. Đường tải project dependency không thay thế nó.
+**This order matters for both syntax and lifecycle:** settings are evaluated early to determine how plugins are resolved throughout the build. If `plugins { }` applies a **settings plugin**, Gradle also needs plugin repositories during settings evaluation. Project dependency paths do not substitute for it.
 
-### Một điều thường gây nhầm
+### A Common Point of Confusion
 
-Trong `settings.gradle.kts`, cú pháp:
+In `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -208,7 +208,7 @@ pluginManagement {
 }
 ```
 
-điều khiển plugin tải bởi Plugins DSL. Còn trong `build.gradle.kts`:
+governs plugins loaded by the Plugins DSL. Meanwhile, in `build.gradle.kts`:
 
 ```kotlin
 repositories {
@@ -216,7 +216,7 @@ repositories {
 }
 ```
 
-chủ yếu định nghĩa nguồn dependency của project đó. Một `repositories { }` thuộc **buildscript** có phạm vi khác:
+primarily defines dependency sources for that project. A `repositories { }` block inside **buildscript** has a different scope:
 
 ```kotlin
 buildscript {
@@ -229,11 +229,11 @@ buildscript {
 }
 ```
 
-Mẫu `buildscript.classpath` và `apply(plugin = "...")` là đường sử dụng plugin kiểu cũ; cần xét riêng khi chuyển dự án legacy sang chính sách Nexus. Cấu hình `pluginManagement.repositories` **không tự viết lại toàn bộ** repository trong `buildscript { repositories { } }`, init scripts hoặc các included builds có settings riêng.
+The `buildscript.classpath` and `apply(plugin = "...")` pattern is the legacy way to load plugins; evaluate it separately when migrating legacy projects to Nexus policy. Configuring `pluginManagement.repositories` **does not automatically rewrite** repositories inside `buildscript { repositories { } }`, init scripts, or included builds that have their own settings.
 
-## 5. Cấu hình Kotlin DSL hoàn chỉnh với Nexus
+## 5. Complete Kotlin DSL Configuration with Nexus
 
-Ví dụ này phù hợp một multi-project Gradle dùng Nexus group riêng cho plugin và dependency. Các endpoint yêu cầu read authentication; môi trường public/anonymous có thể bỏ `credentials`.
+This example suits a multi-project Gradle build using separate Nexus groups for plugins and dependencies. Endpoints require read authentication; anonymous/public environments can omit `credentials`.
 
 ### 5.1. `settings.gradle.kts`
 
@@ -250,8 +250,8 @@ pluginManagement {
                 password = providers.environmentVariable("NEXUS_READ_PASSWORD").orNull
             }
         }
-        // Không khai báo gradlePluginPortal() ở đây khi muốn
-        // toàn bộ plugin bên ngoài đi qua Nexus.
+        // Do not declare gradlePluginPortal() here when all
+        // external plugins must go through Nexus.
     }
 }
 
@@ -276,15 +276,15 @@ rootProject.name = "orders-service"
 include(":app")
 ```
 
-Điều kiện để chạy:
+Prerequisites to run:
 
-- **Nexus `gradle-plugins`** phải có member hosted/plugin portal/Maven Central cần thiết, giúp Gradle tìm được marker và implementation.
-- **Nexus `maven-public`** phải có dependency được project sử dụng, ví dụ Maven Central proxy và Maven hosted nội bộ.
-- `NEXUS_READ_USER` và `NEXUS_READ_PASSWORD` do CI/CD hoặc secret manager cấp ở môi trường chạy Gradle, không được commit.
-- Máy chạy phải tin cậy chứng chỉ TLS của Nexus. Không dùng `allowInsecureProtocol` hoặc vô hiệu hóa kiểm tra chứng chỉ để “sửa nhanh”.
-- `FAIL_ON_PROJECT_REPOS` sẽ cố ý gây lỗi nếu project/plugin cố thêm repository vào project, nhằm áp dụng chính sách tập trung.
+- **Nexus `gradle-plugins`** must contain the required hosted/plugin portal/Maven Central members so Gradle can fetch markers and implementations.
+- **Nexus `maven-public`** must contain project dependencies, such as the Maven Central proxy and internal Maven hosted repos.
+- `NEXUS_READ_USER` and `NEXUS_READ_PASSWORD` are injected by CI/CD or a secret manager at runtime and are never committed.
+- Runners must trust Nexus's TLS certificate. Never use `allowInsecureProtocol` or disable certificate validation as a "quick fix."
+- `FAIL_ON_PROJECT_REPOS` intentionally fails builds if a project or plugin tries to add project repositories, enforcing centralization.
 
-Nếu dùng proxy/anonymous repository không cần credential, nên loại bỏ block `credentials` để tránh Gradle yêu cầu thông tin xác thực không cần thiết.
+If using unauthenticated/anonymous proxy repositories, remove the `credentials` blocks to prevent Gradle from expecting unnecessary credentials.
 
 ### 5.2. `app/build.gradle.kts`
 
@@ -304,16 +304,16 @@ tasks.test {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `java-library` là core plugin Gradle, không cần tải marker từ Nexus.
-- `com.acme.quality` **là plugin giả định**, phải tồn tại thực tế trên Nexus (marker + implementation) hoặc cấu hình resolution strategy thay thế.
-- Jackson/JUnit là **project dependencies** và được tải theo `dependencyResolutionManagement.repositories`.
-- Gradle có thể cần thêm các plugin hoặc dependency của chính plugin; chúng được xử lý theo luồng plugin resolution, không tự lấy từ `maven-public` trừ khi group plugin có member cần thiết.
+- `java-library` is a Gradle core plugin and requires no marker download from Nexus.
+- `com.acme.quality` **is a placeholder plugin** that must actually exist in Nexus (marker + implementation) or use an alternative resolution strategy.
+- Jackson and JUnit are **project dependencies** resolved via `dependencyResolutionManagement.repositories`.
+- Gradle may also need plugins or dependencies used by the plugin itself; those follow the plugin resolution flow and do not automatically pull from `maven-public` unless the plugin group includes the required members.
 
-Nếu chỉ muốn thử luồng dependency mà chưa có plugin nội bộ, có thể tạm bỏ dòng `id("com.acme.quality") version "1.2.0"` trong bản lab. Nếu muốn thử plugin công cộng, thay bằng một ID/version thật đã kiểm tra marker/implementation qua Nexus.
+If you only want to test the dependency flow before creating an internal plugin, temporarily remove `id("com.acme.quality") version "1.2.0"` in the lab. To test a public plugin, substitute a real ID/version whose marker and implementation have been verified through Nexus.
 
-### 5.3. Bản Groovy DSL tương đương
+### 5.3. Equivalent Groovy DSL
 
 ```groovy
 // settings.gradle
@@ -366,21 +366,21 @@ test {
 }
 ```
 
-Hai ví dụ Kotlin/Groovy cùng một mô hình. Không sao chép cú pháp Groovy sang `.gradle.kts` hay ngược lại. Trong môi trường nhiều project, khai báo repository tập trung tại settings giúp giảm việc mỗi module tự trỏ trực tiếp ra Internet.
+Both Kotlin and Groovy examples represent the same architecture. Never mix Groovy syntax into `.gradle.kts` or vice versa. In multi-project environments, centralizing repositories in settings prevents each module from pointing directly to the Internet.
 
-## 6. Ba chế độ repositoriesMode của dependencyResolutionManagement
+## 6. Three repositoriesMode Options in dependencyResolutionManagement
 
-`dependencyResolutionManagement.repositoriesMode` là công cụ quản trị quan trọng. Nó kiểm soát cách Gradle phản ứng khi `build.gradle(.kts)` hoặc plugin áp dụng vào project khai báo repository mới.
+`dependencyResolutionManagement.repositoriesMode` is a key governance control. It dictates how Gradle responds when `build.gradle(.kts)` or a plugin applied to a project declares additional repositories.
 
-| Chế độ | Hành vi | Khi nên chọn |
+| Mode | Behavior | When to Choose |
 | --- | --- | --- |
-| `PREFER_PROJECT` (**mặc định**) | Khi project có repository riêng, project repositories được ưu tiên và có thể thay thế danh sách từ settings trong phạm vi đó | Môi trường ít tập trung, đang chuyển đổi, team cần repo khác nhau |
-| `PREFER_SETTINGS` | Danh sách repositories ở settings được ưu tiên; repository thêm vào project bị bỏ qua và sinh cảnh báo | Giai đoạn chuyển đổi sang quản trị tập trung |
-| `FAIL_ON_PROJECT_REPOS` | Thêm project repository gây lỗi build ngay cả khi plugin làm việc đó | Môi trường yêu cầu chỉ các repository được phê duyệt |
+| `PREFER_PROJECT` (**default**) | When a project declares repositories, project repositories take precedence and can replace the settings list for that scope | Less centralized environments, mid-migration, teams needing per-project repos |
+| `PREFER_SETTINGS` | Repositories in settings take precedence; project-added repositories are ignored with a warning | Transitional phase toward centralized governance |
+| `FAIL_ON_PROJECT_REPOS` | Adding a project repository fails the build even if done by a plugin | Environments requiring only approved repositories |
 
-### 6.1. Chế độ mặc định có thể làm lộ nguồn ngoài
+### 6.1. Default Mode Can Leak External Sources
 
-Ví dụ settings:
+Example settings:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -392,7 +392,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Project con lại có:
+Yet a subproject has:
 
 ```kotlin
 repositories {
@@ -400,37 +400,37 @@ repositories {
 }
 ```
 
-Khi dùng mặc định `PREFER_PROJECT`, dự án có thể dùng nguồn riêng thay vì repository tập trung. Nếu yêu cầu kiểm soát mọi dependency qua Nexus, chỉ thêm `dependencyResolutionManagement.repositories` là **chưa đủ**; phải xác định và khai báo `repositoriesMode` phù hợp.
+Under the default `PREFER_PROJECT`, the subproject can use its own source instead of the centralized repository. If policy requires routing all dependencies through Nexus, simply adding `dependencyResolutionManagement.repositories` is **not enough**; you must explicitly select and configure `repositoriesMode`.
 
-### 6.2. FAIL_ON_PROJECT_REPOS và plugin tự thêm repo
+### 6.2. FAIL_ON_PROJECT_REPOS and Plugins That Add Repositories
 
-Một số Gradle plugin tự cấu hình repository trong project. Với `FAIL_ON_PROJECT_REPOS`, build có thể lỗi kiểu:
+Some Gradle plugins programmatically register repositories on a project. With `FAIL_ON_PROJECT_REPOS`, builds fail with an error similar to:
 
 ```text
 Build was configured to prefer settings repositories over project repositories
 but repository 'MavenRepo' was added by build file / plugin ...
 ```
 
-Đây thường là **hành vi dự kiến của chính sách**, không chứng minh Nexus hỏng. Cách xử lý:
+This is normally **intended policy enforcement**, not proof that Nexus is broken. How to respond:
 
-1. Tìm chính xác plugin/file đã thêm repository.
-2. Xem Gradle plugin có hỗ trợ tắt tự động thêm repository không.
-3. Chuyển repository cần thiết vào settings theo chính sách và lọc đúng nội dung.
-4. Nếu plugin thật sự không tương thích, đánh giá ngoại lệ hoặc chọn phiên bản/plugin phù hợp; không tắt strict mode chỉ để build nhanh trên production.
+1. Identify the exact plugin or file that added the repository.
+2. Check whether the plugin offers an option to disable automatic repository injection.
+3. Move the required repository into settings per policy and apply appropriate content filters.
+4. If the plugin is genuinely incompatible, evaluate an exception or select a compatible version/plugin; do not disable strict mode just to push a quick production build through.
 
-**Phạm vi của `repositoriesMode` là project dependency repositories.** Nó không phải “tường lửa tuyệt đối” cho mọi kết nối có thể thực hiện từ build script hoặc plugin; script tự gọi HTTP, legacy `buildscript`, init scripts, plugin management và included builds cần được kiểm soát riêng.
+**The scope of `repositoriesMode` is project dependency repositories.** It is not an "absolute firewall" against every network call a build script or plugin could make; custom HTTP calls in scripts, legacy `buildscript`, init scripts, plugin management, and included builds must be governed separately.
 
-### 6.3. pluginManagement không có repositoriesMode tương tự
+### 6.3. pluginManagement Has No Equivalent repositoriesMode
 
-Plugin repositories cho `plugins { }` được xác định ở `pluginManagement` hoặc mặc định tương ứng. Một subproject không thêm được repository cho Plugins DSL bằng `pluginManagement.repositories` trong `build.gradle`. Do đó không có `PREFER_PROJECT`/`FAIL_ON_PROJECT_REPOS` cho plugin repositories trong chính block này.
+Plugin repositories for `plugins { }` are defined in `pluginManagement` or their respective defaults. A subproject cannot add repositories for the Plugins DSL using `pluginManagement.repositories` inside `build.gradle`. Consequently, there is no `PREFER_PROJECT` / `FAIL_ON_PROJECT_REPOS` mode within this block.
 
-Tuy nhiên, **cơ chế plugin legacy dùng `buildscript { }`**, convention plugin build hoặc included build có thể có cấu hình riêng. Chính sách kiểm soát build không thể chỉ dựa trên một block.
+However, **legacy plugins using `buildscript { }`**, convention plugin builds, or included builds can carry their own configurations. Build governance cannot rely on a single block alone.
 
-## 7. pluginManagement quản lý thêm version và resolution strategy
+## 7. pluginManagement Also Manages Versions and Resolution Strategy
 
-### 7.1. Tập trung version plugin trong settings
+### 7.1. Centralizing Plugin Versions in settings
 
-`pluginManagement` có thể chọn version mặc định cho plugin trong các build script:
+`pluginManagement` can set default versions for plugins used across build scripts:
 
 ```kotlin
 // settings.gradle.kts
@@ -455,11 +455,11 @@ plugins {
 }
 ```
 
-Version được chọn là `1.2.0` từ settings. Đây là **quản lý version/plugin resolution**, không phải cấu hình version thư viện ứng dụng.
+Version `1.2.0` is supplied from settings. This is **plugin version/resolution management**, not application library version management.
 
-### 7.2. Ánh xạ ID plugin sang module implementation khi thiếu marker
+### 7.2. Mapping a Plugin ID to an Implementation Module When Markers Are Missing
 
-Nếu một plugin nội bộ đã publish implementation `com.acme.build:quality-gradle-plugin:1.2.0` nhưng **không có marker**, có thể thêm resolution rule:
+If an internal plugin published its implementation `com.acme.build:quality-gradle-plugin:1.2.0` **without a marker**, you can add a resolution rule:
 
 ```kotlin
 pluginManagement {
@@ -483,15 +483,15 @@ pluginManagement {
 }
 ```
 
-Rule này bỏ qua phép dò marker mặc định cho plugin ID đã match, rồi tìm implementation theo tọa độ chỉ định. **Implementation JAR vẫn phải là Gradle plugin hợp lệ**, có plugin descriptor/ID tương ứng. Nếu chỉ là một thư viện Java thông thường, `useModule` không biến nó thành plugin.
+This rule skips the default marker lookup for the matched plugin ID and fetches the implementation at the specified coordinates instead. **The implementation JAR must still be a valid Gradle plugin** containing the matching plugin descriptor/ID. If it is only a plain Java library, `useModule` does not turn it into a plugin.
 
-Đây là phương án có mục đích rõ khi dùng plugin tự quản lý. Trong hệ thống có thể publish đầy đủ marker, thường nên giữ cơ chế mặc định để giảm quy tắc riêng và hỗ trợ plugin portal tốt hơn.
+This is a targeted workaround for self-managed plugins. Where full markers can be published, keeping the default mechanism reduces custom rules and integrates more smoothly with plugin portals.
 
-## 8. dependencyResolutionManagement quản lý version catalog, nhưng không quyết định nguồn plugin
+## 8. dependencyResolutionManagement Manages Version Catalogs, Not Plugin Sources
 
-`dependencyResolutionManagement` còn hỗ trợ **version catalogs** để định nghĩa thống nhất version và alias thư viện/plugin.
+`dependencyResolutionManagement` also supports **version catalogs** for centrally defining library and plugin versions and aliases.
 
-Ví dụ sử dụng `gradle/libs.versions.toml`:
+Example using `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -505,7 +505,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 ```
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -522,29 +522,29 @@ tasks.test {
 }
 ```
 
-**Điểm tinh tế:** plugin alias được định nghĩa trong version catalog, nhưng **plugin vẫn được tải qua `pluginManagement.repositories`**. JUnit dependency từ cùng catalog lại được tìm qua `dependencyResolutionManagement.repositories`. Catalog quyết định **tọa độ và version**, repository block quyết định **nguồn tải**.
+**Subtle distinction:** the plugin alias is defined in the version catalog, yet **the plugin is still resolved via `pluginManagement.repositories`**. The JUnit dependency from that same catalog is resolved via `dependencyResolutionManagement.repositories`. The catalog defines **coordinates and versions**, while the repository blocks determine **download sources**.
 
-Một catalog mặc định tên `libs` có thể được Gradle nhận từ `gradle/libs.versions.toml`; nếu tổ chức dùng catalog tùy chỉnh hoặc build Gradle cũ, cần kiểm tra mức hỗ trợ/version và cách khai báo riêng. Trong settings plugin DSL, việc dùng catalog alias có những hạn chế khác với project build scripts; tránh chuyển nguyên mọi dòng `alias(libs.plugins...)` vào `pluginManagement`.
+A default catalog named `libs` is automatically loaded by Gradle from `gradle/libs.versions.toml`; if an organization uses custom catalogs or older Gradle builds, check version support and declaration rules. Inside settings' own `plugins` DSL, catalog aliases have different constraints than in project build scripts; avoid blindly moving `alias(libs.plugins...)` lines into `pluginManagement`.
 
-## 9. Nội dung Nexus: thiết kế endpoint plugin và dependency
+## 9. Nexus Side: Designing Plugin and Dependency Endpoints
 
-### 9.1. Thiết kế gộp trong một Maven group
+### 9.1. Combined Single Maven Group Design
 
-Phù hợp tổ chức nhỏ hoặc lab khi muốn cấu hình tối giản:
+Suitable for small teams or labs wanting minimal setup:
 
 ```text
 maven-releases          hosted
 maven-snapshots         hosted
 maven-central-proxy     proxy (Maven Central)
 gradle-portal-proxy     proxy (Gradle Plugin Portal Maven URL)
-maven-all               group: tổng hợp các member trên
+maven-all               group: aggregates all members above
 ```
 
-`settings.gradle.kts` dùng **cùng `maven-all`** cho cả `pluginManagement.repositories` và `dependencyResolutionManagement.repositories`. Cần kiểm tra rủi ro trùng tọa độ, thứ tự member, namespace nội bộ và chính sách đọc. Mỗi group Maven phải chứa repository đúng **format Maven 2**; không gộp trực tiếp npm hoặc Docker vào group Maven.
+`settings.gradle.kts` points **both** `pluginManagement.repositories` and `dependencyResolutionManagement.repositories` to `maven-all`. Review coordinate collision risks, member ordering, internal namespaces, and read policies. Every Maven group must contain repositories of the **Maven 2 format**; never mix npm or Docker repos into a Maven group.
 
-### 9.2. Tách nhóm plugin và library
+### 9.2. Separating Plugin and Library Groups
 
-Phù hợp môi trường bảo mật/kiểm toán muốn kiểm soát plugin riêng:
+Suitable for security- and audit-conscious environments wanting independent plugin governance:
 
 ```text
 gradle-plugins          group: gradle-internal-hosted,
@@ -553,31 +553,31 @@ maven-public            group: maven-releases, maven-snapshots,
                               maven-central-proxy
 ```
 
-Lợi ích: phân tích log và kiểm soát plugin độc lập; có thể áp content selector, routing rule, repository membership và quyền đọc đúng theo chính sách. Chi phí: cần bảo đảm dependency của **plugin implementation** có đủ trong group plugin.
+Benefits: independent log analysis and plugin controls; ability to apply content selectors, routing rules, repository memberships, and read permissions per policy. Cost: you must ensure all transitive dependencies of **plugin implementations** are available in the plugin group.
 
-### 9.3. Thứ tự và bảo mật nguồn tải
+### 9.3. Ordering and Download Source Security
 
-Gradle có các quy tắc tìm kiếm/cache repository của riêng nó; Nexus group cũng có thứ tự thành viên. Nếu public và private có cùng coordinates, rủi ro **dependency confusion** có thể phát sinh. Nên:
+Gradle has its own repository search and caching rules, and Nexus groups have member ordering. If public and internal sources share coordinates, **dependency confusion** risks arise. Best practices:
 
-- Dùng namespace riêng cho artifact nội bộ, ví dụ `com.acme.*`, và plugin ID do tổ chức kiểm soát.
-- Kiểm soát repository membership, thứ tự và nguồn upstream; không cho CI tự thêm remote URL ngoài danh sách chấp thuận.
-- Pin version khi có thể, tránh `latest.release` hoặc `1.+` cho release pipeline.
-- Cân nhắc **content filters** hoặc `exclusiveContent` của Gradle để chỉ định nguồn cho nhóm tọa độ nội bộ.
-- Dùng checksum/digest, dependency verification, SCA/SBOM và quy trình kiểm định; Nexus lưu/cache artifact không tự bảo đảm plugin an toàn.
+- Use dedicated internal namespaces for internal artifacts (e.g., `com.acme.*`) and organization-controlled plugin IDs.
+- Govern repository membership, ordering, and upstream sources; never allow CI jobs to add arbitrary remote URLs.
+- Pin versions whenever possible; avoid `latest.release` or `1.+` in release pipelines.
+- Consider Gradle **content filters** or `exclusiveContent` to bind internal coordinates strictly to internal sources.
+- Use checksums/digests, dependency verification, SCA/SBOM, and vetting workflows; storing or caching an artifact in Nexus does not inherently prove a plugin is safe.
 
-Lưu ý: nếu chỉ trỏ Gradle tới **một group Nexus chung**, content filter ở phía Gradle không thể phân biệt mỗi **member bên trong Nexus group**. Muốn cô lập nguồn chính xác cho `com.acme` khỏi public, cần thiết kế endpoint/group hoặc routing/content selector tại Nexus phù hợp, và kiểm tra phép resolve bằng artifact thử nghiệm.
+Note: if Gradle only points to **a single shared Nexus group**, client-side Gradle content filters cannot distinguish between **members inside that Nexus group**. To isolate `com.acme` strictly from public packages, configure dedicated endpoints/groups or Nexus routing rules/content selectors and verify resolution with test artifacts.
 
-## 10. Phân biệt download với publish
+## 10. Distinguishing Download from Publish
 
-`pluginManagement.repositories` và `dependencyResolutionManagement.repositories` đều nói về **tải nội dung**. Khi dùng `maven-publish`, Gradle đẩy artifact thông qua **`publishing.repositories`**.
+Both `pluginManagement.repositories` and `dependencyResolutionManagement.repositories` deal with **downloading content**. When using `maven-publish`, Gradle uploads artifacts through **`publishing.repositories`**.
 
-Ví dụ:
+Example:
 
 ```kotlin
-// build.gradle.kts, cho module cần publish
+// build.gradle.kts, for a module to publish
 plugins {
     id("java-library")
-    id("maven-publish") // Core plugin Gradle
+    id("maven-publish") // Gradle core plugin
 }
 
 group = "com.acme.orders"
@@ -604,127 +604,127 @@ publishing {
 }
 ```
 
-Những điểm cần rõ:
+Key clarifications:
 
-- `id("maven-publish")` là **core plugin**, không cần tải plugin marker công cộng.
-- `publishing.repositories` trỏ tới **hosted repository có quyền upload**, không phải proxy hoặc group đọc.
-- Nếu version `-SNAPSHOT`, quy trình thường cần chọn Maven hosted snapshots (có thể chọn URL theo version hoặc định nghĩa task/pipeline riêng).
-- Credential publish nên tách khỏi read; CI chỉ có quyền ghi repository cần thiết.
-- Đăng ký repository ở `dependencyResolutionManagement` **không có nghĩa Gradle sẽ publish vào đó**.
-- Các tác vụ như `publishMavenJavaPublicationToNexusReleasesRepository` hoặc `publish` phải được chạy trong pipeline sau khi kiểm thử và phê duyệt. Tên task được Gradle sinh từ publication/repository thực tế, cần xác minh bằng `./gradlew tasks`.
+- `id("maven-publish")` is a **core plugin**, requiring no public plugin marker download.
+- `publishing.repositories` targets a **hosted repository with upload permissions**, not a proxy or read group.
+- For `-SNAPSHOT` versions, workflows generally must target a Maven snapshots hosted repo (either choosing the URL dynamically by version or defining separate tasks/pipelines).
+- Publish credentials should be separated from read credentials; CI should only hold write rights to required repositories.
+- Registering a repository in `dependencyResolutionManagement` **does not tell Gradle to publish there**.
+- Tasks like `publishMavenJavaPublicationToNexusReleasesRepository` or `publish` must run in the pipeline after testing and approval. Exact task names are generated by Gradle from publication and repository names—verify them with `./gradlew tasks`.
 
-Việc giữ lại version đã phát hành, quyền redeploy, cleanup và backup do chính sách Nexus hosted quyết định. Để release có thể rollback, pipeline phải ghi lại tọa độ version, checksum và kết quả kiểm định, tránh xây dựng lại trên production.
+Retention of released versions, redeploy rules, cleanup, and backups are governed by Nexus hosted repository policies. To keep releases rollback-capable, pipelines should record version coordinates, checksums, and verification results rather than rebuilding in production.
 
-## 11. Tầng cache: Gradle local khác Nexus proxy
+## 11. Cache Layers: Gradle Local vs. Nexus Proxy
 
-Gradle và Nexus đều có cache nhưng phục vụ hai nơi:
+Both Gradle and Nexus cache artifacts, but in different places:
 
-| Nơi | Nội dung | Tác động nếu stale/thiếu |
+| Location | Contents | Impact When Stale or Missing |
 | --- | --- | --- |
-| **Gradle local cache** (`GRADLE_USER_HOME/caches`) | Metadata/artifact Gradle đã resolve trên máy dev/runner | Một runner thấy artifact/plugin, runner sạch không thấy; offline phụ thuộc cache local |
-| **Nexus Maven proxy cache** | Component, metadata, negative cache từ upstream | Đầu nguồn đã có artifact mới nhưng Nexus vẫn có thể trả 404/metadata cũ theo TTL |
-| **Gradle Plugin Portal và Maven Central** | Nơi phát hành marker, implementation và library | Outage, auth/rate limit, TLS hoặc tải thiếu có thể ảnh hưởng cache miss |
-| **Nexus Maven hosted** | Artifact do tổ chức publish | Nếu thiếu marker, implementation hoặc bị xóa, plugin nội bộ không resolve |
+| **Gradle local cache** (`GRADLE_USER_HOME/caches`) | Metadata and artifacts previously resolved on the dev machine or runner | One runner finds an artifact/plugin while a clean runner fails; `--offline` relies on local cache |
+| **Nexus Maven proxy cache** | Components, metadata, and negative caches from upstreams | Upstream already has a new artifact, yet Nexus may keep returning 404 or old metadata until TTL expires |
+| **Gradle Plugin Portal & Maven Central** | Source of markers, implementations, and libraries | Outages, auth/rate limits, TLS issues, or partial fetches affect cache misses |
+| **Nexus Maven hosted** | Organization-published artifacts | If markers or implementations are missing or deleted, internal plugins fail to resolve |
 
-### 11.1. Các chế độ Gradle hay bị hiểu nhầm
+### 11.1. Frequently Misunderstood Gradle Flags
 
-- `--refresh-dependencies` yêu cầu Gradle kiểm tra lại trạng thái dependency/metadata từ các repository được cấu hình; **không đồng nghĩa xóa sạch toàn bộ Gradle cache hoặc Nexus cache**.
-- `--offline` không truy cập remote repository, chỉ sử dụng nội dung sẵn có trong **Gradle local cache**. Nó không phải bài thử trực tiếp khả năng Nexus tiếp tục hoạt động khi upstream Internet mất.
-- `--info` tăng chi tiết log giúp thấy repository/metadata/HTTP request; `--debug` có thể chứa nhiều dữ liệu nhạy cảm, không chia sẻ bừa bãi.
-- Nexus **Invalidate Cache** tác động đến cache của repository proxy được chọn; không tự xóa cache Gradle trên runner.
+- `--refresh-dependencies` tells Gradle to re-verify dependency/metadata state from configured repositories; **it does not wipe the entire Gradle cache or Nexus cache**.
+- `--offline` avoids remote repositories and uses only the **Gradle local cache**. It is not a valid test of whether Nexus can continue serving when upstream Internet is unavailable.
+- `--info` increases log verbosity so repository/metadata/HTTP requests appear; `--debug` may expose sensitive data and should not be shared indiscriminately.
+- Nexus **Invalidate Cache** clears cache on the selected proxy repository; it does not clear Gradle caches on runners.
 
-### 11.2. Negative cache và marker POM
+### 11.2. Negative Cache and Marker POMs
 
-Một plugin mới publish lúc 10:05 nhưng lúc 10:00 Gradle đã yêu cầu marker chưa tồn tại qua Nexus. Nếu proxy có negative-cache TTL, request sau có thể tiếp tục thấy `404` dù upstream đã xuất bản. Trước khi invalidate cache, xác nhận:
+Suppose a new plugin is published at 10:05, but at 10:00 Gradle queried Nexus for the not-yet-published marker. If the proxy has a negative-cache TTL, subsequent requests may continue getting `404` even after upstream publication. Before invalidating cache, verify:
 
-1. Marker đúng tọa độ có thật trong Nexus hosted hoặc Plugin Portal.
-2. Implementation POM/JAR và mọi dependency liên quan có thể lấy qua group plugin.
-3. Group plugin có proxy/hosted phù hợp, trạng thái online và không bị auth/TLS/Firewall chặn.
-4. Nexus negative cache và metadata TTL có thực sự là nguyên nhân không.
-5. Cache Gradle trên runner có đang dùng metadata cũ không.
+1. The marker at the exact coordinates truly exists in Nexus hosted or the Plugin Portal.
+2. The implementation POM/JAR and all transitive dependencies are reachable through the plugin group.
+3. The plugin group contains the right proxy/hosted members, is online, and is not blocked by auth/TLS/firewalls.
+4. Nexus negative cache and metadata TTL are actually the cause.
+5. The runner's Gradle cache is not holding stale metadata.
 
-Không xóa thư mục database/blob của Nexus hoặc xóa toàn bộ Gradle user home trong CI fleet chỉ để sửa một plugin.
+Never wipe Nexus database/blob directories or delete Gradle user homes across an entire CI fleet just to fix one plugin.
 
-## 12. Chẩn đoán lỗi theo vị trí xảy ra
+## 12. Diagnosing Errors by Location
 
-### 12.1. Thông điệp phổ biến
+### 12.1. Common Messages
 
-| Triệu chứng | Khả năng liên quan | Kiểm tra ưu tiên |
+| Symptom | Likely Area | Priority Checks |
 | --- | --- | --- |
-| `Plugin [id: ..., version: ...] was not found` | Plugin marker không tồn tại, plugin repos sai, version sai, group thiếu member | `pluginManagement.repositories`, marker coordinates, Nexus group và log |
-| `Could not resolve plugin artifact ...` | Marker/implementation hoặc dependency plugin không lấy được | Tọa độ artifact trong lỗi, upstream proxy, quyền và TLS |
+| `Plugin [id: ..., version: ...] was not found` | Missing plugin marker, wrong plugin repos, wrong version, group missing member | `pluginManagement.repositories`, marker coordinates, Nexus group and logs |
+| `Could not resolve plugin artifact ...` | Marker, implementation, or plugin dependency unreachable | Artifact coordinates in error, upstream proxy, permissions, TLS |
 | `Could not resolve all files for configuration ':app:runtimeClasspath'` | Project dependency | `dependencyResolutionManagement.repositories`, version, policy, local/Nexus cache |
-| `Build was configured to prefer settings repositories over project repositories ...` | `repositoriesMode` ngăn plugin/project thêm repo | Tìm nơi thêm repo; đưa nguồn cần thiết vào settings theo chính sách |
-| `Could not GET ... 401 Unauthorized` | Client thiếu credential đọc Nexus | Username/password token, quyền đọc, URL endpoint |
-| `403 Forbidden` | Có auth nhưng thiếu privilege hoặc policy/quarantine chặn | Nexus role, content selector, security policy nếu có |
-| `404 Not Found` khi tải plugin marker | Group không chứa marker; upstream chưa publish, negative cache, sai ID | Đường dẫn marker Maven và cache TTL |
-| `PKIX path building failed` | Gradle JVM chưa tin CA của Nexus, hoặc Nexus chưa tin upstream | Kiểm tra certificate chain đúng chiều kết nối |
-| `Could not find group:artifact:version` chỉ trên CI | Config/cache khác laptop; project có repo khác | So sánh settings, Gradle wrapper, env và Nexus access logs |
-| `Received status code 502/503` | Nexus/reverse proxy hoặc upstream unavailable | Proxy, DNS, TLS, log và tình trạng blob/database |
-| Publish báo `403` trong khi dependency tải được | Credential publish/hosted privilege | `publishing.repositories`, quyền upload, version/redeploy policy |
-| Plugin core `java-library` chạy nhưng plugin `com.acme.quality` lỗi | Core plugin không cần external repo | Marker/implementation, không suy ra Gradle plugin source đã đúng |
+| `Build was configured to prefer settings repositories over project repositories ...` | `repositoriesMode` prevented plugin/project from adding repo | Find where repo is added; move needed source to settings per policy |
+| `Could not GET ... 401 Unauthorized` | Client missing Nexus read credentials | Username/password token, read privilege, endpoint URL |
+| `403 Forbidden` | Authenticated, but lacks privilege or blocked by policy/quarantine | Nexus role, content selector, security policy if enabled |
+| `404 Not Found` fetching plugin marker | Group lacks marker; unpublished upstream, negative cache, wrong ID | Maven marker path and cache TTLs |
+| `PKIX path building failed` | Gradle JVM does not trust Nexus CA, or Nexus does not trust upstream | Verify certificate chain in the direction of the failing connection |
+| `Could not find group:artifact:version` only on CI | Different config/cache than laptop; project repo override | Compare settings, Gradle wrapper, env, and Nexus access logs |
+| `Received status code 502/503` | Nexus, reverse proxy, or upstream unavailable | Proxy, DNS, TLS, logs, and blob/database health |
+| Publish gets `403` while dependencies download | Publish credentials or hosted privilege | `publishing.repositories`, upload rights, version/redeploy policy |
+| Core plugin `java-library` works while `com.acme.quality` fails | Core plugins need no external repo | Marker/implementation; do not infer Gradle plugin source works |
 
-### 12.2. Quy trình khoanh vùng
+### 12.2. Isolation Workflow
 
-1. **Chụp thông tin build:** `./gradlew --version`, settings/build script, commit, runner image, Java version và phần lỗi có tọa độ.
-2. **Phân loại lỗi:** plugin, project dependency, legacy buildscript, publishing, TLS hay Nexus service.
-3. **Xem URL repository có hiệu lực:** `pluginManagement`/`dependencyResolutionManagement`/buildscript/publishing. Kiểm tra config nào thật sự được áp dụng.
-4. **Thử từ runner có cache độc lập:** tránh laptop chạy được chỉ vì artifact đã có trong local cache.
-5. **Đọc Nexus log/access:** request đã đến group nào, status 401/403/404/5xx, upstream proxy có sẵn không?
-6. **Kiểm tra marker và implementation:** Với plugin ID/version, tìm marker POM, implementation và transitive dependencies.
-7. **Kiểm tra policy:** `repositoriesMode`, group members, routing, snapshot/release, auth, TLS, content filter và kiểm định bảo mật.
-8. **Sửa đúng tầng rồi xác minh:** Giảm thay đổi và chạy lại build; ghi lại kết quả trên cùng runner/profile.
+1. **Capture build context:** `./gradlew --version`, settings/build scripts, commit, runner image, Java version, and error lines with coordinates.
+2. **Classify the failure:** plugin, project dependency, legacy buildscript, publishing, TLS, or Nexus service.
+3. **Check effective repository URLs:** `pluginManagement` / `dependencyResolutionManagement` / buildscript / publishing. Confirm which config actually took effect.
+4. **Reproduce on a runner with an isolated cache:** avoid false positives from artifacts cached on a laptop.
+5. **Inspect Nexus logs/access logs:** which group received the request, HTTP 401/403/404/5xx status, upstream proxy availability.
+6. **Verify marker and implementation:** for plugin ID/version, inspect the marker POM, implementation, and transitive dependencies.
+7. **Check policies:** `repositoriesMode`, group members, routing, snapshot/release, auth, TLS, content filters, and security gates.
+8. **Fix at the right layer and verify:** minimize changes, re-run on the same runner/profile, and record results.
 
-### 12.3. Lệnh thực hành chỉ đọc/diagnostic
+### 12.3. Read-Only / Diagnostic Commands
 
 ```bash
-# Linux/macOS; trên Windows dùng gradlew.bat.
+# Linux/macOS; on Windows use gradlew.bat.
 ./gradlew --version
 
-# Chạy task nhẹ để kiểm tra configuration và plugin resolution.
+# Run a lightweight task to verify configuration and plugin resolution.
 ./gradlew help --info --stacktrace
 
-# Chỉ dependency graph của configuration có thật trong project Java.
+# Display dependency graph for an actual Java project configuration.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 
-# Truy nguyên phiên bản của một dependency.
+# Trace how a dependency version was selected.
 ./gradlew :app:dependencyInsight \
   --dependency jackson-databind \
   --configuration runtimeClasspath
 
-# Kiểm tra lại metadata/artifact từ repository được cấu hình.
+# Re-check metadata/artifacts from configured repositories.
 ./gradlew help --refresh-dependencies --info
 ```
 
-`dependencyInsight` là công cụ cho **project dependency configurations**, không phải cách tra đầy đủ marker resolution của Plugins DSL. Với plugin, xem lỗi marker/implementation trong log, cấu hình plugin repositories và request Nexus.
+`dependencyInsight` inspects **project dependency configurations**, not Plugins DSL marker resolution. For plugins, examine marker/implementation errors in logs, plugin repository settings, and Nexus requests.
 
-**Bảo vệ secret:** các dòng `--info`/`--debug`, build scan, CI logs hoặc output HTTP có thể bộc lộ URL nội bộ và metadata nhạy cảm. Trước khi chia sẻ, loại bỏ thông tin đăng nhập, token, thông tin dự án nội bộ. Không đưa mật khẩu trực tiếp vào `settings.gradle` hoặc `gradle.properties` có commit.
+**Protect secrets:** `--info`/`--debug` output, build scans, CI logs, and HTTP traces can expose internal URLs and sensitive metadata. Redact credentials, tokens, and internal project details before sharing. Never put passwords directly in `settings.gradle` or committed `gradle.properties`.
 
-## 13. Bài thực hành: cấu hình hai nhóm Nexus và quan sát sự khác biệt
+## 13. Lab: Configuring Two Nexus Groups and Observing the Difference
 
-### Điều kiện
+### Prerequisites
 
-- Nexus Repository 3 ở môi trường lab, có quyền tạo Maven proxy/group/hosted.
-- Gradle Wrapper trong project demo và runner có Java tương thích với Gradle/plugin được chọn.
-- Nexus có outbound tới Maven Central và Gradle Plugin Portal; máy client truy cập Nexus bằng HTTPS.
-- Có thể xem request/access log hoặc ít nhất log Gradle tương ứng.
-- Các URL `nexus.example.internal` chỉ là placeholder. Không chạy lab gây invalidate chung trong production.
+- Lab Nexus Repository 3 instance with permissions to create Maven proxy/group/hosted repos.
+- Demo project with Gradle Wrapper and a Java version compatible with the selected Gradle/plugin versions.
+- Nexus has outbound connectivity to Maven Central and the Gradle Plugin Portal; clients connect to Nexus over HTTPS.
+- Access to Nexus request/access logs, or at minimum corresponding Gradle logs.
+- `nexus.example.internal` URLs are placeholders. Do not run labs that invalidate shared production caches.
 
-### Phần A — Chuẩn bị repository
+### Part A — Prepare Repositories
 
-Tạo hoặc xác minh:
+Create or verify:
 
 1. `maven-central-proxy` → remote `https://repo.maven.apache.org/maven2/`.
-2. `gradle-portal-proxy` → remote `https://plugins.gradle.org/m2/`; đảm bảo network tới hostname redirect cần thiết.
-3. `gradle-internal-hosted` → chứa plugin marker/implementation nội bộ nếu có.
-4. `gradle-plugins` group → các member cần cho marker/implementation/transitive dependencies.
-5. `maven-public` group → Maven hosted nội bộ và Maven Central proxy.
+2. `gradle-portal-proxy` → remote `https://plugins.gradle.org/m2/`; ensure network access to redirect hostnames.
+3. `gradle-internal-hosted` → holds internal plugin markers/implementations if used.
+4. `gradle-plugins` group → members needed for markers, implementations, and transitive dependencies.
+5. `maven-public` group → internal Maven hosted repos and Maven Central proxy.
 
-Ghi chú thứ tự thành viên, quyền read, quota/cache và phiên bản snapshot/release. Test với plugin/dep có thật; nếu có Repository Firewall hoặc policy chặn, kiểm tra trạng thái theo sản phẩm/edition.
+Note member ordering, read permissions, quotas/caching, and snapshot/release policies. Test with real plugins/dependencies; if Repository Firewall or blocking policies are enabled, verify status per your product edition.
 
-### Phần B — Cấu hình Gradle hai luồng
+### Part B — Configure Two-Flow Gradle Setup
 
-Tạo `settings.gradle.kts` theo phần 5.1; nếu không có plugin nội bộ, dùng plugin công cộng hợp lệ đã biết marker của version bạn chọn. Trong `build.gradle.kts` khai báo:
+Create `settings.gradle.kts` following Section 5.1; if no internal plugin is available, use a valid public plugin whose marker exists for the chosen version. In `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -737,125 +737,125 @@ dependencies {
 }
 ```
 
-Spotless là ví dụ plugin bên ngoài; version phải được lab xác minh là còn tương thích Gradle/JDK và có thể lấy qua Nexus. Chỉ dùng test mà không bắt buộc thực thi task đặc thù của plugin khi đang kiểm tra resolve.
+Spotless is an external plugin example; confirm in your lab that the chosen version is compatible with your Gradle/JDK and resolvable through Nexus. You only need to run build/resolution verification without necessarily executing plugin-specific formatting tasks.
 
-### Phần C — Cố ý cấu hình thiếu một block
+### Part C — Intentionally Omit One Block
 
-1. Giữ `dependencyResolutionManagement` trỏ `maven-public` nhưng bỏ `pluginManagement.repositories`.
-2. Chạy với local Gradle user home riêng và `--info`; ghi nhận plugin tìm ở đâu. Nếu runner được phép Internet, build có thể vẫn thành công do default Portal, nhưng **request có thể đi thẳng ra Internet**.
-3. Khôi phục `pluginManagement.repositories` trỏ `gradle-plugins`, chạy lại với cache riêng và kiểm tra plugin request qua Nexus.
-4. Tạo một project dependency ở Maven Central; đảm bảo dependency đi qua `maven-public` chứ không bị ảnh hưởng bởi thay đổi `pluginManagement`.
+1. Keep `dependencyResolutionManagement` pointing to `maven-public`, but remove `pluginManagement.repositories`.
+2. Run with a dedicated local Gradle user home and `--info`; record where the plugin is searched. If the runner allows Internet access, the build may still succeed via the default Portal, **meaning requests went straight to the Internet**.
+3. Restore `pluginManagement.repositories` pointing to `gradle-plugins`, re-run with a clean cache, and verify plugin requests pass through Nexus.
+4. Add a Maven Central project dependency; verify it goes through `maven-public` unaffected by changes in `pluginManagement`.
 
-Để tách cache trên Linux/macOS, dùng biến môi trường `GRADLE_USER_HOME` trỏ đến thư mục test có quyền ghi; không cần xóa cache người dùng thật. Ví dụ:
+To isolate the cache on Linux/macOS, point `GRADLE_USER_HOME` to a writable test directory without deleting your real user cache. For example:
 
 ```bash
 GRADLE_USER_HOME=/tmp/gradle-nexus-lab ./gradlew help --info
 ```
 
-Một lần chạy `help` có thể giải quyết plugins, nhưng chưa chắc resolve toàn bộ `implementation`. Muốn kiểm tra project dependencies, chạy task phù hợp như `:app:compileJava` hoặc `:app:dependencies --configuration runtimeClasspath`.
+Running `help` can trigger plugin resolution, though it may not resolve every `implementation` dependency. To verify project dependencies, run a suitable task such as `:app:compileJava` or `:app:dependencies --configuration runtimeClasspath`.
 
-### Phần D — Kiểm thử repositoriesMode
+### Part D — Test repositoriesMode
 
-Đặt `FAIL_ON_PROJECT_REPOS` trong settings. Sau đó thử thêm `repositories { mavenCentral() }` vào `build.gradle.kts` của project lab. Build cần thất bại ở configuration. Xóa block repo sai, chỉ giữ Nexus trong settings và chạy lại. Ghi rõ:
+Set `FAIL_ON_PROJECT_REPOS` in settings. Then temporarily add `repositories { mavenCentral() }` to the lab project's `build.gradle.kts`. The build must fail during configuration. Remove the invalid repo block, keep only Nexus in settings, and re-run. Document:
 
-- `PREFER_PROJECT` khiến project có thể dùng repository riêng.
-- `PREFER_SETTINGS` bỏ qua project repo và cảnh báo.
-- `FAIL_ON_PROJECT_REPOS` từ chối project repo mới.
+- `PREFER_PROJECT` lets a project use its own repositories.
+- `PREFER_SETTINGS` ignores project repositories with a warning.
+- `FAIL_ON_PROJECT_REPOS` rejects added project repositories.
 
-### Phần E — Kiểm tra plugin marker nội bộ
+### Part E — Inspect an Internal Plugin Marker
 
-Nếu lab có plugin `com.acme.quality:1.2.0`:
+If the lab has plugin `com.acme.quality:1.2.0`:
 
-- Tìm marker `com.acme.quality:com.acme.quality.gradle.plugin:1.2.0` trong hosted/group.
-- Tìm implementation được marker tham chiếu.
-- Thử thiếu marker để quan sát lỗi `Plugin ... was not found`; có thể tạo một bản demo cô lập, **không xóa marker khỏi repository đang phục vụ team khác**.
-- Thêm `resolutionStrategy.eachPlugin.useModule` trên project thử nghiệm nếu cần đánh giá trường hợp không publish marker.
-- Ghi lại điểm khác biệt giữa lỗi marker và lỗi dependency ứng dụng.
+- Locate marker `com.acme.quality:com.acme.quality.gradle.plugin:1.2.0` in hosted/group.
+- Locate the implementation referenced by the marker.
+- Test a missing marker scenario to observe `Plugin ... was not found`; use an isolated demo repo and **never delete markers from repositories serving other teams**.
+- Add `resolutionStrategy.eachPlugin.useModule` on a test project if evaluating marker-less plugins.
+- Record the difference between marker errors and application dependency errors.
 
-### Phiếu kết quả
+### Verification Sheet
 
-| Trường hợp | Nguồn plugin thực tế | Nguồn dependency thực tế | Kết quả | Bài học |
+| Case | Actual Plugin Source | Actual Dependency Source | Result | Lesson |
 | --- | --- | --- | --- | --- |
-| Chỉ có `dependencyResolutionManagement` | Ghi từ Gradle/Nexus log | Ghi từ log | ... | Plugin có luồng riêng |
-| Đủ cả hai block tới Nexus | `gradle-plugins` | `maven-public` | ... | Hai endpoint đều được kiểm soát |
-| `PREFER_PROJECT` + project `mavenCentral()` | `gradle-plugins` | Có thể dùng repo project | ... | Chế độ mặc định cho phép override |
-| `FAIL_ON_PROJECT_REPOS` + project `mavenCentral()` | ... | Dừng tại config | ... | Chính sách phát hiện repo ngoài |
-| Plugin thiếu marker trong lab | Plugin group nhưng không có marker | Có thể vẫn bình thường | ... | Marker khác implementation |
-| Chỉ dùng `--offline` với cache sạch | Không truy cập Nexus | Không truy cập Nexus | ... | Offline kiểm tra local cache |
+| Only `dependencyResolutionManagement` | Record from Gradle/Nexus logs | Record from logs | ... | Plugins use a separate flow |
+| Both blocks pointing to Nexus | `gradle-plugins` | `maven-public` | ... | Both endpoints governed |
+| `PREFER_PROJECT` + project `mavenCentral()` | `gradle-plugins` | Can use project repo | ... | Default mode allows overrides |
+| `FAIL_ON_PROJECT_REPOS` + project `mavenCentral()` | ... | Fails at config | ... | Policy catches unapproved repos |
+| Plugin missing marker in lab | Plugin group, no marker | Can still succeed | ... | Marker differs from implementation |
+| Only `--offline` with clean cache | No Nexus access | No Nexus access | ... | Offline tests local cache only |
 
-## 14. Các tình huống CI/CD thường gặp
+## 14. Common CI/CD Scenarios
 
-### 14.1. Dependency chạy tốt, plugin lỗi `Plugin ... was not found`
+### 14.1. Dependencies Succeed, Plugin Fails with `Plugin ... was not found`
 
-**Bối cảnh:** Jenkins dùng Nexus `maven-public` trong `dependencyResolutionManagement`. Pipeline thử áp `com.acme.quality` nhưng báo không tìm thấy marker. Developer chạy được ở máy cá nhân.
+**Context:** Jenkins uses Nexus `maven-public` in `dependencyResolutionManagement`. The pipeline tries to apply `com.acme.quality` and fails to find the marker, while a developer's laptop works.
 
-**Phân tích:** developer có thể đã cache plugin hoặc còn truy cập Gradle Plugin Portal. Trên CI, `pluginManagement` chưa được cấu hình hoặc trỏ tới group chỉ chứa Maven Central/hosted không có marker. Cần kiểm tra marker, implementation, plugin group và token read; không chỉnh `implementation("...")` để sửa luồng plugin.
+**Analysis:** the developer may have the plugin cached or direct access to the Gradle Plugin Portal. On CI, `pluginManagement` is unconfigured or points to a group containing only Maven Central/hosted without markers. Inspect the marker, implementation, plugin group, and read token; do not edit `implementation("...")` to fix plugin resolution.
 
-### 14.2. Plugin resolve được, Jackson vẫn tải trực tiếp Maven Central
+### 14.2. Plugin Resolves, Jackson Still Downloads Directly from Maven Central
 
-**Bối cảnh:** settings khai báo `pluginManagement` trỏ tới Nexus, còn project `build.gradle.kts` có `repositories { mavenCentral() }`. Build thành công nhưng traffic không đi qua Nexus.
+**Context:** settings configures `pluginManagement` pointing to Nexus, while `build.gradle.kts` contains `repositories { mavenCentral() }`. The build passes, yet dependency traffic bypasses Nexus.
 
-**Phân tích:** plugin management chỉ điều khiển plugin repositories. Cần thêm `dependencyResolutionManagement.repositories` và chọn `repositoriesMode` theo chính sách. Với `FAIL_ON_PROJECT_REPOS`, Gradle sẽ phát hiện project tự thêm Maven Central.
+**Analysis:** plugin management only controls plugin repositories. Add `dependencyResolutionManagement.repositories` and enforce an appropriate `repositoriesMode`. With `FAIL_ON_PROJECT_REPOS`, Gradle catches the project adding Maven Central.
 
-### 14.3. Nexus group có JAR plugin nhưng vẫn báo thiếu marker
+### 14.3. Nexus Group Has the Plugin JAR, Yet Reports Missing Marker
 
-**Bối cảnh:** team upload `com.acme.build:quality-gradle-plugin:1.2.0` vào hosted. `plugins { id("com.acme.quality") version "1.2.0" }` không tìm được.
+**Context:** the team uploaded `com.acme.build:quality-gradle-plugin:1.2.0` to a hosted repo. `plugins { id("com.acme.quality") version "1.2.0" }` fails to find it.
 
-**Phân tích:** plugin DSL thường cần **plugin marker**. Publish marker bằng plugin publishing đúng cấu hình hoặc dùng `resolutionStrategy.eachPlugin.useModule`. Cũng kiểm tra JAR có plugin descriptor hợp lệ và những dependency implementation có thể tải qua plugin group.
+**Analysis:** the Plugins DSL typically expects a **plugin marker**. Publish the marker via proper plugin publishing configuration or use `resolutionStrategy.eachPlugin.useModule`. Also verify the JAR contains a valid plugin descriptor and that implementation dependencies are resolvable via the plugin group.
 
-### 14.4. `FAIL_ON_PROJECT_REPOS` khiến plugin bên thứ ba phá build
+### 14.4. `FAIL_ON_PROJECT_REPOS` Causes a Third-Party Plugin to Break the Build
 
-**Bối cảnh:** Đội bảo mật bật strict mode. Một plugin phân tích mã nguồn tự thêm Maven repository vào project, khiến build lỗi dù Nexus đã hoạt động.
+**Context:** the security team enabled strict mode. A code analysis plugin automatically injects a Maven repository into the project, failing the build even though Nexus is healthy.
 
-**Phân tích:** đây là hành vi phát hiện repository ngoài theo thiết kế. Tìm plugin đang thêm repo, cấu hình plugin để không tự thêm, chuyển nguồn cần thiết vào settings hoặc cân nhắc giải pháp thay thế. Không làm yếu kiểm soát của toàn tổ chức chỉ vì một plugin không tương thích.
+**Analysis:** this is policy enforcement detecting an external repository as designed. Identify which plugin adds the repo, configure it not to do so, add required sources to settings, or consider an alternative. Never weaken organization-wide controls for a single incompatible plugin.
 
-### 14.5. Publish không được dù download qua Nexus thành công
+### 14.5. Publish Fails Despite Successful Downloads Through Nexus
 
-**Bối cảnh:** Gradle đã resolve plugin và dependency qua Nexus group, nhưng `./gradlew publish` trả `401` tại hosted repository.
+**Context:** Gradle resolved plugins and dependencies through a Nexus group, yet `./gradlew publish` returns `401` on the hosted repository.
 
-**Phân tích:** luồng upload dùng `publishing.repositories` và credential publish riêng, có thể thiếu quyền hoặc bị chính sách version/redeploy chặn. Kiểm tra hosted URL, role và repository policy. Thay `pluginManagement.repositories` không giải quyết lỗi upload.
+**Analysis:** uploads use `publishing.repositories` and separate publish credentials, which may lack permissions or hit version/redeploy policies. Check the hosted URL, role, and repository policy. Changing `pluginManagement.repositories` will not fix upload errors.
 
-### 14.6. Gradle cache khiến kiểm thử sai
+### 14.6. Gradle Cache Causes False Confidence in Testing
 
-**Bối cảnh:** Trên laptop đã download plugin, build `--offline` thành công; nhóm kết luận Nexus proxy sẽ hoạt động khi mất Internet.
+**Context:** a plugin was previously downloaded on a laptop, `--offline` passed, and the team concluded Nexus proxy will survive an Internet outage.
 
-**Phân tích:** `--offline` chỉ dùng cache của Gradle local. Cần thử bằng runner mới kết nối Nexus trong điều kiện upstream mất mạng được kiểm soát, với plugin/dependency **đã cache ở Nexus** và một artifact chưa cache; xác minh hành vi Nexus proxy riêng.
+**Analysis:** `--offline` only reads Gradle's local cache. Test with a fresh runner against Nexus under controlled upstream outage conditions, comparing an artifact **already cached in Nexus** against an uncached artifact to verify Nexus proxy behavior accurately.
 
-## 15. Checklist trước khi đưa Gradle vào pipeline dùng Nexus
+## 15. Pre-Production Checklist for Gradle + Nexus Pipelines
 
-- [ ] Tổ chức đã phân biệt **plugin repository**, **project dependency repository**, **legacy buildscript repository** và **publishing repository**.
-- [ ] `pluginManagement` là block đầu tiên trong `settings.gradle(.kts)`, có URL Nexus group chứa plugin marker và implementation.
-- [ ] Nexus Maven proxy trỏ đúng `https://plugins.gradle.org/m2/`, đáp ứng redirect/network và có Maven Central proxy nếu plugin cần.
-- [ ] `dependencyResolutionManagement` trỏ Nexus Maven group chứa thư viện ứng dụng và nội bộ.
-- [ ] `repositoriesMode` được chọn rõ ràng; chính sách production ưu tiên kiểm tra tính tương thích với `FAIL_ON_PROJECT_REPOS`.
-- [ ] Không còn project repository công cộng ngoài chính sách; legacy `buildscript` và included builds đã được kiểm kê riêng.
-- [ ] Plugin alias từ version catalog vẫn resolve theo `pluginManagement.repositories`.
-- [ ] Plugin nội bộ có marker POM và implementation hợp lệ hoặc một resolution rule có chủ đích.
-- [ ] Build/publishing plugin core được hiểu đúng; `publishing.repositories` trỏ hosted với quyền upload tối thiểu.
-- [ ] Read credentials và publish credentials tách biệt, lấy từ secret manager, không hardcode vào Git.
-- [ ] TLS, role/privilege, remote proxy và group member order được xác minh từ runner CI.
-- [ ] Đã pin plugin/dependency versions cần thiết, có review nguồn, dependency verification/SCA khi áp dụng.
-- [ ] Đã thử với local Gradle cache cô lập, có log Nexus xác nhận request không đi trực tiếp ra Internet trái chính sách.
-- [ ] Có quy trình kiểm tra plugin marker, negative cache, Gradle cache, Nexus cache và upstream khi xảy ra 404.
-- [ ] Đã định nghĩa retention/backup cho artifact hosted và kiểm tra khả năng tải lại bản build phát hành để rollback.
+- [ ] The organization distinguishes **plugin repositories**, **project dependency repositories**, **legacy buildscript repositories**, and **publishing repositories**.
+- [ ] `pluginManagement` is the first block in `settings.gradle(.kts)`, pointing to a Nexus group containing plugin markers and implementations.
+- [ ] Nexus Maven proxy targets `https://plugins.gradle.org/m2/`, supports redirects/network access, and includes a Maven Central proxy if plugins need it.
+- [ ] `dependencyResolutionManagement` points to a Nexus Maven group containing internal and application libraries.
+- [ ] `repositoriesMode` is explicitly set; production policy prioritizes compatibility testing with `FAIL_ON_PROJECT_REPOS`.
+- [ ] No unapproved public project repositories remain; legacy `buildscript` and included builds have been audited separately.
+- [ ] Plugin aliases from version catalogs still resolve via `pluginManagement.repositories`.
+- [ ] Internal plugins have valid marker POMs and implementations, or an intentional resolution rule.
+- [ ] Core build/publishing plugins are understood; `publishing.repositories` points to hosted with least-privilege upload access.
+- [ ] Read credentials and publish credentials are separated, sourced from a secret manager, and never hard-coded in Git.
+- [ ] TLS, roles/privileges, remote proxies, and group member ordering are verified from CI runners.
+- [ ] Necessary plugin/dependency versions are pinned, with source review and dependency verification/SCA where applicable.
+- [ ] Tested against an isolated local Gradle cache, with Nexus logs confirming requests do not bypass policy directly to the Internet.
+- [ ] Runbooks exist to inspect plugin markers, negative caches, Gradle caches, Nexus caches, and upstreams on 404s.
+- [ ] Retention and backups are defined for hosted artifacts, and re-downloading released builds for rollback has been verified.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu với **phiên bản Gradle và Nexus đang sử dụng**, vì cách xử lý repository, tên API và chính sách bảo mật có thể thay đổi theo phiên bản:
+Cross-check against **your running Gradle and Nexus versions**, as repository handling, API names, and security policies may vary by version:
 
-1. [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `pluginManagement`, plugin marker, plugin version, resolution strategy và custom repositories.
-2. [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement`, `repositoriesMode` và hiệu lực của repository từ settings/project.
-3. [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): chính sách strict mode, repository filters và `exclusiveContent`.
-4. [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): phân tách plugin resolution và project dependency repositories.
-5. [Gradle Plugin Portal — Mirroring the Plugin Portal](https://plugins.gradle.org/docs/mirroring): endpoint `https://plugins.gradle.org/m2/`, redirect và nguồn Maven Central cho plugin dependencies.
-6. [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): quản lý alias/version thư viện và plugin.
-7. [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `publishing.repositories` và Maven publications.
-8. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): tạo Nexus Maven hosted, proxy, group và kết nối Maven-compatible build clients.
+1. [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `pluginManagement`, plugin markers, plugin versions, resolution strategy, and custom repositories.
+2. [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement`, `repositoriesMode`, and settings vs. project repository precedence.
+3. [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): strict mode policies, repository filters, and `exclusiveContent`.
+4. [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): separating plugin resolution from project dependency repositories.
+5. [Gradle Plugin Portal — Mirroring the Plugin Portal](https://plugins.gradle.org/docs/mirroring): `https://plugins.gradle.org/m2/` endpoint, redirects, and Maven Central for plugin dependencies.
+6. [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): managing library and plugin aliases/versions.
+7. [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `publishing.repositories` and Maven publications.
+8. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): creating Nexus Maven hosted, proxy, and group repos and connecting Maven-compatible build clients.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**`pluginManagement`** trả lời: *Plugin được tìm ở đâu, yêu cầu plugin ID/version được xử lý như thế nào?*
+**`pluginManagement`** answers: *Where are plugins found, and how are plugin ID/version requests resolved?*
 
-**`dependencyResolutionManagement`** trả lời: *Project dependency được tải từ đâu, và project có được tự khai báo repository riêng không?*
+**`dependencyResolutionManagement`** answers: *Where are project dependencies downloaded from, and may projects declare their own repositories?*
 
-Cả hai có thể cùng trỏ đến Nexus Maven group nhưng **không thay thế nhau**. Khi Nexus phục vụ CI/CD, phải kiểm soát cả plugin marker/implementation, thư viện ứng dụng, đường publish hosted và các cơ chế cache. Nếu biết chính xác bước nào đang resolve artifact nào, bạn sẽ sửa lỗi đúng cấu hình và xây dựng pipeline có khả năng tái lập, kiểm toán và rollback tốt hơn.
+Both may point to Nexus Maven groups, yet **they do not replace each other**. When Nexus backs CI/CD, you must govern plugin markers/implementations, application libraries, hosted publishing paths, and caching layers. Knowing exactly which phase resolves which artifact lets you fix configuration at the right layer and build pipelines with strong reproducibility, auditability, and rollback readiness.

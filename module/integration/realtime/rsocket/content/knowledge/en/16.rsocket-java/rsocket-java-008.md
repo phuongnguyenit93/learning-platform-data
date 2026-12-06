@@ -1,41 +1,41 @@
-# Cung cấp responder phía mở kết nối để nhận yêu cầu ngược
+# Providing a Connection-Initiator Responder to Receive Reverse Requests
 
-RSocket là giao thức hai chiều. Client thường là bên chủ động mở kết nối và gửi request tới server, nhưng sau khi phiên RSocket được thiết lập, server cũng có thể gửi request ngược lại client trên cùng kết nối. Muốn nhận các request đó, client phải cung cấp một responder ngay trong quá trình tạo kết nối.
+RSocket is a bidirectional protocol. The client is usually the party that actively opens the connection and sends requests to the server, but once the RSocket session is established, the server can also send requests back to the client over the same connection. To receive those requests, the client must provide a responder during connection creation.
 
-Với RSocket Java, điểm cấu hình quan trọng là phương thức acceptor trên RSocketConnector. Acceptor trả về một đối tượng RSocket hoặc AbstractRSocket để xử lý các tương tác do peer khởi tạo. Ở phía server, SocketAcceptor cũng nhận một RSocket đại diện cho khả năng gửi request tới client. Hai thành phần này tạo nên hai chiều requester/responder của cùng một phiên.
+With RSocket Java, the key configuration point is the acceptor method on RSocketConnector. The acceptor returns an RSocket or AbstractRSocket object to handle peer-initiated interactions. On the server side, SocketAcceptor also receives an RSocket representing the ability to send requests to the client. These two components form the bidirectional requester/responder pair of the same session.
 
-## 1. Hiểu đúng vai trò hai phía
+## 1. Understanding Both Sides' Roles Correctly
 
-Tên gọi client và server mô tả cách kết nối được thiết lập và nơi dịch vụ thường lắng nghe. Chúng không giới hạn chiều khởi tạo request sau khi kết nối RSocket đã sẵn sàng.
+The terms client and server describe how the connection is established and where the service normally listens. They do not restrict request initiation direction once the RSocket connection is ready.
 
-- Client mở TCP hoặc WebSocket tới server, gửi SETUP và thường dùng RSocket mà connector trả về để gọi các route phía server.
-- Client đồng thời cung cấp responder qua RSocketConnector.acceptor(...). Responder này nhận request do server chủ động gửi tới client.
-- Server cung cấp responder qua SocketAcceptor để nhận request từ client.
-- Trong SocketAcceptor phía server, tham số sendingSocket cho phép server gửi request ngược lại client.
+- The client opens TCP or WebSocket to the server, sends SETUP, and typically uses the RSocket returned by the connector to invoke server-side routes.
+- Simultaneously, the client provides a responder via RSocketConnector.acceptor(...). This responder receives requests proactively sent by the server to the client.
+- The server provides a responder via SocketAcceptor to receive requests from the client.
+- Inside the server-side SocketAcceptor, the sendingSocket parameter allows the server to send reverse requests back to the client.
 
 ~~~mermaid
 flowchart LR
     subgraph Client
-        CR[Requester tới server]
-        CP[Responder của client]
+        CR[Requester to server]
+        CP[Client responder]
     end
     subgraph Server
-        SR[Responder của server]
-        SP[Requester tới client]
+        SR[Server responder]
+        SP[Requester to client]
     end
-    CR -->|Request do client khởi tạo| SR
+    CR -->|Client-initiated request| SR
     SR -->|Response| CR
-    SP -->|Request ngược do server khởi tạo| CP
+    SP -->|Server-initiated reverse request| CP
     CP -->|Response| SP
 ~~~
 
-Do đó, một kết nối RSocket có hai hướng request độc lập. Mỗi hướng có stream ID và vòng đời tương tác riêng. Client không cần mở thêm một kết nối TCP thứ hai chỉ để nhận request từ server.
+Consequently, an RSocket connection has two independent request directions. Each direction has its own stream IDs and interaction lifecycle. The client does not need to open a second TCP connection just to receive requests from the server.
 
-## 2. RSocketConnector.acceptor(...) ở phía client
+## 2. RSocketConnector.acceptor(...) on the Client Side
 
-RSocketConnector là thành phần tạo kết nối RSocket phía client trong RSocket Java. Phương thức connect(...) mở transport và thiết lập phiên. Phương thức acceptor(...) đăng ký responder cục bộ mà peer có thể gọi sau khi phiên sẵn sàng.
+RSocketConnector is the component that creates client-side RSocket connections in RSocket Java. The connect(...) method opens the transport and establishes the session. The acceptor(...) method registers a local responder that the peer can call once the session is ready.
 
-Ví dụ client cung cấp responder xử lý một request-response từ server:
+Example of a client providing a responder that handles a request-response from the server:
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -69,20 +69,20 @@ RSocket clientRequester = RSocketConnector.create()
     .block();
 ~~~
 
-Đoạn code có hai vai trò khác nhau:
+The code serves two distinct roles:
 
-- Giá trị trả về từ connect(...) là RSocket requester mà client dùng để gửi request tới server.
-- AbstractRSocket được trả về từ acceptor(...) là responder của client, xử lý request do server gửi ngược lại.
+- The return value from connect(...) is the RSocket requester that the client uses to send requests to the server.
+- The AbstractRSocket returned from acceptor(...) is the client's responder, handling reverse requests sent by the server.
 
-Tham số setup cung cấp thông tin phiên mà server gửi trong quá trình SETUP. Tham số sendingSocket trong callback phía client là requester để client gửi request tới server trong lúc thiết lập responder. Nếu ví dụ không cần khởi tạo request ngược ngay lúc kết nối, có thể không sử dụng tham số này.
+The setup parameter provides session information sent by the server during SETUP. The sendingSocket parameter inside the client-side callback is the requester for the client to send requests to the server while setting up the responder. If the example does not need to initiate requests immediately upon connecting, this parameter can go unused.
 
-Acceptor được gọi trong quá trình thiết lập kết nối để cung cấp responder cho phiên đó. Server chỉ nên gửi request ngược sau khi quá trình setup hoàn tất và phiên đã sẵn sàng; phía client có thể chờ publisher connect(...) phát ra RSocket trước khi sử dụng requester trả về.
+The acceptor is invoked during connection establishment to supply the responder for that session. The server should only send reverse requests after setup completes and the session is ready; the client side can wait for the connect(...) publisher to emit the RSocket before using the returned requester.
 
-Không nhầm acceptor(...) với SocketAcceptor phía server. Cả hai đều cung cấp responder, nhưng chúng được cấu hình ở hai phía khác nhau của kết nối.
+Do not confuse acceptor(...) with the server-side SocketAcceptor. Both provide responders, but they are configured on opposite sides of the connection.
 
-## 3. Server gửi request ngược lại client
+## 3. Server Sending Reverse Requests Back to the Client
 
-Ở phía server, SocketAcceptor nhận hai đối số: thông tin SETUP và một RSocket có thể dùng để gửi request tới peer. Server trả về AbstractRSocket để xử lý request do client khởi tạo, đồng thời có thể lưu requester tới client để dùng khi cần gọi ngược.
+On the server side, SocketAcceptor receives two arguments: the SETUP information and an RSocket that can be used to send requests to the peer. The server returns an AbstractRSocket to handle client-initiated requests, while optionally saving the client-facing requester for calling back when needed.
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -94,7 +94,7 @@ import io.rsocket.util.DefaultPayload;
 import reactor.core.publisher.Mono;
 
 RSocketServer.create((setup, sendingSocket) -> {
-    // Đăng ký requester riêng của kết nối này để service có thể gọi client.
+    // Register this connection's dedicated requester so services can call the client.
     clientPeerRegistry.register(sendingSocket);
 
     return Mono.just(new AbstractRSocket() {
@@ -111,9 +111,9 @@ RSocketServer.create((setup, sendingSocket) -> {
 .block();
 ~~~
 
-clientPeerRegistry là thành phần quản lý kết nối do ứng dụng định nghĩa. Mỗi kết nối cần một requester riêng; không dùng chung một RSocket của client này để gửi request tới client khác. Khi phiên đóng, cần xóa requester tương ứng khỏi registry để tránh giữ tham chiếu tới kết nối đã hết hiệu lực.
+clientPeerRegistry is an application-defined connection management component. Each connection needs its own requester; do not reuse one client's RSocket to send requests to another client. When a session closes, remove the corresponding requester from the registry to avoid holding references to expired connections.
 
-Khi một sự kiện nghiệp vụ cần hỏi client, service lấy requester của đúng kết nối rồi gọi requestResponse(...):
+When a business event needs to query the client, the service retrieves the requester for the right connection and calls requestResponse(...):
 
 ~~~java
 import io.rsocket.Payload;
@@ -128,29 +128,29 @@ Mono<String> askClientForStatus(RSocket clientRequester) {
 }
 ~~~
 
-Request này đi tới phương thức requestResponse(...) trong AbstractRSocket mà client đã đăng ký ở phần trước. Response quay lại server dưới dạng Payload và được chuyển thành String trong pipeline reactive.
+This request goes to the requestResponse(...) method in the AbstractRSocket registered by the client earlier. The response returns to the server as a Payload and is converted to a String inside the reactive pipeline.
 
-Trong ứng dụng thực tế, không nên gọi subscribe() tùy tiện bên trong handler chỉ để kích hoạt request ngược. Hãy trả publisher cho tầng gọi hoặc ghép nó vào pipeline đang xử lý để lỗi, timeout và vòng đời tương tác được quản lý tập trung.
+In real applications, avoid calling subscribe() arbitrarily inside a handler just to trigger a reverse request. Return the publisher to the caller or chain it into the active pipeline so errors, timeouts, and interaction lifecycles are managed centrally.
 
-## 4. Phân biệt hai loại RSocket trong callback
+## 4. Distinguishing the Two Types of RSocket in Callbacks
 
-Các tham số có tên gần giống nhau dễ gây nhầm hướng. Hãy xác định chúng theo nơi callback chạy:
+Parameters with similar names can easily cause directional confusion. Identify them by where the callback runs:
 
-| Vị trí callback | RSocket được truyền vào | Dùng để làm gì? |
+| Callback location | Passed-in RSocket | What is it used for? |
 |---|---|---|
-| Client: RSocketConnector.acceptor(...) | sendingSocket | Client gửi request tới server |
-| Server: RSocketServer.create(SocketAcceptor) | sendingSocket | Server gửi request tới client |
-| Client: RSocketConnector.acceptor(...) trả về | AbstractRSocket | Client nhận request từ server |
-| Server: SocketAcceptor trả về | AbstractRSocket | Server nhận request từ client |
-| Kết quả client connect(...) | RSocket | Client gửi request tới server sau khi kết nối thành công |
+| Client: RSocketConnector.acceptor(...) | sendingSocket | Client sends requests to the server |
+| Server: RSocketServer.create(SocketAcceptor) | sendingSocket | Server sends requests to the client |
+| Client: RSocketConnector.acceptor(...) return value | AbstractRSocket | Client receives requests from the server |
+| Server: SocketAcceptor return value | AbstractRSocket | Server receives requests from the client |
+| Client connect(...) result | RSocket | Client sends requests to the server after connecting successfully |
 
-Tên sendingSocket chỉ hướng gửi từ phía đang chạy callback tới peer. Đối tượng RSocket được trả về từ acceptor là responder cho chiều ngược lại. Cách nhìn này giúp xác định đúng hướng khi đọc API và tránh gọi nhầm phương thức trên đối tượng không đúng vai trò.
+The name sendingSocket indicates the sending direction from the side running the callback to the peer. The RSocket object returned from the acceptor is the responder for the opposite direction. This perspective makes it easy to identify direction when reading APIs and avoid calling methods on an object with the wrong role.
 
-## 5. Nhận nhiều kiểu tương tác từ server
+## 5. Receiving Multiple Interaction Types from the Server
 
-AbstractRSocket cho phép override các phương thức tương ứng với những kiểu tương tác RSocket. Nếu server gửi request-response, client triển khai requestResponse(...). Nếu server gửi request-stream, client triển khai requestStream(...). Tương tự, fire-and-forget và request-channel có phương thức xử lý riêng.
+AbstractRSocket allows overriding methods corresponding to the RSocket interaction models. If the server sends request-response, the client implements requestResponse(...). If the server sends request-stream, the client implements requestStream(...). Similarly, fire-and-forget and request-channel have their own handler methods.
 
-Ví dụ client trả về một luồng dữ liệu khi server yêu cầu:
+Example of a client returning a data stream when requested by the server:
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -179,13 +179,13 @@ AbstractRSocket clientResponder = new AbstractRSocket() {
 };
 ~~~
 
-Ví dụ cho thấy responder có thể xử lý nhiều kiểu tương tác. Trong ứng dụng thật, dữ liệu stream thường đến từ service reactive hoặc event source thay vì Flux.just cố định. Cần bảo đảm publisher tôn trọng cancellation và backpressure; khi server hủy stream, công việc phát dữ liệu ở client nên được dừng nếu có thể.
+The example shows a responder handling multiple interaction types. In real applications, stream data usually comes from a reactive service or event source rather than a fixed Flux.just. Ensure the publisher respects cancellation and backpressure; when the server cancels the stream, data production on the client should stop whenever possible.
 
-Không cần override tất cả phương thức nếu client chỉ hỗ trợ một số lệnh ngược. Hãy chỉ mở các tương tác mà hợp đồng ứng dụng yêu cầu và trả lỗi rõ ràng cho loại request không được hỗ trợ.
+There is no need to override every method if the client only supports a subset of reverse commands. Expose only the interactions required by the application contract and return clear errors for unsupported request types.
 
-## 6. Đóng gói responder thành lớp riêng
+## 6. Encapsulating the Responder in a Dedicated Class
 
-Để tránh đặt toàn bộ logic nghiệp vụ trong callback connect, nên tạo một lớp responder chuyên trách. Lớp này có thể phụ thuộc service, validator và các thành phần cần thiết.
+To avoid putting all business logic inside the connect callback, create a dedicated responder class. This class can depend on services, validators, and necessary components.
 
 ~~~java
 import io.rsocket.AbstractRSocket;
@@ -217,7 +217,7 @@ public final class ClientCommandResponder extends AbstractRSocket {
 }
 ~~~
 
-Sau đó đăng ký lớp responder khi tạo connector:
+Then register the responder class when creating the connector:
 
 ~~~java
 RSocket clientRequester = RSocketConnector.create()
@@ -228,59 +228,59 @@ RSocket clientRequester = RSocketConnector.create()
     .block();
 ~~~
 
-Tách responder thành lớp riêng giúp kiểm thử độc lập, giới hạn các lệnh được phép gọi và dễ thay đổi logic mà không ảnh hưởng cấu hình transport.
+Separating the responder into its own class allows independent testing, restricts permitted commands, and makes logic easy to change without affecting transport configuration.
 
-## 7. Kết hợp responder với Spring
+## 7. Combining the Responder with Spring
 
-RSocketRequester là API thuận tiện của Spring để client gửi request ra ngoài. Nó không tự động biến mọi client thành một endpoint nhận request ngược. Khi cần server gọi ngược client theo mô hình Spring Messaging, client cũng phải cung cấp một SocketAcceptor có khả năng dispatch request tới các phương thức handler.
+RSocketRequester is Spring's convenient API for clients to send outbound requests. It does not automatically turn every client into an endpoint capable of receiving reverse requests. When the server needs to call back to the client using the Spring Messaging model, the client must also provide a SocketAcceptor capable of dispatching requests to handler methods.
 
-Spring RSocket có RSocketMessageHandler để ánh xạ các phương thức @MessageMapping thành responder. Ở phía client, RSocketMessageHandler có thể cung cấp SocketAcceptor thông qua API responder() để tích hợp vào RSocketConnector.acceptor(...), cùng RSocketStrategies tương ứng với codec và metadata mà hai bên thống nhất. Cách khởi tạo handler và đăng ký bean phụ thuộc phiên bản Spring đang dùng; cần kiểm tra API của phiên bản dự án trước khi triển khai.
+Spring RSocket provides RSocketMessageHandler to map `@MessageMapping` methods into a responder. On the client side, RSocketMessageHandler can supply a SocketAcceptor via the responder() API to integrate into RSocketConnector.acceptor(...), along with RSocketStrategies matching the codecs and metadata agreed upon by both sides. How the handler is initialized and beans are registered depends on the Spring version in use; check your project version's API before implementing.
 
-Về mặt kiến trúc, hai chiều có thể được tổ chức như sau:
+Architecturally, the two directions can be organized as follows:
 
-- Client dùng RSocketRequester hoặc RSocket requester thuần để gọi route phía server.
-- Client-side RSocketMessageHandler ánh xạ các request ngược tới controller/handler của client.
-- RSocketConnector nhận SocketAcceptor được tạo từ responder đó.
-- Server giữ requester của từng client trong phạm vi session và gọi route ngược khi cần.
+- The client uses RSocketRequester or a plain RSocket requester to call server-side routes.
+- Client-side RSocketMessageHandler maps reverse requests to client controllers/handlers.
+- RSocketConnector receives the SocketAcceptor created from that responder.
+- The server holds each client's requester within session scope and calls reverse routes when needed.
 
-Nếu ứng dụng chỉ cần một vài lệnh đơn giản, AbstractRSocket có thể ít thành phần hơn. Nếu muốn dùng annotation, message conversion và các cơ chế dispatch của Spring, tích hợp RSocketMessageHandler giúp đồng nhất mô hình lập trình với phía server.
+If the application only needs a few simple commands, AbstractRSocket may involve fewer moving parts. If you want annotations, message conversion, and Spring's dispatch mechanisms, integrating RSocketMessageHandler unifies the programming model with the server side.
 
-## 8. Quản lý vòng đời responder và kết nối
+## 8. Managing Responder and Connection Lifecycles
 
-Responder được đăng ký cho một kết nối cụ thể. Khi client mở nhiều kết nối, mỗi kết nối có thể có một responder và ngữ cảnh riêng. Khi kết nối đóng, requester phía peer cũng không còn dùng được.
+A responder is registered for a specific connection. When a client opens multiple connections, each connection can have its own responder and context. When the connection closes, the peer-side requester is no longer usable either.
 
-Một registry phía server thường cần quản lý:
+A server-side registry typically needs to manage:
 
-- Định danh client đã được xác thực, không chỉ dựa vào giá trị client tự khai báo.
-- RSocket requester gắn với kết nối đó.
-- Thời điểm kết nối được tạo và trạng thái hiện tại.
-- Cơ chế xóa entry khi kết nối đóng hoặc khi client bị thu hồi quyền.
-- Giới hạn số request ngược đồng thời và timeout cho mỗi request.
+- The authenticated client identity, not merely relying on self-declared client values.
+- The RSocket requester bound to that connection.
+- Connection creation timestamp and current state.
+- A mechanism to remove entries when the connection closes or client access is revoked.
+- Limits on concurrent reverse requests and per-request timeouts.
 
-Không giữ requester trong static map vô thời hạn. Nếu không xóa entry khi session đóng, registry sẽ giữ tham chiếu tới object cũ và có thể gây rò rỉ bộ nhớ. Khi client reconnect bằng một session mới, server cần đăng ký requester mới và thay thế hoặc loại bỏ entry cũ theo chính sách của ứng dụng.
+Do not keep requesters in a static map indefinitely. Without removing entries on session close, the registry holds references to stale objects and can cause memory leaks. When a client reconnects with a new session, the server must register the new requester and replace or evict the old entry according to application policy.
 
-Request ngược cũng cần timeout. Nếu client mất kết nối hoặc responder không phát response, server không nên chờ vô hạn. Hãy áp dụng timeout, ghi nhận lỗi và quyết định có gửi lại hay không theo tính chất của lệnh.
+Reverse requests also need timeouts. If a client disconnects or its responder fails to emit a response, the server should not wait forever. Apply timeouts, log errors, and decide whether to resend based on the nature of the command.
 
-## 9. Bảo mật request ngược
+## 9. Securing Reverse Requests
 
-Khả năng server chủ động gọi client rất hữu ích, nhưng cũng mở ra một bề mặt quyền hạn mới. Client phải xác thực peer và kiểm tra từng loại lệnh được phép xử lý. Không nên để responder thực thi tùy ý tên method hoặc câu lệnh do server gửi.
+The ability for the server to proactively call the client is very useful, yet it opens a new permission surface. The client must authenticate the peer and verify each allowed command type. Responders must never arbitrarily execute method names or commands sent by the server.
 
-Một số nguyên tắc nên áp dụng:
+Several principles should be applied:
 
-- Chỉ kết nối tới server tin cậy và xác minh TLS certificate khi dùng TLS.
-- Xác thực phiên và ràng buộc danh tính client với kết nối.
-- Allowlist các command/route mà client chấp nhận.
-- Kiểm tra quyền của server đối với từng command, đặc biệt nếu command có tác dụng phụ trên client.
-- Validate payload, giới hạn kích thước và thời gian xử lý.
-- Không ghi token, thông tin bí mật hoặc toàn bộ payload nhạy cảm vào log.
+- Connect only to trusted servers and verify TLS certificates when using TLS.
+- Authenticate the session and bind client identity to the connection.
+- Allowlist the commands/routes the client accepts.
+- Check server authorization for each command, especially if the command has side effects on the client.
+- Validate payloads and limit sizes and processing time.
+- Do not log tokens, secrets, or full sensitive payloads.
 
-Nếu server gửi lệnh cập nhật cấu hình hoặc xóa dữ liệu cục bộ, responder cần kiểm tra chính sách và phạm vi cho phép. Một kết nối đã xác thực không có nghĩa mọi hành động đều được phép.
+If the server sends commands to update configuration or delete local data, the responder must check policy and permitted scope. An authenticated connection does not mean every action is authorized.
 
-## 10. Xử lý lỗi và kiểm thử
+## 10. Error Handling and Testing
 
-Lỗi trong responder client thường kết thúc stream tương ứng bằng lỗi. Điều đó không nhất thiết đóng toàn bộ kết nối. Server gọi ngược sẽ nhận lỗi trong publisher của request đó và có thể xử lý theo route, loại lỗi và chính sách retry.
+Errors in a client responder normally terminate the corresponding stream with an error. That does not necessarily close the entire connection. The calling server receives the error on that request's publisher and can handle it based on route, error type, and retry policy.
 
-Ví dụ thêm timeout và log cho request ngược:
+Example adding timeout and logging for a reverse request:
 
 ~~~java
 import java.time.Duration;
@@ -295,22 +295,22 @@ Mono<String> requestClientStatus(RSocket clientRequester) {
         .timeout(Duration.ofSeconds(3))
         .map(Payload::getDataUtf8)
         .doOnError(error ->
-            log.warn("Request ngược tới client thất bại", error)
+            log.warn("Reverse request to client failed", error)
         );
 }
 ~~~
 
-Nên kiểm thử ít nhất các trường hợp sau:
+Test at least the following cases:
 
-1. Client kết nối tới server và vẫn gọi được request-response theo chiều client tới server.
-2. Server gửi request-response tới client; responder phía client trả đúng response.
-3. Server gửi request-stream tới client; client phát các phần tử theo demand và dừng khi bị cancel.
-4. Client trả lỗi cho một request ngược; server nhận lỗi ở đúng publisher và kết nối vẫn có thể tiếp tục.
-5. Client đóng kết nối; registry phía server loại bỏ requester tương ứng.
-6. Server gửi command không nằm trong allowlist; client từ chối và ghi nhận sự kiện bảo mật.
-7. Nhiều client kết nối đồng thời; server gửi request tới đúng responder của từng client.
+1. Client connects to server and can still invoke request-response in the client-to-server direction.
+2. Server sends request-response to client; the client-side responder returns the expected response.
+3. Server sends request-stream to client; the client emits items according to demand and stops when cancelled.
+4. Client returns an error for a reverse request; the server receives the error on the right publisher and the connection can continue.
+5. Client closes the connection; the server-side registry removes the corresponding requester.
+6. Server sends a command not on the allowlist; the client rejects it and logs a security event.
+7. Multiple clients connect concurrently; the server sends requests to the right responder for each client.
 
-Một unit test có thể gọi trực tiếp responder mà không cần mở socket:
+A unit test can call the responder directly without opening a socket:
 
 ~~~java
 import io.rsocket.Payload;
@@ -328,21 +328,21 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Unit test xác nhận logic responder. Integration test vẫn cần thiết để xác nhận connector đã đăng ký responder và server thực sự gửi request qua transport tới đúng client.
+Unit tests verify responder logic. Integration tests are still necessary to verify that the connector registered the responder and the server actually sends requests over the transport to the right client.
 
-## 11. Các lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Client gọi server được nhưng server không gọi ngược được | Client chưa cấu hình acceptor | Kiểm tra RSocketConnector.acceptor(...) trước connect(...) |
-| Request ngược tới client trả lỗi unsupported | Responder chưa override kiểu tương tác được gọi | Đối chiếu requestResponse, requestStream, fireAndForget hoặc requestChannel |
-| Server gọi nhầm client | Dùng chung requester hoặc registry key không đúng | Lưu requester theo từng session đã xác thực |
-| Request ngược bị treo | Responder không phát terminal signal hoặc không có timeout | Kiểm tra publisher, cancellation và timeout |
-| Client reconnect nhưng server vẫn dùng socket cũ | Registry không được cập nhật theo lifecycle | Thay entry khi session mới được thiết lập và xóa entry cũ |
-| Payload decode lỗi | Codec hoặc MIME type hai phía không thống nhất | Cấu hình RSocketStrategies/codec tương thích |
+| Client can call server, but server cannot call back | Client has not configured acceptor | Check RSocketConnector.acceptor(...) before connect(...) |
+| Reverse request to client returns unsupported error | Responder has not overridden the invoked interaction type | Verify requestResponse, requestStream, fireAndForget, or requestChannel |
+| Server calls the wrong client | Shared requester or incorrect registry key | Store requester per authenticated session |
+| Reverse request hangs | Responder fails to emit a terminal signal or lacks timeout | Check publisher, cancellation, and timeout |
+| Client reconnects but server still uses old socket | Registry is not updated with lifecycle | Replace entry when new session is established and remove old entry |
+| Payload decoding fails | Codecs or MIME types mismatch between both sides | Configure compatible RSocketStrategies/codecs |
 
-## 12. Kết luận
+## 12. Conclusion
 
-Trong RSocket, bên mở kết nối không chỉ là requester. Client có thể cung cấp responder ngay khi tạo connector bằng RSocketConnector.acceptor(...), từ đó nhận các request do server khởi tạo trên cùng phiên. Ở phía server, SocketAcceptor trả về responder xử lý request từ client và cung cấp sendingSocket để server gửi request ngược lại.
+In RSocket, the connection initiator is not strictly a requester. The client can provide a responder right when creating the connector via RSocketConnector.acceptor(...), enabling it to receive server-initiated requests on the same session. On the server side, SocketAcceptor returns the responder handling client requests and provides sendingSocket so the server can send reverse requests back.
 
-Hãy quản lý requester theo từng kết nối, giới hạn command mà responder chấp nhận, xử lý timeout và dọn dẹp khi session đóng. Khi kết hợp Spring, có thể dùng RSocketMessageHandler để ánh xạ request ngược tới handler theo mô hình Spring Messaging. Cấu hình đúng hai chiều giúp ứng dụng khai thác giao tiếp realtime hai chiều mà không cần mở một kết nối riêng cho mỗi hướng.
+Manage requesters per connection, restrict the commands a responder accepts, handle timeouts, and clean up when sessions close. When integrating with Spring, RSocketMessageHandler can map reverse requests to handlers following the Spring Messaging model. Proper bidirectional configuration lets applications leverage two-way realtime communication without opening a separate connection for each direction.

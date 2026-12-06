@@ -1,58 +1,58 @@
-# Phân biệt terraform destroy với thay đổi cấu hình loại bỏ tài nguyên
+# Distinguishing terraform destroy from Configuration Changes That Remove Resources
 
-## Hai cách khác nhau để yêu cầu Terraform xóa hạ tầng
+## Two Different Ways to Ask Terraform to Delete Infrastructure
 
-Terraform có thể xóa tài nguyên từ xa trong hai tình huống thường gặp. Người vận hành có thể chủ động yêu cầu hủy toàn bộ tài nguyên được quản lý trong state hiện tại bằng lệnh `terraform destroy`. Hoặc người phát triển có thể sửa cấu hình để một resource không còn được khai báo, khiến Terraform đề xuất xóa đối tượng tương ứng khi chạy một plan thông thường.
+Terraform can delete remote resources in two common scenarios. An operator can explicitly request destroying all resources managed in the current state using the `terraform destroy` command. Or a developer can edit the configuration so a resource is no longer declared, causing Terraform to propose deleting that corresponding object during a normal plan.
 
-Hai thao tác đều có thể dẫn đến hành động destroy trên nền tảng, nhưng ý nghĩa và phạm vi khác nhau. `terraform destroy` là một chế độ lập kế hoạch và áp dụng nhằm dọn toàn bộ hạ tầng thuộc root module và state đang được chọn. Xóa một khối `resource`, giảm `count`, hoặc loại một khóa khỏi `for_each` là thay đổi trạng thái mong muốn trong cấu hình; Terraform chỉ đề xuất xóa những instance không còn được cấu hình quản lý, trong khi các resource khác tiếp tục được quản lý.
+Both operations can result in destroy actions on the platform, but their intent and scope differ. `terraform destroy` is a planning and apply mode meant to tear down all infrastructure belonging to the active root module and state. Deleting a `resource` block, decreasing `count`, or removing a key from `for_each` changes the desired state in configuration; Terraform proposes deleting only those instances no longer managed by the configuration, while other resources remain managed.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, cần phân biệt hai cách này để tránh xóa nhầm môi trường, bảo vệ tài nguyên dùng chung và kiểm soát vòng đời hạ tầng qua plan/apply. Cũng cần phân biệt việc xóa tài nguyên thực tế với việc ngừng quản lý một đối tượng trong state mà vẫn để nó tồn tại trên nền tảng.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, distinguishing these two approaches helps prevent accidentally deleting an environment, protects shared resources, and keeps infrastructure lifecycle changes under `plan`/`apply` control. It is also essential to distinguish destroying real resources from stopping management of an object in state while leaving it running on the platform.
 
-## terraform destroy: hủy hạ tầng trong state hiện tại
+## terraform destroy: Destroying Infrastructure in Current State
 
-`terraform destroy` là lệnh tiện ích tương đương với `terraform apply -destroy`. Nó yêu cầu Terraform lập kế hoạch hủy các resource instance được quản lý bởi state của root module đang chạy, sau đó áp dụng kế hoạch đó nếu người vận hành xác nhận.
+`terraform destroy` is a convenience command equivalent to `terraform apply -destroy`. It asks Terraform to plan the destruction of resource instances managed by the active root module's state, and then execute that plan if the operator confirms.
 
 ```bash
 terraform destroy
 ```
 
-Theo mặc định, Terraform hiển thị kế hoạch destroy và yêu cầu xác nhận trước khi thực hiện. Khi được xác nhận, Terraform gọi provider để xóa các đối tượng từ xa theo thứ tự phù hợp với đồ thị phụ thuộc, rồi cập nhật state để phản ánh kết quả.
+By default, Terraform displays the destroy plan and prompts for confirmation before executing. Once confirmed, Terraform calls providers to delete remote objects in an order determined by the dependency graph, then updates state to reflect the result.
 
-Có thể xem trước kế hoạch hủy mà chưa thực hiện bằng:
+You can preview a destroy plan without executing it using:
 
 ```bash
 terraform plan -destroy
 ```
 
-Trong quy trình cần review và phê duyệt, lưu kế hoạch vào file:
+In workflows requiring review and approval, save the plan to a file:
 
 ```bash
 terraform plan -destroy -out=destroy.tfplan
 ```
 
-Sau khi người có trách nhiệm kiểm tra và phê duyệt đúng file plan đó, áp dụng:
+After the responsible party inspects and approves that exact plan file, apply it:
 
 ```bash
 terraform apply destroy.tfplan
 ```
 
-Saved plan ghi lại các hành động đã được lập kế hoạch. Khi apply saved plan, không cần truyền lại `-destroy`. Nếu state đã thay đổi hoặc plan không còn hợp lệ, Terraform có thể từ chối áp dụng; khi đó cần tạo và review một plan mới.
+The saved plan records the planned actions. When applying a saved plan, you do not need to pass `-destroy` again. If state has changed or the plan is no longer valid, Terraform may refuse to apply it; in that case, generate and review a new plan.
 
-`terraform destroy` không xóa mã HCL trong repository. Các khối resource vẫn còn trong cấu hình, nhưng sau khi hủy thành công, state hiện tại không còn binding của các đối tượng đã bị xóa. Nếu chạy `terraform plan` thông thường sau đó mà vẫn giữ nguyên cấu hình, Terraform sẽ đề xuất tạo lại những resource đó. Đây là điểm quan trọng: destroy hủy hạ tầng đang được quản lý, còn cấu hình vẫn mô tả rằng hạ tầng ấy cần tồn tại.
+`terraform destroy` does not delete HCL code in the repository. Resource blocks remain in the configuration, but after destruction succeeds, the current state no longer holds bindings for the deleted objects. If you run a normal `terraform plan` afterward with the configuration unchanged, Terraform will propose recreating those resources. This is a key point: destroy tears down managed infrastructure, while the configuration still states that those resources should exist.
 
-## Phạm vi của terraform destroy
+## Scope of terraform destroy
 
-Phạm vi destroy được xác định bởi root module, backend và workspace đang hoạt động khi chạy lệnh. Lệnh này tác động đến các resource mà state tương ứng quản lý; nó không tự động hủy mọi tài nguyên trong tài khoản cloud hoặc mọi workspace của dự án.
+Destroy scope is determined by the active root module, backend, and workspace when the command runs. It affects resources managed by that corresponding state; it does not automatically destroy every resource in a cloud account or every workspace in a project.
 
-Trước khi chạy, hãy xác minh:
+Before running, verify:
 
-- Thư mục làm việc có đúng root module cần dọn không.
-- Backend đã khởi tạo có trỏ đến state mong muốn không.
-- Workspace hiện tại có đúng môi trường cần hủy không.
-- State đang quản lý những resource instance nào.
-- Có tài nguyên dùng chung, dữ liệu bền vững hoặc dịch vụ phụ thuộc cần giữ lại không.
+- The working directory is the exact root module you intend to clean up.
+- The initialized backend points to the intended state.
+- The active workspace matches the environment you intend to destroy.
+- Which resource instances are currently managed in state.
+- Whether there are shared resources, persistent data, or dependent services that must be preserved.
 
-Các lệnh hỗ trợ kiểm tra:
+Helpful inspection commands:
 
 ```bash
 terraform workspace show
@@ -60,13 +60,13 @@ terraform state list
 terraform plan -destroy
 ```
 
-Ví dụ, cùng một root module có thể dùng các workspace `dev`, `staging` và `production`. Nếu backend và workspace tách biệt đúng cách, destroy trong workspace `dev` chỉ nhắm đến state của `dev`; nó không phải lệnh xóa cả `staging` và `production`. Tuy nhiên, nếu các môi trường không được tách state đúng cách hoặc nhiều cấu hình cùng quản lý một tài nguyên, phạm vi thực tế có thể khác dự kiến. Luôn kiểm tra state và plan thay vì suy luận chỉ từ tên thư mục.
+For example, the same root module might use `dev`, `staging`, and `production` workspaces. If backends and workspaces are properly separated, destroying in the `dev` workspace targets only `dev` state; it does not delete `staging` and `production`. However, if environments do not separate state properly or multiple configurations manage overlapping resources, actual impact may differ from expectations. Always inspect state and the plan rather than assuming from directory names alone.
 
-## Thay đổi cấu hình để loại bỏ một resource
+## Changing Configuration to Remove a Resource
 
-Terraform so sánh cấu hình hiện tại với state và trạng thái từ provider. Khi một resource đã được quản lý trong state nhưng khối khai báo tương ứng bị xóa khỏi cấu hình, Terraform nhận thấy đối tượng đó không còn thuộc trạng thái mong muốn. Một plan thông thường sẽ đề xuất destroy resource đó.
+Terraform compares the current configuration against state and provider status. When a resource is managed in state but its declaration block is removed from the configuration, Terraform recognizes that the object is no longer part of the desired state. A normal plan will propose destroying that resource.
 
-Ban đầu cấu hình có:
+Suppose the configuration initially contains:
 
 ```hcl
 resource "aws_instance" "temporary_worker" {
@@ -79,7 +79,7 @@ resource "aws_s3_bucket" "application_logs" {
 }
 ```
 
-Sau khi xóa riêng khối `aws_instance.temporary_worker` khỏi HCL, cấu hình chỉ còn:
+After removing only the `aws_instance.temporary_worker` block from HCL, the configuration leaves:
 
 ```hcl
 resource "aws_s3_bucket" "application_logs" {
@@ -87,19 +87,19 @@ resource "aws_s3_bucket" "application_logs" {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 terraform plan
 ```
 
-Terraform đề xuất xóa instance `aws_instance.temporary_worker` vì resource này vẫn có trong state nhưng không còn trong cấu hình. Bucket log vẫn được quản lý và không bị xóa chỉ vì khối instance đã bị loại bỏ. Sau khi review và apply, Terraform xóa máy ảo được chỉ định và giữ bucket theo cấu hình.
+Terraform proposes deleting `aws_instance.temporary_worker` because this resource still exists in state but is no longer in the configuration. The log bucket remains managed and is not deleted simply because the instance block was removed. After review and apply, Terraform deletes the specified VM and keeps the bucket as configured.
 
-Đây là cách phù hợp khi mục tiêu là thay đổi lâu dài thiết kế hạ tầng: một thành phần không còn cần tồn tại trong môi trường. Mã HCL và plan cùng thể hiện trạng thái mong muốn mới; các lần plan tiếp theo không đề xuất tạo lại resource đã loại bỏ.
+This is the right approach when the goal is a lasting change to infrastructure design: a component is no longer needed in the environment. Both HCL code and the plan reflect the new desired state; subsequent plans will not propose recreating the removed resource.
 
-## Loại bỏ một phần instance bằng count hoặc for_each
+## Removing a Subset of Instances via count or for_each
 
-Không cần xóa toàn bộ khối resource mới có thể làm Terraform xóa tài nguyên. Với `count`, giảm số lượng sẽ loại các instance có chỉ số không còn nằm trong phạm vi:
+You do not need to delete an entire resource block for Terraform to delete resources. With `count`, reducing the count removes instances whose indices are no longer in range:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -109,9 +109,9 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Nếu `worker_count` giảm từ `3` xuống `2`, instance có địa chỉ `aws_instance.worker[2]` sẽ được đề xuất destroy. Hai instance `[0]` và `[1]` vẫn nằm trong cấu hình và tiếp tục được quản lý.
+If `worker_count` decreases from `3` to `2`, the instance at address `aws_instance.worker[2]` is proposed for destruction. The two instances `[0]` and `[1]` remain in configuration and stay managed.
 
-Với `for_each`, bỏ một khóa khỏi map đầu vào sẽ loại instance tương ứng:
+With `for_each`, removing a key from the input map removes the corresponding instance:
 
 ```hcl
 variable "services" {
@@ -125,27 +125,27 @@ resource "aws_instance" "service" {
 }
 ```
 
-Nếu map đầu vào ban đầu có khóa `api`, `worker` và `scheduler`, sau đó chỉ còn `api` và `worker`, Terraform sẽ đề xuất xóa `aws_instance.service["scheduler"]`. Các instance có khóa còn lại được giữ nếu những thuộc tính khác không yêu cầu thay đổi.
+If the input map originally had keys `api`, `worker`, and `scheduler`, and later keeps only `api` and `worker`, Terraform proposes deleting `aws_instance.service["scheduler"]`. Instances with remaining keys are preserved if no other attributes require changes.
 
-Địa chỉ instance là một phần quan trọng của state. Với `count`, việc đổi thứ tự danh sách có thể làm cùng một chỉ số đại diện cho nội dung khác; với `for_each`, đổi khóa có thể khiến Terraform xem đó là instance cũ bị xóa và instance mới được tạo. Hãy chọn khóa ổn định và đọc kỹ địa chỉ trong plan trước khi áp dụng.
+Instance addresses are a critical part of state. With `count`, reordering a list can cause an index to represent a different item; with `for_each`, renaming a key causes Terraform to treat it as destroying the old instance and creating a new one. Choose stable keys and carefully read instance addresses in the plan before applying.
 
-## So sánh ba cách tạo ra hành động destroy
+## Comparing Three Ways Destroy Actions Happen
 
-| Thao tác | Ý định | Phạm vi thông thường | Cấu hình sau thao tác |
+| Action | Intent | Typical Scope | Configuration After Action |
 |---|---|---|---|
-| `terraform destroy` | Hủy hạ tầng đang được state hiện tại quản lý | Tất cả resource instance thuộc root module/state đang chọn | HCL vẫn mô tả resource nên plan thông thường có thể tạo lại chúng |
-| Xóa khối `resource` khỏi HCL | Không còn quản lý và duy trì resource đó theo cấu hình | Resource instance thuộc khối bị loại bỏ | Resource không còn trong HCL; các lần plan sau không tạo lại nó |
-| Giảm `count` hoặc bỏ khóa `for_each` | Giảm một phần tập instance mong muốn | Những instance không còn được biểu diễn bởi số lượng hoặc khóa hiện tại | Các instance còn lại tiếp tục được quản lý |
+| `terraform destroy` | Tear down infrastructure managed by the current state | All resource instances belonging to the active root module/state | HCL still declares the resources, so a normal plan may recreate them |
+| Removing a `resource` block from HCL | Stop managing and maintaining that resource in configuration | Resource instances belonging to the removed block | Resource is gone from HCL; subsequent plans will not recreate it |
+| Decreasing `count` or removing a `for_each` key | Shrink part of the desired instance set | Instances no longer represented by the current count or keys | Remaining instances stay managed |
 
-Trong cả ba trường hợp, Terraform cần lập kế hoạch trước khi gọi provider để xóa tài nguyên. Khác biệt nằm ở ý định được thể hiện trong cấu hình hay trong chế độ destroy của lệnh, và ở số lượng đối tượng bị tác động.
+In all three cases, Terraform must plan before calling providers to delete resources. The difference lies in whether intent is expressed in configuration or via the command's destroy mode, and in how many objects are affected.
 
-## Thay đổi cấu hình có thể kéo theo xóa các resource phụ thuộc
+## Configuration Changes Can Cascade to Dependent Resources
 
-Xóa một khối resource không bảo đảm chỉ có một hành động destroy. Nếu các resource khác phụ thuộc vào đối tượng bị loại bỏ, cấu hình có thể không còn hợp lệ hoặc Terraform có thể cần thay đổi thêm những đối tượng liên quan. Ví dụ, nếu một resource vẫn tham chiếu `aws_vpc.main.id` nhưng khối VPC đã bị xóa, Terraform không thể đánh giá tham chiếu đó như cấu hình hợp lệ. Cần cập nhật hoặc loại bỏ các thành phần tiêu thụ trước khi bỏ resource nền.
+Deleting a resource block does not guarantee only one destroy action. If other resources depend on the removed object, the configuration may become invalid or Terraform may need to modify related objects. For example, if another resource still references `aws_vpc.main.id` after the VPC block is deleted, Terraform cannot evaluate that reference as valid configuration. Consumers must be updated or removed before removing the underlying resource.
 
-Khi nhiều resource cùng được loại bỏ, Terraform dùng dependency graph để xác định thứ tự hủy. Thông thường, đối tượng phụ thuộc được hủy trước đối tượng mà nó phụ thuộc vào, tức thứ tự hủy đảo ngược thứ tự tạo. Điều này giúp tránh xóa network hoặc identity nền khi resource phía trên vẫn cần chúng.
+When multiple resources are removed together, Terraform uses the dependency graph to determine destruction order. Typically, dependent objects are destroyed before the objects they depend on, reversing creation order. This avoids deleting underlying networking or identity resources while higher-level resources still need them.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -164,15 +164,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Đồ thị tạo đi từ VPC đến subnet rồi đến instance. Nếu cả ba resource bị loại bỏ khỏi cấu hình hoặc bị hủy bằng destroy, Terraform cần xử lý instance trước, subnet tiếp theo và VPC cuối cùng. Nếu chỉ muốn xóa instance, hãy loại riêng khối instance và giữ subnet/VPC; plan thông thường sẽ giữ các thành phần nền.
+The creation graph runs from VPC to subnet to instance. If all three resources are removed from configuration or torn down via destroy, Terraform handles the instance first, the subnet next, and the VPC last. If you only want to delete the instance, remove only the instance block and keep the subnet/VPC; a normal plan keeps the foundational components.
 
-Không nên bỏ qua các hành động destroy bổ sung trong plan. Chúng có thể xuất phát từ phụ thuộc, thuộc tính buộc thay thế, thay đổi khóa `for_each`, hoặc cấu hình khác cùng bị sửa. Review toàn bộ kế hoạch để xác nhận từng hành động phù hợp với mục tiêu.
+Never ignore additional destroy actions in a plan. They can stem from dependencies, force-replacement attributes, `for_each` key changes, or other co-edited configuration. Review the entire plan to confirm every action matches your goal.
 
-## Ngừng quản lý một resource nhưng giữ nó trên nền tảng
+## Stopping Management of a Resource While Keeping It on the Platform
 
-Đôi khi mục tiêu không phải xóa tài nguyên thật, mà là chuyển quyền quản lý sang một công cụ hoặc nhóm khác. Nếu chỉ xóa khối `resource` khỏi HCL, Terraform mặc định sẽ đề xuất destroy đối tượng. Để bỏ resource khỏi state mà vẫn giữ đối tượng trên nền tảng, cần dùng cơ chế chuyển giao phù hợp.
+Sometimes the goal is not deleting a real resource, but transferring management to another tool or team. Simply deleting the `resource` block from HCL causes Terraform to propose destroying the object by default. To remove a resource from state while keeping the object on the platform, use an appropriate handoff mechanism.
 
-Với các phiên bản Terraform hỗ trợ `removed` block, có thể khai báo:
+In Terraform versions supporting the `removed` block, you can declare:
 
 ```hcl
 removed {
@@ -184,23 +184,23 @@ removed {
 }
 ```
 
-`destroy = false` yêu cầu Terraform quên binding của địa chỉ đó mà không gọi provider để xóa tài nguyên. Khi plan, cần xác nhận hành động là ngừng quản lý (forget/remove from state), không phải destroy. Sau khi chuyển giao, một hệ thống hoặc state khác có thể tiếp nhận quản lý; cần xác định rõ chủ sở hữu mới và tránh để hai state cùng quản lý một đối tượng.
+`destroy = false` instructs Terraform to forget the binding for that address without calling the provider to delete the resource. During plan, verify that the action is forgetting/removing from state rather than destroying. After handoff, another system or state can take over management; clearly establish the new owner and avoid having two states manage the same object.
 
-Một cách thao tác trực tiếp khác là:
+Another direct CLI approach is:
 
 ```bash
 terraform state rm 'aws_instance.legacy'
 ```
 
-Lệnh này loại binding khỏi state hiện tại nhưng không xóa máy ảo trên nền tảng. Nếu khối resource vẫn còn trong HCL, plan tiếp theo có thể đề xuất tạo một instance mới vì Terraform không còn binding cho đối tượng cũ. Vì vậy, khi dùng `state rm`, cần phối hợp thay đổi cấu hình hoặc chuyển giao state để tránh tạo trùng tài nguyên.
+This command removes the binding from current state without deleting the VM on the platform. If the resource block remains in HCL, the next plan will propose creating a new instance because Terraform no longer has a binding for the old object. Therefore, when using `state rm`, coordinate configuration edits or state handoff to avoid creating duplicate resources.
 
-Không nhầm `removed` block với xóa resource block thông thường. Một bên chủ động khai báo việc ngừng quản lý mà không destroy; bên còn lại khiến Terraform thấy resource không còn được cấu hình và mặc định lập kế hoạch destroy.
+Do not confuse the `removed` block with simply deleting a resource block. One explicitly declares stopping management without destruction; the other leaves Terraform seeing the resource as unconfigured and planning destruction by default.
 
-## Data source không bị destroy như resource
+## Data Sources Are Not Destroyed Like Resources
 
-Data source dùng để đọc thông tin từ provider, ví dụ AMI, availability zone hoặc subnet hiện có. Nó không đại diện cho một đối tượng mà Terraform tạo và sở hữu vòng đời theo cách của resource. Vì vậy, xóa khối `data` khỏi HCL không yêu cầu provider xóa đối tượng từ xa.
+Data sources read information from providers, such as existing AMIs, availability zones, or subnets. They do not represent objects created and lifecycle-owned by Terraform in the way managed resources do. Therefore, deleting a `data` block from HCL does not instruct the provider to delete the remote object.
 
-Ví dụ:
+Example:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -214,11 +214,11 @@ data "aws_ami" "approved" {
 }
 ```
 
-Nếu xóa khối `data "aws_ami" "approved"`, Terraform ngừng truy vấn data source đó trong cấu hình. AMI mà truy vấn từng trả về vẫn tồn tại trên AWS; Terraform không xóa AMI chỉ vì data block biến mất. Tuy nhiên, nếu một resource còn tham chiếu `data.aws_ami.approved.id`, cần cập nhật tham chiếu đó để cấu hình hợp lệ.
+If you delete `data "aws_ami" "approved"`, Terraform stops querying that data source in the configuration. The AMI returned by the query still exists in AWS; Terraform does not delete an AMI just because a data block is removed. However, if a resource still references `data.aws_ami.approved.id`, update that reference so the configuration remains valid.
 
-## Tương tác với prevent_destroy
+## Interaction with prevent_destroy
 
-`lifecycle { prevent_destroy = true }` có thể chặn kế hoạch destroy khi lifecycle rule còn hiện diện trong cấu hình:
+`lifecycle { prevent_destroy = true }` can block destroy plans while that lifecycle rule remains present in configuration:
 
 ```hcl
 resource "aws_db_instance" "primary" {
@@ -231,21 +231,21 @@ resource "aws_db_instance" "primary" {
 }
 ```
 
-Nếu resource vẫn còn trong HCL với `prevent_destroy = true`, một kế hoạch muốn destroy hoặc replace resource đó sẽ bị Terraform từ chối. Điều này có thể chặn cả `terraform destroy` nếu resource được bảo vệ vẫn có mặt trong cấu hình.
+If the resource remains in HCL with `prevent_destroy = true`, a plan attempting to destroy or replace that resource is rejected by Terraform. This can even block `terraform destroy` as long as the protected resource remains in the configuration.
 
-Tuy nhiên, `prevent_destroy` không phải một khóa bảo vệ độc lập được lưu trong state. Nếu xóa toàn bộ khối resource khỏi HCL, lifecycle rule cũng biến mất; Terraform không còn thấy `prevent_destroy` để chặn việc xóa resource đã bị loại khỏi cấu hình. Do đó, không được xem việc thêm `prevent_destroy` là bảo đảm rằng resource không thể bị xóa sau này. Với tài nguyên quan trọng, cần thêm quy trình review, quyền apply hạn chế, backup và chính sách bảo vệ ở cấp nền tảng.
+However, `prevent_destroy` is not an independent lock persisted in state. If the entire resource block is removed from HCL, the lifecycle rule disappears with it; Terraform no longer sees `prevent_destroy` to block destroying the removed resource. Thus, never treat `prevent_destroy` as a guarantee that a resource can never be deleted later. For critical resources, add review gates, restricted apply permissions, backups, and platform-level protection policies.
 
-## Quy trình chọn cách xóa phù hợp
+## Workflow for Choosing the Right Removal Method
 
-Trước khi thực hiện, hãy xác định chính xác kết quả mong muốn:
+Before acting, determine the exact desired outcome:
 
-1. **Muốn dọn toàn bộ môi trường tạm:** xác minh root module, backend và workspace; xem `terraform state list`; chạy `terraform plan -destroy` hoặc tạo saved destroy plan; review rồi apply.
-2. **Muốn một resource không còn tồn tại trong thiết kế:** loại khối resource khỏi HCL hoặc điều chỉnh `count`/`for_each`; chạy plan thông thường và xác nhận chỉ các instance dự kiến bị destroy.
-3. **Muốn giữ lại một số instance:** thay đổi số lượng hoặc khóa đầu vào, kiểm tra địa chỉ instance bị loại và các resource phụ thuộc.
-4. **Muốn chuyển giao mà không xóa đối tượng thật:** dùng `removed` block với `destroy = false` nếu phiên bản hỗ trợ, hoặc quy trình `terraform state rm` có kiểm soát; đồng thời xác định chủ sở hữu mới.
-5. **Chỉ muốn ngừng truy vấn dữ liệu:** loại data source khỏi HCL và cập nhật các biểu thức tham chiếu; không cần quy trình destroy cho đối tượng được đọc.
+1. **Tear down an entire temporary environment:** verify the root module, backend, and workspace; check `terraform state list`; run `terraform plan -destroy` or generate a saved destroy plan; review and then apply.
+2. **Remove a resource permanently from the design:** remove the resource block from HCL or adjust `count`/`for_each`; run a normal plan and verify that only intended instances are destroyed.
+3. **Keep a subset of instances:** adjust the count or input keys, and check both the removed instance addresses and dependent resources.
+4. **Hand off without deleting the real object:** use a `removed` block with `destroy = false` if supported by your version, or a controlled `terraform state rm` workflow; establish the new owner.
+5. **Simply stop querying data:** remove the data source from HCL and update referencing expressions; no destroy workflow is needed for read-only objects.
 
-Một quy trình kiểm tra cơ bản cho thay đổi cấu hình:
+A basic check workflow for configuration changes:
 
 ```bash
 terraform workspace show
@@ -255,38 +255,38 @@ terraform validate
 terraform plan -out=change.tfplan
 ```
 
-Sau khi review plan, áp dụng chính file đã phê duyệt:
+After reviewing the plan, apply the exact approved file:
 
 ```bash
 terraform apply change.tfplan
 ```
 
-Đối với destroy toàn bộ, thay bước tạo plan bằng:
+For full teardown, replace the plan generation step with:
 
 ```bash
 terraform plan -destroy -out=destroy.tfplan
 ```
 
-Sau khi phê duyệt, chạy `terraform apply destroy.tfplan`. Không dùng `-auto-approve` để bỏ qua hàng rào phê duyệt trong môi trường có dữ liệu hoặc dịch vụ quan trọng. Nếu pipeline cần tự động hóa, hãy thiết kế approval gate riêng, phân quyền người tạo plan và người apply, đồng thời bảo vệ plan artifact và state.
+After approval, run `terraform apply destroy.tfplan`. Do not use `-auto-approve` to bypass approval gates in environments holding important data or services. If a pipeline needs automation, build a dedicated approval gate, separate permissions between plan creators and appliers, and protect plan artifacts and state.
 
-## Các lỗi và rủi ro thường gặp
+## Common Mistakes and Risks
 
-**Chạy destroy ở nhầm workspace.** Lệnh có thể hủy toàn bộ tài nguyên của state hiện tại. Kiểm tra `terraform workspace show`, backend và plan trước khi xác nhận.
+**Running destroy in the wrong workspace.** The command can tear down all resources in the active state. Check `terraform workspace show`, the backend, and the plan before confirming.
 
-**Nghĩ rằng terraform destroy xóa cấu hình HCL.** Lệnh chỉ hủy tài nguyên thuộc state hiện tại; mã cấu hình vẫn còn và có thể tạo lại tài nguyên ở lần plan/apply thông thường tiếp theo.
+**Thinking `terraform destroy` deletes HCL configuration.** The command only destroys resources in current state; configuration code remains and can recreate resources on the next normal plan/apply.
 
-**Xóa khối resource nhưng quên resource tiêu thụ nó.** Tham chiếu đến địa chỉ không còn tồn tại có thể làm cấu hình không hợp lệ. Cập nhật luồng dữ liệu và phụ thuộc trước khi bỏ resource nền.
+**Deleting a resource block while forgetting consumers.** References to a removed address can invalidate configuration. Update data flows and dependencies before removing the underlying resource.
 
-**Cho rằng prevent_destroy luôn chặn được xóa.** Khi toàn bộ resource block bị xóa, lifecycle rule cũng biến mất. Hãy dùng nhiều lớp bảo vệ thay vì chỉ dựa vào meta-argument này.
+**Assuming `prevent_destroy` always blocks deletion.** When the entire resource block is deleted, the lifecycle rule disappears as well. Use defense in depth instead of relying solely on this meta-argument.
 
-**Dùng state rm khi thực ra muốn destroy.** `terraform state rm` chỉ bỏ binding trong state; đối tượng trên nền tảng vẫn tồn tại. Nếu cấu hình còn resource đó, Terraform có thể đề xuất tạo thêm một đối tượng mới.
+**Using `state rm` when you actually want to destroy.** `terraform state rm` only removes the state binding; the platform object still exists. If the configuration still declares that resource, Terraform may propose creating a duplicate object.
 
-**Dùng state rm khi vẫn muốn Terraform tiếp tục quản lý.** Nếu mục tiêu là xóa một resource khỏi thiết kế, hãy thay đổi HCL và review plan; không bỏ binding thủ công vì điều đó làm Terraform mất thông tin quản lý.
+**Using `state rm` when you still want Terraform to manage it.** If the goal is removing a resource from the design, edit HCL and review the plan; do not manually drop bindings because Terraform loses management tracking.
 
-**Không xem xét dữ liệu bền vững và phụ thuộc bên ngoài.** Destroy database, volume hoặc bucket có thể gây mất dữ liệu và gián đoạn dịch vụ. Xác minh backup, retention, snapshot và kế hoạch phục hồi trước khi apply.
+**Ignoring persistent data and external dependencies.** Destroying databases, volumes, or buckets can cause data loss and outages. Verify backups, retention, snapshots, and recovery plans before applying.
 
-**Coi plan thành công là bảo đảm destroy sẽ thành công.** Provider vẫn có thể gặp lỗi quyền, quota, dependency bên ngoài hoặc API. Theo dõi apply, xác minh state và kiểm tra tài nguyên thực tế sau khi thao tác hoàn tất.
+**Treating a successful plan as a guarantee destroy will succeed.** Providers can still fail on permissions, quotas, external dependencies, or API errors. Monitor apply, verify state, and check real resources after completion.
 
-## Kết luận
+## Conclusion
 
-`terraform destroy` yêu cầu hủy các resource instance thuộc state của root module và workspace đang hoạt động; cấu hình HCL vẫn còn nên một plan thông thường có thể tạo lại chúng. Loại bỏ khối resource, giảm `count` hoặc bỏ khóa `for_each` thể hiện thay đổi lâu dài trong trạng thái mong muốn và chỉ nhắm đến các instance không còn được khai báo. Nếu muốn ngừng quản lý mà vẫn giữ đối tượng trên nền tảng, dùng `removed` block với `destroy = false` hoặc `terraform state rm` theo quy trình chuyển giao. Hãy phân biệt resource với data source, kiểm tra `prevent_destroy`, xác minh workspace/backend, đọc toàn bộ plan và bảo vệ state trước khi apply để tránh xóa nhầm hạ tầng hoặc dữ liệu.
+`terraform destroy` requests destroying resource instances belonging to the active root module and workspace state; HCL configuration remains intact, so a normal plan can recreate them. Removing a resource block, reducing `count`, or dropping a `for_each` key expresses a lasting change in desired state and targets only instances no longer declared. When stopping management while keeping objects on the platform, use a `removed` block with `destroy = false` or `terraform state rm` as part of a handoff process. Always distinguish resources from data sources, check `prevent_destroy`, verify workspace/backend, read the full plan, and protect state before applying to prevent accidental deletion of infrastructure or data.

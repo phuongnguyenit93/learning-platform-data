@@ -1,82 +1,82 @@
-# CSI ephemeral volume và generic ephemeral volume
+# CSI Ephemeral Volumes and Generic Ephemeral Volumes
 
-## 1. Bài toán: Pod cần dữ liệu tạm nhưng không phải dữ liệu nào cũng giống nhau
+## 1. Problem: A Pod Needs Temporary Data, Yet Not All Temporary Data Is Alike
 
-Một API chạy trong Deployment cần thư mục tạm để tạo báo cáo, giải nén file, lưu cache hoặc ghi kết quả trung gian trước khi upload lên object storage. Nhóm khác triển khai một job xử lý ảnh cần bộ nhớ lưu tạm có quota theo StorageClass, còn một agent chuyên dụng muốn mount dữ liệu do **CSI driver** tự cung cấp trong suốt vòng đời Pod. Nếu mặc định sử dụng một PersistentVolumeClaim (PVC) dùng lâu dài cho mọi trường hợp, hệ thống có thể tạo tài nguyên khó dọn dẹp, lộ dữ liệu không cần thiết hoặc tích lũy chi phí. Nếu dùng duy nhất `emptyDir`, khả năng lưu trữ và cấu hình theo StorageClass có thể không đáp ứng yêu cầu.
+An API running in a Deployment needs a temporary directory to build reports, extract archives, store caches, or write intermediate output before uploading to object storage. Another team deploys an image-processing job needing temporary storage with quotas enforced by a StorageClass, while a specialized agent wants to mount data provisioned directly by a **CSI driver** for the lifetime of the Pod. If you default to using a long-lived PersistentVolumeClaim (PVC) for everything, the system can leave behind hard-to-clean resources, expose data unnecessarily, or accumulate costs. If you rely solely on `emptyDir`, capacity and StorageClass configuration options may fall short of requirements.
 
-Kubernetes hỗ trợ nhiều loại **volume tạm thời**. Hai loại dễ bị nhầm tên nhưng có cơ chế rất khác là:
+Kubernetes supports several kinds of **ephemeral volumes**. Two types whose names are easily confused yet work very differently are:
 
-- **CSI ephemeral volume (inline CSI volume):** khai báo `volumes[].csi` ngay trong Pod. Kubelet/container runtime dùng **CSI driver có hỗ trợ chế độ Ephemeral** để thiết lập volume trực tiếp cho Pod. **Không có PVC tự động** cho dạng inline này; hành vi cấp phát và dọn dẹp backing storage phụ thuộc driver.
-- **Generic ephemeral volume:** khai báo `volumes[].ephemeral.volumeClaimTemplate` trong Pod. Kubernetes **tự tạo một PVC riêng cho Pod và volume đó**, rồi sử dụng **cơ chế PersistentVolume/StorageClass thông thường** để provision/bind/mount. PVC được gắn vòng đời với Pod và thông thường được garbage collector xóa khi Pod bị xóa.
+- **CSI ephemeral volume (inline CSI volume):** declared via `volumes[].csi` directly in the Pod. The kubelet/container runtime invokes a **CSI driver that supports Ephemeral mode** to set up the volume directly for the Pod. **There is no automatic PVC** for this inline variant; backing storage allocation and cleanup depend on the driver.
+- **Generic ephemeral volume:** declared via `volumes[].ephemeral.volumeClaimTemplate` in the Pod. Kubernetes **automatically creates a dedicated PVC for that Pod and volume**, then uses standard **PersistentVolume/StorageClass mechanics** to provision/bind/mount it. The PVC is tied to the Pod's lifecycle and is normally deleted by the garbage collector when the Pod is deleted.
 
-Điểm giống nhau là **volume phục vụ vòng đời một Pod cụ thể**; điểm khác nhau là **ai cấp phát volume, có PVC hay không, cách chọn driver/storage, và cơ chế dọn tài nguyên**.
+What they share is that **the volume serves the lifecycle of a specific Pod**; where they differ is **who provisions the volume, whether a PVC exists, how the driver/storage is chosen, and how resources are cleaned up**.
 
-Bài thuộc chương **Volume tạm thời** trong mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nó gắn kiến thức Pod, Deployment, StatefulSet, StorageClass, PV/PVC, scheduling, security, RBAC, quan sát và xử lý sự cố theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn.
+This lesson belongs to the **Ephemeral Volumes** chapter in the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Pods, Deployments, StatefulSets, StorageClasses, PVs/PVCs, scheduling, security, RBAC, observability, and troubleshooting according to **desired state** and safe operations principles.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác `emptyDir`, **CSI ephemeral inline** và **generic ephemeral** với PVC thông thường.
-2. Đọc manifest `volumes[].csi` và biết vì sao không thể tự điền một driver name bất kỳ rồi mong Pod chạy.
-3. Đọc `volumes[].ephemeral.volumeClaimTemplate`, dự đoán tên PVC được tạo và mối quan hệ ownerReference với Pod.
-4. Giải thích cách StorageClass, dynamic provisioning, `volumeBindingMode`, scheduler, ResourceQuota và PV reclaim policy tác động đến generic ephemeral.
-5. Phân tích vòng đời dữ liệu khi container restart, Pod bị xóa, PVC đang Terminating hoặc PV mang reclaim policy `Retain`.
-6. Thực hành generic ephemeral trên **cluster lab có StorageClass được xác nhận an toàn**, quan sát PVC/PV tự phát sinh và dọn dẹp; biết khi nào phải **không chạy** thử nghiệm CSI inline.
-7. Chẩn đoán Pod `Pending`/`ContainerCreating`, volume mount failure, PVC Pending và tồn dư storage mà không sửa CNI/CSI controller toàn cluster.
+1. Accurately distinguish `emptyDir`, **inline CSI ephemeral**, and **generic ephemeral** from standard PVCs.
+2. Read `volumes[].csi` manifests and know why you cannot invent an arbitrary driver name and expect the Pod to run.
+3. Read `volumes[].ephemeral.volumeClaimTemplate`, predict the generated PVC name, and understand its `ownerReference` relationship to the Pod.
+4. Explain how StorageClasses, dynamic provisioning, `volumeBindingMode`, the scheduler, ResourceQuotas, and PV reclaim policies affect generic ephemeral volumes.
+5. Analyze data lifecycles across container restarts, Pod deletion, `Terminating` PVCs, or PVs with `Retain` reclaim policy.
+6. Practice generic ephemeral volumes on a **lab cluster with a verified safe StorageClass**, observing auto-created PVCs/PVs and cleanup; know when **not** to run inline CSI experiments.
+7. Diagnose `Pending`/`ContainerCreating` Pods, volume mount failures, Pending PVCs, and leftover storage without modifying cluster-wide CNI/CSI controllers.
 
-## 2. Định nghĩa “ephemeral” cho đúng: tuổi thọ dữ liệu gắn với Pod
+## 2. Defining "Ephemeral" Properly: Data Lifetime Tied to the Pod
 
-“Ephemeral” trong Kubernetes **không đơn giản có nghĩa là dữ liệu nằm trên RAM hoặc trên ổ đĩa local của node**. Nó mô tả **mục tiêu vòng đời**: storage được tạo/cung cấp vì nhu cầu của Pod, và không phải một cơ chế lưu dữ liệu bền vững được thiết kế để Pod thay thế có thể dùng lại.
+"Ephemeral" in Kubernetes **does not simply mean data lives in RAM or on a node's local disk**. It describes **lifecycle intent**: storage is created/provisioned for a Pod's needs and is not a durable storage mechanism designed for replacement Pods to reuse.
 
-### 2.1. Container restart khác với Pod được thay thế
+### 2.1. Container Restart vs. Pod Replacement
 
-Một Pod có thể vẫn giữ UID/volume trong khi một container của nó bị restart theo `restartPolicy`. Khi đó dữ liệu volume tạm thường vẫn còn, vì volume gắn với **Pod**, không riêng một lần khởi chạy container.
+A Pod can retain its UID/volumes while one of its containers restarts per `restartPolicy`. In that case, ephemeral volume data usually survives, because the volume is tied to the **Pod**, not to a single container execution.
 
-Ngược lại:
+Conversely:
 
-- Deployment rollout có thể **xóa Pod cũ và tạo Pod mới** với tên/UID/IP khác. Volume tạm của Pod cũ không phải cơ chế chia sẻ dữ liệu với Pod mới.
-- Job có thể tạo Pod mới cho retry; không nên mặc định scratch files từ Pod trước xuất hiện trong lần chạy tiếp theo.
-- StatefulSet có thể tái tạo Pod với cùng **tên ordinal**, nhưng điều đó **không biến generic ephemeral volume thành một PVC bền vững giống `volumeClaimTemplates` của StatefulSet**.
+- A Deployment rollout can **delete the old Pod and create a new Pod** with a different name/UID/IP. The old Pod's ephemeral volume is not a mechanism to share data with the new Pod.
+- A Job can create a new Pod on retry; you must not assume scratch files from the previous Pod appear in the next run.
+- A StatefulSet can recreate a Pod with the same **ordinal name**, yet that **does not turn a generic ephemeral volume into a durable PVC like StatefulSet `volumeClaimTemplates`**.
 
-**Quy tắc thiết kế:** dữ liệu cần sống qua việc xóa/thay Pod phải được đưa ra nơi lưu bền vững như PVC được quản lý độc lập, object storage hoặc database. Dùng ephemeral volume cho **scratch/cache/workspace tái tạo được**.
+**Design rule:** data that must outlive Pod deletion/replacement must be placed in durable storage such as an independently managed PVC, object storage, or a database. Use ephemeral volumes for **rebuildable scratch/cache/workspaces**.
 
-### 2.2. So sánh nhanh bốn lựa chọn
+### 2.2. Quick Comparison of Four Options
 
-| Lựa chọn | Cấu hình Pod | Có PVC tự động không? | Nguồn storage | Vòng đời mong đợi |
+| Option | Pod config | Automatic PVC? | Storage source | Expected lifecycle |
 | --- | --- | --- | --- | --- |
-| **`emptyDir`** | `volumes[].emptyDir` | Không | Local ephemeral storage của node hoặc memory nếu `medium: Memory` | Theo Pod; dữ liệu mất khi Pod bị xóa khỏi node |
-| **CSI ephemeral inline** | `volumes[].csi` | **Không** | Driver CSI hỗ trợ `Ephemeral`, có thể dùng backend riêng | Theo Pod; driver chịu trách nhiệm cấp và dọn |
-| **Generic ephemeral** | `volumes[].ephemeral.volumeClaimTemplate` | **Có**, PVC riêng được controller tạo | PV/StorageClass/provisioner thông thường | PVC theo Pod; PV/backing storage xử lý theo reclaim policy |
-| **PVC thông thường** | `volumes[].persistentVolumeClaim.claimName` | Không; PVC được quản lý riêng | PV đã bind với PVC | PVC có vòng đời độc lập với Pod, theo chính sách người quản trị |
+| **`emptyDir`** | `volumes[].emptyDir` | No | Node local ephemeral storage, or memory if `medium: Memory` | Per Pod; data lost when Pod is removed from node |
+| **Inline CSI ephemeral** | `volumes[].csi` | **No** | CSI driver supporting `Ephemeral`, potentially using its own backend | Per Pod; driver is responsible for provisioning and cleanup |
+| **Generic ephemeral** | `volumes[].ephemeral.volumeClaimTemplate` | **Yes**, dedicated PVC created by controller | Standard PV/StorageClass/provisioner | PVC per Pod; PV/backing storage handled per reclaim policy |
+| **Standard PVC** | `volumes[].persistentVolumeClaim.claimName` | No; PVC managed separately | PV bound to the PVC | PVC has an independent lifecycle from the Pod, per administrator policy |
 
-Điểm rất quan trọng: **generic ephemeral có thể dùng storage bền vững về mặt vật lý** (ví dụ một disk/network volume do CSI cung cấp), nhưng PVC gắn với Pod có thể bị xóa khi Pod bị xóa. “Bền vững về phương tiện lưu trữ” không đồng nghĩa “bền vững theo vòng đời ứng dụng”.
+A crucial point: **generic ephemeral volumes can use physically durable storage** (such as a CSI-provisioned disk/network volume), yet the Pod-bound PVC is still subject to deletion when the Pod is deleted. "Durable storage medium" does not equal "durable across application lifecycle."
 
-### 2.3. Còn những volume ephemeral khác?
+### 2.3. What About Other Ephemeral Volumes?
 
-ConfigMap, Secret, projected và downwardAPI volumes cũng được gắn vào Pod, nhưng mục tiêu là **cấp cấu hình, credential hoặc metadata** chứ không phải thay thế ổ scratch ghi tùy ý. `emptyDir.medium: Memory` dùng tmpfs, lượng dữ liệu ghi có thể tính vào memory usage/limit theo cơ chế kernel, không phải một ổ đĩa không giới hạn. Bài này tập trung vào hai cơ chế CSI/generic, nhưng cần biết khi nào **không nên** dùng chúng để thay một giải pháp đơn giản hơn.
+ConfigMap, Secret, projected, and downwardAPI volumes are also attached to Pods, yet their purpose is **delivering configuration, credentials, or metadata** rather than serving as an arbitrary writable scratch disk. `emptyDir.medium: Memory` uses tmpfs, where written data can count toward memory usage/limits under kernel mechanics rather than acting as an unlimited disk. This lesson focuses on CSI/generic mechanisms, while noting when you **should not** use them in place of a simpler solution.
 
-## 3. CSI ephemeral volume: driver được gọi trực tiếp từ Pod
+## 3. CSI Ephemeral Volumes: Driver Invoked Directly by the Pod
 
-### 3.1. Hình dung đường đi điều khiển
+### 3.1. Visualizing the Control Path
 
-Một Pod khai báo volume source `csi` với trường `driver`. Kubelet cần tìm CSI driver tương ứng đã được cài trên node, rồi sử dụng **CSI node operations** thích hợp để chuẩn bị/mount nội dung volume vào Pod. Khác với generic ephemeral, luồng này **không phải yêu cầu tạo PVC rồi dynamic provision một PV**.
+A Pod declares volume source `csi` with a `driver` field. The kubelet looks up the corresponding CSI driver installed on the node, then uses appropriate **CSI node operations** to prepare/mount volume contents into the Pod. Unlike generic ephemeral, this flow **does not create a PVC or dynamically provision a PV**.
 
 ```mermaid
 flowchart TD
-    A["Pod.spec.volumes[].csi"] --> B["Scheduler gán Pod lên node"]
+    A["Pod.spec.volumes[].csi"] --> B["Scheduler assigns Pod to node"]
     B --> C["Kubelet/CSI node plugin"]
-    C --> D{"Driver đã cài và hỗ trợ Ephemeral?"}
-    D -->|Không| E["Mount/setup failure; Pod chưa sử dụng volume được"]
-    D -->|Có| F["CSI NodePublishVolume / thiết lập backing storage"]
-    F --> G["Mount vào container"]
-    G --> H["Pod kết thúc/xóa"]
-    H --> I["CSI NodeUnpublishVolume và cleanup theo driver"]
+    C --> D{"Driver installed and supports Ephemeral?"}
+    D -->|No| E["Mount/setup failure; Pod cannot use volume"]
+    D -->|Yes| F["CSI NodePublishVolume / set up backing storage"]
+    F --> G["Mount into container"]
+    G --> H["Pod terminates/deleted"]
+    H --> I["CSI NodeUnpublishVolume and driver cleanup"]
 ```
 
-Sơ đồ trình bày logic tổng quát; cách driver cấp phát dữ liệu, mount, yêu cầu backend API, kiểm soát quyền hay xử lý lỗi node tùy implementation. **Không suy ra mọi CSI ephemeral driver đều tạo volume cục bộ, không có network, hoặc tự động xóa vĩnh viễn từng byte dữ liệu**.
+The diagram shows general logic; how a driver allocates data, mounts, calls backend APIs, enforces permissions, or handles node failures depends on the implementation. **Do not assume every CSI ephemeral driver creates local-only volumes, uses no network, or permanently wipes every byte of data.**
 
-### 3.2. Manifest CSI ephemeral inline: chỉ để hiểu cú pháp
+### 3.2. Inline CSI Ephemeral Manifest: For Syntax Comprehension Only
 
 ```yaml
 apiVersion: v1
@@ -101,30 +101,30 @@ spec:
           profile: scratch
 ```
 
-**KHÔNG apply manifest này nguyên trạng.** Tên `demo.ephemeral.csi.example.invalid` hoàn toàn **giả**, không đại diện cho driver sẵn có. `volumeAttributes` chỉ là key/value mà một driver **cụ thể** có thể hiểu; `profile: scratch` không thuộc một schema chung bắt buộc của mọi CSI driver. Pod trên mới là ví dụ cú pháp tối giản, chưa áp dụng securityContext/requests/limits hoặc policy môi trường.
+**DO NOT apply this manifest as-is.** `demo.ephemeral.csi.example.invalid` is completely **fictitious** and does not represent a real available driver. `volumeAttributes` are key/value pairs understood only by a **specific** driver; `profile: scratch` is not part of a universal mandatory schema across CSI drivers. The Pod above is a minimal syntax example without `securityContext`, requests/limits, or environment policies.
 
-Các trường cần đọc:
+Fields to read:
 
-| Trường | Ý nghĩa | Điều cần kiểm tra |
+| Field | Meaning | What to check |
 | --- | --- | --- |
-| `volumes[].name` | Tên volume trong Pod | Phải trùng `volumeMounts[].name` |
-| `volumes[].csi.driver` | Tên CSI driver sẽ nhận yêu cầu | Driver thật đã được cài và hỗ trợ CSI inline ephemeral |
-| `volumes[].csi.readOnly` | Ý định mount chỉ đọc hoặc cho ghi | Phải phù hợp với khả năng/semantics của driver |
-| `volumes[].csi.volumeAttributes` | Thuộc tính tùy driver | Tên/giá trị/phạm vi bảo mật theo tài liệu driver |
-| `volumes[].csi.nodePublishSecretRef` | Tham chiếu Secret phục vụ yêu cầu CSI node nếu driver cần | Phải có Secret và quyền sử dụng phù hợp; không nhúng credential trong attributes |
-| `volumeMounts[].mountPath` | Vị trí dữ liệu xuất hiện trong container | Quyền ghi, ownership, readOnly và path phải hợp lý |
+| `volumes[].name` | Volume name in the Pod | Must match `volumeMounts[].name` |
+| `volumes[].csi.driver` | Name of the CSI driver receiving the request | Real driver installed and supporting inline CSI ephemeral |
+| `volumes[].csi.readOnly` | Intent to mount read-only or writable | Must match driver capabilities/semantics |
+| `volumes[].csi.volumeAttributes` | Driver-specific attributes | Names/values/security scope per driver docs |
+| `volumes[].csi.nodePublishSecretRef` | Secret reference for CSI node calls if required by driver | Secret and usage permissions must exist; never embed credentials in attributes |
+| `volumeMounts[].mountPath` | Where data appears inside the container | Write permissions, ownership, `readOnly`, and path must be valid |
 
-Không được xem `csi.readOnly: false` như bảo đảm dữ liệu **luôn ghi được**. Driver, filesystem permissions, Pod securityContext và backend có thể giới hạn thao tác.
+Do not treat `csi.readOnly: false` as a guarantee that data **is always writable**. The driver, filesystem permissions, Pod `securityContext`, and backend can still restrict operations.
 
-### 3.3. Điều kiện tiên quyết: `CSIDriver.spec.volumeLifecycleModes`
+### 3.3. Prerequisite: `CSIDriver.spec.volumeLifecycleModes`
 
-CSI driver thông thường có CRD/API object `CSIDriver` mang tên driver, trong đó `spec.volumeLifecycleModes` mô tả nó hỗ trợ cơ chế nào:
+A CSI driver typically has a `CSIDriver` CRD/API object matching the driver name, where `spec.volumeLifecycleModes` describes which modes it supports:
 
-- **`Persistent`:** volume theo đường PV/PVC thông thường.
-- **`Ephemeral`:** CSI inline volume gắn trực tiếp với Pod.
-- Một driver có thể hỗ trợ **cả hai**, tùy implementation.
+- **`Persistent`:** standard PV/PVC-based volumes.
+- **`Ephemeral`:** inline CSI volumes attached directly to a Pod.
+- A driver can support **both**, depending on implementation.
 
-Ví dụ **trích đoạn `CSIDriver.spec`**:
+Example **`CSIDriver.spec` excerpt**:
 
 ```yaml
 spec:
@@ -133,9 +133,9 @@ spec:
     - Ephemeral
 ```
 
-Nếu một driver không công bố `Ephemeral`, **không nên dùng nó cho inline CSI ephemeral**. Khi `volumeLifecycleModes` không được khai báo, hành vi mặc định của CSIDriver theo API là chế độ **Persistent**, không phải “chắc chắn hỗ trợ cả hai”.
+If a driver does not advertise `Ephemeral`, **do not use it for inline CSI ephemeral volumes**. When `volumeLifecycleModes` is omitted, the API default for `CSIDriver` is **`Persistent`**, not "automatically supports both."
 
-Kiểm tra bằng quyền đọc:
+Read-only verification commands:
 
 ```bash
 kubectl config get-contexts
@@ -144,46 +144,46 @@ kubectl --context LAB_CONTEXT get csidriver LAB_CSI_DRIVER -o yaml
 kubectl --context LAB_CONTEXT describe csidriver LAB_CSI_DRIVER
 ```
 
-`LAB_CONTEXT` và `LAB_CSI_DRIVER` là placeholders cần thay. **CSIDriver object có `Ephemeral` chưa đủ bảo đảm** mọi node cài plugin tương ứng, driver hỗ trợ đúng `volumeAttributes` hoặc backend đã cấu hình. Khi cần xem CSI node plugin, dùng công cụ và quyền của platform team, không tự cài/sửa CSI controller trên cluster sản xuất.
+`LAB_CONTEXT` and `LAB_CSI_DRIVER` are placeholders to replace. **A `CSIDriver` object listing `Ephemeral` is not enough by itself** to guarantee every node has the plugin installed, the driver supports your `volumeAttributes`, or the backend is configured. To inspect CSI node plugins, use platform-team tools and privileges rather than installing/editing CSI controllers on a production cluster.
 
-### 3.4. CSI ephemeral cấp dung lượng theo cách nào?
+### 3.4. How Does CSI Ephemeral Allocate Capacity?
 
-CSI ephemeral inline **không có `resources.requests.storage` từ một PVC template chuẩn**. Dung lượng, quota, vùng lưu trữ và quyền truy cập thường được xác định bởi CSI driver/backend/configuration riêng. Một số driver cung cấp dữ liệu nhỏ dạng secret/materialized configuration; một số khác cung cấp chỗ lưu tạm theo cơ chế riêng.
+Inline CSI ephemeral volumes **lack `resources.requests.storage` from a standard PVC template**. Capacity, quotas, storage pools, and access permissions are typically determined by the CSI driver, backend, and driver configuration. Some drivers supply small secret-like or materialized configuration data; others provide temporary scratch via their own mechanisms.
 
-Điều này có hệ quả:
+Consequences:
 
-1. Scheduler **không thể tự suy nhu cầu 10 GiB** chỉ từ `volumeAttributes.profile=scratch` theo cơ chế PVC thông thường.
-2. Nếu node/driver/backend không cấp được dung lượng, Pod có thể được gán node rồi **kẹt ở bước setup/mount**.
-3. Không giả định dữ liệu CSI ephemeral được tính vào quota `requests.ephemeral-storage` như `emptyDir`; phải hiểu implementation.
-4. Quota hoặc phí ở backend CSI vẫn có thể phát sinh dù resource không xuất hiện như PVC.
+1. The scheduler **cannot infer a 10 GiB demand** from `volumeAttributes.profile=scratch` the way it does with standard PVCs.
+2. If the node/driver/backend cannot supply capacity, the Pod can be scheduled onto a node and then **get stuck during setup/mount**.
+3. Do not assume inline CSI ephemeral data counts toward `requests.ephemeral-storage` like `emptyDir`; understand the specific implementation.
+4. Quotas or billing on the CSI backend can still accrue even though the resource does not appear as a PVC.
 
-**Chỉ chọn CSI inline khi driver được tổ chức hỗ trợ và đã có quy ước rõ** về dung lượng, cleanup, privilege và khả năng vận hành. Với ứng dụng muốn chọn StorageClass/request dung lượng bằng API Kubernetes phổ biến, generic ephemeral thường dễ quản lý hơn.
+**Only choose inline CSI when the driver is supported by your organization and has clear conventions** for capacity, cleanup, privilege, and operability. For apps wanting to pick a StorageClass and request capacity via standard Kubernetes APIs, generic ephemeral is usually easier to manage.
 
-## 4. Generic ephemeral volume: PVC được tạo tự động cho Pod
+## 4. Generic Ephemeral Volumes: Automatically Created PVCs per Pod
 
-### 4.1. Cơ chế hoạt động
+### 4.1. How It Works
 
-Pod khai báo `volumes[].ephemeral.volumeClaimTemplate`. Controller quản lý ephemeral volume tạo một **PVC trong cùng namespace với Pod** theo template đó. PVC có **ownerReference** trỏ tới Pod để khi Pod bị xóa, Kubernetes garbage collection có thể xóa PVC tương ứng.
+The Pod declares `volumes[].ephemeral.volumeClaimTemplate`. The ephemeral volume controller creates a **PVC in the same namespace as the Pod** using that template. The PVC carries an **ownerReference** pointing to the Pod so that when the Pod is deleted, Kubernetes garbage collection deletes the corresponding PVC.
 
-PVC tiếp tục vận hành theo quy trình storage thông thường: chọn StorageClass, chờ provisioner tạo PV khi cần, bind PVC↔PV, rồi kubelet mount volume vào container.
+The PVC then follows the standard storage workflow: selecting a StorageClass, waiting for a provisioner to create a PV when needed, binding PVC↔PV, and having the kubelet mount the volume into the container.
 
 ```mermaid
 flowchart TD
     A["Pod.spec.volumes[].ephemeral.volumeClaimTemplate"] --> B["Ephemeral volume controller"]
-    B --> C["PVC được tạo cùng namespace, ownerReference=Pod"]
+    B --> C["PVC created in same namespace, ownerReference=Pod"]
     C --> D["StorageClass/provisioner, PV binding"]
-    D --> E["Scheduler/kubelet mount volume"]
-    E --> F["Container ghi scratch"]
-    F --> G["Pod bị xóa"]
-    G --> H["Garbage collector xóa PVC theo ownerReference"]
+    D --> E["Scheduler/kubelet mounts volume"]
+    E --> F["Container writes scratch"]
+    F --> G["Pod deleted"]
+    G --> H["Garbage collector deletes PVC via ownerReference"]
     H --> I{"PV reclaimPolicy?"}
-    I -->|Delete| J["Provisioner xóa PV/backing storage theo cơ chế và trạng thái thật"]
-    I -->|Retain| K["PV/backing storage có thể còn; cần xử lý thủ công"]
+    I -->|Delete| J["Provisioner deletes PV/backing storage per actual mechanism and state"]
+    I -->|Retain| K["PV/backing storage may remain; requires manual handling"]
 ```
 
-**Đừng biến sơ đồ thành lời hứa xóa dữ liệu ngay lập tức.** Kubernetes controllers, garbage collection, PVC/PV protection finalizers và external provisioner hoạt động bất đồng bộ. Một object `Terminating` có thể tồn tại khi cleanup chưa xong; backend cloud disk hoặc PV với `Retain` có thể vẫn còn sau khi Pod/PVC biến mất.
+**Do not turn the diagram into a promise of instant data deletion.** Kubernetes controllers, garbage collection, PVC/PV protection finalizers, and external provisioners operate asynchronously. A `Terminating` object can linger while cleanup runs; cloud disks or `Retain` PVs can still exist after the Pod/PVC disappear.
 
-### 4.2. Manifest generic ephemeral hoàn chỉnh về cấu trúc
+### 4.2. Structurally Complete Generic Ephemeral Manifest
 
 ```yaml
 apiVersion: v1
@@ -216,62 +216,62 @@ spec:
                 storage: 1Gi
 ```
 
-Đây là ví dụ **minh họa cấu trúc**. Cần thay namespace, class, security/resource settings và kiểm tra storage trước khi apply; `REPLACE_WITH_STORAGECLASS` không phải StorageClass thật. So với CSI inline, bạn thấy khác biệt ở nguồn `ephemeral.volumeClaimTemplate` và bộ thuộc tính giống PVC: `accessModes`, `volumeMode`, `resources.requests.storage`, `storageClassName`.
+This is a **structural example**. Adjust namespace, class, security/resource settings, and verify storage before applying; `REPLACE_WITH_STORAGECLASS` is not a real StorageClass. Compared to inline CSI, note the `ephemeral.volumeClaimTemplate` source and standard PVC attributes: `accessModes`, `volumeMode`, `resources.requests.storage`, and `storageClassName`.
 
-### 4.3. Tên PVC được tạo: `<pod-name>-<volume-name>`
+### 4.3. Generated PVC Name: `<pod-name>-<volume-name>`
 
-Khi Pod `report-worker` có volume tên `scratch`, PVC generic ephemeral dự kiến được tạo với tên:
+When Pod `report-worker` has a volume named `scratch`, the generic ephemeral PVC is expected to be created with the name:
 
 ```text
 report-worker-scratch
 ```
 
-PVC nằm **cùng namespace** với Pod và được Kubernetes quản lý theo Pod ownerReference. Tên này là **dự đoán hữu ích khi debug**:
+The PVC lives in the **same namespace** as the Pod and is managed by Kubernetes via the Pod `ownerReference`. This predictable name is **helpful when debugging**:
 
 ```bash
 kubectl --context LAB_CONTEXT -n batch get pvc report-worker-scratch
 kubectl --context LAB_CONTEXT -n batch get pvc report-worker-scratch -o yaml
 ```
 
-Nếu PVC cùng tên **đã tồn tại nhưng không thuộc về đúng Pod hiện tại**, controller không được tự nhận nhầm volume của người khác như scratch của Pod. Có thể xuất hiện lỗi tạo PVC/collision khiến Pod không thể sử dụng volume như dự kiến. **Không sửa ownerReference hoặc xóa PVC “trùng tên” khi chưa xác định owner và dữ liệu**. Tên Pod giống nhau nhưng UID khác nhau giữa hai vòng đời cũng cần được xét; việc Pod mới với tên cũ xuất hiện không đồng nghĩa nó sở hữu PVC của Pod trước.
+If a PVC with the same name **already exists yet does not belong to the current Pod**, the controller must not mistakenly adopt someone else's volume as this Pod's scratch. PVC creation/collision errors can occur, blocking the Pod from using the volume as expected. **Do not edit `ownerReference` or delete a "colliding" PVC before verifying its owner and data.** Two lifecycles sharing the same Pod name have different Pod UIDs; a new Pod appearing with an old name does not own the previous Pod's PVC.
 
-### 4.4. `volumeClaimTemplate` khác `volumeClaimTemplates` của StatefulSet
+### 4.4. `volumeClaimTemplate` vs. StatefulSet `volumeClaimTemplates`
 
-Tên gần giống nhau nhưng vị trí và vòng đời khác:
+The names look similar, yet their location and lifecycle differ:
 
-| Đặc điểm | Generic ephemeral `volumeClaimTemplate` | StatefulSet `volumeClaimTemplates` |
+| Feature | Generic ephemeral `volumeClaimTemplate` | StatefulSet `volumeClaimTemplates` |
 | --- | --- | --- |
-| Nằm ở đâu? | `Pod.spec.volumes[].ephemeral` | `StatefulSet.spec.volumeClaimTemplates[]` |
-| PVC được tạo vì? | **Một Pod cụ thể** và volume trong Pod đó | **Replica ordinal** của StatefulSet |
-| Tên PVC thường gặp | `podName-volumeName` | `templateName-statefulSetName-ordinal` |
-| Khi Pod bị xóa | PVC generic ephemeral **theo vòng đời Pod**, có ownerReference | PVC StatefulSet thường **được giữ** để Pod ordinal mới có thể dùng lại, tùy retention policy |
-| Mục đích | Scratch/workspace tạm của Pod | Dữ liệu có danh tính ổn định cho workload stateful |
+| Where is it located? | `Pod.spec.volumes[].ephemeral` | `StatefulSet.spec.volumeClaimTemplates[]` |
+| Why is the PVC created? | For **a specific Pod** and volume inside that Pod | For a StatefulSet **ordinal replica** |
+| Typical PVC name | `podName-volumeName` | `templateName-statefulSetName-ordinal` |
+| When Pod is deleted | Generic ephemeral PVC **follows Pod lifecycle** via `ownerReference` | StatefulSet PVC is normally **retained** so the new ordinal Pod can reuse it, subject to retention policy |
+| Purpose | Temporary Pod scratch/workspace | Durable data with stable identity for stateful workloads |
 
-Nếu database cần dữ liệu tồn tại khi Pod bị thay, **không chọn generic ephemeral chỉ vì nó có PVC**. Hãy thiết kế PVC bền vững hoặc StatefulSet với chính sách retention và backup phù hợp.
+If a database needs data to survive Pod replacement, **do not pick generic ephemeral just because it creates a PVC**. Design a durable PVC or StatefulSet with appropriate retention policies and backups.
 
-## 5. So sánh hai biến thể CSI ephemeral và generic ephemeral
+## 5. Comparing Inline CSI Ephemeral and Generic Ephemeral
 
-| Tiêu chí | CSI ephemeral inline (`csi`) | Generic ephemeral (`ephemeral.volumeClaimTemplate`) |
+| Criterion | Inline CSI ephemeral (`csi`) | Generic ephemeral (`ephemeral.volumeClaimTemplate`) |
 | --- | --- | --- |
-| API khai báo | `volumes[].csi` | `volumes[].ephemeral.volumeClaimTemplate` |
-| Cần CSI driver? | **Có**, phải hỗ trợ `Ephemeral` | **Không bắt buộc một driver hỗ trợ inline Ephemeral**; cần backend provision/bind PVC tương ứng, thường StorageClass/CSI provisioner |
-| Có PVC tự tạo? | **Không** | **Có** |
-| Có PV tiêu chuẩn? | Không qua đường PVC/PV chuẩn cho volume inline | Thông thường **có PV** sau provisioning/binding |
-| Chọn StorageClass trực tiếp? | Không theo PVC template | **Có**, qua `storageClassName` |
-| Request storage tiêu chuẩn? | Không có `resources.requests.storage` kiểu PVC | **Có** |
-| Thời điểm thiết lập | Trong quá trình setup/mount trên node theo driver | Tạo PVC, provision/bind PV, sau đó mount |
-| Khả năng quan sát chính | CSIDriver, CSI node plugin, Pod Events, mount errors | Pod, PVC, StorageClass, PV, provisioner Events và Pod mount |
-| Quota/capacity | Theo driver/backend và chính sách riêng | ResourceQuota PVC/storage; dynamic provisioner, capacity/topology |
-| Cleanup mong đợi | Driver nhận yêu cầu unpublish/cleanup theo Pod | PVC theo Pod ownerReference; PV theo reclaim policy |
-| Khi Pod bị thay | Không có bảo đảm backing data được giữ để Pod mới dùng lại | Pod mới thường nhận PVC mới; không dựa vào tên giống nhau để coi dữ liệu còn |
-| Rủi ro thường gặp | Driver không hỗ trợ `Ephemeral` hoặc không có trên node, mount fails | PVC Pending, StorageClass sai, quota hết, topology conflict, PV Retain |
-| Phù hợp | Driver cung cấp dịch vụ ephemeral đặc thù | Scratch có dung lượng, StorageClass và cơ chế quản lý PVC rõ ràng |
+| API declaration | `volumes[].csi` | `volumes[].ephemeral.volumeClaimTemplate` |
+| Requires CSI driver? | **Yes**, must support `Ephemeral` | **Does not require inline Ephemeral driver support**; needs backend able to provision/bind matching PVCs, typically StorageClass/CSI provisioner |
+| Auto-created PVC? | **No** | **Yes** |
+| Standard PV? | Not via standard PVC/PV flow for inline volume | Typically **has a PV** after provisioning/binding |
+| Pick StorageClass directly? | Not via a PVC template | **Yes**, via `storageClassName` |
+| Standard storage request? | No PVC-style `resources.requests.storage` | **Yes** |
+| Provisioning timing | During node setup/mount by driver | Create PVC, provision/bind PV, then mount |
+| Primary observability | `CSIDriver`, CSI node plugin, Pod Events, mount errors | Pod, PVC, StorageClass, PV, provisioner Events, and Pod mount |
+| Quota/capacity | Per driver/backend and custom policies | PVC/storage `ResourceQuota`; dynamic provisioner, capacity/topology |
+| Expected cleanup | Driver handles unpublish/cleanup per Pod | PVC via Pod `ownerReference`; PV via reclaim policy |
+| When Pod is replaced | No guarantee backing data is kept for new Pod | New Pod typically gets a new PVC; do not rely on matching names to assume data remains |
+| Common pitfalls | Driver lacks `Ephemeral` support or missing on node; mount failures | Pending PVC, wrong StorageClass, exhausted quota, topology conflicts, `Retain` PV |
+| Best suited for | Drivers offering specialized ephemeral services | Scratch requiring explicit capacity, StorageClass, and PVC management |
 
-### 5.1. Cả hai có chia sẻ dữ liệu giữa các container trong Pod được không?
+### 5.1. Can Both Share Data Across Containers in the Same Pod?
 
-Có thể. **Volume được định nghĩa ở cấp Pod**; nhiều container trong cùng Pod có thể mount một volume nếu driver và mount semantics cho phép. Điều này khác chia sẻ volume giữa **hai Pod**: generic ephemeral tạo PVC theo Pod, không được thiết kế như PVC dùng chung giữa các Pod; CSI inline cũng không mặc định hỗ trợ chia sẻ giữa Pod khác nhau.
+Yes. **Volumes are defined at the Pod level**; multiple containers in the same Pod can mount a volume if the driver and mount semantics allow it. This differs from sharing across **two Pods**: generic ephemeral creates a PVC per Pod and is not designed as a cross-Pod shared PVC; inline CSI also does not support cross-Pod sharing by default.
 
-Ví dụ hai container trong cùng Pod:
+Example of two containers in the same Pod:
 
 ```yaml
 containers:
@@ -297,49 +297,49 @@ volumes:
               storage: 1Gi
 ```
 
-Đây là **đoạn Pod spec minh họa**, không phải manifest độc lập. `ReadWriteOnce` là **access mode ở mức node** trong PV/PVC, không đồng nghĩa “chỉ một container được ghi” trong cùng Pod. Khi cần nhiều Pod cùng ghi, phải thiết kế storage riêng phù hợp access mode, concurrency và nhất quán dữ liệu; generic ephemeral không phải cách triển khai shared durable storage.
+This is an **illustrative Pod spec snippet**, not a standalone manifest. `ReadWriteOnce` is a **node-level access mode** on PV/PVC, not "only one container may write" inside the same Pod. When multiple Pods must write concurrently, design storage suited to the access mode, concurrency, and data consistency; generic ephemeral is not a shared durable storage solution.
 
-### 5.2. Đừng đồng nhất ephemeral với local storage
+### 5.2. Do Not Equate Ephemeral with Local Storage
 
-Generic ephemeral có thể yêu cầu một StorageClass tạo **network-attached volume**, còn CSI inline có thể lấy dữ liệu từ một dịch vụ mạng. Trong khi đó `emptyDir` thường nằm trên node và có loại tmpfs ở memory. Nói “volume ephemeral chắc chắn nhanh hơn PVC vì nằm trên disk local” là không đúng.
+Generic ephemeral can request a StorageClass backed by a **network-attached volume**, and inline CSI can fetch data from a network service. Meanwhile, `emptyDir` normally sits on the node or in memory (`tmpfs`). Claiming "ephemeral volumes are always faster than PVCs because they sit on local disk" is false.
 
-Ngược lại, volume do dynamic provisioning cung cấp có thể **phát sinh phí, giới hạn IOPS và thời gian attach** như PVC thông thường, dù ứng dụng chỉ dùng vài phút.
+Conversely, dynamically provisioned volumes can **incur charges, IOPS limits, and attach delays** just like regular PVCs, even if the app uses them for only a few minutes.
 
-## 6. Scheduling, binding mode, quota và giới hạn tài nguyên
+## 6. Scheduling, Binding Mode, Quotas, and Resource Limits
 
-### 6.1. Generic ephemeral tham gia scheduling qua PVC
+### 6.1. Generic Ephemeral Participates in Scheduling via the PVC
 
-Với generic ephemeral, PVC do controller sinh ra có những thuộc tính giống PVC khác: accessModes, StorageClass, requested capacity và topology constraints của PV/driver. Scheduler có thể phải chờ storage binding hoặc phối hợp provisioning dựa trên node được chọn.
+With generic ephemeral, the controller-generated PVC behaves like any other PVC: `accessModes`, StorageClass, requested capacity, and PV/driver topology constraints. The scheduler may need to wait for storage binding or coordinate provisioning based on the selected node.
 
-`StorageClass.volumeBindingMode` là một điểm quan trọng:
+`StorageClass.volumeBindingMode` is critical:
 
-- **`Immediate`:** PVC được binding/provisioning ngay khi tạo theo cơ chế storage class, có thể làm topology bị quyết định trước khi scheduler chọn node.
-- **`WaitForFirstConsumer`:** trì hoãn binding/provisioning cho đến khi có consumer Pod và thông tin scheduling; hữu ích với storage có topology như vùng khả dụng/node.
+- **`Immediate`:** the PVC is bound/provisioned right upon creation per the StorageClass, which can lock in topology before the scheduler selects a node.
+- **`WaitForFirstConsumer`:** delays binding/provisioning until a consumer Pod exists with scheduling placement info; valuable for topology-aware storage such as availability zones or local nodes.
 
-Ví dụ output minh họa:
+Illustrative output example:
 
 ```text
 NAME           PROVISIONER                   RECLAIMPOLICY   VOLUMEBINDINGMODE
 lab-scratch    csi.example.invalid           Delete          WaitForFirstConsumer
 ```
 
-**Đây không phải StorageClass thật.** Nếu `WaitForFirstConsumer`, việc PVC ở trạng thái `Pending` **trong thời gian ngắn** có thể là bình thường trước khi Pod được scheduling. Nhưng Pod Pending kéo dài cùng Events `failed to provision volume`, `Insufficient capacity` hoặc topology conflict cần điều tra.
+**This is not a real StorageClass.** With `WaitForFirstConsumer`, seeing a PVC in `Pending` **briefly** before the Pod is scheduled can be normal. However, a Pod remaining Pending alongside Events like `failed to provision volume`, `Insufficient capacity`, or topology conflicts requires investigation.
 
-### 6.2. `ReadWriteOnce` không đảm bảo chống truy cập đồng thời ở mức ứng dụng
+### 6.2. `ReadWriteOnce` Does Not Enforce Application-Level Concurrency Control
 
-`ReadWriteOnce` (RWO) thường cho phép volume được mount read-write bởi các Pod trên **một node** theo semantics access mode, và trong trường hợp Pod cùng node còn phụ thuộc driver. Nó không tự giải quyết lock, race condition hoặc tính nhất quán dữ liệu.
+`ReadWriteOnce` (RWO) typically allows a volume to be mounted read-write by Pods on a **single node** per access mode semantics, and for co-located Pods on the same node it also depends on the driver. It does not handle file locks, race conditions, or data consistency on its own.
 
-Với generic ephemeral, mỗi Pod có PVC riêng nên mục tiêu thường là tránh tranh chấp giữa Pod. Nếu ứng dụng cần “chỉ một Pod được mount read-write trong toàn cluster” bằng API storage hỗ trợ, cần đánh giá `ReadWriteOncePod` và CSI driver tương thích trong thiết kế **PVC bền vững**, không dùng generic ephemeral như cơ chế leader election.
+With generic ephemeral, each Pod gets its own PVC, so contention across Pods is generally avoided. If an application needs "at most one Pod in the entire cluster mounted read-write" using supported storage APIs, evaluate `ReadWriteOncePod` and a compatible CSI driver in a **persistent PVC** design—do not use generic ephemeral as a leader-election mechanism.
 
-### 6.3. ResourceQuota và StorageClass policy
+### 6.3. `ResourceQuota` and StorageClass Policies
 
-Một namespace có thể giới hạn:
+A namespace can constrain:
 
-- Số PVC được phép tạo (`persistentvolumeclaims`).
-- Tổng dung lượng `requests.storage`.
-- Yêu cầu theo StorageClass và chính sách cấp phát của cluster.
+- Number of PVCs allowed (`persistentvolumeclaims`).
+- Total requested storage (`requests.storage`).
+- Per-StorageClass requests and cluster provisioning policies.
 
-Vì generic ephemeral **tạo PVC thật**, những quota này có thể khiến Pod Pending dù CPU/memory/node đều đủ. Hãy kiểm tra:
+Because generic ephemeral **creates real PVCs**, these quotas can leave a Pod Pending even when CPU, memory, and nodes are plentiful. Inspect:
 
 ```bash
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get resourcequotas
@@ -347,13 +347,13 @@ kubectl --context LAB_CONTEXT -n LAB_NAMESPACE describe resourcequota LAB_QUOTA
 kubectl --context LAB_CONTEXT -n LAB_NAMESPACE get pvc
 ```
 
-Các tên `LAB_NAMESPACE`, `LAB_QUOTA` là placeholder. Nếu namespace không có quota, `get resourcequotas` có thể trả “No resources found”; không cần tạo quota chỉ để làm lab.
+`LAB_NAMESPACE` and `LAB_QUOTA` are placeholders. If the namespace has no quotas, `get resourcequotas` may return "No resources found"; you do not need to create quotas just for the lab.
 
-**Bảo mật/cost:** đừng chọn StorageClass cloud cao cấp chỉ vì nó đang là default. Volume tạm có thể tạo disk/network volume được tính phí. Tổ chức nên có class dành cho scratch phù hợp mức chịu lỗi, reclaim policy, encryption, quota và ngân sách.
+**Security/cost:** do not pick an expensive cloud StorageClass just because it is the default. Temporary volumes can spin up billed disks or network volumes. Organizations should provide a dedicated scratch StorageClass aligned with fault tolerance, reclaim policy, encryption, quotas, and budget.
 
-### 6.4. Generic ephemeral không đồng nghĩa `ephemeral-storage` limit của container
+### 6.4. Generic Ephemeral Does Not Equal Container `ephemeral-storage` Limits
 
-Các trường:
+These fields:
 
 ```yaml
 resources:
@@ -363,57 +363,57 @@ resources:
     ephemeral-storage: 500Mi
 ```
 
-đề cập tới **local ephemeral storage accounting** của container/Pod theo cơ chế kubelet (log, writable layer, một số volume như `emptyDir`), **không phải quota dung lượng cho mọi CSI/PVC volume**. Dung lượng của **generic ephemeral PVC** được yêu cầu qua `volumeClaimTemplate.spec.resources.requests.storage` và thực thi bởi driver/PV/filesystem của storage.
+refer to **local ephemeral storage accounting** for the container/Pod under kubelet mechanics (logs, writable layers, certain volumes like `emptyDir`), **not capacity quotas for all CSI/PVC volumes**. Capacity for a **generic ephemeral PVC** is requested via `volumeClaimTemplate.spec.resources.requests.storage` and enforced by the storage driver/PV/filesystem.
 
-Đối với **CSI ephemeral inline**, driver có thể có giới hạn riêng; không dựa vào `resources.limits.ephemeral-storage` để khẳng định driver đã chặn dung lượng ghi của volume ấy.
+For **inline CSI ephemeral**, the driver may enforce its own limits; do not rely on `resources.limits.ephemeral-storage` to assume the driver caps writes on that volume.
 
-### 6.5. Kiểm tra topology và placement trước khi tăng replica
+### 6.5. Verify Topology and Placement Before Scaling Replicas
 
-Giả sử Deployment có 20 replica và mỗi Pod yêu cầu generic ephemeral 10 GiB. Cấu hình đó có thể tạo khoảng **20 PVC riêng**, tổng yêu cầu **200 GiB**, đồng thời chiếm giới hạn attach volumes, quota và tài nguyên của StorageClass. Nếu PVC WaitForFirstConsumer cần zone tương ứng, Pod còn có thể Pending khi node khả dụng và vùng storage không giao nhau.
+Suppose a Deployment has 20 replicas and each Pod requests a 10 GiB generic ephemeral volume. That configuration can create around **20 separate PVCs**, requesting **200 GiB** total while consuming volume attach limits, quotas, and StorageClass capacity. If `WaitForFirstConsumer` PVCs require specific zones, Pods can also stay Pending if available nodes and storage zones do not intersect.
 
-HPA chỉ tăng số replica, **không tự đảm bảo storage provisioner có đủ capacity**. Trước khi scale, theo dõi số PVC mới, thời gian provision, PV lifecycle và chi phí.
+HPA only scales replica counts; **it does not ensure the storage provisioner has enough capacity**. Before scaling, monitor new PVC counts, provisioning latency, PV lifecycles, and cost.
 
-## 7. Vòng đời xóa, reclaim policy, finalizer và an toàn dữ liệu
+## 7. Deletion Lifecycle, Reclaim Policy, Finalizers, and Data Safety
 
-### 7.1. Khi container restart trong cùng Pod
+### 7.1. When a Container Restarts in the Same Pod
 
-Generic ephemeral PVC vẫn được gắn với Pod; dữ liệu thường vẫn tồn tại khi container restart và Pod chưa bị xóa. CSI inline cũng thường giữ volume trong vòng đời Pod, nhưng driver có thể có cơ chế refresh, recreation hoặc mount riêng. Không hứa dữ liệu luôn được giữ nguyên sau mọi lỗi node/storage.
+The generic ephemeral PVC stays attached to the Pod; data usually survives when a container restarts and the Pod has not been deleted. Inline CSI also generally keeps the volume during the Pod's lifetime, though the driver may implement its own refresh, recreation, or mount semantics. Never promise data survives every node or storage failure.
 
-### 7.2. Khi Pod bị xóa
+### 7.2. When the Pod Is Deleted
 
-**CSI ephemeral inline:** kubelet/CSI node plugin phải dừng sử dụng và unpublish volume theo luồng driver. Nếu node mất liên lạc hoặc driver lỗi, cleanup có thể bị trì hoãn. Backing data có thực sự bị xóa, có còn snapshot/log/cache hay không phụ thuộc driver/backend.
+**Inline CSI ephemeral:** the kubelet/CSI node plugin must stop using and unpublish the volume per the driver flow. If the node becomes unreachable or the driver errors, cleanup can be delayed. Whether backing data is actually wiped or leaves snapshots/logs/caches depends on the driver/backend.
 
-**Generic ephemeral:** Pod bị xóa sẽ kích hoạt xóa PVC thông qua ownerReference và garbage collection trong hoạt động bình thường. PVC bị xóa rồi dẫn tới xử lý PV:
+**Generic ephemeral:** deleting the Pod triggers PVC deletion via `ownerReference` and garbage collection under normal operation. Deleting the PVC then drives PV handling:
 
-- Với `persistentVolumeReclaimPolicy: Delete`, PV và backing storage **dự kiến** được provisioner xóa theo vòng đời.
-- Với `Retain`, PV/backing storage có thể còn lại và cần quy trình xử lý riêng.
-- Nếu CSI/provisioner lỗi hoặc PVC/PV protection finalizer đang chặn, object có thể ở `Terminating` lâu; **không nên cưỡng ép xóa finalizer** khi chưa xác minh dữ liệu và tài nguyên cloud.
+- With `persistentVolumeReclaimPolicy: Delete`, the PV and backing storage are **expected** to be deleted by the provisioner per lifecycle.
+- With `Retain`, the PV/backing storage can remain and require separate administrative handling.
+- If the CSI/provisioner errors or PVC/PV protection finalizers are blocking, objects can stay `Terminating` for a long time; **never force-remove finalizers** before verifying data and cloud resources.
 
-### 7.3. Khi Pod được tạo lại với cùng tên
+### 7.3. When a Pod Is Recreated with the Same Name
 
-Đây là điểm dễ nhầm. Generic ephemeral PVC có tên dựa trên **tên Pod và volume**, nhưng ownerReference trỏ đến **Pod UID** cụ thể. Một Pod mới được tạo với cùng tên không tự sở hữu PVC của Pod cũ. Nếu PVC trước chưa được garbage collector xóa, có thể có **name collision**; Kubernetes không được sử dụng một PVC do owner khác sở hữu như thể là scratch của Pod mới.
+This is a common point of confusion. A generic ephemeral PVC is named using **Pod name and volume name**, yet its `ownerReference` points to the specific **Pod UID**. A new Pod created with the same name does not automatically own the old Pod's PVC. If the previous PVC has not yet been garbage-collected, a **name collision** can occur; Kubernetes must not use a PVC owned by another owner as scratch for the new Pod.
 
-Vì vậy, đối với StatefulSet hoặc controller có thể tái sử dụng Pod name, **không dùng tên PVC dự đoán được để khẳng định dữ liệu vẫn còn dùng được**. Nếu muốn dữ liệu sống qua việc thay Pod, dùng cơ chế PVC durable/StatefulSet volumeClaimTemplates có chính sách retention phù hợp.
+Therefore, with StatefulSets or controllers that reuse Pod names, **do not use predictable PVC names to assume data remains usable**. If data must outlive Pod replacement, use durable PVCs or StatefulSet `volumeClaimTemplates` with an appropriate retention policy.
 
-### 7.4. Xóa Pod/PVC không tương đương xóa sạch dữ liệu bí mật
+### 7.4. Deleting a Pod/PVC Does Not Equal Securely Wiping Secret Data
 
-Một PV bị xóa về mặt Kubernetes API không chứng minh backend storage đã **cryptographically erased** mọi block hoặc snapshot. Với dữ liệu nhạy cảm cần:
+Deleting a PV in the Kubernetes API does not prove the storage backend has **cryptographically erased** every block or snapshot. For sensitive data, require:
 
-- Mã hóa storage theo nền tảng và vòng đời khóa.
-- Tránh lưu credential/password/token vào scratch khi không cần.
-- Chính sách xóa dữ liệu tại backend, bao gồm snapshot/backup/log.
-- Giới hạn RBAC đối với PVC/PV/StorageClass/CSI secrets, và chính sách quyền trên filesystem.
-- Audit việc delete/retain và xác nhận external resources được cleanup.
+- Platform-level storage encryption and key lifecycle management.
+- Avoiding storing credentials/passwords/tokens in scratch unless necessary.
+- Backend data-deletion policies covering snapshots, backups, and logs.
+- Restricting RBAC on PVCs/PVs/StorageClasses/CSI secrets, plus filesystem permission policies.
+- Auditing delete/retain events and confirming external resources are cleaned up.
 
-**Không dùng ephemeral volume làm một công cụ xóa dữ liệu tuân thủ pháp lý nếu chưa có chứng cứ về quy trình xóa ở hệ thống storage.**
+**Do not use ephemeral volumes as a regulatory data-erasure control without documented proof of backend storage erasure.**
 
-## 8. Bảo mật: quyền mount, CSI secrets, Pod Security và access mode
+## 8. Security: Mount Permissions, CSI Secrets, Pod Security, and Access Modes
 
-### 8.1. Chạy non-root và quyền ghi volume
+### 8.1. Running Non-Root and Volume Write Permissions
 
-Một volume được mount vào container có thể sở hữu root hoặc có quyền mặc định không phù hợp với UID của process. Pod `securityContext.fsGroup` thường được dùng để yêu cầu Kubernetes/CSI driver thiết lập hoặc hỗ trợ quyền group cho volume, nhưng mức hỗ trợ còn phụ thuộc loại filesystem, CSI driver và `CSIDriver.spec.fsGroupPolicy`.
+A volume mounted into a container might be owned by root or have default permissions incompatible with the process UID. Pod `securityContext.fsGroup` is commonly used to instruct Kubernetes/the CSI driver to configure group permissions on the volume, though support depends on filesystem type, CSI driver, and `CSIDriver.spec.fsGroupPolicy`.
 
-Ví dụ trích đoạn Pod spec:
+Example Pod spec excerpt:
 
 ```yaml
 securityContext:
@@ -425,55 +425,55 @@ securityContext:
     type: RuntimeDefault
 ```
 
-Chỉ vì khai báo `fsGroup: 2000` không có nghĩa **mọi** CSI driver sẽ tự chmod/chown volume. Nếu volume mount read-only, không có quyền ghi hoặc driver từ chối chế độ filesystem, hãy kiểm tra Events, driver docs và chế độ volume trước khi nâng đặc quyền.
+Merely setting `fsGroup: 2000` does not mean **every** CSI driver will `chmod`/`chown` the volume. If the volume mounts read-only, lacks write access, or the driver rejects filesystem modes, inspect Events, driver docs, and volume mode before elevating privileges.
 
-### 8.2. CSI driver là thành phần có quyền cao
+### 8.2. CSI Drivers Are High-Privilege Components
 
-Một CSI driver chạy ở node/controller có thể tương tác kernel mount, device và storage backend với quyền rộng. Tin cậy một driver **không chỉ là tin cậy YAML**:
+A CSI driver running on nodes/controllers interacts with kernel mounts, devices, and storage backends with broad privileges. Trusting a driver **is more than trusting YAML**:
 
-- Dùng driver được nền tảng phê duyệt và hỗ trợ version/kernel.
-- Kiểm soát ai được tạo Pod tham chiếu driver và dùng những `volumeAttributes` nhạy cảm.
-- Không đặt token/credential dưới dạng plain text vào `volumeAttributes` hoặc annotation có thể dễ bị đọc.
-- Nếu dùng `nodePublishSecretRef` hoặc Secret khác, xem quyền, audit và vòng đời credential; Kubernetes Secret cần bảo vệ tại API/etcd, không xem base64 là mã hóa.
-- Không cài một CSI driver lạ trên cluster production chỉ để thử bài học.
+- Use platform-approved drivers with supported versions/kernels.
+- Control who can create Pods referencing drivers and passing sensitive `volumeAttributes`.
+- Never place plaintext tokens/credentials inside `volumeAttributes` or easily readable annotations.
+- If using `nodePublishSecretRef` or other Secrets, review permissions, auditing, and credential lifecycles; protect Kubernetes Secrets in API/etcd and do not treat base64 as encryption.
+- Never install an unvetted CSI driver on a production cluster just to test a lesson.
 
-### 8.3. Không tự ý dùng hostPath hoặc privileged để sửa mount
+### 8.3. Do Not Arbitrarily Use `hostPath` or `privileged` to Fix Mounts
 
-Khi mount fail, thêm:
+When mounts fail, adding:
 
 ```yaml
 securityContext:
   privileged: true
 ```
 
-vào ứng dụng **không phải giải pháp chẩn đoán mặc định**. Nó làm tăng quyền process trong container mà không sửa được lỗi driver/StorageClass/PVC. Tương tự, thay scratch thành `hostPath` có thể cho Pod đọc/ghi trực tiếp filesystem node, phá ranh giới cô lập và tạo rủi ro dữ liệu. Bài lab dùng Pod Security `restricted`, không hostPath/hostNetwork, không tự thay cấu hình CSI.
+to the application **is not a default troubleshooting fix**. It raises container process privileges without fixing the driver/StorageClass/PVC problem. Likewise, swapping scratch to `hostPath` can expose node filesystems directly to the Pod, breaking isolation boundaries and risking data exposure. This lab uses `restricted` Pod Security, no `hostPath`/`hostNetwork`, and makes no CSI configuration changes.
 
-### 8.4. Volume mount không cấp quyền Kubernetes API
+### 8.4. Volume Mounts Do Not Grant Kubernetes API Permissions
 
-Một Pod dùng generic ephemeral hoặc CSI inline **không cần tự có quyền `create PVC` trong ServiceAccount của ứng dụng** chỉ để controller thực hiện quá trình tạo PVC. Kubernetes controllers/provisioners thực hiện thao tác API liên quan bằng quyền riêng của chúng. Tuy vậy, người có quyền **tạo Pod với volume template** có thể kích hoạt việc cấp storage, ảnh hưởng quota/chi phí và đôi khi truy cập dữ liệu theo driver; cần kiểm soát admission/RBAC/ResourceQuota ở namespace và CSI driver policy.
+A Pod using generic ephemeral or inline CSI **does not need `create PVC` RBAC in the application's ServiceAccount** for the controller to create the PVC. Kubernetes controllers and provisioners perform those API calls using their own privileges. Still, anyone permitted to **create Pods with volume templates** can trigger storage provisioning, affecting quotas/costs and sometimes accessing driver-supplied data; enforce admission, RBAC, `ResourceQuota`, and CSI driver policies at the namespace level.
 
-Không trao cho application ServiceAccount quyền cluster-wide `persistentvolumes`, `csidrivers` hoặc `secrets` chỉ vì có volume trong Pod.
+Do not grant an application ServiceAccount cluster-wide `persistentvolumes`, `csidrivers`, or `secrets` permissions just because the Pod uses volumes.
 
-## 9. Lab: generic ephemeral với một StorageClass thử nghiệm
+## 9. Lab: Generic Ephemeral with a Test StorageClass
 
-### 9.1. Điều kiện bắt buộc
+### 9.1. Mandatory Prerequisites
 
-**Lab này có thể tạo một PersistentVolume và backing storage thật.** Chỉ chạy trên kind/minikube hoặc cluster lab được phép, có **StorageClass dynamic provisioning** mà bạn hiểu rõ **provisioner, `reclaimPolicy`, `volumeBindingMode`, vị trí lưu và chi phí**.
+**This lab can create a real PersistentVolume and backing storage.** Run only on kind/minikube or an authorized lab cluster with a **dynamic provisioning StorageClass** whose **provisioner, `reclaimPolicy`, `volumeBindingMode`, storage location, and cost** you understand.
 
-Không chạy trên production, không dùng default StorageClass một cách mù quáng, và **không chạy nếu chỉ có StorageClass cloud đắt tiền hoặc `Retain` mà bạn không có quy trình cleanup**.
+Do not run on production, do not blindly use the default StorageClass, and **do not run if only expensive cloud StorageClasses or `Retain` classes exist without a cleanup process**.
 
-Lab:
+Lab steps:
 
-1. Tạo namespace `ephemeral-scratch-lab`.
-2. Tạo một Pod `generic-scratch` với volume `scratch` kiểu generic ephemeral, yêu cầu **128 MiB**.
-3. Quan sát PVC **`generic-scratch-scratch`** được controller tạo tự động, PV/StorageClass liên quan và dữ liệu scratch.
-4. Xóa Pod lab, quan sát PVC bị garbage collector xóa, sau đó kiểm tra PV/backing storage theo reclaim policy.
+1. Create namespace `ephemeral-scratch-lab`.
+2. Create Pod `generic-scratch` with generic ephemeral volume `scratch` requesting **128 MiB**.
+3. Observe PVC **`generic-scratch-scratch`** auto-created by the controller, its PV/StorageClass, and scratch data.
+4. Delete the lab Pod, observe the PVC deleted by garbage collection, then check the PV/backing storage per reclaim policy.
 
-**Kịch bản CSI inline chỉ mô tả ở mục 10, không có manifest “một driver dùng cho mọi cluster”.** Mục đích là không tạo hướng dẫn gọi một driver giả hoặc driver chưa được phê duyệt.
+**Inline CSI scenarios are described in Section 10 only, with no "universal driver for all clusters" manifest.** This avoids instructions referencing a fake or unapproved driver.
 
-### 9.2. Preflight: context, StorageClass, quota và namespace
+### 9.2. Preflight: Context, StorageClass, Quota, and Namespace
 
-Thay `LAB_CONTEXT` bằng context thật và `LAB_STORAGECLASS` bằng một StorageClass **được phê duyệt cho lab**:
+Replace `LAB_CONTEXT` with your real context and `LAB_STORAGECLASS` with a StorageClass **approved for lab use**:
 
 ```bash
 kubectl config get-contexts
@@ -485,19 +485,19 @@ kubectl --context LAB_CONTEXT get storageclass LAB_STORAGECLASS -o yaml
 kubectl --context LAB_CONTEXT get namespace ephemeral-scratch-lab
 ```
 
-Đọc StorageClass trước khi apply:
+Inspect the StorageClass before applying:
 
-- `provisioner` là gì? Có thật sự hỗ trợ dynamic PVC provisioning trong cluster lab không?
-- `reclaimPolicy` có phải `Delete` không? Nếu là `Retain`, cần kế hoạch thu hồi PV/backing storage và **không coi delete Pod là đủ**.
-- `volumeBindingMode` là `Immediate` hay `WaitForFirstConsumer`? Biết khả năng chờ binding theo node.
-- `parameters`, topology và encryption có làm volume đắt tiền, công khai dữ liệu hay yêu cầu một vùng/node đặc biệt không?
-- Có ResourceQuota/PVC quota hoặc StorageClass policy nào có thể chặn yêu cầu `128Mi` không?
+- What is the `provisioner`? Does it actually support dynamic PVC provisioning in the lab cluster?
+- Is `reclaimPolicy` set to `Delete`? If `Retain`, have a plan to reclaim the PV/backing storage and **do not assume deleting the Pod is enough**.
+- Is `volumeBindingMode` `Immediate` or `WaitForFirstConsumer`? Understand whether binding waits for node placement.
+- Do `parameters`, topology, or encryption make the volume costly, expose data, or require a specific zone/node?
+- Can any `ResourceQuota`/PVC quota or StorageClass policy block a `128Mi` request?
 
-`NotFound` khi kiểm tra namespace là bình thường nếu chưa tạo. Nếu namespace đã có người dùng, **không apply đè**; chọn tên lab khác và thay nhất quán mọi YAML/lệnh. Không thay `reclaimPolicy` của StorageClass chung chỉ để chạy lab.
+`NotFound` when checking the namespace is normal if it has not been created yet. If the namespace already belongs to someone else, **do not overwrite it**; pick a different lab name and update every YAML/command consistently. Never alter a shared StorageClass's `reclaimPolicy` just to run a lab.
 
-### 9.3. Manifest generic ephemeral đầy đủ
+### 9.3. Complete Generic Ephemeral Manifest
 
-Lưu thành `generic-ephemeral-demo.yaml`; **thay đúng `REPLACE_WITH_LAB_STORAGECLASS`** trước khi áp dụng:
+Save as `generic-ephemeral-demo.yaml`; **replace `REPLACE_WITH_LAB_STORAGECLASS` accurately** before applying:
 
 ```yaml
 apiVersion: v1
@@ -574,19 +574,19 @@ spec:
                 storage: 128Mi
 ```
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-- `volumes[].ephemeral` là **generic ephemeral volume**, không phải CSI inline.
-- `volumeClaimTemplate` yêu cầu PVC với `ReadWriteOnce`, filesystem mode, StorageClass cụ thể và 128 MiB. Driver có thể làm tròn cấp phát hoặc có mức dung lượng tối thiểu riêng; **128Mi không bảo đảm hóa đơn chỉ tính đúng 128Mi**.
-- Namespace dùng `Pod Security Admission: restricted`. Container chạy non-root, bỏ capabilities, tắt privilege escalation và không mount API token.
-- `fsGroup: 2000` giúp thử quyền ghi trong filesystem volume nếu storage driver/kubelet hỗ trợ; nếu không hỗ trợ, Pod có thể nhận `Permission denied`.
-- `readOnlyRootFilesystem: true` chỉ đặt root filesystem của container thành read-only; **volume được mount riêng tại `/scratch` vẫn có thể cho ghi** nếu mode/permissions cho phép.
-- `activeDeadlineSeconds: 900` chặn Pod chạy mãi khi quên cleanup; sau khi deadline hết, Pod có thể Failed **nhưng PVC chỉ được kỳ vọng cleanup khi Pod bị xóa**, nên vẫn phải làm bước dọn dẹp.
-- Output chỉ là chuỗi giả `scratch-created-by=...`, không chứa token, password hoặc nội dung nhạy cảm.
+- `volumes[].ephemeral` is a **generic ephemeral volume**, not inline CSI.
+- `volumeClaimTemplate` requests a PVC with `ReadWriteOnce`, filesystem mode, specific StorageClass, and 128 MiB. Drivers may round up allocation or enforce a minimum size; **128Mi does not guarantee billing only counts 128Mi**.
+- The namespace uses `Pod Security Admission: restricted`. The container runs non-root, drops capabilities, disables privilege escalation, and mounts no API token.
+- `fsGroup: 2000` helps test write permissions inside the filesystem volume if supported by the storage driver/kubelet; if unsupported, the Pod may hit `Permission denied`.
+- `readOnlyRootFilesystem: true` only makes the container root filesystem read-only; **the separately mounted `/scratch` volume can still accept writes** if mode/permissions allow.
+- `activeDeadlineSeconds: 900` prevents the Pod from running forever if cleanup is forgotten; after the deadline, the Pod enters Failed, **yet PVC cleanup only occurs when the Pod is deleted**, so cleanup is still required.
+- Output is only the dummy string `scratch-created-by=...`, containing no tokens, passwords, or sensitive data.
 
-Lưu ý: nếu StorageClass không hỗ trợ mount filesystem hoặc `fsGroup`/permission, bài lab có thể không chạy đúng dù YAML hợp lệ. **Không nâng lên root/privileged hoặc sửa StorageClass toàn cluster để ép bài chạy**; kiểm tra driver behavior theo runbook.
+Note: if the StorageClass does not support filesystem mounts or `fsGroup`/permissions, the lab may not run as written even though the YAML is valid. **Do not elevate to root/privileged or alter cluster-wide StorageClasses to force it to pass**; check driver behavior per your runbook.
 
-### 9.4. Áp dụng và quan sát PVC tự tạo
+### 9.4. Apply and Observe the Auto-Created PVC
 
 ```bash
 kubectl --context LAB_CONTEXT apply -f generic-ephemeral-demo.yaml
@@ -595,17 +595,17 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab get pvc
 kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab get pvc generic-scratch-scratch -o yaml
 ```
 
-Bạn không tạo PVC trực tiếp bằng `kind: PersistentVolumeClaim`; Kubernetes controller tạo `generic-scratch-scratch` dựa trên Pod name + volume name. Đọc:
+You did not create a PVC directly with `kind: PersistentVolumeClaim`; the Kubernetes controller created `generic-scratch-scratch` from Pod name + volume name. Inspect:
 
-- `metadata.ownerReferences[]`: có owner với `kind: Pod` và `name: generic-scratch`, UID tương ứng Pod.
-- `spec.storageClassName`: class lab bạn đã chọn.
+- `metadata.ownerReferences[]`: contains an owner with `kind: Pod`, `name: generic-scratch`, and the Pod's UID.
+- `spec.storageClassName`: the lab class you selected.
 - `spec.resources.requests.storage`: `128Mi`.
-- `status.phase`: `Pending` hoặc `Bound` tùy thời điểm/provisioner.
-- `spec.volumeName`: tên PV sau khi binding thành công.
+- `status.phase`: `Pending` or `Bound` depending on timing/provisioner.
+- `spec.volumeName`: PV name once binding succeeds.
 
-Nếu PVC chờ `WaitForFirstConsumer`, nó có thể Pending một lúc trước khi scheduler/provisioner thống nhất placement. Khi gặp lỗi, xem Events theo thứ tự, không sửa PVC ownerReference.
+If the PVC waits on `WaitForFirstConsumer`, staying `Pending` briefly while scheduler/provisioner coordinate placement is expected. When errors occur, inspect Events in order rather than editing the PVC `ownerReference`.
 
-### 9.5. Khi Pod Ready/Running, kiểm tra dữ liệu và mount
+### 9.5. Once Pod Is Ready/Running, Inspect Data and Mount
 
 ```bash
 kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
@@ -618,11 +618,11 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
   exec pod/generic-scratch -c worker -- df -h /scratch
 ```
 
-**Kết quả dự kiến:** logs có `scratch-write-ok`, file chứa tên Pod `generic-scratch`. Giá trị `df -h` phản ánh filesystem do driver cung cấp; nó không phải bằng chứng data persisted vĩnh viễn.
+**Expected result:** logs contain `scratch-write-ok`, and the file contains Pod name `generic-scratch`. The `df -h` output reflects the driver-provisioned filesystem; it is not proof that data persists forever.
 
-Nếu lệnh `wait` báo timeout, `Pod Pending` hoặc `ContainerCreating`, **không kết luận “volume generic không được hỗ trợ”**. Kiểm tra PVC Events, StorageClass, quota, provisioner và node topology ở mục 11. Nếu container đã Failed vì không ghi được file, xem permission, fsGroup và driver; không ép quyền root.
+If `wait` times out, Pod stays `Pending`, or `ContainerCreating` stalls, **do not conclude "generic volumes are unsupported."** Inspect PVC Events, StorageClass, quotas, provisioner, and node topology in Section 11. If the container Failed due to write errors, check permissions, `fsGroup`, and driver; do not force root privileges.
 
-### 9.6. Đọc PV và StorageClass mà không xóa storage
+### 9.6. Inspect PV and StorageClass Without Deleting Storage
 
 ```bash
 kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
@@ -634,17 +634,17 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Từ `PVC.spec.volumeName` lấy **tên PV thật**, rồi chỉ đọc:
+Take the **actual PV name** from `PVC.spec.volumeName`, then inspect read-only:
 
 ```bash
 kubectl --context LAB_CONTEXT get pv LAB_PV -o yaml
 ```
 
-Xác minh PV `spec.persistentVolumeReclaimPolicy`, storage class, capacity và node affinity/CSI details. Nếu output chứa server địa chỉ nội bộ hoặc metadata nhạy cảm, không sao chép toàn bộ vào ticket công khai. **Không ghi trực tiếp `kubectl delete pv`** ở bước quan sát vì xóa PV thủ công có thể làm mất khả năng quản lý backing storage hoặc dữ liệu còn cần giữ.
+Verify PV `spec.persistentVolumeReclaimPolicy`, StorageClass, capacity, and node affinity/CSI details. If output includes internal server addresses or sensitive metadata, do not paste raw output into public tickets. **Do not run `kubectl delete pv`** during observation, as manually deleting a PV can break backing storage management or destroy data still needing retention.
 
-### 9.7. Xóa Pod và theo dõi PVC cleanup
+### 9.7. Delete the Pod and Monitor PVC Cleanup
 
-Chỉ khi chắc chắn PVC do lab tạo và không có dữ liệu thật:
+Only once certain the PVC was created by this lab and holds no real data:
 
 ```bash
 kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
@@ -654,9 +654,9 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
   wait --for=delete pvc/generic-scratch-scratch --timeout=180s
 ```
 
-**Kỳ vọng:** garbage collector xóa PVC thuộc Pod sau khi Pod bị xóa. Có thể có độ trễ vì ownerReference/garbage collection/PVC protection/provisioner. Lệnh `wait` có thể báo `NotFound` nếu PVC đã biến mất trước khi bạn bắt đầu chờ; trong trường hợp đó kiểm tra `get pvc` để xác nhận.
+**Expected:** the garbage collector deletes the Pod's PVC after the Pod is deleted. Latency can occur due to `ownerReference`, garbage collection, PVC protection, or the provisioner. `wait` may report `NotFound` if the PVC vanished before `wait` started; in that case run `get pvc` to confirm.
 
-Tiếp theo kiểm tra storage backend:
+Next, verify the storage backend:
 
 ```bash
 kubectl --context LAB_CONTEXT get pv
@@ -664,11 +664,11 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu PV có `Delete` và external provisioner khỏe, PV/backing volume **dự kiến** được xóa. Nếu `Retain` hoặc cleanup lỗi, PV/backing storage có thể còn và cần người quản trị storage xử lý theo quy trình. **Không xóa finalizer, force delete PV hoặc detach storage bằng tay** để làm lab “PASS” khi chưa chắc tài nguyên thuộc mình.
+If the PV uses `Delete` and the external provisioner is healthy, the PV/backing volume is **expected** to be deleted. If `Retain` or cleanup failed, the PV/backing storage may remain and require storage-admin cleanup per runbook. **Do not manually remove finalizers, force-delete PVs, or detach storage** just to make the lab "PASS" unless certain you own the resources.
 
-### 9.8. Dọn namespace
+### 9.8. Clean Up the Namespace
 
-Chỉ xóa namespace nếu `ephemeral-scratch-lab` **do bạn tạo riêng và không chứa resource của người khác**:
+Only delete the namespace if `ephemeral-scratch-lab` was **created solely by you and contains no one else's resources**:
 
 ```bash
 kubectl --context LAB_CONTEXT get namespace ephemeral-scratch-lab
@@ -678,23 +678,23 @@ kubectl --context LAB_CONTEXT wait \
   --for=delete namespace/ephemeral-scratch-lab --timeout=180s
 ```
 
-Nếu namespace dùng chung, **không xóa cả namespace**; chỉ xóa các tài nguyên lab do bạn sở hữu sau khi xác minh. Lab không sửa Node, CSI controller/driver, StorageClass chung hoặc cloud disks bằng lệnh trực tiếp. Namespace biến mất **không phải bằng chứng** rằng PV với `Retain`, snapshot hoặc disk cloud đã được thu hồi; vẫn phải đối chiếu reclaim policy/backing resources theo mức độ quản lý được phép.
+If the namespace is shared, **do not delete the entire namespace**; delete only the lab resources you own after verification. The lab never modifies Nodes, CSI controllers/drivers, shared StorageClasses, or cloud disks directly. Namespace disappearance **is not proof** that `Retain` PVs, snapshots, or cloud disks have been reclaimed; verify reclaim policy and backing resources within your permitted scope.
 
-## 10. Khi nào và làm thế nào thử CSI ephemeral inline?
+## 10. When and How to Test Inline CSI Ephemeral?
 
-### 10.1. Không có manifest CSI inline phổ quát
+### 10.1. There Is No Universal Inline CSI Manifest
 
-Khác với generic ephemeral có PVC template chuẩn, **CSI inline phụ thuộc hẳn vào driver**. Không thể đưa một lệnh `kubectl apply` chung rồi chắc chắn tất cả kind/minikube sẽ chạy: có môi trường **không cài driver hỗ trợ `Ephemeral`**, hoặc driver chỉ cấp những loại dữ liệu/volume đặc thù.
+Unlike generic ephemeral with its standard PVC template, **inline CSI depends entirely on the driver**. You cannot provide one generic `kubectl apply` and expect it to work across all kind/minikube clusters: many environments **lack any driver supporting `Ephemeral`**, or drivers only provide specialized data/volume types.
 
-Chỉ làm thử nghiệm khi platform team xác nhận:
+Only test when the platform team confirms:
 
-1. Có `CSIDriver` được chấp nhận với `volumeLifecycleModes` chứa `Ephemeral`.
-2. CSI node plugin có mặt trên **những node mà Pod có thể chạy**.
-3. Driver documentation chỉ rõ các `volumeAttributes`, readOnly, credentials/`nodePublishSecretRef`, size/capacity và cleanup semantics.
-4. Quyền sử dụng driver, khả năng tạo backend volume, chi phí và chính sách bảo mật đã được duyệt.
-5. Có cluster lab, workload không chứa dữ liệu thật, kế hoạch dọn storage/backend.
+1. An approved `CSIDriver` exists with `volumeLifecycleModes` containing `Ephemeral`.
+2. The CSI node plugin is present on **the nodes where the Pod can be scheduled**.
+3. Driver documentation clearly defines `volumeAttributes`, `readOnly`, credentials/`nodePublishSecretRef`, size/capacity, and cleanup semantics.
+4. Driver usage permissions, backend volume creation, cost, and security policies are approved.
+5. You have a lab cluster, a workload with no real data, and a storage/backend cleanup plan.
 
-### 10.2. Pseudocode manifest sau khi có driver thật
+### 10.2. Pseudocode Manifest Once a Real Driver Exists
 
 ```yaml
 apiVersion: v1
@@ -721,11 +721,11 @@ spec:
           example-key: REPLACE_WITH_DRIVER_SPECIFIC_VALUE
 ```
 
-**Không apply nguyên trạng.** Namespace, driver và thuộc tính đều là placeholders. Phải **đọc hướng dẫn driver** và bổ sung securityContext/requests/limits theo chính sách cluster trước khi chạy; nếu driver chỉ hỗ trợ RW hoặc dùng Secret, cấu hình sẽ khác.
+**Do not apply as-is.** Namespace, driver, and attributes are placeholders. You must **read the driver's guide** and add `securityContext` and requests/limits per cluster policy before running; if the driver only supports RW or requires a Secret, the config will differ.
 
-Nếu driver cung cấp một volume read-only chứa dữ liệu cấu hình, không tự bật read-write hoặc sửa ownership để cố ghi. Cơ chế CSI ephemeral không bắt buộc phù hợp cho scratch write-heavy.
+If a driver exposes a read-only volume containing configuration data, do not flip it to read-write or alter ownership to force writes. Inline CSI ephemeral is not inherently designed for write-heavy scratch.
 
-### 10.3. Quan sát khi driver đã được xác minh
+### 10.3. Observing Once the Driver Is Verified
 
 ```bash
 kubectl --context LAB_CONTEXT get csidrivers
@@ -736,15 +736,15 @@ kubectl --context LAB_CONTEXT -n YOUR_LAB_NAMESPACE \
   get pods -o wide
 ```
 
-Với CSI inline, **không kỳ vọng một PVC mang tên `inline-csi-lab-inline-data` xuất hiện**. Nếu mount fail, lấy Pod Events về `MountVolume.SetUp`/CSI node publish và driver logs theo quyền; không cố tạo PVC thay thế khi chưa hiểu driver lifecycle modes.
+With inline CSI, **do not expect a PVC named `inline-csi-lab-inline-data` to appear**. If mounting fails, inspect Pod Events around `MountVolume.SetUp`/CSI node publish and driver logs per your permissions; do not manually create a substitute PVC before understanding driver lifecycle modes.
 
-Chỉ xóa Pod sau khi đã xác minh không có dữ liệu thật, rồi theo dõi cleanup ở backend theo tài liệu driver. **Pod deletion không tự chứng minh driver đã xóa sạch dữ liệu**.
+Only delete the Pod after confirming it contains no real data, then verify backend cleanup per driver documentation. **Pod deletion alone does not prove the driver wiped backend data.**
 
-## 11. Runbook chẩn đoán Pod/PVC/CSI volume bị kẹt
+## 11. Runbook for Diagnosing Stuck Pods, PVCs, or CSI Volumes
 
-### 11.1. Nhận diện đúng loại volume trước khi tìm nguyên nhân
+### 11.1. Identify the Exact Volume Type Before Investigating Root Cause
 
-Lấy Pod YAML và tìm trường volumes:
+Fetch the Pod YAML and inspect `volumes`:
 
 ```bash
 kubectl config get-contexts
@@ -752,7 +752,7 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
   get pod generic-scratch -o yaml
 ```
 
-Nếu thấy:
+If you see:
 
 ```yaml
 volumes:
@@ -766,9 +766,9 @@ volumes:
               storage: 128Mi
 ```
 
-→ Đây là **generic ephemeral**, hãy tìm **PVC `generic-scratch-scratch`**.
+→ This is **generic ephemeral**; look for **PVC `generic-scratch-scratch`**.
 
-Nếu thấy:
+If you see:
 
 ```yaml
 volumes:
@@ -777,30 +777,30 @@ volumes:
       driver: some.ephemeral.csi.driver.example
 ```
 
-→ Đây là **CSI inline**, cần xác minh CSIDriver/CSI node plugin; không có PVC tự tạo theo cơ chế inline.
+→ This is **inline CSI**; inspect `CSIDriver`/CSI node plugins; there is no auto-created PVC for inline mode.
 
-Không trộn hai nhánh debug: **sửa StorageClass không giải quyết một CSI inline driver không hỗ trợ Ephemeral**, và **cài driver inline Ephemeral không giải quyết PVC generic hết quota hoặc StorageClass sai**.
+Never mix up the two debugging paths: **changing StorageClass does not fix an inline CSI driver lacking `Ephemeral` support**, and **installing an inline Ephemeral driver does not fix a generic PVC exceeding quota or using a nonexistent StorageClass**.
 
-### 11.2. Bảng triệu chứng
+### 11.2. Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và hướng xử lý |
+| Symptom | Possible cause | Investigation and remediation |
 | --- | --- | --- |
-| Pod `Pending`, PVC generic chưa xuất hiện | Ephemeral volume controller chưa tạo PVC, lỗi quota/quyền/controller hoặc tên trùng | Pod Events, PVC namespace, ownerReference, controller events theo quyền |
-| PVC `Pending` và `storageclass not found` | `storageClassName` không tồn tại hoặc không phù hợp | `get storageclasses`; sửa template ở nguồn khai báo |
-| PVC Pending với `WaitForFirstConsumer` | Đang chờ scheduling/topology hoặc provisioning chưa hoàn tất | Pod Events, node affinity, storage capacity, provisioner logs |
-| PVC `Pending`, `exceeded quota` | Quota count/storage của namespace không đủ | `describe resourcequota`, kiểm tra số PVC/requests, yêu cầu quota đúng quy trình |
-| PVC Bound nhưng Pod `ContainerCreating` | Mount/attach permission, CSI node plugin, filesystem/driver lỗi | `describe pod`, MountVolume Events, CSINode/driver logs theo quyền |
-| Container báo `Permission denied` ở `/scratch` | UID/GID, `fsGroup` hoặc CSI ownership không phù hợp | SecurityContext, mount path, `CSIDriver.fsGroupPolicy`, docs driver |
-| Pod trên node này chạy, node khác không | CSI node plugin không có, topology/zone, attach limit | `get csinodes`, Pod node, StorageClass allowedTopologies và driver status |
-| CSI inline Pod kẹt setup | Driver không hỗ trợ `Ephemeral`, không có node plugin, attributes/Secret sai | `get csidriver -o yaml`, Pod Events và driver-specific docs |
-| Generic ephemeral có PVC/PV nhưng app không thấy file | Mount path sai hoặc app ghi nhầm container writable layer | `volumeMounts`, `volumes`, process path; test file đơn giản |
-| PVC không biến mất sau khi xóa Pod | GC/finalizer còn chờ, PVC còn in use, controller/ownerRef bất thường | OwnerReferences, deletionTimestamp, PVC protection và Events |
-| PV/backing disk còn sau khi PVC xóa | `Retain`, provisioner lỗi, cloud deletion pending | PV reclaim policy, storage controller/backend; không force finalizer |
-| Deployment scale lên làm đầy quota/cost | Mỗi replica tạo generic ephemeral PVC riêng | Đếm Pod/PVC, requests.storage, quota, capacity và node storage limits |
-| Pod mới trùng tên nhưng volume báo conflict | PVC tên cũ còn và owner UID khác | Đối chiếu ownerReferences/UID; xử lý GC theo quy trình |
-| `kubectl top` cho thấy CPU/RAM ổn nhưng Pod Pending | Storage binding/quota/mount không liên quan CPU/RAM | PVC/StorageClass/CSI Events, scheduling constraints |
+| Pod `Pending`, generic PVC not created yet | Ephemeral volume controller hasn't created PVC yet, quota/permission/controller error, or name collision | Pod Events, PVC namespace, `ownerReference`, controller events per permissions |
+| PVC `Pending` and `storageclass not found` | `storageClassName` does not exist or is invalid | `get storageclasses`; fix template in declarative source |
+| PVC `Pending` with `WaitForFirstConsumer` | Waiting for scheduling/topology or provisioning in progress | Pod Events, node affinity, storage capacity, provisioner logs |
+| PVC `Pending`, `exceeded quota` | Namespace PVC count or storage quota exhausted | `describe resourcequota`, check PVC count/requests, request quota via process |
+| PVC `Bound` yet Pod `ContainerCreating` | Mount/attach permissions, CSI node plugin, filesystem/driver error | `describe pod`, `MountVolume` Events, `CSINode`/driver logs per permissions |
+| Container reports `Permission denied` at `/scratch` | Incompatible UID/GID, `fsGroup`, or CSI ownership | `securityContext`, mount path, `CSIDriver.fsGroupPolicy`, driver docs |
+| Pod runs on one node, fails on another | Missing CSI node plugin, topology/zone, attach limits | `get csinodes`, Pod node, StorageClass `allowedTopologies`, driver status |
+| Inline CSI Pod stuck in setup | Driver lacks `Ephemeral` support, missing node plugin, wrong attributes/Secret | `get csidriver -o yaml`, Pod Events, driver-specific docs |
+| Generic ephemeral has PVC/PV yet app sees no files | Wrong mount path or app wrote into container writable layer | `volumeMounts`, `volumes`, process paths; test with a simple file |
+| PVC does not disappear after deleting Pod | GC/finalizer pending, PVC still in use, abnormal controller/ownerRef | `ownerReferences`, `deletionTimestamp`, PVC protection, Events |
+| PV/backing disk remains after PVC deletion | `Retain`, provisioner failure, pending cloud deletion | PV reclaim policy, storage controller/backend; never force-remove finalizers |
+| Deployment scale-up exhausts quota/cost | Each replica creates its own generic ephemeral PVC | Count Pods/PVCs, `requests.storage`, quotas, capacity, and node storage limits |
+| New Pod reusing name hits volume conflict | Old PVC still exists with a different owner UID | Compare `ownerReferences`/UID; let GC complete per procedure |
+| `kubectl top` shows CPU/RAM fine yet Pod is `Pending` | Storage binding/quota/mount is unrelated to CPU/RAM | PVC/StorageClass/CSI Events, scheduling constraints |
 
-### 11.3. Lệnh đọc tối thiểu cho generic ephemeral
+### 11.3. Minimum Read-Only Commands for Generic Ephemeral
 
 ```bash
 kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
@@ -814,109 +814,109 @@ kubectl --context LAB_CONTEXT -n ephemeral-scratch-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đọc PV bằng tên thực sau khi PVC Bound. Nếu tên PVC không tồn tại, chính điều đó là dữ kiện cần điều tra, **không tạo PVC thủ công cùng tên ngay** để ép Pod chạy. Với CSI inline, dùng `get csidriver`/`describe pod` và tài liệu driver.
+Read the PV using its actual name once the PVC is Bound. If the expected PVC does not exist, that absence itself is the clue to investigate—**do not immediately create a manual PVC with the same name** to force the Pod to run. For inline CSI, use `get csidriver`/`describe pod` and driver docs.
 
-### 11.4. Thứ tự sửa lỗi ít rủi ro nhất
+### 11.4. Lowest-Risk Troubleshooting Order
 
-1. **Xác minh context, namespace, Pod UID và loại volume.** Không nhầm PVC của một Pod khác tên gần giống.
-2. **Đọc Events/conditions trước khi thay đổi**. Phân biệt Pending do scheduling/StorageClass/quota với mount failure trên node.
-3. **Kiểm tra manifest nguồn**: `storageClassName`, `accessModes`, `volumeMode`, capacity, mountPath, Pod securityContext, CSI driver attributes.
-4. **Kiểm tra hạ tầng có quyền**: StorageClass/provisioner/CSI node plugin/topology và quota, không sửa CRDs hoặc daemon controller tùy tiện.
-5. **Sửa từ trạng thái mong muốn** (GitOps/Helm/manifests). Thay Pod template/volume template thường cần Pod mới; không patch trực tiếp PVC đang Bound để đổi loại volume một cách bất chấp API.
-6. **Theo dõi tác động**: số PVC/PV, storage provisioning latency, volume attachment failures, Pod readiness, application error rate và chi phí.
-7. **Cleanup có kiểm soát**: kiểm tra reclaim policy, ownerReferences và backend resource. Nếu còn finalizer, xác minh lý do trước khi yêu cầu can thiệp.
+1. **Verify context, namespace, Pod UID, and volume type.** Never confuse a PVC from another similarly named Pod.
+2. **Read Events/conditions before changing anything.** Separate Pending from scheduling/StorageClass/quota vs. node mount failures.
+3. **Check source manifests:** `storageClassName`, `accessModes`, `volumeMode`, capacity, `mountPath`, Pod `securityContext`, CSI driver attributes.
+4. **Inspect infrastructure within your permissions:** StorageClass/provisioner/CSI node plugin/topology and quotas; never modify CRDs or daemon controllers arbitrarily.
+5. **Fix from desired state** (GitOps/Helm/manifests). Changing a Pod template/volume template typically requires a new Pod; never recklessly patch a Bound PVC to change volume types.
+6. **Monitor impact:** PVC/PV counts, storage provisioning latency, volume attachment failures, Pod readiness, app error rates, and cost.
+7. **Controlled cleanup:** check reclaim policies, `ownerReferences`, and backend resources. If finalizers remain, verify why before requesting intervention.
 
-## 12. Các ngộ nhận thường gặp và tình huống lựa chọn
+## 12. Common Misconceptions and Selection Scenarios
 
-### 12.1. “Có chữ ephemeral nghĩa là volume chỉ ở RAM”
+### 12.1. "Having 'ephemeral' in the name means the volume lives only in RAM"
 
-Sai. `emptyDir.medium: Memory` mới là kiểu dùng tmpfs; generic ephemeral có thể dùng cloud disk hoặc PV mạng, CSI inline có thể do driver lấy dữ liệu từ backend tùy ý.
+False. Only `emptyDir.medium: Memory` uses tmpfs; generic ephemeral can provision cloud disks or network PVs, and inline CSI can fetch data from any backend the driver chooses.
 
-### 12.2. “CSI ephemeral và generic ephemeral đều phải có PVC”
+### 12.2. "Both CSI ephemeral and generic ephemeral create a PVC"
 
-Sai. CSI inline `volumes[].csi` **không tạo PVC**; generic `volumes[].ephemeral.volumeClaimTemplate` **tạo PVC**.
+False. Inline CSI `volumes[].csi` **does not create a PVC**; generic `volumes[].ephemeral.volumeClaimTemplate` **does create a PVC**.
 
-### 12.3. “Mọi CSI driver đều dùng được cho inline ephemeral”
+### 12.3. "Every CSI driver can be used for inline ephemeral"
 
-Sai. Cần driver khai báo hỗ trợ lifecycle `Ephemeral` và plugin có thật trên node. `CSIDriver` mặc định không báo Ephemeral chỉ vì tên có từ CSI.
+False. The driver must advertise `Ephemeral` lifecycle support and have its plugin running on the node. A default `CSIDriver` does not support Ephemeral just because it is a CSI driver.
 
-### 12.4. “Generic ephemeral là emptyDir phiên bản khác”
+### 12.4. "Generic ephemeral is just another flavor of `emptyDir`"
 
-Sai. Generic ephemeral đi qua PVC/PV/StorageClass và có capacity, topology, provisioner, quota và reclaim policy. `emptyDir` thường do kubelet/node quản lý và không tạo PVC.
+False. Generic ephemeral goes through PVC/PV/StorageClass and brings capacity, topology, provisioners, quotas, and reclaim policies. `emptyDir` is typically managed by the kubelet/node without creating a PVC.
 
-### 12.5. “Vì PVC có tên giống Pod nên Pod mới dùng lại dữ liệu cũ”
+### 12.5. "Because the PVC shares the Pod's name, a new Pod reuses the old data"
 
-Sai. PVC generic ephemeral được tạo với **ownerReference theo Pod UID**. Pod mới, dù cùng tên, không được tự nhận PVC cũ của Pod khác UID.
+False. Generic ephemeral PVCs carry an **`ownerReference` pointing to the Pod UID**. A new Pod, even with the same name, does not adopt the old PVC from a different Pod UID.
 
-### 12.6. “Pod bị xóa thì chắc chắn cloud disk đã bị xóa ngay”
+### 12.6. "Once the Pod is deleted, the cloud disk is guaranteed deleted immediately"
 
-Sai. Garbage collection, PVC/PV protection, reclaim policy `Retain/Delete` và external provisioner có thể gây độ trễ hoặc giữ backing resource. Cần theo dõi toàn bộ vòng đời.
+False. Garbage collection, PVC/PV protection, `Retain`/`Delete` reclaim policies, and external provisioners can introduce delays or preserve backing resources. Track the entire lifecycle.
 
-### 12.7. “Chỉ cần tăng `ephemeral-storage` limit để generic ephemeral có thêm dung lượng”
+### 12.7. "Just raising `ephemeral-storage` limits gives generic ephemeral more space"
 
-Sai. Generic ephemeral PVC dùng `resources.requests.storage` ở volumeClaimTemplate và giới hạn storage của provisioner/PV. `ephemeral-storage` của container giải quyết local ephemeral usage khác.
+False. Generic ephemeral PVCs use `resources.requests.storage` in `volumeClaimTemplate` and provisioner/PV capacity limits. Container `ephemeral-storage` governs separate local ephemeral usage.
 
-### 12.8. “CSI inline luôn nhanh hơn generic ephemeral”
+### 12.8. "Inline CSI is always faster than generic ephemeral"
 
-Không có bảo đảm. Hiệu năng tùy driver, network, filesystem, backend, node topology, cache và tải. Đo trên chính workload và hệ thống storage mục tiêu.
+Not guaranteed. Performance depends on driver, network, filesystem, backend, node topology, caching, and load. Benchmark on your target workload and storage system.
 
-### 12.9. “Để debug mount, cứ bật privileged hoặc mount hostPath”
+### 12.9. "To debug mounts, just enable `privileged` or mount `hostPath`"
 
-Không an toàn. Điều đó có thể mở quyền host và che lỗi permission/CSI. Ưu tiên Pod Events, PVC conditions và docs driver; chỉ thay quyền theo chính sách được phê duyệt.
+Unsafe. That widens host access and obscures permission/CSI issues. Rely on Pod Events, PVC conditions, and driver docs; only adjust permissions per approved policy.
 
-### 12.10. “PVC generic ephemeral có thể chia sẻ giữa tất cả replica Deployment”
+### 12.10. "A generic ephemeral PVC can be shared across all Deployment replicas"
 
-Không đúng về thiết kế. Mỗi Pod/volume có PVC riêng. Nếu cần shared persistent data, dùng StorageClass/accessMode được thiết kế cho nhiều consumer và PVC được quản lý độc lập.
+Incorrect by design. Each Pod/volume gets its own PVC. If shared persistent data is needed, use a StorageClass/accessMode designed for multiple consumers and an independently managed PVC.
 
-## 13. Câu hỏi tự kiểm tra và tổng kết
+## 13. Self-Check Questions and Summary
 
-1. **CSI ephemeral inline được khai báo ở đâu?** `Pod.spec.volumes[].csi`.
-2. **Generic ephemeral được khai báo ở đâu?** `Pod.spec.volumes[].ephemeral.volumeClaimTemplate`.
-3. **Loại nào tự tạo PVC?** Generic ephemeral; CSI inline không.
-4. **Tên PVC được tạo cho Pod `report-worker` có volume `scratch`?** `report-worker-scratch`.
-5. **PVC generic ephemeral thuộc namespace nào?** Cùng namespace với Pod.
-6. **Owner của PVC generic ephemeral là gì?** Pod cụ thể với ownerReference đến UID Pod; vòng đời PVC theo Pod.
-7. **Có `CSIDriver.spec.volumeLifecycleModes: [Persistent]` thì được dùng CSI inline không?** Không; cần hỗ trợ `Ephemeral`.
-8. **`volumeAttributes` của CSI inline có dùng chung cho mọi driver không?** Không; key/value theo từng driver.
-9. **Generic ephemeral cần một `storageClassName` thực không?** Cần storage backend/PVC provisioning hợp lệ; có thể dùng default class nếu phù hợp, nhưng lab nên chỉ định class đã kiểm tra.
-10. **PVC Pending với `WaitForFirstConsumer` có luôn là lỗi không?** Không; có thể đang chờ scheduling/binding.
-11. **`reclaimPolicy: Retain` có thể gây gì sau khi Pod/PVC bị xóa?** PV và backing storage có thể còn, cần xử lý thủ công.
-12. **StorageClass `Delete` có bảo đảm xóa disk cloud trong tích tắc không?** Không; controller/provisioner hoạt động bất đồng bộ và có thể gặp lỗi.
-13. **Container restart trong cùng Pod có nhất thiết mất generic ephemeral data không?** Thông thường không; PVC/volume thuộc Pod còn tồn tại.
-14. **Deployment thay Pod cũ bằng Pod mới có đảm bảo dùng lại generic ephemeral data không?** Không.
-15. **Tại sao dùng `emptyDir.medium: Memory` phải để ý memory limits?** Vì tmpfs data có thể tính vào memory của Pod/container theo cơ chế kernel.
-16. **Tăng `limits.ephemeral-storage` có trực tiếp tăng PVC generic ephemeral 128Mi lên 1Gi không?** Không; đó là loại tài nguyên khác.
-17. **Pod non-root không ghi được `/scratch`, nên kiểm tra gì?** UID/GID, `fsGroup`, CSI fsGroupPolicy, mount permissions và StorageClass/driver.
-18. **Tại sao phải kiểm tra StorageClass trước lab?** Vì dynamic provisioning có thể tạo disk thật, chịu phí, quota, topology và reclaim policy.
-19. **Nếu CSI inline Pod kẹt mount, nên tìm PVC nào?** Không có PVC tự tạo theo cơ chế inline; kiểm tra CSIDriver, node plugin và Pod Events.
-20. **Để dữ liệu database tồn tại qua Pod deletion, dùng loại nào?** PVC bền vững hoặc StatefulSet với volumeClaimTemplates và chính sách retention/backup, không dùng ephemeral scratch.
-21. **Vì sao không force-remove finalizer của PVC/PV khi cleanup kẹt?** Có thể bỏ qua xử lý storage đang dùng và để lại dữ liệu/disk chưa được dọn.
-22. **Một Deployment 10 replica, mỗi Pod generic ephemeral request 2Gi cần dự toán gì?** Khoảng 10 PVC riêng với tổng requests 20Gi, cùng giới hạn provisioner/quota/attach/chi phí.
+1. **Where is inline CSI ephemeral declared?** `Pod.spec.volumes[].csi`.
+2. **Where is generic ephemeral declared?** `Pod.spec.volumes[].ephemeral.volumeClaimTemplate`.
+3. **Which one automatically creates a PVC?** Generic ephemeral; inline CSI does not.
+4. **What is the generated PVC name for Pod `report-worker` with volume `scratch`?** `report-worker-scratch`.
+5. **Which namespace does a generic ephemeral PVC belong to?** The same namespace as the Pod.
+6. **Who owns a generic ephemeral PVC?** The specific Pod via `ownerReference` to the Pod UID; the PVC lifecycle follows the Pod.
+7. **If `CSIDriver.spec.volumeLifecycleModes` is `[Persistent]`, can you use inline CSI?** No; `Ephemeral` support is required.
+8. **Are inline CSI `volumeAttributes` universal across drivers?** No; keys/values are driver-specific.
+9. **Does generic ephemeral need a real `storageClassName`?** It needs valid storage backend/PVC provisioning; it can use the default class if suitable, though labs should specify a verified class.
+10. **Is a `Pending` PVC with `WaitForFirstConsumer` always an error?** No; it may simply be waiting for Pod scheduling/binding.
+11. **What can `reclaimPolicy: Retain` leave behind after Pod/PVC deletion?** The PV and backing storage may remain and require manual handling.
+12. **Does StorageClass `Delete` guarantee an instant cloud disk wipe?** No; controllers/provisioners operate asynchronously and can fail.
+13. **Does a container restart inside the same Pod necessarily wipe generic ephemeral data?** Usually no; the Pod's PVC/volume still exists.
+14. **When a Deployment replaces an old Pod with a new Pod, is generic ephemeral data reused?** No.
+15. **Why must `emptyDir.medium: Memory` pay attention to memory limits?** Because tmpfs data can count toward Pod/container memory usage under kernel accounting.
+16. **Does raising `limits.ephemeral-storage` directly grow a 128Mi generic ephemeral PVC to 1Gi?** No; those are different resource types.
+17. **A non-root Pod cannot write to `/scratch`; what should you check?** UID/GID, `fsGroup`, CSI `fsGroupPolicy`, mount permissions, and StorageClass/driver.
+18. **Why must you inspect the StorageClass before the lab?** Dynamic provisioning can create real disks incurring costs, quotas, topology constraints, and reclaim behavior.
+19. **If an inline CSI Pod stalls mounting, which PVC should you look for?** There is no auto-created PVC for inline mode; inspect `CSIDriver`, node plugins, and Pod Events.
+20. **To persist database data across Pod deletion, what should you use?** A durable PVC or StatefulSet with `volumeClaimTemplates` and retention/backup policies, not ephemeral scratch.
+21. **Why should you never force-remove PVC/PV finalizers when cleanup stalls?** It can bypass cleanup of active storage and leave orphaned data or disks behind.
+22. **A Deployment with 10 replicas each requesting 2Gi generic ephemeral requires planning for what?** Roughly 10 separate PVCs totaling 20Gi requested, plus provisioner/quota/attach/cost limits.
 
-### Checklist lựa chọn và vận hành
+### Selection and Operations Checklist
 
-| Câu hỏi | Hướng quyết định |
+| Question | Decision guidance |
 | --- | --- |
-| Dữ liệu có cần sống qua Pod replacement? | Có → **không chọn ephemeral**; dùng persistent storage có lifecycle rõ |
-| Scratch chỉ cần local disk/memory đơn giản? | Cân nhắc `emptyDir` và giới hạn tương ứng |
-| Có driver CSI chuyên dụng hỗ trợ inline Ephemeral? | Có → xét CSI inline nếu cần semantics đặc thù của driver |
-| Cần request storage và StorageClass/PVC tiêu chuẩn? | Cân nhắc generic ephemeral |
-| Đã kiểm tra chi phí/quota/StorageClass? | Bắt buộc trước khi tạo generic ephemeral ở cluster có cloud storage |
-| Scheduler và topology có phù hợp? | Xem volumeBindingMode, node/zone, capacity và attach limits |
-| Process non-root có quyền ghi? | Kiểm tra fsGroup/driver và permission, không nâng đặc quyền vô cớ |
-| Dữ liệu có nhạy cảm? | Encryption, Secret hygiene, snapshot/backup/erase policy |
-| Khi Pod bị xóa, backing storage ra sao? | Xem ownerReference, GC, PVC/PV protection và reclaimPolicy |
-| Lab/rollout có cách kiểm chứng cleanup? | Theo dõi Pod→PVC→PV→backing resources, không dừng ở namespace deletion |
+| Must data survive Pod replacement? | Yes → **do not choose ephemeral**; use persistent storage with a clear lifecycle |
+| Does scratch only need simple local disk/memory? | Consider `emptyDir` and matching limits |
+| Is there a specialized CSI driver supporting inline Ephemeral? | Yes → evaluate inline CSI if driver-specific semantics are needed |
+| Do you need standard storage requests and StorageClass/PVC semantics? | Consider generic ephemeral |
+| Have cost/quotas/StorageClass been verified? | Mandatory before creating generic ephemeral volumes on clusters with cloud storage |
+| Do scheduler and topology match? | Check `volumeBindingMode`, node/zone, capacity, and attach limits |
+| Can the non-root process write? | Verify `fsGroup`/driver and permissions; never elevate privileges arbitrarily |
+| Is the data sensitive? | Encryption, Secret hygiene, snapshot/backup/erasure policies |
+| When the Pod is deleted, what happens to backing storage? | Check `ownerReference`, GC, PVC/PV protection, and `reclaimPolicy` |
+| Do labs/rollouts verify cleanup? | Trace Pod→PVC→PV→backing resources; do not stop at namespace deletion |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **CSI ephemeral inline:** `volumes[].csi`, CSI driver phải hỗ trợ `Ephemeral`, **không tự tạo PVC**, cấp phát và cleanup theo driver.
-- **Generic ephemeral:** `volumes[].ephemeral.volumeClaimTemplate`, Kubernetes tạo **PVC `podName-volumeName`**, dùng StorageClass/PV và GC theo Pod ownerReference.
-- **Ephemeral là vòng đời, không phải loại đĩa.** Generic ephemeral vẫn có thể tạo cloud disk; CSI inline có thể dùng network-backed data.
-- **PVC generic ephemeral theo Pod UID**, nên Pod mới không mặc nhiên dùng lại dữ liệu dù trùng tên.
-- **Khi Pod bị xóa, PVC/PV/backing storage không nhất thiết biến mất đồng thời**; `Retain` và finalizer là dấu hiệu cần kiểm soát.
-- **Đừng nhầm `ephemeral-storage` với capacity PVC**; hai loại quota/accounting khác nhau.
-- **Driver, StorageClass, quota, topology, securityContext và reclaim policy** là những bằng chứng cần xem trước khi sửa lỗi mount/Pending.
-- **Chỉ thử CSI inline khi có driver thật được phê duyệt**; chỉ thử generic ephemeral trên StorageClass lab đã xác minh phạm vi, chi phí và cleanup.
+- **Inline CSI ephemeral:** `volumes[].csi`, CSI driver must support `Ephemeral`, **does not auto-create a PVC**, provisioning and cleanup are driver-driven.
+- **Generic ephemeral:** `volumes[].ephemeral.volumeClaimTemplate`, Kubernetes creates **PVC `podName-volumeName`**, uses StorageClass/PV, and garbage-collects via Pod `ownerReference`.
+- **Ephemeral describes lifecycle, not disk media.** Generic ephemeral can still create cloud disks; inline CSI can use network-backed data.
+- **Generic ephemeral PVCs follow Pod UID**, so a new Pod does not automatically reuse old data even with the same name.
+- **When a Pod is deleted, the PVC/PV/backing storage do not necessarily vanish simultaneously**; `Retain` and finalizers must be monitored.
+- **Do not confuse `ephemeral-storage` with PVC capacity**; they are distinct quotas and accounting mechanisms.
+- **Driver, StorageClass, quotas, topology, `securityContext`, and reclaim policies** are the evidence to examine before editing mount settings or Pending workloads.
+- **Test inline CSI only with an approved real driver**; test generic ephemeral only on a lab StorageClass whose scope, cost, and cleanup you have verified.
 
-Khi thiết kế lưu trữ tạm cho Kubernetes, hãy bắt đầu bằng câu hỏi **“ai tạo storage, và điều gì xảy ra khi Pod biến mất?”**. Với CSI ephemeral inline, câu trả lời nằm ở **CSI driver và cơ chế mount**; với generic ephemeral, nó nằm ở **PVC được tạo tự động, StorageClass, PV và garbage collection**. Hiểu rõ hai chuỗi vòng đời này giúp bạn tránh mất dữ liệu ngoài ý muốn, hạn chế chi phí storage tồn dư và vận hành workload an toàn.
+When designing temporary storage for Kubernetes, start with the question: **"Who creates the storage, and what happens when the Pod disappears?"** With inline CSI ephemeral, the answer lies in the **CSI driver and mount flow**; with generic ephemeral, it lies in the **auto-created PVC, StorageClass, PV, and garbage collection**. Understanding both lifecycles helps prevent unintended data loss, limit orphaned storage costs, and operate workloads safely.

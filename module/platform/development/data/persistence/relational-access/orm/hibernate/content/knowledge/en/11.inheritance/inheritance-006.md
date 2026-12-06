@@ -1,21 +1,21 @@
-# Truy vấn đa hình và các bảng hoặc phép nối được sử dụng trong Hibernate
+# Polymorphic Queries and the Tables or Joins Used in Hibernate
 
-Một mô hình kế thừa trong Java cho phép khai báo biến kiểu cha nhưng chứa đối tượng của lớp con. Hibernate mở rộng ý tưởng đó sang truy vấn ORM: khi chạy `select p from Payment p`, kết quả có thể chứa `CardPayment`, `BankTransferPayment` và `CashPayment`, dù câu HQL/JPQL chỉ gọi tên `Payment`. Đây là **truy vấn đa hình (polymorphic query)**.
+An inheritance model in Java allows declaring a variable of a parent type that holds an instance of a child class. Hibernate extends that idea to ORM queries: when running `select p from Payment p`, the result can contain `CardPayment`, `BankTransferPayment`, and `CashPayment`, even though the HQL/JPQL query mentions only `Payment`. This is a **polymorphic query**.
 
-Điều đáng chú ý là **cùng một câu truy vấn Java có thể được Hibernate chuyển thành những cấu trúc SQL rất khác nhau**, tùy chiến lược ánh xạ kế thừa:
+Notably, **the exact same Java query can be translated by Hibernate into very different SQL structures**, depending on the inheritance mapping strategy:
 
-- **`SINGLE_TABLE`:** các lớp trong hierarchy cùng nằm ở **một bảng**; một discriminator hoặc cách nhận diện type tương đương cho biết row thuộc lớp con nào.
-- **`JOINED`:** dữ liệu chung nằm trong **bảng gốc**, dữ liệu đặc thù của lớp con nằm ở **bảng con có khóa chính đồng thời tham chiếu bảng gốc**; truy vấn cần đọc state của nhiều subtype có thể phải **JOIN** các bảng này.
-- **`TABLE_PER_CLASS`:** các lớp concrete có **bảng riêng chứa cả cột kế thừa**; truy vấn từ kiểu cha thường cần **`UNION ALL`** hoặc một cấu trúc SQL tương đương trên các bảng con.
-- **`@MappedSuperclass`:** chỉ tái sử dụng mapping cho lớp con; bản thân superclass **không phải entity**, nên không có truy vấn đa hình JPA từ superclass đó.
+- **`SINGLE_TABLE`:** all classes in the hierarchy reside in **a single table**; a discriminator or equivalent type-identification mechanism indicates which subclass a row belongs to.
+- **`JOINED`:** shared data resides in the **root table**, while subclass-specific data resides in **child tables whose primary key also references the root table**; queries needing state from multiple subtypes may have to **JOIN** these tables.
+- **`TABLE_PER_CLASS`:** concrete classes have **separate tables containing inherited columns as well**; querying from the parent type usually requires **`UNION ALL`** or an equivalent SQL construct across child tables.
+- **`@MappedSuperclass`:** only reuses mapping for child classes; the superclass itself **is not an entity**, so there is no JPA polymorphic query starting from that superclass.
 
-Bài học tập trung vào cách Hibernate xác định **tập các subtype cần truy vấn, những bảng nào phải truy cập, những phép JOIN/UNION nào được tạo và chi phí đọc dữ liệu**. Việc nhìn SQL thực tế và execution plan là cách kiểm chứng cuối cùng.
+This lesson focuses on how Hibernate determines **which subtypes must be queried, which tables must be accessed, which JOINs/UNIONs are generated, and the data-reading cost**. Inspecting actual SQL and execution plans is the ultimate verification.
 
-> Ví dụ sử dụng `jakarta.persistence` và cơ chế Hibernate ORM 6.x; Hibernate 5 dùng `javax.persistence`. SQL minh họa theo PostgreSQL và được đơn giản hóa để dễ học. Tên alias, cột discriminator, biểu thức `CASE`, cách đưa điều kiện vào nhánh `UNION` và số câu SQL thực tế có thể thay đổi theo Hibernate version, dialect, mapping, fetch plan và optimizer database. Không nên kiểm thử nghiệp vụ bằng cách buộc SQL phải giống hệt một ví dụ minh họa.
+> Examples use `jakarta.persistence` and Hibernate ORM 6.x behavior; Hibernate 5 uses `javax.persistence`. SQL illustrations follow PostgreSQL and are simplified for learning. Alias names, discriminator columns, `CASE` expressions, predicate pushdown into `UNION` branches, and exact SQL statement counts may vary by Hibernate version, dialect, mapping, fetch plan, and database optimizer. Do not test business logic by asserting SQL matches an illustrative example verbatim.
 
-## 1. Truy vấn đa hình là truy vấn điều gì?
+## 1. What Is a Polymorphic Query Querying?
 
-Giả sử hệ thống thanh toán có cấu trúc lớp:
+Suppose a payment system has the class structure:
 
 ~~~mermaid
 classDiagram
@@ -38,7 +38,7 @@ classDiagram
     Payment <|-- CashPayment
 ~~~
 
-Một payment bằng thẻ là `CardPayment`, **đồng thời** là `Payment`. Do đó:
+A card payment is a `CardPayment`, and **simultaneously** a `Payment`. Therefore:
 
 ~~~java
 List<Payment> payments = entityManager.createQuery(
@@ -47,7 +47,7 @@ List<Payment> payments = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Danh sách này có thể chứa:
+This list may contain:
 
 ~~~text
 payments[0] -> CardPayment          (id=101, amount=120.00)
@@ -55,21 +55,21 @@ payments[1] -> BankTransferPayment  (id=102, amount=300.00)
 payments[2] -> CashPayment          (id=103, amount=45.00)
 ~~~
 
-Hibernate không trả về một bản sao `Payment` “mất thông tin subtype” nếu hàng dữ liệu đại diện `CardPayment`. Khi truy vấn trả entity, ORM phải xác định **loại concrete** thích hợp để tạo/tra cứu một đối tượng managed trong persistence context.
+Hibernate does not return a `Payment` copy “stripped of subtype information” when a data row represents a `CardPayment`. When a query returns entities, the ORM must determine the appropriate **concrete type** to instantiate or look up a managed object in the persistence context.
 
-### Ba dạng truy vấn nên phân biệt
+### Three Query Forms to Distinguish
 
-| HQL/JPQL | Ý nghĩa | Tập kết quả |
+| HQL/JPQL | Meaning | Result Set |
 |---|---|---|
-| `from Payment p` | Truy vấn root entity và các subtype thuộc hierarchy. | Payment thuộc mọi lớp concrete nằm dưới `Payment`. |
-| `from CardPayment p` | Truy vấn một subtype cụ thể; nếu subtype có lớp con entity, truy vấn cũng có tính đa hình trong nhánh đó. | Các payment kiểu CardPayment hoặc subtype của nó. |
-| `from Payment p where type(p) = CardPayment` | Truy vấn root nhưng lọc theo entity type cụ thể. | Các entity có runtime entity type đúng `CardPayment`; khác với phép kiểm tra Java `instanceof` nếu còn nhiều cấp kế thừa. |
+| `from Payment p` | Queries the root entity and subtypes in the hierarchy. | Payments of every concrete class under `Payment`. |
+| `from CardPayment p` | Queries a specific subtype; if that subtype itself has entity subclasses, the query is also polymorphic within that branch. | Payments of type CardPayment or its subtypes. |
+| `from Payment p where type(p) = CardPayment` | Queries the root while filtering by a specific entity type. | Entities whose runtime entity type is exact `CardPayment`; differs from Java `instanceof` if multiple inheritance levels exist. |
 
-Một query **trả subtype qua kiểu cha** có tính đa hình, nhưng bản thân `SELECT` chỉ là biểu thức ORM. SQL được phát sinh phụ thuộc sơ đồ bảng được mapping.
+A query **returning subtypes via a parent type** is polymorphic, yet `SELECT` itself is only an ORM expression. The generated SQL depends on the mapped table layout.
 
-## 2. Mẫu entity chung để đọc các ví dụ
+## 2. Shared Entity Model for Reading Examples
 
-Phần đầu sử dụng `SINGLE_TABLE` để có một mẫu class cụ thể. Trong các phần kế tiếp, ta **thay riêng chiến lược mapping và DDL** nhưng vẫn giữ cùng hierarchy Java. Các phương án là **lựa chọn thay thế nhau**, không phải ba `@Inheritance` đặt đồng thời trên cùng một entity.
+The first part uses `SINGLE_TABLE` to provide a concrete class template. In subsequent sections, we **swap only the mapping strategy and DDL** while keeping the same Java hierarchy. These options are **mutually exclusive alternatives**, not three `@Inheritance` annotations placed simultaneously on one entity.
 
 ~~~java
 import jakarta.persistence.*;
@@ -113,7 +113,7 @@ public abstract class Payment {
 }
 ~~~
 
-Ba subtype:
+Three subtypes:
 
 ~~~java
 import jakarta.persistence.*;
@@ -168,9 +168,9 @@ public class CashPayment extends Payment {
 }
 ~~~
 
-Mỗi `@Entity` có entity name mặc định là tên lớp Java. `Payment` dù `abstract` vẫn là **entity root hợp lệ để viết query**, khác với `@MappedSuperclass`.
+Each `@Entity` defaults its entity name to the Java class name. `Payment`, though `abstract`, remains a **valid entity root for writing queries**, unlike `@MappedSuperclass`.
 
-### Tạo dữ liệu và truy vấn trong transaction
+### Creating Data and Querying in a Transaction
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -194,38 +194,38 @@ List<Payment> all = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Với `SEQUENCE`, Hibernate có thể lấy ID trước khi thực hiện `INSERT`. Mục tiêu ở đây là so sánh **SQL khi đọc polymorphic entities**, nên ví dụ dùng generator đơn giản; trên hệ thống thật, identifier strategy và batching cũng ảnh hưởng SQL ghi.
+With `SEQUENCE`, Hibernate can obtain IDs before running `INSERT`. The focus here is comparing **SQL when reading polymorphic entities**, so the example uses a simple generator; on real systems, identifier strategies and batching also affect write SQL.
 
-## 3. Từ câu truy vấn entity đến SQL của hierarchy
+## 3. From Entity Query to Hierarchy SQL
 
-Các bước logic:
+Logical steps:
 
 ~~~mermaid
 flowchart TD
-    A["JPQL: select p from Payment p"] --> B["Hibernate hiểu Payment là entity root"]
-    B --> C["Metadata: các subtype và inheritance strategy"]
-    C --> D{"Chiến lược"}
-    D -- "SINGLE_TABLE" --> E["SELECT từ một bảng + type discriminator"]
-    D -- "JOINED" --> F["SELECT bảng gốc + JOIN bảng subtype cần thiết"]
-    D -- "TABLE_PER_CLASS" --> G["SELECT/UNION các bảng concrete"]
+    A["JPQL: select p from Payment p"] --> B["Hibernate recognizes Payment as entity root"]
+    B --> C["Metadata: subtypes and inheritance strategy"]
+    C --> D{"Strategy"}
+    D -- "SINGLE_TABLE" --> E["SELECT from one table + type discriminator"]
+    D -- "JOINED" --> F["SELECT root table + JOIN needed subtype tables"]
+    D -- "TABLE_PER_CLASS" --> G["SELECT/UNION concrete tables"]
     E --> H["JDBC ResultSet"]
     F --> H
     G --> H
-    H --> I["Xác định entity type và ID"]
-    I --> J["Lắp state của subtype vào managed entity"]
+    H --> I["Determine entity type and ID"]
+    I --> J["Assemble subtype state into managed entity"]
 ~~~
 
-Hibernate có metadata về `@Inheritance`, các lớp concrete, cột/table của từng thuộc tính, discriminator (nếu có) và các association. Khi xử lý HQL/JPQL, ORM xây dựng biểu diễn truy vấn rồi chuyển sang SQL AST/phương án thực thi tương thích dialect. Kết quả JDBC được dùng để xác định identity và nạp entity thuộc đúng subtype.
+Hibernate holds metadata about `@Inheritance`, concrete classes, each attribute's column/table, discriminators (if any), and associations. When processing HQL/JPQL, the ORM constructs a query representation and translates it to a dialect-compatible SQL AST/execution plan. JDBC results are used to determine identity and populate an entity of the right subtype.
 
-**Không phải lúc nào `select p from Payment p` cũng phải lấy tất cả các cột của tất cả bảng subtype.** Nếu query chỉ chọn `p.id`, `count(p)` hoặc một projection DTO, Hibernate có thể dùng SQL đơn giản hơn do không cần xây đầy đủ subtype entity. Truy vấn `select p` trả **entity** và truy vấn `select p.id` trả **scalar** có yêu cầu dữ liệu khác nhau.
+**`select p from Payment p` does not always have to fetch every column of every subtype table.** If the query selects only `p.id`, `count(p)`, or a DTO projection, Hibernate can generate simpler SQL because it does not need to construct full subtype entities. Queries returning **entities** (`select p`) and queries returning **scalars** (`select p.id`) have different data requirements.
 
-Các phần tiếp theo nhìn rõ sự khác biệt đó theo từng inheritance strategy.
+The following sections examine those differences per inheritance strategy.
 
-## 4. SINGLE_TABLE: một bảng đủ biểu diễn cả hierarchy
+## 4. SINGLE_TABLE: One Table Represents the Entire Hierarchy
 
 ### 4.1. Schema
 
-Với `InheritanceType.SINGLE_TABLE`, toàn bộ dữ liệu của mọi `Payment` nằm trong **một** bảng:
+With `InheritanceType.SINGLE_TABLE`, all data for every `Payment` resides in **one** table:
 
 ~~~sql
 CREATE SEQUENCE payment_seq START WITH 1 INCREMENT BY 1;
@@ -240,7 +240,7 @@ CREATE TABLE payment (
 );
 ~~~
 
-Dữ liệu:
+Data:
 
 ~~~text
 payment
@@ -253,9 +253,9 @@ payment
 +-----+--------+--------------+----------------+----------------+--------------+
 ~~~
 
-Discriminator `payment_kind` cho Hibernate biết row là `CardPayment`, `BankTransferPayment` hay `CashPayment`. Ở root có `@DiscriminatorColumn`; mỗi lớp con có `@DiscriminatorValue` tương ứng. Nếu bỏ cấu hình tường minh, Hibernate có các mặc định về discriminator, nhưng không nên dựa vào tên cột/giá trị mặc định khi schema đã tồn tại.
+The discriminator `payment_kind` tells Hibernate whether a row is `CardPayment`, `BankTransferPayment`, or `CashPayment`. The root carries `@DiscriminatorColumn`; each child class has a matching `@DiscriminatorValue`. If explicit configuration is omitted, Hibernate has discriminator defaults, but do not rely on default column names/values when a schema already exists.
 
-### 4.2. Truy vấn đa hình từ root
+### 4.2. Polymorphic Query from the Root
 
 JPQL:
 
@@ -266,7 +266,7 @@ List<Payment> payments = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT
@@ -280,9 +280,9 @@ FROM payment p
 ORDER BY p.id;
 ~~~
 
-**Không cần JOIN bảng kế thừa hoặc UNION.** SQL đọc một bảng, sau đó Hibernate nhìn `payment_kind` để xác định Java entity subtype khi materialize mỗi row.
+**No inheritance table JOINs or UNIONs are needed.** SQL reads one table, and Hibernate inspects `payment_kind` to determine the Java entity subtype when materializing each row.
 
-Nếu query lọc theo số tiền:
+If the query filters by amount:
 
 ~~~java
 List<Payment> large = entityManager.createQuery(
@@ -292,9 +292,9 @@ List<Payment> large = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Database chỉ cần đọc `payment` và dùng `amount`; không có điều kiện subtype thì kết quả vẫn chứa các loại payment.
+The database reads only `payment` and evaluates `amount`; without a subtype condition, results still include all payment types.
 
-### 4.3. Truy vấn một lớp con
+### 4.3. Querying One Child Class
 
 ~~~java
 List<CardPayment> cards = entityManager.createQuery(
@@ -303,7 +303,7 @@ List<CardPayment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL tương đương:
+Equivalent SQL:
 
 ~~~sql
 SELECT p.id, p.amount, p.payment_kind, p.card_last_four
@@ -311,9 +311,9 @@ FROM payment p
 WHERE p.payment_kind = 'CARD';
 ~~~
 
-Hibernate dùng discriminator để giới hạn row của subtype. Nếu có nhiều cấp con bên dưới `CardPayment`, điều kiện subtype query phải bao phủ những concrete descendants theo hierarchy; không nhất thiết chỉ là một giá trị discriminator.
+Hibernate uses the discriminator to restrict rows to the subtype. If there are multiple levels below `CardPayment`, the subtype query predicate must cover all concrete descendants in the hierarchy, not necessarily just a single discriminator value.
 
-### 4.4. Lọc type khi vẫn truy vấn root
+### 4.4. Filtering Type While Still Querying Root
 
 ~~~java
 List<Payment> cards = entityManager.createQuery(
@@ -322,7 +322,7 @@ List<Payment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Với `SINGLE_TABLE`, điều kiện `TYPE` có thể dịch thành:
+With `SINGLE_TABLE`, the `TYPE` condition can translate into:
 
 ~~~sql
 SELECT ...
@@ -330,18 +330,18 @@ FROM payment p
 WHERE p.payment_kind = 'CARD';
 ~~~
 
-Đây là một ưu thế về cấu trúc SQL: bộ lọc theo type có thể dựa vào cột discriminator trong cùng bảng; database có thể dùng index hoặc statistics của cột đó khi phù hợp.
+This is a structural SQL advantage: type filtering can rely on the discriminator column in the same table; the database can use an index or statistics on that column where appropriate.
 
-### 4.5. Chi phí và ràng buộc
+### 4.5. Costs and Constraints
 
-SINGLE_TABLE đơn giản cho các truy vấn đa hình vì **một bảng chứa tất cả subtype**. Đổi lại:
+SINGLE_TABLE keeps polymorphic queries simple because **one table holds all subtypes**. In return:
 
-- Bảng có thể rất rộng khi hierarchy có nhiều subtype với các field đặc thù.
-- Các cột chỉ dùng cho một subtype thường phải nullable ở mức bảng để row các subtype khác được lưu.
-- `@Column(nullable = false)` cho field chỉ thuộc `CardPayment` không thể tự động biến cột đó thành `NOT NULL` toàn bảng mà vẫn cho phép `BANK`/`CASH` lưu dữ liệu. Nếu cần bắt buộc theo subtype, cân nhắc constraint dạng `CHECK` dựa vào discriminator hoặc validation thích hợp.
-- Index trên các cột subtype chỉ hữu ích cho một số loại row; cần đo kích thước, selectivity và execution plan.
+- The table can grow very wide when the hierarchy has many subtypes with specific fields.
+- Columns used by only one subtype typically must be nullable at the table level so rows of other subtypes can be stored.
+- `@Column(nullable = false)` on a `CardPayment`-only field cannot turn that column into table-wide `NOT NULL` while still allowing `BANK`/`CASH` rows to be saved. If per-subtype enforcement is needed, consider discriminator-based `CHECK` constraints or appropriate validation.
+- Indexes on subtype columns help only a subset of rows; measure size, selectivity, and execution plans.
 
-Ví dụ một ràng buộc kiểm tra theo discriminator trong PostgreSQL:
+Example of a discriminator-based check constraint in PostgreSQL:
 
 ~~~sql
 ALTER TABLE payment ADD CONSTRAINT ck_payment_card
@@ -351,13 +351,13 @@ CHECK (
 );
 ~~~
 
-Constraint này bổ sung invariant “nếu là CARD thì phải có card_last_four”, không làm cột thành `NOT NULL` cho mọi row. Mapping JPA và DDL cần nhất quán.
+This constraint adds the invariant “if CARD, then card_last_four must be present” without making the column `NOT NULL` for every row. JPA mappings and DDL must stay consistent.
 
-## 5. JOINED: một bảng gốc và bảng riêng cho mỗi subtype
+## 5. JOINED: One Root Table and a Separate Table per Subtype
 
 ### 5.1. Mapping
 
-Với cùng hierarchy `Payment`, thay annotation ở root:
+With the same `Payment` hierarchy, swap annotations on the root:
 
 ~~~java
 @Entity
@@ -378,11 +378,11 @@ public abstract class Payment {
 
     @Column(name = "amount", nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
-    // constructor/getter như ví dụ chung
+    // constructors/getters as in the shared example
 }
 ~~~
 
-Trên các subtype, khai báo tên bảng và khóa nối:
+On subtypes, declare table names and join keys:
 
 ~~~java
 @Entity
@@ -413,7 +413,7 @@ public class CashPayment extends Payment {
 }
 ~~~
 
-Code trên là **mapping minh họa riêng cho phương án JOINED**. Khi triển khai, các subtype vẫn cần constructors/các field và logic như ở ví dụ `SINGLE_TABLE`; không giữ annotation `@DiscriminatorValue` bắt buộc từ phương án trước chỉ vì copy code. Hibernate có thể sử dụng discriminator tường minh trong JOINED nếu cấu hình, nhưng JOINED không cần phải có discriminator vật lý để hiểu subtype.
+The code above is **mapping specifically illustrating the JOINED option**. In implementation, subtypes still need constructors, fields, and logic as in the `SINGLE_TABLE` example; do not keep mandatory `@DiscriminatorValue` annotations from the previous option just from copying code. Hibernate can use an explicit discriminator in JOINED if configured, yet JOINED does not require a physical discriminator to resolve subtypes.
 
 ### 5.2. Schema
 
@@ -458,11 +458,11 @@ payment                  card_payment        bank_payment        cash_payment
 +-----+--------+
 ~~~
 
-Mỗi concrete entity gồm **một row ở bảng gốc** và **một row ở bảng subtype tương ứng**, sử dụng cùng một ID. Cột `card_payment.payment_id` là **primary key và foreign key** tới `payment.id`; các field chung như `amount` không lặp lại trong bảng subtype.
+Each concrete entity consists of **one row in the root table** and **one row in the corresponding subtype table**, using the same ID. `card_payment.payment_id` is both the **primary key and foreign key** to `payment.id`; shared fields like `amount` are not repeated in subtype tables.
 
-### 5.3. Truy vấn đa hình từ root có thể cần nhiều LEFT JOIN
+### 5.3. Polymorphic Queries from the Root May Require Multiple LEFT JOINs
 
-JPQL vẫn giữ nguyên:
+The JPQL stays the same:
 
 ~~~java
 List<Payment> payments = entityManager.createQuery(
@@ -471,7 +471,7 @@ List<Payment> payments = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Một SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT
@@ -491,13 +491,13 @@ LEFT JOIN bank_payment b ON b.payment_id = p.id
 LEFT JOIN cash_payment x ON x.payment_id = p.id;
 ~~~
 
-Hibernate cần biết subtype của mỗi `Payment` để materialize đối tượng đúng. Khi không có discriminator lưu ở bảng cha, một cách xác định subtype là nhìn row ở bảng con nào tồn tại, có thể biểu diễn qua `CASE` và các `LEFT JOIN`. Với Hibernate mapping có discriminator vật lý, cách xác định type có thể khác. Một số truy vấn/projection còn được tối ưu để chỉ join các bảng thật sự cần.
+Hibernate must know the subtype of each `Payment` to materialize the right object. Without a discriminator stored in the parent table, one way to determine the subtype is checking which child table has a row, expressible via `CASE` and `LEFT JOIN`s. In Hibernate mappings with a physical discriminator, type resolution can differ. Some queries/projections are also optimized to join only the tables genuinely needed.
 
-**Vì sao là LEFT JOIN?** Khi đọc mọi payment, một row của `CardPayment` không có row trong `bank_payment` hay `cash_payment`. Dùng `INNER JOIN` với mọi bảng con sẽ loại mất row thuộc các subtype khác.
+**Why LEFT JOIN?** When reading all payments, a `CardPayment` row has no row in `bank_payment` or `cash_payment`. Using `INNER JOIN` across all child tables would filter out rows belonging to other subtypes.
 
-Với hierarchy có nhiều subtype, phép đọc full entity từ root có thể trở thành một SQL nhiều JOIN. Nhưng không nên kết luận Hibernate luôn join mọi subclass table trong mọi query: projection, filters, discriminator và cách SQL AST xây dựng có thể loại bỏ hoặc thay đổi các join không cần thiết.
+With a hierarchy having many subtypes, reading full entities from the root can produce SQL with many JOINs. Do not conclude, however, that Hibernate always joins every subclass table in every query: projections, filters, discriminators, and SQL AST construction can eliminate or alter unnecessary joins.
 
-### 5.4. Truy vấn một subtype dùng JOIN bảng gốc với bảng con
+### 5.4. Querying One Subtype Joins the Root Table with the Child Table
 
 ~~~java
 List<CardPayment> cards = entityManager.createQuery(
@@ -506,7 +506,7 @@ List<CardPayment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL khái quát:
+General SQL:
 
 ~~~sql
 SELECT p.id, p.amount, c.card_last_four
@@ -514,9 +514,9 @@ FROM card_payment c
 JOIN payment p ON p.id = c.payment_id;
 ~~~
 
-Một `CardPayment` cần cả `amount` (bảng gốc) và `card_last_four` (bảng con), vì thế join giữa hai bảng là điều tự nhiên. Không cần join `bank_payment` hoặc `cash_payment` khi subtype cụ thể đã được cố định và query không yêu cầu điều gì liên quan những bảng đó.
+A `CardPayment` needs both `amount` (root table) and `card_last_four` (child table), so joining those two tables is natural. There is no need to join `bank_payment` or `cash_payment` when the concrete subtype is fixed and the query requires nothing from those tables.
 
-### 5.5. Chỉ chọn field chung có thể không cần join con
+### 5.5. Selecting Only Shared Fields Can Avoid Child Joins
 
 ~~~java
 List<BigDecimal> amounts = entityManager.createQuery(
@@ -525,31 +525,31 @@ List<BigDecimal> amounts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL tối giản có thể là:
+Minimal SQL can be:
 
 ~~~sql
 SELECT p.amount FROM payment p;
 ~~~
 
-Bởi projection chỉ lấy một scalar `amount` trong bảng gốc, database không nhất thiết phải truy cập bảng subtype. Điều này khác với `select p`: trả về **managed concrete entity** đòi hỏi Hibernate biết loại và state phù hợp.
+Because the projection fetches only a scalar `amount` from the root table, the database does not necessarily need to touch subtype tables. This differs from `select p`: returning **managed concrete entities** requires Hibernate to know the concrete type and appropriate state.
 
-### 5.6. Chi phí và quy tắc dữ liệu
+### 5.6. Costs and Data Rules
 
-JOINED giữ schema chuẩn hóa tốt hơn, cho phép `NOT NULL` ở các cột đặc thù của từng bảng con. Đổi lại:
+JOINED keeps schemas better normalized, allowing `NOT NULL` on subtype-specific columns in each child table. In return:
 
-- Truy vấn root trả full entity có thể có nhiều `LEFT JOIN`.
-- Insert một subtype thường yêu cầu insert row ở bảng gốc rồi ở bảng con; delete phải giữ đúng quan hệ FK.
-- Bộ lọc hoặc sorting theo field subtype có thể cần join bảng tương ứng.
-- Khóa chính của các bảng con là PK/FK nên nên có ràng buộc/index phù hợp.
-- Khóa FK từ subtype đến root **không tự bảo đảm** mọi row root có đúng một row subtype; nếu DB có dữ liệu sửa thủ công, schema phải được kiểm soát để không có parent row mồ côi subtype hoặc ID xuất hiện ở nhiều bảng subtype.
+- Root queries returning full entities can involve multiple `LEFT JOIN`s.
+- Inserting a subtype usually requires inserting a row in the root table and then in the child table; deleting must preserve FK integrity.
+- Filtering or sorting by subtype fields may require joining the corresponding table.
+- Child table primary keys act as PK/FK, so appropriate constraints/indexes should exist.
+- An FK from subtype to root **does not automatically ensure** every root row has exactly one subtype row; if manual DB edits happen, the schema must be controlled to prevent orphan parent rows or IDs appearing in multiple subtype tables.
 
-Nếu root là abstract, database vẫn có thể chứa row `payment` chưa có row subtype nếu script chèn sai và không có kiểm soát bổ sung. ORM không thay thế hoàn toàn chiến lược toàn vẹn dữ liệu.
+Even if the root is abstract, the database can still contain a `payment` row without a subtype row if a script inserts erroneously without extra controls. The ORM does not completely replace a data integrity strategy.
 
-## 6. TABLE_PER_CLASS: mỗi lớp concrete tự chứa tất cả cột
+## 6. TABLE_PER_CLASS: Each Concrete Class Contains All Columns Self-Contained
 
 ### 6.1. Mapping
 
-Trong phương án độc lập này, đổi root thành:
+In this standalone alternative, change the root to:
 
 ~~~java
 @Entity
@@ -573,7 +573,7 @@ public abstract class Payment {
 }
 ~~~
 
-Subtype:
+Subtypes:
 
 ~~~java
 @Entity
@@ -598,7 +598,7 @@ public class CashPayment extends Payment {
 }
 ~~~
 
-Những snippet ngắn chỉ tập trung vào annotation; thực thể đầy đủ vẫn cần constructor không tham số, field, getter và domain methods như phần mẫu. Với `TABLE_PER_CLASS`, không dựa vào discriminator column chung ở bảng gốc vì **không có bảng gốc vật lý** nếu root abstract.
+These short snippets focus on annotations; complete entities still need no-arg constructors, fields, getters, and domain methods as in the template. With `TABLE_PER_CLASS`, do not rely on a shared discriminator column on a root table because **there is no physical root table** when the root is abstract.
 
 ### 6.2. Schema
 
@@ -624,9 +624,9 @@ CREATE TABLE cash_payment (
 );
 ~~~
 
-Các cột kế thừa như `id` và `amount` **được lặp về mặt schema** ở từng bảng concrete. Không có bảng `payment` để join với bảng con khi chỉ đọc một subtype.
+Inherited columns such as `id` and `amount` are **duplicated in schema terms** in each concrete table. There is no `payment` table to join with child tables when reading a single subtype.
 
-### 6.3. Truy vấn subtype cụ thể chỉ cần bảng của subtype
+### 6.3. Querying a Specific Subtype Needs Only the Subtype's Table
 
 ~~~java
 List<CardPayment> cards = entityManager.createQuery(
@@ -635,16 +635,16 @@ List<CardPayment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT c.id, c.amount, c.card_last_four
 FROM card_payment c;
 ~~~
 
-Không có `JOIN payment` vì dữ liệu chung đã nằm ngay trong bảng `card_payment`. Nếu ứng dụng chủ yếu truy vấn từng subtype riêng biệt, dạng query này có thể đơn giản.
+There is no `JOIN payment` because shared data already lives in `card_payment`. If the application primarily queries individual subtypes separately, this query form can be straightforward.
 
-### 6.4. Truy vấn root phải kết hợp các bảng concrete
+### 6.4. Querying the Root Must Combine Concrete Tables
 
 ~~~java
 List<Payment> payments = entityManager.createQuery(
@@ -653,7 +653,7 @@ List<Payment> payments = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-SQL khái niệm có thể dùng `UNION ALL`:
+Conceptual SQL may use `UNION ALL`:
 
 ~~~sql
 SELECT u.id,
@@ -694,11 +694,11 @@ FROM (
 ORDER BY u.id;
 ~~~
 
-Mỗi nhánh SELECT phải tạo ra **số cột và kiểu dữ liệu tương thích**. Giá trị `NULL` cho field của subtype khác có thể được ép kiểu, còn cột `entity_type` (tên tùy cách Hibernate tạo SQL) giúp ORM nhận ra row bắt nguồn từ nhánh bảng nào. Truy vấn chỉ chọn field chung có thể cần `UNION ALL` ít cột hơn; không phải mọi root query đều ghép đủ mọi field.
+Each SELECT branch must produce **compatible column counts and data types**. `NULL` values for other subtypes' fields can be cast, while an `entity_type` column (exact name depends on how Hibernate renders SQL) tells the ORM which table branch the row came from. Queries selecting only shared fields may use a `UNION ALL` with fewer columns; not every root query combines every field.
 
-**`UNION ALL` khác `UNION`:** `UNION ALL` giữ nguyên các row từ mọi nhánh, không thực hiện loại bản ghi trùng trên toàn bộ output như `UNION`. Với inheritance này, Hibernate phải phân biệt các concrete entities bằng identity/type, do đó việc giữ đủ row của từng bảng là phù hợp. Database có thể có kế hoạch scan, append và sort tùy truy vấn.
+**`UNION ALL` vs. `UNION`:** `UNION ALL` preserves rows from every branch without deduplicating across the entire output like `UNION`. With this inheritance, Hibernate must distinguish concrete entities by identity/type, so preserving every row from each table is appropriate. The database may choose scan, append, and sort plans depending on the query.
 
-### 6.5. Lọc subtype trong truy vấn root
+### 6.5. Filtering Subtypes in a Root Query
 
 ~~~java
 List<Payment> cards = entityManager.createQuery(
@@ -707,17 +707,17 @@ List<Payment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Hibernate có thể đơn giản hóa kế hoạch để chỉ truy vấn bảng `card_payment` hoặc dùng predicate loại những nhánh `UNION` khác. Không nên giả định truy vấn root có `TYPE` luôn phải đọc tất cả bảng: trình chuyển HQL/SQL và optimizer DB có thể hạn chế các nhánh không liên quan.
+Hibernate can simplify the plan to query only `card_payment` or apply predicates eliminating other `UNION` branches. Do not assume a root query with `TYPE` must always scan every table: the HQL/SQL translator and DB optimizer can prune irrelevant branches.
 
-### 6.6. Một namespace ID cho toàn hierarchy
+### 6.6. One ID Namespace for the Entire Hierarchy
 
-Vì không có bảng parent thống nhất để bảo đảm uniqueness bằng một PK chung, các subtype cần quy tắc cấp ID nhất quán nếu application nhận diện đối tượng bằng `Payment` + ID. Hibernate thường yêu cầu generator có thể cấp khóa **duy nhất trên toàn hierarchy**; ví dụ dùng một sequence `payment_seq` chung.
+Because there is no unified parent table enforcing uniqueness via one shared PK, subtypes require a consistent ID allocation rule if the application identifies objects by `Payment` + ID. Hibernate generally requires a generator capable of issuing keys **unique across the entire hierarchy**; for example, using a shared `payment_seq` sequence.
 
-Không nên cho mỗi bảng concrete sử dụng `IDENTITY` riêng với dãy bắt đầu từ 1 rồi giả định `Payment(1)` luôn chỉ có một entity: `card_payment.id = 1` và `bank_payment.id = 1` có thể cùng tồn tại, gây xung đột semantics nhận diện polymorphic entity. Trong Hibernate, identity generation không phù hợp/không được hỗ trợ cho mô hình union-subclass thông thường theo cách đó; ưu tiên sequence/table generator chung.
+Do not let each concrete table use its own `IDENTITY` starting from 1 and assume `Payment(1)` always corresponds to one entity: `card_payment.id = 1` and `bank_payment.id = 1` could coexist, violating polymorphic entity identity semantics. In Hibernate, identity generation is unsuitable/unsupported for standard union-subclass models in that manner; prefer a shared sequence or table generator.
 
-### 6.7. Khó khăn với quan hệ FK đến kiểu cha
+### 6.7. Difficulties with FK Relationships to the Parent Type
 
-Giả sử bảng `refund` có cột `payment_id` và muốn `@ManyToOne Payment payment`. Với `SINGLE_TABLE` hoặc `JOINED`, DB có bảng `payment(id)` để foreign key tham chiếu. Nhưng `TABLE_PER_CLASS` với abstract root **không có bảng `payment`**:
+Suppose a `refund` table has a `payment_id` column and wants `@ManyToOne Payment payment`. With `SINGLE_TABLE` or `JOINED`, the DB has a `payment(id)` table for the foreign key to reference. With `TABLE_PER_CLASS` and an abstract root, **there is no `payment` table**:
 
 ~~~text
 refund.payment_id --> ?
@@ -726,13 +726,13 @@ refund.payment_id --> ?
                       cash_payment.id
 ~~~
 
-Một FK quan hệ thông thường không thể tự động tham chiếu “một trong ba bảng” theo một khóa duy nhất. Hibernate có thể có cơ chế ánh xạ/truy vấn polymorphic association phù hợp cho một số tình huống, nhưng **database-level FK integrity** phức tạp và thường phải đổi thiết kế (ví dụ root table riêng, tách association, hoặc loại schema khác).
+A standard relational FK cannot automatically reference “one of three tables” with a single constraint. Hibernate may provide mapping/query mechanisms for polymorphic associations in certain cases, yet **database-level FK integrity** is complex and often requires redesigning (e.g., a separate root table, splitting associations, or a different schema layout).
 
-Đây là yếu tố kiến trúc quan trọng khi chọn `TABLE_PER_CLASS`, ngoài chi phí `UNION ALL` của query.
+This is a major architectural factor when choosing `TABLE_PER_CLASS`, beyond `UNION ALL` query costs.
 
-## 7. MAPPED_SUPERCLASS: dùng chung field nhưng không truy vấn root
+## 7. MAPPED_SUPERCLASS: Sharing Fields Without Querying the Root
 
-Một lớp có `@MappedSuperclass` chỉ cung cấp các field/mapping cho entity con:
+A class annotated with `@MappedSuperclass` only supplies fields/mappings to child entities:
 
 ~~~java
 import jakarta.persistence.*;
@@ -760,7 +760,7 @@ public class BankTransferPayment extends BasePaymentFields {
 }
 ~~~
 
-Đối với cách này:
+With this approach:
 
 ~~~java
 entityManager.createQuery(
@@ -769,9 +769,9 @@ entityManager.createQuery(
 );
 ~~~
 
-không phải truy vấn entity root JPA hợp lệ, vì `BasePaymentFields` **không phải entity**. Một số mở rộng HQL của Hibernate hỗ trợ implicit polymorphism qua interface/non-entity types theo các quy tắc riêng, nhưng không nên nhầm cơ chế mở rộng đó với `@Inheritance` trên một entity root chuẩn JPA, cũng không dựa vào nó để thiết kế repository portable.
+is not a valid JPA root entity query, because `BasePaymentFields` **is not an entity**. Some Hibernate HQL extensions support implicit polymorphism over interfaces/non-entity types under specific rules, but do not confuse those extensions with standard JPA `@Inheritance` on an entity root, nor rely on them for portable repository designs.
 
-Nếu muốn truy vấn:
+If you want to query:
 
 ~~~java
 List<CardPayment> cards = entityManager.createQuery(
@@ -780,43 +780,43 @@ List<CardPayment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-thì `CardPayment` có thể được map vào một bảng riêng với các cột được kế thừa. Nhưng một `select p from BasePaymentFields p` không tự thành `UNION ALL` JPA chỉ vì nhiều entity kế thừa chung superclass.
+then `CardPayment` can be mapped to its own table with the inherited columns. However, `select p from BasePaymentFields p` does not automatically become a JPA `UNION ALL` just because multiple entities extend a shared superclass.
 
-**Quy tắc nhớ:** `@Entity + @Inheritance` tạo một hierarchy entity có khả năng truy vấn đa hình; `@MappedSuperclass` tái sử dụng mapping field nhưng không tạo entity type/query root.
+**Rule to Remember:** `@Entity + @Inheritance` creates an entity hierarchy capable of polymorphic queries; `@MappedSuperclass` reuses field mappings without creating an entity type or query root.
 
-## 8. Bảng tổng hợp: root query truy cập bảng gì?
+## 8. Summary Table: Which Tables Does a Root Query Access?
 
-Với câu:
+For the query:
 
 ~~~jpql
 select p from Payment p
 ~~~
 
-và hierarchy ba subtype, cấu trúc SQL chính thường là:
+and a three-subtype hierarchy, the typical SQL structure is:
 
-| Chiến lược | Bảng dữ liệu | Cách trả mọi subtype | Cách xác định subtype |
+| Strategy | Data Tables | How All Subtypes Are Returned | How Subtypes Are Identified |
 |---|---|---|---|
-| `SINGLE_TABLE` | Một bảng `payment` | Một `SELECT FROM payment`; không cần join inheritance | Discriminator cột `payment_kind` hoặc equivalent type metadata. |
-| `JOINED` | `payment` và các bảng `card_payment`, `bank_payment`, `cash_payment` | `SELECT` bảng root kèm các `LEFT JOIN` cần để nạp subtype/nhận dạng, hoặc kế hoạch tương đương | Discriminator nếu có, hoặc sự hiện diện row ở các bảng subtype. |
-| `TABLE_PER_CLASS` | Các bảng concrete, không có root table khi root abstract | `UNION ALL` các nhánh concrete hoặc cấu trúc tương đương | Nhánh bảng được chọn/synthetic discriminator. |
-| `@MappedSuperclass` | Các bảng entity con độc lập | Không có root query JPA tương ứng | Không có entity root theo superclass. |
+| `SINGLE_TABLE` | One `payment` table | One `SELECT FROM payment`; no inheritance joins needed | Discriminator column `payment_kind` or equivalent type metadata. |
+| `JOINED` | `payment` and `card_payment`, `bank_payment`, `cash_payment` tables | `SELECT` root table with `LEFT JOIN`s needed to load/identify subtypes, or equivalent plan | Discriminator if present, or row presence in subtype tables. |
+| `TABLE_PER_CLASS` | Concrete tables; no root table when root is abstract | `UNION ALL` of concrete branches or equivalent construct | Selected table branch / synthetic discriminator. |
+| `@MappedSuperclass` | Independent child entity tables | No corresponding JPA root query | No entity root for the superclass. |
 
-So sánh khi query **chỉ một subtype**:
+Comparison when querying **only a single subtype**:
 
-| Chiến lược | `select c from CardPayment c` có thể dùng |
+| Strategy | `select c from CardPayment c` Can Use |
 |---|---|
-| `SINGLE_TABLE` | Bảng `payment` + điều kiện `payment_kind = 'CARD'`. |
-| `JOINED` | `card_payment JOIN payment` bằng PK/FK; không cần các sibling tables. |
-| `TABLE_PER_CLASS` | Chỉ bảng `card_payment`; không cần union nếu không có subtype con. |
-| `@MappedSuperclass` | Bảng của `CardPayment`, vì truy vấn subtype là một entity hợp lệ. |
+| `SINGLE_TABLE` | `payment` table + condition `payment_kind = 'CARD'`. |
+| `JOINED` | `card_payment JOIN payment` by PK/FK; no sibling tables needed. |
+| `TABLE_PER_CLASS` | Only `card_payment` table; no union needed if there are no child subtypes. |
+| `@MappedSuperclass` | `CardPayment`'s table, since querying the subtype is a valid entity query. |
 
-Những con số về số bảng được dùng là **mô hình thông thường cho load full entity**, không phải cam kết rằng mọi query Hibernate phát sinh số JOIN bằng số subtype. Query projection, `TYPE` filters, fetch plan, cache và SQL optimizer có thể làm kế hoạch thực tế khác.
+These table counts represent the **typical model for loading full entities**, not a guarantee that every Hibernate query emits as many JOINs as subtypes. Query projections, `TYPE` filters, fetch plans, caching, and SQL optimizers can produce different actual plans.
 
-## 9. `TYPE()`: truy vấn theo entity subtype
+## 9. `TYPE()`: Querying by Entity Subtype
 
-JPQL có biểu thức `TYPE(entityAlias)` để lọc/nhóm theo entity type.
+JPQL provides the `TYPE(entityAlias)` expression to filter/group by entity type.
 
-### Lấy đúng một subtype
+### Selecting Exactly One Subtype
 
 ~~~java
 List<Payment> cards = entityManager.createQuery(
@@ -825,9 +825,9 @@ List<Payment> cards = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-`CardPayment` trong HQL/JPQL là **tên entity type**, không phải một chuỗi `'CARD'`. Việc discriminator vật lý có giá trị `CARD` là chi tiết mapping; Hibernate chuyển biểu thức type thành điều kiện SQL phù hợp với từng inheritance strategy.
+`CardPayment` in HQL/JPQL is the **entity type name**, not a string `'CARD'`. The physical discriminator holding `'CARD'` is a mapping detail; Hibernate translates the type expression into SQL conditions appropriate for each inheritance strategy.
 
-### Lấy một tập subtype
+### Selecting a Set of Subtypes
 
 ~~~java
 List<Payment> nonCash = entityManager.createQuery(
@@ -840,7 +840,7 @@ List<Payment> nonCash = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Với `SINGLE_TABLE`, SQL có thể:
+With `SINGLE_TABLE`, SQL can be:
 
 ~~~sql
 SELECT ...
@@ -848,9 +848,9 @@ FROM payment p
 WHERE p.payment_kind IN ('CARD', 'BANK');
 ~~~
 
-Với `JOINED`, điều kiện type có thể dựa trên discriminator/các bảng con. Với `TABLE_PER_CLASS`, Hibernate có thể bỏ qua nhánh `cash_payment` khỏi `UNION`. Kết quả Java thể hiện cùng điều kiện, nhưng đường đi SQL khác nhau.
+With `JOINED`, the type condition may rely on a discriminator or child tables. With `TABLE_PER_CLASS`, Hibernate can omit the `cash_payment` branch from the `UNION`. The Java result expresses the same condition, while the SQL paths differ.
 
-### Thống kê theo subtype
+### Aggregating by Subtype
 
 ~~~java
 List<Object[]> counts = entityManager.createQuery(
@@ -863,15 +863,15 @@ List<Object[]> counts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Kết quả logical có thể là ba cặp (entity class, count). SQL `GROUP BY` phía database có thể nhóm theo discriminator, case expression hoặc synthetic type column của union. Dạng query này giúp báo cáo số lượng theo loại, nhưng cần hiểu optimizer có thể scan phần lớn dữ liệu hierarchy.
+The logical result can be three pairs of (entity class, count). Database `GROUP BY` may group by discriminator, case expression, or union synthetic type column. This query form supports per-type count reports, though remember the optimizer may scan most of the hierarchy data.
 
-### Nếu subtype có lớp con sâu hơn?
+### What If a Subtype Has Deeper Child Classes?
 
-Giả sử `PremiumCardPayment extends CardPayment` là một `@Entity`. Truy vấn `from CardPayment` bao gồm các descendant phù hợp, còn `type(p) = CardPayment` yêu cầu **exact entity type** tương ứng theo semantics `TYPE`. Nếu muốn cả `CardPayment` và các con của nó, truy vấn từ subtype hoặc điều kiện type bao phủ các concrete types mong muốn. Không dùng `TYPE` exact khi nghiệp vụ cần mọi lớp kế thừa trong nhánh.
+Suppose `PremiumCardPayment extends CardPayment` is an `@Entity`. Querying `from CardPayment` includes matching descendants, whereas `type(p) = CardPayment` requires the **exact entity type** under `TYPE` semantics. If you want both `CardPayment` and its children, query from the subtype or adjust the type condition to cover the desired concrete types. Do not use exact `TYPE` when business logic needs every inherited class in that branch.
 
-## 10. `TREAT()`: truy cập thuộc tính riêng của lớp con
+## 10. `TREAT()`: Accessing Subtype-Specific Attributes
 
-Khi biến HQL `p` có kiểu khai báo `Payment`, các field như `cardLastFour` **không nằm trong lớp cha**. Muốn truy cập field subtype một cách chuẩn tường minh, có thể dùng `TREAT`:
+When HQL variable `p` has declared type `Payment`, fields such as `cardLastFour` **are not on the parent class**. To access subtype fields explicitly and standardly, use `TREAT`:
 
 ~~~java
 List<Payment> matched = entityManager.createQuery(
@@ -886,56 +886,56 @@ List<Payment> matched = entityManager.createQuery(
  .getResultList();
 ~~~
 
-`TREAT(p AS CardPayment)` là phép **downcast có điều kiện theo entity type** trong query. Nó không biến các row khác subtype thành `CardPayment` trong database; Hibernate dùng nó để biết SQL cần tham chiếu thuộc tính `cardLastFour` ở đâu.
+`TREAT(p AS CardPayment)` is a **conditional downcast by entity type** within the query. It does not convert rows of other subtypes into `CardPayment` in the database; Hibernate uses it to know where SQL should reference `cardLastFour`.
 
-Tùy strategy, biểu thức liên quan đến:
+Depending on strategy, the expression involves:
 
-- `SINGLE_TABLE`: cột `payment.card_last_four`, thường kết hợp điều kiện discriminator.
-- `JOINED`: cột `card_payment.card_last_four`, yêu cầu truy cập/join bảng subtype khi query root.
-- `TABLE_PER_CLASS`: cột ở nhánh `card_payment` trong union, hoặc một query được rút gọn về nhánh đó.
+- `SINGLE_TABLE`: `payment.card_last_four` column, typically paired with discriminator conditions.
+- `JOINED`: `card_payment.card_last_four` column, requiring access/join to the subtype table in a root query.
+- `TABLE_PER_CLASS`: column on the `card_payment` branch in the union, or a query simplified to that branch.
 
-### Vì sao thêm điều kiện `TYPE` rõ ràng?
+### Why Include an Explicit `TYPE` Condition?
 
-Semantics `TREAT` và null handling, đặc biệt khi được dùng trong các loại join khác nhau, có những quy tắc JPA/provider cụ thể. Với bài toán “chỉ lấy card payment có 4 số cuối ...”, điều kiện `TYPE(p) = CardPayment` thể hiện rõ ràng ý định lọc. Khi muốn bao gồm các subtype con, cần điều chỉnh điều kiện type cho đúng yêu cầu.
+`TREAT` semantics and null handling—especially across different join types—follow specific JPA/provider rules. For “fetch only card payments with last 4 digits ...,” adding `TYPE(p) = CardPayment` makes the filtering intent explicit. When child subtypes must be included, adjust the type condition accordingly.
 
-### HQL có thể có cú pháp riêng
+### HQL May Have Proprietary Syntax
 
-Hibernate HQL hỗ trợ nhiều biểu thức polymorphism và downcast mở rộng. Tuy nhiên, khi muốn code portable giữa providers, ưu tiên biểu thức JPQL chuẩn `TYPE`/`TREAT` được phiên bản Jakarta Persistence đang dùng hỗ trợ. Với truy vấn phức tạp, hãy xem SQL thực tế thay vì giả định Hibernate luôn sử dụng cùng một JOIN.
+Hibernate HQL supports extended polymorphism and downcast expressions. However, when portability across providers is desired, prefer standard JPQL `TYPE`/`TREAT` expressions supported by your Jakarta Persistence version. For complex queries, inspect actual SQL rather than assuming Hibernate always uses the same JOIN.
 
-## 11. Truy vấn gốc, subtype và projection: ba chi phí khác nhau
+## 11. Root Queries, Subtype Queries, and Projections: Three Different Costs
 
-Xét ba câu HQL:
+Consider three HQL queries:
 
 ~~~jpql
--- A: trả full entity ở root hierarchy
+-- A: returns full entities at the hierarchy root
 select p from Payment p
 
--- B: trả full entity thuộc một subtype
+-- B: returns full entities of one subtype
 select c from CardPayment c
 
--- C: chỉ lấy scalar được định nghĩa ở root
+-- C: selects only scalars defined on the root
 select p.id, p.amount from Payment p
 ~~~
 
-Với `JOINED`:
+With `JOINED`:
 
-- A có thể cần JOIN nhiều subtype tables để biết concrete type và nạp đầy đủ entity state.
-- B thường chỉ cần JOIN bảng `payment` với `card_payment`.
-- C có thể chỉ đọc bảng `payment` và không động tới bảng subtype.
+- A may need to JOIN multiple subtype tables to determine concrete types and load full entity state.
+- B usually needs to JOIN only `payment` with `card_payment`.
+- C can potentially read only `payment` without touching subtype tables.
 
-Với `TABLE_PER_CLASS`:
+With `TABLE_PER_CLASS`:
 
-- A thường cần `UNION ALL` các bảng concrete, có thể kèm cột loại subtype.
-- B thường đọc một bảng `card_payment`.
-- C vẫn có thể cần `UNION ALL` vì các cột `id` và `amount` tồn tại rải ở **nhiều bảng concrete**.
+- A typically needs `UNION ALL` of concrete tables, potentially with a subtype column.
+- B usually reads a single `card_payment` table.
+- C may still need `UNION ALL` because `id` and `amount` columns are spread across **multiple concrete tables**.
 
-Với `SINGLE_TABLE`:
+With `SINGLE_TABLE`:
 
-- Cả ba dạng thường chỉ truy cập `payment`; sự khác biệt chính nằm ở cột SELECT, discriminator filter và index/plan.
+- All three usually access only `payment`; the main differences lie in selected columns, discriminator filters, and indexes/plans.
 
-**Bài học tối ưu query:** Nếu endpoint chỉ cần danh sách ID, tổng số tiền hoặc một DTO nhỏ, **projection** có thể giảm đáng kể lượng dữ liệu Hibernate cần hydrate, đặc biệt trong `JOINED` và những entity có nhiều association. Đừng tự động dùng `select p` rồi map object sang DTO nếu có thể select trực tiếp các giá trị cần thiết.
+**Query optimization takeaway:** If an endpoint only needs a list of IDs, total amounts, or a small DTO, **projections** can substantially reduce the data Hibernate must hydrate, especially in `JOINED` and entities with many associations. Do not default to `select p` and map objects to DTOs in Java when you can select the needed values directly.
 
-### DTO projection minh họa
+### Illustrative DTO Projection
 
 ~~~java
 public record PaymentSummary(Long id, BigDecimal amount) {}
@@ -952,11 +952,11 @@ List<PaymentSummary> summaries = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Giả định `PaymentSummary` được đặt đúng package `com.example.dto` và constructor của record khớp projection. Query trả DTO, không tạo managed entity `Payment` cho mỗi row. Với strategy khác nhau, Hibernate vẫn tạo SQL tương ứng để lấy scalar từ một hay nhiều bảng.
+Assuming `PaymentSummary` resides in package `com.example.dto` and the record constructor matches the projection, the query returns DTOs without creating managed `Payment` entities for each row. Across strategies, Hibernate still generates appropriate SQL to retrieve scalars from one or more tables.
 
-## 12. Truy vấn association đến hierarchy đa hình
+## 12. Querying Associations to a Polymorphic Hierarchy
 
-Truy vấn đa hình còn xuất hiện **gián tiếp** khi một entity khác có association tới `Payment`. Giả sử:
+Polymorphic queries also appear **indirectly** when another entity has an association to `Payment`. Suppose:
 
 ~~~java
 @Entity
@@ -970,7 +970,7 @@ public class Refund {
 }
 ~~~
 
-Khi query:
+When querying:
 
 ~~~java
 List<Refund> refunds = entityManager.createQuery(
@@ -985,25 +985,25 @@ List<Refund> refunds = entityManager.createQuery(
  .getResultList();
 ~~~
 
-ORM phải hiểu `r.payment` có thể trỏ tới nhiều subtype:
+The ORM must account for `r.payment` potentially pointing to multiple subtypes:
 
-- **SINGLE_TABLE:** có thể join `refund.payment_id` với `payment.id`; nếu phải hydrate concrete payment thì dùng discriminator trong bảng `payment`.
-- **JOINED:** `refund` có thể FK tới root `payment(id)`. Nếu query chỉ lọc `p.amount`, có thể join root table; nếu fetch concrete payment, có thể cần thêm subtype joins.
-- **TABLE_PER_CLASS:** root abstract không có bảng PK chung cho FK tham chiếu. ORM có thể phải join với polymorphic union hoặc dùng cơ chế riêng, trong khi enforce FK trực tiếp ở database phức tạp. Đây là lý do TABLE_PER_CLASS có hạn chế kiến trúc khi các entity khác cần association tới root.
+- **SINGLE_TABLE:** can join `refund.payment_id` with `payment.id`; if hydrating the concrete payment is required, uses the discriminator in `payment`.
+- **JOINED:** `refund` can FK to root `payment(id)`. If the query only filters `p.amount`, it may join the root table; if fetching the concrete payment, additional subtype joins may be needed.
+- **TABLE_PER_CLASS:** an abstract root has no shared PK table for an FK to target. The ORM may have to join against a polymorphic union or use a specialized mechanism, while enforcing FKs directly in the database is complex. This is why TABLE_PER_CLASS has architectural constraints when other entities require associations to the root.
 
-Lưu ý: `JOIN` trong JPQL dùng để **đi qua association** khác với `JOIN` giữa bảng root và bảng subtype do chiến lược `JOINED` tạo ra. Cùng một SQL cuối cùng có thể chứa cả hai loại join, nhưng chúng xuất phát từ hai lý do khác nhau.
+Note: a `JOIN` in JPQL used to **traverse an association** differs from the `JOIN` between root and subtype tables generated by the `JOINED` strategy. The same final SQL can contain both join types, arising from two separate reasons.
 
-### `JOIN FETCH` không đồng nghĩa JOIN kế thừa
+### `JOIN FETCH` Does Not Equal an Inheritance JOIN
 
 ~~~jpql
 select r from Refund r join fetch r.payment
 ~~~
 
-`join fetch r.payment` yêu cầu Hibernate tải association `payment` cùng kết quả. Với `JOINED`, Hibernate vẫn cần xử lý subtype của payment để hydrate đúng concrete instance. Việc thêm fetch join có thể làm SQL dài hơn: join association `refund -> payment` rồi join bảng subtype nếu cần. Đây là hai tầng truy cập dữ liệu khác nhau.
+`join fetch r.payment` instructs Hibernate to load the `payment` association alongside the result. With `JOINED`, Hibernate still must resolve the payment's subtype to hydrate the proper concrete instance. Adding a fetch join can lengthen the SQL: joining the `refund -> payment` association and then joining subtype tables if needed. These are two distinct data-access layers.
 
-## 13. Tác động của kế thừa lên phân trang và sắp xếp
+## 13. Impact of Inheritance on Pagination and Sorting
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Payment> page = entityManager.createQuery(
@@ -1014,27 +1014,27 @@ List<Payment> page = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Mức độ phức tạp phụ thuộc strategy:
+Complexity depends on strategy:
 
-| Strategy | SQL phân trang có thể phải xử lý |
+| Strategy | SQL Pagination May Have to Process |
 |---|---|
-| `SINGLE_TABLE` | Một bảng, `ORDER BY`/`OFFSET`/`FETCH` hoặc giới hạn tương đương theo dialect. |
-| `JOINED` | Root table cùng những subtype joins cần để materialize; join 1:1 theo PK thông thường không nhân số row của root, nhưng thêm collection fetch joins có thể làm pagination phức tạp. |
-| `TABLE_PER_CLASS` | `UNION ALL` các bảng concrete, sau đó cần thứ tự/giới hạn toàn cục để lấy đúng một page đa hình. |
+| `SINGLE_TABLE` | One table, `ORDER BY`/`OFFSET`/`FETCH` or dialect-equivalent limit. |
+| `JOINED` | Root table plus subtype joins needed for materialization; 1:1 PK joins normally do not multiply root rows, though adding collection fetch joins can complicate pagination. |
+| `TABLE_PER_CLASS` | `UNION ALL` of concrete tables, then global ordering/limiting to extract a single polymorphic page. |
 
-Với `TABLE_PER_CLASS`, nếu ba bảng đều có dữ liệu, database thường không thể đơn giản lấy “20 row đầu từ mỗi bảng rồi ghép lại” mà luôn đảm bảo đúng 20 row cuối cùng theo `ORDER BY p.id`. Nó có thể phải kết hợp/sort hoặc dùng kế hoạch tối ưu khác.
+With `TABLE_PER_CLASS`, if all three tables hold data, the database usually cannot simply take “the first 20 rows from each table and merge them” while guaranteeing the true 20 rows under `ORDER BY p.id`. It may have to combine/sort or use another optimization plan.
 
-### Dùng thứ tự ổn định
+### Use a Stable Ordering
 
-Nên có `ORDER BY` khi phân trang; nếu sort theo một thuộc tính không unique như `amount`, bổ sung `id` để thứ tự ổn định:
+Include `ORDER BY` when paginating; if sorting by a non-unique attribute like `amount`, add `id` for a deterministic order:
 
 ~~~jpql
 select p from Payment p order by p.amount desc, p.id asc
 ~~~
 
-Khi dữ liệu biến động trong lúc người dùng phân trang, offset pagination vẫn có thể bỏ sót/trùng row; nếu cần tính ổn định cao, cân nhắc keyset pagination theo một thứ tự thích hợp. Với polymorphic union và sort trên field subtype, cần đo plan cụ thể.
+When data mutates while users paginate, offset pagination can still skip or duplicate rows; if high stability is needed, consider keyset pagination on a suitable ordering. With polymorphic unions and sorting on subtype fields, measure the concrete plan.
 
-### COUNT cũng phải đi qua các bảng phù hợp
+### COUNT Must Also Span the Relevant Tables
 
 ~~~java
 Long total = entityManager.createQuery(
@@ -1043,15 +1043,15 @@ Long total = entityManager.createQuery(
 ).getSingleResult();
 ~~~
 
-- `SINGLE_TABLE`: có thể là `count(*)` trên `payment`.
-- `JOINED`: root table thường đủ để đếm nếu mọi row đại diện entity hợp lệ.
-- `TABLE_PER_CLASS`: phải đếm trên các bảng concrete, qua `UNION` hoặc kế hoạch tương đương như cộng các counts; Hibernate chọn SQL tương ứng.
+- `SINGLE_TABLE`: can be `count(*)` on `payment`.
+- `JOINED`: the root table usually suffices to count if every row represents a valid entity.
+- `TABLE_PER_CLASS`: must count across concrete tables, via `UNION` or an equivalent plan such as summing counts; Hibernate selects the corresponding SQL.
 
-`count(p)` không mặc nhiên rẻ trên mọi hierarchy chỉ vì projection là một số.
+`count(p)` is not automatically cheap on every hierarchy simply because the projection is a single number.
 
-## 14. Kế thừa nhiều cấp làm SQL thay đổi ra sao?
+## 14. How Does Multi-Level Inheritance Change SQL?
 
-Giả sử `CardPayment` có subtype `CorporateCardPayment`:
+Suppose `CardPayment` has a subtype `CorporateCardPayment`:
 
 ~~~mermaid
 classDiagram
@@ -1061,13 +1061,13 @@ classDiagram
     CardPayment <|-- CorporateCardPayment
 ~~~
 
-- **SINGLE_TABLE:** vẫn một bảng `payment`; có thêm discriminator value cho `CorporateCardPayment` và thêm các cột đặc thù nếu cần. Query `from CardPayment` bao gồm concrete CardPayment và CorporateCardPayment.
-- **JOINED:** có thể thêm bảng `corporate_card_payment` với PK/FK nối tới `card_payment` (và gián tiếp tới root); hydrate entity sâu hơn cần join qua các cấp kế thừa phù hợp.
-- **TABLE_PER_CLASS:** mỗi concrete subtype có bảng chứa các cột kế thừa của toàn chuỗi; query root thêm nhánh tương ứng trong polymorphic union, còn query `from CardPayment` có thể kết hợp các bảng của concrete descendants thuộc nhánh card.
+- **SINGLE_TABLE:** still one `payment` table; adds a discriminator value for `CorporateCardPayment` and extra specific columns if needed. Querying `from CardPayment` includes concrete CardPayment and CorporateCardPayment.
+- **JOINED:** can add a `corporate_card_payment` table with PK/FK pointing to `card_payment` (and indirectly to root); hydrating deeper entities requires joining across the relevant inheritance levels.
+- **TABLE_PER_CLASS:** each concrete subtype has a table holding inherited columns of the entire chain; root queries add the corresponding branch in the polymorphic union, while `from CardPayment` may combine tables of concrete descendants in the card branch.
 
-Do đó chi phí không chỉ phụ thuộc **số lớp**, mà phụ thuộc số **concrete tables/columns** và **độ sâu hierarchy**. Một hierarchy có 2 subtype nhẹ khác đáng kể một hierarchy có 30 subtype, nhiều lớp trung gian và các field độc lập.
+Thus cost depends not merely on **class count**, but on the number of **concrete tables/columns** and **hierarchy depth**. A lightweight hierarchy with 2 subtypes differs substantially from one with 30 subtypes, multiple intermediate layers, and independent fields.
 
-### Root trừu tượng vẫn có query đa hình
+### An Abstract Root Still Supports Polymorphic Queries
 
 ~~~java
 @Entity
@@ -1075,77 +1075,77 @@ Do đó chi phí không chỉ phụ thuộc **số lớp**, mà phụ thuộc s�
 public abstract class Payment { ... }
 ~~~
 
-Mặc dù `new Payment()` không hợp lệ, `select p from Payment p` vẫn hợp lệ vì `Payment` là **mapped entity root**. Hibernate truy vấn các concrete instances nằm dưới root.
+Although `new Payment()` is invalid, `select p from Payment p` remains valid because `Payment` is a **mapped entity root**. Hibernate queries concrete instances residing beneath the root.
 
-Điều này khác `@MappedSuperclass`, vốn không phải entity root.
+This differs from `@MappedSuperclass`, which is not an entity root.
 
-## 15. Phép JOIN của kế thừa khác phép JOIN quan hệ một–nhiều
+## 15. Inheritance JOINs vs. One-to-Many Relationship JOINs
 
-Trong `JOINED`, mỗi instance của `CardPayment` thường có đúng:
+In `JOINED`, each `CardPayment` instance typically has exact rows:
 
 ~~~text
 payment.id = 101
 card_payment.payment_id = 101
 ~~~
 
-Đó là **join 1:1 theo PK/FK** giữa các bảng của cùng một entity. Nếu dữ liệu đúng ràng buộc, một root row không bị nhân thành nhiều result rows vì join bảng subtype.
+That is a **1:1 join on PK/FK** between tables of the same entity. When data obeys constraints, a root row is not multiplied into multiple result rows by joining subtype tables.
 
-Trong `@OneToMany`, một root entity có thể join với **nhiều** child rows:
+In `@OneToMany`, one root entity can join with **multiple** child rows:
 
 ~~~text
 order.id = 5
 order_line(order_id=5) -> 3 rows
 ~~~
 
-JOIN vào collection như vậy làm các cột order lặp lại ở SQL result set, và có thể gây vấn đề pagination nếu fetch join. Cần phân biệt:
+Such a collection JOIN duplicates order columns in the SQL result set and can cause pagination issues when fetch-joined. Distinguish:
 
-1. **Inheritance join:** ghép nhiều bảng để dựng **một** concrete entity.
-2. **Association join:** nối **những entity khác nhau** theo FK, có thể 1:1, N:1 hoặc 1:N.
+1. **Inheritance join:** combines multiple tables to assemble **one** concrete entity.
+2. **Association join:** connects **different entities** via FK, which may be 1:1, N:1, or 1:N.
 
-Một query `select p from Payment p join fetch p.customer` trong mapping `JOINED` có thể chứa join đến `customer` vì association và join đến `card_payment`, `bank_payment` vì inheritance. Hai loại join tồn tại cùng lúc nhưng xử lý hai chiều khác nhau của dữ liệu.
+A query `select p from Payment p join fetch p.customer` under `JOINED` may contain a join to `customer` for the association and joins to `card_payment`, `bank_payment` for inheritance. Both join types coexist, handling two orthogonal dimensions of data.
 
-### Hibernate có thể tải subtype qua query khác không?
+### Can Hibernate Load Subtypes via Different Queries?
 
-Một số mapping/fetch plan đặc biệt có thể thay đổi cách lấy row từ bảng subtype, hoặc dùng lazy basic attributes với bytecode enhancement khi hỗ trợ. Không nên suy luận mọi query Hibernate luôn phát sinh cùng số join; **đọc SQL generated** là cách xác nhận chính xác.
+Special mappings/fetch plans may alter how rows are pulled from subtype tables, or use lazy basic attributes with bytecode enhancement where supported. Do not assume every Hibernate query always emits the exact same join count; **reading generated SQL** is the reliable confirmation.
 
-## 16. Định danh và first-level cache trong query đa hình
+## 16. Identity and First-Level Cache in Polymorphic Queries
 
-Một persistence context có cơ chế nhận diện managed entity theo entity identity. Khi query `Payment` trả một row thực chất là `CardPayment`, Hibernate phải trả đối tượng thuộc concrete subtype đúng.
+A persistence context identifies managed entities by entity identity. When querying `Payment` returns a row that is actually a `CardPayment`, Hibernate must return an object of the right concrete subtype.
 
-Ví dụ:
+Example:
 
 ~~~java
 Payment payment = entityManager.find(Payment.class, 101L);
 CardPayment card = entityManager.find(CardPayment.class, 101L);
 ~~~
 
-Khi ID `101` thực sự là CardPayment và cả hai thao tác được hỗ trợ trong cùng persistence context, Hibernate sẽ quản lý identity nhất quán, tránh tạo hai bản ghi managed khác nhau đại diện cùng row. Tuy vậy, do proxy/lazy loading và cách provider dựng reference, không nên viết business logic so sánh Java `getClass()` với một concrete class hoặc kết luận chỉ từ việc hai tham chiếu là cùng object trong mọi ngữ cảnh proxy.
+When ID `101` is genuinely a CardPayment and both operations are supported within the same persistence context, Hibernate maintains consistent identity, avoiding creating two separate managed instances representing the same row. Nevertheless, due to proxies/lazy loading and how providers construct references, do not write business logic comparing Java `getClass()` against a concrete class or assume two references are always identical Java objects across all proxy contexts.
 
-### Cẩn thận với `instanceof` trên lazy proxy
+### Be Careful with `instanceof` on Lazy Proxies
 
-Giả sử một association khai báo kiểu `Payment`, Hibernate có thể trả proxy chưa được initialize với type hiển thị theo superclass/metadata. Các thao tác Java `instanceof CardPayment` có thể không cho kết quả mong muốn với một số proxy/loading patterns. Nếu cần lọc **trong database**, dùng:
+Suppose an association is declared with type `Payment`; Hibernate may return an uninitialized proxy whose visible type reflects the superclass/metadata. Java `instanceof CardPayment` checks may not yield expected results under certain proxy/loading patterns. To filter **in the database**, use:
 
 ~~~jpql
 where type(p) = CardPayment
 ~~~
 
-Nếu cần áp dụng hành vi subtype trên object đã tải, có thể thiết kế polymorphic methods ở `Payment` để tránh client phụ thuộc downcast; khi thật sự cần kiểm tra concrete class, sử dụng API phù hợp của provider và hiểu ảnh hưởng của proxy/initialization.
+To invoke subtype behavior on loaded objects, design polymorphic methods on `Payment` so clients do not rely on downcasting; when checking the concrete class is genuinely required, use appropriate provider APIs and understand proxy/initialization effects.
 
-## 17. SQL mutation khác SQL truy vấn nhưng cùng phụ thuộc strategy
+## 17. Mutation SQL Differs from Query SQL Yet Still Depends on Strategy
 
-Mục tiêu chính của bài là **truy vấn đọc**, song cách dữ liệu được ghi quyết định bảng nào tồn tại để query:
+This lesson focuses on **read queries**, though how data is written dictates which tables exist to query:
 
-| Strategy | Persist một `CardPayment` | Xóa một `CardPayment` |
+| Strategy | Persisting a `CardPayment` | Deleting a `CardPayment` |
 |---|---|---|
-| `SINGLE_TABLE` | Thường một `INSERT payment` với discriminator CARD và cột thẻ. | Thường một `DELETE payment`. |
-| `JOINED` | Một `INSERT payment` rồi một `INSERT card_payment` trong transaction. | Xóa row subtype/root đúng thứ tự FK hoặc cơ chế phù hợp. |
-| `TABLE_PER_CLASS` | Thường một `INSERT card_payment` với cả `id`, `amount` và `card_last_four`. | Thường một `DELETE card_payment`. |
+| `SINGLE_TABLE` | Usually one `INSERT payment` with CARD discriminator and card columns. | Usually one `DELETE payment`. |
+| `JOINED` | One `INSERT payment` followed by one `INSERT card_payment` in a transaction. | Deletes subtype/root rows in proper FK order or equivalent mechanism. |
+| `TABLE_PER_CLASS` | Usually one `INSERT card_payment` with `id`, `amount`, and `card_last_four`. | Usually one `DELETE card_payment`. |
 
-Giả sử `Payment` có `@Version`, Hibernate cũng phải duy trì optimistic locking theo mapping của hierarchy; trong JOINED version có thể nằm ở root table và những update subtype có thể kéo theo thao tác check/update version. Không kết luận một field subtype bị sửa thì Hibernate chắc chắn chỉ tác động đúng một bảng.
+If `Payment` has `@Version`, Hibernate must also maintain optimistic locking per the hierarchy mapping; in JOINED, the version may sit in the root table and subtype updates can trigger root version checks/updates. Do not conclude that modifying one subtype field guarantees Hibernate touches only one table.
 
-### Flush ảnh hưởng query thấy dữ liệu gì
+### How Flush Affects What Queries See
 
-Trong flush mode mặc định `AUTO`, Hibernate có thể flush pending inserts/updates trước một HQL/JPQL query nếu cần đảm bảo tính nhất quán. Nếu đã `persist(new CardPayment(...))` nhưng chưa gọi `flush()`, một query đa hình `from Payment` có thể kích hoạt flush trước khi đọc.
+Under the default `AUTO` flush mode, Hibernate may flush pending inserts/updates before an HQL/JPQL query if needed to ensure consistency. If you called `persist(new CardPayment(...))` without calling `flush()`, a polymorphic `from Payment` query can trigger a flush before reading.
 
 ~~~java
 tx.begin();
@@ -1159,61 +1159,61 @@ List<Payment> payments = entityManager.createQuery(
 tx.commit();
 ~~~
 
-Khả năng query làm SQL insert chạy **không có nghĩa transaction đã commit**. Nếu rollback, dữ liệu insert vẫn có thể bị hủy. Ngoài ra, query `AUTO` có thể không cần flush trong một số trường hợp không liên quan bảng pending; nên phân biệt query execution và transaction synchronization.
+A query causing SQL inserts to execute **does not mean the transaction has committed**. If rolled back, inserted data is still discarded. Additionally, `AUTO` queries may skip flushing in cases unrelated to pending tables; distinguish query execution from transaction synchronization.
 
-## 18. Hiệu năng: chiến lược nào phù hợp workload nào?
+## 18. Performance: Which Strategy Fits Which Workload?
 
-Không thể kết luận duy nhất từ số JOIN/UNION rằng một strategy luôn nhanh hơn. SQL planner, indexes, số row mỗi subtype, tỷ lệ truy vấn root so với subtype, kích thước row và môi trường DB quyết định chi phí.
+You cannot conclude from JOIN/UNION counts alone that one strategy is always faster. The SQL planner, indexes, row counts per subtype, root-vs-subtype query ratio, row size, and DB environment dictate cost.
 
-| Workload chủ đạo | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Dominant Workload | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| `from Payment` lấy mọi loại | Thường gọn: một bảng | Có thể nhiều subtype joins | Có thể union nhiều bảng |
-| `from CardPayment` | Một bảng + discriminator | Join root với bảng card | Một bảng card |
-| Projection chỉ chọn field chung | Một bảng | Có thể chỉ root table | Thường phải kết hợp nhiều bảng |
-| Lọc theo type | Discriminator rất trực tiếp | Discriminator/exists/join subtype tùy mapping | Có thể giới hạn union branch |
-| Chỉ đọc field đặc thù của một subtype | Một bảng rộng | Root + subtype | Một bảng subtype |
-| Schema nhiều field chỉ có ở mỗi subtype | Nhiều cột nullable | Cột tách theo bảng con, ràng buộc rõ | Cột chung lặp lại mỗi bảng |
-| Thêm subtype mới | Thêm discriminator + cột liên quan | Thêm bảng con, có thể tăng joins root | Thêm bảng concrete và nhánh union |
-| Quan hệ FK từ bảng khác tới `Payment` | Thuận tiện: root table | Thuận tiện: root table | Khó enforce bằng FK tới một root table không tồn tại |
+| `from Payment` fetching all types | Often compact: one table | Potentially many subtype joins | Potentially unions many tables |
+| `from CardPayment` | One table + discriminator | Joins root with card table | One card table |
+| Projection selecting only shared fields | One table | Potentially root table only | Usually must combine multiple tables |
+| Filtering by type | Very direct via discriminator | Discriminator/exists/subtype join per mapping | Can prune union branches |
+| Reading specific fields of one subtype | One wide table | Root + subtype | One subtype table |
+| Schema with many subtype-only fields | Many nullable columns | Columns split per child table, clear constraints | Shared columns duplicated per table |
+| Adding a new subtype | Add discriminator + relevant columns | Add child table, may increase root joins | Add concrete table and union branch |
+| FK relationships from other tables to `Payment` | Convenient: root table | Convenient: root table | Hard to enforce via FK to a nonexistent root table |
 
-Một số định hướng:
+Guidelines:
 
-**SINGLE_TABLE** thường phù hợp hierarchy vừa/nhỏ, truy vấn root thường xuyên, subtype khác biệt không quá lớn và chấp nhận bảng rộng. Việc có nhiều row với NULL ở các cột subtype không tự động khiến database chậm; phải đo row/page storage và index thực tế.
+**SINGLE_TABLE** generally fits small-to-medium hierarchies with frequent root queries, modest subtype differences, and acceptable table width. Having many rows with NULLs in subtype columns does not automatically make a database slow; measure actual row/page storage and indexes.
 
-**JOINED** phù hợp khi muốn schema chuẩn hóa, các subtype có dữ liệu lớn hoặc ràng buộc riêng và truy vấn thường chọn subtype cụ thể/projection. Khi root query full entity rất thường xuyên trên hierarchy nhiều subtype, cần quan sát tác động các join.
+**JOINED** fits when you want normalized schemas, subtypes have substantial data or distinct constraints, and queries typically target specific subtypes or projections. When full-entity root queries are very frequent over hierarchies with many subtypes, monitor join impact.
 
-**TABLE_PER_CLASS** có thể thuận tiện khi phần lớn truy vấn làm việc độc lập với từng concrete type, nhưng polymorphic root query, pagination và FK associations trở nên phức tạp. Đừng chọn TABLE_PER_CLASS chỉ vì muốn “mỗi lớp có bảng riêng” mà không đánh giá việc query từ root.
+**TABLE_PER_CLASS** can be convenient when most queries work independently with individual concrete types, whereas polymorphic root queries, pagination, and FK associations become complex. Do not pick TABLE_PER_CLASS solely because you want “a table per class” without evaluating root queries.
 
-### Dùng index đúng với SQL
+### Align Indexes with SQL
 
-- SINGLE_TABLE: index trên `payment_kind` có thể giúp lọc subtype; composite index như `(payment_kind, amount)` phù hợp nếu query theo loại và khoảng số tiền thường xuyên, tùy thống kê.
-- JOINED: root PK index và các bảng subtype PK/FK index là cơ sở cho join; các field subtype thường lọc như `bank_reference` có thể cần index riêng.
-- TABLE_PER_CLASS: từng bảng cần index phù hợp query trực tiếp; một `UNION ALL` và `ORDER BY` toàn cục không được tối ưu chỉ bằng index của một bảng.
+- SINGLE_TABLE: an index on `payment_kind` can aid subtype filtering; composite indexes like `(payment_kind, amount)` help if querying by type and amount ranges is frequent, depending on statistics.
+- JOINED: root PK indexes and subtype table PK/FK indexes form the join foundation; frequently filtered subtype fields like `bank_reference` may need dedicated indexes.
+- TABLE_PER_CLASS: each table needs indexes tailored to direct queries; a `UNION ALL` with a global `ORDER BY` is not automatically optimized by a single table's index alone.
 
-Đừng tạo quá nhiều index theo “cảm giác”: index chiếm dung lượng và tăng chi phí ghi. Sử dụng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường thử nghiệm phù hợp để đo thực tế.
+Do not add indexes by “gut feeling”: indexes consume space and increase write costs. Use `EXPLAIN (ANALYZE, BUFFERS)` in an appropriate test environment to measure directly.
 
-## 19. Cách quan sát SQL Hibernate sinh ra
+## 19. How to Observe Hibernate-Generated SQL
 
-Khi học hoặc điều tra hiệu năng, bật SQL logging trong môi trường kiểm thử. Ví dụ với Spring Boot + Hibernate 6:
+When learning or investigating performance, enable SQL logging in a test environment. For example, with Spring Boot + Hibernate 6:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Với Hibernate 5, logger bind parameters có tên khác. Giá trị bind có thể chứa dữ liệu nhạy cảm; chỉ bật trace khi chính sách môi trường cho phép.
+With Hibernate 5, the bind parameter logger has a different name. Bound values may contain sensitive data; enable trace only when environment policy allows.
 
-Trong mỗi thí nghiệm, ghi lại:
+In each experiment, record:
 
-1. **Câu HQL/JPQL:** truy vấn root, subtype, TYPE, TREAT hay projection?
-2. **Mapping inheritance:** SINGLE_TABLE, JOINED hay TABLE_PER_CLASS?
-3. **SQL tables:** đọc bảng nào; có `JOIN` các bảng subclass, `UNION ALL`, thêm association joins không?
-4. **Bộ lọc:** điều kiện discriminator hoặc type, amount, subtype-specific field được dịch ra sao?
-5. **Result shape:** trả scalar, DTO hay managed concrete entity?
-6. **Số result rows và câu SQL:** có lazy association loads/N+1 hay không?
-7. **Execution plan:** DB quét index/sequence scan, hash join/nested loop, append/union hay sort toàn cục?
+1. **HQL/JPQL query:** root query, subtype query, TYPE, TREAT, or projection?
+2. **Inheritance mapping:** SINGLE_TABLE, JOINED, or TABLE_PER_CLASS?
+3. **SQL tables:** which tables are read; are there subclass `JOIN`s, `UNION ALL`, or extra association joins?
+4. **Filters:** how are discriminator or type, amount, and subtype-specific predicates translated?
+5. **Result shape:** returning scalars, DTOs, or managed concrete entities?
+6. **Result row count and SQL count:** are there lazy association loads / N+1 queries?
+7. **Execution plan:** is the DB using index/sequential scans, hash/nested-loop joins, append/union, or global sorts?
 
-Ví dụ so sánh ba truy vấn trên cùng mapping:
+Example comparing three queries on the same mapping:
 
 ~~~jpql
 select p from Payment p
@@ -1221,66 +1221,66 @@ select p.id from Payment p
 select p from Payment p where type(p) = CardPayment
 ~~~
 
-Nếu chỉ nhìn mapping mà không xem SQL, dễ kết luận sai rằng cả ba đều phải join/tổ hợp mọi bảng trong hierarchy.
+Looking only at the mapping without inspecting SQL makes it easy to mistakenly assume all three must join/combine every table in the hierarchy.
 
-### Quan sát `EXPLAIN`
+### Inspecting `EXPLAIN`
 
-Với PostgreSQL trong môi trường thử nghiệm, lấy SQL **thật** từ log và chạy:
+With PostgreSQL in a test environment, take the **actual** SQL from logs and run:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT ...;
 ~~~
 
-`EXPLAIN ANALYZE` sẽ thực thi câu query để thu thống kê runtime; đối với `SELECT` thử nghiệm thông thường điều này phù hợp, nhưng không tùy ý chạy đối với DML production hoặc truy vấn nặng. Đọc các chỉ số như actual rows, loops, scan nodes, join nodes, sort spill và buffer hits. Với Hibernate prepared statements, cần dùng tham số/giá trị đại diện đúng dữ liệu workload khi phân tích plan.
+`EXPLAIN ANALYZE` executes the query to collect runtime statistics; this is fine for routine test `SELECT`s, but do not run it casually on production DML or heavy queries. Examine actual rows, loops, scan nodes, join nodes, sort spills, and buffer hits. For Hibernate prepared statements, use representative parameter values matching the workload when analyzing plans.
 
-## 20. Những nhầm lẫn phổ biến
+## 20. Common Misconceptions
 
-### 20.1. “`select p from Payment` chỉ trả về object Payment”
+### 20.1. “`select p from Payment` returns only Payment objects”
 
-Sai với mapped entity hierarchy: truy vấn từ root có tính đa hình, bao gồm subtype concrete. `Payment` có thể là abstract mà truy vấn vẫn hợp lệ.
+False for a mapped entity hierarchy: querying from the root is polymorphic and includes concrete subtypes. `Payment` can be abstract and the query remains valid.
 
-### 20.2. “Kế thừa Java thì Hibernate luôn tạo JOIN”
+### 20.2. “Java inheritance means Hibernate always generates JOINs”
 
-Chỉ có chiến lược JOINED mới dựa vào các bảng kế thừa chia sẻ PK/FK; SINGLE_TABLE có một bảng, còn TABLE_PER_CLASS thường dùng union khi truy vấn root. JOIN của association là một vấn đề riêng.
+Only the JOINED strategy relies on inheritance tables sharing PK/FK; SINGLE_TABLE uses one table, and TABLE_PER_CLASS typically uses unions on root queries. Association JOINs are a separate concern.
 
-### 20.3. “TABLE_PER_CLASS truy vấn root chỉ cần SELECT bảng cha”
+### 20.3. “TABLE_PER_CLASS root queries just SELECT the parent table”
 
-Với root abstract, không có bảng cha vật lý; dữ liệu ở các bảng concrete. Hibernate phải kết hợp các bảng này để truy vấn đa hình.
+With an abstract root, there is no physical parent table; data lives in concrete tables. Hibernate must combine those tables for polymorphic queries.
 
-### 20.4. “Chỉ cần `@MappedSuperclass` là query được superclass”
+### 20.4. “`@MappedSuperclass` alone lets you query the superclass”
 
-`@MappedSuperclass` không phải entity; JPQL chuẩn không cho root query theo tên class này. Muốn polymorphic JPQL từ root, root phải là `@Entity` với inheritance mapping phù hợp.
+`@MappedSuperclass` is not an entity; standard JPQL does not allow root queries by its class name. To run polymorphic JPQL from the root, the root must be an `@Entity` with an appropriate inheritance mapping.
 
-### 20.5. “`TYPE(p) = CardPayment` giống `p.paymentKind = 'CARD'`”
+### 20.5. “`TYPE(p) = CardPayment` is identical to `p.paymentKind = 'CARD'`”
 
-`TYPE` là khái niệm **entity type** trong JPA. Discriminator column là một cách triển khai trong SINGLE_TABLE, còn JOINED/TABLE_PER_CLASS có thể dùng cấu trúc khác. Không buộc domain model phải expose discriminator thành field nghiệp vụ chỉ để filter subtype.
+`TYPE` is a JPA **entity type** concept. A discriminator column is an implementation detail in SINGLE_TABLE, whereas JOINED/TABLE_PER_CLASS may use different structures. Do not force your domain model to expose the discriminator as a business field solely to filter subtypes.
 
-### 20.6. “Hễ JOINED là query nào cũng LEFT JOIN mọi subclass”
+### 20.6. “JOINED means every query LEFT JOINs all subclasses”
 
-Một query root trả full entities có thể cần nhiều join; projection chỉ lấy field root có thể chỉ đọc bảng root. Các bộ lọc type, association fetch và provider optimizations còn thay đổi plan.
+A root query returning full entities may need multiple joins; a projection selecting only root fields may read only the root table. Type filters, association fetches, and provider optimizations further alter the plan.
 
-### 20.7. “`TREAT` luôn gây một JOIN”
+### 20.7. “`TREAT` always causes a JOIN”
 
-Trong SINGLE_TABLE, field subtype nằm cùng bảng nên không cần inheritance join; trong JOINED, cần truy cập bảng chứa field; trong TABLE_PER_CLASS, nhánh cụ thể có thể được chọn. Chi phí đến từ mapping và kết quả query cần, không chỉ từ cú pháp `TREAT`.
+In SINGLE_TABLE, subtype fields sit in the same table so no inheritance join is needed; in JOINED, the field's table must be accessed; in TABLE_PER_CLASS, a specific branch may be selected. Cost comes from the mapping and required query output, not from the `TREAT` syntax alone.
 
-### 20.8. “Truy vấn root chậm thì đổi hết sang EAGER”
+### 20.8. “Root query is slow, so switch everything to EAGER”
 
-`FetchType.EAGER` điều khiển association fetch, không biến đổi chiến lược inheritance. EAGER tràn lan có thể làm phát sinh N+1 hoặc SQL nhiều JOIN khác. Để tối ưu query root, xét projection/subtype filters trước, sau đó fetch plan cho các association thực sự cần.
+`FetchType.EAGER` governs association fetching, not inheritance strategy. Blanket EAGER fetching can introduce N+1 queries or other multi-JOIN SQL. To optimize root queries, consider projections/subtype filters first, then fetch plans for genuinely needed associations.
 
-### 20.9. “Sắp xếp ID tăng là sắp xếp thời điểm thanh toán”
+### 20.9. “Sorting by ascending ID sorts by payment time”
 
-`SEQUENCE` và allocation/cache có thể cấp ID không theo thứ tự commit, nhiều transaction có thể hoàn thành ngược thứ tự. Nếu nghiệp vụ cần thời gian thanh toán, dùng field thời gian và chiến lược tie-break phù hợp.
+`SEQUENCE` and allocation/caching can issue IDs out of commit order, and concurrent transactions can finish out of order. If business logic requires payment time, use a timestamp field and an appropriate tie-breaker strategy.
 
-### 20.10. “JOINED không có discriminator nên DB tự biết subtype”
+### 20.10. “JOINED has no discriminator, so the DB automatically knows the subtype”
 
-Database chỉ thấy các bảng và khóa. ORM diễn giải row ở bảng subtype hoặc discriminator metadata để chọn Java class. Nếu dữ liệu được chèn trực tiếp không tuân thủ invariant một concrete subtype mỗi root, Hibernate có thể gặp trạng thái không hợp lệ. Cần quản lý schema và migration.
+The database sees only tables and keys. The ORM interprets rows in subtype tables or discriminator metadata to pick the Java class. If data is inserted directly without upholding the invariant of one concrete subtype per root, Hibernate can encounter invalid state. Manage schemas and migrations properly.
 
-## 21. Thực hành: cùng một HQL, quan sát ba chiến lược
+## 21. Practice: Same HQL, Observing Three Strategies
 
-Hãy dựng ba cấu hình **riêng biệt** cho cùng hierarchy `Payment`; mỗi lần chỉ bật một mapping `@Inheritance` và schema tương ứng. Không tạo ba entity root trùng tên `Payment` trong cùng persistence unit rồi mong Hibernate hiểu chúng là một hierarchy.
+Set up three **separate** configurations for the same `Payment` hierarchy; enable only one `@Inheritance` mapping and matching schema at a time. Do not put three root entities all named `Payment` in the same persistence unit expecting Hibernate to treat them as one hierarchy.
 
-### Thí nghiệm A — Truy vấn root
+### Experiment A — Root Query
 
 ~~~java
 List<Payment> rows = entityManager.createQuery(
@@ -1289,17 +1289,17 @@ List<Payment> rows = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Dự đoán hình dạng:
+Predicted SQL shape:
 
-| Strategy | Dự đoán SQL chính |
+| Strategy | Main SQL Prediction |
 |---|---|
 | SINGLE_TABLE | `SELECT FROM payment`. |
-| JOINED | `SELECT FROM payment` và các `LEFT JOIN` subtype cần thiết. |
-| TABLE_PER_CLASS | `UNION ALL` các concrete subtype tables. |
+| JOINED | `SELECT FROM payment` and required subtype `LEFT JOIN`s. |
+| TABLE_PER_CLASS | `UNION ALL` of concrete subtype tables. |
 
-Quan sát số rows và concrete entity classes; các kết quả nghiệp vụ phải biểu diễn cùng một tập payment đã tạo.
+Observe row counts and concrete entity classes; business results must represent the same set of created payments.
 
-### Thí nghiệm B — Truy vấn CardPayment
+### Experiment B — Querying CardPayment
 
 ~~~java
 List<CardPayment> rows = entityManager.createQuery(
@@ -1308,13 +1308,13 @@ List<CardPayment> rows = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Kỳ vọng thường thấy:
+Typical expectations:
 
-- SINGLE_TABLE: một bảng payment + filter discriminator CARD.
+- SINGLE_TABLE: one `payment` table + CARD discriminator filter.
 - JOINED: `card_payment JOIN payment`.
-- TABLE_PER_CLASS: `card_payment` độc lập.
+- TABLE_PER_CLASS: standalone `card_payment`.
 
-### Thí nghiệm C — Projection chỉ lấy amount
+### Experiment C — Projection Selecting Only amount
 
 ~~~java
 List<BigDecimal> amounts = entityManager.createQuery(
@@ -1323,9 +1323,9 @@ List<BigDecimal> amounts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-So sánh các bảng ORM thực sự đọc. Đặc biệt, trong JOINED có thể không cần join bảng con; trong TABLE_PER_CLASS vẫn cần kết hợp nhiều bảng concrete.
+Compare which tables the ORM actually reads. Notably, JOINED may avoid joining child tables; TABLE_PER_CLASS still needs to combine multiple concrete tables.
 
-### Thí nghiệm D — `TYPE` và `TREAT`
+### Experiment D — `TYPE` and `TREAT`
 
 ~~~java
 List<Payment> cards = entityManager.createQuery(
@@ -1340,9 +1340,9 @@ List<Payment> cards = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Xem Hibernate lọc discriminator, thêm join subtype hay giới hạn union branch. Xác minh không có bank/cash payment trong kết quả.
+Observe whether Hibernate filters by discriminator, adds subtype joins, or prunes union branches. Verify no bank/cash payments appear in the result.
 
-### Thí nghiệm E — COUNT và phân trang
+### Experiment E — COUNT and Pagination
 
 ~~~java
 Long total = entityManager.createQuery(
@@ -1358,45 +1358,45 @@ List<Payment> page = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Đọc số bảng, cấu trúc COUNT, JOIN/UNION và sort/limit. Tăng lượng dữ liệu để execution plan có ý nghĩa, nhưng không đánh giá hiệu năng từ một lần chạy trên bộ dữ liệu quá nhỏ.
+Inspect table count, COUNT structure, JOIN/UNIONs, and sort/limit. Increase data volume so execution plans are meaningful, rather than evaluating performance from one run on a tiny dataset.
 
-### Thí nghiệm F — Đọc SQL từ association
+### Experiment F — Inspecting SQL from an Association
 
-Thêm entity có `@ManyToOne Payment payment` trong môi trường mapping phù hợp và query join tới payment. Với SINGLE_TABLE/JOINED, thử xem join association có làm thêm inheritance join không. Với TABLE_PER_CLASS, phân tích ràng buộc FK có thể định nghĩa ở DB trước khi thiết kế association đến abstract root.
+Add an entity with `@ManyToOne Payment payment` in a suitable mapping setup and run a query joining to payment. With SINGLE_TABLE/JOINED, see whether joining the association triggers extra inheritance joins. With TABLE_PER_CLASS, analyze what FK constraints can be defined in the DB before designing associations to an abstract root.
 
-## 22. Quy tắc lựa chọn theo loại truy vấn
+## 22. Selection Rules by Query Type
 
-Trước khi chọn inheritance strategy, hãy trả lời:
+Before choosing an inheritance strategy, answer:
 
-1. **Có thường xuyên query từ root `Payment` không?** Nếu có, một bảng SINGLE_TABLE thường đơn giản; JOINED và TABLE_PER_CLASS cần được đo ở mức root query.
-2. **Có thường chỉ query một subtype cụ thể không?** TABLE_PER_CLASS có thể dùng một bảng; JOINED dùng join root + subtype; SINGLE_TABLE dùng discriminator filter.
-3. **Field chung và field subtype chênh lệch bao nhiêu?** Bảng SINGLE_TABLE có thể rộng; JOINED giữ cột đặc thù riêng; TABLE_PER_CLASS lặp lại các cột chung.
-4. **Có nhiều entity khác tham chiếu `Payment` không?** SINGLE_TABLE/JOINED có root table thuận tiện làm đích FK; TABLE_PER_CLASS cần cân nhắc kỹ thiết kế toàn vẹn dữ liệu.
-5. **Có cần ràng buộc `NOT NULL` đặc thù mỗi subtype không?** JOINED/TABLE_PER_CLASS thuận lợi cho constraint trên bảng con; SINGLE_TABLE có thể cần `CHECK` theo discriminator.
-6. **Có pagination, COUNT hoặc reporting thường xuyên trên mọi loại không?** Đánh giá rõ chi phí JOIN/UNION, sorting và aggregation.
-7. **Subtype thường xuyên được thêm mới không?** SINGLE_TABLE thêm discriminator/cột; JOINED thêm bảng và có thể thêm join; TABLE_PER_CLASS thêm bảng/union branch.
+1. **Are queries from the root `Payment` frequent?** If so, single-table SINGLE_TABLE is often simpler; JOINED and TABLE_PER_CLASS should be measured at the root query level.
+2. **Are queries usually targeting only one specific subtype?** TABLE_PER_CLASS can use a single table; JOINED joins root + subtype; SINGLE_TABLE uses a discriminator filter.
+3. **How much do shared fields and subtype fields differ?** SINGLE_TABLE tables can grow wide; JOINED keeps specific columns separate; TABLE_PER_CLASS duplicates shared columns.
+4. **Do many other entities reference `Payment`?** SINGLE_TABLE/JOINED offer a root table convenient as an FK target; TABLE_PER_CLASS requires careful data integrity design.
+5. **Are subtype-specific `NOT NULL` constraints needed?** JOINED/TABLE_PER_CLASS favor child-table constraints; SINGLE_TABLE may require discriminator-based `CHECK`s.
+6. **Is pagination, COUNT, or reporting across all types frequent?** Evaluate JOIN/UNION, sorting, and aggregation costs carefully.
+7. **Are new subtypes added frequently?** SINGLE_TABLE adds discriminators/columns; JOINED adds tables and potentially joins; TABLE_PER_CLASS adds tables/union branches.
 
-### Mô hình ghi nhớ
+### Mental Model Summary
 
 ~~~text
 SELECT p FROM Payment p
           |
           +-- SINGLE_TABLE ----> payment
-          |                       (một bảng + discriminator)
+          |                       (one table + discriminator)
           |
           +-- JOINED ----------> payment
           |                          |
           |                          +-- LEFT JOIN card_payment
           |                          +-- LEFT JOIN bank_payment
           |                          +-- LEFT JOIN cash_payment
-          |                       (chỉ các joins cần để dựng kết quả)
+          |                       (only joins needed to build result)
           |
           +-- TABLE_PER_CLASS -> card_payment
                                       UNION ALL
                                   bank_payment
                                       UNION ALL
                                   cash_payment
-                                  (mỗi concrete table có cột chung)
+                                  (each concrete table holds shared columns)
 ~~~
 
-**Truy vấn đa hình** là lời hứa ở cấp ORM rằng query root có thể trả về các subtype cụ thể. **Chiến lược kế thừa** quyết định dữ liệu nằm ở đâu, nên nó cũng quyết định SQL cần một bảng, các JOIN theo PK/FK, hay UNION của nhiều bảng. **Hình dạng kết quả** (entity, projection, subtype, type-filtered query) quyết định Hibernate có phải truy cập đủ mọi bảng để dựng concrete objects hay không. Khi đọc log SQL, hiểu rõ hai lớp quyết định đó sẽ giúp chẩn đoán hiệu năng và chọn mô hình kế thừa phù hợp thay vì suy đoán từ annotation.
+**A polymorphic query** is an ORM-level promise that querying a root can return concrete subtypes. **The inheritance strategy** decides where data lives, so it also decides whether SQL needs one table, PK/FK JOINs, or a UNION across multiple tables. **The result shape** (entity, projection, subtype, type-filtered query) decides whether Hibernate must access all tables to construct concrete objects. When reading SQL logs, understanding both layers of decisions helps diagnose performance and select a fitting inheritance model instead of guessing from annotations.

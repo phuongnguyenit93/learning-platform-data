@@ -1,237 +1,237 @@
-# Kiểm tra độ trễ đuôi và tài nguyên dự phòng khi tải tăng
+# Testing Tail Latency and Resource Headroom Under Increasing Load
 
-## 1. Vì sao độ trễ đuôi quyết định chất lượng pipeline?
+## 1. Why does tail latency define pipeline quality?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc engine xử lý batch, streaming và phân tán. Cùng một pipeline có thể xử lý hầu hết bản ghi trong vài mili-giây nhưng một tỷ lệ nhỏ phải chờ hàng đợi, khóa, truy vấn dữ liệu hoặc checkpoint lâu hơn nhiều. Đó là **độ trễ đuôi** (*tail latency*).
+In the **DATA_PROCESSING** module, a pipeline may read data, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or batch, streaming, and distributed engines. The same pipeline may process most records in a few milliseconds while a small fraction waits far longer on queues, locks, database lookups, or checkpoints. That is **tail latency**.
 
-Nếu chỉ đo thời gian trung bình hoặc throughput, các bản ghi chậm có thể bị che khuất. Ví dụ, một dịch vụ tính báo cáo tồn kho xử lý 99% yêu cầu trong 100 ms nhưng 1% phải chờ 4 giây. Người dùng hoặc hệ thống downstream nhận những kết quả muộn vẫn gặp sự cố dù “trung bình nhanh”.
+Measuring only average duration or throughput masks slow records. For instance, an inventory-reporting service processes 99% of requests in 100 ms while 1% wait 4 seconds. Downstream consumers receiving those delayed results still suffer incidents despite a "fast average."
 
-Khi lưu lượng tăng, nhu cầu tài nguyên có thể tiến gần giới hạn: thread pool đầy, queue dài, bộ nhớ tăng, GC kéo dài, database hết connection hoặc broker có partition nóng. Vì vậy cần kiểm tra đồng thời:
+As traffic climbs, resource demand nears limits: thread pools fill, queues lengthen, memory grows, GC pauses stretch, database connections exhaust, or broker partitions turn hot. You must therefore test simultaneously:
 
-- **Độ trễ đuôi:** p95, p99 và p99.9 của khoảng thời gian từ sự kiện hoặc yêu cầu đầu vào đến khi kết quả sẵn dùng.
-- **Tài nguyên dự phòng (*headroom*):** mức năng lực còn có thể phục vụ khi lưu lượng tăng, tài nguyên suy giảm hoặc một node mất kết nối.
-- **Độ đúng và khả năng phục hồi:** không mất/trùng bản ghi ngoài hợp đồng, không sai tổng hợp, không bỏ qua late event, không vượt giới hạn retry hay checkpoint.
-- **Điểm gãy:** mức tải và điều kiện mà hệ thống bắt đầu không đáp ứng SLO, backlog không phục hồi hoặc lỗi tăng nhanh.
+- **Tail latency:** p95, p99, and p99.9 of the interval from input event/request until usable results appear.
+- **Resource headroom (*headroom*):** remaining serving capacity under traffic growth, degraded resources, or node loss.
+- **Correctness and resilience:** no out-of-contract drops or duplicates, accurate aggregations, proper late-event handling, and staying within retry/checkpoint bounds.
+- **Breaking point:** the load and conditions where the system stops meeting SLOs, backlogs fail to recover, or errors spike.
 
-Mục tiêu bài học là thiết kế phép thử có thể lặp lại, tìm được nút thắt thực sự và đưa ra quyết định triển khai có bằng chứng.
+The objective of this lesson is to design repeatable load tests, pinpoint real bottlenecks, and make evidence-backed deployment decisions.
 
-## 2. Định nghĩa độ trễ trước khi đặt ngưỡng
+## 2. Defining latency before setting thresholds
 
-Một pipeline có nhiều đồng hồ và nhiều thời điểm kết thúc. Hãy xác định rõ ranh giới đo:
+A pipeline involves multiple clocks and endpoints. Define measurement boundaries clearly:
 
 ```mermaid
 flowchart LR
-    A["Producer phát sự kiện"] --> B["Input queue"]
-    B --> C["Đọc / Normalize / Filter"]
+    A["Producer emits event"] --> B["Input queue"]
+    B --> C["Read / Normalize / Filter"]
     C --> D["Transform / Join"]
     D --> E["Group / Aggregate"]
     E --> F["Output queue / Sink"]
-    F --> G["Commit / Kết quả khả dụng"]
+    F --> G["Commit / Visible result"]
 ```
 
-| Chỉ số | Bắt đầu | Kết thúc | Ý nghĩa |
+| Metric | Start | End | Meaning |
 | --- | --- | --- | --- |
-| **Source-to-visible** | Sự kiện được phát sinh ở nguồn | Kết quả đã commit và được downstream sử dụng | Độ trễ đầu cuối theo trải nghiệm nghiệp vụ; có thể bao gồm chờ nguồn và broker. |
-| **Ingest-to-commit** | Pipeline nhận một bản ghi | Sink xác nhận commit theo hợp đồng | Độ trễ vận hành của pipeline; vẫn gồm queue và retry bên trong. |
-| **Queue wait** | Bản ghi được enqueue | Worker lấy bản ghi để xử lý | Phản ánh backlog/điều tiết tải. |
-| **Stage service time** | Worker bắt đầu một công đoạn | Công đoạn hoàn thành | Chi phí tính toán, I/O và chờ nội bộ của công đoạn đó. |
-| **Batch job duration** | Job thực sự bắt đầu | Toàn bộ kết quả đã hoàn thành/commit | Phù hợp với batch; không phản ánh thời gian chờ lịch chạy nếu không đo riêng. |
-| **Window finalization latency** | Mốc dữ liệu theo quy định của cửa sổ | Kết quả cuối đã chốt và khả dụng | Quan trọng với streaming event-time và watermark. |
+| **Source-to-visible** | Event emitted at source | Result committed and usable downstream | End-to-end latency from business perspective; may include source/broker waits. |
+| **Ingest-to-commit** | Pipeline receives record | Sink confirms commit per contract | Operational pipeline latency; still includes internal queues and retries. |
+| **Queue wait** | Record enqueued | Worker pulls record to process | Reflects backlog/throttling. |
+| **Stage service time** | Worker starts a stage | Stage completes | Compute, I/O, and internal wait cost of that stage. |
+| **Batch job duration** | Job actually starts | All outputs complete/commit | Fits batch runs; excludes scheduler queue wait unless measured separately. |
+| **Window finalization latency** | Window reference timestamp per rules | Final result finalized and available | Critical for event-time streaming and watermarks. |
 
-Ví dụ: một sự kiện có 20 ms thực thi Java nhưng phải chờ 500 ms trong queue, đợi 200 ms khi ghi sink. Nếu ranh giới từ enqueue đến sink commit thì độ trễ khoảng 720 ms, chưa tính phần overhead khác. Việc giảm công đoạn Java từ 20 ms xuống 10 ms không thể tự giải quyết chờ 700 ms.
+Example: an event spends 20 ms in Java execution yet waits 500 ms in a queue and 200 ms writing to the sink. Over an enqueue-to-sink-commit boundary, latency is roughly 720 ms before other overheads. Shaving the Java stage from 20 ms to 10 ms will not fix 700 ms of waiting.
 
-Các phép đo **trong cùng JVM** nên dùng hiệu của `System.nanoTime()`. Khi tính source-to-visible trên nhiều process hoặc host, dùng timestamp thời gian thực đã xác định nguồn và đánh giá clock skew; không lấy hiệu hai giá trị `System.nanoTime()` từ các máy khác nhau. `eventTime` của bản ghi backfill có thể rất cũ và không đồng nghĩa với thời gian chương trình thực thi.
+Measurements **within the same JVM** should subtract `System.nanoTime()` values. For source-to-visible across processes or hosts, use wall-clock timestamps with documented provenance and evaluate clock skew; never subtract `System.nanoTime()` values across different machines. A backfilled record's `eventTime` may be very old and must not be confused with execution duration.
 
-Với bản ghi bị lọc hợp lệ, không có output để commit; cần định nghĩa một outcome “đã xử lý và bị loại theo quy tắc”, với mốc kết thúc thích hợp. Với bản ghi lỗi, timeout hoặc bị từ chối vì quá tải, phải ghi nhận số lượng và kết quả riêng. Không được chỉ tính latency của những trường hợp thành công rồi bỏ qua bản ghi chậm đã thất bại.
+Validly filtered records have no output to commit; define a "processed and dropped by rule" outcome with an appropriate end timestamp. Record counts and outcomes for errored, timed-out, or overload-rejected records separately. Never compute latency strictly on successes while ignoring slow failed requests.
 
-## 3. Hiểu p50, p95, p99, p99.9 và histogram
+## 3. Understanding p50, p95, p99, p99.9, and histograms
 
-Percentile biểu diễn vị trí trong **phân bố các quan sát**, không phải đặc điểm của một bản ghi tiêu biểu. Theo cách tính *nearest-rank*, sau khi sắp xếp `n` mẫu từ thấp đến cao, p99 lấy phần tử ở vị trí `ceil(0,99 × n)` (đếm từ 1).
+Percentiles describe a position within an **observed distribution**, not a property of a typical individual record. Under the *nearest-rank* method, after sorting `n` samples ascending, p99 takes the item at position `ceil(0.99 × n)` (1-indexed).
 
-| Thống kê | Đọc kết quả | Điều dễ hiểu sai |
+| Statistic | Interpretation | Common misinterpretation |
 | --- | --- | --- |
-| **Trung bình** | Tổng thời gian / số mẫu | Có thể che khuất đuôi dài hoặc bị chi phối bởi một ít giá trị cực lớn. |
-| **p50** | 50% mẫu không vượt ngưỡng đó | Không thể đại diện cho bản ghi chịu queue lâu. |
-| **p95** | 95% mẫu không vượt ngưỡng đó | Có thể bỏ sót nhóm 5% chậm nhất. |
-| **p99** | 99% mẫu không vượt ngưỡng đó | Cần đủ mẫu; 1% còn lại vẫn có thể cực chậm. |
-| **p99.9** | 99,9% mẫu không vượt ngưỡng đó | Cần nhiều mẫu hơn, dễ bị nhiễu nếu cửa sổ ngắn. |
-| **Max** | Quan sát lớn nhất | Hữu ích điều tra outlier, nhưng một lần lỗi đơn lẻ có thể làm biến động mạnh. |
+| **Mean** | Total duration / sample count | Can mask long tails or be skewed by a few extreme values. |
+| **p50** | 50% of samples do not exceed this value | Does not represent records stuck in long queues. |
+| **p95** | 95% of samples do not exceed this value | Can miss the slowest 5%. |
+| **p99** | 99% of samples do not exceed this value | Requires enough samples; the top 1% can still be severely slow. |
+| **p99.9** | 99.9% of samples do not exceed this value | Requires far more samples; noisy on short windows. |
+| **Max** | Largest observation | Helpful for outlier forensics, yet a single glitch swings it wildly. |
 
-Nếu có 10.000 kết quả, khoảng 100 quan sát nằm ở phần đuôi phía trên p99 theo cách diễn giải đơn giản. Không có nghĩa tất cả 100 quan sát ấy đều đúng bằng p99, cũng không có nghĩa mỗi khoảng 100 request đều có đúng một request chậm.
+With 10,000 results, roughly 100 observations sit in the tail above p99 under simple interpretation. That does not mean all 100 equal p99, nor that every 100-request window contains exactly one slow request.
 
-Giả sử 9.900 bản ghi mất 20 ms và 100 bản ghi mất 2.000 ms. Với nearest-rank, p99 là 20 ms nhưng p99.9 là 2.000 ms. Khi chỉ đọc p99, nhóm 1% chậm có thể vẫn không được nhìn thấy. Hãy dùng histogram để thấy phần đuôi và luôn báo số lượng mẫu, khoảng thời gian lấy mẫu, outcome, đơn vị đo cùng cách tính quantile.
+Suppose 9,900 records take 20 ms and 100 records take 2,000 ms. Under nearest-rank, p99 is 20 ms while p99.9 jumps to 2,000 ms. Looking only at p99 can miss that slow 1% slice entirely. Use histograms to inspect the tail, and always report sample count, sampling window, outcomes, units, and quantile definition.
 
-**Không cộng p99 của các stage** rồi coi là p99 toàn luồng. Các stage có thể chậm trên những bản ghi khác nhau, chạy song song hoặc chờ lẫn nhau. Cần ghi nhận E2E ở đúng ranh giới và tính percentile trực tiếp từ tập mẫu E2E.
+**Do not sum per-stage p99s** and treat the sum as pipeline p99. Different stages can stall on different records, run in parallel, or overlap waits. Measure E2E at the exact boundary and compute percentiles directly on E2E samples.
 
-Không tính p99 chung bằng trung bình các p99 theo node/partition. Nếu một worker nhận 100.000 record và worker khác nhận 10 record, trung bình hai p99 làm sai trọng số. Muốn tổng hợp, dùng histogram tương thích được gộp đúng cách hoặc tính từ những quan sát có ranh giới và đơn vị giống nhau.
+Do not compute system-wide p99 by averaging per-node or per-partition p99s. If one worker handles 100,000 records and another handles 10, averaging their p99s weights them wrongly. Aggregate via compatible mergeable histograms or combine raw observations sharing identical boundaries and units.
 
-## 4. Độ trễ đuôi tăng khi hệ thống gần bão hòa
+## 4. Tail latency climbs as systems approach saturation
 
-Trong tải thấp, worker nhận việc gần như ngay lập tức. Khi tốc độ đến tiến sát tốc độ xử lý, những đợt dồn tải nhỏ có thể gây queue dài; queue lại làm tăng thời gian đáp ứng ngay cả khi thời gian xử lý từng record gần như không đổi.
+Under light load, workers pick up tasks almost immediately. As arrival rate nears processing capacity, minor arrival bursts build queues; queues inflate response times even when per-record service time barely changes.
 
-Mô hình hàng đợi M/M/1 đơn giản, với tốc độ xử lý trung bình `μ` và tốc độ đến `λ < μ`, có **thời gian trung bình trong hệ thống** là:
+A simple M/M/1 queueing model, with mean service rate `μ` and arrival rate `λ < μ`, has **mean time in system**:
 
 ```text
 W = 1 / (μ - λ)
 ```
 
-Ví dụ giả định một server có `μ = 1.000 yêu cầu/giây`:
+Hypothetical example of a server with `μ = 1,000 requests/second`:
 
-| Tốc độ đến | Mức sử dụng trung bình | W trung bình theo mô hình M/M/1 |
+| Arrival rate | Average utilization | Mean W under M/M/1 model |
 | --- | ---: | ---: |
-| 600/s | 60% | 2,5 ms |
+| 600/s | 60% | 2.5 ms |
 | 900/s | 90% | 10 ms |
 | 950/s | 95% | 20 ms |
 | 990/s | 99% | 100 ms |
 
-Bảng minh họa **sự tăng phi tuyến của độ trễ trung bình**, không đưa ra công thức chính xác cho p99 của pipeline thực. M/M/1 giả định arrivals Poisson, thời gian phục vụ phân bố mũ, một server và điều kiện ổn định. Batch, streaming, thread pool, nhiều partition, dữ liệu lệch khóa, autoscaling và retry có đặc điểm khác. Dùng mô hình để hiểu tại sao cần headroom, rồi đo thực tế trên workload phù hợp.
+This table illustrates **nonlinear latency growth**, not an exact formula for a real pipeline's p99. M/M/1 assumes Poisson arrivals, exponential service times, a single server, and steady state. Batch, streaming, thread pools, partitioned workloads, skewed keys, autoscaling, and retries behave differently. Use the model to grasp why headroom matters, then measure on representative workloads.
 
-Tác động tới đuôi còn mạnh hơn khi có:
+Tail amplification worsens with:
 
-- GC pause và cấp phát bộ nhớ bất thường do `groupingBy` tạo map lớn hoặc join sinh nhiều đối tượng.
-- Partition/skew: một khóa quá nóng khiến một worker bị nghẽn dù CPU trung bình toàn cụm thấp.
-- Truy vấn database có p99 cao khi pool connection đầy, mất cache hoặc chờ lock.
-- Checkpoint/state backend chậm; spill, shuffle hoặc network nhiều biến động.
-- Retry đồng thời sau lỗi downstream làm tăng tải thứ cấp (*retry storm*).
-- Fan-out: một request phải đợi nhiều nhánh, nên chỉ cần một nhánh chậm cũng kéo dài E2E.
+- GC pauses and allocation spikes when `groupingBy` builds huge maps or joins allocate heavily.
+- Partition/key skew: a hot key chokes one worker while cluster average CPU stays low.
+- Database queries hitting p99 spikes from full connection pools, cache misses, or lock waits.
+- Slow checkpoints/state backends; variable disk spills, shuffles, or network jitter.
+- Simultaneous retries after downstream errors amplifying load (*retry storms*).
+- Fan-out: a request waiting on multiple branches stalls if even one branch lags.
 
-Ví dụ, nếu một kết quả phải đợi **10 RPC độc lập** và mỗi RPC có xác suất 99% hoàn thành trước ngưỡng riêng của nó, xác suất cả 10 RPC cùng hoàn thành trước ngưỡng ấy là `0,99^10 ≈ 90,4%`. Trong tình huống giả định này khoảng 9,6% yêu cầu có ít nhất một nhánh vượt ngưỡng, cho thấy rủi ro của fan-out. Thực tế các RPC không luôn độc lập, nên cần đo critical path bằng distributed tracing.
+For instance, if one output awaits **10 independent RPCs** and each completes within its threshold 99% of the time, the probability all 10 finish within threshold is `0.99^10 ≈ 90.4%`. Under those assumptions, roughly 9.6% of requests see at least one lagging branch, illustrating fan-out tail risk. In practice RPCs are not always independent, so measure the critical path with distributed tracing.
 
-## 5. Tài nguyên dự phòng là gì và tính thế nào?
+## 5. What is resource headroom and how is it calculated?
 
-**Capacity** cần được đo theo tốc độ xử lý **bền vững khi còn đáp ứng điều kiện đúng dữ liệu và SLO**, không chỉ lấy số record/s tối đa đo được trước khi crash.
+**Capacity** must be measured as the **sustainable rate at which data correctness and SLOs still hold**, not peak records/s observed right before crashing.
 
-Với cùng một đơn vị tải:
+Using matching load units:
 
 ```text
-C = thông lượng hệ thống có thể duy trì ở mức chất lượng yêu cầu
-λ = tốc độ đến dự kiến trong giai đoạn cần bảo vệ
+C = throughput the system can sustain at required quality levels
+λ = expected arrival rate during the period to protect
 
 Utilization ρ = λ / C
-Headroom theo phần công suất = (C - λ) / C = 1 - ρ
-Tỷ lệ tăng tải có thể chịu so với tải hiện tại = (C - λ) / λ
+Capacity-based headroom = (C - λ) / C = 1 - ρ
+Relative load growth margin above current load = (C - λ) / λ
 ```
 
-Hai tỷ lệ cuối có mẫu số khác nhau. Ví dụ, pipeline được kiểm chứng bền vững ở 30.000 record/s và dự báo đỉnh 18.000 record/s:
+Notice the last two ratios have different denominators. For example, a pipeline verified sustainable at 30,000 records/s faces a forecasted peak of 18,000 records/s:
 
-- Sử dụng công suất: 18.000 / 30.000 = **60%**.
-- Headroom theo công suất: 12.000 / 30.000 = **40%**.
-- Dư địa tăng so với tải đỉnh hiện tại: 12.000 / 18.000 ≈ **66,7%**.
+- Capacity utilization: 18,000 / 30,000 = **60%**.
+- Capacity-based headroom: 12,000 / 30,000 = **40%**.
+- Growth margin above current peak: 12,000 / 18,000 ≈ **66.7%**.
 
-Các con số giả định chỉ đúng nếu profile bản ghi, tỷ lệ join, partitioning, phiên bản runtime và giới hạn downstream tương đương phép thử. Không thể tuyên bố headroom toàn hệ thống là 40% khi database, broker hoặc mạng đã bão hòa trước.
+These figures hold only if record profiles, join ratios, partitioning, runtime versions, and downstream limits match the benchmark. You cannot claim 40% system headroom if the database, broker, or network saturates first.
 
-### Dùng mục tiêu utilization để lập kế hoạch
+### Using utilization targets for capacity planning
 
-Nếu dự báo tải đỉnh `λ_peak = 18.000 record/s` và muốn vận hành tối đa 70% công suất đã kiểm chứng:
+If forecasted peak is `λ_peak = 18,000 records/s` and you target at most 70% of verified capacity:
 
 ```text
-C_required = λ_peak / 0,70
-           ≈ 25.715 record/s
+C_required = λ_peak / 0.70
+           ≈ 25,715 records/s
 ```
 
-Đó là **ước lượng sơ bộ** để chọn cấu hình thử tải; không phải chứng minh đủ capacity. Còn phải thử burst, skew, thời gian scale, mất node, retry và hiệu quả thực tế của hệ thống phụ thuộc.
+This is a **preliminary sizing estimate** for load-test planning, not proof of sufficient capacity. You still must test bursts, skew, scaling lag, node loss, retries, and dependency limits.
 
-Một quy tắc thực hành: tính headroom dựa trên **nút thắt hữu hiệu**, không dựa riêng tổng CPU. Nếu throughput tối đa của CPU là 40.000 record/s nhưng sink database chỉ commit bền vững được 22.000 record/s, capacity E2E chịu tác động của sink, trừ khi pipeline có một kiến trúc đệm hoặc phương án ghi khác được kiểm chứng.
+A practical rule: calculate headroom against the **effective bottleneck**, not aggregate CPU alone. If CPU tops out at 40,000 records/s while the sink database durably commits only 22,000 records/s, E2E capacity is bound by the sink unless a verified buffering or alternative write strategy exists.
 
-## 6. Headroom cần được kiểm tra ở từng loại tài nguyên
+## 6. Headroom must be checked per resource type
 
-| Tài nguyên | Metric và giới hạn cần thu thập | Khi đuôi latency xấu |
+| Resource | Metrics and limits to collect | When tail latency degrades |
 | --- | --- | --- |
-| **CPU** | Sử dụng theo node/worker, throttling, runnable queue, CPU quota | Worker thiếu thời gian CPU, JIT/serialization/aggregation chậm; quota container gây throttling. |
-| **Heap và GC** | Used heap, allocation rate, GC pause, live set, old gen | Stop-the-world, cấp phát map/list lớn, tần suất GC tăng. |
-| **Off-heap/native** | Direct buffer, native memory, RSS, mmap, giới hạn pod | OOMKilled dù heap còn chỗ; tăng spill hoặc I/O. |
-| **Thread/executor** | Active threads, queue length, rejection, task waiting | Queue đầy, starvation, blocking I/O chiếm worker. |
-| **Connection pool** | Active/idle/pending, acquire latency, timeout | Join/JDBC chờ connection, p99 DB tăng. |
-| **Broker/partition** | Consumer lag theo partition, throughput, rebalance, throttling | Một số partition lùi xa, toàn hệ thống mất cân bằng. |
-| **State/checkpoint** | State size, checkpoint duration/failure, restore time | Chậm khi snapshot state, không bắt kịp sau restart. |
-| **Disk/shuffle/network** | IOPS, bytes/s, p99 I/O, packet loss, spill, bandwidth | Join/sort/shuffle hoặc sink trở thành đường găng. |
-| **Dịch vụ downstream** | Số request đồng thời, 429/5xx, p99, quota | Retry làm hệ thống tắc nghẽn lan truyền. |
+| **CPU** | Per-node/worker usage, throttling, runnable queue, CPU quota | Workers starve for CPU; JIT/serialization/aggregation slow; container quota throttles. |
+| **Heap and GC** | Used heap, allocation rate, GC pauses, live set, old gen | Stop-the-world pauses, huge map/list allocations, rising GC frequency. |
+| **Off-heap/native** | Direct buffers, native memory, RSS, mmap, pod limits | OOMKilled despite spare heap; increased spills or I/O. |
+| **Threads/executors** | Active threads, queue length, rejections, task wait | Full queues, starvation, blocking I/O pinning workers. |
+| **Connection pools** | Active/idle/pending, acquire latency, timeouts | Joins/JDBC block on connections; DB p99 climbs. |
+| **Brokers/partitions** | Per-partition consumer lag, throughput, rebalances, throttling | Certain partitions fall behind, unbalancing the system. |
+| **State/checkpoints** | State size, checkpoint duration/failures, restore time | Slow snapshots; unable to catch up after restarts. |
+| **Disk/shuffle/network** | IOPS, bytes/s, I/O p99, packet loss, spills, bandwidth | Join/sort/shuffle or sink becomes the critical path. |
+| **Downstream services** | Concurrent requests, 429/5xx, p99, quotas | Retries cascade into spreading congestion. |
 
-Tài nguyên dự phòng thực tế là một **vector các giới hạn**, không phải một số phần trăm duy nhất. Ví dụ CPU còn 50% nhưng connection pool đã dùng 98%, thì tăng thread có thể làm latency xấu hơn. Ngược lại, CPU trung bình 45% không bảo đảm mỗi partition đều có headroom, vì một partition nóng có thể đã chạy gần 100% công suất worker tương ứng.
+Real resource headroom is a **vector of limits**, not one percentage. If CPU sits at 50% while the connection pool is 98% busy, adding threads will likely worsen latency. Similarly, 45% average CPU does not guarantee every partition has headroom, as one hot partition may sit near 100% of its worker's capacity.
 
-Đặt giới hạn heap phải tính cả native memory và headroom của JVM/container. Tăng heap có thể giảm một dạng GC nhưng cũng có thể tăng độ dài pause trong cấu hình khác; cần đo và đánh giá bằng dữ liệu thực, không chỉ tăng kích thước bộ nhớ theo cảm tính.
+Heap limits must leave room for native memory and JVM/container overhead. Growing heap may curb one GC pattern while lengthening pauses in another configuration; measure empirically rather than sizing memory by intuition.
 
-## 7. Dự phòng khi mất node: nguyên tắc N-1
+## 7. Headroom for node loss: the N-1 rule
 
-Tài nguyên dự phòng phải đủ để chịu tình huống suy giảm mà sản phẩm yêu cầu, chẳng hạn **mất một worker**, node restart hoặc một availability zone bị lỗi.
+Headroom must absorb required failure scenarios, such as **losing one worker**, node restarts, or an availability zone outage.
 
-Giả sử có ba node cùng năng lực, tải được phân bổ đều và mỗi node đang chạy ở mức 60% công suất. Nếu một node mất và cùng tổng tải phải chia cho hai node còn lại:
+Suppose three identical nodes share load evenly, each running at 60% capacity. If one node fails and the remaining two absorb the full load:
 
 ```text
-Utilization còn lại = (3 × 60%) / 2 = 90%
+Remaining utilization = (3 × 60%) / 2 = 90%
 ```
 
-Nếu hệ thống muốn giữ dưới 75% khi mất một node, mỗi node ban đầu chỉ nên ở mức tối đa:
+To stay under 75% utilization during an N-1 failure, each node's baseline utilization should be at most:
 
 ```text
 3 × u / 2 ≤ 75%
 u ≤ 50%
 ```
 
-Đây là phép tính **giả định chia tải tuyến tính và cân bằng hoàn hảo**. Thực tế phải test partition remapping, state restore, consumer rebalance, warm-up, giới hạn sink và mất capacity trong lúc phục hồi. Một cụm có CPU đủ vẫn có thể thiếu throughput vì key nóng không thể phân chia hoặc nguồn/sink giới hạn kết nối.
+This assumes **linear load sharing and perfect balance**. In reality, test partition remapping, state restoration, consumer rebalances, cache warm-up, sink caps, and capacity dips during recovery. A cluster with spare CPU can still lack throughput if a hot key cannot split or sources/sinks cap connections.
 
-Cần ghi rõ chính sách dự phòng muốn chống được sự cố nào: mất một pod, một máy, một vùng mạng, hay tải tăng 2 lần trong 30 giây. Mục tiêu khác nhau đòi hỏi mức headroom và chiến lược autoscaling khác nhau.
+Specify which failures headroom protects against: losing a pod, a host, a network zone, or handling a 2x spike in 30 seconds. Different failure targets require different headroom margins and autoscaling strategies.
 
-## 8. Tạo workload đại diện cho dữ liệu thực
+## 8. Building workloads representative of real data
 
-Benchmark “1 triệu record có cấu trúc giống nhau” thường không phản ánh pipeline thực. Khi dùng Java Collections/Stream API, hiệu năng `filter`, `groupingBy` hoặc `Collectors.toMap` phụ thuộc dữ liệu: số lượng khóa, tỷ lệ null, skew, kích thước object và cardinality join.
+A benchmark of "1 million identical records" rarely mirrors real pipelines. With Java Collections/Stream API, `filter`, `groupingBy`, or `Collectors.toMap` performance depends heavily on data traits: key count, null ratio, skew, object size, and join cardinality.
 
-| Thuộc tính workload | Câu hỏi trước khi chạy |
+| Workload attribute | Questions before running |
 | --- | --- |
-| Kích thước payload | Trung bình và p99 bytes/record là bao nhiêu? Có payload rất lớn không? |
-| Tỷ lệ qua filter | Bao nhiêu bản ghi được giữ hoặc bị loại? |
-| Phân bố khóa | Đều hay có hot keys? Có một khách hàng tạo phần lớn sự kiện không? |
-| Join | 1:1, 1:N hay N:M? Bao nhiêu lookup cần I/O? Tỷ lệ cache miss? |
-| Aggregate/state | Số nhóm, cửa sổ thời gian, TTL, độ lớn state, lượng late event? |
-| Input | Batch, streaming, replay, backfill, burst, retry; có partition skew? |
-| Output | Sink commit, transaction, index, retry, batch size, quota? |
-| Môi trường | JDK, CPU quota, RAM, GC, container, broker, DB, network và topology? |
+| Payload size | What are mean and p99 bytes/record? Are there oversized payloads? |
+| Filter pass rate | What share of records survive vs. get dropped? |
+| Key distribution | Uniform or skewed with hot keys? Does one customer dominate traffic? |
+| Joins | 1:1, 1:N, or N:M? How many lookups hit I/O? What is the cache miss rate? |
+| Aggregation/state | Group count, time windows, TTL, state footprint, late-event volume? |
+| Input pattern | Batch, streaming, replay, backfill, bursts, retries; partition skew? |
+| Output pattern | Sink commits, transactions, indexes, retries, batch size, quotas? |
+| Environment | JDK, CPU quota, RAM, GC, containers, brokers, DB, network, topology? |
 
-Cần chuẩn bị **golden dataset** có kết quả chuẩn: count, total, key set, join cardinality, giá trị tổng hợp và số record lỗi/rejected. Nếu tối ưu cho throughput bằng cách bỏ dữ liệu hoặc trả kết quả trước khi sink commit, kết quả latency sẽ không còn hợp lệ.
+Prepare a **golden dataset** with known expected results: counts, totals, key sets, join cardinalities, aggregated values, and error/rejected counts. If throughput gains come from dropping records or returning before sink commit, latency measurements become invalid.
 
-Giữ cùng commit, phiên bản JDK/framework/connector, config, dataset và quy ước clock giữa các lần so sánh. Ghi lại cache warm/cold, JIT warm-up, số partition, giới hạn memory, cấu hình GC, kích thước queue và giới hạn connection pool. Đặc biệt tránh so cluster nhỏ ở 100% CPU với cluster lớn ở 20% CPU rồi suy ra nguyên nhân chỉ từ số worker.
+Hold commit, JDK/framework/connector versions, configs, datasets, and clock rules steady across comparisons. Document warm/cold cache states, JIT warm-up, partition counts, memory caps, GC configs, queue sizes, and connection pool bounds. Especially avoid comparing a small cluster at 100% CPU against a large cluster at 20% CPU and attributing differences solely to worker count.
 
-## 9. Phát tải mở và tránh sai lệch phép đo
+## 9. Open-loop load generation and avoiding measurement bias
 
-Có hai kiểu phát tải thường gặp:
+Two common load-generation models exist:
 
-- **Closed-loop:** một client gửi yêu cầu mới sau khi yêu cầu trước hoàn thành. Khi server chậm, chính client tự giảm tốc độ phát, làm giảm áp lực lên hệ thống. Phù hợp mô phỏng một số mô hình người dùng giới hạn số request đang thực thi, nhưng dễ che giấu quá tải.
-- **Open-loop / arrival-rate:** yêu cầu được lên lịch theo tốc độ đến độc lập với thời gian phản hồi của request trước. Phù hợp kiểm thử `λ` mục tiêu, burst, backlog và khả năng vượt công suất, nếu bộ phát tải đủ khả năng giữ lịch.
+- **Closed-loop:** a client sends the next request only after the prior one finishes. When the server slows down, clients throttle themselves, masking overload. Useful for modeling fixed-concurrency clients, yet hides tail collapse.
+- **Open-loop / arrival-rate:** requests are scheduled at a target arrival rate regardless of prior response times. Proper for testing target `λ`, bursts, backlogs, and saturation, provided the generator keeps pace.
 
-Nếu bộ phát tải chỉ đo những request thực sự được gửi khi server đã sẵn sàng, nó có thể bỏ sót quãng thời gian mọi request bị trì hoãn. Hiện tượng **coordinated omission** khiến p99 thấp giả tạo. Với arrival-rate test, lưu mốc **đáng lẽ yêu cầu phải đến** và đo thời gian tới completion hoặc mô hình tương đương được công cụ kiểm thử hỗ trợ. Đồng thời đo khả năng chính bộ phát tải trễ lịch, bị CPU throttling hoặc mất request.
+If a generator records timings only after the server accepts a request, it misses the time requests waited while delayed. That phenomenon—**coordinated omission**—makes p99 look artificially low. In arrival-rate tests, record when a request *was scheduled to arrive* and measure until completion, or use test tools that handle arrival timing properly. Also verify the load generator itself does not lag, suffer CPU throttling, or drop requests.
 
-Báo cáo phải tách ít nhất: `offered_rate` (dự kiến), `actual_sent_rate`, `accepted_rate`, `completed_rate`, `error/rejection/timeout_rate` và backlog. Nếu 20% request bị từ chối, p99 của 80% request được nhận không đủ để kết luận SLO đạt.
+Reports must separate at least: `offered_rate` (planned), `actual_sent_rate`, `accepted_rate`, `completed_rate`, `error/rejection/timeout_rate`, and backlog. If 20% of requests are rejected, a clean p99 over the accepted 80% does not meet the SLO.
 
-Không mặc định số lượng mẫu ít đã đủ ước lượng p99.9. Với 1.000 mẫu, 0,1% tương ứng khoảng một mẫu ở đuôi; để so p99.9 đáng tin cần nhiều mẫu, thời gian thử dài hơn và quan sát độ biến thiên giữa các lần chạy. Hãy công bố cả count, phương pháp lấy mẫu và cửa sổ đo.
+Never assume small sample counts estimate p99.9 reliably. With 1,000 samples, 0.1% corresponds to roughly one tail sample; reliable p99.9 comparisons need larger sample counts, longer test runs, and variance checks across runs. Always report count, sampling method, and window length.
 
-## 10. Ma trận thử tải tăng và phục hồi
+## 10. Escalating load and recovery test matrix
 
-| Phép thử | Cách thực hiện | Phải quan sát |
+| Test | Execution | What to observe |
 | --- | --- | --- |
-| **Baseline/warm-up** | Chạy tải thấp ổn định, làm nóng JVM/cache; sau đó bắt đầu cửa sổ đo | p50/p95/p99, throughput, CPU/GC, correctness. |
-| **Ramp** | Tăng tải từng bậc, giữ đủ lâu để hệ thống ổn định ở từng bậc | Ngưỡng p99 tăng, queue bắt đầu tích lũy, điểm bão hòa. |
-| **Step/spike** | Từ mức bình thường nhảy lên tải cao trong thời gian ngắn | p99 trong burst, rejection, backlog peak, khả năng hấp thụ burst. |
-| **Sustained peak** | Giữ tải dự báo đỉnh trong khoảng đủ dài | Throughput bền vững, memory/GC, sink, checkpoint, p99 theo thời gian. |
-| **Soak** | Giữ tải trung bình/cao trong thời gian dài | Rò bộ nhớ, state growth, disk fill, connection leak, drift latency. |
-| **Stress/breakpoint** | Tăng quá đỉnh dự báo tới khi vi phạm ngưỡng | Điểm gãy, chính sách backpressure/rejection, khả năng quay về bình thường. |
-| **Recovery** | Giảm input rate sau đợt quá tải | Thời gian xóa backlog, hồi phục p99 và data freshness. |
-| **Degraded/N-1** | Kill/restart một worker/node hoặc tạm ngừng sink có kiểm soát | Failover, rebalance, state restore, độ trễ đuôi và dữ liệu sau replay. |
-| **Autoscaling** | Thử burst vượt ngưỡng scale rồi giảm tải | Thời gian quyết định scale, thời gian khởi động, hiệu quả thực của node mới. |
+| **Baseline/warm-up** | Steady low load to warm JVM/caches, then start measurement window | p50/p95/p99, throughput, CPU/GC, correctness. |
+| **Ramp** | Step load upward, holding each step long enough to stabilize | Where p99 climbs, where queues start growing, saturation point. |
+| **Step/spike** | Jump briefly from normal load to high load | Burst p99, rejections, peak backlog, burst absorption. |
+| **Sustained peak** | Hold forecasted peak for an extended window | Sustainable throughput, memory/GC, sink, checkpoints, p99 over time. |
+| **Soak** | Hold moderate/high load for long duration | Memory leaks, state growth, disk fill, connection leaks, latency drift. |
+| **Stress/breakpoint** | Push past forecasted peak until thresholds fail | Breaking point, backpressure/rejection policies, ability to recover. |
+| **Recovery** | Drop input rate after overload | Backlog drain time, p99 recovery, data freshness recovery. |
+| **Degraded/N-1** | Kill/restart one worker/node or pause sink controllably | Failover, rebalance, state restore, tail latency, post-replay accuracy. |
+| **Autoscaling** | Trigger burst past scale threshold then drop load | Scale decision lag, boot time, effective help from new nodes. |
 
-Mỗi phép thử cần giới hạn thời gian, mức tải và điều kiện kết thúc/rollback rõ ràng để tránh ảnh hưởng ngoài môi trường thử nghiệm. Với stress test, việc hệ thống **từ chối có kiểm soát** có thể tốt hơn việc nhận mọi bản ghi rồi sụp đổ, nhưng vẫn phải đếm đủ lỗi và xác định bảo đảm giao hàng.
+Each test requires clear duration bounds, load caps, and abort/rollback criteria to avoid impacting outside environments. Under stress tests, **controlled rejection** beats accepting everything until crashing, though every failure must still be counted and delivery guarantees upheld.
 
-Thiết kế đủ thời gian để backlog và checkpoint thể hiện xu hướng: 30 giây test có thể không phát hiện bộ nhớ tăng đều trong vài giờ. Tách pha warm-up và đo để so sánh; đồng thời lưu trace/metric đúng thời điểm burst.
+Run long enough for backlog and checkpoint trends to surface: a 30-second run will miss memory climbing steadily over hours. Separate warm-up from measurement for clean comparisons, while capturing traces/metrics right through bursts.
 
-## 11. Ví dụ Java 17: mô phỏng tải mở và quan sát p99
+## 11. Java 17 example: simulating open-loop load and observing p99
 
-Đoạn Java độc lập dưới đây dùng `ThreadPoolExecutor` cố định 4 worker và queue có giới hạn 128 việc. Mỗi nhiệm vụ mô phỏng xử lý 4 ms, cứ 100 nhiệm vụ có một lần 25 ms. Bộ phát đặt lịch theo tốc độ đến cho trước, không đợi một nhiệm vụ hoàn thành mới gửi nhiệm vụ tiếp theo. Nó ghi:
+The standalone Java snippet below uses a fixed 4-worker `ThreadPoolExecutor` with a 128-slot bounded queue. Each task simulates 4 ms of work, with every 100th task taking 25 ms. The generator schedules arrivals at a target rate without waiting for prior tasks to finish, recording:
 
-- `plannedAt → finishedAt`: độ trễ theo lịch phát để nhìn thấy cả chờ và việc generator trễ lịch.
-- `queuedAt → workerStart`: thời gian chờ executor queue trong cùng JVM.
+- `plannedAt → finishedAt`: schedule-aware latency capturing generator schedule delays too.
+- `queuedAt → workerStart`: in-JVM executor queue wait time.
 - `workerStart → finishedAt`: service time.
-- Số request bị từ chối vì queue/worker bão hòa.
+- Rejected task count when queue/workers saturate.
 
-Tạo file Java riêng trong bài thực hành để chạy thử (đây là **mã minh họa**, bài STEP 4 chỉ ghi nội dung Markdown):
+Save into a separate Java file in practice if running locally (this is **illustrative code**; STEP 4 outputs Markdown only):
 
 ```java
 import java.util.Arrays;
@@ -247,7 +247,7 @@ public class TailLatencyCapacityDemo {
     private static final int REQUESTS = 2_000;
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
 
-    // Nearest-rank; input đã được sắp tăng.
+    // Nearest-rank; input must be sorted ascending.
     private static double percentileMs(long[] sorted, double percentile) {
         if (sorted.length == 0) {
             return Double.NaN;
@@ -260,7 +260,7 @@ public class TailLatencyCapacityDemo {
         long[] endToEnd = new long[REQUESTS];
         long[] queueWait = new long[REQUESTS];
         long[] service = new long[REQUESTS];
-        Arrays.fill(endToEnd, -1L); // -1 nghĩa là chưa hoàn thành.
+        Arrays.fill(endToEnd, -1L); // -1 means not completed.
 
         ThreadPoolExecutor executor = new ThreadPoolExecutor(
                 4, 4,
@@ -289,7 +289,7 @@ public class TailLatencyCapacityDemo {
                     long started = System.nanoTime();
                     queueWait[index] = started - queued;
 
-                    // Giả lập một công đoạn I/O chậm theo chu kỳ.
+                    // Periodically simulate a slower I/O step.
                     long workMs = (index % 100 == 0) ? 25 : 4;
                     LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(workMs));
 
@@ -305,7 +305,7 @@ public class TailLatencyCapacityDemo {
         executor.shutdown();
         if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
             executor.shutdownNow();
-            throw new IllegalStateException("Trial chưa hoàn thành");
+            throw new IllegalStateException("Trial did not complete");
         }
 
         long[] completed = Arrays.stream(endToEnd)
@@ -336,106 +336,106 @@ public class TailLatencyCapacityDemo {
 }
 ```
 
-Chạy bằng JDK 17+ nếu đã lưu thành `TailLatencyCapacityDemo.java`:
+Run with JDK 17+ after saving as `TailLatencyCapacityDemo.java`:
 
 ```bash
 javac TailLatencyCapacityDemo.java
 java TailLatencyCapacityDemo
 ```
 
-Không có kết quả thời gian cố định. `LockSupport.parkNanos` chỉ mô phỏng thời gian chờ và có thể bị đánh thức sớm hoặc trễ; OS scheduling, JIT và CPU sẽ làm số đo thay đổi. Chương trình là ví dụ cơ chế quan sát queue và rejection, **không phải công cụ benchmark production**. Nó chưa đo CPU utilization, GC, downstream, durability, checkpoint hoặc data correctness.
+There are no fixed output timings. `LockSupport.parkNanos` merely simulates waits and can wake early or late; OS scheduling, JIT, and CPU vary numbers. This program demonstrates queue and rejection observation, **not production benchmarking**. It does not measure CPU utilization, GC, downstream behavior, durability, checkpoints, or data correctness.
 
-Lưu ý hai điều quan trọng:
+Note two important details:
 
-1. Percentile chỉ tính trên **request hoàn thành**; số `rejected` luôn được báo riêng. Nếu tỷ lệ reject cao, không được công bố “p99 tốt” mà bỏ kết quả lỗi. Với một SLO request end-to-end, cần tính cả thời gian của timeout và tỷ lệ request không hoàn thành theo quy ước đã chọn.
-2. Mốc `plannedAt` giúp quan sát trễ lịch của generator; thời gian `queued` phản ánh lúc gửi thật vào executor. Generator không nên trở thành bottleneck khi benchmark thật. Cần chạy load generator đủ mạnh, bên ngoài service và kiểm tra `actual_sent_rate` so với `planned_rate`.
+1. Percentiles cover **completed requests only**; `rejected` is always reported separately. When rejections are high, never claim "good p99" while ignoring failures. For request E2E SLOs, account for timeout latencies and incomplete request rates per agreed rules.
+2. `plannedAt` tracks generator schedule lag; `queued` marks actual submission into the executor. In real benchmarks, the load generator must not bottleneck: run an external, well-provisioned load generator and verify `actual_sent_rate` against `planned_rate`.
 
-Nếu muốn đo thực tế pipeline normalize/filter/join/aggregate, thay công việc mô phỏng bằng logic dữ liệu thực, ghi metric cho từng công đoạn và thêm đối soát output. Với Stream API lazy, phải đo quanh terminal operation (`collect`, `toList`, `reduce`...), không chỉ đo lúc xây dựng stream.
+To measure real normalize/filter/join/aggregate pipelines, replace simulated work with real data logic, instrument per-stage metrics, and add output reconciliation. With lazy Streams, wrap timers around terminal operations (`collect`, `toList`, `reduce`, ...), not stream construction.
 
-## 12. Đọc biểu đồ theo thời gian, tránh bị trung bình hóa
+## 12. Reading time-series charts instead of flattening into averages
 
-Dữ liệu nên được chia theo cửa sổ thời gian (ví dụ từng 1 phút, hoặc ngắn hơn trong burst) và lưu cả **count**. Các biểu đồ cần đặt cạnh nhau:
+Bucket data into time windows (e.g., 1-minute windows, or shorter during bursts) and preserve **counts**. Place charts side by side:
 
 ```mermaid
 flowchart TB
-    L["Offered load / input rate"] --> Q["Queue depth và wait time"]
+    L["Offered load / input rate"] --> Q["Queue depth and wait time"]
     Q --> P["p95 / p99 E2E"]
     L --> R["CPU, GC, DB pool, partition lag"]
     R --> P
-    P --> E["SLO violation, error, timeout"]
-    R --> D["Sink commit / data freshness"]
+    P --> E["SLO violations, errors, timeouts"]
+    R --> D["Sink commits / data freshness"]
 ```
 
-Ví dụ khảo sát:
+Illustrative example:
 
-| Khoảng tải | Offered rate | p99 E2E | Queue depth cuối khoảng | CPU | Lỗi |
+| Load window | Offered rate | p99 E2E | End-of-window queue depth | CPU | Errors |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 0–5 phút (baseline) | 8.000/s | 180 ms | 0 | 45% | 0% |
-| 5–10 phút (ramp) | 12.000/s | 330 ms | 300 | 67% | 0% |
-| 10–15 phút (peak) | 16.000/s | 950 ms | 40.000 | 82% | 0,3% |
-| 15–20 phút (recovery) | 8.000/s | 610 ms | 9.000 | 55% | 0% |
-| 20–25 phút (hồi phục) | 8.000/s | 190 ms | 0 | 45% | 0% |
+| 0–5 min (baseline) | 8,000/s | 180 ms | 0 | 45% | 0% |
+| 5–10 min (ramp) | 12,000/s | 330 ms | 300 | 67% | 0% |
+| 10–15 min (peak) | 16,000/s | 950 ms | 40,000 | 82% | 0.3% |
+| 15–20 min (recovery) | 8,000/s | 610 ms | 9,000 | 55% | 0% |
+| 20–25 min (recovered) | 8,000/s | 190 ms | 0 | 45% | 0% |
 
-Đây là **số liệu giả định**. Nó minh họa việc p99 ở pha phục hồi vẫn cao dù input rate đã giảm: backlog cũ chưa được xử lý hết. Không thể đánh giá hệ thống đã hồi phục chỉ từ CPU hoặc tốc độ input.
+These are **hypothetical numbers**. They show why recovery p99 remains elevated even after input drops: old backlog is still draining. You cannot judge recovery solely from CPU or incoming rate.
 
-Một biểu đồ trung bình toàn bộ 25 phút sẽ che mất việc hệ thống vi phạm trong cửa sổ peak và phục hồi. Cần đối chiếu SLO ở cửa sổ phù hợp, đếm lỗi, đo backlog peak và thời gian drain. Đặc biệt với streaming, khi dữ liệu tồn đọng rồi đến muộn, cần xem watermark và độ mới của output.
+Averaging all 25 minutes into one chart hides SLO breaches during peak and recovery windows. Evaluate SLOs at proper window granularity, count errors, and measure peak backlog plus drain time. Especially in streaming, as queued data arrives late to operators, check watermarks and output freshness.
 
-## 13. Đo headroom khi autoscaling và retry xuất hiện
+## 13. Measuring headroom when autoscaling and retries occur
 
-Autoscaling giúp thêm worker, nhưng cần thời gian phát hiện tải, cấp phát pod/node, khởi động JVM, warm-up cache, phân lại partition và restore state. Nếu burst kéo dài 30 giây mà scale hoàn tất sau 2 phút, chỉ dựa vào autoscaling không thể bảo vệ p99 của đợt burst đó.
+Autoscaling adds workers, yet takes time to detect load, provision pods/nodes, boot the JVM, warm caches, rebalance partitions, and restore state. If a burst lasts 30 seconds while scaling takes 2 minutes, autoscaling alone cannot protect p99 during that burst.
 
-Khi thử tải hãy ghi:
+During load tests, record:
 
-- Thời điểm input tăng, metric scale vượt ngưỡng, quyết định scale và worker mới thật sự xử lý được bản ghi.
-- Tốc độ drain backlog sau scale và thời gian phục hồi p99.
-- Hiệu quả trên một worker mới khi có giới hạn số partition hoặc hot key.
-- Có phát sinh thêm connection, network và tải lên database/sink khiến nút thắt chuyển sang hệ khác không.
-- Tải giảm: scale-in có gây rebalance, checkpoint hoặc đuôi latency bất thường không.
+- Timestamps for load rise, metric threshold breach, scale decision, and when new workers actually process records.
+- Backlog drain rate post-scale and p99 recovery duration.
+- Effective help per new worker given partition caps or hot keys.
+- Whether new workers open extra connections, network traffic, and DB/sink load that shift the bottleneck elsewhere.
+- Scale-down behavior: does scale-in trigger abnormal rebalances, checkpoints, or tail spikes?
 
-Retry cũng tiêu tốn headroom. Ví dụ 10.000 request/s đi vào một downstream, 20% lần đầu bị lỗi và retry một lần thì số attempt có thể tăng gần 12.000/s, chưa kể retry tiếp hoặc timeout chồng lấp. Đây là ước lượng đơn giản cho một lần retry và không áp cho mọi policy. Với retry nhiều lần, hãy đặt giới hạn attempts, exponential backoff có jitter, timeout budget và circuit breaker/bulkhead phù hợp; test tình huống downstream chậm để tránh retry storm.
+Retries also consume headroom. For example, 10,000 requests/s hit a downstream, 20% fail initially and retry once, lifting attempts toward 12,000/s before factoring additional retries or overlapping timeouts. This is a simplified single-retry estimate, not universal across policies. For multi-retry setups, enforce attempt caps, exponential backoff with jitter, timeout budgets, and circuit breakers/bulkheads; test slow downstreams to avoid retry storms.
 
-Backpressure hợp lý làm giảm tốc độ nhận hoặc trả về tín hiệu quá tải thay vì tích lũy queue vô hạn. Tuy nhiên giảm tốc độ ingress có thể làm source-to-visible latency hoặc consumer lag tăng; SLO phải tính đúng phần hệ thống mà người dùng quan tâm.
+Sound backpressure slows intake or returns overload signals instead of letting queues grow infinitely. Note that throttling intake can raise source-to-visible latency or consumer lag; SLOs must reflect the scope users actually care about.
 
-## 14. Độ đúng dữ liệu luôn đi kèm phép thử hiệu năng
+## 14. Data correctness always accompanies performance tests
 
-Trong module DATA_PROCESSING, tối ưu không hợp lệ nếu làm sai chuẩn hóa, lọc, join, window hoặc tổng hợp. Ví dụ tăng concurrency cho bước `groupingBy` nhưng dùng một `HashMap` chia sẻ không đồng bộ có thể giảm thời gian ở một run và làm mất cập nhật ở run khác. Hãy đo đồng thời **latency và correctness**:
+In DATA_PROCESSING, optimizations are invalid if they corrupt normalization, filtering, joining, windowing, or aggregation. Raising concurrency on `groupingBy` with an unsynchronized shared `HashMap`, for instance, may run faster on one run and silently drop updates on another. Measure **latency and correctness** together:
 
-| Trường hợp | Kiểm tra kết quả dữ liệu |
+| Scenario | Data correctness check |
 | --- | --- |
-| Burst tạo duplicate/retry | Dedup đúng theo `eventId` và hợp đồng idempotency; không cộng tiền/số lượng hai lần. |
-| Event sai thứ tự | Snapshot không bị ghi đè bởi version cũ; event-time window xử lý late data theo quy tắc. |
-| Join khi tải tăng | Cardinality, số hàng bị nhân, count và tổng sau join đúng hợp đồng. |
-| Checkpoint/restart | Sau restore và replay không mất dữ liệu hoặc ghi lặp ngoài bảo đảm đã công bố. |
-| Timeout hoặc rejection | Mỗi input có outcome và lý do; không âm thầm bỏ record khỏi phép đối soát. |
-| Thay batch size/partition | Kết quả nghiệp vụ tương đương trong phạm vi tính giao hoán/xác định được bảo đảm. |
+| Burst causing duplicates/retries | Deduplicate properly by `eventId` and idempotency contract; never double-count money/quantities. |
+| Out-of-order events | Snapshots are not overwritten by older versions; event-time windows handle late data per rules. |
+| Joins under heavy load | Cardinality, row multiplication, counts, and post-join sums match contract. |
+| Checkpoints/restarts | Restore and replay neither lose records nor double-write beyond stated guarantees. |
+| Timeouts or rejections | Every input has a tracked outcome and reason; never drop records silently from reconciliation. |
+| Changing batch size/partitions | Equivalent business outputs within stated commutativity/determinism bounds. |
 
-Golden dataset cần có input, expected output và invariant như tổng tiền, tập khóa, số bản ghi accepted/rejected, checkpoint offset và version state. Đừng dùng mỗi `output_count == input_count` vì filter và aggregation hợp lệ có thể thay đổi số lượng. Chọn invariant phù hợp từng phép biến đổi.
+Golden datasets need inputs, expected outputs, and invariants such as total amounts, key sets, accepted/rejected counts, checkpoint offsets, and state versions. Never rely solely on `output_count == input_count`, as valid filtering and aggregation alter counts. Choose invariants fitting each transformation.
 
-Đối với windowing streaming, dữ liệu đến muộn có thể tạo cập nhật thêm sau khi kết quả tạm thời đã phát; phân biệt độ trễ của kết quả **đầu tiên** và kết quả **cuối cùng** được chốt khi watermark cho phép.
+In windowed streaming, late arrivals can emit updates after preliminary results appeared; distinguish latency to the **first** result from latency to the **final** watermark-closed result.
 
-## 15. Tiêu chí PASS/FAIL trước khi triển khai
+## 15. PASS/FAIL criteria before deployment
 
-Một hợp đồng phát hành ví dụ cho streaming (các ngưỡng dưới đây là **giả định** để minh họa, không phải chuẩn chung):
+Example streaming release contract (these thresholds are **hypothetical** illustrations, not universal standards):
 
-- Tải đỉnh thiết kế: 18.000 record/s với profile payload và skew đã định nghĩa.
-- Trong phép thử đỉnh bền vững 30 phút: `p99 ingest-to-commit ≤ 800 ms`; timeout + rejection ≤ 0,1% tổng đầu vào theo cách đếm đã công bố.
-- Trong spike 1,5 lần tải đỉnh trong 60 giây: hệ thống có thể backpressure/reject theo chính sách, không crash; backlog phục hồi về ngưỡng bình thường trong 3 phút sau spike và dữ liệu phải đối soát được.
-- Khi mất một worker: p99 và lỗi được theo dõi ở pha failover, khôi phục về mục tiêu sau khoảng phục hồi cho phép; checkpoint và state không bị mất.
-- Không có sai khác ngoài hợp đồng về kết quả chuẩn hóa, join, aggregation, dedup và output commit.
+- Design peak load: 18,000 records/s with defined payload and skew profiles.
+- During a 30-minute sustained peak test: `p99 ingest-to-commit ≤ 800 ms`; timeouts + rejections ≤ 0.1% of total inputs under the stated counting rule.
+- During a 60-second spike at 1.5x peak: system applies backpressure/rejections per policy without crashing; backlog returns to normal within 3 minutes post-spike and data reconciles cleanly.
+- On losing one worker: p99 and errors are tracked through failover, recovering to target after the allowed recovery window; checkpoints and state remain intact.
+- Zero out-of-contract discrepancies in normalization, joins, aggregations, dedup, or committed outputs.
 
-| Cổng kiểm tra | Đủ bằng chứng để PASS | Lý do phải chặn |
+| Gate | Sufficient evidence to PASS | Reason to block |
 | --- | --- | --- |
-| **Ranh giới và thống kê** | E2E định nghĩa rõ; sample count, histogram, p95/p99, outcome đầy đủ | Chỉ có average hoặc đo bỏ timeout/rejection. |
-| **Đỉnh bền vững** | Đạt p99, throughput và error budget suốt cửa sổ thử | Queue liên tục tăng, p99 vi phạm hoặc sink không đáp ứng. |
-| **Dự phòng tài nguyên** | Mỗi bottleneck có số đo sử dụng và capacity đủ cho peak/failure scenario | DB pool, partition nóng, memory hoặc network đã bão hòa. |
-| **Burst/recovery** | Đo backlog peak, p99 burst và thời gian drain thực tế | Hết burst nhưng backlog không thể hồi phục đúng yêu cầu. |
-| **Suy giảm & scale** | N-1, autoscaling, restart/restore có báo cáo đo | Scale không kịp, rebalance lâu, replay làm trùng dữ liệu. |
-| **Đúng dữ liệu** | Golden dataset/invariant và chất lượng data PASS | Bỏ record, sai join, sai tổng hoặc mất checkpoint. |
-| **Tái lập được** | Build, dữ liệu, cấu hình, load generator, seed và thời gian được lưu | Không xác định được điều kiện sinh ra kết quả. |
+| **Boundaries and stats** | Clear E2E definition; sample count, histograms, p95/p99, full outcomes | Averages only, or excluding timeouts/rejections. |
+| **Sustained peak** | Meets p99, throughput, and error budget throughout window | Continuously growing queue, p99 breach, or sink falling behind. |
+| **Resource headroom** | Every bottleneck has measured utilization and spare capacity for peak/failure | DB pool, hot partition, memory, or network already saturated. |
+| **Burst/recovery** | Measured peak backlog, burst p99, and actual drain duration | Burst ends yet backlog fails to recover as required. |
+| **Degradation & scale** | Measured reports for N-1, autoscaling, restart/restore | Scaling too slow, long rebalances, replay duplicating data. |
+| **Data correctness** | Golden dataset/invariants and data quality PASS | Dropped records, wrong joins, wrong totals, or lost checkpoints. |
+| **Reproducibility** | Build, dataset, configs, load generator, seeds, and timings archived | Cannot reproduce conditions that generated results. |
 
-Không biến một ngưỡng CPU cố định thành chân lý cho mọi workload. Một pipeline có thể đạt p99 với CPU 80% khi I/O và tail được kiểm soát, hoặc vi phạm ở CPU 35% vì queue tại downstream. SLO và thử suy giảm thực tế quyết định liệu headroom có đủ hay không.
+Never turn one fixed CPU threshold into dogma for every workload. A pipeline can hit p99 cleanly at 80% CPU when I/O and tails are well controlled, or violate SLOs at 35% CPU due to downstream queuing. Real SLOs and degradation tests determine whether headroom is sufficient.
 
-### Mẫu biên bản đo
+### Test report template
 
 ```text
 build_id / commit:
@@ -450,50 +450,50 @@ timeout / rejection / retry / error:
 CPU / heap / native / GC / pool / network / partitions:
 peak backlog / recovery time / N-1:
 golden output & invariants:
-PASS / FAIL / chưa xác minh:
+PASS / FAIL / unverified:
 ```
 
-## 16. Bài thực hành: tính dự phòng và quyết định mở rộng
+## 16. Practice exercise: calculating headroom and scaling decisions
 
-Một pipeline aggregate theo `customerId` chạy trên ba worker cùng năng lực, mỗi worker xử lý bền vững 8.000 record/s ở cấu hình đã thử; giả sử năng lực cộng gần tuyến tính và sink không giới hạn trước trong phép tính này. Tải đỉnh dự kiến là 15.000 record/s.
+A pipeline aggregating by `customerId` runs on three identical workers, each sustaining 8,000 records/s in prior tests; assume capacity scales roughly linearly and the sink is not the primary limit in this calculation. Forecasted peak load is 15,000 records/s.
 
-1. Tính capacity danh nghĩa, utilization và headroom ở đỉnh.
-2. Khi mất một worker và tải giữ nguyên, utilization của hai worker còn lại là bao nhiêu? Kết luận nếu mục tiêu là không quá 75% sử dụng trong tình huống N-1.
-3. Mỗi worker thêm tối đa 8.000 record/s có chắc giảm p99 không nếu 60% record mang cùng `customerId` và bị đưa vào một partition duy nhất?
-4. Một phép thử cho p99 E2E = 700 ms, nhưng 2% input bị reject và không được đưa vào histogram. Có được coi là PASS với error budget 0,1% không?
-5. Tại tải 15.000/s, sau burst, input giảm còn 7.000/s nhưng backlog vẫn 1 triệu record. Cần quan sát những metric nào để xác nhận thời gian phục hồi?
-6. Khi tăng worker lên 4, p99 CPU stage giảm nhưng p99 database commit tăng. Nêu cách xác định nút thắt mới.
+1. Calculate nominal capacity, utilization, and peak headroom.
+2. If one worker fails under unchanged load, what is the remaining two workers' utilization? Conclude whether this meets a target of at most 75% utilization under N-1.
+3. Does adding capacity of up to 8,000 records/s per worker guarantee lower p99 if 60% of records carry the same `customerId` and land on a single partition?
+4. A test measures p99 E2E = 700 ms, yet 2% of inputs were rejected and omitted from the histogram. Can this PASS a 0.1% error budget?
+5. At 15,000/s, post-burst input drops to 7,000/s while a 1-million-record backlog remains. Which metrics confirm recovery time?
+6. When scaling to 4 workers, CPU stage p99 drops while database commit p99 climbs. Explain how to identify the new bottleneck.
 
-**Gợi ý kiểm tra phép tính:**
+**Calculation check:**
 
 ```text
-C = 3 × 8.000 = 24.000 record/s
-Utilization = 15.000 / 24.000 = 62,5%
-Headroom theo công suất = (24.000 - 15.000) / 24.000 = 37,5%
+C = 3 × 8,000 = 24,000 records/s
+Utilization = 15,000 / 24,000 = 62.5%
+Capacity-based headroom = (24,000 - 15,000) / 24,000 = 37.5%
 
-N-1: C_remaining = 2 × 8.000 = 16.000 record/s
-Utilization còn lại = 15.000 / 16.000 = 93,75%
+N-1: C_remaining = 2 × 8,000 = 16,000 records/s
+Remaining utilization = 15,000 / 16,000 = 93.75%
 ```
 
-Kết quả **không đạt** mục tiêu N-1 dưới 75%. Chưa tính mất capacity khi state restore hoặc rebalance. Với hot key, thêm worker có thể không giúp vì một partition trở thành bottleneck; phải đánh giá tính kết hợp/giao hoán của phép aggregation trước khi đề xuất chia khóa và gộp nhiều tầng. Ca có 2% rejection đương nhiên không đạt error budget 0,1%, dù p99 của các request thành công thấp.
+This **fails** the N-1 target under 75%, even before factoring capacity dips during state restoration or rebalancing. With a hot key, adding workers may not help because one partition bottlenecks; evaluate associativity/commutativity of the aggregation before proposing key splitting and multi-stage merging. A run with 2% rejections obviously fails a 0.1% error budget despite low p99 on accepted requests.
 
-Khi backlog còn 1 triệu record, cần đo completed throughput, input rate, queue depth theo thời gian, consumer lag, p99 E2E, throughput sink và thời gian drain; nếu tốc độ xử lý ròng là `completed_rate - input_rate` dương và ổn định, có thể **ước lượng** thời gian rút backlog là `backlog / tốc độ rút ròng`. Chỉ sử dụng ước lượng trong điều kiện tải, batch và bottleneck đủ ổn định; không thay cho đo trực tiếp recovery.
+With a 1-million-record backlog remaining, measure completed throughput, input rate, queue depth over time, consumer lag, E2E p99, sink throughput, and drain time; if net drain rate `completed_rate - input_rate` is positive and steady, you can **estimate** drain duration as `backlog / net_drain_rate`. Use that estimate only when load, batching, and bottlenecks are stable; never substitute it for measuring actual recovery.
 
-## 17. Checklist triển khai phép thử đáng tin
+## 17. Checklist for running reliable tests
 
-Trước khi báo cáo kết quả thử độ trễ đuôi, tự kiểm tra:
+Before reporting tail-latency test results, verify:
 
-1. Đã có định nghĩa rõ `source-to-visible` hay `ingest-to-commit` và kết thúc thế nào cho filtered, failed, timed-out, retried?
-2. Percentile và histogram có số lượng mẫu, đơn vị, ranh giới, cửa sổ thời gian; có phân biệt p99 với p99.9?
-3. Load generator có thực sự đạt arrival-rate đã thiết kế, có nhận diện coordinated omission và theo dõi request bị reject?
-4. Dataset có phản ánh payload lớn, hot key, phân bố join, trạng thái, late event và tỷ lệ retry thực tế?
-5. Headroom có được kiểm tra theo cả CPU, memory, GC, thread pool, connection pool, broker partition, disk/network, sink và state?
-6. Test đã gồm baseline, ramp, spike, sustained peak, soak, stress, recovery, N-1 và autoscaling phù hợp phạm vi hệ thống?
-7. Có đo p99 theo thời gian tại peak và recovery, thay vì chỉ dùng trung bình tổng thời gian kiểm thử?
-8. Có trace để tìm critical path và xác minh stage/queue nào kéo dài E2E?
-9. Có đối soát golden output, mất/trùng record, window/checkpoint/replay và side effect từ sink?
-10. Có lưu commit/build, JDK/config, seed, dữ liệu, điều kiện môi trường và kết luận PASS/FAIL rõ ràng?
+1. Are `source-to-visible` vs. `ingest-to-commit` clearly defined, including endpoints for filtered, failed, timed-out, and retried items?
+2. Do percentiles and histograms include sample counts, units, boundaries, time windows, and distinguish p99 from p99.9?
+3. Did the load generator actually hit the planned arrival rate, avoid coordinated omission, and track rejected requests?
+4. Did datasets reflect large payloads, hot keys, join distributions, state, late events, and realistic retry rates?
+5. Was headroom checked across CPU, memory, GC, thread pools, connection pools, broker partitions, disk/network, sink, and state?
+6. Did tests include baseline, ramp, spike, sustained peak, soak, stress, recovery, N-1, and autoscaling relevant to system scope?
+7. Was p99 tracked over time during peak and recovery rather than averaged over the whole test?
+8. Were traces captured to pinpoint critical paths and verify which stage/queue stretches E2E?
+9. Were golden outputs, drops/duplicates, windows/checkpoints/replays, and sink side effects reconciled?
+10. Were commit/build, JDK/configs, seeds, datasets, environment conditions, and a clear PASS/FAIL verdict archived?
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Với **DATA_PROCESSING**, độ trễ đuôi biểu diễn những trường hợp chậm mà trung bình dễ bỏ sót; tài nguyên dự phòng biểu diễn khả năng còn đáp ứng được khi tải tăng hoặc hệ thống suy giảm. Đo p95/p99/p99.9 trên **độ trễ đầu cuối** có ranh giới rõ ràng, ghi cả lỗi và request bị từ chối, thử tải theo profile dữ liệu thật và quan sát queue, GC, skew, sink, checkpoint. Chỉ kết luận pipeline đủ headroom khi đã kiểm tra nút thắt thực tế, cả pha tăng tải lẫn phục hồi và kết quả dữ liệu vẫn chính xác.
+In **DATA_PROCESSING**, tail latency captures the slow edge cases averages hide; resource headroom captures remaining margin under load spikes or degraded states. Measure p95/p99/p99.9 on **end-to-end latency** with crisp boundaries, track failures and rejections too, test against realistic data profiles, and watch queues, GC, skew, sinks, and checkpoints. Declare sufficient headroom only after verifying real bottlenecks, both load escalation and recovery phases, and unchanged data accuracy.

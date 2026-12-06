@@ -1,86 +1,86 @@
-# TCP, TLS, WebSocket và VM transport: phạm vi sử dụng
+# TCP, TLS, WebSocket, and VM Transports: Scope of Use
 
-> **Chương:** Giao thức kết nối  
-> **Bối cảnh thực hành:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis, với Java/JMS producer–consumer, kết nối từ dịch vụ backend, client trình duyệt và broker nhúng trong bài kiểm thử.
+> **Chapter:** Connection Protocols  
+> **Practical Context:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis, with Java/JMS producers–consumers, connections from backend services, browser clients, and embedded brokers in tests.
 
-Cùng một queue có thể được truy cập qua kết nối TCP thông thường, TCP được bảo vệ bằng TLS hoặc một gateway WebSocket. Trong bài test nhúng, ứng dụng thậm chí có thể trao đổi message với broker trong **cùng JVM** qua VM/In-VM transport. Những lựa chọn này **không thay đổi ý nghĩa queue, topic, ack hay transaction**; chúng quyết định **đường đi, mức bảo mật, khả năng truy cập và hành vi khi mất kết nối**.
+The same queue can be accessed over plain TCP, TLS-secured TCP, or a WebSocket gateway. In embedded tests, an application can even exchange messages with a broker inside the **same JVM** via VM/In-VM transport. These choices **do not change queue, topic, ack, or transaction semantics**; they determine the **network path, security level, reachability, and disconnect behavior**.
 
-Lỗi cấu hình thường xuất hiện khi nhầm **transport** với **protocol**: một cổng TCP mở được nhưng client không bắt tay JMS; trình duyệt tạo WebSocket thành công nhưng broker không hiểu subprotocol; hoặc client trỏ đến VM transport trong khi broker nằm ở process khác. Bài này cung cấp mô hình phân tầng, bảng chọn, cấu hình mẫu và quy trình kiểm chứng riêng cho từng kiểu kết nối.
+Misconfigurations commonly arise from confusing **transport** with **protocol**: a TCP port opens yet the client fails its JMS handshake; a browser opens a WebSocket yet the broker rejects the subprotocol; or a client points at a VM transport while the broker runs in another process. This lesson provides a layered model, selection table, configuration samples, and dedicated verification steps for each transport type.
 
-## 1. Đặt đúng các lớp trước khi so sánh
+## 1. Place the Layers Properly Before Comparing
 
-Một producer Java dùng JMS thường đi qua các lớp sau:
+A Java producer using JMS typically traverses these layers:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java / JMS API"] --> C["JMS client library"]
+    A["Java Application / JMS API"] --> C["JMS client library"]
     C --> P["Wire protocol<br/>OpenWire / Artemis Core / AMQP..."]
     P --> T["Transport<br/>TCP / TLS-over-TCP / WebSocket / In-VM"]
     T --> B["Broker acceptor / transport connector"]
     B --> Q["Queue / topic / address / subscription"]
 ~~~
 
-**JMS** là API mà mã Java sử dụng; **OpenWire**, **Artemis Core**, **AMQP**, **STOMP** hay **MQTT** là các protocol có cách đóng gói và ngữ nghĩa riêng; **TCP**, **TLS**, **WebSocket**, **VM/In-VM** là các lựa chọn truyền thông giúp protocol đi từ client tới broker.
+**JMS** is the API Java code uses; **OpenWire**, **Artemis Core**, **AMQP**, **STOMP**, and **MQTT** are protocols with their own framing and semantics; **TCP**, **TLS**, **WebSocket**, and **VM/In-VM** are transport options carrying the protocol from client to broker.
 
-Bảng phân lớp để tránh lẫn:
+Layer breakdown to prevent confusion:
 
-| Tầng | Ví dụ | Trả lời câu hỏi |
+| Layer | Examples | Answers the Question |
 |---|---|---|
-| API | JMS / Jakarta Messaging, JMSContext | Ứng dụng gửi/nhận message bằng interface nào? |
-| Wire protocol | OpenWire, Artemis Core, AMQP 1.0, STOMP, MQTT | Hai đầu hiểu loại frame, lệnh và semantics nào? |
-| Transport | TCP, TLS trên TCP, WebSocket trên TCP/TLS, In-VM | Frame di chuyển bằng kênh nào? |
-| Broker endpoint | Classic transport connector; Artemis acceptor | Broker nghe ở đâu, cho phép protocol nào? |
-| Messaging semantics | Queue/topic, ack, transaction, redelivery | Message được lưu, chuyển và xác nhận thế nào? |
+| API | JMS / Jakarta Messaging, `JMSContext` | Which interfaces does the app use to send/receive messages? |
+| Wire protocol | OpenWire, Artemis Core, AMQP 1.0, STOMP, MQTT | Which frames, commands, and semantics do both peers understand? |
+| Transport | TCP, TLS over TCP, WebSocket over TCP/TLS, In-VM | Over which channel do frames travel? |
+| Broker endpoint | Classic transport connector; Artemis acceptor | Where does the broker listen, and which protocols does it allow? |
+| Messaging semantics | Queues/topics, acks, transactions, redelivery | How are messages stored, routed, and confirmed? |
 
-**Hệ quả quan trọng:** hai chương trình cùng dùng URI bắt đầu bằng **tcp://** chưa chắc tương thích. Client Classic mặc định có thể gửi **OpenWire**, còn client Artemis thường nói **Artemis Core**; broker phải có protocol tương ứng trên endpoint. TCP chỉ cung cấp luồng byte, không tự chuyển đổi protocol.
+**Important consequence:** two programs both using URIs starting with **tcp://** are not automatically compatible. A Classic client defaults to **OpenWire**, whereas an Artemis client usually speaks **Artemis Core**; the broker must enable the matching protocol on its endpoint. TCP only moves a byte stream; it never translates protocols.
 
-### 1.1. Bốn lựa chọn nhìn từ đường truyền
+### 1.1. Four Options Seen from the Wire
 
 ~~~text
-1. TCP (không mã hóa ở transport):
+1. TCP (unencrypted at transport layer):
    Java/JMS → wire protocol → TCP socket → broker
 
-2. TLS trên TCP:
+2. TLS over TCP:
    Java/JMS → wire protocol → TLS → TCP socket → broker
 
 3. WebSocket:
    Browser/client → HTTP Upgrade → WebSocket frames
                   → messaging subprotocol → broker/gateway
-   ws://  = WebSocket trên TCP
-   wss:// = WebSocket được bảo vệ bằng TLS
+   ws://  = WebSocket over TCP
+   wss:// = WebSocket protected by TLS
 
 4. VM / In-VM:
-   Java application ── gọi cơ chế truyền nội bộ JVM ── embedded broker
-   Không đi qua socket TCP giữa hai process
+   Java application ── JVM in-process transport ── embedded broker
+   Does not cross a TCP socket between two processes
 ~~~
 
-TLS có thể được triển khai trực tiếp tại broker hoặc kết thúc ở reverse proxy/gateway. Trong trường hợp proxy kết thúc TLS, cần đánh giá riêng **đường từ proxy đến broker** có được mã hóa và xác thực hay không.
+TLS can terminate directly on the broker or at a reverse proxy/gateway. When a proxy terminates TLS, evaluate separately whether the **proxy-to-broker hop** is encrypted and authenticated.
 
-## 2. Bảng chọn nhanh theo tình huống sử dụng
+## 2. Quick Selection Table by Use Case
 
-| Tình huống | Transport nên xem xét | Lý do | Điều cần xác minh |
+| Scenario | Transport to Consider | Why | What Must Be Verified |
 |---|---|---|---|
-| Java backend và broker ở mạng test cục bộ, có cô lập | **TCP** | Cấu hình đơn giản, dễ phân tích packet/handshake | Network trust boundary, wire protocol, quyền JMS |
-| Java service giao tiếp qua mạng nội bộ production | **TLS-over-TCP** | Bảo mật kết nối và xác minh danh tính broker | CA, hostname/SAN, tài khoản, firewall, reconnect |
-| Kết nối giữa hai vùng mạng hoặc qua hạ tầng không hoàn toàn tin cậy | **TLS, có thể mTLS** | Mã hóa, xác thực hai chiều nếu cần | Quản lý chứng chỉ, rotation, peer verification |
-| Ứng dụng trình duyệt cần dòng sự kiện trực tiếp | **WebSocket/WSS** hoặc gateway ứng dụng | Trình duyệt hỗ trợ WebSocket, không mở raw TCP tùy ý | Subprotocol, auth, Origin, proxy Upgrade, heartbeat |
-| Ứng dụng test chạy cùng JVM với broker nhúng | **VM/In-VM** | Không cần mở port, nhanh và tiện cho integration test | Broker cùng process, lifecycle, isolation và cleanup |
-| Hai chương trình Java chạy trên hai JVM/host khác nhau | **TCP/TLS** | In-VM không vượt ranh giới process | Địa chỉ, protocol, timeout, TLS |
-| Client mobile/browser không nên nhận credential broker | **HTTPS API/gateway, phía sau có TLS tới broker** | Bảo vệ phân quyền và hợp đồng nghiệp vụ | Không đưa broker admin credential ra client |
-| Yêu cầu chịu failover broker | **TCP/TLS + cấu hình reconnect/failover của client** | Transport đơn lẻ không tự xử lý failover | URI/driver phù hợp, duplicate/uncertain commit |
+| Java backend and broker on an isolated local test network | **TCP** | Simple config, easy packet/handshake inspection | Network trust boundary, wire protocol, JMS permissions |
+| Java service communicating over a production internal network | **TLS-over-TCP** | Protects traffic and verifies broker identity | CA, hostname/SAN, credentials, firewall, reconnect |
+| Connections across network zones or partially untrusted infrastructure | **TLS, optionally mTLS** | Encryption plus mutual authentication if needed | Certificate management, rotation, peer verification |
+| Browser app needing a live event stream | **WebSocket/WSS** or application gateway | Browsers support WebSocket and cannot open arbitrary raw TCP | Subprotocol, auth, Origin, proxy Upgrade, heartbeats |
+| Test suite running in the same JVM as an embedded broker | **VM/In-VM** | No ports needed, fast and convenient for integration tests | Same process, lifecycle, isolation, cleanup |
+| Two Java programs running in separate JVMs/hosts | **TCP/TLS** | In-VM cannot cross process boundaries | Address, protocol, timeouts, TLS |
+| Mobile/browser clients that must not hold broker credentials | **HTTPS API/gateway backed by TLS to broker** | Protects authorization and business contracts | Never ship broker admin credentials to clients |
+| Requirement to survive broker failover | **TCP/TLS + client reconnect/failover config** | Transport alone does not handle failover | Proper URI/driver, duplicates/uncertain commits |
 
-**Mặc định hợp lý cho hệ thống backend production:** giao tiếp qua **TLS** và client hỗ trợ reconnect thích hợp. **VM/In-VM** ưu tiên cho test nhúng hoặc ứng dụng thực sự chạy broker cùng process. **WSS** phù hợp cho kết nối từ trình duyệt khi có lý do cần streaming; không cần WebSocket nếu một API HTTP thông thường đã giải quyết yêu cầu.
+**Sensible default for production backends:** communicate over **TLS** with appropriate client reconnect support. **VM/In-VM** is best reserved for embedded tests or applications intentionally embedding a broker in-process. **WSS** suits browser connections when streaming is needed; do not add WebSocket if standard HTTP APIs meet the need.
 
-## 3. TCP: lớp truyền dẫn cơ bản cho ứng dụng Java và broker
+## 3. TCP: Baseline Transport for Java Apps and Brokers
 
-TCP cung cấp kết nối hai chiều với thứ tự byte và cơ chế phát lại gói ở tầng mạng. TCP **không biết message JMS**, không bảo đảm ứng dụng đã commit transaction, không cung cấp bí mật dữ liệu và cũng không bảo đảm broker sẽ còn sống sau khi socket được chấp nhận.
+TCP provides a bidirectional ordered byte stream with network-layer packet retransmission. TCP **knows nothing about JMS messages**, does not guarantee an application committed a transaction, provides no data confidentiality, and cannot guarantee the broker stays alive after accepting a socket.
 
-### 3.1. Classic và Artemis mở cổng khác nhau như thế nào?
+### 3.1. How Classic and Artemis Open Ports Differently
 
-Trong **ActiveMQ Classic**, broker thường khai báo **transport connector**. Một cấu hình ví dụ:
+In **ActiveMQ Classic**, the broker typically declares a **transport connector**. Example configuration:
 
 ~~~xml
-<!-- Mảnh cấu hình bên trong phần broker của activemq.xml -->
+<!-- Fragment inside <broker> of activemq.xml -->
 <transportConnectors>
     <transportConnector
         name="openwire-tcp"
@@ -88,19 +88,19 @@ Trong **ActiveMQ Classic**, broker thường khai báo **transport connector**. 
 </transportConnectors>
 ~~~
 
-Một Java client Classic thường sử dụng:
+A Classic Java client typically uses:
 
 ~~~java
-// Client API của ActiveMQ Classic, sử dụng thư viện phù hợp.
+// ActiveMQ Classic client API using the matching library.
 org.apache.activemq.ActiveMQConnectionFactory classicFactory =
     new org.apache.activemq.ActiveMQConnectionFactory(
         "tcp://127.0.0.1:61616");
 ~~~
 
-**ActiveMQ Artemis** dùng **acceptor**. Ví dụ:
+**ActiveMQ Artemis** uses an **acceptor**. Example:
 
 ~~~xml
-<!-- Mảnh cấu hình bên trong acceptors của broker.xml -->
+<!-- Fragment inside <acceptors> of broker.xml -->
 <acceptors>
     <acceptor name="core-tcp">
         tcp://127.0.0.1:61616?protocols=CORE
@@ -108,50 +108,50 @@ org.apache.activemq.ActiveMQConnectionFactory classicFactory =
 </acceptors>
 ~~~
 
-Client Artemis tương ứng:
+Matching Artemis client:
 
 ~~~java
-// Client Artemis JMS sử dụng Core protocol.
+// Artemis JMS client using the Core protocol.
 org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory artemisFactory =
     new org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory(
         "tcp://127.0.0.1:61616");
 ~~~
 
-**Hai đoạn client không thể hoán đổi tùy tiện.** Tên cổng giống nhau không nói lên broker nào đang chạy hoặc protocol nào được chấp nhận. Artemis có thể bật thêm OpenWire trên acceptor phù hợp, nhưng phải kiểm chứng phiên bản/configuration; không suy ra tương thích chỉ từ URI **tcp://**.
+**These two client snippets cannot be swapped arbitrarily.** Identical port numbers tell you neither which broker is running nor which protocols it accepts. Artemis can additionally enable OpenWire on an acceptor, but version/config compatibility must be verified; never infer compatibility solely from the **`tcp://`** URI.
 
-Các cổng **61616**, **61617**, **61614** thường xuất hiện trong tài liệu/lab, nhưng đều là **ví dụ**, không phải cấu hình bắt buộc. Luôn đọc trạng thái listener thực tế.
+Ports **61616**, **61617**, and **61614** appear often in docs/labs, yet all are **examples**, not mandatory configs. Always verify actual listener state.
 
-### 3.2. Khi nào TCP không mã hóa phù hợp?
+### 3.2. When Is Unencrypted TCP Acceptable?
 
-Có thể dùng cho:
+Acceptable for:
 
-- Bài test local, môi trường cô lập thực sự và không chứa dữ liệu nhạy cảm.
-- Kiểm tra ban đầu broker–client cùng host để loại trừ lỗi TLS.
-- Mạng thử nghiệm có firewall và giới hạn người truy cập rõ ràng.
+- Local tests and genuinely isolated environments holding no sensitive data.
+- Initial broker–client tests on the same host to isolate TLS issues.
+- Test networks with strict firewalls and explicit access controls.
 
-Không nên coi “mạng nội bộ” mặc nhiên đủ an toàn cho production. Khi có nhiều máy, container, pod, nhiều nhóm quản trị hoặc hạ tầng chia sẻ, cần đánh giá nguy cơ nghe lén, giả mạo broker và lộ credential, rồi ưu tiên TLS.
+Do not assume an "internal network" is automatically safe enough for production. Whenever multiple hosts, containers, pods, admin groups, or shared infrastructure exist, evaluate eavesdropping, broker spoofing, and credential exposure risks, and prefer TLS.
 
-### 3.3. Nhận biết lỗi TCP và lỗi protocol
+### 3.3. Distinguishing TCP Errors from Protocol Errors
 
-| Hiện tượng | Phân lớp lỗi |
+| Symptom | Error Layer |
 |---|---|
-| **Connection refused** | Không có process nghe, bind sai interface/port hoặc kết nối bị từ chối |
-| **Connection timeout** | Đường mạng/firewall/routing hoặc listener không phản hồi đúng hạn |
-| TCP kết nối được rồi bị đóng ngay | Có thể **protocol mismatch**, TLS mismatch, policy hoặc timeout |
-| Kết nối và login thành công nhưng send bị từ chối | **Authorization/routing**, không phải TCP |
-| Send thành công nhưng consumer không nhận | Queue/topic/subscription/routing, ack hoặc consumer-side; không nhất thiết lỗi TCP |
+| **Connection refused** | No listening process, bound to wrong interface/port, or connection rejected |
+| **Connection timeout** | Network path/firewall/routing or listener failing to respond in time |
+| TCP connects and immediately closes | Possible **protocol mismatch**, TLS mismatch, policy rejection, or timeout |
+| Connect and login succeed, send is denied | **Authorization/routing**, not TCP |
+| Send succeeds, consumer receives nothing | Queue/topic/subscription/routing, ack, or consumer-side issue; not necessarily TCP |
 
-Một phép thử mở socket chỉ chứng minh **cổng có thể nhận TCP**, chưa chứng minh protocol messaging tương thích hoặc queue đã có dữ liệu.
+Opening a socket only proves **the port accepts TCP**, not that messaging protocols match or queues hold messages.
 
-## 4. TLS: bảo vệ TCP, không thay đổi semantics của JMS
+## 4. TLS: Securing TCP Without Altering JMS Semantics
 
-TLS cung cấp ba năng lực chính khi cấu hình đúng:
+When properly configured, TLS provides three core capabilities:
 
-1. **Mã hóa** dữ liệu truyền trên đường kết nối.
-2. **Xác minh server** bằng chứng chỉ và hostname; client không nên chỉ tin vì kết nối TCP thành công.
-3. **Xác thực client bằng chứng chỉ (mTLS)** khi bật và triển khai đầy đủ. mTLS khác với user/password hoặc authorization trên destination.
+1. **Encryption** of data over the connection.
+2. **Server verification** via certificates and hostnames; clients should not trust a broker merely because TCP succeeded.
+3. **Client certificate authentication (mTLS)** when enabled and fully configured. mTLS is distinct from username/password auth or destination authorization.
 
-### 4.1. Cơ chế trong một kết nối
+### 4.1. Mechanics Within a Connection
 
 ~~~mermaid
 sequenceDiagram
@@ -170,27 +170,27 @@ sequenceDiagram
     C->>B: JMS send, receive, ack, transaction
 ~~~
 
-TLS handshake thành công **chưa đủ** để nói ứng dụng đã đăng nhập hoặc có quyền consume. Messaging client vẫn phải thực hiện bước wire protocol/authentication; sau đó broker áp dụng ACL cho destination.
+A passing TLS handshake **does not** mean the application is logged in or allowed to consume. The messaging client must still complete its wire-protocol/authentication handshake; the broker then enforces destination ACLs.
 
-### 4.2. KeyStore, TrustStore và danh tính
+### 4.2. KeyStore, TrustStore, and Identity
 
-| Thành phần | Nội dung | Bên thường dùng |
+| Component | Contents | Typically Used By |
 |---|---|---|
-| **Server keystore** | Private key + chứng chỉ broker | Broker (hoặc TLS-terminating proxy) |
-| **Client truststore** | CA/chứng chỉ được tin cậy để xác minh broker | JMS client |
-| **Client keystore** | Private key + chứng chỉ ứng dụng khi mTLS | Client khi broker yêu cầu |
-| **Server truststore** | CA dùng để xác minh chứng chỉ client | Broker khi mTLS bật |
+| **Server keystore** | Broker private key + certificate | Broker (or TLS-terminating proxy) |
+| **Client truststore** | Trusted CAs/certificates to verify the broker | JMS client |
+| **Client keystore** | Application private key + certificate for mTLS | Client when broker requires it |
+| **Server truststore** | CAs used to verify client certificates | Broker when mTLS is enabled |
 
-Tên DNS trong URL mà client kết nối phải khớp **Subject Alternative Name (SAN)** của chứng chỉ; không nên giải quyết lỗi hostname bằng cách tắt xác minh. Nếu truy cập qua load balancer, chứng chỉ phải phù hợp **hostname mà client thực sự dùng** và điểm kết thúc TLS.
+The DNS name in the client's connection URL must match the certificate's **Subject Alternative Name (SAN)**; never resolve hostname errors by disabling verification. When connecting through a load balancer, the certificate must match the **actual hostname the client connects to** at the TLS termination point.
 
-**Rotation:** tránh phụ thuộc một file chứng chỉ có thể bị thay ngoài ý muốn mà không được process reload. Cần biết broker/proxy/client phiên bản đang dùng có reload cert động hay yêu cầu restart/reconnect, và thực hành thay CA/chứng chỉ trước khi hết hạn.
+**Rotation:** avoid relying on a certificate file being swapped behind a running process that does not reload it. Know whether your broker/proxy/client versions support dynamic certificate reload or require restarts/reconnects, and practice rotating CAs/certificates well before expiration.
 
-### 4.3. Artemis TLS acceptor: ví dụ có thể triển khai sau khi gắn secret
+### 4.3. Artemis TLS Acceptor: Deployable Example Once Secrets Are Wired
 
-Artemis sử dụng TCP acceptor với tham số **sslEnabled=true**, ví dụ:
+Artemis uses a TCP acceptor with **sslEnabled=true**, e.g.:
 
 ~~~xml
-<!-- Fragment broker.xml: thay các giá trị ví dụ bằng secret và file thật. -->
+<!-- broker.xml fragment: replace sample values with real secrets and files. -->
 <acceptors>
     <acceptor name="core-tls">
         tcp://0.0.0.0:61617?protocols=CORE;sslEnabled=true;keyStorePath=/opt/mq/certs/broker.p12;keyStoreType=PKCS12;keyStorePassword=REPLACE_VIA_SECRET
@@ -198,27 +198,27 @@ Artemis sử dụng TCP acceptor với tham số **sslEnabled=true**, ví dụ:
 </acceptors>
 ~~~
 
-Trong môi trường thật:
+In real environments:
 
-- Bảo vệ quyền đọc **broker.p12** và lấy password từ cơ chế secret/config injection tương thích phiên bản; **không commit mật khẩu thật** vào repository.
-- Cấu hình **needClientAuth=true** và truststore server khi yêu cầu mTLS. Với xác thực một chiều, broker không cần yêu cầu client cert.
-- Cho phép endpoint qua firewall chỉ từ vùng ứng dụng; **0.0.0.0** nghĩa là nghe trên mọi interface được hệ thống cấp, cần chủ đích.
-- Không giả định bật **sslEnabled** cho toàn broker: thuộc tính ở **acceptor/connector**; có thể có cả cổng TCP thường và TLS riêng, hoặc endpoint tích hợp tùy kiến trúc.
+- Restrict read permissions on **broker.p12** and inject the password via a version-compatible secret/config mechanism; **never commit real passwords** to a repository.
+- Configure **needClientAuth=true** and a server truststore when requiring mTLS. For one-way TLS, the broker does not request a client certificate.
+- Allow firewall access to the endpoint only from application zones; **0.0.0.0** listens on all system interfaces, so use it intentionally.
+- Do not assume **sslEnabled** is broker-wide: it belongs to individual **acceptors/connectors**; plain TCP and dedicated TLS ports or integrated endpoints can coexist per architecture.
 
-Client Artemis cần chọn TLS và tin đúng CA. Ví dụ **URI minh họa** với Netty connector parameters:
+The Artemis client must enable TLS and trust the right CA. **Illustrative URI** with Netty connector parameters:
 
 ~~~text
 tcp://mq.internal.example:61617?sslEnabled=true;trustStorePath=/app/certs/mq-trust.p12;trustStoreType=PKCS12;trustStorePassword=REPLACE_VIA_SECRET;verifyHost=true
 ~~~
 
-Cách cấu hình key/truststore và tên property khả dụng phụ thuộc phiên bản client Artemis; kiểm chứng bằng connection test với thư viện trong dự án. **Không đưa mật khẩu truststore vào chuỗi URL được log/trace trong production**; thay bằng kênh cấu hình bí mật của ứng dụng và client.
+Key/truststore configuration and available property names depend on the Artemis client version; verify via connection tests with your project's library. **Never put truststore passwords in URL strings that get logged/traced in production**; use secure application/client configuration channels instead.
 
-### 4.4. Classic TLS: transport URI khác Artemis
+### 4.4. Classic TLS: Different Transport URI from Artemis
 
-ActiveMQ Classic có **SSL transport**, ví dụ một transport connector:
+ActiveMQ Classic provides an **SSL transport**, e.g. a transport connector:
 
 ~~~xml
-<!-- Classic activemq.xml: cần sslContext/keystore phù hợp được cấu hình riêng. -->
+<!-- Classic activemq.xml: requires valid sslContext/keystore configured separately. -->
 <transportConnectors>
     <transportConnector
         name="openwire-tls"
@@ -226,7 +226,7 @@ ActiveMQ Classic có **SSL transport**, ví dụ một transport connector:
 </transportConnectors>
 ~~~
 
-Phía Classic client, API thường gặp là **ActiveMQSslConnectionFactory**, dùng địa chỉ bắt đầu bằng **ssl://** và cấu hình truststore/keystore của client:
+On the Classic client side, a common class is **`ActiveMQSslConnectionFactory`**, using **`ssl://`** URIs and client truststore/keystore configuration:
 
 ~~~java
 import org.apache.activemq.ActiveMQSslConnectionFactory;
@@ -237,16 +237,16 @@ ActiveMQSslConnectionFactory factory =
 factory.setTrustStore("/app/certs/classic-trust.jks");
 factory.setTrustStorePassword(System.getenv("MQ_TRUSTSTORE_PASSWORD"));
 
-// Khi broker bật mTLS: cấu hình thêm client keyStore/secret.
+// When broker enables mTLS: also configure client keyStore/secret.
 ~~~
 
-Đây là **mảnh thiết lập**; broker Classic phải có **sslContext và khóa/chứng chỉ server** hợp lệ. Không thể chỉ đổi URI client thành **ssl://** rồi mong một cổng TCP thường tự biến thành TLS.
+This is a **setup fragment**; the Classic broker must have a valid **`sslContext` and server key/certificate**. Changing a client URI to **`ssl://`** will not turn a plain TCP port into TLS.
 
-**Khác biệt cần nhớ:** Artemis thường thể hiện TLS trên URI **tcp://...?sslEnabled=true**; Classic thường thể hiện bằng **ssl://**. Không sao chép nguyên URI của sản phẩm này sang client sản phẩm kia.
+**Difference to remember:** Artemis typically expresses TLS via **`tcp://...?sslEnabled=true`**; Classic typically expresses it via **`ssl://`**. Never copy one product's URI verbatim to the other product's client.
 
-### 4.5. Kiểm thử TLS độc lập trước khi chạy JMS
+### 4.5. Testing TLS Independently Before Running JMS
 
-Khi có endpoint TLS và CA test:
+Once you have a TLS endpoint and test CA:
 
 ~~~bash
 openssl s_client \
@@ -257,22 +257,22 @@ openssl s_client \
   -CAfile trusted-ca.pem
 ~~~
 
-Lệnh kiểm tra **bắt tay TLS, chuỗi chứng chỉ và hostname**; kết quả tốt thường có thông tin xác minh thành công. Nếu cấu hình yêu cầu mTLS, bổ sung chứng chỉ và private key client bằng các tùy chọn thích hợp và bảo vệ key. Lệnh này **không phát message JMS**; sau TLS phải thử client với đúng protocol và credential.
+This checks the **TLS handshake, certificate chain, and hostname**; a healthy run confirms verification succeeded. If mTLS is required, pass the client certificate and private key options while protecting the key. This command **does not send JMS messages**; follow up with a JMS client using the right protocol and credentials.
 
-Bài thử âm tính quan trọng:
+Important negative tests:
 
-- Kết nối bằng **hostname khác SAN** → phải bị từ chối khi xác minh hostname.
-- Dùng **CA không được tin cậy** → phải thất bại.
-- Trỏ **TLS client** vào **plaintext TCP port** hoặc ngược lại → bắt tay thất bại, không tự fallback sang plaintext.
-- Client không có chứng chỉ khi broker bật **needClientAuth** → handshake phải thất bại theo cấu hình.
+- Connect using a **hostname not in SAN** → must be rejected when hostname verification is active.
+- Use an **untrusted CA** → must fail.
+- Point a **TLS client** at a **plaintext TCP port** or vice versa → handshake must fail rather than falling back silently to plaintext.
+- Connect without a client certificate when the broker sets **needClientAuth** → handshake must fail per configuration.
 
-Nếu các phép thử âm tính vẫn kết nối được, hãy kiểm tra liệu ứng dụng đã vô tình **disable hostname/certificate verification** hoặc đang đi qua proxy kết thúc TLS với chính sách khác.
+If negative tests still connect, check whether the application accidentally **disabled hostname/certificate verification** or is hitting a TLS-terminating proxy with looser rules.
 
-## 5. WebSocket: đường vào broker qua HTTP Upgrade
+## 5. WebSocket: Entering the Broker via HTTP Upgrade
 
-Trình duyệt không cho ứng dụng JavaScript mở một kết nối TCP tùy ý tới port broker. **WebSocket** tạo kênh hai chiều bắt đầu bằng **HTTP request nâng cấp kết nối (Upgrade)**. Sau handshake thành công, client và server trao đổi các **WebSocket frame**; bên trong frame vẫn cần một **messaging subprotocol** thích hợp như STOMP, AMQP hoặc MQTT khi broker hỗ trợ.
+Browsers do not let JavaScript open arbitrary raw TCP sockets to broker ports. **WebSocket** establishes a bidirectional channel beginning with an **HTTP Upgrade request**. Once the handshake succeeds, client and server exchange **WebSocket frames**; inside those frames you still need a supported **messaging subprotocol** such as STOMP, AMQP, or MQTT.
 
-### 5.1. WebSocket khác gì TCP JMS thuần?
+### 5.1. How Does WebSocket Differ from Plain TCP JMS?
 
 ~~~mermaid
 sequenceDiagram
@@ -290,32 +290,32 @@ sequenceDiagram
     W->>B: STOMP ACK (if client ack mode)
 ~~~
 
-**HTTP 101** chỉ xác nhận bước chuyển sang WebSocket, không đảm bảo STOMP CONNECT thành công hoặc user có quyền subscribe. Trình duyệt có thể báo socket **OPEN** trong khi broker từ chối subprotocol/login, hoặc chỉ chấp nhận CONNECT nhưng destination name/routing không đúng.
+**HTTP 101** only confirms switching to WebSocket; it does not guarantee STOMP `CONNECT` succeeded or that the user has subscribe permissions. A browser can report the socket **`OPEN`** even while the broker rejects the subprotocol/login, or accepts `CONNECT` while destination names/routing fail.
 
-Trong **ws://**, dữ liệu không được TLS bảo vệ. **wss://** là WebSocket trên TLS, nên có xác minh chứng chỉ tương tự HTTPS. Trong trang web HTTPS, trình duyệt thường chặn việc mở **ws://** vì mixed content; hãy dùng **wss://** khi triển khai web thật.
+In **`ws://`**, traffic has no TLS protection. **`wss://`** is WebSocket over TLS, including certificate verification like HTTPS. On HTTPS pages, browsers typically block **`ws://`** as mixed content; use **`wss://`** in real web deployments.
 
-### 5.2. Classic: WebSocket transport connector
+### 5.2. Classic: WebSocket Transport Connector
 
-Classic hỗ trợ WebSocket ở các cấu hình/version phù hợp với messaging subprotocol được tích hợp, thường gặp STOMP qua WebSocket. Ví dụ transport connector:
+Classic supports WebSocket in compatible configs/versions alongside integrated messaging subprotocols, commonly STOMP over WebSocket. Example transport connector:
 
 ~~~xml
-<!-- Classic activemq.xml: endpoint WebSocket ví dụ trên cổng riêng. -->
+<!-- Classic activemq.xml: sample WebSocket endpoint on a dedicated port. -->
 <transportConnectors>
     <transportConnector name="stomp-ws" uri="ws://127.0.0.1:61614"/>
 </transportConnectors>
 ~~~
 
-Đây là mảnh cấu hình test. Không giả định URI **ws://** mang OpenWire theo cùng cách **tcp://**. Cần kiểm tra danh sách subprotocol mà bản Classic đang dùng hỗ trợ và loại client WebSocket tương ứng.
+This is a test configuration fragment. Do not assume **`ws://`** carries OpenWire the same way **`tcp://`** does. Verify the list of subprotocols supported by your Classic version and the corresponding WebSocket client.
 
-Để mở WSS, phải cấu hình TLS trực tiếp trên endpoint hỗ trợ hoặc đặt sau reverse proxy TLS thích hợp. Cấu hình URI **wss://** tại frontend mà backend vẫn chỉ có **ws://** không tự bảo đảm bảo mật đoạn proxy → broker.
+For WSS, configure TLS directly on a supported endpoint or place it behind an appropriate TLS reverse proxy. Using **`wss://`** at the frontend while keeping **`ws://`** on the backend does not secure the proxy → broker hop by itself.
 
-### 5.3. Artemis: acceptor có giao thức phù hợp với WebSocket
+### 5.3. Artemis: Acceptor with a WebSocket-Capable Protocol
 
-Artemis có khả năng nhận kết nối WebSocket cho một số protocol qua các acceptor Netty được cấu hình phù hợp. Ví dụ tách một endpoint cho **STOMP** trong môi trường test:
+Artemis can accept WebSocket connections for certain protocols via properly configured Netty acceptors. Example isolating a **`STOMP`** endpoint in a test environment:
 
 ~~~xml
-<!-- Fragment Artemis broker.xml: kiểm tra WebSocket support
-     và yêu cầu HTTP/Upgrade của phiên bản triển khai. -->
+<!-- Artemis broker.xml fragment: verify WebSocket support
+     and HTTP/Upgrade requirements for your deployed version. -->
 <acceptors>
     <acceptor name="stomp-endpoint">
         tcp://127.0.0.1:61614?protocols=STOMP
@@ -323,19 +323,19 @@ Artemis có khả năng nhận kết nối WebSocket cho một số protocol qua
 </acceptors>
 ~~~
 
-**Phải kiểm tra thực tế** rằng phiên bản và cấu hình Netty acceptor này chấp nhận WebSocket Upgrade ở endpoint đã chọn, không chỉ kết nối TCP STOMP thuần. Nếu môi trường yêu cầu thêm tùy chọn HTTP/WebSocket hoặc reverse proxy, cấu hình chúng theo tài liệu của **phiên bản broker đang dùng**, sau đó xác nhận handshake 101 và STOMP CONNECTED. Một **acceptor nhận STOMP qua TCP** không tự chứng minh client WebSocket sẽ kết nối thành công.
+**Verify empirically** that this broker version and Netty acceptor configuration accept WebSocket Upgrade on the chosen endpoint, not just raw STOMP-over-TCP. If your environment requires extra HTTP/WebSocket options or a reverse proxy, configure them according to your **running broker version's docs**, then verify both the HTTP 101 handshake and STOMP `CONNECTED`. A **TCP STOMP acceptor** alone does not guarantee WebSocket clients will connect cleanly.
 
-Artemis cũng có thể phục vụ giao tiếp WebSocket cho protocol khác tùy phiên bản và acceptor; không dùng một client **STOMP/WebSocket** để nói chuyện với acceptor chỉ bật **CORE**.
+Artemis can also serve WebSocket for other protocols depending on version and acceptor; do not point a **STOMP/WebSocket** client at a **`CORE`-only** acceptor.
 
-### 5.4. JavaScript client: WebSocket vẫn cần STOMP và mapping destination
+### 5.4. JavaScript Client: WebSocket Still Requires STOMP and Destination Mapping
 
-Ví dụ dùng thư viện **@stomp/stompjs** từ ứng dụng browser đã có bundler. Endpoint **wss://mq.example.test/messaging** và destination trong ví dụ chỉ hoạt động khi reverse proxy/Artemis/Classic đã cấu hình **đúng path, STOMP và mapping**:
+Example using **`@stomp/stompjs`** from a bundled browser app. The endpoint **`wss://mq.example.test/messaging`** and destination below only work once the reverse proxy/Artemis/Classic is configured with the **matching path, STOMP, and mapping**:
 
 ~~~javascript
 import { Client } from "@stomp/stompjs";
 
-// Được cấp động theo phiên đăng nhập; tránh để broker password
-// có quyền rộng trong mã frontend được phát công khai.
+// Issued dynamically per login session; avoid embedding broad
+// broker passwords in publicly shipped frontend code.
 const sessionCredential = getShortLivedMessagingCredential();
 
 const client = new Client({
@@ -366,46 +366,46 @@ client.onStompError = (frame) => {
 
 client.activate();
 
-// Khi UI không còn cần subscription:
+// When the UI no longer needs the subscription:
 // await client.deactivate();
 ~~~
 
-**Các giả định bắt buộc:**
+**Mandatory assumptions:**
 
-- Hàm **getShortLivedMessagingCredential** là *placeholder* cho cơ chế cung cấp credential thời hạn ngắn; phải được ứng dụng hiện thực an toàn. Không sao chép đoạn này và điền mật khẩu quản trị broker vào mã frontend.
-- Cú pháp **/topic/** trong subscription là **quy ước mapping ví dụ**. Với Artemis, có thể cấu hình prefix anycast/multicast hoặc dùng tên address tương ứng; với Classic, cách map destination và phiên bản STOMP cần kiểm tra riêng. Dùng sai prefix có thể khiến subscribe không tới topic mong muốn.
-- Thư viện STOMP **không được đảm bảo hoạt động** chỉ vì URI wss tồn tại; endpoint phải hỗ trợ WebSocket và subprotocol STOMP, authentication và destination đúng.
-- **frame.ack()** xác nhận message theo chế độ STOMP đã yêu cầu; nó không tự xác nhận database đã commit. Cơ chế retry/redelivery phụ thuộc broker và chế độ subscription.
+- **`getShortLivedMessagingCredential`** is a *placeholder* for a short-lived credential provisioning mechanism that the app must implement securely. Never copy this snippet and hardcode a broker admin password into frontend code.
+- The **`/topic/`** syntax in `subscribe` is an **illustrative mapping convention**. In Artemis, you may configure anycast/multicast prefixes or use the corresponding address name; in Classic, verify destination mapping and STOMP version separately. Using the wrong prefix can prevent subscribing to the intended topic.
+- A STOMP library is **not guaranteed to work** merely because a `wss` URI exists; the endpoint must support WebSocket, the STOMP subprotocol, authentication, and the target destination.
+- **`frame.ack()`** confirms the message under the requested STOMP ack mode; it does not confirm a database committed. Retry/redelivery behavior depends on the broker and subscription mode.
 
-Trong ứng dụng thực tế, nếu browser chỉ cần tiến độ thanh toán của người dùng, một **backend gateway** nhận event từ broker và đẩy thông báo qua WSS có thể an toàn và dễ kiểm soát quyền hơn việc cho mọi browser kết nối trực tiếp tới broker.
+In real applications, if a browser only needs a user's payment progress, a **backend gateway** consuming broker events and pushing notifications over WSS can be safer and easier to authorize than letting every browser connect directly to the broker.
 
-### 5.5. WebSocket qua proxy: những điểm cần giữ
+### 5.5. WebSocket Behind a Proxy: What Must Be Preserved
 
-Một reverse proxy phải chuyển tiếp đúng cơ chế **HTTP Upgrade**, giữ các header liên quan (đặc biệt **Upgrade**, **Connection**, subprotocol) và có timeout phù hợp kết nối dài. Cần xem xét:
+A reverse proxy must properly forward **HTTP Upgrade**, preserve the required headers (especially **`Upgrade`**, **`Connection`**, and subprotocol headers), and configure timeouts suited to long-lived connections. Watch for:
 
-| Vấn đề | Hậu quả quan sát |
+| Issue | Observed Consequence |
 |---|---|
-| Proxy không hỗ trợ/không chuyển Upgrade | HTTP 400/404/426 hoặc không nhận **101** |
-| TLS/certificate không hợp lệ | Browser từ chối WSS trước khi có STOMP |
-| Path ở frontend khác path backend | Có thể nhận 404 dù broker vẫn sống |
-| Idle timeout quá ngắn | WebSocket rớt định kỳ khi không có message |
-| Không có heartbeat/ping policy phù hợp | Đường đi hỏng nhưng client phát hiện chậm |
-| Origin không được kiểm soát | Website khác có thể thử kết nối nếu chính sách server cho phép |
-| Token không bị ràng buộc theo destination | Browser có thể subscribe dữ liệu không thuộc quyền |
+| Proxy lacks or strips Upgrade | HTTP 400/404/426 or never receives **101** |
+| Invalid TLS/certificate | Browser rejects WSS before STOMP begins |
+| Frontend path differs from backend path | Can return 404 even while broker is healthy |
+| Idle timeout too short | WebSocket drops periodically when quiet |
+| Missing heartbeat/ping policy | Broken path goes undetected by client for too long |
+| Unchecked Origin | Other websites may attempt connections if server policy permits |
+| Token not scoped to destination | Browser can subscribe to unauthorized data |
 
-**Origin không phải authentication**: chỉ dùng kiểm tra Origin để giảm rủi ro từ trang web không mong muốn; vẫn cần cơ chế xác thực và phân quyền cho người dùng/destination. Với trình duyệt, không thể tùy ý gửi mọi HTTP header khi khởi tạo WebSocket bằng WebSocket API chuẩn; chiến lược xác thực qua cookie, token, subprotocol hoặc STOMP CONNECT phải được thiết kế cùng gateway/broker.
+**Origin is not authentication:** Origin checks only reduce risk from unwanted web pages; you still need user/destination authentication and authorization. Because browsers cannot attach arbitrary custom HTTP headers when opening a standard WebSocket via the WebSocket API, auth via cookies, tokens, subprotocols, or STOMP `CONNECT` must be designed jointly across gateway and broker.
 
-**Heartbeat STOMP** và **WebSocket ping/pong** là các cơ chế ở tầng khác nhau. Chúng giúp phát hiện kết nối im lặng, nhưng không thay thế transaction/ack của messaging.
+**STOMP heartbeats** and **WebSocket ping/pong** operate at different layers. They help detect silent connections, but do not replace messaging transactions/acks.
 
-## 6. VM/In-VM transport: broker và client trong cùng JVM
+## 6. VM/In-VM Transport: Broker and Client in the Same JVM
 
-**VM transport** ở đây có nghĩa **in-process communication**, **không phải máy ảo VMware/VirtualBox** và không phải việc hai container cùng host có thể gọi nhau không qua mạng. Client và broker phải chạy **trong cùng JVM process** khi dùng VM/In-VM của sản phẩm.
+**VM transport** here means **in-process communication**, **not VMware/VirtualBox virtual machines** and not two containers on the same host bypassing the network. Client and broker must run **inside the exact same JVM process** when using the product's VM/In-VM transport.
 
-### 6.1. ActiveMQ Classic: VM transport và embedded broker
+### 6.1. ActiveMQ Classic: VM Transport and Embedded Broker
 
-Trong Classic, URI dạng **vm://brokerName** có thể kết nối tới broker cùng JVM. Một số cấu hình Classic cho phép VM transport **tự tạo embedded broker** khi chưa có broker cùng tên; muốn tránh việc này trong test, dùng **create=false** và khởi động broker chủ động.
+In Classic, a **`vm://brokerName`** URI connects to a broker in the same JVM. Some Classic configs allow VM transport to **auto-create an embedded broker** if none exists with that name; to avoid surprises in tests, set **`create=false`** and start the broker explicitly.
 
-Ví dụ khởi động Classic broker nhúng rồi tạo kết nối VM:
+Example starting an embedded Classic broker and opening a VM connection:
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -417,7 +417,7 @@ public class ClassicVmExample {
     public static void main(String[] args) throws Exception {
         BrokerService broker = new BrokerService();
         broker.setBrokerName("my-embedded-broker");
-        broker.setPersistent(false); // Lab: dữ liệu không được lưu bền vững.
+        broker.setPersistent(false); // Lab: messages are not persisted durably.
         broker.setUseJmx(false);
         broker.start();
         broker.waitUntilStarted();
@@ -434,7 +434,7 @@ public class ClassicVmExample {
                     false, Session.AUTO_ACKNOWLEDGE);
                 try {
                     session.createQueue("lab.vm.commands");
-                    // Tạo producer/consumer và gửi message tại đây.
+                    // Create producer/consumer and send messages here.
                 } finally {
                     session.close();
                 }
@@ -449,21 +449,21 @@ public class ClassicVmExample {
 }
 ~~~
 
-Đoạn code trên là **skeleton** khởi tạo/test transport; nó không tự gửi/nhận message chỉ bằng **session.createQueue()**. Để kiểm chứng luồng đầy đủ, tạo producer, consumer trong cùng VM và gửi một text message rồi nhận lại.
+This snippet is a **skeleton** initializing/testing the transport; **`session.createQueue()`** alone does not send or receive messages. To verify the full flow, create a producer and consumer inside the same VM, send a text message, and receive it back.
 
-**Lưu ý API:** với JMS 1.1, **javax.jms.Connection không triển khai AutoCloseable ở mọi API/version**. Vì vậy, trong ví dụ tổng quát tương thích rộng, nên dùng **try/finally + connection.close()** thay vì giả định có thể dùng try-with-resources. Nếu thư viện JMS tương ứng cung cấp AutoCloseable qua API mới, dùng cú pháp phù hợp sau khi kiểm tra version.
+**API note:** in JMS 1.1, **`javax.jms.Connection` did not implement `AutoCloseable` across all APIs/versions**. Therefore, in broad compatibility examples, prefer **`try/finally + connection.close()`** rather than assuming `try-with-resources`. If your JMS library provides `AutoCloseable` via a newer API, use it after checking the version.
 
-### 6.2. Artemis: In-VM transport khác triển khai Classic
+### 6.2. Artemis: In-VM Transport Differs from Classic's Implementation
 
-Artemis có **In-VM transport** cho trường hợp broker được nhúng trong cùng JVM, thường dựa trên transport Core và connector/acceptor in-vm. Một URI được gặp trong ví dụ Artemis là **vm://0**, với **0** chỉ server ID trong JVM.
+Artemis provides an **In-VM transport** for brokers embedded in the same JVM, typically based on Core transport and in-vm acceptors/connectors. A common URI in Artemis examples is **`vm://0`**, where **`0`** identifies the server ID within the JVM.
 
 ~~~text
-# Ví dụ endpoint In-VM của Artemis; broker phải đã được khởi động
-# trong cùng JVM và có acceptor/connector in-vm tương thích.
+# Example Artemis In-VM endpoint; the broker must already be running
+# in the same JVM with a compatible in-vm acceptor/connector.
 vm://0
 ~~~
 
-Trong Java, khi embedded broker đã chạy và endpoint này được bật, client Artemis có thể được cấu hình:
+In Java, once the embedded broker is running with this endpoint enabled, the Artemis client can be configured as:
 
 ~~~java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -471,32 +471,32 @@ import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory("vm://0");
 
-// Tạo JMSContext/Connection từ factory, gửi và nhận như với TCP.
+// Create JMSContext/Connection from factory, send and receive just like TCP.
 ~~~
 
-**Khác biệt phải ghi nhớ:**
+**Differences to remember:**
 
-- **Classic vm://brokerName** và **Artemis vm://serverId** thuộc hai triển khai khác nhau; không dùng URI hay cách khởi động embedded broker của Classic cho Artemis.
-- Artemis In-VM không biến một broker chạy ở JVM khác thành broker “local” chỉ vì cùng máy vật lý.
-- In-VM cần lifecycle **khởi động broker trước, khởi tạo client sau, đóng client trước, dừng broker sau**.
-- Nếu app test dùng broker in-memory/không persistent, message có thể biến mất khi process test kết thúc. **VM là cách truyền dữ liệu, không phải lời hứa durability**.
+- **Classic `vm://brokerName`** and **Artemis `vm://serverId`** belong to two separate implementations; do not mix Classic's URI or embedded-broker startup code with Artemis.
+- Artemis In-VM does not make a broker in another JVM "local" simply by running on the same physical machine.
+- In-VM requires strict lifecycle ordering: **start broker first, initialize client next, close client first, stop broker last**.
+- If test apps use an in-memory/non-persistent broker, messages vanish when the test process exits. **VM is a data transport, not a durability promise.**
 
-### 6.3. Khi nào VM/In-VM đáng dùng?
+### 6.3. When Is VM/In-VM Worth Using?
 
-| Trường hợp | Phù hợp? | Vì sao |
+| Case | Suitable? | Why |
 |---|---|---|
-| Unit/integration test với broker nhúng cùng process | Có | Không cần port/network bên ngoài |
-| Demo API JMS nhỏ, chạy và dọn tài nguyên trong một JVM | Có | Dễ tạo môi trường biệt lập |
-| Production monolith cố ý nhúng broker | Có thể, nhưng cần đánh giá kỹ | Lifecycle, storage, HA và nâng cấp gắn chặt vào ứng dụng |
-| Hai Java service chạy JVM riêng trên cùng host | Không | Khác ranh giới process |
-| Pod A kết nối broker container/pod B trên cùng node | Không | Cần TCP/TLS hoặc mạng được hỗ trợ |
-| Test failover, firewall, TLS, broker độc lập | Không | In-VM bỏ qua các tầng đang muốn kiểm thử |
+| Unit/integration tests with an embedded in-process broker | Yes | Needs no external ports or network |
+| Small JMS API demo running and cleaning up in one JVM | Yes | Easy to keep isolated |
+| Production monolith intentionally embedding a broker | Possible, needs careful review | Lifecycle, storage, HA, and upgrades become tied to the app |
+| Two Java services in separate JVMs on the same host | No | Crosses process boundaries |
+| Pod A connecting to broker container/pod B on the same node | No | Requires TCP/TLS or supported networking |
+| Testing failover, firewalls, TLS, or standalone brokers | No | In-VM bypasses the very layers under test |
 
-Đừng dùng toàn bộ test suite chỉ với VM/In-VM nếu production sử dụng TLS qua mạng: test VM không phát hiện lỗi truststore, SAN, firewall, proxy, TCP idle timeout hay wire protocol mismatch.
+Do not run your entire test suite solely on VM/In-VM if production uses TLS over the network: VM tests miss truststore, SAN, firewall, proxy, TCP idle timeout, and wire-protocol mismatch bugs.
 
-## 7. Một đoạn Java/JMS kiểm thử cùng hành vi qua các transport phù hợp
+## 7. One Java/JMS Probe Testing Identical Behavior Across Supported Transports
 
-Với backend Java dùng Artemis Core, có thể dùng **cùng nghiệp vụ** để kiểm tra hai endpoint **TCP** và **TLS**; nếu broker nhúng có In-VM phù hợp, dùng cùng code để so hành vi messaging qua **vm://0**. Ví dụ dùng **JMS 2.x namespace javax.jms** và **artemis-jms-client** tương thích:
+For a Java backend using Artemis Core, you can run the **same business code** against both **TCP** and **TLS** endpoints; if an embedded broker exposes a compatible In-VM endpoint, the same code can compare messaging behavior over **`vm://0`**. Example using **JMS 2.x namespace `javax.jms`** and a compatible **`artemis-jms-client`**:
 
 ~~~java
 import java.util.UUID;
@@ -525,7 +525,7 @@ public final class TransportProbe {
         try (JMSContext ctx = factory.createContext(
                  user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            Queue queue = ctx.createQueue(DEST); // Handle phía client.
+            Queue queue = ctx.createQueue(DEST); // Client-side handle.
 
             if ("send".equals(args[0])) {
                 String eventId = UUID.randomUUID().toString();
@@ -551,7 +551,7 @@ public final class TransportProbe {
 
                     System.out.println("Received: "
                         + message.getStringProperty("eventId"));
-                    // Ứng dụng thật: commit nghiệp vụ idempotent trước.
+                    // Real app: commit idempotent business work first.
                     ctx.commit();
                     System.out.println("Committed receive");
                 } finally {
@@ -574,207 +574,207 @@ public final class TransportProbe {
 }
 ~~~
 
-**Yêu cầu trước khi chạy:**
+**Prerequisites before running:**
 
-- Queue **lab.transport.commands** đã được khai báo ANYCAST hoặc broker test đã được cấu hình auto-create đúng. **createQueue** trong JMS không bảo đảm queue vật lý tồn tại.
-- Client **artemis-jms-client** đúng phiên bản, đúng namespace **javax.jms**. Nếu dùng Jakarta Messaging, đổi sang client và import **jakarta.jms** nhất quán.
-- User được quyền gửi/nhận queue. Với **vm://0**, embedded broker đã chạy trong chính JVM của chương trình; hai lần chạy **java** riêng biệt là hai JVM, nên **không thể** coi hai tiến trình độc lập này là một phép thử In-VM kết nối chung.
-- Địa chỉ kết nối và truststore của TLS được truyền từ cấu hình bí mật, không commit password vào source code hoặc argument lệnh nơi chúng có thể lộ trong process listing/log.
+- Queue **`lab.transport.commands`** is declared ANYCAST or the test broker allows proper auto-creation. **`createQueue`** in JMS does not guarantee the physical queue exists.
+- **`artemis-jms-client`** matches your broker version and uses **`javax.jms`**. If using Jakarta Messaging, switch consistently to the Jakarta client and **`jakarta.jms`** imports.
+- User has send/receive permissions on the queue. For **`vm://0`**, the embedded broker runs in the program's own JVM; two separate **`java`** invocations are two JVMs, so they **cannot** share an In-VM test.
+- Connection addresses and TLS truststores come from secret configuration rather than committing passwords to source code or passing them on command lines where process listings/logs can leak them.
 
-**Quan sát kỳ vọng:** khi TCP/TLS/VM đều đi tới **cùng queue trên cùng broker và cùng session semantics**, các message được gửi, nhận, commit và có thể redeliver theo cùng policy. Chúng khác ở cách **thiết lập kết nối, bảo vệ kênh, phạm vi truy cập và failure mode**; không nên thấy khác biệt nghiệp vụ nếu cùng cấu hình destination/ack.
+**Expected observation:** when TCP/TLS/VM all target the **same queue on the same broker with identical session semantics**, messages are sent, received, committed, and redelivered under the same policy. They differ in **connection setup, channel protection, reachability scope, and failure modes**, not in business semantics when destination and ack settings match.
 
-### 7.1. Đừng dùng WebSocket URL với Artemis Core JMS factory
+### 7.1. Do Not Pass a WebSocket URL to the Artemis Core JMS Factory
 
-Ví dụ sau **không phải** phép thay thế tương đương:
+The following is **not** an equivalent substitution:
 
 ~~~text
-tcp://mq.internal:61616               ← Artemis Core JMS factory phù hợp
-wss://mq.example.test/messaging        ← WebSocket client + subprotocol riêng
+tcp://mq.internal:61616               ← Suitable for Artemis Core JMS factory
+wss://mq.example.test/messaging        ← Requires WebSocket client + subprotocol
 ~~~
 
-JMS factory của Artemis Core không tự biến thành STOMP-over-WebSocket chỉ nhờ đổi **tcp://** thành **wss://**. Nếu cần một giao thức dùng chung giữa Java backend và browser, phải chọn **client/protocol** hỗ trợ phía tương ứng, rồi xác minh mapping destination và ack. Trường hợp thường gặp: Java backend dùng **Core/TLS**, browser dùng **STOMP/WSS** qua gateway, cùng kết nối tới một topic/queue của broker đã cấu hình đúng.
+The Artemis Core JMS factory does not turn into STOMP-over-WebSocket merely by replacing **`tcp://`** with **`wss://`**. To bridge Java backends and browsers, pick the **client/protocol** supported on each side and verify destination and ack mappings. A common architecture: Java backends use **Core/TLS**, browsers use **STOMP/WSS** via a gateway, both connecting to properly configured broker topics/queues.
 
-## 8. So sánh vận hành: bảo mật, hiệu năng, độ tin cậy
+## 8. Operational Comparison: Security, Performance, Reliability
 
-| Tiêu chí | TCP | TLS-over-TCP | WebSocket/WSS | VM/In-VM |
+| Criterion | TCP | TLS-over-TCP | WebSocket/WSS | VM/In-VM |
 |---|---|---|---|---|
-| Phạm vi | Khác process/host qua mạng | Khác process/host qua mạng | Browser, proxy, client hỗ trợ WS | **Cùng JVM** |
-| Mã hóa kênh | Không mặc định | Có khi cấu hình/xác minh đúng | **WSS** có; WS thường không | Không đi qua mạng, không dùng TLS theo cách TCP |
-| Chứng chỉ server | Không | Có | WSS có | Không áp dụng như TCP |
-| HTTP proxy / firewall web | Không tự phù hợp | Thường cần TCP pass-through hoặc proxy phù hợp | Thường thuận tiện nhờ HTTP Upgrade | Không có đường truyền mạng |
-| Overhead | Thấp ở transport | TLS handshake và chi phí mã hóa | HTTP Upgrade + WS framing + có thể TLS | Thường ít overhead truyền mạng |
-| Debug network | Socket/protocol logs | Thêm TLS logs/cert | Thêm HTTP 101, proxy, WS frame | Debug in-process |
-| Crash broker | Socket mất, client cần reconnect | Tương tự TCP, thêm TLS handshake | WS đóng/timeout; client cần reconnect | Embedded broker cùng process có thể chết cùng app |
-| Bảo đảm message delivery | Do broker/JMS policy | Không tăng tự động vì TLS | Do subprotocol và broker policy | Do broker/JMS policy |
-| Tác vụ chính | Backend messaging | Backend messaging an toàn | Streaming tương tác hai chiều | Test/embedding |
+| Scope | Cross-process/host over network | Cross-process/host over network | Browsers, proxies, WS-capable clients | **Same JVM** |
+| Channel encryption | None by default | Yes when properly configured/verified | **WSS** yes; plain WS no | No network hop; does not use TLS like TCP |
+| Server certificate | No | Yes | WSS yes | Not applicable like TCP |
+| HTTP proxies / web firewalls | Not directly compatible | Often needs TCP pass-through or suitable proxy | Often friendly thanks to HTTP Upgrade | No network transport |
+| Overhead | Low at transport layer | TLS handshake and crypto overhead | HTTP Upgrade + WS framing + optional TLS | Typically minimal transport overhead |
+| Network debugging | Socket/protocol logs | Adds TLS logs/certificates | Adds HTTP 101, proxies, WS frames | In-process debugging |
+| Broker crash | Socket drops, client must reconnect | Like TCP, plus TLS handshake | WS closes/times out; client must reconnect | Embedded broker in same process can crash with app |
+| Message delivery guarantees | Driven by broker/JMS policy | Not automatically increased by TLS | Driven by subprotocol and broker policy | Driven by broker/JMS policy |
+| Primary role | Backend messaging | Secure backend messaging | Bidirectional interactive streaming | Testing/embedding |
 
-**Không khẳng định một transport “luôn nhanh hơn” transport khác.** Hiệu năng phụ thuộc message size, batching, TLS cipher/hardware, persistent journal, transaction, network RTT, consumer credit/prefetch và tải broker. Với message bền vững, **I/O storage và ack/commit** có thể ảnh hưởng latency lớn hơn vài byte framing WebSocket.
+**Never claim one transport is "always faster" than another.** Performance depends on message size, batching, TLS ciphers/hardware, persistent journals, transactions, network RTT, consumer credit/prefetch, and broker load. For persistent messages, **storage I/O and ack/commit** often dominate latency far more than a few bytes of WebSocket framing.
 
-### 8.1. Nên benchmark gì?
+### 8.1. What Should You Benchmark?
 
-Benchmark ít nhất hai chiều:
+Benchmark along at least these dimensions:
 
-1. **Kết nối:** thời gian bắt tay TCP, TLS, HTTP Upgrade hoặc khởi động embedded broker; tỷ lệ connect fail.
-2. **Messaging:** send/commit latency p50/p95/p99, throughput message/s, kích thước payload, consumer ACK latency, redelivery.
-3. **Tài nguyên:** CPU client/broker, memory, number of connections, broker disk I/O, TLS session reuse.
-4. **Sự cố:** ngắt mạng, restart broker, rotate cert, idle timeout, WebSocket reconnect, queue backlog.
+1. **Connectivity:** TCP, TLS, HTTP Upgrade handshake times or embedded broker startup; connect failure rates.
+2. **Messaging:** send/commit latency p50/p95/p99, message/s throughput, payload sizes, consumer ACK latency, redelivery.
+3. **Resources:** client/broker CPU, memory, connection counts, broker disk I/O, TLS session reuse.
+4. **Failures:** network cuts, broker restarts, certificate rotation, idle timeouts, WebSocket reconnects, queue backlogs.
 
-Ghi rõ khi benchmark có **persistent message** và **transacted session** hay không. Một benchmark gửi NON_PERSISTENT không ack không đại diện cho lệnh thanh toán cần durability.
+State explicitly whether benchmarks use **persistent messages** and **transacted sessions**. A benchmark sending unacked `NON_PERSISTENT` messages does not represent payment commands requiring durability.
 
-## 9. Chẩn đoán: kết nối thành công ở tầng nào?
+## 9. Diagnosis: At Which Layer Did the Connection Succeed?
 
-Một lệnh kiểm tra port hay HTTP status thường tạo cảm giác an toàn giả. Nên kiểm tra theo chuỗi sau:
+A simple port check or HTTP status can create a false sense of security. Verify in sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Client không nhận message"] --> B{"Network/endpoint reachable?"}
-    B -->|Không| N["DNS, port, bind, firewall"]
-    B -->|Có| C{"Transport handshake OK?"}
-    C -->|Không| T["TLS cert/SAN, WS Upgrade, transport mismatch"]
-    C -->|Có| D{"Wire protocol và auth OK?"}
-    D -->|Không| P["CORE vs OpenWire/STOMP/AMQP; credential"]
-    D -->|Có| E{"Destination và ACL đúng?"}
-    E -->|Không| R["Routing, queue binding, send/consume permission"]
-    E -->|Có| F["Kiểm tra queue / subscription / in-flight / ack"]
+    A["Client not receiving messages"] --> B{"Network/endpoint reachable?"}
+    B -->|No| N["DNS, port, bind, firewall"]
+    B -->|Yes| C{"Transport handshake OK?"}
+    C -->|No| T["TLS cert/SAN, WS Upgrade, transport mismatch"]
+    C -->|Yes| D{"Wire protocol and auth OK?"}
+    D -->|No| P["CORE vs OpenWire/STOMP/AMQP; credentials"]
+    D -->|Yes| E{"Destination and ACLs right?"}
+    E -->|No| R["Routing, queue binding, send/consume permissions"]
+    E -->|Yes| F["Check queue / subscription / in-flight / ack"]
 ~~~
 
-### 9.1. Triệu chứng → nguyên nhân thường gặp
+### 9.1. Symptoms → Likely Causes
 
-| Triệu chứng | Khả năng cao | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 |---|---|---|
-| **Connection refused** trên cổng dự kiến | Broker không nghe cổng, bind loopback, service chưa chạy | Kiểm tra listener/broker log/địa chỉ thực tế |
-| **Timeout** khi connect | Firewall, route hoặc proxy không chuyển tiếp | Test network từ đúng host/container client |
-| TCP test thành công, JMS handshake thất bại | Sai wire protocol hoặc server endpoint | Đối chiếu acceptor protocols, client library |
-| TLS báo hostname mismatch | DNS sử dụng khác SAN của cert | Xem cert, SNI và URL client |
-| TLS **wrong version number** hoặc EOF sớm | TLS client đang gặp plaintext port/proxy sai | Kiểm tra SSL enable và port/termination |
-| WSS trả 400/404/426 thay vì 101 | Sai path, proxy Upgrade hoặc endpoint không hỗ trợ WS | Kiểm tra request/response HTTP và proxy config |
-| WebSocket 101 nhưng STOMP báo ERROR | Subprotocol, credential hoặc destination mapping sai | Đọc STOMP CONNECTED/ERROR và log broker |
-| WebSocket bị đóng sau một lúc idle | Proxy/load balancer timeout, heartbeat thiếu | Kiểm tra ping/pong, STOMP heartbeat và idle timeout |
-| **vm://** không kết nối được | Broker không nằm cùng JVM, sai broker name/server ID | Kiểm tra embedded broker lifecycle |
-| Connect được, gửi thành công, queue không có message | Sai routing/queue, TTL, subscription hoặc gửi tới broker khác | Đọc address/queue binding và counters |
-| Consumer xử lý lặp sau reconnect | Ack/commit chưa chắc thành công trước khi mất kết nối | Kiểm tra redelivery và idempotency |
+| **Connection refused** on expected port | Broker not listening, bound to loopback, service stopped | Inspect listener, broker logs, and actual bind address |
+| **Timeout** on connect | Firewall, routing, or proxy not forwarding | Test network reachability from exact client host/container |
+| TCP test passes, JMS handshake fails | Wrong wire protocol or server endpoint | Compare acceptor protocols and client library |
+| TLS reports hostname mismatch | DNS name differs from certificate SAN | Inspect certificate, SNI, and client URL |
+| TLS **wrong version number** or early EOF | TLS client hitting plaintext port or misconfigured proxy | Check `sslEnabled` and port/termination setup |
+| WSS returns 400/404/426 instead of 101 | Wrong path, proxy Upgrade issue, or WS unsupported on endpoint | Inspect HTTP request/response and proxy config |
+| WebSocket 101 succeeds, STOMP returns ERROR | Wrong subprotocol, credentials, or destination mapping | Read STOMP `CONNECTED`/`ERROR` and broker logs |
+| WebSocket closes after brief idle period | Proxy/load balancer timeout, missing heartbeats | Check ping/pong, STOMP heartbeats, and idle timeouts |
+| **`vm://`** fails to connect | Broker not in same JVM, wrong broker name/server ID | Verify embedded broker lifecycle |
+| Connects and sends cleanly, queue stays empty | Wrong routing/queue, TTL, subscription, or wrong broker | Check address/queue bindings and counters |
+| Consumer processes duplicates after reconnect | Uncertain ack/commit before disconnect | Check redelivery and idempotency |
 
-### 9.2. Ba lớp health check khác nhau
+### 9.2. Three Distinct Health Check Layers
 
-- **L1 – Transport:** socket TCP kết nối được, TLS handshake hợp lệ hoặc WS trả 101.
-- **L2 – Protocol/auth:** client thực sự tạo session/connection được; STOMP CONNECTED hoặc JMS connection hợp lệ.
-- **L3 – Nghiệp vụ:** gửi/nhận một message test trên destination chuyên dụng, kiểm tra ack/commit/latency.
+- **L1 – Transport:** TCP socket connects, TLS handshake passes, or WS returns 101.
+- **L2 – Protocol/auth:** client opens a real session/connection; STOMP `CONNECTED` or valid JMS connection.
+- **L3 – Business flow:** sends/receives a test message on a dedicated test destination, checking ack/commit/latency.
 
-Chỉ đạt L1 không nên báo cả hệ thống messaging đang khỏe. Đối với health check L3, tránh gửi message vào queue nghiệp vụ thực hoặc tạo backlog/alert ngoài ý muốn; dùng đích test có owner và retention rõ ràng.
+Passing L1 alone must not mark the entire messaging system healthy. For L3 health checks, avoid injecting probe messages into live business queues or triggering false alerts; use a dedicated test destination with a clear owner and retention policy.
 
-## 10. Timeout, heartbeat, reconnect và kết quả commit mơ hồ
+## 10. Timeouts, Heartbeats, Reconnects, and Ambiguous Commit Outcomes
 
-Transport ổn định hôm nay không có nghĩa ứng dụng sẽ tự phục hồi khi broker restart ngày mai.
+A transport that looks stable today does not mean the app will recover cleanly when the broker restarts tomorrow.
 
-### 10.1. Những loại thời gian chờ phải phân biệt
+### 10.1. Wait Times to Distinguish
 
-- **Connection timeout:** thời gian mở socket hoặc bắt tay.
-- **Read/inactivity timeout:** thời gian không nhận dữ liệu, thường liên quan heartbeat ở tầng protocol.
-- **TLS handshake timeout:** giới hạn thời gian đàm phán bảo mật.
-- **WebSocket idle/proxy timeout:** proxy đóng khi không có traffic hoặc heartbeat phù hợp.
-- **JMS receive timeout:** thời gian chờ một message, **không phải** thời gian kết nối còn sống.
-- **Application processing timeout:** thời gian xử lý nghiệp vụ downstream; không được nhầm với mất kết nối broker.
+- **Connection timeout:** time allowed to open a socket or complete handshakes.
+- **Read/inactivity timeout:** silence threshold, usually tied to protocol-level heartbeats.
+- **TLS handshake timeout:** limit on security negotiation.
+- **WebSocket idle/proxy timeout:** proxy closing connections lacking traffic or proper heartbeats.
+- **JMS receive timeout:** time waiting for a message, **not** connection liveness.
+- **Application processing timeout:** downstream business work duration; do not confuse with broker disconnect.
 
-Một consumer có thể **receive timeout** vì queue trống trong khi kết nối hoàn toàn khỏe. Ngược lại, socket có thể còn hiển thị tồn tại nhưng broker đã chuyển vai trò và client cần cơ chế phát hiện inactivity.
+A consumer can hit **`receive` timeout** simply because the queue is empty while the connection is completely healthy. Conversely, a socket may still appear open while the broker failed over and the client relies on inactivity detection.
 
-### 10.2. Reconnect không thay thế idempotency
+### 10.2. Reconnect Does Not Replace Idempotency
 
-Giả sử producer gửi một persistent message, broker đã commit nhưng TCP/TLS/WS đứt trước khi client nhận phản hồi. Producer có thể nhìn thấy timeout nhưng không biết broker đã lưu message hay chưa. Nếu retry một message mới, consumer có thể nhận hai message có cùng hiệu ứng nghiệp vụ.
+Suppose a producer sends a persistent message, the broker commits it, and TCP/TLS/WS drops before the client receives the response. The producer sees a timeout without knowing whether the broker stored the message. Retrying as a fresh message can cause consumers to execute the same business effect twice.
 
-Áp dụng:
+Apply:
 
-- **eventId/commandId** ổn định qua các lần retry, không phát sinh ID mới cho cùng một yêu cầu nghiệp vụ.
-- **Outbox** nếu cần đồng bộ transaction database với việc phát message.
-- **Consumer idempotent** theo business key bằng unique constraint hoặc inbox.
-- **Retry có giới hạn** và quan sát được.
-- Client failover/reconnect **đúng với sản phẩm và protocol**. URI **failover:(...)** của Classic không thể sao chép nguyên sang Artemis rồi coi hành vi giống nhau.
+- Stable **`eventId`/`commandId`** preserved across retries, never generating fresh IDs for the same business request.
+- **Outbox** when message emission must stay consistent with database transactions.
+- **Idempotent consumers** keyed by business ID via unique constraints or an inbox table.
+- **Bounded, observable retries**.
+- Client failover/reconnect **matching the product and protocol**. Classic's **`failover:(...)`** URI cannot be copied verbatim into Artemis expecting identical behavior.
 
-### 10.3. TLS và WebSocket khi HA/failover
+### 10.3. TLS and WebSocket Under HA/Failover
 
-Nếu client kết nối broker qua **DNS/load balancer**, cần xác định ai chuyển tuyến khi node active chết, và endpoint mới có chứng chỉ hợp lệ cho hostname được dùng. Với WebSocket, proxy có thể giữ một socket cũ đã chết hoặc định tuyến reconnect sang node chưa có subscription; cần thử qua failure injection, không chỉ xem L4/L7 health endpoint.
+When clients connect via **DNS/load balancer**, determine what shifts traffic when an active node dies, and confirm the new endpoint serves a certificate valid for that hostname. With WebSocket, a proxy can keep a dead socket open or route reconnects to a node lacking expected subscriptions; test with failure injection rather than trusting L4/L7 health checks alone.
 
-Với In-VM, broker và ứng dụng thường cùng vòng đời process; **không có network failover** theo nghĩa hai broker độc lập. Nếu mục tiêu là kiểm thử HA, dùng TCP/TLS ở topology tương ứng.
+With In-VM, broker and app share a process lifecycle; there is **no network failover** across independent brokers. To test HA, use TCP/TLS in a matching multi-node topology.
 
-## 11. Bài thực hành so sánh bốn transport có kiểm chứng
+## 11. Verifiable Lab Comparing All Four Transports
 
-Sử dụng **broker lab** tách khỏi production. Chuẩn bị một queue ANYCAST **lab.transport.commands** và một topic/multicast address **lab.transport.events**, với permission gửi/nhận phù hợp. Giữ **payload và chính sách ack/transaction giống nhau** giữa các phép thử có thể so sánh.
+Use a **lab broker** isolated from production. Provision an ANYCAST queue **`lab.transport.commands`** and a topic/multicast address **`lab.transport.events`** with appropriate send/receive permissions. Keep **payloads and ack/transaction settings identical** across comparable tests.
 
-### Lab A — TCP: phân biệt reachability và protocol
+### Lab A — TCP: Distinguishing Reachability from Protocol
 
-1. Chạy Artemis acceptor **CORE** trên một cổng TCP test.
-2. Dùng **TransportProbe** ở mục 7 để send và receive qua **tcp://host:port**.
-3. Ghi lại queue count trước/sau send, receive, commit.
-4. Dùng một client cấu hình sai protocol hoặc port vào endpoint test để quan sát lỗi handshake.
-5. Giải thích tại sao “TCP port mở” không chứng minh “JMS gửi được”.
+1. Run an Artemis **`CORE`** acceptor on a test TCP port.
+2. Use **`TransportProbe`** from Section 7 to send and receive over **`tcp://host:port`**.
+3. Record queue counts before/after send, receive, and commit.
+4. Point a misconfigured protocol client or wrong port at the test endpoint to observe handshake failure.
+5. Explain why "TCP port open" does not prove "JMS can send".
 
-**Đạt:** có log connect/send/commit/receive và chỉ ra được lỗi ở network, protocol hay queue.
+**Pass:** connect/send/commit/receive logs captured and errors isolated to network, protocol, or queue.
 
-### Lab B — TLS: chứng minh có xác minh danh tính
+### Lab B — TLS: Proving Identity Verification
 
-1. Tạo certificate với SAN khớp hostname test, cấu hình keystore server và CA/truststore client.
-2. Mở Artemis TLS acceptor riêng, kết nối bằng URI/client TLS phù hợp.
-3. Chạy send và receive, ghi latency so với TCP trên cùng cấu hình broker.
-4. Thử **sai CA**, **sai hostname**, **TLS vào cổng plaintext** và kiểm tra tất cả thất bại theo kỳ vọng.
-5. Nếu dùng mTLS, thử client không có certificate và một client certificate được tin cậy nhưng **không có quyền send**.
+1. Create a certificate with a SAN matching the test hostname, plus server keystore and client CA/truststore.
+2. Open a dedicated Artemis TLS acceptor and connect using a matching TLS URI/client.
+3. Run send and receive, noting latency vs. TCP on the same broker config.
+4. Test **wrong CA**, **wrong hostname**, and **TLS against a plaintext port**, confirming all fail as expected.
+5. If testing mTLS, test a client lacking a certificate and a client with a trusted certificate that **lacks send permission**.
 
-**Đạt:** phân biệt được **TLS handshake thành công**, **JMS login thành công** và **authorization thành công** bằng ba phép thử khác nhau.
+**Pass:** distinguish **successful TLS handshake**, **successful JMS login**, and **successful authorization** using three distinct tests.
 
-### Lab C — WebSocket/WSS: kiểm tra toàn bộ HTTP Upgrade + STOMP
+### Lab C — WebSocket/WSS: Testing Full HTTP Upgrade + STOMP
 
-1. Cấu hình Classic WebSocket transport hoặc Artemis acceptor được xác nhận hỗ trợ WebSocket + STOMP.
-2. Nếu đi qua reverse proxy, bật WSS, chuyển tiếp Upgrade và cấu hình path đã thống nhất.
-3. Kết nối bằng một STOMP-over-WebSocket client; xác minh HTTP **101**, STOMP **CONNECTED**, sau đó SEND/SUBSCRIBE/ACK.
-4. Ngắt WebSocket bất ngờ và kiểm tra subscription, in-flight và redelivery theo policy.
-5. Để socket rỗi vượt qua một chu kỳ heartbeat, quan sát liệu proxy giữ kết nối hay đóng.
-6. Thử endpoint không hỗ trợ WebSocket để phân biệt lỗi HTTP Upgrade với lỗi STOMP.
+1. Configure a Classic WebSocket transport or an Artemis acceptor confirmed to support WebSocket + STOMP.
+2. If behind a reverse proxy, enable WSS, Upgrade forwarding, and agreed path routing.
+3. Connect with a STOMP-over-WebSocket client; verify HTTP **101**, STOMP **`CONNECTED`**, then `SEND`/`SUBSCRIBE`/`ACK`.
+4. Drop the WebSocket abruptly and inspect subscriptions, in-flight messages, and policy-driven redelivery.
+5. Leave the socket idle past one heartbeat interval and verify whether the proxy keeps or closes it.
+6. Test an endpoint without WebSocket support to distinguish HTTP Upgrade errors from STOMP errors.
 
-**Đạt:** không nhầm trạng thái browser socket **OPEN** với thành công ở tầng STOMP hoặc hoàn tất nghiệp vụ.
+**Pass:** never confuse browser socket **`OPEN`** with STOMP success or business completion.
 
-### Lab D — VM/In-VM: kiểm tra ranh giới process
+### Lab D — VM/In-VM: Testing Process Boundaries
 
-1. Khởi động embedded broker trong **cùng JVM** với client.
-2. Kết nối bằng **vm://brokerName** (Classic) hoặc **vm://serverId** (Artemis) phù hợp.
-3. Gửi/nhận một text message và ack/commit.
-4. Dừng embedded broker, xác minh client không thể tiếp tục trao đổi như trước.
-5. Cố kết nối từ **JVM khác** chỉ bằng URI VM và chứng minh đó không phải transport liên tiến trình.
+1. Start an embedded broker inside the **same JVM** as the client.
+2. Connect using **`vm://brokerName`** (Classic) or **`vm://serverId`** (Artemis) accordingly.
+3. Send/receive a text message and ack/commit.
+4. Stop the embedded broker and verify the client cannot continue exchanging messages as before.
+5. Attempt to connect from a **different JVM** using only the VM URI to prove it is not an inter-process transport.
 
-**Đạt:** giải thích được vì sao VM transport tiện cho integration test nhưng không thay thế test network/TLS hoặc broker tách process.
+**Pass:** explain why VM transport is convenient for integration tests yet cannot replace network/TLS tests or out-of-process broker testing.
 
-### Bảng ghi kết quả lab
+### Lab Results Table
 
-| Phép thử | Kết nối | Protocol handshake | Send/commit | Receive/ack | Failure injection |
+| Test | Connection | Protocol Handshake | Send/Commit | Receive/Ack | Failure Injection |
 |---|---|---|---|---|---|
-| TCP + Core | TCP socket | Artemis Core | Theo queue test | Theo consumer test | Sai port/protocol |
-| TLS + Core | TLS + cert | Artemis Core | Cùng semantics TCP | Cùng semantics TCP | Sai CA/SAN |
-| WSS + STOMP | HTTP 101 + TLS | STOMP CONNECTED | STOMP SEND | STOMP SUBSCRIBE/ACK | Proxy timeout/auth |
-| In-VM + Core | Nội bộ JVM | Core/In-VM | Cùng semantics broker | Cùng semantics broker | Broker stop/sai JVM |
+| TCP + Core | TCP socket | Artemis Core | Per test queue | Per test consumer | Wrong port/protocol |
+| TLS + Core | TLS + cert | Artemis Core | Same semantics as TCP | Same semantics as TCP | Wrong CA/SAN |
+| WSS + STOMP | HTTP 101 + TLS | STOMP `CONNECTED` | STOMP `SEND` | STOMP `SUBSCRIBE`/`ACK` | Proxy timeout/auth |
+| In-VM + Core | Intra-JVM | Core/In-VM | Same broker semantics | Same broker semantics | Broker stop/wrong JVM |
 
-## 12. Các sai lầm kiến trúc thường gặp
+## 12. Common Architectural Mistakes
 
-1. **Đổi tcp:// thành ssl:// hoặc wss:// để “bật mã hóa”.** Client, endpoint và protocol phải được cấu hình hỗ trợ TLS hoặc WebSocket tương ứng. Đổi chuỗi URI không làm listener chuyển chế độ.
-2. **Mở TLS nhưng bỏ xác minh hostname/certificate.** Khi đó có mã hóa nhưng tính xác thực server không được bảo đảm như kỳ vọng.
-3. **Xem WSS là một protocol messaging.** WSS chỉ bảo vệ WebSocket; vẫn cần STOMP/AMQP/MQTT hoặc subprotocol thực sự được hỗ trợ.
-4. **Dùng OpenWire, Core và STOMP như thể giống nhau.** Cùng là message broker nhưng frame, tính năng và mapping destination khác; test phải dùng đúng client.
-5. **Dùng VM transport giữa hai process riêng.** VM/In-VM hoạt động trong cùng JVM, không dựa trên việc hai chương trình chạy cùng host.
-6. **Dựa vào test VM để kết luận production TLS sẽ chạy.** Test VM bỏ qua firewall, DNS, proxy, chứng chỉ và lỗi kết nối thật.
-7. **Exposing broker trực tiếp cho mọi browser với tài khoản dùng chung.** Việc WSS được mã hóa không bảo vệ quyền truy cập sai; cần token ngắn hạn, scope và backend gateway khi phù hợp.
-8. **Nhìn TCP connect thành công rồi kết luận queue đã sẵn sàng.** Vẫn cần protocol/auth, destination binding, ACL và consumer.
-9. **Xem reconnect là bảo đảm exactly-once.** Trong cửa sổ mất kết nối khi commit, kết quả có thể mơ hồ; ứng dụng phải idempotent.
-10. **Tắt heartbeat vì kết nối WebSocket “vẫn xanh”.** Proxy/load balancer có thể đóng idle connection, còn lỗi half-open cần phương thức phát hiện phù hợp.
+1. **Changing `tcp://` to `ssl://` or `wss://` to "enable encryption."** Client, endpoint, and protocol must all be configured for TLS or WebSocket. Changing the URI string does not switch listener mode.
+2. **Enabling TLS while disabling hostname/certificate verification.** You get encryption without reliable server authentication.
+3. **Treating WSS as a messaging protocol.** WSS only secures WebSocket; you still need STOMP/AMQP/MQTT or another supported subprotocol.
+4. **Treating OpenWire, Core, and STOMP as interchangeable.** All talk to a message broker, yet frames, features, and destination mappings differ; test with the real client.
+5. **Using VM transport between two separate processes.** VM/In-VM works within one JVM, not merely because two programs run on the same host.
+6. **Relying on VM tests to claim production TLS will work.** VM tests skip firewalls, DNS, proxies, certificates, and real network failures.
+7. **Exposing the broker directly to every browser with shared credentials.** Encrypted WSS does not fix excessive permissions; use short-lived scoped tokens and a backend gateway where appropriate.
+8. **Assuming a successful TCP connect means the queue is ready.** Protocol/auth, destination bindings, ACLs, and consumers still matter.
+9. **Treating reconnect as an exactly-once guarantee.** In disconnect windows during commit, outcomes can be ambiguous; apps must be idempotent.
+10. **Disabling heartbeats because the WebSocket looks "green."** Proxies/load balancers reap idle connections, and half-open failures require active detection.
 
-## 13. Checklist trước khi chọn transport cho một dịch vụ
+## 13. Checklist Before Choosing a Transport for a Service
 
-- [ ] Xác nhận **Classic hay Artemis**, phiên bản broker và client, wire protocol được bật ở endpoint.
-- [ ] Xác định client chạy **trình duyệt, backend process riêng hay cùng JVM** với broker.
-- [ ] Chọn TCP, TLS, WS/WSS hoặc VM/In-VM theo ranh giới mạng và yêu cầu bảo mật; ghi rõ vì sao chọn.
-- [ ] Có sơ đồ endpoint, bind interface, port, proxy/LB, protocol và destination mapping.
-- [ ] Với TLS/WSS: xác minh CA, SAN, hostname, mTLS nếu cần và quy trình certificate rotation.
-- [ ] Với WebSocket: kiểm tra HTTP Upgrade 101, subprotocol negotiation, login, Origin, heartbeat và proxy timeout.
-- [ ] Với VM/In-VM: kiểm tra broker thật sự cùng JVM, lifecycle khởi động/đóng và chế độ persistence.
-- [ ] Broker cho đúng quyền send/consume, không cấp credential quản trị cho client thường hoặc browser.
-- [ ] Kiểm thử **transport handshake → protocol/auth → send/receive/ack** thành các bước riêng.
-- [ ] Kiểm tra behavior khi cắt mạng/stop broker, reconnect, kết quả commit mơ hồ và consumer redelivery.
-- [ ] Ghi các chỉ số connect failure, TLS failure, WS disconnect, queue age, in-flight và ACK latency.
-- [ ] Tối thiểu một bài integration test dùng **đúng transport production**; không chỉ test embedded VM.
+- [ ] Confirm **Classic or Artemis**, broker and client versions, and wire protocols enabled on the endpoint.
+- [ ] Identify whether clients run in **browsers, separate backend processes, or the same JVM** as the broker.
+- [ ] Choose TCP, TLS, WS/WSS, or VM/In-VM based on network boundaries and security requirements; document the rationale.
+- [ ] Diagram endpoints, bind interfaces, ports, proxies/LBs, protocols, and destination mappings.
+- [ ] For TLS/WSS: verify CA, SAN, hostname, mTLS if needed, and certificate rotation procedures.
+- [ ] For WebSocket: test HTTP Upgrade 101, subprotocol negotiation, login, Origin, heartbeats, and proxy timeouts.
+- [ ] For VM/In-VM: verify broker truly shares the JVM, startup/shutdown lifecycle, and persistence mode.
+- [ ] Broker enforces tight send/consume permissions, never handing admin credentials to regular clients or browsers.
+- [ ] Test **transport handshake → protocol/auth → send/receive/ack** as distinct steps.
+- [ ] Test behavior on network cuts/broker stops, reconnects, ambiguous commit outcomes, and consumer redelivery.
+- [ ] Track metrics for connect failures, TLS failures, WS disconnects, queue age, in-flight counts, and ACK latency.
+- [ ] Run at least one integration test using the **actual production transport**, not embedded VM alone.
 
-**Ghi nhớ:** TCP là nền tảng mạng, TLS bảo vệ kênh, WebSocket mở đường cho client/proxy HTTP và VM/In-VM phục vụ trao đổi **trong một JVM**. Cả bốn chỉ xác định **cách message đi tới broker**; độ bền, routing, transaction, redelivery và DLQ vẫn do broker cùng ứng dụng Java/JMS quyết định. Chọn đúng transport bằng cách xác minh **ranh giới process, wire protocol, danh tính kết nối và kịch bản lỗi** của hệ thống thực tế.
+**Remember:** TCP provides the network foundation, TLS protects the channel, WebSocket opens a path for HTTP clients/proxies, and VM/In-VM handles **intra-JVM** exchange. All four only govern **how messages reach the broker**; durability, routing, transactions, redelivery, and DLQs are still governed by the broker and Java/JMS application. Choose the right transport by verifying your real system's **process boundaries, wire protocols, connection identities, and failure scenarios**.

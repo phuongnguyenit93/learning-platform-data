@@ -1,24 +1,24 @@
-# Lấy chứng thư issuer theo API của phiên bản sử dụng
+# Retrieving Issuer Certificates by API Version
 
-> **Spring Vault — Chứng thư PKI.** Khi ứng dụng Java dùng HashiCorp Vault làm hạ tầng PKI, điều quan trọng không chỉ là lấy được một PEM. Cần xác định **Vault server đang chạy phiên bản nào, Spring Vault đang dùng API nào, PKI engine được mount ở đâu và muốn đọc issuer nào**. Chọn sai endpoint dễ dẫn tới lấy nhầm CA mặc định, thiếu chuỗi chứng thư hoặc nhầm API đọc công khai với API quản trị cần quyền.
+> **Spring Vault — PKI Certificates.** When a Java application uses HashiCorp Vault as its PKI infrastructure, retrieving a PEM string is not all that matters. You need to identify **which version the Vault server runs, which API Spring Vault uses, where the PKI engine is mounted, and which issuer you want to read**. Choosing the wrong endpoint easily leads to fetching the wrong default CA, missing the certificate chain, or mistaking a public read endpoint for an administrative API requiring privileges.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and context
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **issuer certificate (CA certificate)** với chứng thư được Vault cấp cho ứng dụng (*leaf certificate*), khóa riêng và chuỗi tin cậy (*CA chain*).
-- Chọn URL API đọc issuer phù hợp giữa Vault **trước 1.11** và **từ 1.11 trở lên**, bao gồm hệ thống có nhiều issuer trong một PKI mount.
-- Sử dụng `VaultOperations.opsForPki(...)` và `VaultPkiOperations.getIssuerCertificate(...)` trong **Spring Vault từ 3.1**; biết cách dùng `VaultOperations.read(...)` khi thư viện Java cũ hơn.
-- Nhận kết quả JSON, PEM hoặc DER; phân tích `X509Certificate` bằng Java và kiểm tra chứng thư/chain trước khi dùng.
-- Xử lý lựa chọn issuer khi rotate CA, lỗi endpoint, lỗi phân quyền, sai mount và các vấn đề an toàn khi đưa CA vào truststore.
+- Distinguish an **issuer certificate (CA certificate)** from an application-issued certificate (*leaf certificate*), private keys, and trust chains (*CA chain*).
+- Choose the right API URL to read an issuer between Vault **pre-1.11** and **1.11+**, including systems with multiple issuers in a single PKI mount.
+- Use `VaultOperations.opsForPki(...)` and `VaultPkiOperations.getIssuerCertificate(...)` in **Spring Vault 3.1+**; know how to use `VaultOperations.read(...)` when the Java library is older.
+- Receive JSON, PEM, or DER output; parse `X509Certificate` in Java; and inspect the certificate/chain before use.
+- Handle issuer selection during CA rotation, endpoint errors, permission errors, wrong mounts, and security considerations when placing CAs into a truststore.
 
-Ví dụ giả định Vault đã bật **PKI secrets engine tại mount `pki/`** và một issuer đã được tạo/import. Đây là bài **đọc chứng thư issuer hiện có**, không hướng dẫn tạo root CA, ký chứng thư mới hoặc lấy khóa riêng.
+The examples assume Vault has enabled the **PKI secrets engine at mount `pki/`** and an issuer has been created/imported. This lesson covers **reading an existing issuer certificate**, not creating a root CA, signing new certificates, or retrieving private keys.
 
-## 2. Hiểu đúng issuer và API đọc chứng thư
+## 2. Understanding issuers and certificate read APIs
 
-Trong Vault PKI, **issuer** là thực thể CA mà Vault quản lý để ký chứng thư, bao gồm chứng thư CA và tham chiếu tới key material phù hợp. Chứng thư X.509 công khai của issuer có thể được phân phối cho bên xác minh. **Private key của CA không được trả về từ endpoint đọc chứng thư**.
+In Vault PKI, an **issuer** is a CA entity managed by Vault to sign certificates, comprising a CA certificate and a reference to the corresponding key material. The issuer's public X.509 certificate can be distributed to verifiers. **The CA's private key is never returned from certificate read endpoints**.
 
-Ví dụ hệ thống có hai CA intermediate trong một mount:
+Example system with two intermediate CAs in one mount:
 
 ```mermaid
 flowchart TD
@@ -27,84 +27,84 @@ flowchart TD
     A --> D["Default issuer: B"]
     B --> E["CA certificate A"]
     C --> F["CA certificate B"]
-    E --> G["CA chain / root tin cậy"]
+    E --> G["CA chain / trusted root"]
     F --> G
-    H["Java Spring Vault"] --> I{"Chọn API và issuer"}
+    H["Java Spring Vault"] --> I{"Select API and issuer"}
     I --> |"default"| D
-    I --> |"Tên hoặc issuer ID"| B
-    I --> |"Tên hoặc issuer ID"| C
+    I --> |"Name or issuer ID"| B
+    I --> |"Name or issuer ID"| C
 ```
 
-Cần phân biệt:
+Key distinctions:
 
-| Khái niệm | Nội dung | Dùng khi nào |
+| Concept | Contents | When used |
 |---|---|---|
-| **Issuer certificate** | Chứng thư X.509 của CA mà Vault dùng ký chứng thư con | Xác định CA, kiểm tra chứng thư, xây dựng chuỗi |
-| **Issuer reference** (`issuer_ref`) | Issuer ID, tên issuer đã đặt, hoặc `default` | Chỉ định CA cần đọc trong Vault 1.11+ |
-| **CA chain** (`ca_chain`) | Danh sách chứng thư CA liên quan, có thể gồm issuer và các CA cha mà Vault biết | Xác minh đường dẫn chứng thực hoặc phân phối chain |
-| **Default issuer** | Issuer được cấu hình mặc định cho mount | Ứng dụng chấp nhận việc CA được thay qua cấu hình |
-| **Leaf certificate** | Chứng thư TLS/service được cấp theo role hoặc CSR | Dùng làm danh tính của workload; **không phải** chứng thư issuer |
-| **Trust anchor** | CA được client tin cậy theo chính sách độc lập | Cấu hình truststore; **không tự tin cậy** chỉ vì tải từ Vault |
+| **Issuer certificate** | X.509 certificate of the CA Vault uses to sign child certificates | Identifying the CA, verifying certificates, building chains |
+| **Issuer reference** (`issuer_ref`) | Issuer ID, configured issuer name, or `default` | Specifying which CA to read in Vault 1.11+ |
+| **CA chain** (`ca_chain`) | List of related CA certificates, potentially including the issuer and parent CAs known to Vault | Verifying certification paths or distributing the chain |
+| **Default issuer** | The issuer configured as the mount's default | Applications accepting CA changes via configuration |
+| **Leaf certificate** | TLS/service certificate issued via role or CSR | Serves as workload identity; **not** an issuer certificate |
+| **Trust anchor** | CA trusted by clients under an independent policy | Configuring truststores; **not automatically trusted** just because it was downloaded from Vault |
 
-**Điểm cần nhớ:** GET issuer certificate chỉ giúp **đọc** CA certificate. Nó không chứng minh chain đáng tin và không thay thế quy trình phê duyệt trust anchor.
+**Key takeaway:** Getting the issuer certificate only **reads** the CA certificate. It does not prove the chain is trustworthy and does not replace the trust anchor approval process.
 
-## 3. Bảng chọn API theo phiên bản: quyết định trước khi lập trình
+## 3. API selection table by version: decide before coding
 
-Vault **từ 1.11.0** bổ sung khả năng quản lý **nhiều issuers trong một PKI mount**. Các endpoint mới chọn issuer theo `issuer_ref`; API cũ tiếp tục tồn tại để đọc issuer mặc định. Về phía Spring Vault, API `getIssuerCertificate(...)` được giới thiệu **từ Spring Vault 3.1**.
+Vault **1.11.0+** added support for managing **multiple issuers within a single PKI mount**. The new endpoints select an issuer via `issuer_ref`; legacy APIs remain to read the default issuer. On the Spring Vault side, `getIssuerCertificate(...)` was introduced in **Spring Vault 3.1**.
 
-| Vault server | Spring Vault | Cách đọc phù hợp | Giới hạn cần nhớ |
+| Vault server | Spring Vault | Recommended read method | Constraints to keep in mind |
 |---|---|---|---|
-| **Trước 1.11** | Bất kỳ phiên bản tương thích | `GET /v1/pki/cert/ca` (JSON), `/v1/pki/ca/pem` (PEM), `/v1/pki/ca` (DER) | Chỉ CA mặc định; không có `issuer_ref` của API multi-issuer |
-| **1.11 trở lên** | **3.1 trở lên** | `vaultOperations.opsForPki("pki").getIssuerCertificate(ref)` hoặc overload `Encoding` | Lấy đúng issuer được chỉ định; kiểm tra ref và mount |
-| **1.11 trở lên** | **Cũ hơn 3.1** | `VaultOperations.read("pki/issuer/<ref>/json")` hoặc HTTP GET endpoint PEM/DER | Có API phía Vault nhưng thư viện Spring chưa có method typed |
-| **1.11 trở lên** | Bất kỳ | `GET /v1/pki/issuer/<ref>/json`, `.../pem`, `.../der` | JSON chứa `certificate` và `ca_chain`; PEM/DER là dạng chứng thư mã hóa |
-| **1.11 trở lên** | Bất kỳ | `GET /v1/pki/cert/ca` hoặc `/v1/pki/ca/pem` | Đường dẫn tương thích cũ, luôn đọc **default issuer** |
+| **Pre-1.11** | Any compatible version | `GET /v1/pki/cert/ca` (JSON), `/v1/pki/ca/pem` (PEM), `/v1/pki/ca` (DER) | Default CA only; no multi-issuer `issuer_ref` API |
+| **1.11 or later** | **3.1 or later** | `vaultOperations.opsForPki("pki").getIssuerCertificate(ref)` or `Encoding` overload | Reads the exact specified issuer; verify ref and mount |
+| **1.11 or later** | **Older than 3.1** | `VaultOperations.read("pki/issuer/<ref>/json")` or HTTP GET PEM/DER endpoint | Vault provides the API, but the Spring library lacks typed methods |
+| **1.11 or later** | Any | `GET /v1/pki/issuer/<ref>/json`, `.../pem`, `.../der` | JSON returns `certificate` and `ca_chain`; PEM/DER return encoded certificate |
+| **1.11 or later** | Any | `GET /v1/pki/cert/ca` or `/v1/pki/ca/pem` | Legacy compatibility paths; always read the **default issuer** |
 
-`<ref>` trong bảng là **một path segment**, ví dụ `default`, `intermediate-2026` hoặc issuer UUID. Trong URL thật phải thay mount `pki` bằng vị trí Vault đã cấu hình, chẳng hạn `pki-int`. Không nhầm **Vault server version** với **phiên bản Spring Vault trong Java dependency**.
+`<ref>` in the table is **a single path segment**, such as `default`, `intermediate-2026`, or an issuer UUID. In real URLs, replace mount `pki` with your configured Vault path, such as `pki-int`. Do not confuse the **Vault server version** with the **Spring Vault dependency version in Java**.
 
-Sơ đồ chọn endpoint:
+Endpoint selection diagram:
 
 ```mermaid
 flowchart TD
-    A["Xác nhận version Vault server"] --> B{"Vault >= 1.11?"}
-    B -->|"Không"| C["Legacy: pki/cert/ca hoặc pki/ca/pem"]
-    B -->|"Có"| D{"Spring Vault >= 3.1?"}
-    D -->|"Có"| E["opsForPki().getIssuerCertificate(ref)"]
-    D -->|"Không"| F["VaultOperations.read(.../issuer/ref/json)"]
-    E --> G["Kiểm tra certificate, ca_chain và CA identity"]
+    A["Verify Vault server version"] --> B{"Vault >= 1.11?"}
+    B -->|"No"| C["Legacy: pki/cert/ca or pki/ca/pem"]
+    B -->|"Yes"| D{"Spring Vault >= 3.1?"}
+    D -->|"Yes"| E["opsForPki().getIssuerCertificate(ref)"]
+    D -->|"No"| F["VaultOperations.read(.../issuer/ref/json)"]
+    E --> G["Inspect certificate, ca_chain, and CA identity"]
     F --> G
     C --> G
 ```
 
-Không lấy kết luận chỉ từ tên artifact `spring-vault-core`: kiểm tra version thực trong dependency tree/build và phiên bản Vault thực trên server. API Javadoc được chọn phải là **Javadoc đúng major/minor đang dùng**.
+Do not guess from the `spring-vault-core` artifact name alone: check the actual version in your dependency tree/build and the actual Vault server version. Consult the **Javadoc matching the exact major/minor version in use**.
 
-## 4. Xác định mount và issuer trước khi gọi API
+## 4. Verify mount and issuer before calling the API
 
-Với tài khoản quản trị trong **môi trường lab**, kiểm tra Vault đang chạy và mount PKI:
+With an admin account in a **lab environment**, verify Vault is running and check the PKI mount:
 
 ```bash
-# VAULT_ADDR và xác thực đã được cấu hình cho môi trường thử nghiệm.
+# VAULT_ADDR and authentication are already configured for the test environment.
 vault status
 vault secrets list -detailed
 
-# Với Vault 1.11+ có API nhiều issuer:
+# On Vault 1.11+ with the multi-issuer API:
 vault list pki/issuers
 ```
 
-`vault status` hiển thị version **của server** và trạng thái sealed/HA. `vault secrets list -detailed` giúp xác nhận `pki/` thực sự là PKI engine. Với quyền/kiểu auth hạn chế, lệnh quản trị có thể bị từ chối; ứng dụng chỉ cần biết mount đã được đội vận hành cung cấp. **Không cấp policy quản trị chỉ để gọi GET chứng thư công khai.**
+`vault status` shows the **server** version and sealed/HA status. `vault secrets list -detailed` confirms `pki/` is indeed a PKI engine. Under restricted permissions/auth, admin commands may be rejected; applications only need to know the mount provided by the operations team. **Never grant administrative policies just to GET public certificates.**
 
-Vault 1.11+ cho phép tra danh sách issuer bằng HTTP:
+Vault 1.11+ lets you list issuers via HTTP:
 
 ```bash
 export VAULT_ADDR="https://vault.example.internal"
 
-# LIST là HTTP method được Vault hỗ trợ; không phải GET thông thường.
+# LIST is a Vault-supported HTTP method; not a standard GET.
 curl --silent --show-error --fail-with-body \
   --request LIST \
   "$VAULT_ADDR/v1/pki/issuers"
 ```
 
-Response được rút gọn:
+Abbreviated response:
 
 ```json
 {
@@ -125,17 +125,17 @@ Response được rút gọn:
 }
 ```
 
-Các UUID và tên trên chỉ là **dữ liệu minh họa**. `issuer_ref` có ba lựa chọn:
+The UUIDs and names above are **illustrative data only**. `issuer_ref` offers three options:
 
-1. **`default`:** lấy issuer hiện được Vault cấu hình làm mặc định. Phù hợp nếu ứng dụng chủ đích theo cấu hình rotation.
-2. **Tên issuer:** dễ đọc, ví dụ `intermediate-2026`. Phải biết tên đó có tồn tại và chưa bị đổi.
-3. **Issuer ID:** phân biệt chính xác một issuer cụ thể. Hữu ích khi cần kiểm tra hoặc đối chiếu chứng thư của một CA trong lịch sử rotation.
+1. **`default`:** fetches whichever issuer Vault currently configures as default. Suitable if the app intentionally follows rotation configuration.
+2. **Issuer name:** human-readable, e.g., `intermediate-2026`. You must know that the name exists and has not been renamed.
+3. **Issuer ID:** uniquely identifies one specific issuer. Useful when inspecting or comparing a CA certificate from rotation history.
 
-Nếu dùng `default`, không được giả định CA luôn cố định theo thời gian: operator có thể thay default trong cùng mount. Nếu cần ghim danh tính CA, quản lý thông tin ID/fingerprint bằng cấu hình và quy trình được duyệt, đồng thời lập kế hoạch rotate truststore.
+If using `default`, never assume the CA stays constant over time: operators can change the default within the same mount. If you need to pin CA identity, manage ID/fingerprint details through configuration and approved workflows while planning truststore rotation.
 
-## 5. Đọc issuer bằng HTTP API của Vault 1.11+
+## 5. Reading an issuer via the Vault 1.11+ HTTP API
 
-### 5.1. JSON: thích hợp khi cần chứng thư và chain
+### 5.1. JSON: best when certificate and chain are needed
 
 ```bash
 export VAULT_ADDR="https://vault.example.internal"
@@ -146,7 +146,7 @@ curl --silent --show-error --fail-with-body \
   "$VAULT_ADDR/v1/$PKI_MOUNT/issuer/$ISSUER_REF/json"
 ```
 
-Dạng kết quả rút gọn:
+Abbreviated response structure:
 
 ```json
 {
@@ -161,12 +161,12 @@ Dạng kết quả rút gọn:
 }
 ```
 
-- `data.certificate` là chứng thư PEM của **issuer được chọn**.
-- `data.ca_chain` là danh sách CA certificate tạo nên chain mà Vault biết về issuer. Với mô hình có intermediate/root, kiểm tra từng phần tử và thứ tự trước khi xuất cho client.
-- `revocation_time` là thông tin trạng thái thu hồi liên quan; cần kết hợp kiểm tra thời hạn, dấu ký và chính sách tin cậy.
-- Không coi một phần tử bất kỳ của `ca_chain` là trust anchor đã được tin cậy trên máy Java.
+- `data.certificate` is the PEM certificate of **the selected issuer**.
+- `data.ca_chain` is the list of CA certificates forming the chain Vault knows for the issuer. In intermediate/root setups, check each element and its order before exposing to clients.
+- `revocation_time` reports associated revocation status; combine with validity checks, signatures, and trust policy.
+- Never treat an arbitrary element of `ca_chain` as an already-trusted trust anchor on the Java host.
 
-### 5.2. PEM: phù hợp với công cụ TLS và OpenSSL
+### 5.2. PEM: suited for TLS tools and OpenSSL
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -177,9 +177,9 @@ openssl x509 -in issuer.pem -noout \
   -subject -issuer -serial -dates -fingerprint -sha256
 ```
 
-PEM là text chứa block `-----BEGIN CERTIFICATE-----`, không phải khóa riêng. Không dùng `openssl rsa` hoặc parser private key để đọc endpoint này.
+PEM is text containing a `-----BEGIN CERTIFICATE-----` block, not a private key. Do not use `openssl rsa` or private key parsers on this endpoint.
 
-### 5.3. DER: phù hợp trực tiếp với Java X.509 parser
+### 5.3. DER: directly suited for Java X.509 parsers
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -190,38 +190,38 @@ openssl x509 -inform DER -in issuer.der -noout \
   -subject -issuer -dates
 ```
 
-DER là dữ liệu nhị phân. Không đọc `issuer.der` bằng UTF-8 text reader rồi kỳ vọng PEM. **Endpoint PEM/DER trả về chứng thư issuer ở định dạng yêu cầu; khi cần danh sách chain và metadata, ưu tiên JSON.**
+DER is binary data. Do not read `issuer.der` with a UTF-8 text reader expecting PEM. **PEM/DER endpoints return the issuer certificate in the requested encoding; when you need the chain list and metadata, prefer JSON.**
 
-### 5.4. API công khai khác API quản trị
+### 5.4. Public APIs vs. administrative APIs
 
-| Endpoint (bỏ `/v1/` và tên mount) | Mục đích | Yêu cầu auth theo tài liệu Vault |
+| Endpoint (omitting `/v1/` and mount name) | Purpose | Auth required per Vault docs |
 |---|---|---|
-| `issuer/:issuer_ref/json` | Chứng thư issuer và chain dạng JSON | **Không** |
-| `issuer/:issuer_ref/pem` | Chứng thư issuer dạng PEM | **Không** |
-| `issuer/:issuer_ref/der` | Chứng thư issuer dạng DER | **Không** |
-| `issuers` bằng `LIST` | Danh sách issuer ID và tên | **Không** |
-| `issuer/:issuer_ref` (không có `/json`) | **Metadata quản trị**: ID, tên, tham chiếu khóa, usage, chain policy... | **Có** |
-| `config/issuers` hoặc cập nhật `issuer/:issuer_ref` | Thay cấu hình default/quản lý issuer | **Có** |
+| `issuer/:issuer_ref/json` | Issuer certificate and chain in JSON | **No** |
+| `issuer/:issuer_ref/pem` | Issuer certificate in PEM | **No** |
+| `issuer/:issuer_ref/der` | Issuer certificate in DER | **No** |
+| `issuers` via `LIST` | List of issuer IDs and names | **No** |
+| `issuer/:issuer_ref` (without `/json`) | **Admin metadata**: ID, name, key reference, usage, chain policy, etc. | **Yes** |
+| `config/issuers` or updating `issuer/:issuer_ref` | Change default configuration / manage issuers | **Yes** |
 
-Đừng sửa URL `.../issuer/team-ca/json` thành `.../issuer/team-ca` để đọc “chi tiết hơn” trong workload thường. Đó là **API khác**; ứng dụng sẽ có yêu cầu ACL khác và không cần quyền quản trị để chỉ lấy chứng thư công khai.
+Do not change `.../issuer/team-ca/json` to `.../issuer/team-ca` in regular workloads to read "more details." That is a **different API**; the application would require different ACLs and does not need admin privileges merely to fetch public certificates.
 
-## 6. Vault trước 1.11: chỉ đọc chứng thư CA mặc định
+## 6. Vault pre-1.11: reading only the default CA certificate
 
-Với Vault cũ chưa hỗ trợ multi-issuer, dùng các endpoint legacy:
+For older Vault versions without multi-issuer support, use the legacy endpoints:
 
 ```bash
 export VAULT_ADDR="https://vault-legacy.example.internal"
 
-# JSON: dữ liệu certificate của CA mặc định
+# JSON: certificate data of the default CA
 curl --silent --show-error --fail-with-body \
   "$VAULT_ADDR/v1/pki/cert/ca"
 
-# PEM: CA mặc định
+# PEM: default CA
 curl --silent --show-error --fail-with-body \
   "$VAULT_ADDR/v1/pki/ca/pem" \
   --output ca.pem
 
-# DER: CA mặc định
+# DER: default CA
 curl --silent --show-error --fail-with-body \
   "$VAULT_ADDR/v1/pki/ca" \
   --output ca.der
@@ -229,13 +229,13 @@ curl --silent --show-error --fail-with-body \
 openssl x509 -in ca.pem -noout -subject -issuer -dates
 ```
 
-**Không gọi** `/pki/issuer/:issuer_ref/json` trên Vault trước 1.11; endpoint này chưa được cung cấp và thường trả lỗi route/404. Nếu ứng dụng phải quản lý nhiều CA trên Vault cũ, cần cấu trúc nhiều PKI mounts hoặc nâng cấp Vault theo kế hoạch của đội vận hành.
+**Do not call** `/pki/issuer/:issuer_ref/json` on pre-1.11 Vault; that endpoint does not exist there and typically returns a route/404 error. If an application must manage multiple CAs on an older Vault, structure separate PKI mounts or upgrade Vault per operations planning.
 
-Ở Vault 1.11+, các endpoint legacy vẫn hữu dụng để hỗ trợ client cũ, nhưng **luôn chọn default issuer**. Việc cần đúng issuer cũ khi rotate CA đòi hỏi chuyển sang endpoint theo `issuer_ref`.
+On Vault 1.11+, legacy endpoints remain useful for older clients, but **always select the default issuer**. Reading a specific older issuer during CA rotation requires switching to the `issuer_ref` endpoints.
 
-## 7. Spring Vault 3.1 trở lên: dùng `VaultPkiOperations`
+## 7. Spring Vault 3.1+: using `VaultPkiOperations`
 
-API typed từ Spring Vault **3.1** là cách rõ ràng nhất nếu cả thư viện và Vault server hỗ trợ.
+The typed API introduced in Spring Vault **3.1** is the cleanest approach when both the library and Vault server support it.
 
 ```java
 import java.security.cert.CertificateException;
@@ -254,14 +254,14 @@ public class IssuerCertificateReader {
     private final VaultPkiOperations pki;
 
     public IssuerCertificateReader(VaultOperations vaultOperations) {
-        // Phải trùng với mount PKI thực tế, không phải tên role.
+        // Must match the actual PKI mount, not a role name.
         this.pki = vaultOperations.opsForPki("pki");
     }
 
     public X509Certificate readIssuer(String issuerRef)
             throws CertificateException {
 
-        // issuerRef nhận "default", tên issuer hoặc issuer ID.
+        // issuerRef accepts "default", an issuer name, or an issuer ID.
         Objects.requireNonNull(issuerRef, "issuerRef");
 
         VaultIssuerCertificateRequestResponse response =
@@ -272,10 +272,10 @@ public class IssuerCertificateReader {
             throw new CertificateException("Vault returned no issuer certificate");
         }
 
-        // X.509 của issuer, không phải private key.
+        // Issuer's X.509 certificate, not a private key.
         X509Certificate x509 = payload.getX509Certificate();
 
-        // Kiểm tra validity của bản thân chứng thư.
+        // Check validity of the certificate itself.
         x509.checkValidity();
         if (x509.getBasicConstraints() < 0) {
             throw new CertificateException("Returned certificate is not a CA");
@@ -286,9 +286,9 @@ public class IssuerCertificateReader {
 }
 ```
 
-`getIssuerCertificate(String)` truy cập API JSON theo issuer reference và ánh xạ thành `VaultIssuerCertificateRequestResponse`, có `Certificate` cùng dữ liệu CA chain. `payload.getCertificate()` lấy nội dung chứng thư; `payload.getCaChain()` (ở các bản API hỗ trợ) giúp xem chain.
+`getIssuerCertificate(String)` calls the JSON API by issuer reference and maps it into `VaultIssuerCertificateRequestResponse`, which holds a `Certificate` along with CA chain data. `payload.getCertificate()` returns the certificate content; `payload.getCaChain()` (on API versions supporting it) exposes the chain.
 
-Ví dụ nơi gọi:
+Caller example:
 
 ```java
 X509Certificate cert = issuerCertificateReader.readIssuer("default");
@@ -298,11 +298,11 @@ System.out.println("Issuer : " + cert.getIssuerX500Principal());
 System.out.println("NotAfter: " + cert.getNotAfter());
 ```
 
-Đây là ví dụ **trích thông tin public certificate**. Không in token hoặc private key. Ngoài `checkValidity()` và `getBasicConstraints()`, ứng dụng kiểm định thực tế còn phải xây dựng đường dẫn chứng thực theo trust anchors được cấu hình, kiểm tra chữ ký, KeyUsage/BasicConstraints phù hợp và trạng thái thu hồi theo chính sách. **Không dùng hai assertion trên làm bằng chứng chain đã tin cậy.**
+This example **extracts public certificate details**. Never print tokens or private keys. Beyond `checkValidity()` and `getBasicConstraints()`, production validation must still build a certification path to configured trust anchors, check signatures, verify KeyUsage/BasicConstraints, and check revocation status per policy. **Do not treat those two assertions alone as proof of a trusted chain.**
 
-### 7.1. Khi cần DER thay vì response JSON
+### 7.1. When DER is needed instead of a JSON response
 
-Overload thứ hai trả dữ liệu thô dưới dạng stream, phù hợp với `CertificateFactory`:
+The second overload returns raw bytes as a stream, fitting `CertificateFactory`:
 
 ```java
 import java.io.IOException;
@@ -336,9 +336,9 @@ public final class IssuerDerParser {
 }
 ```
 
-Cú pháp `getIssuerCertificate(String, Encoding)` cũng có từ **Spring Vault 3.1**. `InputStream` phải được đóng. Ví dụ này xử lý **một chứng thư issuer**; nếu muốn phân tích `ca_chain`, dùng response JSON và đọc từng phần tử trong danh sách.
+The `getIssuerCertificate(String, Encoding)` overload is also available from **Spring Vault 3.1**. The `InputStream` must be closed. This example processes **a single issuer certificate**; if you need to inspect `ca_chain`, use the JSON response and iterate over each entry in the list.
 
-### 7.2. Nếu mount PKI khác `pki`
+### 7.2. If the PKI mount is not `pki`
 
 ```java
 VaultPkiOperations intermediatePki =
@@ -347,13 +347,13 @@ VaultPkiOperations intermediatePki =
 var issuer = intermediatePki.getIssuerCertificate("default");
 ```
 
-Mount `pki-intermediate` là **tên đường dẫn secrets engine**; `default` là **issuer reference**. Không đưa `/v1/`, `/issuer/` hoặc `/json` vào `opsForPki(...)`: Spring Vault tự dựng request path dựa trên mount và operation.
+`pki-intermediate` is the **secrets engine mount path**; `default` is the **issuer reference**. Do not include `/v1/`, `/issuer/`, or `/json` in `opsForPki(...)`: Spring Vault constructs the request path from the mount and operation.
 
-## 8. Spring Vault cũ: dùng `VaultOperations.read` hoặc HTTP client
+## 8. Older Spring Vault: using `VaultOperations.read` or an HTTP client
 
-Nếu Spring Vault của dự án **chưa có** `getIssuerCertificate`, vẫn có thể đọc API JSON qua `VaultOperations`.
+If the project's Spring Vault version **does not yet include** `getIssuerCertificate`, you can still read the JSON API via `VaultOperations`.
 
-### 8.1. Vault 1.11+ cùng Spring Vault trước 3.1
+### 8.1. Vault 1.11+ with Spring Vault pre-3.1
 
 ```java
 import java.util.Map;
@@ -369,7 +369,7 @@ public class LegacySpringIssuerReader {
     }
 
     public String readIssuerPem(String issuerRef) {
-        // issuerRef lấy từ cấu hình tin cậy, không nhận path tùy ý của client.
+        // issuerRef comes from trusted configuration, never arbitrary client path input.
         String path = "pki/issuer/" + issuerRef + "/json";
 
         VaultResponse response = vault.read(path);
@@ -388,11 +388,11 @@ public class LegacySpringIssuerReader {
 }
 ```
 
-Ví dụ dùng Java 16+ cho pattern matching `instanceof`; nếu dự án chạy Java cũ, thay bằng `instanceof String` rồi ép kiểu. Phương án này sử dụng `VaultOperations.read(String)`, nên có thể dùng với nhiều phiên bản Spring Vault nhưng vẫn phụ thuộc **server thực sự hỗ trợ đường dẫn**.
+This snippet uses Java 16+ pattern matching for `instanceof`; on older Java versions, replace it with `instanceof String` and an explicit cast. This approach uses `VaultOperations.read(String)`, making it portable across Spring Vault versions while still depending on **whether the server supports the path**.
 
-Trong ứng dụng thật, hãy xác nhận `issuerRef` là một tên/ID hợp lệ do cấu hình tin cậy hoặc danh sách cho phép cung cấp; **không ghép trực tiếp input URL do người ngoài nhập**. Spring Vault tự dùng kênh Vault client/auth đã cấu hình.
+In production code, validate that `issuerRef` is a valid name/ID from trusted configuration or an allowlist; **never concatenate untrusted external input directly into URL paths**. Spring Vault automatically uses its configured Vault client/auth channel.
 
-### 8.2. Vault trước 1.11 cùng Spring Vault bất kỳ
+### 8.2. Vault pre-1.11 with any Spring Vault version
 
 ```java
 VaultResponse response = vaultOperations.read("pki/cert/ca");
@@ -404,33 +404,33 @@ if (response == null || response.getData() == null) {
 String pem = (String) response.getData().get("certificate");
 ```
 
-Lúc này không có cách chọn một issuer khác theo ID trong cùng mount bằng API legacy. Nếu chỉ cần PEM công khai mà không cần client Vault có sẵn, có thể dùng HTTP client tiêu chuẩn GET `/v1/pki/ca/pem`; vẫn phải **xác thực TLS của chính máy chủ Vault**.
+Here, there is no way to select a different issuer by ID within the same mount via the legacy API. If only the public PEM is needed without a configured Vault client, you can use a standard HTTP client to GET `/v1/pki/ca/pem`; you must still **verify TLS for the Vault server itself**.
 
-### 8.3. Quy tắc chọn API trong mã có nhiều phiên bản
+### 8.3. Rules for choosing APIs in multi-version codebases
 
-Không nên “gọi thử endpoint mới, gặp lỗi thì fallback endpoint cũ” cho mọi exception. Một lỗi `403` do policy, `5xx` do Vault chưa khỏe, lỗi TLS hoặc issuer không tồn tại sẽ bị che khuất nếu fallback mù về `default`. Thay vào đó:
+Do not "try the new endpoint, and on any exception fall back to the old endpoint." A `403` policy error, `5xx` unhealthy Vault response, TLS failure, or missing issuer would be masked if you blindly fell back to `default`. Instead:
 
-1. **Khi khởi động hoặc triển khai**, biết trước server version và mount được cấu hình.
-2. **Chọn một chiến lược** `LEGACY_DEFAULT` hoặc `ISSUER_REFERENCE` từ cấu hình đã kiểm duyệt.
-3. Nếu cần hỗ trợ cả hai, tách hai implementation đọc chứng thư và kiểm thử từng contract.
-4. Log loại strategy, mount (đã kiểm tra) và issuer ID theo chuẩn log an toàn; không log token, key hoặc dữ liệu nhạy cảm.
-5. Lỗi bất thường phải bộc lộ rõ; chỉ fallback khi chính sách tương thích **cho phép** và có bằng chứng server ở nhánh legacy.
+1. **At startup or deployment**, know the configured server version and mount in advance.
+2. **Select one strategy**—`LEGACY_DEFAULT` or `ISSUER_REFERENCE`—from vetted configuration.
+3. If both must be supported, separate the two certificate-reading implementations and test each contract.
+4. Log strategy type, validated mount, and issuer ID safely; never log tokens, keys, or sensitive data.
+5. Let unexpected errors surface clearly; fall back only when compatibility policy **explicitly allows** it and there is evidence the server is on the legacy branch.
 
-## 9. Kiểm tra chất lượng chứng thư trước khi đưa vào truststore
+## 9. Verifying certificate quality before adding to a truststore
 
-Việc parse thành công `X509Certificate` chỉ chứng minh dữ liệu có định dạng hợp lệ. Ứng dụng còn phải xác minh ít nhất:
+Successfully parsing `X509Certificate` proves only that the encoding is syntactically valid. The application must also verify at least:
 
-| Kiểm tra | Vì sao cần |
+| Check | Why it is required |
 |---|---|
-| **CA identity**: Subject, Issuer, serial, SHA-256 fingerprint | Đảm bảo bạn nhận đúng issuer dự kiến, nhất là khi `default` thay đổi |
-| **NotBefore / NotAfter** | CA cert có thể chưa hiệu lực hoặc hết hạn |
-| **BasicConstraints / KeyUsage** | Chứng thư dùng làm CA phải có khả năng ký chứng thư theo chính sách PKI |
-| **CA chain** | Intermediate cần đường dẫn về trust anchor mà client tin cậy |
-| **Chữ ký / trust anchor** | Chứng minh chain được một CA có thẩm quyền theo cấu hình tổ chức xác nhận |
-| **Revocation policy** | Khi yêu cầu, kiểm tra CRL/OCSP hoặc phương án quản lý thu hồi CA thích hợp |
-| **Rotation policy** | Issuer mới có thể hợp lệ nhưng chưa được rollout vào hệ thống tin cậy |
+| **CA identity**: Subject, Issuer, serial, SHA-256 fingerprint | Ensures you received the expected issuer, especially when `default` changes |
+| **NotBefore / NotAfter** | The CA cert might not yet be valid or might be expired |
+| **BasicConstraints / KeyUsage** | A certificate acting as a CA must be permitted to sign certificates under PKI policy |
+| **CA chain** | An intermediate requires a path to a trust anchor trusted by the client |
+| **Signature / trust anchor** | Proves the chain is anchored by an authoritative CA per organizational config |
+| **Revocation policy** | Where required, check CRL/OCSP or the appropriate CA revocation management process |
+| **Rotation policy** | A new issuer may be valid yet not yet rolled out into trusted systems |
 
-Ví dụ xem fingerprint để đối chiếu theo cấu hình:
+Example computing a fingerprint to compare against configuration:
 
 ```java
 import java.security.MessageDigest;
@@ -444,38 +444,38 @@ public static String sha256Fingerprint(X509Certificate cert) throws Exception {
 }
 ```
 
-`HexFormat` có từ Java 17. Với Java cũ, có thể dùng formatter hexadecimal tương đương. **Fingerprint dùng để so khớp**, nhưng chỉ tin cậy nếu giá trị kỳ vọng được phân phối qua kênh quản trị an toàn. Đọc một CA certificate từ endpoint công khai rồi tự thêm vào truststore sẽ biến kẻ kiểm soát đường truyền hoặc cấu hình mount thành bên cấp quyền tin cậy.
+`HexFormat` was added in Java 17. On older Java, use an equivalent hexadecimal formatter. **Fingerprints serve for matching**, and are trustworthy only if the expected value is distributed over a secure administrative channel. Fetching a CA certificate from a public endpoint and blindly inserting it into a truststore turns whoever controls the network path or mount config into the authority granting trust.
 
-Đừng nhầm các dạng chứng thư:
+Do not confuse the certificate structures:
 
-- `certificate` của issuer: CA cert được chọn.
-- `ca_chain`: các CA cert liên quan, không phải một private key bundle.
-- Leaf certificate lấy qua `POST /pki/issue/<role>`: chứng thư workload, thường có key material được cấp theo yêu cầu.
-- `GET /pki/issuer/:issuer_ref` (không suffix): metadata quản trị; không phải một truststore có thể import nguyên trạng.
+- Issuer `certificate`: the selected CA certificate.
+- `ca_chain`: related CA certificates, not a private key bundle.
+- Leaf certificate from `POST /pki/issue/<role>`: workload certificate, typically accompanied by on-demand key material.
+- `GET /pki/issuer/:issuer_ref` (no suffix): administrative metadata; not a ready-to-import truststore.
 
-## 10. Xử lý lỗi, quyền và giám sát
+## 10. Error handling, permissions, and monitoring
 
-| Hiện tượng | Khả năng thường gặp | Hành động kiểm tra |
+| Symptom | Likely possibilities | Investigation steps |
 |---|---|---|
-| `404` trên `/issuer/<ref>/json` | Server trước 1.11; issuer ref không tồn tại; mount sai | Kiểm tra version/mount, gọi `LIST /issuers` nếu phù hợp |
-| `404` trên `/ca/pem` | Mount PKI sai hoặc CA mặc định chưa cấu hình | Xác nhận PKI mount và trạng thái CA/default |
-| `403` khi GET `/issuer/<ref>` | Gọi API **quản trị** thay vì `/json` công khai; ACL không đủ | Đối chiếu chính xác route, capability `read` và nhu cầu thực sự |
-| `403` khi đọc qua Vault client | Proxy/gateway, namespace, token hoặc route bị chặn | Kiểm tra path và lớp xác thực; không tự dùng root token để xử lý |
-| `5xx`, timeout, reset kết nối | Vault bị sealed/unavailable, mạng, HA/failover | Retry có backoff giới hạn khi phù hợp; gắn metrics và cảnh báo |
-| TLS handshake thất bại | JVM không tin cậy chứng thư TLS của **Vault server** | Sửa truststore TLS cho HTTP client; không tắt kiểm tra TLS |
-| JSON thiếu `certificate` hoặc `ca_chain` | Chọn API cũ, issuer chưa có chain, dữ liệu sai | Phân biệt schema theo version; validate response |
-| `CertificateException` trong Java | PEM/DER sai, dữ liệu bị cắt, định dạng không phải X.509 | Kiểm tra Content-Type/payload, xem lại endpoint và encoding |
-| CA không đúng kỳ vọng | `default` đã rotate; nhầm mount hoặc tenant/namespace | Đối chiếu issuer ID/fingerprint và thay đổi đã được phê duyệt |
+| `404` on `/issuer/<ref>/json` | Server is pre-1.11; issuer ref does not exist; wrong mount | Check version/mount; call `LIST /issuers` if applicable |
+| `404` on `/ca/pem` | Wrong PKI mount or no default CA configured | Verify PKI mount and CA/default status |
+| `403` on GET `/issuer/<ref>` | Called the **admin** API instead of public `/json`; insufficient ACL | Check exact route, `read` capability, and actual requirement |
+| `403` when reading via Vault client | Proxy/gateway, namespace, token, or route blocked | Check path and auth layer; never use a root token as a workaround |
+| `5xx`, timeout, connection reset | Vault sealed/unavailable, network issue, HA/failover | Retry with bounded backoff where appropriate; attach metrics and alerts |
+| TLS handshake failure | JVM does not trust the **Vault server's** TLS certificate | Fix HTTP client TLS truststore; never disable TLS verification |
+| JSON missing `certificate` or `ca_chain` | Wrong legacy API selected, issuer lacks chain, or malformed data | Check schema per version; validate response |
+| `CertificateException` in Java | Malformed PEM/DER, truncated data, or non-X.509 payload | Check Content-Type/payload, endpoint, and encoding |
+| Unexpected CA returned | `default` rotated; wrong mount or tenant/namespace | Compare issuer ID/fingerprint against approved changes |
 
-Một số API chứng thư công khai **không yêu cầu Vault token**, nhưng vẫn cần giới hạn **quyền truy cập mạng**, bảo vệ TLS và kiểm soát phân phối trust anchor. Các thao tác `POST /issue`, `POST /sign`, cấu hình issuer hay quản lý key là **luồng khác**, cần xác thực workload và policy phù hợp.
+Some public certificate APIs **do not require a Vault token**, yet still require **network access controls**, TLS protection, and controlled trust anchor distribution. Operations like `POST /issue`, `POST /sign`, issuer configuration, or key management are **separate flows** requiring workload authentication and matching policies.
 
-Với ứng dụng tải issuer theo định kỳ, nên đo **số lần lấy thành công/thất bại**, HTTP status, latency, thời hạn còn lại của CA, số lần fingerprint thay đổi và thời điểm hệ thống chấp nhận issuer mới. Cache có TTL thích hợp; với `default`, phải có quy trình invalidate/refresh khi rotation. Tránh tạo vòng polling quá dày và tránh đặt token vào URL/log.
+For applications polling issuers periodically, track **success/failure counts**, HTTP status, latency, remaining CA validity, fingerprint change frequency, and when the system adopts a new issuer. Cache with an appropriate TTL; when using `default`, maintain an invalidation/refresh procedure for rotations. Avoid aggressive polling loops and never place tokens in URLs or logs.
 
-## 11. Kiểm thử tích hợp với Vault thật
+## 11. Integration testing against a real Vault
 
-Nên có môi trường Vault thử nghiệm có PKI mount và ít nhất một issuer; không chạy bài test thay đổi CA trong sản xuất. Test nên đọc endpoint thật và xác nhận những điều mà mock không kiểm tra được: route, định dạng, version và identity.
+Use a test Vault environment with a PKI mount and at least one issuer; never run CA-modifying tests in production. Tests should hit real endpoints and verify what mocks cannot check: routing, format, version, and identity.
 
-Ví dụ JUnit 5 với Spring Boot test context đã cấu hình `VaultOperations`, Spring Vault 3.1+ và Vault 1.11+:
+JUnit 5 example with a Spring Boot test context configured with `VaultOperations`, Spring Vault 3.1+, and Vault 1.11+:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -507,48 +507,48 @@ class IssuerCertificateIT {
         assertTrue(x509.getBasicConstraints() >= 0);
         assertNotNull(x509.getSubjectX500Principal());
 
-        // Nếu có nhiều issuer, kiểm thử thêm issuer ID/name cụ thể
-        // và đối chiếu fingerprint kỳ vọng từ fixture của môi trường test.
+        // If multiple issuers exist, also test specific issuer ID/name
+        // and verify against the expected fingerprint from test fixtures.
     }
 }
 ```
 
-Bộ test cần mở rộng theo ma trận:
+The test suite should expand across a matrix:
 
 | Test | Setup | Assertion |
 |---|---|---|
-| **V01** — legacy | Vault trước 1.11 hoặc fixture API legacy | `/pki/cert/ca` hoặc `/pki/ca/pem` trả đúng default CA |
-| **V02** — multi-issuer | Vault 1.11+ có hai issuer | Đọc bằng từng issuer ID cho ra đúng CA; `default` khớp cấu hình |
-| **V03** — formats | Một issuer hợp lệ | JSON/PEM/DER cho cùng nội dung chứng thư sau khi decode |
-| **V04** — CA chain | Issuer intermediate với CA cha | `ca_chain` đủ thành phần dự kiến; kiểm tra chain với trust anchor lab |
-| **V05** — rotate | Có default A rồi chuyển sang B trong môi trường lab | `default` đổi, đọc bằng issuer ID A vẫn trả đúng A khi A còn tồn tại |
-| **E01** — invalid ref | Issuer không có trong mount | Lỗi rõ, không tự fallback về CA khác |
-| **E02** — old/new mismatch | Gọi endpoint multi-issuer trên Vault legacy | Fail theo contract hoặc strategy legacy được chọn trước |
-| **E03** — wrong mount | `opsForPki` dùng mount không có PKI | Phân biệt 404/mount và lỗi parse certificate |
-| **S01** — ACL | Tài khoản không có quyền quản trị | Public certificate API hoạt động theo network policy; API quản trị bị chặn |
-| **S02** — trust | Fixture CA hợp lệ X.509 nhưng không được tổ chức tin cậy | Parse thành công, kiểm tra trust chain từ chối theo policy |
+| **V01** — legacy | Pre-1.11 Vault or legacy API fixture | `/pki/cert/ca` or `/pki/ca/pem` returns the right default CA |
+| **V02** — multi-issuer | Vault 1.11+ with two issuers | Reading by each issuer ID returns the right CA; `default` matches config |
+| **V03** — formats | One valid issuer | JSON/PEM/DER yield the same certificate content once decoded |
+| **V04** — CA chain | Intermediate issuer with parent CA | `ca_chain` has expected elements; verify chain against lab trust anchor |
+| **V05** — rotate | Default A then switched to B in lab environment | `default` updates; reading by issuer ID A still returns A while A exists |
+| **E01** — invalid ref | Non-existent issuer in mount | Fails clearly without silently falling back to another CA |
+| **E02** — old/new mismatch | Call multi-issuer endpoint on legacy Vault | Fails per contract or uses pre-selected legacy strategy |
+| **E03** — wrong mount | `opsForPki` targets non-PKI mount | Distinguishes 404/mount errors from certificate parsing errors |
+| **S01** — ACL | Account without admin privileges | Public certificate API works per network policy; admin API is blocked |
+| **S02** — trust | Valid X.509 CA fixture untrusted by organization | Parses cleanly; trust chain validation rejects per policy |
 
-Không tự tạo root CA và đổi `default` trong các test chạy trên Vault dùng chung. Nếu cần test rotation, tạo Vault dev/test instance hoặc mount PKI chuyên dụng và dọn theo phạm vi fixture. Dữ liệu chứng thư CA có thể công khai, nhưng vẫn không đưa private key của CA vào source code hay output test.
+Never generate root CAs or switch `default` in tests running against a shared Vault. If testing rotation, spin up a dev/test Vault instance or dedicated PKI mount and clean up per fixture scope. CA certificates may be public, yet CA private keys must still never enter source code or test output.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-**Tình huống:** Hệ thống chạy Vault 1.12, PKI mount `pki-intermediate`, có issuer `team-2025` và `team-2026`. Ứng dụng Java chạy Spring Vault 3.2 và cần đọc đúng issuer cũ để so sánh fingerprint trước khi hoàn thành rotation.
+**Scenario:** A system runs Vault 1.12, PKI mount `pki-intermediate`, with issuers `team-2025` and `team-2026`. A Java application uses Spring Vault 3.2 and must read the exact older issuer to compare its fingerprint before completing a rotation.
 
-1. Viết endpoint HTTP API phù hợp để lấy **issuer `team-2025` dạng JSON**. Vì sao `/pki-intermediate/cert/ca` không đáp ứng đầy đủ yêu cầu?
-2. Viết câu lệnh Java dùng `VaultOperations` và `getIssuerCertificate` cho issuer `team-2025`.
-3. Trình bày cách đọc `data.certificate` và `data.ca_chain` mà không giả định certificate trong chain tự động đáng tin cậy.
-4. Nếu `getIssuerCertificate("team-2025")` bị lỗi `404`, cần kiểm tra điều gì trước khi sửa code?
-5. Ứng dụng cũ dùng Spring Vault 3.0 nhưng Vault server vẫn 1.12: chọn API thay thế nào? Có nên tự động fallback về default khi issuer cụ thể không tồn tại?
+1. Write the appropriate HTTP API endpoint to retrieve **issuer `team-2025` as JSON**. Why does `/pki-intermediate/cert/ca` fail to satisfy the requirement?
+2. Write the Java call using `VaultOperations` and `getIssuerCertificate` for issuer `team-2025`.
+3. Explain how to read `data.certificate` and `data.ca_chain` without assuming certificates in the chain are automatically trustworthy.
+4. If `getIssuerCertificate("team-2025")` fails with `404`, what should you inspect before modifying code?
+5. An older application uses Spring Vault 3.0 while the Vault server is still 1.12: which alternative API should you pick? Should it automatically fall back to default when a specific issuer does not exist?
 
-**Gợi ý:** (1) `GET /v1/pki-intermediate/issuer/team-2025/json`; legacy route chỉ trả default. (2) `vaultOperations.opsForPki("pki-intermediate").getIssuerCertificate("team-2025")`. (3) Parse từng X.509, kiểm tra validity/signatures và so khớp trust anchor đã duyệt. (4) Kiểm tra mount, issuer name/ID, server version và đường dẫn chính xác. (5) `VaultOperations.read("pki-intermediate/issuer/team-2025/json")`; không tự chuyển về default khi yêu cầu ban đầu là một issuer cụ thể.
+**Hints:** (1) `GET /v1/pki-intermediate/issuer/team-2025/json`; the legacy route only returns default. (2) `vaultOperations.opsForPki("pki-intermediate").getIssuerCertificate("team-2025")`. (3) Parse each X.509, check validity/signatures, and match against approved trust anchors. (4) Check mount, issuer name/ID, server version, and exact path. (5) `VaultOperations.read("pki-intermediate/issuer/team-2025/json")`; do not automatically fall back to default when the original request targets a specific issuer.
 
-## 13. Tài liệu chính thức để đối chiếu phiên bản
+## 13. Official references for version comparison
 
-- [HashiCorp Vault PKI HTTP API — Notice about multi-issuer, List issuers, Read issuer certificate](https://developer.hashicorp.com/vault/api-docs/secret/pki): định nghĩa endpoint JSON/PEM/DER, `issuer_ref`, endpoint legacy và điểm khác nhau giữa đọc chứng thư công khai với đọc metadata quản trị.
-- [HashiCorp Vault — PKI considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): cách tổ chức CA, rotation, multi-issuer, chain và CRL.
-- [Spring Vault — `VaultPkiOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): các overload `getIssuerCertificate` (Since: 3.1) và kiểu trả về.
-- [Spring Vault — `VaultTemplate` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html): `opsForPki()`, `opsForPki(String)` và `read(String)`.
-- [Spring Vault — `VaultIssuerCertificateRequestResponse` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultIssuerCertificateRequestResponse.html): dữ liệu response typed.
-- [Spring Vault — `Certificate` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Certificate.html): PEM, `getX509Certificate()` và CA chain.
+- [HashiCorp Vault PKI HTTP API — Notice about multi-issuer, List issuers, Read issuer certificate](https://developer.hashicorp.com/vault/api-docs/secret/pki): defines JSON/PEM/DER endpoints, `issuer_ref`, legacy endpoints, and the difference between reading public certificates and reading administrative metadata.
+- [HashiCorp Vault — PKI considerations](https://developer.hashicorp.com/vault/docs/secrets/pki/considerations): how to structure CAs, rotation, multi-issuer setups, chains, and CRLs.
+- [Spring Vault — `VaultPkiOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): `getIssuerCertificate` overloads (Since: 3.1) and return types.
+- [Spring Vault — `VaultTemplate` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html): `opsForPki()`, `opsForPki(String)`, and `read(String)`.
+- [Spring Vault — `VaultIssuerCertificateRequestResponse` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultIssuerCertificateRequestResponse.html): typed response data.
+- [Spring Vault — `Certificate` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Certificate.html): PEM, `getX509Certificate()`, and CA chain.
 
-**Ghi nhớ:** xác nhận **hai phiên bản độc lập** (Vault server và Spring Vault), chọn đúng **PKI mount** và **issuer reference**, rồi mới chọn API. Với Vault 1.11+ và Spring Vault 3.1+, `getIssuerCertificate(ref)` là lối đọc typed; với môi trường cũ, endpoint default CA hoặc `VaultOperations.read(...)` cần được chọn có chủ đích.
+**Remember:** verify **both versions independently** (Vault server and Spring Vault), choose the right **PKI mount** and **issuer reference**, and only then select the API. With Vault 1.11+ and Spring Vault 3.1+, `getIssuerCertificate(ref)` is the typed reader; in older environments, the default CA endpoint or `VaultOperations.read(...)` must be chosen deliberately.

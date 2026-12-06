@@ -1,324 +1,324 @@
-# Chọn roll-forward khi quay lui không còn an toàn hoặc khả thi
+# Choosing Roll-Forward When Rollback Is Unsafe or Infeasible
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, rollback thường là phương án đầu tiên được cân nhắc khi một bản phát hành gây lỗi: đưa traffic về phiên bản ổn định trước đó hoặc khôi phục artifact cũ. Tuy nhiên, rollback chỉ an toàn khi phiên bản cũ còn tương thích với trạng thái hệ thống hiện tại. Sau khi migration dữ liệu, thay đổi định dạng message, ghi dữ liệu mới hoặc tạo side effect bên ngoài, quay lại binary cũ có thể làm mất dữ liệu, đọc sai trạng thái hoặc khiến lỗi nghiêm trọng hơn.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, rollback is often the first option considered when a release causes errors: routing traffic back to the previously stable version or restoring an older artifact. However, rollback is safe only when the old version remains compatible with current system state. After data migrations, message format changes, newly written records, or external side effects, reverting to an old binary can lose data, misread state, or make the failure worse.
 
-Khi trạng thái hệ thống đã tiến xa đến mức phiên bản cũ không thể xử lý an toàn, nhóm cần chọn **roll-forward**: giữ hệ thống ở trạng thái hiện tại, sửa lỗi bằng cấu hình, feature flag, hotfix hoặc phiên bản mới hơn rồi triển khai tiếp theo một lộ trình có kiểm soát. Roll-forward không có nghĩa là bỏ qua rollback; đó là quyết định dựa trên tính tương thích và khả năng phục hồi của dữ liệu, ứng dụng và dependency.
+When system state has advanced to a point where the old version can no longer process it safely, the team must choose **roll-forward**: keep the system in its current state, fix the bug via configuration, feature flags, a hotfix, or a newer version, and roll it out along a controlled path. Roll-forward does not mean abandoning rollback principles; it is a decision grounded in data, application, and dependency compatibility and recoverability.
 
-Bài học này giúp người học nhận biết khi nào rollback không còn an toàn hoặc khả thi, lựa chọn biện pháp containment trước khi sửa, thiết kế bản sửa tiến về phía trước, xử lý migration và side effect không đảo ngược, rồi xác minh kết quả qua health check, telemetry và guardrail trên Kubernetes hoặc cloud.
+This lesson equips learners to recognize when rollback is no longer safe or feasible, select containment measures before fixing, design forward-moving fixes, handle irreversible migrations and side effects, and verify results through health checks, telemetry, and guardrails on Kubernetes or cloud.
 
-## 1. Phân biệt rollback và roll-forward
+## 1. Distinguishing rollback and roll-forward
 
-**Rollback** đưa một thành phần về phiên bản hoặc trạng thái trước đó. Ví dụ: chuyển traffic từ `v2` về `v1`, khôi phục image cũ hoặc chuyển Blue-Green route về môi trường Blue.
+**Rollback** returns a component to a previous version or state. Example: shifting traffic from `v2` back to `v1`, restoring an old image, or switching Blue-Green routes back to Blue.
 
-**Roll-forward** sửa trạng thái hiện tại bằng thay đổi mới hơn. Ví dụ: phát hành `v2.0.1` sửa lỗi trong `v2`, chạy migration bổ sung để sửa dữ liệu, thay cấu hình hoặc tắt một hành vi lỗi bằng feature flag.
+**Roll-forward** fixes the current state using a newer change. Example: releasing `v2.0.1` to fix a bug in `v2`, running an additional migration to repair data, changing configuration, or disabling faulty behavior via a feature flag.
 
-| Tiêu chí | Rollback | Roll-forward |
+| Criterion | Rollback | Roll-forward |
 |---|---|---|
-| Hướng thay đổi | Quay về artifact/trạng thái trước | Tiến lên bằng cấu hình, code hoặc migration mới |
-| Điều kiện chính | Phiên bản cũ đọc/ghi được trạng thái hiện tại và side effect có thể xử lý | Có thể sửa lỗi mà không phá dữ liệu/trạng thái đang tồn tại |
-| Thời gian | Có thể nhanh nếu chỉ đổi traffic/image và tương thích | Cần xây dựng, kiểm thử và phát hành thay đổi mới; có thể giảm thời gian ảnh hưởng bằng containment |
-| Rủi ro dữ liệu | Có thể mất hoặc đọc sai dữ liệu mới nếu schema/semantics đã thay đổi | Có thể giữ nguyên trạng thái hiện tại nhưng cần migration/repair đúng cách |
-| Ví dụ | Chuyển traffic về `v1` khi schema vẫn tương thích | Phát hành `v2.0.1` sửa parser cho giá trị mới đã được ghi |
+| Direction of change | Revert to prior artifact/state | Move forward via new config, code, or migration |
+| Primary condition | Old version can read/write current state and side effects are manageable | Bug can be fixed without breaking existing data/state |
+| Timing | Can be fast if only shifting traffic/images when compatible | Requires building, testing, and releasing a new change; impact time can be reduced via containment |
+| Data risk | May lose or misread new data if schema/semantics changed | Preserves current state but requires proper migration/repair |
+| Example | Route traffic back to `v1` while schema stays compatible | Release `v2.0.1` fixing parser for newly written values |
 
-Không có quy tắc “rollback luôn an toàn hơn”. Lựa chọn đúng phụ thuộc vào trạng thái thực tế sau khi phát hành, không chỉ vào việc image cũ còn tồn tại hay không.
+There is no rule stating "rollback is always safer." The right choice depends on actual post-release state, not merely whether the old image still exists.
 
-## 2. Điều kiện quyết định rollback còn an toàn hay không
+## 2. Conditions determining whether rollback is still safe
 
-Trước khi đổi version hoặc route, đánh giá ít nhất năm lớp tương thích:
+Before changing versions or routes, evaluate at least five compatibility layers:
 
-1. **Application compatibility:** binary cũ có đọc được config, state, session và protocol mà phiên bản mới đang sử dụng không?
-2. **Database compatibility:** schema và dữ liệu hiện tại có nằm trong tập giá trị mà code cũ hiểu được không?
-3. **Message/event compatibility:** consumer cũ có hiểu message mới, event version mới hoặc offset/partition state hiện tại không?
-4. **External side effects:** thanh toán, email, shipment, webhook hoặc thao tác với đối tác đã xảy ra có thể hoàn tác hoặc bù trừ không?
-5. **Operational recoverability:** backup, replication, key, secret, route và capacity có cho phép khôi phục trong RTO/RPO không?
+1. **Application compatibility:** Can the old binary read the configs, state, sessions, and protocols currently in use?
+2. **Database compatibility:** Do the current schema and data fall within values the old code understands?
+3. **Message/event compatibility:** Can old consumers understand new messages, new event versions, or current offset/partition states?
+4. **External side effects:** Can payments, emails, shipments, webhooks, or partner operations that already occurred be undone or compensated?
+5. **Operational recoverability:** Do backups, replication, keys, secrets, routes, and capacity allow recovery within RTO/RPO?
 
-Nếu một lớp không tương thích, rollback có thể làm sự cố nặng hơn. Cần ghi rõ bằng chứng thay vì dựa trên giả định như “chỉ cần đổi image tag là xong”.
+If any layer is incompatible, rollback can worsen the incident. Document concrete evidence instead of relying on assumptions like "just swap the image tag back."
 
-### 2.1. Ma trận tín hiệu
+### 2.1. Signal matrix
 
-| Tín hiệu sau phát hành | Rủi ro khi rollback | Hướng xử lý ban đầu |
+| Post-release signal | Rollback risk | Initial direction |
 |---|---|---|
-| Schema chỉ thêm field nullable, code cũ bỏ qua field mới | Thường thấp nếu reader/writer đã kiểm chứng | Rollback có thể khả thi; xác minh dữ liệu và migration |
-| Đã drop/rename cột hoặc đổi kiểu không tương thích | Code cũ có thể lỗi query hoặc deserialize | Ưu tiên migration forward hoặc compatibility layer |
-| Phiên bản mới đã ghi enum/status mà code cũ không hiểu | Code cũ có thể từ chối hoặc diễn giải sai bản ghi | Giữ binary tương thích hoặc roll-forward reader/fix |
-| Đã chuyển đổi dữ liệu theo phép biến đổi lossy | Không thể khôi phục giá trị ban đầu chỉ bằng đổi binary | Roll-forward hoặc phục hồi dữ liệu có kiểm soát từ nguồn tin cậy |
-| Event/message mới đã được publish và consumer cũ không hiểu | Consumer cũ có thể poison message hoặc xử lý sai | Nâng consumer, chuyển đổi message hoặc phát hành schema-compatible fix |
-| Đã thực hiện thanh toán/gửi hàng/gửi email | Không thể xóa side effect bằng rollback ứng dụng | Đối soát và compensation theo nghiệp vụ; roll-forward |
-| Signing key cũ đã bị thu hồi/xóa | Phiên bản cũ có thể không xác minh token còn hiệu lực | Khôi phục verifier/key theo quy trình an toàn hoặc roll-forward |
-| Backup không đủ mới hoặc restore vượt RTO | Khôi phục có thể mất giao dịch hoặc kéo dài outage | Không restore mù quáng; ưu tiên sửa tiến về phía trước |
-| Hai database đã nhận ghi độc lập | Không rõ nguồn nào là dữ liệu chuẩn | Dừng ghi có kiểm soát, đối chiếu và xử lý conflict trước quyết định |
+| Schema only added nullable fields, old code ignores new fields | Usually low if readers/writers were tested | Rollback may be feasible; verify data and migrations |
+| Columns dropped/renamed or incompatible type changes applied | Old code may fail queries or deserialization | Prefer forward migration or compatibility layer |
+| New version wrote enum/status values old code does not recognize | Old code may reject or misinterpret records | Keep compatible binary or roll forward reader/fix |
+| Data converted via a lossy transformation | Original values cannot be restored by swapping binaries | Roll forward or controlled data recovery from trusted source |
+| New events/messages published that old consumers cannot parse | Old consumers may poison messages or misprocess | Upgrade consumers, transform messages, or ship schema-compatible fix |
+| Payments/shipments/emails already executed | App rollback cannot delete side effects | Reconcile and compensate per business rules; roll forward |
+| Old signing key already revoked/deleted | Old version may fail to verify still-valid tokens | Restore verifier/key via secure process or roll forward |
+| Backups are stale or restore exceeds RTO | Restore may lose transactions or prolong outage | Avoid blind restore; prefer fixing forward |
+| Two databases accepted independent writes | Authoritative source of truth is unclear | Halt writes cleanly, compare, and resolve conflicts before deciding |
 
-Các trường hợp trong bảng là dấu hiệu cần điều tra, không phải lệnh tự động. Ví dụ, thêm field nullable chỉ tương thích khi ứng dụng cũ thực sự bỏ qua field đó và không có constraint, trigger hoặc query mới làm thay đổi semantics.
+Table entries are investigation signals, not automatic commands. For example, adding a nullable column is compatible only when the old application truly ignores it and no new constraints, triggers, or queries alter semantics.
 
-## 3. Những tình huống rollback có thể gây mất an toàn
+## 3. Scenarios where rollback can become unsafe
 
-### 3.1. Database migration đã thay đổi schema hoặc semantics
+### 3.1. Database migrations altered schema or semantics
 
-Binary cũ có thể phụ thuộc vào tên cột, kiểu dữ liệu, constraint, index hoặc stored procedure trước migration. Nếu phiên bản mới đã xóa cột cũ, đổi kiểu dữ liệu hoặc ghi theo semantics mới, rollback binary không tự khôi phục database.
+Old binaries may depend on pre-migration column names, data types, constraints, indexes, or stored procedures. If the new version dropped old columns, changed data types, or wrote under new semantics, rolling back the binary does not restore the database.
 
-Ví dụ:
+Example:
 
-- `v1` đọc `orders.total_amount` theo đơn vị tiền tệ chính.
-- `v2` đổi sang `amount_minor_units` và bắt đầu ghi giá trị theo đơn vị nhỏ nhất.
-- Sau khi `v2` đã ghi dữ liệu, `v1` vẫn đọc `total_amount` cũ hoặc hiểu sai đơn vị.
+- `v1` reads `orders.total_amount` in major currency units.
+- `v2` switches to `amount_minor_units` and starts writing values in minor units.
+- Once `v2` has written records, `v1` still reads the old `total_amount` or misinterprets units.
 
-Đổi image về `v1` có thể khiến số tiền bị đọc sai. Cần giữ ứng dụng tương thích, tạo migration forward để đồng bộ/chuẩn hóa dữ liệu hoặc có adapter đọc đúng định dạng mới.
+Swapping the image back to `v1` can cause monetary amounts to be misread. Keep a compatible application running, create a forward migration to sync/normalize data, or deploy an adapter that reads the new format accurately.
 
-### 3.2. Dữ liệu đã được biến đổi không thể đảo ngược
+### 3.2. Data underwent irreversible transformations
 
-Một migration có thể gộp hai trường, làm tròn số, chuẩn hóa dữ liệu hoặc loại bỏ thông tin cũ. Nếu phép biến đổi mất thông tin, reverse migration không thể tái tạo giá trị ban đầu một cách chắc chắn.
+A migration might merge two fields, round numbers, normalize text, or discard old details. If the transformation is lossy, a reverse migration cannot reliably reconstruct the original values.
 
-Trước khi chạy migration có nguy cơ lossy, cần:
+Before running potentially lossy migrations:
 
-- Xác định field nào bị mất hoặc thay đổi ý nghĩa.
-- Lưu snapshot/backup và xác minh khả năng restore.
-- Lưu mapping hoặc dữ liệu nguồn cần thiết cho phục hồi.
-- Thử migration và reverse/forward recovery trên bản sao dữ liệu đại diện.
-- Định nghĩa rõ thời điểm không còn hỗ trợ rollback về schema cũ.
+- Identify which fields lose data or change meaning.
+- Take snapshots/backups and verify restore capability.
+- Retain mappings or source data needed for recovery.
+- Test both the migration and reverse/forward recovery on representative data copies.
+- Define explicitly the point of no return for reverting to the old schema.
 
-Nếu dữ liệu đã thay đổi và không còn nguồn khôi phục đáng tin cậy, roll-forward bằng migration sửa sai thường an toàn hơn việc chạy reverse migration suy đoán.
+When data has changed without a reliable recovery source, rolling forward with a corrective migration is usually safer than running speculative reverse migrations.
 
-### 3.3. Side effect bên ngoài đã xảy ra
+### 3.3. External side effects already happened
 
-Rollback code không thể tự thu hồi một khoản thanh toán đã capture, một email đã gửi, một shipment đã rời kho hoặc một webhook đã được đối tác xử lý. Nếu phiên bản cũ chạy lại và gửi cùng yêu cầu lần nữa, có thể tạo side effect trùng.
+Code rollback cannot recall a captured payment, a sent email, a dispatched shipment, or a partner-processed webhook. If the old version reruns and submits the same request again, duplicate side effects can occur.
 
-Hãy dùng operation ID/idempotency key, tra cứu trạng thái đối tác và quy trình compensation. Compensation là hành động nghiệp vụ bù trừ, không phải lúc nào cũng là đảo ngược chính xác. Ví dụ hoàn tiền khác với việc xóa giao dịch thanh toán đã capture.
+Use operation IDs/idempotency keys, partner status lookups, and compensation workflows. Compensation is a compensating business action, not always an exact reversal. For instance, issuing a refund is not identical to deleting a captured payment transaction.
 
-### 3.4. Message queue và event đã tiến về schema mới
+### 3.4. Message queues and events advanced to a new schema
 
-Producer mới có thể đã gửi message chứa field, enum hoặc event type mới. Consumer cũ khi rollback có thể không deserialize được, đưa message vào dead-letter hoặc diễn giải sai trạng thái. Cũng cần xem xét offset đã commit và event đã xử lý; quay consumer về bản cũ không làm các event đã commit quay lại queue.
+New producers may have published messages carrying new fields, enums, or event types. Rolled-back consumers may fail deserialization, route messages to dead-letter queues, or misinterpret state. Also consider committed offsets and processed events; reverting consumer code does not put committed events back into the queue.
 
-Nếu producer đã phát message mới, có thể cần tiếp tục dùng consumer tương thích, chạy adapter chuyển schema hoặc phát hành consumer fix. Không reset offset toàn bộ chỉ để “chạy lại từ đầu” nếu chưa đánh giá side effect và idempotency.
+If producers emitted new messages, you may need to keep compatible consumers, run a schema-translation adapter, or release a consumer fix. Never reset offsets across the board just to "rerun from scratch" without evaluating side effects and idempotency.
 
-### 3.5. Key, token, session và protocol đã thay đổi
+### 3.5. Keys, tokens, sessions, and protocols changed
 
-Nếu phiên bản mới phát hành token bằng key mới, đổi cookie/session format hoặc thay protocol, phiên bản cũ có thể không đọc được session đang hoạt động. Nếu key cũ đã bị thu hồi hoặc xóa, rollback binary cũng không khôi phục khả năng xác minh token.
+If the new version issues tokens using a new key, alters cookie/session formats, or changes protocols, the old version may fail to read active sessions. If the old key was revoked or deleted, binary rollback will not restore token verification either.
 
-Ưu tiên khôi phục khả năng đọc/verify theo quy trình quản lý key, giữ overlap key khi còn token hợp lệ và phát hành bản sửa tương thích. Không hạ thấp xác thực chữ ký hoặc authorization để làm phiên bản cũ chấp nhận dữ liệu mới.
+Prioritize restoring read/verification capability through key management procedures, maintain key overlap while tokens remain valid, and ship a compatible fix. Never weaken signature verification or authorization just to make old code accept new payloads.
 
-## 4. Roll-forward không có nghĩa là tiếp tục mở rộng traffic ngay
+## 4. Roll-forward does not mean ramping traffic immediately
 
-Khi xác định rollback không an toàn, hành động đầu tiên vẫn là giới hạn ảnh hưởng. Roll-forward là hướng sửa trạng thái; trước khi có bản sửa, có thể cần:
+Once rollback is deemed unsafe, the first action is still limiting blast radius. Roll-forward is the direction for fixing state; before a fix is ready, you may need to:
 
-- Dừng rollout và giữ nguyên tỷ lệ traffic hiện tại.
-- Tắt feature flag hoặc kill switch nếu hành vi lỗi có thể tách khỏi phần code cần giữ.
-- Giảm Canary weight hoặc giới hạn theo region/cohort nếu route về phiên bản cũ không an toàn.
-- Tạm dừng một loại request/job gây lỗi trong khi bảo toàn dữ liệu đã ghi.
-- Chuyển một số luồng sang read-only hoặc degraded mode theo runbook.
-- Chặn producer phát message mới theo schema không tương thích, nếu làm vậy không gây mất nghiệp vụ.
-- Bảo toàn log, trace, artifact digest, migration version, offset và snapshot để điều tra.
+- Halt rollout and hold current traffic percentages.
+- Disable feature flags or kill switches if faulty behavior can be isolated from code that must remain.
+- Reduce Canary weight or restrict by region/cohort if routing back to the old version is unsafe.
+- Pause specific faulty request types or jobs while preserving written data.
+- Switch certain flows to read-only or degraded mode per runbook.
+- Block producers from emitting incompatible new messages, if doing so does not cause business loss.
+- Preserve logs, traces, artifact digests, migration versions, offsets, and snapshots for investigation.
 
-Containment cần chọn theo dependency. Nếu `v1` không đọc được schema do `v2` tạo, giảm traffic về `v1` có thể gây lỗi; giữ `v2` ở phạm vi nhỏ và tắt tính năng lỗi có thể an toàn hơn. Không thực hiện chuyển route chỉ vì rollback là nút có sẵn trong pipeline.
+Containment depends on dependencies. If `v1` cannot read schemas written by `v2`, shifting traffic back to `v1` can cause failures; keeping `v2` tightly scoped while disabling the faulty feature may be safer. Never switch routes merely because rollback is a button available in the pipeline.
 
-## 5. Quy trình ra quyết định: rollback hay roll-forward
+## 5. Decision workflow: rollback vs. roll-forward
 
-Thực hiện theo thứ tự sau:
+Follow this sequence:
 
-1. **Xác nhận sự cố:** xác định version, artifact digest, thời điểm bắt đầu, region, route và chỉ số bị ảnh hưởng.
-2. **Giới hạn blast radius:** dừng promote, giữ traffic, giảm exposure hoặc tắt feature có thể tách biệt an toàn.
-3. **Đóng băng thay đổi trạng thái:** tạm dừng migration/producer/job có thể làm dữ liệu tiến xa hơn trong khi điều tra, nếu việc dừng không tạo rủi ro mới.
-4. **Kiểm tra tương thích rollback:** schema, dữ liệu, message, session/token, key, external side effect, backup và reverse replication.
-5. **Đánh giá RTO/RPO:** so sánh thời gian và mức mất dữ liệu của restore/rollback với phương án sửa tiến về phía trước.
-6. **Chọn hướng:** rollback khi mọi điều kiện tương thích và phục hồi được chứng minh; roll-forward khi quay lại có thể làm mất dữ liệu hoặc tạo lỗi mới.
-7. **Phê duyệt và thực thi:** dùng runbook, người chịu trách nhiệm, checkpoint và giới hạn traffic rõ ràng.
-8. **Xác minh:** kiểm tra health, error rate, latency, dữ liệu, queue, side effect và chỉ số nghiệp vụ.
-9. **Kết thúc:** ghi lại quyết định, nguyên nhân, dữ liệu đã sửa, rủi ro còn lại và hành động phòng ngừa.
+1. **Confirm the incident:** identify version, artifact digest, start time, region, route, and affected metrics.
+2. **Limit blast radius:** halt promotion, hold traffic, cut exposure, or disable safely isolatable features.
+3. **Freeze state mutations:** pause migrations/producers/jobs that could push data further during investigation, provided pausing introduces no new risk.
+4. **Check rollback compatibility:** schema, data, messages, sessions/tokens, keys, external side effects, backups, and reverse replication.
+5. **Evaluate RTO/RPO:** compare recovery duration and potential data loss of restore/rollback against fixing forward.
+6. **Choose direction:** roll back when all compatibility and recovery conditions are proven; roll forward when reverting risks losing data or introducing new errors.
+7. **Approve and execute:** use explicit runbooks, accountable owners, checkpoints, and traffic caps.
+8. **Verify:** check health, error rates, latency, data, queues, side effects, and business metrics.
+9. **Close:** document decision, root cause, repaired data, residual risks, and preventive actions.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện release gây lỗi] --> B[Stop promote / giới hạn blast radius]
-    B --> C[Kiểm tra schema, data, message, key, side effect]
-    C --> D{Phiên bản cũ đọc/ghi an toàn trạng thái hiện tại?}
-    D -->|Có, đã kiểm chứng| E{Restore/rollback đáp ứng RTO/RPO?}
-    E -->|Có| F[Rollback theo runbook]
-    E -->|Không| G[Chọn roll-forward / recovery]
-    D -->|Không hoặc chưa rõ| G
-    G --> H[Containment: flag, traffic cap, pause job]
-    H --> I[Hotfix / config fix / migration forward / compensation]
-    I --> J[Canary bản sửa và kiểm tra guardrail]
-    F --> K[Verify dữ liệu và nghiệp vụ]
+    A[Detect release causing failure] --> B[Stop promotion / limit blast radius]
+    B --> C[Check schema, data, messages, keys, side effects]
+    C --> D{Can old version safely read/write current state?}
+    D -->|Yes, verified| E{Does restore/rollback meet RTO/RPO?}
+    E -->|Yes| F[Roll back per runbook]
+    E -->|No| G[Choose roll-forward / recovery]
+    D -->|No or unknown| G
+    G --> H[Containment: flags, traffic cap, pause jobs]
+    H --> I[Hotfix / config fix / forward migration / compensation]
+    I --> J[Canary the fix and check guardrails]
+    F --> K[Verify data and business workflows]
     J --> K
-    K --> L{Ổn định và đúng dữ liệu?}
-    L -->|Có| M[Tiếp tục mở rộng và đóng incident]
-    L -->|Không| N[Giữ giới hạn, điều tra và sửa tiếp]
+    K --> L{Stable and data valid?}
+    L -->|Yes| M[Continue expansion and close incident]
+    L -->|No| N[Maintain caps, investigate, and iterate]
 ```
 
-Nếu không thể xác minh khả năng tương thích rollback trong thời gian incident, coi rollback là chưa an toàn. Không suy đoán rằng “chưa thấy lỗi” đồng nghĩa dữ liệu tương thích.
+If rollback compatibility cannot be verified during the incident, treat rollback as unsafe. Never assume "no errors seen yet" means data is compatible.
 
-## 6. Bảng quyết định nhanh
+## 6. Quick decision table
 
-| Câu hỏi | Nếu Có | Nếu Không hoặc Chưa rõ |
+| Question | If Yes | If No or Unknown |
 |---|---|---|
-| Binary cũ có đọc được schema và giá trị dữ liệu mới? | Tiếp tục đánh giá rollback | Ưu tiên roll-forward/adapter |
-| Reverse migration có bảo toàn dữ liệu? | Có thể xem xét rollback DB theo kế hoạch | Không chạy reverse migration mù quáng |
-| Message/session/token mới được phiên bản cũ hiểu và xác minh? | Tiếp tục đánh giá | Giữ consumer/reader tương thích và roll-forward |
-| Side effect đã xảy ra có thể bù trừ an toàn? | Thực hiện compensation theo nghiệp vụ | Đối soát và xử lý tiến về phía trước |
-| Backup/recovery đáp ứng RTO/RPO và không mất write cần giữ? | Có thể chọn restore theo runbook | Ưu tiên sửa hiện trạng hoặc recovery có chọn lọc |
-| Phạm vi lỗi có thể cô lập bằng feature flag/traffic? | Dùng containment để giảm tác động | Đánh giá dừng service hoặc chế độ an toàn rộng hơn |
+| Can the old binary read new schemas and data values? | Continue evaluating rollback | Prefer roll-forward/adapter |
+| Does reverse migration preserve data? | May consider planned DB rollback | Do not run reverse migrations blindly |
+| Are new messages/sessions/tokens understood and verified by the old version? | Continue evaluating | Keep compatible consumer/reader and roll forward |
+| Can occurred side effects be safely compensated? | Execute business compensation | Reconcile and handle moving forward |
+| Do backups/recovery meet RTO/RPO without losing needed writes? | Can choose restore per runbook | Prefer in-place repair or selective recovery |
+| Can fault scope be isolated via feature flags/traffic? | Use containment to reduce impact | Evaluate stopping service or broader safe mode |
 
-Chỉ chọn rollback khi các điều kiện cần thiết đều được kiểm chứng. Một câu trả lời “chưa rõ” ở schema, dữ liệu hoặc side effect là lý do để tạm dừng thao tác quay lui cho đến khi có bằng chứng.
+Choose rollback only when all required conditions are verified. A single "unknown" across schema, data, or side effects is reason to hold off reverting until evidence is obtained.
 
-## 7. Các chiến thuật roll-forward
+## 7. Roll-forward tactics
 
 ### 7.1. Configuration fix
 
-Nếu nguyên nhân là cấu hình sai và cấu hình mới có thể được áp dụng mà không đổi schema/protocol, sửa config có thể là cách nhanh nhất. Cần version hóa config, kiểm tra diff, giới hạn phạm vi và có cách khôi phục config trước nếu bản sửa gây lỗi khác.
+If the root cause is misconfiguration and new config applies without changing schemas/protocols, fixing configuration can be the fastest path. Version configs, review diffs, bound scope, and retain a way to revert the config change if the fix causes other issues.
 
-Không sửa trực tiếp cấu hình production ngoài hệ thống quản lý nếu thay đổi không được ghi nhận. Cấu hình không truy vết sẽ khiến các instance/region chạy khác nhau và khó tái hiện sự cố.
+Never edit production configuration outside management systems without recording changes. Untracked configuration drifts across instances/regions and makes incidents hard to reproduce.
 
-### 7.2. Feature flag hoặc kill switch
+### 7.2. Feature flag or kill switch
 
-Nếu lỗi nằm trong một hành vi có flag, tắt flag có thể giảm tác động trong khi vẫn giữ binary mới tương thích với dữ liệu đã ghi. Trước khi tắt, xác minh flag thực sự kiểm soát đường code lỗi và việc tắt không làm mất khả năng đọc dữ liệu mới.
+If the bug sits behind a flagged behavior, toggling the flag off can cut impact while keeping the new binary compatible with already-written data. Before disabling, confirm the flag truly gates the buggy code path and turning it off will not break reading new data.
 
-Feature flag không thay thế authorization và không đảo ngược side effect đã xảy ra. Nếu flag chỉ ngăn tạo thêm giao dịch mới, vẫn cần đối soát các giao dịch đã tạo.
+Feature flags do not replace authorization and do not reverse already-occurred side effects. If the flag only stops creating new transactions, existing transactions still require reconciliation.
 
-### 7.3. Hotfix hoặc patch release
+### 7.3. Hotfix or patch release
 
-Tạo phiên bản mới hơn như `v2.0.1` sửa nguyên nhân trực tiếp, giữ tương thích với schema và dữ liệu hiện tại. Hotfix nên nhỏ, có test tái hiện lỗi, kiểm tra regression và được phát hành qua phạm vi canary nhỏ trước khi mở rộng.
+Build a newer version such as `v2.0.1` addressing the direct root cause while preserving compatibility with current schemas and data. Hotfixes should be small, backed by regression tests reproducing the failure, and rolled out to a small canary scope before expanding.
 
-Không gộp nhiều refactor hoặc thay đổi không liên quan vào hotfix incident nếu chúng làm tăng phạm vi kiểm thử và khó xác định tác động.
+Avoid bundling unrelated refactors into an incident hotfix if they widen test scope and obscure impact.
 
 ### 7.4. Forward database migration
 
-Khi schema mới đã được dùng hoặc migration cũ không thể đảo ngược, tạo migration bổ sung để đưa dữ liệu về trạng thái hợp lệ. Migration phải idempotent hoặc có checkpoint, giới hạn batch, ghi nhận số row đã sửa và có bước verify.
+When a new schema is already active or an old migration cannot be reversed, create a subsequent migration to bring data into a valid state. Migrations must be idempotent or checkpointed, batch-bounded, log modified row counts, and include verification steps.
 
-Nếu dữ liệu đã bị chuyển đổi sai, xác định nguồn chuẩn trước khi sửa. Có thể cần replay từ event log, snapshot hoặc backup theo một mốc; không suy ra dữ liệu gốc từ giá trị đã mất thông tin.
+If data was transformed erroneously, identify the authoritative source before repairing. Replaying from event logs, snapshots, or point-in-time backups may be required; never infer original data from lossy values.
 
-### 7.5. Compensation và reconciliation
+### 7.5. Compensation and reconciliation
 
-Với side effect ngoài, dùng quy trình compensation phù hợp nghiệp vụ: refund, cancel shipment, gửi thông báo điều chỉnh hoặc tạo giao dịch bù. Sau đó chạy reconciliation để đối chiếu trạng thái nội bộ với đối tác.
+For external side effects, use business-appropriate compensation flows: refunds, shipment cancellations, corrective notifications, or ledger adjustments. Then run reconciliation to align internal state with partners.
 
-Compensation có thể thất bại hoặc cần con người xử lý. Phải có operation ID, trạng thái từng bước, retry idempotent và dead-letter/manual review cho trường hợp không tự phục hồi được.
+Compensation itself can fail or require manual handling. Maintain operation IDs, per-step statuses, idempotent retries, and dead-letter/manual review queues for cases that cannot auto-recover.
 
-## 8. Roll-forward với database và migration
+## 8. Roll-forward with databases and migrations
 
-### 8.1. Ưu tiên Expand-Migrate-Contract
+### 8.1. Prefer Expand-Migrate-Contract
 
-Một migration tương thích giúp ứng dụng cũ và mới cùng tồn tại:
+A compatible migration lets old and new application versions coexist:
 
-1. **Expand:** thêm cột/bảng/field mới mà code cũ có thể bỏ qua; giữ cấu trúc cũ.
-2. **Deploy compatible readers:** triển khai code mới đọc cả format cũ và mới, nhưng chưa ghi format mới nếu consumer cũ chưa hỗ trợ.
-3. **Migrate:** backfill dữ liệu theo batch, có checkpoint, đối chiếu count/checksum và theo dõi lag.
-4. **Switch writers:** chuyển writer khi mọi reader cần thiết đã hiểu định dạng mới.
-5. **Observe:** giữ tương thích trong cửa sổ rollback và theo dõi lỗi/consistency.
-6. **Contract:** chỉ xóa cấu trúc cũ khi hết cửa sổ rollback và không còn binary/consumer cần nó.
+1. **Expand:** add new columns/tables/fields that old code can ignore; retain old structures.
+2. **Deploy compatible readers:** ship new code reading both old and new formats, without writing the new format if old consumers are not ready.
+3. **Migrate:** backfill data in checkpointed batches, reconcile counts/checksums, and monitor lag.
+4. **Switch writers:** switch writers once all required readers handle the new format.
+5. **Observe:** maintain compatibility through the rollback window and monitor errors/consistency.
+6. **Contract:** remove old structures only after the rollback window closes and no binaries/consumers still need them.
 
-Nếu đã ở giai đoạn Contract và đã xóa cột cũ, rollback về binary cũ có thể không còn khả thi. Khi đó cần phát hành forward fix hoặc adapter, không tự tạo lại cột rỗng rồi coi như dữ liệu đã phục hồi.
+If you already passed Contract and dropped old columns, rolling back to the old binary may no longer be viable. Ship a forward fix or adapter instead of recreating empty columns and pretending data is restored.
 
-### 8.2. Giữ writer authority rõ ràng
+### 8.2. Keep writer authority clear
 
-Trong migration, chỉ định database hoặc service nào là nguồn ghi chuẩn. Nếu hai nơi đã nhận write độc lập, trước khi sửa cần:
+During migrations, designate which database or service is the authoritative writer. If two sources accepted writes independently, before repairing:
 
-- Tạm dừng hoặc giới hạn write theo runbook nếu có thể.
-- Thu thập watermark, transaction ID, event offset và version.
-- Đối chiếu bản ghi khác nhau theo quy tắc nghiệp vụ.
-- Xác định dữ liệu nào đã được client xác nhận và không được làm mất.
-- Ghi nhận conflict và quyết định xử lý.
+- Pause or throttle writes per runbook if possible.
+- Collect watermarks, transaction IDs, event offsets, and versions.
+- Reconcile conflicting records using business rules.
+- Identify client-confirmed data that must not be lost.
+- Document conflicts and resolution decisions.
 
-Không dùng last-write-wins theo timestamp cho dữ liệu tài chính hoặc trạng thái nghiệp vụ nếu đồng hồ có thể lệch hoặc thay đổi không có tính giao hoán.
+Never use timestamp-based last-write-wins for financial data or business state when clocks can drift or updates are non-commutative.
 
-## 9. Chọn chiến lược triển khai bản sửa
+## 9. Choosing a deployment strategy for the fix
 
-Roll-forward vẫn cần chọn cách phát hành phù hợp với downtime, tài nguyên và blast radius.
+Roll-forward still requires selecting a rollout strategy aligned with downtime, resources, and blast radius.
 
-| Chiến lược | Cách áp dụng bản sửa | Khi phù hợp | Điều cần chú ý |
+| Strategy | How the fix is applied | When suitable | Points to watch |
 |---|---|---|---|
-| Recreate | Dừng phiên bản hiện tại rồi chạy bản sửa | Có cửa sổ downtime hoặc không thể chạy song song | Tránh mất request; xác minh trạng thái dữ liệu trước khi khởi động lại |
-| Rolling Update | Thay Pod/instance theo batch | Có thể chạy mixed-version và schema tương thích | Health/readiness phải tốt; bản cũ không được xử lý sai dữ liệu mới |
-| Blue-Green | Chuẩn bị môi trường mới rồi chuyển traffic | Có tài nguyên cho hai môi trường và route cutover rõ | Green phải dùng được trạng thái dữ liệu hiện tại; giữ môi trường cũ không đồng nghĩa có thể quay về an toàn |
-| Canary | Gửi một phần traffic đến bản sửa rồi tăng dần | Có metric theo version và khả năng giới hạn traffic | Đủ sample, freshness, labels và guardrail trước khi promote |
+| Recreate | Stop current version, then start fix | Downtime window allowed or parallel run impossible | Avoid dropping requests; check data state before restarting |
+| Rolling Update | Replace Pods/instances in batches | Mixed-version and schema compatibility supported | Health/readiness must be solid; old version must not mishandle new data |
+| Blue-Green | Prepare new environment, then switch traffic | Resources exist for two environments and route cutover is clean | Green must work with current data state; keeping Blue does not guarantee safe failback |
+| Canary | Send partial traffic to fix, then ramp gradually | Per-version metrics and traffic controls exist | Ensure sufficient samples, freshness, labels, and guardrails before promoting |
 
-Nếu rollback không an toàn do dữ liệu mới, Blue-Green không tự giải quyết vấn đề: Blue có thể vẫn không hiểu dữ liệu do Green đã ghi. Tương tự, Rolling Update cần backward/forward compatibility; Canary chỉ giảm blast radius chứ không làm side effect biến mất.
+When rollback is unsafe due to new data, Blue-Green does not magically solve it: Blue may still fail to understand data written by Green. Likewise, Rolling Update requires backward/forward compatibility; Canary shrinks blast radius but does not eliminate side effects.
 
-## 10. Kiểm thử và guardrail cho bản sửa tiến về phía trước
+## 10. Testing and guardrails for forward fixes
 
-Trước khi phát hành bản sửa:
+Before releasing a forward fix:
 
-- Tạo test tái hiện lỗi trên dữ liệu có cùng schema/version với production.
-- Kiểm thử cả reader cũ và mới nếu còn mixed-version instance.
-- Kiểm thử migration/repair trên bản sao dữ liệu đại diện và đo thời gian chạy.
-- Xác minh idempotency khi job hoặc compensation được retry.
-- Kiểm tra message/event cũ và mới, consumer lag và dead-letter.
-- Kiểm tra backup, snapshot và khả năng khôi phục trước khi chạy thao tác dữ liệu rủi ro.
-- Định nghĩa hard guardrail: data corruption, payment error, authorization failure, 5xx, latency và saturation.
-- Chuẩn bị feature flag, traffic cap và runbook dừng/tiếp tục.
+- Write tests reproducing the bug against production-matching schema/versions.
+- Test both old and new readers if mixed-version instances remain.
+- Test migrations/repairs on representative data copies and measure runtime.
+- Verify idempotency when jobs or compensations retry.
+- Check old and new messages/events, consumer lag, and dead-letter queues.
+- Verify backups, snapshots, and restore readiness before running risky data operations.
+- Define hard guardrails: data corruption, payment errors, authorization failures, 5xx, latency, and saturation.
+- Prepare feature flags, traffic caps, and stop/go runbooks.
 
-Trong Canary bản sửa, so sánh với baseline theo cùng region/route/time window. Kiểm tra dữ liệu telemetry đủ mới, có label version và đủ mẫu; nhưng không trì hoãn rollback/containment khi có hard safety failure.
+During the fix's Canary phase, compare against baseline across the same region/route/time window. Ensure telemetry is fresh, version-labeled, and sufficiently sampled; never delay containment/rollback upon hard safety failures.
 
-## 11. Ví dụ thực hành: rollback không an toàn sau khi schema đã tiến lên
+## 11. Practical example: rollback unsafe after schema moved ahead
 
-Giả sử `checkout-api:v2` đã triển khai ở 20% traffic. Migration thêm `payment_state_v2`; phiên bản mới đã ghi các trạng thái `AUTH_PENDING` và `CAPTURE_RECONCILED`. `v1` chỉ hiểu `PENDING`, `PAID` và `FAILED`. Sau phát hành, một lỗi khiến một số request trả 500.
+Suppose `checkout-api:v2` is deployed at 20% traffic. A migration added `payment_state_v2`; the new version has already written `AUTH_PENDING` and `CAPTURE_RECONCILED` states. `v1` understands only `PENDING`, `PAID`, and `FAILED`. After release, a bug causes some requests to return 500.
 
-**Bước 1 — Containment.** Dừng tăng Canary, giữ exposure ở mức hiện tại hoặc giảm theo đánh giá rủi ro. Tắt feature flag của nhánh code gây 500 nếu việc tắt không làm mất khả năng xử lý trạng thái mới. Ghi lại image digest, migration version, số bản ghi theo trạng thái và trace lỗi.
+**Step 1 — Containment.** Stop ramping Canary, holding exposure at its current level or reducing it based on risk assessment. Disable the feature flag for the 500-inducing branch if doing so preserves the ability to handle the new states. Record image digests, migration version, record counts by state, and error traces.
 
-**Bước 2 — Đánh giá rollback.** Kiểm tra `v1` đọc `payment_state_v2` hay không. Vì `v1` không hiểu `AUTH_PENDING` và `CAPTURE_RECONCILED`, chuyển toàn bộ traffic về `v1` có thể làm giao dịch bị hiểu sai hoặc không thể tiếp tục. Không rollback binary chỉ vì `v1` từng ổn định trước đó.
+**Step 2 — Evaluate rollback.** Check whether `v1` reads `payment_state_v2`. Because `v1` does not recognize `AUTH_PENDING` and `CAPTURE_RECONCILED`, shifting all traffic back to `v1` could misinterpret transactions or stall workflows. Do not roll back the binary merely because `v1` was previously stable.
 
-**Bước 3 — Chọn roll-forward.** Giữ phiên bản có khả năng đọc schema mới và tạo hotfix `v2.0.1` sửa nhánh gây 500. Nếu cần, bổ sung logic xử lý trạng thái mới theo state machine; không đổi các trạng thái đã ghi thành giá trị cũ nếu phép chuyển đổi làm mất thông tin thanh toán.
+**Step 3 — Choose roll-forward.** Keep a version capable of reading the new schema and build hotfix `v2.0.1` fixing the 500 branch. If needed, add state-machine handling for the new states; do not overwrite recorded states with old values if doing so loses payment details.
 
-**Bước 4 — Kiểm thử.** Dùng dữ liệu staging có đủ ba trạng thái, xác minh `v2.0.1` đọc và xử lý đúng, test retry/idempotency và đối chiếu với payment provider. Kiểm tra cả request mới và giao dịch đang ở trạng thái pending.
+**Step 4 — Test.** Use staging data covering all three states to verify `v2.0.1` reads and processes them accurately, test retries/idempotency, and reconcile against the payment provider. Test both new requests and pending transactions.
 
-**Bước 5 — Canary bản sửa.** Đưa `v2.0.1` vào một cohort nhỏ, theo dõi 5xx, payment reconciliation, duplicate charge, p95/p99 và queue lag. Tăng traffic từng bước khi guardrail đạt.
+**Step 5 — Canary the fix.** Roll out `v2.0.1` to a small cohort, tracking 5xx, payment reconciliation, duplicate charges, p95/p99, and queue lag. Ramp traffic stepwise once guardrails pass.
 
-**Bước 6 — Hoàn tất.** Mở rộng bản sửa, đối soát các giao dịch đã bị ảnh hưởng và ghi nhận quyết định không rollback cùng bằng chứng tương thích. Chỉ xem xét loại bỏ hỗ trợ trạng thái cũ sau khi hết cửa sổ rollback và toàn bộ consumer đã được cập nhật.
+**Step 6 — Finalize.** Expand the fix, reconcile affected transactions, and document the decision not to roll back along with compatibility evidence. Consider deprecating old state support only after the rollback window ends and all consumers are updated.
 
-Nếu xuất hiện giao dịch đã capture nhưng ứng dụng không ghi nhận, không gửi capture lần nữa một cách mù quáng. Tra cứu provider theo idempotency/operation ID rồi cập nhật trạng thái nội bộ hoặc thực hiện compensation theo quy trình thanh toán.
+If transactions appear captured without being recorded internally, never blindly submit another capture. Query the provider by idempotency/operation ID, then update internal state or execute compensation per payment procedures.
 
-## 12. Runbook khi chọn roll-forward
+## 12. Runbook when choosing roll-forward
 
-Một runbook có thể dùng cấu trúc sau:
+A runbook can use the following structure:
 
-| Giai đoạn | Hành động | Bằng chứng hoàn tất |
+| Phase | Actions | Completion evidence |
 |---|---|---|
-| Detect | Xác định version, artifact, phạm vi và lỗi | Incident timeline, dashboard, trace |
-| Contain | Dừng promote, giới hạn traffic, tắt hành vi lỗi nếu an toàn | Traffic weight, flag state, health signal |
-| Preserve | Lưu log, event offset, migration version, snapshot và dữ liệu đối soát | Snapshot ID, watermark, artifact digest |
-| Decide | Đánh giá rollback compatibility và RTO/RPO | Quyết định kèm lý do/evidence |
-| Fix forward | Config fix, hotfix, migration, adapter hoặc compensation | Change ID, test report, migration result |
-| Validate | Canary và kiểm tra dữ liệu/nghiệp vụ | Guardrail, reconciliation, error/latency |
-| Expand | Mở rộng theo region/batch/cohort | Checkpoint từng bước |
-| Close | Theo dõi ổn định, đóng incident, ghi action items | Post-incident record |
+| Detect | Identify version, artifact, scope, and failure | Incident timeline, dashboards, traces |
+| Contain | Halt promotion, cap traffic, disable faulty behavior if safe | Traffic weights, flag state, health signals |
+| Preserve | Save logs, event offsets, migration versions, snapshots, reconciliation data | Snapshot IDs, watermarks, artifact digests |
+| Decide | Assess rollback compatibility and RTO/RPO | Decision with rationale and evidence |
+| Fix forward | Config fix, hotfix, migration, adapter, or compensation | Change ID, test reports, migration results |
+| Validate | Canary and verify data/business metrics | Guardrails, reconciliation, error/latency |
+| Expand | Expand by region/batch/cohort | Per-step checkpoints |
+| Close | Monitor stability, close incident, record action items | Post-incident record |
 
-Người chỉ huy incident cần xác định rõ ai có quyền dừng rollout, ai phê duyệt migration/repair, ai theo dõi nghiệp vụ và ai quyết định mở rộng. Với thay đổi dữ liệu không thể đảo ngược, cần có data owner tham gia quyết định.
+The incident commander must clarify who can halt rollouts, who approves migrations/repairs, who tracks business impact, and who authorizes expansion. Irreversible data changes require data owner participation in the decision.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-- **Rollback binary mà không kiểm tra schema:** image cũ chạy được nhưng query hoặc deserialize dữ liệu mới thất bại.
-- **Restore database ngay lập tức:** có thể làm mất các giao dịch hợp lệ phát sinh sau snapshot.
-- **Chạy reverse migration tự động:** phép biến đổi lossy hoặc side effect đã xảy ra không thể đảo ngược chính xác.
-- **Tắt gate hoặc health check để tiếp tục:** làm mất tín hiệu bảo vệ trong lúc sự cố.
-- **Tắt feature flag nhưng không đối soát dữ liệu:** ngăn lỗi mới nhưng không sửa side effect cũ.
-- **Retry thao tác ngoài không có idempotency:** tạo thanh toán, đơn hàng hoặc email trùng.
-- **Promote bản sửa chỉ dựa trên một dashboard:** telemetry có thể đến chậm, thiếu nhãn hoặc chưa đủ mẫu.
-- **Cho rằng Blue-Green luôn có thể switch back:** môi trường cũ có thể không tương thích với dữ liệu mới đã ghi.
-- **Giữ exception hoặc traffic cap vô thời hạn:** containment tạm thời phải có owner, TTL và điều kiện kết thúc.
+- **Rolling back binaries without checking schema:** the old image boots, yet queries or deserialization of new data fail.
+- **Immediately restoring the database:** risks wiping valid transactions committed after the snapshot.
+- **Running automated reverse migrations:** lossy transforms and past side effects cannot be inverted accurately.
+- **Disabling gates or health checks to push through:** removes protective signals during an active incident.
+- **Turning off a feature flag without reconciling data:** prevents new errors but leaves past side effects unresolved.
+- **Retrying external calls without idempotency:** creates duplicate charges, orders, or emails.
+- **Promoting a fix from a single dashboard:** telemetry may lag, lack labels, or under-sample.
+- **Assuming Blue-Green can always switch back:** the older environment may be incompatible with newly written data.
+- **Leaving temporary exceptions or traffic caps indefinitely:** temporary containment needs an owner, TTL, and exit criteria.
 
-## 14. Checklist chọn roll-forward
+## 14. Roll-forward decision checklist
 
-### Đánh giá rollback
+### Evaluating rollback
 
-- [ ] Đã xác định version/artifact đang chạy và phạm vi ảnh hưởng.
-- [ ] Đã kiểm tra schema, kiểu dữ liệu, enum/status và dữ liệu thực tế được ghi bởi phiên bản mới.
-- [ ] Đã kiểm tra message/event, session/token, signing key và consumer compatibility.
-- [ ] Đã liệt kê side effect bên ngoài đã xảy ra và khả năng compensation.
-- [ ] Đã xác minh backup, reverse replication, RTO/RPO và nguy cơ mất write.
-- [ ] Không còn giả định chưa kiểm chứng về khả năng đọc/ghi của phiên bản cũ.
+- [ ] Running versions/artifacts and impact scope identified.
+- [ ] Schemas, data types, enums/statuses, and actual records written by the new version inspected.
+- [ ] Messages/events, sessions/tokens, signing keys, and consumer compatibility checked.
+- [ ] Occurred external side effects and compensation feasibility inventoried.
+- [ ] Backups, reverse replication, RTO/RPO, and write-loss risks verified.
+- [ ] No unverified assumptions remain about the old version's read/write capability.
 
-### Containment và sửa tiến về phía trước
+### Containment and forward fixing
 
-- [ ] Đã dừng promote và giới hạn blast radius.
-- [ ] Feature flag/kill switch chỉ được dùng khi tương thích với trạng thái dữ liệu hiện tại.
-- [ ] Đã bảo toàn log, trace, event offset, snapshot và artifact digest.
-- [ ] Hotfix/config/migration có test tái hiện và kiểm tra regression.
-- [ ] Migration/repair có checkpoint, idempotency, backup và verify.
-- [ ] Side effect được đối soát hoặc compensation theo nghiệp vụ.
+- [ ] Promotion halted and blast radius bounded.
+- [ ] Feature flags/kill switches used only when compatible with current data state.
+- [ ] Logs, traces, event offsets, snapshots, and artifact digests preserved.
+- [ ] Hotfix/config/migration backed by reproduction and regression tests.
+- [ ] Migrations/repairs have checkpoints, idempotency, backups, and verification.
+- [ ] Side effects reconciled or compensated per business rules.
 
-### Phát hành và xác minh
+### Release and verification
 
-- [ ] Chọn Recreate/Rolling Update/Blue-Green/Canary theo khả năng tương thích và blast radius.
-- [ ] Bản sửa được kiểm thử với dữ liệu/schema hiện tại và mixed-version nếu cần.
-- [ ] Canary có freshness, label completeness, sample adequacy và hard guardrail.
-- [ ] Kiểm tra error rate, latency, health, queue, dữ liệu và chỉ số nghiệp vụ.
-- [ ] Có checkpoint Go/No-Go, owner, runbook và điều kiện dừng.
-- [ ] Ghi lại lý do chọn roll-forward, kết quả và hành động phòng ngừa.
+- [ ] Recreate/Rolling Update/Blue-Green/Canary selected based on compatibility and blast radius.
+- [ ] Fix tested against current data/schemas and mixed versions if needed.
+- [ ] Canary enforces freshness, label completeness, sample adequacy, and hard guardrails.
+- [ ] Error rate, latency, health, queues, data, and business metrics verified.
+- [ ] Go/No-Go checkpoints, owners, runbooks, and stop conditions defined.
+- [ ] Rationale for choosing roll-forward, outcomes, and preventive actions recorded.
 
-Roll-forward là lựa chọn phù hợp khi phiên bản cũ không thể xử lý an toàn trạng thái dữ liệu hoặc side effect đã hình thành sau phát hành. Hãy giới hạn ảnh hưởng trước, giữ nguyên bằng chứng, xác minh khả năng phục hồi rồi sửa bằng thay đổi tiến về phía trước có kiểm thử và guardrail. Chỉ rollback khi đã chứng minh phiên bản cũ tương thích với trạng thái hiện tại và việc quay lui đáp ứng yêu cầu về dữ liệu, thời gian phục hồi và nghiệp vụ.
+Roll-forward is the appropriate path when the old version cannot safely handle data state or side effects formed after release. Limit impact first, preserve evidence, verify recoverability, and fix via tested, guardrail-protected forward changes. Roll back only when the old version is proven compatible with current state and reverting meets data, recovery-time, and business requirements.

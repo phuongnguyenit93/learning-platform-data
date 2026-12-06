@@ -1,10 +1,10 @@
-# N+1 trong quan hệ đơn trị lẫn đa trị trong Hibernate
+# N+1 in Both Single-Valued and Collection-Valued Relationships in Hibernate
 
-## 1. N+1 là vấn đề gì?
+## 1. What is the N+1 problem?
 
-**N+1 query problem** xảy ra khi ứng dụng chạy một truy vấn để lấy danh sách entity gốc, rồi phát thêm một truy vấn cho mỗi entity hoặc mỗi association được truy cập. Nếu có N entity gốc, tổng số truy vấn thường thành **1 + N** thay vì một số lượng nhỏ có thể dự đoán.
+The **N+1 query problem** occurs when an application runs one query to retrieve a list of root entities and then issues an additional query for each entity or accessed association. If there are N root entities, the total number of queries often becomes **1 + N** instead of a small, predictable count.
 
-Ví dụ có 100 nhân viên. Ứng dụng lấy danh sách nhân viên bằng một câu SELECT, sau đó lặp qua từng nhân viên để đọc tên phòng ban:
+For example, suppose there are 100 employees. The application retrieves the employee list with one `SELECT`, then iterates through each employee to read their department name:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -18,15 +18,15 @@ for (Employee employee : employees) {
 }
 ```
 
-Nếu association `department` chưa được nạp và Hibernate phải khởi tạo riêng cho từng nhân viên, SQL có thể có dạng:
+If the `department` association is not yet loaded and Hibernate has to initialize it individually for each employee, the SQL can look like:
 
 ```sql
--- 1. Lấy danh sách nhân viên.
+-- 1. Fetch the list of employees.
 SELECT e.id, e.full_name, e.department_id
 FROM employees e
 ORDER BY e.id;
 
--- Các SELECT tiếp theo lấy department chưa được nạp.
+-- Subsequent SELECTs fetch unloaded departments.
 SELECT d.id, d.name
 FROM departments d
 WHERE d.id = ?;
@@ -36,27 +36,27 @@ FROM departments d
 WHERE d.id = ?;
 ```
 
-Nếu 100 nhân viên tham chiếu 100 phòng ban khác nhau và không có cache đáp ứng, có thể có 1 truy vấn gốc cộng 100 truy vấn association. Nếu nhiều nhân viên cùng tham chiếu một phòng ban, first-level cache có thể giảm số SELECT xuống số **ID phòng ban khác nhau**. Vì vậy, N+1 là dạng hành vi có thể xảy ra; số truy vấn thực tế còn phụ thuộc dữ liệu, persistence context, cache và fetch plan.
+If 100 employees reference 100 different departments and no cache satisfies them, there can be 1 root query plus 100 association queries. If many employees reference the same department, the first-level cache can reduce the `SELECT` count down to the number of **distinct department IDs**. Hence, N+1 is a potential behavior pattern; the actual query count also depends on the data, persistence context, caches, and fetch plan.
 
-N+1 không chỉ xuất hiện với quan hệ đơn trị như `@ManyToOne` hoặc `@OneToOne`. Nó cũng phổ biến với collection `@OneToMany` và `@ManyToMany`, khi ứng dụng lấy nhiều entity cha rồi lần lượt truy cập collection của từng entity.
+N+1 does not appear only with single-valued relationships such as `@ManyToOne` or `@OneToOne`. It is also common with `@OneToMany` and `@ManyToMany` collections, when an application fetches multiple parent entities and then accesses each entity's collection one by one.
 
-## 2. Vì sao N+1 gây chậm?
+## 2. Why does N+1 cause slowdowns?
 
-Một câu SELECT riêng lẻ có thể nhanh, nhưng nhiều lượt round-trip giữa ứng dụng và database tạo ra chi phí cộng dồn:
+A single `SELECT` may be fast, yet many round-trips between the application and the database create cumulative overhead:
 
-- **Network latency:** mỗi truy vấn thường cần một lượt trao đổi giữa JDBC client và database.
-- **Parse/plan/execute:** database phải xử lý nhiều statement hoặc nhiều lần thực thi prepared statement.
-- **Connection và driver overhead:** nhiều thao tác JDBC làm tăng chi phí ở tầng ứng dụng.
-- **Tải dữ liệu rời rạc:** các SELECT nhỏ có thể bỏ lỡ cơ hội join hoặc batch.
-- **Khó dự đoán khi dữ liệu tăng:** code chạy ổn với 5 entity nhưng chậm rõ khi có hàng trăm hoặc hàng nghìn entity.
+- **Network latency:** each query typically requires a round-trip exchange between the JDBC client and the database.
+- **Parse/plan/execute:** the database has to process many statements or many prepared statement executions.
+- **Connection and driver overhead:** numerous JDBC operations increase application-tier overhead.
+- **Fragmented data loading:** small `SELECT`s miss opportunities to join or batch.
+- **Unpredictable scaling as data grows:** code that runs fine with 5 entities becomes noticeably slow with hundreds or thousands.
 
-N+1 thường không phải lỗi cú pháp hay lỗi mapping. Nó là **vấn đề về kế hoạch tải dữ liệu**: code đã yêu cầu một đồ thị object, nhưng ORM tải các phần của đồ thị bằng quá nhiều câu SQL riêng.
+N+1 is usually not a syntax error or a mapping bug. It is a **data-loading plan problem**: the code asked for an object graph, and the ORM fetched parts of that graph using too many separate SQL queries.
 
-## 3. Quan hệ đơn trị: N+1 với `@ManyToOne`
+## 3. Single-valued relationships: N+1 with `@ManyToOne`
 
-### 3.1. Ví dụ Employee–Department
+### 3.1. Employee–Department example
 
-Một nhân viên thuộc một phòng ban; một phòng ban có thể có nhiều nhân viên:
+An employee belongs to a department; a department can have many employees:
 
 ```mermaid
 erDiagram
@@ -124,7 +124,7 @@ public class Employee {
 }
 ```
 
-Với `FetchType.LAZY`, Hibernate có thể giữ proxy hoặc lazy reference cho `Department`. Khi code truy cập `getName()`, proxy có thể được khởi tạo và phát SELECT.
+With `FetchType.LAZY`, Hibernate can hold a proxy or lazy reference for `Department`. When code accesses `getName()`, the proxy may be initialized and emit a `SELECT`.
 
 ```java
 List<Employee> employees =
@@ -136,35 +136,35 @@ for (Employee employee : employees) {
 }
 ```
 
-Nếu danh sách có N nhân viên và mỗi nhân viên tham chiếu một Department khác nhau, mẫu SQL thường là:
+If the list has N employees and each references a distinct `Department`, the SQL pattern is typically:
 
 ```text
-1 SELECT lấy N Employee
-N SELECT lấy Department tương ứng
+1 SELECT fetching N Employees
+N SELECTs fetching corresponding Departments
 --------------------------------
-Tổng: 1 + N SELECT
+Total: 1 + N SELECTs
 ```
 
-### 3.2. Số truy vấn có thể ít hơn N
+### 3.2. Query count can be less than N
 
-Giả sử 100 nhân viên chỉ thuộc 4 phòng ban. Trong cùng một persistence context, Hibernate thường chỉ cần khởi tạo mỗi Department identity một lần. Khi các nhân viên khác cùng tham chiếu một ID đã managed, Hibernate có thể lấy lại cùng instance từ first-level cache.
+Suppose 100 employees belong to only 4 departments. Within the same persistence context, Hibernate usually needs to initialize each `Department` identity only once. When other employees reference an already-managed ID, Hibernate can reuse that same instance from the first-level cache.
 
-Số truy vấn có thể gần:
+The query count can be around:
 
 ```text
-1 SELECT lấy Employee
-4 SELECT lấy 4 Department khác nhau
+1 SELECT fetching Employees
+4 SELECTs fetching 4 distinct Departments
 -------------------------------
-Tổng: 1 + 4 SELECT
+Total: 1 + 4 SELECTs
 ```
 
-Đây vẫn là dạng hành vi N+1 theo cấu trúc code, nhưng dữ liệu cụ thể và cache làm số SELECT association nhỏ hơn N. Khi số phòng ban gần bằng số nhân viên, chi phí lại tăng.
+This is still an N+1 pattern structurally in the code, though the specific data and cache make the association `SELECT` count smaller than N. When the number of departments approaches the number of employees, the cost rises again.
 
-### 3.3. `@ManyToOne` mặc định là EAGER theo JPA
+### 3.3. `@ManyToOne` defaults to EAGER in JPA
 
-Một điểm dễ gây nhầm: mặc định của `@ManyToOne` trong Jakarta Persistence là `FetchType.EAGER`, không phải LAZY. Tuy vậy, EAGER **không có nghĩa Hibernate bắt buộc phải dùng một JOIN duy nhất**.
+An easily overlooked detail: the default for `@ManyToOne` in Jakarta Persistence is `FetchType.EAGER`, not `LAZY`. However, `EAGER` **does not mean Hibernate is forced to use a single `JOIN`**.
 
-Ví dụ JPQL:
+JPQL example:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -174,13 +174,13 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ```
 
-Nếu association EAGER cần được nạp mà câu query không join fetch nó, Hibernate có thể phát SELECT phụ để lấy các Department. Với nhiều nhân viên tham chiếu nhiều department, điều này vẫn có thể tạo N+1 dù mapping đang EAGER.
+If an `EAGER` association needs to be loaded and the query does not join-fetch it, Hibernate may issue secondary `SELECT`s to fetch the `Department`s. With many employees referencing many departments, this can still trigger N+1 even though the mapping is `EAGER`.
 
-Do đó, đổi mọi quan hệ sang EAGER không phải cách chữa N+1. EAGER chỉ nói association phải được tải theo ngữ nghĩa mapping; nó không phải một kế hoạch SQL tối ưu cho mọi use case.
+Therefore, switching every relationship to `EAGER` is not a cure for N+1. `EAGER` only states that the association must be loaded per mapping semantics; it is not an optimal SQL plan for every use case.
 
-### 3.4. `@OneToOne` cũng có thể gặp N+1
+### 3.4. `@OneToOne` can also encounter N+1
 
-Một quan hệ một-một có thể được truy cập theo cách tương tự:
+A one-to-one relationship can be accessed similarly:
 
 ```java
 @Entity
@@ -195,15 +195,15 @@ class EmployeeProfile {
 }
 ```
 
-Nếu tải nhiều `EmployeeProfile` rồi lần lượt đọc `profile.getEmployee().getFullName()`, association chưa khởi tạo có thể tạo các SELECT bổ sung.
+If many `EmployeeProfile` entities are loaded and `profile.getEmployee().getFullName()` is read sequentially, uninitialized associations can trigger additional `SELECT`s.
 
-Lazy loading của `@OneToOne`, đặc biệt ở phía inverse không sở hữu FK, có những chi tiết riêng. Hibernate đôi khi cần biết association có tồn tại hay không trước khi quyết định tạo proxy. Bytecode enhancement và mapping optionality có thể ảnh hưởng khả năng lazy. Không giả định mọi `@OneToOne(fetch = LAZY)` đều trì hoãn tải giống hệt `@ManyToOne`.
+Lazy loading for `@OneToOne`, especially on the inverse side that does not own the foreign key, has particular nuances. Hibernate sometimes needs to know whether the association exists before deciding to create a proxy. Bytecode enhancement and mapping optionality can affect lazy capability. Do not assume every `@OneToOne(fetch = LAZY)` defers loading identically to `@ManyToOne`.
 
-## 4. Quan hệ đa trị: N+1 với `@OneToMany`
+## 4. Collection-valued relationships: N+1 with `@OneToMany`
 
-### 4.1. Ví dụ Department–Employee
+### 4.1. Department–Employee example
 
-Một phòng ban có nhiều nhân viên. Mapping hai chiều thường dùng:
+A department has many employees. Common bidirectional mapping:
 
 ```java
 @Entity
@@ -228,7 +228,7 @@ public class Department {
 }
 ```
 
-Phía `Employee` sở hữu FK:
+The `Employee` side owns the foreign key:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -236,7 +236,7 @@ Phía `Employee` sở hữu FK:
 private Department department;
 ```
 
-Collection `@OneToMany` mặc định LAZY theo Jakarta Persistence. Nếu lấy 50 phòng ban rồi gọi `getEmployees()` trên từng phòng ban, Hibernate có thể phát một SELECT riêng cho mỗi collection:
+`@OneToMany` collections default to `LAZY` in Jakarta Persistence. If you fetch 50 departments and call `getEmployees()` on each, Hibernate may emit a separate `SELECT` for each collection:
 
 ```java
 List<Department> departments =
@@ -251,14 +251,14 @@ for (Department department : departments) {
 }
 ```
 
-SQL có dạng:
+The SQL looks like:
 
 ```sql
--- 1. Truy vấn danh sách department.
+-- 1. Query the department list.
 SELECT d.id, d.name
 FROM departments d;
 
--- 2. Mỗi collection được khởi tạo riêng.
+-- 2. Each collection is initialized individually.
 SELECT e.id, e.full_name, e.department_id
 FROM employees e
 WHERE e.department_id = ?;
@@ -268,19 +268,19 @@ FROM employees e
 WHERE e.department_id = ?;
 ```
 
-Với N phòng ban, số câu SELECT có thể là 1 + N. Một phòng ban không có nhân viên cũng có thể cần truy vấn để Hibernate xác định collection rỗng khi collection được khởi tạo.
+For N departments, the number of `SELECT` statements can be 1 + N. Even a department with zero employees may require a query so Hibernate can verify the collection is empty when initialized.
 
-### 4.2. Vì sao gọi `size()` cũng có thể gây truy vấn?
+### 4.2. Why can calling `size()` trigger a query?
 
-Một collection lazy thường được đại diện bởi wrapper của Hibernate. Khi code gọi:
+A lazy collection is typically represented by a Hibernate wrapper. When code calls:
 
 ```java
 department.getEmployees().size();
 ```
 
-Hibernate có thể phải khởi tạo collection để biết đầy đủ phần tử, tùy mapping và cách thao tác. Vì thế, chỉ gọi `size()` trong vòng lặp cũng có thể gây N+1.
+Hibernate may have to initialize the collection to know all its elements, depending on the mapping and operation. Thus, simply calling `size()` inside a loop can cause N+1.
 
-Nếu chỉ cần số lượng, có thể truy vấn aggregate:
+If you only need the count, you can run an aggregate query:
 
 ```java
 List<Object[]> counts = em.createQuery(
@@ -295,11 +295,11 @@ List<Object[]> counts = em.createQuery(
     .getResultList();
 ```
 
-Với API thực tế, nên ánh xạ kết quả vào DTO thay vì trả `Object[]` nếu có thể.
+In real APIs, map the result to a DTO instead of returning `Object[]` where possible.
 
-### 4.3. `@ManyToMany` cũng tạo N+1 khi tải collection
+### 4.3. `@ManyToMany` also causes N+1 when loading collections
 
-Ví dụ sinh viên đăng ký nhiều khóa học:
+Example of students enrolling in multiple courses:
 
 ```java
 @Entity
@@ -322,11 +322,11 @@ class Student {
 }
 ```
 
-Nếu lấy N sinh viên rồi truy cập `student.getCourses()`, Hibernate có thể phát một truy vấn join table cho từng sinh viên. Câu SQL thường join `student_courses` với `courses` để nạp collection.
+If N students are fetched and `student.getCourses()` is accessed, Hibernate may emit a join-table query for each student. The SQL typically joins `student_courses` with `courses` to populate the collection.
 
-### 4.4. N+1 có thể xuất hiện ở nhiều tầng
+### 4.4. N+1 can occur across multiple levels
 
-Một use case có thể truy cập nhiều tầng association:
+A use case may traverse multiple association levels:
 
 ```text
 Department
@@ -336,15 +336,15 @@ Department
             -> tasks
 ```
 
-Nếu code lần lượt truy cập collection nhân viên, project của từng nhân viên, rồi task của từng project, số query có thể tăng theo từng cấp. Có thể xuất hiện nhiều nhóm N+1 hoặc kết hợp SELECT collection với SELECT to-one.
+If code iterates through the employee collection, each employee's projects, and each project's tasks, query counts can multiply at each level. You can end up with multiple N+1 groups or a combination of collection `SELECT`s and to-one `SELECT`s.
 
-Khi điều tra cần nhìn **toàn bộ đường đi dữ liệu của use case**, không chỉ association đầu tiên trong entity.
+When investigating, inspect **the entire data traversal path of the use case**, not just the first association on the entity.
 
-## 5. Cách 1: JOIN FETCH để lấy association trong cùng truy vấn
+## 5. Approach 1: JOIN FETCH to load associations in the same query
 
-Với use case biết trước cần association nào, `JOIN FETCH` là cách trực tiếp để yêu cầu Hibernate lấy chúng trong query.
+For use cases where the needed associations are known upfront, `JOIN FETCH` is a direct way to tell Hibernate to load them within the query.
 
-### 5.1. Chữa N+1 của quan hệ đơn trị
+### 5.1. Fixing N+1 for single-valued relationships
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -359,7 +359,7 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ```
 
-SQL có thể tương đương:
+Equivalent SQL might look like:
 
 ```sql
 SELECT
@@ -374,9 +374,9 @@ JOIN departments d
 ORDER BY e.id;
 ```
 
-Hibernate có thể dựng Employee và Department từ cùng result set. Vòng lặp gọi `getDepartment().getName()` không cần SELECT riêng cho từng Department đã được fetch.
+Hibernate can construct both `Employee` and `Department` from the same result set. The loop calling `getDepartment().getName()` needs no separate `SELECT` per fetched `Department`.
 
-Nếu association optional, dùng `left join fetch` để giữ lại entity không có liên kết:
+If the association is optional, use `left join fetch` to preserve entities without a link:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -391,12 +391,12 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ```
 
-- `join fetch` dùng inner join, chỉ trả các hàng có association khớp.
-- `left join fetch` giữ cả hàng gốc không có association.
+- `join fetch` uses an inner join, returning only rows with a matching association.
+- `left join fetch` keeps root rows even when there is no association.
 
-### 5.2. Chữa N+1 của collection
+### 5.2. Fixing N+1 for collections
 
-Lấy Department cùng Employee:
+Fetching `Department` together with `Employee`:
 
 ```java
 List<Department> departments = em.createQuery(
@@ -411,7 +411,7 @@ List<Department> departments = em.createQuery(
     .getResultList();
 ```
 
-SQL có thể tương đương:
+Equivalent SQL might look like:
 
 ```sql
 SELECT
@@ -426,22 +426,22 @@ LEFT JOIN employees e
 ORDER BY d.id;
 ```
 
-Hibernate xây dựng collection nhân viên từ các dòng result set. `distinct` thường được dùng trong JPQL để diễn đạt kết quả entity gốc không trùng lặp; cách Hibernate xử lý duplicate root result và SQL DISTINCT có thể khác theo phiên bản. Dù danh sách Java được loại trùng, **số dòng SQL vẫn có thể tăng** vì một Department có nhiều Employee.
+Hibernate constructs the employee collection from the result set rows. `distinct` is commonly used in JPQL to express deduplicated root entity results; how Hibernate handles duplicate root results and SQL `DISTINCT` can vary by version. Even though the Java list is deduplicated, **the SQL row count can still grow** because one `Department` has multiple `Employee`s.
 
-### 5.3. JOIN FETCH không phải lúc nào cũng nhanh hơn
+### 5.3. JOIN FETCH is not always faster
 
-Join fetch giảm số round-trip, nhưng có thể làm result set phình lớn:
+Join fetching reduces round-trips, but it can bloat the result set:
 
-- Một Department có 100 Employee tạo ít nhất 100 dòng kết quả cho department đó.
-- Hai collection cùng được join có thể tạo tích Descartes giữa các phần tử của hai collection.
-- Nhiều cột từ các bảng được lặp lại trên từng dòng.
-- Database, driver và Hibernate phải xử lý nhiều dữ liệu hơn.
+- One `Department` with 100 `Employee`s creates at least 100 result rows for that department.
+- Two joined collections can create a Cartesian product between elements of the two collections.
+- Many columns from tables are repeated across each row.
+- The database, driver, and Hibernate must process more data.
 
-Mục tiêu không phải “một SQL bằng mọi giá”. Mục tiêu là **fetch plan cân bằng giữa số round-trip và lượng dữ liệu**.
+The goal is not "one SQL statement at all costs". The goal is **a fetch plan that balances round-trips and data volume**.
 
-### 5.4. Fetch nhiều collection cùng lúc
+### 5.4. Fetching multiple collections simultaneously
 
-Ví dụ:
+Example:
 
 ```java
 select distinct d
@@ -450,25 +450,25 @@ left join fetch d.employees
 left join fetch d.projects
 ```
 
-Nếu một Department có 10 Employee và 8 Project, join có thể tạo 80 dòng cho department đó. Dữ liệu tăng nhanh khi nhiều collection được fetch đồng thời.
+If one `Department` has 10 `Employee`s and 8 `Project`s, the join can generate 80 rows for that single department. Data grows rapidly when multiple collections are fetched concurrently.
 
-Với các collection kiểu bag (thường gặp khi dùng `List` không có thứ tự/index mapping), Hibernate còn có thể ném `MultipleBagFetchException` khi cố fetch đồng thời nhiều bag. Đổi `List` thành `Set` chỉ để tránh exception không phải lúc nào cũng đúng ngữ nghĩa domain.
+For bag-style collections (common when using `List` without ordering/index mapping), Hibernate may also throw `MultipleBagFetchException` when trying to fetch multiple bags simultaneously. Switching `List` to `Set` just to avoid the exception does not always match domain semantics.
 
-Các hướng phù hợp hơn:
+Better options:
 
-- Fetch một collection và tải collection còn lại bằng query riêng.
-- Dùng batch fetching.
-- Chia thành nhiều truy vấn có kiểm soát.
-- Dùng DTO projection để chỉ lấy dữ liệu cần thiết.
-- Thiết kế lại endpoint để không trả toàn bộ graph quá lớn.
+- Fetch one collection and load the other in a separate query.
+- Use batch fetching.
+- Split into multiple controlled queries.
+- Use a DTO projection to fetch only needed data.
+- Redesign the endpoint so it does not return an overly large graph.
 
-## 6. Cách 2: EntityGraph để khai báo fetch plan theo use case
+## 6. Approach 2: EntityGraph to declare a fetch plan per use case
 
-Không phải lúc nào cũng muốn viết JPQL join fetch riêng. Jakarta Persistence có Entity Graph để mô tả những thuộc tính cần tải cho một thao tác.
+Writing custom JPQL join fetches is not always desirable. Jakarta Persistence provides `EntityGraph` to describe which attributes need loading for an operation.
 
-### 6.1. Tạo graph bằng API
+### 6.1. Creating a graph via the API
 
-Ví dụ cần Employee cùng Department:
+Example needing `Employee` with `Department`:
 
 ```java
 EntityGraph<Employee> graph =
@@ -484,11 +484,11 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ```
 
-`fetchgraph` yêu cầu các thuộc tính trong graph được fetch theo graph; thuộc tính ngoài graph được xử lý như LAZY theo ngữ nghĩa fetch graph. Với `loadgraph`, thuộc tính trong graph được fetch, còn thuộc tính ngoài graph giữ fetch semantics mapping.
+`fetchgraph` requests that attributes in the graph be fetched per the graph; attributes outside the graph are treated as `LAZY` under fetch graph semantics. With `loadgraph`, attributes in the graph are fetched, while attributes outside the graph retain their mapping fetch semantics.
 
-### 6.2. Graph có collection
+### 6.2. Graph with a collection
 
-Ví dụ cần Department và collection Employee:
+Example needing `Department` and its `Employee` collection:
 
 ```java
 EntityGraph<Department> graph =
@@ -504,7 +504,7 @@ List<Department> departments = em.createQuery(
     .getResultList();
 ```
 
-Có thể tạo subgraph cho association lồng nhau:
+Subgraphs can be created for nested associations:
 
 ```java
 EntityGraph<Department> graph =
@@ -516,11 +516,11 @@ Subgraph<Employee> employeeGraph =
 employeeGraph.addAttributeNodes("department");
 ```
 
-EntityGraph diễn đạt **nhu cầu dữ liệu** theo use case. Nó không bảo đảm provider phải thực hiện bằng đúng một câu SQL JOIN; Hibernate có thể chọn chiến lược SQL phù hợp. Vẫn cần quan sát SQL và đo số truy vấn.
+`EntityGraph` expresses **data requirements** per use case. It does not guarantee the provider will execute using exactly one SQL `JOIN`; Hibernate can select an appropriate SQL strategy. You still need to inspect SQL and measure query counts.
 
 ### 6.3. Named EntityGraph
 
-Graph có thể khai báo trên entity:
+A graph can be declared on an entity:
 
 ```java
 @NamedEntityGraph(
@@ -533,7 +533,7 @@ public class Employee {
 }
 ```
 
-Sau đó lấy graph theo tên:
+Then retrieve the graph by name:
 
 ```java
 EntityGraph<?> graph = em.getEntityGraph(
@@ -548,13 +548,13 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ```
 
-Named graph hữu ích khi một fetch plan được dùng ở nhiều nơi. Graph động hữu ích khi từng use case cần tập association khác nhau.
+Named graphs are useful when a fetch plan is reused in multiple places. Dynamic graphs are useful when each use case needs a different set of associations.
 
-## 7. Cách 3: Batch fetching để gom nhiều lần tải thành nhóm
+## 7. Approach 3: Batch fetching to group loads into batches
 
-Nếu không muốn join một collection lớn vào result set, Hibernate có thể gom các association lazy chưa khởi tạo vào một số truy vấn theo batch.
+If you do not want to join a large collection into the result set, Hibernate can group uninitialized lazy associations into a small number of batched queries.
 
-### 7.1. Batch fetching cho collection
+### 7.1. Batch fetching for collections
 
 ```java
 @Entity
@@ -569,7 +569,7 @@ public class Department {
 }
 ```
 
-Khi một collection được khởi tạo, Hibernate có thể chọn thêm các collection cùng role đang chờ trong persistence context và nạp theo nhóm. SQL có thể dạng:
+When one collection is initialized, Hibernate can pick additional collections of the same role waiting in the persistence context and load them in batches. SQL may look like:
 
 ```sql
 SELECT e.department_id, e.id, e.full_name
@@ -577,11 +577,11 @@ FROM employees e
 WHERE e.department_id IN (?, ?, ?, ...);
 ```
 
-Thay vì N truy vấn cho N phòng ban, batch size 32 có thể giảm xuống khoảng một truy vấn cho mỗi nhóm tối đa 32 owner, tùy số collection cần tải và tình trạng context.
+Instead of N queries for N departments, a batch size of 32 can reduce this to roughly one query per group of up to 32 owners, depending on how many collections need loading and context state.
 
-### 7.2. Batch fetching cho to-one proxy
+### 7.2. Batch fetching for to-one proxies
 
-Với quan hệ `Employee.department`, có thể đặt `@BatchSize` trên entity đích:
+For `Employee.department`, `@BatchSize` can be placed on the target entity:
 
 ```java
 @Entity
@@ -591,41 +591,41 @@ public class Department {
 }
 ```
 
-Khi nhiều proxy Department đang chờ khởi tạo, Hibernate có thể lấy nhiều ID trong một SELECT với `IN` thay vì một SELECT mỗi proxy.
+When multiple `Department` proxies are awaiting initialization, Hibernate can fetch multiple IDs in one `SELECT` with `IN` instead of one `SELECT` per proxy.
 
-### 7.3. Cấu hình batch mặc định
+### 7.3. Global batch configuration
 
-Có thể đặt cấu hình toàn cục:
+A global configuration can be set:
 
 ```properties
 hibernate.default_batch_fetch_size=32
 ```
 
-Hoặc trong `persistence.xml`:
+Or in `persistence.xml`:
 
 ```xml
 <property name="hibernate.default_batch_fetch_size"
           value="32"/>
 ```
 
-Giá trị 32 chỉ là ví dụ. Batch size phù hợp phụ thuộc database parameter limits, kích thước dữ liệu, JDBC driver, memory và workload. Không chọn một con số rồi mặc định nó tối ưu cho mọi hệ thống.
+The value 32 is only an example. The appropriate batch size depends on database parameter limits, data size, JDBC driver, memory, and workload. Do not pick one number and assume it is optimal for every system.
 
-### 7.4. Batch fetching khác JOIN FETCH
+### 7.4. Batch fetching vs. JOIN FETCH
 
-| Tiêu chí | JOIN FETCH | Batch fetching |
+| Criterion | JOIN FETCH | Batch fetching |
 |---|---|---|
-| Cách tải | Join association vào truy vấn gốc | Tải association lazy theo nhóm bằng SELECT bổ sung |
-| Số round-trip | Có thể một query cho graph đó | Nhiều query theo số batch |
-| Kích thước result set | Có thể nhân dòng do collection | Tách result set theo association |
-| Khi phù hợp | Graph nhỏ, biết rõ cần association | Nhiều association lazy, collection vừa/lớn |
-| Pagination collection | Dễ gặp vấn đề với fetch join | Thường dễ kết hợp pagination hơn |
-| Cấu hình | Fetch plan trong query | `@BatchSize` hoặc cấu hình mặc định |
+| Loading approach | Joins association into the root query | Loads lazy associations in batches via additional `SELECT`s |
+| Round-trips | Possibly one query for that graph | Multiple queries per batch count |
+| Result set size | Can multiply rows due to collections | Separates result sets per association |
+| When suitable | Small graphs where associations are known to be needed | Many lazy associations, medium/large collections |
+| Collection pagination | Prone to issues with fetch joins | Usually easier to combine with pagination |
+| Configuration | Fetch plan in query | `@BatchSize` or default configuration |
 
-Batch fetching giảm N+1, nhưng không biến mọi trường hợp thành một query. Nó gom nhiều lazy loads thành nhóm.
+Batch fetching reduces N+1, though it does not turn every scenario into a single query. It groups multiple lazy loads into batches.
 
-## 8. Cách 4: Subselect fetching cho collection
+## 8. Approach 4: Subselect fetching for collections
 
-Hibernate cung cấp chiến lược riêng `FetchMode.SUBSELECT` cho collection:
+Hibernate provides the specific strategy `FetchMode.SUBSELECT` for collections:
 
 ```java
 import org.hibernate.annotations.Fetch;
@@ -643,9 +643,9 @@ public class Department {
 }
 ```
 
-Khi ứng dụng tải một tập Department bằng query rồi khởi tạo collection của một Department, Hibernate có thể dùng subselect để tải collection cùng role cho các owner liên quan đã được nạp bởi query trước đó trong persistence context.
+When the application loads a set of `Department`s via a query and then initializes one `Department`'s collection, Hibernate can use a subselect to load collections of the same role for related owners loaded by the prior query in the persistence context.
 
-SQL có thể có hình thức:
+SQL can take a form like:
 
 ```sql
 SELECT e.department_id, e.id, e.full_name
@@ -657,15 +657,15 @@ WHERE e.department_id IN (
 );
 ```
 
-SQL thực tế và phạm vi owner phụ thuộc query gốc, Hibernate version và mapping. `FetchMode.SUBSELECT` là Hibernate-specific, không phải annotation chuẩn Jakarta Persistence.
+Actual SQL and owner scope depend on the original query, Hibernate version, and mapping. `FetchMode.SUBSELECT` is Hibernate-specific, not a standard Jakarta Persistence annotation.
 
-Subselect có thể hữu ích khi một truy vấn tải một tập parent và use case cần collection của hầu hết hoặc tất cả parent trong tập. Nó ít phù hợp khi chỉ cần collection của một parent hoặc khi truy vấn gốc tải một tập parent rất lớn. Cần quan sát SQL và đo lượng dữ liệu thực tế.
+Subselect can be helpful when a query loads a set of parents and the use case needs the collection for most or all parents in the set. It is less suitable when only one parent's collection is needed or when the root query loads a very large set of parents. Observe actual SQL and measure data volume.
 
-## 9. Cách 5: DTO projection khi chỉ cần dữ liệu hiển thị
+## 9. Approach 5: DTO projection when only display data is needed
 
-Nhiều endpoint không cần một đồ thị entity đầy đủ. Ví dụ trang danh sách nhân viên chỉ hiển thị tên nhân viên và tên phòng ban. Tải Employee entity rồi truy cập Department có thể tạo N+1 không cần thiết.
+Many endpoints do not need a full entity graph. For example, an employee list page only displays employee name and department name. Loading `Employee` entities and accessing `Department` can create unnecessary N+1.
 
-Dùng DTO projection:
+Use a DTO projection:
 
 ```java
 package com.example.company;
@@ -697,7 +697,7 @@ List<EmployeeRow> rows = em.createQuery(
     .getResultList();
 ```
 
-SQL có thể lấy đúng các cột cần thiết:
+SQL can fetch just the needed columns:
 
 ```sql
 SELECT e.id, e.full_name, d.name
@@ -707,9 +707,9 @@ LEFT JOIN departments d
 ORDER BY e.id;
 ```
 
-Không cần hydrate cả hai entity và collection chỉ để tạo một dòng response.
+No need to hydrate both entities and collections merely to produce a response row.
 
-### 9.1. DTO cho tổng số nhân viên mỗi phòng ban
+### 9.1. DTO for employee count per department
 
 ```java
 public record DepartmentSummary(
@@ -738,11 +738,11 @@ List<DepartmentSummary> summaries = em.createQuery(
     .getResultList();
 ```
 
-Câu truy vấn aggregate trả về một hàng summary cho mỗi phòng ban. Nó tránh việc tải toàn bộ collection Employee chỉ để gọi `size()`.
+The aggregate query returns one summary row per department. It avoids loading the entire `Employee` collection just to call `size()`.
 
-### 9.2. DTO cho nhiều-nhiều
+### 9.2. DTO for many-to-many
 
-Nếu trang sinh viên chỉ cần tên khóa học, có thể truy vấn trực tiếp:
+If a student page only needs course names, you can query directly:
 
 ```java
 public record StudentCourseRow(
@@ -770,11 +770,11 @@ List<StudentCourseRow> rows = em.createQuery(
     .getResultList();
 ```
 
-DTO projection phù hợp với read model/API, báo cáo và danh sách. Nếu cần sửa entity hoặc thực hiện nghiệp vụ trên aggregate, vẫn có thể tải entity managed trong một use case khác.
+DTO projections fit read models/APIs, reports, and lists. If you need to modify an entity or perform business logic on an aggregate, you can still load managed entities in another use case.
 
-## 10. Pagination và collection fetch join
+## 10. Pagination and collection fetch joins
 
-Một lỗi thiết kế thường gặp là kết hợp phân trang với fetch join collection:
+A common design mistake is combining pagination with a collection fetch join:
 
 ```java
 List<Department> page = em.createQuery(
@@ -791,13 +791,13 @@ List<Department> page = em.createQuery(
     .getResultList();
 ```
 
-Database phân trang trên **các dòng kết quả join**, trong khi ứng dụng mong muốn phân trang trên Department. Một Department có nhiều Employee làm số dòng SQL lớn hơn số parent. Vì vậy, phân trang trực tiếp trên collection fetch join có thể cho kết quả không như mong đợi hoặc buộc Hibernate xử lý pagination trong bộ nhớ. Cấu hình Hibernate có thể phát cảnh báo hoặc được thiết lập để fail khi gặp trường hợp này.
+The database paginates over **joined result rows**, while the application expects pagination over `Department`s. A `Department` with multiple `Employee`s produces more SQL rows than parents. Therefore, paginating directly on a collection fetch join can produce unexpected results or force Hibernate to handle pagination in memory. Hibernate can be configured to warn or fail when encountering this.
 
-Không nên dùng collection fetch join trực tiếp với pagination trên tập parent lớn.
+Do not use collection fetch joins directly with pagination on large parent sets.
 
-### 10.1. Cách hai bước: phân trang ID trước
+### 10.1. Two-step approach: paginate IDs first
 
-Bước 1: lấy ID của trang cần hiển thị:
+Step 1: retrieve the IDs for the page to display:
 
 ```java
 List<Long> ids = em.createQuery(
@@ -813,7 +813,7 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-Bước 2: nếu trang có ID, tải association cho đúng nhóm parent đó:
+Step 2: if the page has IDs, load associations for that exact parent group:
 
 ```java
 List<Department> departments = ids.isEmpty()
@@ -831,56 +831,56 @@ List<Department> departments = ids.isEmpty()
     .getResultList();
 ```
 
-`IN (:ids)` không bảo đảm giữ thứ tự danh sách ID ban đầu. Nếu API cần thứ tự trang theo `name`, hãy sắp xếp lại kết quả theo thứ tự ID đã lấy hoặc dùng query/DTO có thứ tự phù hợp.
+`IN (:ids)` does not guarantee preserving the initial ID list order. If the API needs page ordering by `name`, re-sort the results according to the retrieved ID order or use an appropriately ordered query/DTO.
 
-### 10.2. Hai bước có thể tải collection rất lớn
+### 10.2. Two steps can still load a very large collection
 
-Dù chỉ tải 20 Department, mỗi Department có thể có hàng chục nghìn Employee. Fetch join vẫn tạo result set lớn. Khi đó nên:
+Even when loading only 20 `Department`s, each `Department` could have tens of thousands of `Employee`s. Fetch-joining still creates a large result set. In that case, you should:
 
-- Chỉ tải summary/count trong trang.
-- Tải danh sách Employee bằng endpoint/query riêng có pagination.
-- Dùng batch fetching khi phù hợp.
-- Thiết kế response không yêu cầu toàn bộ graph.
+- Load only summaries/counts on the page.
+- Load the `Employee` list via a separate paginated endpoint/query.
+- Use batch fetching when appropriate.
+- Design responses that do not require the entire graph.
 
-Phân trang parent không tự giới hạn số child trong collection.
+Paginating parents does not automatically limit the number of children in a collection.
 
-## 11. Vì sao không nên chữa N+1 bằng cách đặt EAGER toàn bộ?
+## 11. Why should you not fix N+1 by setting everything to EAGER?
 
-Một phản ứng thường gặp là đổi:
+A common reaction is changing:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Department department;
 ```
 
-thành:
+to:
 
 ```java
 @ManyToOne(fetch = FetchType.EAGER)
 private Department department;
 ```
 
-hoặc đặt EAGER cho nhiều collection. Cách này có thể làm dữ liệu được tải sớm hơn, nhưng không quyết định rằng Hibernate phải dùng một JOIN tối ưu. Provider có thể phát các SELECT phụ để thỏa mãn EAGER semantics.
+or setting `EAGER` on multiple collections. This can make data load earlier, yet it does not dictate that Hibernate must use a single optimal `JOIN`. The provider may still issue secondary `SELECT`s to satisfy `EAGER` semantics.
 
-Những rủi ro của EAGER rộng khắp:
+Risks of widespread `EAGER`:
 
-- Mọi use case tải entity đều phải đáp ứng fetch requirement, kể cả khi không cần association.
-- Truy vấn một danh sách có thể kích hoạt nhiều SELECT phụ.
-- Graph EAGER lồng nhau khó dự đoán và có thể kéo thêm nhiều dữ liệu.
-- Dễ gặp truy vấn dư khi chỉ cần một vài cột.
-- Khó kiểm soát pagination và result set.
+- Every use case loading the entity must satisfy the fetch requirement, even when the association is unneeded.
+- Querying a list can trigger numerous secondary `SELECT`s.
+- Nested `EAGER` graphs are hard to predict and can pull in massive data.
+- Easy to cause redundant queries when only a few columns are needed.
+- Hard to control pagination and result sets.
 
-Thường nên giữ mapping collection LAZY, cân nhắc LAZY cho to-one association và định nghĩa fetch plan theo use case bằng join fetch, EntityGraph, batch fetching hoặc projection.
+Usually keep collection mappings `LAZY`, consider `LAZY` for to-one associations, and define fetch plans per use case via join fetch, `EntityGraph`, batch fetching, or projections.
 
-Lưu ý: `FetchType.LAZY` cho to-one là hint theo đặc tả JPA; khả năng thực hiện phụ thuộc provider, proxy/bytecode enhancement và mapping. Hãy kiểm tra SQL thực tế thay vì chỉ đọc annotation.
+Note: `FetchType.LAZY` for to-one is a hint under the JPA specification; actual execution depends on the provider, proxy/bytecode enhancement, and mapping. Inspect actual SQL rather than only reading annotations.
 
-## 12. N+1 do serialization, template và logging
+## 12. N+1 from serialization, templates, and logging
 
-N+1 không chỉ phát sinh trong service code. Nó có thể xuất hiện ở nơi truy cập entity gián tiếp.
+N+1 does not only originate in service code. It can appear where entities are accessed indirectly.
 
 ### 12.1. JSON serialization
 
-Ví dụ controller trả trực tiếp entity:
+Example controller returning entities directly:
 
 ```java
 @GetMapping("/departments")
@@ -889,41 +889,41 @@ public List<Department> list() {
 }
 ```
 
-Serializer có thể gọi getter collection `employees` trên từng Department. Nếu persistence context còn mở, quá trình serialize có thể kích hoạt N+1. Nếu context đã đóng, nó có thể gặp `LazyInitializationException` thay vì N+1.
+The serializer can call the `employees` collection getter on each `Department`. If the persistence context is still open, serialization can trigger N+1. If the context has closed, it may hit `LazyInitializationException` instead of N+1.
 
-Dùng DTO để kiểm soát rõ dữ liệu response. Chuyển entity thành DTO trong transaction/query có fetch plan rõ ràng. Không dựa vào serializer tự quyết định graph nào cần tải.
+Use DTOs to explicitly control response data. Convert entities to DTOs inside a transaction/query with a clear fetch plan. Do not rely on serializers to decide which graph to load.
 
-### 12.2. Template và mapper
+### 12.2. Templates and mappers
 
-Template engine, object mapper hoặc thư viện chuyển entity sang view có thể gọi getter lồng nhau. Một vòng lặp hiển thị nhiều record kèm association vẫn có thể gây N+1 dù service không có vòng lặp rõ ràng.
+Template engines, object mappers, or view-conversion libraries can invoke nested getters. A rendering loop displaying multiple records with associations can still cause N+1 even if the service has no explicit loop.
 
-Khi điều tra, xem cả JSON serializer, mapper, template/view rendering, logging `toString()`, `equals()`/`hashCode()` có truy cập association và event listener truy cập lazy field.
+When investigating, also check JSON serializers, mappers, template/view rendering, `toString()` logging, `equals()`/`hashCode()` touching associations, and event listeners accessing lazy fields.
 
-### 12.3. Open Session in View không phải cách chữa
+### 12.3. Open Session in View is not a fix
 
-Open Session in View (OSIV) giữ persistence context mở qua một phần request để lazy loading vẫn hoạt động khi render response. Nó có thể tránh lỗi lazy initialization, nhưng **không tự loại bỏ N+1**. Truy vấn thậm chí có thể phát sinh muộn ở tầng serialization, khiến khó nhìn ra nơi tạo chi phí.
+Open Session in View (OSIV) keeps the persistence context open across part of a request so lazy loading keeps working during response rendering. It can avoid lazy initialization errors, yet **it does not eliminate N+1**. Queries may even fire late during serialization, making it harder to spot where cost originates.
 
-Cần thiết kế fetch plan và DTO rõ ràng. OSIV là quyết định kiến trúc vòng đời persistence context, không phải giải pháp tối ưu truy vấn.
+Design clear fetch plans and DTOs. OSIV is an architectural decision about persistence context lifecycle, not a query optimization solution.
 
-## 13. Cache có giải quyết N+1 không?
+## 13. Does caching solve N+1?
 
-First-level cache (persistence context) giúp tránh nạp lại cùng một entity identity nhiều lần trong cùng context. Second-level cache có thể giúp giảm SELECT xuống database nếu entity/association đã có trong cache và cache được cấu hình đúng.
+First-level cache (persistence context) prevents reloading the same entity identity multiple times within the same context. Second-level cache can help reduce `SELECT`s hitting the database if entities/associations are already cached and configured properly.
 
-Tuy nhiên, cache không thay thế fetch plan:
+However, caching does not replace a fetch plan:
 
-- Mỗi collection owner vẫn có thể cần kiểm tra hoặc nạp collection state.
-- Cache miss vẫn gây query.
-- Cache invalidation và độ mới dữ liệu phải được quản lý.
-- Môi trường production có thể có cache lạnh hoặc phân bố dữ liệu khác môi trường dev.
-- Nhiều lượt truy cập cache cũng có chi phí.
+- Each collection owner may still need collection state checked or loaded.
+- Cache misses still cause queries.
+- Cache invalidation and data freshness must be managed.
+- Production environments may have cold caches or different data distributions than dev.
+- Frequent cache lookups also carry cost.
 
-Một bài test chỉ chạy nhanh vì cache đã nóng không chứng minh N+1 đã được giải quyết. Hãy kiểm tra query count với cache được kiểm soát và dữ liệu đủ lớn.
+A test that only runs fast because caches are warm does not prove N+1 is solved. Measure query counts with controlled caching and sufficiently large datasets.
 
-## 14. Cách phát hiện N+1
+## 14. How to detect N+1
 
-### 14.1. Bật SQL logging trong môi trường phát triển
+### 14.1. Enable SQL logging in development
 
-Trong cấu hình Hibernate có thể bật:
+In Hibernate configuration, you can enable:
 
 ```xml
 <property name="hibernate.show_sql" value="true"/>
@@ -932,18 +932,18 @@ Trong cấu hình Hibernate có thể bật:
 <property name="hibernate.generate_statistics" value="true"/>
 ```
 
-Hoặc cấu hình logging backend cho SQL và bind parameters. Với Hibernate 6.x, category bind parameters thường là `org.hibernate.orm.jdbc.bind` ở mức TRACE; tránh ghi dữ liệu nhạy cảm trong production.
+Or configure your logging backend for SQL and bind parameters. In Hibernate 6.x, the bind parameter category is typically `org.hibernate.orm.jdbc.bind` at `TRACE` level; avoid logging sensitive data in production.
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- Một SELECT lấy nhiều entity gốc.
-- Nhiều SELECT có cùng cấu trúc, chỉ khác FK/ID bind.
-- Các SELECT lặp xuất hiện khi vòng lặp gọi getter association.
-- Số query tăng gần tuyến tính theo số entity gốc.
+- One `SELECT` fetching many root entities.
+- Many `SELECT`s with identical structure differing only in bound FK/ID.
+- Repeated `SELECT`s appearing as a loop calls association getters.
+- Query count growing roughly linearly with root entity count.
 
-### 14.2. Dùng Hibernate Statistics
+### 14.2. Using Hibernate Statistics
 
-Có thể lấy số statement được chuẩn bị từ `SessionFactory`:
+Prepared statement counts can be obtained from `SessionFactory`:
 
 ```java
 SessionFactory sessionFactory =
@@ -953,7 +953,7 @@ Statistics statistics = sessionFactory.getStatistics();
 statistics.setStatisticsEnabled(true);
 statistics.clear();
 
-// Chạy use case cần đo ở đây.
+// Run the use case to measure here.
 
 long preparedStatements =
         statistics.getPrepareStatementCount();
@@ -963,48 +963,48 @@ System.out.println(
 );
 ```
 
-Statistics là số liệu cấp SessionFactory và có thể bị ảnh hưởng bởi các test/request khác chạy đồng thời. Khi đo trong integration test, cô lập workload, reset statistics ở thời điểm phù hợp và tránh chạy test song song trên cùng factory nếu cần query count chính xác.
+Statistics are `SessionFactory`-scoped and can be affected by other concurrently running tests/requests. When measuring in integration tests, isolate the workload, reset statistics at the right point, and avoid running parallel tests against the same factory if accurate query counts are needed.
 
-### 14.3. Dùng datasource proxy hoặc SQL inspector
+### 14.3. Using datasource proxies or SQL inspectors
 
-Các công cụ như datasource-proxy, P6Spy hoặc Hibernate `StatementInspector` có thể giúp ghi nhận SQL, đếm statement và liên kết truy vấn với request/test. Khi dùng, tránh log credentials, token hoặc dữ liệu cá nhân.
+Tools like datasource-proxy, P6Spy, or Hibernate `StatementInspector` can record SQL, count statements, and correlate queries with requests/tests. When using them, avoid logging credentials, tokens, or personal data.
 
-### 14.4. Test với dữ liệu có nhiều association
+### 14.4. Test with data containing many associations
 
-Một test chỉ có một Department và một Employee sẽ không bộc lộ rõ N+1. Hãy tạo dữ liệu với nhiều parent và association, rồi chạy đúng use case:
+A test with just one `Department` and one `Employee` will not expose N+1. Seed data with many parents and associations, then run the exact use case:
 
-1. Tạo 30 Department và Employee tương ứng.
-2. Flush và clear để không dùng entity còn nằm trong first-level cache.
+1. Create 30 `Department`s and corresponding `Employee`s.
+2. Flush and clear so entities remaining in the first-level cache are not reused.
 3. Reset query statistics.
-4. Tải danh sách parent.
-5. Truy cập association giống production.
-6. Đọc query count và SQL log.
-7. Thử fetch plan thay thế rồi so sánh.
+4. Load the parent list.
+5. Access associations just as production does.
+6. Read query counts and SQL logs.
+7. Try an alternative fetch plan and compare.
 
-Không nhất thiết assert một số query cố định nếu Hibernate version, dialect hoặc cache policy có thể thay đổi; nhưng có thể đặt ngưỡng hợp lý để phát hiện số truy vấn tăng tuyến tính ngoài ý muốn.
+You do not necessarily need to assert an exact fixed query count if Hibernate versions, dialects, or cache policies can change; however, you can set reasonable thresholds to catch unintended linear query growth.
 
-## 15. Chọn chiến lược theo loại association và use case
+## 15. Choosing a strategy by association kind and use case
 
-| Nhu cầu | Cách thường phù hợp | Điểm cần chú ý |
+| Requirement | Commonly suitable approach | Points to watch |
 |---|---|---|
-| Danh sách Employee cần Department | `JOIN FETCH` to-one hoặc EntityGraph | Thường tránh N+1 |
-| Danh sách Department cần toàn bộ Employee và tập nhỏ | `LEFT JOIN FETCH` collection | Dòng SQL nhân theo số child |
-| Nhiều collection lazy được truy cập theo nhóm | `@BatchSize` / default batch fetch | Vẫn có nhiều query theo batch |
-| Nạp collection của nhiều parent cùng query | `FetchMode.SUBSELECT` | Hibernate-specific, xem phạm vi subselect |
-| Chỉ cần tên Department trong danh sách Employee | DTO projection với join | Không hydrate entity graph không cần thiết |
-| Chỉ cần số Employee mỗi Department | Aggregate query `COUNT` | Không tải collection |
-| Trang Department có collection lớn | Phân trang ID rồi query child riêng | Giữ thứ tự trang, giới hạn child |
-| Nhiều collection cùng lúc | Nhiều query có kiểm soát hoặc DTO | Tránh tích Descartes/multiple bag |
-| Association chỉ dùng ở một số màn hình | LAZY mapping + fetch plan theo use case | Không đặt EAGER toàn cục |
-| API trả dữ liệu lồng nhau | DTO được thiết kế rõ | Tránh serializer kích hoạt lazy loads |
+| `Employee` list needing `Department` | To-one `JOIN FETCH` or `EntityGraph` | Usually avoids N+1 |
+| `Department` list needing all `Employee`s and small sets | Collection `LEFT JOIN FETCH` | SQL rows multiply by child count |
+| Many lazy collections accessed in groups | `@BatchSize` / default batch fetch | Still runs multiple batched queries |
+| Loading collections for many parents from one query | `FetchMode.SUBSELECT` | Hibernate-specific, check subselect scope |
+| Only needing `Department` name in an `Employee` list | DTO projection with join | Avoids hydrating unnecessary entity graphs |
+| Only needing `Employee` count per `Department` | Aggregate `COUNT` query | Does not load collections |
+| `Department` page with large collections | Paginate IDs then query children separately | Preserves page order, bounds children |
+| Multiple collections simultaneously | Controlled multiple queries or DTOs | Avoids Cartesian product / multiple bags |
+| Association only used on certain screens | `LAZY` mapping + per-use-case fetch plan | Do not set `EAGER` globally |
+| API returning nested data | Explicitly designed DTOs | Prevents serializers from triggering lazy loads |
 
-Không có một fetch strategy tối ưu cho tất cả. Một use case đọc 20 Department cùng toàn bộ Employee có thể phù hợp với join fetch; một trang hiển thị count có thể phù hợp với aggregate DTO; một báo cáo có hàng nghìn parent có thể hợp với batch hoặc query riêng.
+No single fetch strategy is optimal for everything. A use case reading 20 `Department`s with all `Employee`s may suit join fetch; a page showing counts may suit an aggregate DTO; a report with thousands of parents may suit batching or separate queries.
 
-## 16. Ví dụ tổng hợp: so sánh ba cách tải
+## 16. Comprehensive example: comparing three loading approaches
 
-Giả sử màn hình hiển thị danh sách Department và số nhân viên.
+Suppose a screen displays a list of `Department`s and employee counts.
 
-### 16.1. Cách dễ gây N+1
+### 16.1. Approach prone to N+1
 
 ```java
 List<Department> departments = em.createQuery(
@@ -1020,9 +1020,9 @@ for (Department d : departments) {
 }
 ```
 
-Nếu N collection chưa được khởi tạo, có thể có 1 + N SELECT.
+If N collections are uninitialized, there can be 1 + N `SELECT`s.
 
-### 16.2. Cách join fetch
+### 16.2. Join fetch approach
 
 ```java
 List<Department> departments = em.createQuery(
@@ -1043,9 +1043,9 @@ for (Department d : departments) {
 }
 ```
 
-Có thể chỉ cần một truy vấn SQL, nhưng result set chứa dữ liệu của từng Employee. Nếu collection lớn, đây có thể là quá nhiều dữ liệu cho màn hình chỉ cần count.
+This may need only one SQL query, yet the result set contains data for every `Employee`. If the collection is large, this can be far too much data for a screen needing only counts.
 
-### 16.3. Cách aggregate DTO
+### 16.3. Aggregate DTO approach
 
 ```java
 public record DepartmentCount(
@@ -1074,119 +1074,118 @@ List<DepartmentCount> result = em.createQuery(
     .getResultList();
 ```
 
-Cách này trả một hàng summary cho mỗi Department và không cần khởi tạo collection Employee. Nếu màn hình chỉ hiển thị số lượng, đây thường là fetch plan gọn hơn.
+This returns one summary row per `Department` and avoids initializing the `Employee` collection. If the screen only displays counts, this is usually a much leaner fetch plan.
 
-## 17. Những anti-pattern thường gặp
+## 17. Common anti-patterns
 
-| Anti-pattern | Vấn đề | Hướng xử lý |
+| Anti-pattern | Problem | Resolution |
 |---|---|---|
-| Lặp entity rồi gọi getter lazy trong từng vòng | Mỗi association có thể tạo SELECT riêng | Join fetch, EntityGraph hoặc batch |
-| Đổi mọi association sang EAGER | EAGER không bảo đảm một JOIN; tải dư dữ liệu | LAZY có chủ đích và fetch theo use case |
-| Dùng collection fetch join cho mọi query | Result set nhân dòng, có thể gây pagination issue | Chỉ fetch khi graph và kích thước phù hợp |
-| Fetch nhiều collection lớn cùng lúc | Tích Descartes hoặc MultipleBagFetchException | Chia query hoặc dùng DTO/batch |
-| Dùng collection fetch join cùng pagination | Phân trang trên dòng join có thể sai/được xử lý trong memory | Hai bước: page ID rồi fetch |
-| Gọi `collection.size()` trong vòng lặp | Có thể khởi tạo từng collection | Aggregate count hoặc fetch plan |
-| Trả entity trực tiếp cho JSON | Serializer có thể kích hoạt lazy loads | DTO projection/response |
-| Dựa vào OSIV để mọi lazy field hoạt động | N+1 có thể xảy ra muộn ở tầng render | Fetch rõ trong service/query |
-| Chỉ test với một parent | Không thể quan sát pattern N+1 | Seed nhiều parent/association |
-| Tin cache nóng đã giải quyết N+1 | Cache miss hoặc cache lạnh vẫn nhiều query | Đo với cache được kiểm soát |
-| Dùng join fetch để lấy toàn bộ child dù chỉ cần count | Tải quá nhiều row và object | COUNT/group by DTO |
-| Dùng `distinct` nghĩ rằng SQL row multiplication biến mất | Entity result có thể được loại trùng nhưng dữ liệu join vẫn lớn | Chọn fetch plan phù hợp |
+| Looping over entities and calling lazy getters per iteration | Each association can trigger a separate `SELECT` | Join fetch, `EntityGraph`, or batching |
+| Changing every association to `EAGER` | `EAGER` does not guarantee one `JOIN`; over-fetches data | Intentional `LAZY` and per-use-case fetching |
+| Using collection fetch joins for every query | Result sets multiply rows, can cause pagination issues | Fetch only when graph and sizes fit |
+| Fetching multiple large collections at once | Cartesian product or `MultipleBagFetchException` | Split queries or use DTO/batching |
+| Using collection fetch joins with pagination | Paginating on joined rows can break / run in memory | Two-step: page IDs then fetch |
+| Calling `collection.size()` in a loop | Can initialize each collection | Aggregate count or fetch plan |
+| Returning entities directly to JSON | Serializer can trigger lazy loads | DTO projection/response |
+| Relying on OSIV so all lazy fields work | N+1 can occur late at rendering tier | Fetch explicitly in service/query |
+| Testing with only one parent | Cannot observe N+1 pattern | Seed multiple parents/associations |
+| Trusting warm caches have solved N+1 | Cache misses or cold starts still issue many queries | Measure with controlled caches |
+| Using join fetch to retrieve all children when only count is needed | Loads too many rows and objects | `COUNT` / group by DTO |
+| Using `distinct` thinking SQL row multiplication disappears | Entity results may be deduplicated yet join data stays large | Choose an appropriate fetch plan |
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-**Bài 1 — N+1 với ManyToOne.** Tạo 100 Employee thuộc 100 Department khác nhau. Tải danh sách Employee rồi truy cập tên Department. Bật SQL log và ghi số SELECT. Lặp lại khi 100 Employee chỉ thuộc 5 Department để quan sát tác động của identity map.
+**Exercise 1 — N+1 with ManyToOne.** Create 100 `Employee`s belonging to 100 distinct `Department`s. Load the `Employee` list and access each `Department` name. Enable SQL logging and record `SELECT` counts. Repeat when 100 `Employee`s belong to only 5 `Department`s to observe the effect of the identity map.
 
-**Bài 2 — N+1 với OneToMany.** Tạo 30 Department, mỗi Department có nhiều Employee. Tải Department rồi gọi `getEmployees().size()` trong vòng lặp. Đối chiếu SQL.
+**Exercise 2 — N+1 with OneToMany.** Create 30 `Department`s, each with multiple `Employee`s. Load `Department`s and call `getEmployees().size()` in a loop. Inspect the SQL.
 
-**Bài 3 — JOIN FETCH to-one.** Viết JPQL `select e from Employee e join fetch e.department`. So query count và lượng dữ liệu với cách truy cập lazy.
+**Exercise 3 — JOIN FETCH to-one.** Write JPQL `select e from Employee e join fetch e.department`. Compare query count and data volume against lazy access.
 
-**Bài 4 — JOIN FETCH collection.** Viết `left join fetch d.employees`. Quan sát số dòng SQL khi một Department có nhiều Employee và phân biệt số dòng SQL với số entity gốc trong Java result.
+**Exercise 4 — JOIN FETCH collection.** Write `left join fetch d.employees`. Observe the SQL row count when one `Department` has many `Employee`s and distinguish SQL row count from root entity count in the Java result.
 
-**Bài 5 — EntityGraph.** Tạo graph cho Employee có Department. So SQL với JOIN FETCH và giải thích vì sao EntityGraph là mô tả fetch plan, không phải cam kết một câu JOIN.
+**Exercise 5 — EntityGraph.** Create a graph for `Employee` with `Department`. Compare SQL with `JOIN FETCH` and explain why `EntityGraph` describes a fetch plan rather than guaranteeing a single `JOIN`.
 
-**Bài 6 — Batch fetching.** Cấu hình `@BatchSize(size=16)` cho collection hoặc entity đích. Tải nhiều parent rồi truy cập lazy association. Quan sát số nhóm SELECT.
+**Exercise 6 — Batch fetching.** Configure `@BatchSize(size=16)` on a collection or target entity. Load multiple parents and access lazy associations. Observe the number of `SELECT` batches.
 
-**Bài 7 — Subselect fetching.** Dùng `@Fetch(FetchMode.SUBSELECT)` cho Department.employees. Tải một nhóm Department rồi khởi tạo collection. So SQL với batch fetching.
+**Exercise 7 — Subselect fetching.** Use `@Fetch(FetchMode.SUBSELECT)` on `Department.employees`. Load a group of `Department`s and initialize a collection. Compare SQL against batch fetching.
 
-**Bài 8 — Pagination.** Thử collection fetch join cùng `setFirstResult`/`setMaxResults` trong môi trường phát triển. Quan sát cảnh báo/hành vi. Sau đó phân trang ID trước rồi fetch collection theo ID.
+**Exercise 8 — Pagination.** Try a collection fetch join with `setFirstResult`/`setMaxResults` in a dev environment. Observe warnings/behavior. Then paginate IDs first and fetch collections by ID.
 
-**Bài 9 — DTO projection.** Viết query trả tên nhân viên và tên phòng ban. So sánh số entity được hydrate và SQL với cách tải entity graph.
+**Exercise 9 — DTO projection.** Write a query returning employee name and department name. Compare hydrated entity counts and SQL against loading an entity graph.
 
-**Bài 10 — Serialization.** Tạo endpoint trả entity và bật SQL log khi JSON serialize. Xác định getter nào kích hoạt N+1; chuyển sang DTO và so sánh.
+**Exercise 10 — Serialization.** Create an endpoint returning entities and enable SQL logging during JSON serialization. Identify which getter triggers N+1; switch to a DTO and compare.
 
-**Bài 11 — Multiple collections.** Tạo Department có employees và projects. Thử fetch đồng thời hai collection; quan sát số dòng, tích Descartes hoặc MultipleBagFetchException. Thiết kế lại bằng nhiều query.
+**Exercise 11 — Multiple collections.** Create `Department` with `employees` and `projects`. Try fetching both collections simultaneously; observe row counts, Cartesian products, or `MultipleBagFetchException`. Redesign using multiple queries.
 
-**Bài 12 — Query-count test.** Dùng Hibernate Statistics hoặc datasource proxy để đo query count với 5, 20 và 100 parent. Xác định use case nào có số truy vấn tăng gần tuyến tính theo N.
+**Exercise 12 — Query-count test.** Use Hibernate Statistics or a datasource proxy to measure query counts with 5, 20, and 100 parents. Identify which use cases scale query counts linearly with N.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. N+1 là gì?**
+**1. What is N+1?**
 
-Một truy vấn lấy danh sách gốc, sau đó thêm nhiều truy vấn để tải association riêng lẻ; tổng thường là 1 + N.
+One query retrieving the root list, followed by multiple queries loading individual associations; the total is typically 1 + N.
 
-**2. N+1 chỉ xảy ra với collection không?**
+**2. Does N+1 happen only with collections?**
 
-Không. `@ManyToOne` và `@OneToOne` cũng có thể gây N+1 khi từng association được nạp bằng SELECT riêng.
+No. `@ManyToOne` and `@OneToOne` can also cause N+1 when each association is loaded via a separate `SELECT`.
 
-**3. `@ManyToOne` mặc định là LAZY hay EAGER?**
+**3. Is `@ManyToOne` LAZY or EAGER by default?**
 
-Jakarta Persistence mặc định EAGER. Tuy nhiên EAGER không bảo đảm provider dùng một JOIN duy nhất.
+Jakarta Persistence defaults it to `EAGER`. However, `EAGER` does not guarantee the provider uses a single `JOIN`.
 
-**4. Vì sao 100 Employee cùng 4 Department có thể chỉ cần 5 SELECT?**
+**4. Why might 100 Employees across 4 Departments only need 5 SELECTs?**
 
-First-level cache có thể tái sử dụng 4 Department identity đã được nạp; số query association có thể theo số ID khác nhau, không nhất thiết theo số Employee.
+The first-level cache can reuse the 4 already-loaded `Department` identities; association query count may follow distinct IDs rather than the number of `Employee`s.
 
-**5. `JOIN FETCH` giải quyết điều gì?**
+**5. What does `JOIN FETCH` solve?**
 
-Nó yêu cầu lấy association trong cùng truy vấn, giảm các SELECT riêng do lazy loading.
+It requests loading the association within the same query, eliminating separate `SELECT`s caused by lazy loading.
 
-**6. Có nên fetch đồng thời mọi collection không?**
+**6. Should you fetch all collections simultaneously?**
 
-Không. Có thể tạo tích Descartes, result set lớn hoặc MultipleBagFetchException.
+No. It can cause Cartesian products, large result sets, or `MultipleBagFetchException`.
 
-**7. EntityGraph có bảo đảm một SQL JOIN không?**
+**7. Does EntityGraph guarantee a single SQL JOIN?**
 
-Không. Nó mô tả thuộc tính cần fetch; provider quyết định cách thực thi.
+No. It describes the attributes to fetch; the provider decides how to execute it.
 
-**8. Batch fetching khác join fetch thế nào?**
+**8. How does batch fetching differ from join fetch?**
 
-Batch gom nhiều lazy loads vào một SELECT theo nhóm; join fetch kết hợp association với query gốc.
+Batching groups multiple lazy loads into batched `SELECT`s; join fetch combines the association into the root query.
 
-**9. Vì sao collection fetch join khó dùng với pagination?**
+**9. Why are collection fetch joins difficult to use with pagination?**
 
-Database phân trang trên dòng join, không trực tiếp trên parent entity; số dòng có thể lớn hơn số parent.
+The database paginates over joined rows rather than directly over parent entities; row counts can exceed parent counts.
 
-**10. Nếu chỉ cần số lượng child, có nên fetch cả collection không?**
+**10. If you only need child counts, should you fetch the whole collection?**
 
-Thường không. Dùng COUNT/aggregate DTO để tránh tải mọi child.
+Usually not. Use `COUNT`/aggregate DTOs to avoid loading every child.
 
-**11. Cache có xóa bỏ N+1 không?**
+**11. Does caching eliminate N+1?**
 
-Cache có thể giảm truy vấn tới database nhưng không thay thế fetch plan và có thể miss/stale.
+Caches can reduce database queries, yet they do not replace fetch plans and can miss or become stale.
 
-**12. OSIV có chữa N+1 không?**
+**12. Does OSIV cure N+1?**
 
-Không. Nó có thể giữ context mở để lazy loading tiếp tục hoạt động, nhưng các lazy loads vẫn có thể tạo N+1.
+No. It keeps the context open so lazy loading continues working, yet those lazy loads can still produce N+1.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- N+1 là mẫu **một query gốc cộng nhiều query association**, thường tăng theo số entity hoặc collection được truy cập.
-- Nó xuất hiện ở cả **quan hệ đơn trị** (`@ManyToOne`, `@OneToOne`) và **quan hệ đa trị** (`@OneToMany`, `@ManyToMany`).
-- EAGER không đồng nghĩa một SQL JOIN; LAZY chỉ trì hoãn tải, không tự loại bỏ N+1.
-- `JOIN FETCH` phù hợp khi biết rõ association cần dùng và graph không quá lớn.
-- EntityGraph mô tả fetch plan; batch fetching và subselect gom nhiều lazy loads thành nhóm.
-- DTO projection và aggregate query phù hợp khi chỉ cần một số cột hoặc số lượng liên quan.
-- Collection fetch join có thể nhân dòng, gây vấn đề pagination và multiple bag.
-- Serializer, template, mapper, logging và OSIV đều có thể làm phát sinh lazy loads.
-- Dùng SQL log, Hibernate Statistics và dữ liệu nhiều parent để phát hiện; đo cả số query lẫn lượng dữ liệu.
-- Chọn fetch plan theo use case, không đặt EAGER toàn cục và không tối ưu chỉ dựa vào số lượng câu SQL.
+- N+1 is the pattern of **one root query plus many association queries**, typically growing with the number of entities or collections accessed.
+- It appears in both **single-valued relationships** (`@ManyToOne`, `@OneToOne`) and **collection-valued relationships** (`@OneToMany`, `@ManyToMany`).
+- `EAGER` is not synonymous with a single SQL `JOIN`; `LAZY` only defers loading and does not automatically eliminate N+1.
+- `JOIN FETCH` works well when required associations are known and the graph is not overly large.
+- `EntityGraph` describes a fetch plan; batch fetching and subselect group multiple lazy loads into batches.
+- DTO projections and aggregate queries fit when only specific columns or counts are needed.
+- Collection fetch joins can multiply rows and cause pagination and multiple-bag issues.
+- Serializers, templates, mappers, logging, and OSIV can all trigger lazy loads.
+- Use SQL logs, Hibernate Statistics, and multi-parent datasets to detect issues; measure both query count and data volume.
+- Choose fetch plans per use case, avoid global `EAGER`, and do not optimize solely on SQL statement count.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Fetching](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching)
 - [Hibernate ORM 6.6 User Guide — Batch fetching](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#batch-fetching)
 - [Hibernate ORM 6.6 User Guide — Subselect fetching](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching-subselect)
 - [Jakarta Persistence 3.1 Specification — Fetching and entity graphs](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Jakarta Persistence API — EntityGraph](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/EntityGraph.html)
-

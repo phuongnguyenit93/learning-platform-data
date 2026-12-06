@@ -1,8 +1,8 @@
-# Phân biệt thuộc tính enum trong giá trị và trong khóa Map
+# Distinguishing Enum Properties as Values and as Map Keys
 
-Enum có thể xuất hiện ở nhiều vị trí trong JSON: một property thông thường, một phần tử trong array, giá trị của `Map` hoặc chính khóa của `Map`. Những vị trí này trông giống nhau trong Java nhưng đi qua các cơ chế serialization/deserialization khác nhau của Jackson.
+Enums can appear in several positions in JSON: a regular property, an array element, a `Map` value, or the key of a `Map` itself. These positions look similar in Java, yet they go through different Jackson serialization/deserialization mechanisms.
 
-Ví dụ, `OrderStatus.IN_PROGRESS` khi là giá trị property có thể được ghi thành chuỗi JSON `"IN_PROGRESS"`. Nhưng khi được dùng làm khóa của `Map<OrderStatus, Integer>`, nó trở thành tên property của một JSON object:
+For example, `OrderStatus.IN_PROGRESS` as a property value may be written as the JSON string `"IN_PROGRESS"`. However, when used as a key of `Map<OrderStatus, Integer>`, it becomes a property name of a JSON object:
 
 ```json
 {
@@ -10,13 +10,13 @@ Ví dụ, `OrderStatus.IN_PROGRESS` khi là giá trị property có thể đư�
 }
 ```
 
-JSON object luôn dùng tên member dạng chuỗi. Vì vậy, enum làm giá trị và enum làm khóa cần được hiểu như hai vai trò riêng. Jackson có `EnumSerializer`/`EnumDeserializer` cho enum value và cơ chế key serializer/key deserializer cho khóa map. Bài này trình bày cách cấu hình từng vai trò, cách giữ tên wire ổn định và cách xử lý khi một enum cần hai biểu diễn khác nhau.
+JSON objects always use string member names. Therefore, enums as values and enums as keys must be understood as two separate roles. Jackson has `EnumSerializer`/`EnumDeserializer` for enum values and key serializer/key deserializer mechanisms for map keys. This article presents how to configure each role, how to keep wire names stable, and how to handle cases where one enum needs two different representations.
 
-Các ví dụ sử dụng Jackson 2.x với package `com.fasterxml.jackson`. `@JsonKey` có từ Jackson 2.12; nếu dự án dùng version cũ hơn, hãy kiểm tra Javadoc và cân nhắc key serializer tùy chỉnh.
+The examples use Jackson 2.x with package `com.fasterxml.jackson`. `@JsonKey` was introduced in Jackson 2.12; if your project uses an older version, check the Javadoc and consider a custom key serializer.
 
-## 1. Enum khi là giá trị JSON
+## 1. Enums as JSON values
 
-Giả sử có enum:
+Suppose we have an enum:
 
 ```java
 public enum OrderStatus {
@@ -27,7 +27,7 @@ public enum OrderStatus {
 }
 ```
 
-Khi enum là property của một POJO:
+When the enum is a POJO property:
 
 ```java
 public class OrderResponse {
@@ -60,7 +60,7 @@ public class OrderResponse {
 }
 ```
 
-Với cấu hình mặc định, Jackson ghi tên enum bằng `Enum.name()`:
+Under the default configuration, Jackson writes the enum name using `Enum.name()`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -68,7 +68,7 @@ String json = mapper.writeValueAsString(
         new OrderResponse(1001, OrderStatus.IN_PROGRESS));
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -77,18 +77,18 @@ JSON tương ứng:
 }
 ```
 
-Khi đọc lại, Jackson tìm constant enum có tên tương ứng:
+When reading back, Jackson finds the enum constant with the matching name:
 
 ```java
 OrderResponse response = mapper.readValue(json, OrderResponse.class);
 OrderStatus status = response.getStatus(); // IN_PROGRESS
 ```
 
-Đây là cách đơn giản và dễ dự đoán khi tên constant Java cũng là tên giao tiếp mà API muốn công bố. Tuy nhiên, nếu đổi tên constant trong source code, JSON contract cũng có thể thay đổi. Với API công khai hoặc dữ liệu lưu lâu dài, nên cân nhắc một tên wire ổn định độc lập với tên code.
+This is simple and predictable when the Java constant name is also the communication name the API intends to publish. However, if a constant is renamed in source code, the JSON contract may also change. For public APIs or long-lived stored data, consider a stable wire name independent of code names.
 
-## 2. Enum khi là khóa của `Map`
+## 2. Enums as `Map` keys
 
-Xét map đếm số đơn hàng theo trạng thái:
+Consider a map counting orders by status:
 
 ```java
 Map<OrderStatus, Integer> counts = new EnumMap<>(OrderStatus.class);
@@ -97,7 +97,7 @@ counts.put(OrderStatus.IN_PROGRESS, 3);
 counts.put(OrderStatus.COMPLETED, 12);
 ```
 
-Jackson ghi map thành JSON object. Enum key trở thành tên member:
+Jackson writes the map as a JSON object. Enum keys become member names:
 
 ```json
 {
@@ -107,7 +107,7 @@ Jackson ghi map thành JSON object. Enum key trở thành tên member:
 }
 ```
 
-Khi deserialize, JSON object member name là chuỗi, sau đó Jackson dùng key deserializer để chuyển chuỗi đó thành enum constant:
+During deserialization, JSON object member names are strings, and Jackson uses a key deserializer to convert those strings into enum constants:
 
 ```java
 Map<OrderStatus, Integer> restored = mapper.readValue(
@@ -118,23 +118,23 @@ Map<OrderStatus, Integer> restored = mapper.readValue(
 Integer inProgressCount = restored.get(OrderStatus.IN_PROGRESS); // 3
 ```
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-- JSON key luôn là chuỗi, kể cả khi kiểu key Java là enum, số hoặc một kiểu khác.
-- `Map<OrderStatus, Integer>` cần thông tin generic đầy đủ khi đọc; dùng `Map.class` sẽ làm mất kiểu key/value cụ thể.
+- JSON keys are always strings, even when the Java key type is an enum, number, or another type.
+- `Map<OrderStatus, Integer>` requires full generic information when reading; using `Map.class` loses specific key/value types.
 
-Một enum làm value đi qua quy tắc serialize enum thông thường. Một enum làm key đi qua quy tắc chuyển đổi tên map key. Không nên mặc định rằng thay đổi cách ghi enum value sẽ luôn thay đổi map key theo cùng cách.
+An enum as a value goes through regular enum serialization rules. An enum as a key goes through map key name conversion rules. Do not assume that changing how an enum value is written will always change map keys the same way.
 
-## 3. Bảng so sánh hai vai trò
+## 3. Comparison table of the two roles
 
-| Vai trò trong Java | Vị trí trong JSON | Cơ chế Jackson | Ví dụ |
+| Role in Java | Position in JSON | Jackson mechanism | Example |
 |---|---|---|---|
-| `OrderStatus` là property value | Giá trị của một field | Enum value serializer/deserializer | `{"status":"IN_PROGRESS"}` |
-| `OrderStatus` là phần tử array | Một giá trị trong JSON array | Enum value serializer/deserializer | `["NEW","COMPLETED"]` |
-| `OrderStatus` là `Map` key | Tên member của JSON object | Key serializer/key deserializer | `{"NEW":4}` |
-| `OrderStatus` là `Map` value | Giá trị của member | Enum value serializer/deserializer | `{"latest":"COMPLETED"}` |
+| `OrderStatus` as a property value | Value of a field | Enum value serializer/deserializer | `{"status":"IN_PROGRESS"}` |
+| `OrderStatus` as an array element | A value inside a JSON array | Enum value serializer/deserializer | `["NEW","COMPLETED"]` |
+| `OrderStatus` as a `Map` key | Member name of a JSON object | Key serializer/key deserializer | `{"NEW":4}` |
+| `OrderStatus` as a `Map` value | Value of a member | Enum value serializer/deserializer | `{"latest":"COMPLETED"}` |
 
-Ví dụ một map có enum ở cả key lẫn value:
+Example of a map with enums as both key and value:
 
 ```java
 Map<OrderStatus, OrderStatus> transitions = new EnumMap<>(OrderStatus.class);
@@ -151,11 +151,11 @@ JSON:
 }
 ```
 
-Trong mỗi entry, key ở bên trái là tên member được key serializer tạo ra; value ở bên phải là JSON string được enum serializer tạo ra. Khi đọc, hai phần cũng được chuyển đổi bằng hai cơ chế tương ứng.
+In each entry, the key on the left is a member name produced by the key serializer; the value on the right is a JSON string produced by the enum serializer. When reading, both parts are likewise converted by their respective mechanisms.
 
-## 4. Đặt tên wire rõ ràng cho enum value bằng `@JsonProperty`
+## 4. Setting explicit wire names for enum values with `@JsonProperty`
 
-Nếu muốn tên JSON khác tên constant Java, có thể gắn `@JsonProperty` lên từng constant:
+If you want the JSON name to differ from the Java constant name, you can annotate each constant with `@JsonProperty`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -175,7 +175,7 @@ public enum OrderStatus {
 }
 ```
 
-Khi enum là value:
+When the enum is a value:
 
 ```java
 String json = mapper.writeValueAsString(OrderStatus.IN_PROGRESS);
@@ -185,13 +185,13 @@ OrderStatus status = mapper.readValue("\"in_progress\"", OrderStatus.class);
 // IN_PROGRESS
 ```
 
-`@JsonProperty` giúp tên wire không phụ thuộc hoàn toàn vào cách đặt tên constant. Đây là lựa chọn rõ ràng khi mỗi enum constant có một tên bên ngoài cố định.
+`@JsonProperty` keeps wire names from relying completely on constant naming. This is a clear choice when each enum constant has a fixed external name.
 
-Với enum key trong map, Jackson cũng có thể dùng tên enum đã được định nghĩa bởi metadata enum. Tuy nhiên, vì map key đi qua key serializer riêng, hãy kiểm tra output của đúng phiên bản Jackson và test cả chiều đọc lẫn chiều ghi. Nếu key cần quy tắc khác với value, dùng `@JsonKey` hoặc key serializer chuyên biệt thay vì dựa vào hiệu ứng gián tiếp của annotation value.
+For enum keys in maps, Jackson may also use enum names defined by enum metadata. However, because map keys pass through a separate key serializer, verify the output of your exact Jackson version and test both reading and writing. If keys need different rules from values, use `@JsonKey` or a dedicated key serializer rather than relying on side effects of value annotations.
 
-## 5. Dùng `@JsonValue` cho biểu diễn enum value tùy chỉnh
+## 5. Using `@JsonValue` for custom enum value representations
 
-Khi mỗi enum constant có một mã hoặc chuỗi nghiệp vụ riêng, có thể dùng `@JsonValue` trên một field/getter:
+When each enum constant has its own business code or string, you can use `@JsonValue` on a field/getter:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -214,14 +214,14 @@ public enum PaymentMethod {
 }
 ```
 
-Khi serialize enum như một giá trị:
+When serializing the enum as a value:
 
 ```java
 String json = mapper.writeValueAsString(PaymentMethod.BANK_TRANSFER);
 // "bank_transfer"
 ```
 
-Với enum, Jackson có thể dùng giá trị từ `@JsonValue` để tra ngược khi deserialize (từ Jackson 2.9 trở lên), miễn là các giá trị không bị trùng:
+For enums, Jackson can use `@JsonValue` values for reverse lookup during deserialization (from Jackson 2.9 onward), provided the values are unique:
 
 ```java
 PaymentMethod method = mapper.readValue(
@@ -231,13 +231,13 @@ PaymentMethod method = mapper.readValue(
 // BANK_TRANSFER
 ```
 
-`@JsonValue` phù hợp với biểu diễn enum value. Nếu cùng enum còn được dùng làm key của map và cần một chuỗi key khác, hãy tách biểu diễn key riêng.
+`@JsonValue` is suitable for enum value representation. If the same enum is also used as a map key and needs a different key string, separate the key representation.
 
-## 6. Dùng `@JsonKey` khi enum cần tên khác trong Map key
+## 6. Using `@JsonKey` when an enum needs a different name as a Map key
 
-Từ Jackson 2.12, `@JsonKey` đánh dấu accessor dùng khi một object được serialize làm khóa của map. Nó giải quyết trường hợp một kiểu cần một biểu diễn khi là JSON value và một biểu diễn khác khi là JSON object key.
+Since Jackson 2.12, `@JsonKey` marks the accessor used when an object is serialized as a map key. It solves the case where a type needs one representation as a JSON value and another representation as a JSON object key.
 
-Có thể kết hợp `@JsonValue` và `@JsonKey` trên cùng enum:
+`@JsonValue` and `@JsonKey` can be combined on the same enum:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonKey;
@@ -267,7 +267,7 @@ public enum PaymentMethod {
 }
 ```
 
-Kết quả tùy theo vị trí sử dụng:
+Output depending on usage position:
 
 ```java
 String valueJson = mapper.writeValueAsString(PaymentMethod.CARD);
@@ -278,18 +278,18 @@ String mapJson = mapper.writeValueAsString(fees);
 // {"payment-card":1000}
 ```
 
-Ở đây:
+Here:
 
-- `@JsonValue` cung cấp biểu diễn khi enum là value.
-- `@JsonKey` cung cấp biểu diễn khi enum là key của map.
+- `@JsonValue` provides the representation when the enum is a value.
+- `@JsonKey` provides the representation when the enum is a map key.
 
-Đây là cách hữu ích khi API muốn value là mã ngắn `card` nhưng key phải có namespace `payment-card`. Tên key và tên value có thể độc lập mà không cần tạo hai enum khác nhau.
+This is useful when an API wants the value to be a short code `card` while the key must be namespaced as `payment-card`. Key names and value names can remain independent without creating two different enums.
 
-`@JsonKey` là annotation cho serialization của map key. Không nên cho rằng chỉ khai báo `@JsonKey` thì Jackson sẽ tự biết cách chuyển chuỗi key tùy chỉnh ngược về enum trong mọi trường hợp. Nếu biểu diễn key không trùng với cách enum key deserializer mặc định nhận diện, hãy đăng ký `KeyDeserializer` như phần tiếp theo.
+`@JsonKey` is an annotation for map key serialization. Do not assume that merely declaring `@JsonKey` makes Jackson automatically know how to convert custom key strings back into enums in all cases. If the key representation does not match what the default enum key deserializer recognizes, register a `KeyDeserializer` as shown in the next section.
 
-## 7. Deserialize Map key bằng `KeyDeserializer`
+## 7. Deserializing Map keys with `KeyDeserializer`
 
-JSON object không có kiểu key riêng trong cú pháp. Jackson nhận tên field dưới dạng chuỗi, sau đó chuyển chuỗi thành kiểu key Java. Với enum, mặc định Jackson thường tìm enum constant theo tên/metadata đã cấu hình. Khi key dùng một quy ước riêng như `payment-card`, có thể viết `KeyDeserializer`.
+JSON objects do not have a distinct key type in syntax. Jackson receives field names as strings, then converts those strings into the Java key type. For enums, Jackson by default looks up enum constants by configured name/metadata. When keys use a custom convention like `payment-card`, you can write a `KeyDeserializer`.
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -314,7 +314,7 @@ public class PaymentMethodKeyDeserializer extends KeyDeserializer {
 }
 ```
 
-Đăng ký key deserializer bằng `SimpleModule`:
+Register the key deserializer using `SimpleModule`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -330,7 +330,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Đọc map:
+Reading the map:
 
 ```java
 Map<PaymentMethod, Integer> fees = mapper.readValue(
@@ -341,22 +341,22 @@ Map<PaymentMethod, Integer> fees = mapper.readValue(
 Integer cardFee = fees.get(PaymentMethod.CARD); // 1000
 ```
 
-Custom key deserializer nên từ chối key không hợp lệ thay vì trả về một enum mặc định tùy tiện. Nếu nghiệp vụ cho phép giá trị dự phòng, hãy quy định rõ chính sách và ghi nhận key không nhận diện được.
+A custom key deserializer should reject invalid keys rather than returning an arbitrary default enum. If business logic permits a fallback value, define the policy clearly and log unrecognized keys.
 
-### 7.1. Khác biệt giữa `JsonDeserializer` và `KeyDeserializer`
+### 7.1. Difference between `JsonDeserializer` and `KeyDeserializer`
 
-`JsonDeserializer<T>` đọc một JSON value thông thường, ví dụ chuỗi, số, object hoặc array. `KeyDeserializer` đọc tên member của JSON object để tạo key cho map.
+`JsonDeserializer<T>` reads a regular JSON value such as a string, number, object, or array. `KeyDeserializer` reads JSON object member names to construct map keys.
 
-| Thành phần | Đầu vào | Dùng cho |
+| Component | Input | Used for |
 |---|---|---|
-| `JsonDeserializer<PaymentMethod>` | JSON value như `"card"` | Property value, phần tử array, map value |
-| `KeyDeserializer` | Tên field như `"payment-card"` | `Map<PaymentMethod, V>` key |
+| `JsonDeserializer<PaymentMethod>` | JSON value such as `"card"` | Property value, array element, map value |
+| `KeyDeserializer` | Field name such as `"payment-card"` | `Map<PaymentMethod, V>` key |
 
-Nếu chỉ viết custom `JsonDeserializer<PaymentMethod>`, điều đó không tự động thay thế key deserializer của `Map<PaymentMethod, V>`. Cần đăng ký đúng extension point theo vị trí của enum.
+Writing only a custom `JsonDeserializer<PaymentMethod>` does not automatically replace the key deserializer of `Map<PaymentMethod, V>`. You must register the appropriate extension point for the enum's position.
 
-## 8. Dùng `@JsonCreator` cho enum value có quy tắc đọc riêng
+## 8. Using `@JsonCreator` for enum values with custom reading rules
 
-Khi enum value cần chuẩn hóa chữ hoa/thường, chấp nhận alias hoặc trả lỗi theo quy tắc riêng, có thể dùng factory method với `@JsonCreator`:
+When enum values need letter case normalization, alias support, or custom error handling, you can use a factory method with `@JsonCreator`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -383,23 +383,23 @@ public enum PaymentState {
 }
 ```
 
-Factory trên áp dụng cho enum khi được đọc như JSON value. Nếu cùng chuỗi alias cần được chấp nhận làm map key, hãy kiểm tra hành vi key deserializer của version đang dùng; khi cần quy tắc riêng, triển khai `KeyDeserializer` tương ứng.
+The factory above applies when the enum is read as a JSON value. If the same aliases must be accepted as map keys, verify the key deserializer behavior in your version; when custom rules are needed, implement the corresponding `KeyDeserializer`.
 
-Không nên tự động chuẩn hóa mọi chuỗi đầu vào nếu hợp đồng yêu cầu phân biệt chính xác. Quy tắc alias và case-insensitive phải được xem là một phần của API contract.
+Do not automatically normalize all input strings if the contract requires exact matching. Alias and case-insensitive rules must be treated as part of the API contract.
 
-## 9. Các feature enum thường gặp và phạm vi của chúng
+## 9. Common enum features and their scope
 
-Jackson có một số feature ảnh hưởng cách enum value được ghi/đọc:
+Jackson has several features affecting how enum values are written/read:
 
-| Feature | Tác động chính | Lưu ý |
+| Feature | Main effect | Notes |
 |---|---|---|
-| `WRITE_ENUMS_USING_TO_STRING` | Dùng `toString()` thay cho `name()` khi serialize enum; có thể ảnh hưởng cả enum map key | Chỉ override `toString()` nếu thật sự muốn nó trở thành wire representation; kiểm tra riêng map key theo version |
-| `READ_ENUMS_USING_TO_STRING` | Dùng `toString()` khi đọc enum value | Cần giữ `toString()` ổn định và duy nhất |
-| `WRITE_ENUMS_USING_INDEX` | Ghi enum value theo ordinal/index | Dễ làm dữ liệu cũ đổi nghĩa khi thêm/sắp xếp constant; thường không phù hợp API lâu dài |
-| `READ_UNKNOWN_ENUM_VALUES_AS_NULL` | Cho enum value không nhận diện được thành null | Có thể làm mất tín hiệu dữ liệu không hợp lệ |
-| `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` | Dùng constant có `@JsonEnumDefaultValue` cho enum value không nhận diện được | Cần khai báo default có ý nghĩa nghiệp vụ |
+| `WRITE_ENUMS_USING_TO_STRING` | Uses `toString()` instead of `name()` when serializing enums; may also affect enum map keys | Only override `toString()` if you genuinely want it to be the wire representation; test map keys separately by version |
+| `READ_ENUMS_USING_TO_STRING` | Uses `toString()` when reading enum values | Must keep `toString()` stable and unique |
+| `WRITE_ENUMS_USING_INDEX` | Writes enum values by ordinal/index | Easily changes the meaning of old data when constants are added/reordered; usually unsuitable for long-term APIs |
+| `READ_UNKNOWN_ENUM_VALUES_AS_NULL` | Turns unrecognized enum values into null | May lose signals of invalid data |
+| `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` | Uses constant marked `@JsonEnumDefaultValue` for unrecognized enum values | Must declare a meaningful business default |
 
-Ví dụ cấu hình `toString()`:
+Example configuring `toString()`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -407,11 +407,11 @@ ObjectMapper mapper = new ObjectMapper()
         .enable(DeserializationFeature.READ_ENUMS_USING_TO_STRING);
 ```
 
-`WRITE_ENUMS_USING_TO_STRING` là cấu hình ở mức mapper và có thể ảnh hưởng cả cách enum được ghi làm key của `Map`; `READ_ENUMS_USING_TO_STRING` điều khiển cách đọc enum theo `toString()`. Chúng không tạo ra hai tên độc lập cho cùng enum ở hai vai trò value và key. Nếu cần value dùng một chuỗi còn key dùng chuỗi khác, hãy dùng biểu diễn key riêng bằng `@JsonKey` hoặc `KeySerializer`, đồng thời đăng ký `KeyDeserializer` nếu cần đọc lại key tùy chỉnh. Luôn kiểm tra cả hai vai trò với version Jackson thực tế.
+`WRITE_ENUMS_USING_TO_STRING` is a mapper-level setting and may also affect how enums are written as `Map` keys; `READ_ENUMS_USING_TO_STRING` controls reading enums via `toString()`. They do not create two independent names for the same enum in the value and key roles. If values need one string and keys need another, use a separate key representation via `@JsonKey` or `KeySerializer`, and register a `KeyDeserializer` if custom keys must be read back. Always test both roles with your actual Jackson version.
 
-### 9.1. Vì sao không nên ghi enum theo ordinal?
+### 9.1. Why shouldn't enums be written by ordinal?
 
-Giả sử enum ban đầu:
+Suppose an initial enum is:
 
 ```java
 enum Priority {
@@ -421,15 +421,15 @@ enum Priority {
 }
 ```
 
-Nếu ghi theo ordinal, `HIGH` có thể thành `2`. Sau này thêm `URGENT` vào giữa hoặc đổi thứ tự constant, cùng số `2` có thể mang nghĩa khác. Dữ liệu đã lưu trong database, file hoặc cache sẽ trở nên khó tương thích.
+If written by ordinal, `HIGH` may become `2`. Later adding `URGENT` in the middle or reordering constants means the same number `2` can take on a different meaning. Data already stored in databases, files, or caches will become hard to keep compatible.
 
-Với dữ liệu trao đổi lâu dài, dùng tên wire tường minh như `low`, `normal`, `high` thường ổn định hơn ordinal. Nếu buộc phải dùng mã số, hãy khai báo mã riêng bất biến, không dùng `ordinal()` làm định danh nghiệp vụ.
+For long-lived exchanged data, explicit wire names like `low`, `normal`, `high` are usually more stable than ordinals. If numeric codes are mandatory, declare dedicated immutable codes rather than using `ordinal()` as a business identifier.
 
-## 10. Enum key phải có biểu diễn duy nhất
+## 10. Enum keys must have unique representations
 
-JSON object không nên có hai member trùng tên. Nếu hai enum constant cùng được chuyển thành một key, dữ liệu có thể bị ghi thành các member trùng nhau và khi đọc lại một giá trị có thể ghi đè giá trị kia tùy parser/configuration.
+JSON objects should not have two members with the same name. If two enum constants convert to the same key, data may be written as duplicate members and upon reading back one value may overwrite the other depending on parser/configuration.
 
-Ví dụ thiết kế nguy hiểm:
+Example of a dangerous design:
 
 ```java
 enum Channel {
@@ -449,19 +449,19 @@ enum Channel {
 }
 ```
 
-Hai constant cùng trả về `online`. Khi làm key map, chúng không còn phân biệt được trong JSON object. Hãy bảo đảm mỗi enum constant được dùng làm key có wire key duy nhất. Nếu hai trạng thái cần cùng một nhãn hiển thị, hãy tạo một mã key riêng không trùng.
+Both constants return `online`. When used as map keys, they are no longer distinguishable in a JSON object. Ensure every enum constant used as a key has a unique wire key. If two states need the same display label, create distinct non-colliding key codes.
 
-Ngoài ra, không nên dùng nhãn hiển thị đã dịch theo locale làm map key nếu payload cần ổn định. `"Đang xử lý"` có thể thay đổi theo ngôn ngữ hoặc cách viết; key nên là mã kỹ thuật ổn định như `in_progress`.
+Furthermore, do not use locale-translated display labels as map keys if payloads must remain stable. `"Đang xử lý"` can change by language or phrasing; keys should be stable technical codes like `in_progress`.
 
-## 11. Khi nào map key nên là enum và khi nào nên dùng cấu trúc khác?
+## 11. When should a map key be an enum and when should another structure be used?
 
-Enum map key phù hợp khi:
+Enum map keys are suitable when:
 
-- Tập key hữu hạn và được định nghĩa trong code.
-- Mỗi key có một mã chuỗi duy nhất, ổn định.
-- JSON object là hình thức tự nhiên cho dữ liệu dạng tra cứu.
+- The key set is finite and defined in code.
+- Each key has a unique, stable string code.
+- A JSON object is a natural form for lookup-style data.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -471,7 +471,7 @@ Ví dụ:
 }
 ```
 
-Nếu key cần mang nhiều field, không có biểu diễn chuỗi duy nhất hoặc phải giữ metadata phức tạp, JSON object có thể không còn phù hợp. Dùng array các entry:
+If a key needs to carry multiple fields, lacks a unique string representation, or must retain complex metadata, a JSON object may no longer fit. Use an array of entries:
 
 ```json
 [
@@ -486,14 +486,14 @@ Nếu key cần mang nhiều field, không có biểu diễn chuỗi duy nhất 
 ]
 ```
 
-Lúc này enum trở thành property value của từng entry, nên có thể dùng enum value serializer/deserializer thông thường. Cấu trúc array cũng cho phép thêm field vào mỗi entry mà không phải nhồi toàn bộ thông tin vào tên key.
+Here the enum becomes a property value of each entry, so normal enum value serializers/deserializers can be used. An array structure also allows adding fields to each entry without cramming all information into the key name.
 
-## 12. Ví dụ tổng hợp: một enum có value và key riêng
+## 12. Combined example: an enum with separate value and key
 
-Giả sử hệ thống thanh toán cần:
+Suppose a payment system requires:
 
-- Khi `PaymentMethod` là value, dùng `"card"` hoặc `"cash"`.
-- Khi `PaymentMethod` là map key, dùng `"payment-card"` hoặc `"cash-payment"`.
+- When `PaymentMethod` is a value, use `"card"` or `"cash"`.
+- When `PaymentMethod` is a map key, use `"payment-card"` or `"cash-payment"`.
 
 Enum:
 
@@ -522,7 +522,7 @@ public enum PaymentMethod {
 }
 ```
 
-Giá trị enum:
+Enum value:
 
 ```java
 String valueJson = mapper.writeValueAsString(PaymentMethod.CARD);
@@ -548,13 +548,13 @@ JSON:
 }
 ```
 
-Khi đọc lại map, đăng ký `PaymentMethodKeyDeserializer` như phần 7 để chuyển hai tên key về enum. Khi đọc một property value như `"card"`, `@JsonValue` có thể được dùng để tra ngược enum constant.
+When reading the map back, register `PaymentMethodKeyDeserializer` as in section 7 to convert the two key names back into enums. When reading a property value such as `"card"`, `@JsonValue` can be used for reverse lookup of the enum constant.
 
-Ví dụ này cho thấy không nên giả định một enum chỉ có một tên JSON duy nhất. Tên value và tên map key có thể là hai hợp đồng khác nhau, và mỗi chiều cần được cấu hình tương ứng.
+This example illustrates why you should not assume an enum has only a single JSON name. Value names and map key names can be two different contracts, and each direction must be configured accordingly.
 
-## 13. Kiểm thử riêng enum value và enum map key
+## 13. Testing enum values and enum map keys separately
 
-Một test nên kiểm tra cả hai vai trò thay vì chỉ serialize enum đứng riêng:
+A test should verify both roles rather than only serializing a standalone enum:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -592,43 +592,43 @@ class EnumJsonTest {
 }
 ```
 
-`createMapperWithPaymentKeyDeserializer()` là nơi tạo mapper và đăng ký module như phần 7. Nếu output object có nhiều entry, không nên kiểm tra thứ tự chuỗi trừ khi thứ tự đó là một phần hợp đồng; thay vào đó, parse JSON rồi so sánh các key/value theo cấu trúc.
+`createMapperWithPaymentKeyDeserializer()` creates the mapper and registers the module as in section 7. If an output object has multiple entries, avoid asserting string ordering unless ordering is part of the contract; instead, parse the JSON and compare keys/values structurally.
 
-Các trường hợp biên nên có test riêng:
+Boundary cases should have dedicated tests:
 
-- Enum value hợp lệ và enum key hợp lệ.
-- Value/key không được nhận diện.
-- Hai constant có key trùng nhau.
-- Key null nếu ứng dụng có cho phép.
-- Tên alias cũ khi đang chuyển đổi hợp đồng.
-- Map rỗng và map có nhiều entry.
+- Valid enum values and valid enum keys.
+- Unrecognized values/keys.
+- Two constants with colliding keys.
+- Null keys if allowed by the application.
+- Legacy aliases during contract transitions.
+- Empty maps and maps with multiple entries.
 
-## 14. Các lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Enum property ghi `IN_PROGRESS` thay vì `in_progress` | Chưa khai báo wire name cho enum value | Dùng `@JsonProperty` hoặc `@JsonValue` |
-| Enum value đúng nhưng map key vẫn khác mong đợi | Value serializer và key serializer là hai cơ chế riêng | Dùng `@JsonKey` hoặc custom key serializer |
-| Map key không đọc được sau khi đổi tên | Key deserializer không biết chuỗi wire tùy chỉnh | Đăng ký `KeyDeserializer` |
-| `Map.class` trả về key/value không đúng kiểu | Đã làm mất thông tin generic | Dùng `TypeReference<Map<EnumType, ValueType>>` hoặc `JavaType` |
-| Hai entry bị trùng tên JSON | Hai enum constant có cùng biểu diễn key | Đảm bảo key wire duy nhất |
-| Dữ liệu cũ đổi nghĩa sau khi thêm enum constant | Đã dùng ordinal/index làm định danh | Dùng mã chuỗi hoặc mã số tường minh, ổn định |
-| `toString()` thay đổi làm JSON đổi theo | Bật `WRITE_ENUMS_USING_TO_STRING` hoặc dùng `toString()` làm wire value | Tách method wire riêng và kiểm soát hợp đồng |
+| Enum property writes `IN_PROGRESS` instead of `in_progress` | Wire name not declared for enum value | Use `@JsonProperty` or `@JsonValue` |
+| Enum value is right, but map key is still unexpected | Value serializer and key serializer are separate mechanisms | Use `@JsonKey` or a custom key serializer |
+| Map key fails to read after renaming | Key deserializer does not recognize custom wire string | Register a `KeyDeserializer` |
+| `Map.class` returns wrong key/value types | Generic type information was lost | Use `TypeReference<Map<EnumType, ValueType>>` or `JavaType` |
+| Two entries have duplicate JSON names | Two enum constants share the same key representation | Ensure unique wire keys |
+| Old data changes meaning after adding an enum constant | Ordinal/index was used as identifier | Use explicit, stable string or numeric codes |
+| Changing `toString()` alters JSON | `WRITE_ENUMS_USING_TO_STRING` enabled or `toString()` used as wire value | Separate wire method and control the contract |
 
-## 15. Quy tắc lựa chọn
+## 15. Selection rules
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Enum value dùng đúng tên constant | Mặc định của Jackson |
-| Enum value có tên API riêng | `@JsonProperty` trên constant hoặc `@JsonValue` trên accessor |
-| Enum value cần alias/chuẩn hóa đầu vào | `@JsonCreator` cho enum value |
-| Enum map key dùng cùng tên constant | Key serializer/deserializer enum mặc định |
-| Enum map key cần tên riêng với enum value | `@JsonKey` cho ghi và `KeyDeserializer` cho đọc khi cần |
-| Quy tắc map key phức tạp hoặc phụ thuộc hệ thống | Custom key serializer/deserializer hoặc đổi JSON thành array entry |
-| Cần schema ổn định lâu dài | Wire name tường minh, duy nhất; tránh ordinal và nhãn hiển thị |
+| Enum value uses exact constant name | Jackson default |
+| Enum value has its own API name | `@JsonProperty` on constant or `@JsonValue` on accessor |
+| Enum value needs aliases/input normalization | `@JsonCreator` for enum value |
+| Enum map key uses same constant name | Default enum key serializer/deserializer |
+| Enum map key needs a different name from enum value | `@JsonKey` for writing and `KeyDeserializer` for reading when needed |
+| Complex or system-dependent map key rules | Custom key serializer/deserializer or convert JSON to an entry array |
+| Long-term stable schema needed | Explicit, unique wire names; avoid ordinals and display labels |
 
-## 16. Kết luận
+## 16. Conclusion
 
-Enum trong một JSON value và enum trong khóa `Map` đi qua hai đường xử lý khác nhau. Với value, Jackson dùng enum serializer/deserializer và có thể áp dụng `@JsonProperty`, `@JsonValue`, `@JsonCreator` hoặc feature enum. Với map key, Jackson chuyển enum thành tên member dạng chuỗi và dùng key serializer/key deserializer. `@JsonKey` cho phép chỉ định biểu diễn khi enum được dùng làm key, còn `KeyDeserializer` xử lý việc chuyển tên key tùy chỉnh trở lại enum.
+Enums in a JSON value and enums in a `Map` key go through two separate processing paths. For values, Jackson uses enum serializers/deserializers and can apply `@JsonProperty`, `@JsonValue`, `@JsonCreator`, or enum features. For map keys, Jackson converts enums into string member names and uses key serializers/key deserializers. `@JsonKey` specifies the representation when an enum is used as a key, while `KeyDeserializer` handles converting custom key names back into enums.
 
-Hãy xác định rõ enum đang ở vai trò nào trước khi cấu hình, giữ tên wire duy nhất và ổn định, đồng thời kiểm thử cả chiều đọc lẫn chiều ghi cho property value và map key. Điều này tránh việc một thay đổi tưởng như chỉ ảnh hưởng enum value lại làm hỏng JSON object dùng enum làm key.
+Identify clearly which role the enum plays before configuring, keep wire names unique and stable, and test both reading and writing for property values and map keys. This prevents a change intended only for enum values from breaking JSON objects that use the enum as a key.

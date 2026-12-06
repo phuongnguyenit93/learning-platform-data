@@ -1,32 +1,32 @@
-# Phối hợp migration thành công trước khi khởi động ứng dụng
+# Coordinating Successful Migrations Before Application Startup
 
-Trong chương **Cơ sở dữ liệu và khởi tạo** của module **DEVOPS_DOCKER_COMPOSE**, chỉ khởi động database trước ứng dụng là chưa đủ. Một PostgreSQL container có thể đã chạy và chấp nhận kết nối trong khi bảng, chỉ mục, quyền hoặc phiên bản schema mà API yêu cầu vẫn chưa tồn tại. Nếu nhiều service của stack cùng khởi động không có rào chắn, ứng dụng có thể gặp lỗi kiểu `relation "tasks" does not exist`, đọc sai cấu trúc dữ liệu hoặc ghi vào schema chưa cập nhật.
+Within the **Database and Initialization** chapter of module **DEVOPS_DOCKER_COMPOSE**, simply starting the database before the application is not enough. A PostgreSQL container may already be running and accepting connections while the tables, indexes, privileges, or schema version required by the API do not yet exist. If multiple services in a stack start without a gate, the application can hit errors like `relation "tasks" does not exist`, read an outdated structure, or write against an un-updated schema.
 
-Cách phối hợp cần tách ba mốc:
+Proper coordination separates three milestones:
 
-1. **Database sẵn sàng nhận kết nối** theo healthcheck.
-2. **Migration chạy xong thành công**, xác nhận bằng tiến trình migration kết thúc với **exit code 0**.
-3. **Ứng dụng mới bắt đầu** và tự kiểm tra những điều kiện nghiệp vụ mà nó thật sự cần.
+1. **Database ready to accept connections** per healthcheck.
+2. **Migration completed successfully**, confirmed by the migration process exiting with **exit code 0**.
+3. **Only then does the application start**, verifying the business preconditions it genuinely requires.
 
-Docker Compose cho phép mô tả thứ tự bằng **`depends_on` dạng dài**, kết hợp **`condition: service_healthy`** cho database và **`condition: service_completed_successfully`** cho job migration hữu hạn. Bài học xây dựng một lab chạy được với PostgreSQL, một container chạy `psql` để migration, một container đóng vai ứng dụng đọc schema, named volume, network, healthcheck và file-backed secret. Sau đó ta thử migration thất bại, phân tích restart/recreate, vấn đề dữ liệu bền vững và cách tổ chức CI/deployment an toàn.
+Docker Compose expresses this ordering using **long-syntax `depends_on`**, combining **`condition: service_healthy`** for the database and **`condition: service_completed_successfully`** for a finite migration job. This lesson builds a runnable lab with PostgreSQL, a container running `psql` for migrations, a container acting as an application reading the schema, a named volume, a network, a healthcheck, and a file-backed secret. Afterward, we induce a migration failure, analyze restart/recreate behavior, examine persistent data issues, and review safe CI/deployment organization.
 
-## 1. Migration là gì và tại sao cần một bước riêng?
+## 1. What Is a Migration and Why Does It Need a Separate Step?
 
-**Migration database** là tập thay đổi có kiểm soát đối với schema hoặc dữ liệu, chẳng hạn tạo bảng, thêm chỉ mục, bổ sung cột, chuyển đổi dữ liệu cũ hoặc cập nhật bảng ghi nhận phiên bản. Nó khác với việc chỉ bật một database server.
+A **database migration** is a controlled set of schema or data changes, such as creating tables, adding indexes, adding columns, transforming existing data, or updating a version-tracking table. It is distinct from simply starting a database server.
 
-Một lifecycle đơn giản:
+A simple lifecycle:
 
 ```mermaid
 flowchart LR
-    A["db: PostgreSQL start"] --> B{"db healthy?"}
-    B -->|"Có"| C["migrate: chạy SQL phiên bản"]
+    A["db: PostgreSQL starts"] --> B{"db healthy?"}
+    B -->|"Yes"| C["migrate: runs versioned SQL"]
     C --> D{"Exit code 0?"}
-    D -->|"Có"| E["app: khởi động và đọc schema"]
-    B -->|"Chưa"| F["Chờ / kiểm tra db healthcheck"]
-    D -->|"Không"| G["Chặn khởi động app, điều tra lỗi"]
+    D -->|"Yes"| E["app: starts and reads schema"]
+    B -->|"Not yet"| F["Wait / check db healthcheck"]
+    D -->|"No"| G["Block app startup, investigate error"]
 ```
 
-Nếu backend cần bảng `public.tasks` nhưng chỉ khai báo:
+If the backend requires table `public.tasks` yet only declares:
 
 ```yaml
 services:
@@ -39,34 +39,34 @@ services:
       - db
 ```
 
-thì `depends_on` dạng ngắn chỉ yêu cầu **db được khởi động trước app**. Nó **không bảo đảm DB đã nhận kết nối**, càng không bảo đảm bảng `tasks` được tạo. Ví dụ trên chỉ minh họa cú pháp: image `example.invalid` là placeholder và database chưa đủ environment để chạy.
+then short-form `depends_on` only requests **starting `db` before `app`**. It **does not guarantee the DB is accepting connections**, much less that table `tasks` exists. The example above only illustrates syntax: `example.invalid` is a placeholder and the database lacks required environment variables to run.
 
-### Ba khái niệm không được đánh đồng
+### Three Concepts Not to Conflate
 
-| Mốc | Dấu hiệu có thể kiểm tra | Chưa thể suy ra |
+| Milestone | Verifiable Signal | Cannot Yet Be Inferred |
 |---|---|---|
-| **Container started** | Docker báo container đang `running`. | PostgreSQL đã nhận connection. |
-| **Database healthy** | Healthcheck như `pg_isready` thành công trên endpoint thật. | Schema/seed data và migration đã đúng. |
-| **Migration completed successfully** | Job migration kết thúc **exit code 0** sau khi công cụ migration xác nhận thành công. | Mọi chức năng ứng dụng đều chạy đúng; app vẫn cần tự kiểm tra và retry runtime. |
+| **Container started** | Docker reports container as `running`. | PostgreSQL is accepting connections. |
+| **Database healthy** | A healthcheck such as `pg_isready` succeeds on the real endpoint. | Schema/seed data and migrations are valid. |
+| **Migration completed successfully** | The migration job exits with **exit code 0** after the migration tool confirms success. | All application features work; the app still needs self-checks and runtime retries. |
 
-**Lưu ý:** `pg_isready` kiểm tra PostgreSQL có khả năng chấp nhận kết nối, không phải một integration test của schema, credentials hoặc quyền nghiệp vụ. Muốn khẳng định bảng mới tồn tại, phải kiểm tra bằng SQL/migration tool thích hợp.
+**Note:** `pg_isready` checks whether PostgreSQL can accept connections, not whether schemas, credentials, or business privileges pass integration testing. Confirming a new table exists requires querying via SQL or an appropriate migration tool.
 
-## 2. Ba điều kiện depends_on cần hiểu chính xác
+## 2. Three `depends_on` Conditions to Understand Precisely
 
-Docker Compose có các điều kiện thường dùng trong `depends_on` dạng dài:
+Docker Compose provides common conditions under long-syntax `depends_on`:
 
 ```yaml
 services:
   db:
     image: postgres:16-alpine
-    # Cấu hình DB và healthcheck đầy đủ sẽ có ở lab.
+    # Full DB and healthcheck settings appear in the lab.
 
   migrate:
     image: postgres:16-alpine
     depends_on:
       db:
         condition: service_healthy
-    # Chạy một tác vụ hữu hạn: thành công thì exit 0.
+    # Runs a finite task: exits 0 on success.
 
   app:
     image: example.invalid/team/app:dev
@@ -75,31 +75,31 @@ services:
         condition: service_completed_successfully
 ```
 
-Đoạn này **chỉ để nhận diện dependency graph**, chưa phải Compose file chạy được. File đầy đủ ở mục 4 có user/database/secret, script migration, network và volume.
+This snippet **merely shows the dependency graph** and is not yet a runnable Compose file. The complete file in Section 4 adds user/database/secret settings, migration script, network, and volume.
 
-| `condition` | Compose chờ điều gì? | Khi nào nên chọn? |
+| `condition` | What Does Compose Wait For? | When to Choose It? |
 |---|---|---|
-| `service_started` | Dependency đã được khởi động. | Dependent tự retry hoặc chỉ cần thứ tự start cơ bản. |
-| `service_healthy` | Dependency có healthcheck và đạt `healthy`. | Chờ DB nhận kết nối trước migration. |
-| `service_completed_successfully` | Dependency là tác vụ hữu hạn, **thoát mã 0**. | Chờ migration/init job thành công trước khi start app. |
+| `service_started` | Dependency has been started. | Dependent retries on its own or only needs basic start ordering. |
+| `service_healthy` | Dependency has a healthcheck and reached `healthy`. | Wait for DB to accept connections before migrating. |
+| `service_completed_successfully` | Dependency is a finite task that **exited with code 0**. | Wait for a migration/init job to finish cleanly before starting the app. |
 
-**Job migration phải thật sự kết thúc.** Nếu bạn đưa migration vào một container vừa chạy `psql` vừa giữ process sống mãi bằng `sleep infinity`, nó không bao giờ đạt `service_completed_successfully`. Ngược lại, **không nên áp dụng `service_completed_successfully` cho database**: database thường là dịch vụ chạy lâu dài, không phải job cần exit 0.
+**A migration job must genuinely terminate.** If you place migrations in a container that runs `psql` and then keeps the process alive forever with `sleep infinity`, it will never satisfy `service_completed_successfully`. Conversely, **do not apply `service_completed_successfully` to the database**: a database is normally a long-running service, not a job expected to exit 0.
 
-Nếu migration kết thúc với exit code khác 0, Compose không được xem điều kiện hoàn thành thành công là đã thỏa để start dependent đang chờ. Kết quả dòng lệnh, thông báo lỗi và trạng thái các container phụ thuộc có thể khác giữa các bản CLI; cần xác nhận bằng `ps` và `logs`, không dựa vào một chuỗi error cố định.
+If the migration exits with a non-zero code, Compose will not consider the completion condition satisfied to start waiting dependents. CLI output, error messages, and dependent container states can vary across CLI versions; verify with `ps` and `logs` rather than relying on a fixed error string.
 
-## 3. Lab: db healthy → migration exit 0 → app chạy
+## 3. Lab: `db healthy` → `migration exit 0` → `app runs`
 
-Ta xây dựng ba service dùng chung Docker network:
+We build three services sharing a Docker network:
 
-- **`db`** chạy PostgreSQL, dùng named volume `pg_data` và healthcheck có **địa chỉ TCP loopback nội bộ**.
-- **`migrate`** dùng image PostgreSQL có sẵn `psql`, mount thư mục SQL chỉ đọc, chạy migration một lần và **thoát**. Nó chỉ start sau khi `db` healthy.
-- **`app`** dùng `psql` trong image PostgreSQL để **mô phỏng điểm khởi động của backend**: kiểm tra bảng phiên bản và bảng dữ liệu, ghi log `APP_SCHEMA_VERIFIED`, rồi giữ tiến trình chạy để quan sát. Nó chỉ start khi `migrate` hoàn tất thành công.
+- **`db`** runs PostgreSQL, using named volume `pg_data` and a healthcheck targeting the **internal TCP loopback address**.
+- **`migrate`** uses the PostgreSQL image containing `psql`, mounts the SQL directory read-only, runs the migration once, and **exits**. It starts only after `db` becomes healthy.
+- **`app`** uses `psql` inside the PostgreSQL image to **simulate a backend startup entrypoint**: verifying the version table and data table, logging `APP_SCHEMA_VERIFIED`, and staying alive for observation. It starts only once `migrate` completes successfully.
 
-**Phạm vi mô phỏng:** `app` ở đây là **harness minh họa thứ tự khởi động**, không phải HTTP API hoàn chỉnh. Ứng dụng thật sẽ thay bằng image API/worker của dự án và cần logic startup, healthcheck, truy vấn DB cùng xử lý lỗi thực tế. Dùng chung image `postgres:16-alpine` cho cả DB, job migration và harness giúp lab không phải build thêm image hay cài client ở runtime.
+**Simulation scope:** `app` here is a **startup-order demonstration harness**, not a full HTTP API. A real application replaces it with your project's API/worker image implementing real startup checks, healthchecks, DB queries, and error handling. Reusing `postgres:16-alpine` for the DB, migration job, and harness avoids building custom images or installing clients at runtime.
 
-### 3.1. Chuẩn bị cấu trúc project
+### 3.1. Prepare the Project Structure
 
-Tạo các file dưới thư mục `migration-gate-lab`:
+Create files under `migration-gate-lab`:
 
 ```text
 migration-gate-lab/
@@ -110,7 +110,7 @@ migration-gate-lab/
     └── db_password.txt
 ```
 
-**`secrets/db_password.txt` chỉ dùng trong lab**. Đặt một mật khẩu giả **không dùng lại ở bất kỳ hệ thống thật nào**, chẳng hạn chuỗi `local-demo-change-me`. Trên Linux/macOS với Bash:
+**`secrets/db_password.txt` is strictly for the lab**. Put a dummy password **never reused in any real system**, such as `local-demo-change-me`. On Linux/macOS with Bash:
 
 ```bash
 mkdir -p migrations secrets
@@ -118,13 +118,13 @@ printf '%s\n' 'local-demo-change-me' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Trên Windows, có thể tạo tệp qua editor hoặc công cụ phù hợp và bảo vệ quyền truy cập của tệp trên máy; kiểm tra cách mã hóa/line ending để tránh ký tự không chủ ý. Nội dung file là **một giá trị password**, không phải dòng `POSTGRES_PASSWORD=...`. Nếu Compose/Docker chạy với user namespace hoặc cơ chế file sharing khác, quyền đọc secret bind-backed cần được kiểm tra ở runtime.
+On Windows, create the file with an editor or suitable tool and restrict host file permissions; verify encoding/line endings to avoid unintended characters. The file content is **only the password value**, not a `POSTGRES_PASSWORD=...` line. If Compose/Docker runs with user namespaces or custom file sharing, check bind-backed secret read permissions at runtime.
 
-Bổ sung `secrets/` vào `.gitignore` của repository nếu tự triển khai lab, nhưng nhớ rằng `.gitignore` **không tự gỡ các file từng được commit**. Trong production, dùng secret store và cấp quyền tối thiểu; file-backed secret của Compose local **không tự mã hóa file nguồn trên host**.
+Add `secrets/` to the repository's `.gitignore` if storing the lab in Git, keeping in mind `.gitignore` **does not purge files already committed**. In production, use a secret store and least-privilege access; local Compose file-backed secrets **do not encrypt the host source file automatically**.
 
-### 3.2. Viết migration SQL có transaction và dấu mốc phiên bản
+### 3.2. Write Transactional, Version-Tracked Migration SQL
 
-Nội dung `migrations/001_create_tasks.sql`:
+Contents of `migrations/001_create_tasks.sql`:
 
 ```sql
 BEGIN;
@@ -148,18 +148,18 @@ ON CONFLICT (version) DO NOTHING;
 COMMIT;
 ```
 
-Cách đọc file:
+How to read the file:
 
-1. `BEGIN` và `COMMIT` bao các lệnh DDL/DML của **bài thực hành** trong một transaction PostgreSQL. Nếu có lỗi làm transaction bị abort trước `COMMIT`, thay đổi chưa commit không được lưu.
-2. `CREATE TABLE IF NOT EXISTS` cho phép chạy lại cùng script trong lab mà không báo lỗi vì bảng **đã có**.
-3. Bảng `schema_migrations` là **dấu mốc đơn giản** để app biết version `001_create_tasks` đã được ghi nhận.
-4. `INSERT ... ON CONFLICT DO NOTHING` tránh chèn trùng khóa version khi chạy lại.
+1. `BEGIN` and `COMMIT` wrap the **lab's** DDL/DML statements in one PostgreSQL transaction. If an error aborts the transaction before `COMMIT`, uncommitted changes are not saved.
+2. `CREATE TABLE IF NOT EXISTS` allows re-running the same script in the lab without failing on an **already-existing** table.
+3. `schema_migrations` acts as a **simple milestone marker** so the app knows version `001_create_tasks` was recorded.
+4. `INSERT ... ON CONFLICT DO NOTHING` avoids duplicate-key errors on the version row when re-run.
 
-**Cảnh báo học thuật:** Đây là **minh họa tối giản**, không phải migration framework đầy đủ. `IF NOT EXISTS` **không xác nhận cấu trúc bảng cũ thực sự khớp**; khi nâng schema từ nhiều version, công cụ chuyên dụng cần quản lý thứ tự, checksum, lock, lịch sử applied migrations, transactional boundaries và rollback phù hợp. Không viết lại một migration đã được áp dụng rồi coi version cũ vẫn mang ý nghĩa như trước.
+**Pedagogical warning:** This is a **minimal illustration**, not a full migration framework. `IF NOT EXISTS` **does not verify that an existing table's columns match expectations**; upgrading schemas across multiple versions requires dedicated tooling managing ordering, checksums, locks, applied migration history, transactional boundaries, and proper rollbacks. Never rewrite an already-applied migration and assume the old version means the same thing.
 
-Với những thay đổi PostgreSQL không cho phép chạy trong transaction thông thường hoặc thao tác dữ liệu quá lớn, cần tách migration và lập kế hoạch an toàn; không áp dụng bừa mẫu `BEGIN ... COMMIT` cho mọi DDL.
+For PostgreSQL changes not permitted inside a regular transaction or very large data operations, split migrations and plan safely; do not blindly apply `BEGIN ... COMMIT` to every DDL operation.
 
-### 3.3. Viết file compose.yaml hoàn chỉnh
+### 3.3. Write the Complete `compose.yaml` File
 
 ```yaml
 name: migration-gate-lab
@@ -253,32 +253,32 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Chú ý cơ chế shell:** `migrate` và `app` ghi đè `entrypoint` của image PostgreSQL để chạy `/bin/sh -ec` như một tiến trình client, **không start PostgreSQL server trong hai service này**. Chỉ `db` chạy database server. Với `command` dạng một phần tử YAML block scalar, cả script được truyền làm **một đối số** cho shell `-c`.
+**Shell mechanics note:** `migrate` and `app` override the PostgreSQL image `entrypoint` to run `/bin/sh -ec` as client processes, **not starting a PostgreSQL server in these two services**. Only `db` runs the database server. With `command` specified as a single YAML block scalar item, the entire script is passed as **one argument** to `sh -c`.
 
-### 3.4. Giải thích những dòng dễ nhầm
+### 3.4. Explaining Easily Confused Lines
 
-| Thành phần | Tác dụng | Giới hạn cần hiểu |
+| Component | Effect | Limitation to Understand |
 |---|---|---|
-| `db.healthcheck` sử dụng `pg_isready -h 127.0.0.1` | Kiểm tra PostgreSQL nhận kết nối TCP **từ trong container db**. | Không kiểm tra schema hoặc quyền của appuser với từng bảng. |
-| `migrate.depends_on.db.condition: service_healthy` | Job chỉ được start sau khi DB healthy lúc tạo stack. | DB có thể mất kết nối sau đó; `psql` vẫn cần xử lý lỗi. |
-| `migrate.entrypoint: ["/bin/sh","-ec"]` | Chạy script, dừng khi lệnh thất bại theo `-e`, không biến job thành server chạy mãi. | Shell `-e` có ngoại lệ; `psql` vẫn phải bật `ON_ERROR_STOP=1`. |
-| `psql -X -v ON_ERROR_STOP=1 -f ...` | Chạy file SQL và trả mã lỗi khi gặp SQL error, không bị file cấu hình `psqlrc` cá nhân ảnh hưởng. | Chỉ bảo đảm exit code phản ánh lệnh `psql`; không thay migration manager. |
-| `restart: "no"` của `migrate` | Job kết thúc rồi giữ trạng thái để Compose kiểm tra; không tự lặp khi lỗi. | Job lỗi cần sửa và chạy lại có chủ đích, không restart vô hạn. |
-| `app.depends_on.migrate.condition: service_completed_successfully` | App chỉ start sau khi job migration kết thúc **thành công**. | Không giám sát mọi thay đổi schema sau khi app đã chạy. |
-| `POSTGRES_PASSWORD_FILE` | Entry point PostgreSQL đọc file secret thay vì password literal trong YAML. | File nguồn trên host vẫn cần bảo vệ; dữ liệu auth ở PGDATA có vòng đời riêng. |
-| `PGPASSWORD="$$(cat ...)"` | Script đọc secret trong container; `$$` giữ dấu đô la cho shell runtime. | `PGPASSWORD` nằm trong environment tiến trình sau export; lab thuận tiện nhưng production nên cân nhắc cơ chế credential hạn chế lộ. |
-| `pg_data:/var/lib/postgresql/data` | Named volume giữ PGDATA qua recreate/down thông thường. | `down --volumes` có thể xóa dữ liệu; không dùng khi chỉ muốn chạy lại migration. |
-| Không có `ports:` trên `db` | Service cùng `data_net` kết nối qua `db:5432`. | Chỉ cần publish host port nếu có nhu cầu thực sự và bảo vệ kết nối. |
+| `db.healthcheck` using `pg_isready -h 127.0.0.1` | Checks PostgreSQL accepts TCP connections **from inside the `db` container**. | Does not verify schemas or `appuser` privileges per table. |
+| `migrate.depends_on.db.condition: service_healthy` | Job starts only after DB is healthy during stack startup. | DB can still drop afterward; `psql` still needs error handling. |
+| `migrate.entrypoint: ["/bin/sh","-ec"]` | Runs script, stops on failing commands per `-e`, avoids turning the job into an endless server. | Shell `-e` has exceptions; `psql` must still enable `ON_ERROR_STOP=1`. |
+| `psql -X -v ON_ERROR_STOP=1 -f ...` | Runs SQL file and returns non-zero on SQL errors without being affected by personal `psqlrc`. | Only ensures exit code reflects `psql`; does not replace a migration manager. |
+| `restart: "no"` on `migrate` | Job exits and stays stopped for Compose inspection; does not auto-loop on failure. | Failed jobs require fixing and deliberate rerunning, not infinite restarts. |
+| `app.depends_on.migrate.condition: service_completed_successfully` | App starts only after migration finishes **successfully**. | Does not monitor schema changes occurring after the app is already running. |
+| `POSTGRES_PASSWORD_FILE` | PostgreSQL entrypoint reads the secret file instead of a plaintext YAML literal. | Host source file still needs protection; auth data in PGDATA has its own lifecycle. |
+| `PGPASSWORD="$$(cat ...)"` | Script reads secret inside container; `$$` keeps `$` for the runtime shell. | `PGPASSWORD` enters the process environment after export; convenient for labs, while production should minimize exposure. |
+| `pg_data:/var/lib/postgresql/data` | Named volume preserves PGDATA across normal recreate/down. | `down --volumes` can delete data; never use it just to rerun migrations. |
+| No `ports:` on `db` | Services on `data_net` connect via `db:5432`. | Publish a host port only if genuinely needed and properly secured. |
 
-**Vì sao có dấu `$$` trong script Compose?** Compose nội suy giá trị chứa dấu `$` trước khi container chạy. Trong `command`, viết `$$(cat /run/secrets/db_password)` để Docker Compose chuyển thành `$(cat /run/secrets/db_password)` cho shell **bên trong container**. Tương tự `$$applied` và `$$!` trở thành `$applied` và `$!` ở runtime. Nếu dùng `$applied` trực tiếp trong YAML, Compose có thể cố nội suy từ môi trường CLI hoặc biến thành chuỗi rỗng.
+**Why `$$` inside Compose scripts?** Compose interpolates values containing `$` before containers launch. Inside `command`, writing `$$(cat /run/secrets/db_password)` makes Docker Compose pass `$(cat /run/secrets/db_password)` to the shell **inside the container**. Likewise `$$applied` and `$$!` become `$applied` and `$!` at runtime. Writing `$applied` directly in YAML causes Compose to try interpolating from the CLI host environment or replace it with an empty string.
 
-File SQL được bind mount **chỉ đọc** từ host. Nếu chứa đường dẫn sai hoặc thiếu `001_create_tasks.sql`, job migration sẽ lỗi; đừng tạo thư mục source ngẫu nhiên để che lỗi path.
+The SQL file is bind-mounted **read-only** from the host. If the path is wrong or `001_create_tasks.sql` is missing, the migration job fails; never let Docker auto-create an empty host directory to mask path errors.
 
-## 4. Khởi chạy và kiểm chứng migration đã hoàn tất
+## 4. Starting the Stack and Verifying Migration Completion
 
-### 4.1. Kiểm tra cấu hình và image trước
+### 4.1. Check Configuration and Images First
 
-Tại thư mục chứa `compose.yaml`, `migrations/001_create_tasks.sql` và `secrets/db_password.txt`:
+In the directory containing `compose.yaml`, `migrations/001_create_tasks.sql`, and `secrets/db_password.txt`:
 
 ```bash
 docker compose version
@@ -287,11 +287,11 @@ docker compose config --services
 docker compose pull
 ```
 
-`config --quiet` kiểm tra Compose model được phân tích; **nó chưa khẳng định** database login được hay SQL đúng. `pull` tải image trước để giảm nhiễu thời gian download khi học thứ tự chạy.
+`config --quiet` checks that the Compose model parses cleanly; **it does not guarantee** database login works or SQL is valid. `pull` pre-downloads images so download time does not skew startup order observation.
 
-**Lưu ý về secret:** `docker compose config` không nên được in nguyên văn lên log công khai khi project có biến/đường dẫn nhạy cảm. Trong lab, tên file secret có thể hiện ra dù nội dung không được đưa nguyên văn vào YAML.
+**Secret note:** `docker compose config` should not be dumped verbatim into public logs when projects hold sensitive variables/paths. In this lab, the secret filename may appear even though its contents are not embedded directly in YAML.
 
-### 4.2. Dựng stack
+### 4.2. Bring Up the Stack
 
 ```bash
 docker compose up -d
@@ -299,16 +299,16 @@ docker compose ps --all
 docker compose logs --timestamps --tail=100 db migrate app
 ```
 
-Kết quả mong đợi khi chạy thành công:
+Expected outcome on a successful run:
 
-- `db` ở trạng thái `running` và health `healthy`.
-- `migrate` là container **đã kết thúc thành công**, exit code 0; **nó không cần running**.
-- `app` ở trạng thái `running` sau migration; log app chứa `APP_SCHEMA_VERIFIED task_count=0` nếu bảng đang trống.
-- Log migration có `MIGRATE_BEGIN`, output SQL và `MIGRATE_SUCCESS`.
+- `db` is `running` with health `healthy`.
+- `migrate` is a container that **completed successfully** with exit code 0; **it does not stay running**.
+- `app` is `running` after migration; `app` logs show `APP_SCHEMA_VERIFIED task_count=0` when the table is empty.
+- `migrate` logs contain `MIGRATE_BEGIN`, SQL output, and `MIGRATE_SUCCESS`.
 
-Thời điểm log chính xác phụ thuộc tốc độ khởi tạo PostgreSQL và máy chạy. **Không nên yêu cầu app luôn có log sau đúng một số giây cố định**. Hãy đối chiếu timestamp và các trạng thái.
+Exact log timestamps depend on PostgreSQL initialization speed and machine performance. **Do not assert that `app` always logs within a fixed number of seconds.** Compare timestamps and statuses instead.
 
-Nếu muốn lọc rõ:
+To inspect individually:
 
 ```bash
 docker compose logs migrate
@@ -316,11 +316,11 @@ docker compose logs app
 docker compose ps --all
 ```
 
-Đừng nhầm container `migrate` ở trạng thái **exited (0)** với lỗi. Đây chính là một job hữu hạn được thiết kế để hoàn tất.
+Do not mistake `migrate` in **`exited (0)`** state for a crash. This is a finite job designed to finish.
 
-### 4.3. Kiểm tra schema và version thực sự trong DB
+### 4.3. Verify Actual Schema and Version in the DB
 
-Sau khi DB healthy, dùng `psql` từ **container app** (đã có biến kết nối `PGHOST`/`PGUSER`/`PGDATABASE`) để kiểm tra thêm:
+Once the DB is healthy, run `psql` from the **`app` container** (which already has `PGHOST`/`PGUSER`/`PGDATABASE` set) for further verification:
 
 ```bash
 docker compose exec app sh -ec \
@@ -330,18 +330,18 @@ docker compose exec app sh -ec \
   'export PGPASSWORD="$(cat /run/secrets/db_password)"; psql -X -v ON_ERROR_STOP=1 -c "SELECT version, applied_at FROM public.schema_migrations;"'
 ```
 
-Lệnh trên chỉ nên chạy trong lab không có dữ liệu nhạy cảm; nếu output có thông tin riêng tư, không dán vào log/issue công khai. Kết quả dự kiến có bảng `schema_migrations`, `tasks` và version `001_create_tasks`.
+Run these only in a lab with no sensitive data; if output contains private details, do not paste into public logs/issues. Expected output lists `schema_migrations`, `tasks`, and version `001_create_tasks`.
 
-Có thể ghi một bản ghi thử bằng kết nối từ `app`:
+You can insert a test record via the connection from `app`:
 
 ```bash
 docker compose exec app sh -ec \
   'export PGPASSWORD="$(cat /run/secrets/db_password)"; psql -X -v ON_ERROR_STOP=1 -c "INSERT INTO public.tasks(title) VALUES ('\''learn-compose'\'');"'
 ```
 
-Nếu shell/terminal không hỗ trợ kiểu quoting Bash trên, hãy chạy `docker compose exec app sh` tương tác và tự nhập lệnh `psql` với giá trị SQL phù hợp. Trong production, mọi chuỗi đầu vào động của ứng dụng phải dùng **parameterized query**, không nối thẳng dữ liệu người dùng vào SQL.
+If your shell/terminal does not support the Bash quoting above, open an interactive shell via `docker compose exec app sh` and enter the `psql` command with the appropriate SQL value. In production, all dynamic user input in applications must use **parameterized queries**, never string concatenation into SQL.
 
-### 4.4. Giải thích thứ tự theo timestamp
+### 4.4. Explaining Order by Timestamp
 
 ```mermaid
 sequenceDiagram
@@ -352,33 +352,33 @@ sequenceDiagram
     C->>D: Start db
     D-->>C: Healthcheck healthy
     C->>M: Start migrate
-    M->>D: Chạy SQL transaction
-    D-->>M: SQL thành công
+    M->>D: Execute SQL transaction
+    D-->>M: SQL succeeds
     M-->>C: Exit code 0
     C->>A: Start app
-    A->>D: SELECT schema_migrations và tasks
-    D-->>A: Trả kết quả
-    A-->>C: APP_SCHEMA_VERIFIED (app tiếp tục chạy)
+    A->>D: SELECT schema_migrations and tasks
+    D-->>A: Return results
+    A-->>C: APP_SCHEMA_VERIFIED (app keeps running)
 ```
 
-Mục tiêu không phải “migration chạy càng nhanh càng tốt”, mà là có **rào chắn đáng tin cậy** trước khi ứng dụng dùng một schema mới.
+The goal is not "migrations run as fast as possible," but establishing a **reliable gate** before applications touch a new schema.
 
-## 5. Khi migration lỗi: phải chặn app và giữ bằng chứng
+## 5. When Migration Fails: Block the App and Preserve Evidence
 
-Một migration không thành công có thể do SQL sai, sai credential, schema cũ khác dự kiến, thiếu quyền, mất kết nối database hoặc volume/disk hết dung lượng. **Không được biến lỗi đó thành exit code 0** chỉ để Compose cho app start.
+A migration can fail due to invalid SQL, bad credentials, an unexpected existing schema, missing privileges, DB disconnection, or a full disk/volume. **Never turn that failure into exit code 0** just so Compose starts the app.
 
-### 5.1. Thử gây lỗi có kiểm soát
+### 5.1. Induce a Controlled Failure
 
-Trong **môi trường lab riêng, không có dữ liệu cần giữ**, sửa `migrations/001_create_tasks.sql` bằng cách thêm một câu SQL chắc chắn lỗi **ngay trước dòng `COMMIT;`**:
+In an **isolated lab environment with no data to preserve**, edit `migrations/001_create_tasks.sql` by adding an intentionally failing SQL statement **right before `COMMIT;`**:
 
 ```sql
 SELECT 1 / 0;
 COMMIT;
 ```
 
-Giữ nguyên `BEGIN;` và các câu khác phía trên. Đây là đoạn **thay đổi cuối file để gây lỗi**, không phải toàn bộ migration SQL hợp lệ. Vì câu `SELECT 1 / 0` gây lỗi trong transaction, `psql -v ON_ERROR_STOP=1` phải dừng với mã lỗi thay vì in `MIGRATE_SUCCESS`.
+Keep `BEGIN;` and the statements above unchanged. This snippet is the **end-of-file edit to trigger failure**, not a standalone valid migration file. Because `SELECT 1 / 0` errors inside the transaction, `psql -v ON_ERROR_STOP=1` must abort with an error code rather than printing `MIGRATE_SUCCESS`.
 
-Để quan sát từ một vòng đời tạo container sạch, dừng và xóa **container/network**, nhưng giữ dữ liệu volume:
+To observe from a clean container lifecycle, stop and remove **containers/networks** while keeping the data volume:
 
 ```bash
 docker compose down
@@ -387,20 +387,20 @@ docker compose ps --all
 docker compose logs --tail=100 migrate app
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- `db` được khởi động và healthy.
-- `migrate` lỗi và exit **khác 0**.
-- Service `app` trong lần khởi chạy mới **không được vượt qua** điều kiện `service_completed_successfully`.
-- `docker compose up -d` có thể trả mã lỗi hoặc thông báo dependency failure tùy CLI; luôn kiểm tra trạng thái/log thực tế.
+- `db` starts and becomes healthy.
+- `migrate` errors and exits **non-zero**.
+- Service `app` in this new startup **cannot pass** `service_completed_successfully`.
+- `docker compose up -d` may exit non-zero or report dependency failure depending on CLI version; always inspect actual statuses/logs.
 
-Nếu database volume đã có bảng từ một lần migration thành công trước đó, **không được kết luận câu lệnh tạo bảng đã “rollback sạch cả database”**: transaction lỗi lần hiện tại chỉ rollback những thay đổi chưa commit của lần này, không xóa cấu trúc đã commit trước đó.
+If the database volume already held tables from an earlier successful migration, **do not assume table creation "rolled back the entire database"**: the failed transaction only rolled back uncommitted statements from the current run, leaving previously committed structures intact.
 
-**Tuyệt đối không đưa câu SQL gây lỗi này vào môi trường có dữ liệu thật.** Chỉ thử trong project lab cô lập và kiểm tra đúng Docker context/project.
+**Never introduce this failing SQL into an environment with real data.** Test only inside an isolated lab project after confirming the active Docker context and project.
 
-### 5.2. Sửa migration rồi chạy lại
+### 5.2. Fix the Migration and Re-Run
 
-Xóa dòng `SELECT 1 / 0;`, kiểm tra file trở về phiên bản hợp lệ. Dùng một vòng đời sạch của các container:
+Delete the `SELECT 1 / 0;` line and verify the file matches its valid form. Run a clean container lifecycle:
 
 ```bash
 docker compose down
@@ -410,22 +410,22 @@ docker compose logs --tail=100 migrate app
 docker compose ps --all
 ```
 
-Lần chạy mới, job migration có thể kết thúc mã 0 và app được start.
+On this new run, the migration job can exit 0 and `app` starts.
 
-Vì SQL được **bind mount**, việc sửa nội dung file SQL trên host không nhất thiết được Compose xem là **thay đổi cấu hình container**; một container migration đã kết thúc ở lần trước **không tự chạy lại chỉ vì bạn sửa file**. Cần chủ động chạy lại job đúng cách. Trong lab, `down` rồi `up` là cách dễ quan sát; trong production, phải có orchestration migration rõ ràng và không tùy tiện tháo database.
+Because the SQL is **bind-mounted**, modifying host file contents is not necessarily treated by Compose as a **container configuration change**; an already-exited migration container **does not automatically rerun simply because you edited the file**. You must trigger the job explicitly in a controlled way. In the lab, `down` then `up` is easy to observe; in production, use explicit migration orchestration without casually tearing down databases.
 
-### 5.3. Vì sao không viết `|| true`?
+### 5.3. Why Never Write `|| true`?
 
-Đây là **phản ví dụ không nên dùng**:
+This is an **anti-pattern not to use**:
 
 ```sh
 psql -f /migrations/001_create_tasks.sql || true
 echo "migration done"
 ```
 
-Dù `psql` lỗi, `true` làm shell tiếp tục và có thể khiến job thoát mã 0. Compose sẽ hiểu migration **thành công** dù schema chưa đúng.
+Even when `psql` fails, `true` lets the shell continue and exit with code 0. Compose will think the migration **succeeded** even though the schema is broken.
 
-Cách phù hợp hơn:
+A safer pattern:
 
 ```sh
 set -e
@@ -433,39 +433,39 @@ psql -X -v ON_ERROR_STOP=1 -f /migrations/001_create_tasks.sql
 echo "MIGRATE_SUCCESS"
 ```
 
-Khi thao tác cần xử lý lỗi để retry, phải giữ **kết quả cuối cùng phản ánh đúng thành công/thất bại**, giới hạn số lần retry và log nguyên nhân mà không lộ secret. Không chuyển mọi lỗi DDL thành “bỏ qua” một cách vô điều kiện.
+When handling errors for retries, ensure the **final outcome accurately reflects success/failure**, cap retries, and log the cause without leaking secrets. Never unconditionally turn DDL errors into "ignored."
 
-## 6. Tại sao initdb.d không thay thế migration lặp lại?
+## 6. Why `initdb.d` Cannot Replace Repeatable Migrations
 
-Image PostgreSQL chính thức hỗ trợ chạy các script khởi tạo trong đường dẫn `/docker-entrypoint-initdb.d` khi **data directory còn mới/chưa có cluster DB**. Điều này hữu ích để chuẩn bị dữ liệu ban đầu trên một volume trống, nhưng không phải cơ chế migration đáng tin cậy cho các lần cập nhật sau.
+The official PostgreSQL image runs initialization scripts in `/docker-entrypoint-initdb.d` when the **data directory is fresh / lacks a DB cluster**. This is great for preparing initial state on an empty volume, but it is not a reliable migration mechanism for later updates.
 
-| Trường hợp | Script `/docker-entrypoint-initdb.d` | Migration job độc lập |
+| Scenario | `/docker-entrypoint-initdb.d` Scripts | Standalone Migration Job |
 |---|---|---|
-| PGDATA mới, DB chưa init | Có thể được chạy trong giai đoạn init của entrypoint. | Có thể chạy sau khi DB healthy nếu được điều phối. |
-| PGDATA đã có dữ liệu từ lần trước | Thông thường **không chạy lại** init scripts. | Có thể chạy theo pipeline/chính sách migration, theo dõi version đã áp dụng. |
-| Cần đưa schema từ version N lên N+1 | Không phù hợp nếu trông chờ init scripts tự chạy lại trên volume cũ. | Dùng migration được version hóa, kiểm tra lỗi và rollback/recovery. |
-| Cần dữ liệu bền vững qua `down`/`up` | Dựa vào named volume và DB engine. | Cũng dựa vào volume; job không sở hữu dữ liệu DB. |
-| Chạy nhiều bản ứng dụng cùng lúc | Không xử lý chiến lược tương thích schema. | Vẫn cần kế hoạch backward-compatible, serialization và coordination. |
+| Fresh PGDATA, uninitialized DB | Executed during entrypoint init phase. | Can run after DB is healthy if orchestrated. |
+| PGDATA already has data from earlier runs | Normally **does not re-run** init scripts. | Can run per pipeline/migration policy, tracking applied versions. |
+| Upgrading schema from version N to N+1 | Unsuitable if expecting init scripts to replay on old volume. | Uses versioned migrations, error checks, and rollback/recovery. |
+| Persisting data across `down`/`up` | Relies on named volume and DB engine. | Also relies on volume; job does not own DB files. |
+| Running multiple app versions concurrently | Does not handle schema compatibility strategy. | Still requires backward compatibility, serialization, and coordination. |
 
-Đồng thời, thay `POSTGRES_DB`, `POSTGRES_USER` hoặc `POSTGRES_PASSWORD_FILE` trong Compose **không tự sửa cluster DB đã tồn tại**. Các biến khởi tạo PostgreSQL này chủ yếu có tác dụng khi tạo cluster lần đầu; người vận hành phải quản lý user, database, password rotation hoặc schema thay đổi trên dữ liệu hiện hữu bằng thao tác phù hợp.
+Furthermore, changing `POSTGRES_DB`, `POSTGRES_USER`, or `POSTGRES_PASSWORD_FILE` in Compose **does not automatically modify an existing DB cluster**. These PostgreSQL init variables apply primarily when creating the cluster the first time; operators must manage existing users, databases, password rotation, or schema changes via proper operations.
 
-**Không xóa volume để “ép initdb.d chạy lại” trên môi trường có dữ liệu cần giữ.** `docker compose down --volumes` có thể phá hủy PGDATA của lab/project; trong production, đây là sự cố mất dữ liệu nghiêm trọng nếu không có backup/restore đúng.
+**Never delete volumes to "force `initdb.d` to re-run" in environments with data worth keeping.** `docker compose down --volumes` can destroy the lab/project's PGDATA; in production, that causes severe data loss without verified backup/restore.
 
-## 7. Rerun, idempotency và version: phần khó của migration thực tế
+## 7. Reruns, Idempotency, and Versioning: The Hard Part of Real Migrations
 
-Một migration được triển khai tốt thường cần:
+A well-engineered migration workflow typically requires:
 
-- **Theo dõi phiên bản đã áp dụng** để không thực thi lại những bước không an toàn.
-- **Phát hiện migration cũ bị sửa** qua checksum hoặc cơ chế lịch sử của migration tool.
-- **Đảm bảo thứ tự**: version N phải hoàn tất trước khi áp dụng version N+1.
-- **Kiểm soát transaction** ở nơi DB hỗ trợ và có kế hoạch recovery với thay đổi không giao dịch được.
-- **Giữ lỗi thật**: khi migrate fail, không phát tín hiệu “completed successfully”.
-- **Giới hạn đồng thời**: tránh hai runner cùng nâng schema bằng lock/leader orchestration hoặc công cụ migration có khóa an toàn.
-- **Tương thích app phiên bản cũ và mới**: dùng mô hình expand–migrate–contract khi triển khai rolling update.
+- **Tracking applied versions** so unsafe steps are not executed twice.
+- **Detecting modified historical migrations** via checksums or migration-tool history checks.
+- **Enforcing ordering:** version N must finish before version N+1 is applied.
+- **Transaction control** where the DB supports it, plus recovery plans for non-transactional changes.
+- **Preserving true errors:** when migration fails, never emit "completed successfully."
+- **Concurrency control:** prevent two runners from upgrading the schema simultaneously using locks, leader orchestration, or lock-safe migration tools.
+- **Compatibility between old and new app versions:** follow the expand–migrate–contract pattern during rolling updates.
 
-### IF NOT EXISTS chưa đủ cho production
+### `IF NOT EXISTS` Is Not Enough for Production
 
-Ví dụ lab:
+Lab example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS public.tasks (
@@ -474,62 +474,62 @@ CREATE TABLE IF NOT EXISTS public.tasks (
 );
 ```
 
-Nếu bảng `tasks` đã tồn tại nhưng có cấu trúc khác kỳ vọng, PostgreSQL có thể chỉ bỏ qua lệnh tạo bảng; **không xác nhận** các cột/kiểu/constraint khớp. Bởi vậy, đừng dùng `IF NOT EXISTS` thay thế framework migration phiên bản hóa như Flyway, Liquibase, Alembic hoặc công cụ phù hợp hệ sinh thái dự án.
+If `tasks` already exists with a different structure than expected, PostgreSQL simply skips table creation; **it does not verify** that columns, types, or constraints match. Therefore, never use `IF NOT EXISTS` as a substitute for a versioned migration framework such as Flyway, Liquibase, Alembic, or your ecosystem's standard tool.
 
-### Chạy job một lần theo deployment không đồng nghĩa Compose luôn chạy lại
+### A One-Off Job per Deployment Does Not Mean Compose Always Re-Runs It
 
-`depends_on: condition: service_completed_successfully` mô tả **điều kiện start** trong một lần Compose điều phối. Nó **không định nghĩa hệ thống migration lịch trình theo release**. Trong một số trạng thái, container `migrate` đã **exited (0)** có thể được Compose tái sử dụng khi chạy `up` lại, hoặc được recreate tùy thay đổi cấu hình/lệnh/version; không nên xem `up -d` là cơ chế bảo đảm chạy một migration mới cho mọi deploy.
+`depends_on: condition: service_completed_successfully` describes a **startup condition** within a Compose orchestration pass. It **does not define a per-release scheduled migration system**. In some states, an already **`exited (0)`** `migrate` container may be reused by Compose on subsequent `up` calls, or recreated depending on config/command/version changes; do not treat `up -d` as a guarantee that a new migration runs on every deploy.
 
-Một quy trình deployment thật có thể tách stage:
+A real deployment workflow can split stages:
 
-1. Đưa image/code migration của release mới tới môi trường.
-2. Chạy **migration runner** có kiểm soát, đợi exit code 0 và ghi audit/version.
-3. Nếu migration fail, **không** tiếp tục đưa application release phụ thuộc schema mới.
-4. Nếu thành công, triển khai/cập nhật ứng dụng theo kế hoạch tương thích.
-5. Theo dõi metrics, log và rollback ứng dụng/DB theo chiến lược đã thử.
+1. Deliver the new release's migration image/code to the environment.
+2. Execute a controlled **migration runner**, wait for exit code 0, and record audit/version state.
+3. If migration fails, **do not** proceed with rolling out the app release expecting the new schema.
+4. If successful, deploy/update the application according to the compatibility plan.
+5. Monitor metrics, logs, and execute app/DB rollback per the tested strategy.
 
-Có thể dùng `docker compose run --rm migrate` để chạy một lần job migration trong môi trường thích hợp, nhưng hãy chú ý nó có thể khởi động dependencies; nếu sau đó bạn lại dùng `up app` với chính dependency graph chứa `migrate`, Compose có thể cần xét/chạy job một lần nữa theo trạng thái container hiện tại. **Không ghép hai bước một cách máy móc**; hãy thiết kế stage, file Compose/override, version table và khóa migration sao cho việc chạy lại an toàn và được kiểm chứng.
+`docker compose run --rm migrate` can execute a one-off migration job in appropriate environments, but keep in mind it may start dependencies; if you subsequently run `up app` against a dependency graph containing `migrate`, Compose may inspect or rerun `migrate` depending on current container state. **Do not chain the two steps mechanically**; design stages, Compose/override files, version tables, and migration locks so reruns are safe and verified.
 
-## 8. Chú ý về credential, network, storage và healthcheck
+## 8. Notes on Credentials, Networking, Storage, and Healthchecks
 
-### 8.1. Secret đúng vai trò, không in password
+### 8.1. Role-Appropriate Secrets, Never Print Passwords
 
-Lab dùng một file secret `./secrets/db_password.txt` cho cả ba service:
+The lab uses one secret file `./secrets/db_password.txt` across all three services:
 
-- `db` đọc qua `POSTGRES_PASSWORD_FILE` của image PostgreSQL.
-- `migrate` và `app` đọc file secret từ `/run/secrets/db_password` rồi export `PGPASSWORD` cho client `psql`.
-- Secret **không nằm nguyên văn** trong `compose.yaml` hoặc trong lệnh SQL.
+- `db` reads it via the PostgreSQL image's `POSTGRES_PASSWORD_FILE`.
+- `migrate` and `app` read `/run/secrets/db_password` and export `PGPASSWORD` for `psql`.
+- The secret **never appears literally** in `compose.yaml` or SQL statements.
 
-Đây là phương án minh họa local Compose. Khi vận hành thật, cần phân quyền database riêng giữa **migration role** (được phép DDL) và **application role** (quyền DML tối thiểu), hạn chế quyền root trong container, xem xét `.pgpass` với quyền `0600` hoặc secret store/runtime credential phù hợp. Việc export `PGPASSWORD` vẫn làm password có thể tồn tại trong environment của tiến trình; không coi nó là mô hình bảo mật tuyệt đối.
+This illustrates local Compose usage. In real operations, separate DB privileges between a **migration role** (allowed DDL) and an **application role** (minimal DML privileges), avoid root inside containers, and consider `.pgpass` with `0600` permissions or a suitable secret store/runtime credential mechanism. Exporting `PGPASSWORD` still exposes the password in the process environment; do not treat it as an airtight security model.
 
-**Tuyệt đối không thêm `set -x` vào shell chứa secret**, vì nó có thể ghi lại câu lệnh và giá trị ra log. Không print `PGPASSWORD`, không commit secret file, không chia sẻ nguyên output chứa credential và không dùng mật khẩu lab ở nơi khác.
+**Never add `set -x` to shells handling secrets**, as it can print commands and values to logs. Never print `PGPASSWORD`, never commit secret files, never share unredacted credential output, and never reuse lab passwords elsewhere.
 
-### 8.2. Network và port
+### 8.2. Network and Ports
 
-Ba container dùng `data_net` nên client kết nối PostgreSQL bằng `db:5432`:
+All three containers share `data_net`, so clients reach PostgreSQL at `db:5432`:
 
 ```text
 migrate → db:5432
 app     → db:5432
 ```
 
-Tên `db` được Docker DNS phân giải trên network Compose. `localhost` trong container `app` là chính container app, không phải database. Không cần `ports: "5432:5432"` chỉ để migrate/app kết nối DB; publish database ra host có thể tăng bề mặt tấn công.
+The name `db` is resolved by Docker DNS on the Compose network. `localhost` inside `app` is the `app` container itself, not the database. You do not need `ports: "5432:5432"` just for `migrate`/`app` to connect to the DB; publishing the database to the host increases attack surface.
 
-### 8.3. Named volume là dữ liệu của DB, không phải job migration
+### 8.3. The Named Volume Belongs to the DB, Not the Migration Job
 
-`pg_data:/var/lib/postgresql/data` gắn vào **db**. Container `migrate` không cần mount PGDATA và **không nên sửa trực tiếp file PostgreSQL trên volume**. Mọi thay đổi schema phải qua giao thức SQL/client và transaction phù hợp. Điều này tránh làm hỏng dữ liệu khi database server đang chạy.
+`pg_data:/var/lib/postgresql/data` attaches to **`db`**. The `migrate` container does not need PGDATA mounted and **should never directly modify PostgreSQL files on the volume**. All schema changes must go through the SQL/client protocol and proper transactions, avoiding corrupting data while the database server is running.
 
-`docker compose down` mặc định giữ named volume. Nếu muốn kiểm tra migration trên **database hoàn toàn mới**, có thể dùng **project name riêng cho lab** hoặc chủ động tạo một môi trường DB mới; không xóa volume của project cũ theo thói quen.
+`docker compose down` preserves named volumes by default. If you need to test migrations against a **completely fresh database**, use a **separate lab project name** or intentionally spin up a new DB environment rather than habitually deleting an existing project's volume.
 
-### 8.4. DB healthy khác migration success, app running khác app ready
+### 8.4. DB Healthy ≠ Migration Success, App Running ≠ App Ready
 
-`pg_isready` trả kết quả tốt nhưng role có thể thiếu quyền DDL, file SQL có lỗi hoặc phiên bản schema đã sai. Ngược lại, migration exit 0 chỉ chứng minh **job đó** kết thúc theo tiêu chí của nó; một ứng dụng web còn có thể fail vì secret khác, cache chưa ready hoặc port không mở.
+`pg_isready` can succeed even when the role lacks DDL privileges, the SQL file has errors, or the schema version is wrong. Conversely, migration exiting 0 only proves **that job** passed its own criteria; a web app can still fail due to another secret, an unready cache, or an unbound port.
 
-Đối với app thật, nên bổ sung **healthcheck/readiness endpoint** phản ánh ứng dụng đã khởi tạo đủ điều kiện. Một CI pipeline có thể dùng `docker compose up --wait` nếu CLI hỗ trợ, nhưng **không** nhầm nó với `service_completed_successfully` và phải kiểm tra cách CLI xử lý one-shot job đã exited trong stack. Test nghiệp vụ vẫn cần chạy riêng sau bước khởi tạo.
+For real applications, add an **application healthcheck/readiness endpoint** confirming the app itself initialized properly. A CI pipeline can use `docker compose up --wait` if supported by the CLI, **but do not confuse it with `service_completed_successfully`** and verify how your CLI handles exited one-off jobs in the stack. Business-logic tests still need to run separately afterward.
 
-## 9. Chẩn đoán khi app không được khởi động
+## 9. Diagnosing Why the App Did Not Start
 
-Bắt đầu từ cấu hình, trạng thái, log:
+Start with configuration, status, and logs:
 
 ```bash
 docker compose version
@@ -541,33 +541,33 @@ docker compose logs --timestamps --tail=100 migrate
 docker compose logs --timestamps --tail=100 app
 ```
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely Cause | Action |
 |---|---|---|
-| `db` chạy nhưng health `starting`/`unhealthy` | DB đang init, PGDATA lỗi, credentials/volume permission sai hoặc healthcheck chưa đúng. | Xem `logs db`, `pg_isready` và thời gian khởi tạo. |
-| `migrate` chưa start | `db` chưa healthy hoặc dependency graph sai. | Kiểm tra `depends_on`, healthcheck và network. |
-| `migrate` exit khác 0, không có `MIGRATE_SUCCESS` | SQL error, sai quyền, thiếu file SQL, password sai hoặc mất TCP connection. | Đọc log, kiểm tra `ON_ERROR_STOP=1`, source mount và role. |
-| `migrate` exited (0) | **Đây là trạng thái kỳ vọng** của one-shot migration. | Kiểm tra log/SQL version rồi xem app đã được start chưa. |
-| `app` không chạy sau migration fail | `service_completed_successfully` chưa thỏa; Compose chặn dependent. | Sửa migration; đừng bỏ điều kiện hay che lỗi bằng `|| true`. |
-| `app` chạy rồi exit lỗi | App không truy vấn được schema, sai secret hoặc database mất kết nối sau migration. | Xem `logs app`, kiểm tra SQL và retry runtime. |
-| `psql` báo `relation does not exist` | File SQL chưa chạy, chạy sai database/schema hoặc migration version không đúng. | Xác minh `PGDATABASE`/`search_path`, bảng version và migration log. |
-| `permission denied` khi đọc secret | Quyền tệp nguồn, Docker Desktop/remote Engine hoặc user container không đọc được mount. | Kiểm tra file-backed secret/Engine thực tế, giới hạn quyền đúng. |
-| `pg_data` có dữ liệu cũ dù sửa POSTGRES_DB | Biến init của Postgres không tự áp dụng lại trên cluster đã tồn tại. | Quản lý user/DB hiện hữu bằng SQL/migration, không xóa volume để ép init. |
-| Sau khi sửa SQL, `up` không tự chạy job lại | Job exited và cấu hình container không đổi; file bind thay đổi không tự là lệnh rerun. | Chủ động tổ chức lại stage migration/recreate job sau khi đánh giá tác động. |
-| Hai job CI migration cùng một DB | Race condition, lock hoặc schema conflict. | Dùng migration tool có lock và chỉ định runner/đường phối hợp triển khai. |
+| `db` running yet health `starting`/`unhealthy` | DB still initializing, PGDATA error, wrong credentials/volume permissions, or broken healthcheck. | Inspect `logs db`, `pg_isready`, and init duration. |
+| `migrate` never started | `db` not healthy yet or broken dependency graph. | Check `depends_on`, healthcheck, and network. |
+| `migrate` exited non-zero without `MIGRATE_SUCCESS` | SQL error, wrong privileges, missing SQL file, wrong password, or lost TCP connection. | Read logs, check `ON_ERROR_STOP=1`, source mount, and role. |
+| `migrate` `exited (0)` | **Expected state** for a one-off migration. | Check logs/SQL version, then verify whether `app` started. |
+| `app` stays stopped after migration fails | `service_completed_successfully` unmet; Compose blocks dependent. | Fix migration; never remove the gate or mask with `|| true`. |
+| `app` starts then exits with error | App cannot query schema, wrong secret, or DB disconnected post-migration. | Read `logs app`, inspect SQL and runtime retry logic. |
+| `psql` reports `relation does not exist` | SQL file did not run, ran on wrong database/schema, or wrong migration version. | Verify `PGDATABASE`/`search_path`, version table, and migration logs. |
+| `permission denied` reading secret | Host file permissions, Docker Desktop/remote Engine sharing, or container user cannot read mount. | Check file-backed secret/Engine configuration and restrict permissions properly. |
+| `pg_data` keeps old data despite editing `POSTGRES_DB` | Postgres init variables do not re-apply to existing clusters. | Manage existing users/DBs via SQL/migrations; never delete volumes to force init. |
+| After editing SQL, `up` does not re-run job | Job already exited and container config didn't change; bind-mounted file edit alone does not force rerun. | Explicitly structure migration stage/job recreation after assessing impact. |
+| Two CI migration jobs hit same DB | Race condition, lock timeout, or schema conflict. | Use lock-aware migration tools and serialize per runner/deployment path. |
 
-### Tách lỗi kết nối, SQL và thứ tự start
+### Separating Connection, SQL, and Startup-Order Errors
 
-- **Connection refused/timeout:** Có thể là DB chưa nhận TCP, mạng sai, Docker context remote hoặc firewall/route.
-- **Authentication failed:** Secret/role/credential sai, không phải lỗi DNS.
-- **Permission denied for schema:** Role migration không có quyền DDL; không nên nâng quyền app runtime để né lỗi.
-- **Relation does not exist:** Schema chưa được tạo, chạy migration sai DB/schema hoặc version không tương thích.
-- **Job exited 0 nhưng app sai:** Migration tool có thể trả thành công giả, thiếu assertion/checksum hoặc app kỳ vọng phiên bản khác; phải kiểm tra sâu hơn.
+- **Connection refused/timeout:** DB not accepting TCP yet, wrong network, remote Docker context, or firewall/routing issue.
+- **Authentication failed:** Wrong secret/role/credentials, not a DNS error.
+- **Permission denied for schema:** Migration role lacks DDL privileges; do not escalate runtime app privileges to work around this.
+- **Relation does not exist:** Schema not created, migration ran on wrong DB/schema, or incompatible version.
+- **Job exited 0 yet app fails:** Migration tool may have returned false success, lacked assertions/checksums, or app expects a different version; investigate further.
 
-**Đừng sửa sai bằng cách xóa volume hoặc bỏ `depends_on`**. Rào chắn migration đang giúp lộ lỗi sớm; xử lý nguyên nhân thật trước khi khởi chạy ứng dụng với schema không rõ trạng thái.
+**Never "fix" mistakes by deleting volumes or removing `depends_on`.** The migration gate is surfacing bugs early; resolve the root cause before letting the app run against an unknown schema state.
 
-## 10. CI và triển khai: an toàn hơn một lệnh up may rủi
+## 10. CI and Deployment: Safer Than a Lucky `up`
 
-Một pipeline kiểm thử tích hợp có thể dùng Compose để tái tạo một DB riêng theo job:
+An integration-test pipeline can use Compose to spin up an isolated DB per job:
 
 ```bash
 docker compose -p ci-migration-example config --quiet
@@ -576,94 +576,94 @@ docker compose -p ci-migration-example ps --all
 docker compose -p ci-migration-example logs --tail=100 migrate app
 ```
 
-**Đây là các bước minh họa**, chưa bao gồm assertion mã thoát của runner, chờ readiness có thời hạn, bước chạy bộ integration test và xử lý cleanup khi thất bại. CI thực tế cần:
+**These are illustrative steps**, omitting runner exit-code assertions, bounded readiness waits, integration test execution, and failure cleanup. Real CI needs:
 
-1. **Project name duy nhất cho mỗi job**, dùng nhất quán cho `config`, `up`, `logs`, kiểm thử và `down`.
-2. **Secrets test tách biệt**, không dùng credential production hoặc ghi secret vào log.
-3. **Healthcheck có ý nghĩa**, chờ migration kết thúc thành công trước khi app start.
-4. **Timeout/hủy bỏ khi kẹt**, tránh pipeline chờ job migration vô thời hạn.
-5. **Khẳng định kết quả thực tế:** log/app readiness, câu SQL về phiên bản schema và kiểm thử nghiệp vụ; đừng chỉ xem `up -d` trả quyền điều khiển.
-6. **Thu thập log khi thất bại** mà không tiết lộ dữ liệu nhạy cảm.
-7. **Cleanup luôn chạy** qua `finally` hoặc `after_script` ngay cả khi migration/test lỗi.
-8. **Cân nhắc giữ dữ liệu debug ngắn hạn**, nhưng xóa project/volume thử nghiệm theo chính sách và không đụng project khác.
+1. **A unique project name per job**, used consistently across `config`, `up`, `logs`, tests, and `down`.
+2. **Separate test secrets**, never using production credentials or logging secrets.
+3. **Meaningful healthchecks**, waiting for migration success before app startup.
+4. **Timeouts/cancellation on hangs**, avoiding pipelines waiting indefinitely on migration jobs.
+5. **Verifying real outcomes:** app logs/readiness, schema-version SQL checks, and functional tests; never assume `up -d` returning control means everything passed.
+6. **Collecting logs on failure** without exposing sensitive data.
+7. **Always-run cleanup** via `finally` or `after_script` even when migrations/tests fail.
+8. **Optional short-term debug retention**, removing test projects/volumes per policy without touching other projects.
 
-Ví dụ dọn project CI riêng:
+Example cleaning up an isolated CI project:
 
 ```bash
 docker compose -p ci-migration-example down
 ```
 
-Lệnh trên **giữ named volume theo mặc định**. Trong CI hoàn toàn cô lập, bạn có thể có chính sách chủ động dọn volumes test sau khi đã lưu artefact cần thiết, nhưng **không áp dụng `down --volumes` một cách mù quáng** trên môi trường có dữ liệu quan trọng.
+This **retains named volumes by default**. In completely isolated CI, you may implement an explicit policy to prune test volumes after archiving needed artifacts, **never running `down --volumes` blindly** where important data could reside.
 
-### Production: chia giai đoạn và giữ tương thích
+### Production: Phased Rollouts and Maintaining Compatibility
 
-Với database có dữ liệu thật, migration thường cần được tách khỏi vòng đời tự khởi động của từng replica ứng dụng. Đặc biệt tránh tình huống nhiều API replica cùng chạy DDL trong entrypoint của mình.
+For databases with real data, migrations generally need to be decoupled from individual application replica startup. Specifically avoid letting multiple API replicas execute DDL inside their entrypoints.
 
-Một quy trình có thể là:
+A sound workflow can look like:
 
 ```text
-Backup/kiểm tra recovery
+Backup / verify recovery
         ↓
-Kiểm tra compatibility giữa app cũ và schema mới
+Verify compatibility between old app and new schema
         ↓
-Chỉ một migration runner được điều phối
+Single coordinated migration runner
         ↓
-Kiểm tra exit code, version/checksum và schema
+Verify exit code, version/checksum, and schema
         ↓
-Cập nhật application version
+Update application version
         ↓
-Readiness/integration smoke test và giám sát
+Readiness/integration smoke tests and monitoring
 ```
 
-Đối với thay đổi phá tương thích (xóa cột, đổi kiểu), nên lập kế hoạch **expand–migrate–contract** và rollback/roll-forward khả thi. **Rollback ứng dụng không tự động rollback schema/data**; với migration phá dữ liệu cần backup và quy trình khôi phục đã kiểm chứng. Không coi một `COMMIT` SQL đơn giản là đủ cho mọi database migration production.
+For breaking changes (dropping columns, changing types), plan **expand–migrate–contract** and feasible rollback/roll-forward paths. **Application rollback does not automatically roll back schema/data**; for destructive migrations, have verified backups and recovery runbooks. Never treat a simple SQL `COMMIT` as sufficient for every production database migration.
 
-## 11. Bài thực hành và câu hỏi tự kiểm tra
+## 11. Hands-On Exercises and Self-Check Questions
 
-**Bài 1 — Ba điều kiện.** Phân biệt `service_started`, `service_healthy` và `service_completed_successfully`. Vì sao `db` nên được chờ healthy trước `migrate`, nhưng `app` phải chờ migration exit 0?
+**Exercise 1 — Three conditions.** Distinguish `service_started`, `service_healthy`, and `service_completed_successfully`. Why wait for `db` healthy before `migrate`, yet wait for `migrate` exit 0 before `app`?
 
-**Bài 2 — Đọc dependency graph.** Trong stack, service nào thực sự giữ PGDATA? Service nào chạy `psql` một lần rồi exit? Service nào đóng vai ứng dụng đang sử dụng schema? Vì sao không cần publish cổng 5432 ra host?
+**Exercise 2 — Reading the dependency graph.** In the stack, which service actually owns PGDATA? Which runs `psql` once and exits? Which acts as the app consuming the schema? Why is port 5432 not published to the host?
 
-**Bài 3 — Kết quả migration thành công.** Khởi chạy lab và đối chiếu `docker compose ps --all` cùng log timestamp. Vì sao `migrate` ở trạng thái `exited (0)` là kết quả đúng, chứ không phải một service bị crash?
+**Exercise 3 — Successful migration state.** Launch the lab and compare `docker compose ps --all` with timestamped logs. Why is `migrate` in `exited (0)` state the right outcome rather than a crashed service?
 
-**Bài 4 — SQL version.** Đọc `schema_migrations` và `tasks` bằng `psql`. Vì sao việc tồn tại dòng `001_create_tasks` có ích? `CREATE TABLE IF NOT EXISTS` có bảo đảm schema đã đúng cấu trúc mong đợi không?
+**Exercise 4 — SQL versioning.** Query `schema_migrations` and `tasks` with `psql`. Why is the `001_create_tasks` row useful? Does `CREATE TABLE IF NOT EXISTS` guarantee an existing table matches the expected structure?
 
-**Bài 5 — Migration thất bại.** Chèn `SELECT 1 / 0` vào trước `COMMIT` trong một môi trường lab riêng, khởi tạo lại container bằng `down`/`up -d` và quan sát. Điều gì xảy ra với exit code job, log `MIGRATE_SUCCESS` và điều kiện start app?
+**Exercise 5 — Failed migration.** Insert `SELECT 1 / 0` right before `COMMIT` in an isolated lab, recreate containers via `down`/`up -d`, and observe. What happens to the job exit code, `MIGRATE_SUCCESS` log, and app startup condition?
 
-**Bài 6 — Đừng che lỗi.** Vì sao thêm `|| true` sau `psql` nguy hiểm? Hãy viết điều kiện nào để shell và Compose nhận biết job đã thất bại thật sự.
+**Exercise 6 — Never mask errors.** Why is adding `|| true` after `psql` dangerous? Show which flags make both the shell and Compose detect true job failure.
 
-**Bài 7 — Init lần đầu.** Nếu bạn mount SQL vào `/docker-entrypoint-initdb.d`, nó có tự chạy lại khi file thay đổi nhưng PostgreSQL đã có volume dữ liệu không? Vì sao không nên xóa volume để cập nhật schema?
+**Exercise 7 — First-run init.** If you mount SQL into `/docker-entrypoint-initdb.d`, will it automatically re-run when the file changes and PostgreSQL already has a data volume? Why should you not delete volumes to update schemas?
 
-**Bài 8 — Secret.** `POSTGRES_PASSWORD_FILE` và `PGPASSWORD` trong lab khác nhau thế nào? Nếu file secret trên host có quyền đọc sai, bạn sẽ chẩn đoán ra sao mà không in password vào log?
+**Exercise 8 — Secrets.** How do `POSTGRES_PASSWORD_FILE` and `PGPASSWORD` differ in the lab? If the host secret file has wrong read permissions, how do you diagnose without printing passwords to logs?
 
-**Bài 9 — Recreate/rerun.** Một job `migrate` đã exited 0, bạn sửa SQL mount và chạy `docker compose up -d`. Vì sao không được xem đây là bảo đảm migration mới sẽ chạy? Với dự án thật, bạn cần công cụ versioning/runner stage như thế nào?
+**Exercise 9 — Recreate/rerun.** A `migrate` job already exited 0; you edit the mounted SQL and run `docker compose up -d`. Why is that no guarantee the new migration runs? In real projects, what versioning/runner-stage setup is needed?
 
-**Bài 10 — Chạy song song.** Hai CI job hoặc hai API replica cùng chạy migration lên một DB. Những rủi ro race/lock/schema conflict là gì? Làm sao serialize hoặc dùng migration tool an toàn?
+**Exercise 10 — Concurrent runs.** Two CI jobs or two API replicas run migrations against one DB simultaneously. What are the race/lock/schema-conflict risks? How do you serialize or use a migration tool safely?
 
-**Bài 11 — DB healthy nhưng app lỗi.** PostgreSQL trả `pg_isready` thành công, migration exit 0, nhưng app vẫn báo thiếu cột. Bạn kiểm tra những gì về database/schema/search_path, version và quyền? Vì sao healthcheck không đủ để chứng minh business correctness?
+**Exercise 11 — DB healthy yet app fails.** PostgreSQL `pg_isready` passes and migration exits 0, yet the app reports a missing column. What do you check regarding database/schema/`search_path`, version, and privileges? Why is a healthcheck insufficient to prove business correctness?
 
-**Bài 12 — Dữ liệu bền vững.** Thêm một row vào `tasks`, `down` rồi `up -d`. Tại sao dữ liệu có thể giữ lại? Việc `down --volumes` sẽ tác động thế nào nếu đó là PostgreSQL production có dữ liệu thật?
+**Exercise 12 — Persistent data.** Insert a row into `tasks`, run `down` then `up -d`. Why does data survive? What would `down --volumes` do if this were a production PostgreSQL instance with real data?
 
-**Bài 13 — Kiến trúc production.** Hãy xây dựng checklist cho một migration thay đổi schema phá tương thích: backup, kiểm tra app cũ/mới, phiên bản migration, runner đơn, lock, health/readiness, rollback hoặc roll-forward.
+**Exercise 13 — Production architecture.** Build a checklist for a breaking schema migration: backup, old/new app compatibility, migration versioning, single runner, locks, health/readiness, and rollback or roll-forward.
 
-**Bài 14 — Định nghĩa thành công.** Sau khi `up -d` hoàn thành, bằng chứng tối thiểu nào chứng minh: (a) DB nhận TCP, (b) migration thành công, (c) app đã start đúng thứ tự, (d) chức năng nghiệp vụ thật sự hoạt động? Phân biệt việc quan sát log với assertion tự động trong CI.
+**Exercise 14 — Defining success.** After `up -d` finishes, what minimum evidence proves: (a) DB accepts TCP, (b) migration succeeded, (c) app started in order, and (d) business functionality actually works? Contrast reading logs manually with automated CI assertions.
 
-### Dọn lab có kiểm soát
+### Controlled Lab Cleanup
 
-Trong đúng thư mục `migration-gate-lab`:
+Inside the `migration-gate-lab` directory:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa container và network của project nhưng **giữ named volume `pg_data` theo mặc định**. File `migrations/001_create_tasks.sql` và `secrets/db_password.txt` vẫn ở host — hãy bảo vệ hoặc dọn file chứa password lab theo chính sách của workspace.
+This stops/removes project containers and networks while **keeping named volume `pg_data` by default**. `migrations/001_create_tasks.sql` and `secrets/db_password.txt` remain on the host — secure or clean up the lab password file per your workspace policy.
 
-**Không thêm `--volumes` chỉ vì muốn sửa migration hoặc chạy lại container.** Nếu cần DB mới để kiểm thử, tạo project cô lập và chủ động quyết định vòng đời dữ liệu trước khi xóa.
+**Do not add `--volumes` merely to fix a migration or rerun containers.** When needing a fresh DB to test, create an isolated project and decide data lifecycles deliberately before deleting.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **`db healthy` không đồng nghĩa `schema ready`.** Dùng healthcheck thực chất cho DB, sau đó chạy migration như một **job hữu hạn**.
-- **`service_completed_successfully` là cổng điều kiện quan trọng**: app chỉ start sau khi migration exit code 0; job exit khác 0 phải chặn app, không che lỗi bằng `|| true`.
-- **Migration phải có version, tính lặp lại có kiểm soát và xử lý concurrency.** `IF NOT EXISTS` hay việc Compose từng chạy job một lần không thay thế migration framework và pipeline release.
-- **`/docker-entrypoint-initdb.d` chủ yếu dùng khi khởi tạo PGDATA mới**, không phải hệ thống migration tự chạy lại trên volume tồn tại.
-- **Network, healthcheck, named volume và secrets giải quyết những phần khác nhau** của stack. Không publish DB không cần thiết, không log password, không xóa volume để ép schema thay đổi.
-- **Khi triển khai thật, cần runner có kiểm soát, timeout, version check, backup và chiến lược tương thích/rollback**. `depends_on` giúp mô tả startup, không thay thế quản trị schema và dữ liệu lâu dài.
+- **`db healthy` does not mean `schema ready`.** Use a meaningful healthcheck for the DB, then run migrations as a **finite job**.
+- **`service_completed_successfully` is a vital gate:** the app starts only after migration exits 0; a non-zero exit must block the app, never masked with `|| true`.
+- **Migrations need versioning, controlled repeatability, and concurrency handling.** `IF NOT EXISTS` or Compose running a job once does not replace a migration framework and release pipeline.
+- **`/docker-entrypoint-initdb.d` is mainly for fresh PGDATA initialization**, not a migration system that replays on existing volumes.
+- **Networks, healthchecks, named volumes, and secrets solve distinct parts** of the stack. Do not publish the DB unnecessarily, never log passwords, and never delete volumes to force schema updates.
+- **Real deployments require controlled runners, timeouts, version checks, backups, and compatibility/rollback strategies.** `depends_on` describes startup order, not long-term schema and data administration.

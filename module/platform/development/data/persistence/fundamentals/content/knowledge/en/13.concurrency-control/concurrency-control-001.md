@@ -1,36 +1,36 @@
-# Phân biệt an toàn luồng trong JVM với đồng thời tại kho dữ liệu
+# Distinguishing JVM Thread Safety from Data Store Concurrency
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **an toàn luồng (thread safety)** của đối tượng Java với **tính đúng đắn của dữ liệu** khi nhiều transaction cùng truy cập cơ sở dữ liệu.
-2. Giải thích vì sao `synchronized`, `ReentrantLock`, `volatile` hoặc `AtomicInteger` không tự bảo vệ dữ liệu trên nhiều JVM, nhiều máy chủ và nhiều kết nối.
-3. Nhận diện lost update, tranh chấp khóa, thao tác kiểm tra rồi ghi (*check-then-act*) và sai lệch do hai request xử lý cùng lúc.
-4. Chọn công cụ phù hợp: thao tác SQL nguyên tử, ràng buộc duy nhất, optimistic locking, row lock, mức cô lập và cơ chế retry an toàn.
-5. Viết một phương thức Java/JDBC tránh trừ tồn kho quá mức, đồng thời thiết kế kiểm thử với nhiều kết nối độc lập.
+1. Distinguish Java object **thread safety** from **data correctness** when multiple transactions access the database concurrently.
+2. Explain why `synchronized`, `ReentrantLock`, `volatile`, or `AtomicInteger` do not automatically protect data across multiple JVMs, multiple servers, and multiple connections.
+3. Identify lost updates, lock contention, check-then-act operations, and anomalies caused by two requests processing concurrently.
+4. Choose the appropriate tool: atomic SQL operations, unique constraints, optimistic locking, row locks, isolation levels, and safe retry mechanisms.
+5. Write a Java/JDBC method that prevents over-deducting inventory, while designing tests with multiple independent connections.
 
-Bài thuộc chương **Kiểm soát đồng thời** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong ứng dụng Java, lưu trữ bền vững còn bao gồm mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch, cô lập, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Một lựa chọn về khóa chỉ đúng khi xác định rõ **dữ liệu được chia sẻ ở đâu**, **ai có thể thay đổi nó** và **bất biến nghiệp vụ nào phải luôn được giữ**.
+This lesson belongs to the **Concurrency Control** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. In a Java application, persistent storage also encompasses data modeling, schemas, queries, indexes, transactions, isolation, connection failures, schema evolution, security, backups, and performance tuning. A locking choice is only correct when it clearly identifies **where the data is shared**, **who can modify it**, and **which business invariants must always hold**.
 
-## 1. Hai phạm vi đồng thời khác nhau
+## 1. Two Different Scopes of Concurrency
 
-**An toàn luồng trong JVM** là tính chất của mã và dữ liệu ở bộ nhớ của một tiến trình Java khi nhiều thread truy cập cùng lúc. Ví dụ: nhiều thread cùng tăng một bộ đếm, dùng chung cache hoặc sửa một `HashMap`.
+**Thread safety in the JVM** is a property of code and data in the memory of a single Java process when accessed concurrently by multiple threads. For example: multiple threads incrementing a counter, sharing a cache, or modifying a `HashMap`.
 
-**Kiểm soát đồng thời tại kho dữ liệu** là bảo vệ tính đúng đắn khi nhiều kết nối, transaction, tiến trình hoặc dịch vụ cùng đọc/ghi bản ghi bền vững. Các thao tác có thể đi qua cùng một ứng dụng Java, nhiều bản sao ứng dụng sau load balancer, một batch job hoặc dịch vụ khác viết trực tiếp vào database.
+**Concurrency control at the data store** is protecting correctness when multiple connections, transactions, processes, or services read/write persistent records concurrently. Operations may go through the same Java application, multiple application replicas behind a load balancer, a batch job, or another service writing directly to the database.
 
-| Câu hỏi | Trong một JVM | Tại kho dữ liệu |
+| Question | Within a Single JVM | At the Data Store |
 | --- | --- | --- |
-| Đơn vị cạnh tranh | Thread cùng truy cập đối tượng/bộ nhớ | Transaction và các câu lệnh từ nhiều kết nối |
-| Phần trạng thái liên quan | Field, object, collection, cache trong heap | Hàng, khóa, chỉ mục, ràng buộc, phiên bản dữ liệu bền vững |
-| Công cụ điển hình | `synchronized`, `Lock`, `Atomic*`, concurrent collections | Transaction, `UPDATE` có điều kiện, UNIQUE, row lock, version, isolation |
-| Phạm vi bảo vệ | Thông thường trong một tiến trình/JVM, theo đúng đối tượng khóa | Qua các kết nối và tiến trình cùng sử dụng một DB |
-| Sự cố tiến trình | Trạng thái/khóa trong RAM biến mất khi JVM dừng | Dữ liệu đã commit tồn tại theo cam kết bền vững của DB |
-| Rủi ro thường gặp | Race condition trên biến trong bộ nhớ, lỗi visibility | Lost update, ghi trùng, write skew, tranh chấp khóa, deadlock |
-| Ai thực thi bảo vệ | JVM và chương trình Java | Hệ quản trị cơ sở dữ liệu, lược đồ và transaction |
+| Unit of contention | Threads accessing shared objects/memory | Transactions and statements from multiple connections |
+| Relevant state | Fields, objects, collections, heap caches | Rows, locks, indexes, constraints, durable data versions |
+| Typical tools | `synchronized`, `Lock`, `Atomic*`, concurrent collections | Transactions, conditional `UPDATE`, UNIQUE, row locks, version, isolation |
+| Scope of protection | Typically within one process/JVM, on the exact lock object | Across connections and processes sharing the same DB |
+| Process failure | In-RAM state/locks disappear when the JVM stops | Committed data persists according to the DB's durability guarantees |
+| Common risks | Race conditions on in-memory variables, visibility issues | Lost updates, duplicate writes, write skew, lock contention, deadlocks |
+| Who enforces protection | The JVM and the Java program | The DBMS, schema, and transactions |
 
-Cả hai phạm vi đều quan trọng. Một repository có thể thread-safe về mặt đối tượng Java nhưng thực thi một thao tác SQL gây mất cập nhật. Ngược lại, một câu SQL có thể cập nhật số dư chính xác trong DB nhưng phần cache `HashMap` dùng chung ở Java lại bị race condition.
+Both scopes matter. A repository can be thread-safe as a Java object yet execute a SQL operation that causes lost updates. Conversely, a SQL query might update a balance accurately in the DB while a shared `HashMap` cache in Java suffers a race condition.
 
-### 1.1. Sơ đồ nhiều điểm truy cập
+### 1.1. Multi-Access-Point Diagram
 
 ~~~text
                    Load balancer
@@ -39,21 +39,21 @@ Cả hai phạm vi đều quan trọng. Một repository có thể thread-safe v
            Thread 1, 2       Thread 1, 2
                 |                 |
           synchronized         synchronized
-          chỉ khóa JVM A       chỉ khóa JVM B
+       locks only JVM A     locks only JVM B
                 |                 |
           JDBC Connection    JDBC Connection
                  \               /
                   \             /
                    Database
-                 Cùng một hàng
-               và cùng bất biến
+                  Same row
+              and same invariant
 ~~~
 
-Ngay cả khi JVM A và JVM B đều khóa đúng cách đối tượng của **mỗi tiến trình**, chúng không sử dụng chung một monitor Java. Vì vậy, chỉ DB hoặc một cơ chế phối hợp thật sự có phạm vi liên tiến trình mới có thể điều phối quyền ghi cho bản ghi chung.
+Even if both JVM A and JVM B properly lock their **own process's** object, they do not share the same Java monitor. Therefore, only the DB or a truly inter-process coordination mechanism can coordinate write access to a shared record.
 
-## 2. Thread safety trong Java thực sự giải quyết điều gì?
+## 2. What Does Thread Safety in Java Actually Solve?
 
-Xét bộ đếm số request đang xử lý:
+Consider an in-flight request counter:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -75,22 +75,22 @@ public final class InFlightRequests {
 }
 ~~~
 
-`AtomicInteger.incrementAndGet()` giúp thao tác tăng bộ đếm này là nguyên tử đối với các thread cùng dùng **chính instance** đó. Đây là lựa chọn hợp lý cho số request đang chạy trong một tiến trình.
+`AtomicInteger.incrementAndGet()` makes incrementing this counter atomic for threads sharing **that exact instance**. This is a reasonable choice for counting currently running requests within a single process.
 
-Nhưng nếu `current` được xem là tồn kho của cả hệ thống bán hàng, kết quả sai ngay khi:
+However, if `current` were treated as the inventory of the entire sales system, the result breaks immediately when:
 
-- Có hai instance của ứng dụng, mỗi instance sở hữu một biến `current` riêng.
-- Một batch job thay đổi tồn kho trực tiếp trong DB mà không đi qua instance ấy.
-- JVM khởi động lại, khiến trạng thái trong RAM không phản ánh dữ liệu đã commit.
-- Hai lệnh SQL đọc và cập nhật DB diễn ra ngoài phạm vi thao tác nguyên tử của bộ đếm.
+- There are two application instances, each owning a separate `current` variable.
+- A batch job modifies inventory directly in the DB without going through that instance.
+- The JVM restarts, leaving the in-RAM state out of sync with committed data.
+- Two SQL statements reading and updating the DB happen outside the atomic scope of the counter.
 
-`volatile` chủ yếu cung cấp các bảo đảm về visibility/thứ tự bộ nhớ cho biến được khai báo; nó không biến phép `x++` gồm nhiều bước thành thao tác nguyên tử. `synchronized` và `ReentrantLock` có thể tạo vùng tới hạn (*critical section*) trong một JVM khi tất cả bên tham gia tuân thủ cùng một khóa. `ConcurrentHashMap` bảo vệ các thao tác theo hợp đồng của collection; một chuỗi nhiều thao tác vẫn có thể cần cơ chế nguyên tử riêng.
+`volatile` primarily provides visibility/memory-ordering guarantees for the declared variable; it does not turn a multi-step `x++` into an atomic operation. `synchronized` and `ReentrantLock` can create a *critical section* within one JVM when all participants adhere to the same lock. `ConcurrentHashMap` protects operations according to the collection's contract; a sequence of multiple operations may still require separate atomicity mechanisms.
 
-**Điều cần xác định trước khi chọn khóa:** những người có thể ghi cùng một dữ liệu có chắc chắn ở trong cùng JVM và dùng chung đúng đối tượng khóa không? Với bản ghi nghiệp vụ đã lưu trong database, câu trả lời thường là **không**.
+**What to determine before choosing a lock:** are all parties that can write the same data guaranteed to reside in the same JVM and share the exact same lock object? For business records stored in a database, the answer is usually **no**.
 
-### 2.1. `synchronized` có thể đúng trong phạm vi hẹp
+### 2.1. `synchronized` Can Be Correct in a Narrow Scope
 
-Ví dụ:
+For example:
 
 ~~~java
 public final class LocalSequence {
@@ -102,13 +102,13 @@ public final class LocalSequence {
 }
 ~~~
 
-Một đối tượng `LocalSequence` được chia sẻ đúng cách giữa các thread trong **một JVM** sẽ trả về các số tăng liên tiếp mà không mất phép tăng. Nhưng nếu tạo hai đối tượng `LocalSequence` hoặc chạy hai JVM, mỗi đối tượng có dãy số riêng. Không được dùng nó để bảo đảm số hóa đơn duy nhất trên toàn hệ thống.
+A `LocalSequence` object properly shared among threads in **one JVM** will return monotonically increasing numbers without losing increments. However, if two `LocalSequence` objects are created or two JVMs run, each object has its own sequence. It must not be used to guarantee globally unique invoice numbers across the system.
 
-Đối với số định danh bền vững, có thể sử dụng identity/sequence của database hoặc một cơ chế cấp ID toàn cục có hợp đồng rõ ràng. Cũng cần phân biệt **duy nhất** với **liên tục không có khoảng trống**: sequence của DB thường cho tính duy nhất nhưng có thể có khoảng trống do rollback, cache hoặc lỗi.
+For persistent identifiers, you can use a database identity/sequence or a global ID generation mechanism with a clear contract. Also distinguish **unique** from **gapless**: a DB sequence typically guarantees uniqueness but can have gaps due to rollbacks, caching, or errors.
 
-## 3. Ví dụ kinh điển: hai request cùng mua món hàng cuối
+## 3. Classic Example: Two Requests Buying the Last Item Simultaneously
 
-Giả sử cơ sở dữ liệu có:
+Suppose the database has:
 
 ~~~sql
 CREATE TABLE products (
@@ -118,50 +118,50 @@ CREATE TABLE products (
 );
 
 INSERT INTO products (id, name, stock)
-VALUES (101, 'Bàn phím', 1);
+VALUES (101, 'Keyboard', 1);
 ~~~
 
-Hai request từ hai JVM khác nhau đều muốn mua **một** sản phẩm `id = 101`.
+Two requests from two different JVMs both want to buy **one** product `id = 101`.
 
-Mã ứng dụng ngây thơ thường làm:
+Naive application code often does:
 
 ~~~text
 stock = SELECT stock FROM products WHERE id = 101
 if stock > 0:
     UPDATE products SET stock = stock - 1 WHERE id = 101
-    trả lời "đặt hàng thành công"
+    respond "order placed successfully"
 ~~~
 
-Nếu hai request cùng đọc `stock = 1`, cả hai đều vượt qua phép kiểm tra ở Java. Sau đó cả hai thử trừ tồn kho.
+If both requests read `stock = 1`, both pass the check in Java. Then both attempt to deduct inventory.
 
-Ràng buộc `CHECK (stock >= 0)` có thể khiến một giao dịch gặp lỗi khi cố tạo tồn kho âm; nếu ứng dụng xử lý sai lỗi, người dùng vẫn có thể nhận hai xác nhận thành công hoặc trạng thái đơn hàng không đồng nhất. Quan trọng hơn, **kiểm tra trong Java và cập nhật trong DB là hai hành động tách biệt**. Giá trị có thể đổi ở khoảng giữa chúng.
+The `CHECK (stock >= 0)` constraint may cause one transaction to fail when attempting to create negative stock; if the application handles the error improperly, users may still receive two success confirmations or end up with an inconsistent order state. More importantly, **checking in Java and updating in the DB are two separate actions**. The value can change in between them.
 
-Một biến thể dẫn tới **lost update** rất rõ: hai request đọc `stock = 10`, mỗi request tính `newStock = 9` trong Java, rồi cùng chạy:
+A clear variant leading to a **lost update**: two requests read `stock = 10`, each computes `newStock = 9` in Java, and then both run:
 
 ~~~sql
 UPDATE products SET stock = 9 WHERE id = 101;
 ~~~
 
-Hai câu cập nhật đều có thể thành công, nhưng tồn kho chỉ giảm từ 10 xuống 9 dù đã xử lý hai yêu cầu mua hàng. Đó là ghi đè dữ liệu dựa trên giá trị cũ.
+Both updates can succeed, yet stock only drops from 10 to 9 despite processing two purchase requests. That is overwriting data based on a stale value.
 
-### 3.1. Lịch thực thi làm mất một cập nhật
+### 3.1. Execution Schedule That Loses an Update
 
-| Thứ tự | Transaction A | Transaction B | Tồn kho đã commit |
+| Order | Transaction A | Transaction B | Committed Stock |
 | --- | --- | --- | --- |
 | T0 | — | — | 10 |
-| T1 | Đọc 10, tính 9 | — | 10 |
-| T2 | — | Đọc 10, tính 9 | 10 |
+| T1 | Read 10, compute 9 | — | 10 |
+| T2 | — | Read 10, compute 9 | 10 |
 | T3 | `UPDATE SET stock = 9`, commit | — | 9 |
 | T4 | — | `UPDATE SET stock = 9`, commit | 9 |
-| T5 | Trả thành công | Trả thành công | **9 thay vì 8** |
+| T5 | Return success | Return success | **9 instead of 8** |
 
-Ở một số engine, B phải chờ A nhả khóa hàng rồi mới cập nhật. Việc **chờ khóa không làm phép tính `newStock = 9` ở Java tự được tính lại**. B vẫn có thể ghi một giá trị đã cũ.
+In some engines, B must wait for A to release the row lock before updating. **Waiting for a lock does not automatically recompute `newStock = 9` in Java.** B can still write a stale value.
 
-Ngay cả nếu đặt toàn bộ phương thức mua hàng trong `synchronized`, vấn đề vẫn tồn tại khi A và B chạy trên các JVM khác nhau, hoặc khi mã/tiến trình khác bỏ qua monitor Java đó.
+Even if the entire purchase method is wrapped in `synchronized`, the problem persists when A and B run on different JVMs, or when other code/processes bypass that Java monitor.
 
-## 4. Giải pháp cơ bản: chuyển bất biến vào một câu SQL nguyên tử
+## 4. Fundamental Solution: Moving the Invariant into One Atomic SQL Statement
 
-Khi nghiệp vụ là “trừ `quantity` khỏi tồn kho **chỉ khi** còn đủ”, diễn đạt cả điều kiện và phép trừ trong **cùng một lệnh UPDATE**:
+When the business rule is "deduct `quantity` from stock **only if** enough remains," express both the condition and the subtraction in **the same UPDATE statement**:
 
 ~~~sql
 UPDATE products
@@ -170,11 +170,11 @@ WHERE id = :product_id
   AND stock >= :quantity;
 ~~~
 
-Cú pháp `:quantity`/`:product_id` là cách ký hiệu tham số trong ví dụ; JDBC trực tiếp sử dụng dấu `?`. Ứng dụng phải kiểm tra `quantity > 0` (và nên có validation tại biên API) trước khi chạy.
+The `:quantity`/`:product_id` syntax is parameter notation used in examples; direct JDBC uses `?`. The application must validate `quantity > 0` (and should have validation at the API boundary) before running.
 
-Cơ sở dữ liệu thực thi điều kiện và thay đổi bên trong cùng một statement. Ở PostgreSQL READ COMMITTED, các `UPDATE` cùng một hàng được phối hợp qua khóa hàng; nếu phải chờ giao dịch khác commit, lệnh tiếp theo sẽ kiểm tra lại điều kiện trên phiên bản hàng thích hợp. Với tồn kho ban đầu là 1, **chỉ một lệnh trừ 1 có thể cập nhật thành công**, lệnh kia tác động 0 hàng khi thấy không còn đủ.
+The database enforces the condition and applies the change within the same statement. In PostgreSQL `READ COMMITTED`, `UPDATE` statements on the same row coordinate via row locks; if one must wait for another transaction to commit, the subsequent statement re-evaluates the condition against the appropriate row version. With an initial stock of 1, **only one subtraction by 1 can update successfully**, while the other affects 0 rows upon seeing insufficient stock.
 
-### 4.1. Ví dụ Java/JDBC đầy đủ
+### 4.1. Complete Java/JDBC Example
 
 ~~~java
 import java.sql.Connection;
@@ -190,8 +190,8 @@ public final class InventoryRepository {
     }
 
     /**
-     * @return true nếu trừ tồn kho thành công;
-     *         false nếu không có sản phẩm hoặc không đủ tồn kho.
+     * @return true if stock deduction succeeded;
+     *         false if product does not exist or stock is insufficient.
      */
     public boolean reserve(long productId, int quantity)
             throws SQLException {
@@ -215,8 +215,8 @@ public final class InventoryRepository {
             statement.setLong(2, productId);
             statement.setInt(3, quantity);
 
-            // Mỗi lời gọi lấy một Connection riêng từ DataSource.
-            // Ví dụ một statement này dùng autocommit mặc định.
+            // Each call acquires its own Connection from DataSource.
+            // This single-statement example uses default autocommit.
             int changedRows = statement.executeUpdate();
             return changedRows == 1;
         }
@@ -224,25 +224,25 @@ public final class InventoryRepository {
 }
 ~~~
 
-Ví dụ dùng cú pháp Java 17 và giả định connection của ví dụ được cấp ở chế độ `autoCommit = true`. Nếu tầng ứng dụng đang quản lý một transaction lớn hơn thì **việc thành công của statement chưa tương đương commit thành công**: dịch vụ chỉ nên xác nhận nghiệp vụ sau khi toàn bộ transaction đã commit.
+The example uses Java 17 syntax and assumes the connection is provided in `autoCommit = true` mode. If the application layer is managing a larger transaction, **statement success is not equivalent to a successful commit**: the service should only confirm the business operation after the entire transaction has committed.
 
-**Ý nghĩa của số hàng bị thay đổi:**
+**Meaning of the affected row count:**
 
-- `1`: tại thời điểm statement thực thi, đã có hàng phù hợp và phép trừ được áp dụng trong transaction.
-- `0`: sản phẩm không tồn tại hoặc không đủ tồn kho; ứng dụng có thể truy vấn thêm nếu phải phân biệt hai trường hợp.
-- Exception: transaction hoặc câu lệnh lỗi; cần xử lý theo loại lỗi, không biến mọi `SQLException` thành “hết hàng”.
+- `1`: at the time the statement executed, a matching row existed and the deduction was applied within the transaction.
+- `0`: the product does not exist or stock is insufficient; the application can query further if it needs to distinguish the two cases.
+- Exception: the transaction or statement failed; handle according to the error type rather than turning every `SQLException` into "out of stock."
 
-Ràng buộc `CHECK (stock >= 0)` vẫn hữu ích vì nó bảo vệ database nếu sau này có code path khác bỏ quên điều kiện `WHERE`. **Ràng buộc của schema là tuyến bảo vệ chung cho tất cả client**, không phụ thuộc Java method nào được gọi.
+The `CHECK (stock >= 0)` constraint remains useful because it protects the database if another code path later forgets the `WHERE` condition. **Schema constraints are a shared line of defense for all clients**, regardless of which Java method is called.
 
-### 4.2. Vì sao `UPDATE stock = stock - 1` khác `UPDATE stock = 9`?
+### 4.2. Why Is `UPDATE stock = stock - 1` Different from `UPDATE stock = 9`?
 
-Với một statement như `stock = stock - 1`, phép thay đổi dựa trên trạng thái mà DB xử lý khi lệnh ghi thực sự thực hiện. Với `stock = 9`, giá trị 9 đã được tính từ thông tin có thể cũ ở Java; DB không biết rằng phép ghi này tượng trưng cho “trừ 1” và không tự thay đổi nó thành 8.
+With a statement like `stock = stock - 1`, the modification is based on the state the DB processes when the write actually executes. With `stock = 9`, the value 9 was already computed from potentially stale information in Java; the DB does not know that this write represents "subtract 1" and will not automatically change it to 8.
 
-Tuy vậy, một phép `UPDATE` đơn hàng không tự giải quyết toàn bộ quy trình đặt hàng. Nếu phải **trừ tồn kho, ghi đơn, ghi chi tiết đơn** thì tất cả các thay đổi DB liên quan cần được phối hợp trong một transaction, với xử lý rollback khi có lỗi.
+Still, a single `UPDATE` does not solve the entire ordering workflow on its own. If you must **deduct stock, insert an order, and insert order items**, all related DB changes must be coordinated inside a single transaction, with rollback handling on failure.
 
-## 5. Giữ đúng nguyên tử khi một nghiệp vụ gồm nhiều câu lệnh
+## 5. Preserving Atomicity When a Business Operation Spans Multiple Statements
 
-Ví dụ quy trình đặt hàng cơ bản:
+Example of a basic order placement flow:
 
 ~~~sql
 BEGIN;
@@ -251,8 +251,8 @@ UPDATE products
 SET stock = stock - 1
 WHERE id = 101 AND stock >= 1;
 
--- Ứng dụng kiểm tra: phải có đúng 1 hàng được cập nhật.
--- Nếu không thì ROLLBACK và báo hết hàng.
+-- Application checks: exactly 1 row must be updated.
+-- Otherwise ROLLBACK and report out of stock.
 
 INSERT INTO orders (id, product_id, quantity)
 VALUES (5001, 101, 1);
@@ -260,17 +260,17 @@ VALUES (5001, 101, 1);
 COMMIT;
 ~~~
 
-Bảng `orders` ở đây là một phần giả định của ứng dụng; ví dụ chỉ thể hiện **ranh giới transaction**, không phải schema hoàn chỉnh. Nếu INSERT thất bại, transaction phải rollback để tồn kho không bị trừ mà không có đơn hàng.
+The `orders` table here is an assumed part of the application; the example only illustrates **transaction boundaries**, not a complete schema. If the `INSERT` fails, the transaction must roll back so stock is not deducted without an order.
 
-Trên JDBC, cần bảo đảm hai statement chạy **trên cùng một Connection** và trong cùng transaction:
+In JDBC, ensure both statements run **on the same Connection** and within the same transaction:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     try {
-        // UPDATE tồn kho bằng connection, kiểm tra số hàng = 1.
-        // INSERT đơn hàng bằng cùng connection.
+        // UPDATE stock using connection, verify row count = 1.
+        // INSERT order using the same connection.
         connection.commit();
     } catch (SQLException | RuntimeException ex) {
         try {
@@ -283,29 +283,29 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là khung điều phối transaction, chưa phải hàm đặt hàng đầy đủ. Các câu lệnh bên trong phải sử dụng `connection` được truyền xuống; nếu repository tự mở connection khác, thao tác đó có thể nằm **ngoài** transaction. Khi sử dụng Spring `@Transactional`, cần hiểu transaction manager liên kết connection và lời gọi repository như thế nào.
+This is a transaction coordination skeleton, not a complete order-placement method. Statements inside must use the passed-in `connection`; if a repository opens another connection on its own, that operation may fall **outside** the transaction. When using Spring `@Transactional`, understand how the transaction manager binds connections and repository calls.
 
-**Khóa Java và transaction DB là hai cơ chế khác nhau.** Monitor của `synchronized` gắn với object ở JVM; khóa hàng DB gắn với transaction và được giải phóng theo các quy tắc commit/rollback của engine. Không được suy luận rằng kết thúc một block `synchronized` đồng nghĩa transaction đã commit, nhất là khi commit do transaction interceptor ở bên ngoài lời gọi method thực hiện.
+**Java locks and DB transactions are two distinct mechanisms.** A `synchronized` monitor is tied to a JVM object; DB row locks are tied to a transaction and released according to the engine's commit/rollback rules. Never infer that exiting a `synchronized` block means the transaction has committed, especially when commit is performed by a transaction interceptor outside the method call.
 
-## 6. Optimistic locking: cập nhật chỉ khi phiên bản chưa đổi
+## 6. Optimistic Locking: Updating Only When the Version Has Not Changed
 
-Đối với biểu mẫu chỉnh sửa, nghiệp vụ đọc rồi xử lý lâu hoặc cần người dùng xác nhận, có thể dùng **optimistic locking**. Mỗi hàng có cột phiên bản tăng sau cập nhật:
+For edit forms, workflows that read and process for a long time, or flows requiring user confirmation, **optimistic locking** can be used. Each row has a version column incremented upon update:
 
 ~~~sql
 ALTER TABLE products
 ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ~~~
 
-Đầu tiên ứng dụng đọc:
+First, the application reads:
 
 ~~~sql
 SELECT id, stock, version
 FROM products
 WHERE id = 101;
--- Giả sử stock = 10, version = 7.
+-- Suppose stock = 10, version = 7.
 ~~~
 
-Khi lưu thay đổi, ứng dụng gửi phiên bản đã đọc:
+When saving changes, the application sends the version it read:
 
 ~~~sql
 UPDATE products
@@ -315,23 +315,23 @@ WHERE id = 101
   AND version = 7;
 ~~~
 
-Nếu một giao dịch khác đã sửa hàng và tăng `version` lên 8, statement này tác động **0 hàng**. Ứng dụng nhận biết xung đột, không ghi đè âm thầm; nó có thể hiển thị thông báo, tải lại dữ liệu hoặc tính lại và retry **nếu thao tác an toàn khi lặp**.
+If another transaction already modified the row and bumped `version` to 8, this statement affects **0 rows**. The application detects the conflict instead of silently overwriting; it can display a notice, reload the data, or recompute and retry **if the operation is safe to repeat**.
 
-Với JPA/Hibernate, `@Version` thường biểu diễn nguyên tắc này, nhưng vẫn phải xác định các câu UPDATE ngoài ORM có tuân thủ việc cập nhật version hay không. Chỉ thêm cột `version` nhưng một client khác vẫn cập nhật mà không tăng version sẽ làm suy yếu cơ chế phát hiện xung đột.
+With JPA/Hibernate, `@Version` commonly represents this principle, though you still need to check whether `UPDATE` statements outside the ORM respect updating the version. Simply adding a `version` column while another client updates without incrementing version undermines conflict detection.
 
-| Cách làm | Đặc tính | Khi nào phù hợp? |
+| Approach | Characteristics | When Is It Appropriate? |
 | --- | --- | --- |
-| `UPDATE ... SET stock = stock - ? WHERE stock >= ?` | Kiểm tra và thay đổi nguyên tử trong DB | Trừ/tăng số lượng theo điều kiện cụ thể |
-| `UPDATE ... WHERE version = ?` | Phát hiện dữ liệu đổi từ lúc đọc | Biểu mẫu sửa, read-modify-write có giá trị đã tính ở ứng dụng |
-| `SELECT ... FOR UPDATE` | Khóa hàng trước khi xử lý tiếp | Cần giữ quyền cập nhật một hàng trong một transaction ngắn |
-| `UNIQUE` hoặc khóa chính | Ràng buộc trạng thái hợp lệ ở DB | Không cho tạo trùng mã, ghế, yêu cầu duy nhất |
-| `SERIALIZABLE` | Hướng tới kết quả tương đương lịch thực thi tuần tự | Bất biến nhiều hàng/giao dịch khó bảo vệ bằng một UPDATE |
+| `UPDATE ... SET stock = stock - ? WHERE stock >= ?` | Atomic check and change in the DB | Incrementing/decrementing quantities under a specific condition |
+| `UPDATE ... WHERE version = ?` | Detects data changed since read | Edit forms, read-modify-write with application-computed values |
+| `SELECT ... FOR UPDATE` | Locks row before further processing | Need to hold update rights on a row during a short transaction |
+| `UNIQUE` or primary key | Enforces valid state in the DB | Preventing duplicate codes, seats, or unique requests |
+| `SERIALIZABLE` | Aims for results equivalent to a serial execution schedule | Multi-row/multi-transaction invariants hard to guard with one UPDATE |
 
-Không có giải pháp nào tối ưu cho tất cả trường hợp. Chọn theo bất biến, tần suất tranh chấp, độ phức tạp xử lý và mức cô lập của DB.
+No single solution is optimal for every case. Choose based on the invariant, contention frequency, processing complexity, and DB isolation level.
 
-## 7. Pessimistic locking: khóa hàng trong transaction
+## 7. Pessimistic Locking: Locking Rows Within a Transaction
 
-Khi nghiệp vụ phải đọc một hàng rồi thực hiện vài bước trước khi cập nhật, PostgreSQL có `SELECT ... FOR UPDATE`:
+When business logic must read a row and perform several steps before updating, PostgreSQL offers `SELECT ... FOR UPDATE`:
 
 ~~~sql
 BEGIN;
@@ -341,7 +341,7 @@ FROM products
 WHERE id = 101
 FOR UPDATE;
 
--- Kiểm tra logic nghiệp vụ, rồi cập nhật.
+-- Check business logic, then update.
 UPDATE products
 SET stock = stock - 1
 WHERE id = 101 AND stock >= 1;
@@ -349,26 +349,26 @@ WHERE id = 101 AND stock >= 1;
 COMMIT;
 ~~~
 
-Khóa hàng được DB điều phối giữa các kết nối, kể cả từ những JVM khác. Một giao dịch khác cố khóa hoặc cập nhật hàng xung đột có thể phải chờ; thời gian chờ và chi tiết khóa phụ thuộc engine cùng mức cô lập.
+Row locks are coordinated by the DB across connections, even from different JVMs. Another transaction attempting to lock or update a conflicting row may have to wait; wait times and locking details depend on the engine and isolation level.
 
-Không giữ transaction đang khóa hàng trong khi chờ API ngoài, input người dùng hoặc xử lý lâu không cần thiết. Thời gian giữ khóa dài làm tăng độ trễ và có thể gây deadlock khi nhiều transaction lấy khóa theo thứ tự khác nhau.
+Do not hold a transaction with row locks while waiting on external APIs, user input, or unnecessarily long processing. Long lock hold times increase latency and can cause deadlocks when multiple transactions acquire locks in different orders.
 
-**Giới hạn cần nhớ:** `FOR UPDATE` khóa những hàng được chọn theo quy tắc DB; nó không bảo đảm “mọi hàng có thể xuất hiện trong tương lai” đều bị khóa. Nếu hai giao dịch cùng kiểm tra điều kiện trên **một tập hàng** rồi mỗi giao dịch tạo hàng mới, chỉ khóa những hàng đang tồn tại có thể không bảo vệ được bất biến. Cần dùng UNIQUE, locking phù hợp hoặc SERIALIZABLE tùy ngữ cảnh.
+**Limitation to remember:** `FOR UPDATE` locks selected rows according to DB rules; it does not guarantee that "every row that might appear in the future" is locked. If two transactions check a condition across **a set of rows** and then each inserts a new row, locking only existing rows may fail to protect the invariant. Use `UNIQUE`, appropriate locking, or `SERIALIZABLE` depending on context.
 
-### 7.1. Deadlock không phải lỗi thread safety của Java
+### 7.1. Deadlocks Are Not Java Thread Safety Bugs
 
-Ví dụ:
+For example:
 
 ~~~text
-Transaction A: khóa hàng product 10 -> chờ hàng product 20
-Transaction B: khóa hàng product 20 -> chờ hàng product 10
+Transaction A: locks product row 10 -> waits for product row 20
+Transaction B: locks product row 20 -> waits for product row 10
 ~~~
 
-Đây là vòng chờ khóa ở database. DBMS có thể phát hiện và hủy một transaction. `synchronized` ở JVM không tự giải quyết vì các transaction có thể đến từ nhiều tiến trình. Những cách giảm nguy cơ gồm: lấy khóa theo một thứ tự nhất quán, giữ transaction ngắn, chỉ khóa dữ liệu cần thiết và xử lý lỗi deadlock/serialization bằng retry có giới hạn khi thao tác an toàn.
+This is a lock-wait cycle at the database. The DBMS can detect it and abort one transaction. `synchronized` in the JVM does not solve this automatically because transactions can originate from multiple processes. Ways to reduce risk include: acquiring locks in a consistent order, keeping transactions short, locking only necessary data, and handling deadlock/serialization errors with bounded retries when the operation is safe to repeat.
 
-## 8. Check-then-insert: ràng buộc UNIQUE thay cho kiểm tra tại Java
+## 8. Check-Then-Insert: `UNIQUE` Constraints Instead of Checking in Java
 
-Một trường hợp phổ biến là giữ một ghế xem phim cho tối đa một người trong mỗi suất chiếu. Đoạn logic sau **không an toàn** dưới tải đồng thời:
+A common scenario is reserving a movie seat for at most one person per showtime. The following logic is **unsafe** under concurrent load:
 
 ~~~text
 if (SELECT COUNT(*) FROM reservations
@@ -376,9 +376,9 @@ if (SELECT COUNT(*) FROM reservations
     INSERT INTO reservations(...)
 ~~~
 
-Hai transaction có thể cùng thấy chưa có reservation rồi cùng INSERT. Việc khóa một object Java trong một instance không ngăn request ở instance khác.
+Two transactions can both observe no reservation and then both `INSERT`. Locking a Java object in one instance does not stop a request on another instance.
 
-Đặt bất biến vào schema:
+Place the invariant in the schema:
 
 ~~~sql
 CREATE TABLE reservations (
@@ -390,7 +390,7 @@ CREATE TABLE reservations (
 );
 ~~~
 
-Với PostgreSQL, thao tác đặt chỗ có thể viết:
+With PostgreSQL, the reservation operation can be written as:
 
 ~~~sql
 INSERT INTO reservations (tenant_id, event_id, seat_id, user_id)
@@ -399,42 +399,42 @@ ON CONFLICT (tenant_id, event_id, seat_id)
 DO NOTHING;
 ~~~
 
-Nếu hai request cùng đặt một ghế, chỉ một bản ghi có thể tồn tại cho bộ khóa duy nhất; request còn lại không tạo được hàng trùng. Ứng dụng phải kiểm tra số hàng INSERT thành công (`1` hoặc `0`) và chỉ báo “giữ ghế thành công” khi giao dịch có hiệu lực.
+If two requests reserve the same seat simultaneously, only one record can exist for that unique key tuple; the other request fails to create a duplicate row. The application must check the number of successfully inserted rows (`1` or `0`) and only report "seat reserved successfully" once the transaction takes effect.
 
-Tùy nghiệp vụ, có thể dùng `INSERT ... ON CONFLICT DO UPDATE` nhưng phải rất cẩn thận: tự động ghi đè `user_id` của người đặt trước sẽ phá hỏng ý nghĩa “một ghế chỉ một người được chọn”.
+Depending on business rules, `INSERT ... ON CONFLICT DO UPDATE` may be used, but with great care: automatically overwriting the `user_id` of the earlier booker breaks the semantics of "one seat per person."
 
-**Tham chiếu tenant là điều kiện dữ liệu và bảo mật, không chỉ để tối ưu truy vấn.** Quyền được đặt ghế cho tenant/event nào vẫn phải được xác thực tại tầng ứng dụng hoặc bằng chính sách DB thích hợp.
+**Tenant reference is a data and security condition, not just for query optimization.** Authorization for which tenant/event a user may book must still be verified at the application layer or via appropriate DB policies.
 
-## 9. Giao dịch và mức cô lập giải quyết phạm vi rộng hơn khóa một hàng
+## 9. Transactions and Isolation Levels Address Scopes Broader Than Single-Row Locks
 
-Một transaction cho phép gộp các thay đổi thành đơn vị commit/rollback. **Isolation** quyết định cách transaction quan sát và tương tác với cập nhật từ transaction khác.
+A transaction groups changes into an atomic commit/rollback unit. **Isolation** governs how a transaction observes and interacts with updates from other transactions.
 
-Ví dụ ở PostgreSQL:
+Examples in PostgreSQL:
 
-- `READ COMMITTED`: `SELECT` thông thường có snapshot theo từng statement, nên hai lần đọc có thể khác nhau khi transaction khác commit.
-- `REPEATABLE READ`: `SELECT` thông thường sử dụng snapshot nhất quán trong transaction, nhưng không tự bảo đảm mọi bất biến liên hàng.
-- `SERIALIZABLE`: hướng đến lịch thực thi tương đương một thứ tự tuần tự; transaction có thể bị hủy với lỗi serialization và phải retry đúng cách.
+- `READ COMMITTED`: a regular `SELECT` takes a per-statement snapshot, so two reads can differ when another transaction commits.
+- `REPEATABLE READ`: a regular `SELECT` uses a consistent snapshot throughout the transaction, though it does not automatically protect every cross-row invariant.
+- `SERIALIZABLE`: aims for an execution outcome equivalent to a serial order; transactions may be aborted with a serialization error and must be retried properly.
 
-**Không có mức isolation nào thay thế việc mô tả rõ bất biến dữ liệu.** Dùng mức cao nhất cho mọi giao dịch có thể tăng xung đột và chi phí; ngược lại READ COMMITTED đủ cho nhiều thao tác khi điều kiện nghiệp vụ đã được thực thi nguyên tử trong SQL hoặc bằng constraint.
+**No isolation level replaces clearly stating data invariants.** Using the highest level for every transaction can increase conflicts and cost; conversely, `READ COMMITTED` suffices for many operations when business conditions are enforced atomically in SQL or via constraints.
 
-### 9.1. Ví dụ write skew trên nhiều hàng
+### 9.1. Multi-Row Write Skew Example
 
-Giả sử quy định: trong một ca trực phải luôn có **ít nhất một bác sĩ đang trực**. Hai bác sĩ A và B đều đang trực; hai transaction đồng thời:
+Suppose a rule states: on a shift, there must always be **at least one doctor on call**. Two doctors A and B are both on call; two concurrent transactions run:
 
-1. Transaction T1 kiểm tra số bác sĩ đang trực là 2; quyết định cho A nghỉ.
-2. T2 cũng kiểm tra số bác sĩ đang trực là 2; quyết định cho B nghỉ.
-3. T1 cập nhật hàng của A; T2 cập nhật hàng của B. Hai transaction sửa **hai hàng khác nhau**.
-4. Nếu cả hai commit mà không có cơ chế bảo vệ đủ mạnh, kết quả còn 0 người trực, vi phạm bất biến.
+1. Transaction T1 checks the number of on-call doctors is 2; decides to let A go off call.
+2. T2 also checks the number of on-call doctors is 2; decides to let B go off call.
+3. T1 updates A's row; T2 updates B's row. The two transactions modify **two different rows**.
+4. If both commit without sufficiently strong protection, 0 doctors remain on call, violating the invariant.
 
-Khóa hoặc version **riêng trên hàng A** không trực tiếp xung đột với phép cập nhật **hàng B**. Một giải pháp có thể là SERIALIZABLE với retry, khóa một hàng “đại diện ca trực”, hoặc tái thiết kế dữ liệu/constraint phù hợp. Đây là lý do phải phân biệt tranh chấp trên **một hàng** với bất biến trên **một tập hàng**.
+A lock or version **solely on row A** does not directly conflict with updating **row B**. A solution might be `SERIALIZABLE` with retry, locking a "shift representative" row, or redesigning the data/constraints appropriately. This is why contention on **a single row** must be distinguished from invariants across **a set of rows**.
 
-### 9.2. Khác biệt engine
+### 9.2. Engine Differences
 
-PostgreSQL, MySQL InnoDB và SQL Server đều hỗ trợ transaction, nhưng có khác biệt về locking, snapshot và cách hiện thực các mức isolation. Ví dụ, READ COMMITTED có thể dùng snapshot theo statement ở PostgreSQL, trong khi SQL Server có thể dựa trên khóa hoặc row versioning tùy cấu hình. Vì vậy, kết luận về việc đọc lại, chờ khóa hay retry phải được kiểm chứng trên **DBMS thật** của hệ thống.
+PostgreSQL, MySQL InnoDB, and SQL Server all support transactions, yet differ in locking, snapshots, and how isolation levels are implemented. For example, `READ COMMITTED` can use per-statement snapshots in PostgreSQL, whereas SQL Server may rely on locks or row versioning depending on configuration. Therefore, conclusions about re-reads, lock waits, or retries must be verified against the **actual DBMS** of the system.
 
-## 10. Phạm vi chia sẻ JDBC, connection pool và transaction manager
+## 10. Sharing Scope of JDBC, Connection Pools, and Transaction Managers
 
-Một API Java thường có các thành phần:
+A Java API typically consists of:
 
 ~~~text
 HTTP threads
@@ -452,22 +452,22 @@ DataSource / connection pool
 JDBC Connection ---- SQL transaction ---- Database
 ~~~
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Một `DataSource` được thiết kế để cung cấp connection cho nhiều request; các pool phổ biến được thiết kế cho truy cập đồng thời. **Không chia sẻ cùng `Connection`, `PreparedStatement` hoặc `ResultSet` cho nhiều thread** trừ khi driver/hợp đồng cụ thể cho phép và có phối hợp phù hợp.
-- Mỗi request/transaction phải dùng đúng connection và ranh giới transaction. `@Transactional` không biến object Java thành thread-safe; `synchronized` không tự gộp nhiều statement JDBC thành một transaction.
-- Với JDBC thủ công, `autoCommit = true` thường khiến mỗi statement là một transaction riêng. Nếu nghiệp vụ cần cập nhật nhiều bảng cùng nhau, thiết lập và quản lý transaction hoặc dùng transaction manager.
-- Connection pool làm tăng khả năng nhiều transaction chạy đồng thời; cấu hình pool là công cụ giới hạn tài nguyên, **không phải khóa dữ liệu nghiệp vụ**.
-- Không để shared mutable state (như `lastOrderId`, `currentCustomer`) trong singleton service/repository mà không có bảo vệ. Lỗi này thuộc phạm vi thread safety và có thể xảy ra ngay cả khi các câu SQL bên dưới đúng.
-- Với ORM, kiểm tra câu SQL thực mà nó phát ra, quy tắc flush và transaction boundary. Entity manager/session không nên tùy tiện chia sẻ giữa nhiều thread.
+- A `DataSource` is designed to provide connections to multiple requests; common pools are built for concurrent access. **Do not share the same `Connection`, `PreparedStatement`, or `ResultSet` across multiple threads** unless a specific driver/contract allows it and proper coordination is in place.
+- Each request/transaction must use the right connection and transaction boundary. `@Transactional` does not make a Java object thread-safe; `synchronized` does not combine multiple JDBC statements into a transaction.
+- With manual JDBC, `autoCommit = true` typically makes each statement its own transaction. If a business operation needs to update multiple tables together, configure and manage the transaction or use a transaction manager.
+- A connection pool increases the likelihood of multiple concurrent transactions; pool sizing is a resource-limiting tool, **not a business data lock**.
+- Do not keep shared mutable state (such as `lastOrderId`, `currentCustomer`) in singleton services/repositories without protection. That is a thread-safety bug and can occur even when the underlying SQL statements are correct.
+- With an ORM, inspect the actual SQL it emits, flush rules, and transaction boundaries. An entity manager/session should not be arbitrarily shared across threads.
 
-Một ứng dụng có thể chứa một lớp service hoàn toàn stateless, chỉ dùng biến local và bất biến đầu vào, nên bản thân service an toàn cho nhiều thread. Tuy vậy, **hai lời gọi service vẫn có thể xung đột tại DB** nếu cùng chỉnh sửa một bản ghi.
+An application can have a completely stateless service class using only local variables and immutable inputs, making the service itself thread-safe. Even so, **two calls to that service can still conflict at the DB** if they modify the same record.
 
-## 11. Retry, idempotency và tác dụng phụ bên ngoài
+## 11. Retries, Idempotency, and External Side Effects
 
-Giả sử người dùng bấm “mua hàng” hai lần hoặc client gửi lại request sau timeout. Hai request có thể đều hợp lệ ở tầng thread safety và đều thực hiện một transaction riêng. **Kiểm soát đồng thời không tự loại bỏ yêu cầu trùng lặp nghiệp vụ.**
+Suppose a user clicks "buy" twice or a client resends a request after a timeout. Both requests may be valid at the thread-safety layer and each run a separate transaction. **Concurrency control does not automatically eliminate duplicate business requests.**
 
-Một chiến lược phổ biến là sử dụng **idempotency key** duy nhất cho một yêu cầu logic, kèm ràng buộc UNIQUE ở database:
+A common strategy is using a unique **idempotency key** for a logical request, paired with a `UNIQUE` constraint in the database:
 
 ~~~sql
 CREATE TABLE purchase_requests (
@@ -479,19 +479,19 @@ CREATE TABLE purchase_requests (
 );
 ~~~
 
-Các request mang cùng khóa phải được điều phối sao cho một yêu cầu logic chỉ được xử lý theo quy tắc đã định; ứng dụng cần xét trạng thái `IN_PROGRESS`, `COMPLETED` hoặc lỗi khi retry. **Chỉ tạo bảng UNIQUE không tự hoàn thiện toàn bộ protocol idempotency**: transaction nào ghi kết quả, khóa bao lâu, request thứ hai nhận phản hồi gì đều cần thiết kế.
+Requests carrying the same key must be coordinated so a logical request is processed according to defined rules; the application needs to account for `IN_PROGRESS`, `COMPLETED`, or error states on retry. **Simply creating a UNIQUE table does not complete the entire idempotency protocol**: which transaction writes the result, how long locks are held, and what response the second request receives all require design.
 
-Khi transaction deadlock hoặc gặp serialization failure, có thể retry toàn bộ nghiệp vụ **nếu nó an toàn khi lặp**. Giới hạn số lần, thêm backoff phù hợp và xem xét mã lỗi theo DBMS. Đừng retry vô điều kiện mọi SQLException, đặc biệt lỗi ràng buộc, dữ liệu sai hoặc quyền truy cập.
+When a transaction deadlocks or encounters a serialization failure, the entire business operation can be retried **if it is safe to repeat**. Bound the attempt count, add appropriate backoff, and inspect DBMS-specific error codes. Never unconditionally retry every `SQLException`, especially constraint violations, bad data, or permission errors.
 
-Nếu một transaction đồng thời gửi email hoặc gọi cổng thanh toán, rollback database **không thể thu hồi** cuộc gọi ngoài đã thực hiện. Cần xem xét cơ chế outbox, trạng thái xử lý, idempotency và khả năng bù trừ. Khóa Java và khóa DB không tạo ra transaction phân tán tự động.
+If a concurrent transaction sends an email or calls a payment gateway, a database rollback **cannot undo** the external call already made. Consider an outbox mechanism, processing state, idempotency, and compensation capabilities. Java locks and DB locks do not automatically create distributed transactions.
 
-## 12. Kiểm thử đúng phạm vi: dùng nhiều kết nối độc lập
+## 12. Testing at the Right Scope: Using Multiple Independent Connections
 
-Kiểm thử chỉ tạo nhiều thread cùng gọi một phương thức `synchronized` trong một JVM chưa chứng minh ứng dụng đúng khi triển khai nhiều bản sao.
+Tests that only spawn multiple threads calling a `synchronized` method inside one JVM do not prove the application behaves correctly when deployed across multiple replicas.
 
-Để tái hiện lost update theo kiểu đọc – tính – ghi trên PostgreSQL, chuẩn bị bảng kiểm thử `products` và đặt `stock = 10`. Mở hai phiên SQL độc lập:
+To reproduce a read–compute–write lost update in PostgreSQL, prepare the `products` test table and set `stock = 10`. Open two independent SQL sessions:
 
-| Bước | Phiên A | Phiên B |
+| Step | Session A | Session B |
 | --- | --- | --- |
 | 1 | `BEGIN ISOLATION LEVEL READ COMMITTED;` | `BEGIN ISOLATION LEVEL READ COMMITTED;` |
 | 2 | `SELECT stock ... WHERE id=101;` → 10 | — |
@@ -500,9 +500,9 @@ Kiểm thử chỉ tạo nhiều thread cùng gọi một phương thức `synch
 | 5 | `COMMIT;` | — |
 | 6 | — | `UPDATE products SET stock=9 WHERE id=101;` |
 | 7 | — | `COMMIT;` |
-| 8 | `SELECT stock` → 9 | Kỳ vọng nghiệp vụ hai lần trừ: 8 |
+| 8 | `SELECT stock` → 9 | Business expectation for two deductions: 8 |
 
-Sau đó khởi tạo lại `stock = 10` và thử cùng lịch với hai statement:
+Next, reset `stock = 10` and repeat the same schedule with two statements:
 
 ~~~sql
 UPDATE products
@@ -510,46 +510,46 @@ SET stock = stock - 1
 WHERE id = 101 AND stock >= 1;
 ~~~
 
-Nếu cả hai giao dịch thành công, tồn kho cuối cùng là 8. Nếu đặt tồn kho ban đầu là 1, chỉ một lần trừ có thể cập nhật một hàng; lần còn lại phải ghi nhận `0` hàng. Mỗi lần thử cần **kiểm tra số hàng bị tác động, commit thực tế và trạng thái cuối**.
+If both transactions succeed, the final stock is 8. If initial stock is set to 1, only one deduction can update one row; the other must report `0` rows. Each test run must **verify affected row counts, actual commits, and final state**.
 
-Khi kiểm thử ứng dụng, tăng phạm vi dần:
+When testing the application, widen the scope progressively:
 
-1. **Unit test JVM:** chứng minh counter/cache dùng chung không bị race condition trong một instance.
-2. **Integration test DB:** chạy hai connection thật với lịch thực thi có kiểm soát, kiểm tra kết quả commit, constraint và số hàng cập nhật.
-3. **Nhiều instance:** gửi request đồng thời đến hai tiến trình Java độc lập cùng dùng DB; kiểm tra rằng bất biến vẫn đúng.
-4. **Failure test:** mô phỏng transaction rollback, deadlock, timeout trước/sau commit và request gửi lại; xác minh idempotency và không mất dữ liệu nghiệp vụ.
-5. **Kiểm tra dưới tải:** theo dõi transaction throughput, p95/p99, lock wait, deadlock, CPU/IO và pool saturation; tối ưu sau khi đã chứng minh đúng đắn.
+1. **JVM unit tests:** prove shared counters/caches do not suffer race conditions within one instance.
+2. **DB integration tests:** run two real connections with a controlled execution schedule, checking commit outcomes, constraints, and updated row counts.
+3. **Multiple instances:** send concurrent requests to two independent Java processes sharing the DB; verify the invariant still holds.
+4. **Failure tests:** simulate transaction rollbacks, deadlocks, timeouts before/after commit, and resent requests; verify idempotency and no loss of business data.
+5. **Load testing:** monitor transaction throughput, p95/p99, lock waits, deadlocks, CPU/IO, and pool saturation; optimize only after correctness is proven.
 
-Thử nghiệm được thực hiện trên dữ liệu độc lập; không chạy kịch bản phá dữ liệu thật ở production. Khi một request timeout ở client, kết quả commit có thể chưa chắc chắn đối với client. Thiết kế API cần cơ chế tra cứu trạng thái/idempotency thay vì mặc nhiên cho rằng transaction thất bại.
+Experiments must run against isolated test data; never run destructive scenarios against real production data. When a request times out on the client, the commit outcome may be uncertain to the client. API design needs a status/idempotency lookup mechanism rather than assuming the transaction failed.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“Method được đánh dấu `synchronized` thì dữ liệu DB được an toàn.”** Chỉ đúng đối với những truy cập đồng bộ bằng **cùng monitor trong cùng JVM**; nó không khóa các tiến trình hoặc client khác của database.
+**"A method marked `synchronized` keeps DB data safe."** Only true for accesses synchronized by **the same monitor in the same JVM**; it does not lock other processes or database clients.
 
-**“Dùng `AtomicInteger` để giữ tồn kho là đủ.”** Bộ đếm nguyên tử bảo vệ một giá trị RAM; trạng thái có thể không khớp với tồn kho đã commit trong DB, đặc biệt khi restart hoặc chạy nhiều node.
+**"Using an `AtomicInteger` to hold inventory is enough."** An atomic counter protects an in-RAM value; state can diverge from committed DB stock, especially on restarts or across multiple nodes.
 
-**“Đã có `@Transactional` thì không xảy ra lost update.”** Transaction tạo ranh giới commit/rollback nhưng tại mức cô lập thông dụng, kiểu đọc – tính – ghi có thể vẫn ghi đè giá trị cũ. Cần điều kiện nguyên tử, version, khóa hoặc isolation phù hợp.
+**"With `@Transactional`, lost updates cannot happen."** A transaction defines commit/rollback boundaries, yet under common isolation levels, read–compute–write can still overwrite stale values. Atomic conditions, versions, locks, or suitable isolation are required.
 
-**“SELECT kiểm tra không trùng rồi INSERT là an toàn.”** Hai giao dịch có thể cùng thấy dữ liệu chưa tồn tại. Đặt quy tắc duy nhất trong schema, rồi xử lý conflict có chủ đích.
+**"`SELECT` to check for no duplicates followed by `INSERT` is safe."** Two transactions can both see the data does not yet exist. Put the uniqueness rule in the schema, then handle conflicts intentionally.
 
-**“Chỉ cần tăng mọi transaction lên SERIALIZABLE.”** SERIALIZABLE có thể phù hợp với bất biến phức tạp, nhưng cần hiểu cách engine phát hiện xung đột, xử lý retry và tác động hiệu năng. Bất biến đơn giản thường diễn đạt rõ hơn bằng constraint hoặc một conditional UPDATE.
+**"Just raise every transaction to `SERIALIZABLE`."** `SERIALIZABLE` may fit complex invariants, but requires understanding how the engine detects conflicts, handling retries, and assessing performance impact. Simple invariants are often expressed more clearly via constraints or a conditional `UPDATE`.
 
-**“Row lock bảo vệ mọi hàng thỏa một điều kiện trong tương lai.”** Khóa hàng hiện có không tự bảo vệ tập kết quả trước thao tác insert gây phantom; cần xác định bất biến trên hàng hay trên tập hàng.
+**"Row locks protect every future row matching a condition."** Locking existing rows does not automatically guard the result set against phantom-causing inserts; distinguish row-level invariants from set-level invariants.
 
-**“JVM chạy một instance nên khóa Java sẽ luôn đủ.”** Bối cảnh triển khai có thể thay đổi: scale-out, batch worker, migration script, console admin, dịch vụ khác. Quy tắc dữ liệu bền vững nên được bảo vệ tại điểm chung mà mọi writer phải đi qua.
+**"The JVM runs a single instance so Java locks will always suffice."** Deployment context can change: scale-out, batch workers, migration scripts, admin consoles, other services. Persistent data rules should be enforced at the common point every writer must pass through.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — phân loại lỗi.** Một singleton Java service chứa `HashMap<Long, String>` được nhiều HTTP thread ghi đồng thời; cùng lúc hai service instance đều đọc `stock=5`, tính `4` và ghi `stock=4`. Xác định lỗi nào thuộc an toàn luồng JVM, lỗi nào thuộc đồng thời database. Đề xuất một giải pháp riêng cho mỗi lỗi.
+**Exercise 1 — Classify the bug.** A singleton Java service holds a `HashMap<Long, String>` written concurrently by multiple HTTP threads; meanwhile, two service instances both read `stock=5`, compute `4`, and write `stock=4`. Identify which bug belongs to JVM thread safety and which belongs to database concurrency. Propose a separate fix for each.
 
-*Gợi ý:* `HashMap` dùng chung cần thiết kế lại thành dữ liệu bất biến, cấu trúc concurrent hoặc đồng bộ hóa đúng; thao tác cập nhật tồn kho cần DB atomic UPDATE/optimistic locking. Chỉ đổi `HashMap` thành `ConcurrentHashMap` không sửa lỗi lost update.
+*Hint:* The shared `HashMap` should be redesigned using immutable data, a concurrent structure, or proper synchronization; the stock update needs a DB atomic `UPDATE`/optimistic locking. Merely switching `HashMap` to `ConcurrentHashMap` does not fix the lost update.
 
-**Bài 2 — sửa quy trình giữ ghế.** Hai người cùng đặt `seat_id=15` cho `event_id=730` trong tenant 42. Viết một schema UNIQUE phù hợp và SQL INSERT giải quyết conflict. Giải thích vì sao `SELECT COUNT(*)` trước INSERT chưa đủ.
+**Exercise 2 — Fix the seat reservation flow.** Two people simultaneously book `seat_id=15` for `event_id=730` in tenant 42. Write an appropriate `UNIQUE` schema and a SQL `INSERT` that resolves conflicts. Explain why `SELECT COUNT(*)` before `INSERT` is insufficient.
 
-**Bài 3 — xác định transaction boundary.** Một thao tác mua hàng cần trừ 1 sản phẩm, tạo đơn và ghi một sự kiện gửi email. Hãy xác định những thay đổi phải ở cùng transaction DB, cách kiểm tra số hàng UPDATE, và cách dùng outbox để xử lý email khi commit thành công. Giải thích việc retry khi client mất kết nối sau COMMIT.
+**Exercise 3 — Define transaction boundaries.** A purchase operation must deduct 1 product, create an order, and record an email-sending event. Identify which changes must be in the same DB transaction, how to check the `UPDATE` row count, and how to use an outbox to process the email upon commit. Explain retrying when the client disconnects after `COMMIT`.
 
-**Bài 4 — đo tranh chấp.** Dùng hai connection trên database thử nghiệm để chạy cùng lúc conditional UPDATE trên một sản phẩm tồn kho 1. Dự đoán số lần UPDATE trả 1 và số lần trả 0, kiểm tra tồn kho cuối và lý do `synchronized` trên một Java service singleton không đủ chứng minh kết quả cho hai JVM.
+**Exercise 4 — Measure contention.** Use two connections on a test database to execute conditional `UPDATE` concurrently on a product with stock 1. Predict how many `UPDATE` calls return 1 and how many return 0, verify final stock, and explain why `synchronized` on a Java singleton service is insufficient to prove the outcome across two JVMs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thread safety bảo vệ tính nhất quán của trạng thái chia sẻ trong phạm vi JVM; kiểm soát đồng thời tại kho dữ liệu bảo vệ các bất biến bền vững trước nhiều transaction và nhiều tiến trình.** Một ứng dụng Java cần cả hai, nhưng chúng xử lý các ranh giới khác nhau. Khi quy tắc nghiệp vụ nằm trên dữ liệu của database, hãy thực thi nó càng gần dữ liệu càng tốt bằng **constraint, SQL nguyên tử, transaction, khóa hoặc kiểm tra phiên bản**, rồi kiểm thử trên nhiều kết nối và nhiều instance.
+**Thread safety protects the consistency of shared state within the JVM; concurrency control at the data store protects durable invariants across multiple transactions and multiple processes.** A Java application needs both, but they guard different boundaries. When a business rule governs database data, enforce it as close to the data as possible with **constraints, atomic SQL, transactions, locks, or version checks**, then test across multiple connections and multiple instances.

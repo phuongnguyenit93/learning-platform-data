@@ -1,50 +1,50 @@
-# Tạo bản dựng đầu tiên bằng docker build và kiểm tra container kết quả
+# Building Your First Image with docker build and Inspecting the Resulting Container
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Dockerfile**, **build context**, **image** và **container**; giải thích vì sao build thành công chưa đồng nghĩa ứng dụng chạy thành công.
-- Tạo một Dockerfile nhỏ, dùng `docker build` để đóng gói ứng dụng, đặt tên image bằng `--tag` và đọc các bước build/cached layer.
-- Chạy container từ image vừa tạo với `docker run`, ánh xạ cổng, kiểm tra nội dung HTTP, log, tiến trình, trạng thái và cấu hình thực tế.
-- Sử dụng `docker image ls`, `docker image inspect`, `docker ps`, `docker logs`, `docker exec`, `docker port` và `docker container inspect` có chủ đích.
-- Hiểu vì sao sửa file nguồn hoặc build lại cùng tag **không tự thay đổi container đã chạy**, và biết cách triển khai phiên bản mới.
-- Chẩn đoán các lỗi đầu tiên thường gặp: sai build context, `COPY` không thấy file, daemon không kết nối được, cổng bị chiếm, ứng dụng chỉ bind loopback, hoặc container thoát ngay.
+- Distinguish **Dockerfile**, **build context**, **image**, and **container**; explain why a successful build does not automatically mean the application runs successfully.
+- Write a small Dockerfile, package an application with `docker build`, name the image using `--tag`, and read build steps/cached layers.
+- Run a container from the new image with `docker run`, map ports, and verify HTTP responses, logs, processes, status, and runtime configuration.
+- Use `docker image ls`, `docker image inspect`, `docker ps`, `docker logs`, `docker exec`, `docker port`, and `docker container inspect` purposefully.
+- Understand why editing source files or rebuilding the same tag **does not automatically update an already-running container**, and how to roll out a new version.
+- Diagnose common beginner errors: wrong build context, `COPY` missing files, unreachable daemon, port conflicts, app binding loopback only, or containers exiting immediately.
 
-## 1. Bản đồ hành trình: từ thư mục dự án đến ứng dụng chạy
+## 1. Journey map: from project directory to running application
 
-Một lệnh `docker build` yêu cầu builder đọc Dockerfile và dữ liệu từ **build context** để tạo ra **image**. Image là một mẫu bất biến theo nội dung lớp filesystem và cấu hình. Khi dùng `docker run`, Docker Engine tạo **container** từ image; container có tiến trình và các thiết lập runtime riêng.
+A `docker build` command tells the builder to read a Dockerfile and files from the **build context** to produce an **image**. An image is an immutable template of filesystem layers and configuration. When `docker run` executes, Docker Engine creates a **container** from that image with its own process and runtime settings.
 
 ~~~mermaid
 flowchart LR
-    A["Thư mục dự án<br/>Dockerfile, index.html, .dockerignore"] --> B["docker build -t first-web:1.0 ."]
+    A["Project directory<br/>Dockerfile, index.html, .dockerignore"] --> B["docker build -t first-web:1.0 ."]
     B --> C["Image store<br/>first-web:1.0"]
     C --> D["docker run<br/>container first-web-c1"]
-    D --> E["HTTP server trong container<br/>0.0.0.0:8080"]
-    F["Trình duyệt / curl trên host"] -->|"127.0.0.1:18080"| D
+    D --> E["HTTP server in container<br/>0.0.0.0:8080"]
+    F["Browser / curl on host"] -->|"127.0.0.1:18080"| D
     G["docker image inspect"] --> C
     H["docker ps / logs / inspect / exec"] --> D
 ~~~
 
-Chuỗi thao tác cần ghi nhớ:
+Workflow sequence to remember:
 
-| Bước | Lệnh chính | Câu hỏi được trả lời |
+| Step | Primary commands | Question answered |
 | --- | --- | --- |
-| Chuẩn bị | Tạo `Dockerfile`, file ứng dụng và `.dockerignore` | Builder sẽ nhận những nguồn nào? |
-| Build | `docker build -t first-web:1.0 .` | Image có được tạo thành công không? |
-| Kiểm tra image | `docker image ls`, `docker image inspect` | Image đã có trong Docker Engine và có cấu hình gì? |
-| Chạy | `docker run -d --name ... -p ... IMAGE` | Container được tạo và tiến trình có chạy không? |
-| Kiểm tra kết quả | `docker ps`, `docker logs`, `curl`, `docker exec` | Ứng dụng có thực sự phục vụ yêu cầu không? |
-| Cập nhật | Sửa nguồn → build lại → tạo container mới | Vì sao phiên bản đang chạy chưa thay đổi? |
-| Dọn dẹp | `docker stop`, `docker rm`, `docker image rm` | Thu hồi đúng tài nguyên lab, tránh xóa nhầm? |
+| Prepare | Create `Dockerfile`, app files, and `.dockerignore` | Which sources will the builder receive? |
+| Build | `docker build -t first-web:1.0 .` | Was the image created successfully? |
+| Inspect image | `docker image ls`, `docker image inspect` | Is the image in Docker Engine and what config does it carry? |
+| Run | `docker run -d --name ... -p ... IMAGE` | Was the container created and is its process running? |
+| Verify results | `docker ps`, `docker logs`, `curl`, `docker exec` | Is the application actually serving requests? |
+| Update | Edit source → rebuild → create new container | Why hasn't the running version changed yet? |
+| Clean up | `docker stop`, `docker rm`, `docker image rm` | Reclaim only lab resources without deleting unrelated items? |
 
-> Điểm cốt lõi: **Build tạo image; run tạo và khởi chạy container.** Thành công ở hai bước này còn phải được xác nhận bằng log và một truy vấn thực tế đến ứng dụng.
+> Core point: **Build creates an image; run creates and starts a container.** Success in those two steps still must be confirmed via logs and a real request to the application.
 
-## 2. Chuẩn bị Docker Engine và chọn đúng môi trường
+## 2. Preparing Docker Engine and choosing the right environment
 
-Bài thực hành sử dụng một Docker Engine chạy **Linux containers**. Có thể là Docker Engine trên Linux hoặc Docker Desktop sử dụng backend Linux. Bạn cần có Docker CLI, quyền thao tác với daemon, kết nối để tải base image lần đầu, và cổng host `18080` chưa bị chiếm.
+This lab uses a Docker Engine running **Linux containers**. That can be Docker Engine on Linux or Docker Desktop using its Linux backend. You need the Docker CLI, permission to access the daemon, connectivity to pull the base image the first time, and a free host port `18080`.
 
-Trước tiên kiểm tra:
+Check first:
 
 ~~~bash
 docker version
@@ -52,29 +52,29 @@ docker context show
 docker info --format 'Engine={{.Name}} OS={{.OSType}} Arch={{.Architecture}}'
 ~~~
 
-- `docker version` có hai phần client và server khi kết nối daemon thành công. Chỉ có client version không chứng minh Engine đang hoạt động.
-- `docker context show` chỉ tên context đang được chọn; dùng `docker context ls` nếu cần biết các lựa chọn.
-- `docker info` thực sự truy vấn daemon và giúp xác minh `OSType=linux` cho lab này.
+- `docker version` shows both client and server sections when connected to the daemon. Seeing only the client version does not prove the Engine is running.
+- `docker context show` displays the active context name; run `docker context ls` to see available contexts.
+- `docker info` actively queries the daemon and confirms `OSType=linux` for this lab.
 
-**Cảnh báo về Docker context:** Nếu CLI đang trỏ tới daemon staging/production từ xa, `docker build` và `docker run` có thể tác động tới Engine đó. Hãy dùng một Engine **local hoặc môi trường lab đã được cấp quyền**, không chạy bài thực hành trên production. Với Buildx, cấu hình builder được chọn có thể còn khác endpoint ngầm định; `docker buildx ls` hữu ích khi có nhiều builder.
+**Docker context warning:** If your CLI points to a remote staging/production daemon, `docker build` and `docker run` act on that Engine. Use a **local Engine or authorized lab environment**, never run practice labs on production. With Buildx, the selected builder can even differ from the default endpoint; `docker buildx ls` helps when multiple builders exist.
 
-### Cách đọc các lỗi tiền kiểm
+### Reading preflight errors
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| `docker: command not found` | Cài Docker CLI và kiểm tra `PATH`. |
-| `Cannot connect to the Docker daemon` | Daemon/Desktop đã khởi động chưa, context/`DOCKER_HOST` có đúng không? |
-| `permission denied ... docker.sock` | Tài khoản có quyền dùng Docker socket không? |
-| `OSType=windows` | Chuyển sang backend Linux containers hoặc dùng host Linux phù hợp. |
-| Pull base image bị TLS/proxy/DNS | Kiểm tra mạng và cấu hình truy cập registry của môi trường builder/Engine. |
+| `docker: command not found` | Install Docker CLI and check `PATH`. |
+| `Cannot connect to the Docker daemon` | Is the daemon/Desktop running, and are context/`DOCKER_HOST` right? |
+| `permission denied ... docker.sock` | Does your account have permission to access the Docker socket? |
+| `OSType=windows` | Switch to the Linux containers backend or use a Linux host. |
+| Base image pull fails on TLS/proxy/DNS | Check networking and registry access configuration on the builder/Engine. |
 
-Trên Linux, quyền truy cập Docker daemon có thể cấp khả năng quản trị host rất rộng. Không tùy tiện thay quyền socket thành `777` chỉ để vượt lỗi. Trên Docker Desktop, kiểm tra backend đang chạy; trên Engine từ xa, chú ý quyền và đường mạng của daemon.
+On Linux, Docker daemon access can grant broad host administration privileges. Never blindly set socket permissions to `777` to bypass errors. On Docker Desktop, check the running backend; on remote Engines, check permissions and network paths to the daemon.
 
-## 3. Tạo dự án tối giản có một trang web
+## 3. Creating a minimal project with one web page
 
-Để tập trung vào Dockerfile và vòng đời build, ta dùng **Python HTTP server tích hợp**. Không cần cài web framework, package manager hoặc source phức tạp.
+To focus on the Dockerfile and build lifecycle, we use **Python's built-in HTTP server**. No web frameworks, package managers, or complex source code are needed.
 
-Tạo một thư mục mới có cấu trúc:
+Create a new directory structured as:
 
 ~~~text
 first-docker-build/
@@ -83,25 +83,25 @@ first-docker-build/
 └── .dockerignore
 ~~~
 
-Tên thư mục chỉ là ví dụ. Ba đoạn nội dung dưới đây phải được lưu thành **ba file riêng** trong cùng thư mục. Trên Linux/macOS có thể dùng trình soạn thảo hoặc tạo thư mục bằng `mkdir -p first-docker-build`; trên Windows cũng có thể tạo thư mục/file bằng VS Code hoặc File Explorer.
+The directory name is illustrative. The three blocks below must be saved as **three separate files** inside that same directory. On Linux/macOS, use an editor or `mkdir -p first-docker-build`; on Windows, create the folder/files in VS Code or File Explorer.
 
 ### 3.1. File `index.html`
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Docker build dau tien</title>
+  <title>First Docker build</title>
 </head>
 <body>
-  <h1>Docker build thanh cong - V1</h1>
-  <p>Trang nay duoc dong goi trong Docker image.</p>
+  <h1>Docker build succeeded - V1</h1>
+  <p>This page is packaged inside a Docker image.</p>
 </body>
 </html>
 ~~~
 
-File này là nội dung để HTTP server phục vụ; khi build, `COPY` sẽ đưa byte của nó vào image. Tên file `index.html` cần chính xác, nhất là trên filesystem phân biệt chữ hoa/thường.
+This file provides content served by the HTTP server; at build time, `COPY` puts its bytes into the image. The filename `index.html` must match exactly, especially on case-sensitive filesystems.
 
 ### 3.2. File `Dockerfile`
 
@@ -118,21 +118,21 @@ EXPOSE 8080
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0", "--directory", "/site"]
 ~~~
 
-Đây là Dockerfile đủ để build và chạy lab trên image Python Alpine có công cụ `python`. Phiên bản `python:3.12-alpine` là **tag tham chiếu**, không phải digest được pin vĩnh viễn; trong production cần quy trình quản lý base image và cập nhật bản vá.
+This Dockerfile suffices to build and run the lab on a Python Alpine image containing `python`. `python:3.12-alpine` is a **reference tag**, not an immutable pinned digest; production needs base image lifecycle and patch management.
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-| Chỉ thị | Vai trò trong ví dụ | Điều cần nhớ |
+| Instruction | Role in example | Key points |
 | --- | --- | --- |
-| `# syntax=docker/dockerfile:1` | Chọn cú pháp Dockerfile frontend theo kênh ổn định được hỗ trợ bởi BuildKit. | Không phải chỉ thị của shell; backend phải hỗ trợ. |
-| `FROM python:3.12-alpine` | Chọn image nền có Python trên Alpine Linux. | Builder có thể phải pull base image; tag có thể cập nhật. |
-| `WORKDIR /site` | Đặt thư mục làm việc cho chỉ thị sau và mặc định runtime. | Đường dẫn tương đối ở `COPY` có thể dựa trên đây. |
-| `COPY index.html ./index.html` | Copy file trong build context vào `/site/index.html`. | File phải thuộc context và không bị ignore. |
-| `USER 10001:10001` | Chạy command mặc định với UID/GID không phải root. | Giảm quyền tiến trình; file/trình phục vụ phải cho phép đọc. |
-| `EXPOSE 8080` | Ghi metadata rằng ứng dụng dự kiến lắng nghe TCP cổng 8080. | **Không tự xuất bản cổng ra host.** |
-| `CMD ["python", ...]` | Command mặc định khi container được tạo mà không override. | Dạng JSON/exec form giúp tránh một shell wrapper không cần thiết. |
+| `# syntax=docker/dockerfile:1` | Selects stable Dockerfile frontend syntax supported by BuildKit. | Not a shell directive; requires backend support. |
+| `FROM python:3.12-alpine` | Selects base image with Python on Alpine Linux. | Builder may pull base image; tag can move over time. |
+| `WORKDIR /site` | Sets working directory for later instructions and runtime default. | Relative destinations in `COPY` resolve from here. |
+| `COPY index.html ./index.html` | Copies file from build context into `/site/index.html`. | File must be inside context and not ignored. |
+| `USER 10001:10001` | Runs default command under non-root UID/GID. | Reduces process privileges; served files must be readable. |
+| `EXPOSE 8080` | Records metadata that app expects to listen on TCP 8080. | **Does not publish port to host.** |
+| `CMD ["python", ...]` | Default command when container runs without overrides. | JSON/exec form avoids an unnecessary shell wrapper. |
 
-Python `http.server` được dùng **chỉ để học và thử nghiệm**, không phải cấu hình web server production đã harden. Việc chọn port 8080 tránh phụ thuộc quyền bind cổng đặc quyền khi chạy non-root.
+Python `http.server` is used **strictly for learning and testing**, not as a hardened production web server. Port 8080 avoids requiring privileged port-binding capabilities when running non-root.
 
 ### 3.3. File `.dockerignore`
 
@@ -146,49 +146,49 @@ __pycache__/
 node_modules/
 ~~~
 
-`.dockerignore` giúp loại những file không cần thiết khỏi build context. Với lab, chỉ cần `index.html` và Dockerfile; không đưa credential, môi trường phát triển, log hoặc thư mục dependency vào image.
+`.dockerignore` keeps unneeded files out of the build context. For this lab, only `index.html` and `Dockerfile` are needed; exclude credentials, dev environments, logs, or dependency folders from images.
 
-**Không xem `.dockerignore` là hệ thống quản lý secret.** Dù một file bị ignore, bạn vẫn cần kiểm soát secret tại CI, build command, repo và runtime. Một file cần cho `COPY` mà bị ignore sẽ khiến build thất bại.
+**Do not treat `.dockerignore` as a secrets management system.** Even when files are ignored, you still must protect secrets across CI, build flags, repositories, and runtime. Ignoring a file needed by `COPY` will make the build fail.
 
-## 4. Hiểu lệnh `docker build` và dấu chấm cuối
+## 4. Understanding `docker build` and the trailing dot
 
-Di chuyển vào thư mục dự án, nơi có Dockerfile và `index.html`:
+Change into the project directory containing `Dockerfile` and `index.html`:
 
 ~~~bash
 cd first-docker-build
 docker build -t first-web:1.0 .
 ~~~
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 docker build [OPTIONS] PATH | URL | -
 ~~~
 
-Trong lệnh thực hành:
+In the lab command:
 
-- `docker build`: yêu cầu tạo một image dựa trên Dockerfile.
-- `-t first-web:1.0`: gắn **repository/tag** cục bộ cho kết quả. Đây là tên do bạn đặt, không tự push lên registry.
-- `.`: **build context là thư mục hiện tại**, tức nơi chứa Dockerfile và file ứng dụng.
+- `docker build`: requests creating an image from a Dockerfile.
+- `-t first-web:1.0`: assigns a local **repository/tag** to the output. This names it locally and does not push to a registry.
+- `.`: **sets the build context to the current directory**, where the Dockerfile and application file reside.
 
-Builder đọc Dockerfile mặc định từ context, trừ khi bạn chọn file bằng `-f`/`--file`.
+By default, the builder reads `Dockerfile` from the context unless you specify one with `-f`/`--file`.
 
 ~~~bash
-# Vẫn sử dụng context thư mục hiện tại, nhưng chỉ rõ Dockerfile
+# Still uses current directory as context, while naming Dockerfile explicitly
 docker build --file Dockerfile --tag first-web:1.0 .
 ~~~
 
-**Nhầm lẫn phổ biến:** `-f path/to/Dockerfile` chỉ chọn file hướng dẫn build; nó **không tự thay đổi build context**. Với `docker build -f docker/Dockerfile .`, source của `COPY index.html ...` vẫn được tìm theo context `.`, không mặc định theo thư mục `docker/`.
+**Common confusion:** `-f path/to/Dockerfile` selects only the build instructions file; it **does not change the build context**. With `docker build -f docker/Dockerfile .`, `COPY index.html ...` still searches in context `.`, not automatically in `docker/`.
 
-### Docker CLI gửi cái gì tới builder?
+### What does the Docker CLI send to the builder?
 
-Docker xây dựng từ một **build context** gồm những file mà builder được phép truy cập. Với BuildKit hiện đại, việc truyền context có thể tối ưu theo những file thực sự cần dùng, nhưng giới hạn nguồn vẫn là context được chọn và các named/remote context được khai báo riêng.
+Docker builds from a **build context** containing files the builder is permitted to access. With modern BuildKit, transfer can be optimized to files actually needed, yet the source boundary remains the chosen context plus any explicitly declared named/remote contexts.
 
-Trong ví dụ, `COPY index.html ./index.html` đọc từ `first-docker-build/index.html`. Không thể tùy ý `COPY ../secrets.txt` để ra ngoài phạm vi context. Nếu có file nằm bên ngoài, hãy thiết kế lại context hoặc named context phù hợp, không mở cả thư mục home chỉ vì thiếu file.
+Here, `COPY index.html ./index.html` reads `first-docker-build/index.html`. You cannot arbitrarily `COPY ../secrets.txt` outside the context boundary. If a file resides elsewhere, redesign the context or use a named build context rather than opening your entire home directory.
 
-## 5. Đọc output và phân biệt build thành công với chạy thành công
+## 5. Reading output and distinguishing a successful build from a successful run
 
-Với Docker dùng BuildKit, output có thể trông như:
+With BuildKit enabled, output looks roughly like:
 
 ~~~text
 [+] Building ...
@@ -202,45 +202,45 @@ Với Docker dùng BuildKit, output có thể trông như:
  => => naming to docker.io/library/first-web:1.0
 ~~~
 
-Đây là **minh họa rút gọn**, không phải output cố định; phiên bản builder, backend và cache có thể làm bước/nhãn khác nhau. Một số chỉ thị như `WORKDIR`, `USER`, `EXPOSE`, `CMD` được ghi thành metadata hoặc kết quả snapshot, không nhất thiết mỗi dòng tạo một layer filesystem riêng.
+This is an **abbreviated illustration**, not fixed output; builder version, backend, and cache state alter steps/labels. Instructions such as `WORKDIR`, `USER`, `EXPOSE`, and `CMD` update metadata or snapshots rather than each necessarily emitting a separate filesystem layer.
 
-Để xem log chi tiết hơn:
+For more verbose logs:
 
 ~~~bash
 docker build --progress=plain -t first-web:1.0 .
 ~~~
 
-Khi build thành công:
+When the build succeeds:
 
-1. Builder tạo một image với nội dung và cấu hình mặc định.
-2. Docker lưu/tag image theo khả năng của image store/builder đang chọn.
-3. **Không có container mới được chạy chỉ vì lệnh build thành công**.
-4. Chưa thể kết luận HTTP server hoạt động, cổng mở hay trang web đúng nội dung cho tới khi chạy và kiểm tra.
+1. The builder creates an image with contents and default config.
+2. Docker stores/tags the image per your active image store/builder.
+3. **No container starts automatically just because the build succeeded.**
+4. You cannot conclude the HTTP server works, ports are open, or the page content is right until you run and test it.
 
-Nếu thấy dòng `CACHED`, nghĩa builder tái sử dụng kết quả đã tính từ lần build trước theo cơ chế cache. Không phải dấu hiệu bỏ qua source sai; nhưng nếu cần đánh giá nguồn vừa thay đổi, phải xác minh file trong context và nội dung image sau build.
+Seeing `CACHED` means the builder reused previously computed step results via caching. It does not mean wrong sources were ignored; still, when verifying source edits, check files in context and contents of the built image.
 
-### `--pull` và `--no-cache` khác nhau
+### `--pull` vs. `--no-cache`
 
 ~~~bash
-# Khi cần yêu cầu kiểm tra cập nhật base image theo tag
+# Ask builder to check for an updated base image matching the tag
 docker build --pull -t first-web:1.0 .
 
-# Khi muốn không tái sử dụng cache của các bước build
+# Ask builder not to reuse cached build steps
 docker build --no-cache -t first-web:1.0 .
 ~~~
 
-`--pull` yêu cầu builder thử pull image nền mới hơn theo tham chiếu; `--no-cache` yêu cầu không dùng cache cho các bước build. **`--no-cache` không đồng nghĩa luôn cập nhật base image** nếu bạn không yêu cầu pull. Không nên chạy hai tùy chọn này theo thói quen cho mọi build vì làm giảm tốc độ và có thể tăng lưu lượng registry.
+`--pull` tries to pull a newer base image matching the reference; `--no-cache` disables step caching during the build. **`--no-cache` does not mean refreshing the base image** unless you also pull. Avoid passing both flags blindly on every build, as they slow builds and increase registry traffic.
 
-## 6. Kiểm tra image vừa tạo, trước khi chạy
+## 6. Inspecting the newly built image before running
 
-Trước khi `docker run`, xác minh image nằm trong Docker Engine:
+Before `docker run`, confirm the image exists in Docker Engine:
 
 ~~~bash
 docker image ls first-web
 docker image inspect first-web:1.0
 ~~~
 
-Lọc các trường quan trọng bằng Go template:
+Extract key fields with Go templates:
 
 ~~~bash
 docker image inspect --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}' first-web:1.0
@@ -249,22 +249,22 @@ docker image inspect --format 'Cmd={{json .Config.Cmd}} ExposedPorts={{json .Con
 docker image inspect --format 'Layers={{json .RootFS.Layers}}' first-web:1.0
 ~~~
 
-Kết quả cần kiểm tra:
+Fields to verify:
 
-| Trường | Mong đợi từ Dockerfile | Lưu ý |
+| Field | Expected from Dockerfile | Notes |
 | --- | --- | --- |
-| `Config.User` | `10001:10001` | Danh tính mặc định; có thể bị ghi đè khi chạy. |
-| `Config.WorkingDir` | `/site` | Thư mục làm việc, không phải mount trên host. |
-| `Config.Cmd` | Lệnh `python -m http.server ...` | Cấu hình mặc định, không chứng minh tiến trình đã khởi động. |
-| `Config.ExposedPorts` | Có `8080/tcp` | Metadata, **chưa phải host port mapping**. |
-| `Os` / `Architecture` | Phù hợp biến thể image đã chọn | Nếu khác host, kiểm tra tương thích nền tảng. |
-| `Id` / `RootFS.Layers` | Image ID và danh sách layer DiffID | Image ID khác container ID và manifest digest từ registry. |
+| `Config.User` | `10001:10001` | Default identity; overridable at runtime. |
+| `Config.WorkingDir` | `/site` | Working directory, not a host mount. |
+| `Config.Cmd` | `python -m http.server ...` command | Default config; does not prove process started. |
+| `Config.ExposedPorts` | Contains `8080/tcp` | Metadata only, **not a host port mapping**. |
+| `Os` / `Architecture` | Matches selected image variant | If different from host, check platform compatibility. |
+| `Id` / `RootFS.Layers` | Image ID and layer DiffID list | Image ID differs from container ID and registry manifest digest. |
 
-Lệnh `docker image inspect` xem **image**, trong khi `docker container inspect` xem **cấu hình và trạng thái của container đang/đã tồn tại**. Đừng lẫn `Config.ExposedPorts` với `HostConfig.PortBindings` trong cấu hình container.
+`docker image inspect` examines the **image**, whereas `docker container inspect` examines the **configuration and state of an existing container**. Never confuse `Config.ExposedPorts` with `HostConfig.PortBindings` on a container.
 
-## 7. Chạy container từ image với `docker run`
+## 7. Running a container from the image with `docker run`
 
-Trên Docker Engine **local dành cho lab**, chạy:
+On a **local Docker Engine dedicated to the lab**, run:
 
 ~~~bash
 docker run -d \
@@ -274,39 +274,39 @@ docker run -d \
   first-web:1.0
 ~~~
 
-Nếu dùng PowerShell và không muốn xử lý dấu nối dòng, dùng một dòng tương đương:
+In PowerShell, to avoid line-continuation syntax, run the single-line equivalent:
 
 ~~~powershell
 docker run -d --name first-web-c1 --publish 127.0.0.1:18080:8080 --restart no first-web:1.0
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-d`: chạy ở chế độ detached; CLI thường trả container ID.
-- `--name first-web-c1`: đặt tên dễ nhận diện thay vì dùng tên Docker tự sinh.
-- `--publish 127.0.0.1:18080:8080`: ánh xạ **host loopback 18080** tới **container TCP 8080**.
-- `--restart no`: không tự restart khi tiến trình kết thúc, thuận tiện quan sát lỗi; đây cũng là mặc định nếu không đặt policy khác.
-- `first-web:1.0`: image được dùng để **tạo container mới**.
+- `-d`: runs in detached mode; CLI prints the container ID.
+- `--name first-web-c1`: assigns a recognizable name rather than an auto-generated one.
+- `--publish 127.0.0.1:18080:8080`: maps **host loopback 18080** to **container TCP 8080**.
+- `--restart no`: disables auto-restarts on exit so failures are easy to observe; also the default if omitted.
+- `first-web:1.0`: the image used to **create the new container**.
 
-Vì ta dùng port host `18080`, người dùng trên chính máy chạy Docker Engine local có thể truy cập `http://127.0.0.1:18080` nếu mạng và port forwarding hoạt động đúng. Việc bind vào `127.0.0.1` giúp tránh cố ý xuất bản lên mọi interface; nó **không thay thế firewall, quản lý truy cập hoặc hardening**. Một số phiên bản Docker cũ có hành vi port publishing khác, vì vậy production vẫn cần kiểm chứng.
+Because we bound host port `18080`, anyone on the machine running the local Docker Engine can visit `http://127.0.0.1:18080` if networking and forwarding work. Binding `127.0.0.1` avoids exposing it across all interfaces unintentionally; it **does not replace firewalls, access control, or hardening**. Some older Docker configurations behave differently for port publishing, so production always needs verification.
 
-### Vì sao Python phải bind `0.0.0.0` trong container?
+### Why must Python bind `0.0.0.0` inside the container?
 
-Trong Dockerfile, server dùng:
+In the Dockerfile, the server runs:
 
 ~~~text
 python -m http.server 8080 --bind 0.0.0.0 --directory /site
 ~~~
 
-`0.0.0.0` ở đây là **địa chỉ lắng nghe bên trong network namespace của container**. Nếu server chỉ bind `127.0.0.1` **bên trong container**, yêu cầu đi qua Docker port publishing tới interface của container thường không truy cập được service. Địa chỉ host `127.0.0.1:18080` và địa chỉ listen trong container là **hai lớp khác nhau**.
+Here `0.0.0.0` is the **listening address inside the container's network namespace**. If the server binds only `127.0.0.1` **inside the container**, requests arriving through Docker port publishing on the container's network interface usually cannot reach the service. Host `127.0.0.1:18080` and the container's internal listening address are **two separate layers**.
 
-> `EXPOSE 8080` chỉ mô tả cổng dự kiến. **`--publish ...` của `docker run` mới tạo host port mapping.** Một web server phải thực sự lắng nghe trong container để mapping có ý nghĩa.
+> `EXPOSE 8080` only documents the intended port. **`--publish ...` on `docker run` creates the host port mapping.** A web server must actually listen inside the container for that mapping to work.
 
-## 8. Kiểm tra trạng thái, log và phản hồi HTTP
+## 8. Checking status, logs, and HTTP responses
 
-Không nên kết luận container hoạt động chỉ vì `docker run -d` trả về ID. Nếu tiến trình thoát ngay sau khi chạy, lệnh `run` vẫn có thể đã tạo container thành công.
+Never assume a container is healthy simply because `docker run -d` printed an ID. Even if the process crashes immediately, `run` can still create the container and return an ID.
 
-### 8.1. Trạng thái và port mapping
+### 8.1. Status and port mapping
 
 ~~~bash
 docker ps --filter name=first-web-c1
@@ -314,23 +314,23 @@ docker ps -a --filter name=first-web-c1
 docker port first-web-c1
 ~~~
 
-Kết quả mong đợi từ `docker ps` thường chứa `Up ...` và `127.0.0.1:18080->8080/tcp`. Nếu container không có trong `docker ps` nhưng có trong `docker ps -a`, xem cột `STATUS` hoặc inspect `State` để biết đã kết thúc.
+Expected `docker ps` output shows `Up ...` and `127.0.0.1:18080->8080/tcp`. If missing from `docker ps` yet visible in `docker ps -a`, inspect `STATUS` or `State` to see why it exited.
 
-### 8.2. Kiểm tra bằng một HTTP request thực tế
+### 8.2. Testing with an actual HTTP request
 
-Trên Linux/macOS hoặc WSL có `curl`:
+On Linux/macOS or WSL with `curl`:
 
 ~~~bash
 curl -i http://127.0.0.1:18080/
 ~~~
 
-Trên Windows PowerShell, để tránh alias `curl` của một số phiên bản PowerShell:
+On Windows PowerShell, to avoid the `curl` alias in some PowerShell versions:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:18080/
 ~~~
 
-Một kết quả hợp lệ thường chứa:
+A valid response includes:
 
 ~~~text
 HTTP/1.0 200 OK
@@ -338,24 +338,24 @@ Content-type: text/html
 
 <!doctype html>
 ...
-<h1>Docker build thanh cong - V1</h1>
+<h1>Docker build succeeded - V1</h1>
 ...
 ~~~
 
-Đây là output minh họa; header cụ thể và cách hiển thị tùy phiên bản Python, OS và client. **Kiểm tra status HTTP và nội dung V1** sẽ chứng minh ứng dụng đang phục vụ đúng file đã build vào image.
+This is illustrative output; exact headers depend on Python version, OS, and client. **Checking the HTTP status and V1 body** proves the app serves the exact file packaged into the image.
 
-### 8.3. Đọc log ứng dụng
+### 8.3. Reading application logs
 
 ~~~bash
 docker logs --tail 20 first-web-c1
 docker logs --timestamps --tail 20 first-web-c1
 ~~~
 
-`python -m http.server` thường ghi thông tin request ra stderr mà Docker thu thập cùng stdout/stderr theo logging driver phù hợp. Khi đã gọi `curl`, log có thể hiển thị request tới `/` và status 200.
+`python -m http.server` writes request logs to stderr, which Docker captures alongside stdout via the logging driver. After running `curl`, logs show the request to `/` and status 200.
 
-Nếu ứng dụng tự ghi log vào file riêng mà không đẩy ra stdout/stderr, `docker logs` có thể không hiển thị nội dung mong đợi. Hãy kiểm tra logging driver và thiết kế log của ứng dụng thay vì suy ra “container không có hoạt động”.
+If an app writes logs only to internal files rather than stdout/stderr, `docker logs` may stay empty. Inspect the logging driver and app log routing rather than assuming "the container did nothing."
 
-### 8.4. Kiểm tra PID, UID và file thật trong container
+### 8.4. Inspecting PID, UID, and live files inside the container
 
 ~~~bash
 docker top first-web-c1
@@ -364,22 +364,22 @@ docker exec first-web-c1 cat /site/index.html
 docker exec first-web-c1 sh -c 'pwd; ls -l /site'
 ~~~
 
-- `docker top` giúp thấy tiến trình HTTP server.
-- `id` cho thấy UID/GID runtime thường là `10001:10001`.
-- `cat /site/index.html` cho thấy file đã được copy vào **filesystem image và container**, không nhất thiết là file đang được mount từ máy host.
-- `pwd`/`ls` kiểm tra thư mục làm việc và quyền đọc.
+- `docker top` lists running HTTP server processes.
+- `id` confirms runtime UID/GID is `10001:10001`.
+- `cat /site/index.html` confirms the file is in the **image/container filesystem**, rather than mounted from the host.
+- `pwd`/`ls` checks working directory and read permissions.
 
-`docker exec` đòi container đang chạy và có lệnh tương ứng trong image. Với image distroless không có shell hay `cat`, cần quan sát bằng công cụ khác được cho phép; không cài công cụ debug vào image production chỉ để kiểm chứng lab.
+`docker exec` requires a running container containing the requested tools. On distroless images without a shell or `cat`, observe via approved external tooling; never install debugging tools into production images just for lab checks.
 
-## 9. Kiểm tra cấu hình runtime bằng `docker container inspect`
+## 9. Inspecting runtime config with `docker container inspect`
 
-Đây là bước giúp kết nối Dockerfile với **container thực tế đã tạo**:
+This bridges the Dockerfile to the **actual created container**:
 
 ~~~bash
 docker container inspect first-web-c1
 ~~~
 
-Lọc các trường quan trọng:
+Filter key fields:
 
 ~~~bash
 docker container inspect --format 'Name={{.Name}} Status={{.State.Status}} Running={{.State.Running}} Exit={{.State.ExitCode}}' first-web-c1
@@ -389,52 +389,52 @@ docker container inspect --format 'Ports={{json .HostConfig.PortBindings}}' firs
 docker container inspect --format 'Started={{.State.StartedAt}} PID={{.State.Pid}}' first-web-c1
 ~~~
 
-| Trường | Cần hiểu |
+| Field | What to understand |
 | --- | --- |
-| `State.Status` / `State.Running` | Container hiện tại còn running hay đã exited. |
-| `State.ExitCode` | Mã thoát khi container dừng; khi đang chạy không dùng để kết luận về một lần lỗi chưa xảy ra. |
-| `Image` | Image ID cụ thể đã dùng để tạo container. |
-| `Config.Image` | Tên image tham chiếu khi tạo container; có thể vẫn là tag cũ dù tag đã được build lại. |
-| `Config.User` | User runtime đã được cấu hình. |
-| `HostConfig.PortBindings` | Các ánh xạ cổng của container, khác metadata `EXPOSE` trong image. |
-| `State.Pid` | PID từ góc nhìn daemon/host Linux hoặc VM chứa Docker Engine. |
+| `State.Status` / `State.Running` | Whether the container is currently running or exited. |
+| `State.ExitCode` | Exit code once stopped; while running, does not predict future failures. |
+| `Image` | Exact image ID used to create the container. |
+| `Config.Image` | Image reference name at creation; may still name a tag later overwritten by a rebuild. |
+| `Config.User` | Configured runtime user. |
+| `HostConfig.PortBindings` | Container port bindings, distinct from image `EXPOSE` metadata. |
+| `State.Pid` | PID seen by the Linux daemon/host or Docker Engine VM. |
 
-Việc `State.Running=true` chỉ cho biết tiến trình chính còn chạy. Nó **không chứng minh HTTP endpoint healthy**. Một ứng dụng có thể đang deadlock, không listen đúng port hoặc liên tục trả lỗi 500 trong khi container vẫn ở trạng thái running. Do đó cần kiểm tra cả **HTTP request** và log ứng dụng.
+`State.Running=true` only means the main process is alive. It **does not prove the HTTP endpoint is healthy**. An app can be deadlocked, listening on the wrong port, or returning HTTP 500s while the container stays running. Always test both **HTTP requests** and app logs.
 
-### Chạy lệnh nào để kiểm tra sức khỏe thực?
+### Which check proves real health?
 
-Với lab, `curl -i` và xác nhận nội dung V1 là phép kiểm tra trực tiếp. Với dịch vụ thực, nên có endpoint health/readiness phù hợp, metric, monitoring và quy trình kiểm tra dependency. `HEALTHCHECK` trong Dockerfile là cơ chế khác với `EXPOSE`; nó không tự xuất hiện chỉ vì chương trình đang nghe cổng.
+For this lab, `curl -i` verifying V1 content is a direct test. For real services, implement proper health/readiness endpoints, metrics, monitoring, and dependency checks. Dockerfile `HEALTHCHECK` is separate from `EXPOSE`; it does not appear automatically just because an app listens on a port.
 
-## 10. Sửa index.html, build lại và hiểu tính bất biến của image
+## 10. Editing index.html, rebuilding, and understanding image immutability
 
-**Thí nghiệm quan trọng:** Sửa file nguồn trên host **không tự làm đổi byte đã copy vào image**. Build lại cùng tag cũng không tự thay thế filesystem hoặc tiến trình của container cũ.
+**Key experiment:** Editing a source file on the host **does not alter bytes already copied into an image**. Rebuilding the same tag also does not replace the filesystem or process of an old container.
 
-### Bước 1 — Giữ container cũ đang chạy
+### Step 1 — Keep the old container running
 
-Trước khi sửa, xác nhận:
+Before editing, confirm:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' first-web:1.0
 docker container inspect --format '{{.Image}}' first-web-c1
 ~~~
 
-Hai giá trị thường bằng nhau tại thời điểm vừa chạy: container `first-web-c1` được tạo từ image ID có tag `first-web:1.0`.
+Both values match right after creation: container `first-web-c1` was created from the image ID currently tagged `first-web:1.0`.
 
-### Bước 2 — Sửa nội dung index.html thành V2
+### Step 2 — Update index.html to V2
 
-Trong file `index.html` ở build context, đổi tiêu đề:
+In `index.html` inside the build context, update the heading:
 
 ~~~html
-<h1>Docker build thanh cong - V2</h1>
+<h1>Docker build succeeded - V2</h1>
 ~~~
 
-Chỉ đổi dòng đó trong tài liệu HTML đã tạo; không cần thay cấu trúc khác. Sau khi lưu, lệnh sau **vẫn có thể trả V1** vì container cũ đang phục vụ file được copy vào image cũ:
+Change only that line in your HTML file without altering other structure. After saving, this command **still returns V1** because the old container serves the file copied into the old image:
 
 ~~~bash
 curl -i http://127.0.0.1:18080/
 ~~~
 
-### Bước 3 — Build lại cùng tag
+### Step 3 — Rebuild the same tag
 
 ~~~bash
 docker build -t first-web:1.0 .
@@ -442,11 +442,11 @@ docker image inspect --format '{{.Id}}' first-web:1.0
 docker container inspect --format '{{.Image}}' first-web-c1
 ~~~
 
-Khi nội dung `index.html` thực sự thay đổi và được builder dùng, image mới thông thường có **image ID khác**. Tag `first-web:1.0` được cập nhật để trỏ tới image vừa build; **container `first-web-c1` vẫn tham chiếu image ID cũ**.
+When `index.html` changed and the builder used it, the new image gets a **different image ID**. Tag `first-web:1.0` now points to the newly built image, while **container `first-web-c1` still references the old image ID**.
 
-Không nên dùng tag cố định như `1.0` để gắn tùy tiện nhiều bản nội dung trong production: nên đặt tag phát hành có quy tắc rõ ràng, kiểm soát digest và giữ khả năng rollback. Cách gắn lại cùng tag ở đây chỉ phục vụ thí nghiệm.
+Never reuse a fixed tag like `1.0` carelessly across changing builds in production: use clear versioned release tags, track digests, and preserve rollback capability. Reusing the same tag here is purely for the experiment.
 
-### Bước 4 — Tạo container thứ hai từ image mới
+### Step 4 — Start a second container from the new image
 
 ~~~bash
 docker run -d \
@@ -456,7 +456,7 @@ docker run -d \
   first-web:1.0
 ~~~
 
-Kiểm tra cả hai:
+Inspect both:
 
 ~~~bash
 docker ps --filter name=first-web-c
@@ -466,83 +466,83 @@ docker container inspect --format 'c1 image={{.Image}}' first-web-c1
 docker container inspect --format 'c2 image={{.Image}}' first-web-c2
 ~~~
 
-Trên Windows PowerShell, dùng `curl.exe` thay `curl` nếu cần. Quan sát kỳ vọng:
+On Windows PowerShell, use `curl.exe` instead of `curl` if needed. Expected observations:
 
-| Container | Host port | Nội dung | Image ID |
+| Container | Host port | Content | Image ID |
 | --- | --- | --- | --- |
-| `first-web-c1` | 18080 | V1 | ID của lần build thứ nhất |
-| `first-web-c2` | 18081 | V2 | ID của lần build thứ hai |
+| `first-web-c1` | 18080 | V1 | ID from first build |
+| `first-web-c2` | 18081 | V2 | ID from second build |
 
-Đây là một minh họa rõ ràng cho tính bất biến của container/image theo lần tạo. **Không có cơ chế tự động nâng cấp container cũ chỉ vì tag được đổi.** Để thay một container dịch vụ thực, cần quy trình dừng/drain traffic, tạo container mới, chuyển lưu lượng và rollback khi cần.
+This clearly demonstrates image/container immutability per creation. **Old containers are never auto-upgraded merely because a tag is reassigned.** Replacing a real service container requires draining traffic, creating the new container, shifting traffic, and keeping rollback ready.
 
-## 11. Dọn dẹp đúng các tài nguyên của bài thực hành
+## 11. Cleaning up lab resources accurately
 
-Khi đã kiểm tra xong cả hai phiên bản:
+Once finished verifying both versions:
 
 ~~~bash
-# Dừng hai container của lab
+# Stop both lab containers
 docker stop first-web-c1 first-web-c2
 
-# Xóa container sau khi dừng
+# Remove containers once stopped
 docker rm first-web-c1 first-web-c2
 
-# Xóa tag image của lab (không nhất thiết xóa mọi layer đã chia sẻ)
+# Remove lab image tag (does not necessarily remove all shared layers)
 docker image rm first-web:1.0
 ~~~
 
-Nếu bạn bỏ qua phần tạo `first-web-c2`, chỉ thao tác với container nào **thực sự đã tạo**. Có thể kiểm tra trước:
+If you skipped creating `first-web-c2`, target only containers you **actually created**. Check first:
 
 ~~~bash
 docker ps -a --filter name=first-web-
 docker image ls first-web
 ~~~
 
-Một số image ID cũ không còn tag có thể được engine giữ do còn tham chiếu hoặc cache. **Không cần chạy `docker system prune -a`** trong bài này: lệnh đó có phạm vi rộng và có thể xóa những image không được container tham chiếu nhưng vẫn cần cho workload/build khác.
+Un-tagged old image IDs may remain in the Engine if referenced or cached. **No `docker system prune -a` is needed here**: its scope is broad and can wipe unreferenced images needed by other workloads or builds.
 
-Thư mục `first-docker-build/` trên máy cá nhân cũng **không bị xóa** bởi các lệnh Docker bên trên; hãy giữ lại để thực hành hoặc xóa thủ công khi không còn dùng. Việc xóa image không xóa Dockerfile hay file HTML trong build context.
+The `first-docker-build/` directory on your machine is **not deleted** by those Docker commands; keep it for practice or delete it manually when done. Removing images does not delete the Dockerfile or HTML file in the build context.
 
-## 12. Vòng đời container và quan hệ với kết quả build
+## 12. Container lifecycle and relation to build results
 
-Các lệnh liên quan nhưng có mục đích khác nhau:
+Related commands serve different purposes:
 
-| Lệnh | Kết quả chính | Điều cần chú ý |
+| Command | Primary outcome | Key notes |
 | --- | --- | --- |
-| `docker build -t NAME .` | Tạo image mới hoặc dùng cache để tạo kết quả image; gắn tag. | Không chạy container. |
-| `docker create NAME` | Tạo container chưa chạy. | Có container ID nhưng chưa có tiến trình ứng dụng hoạt động. |
-| `docker run NAME` | Tạo và khởi chạy container mới từ image. | Có thể trùng tên/port với container đã có. |
-| `docker start CONTAINER` | Khởi động lại **container đã tạo** trước đó. | Không tự cập nhật image tag mới. |
-| `docker stop CONTAINER` | Yêu cầu tiến trình chính dừng có kiểm soát rồi có thể ép dừng khi hết hạn. | Thời gian chờ phụ thuộc cấu hình. |
-| `docker restart CONTAINER` | Dừng rồi chạy lại **cùng container**. | Không tạo container từ image vừa build lại. |
-| `docker rm CONTAINER` | Xóa container. | Có thể mất dữ liệu writable layer chưa được lưu ở volume. |
-| `docker image rm IMAGE` | Gỡ tag/image khi điều kiện cho phép. | Không tự xóa container đã chạy từ image ấy. |
+| `docker build -t NAME .` | Builds a new image or uses cache; tags result. | Does not run a container. |
+| `docker create NAME` | Creates a stopped container. | Has container ID, no running app process yet. |
+| `docker run NAME` | Creates and starts a new container from an image. | May conflict with existing container names/ports. |
+| `docker start CONTAINER` | Starts a **previously created** container again. | Does not pull in a rebuilt image tag. |
+| `docker stop CONTAINER` | Asks main process to stop gracefully, then force-kills after timeout. | Grace period depends on config. |
+| `docker restart CONTAINER` | Stops then starts the **exact same container**. | Does not recreate container from a rebuilt image. |
+| `docker rm CONTAINER` | Deletes the container. | Loses writable-layer data not stored in volumes. |
+| `docker image rm IMAGE` | Untags/deletes image when unreferenced. | Does not automatically delete running containers from it. |
 
-**Trường hợp hay bị nhầm:** Build lại `first-web:1.0` rồi `docker restart first-web-c1` **vẫn không nâng cấp** `first-web-c1` lên image mới. Container được tạo từ image ID cụ thể; restart tiếp tục dùng cấu hình/filesystem của container đó.
+**Common mistake:** Rebuilding `first-web:1.0` and running `docker restart first-web-c1` **does not upgrade** `first-web-c1` to the new image. Containers remain pinned to their creation-time image ID; restarting reuses that container's filesystem and configuration.
 
-## 13. Build context, cache và tối ưu bản dựng đầu tiên
+## 13. Build context, cache, and optimizing your first build
 
-Ngay cả một ứng dụng nhỏ cũng có thể build rất chậm nếu context quá lớn hoặc Dockerfile tổ chức chưa hợp lý.
+Even tiny apps can build slowly if the context is huge or Dockerfile instructions are poorly ordered.
 
-### 13.1. Vì sao phải có build context rõ ràng?
+### 13.1. Why keep the build context clean?
 
 ~~~text
 project/
 ├── Dockerfile
 ├── index.html
 ├── .dockerignore
-├── .git/           # nên ignore
-├── .env            # không đưa vào image
-└── node_modules/   # không cần cho lab
+├── .git/           # should ignore
+├── .env            # never put in image
+└── node_modules/   # unneeded for lab
 ~~~
 
-Nếu `docker build -t first-web:1.0 .` được chạy ở **thư mục cha không mong muốn**, builder có thể nhận một context quá rộng và `COPY index.html` không khớp vị trí dự định. Vì vậy cần nhìn lại **đường dẫn cuối lệnh build**, không chỉ Dockerfile.
+If `docker build -t first-web:1.0 .` runs from an **unintended parent directory**, the builder receives an overly broad context and `COPY index.html` fails to match the expected file. Always check the **trailing path of the build command**, not only the Dockerfile.
 
-### 13.2. Cache hoạt động theo đầu vào liên quan
+### 13.2. Caching works on relevant inputs
 
-Khi build lần đầu, builder phải lấy base image cần thiết và xử lý các chỉ thị. Ở lần sau, nếu base image, Dockerfile, file source và các input được BuildKit xem xét không đổi, các bước có thể sử dụng cache.
+On the first build, the builder pulls the base image and runs instructions. On subsequent builds, if the base image, Dockerfile, sources, and inputs checked by BuildKit haven't changed, steps hit cache.
 
-Khi sửa `index.html` từ V1 sang V2, kết quả `COPY` phải phản ánh nội dung mới; các bước trước không bị ảnh hưởng có thể dùng lại cache. Đây là lý do Dockerfile cho ứng dụng có nhiều dependency thường copy **manifest/lockfile** trước, cài dependency sau đó mới copy source code, thay vì `COPY . .` ngay đầu.
+Editing `index.html` from V1 to V2 invalidates `COPY` so new bytes are packaged; unaffected earlier steps reuse cache. That is why multi-dependency Dockerfiles copy **manifests/lockfiles** first, install dependencies, and copy source code last rather than running `COPY . .` upfront.
 
-### 13.3. Quan sát lịch sử và kích thước image
+### 13.3. Inspecting image history and size
 
 ~~~bash
 docker image ls first-web
@@ -550,17 +550,17 @@ docker image history first-web:1.0
 docker system df
 ~~~
 
-Tham khảo thêm:
+Additional notes:
 
-- `docker image history` cung cấp lịch sử build/metadata và kích thước tương đối.
-- `docker system df` báo cáo mức sử dụng liên quan image, container, volume và build cache.
-- Layer có thể chia sẻ giữa nhiều image; không cộng từng dòng `SIZE` rồi suy ra tổng dung lượng đĩa.
+- `docker image history` displays build/metadata history and relative sizes.
+- `docker system df` reports usage across images, containers, volumes, and build cache.
+- Layers can be shared across images; never add up every image's `SIZE` line to estimate total disk consumption.
 
-**Bản dựng nhỏ chưa chắc là bản dựng an toàn.** Ưu tiên image nền đáng tin cậy, pin phiên bản/digest theo quy trình, không đóng gói secret và chỉ cài dependency thật sự cần.
+**Smaller is not automatically safer.** Prioritize trusted base images, pin versions/digests per policy, keep secrets out, and install only needed dependencies.
 
-## 14. Khi nào dùng Compose cho cùng bài thực hành?
+## 14. Using Compose for the same lab
 
-Docker Compose cho phép ghi cấu hình build và runtime của service trong một file. Với cùng `Dockerfile` và `index.html` trong thư mục dự án, có thể tạo `compose.yaml`:
+Docker Compose lets you declare build and runtime settings for a service in one file. Using the same `Dockerfile` and `index.html` in the project directory, create `compose.yaml`:
 
 ~~~yaml
 services:
@@ -574,7 +574,7 @@ services:
     restart: "no"
 ~~~
 
-Chạy khi **không còn container lab cũ đang chiếm cổng 18080**:
+Run when **no old lab container is occupying port 18080**:
 
 ~~~bash
 docker compose -f compose.yaml config
@@ -583,123 +583,123 @@ docker compose -f compose.yaml ps
 docker compose -f compose.yaml logs --tail 20 web
 ~~~
 
-Kiểm tra HTTP bằng `curl` như trước. Khi xong:
+Verify HTTP via `curl` as before. When finished:
 
 ~~~bash
 docker compose -f compose.yaml down
 ~~~
 
-Điểm tương đương:
+Equivalences:
 
-- `build.context: .` tương ứng context ở cuối `docker build ... .`.
-- `docker compose up -d --build` yêu cầu build rồi tạo/khởi chạy service phù hợp.
-- `ports` tương ứng ánh xạ port ở `docker run -p`.
-- `docker compose down` dừng/xóa tài nguyên Compose project quản lý; **không phải `docker image rm`**.
+- `build.context: .` matches the trailing context in `docker build ... .`.
+- `docker compose up -d --build` builds the image and creates/starts the service.
+- `ports` corresponds to `docker run -p`.
+- `docker compose down` stops/deletes resources managed by the Compose project; it is **not `docker image rm`**.
 
-Compose không xóa bỏ kiến thức về image/container: cùng một Dockerfile nhưng một lần build và một lần run vẫn là hai giai đoạn logic khác nhau.
+Compose does not erase image/container fundamentals: even with one Dockerfile, building and running remain two distinct logical phases.
 
-## 15. Xử lý lỗi thường gặp theo triệu chứng
+## 15. Symptom-based troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Bước kiểm tra và cách sửa |
+| Symptom | Common cause | Verification and fix |
 | --- | --- | --- |
-| `Cannot connect to the Docker daemon` | Docker Engine/Desktop không chạy, context sai, thiếu quyền socket. | `docker version`, `docker context show`, `docker info`; sửa đường kết nối/quyền theo chính sách. |
-| `failed to read dockerfile` hoặc `Dockerfile: no such file` | Chạy build sai thư mục hoặc `-f` trỏ sai file. | Xem thư mục hiện hành, tên file, đường dẫn `--file` và context. |
-| `COPY ... not found` hoặc `failed to calculate checksum` | File không nằm trong build context, sai chữ hoa/thường hoặc bị `.dockerignore` loại. | Kiểm tra cây thư mục và context cuối lệnh `docker build`. |
-| Pull `python:3.12-alpine` thất bại | Registry, mạng, proxy, DNS, TLS, rate limit hoặc xác thực. | Xem thông báo pull; kiểm tra kết nối và quyền registry, không tắt TLS tùy tiện. |
-| `exec format error` | Image/binary không phù hợp OS/architecture hoặc định dạng executable sai. | Kiểm tra `docker image inspect`, platform host và cấu hình build. |
-| `bind: address already in use` | Host port 18080 đã được một chương trình/container dùng. | `docker ps` và công cụ kiểm tra cổng host; chọn host port khác hoặc giải phóng đúng process. |
-| Container được tạo rồi thoát ngay | CMD lỗi, file không tồn tại, thiếu dependency hoặc permission. | `docker ps -a`, `docker logs`, `docker inspect .State.ExitCode`. |
-| `docker exec` báo không thể exec container | Container đã dừng hoặc không có executable yêu cầu. | Xác minh `docker ps -a`; dùng `docker logs` hoặc debug qua image phù hợp. |
-| `curl localhost:18080` từ laptop thất bại dù container running | CLI dùng remote context, mapping nằm trên host từ xa; hoặc app/port mapping sai. | Kiểm tra `docker context show`, `docker port`, endpoint server, firewall và mạng. |
-| Có container running nhưng HTTP trả lỗi | Ứng dụng chưa ready, nội dung không đúng, server bind sai hoặc lỗi runtime. | `docker logs`, `docker exec`, thử request từ host/container theo chính sách. |
-| Sửa `index.html` nhưng trang vẫn là V1 | Container đang dùng image cũ; build lại chưa tạo container mới. | So sánh `.Image` của container và `.Id` của image; recreate theo quy trình. |
-| `docker run --name ...` báo tên đã được dùng | Container cũ vẫn tồn tại dù đã dừng. | `docker ps -a`, chọn tên mới hoặc dừng/xóa đúng container cũ. |
-| `docker image rm` báo image đang được dùng | Container hoặc tag/image khác còn tham chiếu. | Tìm container liên quan; không dùng `-f` trước khi biết tác động. |
-| Build rất chậm hoặc image quá lớn | Context rộng, base image lớn, cache không hiệu quả hoặc file thừa. | `.dockerignore`, `docker image history`, `docker system df`; tối ưu Dockerfile. |
+| `Cannot connect to the Docker daemon` | Docker Engine/Desktop stopped, wrong context, or missing socket permissions. | Check `docker version`, `docker context show`, `docker info`; fix daemon connection/permissions per policy. |
+| `failed to read dockerfile` or `Dockerfile: no such file` | Running build in wrong directory or wrong `-f` path. | Check cwd, filename, `--file` path, and context. |
+| `COPY ... not found` or `failed to calculate checksum` | File outside build context, wrong casing, or excluded by `.dockerignore`. | Inspect directory tree and trailing context argument in `docker build`. |
+| Pulling `python:3.12-alpine` fails | Registry, network, proxy, DNS, TLS, rate limits, or auth. | Read pull error; fix connectivity and registry auth without disabling TLS recklessly. |
+| `exec format error` | Image/binary mismatches OS/architecture or bad executable format. | Check `docker image inspect`, host platform, and build config. |
+| `bind: address already in use` | Host port 18080 already held by another program/container. | Check `docker ps` and host port tools; pick another host port or free the right process. |
+| Container created then exits immediately | Bad CMD, missing file, missing dependency, or permission error. | Check `docker ps -a`, `docker logs`, `docker inspect .State.ExitCode`. |
+| `docker exec` says cannot exec container | Container stopped or lacks requested executable. | Check `docker ps -a`; inspect `docker logs` or debug via an appropriate image. |
+| `curl localhost:18080` fails on laptop despite running container | CLI uses remote context so port sits on remote host; or app/mapping mismatch. | Check `docker context show`, `docker port`, server bind address, firewall, and routing. |
+| Container running yet HTTP returns errors | App not ready, wrong content, wrong bind address, or runtime bug. | Check `docker logs`, `docker exec`, test request from host/container per policy. |
+| Edited `index.html` yet page still shows V1 | Container uses old image; rebuilding hasn't recreated container. | Compare container `.Image` with image `.Id`; recreate per workflow. |
+| `docker run --name ...` says name already in use | Old stopped container still exists. | Run `docker ps -a`, pick a new name or stop/remove the old container. |
+| `docker image rm` says image is in use | Container or another tag/image still references it. | Find referencing container; never add `-f` before knowing the impact. |
+| Very slow build or oversized image | Huge context, heavy base image, poor cache order, or junk files. | Tune `.dockerignore`, check `docker image history` and `docker system df`; optimize Dockerfile. |
 
-### Quy trình chẩn đoán 6 bước
+### 6-step diagnostic workflow
 
-1. **Đúng môi trường?** Xem `docker context show` và `docker info`. Nếu có remote builder, kiểm tra builder đã chọn.
-2. **Đúng build context?** Xem đường dẫn cuối `docker build`, Dockerfile và `.dockerignore`.
-3. **Image đã có?** `docker image ls` và `docker image inspect`.
-4. **Container đang ở trạng thái nào?** `docker ps -a` và `docker container inspect`.
-5. **Ứng dụng phục vụ được không?** `docker logs`, `docker port`, HTTP request và test nội dung.
-6. **Đã sửa đúng phiên bản?** So sánh image ID của tag mới với image ID container cũ rồi quyết định recreate/rollback.
+1. **Right environment?** Check `docker context show` and `docker info`. If using remote builders, check the selected builder.
+2. **Right build context?** Check the trailing `docker build` path, Dockerfile, and `.dockerignore`.
+3. **Does the image exist?** `docker image ls` and `docker image inspect`.
+4. **What state is the container in?** `docker ps -a` and `docker container inspect`.
+5. **Is the app serving properly?** `docker logs`, `docker port`, HTTP request, and content verification.
+6. **Is the right version deployed?** Compare the new tag's image ID against the running container's image ID and decide on recreate/rollback.
 
-Không bắt đầu bằng `docker rm -f` hoặc `docker system prune -a` khi chưa lưu log và xác định container nào bị lỗi. Một lỗi chẩn đoán nhỏ có thể biến thành mất dữ liệu nếu container đang giữ state trong writable layer hoặc volume có cấu hình đặc biệt.
+Never start troubleshooting with `docker rm -f` or `docker system prune -a` before saving logs and confirming which container failed. A small debugging misstep can cause data loss if a container holds state in its writable layer or an attached volume.
 
-## 16. Tính tái lập và bảo mật cho bản dựng đầu tiên
+## 16. Reproducibility and security for your first build
 
-Bài lab chỉ có HTML tĩnh, nhưng các nguyên tắc sau cần hình thành ngay từ bản dựng đầu:
+Even though this lab only serves static HTML, build these habits from day one:
 
-| Vấn đề | Cách thực hiện có kiểm soát |
+| Area | Controlled practice |
 | --- | --- |
-| **Base image** | Chọn nguồn tin cậy, dùng tag rõ ràng và pin digest khi cần tái lập; định kỳ cập nhật bản vá. |
-| **Secret** | Không `COPY` token, private key, `.env` chứa bí mật hoặc đưa token vào `ARG`/`ENV` rồi xóa ở layer sau. |
-| **Quyền runtime** | Chạy bằng non-root khi phù hợp; xác minh quyền đọc/ghi và không mặc định thêm `--privileged`. |
-| **Build context** | Dùng context hẹp, kiểm soát `.dockerignore`, không gửi cả home directory cho builder. |
-| **Network exposure** | Hiểu `EXPOSE` là metadata, `-p` là publish; chỉ mở host interface/cổng cần thiết. |
-| **Kiểm thử** | Build thành công → inspect image → run → kiểm tra endpoint/log → mới xem như đủ điều kiện triển khai tiếp. |
-| **Phát hành** | Đặt tag phiên bản có quy tắc, kiểm soát image digest, SBOM, quét lỗ hổng và provenance/chữ ký theo yêu cầu tổ chức. |
-| **Khôi phục** | Giữ khả năng rollback về image ID/digest trước, không phụ thuộc một tag có thể trỏ lại sang nội dung khác. |
+| **Base image** | Pick trusted sources, use explicit tags and pin digests for reproducibility; apply security patches regularly. |
+| **Secrets** | Never `COPY` tokens, private keys, `.env` with secrets, or place tokens in `ARG`/`ENV` even if deleted in a later layer. |
+| **Runtime privileges** | Run non-root when feasible; verify read/write permissions and never default to `--privileged`. |
+| **Build context** | Keep context narrow, maintain `.dockerignore`, never send your whole home directory to the builder. |
+| **Network exposure** | Understand `EXPOSE` is metadata and `-p` publishes; expose only needed host interfaces and ports. |
+| **Verification** | Build succeeds → inspect image → run → verify endpoints/logs → only then mark ready for further rollout. |
+| **Release** | Use structured version tags, track image digests, SBOMs, vulnerability scans, and provenance/signatures per org policy. |
+| **Recovery** | Retain ability to roll back to a prior image ID/digest rather than relying on mutable tags. |
 
-Nếu cần truyền secret lúc build cho package manager, hãy tìm hiểu **BuildKit secret mounts** thay vì viết secret vào Dockerfile. Với bài lab này không cần secret nào và không cần cấp Docker socket cho container.
+When a build genuinely needs secrets for a package manager, use **BuildKit secret mounts** instead of putting secrets in the Dockerfile. This lab needs no secrets and no Docker socket mount inside the container.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** `docker build -t first-web:1.0 .` có khởi động HTTP server không?
+**Question 1.** Does `docker build -t first-web:1.0 .` start an HTTP server?
 
-*Gợi ý:* Không. Lệnh build tạo image; phải dùng `docker run` hoặc công cụ triển khai tương đương để tạo/chạy container.
+*Hint:* No. Building creates an image; you must use `docker run` or an equivalent deployment tool to create/start a container.
 
-**Câu 2.** Trong lệnh build, dấu `.` ở cuối đại diện cho gì?
+**Question 2.** In the build command, what does the trailing `.` represent?
 
-*Gợi ý:* Build context là thư mục hiện tại, nơi builder có thể lấy những file thuộc phạm vi context theo quy tắc ignore.
+*Hint:* The current directory as the build context, from which the builder reads non-ignored files within context boundaries.
 
-**Câu 3.** Dockerfile khai báo `EXPOSE 8080`. Sau build, ứng dụng có tự xuất hiện tại `http://localhost:8080` trên host không?
+**Question 3.** A Dockerfile declares `EXPOSE 8080`. After building, is the app automatically reachable at `http://localhost:8080` on the host?
 
-*Gợi ý:* Không. EXPOSE chỉ cung cấp metadata; khi tạo container cần publish port nếu muốn truy cập từ host, và ứng dụng phải listen đúng địa chỉ.
+*Hint:* No. EXPOSE only sets metadata; at container creation you must publish ports for host access, and the app must listen on the right address.
 
-**Câu 4.** Vì sao Dockerfile dùng `USER 10001:10001` và port 8080?
+**Question 4.** Why does the Dockerfile use `USER 10001:10001` and port 8080?
 
-*Gợi ý:* Để thực hành chạy tiến trình không phải root. Port 8080 thường không thuộc nhóm cổng đặc quyền; vẫn cần kiểm tra permission và các cơ chế bảo vệ khác.
+*Hint:* To practice running processes as non-root. Port 8080 avoids privileged port requirements; you still verify permissions and other runtime protections.
 
-**Câu 5.** `docker image inspect` hiển thị image có `CMD` đúng, nhưng `docker ps` không thấy container. Có nghĩa gì?
+**Question 5.** `docker image inspect` shows the image has the right `CMD`, yet `docker ps` shows no container. What does that mean?
 
-*Gợi ý:* Image chỉ là bản đóng gói; container có thể chưa được tạo hoặc đã thoát. Xem `docker ps -a` và log để biết thêm.
+*Hint:* An image is only a package; either no container was created yet or it exited. Check `docker ps -a` and logs for details.
 
-**Câu 6.** Bạn sửa `index.html` thành V2 rồi `docker build -t first-web:1.0 .`. Vì sao container `first-web-c1` vẫn phục vụ V1?
+**Question 6.** You update `index.html` to V2 and run `docker build -t first-web:1.0 .`. Why does `first-web-c1` still serve V1?
 
-*Gợi ý:* Container cũ gắn với image ID được dùng lúc tạo. Việc đổi tag không làm cập nhật filesystem hiện có; cần tạo container mới.
+*Hint:* The existing container remains attached to the image ID used when it was created. Reassigning a tag never updates an existing container's filesystem; create a new container.
 
-**Câu 7.** Lệnh `docker restart first-web-c1` sau rebuild có nâng cấp image không?
+**Question 7.** Does `docker restart first-web-c1` after rebuilding upgrade its image?
 
-*Gợi ý:* Không. Restart dùng lại container cũ. Để đổi image, cần recreate container theo quy trình phù hợp.
+*Hint:* No. Restart reuses the existing container. To change images, recreate the container via an appropriate workflow.
 
-**Câu 8.** Host port `18080` đã bị chiếm; nên sửa ở đâu nếu ứng dụng trong container vẫn listen 8080?
+**Question 8.** Host port `18080` is already occupied; where should you change the port if the containerized app still listens on 8080?
 
-*Gợi ý:* Có thể chọn host port khác, ví dụ `127.0.0.1:18082:8080`, không cần đổi port bên trong container nếu không có yêu cầu ứng dụng.
+*Hint:* Pick another host port, e.g., `127.0.0.1:18082:8080`, without needing to change the app's internal container port unless required.
 
-**Câu 9.** Docker CLI của bạn đang chọn remote context `staging` và chạy `docker run -p 18080:8080 ...`. Vì sao truy cập `127.0.0.1:18080` trên laptop có thể không thấy trang?
+**Question 9.** Your Docker CLI is using a remote context `staging` and you run `docker run -p 18080:8080 ...`. Why might browsing `127.0.0.1:18080` on your laptop fail to show the page?
 
-*Gợi ý:* Published port thuộc host đang chạy Docker Engine staging; context không tự tunnel cổng ứng dụng về laptop.
+*Hint:* Published ports open on the host running the `staging` Docker Engine; a context does not automatically tunnel application ports back to your laptop.
 
-**Câu 10.** Vì sao cần cả `docker logs` và HTTP request, thay vì chỉ dựa vào trạng thái `Up`?
+**Question 10.** Why check both `docker logs` and an HTTP request instead of relying solely on status `Up`?
 
-*Gợi ý:* Trạng thái running chứng minh tiến trình chính còn tồn tại, không chứng minh dịch vụ đã ready hoặc trả nội dung đúng.
+*Hint:* `Up` only proves the main process is alive, not that the service is ready or serving valid responses.
 
-## 18. Tổng kết và bước tiếp theo
+## 18. Summary and next steps
 
-Quy trình tối thiểu cần nhớ là **chuẩn bị Dockerfile và context → `docker build -t` → `docker image inspect` → `docker run -d -p` → `docker ps`/`logs`/`exec`/`inspect` → kiểm tra HTTP → dọn dẹp đúng phạm vi**. Mỗi lệnh trả lời một câu hỏi riêng: đã build đúng image chưa, container có đang chạy không, cấu hình runtime ra sao, và người dùng có thực sự truy cập được ứng dụng không.
+The minimal workflow to remember is: **prepare Dockerfile and context → `docker build -t` → `docker image inspect` → `docker run -d -p` → `docker ps`/`logs`/`exec`/`inspect` → verify HTTP → scoped cleanup**. Each command answers a distinct question: was the image built right, is the container running, what is its runtime config, and can users actually reach the app?
 
-Điểm quan trọng nhất của bài thực hành là **image không phải container**. Sửa mã nguồn, build lại hoặc đổi tag không cập nhật tự động những container đã tạo. Khi triển khai Docker/Compose thực tế, cần cơ chế phát hành/recreate có kiểm soát và kiểm chứng kết quả sau mỗi lần thay đổi. Hiểu vững bước đầu này là nền tảng để học BuildKit, multi-stage build, quản lý network/volume, tối ưu image và vận hành chuỗi cung ứng an toàn.
+The single most important takeaway of this lab is that **an image is not a container**. Editing source code, rebuilding, or moving tags never updates already-created containers automatically. In real Docker/Compose deployments, use controlled release/recreate workflows and verify behavior after every change. Mastering this first step builds the foundation for BuildKit, multi-stage builds, network/volume management, image optimization, and secure supply chain operations.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker image build](https://docs.docker.com/reference/cli/docker/image/build/): cú pháp build, context và các tùy chọn.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `WORKDIR`, `COPY`, `USER`, `EXPOSE` và `CMD`.
-- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): các loại context và `.dockerignore`.
-- [Docker Docs — Docker build overview](https://docs.docker.com/build/concepts/overview/): vai trò của builder và BuildKit.
-- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): tạo container, detached mode, publish port.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): trạng thái, image ID và cấu hình runtime.
-- [Docker Docs — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/) và [docker container exec](https://docs.docker.com/reference/cli/docker/container/exec/): kiểm tra ứng dụng đang chạy.
-- [Docker Docs — Compose file build specification](https://docs.docker.com/reference/compose-file/build/): build context và Dockerfile trong Compose.
+- [Docker Docs — docker image build](https://docs.docker.com/reference/cli/docker/image/build/): build syntax, context, and flags.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `WORKDIR`, `COPY`, `USER`, `EXPOSE`, and `CMD`.
+- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): context types and `.dockerignore`.
+- [Docker Docs — Docker build overview](https://docs.docker.com/build/concepts/overview/): role of the builder and BuildKit.
+- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): creating containers, detached mode, port publishing.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): runtime state, image ID, and runtime configuration.
+- [Docker Docs — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/) and [docker container exec](https://docs.docker.com/reference/cli/docker/container/exec/): inspecting running applications.
+- [Docker Docs — Compose file build specification](https://docs.docker.com/reference/compose-file/build/): build context and Dockerfile in Compose.

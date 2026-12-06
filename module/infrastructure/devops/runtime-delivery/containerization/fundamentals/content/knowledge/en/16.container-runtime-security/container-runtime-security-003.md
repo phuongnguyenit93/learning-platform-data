@@ -1,69 +1,69 @@
-# User namespace và rootless runtime trong mô hình giảm quyền
+# User Namespaces and Rootless Runtimes in the Privilege-Reduction Model
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, bài học này giải thích cách Linux user namespace ánh xạ UID/GID bên trong container sang danh tính khác trên host, đồng thời phân biệt user namespace remapping với rootless runtime. Hai cơ chế giúp giảm quyền mà tiến trình container có trên host, nhưng chúng thay đổi ranh giới đặc quyền ở những lớp khác nhau.
+In the **Container Runtime Security and Privilege Reduction** chapter, this lesson explains how Linux user namespaces map UIDs/GIDs inside a container to different identities on the host, while distinguishing user namespace remapping from a rootless runtime. Both mechanisms reduce the privileges a container process holds on the host, but they shift privilege boundaries at different layers.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. User namespace và rootless runtime bổ sung một lớp giảm quyền cho container, hạn chế hậu quả khi ứng dụng hoặc tiến trình trong container bị khai thác.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. User namespaces and rootless runtimes add a privilege-reduction layer for containers, limiting the consequences when an application or process inside a container is exploited.
 
-## 1. Vì sao cần giảm quyền của container?
+## 1. Why Reduce Container Privileges?
 
-Container Linux dùng chung kernel với host. Tiến trình bên trong container là tiến trình Linux thật, được cô lập bằng namespaces và bị giới hạn tài nguyên bằng cgroups. Container không phải một máy ảo có kernel riêng.
+Linux containers share the kernel with the host. Processes inside a container are real Linux processes, isolated by namespaces and resource-limited by cgroups. A container is not a virtual machine with its own kernel.
 
-Trong cấu hình Docker truyền thống, daemon thường chạy với quyền root trên host. Một tiến trình trong container có thể chạy với UID 0 bên trong container. Dù namespaces, capabilities, seccomp và các cơ chế khác giới hạn quyền, việc để tiến trình container có nhiều đặc quyền làm tăng hậu quả nếu cấu hình bị nới lỏng hoặc runtime có lỗ hổng.
+In a traditional Docker setup, the daemon typically runs with root privileges on the host. A process inside a container can run with UID 0 inside the container. Even though namespaces, capabilities, seccomp, and other mechanisms limit privileges, letting container processes hold broad privileges increases the consequences if configurations are loosened or the runtime has a vulnerability.
 
-Hai cơ chế cần phân biệt:
+Two mechanisms to distinguish:
 
-- **User namespace remapping:** ánh xạ UID/GID trong container sang dải UID/GID không đặc quyền trên host. Docker daemon vẫn có thể chạy bằng root.
-- **Rootless runtime:** daemon và container chạy dưới một tài khoản người dùng thông thường, trong user namespace. Không cần daemon root để quản lý các container rootless.
+- **User namespace remapping:** maps UIDs/GIDs inside the container to an unprivileged UID/GID range on the host. The Docker daemon may still run as root.
+- **Rootless runtime:** the daemon and containers run under a regular user account, inside a user namespace. No root daemon is required to manage rootless containers.
 
-Hai cơ chế đều sử dụng user namespaces nhưng giảm quyền ở các lớp khác nhau. Rootless mode thường bao gồm user namespace mapping cho workload; userns-remap của Docker chủ yếu ánh xạ danh tính container trong khi daemon vẫn là tiến trình đặc quyền.
+Both mechanisms use user namespaces, but reduce privileges at different layers. Rootless mode typically includes user namespace mapping for workloads; Docker's `userns-remap` primarily maps container identities while the daemon remains a privileged process.
 
-## 2. User namespace trong Linux
+## 2. User Namespaces in Linux
 
-User namespace là một Linux namespace cung cấp phạm vi danh tính và capability riêng. Một tiến trình có thể có UID 0 trong user namespace của nó nhưng UID đó không nhất thiết là UID 0 trong user namespace ban đầu của host.
+A user namespace is a Linux namespace that provides an isolated scope for user identities and capabilities. A process can have UID 0 inside its user namespace, yet that UID is not necessarily UID 0 in the host's initial user namespace.
 
-Ví dụ, tiến trình có thể nhìn thấy:
+For example, a process may see:
 
 ```text
 uid=0(root) gid=0(root)
 ```
 
-ở bên trong container, trong khi host ánh xạ UID 0 đó thành UID 231072 hoặc một UID không đặc quyền khác. Vì vậy, tên `root` trong container không tự động có nghĩa tiến trình là root của host.
+inside the container, while the host maps that UID 0 to UID 231072 or another unprivileged UID. Therefore, the name `root` inside a container does not automatically mean the process is root on the host.
 
-### 2.1. UID/GID mapping
+### 2.1. UID/GID Mapping
 
-Linux biểu diễn ánh xạ UID trong `/proc/<pid>/uid_map` và ánh xạ GID trong `/proc/<pid>/gid_map`. Mỗi dòng có ba cột:
+Linux represents UID mappings in `/proc/<pid>/uid_map` and GID mappings in `/proc/<pid>/gid_map`. Each line has three columns:
 
 ```text
 inside_start outside_start length
 ```
 
-- `inside_start`: UID/GID bắt đầu trong user namespace của tiến trình.
-- `outside_start`: UID/GID tương ứng trong user namespace cha.
-- `length`: số ID liên tiếp được ánh xạ.
+- `inside_start`: starting UID/GID inside the process's user namespace.
+- `outside_start`: corresponding UID/GID in the parent user namespace.
+- `length`: number of consecutive IDs mapped.
 
-Ví dụ một container dùng userns-remap có thể có mapping:
+For example, a container using `userns-remap` might have the mapping:
 
 ```text
          0     231072      65536
 ```
 
-Điều đó có nghĩa UID 0 bên trong container ánh xạ thành UID 231072 trên host; UID 1 ánh xạ thành 231073, và tiếp tục theo dải dài 65536 ID. GID có mapping tương tự nếu cấu hình subordinate GID tương ứng.
+This means UID 0 inside the container maps to UID 231072 on the host; UID 1 maps to 231073, and so on across a range of 65536 IDs. GIDs have a similar mapping if corresponding subordinate GIDs are configured.
 
-Mapping thực tế phụ thuộc cấu hình daemon, tài khoản và subordinate ID range. Không dùng các con số ví dụ để suy ra UID host trên một máy bất kỳ.
+Actual mappings depend on the daemon configuration, account, and subordinate ID ranges. Do not use the example numbers to infer host UIDs on an arbitrary machine.
 
-### 2.2. Capability nằm trong phạm vi namespace
+### 2.2. Capabilities Are Scoped to the Namespace
 
-Linux capabilities chia quyền root truyền thống thành các quyền nhỏ hơn, ví dụ `CAP_NET_BIND_SERVICE`, `CAP_CHOWN` hoặc `CAP_SYS_ADMIN`. User namespace tạo phạm vi mà trong đó tiến trình có thể có capability đối với tài nguyên thuộc namespace đó.
+Linux capabilities split traditional root privileges into smaller permissions, such as `CAP_NET_BIND_SERVICE`, `CAP_CHOWN`, or `CAP_SYS_ADMIN`. A user namespace creates a scope within which a process can hold capabilities over resources belonging to that namespace.
 
-Một tiến trình có `CAP_SYS_ADMIN` trong user namespace con không vì thế có quyền quản trị tương đương trong user namespace ban đầu của host. Các thao tác ảnh hưởng đến tài nguyên toàn host vẫn cần quyền phù hợp ở namespace cha và phải vượt qua các cơ chế bảo vệ khác.
+A process holding `CAP_SYS_ADMIN` in a child user namespace does not thereby possess equivalent administrative privileges in the host's initial user namespace. Operations affecting host-wide resources still require appropriate privileges in the parent namespace and must pass other security checks.
 
-User namespace giảm phạm vi của quyền; nó không thay thế seccomp, Linux capabilities, LSM như AppArmor/SELinux hoặc các biện pháp bảo vệ kernel.
+User namespaces narrow the scope of privileges; they do not replace seccomp, Linux capabilities, LSMs like AppArmor/SELinux, or kernel protections.
 
-## 3. Phân biệt ba khái niệm thường bị nhầm
+## 3. Distinguishing Three Commonly Confused Concepts
 
-### 3.1. Chạy ứng dụng bằng user không phải root
+### 3.1. Running Applications as a Non-Root User
 
-Dockerfile có thể đặt:
+A Dockerfile can set:
 
 ```dockerfile
 FROM alpine:3.21
@@ -72,62 +72,62 @@ USER app
 CMD ["./server"]
 ```
 
-Hoặc lúc chạy:
+Or at runtime:
 
 ```bash
 docker run --rm --user 10001:10001 example/api:1.0
 ```
 
-`USER` và `--user` chọn UID/GID của tiến trình bên trong container. Chúng giảm quyền của ứng dụng ở cấp process identity. Nếu không có user namespace mapping, UID 0 trong container vẫn có thể tương ứng với UID 0 trên host đối với một số đường truy cập và thao tác kernel, dù capabilities và các cơ chế khác vẫn có thể hạn chế.
+`USER` and `--user` select the UID/GID of the process inside the container. They reduce the application's privileges at the process identity level. Without user namespace mapping, UID 0 inside the container can still correspond to UID 0 on the host for certain access paths and kernel operations, even if capabilities and other mechanisms impose restrictions.
 
 ### 3.2. Userns-remap
 
-Userns-remap ánh xạ UID/GID của tiến trình container sang subordinate ID range trên host. Docker daemon vẫn chạy với quyền root, nhưng UID 0 trong container được ánh xạ thành UID không đặc quyền của host.
+`userns-remap` maps the UIDs/GIDs of container processes to a subordinate ID range on the host. The Docker daemon still runs as root, but UID 0 inside the container is mapped to an unprivileged host UID.
 
-### 3.3. Rootless runtime
+### 3.3. Rootless Runtime
 
-Rootless runtime chạy daemon dưới tài khoản không phải root. Daemon và container nằm trong user namespace do tài khoản đó tạo. Một tiến trình có UID 0 bên trong container được ánh xạ về UID người dùng rootless trên host, còn các UID khác thường được ánh xạ vào subordinate ID range.
+A rootless runtime runs the daemon under a non-root account. Both the daemon and containers reside in a user namespace created by that account. A process with UID 0 inside a container maps back to the rootless user's UID on the host, while other UIDs are typically mapped into a subordinate ID range.
 
-| Cơ chế | UID 0 trong container | Docker daemon | Phạm vi giảm quyền chính |
+| Mechanism | UID 0 in Container | Docker Daemon | Primary Privilege-Reduction Scope |
 |---|---|---|---|
-| Chỉ dùng `USER`/`--user` | Process không chạy UID 0 bên trong; mapping phụ thuộc cấu hình runtime | Thường chạy root trong cài đặt truyền thống | Danh tính của process trong container |
-| Userns-remap | Ánh xạ sang subordinate UID trên host | Vẫn có thể chạy root | Danh tính và capability trong user namespace của container |
-| Rootless runtime | Ánh xạ về UID của người dùng rootless và subordinate IDs | Chạy bằng tài khoản không đặc quyền | Cả daemon lẫn workload không cần daemon root |
+| `USER`/`--user` only | Process does not run as UID 0 inside; mapping depends on runtime config | Usually runs as root in traditional setups | Process identity inside the container |
+| `userns-remap` | Maps to subordinate UID on the host | Can still run as root | Identity and capabilities within the container's user namespace |
+| Rootless runtime | Maps to the rootless user's UID and subordinate IDs | Runs under an unprivileged account | Both daemon and workloads without requiring a root daemon |
 
-Các cơ chế có thể kết hợp. Ví dụ, rootless runtime vẫn có thể chạy ứng dụng bằng UID không phải root bên trong container để giảm thêm quyền của process.
+These mechanisms can be combined. For example, a rootless runtime can still run applications under a non-root UID inside the container to further reduce process privileges.
 
-## 4. Subordinate UID/GID ranges
+## 4. Subordinate UID/GID Ranges
 
-Linux dùng các dải subordinate UID/GID để ánh xạ nhiều ID bên trong namespace sang ID không đặc quyền trên host. Trên nhiều bản phân phối, thông tin được lưu trong:
+Linux uses subordinate UID/GID ranges to map multiple IDs inside a namespace to unprivileged IDs on the host. On many distributions, this information is stored in:
 
 ```text
 /etc/subuid
 /etc/subgid
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 dockremap:231072:65536
 alice:100000:65536
 ```
 
-Mỗi dòng có dạng `tên_tài_khoản:ID_bắt_đầu:số_lượng_ID`. Dòng `dockremap` có thể được dùng cho userns-remap của Docker; dòng `alice` có thể cấp subordinate IDs cho rootless runtime của người dùng `alice`.
+Each line has the format `account_name:start_ID:ID_count`. The `dockremap` line may be used for Docker's `userns-remap`; the `alice` line may grant subordinate IDs for user `alice`'s rootless runtime.
 
-Không được dùng cùng một subordinate range cho nhiều tài khoản hoặc dịch vụ không liên quan nếu chúng cần ranh giới mapping độc lập. Quản trị viên phải phân bổ dải không chồng lấn và bảo đảm `newuidmap`/`newgidmap` được cài, cấu hình đúng khi runtime cần chúng.
+Do not share the same subordinate range across unrelated accounts or services if they require independent mapping boundaries. Administrators must allocate non-overlapping ranges and ensure `newuidmap`/`newgidmap` are installed and properly configured when required by the runtime.
 
-### 4.1. Kiểm tra subordinate ranges
+### 4.1. Checking Subordinate Ranges
 
 ```bash
 grep '^alice:' /etc/subuid
 grep '^alice:' /etc/subgid
 ```
 
-Thay `alice` bằng tài khoản rootless thực tế. Nếu không có dòng phù hợp, quá trình thiết lập rootless có thể không tạo được mapping nhiều UID/GID hoặc báo lỗi. Việc bổ sung range thường cần quyền quản trị host.
+Replace `alice` with the actual rootless account. If no matching entry exists, rootless setup may fail to create multi-UID/GID mappings or report an error. Adding ranges typically requires host administrative privileges.
 
-### 4.2. Kiểm tra mapping của tiến trình
+### 4.2. Checking a Process's Mapping
 
-Trong container:
+Inside a container:
 
 ```bash
 id
@@ -135,28 +135,28 @@ cat /proc/self/uid_map
 cat /proc/self/gid_map
 ```
 
-Trên host, có thể tìm PID của container rồi xem mapping của tiến trình:
+On the host, you can find the container's PID and inspect the process's mapping:
 
 ```bash
 docker inspect --format '{{.State.Pid}}' my-container
 ```
 
-Sau khi lấy PID thực tế:
+After retrieving the actual PID:
 
 ```bash
 cat /proc/<PID>/uid_map
 cat /proc/<PID>/gid_map
 ```
 
-Đường dẫn `/proc/<PID>` phải thuộc host đang chạy Docker daemon tương ứng. Với Docker Desktop, Linux container chạy bên trong Linux VM; PID và procfs của VM không nhất thiết xuất hiện trong procfs của Windows/macOS host.
+The `/proc/<PID>` path must be on the host running the corresponding Docker daemon. With Docker Desktop, Linux containers run inside a Linux VM; the VM's PIDs and procfs do not necessarily appear in the Windows/macOS host's procfs.
 
-## 5. Bật userns-remap trong Docker Engine
+## 5. Enabling userns-remap in Docker Engine
 
-Userns-remap phù hợp khi tổ chức muốn giữ Docker daemon rootful nhưng ánh xạ UID/GID của container sang dải subordinate IDs.
+`userns-remap` is suitable when an organization wants to keep a rootful Docker daemon while mapping container UIDs/GIDs to a subordinate ID range.
 
-### 5.1. Cấu hình daemon
+### 5.1. Daemon Configuration
 
-Trên Linux host, quản trị viên có thể cấu hình `/etc/docker/daemon.json`:
+On a Linux host, an administrator can configure `/etc/docker/daemon.json`:
 
 ```json
 {
@@ -164,215 +164,215 @@ Trên Linux host, quản trị viên có thể cấu hình `/etc/docker/daemon.j
 }
 ```
 
-Giá trị `default` yêu cầu Docker dùng tài khoản remap mặc định và subordinate ranges phù hợp, thường là tài khoản `dockremap`. Cũng có thể chỉ định một user/group đã được cấu hình subordinate IDs.
+The value `default` instructs Docker to use the default remap account and matching subordinate ranges, usually the `dockremap` account. You can also specify a user/group that has been configured with subordinate IDs.
 
-Nếu file `daemon.json` đã có cấu hình khác, cần hợp nhất thuộc tính mới vào JSON hiện tại thay vì ghi đè toàn bộ file. Sau khi thay đổi, khởi động lại Docker daemon theo quy trình quản trị của host.
+If `daemon.json` already contains other settings, merge the new property into the existing JSON rather than overwriting the entire file. After making changes, restart the Docker daemon according to host administration procedures.
 
-### 5.2. Kiểm tra sau khi bật
+### 5.2. Verifying After Enabling
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Kiểm tra output để tìm thông tin liên quan đến user namespace remapping. Có thể xác minh thêm bằng `uid_map`/`gid_map` của container.
+Inspect the output for information related to user namespace remapping. You can verify further using the container's `uid_map`/`gid_map`.
 
-### 5.3. Tác động đến dữ liệu và volume
+### 5.3. Impact on Data and Volumes
 
-Khi userns-remap được bật, UID/GID bên trong container được ánh xạ sang subordinate IDs trên host. Vì vậy:
+When `userns-remap` is enabled, UIDs/GIDs inside containers are mapped to subordinate IDs on the host. Consequently:
 
-- Bind mount có thể không truy cập được nếu owner/mode/ACL trên host không cho phép UID đã ánh xạ.
-- File được tạo trong volume có thể hiển thị owner là subordinate UID trên host.
-- Ứng dụng cần ghi vào host path phải được cấp quyền phù hợp theo mapping.
-- Dữ liệu Docker hiện có có thể không được dùng trực tiếp theo cách cũ sau khi đổi cấu hình; cần lập kế hoạch backup, migrate và recreate.
-- Một số container cần truy cập thiết bị hoặc đường dẫn host đặc biệt có thể không tương thích.
+- Bind mounts may be inaccessible if host owner/mode/ACLs do not permit the mapped UID.
+- Files created in volumes may show their owner as a subordinate UID on the host.
+- Applications needing to write to host paths must be granted permissions matching the mapping.
+- Existing Docker data may not be directly usable as before after changing the configuration; plan for backup, migration, and recreation.
+- Some containers needing access to devices or special host paths may be incompatible.
 
-Không giải quyết lỗi permission bằng cách `chmod 777` toàn bộ thư mục. Hãy xác định UID/GID mapping, owner, group và ACL cần thiết rồi cấp quyền tối thiểu.
+Do not resolve permission errors by running `chmod 777` on entire directories. Identify the UID/GID mapping, owner, group, and required ACLs, then grant minimal permissions.
 
-## 6. Rootless runtime hoạt động như thế nào?
+## 6. How Does a Rootless Runtime Work?
 
-Trong rootless mode, Docker daemon chạy dưới một tài khoản người dùng bình thường. Runtime tạo user namespace và các namespace cần thiết để quản lý container mà không cần daemon có UID 0 trong user namespace ban đầu của host.
+In rootless mode, the Docker daemon runs under a regular user account. The runtime creates a user namespace and other required namespaces to manage containers without needing the daemon to hold UID 0 in the host's initial user namespace.
 
-Một mapping rootless minh họa có thể trông như sau khi tài khoản host có UID 1000 và subordinate range bắt đầu ở 100000:
+An illustrative rootless mapping when the host account has UID 1000 and a subordinate range starting at 100000 might look like:
 
 ```text
          0       1000          1
          1     100000      65536
 ```
 
-Diễn giải:
+Interpretation:
 
-- UID 0 trong container ánh xạ thành UID 1000 của người dùng chạy rootless daemon.
-- UID 1 đến 65536 trong container ánh xạ vào subordinate range trên host.
-- Các GID được ánh xạ tương tự nếu subordinate GID range được cấu hình.
+- UID 0 inside the container maps to UID 1000 of the user running the rootless daemon.
+- UIDs 1 through 65536 inside the container map into the subordinate range on the host.
+- GIDs are mapped similarly if a subordinate GID range is configured.
 
-Đây là ví dụ mapping phổ biến, không phải giá trị cố định. Hãy đọc `uid_map` và `gid_map` thực tế trên môi trường triển khai.
+This is a common example mapping, not a fixed value. Read the actual `uid_map` and `gid_map` in your deployment environment.
 
-### 6.1. Thành phần thường gặp
+### 6.1. Common Components
 
-Một triển khai Docker rootless có thể dùng:
+A rootless Docker deployment may use:
 
-- `dockerd-rootless.sh` để khởi chạy daemon trong user namespace.
-- `newuidmap` và `newgidmap` để thiết lập UID/GID mapping nhiều dải.
-- `RootlessKit` để hỗ trợ một số chức năng namespace và network.
-- `slirp4netns` hoặc `pasta` làm backend mạng user-mode tùy cấu hình.
-- `fuse-overlayfs` hoặc storage driver được kernel hỗ trợ cho filesystem image/container.
-- systemd user service để quản lý daemon trong phiên người dùng.
+- `dockerd-rootless.sh` to launch the daemon inside a user namespace.
+- `newuidmap` and `newgidmap` to set up multi-range UID/GID mappings.
+- `RootlessKit` to support certain namespace and networking functions.
+- `slirp4netns` or `pasta` as the user-mode networking backend depending on configuration.
+- `fuse-overlayfs` or a kernel-supported storage driver for image/container filesystems.
+- A systemd user service to manage the daemon in the user session.
 
-Không phải mọi hệ thống đều dùng cùng một tổ hợp. Docker Engine, kernel, distribution và gói cài đặt quyết định backend có sẵn.
+Not every system uses the exact same combination. The Docker Engine, kernel, distribution, and installation packages determine the available backends.
 
-## 7. Thiết lập Docker rootless trên Linux
+## 7. Setting Up Rootless Docker on Linux
 
-Rootless mode cần các điều kiện phù hợp trên host. Trước khi cài đặt, kiểm tra:
+Rootless mode requires appropriate prerequisites on the host. Before installation, check:
 
-- Tài khoản chạy daemon không phải root.
-- Kernel cho phép user namespaces không đặc quyền.
-- Có subordinate UID/GID ranges trong `/etc/subuid` và `/etc/subgid`.
-- Có công cụ `newuidmap` và `newgidmap` khi cấu hình yêu cầu.
-- Đã cài thành phần hỗ trợ rootless của Docker Engine.
-- Có backend network và storage phù hợp với kernel/distribution.
+- The account running the daemon is non-root.
+- The kernel allows unprivileged user namespaces.
+- Subordinate UID/GID ranges exist in `/etc/subuid` and `/etc/subgid`.
+- `newuidmap` and `newgidmap` utilities are present when required by the configuration.
+- Docker Engine's rootless extras are installed.
+- Suitable network and storage backends exist for the kernel/distribution.
 
-### 7.1. Chạy trình thiết lập
+### 7.1. Running the Setup Tool
 
-Trong môi trường Docker Engine có cài rootless extras, người dùng có thể chạy:
+In a Docker Engine environment with rootless extras installed, the user can run:
 
 ```bash
 dockerd-rootless-setuptool.sh install
 ```
 
-Trình thiết lập kiểm tra điều kiện và tạo cấu hình daemon rootless cho tài khoản hiện tại. Nếu thiếu subordinate ranges hoặc helper, cần xử lý theo thông báo và chính sách quản trị host.
+The setup tool checks prerequisites and creates the rootless daemon configuration for the current account. If subordinate ranges or helpers are missing, address them according to the messages and host administration policy.
 
-### 7.2. Khởi động user service và chọn context
+### 7.2. Starting the User Service and Selecting the Context
 
-Trên hệ thống dùng systemd user service:
+On systems using a systemd user service:
 
 ```bash
 systemctl --user start docker
 docker context use rootless
 ```
 
-Nếu cần daemon tiếp tục chạy sau khi người dùng đăng xuất, quản trị viên có thể bật linger cho tài khoản theo chính sách hệ thống:
+If the daemon needs to keep running after the user logs out, an administrator can enable lingering for the account per system policy:
 
 ```bash
 sudo loginctl enable-linger "$USER"
 ```
 
-Không phải distribution nào cũng dùng systemd hoặc cùng đường dẫn socket. Hãy dùng thông tin endpoint mà trình thiết lập rootless cung cấp. Docker CLI thường dùng một context riêng để kết nối rootless daemon; cần xác nhận context trước khi chạy lệnh quản trị.
+Not every distribution uses systemd or the same socket path. Use the endpoint information provided by the rootless setup tool. Docker CLI typically uses a separate context to connect to the rootless daemon; confirm the active context before running administrative commands.
 
-### 7.3. Xác nhận đang dùng rootless daemon
+### 7.3. Confirming You Are Using the Rootless Daemon
 
 ```bash
 docker context ls
 docker info
 ```
 
-Trong `docker info`, kiểm tra `Security Options` có thông tin `rootless`. Có thể kiểm tra socket/context đang dùng để tránh vô tình thao tác trên rootful daemon.
+In `docker info`, verify that `Security Options` includes `rootless`. Check the active socket/context to avoid accidentally operating on a rootful daemon.
 
-Rootless daemon thường có socket dưới runtime directory của người dùng, ví dụ `/run/user/<UID>/docker.sock`. Đường dẫn thực tế tùy cấu hình và môi trường đăng nhập.
+The rootless daemon typically places its socket under the user's runtime directory, such as `/run/user/<UID>/docker.sock`. The actual path depends on configuration and login environment.
 
-## 8. Ranh giới bảo mật của rootless runtime
+## 8. Security Boundaries of a Rootless Runtime
 
-Rootless mode giảm quyền của daemon và container đối với host. Nếu một tiến trình container bị khai thác, attacker không tự động nhận được quyền root của host chỉ vì tiến trình có UID 0 bên trong container.
+Rootless mode reduces the privileges of both the daemon and containers relative to the host. If a container process is exploited, an attacker does not automatically gain host root privileges just because the process has UID 0 inside the container.
 
-Tuy nhiên, rootless không có nghĩa container hoàn toàn không thể tác động host. Daemon chạy bằng một tài khoản cụ thể nên có thể truy cập những file, socket, credential và tài nguyên mà tài khoản đó được phép truy cập. Nếu workload bị xâm nhập, attacker có thể hành động trong phạm vi quyền của tài khoản rootless và các quyền được cấp thêm.
+However, rootless does not mean containers are completely incapable of affecting the host. The daemon runs under a specific account and can access files, sockets, credentials, and resources permitted to that account. If a workload is compromised, an attacker can act within the privileges of the rootless account and any additional permissions granted.
 
-Ví dụ, nếu người dùng chạy rootless có quyền đọc thư mục home chứa SSH key hoặc cloud credential, một container được mount thư mục đó có thể đọc dữ liệu. Rootless daemon không tự động ngăn việc cấp bind mount nhạy cảm.
+For instance, if the user running rootless has read access to a home directory containing SSH keys or cloud credentials, a container with that directory mounted can read that data. A rootless daemon does not automatically prevent granting sensitive bind mounts.
 
-Các nguyên tắc quan trọng:
+Important principles:
 
-- Không mount thư mục home, SSH agent, cloud credentials hoặc Docker socket vào container nếu không cần.
-- Không cấp `--privileged` như một cách khắc phục lỗi quyền.
-- Giới hạn capabilities và dùng `no-new-privileges` khi phù hợp.
-- Giữ seccomp, AppArmor/SELinux và các cơ chế kernel khác được bật theo policy.
-- Chạy ứng dụng bằng UID/GID không đặc quyền bên trong container khi có thể.
-- Bảo vệ rootless Docker socket; quyền truy cập socket tương đương quyền điều khiển các container của người dùng đó.
-- Cập nhật kernel, Docker Engine và các helper rootless.
+- Do not mount home directories, the SSH agent, cloud credentials, or the Docker socket into containers unless required.
+- Do not grant `--privileged` as a workaround for permission errors.
+- Restrict capabilities and use `no-new-privileges` when appropriate.
+- Keep seccomp, AppArmor/SELinux, and other kernel mechanisms enabled per policy.
+- Run applications under an unprivileged UID/GID inside the container when possible.
+- Protect the rootless Docker socket; access to the socket equates to controlling that user's containers.
+- Keep the kernel, Docker Engine, and rootless helpers updated.
 
-## 9. Giới hạn về network, port và thiết bị
+## 9. Network, Port, and Device Limitations
 
-Rootless runtime không thể thực hiện mọi thao tác network như daemon rootful. Vì daemon không có quyền quản trị network namespace ban đầu của host, rootless networking thường dùng user-mode networking và port forwarding.
+A rootless runtime cannot perform all network operations like a rootful daemon. Because the daemon lacks administrative privileges over the host's initial network namespace, rootless networking typically uses user-mode networking and port forwarding.
 
-### 9.1. Publish port
+### 9.1. Port Publishing
 
-Có thể publish cổng container ra host:
+You can publish container ports to the host:
 
 ```bash
 docker run -d \
-  --name web \
+  --name web-rootless \
   -p 8080:80 \
   nginx:alpine
 ```
 
-RootlessKit hoặc backend tương ứng chuyển tiếp kết nối từ host port 8080 vào cổng 80 trong container. Cơ chế này khác với việc rootful Docker trực tiếp cấu hình host bridge/NAT.
+RootlessKit or the corresponding backend forwards connections from host port 8080 to port 80 inside the container. This differs from rootful Docker directly configuring a host bridge/NAT.
 
-Các cổng đặc quyền dưới 1024 thường bị hạn chế với người dùng không đặc quyền. Nếu ứng dụng cần public port 80 hoặc 443, có thể dùng reverse proxy chạy rootful ở phía trước, publish một cổng cao hơn hoặc cấu hình host theo chính sách cho phép bind unprivileged ports. Không nên mặc định rootless daemon có thể bind mọi host port.
+Privileged ports below 1024 are typically restricted for unprivileged users. If an application needs to expose port 80 or 443, you can use a rootful reverse proxy in front, publish a higher port, or configure the host according to policy to allow binding unprivileged ports. Do not assume a rootless daemon can bind every host port.
 
-### 9.2. Network driver và hiệu năng
+### 9.2. Network Drivers and Performance
 
-Một số network driver hoặc tính năng nâng cao có thể không được hỗ trợ trong rootless mode, hoặc hoạt động khác do lớp user-mode networking. Overlay networking và các tính năng phụ thuộc thao tác kernel/host privilege cần kiểm tra theo phiên bản và nền tảng. Hiệu năng network có thể khác rootful mode vì có thêm lớp chuyển tiếp.
+Some network drivers or advanced features may be unsupported in rootless mode, or behave differently due to the user-mode networking layer. Overlay networking and features relying on kernel/host privileges must be checked against the version and platform. Network performance may differ from rootful mode due to the extra forwarding layer.
 
-### 9.3. Thiết bị và kernel features
+### 9.3. Devices and Kernel Features
 
-Truy cập thiết bị host, mount filesystem đặc biệt, thao tác kernel module hoặc dùng capability cần quyền ở user namespace ban đầu thường bị hạn chế. Rootless không phải lựa chọn phù hợp cho mọi workload cần thiết bị đặc biệt hoặc quyền quản trị host.
+Access to host devices, mounting special filesystems, manipulating kernel modules, or using capabilities requiring privileges in the initial user namespace are typically restricted. Rootless is not suitable for every workload requiring special devices or host administrative privileges.
 
-## 10. Cgroups và giới hạn tài nguyên trong rootless mode
+## 10. Cgroups and Resource Limits in Rootless Mode
 
-Rootless daemon có thể áp dụng giới hạn CPU, memory và PIDs khi kernel dùng cgroup v2 và hệ thống quản lý cgroup hỗ trợ delegation phù hợp, thường thông qua systemd. Trên một số cấu hình cgroup v1 hoặc host không delegate controller cho user session, một số resource limits có thể không được hỗ trợ hoặc không được áp dụng.
+A rootless daemon can enforce CPU, memory, and PID limits when the kernel uses cgroup v2 and the cgroup management system supports proper delegation, typically via systemd. On some cgroup v1 configurations or hosts that do not delegate controllers to user sessions, certain resource limits may be unsupported or unenforced.
 
-Kiểm tra:
+Checking:
 
 ```bash
 docker info --format 'CgroupVersion={{.CgroupVersion}} CgroupDriver={{.CgroupDriver}}'
 ```
 
-Sau đó xác minh cấu hình của container:
+Then verify the container's configuration:
 
 ```bash
 docker run -d --name limited-app --memory=256m --cpus=1.0 alpine:3.21 sleep infinity
 docker inspect limited-app --format 'Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}}'
 ```
 
-Giá trị trong `docker inspect` cho biết cấu hình Docker nhận được; cần kiểm tra cgroup files hoặc số liệu runtime để xác nhận kernel thực sự áp dụng. Không kết luận resource isolation đã hoạt động chỉ vì lệnh `docker run` không báo lỗi.
+Values in `docker inspect` show the configuration Docker received; inspect cgroup files or runtime metrics to confirm the kernel actually enforces them. Do not conclude resource isolation is working simply because `docker run` returned no error.
 
-## 11. Storage, volume và quyền truy cập file
+## 11. Storage, Volumes, and File Access Permissions
 
-User namespace mapping ảnh hưởng đến quyền file trên host. Khi container ghi vào bind mount, UID/GID bên trong có thể được ánh xạ thành subordinate UID/GID hoặc UID của người dùng rootless trên host.
+User namespace mapping affects file permissions on the host. When a container writes to a bind mount, internal UIDs/GIDs can be mapped to subordinate UIDs/GIDs or the rootless user's UID on the host.
 
-Ví dụ container ghi file với UID 0 bên trong có thể tạo file trên host thuộc UID 1000 (rootless owner) hoặc subordinate UID theo mapping. Người dùng host khác có thể không đọc được file nếu DAC permission không cho phép.
+For example, a container writing a file as internal UID 0 may create a file on the host owned by UID 1000 (the rootless owner) or a subordinate UID depending on the mapping. Other host users may not be able to read the file if DAC permissions do not allow it.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- UID/GID trong container qua `id`.
-- UID/GID mapping qua `uid_map` và `gid_map`.
-- Owner và mode của thư mục host qua `stat` hoặc `ls -ln`.
-- User mà ứng dụng chạy bên trong container.
-- Driver storage và cách Docker Desktop chia sẻ file nếu chạy trên Windows/macOS.
+- UID/GID inside the container via `id`.
+- UID/GID mappings via `uid_map` and `gid_map`.
+- Owner and mode of the host directory via `stat` or `ls -ln`.
+- The user the application runs as inside the container.
+- The storage driver and how Docker Desktop shares files if running on Windows/macOS.
 
-Không dùng `chmod 777` để xử lý mọi vấn đề. Tốt hơn là thiết kế thư mục host với group/ACL phù hợp, chọn UID/GID ứng dụng ổn định và chỉ mount đúng đường dẫn cần thiết.
+Do not use `chmod 777` to solve every issue. It is better to design host directories with appropriate groups/ACLs, choose a stable application UID/GID, and mount only the exact paths required.
 
-Named volume trong rootless mode thường nằm dưới vùng dữ liệu do người dùng rootless quản lý. Không chỉnh sửa trực tiếp các thư mục nội bộ của Docker nếu không có quy trình rõ ràng; dùng volume backup/restore và Docker CLI để quản lý dữ liệu.
+Named volumes in rootless mode typically reside under a data area managed by the rootless user. Do not directly edit Docker's internal directories without an explicit procedure; use volume backup/restore and the Docker CLI to manage data.
 
-## 12. So sánh userns-remap và rootless runtime
+## 12. Comparing userns-remap and Rootless Runtime
 
-| Tiêu chí | Userns-remap | Rootless runtime |
+| Criterion | userns-remap | Rootless Runtime |
 |---|---|---|
-| Docker daemon | Rootful, thường chạy dưới UID 0 của host | Chạy dưới tài khoản người dùng thường |
-| UID 0 trong container | Ánh xạ vào subordinate UID range | Ánh xạ về UID người dùng rootless; các ID khác dùng subordinate range |
-| Giảm quyền daemon | Không | Có |
-| Giảm quyền process container | Có qua user namespace mapping | Có qua user namespace mapping |
-| Cài đặt | Cấu hình daemon và subordinate ranges | Cần rootless setup, helper và user service/context |
-| Bind mount | Cần chú ý UID/GID remapping | Cần chú ý quyền của tài khoản rootless và mapping |
-| Network | Có thể dùng network stack rootful thông thường | Thường dùng user-mode networking/port forwarding |
-| Cgroups | Daemon rootful có thể quản lý controller theo host | Resource limits phụ thuộc cgroup delegation, thường cần cgroup v2/systemd |
-| Thiết bị/host integration | Có thể hỗ trợ rộng hơn nhưng cần cấu hình an toàn | Một số thao tác đặc quyền bị hạn chế |
-| Trường hợp phù hợp | Muốn giảm quyền container trong môi trường daemon rootful | Muốn daemon và workload không cần quyền root host |
+| Docker daemon | Rootful, typically runs under host UID 0 | Runs under a regular user account |
+| UID 0 in container | Maps into a subordinate UID range | Maps to the rootless user's UID; other IDs use subordinate ranges |
+| Daemon privilege reduction | No | Yes |
+| Container process privilege reduction | Yes, via user namespace mapping | Yes, via user namespace mapping |
+| Setup | Daemon configuration and subordinate ranges | Requires rootless setup, helpers, and user service/context |
+| Bind mounts | Must account for UID/GID remapping | Must account for rootless account permissions and mapping |
+| Network | Can use the standard rootful network stack | Typically uses user-mode networking/port forwarding |
+| Cgroups | Rootful daemon can manage host controllers | Resource limits depend on cgroup delegation, typically needing cgroup v2/systemd |
+| Device/host integration | Broader support possible, requires secure configuration | Some privileged operations are restricted |
+| Suitable use case | Wanting to reduce container privileges in a rootful daemon environment | Wanting neither daemon nor workloads to require host root privileges |
 
-Không có lựa chọn nào loại bỏ nhu cầu cấu hình security khác. Cần xét yêu cầu network, storage, thiết bị, resource control và mô hình quản trị host.
+Neither option eliminates the need for other security configurations. Evaluate networking, storage, device, resource control, and host administration model requirements.
 
-## 13. Kết hợp rootless với giảm quyền ứng dụng
+## 13. Combining Rootless with Application Privilege Reduction
 
-Rootless daemon giảm quyền của runtime trên host; ứng dụng vẫn nên chạy bằng UID/GID riêng bên trong container.
+A rootless daemon reduces runtime privileges on the host; applications should still run under a dedicated UID/GID inside the container.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -382,7 +382,7 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Chạy image bằng rootless Docker context:
+Running the image using the rootless Docker context:
 
 ```bash
 docker context use rootless
@@ -396,63 +396,63 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Ví dụ này kết hợp nhiều lớp giảm quyền: daemon rootless, process UID 10001, filesystem root read-only, tmpfs cho `/tmp`, loại bỏ capabilities và ngăn nâng quyền qua executable có setuid. Các tùy chọn cần được kiểm thử với ứng dụng vì một số runtime hoặc thư viện có thể cần ghi vào thư mục khác hoặc cần capability cụ thể.
+This example combines multiple privilege-reduction layers: a rootless daemon, process UID 10001, read-only root filesystem, `tmpfs` for `/tmp`, dropped capabilities, and preventing privilege escalation via setuid executables. Options must be tested with the application because some runtimes or libraries may need to write to other directories or require specific capabilities.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Rootless setup báo thiếu subordinate IDs | Không có hoặc range trong `/etc/subuid`, `/etc/subgid` không hợp lệ | Yêu cầu quản trị viên cấp dải không chồng lấn; kiểm tra `newuidmap`/`newgidmap` |
-| `newuidmap` hoặc `newgidmap` thất bại | Helper thiếu, quyền/setuid không đúng hoặc mapping vượt range được cấp | Kiểm tra gói helper và cấu hình subordinate ranges theo distribution |
-| Docker CLI kết nối nhầm daemon | Đang dùng context rootful thay vì rootless | Kiểm tra `docker context ls` và chọn context rootless |
-| Không bind được cổng 80/443 | Người dùng rootless không có quyền bind privileged port | Dùng cổng cao hơn/reverse proxy hoặc cấu hình host theo policy |
-| Container không truy cập được bind mount | UID/GID mapping không khớp owner/mode/ACL host | Đọc `uid_map`, `gid_map`, kiểm tra `stat` và cấp quyền tối thiểu |
-| `--memory` hoặc `--cpus` không được áp dụng | Cgroup v1 hoặc thiếu cgroup delegation | Kiểm tra cgroup version/driver, systemd user delegation và cgroup files |
-| Network chậm hoặc driver không hỗ trợ | Rootless user-mode networking có giới hạn | Kiểm tra backend RootlessKit/slirp4netns/pasta và yêu cầu driver |
-| Không truy cập được thiết bị host | Thiếu quyền ở user namespace ban đầu hoặc thiết bị không được hỗ trợ | Đánh giá lại yêu cầu; dùng runtime/host integration phù hợp và giới hạn quyền |
-| File trong volume có owner là UID lớn trên host | UID/GID subordinate mapping | Đối chiếu `uid_map`/`gid_map`; không tự ý chown dữ liệu toàn volume |
-| Container rootless vẫn đọc được file nhạy cảm của user | Tài khoản rootless có quyền đọc file hoặc mount được cấp quá rộng | Thu hẹp bind mount, bảo vệ credential và chạy daemon bằng tài khoản chuyên biệt |
+| Rootless setup reports missing subordinate IDs | Missing or invalid ranges in `/etc/subuid`, `/etc/subgid` | Request non-overlapping ranges from an admin; check `newuidmap`/`newgidmap` |
+| `newuidmap` or `newgidmap` fails | Missing helpers, improper permissions/setuid, or mapping exceeds granted range | Check helper packages and distribution subordinate range configuration |
+| Docker CLI connects to the wrong daemon | Using the rootful context instead of rootless | Check `docker context ls` and select the rootless context |
+| Cannot bind port 80/443 | Rootless user lacks privilege to bind privileged ports | Use a higher port/reverse proxy or configure host per policy |
+| Container cannot access bind mount | UID/GID mapping mismatches host owner/mode/ACLs | Read `uid_map`, `gid_map`, check `stat`, and grant minimal permissions |
+| `--memory` or `--cpus` not applied | Cgroup v1 or missing cgroup delegation | Check cgroup version/driver, systemd user delegation, and cgroup files |
+| Slow networking or unsupported driver | Rootless user-mode networking limitations | Check RootlessKit/slirp4netns/pasta backend and driver requirements |
+| Cannot access host device | Lacks privilege in initial user namespace or unsupported device | Re-evaluate requirement; use appropriate runtime/host integration with restricted permissions |
+| Files in volume have large UID owner on host | Subordinate UID/GID mapping | Cross-reference `uid_map`/`gid_map`; do not arbitrarily `chown` entire volume data |
+| Rootless container still reads sensitive user files | Rootless account can read files or mount granted too broadly | Narrow bind mounts, protect credentials, and run daemon under a dedicated account |
 
-## 15. Thực hành: quan sát UID mapping
+## 15. Lab: Observing UID Mapping
 
-Thực hiện trên Linux lab có rootless Docker được cấu hình. Không thay đổi subordinate ranges trên host production khi chưa có kế hoạch và quyền quản trị.
+Perform on a Linux lab configured with rootless Docker. Do not modify subordinate ranges on production hosts without a plan and administrative privileges.
 
-### 15.1. Xác nhận context và daemon
+### 15.1. Confirm Context and Daemon
 
 ```bash
 docker context ls
 docker info
 ```
 
-Chọn context rootless và xác nhận `Security Options` thể hiện rootless.
+Select the `rootless` context and confirm `Security Options` indicates rootless.
 
-### 15.2. Chạy container kiểm tra UID/GID
+### 15.2. Run a Container to Inspect UID/GID
 
 ```bash
 docker run --rm alpine:3.21 sh -c 'id; cat /proc/self/uid_map; cat /proc/self/gid_map'
 ```
 
-Ghi lại UID/GID bên trong container và ba cột của từng mapping. So sánh với UID của người dùng rootless và subordinate ranges được cấp trên host.
+Record the UID/GID inside the container and the three columns of each mapping. Compare with the rootless user's UID and subordinate ranges allocated on the host.
 
-### 15.3. So sánh process root và process không đặc quyền
+### 15.3. Compare Root Process and Unprivileged Process
 
-Chạy container mặc định:
+Run the default container:
 
 ```bash
 docker run --rm alpine:3.21 id
 ```
 
-Chạy container bằng UID không đặc quyền:
+Run the container with an unprivileged UID:
 
 ```bash
 docker run --rm --user 10001:10001 alpine:3.21 id
 ```
 
-Hai lệnh có thể cho thấy UID bên trong khác nhau. Dù UID 0 trong lệnh đầu ánh xạ sang UID không đặc quyền trên host trong rootless mode, chạy ứng dụng bằng UID 10001 vẫn giảm quyền của ứng dụng bên trong container.
+Both commands show different internal UIDs. Even though UID 0 in the first command maps to an unprivileged UID on the host in rootless mode, running the application as UID 10001 still reduces application privileges inside the container.
 
-### 15.4. Quan sát quyền bind mount
+### 15.4. Observe Bind Mount Permissions
 
-Tạo thư mục lab do tài khoản hiện tại sở hữu, mount vào container và thử ghi:
+Create a lab directory owned by the current account, mount it into a container, and try writing:
 
 ```bash
 mkdir -p "$HOME/rootless-lab"
@@ -462,32 +462,32 @@ docker run --rm \
 ls -ln "$HOME/rootless-lab"
 ```
 
-Quan sát owner numeric của file trên host và đối chiếu với UID mapping. Kết quả phụ thuộc rootless mapping và process UID bên trong container.
+Observe the numeric owner of the file on the host and compare it against the UID mapping. The result depends on the rootless mapping and the process UID inside the container.
 
-### 15.5. Dọn dẹp
+### 15.5. Clean Up
 
 ```bash
 rm -rf "$HOME/rootless-lab"
 ```
 
-Chỉ xóa đúng thư mục lab đã tạo. Không xóa thư mục dữ liệu rootless Docker hoặc subordinate ID ranges để dọn bài thực hành.
+Delete only the lab directory you created. Do not delete the rootless Docker data directory or subordinate ID ranges when cleaning up the exercise.
 
-## 16. Nguyên tắc triển khai an toàn
+## 16. Secure Deployment Principles
 
-- Phân biệt process user, userns-remap và rootless daemon; mỗi cơ chế giảm quyền ở lớp khác nhau.
-- Dùng subordinate UID/GID ranges riêng, không chồng lấn giữa các tài khoản hoặc runtime.
-- Kiểm tra `uid_map` và `gid_map` thay vì đoán danh tính host từ tên `root` trong container.
-- Cân nhắc rootless mode cho workload không cần quyền quản trị host.
-- Giữ quyền truy cập Docker socket ở phạm vi tối thiểu; socket cho phép điều khiển daemon tương ứng.
-- Chỉ mount thư mục host cần thiết và kiểm soát owner, group, ACL.
-- Không cấp `--privileged` hoặc thiết bị host nếu chưa có yêu cầu và đánh giá bảo mật.
-- Dùng capabilities tối thiểu, seccomp, AppArmor/SELinux và `no-new-privileges` theo nhu cầu.
-- Kiểm tra network, port, storage driver và cgroup delegation trước khi chọn rootless cho production.
-- Theo dõi resource limits từ cgroup thực tế, không chỉ dựa vào cấu hình CLI.
-- Cập nhật kernel, Docker Engine, RootlessKit và các helper liên quan.
+- Distinguish process user, `userns-remap`, and rootless daemon; each mechanism reduces privileges at a different layer.
+- Use dedicated, non-overlapping subordinate UID/GID ranges across accounts or runtimes.
+- Inspect `uid_map` and `gid_map` rather than guessing host identity from the `root` name inside a container.
+- Consider rootless mode for workloads that do not require host administrative privileges.
+- Keep Docker socket access minimal; the socket grants control over the corresponding daemon.
+- Mount only required host directories and control owner, group, and ACLs.
+- Do not grant `--privileged` or host devices without a clear requirement and security review.
+- Use minimal capabilities, seccomp, AppArmor/SELinux, and `no-new-privileges` as needed.
+- Verify networking, ports, storage driver, and cgroup delegation before choosing rootless for production.
+- Monitor resource limits from actual cgroups rather than relying solely on CLI configuration.
+- Keep the kernel, Docker Engine, RootlessKit, and related helpers updated.
 
-## 17. Kết luận
+## 17. Conclusion
 
-User namespace cho phép UID/GID bên trong container ánh xạ sang danh tính khác trên host. Userns-remap giảm quyền của process container bằng subordinate IDs trong khi Docker daemon vẫn có thể chạy root. Rootless runtime đưa cả daemon và container vào mô hình không cần daemon root, thường dựa trên user namespace, subordinate ID ranges và các helper cho network/storage.
+User namespaces allow UIDs/GIDs inside a container to map to different identities on the host. `userns-remap` reduces container process privileges using subordinate IDs while the Docker daemon can still run as root. Rootless runtimes put both the daemon and containers into a model that does not require a root daemon, typically relying on user namespaces, subordinate ID ranges, and helpers for networking/storage.
 
-Rootless không loại bỏ mọi rủi ro: daemon vẫn có quyền của tài khoản sở hữu nó, bind mount có thể mở dữ liệu của tài khoản đó và một số tính năng network, device hoặc cgroup phụ thuộc kernel/host. Kết hợp user namespace với process UID không đặc quyền, capabilities tối thiểu, seccomp/LSM, mount có kiểm soát và kiểm tra cgroup giúp giảm phạm vi tác động khi container bị xâm nhập.
+Rootless does not eliminate all risks: the daemon still holds the privileges of the account owning it, bind mounts can expose that account's data, and certain network, device, or cgroup features depend on the kernel/host. Combining user namespaces with unprivileged process UIDs, minimal capabilities, seccomp/LSMs, controlled mounts, and cgroup verification helps shrink the blast radius when a container is compromised.

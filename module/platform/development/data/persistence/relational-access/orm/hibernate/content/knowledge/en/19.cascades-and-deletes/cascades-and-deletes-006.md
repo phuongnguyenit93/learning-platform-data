@@ -1,23 +1,23 @@
-# Rủi ro truyền REMOVE qua quan hệ nhiều với nhiều
+# Risks of Propagating REMOVE Across Many-to-Many Relationships
 
-Trong Hibernate/JPA, quan hệ **nhiều với nhiều** (`@ManyToMany`) thường biểu diễn việc nhiều entity cùng tham chiếu tới nhiều entity khác. Ví dụ một `User` có nhiều `Role` và một `Role` được gán cho nhiều `User`; một `Post` có nhiều `Tag` và một `Tag` có thể xuất hiện ở nhiều bài viết; một `Student` đăng ký nhiều `Course` và mỗi khóa học có nhiều sinh viên.
+In Hibernate/JPA, a **many-to-many** (`@ManyToMany`) relationship typically represents many entities referencing many other entities. For example, a `User` has many `Role`s and a `Role` is assigned to many `User`s; a `Post` has many `Tag`s and a `Tag` can appear on many posts; a `Student` enrolls in many `Course`s and each course has many students.
 
-Các entity ở hai đầu thường có **vòng đời độc lập**. Khi một người dùng bị xóa, các role dùng chung vẫn phải tồn tại. Khi một bài viết bị xóa, các tag còn được bài viết khác sử dụng vẫn phải tồn tại. Vì vậy, truyền `CascadeType.REMOVE` qua quan hệ nhiều với nhiều có thể gây hậu quả nghiêm trọng: thao tác xóa một entity lan sang các entity đích được chia sẻ, dẫn tới xóa dữ liệu ngoài ý muốn hoặc lỗi ràng buộc khóa ngoại.
+Entities at both ends usually have **independent lifecycles**. When a user is deleted, shared roles must still exist. When a post is deleted, tags still used by other posts must still exist. Therefore, propagating `CascadeType.REMOVE` across a many-to-many relationship can have serious consequences: deleting one entity propagates to shared target entities, leading to unintended data deletion or foreign key constraint errors.
 
-Điểm quan trọng cần phân biệt:
+Key distinctions to make:
 
-- **Xóa liên kết**: xóa hàng trong join table để hai entity không còn liên hệ với nhau.
-- **Xóa entity**: xóa chính hàng của entity ở bảng đích.
-- **Cascade REMOVE**: lan truyền thao tác remove của ORM từ entity nguồn sang entity liên quan theo mapping.
-- **Database ON DELETE CASCADE**: quy tắc ở database khi xóa hàng được tham chiếu; trong quan hệ nhiều với nhiều, nó thường dùng để dọn hàng join table.
+- **Deleting a link**: deleting a row in the join table so two entities are no longer associated.
+- **Deleting an entity**: deleting the entity's own row in the target table.
+- **Cascade REMOVE**: ORM propagation of a remove operation from a source entity to related entities per mapping.
+- **Database ON DELETE CASCADE**: a database rule when a referenced row is deleted; in many-to-many relationships, it is commonly used to clean up join table rows.
 
-Bài học tập trung vào rủi ro khi cascade REMOVE qua `@ManyToMany`, cách thiết kế mapping an toàn, quản lý hai phía của quan hệ, thay thế bằng association entity khi cần và phân biệt cascade ORM với cascade ở database.
+This lesson focuses on the risks of cascading REMOVE across `@ManyToMany`, how to design safe mappings, managing both sides of the relationship, replacing with an association entity when needed, and distinguishing ORM cascade from database cascade.
 
-## 1. Quan hệ nhiều với nhiều được lưu như thế nào?
+## 1. How Are Many-to-Many Relationships Stored?
 
-Một quan hệ nhiều với nhiều thường được biểu diễn bằng **join table** chứa khóa ngoại tới hai bảng entity.
+A many-to-many relationship is normally represented by a **join table** containing foreign keys to the two entity tables.
 
-Ví dụ `User` và `Role`:
+Example `User` and `Role`:
 
 ~~~mermaid
 erDiagram
@@ -37,7 +37,7 @@ erDiagram
     }
 ~~~
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE users (
@@ -61,9 +61,9 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Một hàng `user_roles` chỉ thể hiện liên kết giữa một user và một role. Nó không phải bản sao của User hoặc Role.
+A `user_roles` row only represents the link between a user and a role. It is not a copy of User or Role.
 
-Ví dụ:
+Example:
 
 | user_id | role_id |
 | ---: | ---: |
@@ -71,13 +71,13 @@ Ví dụ:
 | 10 | 2 |
 | 11 | 1 |
 
-User 10 có Role 1 và 2. User 11 cũng có Role 1. Nếu xóa User 10, hệ thống thường chỉ cần xóa hai hàng liên kết có `user_id = 10`; Role 1 vẫn được User 11 dùng và Role 2 có thể còn được các user khác hoặc hệ thống khác tham chiếu.
+User 10 has Roles 1 and 2. User 11 also has Role 1. If User 10 is deleted, the system usually only needs to delete the two link rows with `user_id = 10`; Role 1 is still used by User 11 and Role 2 may still be referenced by other users or other parts of the system.
 
-**Join table chính là nơi lưu quan hệ; nó không làm cho hai entity ở hai đầu trở thành chủ sở hữu vòng đời của nhau.**
+**The join table is where the relationship lives; it does not make the entities at either end owners of each other's lifecycle.**
 
-## 2. Mapping @ManyToMany an toàn
+## 2. Safe `@ManyToMany` Mapping
 
-Một mapping hai chiều phổ biến:
+A common bidirectional mapping:
 
 ~~~java
 import jakarta.persistence.*;
@@ -127,7 +127,7 @@ public class User {
 }
 ~~~
 
-Phía Role:
+On the Role side:
 
 ~~~java
 import jakarta.persistence.*;
@@ -168,32 +168,32 @@ public class Role {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `User.roles` là **owning side** của association vì khai báo `@JoinTable`.
-- `Role.users` là phía đối ứng với `mappedBy = "roles"`.
-- Tên `mappedBy` là tên thuộc tính Java ở phía owning side, không phải tên cột SQL.
-- Không có `CascadeType.REMOVE` ở cả hai phía.
-- Thêm hoặc bỏ liên kết được thực hiện bằng helper method để giữ hai collection Java nhất quán.
+- `User.roles` is the **owning side** of the association because it declares `@JoinTable`.
+- `Role.users` is the inverse side with `mappedBy = "roles"`.
+- The `mappedBy` value is the Java property name on the owning side, not the SQL column name.
+- There is no `CascadeType.REMOVE` on either side.
+- Adding or removing links is performed via helper methods to keep both Java collections consistent.
 
-Nếu chỉ cần một chiều, có thể bỏ collection ngược `Role.users` và dùng một `@ManyToMany` duy nhất. Không cần tạo quan hệ hai chiều chỉ vì database có hai khóa ngoại.
+If only one direction is needed, omit the reverse collection `Role.users` and use a single `@ManyToMany`. Do not create a bidirectional relationship just because the database has two foreign keys.
 
-### 2.1. Không khai báo CascadeType.ALL một cách mặc định
+### 2.1. Do not declare CascadeType.ALL by default
 
-Mapping sau rất dễ gây rủi ro:
+The following mapping is very risky:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Role> roles = new HashSet<>();
 ~~~
 
-`CascadeType.ALL` bao gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH`. Vì vậy, `ALL` không chỉ có nghĩa “lưu các liên kết”. Nó còn truyền thao tác remove tới entity liên quan.
+`CascadeType.ALL` includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. Thus `ALL` does not merely mean "save the links." It also propagates remove operations to related entities.
 
-Với Role được chia sẻ giữa nhiều User, xóa một User có thể dẫn tới yêu cầu xóa cả Role. Đối với các entity dùng chung như Role, Tag, Category hoặc Course, thường không nên cascade toàn bộ vòng đời từ entity này sang entity kia.
+With Roles shared across multiple Users, deleting one User can lead to attempting to delete Roles as well. For shared entities like Role, Tag, Category, or Course, you should usually not cascade the entire lifecycle from one entity to another.
 
-### 2.2. Cascade không phải điều kiện để lưu join table
+### 2.2. Cascade is not required to save the join table
 
-Sau khi hai entity đã tồn tại:
+Once both entities already exist:
 
 ~~~java
 User user = em.find(User.class, userId);
@@ -204,17 +204,17 @@ user.addRole(role);
 em.flush();
 ~~~
 
-Hibernate có thể ghi hàng liên kết vào `user_roles` theo mapping. Không cần cascade PERSIST hoặc REMOVE sang Role chỉ để tạo association row.
+Hibernate can insert the link row into `user_roles` per the mapping. Neither PERSIST nor REMOVE cascade to Role is needed just to create the association row.
 
-Nếu User hoặc Role mới, cần quyết định rõ entity nào được tạo bởi use case. Với entity đích dùng chung, thường tạo/lưu nó bằng thao tác riêng rồi mới gán liên kết.
+If User or Role is new, decide clearly which entity is created by the use case. For shared target entities, usually create/save them in a separate operation before linking.
 
-## 3. Cascade REMOVE nguy hiểm ở điểm nào?
+## 3. Where Is Cascade REMOVE Dangerous?
 
-`CascadeType.REMOVE` nói rằng khi entity nguồn được remove, thao tác remove được lan truyền tới entity đích của association theo mapping. Cơ chế này có ý nghĩa với những quan hệ mà entity con **thực sự phụ thuộc vòng đời** vào entity cha, ví dụ một `Order` sở hữu các `OrderLine` chỉ có ý nghĩa trong đơn hàng.
+`CascadeType.REMOVE` states that when the source entity is removed, the remove operation propagates to target entities of the association per the mapping. This mechanism makes sense for relationships where the child entity **genuinely depends on the parent's lifecycle**, such as an `Order` owning `OrderLine`s that only have meaning within that order.
 
-Nhưng với quan hệ nhiều với nhiều, các entity ở hai đầu thường có thể được chia sẻ. Xóa một đầu không đồng nghĩa xóa đầu còn lại.
+With many-to-many relationships, however, entities at both ends can usually be shared. Deleting one end does not mean deleting the other end.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 @Entity
@@ -228,7 +228,7 @@ public class User {
 }
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~text
 User A ───── Role ADMIN
@@ -236,48 +236,48 @@ User B ───── Role ADMIN
 User C ───── Role VIEWER
 ~~~
 
-Nếu xóa User A mà REMOVE được cascade sang Role ADMIN, provider có thể cố xóa Role ADMIN dù User B vẫn đang tham chiếu role đó. Hệ quả có thể là:
+If User A is deleted and REMOVE cascades to Role ADMIN, the provider may attempt to delete Role ADMIN even though User B still references that role. Consequences can include:
 
-- Xóa mất role dùng chung, làm mất quyền của User B.
-- Gặp lỗi khóa ngoại do hàng join table của User B vẫn tham chiếu Role ADMIN.
-- Phát sinh chuỗi xóa ngoài phạm vi mà use case ban đầu dự định.
-- Làm dữ liệu domain không còn nhất quán, dù transaction cuối cùng rollback vì constraint.
+- Deleting a shared role, stripping User B's permissions.
+- Triggering a foreign key error because User B's join table row still references Role ADMIN.
+- Causing cascading deletions beyond what the original use case intended.
+- Leaving domain data inconsistent even if the transaction ultimately rolls back due to constraints.
 
-Kết quả SQL chính xác và thời điểm lỗi phụ thuộc provider, mapping, thứ tự action và database. Nhưng **thiết kế đã đặt sai hướng vòng đời**: User không sở hữu vòng đời của Role dùng chung.
+Exact SQL results and failure timing depend on provider, mapping, action ordering, and database. Yet **the design set the wrong lifecycle direction**: User does not own the lifecycle of a shared Role.
 
-### 3.1. Rủi ro khi cascade REMOVE ở cả hai phía
+### 3.1. Risk of REMOVE cascade on both sides
 
-Nếu cả User.roles và Role.users đều cascade REMOVE, đồ thị có thể dẫn thao tác xóa đi qua nhiều User và Role liên quan:
+If both `User.roles` and `Role.users` cascade REMOVE, the graph can drive deletions across many related Users and Roles:
 
 ~~~text
 Remove User A
     ↓
 Remove Role ADMIN
     ↓
-Remove các User liên quan tới ADMIN
+Remove Users related to ADMIN
     ↓
-Remove các Role liên quan tới những User đó
+Remove Roles related to those Users
     ↓
 ...
 ~~~
 
-Provider có thể theo dõi identity để tránh xử lý lặp vô hạn, nhưng điều đó không làm ý nghĩa nghiệp vụ trở nên an toàn. Thao tác xóa có thể lan rất rộng, xóa nhầm nhiều entity dùng chung hoặc vướng constraint.
+Providers may track identity to avoid infinite loops, yet that does not make the business semantics safe. Deletion can spread widely, accidentally deleting many shared entities or hitting constraints.
 
-**Không cấu hình REMOVE hai chiều để “đảm bảo xóa sạch quan hệ”.** Việc dọn join table là nhiệm vụ khác với xóa các entity ở hai đầu.
+**Do not configure bidirectional REMOVE to "ensure the relationship is cleaned up."** Cleaning up the join table is a different job from deleting entities at either end.
 
-### 3.2. JPA portability: REMOVE trên ManyToMany không phải mapping di động
+### 3.2. JPA portability: REMOVE on ManyToMany is not a portable mapping
 
-Theo quy tắc Jakarta Persistence, tùy chọn cascade `REMOVE` chỉ nên được áp dụng cho association `@OneToOne` và `@OneToMany`. Ứng dụng portable **không được dựa vào cascade REMOVE trên các loại quan hệ khác**, bao gồm `@ManyToMany` và `@ManyToOne`.
+Per Jakarta Persistence rules, the `REMOVE` cascade option should only be applied to `@OneToOne` and `@OneToMany` associations. Portable applications **must not rely on REMOVE cascade on other relationship types**, including `@ManyToMany` and `@ManyToOne`.
 
-Một provider cụ thể có thể chấp nhận mapping và thực thi theo extension/behavior riêng, nhưng code khi đó không còn portable giữa các JPA provider và có thể tạo hậu quả xóa dữ liệu nghiêm trọng.
+A specific provider might accept the mapping and execute per its own extension/behavior, yet the code is then non-portable across JPA providers and can cause severe data loss.
 
-Vì thế, dù một cấu hình thử nghiệm chạy được trên một phiên bản Hibernate, vẫn không nên dùng `CascadeType.REMOVE` hoặc `CascadeType.ALL` trên `@ManyToMany`.
+Therefore, even if a test setup runs on a particular Hibernate version, still do not use `CascadeType.REMOVE` or `CascadeType.ALL` on `@ManyToMany`.
 
-## 4. Xóa liên kết khác với xóa entity
+## 4. Deleting a Link Differs from Deleting an Entity
 
-Đây là điểm quan trọng nhất khi làm việc với many-to-many.
+This is the most critical distinction when working with many-to-many.
 
-### 4.1. Bỏ một Role khỏi User
+### 4.1. Removing a Role from a User
 
 ~~~java
 User user = em.find(User.class, userId);
@@ -288,23 +288,23 @@ user.removeRole(role);
 em.flush();
 ~~~
 
-Nếu `User.roles` là owning side, Hibernate có thể xóa hàng association tương ứng:
+If `User.roles` is the owning side, Hibernate can delete the corresponding association row:
 
 ~~~sql
 DELETE FROM user_roles
 WHERE user_id = ? AND role_id = ?;
 ~~~
 
-Hàng trong bảng `roles` vẫn còn. User vẫn tồn tại. Chỉ liên kết giữa hai entity bị bỏ.
+The row in `roles` remains. User still exists. Only the link between the two entities is removed.
 
-### 4.2. Xóa User
+### 4.2. Deleting a User
 
 ~~~java
 User user = em.find(User.class, userId);
 em.remove(user);
 ~~~
 
-Với mapping many-to-many thông thường không cascade REMOVE, provider xử lý association rows liên quan để có thể xóa User mà không xóa Role. SQL về mặt ý nghĩa có thể tương đương:
+With a standard many-to-many mapping without REMOVE cascade, the provider handles related association rows so User can be deleted without deleting Role. Conceptually, the SQL may resemble:
 
 ~~~sql
 DELETE FROM user_roles
@@ -314,25 +314,25 @@ DELETE FROM users
 WHERE id = ?;
 ~~~
 
-Role rows vẫn tồn tại. Thứ tự và hình thức SQL thực tế do provider/database quyết định; foreign key và database cascade cũng có thể tham gia.
+Role rows still exist. Exact SQL ordering and form are determined by the provider/database; foreign keys and database cascades may also participate.
 
-### 4.3. Xóa Role
+### 4.3. Deleting a Role
 
-Nếu thực sự muốn xóa một Role khỏi hệ thống, đó là một use case riêng:
+If you truly want to delete a Role from the system, that is a separate use case:
 
 ~~~java
 Role role = em.find(Role.class, roleId);
-// Xác định và dọn các association tới role theo thiết kế.
+// Identify and clean up associations to the role per design.
 em.remove(role);
 ~~~
 
-Cần bảo đảm các hàng join table không còn tham chiếu Role, hoặc có FK/database rule được thiết kế để dọn chúng. Đồng thời phải kiểm tra Role còn được dùng bởi user, policy hoặc thành phần khác hay không.
+Ensure join table rows no longer reference the Role, or have designed FK/database rules to clean them up. Also verify whether the Role is still used by users, policies, or other components.
 
-**Không biến việc xóa User thành lý do xóa Role.** Quyết định xóa entity dùng chung phải thuộc một use case nghiệp vụ riêng.
+**Do not turn deleting a User into a reason to delete a Role.** Deciding to delete a shared entity must belong to its own business use case.
 
-## 5. Owning side và mappedBy không quyết định cascade ownership
+## 5. Owning Side and mappedBy Do Not Determine Cascade Ownership
 
-Trong mapping:
+In the mapping:
 
 ~~~java
 @ManyToMany
@@ -340,30 +340,30 @@ Trong mapping:
 private Set<Role> roles;
 ~~~
 
-`User.roles` là owning side của **association mapping**. Điều đó có nghĩa Hibernate dựa vào phía này để ghi liên kết vào join table.
+`User.roles` is the owning side of the **association mapping**. That means Hibernate relies on this side to write links to the join table.
 
-Nó không có nghĩa:
+It does not mean:
 
-- User sở hữu vòng đời Role.
-- Role phải bị xóa khi User bị xóa.
-- Cascade REMOVE được phép hoặc an toàn.
-- Bảng Role phụ thuộc vào bảng User.
+- User owns Role's lifecycle.
+- Role must be deleted when User is deleted.
+- REMOVE cascade is allowed or safe.
+- The Role table depends on the User table.
 
-Tương tự, `mappedBy` trên Role chỉ đánh dấu phía inverse của association. Nó không có nghĩa Role “không được quản lý” hoặc không thể bị xóa độc lập.
+Similarly, `mappedBy` on Role only marks the inverse side of the association. It does not mean Role is "unmanaged" or cannot be deleted independently.
 
-Ba khái niệm cần tách biệt:
+Three concepts must be separated:
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 | --- | --- |
-| Owning side JPA | Phía nào điều khiển ghi association/join table? |
-| Cascade | Thao tác entity nào được lan truyền qua association? |
-| Domain lifecycle ownership | Entity nào quyết định tạo, sửa và xóa entity khác theo nghiệp vụ? |
+| JPA owning side | Which side controls writing the association/join table? |
+| Cascade | Which entity operations propagate across the association? |
+| Domain lifecycle ownership | Which entity decides creation, modification, and deletion of another entity in business rules? |
 
-Một owning side có thể quản lý join table mà không có bất kỳ cascade REMOVE nào.
+An owning side can manage the join table without any REMOVE cascade.
 
-### 5.1. Sửa cả hai collection Java
+### 5.1. Modify both Java collections
 
-Với quan hệ hai chiều, helper method nên đồng bộ hai phía:
+With a bidirectional relationship, helper methods should synchronize both sides:
 
 ~~~java
 public void addRole(Role role) {
@@ -379,13 +379,13 @@ public void removeRole(Role role) {
 }
 ~~~
 
-Nếu chỉ sửa inverse collection `Role.users` mà không sửa owning side `User.roles`, thay đổi có thể không được ghi vào join table như mong muốn. Nếu chỉ sửa owning side, SQL association có thể đúng nhưng object graph trong RAM vẫn không nhất quán.
+If you only modify the inverse collection `Role.users` without modifying the owning side `User.roles`, changes may not be written to the join table as intended. If you only modify the owning side, association SQL may be right while the in-memory object graph remains inconsistent.
 
-Helper method giúp giảm sai sót; không nên expose collection mutable để mọi nơi tùy ý sửa.
+Helper methods reduce mistakes; do not expose mutable collections for arbitrary external modification.
 
-## 6. Ví dụ an toàn: xóa User nhưng giữ Role
+## 6. Safe Example: Deleting User While Keeping Role
 
-Một service minh họa:
+An illustrative service:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -412,13 +412,13 @@ public class UserService {
 }
 ~~~
 
-Mapping User–Role không cascade REMOVE. Khi remove User, provider quản lý association rows cần thiết theo mapping. Các Role vẫn tồn tại và có thể được User khác sử dụng.
+The User–Role mapping has no REMOVE cascade. When removing User, the provider manages required association rows per the mapping. Roles still exist and can be used by other Users.
 
-Trong một số schema hoặc mapping phức tạp, việc xóa entity có thể cần xử lý association rõ hơn, nhất là khi có join table tùy chỉnh, nhiều quan hệ hoặc database constraint. Điều quan trọng là **không cascade remove tới Role dùng chung**.
+In some complex schemas or mappings, deleting an entity may require more explicit association handling, especially with custom join tables, multiple relationships, or database constraints. The key is **not cascading remove to shared Roles**.
 
-### 6.1. Kiểm tra kết quả trong database
+### 6.1. Checking results in the database
 
-Sau khi transaction commit:
+After the transaction commits:
 
 ~~~sql
 SELECT * FROM users WHERE id = 10;
@@ -428,28 +428,28 @@ SELECT * FROM roles WHERE id = 1;
 SELECT * FROM user_roles WHERE user_id = 10;
 ~~~
 
-Kết quả mong muốn trong use case xóa User 10:
+Expected result in the delete User 10 use case:
 
-- User 10 không còn.
-- Các hàng association có user_id 10 không còn.
-- Role 1 vẫn còn nếu chưa có use case riêng xóa Role.
-- Các association của User khác tới Role 1 vẫn còn.
+- User 10 is gone.
+- Association rows with user_id 10 are gone.
+- Role 1 remains unless a separate use case deleted Role.
+- Other Users' associations to Role 1 remain.
 
-Kiểm tra này mô tả kết quả nghiệp vụ; SQL cụ thể Hibernate phát có thể khác.
+These checks describe the business outcome; exact SQL emitted by Hibernate may vary.
 
-## 7. Database ON DELETE CASCADE không giống CascadeType.REMOVE
+## 7. Database ON DELETE CASCADE Is Not the Same as CascadeType.REMOVE
 
-Hai cơ chế cùng có chữ “cascade” nhưng hoạt động ở hai tầng khác nhau.
+Both mechanisms contain the word "cascade," yet operate at two different layers.
 
-| Cơ chế | Tầng | Ý nghĩa |
+| Mechanism | Layer | Meaning |
 | --- | --- | --- |
-| `CascadeType.REMOVE` | JPA/Hibernate ORM | Khi remove entity nguồn, provider lan thao tác remove tới entity đích |
-| `ON DELETE CASCADE` | Database FK | Khi hàng được tham chiếu bị xóa, database tự xóa các hàng con tham chiếu FK đó |
-| Xóa association row | Join table mapping/SQL | Xóa liên kết giữa hai entity, giữ entity ở hai đầu |
+| `CascadeType.REMOVE` | JPA/Hibernate ORM | When removing source entity, provider propagates remove to target entity |
+| `ON DELETE CASCADE` | Database FK | When referenced row is deleted, database automatically deletes child rows referencing that FK |
+| Deleting association row | Join table mapping/SQL | Deletes link between two entities while keeping entities at both ends |
 
-### 7.1. ON DELETE CASCADE thường chỉ dọn join rows
+### 7.1. ON DELETE CASCADE usually only cleans up join rows
 
-Có thể khai báo FK của join table:
+Join table FKs can be declared as:
 
 ~~~sql
 ALTER TABLE user_roles
@@ -459,59 +459,59 @@ REFERENCES users(id)
 ON DELETE CASCADE;
 ~~~
 
-Khi một hàng `users` bị xóa, database có thể tự xóa các hàng `user_roles` tham chiếu tới user đó.
+When a `users` row is deleted, the database can automatically delete `user_roles` rows referencing that user.
 
-Điều này **không xóa hàng `roles`**. Hướng cascade là từ hàng được tham chiếu `users` tới các hàng con `user_roles` chứa FK; Role không phải con của User trong cấu trúc FK đó.
+This **does not delete `roles` rows**. Cascade direction is from the referenced `users` row to child `user_roles` rows holding the FK; Role is not a child of User in that FK structure.
 
-Tương tự, FK `user_roles.role_id REFERENCES roles(id) ON DELETE CASCADE` có thể dọn association rows khi xóa Role, nhưng không xóa User.
+Similarly, FK `user_roles.role_id REFERENCES roles(id) ON DELETE CASCADE` can clean up association rows when deleting a Role, without deleting Users.
 
-### 7.2. Không nhầm với ORM cascade sang entity đích
+### 7.2. Do not confuse with ORM cascade to target entities
 
-Nếu dùng `CascadeType.REMOVE` từ User sang Role, Hibernate đang được yêu cầu xóa entity Role. Nếu dùng FK ON DELETE CASCADE trên `user_roles.user_id`, database chỉ dọn hàng join table phụ thuộc vào User.
+Using `CascadeType.REMOVE` from User to Role tells Hibernate to delete the Role entity. Using FK ON DELETE CASCADE on `user_roles.user_id` tells the database only to clean up join table rows dependent on User.
 
-**Đối tượng bị xóa khác nhau hoàn toàn.** Đối với many-to-many chia sẻ, mục tiêu thường là xóa association rows chứ không xóa entity ở đầu bên kia.
+**The deleted objects are completely different.** For shared many-to-many relationships, the goal is usually deleting association rows, not entities at the other end.
 
 ### 7.3. Hibernate @OnDelete
 
-Hibernate có annotation extension như `@OnDelete(action = OnDeleteAction.CASCADE)` trong một số mapping để yêu cầu/diễn đạt database-level cascade qua foreign key. Nó không đồng nghĩa với `CascadeType.REMOVE` và không biến entity đích thành con có vòng đời bị xóa theo ORM.
+Hibernate has annotation extensions like `@OnDelete(action = OnDeleteAction.CASCADE)` in certain mappings to request/express database-level cascade via foreign keys. It is not synonymous with `CascadeType.REMOVE` and does not turn the target entity into an ORM-cascaded dependent child.
 
-Cần kiểm tra DDL thực tế, migration và database đang dùng. Khi database tự dọn hàng, persistence context/cache có thể cần được xử lý phù hợp nếu ứng dụng đã nạp những association rows hoặc entity liên quan.
+Check actual DDL, migrations, and the database in use. When the database cleans up rows automatically, the persistence context/cache may need appropriate handling if the application had loaded those association rows or related entities.
 
-## 8. Vì sao ManyToMany thường không dùng orphanRemoval?
+## 8. Why Does ManyToMany Usually Not Use orphanRemoval?
 
-`orphanRemoval = true` được thiết kế cho những quan hệ `@OneToOne` hoặc `@OneToMany` có entity con phụ thuộc vòng đời vào cha. `@ManyToMany` không có semantics orphan removal portable tương tự.
+`orphanRemoval = true` is designed for `@OneToOne` or `@OneToMany` relationships where child entities depend on the parent's lifecycle. `@ManyToMany` has no analogous portable orphan removal semantics.
 
-Ví dụ:
+Example:
 
 ~~~java
-@ManyToMany(orphanRemoval = true) // Không phải mapping JPA hợp lệ/portable.
+@ManyToMany(orphanRemoval = true) // Not a valid/portable JPA mapping.
 private Set<Tag> tags;
 ~~~
 
-Khi một Post bỏ Tag, Tag có thể còn được nhiều Post khác sử dụng. Việc bỏ liên kết không chứng minh Tag trở thành “orphan” cần xóa.
+When a Post removes a Tag, the Tag may still be used by many other Posts. Removing the link does not prove the Tag has become an "orphan" needing deletion.
 
-Thao tác đúng thường là xóa association row:
+The right operation is normally deleting the association row:
 
 ~~~java
 post.removeTag(tag);
 ~~~
 
-Tag entity vẫn tồn tại.
+The Tag entity remains.
 
-Nếu muốn xóa các Tag không còn được Post nào sử dụng, đó là một **quy trình dọn dữ liệu riêng**: phải xác định không còn tham chiếu ở bất kỳ nơi nào, xử lý concurrency và xóa có chủ đích. Không nên dùng orphanRemoval hoặc cascade REMOVE trên many-to-many để giả định việc đó tự xảy ra.
+If you want to delete Tags no longer used by any Post, that is a **separate data cleanup process**: verify no references remain anywhere, handle concurrency, and delete intentionally. Do not use orphanRemoval or REMOVE cascade on many-to-many assuming that happens automatically.
 
-## 9. Khi nào nên chuyển ManyToMany thành association entity?
+## 9. When Should ManyToMany Be Converted into an Association Entity?
 
-Một `@ManyToMany` đơn giản phù hợp khi quan hệ chỉ là một liên kết thuần. Nhưng nhiều quan hệ có thuộc tính và vòng đời riêng:
+A simple `@ManyToMany` fits when the relationship is purely a bare link. However, many relationships have their own attributes and lifecycles:
 
-- User được gán Role vào thời điểm nào, bởi ai?
-- Student đăng ký Course với trạng thái ENROLLED, DROPPED hay COMPLETED.
-- Post được gắn Tag bởi người dùng nào và lúc nào?
-- User có Role trong một tổ chức cụ thể, kèm thời hạn hoặc phạm vi.
+- When was a User assigned a Role, and by whom?
+- Student enrolls in Course with status ENROLLED, DROPPED, or COMPLETED.
+- Which user tagged a Post and when?
+- User holds a Role in a specific organization, with expiration or scope.
 
-Khi association có dữ liệu riêng, nên mô hình hóa **association entity** thay vì một join table ẩn sau `@ManyToMany`.
+When the association carries its own data, model an **association entity** instead of a join table hidden behind `@ManyToMany`.
 
-### 9.1. UserRole là entity riêng
+### 9.1. UserRole as a separate entity
 
 ~~~java
 @Entity
@@ -549,7 +549,7 @@ public class UserRole {
 }
 ~~~
 
-User có collection association entity:
+User holds a collection of the association entity:
 
 ~~~java
 @Entity
@@ -578,7 +578,7 @@ public class User {
 }
 ~~~
 
-Role có thể chỉ cần collection đọc ngược:
+Role may only need a reverse read collection:
 
 ~~~java
 @Entity
@@ -592,25 +592,25 @@ public class Role {
 }
 ~~~
 
-Ở thiết kế minh họa này:
+In this illustrative design:
 
-- User là chủ vòng đời của các hàng UserRole membership.
-- Cascade REMOVE/ALL từ User tới UserRole là quan hệ OneToMany có ý nghĩa phụ thuộc.
-- UserRole tham chiếu Role qua ManyToOne.
-- Xóa User có thể xóa các membership rows, nhưng không cascade remove tới Role.
-- Xóa Role cần có quy trình xử lý các membership tham chiếu tới nó, hoặc FK/database cleanup được thiết kế phù hợp.
+- User owns the lifecycle of UserRole membership rows.
+- REMOVE/ALL cascade from User to UserRole is a OneToMany relationship with meaningful dependency.
+- UserRole references Role via ManyToOne.
+- Deleting User can delete membership rows, without cascading remove to Role.
+- Deleting Role requires a workflow to handle memberships referencing it, or appropriately designed FK/database cleanup.
 
-Đây là ví dụ về **xóa entity association** thay vì xóa entity được tham chiếu.
+This is an example of **deleting an association entity** instead of deleting the referenced entity.
 
-### 9.2. Vì sao association entity dễ kiểm soát hơn?
+### 9.2. Why is an association entity easier to control?
 
-Nó cho phép lưu `assignedAt`, `assignedBy`, `status`, `expiresAt`; áp dụng `@Version` riêng nếu membership cần concurrency; audit việc gán/bỏ liên kết; dùng cascade REMOVE từ aggregate quản lý membership tới chính membership; và giữ Role là entity độc lập.
+It allows storing `assignedAt`, `assignedBy`, `status`, `expiresAt`; applying a separate `@Version` if membership needs concurrency; auditing link assignments/removals; using REMOVE cascade from the aggregate managing memberships to the memberships themselves; and keeping Role an independent entity.
 
-Không phải lúc nào cũng cần association entity. Nếu quan hệ chỉ là hai FK và không có thuộc tính riêng, `@ManyToMany` đơn giản vẫn có thể phù hợp.
+An association entity is not always necessary. If the relationship is just two FKs with no extra attributes, plain `@ManyToMany` can still fit.
 
-## 10. Ví dụ khác: Post và Tag
+## 10. Another Example: Post and Tag
 
-Mapping Post–Tag có cùng rủi ro:
+The Post–Tag mapping carries the same risk:
 
 ~~~java
 @Entity
@@ -641,20 +641,20 @@ public class Tag {
 }
 ~~~
 
-Một tag `java` có thể được gắn vào hàng nghìn Post. Xóa một Post chỉ nên xóa các hàng `post_tags` có `post_id` tương ứng; Tag `java` vẫn được các Post khác dùng.
+A `java` tag can be attached to thousands of Posts. Deleting a Post should only delete the `post_tags` rows with the corresponding `post_id`; the `java` Tag remains in use by other Posts.
 
-Nếu Post khai báo:
+If Post declares:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Tag> tags;
 ~~~
 
-thì REMOVE trong ALL có thể truyền sang Tag và cố xóa entity dùng chung. Đây là cấu hình không nên sử dụng.
+then REMOVE inside ALL can propagate to Tag and attempt to delete the shared entity. This configuration should not be used.
 
-## 11. Ví dụ Student và Course
+## 11. Student and Course Example
 
-Một Student có thể đăng ký nhiều Course, một Course có nhiều Student:
+A Student can enroll in many Courses, and a Course has many Students:
 
 ~~~java
 @Entity
@@ -685,24 +685,24 @@ public class Course {
 }
 ~~~
 
-Xóa Student không có nghĩa xóa Course. Xóa Course cũng không có nghĩa xóa Student. Chỉ những enrollment associations cần được gỡ bỏ.
+Deleting a Student does not mean deleting a Course. Deleting a Course also does not mean deleting a Student. Only the enrollment associations need to be removed.
 
-Trong thực tế, quan hệ đăng ký thường có thuộc tính riêng như ngày đăng ký, điểm, trạng thái và học kỳ. Khi đó nên dùng `Enrollment` entity với `@ManyToOne Student` và `@ManyToOne Course`, thay vì many-to-many thuần.
+In practice, enrollment relationships usually have their own attributes like enrollment date, grade, status, and term. In that case, use an `Enrollment` entity with `@ManyToOne Student` and `@ManyToOne Course`, instead of plain many-to-many.
 
-## 12. Cascade nào có thể cân nhắc trên ManyToMany?
+## 12. Which Cascades Can Be Considered on ManyToMany?
 
-Không có một danh sách cascade dùng chung cho mọi association. Với entity đích dùng chung, **không cascade thao tác làm thay đổi vòng đời của entity đích một cách vô ý**.
+There is no one-size-fits-all cascade list for every association. With shared target entities, **do not unintentionally cascade operations that alter the target entity's lifecycle**.
 
-| Cascade | Cần cân nhắc |
+| Cascade | Consideration |
 | --- | --- |
-| `PERSIST` | Chỉ khi use case thực sự tạo entity đích cùng nguồn; thường không cần với Role/Tag đã tồn tại |
-| `MERGE` | Có thể lan trạng thái detached sang entity dùng chung; cần thận trọng |
-| `REMOVE` | Không nên dùng trên ManyToMany; không portable theo JPA và có rủi ro xóa entity được chia sẻ |
-| `REFRESH` | Có thể đọc lại entity đích ngoài dự định và tốn thêm query; chỉ dùng khi có lý do |
-| `DETACH` | Có thể lan thao tác detach; cân nhắc phạm vi persistence context |
-| `ALL` | Bao gồm REMOVE, nên tránh trên ManyToMany dùng chung |
+| `PERSIST` | Only if the use case genuinely creates target entities together with the source; usually unnecessary for existing Role/Tag |
+| `MERGE` | Can propagate detached state to shared entities; use caution |
+| `REMOVE` | Should not be used on ManyToMany; non-portable in JPA and risks deleting shared entities |
+| `REFRESH` | Can unexpectedly re-read target entities and cost extra queries; only use with reason |
+| `DETACH` | Can propagate detach; consider persistence context scope |
+| `ALL` | Includes REMOVE, so avoid on shared ManyToMany |
 
-Mapping tối giản không khai báo cascade thường là lựa chọn dễ kiểm soát:
+A minimal mapping declaring no cascade is usually easiest to control:
 
 ~~~java
 @ManyToMany
@@ -714,23 +714,23 @@ Mapping tối giản không khai báo cascade thường là lựa chọn dễ ki
 private Set<Role> roles = new HashSet<>();
 ~~~
 
-Sau đó service tải User và Role đã tồn tại, thêm/bỏ liên kết bằng helper method và commit transaction.
+Then the service loads existing User and Role, adds/removes links via helper methods, and commits the transaction.
 
-## 13. Xóa một entity dùng chung một cách có chủ đích
+## 13. Intentionally Deleting a Shared Entity
 
-Giả sử cần xóa Role `LEGACY_VIEWER` khỏi hệ thống. Đây là thao tác khác với xóa User.
+Suppose Role `LEGACY_VIEWER` must be deleted from the system. This is a different operation from deleting a User.
 
-Một quy trình có thể gồm:
+A workflow might include:
 
-1. Kiểm tra quyền thực hiện thao tác quản trị.
-2. Xác định các association hiện có tới Role.
-3. Xóa hoặc chuyển các association theo quy tắc nghiệp vụ.
-4. Kiểm tra Role không còn được tham chiếu bởi dữ liệu khác.
-5. Xóa Role trong transaction phù hợp.
-6. Xử lý cache hoặc dữ liệu được materialize nếu có.
-7. Ghi audit/event theo yêu cầu.
+1. Check administrative permissions to perform the operation.
+2. Identify existing associations to the Role.
+3. Delete or migrate associations per business rules.
+4. Verify the Role is no longer referenced by other data.
+5. Delete the Role inside an appropriate transaction.
+6. Handle caches or materialized data if present.
+7. Record audit/events as required.
 
-Nếu mapping hai chiều được load trong persistence context, có thể gỡ liên kết hai phía bằng helper:
+If the bidirectional mapping is loaded in the persistence context, both sides can be unlinked using helpers:
 
 ~~~java
 for (User user : new ArrayList<>(role.getUsers())) {
@@ -740,13 +740,13 @@ for (User user : new ArrayList<>(role.getUsers())) {
 em.remove(role);
 ~~~
 
-Đây là pseudocode minh họa; cần bảo đảm Role.users đã được load, quan hệ owning side được sửa, collection không bị sửa đồng thời không an toàn và transaction đủ phạm vi. Với số lượng liên kết rất lớn, thao tác từng entity có thể tốn bộ nhớ/query; khi đó cân nhắc bulk delete join rows hoặc database FK cascade, đồng thời xử lý persistence context/cache.
+This is illustrative pseudocode; ensure `Role.users` is loaded, the owning side is modified, collections are not unsafely modified concurrently, and the transaction scope is sufficient. With very large numbers of links, per-entity operations can consume excessive memory/queries; consider bulk deleting join rows or database FK cascades while handling persistence context/caches.
 
-**Không cascade REMOVE từ Role tới User chỉ để xóa hết liên kết.** Gỡ liên kết và xóa Role là hai hành động riêng.
+**Do not cascade REMOVE from Role to User just to clear all links.** Removing links and deleting Role are two separate actions.
 
-## 14. Xóa join table bằng bulk SQL: lưu ý persistence context
+## 14. Deleting Join Table Rows with Bulk SQL: Persistence Context Considerations
 
-Một native SQL có thể dọn association rows:
+Native SQL can clean up association rows:
 
 ~~~java
 int removed = em.createNativeQuery("""
@@ -757,9 +757,9 @@ int removed = em.createNativeQuery("""
     .executeUpdate();
 ~~~
 
-Câu lệnh này chỉ xóa hàng join table. Nó không xóa Role hoặc User. Nhưng nếu persistence context đang giữ User/Role với collection `roles`/`users` đã được nạp, object graph trong RAM có thể stale sau bulk SQL.
+This statement only deletes join table rows. It does not delete Role or User. However, if the persistence context holds User/Role with already-loaded `roles`/`users` collections, the in-RAM object graph can become stale after bulk SQL.
 
-Một quy trình có thể cần:
+A workflow may need:
 
 ~~~java
 em.flush();
@@ -774,93 +774,93 @@ em.createNativeQuery("""
 em.clear();
 ~~~
 
-`flush()` đồng bộ pending changes trước native DML; `clear()` detach toàn bộ managed entities để lần đọc sau nạp lại state. Cách này ảnh hưởng toàn persistence context, nên chỉ dùng khi phù hợp. Có thể chọn refresh một entity hoặc kết thúc transaction/context tùy nhu cầu.
+`flush()` synchronizes pending changes before native DML; `clear()` detaches all managed entities so subsequent reads reload fresh state. This affects the entire persistence context, so use only when appropriate. You can choose to refresh a specific entity or end the transaction/context depending on needs.
 
-Bulk SQL bỏ qua một số lifecycle callbacks/cascade của entity và cần được quản lý như một command riêng.
+Bulk SQL bypasses some entity lifecycle callbacks/cascades and must be managed as a separate command.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Cấu hình hoặc hành động | Rủi ro | Hướng xử lý |
+| Configuration or action | Risk | Resolution |
 | --- | --- | --- |
-| `@ManyToMany(cascade = REMOVE)` | Xóa entity đích dùng chung | Bỏ REMOVE; chỉ xóa association row |
-| `@ManyToMany(cascade = ALL)` | ALL bao gồm REMOVE và có thể lan xóa | Chọn cascade tối thiểu hoặc không cascade |
-| Cascade REMOVE ở cả hai phía | Thao tác xóa lan rộng qua đồ thị | Giữ vòng đời hai entity độc lập |
-| Xóa User nhưng muốn giữ Role | Cascade remove có thể xóa Role hoặc gây FK error | Không cascade REMOVE; dọn join rows |
-| Bỏ Role khỏi collection nhưng Role biến mất | Nhầm xóa link với xóa entity | Chỉ cập nhật association |
-| Đặt orphanRemoval trên ManyToMany | Không phù hợp/không portable với JPA | Dùng association entity nếu cần lifecycle của link |
-| Chỉ sửa inverse collection | Join table có thể không được cập nhật | Sửa owning side và đồng bộ cả hai phía Java |
-| Dùng ON DELETE CASCADE và tưởng nó xóa entity đích | Nhầm hướng FK cascade | Hiểu FK chỉ dọn hàng tham chiếu phù hợp |
-| Xóa Role khi còn User tham chiếu | FK constraint hoặc dữ liệu quyền không nhất quán | Gỡ association có chủ đích trước |
-| Bulk delete join table khi collection đã load | Persistence context giữ collection cũ | Flush/clear/refresh theo phạm vi |
-| Dùng ManyToMany cho quan hệ có trạng thái | Khó lưu ngày gán, audit, status | Mô hình association entity |
+| `@ManyToMany(cascade = REMOVE)` | Deletes shared target entities | Remove REMOVE; only delete association rows |
+| `@ManyToMany(cascade = ALL)` | ALL includes REMOVE and can propagate deletions | Choose minimal cascade or no cascade |
+| REMOVE cascade on both sides | Deletion spreads across the graph | Keep both entities' lifecycles independent |
+| Delete User yet want to keep Role | Remove cascade can delete Role or cause FK error | Do not cascade REMOVE; clean up join rows |
+| Remove Role from collection and Role disappears | Confusing link deletion with entity deletion | Update association only |
+| Put orphanRemoval on ManyToMany | Inappropriate/non-portable in JPA | Use an association entity if link lifecycle is needed |
+| Modify only inverse collection | Join table may not update | Modify owning side and sync both Java sides |
+| Use ON DELETE CASCADE thinking it deletes target entity | Confusing FK cascade direction | Understand FK only cleans up referencing rows |
+| Delete Role while Users still reference it | FK constraint or inconsistent permission data | Intentionally remove associations first |
+| Bulk delete join table when collections are loaded | Persistence context holds stale collections | Flush/clear/refresh per scope |
+| Use ManyToMany for stateful relationships | Hard to store assignment date, audit, status | Model an association entity |
 
-## 16. Checklist thiết kế quan hệ nhiều với nhiều
+## 16. Many-to-Many Relationship Design Checklist
 
-Trước khi cấu hình `@ManyToMany`, hãy hỏi:
+Before configuring `@ManyToMany`, ask:
 
-1. **Hai entity có vòng đời độc lập không?** Nếu có, không cascade REMOVE qua lại.
-2. **Một entity đích có thể được chia sẻ không?** Nếu có, không để việc xóa một nguồn xóa entity dùng chung.
-3. **Use case cần xóa entity hay chỉ bỏ liên kết?** Tách hai thao tác.
-4. **Owning side nằm ở đâu?** Xác định `@JoinTable` và `mappedBy` chính xác.
-5. **Có cần quan hệ hai chiều không?** Chỉ thêm inverse collection khi use case thực sự cần.
-6. **Có cần cascade không?** Chọn từng cascade type; tránh ALL theo thói quen.
-7. **Có thuộc tính trên liên kết không?** Nếu có, cân nhắc association entity.
-8. **Database FK được cấu hình thế nào?** Xem constraint và ON DELETE CASCADE ở join table.
-9. **Bulk SQL có làm stale persistence context không?** Lên kế hoạch clear/refresh.
-10. **Có test xóa entity dùng chung không?** Kiểm tra entity đích vẫn tồn tại và các link được dọn đúng.
+1. **Do both entities have independent lifecycles?** If yes, do not cascade REMOVE between them.
+2. **Can a target entity be shared?** If yes, do not let deleting one source delete the shared entity.
+3. **Does the use case need to delete an entity or just unlink?** Keep the two operations separate.
+4. **Where is the owning side?** Identify `@JoinTable` and `mappedBy` accurately.
+5. **Is a bidirectional relationship needed?** Only add the inverse collection if use cases genuinely need it.
+6. **Is cascade needed?** Select individual cascade types; avoid ALL out of habit.
+7. **Are there attributes on the link?** If yes, consider an association entity.
+8. **How are database FKs configured?** Inspect constraints and ON DELETE CASCADE on the join table.
+9. **Will bulk SQL make the persistence context stale?** Plan clear/refresh.
+10. **Are there tests deleting shared entities?** Verify target entities still exist and links are cleaned up properly.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — User và Role
+### Exercise 1 — User and Role
 
-Một User có Role ADMIN; một User khác cũng có Role ADMIN. Nếu User đầu tiên bị xóa, dữ liệu nào cần bị xóa trong schema có join table? Vì sao Role ADMIN phải còn?
+A User has Role ADMIN; another User also has Role ADMIN. If the first User is deleted, which data should be deleted in a schema with a join table? Why must Role ADMIN remain?
 
-### Bài 2 — Cascade ALL
+### Exercise 2 — Cascade ALL
 
-Một developer khai báo:
+A developer declares:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Tag> tags;
 ~~~
 
-Hãy liệt kê các thao tác cascade có trong ALL và giải thích vì sao REMOVE nguy hiểm khi một Tag được nhiều Post chia sẻ.
+List the cascade operations included in ALL and explain why REMOVE is dangerous when a Tag is shared by many Posts.
 
-### Bài 3 — Owning side
+### Exercise 3 — Owning side
 
-User.roles có `@JoinTable`, Role.users có `mappedBy = "roles"`. Khi bỏ một Role khỏi User, cần cập nhật phía nào để association được ghi? Vì sao nên có helper method đồng bộ hai collection?
+`User.roles` has `@JoinTable`, `Role.users` has `mappedBy = "roles"`. When removing a Role from a User, which side must be updated for the association to be persisted? Why should helper methods synchronize both collections?
 
-### Bài 4 — Database cascade
+### Exercise 4 — Database cascade
 
-FK `user_roles.user_id` tham chiếu `users.id` với `ON DELETE CASCADE`. Khi xóa một User, database sẽ xóa hàng nào? Có xóa Role không? Giải thích hướng cascade của FK.
+FK `user_roles.user_id` references `users.id` with `ON DELETE CASCADE`. When deleting a User, which rows will the database delete? Will it delete Role? Explain the FK cascade direction.
 
-### Bài 5 — Orphan removal
+### Exercise 5 — Orphan removal
 
-Một Post bỏ Tag `java` khỏi collection. Có nên xóa Tag vì không còn được Post này sử dụng không? Vì sao orphanRemoval không phải giải pháp phù hợp cho ManyToMany?
+A Post removes Tag `java` from its collection. Should the Tag be deleted because it is no longer used by this Post? Why is orphanRemoval not an appropriate solution for ManyToMany?
 
-### Bài 6 — Association entity
+### Exercise 6 — Association entity
 
-Một Student đăng ký Course với các thuộc tính `enrolledAt`, `status` và `grade`. Hãy thiết kế entity `Enrollment` với hai `@ManyToOne` và giải thích tại sao có thể cascade REMOVE từ Student tới Enrollment mà không cascade sang Course.
+A Student enrolls in a Course with attributes `enrolledAt`, `status`, and `grade`. Design an `Enrollment` entity with two `@ManyToOne` associations and explain why REMOVE can cascade from Student to Enrollment without cascading to Course.
 
-### Bài 7 — Xóa Role quản trị
+### Exercise 7 — Deleting an administrative Role
 
-Hệ thống muốn xóa Role không còn dùng. Hãy nêu quy trình kiểm tra và dọn join rows trước khi xóa Role, đồng thời đề cập persistence context nếu dùng bulk SQL.
+The system wants to delete an unused Role. Outline the process to verify and clean up join rows before deleting the Role, and mention the persistence context if bulk SQL is used.
 
-### Bài 8 — Đánh giá tính portable
+### Exercise 8 — Evaluating portability
 
-Một mapping Hibernate chấp nhận `@ManyToMany(cascade = REMOVE)` trong môi trường phát triển. Vì sao ứng dụng vẫn không nên dựa vào mapping đó khi cần portable theo Jakarta Persistence?
+A Hibernate mapping accepts `@ManyToMany(cascade = REMOVE)` in development. Why should an application still not rely on that mapping when portability under Jakarta Persistence is required?
 
-### Gợi ý trả lời
+### Answer Hints
 
-- **Bài 1:** Xóa User và association rows có user_id tương ứng; Role ADMIN cùng các link của User khác vẫn còn.
-- **Bài 2:** ALL gồm PERSIST, MERGE, REMOVE, REFRESH, DETACH; REMOVE có thể xóa Tag được chia sẻ.
-- **Bài 3:** Cập nhật owning side User.roles; helper method đồng bộ Role.users để object graph nhất quán.
-- **Bài 4:** Xóa các hàng user_roles tham chiếu User; không xóa Role vì FK đó không trỏ tới Role.
-- **Bài 5:** Chỉ xóa link; Tag có vòng đời độc lập và có thể được Post khác dùng. Muốn dọn Tag không còn dùng cần một quy trình riêng.
-- **Bài 6:** Student có OneToMany Enrollment với cascade/orphan removal phù hợp; Enrollment ManyToOne Course không cascade REMOVE.
-- **Bài 7:** Xác thực quyền, kiểm tra tham chiếu, dọn association rows, xử lý cache/context rồi mới xóa Role.
-- **Bài 8:** JPA chỉ coi REMOVE cascade portable cho OneToOne/OneToMany; behavior trên ManyToMany không portable và có thể khác provider.
+- **Exercise 1:** Delete User and association rows with matching `user_id`; Role ADMIN and other Users' links remain.
+- **Exercise 2:** ALL includes PERSIST, MERGE, REMOVE, REFRESH, DETACH; REMOVE can delete shared Tags.
+- **Exercise 3:** Update owning side `User.roles`; helper methods synchronize `Role.users` to keep the object graph consistent.
+- **Exercise 4:** Deletes `user_roles` rows referencing User; does not delete Role because that FK does not point to Role.
+- **Exercise 5:** Only delete the link; Tag has an independent lifecycle and may be used by other Posts. Cleaning up unused Tags requires a separate process.
+- **Exercise 6:** Student has OneToMany Enrollment with appropriate cascade/orphan removal; Enrollment ManyToOne Course does not cascade REMOVE.
+- **Exercise 7:** Verify permissions, check references, clean up association rows, handle cache/context, then delete Role.
+- **Exercise 8:** JPA only considers REMOVE cascade portable for OneToOne/OneToMany; behavior on ManyToMany is non-portable and can vary by provider.
 
 ---
 
-**Ghi nhớ:** Trong `@ManyToMany`, hai entity thường được chia sẻ và có vòng đời độc lập. **Xóa một liên kết chỉ nên xóa hàng join table; không đồng nghĩa xóa entity ở đầu kia.** Tránh `CascadeType.REMOVE` và `CascadeType.ALL` trên ManyToMany: ngoài rủi ro xóa dữ liệu dùng chung, REMOVE trên loại association này không phải mapping portable theo Jakarta Persistence. Khi quan hệ có lifecycle/thuộc tính riêng, hãy mô hình hóa join row thành association entity để kiểm soát cascade rõ ràng.
+**Remember:** In `@ManyToMany`, both entities are usually shared and have independent lifecycles. **Deleting a link should only delete the join table row; it does not mean deleting the entity at the other end.** Avoid `CascadeType.REMOVE` and `CascadeType.ALL` on ManyToMany: besides the risk of deleting shared data, REMOVE on this association type is not a portable mapping under Jakarta Persistence. When a relationship has its own lifecycle/attributes, model the join row as an association entity to control cascades clearly.

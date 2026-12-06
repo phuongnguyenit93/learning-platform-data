@@ -1,103 +1,103 @@
-# Kiểm soát tài nguyên thực hành, lịch dọn dẹp và ngân sách
+# Controlling Lab Resources, Cleanup Schedules, and Budgets
 
-Môi trường thực hành Terraform giúp người học thử provider, resource, module, state và quy trình plan/apply trên hạ tầng thật hoặc môi trường mô phỏng. Nếu không giới hạn phạm vi, tài nguyên lab có thể tồn tại sau buổi học, tạo chi phí ngoài dự kiến hoặc ảnh hưởng tới tài nguyên dùng chung. Một module Terraform có thể khai báo đúng cấu hình nhưng vẫn tạo ra quá nhiều instance, volume lớn, địa chỉ IP tính phí hoặc dịch vụ chạy liên tục.
+Terraform lab environments let learners experiment with providers, resources, modules, state, and the plan/apply workflow on real infrastructure or simulated environments. Without scope limits, lab resources can linger after a session, generate unexpected costs, or affect shared resources. A Terraform module can be validly configured yet still spin up too many instances, oversized volumes, billable IP addresses, or continuously running services.
 
-Quản lý lab cần kết hợp ba nhóm kiểm soát: **giới hạn tài nguyên được phép tạo**, **lịch dọn dẹp có thể kiểm chứng**, và **ngân sách có cảnh báo, owner cùng hành động xử lý**. Các quy tắc này cần xuất hiện trong module, input validation, tag, policy và pipeline. Tài nguyên quan trọng hoặc dùng chung phải có cơ chế bảo vệ riêng để lịch cleanup không xóa nhầm.
+Managing labs requires combining three control groups: **limits on allowed resources**, **verifiable cleanup schedules**, and **budgets with alerts, owners, and response actions**. These rules must appear in modules, input validation, tags, policies, and pipelines. Critical or shared resources must have separate safeguards so cleanup schedules never delete them by mistake.
 
-Bài học này trình bày cách xác định phạm vi lab, đặt giới hạn số lượng và kích thước resource, gắn metadata để truy vết, ước tính và theo dõi chi phí, dùng TTL để lên lịch dọn dẹp, tổ chức state riêng cho môi trường tạm thời và xây dựng quy trình cleanup an toàn.
+This lesson explains how to define lab scope, cap resource counts and sizes, attach metadata for traceability, estimate and track costs, use TTLs to schedule cleanup, isolate state for temporary environments, and build a safe cleanup workflow.
 
-## 1. Vì sao cần kiểm soát tài nguyên lab?
+## 1. Why Control Lab Resources?
 
-Một bài thực hành có thể tạo nhiều loại tài nguyên:
+A lab exercise can create many types of resources:
 
-- Compute instance, container cluster hoặc managed node.
-- Disk, snapshot, object storage và database.
-- VPC, subnet, NAT gateway, load balancer và public IP.
-- Log, metric, trace và backup.
-- IAM role, policy và secret.
-- DNS record, certificate và endpoint.
-- Dịch vụ managed có phí theo giờ, request, throughput hoặc dung lượng.
+- Compute instances, container clusters, or managed nodes.
+- Disks, snapshots, object storage, and databases.
+- VPCs, subnets, NAT gateways, load balancers, and public IPs.
+- Logs, metrics, traces, and backups.
+- IAM roles, policies, and secrets.
+- DNS records, certificates, and endpoints.
+- Managed services billed by hour, request, throughput, or capacity.
 
-Một số tài nguyên tiếp tục tính phí ngay cả khi không có người sử dụng. Ví dụ, máy ảo đang chạy tính phí theo thời gian; disk và snapshot có thể tính phí theo dung lượng; NAT gateway, load balancer hoặc database có thể phát sinh chi phí cố định theo giờ; log và backup tăng dần theo dữ liệu lưu trữ.
+Some resources keep incurring charges even when no one is using them. For example, running VMs charge over time; disks and snapshots charge by capacity; NAT gateways, load balancers, or databases can accrue fixed hourly charges; logs and backups grow as data accumulates.
 
-Dọn instance chưa chắc đã dọn toàn bộ chi phí. Cần hiểu dependency và vòng đời của từng resource type.
+Cleaning up an instance does not necessarily clear all costs. Understand the dependencies and lifecycle of each resource type.
 
-### 1.1. Ba lớp kiểm soát bổ sung cho nhau
+### 1.1. Three Complementary Layers of Control
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế thường dùng |
+| Layer | Question to Answer | Common Mechanisms |
 |---|---|---|
-| Resource guardrails | Lab được phép tạo những gì và tối đa bao nhiêu? | Input validation, policy, quota, allowlist |
-| Cleanup lifecycle | Khi nào và bằng cách nào tài nguyên bị thu hồi? | TTL tag, scheduler, pipeline destroy, owner review |
-| Cost governance | Ai chịu trách nhiệm và chi phí có vượt ngưỡng không? | Cost tag, budget, forecast, alert, cost report |
+| Resource guardrails | What is the lab allowed to create, and how much at most? | Input validation, policy, quota, allowlist |
+| Cleanup lifecycle | When and how are resources reclaimed? | TTL tag, scheduler, destroy pipeline, owner review |
+| Cost governance | Who is accountable, and is spending exceeding thresholds? | Cost tag, budget, forecast, alert, cost report |
 
-Không một lớp nào thay thế hai lớp còn lại. Budget alert không ngăn resource được tạo; TTL tag không tự xóa resource; lệnh destroy không chứng minh mọi tài nguyên liên quan đã được thu hồi.
+No single layer replaces the other two. Budget alerts do not stop resources from being created; TTL tags do not delete resources by themselves; running destroy does not prove every related resource was reclaimed.
 
-### 1.2. Mục tiêu của môi trường thực hành
+### 1.2. Goals of a Lab Environment
 
-Một lab được quản lý tốt cần:
+A well-managed lab needs:
 
-- Có phạm vi resource và region rõ ràng.
-- Có owner và mục đích sử dụng.
-- Có giới hạn về số lượng, kích thước và thời gian tồn tại.
-- Có state riêng, không dùng chung với production.
-- Có lịch cleanup và điều kiện bảo vệ.
-- Có budget/alert và quy trình phản ứng.
-- Có log để truy vết người tạo, người dọn và kết quả.
-- Có cách phục hồi dữ liệu nếu lab chứa dữ liệu cần giữ.
+- Clear resource and region scope.
+- An owner and purpose.
+- Limits on quantity, size, and lifetime.
+- Isolated state, never shared with production.
+- A cleanup schedule and protection conditions.
+- Budgets/alerts and a response process.
+- Logs tracing who created, who cleaned up, and the outcome.
+- A way to recover data if the lab holds data worth keeping.
 
-## 2. Xác định phạm vi và phân loại tài nguyên
+## 2. Defining Scope and Classifying Resources
 
-Trước khi viết policy hoặc pipeline, lập danh sách resource mà bài thực hành cần. Không nên cấp quyền tạo toàn bộ loại resource trong cloud account chỉ vì người học đang làm bài Terraform.
+Before writing policies or pipelines, list the resources the lab needs. Never grant permission to create every resource type in a cloud account just because learners are practicing Terraform.
 
-### 2.1. Lập danh mục tài nguyên
+### 2.1. Building a Resource Inventory
 
-| Nhóm | Ví dụ | Rủi ro chi phí/vận hành |
+| Category | Example | Cost/Operational Risk |
 |---|---|---|
-| Compute | VM, instance, node pool | Phí chạy theo giờ, capacity lớn |
-| Storage | Disk, bucket, snapshot | Dung lượng tích lũy, retention |
-| Network | NAT, load balancer, public IP | Phí cố định hoặc theo lưu lượng |
-| Database | Managed DB, cache | Instance chạy liên tục, backup |
-| Observability | Log, metric, tracing | Phí ingest và lưu trữ |
-| Identity | Role, policy, service account | Quyền truy cập và tài nguyên còn sót |
-| DNS/edge | Zone, record, CDN | Phí request hoặc subscription |
+| Compute | VMs, instances, node pools | Hourly runtime charges, high capacity |
+| Storage | Disks, buckets, snapshots | Accumulating capacity, retention |
+| Network | NAT, load balancers, public IPs | Fixed or traffic-based charges |
+| Database | Managed DBs, caches | Continuously running instances, backups |
+| Observability | Logs, metrics, tracing | Ingestion and storage charges |
+| Identity | Roles, policies, service accounts | Access privileges and orphaned resources |
+| DNS/edge | Zones, records, CDNs | Request or subscription fees |
 
-Với mỗi resource type, ghi rõ liệu bài lab có thật sự cần nó hay có thể dùng một lựa chọn đơn giản hơn. Nếu chỉ cần thử HCL và state, có thể chọn resource ít chi phí và dễ xóa.
+For each resource type, note whether the lab truly requires it or whether a lower-cost alternative works. If the goal is merely practicing HCL and state, choose low-cost, easily deleted resources.
 
-### 2.2. Phân loại theo vòng đời
+### 2.2. Lifecycle Classification
 
-Có thể chia resource thành bốn nhóm:
+Resources can be grouped into four categories:
 
-- **Ephemeral:** chỉ tồn tại trong một buổi học hoặc một bài thực hành; được phép tự động dọn sau TTL.
-- **Reusable lab foundation:** tài nguyên nền tảng dùng chung, được owner vận hành riêng và không bị cleanup job của học viên xóa.
-- **Persistent learning data:** dữ liệu cần giữ để tiếp tục bài học; cần backup và thời hạn lưu rõ.
-- **Protected/shared:** tài nguyên dùng chung hoặc có ảnh hưởng lớn; cần approval riêng cho mọi thao tác phá hủy.
+- **Ephemeral:** exists only for a class session or exercise; permitted for automatic cleanup after TTL.
+- **Reusable lab foundation:** shared foundational resources operated separately by owners and exempt from student cleanup jobs.
+- **Persistent learning data:** data kept to continue lessons; requires backups and clear retention limits.
+- **Protected/shared:** shared or high-impact resources; requires separate approval for any destructive operation.
 
-Phân loại này phải được thể hiện bằng tag, state boundary hoặc policy có thể kiểm tra. Không chỉ dựa vào tên resource.
+This classification must be expressed via verifiable tags, state boundaries, or policies—not merely resource names.
 
-### 2.3. Xác định phạm vi account và region
+### 2.3. Defining Account and Region Scope
 
-Mỗi bài lab nên chỉ rõ:
+Each lab should specify:
 
-- Cloud account, subscription hoặc project.
-- Region/zone được phép.
-- Root module được chạy.
-- Backend và state key.
-- Resource types được phép.
-- Provider identity được sử dụng.
-- Owner và thời hạn lab.
-- Những tài nguyên nằm ngoài phạm vi.
+- Cloud account, subscription, or project.
+- Permitted regions/zones.
+- Root module to be executed.
+- Backend and state key.
+- Allowed resource types.
+- Provider identity to be used.
+- Owner and lab duration.
+- Resources explicitly out of scope.
 
-Nếu có thể, dùng account/project riêng cho lab. Đây là ranh giới tốt hơn so với việc dựa hoàn toàn vào tag trong một account chứa cả tài nguyên production.
+Where possible, use a dedicated account/project for labs. This is a stronger boundary than relying solely on tags in an account that also holds production resources.
 
-## 3. Thiết lập allowlist và giới hạn resource
+## 3. Setting Resource Allowlists and Limits
 
-Terraform module nên chỉ nhận các input cần thiết cho bài thực hành. Không cung cấp các biến quá rộng như tùy ý chọn mọi instance type, region hoặc số lượng resource.
+Terraform modules should accept only inputs required for the exercise. Do not expose overly broad variables such as allowing arbitrary instance types, regions, or resource counts.
 
-### 3.1. Giới hạn số lượng
+### 3.1. Limiting Counts
 
 ~~~hcl
 variable "instance_count" {
-  description = "Số instance cho lab"
+  description = "Number of instances for the lab"
   type        = number
   default     = 1
 
@@ -106,18 +106,18 @@ variable "instance_count" {
       var.instance_count <= 3 &&
       var.instance_count == floor(var.instance_count)
 
-    error_message = "instance_count phải là số nguyên từ 1 đến 3."
+    error_message = "instance_count must be an integer from 1 to 3."
   }
 }
 ~~~
 
-Validation chặn giá trị nằm ngoài giới hạn giao diện module. Nó không thay thế quota của cloud account, vì resource có thể được tạo từ module hoặc pipeline khác.
+Validation blocks values outside module interface limits. It does not replace cloud account quotas, because resources could still be created from other modules or pipelines.
 
-### 3.2. Allowlist instance type
+### 3.2. Instance Type Allowlist
 
 ~~~hcl
 variable "instance_type" {
-  description = "Loại instance được phép trong lab"
+  description = "Allowed instance type in the lab"
   type        = string
   default     = "t3.micro"
 
@@ -127,18 +127,18 @@ variable "instance_type" {
       "t3.small"
     ], var.instance_type)
 
-    error_message = "instance_type chỉ được dùng t3.micro hoặc t3.small."
+    error_message = "instance_type may only use t3.micro or t3.small."
   }
 }
 ~~~
 
-Danh sách trong ví dụ chỉ minh họa. Cần chọn instance type thực tế theo region, provider và bài học. Không đưa loại máy lớn vào allowlist nếu lab không cần.
+The list in the example is illustrative. Choose actual instance types based on region, provider, and lesson needs. Do not include large machine types in the allowlist if the lab does not need them.
 
-### 3.3. Giới hạn region
+### 3.3. Restricting Regions
 
 ~~~hcl
 variable "region" {
-  description = "Region được phép cho lab"
+  description = "Allowed region for the lab"
   type        = string
   default     = "ap-southeast-1"
 
@@ -147,18 +147,18 @@ variable "region" {
       "ap-southeast-1"
     ], var.region)
 
-    error_message = "Lab này chỉ được triển khai trong region đã được phê duyệt."
+    error_message = "This lab may only be deployed in approved regions."
   }
 }
 ~~~
 
-Validation giúp module từ chối region ngoài danh sách. Cần thêm policy hoặc provider configuration để bảo đảm mọi resource thực sự được tạo trong region đã chọn; một module có thể dùng nhiều provider alias hoặc gọi module con có provider riêng.
+Validation lets the module reject out-of-list regions. Add policies or provider configuration to ensure all resources are actually created in the chosen region; a module might use multiple provider aliases or invoke child modules with their own providers.
 
-### 3.4. Giới hạn storage và retention
+### 3.4. Limiting Storage and Retention
 
 ~~~hcl
 variable "volume_size_gb" {
-  description = "Dung lượng volume cho lab"
+  description = "Volume capacity for the lab"
   type        = number
   default     = 10
 
@@ -167,48 +167,48 @@ variable "volume_size_gb" {
       var.volume_size_gb <= 30 &&
       var.volume_size_gb == floor(var.volume_size_gb)
 
-    error_message = "volume_size_gb phải là số nguyên từ 8 đến 30."
+    error_message = "volume_size_gb must be an integer from 8 to 30."
   }
 }
 ~~~
 
-Giới hạn dung lượng giúp tránh vô tình tạo volume rất lớn. Tuy nhiên, snapshot, backup và object storage có vòng đời riêng; cần đặt retention và cleanup riêng cho chúng.
+Capacity limits help prevent accidentally creating huge volumes. However, snapshots, backups, and object storage have separate lifecycles; configure separate retention and cleanup for them.
 
-### 3.5. Kết hợp validation với policy
+### 3.5. Combining Validation with Policy
 
-Validation bảo vệ giao diện của một module. Policy-as-code có thể kiểm tra toàn bộ Terraform plan, kể cả resource đến từ module khác hoặc cấu hình được tạo động.
+Validation protects a single module's interface. Policy-as-code can inspect the entire Terraform plan, including resources coming from other modules or dynamically generated configurations.
 
-Ví dụ policy có thể yêu cầu:
+For example, a policy can require:
 
-- Chỉ dùng region được phê duyệt.
-- Instance type thuộc allowlist.
-- Số lượng instance không vượt ngưỡng.
-- Resource lab phải có tag owner, purpose và expires_at.
-- Không tạo loại dịch vụ có chi phí cao trong account lab.
-- Không tạo public endpoint nếu bài thực hành không cần.
+- Only approved regions are used.
+- Instance types belong to an allowlist.
+- Instance counts do not exceed thresholds.
+- Lab resources carry owner, purpose, and expires_at tags.
+- High-cost service types are not created in lab accounts.
+- Public endpoints are not created unless required by the exercise.
 
-Dùng nhiều lớp giúp giảm rủi ro khi một module bị thay đổi hoặc người dùng tạo resource trực tiếp trong root module.
+Using multiple layers reduces risk when a module changes or users declare resources directly in the root module.
 
-## 4. Dùng tag để xác định owner và vòng đời
+## 4. Using Tags to Identify Ownership and Lifecycle
 
-Tag/label là metadata quan trọng để truy vết và tự động hóa cleanup. Chọn một bộ key thống nhất và áp dụng cho tất cả resource có hỗ trợ tag.
+Tags/labels are essential metadata for traceability and automating cleanup. Choose one uniform key set and apply it to all taggable resources.
 
-| Tag | Ví dụ giá trị | Mục đích |
+| Tag | Example Value | Purpose |
 |---|---|---|
-| managed-by | terraform | Nhận diện công cụ quản lý |
-| environment | lab | Phân loại môi trường |
-| owner | learner-123 hoặc team | Người/nhóm chịu trách nhiệm |
-| purpose | terraform-network-lab | Mục đích tạo resource |
-| cost-center | training | Phân bổ chi phí |
-| created-at | timestamp UTC | Truy vết thời điểm tạo |
-| expires-at | timestamp UTC | Mốc dự kiến cleanup |
-| ttl-hours | 8 | Thời lượng lab theo quy ước |
+| managed-by | terraform | Identify management tool |
+| environment | lab | Classify environment |
+| owner | learner-123 or team | Accountable person/team |
+| purpose | terraform-network-lab | Purpose for creating the resource |
+| cost-center | training | Cost allocation |
+| created-at | UTC timestamp | Trace creation time |
+| expires-at | UTC timestamp | Target cleanup milestone |
+| ttl-hours | 8 | Conventional lab duration |
 
-Giá trị owner nên dùng định danh nội bộ được phép chia sẻ trong hệ thống vận hành; không ghi thông tin cá nhân không cần thiết.
+Owner values should use internal identifiers permitted in operational systems; avoid recording unnecessary personal information.
 
-### 4.1. Tạo tag mặc định trong module
+### 4.1. Creating Default Tags in a Module
 
-Có thể chuẩn hóa tag bằng local:
+Tags can be standardized using locals:
 
 ~~~hcl
 variable "owner" {
@@ -220,56 +220,56 @@ variable "lab_id" {
 }
 
 variable "expires_at" {
-  description = "Thời điểm hết hạn theo UTC"
+  description = "Expiration timestamp in UTC"
   type        = string
 }
 
 locals {
   common_tags = {
-    ManagedBy    = "terraform"
-    Environment  = "lab"
-    Owner        = var.owner
-    Purpose      = var.lab_id
-    ExpiresAt    = var.expires_at
-    CostCenter   = "training"
+    ManagedBy  = "terraform"
+    Environment = "lab"
+    Owner      = var.owner
+    Purpose    = var.lab_id
+    ExpiresAt  = var.expires_at
+    CostCenter = "training"
   }
 }
 ~~~
 
-Resource hỗ trợ tags có thể nhận local.common_tags kết hợp tag riêng. Cách merge cần thống nhất để tag do module quản lý không bị ghi đè ngoài chủ đích.
+Taggable resources can receive `local.common_tags` combined with resource-specific tags. Standardize merging so module-managed tags are not unintentionally overridden.
 
-### 4.2. Tag không tự dọn resource
+### 4.2. Tags Do Not Clean Up Resources Automatically
 
-Một tag expires-at chỉ là metadata. Cloud provider không nhất thiết tự xóa resource khi thời điểm đó đến.
+An `expires-at` tag is only metadata. Cloud providers do not automatically delete resources when that timestamp arrives.
 
-Cần một scheduler hoặc cleanup service đọc tag, xác minh resource thuộc phạm vi được phép và thực hiện quy trình thu hồi. Không giả định chỉ cần gắn TTL tag là chi phí sẽ tự dừng.
+A scheduler or cleanup service is required to read tags, verify the resource is within permitted cleanup scope, and execute the reclamation workflow. Never assume adding a TTL tag stops costs automatically.
 
-### 4.3. Không dùng tag làm ranh giới bảo mật duy nhất
+### 4.3. Do Not Use Tags as the Only Security Boundary
 
-Tag có thể bị thiếu, sửa hoặc xóa. Cleanup job cần kiểm tra account/project, resource ID, owner, resource type và state ownership. Với môi trường có rủi ro cao, dùng account/project riêng hoặc role giới hạn phạm vi.
+Tags can be missing, modified, or deleted. Cleanup jobs should verify account/project, resource ID, owner, resource type, and state ownership. For higher-risk environments, use separate accounts/projects or scoped roles.
 
-## 5. Ước tính chi phí trước khi tạo hạ tầng
+## 5. Estimating Costs Before Creating Infrastructure
 
-Trước khi apply, cần ước tính chi phí dựa trên resource và thời gian tồn tại dự kiến.
+Before apply, estimate costs based on resources and expected lifetime.
 
-### 5.1. Nhận diện cost drivers
+### 5.1. Identifying Cost Drivers
 
-Chi phí thường phụ thuộc vào:
+Costs typically depend on:
 
-- Số lượng instance và số giờ chạy.
-- Loại instance, CPU, memory và accelerator.
-- Dung lượng disk, snapshot và object storage.
-- Data transfer giữa zone, region hoặc Internet.
-- NAT gateway, load balancer và public IP.
-- Database class, storage, backup và I/O.
-- Log ingestion, metric cardinality và retention.
-- Request count, throughput và thời gian giữ tài nguyên.
+- Instance count and running hours.
+- Instance type, CPU, memory, and accelerators.
+- Disk, snapshot, and object storage capacity.
+- Data transfer across zones, regions, or the Internet.
+- NAT gateways, load balancers, and public IPs.
+- Database class, storage, backups, and I/O.
+- Log ingestion, metric cardinality, and retention.
+- Request counts, throughput, and how long resources remain provisioned.
 
-Một lab ngắn vẫn có thể tạo chi phí đáng kể nếu tạo NAT gateway, database lớn hoặc tài nguyên chạy liên tục sau khi người học rời đi.
+Even a short lab can incur significant costs if it creates a NAT gateway, a large database, or resources left running after the learner leaves.
 
-### 5.2. Dùng cost estimation trên Terraform plan
+### 5.2. Using Cost Estimation on Terraform Plans
 
-Có thể tích hợp công cụ ước tính chi phí như Infracost hoặc công cụ tương đương. Luồng phổ biến là tạo Terraform plan, xuất plan JSON và phân tích thay đổi dự kiến.
+Cost estimation tools such as Infracost or equivalents can be integrated. A common flow generates a Terraform plan, exports plan JSON, and analyzes intended changes.
 
 ~~~bash
 terraform plan -out=tfplan
@@ -277,154 +277,154 @@ terraform show -json tfplan > tfplan.json
 infracost breakdown --path tfplan.json
 ~~~
 
-Cú pháp chính xác và cách tích hợp phụ thuộc phiên bản Infracost. Đọc tài liệu phiên bản được pin và bảo vệ plan JSON vì nó có thể chứa dữ liệu nhạy cảm.
+Exact syntax and integration depend on the Infracost version. Read the docs for your pinned version and protect plan JSON because it can contain sensitive data.
 
-### 5.3. Hiểu giới hạn của cost estimate
+### 5.3. Understanding Cost Estimate Limitations
 
-Ước tính có thể không bao gồm đầy đủ:
+Estimates may omit:
 
-- Data transfer hoặc request phát sinh thực tế.
-- Discount, savings plan hoặc committed use.
-- Thuế và phí theo hợp đồng.
-- Resource chưa được công cụ hỗ trợ.
-- Chi phí tăng theo lưu lượng hoặc dung lượng.
-- Chi phí ngoài Terraform như license hoặc dịch vụ bên thứ ba.
+- Actual data transfer or requests generated at runtime.
+- Discounts, savings plans, or committed use.
+- Taxes and contractual fees.
+- Resources not yet supported by the tool.
+- Costs scaling with traffic or storage growth.
+- Costs outside Terraform such as licenses or third-party services.
 
-Dùng estimate để so sánh và phát hiện thay đổi lớn, không coi đó là hóa đơn chính xác.
+Use estimates to compare options and catch major jumps, not as an exact invoice.
 
-### 5.4. Đặt ngưỡng cost delta
+### 5.4. Setting Cost Delta Thresholds
 
-Pipeline có thể so sánh chi phí dự kiến trước và sau thay đổi. Ví dụ policy nội bộ có thể yêu cầu review bổ sung khi chi phí tháng tăng vượt ngưỡng hoặc khi một resource mới có chi phí cố định đáng kể.
+Pipelines can compare estimated costs before and after changes. For example, an internal policy might require additional review when monthly cost increases past a threshold or when a new resource carries high fixed costs.
 
-Ngưỡng phải phù hợp với account, môi trường và ngân sách. Một con số duy nhất cho mọi lab có thể quá chặt với workload dài hạn hoặc quá lỏng với bài thực hành ngắn.
+Thresholds must fit the account, environment, and budget. One fixed number across all labs may be too strict for long-running workloads or too loose for short exercises.
 
-## 6. Thiết lập ngân sách và cảnh báo
+## 6. Setting Up Budgets and Alerts
 
-Budget giúp theo dõi mức chi tiêu so với kế hoạch. Nó thường cung cấp cảnh báo theo actual cost hoặc forecast, nhưng không nhất thiết tự ngăn resource được tạo.
+Budgets track spend against plans. They usually alert on actual or forecasted costs, but do not automatically stop resources from being created.
 
-### 6.1. Chọn phạm vi budget
+### 6.1. Choosing Budget Scope
 
-Có thể tạo budget theo:
+Budgets can be created by:
 
 - Account/project.
-- Cost center hoặc tag.
-- Môi trường lab.
-- Nhóm người học hoặc cohort.
-- Dịch vụ hoặc resource group.
-- Tháng hoặc chu kỳ đào tạo.
+- Cost center or tag.
+- Lab environment.
+- Learner group or cohort.
+- Service or resource group.
+- Month or training cycle.
 
-Budget theo tag chỉ hiệu quả khi tag được áp dụng nhất quán và hệ thống billing đã nhận diện các tag đó.
+Tag-based budgets work only when tags are applied consistently and the billing system recognizes those tags.
 
-### 6.2. Chọn ngưỡng cảnh báo
+### 6.2. Choosing Alert Thresholds
 
-Ví dụ quy ước:
+Example convention:
 
-| Ngưỡng | Hành động |
+| Threshold | Action |
 |---|---|
-| 50% budget | Thông báo owner và nhóm vận hành |
-| 75% budget | Kiểm tra resource còn chạy và forecast |
-| 90% budget | Tạm dừng cấp lab mới hoặc yêu cầu review |
-| 100% budget | Kích hoạt quy trình xử lý vượt ngân sách |
+| 50% of budget | Notify owner and operations team |
+| 75% of budget | Inspect running resources and forecast |
+| 90% of budget | Pause provisioning new labs or require review |
+| 100% of budget | Trigger budget overrun response workflow |
 
-Các ngưỡng này chỉ là ví dụ. Cần cấu hình theo chính sách tài chính và khả năng cảnh báo của cloud provider.
+These thresholds are examples only. Configure them based on financial policies and cloud provider alerting capabilities.
 
-### 6.3. Actual cost và forecast khác nhau
+### 6.3. Actual Cost and Forecast Cost Differ
 
-- **Actual cost** phản ánh chi phí đã được ghi nhận trong billing, thường có độ trễ.
-- **Forecast cost** dự báo chi phí cuối chu kỳ dựa trên xu hướng hiện tại.
+- **Actual cost** reflects charges recorded in billing, typically with some lag.
+- **Forecast cost** projects end-of-cycle spend based on current trends.
 
-Không chờ actual cost đạt 100% mới hành động nếu forecast đã cho thấy nguy cơ vượt budget. Ngược lại, cần hiểu độ trễ billing trước khi kết luận một lab đã hết chi phí.
+Do not wait for actual cost to hit 100% before acting if the forecast already signals an overrun risk. Conversely, account for billing lag before concluding a lab's spend has stopped.
 
-### 6.4. Alert không phải hard spending cap
+### 6.4. Alerts Are Not Hard Spending Caps
 
-Budget alert thường gửi thông báo; nó không tự động dừng mọi resource. Một số dịch vụ có cơ chế quota hoặc spending limit riêng, nhưng không nên giả định budget có thể cắt chi phí tức thời.
+Budget alerts send notifications; they do not automatically halt all resources. Some services have separate quotas or spending limits, but never assume budgets stop spend instantaneously.
 
-Nếu cần giới hạn cứng, kết hợp quota, policy chặn tạo resource, role giới hạn quyền, scheduler và quy trình phản ứng. Hành động tự động tắt hoặc xóa tài nguyên cần được kiểm soát vì có thể làm gián đoạn dịch vụ hoặc mất dữ liệu.
+If hard limits are needed, combine quotas, resource-blocking policies, scoped roles, schedulers, and response runbooks. Automated shutdown or deletion of resources must be controlled because it can cause service disruption or data loss.
 
-## 7. Thiết kế TTL cho lab
+## 7. Designing TTLs for Labs
 
-TTL (time to live) là thời hạn mà tài nguyên lab được phép tồn tại. TTL giúp xác định khi nào resource cần được xem xét và thu hồi.
+TTL (time to live) is the duration lab resources are allowed to exist. TTL helps determine when resources must be reviewed and reclaimed.
 
-### 7.1. Chọn TTL theo mục tiêu bài học
+### 7.1. Choosing TTL by Lesson Goal
 
-| Loại lab | TTL tham khảo | Cách xử lý |
+| Lab Type | Reference TTL | Handling |
 |---|---|---|
-| Bài thử HCL ngắn | 2-4 giờ | Tự động cleanup sau khi hết hạn |
-| Lab network/compute | 8 giờ | Nhắc owner trước khi dọn |
-| Bài cần tiếp tục ngày sau | 24-48 giờ | Yêu cầu gia hạn rõ ràng |
-| Lab có dữ liệu cần giữ | Theo kế hoạch riêng | Backup/export trước cleanup |
+| Short HCL exercise | 2–4 hours | Automatic cleanup after expiration |
+| Network/compute lab | 8 hours | Notify owner before cleanup |
+| Multi-day continuing exercise | 24–48 hours | Require explicit renewal |
+| Lab with data to preserve | Dedicated schedule | Backup/export before cleanup |
 
-Thời lượng thực tế phụ thuộc lịch học, chi phí và khả năng phục hồi. Không dùng TTL quá ngắn khiến người học mất môi trường giữa bài.
+Actual duration depends on class schedules, cost, and recoverability. Avoid TTLs so short that learners lose their environment mid-exercise.
 
-### 7.2. Tính expires_at
+### 7.2. Calculating expires_at
 
-Có thể tính thời điểm hết hạn ở hệ thống cấp lab hoặc CI, rồi truyền vào Terraform dưới dạng input. Nên dùng timestamp UTC và định dạng thống nhất, ví dụ RFC 3339.
+Expiration timestamps can be calculated in the lab provisioning system or CI and passed into Terraform as an input. Use UTC timestamps and a consistent format such as RFC 3339.
 
 ~~~hcl
 variable "expires_at" {
-  description = "Thời điểm hết hạn của lab theo UTC"
+  description = "Lab expiration time in UTC"
   type        = string
   nullable    = false
 
   validation {
     condition     = can(timecmp(var.expires_at, "2030-01-01T00:00:00Z"))
-    error_message = "expires_at phải là timestamp RFC 3339 hợp lệ."
+    error_message = "expires_at must be a valid RFC 3339 timestamp."
   }
 }
 ~~~
 
-Ví dụ này kiểm tra chuỗi có thể được diễn giải bởi timecmp; trong thực tế, cần xác định thêm chính sách giới hạn thời gian tối đa và bảo đảm timestamp do hệ thống tin cậy cấp.
+This example validates that the string can be parsed by `timecmp`; in practice, also enforce a maximum duration policy and ensure timestamps come from a trusted system.
 
-Không để người học tùy ý đặt expires_at xa vô hạn nếu lab có ngân sách giới hạn.
+Do not let learners arbitrarily set `expires_at` far into the future when the lab operates on a limited budget.
 
-### 7.3. TTL tag cần có owner
+### 7.3. TTL Tags Require an Owner
 
-Mỗi resource ephemeral nên có owner, lab ID và expires_at. Cleanup service cần biết liên hệ với ai khi phát hiện resource hết hạn hoặc metadata thiếu.
+Every ephemeral resource should have owner, lab ID, and `expires_at`. Cleanup services need to know whom to contact when discovering expired resources or missing metadata.
 
-Resource thiếu owner hoặc TTL nên được đưa vào hàng đợi điều tra, không tự động xóa chỉ dựa trên một tag khác.
+Resources missing an owner or TTL should go into an investigation queue rather than being auto-deleted based solely on another tag.
 
-### 7.4. Gia hạn TTL có kiểm soát
+### 7.4. Controlled TTL Extensions
 
-Có thể cho phép owner gia hạn trước thời điểm hết hạn. Gia hạn cần:
+Owners may be allowed to extend TTL before expiration. Extensions require:
 
-- Có lý do.
-- Có thời hạn mới.
-- Kiểm tra budget.
-- Ghi lại người yêu cầu và người phê duyệt nếu cần.
-- Cập nhật tag/metadata.
-- Không vượt giới hạn TTL tối đa của chương trình.
+- Justification.
+- A new expiration time.
+- Budget and quota checks.
+- Recording the requester and approver if needed.
+- Updating tags/metadata.
+- Staying within the program's maximum TTL cap.
 
-Không gia hạn tự động vô thời hạn chỉ vì resource vẫn đang hoạt động.
+Do not auto-extend indefinitely merely because resources remain active.
 
-## 8. Thiết kế môi trường ephemeral
+## 8. Designing Ephemeral Environments
 
-Môi trường ephemeral là môi trường được tạo cho một lần thực hành và có thể thu hồi sau khi hoàn thành.
+An ephemeral environment is created for a single practice session and reclaimed upon completion.
 
-### 8.1. Mỗi lab có định danh riêng
+### 8.1. Each Lab Has a Unique Identifier
 
-Dùng lab ID ổn định để đặt tên resource và state. Ví dụ:
+Use a stable lab ID to name resources and state. Example:
 
 ~~~text
 lab-terraform-2026-001
 lab-terraform-2026-002
 ~~~
 
-Không dùng tên chung như test cho mọi người học nếu nhiều lab có thể chạy đồng thời. Tên cần đủ duy nhất trong phạm vi provider.
+Do not use generic names like `test` for every learner if multiple labs run concurrently. Names must be sufficiently unique within provider scope.
 
-### 8.2. Tách state theo lab
+### 8.2. Isolating State per Lab
 
-Mỗi môi trường ephemeral nên có state riêng hoặc state scope rõ ràng. Ví dụ state key:
+Each ephemeral environment should have its own isolated state or clear state scope. Example state keys:
 
 ~~~text
 training/lab-terraform-2026-001/terraform.tfstate
 training/lab-terraform-2026-002/terraform.tfstate
 ~~~
 
-Không dùng chung state với production hoặc foundation. State riêng giúp cleanup chỉ tác động tới resource của lab tương ứng và giảm blast radius.
+Never share state with production or foundation infrastructure. Separate state ensures cleanup affects only that lab's resources and reduces blast radius.
 
-### 8.3. Tái sử dụng module có giới hạn
+### 8.3. Reusing Modules with Constraints
 
-Root module của lab có thể gọi các child module chuẩn, nhưng input phải bị giới hạn:
+A lab's root module can call standard child modules, but inputs must be constrained:
 
 ~~~hcl
 module "lab_compute" {
@@ -437,42 +437,42 @@ module "lab_compute" {
 }
 ~~~
 
-Module chuẩn nên có validation và policy. Tránh cho phép lab truyền tùy ý một resource type có chi phí cao hoặc quyền truy cập rộng.
+Standard modules should include validation and policies. Avoid allowing labs to pass arbitrary high-cost resource types or overly broad access permissions.
 
-### 8.4. Không tạo địa chỉ resource thay đổi theo thời gian
+### 8.4. Avoid Time-Varying Resource Addresses
 
-Tránh dùng timestamp trực tiếp làm key của for_each hoặc resource address. Nếu mỗi lần chạy tạo key mới, Terraform có thể coi resource cũ cần xóa và resource mới cần tạo.
+Avoid using timestamps directly as `for_each` keys or resource addresses. If each run generates a new key, Terraform may treat the old resource as needing deletion and the new one as needing creation.
 
-Dùng lab ID ổn định do pipeline cấp. TTL là metadata vòng đời, không phải định danh resource.
+Use a stable lab ID issued by the pipeline. TTL is lifecycle metadata, not a resource identifier.
 
-## 9. Lập lịch dọn dẹp tài nguyên
+## 9. Scheduling Resource Cleanup
 
-Terraform không tự lên lịch destroy chỉ vì resource có tag TTL. Cần một scheduler bên ngoài như CI scheduled pipeline, cloud scheduler hoặc automation service.
+Terraform does not automatically schedule destroy just because a resource has a TTL tag. An external scheduler is needed, such as a CI scheduled pipeline, cloud scheduler, or automation service.
 
-### 9.1. Luồng cleanup định kỳ
+### 9.1. Periodic Cleanup Flow
 
 ~~~mermaid
 flowchart TD
-    A["Scheduler chạy theo lịch"] --> B["Đọc danh sách lab hết hạn"]
-    B --> C["Xác minh account, state, owner và TTL"]
-    C --> D{"Resource thuộc phạm vi ephemeral?"}
-    D -->|"Không / chưa rõ"| E["Đưa vào hàng đợi điều tra"]
-    D -->|"Có"| F["Tạo destroy plan"]
-    F --> G["Review theo policy"]
-    G --> H{"Đủ điều kiện cleanup?"}
-    H -->|"Không"| E
-    H -->|"Có"| I["Apply saved destroy plan"]
-    I --> J["Xác minh resource đã được thu hồi"]
-    J --> K["Ghi audit và đóng lab"]
+    A["Scheduled trigger runs"] --> B["Read list of expired labs"]
+    B --> C["Verify account, state, owner, and TTL"]
+    C --> D{"Resource within ephemeral scope?"}
+    D -->|"No / unclear"| E["Send to investigation queue"]
+    D -->|"Yes"| F["Generate destroy plan"]
+    F --> G["Review per policy"]
+    G --> H{"Eligible for cleanup?"}
+    H -->|"No"| E
+    H -->|"Yes"| I["Apply saved destroy plan"]
+    I --> J["Verify resources are reclaimed"]
+    J --> K["Record audit and close lab"]
 ~~~
 
-Scheduler chỉ nên khởi động quy trình. Việc xác minh phạm vi và plan review vẫn cần được thực hiện trước khi destroy.
+The scheduler should only trigger the workflow. Scope verification and plan review must still run before destroy.
 
-### 9.2. Cleanup theo state riêng
+### 9.2. Cleanup by Isolated State
 
-Nếu mỗi lab có state riêng, cleanup có thể chạy trong đúng root module và backend config của lab đó.
+When each lab has its own state, cleanup can run in that lab's exact root module and backend configuration.
 
-Ví dụ quy trình lệnh:
+Example command sequence:
 
 ~~~bash
 terraform init -input=false -backend-config=backend.hcl
@@ -482,52 +482,52 @@ terraform show cleanup.tfplan
 terraform apply -input=false cleanup.tfplan
 ~~~
 
-Các lệnh trên là ví dụ cho một lab đã được xác minh hết hạn và được phép hủy. terraform plan -destroy lập kế hoạch destroy toàn bộ resource do state hiện tại quản lý. Chỉ chạy trong state riêng của lab; không dùng state chứa tài nguyên dùng chung hoặc production.
+These commands illustrate a lab verified as expired and authorized for teardown. `terraform plan -destroy` plans to destroy all resources managed by the current state. Run this only against the lab's isolated state; never use a state containing shared or production resources.
 
-### 9.3. Kiểm tra trước khi destroy
+### 9.3. Pre-Destroy Verification
 
-Cleanup job cần xác minh:
+The cleanup job should verify:
 
-- State key thuộc đúng lab ID.
-- Backend account/project và region đúng.
-- Workspace đúng.
-- Resource có tag owner và purpose phù hợp.
-- TTL đã hết hạn và không có gia hạn còn hiệu lực.
-- Không có resource protected/shared trong state.
-- Không có apply khác đang chạy.
-- Có backup/export nếu dữ liệu cần giữ.
-- Destroy plan không chứa resource ngoài dự kiến.
+- The state key belongs to the exact lab ID.
+- Backend account/project and region match.
+- Workspace matches.
+- Resources carry matching owner and purpose tags.
+- TTL has expired with no active extension.
+- No protected/shared resources exist in the state.
+- No other apply is currently running.
+- Backups/exports exist if data must be preserved.
+- The destroy plan contains no unexpected resources.
 
-Nếu bất kỳ điều kiện nào không đạt, dừng cleanup và chuyển owner xử lý.
+If any condition fails, halt cleanup and escalate to the owner.
 
-### 9.4. Không xóa resource chỉ dựa trên tên hoặc tag
+### 9.4. Never Delete Resources Based Solely on Name or Tag
 
-Tên resource và tag có thể bị trùng, sai hoặc thay đổi. Cleanup nên đối chiếu resource ID, state ownership và account/project.
+Resource names and tags can collide, be wrong, or change. Cleanup should cross-check resource IDs, state ownership, and account/project.
 
-Nếu resource không có state hoặc đã drift khỏi state, không tự động xóa theo tên. Cần inventory và xác nhận owner trước.
+If a resource has no state or has drifted from state, do not auto-delete by name. Run inventory checks and obtain owner confirmation first.
 
-## 10. Bảo vệ tài nguyên không được phép cleanup
+## 10. Protecting Resources Exempt from Cleanup
 
-Một số resource không nên bị xóa bởi lịch cleanup thông thường:
+Certain resources must never be deleted by routine cleanup schedules:
 
-- Shared network hoặc identity foundation.
-- Backend lưu Terraform state.
-- Database có dữ liệu cần giữ.
-- Bucket lưu artifact hoặc backup.
-- DNS zone dùng chung.
-- Logging/audit service.
-- Resource thuộc team khác.
-- Resource có retention hoặc legal hold.
+- Shared network or identity foundations.
+- Backends storing Terraform state.
+- Databases holding data to retain.
+- Buckets storing artifacts or backups.
+- Shared DNS zones.
+- Logging/audit services.
+- Resources owned by other teams.
+- Resources under retention or legal hold.
 
-### 10.1. Dùng state boundary
+### 10.1. Using State Boundaries
 
-Đặt resource persistent trong root module/state riêng. Lab ephemeral chỉ tham chiếu tài nguyên nền tảng qua output hoặc data source.
+Place persistent resources in separate root modules/states. Ephemeral labs reference foundational resources only via outputs or data sources.
 
-Đây là biện pháp quan trọng hơn việc chỉ gắn tag protected=true, vì cleanup plan của một state chỉ có thể quản lý các resource được ghi trong state đó.
+This is more important than simply attaching a `protected=true` tag, because a state's cleanup plan can only manage resources recorded within that state.
 
-### 10.2. Dùng prevent_destroy khi phù hợp
+### 10.2. Using prevent_destroy Where Appropriate
 
-Terraform lifecycle có thể chặn destroy ngoài chủ đích:
+Terraform lifecycle settings can block unintended destroys:
 
 ~~~hcl
 resource "aws_s3_bucket" "shared_artifacts" {
@@ -539,218 +539,218 @@ resource "aws_s3_bucket" "shared_artifacts" {
 }
 ~~~
 
-prevent_destroy hữu ích cho resource quan trọng, nhưng không thay thế backup, IAM và state boundary. Nếu block resource bị xóa khỏi cấu hình, protection này không phải cơ chế đảm bảo tồn tại độc lập trong mọi tình huống. Cần kiểm tra hành vi theo Terraform version và workflow cụ thể.
+`prevent_destroy` is useful for critical resources, but does not replace backups, IAM, and state boundaries. If the resource block itself is removed from configuration, this protection is not a standalone guarantee of existence in every scenario. Check behavior for your specific Terraform version and workflow.
 
-### 10.3. Kiểm soát deletion approval
+### 10.3. Controlling Deletion Approvals
 
-Với resource persistent hoặc có dữ liệu, destroy cần approval riêng. Có thể yêu cầu hai người review, ticket cleanup và xác nhận backup trước khi apply destroy plan.
+For persistent or data-bearing resources, destroy requires dedicated approval. You can require two reviewers, a cleanup ticket, and backup confirmation before applying a destroy plan.
 
-Không dùng cùng một approval gate cho lab tạm thời và database production.
+Never use the same approval gate for temporary labs and production databases.
 
-## 11. Kiểm soát ngân sách theo lab và owner
+## 11. Controlling Budgets by Lab and Owner
 
-Budget toàn account có thể không chỉ ra lab nào đang tiêu tốn chi phí. Kết hợp tag, account/project riêng và báo cáo cost allocation để xác định nguồn phát sinh.
+Account-wide budgets may not pinpoint which lab is driving spend. Combine tags, isolated accounts/projects, and cost allocation reports to identify sources.
 
-### 11.1. Cost attribution
+### 11.1. Cost Attribution
 
-Các trường metadata nên thống nhất:
+Standardize these metadata fields:
 
-- Cost center hoặc chương trình đào tạo.
+- Cost center or training program.
 - Lab ID.
 - Owner/team.
 - Environment.
 - Purpose.
-- Created at và expires at.
+- Created at and expires at.
 
-Nếu cloud provider có cost allocation tags, cần bật và chờ dữ liệu billing được phân loại. Một tag mới có thể không xuất hiện ngay trong báo cáo chi phí.
+If the cloud provider uses cost allocation tags, activate them and wait for billing data to be categorized. A new tag may not appear immediately in cost reports.
 
-### 11.2. Budget theo cohort hoặc lớp học
+### 11.2. Budgets by Cohort or Class
 
-Có thể đặt ngân sách theo nhóm người học hoặc cohort. Ví dụ, mỗi cohort có budget tổng; mỗi lab có giới hạn riêng; alert được gửi cho owner và người vận hành.
+Budgets can be set per learner group or cohort. For example, each cohort has a total budget; each lab has its own cap; alerts go to owners and operators.
 
-Không nên dùng budget chỉ theo người dùng nếu nhiều resource dùng chung không thể phân bổ chính xác. Trong trường hợp đó, phân tách project/account hoặc cost center sẽ rõ hơn.
+Do not scope budgets solely by individual user if shared resources cannot be accurately attributed. In such cases, separating projects/accounts or cost centers is clearer.
 
-### 11.3. Phát hiện tài nguyên idle
+### 11.3. Detecting Idle Resources
 
-Ngoài TTL, theo dõi các resource ít hoặc không sử dụng:
+Beyond TTLs, monitor underutilized or idle resources:
 
-- Instance CPU/network gần như không hoạt động.
-- Disk còn tồn tại sau khi compute bị xóa.
-- Load balancer không có target.
-- Public IP không gắn vào resource.
-- Snapshot cũ vượt retention.
-- Log group hoặc bucket tăng dung lượng không có giới hạn.
+- Instances with near-zero CPU/network activity.
+- Disks left behind after compute deletion.
+- Load balancers with no targets.
+- Unattached public IPs.
+- Old snapshots past retention.
+- Log groups or buckets growing unboundedly.
 
-Idle không luôn đồng nghĩa có thể xóa. Xác minh owner, purpose và retention trước khi cleanup.
+Idle does not always mean safe to delete. Verify owner, purpose, and retention before cleanup.
 
-## 12. Policy-as-code cho tài nguyên và chi phí
+## 12. Policy-as-Code for Resources and Costs
 
-Policy có thể kiểm tra Terraform plan để bảo đảm lab chỉ tạo tài nguyên nằm trong giới hạn.
+Policies can inspect Terraform plans to ensure labs create only resources within limits.
 
-### 12.1. Các quy tắc nên có
+### 12.1. Essential Rules
 
-- Chỉ cho phép provider/resource types đã phê duyệt.
-- Giới hạn region và instance type.
-- Giới hạn số lượng compute.
-- Giới hạn dung lượng storage.
-- Bắt buộc owner, lab ID, purpose và expires_at.
-- Không cho phép public exposure ngoài bài học.
-- Không tạo managed service có chi phí cao nếu không được duyệt.
-- Chặn resource không có cleanup strategy.
-- Yêu cầu approval nếu plan có destroy hoặc replacement resource protected.
+- Permit only approved providers/resource types.
+- Restrict regions and instance types.
+- Cap compute counts.
+- Cap storage capacity.
+- Require owner, lab ID, purpose, and `expires_at`.
+- Prohibit public exposure beyond lesson scope.
+- Disallow high-cost managed services unless approved.
+- Block resources lacking a cleanup strategy.
+- Require approval if a plan destroys or replaces protected resources.
 
-### 12.2. Kiểm tra tag bắt buộc
+### 12.2. Checking Required Tags
 
-Policy có thể kiểm tra mọi resource cần tag owner và expiration. Với resource type không hỗ trợ tag, cần cơ chế inventory khác hoặc exception có lý do.
+Policies can enforce that every resource carries owner and expiration tags. For resource types that do not support tags, use another inventory mechanism or a justified exception.
 
-Không suppress rule cho toàn module chỉ vì một resource type không hỗ trợ tag.
+Do not suppress a rule for an entire module just because one resource type does not support tags.
 
-### 12.3. Kiểm tra cost estimate
+### 12.3. Checking Cost Estimates
 
-Có thể đặt policy dựa trên cost estimate nếu công cụ cung cấp dữ liệu phù hợp. Ví dụ:
+Policies can be based on cost estimates when tools supply suitable data. For example:
 
-- Chặn plan có monthly delta vượt ngưỡng lab.
-- Yêu cầu approval nếu thêm database hoặc NAT gateway.
-- Cảnh báo nếu số lượng instance vượt budget.
-- Chặn tài nguyên có chi phí cố định cao trong môi trường ephemeral.
+- Block plans whose monthly delta exceeds the lab threshold.
+- Require approval when adding a database or NAT gateway.
+- Warn if instance counts exceed budget.
+- Block high fixed-cost resources in ephemeral environments.
 
-Cost estimate không phải dữ liệu chính xác tuyệt đối. Policy cần ghi rõ ngưỡng, đơn vị, chu kỳ và nguồn giá được sử dụng.
+Cost estimates are not exact numbers. Policies must clearly specify thresholds, units, periods, and the pricing source used.
 
-## 13. Quy trình cleanup có kiểm soát
+## 13. Controlled Cleanup Workflow
 
-Một cleanup run nên có log và kết quả rõ ràng.
+A cleanup run should produce clear logs and results.
 
-### Bước 1 — Discovery
+### Step 1 — Discovery
 
-Tìm lab đã hết TTL từ inventory/tag hoặc hệ thống cấp lab. Không tự tìm mọi resource trong account rồi giả định chúng thuộc lab.
+Find expired labs from inventory/tags or the lab provisioning system. Do not scan every resource in an account and assume it belongs to a lab.
 
-### Bước 2 — Ownership check
+### Step 2 — Ownership Check
 
-Đối chiếu lab ID, owner, account/project, root module và state key. Nếu không xác định được owner, đưa vào hàng đợi điều tra.
+Cross-check lab ID, owner, account/project, root module, and state key. If an owner cannot be identified, route to an investigation queue.
 
-### Bước 3 — Eligibility check
+### Step 3 — Eligibility Check
 
-Kiểm tra TTL, gia hạn, trạng thái khóa, resource protected, backup và các điều kiện ngoại lệ.
+Verify TTL, extensions, lock status, protected resources, backups, and exception conditions.
 
-### Bước 4 — Plan
+### Step 4 — Plan
 
-Tạo destroy plan trong đúng root module và state. Lưu plan cùng metadata về commit, state identity, lab ID và thời điểm.
+Generate a destroy plan in the right root module and state. Store the plan with commit, state identity, lab ID, and timestamp metadata.
 
-### Bước 5 — Review
+### Step 5 — Review
 
-Review danh sách resource sẽ bị xóa. Với lab ephemeral có policy tự động, vẫn cần các guardrail đã được phê duyệt và cơ chế dừng khi phát hiện resource ngoài phạm vi.
+Review the list of resources to be deleted. Even for ephemeral labs with automated policies, retain approved guardrails and halt triggers if out-of-scope resources appear.
 
-### Bước 6 — Apply
+### Step 6 — Apply
 
-Apply chính saved destroy plan đã được chấp nhận. Không tạo plan mới trong bước apply nếu quy trình yêu cầu review artifact.
+Apply the exact approved saved destroy plan. Do not generate a fresh plan in the apply step if the workflow requires reviewing the artifact.
 
-### Bước 7 — Verify
+### Step 7 — Verify
 
-Kiểm tra resource đã bị thu hồi, disk/snapshot/IP phụ trợ không còn ngoài dự kiến và state không còn resource thuộc lab.
+Verify resources were reclaimed, auxiliary disks/snapshots/IPs are not unexpectedly left behind, and state holds no remaining lab resources.
 
-### Bước 8 — Audit
+### Step 8 — Audit
 
-Ghi lab ID, owner, resource IDs, commit, state key, người/job thực hiện, plan result, thời điểm và ngoại lệ.
+Record lab ID, owner, resource IDs, commit, state key, executing actor/job, plan result, timestamp, and exceptions.
 
-### Bước 9 — Close
+### Step 9 — Close
 
-Đánh dấu lab đã đóng trong hệ thống inventory hoặc cấp lab. Giữ audit record theo retention policy.
+Mark the lab closed in the inventory or lab provisioning system. Retain audit records per the retention policy.
 
-## 14. Xử lý cleanup thất bại
+## 14. Handling Cleanup Failures
 
-Cleanup có thể thất bại vì dependency, quyền, API throttling, resource protection hoặc state lock.
+Cleanup can fail due to dependencies, permissions, API throttling, resource protections, or state locks.
 
-### 14.1. State lock đang được giữ
+### 14.1. State Lock Held
 
-Không force unlock chỉ để cleanup tiếp tục. Xác định job đang giữ lock, chờ hoặc xử lý theo quy trình khóa của backend. Force unlock chỉ dùng khi đã xác nhận lock bị bỏ lại và có người chịu trách nhiệm.
+Never force-unlock just to let cleanup continue. Identify the job holding the lock, wait, or follow the backend's lock handling procedure. Use force-unlock only when confirmed the lock is orphaned and an accountable person signs off.
 
-### 14.2. Resource bị xóa ngoài Terraform
+### 14.2. Resource Deleted Outside Terraform
 
-Nếu người vận hành đã xóa resource trực tiếp, plan có thể phản ánh object không còn tồn tại. Review state và plan; không import lại một resource đã bị xóa.
+If an operator deleted a resource directly, the plan may reflect that the object no longer exists. Review state and plan; do not re-import an already deleted resource.
 
-### 14.3. Resource phụ trợ còn sót
+### 14.3. Lingering Auxiliary Resources
 
-Một số resource có vòng đời độc lập như snapshot, log group, public IP hoặc backup. Kiểm tra inventory và provider dependency. Không giả định destroy một parent resource sẽ xóa mọi dữ liệu liên quan.
+Some resources have independent lifecycles such as snapshots, log groups, public IPs, or backups. Inspect inventories and provider dependencies. Do not assume destroying a parent resource deletes all associated data.
 
-### 14.4. Destroy plan có resource ngoài phạm vi
+### 14.4. Destroy Plan Includes Out-of-Scope Resources
 
-Dừng ngay. Xác minh backend, workspace, state key, root module và ownership. Không apply cho tới khi xác định nguyên nhân.
+Stop immediately. Verify backend, workspace, state key, root module, and ownership. Do not apply until the root cause is identified.
 
-### 14.5. Cleanup bị gián đoạn
+### 14.5. Interrupted Cleanup
 
-Terraform có thể đã xóa một phần resource trước khi job dừng. Chạy lại discovery và tạo plan mới từ state hiện tại. Không tái sử dụng saved plan cũ khi state đã thay đổi.
+Terraform may have deleted part of the resources before the job stopped. Re-run discovery and generate a new plan from current state. Never reuse an old saved plan once state has changed.
 
-## 15. Gia hạn và khôi phục lab
+## 15. Extending and Recovering Labs
 
-Không phải mọi lab hết hạn đều phải xóa ngay. Có thể có trường hợp người học cần tiếp tục hoặc cần giữ dữ liệu.
+Not every expired lab must be deleted immediately. Learners may need more time or need to preserve data.
 
-### 15.1. Quy trình gia hạn
+### 15.1. Extension Workflow
 
-- Owner gửi yêu cầu trước khi hết TTL.
-- Xác định mục tiêu và thời gian cần thêm.
-- Kiểm tra budget và quota.
-- Kiểm tra resource còn cần thiết.
-- Cập nhật expires_at.
-- Ghi lại approval nếu môi trường yêu cầu.
-- Xác minh scheduler nhận thời hạn mới.
+- Owner submits a request before TTL expires.
+- Specify goal and additional time needed.
+- Check budget and quotas.
+- Confirm resources are still needed.
+- Update `expires_at`.
+- Record approval if required by the environment.
+- Verify the scheduler picks up the new deadline.
 
-Gia hạn nên có giới hạn tổng thời gian để tránh lab trở thành môi trường persistent ngoài quản lý.
+Extensions should have an overall maximum time cap so labs do not become unmanaged persistent environments.
 
-### 15.2. Backup trước cleanup
+### 15.2. Pre-Cleanup Backups
 
-Nếu lab có dữ liệu cần giữ:
+If a lab contains data to keep:
 
-- Export dữ liệu theo định dạng được hỗ trợ.
-- Kiểm tra backup có thể đọc/restore.
-- Xác nhận retention và quyền truy cập.
-- Tách backup khỏi state ephemeral.
-- Xác nhận backup không tự tạo chi phí kéo dài ngoài dự kiến.
+- Export data in a supported format.
+- Verify the backup is readable/restorable.
+- Confirm retention and access permissions.
+- Isolate backups from ephemeral state.
+- Confirm backups themselves do not generate unexpected ongoing costs.
 
-Không coi Terraform state là backup dữ liệu ứng dụng. State lưu metadata quản lý hạ tầng, không thay thế backup database hoặc object data.
+Never treat Terraform state as application data backup. State stores infrastructure management metadata and does not replace database or object data backups.
 
-### 15.3. Recreate thay vì giữ lab vô thời hạn
+### 15.3. Recreating Instead of Keeping Labs Indefinitely
 
-Nếu mục tiêu là tiếp tục bài học, có thể giữ source code và input để tạo lại môi trường. Recreate giúp giảm tài nguyên chạy liên tục, nhưng cần bảo đảm dữ liệu cần giữ đã được export.
+If the goal is resuming a lesson, keep the source code and inputs to recreate the environment. Recreating cuts continuously running resources, provided needed data has already been exported.
 
-## 16. Tích hợp kiểm soát tài nguyên và ngân sách vào CI/CD
+## 16. Integrating Resource and Budget Controls into CI/CD
 
-Pipeline có thể kiểm tra trước khi plan, sau khi plan và theo lịch.
+Pipelines can run checks pre-plan, post-plan, and on schedules.
 
-| Giai đoạn | Kiểm tra |
+| Stage | Checks |
 |---|---|
 | Pull request | fmt, validate, input validation, lint |
 | Plan | Provider/resource allowlist, region, tags, cost estimate |
 | Approval | Budget delta, destructive changes, owner |
 | Apply | Commit/state identity, approval, concurrency |
-| Scheduled review | TTL, idle resource, budget forecast |
+| Scheduled review | TTL, idle resources, budget forecast |
 | Cleanup | Expiration, ownership, destroy plan, audit |
 
-### 16.1. Plan gate
+### 16.1. Plan Gate
 
-Trước khi apply, policy job có thể chặn nếu resource vượt allowlist hoặc thiếu tag. Cost job có thể đưa ra estimate và yêu cầu approval khi delta vượt ngưỡng.
+Before apply, a policy job can block if resources exceed allowlists or miss tags. A cost job can output an estimate and require approval when deltas exceed thresholds.
 
-Không cấp quyền apply cho job scanner. Plan và policy job chỉ nên có quyền cần thiết để đọc state, lấy lock và truy vấn dữ liệu.
+Do not grant apply permissions to scanner jobs. Plan and policy jobs need only the permissions required to read state, acquire locks, and query data.
 
-### 16.2. Scheduled cleanup job
+### 16.2. Scheduled Cleanup Job
 
-Cleanup job nên chạy với identity riêng, giới hạn trong account/project lab. Job cần nhận lab ID hoặc danh sách state được phép, không được chạy destroy trên một root module tổng hợp chứa cả persistent resources.
+Cleanup jobs should run with a dedicated identity scoped to the lab account/project. The job should accept a lab ID or allowed state list, and must never run destroy against a consolidated root module containing persistent resources.
 
-### 16.3. Manual approval và auto cleanup
+### 16.3. Manual Approval vs. Auto Cleanup
 
-Có thể tự động cleanup lab hết TTL nếu:
+Expired labs can be cleaned up automatically if:
 
-- Account/project chỉ chứa resource ephemeral.
-- State tách riêng theo lab.
-- Owner và TTL được xác minh.
-- Policy không phát hiện protected resource.
-- Destroy plan nằm trong phạm vi cho phép.
-- Có audit log và cơ chế dừng khi bất thường.
+- The account/project holds only ephemeral resources.
+- State is isolated per lab.
+- Owner and TTL are verified.
+- Policies detect no protected resources.
+- The destroy plan stays within permitted scope.
+- Audit logs and anomaly halt triggers exist.
 
-Nếu account chứa tài nguyên dùng chung hoặc dữ liệu quan trọng, cần approval trước destroy. Mức tự động hóa phải tương ứng với blast radius.
+If the account holds shared resources or critical data, require approval before destroy. Automation level must match blast radius.
 
-## 17. Ví dụ cấu hình lab có tag và giới hạn
+## 17. Example Lab Configuration with Tags and Limits
 
-Ví dụ sau minh họa module lab compute với input được giới hạn và tag vòng đời:
+The following example illustrates a lab compute module with constrained inputs and lifecycle tags:
 
 ~~~hcl
 variable "lab_id" {
@@ -758,7 +758,7 @@ variable "lab_id" {
 
   validation {
     condition     = can(regex("^lab-[a-z0-9-]{4,40}$", var.lab_id))
-    error_message = "lab_id phải bắt đầu bằng lab- và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "lab_id must start with lab- and contain only lowercase letters, numbers, or hyphens."
   }
 }
 
@@ -767,7 +767,7 @@ variable "owner" {
 
   validation {
     condition     = length(trimspace(var.owner)) > 0
-    error_message = "owner không được để trống."
+    error_message = "owner must not be empty."
   }
 }
 
@@ -777,7 +777,7 @@ variable "instance_count" {
 
   validation {
     condition     = var.instance_count >= 1 && var.instance_count <= 3 && var.instance_count == floor(var.instance_count)
-    error_message = "instance_count phải là số nguyên từ 1 đến 3."
+    error_message = "instance_count must be an integer from 1 to 3."
   }
 }
 
@@ -786,7 +786,7 @@ variable "expires_at" {
 
   validation {
     condition     = can(timecmp(var.expires_at, "2030-01-01T00:00:00Z"))
-    error_message = "expires_at phải là timestamp hợp lệ."
+    error_message = "expires_at must be a valid timestamp."
   }
 }
 
@@ -812,82 +812,82 @@ resource "aws_instance" "lab" {
 }
 ~~~
 
-Đây là ví dụ cấu trúc; root module cần khai báo provider, input AMI và cấu hình phù hợp. Trong môi trường thật, instance type và AMI nên được giới hạn theo allowlist và region. TTL tag vẫn cần scheduler riêng để cleanup.
+This is a structural example; the root module must declare providers, AMI inputs, and appropriate configuration. In real environments, instance types and AMIs should be restricted by allowlist and region. TTL tags still require a separate scheduler for cleanup.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-### Chỉ tạo budget alert
+### Creating Only Budget Alerts
 
-Alert không nhất thiết dừng resource. Kết hợp quota, policy, TTL và cleanup.
+Alerts do not necessarily stop resources. Combine quotas, policies, TTLs, and cleanup.
 
-### Chỉ gắn expires_at
+### Attaching Only expires_at
 
-Tag không tự xóa resource. Cần scheduler và cleanup workflow có xác minh.
+Tags do not delete resources automatically. A scheduler and verified cleanup workflow are needed.
 
-### Dùng một state chung cho lab và production
+### Sharing One State Between Labs and Production
 
-Destroy plan có thể bao gồm resource ngoài ý muốn. Tách state và backend theo môi trường/vòng đời.
+Destroy plans could include unintended resources. Separate states and backends by environment/lifecycle.
 
-### Cleanup theo tên resource
+### Cleaning Up by Resource Name
 
-Tên có thể trùng hoặc bị thay đổi. Dùng lab ID, resource ID, account và state ownership.
+Names can collide or be altered. Use lab ID, resource ID, account, and state ownership.
 
-### Dùng destroy không review
+### Running Unreviewed Destroy
 
-Lệnh destroy trong state không đúng có thể xóa cả tài nguyên dùng chung. Tạo saved destroy plan, kiểm tra phạm vi và áp dụng approval phù hợp.
+Running destroy in the wrong state can delete shared resources. Generate a saved destroy plan, verify scope, and apply appropriate approvals.
 
-### Không kiểm tra disk, snapshot và public IP
+### Ignoring Disks, Snapshots, and Public IPs
 
-Resource phụ trợ có thể tiếp tục tính phí sau khi compute bị xóa. Kiểm tra inventory sau cleanup.
+Auxiliary resources can keep accruing charges after compute is deleted. Check inventory after cleanup.
 
-### Dùng tag làm cơ chế bảo vệ duy nhất
+### Using Tags as the Only Protection Mechanism
 
-Tag có thể bị sửa hoặc thiếu. Kết hợp state boundary, IAM, account/project riêng và policy.
+Tags can be edited or missing. Combine state boundaries, IAM, isolated accounts/projects, and policies.
 
-### Để TTL gia hạn vô hạn
+### Allowing Unlimited TTL Extensions
 
-Lab có thể trở thành môi trường persistent ngoài quản lý. Đặt TTL tối đa và yêu cầu owner review.
+Labs can turn into unmanaged persistent environments. Set a maximum TTL and require owner reviews.
 
-### Tự động xóa mọi resource không có owner
+### Auto-Deleting Every Unowned Resource
 
-Resource thiếu metadata có thể là tài nguyên dùng chung. Đưa vào hàng đợi điều tra và xác minh trước khi xóa.
+Resources missing metadata might be shared infrastructure. Route them to an investigation queue and verify before deleting.
 
-### Coi Terraform state là backup ứng dụng
+### Treating Terraform State as Application Backup
 
-State không chứa bản sao đầy đủ dữ liệu ứng dụng. Backup dữ liệu theo cơ chế của dịch vụ.
+State does not contain complete backups of application data. Back up data using service-native mechanisms.
 
-## 19. Checklist kiểm soát lab và ngân sách
+## 19. Lab and Budget Control Checklist
 
-Trước khi mở lab:
+Before opening a lab:
 
-- [ ] Account/project và region đã xác định.
-- [ ] Resource types nằm trong allowlist.
-- [ ] Số lượng compute và dung lượng storage có giới hạn.
-- [ ] Owner, lab ID, purpose và cost center được gắn tag.
-- [ ] TTL và expires_at được cấp theo policy.
-- [ ] State riêng cho lab và backend đúng.
-- [ ] Shared/persistent resources nằm ngoài state cleanup.
-- [ ] Cost estimate đã được xem xét.
-- [ ] Budget và alert có owner nhận thông báo.
-- [ ] IAM role chỉ có quyền cần thiết.
+- [ ] Account/project and region are defined.
+- [ ] Resource types are within the allowlist.
+- [ ] Compute counts and storage capacity are capped.
+- [ ] Owner, lab ID, purpose, and cost center are tagged.
+- [ ] TTL and `expires_at` are issued per policy.
+- [ ] State is isolated for the lab with the right backend.
+- [ ] Shared/persistent resources sit outside cleanup state.
+- [ ] Cost estimate has been reviewed.
+- [ ] Budgets and alerts have an accountable recipient.
+- [ ] IAM roles hold only required permissions.
 
-Trước cleanup:
+Before cleanup:
 
-- [ ] TTL đã hết hạn và không có gia hạn còn hiệu lực.
-- [ ] Owner và lab ID được xác minh.
-- [ ] Backend, workspace và state key đúng.
-- [ ] Không có apply hoặc lock đang hoạt động.
-- [ ] Resource protected/shared được loại khỏi phạm vi.
-- [ ] Backup/export hoàn tất nếu cần giữ dữ liệu.
-- [ ] Destroy plan đã được review theo policy.
-- [ ] Apply dùng đúng saved destroy plan.
-- [ ] Resource phụ trợ và chi phí còn sót đã được kiểm tra.
-- [ ] Audit record và trạng thái lab được cập nhật.
+- [ ] TTL has expired with no active extension.
+- [ ] Owner and lab ID are verified.
+- [ ] Backend, workspace, and state key match.
+- [ ] No active apply or lock is in progress.
+- [ ] Protected/shared resources are excluded from scope.
+- [ ] Backups/exports are complete if data must be kept.
+- [ ] Destroy plan has been reviewed per policy.
+- [ ] Apply uses the exact saved destroy plan.
+- [ ] Auxiliary resources and residual charges are checked.
+- [ ] Audit records and lab status are updated.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Kiểm soát tài nguyên thực hành cần kết hợp allowlist, giới hạn số lượng/kích thước, tag ownership, TTL, cleanup workflow và budget monitoring. Variable validation bảo vệ input của module; policy kiểm tra toàn bộ plan; quota và IAM giới hạn những gì account có thể tạo.
+Controlling lab resources requires combining allowlists, count/size limits, ownership tags, TTLs, cleanup workflows, and budget monitoring. Variable validation protects module inputs; policies check entire plans; quotas and IAM restrict what an account can create.
 
-Budget alert giúp phát hiện chi phí nhưng không phải hard spending cap. TTL tag không tự xóa resource. Scheduler phải xác minh owner, account, state, expiration và protected resources trước khi tạo destroy plan. Cleanup cần dùng đúng state riêng của lab, review phạm vi, apply saved plan và kiểm tra resource phụ trợ sau khi hoàn tất.
+Budget alerts detect costs but are not hard spending caps. TTL tags do not delete resources on their own. Schedulers must verify owner, account, state, expiration, and protected resources before generating a destroy plan. Cleanup must target the lab's isolated state, review scope, apply the saved plan, and verify auxiliary resources afterward.
 
-Tách ephemeral lab khỏi persistent/shared infrastructure, bảo vệ dữ liệu cần giữ và ghi audit cho cả tạo lẫn xóa. Khi các giới hạn, lịch dọn dẹp và ngân sách được thiết kế cùng nhau, người học có thể thực hành Terraform mà không để tài nguyên hoặc chi phí ngoài dự kiến kéo dài sau buổi học.
+Isolate ephemeral labs from persistent/shared infrastructure, protect data that must be kept, and audit both creation and deletion. When limits, cleanup schedules, and budgets are designed together, learners can practice Terraform without leaving lingering resources or unexpected costs after class.

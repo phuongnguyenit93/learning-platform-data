@@ -1,72 +1,72 @@
-# Lợi ích về đóng gói, tái lập và chuyển giao ứng dụng
+# Benefits for Packaging, Reproducibility, and Application Delivery
 
-Khi triển khai một ứng dụng theo cách thủ công, nhóm phát triển thường phải bàn giao mã nguồn kèm danh sách những thứ cần cài: phiên bản runtime, thư viện, biến môi trường, công cụ hệ thống và lệnh khởi động. Chỉ cần máy của người nhận khác một phiên bản thư viện hoặc thiếu một thiết lập, ứng dụng có thể chạy trên máy lập trình viên nhưng lỗi ở môi trường kiểm thử hay production.
+When deploying an application manually, development teams typically have to hand over source code along with a list of prerequisites to install: runtime version, libraries, environment variables, system tools, and startup commands. If the recipient's machine differs by a single library version or misses one setting, the application may work on the developer's laptop yet fail in testing or production.
 
-Docker giải quyết một phần lớn bài toán đó bằng cách đóng gói ứng dụng và các thành phần cần thiết để chạy vào **image**, sau đó tạo **container** từ image. Giá trị của cách làm này thể hiện rõ nhất ở ba việc: **đóng gói nhất quán**, **triển khai có thể lặp lại** và **bàn giao một hiện vật có thể kiểm chứng** giữa các máy hoặc các đội.
+Docker solves a large part of that problem by packaging the application and the components needed to run it into an **image**, and then creating **containers** from that image. The value of this approach shows most clearly in three areas: **consistent packaging**, **repeatable deployment**, and **delivering a verifiable artifact** across machines or teams.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Docker image chứa những gì, container được tạo như thế nào và lợi ích so với cài đặt thủ công.
-- Phân biệt **chạy lại từ cùng image** với **build lại ra cùng image**; biết vai trò của lockfile, base image, tag và digest.
-- Dùng Dockerfile, BuildKit, registry và Docker Compose để mô tả một quy trình đóng gói, chuyển giao và chạy lại ứng dụng.
-- Nhận diện phần nào Docker có thể mang theo, phần nào vẫn phụ thuộc hạ tầng và cách tránh những rủi ro phổ biến.
+- Explain what a Docker image contains, how containers are created, and the benefits compared to manual installation.
+- Distinguish **re-running from the same image** from **rebuilding the same image**; understand the roles of lockfiles, base images, tags, and digests.
+- Use a Dockerfile, BuildKit, a registry, and Docker Compose to describe an application packaging, delivery, and execution workflow.
+- Identify which parts Docker makes portable, which parts still depend on infrastructure, and how to avoid common pitfalls.
 
-## 1. Đóng gói ứng dụng thành một đơn vị triển khai
+## 1. Packaging an Application into a Single Deployment Unit
 
-Một **Docker image** là hiện vật dạng lớp (layers), thường chứa filesystem của ứng dụng, runtime, thư viện phụ thuộc và metadata như lệnh mặc định, thư mục làm việc, người dùng chạy tiến trình. Image được tạo qua quy trình `docker build` dựa trên chỉ dẫn trong `Dockerfile`.
+A **Docker image** is a layered artifact, typically containing the application's filesystem, runtime, dependent libraries, and metadata such as the default command, working directory, and process user. An image is created via `docker build` based on instructions in a `Dockerfile`.
 
-Một **container** là phiên bản đang chạy hoặc đã dừng được tạo từ image đó. Các container có lớp ghi riêng, vòng đời riêng và được Docker Engine quản lý. Nhiều container có thể dùng chung một image nhưng nhận cấu hình khác nhau khi chạy.
+A **container** is a running or stopped instance created from that image. Containers have their own writable layer and lifecycle and are managed by Docker Engine. Multiple containers can share a single image while receiving different configurations at runtime.
 
-Sự khác biệt cần nắm:
+Key distinctions to grasp:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Mã nguồn | Định nghĩa hành vi ứng dụng | `server.js` |
-| Dockerfile | Công thức tạo image | `FROM`, `COPY`, `RUN`, `CMD` |
-| Image | Đơn vị đóng gói và phân phối | `portable-api:1.0.0` |
-| Container | Một lần chạy của image với cấu hình cụ thể | Container `api-test` trên cổng 8080 |
-| Registry | Kho lưu trữ và phân phối image | Registry nội bộ của doanh nghiệp |
-| Compose | Khai báo cách chạy một hay nhiều service | `compose.yaml` |
+| Source code | Defines application behavior | `server.js` |
+| Dockerfile | Recipe for building an image | `FROM`, `COPY`, `RUN`, `CMD` |
+| Image | Unit of packaging and distribution | `portable-api:1.0.0` |
+| Container | One execution instance of an image with specific configuration | `api-test` container on port 8080 |
+| Registry | Store and distribution hub for images | Enterprise internal registry |
+| Compose | Declares how to run one or more services | `compose.yaml` |
 
-Ví dụ: hai máy chủ cùng kéo một image API từ registry và chạy với các giá trị `APP_ENV` khác nhau. Ứng dụng và thư viện bên trong image là cùng một hiện vật; cấu hình môi trường được cung cấp tại thời điểm tạo container.
+Example: two servers pull the same API image from a registry and run it with different `APP_ENV` values. The application and libraries inside the image are the exact same artifact; environment configuration is supplied when the container is created.
 
-### Những lợi ích cụ thể
+### Concrete Benefits
 
-**Giảm phụ thuộc vào cấu hình cài đặt thủ công.** Máy nhận không cần tự cài từng thư viện của ứng dụng theo một tài liệu dài. Thay vào đó, máy cần Docker Engine tương thích, quyền truy cập image và cấu hình vận hành phù hợp.
+**Reduced reliance on manual setup.** The receiving host does not need to install each application library following a lengthy document. Instead, it needs a compatible Docker Engine, access to the image, and appropriate runtime configuration.
 
-**Thống nhất cách khởi động.** Lệnh mặc định, thư mục làm việc, cổng được mô tả và các phụ thuộc nằm trong image. Đội vận hành có thể dùng cùng một giao diện chạy container thay vì những script cài đặt khác nhau cho từng dự án.
+**Unified startup interface.** The default command, working directory, documented ports, and dependencies live inside the image. Operations teams can use a consistent container execution interface instead of project-specific installation scripts.
 
-**Cách ly phụ thuộc giữa ứng dụng.** Hai service có thể dùng phiên bản thư viện hoặc runtime khác nhau mà không cần cài chung các phiên bản đó vào hệ điều hành host. Container vẫn chia sẻ kernel host, vì vậy mức cách ly này không tương đương một máy ảo có kernel riêng.
+**Dependency isolation across applications.** Two services can use different library or runtime versions without installing those versions side by side on the host OS. Containers still share the host kernel, so this isolation is not equivalent to a VM with its own kernel.
 
-**Đơn giản hóa kiểm thử và phục hồi.** Có thể tạo container mới từ image đã kiểm thử, thay vì sửa thủ công một máy chủ lâu năm. Khi cần quay về phiên bản trước, triển khai lại digest của image cũ cùng cấu hình tương thích.
+**Simpler testing and recovery.** You can spin up new containers from a tested image rather than manually patching a long-lived server. When rolling back to a previous release, redeploy the earlier image digest along with compatible configuration.
 
-## 2. Tái lập: cần phân biệt ba mức độ
+## 2. Reproducibility: Three Distinct Levels to Separate
 
-Từ “tái lập” thường được dùng cho nhiều mục tiêu khác nhau. Docker hỗ trợ từng mục tiêu ở mức độ khác nhau:
+The word "reproducible" is used for several different goals. Docker supports each goal to a different degree:
 
-| Mức độ | Điều được tái lập | Điều kiện quan trọng |
+| Level | What is reproduced | Key condition |
 | --- | --- | --- |
-| **Tái tạo container** | Tạo container khác từ chính image đã có | Dùng cùng image digest và cung cấp cấu hình/runtime tương ứng |
-| **Tái tạo quy trình triển khai** | Khởi chạy service, cổng, mạng, volume theo cùng một khai báo | Quản lý `compose.yaml`, biến cấu hình, secret và phiên bản image |
-| **Tái lập bản dựng** | Build lại từ đầu để có nội dung image giống trước | Khóa toàn bộ đầu vào, kiểm soát công cụ và bước build, loại bỏ nguồn không xác định |
+| **Container recreation** | Creating another container from the exact existing image | Use the same image digest and supply matching runtime configuration |
+| **Deployment reproduction** | Launching services, ports, networks, and volumes from the same declaration | Manage `compose.yaml`, configuration variables, secrets, and image versions |
+| **Build reproduction** | Rebuilding from scratch to produce identical image contents | Lock all inputs, control tooling and build steps, eliminate non-deterministic sources |
 
-Ba mức này **không tự động đồng nghĩa với nhau**.
+These three levels **do not automatically imply one another**.
 
-- `portable-api:1.0.0` là một **tag** dễ đọc, nhưng tag trên registry có thể bị gắn lại cho image khác. Một lần `pull` sau đó có thể nhận nội dung mới.
-- `portable-api@sha256:...` là tham chiếu theo **digest** của hiện vật. Dùng digest giúp xác định chính xác image được kéo về.
-- Dù giữ nguyên Dockerfile, hai lần `docker build` vẫn có thể khác nhau nếu base image theo tag đã cập nhật, gói hệ điều hành hoặc thư viện phụ thuộc thay đổi, hay bước build lấy dữ liệu mới từ mạng.
+- `portable-api:1.0.0` is a readable **tag**, yet a tag on a registry can be reassigned to a different image. A later `pull` might receive new content.
+- `portable-api@sha256:...` is a reference by the artifact's **digest**. Using a digest guarantees identifying the exact image pulled.
+- Even with an unchanged Dockerfile, two `docker build` runs can produce different outputs if a tagged base image was updated, OS or library packages changed, or a build step fetched fresh data from the network.
 
-Ví dụ `FROM node:22-alpine` chỉ khóa dòng phiên bản ở mức tương đối. Nếu cần truy vết chặt chẽ, hãy ghi nhận hoặc pin base image bằng digest thực tế đã được kiểm tra và cập nhật có chủ đích. Ứng dụng cũng cần khóa cây phụ thuộc bằng lockfile, chẳng hạn `package-lock.json` khi dùng npm.
+For example, `FROM node:22-alpine` only constrains the version line loosely. When strict traceability is required, record or pin the base image using an inspected digest and update it deliberately. Applications should also pin their dependency tree via a lockfile, such as `package-lock.json` for npm.
 
-> **Nguyên tắc thực hành:** Để triển khai lại chính xác bản đã kiểm thử, nên **build một lần, kiểm thử image đó, đẩy lên registry và triển khai cùng digest** qua các môi trường. Không build lại riêng cho từng môi trường rồi mặc định rằng kết quả giống hệt nhau.
+> **Practical rule:** To redeploy the exact tested build, **build once, test that image, push it to a registry, and deploy the same digest** across environments. Do not rebuild separately per environment and assume the outputs are identical.
 
-Digest bảo đảm nhận diện nội dung image, nhưng **không** bảo đảm ứng dụng luôn có hành vi giống nhau. Database, mạng, cấu hình ngoài, secret, kiến trúc CPU, kernel và các dịch vụ phụ thuộc vẫn có thể khác nhau.
+A digest guarantees identifying image contents, but it does **not** guarantee identical application behavior everywhere. Databases, networks, external configs, secrets, CPU architectures, kernels, and upstream/downstream services can still differ.
 
-## 3. Ví dụ từ mã nguồn đến container
+## 3. End-to-End Example: From Source Code to Container
 
-Giả sử nhóm đang bàn giao một API Node.js nhỏ. Thư mục dự án có cấu trúc:
+Suppose a team is delivering a small Node.js API. The project directory structure is:
 
 ```text
 portable-api/
@@ -78,7 +78,7 @@ portable-api/
 └── compose.yaml
 ```
 
-File `package.json` khai báo một phụ thuộc trực tiếp với phiên bản cố định:
+`package.json` declares a single direct dependency with an exact version:
 
 ```json
 {
@@ -94,9 +94,9 @@ File `package.json` khai báo một phụ thuộc trực tiếp với phiên b�
 }
 ```
 
-Tạo `package-lock.json` bằng `npm install --package-lock-only` và đưa lockfile vào hệ thống quản lý mã nguồn. File này ghi lại phiên bản được giải quyết của cả các phụ thuộc gián tiếp; lệnh `npm ci` trong quá trình build sử dụng đúng thông tin lockfile và báo lỗi khi manifest không khớp lockfile.
+Generate `package-lock.json` with `npm install --package-lock-only` and commit the lockfile to source control. It records resolved versions of transitive dependencies as well; running `npm ci` during the build uses the exact lockfile and fails if the manifest disagrees with it.
 
-File `server.js`:
+`server.js`:
 
 ```javascript
 const express = require('express');
@@ -115,7 +115,7 @@ app.listen(port, '0.0.0.0', () => {
 });
 ```
 
-File `Dockerfile`:
+`Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -137,9 +137,9 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-Đây là một bản dựng hai giai đoạn (multi-stage). Giai đoạn đầu cài dependencies; giai đoạn cuối chỉ lấy phần cần để chạy. Docker BuildKit sử dụng cache mount cho cache npm trong lúc build, giúp những lần build tiếp theo nhanh hơn mà không đưa cache npm vào image chạy. Việc sao chép manifest trước mã nguồn còn giúp tận dụng cache khi chỉ sửa `server.js`. `USER node` tránh chạy ứng dụng bằng tài khoản root trong container.
+This is a two-stage (multi-stage) build. The first stage installs dependencies; the final stage takes only what is required to run. Docker BuildKit uses a cache mount for the npm cache during the build, speeding up subsequent builds without keeping the npm cache inside the runtime image. Copying manifests before source code also leverages layer caching when only `server.js` changes. `USER node` avoids running the application as root inside the container.
 
-Thêm `.dockerignore` để loại những tệp không cần thiết hoặc nhạy cảm khỏi build context:
+Add `.dockerignore` to keep unnecessary or sensitive files out of the build context:
 
 ```dockerignore
 node_modules
@@ -149,7 +149,7 @@ node_modules
 coverage
 ```
 
-Chạy thử:
+Test it locally:
 
 ```bash
 docker build -t portable-api:1.0.0 .
@@ -157,37 +157,37 @@ docker run --rm --name portable-api -p 127.0.0.1:8080:3000 \
   -e APP_ENV=dev portable-api:1.0.0
 ```
 
-Trong một terminal khác:
+In another terminal:
 
 ```bash
 curl http://127.0.0.1:8080/health
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```json
 {"status":"ok","environment":"dev"}
 ```
 
-Dừng container bằng `Ctrl+C` tại terminal chạy `docker run` trước khi tiếp tục ví dụ Compose bên dưới. Tùy chọn `-p 127.0.0.1:8080:3000` chỉ mở cổng cho máy local; `EXPOSE 3000` trong Dockerfile chỉ mô tả cổng, không tự xuất bản cổng ra host.
+Stop the container with `Ctrl+C` in the terminal running `docker run` before proceeding to the Compose example below. The option `-p 127.0.0.1:8080:3000` exposes the port only on the local machine; `EXPOSE 3000` in the Dockerfile merely documents the port and does not publish it to the host.
 
-**Điều đã được đóng gói:** ứng dụng, Node.js runtime và dependencies để chạy API. **Điều vẫn phải cung cấp khi chạy:** giá trị `APP_ENV`, cổng host, cấu hình mạng và những dịch vụ bên ngoài mà API cần đến.
+**What has been packaged:** the application, the Node.js runtime, and dependencies to run the API. **What must still be supplied at runtime:** the `APP_ENV` value, host port, network configuration, and any external services the API depends on.
 
-## 4. Chuyển giao qua registry: cùng hiện vật, nhiều môi trường
+## 4. Delivering via a Registry: Same Artifact, Multiple Environments
 
-Trong một quy trình phát hành, đội build tạo image và đưa lên registry. Đội kiểm thử và vận hành lấy cùng image đó để tạo container. Người nhận cần quyền truy cập registry và thông tin cấu hình cần thiết; họ không cần xây dựng lại toàn bộ dự án tại máy triển khai.
+In a release pipeline, the build system creates an image and pushes it to a registry. Testing and operations teams pull that exact image to run containers. Recipients need registry access and runtime configuration; they do not need to rebuild the entire project on deployment servers.
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn + lockfile + Dockerfile"] --> B["CI: build và kiểm thử"]
-    B --> C["Image trên registry"]
-    C --> D["Staging: pull và run"]
-    C --> E["Production: pull và run"]
-    F["Cấu hình riêng từng môi trường"] --> D
+    A["Source code + lockfile + Dockerfile"] --> B["CI: build and test"]
+    B --> C["Image in registry"]
+    C --> D["Staging: pull and run"]
+    C --> E["Production: pull and run"]
+    F["Environment-specific config"] --> D
     F --> E
 ```
 
-Ví dụ các lệnh phát hành (thay `registry.example.com/learning` bằng registry và namespace thực tế):
+Example release commands (replace `registry.example.com/learning` with your actual registry and namespace):
 
 ```bash
 docker tag portable-api:1.0.0 \
@@ -197,7 +197,7 @@ docker login registry.example.com
 docker push registry.example.com/learning/portable-api:1.0.0
 ```
 
-Trên máy đích:
+On the target machine:
 
 ```bash
 docker pull registry.example.com/learning/portable-api:1.0.0
@@ -206,15 +206,15 @@ docker run -d --name portable-api --restart unless-stopped \
   registry.example.com/learning/portable-api:1.0.0
 ```
 
-Để cố định phiên bản trong một đợt phát hành, cần lấy **digest thật từ registry** sau khi push, ghi nó vào manifest triển khai và dùng tham chiếu dạng:
+To pin the version in a release, retrieve the **actual digest from the registry** after pushing, record it in the deployment manifest, and reference it as:
 
 ```text
-registry.example.com/learning/portable-api@sha256:<digest-thuc-te>
+registry.example.com/learning/portable-api@sha256:<actual-digest>
 ```
 
-`<digest-thuc-te>` ở đây là chỗ điền giá trị thực, không phải lệnh có thể chạy nguyên văn. Tag phục vụ cách đặt tên dễ hiểu; digest phục vụ nhận diện hiện vật chính xác. Một quy trình CI/CD nên lưu mối liên hệ giữa commit, lần build, tag, digest, kết quả kiểm thử và thời điểm phát hành.
+`<actual-digest>` here is a placeholder to be filled with the real value, not a literal command. Tags provide human-friendly names; digests provide exact artifact identification. A CI/CD pipeline should record the linkage among commit, build run, tag, digest, test results, and release timestamp.
 
-Nếu cần chạy trên cả máy `linux/amd64` và `linux/arm64`, phải bảo đảm image hỗ trợ đúng nền tảng. Có thể xây dựng và đẩy manifest đa kiến trúc bằng Docker Buildx với builder hỗ trợ:
+If you need to run on both `linux/amd64` and `linux/arm64` hosts, ensure the image supports those platforms. You can build and push a multi-architecture manifest using Docker Buildx with a supporting builder:
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
@@ -222,11 +222,11 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   --push .
 ```
 
-Không phải mọi ứng dụng hoặc thư viện native đều tự hoạt động trên mọi kiến trúc; cần kiểm thử riêng từng nền tảng được hỗ trợ.
+Not every application or native library works automatically across all architectures; test each supported platform separately.
 
-## 5. Compose: tái lập cách vận hành cùng ứng dụng
+## 5. Compose: Reproducing How the Application Runs Together
 
-Image giải quyết việc đóng gói một service; Compose giúp mô tả **cách các service được khởi chạy cùng nhau**: image hoặc build context, port, environment, network và volume. Với ví dụ API, file `compose.yaml` như sau:
+Images solve packaging a single service; Compose helps describe **how services run together**: image or build context, ports, environment variables, networks, and volumes. For the API example, `compose.yaml` looks like this:
 
 ```yaml
 services:
@@ -241,7 +241,7 @@ services:
     restart: unless-stopped
 ```
 
-Các lệnh làm việc:
+Working commands:
 
 ```bash
 docker compose config
@@ -251,63 +251,63 @@ docker compose logs api
 docker compose down
 ```
 
-`docker compose config` hiển thị cấu hình Compose sau khi xử lý biến; `up --build -d` build rồi chạy service ở chế độ nền; `down` dừng và xóa container/network do Compose quản lý. Dữ liệu đặt trong volume được quản lý riêng với lớp ghi container.
+`docker compose config` prints the Compose configuration after variable interpolation; `up --build -d` builds and starts services in the background; `down` stops and removes containers/networks managed by Compose. Data placed in volumes is managed separately from the container writable layer.
 
-Khi chuyển giao cho staging hoặc production, nhóm thường dùng Compose đã được cấu hình để **tham chiếu image phát hành từ registry theo digest**, thay vì buộc máy đích build lại mã nguồn. Các giá trị môi trường cũng được cấp tại đích. Nếu ứng dụng sử dụng cơ sở dữ liệu, cần khai báo service, network và volume hoặc dịch vụ database được quản lý tương ứng; image của API **không** tự đóng gói trạng thái của database.
+When handing off to staging or production, teams typically configure Compose to **reference a released registry image by digest**, rather than forcing target servers to rebuild from source. Environment values are also provided at the target. If the application uses a database, you must declare the corresponding database service, network, and volume—or use an appropriately managed database service; the API image does **not** package database state.
 
-## 6. Giới hạn của tính di động
+## 6. Limits of Portability
 
-Docker làm cho nhiều phụ thuộc trở nên dễ kiểm soát, nhưng không biến ứng dụng thành một gói hoàn toàn độc lập với nơi chạy.
+Docker brings many dependencies under control, yet it does not turn an application into a package completely independent of where it runs.
 
-| Yếu tố | Docker hỗ trợ | Phần đội triển khai vẫn phải xử lý |
+| Factor | What Docker helps with | What the deployment team must still handle |
 | --- | --- | --- |
-| Runtime và thư viện ứng dụng | Đóng gói trong image | Theo dõi lỗi bảo mật và cập nhật phiên bản |
-| Hệ điều hành | Đóng gói user space và thư viện cần thiết | Tương thích kernel và kiến trúc CPU; Docker Desktop trên Windows/macOS thường dùng môi trường Linux ảo hóa để chạy Linux container |
-| Cấu hình | Truyền biến môi trường, file config, secret lúc chạy | Quản lý giá trị thực, phân quyền và vòng đời secret |
-| Kết nối | Tạo network container và ánh xạ port | DNS, firewall, ingress, chứng chỉ TLS, các dịch vụ ngoài |
-| Dữ liệu | Gắn volume hoặc bind mount | Sao lưu, di chuyển, khôi phục và nhất quán dữ liệu |
-| Tài nguyên | Giới hạn CPU, bộ nhớ khi tạo container | Định cỡ, giám sát, năng lực host và xử lý quá tải |
-| Bảo mật | Có thể chạy user ít quyền, giảm nội dung image | Vá lỗ hổng, quét image, phân quyền Docker/registry và quản lý chuỗi cung ứng |
+| Runtime and app libraries | Packaged inside the image | Tracking security vulnerabilities and updating versions |
+| Operating system | Packages user space and required libraries | Kernel and CPU architecture compatibility; Docker Desktop on Windows/macOS usually runs Linux containers inside a virtualized Linux environment |
+| Configuration | Injects env vars, config files, and secrets at runtime | Managing real values, access control, and secret lifecycle |
+| Networking | Creates container networks and port mappings | DNS, firewalls, ingress, TLS certificates, external services |
+| Data | Attaches volumes or bind mounts | Backups, migrations, recovery, and data consistency |
+| Resources | Limits CPU and memory at container creation | Capacity sizing, monitoring, host capacity, and overload handling |
+| Security | Supports non-root users and slimmed image contents | Vulnerability patching, image scanning, Docker/registry RBAC, and supply chain management |
 
-Ví dụ: một API được chuyển từ laptop sang máy chủ khác sẽ mang theo phiên bản Node.js và các package đã đóng gói, nhưng nếu cấu hình kết nối database sai hoặc database chưa được cấp quyền, API vẫn lỗi. Tương tự, volume gắn với máy cũ không tự xuất hiện trên máy mới chỉ vì bạn đã `docker pull` lại image.
+For instance, an API moved from a laptop to another server carries its packaged Node.js version and npm modules, yet if database connection settings are wrong or the database lacks permissions, the API still fails. Likewise, a volume attached to an old machine does not automatically appear on a new machine simply because you ran `docker pull`.
 
-### Những lỗi thường gặp khi muốn “chạy ở đâu cũng được”
+### Common Mistakes When Aiming to "Run Anywhere"
 
-- Dùng tag biến động như `latest` rồi nghĩ rằng các lần triển khai luôn nhận cùng image.
-- Chạy `npm install` không khóa phụ thuộc trong lúc build; gói mới có thể xuất hiện ở lần build sau.
-- Ghi dữ liệu người dùng vào filesystem có thể mất theo container mà không dùng volume hoặc lưu trữ ngoài.
-- Đưa secret vào `Dockerfile` bằng `ENV`, `ARG` hoặc sao chép `.env` vào image; secret có thể xuất hiện trong image và lịch sử build. Hãy truyền secret tại runtime hoặc dùng cơ chế secret mount của BuildKit khi bắt buộc cần secret lúc build.
-- Giả định `amd64` và `arm64` tương đương, hoặc Linux container có thể chạy trực tiếp trên mọi host bất kể kernel.
-- Dựa vào việc container “chạy được” để bỏ qua health check, log, quyền truy cập và giới hạn tài nguyên.
+- Using mutable tags like `latest` and assuming every deployment receives the same image.
+- Running unpinned `npm install` during builds; newer package versions may slip into subsequent builds.
+- Writing user data to an ephemeral container filesystem without a volume or external storage.
+- Putting secrets into a `Dockerfile` via `ENV`, `ARG`, or copying `.env` into the image; secrets can persist in the image and build history. Pass secrets at runtime or use BuildKit secret mounts when build-time secrets are unavoidable.
+- Assuming `amd64` and `arm64` are interchangeable, or that Linux containers run directly on any host regardless of kernel.
+- Relying on "the container starts" to skip health checks, logging, access controls, and resource limits.
 
-Những biện pháp nền tảng nên có trong đường phát hành là quét lỗ hổng image, kiểm tra dependency và nguồn base image, ghi nhận SBOM/provenance nếu công cụ hỗ trợ, bảo vệ quyền push lên registry và cập nhật base image có kiểm soát. Image digest giúp kiểm chứng nội dung đang triển khai; nó không chứng minh image đó an toàn.
+Foundational practices in the delivery pipeline include image vulnerability scanning, checking dependencies and base image provenance, recording SBOM/provenance where tooling supports it, protecting registry push permissions, and controlled base image updates. An image digest verifies the exact content deployed; it does not prove that the image is secure.
 
-## 7. Khi nào lợi ích thể hiện rõ nhất?
+## 7. When Do the Benefits Stand Out Most?
 
-| Tình huống | Lợi ích thực tế |
+| Scenario | Practical benefit |
 | --- | --- |
-| Lập trình viên mới tham gia dự án | Nhận mã nguồn, cấu hình cần thiết và chạy Compose thay vì tự dò cài từng dependency |
-| Nhiều service dùng runtime khác nhau | Mỗi service mang bộ thư viện của riêng mình |
-| CI cần môi trường kiểm thử nhất quán | Chạy kiểm thử trên image gần với hiện vật phát hành |
-| Bàn giao từ Dev sang Ops | Trao image digest, manifest cấu hình và quy trình rollback rõ ràng |
-| Triển khai ở nhiều máy/đám mây | Cùng image có thể chạy ở nơi có container runtime và nền tảng tương thích |
+| New developer onboarding | Pulls source code, required config, and runs Compose instead of manually hunting down each dependency |
+| Multiple services with different runtimes | Each service carries its own library set |
+| CI needing consistent test environments | Runs tests against an image close to the release artifact |
+| Dev-to-Ops handoff | Delivers an image digest, configuration manifest, and clear rollback procedure |
+| Deploying across multiple machines/clouds | The same image can run wherever a compatible container runtime and platform exist |
 
-Chi phí cần tính đến là dung lượng image, thời gian build/pull, vận hành registry, vá lỗ hổng, quản lý volume/network và yêu cầu quan sát hệ thống. Docker hữu ích nhất khi các phần này được tự động hóa và quản lý cùng mã nguồn.
+Costs to account for include image size, build/pull times, operating a registry, vulnerability patching, volume/network management, and observability requirements. Docker pays off most when these pieces are automated and versioned alongside source code.
 
-## 8. Tự kiểm tra bằng một quy trình nhỏ
+## 8. Self-Check with a Small Workflow
 
-Hãy thử với API ở mục 3:
+Try this with the API from Section 3:
 
-1. Build image và xác nhận endpoint `/health` trả về `status=ok`.
-2. Xóa container đang chạy rồi tạo container mới **từ cùng image** với `APP_ENV=staging`. Quan sát giá trị `environment` đổi trong khi mã nguồn bên trong image giữ nguyên.
-3. Chạy `docker image inspect portable-api:1.0.0` để xem metadata và `docker image history portable-api:1.0.0` để xem các lớp build.
-4. Đẩy image lên một registry thử nghiệm, pull về máy khác hoặc môi trường thử nghiệm rồi chạy lại. Ghi lại digest và cấu hình đã cấp.
-5. Sửa `server.js`, build image mới với tag mới. So sánh hai image: việc đổi mã nguồn yêu cầu build một hiện vật mới, còn việc đổi `APP_ENV` khi chạy thì không.
+1. Build the image and confirm `/health` returns `status=ok`.
+2. Delete the running container and create a new container **from the same image** with `APP_ENV=staging`. Observe the `environment` value change while the code inside the image stays unchanged.
+3. Run `docker image inspect portable-api:1.0.0` to inspect metadata and `docker image history portable-api:1.0.0` to view build layers.
+4. Push the image to a test registry, pull it on another machine or test environment, and run it again. Record the digest and configuration supplied.
+5. Modify `server.js` and build a new image with a new tag. Compare the two images: changing source code requires building a new artifact, whereas changing `APP_ENV` at runtime does not.
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-- **Vì sao cùng Dockerfile chưa chắc cho cùng image?** Vì base image, dependency, nguồn tải ngoài và các bước build có thể thay đổi nếu không được khóa.
-- **Vì sao cùng image chưa chắc tạo ra cùng kết quả ứng dụng?** Vì cấu hình runtime, dữ liệu, dịch vụ ngoài và hạ tầng có thể khác nhau.
-- **Bàn giao tối thiểu cho đội vận hành gồm những gì?** Image digest có thể truy cập, yêu cầu nền tảng, khai báo chạy/Compose tương ứng, cấu hình và secret cần cấp, cách kiểm tra sức khỏe, lưu trữ dữ liệu và quy trình quay lui.
+- **Why might the same Dockerfile not produce the exact same image?** Because base images, dependencies, external download sources, and build steps can change if not pinned.
+- **Why might the same image not produce the same application outcome?** Because runtime config, data, external services, and infrastructure can differ.
+- **What is the minimum handoff package for operations?** An accessible image digest, platform requirements, corresponding run/Compose declarations, required config and secrets, health check definitions, data storage design, and rollback procedure.
 
-Điểm cần nắm vững là: **Docker image đóng gói phần mềm để phân phối; digest xác định đúng hiện vật; Compose và cấu hình vận hành giúp tạo lại cách chạy của ứng dụng.** Tính tái lập thực tế đến từ việc quản lý đồng thời mã nguồn, phụ thuộc, image và các thành phần bên ngoài container.
+The key takeaway is: **a Docker image packages software for distribution; a digest pins the exact artifact; Compose and runtime configuration reproduce how the application runs.** Real-world reproducibility comes from managing source code, dependencies, images, and external runtime components together.

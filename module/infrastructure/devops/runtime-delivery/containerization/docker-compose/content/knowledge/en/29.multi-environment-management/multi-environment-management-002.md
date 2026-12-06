@@ -1,62 +1,62 @@
-# Kết hợp tệp override, biến đầu vào và profile đúng vai trò
+# Combining Override Files, Input Variables, and Profiles by Role
 
-Trong chương **Quản lý nhiều môi trường** thuộc module **DEVOPS_DOCKER_COMPOSE**, cùng một ứng dụng nhiều container có thể cần chạy trên máy lập trình viên, trong CI và ở staging. Các service lõi như web, database/cache, network, volume và healthcheck khá giống nhau, nhưng cổng host, image, biến môi trường, công cụ chẩn đoán và vòng đời dữ liệu lại khác. Sao chép toàn bộ một file Compose thành ba bản lớn độc lập dễ gây lệch cấu hình, khó nhận biết một bản có thêm cổng quản trị hoặc dùng nhầm volume của môi trường khác.
+In the **Multi-environment Management** chapter of the **DEVOPS_DOCKER_COMPOSE** module, the same multi-container application may need to run on a developer's machine, in CI, and in staging. Core services such as web, database/cache, networks, volumes, and healthchecks are quite similar, while host ports, images, environment variables, diagnostic tools, and data lifecycles differ. Copying an entire Compose file into three large independent versions easily leads to configuration drift, making it hard to notice when one version exposes an extra admin port or accidentally uses another environment's volume.
 
-Docker Compose hỗ trợ một cách phân tách rõ ràng:
+Docker Compose supports a clear separation:
 
-- **Tệp cơ sở và tệp override (`-f`)** mô tả *những thuộc tính của mô hình ứng dụng thay đổi theo môi trường*: cổng host, image, mount, tài nguyên, command, service mở rộng.
-- **Biến đầu vào (`--env-file`, `.env`, shell environment)** cung cấp *giá trị* để Compose nội suy cấu hình như `${WEB_PORT}`, `${WEB_IMAGE}` và `${APP_ENV}`.
-- **Profile (`profiles`, `--profile`, `COMPOSE_PROFILES`)** quyết định *những service tùy chọn nào được chọn*: debug toolbox, smoke test, admin UI, mock server.
-- **Project name (`-p`)** quyết định *phạm vi tài nguyên Compose* trên Docker Engine, giúp hai môi trường chạy song song mà không cùng container/network/named volume theo mặc định.
+- **Base and override files (`-f`)** describe *properties of the application model that vary by environment*: host ports, images, mounts, resources, commands, and additional services.
+- **Input variables (`--env-file`, `.env`, shell environment)** provide *values* for Compose to interpolate configurations such as `${WEB_PORT}`, `${WEB_IMAGE}`, and `${APP_ENV}`.
+- **Profiles (`profiles`, `--profile`, `COMPOSE_PROFILES`)** decide *which optional services are selected*: debug toolbox, smoke tests, admin UI, mock server.
+- **Project name (`-p`)** determines *the Compose resource scope* on the Docker Engine, allowing two environments to run in parallel without sharing containers/networks/named volumes by default.
 
-Bốn yếu tố này **không thay thế nhau**. Bài học sẽ hướng dẫn xây dựng một stack Nginx + Redis với công cụ debug và smoke test một lần, chạy bằng các tổ hợp cấu hình **dev, CI và staging giả lập**. Bạn sẽ học cách kiểm tra `docker compose config` trước khi `up`, xác minh environment/port/container thật, tránh lộ secrets và dọn đúng project mà không xóa nhầm dữ liệu.
+These four mechanisms **do not replace one another**. This lesson walks through building an Nginx + Redis stack with a debug tool and a one-off smoke test, running across **dev, CI, and simulated staging** configuration combinations. You will learn how to inspect `docker compose config` before running `up`, verify actual environments/ports/containers, avoid leaking secrets, and clean up the right project without accidentally deleting data.
 
-> **Phạm vi môi trường:** “Staging” trong lab chỉ là **mô phỏng một môi trường khác trên cùng Docker Engine**. Lab dùng bind mount HTML và image tag thuận tiện, chưa phải mẫu triển khai production an toàn. Hệ thống thật cần image được phát hành và pin digest, TLS, secrets, kiểm soát quyền, backup, giám sát và kế hoạch cập nhật/rollback.
+> **Environment scope:** "Staging" in the lab is only **a simulation of another environment on the same Docker Engine**. The lab uses HTML bind mounts and convenient image tags, which is not yet a secure production deployment template. Real systems require released, digest-pinned images, TLS, secrets, access control, backups, monitoring, and update/rollback plans.
 
-## 1. Chọn đúng cơ chế cho từng câu hỏi
+## 1. Choosing the Right Mechanism for Each Question
 
-| Điều cần giải quyết | Cơ chế đúng vai trò | Ví dụ |
+| Problem to solve | Proper mechanism | Example |
 |---|---|---|
-| Dev cần mở HTTP trên localhost nhưng CI không nên publish cổng | **Override** | `overlays/dev.yaml` có `ports`; `overlays/ci.yaml` không có. |
-| Hai developer dùng host port khác nhau | **Biến nội suy** | `WEB_PORT=8094` hoặc `WEB_PORT=8104`. |
-| Chỉ khi chẩn đoán mới cần Redis client | **Profile** | `profiles: ["debug"]` của inspector. |
-| CI chỉ chạy smoke test khi được yêu cầu | **Profile + run** | `--profile test run --rm smoke`. |
-| Dev và staging không được dùng chung dữ liệu Redis | **Project name** | `-p demo-dev` khác `-p demo-stage`. |
-| Chờ Redis sẵn sàng trước khi chạy công cụ | **Healthcheck + depends_on** | `condition: service_healthy`. |
-| Truyền mật khẩu runtime | **Secret manager/Compose secrets phù hợp** | Không dùng profile hoặc tên project để bảo vệ secret. |
-| Phân quyền truy cập giữa các service | **Network + auth + least privilege** | Redis chỉ ở backend network, không publish host port. |
+| Dev needs to expose HTTP on localhost while CI should not publish a port | **Override** | `overlays/dev.yaml` has `ports`; `overlays/ci.yaml` does not. |
+| Two developers use different host ports | **Interpolation variable** | `WEB_PORT=8094` or `WEB_PORT=8104`. |
+| A Redis client is needed only during diagnostics | **Profile** | `profiles: ["debug"]` on `inspector`. |
+| CI runs smoke tests only when requested | **Profile + run** | `--profile test run --rm smoke`. |
+| Dev and staging must not share Redis data | **Project name** | `-p demo-dev` is distinct from `-p demo-stage`. |
+| Wait for Redis to be ready before running a tool | **Healthcheck + depends_on** | `condition: service_healthy`. |
+| Pass runtime passwords | **Proper secret manager / Compose secrets** | Do not use profiles or project names to protect secrets. |
+| Control access between services | **Network + auth + least privilege** | Redis is only on the backend network and publishes no host port. |
 
 ```mermaid
 flowchart TD
-    BASE["compose.yaml: topology chung"] --> MERGE["Merge mô hình"]
+    BASE["compose.yaml: shared topology"] --> MERGE["Merge model"]
     OV["overlays/dev.yaml / ci.yaml / stage.yaml"] --> MERGE
-    ENV["Shell hoặc --env-file: giá trị nội suy"] --> INTERP["Nội suy từng file trước merge"]
+    ENV["Shell or --env-file: interpolation values"] --> INTERP["Interpolate each file before merge"]
     INTERP --> MERGE
-    MERGE --> SELECT["Lọc service theo profile"]
+    MERGE --> SELECT["Filter services by profile"]
     PROF["--profile debug / test"] --> SELECT
-    SELECT --> SCOPE["-p: project cụ thể"]
-    SCOPE --> RUN["Docker Engine: container, network, volume"]
+    SELECT --> SCOPE["-p: specific project"]
+    SCOPE --> RUN["Docker Engine: containers, networks, volumes"]
     RUN --> VERIFY["config, ps, port, exec, logs"]
 ```
 
-**Quy tắc nhớ nhanh:** override trả lời “cấu hình khác gì?”, biến đầu vào trả lời “giá trị nào?”, profile trả lời “cần chạy service nào?”, `-p` trả lời “tập tài nguyên này thuộc môi trường nào?”.
+**Quick rule of thumb:** overrides answer "what differs in configuration?", input variables answer "which values?", profiles answer "which services need to run?", and `-p` answers "which environment does this resource set belong to?".
 
-## 2. Ghép file -f: cấu hình không phải phép thay toàn bộ
+## 2. Merging `-f` Files: Configuration Is Not Full Replacement
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -f compose.yaml -f overlays/dev.yaml config
 ```
 
-Compose dùng `compose.yaml` làm cơ sở, sau đó áp dụng các phần bổ sung/ghi đè từ `overlays/dev.yaml` theo **quy tắc merge của Compose**.
+Compose uses `compose.yaml` as the base, then applies additions/overrides from `overlays/dev.yaml` according to **Compose merge rules**.
 
-- **Scalar** như một giá trị `image` hoặc `command` có thể được thay bằng giá trị tương ứng ở file sau.
-- **Mapping** như `environment` được merge theo key: key trùng được thay; key không trùng thường được giữ.
-- **Danh sách** như `ports`, `volumes` và một số trường đặc biệt có quy tắc merge/unique riêng. Không mặc định rằng file sau sẽ xóa sạch mọi phần tử từ file trước.
-- **Service** có cùng tên được ghép thành một định nghĩa hiệu lực. Nếu tên service khác, đó thường là service bổ sung.
+- **Scalars** such as an `image` or `command` value can be replaced by the corresponding value in a later file.
+- **Mappings** such as `environment` are merged by key: matching keys are replaced; non-matching keys are typically preserved.
+- **Lists** such as `ports`, `volumes`, and certain special fields have their own merge/uniqueness rules. Do not assume a later file wipes out every item from an earlier file.
+- **Services** with the same name are merged into one effective definition. A different service name generally adds an extra service.
 
-Một sai lầm dễ gặp:
+A common mistake:
 
 ```yaml
 # compose.yaml
@@ -75,23 +75,23 @@ services:
       APP_ENV: ci
 ```
 
-File CI **không xóa mapping 8080:80** của base chỉ bằng cách không nhắc tới `ports`. CI có thể vẫn publish cổng host, gây va chạm giữa các job và mở bề mặt truy cập không cần thiết.
+The CI file **does not remove the `8080:80` mapping** from the base simply by omitting `ports`. CI may still publish the host port, causing collisions between jobs and exposing an unnecessary access surface.
 
-**Mẫu giảm rủi ro:** đặt network, volume, healthcheck và các thành phần core trong base; **không publish port ở base nếu một số môi trường không cần**. Chỉ thêm mapping host trong override dev/stage có chủ đích.
+**Risk-reduction pattern:** put networks, volumes, healthchecks, and core components in the base; **do not publish ports in the base if some environments do not need them**. Add host mappings intentionally only in dev/stage overrides.
 
-### 2.1. Thứ tự -f có ảnh hưởng
+### 2.1. The `-f` order matters
 
-Đảo lệnh thành:
+Reversing the command to:
 
 ```bash
 docker compose -f overlays/dev.yaml -f compose.yaml config
 ```
 
-không tương đương với lệnh ban đầu: file sau có thể ghi đè nhiều giá trị khác, và **cơ sở giải quyết đường dẫn tương đối** có thể thay đổi. Quy trình phát triển/CI nên chuẩn hóa một thứ tự **base trước, override sau** trong mọi lệnh `config`, `up`, `exec`, `logs` và `down`.
+is not equivalent to the original command: the later file can override many other values, and **the base for resolving relative paths** can change. Development/CI workflows should standardize on a **base-first, override-second** order across all `config`, `up`, `exec`, `logs`, and `down` commands.
 
-### 2.2. Cơ sở của đường dẫn tương đối
+### 2.2. Base for relative paths
 
-Với **nhiều file -f**, đường dẫn nguồn như `./site`, `./config/app.env` hoặc `./secrets/file` trong mô hình ghép thường được tính từ **thư mục của Compose file đầu tiên** (trừ khi có cách đặt project directory khác). Một file `overlays/dev.yaml` chứa:
+With **multiple `-f` files**, source paths such as `./site`, `./config/app.env`, or `./secrets/file` in the merged model are typically resolved relative to **the directory of the first Compose file** (unless the project directory is set otherwise). A file `overlays/dev.yaml` containing:
 
 ```yaml
 services:
@@ -100,18 +100,18 @@ services:
       - "./site:/usr/share/nginx/html:ro"
 ```
 
-không có nghĩa source là `multi-env-lab/overlays/site`. Nếu file đầu là `multi-env-lab/compose.yaml`, source tương đối là `multi-env-lab/site`. Không tự thêm `../site` chỉ vì override nằm trong thư mục con.
+does not mean the source is `multi-env-lab/overlays/site`. If the first file is `multi-env-lab/compose.yaml`, the relative source is `multi-env-lab/site`. Do not manually prepend `../site` just because the override lives in a subdirectory.
 
-**Ngoại lệ phải phân biệt:** `build.dockerfile` tương đối với `build.context`; đường dẫn đối số CLI `--env-file` tương đối với **working directory** khi gọi lệnh; `include` có quy tắc project directory riêng, không đơn giản là một `-f` bổ sung.
+**Exceptions to distinguish:** `build.dockerfile` is relative to `build.context`; the `--env-file` CLI argument path is relative to the **working directory** when invoking the command; `include` has its own project directory rules and is not simply an extra `-f`.
 
-## 3. Nội suy biến xảy ra trước merge, không đọc ngược container environment
+## 3. Variable Interpolation Happens Before Merge, Not From Container Environment
 
-Trong Compose, biến trong từng file được nội suy **trước khi các file được merge**. Vì thế `${WEB_PORT}` trong override cần nguồn biến của **Compose CLI**, không thể chờ service được tạo rồi đọc environment từ container.
+In Compose, variables inside each file are interpolated **before the files are merged**. Therefore `${WEB_PORT}` in an override requires a variable source from the **Compose CLI**; it cannot wait for a service to be created and then read the environment from the container.
 
-Đây là ý tưởng **sai** nếu muốn cấu hình port host:
+This is a **wrong** approach if you want to configure a host port:
 
 ```yaml
-# Trong compose.yaml — minh họa lỗi suy luận
+# In compose.yaml — illustrates flawed reasoning
 services:
   web:
     image: nginx:stable-alpine
@@ -120,28 +120,28 @@ services:
 ```
 
 ```yaml
-# Trong overlays/dev.yaml
+# In overlays/dev.yaml
 services:
   web:
     ports:
       - "127.0.0.1:${WEB_PORT}:80"
 ```
 
-`environment.WEB_PORT` ở đây là biến **sẽ được cấp cho tiến trình bên trong container**, không phải nguồn nội suy giá trị `${WEB_PORT}` của Compose YAML. Giá trị host port phải được truyền qua shell, `.env` hoặc `--env-file` của CLI.
+`environment.WEB_PORT` here is a variable **passed to the process inside the container**, not an interpolation source for `${WEB_PORT}` in Compose YAML. The host port value must be passed via shell, `.env`, or the CLI `--env-file`.
 
-### 3.1. Ba nguồn môi trường thường bị trộn
+### 3.1. Three environment sources that are often confused
 
-| Nguồn | Mục đích | Điều cần nhớ |
+| Source | Purpose | What to remember |
 |---|---|---|
-| **Shell** chứa `export WEB_PORT=...` | Compose CLI dùng để nội suy khi nó chạy. | Có thể ưu tiên hơn giá trị cùng tên trong file CLI. |
-| **`.env` hoặc `docker compose --env-file ./env/dev.interp.env`** | Nguồn biến đầu vào cho Compose CLI. | Không tự cấp mọi biến cho container nếu service không tham chiếu. |
-| **`env_file: ./env/toolbox.container.env` dưới service** | Nạp environment **vào container của service đó**. | Không phải nguồn nội suy toàn cục và không tự bật profile. |
-| **`environment:` dưới service** | Đặt/ghi đè biến runtime của container. | Key trùng có thể ghi đè giá trị từ `env_file` của service. |
-| **`secrets:`** | Cấp dữ liệu nhạy cảm qua cơ chế runtime phù hợp. | Không coi file nội suy thường là secret store. |
+| **Shell** containing `export WEB_PORT=...` | Used by Compose CLI for interpolation at runtime. | Can take precedence over a same-named value in the CLI file. |
+| **`.env` or `docker compose --env-file ./env/dev.interp.env`** | Input variable source for Compose CLI. | Does not automatically pass every variable into containers unless a service references it. |
+| **`env_file: ./env/toolbox.container.env` under a service** | Loads environment **into that service's container**. | Not a global interpolation source and does not enable profiles. |
+| **`environment:` under a service** | Sets/overrides container runtime variables. | Matching keys can override values from the service's `env_file`. |
+| **`secrets:`** | Supplies sensitive data via an appropriate runtime mechanism. | Do not treat a regular interpolation file as a secret store. |
 
-Trong bài, mọi lệnh dùng `--env-file` tường minh, tránh phụ thuộc vào cách Compose tự tìm `.env` trong những thư mục làm việc khác nhau.
+In this lesson, every command uses `--env-file` explicitly to avoid relying on how Compose automatically searches for `.env` across different working directories.
 
-### 3.2. Giá trị mặc định, giá trị bắt buộc và escape dấu $
+### 3.2. Default values, required values, and escaping `$`
 
 ```yaml
 services:
@@ -153,11 +153,11 @@ services:
       - "127.0.0.1:${WEB_PORT:?WEB_PORT_is_required}:80"
 ```
 
-- `${VAR:-default}` dùng mặc định nếu biến không được đặt hoặc rỗng.
-- `${VAR:?message}` yêu cầu giá trị không rỗng; nếu thiếu sẽ báo lỗi sớm.
-- `$$` trì hoãn dấu `$` cho tiến trình **bên trong container**.
+- `${VAR:-default}` uses the default if the variable is unset or empty.
+- `${VAR:?message}` requires a non-empty value; if missing, it fails early with an error.
+- `$$` defers the `$` sign to the process **inside the container**.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -168,29 +168,29 @@ services:
     command: ["sh", "-c", "wget -q -O /dev/null $${WEB_URL}"]
 ```
 
-Khi Compose xử lý `$${WEB_URL}`, shell trong container mới nhận `${WEB_URL}` để nội suy biến runtime. Nếu viết một dấu `$` trong YAML, Compose có thể cố nội suy `WEB_URL` bằng môi trường **host** và tạo lệnh sai.
+When Compose processes `$${WEB_URL}`, the shell inside the container receives `${WEB_URL}` to interpolate the runtime variable. Writing a single `$` in YAML causes Compose to try interpolating `WEB_URL` from the **host** environment and produce an incorrect command.
 
-### 3.3. Ưu tiên shell so với file đầu vào
+### 3.3. Shell precedence over input files
 
-Nếu shell đang có:
+If the shell has:
 
 ```bash
 export WEB_PORT=9000
 ```
 
-nhưng `env/dev.interp.env` ghi `WEB_PORT=8094`, biểu thức `${WEB_PORT}` khi chạy Compose có thể dùng **9000** theo quy tắc ưu tiên nguồn nội suy. Chỉ định `--env-file` **không bảo đảm ghi đè một biến shell ưu tiên cao hơn**.
+while `env/dev.interp.env` specifies `WEB_PORT=8094`, the `${WEB_PORT}` expression when running Compose can resolve to **9000** under interpolation source precedence rules. Specifying `--env-file` **does not guarantee overriding a higher-precedence shell variable**.
 
-Để tìm nguyên nhân, xem cấu hình hiệu lực bằng `docker compose config`; trên bản CLI hỗ trợ, `config --environment` có thể hiển thị nguồn biến được dùng để nội suy. **Không in output đó vào log công khai** khi chứa password, token hoặc thông tin nhạy cảm.
+To diagnose the cause, inspect the effective configuration with `docker compose config`; on CLI versions that support it, `config --environment` can show the variable sources used for interpolation. **Do not print that output to public logs** if it contains passwords, tokens, or sensitive information.
 
-### 3.4. COMPOSE_PROFILES là biến của CLI
+### 3.4. `COMPOSE_PROFILES` is a CLI variable
 
-`COMPOSE_PROFILES=debug,test` đặt trong môi trường shell hoặc file đầu vào CLI có thể bật hai profile. Đặt cùng key đó ở **`environment` của một container** không bật profile; lúc container nhận biến, Compose đã chọn xong service.
+Setting `COMPOSE_PROFILES=debug,test` in the shell environment or CLI input file can enable both profiles. Putting that same key under **`environment` of a container** does not enable profiles; by the time the container receives its environment, Compose has already selected the services.
 
-Đừng dùng `APP_ENV=production` như một phép thay thế cho `--profile`. Một nhãn môi trường chỉ là một biến string; nó không tự cô lập data, secrets hoặc network.
+Do not use `APP_ENV=production` as a substitute for `--profile`. An environment label is just a string variable; it does not isolate data, secrets, or networks on its own.
 
-## 4. Profiles chọn service, project name chọn phạm vi
+## 4. Profiles Select Services, Project Name Selects Scope
 
-Một project có service mặc định và service tùy chọn:
+A project has default services and optional services:
 
 ```yaml
 services:
@@ -208,20 +208,20 @@ services:
     command: ["sh", "-c", "echo SMOKE"]
 ```
 
-| Tình huống | Service mặc định `web` | `inspector` | `smoke` |
+| Scenario | Default service `web` | `inspector` | `smoke` |
 |---|---|---|---|
-| Không bật profile | Được chọn | Không chọn | Không chọn |
-| `--profile debug` | Được chọn | Được chọn | Không chọn |
-| `--profile test` | Được chọn | Không chọn | Được chọn |
-| Bật cả `debug` và `test` | Được chọn | Được chọn | Được chọn |
+| No profile enabled | Selected | Not selected | Not selected |
+| `--profile debug` | Selected | Selected | Not selected |
+| `--profile test` | Selected | Not selected | Selected |
+| Both `debug` and `test` enabled | Selected | Selected | Selected |
 
-Có thể bật nhiều profile:
+Multiple profiles can be enabled:
 
 ```bash
 docker compose --profile debug --profile test up -d
 ```
 
-Hoặc trên Bash:
+Or in Bash:
 
 ```bash
 export COMPOSE_PROFILES=debug,test
@@ -229,33 +229,33 @@ docker compose up -d
 unset COMPOSE_PROFILES
 ```
 
-Nếu một service gắn `profiles: ["debug","test"]`, chỉ cần **một trong hai** profile active để được chọn. Điều đó là quan hệ **OR**, không phải yêu cầu đồng thời cả hai.
+If a service specifies `profiles: ["debug","test"]`, only **one of the two** profiles needs to be active for it to be selected. That is an **OR** relationship, not a requirement for both simultaneously.
 
-**Gọi đích danh một service thuộc profile** bằng `docker compose run --rm inspector ...` có thể khiến Compose chạy service đó dù chưa bật toàn nhóm debug. Gọi riêng một service **không tự bật mọi service khác cùng profile**.
+**Targeting a profiled service directly** with `docker compose run --rm inspector ...` can cause Compose to run that service even when the entire debug group is not enabled. Targeting a single service **does not automatically enable all other services in the same profile**.
 
-### 4.1. Profile không phải cơ chế bảo mật
+### 4.1. Profiles are not a security mechanism
 
-- Service debug đã start và mở host port sẽ vẫn có thể lộ port dù chỉ được bật trong 10 phút.
-- Bỏ `COMPOSE_PROFILES` hoặc cờ `--profile` ở lần gọi tiếp theo **không đảm bảo xóa container đang chạy từ lần trước**.
-- Nếu container debug được nối vào network có database, nó có thể kết nối database theo quyền network, bất kể profile.
-- Không mount Docker socket, secrets hoặc bật `privileged` cho debug tool nếu không có nhu cầu và kiểm soát nghiêm ngặt.
+- A debug service that has started and exposed a host port can still leak that port even if enabled for only 10 minutes.
+- Omitting `COMPOSE_PROFILES` or the `--profile` flag in the next command **does not guarantee removing containers still running from the previous run**.
+- If a debug container is attached to a network with a database, it can connect to the database according to network access, regardless of profile.
+- Do not mount the Docker socket, secrets, or enable `privileged` for a debug tool unless strictly needed and tightly controlled.
 
-### 4.2. Project name mới tách tài nguyên
+### 4.2. Project name separates resources
 
-Hai lệnh:
+Two commands:
 
 ```bash
 docker compose -p demo-dev up -d
 docker compose -p demo-stage up -d
 ```
 
-tạo hai Compose project khác nhau trên cùng Docker Engine. Với network/volume được quản lý theo project và không có `name:` cố định ở tài nguyên, tên container, network và named volume thường được namespace theo project.
+create two distinct Compose projects on the same Docker Engine. For project-managed networks/volumes without a fixed `name:` on the resource, container, network, and named volume names are typically namespaced by project.
 
-Nhưng `-p` **không cô lập host ports hoặc CPU/RAM/disk**; hai project cùng publish `127.0.0.1:8094` vẫn xung đột. Cũng cần kiểm tra `container_name`, `external: true` và `name:` do người viết cấu hình đặt cố định, vì chúng có thể tạo tài nguyên dùng chung ngoài ý muốn.
+However, `-p` **does not isolate host ports or CPU/RAM/disk**; two projects both publishing `127.0.0.1:8094` will still collide. Also check `container_name`, `external: true`, and fixed `name:` set by the author, as they can unintentionally create shared resources.
 
-## 5. Thiết kế lab: dev, CI và staging giả lập từ một base
+## 5. Lab Design: Dev, CI, and Simulated Staging From One Base
 
-Cấu trúc đầy đủ:
+Full structure:
 
 ```text
 multi-env-lab/
@@ -273,17 +273,17 @@ multi-env-lab/
     └── index.html
 ```
 
-Ba chế độ:
+Three modes:
 
-1. **Dev:** Nginx publish HTTP trên loopback host, có thể gọi inspector debug một lần.
-2. **CI:** không publish HTTP port; smoke test chạy **trong Docker network**, trả exit code cho pipeline.
-3. **Staging giả lập:** dùng port loopback khác và project khác để quan sát độc lập dữ liệu Redis.
+1. **Dev:** Nginx publishes HTTP on host loopback, with an optional one-off debug inspector.
+2. **CI:** does not publish HTTP ports; smoke test runs **inside the Docker network**, returning an exit code to the pipeline.
+3. **Simulated staging:** uses a different loopback port and a different project to observe independent Redis data.
 
-`compose.yaml` giữ service/network/volume/healthcheck dùng chung. Override chỉ chứa khác biệt cần thiết. File `*.interp.env` chỉ có thông số **không nhạy cảm** cho Compose CLI; file `toolbox.container.env` dành riêng cho environment của inspector.
+`compose.yaml` keeps shared services/networks/volumes/healthchecks. Overrides contain only the required differences. The `*.interp.env` files hold only **non-sensitive** parameters for Compose CLI; `toolbox.container.env` is dedicated to inspector's container environment.
 
-### 5.1. Trang HTML
+### 5.1. HTML page
 
-Nội dung `site/index.html`:
+Contents of `site/index.html`:
 
 ```html
 <!doctype html>
@@ -299,9 +299,9 @@ Nội dung `site/index.html`:
 </html>
 ```
 
-Trang HTML dùng bind mount read-only trong lab để đơn giản. Ở production, nên đóng gói static asset vào image có version thay vì phụ thuộc một thư mục source trên Docker host.
+The HTML page uses a read-only bind mount in the lab for simplicity. In production, static assets should be packaged into a versioned image rather than relying on a source directory on the Docker host.
 
-### 5.2. Các file đầu vào nội suy
+### 5.2. Interpolation input files
 
 `env/dev.interp.env`:
 
@@ -326,7 +326,7 @@ WEB_PORT=8095
 WEB_IMAGE=nginx:stable-alpine
 ```
 
-File CI không khai báo `WEB_PORT` vì override CI không yêu cầu host port. Các file này chỉ chứa nhãn môi trường, image và port cho lab; không đặt database password, SSH private key, API token hoặc credential registry vào đây.
+The CI file omits `WEB_PORT` because the CI override does not require a host port. These files contain only environment labels, image, and port for the lab; do not put database passwords, SSH private keys, API tokens, or registry credentials here.
 
 `env/toolbox.container.env`:
 
@@ -335,11 +335,11 @@ TOOLBOX_LABEL=from-service-env-file
 APP_ENV=from-service-env-file
 ```
 
-Ta cố ý có hai nguồn `APP_ENV` cho inspector để nhìn thấy **`environment` của service ghi đè `env_file` khi trùng key**, chứ không phải do Compose tùy ý chọn một file.
+We intentionally have two `APP_ENV` sources for `inspector` to observe that **service `environment` overrides `env_file` on duplicate keys**, rather than Compose picking a file arbitrarily.
 
-## 6. compose.yaml — topology chung
+## 6. `compose.yaml` — Shared Topology
 
-Đặt file sau **ngay thư mục gốc `multi-env-lab`**:
+Place the following file **directly at the `multi-env-lab` root directory**:
 
 ```yaml
 name: multi-env-lab
@@ -418,27 +418,27 @@ networks:
     internal: true
 ```
 
-Giải thích:
+Explanation:
 
-| Thành phần | Vai trò trong bài |
+| Component | Role in the lesson |
 |---|---|
-| `web` | Service mặc định, Nginx đọc HTML từ bind mount; **không có `ports` ở base**. |
-| `cache` | Redis dùng AOF và named volume; có healthcheck, không publish port 6379. |
-| `inspector` | Client `redis-cli` tùy chọn qua profile `debug`, chỉ nối backend network. |
-| `smoke` | One-shot test Alpine tùy chọn qua profile `test`, gọi `web:80`. |
-| `APP_ENV: ${APP_ENV:-local}` | Giá trị được Compose CLI nội suy và cấp cho web/inspector. |
-| `env_file: ./env/toolbox.container.env` | Chỉ cấp biến runtime của inspector; không điều khiển host port hoặc profile. |
-| `frontend_net` | Cho web và smoke giao tiếp theo tên service. |
-| `backend_net.internal: true` | Hạn chế khả năng đi ra mạng ngoài của nhóm backend theo backend Docker; **không thay auth**. |
-| `redis_data:/data` | Dữ liệu Redis bền vững qua recreate/down thông thường, được scope theo project. |
+| `web` | Default service, Nginx serving HTML from bind mount; **no `ports` in base**. |
+| `cache` | Redis using AOF and a named volume; has a healthcheck, does not publish port 6379. |
+| `inspector` | Optional `redis-cli` client via profile `debug`, attached only to the backend network. |
+| `smoke` | Optional one-off Alpine test via profile `test`, calling `web:80`. |
+| `APP_ENV: ${APP_ENV:-local}` | Value interpolated by Compose CLI and passed to web/inspector. |
+| `env_file: ./env/toolbox.container.env` | Only provides runtime variables to inspector; does not control host ports or profiles. |
+| `frontend_net` | Allows web and smoke to communicate by service name. |
+| `backend_net.internal: true` | Restricts outbound external network access for the backend group per the Docker network driver; **does not replace authentication**. |
+| `redis_data:/data` | Redis data persisted across normal recreate/down, scoped by project. |
 
-**Không có database password trong lab:** Redis không publish port và được dùng trong một môi trường thực hành cô lập. Trong hệ thống thật, cần cơ chế xác thực, phân quyền, TLS/network phù hợp, secrets và backup. Không xem `internal: true` là bảo vệ tuyệt đối.
+**No database password in the lab:** Redis does not publish a port and is used in an isolated practice environment. In a real system, authentication, authorization, appropriate TLS/networking, secrets, and backups are required. Do not treat `internal: true` as absolute protection.
 
-**Lưu ý về Nginx:** Nó không tự đọc `APP_ENV` để đổi HTML. Việc xem `printenv APP_ENV` chứng minh Compose cấp biến đúng, không chứng minh một ứng dụng sẽ tự hiểu hoặc vận hành theo tên môi trường.
+**Note about Nginx:** It does not automatically read `APP_ENV` to alter HTML. Checking `printenv APP_ENV` proves Compose passes variables properly; it does not prove an application automatically understands or acts on the environment name.
 
-## 7. Các override nhỏ, có một nhiệm vụ rõ ràng
+## 7. Small Overrides, Each With a Clear Responsibility
 
-### 7.1. overlays/dev.yaml
+### 7.1. `overlays/dev.yaml`
 
 ```yaml
 services:
@@ -453,15 +453,15 @@ services:
       TOOLBOX_MODE: interactive
 ```
 
-Override dev chỉ thêm:
+The dev override only adds:
 
-- Host port trên **loopback** của Docker host.
-- Biến `RELEASE_CHANNEL=dev` cho web.
-- Biến `TOOLBOX_MODE=interactive` cho inspector (chỉ có tác dụng khi inspector được chạy).
+- Host port on the Docker host's **loopback**.
+- `RELEASE_CHANNEL=dev` variable for web.
+- `TOOLBOX_MODE=interactive` variable for inspector (takes effect only when inspector is run).
 
-Nó **không** tự bật profile debug. `inspector` vẫn nằm sau `profiles: ["debug"]` từ base.
+It **does not** automatically enable the debug profile. `inspector` remains behind `profiles: ["debug"]` from the base.
 
-### 7.2. overlays/ci.yaml
+### 7.2. `overlays/ci.yaml`
 
 ```yaml
 services:
@@ -474,9 +474,9 @@ services:
       SMOKE_KIND: integration
 ```
 
-Không có `ports` ở đây, nên web không publish cổng host. Smoke gọi HTTP bằng `http://web:80` trong `frontend_net`; CI không cần truy cập web từ bên ngoài Docker host chỉ để chạy test.
+There is no `ports` here, so web does not publish a host port. Smoke makes HTTP calls to `http://web:80` on `frontend_net`; CI does not need to access web from outside the Docker host just to run tests.
 
-### 7.3. overlays/stage.yaml
+### 7.3. `overlays/stage.yaml`
 
 ```yaml
 services:
@@ -487,29 +487,29 @@ services:
       RELEASE_CHANNEL: stage
 ```
 
-File này phục vụ staging **giả lập** trên cùng Engine, cổng host `8095` và project khác. Nó **không phải** cấu hình production hoàn chỉnh: vẫn dùng bind source host và Nginx tag có thể thay đổi.
+This file serves **simulated** staging on the same Engine, host port `8095`, and a separate project. It is **not** a complete production configuration: it still uses a host source bind mount and a mutable Nginx tag.
 
-### 7.4. Bảng dự đoán đầu ra
+### 7.4. Expected output table
 
-| Yếu tố | Dev | CI | Stage giả lập |
+| Factor | Dev | CI | Simulated stage |
 |---|---|---|---|
-| File override | `overlays/dev.yaml` | `overlays/ci.yaml` | `overlays/stage.yaml` |
-| File input CLI | `env/dev.interp.env` | `env/ci.interp.env` | `env/stage.interp.env` |
-| Project name | `demo-dev` | `demo-ci` hoặc ID job duy nhất | `demo-stage` |
-| `APP_ENV` trong web | `development` | `ci` | `staging` |
+| Override file | `overlays/dev.yaml` | `overlays/ci.yaml` | `overlays/stage.yaml` |
+| CLI input file | `env/dev.interp.env` | `env/ci.interp.env` | `env/stage.interp.env` |
+| Project name | `demo-dev` | `demo-ci` or unique job ID | `demo-stage` |
+| `APP_ENV` in web | `development` | `ci` | `staging` |
 | `RELEASE_CHANNEL` | `dev` | `ci` | `stage` |
-| Web host port | `127.0.0.1:8094` | **Không publish** | `127.0.0.1:8095` |
-| Service core | `web`, `cache` | `web`, `cache` | `web`, `cache` |
-| Tool tùy chọn | `debug` khi cần | `test` cho smoke one-shot | Theo nhu cầu, không bật mặc định |
-| Named volume Redis | Của project `demo-dev` | Của project CI | Của project `demo-stage` |
+| Web host port | `127.0.0.1:8094` | **Not published** | `127.0.0.1:8095` |
+| Core services | `web`, `cache` | `web`, `cache` | `web`, `cache` |
+| Optional tools | `debug` when needed | `test` for one-off smoke | As needed, not enabled by default |
+| Redis named volume | Belongs to `demo-dev` project | Belongs to CI project | Belongs to `demo-stage` project |
 
-Cột môi trường chỉ là kết quả kỳ vọng **khi shell không có biến cùng tên ưu tiên cao hơn**. Chứng cứ cuối cùng là `docker compose config` và runtime container.
+The environment columns represent expected results only **when the shell has no higher-precedence variables of the same name**. Final proof comes from `docker compose config` and the runtime containers.
 
-## 8. Dev workflow: ghép file, nội suy, chạy và kiểm tra
+## 8. Dev Workflow: Merging Files, Interpolating, Running, and Verifying
 
-Các lệnh từ đây giả định terminal ở **`multi-env-lab`**. Nếu shell còn `APP_ENV`, `WEB_PORT`, `WEB_IMAGE` hoặc `COMPOSE_PROFILES` từ bài khác, cần xóa/điều chỉnh chủ đích; một biến shell có thể làm kết quả khác file `--env-file`.
+Commands from here assume the terminal is in **`multi-env-lab`**. If the shell still has `APP_ENV`, `WEB_PORT`, `WEB_IMAGE`, or `COMPOSE_PROFILES` from another lesson, clear or adjust them intentionally; a shell variable can make results differ from the `--env-file`.
 
-### 8.1. Xem cấu hình hiệu lực trước khi start
+### 8.1. Inspect effective configuration before starting
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -521,18 +521,18 @@ docker compose --env-file ./env/dev.interp.env \
   config
 ```
 
-Những điểm cần nhìn:
+Points to check:
 
-1. `web.ports` có mapping host IP `127.0.0.1` và port 8094.
-2. `web.environment.APP_ENV` là `development`, `RELEASE_CHANNEL` là `dev`.
-3. `web.volumes` có source tương ứng `multi-env-lab/site`, **không** phải `overlays/site`.
-4. `cache` không có `ports` và có healthcheck/volume.
-5. `inspector` có profile debug, `smoke` có profile test.
-6. `inspector.env_file` được giải quyết theo base Compose root.
+1. `web.ports` has host IP `127.0.0.1` and port 8094 mapping.
+2. `web.environment.APP_ENV` is `development`, `RELEASE_CHANNEL` is `dev`.
+3. `web.volumes` has source corresponding to `multi-env-lab/site`, **not** `overlays/site`.
+4. `cache` has no `ports` and has healthcheck/volume.
+5. `inspector` has profile `debug`, `smoke` has profile `test`.
+6. `inspector.env_file` is resolved relative to the base Compose root.
 
-`config --quiet` chỉ kiểm tra cấu hình có thể phân tích/nội suy; nó **không** chứng minh image đã pull, source mount có quyền, container đã healthy hoặc browser đã truy cập được. Trong dự án thật, `config` có thể làm lộ biến môi trường đã nội suy nên không tùy tiện đăng output lên CI logs.
+`config --quiet` only checks that the configuration can be parsed/interpolated; it **does not** prove the image is pulled, the source mount has permissions, the container is healthy, or a browser can reach it. In real projects, `config` can expose interpolated environment variables, so do not casually post its output to CI logs.
 
-### 8.2. Start dev và xem cổng
+### 8.2. Start dev and check ports
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -548,21 +548,21 @@ docker compose --env-file ./env/dev.interp.env \
   port web 80
 ```
 
-Trên project mới, chỉ `web` và `cache` được start. `docker compose port web 80` cần cho thấy mapping trên loopback host. Nếu Engine ở xa qua Docker context, `127.0.0.1` trong mapping là **Docker host**, không mặc định laptop của người gọi CLI.
+On a fresh project, only `web` and `cache` are started. `docker compose port web 80` should show the mapping on the host loopback. If the Engine is remote via a Docker context, `127.0.0.1` in the mapping is the **Docker host**, not necessarily the laptop running the CLI.
 
-Kiểm tra web từ Docker host:
+Verify web from the Docker host:
 
 ```bash
 curl http://127.0.0.1:8094/
 ```
 
-Response chứa:
+Response contains:
 
 ```text
 MULTI_ENV_OK
 ```
 
-Xác nhận environment đã cấp cho container:
+Confirm the environment passed to the container:
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -574,11 +574,11 @@ docker compose --env-file ./env/dev.interp.env \
   exec web printenv RELEASE_CHANNEL
 ```
 
-Kết quả kỳ vọng lần lượt: `development` và `dev`. Chúng là biến không nhạy cảm; **không dùng `printenv` để in mọi secrets của container**.
+Expected results respectively: `development` and `dev`. These are non-sensitive variables; **do not use `printenv` to dump all container secrets**.
 
-### 8.3. Debug tool chỉ cần chạy một lần
+### 8.3. Debug tool needed only for a one-off run
 
-Chạy lệnh từ một container inspector tạm:
+Run a command from a temporary inspector container:
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -586,9 +586,9 @@ docker compose --env-file ./env/dev.interp.env \
   --profile debug run --rm inspector redis-cli -h cache PING
 ```
 
-Kết quả kỳ vọng: `PONG`. Redis không cần publish cổng 6379 trên host vì inspector cùng `backend_net`.
+Expected result: `PONG`. Redis does not need to publish port 6379 on the host because `inspector` is on the same `backend_net`.
 
-Kiểm tra sự khác nhau giữa `env_file` và `environment`:
+Check the difference between `env_file` and `environment`:
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -600,16 +600,16 @@ docker compose --env-file ./env/dev.interp.env \
   --profile debug run --rm inspector printenv APP_ENV
 ```
 
-Kết quả mong đợi:
+Expected output:
 
-- `TOOLBOX_LABEL` là `from-service-env-file`: lấy từ file `env/toolbox.container.env` của inspector.
-- `APP_ENV` là `development`: `environment` trong base dùng giá trị nội suy CLI và ghi đè key trùng từ service `env_file`.
+- `TOOLBOX_LABEL` is `from-service-env-file`: loaded from inspector's `env/toolbox.container.env` file.
+- `APP_ENV` is `development`: `environment` in the base uses the CLI-interpolated value and overrides the duplicate key from the service `env_file`.
 
-`run --rm` không giữ container debug chạy sau khi command hoàn tất. Nếu bạn chọn `--profile debug up -d`, tool có thể tiếp tục chạy; **bỏ profile ở lệnh sau không tự kết thúc container đang tồn tại**.
+`run --rm` does not leave the debug container running after the command finishes. If you choose `--profile debug up -d`, the tool can keep running; **omitting the profile in a later command does not automatically stop existing containers**.
 
-## 9. CI workflow: test trong network, không mở host port
+## 9. CI Workflow: Test Inside the Network, Without Opening Host Ports
 
-Dùng override và file biến riêng:
+Use a separate override and variable file:
 
 ```bash
 docker compose --env-file ./env/ci.interp.env \
@@ -625,9 +625,9 @@ docker compose --env-file ./env/ci.interp.env \
   ps --all
 ```
 
-`demo-ci` có network/volume/container của riêng nó; không tự dùng Redis data của `demo-dev`. Không có host port của web được publish bởi mô hình CI này.
+`demo-ci` has its own network/volume/containers; it does not automatically share `demo-dev`'s Redis data. No web host port is published by this CI model.
 
-### 9.1. Chạy smoke test one-shot
+### 9.1. Run the one-shot smoke test
 
 ```bash
 docker compose --env-file ./env/ci.interp.env \
@@ -635,29 +635,29 @@ docker compose --env-file ./env/ci.interp.env \
   --profile test run --rm smoke
 ```
 
-Smoke chạy `wget` từ container trong `frontend_net` tới `web:80`. Nếu web sẵn sàng và trang HTTP trả thành công, command in:
+Smoke runs `wget` from a container on `frontend_net` to `web:80`. If web is ready and the HTTP page returns successfully, the command prints:
 
 ```text
 SMOKE_PASS target_env=ci
 ```
 
-và thoát mã 0. Nếu `wget` thất bại, shell `-e` làm test exit khác 0. **CI phải kiểm tra exit code**, không chỉ nhìn `up -d` chạy xong hay container đã ở trạng thái `running`.
+and exits with code 0. If `wget` fails, shell `-e` makes the test exit non-zero. **CI must check the exit code**, not just see that `up -d` finished or that the container is `running`.
 
-Container smoke dùng `--rm` sẽ được xóa sau một lần thực thi, trong khi `web` và `cache` vẫn chạy. Một hệ thống thật nên có integration tests sâu hơn về API, database, migration, authorization và timeout hữu hạn; kiểm tra trang Nginx chỉ là phép thử ngắn minh họa nguyên lý.
+The smoke container with `--rm` is removed after one execution, while `web` and `cache` stay running. A real system should have deeper integration tests covering APIs, databases, migrations, authorization, and bounded timeouts; checking an Nginx page is just a short test illustrating the principle.
 
-### 9.2. Vì sao không dùng localhost trong smoke?
+### 9.2. Why not use localhost inside smoke?
 
-`localhost` từ container smoke là **chính container smoke**. Nó không phải Nginx, không phải Docker host. Dùng `http://web:80` là đúng vì hai container cùng `frontend_net` và Docker DNS nhận diện service `web`. Host port 8094 chỉ dành cho truy cập từ Docker host ở chế độ dev, không phục vụ service-to-service.
+`localhost` inside the smoke container is **the smoke container itself**. It is not Nginx, and not the Docker host. Using `http://web:80` is right because both containers share `frontend_net` and Docker DNS resolves the `web` service. Host port 8094 is only for access from the Docker host in dev mode, not for service-to-service communication.
 
-### 9.3. Không đồng nhất target một service với bật cả profile
+### 9.3. Do not equate targeting one service with enabling the entire profile
 
-Lệnh `docker compose run --rm smoke` có thể chạy service thuộc profile test khi **service được nhắm trực tiếp**, dù chưa bật profile cho toàn project. Nhưng để pipeline dễ đọc và nhất quán, dùng `--profile test run --rm smoke`.
+`docker compose run --rm smoke` can run a service belonging to the `test` profile when **the service is targeted directly**, even without enabling the profile for the whole project. However, for readable and consistent pipelines, use `--profile test run --rm smoke`.
 
-Đừng dùng `--profile test up -d` làm phương pháp đánh giá pass/fail của một test job: service one-shot có thể kết thúc và exit 0, trong khi exit code của lệnh `up -d` không phải là assertion nghiệp vụ bạn muốn thu từ job.
+Do not use `--profile test up -d` as a way to judge pass/fail for a test job: a one-shot service might exit with 0, whereas the exit code of `up -d` is not the business assertion you want from the job.
 
-## 10. Staging giả lập: project khác, port khác, data khác
+## 10. Simulated Staging: Different Project, Different Port, Different Data
 
-Khởi chạy:
+Start up:
 
 ```bash
 docker compose --env-file ./env/stage.interp.env \
@@ -673,13 +673,13 @@ docker compose --env-file ./env/stage.interp.env \
   ps --all
 ```
 
-Kiểm tra trên Docker host:
+Check on the Docker host:
 
 ```bash
 curl http://127.0.0.1:8095/
 ```
 
-Xem environment của web stage:
+Inspect stage web's environment:
 
 ```bash
 docker compose --env-file ./env/stage.interp.env \
@@ -691,11 +691,11 @@ docker compose --env-file ./env/stage.interp.env \
   exec web printenv RELEASE_CHANNEL
 ```
 
-Giá trị mong đợi là `staging` và `stage` nếu không có biến shell ghi đè. Hai web có thể chạy song song ở `127.0.0.1:8094` và `127.0.0.1:8095` trên cùng Engine khi các cổng trống.
+Expected values are `staging` and `stage` if no shell variables override them. Both web instances can run in parallel on `127.0.0.1:8094` and `127.0.0.1:8095` on the same Engine when the ports are free.
 
-### 10.1. Kiểm chứng tách volume bằng dữ liệu vô hại
+### 10.1. Verify volume isolation with harmless data
 
-Ghi một key vào Redis dev:
+Write a key to dev Redis:
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -703,7 +703,7 @@ docker compose --env-file ./env/dev.interp.env \
   exec cache redis-cli SET lesson:env dev-only
 ```
 
-Đọc từ Redis stage:
+Read from stage Redis:
 
 ```bash
 docker compose --env-file ./env/stage.interp.env \
@@ -711,25 +711,25 @@ docker compose --env-file ./env/stage.interp.env \
   exec cache redis-cli GET lesson:env
 ```
 
-Trong hai project mới và độc lập, stage trả `(nil)` vì key chỉ tồn tại ở volume của dev. Nếu stage đã được sử dụng trước và chứa key cũ, hãy xem project và volume thực tế, không tự xóa dữ liệu để “ép” kết quả.
+In two fresh, independent projects, stage returns `(nil)` because the key exists only in dev's volume. If stage was used previously and already holds an old key, inspect the actual project and volume rather than deleting data to "force" a result.
 
-**Project name không thay đổi tên service trong giao tiếp nội bộ:** cả dev và stage vẫn có service DNS `cache` và `web` bên trong network của từng project, nhưng các network đó khác nhau.
+**Project name does not change service names in internal communication:** both dev and stage still use service DNS `cache` and `web` inside each project's network, but those networks are distinct.
 
-## 11. Kiểm chứng config và runtime theo cùng bộ tham số
+## 11. Verifying Config and Runtime With the Same Parameter Set
 
-Một nguyên nhân rất phổ biến của lỗi “dev chạy đúng, CI sai” là **xem cấu hình theo bộ cờ A nhưng chạy/up/down bằng bộ cờ B**.
+A very common cause of "works in dev, fails in CI" is **inspecting config with flag set A while running up/down with flag set B**.
 
-Tập tham số cần giữ nhất quán:
+Parameter set to keep consistent:
 
 ```text
---env-file <file biến nội suy>
+--env-file <interpolation env file>
 -p <project name>
--f <file base> -f <override đúng môi trường>
---profile <tên>  # chỉ khi cần service tùy chọn
+-f <base file> -f <environment-specific override>
+--profile <name>  # only when optional services are needed
 <operation>       # config, up, run, logs, ps, exec, down ...
 ```
 
-### 11.1. Audit cấu hình
+### 11.1. Config audit
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -745,11 +745,11 @@ docker compose --env-file ./env/dev.interp.env \
   config --profiles
 ```
 
-- `config --quiet` giúp kiểm tra YAML/merge/nội suy có hợp lệ.
-- `config` cho thấy image, host port, environment, volume source và service model sau merge. **Chỉ in đầy đủ nếu không có secret**.
-- `config --profiles` hiển thị **tên profile đã được định nghĩa**, không phải sự thật rằng các container profile đang chạy.
+- `config --quiet` checks whether YAML/merge/interpolation is valid.
+- `config` shows images, host ports, environments, volume sources, and the service model after merge. **Print in full only if there are no secrets.**
+- `config --profiles` displays **defined profile names**, not whether profiled containers are currently running.
 
-### 11.2. Audit container/cổng thật
+### 11.2. Audit actual containers/ports
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -761,17 +761,17 @@ docker compose --env-file ./env/dev.interp.env \
   port web 80
 ```
 
-`ps --all` phản ánh runtime state, giúp phát hiện inspector từ lần trước vẫn còn. `port web 80` phản ánh mapping host hiện hành. Nếu Docker Engine ở xa, cần biết `docker context show` và host đang publish cổng — kết nối tới laptop localhost không phải lúc nào cũng đúng.
+`ps --all` reflects runtime state, helping detect if `inspector` from a previous run is still present. `port web 80` reflects the current host mapping. If the Docker Engine is remote, check `docker context show` and which host is publishing the port — connecting to the laptop's localhost is not always right.
 
-### 11.3. Thay YAML/env phải recreate khi cần
+### 11.3. Changing YAML/env requires recreate when needed
 
-Nếu thay `WEB_PORT` từ 8094 sang 8104 hoặc sửa environment của service, `docker compose restart web` **không đảm bảo cập nhật port hoặc environment trong container đã tạo**. Dùng `docker compose up -d` với cùng file/biến/project để Compose áp thay đổi, recreate khi cần, rồi xác minh bằng `port`, `ps` và `exec printenv`.
+If you change `WEB_PORT` from 8094 to 8104 or edit a service's environment, `docker compose restart web` **does not guarantee updating ports or environment in an already-created container**. Run `docker compose up -d` with the same files/variables/project so Compose reconciles changes and recreates containers when needed, then verify with `port`, `ps`, and `exec printenv`.
 
-Nếu muốn xem sự khác nhau mà không tự thử trên hệ thống dữ liệu thật, dùng hai project lab riêng như `demo-dev` và `demo-stage`.
+If you want to observe differences without experimenting on a system with real data, use two separate lab projects such as `demo-dev` and `demo-stage`.
 
-## 12. Mẫu pipeline CI với project duy nhất và teardown
+## 12. CI Pipeline Pattern With Unique Project and Teardown
 
-Trong CI, cố gắng tạo một wrapper giữ nguyên bộ tham số. Ví dụ **Bash script minh họa** dưới đây giả định CI cung cấp `CI_JOB_ID` đã được chuẩn hóa thành chữ thường, số và dấu gạch ngang:
+In CI, try to create a wrapper that preserves the parameter set. The **illustrative Bash script** below assumes CI provides `CI_JOB_ID` already normalized to lowercase letters, digits, and hyphens:
 
 ```bash
 #!/usr/bin/env bash
@@ -804,150 +804,150 @@ compose --profile test run --rm smoke
 echo "Integration smoke passed for project: $PROJECT"
 ```
 
-Điểm quan trọng:
+Key points:
 
-1. `compose()` cố định file nội suy, file Compose và project, tránh việc `down` dọn một project khác với `up`.
-2. `PROJECT` riêng theo CI job giảm xung đột container/network/volume. Job ID phải được chuẩn hóa theo quy tắc Compose project name, không dùng dữ liệu tùy ý chưa kiểm tra.
-3. `smoke` chạy có exit code rõ ràng; khi test fail, `set -e` ngăn script tiếp tục như thể pass.
-4. `trap cleanup EXIT` giúp thu thập trạng thái/log và teardown ngay cả khi một bước thất bại; biến `result=$?` giữ kết quả job. Nếu runner bị kill cưỡng bức, trap có thể không chạy — cần cleanup vòng đời runner/hạ tầng bổ sung.
-5. `down` mặc định **giữ named volume Redis**. CI test thuần túy có thể chủ động xóa volume của **đúng job** sau khi chắc chắn không cần giữ dữ liệu, nhưng không dùng `down --volumes` bừa bãi trên môi trường chia sẻ.
+1. `compose()` pins the interpolation file, Compose files, and project, preventing `down` from cleaning up a different project than `up`.
+2. A per-CI-job `PROJECT` reduces container/network/volume collisions. The job ID must be normalized according to Compose project name rules, not arbitrary unchecked input.
+3. `smoke` runs with a clear exit code; when the test fails, `set -e` stops the script from continuing as if it passed.
+4. `trap cleanup EXIT` captures state/logs and performs teardown even when a step fails; `result=$?` preserves the job result. If the runner is forcibly killed, the trap may not execute — additional runner/infrastructure lifecycle cleanup is needed.
+5. `down` by default **keeps the Redis named volume**. Pure CI tests can intentionally delete volumes belonging to **that exact job** once sure no data needs to be kept, but do not use `down --volumes` indiscriminately in shared environments.
 
-Nếu nhiều CI jobs dùng chung Docker Engine, chúng vẫn có thể tranh CPU/RAM/disk và các tài nguyên external dù có project name riêng. CI override không publish cổng host web để giảm va chạm, nhưng đó không thay resource limits, isolation/security policy của runner.
+If multiple CI jobs share a Docker Engine, they can still compete for CPU/RAM/disk and external resources despite separate project names. The CI override avoids publishing the web host port to reduce collisions, but that does not replace runner resource limits or isolation/security policies.
 
-## 13. Secrets, image, network và storage: những khác biệt không chỉ là APP_ENV
+## 13. Secrets, Images, Networks, and Storage: Differences Beyond `APP_ENV`
 
-### 13.1. Secrets không phải file biến chung
+### 13.1. Secrets are not regular variable files
 
-`--env-file` dành cho nội suy Compose CLI và có thể hiện giá trị trong `docker compose config` hoặc metadata. `env_file` dưới service cấp environment cho container, nhưng **cũng không tự mã hóa mật khẩu** và có thể lộ trong introspection/log nếu không kiểm soát.
+`--env-file` is for Compose CLI interpolation and can show values in `docker compose config` or metadata. Service-level `env_file` supplies environment variables to the container, but **also does not encrypt passwords** and can leak via introspection/logs if uncontrolled.
 
-Đối với môi trường thật:
+For real environments:
 
-- Dùng CI secret store hoặc secret manager phù hợp, phân quyền môi trường.
-- Chỉ cấp secret cho service cần, không đưa password vào `Dockerfile`, image layer, Git hoặc output `config` công khai.
-- Không dùng password production trong dev/CI chỉ vì source Compose giống nhau.
-- Nếu dùng file-backed `secrets:`, bảo vệ file gốc trên host, đường dẫn và quyền đọc; Compose local không tự biến mọi file thành kho mã hóa.
-- Khi secret đã bị lộ trong Git/log, cần thu hồi/rotate và xử lý sự cố, không chỉ thêm `.gitignore`.
+- Use a CI secret store or appropriate secret manager with per-environment access control.
+- Grant secrets only to the services that need them; do not put passwords into `Dockerfile`, image layers, Git, or public `config` output.
+- Do not use production passwords in dev/CI just because the Compose source is the same.
+- When using file-backed `secrets:`, protect the host source file, path, and read permissions; local Compose does not turn arbitrary files into an encrypted vault.
+- Once a secret has been leaked into Git/logs, revoke/rotate it and run incident response, rather than merely adding `.gitignore`.
 
-### 13.2. Image và build chính xác theo môi trường
+### 13.2. Images and builds accurate per environment
 
-Lab dùng `nginx:stable-alpine` để dễ thực hành. Đối với staging/production thật:
+The lab uses `nginx:stable-alpine` for convenience. For real staging/production:
 
-- Build image ứng dụng trong pipeline tin cậy, chạy tests rồi publish theo commit/digest.
-- Chọn artifact đã kiểm thử để triển khai; tránh tag `latest` hoặc tag mutable như bảo đảm duy nhất.
-- Phân biệt `docker compose build`, `pull`, `up --no-build` và `push`. Nếu service có cả `build`/`image`, xác minh chính sách pull/build của phiên bản Compose CLI.
-- Khi rollout, giữ compatibility schema/job payload giữa version cũ/mới.
+- Build the application image in a trusted pipeline, run tests, then publish by commit/digest.
+- Choose the tested artifact to deploy; avoid `latest` or mutable tags as the sole guarantee.
+- Distinguish `docker compose build`, `pull`, `up --no-build`, and `push`. If a service defines both `build` and `image`, verify the pull/build policy of your Compose CLI version.
+- During rollout, maintain schema/job payload compatibility between old and new versions.
 
-**Một biến `WEB_IMAGE` khác nhau không tự chứng minh hai môi trường đang chạy đúng artifact**; cần đọc image ID/digest, config, log và kiểm thử đúng image.
+**Different `WEB_IMAGE` values alone do not prove two environments are running the right artifact**; inspect the image ID/digest, config, logs, and test the exact image.
 
-### 13.3. Network và publish ports
+### 13.3. Networks and publishing ports
 
-`cache` chỉ nằm trên `backend_net`, không publish host port 6379. Inspector cùng backend có thể gọi `cache:6379`. Web và smoke cùng `frontend_net` nên smoke gọi `web:80`.
+`cache` sits only on `backend_net` and does not publish host port 6379. `inspector` on the same backend can reach `cache:6379`. `web` and `smoke` share `frontend_net`, so `smoke` calls `web:80`.
 
-`backend_net.internal: true` là một lớp cách ly mạng, **không phải firewall thay thế xác thực** và không cấm các container cùng mạng gọi nhau. Debug/Admin UI nên không publish port mặc định, không mount Docker socket hoặc bật `privileged` chỉ để chẩn đoán dễ hơn.
+`backend_net.internal: true` is a network isolation layer, **not a firewall replacing authentication**, and does not prevent containers on the same network from calling one another. Debug/Admin UIs should not publish ports by default, mount the Docker socket, or enable `privileged` just to make diagnostics easier.
 
-Nếu staging thật có reverse proxy/TLS, thiết kế ingress rõ ràng, không mở trực tiếp công cụ debug hoặc database ra LAN/Internet vì file override vô tình thêm `ports`.
+If real staging uses a reverse proxy/TLS, design ingress explicitly instead of exposing debug tools or databases directly to the LAN/Internet because an override file accidentally added `ports`.
 
-### 13.4. Dữ liệu bền vững và dự đoán vòng đời
+### 13.4. Persistent data and lifecycle predictability
 
-`redis_data` của dev và stage là hai volume theo project mặc định. Thay file override hoặc biến môi trường **không tự chuyển dữ liệu** từ môi trường này sang môi trường kia.
+`redis_data` for dev and stage are two project-scoped volumes by default. Changing override files or environment variables **does not automatically migrate data** from one environment to another.
 
-`docker compose down` mặc định dừng/xóa container/network nhưng **không xóa named volumes**. `down --volumes` có thể xóa dữ liệu, nên không dùng để “reset env” khi source/config đang sai.
+`docker compose down` by default stops/removes containers/networks but **keeps named volumes**. `down --volumes` can delete data, so do not use it to "reset env" when source/config is wrong.
 
-Nếu một ứng dụng thật dùng database PostgreSQL, thay biến khởi tạo hoặc password file không mặc nhiên migrate cluster/schema đã tồn tại; cần migration và rotation riêng.
+If a real application uses a PostgreSQL database, changing initialization variables or password files does not automatically migrate an existing cluster/schema; separate migration and rotation procedures are needed.
 
-## 14. Khi override trở nên quá phức tạp
+## 14. When Overrides Become Too Complex
 
-Override hữu ích khi các môi trường chia sẻ một topology ổn định. Nhưng nếu file production phải xóa hàng loạt bind mount, host port hoặc tool debug đã được base thêm, có thể đã chọn sai điểm chung.
+Overrides work well when environments share a stable topology. But if the production file has to remove numerous bind mounts, host ports, or debug tools added by the base, the chosen common baseline may be wrong.
 
-Một số dấu hiệu:
+Warning signs:
 
-- Base mang nhiều cấu hình chỉ phù hợp dev, khiến production phải sửa/xóa phức tạp.
-- Nhiều file `-f` ghép theo thứ tự khó giải thích hoặc xung đột `ports`/`volumes`.
-- Core service phụ thuộc tool nằm sau profile tùy chọn; khi profile tắt mô hình không hợp lệ.
-- Biến nội suy làm thay đổi quá nhiều nhánh logic, khó kiểm tra trước khi khởi chạy.
-- CI cần build/test artifact, còn production cần rolling deployment/HA/multi-node mà Compose local không hỗ trợ như một orchestrator hoàn chỉnh.
+- The base carries many dev-only configurations, forcing production to make complex edits/removals.
+- Multiple `-f` files are layered in a hard-to-explain order or collide on `ports`/`volumes`.
+- Core services depend on tools placed behind an optional profile; disabling the profile makes the model invalid.
+- Interpolation variables switch too many logic branches, making pre-launch checks difficult.
+- CI needs to build/test artifacts while production needs rolling deployments/HA/multi-node capabilities that local Compose does not provide as a full orchestrator.
 
-Hướng xử lý:
+How to handle it:
 
-1. Đưa vào base **chỉ những trường thực sự chung** và an toàn khi chạy mặc định.
-2. Dùng override nhỏ, có tên theo mục tiêu (dev, CI, stage) và review kết quả `config`.
-3. Dùng profile cho **công cụ/job tùy chọn**, không biến toàn bộ dev/prod thành một mê cung profile.
-4. Nếu cần tái sử dụng mô hình con qua `include`/`extends`, kiểm tra quy tắc đường dẫn và hỗ trợ CLI; **`include` không đơn giản giống thêm một `-f`**.
-5. Nếu hai stack có lifecycle/scope dữ liệu khác hẳn, tách thành project hoặc pipeline triển khai phù hợp; không ép chung một file bằng mọi giá.
+1. Put **only truly shared** fields in the base that are safe to run by default.
+2. Use small, purpose-named overrides (dev, CI, stage) and review `config` output.
+3. Use profiles for **optional tools/jobs**, without turning the entire dev/prod setup into a profile maze.
+4. If sub-models need to be reused via `include`/`extends`, verify path rules and CLI support; **`include` is not simply equivalent to adding another `-f`**.
+5. If two stacks have completely different lifecycles/data scopes, split them into separate projects or deployment pipelines rather than forcing everything into one file at all costs.
 
-## 15. Bảng xử lý sự cố
+## 15. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible cause | How to verify/fix |
 |---|---|---|
-| Dev mở nhầm port 9000 thay vì 8094 | Biến shell `WEB_PORT` ghi đè env file. | Kiểm tra nguồn CLI và output `config`/`port`. |
-| CI báo thiếu `WEB_PORT` | Đã vô tình nạp `overlays/dev.yaml` hoặc `stage.yaml` thay `ci.yaml`. | Xem đủ thứ tự `-f`, lệnh đang chạy và `config`. |
-| CI bất ngờ publish HTTP | Base chứa `ports` hoặc override phụ thêm mapping. | Audit mô hình sau merge, không chỉ đọc file CI riêng. |
-| `./site` bị hiểu nhầm từ thư mục `overlays` | Sai cơ sở đường dẫn của nhiều `-f`. | Xem file đầu tiên và đường dẫn host trong `config`. |
-| `--env-file` không tìm thấy | Chạy CLI từ working directory khác. | Dùng đúng project root hoặc đối số đường dẫn CLI phù hợp. |
-| Inspector có `APP_ENV` không như service env_file | `environment.APP_ENV` ghi đè key của `env_file`. | Kiểm tra hai nguồn, `exec printenv APP_ENV`. |
-| Inspector tự chạy khi `up -d` | Có `COMPOSE_PROFILES=debug` hoặc được start từ lần trước. | Xem shell/`.env`, `ps --all` và lệnh đã chạy. |
-| Bỏ profile mà inspector vẫn sống | Profile không phải lệnh xóa container cũ. | Dừng/xóa service có chủ đích hoặc `down` đúng project. |
-| Smoke gọi localhost không gặp web | `localhost` bên trong smoke không phải Docker host/web. | Dùng `web:80` trên network. |
-| Smoke chạy nhưng không thấy `SMOKE_PASS` | Web chưa healthy, network/URL sai hoặc test command lỗi. | `logs smoke web`, healthcheck và exit code. |
-| Dev và stage chung Redis key | Dùng chung `-p` hoặc volume có `name`/`external` cố định. | Kiểm tra project/volume thực tế; tránh xóa dữ liệu ngay. |
-| Dev và stage xung đột cổng | `-p` không namespace host ports. | Dùng cổng khác hoặc chỉ test trong Docker network. |
-| Đổi env mà container giữ giá trị cũ | Chưa recreate; `restart` không cập nhật HostConfig/env. | `up -d` với đúng bộ cờ, rồi `exec printenv`. |
-| Local và CI dùng image khác mong đợi | Shell/CI có `WEB_IMAGE` khác hoặc tag mutable. | `config`, image ID/digest, pin release artifact. |
-| Password bị in trong log | Dùng biến nội suy chứa secret hoặc dump `config` công khai. | Secret store, rotate credential nếu lộ, hạn chế log. |
-| Cleanup không đúng project | Quên `-p`/`--env-file`/`-f` hoặc sai Docker context. | Wrapper giữ bộ cờ nhất quán, `ps --all` trước dọn. |
+| Dev opens port 9000 instead of 8094 | Shell variable `WEB_PORT` overrides the env file. | Check CLI sources and `config`/`port` output. |
+| CI reports missing `WEB_PORT` | Accidentally loaded `overlays/dev.yaml` or `stage.yaml` instead of `ci.yaml`. | Check full `-f` order, invoked command, and `config`. |
+| CI unexpectedly publishes HTTP | Base contains `ports` or an override appends mappings. | Audit the merged model, not just the CI file alone. |
+| `./site` mistakenly resolved relative to `overlays` | Misunderstanding path base with multiple `-f`. | Check the first file and host paths in `config`. |
+| `--env-file` not found | Invoked CLI from another working directory. | Run from the project root or pass the proper CLI path argument. |
+| Inspector has `APP_ENV` different from service `env_file` | `environment.APP_ENV` overrides the key from `env_file`. | Check both sources and `exec printenv APP_ENV`. |
+| Inspector starts automatically on `up -d` | `COMPOSE_PROFILES=debug` is set or it was started in a previous run. | Check shell/`.env`, `ps --all`, and executed commands. |
+| Removing profile leaves inspector running | Profiles do not act as a command to remove old containers. | Intentionally stop/remove the service or `down` the right project. |
+| Smoke calls localhost and cannot reach web | `localhost` inside smoke is not the Docker host/web. | Use `web:80` on the network. |
+| Smoke runs without printing `SMOKE_PASS` | Web is not healthy, network/URL is wrong, or test command failed. | Check `logs smoke web`, healthcheck, and exit code. |
+| Dev and stage share Redis keys | Shared `-p` or a volume with a fixed `name`/`external`. | Inspect actual project/volume; avoid deleting data immediately. |
+| Dev and stage port collision | `-p` does not namespace host ports. | Use different ports or test only inside the Docker network. |
+| Changing env leaves container with old values | Not recreated; `restart` does not update HostConfig/env. | Run `up -d` with the proper flag set, then `exec printenv`. |
+| Local and CI use unexpected images | Shell/CI sets a different `WEB_IMAGE` or uses a mutable tag. | Check `config`, image ID/digest, and pin release artifacts. |
+| Password printed in logs | Using interpolation variables for secrets or dumping `config` publicly. | Use a secret store, rotate leaked credentials, and restrict logs. |
+| Cleanup targets wrong project | Forgot `-p`/`--env-file`/`-f` or wrong Docker context. | Use a wrapper keeping consistent flags; run `ps --all` before cleanup. |
 
-### Quy trình gỡ lỗi có thứ tự
+### Ordered debugging workflow
 
-1. Kiểm tra `docker context show`, thư mục làm việc và project name.
-2. Ghi rõ **file base, override và thứ tự `-f`** được sử dụng.
-3. Kiểm tra **nguồn biến** từ shell, `--env-file`, `.env`; phân biệt `env_file` của service.
-4. Kiểm tra **profile active** từ CLI/`COMPOSE_PROFILES` và service đã được target.
-5. Chạy `config --quiet`, xem `config` nếu an toàn.
-6. Chạy `ps --all`, `port`, `logs`, kiểm tra healthcheck và file mount thật.
-7. Khi đã xác định lỗi, sửa **một nhóm cấu hình mỗi lần**; chạy `up -d` để áp dụng và kiểm chứng lại.
-8. Dọn đúng project, bảo vệ named volume và credentials.
+1. Check `docker context show`, working directory, and project name.
+2. Note the exact **base file, override, and `-f` order** being used.
+3. Check **variable sources** from shell, `--env-file`, `.env`; distinguish service `env_file`.
+4. Check **active profiles** from CLI/`COMPOSE_PROFILES` and directly targeted services.
+5. Run `config --quiet`, and inspect `config` if safe.
+6. Run `ps --all`, `port`, `logs`, and check healthchecks and actual mount files.
+7. Once the issue is identified, fix **one configuration group at a time**; run `up -d` to apply and verify again.
+8. Clean up the right project while protecting named volumes and credentials.
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Exercises and Self-Check Questions
 
-**Bài 1 — Bốn cơ chế.** Phân biệt `-f`, `--env-file`, `--profile` và `-p`. Vì sao `APP_ENV=stage` không tự tạo một staging project độc lập?
+**Exercise 1 — Four mechanisms.** Distinguish `-f`, `--env-file`, `--profile`, and `-p`. Why does `APP_ENV=stage` not automatically create an independent staging project?
 
-**Bài 2 — Base và override.** Vì sao base lab không có `ports` trên web? Nếu base publish 8080 và CI override không nhắc `ports`, cổng đó có tự biến mất không?
+**Exercise 2 — Base and override.** Why does the lab base omit `ports` on web? If the base publishes 8080 and the CI override does not mention `ports`, does that port automatically disappear?
 
-**Bài 3 — Nội suy trước merge.** `environment.WEB_PORT` nằm trong service có được dùng làm nguồn nội suy `${WEB_PORT}` để chọn host port không? Nếu không, đặt giá trị ở đâu?
+**Exercise 3 — Interpolation before merge.** Can `environment.WEB_PORT` inside a service serve as the interpolation source for `${WEB_PORT}` to choose a host port? If not, where should the value be placed?
 
-**Bài 4 — Biến CLI và service.** `--env-file ./env/dev.interp.env` khác `env_file: ./env/toolbox.container.env` ở điểm nào? Điều gì xảy ra nếu đặt `COMPOSE_PROFILES=debug` trong service env_file?
+**Exercise 4 — CLI vs. service variables.** How does `--env-file ./env/dev.interp.env` differ from `env_file: ./env/toolbox.container.env`? What happens if `COMPOSE_PROFILES=debug` is placed in a service `env_file`?
 
-**Bài 5 — Môi trường shell.** Shell đang `WEB_PORT=9000` còn dev.interp.env là 8094. Cổng nào có thể được dùng và làm sao xác minh thay vì đoán?
+**Exercise 5 — Shell environment.** The shell has `WEB_PORT=9000` while `dev.interp.env` has 8094. Which port may be used, and how do you verify instead of guessing?
 
-**Bài 6 — Đường dẫn.** Trong `-f compose.yaml -f overlays/dev.yaml`, `./site` trỏ tới đâu? Nếu đảo thứ tự file, những điều gì khác ngoài đường dẫn có thể đổi?
+**Exercise 6 — Paths.** In `-f compose.yaml -f overlays/dev.yaml`, where does `./site` point? If the file order is reversed, what else besides paths can change?
 
-**Bài 7 — Profiles.** Trong lab, service nào chạy mặc định và service nào chỉ chạy khi `debug`/`test` active? Nếu nhắm trực tiếp `inspector`, mọi service khác có cùng profile debug có tự start không?
+**Exercise 7 — Profiles.** In the lab, which services run by default and which run only when `debug`/`test` is active? If you target `inspector` directly, do all other services sharing the `debug` profile start automatically?
 
-**Bài 8 — Inspector.** Dùng `run --rm inspector redis-cli -h cache PING`. Vì sao không cần publish Redis port 6379? `run --rm` giải quyết vấn đề vòng đời tool ra sao?
+**Exercise 8 — Inspector.** Run `run --rm inspector redis-cli -h cache PING`. Why is there no need to publish Redis port 6379? How does `run --rm` handle the tool's lifecycle?
 
-**Bài 9 — Ưu tiên service env_file.** Vì sao inspector nhận `APP_ENV=development` thay vì `from-service-env-file`? `TOOLBOX_LABEL` đến từ nguồn nào?
+**Exercise 9 — Service `env_file` precedence.** Why does inspector receive `APP_ENV=development` instead of `from-service-env-file`? Which source does `TOOLBOX_LABEL` come from?
 
-**Bài 10 — CI smoke.** Vì sao CI không publish cổng web mà smoke vẫn gọi `http://web:80`? Tại sao không dùng `localhost:8094` từ container smoke?
+**Exercise 10 — CI smoke.** Why does CI not publish the web port while smoke can still call `http://web:80`? Why not use `localhost:8094` from the smoke container?
 
-**Bài 11 — Test exit code.** So sánh `--profile test up -d` với `--profile test run --rm smoke`. Cách nào thuận tiện hơn để CI quyết định pass/fail của job hữu hạn?
+**Exercise 11 — Test exit code.** Compare `--profile test up -d` with `--profile test run --rm smoke`. Which approach is better suited for CI to decide pass/fail of a finite job?
 
-**Bài 12 — Dev và stage song song.** Chạy `-p demo-dev` và `-p demo-stage`. Những tài nguyên nào được namespace theo project? Host ports và CPU/RAM có tự tách không?
+**Exercise 12 — Dev and stage in parallel.** Run `-p demo-dev` and `-p demo-stage`. Which resources are namespaced by project? Are host ports and CPU/RAM automatically isolated?
 
-**Bài 13 — Dữ liệu Redis.** Ghi `lesson:env=dev-only` vào dev, đọc từ stage. Kết quả kỳ vọng là gì? Khi nào hai project vẫn có thể dùng chung volume?
+**Exercise 13 — Redis data.** Write `lesson:env=dev-only` in dev and read it from stage. What is the expected result? When can two projects still share a volume?
 
-**Bài 14 — Restart chưa đủ.** Bạn đổi `WEB_PORT` rồi chỉ chạy `docker compose restart web`. Vì sao port/env container có thể không thay? Cần thao tác và xác minh nào?
+**Exercise 14 — Restart is not enough.** You change `WEB_PORT` and only run `docker compose restart web`. Why might the container port/env not change? What actions and verifications are needed?
 
-**Bài 15 — Secrets.** Một team lưu mật khẩu production trong `env/stage.interp.env`, rồi upload output `docker compose config` làm artifact CI. Hãy nhận diện rủi ro và đề xuất cách cấp credential an toàn hơn.
+**Exercise 15 — Secrets.** A team stores a production password in `env/stage.interp.env` and uploads `docker compose config` output as a CI artifact. Identify the risks and propose a safer way to provision credentials.
 
-**Bài 16 — Debug tool.** Tại sao profile debug không phải firewall? Nếu tool có Docker socket mount hoặc cổng remote debugger publish ra host, nguy cơ nào xuất hiện?
+**Exercise 16 — Debug tools.** Why is the `debug` profile not a firewall? If a tool has a Docker socket mount or publishes a remote debugger port to the host, what risks arise?
 
-**Bài 17 — CI song song.** Hai jobs dùng `-p` khác nhau nhưng trên cùng Engine. Vì sao vẫn cần hạn mức CPU/RAM, cổng host riêng và cleanup đáng tin cậy?
+**Exercise 17 — Parallel CI.** Two jobs use different `-p` values on the same Engine. Why do they still need CPU/RAM limits, distinct host ports, and reliable cleanup?
 
-**Bài 18 — Thiết kế production.** Khi dev dùng bind mount và staging/prod cần image bất biến, TLS, secrets, database migration, HA, tại sao chỉ đổi `APP_ENV` và một override nhỏ chưa chắc đủ?
+**Exercise 18 — Production design.** When dev uses bind mounts and staging/prod require immutable images, TLS, secrets, database migrations, and HA, why is merely changing `APP_ENV` and a small override insufficient?
 
-### Dọn lab
+### Clean up the lab
 
-Tại đúng thư mục `multi-env-lab`, dùng **đúng project name, file đầu vào và bộ `-f`** cho từng môi trường:
+In the `multi-env-lab` directory, use **the exact project name, input file, and `-f` set** for each environment:
 
 ```bash
 docker compose --env-file ./env/dev.interp.env \
@@ -963,14 +963,14 @@ docker compose --env-file ./env/stage.interp.env \
   down
 ```
 
-`down` mặc định dừng/xóa các container và network thuộc project nhưng **giữ named volume `redis_data`**. Không dùng `--volumes` chỉ để đổi file override, tắt inspector hoặc reset biến môi trường. Nếu thật sự cần xóa dữ liệu test, xác định đúng project và bảo đảm dữ liệu không còn cần đến trước khi thao tác.
+`down` by default stops/removes project containers and networks while **preserving the `redis_data` named volume**. Do not use `--volumes` merely to switch override files, stop inspector, or reset environment variables. If you genuinely need to delete test data, identify the right project and ensure the data is no longer needed before acting.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Override thay mô hình; biến CLI cấp giá trị nội suy; profile chọn service; `-p` tách phạm vi project.** Không bắt một cơ chế làm nhiệm vụ của cơ chế khác.
-- **Giữ thứ tự `-f` ổn định và hiểu đường dẫn tương đối**: phần lớn source path ghép từ file đầu làm base, biến được nội suy **trên từng file trước merge**.
-- **`--env-file` của CLI khác `env_file` của service**; shell có thể ghi đè biến trong file CLI, còn service `environment` có thể ghi đè key trong service `env_file`.
-- **Profile không phải firewall hay môi trường độc lập**. Tool debug/test được bật có chủ đích, không publish port nhạy cảm và phải được dừng/xóa khi xong.
-- **CI nên chạy test trong Docker network nếu có thể**, dùng project riêng cho job, thu exit code của smoke test và cleanup cả khi lỗi.
-- **Kiểm tra cả mô hình sau merge và container thực tế** bằng `docker compose config`, `ps`, `port`, `logs`, healthcheck và phép thử nghiệp vụ.
-- **Secrets, image và dữ liệu cần vòng đời riêng**: không nhét credential vào file nội suy không được bảo vệ, không dùng tag mutable để chứng minh release, không xóa named volume để sửa cấu hình.
+- **Overrides change the model; CLI variables provide interpolation values; profiles select services; `-p` separates project scope.** Do not force one mechanism to do another's job.
+- **Keep `-f` order consistent and understand relative paths:** most source paths resolve from the first file as base, and variables are interpolated **per file before merge**.
+- **CLI `--env-file` differs from service `env_file`:** the shell can override variables in CLI files, while service `environment` can override keys in service `env_file`.
+- **Profiles are neither a firewall nor independent environments.** Debug/test tools are enabled intentionally, must not publish sensitive ports, and must be stopped/removed when finished.
+- **CI should run tests inside the Docker network when possible**, use a per-job project, capture the smoke test exit code, and clean up even on failure.
+- **Inspect both the post-merge model and live containers** using `docker compose config`, `ps`, `port`, `logs`, healthchecks, and functional checks.
+- **Secrets, images, and data need separate lifecycles:** do not put credentials into unprotected interpolation files, do not use mutable tags to prove a release, and do not delete named volumes to fix configuration.

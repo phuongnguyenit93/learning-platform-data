@@ -1,22 +1,22 @@
-# Node NotReady, mất heartbeat hoặc thiếu tài nguyên hệ thống
+# Node NotReady, Lost Heartbeat, or System Resource Exhaustion
 
-## Mục tiêu
+## Objectives
 
-Trong chương **Chẩn đoán hạ tầng**, sự cố Node là một nguồn ảnh hưởng lớn đến quá trình điều phối của Kubernetes. Khi một Node báo `NotReady`, Pod bị treo ở `Pending` hoặc workload bị evict, người vận hành cần xác định sự cố nằm ở **kubelet/heartbeat**, **container runtime/CNI**, **tài nguyên của Node** hay **đường kết nối giữa Node và control plane**.
+In the **Infrastructure Troubleshooting** chapter, Node failures are a major source of disruption to Kubernetes orchestration. When a Node reports `NotReady`, Pods get stuck in `Pending`, or workloads are evicted, operators must determine whether the fault lies in **kubelet/heartbeat**, **container runtime/CNI**, **Node resources**, or **connectivity between the Node and the control plane**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Ready=True`, `Ready=False` và `Ready=Unknown`, đồng thời tách biệt tình trạng `SchedulingDisabled`.
-- Kiểm tra Node condition, Node Lease, Event và các taint liên quan đến NotReady hoặc resource pressure.
-- Đối chiếu `Capacity`, `Allocatable`, `Allocated resources`, metrics và các Pod chạy trên Node.
-- Khoanh vùng kubelet không gửi heartbeat, container runtime/CNI không sẵn sàng, Node bị thiếu memory, dung lượng đĩa hoặc PID.
-- Đánh giá ảnh hưởng đến Pod/Deployment/Service, chọn biện pháp phục hồi an toàn và xác minh trạng thái mong muốn của workload.
+- Distinguish `Ready=True`, `Ready=False`, and `Ready=Unknown`, and separate them from `SchedulingDisabled`.
+- Inspect Node conditions, Node Leases, Events, and taints associated with NotReady or resource pressure.
+- Cross-check `Capacity`, `Allocatable`, `Allocated resources`, metrics, and Pods running on a Node.
+- Isolate kubelet failing to send heartbeats, unready container runtime/CNI, or Node memory, disk, or PID exhaustion.
+- Assess impact on Pods/Deployments/Services, choose safe recovery actions, and verify workload desired state.
 
-Bài học gắn với phạm vi module Kubernetes: triển khai, giám sát, sửa lỗi Pod/Deployment, networking, scheduling và lưu trữ theo mô hình controller duy trì **trạng thái mong muốn**.
+This lesson aligns with the Kubernetes module scope: deploying, monitoring, and troubleshooting Pods/Deployments, networking, scheduling, and storage around the controller model that maintains **desired state**.
 
-## 1. Node không chỉ có một tín hiệu “khỏe” hay “hỏng”
+## 1. A Node Has More Than a Binary "Healthy" or "Broken" Signal
 
-Một worker Node thực thi Pod qua kubelet, container runtime và các thành phần mạng/lưu trữ. API server tiếp nhận tình trạng Node, còn Node controller theo dõi heartbeat để phát hiện Node không còn phản hồi.
+A worker Node runs Pods via kubelet, the container runtime, and networking/storage components. The API server receives Node status, while the Node controller monitors heartbeats to detect unresponsive Nodes.
 
 ```mermaid
 flowchart LR
@@ -25,42 +25,42 @@ flowchart LR
         R --> P["Pods"]
         C["CNI / Storage / OS"] --> K
     end
-    K -->|"Node status và Lease heartbeat"| A["API server"]
+    K -->|"Node status and Lease heartbeat"| A["API server"]
     A --> NC["Node controller"]
-    NC -->|"Node conditions / taints<br/>khi mất liên lạc"| A
-    A --> S["Scheduler và các controller workload"]
+    NC -->|"Node conditions / taints<br/>on lost contact"| A
+    A --> S["Scheduler and workload controllers"]
 ```
 
-Các loại tín hiệu quan trọng:
+Key signal types:
 
-| Tín hiệu | Lưu ở đâu / xem bằng gì | Câu hỏi trả lời |
+| Signal | Where Stored / How Inspected | Question Answered |
 | --- | --- | --- |
-| Node condition `Ready` | `Node.status.conditions[]` | Kubelet và các thành phần thiết yếu có báo Node sẵn sàng không? |
-| Node Lease | Đối tượng `Lease` trong namespace `kube-node-lease` | Node có còn gia hạn heartbeat gần đây không? |
-| `MemoryPressure`, `DiskPressure`, `PIDPressure` | `Node.status.conditions[]` | Kubelet có phát hiện áp lực tài nguyên tương ứng không? |
-| `Capacity` / `Allocatable` | `Node.status` | Scheduler có bao nhiêu tài nguyên có thể tính đến trên Node? |
-| `Allocated resources` | `kubectl describe node` | Tổng requests/limits của các Pod được gán vào Node là bao nhiêu? |
-| Metrics CPU/RAM | `kubectl top node` nếu Metrics API hoạt động | Mức sử dụng tài nguyên đo được gần đây là bao nhiêu? |
-| Event | `kubectl describe node`, `kubectl get events` | Điều gì đã được Kubernetes ghi nhận quanh thời điểm lỗi? |
-| Taint và `spec.unschedulable` | `Node.spec` | Việc xếp lịch Pod mới có bị hạn chế không? |
+| Node condition `Ready` | `Node.status.conditions[]` | Do kubelet and core components report the Node as ready? |
+| Node Lease | `Lease` object in namespace `kube-node-lease` | Has the Node renewed its heartbeat recently? |
+| `MemoryPressure`, `DiskPressure`, `PIDPressure` | `Node.status.conditions[]` | Has kubelet detected corresponding resource pressure? |
+| `Capacity` / `Allocatable` | `Node.status` | How much resource can the scheduler allocate on the Node? |
+| `Allocated resources` | `kubectl describe node` | What are total requests/limits of Pods assigned to the Node? |
+| CPU/RAM metrics | `kubectl top node` if Metrics API works | What is the recently measured resource usage? |
+| Events | `kubectl describe node`, `kubectl get events` | What has Kubernetes recorded around the failure time? |
+| Taints and `spec.unschedulable` | `Node.spec` | Is scheduling new Pods restricted? |
 
-**Không nên suy diễn từ một tín hiệu duy nhất.** Ví dụ, `kubectl top node` không trả về dữ liệu có thể do Metrics Server gặp lỗi; điều đó chưa chứng minh Node đã mất heartbeat. Ngược lại, Node có thể `Ready=True` nhưng không đủ CPU **requests** để scheduler đặt thêm Pod.
+**Never draw conclusions from a single signal.** For example, `kubectl top node` failing to return data may mean Metrics Server has an issue; it does not prove the Node lost its heartbeat. Conversely, a Node can be `Ready=True` yet lack sufficient CPU **requests** for the scheduler to place another Pod.
 
-## 2. Phân biệt Node NotReady, Unknown và SchedulingDisabled
+## 2. Distinguish Node NotReady, Unknown, and SchedulingDisabled
 
 ### 2.1. Node condition `Ready`
 
-`kubectl get nodes` thường có cột STATUS như `Ready` hoặc `NotReady`. Để xem trạng thái chính xác, hãy đọc condition `Ready`:
+`kubectl get nodes` typically displays a STATUS column such as `Ready` or `NotReady`. To see the exact state, inspect the `Ready` condition:
 
-| `Ready` condition | Diễn giải thường gặp | Hướng điều tra |
+| `Ready` condition | Common Interpretation | Investigation Direction |
 | --- | --- | --- |
-| `True` | Node được báo là sẵn sàng theo kiểm tra của kubelet/control plane | Nếu Pod vẫn không schedule, kiểm tra requests, taints, affinity, quota |
-| `False` | Node đã báo không sẵn sàng hoặc bị đánh dấu không sẵn sàng vì lỗi được quan sát | `reason`/`message`, kubelet, container runtime, CNI |
-| `Unknown` | Control plane không nhận được thông tin đáng tin cậy từ Node trong cửa sổ giám sát | Lease, kết nối mạng, kubelet, máy chủ/VM, API connectivity |
+| `True` | Node is reported ready per kubelet/control plane checks | If Pods remain unscheduled, check requests, taints, affinity, quotas |
+| `False` | Node reported not ready or was marked not ready due to an observed error | `reason`/`message`, kubelet, container runtime, CNI |
+| `Unknown` | Control plane has not received reliable updates from the Node within the monitoring window | Lease, network connectivity, kubelet, host/VM, API connectivity |
 
-`Ready=False` và `Ready=Unknown` có thể đều được trình bày thành `NotReady` ở giao diện tổng quan, nhưng **cách khoanh vùng không giống nhau**. `Unknown` thường gợi ý mất liên lạc/heartbeat; `False` thường có thêm thông điệp cụ thể về runtime, mạng hoặc hệ thống trên Node.
+Both `Ready=False` and `Ready=Unknown` may appear simply as `NotReady` in summary views, yet **their isolation paths differ**. `Unknown` typically suggests lost contact/heartbeat; `False` usually carries a specific message about runtime, networking, or system health on the Node.
 
-Đọc toàn bộ conditions:
+Read all conditions:
 
 ```bash
 kubectl get nodes -o wide
@@ -70,88 +70,88 @@ kubectl get node <node-name> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Có thể xem cả `lastHeartbeatTime` và `lastTransitionTime`:
+You can also view `lastHeartbeatTime` and `lastTransitionTime`:
 
 ```bash
 kubectl get node <node-name> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.lastHeartbeatTime}{"\t"}{.lastTransitionTime}{"\n"}{end}'
 ```
 
-`lastTransitionTime` là lần gần nhất **giá trị condition chuyển trạng thái**; nó có thể cũ dù hệ thống vẫn theo dõi Node bình thường. `lastHeartbeatTime` trong Node status cũng không phải đồng hồ heartbeat duy nhất, vì Lease có thể được cập nhật thường xuyên hơn. Không kết luận mất liên lạc chỉ vì một timestamp trong Node status không đổi.
+`lastTransitionTime` is the last time **the condition value changed state**; it can be old even while the Node is continuously monitored and healthy. `lastHeartbeatTime` in Node status is also not the sole heartbeat clock, as Leases may be renewed more frequently. Do not conclude lost contact merely because one timestamp in Node status has not changed.
 
-### 2.2. SchedulingDisabled khác NotReady
+### 2.2. SchedulingDisabled differs from NotReady
 
-Node có thể hiển thị `Ready,SchedulingDisabled` khi người vận hành đã cordon Node:
+A Node can display `Ready,SchedulingDisabled` when an operator has cordoned it:
 
 ```bash
 kubectl get node <node-name> \
   -o jsonpath='{.spec.unschedulable}{"\n"}'
 ```
 
-`spec.unschedulable=true` ngăn scheduler thông thường đặt Pod mới lên Node. Nó **không đồng nghĩa** kubelet hỏng hoặc Node đang `Ready=False`. Một Node được cordon để bảo trì có thể vẫn phục vụ các Pod đang chạy.
+`spec.unschedulable=true` prevents the default scheduler from placing new Pods onto the Node. It **does not mean** kubelet is broken or the Node is `Ready=False`. A Node cordoned for maintenance can continue serving existing running Pods.
 
-Tương tự, Node `Ready=True` vẫn có thể không nhận Pod mới nếu có taint `NoSchedule` chưa được Pod toleration, hoặc thiếu tài nguyên phù hợp.
+Likewise, a `Ready=True` Node may reject new Pods if it carries a `NoSchedule` taint that the Pod does not tolerate, or lacks sufficient allocatable resources.
 
-## 3. Heartbeat: Node status và Lease
+## 3. Heartbeats: Node Status and Lease
 
-Kubernetes dùng cơ chế heartbeat để theo dõi Node. Kubelet có thể cập nhật **Node status** và gia hạn **Lease**. Đối tượng Lease của Node thường có tên trùng tên Node trong namespace `kube-node-lease`.
+Kubernetes uses heartbeats to track Node liveness. Kubelet updates **Node status** and renews **Leases**. A Node's Lease object typically shares the Node's name inside namespace `kube-node-lease`.
 
 ```bash
-# Kiểm tra Lease của một Node nếu có quyền đọc
+# Inspect a Node's Lease if read permissions allow
 kubectl get lease <node-name> -n kube-node-lease -o yaml
 
-# Chỉ xem thời điểm gia hạn
+# View only the renewal timestamp
 kubectl get lease <node-name> -n kube-node-lease \
   -o jsonpath='{.spec.renewTime}{"\n"}'
 
-# Đối chiếu với trạng thái Node
+# Cross-check with Node status
 kubectl get node <node-name> -o wide
 kubectl describe node <node-name>
 ```
 
-Quyền `get leases.coordination.k8s.io` ở namespace `kube-node-lease` có thể không được cấp cho tài khoản vận hành thông thường. Khi bị `Forbidden`, hãy xin quyền đọc phù hợp hoặc dùng nguồn quan sát Node mà tổ chức cho phép; không tự nâng quyền.
+Permission `get leases.coordination.k8s.io` in namespace `kube-node-lease` may not be granted to standard operator accounts. If you receive `Forbidden`, request appropriate read access or use organization-approved Node observability sources; never escalate privileges on your own.
 
-### Diễn giải kết hợp
+### Interpreting combinations
 
-| Node Ready | Lease `renewTime` | Giả thuyết cần kiểm tra |
+| Node Ready | Lease `renewTime` | Hypothesis to Verify |
 | --- | --- | --- |
-| `Unknown` | Đã lâu không cập nhật | Kubelet/VM/Node ngừng hoạt động, Node mất mạng đến API server hoặc có lỗi xác thực/kết nối |
-| `False` | Vẫn gia hạn gần đây | Kubelet còn liên lạc nhưng phát hiện lỗi ở runtime, CNI hoặc thành phần cần thiết |
-| `True` | Gia hạn gần đây | Heartbeat có vẻ bình thường; nếu Pod Pending, kiểm tra scheduling và tài nguyên |
-| Bất kỳ | Không xem được Lease | Có thể do RBAC, API/namespace/đối tượng hoặc telemetry; chưa đủ bằng chứng khẳng định heartbeat mất |
+| `Unknown` | Not updated for a long time | Kubelet/VM/Node stopped, Node lost network path to API server, or auth/connection error |
+| `False` | Renewed recently | Kubelet can still communicate yet detected an error in runtime, CNI, or a required component |
+| `True` | Renewed recently | Heartbeat appears normal; if Pods are Pending, inspect scheduling and resources |
+| Any | Cannot view Lease | Could be RBAC, API/namespace/object access, or telemetry limits; insufficient evidence to prove lost heartbeat |
 
-“Gần đây” phải được đánh giá theo cấu hình cluster và thời điểm hiện tại. Đừng lấy một ngưỡng cố định làm chuẩn cho mọi cụm. Kiểm tra đồng bộ đồng hồ và múi giờ khi so sánh `renewTime`, thời gian Event và log.
+"Recently" must be evaluated against cluster configuration and current time. Never apply one fixed threshold across all clusters. Verify clock synchronization and time zones when comparing `renewTime`, Event timestamps, and logs.
 
-### Vì sao Node mất heartbeat?
+### Why does a Node lose its heartbeat?
 
-- Kubelet dừng, treo hoặc không thể kết nối với API server.
-- VM/máy chủ vật lý bị tắt, mất điện, lỗi hypervisor hoặc node bị mất khỏi nhóm máy.
-- Network partition, DNS hoặc đường kết nối tới API server không hoạt động.
-- Chứng chỉ, quyền xác thực hoặc cấu hình kubelet có vấn đề.
-- Node bị quá tải CPU, thiếu memory/disk hoặc hệ thống I/O đình trệ khiến kubelet không hoạt động bình thường.
-- Sự cố nền tảng cloud/managed Kubernetes làm Node bị thu hồi, thay thế hoặc mất connectivity.
+- Kubelet stopped, hung, or cannot reach the API server.
+- VM/physical host shut down, lost power, hypervisor fault, or Node removed from the host pool.
+- Network partition, DNS failure, or broken path to the API server.
+- Kubelet certificates, auth credentials, or configuration issues.
+- Severe CPU saturation, memory/disk exhaustion, or I/O stall preventing kubelet from functioning normally.
+- Cloud/managed Kubernetes platform incident reclaiming, replacing, or isolating the Node.
 
-Không nên mặc định **restart kubelet** là phương án đầu tiên; phải nhìn vào bằng chứng để phân biệt lỗi local kubelet và lỗi hạ tầng chung.
+Never make **restarting kubelet** your automatic first move; look at the evidence first to separate a local kubelet bug from a broader infrastructure fault.
 
-## 4. Resource pressure: thiếu tài nguyên khác với mất heartbeat
+## 4. Resource Pressure: Exhaustion Differs from Lost Heartbeat
 
-Node conditions thường có:
+Node conditions typically include:
 
-| Condition | `True` thường cho biết | Đối chiếu với |
+| Condition | `True` Usually Indicates | Cross-Check With |
 | --- | --- | --- |
-| `MemoryPressure` | Kubelet phát hiện áp lực bộ nhớ vượt ngưỡng liên quan eviction | Memory thực dùng, eviction events, OOM, requests/limits, áp lực hệ thống |
-| `DiskPressure` | Áp lực dung lượng hoặc inode trên filesystem mà kubelet theo dõi | Dung lượng/inode, image/volume/log, image garbage collection, eviction |
-| `PIDPressure` | Node gần hoặc vượt ngưỡng về số lượng PID | Số tiến trình, container, vòng lặp spawn tiến trình |
-| `Ready` | Tình trạng sẵn sàng của Node, **không phải** tổng hợp đơn giản của ba pressure condition | Kubelet/runtime/CNI, heartbeat, Event |
+| `MemoryPressure` | Kubelet detected memory pressure crossing eviction thresholds | Actual memory usage, eviction events, OOMs, requests/limits, system load |
+| `DiskPressure` | Space or inode pressure on filesystems monitored by kubelet | Disk space/inodes, images/volumes/logs, image garbage collection, eviction |
+| `PIDPressure` | Node is near or past PID count thresholds | Process count, containers, process-spawning loops |
+| `Ready` | Overall Node readiness, **not** a simple sum of the three pressure conditions | Kubelet/runtime/CNI, heartbeats, Events |
 
-**Không có Node condition chuẩn tên `CPUPressure`.** Thiếu CPU có thể khiến scheduling bị từ chối do không đủ **allocatable requests**, hoặc khiến ứng dụng/kubelet chậm vì quá tải. Những tình huống này không tự động tạo `Ready=False`.
+**There is no standard Node condition named `CPUPressure`.** CPU shortage can cause scheduling rejections due to insufficient **allocatable requests**, or slow down applications and kubelet due to saturation. Neither automatically sets `Ready=False`.
 
-### 4.1. Phân biệt Capacity, Allocatable và sử dụng thực tế
+### 4.1. Distinguish Capacity, Allocatable, and actual usage
 
-- `Capacity`: tổng khả năng tài nguyên Node báo cáo.
-- `Allocatable`: phần tài nguyên scheduler có thể dùng cho Pod sau khi tính các phần dành riêng và ngưỡng liên quan.
-- `Allocated resources`: tổng requests/limits của Pod đã được gán lên Node; là phép cộng **cấu hình yêu cầu/giới hạn**, không phải metrics tiêu thụ tức thời.
-- `kubectl top node`: mức tiêu thụ CPU/RAM do Metrics API báo cáo khi có Metrics Server; không trực tiếp cho biết số requests còn trống.
+- `Capacity`: total resource capacity reported by the Node.
+- `Allocatable`: resources available to the scheduler for Pods after subtracting system reservations and eviction thresholds.
+- `Allocated resources`: sum of requests/limits of Pods already assigned to the Node; this sums **configured requests/limits**, not instantaneous utilization metrics.
+- `kubectl top node`: CPU/RAM consumption reported by the Metrics API when Metrics Server is running; does not directly show remaining unrequested capacity.
 
 ```bash
 kubectl describe node <node-name>
@@ -159,26 +159,26 @@ kubectl describe node <node-name>
 kubectl get node <node-name> \
   -o jsonpath='{.status.capacity.cpu}{" capacity CPU; "}{.status.allocatable.cpu}{" allocatable CPU\n"}{.status.capacity.memory}{" capacity memory; "}{.status.allocatable.memory}{" allocatable memory\n"}'
 
-# Chỉ dùng được nếu Metrics API đã được thiết lập
+# Works only if the Metrics API is configured
 kubectl top node <node-name>
 kubectl top pods -A --containers
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Node có 4 vCPU Capacity, 3,5 vCPU Allocatable.
-- Tổng CPU requests của các Pod đã gán là 3,4 vCPU.
-- Dashboard cho thấy CPU thực sử dụng chỉ 1,1 vCPU.
+- Node has 4 vCPU Capacity and 3.5 vCPU Allocatable.
+- Total CPU requests of scheduled Pods equal 3.4 vCPU.
+- Dashboards show actual CPU usage is only 1.1 vCPU.
 
-Pod mới yêu cầu 500m CPU vẫn có thể gặp `FailedScheduling: Insufficient cpu` vì scheduler dựa vào **requests/allocatable** trong phép lọc tài nguyên, không dựa vào một thời điểm CPU sử dụng thấp.
+A new Pod requesting 500m CPU can still fail with `FailedScheduling: Insufficient cpu` because the scheduler filters based on **requests/allocatable**, not instantaneous low CPU utilization.
 
-Tương tự, Pod có thể sử dụng nhiều RAM hơn request; khi áp lực bộ nhớ tăng, kubelet có thể thực hiện eviction theo cấu hình và QoS/priority của workload.
+Similarly, Pods can consume more RAM than requested; as memory pressure rises, kubelet may evict Pods according to eviction thresholds, QoS class, and priority.
 
-### 4.2. DiskPressure không chỉ là filesystem “/”
+### 4.2. DiskPressure is not just the "/" filesystem
 
-Node có thể có filesystem khác nhau cho hệ điều hành, image/container runtime, log và các thư mục kubelet. `DiskPressure` có thể xuất phát từ áp lực trên filesystem chứa image, dữ liệu container, ephemeral storage hoặc cạn inode tùy bố trí Node và cấu hình runtime.
+A Node may use separate filesystems for the OS, container runtime/images, logs, and kubelet directories. `DiskPressure` can stem from pressure on the filesystem holding images, container data, ephemeral storage, or inode exhaustion depending on Node layout and runtime config.
 
-Nếu có quyền vào Node và môi trường dùng Linux/systemd, các phép kiểm tra tại Node có thể gồm:
+With authorized Linux/systemd access on the Node, checks may include:
 
 ```bash
 df -h
@@ -187,11 +187,11 @@ sudo du -sh /var/lib/kubelet
 sudo journalctl -u kubelet --since "30 minutes ago" --no-pager
 ```
 
-Đường dẫn lưu trữ container runtime và kubelet có thể khác theo bản phân phối; `du` trên thư mục lớn có thể tốn I/O. Không dọn trực tiếp các file đang được container runtime/kubelet quản lý hoặc xóa dữ liệu volume khi chưa xác minh hậu quả. Dùng quy trình dọn image/log và mở rộng dung lượng phù hợp của nền tảng.
+Container runtime and kubelet paths vary by distribution; running `du` over large directories can generate heavy I/O. Never delete files actively managed by the container runtime/kubelet or wipe volume data before verifying consequences. Follow your platform's image/log cleanup and capacity expansion procedures.
 
-### 4.3. Pressure có thể kéo theo taint và eviction
+### 4.3. Pressure can trigger taints and eviction
 
-Kubernetes có thể gắn taint do tình trạng Node, chẳng hạn:
+Kubernetes can apply condition-based taints to Nodes, such as:
 
 - `node.kubernetes.io/not-ready`
 - `node.kubernetes.io/unreachable`
@@ -199,7 +199,7 @@ Kubernetes có thể gắn taint do tình trạng Node, chẳng hạn:
 - `node.kubernetes.io/disk-pressure`
 - `node.kubernetes.io/pid-pressure`
 
-Taint có thể ảnh hưởng Pod mới qua `NoSchedule` hoặc Pod hiện tại qua `NoExecute` theo effect và toleration thực tế. Khi Node không liên lạc, Pod có thể được xử lý theo thời gian toleration/eviction của cluster; điều này không bảo đảm tiến trình bên Node đã dừng, đặc biệt trong trường hợp network partition. Vì thế cần thận trọng với workload giữ state/volume.
+Taints can affect new Pods via `NoSchedule` or existing Pods via `NoExecute` depending on effect and actual tolerations. When a Node loses contact, Pods may be evicted per cluster toleration/eviction timings; this does not guarantee processes on the Node actually stopped, especially during a network partition. Exercise caution with stateful/volume-backed workloads.
 
 ```bash
 kubectl describe node <node-name>
@@ -208,11 +208,11 @@ kubectl get node <node-name> \
   -o jsonpath='{range .spec.taints[*]}{.key}{":"}{.effect}{" "}{.value}{"\n"}{end}'
 ```
 
-Không gỡ taint pressure để che vấn đề đang tồn tại; điều đó có thể đưa thêm Pod lên Node không đủ tài nguyên.
+Never remove pressure taints to mask an active problem; doing so can schedule additional Pods onto an already strained Node.
 
-## 5. Quy trình khoanh vùng Node NotReady
+## 5. Step-by-Step Workflow to Isolate Node NotReady
 
-### Bước 1 — Xác nhận cluster và phạm vi ảnh hưởng
+### Step 1 — Confirm cluster and blast radius
 
 ```bash
 kubectl config current-context
@@ -221,111 +221,111 @@ kubectl get nodes -o wide
 kubectl get pods -A -o wide
 ```
 
-Hỏi ngay: chỉ một Node lỗi, hay nhiều Node cùng NotReady? Các Node lỗi có thuộc cùng zone, nhóm máy, loại instance hoặc khoảng thời gian triển khai không? Nếu API server/cluster-info cũng không truy cập được, ưu tiên kiểm tra control plane/đường truy cập cluster; đừng gán nguyên nhân ngay cho một kubelet.
+Ask immediately: is only one Node failing, or are multiple Nodes `NotReady` together? Do affected Nodes share a zone, node group, instance type, or recent deployment window? If the API server/`cluster-info` is also unreachable, prioritize investigating the control plane/cluster access path rather than blaming a single kubelet.
 
-### Bước 2 — Đọc trạng thái Node, Event và taint
+### Step 2 — Read Node status, Events, and taints
 
 ```bash
 kubectl describe node <node-name>
 kubectl get node <node-name> -o yaml
 
-# Event liên quan Node; có thể cần quyền xem Event toàn cluster
+# Node-related Events; may require cluster-wide Event read permissions
 kubectl get events -A \
   --field-selector involvedObject.kind=Node,involvedObject.name=<node-name> \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Ghi lại `Ready`, `reason`, `message`, `lastTransitionTime`, pressure conditions, taints, phiên bản kubelet, địa chỉ Node và Event gần thời điểm sự cố. Event có thể bị gộp hoặc hết thời gian lưu, nên không thấy Event không có nghĩa không có lỗi.
+Record `Ready`, `reason`, `message`, `lastTransitionTime`, pressure conditions, taints, kubelet version, Node addresses, and Events near the failure timestamp. Events can be aggregated or expire, so lack of Events does not mean lack of errors.
 
-### Bước 3 — So sánh Lease với Node condition
+### Step 3 — Compare Lease with Node condition
 
 ```bash
 kubectl get lease <node-name> -n kube-node-lease \
   -o jsonpath='{.spec.renewTime}{"\n"}'
 ```
 
-Nếu Lease ngừng gia hạn và `Ready=Unknown`, ưu tiên nhánh **khả năng liên lạc/kubelet/VM**. Nếu Lease vẫn cập nhật nhưng `Ready=False`, đọc ngay `reason` và kiểm tra dịch vụ runtime/CNI tại Node. Kết luận phải dựa trên thời gian thực và nhiều nguồn, vì vẫn có độ trễ hội tụ của controller.
+If the Lease stopped renewing and `Ready=Unknown`, prioritize the **connectivity/kubelet/VM** branch. If the Lease still updates while `Ready=False`, read `reason` right away and check runtime/CNI services on the Node. Base conclusions on live timestamps and multiple signals, accounting for controller convergence delay.
 
-### Bước 4 — Xác định các Pod đang gắn trên Node
+### Step 4 — Identify Pods scheduled on the Node
 
 ```bash
 kubectl get pods -A \
   --field-selector spec.nodeName=<node-name> -o wide
 ```
 
-Xem workload nào bị ảnh hưởng, Pod do Deployment/StatefulSet/DaemonSet/Job quản lý, và Pod có đang `Ready` không. Khi Node NotReady, Service có thể mất endpoint khả dụng khi Pod mất readiness; controller có thể tạo Pod thay thế nếu đủ năng lực và thỏa ràng buộc scheduling.
+See which workloads are impacted, whether Pods belong to a Deployment/StatefulSet/DaemonSet/Job, and whether Pods remain `Ready`. When a Node goes `NotReady`, Services may lose usable endpoints once Pods lose readiness; controllers may spin up replacement Pods if capacity and scheduling constraints allow.
 
-Nếu Pod của StatefulSet đang dùng volume hoặc workload cần single-writer, không tự cưỡng bức xóa Pod và khởi tạo bản sao ở Node khác trước khi xác minh máy cũ đã dừng và volume được tách/gắn an toàn.
+If a StatefulSet Pod uses persistent volumes or requires single-writer semantics, never force-delete the Pod and start a duplicate on another Node before confirming the old host has stopped and the volume is safely detached/reattached.
 
-### Bước 5 — Nếu Node truy cập được, kiểm tra kubelet và runtime
+### Step 5 — If Node is accessible, inspect kubelet and runtime
 
-Chỉ thực hiện phần này khi có quyền quản trị Node; managed cluster có thể không cấp SSH hoặc dùng cơ chế log khác.
+Perform this step only with Node administration rights; managed clusters may disallow SSH or provide alternative log pipelines.
 
 ```bash
-# Linux dùng systemd: kiểm tra dịch vụ, không tự restart
+# Linux with systemd: inspect services without restarting automatically
 sudo systemctl status kubelet --no-pager
 sudo journalctl -u kubelet --since "30 minutes ago" --no-pager
 
-# Nếu runtime là containerd
+# If runtime is containerd
 sudo systemctl status containerd --no-pager
 
-# Nếu CRI tooling được cài và cấu hình
+# If CRI tooling is installed and configured
 sudo crictl info
 ```
 
-Các mẫu lỗi cần tìm:
+Log/status patterns to look for:
 
-| Tín hiệu trong log/trạng thái | Hướng kiểm tra |
+| Signal in Logs/Status | Inspection Direction |
 | --- | --- |
-| `container runtime is down`, CRI không phản hồi | Dịch vụ container runtime, socket CRI, lỗi I/O/disk |
-| `NetworkPluginNotReady` | CNI daemon/plugin, cấu hình mạng, IPAM, đường kết nối |
-| TLS/certificate/xác thực lỗi | Chứng chỉ kubelet, đồng hồ hệ thống, kết nối API server, bootstrap/rotation |
-| `eviction manager`, `image garbage collection` lỗi | Disk/memory thresholds, filesystem, image cache |
-| `failed to update node status` hoặc Lease | Kết nối API server, DNS/TLS, credentials, network policy/firewall |
-| Máy hoạt động chậm, OOM/system service chết | Memory, PID, CPU throttling hoặc I/O pressure |
+| `container runtime is down`, CRI unresponsive | Container runtime service, CRI socket, disk/I/O errors |
+| `NetworkPluginNotReady` | CNI daemon/plugin, network config, IPAM, connectivity |
+| TLS/certificate/auth errors | Kubelet certificates, system clock, API server connectivity, bootstrap/rotation |
+| `eviction manager`, `image garbage collection` errors | Disk/memory thresholds, filesystems, image cache |
+| `failed to update node status` or Lease errors | API server connectivity, DNS/TLS, credentials, network policies/firewalls |
+| Sluggish host, OOM/system services killed | Memory, PIDs, CPU throttling, or I/O pressure |
 
-Không phải cluster nào cũng dùng `containerd` hoặc `systemd`; với CRI-O, nền tảng cloud hay OS khác, dùng công cụ tương ứng. Đọc log có thể cần thời gian và quyền truy cập bổ sung.
+Not every cluster uses `containerd` or `systemd`; on CRI-O, cloud platforms, or other OSes, use the matching tools. Reading logs may require extra time and permissions.
 
-### Bước 6 — Đối chiếu tài nguyên và lịch scheduling
+### Step 6 — Cross-check resources and scheduling
 
 ```bash
 kubectl describe node <node-name>
 kubectl get pods -A --field-selector spec.nodeName=<node-name>
 
-# Khi Metrics Server sẵn sàng:
+# When Metrics Server is available:
 kubectl top node <node-name>
 ```
 
-Phân biệt:
+Distinguish:
 
-1. **Node NotReady vì thành phần nền không hoạt động**: kubelet/runtime/CNI/VM/network.
-2. **Node vẫn Ready nhưng Pod Pending vì không đủ allocatable**: xem Event `FailedScheduling` và requests/taints/affinity.
-3. **Node gặp pressure/eviction**: xem condition, Event của Pod, OOM/eviction signals và disk/memory/PID.
-4. **Workload chạy nhưng lỗi ứng dụng**: chuyển sang logs/health check/Service/EndpointSlice; không mặc định sửa Node.
+1. **Node NotReady because base components failed:** kubelet/runtime/CNI/VM/network.
+2. **Node still Ready yet Pods Pending due to insufficient allocatable:** inspect `FailedScheduling` Events and requests/taints/affinity.
+3. **Node under pressure/eviction:** inspect conditions, Pod Events, OOM/eviction signals, and disk/memory/PID usage.
+4. **Workloads running yet application errors:** move to logs/health checks/Service/EndpointSlice; do not blame the Node by default.
 
-### Bước 7 — Chọn biện pháp giảm ảnh hưởng an toàn
+### Step 7 — Choose safe mitigation
 
-Tùy mức độ và quyền hạn, biện pháp có thể là xử lý lỗi mạng/VM, khôi phục kubelet/runtime, giải quyết DiskPressure hoặc bổ sung năng lực Node group. Với Node cần bảo trì nhưng vẫn truy cập được, có thể **cordon** để ngăn Pod mới; nếu cần di chuyển workload, cân nhắc **drain** sau khi đánh giá PodDisruptionBudget, dữ liệu cục bộ và tính sẵn sàng.
+Depending on severity and permissions, actions may include resolving network/VM faults, recovering kubelet/runtime, clearing DiskPressure, or scaling Node group capacity. For a reachable Node needing maintenance, **cordon** it to block new Pods; if workloads must move, consider **drain** after evaluating `PodDisruptionBudget`, local data, and availability.
 
 ```bash
-# Chỉ là ví dụ thao tác vận hành có thay đổi trạng thái
+# Example state-mutating operational commands
 kubectl cordon <node-name>
 
-# Chỉ dùng sau khi đã đánh giá PDB, DaemonSet và dữ liệu emptyDir
+# Use only after evaluating PDBs, DaemonSets, and emptyDir data
 kubectl drain <node-name> \
   --ignore-daemonsets --delete-emptydir-data --timeout=10m
 
-# Sau khi Node đã khỏe và xác minh được, cho phép scheduling lại
+# After Node is healthy and verified, re-enable scheduling
 kubectl uncordon <node-name>
 ```
 
-**Không chạy `drain` máy móc trên Node đã mất kết nối.** Eviction có thể bị chặn hoặc timeout; Pod đang chạy thực tế có thể chưa ngừng; PodDisruptionBudget và volume có thể khiến di chuyển workload không an toàn. `--delete-emptydir-data` cho phép mất dữ liệu trong `emptyDir`, vì vậy chỉ dùng khi hậu quả đã được đánh giá. Không mặc định dùng `--force` hoặc các tùy chọn bỏ qua cơ chế bảo vệ.
+**Do not mechanically run `drain` on an unreachable Node.** Eviction may block or time out; running Pods on the host may not actually terminate; PodDisruptionBudgets and volumes can make workload migration unsafe. `--delete-emptydir-data` permits losing `emptyDir` contents, so use it only once consequences are assessed. Never default to `--force` or flags that bypass safety guards.
 
-Nếu Node nằm trong managed Node group/Auto Scaling Group, xử lý thay Node qua quy trình của nhà cung cấp và cơ chế quản lý hạ tầng; tránh sửa tay rồi bị autoscaler/controller thay đổi lại.
+If the Node belongs to a managed Node group/Auto Scaling Group, replace it through the provider's workflow and infrastructure-as-code pipeline; avoid manual host edits that autoscalers/controllers will revert.
 
-### Bước 8 — Xác minh phục hồi thực tế
+### Step 8 — Verify real recovery
 
-Sau khi khắc phục nguyên nhân:
+After fixing the root cause:
 
 ```bash
 kubectl get nodes -o wide
@@ -335,43 +335,43 @@ kubectl get pods -A --field-selector spec.nodeName=<node-name> -o wide
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Đối chiếu condition `Ready=True`, Lease có gia hạn mới, pressure condition/taint liên quan đã được giải quyết, các Pod đích đạt `Ready` và workload controller có đủ replica. Nếu sự cố ban đầu ảnh hưởng người dùng, còn phải kiểm chứng Service/EndpointSlice/Ingress và chỉ số lỗi, độ trễ của ứng dụng. Node `Ready=True` **chưa đủ** để khẳng định dịch vụ đã phục hồi hoàn toàn.
+Verify `Ready=True`, fresh Lease renewals, resolved pressure conditions/taints, target Pods reaching `Ready`, and workload controllers holding desired replicas. If the incident impacted users, also verify Service/EndpointSlice/Ingress and application error/latency metrics. `Ready=True` on the Node **is not enough** to confirm full service recovery.
 
-## 6. Phân tích ba tình huống điển hình
+## 6. Analyzing Three Typical Scenarios
 
-### Tình huống A — Node `Ready=Unknown`, Lease ngừng cập nhật
+### Scenario A — Node `Ready=Unknown`, Lease stops updating
 
-Giả sử trước 10:05 Node `worker-b` đang khỏe. Lúc 10:10, `kubectl get nodes` báo `NotReady`. `Ready=Unknown` với reason liên quan việc kubelet không còn báo trạng thái, Lease `renewTime` cũng không thay đổi.
+Suppose `worker-b` was healthy before 10:05. At 10:10, `kubectl get nodes` reports `NotReady`. `Ready=Unknown` with a reason stating kubelet stopped posting status, and Lease `renewTime` stops advancing.
 
-Quy trình:
+Workflow:
 
-1. Kiểm tra những Node khác và API server có bình thường không.
-2. Xem Node controller Event, Node Lease, địa chỉ Node và tình trạng máy/VM theo công cụ có quyền.
-3. Xác nhận đường mạng Node → API server, kubelet và dịch vụ nền nếu Node vẫn truy cập được.
-4. Đánh giá Pod quan trọng đang chạy trên Node; với workload stateful, xác minh an toàn storage trước khi di chuyển.
-5. Sau khi sửa, chờ trạng thái hội tụ, kiểm tra Lease, Ready và workload.
+1. Check whether other Nodes and the API server are healthy.
+2. Inspect Node controller Events, Node Lease, Node addresses, and host/VM status via authorized tools.
+3. Verify the Node → API server network path, kubelet, and base services if the host is still reachable.
+4. Assess critical Pods running on the Node; for stateful workloads, ensure storage safety before migrating.
+5. After fixing, wait for convergence and verify Lease, `Ready`, and workloads.
 
-Chỉ với `NotReady` chưa thể kết luận “máy hỏng”. Lỗi có thể nằm ở đường mạng hoặc xác thực dù VM vẫn đang chạy.
+`NotReady` alone never proves "hardware/VM is dead". The cause may be network routing or authentication while the VM continues running.
 
-### Tình huống B — Lease mới nhưng Node `Ready=False`
+### Scenario B — Fresh Lease yet Node `Ready=False`
 
-Node `worker-c` vẫn cập nhật Lease, nhưng condition `Ready=False`, reason/message cho thấy container runtime không sẵn sàng. Trong tình huống này, control plane còn nhận heartbeat; nhánh ưu tiên là **runtime và kubelet**.
+Node `worker-c` still renews its Lease, yet `Ready=False` with `reason/message` stating the container runtime is not ready. Here, the control plane still receives heartbeats; the priority branch is **runtime and kubelet**.
 
-Kiểm tra log kubelet/runtime, socket CRI, dung lượng filesystem và trạng thái các Pod hệ thống liên quan. Sau khi xử lý runtime, xác minh Node `Ready=True` và Pod có thể được tạo/chạy bình thường. Khởi động lại runtime mà chưa kiểm tra ảnh hưởng đến Pod đang chạy có thể gây gián đoạn thêm.
+Inspect kubelet/runtime logs, CRI socket, filesystem capacity, and related system Pods. After fixing the runtime, verify the Node returns to `Ready=True` and Pods can be created/run normally. Restarting the runtime without checking running Pods can cause additional disruption.
 
-### Tình huống C — Node `Ready=True` nhưng Pod không schedule được
+### Scenario C — Node `Ready=True` yet Pods fail to schedule
 
-Node `worker-d` `Ready=True`, không có `DiskPressure`/`MemoryPressure`, nhưng Event Pod báo `0/3 nodes are available: Insufficient cpu`.
+Node `worker-d` is `Ready=True` with no `DiskPressure`/`MemoryPressure`, yet Pod Events report `0/3 nodes are available: Insufficient cpu`.
 
-Ở đây không có bằng chứng Node mất heartbeat. Cần xem `Allocatable`, `Allocated resources`, requests của Pod và cấu hình node affinity/taints. Nếu scheduler không còn đủ requests, các hướng giải quyết có thể gồm điều chỉnh requests dựa trên số liệu thực tế, tăng năng lực Node hoặc thay đổi phân bố workload. Đừng sửa kubelet hoặc gỡ taint một cách tùy tiện.
+There is no evidence of a lost heartbeat. Inspect `Allocatable`, `Allocated resources`, Pod requests, and node affinity/taint configs. If the scheduler has no remaining request capacity, viable paths include tuning requests based on real usage, scaling Node capacity, or rebalancing workloads. Never edit kubelet or strip taints arbitrarily.
 
-## 7. Bài thực hành an toàn: chụp ảnh trạng thái Node và lập bảng chẩn đoán
+## 7. Safe Hands-On Exercise: Snapshotting Node State and Building a Diagnostic Table
 
-Lab này **không cố tình làm Node NotReady, không tiêu thụ hết RAM/đĩa và không thay đổi Node**. Bạn có thể thực hiện trên cluster học tập hoặc môi trường được phép đọc thông tin Node. Với production, tuân thủ phạm vi RBAC và chính sách quan sát.
+This lab **never intentionally breaks a Node, exhausts RAM/disk, or mutates Node state**. Run it on a learning cluster or environment where reading Node details is permitted. In production, strictly follow RBAC scope and observation policies.
 
-### 7.1. Thu thập trạng thái read-only
+### 7.1. Read-only state collection
 
-Chọn một Node từ `kubectl get nodes` và thay `<node-name>`:
+Pick a Node from `kubectl get nodes` and substitute `<node-name>`:
 
 ```bash
 kubectl config current-context
@@ -389,9 +389,9 @@ kubectl get lease <node-name> -n kube-node-lease \
 kubectl describe node <node-name>
 ```
 
-Nếu không có quyền `get lease`, ghi rõ “không truy cập được” và tiếp tục với condition/Event. Đừng thay câu trả lời bằng suy đoán.
+If you lack `get lease` permission, record "unauthorized" and proceed with conditions/Events. Never fill gaps with guesses.
 
-### 7.2. Kiểm tra Pod trên Node và Event
+### 7.2. Inspect Pods on the Node and Events
 
 ```bash
 kubectl get pods -A \
@@ -401,67 +401,67 @@ kubectl get events -A \
   --field-selector involvedObject.kind=Node,involvedObject.name=<node-name> \
   --sort-by=.metadata.creationTimestamp
 
-# Tùy chọn: nếu Metrics API sẵn sàng
+# Optional: if Metrics API is ready
 kubectl top node <node-name>
 ```
 
-Đối chiếu Node `Ready`, pressure conditions, taints, Lease và tình trạng các Pod trên Node. Sau đó điền bảng quan sát:
+Cross-check Node `Ready`, pressure conditions, taints, Lease, and Pod states on the Node. Then populate an observation table:
 
-| Dữ liệu | Ví dụ ghi nhận | Cách dùng |
+| Data | Sample Entry | How Used |
 | --- | --- | --- |
-| Cluster / Node | `training-cluster / worker-1` | Tránh nhầm hạ tầng |
-| Node Ready | `True` | Đánh giá tính sẵn sàng |
-| Lease renewTime | Mốc UTC gần thời điểm kiểm tra | Đánh giá heartbeat |
-| Memory/Disk/PIDPressure | `False / False / False` | Xác định pressure |
-| Allocatable / allocated requests | `3.5 CPU / 3.1 CPU` | Đánh giá khả năng scheduling |
-| Taints / unschedulable | `none / false` | Kiểm tra hạn chế đặt Pod |
-| Pod/Events đáng chú ý | `0 Pending; no recent warning` | Đối chiếu workload |
+| Cluster / Node | `training-cluster / worker-1` | Avoid wrong-infrastructure mix-ups |
+| Node Ready | `True` | Assess readiness |
+| Lease renewTime | Recent UTC timestamp near check time | Assess heartbeat |
+| Memory/Disk/PIDPressure | `False / False / False` | Identify pressure |
+| Allocatable / allocated requests | `3.5 CPU / 3.1 CPU` | Assess scheduling capacity |
+| Taints / unschedulable | `none / false` | Check Pod placement restrictions |
+| Notable Pods/Events | `0 Pending; no recent warning` | Cross-check workloads |
 
-Các giá trị trong bảng chỉ là ví dụ, **không phải kết quả thật của cluster**.
+Values in this table are examples only, **not live output from any cluster**.
 
-### 7.3. Tự phân loại ba mẫu dữ liệu giả lập
+### 7.3. Classify three simulated data samples
 
-| Mẫu | Quan sát | Kết luận ưu tiên |
+| Sample | Observation | Priority Conclusion |
 | --- | --- | --- |
-| A | `Ready=Unknown`; Lease ngừng gia hạn; Pod mất readiness | Điều tra mất heartbeat/kết nối và VM/kubelet |
-| B | `Ready=False`; Lease mới; `reason` báo runtime chưa sẵn sàng | Điều tra container runtime/CNI/kubelet |
-| C | `Ready=True`; Lease mới; Event Pod `Insufficient memory` | Điều tra requests và allocatable/scheduling |
+| A | `Ready=Unknown`; Lease stopped renewing; Pods lost readiness | Investigate lost heartbeat/connectivity and VM/kubelet |
+| B | `Ready=False`; fresh Lease; `reason` says runtime not ready | Investigate container runtime/CNI/kubelet |
+| C | `Ready=True`; fresh Lease; Pod Event `Insufficient memory` | Investigate requests and allocatable/scheduling |
 
-Viết một giả thuyết chính và một bằng chứng cần kiểm tra tiếp cho mỗi mẫu. Đây là bài luyện tư duy khoanh vùng; không cần thao tác làm hỏng Node để tái hiện.
+Write one primary hypothesis and one next piece of evidence to verify for each sample. This is an isolation-reasoning exercise; no destructive action on any Node is needed to practice.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “`NotReady` chắc chắn là máy chủ đã tắt” | Có thể là kubelet, mạng, xác thực, runtime hoặc VM; cần Lease và bằng chứng hạ tầng. |
-| “`Ready=False` và `Ready=Unknown` giống nhau” | `False` thường có lỗi quan sát được; `Unknown` thường liên quan không còn trạng thái tin cậy từ Node. |
-| “`SchedulingDisabled` nghĩa là Node hỏng” | Thường do `spec.unschedulable=true` sau cordon; Node vẫn có thể Ready. |
-| “`lastHeartbeatTime` trong Node status cũ nghĩa là mất heartbeat” | Lease có thể được gia hạn thường xuyên hơn; cần đọc cả hai và xét cấu hình cluster. |
-| “CPU dùng thấp thì luôn schedule thêm Pod được” | Scheduler dựa vào requests, allocatable và ràng buộc scheduling. |
-| “Không có `MemoryPressure=True` thì không thể OOM” | Container vẫn có thể OOM do limit riêng hoặc sự kiện cục bộ. |
-| “`kubectl top node` lỗi nghĩa là Node NotReady” | Có thể Metrics API/Metrics Server không hoạt động hoặc thiếu quyền. |
-| “Gỡ taint pressure là sửa xong lỗi” | Taint phản ánh điều kiện cần xử lý; gỡ thủ công có thể làm tình hình xấu hơn. |
-| “Node Ready trở lại là ứng dụng đã khỏe” | Phải kiểm tra Pod Ready, replica, endpoint và request thực tế. |
-| “Drain luôn an toàn cho Node NotReady” | Drain phụ thuộc PDB, Node connectivity, storage và mức độ gián đoạn cho phép. |
+| "`NotReady` definitely means the server is powered off" | Could be kubelet, network, auth, runtime, or VM; verify Lease and infrastructure evidence. |
+| "`Ready=False` and `Ready=Unknown` are the same" | `False` usually reflects an observed error; `Unknown` indicates loss of reliable status from the Node. |
+| "`SchedulingDisabled` means the Node is broken" | Usually `spec.unschedulable=true` after cordon; the Node can still be Ready. |
+| "Old `lastHeartbeatTime` in Node status means lost heartbeat" | Leases may renew more frequently; read both and consider cluster settings. |
+| "Low CPU usage means more Pods can always schedule" | The scheduler evaluates requests, allocatable capacity, and scheduling constraints. |
+| "No `MemoryPressure=True` means OOM cannot happen" | Containers can still OOM from their own limits or local spikes. |
+| "`kubectl top node` failing means the Node is NotReady" | Metrics API/Metrics Server could be down or permissions lacking. |
+| "Removing a pressure taint fixes the error" | Taints reflect real conditions needing resolution; removing them manually makes things worse. |
+| "Node returning to Ready means the application is healthy" | Must verify Pod Ready, replicas, endpoints, and live requests. |
+| "Drain is always safe on a NotReady Node" | Drain safety depends on PDBs, Node connectivity, storage, and acceptable disruption. |
 
-## 9. Tóm tắt quy trình vận hành
+## 9. Operational Workflow Summary
 
-| Câu hỏi | Điểm kiểm tra |
+| Question | Checkpoints |
 | --- | --- |
-| Cluster có truy cập được không? | `kubectl cluster-info`, `kubectl get nodes` |
-| Node đang Ready, False hay Unknown? | `kubectl describe node <node>`, `.status.conditions` |
-| Heartbeat còn được cập nhật không? | `kubectl get lease <node> -n kube-node-lease` |
-| Có áp lực tài nguyên nào? | `MemoryPressure`, `DiskPressure`, `PIDPressure`, Event, metrics |
-| Node còn nhận Pod mới không? | `.spec.unschedulable`, taints, requests, allocatable |
-| Workload nào bị ảnh hưởng? | `kubectl get pods -A --field-selector spec.nodeName=<node>` |
-| Lỗi tại kubelet, runtime hay CNI? | Kubelet/runtime/CNI logs theo quyền truy cập và nền tảng |
-| Sau xử lý đã phục hồi chưa? | Ready/Lease/Pod/replica và đường truy cập dịch vụ thực tế |
+| Is the cluster reachable? | `kubectl cluster-info`, `kubectl get nodes` |
+| Is the Node Ready, False, or Unknown? | `kubectl describe node <node>`, `.status.conditions` |
+| Is the heartbeat updating? | `kubectl get lease <node> -n kube-node-lease` |
+| Are there resource pressures? | `MemoryPressure`, `DiskPressure`, `PIDPressure`, Events, metrics |
+| Can the Node still accept new Pods? | `.spec.unschedulable`, taints, requests, allocatable |
+| Which workloads are affected? | `kubectl get pods -A --field-selector spec.nodeName=<node>` |
+| Is the fault in kubelet, runtime, or CNI? | Kubelet/runtime/CNI logs per access rights and platform |
+| Did it recover after remediation? | Ready/Lease/Pod/replicas and live service access paths |
 
-Trình tự cần ghi nhớ: **xác nhận phạm vi → đọc Node condition → kiểm tra Lease → đối chiếu pressure/tài nguyên → xem Pod/Events → điều tra kubelet/runtime/network → khắc phục có kiểm soát → xác minh workload**. Dùng chuỗi bằng chứng này giúp tránh xử lý nhầm một vấn đề scheduling thông thường như thể Node đã mất heartbeat.
+Sequence to remember: **confirm blast radius → read Node conditions → check Lease → check pressure/resources → inspect Pods/Events → investigate kubelet/runtime/network → remediate cleanly → verify workloads**. Following this evidence chain prevents treating a normal scheduling bottleneck as a lost-heartbeat Node outage.
 
-### Tài liệu Kubernetes chính thức
+### Official Kubernetes documentation
 
-- [Nodes — Node status, conditions và heartbeats](https://kubernetes.io/docs/concepts/architecture/nodes/)
+- [Nodes — Node status, conditions, and heartbeats](https://kubernetes.io/docs/concepts/architecture/nodes/)
 - [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)
 - [Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/)
 - [Reserve compute resources for system daemons](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)

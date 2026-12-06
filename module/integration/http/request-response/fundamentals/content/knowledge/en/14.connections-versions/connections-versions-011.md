@@ -1,37 +1,37 @@
-# ALPN, Alt-Svc và cách nhận biết phiên bản thực tế được dùng
+# ALPN, Alt-Svc, and Identifying the Actual Version Used
 
-Cùng một URL `https://api.example.test/v1/products/42`, trình duyệt có thể dùng **HTTP/1.1**, **HTTP/2** hoặc **HTTP/3** tùy khả năng của client, endpoint, transport và chính sách kết nối. Một lượt tải có thể hiện `h2` trong DevTools; lượt khác hiện `h3`; Java origin phía sau CDN lại log `HTTP/1.1`. Ba kết quả ấy **có thể đồng thời đúng** vì phiên bản HTTP được lựa chọn **trên từng chặng**, không được suy trực tiếp từ URL, port hoặc mã trạng thái.
+For the exact same URL `https://api.example.test/v1/products/42`, a browser might use **HTTP/1.1**, **HTTP/2**, or **HTTP/3** depending on client, endpoint, transport, and connection policy. One load might show `h2` in DevTools; another shows `h3`; meanwhile, the Java origin behind the CDN logs `HTTP/1.1`. All three observations **can simultaneously be true** because HTTP version is chosen **per hop**, never inferred directly from URL, port, or status code.
 
-Để trả lời “phiên bản thực tế là gì?”, cần phân biệt ba câu hỏi:
+To answer "what version was actually used?", separate three questions:
 
-1. **ALPN (*Application-Layer Protocol Negotiation*)**: trong TLS handshake, các endpoint đã **chọn application protocol** nào cho connection, ví dụ `h2`, `http/1.1` hay `h3` trong ngữ cảnh QUIC?
-2. **Alt-Svc (*Alternative Services*)**: origin có **quảng bá một dịch vụ thay thế** mà client *có thể* sử dụng cho request sau, ví dụ HTTP/3 qua UDP 443, không?
-3. **Version actually used**: request cụ thể thực sự được truyền bằng protocol nào **trên hop đang đo**, sau thương lượng, fallback, cache, proxy và connection reuse?
+1. **ALPN (*Application-Layer Protocol Negotiation*)**: during the TLS handshake, which **application protocol** did the endpoints choose for the connection, such as `h2`, `http/1.1`, or `h3` in a QUIC context?
+2. **Alt-Svc (*Alternative Services*)**: did the origin **advertise an alternative service** that the client *may* try on future requests, such as HTTP/3 over UDP 443?
+3. **Version actually used**: over which protocol was a given request actually transmitted **on the measured hop**, after negotiation, fallback, caching, proxies, and connection reuse?
 
-**ALPN chọn giao thức trên một kết nối; Alt-Svc là thông tin khám phá một nơi kết nối khác; version thực tế phải được xác nhận bằng công cụ và logs.** Không có bất kỳ HTTP header thông thường nào biến một TCP connection đã mở thành QUIC.
+**ALPN selects the protocol on a connection; Alt-Svc is discovery metadata for another connection target; actual version must be confirmed via tools and logs.** No ordinary HTTP header turns an already-open TCP connection into QUIC.
 
-Bài thuộc chương **Kết nối và phiên bản**, trong module **HTTP request–response fundamentals**. Ta sẽ kết nối khái niệm discovery/negotiation với URL, method, status code, header, body, cache, redirect, content negotiation và lỗi truyền tải để đọc đúng hành trình client–server.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. We will connect discovery/negotiation to URLs, methods, status codes, headers, bodies, caching, redirects, content negotiation, and transport errors to read client–server journeys accurately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ALPN là **TLS extension**, khác HTTP request header và khác **SNI**.
-2. Đọc ALPN identifiers `http/1.1`, `h2`, `h3`, phân biệt chúng với log `HTTP/1.1`/`HTTP/2`/`HTTP/3`.
-3. So sánh `h2` qua **TLS/TCP** với `h3` qua **QUIC/TLS 1.3/UDP**.
-4. Giải thích `h2c` cleartext và vì sao `Upgrade: h2c` không phải cách bật HTTP/3.
-5. Phân tích `Alt-Svc: h3=":443"; ma=86400`, alternative hostname/port và `clear`.
-6. Phân biệt **advertised**, **offered**, **selected**, **used**; không lấy một tín hiệu làm bằng chứng cho tín hiệu khác.
-7. Phân biệt Alt-Svc với HTTP `3xx Location` redirect, DNS HTTPS/SVCB records và HTTP cache.
-8. Hiểu yêu cầu bảo mật **authority/certificate validation** khi dùng alternative service.
-9. Chẩn đoán sự khác nhau giữa client–CDN, CDN–gateway và gateway–origin.
-10. Quan sát version bằng `curl`, `openssl s_client`, Java 17 `HttpClient`, DevTools và gateway logs.
-11. Tách lỗi **TLS/ALPN/QUIC handshake** khỏi HTTP `421`, `502`, `504` và response body bị cắt.
-12. Giữ đúng HTTP semantics, đặc biệt **cache, redirect, content negotiation và idempotency khi retry**.
+1. Explain that ALPN is a **TLS extension**, distinct from HTTP request headers and **SNI**.
+2. Read ALPN identifiers `http/1.1`, `h2`, and `h3`, distinguishing them from log labels `HTTP/1.1`/`HTTP/2`/`HTTP/3`.
+3. Compare `h2` over **TLS/TCP** with `h3` over **QUIC/TLS 1.3/UDP**.
+4. Explain cleartext `h2c` and why `Upgrade: h2c` is not a way to enable HTTP/3.
+5. Parse `Alt-Svc: h3=":443"; ma=86400`, alternative hostnames/ports, and `clear`.
+6. Distinguish **advertised**, **offered**, **selected**, and **used**; never treat one signal as proof of another.
+7. Distinguish Alt-Svc from HTTP `3xx Location` redirects, DNS HTTPS/SVCB records, and HTTP caches.
+8. Understand **authority/certificate validation** requirements when using an alternative service.
+9. Diagnose differences across client–CDN, CDN–gateway, and gateway–origin hops.
+10. Observe versions using `curl`, `openssl s_client`, Java 17 `HttpClient`, DevTools, and gateway logs.
+11. Separate **TLS/ALPN/QUIC handshake** failures from HTTP `421`, `502`, `504`, and truncated response bodies.
+12. Preserve HTTP semantics, especially **caching, redirects, content negotiation, and idempotency on retries**.
 
-## 2. HTTP semantics không đổi khi giao thức truyền thay đổi
+## 2. HTTP Semantics Stay Unchanged When Transport Protocol Changes
 
-Xét tài nguyên:
+Consider the resource:
 
 ```text
 URL:
@@ -44,7 +44,7 @@ Query:     locale=vi
 Method:    GET
 ```
 
-Request dễ đọc ở HTTP/1.1:
+Readable HTTP/1.1 request:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -54,7 +54,7 @@ Accept-Language: vi
 
 ```
 
-Thông tin request **tương đương về ngữ nghĩa**, dưới dạng đã giải mã ở HTTP/2/3:
+**Semantically equivalent** request info, in decoded HTTP/2/3 form:
 
 ```text
 :method         GET
@@ -65,7 +65,7 @@ accept          application/json
 accept-language vi
 ```
 
-Response tương đương:
+Equivalent response:
 
 ```http
 HTTP/1.1 200 OK
@@ -77,62 +77,62 @@ Vary: Accept-Language
 {"id":42}
 ```
 
-Ở HTTP/2/3, status được biểu diễn qua `:status=200`, field section được HPACK/QPACK mã hóa và body đi qua DATA frames. Nhưng **method, target resource, status, representation và cache semantics không đổi**.
+In HTTP/2/3, the status is represented as `:status=200`, the field section is HPACK/QPACK-encoded, and the body travels in DATA frames. Yet **method, target resource, status, representation, and cache semantics do not change**.
 
-| Câu hỏi | Cách kiểm tra đúng |
+| Question | Right Way to Check |
 | --- | --- |
-| URL là HTTPS? | `https://` scheme |
-| HTTP version trên chặng client? | Actual negotiated/observed version |
-| Server đã trả thành công? | HTTP status và **body hoàn chỉnh** |
-| Dữ liệu thuộc bản tiếng Việt? | `Accept-Language`, `Content-Language`, `Vary` |
-| Body có bị nén? | `Content-Encoding`, không phải ALPN |
-| Có thể tái sử dụng cache? | `Cache-Control`, `ETag`, `Vary` |
-| Server quảng bá khả năng HTTP/3? | `Alt-Svc` hoặc discovery tương ứng |
-| Request đã thật sự dùng HTTP/3? | QUIC/TLS ALPN `h3` và version thực của hop |
+| Is the URL HTTPS? | `https://` scheme |
+| HTTP version on the client hop? | Actual negotiated/observed version |
+| Did the server respond successfully? | HTTP status and **complete body** |
+| Is the data the Vietnamese version? | `Accept-Language`, `Content-Language`, `Vary` |
+| Is the body compressed? | `Content-Encoding`, not ALPN |
+| Can a cache reuse it? | `Cache-Control`, `ETag`, `Vary` |
+| Does the server advertise HTTP/3 capability? | `Alt-Svc` or matching discovery records |
+| Did the request truly use HTTP/3? | QUIC/TLS ALPN `h3` and actual hop version |
 
-**Đừng nhìn `https://`, port 443 hoặc response body JSON để suy ra HTTP/3.**
+**Do not look at `https://`, port 443, or a JSON response body and deduce HTTP/3.**
 
-## 3. Ba nhánh giao thức: h1, h2 và h3
+## 3. Three Protocol Branches: h1, h2, and h3
 
 ```mermaid
 flowchart TB
-    A["Client có HTTPS URL"] --> B{"Transport/protocol được chọn"}
+    A["Client has HTTPS URL"] --> B{"Transport/protocol chosen"}
     B --> T["TCP connection"]
-    T --> TL["TLS handshake, ALPN: h2 hoặc http/1.1"]
-    TL --> H2["HTTP/2 binary frames trên TLS/TCP"]
-    TL --> H1["HTTP/1.1 text message trên TLS/TCP"]
-    B --> Q["QUIC connection qua UDP"]
-    Q --> QT["TLS 1.3 tích hợp, ALPN h3"]
-    QT --> H3["HTTP/3 HEADERS/DATA trên QUIC streams"]
+    T --> TL["TLS handshake, ALPN: h2 or http/1.1"]
+    TL --> H2["HTTP/2 binary frames over TLS/TCP"]
+    TL --> H1["HTTP/1.1 text messages over TLS/TCP"]
+    B --> Q["QUIC connection over UDP"]
+    Q --> QT["Integrated TLS 1.3, ALPN h3"]
+    QT --> H3["HTTP/3 HEADERS/DATA over QUIC streams"]
 ```
 
 - **HTTP/1.1 + HTTPS:** TCP + TLS, HTTP/1.x request/status lines.
-- **HTTP/2 + HTTPS:** TCP + TLS, ALPN thường `h2`, binary frames và HPACK.
-- **HTTP/3:** QUIC trên UDP, TLS 1.3 tích hợp, ALPN `h3`, HTTP/3 frames/QPACK.
-- Hai transport **TCP và QUIC/UDP** không dùng chung một byte-stream connection.
-- Một client có thể giữ nhiều connections và có policy fallback/coalescing khác nhau.
+- **HTTP/2 + HTTPS:** TCP + TLS, usually ALPN `h2`, binary frames and HPACK.
+- **HTTP/3:** QUIC over UDP, integrated TLS 1.3, ALPN `h3`, HTTP/3 frames/QPACK.
+- The two transports **TCP and QUIC/UDP** never share a single byte-stream connection.
+- A client can keep multiple connections with different fallback and coalescing policies.
 
-### 3.1. Cột phân biệt các tín hiệu
+### 3.1. Table Separating Signals
 
-| Thông tin | Tầng | Ý nghĩa | Không chứng minh |
+| Information | Layer | Meaning | Does Not Prove |
 | --- | --- | --- | --- |
-| `https` | URI | Origin dùng HTTPS | h2 hay h3 |
-| DNS A/AAAA | DNS | Địa chỉ IP cho hostname | Actual HTTP version |
-| TLS SNI | TLS | Tên server yêu cầu cho TLS context | Method/path/status |
-| **ALPN** | TLS handshake | Giao thức ứng dụng được chọn | URL target hoặc endpoint upstream |
-| **Alt-Svc** | HTTP response | Alternative service được quảng bá | Request hiện tại dùng alternative |
-| `Host` / `:authority` | HTTP | Target authority | IP peer, user identity |
-| QUIC version | QUIC transport | Phiên bản transport | ALPN hay HTTP status |
-| `:status=200` | HTTP response | Thành công theo semantics | Body đã đến đủ hoặc h3 |
+| `https` | URI | Origin uses HTTPS | h2 or h3 |
+| DNS A/AAAA | DNS | IP address for hostname | Actual HTTP version |
+| TLS SNI | TLS | Server name requested for TLS context | Method/path/status |
+| **ALPN** | TLS handshake | Selected application protocol | Target URL or upstream endpoint |
+| **Alt-Svc** | HTTP response | Advertised alternative service | Current request used alternative |
+| `Host` / `:authority` | HTTP | Target authority | Peer IP, user identity |
+| QUIC version | QUIC transport | Transport version | ALPN or HTTP status |
+| `:status=200` | HTTP response | Semantic success | Complete body arrived or h3 |
 | Request/trace ID | Observability | Correlation | TLS session/stream ID |
 
-## 4. ALPN: TLS extension thương lượng ứng dụng
+## 4. ALPN: TLS Extension Negotiating the Application Protocol
 
-**Application-Layer Protocol Negotiation**, chuẩn hóa ở **RFC 7301**, giúp hai endpoint có TLS xác định **giao thức ứng dụng** trước khi bắt đầu trao đổi dữ liệu ở application layer.
+**Application-Layer Protocol Negotiation**, standardized in **RFC 7301**, enables two TLS endpoints to agree on the **application protocol** before exchanging application-layer data.
 
-Một client có thể gửi danh sách ALPN protocols trong **TLS ClientHello**. Server chọn một protocol phù hợp. Trong trường hợp không có protocol phù hợp theo quy tắc/ngữ cảnh, handshake có thể thất bại (ví dụ TLS alert `no_application_protocol`).
+A client can send a list of ALPN protocols inside **TLS ClientHello**. The server selects an appropriate protocol. If no mutually acceptable protocol exists per rules/context, the handshake can fail (e.g., TLS alert `no_application_protocol`).
 
-### 4.1. Handshake TLS/TCP với HTTP/2
+### 4.1. TLS/TCP Handshake with HTTP/2
 
 ```mermaid
 sequenceDiagram
@@ -141,17 +141,17 @@ sequenceDiagram
 
     C->>S: TCP connect
     C->>S: TLS ClientHello: SNI=api.example.test, ALPN=[h2,http/1.1]
-    Note over S: Chọn protocol ứng dụng chung phù hợp
+    Note over S: Select common compatible application protocol
     S-->>C: TLS handshake: ALPN selected h2
-    Note over C,S: Kiểm tra certificate + hoàn tất TLS
+    Note over C,S: Verify certificate + complete TLS
     C->>S: HTTP/2 connection preface/SETTINGS
     C->>S: Stream 1 HEADERS: GET /v1/products/42
     S-->>C: Stream 1 HEADERS :status=200 + DATA
 ```
 
-Sơ đồ không nhằm cố định vị trí bytes TLS. **Trong TLS 1.3, lựa chọn ALPN được truyền qua EncryptedExtensions**, không nên tuyên bố nó luôn nằm trong ServerHello theo cách mô tả chung cho mọi TLS version.
+This diagram does not lock down exact TLS byte placement. **In TLS 1.3, the selected ALPN is carried in EncryptedExtensions**; do not claim it always sits in ServerHello as a blanket rule across all TLS versions.
 
-### 4.2. Offered không bằng selected
+### 4.2. Offered Does Not Equal Selected
 
 ```text
 Client offers:
@@ -165,19 +165,19 @@ Actual application protocol on this TLS/TCP connection:
   HTTP/1.1
 ```
 
-Một log “client offered h2” **không đủ** để kết luận server đã chọn HTTP/2. Phải xem **selected protocol** và request được giải mã như thế nào trên connection.
+A log saying "client offered h2" **is insufficient** to conclude the server picked HTTP/2. Inspect the **selected protocol** and how requests are parsed on the connection.
 
-Không có yêu cầu chung server phải chọn token đầu tiên trong danh sách client đưa ra; lựa chọn phụ thuộc khả năng và policy.
+There is no general requirement that the server pick the first token in the client's list; selection depends on capability and policy.
 
-### 4.3. Không có ALPN chung
+### 4.3. No Common ALPN
 
-Nếu không thể chọn application protocol phù hợp, TLS handshake có thể thất bại. **Không mặc định** rằng mọi trường hợp ALPN mismatch tự fallback về HTTP/1.1; việc fallback chỉ diễn ra nếu client/endpoint cho phép và thực hiện theo policy.
+If no compatible application protocol can be chosen, the TLS handshake may fail. **Do not assume** every ALPN mismatch automatically falls back to HTTP/1.1; fallback happens only if client/endpoint permit and execute it per policy.
 
-Nếu handshake fail **trước khi có HTTP response**, client có thể không nhận status `500` hay status nào cả. Đó là **TLS/network error**, không phải HTTP response do application tạo.
+If the handshake fails **before any HTTP response**, the client receives neither status `500` nor any status at all. That is a **TLS/network error**, not an application-generated HTTP response.
 
-### 4.4. ALPN không phải HTTP header
+### 4.4. ALPN Is Not an HTTP Header
 
-Không làm:
+Do not do this:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -186,51 +186,51 @@ ALPN: h3
 
 ```
 
-Regular header tên `ALPN` **không đổi** giao thức đã chọn trong TLS handshake. Cũng không thể thêm `?version=h3` vào URL và mong biến TCP thành QUIC.
+A regular header named `ALPN` **cannot change** the protocol chosen during the TLS handshake. Nor can adding `?version=h3` to a URL turn TCP into QUIC.
 
-### 4.5. ALPN selection gắn với connection
+### 4.5. ALPN Selection Is Bound to the Connection
 
-Một TLS/QUIC connection đã chọn application protocol. Khi có nhiều HTTP/2/3 request streams trên cùng connection, **không thương lượng ALPN lại cho từng stream**.
+A TLS/QUIC connection has already chosen its application protocol. When multiple HTTP/2/3 request streams run on the same connection, **ALPN is not renegotiated per stream**.
 
-Nếu client mở connection khác hoặc fallback sang transport khác, connection mới có thể có **ALPN result khác**.
+If a client opens a different connection or falls back to another transport, the new connection may end up with a **different ALPN result**.
 
-## 5. ALPN protocol identifiers thường gặp
+## 5. Common ALPN Protocol Identifiers
 
-| Identifier | Dùng trong bối cảnh | Ý nghĩa |
+| Identifier | Used In Context | Meaning |
 | --- | --- | --- |
 | `http/1.1` | TLS/TCP | HTTP/1.1 |
 | `h2` | TLS/TCP | HTTP/2 |
 | `h3` | QUIC/TLS 1.3 | HTTP/3 |
-| `h2c` | Tên thông dụng HTTP/2 cleartext | **Không phải** token thương lượng HTTP/2 qua TLS ALPN |
-| `HTTP/2.0` (log) | Application/server log | Cách gọi version, không phải ALPN protocol ID |
-| `HTTP/3` (log) | Application/server log | Cách gọi version, không phải ALPN protocol ID |
+| `h2c` | Common name for cleartext HTTP/2 | **Not** an ALPN token for negotiating HTTP/2 over TLS |
+| `HTTP/2.0` (log) | Application/server logs | Version label, not an ALPN protocol ID |
+| `HTTP/3` (log) | Application/server logs | Version label, not an ALPN protocol ID |
 
-### 5.1. HTTP/1.1 khi không dùng ALPN
+### 5.1. HTTP/1.1 Without ALPN
 
-Trong một số ngữ cảnh tương thích qua TLS/TCP, HTTP/1.1 có thể được sử dụng ngay cả khi **không có negotiated ALPN**. Vì thế không nhìn thấy chuỗi `ALPN: http/1.1` trong một log không chứng minh kết nối không mã hóa TLS.
+In some compatibility contexts over TLS/TCP, HTTP/1.1 can be used even **without negotiated ALPN**. Thus not seeing `ALPN: http/1.1` in a log does not prove the connection lacks TLS encryption.
 
-Ngược lại, với yêu cầu thực hiện HTTP/2 qua TLS, cần thương lượng giao thức phù hợp; không nên “đoán h2” nếu server không xác nhận.
+Conversely, to require HTTP/2 over TLS, proper protocol negotiation is needed; never "guess h2" if the server never confirmed it.
 
-### 5.2. h2c: HTTP/2 không TLS
+### 5.2. h2c: HTTP/2 Without TLS
 
-Trong những môi trường hỗ trợ, HTTP/2 có thể chạy cleartext bằng `h2c` qua cơ chế **HTTP/1.1 Upgrade** hoặc **prior knowledge**, không thông qua TLS ALPN.
+In supporting environments, HTTP/2 can run in cleartext as `h2c` via **HTTP/1.1 Upgrade** or **prior knowledge**, without TLS ALPN.
 
-Cấu trúc yêu cầu Upgrade minh họa:
+Illustrative Upgrade request layout:
 
 ```http
 GET /v1/products/42 HTTP/1.1
 Host: api.example.test
 Connection: Upgrade, HTTP2-Settings
 Upgrade: h2c
-HTTP2-Settings: <giá trị được mã hóa đúng đặc tả>
+HTTP2-Settings: <spec-compliant encoded value>
 
 ```
 
-Placeholder của `HTTP2-Settings` không phải giá trị wire hợp lệ để gửi nguyên. HTTP/2 prior knowledge là cơ chế khác. **Không gửi `Upgrade: h2c` bên trong HTTPS với mục đích thay ALPN**, và **không dùng `Upgrade: h3` để nâng cấp sang QUIC**.
+The `HTTP2-Settings` placeholder is not a valid literal wire value. HTTP/2 prior knowledge is a separate mechanism. **Never send `Upgrade: h2c` inside HTTPS to replace ALPN**, and **never send `Upgrade: h3` to upgrade to QUIC**.
 
-## 6. HTTP/3 dùng ALPN trong QUIC/TLS 1.3
+## 6. HTTP/3 Uses ALPN Inside QUIC/TLS 1.3
 
-HTTP/3 sử dụng **QUIC transport trên UDP** và **TLS 1.3 tích hợp**. TLS handshake messages được truyền qua **QUIC CRYPTO frames**, không phải TLS records chạy trên TCP như HTTPS/h2.
+HTTP/3 uses **QUIC transport over UDP** and **integrated TLS 1.3**. TLS handshake messages travel in **QUIC CRYPTO frames**, not TLS records over TCP like HTTPS/h2.
 
 ```mermaid
 sequenceDiagram
@@ -238,77 +238,77 @@ sequenceDiagram
     participant S as QUIC/HTTP3 Server
 
     C->>S: QUIC Initial CRYPTO: ClientHello + ALPN h3
-    S-->>C: QUIC Initial/Handshake CRYPTO: TLS handshake + chọn h3
-    Note over C,S: Certificate validation, key schedule và handshake hoàn tất
+    S-->>C: QUIC Initial/Handshake CRYPTO: TLS handshake + select h3
+    Note over C,S: Certificate validation, key schedule, and handshake finish
     C->>S: QUIC STREAM: HTTP/3 control stream SETTINGS
     S-->>C: QUIC STREAM: HTTP/3 control stream SETTINGS
     C->>S: QUIC request stream: HEADERS GET /v1/products/42
-    S-->>C: Cùng stream: :status=200 + DATA + FIN
+    S-->>C: Same stream: :status=200 + DATA + FIN
 ```
 
-Trình tự được giản lược, không thể hiện đầy đủ TLS flights, SETTINGS ordering, 0-RTT/1-RTT và QUIC packetization. Điều cốt lõi là: **ALPN `h3` được thương lượng trong TLS của QUIC connection**.
+The sequence is simplified, omitting full TLS flights, SETTINGS ordering, 0-RTT/1-RTT, and QUIC packetization. The core point: **ALPN `h3` is negotiated inside the QUIC connection's TLS handshake**.
 
-### 6.1. Một phép TLS/TCP probe không chứng minh HTTP/3
+### 6.1. A TLS/TCP Probe Does Not Prove HTTP/3
 
-`openssl s_client -connect host:443 -alpn h2,http/1.1` thiết lập **TLS/TCP**, giúp xem negotiated h1/h2. Nó **không mở QUIC connection**.
+`openssl s_client -connect host:443 -alpn h2,http/1.1` establishes **TLS/TCP**, letting you see negotiated h1/h2. It **does not open a QUIC connection**.
 
-Gửi token `h3` qua một TLS/TCP probe không khiến connection trở thành HTTP/3. Muốn xác nhận h3, cần **QUIC-capable client** và actual HTTP/3 transfer.
+Passing `-alpn h3` to a TLS/TCP probe does not turn the connection into HTTP/3. Confirming h3 requires a **QUIC-capable client** and actual HTTP/3 transfer.
 
-### 6.2. QUIC version khác ALPN
+### 6.2. QUIC Version Differs from ALPN
 
-- QUIC version quyết định transport packet/protocol format.
-- ALPN `h3` quyết định application protocol là HTTP/3.
-- QUIC Version Negotiation không phải HTTP `300`.
-- TLS certificate hợp lệ chứng minh identity phù hợp cho endpoint/origin, **không** chứng minh HTTP request sẽ thành công theo nghiệp vụ.
+- QUIC version determines transport packet/protocol format.
+- ALPN `h3` determines the application protocol is HTTP/3.
+- QUIC Version Negotiation is not HTTP `300`.
+- A valid TLS certificate proves endpoint/origin identity as appropriate, **not** that the HTTP business request will succeed.
 
-### 6.3. Handshake failure có thể chưa có HTTP status
+### 6.3. Handshake Failures May Have No HTTP Status
 
-Nếu UDP bị chặn, QUIC handshake fail, certificate sai hoặc ALPN không chọn được h3, lỗi có thể xảy ra **trước khi HTTP/3 HEADERS gửi tới server**. Không được tự nói server đã trả `404`/`500` nếu hoàn toàn không có HTTP response.
+If UDP is blocked, QUIC handshake fails, certificate is invalid, or ALPN fails to select h3, failure occurs **before HTTP/3 HEADERS reach the server**. Never claim the server returned `404`/`500` when no HTTP response existed at all.
 
-## 7. ALPN, SNI, authority và peer IP
+## 7. ALPN, SNI, Authority, and Peer IP
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| SNI | `api.example.test` | Hostname phục vụ TLS virtual hosting/certificate |
-| ALPN | `h2` hoặc `h3` | Protocol ứng dụng của connection |
+| SNI | `api.example.test` | Hostname for TLS virtual hosting/certificate selection |
+| ALPN | `h2` or `h3` | Connection's application protocol |
 | HTTP/1.1 Host | `Host: api.example.test` | HTTP target authority |
-| HTTP/2/3 `:authority` | `api.example.test` | Target authority trong HTTP message |
-| Socket/QUIC peer | IP edge và port | Endpoint mạng của hop hiện tại |
-| `Forwarded` / `X-Forwarded-Proto` | `proto=https` | Metadata qua proxy nếu trusted |
-| Tracing ID | `traceparent` | Correlation ứng dụng qua nhiều hop |
+| HTTP/2/3 `:authority` | `api.example.test` | Target authority inside HTTP message |
+| Socket/QUIC peer | Edge IP and port | Network endpoint of current hop |
+| `Forwarded` / `X-Forwarded-Proto` | `proto=https` | Proxy-supplied metadata if trusted |
+| Tracing ID | `traceparent` | Multi-hop application correlation |
 
-**SNI/ALPN thuộc handshake, Host/:authority thuộc request.** Một kết nối bảo mật có thể phục vụ nhiều origins qua connection coalescing nếu thỏa điều kiện certificate/authority/endpoint; không nhất thiết SNI và `:authority` trùng cho mọi request trên connection ấy.
+**SNI/ALPN belong to the handshake; Host/:authority belong to the request.** A single secure connection can serve multiple origins via connection coalescing if certificate/authority/endpoint checks pass; SNI and `:authority` need not match on every request over that connection.
 
-### 7.1. Một connection h2/h3 có thể chứa nhiều authorities?
+### 7.1. Can One h2/h3 Connection Carry Multiple Authorities?
 
-Có thể trong tình huống **connection coalescing** hợp lệ:
+Yes, under valid **connection coalescing**:
 
 ```text
-Connection đã thương lượng h2/h3 và đủ điều kiện:
-  Stream A: :authority = images.example.test
-  Stream B: :authority = api.example.test
+Connection negotiated h2/h3 and eligible:
+  Stream 1: :authority = images.example.test
+  Stream 3: :authority = api.example.test
 
-Yêu cầu:
+Requirements:
   Certificate/origin authority checks,
-  endpoint phù hợp, routing và client policy.
+  compatible endpoint, routing, and client policy.
 ```
 
-Không được dùng “hai hostname trỏ cùng IP” làm căn cứ duy nhất. Nếu endpoint không được cấu hình phục vụ origin của request trên connection đó, có thể trả HTTP **`421 Misdirected Request`**.
+Never treat "two hostnames resolve to the same IP" as sufficient alone. If the endpoint is not configured to serve a request's origin on that connection, HTTP **`421 Misdirected Request`** can be returned.
 
-### 7.2. HTTPS scheme không đồng nghĩa h3
+### 7.2. HTTPS Scheme Does Not Mean h3
 
-Một reverse proxy có thể chấp nhận browser h3 ở phía ngoài nhưng forward đến origin bằng HTTP/1.1. Trên hop nội bộ, `request.getScheme()`/`X-Forwarded-Proto` có thể ghi `https`, nhưng **không nói ALPN browser là gì**.
+A reverse proxy can accept browser h3 externally while forwarding to the origin over HTTP/1.1. On the internal hop, `request.getScheme()`/`X-Forwarded-Proto` may say `https`, yet **say nothing about the browser's ALPN**.
 
-## 8. Alt-Svc: quảng bá alternative service
+## 8. Alt-Svc: Advertising Alternative Services
 
-**Alternative Services (Alt-Svc)**, được mô tả trong **RFC 7838**, cho phép origin quảng bá **một alternative protocol/host/port** mà client có thể dùng để kết nối phục vụ tài nguyên **thuộc chính origin đó**.
+**Alternative Services (Alt-Svc)**, specified in **RFC 7838**, lets an origin advertise **an alternative protocol/host/port** a client may use to reach resources **of that same origin**.
 
-`Alt-Svc` thường xuất hiện như **HTTP response field**. Nó không yêu cầu client chuyển ngay, không tự mở socket và không thay URL resource.
+`Alt-Svc` commonly appears as an **HTTP response field**. It does not force immediate switching, open a socket on its own, or change the resource URL.
 
-### 8.1. Ví dụ cơ bản
+### 8.1. Basic Example
 
 ```text
-Response được gửi bằng HTTP/2:
+Response sent over HTTP/2:
   :status      200
   alt-svc      h3=":443"; ma=86400
   content-type application/json
@@ -317,15 +317,15 @@ DATA:
   {"id":42}
 ```
 
-Giải nghĩa:
+Explanation:
 
-- `h3`: alternative hỗ trợ HTTP/3.
-- `":443"`: port 443, hostname của alternative **mặc định là hostname origin** trong cách viết rút gọn này.
-- `ma=86400`: thời hạn hiệu lực tối đa của quảng bá, đơn vị **giây**, theo quy tắc và client policy.
-- Response hiện tại **vẫn là HTTP/2**; Alt-Svc chỉ giúp client biết có thể thử h3 ở lần kết nối/request khác.
-- Nếu network chặn UDP hoặc client không hỗ trợ HTTP/3, nó có thể tiếp tục dùng h2.
+- `h3`: alternative supports HTTP/3.
+- `":443"`: port 443; the alternative's hostname **defaults to the origin hostname** in this shorthand.
+- `ma=86400`: maximum lifetime of the advertisement in **seconds**, per rules and client policy.
+- This current response **still traveled over HTTP/2**; Alt-Svc merely informs the client it may try h3 on another connection/request.
+- If the network blocks UDP or the client lacks HTTP/3 support, it can keep using h2.
 
-### 8.2. Host/port thay thế
+### 8.2. Alternative Host/Port
 
 ```http
 HTTP/1.1 200 OK
@@ -336,111 +336,111 @@ Content-Length: 9
 {"id":42}
 ```
 
-`quic-edge.example.test:8443` là **điểm kết nối thay thế**. Nó **không tự biến target origin URL** `https://api.example.test/v1/products/42` thành một URL mới.
+`quic-edge.example.test:8443` is the **alternative connection endpoint**. It **does not turn the target origin URL** `https://api.example.test/v1/products/42` into a new URL.
 
-### 8.3. Các thuộc tính thường gặp
+### 8.3. Common Parameters
 
-| Thành phần | Ví dụ | Chức năng |
+| Component | Example | Function |
 | --- | --- | --- |
 | Protocol token | `h3` | Alternative protocol |
-| Authority rút gọn | `":443"` | Dùng hostname của origin, port 443 |
-| Authority đầy đủ | `"quic-edge.example.test:8443"` | Alternative host/port |
-| `ma` | `ma=3600` | Thời gian tối đa quảng bá có hiệu lực, đơn vị giây |
-| `persist` | `persist=1` | Gợi ý liên quan lưu alternative qua thay đổi mạng theo quy tắc; không bắt buộc sử dụng |
-| `clear` | `Alt-Svc: clear` | Yêu cầu xóa alternative services đã lưu thuộc phạm vi liên quan |
+| Shorthand authority | `":443"` | Uses origin's hostname, port 443 |
+| Full authority | `"quic-edge.example.test:8443"` | Alternative host/port |
+| `ma` | `ma=3600` | Max advertisement validity age, in seconds |
+| `persist` | `persist=1` | Hint to retain alternative across network changes per rules; optional |
+| `clear` | `Alt-Svc: clear` | Requests clearing stored alternative services in matching scope |
 
-Có thể quảng bá nhiều alternatives:
+Multiple alternatives can be advertised:
 
 ```http
 Alt-Svc: h3=":443"; ma=86400, h2="tls-edge.example.test:8443"; ma=3600
 ```
 
-Không có nghĩa client bắt buộc thử tất cả cùng lúc; client có quyền quyết định theo policy, khả năng và độ tin cậy.
+This does not force the client to try all of them simultaneously; the client decides per policy, capability, and reliability.
 
-### 8.4. Đổi protocol không đổi target authority
+### 8.4. Switching Protocol Does Not Change Target Authority
 
 ```text
-URL người dùng:
+User URL:
   https://api.example.test/v1/products/42
 
 Alternative:
   h3="quic-edge.example.test:8443"
 
-Đích kết nối mạng:
+Network connection target:
   quic-edge.example.test:8443 (QUIC/UDP)
 
-HTTP/3 request logic:
+Logical HTTP/3 request:
   :method    GET
   :scheme    https
   :authority api.example.test
   :path      /v1/products/42
 ```
 
-**`:authority` vẫn đại diện origin logic**, không phải tên alternative edge. Nếu tự rewrite sai, virtual host, cache key và authorization có thể thay đổi.
+**`:authority` still represents the logical origin**, not the alternative edge's hostname. Mistakenly rewriting it can break virtual hosting, cache keys, and authorization.
 
-### 8.5. Alternative service phải có thẩm quyền với origin
+### 8.5. Alternative Services Must Be Authoritative for the Origin
 
-Đối với HTTPS, client cần có assurance/certificate validation phù hợp để alternative endpoint **được phép phục vụ origin gốc**. Không bỏ hostname verification để ép HTTP/3. Một string `Alt-Svc` do nguồn không đáng tin cung cấp không phải giấy phép để chuyển secret sang server bất kỳ.
+For HTTPS, the client needs appropriate assurance/certificate validation confirming the alternative endpoint **is authorized to serve the original origin**. Never skip hostname verification to force HTTP/3. An `Alt-Svc` string from an untrusted source is not permission to send secrets to an arbitrary server.
 
-## 9. Alt-Svc là quảng bá, ALPN là thương lượng, actual mới là kết quả
+## 9. Alt-Svc Is Advertisement, ALPN Is Negotiation, Actual Is Outcome
 
 ```mermaid
 flowchart TD
-    A["Client gửi GET qua h2"] --> B["Response có Alt-Svc: h3=:443"]
-    B --> C["Client lưu alternative nếu chấp nhận"]
-    C --> D{"Client chọn thử h3 ở request sau?"}
-    D -->|"Không"| H2["Giữ h2/h1 phù hợp"]
-    D -->|"Có"| Q["QUIC UDP connect + TLS 1.3 + ALPN h3"]
-    Q --> E{"QUIC/ALPN/certificate thành công?"}
-    E -->|"Có"| H3["Actual h3 cho request mới"]
-    E -->|"Không"| F["Fallback hoặc fail theo policy"]
+    A["Client sends GET over h2"] --> B["Response includes Alt-Svc: h3=:443"]
+    B --> C["Client stores alternative if accepted"]
+    C --> D{"Client chooses to try h3 on later request?"}
+    D -->|"No"| H2["Keep appropriate h2/h1"]
+    D -->|"Yes"| Q["QUIC UDP connect + TLS 1.3 + ALPN h3"]
+    Q --> E{"QUIC/ALPN/certificate succeeded?"}
+    E -->|"Yes"| H3["Actual h3 for new request"]
+    E -->|"No"| F["Fallback or fail per policy"]
     F --> H2
 ```
 
-Muốn có request h3 thực sự cần nhiều bước: client hỗ trợ QUIC/H3, biết alternative, có UDP path, được cấp certificate/authority phù hợp và chọn protocol thành công.
+Actually getting an h3 request requires multiple steps: client supports QUIC/H3, knows the alternative, has a working UDP path, passes certificate/authority validation, and negotiates the protocol.
 
-### 9.1. Những thứ có thể khiến client giữ h2
+### 9.1. Things That Can Keep the Client on h2
 
-- Chưa có Alt-Svc state hoặc state đã hết hạn.
-- Browser/tool chưa hỗ trợ HTTP/3.
-- UDP/443 bị chặn, packet loss/MTU/path problem.
-- Certificate hoặc ALPN `h3` không hợp lệ.
-- Client đang reuse một connection h2.
-- Kết nối h3 đang thử song song nhưng h2 đáp ứng trước.
-- Chính sách doanh nghiệp/privacy/network không cho dùng alternative.
-- Resource từ cache/Service Worker, không có request mạng mới.
-- Server quảng bá Alt-Svc stale/sai port.
-- Endpoint phân phối theo POP, có nơi hỗ trợ, nơi chưa.
+- No Alt-Svc state yet or state expired.
+- Browser/tool lacks HTTP/3 support.
+- UDP/443 blocked, or packet loss/MTU/path issues.
+- Invalid certificate or ALPN `h3` mismatch.
+- Client reusing an existing h2 connection.
+- Parallel h3 connection attempt still connecting while h2 answers first.
+- Enterprise/privacy/network policy disabling alternatives.
+- Resource served from cache/Service Worker with no network request.
+- Server advertising stale/wrong-port Alt-Svc.
+- Anycast/POP differences where some edge locations support it and others do not.
 
-**“Alt-Svc được thấy” khác “h3 được dùng”.** Kết quả thực tế thuộc request/connection đã đo.
+**"Saw Alt-Svc" differs from "used h3".** Actual outcome belongs to the measured request/connection.
 
-## 10. Alt-Svc khác HTTP redirect
+## 10. Alt-Svc Differs from HTTP Redirects
 
 ```text
 Alternative service:
   URL: https://api.example.test/v1/p
   Alt-Svc: h3=":443"; ma=3600
-  URL target không đổi; có thể đổi transport/endpoint.
+  Target URL unchanged; transport/endpoint may change.
 
 HTTP redirect:
   URL: https://api.example.test/v1/p
   HTTP 308 + Location: https://api.example.test/v2/p
-  Client tạo một HTTP request mới tới Location.
+  Client creates a new HTTP request to Location.
 ```
 
-| Tiêu chí | Alt-Svc | HTTP 3xx redirect |
+| Criterion | Alt-Svc | HTTP 3xx Redirect |
 | --- | --- | --- |
-| Tín hiệu | `Alt-Svc` response field | `3xx` + `Location` |
-| Thay origin URL? | Không tự thay URL origin | Có thể đổi path/authority/scheme |
-| Chuyển giao thức? | Gợi ý alternative protocol | Không phải mục đích trực tiếp |
-| Khi áp dụng? | Theo client cache/policy sau quảng bá | Client quyết định theo redirect semantics |
-| Method/body | Không thay HTTP semantics | `307`/`308` giữ method/body khi theo; `303` thường sang GET |
-| Credential scope | Giữ original origin, vẫn validate alternative | Phải xem origin mới và policy credential |
-| Tuổi quảng bá | `ma` | Redirect caching theo HTTP rules |
+| Signal | `Alt-Svc` response field | `3xx` + `Location` |
+| Changes origin URL? | Never changes origin URL | Can change path/authority/scheme |
+| Switches protocol? | Hints alternative protocol | Not its direct purpose |
+| When applied? | Per client cache/policy after advertisement | Client acts per redirect semantics |
+| Method/body | Does not alter HTTP semantics | `307`/`308` preserve method/body when followed; `303` usually switches to GET |
+| Credential scope | Keeps original origin, still validates alternative | Must evaluate new origin and credential policy |
+| Advertisement age | `ma` | Redirect caching per HTTP rules |
 
-**Alt-Svc không phải “301 để bật h3”**. Và QUIC Retry phục vụ address validation trong handshake, **không phải** redirect HTTP `307`.
+**Alt-Svc is not a "301 to enable h3".** And QUIC Retry handles address validation during handshakes, **not** an HTTP `307` redirect.
 
-## 11. Alt-Svc cache khác HTTP response cache
+## 11. Alt-Svc Cache Differs from HTTP Response Cache
 
 ```http
 HTTP/1.1 200 OK
@@ -453,20 +453,20 @@ Content-Length: 9
 {"id":42}
 ```
 
-- `ma=86400` liên quan **trạng thái alternative service**.
-- `max-age=60` trong `Cache-Control` liên quan **freshness của HTTP response representation**.
-- `ETag` là validator cho representation, không phải ALPN/Alt-Svc version.
-- `Vary` điều khiển lựa chọn cached variant theo request fields.
-- Một browser cache HIT có thể **không gửi request network mới**, vậy không có “HTTP version mới” của lượt cache-only đó.
+- `ma=86400` governs **alternative service state**.
+- `max-age=60` in `Cache-Control` governs **freshness of the HTTP response representation**.
+- `ETag` is a representation validator, not an ALPN/Alt-Svc version.
+- `Vary` governs cached variant selection by request fields.
+- A browser cache HIT can **send zero new network requests**, so there is no "new HTTP version" for that cache-only lookup.
 
-| Trạng thái | Lưu gì? | Cơ chế |
+| State | What It Stores | Mechanism |
 | --- | --- | --- |
-| Alt-Svc state | Alternative protocol/host/port theo origin | `Alt-Svc` và `ma` |
+| Alt-Svc state | Alternative protocol/host/port per origin | `Alt-Svc` and `ma` |
 | HTTP cache | Response body, headers, freshness/validators | `Cache-Control`, `ETag`, `Vary` |
-| DNS cache | Host/address và DNS metadata | DNS TTL/resolver policy |
-| TLS resumption state | Thông tin giúp handshake sau | TLS 1.3/session state |
-| Connection pool | Connections đã thương lượng protocol | Client runtime/network |
-| HPACK/QPACK table | Field entries để nén headers | HTTP/2/3 compression, không phải HTTP cache |
+| DNS cache | Host/address and DNS metadata | DNS TTL/resolver policy |
+| TLS resumption state | Info assisting future handshakes | TLS 1.3/session state |
+| Connection pool | Connections with already-negotiated protocols | Client runtime/network |
+| HPACK/QPACK tables | Field entries for header compression | HTTP/2/3 compression, not HTTP cache |
 
 ### 11.1. Alt-Svc: clear
 
@@ -474,28 +474,28 @@ Content-Length: 9
 Alt-Svc: clear
 ```
 
-Value `clear` cho phép loại bỏ stored alternative services trong scope tương ứng. Khi đang rollback h3, cần đảm bảo advertised state không tiếp tục chỉ client tới endpoint không còn phục vụ; việc client nhận/xử lý `clear` phụ thuộc có nhận được response hợp lệ và policy.
+The `clear` value tells clients to remove stored alternative services in the matching scope. During an h3 rollback, ensure stale advertised state does not keep sending clients to an endpoint no longer serving h3; whether clients receive and process `clear` depends on receiving a valid response and policy.
 
-Không khẳng định mọi browser lập tức quên toàn bộ DNS, TLS session, HTTP response cache và connection pool chỉ vì có `Alt-Svc: clear`.
+Never assume every browser instantly wipes all DNS, TLS sessions, HTTP response caches, and connection pools solely because `Alt-Svc: clear` arrived.
 
-## 12. DNS HTTPS/SVCB records: một kênh discovery khác
+## 12. DNS HTTPS/SVCB Records: Another Discovery Channel
 
-**DNS HTTPS/SVCB records** (ví dụ theo RFC 9460) có thể quảng bá ALPN và hints về alternative endpoint mà không cần client đợi response HTTP đầu tiên, nếu resolver/client hỗ trợ.
+**DNS HTTPS/SVCB records** (e.g., per RFC 9460) can advertise ALPN tokens and alternative endpoint hints without waiting for the first HTTP response, if resolver and client support them.
 
-Phân biệt:
+Distinguish:
 
-- **DNS HTTPS/SVCB:** thông tin khám phá dịch vụ qua DNS.
-- **Alt-Svc:** thông tin quảng bá alternative service trong HTTP response.
-- **ALPN:** negotiated application protocol qua TLS handshake của connection thực.
-- **Actual HTTP version:** quan sát từ request đã được xử lý trên kết nối đã chọn.
+- **DNS HTTPS/SVCB:** service discovery metadata via DNS.
+- **Alt-Svc:** alternative service advertisement inside an HTTP response.
+- **ALPN:** negotiated application protocol in the actual connection's TLS handshake.
+- **Actual HTTP version:** observed on the processed request over the chosen connection.
 
-Một DNS hint về h3 **không chứng minh** UDP path, certificate/authority, ALPN hay HTTP/3 request thực sự thành công.
+A DNS hint for h3 **does not prove** the UDP path, certificate/authority, ALPN, or HTTP/3 request actually succeeds.
 
-### 12.1. DNS record không phải HTTP response
+### 12.1. A DNS Record Is Not an HTTP Response
 
-DNS cung cấp metadata, không trả `HTTP/3 200 OK` hoặc JSON representation. Client phải tự kết nối và thực hiện HTTP request. Cũng không nên tự cho phép một DNS hint bỏ qua TLS hostname verification.
+DNS supplies metadata; it never returns `HTTP/3 200 OK` or a JSON representation. The client must still connect and perform the HTTP request. Never allow a DNS hint to bypass TLS hostname verification.
 
-## 13. Tình huống điển hình: lượt đầu h2, lượt sau h3
+## 13. Typical Scenario: First Turn h2, Next Turn h3
 
 ```mermaid
 sequenceDiagram
@@ -508,22 +508,22 @@ sequenceDiagram
     E-->>C: ALPN selected h2
     C->>E: HTTP/2 GET /v1/products/42
     E-->>C: HTTP/2 200 + Alt-Svc h3=:443
-    Note over C: Client ghi nhận alternative nếu chấp nhận
+    Note over C: Client records alternative if accepted
     C->>E: QUIC/UDP Initial + TLS1.3 ClientHello ALPN=h3
     E-->>C: QUIC/TLS h3 negotiated
     C->>E: HTTP/3 GET /v1/products/43
     E-->>C: HTTP/3 200 + DATA
 ```
 
-Điều đúng:
+What holds true:
 
-1. Response đầu **được truyền qua HTTP/2**, dù có quảng bá h3.
-2. Response sau **có thể** đi qua h3, nếu client chọn thử/QUIC thành công.
-3. Browser không bắt buộc thực hiện đúng thứ tự này; có thể thử parallel/fallback/có Alt-Svc cache sẵn.
-4. URL origin và HTTP semantics có thể giữ nguyên.
-5. TLS ALPN không được “đổi tại chỗ” trên connection h2: h3 sử dụng connection QUIC **khác**.
+1. The first response **traveled over HTTP/2**, even while advertising h3.
+2. The next response **may** travel over h3, if the client tries and QUIC succeeds.
+3. Browsers are not forced into this exact sequence; they may race in parallel, fall back, or already hold cached Alt-Svc.
+4. Origin URL and HTTP semantics stay unchanged.
+5. TLS ALPN is never "swapped in place" on the h2 connection: h3 uses a **separate QUIC connection**.
 
-## 14. Fallback: vì sao đã quảng bá h3 vẫn dùng h2
+## 14. Fallback: Why h2 Is Still Used Even When h3 Was Advertised
 
 ```mermaid
 sequenceDiagram
@@ -531,59 +531,59 @@ sequenceDiagram
     participant N as Network
     participant E as Edge
 
-    Note over C: Có Alt-Svc h3 cho origin
-    C->>N: Thử QUIC/UDP 443 + ALPN h3
-    Note over N: UDP bị chặn hoặc QUIC handshake không hoàn tất
-    Note over C: Fallback theo policy
+    Note over C: Has Alt-Svc h3 for origin
+    C->>N: Try QUIC/UDP 443 + ALPN h3
+    Note over N: UDP blocked or QUIC handshake fails to finish
+    Note over C: Fallback per policy
     C->>E: TCP/TLS ClientHello ALPN=[h2,http/1.1]
     E-->>C: ALPN selected h2
     C->>E: GET /v1/products/42 via HTTP/2
     E-->>C: HTTP/2 response :status=200
 ```
 
-Lượt này **actual protocol là HTTP/2** ở client-edge, bất kể Alt-Svc từng nói HTTP/3 có thể dùng. Nếu client chạy chế độ **h3-only**, nó có thể fail thay vì fallback.
+This turn's **actual protocol is HTTP/2** on client–edge, regardless of Alt-Svc previously advertising HTTP/3. If a client runs in **h3-only** mode, it will fail instead of falling back.
 
-### 14.1. Lỗi UDP khác lỗi ứng dụng
+### 14.1. UDP Errors Differ from Application Errors
 
-- UDP bị firewall chặn: có thể không hoàn thành QUIC handshake.
-- Certificate/ALPN không hợp lệ: có thể lỗi TLS/QUIC trước HTTP.
-- HTTP `404`: đã có **HTTP response** từ application/proxy.
-- HTTP `504`: gateway đã tạo response timeout khi chờ upstream.
-- Browser dùng h2 do cache connection: không nhất thiết h3 endpoint đang lỗi.
+- UDP blocked by firewall: QUIC handshake fails to complete.
+- Invalid certificate/ALPN: TLS/QUIC error prior to HTTP.
+- HTTP `404`: an **HTTP response** came back from application/proxy.
+- HTTP `504`: the gateway generated a timeout response waiting on upstream.
+- Browser uses h2 due to cached connection: does not necessarily mean the h3 endpoint is broken.
 
-Không quy mọi trường hợp “không thấy h3” thành backend Spring controller sai.
+Never blame every "missing h3" case on a broken backend Spring controller.
 
-## 15. Version là theo hop: CDN h3, gateway h2, origin h1
+## 15. Version Is Per Hop: CDN h3, Gateway h2, Origin h1
 
 ```mermaid
 flowchart LR
-    B["Browser"] -->|"HTTP/3 trên QUIC/UDP, ALPN h3"| E["CDN Edge"]
-    E -->|"HTTP/2 trên TLS/TCP, ALPN h2"| G["API Gateway"]
-    G -->|"HTTP/1.1 trên TCP hoặc TLS/TCP"| O["Java Origin"]
+    B["Browser"] -->|"HTTP/3 over QUIC/UDP, ALPN h3"| E["CDN Edge"]
+    E -->|"HTTP/2 over TLS/TCP, ALPN h2"| G["API Gateway"]
+    G -->|"HTTP/1.1 over TCP or TLS/TCP"| O["Java Origin"]
 ```
 
-Tất cả những điều sau **có thể cùng đúng**:
+All of the following **can be true simultaneously**:
 
-- DevTools của browser báo `h3`.
-- CDN upstream log báo `HTTP/2`.
-- Gateway upstream log báo `HTTP/1.1`.
-- Java Servlet request log báo `HTTP/1.1`.
-- Client nhận status `200` và JSON giống các phiên bản khác.
+- Browser DevTools reports `h3`.
+- CDN upstream log reports `HTTP/2`.
+- Gateway upstream log reports `HTTP/1.1`.
+- Java Servlet request log reports `HTTP/1.1`.
+- Client receives `200` and identical JSON to other versions.
 
-### 15.1. Proxy dịch biểu diễn, không copy bytes
+### 15.1. Proxies Translate Representations, Never Copy Raw Bytes
 
-| Hop frontend | Hop upstream | Proxy phải làm gì? |
+| Frontend Hop | Upstream Hop | What Must the Proxy Do? |
 | --- | --- | --- |
-| h3/QPACK/QUIC | h2/HPACK/TCP | Decode/encode header fields và frame/stream |
+| h3/QPACK/QUIC | h2/HPACK/TCP | Decode/encode header fields and frames/streams |
 | h2/HPACK/TCP | h1/TCP | `:method`/`:path`/`:authority` → request line/Host |
-| h1/TCP | h2 hoặc h3 | Request line/Host → pseudo-headers, xử lý hop-by-hop fields |
-| Response h1 | Response h2/h3 | Status line → `:status`, body → DATA framing |
+| h1/TCP | h2 or h3 | Request line/Host → pseudo-headers, handle hop-by-hop fields |
+| h1 response | h2/h3 response | Status line → `:status`, body → DATA framing |
 
-`Connection: keep-alive` và `Transfer-Encoding: chunked` của HTTP/1.1 **không được gửi nguyên** như regular HTTP/2/3 fields. Alt-Svc và forwarded metadata cũng cần policy phù hợp; không nên để client định đoạt routing nội bộ qua một header chưa tin cậy.
+HTTP/1.1's `Connection: keep-alive` and `Transfer-Encoding: chunked` **must not be sent verbatim** as regular HTTP/2/3 fields. Alt-Svc and forwarded metadata also need proper policies; never let clients dictate internal routing via untrusted headers.
 
-### 15.2. Không dùng một trường “version” duy nhất cho cả request chain
+### 15.2. Never Use One Single "Version" Field for the Entire Request Chain
 
-Nên mô tả:
+Describe per hop:
 
 ```text
 client_to_edge:
@@ -601,14 +601,13 @@ gateway_to_origin:
   http_version = HTTP/1.1
 ```
 
-Nếu một **CDN cache HIT** và không gửi upstream, không có hop edge→gateway/origin cho request lượt ấy.
+If a **CDN cache HIT** avoids calling upstream, there are no edge→gateway/origin hops for that turn.
 
+## 16. Connection Reuse and Coalescing Complicate Measurement
 
-## 16. Connection reuse và coalescing làm phép đo khó hơn
+TLS/QUIC ALPN is negotiated when the **connection is established**. An HTTP client can keep that connection open across many requests, and connection pools can reuse it when origin/authority/security policies allow.
 
-TLS/QUIC ALPN được thương lượng khi **kết nối được thiết lập**. Một HTTP client có thể giữ connection hoạt động cho nhiều requests, và connection pool có thể tái sử dụng nó nếu origin/authority/security policy cho phép.
-
-### 16.1. Không phải request nào cũng có TLS handshake mới
+### 16.1. Not Every Request Performs a New TLS Handshake
 
 ```text
 Connection C1:
@@ -619,14 +618,14 @@ Connection C1:
   t=900ms  HTTP/2 stream 5 GET /c
 ```
 
-Ba request `/a`, `/b`, `/c` dùng **một negotiated ALPN result** của connection C1. Việc không thấy ClientHello mới khi `/c` bắt đầu **không có nghĩa** HTTP/2 không được thương lượng.
+All three requests `/a`, `/b`, `/c` use the **one negotiated ALPN result** of connection C1. Not seeing a new ClientHello when `/c` begins **does not mean** HTTP/2 wasn't negotiated.
 
-### 16.2. Connection coalescing và request authority
+### 16.2. Connection Coalescing and Request Authority
 
-HTTP/2 hoặc HTTP/3 có thể reuse một connection cho nhiều origins khi thỏa điều kiện của giao thức, server authority/certificate, DNS/endpoint và policy.
+HTTP/2 or HTTP/3 can reuse one connection across multiple origins when protocol, server authority/certificate, DNS/endpoint, and policy checks pass.
 
 ```text
-Connection HTTP/2 đã chọn ALPN h2:
+HTTP/2 connection with selected ALPN h2:
 
   Stream 1:
     :authority images.example.test
@@ -636,38 +635,38 @@ Connection HTTP/2 đã chọn ALPN h2:
     :authority api.example.test
     :path      /v1/products/42
 
-Chỉ hợp lệ nếu coalescing checks tương ứng được đáp ứng.
+Valid only if matching coalescing checks are satisfied.
 ```
 
-Không mặc định hai hosts trùng IP là đủ. Nếu target authority không được phục vụ phù hợp trên connection hiện tại, HTTP response `421 Misdirected Request` có thể xảy ra.
+Never assume two hosts sharing an IP is sufficient. If a target authority is not properly served on the current connection, HTTP `421 Misdirected Request` can occur.
 
-### 16.3. QUIC migration không đàm phán ALPN lại trên từng stream
+### 16.3. QUIC Migration Does Not Renegotiate ALPN per Stream
 
-Khi một QUIC connection đã chọn ALPN `h3` và sau đó đổi network path (Wi-Fi → di động) bằng QUIC connection migration hợp lệ, **ALPN của connection không tự đổi**. Việc chuyển mạng có thể làm connection fail hoặc cần path validation, nhưng đó là vấn đề transport, không phải “h3 thành h2” trên cùng connection.
+When a QUIC connection selected ALPN `h3` and later switches network paths (Wi-Fi → cellular) via valid QUIC connection migration, **the connection's ALPN does not change automatically**. Switching networks may fail the connection or require path validation, which is a transport event, not "h3 turning into h2" on the same connection.
 
-Nếu client fallback sang HTTP/2/TCP, nó sử dụng **kết nối khác** theo policy.
+If the client falls back to HTTP/2/TCP, it opens a **different connection** per policy.
 
-## 17. Browser DevTools: actual protocol cho từng request
+## 17. Browser DevTools: Actual Protocol per Request
 
-Trong nhiều trình duyệt, Network panel có cột **Protocol** hoặc **Version** (tên/cách bật phụ thuộc browser/version). Các giá trị thường là:
+In many browsers, the Network panel has a **Protocol** or **Version** column (name/visibility depends on browser/version). Typical values:
 
-- `h2` — HTTP/2 của hop browser → endpoint mạng.
-- `h3` — HTTP/3 của hop browser → endpoint mạng.
+- `h2` — HTTP/2 on browser → network endpoint hop.
+- `h3` — HTTP/3 on browser → network endpoint hop.
 - `http/1.1` — HTTP/1.1.
-- Không có value rõ — có thể là Service Worker, cache, loại request không đi network hoặc hạn chế giao diện.
+- Blank/unclear — may be Service Worker, cache, non-network request, or UI quirk.
 
-### 17.1. Quy trình quan sát
+### 17.1. Observation Workflow
 
-1. Mở DevTools → **Network** và bật cột Protocol/Version nếu chưa hiển thị.
-2. Tạo request cụ thể tới API.
-3. Đối chiếu **Request URL**, **Method**, **Status**, **Protocol**, **Remote Address** nếu có.
-4. Kiểm tra **Response Headers** có `Alt-Svc` và `Location` hay không.
-5. Kiểm tra **Size/Transferred** và nguồn dữ liệu từ **memory cache/disk cache/Service Worker**.
-6. Kiểm tra Timing, waterfall và redirect chain.
-7. Thực hiện lại trên connection/network/test state phù hợp; tách lần đầu và lần đã warm alternative.
-8. Đối chiếu access logs của CDN/gateway khi cần biết upstream protocol.
+1. Open DevTools → **Network** and enable the Protocol/Version column if hidden.
+2. Trigger the specific API request.
+3. Inspect **Request URL**, **Method**, **Status**, **Protocol**, and **Remote Address** if shown.
+4. Check **Response Headers** for `Alt-Svc` and `Location`.
+5. Check **Size/Transferred** and whether served from **memory cache/disk cache/Service Worker**.
+6. Inspect Timing, waterfall, and redirect chain.
+7. Repeat across clean/warmed states; separate first load from warmed-alternative runs.
+8. Cross-check CDN/gateway access logs to learn upstream protocols.
 
-### 17.2. Một log tưởng như mâu thuẫn
+### 17.2. A Seemingly Contradictory Log
 
 ```text
 DevTools request:
@@ -679,42 +678,42 @@ Response header:
   alt-svc: h3=":443"; ma=86400
 ```
 
-**Giải thích đúng:** request đang xem là **h2**. Header Alt-Svc chỉ quảng bá rằng client có thể thử h3 ở một thời điểm phù hợp sau đó. Không kết luận browser “đáng lẽ phải ghi h3”.
+**Correct explanation:** the observed request used **h2**. The `Alt-Svc` header only advertises that the client may try h3 at a suitable later time. Do not conclude the browser "should have displayed h3".
 
-### 17.3. Disable cache chưa chắc xóa Alt-Svc state
+### 17.3. Disable Cache Does Not Necessarily Clear Alt-Svc State
 
-Browser có thể lưu riêng:
+Browsers store separately:
 
-- DNS cache và DNS HTTPS/SVCB hints.
+- DNS cache and DNS HTTPS/SVCB hints.
 - TLS resumption state.
 - HTTP connection pools.
 - Alt-Svc/alternative services state.
 - HTTP response cache.
 - Service Worker state.
 
-Nút **Disable cache** trong DevTools không nhất thiết xóa tất cả. Khi thiết kế test, phải biết state nào được reset hoặc dùng một profile/network lab có kiểm soát. Không suy cụ thể mọi trình duyệt đều quản lý các state giống nhau.
+Checking **Disable cache** in DevTools does not necessarily wipe all of these. When designing tests, know which state was reset or use a controlled profile/network lab. Never assume all browsers manage these states identically.
 
-### 17.4. Cột Protocol không cho biết origin-hop
+### 17.4. The Protocol Column Does Not Reveal the Origin Hop
 
-Nếu browser đi tới CDN, Protocol chỉ nói về hop **browser↔CDN**. Java origin phía sau có thể nhận HTTP/1.1. Nếu CDN cache HIT, origin có thể **không thấy request nào cả**.
+If the browser talks to a CDN, Protocol describes only **browser↔CDN**. The Java origin behind it may receive HTTP/1.1. On a CDN cache HIT, the origin might **see no request at all**.
 
-## 18. curl: kiểm tra HTTP version thật, không chỉ version mong muốn
+## 18. curl: Checking Actual HTTP Version, Not Just Desired Version
 
-`curl` thuận tiện vì có thể thử h1/h2/h3, đọc verbose ALPN và in version của transfer. Tuy nhiên khả năng phụ thuộc **cách binary được build**.
+`curl` is convenient because it can attempt h1/h2/h3, log verbose ALPN, and print the transfer's version. However, capabilities depend on **how the binary was built**.
 
-### 18.1. Preflight curl
+### 18.1. curl Preflight
 
 ```bash
 curl --version
 ```
 
-Kiểm tra hỗ trợ **HTTP2** và **HTTP3/QUIC**. Một binary không có HTTP3 có thể báo lỗi khi truyền `--http3`; đó là **hạn chế công cụ**, không phải bằng chứng server không hỗ trợ.
+Verify support for **HTTP2** and **HTTP3/QUIC**. A binary built without HTTP3 will error on `--http3`; that is a **tool limitation**, not proof the server lacks support.
 
-### 18.2. Thử từng phiên bản
+### 18.2. Testing Each Version
 
 ```bash
-# api.example.test là hostname minh họa.
-# Thay bằng endpoint HTTPS thật và được phép kiểm thử.
+# api.example.test is an illustrative hostname.
+# Replace with a real HTTPS endpoint you are permitted to test.
 
 curl --verbose --http1.1 \
   'https://api.example.test/v1/products/42'
@@ -722,25 +721,25 @@ curl --verbose --http1.1 \
 curl --verbose --http2 \
   'https://api.example.test/v1/products/42'
 
-# Chỉ khi curl build có HTTP3/QUIC:
+# Only when curl build includes HTTP3/QUIC:
 curl --verbose --http3 \
   'https://api.example.test/v1/products/42'
 
-# Yêu cầu h3-only, không fallback theo chế độ này:
+# Require h3-only, no fallback in this mode:
 curl --verbose --http3-only \
   'https://api.example.test/v1/products/42'
 ```
 
-Diễn giải cẩn thận:
+Interpret carefully:
 
-- `--http1.1` chọn HTTP/1.1 cho transfer tương ứng.
-- `--http2` yêu cầu/ưu tiên HTTP/2 và có thể sử dụng HTTP/1.1 khi không thương lượng được h2 theo policy/điều kiện.
-- `--http3` có thể thử HTTP/3 và fallback sang h2/h1 tùy build/implementation.
-- `--http3-only` hữu ích để kiểm tra đường h3 thực; nếu UDP/QUIC không hoạt động nó có thể fail thay vì fallback.
+- `--http1.1` selects HTTP/1.1 for that transfer.
+- `--http2` requests/prefers HTTP/2 and may use HTTP/1.1 when h2 cannot be negotiated per policy/conditions.
+- `--http3` can attempt HTTP/3 and fall back to h2/h1 depending on build/implementation.
+- `--http3-only` is ideal for testing the real h3 path; if UDP/QUIC fails, it errors rather than falling back.
 
-**Luôn in/quan sát version thực tế.**
+**Always print and verify the actual version.**
 
-### 18.3. In status và version
+### 18.3. Printing Status and Version
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -749,17 +748,17 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/v1/products/42'
 ```
 
-Ví dụ output có thể là:
+Example output:
 
 ```text
 status=200 version=2
 ```
 
-Đây là **HTTP version cho transfer mà curl vừa thực hiện**, không phải mọi chặng qua CDN. Trên Windows, output sink có thể cần `NUL` thay cho `/dev/null` tùy môi trường.
+This is the **HTTP version for the transfer curl just executed**, not every hop through a CDN. On Windows, output sink may need `NUL` instead of `/dev/null` depending on shell environment.
 
-### 18.4. Phân biệt offer với accept trong verbose
+### 18.4. Distinguishing Offer from Accept in Verbose Output
 
-Verbose có thể hiển thị thông tin dạng:
+Verbose output may show lines like:
 
 ```text
 ALPN: curl offers h2,http/1.1
@@ -767,42 +766,42 @@ ALPN: server accepted h2
 using HTTP/2
 ```
 
-Đây là **dạng log minh họa**; từng phiên bản curl/TLS backend có cách trình bày khác nhau. Dòng “offers” là **danh sách client đề xuất**, còn “accepted” là **protocol server đã chọn**.
+This is an **illustrative log format**; exact formatting varies by curl/TLS backend version. "Offers" is **what the client proposed**, while "accepted" is **what the server selected**.
 
-Đừng coi output “ALPN: curl offers h2” là kết quả thương lượng khi chưa thấy server selection/actual transfer.
+Never treat "ALPN: curl offers h2" as the negotiation outcome before seeing server selection and actual transfer.
 
-### 18.5. Đọc Alt-Svc response
+### 18.5. Reading an Alt-Svc Response
 
 ```bash
 curl --include --http2 \
   'https://api.example.test/v1/products/42'
 ```
 
-Nếu response có:
+If the response includes:
 
 ```text
 alt-svc: h3=":443"; ma=86400
 ```
 
-thì điều đã xác nhận là **edge quảng bá alternative**. Muốn chứng minh h3 đang được dùng, thử HTTP/3 bằng build có QUIC và quan sát `%{http_version}`/verbose.
+what is confirmed is that **the edge advertised the alternative**. To prove h3 actually works, test HTTP/3 with a QUIC-enabled build and check `%{http_version}`/verbose logs.
 
-### 18.6. Sử dụng Alt-Svc cache của curl
+### 18.6. Using curl's Alt-Svc Cache
 
-Curl có tùy chọn `--alt-svc` để xử lý alternative-service cache theo khả năng build:
+Curl provides `--alt-svc` to persist alternative-service cache if supported by the build:
 
 ```bash
-# Chạy trong thư mục lab. Lệnh có thể tạo alt-svc-cache.txt.
+# Run in a lab directory. Command may create alt-svc-cache.txt.
 curl --verbose --alt-svc alt-svc-cache.txt \
   'https://api.example.test/v1/products/42'
 
-# Lượt sau có thể cân nhắc alternative đã lưu:
+# Next turn may consider the stored alternative:
 curl --verbose --alt-svc alt-svc-cache.txt \
   'https://api.example.test/v1/products/43'
 ```
 
-Không khẳng định lượt sau **chắc chắn** là h3. Còn phụ thuộc validity của Alt-Svc, năng lực HTTP3/QUIC, certificate, network path, client policy và thời hạn `ma`.
+Do not claim the next turn **will definitely** be h3. It still depends on Alt-Svc validity, HTTP3/QUIC support, certificates, network path, client policy, and `ma` expiration.
 
-### 18.7. Tách DNS/connect/TLS/TTFB/total
+### 18.7. Separating DNS/Connect/TLS/TTFB/Total
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -811,15 +810,15 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/v1/products/42'
 ```
 
-Các mốc này cho biết góc nhìn client, **không đủ một mình** để quy nguyên nhân timeout cho ALPN, QPACK, origin DB hay TCP HOL.
+These milestones show the client's perspective and **are insufficient alone** to attribute timeouts to ALPN, QPACK, origin DB, or TCP HOL.
 
-### 18.8. Giữ logs an toàn
+### 18.8. Keep Logs Safe
 
-`curl --verbose`/`--trace` có thể làm lộ Authorization, cookies, token và URL query nhạy cảm. Không chia sẻ raw logs production trước khi che những trường này.
+`curl --verbose`/`--trace` can expose Authorization, cookies, tokens, and sensitive URL queries. Never share raw production logs before redacting these fields.
 
-## 19. openssl s_client: chỉ kiểm tra ALPN trên TLS/TCP
+## 19. openssl s_client: Checks ALPN on TLS/TCP Only
 
-Nếu endpoint có HTTPS/TCP, một OpenSSL build hỗ trợ `-alpn` có thể giúp xem server chọn `h2` hay `http/1.1`:
+If an endpoint runs HTTPS/TCP, an OpenSSL build supporting `-alpn` lets you inspect whether the server picks `h2` or `http/1.1`:
 
 ```bash
 openssl s_client \
@@ -828,36 +827,36 @@ openssl s_client \
   -alpn h2,http/1.1
 ```
 
-Output có thể chứa:
+Output may include:
 
 ```text
 ALPN protocol: h2
 ```
 
-### 19.1. Kết luận nào hợp lệ?
+### 19.1. Which Conclusions Are Valid?
 
-**Hợp lệ:** TCP/TLS connection **do s_client vừa mở** đã thương lượng `h2`, nếu đúng output xác nhận.
+**Valid:** the TCP/TLS connection **just opened by s_client** negotiated `h2`, if the output confirms it.
 
-**Không hợp lệ:**
+**Invalid:**
 
-- Kết luận server đã phục vụ một HTTP request `200` khi chỉ mới thực hiện handshake.
-- Kết luận browser cũng chọn h2 trên một connection khác.
-- Kết luận CDN→origin dùng h2.
-- Kết luận HTTP/3/QUIC hoạt động. `s_client` thông thường dùng TCP/TLS, **không mở QUIC**.
-- Coi certificate không được xác minh mà handshake vẫn thành công như bằng chứng trust đã đúng.
+- Concluding the server served a `200` HTTP request after merely completing a handshake.
+- Concluding the browser also selects h2 on another connection.
+- Concluding CDN→origin uses h2.
+- Concluding HTTP/3/QUIC works. Standard `s_client` uses TCP/TLS and **never opens QUIC**.
+- Treating a handshake that proceeded without certificate verification as proof trust is valid.
 
-### 19.2. SNI và ALPN là hai tùy chọn khác nhau
+### 19.2. SNI and ALPN Are Two Different Options
 
-- `-servername api.example.test`: chỉ định **SNI**.
-- `-alpn h2,http/1.1`: quảng bá **application protocols**.
+- `-servername api.example.test`: sets **SNI**.
+- `-alpn h2,http/1.1`: advertises **application protocols**.
 
-Không đưa `-alpn h3` trên một TLS/TCP probe rồi coi đó là phép test HTTP/3.
+Do not pass `-alpn h3` to a TLS/TCP probe and treat it as an HTTP/3 test.
 
-## 20. Java 17 HttpClient: preferred khác actual
+## 20. Java 17 HttpClient: Preferred Differs from Actual
 
-JDK 17 `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2. **Không có `HttpClient.Version.HTTP_3` trong API chuẩn JDK 17.**
+JDK 17's `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2. **There is no `HttpClient.Version.HTTP_3` in the standard JDK 17 API.**
 
-### 20.1. Ví dụ dùng HttpClient
+### 20.1. Example Using HttpClient
 
 ```java
 import java.io.IOException;
@@ -903,17 +902,17 @@ public final class ActualHttpVersionDemo {
 }
 ```
 
-### 20.2. Giải thích đúng
+### 20.2. Proper Interpretation
 
-1. `Version.HTTP_2` là version mong muốn/ưu tiên, không đảm bảo server đã chọn h2.
-2. `response.version()` phản ánh **actual HTTP version của transfer Java**.
-3. `response.statusCode()` là **HTTP status**, không phải ALPN protocol identifier.
-4. `Alt-Svc` là response field có thể quảng bá alternative; Java 17 standard HttpClient không tự biến thành H3 stack.
-5. `Redirect.NEVER` giúp thấy response `3xx` ban đầu, không tự thực hiện request khác trên redirect chain.
-6. `api.example.test` là hostname dành cho ví dụ, **không bảo đảm có server thực tế**; thay bằng URL được phép kiểm thử.
-7. `BodyHandlers.ofString()` chỉ thích hợp cho body không quá lớn; response body có thể đã bị transfer error trước khi trả về kết quả.
+1. `Version.HTTP_2` is the desired/preferred version, not a guarantee the server chose h2.
+2. `response.version()` reflects the **actual HTTP version of the Java transfer**.
+3. `response.statusCode()` is the **HTTP status**, not an ALPN protocol identifier.
+4. `Alt-Svc` is a response field that may advertise an alternative; standard Java 17 HttpClient does not magically turn into an H3 stack.
+5. `Redirect.NEVER` shows the initial `3xx` response without executing another request along a redirect chain.
+6. `api.example.test` is an example hostname, **not guaranteed to resolve to a live server**; replace with an authorized test URL.
+7. `BodyHandlers.ofString()` suits modestly sized bodies; a response body can still hit a transfer error before returning.
 
-### 20.3. Request-level preferred version
+### 20.3. Request-Level Preferred Version
 
 ```java
 HttpRequest request = HttpRequest.newBuilder()
@@ -923,21 +922,21 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ```
 
-Vẫn phải xem `response.version()` để biết actual version. Không suy từ version đặt trong request builder.
+You must still inspect `response.version()` to know the actual version. Never infer it from the version set on the request builder.
 
-### 20.4. Đừng giả làm ALPN qua custom header
+### 20.4. Do Not Fake ALPN via a Custom Header
 
 ```java
-// Sai về mục tiêu: header ứng dụng không điều khiển TLS/QUIC ALPN.
+// Wrong goal: application headers do not control TLS/QUIC ALPN.
 HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.test/v1/products/42"))
     .header("ALPN", "h3")
     .GET();
 ```
 
-Đoạn code trên không bật HTTP/3, không thêm QUIC transport vào JDK 17 và không đổi handshake đã xảy ra.
+That snippet does not enable HTTP/3, add QUIC transport to JDK 17, or alter the handshake that already occurred.
 
-### 20.5. Spring controller log chỉ protocol của inbound hop
+### 20.5. Spring Controller Logs Only the Inbound Hop's Protocol
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -947,7 +946,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class OriginProtocolDiagnostics {
-    @GetMapping("/internal/diagnostics/protocol")
+    @GetMapping("/internal/diag/protocol")
     Map<String, String> getProtocol(HttpServletRequest request) {
         return Map.of(
             "inboundProtocol", request.getProtocol(),
@@ -957,11 +956,11 @@ class OriginProtocolDiagnostics {
 }
 ```
 
-Chỉ bật endpoint debug có **kiểm soát truy cập**. Một Spring origin phía sau gateway chuyển h3→h1 có thể log `HTTP/1.1`, trong khi browser dùng h3 tới CDN. `getScheme()` hoặc `X-Forwarded-Proto` biểu thị scheme trong ngữ cảnh tương ứng, **không tự là ALPN audit**.
+Only enable diagnostic endpoints with **access control**. A Spring origin behind a gateway converting h3→h1 will log `HTTP/1.1`, while the browser speaks h3 to the CDN. `getScheme()` or `X-Forwarded-Proto` represents scheme in that context, **not an ALPN audit**.
 
-## 21. Logs theo chặng: cách báo cáo version đáng tin
+## 21. Per-Hop Logs: How to Report Versions Reliably
 
-Ví dụ nội dung structured logs khái niệm:
+Example conceptual structured log layout:
 
 ```text
 edge_request:
@@ -987,32 +986,32 @@ origin_request:
   response_status: 200
 ```
 
-Đây là **mô hình field names minh họa**, không phải config keys chuẩn của một gateway cụ thể.
+These are **illustrative field names**, not standard config keys of any specific gateway.
 
-### 21.1. Cần thêm gì khi gặp cache HIT?
+### 21.1. What Changes on a Cache HIT?
 
-Nếu edge cache HIT, có thể không có `gateway_request` và `origin_request` cho lượt đó. Không nên tự thêm các records h2/h1 trong phân tích chỉ vì kiến trúc có gateway/origin.
+If the edge gets a cache HIT, there may be no `gateway_request` or `origin_request` for that turn. Do not invent h2/h1 records in your analysis merely because a gateway/origin exists in the architecture.
 
-### 21.2. Forwarded headers phải qua ranh giới tin cậy
+### 21.2. Forwarded Headers Must Cross Trust Boundaries Safely
 
-`Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` có thể được sử dụng theo proxy configuration, nhưng client ngoài internet **có thể tự giả mạo header cùng tên**. Gateway phải loại bỏ/ghi đè/chuẩn hóa trước khi origin tin tưởng.
+`Forwarded`, `X-Forwarded-Proto`, and `X-Forwarded-Host` may be used per proxy config, yet internet clients **can forge headers with identical names**. The gateway must strip/overwrite/normalize them before the origin trusts them.
 
-Đừng dùng `X-Forwarded-Proto=https` để kết luận client thật đã thương lượng `h3`. Scheme `https` không có nghĩa HTTP/3.
+Never use `X-Forwarded-Proto=https` to conclude the real client negotiated `h3`. Scheme `https` does not mean HTTP/3.
 
-### 21.3. Trace ID khác connection ID và ALPN
+### 21.3. Trace IDs Differ from Connection IDs and ALPN
 
-- `traceparent`/request ID: correlation qua nhiều hops theo policy.
-- TLS/QUIC connection ID: định danh kết nối từng hop.
-- HTTP/2 stream ID / QUIC stream ID: định danh streams cục bộ.
-- ALPN: protocol đã chọn trong connection handshake.
+- `traceparent`/request ID: cross-hop correlation per policy.
+- TLS/QUIC connection ID: per-hop connection identifier.
+- HTTP/2 stream ID / QUIC stream ID: local stream identifier.
+- ALPN: protocol selected during connection handshake.
 
-Nếu proxy đổi h3→h2→h1, không tồn tại một stream ID chung end-to-end. Cần trace correlation, không ghép logs theo stream ID giống nhau.
+If a proxy converts h3→h2→h1, no shared end-to-end stream ID exists. Use trace correlation, never match logs by identical stream IDs.
 
-## 22. HTTP cache và 304: không phụ thuộc ALPN
+## 22. HTTP Cache and 304: Independent of ALPN
 
-HTTP cache có thể trả response theo `Cache-Control` hoặc revalidate bằng `ETag`/`If-None-Match` ở h1/h2/h3.
+An HTTP cache can serve responses per `Cache-Control` or revalidate via `ETag`/`If-None-Match` over h1, h2, or h3.
 
-### 22.1. Conditional request
+### 22.1. Conditional Request
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -1022,7 +1021,7 @@ Accept-Language: vi
 
 ```
 
-Origin có thể trả:
+The origin may respond:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -1031,9 +1030,9 @@ Vary: Accept-Language
 
 ```
 
-`304` **không có response body**. Cache có bản lưu hợp lệ có thể dùng representation cũ thay vì tải lại. Trong h2/h3, status tương đương là `:status=304`.
+`304` **has no response body**. A cache with a valid stored copy reuses the older representation instead of re-downloading. In h2/h3, the equivalent status is `:status=304`.
 
-### 22.2. CDN cache HIT có thể không có origin request
+### 22.2. CDN Cache HIT May Have No Origin Request
 
 ```mermaid
 sequenceDiagram
@@ -1042,14 +1041,14 @@ sequenceDiagram
     participant O as Origin
 
     B->>E: HTTP/3 GET /v1/products/42
-    Note over E: Cache HIT, có body hợp lệ
-    E-->>B: HTTP/3 :status=200 + DATA từ cache
-    Note over O: Không có request lượt này
+    Note over E: Cache HIT, valid body present
+    E-->>B: HTTP/3 :status=200 + DATA from cache
+    Note over O: No request this turn
 ```
 
-Client-edge actual version có thể là h3; origin không có protocol gì **cho lượt request không tồn tại**. Không gán origin h3 chỉ vì browser h3.
+Client–edge actual version may be h3; the origin had no protocol at all **for a request that never reached it**. Never label the origin h3 just because the browser saw h3.
 
-### 22.3. Vary và content negotiation
+### 22.3. Vary and Content Negotiation
 
 ```text
 Request A:
@@ -1061,27 +1060,27 @@ Request B:
   accept-language: en
 ```
 
-Nếu server trả representation khác theo fields này, HTTP cache cần `Vary` tương ứng. ALPN/Alt-Svc/HTTP version **không** quyết định nội dung tiếng Việt hay PDF thay cho `Accept`/`Accept-Language`.
+If the server returns different representations based on these fields, HTTP caches need matching `Vary`. ALPN/Alt-Svc/HTTP version **do not** select Vietnamese or PDF instead of `Accept`/`Accept-Language`.
 
-### 22.4. Content-Encoding khác HPACK/QPACK
+### 22.4. Content-Encoding Differs from HPACK/QPACK
 
-- `Content-Encoding: gzip`/`br`: nén **representation/body** khi được sử dụng.
-- HPACK: nén **header field sections** của HTTP/2.
-- QPACK: nén **header field sections** của HTTP/3.
-- ALPN: chọn application protocol trong TLS handshake.
-- Alt-Svc: quảng bá alternative service.
-- HTTP cache: lưu representation theo caching semantics.
+- `Content-Encoding: gzip`/`br`: compresses **representation/body** when used.
+- HPACK: compresses HTTP/2 **header field sections**.
+- QPACK: compresses HTTP/3 **header field sections**.
+- ALPN: selects application protocol in TLS handshake.
+- Alt-Svc: advertises an alternative service.
+- HTTP cache: stores representations per caching semantics.
 
-## 23. Redirect và thay đổi protocol giữa hai requests
+## 23. Redirects and Protocol Switching Between Two Requests
 
-Một HTTP response có thể trả:
+An HTTP response may return:
 
 ```text
 :status  308
 location https://files.example.test/download/42
 ```
 
-Nếu client theo redirect, nó tạo HTTP request mới tới URL đích:
+If the client follows the redirect, it creates a new HTTP request to the target URL:
 
 ```text
 Request 1:
@@ -1095,52 +1094,52 @@ Request 2:
   Response 200 + file bytes
 ```
 
-Không mâu thuẫn: hai requests/đích có thể chọn protocol khác nhau.
+No contradiction: two requests/destinations can pick different protocols.
 
-### 23.1. Quy tắc redirect cần nhớ
+### 23.1. Redirect Rules to Remember
 
-- `307`/`308`: khi tự theo redirect, client giữ method/body.
-- `303`: thường chuyển thành GET trừ HEAD.
-- `301`/`302`: nhiều clients có hành vi tương thích lịch sử với một số POST.
-- Khi đổi authority: bảo vệ Authorization/cookie scope, TLS validation và origin policy.
-- Redirect có thể tạo **request mới** và **connection mới**, do đó tạo **ALPN handshake mới** nếu chưa reuse kết nối phù hợp.
+- `307`/`308`: when auto-following, clients preserve method/body.
+- `303`: usually transitions to GET except HEAD.
+- `301`/`302`: many clients have historical compatibility behaviors for certain POSTs.
+- When changing authority: protect Authorization/cookie scope, TLS validation, and origin policies.
+- A redirect can create a **new request** and a **new connection**, triggering a **new ALPN handshake** if no matching connection is pooled.
 
-Alt-Svc thì **giữ target origin**, không phải lý do tự chuyển bearer token sang URL origin khác.
+Alt-Svc, by contrast, **keeps the target origin** and is never a reason to forward bearer tokens to a different origin URL.
 
-## 24. HTTP response status khác TLS/QUIC errors
+## 24. HTTP Response Statuses Differ from TLS/QUIC Errors
 
-| Quan sát | Có HTTP response status? | Ý nghĩa |
+| Observation | HTTP Response Status? | Meaning |
 | --- | --- | --- |
-| `200 OK` + body hoàn chỉnh | Có | HTTP success |
-| `301`/`308` + `Location` | Có | HTTP redirect |
-| `304 Not Modified` | Có | HTTP cache revalidation; không body |
-| `400`/`404`/`415` | Có | HTTP error theo semantics |
-| `421 Misdirected Request` | Có | Authority/endpoint không phục vụ request trên connection tương ứng |
-| `425 Too Early` | Có | Early-data/replay protection HTTP |
-| `429 Too Many Requests` | Có | Rate-limit policy |
-| `502 Bad Gateway` | Có nếu gateway gửi | Lỗi upstream |
-| `504 Gateway Timeout` | Có nếu gateway gửi | Gateway chờ upstream quá hạn |
-| TLS `no_application_protocol` | Không bắt buộc | ALPN negotiation failure |
-| TLS certificate verify failure | Không | Trust/handshake error |
-| QUIC handshake/UDP timeout | Không | Transport error trước HTTP response |
-| HTTP/2 `RST_STREAM` | Không bắt buộc | Hủy/lỗi H2 stream |
-| QUIC `RESET_STREAM` | Không bắt buộc | Hủy/lỗi QUIC stream |
-| QUIC `CONNECTION_CLOSE` | Không bắt buộc | Đóng connection |
-| QPACK field section chưa decode | Chưa thể kết luận | Header decoder blocked |
+| `200 OK` + complete body | Yes | HTTP success |
+| `301`/`308` + `Location` | Yes | HTTP redirect |
+| `304 Not Modified` | Yes | HTTP cache revalidation; no body |
+| `400`/`404`/`415` | Yes | HTTP error per semantics |
+| `421 Misdirected Request` | Yes | Authority/endpoint does not serve request on that connection |
+| `425 Too Early` | Yes | HTTP early-data/replay protection |
+| `429 Too Many Requests` | Yes | Rate-limit policy |
+| `502 Bad Gateway` | Yes if gateway sent | Upstream error |
+| `504 Gateway Timeout` | Yes if gateway sent | Gateway timed out waiting for upstream |
+| TLS `no_application_protocol` | Not necessarily | ALPN negotiation failure |
+| TLS certificate verify failure | No | Trust/handshake error |
+| QUIC handshake/UDP timeout | No | Transport error prior to HTTP response |
+| HTTP/2 `RST_STREAM` | Not necessarily | H2 stream aborted/errored |
+| QUIC `RESET_STREAM` | Not necessarily | QUIC stream aborted/errored |
+| QUIC `CONNECTION_CLOSE` | Not necessarily | Connection closed |
+| QPACK field section undecoded | Indeterminate yet | Header decoder blocked |
 
-### 24.1. “HTTP status 0” không phải status chuẩn
+### 24.1. "HTTP Status 0" Is Not Standard
 
-Một SDK có thể ghi `status=0` khi network error, nhưng HTTP không định nghĩa mã 0. Muốn biết server có trả HTTP response thật không, phải quan sát field section/status line của giao thức và kết thúc message.
+An SDK may record `status=0` on network errors, yet HTTP defines no code 0. To confirm whether the server returned a real HTTP response, inspect the protocol's field section/status line and message completion.
 
-### 24.2. 200 trong HEADERS không bảo đảm nhận đủ body
+### 24.2. 200 in HEADERS Does Not Guarantee Full Body Delivery
 
-HTTP/2 response có `:status=200` nhưng bị `RST_STREAM` trước `END_STREAM`, hoặc HTTP/3 stream bị reset trước QUIC FIN, có thể là **transfer chưa hoàn chỉnh**.
+An HTTP/2 response with `:status=200` hit by `RST_STREAM` before `END_STREAM`, or an HTTP/3 stream reset before QUIC FIN, can be an **incomplete transfer**.
 
-Kiểm tra `Content-Length` nếu có, framing termination, expected bytes và checksum/integrity của ứng dụng. Không coi response thành công chỉ nhờ status header.
+Check `Content-Length` if present, framing termination, expected bytes, and application checksums/integrity. Never treat a response as successful based solely on status headers.
 
-## 25. Retry và idempotency khi connection fallback
+## 25. Retries and Idempotency During Connection Fallback
 
-**QUIC handshake fail trước khi request được gửi** khác hẳn **POST đã tới origin nhưng response bị mất**.
+**A QUIC handshake failing before sending the request** differs completely from **a POST reaching the origin whose response was lost**.
 
 ```mermaid
 sequenceDiagram
@@ -1152,26 +1151,26 @@ sequenceDiagram
     C->>E: HTTP/3 POST /v1/orders
     E->>O: Forward POST
     O->>D: COMMIT order #123
-    D-->>O: Commit thành công
-    Note over C,E: QUIC path lỗi trước khi response về client
+    D-->>O: Commit succeeded
+    Note over C,E: QUIC path failed before response returned to client
     O-->>E: HTTP 201 Created + Location
-    Note over C: Không biết chắc side effect đã xảy ra
+    Note over C: Uncertain whether side effect occurred
 ```
 
-Client **không nhận `201`** không chứng minh order chưa được tạo. Nếu fallback sang HTTP/2 rồi gửi lại POST vô điều kiện, có nguy cơ tạo order trùng.
+The client **not receiving `201`** does not prove the order was not created. Unconditionally falling back to HTTP/2 and resending POST risks creating duplicate orders.
 
-### 25.1. Retry theo HTTP semantics
+### 25.1. Retrying by HTTP Semantics
 
-| Method/trường hợp | Thuộc tính | Retry |
+| Method/Case | Property | Retry |
 | --- | --- | --- |
-| `GET`/`HEAD` | Safe/idempotent | Có thể retry có kiểm soát nếu endpoint đúng semantics |
-| `PUT`/`DELETE` | Idempotent theo intended effect | Xét preconditions và side effects |
-| `POST` | Không idempotent mặc định | Cần server-backed idempotency key hoặc đối soát |
-| `PATCH` | Không idempotent mặc định | Theo contract |
-| H3 handshake fail trước request | Chưa có application processing của attempt h3 | Có thể thử h2/h1 theo policy |
-| Mất response POST sau khi gửi | Side effect có thể đã xảy ra | Không retry mù quáng |
+| `GET`/`HEAD` | Safe/idempotent | Can retry in controlled fashion if endpoint obeys semantics |
+| `PUT`/`DELETE` | Idempotent in intended effect | Check preconditions and side effects |
+| `POST` | Not idempotent by default | Needs server-backed idempotency key or reconciliation |
+| `PATCH` | Not idempotent by default | Per contract |
+| H3 handshake failed before request | No application processing of h3 attempt yet | May try h2/h1 per policy |
+| Lost POST response after sending | Side effects may have happened | Never retry blindly |
 
-### 25.2. Ví dụ Idempotency-Key
+### 25.2. Idempotency-Key Example
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -1182,136 +1181,136 @@ Idempotency-Key: order-create-req-001
 {"productId":42,"quantity":1}
 ```
 
-`Idempotency-Key` là **regular HTTP field** theo hợp đồng API nếu server triển khai, **không liên quan trực tiếp ALPN hay Alt-Svc**. Server cần lưu/đối soát key và payload, trả kết quả phù hợp, không chỉ kiểm tra sự tồn tại của header.
+`Idempotency-Key` is a **regular HTTP field** per API contract if implemented by the server, **unrelated directly to ALPN or Alt-Svc**. The server must store/verify the key and payload and return the appropriate outcome, not merely check header presence.
 
-### 25.3. 0-RTT và `425 Too Early`
+### 25.3. 0-RTT and `425 Too Early`
 
-HTTP/3/QUIC có thể dùng 0-RTT trong TLS 1.3 resumption với các điều kiện phù hợp. Early data có **replay risk**, nên những thao tác có side effects cần bảo vệ. `425 Too Early` là HTTP status liên quan xử lý early data, **không phải** tín hiệu “Alt-Svc hết hạn”.
+HTTP/3/QUIC can use 0-RTT under TLS 1.3 resumption when conditions permit. Early data carries **replay risk**, so operations with side effects must be protected. `425 Too Early` is an HTTP status governing early-data handling, **not** a signal that "Alt-Svc expired".
 
-## 26. Playbook: server đã quảng bá h3 nhưng browser vẫn h2
+## 26. Playbook: Server Advertised h3 Yet Browser Still Uses h2
 
-Đội vận hành thấy response có `Alt-Svc: h3=":443"`, nhưng cột Protocol là `h2`. Điều tra theo thứ tự:
+Operations sees `Alt-Svc: h3=":443"` in responses, yet the Protocol column shows `h2`. Investigate in order:
 
-### 26.1. Kiểm tra advertisement/discovery
+### 26.1. Check Advertisement/Discovery
 
-1. Response thực tế có `Alt-Svc` không?
-2. Origin, host, port và `ma` có hợp lệ không?
-3. Có value `clear` hoặc entry đã hết hạn?
-4. Endpoint quảng bá có thật sự mở UDP/QUIC/HTTP3?
-5. DNS HTTPS/SVCB hints có không, và client có hỗ trợ không?
-6. Resource có đang được phục vụ từ browser cache/Service Worker không?
+1. Did the actual response carry `Alt-Svc`?
+2. Are origin, host, port, and `ma` valid?
+3. Was there a `clear` value or an expired entry?
+4. Does the advertised endpoint actually listen on UDP/QUIC/HTTP3?
+5. Are DNS HTTPS/SVCB hints present, and does the client support them?
+6. Is the resource served from browser cache/Service Worker?
 
-### 26.2. Kiểm tra client
+### 26.2. Check Client
 
-1. Browser/curl có hỗ trợ và bật h3 không?
-2. Có connection h2 đang reuse không?
-3. Client đã ghi nhận Alt-Svc hay cần một lượt request khác?
-4. Client có policy enterprise/privacy cấm QUIC không?
-5. Có network change/Alt-Svc cache policy ảnh hưởng không?
-6. Client có thử h3 nhưng chọn fallback h2 không?
+1. Does the browser/curl support and enable h3?
+2. Is an existing h2 connection being reused?
+3. Has the client recorded Alt-Svc yet or does it need another request?
+4. Does an enterprise/privacy policy block QUIC?
+5. Are network changes or Alt-Svc cache policies affecting it?
+6. Did the client attempt h3 yet choose h2 fallback?
 
-### 26.3. Kiểm tra network, TLS, QUIC
+### 26.3. Check Network, TLS, QUIC
 
-1. UDP tới endpoint/port có tới không?
-2. QUIC Initial/Handshake thành công không?
-3. TLS 1.3 certificate và origin authority được xác minh chưa?
-4. ALPN trên **QUIC** có chọn `h3` không?
-5. Có MTU/path validation/packet loss khiến handshake fail không?
-6. H3-only client có hoạt động trên mạng lab khác không?
+1. Does UDP reach the endpoint/port?
+2. Did QUIC Initial/Handshake succeed?
+3. Were TLS 1.3 certificate and origin authority verified?
+4. Did ALPN on **QUIC** select `h3`?
+5. Did MTU/path validation/packet loss cause handshake failure?
+6. Does an h3-only client succeed on another lab network?
 
-### 26.4. Kiểm tra actual path
+### 26.4. Check Actual Path
 
-1. DevTools thực sự thấy Protocol nào trên **request cụ thể**?
-2. Curl `%{http_version}` báo gì?
-3. Edge access log ghi inbound protocol/transport gì?
-4. Edge→gateway→origin có protocol gì?
-5. CDN HIT làm origin không nhận request không?
-6. Có redirect sang origin khác không?
-7. Có fallback attempts, connection resets hoặc errors không?
+1. Which Protocol does DevTools actually show on **that specific request**?
+2. What does curl `%{http_version}` report?
+3. What inbound protocol/transport do edge access logs record?
+4. Which protocols run on edge→gateway→origin?
+5. Did a CDN HIT prevent the request from reaching origin?
+6. Did a redirect send it to another origin?
+7. Were there fallback attempts, connection resets, or errors?
 
-### 26.5. Kết luận chẩn đoán mẫu
+### 26.5. Sample Diagnostic Conclusion
 
 ```text
-Bằng chứng:
-  curl --http3-only: QUIC timeout trên mạng A
+Evidence:
+  curl --http3-only: QUIC timeout on network A
   curl --http2: 200 via HTTP/2
   Browser: Protocol h2
-  Edge: Alt-Svc h3=:443 được quảng bá
-  QUIC access log: không thấy handshake hoàn tất từ mạng A
+  Edge: Alt-Svc h3=:443 advertised
+  QUIC access logs: no completed handshakes from network A
 
-Kết luận phù hợp:
-  h3 được quảng bá nhưng chưa dùng thành công từ mạng A.
-  Cần điều tra UDP/QUIC path và thử lại bằng mạng/endpoint lab.
+Appropriate conclusion:
+  h3 is advertised yet not successfully used from network A.
+  Investigate UDP/QUIC path and re-test via lab network/endpoint.
 
-Chưa có bằng chứng:
-  Origin Java controller sai.
-  ALPN h2 là lỗi.
-  HTTP status 200 phải là h3.
+Unsupported by evidence:
+  Origin Java controller is broken.
+  ALPN h2 is an error.
+  HTTP status 200 must mean h3.
 ```
 
-## 27. Bảng chẩn đoán nhanh
+## 27. Quick Diagnostic Table
 
-| Triệu chứng | Cách hiểu đúng | Bằng chứng cần |
+| Symptom | Accurate Understanding | Evidence Needed |
 | --- | --- | --- |
 | Protocol h2, Alt-Svc h3 | Actual h2, advertised h3 | DevTools + response |
 | Client offers h2, server selects h1 | Actual h1 | Selected ALPN |
-| `curl --http3` in version 2 | H3 attempt có thể fallback | Version + verbose |
-| `curl --http3-only` unsupported | Binary thiếu HTTP3 | `curl --version` |
+| `curl --http3` prints version 2 | H3 attempt fell back | Version + verbose |
+| `curl --http3-only` unsupported | Binary lacks HTTP3 | `curl --version` |
 | H3-only timeout, h2 OK | QUIC/UDP/path/config issue | UDP/QUIC logs |
-| OpenSSL s_client ALPN h2 | TLS/TCP peer đã chọn h2 | Không suy h3 |
+| OpenSSL s_client ALPN h2 | TLS/TCP peer selected h2 | Do not infer h3 |
 | Browser h3, origin h1 | Per-hop translation | CDN/gateway logs |
-| HTTP `421` | Authority/coalescing routing | `:authority` và connection context |
+| HTTP `421` | Authority/coalescing routing | `:authority` and connection context |
 | HTTP `504` | Gateway upstream timeout | Proxy/origin timings |
-| DNS hint h3, actual h2 | Discovery không bắt buộc usage | Handshake/fallback |
-| `Alt-Svc: clear` | Alternative state bị xóa theo scope | Client stored state |
-| HTTP `308` sang origin mới | Redirect chain | `Location`, credential policy |
-| Cache HIT, không có origin log | Không có upstream call lượt này | Cache status |
-| `200` rồi stream reset | Body có thể chưa hoàn chỉnh | END_STREAM/FIN/length |
+| DNS hint h3, actual h2 | Discovery does not force usage | Handshake/fallback |
+| `Alt-Svc: clear` | Alternative state cleared per scope | Client stored state |
+| HTTP `308` to new origin | Redirect chain | `Location`, credential policy |
+| Cache HIT, no origin log | No upstream call this turn | Cache status |
+| `200` then stream reset | Body may be incomplete | END_STREAM/FIN/length |
 
-## 28. Checklist triển khai đúng
+## 28. Correct Deployment Checklist
 
-1. Xác định **URL origin** và target authority rõ ràng.
-2. Bật HTTP/1.1/2 trên HTTPS/TCP với ALPN phù hợp.
-3. Bật HTTP/3/QUIC UDP listener với TLS 1.3, ALPN `h3`, certificate hợp lệ.
-4. Chỉ quảng bá Alt-Svc cho protocol/host/port thực sự phục vụ được.
-5. Chọn `ma` phù hợp rollout/canary/rollback; có cách phát `clear` nếu cần.
-6. Test DNS HTTPS/SVCB nếu dùng, nhưng xác nhận actual handshake.
-7. Test h2/h3 trên mạng có UDP bị lọc và fallback behavior.
-8. Log version/ALPN/transport **per hop** và cache status.
-9. Dùng request IDs/traceparent thay vì ghép stream IDs không cùng connection.
-10. Giữ Host/:authority mapping và trusted forwarded-header boundaries.
-11. Không chuyển credential sang origin khác trái policy khi redirect.
-12. Không chia sẻ bearer tokens/cookies trong verbose/trace logs.
-13. Kiểm tra cache `ETag`/`304`/`Vary` và representation integrity.
-14. Có timeout/retry budget, tránh nhân bội retry giữa các layers.
-15. Có idempotency cho POST/PATCH theo hợp đồng ứng dụng.
-16. Đo protocol adoption, QUIC handshake success, fallback, p95/p99 và error rates.
-17. Đảm bảo rollback/fallback hợp lý nếu h3 lỗi.
-18. Không kết luận đã “bật h3 toàn hệ thống” chỉ từ một header Alt-Svc.
+1. Define **origin URL** and target authority clearly.
+2. Enable HTTP/1.1/2 over HTTPS/TCP with proper ALPN.
+3. Enable HTTP/3/QUIC UDP listener with TLS 1.3, ALPN `h3`, and valid certificates.
+4. Advertise Alt-Svc only for protocols/hosts/ports actually capable of serving.
+5. Choose `ma` fitting rollout/canary/rollback; have a way to emit `clear` if needed.
+6. Test DNS HTTPS/SVCB if used, yet verify actual handshakes.
+7. Test h2/h3 on networks filtering UDP and verify fallback behavior.
+8. Log version/ALPN/transport **per hop** and cache status.
+9. Use request IDs/`traceparent` rather than matching stream IDs across different connections.
+10. Maintain Host/:authority mapping and trusted forwarded-header boundaries.
+11. Never leak credentials across origins on redirects against policy.
+12. Never share bearer tokens/cookies in verbose/trace logs.
+13. Verify cache `ETag`/`304`/`Vary` and representation integrity.
+14. Enforce timeouts/retry budgets; avoid multiplying retries across layers.
+15. Implement idempotency for POST/PATCH per application contract.
+16. Measure protocol adoption, QUIC handshake success, fallbacks, p95/p99, and error rates.
+17. Ensure clean rollback/fallback if h3 fails.
+18. Never claim "h3 enabled system-wide" from an Alt-Svc header alone.
 
-## 29. Thực hành điều tra có kiểm soát
+## 29. Controlled Investigative Practice
 
-Giả sử có endpoint lab mà bạn sở hữu với:
+Suppose you own a lab endpoint with:
 
-- TCP/443 hỗ trợ h1 và h2, TLS/ALPN phù hợp.
-- UDP/443 hỗ trợ QUIC/HTTP3 và ALPN h3.
-- Response health path quảng bá `Alt-Svc: h3=":443"; ma=300`.
-- Logs per-hop và khả năng mô phỏng UDP blocked trong lab.
+- TCP/443 supporting h1 and h2, proper TLS/ALPN.
+- UDP/443 supporting QUIC/HTTP3 and ALPN h3.
+- Health path response advertising `Alt-Svc: h3=":443"; ma=300`.
+- Per-hop logs and ability to simulate blocked UDP in the lab.
 
-| Bài test | Cách thử | Kết quả cần xác minh |
+| Test | How to Try | Outcome to Verify |
 | --- | --- | --- |
 | 1 | `curl --http1.1` | Actual h1 |
-| 2 | `curl --http2` | Actual h2 nếu peer chọn, hoặc fallback được ghi rõ |
-| 3 | `curl --http3-only` | Actual h3 hoặc QUIC failure rõ ràng |
-| 4 | `curl --alt-svc` hai lượt | Client có thể lưu/áp alternative theo policy |
-| 5 | Chặn UDP trong mạng lab | H3-only fail, client hỗ trợ có thể fallback |
-| 6 | Browser Network Protocol | Version mỗi request và cache source |
-| 7 | Redirect khác origin | Có thể có ALPN khác ở request mới |
-| 8 | CDN cache HIT | Không có origin request của lượt HIT |
-| 9 | `Alt-Svc: clear` | Alternative state được xóa theo scope |
-| 10 | Conditional GET nhận `304` | Cache semantics vẫn độc lập version |
+| 2 | `curl --http2` | Actual h2 if selected by peer, or logged fallback |
+| 3 | `curl --http3-only` | Actual h3 or explicit QUIC failure |
+| 4 | `curl --alt-svc` two turns | Client may store/apply alternative per policy |
+| 5 | Block UDP in lab network | H3-only fails; supporting clients can fall back |
+| 6 | Browser Network Protocol | Version per request and cache source |
+| 7 | Redirect to another origin | May negotiate different ALPN on new request |
+| 8 | CDN cache HIT | No origin request on HIT turn |
+| 9 | `Alt-Svc: clear` | Alternative state cleared per scope |
+| 10 | Conditional GET receiving `304` | Cache semantics stay version-independent |
 
-Metrics nên ghi:
+Metrics to record:
 
 ```text
 trace_id
@@ -1332,139 +1331,139 @@ fallback_attempts
 handshake_or_network_error_if_no_status
 ```
 
-Không cần lưu token thật hoặc raw cookies để đo protocol.
+You never need to store real tokens or raw cookies to measure protocols.
 
-## 30. Các ngộ nhận phổ biến
+## 30. Common Misconceptions
 
-- **“HTTPS tự động là HTTP/2.”** Sai. Scheme không xác định HTTP version.
-- **“Port 443 nghĩa là h3.”** Sai. TCP/443 khác UDP/443.
-- **“ALPN là HTTP request header.”** Sai. ALPN là TLS extension.
-- **“Client offered h2 nghĩa là server selected h2.”** Sai. Phải kiểm tra selected.
-- **“Server bắt buộc chọn token ALPN đầu.”** Không phải quy tắc chung.
-- **“ALPN h2 biến TCP thành QUIC.”** Sai. H2 và H3 dùng transport khác.
-- **“TLS 1.3 ALPN luôn ở ServerHello.”** Không chính xác; TLS 1.3 dùng EncryptedExtensions cho lựa chọn ALPN.
-- **“`h2c` là ALPN token thông thường của HTTP/2 qua HTTPS.”** Sai. H2 cleartext dùng cơ chế khác.
-- **“`Upgrade: h3` đủ để tạo HTTP/3.”** Sai. H3 cần QUIC/TLS handshake.
-- **“OpenSSL s_client qua TCP chứng minh HTTP/3.”** Sai. Nó không dùng QUIC.
-- **“SNI và ALPN xác định HTTP resource path.”** Sai. HTTP target nằm trong Host/:authority/:path.
-- **“`:authority` luôn bằng IP peer.”** Sai. Nó biểu diễn HTTP origin target.
-- **“`Alt-Svc` nói request hiện tại đang h3.”** Sai. Alt-Svc chỉ quảng bá alternative.
-- **“`ma=86400` là TTL của JSON body.”** Sai. Nó là tuổi của alternative advertisement.
-- **“Có Alt-Svc thì client bắt buộc chuyển h3 lập tức.”** Sai. Client policy quyết định.
-- **“Alternative hostname làm URL thay đổi.”** Sai. Target origin vẫn vậy.
-- **“Alt-Svc giống HTTP 308 redirect.”** Sai. Redirect tạo request mới tới Location.
-- **“Alternative endpoint không cần certificate cho origin gốc.”** Sai. Authority/trust vẫn cần được xác minh.
-- **“DNS HTTPS/SVCB gợi ý h3 thì request bắt buộc dùng h3.”** Sai. Hints không phải actual usage.
-- **“Một TLS connection chọn ALPN mới cho mỗi HTTP/2 stream.”** Sai. ALPN chọn cho connection.
-- **“Connection coalescing luôn hợp lệ khi hai hosts trùng IP.”** Sai. Còn security/authority conditions.
-- **“Browser h3 nghĩa là Java origin cũng h3.”** Sai. CDN có thể chuyển h3→h2→h1.
-- **“`X-Forwarded-Proto: https` chứng minh HTTP/3.”** Sai. Scheme không phải HTTP version.
-- **“`curl --http3` luôn ép h3 thành công.”** Sai. Có fallback/feature constraints.
-- **“`curl --http3-only` fail chứng minh API hỏng.”** Sai. Có thể lỗi công cụ/UDP/h3 endpoint.
-- **“Alt-Svc và DevTools h2 mâu thuẫn.”** Sai. Advertised khác actual.
-- **“Response cache HIT nghĩa là origin nhận request.”** Sai. Có thể không có upstream hop.
-- **“`421` luôn là ALPN failure.”** Sai. Nó liên quan target origin/connection routing.
-- **“TLS/QUIC handshake fail có HTTP status 500.”** Không nhất thiết có HTTP response.
-- **“`504` chứng minh UDP bị chặn.”** Sai. Gateway timeout có nhiều nguyên nhân.
-- **“`200` trong headers nghĩa là nhận đủ body.”** Sai. Cần stream completion.
-- **“0-RTT cho POST luôn an toàn vì đã có TLS.”** Sai. Cần chống replay/idempotency.
-- **“Không nhận POST response chứng minh origin chưa commit.”** Sai. Cần đối soát.
+- **"HTTPS automatically means HTTP/2."** False. Scheme does not determine HTTP version.
+- **"Port 443 means h3."** False. TCP/443 differs from UDP/443.
+- **"ALPN is an HTTP request header."** False. ALPN is a TLS extension.
+- **"Client offered h2 means server selected h2."** False. Must check selected.
+- **"Servers must always pick the first ALPN token."** Not a universal rule.
+- **"ALPN h2 turns TCP into QUIC."** False. H2 and H3 use different transports.
+- **"TLS 1.3 ALPN is always in ServerHello."** Inaccurate; TLS 1.3 uses EncryptedExtensions for the selected ALPN.
+- **"`h2c` is the standard ALPN token for HTTP/2 over HTTPS."** False. Cleartext h2 uses other mechanisms.
+- **"`Upgrade: h3` is enough to switch to HTTP/3."** False. H3 requires a QUIC/TLS handshake.
+- **"OpenSSL s_client over TCP proves HTTP/3."** False. It does not use QUIC.
+- **"SNI and ALPN identify the HTTP resource path."** False. HTTP target sits in Host/:authority/:path.
+- **"`:authority` always equals peer IP."** False. It represents the HTTP origin target.
+- **"`Alt-Svc` means the current request is h3."** False. Alt-Svc only advertises an alternative.
+- **"`ma=86400` is the TTL of the JSON body."** False. It is the lifetime of the alternative advertisement.
+- **"With Alt-Svc, clients must switch to h3 immediately."** False. Client policy decides.
+- **"An alternative hostname changes the URL."** False. The target origin stays the same.
+- **"Alt-Svc is like an HTTP 308 redirect."** False. Redirects create a new request to Location.
+- **"An alternative endpoint needs no certificate for the original origin."** False. Authority/trust must still be verified.
+- **"DNS HTTPS/SVCB hinting h3 forces requests to use h3."** False. Hints are not actual usage.
+- **"A TLS connection picks a new ALPN for every HTTP/2 stream."** False. ALPN is chosen per connection.
+- **"Connection coalescing is always valid whenever two hosts share an IP."** False. Security/authority checks apply.
+- **"Browser h3 means Java origin also uses h3."** False. CDNs can translate h3→h2→h1.
+- **"`X-Forwarded-Proto: https` proves HTTP/3."** False. Scheme is not HTTP version.
+- **"`curl --http3` always forces h3 to succeed."** False. Fallback and feature constraints apply.
+- **"`curl --http3-only` failing proves the API is broken."** False. Could be tool/UDP/h3 endpoint issue.
+- **"Alt-Svc and DevTools h2 contradict each other."** False. Advertised differs from actual.
+- **"Response cache HIT means the origin received the request."** False. There may be no upstream hop.
+- **"`421` is always an ALPN failure."** False. It concerns target origin/connection routing.
+- **"TLS/QUIC handshake failure yields HTTP status 500."** Not necessarily any HTTP response.
+- **"`504` proves UDP is blocked."** False. Gateway timeouts have many causes.
+- **"`200` in headers means the whole body arrived."** False. Stream completion is required.
+- **"0-RTT for POST is always safe because TLS is present."** False. Anti-replay/idempotency are required.
+- **"Not receiving a POST response proves the origin did not commit."** False. Reconciliation is required.
 
-## 31. Bài tập tự kiểm tra
+## 31. Self-Check Exercises
 
-**Tình huống A.** Một URL bắt đầu bằng `https://`. Có đủ bằng chứng request dùng h2/h3 không?
+**Scenario A.** A URL begins with `https://`. Is that enough evidence the request uses h2/h3?
 
-**Tình huống B.** Client offers `h2,http/1.1`, server selects `http/1.1`. Giao thức trên TLS/TCP connection là gì?
+**Scenario B.** Client offers `h2,http/1.1`, server selects `http/1.1`. What protocol runs on the TLS/TCP connection?
 
-**Tình huống C.** Log chỉ có “ALPN offered h2”. Cần thông tin gì để xác nhận actual HTTP/2?
+**Scenario C.** Logs show only "ALPN offered h2". What info is needed to confirm actual HTTP/2?
 
-**Tình huống D.** Với TLS 1.3, có chính xác khi nói server luôn gửi lựa chọn ALPN trong ServerHello không?
+**Scenario D.** With TLS 1.3, is it accurate to say the server always sends the ALPN choice inside ServerHello?
 
-**Tình huống E.** Chạy `openssl s_client -alpn h3` qua TCP. Có chứng minh QUIC/H3 đang hoạt động không?
+**Scenario E.** You run `openssl s_client -alpn h3` over TCP. Does that prove QUIC/H3 is working?
 
-**Tình huống F.** DevTools Protocol h2, response có `Alt-Svc: h3=":443"; ma=86400`. Request đó dùng protocol gì?
+**Scenario F.** DevTools Protocol shows `h2`, and the response includes `Alt-Svc: h3=":443"; ma=86400`. Which protocol did that request use?
 
-**Tình huống G.** Origin `api.example.test` quảng bá `Alt-Svc: h3=":443"`. Alternative hostname/port là gì?
+**Scenario G.** Origin `api.example.test` advertises `Alt-Svc: h3=":443"`. What are the alternative hostname and port?
 
-**Tình huống H.** Origin quảng bá `h3="quic-edge.example.test:8443"`. Client có tự đổi URL thành quic-edge không?
+**Scenario H.** Origin advertises `h3="quic-edge.example.test:8443"`. Does the client rewrite the URL to `quic-edge`?
 
-**Tình huống I.** Client dùng alternative để tải `https://api.example.test/v1/p`. HTTP `:authority` logic cần là gì?
+**Scenario I.** A client uses the alternative to fetch `https://api.example.test/v1/p`. What must the logical HTTP `:authority` be?
 
-**Tình huống J.** `Alt-Svc: clear` có tác dụng gì với alternative state?
+**Scenario J.** What effect does `Alt-Svc: clear` have on alternative state?
 
-**Tình huống K.** `Cache-Control: max-age=60` và `Alt-Svc: ma=86400` có cùng chức năng không?
+**Scenario K.** Do `Cache-Control: max-age=60` and `Alt-Svc: ma=86400` serve the same function?
 
-**Tình huống L.** DNS HTTPS record gợi ý h3, actual request h2. Có mâu thuẫn không?
+**Scenario L.** DNS HTTPS record hints h3, while the actual request uses h2. Is there a contradiction?
 
-**Tình huống M.** Client có Alt-Svc h3 nhưng UDP/443 bị chặn. Nếu cho fallback, có thể dùng gì?
+**Scenario M.** A client has Alt-Svc h3, yet UDP/443 is blocked. If fallback is permitted, what can it use?
 
-**Tình huống N.** `curl --http3-only` báo binary không hỗ trợ. Có bằng chứng server không hỗ trợ h3 không?
+**Scenario N.** `curl --http3-only` reports the binary lacks support. Is that proof the server does not support h3?
 
-**Tình huống O.** `curl --http3` in `version=2`. Actual protocol cho transfer là gì?
+**Scenario O.** `curl --http3` prints `version=2`. What was the actual protocol for that transfer?
 
-**Tình huống P.** Browser báo h3, Java origin log h1. Hãy nêu một tuyến proxy giải thích.
+**Scenario P.** The browser reports h3, while the Java origin logs h1. Describe a proxy chain explaining both.
 
-**Tình huống Q.** `X-Forwarded-Proto: https` có chứng minh browser dùng HTTP/3 không?
+**Scenario Q.** Does `X-Forwarded-Proto: https` prove the browser used HTTP/3?
 
-**Tình huống R.** Hai origins trỏ cùng IP nhưng certificate không hợp lệ cho origin thứ hai. Có nên coalesce mặc định không?
+**Scenario R.** Two origins point to the same IP, yet the certificate is invalid for the second origin. Should coalescing happen by default?
 
-**Tình huống S.** Server trả `421` sau TLS ALPN h2 thành công. Vì sao vẫn xảy ra?
+**Scenario S.** A server returns `421` after TLS ALPN h2 succeeded. Why can this still occur?
 
-**Tình huống T.** HTTP `308 Location` chuyển sang files.example.test. Có phải Alt-Svc không? Request sau có thể cần ALPN mới không?
+**Scenario T.** An HTTP `308 Location` redirects to `files.example.test`. Is that Alt-Svc? Might the next request need a new ALPN?
 
-**Tình huống U.** CDN trả cache HIT qua h3 và origin không có log. Có origin HTTP/3 request nào cho lượt ấy không?
+**Scenario U.** A CDN returns a cache HIT over h3 and the origin has no log. Was there any origin HTTP/3 request for that turn?
 
-**Tình huống V.** Client nhận `:status=200` rồi QUIC stream reset giữa body. Response hoàn chỉnh không?
+**Scenario V.** A client receives `:status=200` and then QUIC stream resets mid-body. Is the response complete?
 
-**Tình huống W.** POST tạo đơn đã commit nhưng response bị mất; client có nên retry sau fallback h3→h2 không kiểm soát không?
+**Scenario W.** An order-creation POST committed yet the response was lost; should the client retry uncontrollably after falling back h3→h2?
 
-**Tình huống X.** Java 17 `HttpClient.Version.HTTP_2`, nhưng `response.version()` là HTTP_1_1. Actual version của transfer Java là gì?
+**Scenario X.** Java 17 uses `HttpClient.Version.HTTP_2`, yet `response.version()` is `HTTP_1_1`. What was the actual version of the Java transfer?
 
-**Tình huống Y.** ALPN mismatch làm TLS fail trước HTTP request. Bắt buộc có HTTP status chuẩn nào không?
+**Scenario Y.** An ALPN mismatch causes TLS to fail before any HTTP request. Is any standard HTTP status guaranteed?
 
-**Tình huống Z.** QUIC connection đã chọn `h3` rồi chuyển mạng bằng migration. Mỗi stream có cần ALPN mới không?
+**Scenario Z.** A QUIC connection selected `h3` and then switched networks via migration. Does each stream need a new ALPN?
 
-**Tình huống AA.** Trình duyệt không dùng h3 dù server quảng bá Alt-Svc hợp lệ. Ba nhóm thông tin nên kiểm tra?
+**Scenario AA.** A browser does not use h3 despite the server advertising a valid Alt-Svc. Name three areas to inspect.
 
-**Tình huống AB.** Conditional GET nhận `304`. Có body không, và việc ấy có thay Alt-Svc discovery không?
+**Scenario AB.** A conditional GET receives `304`. Is there a body, and does it alter Alt-Svc discovery?
 
-**Tình huống AC.** HTTP/3 response `Content-Encoding: br`. Cơ chế nào chọn HTTP3, nén headers và nén body?
+**Scenario AC.** An HTTP/3 response carries `Content-Encoding: br`. Which mechanism chose HTTP/3, compressed headers, and compressed the body?
 
-**Tình huống AD.** Browser→CDN h3, CDN→gateway h2, gateway→origin h1. Nên báo cáo “HTTP version của request” thế nào?
+**Scenario AD.** Browser→CDN uses h3, CDN→gateway uses h2, gateway→origin uses h1. How should "the HTTP version of the request" be reported?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Không. `https` là scheme; actual version do negotiation/connection quyết định.
-2. **B:** HTTP/1.1 qua TLS/TCP.
-3. **C:** Selected ALPN, actual transfer version và connection context.
-4. **D:** Không. TLS 1.3 dùng EncryptedExtensions cho lựa chọn ALPN.
-5. **E:** Không. TLS/TCP probe không mở QUIC/H3.
-6. **F:** Actual `h2`; header chỉ quảng bá `h3`.
+1. **A:** No. `https` is a scheme; actual version is determined by negotiation and connection.
+2. **B:** HTTP/1.1 over TLS/TCP.
+3. **C:** Selected ALPN, actual transfer version, and connection context.
+4. **D:** No. TLS 1.3 sends the selected ALPN in EncryptedExtensions.
+5. **E:** No. A TLS/TCP probe does not open QUIC/H3.
+6. **F:** Actual `h2`; the header only advertises `h3`.
 7. **G:** Host `api.example.test`, port `443`.
-8. **H:** Không. Alternative endpoint khác URL target origin.
+8. **H:** No. The alternative endpoint differs from the origin target URL.
 9. **I:** `api.example.test`.
-10. **J:** Xóa stored alternatives theo phạm vi/semantics của `clear`.
-11. **K:** Không. Một cái response freshness, một cái alternative advertisement lifetime.
-12. **L:** Không. DNS hint không bảo đảm actual h3; còn network/ALPN/policy.
-13. **M:** Có thể h2 hoặc h1 qua TLS/TCP theo hỗ trợ và policy.
-14. **N:** Không. Đó là giới hạn binary curl.
-15. **O:** HTTP/2 cho transfer đó.
+10. **J:** Clears stored alternatives per the scope/semantics of `clear`.
+11. **K:** No. One governs response freshness; the other governs alternative advertisement lifetime.
+12. **L:** No. A DNS hint does not guarantee actual h3; network, ALPN, and policy still apply.
+13. **M:** Possibly h2 or h1 over TLS/TCP depending on support and policy.
+14. **N:** No. That is a curl binary limitation.
+15. **O:** HTTP/2 for that transfer.
 16. **P:** Browser→CDN h3, CDN→gateway h2, gateway→origin h1.
-17. **Q:** Không. `https` scheme không nói browser ALPN.
-18. **R:** Không. Cần đủ certificate/origin authority và coalescing conditions.
-19. **S:** ALPN chọn protocol, nhưng server không phục vụ `:authority` request trên connection ấy.
-20. **T:** HTTP redirect. URL origin mới có thể cần connection/ALPN mới.
-21. **U:** Không. CDN HIT có thể không gọi origin.
-22. **V:** Không. Body chưa đủ dù status headers đã tới.
-23. **W:** Không. POST có side effect; cần idempotency key/đối soát.
-24. **X:** HTTP/1.1 ở chặng Java client.
-25. **Y:** Không. Có thể chưa có HTTP response nào.
-26. **Z:** Không. ALPN thuộc connection, không thuộc từng stream.
+17. **Q:** No. The `https` scheme does not indicate browser ALPN.
+18. **R:** No. Certificate/origin authority and coalescing conditions must be satisfied.
+19. **S:** ALPN selected the protocol, yet the server does not serve the request's `:authority` on that connection.
+20. **T:** An HTTP redirect. The new origin URL may require a new connection/ALPN.
+21. **U:** No. A CDN HIT can skip calling the origin.
+22. **V:** No. The body is incomplete even though status headers arrived.
+23. **W:** No. POST has side effects; an idempotency key or reconciliation is required.
+24. **X:** HTTP/1.1 on the Java client hop.
+25. **Y:** No. No HTTP response may exist at all.
+26. **Z:** No. ALPN belongs to the connection, not individual streams.
 27. **AA:** Client capability/state; UDP/QUIC/TLS/ALPN; actual protocol/fallback per-hop logs.
-28. **AB:** `304` không body; HTTP cache validation khác Alt-Svc discovery.
-29. **AC:** ALPN `h3` chọn protocol; QPACK nén header fields; `br` nén body.
-30. **AD:** Báo cáo per-hop h3/h2/h1, không gộp thành một version end-to-end.
+28. **AB:** `304` has no body; HTTP cache validation is separate from Alt-Svc discovery.
+29. **AC:** ALPN `h3` selected the protocol; QPACK compressed header fields; `br` compressed the body.
+30. **AD:** Report per-hop h3/h2/h1 rather than collapsing into one end-to-end version.
 
 ---
 
-**Ghi nhớ:** **ALPN** chọn application protocol trong **TLS handshake của connection**: `h2` hoặc `http/1.1` trên TLS/TCP, `h3` trên QUIC/TLS 1.3. **Alt-Svc** chỉ **quảng bá một alternative protocol/host/port** phục vụ cùng origin, với `ma` là thời gian hiệu lực quảng bá, không phải cache TTL của JSON; nó không tự chuyển request hiện tại và không phải HTTP `3xx` redirect. **Phiên bản thực tế** phải được xác nhận từ **selected ALPN/actual transfer, `curl %{http_version}`, Java `response.version()`, DevTools Protocol và logs từng hop**. Vì client có thể reuse/fallback/coalesce connections, lấy response từ cache hoặc đi qua CDN h3→gateway h2→origin h1, hãy luôn phân biệt **offered**, **selected**, **advertised** và **actually used**. Khi lỗi xảy ra, tách TLS/QUIC handshake failures khỏi HTTP status, xác minh response body hoàn chỉnh và **không retry POST tùy tiện** nếu không biết transaction đã commit chưa.
+**Remember:** **ALPN** chooses the application protocol during a **connection's TLS handshake**: `h2` or `http/1.1` over TLS/TCP, `h3` over QUIC/TLS 1.3. **Alt-Svc** merely **advertises an alternative protocol/host/port** serving the same origin, with `ma` as advertisement validity rather than JSON cache TTL; it does not switch the current request and is not an HTTP `3xx` redirect. **Actual version** must be verified from **selected ALPN/actual transfer, `curl %{http_version}`, Java `response.version()`, DevTools Protocol, and per-hop logs**. Because clients can reuse/fallback/coalesce connections, serve from cache, or traverse CDN h3→gateway h2→origin h1, always separate **offered**, **selected**, **advertised**, and **actually used**. When errors happen, separate TLS/QUIC handshake failures from HTTP statuses, confirm complete response bodies, and **never retry POST blindly** without knowing whether the transaction committed.

@@ -1,71 +1,71 @@
-# Kiểm chứng WSDL tải được cùng toàn bộ XSD được import
+# Verifying WSDL Downloads Along with All Imported XSDs
 
-Trong phát triển dịch vụ SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS), WSDL là hợp đồng để hệ thống khác biết dịch vụ có những thao tác nào, sử dụng message nào và gọi ở đâu. WSDL thường chứa hoặc tham chiếu đến **XML Schema (XSD)**, nơi khai báo kiểu dữ liệu và phần tử dùng trong SOAP Body. Nếu client tải được tệp `orders.wsdl` nhưng không lấy được `orders.xsd`, `common-types.xsd` hoặc một schema ở tầng sâu hơn, việc sinh mã JAXB, tạo SOAP client và kiểm thử liên thông vẫn có thể thất bại.
+In **contract-first** SOAP service development with Spring Web Services (Spring-WS), WSDL is the contract telling other systems what operations the service exposes, what messages it uses, and where to call it. WSDL typically contains or references **XML Schemas (XSDs)** that declare the data types and elements used in the SOAP Body. If a client downloads `orders.wsdl` yet fails to fetch `orders.xsd`, `common-types.xsd`, or a deeper-level schema, JAXB code generation, SOAP client creation, and interoperability testing can still fail.
 
-Bài học thuộc chương **Đọc và công bố WSDL**, tập trung vào cách **chứng minh một WSDL đã công bố có thể được tải và giải quyết toàn bộ đồ thị phụ thuộc XSD**. Đây là một bước kiểm tra độc lập, cần thực hiện trước khi kết luận endpoint Spring-WS đã sẵn sàng tích hợp. Các bước dưới đây phù hợp với công việc thiết kế XSD/WSDL, ánh xạ JAXB, triển khai SOAP endpoint/client, kiểm tra SOAP Fault, interceptor và các chính sách bảo mật như TLS hoặc WS-Security.
+This lesson belongs to the **Reading and Publishing WSDL** chapter and focuses on how to **prove a published WSDL can be downloaded and its entire XSD dependency graph resolved**. This is an independent verification step required before concluding a Spring-WS endpoint is integration-ready. The steps below align with XSD/WSDL design, JAXB mapping, SOAP endpoint/client implementation, SOAP Fault testing, interceptors, and security policies such as TLS or WS-Security.
 
-## 1. Thế nào là “WSDL và toàn bộ XSD tải được”?
+## 1. What Does "WSDL and All XSDs Are Downloadable" Mean?
 
-Thử mở một URL WSDL trên trình duyệt và thấy HTTP `200 OK` là **chưa đủ**. Chẳng hạn máy chủ có thể trả về trang đăng nhập HTML mã 200, hoặc WSDL hợp lệ nhưng chứa một đường dẫn import không tồn tại.
+Opening a WSDL URL in a browser and seeing HTTP `200 OK` is **not enough**. For example, a server may return an HTML login page with status 200, or a valid WSDL containing a broken import path.
 
-Một kiểm chứng đầy đủ cần trả lời lần lượt:
+A complete verification must answer in order:
 
-1. **HTTP/HTTPS:** Từ môi trường của đối tác, URL WSDL có truy cập được qua DNS, mạng, TLS, reverse proxy và cơ chế xác thực dự kiến không?
-2. **Nội dung:** Response là XML WSDL đúng phiên bản/namespace, không phải HTML, trang lỗi hay một WSDL cũ trong cache?
-3. **Liên kết:** Mỗi `wsdl:import`, `xs:import`, `xs:include` và các tham chiếu schema có đường dẫn cần truy cập đều phân giải được theo đúng **base URI** của tài liệu chứa tham chiếu.
-4. **Tính hợp lệ:** Các tài liệu tải về đúng cú pháp; tên namespace và QName tương thích; tập XSD có thể **biên dịch thành schema**.
-5. **Khả năng sử dụng:** Công cụ độc lập có thể đọc WSDL, phân giải các tệp phụ thuộc, sinh client hoặc model JAXB; request/response mẫu hợp lệ theo XSD.
-6. **Đường gọi dịch vụ:** `soap:address` và binding công bố đúng endpoint và giao thức mà đối tác thực sự dùng. Đây là bước bổ sung sau khi hợp đồng đã đọc được.
+1. **HTTP/HTTPS:** From the partner's environment, is the WSDL URL reachable across DNS, network, TLS, reverse proxy, and expected authentication?
+2. **Content:** Is the response XML WSDL of the right version/namespace—not HTML, an error page, or a stale cached WSDL?
+3. **Links:** Does every `wsdl:import`, `xs:import`, `xs:include`, and reachable schema reference resolve accurately relative to the **base URI** of the referring document?
+4. **Validity:** Are fetched documents well-formed XML; do namespaces and QNames align; does the XSD set **compile into a schema**?
+5. **Usability:** Can an independent tool read the WSDL, resolve dependent files, and generate a client or JAXB model; do sample requests/responses validate against the XSD?
+6. **Service invocation path:** Do `soap:address` and bindings advertise the exact endpoint and protocol partners actually use? This is a follow-up step once the contract is readable.
 
-Ba trạng thái nên báo cáo riêng là **tải tài nguyên thành công**, **phân giải/biên dịch hợp đồng thành công**, và **gọi SOAP endpoint thành công**. Chỉ một trong ba trạng thái thành công không suy ra hai trạng thái còn lại.
+Report three states separately: **resource download succeeded**, **contract resolution/compilation succeeded**, and **SOAP endpoint call succeeded**. Succeeding at one does not imply the other two.
 
-| Kết quả quan sát | Có thể khẳng định | Chưa thể khẳng định |
+| Observed Result | What Can Be Confirmed | What Cannot Yet Be Confirmed |
 | --- | --- | --- |
-| HTTP GET WSDL trả 200 và XML hợp lệ | WSDL gốc truy cập được, có cú pháp XML đúng | Import XSD ở mọi cấp đều tải được |
-| Mọi URL phụ thuộc trả XML | Không thấy tài nguyên phụ thuộc bị thiếu | XSD có hợp lệ và QName có khớp không |
-| Schema compile thành công | Đồ thị schema và các thành phần XSD đủ để compiler xử lý | WSDL operation/binding, SOAP runtime có chạy không |
-| Client được sinh từ WSDL công bố | Hợp đồng đủ nhất quán đối với công cụ đó | WS-Security, dữ liệu nghiệp vụ, endpoint thực tế đều hoạt động |
-| SOAP request thử nghiệm thành công | Một kịch bản runtime hoạt động | Mọi tài nguyên hợp đồng và mọi kịch bản của client khác đều tương thích |
+| HTTP GET WSDL returns 200 and valid XML | Root WSDL is reachable with well-formed XML | All levels of XSD imports can be fetched |
+| Every dependent URL returns XML | No dependent resource appears missing | Whether XSDs are valid and QNames match |
+| Schema compiles cleanly | Schema graph and XSD components satisfy the compiler | Whether WSDL operations/bindings and SOAP runtime work |
+| Client generated from published WSDL | Contract is consistent enough for that tool | Whether WS-Security, business data, and live endpoint work |
+| Test SOAP request succeeds | One runtime scenario works | All contract resources and other client scenarios are compatible |
 
-## 2. Nhận diện đúng các liên kết cần lần theo
+## 2. Correctly Identifying Links to Trace
 
-Một hệ SOAP thường công bố **WSDL 1.1**. Những liên kết trong tài liệu không đồng nhất về ý nghĩa:
+A SOAP system typically publishes **WSDL 1.1**. Links within the document differ in meaning:
 
-| Cấu trúc | Thuộc tính chứa vị trí | Tài liệu đích | Điều cần kiểm tra |
+| Construct | Location Attribute | Target Document | What to Check |
 | --- | --- | --- | --- |
-| `wsdl:import` | `location` | WSDL khác | Namespace khai báo, URL thực tế và các import của WSDL con |
-| `xs:import` | `schemaLocation` (nếu có) | XSD thuộc namespace khác | XSD có tải được, `targetNamespace` có khớp không |
-| `xs:include` | `schemaLocation` | XSD cùng namespace; có ngoại lệ chameleon | Location và quy tắc namespace của include |
-| `xs:redefine` trong XSD 1.0 | `schemaLocation` | XSD được tái định nghĩa | Tham chiếu và quy tắc redefine; cần compiler kiểm chứng |
-| `xs:override` trong XSD 1.1 | `schemaLocation` | XSD được override | Processor có hỗ trợ XSD 1.1 không |
-| `soap:address` | `location` | SOAP endpoint | URL gọi service; **không phải** XSD cần nhập |
+| `wsdl:import` | `location` | Another WSDL | Declared namespace, actual URL, and child WSDL imports |
+| `xs:import` | `schemaLocation` (if present) | XSD in another namespace | Whether XSD downloads and `targetNamespace` matches |
+| `xs:include` | `schemaLocation` | XSD in same namespace; chameleon exception exists | Location and include namespace rules |
+| `xs:redefine` in XSD 1.0 | `schemaLocation` | Redefined XSD | Reference and redefine rules; verify with compiler |
+| `xs:override` in XSD 1.1 | `schemaLocation` | Overridden XSD | Whether processor supports XSD 1.1 |
+| `soap:address` | `location` | SOAP endpoint | Service invocation URL; **not** an XSD to import |
 
-Trong SOAP 1.1, WSDL sử dụng namespace `http://schemas.xmlsoap.org/wsdl/`, còn phần khai báo SOAP binding thường dùng `http://schemas.xmlsoap.org/wsdl/soap/`. XSD dùng namespace `http://www.w3.org/2001/XMLSchema`. Trình kiểm chứng nên nhận diện **namespace URI** thay vì dựa vào tiền tố `wsdl`, `xs` hay `soap`: tiền tố trong từng tệp XML có thể thay đổi.
+In SOAP 1.1, WSDL uses namespace `http://schemas.xmlsoap.org/wsdl/`, while SOAP binding declarations typically use `http://schemas.xmlsoap.org/wsdl/soap/`. XSD uses namespace `http://www.w3.org/2001/XMLSchema`. Verifiers should match **namespace URIs** instead of relying on prefixes `wsdl`, `xs`, or `soap`: prefixes can vary across XML files.
 
-**Điểm dễ nhầm:** `xs:import namespace="..."` có thể không chứa `schemaLocation` theo XML Schema. Khi đó, để xử lý thành phần import, compiler phải được cung cấp schema tương ứng bằng nguồn khác (chẳng hạn XML Catalog, schema source hoặc resolver). Do đó, “không có URL để tải” không tự động có nghĩa import sai; nhưng **không thể kết luận bộ tài liệu công bố là tự đủ** nếu chưa chứng minh cách client giải quyết import này.
+**Common pitfall:** `xs:import namespace="..."` may omit `schemaLocation` per XML Schema. In that case, to process imported components, the compiler must be supplied the corresponding schema from another source (such as an XML Catalog, schema source, or resolver). Therefore, "no URL to download" does not automatically mean the import is invalid; however, **you cannot conclude the published bundle is self-contained** without proving how clients resolve that import.
 
-### Quan hệ giữa namespace và URL
+### Relationship Between Namespace and URL
 
-Trong khai báo:
+In the declaration:
 
 ```xml
 <xs:import namespace="https://example.com/schema/common/v1"
            schemaLocation="../common/common.xsd"/>
 ```
 
-`namespace` nhận diện **nhóm định nghĩa XSD**, còn `schemaLocation` là gợi ý **nơi tìm tệp**. URI namespace có hình thức URL nhưng không có nghĩa phải GET URI đó. Hai giá trị không cần giống nhau.
+`namespace` identifies the **group of XSD definitions**, whereas `schemaLocation` hints **where to find the file**. Namespace URIs look like URLs but do not imply fetching that URI with GET. The two values do not need to match.
 
-Tương tự, QName `com:MoneyType` trong XSD được giải nghĩa nhờ khai báo `xmlns:com="https://example.com/schema/common/v1"`. Chỉ cần tệp `common.xsd` tải được cũng chưa đủ: kiểu `MoneyType` phải được định nghĩa đúng QName và schema phải được compiler nhận diện.
+Similarly, QName `com:MoneyType` in XSD is resolved via `xmlns:com="https://example.com/schema/common/v1"`. Merely downloading `common.xsd` is not enough: `MoneyType` must be defined with the exact QName and recognized by the schema compiler.
 
-## 3. Ví dụ một hợp đồng WSDL tham chiếu XSD theo nhiều tầng
+## 3. Example of a WSDL Contract Referencing Multi-Layer XSDs
 
-Giả sử cổng tích hợp công bố dịch vụ tra cứu đơn hàng ở địa chỉ:
+Suppose an integration gateway exposes an order lookup service at:
 
 ```text
 https://api.example.com/ws/orders.wsdl
 ```
 
-Bộ hợp đồng được dự kiến phục vụ từ ba URL:
+The contract bundle is expected to be served from three URLs:
 
 ```text
 https://api.example.com/ws/orders.wsdl
@@ -73,9 +73,9 @@ https://api.example.com/ws/xsd/orders.xsd
 https://api.example.com/ws/common/common.xsd
 ```
 
-Các địa chỉ `example.com` chỉ dùng minh họa; chúng **không phải endpoint thật để gọi thử**. Ba tài liệu mẫu sau làm rõ cách client phải truy vết.
+The `example.com` addresses are illustrative only; they are **not live endpoints to call**. The three sample documents below clarify how clients must trace them.
 
-### 3.1. XSD chung: `/ws/common/common.xsd`
+### 3.1. Shared XSD: `/ws/common/common.xsd`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,7 +100,7 @@ Các địa chỉ `example.com` chỉ dùng minh họa; chúng **không phải e
 </xs:schema>
 ```
 
-### 3.2. XSD nghiệp vụ: `/ws/xsd/orders.xsd`
+### 3.2. Business XSD: `/ws/xsd/orders.xsd`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,51 +184,51 @@ Các địa chỉ `example.com` chỉ dùng minh họa; chúng **không phải e
 </wsdl:definitions>
 ```
 
-Trong ví dụ, **namespace của WSDL** (`services/orders/v1`) khác **namespace phần tử nghiệp vụ** (`schema/orders/v1`). Điều đó hoàn toàn hợp lệ. `wsdl:part` tham chiếu phần tử toàn cục trong XSD nghiệp vụ; `xs:import` trong `wsdl:types` làm công cụ biết nơi lấy schema; schema nghiệp vụ tiếp tục import schema tiền tệ.
+In this example, the **WSDL namespace** (`services/orders/v1`) differs from the **business element namespace** (`schema/orders/v1`). That is completely valid. `wsdl:part` references global elements in the business XSD; `xs:import` inside `wsdl:types` tells tools where to fetch the schema; the business schema in turn imports the currency schema.
 
 ```mermaid
 flowchart TD
     W["GET /ws/orders.wsdl<br/>WSDL 1.1"] -->|"xs:import xsd/orders.xsd"| O["GET /ws/xsd/orders.xsd<br/>GetOrderRequest / Response"]
     O -->|"xs:import ../common/common.xsd"| C["GET /ws/common/common.xsd<br/>MoneyType / CurrencyCode"]
     W -. "soap:address" .-> E["POST /ws<br/>SOAP endpoint"]
-    O --> J["JAXB/XJC và schema validation"]
+    O --> J["JAXB/XJC and schema validation"]
     C --> J
 ```
 
-Muốn chứng minh WSDL này có thể sử dụng từ bên ngoài, phải kiểm chứng ít nhất cả **ba tài liệu**: WSDL gốc, XSD đơn hàng và XSD chung. Nếu schema chung lại include thêm một XSD khác, quá trình phải tiếp tục đến hết đồ thị.
+To prove this WSDL is usable externally, you must verify at least all **three documents**: the root WSDL, the orders XSD, and the common XSD. If the common schema in turn includes another XSD, verification must continue across the entire graph.
 
-## 4. Tính URL tuyệt đối từ từng base URI, không đoán theo thư mục dự án
+## 4. Computing Absolute URLs from Each Base URI, Not Guessing from Project Folders
 
-Đường dẫn tương đối được phân giải dựa trên **URI của tài liệu chứa tham chiếu**, không dựa vào `targetNamespace` hoặc `soap:address`. Với ví dụ trên:
+Relative paths resolve relative to the **URI of the document containing the reference**, not `targetNamespace` or `soap:address`. In the example above:
 
-| Tài liệu chứa tham chiếu | Giá trị tương đối | URL đích sau khi phân giải |
+| Referring Document | Relative Value | Resolved Target URL |
 | --- | --- | --- |
 | `https://api.example.com/ws/orders.wsdl` | `xsd/orders.xsd` | `https://api.example.com/ws/xsd/orders.xsd` |
 | `https://api.example.com/ws/xsd/orders.xsd` | `../common/common.xsd` | `https://api.example.com/ws/common/common.xsd` |
 | `https://api.example.com/ws/orders.wsdl` | `/schemas/global.xsd` | `https://api.example.com/schemas/global.xsd` |
-| `https://api.example.com/ws/orders.wsdl` | `https://schema.partner.example/api/types.xsd` | Giữ URL tuyệt đối đó |
+| `https://api.example.com/ws/orders.wsdl` | `https://schema.partner.example/api/types.xsd` | Keeps that absolute URL |
 
-Một dấu `/` ở đầu `schemaLocation` làm đường dẫn tính từ **gốc của host**, không phải thư mục `/ws/`. Khi tài liệu được chuyển qua proxy, đổi hostname hoặc thêm context path, cùng một tham chiếu tương đối có thể dẫn đến nơi khác.
+A leading `/` in `schemaLocation` resolves from the **host root**, not the `/ws/` directory. When documents move behind proxies, change hostnames, or add context paths, the same relative reference can point somewhere else.
 
-Ví dụ WSDL được xem qua URL công khai `https://gateway.example.com/partners/ws/orders.wsdl`, nhưng server nội bộ dùng `http://localhost:8080/ws/orders.wsdl`. Nếu WSDL trả về:
+For example, the WSDL is accessed at public URL `https://gateway.example.com/partners/ws/orders.wsdl`, while the internal server uses `http://localhost:8080/ws/orders.wsdl`. If the WSDL returns:
 
 ```xml
 <xs:import namespace="https://example.com/schema/orders/v1"
            schemaLocation="http://localhost:8080/ws/xsd/orders.xsd"/>
 ```
 
-client bên ngoài sẽ cố truy cập **localhost của chính client**. Không thể kết luận hệ thống hoạt động chỉ vì file này tải được bên trong server. Đường dẫn dành cho đối tác phải được công bố và thử từ mạng đối tác hoặc một môi trường có tuyến mạng tương đương.
+external clients will try to hit **the client's own localhost**. You cannot conclude the system works merely because the file downloads inside the server. Partner-facing paths must be published and tested from the partner network or an environment with an equivalent network path.
 
-### Redirect, query string và cache
+### Redirects, Query Strings, and Caching
 
-- HTTP redirect như `301` hoặc `302` có thể hợp lệ nếu dẫn đến tài nguyên hợp đồng cuối cùng có thể đọc được; phải kiểm tra **URL cuối** và xác thực ở từng bước.
-- Nếu URL có query string như `/ws/orders?wsdl`, client/resolver phải sử dụng **URL và base URI thực tế**, không tự đoán rằng schema nằm cạnh một file `orders.wsdl`.
-- Cache CDN, trình duyệt và proxy có thể trả WSDL cũ dù XSD mới đã deploy. Cần so phiên bản/hàm băm artifact hoặc kiểm tra dấu hiệu cache khi hành vi khác nhau giữa môi trường.
-- `schemaLocation` hoặc `location` có thể được phân giải với `xml:base` khi công cụ hỗ trợ XML Base phù hợp; với hợp đồng cần tương thích rộng, nên tránh phụ thuộc vào cách xử lý base URI không được các công cụ phía đối tác kiểm chứng.
+- HTTP redirects such as `301` or `302` can be valid if they lead to a readable final contract resource; inspect the **final URL** and validate at every hop.
+- If a URL has a query string like `/ws/orders?wsdl`, clients/resolvers must use the **actual URL and base URI**, rather than assuming schemas live next to an `orders.wsdl` file.
+- CDN, browser, and proxy caches can serve a stale WSDL even after a new XSD is deployed. Compare artifact versions/hashes or inspect cache headers when behavior differs across environments.
+- `schemaLocation` or `location` may resolve using `xml:base` when tools support XML Base appropriately; for contracts needing broad interoperability, avoid relying on base URI behaviors not verified by partner tools.
 
-## 5. Kiểm chứng tài nguyên công khai bằng HTTP GET thực tế
+## 5. Verifying Public Resources with Live HTTP GET
 
-Nên kiểm tra từ **máy client hoặc pipeline độc lập**, sử dụng đúng DNS, proxy, tài khoản và CA trust mà phía tích hợp sử dụng. Ví dụ lệnh `curl` dưới đây là mẫu tham khảo cho môi trường có `curl`:
+Test from an **independent client machine or pipeline** using the exact DNS, proxy, credentials, and CA trust used by integration partners. The `curl` commands below serve as a reference for environments with `curl`:
 
 ```bash
 curl -fSL --max-time 20 -D wsdl-headers.txt \
@@ -236,7 +236,7 @@ curl -fSL --max-time 20 -D wsdl-headers.txt \
      "https://api.example.com/ws/orders.wsdl"
 ```
 
-Sau đó kiểm tra từng URL XSD đã phân giải:
+Then verify each resolved XSD URL:
 
 ```bash
 curl -fSL --max-time 20 -o orders.xsd \
@@ -246,11 +246,11 @@ curl -fSL --max-time 20 -o common.xsd \
      "https://api.example.com/ws/common/common.xsd"
 ```
 
-`-f` khiến `curl` báo lỗi với nhiều phản hồi HTTP lỗi; `-L` theo redirect; `-D` lưu header, `-o` lưu body và `--max-time` giới hạn thời gian. Một số ứng dụng trả **HTTP 200 kèm trang lỗi** nên luôn kiểm tra **nội dung XML nhận được**, không chỉ exit code. Trên Windows PowerShell, có thể dùng `curl.exe` để gọi đúng chương trình curl, tránh nhầm với alias của PowerShell đời cũ.
+`-f` makes `curl` fail on many HTTP error responses; `-L` follows redirects; `-D` saves headers, `-o` saves the body, and `--max-time` bounds duration. Some apps return **HTTP 200 with an error page**, so always inspect the **received XML content**, not just the exit code. On Windows PowerShell, use `curl.exe` to invoke the real curl binary and avoid older PowerShell aliases.
 
-Việc chỉ gửi HTTP `HEAD` (`curl -I`) **không thay thế được GET**: một số server xử lý HEAD khác GET, hoặc HEAD trả thành công dù body XML có lỗi.
+Sending only HTTP `HEAD` (`curl -I`) **does not replace GET**: some servers handle HEAD differently from GET, or HEAD succeeds even when the XML body has errors.
 
-Kiểm tra cú pháp XML bằng công cụ có sẵn, ví dụ `xmllint`:
+Check XML syntax with an available tool such as `xmllint`:
 
 ```bash
 xmllint --noout orders.wsdl
@@ -258,28 +258,28 @@ xmllint --noout orders.xsd
 xmllint --noout common.xsd
 ```
 
-`--noout` ở đây chỉ giúp kiểm tra **well-formedness**, chưa chứng minh rằng WSDL/XSD đúng ngữ nghĩa hoặc schema có thể biên dịch. Cũng không nên suy từ `Content-Type` đơn lẻ: body phải được nhận dạng đúng namespace và phần tử gốc. Một số server trả XML WSDL dưới `text/xml` hoặc `application/xml` hợp lệ, tùy cấu hình và client.
+`--noout` here only checks **well-formedness**; it does not prove the WSDL/XSD is semantically right or that the schema compiles. Nor should you rely on `Content-Type` alone: the body must be checked for the right namespaces and root elements. Some servers validly return WSDL XML under `text/xml` or `application/xml` depending on configuration and clients.
 
-### Cần thu thập bằng chứng gì?
+### What Evidence Should Be Collected?
 
-Mỗi tài liệu trong đồ thị phụ thuộc nên có ít nhất:
+Each document in the dependency graph should have at least:
 
-| Thông tin | Ví dụ cần lưu |
+| Info | Example to Record |
 | --- | --- |
-| URL gốc và URL cuối sau redirect | `/ws/orders.wsdl` → cùng URL |
-| HTTP status, thời gian và auth/TLS | `200`, kết nối TLS hợp lệ |
-| Kiểu nội dung thực tế | Root `wsdl:definitions` hoặc `xs:schema` |
-| Namespace công bố | WSDL `targetNamespace`, XSD `targetNamespace` |
-| Tài liệu cha và loại cạnh | WSDL `xs:import` → `orders.xsd` |
-| Kết quả biên dịch/kiểm thử | XSD compile PASS, sinh client PASS |
+| Initial URL and final URL after redirects | `/ws/orders.wsdl` → same URL |
+| HTTP status, timing, and auth/TLS | `200`, valid TLS connection |
+| Actual content type/root | Root `wsdl:definitions` or `xs:schema` |
+| Declared namespaces | WSDL `targetNamespace`, XSD `targetNamespace` |
+| Parent document and edge type | WSDL `xs:import` → `orders.xsd` |
+| Compilation/test results | XSD compile PASS, client generation PASS |
 
-Đây là cách phân biệt lỗi từ server công bố, lỗi mạng của client và lỗi hợp đồng khi trao đổi với các nhóm khác.
+This distinguishes publishing-server errors from client network errors and contract errors when collaborating across teams.
 
-## 6. Duyệt **toàn bộ đồ thị** import/include thay vì chỉ tải XSD đầu tiên
+## 6. Traversing the **Entire Graph** of Imports/Includes Instead of Only the First XSD
 
-Một WSDL có thể import WSDL khác; mỗi WSDL lại nhúng một hoặc nhiều XSD; mỗi XSD tiếp tục import hoặc include các XSD khác. Cần duyệt **đệ quy**, có tập `visited` để tránh đọc lại hoặc lặp vô hạn khi có vòng tham chiếu.
+A WSDL may import other WSDLs; each WSDL may embed one or more XSDs; each XSD may import or include further XSDs. Traverse **recursively** with a `visited` set to avoid re-reading or infinite loops on circular references.
 
-Quy trình ở mức thuật toán:
+Algorithmic workflow:
 
 ```text
 queue := [publicWsdlUrl]
@@ -290,36 +290,36 @@ while queue is not empty:
     url := queue.pop()
     if url in visited: continue
 
-    response := HTTP GET url (ghi nhận redirect, status, lỗi TLS/auth)
-    xác nhận response là XML phù hợp với loại tài liệu mong đợi
-    parse XML có cấu hình an toàn
+    response := HTTP GET url (record redirects, status, TLS/auth errors)
+    confirm response is XML matching expected document kind
+    parse XML with secure configuration
     visited.add(effectiveDocumentUrl)
 
     for each external reference in document:
         - wsdl:import @location
         - xs:include / xs:redefine / xs:override @schemaLocation
-        - xs:import @schemaLocation nếu được khai báo
+        - xs:import @schemaLocation if declared
         resolvedUrl := resolve(reference, effectiveDocumentBaseUri)
         edges.add(document -> resolvedUrl)
         queue.push(resolvedUrl)
 
-    nếu xs:import không có schemaLocation:
-        ghi nhận phụ thuộc cần resolver/schema source để kiểm chứng
+    if xs:import has no schemaLocation:
+        record dependency requiring resolver/schema source for verification
 
-kiểm tra từng namespace/QName và biên dịch schema bằng processor
-thử công cụ đọc WSDL/sinh client từ URL công khai
-chỉ PASS khi mọi tài nguyên bắt buộc được giải quyết thành công
+check each namespace/QName and compile schemas with processor
+test WSDL reader/client generator against public URL
+only PASS when all required resources resolve cleanly
 ```
 
-Đây là **pseudocode minh họa**, không phải một công cụ hoàn chỉnh. Một trình kiểm tra thực tế còn cần theo dõi base URI/redirect phù hợp, `xml:base` nếu hỗ trợ, import lồng nhau, URL được chuẩn hóa để phát hiện vòng lặp, metadata namespace, lỗi parser và chính sách truy cập mạng. Dùng `visited` theo URI sau khi chuẩn hóa, đồng thời giữ dấu vết đường dẫn cha để báo chính xác “WSDL A → XSD B → XSD C hỏng”.
+This is **illustrative pseudocode**, not a complete tool. A real verifier must also track base URIs/redirects accurately, `xml:base` if supported, nested imports, normalized URLs for cycle detection, namespace metadata, parser errors, and network access policies. Track `visited` by normalized URI while keeping parent path breadcrumbs so you can report clearly: "WSDL A → XSD B → XSD C failed".
 
-Khi đọc `xs:import`, phải xác minh `targetNamespace` của schema được nạp **khớp namespace import**. Với `xs:include`, schema được include thường phải cùng target namespace với schema chứa include; schema không có target namespace có thể thuộc trường hợp *chameleon*. Các kiểm tra này nên giao cho một **XML Schema compiler** để tránh tự diễn giải thiếu các quy tắc chi tiết.
+When reading `xs:import`, verify the loaded schema's `targetNamespace` **matches the import namespace**. For `xs:include`, the included schema must normally share the target namespace of the including schema; schemas with no target namespace may be *chameleon* schemas. Delegate these checks to an **XML Schema compiler** instead of manually interpreting subtle rules.
 
-**Quan trọng:** Bộ duyệt URL có thể chứng minh các tài nguyên *truy cập được*; chỉ **schema compilation** và thử công cụ đọc WSDL mới chứng minh các định nghĩa kiểu, QName, message và binding dùng được. Nếu XSD import không kèm location nhưng được resolver/catal​og cung cấp, cần ghi nhận rõ bộ catalog và cấu hình đã sử dụng khi kết luận PASS.
+**Important:** A URL crawler proves resources are *reachable*; only **schema compilation** and testing WSDL tools prove type definitions, QNames, messages, and bindings are usable. If an XSD import omits location and relies on a resolver/catalog, explicitly document the catalog and settings used when marking PASS.
 
-## 7. Biên dịch XSD từ bản đã tải về và validate một XML mẫu
+## 7. Compiling XSDs from Downloaded Copies and Validating Sample XML
 
-Để không phụ thuộc website trong bước kiểm tra schema, có thể tải các tệp từ ví dụ về một thư mục local **giữ nguyên cấu trúc tương đối**:
+To avoid relying on the live site during schema checks, download the files from the example into a local directory **preserving relative structure**:
 
 ```text
 public-copy/
@@ -331,9 +331,9 @@ public-copy/
         └── common.xsd
 ```
 
-Với bản sao này, từ `public-copy/ws/xsd/orders.xsd`, import `../common/common.xsd` vẫn phân giải đúng. Nếu đặt `orders.xsd` và `common.xsd` chung một thư mục mà không sửa import, việc compile sẽ báo thiếu phụ thuộc dù server gốc hoàn toàn đúng.
+With this copy, from `public-copy/ws/xsd/orders.xsd`, the import `../common/common.xsd` still resolves cleanly. If `orders.xsd` and `common.xsd` were dumped into the same folder without updating the import, compilation would report a missing dependency even though the origin server is completely fine.
 
-### Ví dụ Java JAXP biên dịch schema
+### Java JAXP Example Compiling the Schema
 
 ```java
 import java.io.File;
@@ -354,10 +354,10 @@ public final class CheckPublishedSchema {
                 XMLConstants.W3C_XML_SCHEMA_NS_URI);
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-        // Bộ schema mẫu được tải và quản lý như tài nguyên local.
+        // Sample schema set is downloaded and managed as local resources.
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "file");
 
-        // Dùng File để parser có base URI phân giải các import tương đối.
+        // Use File so the parser has a base URI to resolve relative imports.
         Schema schema = factory.newSchema(new File(args[0]));
         System.out.println("XSD graph: COMPILED");
 
@@ -370,9 +370,9 @@ public final class CheckPublishedSchema {
 }
 ```
 
-Biên dịch schema ở bước `newSchema(...)` sẽ phát hiện nhiều lỗi về import, namespace, kiểu không tìm thấy hoặc cấu trúc XSD. Bước `Validator.validate(...)` chỉ bắt đầu sau khi schema compile thành công; nó kiểm tra XML instance theo các ràng buộc như `xs:sequence`, kiểu số và enum. Đây là ví dụ chạy trên một bộ XSD local đã được tin cậy; trong môi trường có schema từ bên thứ ba, phải thiết kế resolver và giới hạn quyền truy cập phù hợp.
+Schema compilation in `newSchema(...)` catches many errors in imports, namespaces, missing types, or XSD structure. `Validator.validate(...)` runs only after compilation succeeds; it validates the XML instance against constraints such as `xs:sequence`, numeric types, and enums. This example runs on a trusted local XSD set; with third-party schemas, design an appropriate resolver and access restrictions.
 
-Một XML response mẫu để kiểm thử:
+A sample XML response for testing:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -386,39 +386,39 @@ Một XML response mẫu để kiểm thử:
 </ord:GetOrderResponse>
 ```
 
-Giả sử lưu thành `sample-response.xml`, có thể dùng lệnh tham khảo:
+Assuming it is saved as `sample-response.xml`, reference commands:
 
 ```text
 javac CheckPublishedSchema.java
 java CheckPublishedSchema public-copy/ws/xsd/orders.xsd sample-response.xml
 ```
 
-Nếu đổi `USD` thành `EUR`, schema vẫn compile được nhưng XML instance không còn hợp lệ theo enum `CurrencyCode`. Nếu xóa `common.xsd`, lỗi sẽ xảy ra ở bước compile trước khi validate response.
+Changing `USD` to `EUR` lets the schema still compile while making the XML instance invalid against the `CurrencyCode` enum. Deleting `common.xsd` causes compilation to fail before response validation begins.
 
-**Giới hạn cần nắm:** JAXP `SchemaFactory` giúp kiểm tra các XSD trong ví dụ; nó **không tự kiểm chứng toàn bộ định nghĩa WSDL**. Ngoài ra, nhiều triển khai JAXP mặc định hỗ trợ XSD 1.0; nếu sử dụng XSD 1.1, phải chọn processor tương thích.
+**Limitation to note:** JAXP `SchemaFactory` checks the XSDs in the example; it **does not validate the full WSDL definition**. Furthermore, many default JAXP implementations support XSD 1.0; if using XSD 1.1, select a compatible processor.
 
-## 8. Dùng công cụ sinh client để kiểm thử thực sự hợp đồng WSDL
+## 8. Using Client Generation Tools to Truly Test the WSDL Contract
 
-Sau khi URL và schema graph vượt qua bước trên, hãy thử **một công cụ độc lập** đọc WSDL từ URL công bố. Ví dụ Apache CXF cung cấp công cụ `wsdl2java`; cú pháp có thể thay đổi tùy phiên bản đã cài:
+Once URLs and the schema graph pass the steps above, test an **independent tool** reading the WSDL from its published URL. For instance, Apache CXF provides `wsdl2java`; exact flags may vary by installed version:
 
 ```bash
 wsdl2java -validate -d generated-src \
           "https://api.example.com/ws/orders.wsdl"
 ```
 
-Lệnh mang tính tham khảo và cần cài Apache CXF tooling tương ứng. Mục đích là để công cụ phân giải WSDL, các import liên quan và tạo lớp/client từ **hợp đồng mà người dùng ngoài hệ thống nhìn thấy**. Kết quả cần kiểm tra gồm lỗi namespace, lỗi import, cấu trúc message/binding, khả năng tạo code và khả năng biên dịch code được sinh trong dự án mục tiêu.
+This command is illustrative and requires Apache CXF tooling installed. The goal is having the tool resolve the WSDL, related imports, and generate classes/clients from **the exact contract external consumers see**. Checks include namespace errors, import errors, message/binding structure, code generation success, and compiling the generated code in the target project.
 
-Không cần dùng JAX-WS để chạy ứng dụng Spring-WS; CXF ở đây chỉ đóng vai trò **bộ kiểm tra liên thông**. Client Spring-WS có thể sử dụng `WebServiceTemplate` và `Jaxb2Marshaller` với JAXB classes được tạo từ XSD. Nếu dùng `wsimport` từ JAX-WS RI, chú ý rằng công cụ đó không được đóng gói sẵn trong mọi bản JDK hiện đại (đặc biệt từ JDK 11 trở đi).
+You do not need JAX-WS to run a Spring-WS application; CXF serves solely as an **interoperability verifier** here. Spring-WS clients can use `WebServiceTemplate` and `Jaxb2Marshaller` with XSD-generated JAXB classes. If using `wsimport` from JAX-WS RI, note it is not bundled in every modern JDK (especially JDK 11 and later).
 
-Một kết quả sinh client thành công trên **một** toolkit chưa bảo đảm mọi toolkit khác đều tương thích. Với đối tác .NET/JAX-WS hoặc có WS-SecurityPolicy/WS-Addressing, cần thử công cụ và profile được hai bên cam kết.
+Successful client generation on **one** toolkit does not guarantee compatibility across all toolkits. For .NET/JAX-WS partners or integrations using WS-SecurityPolicy/WS-Addressing, test with the tools and profiles agreed upon by both sides.
 
-## 9. Công bố WSDL trong Spring-WS: file tĩnh và WSDL tạo động
+## 9. Publishing WSDL in Spring-WS: Static Files and Dynamic WSDL
 
-Spring-WS có thể công bố hợp đồng WSDL 1.1 bằng các cách khác nhau. Việc cấu hình được bean WSDL là một bước; kiểm tra **URL và các import từ bên ngoài** vẫn cần làm riêng.
+Spring-WS can publish WSDL 1.1 contracts in different ways. Configuring the WSDL bean is one step; testing **URLs and imports from outside** still needs to be done separately.
 
-### 9.1. WSDL tĩnh
+### 9.1. Static WSDL
 
-Khi đối tác đã chốt một WSDL có cấu trúc rõ ràng, có thể giữ artifact tĩnh và công bố nó qua `SimpleWsdl11Definition`:
+When partners have locked down a well-structured WSDL, keep the static artifact and publish it via `SimpleWsdl11Definition`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -437,13 +437,13 @@ public class OrdersWsdlConfig {
 }
 ```
 
-Với `MessageDispatcherServlet` và mapping phù hợp, bean tên `orders` thường được công bố ở đường dẫn dạng `/ws/orders.wsdl`. Đây là ví dụ rút gọn: phần cấu hình servlet và việc phục vụ **các tệp XSD riêng** phải được thực hiện đồng bộ. Chỉ đặt `orders.xsd` vào classpath không có nghĩa nó sẽ tự được phục vụ tại `/ws/xsd/orders.xsd`.
+With `MessageDispatcherServlet` and appropriate mappings, bean `orders` is typically exposed at a path like `/ws/orders.wsdl`. This is an abbreviated example: servlet configuration and serving **separate XSD files** must be wired together. Merely placing `orders.xsd` on the classpath does not automatically serve it at `/ws/xsd/orders.xsd`.
 
-Nếu WSDL tĩnh tham chiếu đường dẫn tương đối, hãy bảo đảm ứng dụng hoặc gateway thực sự **serve** mọi XSD ở các URL tương ứng; cần kiểm tra URI qua GET sau khi deployment.
+If the static WSDL references relative paths, ensure the app or gateway actually **serves** every XSD at its corresponding URL; verify URIs via GET after deployment.
 
-### 9.2. WSDL tạo động từ XSD
+### 9.2. Dynamic WSDL Generated from XSD
 
-`DefaultWsdl11Definition` có thể sinh WSDL 1.1 từ XSD và các cấu hình như port type, target namespace, đường dẫn endpoint:
+`DefaultWsdl11Definition` can generate WSDL 1.1 from an XSD and settings like port type, target namespace, and endpoint path:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -473,138 +473,138 @@ public class GeneratedOrdersWsdlConfig {
 }
 ```
 
-Đoạn này minh họa việc sinh WSDL và giả định servlet Spring-WS đã được cấu hình. Với **schema phức tạp có nhiều include/import**, cần kiểm tra phiên bản Spring-WS và cân nhắc `XsdSchemaCollection` phù hợp; đừng mặc định một `SimpleXsdSchema` sẽ xử lý hoặc công bố mọi schema phụ thuộc theo đúng cách mà client mong đợi.
+This snippet illustrates WSDL generation and assumes the Spring-WS servlet is already configured. For **complex schemas with multiple includes/imports**, check your Spring-WS version and consider an appropriate `XsdSchemaCollection`; do not assume a single `SimpleXsdSchema` will process or publish every dependent schema in the exact way clients expect.
 
-WSDL tạo động có thể trình bày schema dưới dạng inline hoặc liên kết phụ thuộc tùy cấu hình và phiên bản. Vì vậy, kiểm chứng phải bắt đầu từ **WSDL thực tế được GET**, không được suy đoán cấu trúc từ tên bean hay tệp XSD nguồn.
+Dynamic WSDL may present schemas inline or as linked dependencies depending on config and version. Hence, verification must start from the **actual WSDL retrieved via GET**, never guessing structure from bean names or source XSD files.
 
-### 9.3. Địa chỉ endpoint sau reverse proxy
+### 9.3. Endpoint Address Behind a Reverse Proxy
 
-`MessageDispatcherServlet` có hỗ trợ cấu hình `transformWsdlLocations` để điều chỉnh các địa chỉ service công bố theo request. Tuy nhiên, xử lý `soap:address` **không tự động giải quyết sai URL của mọi XSD import**. Ứng dụng sau reverse proxy vẫn phải được cấu hình đúng các header forwarded, context path và cách công bố tài nguyên tương ứng.
+`MessageDispatcherServlet` supports `transformWsdlLocations` to adjust published service addresses per request. However, rewriting `soap:address` **does not automatically fix broken URLs across all XSD imports**. An app behind a reverse proxy still needs proper forwarded headers, context path, and resource publishing configuration.
 
-Kiểm tra riêng ít nhất:
+Check separately at minimum:
 
-- URL WSDL mà client tải là `https://...` như dự kiến;
-- các đường dẫn XSD import đều truy cập được từ chính mạng client;
-- `soap:address` trỏ đến endpoint công khai thay vì `localhost` hay hostname nội bộ;
-- endpoint nhận đúng SOAP version, payload namespace và chính sách chứng thực/bảo mật.
+- The WSDL URL downloaded by clients is `https://...` as expected;
+- XSD import paths are all reachable from the client's network;
+- `soap:address` points to the public endpoint rather than `localhost` or an internal hostname;
+- The endpoint accepts the right SOAP version, payload namespace, and auth/security policy.
 
-## 10. Bảo mật, xác thực và tài nguyên ngoài
+## 10. Security, Authentication, and External Resources
 
-Một WSDL công bố qua HTTPS có thể có `xs:import` đến HTTP không mã hóa hoặc tới máy chủ khác. Các khả năng thường cần kiểm tra:
+A WSDL served over HTTPS might contain an `xs:import` pointing to unencrypted HTTP or another host. Common risks to inspect:
 
-- **TLS và chuỗi tin cậy:** client có thể xác minh chứng chỉ máy chủ ở mọi URL cần truy cập không? Chứng chỉ của WSDL host không tự bảo đảm chứng chỉ của schema host khác.
-- **Quyền truy cập:** WSDL cho phép GET, nhưng XSD trả `401/403` vì đường dẫn không nằm trong whitelist hoặc cookie/token không được chuyển tiếp. Công cụ sinh client cũng cần cơ chế xác thực phù hợp.
-- **URL nội bộ:** import trỏ đến `localhost`, IP private hoặc tên service container mà đối tác không giải quyết được.
-- **Tham chiếu ngoài không tin cậy:** parser hoặc build tool có thể vô ý truy cập URL do tài liệu bên ngoài cung cấp. Cần giới hạn host/protocol, chỉ sử dụng schema đã được kiểm soát hoặc XML Catalog/resolver được cấu hình rõ ràng.
-- **XXE và xử lý XML:** cấu hình parser an toàn, hạn chế external DTD/entity, giới hạn tài nguyên theo môi trường. Không vô hiệu hóa toàn bộ giới hạn XML chỉ để “tải được XSD”.
+- **TLS and trust chains:** Can clients verify server certificates at every required URL? The WSDL host's certificate does not vouch for a different schema host's certificate.
+- **Access permissions:** WSDL allows GET, yet XSD returns `401/403` because the path is omitted from an allowlist or cookies/tokens are not forwarded. Client generation tools also need appropriate auth mechanisms.
+- **Internal URLs:** Imports point to `localhost`, private IPs, or container service names unresolvable by partners.
+- **Untrusted external references:** Parsers or build tools may inadvertently fetch URLs supplied in external documents. Restrict hosts/protocols and use controlled schemas or an explicitly configured XML Catalog/resolver.
+- **XXE and XML processing:** Harden parsers, restrict external DTDs/entities, and apply environment-appropriate resource limits. Never disable all XML limits just to "make XSDs load".
 
-XML Catalog cho phép ánh xạ một URL được công bố sang bản schema nội bộ có kiểm soát. Nhưng catalog chỉ có hiệu lực khi chính công cụ WSDL/XSD dùng resolver đó; nó cũng **không tự chứng minh đối tác ngoài hệ thống có thể truy cập URL XSD công khai**. Cần phân biệt chiến lược dùng schema local khi build với yêu cầu xuất bản hợp đồng cho bên thứ ba.
+An XML Catalog lets you map a published URL to a controlled internal schema copy. Yet a catalog only takes effect when the WSDL/XSD tool itself uses that resolver; it **does not prove external partners can fetch the public XSD URL**. Distinguish local schema strategies during builds from third-party contract publishing requirements.
 
-WS-Security trong SOAP Header (chữ ký, chứng chỉ, token, timestamp) chủ yếu liên quan đến **thông điệp SOAP khi gọi endpoint**, không phải phép kiểm tra syntax của WSDL/XSD. Một số hợp đồng còn công bố WS-Policy/WS-SecurityPolicy; khi đó cần xác nhận công cụ client hiểu policy và các tài liệu/định danh được policy tham chiếu theo profile tích hợp.
+WS-Security in the SOAP Header (signatures, certificates, tokens, timestamps) primarily concerns **SOAP messages calling the endpoint**, not WSDL/XSD syntax checks. Some contracts also advertise WS-Policy/WS-SecurityPolicy; in that case, confirm client tools understand the policy and any documents/identifiers referenced per the integration profile.
 
-## 11. Chẩn đoán lỗi WSDL tải được nhưng XSD import thất bại
+## 11. Diagnosing When WSDL Loads Yet XSD Import Fails
 
-| Hiện tượng | Nguyên nhân thường gặp | Bước điều tra đầu tiên |
+| Symptom | Common Cause | First Investigation Step |
 | --- | --- | --- |
-| URL WSDL trả `200` nhưng parser báo `Content is not allowed in prolog` | Trả HTML đăng nhập/trang lỗi | Xem response body, redirect và Content-Type |
-| `404` ở `xsd/orders.xsd` | Đường dẫn tương đối phân giải sai hoặc thiếu resource mapping | Tính URL tuyệt đối từ base WSDL rồi GET trực tiếp |
-| `401/403` chỉ ở XSD | ACL/filter chỉ cho phép GET WSDL | Kiểm tra auth/route cho cả cây tài nguyên |
-| TLS handshake thất bại trên schema host | Chứng chỉ/truststore/hostname sai | Kiểm tra certificate chain bằng client có cấu hình chuẩn |
-| WSDL đọc được trong máy server nhưng lỗi từ Internet | URL dùng hostname nội bộ, proxy hoặc cổng không công bố | Ghi URL cuối từ mạng client |
-| `Cannot resolve QName com:MoneyType` | Import không có, sai namespace, tệp common không tải được | Kiểm tra `xs:import` và `targetNamespace` của tệp đích |
-| `xs:include` báo namespace mismatch | Tệp được include thuộc namespace khác | So `targetNamespace` và chọn include/import phù hợp |
-| Client sinh code từ WSDL cũ dù deploy mới | Cache, URL nhầm môi trường, artifact chưa cập nhật | So bản tải về với bản release và header cache |
-| `soap:address` là HTTP/localhost | Cấu hình base URL/proxy/transform location sai | Kiểm tra WSDL công khai và servlet/gateway |
-| XJC/JAXB chạy local nhưng wsdl2java từ URL công khai lỗi | Bản classpath đầy đủ nhưng URL XSD public thiếu | So đồ thị import của artifact local và public |
-| Request SOAP trả Fault dù WSDL/XSD hợp lệ | Sai SOAP version, sai payload hoặc nghiệp vụ/bảo mật | Kiểm tra request, interceptor và Fault details |
+| WSDL URL returns `200` yet parser says `Content is not allowed in prolog` | Returns login HTML or error page | Inspect response body, redirects, and Content-Type |
+| `404` on `xsd/orders.xsd` | Relative path resolved wrongly or missing resource mapping | Compute absolute URL from WSDL base and GET directly |
+| `401/403` only on XSD | ACL/filter allows GET only on WSDL | Check auth/routes across the full resource tree |
+| TLS handshake fails on schema host | Wrong certificate/truststore/hostname | Verify certificate chain with a properly configured client |
+| WSDL reads fine on server yet fails from Internet | URL uses internal hostname, proxy, or unpublished port | Capture final URL from client network |
+| `Cannot resolve QName com:MoneyType` | Missing import, wrong namespace, common file failed to download | Inspect `xs:import` and target file's `targetNamespace` |
+| `xs:include` reports namespace mismatch | Included file belongs to a different namespace | Compare `targetNamespace` and pick include vs. import |
+| Client generates code from old WSDL despite new deploy | Caching, wrong environment URL, un-updated artifact | Compare downloaded copy against release and cache headers |
+| `soap:address` is HTTP/localhost | Wrong base URL/proxy/transform location config | Inspect public WSDL and servlet/gateway |
+| XJC/JAXB works locally yet `wsdl2java` fails on public URL | Local classpath is complete while public XSD URL is missing | Compare import graphs of local vs. public artifacts |
+| SOAP request returns Fault despite valid WSDL/XSD | Wrong SOAP version, wrong payload, or business/security error | Inspect request, interceptors, and Fault details |
 
-Một lỗi import ở tầng đầu có thể gây nhiều lỗi tiếp theo như `src-resolve` hoặc lỗi không tìm được class JAXB. Hãy **sửa lỗi tài nguyên đầu tiên trong đồ thị** rồi biên dịch lại trước khi thay định nghĩa nghiệp vụ.
+A top-level import failure can trigger cascading errors such as `src-resolve` or missing JAXB classes. **Fix the first broken resource in the graph** and recompile before changing business definitions.
 
-### Ví dụ chẩn đoán theo đường dẫn
+### Path-Based Diagnostic Example
 
-Client nhận:
+Client receives:
 
 ```text
 Failed to read schema document at xsd/orders.xsd
 ```
 
-Nhóm triển khai lần theo:
+The deployment team traces:
 
-1. Ghi lại URL WSDL **thực tế** mà client đã GET, ví dụ `https://api.example.com/ws/orders.wsdl`.
-2. Từ `xsd/orders.xsd`, tính ra `https://api.example.com/ws/xsd/orders.xsd`.
-3. GET trực tiếp URL trên, xem HTTP status, redirect và XML body.
-4. Nếu trả `404`, kiểm tra mapping static resources/gateway cho `/ws/xsd/`.
-5. Nếu trả XML, kiểm tra `targetNamespace` và tiếp tục lấy `../common/common.xsd`.
-6. Biên dịch toàn bộ schema rồi mới kiểm tra client generation.
+1. Record the **actual** WSDL URL the client fetched, e.g., `https://api.example.com/ws/orders.wsdl`.
+2. From `xsd/orders.xsd`, compute `https://api.example.com/ws/xsd/orders.xsd`.
+3. GET that URL directly, checking HTTP status, redirects, and XML body.
+4. If it returns `404`, inspect static resource/gateway mappings for `/ws/xsd/`.
+5. If it returns XML, verify `targetNamespace` and proceed to fetch `../common/common.xsd`.
+6. Compile the entire schema before testing client generation.
 
-Không nên thay `xs:import` bằng việc copy toàn bộ kiểu dữ liệu chung vào `orders.xsd` để né lỗi URL; cách đó có thể tạo định nghĩa trùng và làm hợp đồng các dịch vụ lệch nhau.
+Do not replace `xs:import` by copying all shared types into `orders.xsd` to dodge a URL error; that creates duplicate definitions and causes contracts across services to diverge.
 
-## 12. Ma trận kiểm thử công bố WSDL/XSD
+## 12. WSDL/XSD Publication Test Matrix
 
-Các kiểm thử nên chạy sau mỗi lần đổi cấu hình Spring-WS, đường dẫn servlet, reverse proxy, file schema hoặc phiên bản hợp đồng.
+Run these tests after every change to Spring-WS config, servlet paths, reverse proxies, schema files, or contract versions.
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected Result |
 | --- | --- | --- |
-| P01 | GET WSDL từ URL công khai với chứng chỉ hợp lệ | HTTP thành công; body là WSDL đúng phiên bản |
-| P02 | GET WSDL khi thiếu quyền truy cập cần thiết | Lỗi xác thực rõ ràng, không trả HTML đăng nhập giả WSDL |
-| P03 | GET `xsd/orders.xsd` từ URL phân giải từ WSDL | XSD truy cập được, root là `xs:schema` |
-| P04 | GET `../common/common.xsd` từ `orders.xsd` | XSD chung truy cập được, namespace đúng |
-| P05 | Cố tình bỏ/đổi tên XSD chung trong bản test | Bộ kiểm tra đồ thị báo thiếu đúng tài nguyên |
-| P06 | Đổi `targetNamespace` schema chung | Schema compiler báo import/QName mismatch |
-| P07 | Đổi `xsd/orders.xsd` thành HTML trả `200` | Bộ kiểm tra XML/root phát hiện sai nội dung |
-| P08 | Cho XSD import trỏ đến URL nội bộ | Kiểm tra từ mạng client báo không truy cập được |
-| P09 | WSDL import thêm một WSDL phụ có XSD phụ thuộc | Bộ duyệt lấy đủ WSDL phụ và các XSD phía sau |
-| P10 | Thử một `xs:import` không có `schemaLocation` | Ghi rõ resolver/schema source cần thiết; không tuyên bố tự đủ nếu thiếu |
-| P11 | Biên dịch schema và validate response mẫu hợp lệ | XSD COMPILED, XML VALID |
-| P12 | Validate response có `currency=EUR` | XSD compile PASS, instance validation FAIL |
-| P13 | Sinh client từ chính WSDL URL công khai | Công cụ độc lập phân giải hợp đồng và sinh code thành công |
-| P14 | WSDL công bố `soap:address=localhost` qua proxy | Bài kiểm tra endpoint URL phát hiện sai địa chỉ |
-| P15 | Test cùng URL qua release mới, cache cũ | Phát hiện khác biệt phiên bản/hàm băm và xử lý cache |
-| P16 | Gửi SOAP request hợp lệ với đúng policy | Endpoint phản hồi hợp lệ hoặc SOAP Fault nghiệp vụ có cấu trúc |
+| P01 | GET WSDL from public URL with valid certificate | HTTP succeeds; body is exact versioned WSDL |
+| P02 | GET WSDL without required access permissions | Clear auth error; does not return login HTML disguised as WSDL |
+| P03 | GET `xsd/orders.xsd` via URL resolved from WSDL | XSD reachable, root is `xs:schema` |
+| P04 | GET `../common/common.xsd` from `orders.xsd` | Common XSD reachable, right namespace |
+| P05 | Intentionally omit/rename common XSD in test build | Graph checker reports the exact missing resource |
+| P06 | Change common schema `targetNamespace` | Schema compiler reports import/QName mismatch |
+| P07 | Replace `xsd/orders.xsd` with HTML returning `200` | XML/root checker catches invalid content |
+| P08 | Point XSD import to an internal URL | Check from client network reports unreachable |
+| P09 | WSDL imports a sub-WSDL with dependent XSDs | Crawler fetches sub-WSDL and all downstream XSDs |
+| P10 | Test an `xs:import` without `schemaLocation` | Document required resolver/schema source; do not claim self-contained if missing |
+| P11 | Compile schema and validate valid sample response | XSD COMPILED, XML VALID |
+| P12 | Validate response with `currency=EUR` | XSD compile PASS, instance validation FAIL |
+| P13 | Generate client from the live public WSDL URL | Independent tool resolves contract and generates code cleanly |
+| P14 | WSDL publishes `soap:address=localhost` behind proxy | Endpoint URL check catches wrong address |
+| P15 | Test same URL across new release with stale cache | Detects version/hash mismatch and resolves cache |
+| P16 | Send valid SOAP request under matching policy | Endpoint returns valid response or structured business SOAP Fault |
 
-Với mỗi ca cần lưu HTTP status, URL cuối, lỗi TLS/auth, tên tài liệu, kết quả parser/schema compiler và công cụ client. Đặc biệt, nếu đã có bộ request/response mẫu để kiểm thử SOAP Fault hoặc WS-Security, có thể chạy chúng tiếp sau bước WSDL/XSD để phát hiện sai lệch giữa **hợp đồng công bố** và **runtime đang triển khai**.
+For each case, record HTTP status, final URL, TLS/auth errors, document name, parser/schema compiler output, and client tool results. Especially if sample requests/responses exist for testing SOAP Faults or WS-Security, run them right after the WSDL/XSD step to detect drift between the **published contract** and **deployed runtime**.
 
-## 13. Gợi ý pipeline CI/CD và điều kiện chấp nhận
+## 13. Suggested CI/CD Pipeline and Acceptance Criteria
 
-Một pipeline contract-first có thể triển khai theo chuỗi:
+A contract-first pipeline can execute in this sequence:
 
 ```mermaid
 flowchart TD
-    A["Build artifact XSD/WSDL"] --> B["Kiểm tra XML well-formed"]
-    B --> C["Biên dịch toàn bộ XSD + validate mẫu"]
-    C --> D["Khởi động môi trường test với Spring-WS"]
-    D --> E["GET WSDL công khai/test URL"]
-    E --> F["Duyệt mọi wsdl:import, xs:import/include"]
-    F --> G["Biên dịch schema của bản công bố"]
-    G --> H["Sinh client độc lập từ URL WSDL"]
-    H --> I["Gọi SOAP endpoint + kiểm tra Fault/WS-Security nếu có"]
+    A["Build XSD/WSDL artifacts"] --> B["Check XML well-formedness"]
+    B --> C["Compile all XSDs + validate samples"]
+    C --> D["Start test environment with Spring-WS"]
+    D --> E["GET public/test WSDL URL"]
+    E --> F["Traverse all wsdl:import, xs:import/include"]
+    F --> G["Compile schemas from published copies"]
+    G --> H["Generate independent client from WSDL URL"]
+    H --> I["Call SOAP endpoint + check Fault/WS-Security if present"]
 ```
 
-Để tránh cảnh chỉ kiểm thử tệp nguồn mà quên URL sau deploy, pipeline nên dùng **hai lớp xác minh**:
+To avoid testing only source files and forgetting post-deploy URLs, the pipeline should use **two verification layers**:
 
-**Trước triển khai:** kiểm tra XSD local, cấu trúc WSDL tĩnh, JAXB generation và XML mẫu; sai cấu trúc hợp đồng phải bị chặn ở đây.
+**Pre-deploy:** test local XSDs, static WSDL structure, JAXB generation, and sample XMLs; structural contract errors must fail here.
 
-**Sau triển khai vào môi trường test/staging:** GET WSDL bằng **địa chỉ mà đối tác sử dụng**, duyệt mọi XSD/WSDL import, compile schema từ bản đã tải, thử client generation, kiểm tra địa chỉ endpoint và gọi một SOAP request mẫu. Nếu bước này không qua, không nên công bố phiên bản hợp đồng cho đối tác.
+**Post-deploy in test/staging:** GET the WSDL using **the address partners use**, traverse every XSD/WSDL import, compile schemas from the downloaded copies, run trial client generation, verify the endpoint address, and send a sample SOAP request. If this stage fails, do not publish the contract version to partners.
 
-Gợi ý tiêu chí PASS:
+Suggested PASS criteria:
 
-1. Có một **entry URL WSDL** rõ ràng và truy cập thành công bằng GET từ môi trường client tương đương.
-2. Mọi liên kết `wsdl:import`, `xs:import` có location, `xs:include` và tham chiếu schema liên quan đều được ghi nhận và phân giải; phụ thuộc không có location phải có resolver/schema source được xác nhận.
-3. Không có response HTML ngụy trang, lỗi DNS/TLS/auth, `404` hoặc redirect không được chấp nhận trên đường import.
-4. Namespace/QName đúng; **toàn bộ XSD compile được**; XML request/response mẫu validate thành công.
-5. Ít nhất một công cụ client độc lập đọc được WSDL thực tế và xử lý các import.
-6. `soap:address`, SOAP binding, policy, endpoint Spring-WS và dữ liệu mẫu phản ánh cùng một phiên bản hợp đồng.
-7. Kết quả được lưu theo thời điểm deploy, URL, phiên bản và checksum/dấu vết artifact để đối chiếu khi phát sinh lỗi.
+1. A clear **entry WSDL URL** exists and is successfully reachable via GET from a client-equivalent environment.
+2. Every `wsdl:import`, located `xs:import`, `xs:include`, and related schema reference is recorded and resolved; locationless dependencies have a confirmed resolver/schema source.
+3. No disguised HTML responses, DNS/TLS/auth errors, `404`s, or unacceptable redirects appear along the import chain.
+4. Namespaces/QNames are accurate; **all XSDs compile**; sample XML requests/responses validate cleanly.
+5. At least one independent client tool reads the live WSDL and resolves imports.
+6. `soap:address`, SOAP binding, policies, Spring-WS endpoints, and sample data reflect the exact same contract version.
+7. Results are archived with deployment timestamp, URL, version, and artifact checksums/fingerprints for troubleshooting.
 
-## 14. Checklist bàn giao cho đối tác tích hợp
+## 14. Handover Checklist for Integration Partners
 
-Trước khi thông báo “WSDL đã sẵn sàng”, nhóm phát triển nên trao cho phía tích hợp:
+Before announcing "WSDL is ready", the development team should hand over to integration partners:
 
-- **URL WSDL chính thức** theo từng môi trường, cách xác thực/TLS và URL SOAP endpoint;
-- **Bộ hợp đồng được version hóa**, gồm WSDL, mọi XSD phụ thuộc hoặc chính sách truy cập/schema catalog tương ứng;
-- **Danh sách namespace, operation, SOAP version**, quy ước SOAPAction/WS-Addressing nếu sử dụng;
-- **Ví dụ request/response và SOAP Fault** phù hợp XSD, kèm yêu cầu WS-Security/chứng chỉ nếu hợp đồng có bảo mật thông điệp;
-- **Kết quả kiểm chứng** GET + đồ thị import + schema validation + client generation được thực hiện từ môi trường test;
-- **Quy tắc thay đổi phiên bản**, để việc thêm/sửa XSD hoặc di chuyển URL không âm thầm làm hỏng client cũ.
+- **Official WSDL URLs** per environment, authentication/TLS details, and SOAP endpoint URLs;
+- **Versioned contract bundle**, including WSDL, all dependent XSDs, or corresponding access/schema catalog policies;
+- **List of namespaces, operations, SOAP version**, and SOAPAction/WS-Addressing conventions if used;
+- **XSD-compliant request/response and SOAP Fault examples**, plus WS-Security/certificate requirements if message security is used;
+- **Verification evidence** of GET + import graph + schema validation + client generation performed from the test environment;
+- **Versioning change rules**, so adding/editing XSDs or moving URLs does not silently break older clients.
 
-**Kết luận:** WSDL là điểm khởi đầu của một **đồ thị hợp đồng**, không chỉ là một tệp XML đơn lẻ. Trong Spring-WS, công bố thành công `orders.wsdl` mới là bước đầu; hợp đồng chỉ thực sự dùng được khi toàn bộ XSD được import/include có thể truy cập, liên kết QName đúng, biên dịch thành schema, sinh client và hoạt động với endpoint công khai. Kiểm chứng cả đồ thị từ góc nhìn phía tích hợp là cách phát hiện sớm lỗi cấu hình URL, import, packaging và tương thích trước khi đưa dịch vụ SOAP vào sử dụng.
+**Conclusion:** WSDL is the entry point of a **contract graph**, not just a standalone XML file. In Spring-WS, successfully publishing `orders.wsdl` is only the first step; a contract is truly usable only when all imported/included XSDs are reachable, QName links are accurate, schemas compile, clients generate cleanly, and the public endpoint works. Verifying the entire graph from the integrator's perspective catches URL, import, packaging, and compatibility issues early before taking a SOAP service live.

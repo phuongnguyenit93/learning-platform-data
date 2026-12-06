@@ -1,128 +1,128 @@
-# Đối chiếu kết quả khi chuyển sang client hoặc thư viện truy cập khác
+# Comparing Results When Switching to Another Client or Access Library
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập NoSQL qua các driver và thư viện cho những mô hình **document (MongoDB)**, **key-value (Redis)**, **wide-column (Cassandra)** và **graph (Neo4j)**. Khi nâng cấp driver, đổi thư viện, chuyển từ JDBC-like API đồng bộ sang bất đồng bộ hoặc thêm lớp mapping, chương trình có thể vẫn biên dịch và kết nối thành công nhưng không còn trả kết quả có cùng ý nghĩa.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL stores via drivers and libraries across **document (MongoDB)**, **key-value (Redis)**, **wide-column (Cassandra)**, and **graph (Neo4j)** models. When upgrading a driver, switching libraries, migrating from synchronous JDBC-like APIs to asynchronous ones, or introducing a mapping layer, the program may compile and connect cleanly yet stop returning results with the same meaning.
 
-Ví dụ hai thư viện cùng đọc đơn hàng O-42. Một thư viện đọc số tiền ở dạng long theo đơn vị tiền nhỏ nhất; thư viện khác ánh xạ qua BigDecimal. Hai giá trị có thể tương đương nghiệp vụ dù khác kiểu Java. Ngược lại, nếu thư viện mới làm tròn sai số tiền, tự chuyển thời điểm sang múi giờ khác, biến trường thiếu thành chuỗi rỗng hoặc trả nhầm dữ liệu tenant, việc so sánh chỉ kiểm tra có response sẽ không phát hiện lỗi.
+For instance, two libraries read order O-42. One reads the monetary amount as a `long` in minor currency units; the other maps it via `BigDecimal`. Both values can be business-equivalent despite differing Java types. Conversely, if the new library rounds money incorrectly, shifts timestamps to a different timezone, converts missing fields into empty strings, or returns the wrong tenant's data, a check that merely verifies a response arrived will miss the bug.
 
-Các loại khác biệt khác gồm:
+Other categories of divergence include:
 
-- **Codec/serializer:** BSON UUID, Decimal128, Redis bytes/JSON, CQL decimal/UDT, Neo4j value types.
-- **Đọc và phân trang:** thứ tự ngầm định, page state, cursor/lazy result, batch size và kết quả chưa được tiêu thụ hết.
-- **Tính nhất quán:** read preference, consistency level, bookmark, transaction và trạng thái replica.
-- **Ghi:** upsert, unique constraint, conditional update, số bản ghi bị thay đổi và khả năng retry.
-- **Lỗi:** timeout, duplicate key, version conflict và commit chưa rõ có thể được ánh xạ khác nhau.
-- **Vận hành:** connection pool, retry, thread, timeout và p99 latency thay đổi vì mặc định của thư viện.
+- **Codecs/serializers:** BSON UUID, `Decimal128`, Redis bytes/JSON, CQL decimal/UDT, Neo4j value types.
+- **Reading and pagination:** implicit ordering, page state, cursors/lazy results, batch sizes, and unconsumed results.
+- **Consistency:** read preference, consistency levels, bookmarks, transactions, and replica state.
+- **Writes:** upserts, unique constraints, conditional updates, affected-record counts, and retry behavior.
+- **Errors:** timeouts, duplicate keys, version conflicts, and unknown commit outcomes mapped differently.
+- **Operations:** connection pools, retries, threads, timeouts, and p99 latency shifting due to library defaults.
 
-Mục tiêu của chương **Tiến hóa dữ liệu** là tạo quy trình **kiểm chứng tương đương theo hợp đồng nghiệp vụ**, không yêu cầu hai kết quả phải giống từng byte. Sau bài này, người học có thể xác định contract, chuẩn hóa giá trị, xây golden fixtures, differential tests, shadow reads, canary, báo cáo sai khác và kế hoạch rollback an toàn.
+The goal in the **Data Evolution** chapter is establishing a **contract-based equivalence verification workflow** without requiring two outputs to be byte-for-byte identical. After this lesson, learners can define contracts, normalize values, build golden fixtures, run differential tests, execute shadow reads and canaries, produce discrepancy reports, and plan safe rollbacks.
 
-## 2. Định nghĩa tương đương theo hợp đồng
+## 2. Defining Equivalence by Contract
 
-Hai client được xem là tương đương đối với một thao tác khi chúng tạo ra **những quan sát được phép giống nhau** từ cùng trạng thái dữ liệu và điều kiện thực thi. Quan sát không chỉ là đối tượng trả về, mà còn gồm những tác động được ghi nhận và lỗi.
+Two clients are considered equivalent for an operation when they produce **the same permissible observations** from identical data states and execution conditions. Observations cover not only returned objects, but also recorded side effects and errors.
 
-| Khía cạnh | Hợp đồng cần xác minh | Ví dụ sai khác |
+| Aspect | Contract to Verify | Example Discrepancy |
 | --- | --- | --- |
-| Tập bản ghi | Đúng ID, tenant, điều kiện lọc | Bỏ sót đơn CANCELLED |
-| Field nghiệp vụ | Giá trị, kiểu có ý nghĩa, version | Decimal mất phần lẻ |
-| Presence | Missing, null, false và rỗng | Thiếu discount thành 0 |
-| Sắp xếp | Thứ tự và tie-breaker ổn định nếu có yêu cầu | Trang 2 lặp bản ghi của trang 1 |
-| Read consistency | Thấy giá trị theo mức cam kết đã chọn | Đọc replica chậm hơn hợp đồng |
-| Ghi | Đúng số hiệu ứng và điều kiện nguyên tử | Retry trừ tồn kho hai lần |
-| Lỗi | Phân biệt not found, conflict, timeout | Timeout bị coi là chưa ghi |
-| Tài nguyên | Đóng cursor/session, giới hạn in-flight | Leak connection sau nhiều truy vấn |
-| Hiệu năng | p95/p99, throughput và error trong ngân sách | Đọc đúng nhưng p99 tăng gấp ba |
+| Record set | Accurate IDs, tenant, and filter criteria | Missing `CANCELLED` orders |
+| Business fields | Values, meaningful types, versions | Decimal loses fractional digits |
+| Presence | Missing, `null`, `false`, and empty | Missing discount becomes 0 |
+| Ordering | Stable sort order and tie-breaker when required | Page 2 repeats records from page 1 |
+| Read consistency | Observes values matching chosen guarantee | Reads stale replica beyond contract |
+| Writes | Accurate effect count and atomic conditions | Retry deducts inventory twice |
+| Errors | Distinguishes not found, conflict, timeout | Timeout treated as not written |
+| Resources | Closes cursors/sessions, bounds in-flight calls | Connection leaks after repeated queries |
+| Performance | p95/p99, throughput, and errors within budget | Accurate reads, but p99 triples |
 
-Phân biệt ba mức:
+Distinguish three levels:
 
-1. **Tương đương biểu diễn:** cùng bytes hoặc cùng JSON/BSON shape. Dùng khi cần kiểm tra serialization chính xác, nhưng dễ báo lỗi giả vì thứ tự field và kiểu số.
-2. **Tương đương nghiệp vụ:** sau chuẩn hóa theo quy tắc đã định, các field và quan hệ có cùng ý nghĩa.
-3. **Tương đương vận hành:** các bất biến vẫn đúng khi đồng thời, lỗi mạng, failover và dữ liệu lớn; latency và tài nguyên chấp nhận được.
+1. **Representational equivalence:** identical bytes or identical JSON/BSON shape. Useful when checking exact serialization, though prone to false positives from field order or numeric formatting.
+2. **Business equivalence:** after normalization per defined rules, fields and relationships carry the same meaning.
+3. **Operational equivalence:** invariants hold under concurrency, network faults, failovers, and large datasets; latency and resources remain acceptable.
 
-Không coi client mới tương đương hoàn toàn chỉ vì một smoke test đọc một bản ghi PASS.
+Never declare a new client fully equivalent merely because a single-record smoke test passes.
 
-### Hợp đồng mẫu cho dịch vụ đơn hàng
+### Sample Contract for an Order Service
 
-| Operation ID | Kết quả nghiệp vụ | Điều kiện không được thay đổi |
+| Operation ID | Business Outcome | Unchanging Invariants |
 | --- | --- | --- |
-| order_find_by_id | Một đơn theo id/tenant hoặc NOT_FOUND | Không lẫn tenant; số tiền và version đúng |
-| orders_list_by_status | Danh sách đơn có phân trang | Filter đúng, sort có tie-breaker |
-| catalog_cache_get | Giá trị cache hoặc cache miss | Codec và TTL đúng chính sách |
-| inventory_reserve | Giữ hàng nếu còn đủ, theo requestId | Không âm, không trừ hai lần |
-| order_events_by_month | Các event trong partition tháng | Đọc đủ page, thứ tự clustering hợp đồng |
-| customer_orders_graph | Các node/relationship theo tenant | Đúng direction, endpoint và properties |
+| `order_find_by_id` | Single order by id/tenant or `NOT_FOUND` | No cross-tenant leaks; money and version accurate |
+| `orders_list_by_status` | Paginated order list | Accurate filter; sort has tie-breaker |
+| `catalog_cache_get` | Cached value or cache miss | Codec and TTL follow policy |
+| `inventory_reserve` | Reserve stock if sufficient, keyed by `requestId` | Never negative, never deducts twice |
+| `order_events_by_month` | Events within the monthly partition | Reads all pages; clustering order matches contract |
+| `customer_orders_graph` | Nodes/relationships scoped to tenant | Accurate direction, endpoints, and properties |
 
-Hãy xác định **phạm vi so sánh**. Một endpoint có thể được phép trả danh sách không thứ tự; khi đó có thể so đa tập các bản ghi. Nhưng nếu API hứa thứ tự theo createdAt và id, phải giữ đúng thứ tự.
+Define the **comparison scope**. An endpoint may be permitted to return an unordered list, in which case comparing multisets of records suffices. However, if the API promises ordering by `createdAt` and `id`, exact ordering must be preserved.
 
-## 3. Xác định bề mặt thay đổi và baseline
+## 3. Identifying the Change Surface and Baseline
 
-Một bản chuyển đổi có thể là nâng phiên bản MongoDB Java Driver, đổi Redis Lettuce sang Jedis, thay dòng Cassandra Java Driver hoặc chuyển một phần Neo4j Java Driver trực tiếp sang Spring Data Neo4j. Mỗi thay đổi có rủi ro khác nhau. Cần ghi rõ:
+A migration might upgrade the MongoDB Java Driver, swap Redis Lettuce for Jedis, change Cassandra Java Driver major lines, or move part of direct Neo4j Java Driver usage to Spring Data Neo4j. Each carries distinct risks. Document clearly:
 
-- Phiên bản **JDK/JRE**, Spring hoặc framework khác, BOM/dependency graph, driver/client, server, giao thức và topology.
-- Mã hóa dữ liệu: BSON codecs, UUID representation, serializers, CQL codecs, Cypher mapping, key naming.
-- Cấu hình transaction, read/write concern, consistency level, timeout, retry, pool và node routing.
-- Feature thực sự được dùng: cursor, aggregation, pipeline, LWT, Lua, conditional write, graph traversal, change stream.
-- Baseline về số thao tác/giây, tỷ lệ lỗi, histogram latency, retry và số tài nguyên đang sử dụng.
+- Versions of **JDK/JRE**, Spring or other frameworks, BOM/dependency graph, driver/client, server, protocol, and topology.
+- Data encoding: BSON codecs, UUID representation, serializers, CQL codecs, Cypher mapping, key naming.
+- Configurations: transactions, read/write concern, consistency level, timeouts, retries, pools, and node routing.
+- Features actually used: cursors, aggregations, pipelines, LWT, Lua, conditional writes, graph traversals, change streams.
+- Baselines for ops/sec, error rates, latency histograms, retries, and active resource consumption.
 
-**Hỗ trợ chính thức và PASS test là hai khái niệm khác nhau.** Phiên bản phải được kiểm tra với dải hỗ trợ của nhà cung cấp; test PASS chỉ chứng minh những tình huống đã chạy ở đúng cấu hình. Không suy ra tương thích server từ số major version hoặc chỉ từ kết nối thành công.
+**Official vendor support and passing tests are two different things.** Check versions against the vendor's support matrix; passing tests only prove the scenarios executed under that exact configuration. Never infer server compatibility solely from major version numbers or a successful connection.
 
-### Chọn dữ liệu chuẩn có thể tái hiện
+### Selecting Reproducible Golden Data
 
-Tập **golden fixtures** cần độc lập với kết quả từ cả hai adapters, gồm dữ liệu giả đại diện:
+The **golden fixtures** set should be independent of both adapters' outputs and include representative synthetic data:
 
-- ID tồn tại, không tồn tại, cùng ID ở hai tenant, record bị soft-delete.
-- Null, missing, chuỗi rỗng, boolean false, zero, Unicode, emoji, byte arrays.
-- Decimal, số nguyên sát giới hạn, timestamps có mili/microsecond, UUID và timezone.
-- Nested documents, arrays lớn, Redis value được mã hóa theo serializer cũ.
-- Cassandra partition lớn, clustering keys, UDT, nhiều pages, TTL/tombstones.
-- Neo4j graph có quan hệ nhiều hướng, node bậc cao, path/cycle, properties thiếu.
-- Các trạng thái cạnh tranh và lỗi: duplicate key, version conflict, timeout và failover.
+- Existing IDs, missing IDs, identical IDs across two tenants, soft-deleted records.
+- `null`, missing fields, empty strings, boolean `false`, zero, Unicode, emojis, byte arrays.
+- Decimals, boundary integers, microsecond/millisecond timestamps, UUIDs, and timezones.
+- Nested documents, large arrays, Redis values encoded by the legacy serializer.
+- Large Cassandra partitions, clustering keys, UDTs, multi-page results, TTLs/tombstones.
+- Neo4j graphs with multi-directional relationships, high-degree nodes, paths/cycles, missing properties.
+- Concurrency and error states: duplicate keys, version conflicts, timeouts, and failovers.
 
-Nếu dùng output của adapter cũ làm expected duy nhất, có thể vô tình giữ nguyên bug cũ. Golden expected phải được phê duyệt dựa trên **quy tắc nghiệp vụ**, đồng thời phân loại những thay đổi hành vi có chủ đích khi thay thư viện.
+Using the old adapter's output as the sole expected baseline can accidentally preserve legacy bugs. Golden expected outputs must be approved against **business rules**, while explicitly categorizing intentional behavioral changes when switching libraries.
 
-## 4. Phải so sánh cùng một trạng thái dữ liệu
+## 4. Always Compare the Same Data State
 
-Trong production, hai lệnh đọc tuần tự có thể quan sát hai phiên bản khác nhau:
+In production, two sequential reads can observe two different versions:
 
 ~~~text
-Old adapter: đọc order version = 7
+Old adapter: reads order version = 7
                   |
-               Writer ghi version = 8
+               Writer commits version = 8
                   |
-New adapter: đọc order version = 8
+New adapter: reads order version = 8
                   |
-              Kết quả khác nhau
+              Different results
 ~~~
 
-Đây có thể là thay đổi hợp lệ giữa hai lần đọc, **không phải lỗi mapping**. Để tránh đánh giá sai:
+This can be a valid change between two reads, **not a mapping bug**. To avoid misdiagnosis:
 
-1. Trong test bắt buộc dùng fixture ổn định, không có writer cạnh tranh.
-2. Khi datastore hỗ trợ snapshot/transaction read phù hợp, chọn mốc logic nhất quán.
-3. Với shadow read trên dữ liệu sống, chỉ đối chiếu nếu hai kết quả có **version/checkpoint tương ứng**.
-4. Nếu không thể chứng minh cùng phiên bản, phân loại **INCONCLUSIVE** thay vì MATCH/MISMATCH.
-5. Đối với Cassandra/Neo4j projection, đối chiếu theo **watermark đã tiêu thụ**, không so bản nguồn mới commit với projection chưa hội tụ.
+1. In tests, use stable fixtures without concurrent writers.
+2. When the datastore supports suitable snapshot/transaction reads, pick a consistent logical boundary.
+3. For shadow reads on live data, compare results only when both carry **matching versions/checkpoints**.
+4. When identical versions cannot be proven, classify as **INCONCLUSIVE** rather than `MATCH`/`MISMATCH`.
+5. For Cassandra/Neo4j projections, compare against **consumed watermarks**, never comparing a freshly committed source against an unconverged projection.
 
-Hai thư viện có thể đọc từ những replica khác nhau vì cấu hình read preference, consistency hoặc routing. Ghi rõ cấu hình này trước khi kết luận client mới sai. Nếu cần read-after-write, hãy kiểm tra chính sách đọc/phiên được hỗ trợ ở datastore đích.
+Two libraries may read from different replicas due to read preference, consistency, or routing defaults. Record those settings before blaming the new client. If read-after-write is required, check the read/session guarantees supported by the target datastore.
 
-## 5. Chuẩn hóa giá trị mà không che lỗi
+## 5. Normalizing Values Without Masking Bugs
 
-| Kiểu dữ liệu | Sai khác biểu diễn | Cách đối chiếu đúng |
+| Data Type | Representational Differences | Correct Comparison Approach |
 | --- | --- | --- |
-| Integer | Int32, Int64, CQL bigint, RESP integer | So theo giá trị và miền hợp lệ, phát hiện overflow |
-| Decimal | Decimal128/BigDecimal/string decimal | Quy đổi theo scale nghiệp vụ hoặc minor unit; không ép sang double |
-| Timestamp | Instant, Date, epoch, timezone | Chuẩn UTC và precision có ý nghĩa |
-| UUID | Binary subtype, text UUID, byte order | Canonical UUID đã xác minh codec |
-| Binary | Java byte[] | So bằng Arrays.equals; không dùng identity equality |
-| Field presence | Missing/null/false/empty | Phân biệt trừ khi contract quy định tương đương |
-| Collection | Set, list, map, ResultSet/cursor | Chỉ sắp xếp khi thứ tự không mang nghĩa |
-| Graph | Internal IDs và graph entities | So business IDs, type/direction/endpoints/properties |
-| TTL | Thời gian còn lại thay đổi theo thời gian | Dùng expiration policy và tolerance hợp lệ |
+| Integer | `Int32`, `Int64`, CQL `bigint`, RESP integer | Compare by value and valid domain; detect overflows |
+| Decimal | `Decimal128`/`BigDecimal`/decimal string | Convert by business scale or minor units; never cast to `double` |
+| Timestamp | `Instant`, `Date`, epoch, timezone | Normalize to UTC and meaningful precision |
+| UUID | Binary subtype, text UUID, byte order | Canonical UUID after verifying codec |
+| Binary | Java `byte[]` | Compare with `Arrays.equals`; never identity equality |
+| Field presence | Missing/`null`/`false`/empty | Distinguish unless contract equates them |
+| Collections | Set, list, map, `ResultSet`/cursor | Sort only when order has no meaning |
+| Graph | Internal IDs and graph entities | Compare business IDs, type/direction/endpoints/properties |
+| TTL | Remaining time ticks down over time | Apply expiration policy and valid tolerance |
 
-**Không chuẩn hóa quá mức.** Tự trim mọi chuỗi, bỏ field null, ép mọi number sang double hoặc sort mọi list để cho chúng giống nhau có thể che lỗi. SKU ab-01 và AB-01 chỉ tương đương nếu chính sách nghiệp vụ quy định không phân biệt chữ hoa/thường. Một danh sách item có thứ tự hiển thị cần so đúng thứ tự.
+**Do not over-normalize.** Blindly trimming all strings, stripping `null` fields, casting all numbers to `double`, or sorting every list to make them match can hide real bugs. SKUs `ab-01` and `AB-01` are equivalent only if business policy defines them as case-insensitive. An item list with display order must be compared in exact order.
 
-### Missing khác explicit null
+### Missing Differs from Explicit Null
 
-Một record không có field coupon có thể khác với coupon hiện diện nhưng null. Với Cassandra, UNSET khi ghi còn khác với việc ghi null; với Redis, nil khác chuỗi rỗng; với MongoDB document thiếu trường khác document có field null trong một số thao tác. Có thể dùng dạng miền:
+A record lacking a `coupon` field can differ from one where `coupon` is present and `null`. In Cassandra, `UNSET` on write differs from writing `null`; in Redis, `nil` differs from an empty string; in MongoDB, a missing field differs from a `null` field in certain queries. You can model this in the domain as:
 
 ~~~text
 FieldValue<T>:
@@ -140,13 +140,13 @@ OrderSnapshot:
     items: ordered_list<ItemSnapshot>
 ~~~
 
-Chỉ gộp MISSING và EXPLICIT_NULL khi contract đã công nhận chúng tương đương. Với Decimal, BigDecimal.equals có thể phân biệt 1.0 và 1.00 do scale; dùng compareTo nếu nghiệp vụ chỉ quan tâm giá trị, hoặc setScale đúng quy tắc với RoundingMode.UNNECESSARY. Dữ liệu tiền nên ưu tiên lưu/so ở đơn vị tiền nhỏ nhất hoặc decimal chính xác.
+Merge `MISSING` and `EXPLICIT_NULL` only if the contract explicitly declares them equivalent. With `Decimal`, `BigDecimal.equals` distinguishes `1.0` from `1.00` due to scale; use `compareTo` if business cares only about numeric value, or `setScale` with `RoundingMode.UNNECESSARY`. Prefer storing and comparing monetary amounts in minor units or exact decimals.
 
-### So đủ kết quả và thứ tự
+### Comparing Full Results and Ordering
 
-Với MongoDB cursor, Cassandra paging, Redis reactive stream và Neo4j Result, **kết quả gọi hàm chưa chắc đã được materialize đầy đủ**. Nếu client mới chỉ tiêu thụ page đầu còn client cũ đọc hết, hai kết quả không thể coi tương đương. Khi so tập lớn, dùng digest theo chunk với canonicalization, thứ tự và ranh giới chunk ổn định; đếm toàn bộ phần tử, theo dõi lỗi giữa chừng và đóng tài nguyên.
+With MongoDB cursors, Cassandra paging, Redis reactive streams, and Neo4j `Result`, **a method return does not guarantee all results have been materialized**. If the new client consumes only the first page while the old client reads everything, they are not equivalent. For large sets, use chunked digests with canonicalization, stable ordering, and fixed chunk boundaries; count all elements, monitor mid-stream errors, and close resources.
 
-## 6. Cô lập thư viện bằng adapter
+## 6. Isolating Libraries Behind Adapters
 
 ~~~text
              Java business service
@@ -167,14 +167,14 @@ Với MongoDB cursor, Cassandra paging, Redis reactive stream và Neo4j Result, 
                      |
                  Normalize
                      |
-                 Compare
+                  Compare
                      |
           Metrics / redacted report
 ~~~
 
-Adapter nên trả **domain DTO** ổn định thay vì để Document, Row, Redis response hoặc Neo4j Node tràn lên tầng nghiệp vụ. Hai implementation chia sẻ một **interface và contract test**, nhưng cần có đủ đường mapping độc lập để phát hiện khác biệt giữa thư viện cũ và mới.
+Adapters should return stable **domain DTOs** instead of leaking `Document`, `Row`, Redis responses, or Neo4j `Node` objects into business logic. Both implementations share one **interface and contract test**, while keeping independent mapping paths to surface differences between the old and new libraries.
 
-### Ví dụ Java 17+ để so domain result
+### Java 17+ Example for Comparing Domain Results
 
 ~~~java
 import java.time.Instant;
@@ -248,12 +248,12 @@ public final class OrderComparison {
 }
 ~~~
 
-Các record sử dụng value equality sau khi adapter đã chuyển kiểu đúng quy tắc. Ví dụ giả định totalMinor là số nguyên tiền nhỏ nhất và items có thứ tự. Nếu quy tắc khác, phải sửa comparator theo contract chứ không tự biến mọi cấu trúc thành chuỗi JSON để so.
+The records use value equality after the adapters convert types per rules. The example assumes `totalMinor` is an integer in minor currency units and `items` is ordered. If rules differ, adjust the comparator to match the contract instead of blindly stringifying everything to JSON for comparison.
 
-Trong integration test dùng fixture ổn định:
+In an integration test using stable fixtures:
 
 ~~~java
-// Hai adapters triển khai cùng OrderReader.
+// Both adapters implement the same OrderReader.
 void compareReaders(OrderComparison.OrderReader oldReader,
                     OrderComparison.OrderReader newReader,
                     String fixtureOrderId) {
@@ -263,11 +263,11 @@ void compareReaders(OrderComparison.OrderReader oldReader,
 }
 ~~~
 
-Test này chưa kiểm pagination, retry hay side effect; cần các test độc lập cho từng nhóm. Nếu hai adapters cùng trả sai giống nhau thì differential test vẫn PASS, nên luôn có golden expected độc lập.
+This test does not yet cover pagination, retries, or side effects; add dedicated tests for each group. If both adapters return the same bug, a differential test still passes, so always maintain independent golden expectations.
 
-## 7. Shadow read trên tải thật
+## 7. Shadow Reads Under Live Traffic
 
-**Shadow read** là lấy một phần thao tác đọc thật qua adapter mới để so sánh, trong khi adapter cũ vẫn quyết định kết quả trả cho người dùng:
+**Shadow reading** routes a fraction of real reads through the new adapter for comparison while the old adapter still determines the user-facing response:
 
 ~~~text
 API request --> Old adapter --> Response to user
@@ -284,43 +284,43 @@ API request --> Old adapter --> Response to user
                     Safe metric / report
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Chỉ shadow **read không có side effect**; không chạy lại thao tác trừ tồn kho hoặc tạo đơn.
-- Shadow được giới hạn concurrency, deadline, queue, kích thước kết quả và tỷ lệ sampling. Không để nó kéo dài thời gian trả primary response.
-- Chỉ đánh giá kết quả nếu có thể xác minh cùng snapshot/version; write race hoặc replica lag không rõ phải là **INCONCLUSIVE**.
-- Đọc đủ dữ liệu theo contract, hủy/đóng cursor và session; tránh mất tài nguyên ở đường shadow.
-- Dùng feature flag/kill switch để ngừng shadow khi tăng tải hoặc tỷ lệ lỗi vượt ngưỡng.
-- Không log nguyên query, ID người dùng, BSON document, Redis value hay stack trace có thông tin nhạy cảm.
+- Shadow only **side-effect-free reads**; never re-execute inventory deductions or order creations.
+- Bound shadow traffic by concurrency, deadlines, queues, result sizes, and sampling rates. Never let it slow down primary responses.
+- Evaluate comparisons only when snapshot/version parity is verified; ambiguous write races or replica lag must be **INCONCLUSIVE**.
+- Read complete results per contract and close/cancel cursors and sessions; avoid resource leaks on the shadow path.
+- Use feature flags / kill switches to disable shadow reads if load or error rates exceed thresholds.
+- Never log raw queries, user IDs, BSON documents, Redis values, or stack traces containing sensitive data.
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| MATCH | Kết quả tương đương sau chuẩn hóa và có cùng trạng thái so |
-| MISMATCH | Sai khác dữ liệu đã được xác nhận |
-| INCONCLUSIVE | Không đủ mốc/snapshot; có thể do concurrent update |
-| SHADOW_ERROR | Client mới lỗi hoặc timeout |
-| SKIPPED | Không lấy mẫu hoặc vượt quota |
+| `MATCH` | Normalized results are equivalent at the same comparison state |
+| `MISMATCH` | Confirmed data discrepancy |
+| `INCONCLUSIVE` | Insufficient boundary/snapshot match; possibly concurrent update |
+| `SHADOW_ERROR` | New client errored or timed out |
+| `SKIPPED` | Not sampled or exceeded quota |
 
-Không tính MATCH / tổng shadow hoàn tất là tỷ lệ tương đương toàn hệ thống nếu sampling bỏ qua hot keys, payload lớn hoặc các thao tác hiếm nhưng quan trọng.
+Do not treat `MATCH / completed shadows` as system-wide equivalence if sampling skips hot keys, large payloads, or rare but critical operations.
 
-## 8. Các điểm đối chiếu riêng của từng datastore
+## 8. Datastore-Specific Comparison Points
 
-### 8.1. MongoDB: driver, Spring Data và BSON
+### 8.1. MongoDB: Driver, Spring Data, and BSON
 
-Khi nâng MongoDB Java Driver hoặc chuyển từ driver trực tiếp sang Spring Data MongoDB, cần kiểm tra:
+When upgrading the MongoDB Java Driver or moving from the direct driver to Spring Data MongoDB, inspect:
 
-| Nhóm | Tình huống kiểm chứng |
+| Group | Verification Areas |
 | --- | --- |
-| Identifier | ObjectId, String, UUID representation, mapping trường _id |
-| Số và thời gian | BSON Int32/Int64, Decimal128, Date, UTC, precision |
-| Presence | Trường không tồn tại, null, default, collection mapping |
-| Filter/aggregation | Field naming, enum serialization, collation, aggregation pipeline |
-| Sort/pagination | Sort có tie-breaker, skip/limit, cursor, batch size |
-| Ghi | Upsert, matchedCount, modifiedCount, unique index, bulk result |
-| Transaction | ClientSession, retryable writes, commit unknown, read/write concern |
-| Routing | Read preference, replica lag, causal session, pool lifecycle |
+| Identifiers | `ObjectId`, `String`, UUID representation, `_id` field mapping |
+| Numbers & time | BSON `Int32`/`Int64`, `Decimal128`, `Date`, UTC, precision |
+| Presence | Non-existent fields, `null`, defaults, collection mapping |
+| Filters/aggregations | Field naming, enum serialization, collation, aggregation pipelines |
+| Sort/pagination | Sort with tie-breakers, `skip`/`limit`, cursors, batch sizes |
+| Writes | Upserts, `matchedCount`, `modifiedCount`, unique indexes, bulk results |
+| Transactions | `ClientSession`, retryable writes, unknown commit, read/write concerns |
+| Routing | Read preference, replica lag, causal sessions, pool lifecycle |
 
-Ví dụ một truy vấn danh sách đơn được định nghĩa có thứ tự:
+Example deterministic order-list query:
 
 ~~~javascript
 db.orders.find({
@@ -332,50 +332,50 @@ db.orders.find({
 }).limit(50);
 ~~~
 
-Nếu không có ORDER BY hoặc sort rõ ràng, MongoDB không bảo đảm mọi query luôn có một thứ tự cố định. Khi hai thư viện trả cùng tập nhưng khác thứ tự không được quy định, cần sửa **test contract** trước khi quy cho driver mới. Với dữ liệu đang thay đổi, skip/limit có thể bỏ/trùng record giữa các page; hãy so trên snapshot ổn định hoặc dùng phân trang theo khóa phù hợp.
+Without an explicit sort or `ORDER BY`, MongoDB does not guarantee stable ordering across queries. When two libraries return the same set in different unspecified orders, refine the **test contract** before blaming the new driver. On mutating datasets, `skip`/`limit` can skip or duplicate records across pages; compare against a stable snapshot or use keyset pagination.
 
-**BSON codec** cần được thử trên dữ liệu cũ. Một thư viện có thể ánh xạ Decimal128 sang BigDecimal, thư viện kia qua Double làm sai số tiền; UUID representation và serializer cũng có thể khác. Dùng bộ test golden có những giá trị biên để phát hiện lỗi. Mặc dù dữ liệu đọc giống nhau, cấu hình read preference và write concern mới vẫn có thể làm thay đổi hành vi khi replica chậm hoặc failover.
+**BSON codecs** must be tested against legacy data. One library may map `Decimal128` to `BigDecimal`, while another maps through `Double` and corrupts amounts; UUID representations and serializers can also differ. Use golden tests with edge cases to expose these bugs. Even when read data matches, changed default read preferences and write concerns can alter behavior during slow replicas or failovers.
 
-Đối với thao tác ghi, kiểm tra cả **trạng thái cuối của document** và thông tin trả về. ModifiedCount = 0 do không có thay đổi không giống timeout khi trạng thái commit chưa rõ; driver mới không được biến mọi kết quả khác 1 thành lý do retry vô điều kiện.
+For write operations, inspect both **final document state** and returned metadata. `modifiedCount = 0` because no fields changed differs from a timeout with an uncertain commit; the new driver must not treat every non-1 result as an unconditional retry trigger.
 
-### 8.2. Redis: Lettuce, Jedis, Spring Data Redis và codec
+### 8.2. Redis: Lettuce, Jedis, Spring Data Redis, and Codecs
 
-Redis trả các giá trị theo giao thức và dữ liệu bytes/key. Mỗi Java client có thể dùng serializer, connection và cách diễn giải response khác nhau. Các vấn đề thường gặp:
+Redis returns values over its wire protocol as bytes/keys. Each Java client can differ in serializers, connection handling, and response decoding. Common pitfalls:
 
-- Key được encode khác khiến client mới không tìm thấy key cũ dù tồn tại trong Redis.
-- String/JSON/binary value được decode thành kiểu Java khác; nil bị nhầm với chuỗi rỗng.
-- Spring Data Redis dùng key/value serializer cấu hình riêng; thay serializer có thể làm toàn bộ cache hiện hữu bị miss.
-- RESP2/RESP3 và các command/module có thể cho kiểu response khác nhau nếu các phiên bản hỗ trợ tính năng tương ứng.
-- Pipelining, transaction, blocking command và async API có các quy tắc callback/connection khác nhau.
-- Redis Cluster cần redirection, hash slot đúng và kiểm tra multi-key command.
+- Keys encoded differently so the new client misses existing Redis keys.
+- String/JSON/binary values decoded into different Java types; `nil` confused with empty strings.
+- Spring Data Redis uses configured key/value serializers; changing serializers causes cache misses across all existing entries.
+- RESP2/RESP3 and module commands can return differing response structures across supported versions.
+- Pipelining, transactions, blocking commands, and async APIs have distinct callback/connection rules.
+- Redis Cluster requires redirections, proper hash slots, and validation of multi-key commands.
 
-| Operation | Dữ liệu cần so | Điều kiện đi kèm |
+| Operation | What to Compare | Required Conditions |
 | --- | --- | --- |
-| GET/SET | Bytes, decoded value, nil/empty | Cùng serializer và encoding mong đợi |
-| SET NX | Lệnh đã áp dụng hay không | Cùng key, tranh chấp, TTL và retry |
-| TTL | Hết hạn đúng chính sách | Có độ trễ đo; không ép TTL còn lại trùng tuyệt đối |
-| Pipeline | Số lượng/giá trị response | Không đảo vị trí hoặc bỏ sót |
-| SCAN | Tập key trong phạm vi | Không giả định thứ tự; xử lý duplicate |
-| Failover | Reconnect, trạng thái ghi theo hợp đồng | Không lặp side effect |
+| `GET`/`SET` | Bytes, decoded value, `nil`/empty | Identical expected serializer and encoding |
+| `SET NX` | Whether command applied | Same key, contention, TTL, and retry behavior |
+| `TTL` | Expiration follows policy | Account for measurement delay; do not demand identical remaining seconds |
+| Pipeline | Response counts/values | No reordering or dropped elements |
+| `SCAN` | Key set within range | No ordering assumptions; handle duplicates |
+| Failover | Reconnect, write behavior per contract | No duplicated side effects |
 
-**Redis SCAN không cung cấp snapshot nhất quán trên tập đang thay đổi và có thể trả phần tử trùng.** Nếu cần so tập key, phải cố định dữ liệu phù hợp, xử lý loại trùng và chấp nhận thứ tự không xác định. Nếu Redis chỉ là cache, một client hit dữ liệu cũ trong khi client kia miss rồi đọc nguồn mới không phải bằng chứng codec sai; tách kiểm thử codec khỏi kiểm thử cache coherence.
+**Redis `SCAN` does not provide a consistent snapshot on mutating sets and can return duplicate elements.** When comparing key sets, stabilize the test dataset appropriately, deduplicate results, and allow nondeterministic ordering. If Redis acts strictly as a cache, one client hitting stale data while the other misses and reads fresh source data is not proof of a codec bug; separate codec tests from cache-coherence tests.
 
-### 8.3. Cassandra: CQL driver, paging và consistency
+### 8.3. Cassandra: CQL Driver, Paging, and Consistency
 
-Khi đổi phiên bản Cassandra Java Driver hoặc lớp truy cập CQL, cần xem các khác biệt như API Session/CqlSession, codec, PreparedStatement, BoundStatement, null/unset, ResultSet và paging.
+When changing Cassandra Java Driver versions or CQL access layers, watch for differences in `Session`/`CqlSession` APIs, codecs, `PreparedStatement`, `BoundStatement`, null/unset handling, `ResultSet`, and paging.
 
-| Phần | Kiểm thử trọng tâm |
+| Area | Primary Checks |
 | --- | --- |
-| Session | Khởi tạo CqlSession dài hạn, local datacenter, auth/TLS |
-| CQL types | uuid/timeuuid, timestamp, decimal, UDT, tuple, collections |
-| Bound values | Thứ tự bind, null và unset khi INSERT/UPDATE |
-| Paging | Đọc đủ trang, paging state, giới hạn result |
-| Clustering | Thứ tự và điều kiện WHERE theo partition |
-| Consistency | LOCAL_QUORUM/ONE, serial consistency, replica lag |
-| LWT | IF NOT EXISTS, IF version, wasApplied |
-| Fault behavior | Retry, speculative execution, timeout, unknown commit |
+| Session | Long-lived `CqlSession` creation, local datacenter, auth/TLS |
+| CQL types | `uuid`/`timeuuid`, `timestamp`, `decimal`, UDTs, tuples, collections |
+| Bound values | Bind order, `null` vs. `unset` on `INSERT`/`UPDATE` |
+| Paging | Full page traversal, paging state, result limits |
+| Clustering | Order and partition-scoped `WHERE` clauses |
+| Consistency | `LOCAL_QUORUM`/`ONE`, serial consistency, replica lag |
+| LWT | `IF NOT EXISTS`, `IF version`, `wasApplied` |
+| Fault behavior | Retries, speculative execution, timeouts, unknown commits |
 
-Ví dụ Java Driver 4.x ở mức phương thức repository (giả định session, customerId, monthBucket và hàm collectNormalizedOrder có sẵn):
+Java Driver 4.x repository-method example (assuming `session`, `customerId`, `monthBucket`, and `collectNormalizedOrder` exist):
 
 ~~~java
 PreparedStatement ps = session.prepare(
@@ -389,26 +389,26 @@ BoundStatement statement = ps.bind(customerId, monthBucket)
 
 ResultSet result = session.execute(statement);
 for (Row row : result) {
-    // Iterator đồng bộ tải các page tiếp theo khi cần.
+    // Synchronous iterator fetches subsequent pages as needed.
     collectNormalizedOrder(row);
 }
 ~~~
 
-Đoạn này là ví dụ tích hợp, không phải class độc lập. Với AsyncResultSet, phải yêu cầu và chờ **các page tiếp theo** bằng API bất đồng bộ tương ứng. Hai client trả đúng 200 hàng đầu nhưng client mới không lấy các trang sau vẫn là mismatch nghiêm trọng.
+This is an integration snippet, not a standalone class. With `AsyncResultSet`, you must explicitly fetch and await **subsequent pages** using the async paging API. Both clients returning the exact first 200 rows while the new client fails to fetch later pages is still a severe mismatch.
 
-Khi test conditional write, phân biệt **wasApplied = false**, timeout và kết quả commit không chắc chắn. Secondary index không mặc nhiên là unique constraint. Đọc cùng partition nhưng khác consistency level hoặc qua replica chưa hội tụ có thể cho kết quả khác vì trạng thái quan sát, nên ghi rõ policy của cả hai adapters.
+When testing conditional writes, distinguish **`wasApplied = false`**, timeouts, and uncertain commit outcomes. Secondary indexes are not automatically unique constraints. Reading the same partition under different consistency levels or across unconverged replicas can yield differing results due to observed state; document both adapters' policies explicitly.
 
-### 8.4. Neo4j: direct driver, framework repository và graph
+### 8.4. Neo4j: Direct Driver, Framework Repositories, and Graphs
 
-Thay Neo4j Java Driver trực tiếp bằng lớp repository hoặc mapping có thể làm thay đổi cách materialize node, quan hệ, entity fields và transaction. Kiểm tra:
+Replacing the direct Neo4j Java Driver with repository/mapping layers can alter how nodes, relationships, entity fields, and transactions materialize. Inspect:
 
-- Tập **nodes**, labels, properties, và tập **relationships** cùng type/direction/endpoints.
-- Đường duyệt graph và số hàng trung gian; kết quả query có ORDER BY hay không.
-- Cypher parameter binding, schema constraints và tên field được mapping.
-- Cách sử dụng Driver, Session, managed transaction, bookmark và routing.
-- Lazy loading, độ sâu nạp quan hệ và kết quả được tiêu thụ toàn bộ.
+- Sets of **nodes**, labels, properties, and **relationships** with types, directions, and endpoints.
+- Traversal paths and intermediate row counts; whether queries specify `ORDER BY`.
+- Cypher parameter binding, schema constraints, and mapped field names.
+- Driver, `Session`, managed transaction, bookmark, and routing usage.
+- Lazy loading, relationship fetch depth, and full result consumption.
 
-Ví dụ truy vấn có định danh nghiệp vụ và sắp xếp xác định:
+Example query using business identifiers and deterministic sorting:
 
 ~~~cypher
 MATCH (o:Order {id: $orderId})-[r:PLACED_BY]->(c:Customer)
@@ -418,105 +418,105 @@ RETURN o.id AS orderId,
 ORDER BY customerId;
 ~~~
 
-Không đối chiếu hai graph bằng **internal node/relationship ID** vì chúng không phải khóa nghiệp vụ ổn định qua thay đổi topology, restore hoặc import. Hai graph có cùng số node nhưng quan hệ nối sai khách hàng là một mismatch cần phát hiện. Managed transaction có thể retry callback khi lỗi tạm thời; mọi side effect ngoài database trong callback phải được kiểm soát.
+Do not compare two graphs using **internal node/relationship IDs**, as they are not stable business keys across topology changes, restores, or imports. Two graphs with identical node counts where relationships link the wrong customers are a critical mismatch to catch. Managed transactions can retry callbacks on transient errors; any external side effects inside callbacks must be controlled.
 
-## 9. Tránh thử hai lần thao tác ghi lên nguồn thật
+## 9. Avoid Running Write Operations Twice Against Production Data
 
-Shadow read có thể an toàn khi không có side effect. Nhưng chạy cả old và new adapter để **thực hiện cùng một ghi trên cùng dữ liệu** rất nguy hiểm:
+Shadow reads are safe when side-effect-free. However, running both old and new adapters to **execute the same write against the same live data** is dangerous:
 
 ~~~text
-Ban đầu: available = 10
+Initial: available = 10
 
 Old adapter: decrement stock by 1 -> available = 9
 New adapter: decrement stock by 1 -> available = 8
 
-Tác động bị thực hiện hai lần, dù cả hai lời gọi đều thành công.
+Effect executed twice, even though both calls succeeded.
 ~~~
 
-Đối với ghi, nên chọn một trong các phương thức:
+For writes, choose one of these approaches:
 
-1. **Hai bộ fixture độc lập:** old và new thực hiện cùng chuỗi thao tác trên hai dữ liệu tương đương; so trạng thái cuối, lỗi và bất biến.
-2. **Replay dữ liệu thử:** phát lại yêu cầu synthetic hoặc đã làm sạch trên môi trường cách ly, có thứ tự và phụ thuộc được ghi nhận.
-3. **Canary một đường ghi:** một request chọn đúng **một adapter làm primary**, không gửi cả hai tới cùng nguồn sự thật.
-4. **Đối soát sau commit:** đọc lại trạng thái bằng phương thức đáng tin cậy và kiểm tra hậu điều kiện.
-5. **Projection phụ:** nếu cần phát lại qua datastore khác, dùng event/outbox, idempotency và reconciliation; không giả định có transaction nguyên tử xuyên các hệ.
+1. **Two independent fixture sets:** old and new execute identical operation sequences against two equivalent datasets; compare final states, errors, and invariants.
+2. **Test-data replay:** replay synthetic or sanitized requests in an isolated environment with recorded ordering and dependencies.
+3. **Single-path write canary:** each request selects **exactly one adapter as primary**, never sending both to the same authoritative store.
+4. **Post-commit reconciliation:** re-read state reliably and assert post-conditions.
+5. **Derived projections:** if replaying into another datastore, use events/outbox, idempotency, and reconciliation; never assume cross-store atomic transactions.
 
-### Những ca ghi bắt buộc
+### Mandatory Write Test Cases
 
-| Ca thử | Yêu cầu |
+| Test Case | Requirement |
 | --- | --- |
-| Duplicate key | Chỉ một bản ghi với cùng khóa nghiệp vụ |
-| Version conflict | Chỉ cập nhật khi expected version còn khớp |
-| Retry requestId | Cùng yêu cầu không nhân đôi hiệu ứng |
-| Timeout sau commit | Không tự kết luận ghi chưa diễn ra |
-| Transaction failure | Trạng thái cuối phù hợp atomicity đã cam kết |
-| Failover | Retry/routing không gây ghi trùng hoặc bỏ mất ghi ngoài hợp đồng |
+| Duplicate key | Only one record exists per business key |
+| Version conflict | Updates only when expected version still matches |
+| Retry `requestId` | Repeated requests never double effects |
+| Post-commit timeout | Never assume write did not occur |
+| Transaction failure | Final state respects promised atomicity |
+| Failover | Retries/routing cause no duplicate or silently lost writes |
 
-Nếu kết quả ghi là **không xác định** vì mất ACK, phải phân biệt với một xung đột do dữ liệu có sẵn. Driver mới có thể đổi exception type hoặc tự retry; adapter cần ánh xạ theo **ngữ nghĩa nghiệp vụ**, dựa vào error code, trạng thái và policy cụ thể thay vì chỉ so chuỗi exception message.
+When a write outcome is **unknown** due to a lost ACK, distinguish it from a conflict caused by pre-existing data. A new driver may change exception types or retry automatically; adapters must map errors by **business semantics** using error codes, state, and explicit policies rather than string-matching exception messages.
 
-## 10. Bộ kiểm thử đối chiếu theo lớp
+## 10. Layered Verification Test Suite
 
-### 10.1. Contract tests
+### 10.1. Contract Tests
 
-Chạy cùng bộ test trên hai implementation của OrderReader hoặc interface phù hợp. Ví dụ cho order list:
+Run the exact same test suite against both implementations of `OrderReader` or the relevant interface. Example for order listing:
 
-| Test | Đầu vào | Điều kiện đạt |
+| Test | Input | Pass Condition |
 | --- | --- | --- |
-| Filter tenant | tenant A, status PAID | Không trả đơn tenant B |
-| Sort | Nhiều record cùng createdAt | Có tie-breaker ổn định |
-| Pagination | Ba trang, mỗi trang 20 | Không thiếu/lặp bản ghi trên fixture |
-| Missing/null | Có document thiếu coupon | Giữ đúng FieldState |
-| Large result | Hàng nghìn rows/items | Đọc đủ, không giữ toàn bộ không cần thiết |
-| Timeout | Server chậm vượt ngân sách | Trả trạng thái lỗi đúng, đóng tài nguyên |
-| Read after write | Ghi xong đọc lại | Phù hợp mức nhất quán đã định |
+| Tenant filter | tenant A, status `PAID` | Never returns tenant B orders |
+| Sort | Multiple records with identical `createdAt` | Uses a stable tie-breaker |
+| Pagination | Three pages of 20 items | No missing or repeated records on static fixture |
+| Missing/null | Documents missing `coupon` | Preserves defined `FieldState` |
+| Large result | Thousands of rows/items | Reads completely without unbounded buffering |
+| Timeout | Server slower than budget | Returns accurate error status, closes resources |
+| Read after write | Write then read back | Matches defined consistency level |
 
-### 10.2. Differential tests
+### 10.2. Differential Tests
 
-Lấy cùng fixture hoặc cùng mốc snapshot, chạy hai adapters và so normalized result.
+Using the same fixture or snapshot boundary, run both adapters and compare normalized results.
 
-| Difference class | Dấu hiệu | Cách đánh giá |
+| Difference Class | Indicator | Severity / Handling |
 | --- | --- | --- |
-| RECORD_MISSING | New adapter không thấy record hợp lệ | Nghiêm trọng |
-| EXTRA_RECORD | Trả thêm record không thuộc filter | Nghiêm trọng |
-| FIELD_VALUE | Sai số tiền, status, UUID, version | Nghiêm trọng với field quan trọng |
-| FIELD_PRESENCE | Missing trở thành null | Theo contract, có thể nghiêm trọng |
-| ORDERING | Danh sách khác thứ tự | Sai khi contract yêu cầu sort |
-| PAGINATION | Thiếu hoặc lặp giữa các page | Nghiêm trọng |
-| ERROR_CATEGORY | Timeout biến thành not-found/conflict | Nghiêm trọng |
-| TEMPORAL_STATE | Hai lần đọc ở version khác nhau | INCONCLUSIVE, cần mốc chung |
-| PERFORMANCE | p99, RAM, pool không đạt | Chặn cutover theo SLO |
+| `RECORD_MISSING` | New adapter omits valid record | Severe |
+| `EXTRA_RECORD` | Returns extra record outside filter | Severe |
+| `FIELD_VALUE` | Wrong money, status, UUID, version | Severe for critical fields |
+| `FIELD_PRESENCE` | Missing turns into `null` | Per contract; potentially severe |
+| `ORDERING` | List order differs | Failure when contract requires sort |
+| `PAGINATION` | Skips or duplicates across pages | Severe |
+| `ERROR_CATEGORY` | Timeout mapped to not-found/conflict | Severe |
+| `TEMPORAL_STATE` | Two reads observe different versions | `INCONCLUSIVE`; requires shared boundary |
+| `PERFORMANCE` | p99, RAM, or pool fails budget | Blocks cutover per SLO |
 
-Mỗi mismatch cần có operation, loại sai khác, phạm vi dataset, phiên bản runtime và bản ghi bằng chứng có quyền truy cập phù hợp. Không đưa nguyên document, query parameters hay PII vào log tập trung.
+Every mismatch must record operation, difference class, dataset scope, runtime versions, and access-controlled evidence. Never send raw documents, query parameters, or PII to centralized logs.
 
-### 10.3. Concurrency và failure tests
+### 10.3. Concurrency and Failure Tests
 
-Chạy trên đúng datastore và topology mục tiêu:
+Run against target datastores and topologies:
 
-- Hai writer cùng thay đổi một khóa hoặc một partition; thử unique và optimistic locking.
-- Client mất phản hồi sau khi server đã commit rồi retry cùng requestId.
-- MongoDB primary step-down; Redis Sentinel/Cluster failover; Cassandra node timeout; Neo4j writer thay đổi.
-- Reactive cancellation, driver timeout, pool exhaustion và tài nguyên được giải phóng.
-- Old-write/new-read và new-write/old-read trên bộ data format còn cần hỗ trợ.
+- Two writers mutating the same key or partition; exercise uniqueness and optimistic locking.
+- Client loses response after server commits, then retries with the same `requestId`.
+- MongoDB primary step-down; Redis Sentinel/Cluster failover; Cassandra node timeout; Neo4j writer change.
+- Reactive cancellation, driver timeouts, pool exhaustion, and resource release.
+- Old-write/new-read and new-write/old-read across all still-supported data formats.
 
-Mock có thể kiểm tra mapping nhưng không chứng minh atomicity, protocol, failover hay concurrency của datastore thật.
+Mocks verify mapping logic, but cannot prove atomicity, wire protocol, failover, or concurrency of real datastores.
 
-## 11. Metrics và báo cáo sai khác
+## 11. Metrics and Discrepancy Reporting
 
-Nhóm metric cần có:
+Required metric groups:
 
-| Chỉ số | Nhãn giới hạn | Ý nghĩa |
+| Metric | Bounded Labels | Meaning |
 | --- | --- | --- |
-| comparison_total | operation, comparison_class | Đếm MATCH/MISMATCH/INCONCLUSIVE |
-| shadow_error_total | operation, error_category | Lỗi riêng của candidate |
-| shadow_skipped_total | operation, skip_reason | Đo thiếu coverage |
-| client_latency | operation, adapter, outcome | p50/p95/p99 và hồi quy |
-| pool_wait | datastore, adapter | Nghẽn pool, tăng độ trễ |
-| retry_total | operation, adapter, category | Phát hiện khác biệt retry |
-| invariant_violation_total | invariant, datastore | Lỗi correctness |
+| `comparison_total` | `operation`, `comparison_class` | Counts `MATCH`/`MISMATCH`/`INCONCLUSIVE` |
+| `shadow_error_total` | `operation`, `error_category` | Candidate-specific errors |
+| `shadow_skipped_total` | `operation`, `skip_reason` | Measures uncovered traffic |
+| `client_latency` | `operation`, `adapter`, `outcome` | p50/p95/p99 and regressions |
+| `pool_wait` | `datastore`, `adapter` | Pool saturation and added latency |
+| `retry_total` | `operation`, `adapter`, `category` | Surfaces retry-behavior shifts |
+| `invariant_violation_total` | `invariant`, `datastore` | Correctness failures |
 
-Không dùng userId, email, Redis key hoặc raw query làm metric labels; số giá trị label phải hữu hạn. Chỉ log mã hoạt động, loại mismatch, số liệu thời gian và trace ID ngẫu nhiên không chứa dữ liệu người dùng.
+Never use `userId`, email, Redis keys, or raw queries as metric labels; label cardinality must remain finite. Log only operation codes, mismatch classes, timings, and random trace IDs free of user data.
 
-Ví dụ một sự kiện log an toàn:
+Example safe log event:
 
 ~~~json
 {
@@ -531,9 +531,9 @@ Ví dụ một sự kiện log an toàn:
 }
 ~~~
 
-Không log giá trị cũ/mới của trường order_amount, vì có thể là dữ liệu khách hàng. Nếu cần điều tra một trường hợp, dùng hệ thống bằng chứng riêng có phân quyền và audit.
+Never log old/new values of `order_amount`, as that may expose customer data. If investigating a specific discrepancy, use a separate access-controlled, audited evidence store.
 
-### Báo cáo chạy test có thể tái hiện
+### Reproducible Test-Run Report
 
 ~~~yaml
 comparison_run:
@@ -554,27 +554,27 @@ comparison_run:
   result: FAIL
 ~~~
 
-Đây là số giả định; **1.988 + 4 + 5 + 3 = 2.000**. Một vài sai khác ở số tiền vẫn có thể là lý do FAIL dù tỷ lệ MATCH cao. Trong thực tế cần bổ sung build hash, versions, schema, workload, thời gian, CI run, policy sampling và evidence đã làm sạch.
+These numbers are hypothetical; **1,988 + 4 + 5 + 3 = 2,000**. Even a handful of monetary mismatches warrants `FAIL` despite a high overall `MATCH` ratio. In practice, add build hashes, versions, schemas, workloads, timestamps, CI run IDs, sampling policies, and sanitized evidence.
 
-### Điều kiện cho phép cutover
+### Cutover Gate Criteria
 
-- Không còn mismatch chưa giải thích ở những bất biến bắt buộc như tiền, tenant isolation, idempotency và trạng thái giao dịch.
-- Những endpoint cho phép unordered hoặc stale có **quy tắc tương đương và mức độ trễ cụ thể**.
-- Không có duplicate effects qua retry/timeout/failover trong bộ test bắt buộc.
-- p95/p99, throughput, CPU, memory, pool wait và lỗi đạt ngân sách ở workload mục tiêu.
-- Coverage đủ trên thao tác ít được gọi nhưng có rủi ro cao; SHADOW_ERROR, SKIPPED và INCONCLUSIVE được đo riêng.
+- Zero unexplained mismatches on mandatory invariants such as money, tenant isolation, idempotency, and transaction state.
+- Endpoints allowing unordered or stale results have **explicit equivalence rules and lag bounds**.
+- Zero duplicate effects across retries, timeouts, and failovers in mandatory tests.
+- p95/p99, throughput, CPU, memory, pool wait, and error rates stay within target-workload budgets.
+- Sufficient coverage of infrequent but high-risk operations; `SHADOW_ERROR`, `SKIPPED`, and `INCONCLUSIVE` tracked separately.
 
-Không đặt ngưỡng chung như 99% MATCH để tự động cho qua các mismatch mất dữ liệu tài chính.
+Never use a generic threshold like 99% `MATCH` to wave through mismatches that corrupt financial data.
 
-## 12. Lộ trình chuyển đổi có kiểm soát
+## 12. Controlled Migration Roadmap
 
-1. **Chốt baseline:** interface, contract, golden fixtures, bản build và configuration đang chạy.
-2. **Viết adapter mới:** cùng domain API, phiên bản driver/serializer được pin và cấu hình có giải thích.
-3. **Chạy integration + differential tests:** kiểm tra dữ liệu tĩnh, transaction, consistency, error mapping và topology.
-4. **Shadow read có giới hạn:** old adapter vẫn là primary, candidate chỉ đọc để so; phân tích mismatch theo operation.
-5. **Canary:** cho một cohort sử dụng new adapter làm primary, mỗi thao tác ghi chỉ đi qua một adapter.
-6. **Ramp:** mở rộng tỷ lệ phục vụ theo các bước có mục tiêu, theo dõi bất biến, error rate, pool và p99.
-7. **Cutover và giữ cửa sổ quan sát:** chỉ loại bỏ adapter cũ sau khi dữ liệu và khả năng rollback đã được kiểm chứng.
+1. **Lock baseline:** interfaces, contracts, golden fixtures, current build, and configuration.
+2. **Build new adapter:** same domain API, pinned driver/serializer versions, documented configuration.
+3. **Run integration + differential tests:** verify static data, transactions, consistency, error mapping, and topology.
+4. **Bounded shadow reads:** old adapter stays primary while candidate shadows for comparison; analyze mismatches per operation.
+5. **Canary:** route one cohort to the new adapter as primary; each write goes through only one adapter.
+6. **Ramp:** expand traffic share in targeted increments while tracking invariants, error rates, pools, and p99.
+7. **Cutover and observation window:** retire the old adapter only after data and rollback readiness are proven.
 
 ~~~text
 Baseline
@@ -585,123 +585,123 @@ Shadow read (old is primary)
     |
 Canary (new primary for selected cohort)
     |
-Ramp: 5% -> 25% -> 50% -> 100%   [tỷ lệ minh họa]
+Ramp: 5% -> 25% -> 50% -> 100%   [illustrative percentages]
     |
 Verify correctness, durability, performance
     |
 Retire old adapter after observation window
 ~~~
 
-Mỗi giai đoạn cần điều kiện **stop**, người chịu trách nhiệm, feature flag và khả năng tắt nhanh khi phát hiện lỗi. Shadow read không được đẩy tải database vượt ngân sách.
+Each stage needs **stop criteria**, an owner, feature flags, and rapid shutoff capability on failure. Shadow reads must never push database load over budget.
 
-### 12.1. Rollback mã có thể không rollback được dữ liệu
+### 12.1. Code Rollback May Not Roll Back Data
 
-Thư viện mới có thể ghi schema hoặc định dạng khác, chẳng hạn BSON UUID khác, Redis JSON value đổi cấu trúc, CQL UDT mới hoặc property Neo4j đổi tên. Nếu phiên bản cũ không đọc được dữ liệu mà bản mới đã ghi thì chỉ cài lại JAR cũ chưa đủ.
+A new library may write a different schema or format—such as a different BSON UUID subtype, changed Redis JSON structure, new CQL UDT, or renamed Neo4j property. If the old version cannot read what the new version wrote, redeploying the old JAR alone is insufficient.
 
-Trước canary ghi thật, kiểm tra:
+Before live write canary, verify:
 
-- **Old write -> New read:** client mới đọc được dữ liệu cũ.
-- **New write -> Old read:** client cũ còn đọc được dữ liệu mới trong cửa sổ rollback.
-- **Mixed deployment:** hai phiên bản service cùng đọc/ghi trên dữ liệu theo hợp đồng.
-- **Migration/backfill:** nếu format thay đổi, có schema versioning và quy trình chuyển dữ liệu không làm mất thông tin.
+- **Old write -> New read:** new client reads legacy data.
+- **New write -> Old read:** old client reads newly written data during the rollback window.
+- **Mixed deployment:** both service versions read/write concurrently per contract.
+- **Migration/backfill:** if format changes, schema versioning and lossless migration paths exist.
 
-Khi không thể giữ backward compatibility, phải chọn triển khai theo pha như expand/contract và công bố rõ thời điểm không còn rollback được. Không tiếp tục nâng tỷ lệ traffic nếu một bất biến quan trọng bị sai, số lần retry gây hiệu ứng trùng hoặc hiệu năng vượt SLO đã chốt.
+When backward compatibility cannot be preserved, adopt phased rollouts like expand/contract and explicitly publish the point of no rollback. Never ramp traffic further if a critical invariant fails, retries duplicate effects, or performance breaches agreed SLOs.
 
-## 13. Bài thực hành tổng hợp
+## 13. Capstone Lab
 
-Giả sử một dịch vụ đặt hàng Java đang chuyển MongoDB repository từ driver trực tiếp sang lớp mapping mới, đổi Redis client cho cache, cập nhật Cassandra driver và tổ chức lại Neo4j queries.
+Suppose a Java ordering service migrates its MongoDB repository from direct driver calls to a new mapping layer, switches Redis cache clients, upgrades its Cassandra driver, and restructures Neo4j queries.
 
-### Nhiệm vụ 1 — Định nghĩa contract
+### Task 1 — Define Contracts
 
-Xác định năm operation: **order_find_by_id**, **orders_list_by_status**, **catalog_cache_get**, **order_events_by_month**, **customer_orders_graph**. Với mỗi operation ghi đầu vào, kiểu trả về, field bắt buộc, missing/null, ordering, consistency, lỗi và deadline.
+Specify five operations: **order_find_by_id**, **orders_list_by_status**, **catalog_cache_get**, **order_events_by_month**, and **customer_orders_graph**. For each operation, document inputs, return types, required fields, missing/null semantics, ordering, consistency, errors, and deadlines.
 
-### Nhiệm vụ 2 — Chuẩn bị golden data
+### Task 2 — Prepare Golden Data
 
-Tạo ít nhất 100 bản ghi phân tầng cho từng loại đọc, gồm dữ liệu rỗng, null, mã Unicode, UUID, số tiền lớn, nhiều pages, Redis bytes và graph có relationship nhiều hướng. Kỳ vọng phải được dựng theo nghiệp vụ, không đơn thuần chép output của adapter cũ.
+Create at least 100 stratified records per read family, including empty values, nulls, Unicode, UUIDs, large monetary amounts, multi-page sets, Redis byte payloads, and multi-directional graph relationships. Derive expected outputs from business rules, not blindly by copying old adapter outputs.
 
-### Nhiệm vụ 3 — Cài hai adapters và so
+### Task 3 — Implement Two Adapters and Compare
 
-Mỗi adapter trả về domain DTO theo cùng contract. Chạy:
+Both adapters return domain DTOs matching the same contract. Exercise:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| MongoDB Decimal128 -> domain money | Không mất độ chính xác |
-| Coupon absent và null | Đúng FieldValue đã định |
-| Redis GET nil và chuỗi rỗng | Không bị nhập nhằng |
-| Cassandra nhiều page | Đủ record và thứ tự hợp lệ |
-| Neo4j relation sai direction | MISMATCH được phát hiện |
-| Hai bản ghi cùng timestamp | Sort có tie-breaker |
-| Client mới timeout | SHADOW_ERROR, không phải NOT_FOUND |
+| MongoDB `Decimal128` -> domain money | Zero precision loss |
+| Absent vs. `null` coupon | Matches defined `FieldValue` |
+| Redis `GET` `nil` vs. empty string | No ambiguity |
+| Multi-page Cassandra results | Complete records in valid order |
+| Wrong-direction Neo4j relation | `MISMATCH` detected |
+| Two records with identical timestamp | Sort uses tie-breaker |
+| New client timeout | `SHADOW_ERROR`, not `NOT_FOUND` |
 
-### Nhiệm vụ 4 — Thử concurrent update
+### Task 4 — Test Concurrent Updates
 
-Cho writer đổi order từ version 7 sang 8 giữa hai lần đọc. Xác nhận comparator không tự kết luận mapping sai nếu hai adapters đọc hai version khác nhau; phân loại INCONCLUSIVE hoặc lấy dữ liệu ở cùng snapshot. Sau đó thử hai writer tranh chấp cùng requestId trong môi trường riêng.
+Have a writer advance an order from version 7 to 8 between two reads. Confirm the comparator does not falsely flag a mapping bug when adapters read different versions; classify as `INCONCLUSIVE` or read from the same snapshot. Then test two writers racing on the same `requestId` in an isolated environment.
 
-### Nhiệm vụ 5 — Shadow và canary
+### Task 5 — Shadow and Canary
 
-Trong môi trường đã được phép, shadow 1% các thao tác **read-only** có giới hạn concurrency, queue và deadline. Đếm riêng MATCH/MISMATCH/INCONCLUSIVE/SHADOW_ERROR/SKIPPED. Sau khi đạt tiêu chí, canary 5% request qua adapter mới, không dual write cùng nguồn. Các tỷ lệ này chỉ minh họa cách điều phối.
+In an authorized environment, shadow 1% of **read-only** operations under bounded concurrency, queues, and deadlines. Count `MATCH`/`MISMATCH`/`INCONCLUSIVE`/`SHADOW_ERROR`/`SKIPPED` separately. Once criteria pass, canary 5% of requests through the new adapter without dual-writing the same source. Percentages illustrate coordination mechanics.
 
-### Nhiệm vụ 6 — Thử rollback và xuất báo cáo
+### Task 6 — Test Rollback and Produce Report
 
-Ghi dữ liệu thử bằng adapter mới, đọc bằng adapter cũ và ngược lại. Mô phỏng canary thất bại, quay feature flag về bản cũ, kiểm tra dữ liệu và read/write. Lập báo cáo về version, test run, sai khác, latency, bất biến, kết quả rollback và những rủi ro còn lại.
+Write test data with the new adapter, read with the old adapter, and vice versa. Simulate a failed canary, revert the feature flag to the old adapter, and verify data plus read/write health. Produce a report covering versions, test runs, discrepancies, latencies, invariants, rollback results, and remaining risks.
 
-### Tiêu chí chấp nhận
+### Acceptance Criteria
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Condition |
 | --- | --- |
-| Contract | Đầu vào, đầu ra, missing/null, sort và error semantics rõ |
-| Data mapping | Không sai số tiền, thời gian, UUID, bytes và graph relations |
-| Differential test | Không có mismatch chưa giải thích tại các bất biến trọng yếu |
-| Concurrency | Không gán nhầm sự khác nhau về version thành lỗi adapter |
-| Ghi | Không dual side effect; retry và conditional write đúng |
-| Quan sát | Metric đầy đủ, log không lộ dữ liệu nhạy cảm |
-| Hiệu năng | Tail latency, timeout, pool và RAM trong ngân sách |
-| Rollback | Dữ liệu mới và cũ được xử lý đúng trong các trạng thái rollout |
-| Bằng chứng | PASS/FAIL/INCONCLUSIVE/NOT_RUN được phân biệt và truy vết |
+| Contract | Inputs, outputs, missing/null, sorting, and error semantics are clear |
+| Data mapping | Zero errors in money, timestamps, UUIDs, bytes, and graph relations |
+| Differential tests | Zero unexplained mismatches on critical invariants |
+| Concurrency | Version skew is not misattributed as an adapter bug |
+| Writes | Zero dual side effects; retries and conditional writes behave properly |
+| Observability | Full metrics; logs leak no sensitive data |
+| Performance | Tail latency, timeouts, pools, and RAM stay within budget |
+| Rollback | New and old data handled cleanly across rollout states |
+| Evidence | `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_RUN` clearly distinguished and traceable |
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-**So chuỗi JSON nguyên văn:** khác thứ tự field hoặc decimal scale có thể gây false positive; trong khi lỗi kiểu hoặc lost data lại bị che khi chuyển về chuỗi.
+**Literal JSON string comparison:** differing field order or decimal scale causes false positives, while type errors or lost precision can be masked when stringified.
 
-**Chuẩn hóa quá nhiều:** tự trim, lowercase, bỏ null và sort mọi collection có thể làm mất ngữ nghĩa.
+**Over-normalizing:** blindly trimming, lowercasing, dropping nulls, and sorting every collection strips real semantics.
 
-**So trên nguồn đang ghi mà không có version/checkpoint:** hai lần đọc có thể thuộc hai thời điểm khác nhau.
+**Comparing live mutating sources without versions/checkpoints:** two reads may reflect two different points in time.
 
-**Chỉ đọc page đầu:** bỏ sót lỗi ở những hàng/page phía sau hoặc khi cursor/stream bị lỗi.
+**Reading only the first page:** misses errors on later rows/pages or cursor/stream exhaustion failures.
 
-**Chỉ thử cache hit:** không phát hiện lỗi key serializer, miss, TTL, cache stale và fallback.
+**Testing only cache hits:** misses key-serializer mismatches, cache misses, TTLs, stale entries, and fallback bugs.
 
-**Dùng output cũ làm expected tuyệt đối:** lỗi nghiệp vụ có sẵn trong adapter cũ có thể bị duy trì.
+**Treating old adapter output as absolute truth:** existing bugs in the old adapter get baked into expectations.
 
-**Shadow write hai lần vào dữ liệu thật:** dễ tạo double charge, double decrement hoặc event trùng.
+**Shadow-writing twice to live data:** causes double charges, double inventory decrements, or duplicate events.
 
-**Gộp timeout với conflict/not-found:** timeout sau commit có thể đã ghi thành công; retry không kiểm soát gây lỗi.
+**Conflating timeouts with conflicts/not-found:** a post-commit timeout may have succeeded; unguarded retries cause bugs.
 
-**Bỏ qua consistency, codec và default configuration:** hai kết quả khác nhau có thể do thay đổi các chính sách này.
+**Ignoring consistency, codecs, and default configs:** divergent outputs may stem from changed defaults.
 
-**Chỉ kiểm correctness mà không đo hiệu năng:** leak cursor, pool exhaustion và p99 tăng là lỗi migration thực tế.
+**Checking correctness without measuring performance:** cursor leaks, pool exhaustion, and p99 regressions are genuine migration failures.
 
-**Quay về JAR cũ mà không kiểm dữ liệu mới:** nếu schema/serializer mới không tương thích, rollback có thể thất bại.
+**Reverting to old JARs without checking new data:** if new schemas/serializers are incompatible, rollback fails.
 
-**Ghi raw diff vào log chung:** dễ để lộ ID khách hàng, token, tài liệu và thông tin thanh toán.
+**Dumping raw diffs into shared logs:** exposes customer IDs, tokens, documents, and payment details.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao hai BSON documents có cùng giá trị nghiệp vụ nhưng khác thứ tự field chưa chắc là một lỗi?
-2. Khi nào 1.0 và 1.00 được coi là tương đương? Vì sao không dùng double cho phép so sánh tiền?
-3. Điều gì có thể sai khi chỉ dùng output adapter cũ làm golden expected?
-4. Hai lần đọc lần lượt thấy version 7 và version 8. Cần bằng chứng nào trước khi kết luận driver mới lỗi?
-5. Redis SET NX và TTL cần kiểm thử riêng thế nào khi chuyển giữa hai thư viện Java?
-6. Vì sao Cassandra driver chỉ đọc page đầu có thể trả kết quả trông như thành công nhưng thiếu dữ liệu?
-7. Khi so graph Neo4j, vì sao internal element ID không phù hợp làm khóa nghiệp vụ bền vững?
-8. Shadow read tại sao cần chạy có giới hạn và không ảnh hưởng primary response?
-9. Một mismatch số tiền chiếm 0,01% tổng request có thể chặn rollout không? Vì sao?
-10. Vì sao chạy cùng một lệnh ghi bằng cả old/new adapter lên một database không phải differential test an toàn?
-11. Khi nào cần thử cả old-write/new-read và new-write/old-read?
-12. Migration PASS về dữ liệu nhưng p99 tăng gấp ba, pool luôn đầy có nên phát hành không?
+1. Why are two BSON documents with identical business values but different field order not necessarily a bug?
+2. When are `1.0` and `1.00` considered equivalent? Why avoid `double` for monetary comparisons?
+3. What can go wrong when using only the old adapter's output as golden expected values?
+4. Sequential reads observe version 7 and version 8. What evidence is required before blaming the new driver?
+5. How must Redis `SET NX` and TTLs be tested separately when migrating between two Java libraries?
+6. Why can a Cassandra driver reading only the first page appear to succeed while silently missing data?
+7. When comparing Neo4j graphs, why are internal element IDs unsuitable as durable business keys?
+8. Why must shadow reads be bounded and isolated from primary responses?
+9. Can a 0.01% monetary mismatch block a rollout? Why?
+10. Why is executing the same write command via both old and new adapters against one database not a safe differential test?
+11. When must both old-write/new-read and new-write/old-read be tested?
+12. If data correctness passes but p99 triples and connection pools saturate, should the migration ship?
 
-## 16. Ghi nhớ để áp dụng
+## 16. Takeaways to Apply
 
-Chuyển client hoặc thư viện NoSQL là thay đổi ở **hợp đồng truy cập dữ liệu**: kiểu dữ liệu, null/missing, sắp xếp, phân trang, read consistency, lỗi, giao dịch và hiệu ứng ghi. Cần kiểm chứng bằng **golden fixtures độc lập, contract tests, differential tests, shadow read có giới hạn và canary**, với bằng chứng cho từng nhóm sai khác.
+Switching a NoSQL client or library changes the **data access contract**: data types, null/missing handling, ordering, pagination, read consistency, errors, transactions, and write effects. Verify equivalence using **independent golden fixtures, contract tests, differential tests, bounded shadow reads, and canaries**, with evidence per discrepancy class.
 
-Với MongoDB, Redis, Cassandra và Neo4j, hãy xác định nguyên nhân là **mapping/codec**, **khác thời điểm đọc**, **thư viện**, **consistency/routing** hay **lỗi nghiệp vụ thật** trước khi quyết định. Việc chuyển đổi chỉ hoàn tất khi dữ liệu vẫn đúng, hiệu năng đạt mục tiêu, retry/failover được kiểm chứng và rollback không làm hỏng dữ liệu đã ghi.
+Across MongoDB, Redis, Cassandra, and Neo4j, isolate whether a difference stems from **mapping/codecs**, **read timing**, **library behavior**, **consistency/routing**, or a **real business bug** before acting. A migration is complete only when data stays accurate, performance hits targets, retries/failovers are verified, and rollback does not corrupt written data.

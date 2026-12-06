@@ -1,48 +1,48 @@
-# So sánh tệp biến, workspace và tài khoản riêng theo yêu cầu cô lập
+# Comparing Variable Files, Workspaces, and Separate Accounts by Isolation Requirements
 
-Terraform có nhiều cách tổ chức cấu hình cho development, staging và production. Có thể dùng các tệp biến khác nhau, tạo workspace riêng trong cùng backend hoặc triển khai từng môi trường trong tài khoản cloud riêng. Ba cách này giải quyết những nhu cầu khác nhau: tệp biến thay đổi tham số, workspace tách state, còn tài khoản riêng tạo ranh giới về danh tính, quyền truy cập và phạm vi ảnh hưởng trên nền tảng.
+Terraform offers several ways to organize configurations for development, staging, and production. You can use different variable files, create separate workspaces in the same backend, or deploy each environment into a separate cloud account. These three approaches address different needs: variable files change parameters, workspaces separate state, and separate accounts establish boundaries for identity, access permissions, and blast radius on the platform.
 
-Khi chọn mô hình, cần xác định muốn cô lập điều gì: giá trị cấu hình, state, credential, quyền apply, chi phí, mạng hay rủi ro khi có thao tác sai. Không nên xem việc đổi file tfvars hoặc workspace là tương đương với việc tách tài khoản và quyền truy cập.
+When choosing a model, determine what you want to isolate: configuration values, state, credentials, apply permissions, cost, networking, or the risk of human error. Never treat switching a tfvars file or workspace as equivalent to separating accounts and access permissions.
 
-## 1. Phân biệt cấu hình, state và ranh giới tài khoản
+## 1. Distinguishing Configuration, State, and Account Boundaries
 
-Một môi trường Terraform có ít nhất ba lớp cần xem xét:
+A Terraform environment has at least three layers to consider:
 
-- **Cấu hình mong muốn:** resource, module, biến đầu vào và các giá trị được truyền khi chạy Terraform.
-- **State và backend:** nơi Terraform lưu ánh xạ giữa resource address với đối tượng thực tế.
-- **Danh tính và phạm vi cloud:** credential, account/subscription/project, region, IAM policy và quyền mà provider dùng để gọi API.
+- **Desired configuration:** resources, modules, input variables, and values supplied when running Terraform.
+- **State and backend:** where Terraform stores mappings between resource addresses and real-world objects.
+- **Identity and cloud scope:** credentials, account/subscription/project, region, IAM policies, and permissions used by providers to call APIs.
 
-Tệp biến chủ yếu điều chỉnh lớp cấu hình. Workspace tạo một state riêng trong cùng cấu hình/backend. Tài khoản cloud riêng tạo ranh giới quyền và phạm vi tài nguyên ở tầng nền tảng; để có ranh giới quản lý đầy đủ, thường kết hợp với root module, backend key và danh tính triển khai riêng.
+Variable files primarily adjust the configuration layer. Workspaces create a separate state within the same configuration/backend. Separate cloud accounts create permission and resource boundaries at the platform layer; for a complete management boundary, they are typically combined with separate root modules, backend keys, and deployment identities.
 
-| Cách tổ chức | Cô lập tham số | Cô lập state | Cô lập credential/quyền cloud | Phù hợp với |
+| Organization method | Isolates parameters | Isolates state | Isolates credentials/cloud permissions | Best suited for |
 |---|---|---|---|---|
-| Nhiều tệp tfvars | Có | Không tự động | Không | Cùng một cấu trúc, khác giá trị đầu vào |
-| Nhiều workspace | Có thể kết hợp với tfvars | Có, mỗi workspace có state riêng | Không tự động | Nhiều bản triển khai cùng cấu hình và cùng mô hình quyền |
-| Tài khoản/subscription/project riêng | Có thể | Không tự động; cần backend/state riêng nếu muốn | Có, theo IAM và danh tính riêng | Cần ranh giới bảo mật, billing và blast radius |
-| Root module và backend riêng | Có | Có | Có thể tách riêng | Môi trường có vòng đời, quyền và cấu trúc khác nhau |
+| Multiple tfvars files | Yes | Not automatically | No | Same structure, different input values |
+| Multiple workspaces | Can be combined with tfvars | Yes, each workspace has its own state | Not automatically | Multiple deployments with same config and same permission model |
+| Separate accounts/subscriptions/projects | Possible | Not automatically; needs separate backend/state if desired | Yes, via separate IAM and identities | Requiring security, billing, and blast-radius boundaries |
+| Separate root modules and backends | Yes | Yes | Can be separated | Environments with different lifecycles, permissions, and structures |
 
-Các cách này có thể kết hợp. Ví dụ, mỗi account có root module và state riêng, trong mỗi root module lại dùng tệp tfvars để chọn kích thước máy hoặc số lượng subnet.
+These approaches can be combined. For example, each account has its own root module and state, and within each root module tfvars files are used to choose machine sizes or subnet counts.
 
-## 2. Dùng tệp biến khi chỉ khác tham số
+## 2. Use Variable Files When Only Parameters Differ
 
-Khi development, staging và production dùng cùng một cấu trúc hạ tầng nhưng khác AMI, instance size, CIDR hoặc tag, tệp biến là lựa chọn đơn giản.
+When development, staging, and production share the same infrastructure structure and differ only in AMI, instance size, CIDR, or tags, variable files are a simple choice.
 
-Khai báo biến trong cấu hình:
+Declare variables in configuration:
 
 ~~~hcl
 variable "environment" {
   type        = string
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
 }
 
 variable "ami_id" {
   type        = string
-  description = "AMI ID dùng để tạo máy chủ ứng dụng"
+  description = "AMI ID used to create the application server"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại máy chủ ứng dụng"
+  description = "Application server instance type"
 }
 
 resource "aws_instance" "app" {
@@ -55,7 +55,7 @@ resource "aws_instance" "app" {
 }
 ~~~
 
-Tạo tệp biến riêng cho từng môi trường:
+Create separate variable files for each environment:
 
 ~~~hcl
 # dev.tfvars
@@ -71,37 +71,37 @@ ami_id           = "ami-0abcdef1234567890"
 instance_type    = "m6i.large"
 ~~~
 
-Chạy plan với tệp tương ứng:
+Run plan with the corresponding file:
 
 ~~~bash
 terraform plan -var-file="dev.tfvars"
 terraform plan -var-file="prod.tfvars"
 ~~~
 
-Terraform tự nạp một số tệp biến theo quy ước, như terraform.tfvars và các tệp *.auto.tfvars. Với tệp có tên riêng như dev.tfvars hoặc prod.tfvars, cần truyền rõ bằng -var-file. Việc chọn tệp biến không tự tạo state riêng: nếu hai lệnh dùng cùng backend key và workspace, chúng vẫn tác động cùng state.
+Terraform automatically loads certain variable files by convention, such as terraform.tfvars and *.auto.tfvars files. For custom-named files like dev.tfvars or prod.tfvars, pass them explicitly with -var-file. Selecting a variable file does not automatically create a separate state: if two runs use the same backend key and workspace, they still affect the same state.
 
-Tệp biến phù hợp để quản lý giá trị không bí mật trong version control. Với password, token hoặc secret, hãy lấy từ secret manager hoặc cơ chế environment/identity được kiểm soát; không commit bí mật vào tfvars. Gắn nhãn sensitive cho biến giúp hạn chế hiển thị ở một số đầu ra, nhưng không mã hóa nội dung state.
+Variable files are well suited for managing non-secret values in version control. For passwords, tokens, or secrets, retrieve them from a secret manager or controlled environment/identity mechanism; do not commit secrets into tfvars. Marking a variable sensitive limits display in certain outputs, but it does not encrypt state contents.
 
-## 3. Giới hạn của tệp biến
+## 3. Limitations of Variable Files
 
-Hai lần chạy cùng root module với hai tệp biến có thể tạo ra hai cấu hình mong muốn khác nhau, nhưng Terraform vẫn cần biết chúng thuộc state nào. Nếu không tách backend key hoặc workspace, lần chạy thứ hai có thể cập nhật hoặc thay thế tài nguyên của lần chạy thứ nhất.
+Two runs of the same root module with two variable files can produce two different desired configurations, yet Terraform still needs to know which state they belong to. Without separating the backend key or workspace, the second run can update or replace resources from the first run.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~bash
 terraform apply -var-file="dev.tfvars"
 terraform apply -var-file="prod.tfvars"
 ~~~
 
-Nếu cả hai lệnh chạy trong cùng root module, backend key và workspace, lệnh thứ hai không tạo ra một môi trường production độc lập. Nó yêu cầu Terraform thay đổi state hiện tại để khớp giá trị production; có thể đề xuất thay thế VPC, instance hoặc database của môi trường development.
+If both commands run in the same root module, backend key, and workspace, the second command does not create an independent production environment. It instructs Terraform to modify the current state to match production values, potentially proposing to replace the development environment's VPC, instances, or databases.
 
-Trước khi dùng tệp biến cho nhiều môi trường, hãy xác định cách phân tách state và kiểm tra plan. Nếu môi trường cần quyền apply, credential hoặc vòng đời riêng, cần thêm ranh giới ở backend/root module/tài khoản.
+Before using variable files for multiple environments, establish how state is separated and inspect the plan. If an environment needs separate apply permissions, credentials, or lifecycles, add boundaries at the backend/root module/account level.
 
-## 4. Workspace tạo nhiều state cho cùng cấu hình
+## 4. Workspaces Create Multiple States for the Same Configuration
 
-Terraform CLI workspace cho phép một working directory và một cấu hình dùng nhiều state độc lập trong cùng backend. Mỗi workspace có một state riêng, nên cùng resource address trong hai workspace đại diện cho hai instance quản lý khác nhau.
+Terraform CLI workspaces allow one working directory and one configuration to use multiple independent states in the same backend. Each workspace has its own state, so the same resource address in two workspaces represents two different managed instances.
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~bash
 terraform workspace list
@@ -112,11 +112,11 @@ terraform workspace select default
 terraform workspace delete development
 ~~~
 
-Workspace mặc định tên là default. Nó được tạo tự động và không thể xóa. Các workspace khác cần được chọn rõ trước khi chạy plan/apply.
+The default workspace is named default. It is created automatically and cannot be deleted. Other workspaces must be explicitly selected before running plan/apply.
 
-Không thể xóa workspace đang được chọn. Trước khi xóa development, cần chuyển sang workspace khác như default. Ngoài ra, không xóa workspace còn quản lý tài nguyên nếu chưa có kế hoạch destroy hoặc chuyển giao state. Lệnh workspace delete được thiết kế để từ chối xóa workspace còn resource được quản lý, trừ khi dùng tùy chọn ép buộc; không dùng ép buộc như cách dọn dẹp thông thường.
+You cannot delete the currently selected workspace. Before deleting development, switch to another workspace such as default. Furthermore, do not delete a workspace that still manages resources without a destroy or state transfer plan. The workspace delete command is designed to refuse deleting a workspace with managed resources unless a force flag is used; do not use force as routine cleanup.
 
-Có thể sử dụng tên workspace trong biểu thức Terraform:
+The workspace name can be used in Terraform expressions:
 
 ~~~hcl
 locals {
@@ -132,25 +132,25 @@ resource "aws_s3_bucket" "logs" {
 }
 ~~~
 
-Ví dụ minh họa cách đọc tên workspace. Trong cấu hình thực tế, tên bucket phải duy nhất theo quy tắc của dịch vụ và nên được tạo từ quy ước đặt tên đã kiểm tra. Không nên dựa duy nhất vào workspace name để chọn account hoặc credential.
+This example illustrates reading the workspace name. In real configurations, bucket names must be unique per service rules and generated from a validated naming convention. Do not rely solely on the workspace name to choose an account or credentials.
 
-## 5. Workspace không phải ranh giới bảo mật
+## 5. Workspaces Are Not a Security Boundary
 
-Workspace tách state nhưng không tự tách:
+Workspaces separate state, but do not automatically separate:
 
-- Provider credentials và quyền IAM.
-- Backend credentials và quyền đọc state.
-- Quyền của người dùng được phép chạy apply.
-- Provider configuration, source code và module.
-- Mạng, quota, billing hoặc policy của tài khoản cloud.
+- Provider credentials and IAM permissions.
+- Backend credentials and state read permissions.
+- Permissions of users allowed to run apply.
+- Provider configuration, source code, and modules.
+- Cloud account networking, quotas, billing, or policies.
 
-Nếu cùng một danh tính có thể truy cập mọi workspace trong backend và có quyền triển khai vào production, workspace name không ngăn được thao tác sai môi trường. Người dùng có quyền backend có thể chọn workspace khác; pipeline cũng có thể chọn nhầm workspace nếu biến cấu hình không được kiểm tra.
+If the same identity can access every workspace in the backend and has permission to deploy to production, the workspace name cannot prevent operations against the wrong environment. Users with backend access can select another workspace; pipelines can also select the wrong workspace if configuration variables are not validated.
 
-Workspace phù hợp khi các môi trường tương tự nhau, cùng nhóm vận hành, cùng mô hình xác thực và chỉ cần state riêng. Khi production cần quyền truy cập khác development hoặc có yêu cầu phê duyệt riêng, nên dùng backend/root module và danh tính triển khai tách biệt.
+Workspaces fit when environments are similar, share an operations team, share an authentication model, and only require separate state. When production requires different access permissions from development or separate approval requirements, use separate backends/root modules and separate deployment identities.
 
-## 6. Workspace và tệp biến có thể kết hợp
+## 6. Workspaces and Variable Files Can Be Combined
 
-Tệp biến và workspace không loại trừ nhau. Workspace chọn state; tệp biến chọn tham số cho lần chạy. Có thể dùng workspace để tách state và tệp biến để cung cấp cấu hình tương ứng:
+Variable files and workspaces are not mutually exclusive. Workspaces select state; variable files select parameters for the run. You can use workspaces to separate state and variable files to supply the matching configuration:
 
 ~~~bash
 terraform workspace select development
@@ -160,9 +160,9 @@ terraform workspace select staging
 terraform plan -var-file="staging.tfvars"
 ~~~
 
-Điều quan trọng là phải bảo đảm cặp workspace/tệp biến luôn khớp. Nếu chọn workspace development nhưng truyền prod.tfvars, Terraform sẽ lập kế hoạch thay đổi state development theo thông số production.
+It is critical to ensure the workspace/variable file pair always matches. If the development workspace is selected while passing prod.tfvars, Terraform will plan changes to the development state using production parameters.
 
-Có thể thêm validation để phát hiện lựa chọn không nhất quán. Ví dụ:
+Validation can be added to detect mismatched selections. For example:
 
 ~~~hcl
 variable "environment" {
@@ -170,40 +170,40 @@ variable "environment" {
 
   validation {
     condition     = contains(["development", "staging", "production"], var.environment)
-    error_message = "environment phải là development, staging hoặc production."
+    error_message = "environment must be development, staging, or production."
   }
 }
 
 check "workspace_matches_environment" {
   assert {
     condition     = terraform.workspace == var.environment
-    error_message = "Workspace hiện tại phải khớp với biến environment."
+    error_message = "Current workspace must match the environment variable."
   }
 }
 ~~~
 
-Check block được đánh giá trong quá trình plan/apply và có thể tạo cảnh báo khi điều kiện không đúng theo ngữ cảnh. Với yêu cầu chặn tuyệt đối, nên thiết kế pipeline validation và approval phù hợp, không dựa duy nhất vào check warning.
+Check blocks are evaluated during plan/apply and can emit warnings when contextual conditions are not met. For strict blocking requirements, design appropriate pipeline validation and approvals rather than relying solely on check warnings.
 
-Check block được hỗ trợ từ Terraform 1.5.0. Hãy xác minh phiên bản Terraform của runner trước khi dùng cấu trúc này trong module.
+Check blocks are supported starting in Terraform 1.5.0. Verify the runner's Terraform version before using this construct in a module.
 
-## 7. Tài khoản cloud riêng tạo ranh giới mạnh hơn
+## 7. Separate Cloud Accounts Create a Stronger Boundary
 
-Nhiều tổ chức dùng account riêng cho development, staging và production. Tùy nền tảng, ranh giới này có thể là AWS account, Azure subscription hoặc Google Cloud project.
+Many organizations use separate accounts for development, staging, and production. Depending on the platform, this boundary may be an AWS account, Azure subscription, or Google Cloud project.
 
-Tài khoản riêng có thể cung cấp:
+Separate accounts can provide:
 
-- IAM boundary riêng, danh tính và role triển khai riêng.
-- Billing, quota và budget riêng.
-- Service control policy, Azure Policy hoặc Organization Policy riêng.
-- Mạng, VPC/VNet, firewall và kết nối riêng.
-- Audit log và quy trình phê duyệt riêng.
-- Blast radius giới hạn hơn khi credential hoặc cấu hình bị lộ.
+- Separate IAM boundaries, identities, and deployment roles.
+- Separate billing, quotas, and budgets.
+- Separate Service Control Policies, Azure Policies, or Organization Policies.
+- Separate networks, VPCs/VNets, firewalls, and connectivity.
+- Separate audit logs and approval workflows.
+- Smaller blast radius if credentials or configurations are compromised.
 
-Tách account không tự tạo state riêng. Một root module có thể dùng provider alias để quản lý nhiều account trong cùng state. Nếu mục tiêu là cô lập cả quyền quản lý và dữ liệu state, nên kết hợp account riêng với root module, backend key/workspace và danh tính pipeline riêng.
+Separating accounts does not automatically create separate states. A single root module can use provider aliases to manage multiple accounts in one state. If the goal is to isolate both administrative permissions and state data, combine separate accounts with separate root modules, backend keys/workspaces, and pipeline identities.
 
-## 8. Chọn provider credentials theo account
+## 8. Selecting Provider Credentials per Account
 
-Provider configuration xác định danh tính gọi API cloud. Với AWS, có thể dùng assume role cho từng account:
+Provider configuration determines which identity calls cloud APIs. On AWS, role assumption can be used per account:
 
 ~~~hcl
 provider "aws" {
@@ -215,7 +215,7 @@ provider "aws" {
 }
 ~~~
 
-Một root module khác cho production có thể dùng role riêng:
+A separate root module for production can use a dedicated role:
 
 ~~~hcl
 provider "aws" {
@@ -227,13 +227,13 @@ provider "aws" {
 }
 ~~~
 
-Trong mô hình tách root module, mỗi cấu hình chỉ cần provider role của account tương ứng. Danh tính pipeline phải được phép assume role; trust policy ở account đích phải tin cậy đúng principal; role đích chỉ nên có quyền cần thiết.
+In a separate-root-module model, each configuration only needs the provider role for its corresponding account. The pipeline identity must be permitted to assume the role; the trust policy in the target account must trust the exact principal; and the target role should have only the required permissions.
 
-Nếu một root module cần triển khai nhiều account, có thể khai báo provider alias và truyền provider vào module. Tuy nhiên, alias chỉ chọn cấu hình provider; nó không tự phân tách state hoặc quyền của người có thể chạy Terraform.
+If a single root module needs to deploy to multiple accounts, provider aliases can be declared and passed to modules. However, an alias only selects a provider configuration; it does not separate state or restrict who can run Terraform.
 
-## 9. Tách backend và state theo môi trường
+## 9. Separating Backends and State per Environment
 
-Backend lưu state, độc lập với provider dùng để tạo tài nguyên. Với S3, có thể sử dụng key riêng cho mỗi root module/môi trường:
+The backend stores state independently of the providers used to create resources. With S3, separate keys can be used per root module/environment:
 
 ~~~hcl
 terraform {
@@ -247,25 +247,25 @@ terraform {
 }
 ~~~
 
-Root module production có thể dùng key riêng như production/network/terraform.tfstate và quyền backend được giới hạn phù hợp. Nếu dùng một root module cho nhiều workspace, backend sẽ ánh xạ mỗi workspace tới state riêng theo quy tắc của backend.
+The production root module can use a separate key such as production/network/terraform.tfstate with appropriately restricted backend permissions. If a single root module is used with multiple workspaces, the backend maps each workspace to a separate state according to the backend's rules.
 
-Backend configuration không thể tham chiếu biến input thông thường. Khi cần chọn cấu hình backend theo môi trường, có thể dùng partial backend configuration và truyền file khi khởi tạo:
+Backend configuration cannot reference ordinary input variables. When backend configuration needs to be chosen per environment, partial backend configuration can be used by passing a file at initialization:
 
 ~~~bash
 terraform init -backend-config="backend-dev.hcl"
 ~~~
 
-Ví dụ backend-dev.hcl chứa bucket, key, region và các thiết lập backend cần thiết. Không lưu credential bí mật trong file được commit; dùng environment hoặc cơ chế xác thực an toàn. Sau khi đổi backend, cần hiểu rõ khác biệt giữa reconfigure và migrate-state trước khi xác nhận.
+For example, backend-dev.hcl contains bucket, key, region, and required backend settings. Do not store secret credentials in committed files; use environment variables or secure authentication mechanisms. After changing a backend, understand the difference between reconfigure and migrate-state before confirming.
 
-Nếu dùng S3 native lockfile qua use_lockfile, cần Terraform 1.10.0 trở lên và quyền phù hợp trên state object cùng lockfile object.
+If using S3 native lockfiles via use_lockfile, Terraform 1.10.0 or later is required along with appropriate permissions on both the state object and lockfile object.
 
-Không dùng chung một backend key cho hai root module độc lập. Hai cấu hình cùng ghi một state có thể làm mất mapping hoặc khiến mỗi root module đề xuất xóa resource mà cấu hình còn lại tạo.
+Never share a single backend key between two independent root modules. Two configurations writing to the same state can lose mappings or cause each root module to propose deleting resources created by the other configuration.
 
-## 10. So sánh ba mô hình qua ví dụ
+## 10. Comparing the Three Models Through Examples
 
-Giả sử tổ chức cần ba môi trường development, staging và production.
+Suppose an organization needs three environments: development, staging, and production.
 
-### Mô hình A: cùng state, chỉ đổi tfvars
+### Model A: same state, only switching tfvars
 
 ~~~text
 root/
@@ -275,9 +275,9 @@ root/
   terraform.tfstate
 ~~~
 
-Đây không phải mô hình ba môi trường độc lập. Hai bộ biến cùng tác động một state; apply lần sau có thể cập nhật hoặc thay thế hạ tầng của lần trước.
+This is not a three-independent-environment model. Both variable sets act on the same state; a subsequent apply can update or replace infrastructure from the previous run.
 
-### Mô hình B: workspace riêng, cùng cấu hình
+### Model B: separate workspaces, same configuration
 
 ~~~text
 root/
@@ -291,9 +291,9 @@ root/
   workspace: production
 ~~~
 
-Mỗi workspace có state riêng, cùng sử dụng cấu hình và backend. Mô hình này phù hợp khi các môi trường tương tự, cùng nhóm vận hành và cùng mô hình quyền truy cập. Cần bảo đảm pipeline chọn đúng workspace và tệp biến.
+Each workspace has its own state while sharing configuration and backend. This model works when environments are similar, share an operations team, and share the same access model. Pipelines must ensure the right workspace and variable file are selected.
 
-### Mô hình C: root module, backend và account riêng
+### Model C: separate root modules, backends, and accounts
 
 ~~~text
 environments/
@@ -311,65 +311,65 @@ environments/
     prod.tfvars
 ~~~
 
-Mỗi môi trường có thể dùng state key, provider role, account/subscription/project và quyền pipeline riêng. Có thể tái sử dụng child module chung để tránh lặp HCL, nhưng root module và state tách biệt. Đây thường là lựa chọn phù hợp khi production có yêu cầu bảo mật, approval và blast radius khác rõ rệt.
+Each environment can use its own state key, provider role, account/subscription/project, and pipeline permissions. Shared child modules can be reused to avoid duplicating HCL while keeping root modules and state separate. This is usually the right choice when production has markedly different security, approval, and blast-radius requirements.
 
-## 11. Quy trình chọn mô hình theo yêu cầu cô lập
+## 11. Process for Choosing a Model Based on Isolation Requirements
 
-Trước khi triển khai, hãy trả lời:
+Before deploying, answer:
 
-1. Các môi trường có cùng cấu trúc resource hay khác nhau đáng kể?
-2. Có cần state độc lập để plan/apply một môi trường mà không tác động môi trường khác không?
-3. Người được phép apply development có được phép apply production không?
-4. Mỗi môi trường có cần credential, role hoặc policy khác nhau không?
-5. Có yêu cầu billing, quota, network hoặc audit tách biệt không?
-6. Một lỗi trong pipeline có thể tác động tới bao nhiêu môi trường?
-7. Có cần chu kỳ phát hành và approval riêng không?
+1. Do environments share the same resource structure or differ significantly?
+2. Is independent state needed to plan/apply one environment without affecting another?
+3. Are people authorized to apply development also authorized to apply production?
+4. Does each environment need different credentials, roles, or policies?
+5. Are separate billing, quotas, networking, or audit trails required?
+6. How many environments can a single pipeline mistake impact?
+7. Are separate release cycles and approvals required?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Requirement | Appropriate choice |
 |---|---|
-| Chỉ khác số lượng, kích thước hoặc tag | Tệp tfvars |
-| Cùng cấu hình, cần state riêng, cùng nhóm và quyền | Workspace kết hợp tệp biến |
-| Cần state riêng và quyền truy cập riêng | Root module/backend riêng |
-| Cần ranh giới IAM, billing, policy và blast radius | Tài khoản/subscription/project riêng |
-| Môi trường production có vòng đời độc lập | Tài khoản và root module/state riêng |
-| Nhiều môi trường dùng chung logic nhưng khác tham số | Child module dùng lại, root module riêng theo môi trường |
+| Only counts, sizes, or tags differ | tfvars files |
+| Same config, separate state needed, same team and permissions | Workspaces combined with variable files |
+| Separate state and separate access permissions needed | Separate root modules/backends |
+| IAM, billing, policy, and blast-radius boundaries needed | Separate accounts/subscriptions/projects |
+| Production environment has an independent lifecycle | Separate account and root module/state |
+| Multiple environments share logic but differ in parameters | Reused child modules with separate root modules per environment |
 
-Không có một mô hình duy nhất phù hợp cho mọi tổ chức. Hãy chọn ranh giới nhỏ nhất đáp ứng được yêu cầu bảo mật và vận hành, đồng thời tránh tạo thêm state hoặc tài khoản nếu không có lợi ích rõ ràng.
+No single model fits every organization. Choose the smallest boundary that satisfies security and operational requirements, and avoid creating extra states or accounts when there is no clear benefit.
 
-## 12. Thiết kế pipeline để tránh chọn nhầm môi trường
+## 12. Designing Pipelines to Prevent Selecting the Wrong Environment
 
-Pipeline nên nhận biết rõ môi trường mục tiêu và ràng buộc các giá trị liên quan. Một luồng triển khai có thể:
+Pipelines should explicitly identify the target environment and constrain related values. A deployment flow can:
 
-1. Chọn root module hoặc working directory đúng.
-2. Khởi tạo backend đúng với môi trường.
-3. Xác minh workspace hiện tại hoặc backend key.
-4. Xác minh account/subscription/project ID và danh tính provider.
-5. Chọn đúng file tfvars.
-6. Chạy plan và lưu plan artifact gắn với commit/môi trường.
-7. Review hành động create, update, destroy và replacement.
-8. Yêu cầu approval riêng cho production.
-9. Apply đúng plan artifact bằng danh tính có quyền phù hợp.
-10. Ghi log môi trường, workspace, account ID, backend và commit.
+1. Select the right root module or working directory.
+2. Initialize the backend matching the environment.
+3. Verify the current workspace or backend key.
+4. Verify the account/subscription/project ID and provider identity.
+5. Select the right tfvars file.
+6. Run plan and save a plan artifact tied to the commit/environment.
+7. Review create, update, destroy, and replacement actions.
+8. Require separate approval for production.
+9. Apply the exact plan artifact using an appropriately authorized identity.
+10. Log environment, workspace, account ID, backend, and commit.
 
-Không chỉ dựa vào tên job hoặc tên branch để xác định môi trường. Nên kiểm tra account identity và state destination trước khi apply. Nếu thông tin workspace, file biến và account không khớp, pipeline cần dừng trước thao tác ghi.
+Do not rely solely on job names or branch names to determine the environment. Verify the account identity and state destination before apply. If workspace, variable file, and account information do not match, the pipeline must halt before any write operation.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Apply prod.tfvars làm thay đổi dev | Hai lần chạy dùng cùng state | Tách workspace hoặc backend key/root module |
-| Chọn workspace sai | Pipeline giữ workspace từ lần chạy trước hoặc không kiểm tra | Chạy workspace show và xác minh trước plan/apply |
-| Workspace riêng nhưng vẫn truy cập được production | Workspace không tách IAM hoặc backend permissions | Tách danh tính, quyền backend và account |
-| Resource tạo nhầm account | Provider credentials/alias sai | Kiểm tra account ID và assume role trước apply |
-| Backend đọc nhầm state | Key, prefix hoặc workspace mapping sai | Xác minh backend config và state path |
-| Secret bị commit trong tfvars | Dùng tệp biến làm kho bí mật | Chuyển secret sang secret manager hoặc environment identity |
-| Production bị ảnh hưởng bởi thay đổi dev | Cùng root/state hoặc cấu hình chọn nhầm biến | Tách state, thêm validation và pipeline approval |
-| Quá nhiều workspace khó quản lý | Dùng workspace thay cho ranh giới ownership | Tách root module/account khi quyền và vòng đời khác nhau |
+| Applying prod.tfvars modifies dev | Both runs use the same state | Separate workspaces or backend keys/root modules |
+| Selecting the wrong workspace | Pipeline retains workspace from previous run or skips verification | Run workspace show and verify before plan/apply |
+| Separate workspaces still access production | Workspaces do not separate IAM or backend permissions | Separate identities, backend permissions, and accounts |
+| Resources created in the wrong account | Wrong provider credentials/alias | Verify account ID and assumed role before apply |
+| Backend reads the wrong state | Wrong key, prefix, or workspace mapping | Verify backend config and state path |
+| Secrets committed in tfvars | Using variable files as secret storage | Move secrets to a secret manager or environment identity |
+| Production affected by dev changes | Shared root/state or mis-selected variables | Separate state, add validation, and enforce pipeline approvals |
+| Too many workspaces become hard to manage | Using workspaces instead of ownership boundaries | Split root modules/accounts when permissions and lifecycles diverge |
 
-## 14. Thực hành tốt
+## 14. Best Practices
 
-Hãy dùng tệp biến để mô tả khác biệt tham số, workspace để tạo state riêng cho các bản triển khai tương tự trong cùng mô hình quyền và tài khoản riêng khi cần cô lập danh tính, policy, billing hoặc blast radius. Kết hợp root module/backend riêng khi mỗi môi trường cần vòng đời và quyền apply độc lập.
+Use variable files to express parameter differences, workspaces to create separate states for similar deployments under the same permission model, and separate accounts when identity, policy, billing, or blast-radius isolation is needed. Combine with separate root modules/backends when each environment requires an independent lifecycle and apply permissions.
 
-Đặt tên backend key và workspace rõ ràng, kiểm tra account identity trước apply, không lưu secret trong tfvars và luôn review plan. Tái sử dụng child module để giữ logic nhất quán, nhưng để root module của từng môi trường quyết định provider, backend, credential và input.
+Name backend keys and workspaces clearly, verify account identity before apply, never store secrets in tfvars, and always review plans. Reuse child modules to keep logic consistent, while letting each environment's root module determine providers, backends, credentials, and inputs.
 
-Việc chọn mô hình cô lập đúng giúp Terraform triển khai nhiều môi trường có kiểm soát. Tham số, state và danh tính là ba ranh giới riêng; khi mỗi ranh giới được thiết kế theo yêu cầu thực tế, nhóm có thể giảm nguy cơ thao tác nhầm, hạn chế phạm vi sự cố và duy trì quy trình phát hành rõ ràng.
+Choosing the right isolation model enables Terraform to deploy multiple environments in a controlled way. Parameters, state, and identity are three distinct boundaries; when each boundary is designed for real requirements, teams reduce operator error, limit incident scope, and maintain a clear release process.

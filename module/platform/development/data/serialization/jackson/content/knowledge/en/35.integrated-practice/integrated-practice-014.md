@@ -1,69 +1,69 @@
-# Nghiệm thu bằng tính đúng, tính tương thích, bảo mật và hiệu năng
+# Acceptance Testing Through Correctness, Compatibility, Security, and Performance
 
-Một thay đổi serialization chỉ sẵn sàng phát hành khi dữ liệu được chuyển đổi đúng ý nghĩa, các producer/consumer được hỗ trợ vẫn trao đổi được với nhau, payload không mở ra lỗ hổng hoặc tiêu thụ tài nguyên vô hạn, và chi phí xử lý nằm trong ngân sách hiệu năng của hệ thống. Một test round-trip thành công chỉ chứng minh một phần nhỏ của yêu cầu đó.
+A serialization change is ready for release only when data converts with accurate meaning, supported producers and consumers continue interoperating, payloads cannot expose vulnerabilities or exhaust unbounded resources, and processing costs stay within the system's performance budget. A single passing round-trip test proves only a small fraction of those requirements.
 
-Với Jackson, cùng một DTO có thể được serialize thành JSON theo nhiều cấu hình khác nhau. Annotation, module, naming strategy, custom serializer, polymorphic typing, date feature và phiên bản dependency đều có thể làm thay đổi wire contract. Vì vậy, nghiệm thu cần đánh giá toàn bộ boundary dữ liệu: object đầu vào, mapper configuration, payload được phát, parser/reader của consumer, validation, tài nguyên tiêu thụ và cách hệ thống triển khai thay đổi.
+With Jackson, the exact same DTO can serialize to JSON differently depending on configuration. Annotations, modules, naming strategies, custom serializers, polymorphic typing, date features, and dependency versions can all alter the wire contract. Consequently, acceptance must evaluate the entire data boundary: input objects, mapper configuration, emitted payloads, consumer parsers/readers, validation, resource consumption, and how the system deploys changes.
 
-Bài học này xây dựng một phương pháp nghiệm thu tích hợp theo bốn trụ cột: **tính đúng, tính tương thích, bảo mật và hiệu năng**. Mỗi trụ cột có mục tiêu, bằng chứng và tiêu chí chấp nhận riêng. Kết quả cuối cùng phải truy vết được từ yêu cầu hợp đồng tới test, fixture, số liệu và quyết định phát hành.
+This lesson constructs an integrated acceptance approach built on four pillars: **correctness, compatibility, security, and performance**. Each pillar has dedicated goals, evidence, and acceptance criteria. The final decision must be traceable from contract requirements through tests, fixtures, measurements, and the release decision.
 
-## 1. Nghiệm thu là quyết định dựa trên bằng chứng
+## 1. Acceptance Is an Evidence-Based Decision
 
-Nghiệm thu không chỉ là chạy test và thấy màu xanh. Trước khi thay đổi Jackson hoặc DTO được chấp nhận, nhóm cần trả lời:
+Acceptance is more than running tests and seeing green checkmarks. Before approving a Jackson or DTO change, the team must answer:
 
-1. Payload có giữ nguyên ý nghĩa nghiệp vụ không?
-2. Consumer đang tồn tại có đọc được payload mới không?
-3. Reader mới có xử lý được dữ liệu cũ còn lưu hoặc còn trong queue không?
-4. Payload không tin cậy có thể gây deserialize nguy hiểm, lộ dữ liệu hoặc cạn tài nguyên không?
-5. Chi phí serialize/deserialize có đáp ứng SLO khi tải thực tế không?
-6. Khi rollout hoặc rollback, các phiên bản có thể cùng tồn tại an toàn không?
-7. Có đủ fixture, test và số liệu để người khác tái hiện quyết định không?
+1. Does the payload preserve its exact business meaning?
+2. Can existing consumers read the new payload?
+3. Can the new reader handle legacy data still stored or queued?
+4. Could untrusted payloads trigger dangerous deserialization, leak data, or exhaust resources?
+5. Do serialization/deserialization costs meet SLOs under realistic load?
+6. During rollout or rollback, can versions coexist safely?
+7. Are fixtures, tests, and metrics sufficient for another reviewer to reproduce the decision?
 
-Một thay đổi có thể đạt một trụ cột nhưng thất bại ở trụ cột khác. Ví dụ:
+A change can pass one pillar while failing another. For example:
 
-- JSON round-trip giữ đúng BigDecimal nhưng client JavaScript làm tròn ID lớn.
-- Reader mới đọc payload V1 nhưng writer V2 thêm enum mà consumer cũ không hiểu.
-- API trả đúng JSON nhưng Jackson lazy-load entity và tạo N+1 query.
-- Benchmark cho thấy throughput cao nhưng parser chấp nhận object lồng quá sâu, gây cạn stack hoặc CPU.
-- Payload nhỏ hơn nhưng logging ghi cả access token và thông tin cá nhân.
+- JSON round-trips preserve `BigDecimal`, yet JavaScript clients round large IDs.
+- The new reader handles V1 payloads, yet V2 writers emit an enum old consumers do not understand.
+- The API returns accurate JSON, yet Jackson lazy-loads entities and triggers N+1 queries.
+- Microbenchmarks show high throughput, yet the parser accepts deeply nested objects that exhaust stack or CPU.
+- Payloads shrink, yet logging records access tokens and personal data.
 
-Vì vậy, không gộp tất cả thành một câu hỏi “Jackson chạy được không?”. Mỗi trụ cột phải có tiêu chí độc lập, và release gate phải yêu cầu đủ bằng chứng cho cả bốn.
+Therefore, never collapse everything into "Does Jackson run?" Each pillar must have independent criteria, and the release gate must demand evidence across all four.
 
-## 2. Xác định phạm vi nghiệm thu trước khi thay đổi
+## 2. Define Acceptance Scope Before Making Changes
 
-Trước tiên, xác định chính xác boundary đang thay đổi:
+First, identify the exact boundaries undergoing change:
 
-- HTTP request hoặc response.
-- Message broker producer/consumer.
-- JSON lưu trong database hoặc object storage.
-- File import/export.
-- Cache key/value.
-- Event replay hoặc event sourcing.
-- JSON tree hoặc untyped Map.
-- XML, Smile, CBOR hoặc format module khác.
-- Internal RPC giữa các service.
+- HTTP requests or responses.
+- Message broker producers/consumers.
+- JSON persisted in databases or object storage.
+- File imports/exports.
+- Cache keys/values.
+- Event replay or event sourcing.
+- JSON trees or untyped `Map`s.
+- XML, Smile, CBOR, or other format modules.
+- Internal service-to-service RPC.
 
-Mỗi boundary có consumer, vòng đời và yêu cầu khác nhau. Một request API có thể cần strict unknown-property handling để phát hiện client gửi sai field. Event consumer có thể cần bỏ qua hoặc giữ extension field mới để hỗ trợ forward compatibility. JSON lưu trong database có thể phải đọc payload từ nhiều năm trước.
+Each boundary has distinct consumers, lifecycles, and requirements. A request API may require strict unknown-property handling to catch client field typos. An event consumer may need to ignore or preserve new extension fields for forward compatibility. JSON stored in a database may need to stay readable years later.
 
-Lập danh sách thành phần tham gia:
+Inventory participating components:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 | --- | --- |
-| Producer | Class, mapper và dependency version nào tạo payload? |
-| Wire format | JSON, Smile, CBOR hay XML? Encoding và media type nào? |
-| Contract/schema | Field, kiểu, required, null, default và version được định nghĩa ở đâu? |
-| Consumer | Ngôn ngữ, parser, target type và version nào đọc payload? |
-| Persistence | Payload có thể tồn tại bao lâu? Có cần replay không? |
-| Transport | Message boundary, kích thước tối đa, compression và retry ra sao? |
-| Security boundary | Payload có đến từ client, partner hoặc nguồn không tin cậy không? |
-| SLO | Throughput, latency, memory và error budget nào áp dụng? |
+| Producer | Which classes, mappers, and dependency versions create payloads? |
+| Wire format | JSON, Smile, CBOR, or XML? Which encoding and media type? |
+| Contract/schema | Where are fields, types, requiredness, nulls, defaults, and versions defined? |
+| Consumer | Which languages, parsers, target types, and versions read payloads? |
+| Persistence | How long do payloads live? Is replay required? |
+| Transport | What are message boundaries, max sizes, compression, and retry rules? |
+| Security boundary | Can payloads originate from clients, partners, or untrusted sources? |
+| SLO | Which throughput, latency, memory, and error budgets apply? |
 
-Không nghiệm thu một mapper trong môi trường cô lập rồi suy ra mọi đường tích hợp đều an toàn. Cần biết nơi bytes được tạo, nơi chúng được đọc và những hệ thống nằm giữa hai đầu.
+Never accept a mapper in isolation and assume every integration path is safe. You must know where bytes are produced, where they are read, and what sits in between.
 
-## 3. Viết acceptance contract có thể kiểm chứng
+## 3. Write Verifiable Acceptance Contracts
 
-Một contract tốt mô tả dữ liệu và hành vi quan sát được, không chỉ mô tả Java class.
+A good contract describes observable data and behavior, not merely Java classes.
 
-Ví dụ event thanh toán:
+Payment event example:
 
 ```json
 {
@@ -77,54 +77,54 @@ Ví dụ event thanh toán:
 }
 ```
 
-Contract cần trả lời:
+The contract must answer:
 
-- schemaVersion là integer bắt buộc và version không hỗ trợ bị từ chối.
-- eventId và paymentId là string; giữ nguyên số 0 đầu và mọi ký tự.
-- amount là decimal JSON number; consumer phải đọc bằng kiểu giữ precision.
-- currency là mã ISO được hệ thống chấp nhận.
-- occurredAt là ISO-8601 UTC và precision tối đa là milliseconds trong contract này.
-- status là external code ổn định; unknown code có policy riêng.
-- Field nào bắt buộc, field nào có thể null hoặc missing?
-- Unknown property bị từ chối, bỏ qua hay giữ lại?
-- Kích thước message, độ sâu và số phần tử tối đa là bao nhiêu?
+- `schemaVersion` is a required integer, and unsupported versions are rejected.
+- `eventId` and `paymentId` are strings; leading zeros and all characters are preserved.
+- `amount` is a decimal JSON number; consumers must read it using precision-preserving types.
+- `currency` is an ISO code accepted by the system.
+- `occurredAt` is ISO-8601 UTC, with maximum precision of milliseconds in this contract.
+- `status` is a stable external code; unknown codes follow a dedicated policy.
+- Which fields are required, and which can be null or missing?
+- Are unknown properties rejected, ignored, or preserved?
+- What are maximum message size, nesting depth, and element counts?
 
-Từ contract, viết acceptance criteria có thể quan sát. Ví dụ:
+From the contract, write observable acceptance criteria. Example:
 
-| Yêu cầu | Bằng chứng chấp nhận |
+| Requirement | Acceptance Evidence |
 | --- | --- |
-| ID không mất ký tự | Fixture chứa leading zero và ID lớn được round-trip chính xác |
-| Decimal không bị làm tròn | BigDecimal assertion theo value và scale đã công bố |
-| Timestamp giữ đúng instant | Test parse và so sánh Instant/precision |
-| Reader mới hỗ trợ V1 | Bộ fixture lịch sử V1 được đọc và kiểm tra semantics |
-| Payload sai schema bị từ chối | Negative tests xác nhận exception/status đã quy định |
-| Unknown enum có policy | Test cả code đã biết và chưa biết |
-| Parser có giới hạn | Payload vượt giới hạn bị từ chối có kiểm soát |
-| Không phát sinh N+1 | Integration test đo query count với nhiều record |
-| Hiệu năng đạt SLO | Benchmark/load test có workload và môi trường được ghi nhận |
+| IDs lose no characters | Fixtures with leading zeros and large IDs round-trip accurately |
+| Decimals are never rounded | `BigDecimal` assertions check published value and scale |
+| Timestamps keep exact instants | Tests parse and compare `Instant`/precision |
+| New reader supports V1 | Historical V1 fixture suite reads and passes semantic checks |
+| Schema-invalid payloads rejected | Negative tests confirm specified exceptions/statuses |
+| Policy for unknown enums | Tests cover both known and unknown codes |
+| Bounded parser | Over-limit payloads are rejected in a controlled manner |
+| Zero N+1 queries | Integration tests measure query counts across multiple records |
+| Performance meets SLOs | Benchmarks/load tests record datasets and environments |
 
-Tránh tiêu chí mơ hồ như “nhanh”, “an toàn”, “tương thích tốt”. Hãy gắn mỗi tiêu chí với phép đo hoặc kết quả test. Ngưỡng số cụ thể cần lấy từ SLO, baseline và tải dự kiến của dự án, không tự chọn một con số chung cho mọi hệ thống.
+Avoid vague criteria like "fast", "secure", or "well-compatible". Tie every criterion to a measurement or test result. Specific numeric thresholds must come from your project's SLOs, baselines, and expected load, rather than arbitrary universal numbers.
 
-## 4. Trụ cột thứ nhất: tính đúng của dữ liệu
+## 4. Pillar One: Data Correctness
 
-Tính đúng trả lời câu hỏi: sau khi serialize, truyền/lưu và deserialize, dữ liệu có còn mang cùng ý nghĩa nghiệp vụ không?
+Correctness answers: after serializing, transmitting/storing, and deserializing, does data still retain the exact same business meaning?
 
-Không chỉ kiểm tra JSON parse được. Cần xác minh:
+Do not check only that JSON parses. Verify:
 
-- Field đúng tên và đúng wire type.
-- Giá trị scalar giữ chính xác.
-- Object lồng nhau và collection giữ cấu trúc.
-- Null, missing, empty và default có semantics rõ.
-- Date/time giữ đúng instant, offset và precision.
-- Enum giữ external code.
-- Map key không bị chuẩn hóa sai.
-- Binary data giữ nguyên byte.
-- Polymorphic type chọn đúng subtype.
-- Validation nghiệp vụ vẫn được thực hiện.
+- Exact field names and wire types.
+- Accurate scalar values.
+- Preserved structure for nested objects and collections.
+- Clear semantics for null, missing, empty, and defaults.
+- Exact instant, offset, and precision for dates/times.
+- External codes for enums.
+- No improper normalization of map keys.
+- Intact bytes for binary data.
+- Right subtypes selected for polymorphic types.
+- Business validation still enforced.
 
-### 4.1. Kiểm tra wire shape
+### 4.1. Verifying Wire Shapes
 
-Dùng JsonNode để xác nhận tên property, loại token và cấu trúc:
+Use `JsonNode` to check property names, token types, and structure:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -136,7 +136,7 @@ assertTrue(root.get("occurredAt").isTextual());
 assertTrue(root.get("status").isTextual());
 ```
 
-Kiểm tra field bắt buộc và field không được công bố:
+Verify required fields and excluded internal fields:
 
 ```java
 assertTrue(root.hasNonNull("paymentId"));
@@ -144,44 +144,44 @@ assertFalse(root.has("passwordHash"));
 assertFalse(root.has("internalRiskScore"));
 ```
 
-Wire-shape test giúp phát hiện thay đổi kiểu number thành string, đổi tên property, vô tình đưa field nội bộ vào response hoặc thay đổi cấu trúc nested object.
+Wire-shape tests catch switching numbers to strings, renaming properties, leaking internal fields into responses, or changing nested object shapes.
 
-Không dùng một object round-trip làm bằng chứng duy nhất. Nếu cả writer và reader cùng thay đổi theo một cách, chúng vẫn có thể hiểu nhau nhưng vi phạm contract mà consumer khác đang sử dụng.
+Never use a single object round-trip as sole proof. If writer and reader both change together in the same buggy way, they still agree with each other while breaking contracts relied upon by external consumers.
 
-### 4.2. Kiểm tra semantics của tiền
+### 4.2. Verifying Money Semantics
 
-Dùng BigDecimal thay cho double khi cần decimal chính xác. Xác định rõ scale có thuộc contract không:
+Use `BigDecimal` instead of `double` when exact decimals are required. Clarify whether scale belongs to the contract:
 
 ```java
 assertEquals(0, expected.amount().compareTo(actual.amount()));
 assertEquals(expected.amount().scale(), actual.amount().scale());
 ```
 
-Nếu scale không quan trọng, assertion đầu là đủ. Nếu scale quan trọng với tiền hoặc độ chính xác đo lường, giữ assertion thứ hai. Luôn kiểm tra currency cùng amount; số 1250 không thể tự mô tả đó là VND hay USD.
+If scale does not matter, the first assertion suffices. If scale matters for money or measurement precision, keep the second assertion. Always verify currency alongside amount; `1250` alone cannot say whether it is VND or USD.
 
-Kiểm tra giá trị biên: zero, âm nếu được phép, số lớn, trailing zero, scale khác nhau, precision cao và giá trị bị từ chối. Nếu client JavaScript đọc JSON number, test cả đường client để phát hiện sai số do Number.
+Test boundary values: zero, negative if permitted, large numbers, trailing zeros, varying scales, high precision, and rejected values. If JavaScript clients read JSON numbers, test the client path to catch `Number` precision loss.
 
-### 4.3. Kiểm tra semantics của thời điểm
+### 4.3. Verifying Timestamp Semantics
 
-Chọn đúng kiểu:
+Choose the right types:
 
-- Instant cho một điểm trên UTC timeline.
-- OffsetDateTime khi cần giữ offset.
-- ZonedDateTime hoặc local date/time cùng zone ID khi cần quy tắc vùng.
-- LocalDate cho ngày không có giờ.
-- LocalDateTime cho giờ lịch chưa gắn timezone.
+- `Instant` for a point on the UTC timeline.
+- `OffsetDateTime` when offsets must be kept.
+- `ZonedDateTime` or local date/time paired with zone ID when regional rules apply.
+- `LocalDate` for dates without times.
+- `LocalDateTime` for calendar wall-clock times without timezones.
 
-Test cả timezone, offset và fractional seconds. Nếu contract chỉ giữ milliseconds, so sánh sau khi chuẩn hóa đến milliseconds. Nếu contract yêu cầu nanoseconds, kiểm tra precision đầy đủ. Không so sánh chuỗi đơn thuần khi contract yêu cầu cùng instant, và cũng không chỉ so sánh instant nếu offset ban đầu là dữ liệu cần giữ.
+Test timezones, offsets, and fractional seconds. If the contract keeps only milliseconds, compare after normalizing to milliseconds. If nanoseconds are required, assert full precision. Do not rely on plain string comparison when instant equality is required, and do not compare only instants if the original offset must be preserved.
 
-### 4.4. Kiểm tra ID và số nguyên lớn
+### 4.4. Verifying IDs and Large Integers
 
-ID thường là string, ngay cả khi chỉ chứa chữ số. Kiểm tra leading zero, chữ hoa/thường, dấu phân cách, Unicode nếu được phép và giá trị lớn hơn giới hạn integer an toàn của JavaScript.
+IDs are typically strings even when composed solely of digits. Test leading zeros, casing, separators, Unicode if permitted, and values exceeding JavaScript's safe integer range.
 
-Không để ID bị parse thành number rồi mới serialize lại. Với mã như §"0001042"§, số 0 đầu là một phần định danh.
+Never let IDs parse as numbers and serialize back. For a code like `"0001042"`, leading zeros are part of the identifier.
 
-### 4.5. Kiểm tra missing, null, empty và default
+### 4.5. Verifying Missing, Null, Empty, and Defaults
 
-Các trạng thái này không mặc nhiên tương đương:
+These states are not equivalent by default:
 
 ```json
 {}
@@ -203,55 +203,55 @@ Các trạng thái này không mặc nhiên tương đương:
 {"amount": 0.00}
 ```
 
-Đối với từng property, quy định hành vi khi field thiếu, null tường minh, chuỗi rỗng, collection rỗng hoặc giá trị zero. Dùng wrapper type/creator/validation phù hợp nếu cần phân biệt missing với null. Không để coercion mặc định quyết định nghiệp vụ.
+For each property, specify behavior for missing fields, explicit nulls, empty strings, empty collections, or zeros. Use suitable wrapper types/creators/validation when missing must be separated from null. Never let default coercion decide business behavior.
 
-### 4.6. Kiểm tra collection, map và thứ tự
+### 4.6. Verifying Collections, Maps, and Ordering
 
-Xác định array có giữ thứ tự không. JSON object không nên được dùng như một cấu trúc có ý nghĩa thứ tự property nếu contract không nói rõ. Với Map key là mã, giữ key dạng String nếu lexical form có ý nghĩa.
+Specify whether arrays preserve order. JSON objects should not rely on property ordering being meaningful unless explicitly contracted. For `Map`s keyed by codes, keep keys as `String` when lexical form matters.
 
-Kiểm tra collection rỗng, null, một phần tử, nhiều phần tử, phần tử trùng nếu có thể và kích thước gần giới hạn. Với Set, xác định thứ tự output có cần ổn định hay không. Nếu cần canonical output, phải quy định sort order rõ ràng.
+Test empty collections, null, single-element, multi-element, duplicates if possible, and sizes near limits. For `Set`s, decide whether output order must be deterministic. If canonical output is required, specify sorting rules clearly.
 
-### 4.7. Kiểm tra polymorphism và custom mapping
+### 4.7. Verifying Polymorphism and Custom Mapping
 
-Nếu dùng @JsonTypeInfo, test từng type id được hỗ trợ, subtype không biết và type id không hợp lệ. Dùng tên type ổn định thay vì tên class Java. Custom serializer/deserializer cần test cả input hợp lệ, missing/null, sai kiểu và dữ liệu biên.
+When using `@JsonTypeInfo`, test every supported type ID, unknown subtypes, and invalid type IDs. Use stable type names instead of Java class names. Custom serializers/deserializers need tests for valid inputs, missing/null, wrong types, and boundary values.
 
-Với custom serializer, kiểm tra JSON tree/fixture độc lập; đừng chỉ dùng chính deserializer của nó để đọc lại output. Hai đoạn code cùng sai có thể round-trip thành công.
+For custom serializers, inspect JSON trees/fixtures independently; never rely solely on reading output back through the paired deserializer. Two buggy implementations can still round-trip cleanly.
 
-## 5. Trụ cột thứ hai: tính tương thích
+## 5. Pillar Two: Compatibility
 
-Tính tương thích trả lời câu hỏi: producer và consumer thuộc các phiên bản khác nhau có trao đổi được dữ liệu trong toàn bộ vòng đời payload không?
+Compatibility answers: can producers and consumers across different versions exchange data throughout the payload's lifecycle?
 
-Phân biệt:
+Distinguish:
 
-- Backward compatibility: reader mới đọc dữ liệu do writer cũ tạo.
-- Forward compatibility: reader cũ xử lý dữ liệu do writer mới tạo.
-- Same-version compatibility: writer và reader cùng phiên bản hoạt động đúng.
-- Persistence compatibility: code hiện tại đọc dữ liệu đã lưu từ release trước.
-- Replay compatibility: consumer mới đọc được event lịch sử trong queue/log.
-- Rolling-deployment compatibility: các phiên bản cùng tồn tại khi deploy dần.
+- Backward compatibility: new readers read data produced by old writers.
+- Forward compatibility: old readers handle data produced by new writers.
+- Same-version compatibility: matching writer and reader versions work properly.
+- Persistence compatibility: current code reads persisted data from earlier releases.
+- Replay compatibility: new consumers read historical events from queues/logs.
+- Rolling-deployment compatibility: mixed versions coexist during gradual rollouts.
 
-### 5.1. Tạo ma trận writer/reader
+### 5.1. Building a Writer/Reader Matrix
 
-Ví dụ:
+Example:
 
-| Writer | Reader | Ý nghĩa |
+| Writer | Reader | Meaning |
 | --- | --- | --- |
-| V1 | V1 | Baseline cũ |
-| V1 | V2 | Reader mới hỗ trợ dữ liệu cũ |
-| V2 | V2 | Contract hiện tại |
-| V2 | V1 | Reader cũ với payload mới, nếu rollout yêu cầu |
-| V1 | Current migration | Migration dữ liệu lịch sử |
-| Invalid | Current | Payload lỗi bị từ chối theo policy |
+| V1 | V1 | Legacy baseline |
+| V1 | V2 | New reader supporting legacy data |
+| V2 | V2 | Current contract |
+| V2 | V1 | Old reader handling new payload, if required by rollout |
+| V1 | Current migration | Migrating historical data |
+| Invalid | Current | Invalid payloads rejected per policy |
 
-Không phải hệ thống nào cũng cần mọi ô. Hãy đánh dấu các cặp thực sự có thể xuất hiện trong rollout, rollback, replay hoặc lưu trữ.
+Not every system needs every cell. Mark the pairs that can genuinely arise during rollouts, rollbacks, replays, or persistence reads.
 
-### 5.2. Lưu fixture lịch sử độc lập
+### 5.2. Keeping Independent Historical Fixtures
 
-Giữ payload V1/V2 trong test resources. Fixture cũ nên được tạo từ release cũ, artifact đã phát hành hoặc contract sample được xác nhận. Không tạo fixture lịch sử bằng mapper hiện tại rồi gọi nó là dữ liệu cũ.
+Store V1/V2 payloads in test resources. Old fixtures should come from older releases, published artifacts, or verified contract samples. Never generate historical fixtures using the current mapper and call them legacy data.
 
-Mỗi fixture ghi rõ schema version, producer/release, trường hợp được đại diện và expected semantics. Có thể ẩn danh dữ liệu production hoặc tạo dữ liệu tổng hợp có cùng cấu trúc.
+Document each fixture's schema version, producer/release, represented scenario, and expected semantics. You can anonymize production data or craft synthetic samples matching the same structure.
 
-Ví dụ:
+Example:
 
 ```text
 src/test/resources/compatibility/payment-event/
@@ -267,66 +267,66 @@ src/test/resources/compatibility/payment-event/
     invalid-amount.json
 ```
 
-### 5.3. Kiểm tra schema evolution
+### 5.3. Checking Schema Evolution
 
-Các thay đổi thường gặp:
+Common changes:
 
-- Thêm field optional.
-- Thêm field required.
-- Đổi tên field.
-- Đổi kiểu field.
-- Đổi enum code.
-- Thêm subtype.
-- Thay đổi null/default.
-- Đổi timestamp format hoặc đơn vị.
-- Thay object bằng array hoặc ngược lại.
+- Adding optional fields.
+- Adding required fields.
+- Renaming fields.
+- Changing field types.
+- Changing enum codes.
+- Adding subtypes.
+- Changing null/default rules.
+- Changing timestamp formats or units.
+- Switching objects to arrays or vice versa.
 
-Thêm field optional thường dễ tương thích hơn thêm field bắt buộc. Đổi tên có thể cần @JsonAlias để reader chấp nhận tên cũ. Đổi kiểu thường cần DTO theo version hoặc migration function. Unknown property policy phải được quyết định theo boundary.
+Adding optional fields is usually more compatible than adding required fields. Renaming may require `@JsonAlias` so readers accept old names. Changing types usually requires versioned DTOs or migration functions. Unknown-property policies must match the boundary.
 
-Đối với enum mới, chọn rõ từ chối, fallback UNKNOWN hoặc giữ raw code. Không ánh xạ giá trị lạ sang trạng thái có side effect như PAID chỉ để tránh lỗi deserialize.
+For new enums, choose explicitly among rejection, `UNKNOWN` fallback, or retaining raw codes. Never map unknown values onto side-effect-bearing states like `PAID` just to avoid deserialization failures.
 
-### 5.4. Schema version và Jackson version là hai việc khác nhau
+### 5.4. Schema Version and Jackson Version Are Two Different Things
 
-Schema version mô tả cấu trúc và semantics của message. Jackson version mô tả thư viện đọc/ghi message. Nâng Jackson không tự động nâng schema; schema thay đổi cũng không nhất thiết cần nâng Jackson.
+Schema version describes message structure and semantics. Jackson version describes the library reading/writing messages. Upgrading Jackson does not upgrade schemas; changing schemas does not necessarily require upgrading Jackson.
 
-Khi nâng dependency, chạy lại fixture lịch sử, golden output và negative tests bằng version mới. Đồng bộ Core, Databind, Annotations và format module bằng BOM hoặc dependency management của framework.
+When upgrading dependencies, re-run historical fixtures, golden outputs, and negative tests on the new version. Align Core, Databind, Annotations, and format modules via a BOM or framework dependency management.
 
-### 5.5. Kiểm tra rolling deployment và rollback
+### 5.5. Verifying Rolling Deployments and Rollbacks
 
-Một thứ tự deploy phổ biến:
+A common deployment sequence:
 
-1. Nâng consumer trước để reader hỗ trợ cả V1 và V2.
-2. Chờ consumer cũ ngừng hoạt động.
-3. Bắt đầu phát V2 từ producer.
-4. Theo dõi decode error, unknown field/type và dead-letter queue.
-5. Chỉ bỏ hỗ trợ V1 sau khi dữ liệu V1 đã hết vòng đời hoặc được migrate.
+1. Upgrade consumers first so readers support both V1 and V2.
+2. Wait for old consumers to drain out.
+3. Begin emitting V2 from producers.
+4. Monitor decode errors, unknown fields/types, and dead-letter queues.
+5. Remove V1 support only after V1 data has expired or migrated.
 
-Đây là cách mở rộng khả năng đọc trước khi thay writer. Nếu rollback về code cũ vẫn có thể xảy ra, cần xác định writer mới có phát dữ liệu mà reader cũ không đọc được hay không. Nếu có, cần giữ compatibility hoặc có kế hoạch rollback dữ liệu.
+This expands read capabilities before changing writers. If rolling back code remains possible, check whether new writers emit data unreadable by old readers. If so, maintain compatibility or prepare a data rollback plan.
 
-### 5.6. Persistence và replay
+### 5.6. Persistence and Replay
 
-Database JSON, object storage, cache và event log có vòng đời khác nhau. Xác định thời gian dữ liệu tồn tại, khả năng replay và cách rebuild projection. Với event sourcing, giữ raw event lịch sử nếu nó là audit record; dùng upcaster hoặc migration mapping để chuyển sang model hiện tại.
+Database JSON, object storage, caches, and event logs have distinct lifecycles. Identify data retention periods, replay requirements, and projection rebuild workflows. For event sourcing, keep historical raw events intact as audit records; use upcasters or migration mappings to transform into current models.
 
-Không loại bỏ reader cũ chỉ vì producer mới đã được deploy. Cần biết chắc payload cũ không còn tồn tại hoặc đã được chuyển đổi có kiểm chứng.
+Never drop old readers just because new producers deployed. Confirm legacy payloads no longer exist or have verified transformations.
 
-## 6. Trụ cột thứ ba: bảo mật khi đọc và ghi dữ liệu
+## 6. Pillar Three: Security When Reading and Writing Data
 
-Payload là input không tin cậy ở mọi boundary nhận dữ liệu từ client, partner, queue hoặc file. Một JSON parse thành công không có nghĩa nó an toàn. Jackson cần được cấu hình cùng validation, giới hạn tài nguyên và chính sách type rõ ràng.
+Payloads are untrusted input at any boundary receiving data from clients, partners, queues, or files. Parsing cleanly does not imply safety. Jackson must be paired with validation, resource limits, and explicit type policies.
 
-### 6.1. Không bật polymorphic default typing rộng cho input không tin cậy
+### 6.1. Never Enable Broad Polymorphic Default Typing for Untrusted Inputs
 
-Polymorphic typing cho phép payload mang type metadata để Jackson chọn subtype. Nếu cấu hình quá rộng hoặc cho phép class tùy ý, dữ liệu có thể yêu cầu khởi tạo những kiểu không nên được phép.
+Polymorphic typing lets payloads carry type metadata for Jackson to choose subtypes. Broad configs or arbitrary class resolution let inputs instantiate disallowed classes.
 
-Nguyên tắc:
+Rules:
 
-- Dùng allowlist subtype cụ thể.
-- Ưu tiên @JsonTypeInfo với Id.NAME và type id ổn định.
-- Đăng ký subtype được phép bằng @JsonSubTypes hoặc SubtypeResolver phù hợp.
-- Không tin class name/package do payload bên ngoài cung cấp.
-- Không bật default typing rộng cho dữ liệu không tin cậy.
-- Test type id đã biết, không biết và bị cấm.
+- Use explicit subtype allowlists.
+- Prefer `@JsonTypeInfo` with `Id.NAME` and stable type IDs.
+- Register allowed subtypes via `@JsonSubTypes` or an appropriate `SubtypeResolver`.
+- Never trust class/package names supplied by external payloads.
+- Never enable broad default typing for untrusted data.
+- Test known, unknown, and forbidden type IDs.
 
-Ví dụ contract dùng tên type công khai:
+Example contract using public type names:
 
 ```java
 @JsonTypeInfo(
@@ -348,21 +348,21 @@ public interface PaymentEvent {
 }
 ```
 
-Type id phải được kiểm tra trước khi ứng dụng thực hiện side effect. Unknown type có thể bị từ chối, giữ raw payload hoặc đưa vào dead-letter queue theo chính sách.
+Type IDs must be validated before executing side effects. Unknown types can be rejected, stored as raw payloads, or sent to dead-letter queues per policy.
 
-### 6.2. Giới hạn kích thước và độ sâu input
+### 6.2. Limiting Input Size and Depth
 
-Payload quá lớn hoặc lồng quá sâu có thể tiêu thụ nhiều CPU, heap hoặc stack. Đặt giới hạn cho:
+Oversized or deeply nested payloads can exhaust CPU, heap, or stack. Cap:
 
-- Tổng kích thước request/message.
-- Độ sâu object/array lồng nhau.
-- Độ dài string và field name.
-- Độ dài number token nếu phù hợp.
-- Số phần tử collection.
-- Kích thước byte array/binary payload.
-- Thời gian xử lý và concurrency.
+- Total request/message size.
+- Object/array nesting depth.
+- String and field-name lengths.
+- Number token lengths where applicable.
+- Collection element counts.
+- Byte array/binary payload sizes.
+- Processing time and concurrency.
 
-Jackson phiên bản mới có StreamReadConstraints để giới hạn một số đặc tính parser. Cấu hình minh họa:
+Recent Jackson versions provide `StreamReadConstraints` to bound parser characteristics. Illustrative configuration:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -378,23 +378,23 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = JsonMapper.builder(factory).build();
 ```
 
-Các con số trên chỉ là ví dụ, không phải mặc định an toàn cho mọi ứng dụng. Chọn giới hạn theo payload hợp lệ và SLO. Kiểm tra version Jackson đang dùng có hỗ trợ API tương ứng và áp dụng giới hạn ở transport trước khi toàn bộ body được buffer vào memory.
+These numbers are examples, not universal safe defaults. Pick limits matching valid payloads and SLOs. Check your Jackson version for supported APIs and enforce transport limits before buffering entire bodies into memory.
 
-Giới hạn parser không thay thế giới hạn HTTP/broker, giới hạn collection sau binding hoặc kiểm soát concurrency. Cần nhiều lớp bảo vệ.
+Parser limits do not replace HTTP/broker limits, post-binding collection caps, or concurrency controls. Multiple defense layers are needed.
 
-### 6.3. Từ chối input sai kiểu một cách có chủ đích
+### 6.3. Intentionally Rejecting Mistyped Input
 
-Coercion có thể biến string thành number, number thành string hoặc empty string thành null tùy cấu hình. Với boundary nhạy cảm, xác định kiểu token được chấp nhận và test input sai.
+Coercion can convert strings to numbers, numbers to strings, or empty strings to null depending on configuration. At sensitive boundaries, define accepted token shapes and test mistyped inputs.
 
-Ví dụ, amount phải là JSON number. Nếu client gửi §"amount": "100"§, contract có thể yêu cầu từ chối thay vì âm thầm chuyển đổi. Coercion policy nên được thiết kế theo từng boundary và version Jackson.
+For example, `amount` must be a JSON number. If a client sends `"amount": "100"`, the contract may require rejecting it rather than silently converting it. Coercion policies should be designed per boundary and Jackson version.
 
-Sau deserialize, chạy Bean Validation/domain validation cho range, currency, ID format, required field và quan hệ nghiệp vụ. Jackson chỉ ánh xạ cấu trúc; nó không tự xác nhận payment amount hợp lệ hoặc người gửi có quyền dùng account ID.
+After deserialization, run Bean Validation/domain validation for ranges, currencies, ID formats, required fields, and business relationships. Jackson maps structure; it does not verify that a payment amount is valid or that the sender is authorized to use an account ID.
 
-### 6.4. Chống mass assignment
+### 6.4. Preventing Mass Assignment
 
-Không bind request JSON trực tiếp vào JPA entity hoặc domain aggregate có field quản trị. Client có thể gửi id, role, ownerId, status, passwordHash hoặc field nội bộ.
+Never bind request JSON directly into JPA entities or domain aggregates holding administrative fields. Clients can send `id`, `role`, `ownerId`, `status`, `passwordHash`, or internal fields.
 
-Dùng request DTO allowlist:
+Use allowlisted request DTOs:
 
 ```java
 public record CreatePaymentRequest(
@@ -404,99 +404,99 @@ public record CreatePaymentRequest(
 ) {}
 ```
 
-Service tự gán field do server quản lý như status, owner, audit user và createdAt. Kiểm tra quyền trên từng resource; không dựa vào việc field có mặt hay không trong JSON.
+The service assigns server-managed fields such as status, owner, audit user, and `createdAt`. Check permissions per resource; never rely on whether a field appeared in JSON.
 
-### 6.5. Bảo vệ dữ liệu nhạy cảm trong response và log
+### 6.5. Protecting Sensitive Data in Responses and Logs
 
-Kiểm tra response không vô tình phát:
+Verify responses never inadvertently emit:
 
-- Password hoặc password hash.
-- Access/refresh token.
-- Secret key và credential.
-- Internal risk score.
-- Field audit nội bộ.
-- Dữ liệu cá nhân không cần cho endpoint.
+- Passwords or password hashes.
+- Access/refresh tokens.
+- Secret keys and credentials.
+- Internal risk scores.
+- Internal audit fields.
+- Personal data unnecessary for the endpoint.
 
-Không serialize toàn bộ entity hoặc object graph chỉ vì tiện. Dùng response DTO theo endpoint. Log metadata như event type, schema version, correlation ID và byte length; chỉ log field cần thiết sau redaction. Không dump payload chứa bí mật vào log khi parse lỗi.
+Never serialize full entities or object graphs out of convenience. Use endpoint-specific response DTOs. Log controlled metadata like event type, schema version, correlation ID, and byte length; log specific fields only after redaction. Never dump secret-bearing payloads into logs on parse errors.
 
-### 6.6. Parser error và thông tin nội bộ
+### 6.6. Parser Errors and Internal Details
 
-Không trả stack trace, class name nội bộ, đường dẫn file, SQL hoặc cấu hình mapper trong lỗi HTTP công khai. Chuyển lỗi parse/validation thành error response ổn định, có correlation ID để tra log nội bộ.
+Never expose stack traces, internal class names, file paths, SQL, or mapper configs in public HTTP errors. Translate parse/validation failures into stable error responses carrying correlation IDs for internal log lookup.
 
-Phân biệt lỗi client (payload sai cú pháp/contract) với lỗi hệ thống (dependency mismatch, bug serializer, database unavailable). Không biến mọi JsonProcessingException thành HTTP 500 hoặc ngược lại trả quá nhiều chi tiết parser cho client.
+Distinguish client errors (malformed/contract-violating payloads) from system errors (dependency mismatches, serializer bugs, database outages). Never turn every `JsonProcessingException` into HTTP 500, nor leak internal parser details to clients.
 
-### 6.7. Kiểm tra XML nếu ứng dụng dùng XmlMapper
+### 6.7. Checking XML When Using `XmlMapper`
 
-Nếu dùng Jackson XML, bảo mật còn phụ thuộc XML parser/factory và cấu hình xử lý external entity/DTD. Không giả định các bảo vệ của JSON parser tự áp dụng cho XML. Kiểm tra parser được dùng, tắt DTD/external entity theo stack phù hợp, giới hạn kích thước/depth và dùng fixture có DOCTYPE/entity để xác nhận payload bị xử lý theo policy.
+If using Jackson XML, security also depends on the XML parser/factory and DTD/external-entity policies. Never assume JSON parser protections automatically cover XML. Inspect the active parser, disable DTDs/external entities per stack, cap size/depth, and test with `DOCTYPE`/entity fixtures to confirm enforcement.
 
-### 6.8. Fuzz và negative testing
+### 6.8. Fuzz and Negative Testing
 
-Tạo input malformed và adversarial:
+Craft malformed and adversarial inputs:
 
-- JSON bị cắt giữa chừng.
-- Duplicate property.
-- Nested array/object rất sâu.
-- String cực dài.
-- Number cực dài hoặc exponent bất thường.
-- Collection rất lớn.
-- Type id không được phép.
-- Enum không biết.
-- UTF-8 lỗi hoặc byte sequence không hợp lệ ở boundary.
-- Payload có field giả mạo quyền.
-- Payload chứa giá trị vượt giới hạn domain.
+- Truncated JSON mid-stream.
+- Duplicate properties.
+- Deeply nested arrays/objects.
+- Huge strings.
+- Huge numbers or extreme exponents.
+- Huge collections.
+- Disallowed type IDs.
+- Unknown enums.
+- Invalid UTF-8 or malformed boundary byte sequences.
+- Payloads with privilege-escalation fields.
+- Payloads exceeding domain bounds.
 
-Kết quả mong đợi là từ chối có kiểm soát, không crash process, không treo vô hạn, không làm lộ dữ liệu và không thực hiện side effect một phần.
+Expected outcomes are controlled rejections without process crashes, infinite hangs, data leaks, or partial side effects.
 
-## 7. Trụ cột thứ tư: hiệu năng và tài nguyên
+## 7. Pillar Four: Performance and Resources
 
-Hiệu năng không chỉ là số operation mỗi giây trong một microbenchmark. Hệ thống cần đáp ứng throughput, latency, memory, GC và payload size dưới workload thực tế.
+Performance is more than operations per second in a microbenchmark. Systems must satisfy throughput, latency, memory, GC, and payload size targets under real workloads.
 
-### 7.1. Đo đúng workload
+### 7.1. Measuring the Right Workload
 
-Giữ cấu hình mapper và DTO giống production:
+Keep mapper config and DTOs identical to production:
 
-- Cùng Jackson version và module.
-- Cùng ObjectMapper feature, naming strategy và custom serializer.
-- Cùng target Java type và generic type.
-- Cùng đường input/output: String, byte array, InputStream, OutputStream.
-- Cùng phân bố small/medium/large payload.
-- Cùng tỷ lệ null, nested object, collection, map và polymorphic subtype.
+- Same Jackson versions and modules.
+- Same `ObjectMapper` features, naming strategies, and custom serializers.
+- Same Java target types and generic types.
+- Same I/O paths: `String`, byte array, `InputStream`, `OutputStream`.
+- Same mix of small/medium/large payloads.
+- Same rates of nulls, nested objects, collections, maps, and polymorphic subtypes.
 
-Tạo ObjectMapper trong setup cho steady-state benchmark; không tạo mới trong mỗi operation trừ khi đang đo startup. Chuẩn bị fixture ngoài vùng đo. Dùng JMH cho microbenchmark JVM và load/integration test cho toàn pipeline.
+Construct `ObjectMapper` during setup for steady-state benchmarks; never instantiate inside every measured operation unless measuring startup. Prepare fixtures outside measured regions. Use JMH for JVM microbenchmarks and load/integration tests for full pipelines.
 
-### 7.2. Tách read, write và end-to-end
+### 7.2. Separating Reads, Writes, and End-to-End
 
-Đo riêng:
+Measure separately:
 
-- Serialize POJO thành String/bytes.
-- Deserialize bytes/String thành DTO.
-- Parse token mà không bind object nếu cần phân tích parser.
-- Bind tree hoặc POJO.
-- Stream trực tiếp tới output.
+- Serializing POJOs to `String`/bytes.
+- Deserializing bytes/`String` to DTOs.
+- Token parsing without object binding if analyzing parser overhead.
+- Tree binding vs. POJO binding.
+- Streaming directly to outputs.
 - Compression/decompression.
-- Validation và business mapping.
-- Transport end-to-end.
+- Validation and business mapping.
+- End-to-end transport.
 
-Nếu benchmark JSON String output với Smile byte output, kết quả bao gồm các đường I/O khác nhau. Hãy so sánh cùng mục tiêu và báo rõ phần nào được đo.
+Comparing JSON `String` output against Smile byte output mixes different I/O paths. Compare apples-to-apples and report exactly what was measured.
 
-### 7.3. Đo nhiều chỉ số
+### 7.3. Tracking Multiple Metrics
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Throughput | Bao nhiêu message/operation mỗi giây? |
-| p50/p95/p99 latency | Phần lớn và tail request mất bao lâu? |
-| Allocation/op | Mỗi message tạo bao nhiêu byte allocation? |
-| GC count/time | Tần suất và thời gian GC thay đổi thế nào? |
-| Peak heap | Bộ nhớ tăng ra sao khi có nhiều message đồng thời? |
-| Payload size | Bytes trước/sau serialization và compression là bao nhiêu? |
-| CPU | Chi phí parse, bind, encode chiếm bao nhiêu CPU? |
-| Error rate | Có lỗi timeout, decode hoặc rejection dưới tải không? |
+| Throughput | How many messages/operations per second? |
+| p50/p95/p99 latency | How long do typical and tail requests take? |
+| Allocation/op | How many bytes does each message allocate? |
+| GC count/time | How do GC frequency and pause duration shift? |
+| Peak heap | How does memory grow with concurrent messages? |
+| Payload size | What are byte sizes before/after serialization and compression? |
+| CPU | How much CPU goes into parsing, binding, and encoding? |
+| Error rate | Are there timeouts, decode errors, or rejections under load? |
 
-Throughput cao không đảm bảo tail latency tốt. Payload nhỏ hơn không đồng nghĩa CPU ít hơn. Hãy đọc các chỉ số cùng nhau.
+High throughput does not guarantee low tail latency. Smaller payloads do not always mean less CPU. Evaluate metrics together.
 
-### 7.4. JMH cho microbenchmark
+### 7.4. JMH for Microbenchmarks
 
-Ví dụ cấu hình cơ bản:
+Basic setup example:
 
 ```java
 @BenchmarkMode(Mode.Throughput)
@@ -506,42 +506,42 @@ Ví dụ cấu hình cơ bản:
 @Fork(3)
 @State(Scope.Thread)
 public class JacksonBenchmark {
-    // Mapper và fixture được chuẩn bị trong setup.
+    // Mapper and fixtures prepared in setup.
 }
 ```
 
-Chạy GC profiler:
+Running the GC profiler:
 
 ```bash
 java -jar target/benchmarks.jar JacksonBenchmark -prof gc
 ```
 
-Các giá trị warmup/fork là điểm bắt đầu. Chạy đủ lâu để quan sát ổn định, lưu raw result và điều kiện runtime. Đừng kết luận từ một lần chạy vài mili giây hoặc từ benchmark chạy trong lúc CPU bị tải nền.
+Warmup/fork counts above are starting points. Run long enough to reach steady state and record raw results alongside runtime conditions. Never draw conclusions from brief multi-millisecond runs or benchmarks run alongside background CPU contention.
 
-### 7.5. Load test cho concurrency và tail latency
+### 7.5. Load Testing Concurrency and Tail Latency
 
-JMH đo một phần nhỏ trong điều kiện có kiểm soát. Load test cần kiểm tra:
+JMH measures isolated pieces under controlled conditions. Load tests must exercise:
 
-- Nhiều request/message đồng thời.
-- Payload mix gần production.
-- Buffer và thread pool thực tế.
-- Backpressure và queue growth.
-- Timeout/retry.
-- Heap và GC dưới tải kéo dài.
-- Consumer lag và dead-letter rate.
-- Hành vi khi payload lớn xuất hiện theo burst.
+- High request/message concurrency.
+- Production-like payload mixes.
+- Realistic buffers and thread pools.
+- Backpressure and queue growth.
+- Timeouts/retries.
+- Heap and GC under sustained load.
+- Consumer lag and dead-letter rates.
+- Bursts of oversized payloads.
 
-Không dùng microbenchmark thay cho load test. Một mapper nhanh khi chạy đơn luồng vẫn có thể tạo allocation cao và làm hệ thống GC nhiều khi concurrency tăng.
+Never substitute microbenchmarks for load tests. A mapper fast in single-threaded runs can allocate heavily and trigger GC pauses under concurrency.
 
-### 7.6. Streaming và giới hạn bộ nhớ
+### 7.6. Streaming and Memory Limits
 
-Nếu payload lớn, cân nhắc đọc/ghi qua stream thay vì materialize toàn bộ String hoặc byte array. Tuy nhiên, streaming không tự động có nghĩa bộ nhớ hằng số nếu Databind vẫn tạo object graph lớn. Với hàng triệu record, xử lý từng item hoặc page có thể phù hợp hơn đọc toàn bộ List.
+For large payloads, consider streaming reads/writes rather than materializing full `String`s or byte arrays. However, streaming does not automatically mean constant memory if Databind still builds a large object graph. For millions of records, process item-by-item or page-by-page instead of loading an entire `List`.
 
-Đo buffer reuse và allocation đúng như production. Nếu benchmark dùng ByteArrayOutputStream tái sử dụng nhưng production tạo buffer mới mỗi request, kết quả không đại diện.
+Measure buffer reuse and allocations matching production. If benchmarks reuse a `ByteArrayOutputStream` while production allocates a fresh buffer per request, results are unrepresentative.
 
-### 7.7. Compression và format phải được đo riêng
+### 7.7. Compression and Format Must Be Measured Separately
 
-JSON, Smile và CBOR là các cách biểu diễn dữ liệu. Gzip/zstd là compression. So sánh cần tách:
+JSON, Smile, and CBOR are data encodings. Gzip/zstd are compression. Separate measurements for:
 
 - Serialization time.
 - Compression time.
@@ -549,70 +549,70 @@ JSON, Smile và CBOR là các cách biểu diễn dữ liệu. Gzip/zstd là com
 - Decompression time.
 - Deserialization time.
 
-Dữ liệu binary compact có thể giảm ít sau compression; JSON có thể nén tốt do tên field lặp lại. Chỉ benchmark trên payload đại diện mới cho kết quả hữu ích.
+Compact binary encodings may shrink less under compression, while JSON often compresses heavily due to repeated field names. Only benchmarking representative payloads reveals real trade-offs.
 
-## 8. Kiểm thử nhiều tầng để tạo bằng chứng
+## 8. Multi-Layered Testing to Build Evidence
 
-Không một loại test nào bao phủ cả bốn trụ cột. Một bộ nghiệm thu nên kết hợp nhiều tầng.
+No single test type covers all four pillars. An acceptance suite combines multiple layers.
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 | --- | --- | --- |
-| Unit test | Semantics của serializer/deserializer và migration | BigDecimal, Instant, ID, enum |
-| Contract test | Wire shape ổn định | JSON tree, golden fixture, schema |
-| Compatibility test | Reader/writer khác version | V1 fixture với V2 reader |
-| Integration test | Jackson trong Spring, database và transport | MockMvc, broker, persistence |
-| Security test | Input độc hại và giới hạn | Unknown type, deep nesting, huge string |
-| Performance test | Tài nguyên và latency | JMH, load test, GC profiler |
-| Deployment test | Rolling upgrade/rollback | Consumer cũ/mới chạy cùng lúc |
+| Unit tests | Serializer/deserializer and migration semantics | `BigDecimal`, `Instant`, IDs, enums |
+| Contract tests | Stable wire shapes | JSON trees, golden fixtures, schemas |
+| Compatibility tests | Cross-version readers/writers | V1 fixtures on V2 readers |
+| Integration tests | Jackson within Spring, DB, and transport | `MockMvc`, brokers, persistence |
+| Security tests | Malicious inputs and limits | Unknown types, deep nesting, huge strings |
+| Performance tests | Resources and latency | JMH, load tests, GC profiler |
+| Deployment tests | Rolling upgrades/rollbacks | Old/new consumers running concurrently |
 
-### 8.1. Unit test
+### 8.1. Unit Tests
 
-Kiểm tra custom serializer/deserializer, value object, coercion, date/time và decimal. Test giá trị hợp lệ, biên và invalid. Dùng expected value độc lập thay vì đọc lại output bằng cùng logic rồi chỉ kiểm tra không exception.
+Verify custom serializers/deserializers, value objects, coercion, dates/times, and decimals. Test valid, boundary, and invalid inputs. Use independent expected values rather than re-reading output with the same logic and only checking for zero exceptions.
 
-### 8.2. Contract test
+### 8.2. Contract Tests
 
-Lưu golden JSON hoặc schema. So sánh tree khi whitespace/property order không thuộc contract. Nếu canonical bytes dùng cho signature/hash, test byte representation riêng với canonicalization được quy định.
+Maintain golden JSON or schemas. Compare trees when whitespace/property ordering is outside the contract. When canonical bytes are used for signatures/hashes, test exact byte representations under specified canonicalization rules.
 
-### 8.3. Compatibility test
+### 8.3. Compatibility Tests
 
-Đọc fixture lịch sử bằng code hiện tại. Nếu cần forward compatibility, đọc payload mới bằng reader cũ. Giữ fixture bất biến trừ khi có thay đổi contract được review.
+Read historical fixtures using current code. When forward compatibility is required, read new payloads with older readers. Keep fixtures immutable unless an intentional contract change is reviewed.
 
-### 8.4. Integration test
+### 8.4. Integration Tests
 
-Kiểm tra mapper được Spring Boot cấu hình thực tế, request/response converter, validation, transaction, JPA fetch plan, message converter và broker serialization. Không tạo một ObjectMapper test riêng có feature khác production rồi suy ra application context hoạt động tương tự.
+Verify the actual Spring Boot–configured mapper, request/response converters, validation, transactions, JPA fetch plans, message converters, and broker serialization. Never create a separate test `ObjectMapper` with features differing from production and assume the application context behaves identically.
 
-### 8.5. Security test
+### 8.5. Security Tests
 
-Kiểm tra malformed input, parser constraints, unknown subtype, field giả mạo quyền, dữ liệu nhạy cảm trong response và error message. Xác nhận request lỗi không tạo side effect hoặc ghi một phần dữ liệu.
+Verify malformed inputs, parser constraints, unknown subtypes, privilege-spoofing fields, sensitive fields in responses, and error messages. Confirm failing requests leave zero side effects or partial writes.
 
-### 8.6. Performance test
+### 8.6. Performance Tests
 
-Chạy benchmark trên DTO/payload đại diện, rồi load test đường end-to-end. Lưu kết quả, môi trường, dependency version và commit. Đánh giá cả tail latency, allocation và GC.
+Run benchmarks on representative DTOs/payloads, then load-test end-to-end paths. Archive results, environment specs, dependency versions, and commits. Evaluate tail latency, allocation rates, and GC together.
 
-## 9. Xây dựng acceptance matrix theo bốn trụ cột
+## 9. Building a Four-Pillar Acceptance Matrix
 
-Một ma trận giúp release reviewer thấy rõ từng yêu cầu và bằng chứng:
+A matrix lets release reviewers verify every requirement and piece of evidence:
 
-| Trụ cột | Hạng mục | Bằng chứng cần có | Điều kiện đạt |
+| Pillar | Item | Required Evidence | Pass Condition |
 | --- | --- | --- | --- |
-| Tính đúng | Wire shape | Contract test/golden file | Field và token type đúng schema |
-| Tính đúng | Decimal/time/ID | Round-trip semantic tests | Value, precision và lexical ID đúng |
-| Tính đúng | Null/enum/polymorphism | Boundary tests | Policy đã định được thực thi |
-| Tương thích | Payload cũ | Historical fixtures | Reader mới xử lý toàn bộ version hỗ trợ |
-| Tương thích | Producer/consumer matrix | Cross-version tests | Các cặp cần hỗ trợ đều pass |
-| Tương thích | Jackson upgrade | Regression fixtures | Không có behavior drift ngoài dự kiến |
-| Bảo mật | Type handling | Unknown/disallowed type tests | Chỉ subtype cho phép được bind |
-| Bảo mật | Parser/resource limits | Adversarial payload tests | Payload vượt giới hạn bị từ chối có kiểm soát |
-| Bảo mật | Data exposure | Response/log assertions | Không lộ field hoặc secret ngoài contract |
-| Hiệu năng | Microbenchmark | JMH raw result | Đạt budget đã xác định |
-| Hiệu năng | Concurrent load | Load report | Latency/throughput/GC nằm trong SLO |
-| Hiệu năng | Payload size | Size report | Không vượt transport/storage budget |
+| Correctness | Wire shape | Contract tests/golden files | Fields and token types match schema |
+| Correctness | Decimal/time/ID | Semantic round-trip tests | Values, precision, and lexical IDs match |
+| Correctness | Null/enum/polymorphism | Boundary tests | Defined policies enforced |
+| Compatibility | Historical payloads | Historical fixtures | New reader handles all supported versions |
+| Compatibility | Producer/consumer matrix | Cross-version tests | Required pairs pass |
+| Compatibility | Jackson upgrades | Regression fixtures | Zero unexpected behavior drift |
+| Security | Type handling | Unknown/disallowed type tests | Only allowlisted subtypes bind |
+| Security | Parser/resource limits | Adversarial payload tests | Over-limit payloads rejected cleanly |
+| Security | Data exposure | Response/log assertions | Zero non-contract fields or secrets leaked |
+| Performance | Microbenchmarks | Raw JMH results | Within defined budgets |
+| Performance | Concurrent load | Load reports | Latency/throughput/GC within SLOs |
+| Performance | Payload size | Size reports | Within transport/storage budgets |
 
-Trạng thái có thể là PASS, FAIL hoặc NOT APPLICABLE, nhưng NOT APPLICABLE phải có lý do. Không dùng “chưa có test” như một trạng thái đạt.
+Status can be `PASS`, `FAIL`, or `NOT APPLICABLE`, with `NOT APPLICABLE` requiring justification. Never treat "not tested yet" as passing.
 
-Ngưỡng performance cần được thống nhất trước khi chạy. Ví dụ latency p95 và p99, throughput tối thiểu, allocation/message, giới hạn payload và error rate lấy từ SLO hoặc baseline của hệ thống. Nếu chưa có SLO, ghi rõ đây là khoảng trống cần quyết định thay vì tự đặt một con số rồi gọi là tiêu chuẩn.
+Performance thresholds must be agreed upon before running. Latency p95/p99, minimum throughput, allocation/message, payload caps, and error rates must come from system SLOs or baselines. If no SLO exists, document that as a gap needing a decision rather than inventing arbitrary standards.
 
-## 10. Ví dụ một bộ acceptance test cho PaymentEvent
+## 10. Example Acceptance Test Suite for `PaymentEvent`
 
 DTO:
 
@@ -628,7 +628,7 @@ public record PaymentEvent(
 ) {}
 ```
 
-Mapper được cấu hình một lần theo production:
+Mapper configured once matching production:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -638,7 +638,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-### 10.1. Kiểm tra round-trip semantics
+### 10.1. Testing Round-Trip Semantics
 
 ```java
 @Test
@@ -667,7 +667,7 @@ void preservesPaymentSemantics() throws Exception {
 }
 ```
 
-### 10.2. Kiểm tra wire type
+### 10.2. Testing Wire Types
 
 ```java
 @Test
@@ -685,7 +685,7 @@ void emitsContractedJsonTypes() throws Exception {
 }
 ```
 
-### 10.3. Kiểm tra input sai
+### 10.3. Testing Invalid Inputs
 
 ```java
 @Test
@@ -709,9 +709,9 @@ void rejectsAmountWithWrongWireType() {
 }
 ```
 
-Test trên giả định contract yêu cầu amount là JSON number và mapper không bật coercion cho string-to-number. Cấu hình coercion thực tế cần được xác nhận trên mapper production.
+This test assumes the contract requires `amount` as a JSON number and the mapper disables string-to-number coercion. Actual coercion settings must be verified on the production mapper.
 
-### 10.4. Kiểm tra payload lịch sử
+### 10.4. Testing Historical Payloads
 
 ```java
 @Test
@@ -730,108 +730,108 @@ void readsVersionOneFixture() throws Exception {
 }
 ```
 
-Fixture cần là artifact lịch sử độc lập, không được tạo lại bằng mapper hiện tại ngay trong test.
+Fixtures must be independent historical artifacts, never regenerated inside tests by the current mapper.
 
-### 10.5. Kiểm tra resource limit
+### 10.5. Testing Resource Limits
 
-Tạo payload vượt giới hạn nesting hoặc string length được cấu hình. Test phải xác nhận parser từ chối input, API trả lỗi phù hợp và không để lại side effect. Tránh kiểm thử bằng cách cấp phát payload khổng lồ có thể làm hỏng test runner; dùng kích thước đủ vượt ngưỡng đã đặt.
+Construct payloads exceeding configured nesting or string length limits. Tests must confirm the parser rejects the input, the API returns an appropriate error, and no side effects remain. Avoid allocating giant payloads that crash the test runner; use sizes just above configured thresholds.
 
-## 11. Hiệu năng phải được nghiệm thu trên cùng semantics
+## 11. Performance Must Be Accepted Under Equal Semantics
 
-Khi so sánh mapper version hoặc format, trước tiên phải xác nhận output tương đương về nghiệp vụ. Nếu một serializer bỏ field, làm tròn số hoặc không ghi timestamp, nó có thể nhanh hơn vì đang làm ít việc hơn.
+When comparing mapper versions or formats, verify business-equivalent outputs first. If one serializer drops fields, rounds numbers, or omits timestamps, it may run faster simply by doing less work.
 
-Quy trình:
+Workflow:
 
-1. Dùng cùng fixture và DTO.
-2. Cấu hình mapper tương đương về contract.
-3. Verify semantic output trước benchmark.
-4. Tách read và write.
-5. Đo payload size riêng.
-6. Chạy JMH warmup/measurement/fork.
-7. Thu thập allocation/GC.
-8. Chạy load test với concurrency và payload mix thực tế.
-9. So sánh với baseline trên cùng môi trường.
-10. Ghi nhận trade-off giữa latency, throughput, memory và size.
+1. Use identical fixtures and DTOs.
+2. Configure mappers equivalently per contract.
+3. Verify semantic outputs before benchmarking.
+4. Separate reads from writes.
+5. Measure payload sizes independently.
+6. Run JMH warmup/measurement/forks.
+7. Collect allocation/GC data.
+8. Run load tests with realistic concurrency and payload mixes.
+9. Compare against baselines in the same environment.
+10. Document trade-offs among latency, throughput, memory, and size.
 
-Không kết luận từ một con số ops/second. Một thay đổi có thể tăng throughput nhưng tăng allocation hoặc p99 latency. Hãy quyết định dựa trên SLO tổng thể.
+Never judge solely by one ops/second number. A change might raise throughput while worsening allocations or p99 latency. Decide against overall SLOs.
 
-## 12. Quan sát sau khi triển khai
+## 12. Post-Deployment Observability
 
-Nghiệm thu trước release chưa kết thúc trách nhiệm. Sau deploy, cần theo dõi các tín hiệu cho biết contract và runtime đang hoạt động đúng:
+Pre-release acceptance does not end responsibility. Post-deploy, monitor signals showing contracts and runtime health:
 
-- Tỷ lệ deserialize error theo schema version và event type.
-- Unknown field, enum và subtype count.
-- Dead-letter queue và consumer lag.
-- Request validation failure.
-- Payload size distribution.
-- Serialization/deserialization latency.
-- CPU, heap, allocation và GC.
-- Database query count/latency nếu mapping entity có liên quan.
-- Response error rate và timeout.
-- Log redaction và dữ liệu nhạy cảm.
+- Deserialization error rates by schema version and event type.
+- Unknown field, enum, and subtype counts.
+- Dead-letter queue depth and consumer lag.
+- Request validation failure counts.
+- Payload size distributions.
+- Serialization/deserialization latencies.
+- CPU, heap, allocations, and GC.
+- Database query counts/latencies if entity mapping is involved.
+- Response error rates and timeouts.
+- Log redaction and sensitive data checks.
 
-Không log toàn bộ payload để theo dõi. Dùng metadata có kiểm soát như schema version, event type, byte length và correlation ID. Nếu cần mẫu payload để điều tra, áp dụng redaction, access control và retention policy.
+Never log full payloads for monitoring. Emit controlled metadata like schema version, event type, byte length, and correlation ID. When sampling payloads for debugging, apply redaction, access controls, and retention limits.
 
-Đặt alert theo baseline và SLO. Một tỷ lệ unknown enum tăng đột ngột có thể là dấu hiệu producer đã phát code mới trước khi consumer được nâng. Một payload size tăng bất thường có thể chỉ ra field mới hoặc object graph không mong muốn.
+Set alerts relative to baselines and SLOs. A sudden spike in unknown enums may indicate producers shipped new code before consumers upgraded. Unexpected payload size jumps may indicate new fields or unintended object graphs.
 
-## 13. Rollout, rollback và kế hoạch xử lý lỗi
+## 13. Rollout, Rollback, and Failure Plans
 
-Trước release, xác định:
+Before release, clarify:
 
-- Reader mới có hỗ trợ payload cũ không?
-- Producer mới có phát dữ liệu reader cũ không đọc được không?
-- Có thể rollback code mà không rollback data không?
-- Có cần giữ writer V1 trong giai đoạn chuyển tiếp không?
-- Nếu deserialize lỗi, message retry hay chuyển dead-letter?
-- Retry có thể gây side effect trùng lặp không?
-- Có thể replay payload sau khi consumer được sửa không?
-- Dữ liệu nào cần giữ nguyên để audit?
+- Do new readers support old payloads?
+- Do new producers emit data old readers cannot parse?
+- Can code roll back without rolling back persisted data?
+- Must a V1 writer remain active during transition?
+- On deserialization failure, do messages retry or route to dead-letter?
+- Could retries cause duplicate side effects?
+- Can payloads be replayed after fixing consumers?
+- Which data must be kept untouched for auditing?
 
-Với event-driven system, không xóa message lỗi chỉ để giữ consumer lag thấp. Cần lưu lỗi, schema version và correlation ID; bảo đảm retry/dead-letter có kiểm soát. Với API request, trả lỗi contract rõ ràng và không tạo một phần dữ liệu nếu validation thất bại.
+In event-driven systems, never discard failed messages just to keep consumer lag low. Store errors, schema versions, and correlation IDs; ensure controlled retries/dead-lettering. For API requests, return clear contract errors and avoid partial writes when validation fails.
 
-Rollback phải được kiểm tra trong bối cảnh dữ liệu đã được writer mới ghi. Rollback binary/application không tự đưa schema dữ liệu trở lại version cũ.
+Rollbacks must be tested against data already written by new writers. Rolling back application binaries does not automatically revert data schemas to older versions.
 
-## 14. Những lý do khiến nghiệm thu giả tạo
+## 14. Reasons Acceptance Becomes Illusory
 
-| Cách kiểm tra thiếu | Điều bị bỏ sót |
+| Incomplete Check | What Is Missed |
 | --- | --- |
-| Chỉ round-trip bằng một mapper | Writer/reader cùng sai vẫn pass |
-| Chỉ test một payload mẫu | Không bao phủ missing/null/biên/collection lớn |
-| Chỉ kiểm tra JSON parse được | Không xác nhận semantics hoặc wire contract |
-| Chỉ test Java consumer | Bỏ qua precision và coercion ở client khác |
-| Chỉ test schema mới | Bỏ qua payload lịch sử |
-| Chỉ bật ignoreUnknown | Có thể âm thầm mất extension field |
-| Chỉ kiểm tra status 200 | Không phát hiện N+1 hoặc lộ field |
-| Chỉ test payload hợp lệ | Không kiểm tra parser và type handling an toàn |
-| Chỉ chạy JMH đơn luồng | Không thấy tail latency/GC dưới concurrency |
-| Chỉ so payload size | Bỏ qua CPU, memory và compression cost |
-| Chỉ test trước deploy | Không quan sát consumer lag và lỗi thực tế |
-| Cập nhật golden file tự động | Có thể khóa một thay đổi contract sai |
+| Round-trip on a single mapper | Shared writer/reader bugs still pass |
+| Testing one sample payload | Misses missing/null/boundary/large collections |
+| Checking only that JSON parses | Misses semantics or wire contracts |
+| Testing only Java consumers | Misses precision and coercion in other clients |
+| Testing only new schemas | Misses historical payloads |
+| Turning on `ignoreUnknown` globally | Can silently drop extension fields |
+| Checking only status 200 | Misses N+1 queries or leaked fields |
+| Testing only valid payloads | Misses unsafe parser and type handling |
+| Single-threaded JMH only | Misses tail latency/GC under concurrency |
+| Comparing only payload sizes | Misses CPU, memory, and compression costs |
+| Testing only pre-deploy | Misses real consumer lag and runtime errors |
+| Auto-updating golden files | Can lock in a broken contract change |
 
-Nghiệm thu cần fixture độc lập, test negative, test cross-version và số liệu thực tế. Mỗi phép kiểm tra chỉ chứng minh phạm vi mà nó đo được.
+Acceptance requires independent fixtures, negative tests, cross-version tests, and real measurements. Every check proves only the scope it actually exercises.
 
-## 15. Quy trình nghiệm thu trước release
+## 15. Pre-Release Acceptance Workflow
 
-Một quy trình thực tế có thể tổ chức như sau:
+A practical workflow can be structured as:
 
-1. **Chốt phạm vi:** liệt kê producer, consumer, storage, transport, format và version liên quan.
-2. **Chốt contract:** field, wire type, null/default, decimal/time/ID semantics, unknown field và schema version.
-3. **Chuẩn bị fixture:** payload lịch sử, payload mới, giá trị biên và invalid input.
-4. **Kiểm tra tính đúng:** wire shape, semantic round-trip, validation và custom mapping.
-5. **Kiểm tra tương thích:** writer/reader matrix, migration, replay và rolling deployment.
-6. **Kiểm tra bảo mật:** type allowlist, parser constraints, malformed payload, mass assignment, response/log redaction.
-7. **Kiểm tra hiệu năng:** JMH, load test, payload size, allocation, GC và tail latency.
-8. **Kiểm tra tích hợp:** Spring mapper, HTTP/message converter, database và transaction boundary.
-9. **Đánh giá evidence:** mỗi acceptance criterion có test/report/fixture liên kết.
-10. **Quyết định release:** PASS, FAIL hoặc NOT APPLICABLE có lý do cho từng mục.
-11. **Chuẩn bị rollout/rollback:** thứ tự nâng producer/consumer, retry, dead-letter và replay.
-12. **Theo dõi sau deploy:** schema errors, latency, payload size, resource và consumer lag.
+1. **Lock scope:** list involved producers, consumers, storage, transport, formats, and versions.
+2. **Lock contract:** fields, wire types, null/defaults, decimal/time/ID semantics, unknown fields, and schema version.
+3. **Prepare fixtures:** historical payloads, new payloads, boundaries, and invalid inputs.
+4. **Verify correctness:** wire shapes, semantic round-trips, validation, and custom mappings.
+5. **Verify compatibility:** writer/reader matrix, migrations, replay, and rolling deployments.
+6. **Verify security:** subtype allowlists, parser constraints, malformed payloads, mass assignment, and response/log redaction.
+7. **Verify performance:** JMH, load tests, payload sizes, allocations, GC, and tail latency.
+8. **Verify integration:** Spring mappers, HTTP/message converters, databases, and transaction boundaries.
+9. **Review evidence:** link every acceptance criterion to concrete tests/reports/fixtures.
+10. **Decide release:** mark `PASS`, `FAIL`, or `NOT APPLICABLE` with rationale for every item.
+11. **Prepare rollout/rollback:** producer/consumer upgrade order, retries, dead-lettering, and replay.
+12. **Monitor post-deploy:** schema errors, latencies, payload sizes, resources, and consumer lag.
 
-Không gộp bước “test pass” với “release approved”. Người chịu trách nhiệm phát hành cần đọc evidence, chấp nhận rủi ro còn lại và xác nhận các dependency liên quan.
+Never equate "tests pass" with "release approved". The release owner must review the evidence, accept residual risks, and confirm dependent systems.
 
-## 16. Mẫu hồ sơ nghiệm thu
+## 16. Sample Acceptance Record
 
-Một hồ sơ ngắn nhưng có thể truy vết:
+A concise yet traceable record:
 
 ```text
 Change:
@@ -879,58 +879,58 @@ Deployment:
   Owner/decision:
 ```
 
-Hồ sơ phải liên kết đến raw JMH result, test report, fixture, schema và commit cụ thể. Không chỉ ghi “all tests passed” vì người review không thể biết test nào đã chạy hoặc chạy trên dependency nào.
+Records must link to raw JMH results, test reports, fixtures, schemas, and exact commits. Never write just "all tests passed", as reviewers cannot tell which tests ran or on which dependency versions.
 
-## 17. Bài thực hành tổng hợp
+## 17. Comprehensive Practice Exercise
 
-Xây dựng một thay đổi cho PaymentEvent có schema version 2. Payload chứa event ID, payment ID, amount, currency, occurredAt và status. Hệ thống có REST API, message consumer và JSON persistence.
+Build a change for `PaymentEvent` at schema version 2. The payload holds event ID, payment ID, amount, currency, `occurredAt`, and status. The system includes a REST API, a message consumer, and JSON persistence.
 
-Thực hiện:
+Steps:
 
-1. Viết contract V2, quy định JSON type, required, null/default và schema version.
-2. Chọn BigDecimal cho amount, String cho ID và Instant cho event timestamp.
-3. Đăng ký JavaTimeModule và cấu hình mapper production.
-4. Lưu fixture V1 từ producer cũ và fixture V2 độc lập.
-5. Viết wire-shape test cho V2.
-6. Viết semantic round-trip test cho decimal, timestamp và ID.
-7. Viết test missing/null/zero/empty và enum unknown.
-8. Viết migration V1 sang domain model hiện tại.
-9. Chạy writer/reader compatibility matrix cho các cặp cần hỗ trợ.
-10. Kiểm tra reader cũ khi gặp field hoặc enum mới.
-11. Xác định unknown subtype policy và chỉ cho phép subtype đã đăng ký.
-12. Đặt giới hạn nesting, string, number và message size theo payload hợp lệ.
-13. Gửi malformed/deep/oversized payload và xác nhận bị từ chối có kiểm soát.
-14. Kiểm tra request DTO không cho client gán field quản trị.
-15. Kiểm tra response và log không chứa secret hoặc field nội bộ.
-16. Tạo JMH benchmark cho read/write với small/medium/large fixture.
-17. Đo throughput, p95/p99 ở load test, allocation, GC và output size.
-18. Chạy integration test qua Spring HTTP/message converter.
-19. Mô phỏng rolling deployment và rollback.
-20. Lập hồ sơ evidence, đánh dấu PASS/FAIL/NOT APPLICABLE và ghi lý do.
-21. Xác định metric cần theo dõi sau deploy.
-22. Chỉ đưa ra quyết định release khi các gate đã có bằng chứng và người chịu trách nhiệm chấp nhận rủi ro còn lại.
+1. Write the V2 contract specifying JSON types, requiredness, null/defaults, and schema version.
+2. Choose `BigDecimal` for amount, `String` for IDs, and `Instant` for event timestamps.
+3. Register `JavaTimeModule` and configure the production mapper.
+4. Store V1 fixtures from the old producer and independent V2 fixtures.
+5. Write wire-shape tests for V2.
+6. Write semantic round-trip tests for decimals, timestamps, and IDs.
+7. Write tests for missing/null/zero/empty and unknown enums.
+8. Write V1 migration to the current domain model.
+9. Run the writer/reader compatibility matrix across required pairs.
+10. Verify older readers encountering new fields or enums.
+11. Define unknown-subtype policies and allow only registered subtypes.
+12. Set limits for nesting, strings, numbers, and message size matching valid payloads.
+13. Send malformed/deep/oversized payloads and confirm controlled rejections.
+14. Confirm request DTOs prevent clients from setting administrative fields.
+15. Confirm responses and logs contain no secrets or internal fields.
+16. Build JMH benchmarks for read/write across small/medium/large fixtures.
+17. Measure throughput, load-test p95/p99, allocations, GC, and output sizes.
+18. Run integration tests through Spring HTTP/message converters.
+19. Simulate rolling deployments and rollbacks.
+20. Compile the evidence record, marking `PASS`/`FAIL`/`NOT APPLICABLE` with reasons.
+21. Identify metrics to monitor post-deploy.
+22. Issue a release decision only when gates have evidence and the owner accepts remaining risks.
 
-Bài thực hành hoàn thành khi nhóm có thể chứng minh payload V2 đúng contract, dữ liệu V1 vẫn được đọc theo semantics, input không tin cậy bị kiểm soát, hiệu năng đạt budget của hệ thống và rollout có đường xử lý lỗi/rollback rõ ràng.
+The exercise is complete when the team can demonstrate that V2 payloads match the contract, V1 data still reads with exact semantics, untrusted inputs are bounded, performance fits system budgets, and rollout has clear error/rollback paths.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key Takeaways
 
-- Nghiệm thu serialization cần bốn trụ cột: tính đúng, tương thích, bảo mật và hiệu năng.
-- Round-trip pass chỉ chứng minh một đường đọc ghi; nó không chứng minh contract với consumer độc lập.
-- Viết acceptance criteria đo được trước khi chạy test; ngưỡng hiệu năng lấy từ SLO/baseline.
-- Kiểm tra cả JSON wire shape và semantic values.
-- Bảo toàn BigDecimal, currency, Instant/offset/precision và lexical ID theo contract.
-- Phân biệt missing, null, empty, zero và default.
-- Giữ fixture lịch sử độc lập và test ma trận writer/reader.
-- Schema version khác Jackson version; chạy lại fixture khi nâng dependency.
-- Dùng allowlist subtype; không bật default typing rộng cho input không tin cậy.
-- Giới hạn message size, nesting, string, number, collection và concurrency.
-- Deserialize không thay thế validation, authorization hoặc chống mass assignment.
-- Không lộ secret trong response, exception hoặc log.
-- Đo throughput, tail latency, allocation, GC và payload size bằng workload đại diện.
-- Dùng JMH cho microbenchmark và load/integration test cho đường end-to-end.
-- Kiểm tra cả JSON contract lẫn SQL/transport behavior khi ứng dụng có persistence hoặc broker.
-- Chuẩn bị rollout, rollback, retry, dead-letter và replay trước khi phát hành.
-- Lưu test report, fixture, raw benchmark, dependency version và commit để quyết định có thể tái lập.
-- Sau deploy tiếp tục theo dõi schema error, consumer lag, latency, payload size và resource usage.
+- Serialization acceptance rests on four pillars: correctness, compatibility, security, and performance.
+- Passing round-trips proves only one read/write path; it does not prove contracts against independent consumers.
+- Write measurable acceptance criteria before running tests; take performance thresholds from SLOs/baselines.
+- Verify both JSON wire shapes and semantic values.
+- Preserve `BigDecimal`, currency, `Instant`/offset/precision, and lexical IDs per contract.
+- Distinguish missing, null, empty, zero, and defaults.
+- Maintain independent historical fixtures and test writer/reader matrices.
+- Schema version differs from Jackson version; re-run fixtures when upgrading dependencies.
+- Use subtype allowlists; never enable broad default typing for untrusted inputs.
+- Bound message size, nesting, strings, numbers, collections, and concurrency.
+- Deserialization does not replace validation, authorization, or mass-assignment defenses.
+- Never leak secrets in responses, exceptions, or logs.
+- Measure throughput, tail latency, allocations, GC, and payload sizes under representative workloads.
+- Use JMH for microbenchmarks and load/integration tests for end-to-end paths.
+- Verify both JSON contracts and SQL/transport behavior when persistence or brokers are involved.
+- Prepare rollout, rollback, retries, dead-lettering, and replay before releasing.
+- Archive test reports, fixtures, raw benchmarks, dependency versions, and commits so decisions are reproducible.
+- Post-deploy, keep monitoring schema errors, consumer lag, latencies, payload sizes, and resource usage.
 
-Một thay đổi Jackson chỉ được nghiệm thu khi dữ liệu vẫn đúng, các phiên bản cần hỗ trợ vẫn hiểu nhau, payload không thể dễ dàng làm hệ thống mất an toàn hoặc cạn tài nguyên, và hiệu năng đáp ứng yêu cầu thực tế. Hãy biến từng điều kiện thành một acceptance criterion có bằng chứng, rồi dùng ma trận bốn trụ cột để đưa ra quyết định phát hành rõ ràng và có thể kiểm tra lại.
+A Jackson change is accepted only when data remains accurate, supported versions still interoperate, payloads cannot trivially compromise safety or exhaust resources, and performance satisfies real-world requirements. Turn every condition into an evidence-backed acceptance criterion, then use the four-pillar matrix to make a clear, auditable release decision.

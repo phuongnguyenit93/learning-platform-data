@@ -1,57 +1,57 @@
-# Đĩa đầy, replica offline và mất controller quorum
+# Full disks, offline replicas, and loss of controller quorum
 
-Trong một cụm Apache Kafka, đĩa lưu log bị đầy, replica không theo kịp leader và controller quorum mất đa số có thể xuất hiện cùng lúc. Chúng ảnh hưởng đến những lớp khác nhau của hệ thống: dung lượng lưu trữ, khả năng sao chép dữ liệu và khả năng quản lý metadata của cụm. Muốn phục hồi an toàn, trước hết phải xác định lớp nào đang lỗi, node nào còn hoạt động và dữ liệu nào vẫn còn bản sao hợp lệ.
+In an Apache Kafka cluster, full log disks, lagging replicas, and loss of controller quorum majority can occur simultaneously. They impact distinct layers of the system: storage capacity, data replication, and cluster metadata management. Safe recovery requires first identifying which layers are failing, which nodes remain alive, and which nodes still retain valid data copies.
 
-Bài này tập trung vào Kafka chạy KRaft, nơi controller duy trì metadata bằng một quorum Raft. Các lệnh minh họa dùng Kafka CLI trên Linux; tên script và một số tùy chọn có thể khác theo phiên bản, vì vậy hãy đối chiếu `--help` của đúng bản Kafka đang triển khai trước khi chạy trong production.
+This lesson focuses on Kafka running KRaft, where controllers maintain metadata via a Raft quorum. Example commands use Kafka CLI on Linux; script names and certain flags vary across versions, so verify `--help` for your deployed Kafka release before running in production.
 
-## 1. Phân biệt ba loại sự cố
+## 1. Distinguishing the three incidents
 
-| Sự cố | Thành phần bị ảnh hưởng | Dấu hiệu điển hình | Rủi ro chính |
+| Incident | Affected component | Typical symptoms | Primary risk |
 |---|---|---|---|
-| Đĩa đầy | Log directory của broker hoặc metadata log directory của controller | `No space left on device`, log directory offline, ghi record thất bại | Broker không ghi được record; replica hoặc partition có thể offline |
-| Replica offline | Một replica không hoạt động hoặc không thể đồng bộ với leader | ISR co lại, `UnderReplicatedPartitions` tăng, replica fetch lỗi | Giảm redundancy; producer có thể bị từ chối ghi nếu ISR dưới ngưỡng |
-| Mất controller quorum | Đa số controller voter không thể liên lạc hoặc không hoạt động | Không bầu được controller leader, metadata operation bị treo hoặc thất bại | Không thể quản lý metadata ổn định; failover và thay đổi trạng thái cụm bị hạn chế |
+| Full disk | Broker log directories or controller metadata log directory | `No space left on device`, offline log directory, record write failures | Broker cannot append records; replicas or partitions may go offline |
+| Offline replica | A replica stops or cannot sync with the leader | ISR shrinks, `UnderReplicatedPartitions` rises, replica fetch errors | Reduced redundancy; producers may get write rejections if ISR drops below threshold |
+| Loss of controller quorum | Majority of controller voters unreachable or down | Cannot elect controller leader, metadata operations hang or fail | Cannot manage metadata stably; failover and cluster state changes are restricted |
 
-Ba hiện tượng có thể liên quan nhưng không đồng nghĩa. Ví dụ, một broker đầy đĩa có thể làm replica trên broker đó offline. Nếu broker này đồng thời là controller voter trong cấu hình KRaft kết hợp broker/controller, sự cố lưu trữ có thể làm quorum mất thêm một phiếu. Ngược lại, replica offline do lỗi mạng không chứng minh rằng đĩa đã đầy.
+These three phenomena can be linked yet are not identical. For example, a full disk on a broker forces replicas on that broker offline. If that broker is also a controller voter in a combined broker/controller KRaft deployment, the storage failure can cost the quorum a vote. Conversely, a replica going offline due to a network outage does not mean a disk is full.
 
-Kafka có thể vẫn phục vụ một phần lưu lượng đọc/ghi trong một số tình huống mất controller quorum nếu broker còn giữ metadata và leader hiện tại vẫn hoạt động. Tuy nhiên, khả năng bầu leader mới, đăng ký broker, cập nhật metadata và xử lý thay đổi partition có thể bị ảnh hưởng. Không được coi việc một vài request vẫn thành công là bằng chứng cụm đã phục hồi.
+Kafka may continue serving partial read/write traffic during certain controller quorum outages if brokers still retain metadata and active leaders remain up. However, electing new leaders, registering brokers, updating metadata, and modifying partitions can be impacted. Never treat a few succeeding requests as proof the cluster has recovered.
 
-## 2. Nhận diện mức độ ảnh hưởng trước khi thao tác
+## 2. Assessing blast radius before acting
 
-Khi nhận cảnh báo, hãy xác định phạm vi trước:
+When an alert fires, establish scope first:
 
-1. Có bao nhiêu broker và controller đang sống? Phân biệt process đang chạy với node thực sự kết nối được qua listener đúng.
-2. Sự cố chỉ nằm ở một broker, một log directory, một rack hay nhiều node cùng lúc?
-3. Có partition nào không có leader hay chỉ có replica chưa bắt kịp leader?
-4. ISR còn bao nhiêu replica và có partition nào xuống dưới `min.insync.replicas` không?
-5. Controller quorum có leader không, high watermark có tiến triển không và các voter có theo kịp log không?
-6. Ứng dụng producer đang nhận lỗi nào: timeout, `NOT_ENOUGH_REPLICAS`, `NOT_ENOUGH_REPLICAS_AFTER_APPEND`, lỗi metadata hay lỗi kết nối?
+1. How many brokers and controllers are alive? Distinguish a running process from a node reachable on the right listener.
+2. Is the incident isolated to one broker, one log directory, one rack, or multiple nodes simultaneously?
+3. Are any partitions leaderless, or are replicas merely lagging behind leaders?
+4. How many replicas remain in ISR, and has any partition dropped below `min.insync.replicas`?
+5. Does the controller quorum have a leader, is the high watermark advancing, and are voters keeping up with the log?
+6. Which errors are producers seeing: timeouts, `NOT_ENOUGH_REPLICAS`, `NOT_ENOUGH_REPLICAS_AFTER_APPEND`, metadata errors, or connection failures?
 
-Không khởi động lại đồng loạt các broker hoặc controller khi chưa biết node nào đang giữ dữ liệu mới nhất. Restart đồng loạt có thể làm mất thêm quorum, khiến việc bầu leader khó hơn và làm dấu vết chẩn đoán biến mất.
+Never perform a simultaneous cluster-wide restart of brokers or controllers before knowing which nodes hold the newest data. Bulk restarts can knock out quorum further, complicate leader elections, and wipe diagnostic traces.
 
-## 3. Đọc các chỉ số và trạng thái quan trọng
+## 3. Reading critical metrics and states
 
-Các metric hữu ích thường gồm:
+Useful metrics typically include:
 
-| Metric hoặc trạng thái | Cách hiểu |
+| Metric or state | Interpretation |
 |---|---|
-| `OfflinePartitionsCount` | Số partition hiện không có leader khả dụng; giá trị lớn hơn 0 là tình trạng cần ưu tiên xử lý |
-| `UnderReplicatedPartitions` | Số partition có ít replica trong ISR hơn tổng replica được cấu hình |
-| `UnderMinIsrPartitionCount` hoặc metric tương đương theo phiên bản | Số partition có ISR thấp hơn `min.insync.replicas`; tên metric cụ thể tùy phiên bản và hệ thống giám sát |
-| `IsrShrinksPerSec` | Tốc độ ISR bị thu hẹp; tăng đột biến thường chỉ ra replica mất kết nối hoặc không theo kịp |
-| `IsrExpandsPerSec` | Tốc độ ISR được mở rộng trở lại sau khi replica bắt kịp |
-| Disk usage và inode usage | Dung lượng byte và số inode còn lại trên từng filesystem chứa log hoặc metadata |
-| KRaft quorum leader và high watermark | Controller leader hiện tại và vị trí metadata log đã được quorum xác nhận |
+| `OfflinePartitionsCount` | Partitions currently lacking an available leader; any value above 0 demands top priority |
+| `UnderReplicatedPartitions` | Partitions with fewer replicas in ISR than configured replication factor |
+| `UnderMinIsrPartitionCount` or version-equivalent metric | Partitions with ISR below `min.insync.replicas`; exact metric name varies by version and monitoring stack |
+| `IsrShrinksPerSec` | Rate of ISR shrinkage; sudden spikes usually indicate disconnected or lagging replicas |
+| `IsrExpandsPerSec` | Rate of ISR expansion as replicas catch up |
+|Disk usage and inode usage| Remaining bytes and inodes per filesystem hosting logs or metadata |
+| KRaft quorum leader and high watermark | Current controller leader and metadata log position committed by quorum |
 
-Metric là tín hiệu khoanh vùng, không thay thế log broker/controller và trạng thái từng partition. Một broker có thể báo process sống nhưng một log directory đã bị đánh dấu offline. Tương tự, controller process có thể chạy nhưng không tham gia được quorum do network, cấu hình voter hoặc metadata log lỗi.
+Metrics are triage signals, not substitutes for broker/controller logs and per-partition state. A broker process may report alive even while a log directory is marked offline. Likewise, a controller process may stay up yet fail to participate in quorum due to networking, voter configuration, or metadata log errors.
 
-## 4. Xử lý khi đĩa đầy
+## 4. Handling full disks
 
-### 4.1. Xác định đúng filesystem và directory
+### 4.1. Identifying the exact filesystem and directory
 
-Kafka có thể lưu partition log trong một hoặc nhiều đường dẫn `log.dirs`. KRaft controller còn có metadata log directory; nếu không cấu hình riêng, metadata có thể dùng vị trí mặc định theo cấu hình và phiên bản. Cần xác định filesystem thực tế của từng đường dẫn, thay vì chỉ kiểm tra phân vùng gốc.
+Kafka stores partition logs across one or more `log.dirs` paths. KRaft controllers also maintain a metadata log directory; if not configured explicitly, metadata may reside in a version- and config-dependent default path. Inspect the actual filesystem backing each directory rather than checking only `/`.
 
-Trên Linux, kiểm tra dung lượng, inode và thư mục chiếm nhiều chỗ:
+On Linux, check free space, inodes, and top space consumers:
 
 ```bash
 df -h
@@ -59,80 +59,80 @@ df -i
 du -xhd1 /var/lib/kafka
 ```
 
-Thay `/var/lib/kafka` bằng các đường dẫn `log.dirs` và metadata log thực tế. Nếu `df -h` cho thấy filesystem đầy nhưng `du` cộng các file nhìn thấy không giải thích được dung lượng, kiểm tra file đã bị xóa nhưng process vẫn mở:
+Replace `/var/lib/kafka` with your actual `log.dirs` and metadata log paths. If `df -h` shows a full filesystem while `du` across visible files does not account for the space, check for deleted files still held open by a process:
 
 ```bash
 lsof +L1
 ```
 
-File log đã bị xóa khỏi directory nhưng vẫn mở có thể tiếp tục chiếm dung lượng cho đến khi process đóng file. Không restart broker chỉ để giải phóng dung lượng trước khi đánh giá ảnh hưởng đến replica và quorum.
+Log files unlinked from a directory yet still held open continue consuming disk space until the process closes them. Never restart a broker solely to reclaim space before evaluating the impact on replicas and quorum.
 
-Kiểm tra log của dịch vụ và kernel để xác nhận lỗi I/O hoặc hết dung lượng:
+Check service and kernel logs to confirm I/O or disk exhaustion errors:
 
 ```bash
 journalctl -u kafka -n 200 --no-pager
 dmesg -T | tail -n 100
 ```
 
-Tên systemd unit có thể khác. Tìm các dấu hiệu như `No space left on device`, `Disk quota exceeded`, lỗi mount, read-only filesystem, I/O error hoặc log directory bị đánh dấu offline.
+Systemd unit names may differ. Look for messages like `No space left on device`, `Disk quota exceeded`, mount errors, read-only filesystems, I/O errors, or log directories marked offline.
 
-### 4.2. Phân biệt data log với metadata log
+### 4.2. Distinguishing data logs from metadata logs
 
-- **Data log directory** chứa segment của các partition. Khi một đường dẫn trong `log.dirs` không ghi được, broker có thể đánh dấu log directory đó offline và các replica nằm trên đó bị ảnh hưởng. Nếu tất cả log directory của broker đều offline, broker có thể dừng hoạt động.
-- **Metadata log directory** chứa log metadata KRaft trên controller. Nếu filesystem này đầy hoặc không ghi được, controller có thể không tiếp tục ghi metadata log hoặc không tham gia quorum bình thường. Với node có cả hai role, lỗi có thể đồng thời ảnh hưởng data plane và control plane.
+- **Data log directories** store partition segments. When a path in `log.dirs` becomes unwritable, the broker can mark that log directory offline, affecting replicas stored there. If all log directories on a broker go offline, the broker may shut down.
+- **Metadata log directory** stores the KRaft metadata log on controllers. If this filesystem fills up or becomes unwritable, the controller can fail to append metadata entries or drop out of quorum. On combined-role nodes, a failure can disrupt both data plane and control plane at once.
 
-Không giả định `log.dirs` và metadata log nằm trên cùng filesystem. Kiểm tra cấu hình đã triển khai, mount thực tế và log khởi động của node. Khi điều tra, chỉ chia sẻ các dòng cấu hình liên quan; không đưa mật khẩu hoặc thông tin xác thực vào ticket.
+Never assume `log.dirs` and metadata logs share the same filesystem. Inspect deployed configs, actual mounts, and node startup logs. When sharing findings, include only relevant config lines; never paste passwords or credentials into tickets.
 
-### 4.3. Giải phóng dung lượng an toàn
+### 4.3. Freeing disk space safely
 
-Ưu tiên các biện pháp có thể kiểm soát:
+Prioritize controlled actions:
 
-1. Mở rộng volume hoặc filesystem theo quy trình của nền tảng lưu trữ.
-2. Dọn file tạm, core dump, log ứng dụng đã rotate hoặc artifact không thuộc Kafka trên cùng filesystem.
-3. Điều chỉnh log rotation cho log ứng dụng và log hệ điều hành nếu chúng chiếm phần lớn dung lượng.
-4. Nếu Kafka data log thực sự cần giảm, xem xét retention theo chính sách topic, kích thước segment và yêu cầu lưu trữ; thay đổi cấu hình có kiểm soát rồi theo dõi quá trình xóa segment do Kafka quản lý.
-5. Kiểm tra cả inode, quota, quyền sở hữu thư mục và trạng thái mount sau khi giải phóng dung lượng.
+1. Expand the volume or filesystem per your storage platform's procedure.
+2. Clean up temporary files, core dumps, rotated application logs, or non-Kafka artifacts sharing that filesystem.
+3. Tighten log rotation for application and OS logs if they consume major space.
+4. If Kafka data logs genuinely must shrink, review topic retention policies, segment sizes, and archival requirements; adjust configs in a controlled manner and let Kafka manage segment deletion.
+5. Verify inodes, quotas, directory ownership, and mount status after freeing space.
 
-**Không xóa thủ công các file segment, index, checkpoint hoặc file trong metadata log directory để lấy chỗ.** Xóa file trực tiếp có thể làm hỏng log, mất dữ liệu hoặc khiến node không thể khởi động. Không xóa `meta.properties`, không format lại storage của node đang có dữ liệu và không dùng `kafka-storage.sh format` như một thao tác sửa lỗi đĩa đầy.
+**Never manually delete segment, index, checkpoint, or metadata log directory files to free space.** Direct file deletion can corrupt logs, lose data, or prevent nodes from starting. Never delete `meta.properties`, never reformat storage on a node holding live data, and never run `kafka-storage.sh format` as a full-disk recovery step.
 
-Giảm retention cũng có thể xóa dữ liệu mà consumer chưa đọc. Trước khi đổi `retention.ms`, `retention.bytes` hoặc cấu hình tương ứng, hãy xác nhận yêu cầu replay, thời gian lưu, consumer lag, chính sách tuân thủ và bản sao lưu. Việc tăng dung lượng thường là cách khôi phục ít rủi ro hơn khi chưa hiểu rõ nhu cầu dữ liệu.
+Lowering retention can also delete data consumers have not read yet. Before changing `retention.ms`, `retention.bytes`, or related settings, confirm replay needs, retention SLAs, consumer lag, compliance rules, and backups. Expanding capacity is usually safer when data requirements are unclear.
 
-### 4.4. Xác nhận broker hoạt động trở lại
+### 4.4. Confirming broker recovery
 
-Sau khi filesystem có đủ dung lượng và quyền truy cập bình thường:
+Once the filesystem has sufficient space and normal write permissions:
 
-- Kiểm tra log broker để xác nhận log directory được khởi tạo hoặc đưa trở lại trạng thái hoạt động.
-- Kiểm tra broker đăng ký được với cluster và metadata của partition được cập nhật.
-- Kiểm tra replica fetcher bắt đầu sao chép lại; theo dõi ISR mở rộng dần.
-- Kiểm tra `OfflinePartitionsCount`, `UnderReplicatedPartitions`, dung lượng đĩa và tốc độ tăng dữ liệu.
+- Check broker logs to verify log directories initialize or return online.
+- Verify the broker registers with the cluster and partition metadata updates.
+- Verify replica fetchers resume copying data; monitor gradual ISR expansion.
+- Monitor `OfflinePartitionsCount`, `UnderReplicatedPartitions`, disk usage, and growth rate.
 
-Một broker vừa phục hồi có thể cần thời gian dài để bắt kịp replica. Đừng thực hiện reassignment hàng loạt hoặc restart tiếp node khác trong lúc recovery đang tạo tải I/O lớn.
+A newly recovered broker may take substantial time to catch up replicas. Avoid running bulk partition reassignments or restarting other nodes while recovery generates heavy I/O load.
 
-## 5. Chẩn đoán và phục hồi replica offline
+## 5. Diagnosing and recovering offline replicas
 
-### 5.1. Phân biệt offline partition và under-replicated partition
+### 5.1. Offline partitions vs under-replicated partitions
 
-Một partition có thể có leader hoạt động nhưng thiếu một hoặc nhiều replica trong ISR. Trường hợp đó partition vẫn phục vụ request, nhưng mức dự phòng đã giảm. Một partition offline là partition hiện không có leader khả dụng; đây là mức độ nghiêm trọng hơn vì request tới partition đó có thể thất bại.
+A partition can still have an active leader while missing one or more replicas from its ISR. In that state, it continues serving requests with reduced redundancy. An offline partition has no available leader at all; this is far more severe because requests targeting that partition fail.
 
-Với cấu hình producer `acks=all`, broker chỉ chấp nhận ghi khi điều kiện ISR và `min.insync.replicas` được đáp ứng. Khi ISR xuống dưới ngưỡng, producer có thể nhận `NOT_ENOUGH_REPLICAS` hoặc `NOT_ENOUGH_REPLICAS_AFTER_APPEND`. Đây là cơ chế bảo vệ durability; hạ `min.insync.replicas` hoặc đổi sang `acks=1` để làm mất cảnh báo có thể tăng nguy cơ mất dữ liệu khi leader gặp sự cố.
+With producer `acks=all`, brokers accept writes only when ISR and `min.insync.replicas` are satisfied. When ISR falls below threshold, producers receive `NOT_ENOUGH_REPLICAS` or `NOT_ENOUGH_REPLICAS_AFTER_APPEND`. This is a durability safeguard; lowering `min.insync.replicas` or switching to `acks=1` just to silence errors increases data-loss risk if the leader fails.
 
-### 5.2. Liệt kê partition và replica bị ảnh hưởng
+### 5.2. Listing affected partitions and replicas
 
-Kết nối tới một broker bootstrap còn hoạt động:
+Connect to a healthy bootstrap broker:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server broker-1:9092 --describe --under-replicated-partitions
 bin/kafka-topics.sh --bootstrap-server broker-1:9092 --describe --unavailable-partitions
 ```
 
-Nếu bản Kafka đang dùng không hỗ trợ một tùy chọn trên, chạy `kafka-topics.sh --help` và dùng `--describe` để kiểm tra từng topic. Đọc các trường `Leader`, `Replicas` và `Isr`:
+If your Kafka release lacks one of those flags, check `kafka-topics.sh --help` and use `--describe` per topic. Inspect `Leader`, `Replicas`, and `Isr`:
 
-- `Leader: -1` cho biết partition chưa có leader.
-- `Replicas` là tập broker được gán replica cho partition.
-- `Isr` là tập replica hiện được xem là đồng bộ.
-- Broker có trong `Replicas` nhưng vắng trong `Isr` cần được điều tra ở phía broker, network, disk và replica fetcher.
+- `Leader: -1` indicates the partition currently has no leader.
+- `Replicas` lists brokers assigned replicas for that partition.
+- `Isr` lists replicas currently considered in sync.
+- Brokers present in `Replicas` yet absent from `Isr` require investigation across broker, network, disk, and replica fetchers.
 
-Kiểm tra dung lượng của log directory theo broker:
+Inspect log directory usage per broker:
 
 ```bash
 bin/kafka-log-dirs.sh \
@@ -141,26 +141,26 @@ bin/kafka-log-dirs.sh \
   --broker-list 1,2,3
 ```
 
-Thay danh sách broker ID theo cụm. Kết quả cho biết trạng thái log directory và replica partition được lưu trên từng broker. Dùng kết quả này cùng log của broker để phân biệt đĩa đầy, directory offline, replica lag và lỗi kết nối.
+Substitute your cluster's broker IDs. Output shows log directory health and partition replicas stored on each broker. Combine this with broker logs to separate full disks, offline directories, replica lag, and connectivity errors.
 
-### 5.3. Tìm nguyên nhân replica rời ISR
+### 5.3. Finding why a replica left ISR
 
-Kiểm tra theo từng replica bị ảnh hưởng:
+Check each affected replica:
 
-1. Broker chứa replica có đang sống và kết nối được tới listener nội bộ không?
-2. Filesystem chứa replica có đủ dung lượng và inode không? Log directory có bị offline hoặc read-only không?
-3. Log broker có lỗi `ReplicaFetcherThread`, timeout, authentication, authorization, network hoặc I/O không?
-4. Replica có bị giới hạn băng thông, CPU hoặc I/O đến mức không theo kịp leader không?
-5. Có thay đổi cấu hình, rolling restart, reassignment hoặc thay đổi số partition gần thời điểm lỗi không?
-6. Có chênh lệch phiên bản Kafka hoặc cấu hình listener/security sau nâng cấp không?
+1. Is the broker hosting the replica alive and reachable on the internal listener?
+2. Does the filesystem hosting the replica have free space and inodes? Is the log directory offline or read-only?
+3. Do broker logs show `ReplicaFetcherThread` errors, timeouts, auth/authorization failures, network errors, or I/O errors?
+4. Is the replica throttled by bandwidth, CPU, or I/O so it cannot keep up with the leader?
+5. Did config changes, rolling restarts, reassignments, or partition expansions occur around the failure time?
+6. Are there Kafka version or listener/security mismatches following an upgrade?
 
-Replica có thể bị loại khỏi ISR khi không theo kịp leader trong khoảng thời gian được cấu hình, ví dụ liên quan đến `replica.lag.time.max.ms`. Không nên tăng timeout chỉ để che lỗi disk hoặc network; trước hết cần sửa nguyên nhân khiến replica không fetch được dữ liệu.
+Replicas are removed from ISR when they fall behind the leader beyond a configured window, such as `replica.lag.time.max.ms`. Never raise timeouts solely to mask disk or network faults; fix why the replica cannot fetch first.
 
-### 5.4. Đưa replica trở lại ISR
+### 5.4. Bringing replicas back into ISR
 
-Sau khi broker và log directory ổn định, Kafka thường tự bắt đầu fetch phần log còn thiếu. Theo dõi log replica fetcher, lag, ISR và dung lượng đĩa. Khi replica bắt kịp leader và thỏa điều kiện đồng bộ, nó có thể được thêm trở lại ISR.
+Once the broker and log directory stabilize, Kafka usually resumes fetching missing log segments automatically. Monitor replica fetcher logs, lag, ISR, and disk usage. Once a replica catches up to the leader and satisfies sync conditions, it is re-added to ISR.
 
-Nếu cần di chuyển replica sang broker khác do hỏng thiết bị hoặc phân bố tải không cân bằng, lập kế hoạch reassignment cho đúng partition và kiểm tra dung lượng đích, rack awareness, replication factor cùng tải mạng. Ví dụ quy trình CLI có hai giai đoạn: tạo file reassignment JSON theo schema của phiên bản Kafka, sau đó chạy lệnh execute và verify:
+If replicas must move to other brokers due to hardware failure or uneven load, plan a partition reassignment for the exact partitions and verify target capacity, rack awareness, replication factor, and network load. A two-stage CLI workflow builds a reassignment JSON per your Kafka version's schema, then runs execute and verify:
 
 ```bash
 bin/kafka-reassign-partitions.sh \
@@ -174,33 +174,33 @@ bin/kafka-reassign-partitions.sh \
   --verify
 ```
 
-Không dùng JSON ví dụ chưa được kiểm tra cho cluster thật. Xác minh partition, replica đích, dung lượng và kế hoạch rollback trước khi execute. Reassignment tạo thêm network và disk I/O, vì vậy không nên bắt đầu khi cụm đang thiếu tài nguyên nghiêm trọng hoặc controller quorum chưa ổn định.
+Never apply untested example JSON to a real cluster. Verify partitions, target replicas, free capacity, and rollback plans before executing. Reassignment adds network and disk I/O, so avoid starting it while the cluster suffers severe resource exhaustion or an unstable controller quorum.
 
-Tránh bật unclean leader election như một biện pháp chữa cháy mặc định. Nếu replica ngoài ISR được chọn làm leader, các record đã được xác nhận ở leader cũ nhưng chưa sao chép sang replica đó có thể bị mất. Chỉ cân nhắc trong quy trình disaster recovery có đánh giá và chấp thuận rõ ràng về khả năng mất dữ liệu.
+Avoid enabling unclean leader election as a default firefighting measure. If an out-of-ISR replica becomes leader, records previously acknowledged on the old leader yet un-replicated to that follower can be lost. Consider it only within a disaster recovery plan with explicit approval for potential data loss.
 
-## 6. Chẩn đoán controller quorum trong KRaft
+## 6. Diagnosing controller quorum in KRaft
 
-### 6.1. Hiểu quorum và majority
+### 6.1. Understanding quorum and majority
 
-KRaft dùng một nhóm controller voter để sao chép metadata log. Một quorum cần đa số voter hoạt động và liên lạc được với nhau. Với `N` voter, số phiếu tối thiểu là:
+KRaft uses a group of controller voters to replicate the metadata log. A quorum requires a majority of voters alive and able to communicate. For `N` voters, the minimum vote count is:
 
 \[
 \text{majority} = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-| Số voter | Số voter tối thiểu để có quorum | Có thể mất tối đa |
+| Voters | Minimum voters for quorum | Max tolerable failures |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Đây là số voter, không phải tổng số broker trong cluster. Broker-only node không đóng góp phiếu cho controller quorum. Trong cấu hình combined broker/controller, node đó có thể vừa lưu partition data vừa là một voter; một sự cố node có thể ảnh hưởng cả hai vai trò.
+This counts voters, not total brokers in the cluster. Broker-only nodes cast no votes in the controller quorum. In combined broker/controller deployments, a node holds partition data while also acting as a voter; losing that node impacts both roles.
 
-Ba hoặc năm controller voter phân bố trên các failure domain độc lập thường có khả năng chịu lỗi tốt hơn một nhóm chẵn cùng quy mô. Tuy nhiên, topology cụ thể phải tính đến rack, zone, network và năng lực vận hành. Thêm broker không tự động tăng số phiếu controller.
+Three or five controller voters spread across independent failure domains generally offer better fault tolerance than an even-sized group of similar scale. Still, exact topology must account for racks, zones, networking, and operational capacity. Adding brokers does not automatically add controller votes.
 
-### 6.2. Kiểm tra trạng thái quorum
+### 6.2. Checking quorum status
 
-Nếu broker listener còn truy cập được, chạy:
+If broker listeners remain reachable, run:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -212,18 +212,18 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Một số phiên bản hoặc topology cho phép bootstrap trực tiếp qua controller listener bằng tùy chọn `--bootstrap-controller`. Hãy kiểm tra `kafka-metadata-quorum.sh --help` của đúng phiên bản để dùng endpoint và cú pháp tương ứng.
+Some versions or topologies allow bootstrapping directly against the controller listener via `--bootstrap-controller`. Run `kafka-metadata-quorum.sh --help` on your exact version to use the matching endpoint and flags.
 
-Các trường cần chú ý trong kết quả status gồm controller leader hiện tại, leader epoch, high watermark và danh sách voter/observer nếu phiên bản hiển thị. Trong kết quả replication, xem từng voter có log end offset tiến triển và có khoảng cách lớn so với leader hay không.
+Key fields in `--status` include current controller leader, leader epoch, high watermark, and voter/observer lists if displayed by your version. In `--replication`, verify each voter's log end offset advances without severe lag behind the leader.
 
-- Không có leader: quorum chưa bầu được leader hoặc không có đa số voter liên lạc được.
-- Có leader nhưng follower lag: kiểm tra network, disk I/O, metadata log và log controller trên các follower.
-- High watermark không tăng: metadata log có thể không commit được entry mới; đối chiếu tình trạng voter và lỗi ghi đĩa.
-- Lệnh không kết nối được qua broker: thử endpoint controller theo hướng dẫn của phiên bản; lỗi kết nối CLI tự nó chưa chứng minh quorum đã mất.
+- No leader: quorum has not elected a leader or lacks a reachable majority of voters.
+- Leader exists yet followers lag: check network, disk I/O, metadata log, and controller logs on followers.
+- High watermark frozen: metadata log cannot commit new entries; check voter availability and disk write errors.
+- CLI fails to connect through brokers: try the controller endpoint per version docs; CLI connection failure alone does not prove quorum loss.
 
-### 6.3. Kiểm tra cấu hình và log của từng controller
+### 6.3. Inspecting configuration and logs on each controller
 
-Trên từng node controller, xác nhận các giá trị cấu hình liên quan:
+On each controller node, verify relevant configuration settings:
 
 ```properties
 process.roles=controller
@@ -232,129 +232,129 @@ controller.listener.names=CONTROLLER
 listeners=CONTROLLER://controller-1:9093
 ```
 
-Đây chỉ là ví dụ cấu hình rút gọn; node có thể dùng role kết hợp `broker,controller`. Với static quorum, kiểm tra `controller.quorum.voters` trên các node có cùng danh sách voter và đúng `node.id`, host, port. Với dynamic quorum ở các phiên bản hỗ trợ, kiểm tra cấu hình bootstrap controller và membership hiện tại theo đúng quy trình của phiên bản đó. Không áp dụng cấu hình static cho một cluster dynamic hoặc ngược lại.
+This is an abbreviated example; nodes may use combined roles `broker,controller`. For static quorums, verify `controller.quorum.voters` matches across nodes with exact `node.id`, host, and port. For dynamic quorums on supported versions, check bootstrap controller configs and current membership per that release's docs. Never mix static config rules into a dynamic cluster or vice versa.
 
-Kiểm tra lần lượt:
+Inspect step by step:
 
-- Controller process có chạy không và có bind đúng controller listener không?
-- DNS, route, firewall và security protocol có cho phép các voter kết nối hai chiều không?
-- Metadata log filesystem có đủ dung lượng, inode, quyền sở hữu và khả năng ghi không?
-- Log có lỗi bầu cử, request timeout, authentication, I/O, corruption hoặc node ID/cluster ID không khớp không?
-- Các node có dùng đúng cluster identity và metadata directory đã khởi tạo cho cluster này không?
-- Có node nào bị khởi động từ snapshot hoặc volume cũ làm metadata log lùi xa không?
+- Is the controller process running and bound to the right controller listener?
+- Do DNS, routing, firewalls, and security protocols permit bidirectional communication across all voters?
+- Does the metadata log filesystem have free space, inodes, proper ownership, and write access?
+- Do logs show election errors, request timeouts, auth failures, I/O errors, corruption, or mismatched node/cluster IDs?
+- Do all nodes use the exact cluster identity and metadata directory initialized for this cluster?
+- Did any node boot from a stale snapshot or old volume, rolling its metadata log backward?
 
-KRaft lưu thông tin nhận diện storage trong `meta.properties`. Khi điều tra, đối chiếu `cluster.id`, `node.id` và directory ID với hồ sơ triển khai. Không chỉnh sửa file này bằng tay và không sao chép metadata directory từ node khác để thay thế một controller hỏng.
+KRaft records storage identity inside `meta.properties`. During investigation, cross-check `cluster.id`, `node.id`, and directory IDs against deployment records. Never hand-edit this file and never copy a metadata directory from another node to replace a broken controller.
 
-### 6.4. Khôi phục quorum theo nguyên tắc tối thiểu
+### 6.4. Recovering quorum with minimal disruption
 
-1. Xác định voter nào còn dữ liệu metadata hợp lệ và có log mới nhất dựa trên log, offset và trạng thái replication.
-2. Khôi phục network, DNS, mount hoặc dung lượng cho voter bị lỗi. Nếu process dừng do nguyên nhân có thể khắc phục, sửa nguyên nhân trước rồi khởi động lại đúng node đó.
-3. Khởi động từng voter cần phục hồi theo runbook của phiên bản, theo dõi bầu leader và replication sau mỗi bước.
-4. Khi quorum có leader, xác nhận high watermark tiến triển và các voter bắt kịp trước khi thực hiện thay đổi metadata lớn.
-5. Sau đó mới xử lý replica data, reassignment hoặc rolling restart broker nếu cần.
+1. Identify which voters still retain valid metadata and hold the latest log based on logs, offsets, and replication status.
+2. Fix network, DNS, mounts, or disk space on failing voters. If a process crashed for a fixable cause, resolve the cause first, then restart only that node.
+3. Bring back recovering voters one by one per your version's runbook, watching leader election and replication at each step.
+4. Once quorum elects a leader, confirm high watermark advances and voters catch up before making major metadata changes.
+5. Only afterward address data replicas, reassignments, or broker rolling restarts if required.
 
-Không restart tất cả controller cùng lúc. Không tự ý xóa metadata log, xóa `meta.properties`, format storage, thay `cluster.id`, thêm voter bằng chỉnh file cấu hình hoặc ép một node cũ tham gia quorum. Những thao tác đó có thể tạo cluster identity khác, làm mất lịch sử metadata hoặc khiến các node không còn thống nhất về trạng thái.
+Never restart all controllers simultaneously. Never arbitrarily delete metadata logs, delete `meta.properties`, reformat storage, change `cluster.id`, add voters by editing config files blindly, or force a stale node into quorum. Those steps can fork cluster identity, erase metadata history, or split node consensus.
 
-Nếu không còn đủ voter có metadata hợp lệ để tạo quorum, đây là tình huống disaster recovery. Dừng các thao tác có thể ghi đè dữ liệu, giữ nguyên disk image và log, xác định bản sao lưu metadata có thể khôi phục, rồi áp dụng quy trình phục hồi phù hợp chính xác với phiên bản Kafka và topology. Không có một lệnh format chung an toàn cho mọi trường hợp mất quorum.
+If not enough voters retain valid metadata to form a quorum, you are in a disaster recovery scenario. Halt any actions that could overwrite data, preserve disk images and logs, locate recoverable metadata backups, and execute a recovery procedure tailored to your exact Kafka version and topology. There is no universal safe format command for every quorum loss scenario.
 
-## 7. Quy trình xử lý khi ba sự cố xảy ra cùng lúc
+## 7. Handling all three incidents occurring together
 
-Khi đĩa đầy làm replica offline và controller quorum cũng mất đa số, thứ tự xử lý cần bảo toàn metadata và bản sao dữ liệu hiện có:
+When a full disk forces replicas offline and also costs the controller quorum majority, prioritize preserving metadata and remaining valid data copies:
 
-1. **Đóng băng thay đổi không thiết yếu:** tạm dừng reassignment, rolling upgrade, thay đổi topic và các thao tác quản trị có thể chờ. Ghi nhận thời điểm, node, broker ID, controller voter và lỗi ứng dụng.
-2. **Xác định quorum còn lại:** lập danh sách voter đang sống, voter liên lạc được và node có metadata log khỏe. Nếu vẫn có majority, giữ các voter đó ổn định.
-3. **Tìm filesystem đầy:** kiểm tra data log và metadata log trên từng node; xác định byte, inode, quota, mount và lỗi I/O.
-4. **Khôi phục dung lượng tối thiểu:** mở rộng volume hoặc dọn file ngoài Kafka có thể xóa an toàn. Không xóa segment hay metadata log thủ công.
-5. **Khôi phục controller majority:** đưa các voter bị ảnh hưởng trở lại theo thứ tự có kiểm soát; chờ leader và high watermark ổn định.
-6. **Khôi phục broker và replica:** kiểm tra broker registration, log directory, partition leader, replica lag và ISR. Chờ replication bắt kịp trước khi tái cân bằng.
-7. **Xác minh ứng dụng:** thử produce/consume trên topic kiểm thử hoặc luồng được phê duyệt, xác nhận lỗi `NOT_ENOUGH_REPLICAS` đã hết và consumer tiếp tục tiến offset.
-8. **Theo dõi sau phục hồi:** quan sát disk growth, ISR shrink/expand, offline partition, quorum replication, request latency và consumer lag trong một khoảng thời gian đủ dài.
+1. **Freeze non-essential changes:** pause reassignments, rolling upgrades, topic edits, and deferrable admin ops. Record timestamps, nodes, broker IDs, controller voters, and application errors.
+2. **Identify surviving quorum:** list living voters, reachable voters, and nodes with healthy metadata logs. If majority still holds, keep those voters untouched and stable.
+3. **Locate full filesystems:** inspect data logs and metadata logs on every node; check bytes, inodes, quotas, mounts, and I/O errors.
+4. **Restore minimal disk space:** expand volumes or safely clear non-Kafka files. Never manually delete segment or metadata logs.
+5. **Restore controller majority:** bring affected voters back in a controlled sequence; wait for leader and high watermark stability.
+6. **Restore brokers and replicas:** verify broker registration, log directories, partition leaders, replica lag, and ISR. Wait for replication to catch up before rebalancing.
+7. **Verify applications:** run approved produce/consume tests, confirm `NOT_ENOUGH_REPLICAS` clears, and verify consumers advance offsets.
+8. **Monitor post-recovery:** watch disk growth, ISR shrink/expand, offline partitions, quorum replication, request latency, and consumer lag over an extended window.
 
-Nếu không thể vừa duy trì quorum vừa giữ dữ liệu, ưu tiên bảo toàn dữ liệu và bằng chứng để thực hiện disaster recovery có kiểm soát. Không ép cluster hoạt động bằng cách hạ các bảo đảm durability khi chưa lượng hóa được dữ liệu có thể mất.
+If maintaining quorum conflicts with preserving data, prioritize data preservation and evidence for controlled disaster recovery. Never force a cluster back online by relaxing durability guarantees without quantifying potential data loss.
 
-## 8. Sơ đồ quyết định khoanh vùng
+## 8. Isolation decision diagram
 
 ```mermaid
 flowchart TD
-    A[Nhận cảnh báo Kafka] --> B{Controller quorum có leader?}
-    B -->|Không| C[Kiểm tra voter, network và metadata log]
-    C --> D{Có đủ majority khỏe?}
-    D -->|Có| E[Khôi phục voter lỗi và xác nhận high watermark]
-    D -->|Không| F[Giữ nguyên dữ liệu, chuyển quy trình disaster recovery]
-    B -->|Có| G{Có filesystem Kafka đầy hoặc I/O lỗi?}
-    G -->|Có| H[Kiểm tra data log và metadata log]
-    H --> I[Giải phóng dung lượng an toàn hoặc mở rộng volume]
-    G -->|Không| J[Kiểm tra replica và kết nối]
+    A[Kafka alert triggered] --> B{Controller quorum has leader?}
+    B -->|No| C[Inspect voters, network, and metadata log]
+    C --> D{Healthy majority available?}
+    D -->|Yes| E[Restore failing voters and verify high watermark]
+    D -->|No| F[Preserve data; switch to disaster recovery]
+    B -->|Yes| G{Any Kafka filesystem full or I/O error?}
+    G -->|Yes| H[Inspect data logs and metadata logs]
+    H --> I[Free space safely or expand volume]
+    G -->|No| J[Inspect replicas and connectivity]
     I --> J
     E --> J
-    J --> K{Partition offline hoặc ISR thiếu?}
-    K -->|Có| L[Khôi phục broker, log directory và replica fetch]
-    K -->|Không| M[Xác minh produce, consume và metric]
+    J --> K{Offline partitions or low ISR?}
+    K -->|Yes| L[Restore brokers, log directories, and replica fetch]
+    K -->|No| M[Verify produce, consume, and metrics]
     L --> M
 ```
 
-Sơ đồ là thứ tự khoanh vùng tổng quát. Trong sự cố thực tế, controller và broker có thể cần được phục hồi xen kẽ tùy node nào kiêm cả hai role và quorum còn lại.
+This diagram shows a general triage sequence. In real incidents, controllers and brokers may need interleaved recovery depending on which nodes run combined roles and what quorum remains.
 
-## 9. Ví dụ đọc trạng thái partition
+## 9. Example partition status interpretation
 
-Giả sử lệnh `kafka-topics.sh --describe` trả về:
+Suppose `kafka-topics.sh --describe` outputs:
 
 ```text
 Topic: orders  Partition: 4  Leader: 2  Replicas: 1,2,3  Isr: 2,3
 ```
 
-Partition vẫn có leader là broker 2. Replica trên broker 1 không có trong ISR, vì vậy partition đang under-replicated nhưng chưa offline. Hãy kiểm tra broker 1, filesystem chứa replica và log replica fetcher. Nếu broker 1 phục hồi và bắt kịp leader, ISR có thể trở lại `1,2,3`.
+The partition still has leader broker 2. The replica on broker 1 is missing from ISR, so the partition is under-replicated yet not offline. Inspect broker 1, its replica filesystem, and replica fetcher logs. Once broker 1 recovers and catches up to the leader, ISR can return to `1,2,3`.
 
-Nếu trạng thái là:
+If the state is:
 
 ```text
 Topic: orders  Partition: 4  Leader: -1  Replicas: 1,2,3  Isr: 2
 ```
 
-Partition không có leader. Chỉ còn một replica trong ISR nhưng chưa có leader được bầu. Cần xác minh trạng thái các replica, broker và controller trước khi quyết định phục hồi. Không ép replica ngoài ISR làm leader nếu chưa đánh giá nguy cơ mất record đã được xác nhận.
+The partition has no leader. Only one replica remains in ISR, yet no leader has been elected. Verify replica, broker, and controller states before deciding recovery steps. Never force an out-of-ISR replica to become leader without assessing the risk of losing acknowledged records.
 
-Hai đoạn trên là dữ liệu minh họa để giải thích cách đọc output, không phải trạng thái của một cluster thật.
+The two snippets above are illustrative examples for reading output, not status from a live cluster.
 
-## 10. Checklist xác nhận phục hồi
+## 10. Recovery verification checklist
 
-### Lưu trữ
+### Storage
 
-- [ ] Tất cả filesystem chứa `log.dirs` và metadata log còn dung lượng và inode dự phòng.
-- [ ] Không còn lỗi read-only mount, quota hoặc I/O trên thiết bị.
-- [ ] Các log directory cần thiết được broker nhận diện và hoạt động.
-- [ ] Không có segment, index, checkpoint hoặc metadata file bị xóa thủ công.
+- [ ] All filesystems hosting `log.dirs` and metadata logs have free space and inode headroom.
+- [ ] No read-only mounts, quotas, or device I/O errors remain.
+- [ ] Required log directories are recognized and online on brokers.
+- [ ] No segments, indexes, checkpoints, or metadata files were manually deleted.
 
-### Controller và metadata
+### Controller and metadata
 
-- [ ] Controller quorum có leader và đủ majority voter.
-- [ ] High watermark tiến triển; follower replication không còn lag bất thường.
-- [ ] `cluster.id`, `node.id` và metadata directory khớp với cluster.
-- [ ] Không còn lỗi bầu cử hoặc kết nối controller lặp lại trong log.
+- [ ] Controller quorum has an elected leader and healthy voter majority.
+- [ ] High watermark advances; follower replication shows no abnormal lag.
+- [ ] `cluster.id`, `node.id`, and metadata directories match cluster records.
+- [ ] No recurring election or controller connection errors in logs.
 
-### Broker và replica
+### Brokers and replicas
 
-- [ ] Các broker cần thiết đã đăng ký và phục vụ request.
-- [ ] Không còn partition offline ngoài các ngoại lệ đã được ghi nhận.
-- [ ] `UnderReplicatedPartitions` và số partition dưới min ISR trở về mức kỳ vọng.
-- [ ] Replica lag giảm; ISR mở rộng ổn định.
-- [ ] Không có reassignment ngoài kế hoạch đang chạy.
+- [ ] Required brokers are registered and serving requests.
+- [ ] No unplanned offline partitions remain.
+- [ ] `UnderReplicatedPartitions` and under-min-ISR counts return to baseline.
+- [ ] Replica lag shrinks; ISR expands steadily.
+- [ ] No unplanned reassignments are running.
 
-### Ứng dụng
+### Applications
 
-- [ ] Producer ghi thành công với cấu hình durability dự kiến.
-- [ ] Consumer đọc được record và tiếp tục tiến offset.
-- [ ] Không có lỗi retry hoặc timeout tăng bất thường.
-- [ ] Dashboard, alert và log đã phản ánh trạng thái khỏe sau phục hồi.
+- [ ] Producers write successfully under expected durability settings.
+- [ ] Consumers read records and steadily advance offsets.
+- [ ] No abnormal spikes in retries or timeouts.
+- [ ] Dashboards, alerts, and logs reflect healthy recovery state.
 
-## 11. Phòng ngừa tái diễn
+## 11. Preventing recurrence
 
-- Đặt cảnh báo dung lượng và inode theo từng mount, không chỉ theo tổng dung lượng máy. Thiết lập ngưỡng cảnh báo sớm đủ thời gian mở rộng volume hoặc xử lý retention.
-- Dành headroom cho compaction, segment rolling, reassignment và recovery. Đừng vận hành filesystem sát 100% trong điều kiện bình thường.
-- Phân tách hoặc lập kế hoạch dung lượng riêng cho data log, metadata log và log hệ điều hành theo yêu cầu của workload.
-- Theo dõi `OfflinePartitionsCount`, `UnderReplicatedPartitions`, ISR shrink, replica lag và KRaft quorum health cùng dashboard disk.
-- Phân bố controller voter trên các failure domain độc lập; xác nhận quorum sau mỗi thay đổi topology hoặc bảo trì.
-- Kiểm thử runbook mất một voter, mất một broker và đầy filesystem trong môi trường staging có dữ liệu giả lập.
-- Lập kế hoạch retention, replication factor, `min.insync.replicas`, producer `acks` và backup dựa trên RPO/RTO đã thống nhất.
-- Ghi lại phiên bản Kafka, cấu hình quorum, danh sách node, đường dẫn metadata và quy trình phục hồi để người trực sự cố không phải suy đoán trong lúc incident.
+- Configure disk and inode alerts per mount, not only machine-wide totals. Set early warning thresholds leaving enough time to expand volumes or adjust retention.
+- Reserve headroom for compaction, segment rolling, reassignments, and recovery. Never operate filesystems near 100% under normal load.
+- Isolate or size storage separately for data logs, metadata logs, and OS logs based on workload needs.
+- Display `OfflinePartitionsCount`, `UnderReplicatedPartitions`, ISR shrinks, replica lag, and KRaft quorum health alongside disk dashboards.
+- Distribute controller voters across independent failure domains; verify quorum after every topology change or maintenance window.
+- Rehearse runbooks for losing a voter, losing a broker, and filling a filesystem in staging with synthetic load.
+- Plan retention, replication factor, `min.insync.replicas`, producer `acks`, and backups around agreed RPO/RTO targets.
+- Document Kafka version, quorum config, node inventory, metadata paths, and recovery steps so on-call responders never have to guess during an incident.
 
-Đĩa đầy là vấn đề tài nguyên lưu trữ; replica offline là vấn đề khả năng sao chép và độ dự phòng; controller quorum mất đa số là vấn đề điều phối metadata. Chẩn đoán đúng từng lớp, giữ nguyên dữ liệu Kafka và phục hồi theo thứ tự có kiểm soát sẽ giảm nguy cơ biến một sự cố vận hành thành mất dữ liệu hoặc mất khả năng khởi động cụm.
+A full disk is a storage resource failure; an offline replica is a replication and redundancy failure; losing controller quorum majority is a metadata coordination failure. Diagnosing each layer accurately, preserving Kafka data intact, and recovering in controlled order lowers the risk of turning an operational incident into data loss or an unbootable cluster.

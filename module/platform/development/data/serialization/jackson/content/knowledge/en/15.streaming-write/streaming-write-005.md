@@ -1,8 +1,8 @@
-# Kết hợp generator với serializer đối tượng
+# Combining Generator with Object Serializers
 
-Jackson có hai cách tiếp cận bổ trợ nhau khi ghi JSON. `JsonGenerator` cho phép ghi từng token theo thứ tự, còn serializer của Jackson Databind chuyển object Java thành cấu trúc JSON theo kiểu dữ liệu, annotation, module và cấu hình đã đăng ký. Kết hợp hai cơ chế giúp ứng dụng tự kiểm soát phần khung JSON nhưng vẫn tái sử dụng khả năng serialize object của Jackson.
+Jackson offers two complementary approaches when writing JSON. `JsonGenerator` writes tokens sequentially in order, while Jackson Databind serializers transform Java objects into JSON structures according to data types, annotations, modules, and registered configuration. Combining both mechanisms lets an application control the outer JSON frame while still reusing Jackson's object serialization capabilities.
 
-Ví dụ, một thông điệp có thể có phần metadata được ghi thủ công, trong khi payload là một DTO phức tạp:
+For example, a message might have manually written metadata while the payload is a complex DTO:
 
 ```json
 {
@@ -15,54 +15,54 @@ Ví dụ, một thông điệp có thể có phần metadata được ghi thủ 
 }
 ```
 
-Chương trình có thể dùng `JsonGenerator` để ghi `event`, `version`, mở field `payload`, rồi yêu cầu Jackson serialize DTO `User` vào vị trí hiện tại. Cách làm này giữ được hiệu quả ghi tuần tự và tránh phải tự tạo chuỗi JSON hoặc dựng toàn bộ cây `JsonNode`.
+The program can use `JsonGenerator` to write `event` and `version`, open the `payload` field, and then ask Jackson to serialize the `User` DTO at the current position. This preserves sequential streaming efficiency and avoids manually constructing JSON strings or building an entire `JsonNode` tree.
 
-## 1. Hai trách nhiệm: ghi token và serialize object
+## 1. Two Responsibilities: Writing Tokens and Serializing Objects
 
-`JsonGenerator` thuộc Jackson Core. Nó ghi các token JSON như:
+`JsonGenerator` belongs to Jackson Core. It writes JSON tokens such as:
 
-- Bắt đầu/kết thúc object: `writeStartObject()` và `writeEndObject()`.
-- Bắt đầu/kết thúc array: `writeStartArray()` và `writeEndArray()`.
-- Ghi tên field: `writeFieldName()`.
-- Ghi giá trị scalar: `writeString()`, `writeNumber()`, `writeBoolean()`, `writeNull()`.
+- Start/end object: `writeStartObject()` and `writeEndObject()`.
+- Start/end array: `writeStartArray()` and `writeEndArray()`.
+- Write field name: `writeFieldName()`.
+- Write scalar values: `writeString()`, `writeNumber()`, `writeBoolean()`, `writeNull()`.
 
-Serializer của Jackson Databind chịu trách nhiệm biến một kiểu Java thành các token tương ứng. Với POJO thông thường, Jackson có thể tự tạo serializer từ getter, field, annotation và cấu hình. Với kiểu đặc biệt, ứng dụng có thể đăng ký custom serializer.
+Jackson Databind serializers are responsible for turning a Java type into corresponding tokens. For ordinary POJOs, Jackson can generate serializers from getters, fields, annotations, and configuration. For special types, the application can register custom serializers.
 
-Khi kết hợp hai phần:
+When combining both parts:
 
-1. Code ứng dụng hoặc custom serializer dùng generator để ghi phần cấu trúc cần kiểm soát.
-2. Tại một field hoặc vị trí trong array, code yêu cầu Jackson serialize object con.
-3. Serializer tương ứng tiếp tục ghi token vào cùng generator.
-4. Generator tiếp tục ghi phần còn lại của JSON.
+1. Application code or a custom serializer uses the generator to write the structural parts it wants to control.
+2. At a field or array position, the code asks Jackson to serialize a nested object.
+3. The corresponding serializer continues writing tokens into the same generator.
+4. The generator continues writing the rest of the JSON.
 
-Toàn bộ quá trình ghi vào cùng một output target theo thứ tự, không cần tạo JSON trung gian cho từng object.
+The entire process writes sequentially to the same output target without creating intermediate JSON for each object.
 
-## 2. Tạo JsonGenerator gắn với ObjectMapper
+## 2. Creating a JsonGenerator Bound to ObjectMapper
 
-Nếu cần gọi serializer của Databind từ generator, hãy tạo generator thông qua `ObjectMapper`:
+When you need to invoke Databind serializers from a generator, create the generator through `ObjectMapper`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 
 try (JsonGenerator generator = mapper.createGenerator(writer)) {
-    // Ghi token và object
+    // Write tokens and objects
 }
 ```
 
-Generator được tạo bởi mapper sẽ dùng mapper làm `ObjectCodec`. Codec là cầu nối để generator gọi cơ chế serialize của Databind khi gặp một object Java.
+A generator created by the mapper uses the mapper as its `ObjectCodec`. The codec is the bridge allowing the generator to invoke Databind serialization when encountering a Java object.
 
-Một cách khác là tạo generator từ `JsonFactory` rồi gắn codec:
+Another option is creating the generator from `JsonFactory` and attaching the codec:
 
 ```java
 JsonGenerator generator = mapper.getFactory().createGenerator(writer);
 generator.setCodec(mapper);
 ```
 
-Thông thường, `mapper.createGenerator(...)` rõ ràng và tiện hơn vì mapper tạo generator từ factory của chính nó và gắn cấu hình codec phù hợp.
+Typically, `mapper.createGenerator(...)` is clearer and more convenient because the mapper creates the generator from its own factory and attaches the appropriate codec configuration.
 
-### 2.1. Ghi một object Java bằng writeObject()
+### 2.1. Writing a Java object with writeObject()
 
-`JsonGenerator.writeObject(value)` yêu cầu codec serialize object tại vị trí hiện tại của generator. Ví dụ:
+`JsonGenerator.writeObject(value)` asks the codec to serialize the object at the generator's current position. Example:
 
 ```java
 StringWriter output = new StringWriter();
@@ -81,9 +81,9 @@ try (JsonGenerator generator = mapper.createGenerator(output)) {
 String json = output.toString();
 ```
 
-Sau `writeFieldName("payload")`, generator đang chờ giá trị của field `payload`. `writeObject(user)` ghi object `User` vào đúng vị trí đó. Jackson áp dụng serializer của `User`, bao gồm các quy tắc như `@JsonProperty`, `@JsonIgnore`, naming strategy, module và custom serializer đã đăng ký.
+After `writeFieldName("payload")`, the generator is expecting the value of the `payload` field. `writeObject(user)` writes the `User` object at that exact position. Jackson applies `User`'s serializer, including rules such as `@JsonProperty`, `@JsonIgnore`, naming strategies, modules, and registered custom serializers.
 
-Output có dạng:
+The output looks like:
 
 ```json
 {
@@ -96,11 +96,11 @@ Output có dạng:
 }
 ```
 
-Các dấu ngoặc, dấu phẩy và escape ký tự được generator xử lý. Không cần tự nối chuỗi cho object con.
+Brackets, commas, and character escaping are handled by the generator. There is no need to concatenate strings manually for the nested object.
 
-### 2.2. Ghi object vào phần tử array
+### 2.2. Writing objects as array elements
 
-`writeObject()` cũng có thể ghi một object thành phần tử của array:
+`writeObject()` can also write an object as an element of an array:
 
 ```java
 try (JsonGenerator generator = mapper.createGenerator(output)) {
@@ -111,19 +111,19 @@ try (JsonGenerator generator = mapper.createGenerator(output)) {
 }
 ```
 
-Mỗi lời gọi `writeObject()` ghi một giá trị JSON hoàn chỉnh. Nếu object là POJO, Jackson gọi serializer tương ứng; nếu object là kiểu scalar hoặc collection, Databind xử lý theo kiểu dữ liệu và cấu hình hiện hành.
+Each `writeObject()` call writes one complete JSON value. If the object is a POJO, Jackson invokes the corresponding serializer; if the object is a scalar type or collection, Databind handles it according to its data type and active configuration.
 
-### 2.3. Điều kiện để writeObject() hoạt động
+### 2.3. Requirements for writeObject() to work
 
-`JsonGenerator` cần có `ObjectCodec` để serialize object Java tổng quát. Khi tạo generator từ `ObjectMapper`, codec đã được gắn. Nếu tự tạo generator từ một `JsonFactory` độc lập, hãy gắn mapper hoặc codec phù hợp bằng `setCodec()`.
+`JsonGenerator` needs an `ObjectCodec` to serialize general Java objects. When created from `ObjectMapper`, the codec is already attached. If creating a generator from a standalone `JsonFactory`, attach a suitable mapper or codec using `setCodec()`.
 
-Nếu generator không có codec, các thao tác ghi token cơ bản như `writeString()` hoặc `writeNumber()` vẫn hoạt động, nhưng generator không thể tự tìm serializer Databind cho một POJO bất kỳ. Trong trường hợp đó, `writeObject()` có thể thất bại hoặc không có hành vi serialize POJO như mong đợi.
+Without a codec, basic token operations like `writeString()` or `writeNumber()` still work, but the generator cannot look up a Databind serializer for an arbitrary POJO. In that case, `writeObject()` may fail or fail to serialize POJOs as expected.
 
-## 3. Kết hợp token thủ công với object serializer
+## 3. Combining Manual Tokens with Object Serializers
 
-Một pattern hữu ích là ghi envelope bằng generator và ủy quyền phần payload cho Jackson.
+A useful pattern is writing an envelope with the generator and delegating the payload to Jackson.
 
-Giả sử có DTO:
+Suppose we have a DTO:
 
 ```java
 public class User {
@@ -156,7 +156,7 @@ public class User {
 }
 ```
 
-Code ghi envelope:
+Code writing the envelope:
 
 ```java
 static void writeEvent(
@@ -176,11 +176,11 @@ static void writeEvent(
 }
 ```
 
-Phần metadata có cấu trúc cố định được ghi trực tiếp. Payload vẫn được serialize theo model `User`, do đó không cần lặp lại logic ghi từng field của DTO.
+The fixed-structure metadata is written directly. The payload is still serialized according to the `User` model, avoiding duplicating the logic for writing every field of the DTO.
 
-### 3.1. Ghi nhiều payload khác kiểu
+### 3.1. Writing payloads of different types
 
-Nếu một envelope có thể chứa nhiều loại payload, generator có thể ghi metadata chung rồi serialize object theo runtime type:
+If an envelope can carry different payload types, the generator can write common metadata and then serialize the object based on its runtime type:
 
 ```java
 static void writeMessage(
@@ -197,18 +197,18 @@ static void writeMessage(
 }
 ```
 
-Jackson chọn serializer theo kiểu runtime của `payload` và cấu hình polymorphism nếu có. Nếu hệ thống cần hợp đồng type discriminator rõ ràng, hãy ghi field `type` theo quy tắc của ứng dụng và cấu hình deserialization tương ứng. Việc ghi tên event thủ công không tự đăng ký subtype hoặc bật polymorphic deserialization.
+Jackson selects a serializer based on the runtime type of `payload` and any polymorphism configuration if present. If the system needs an explicit type-discriminator contract, write the `type` field according to the application's rules and configure deserialization accordingly. Writing an event name manually does not automatically register subtypes or enable polymorphic deserialization.
 
-### 3.2. Ghi giá trị null
+### 3.2. Writing null values
 
-Nếu object con có thể null:
+If the nested object may be null:
 
 ```java
 generator.writeFieldName("payload");
 generator.writeObject(payload);
 ```
 
-Jackson sẽ áp dụng serializer null theo cấu hình và ghi JSON `null` trong trường hợp thông thường. Nếu hợp đồng yêu cầu bỏ field khi null, code điều khiển envelope có thể kiểm tra trước:
+Jackson applies the configured null serializer and normally writes JSON `null`. If the contract requires omitting the field when null, the code controlling the envelope can check beforehand:
 
 ```java
 if (payload != null) {
@@ -217,11 +217,11 @@ if (payload != null) {
 }
 ```
 
-Lưu ý, `@JsonInclude` trên một DTO điều khiển các property bên trong DTO đó. Nó không tự quyết định có ghi field envelope `payload` hay không nếu field này được ghi thủ công bởi generator. Quyết định đó thuộc code đang điều khiển envelope.
+Note that `@JsonInclude` on a DTO controls properties inside that DTO. It does not automatically decide whether to write the envelope field `payload` when that field is written manually by the generator. That decision belongs to the code controlling the envelope.
 
-## 4. Ghi object trong custom JsonSerializer
+## 4. Writing Objects Inside a Custom JsonSerializer
 
-Một custom serializer nhận `JsonGenerator` và `SerializerProvider`:
+A custom serializer receives a `JsonGenerator` and a `SerializerProvider`:
 
 ```java
 public class AuditEventSerializer extends StdSerializer<AuditEvent> {
@@ -249,26 +249,26 @@ public class AuditEventSerializer extends StdSerializer<AuditEvent> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `generator` ghi cấu trúc object và các field scalar.
-- `provider` tìm serializer phù hợp cho object con.
-- `defaultSerializeValue()` ghi giá trị bằng serializer mặc định hoặc custom serializer đã đăng ký cho kiểu runtime đó.
+- `generator` writes the object structure and scalar fields.
+- `provider` looks up the appropriate serializer for nested objects.
+- `defaultSerializeValue()` writes the value using the default or custom serializer registered for that runtime type.
 
-Ví dụ, nếu `actor` là `User`, Jackson dùng serializer của `User`. Nếu `payload` là một kiểu có custom serializer riêng, serializer đó được gọi mà không cần `AuditEventSerializer` biết chi tiết cấu trúc payload.
+For instance, if `actor` is a `User`, Jackson uses `User`'s serializer. If `payload` is a type with its own custom serializer, that serializer is invoked without `AuditEventSerializer` needing to know the details of the payload structure.
 
-### 4.1. Dùng defaultSerializeField()
+### 4.1. Using defaultSerializeField()
 
-Khi muốn ghi cả tên field và giá trị object con, `SerializerProvider.defaultSerializeField()` giúp rút gọn:
+When writing both a field name and a nested object value, `SerializerProvider.defaultSerializeField()` simplifies the code:
 
 ```java
 provider.defaultSerializeField("actor", value.getActor(), generator);
 provider.defaultSerializeField("payload", value.getPayload(), generator);
 ```
 
-Đoạn này tương đương với việc gọi `writeFieldName()` rồi `defaultSerializeValue()`. Nó cũng sử dụng cơ chế serializer/null serializer của provider.
+This is equivalent to calling `writeFieldName()` followed by `defaultSerializeValue()`. It also uses the provider's serializer and null-serializer mechanisms.
 
-Một serializer hoàn chỉnh có thể viết:
+A complete serializer can be written as:
 
 ```java
 public class AuditEventSerializer extends StdSerializer<AuditEvent> {
@@ -291,9 +291,9 @@ public class AuditEventSerializer extends StdSerializer<AuditEvent> {
 }
 ```
 
-### 4.2. Đăng ký custom serializer
+### 4.2. Registering a custom serializer
 
-Có thể đăng ký serializer thông qua `SimpleModule`:
+You can register the serializer through a `SimpleModule`:
 
 ```java
 SimpleModule module = new SimpleModule("audit-module");
@@ -303,29 +303,29 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Sau khi đăng ký, mọi thao tác serialize `AuditEvent` bằng mapper này sẽ dùng serializer đã đăng ký, bao gồm khi object được ghi qua `generator.writeObject(event)`.
+Once registered, any serialization of `AuditEvent` with this mapper uses the registered serializer, including when the object is written via `generator.writeObject(event)`.
 
-Hãy đăng ký module và hoàn tất cấu hình mapper trước khi mapper được dùng đồng thời. Không đăng ký serializer trong mỗi request hoặc thay đổi mapper dùng chung sau khi hoạt động serialize đã bắt đầu.
+Register modules and finish configuring the mapper before using the mapper concurrently. Do not register serializers per request or mutate a shared mapper after serialization has started.
 
-## 5. SerializerProvider và việc ủy quyền serializer
+## 5. SerializerProvider and Serializer Delegation
 
-`SerializerProvider` cung cấp ngữ cảnh serialize hiện tại: serializer đã được tìm, cấu hình, contextualization, xử lý null và các dịch vụ liên quan. Trong custom serializer, nên dùng provider để serialize object con thay vì tự tạo mapper mới.
+`SerializerProvider` supplies the current serialization context: resolved serializers, configuration, contextualization, null handling, and related services. Inside a custom serializer, use the provider to serialize nested objects instead of creating a new mapper.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `defaultSerializeValue(value, generator)` | Ghi giá trị bằng serializer phù hợp, không kèm tên field. |
-| `defaultSerializeField(name, value, generator)` | Ghi tên field và serialize giá trị tương ứng. |
-| `findValueSerializer(type, property)` | Tìm serializer cho kiểu giá trị trong ngữ cảnh property. |
-| `findTypedValueSerializer(type, cache, property)` | Tìm serializer có xử lý type information nếu cấu hình yêu cầu. |
-| `defaultSerializeNull(generator)` | Ghi JSON null bằng null serializer mặc định. |
+| `defaultSerializeValue(value, generator)` | Writes a value using an appropriate serializer without a field name. |
+| `defaultSerializeField(name, value, generator)` | Writes the field name and serializes the corresponding value. |
+| `findValueSerializer(type, property)` | Finds a serializer for a value type in a property context. |
+| `findTypedValueSerializer(type, cache, property)` | Finds a serializer that handles type information if configured. |
+| `defaultSerializeNull(generator)` | Writes JSON null using the default null serializer. |
 
-Trong phần lớn custom serializer, `defaultSerializeValue()` hoặc `defaultSerializeField()` là đủ. Chỉ tìm serializer thủ công khi cần cache hoặc điều khiển contextual/type serializer một cách cụ thể.
+In most custom serializers, `defaultSerializeValue()` or `defaultSerializeField()` is sufficient. Look up serializers manually only when caching or controlling contextual/type serializers specifically.
 
-### 5.1. Vì sao không tạo ObjectMapper mới trong serializer?
+### 5.1. Why not create a new ObjectMapper inside a serializer?
 
-Không nên làm như sau:
+Do not do the following:
 
 ```java
 @Override
@@ -339,25 +339,25 @@ public void serialize(
 }
 ```
 
-Mapper mới không nhất thiết có cùng module, naming strategy, mix-in, custom serializer hoặc cấu hình với mapper của ứng dụng. Nó còn tốn chi phí khởi tạo và có thể tạo recursion nếu serialize lại chính kiểu đang xử lý.
+A new mapper will not necessarily share the same modules, naming strategy, mix-ins, custom serializers, or settings as the application's mapper. It also incurs initialization overhead and can cause infinite recursion if it re-serializes the same type currently being handled.
 
-Hãy dùng `provider.defaultSerializeValue(value.getPayload(), generator)`. Cách này giữ payload trong cùng serialization context và tái sử dụng serializer đã được cấu hình.
+Use `provider.defaultSerializeValue(value.getPayload(), generator)`. This keeps the payload in the same serialization context and reuses configured serializers.
 
-### 5.2. Tránh gọi lại chính serializer gây recursion
+### 5.2. Avoiding recursion by re-invoking the same serializer
 
-Trong custom serializer của `AuditEvent`, đoạn sau là sai:
+Inside a custom serializer for `AuditEvent`, the following is wrong:
 
 ```java
 provider.defaultSerializeValue(value, generator);
 ```
 
-`value` vẫn là `AuditEvent`, nên provider tìm lại `AuditEventSerializer`, gọi `serialize()` lần nữa và tiếp tục lặp vô hạn.
+`value` is still an `AuditEvent`, so the provider looks up `AuditEventSerializer` again, calls `serialize()` again, and loops infinitely.
 
-Trong serializer của một kiểu, hãy ghi các field cần thiết hoặc ủy quyền cho serializer của các kiểu con. Nếu mục tiêu là mở rộng serializer bean mặc định của cùng kiểu, cần một thiết kế chuyên biệt như modifier/delegate serializer; không gọi trực tiếp lại serializer hiện tại thông qua provider.
+Inside a type's serializer, write the required fields or delegate to serializers for child types. If the goal is to extend the default bean serializer for the same type, a dedicated design such as a serializer modifier or delegating serializer is needed; do not directly call back into the current serializer through the provider.
 
-## 6. Kết hợp serializer mặc định và custom serializer cho object con
+## 6. Combining Default and Custom Serializers for Child Objects
 
-Một custom serializer không cần tự biết mọi kiểu object có thể xuất hiện bên trong. Ví dụ, `Envelope` chứa `User`, `List<Order>` và một timestamp:
+A custom serializer does not need to know every object type that may appear inside. For example, `Envelope` contains `User`, `List<Order>`, and a timestamp:
 
 ```java
 public class Envelope {
@@ -366,11 +366,11 @@ public class Envelope {
     private User user;
     private List<Order> orders;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Serializer có thể tự ghi phần metadata và ủy quyền object con:
+The serializer can write the metadata itself and delegate child objects:
 
 ```java
 public class EnvelopeSerializer extends StdSerializer<Envelope> {
@@ -396,13 +396,13 @@ public class EnvelopeSerializer extends StdSerializer<Envelope> {
 }
 ```
 
-Nếu mapper đã đăng ký `JavaTimeModule`, `Instant` được serialize theo cấu hình Java Time. Nếu `User` hoặc `Order` có annotation hay custom serializer, các quy tắc đó vẫn được áp dụng. Serializer của envelope chỉ quyết định thứ tự và cấu trúc field cấp ngoài.
+If the mapper has `JavaTimeModule` registered, `Instant` is serialized according to Java Time settings. If `User` or `Order` has annotations or custom serializers, those rules still apply. The envelope serializer only determines the outer field order and structure.
 
-Đây là lợi ích lớn của việc ủy quyền: serializer tổng hợp không phải lặp lại logic của từng kiểu con.
+This is a major benefit of delegation: the composite serializer does not have to duplicate logic for each nested type.
 
-## 7. Ghi collection và map bằng generator kết hợp serializer
+## 7. Writing Collections and Maps with Generator + Serializers
 
-Khi muốn kiểm soát container nhưng vẫn dùng serializer cho từng phần tử, có thể tự mở array rồi ghi object lần lượt:
+When you want to control the container while still using serializers for individual elements, you can open the array manually and write objects one by one:
 
 ```java
 generator.writeArrayFieldStart("users");
@@ -412,7 +412,7 @@ for (User user : users) {
 generator.writeEndArray();
 ```
 
-Với map, cần ghi field name của từng entry rồi serialize value:
+For a map, write each entry's field name and then serialize its value:
 
 ```java
 generator.writeObjectFieldStart("usersById");
@@ -423,18 +423,18 @@ for (Map.Entry<String, User> entry : usersById.entrySet()) {
 generator.writeEndObject();
 ```
 
-Nếu không cần kiểm soát cấu trúc container, có thể đơn giản ủy quyền cả collection:
+If container-level control is unnecessary, you can simply delegate the entire collection:
 
 ```java
 generator.writeFieldName("users");
 generator.writeObject(users);
 ```
 
-Jackson sẽ serialize collection và từng phần tử theo serializer đã cấu hình. Tự mở array/map chỉ cần thiết khi muốn chèn metadata, lọc phần tử hoặc thay đổi thứ tự/định dạng cấu trúc.
+Jackson serializes the collection and each element according to the configured serializers. Opening the array/map manually is only needed when inserting metadata, filtering elements, or changing structural order/formatting.
 
-## 8. Pretty printing và cấu hình generator
+## 8. Pretty Printing and Generator Configuration
 
-Generator có thể ghi JSON compact hoặc dễ đọc. Để dùng default pretty printer:
+The generator can write compact or readable JSON. To use the default pretty printer:
 
 ```java
 try (JsonGenerator generator = mapper.createGenerator(writer)) {
@@ -447,15 +447,15 @@ try (JsonGenerator generator = mapper.createGenerator(writer)) {
 }
 ```
 
-Pretty printer định dạng cả token ghi thủ công lẫn token do serializer object phát ra, vì tất cả cùng đi qua một generator.
+The pretty printer formats both manually written tokens and tokens emitted by object serializers, because all of them flow through the same generator.
 
-Có thể cấu hình các feature của generator trước khi bắt đầu ghi. Ví dụ, `StreamWriteFeature.AUTO_CLOSE_TARGET` điều khiển việc đóng output target khi generator đóng. Nếu target do caller quản lý và cần tiếp tục sử dụng sau khi đóng generator, hãy tắt auto-close phù hợp hoặc tổ chức vòng đời target ở scope bên ngoài.
+Generator features can be configured before writing begins. For example, `StreamWriteFeature.AUTO_CLOSE_TARGET` controls whether the output target is closed when the generator closes. If the target is managed by the caller and must remain usable after closing the generator, disable auto-close appropriately or manage the target's lifecycle in an outer scope.
 
-Không thay đổi cấu hình generator giữa lúc đang ghi một cấu trúc JSON nếu điều đó có thể làm output không nhất quán. Cấu hình định dạng nên được thiết lập trước khi phát token đầu tiên.
+Do not change generator configuration midway through writing a JSON structure if doing so could produce inconsistent output. Formatting configuration should be set before emitting the first token.
 
-## 9. Quản lý output và tài nguyên
+## 9. Output and Resource Management
 
-`JsonGenerator` triển khai `Closeable`. Đóng generator sẽ hoàn tất cấu trúc được cấu hình auto-close, flush dữ liệu và giải phóng buffer nội bộ. Dùng `try-with-resources` để tránh rò rỉ tài nguyên:
+`JsonGenerator` implements `Closeable`. Closing the generator completes auto-closeable structures, flushes buffered data, and releases internal buffers. Use `try-with-resources` to prevent resource leaks:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path);
@@ -467,81 +467,81 @@ try (OutputStream output = Files.newOutputStream(path);
 }
 ```
 
-Nếu generator được tạo trên một `Writer` hoặc `OutputStream` mà thành phần khác sở hữu, hãy xác định ai có trách nhiệm đóng target. `AUTO_CLOSE_TARGET` thường được bật mặc định; có thể tắt khi cần giữ target mở sau khi generator đóng.
+If the generator is created on a `Writer` or `OutputStream` owned by another component, clarify who is responsible for closing the target. `AUTO_CLOSE_TARGET` is typically enabled by default; disable it when the target must remain open after the generator closes.
 
-Với output byte, nếu cần encoding cụ thể, tạo generator bằng overload phù hợp hoặc cung cấp `OutputStreamWriter` có charset rõ ràng. Ví dụ:
+For byte output requiring a specific encoding, create the generator with the appropriate overload or provide an `OutputStreamWriter` with an explicit charset. Example:
 
 ```java
 try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
      JsonGenerator generator = mapper.createGenerator(writer)) {
-    // Ghi JSON
+    // Write JSON
 }
 ```
 
-Đừng đóng target trước khi generator hoàn tất. Nếu nhiều thành phần cùng ghi vào một stream, phải bảo đảm các thao tác tuần tự và cùng tuân theo một cấu trúc JSON hợp lệ.
+Do not close the target before the generator finishes. If multiple components write to the same stream, ensure operations are sequential and jointly conform to a valid JSON structure.
 
-## 10. So sánh các cách ghi object
+## 10. Comparing Ways to Write Objects
 
-| Cách | Phù hợp khi | Điểm cần chú ý |
+| Approach | Appropriate when | Key considerations |
 |---|---|---|
-| `generator.writeObject(value)` | Đang ghi token thủ công và muốn chèn một object | Generator phải có codec phù hợp |
-| `provider.defaultSerializeValue(value, generator)` | Đang ở trong custom serializer và muốn serialize object con | Dùng serialization context hiện tại |
-| `provider.defaultSerializeField(name, value, generator)` | Cần ghi field name và serialize giá trị con | Hữu ích trong custom serializer |
-| `mapper.writeValue(output, value)` | Muốn serialize toàn bộ một giá trị ra output | Mapper điều khiển toàn bộ thao tác ghi |
-| `mapper.writerFor(type).writeValue(generator, value)` | Cần writer có kiểu/cấu hình riêng | Phải hiểu vòng đời generator và writer |
+| `generator.writeObject(value)` | Writing tokens manually and inserting an object | Generator must have a suitable codec |
+| `provider.defaultSerializeValue(value, generator)` | Inside a custom serializer and serializing a child object | Uses the current serialization context |
+| `provider.defaultSerializeField(name, value, generator)` | Need to write a field name and serialize a child value | Useful inside custom serializers |
+| `mapper.writeValue(output, value)` | Serializing a complete single value to output | Mapper controls the entire write operation |
+| `mapper.writerFor(type).writeValue(generator, value)` | Need a writer with a specific root type/configuration | Must understand generator and writer lifecycles |
 
-Khi đang tự điều khiển cấu trúc bằng generator, `writeObject()` hoặc `SerializerProvider` thường tự nhiên nhất. Khi chỉ muốn ghi một object hoàn chỉnh, `ObjectMapper.writeValue()` đơn giản hơn.
+When controlling structure manually with a generator, `writeObject()` or `SerializerProvider` is usually the most natural. When simply writing a complete object, `ObjectMapper.writeValue()` is simpler.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-### Generator không có codec
+### Generator lacks a codec
 
-Token scalar vẫn có thể ghi bình thường, nhưng ghi POJO bằng `writeObject()` cần codec. Tạo generator bằng `mapper.createGenerator()` hoặc gắn mapper bằng `generator.setCodec(mapper)`.
+Scalar tokens can still be written normally, but writing POJOs with `writeObject()` requires a codec. Create the generator via `mapper.createGenerator()` or attach the mapper via `generator.setCodec(mapper)`.
 
-### Ghi field name sai vị trí
+### Writing a field name in the wrong position
 
-`writeFieldName()` chỉ hợp lệ khi generator đang ở trong object và đang chờ một field. Trong array, ghi trực tiếp giá trị bằng `writeObject()` hoặc các phương thức scalar. Hãy theo dõi trạng thái cấu trúc bắt đầu/kết thúc để không tạo JSON sai.
+`writeFieldName()` is valid only when the generator is inside an object and expecting a field. Inside an array, write values directly with `writeObject()` or scalar methods. Track start/end structural state to avoid producing invalid JSON.
 
-### Tự serialize object con bằng chuỗi JSON
+### Serializing a nested object into a JSON string
 
-Không gọi `mapper.writeValueAsString(child)` rồi ghi chuỗi đó bằng `writeStringField()`. Cách đó tạo một JSON string chứa văn bản JSON, thay vì object lồng nhau. Dùng `writeObject(child)` hoặc `defaultSerializeField()` để ghi đúng kiểu JSON.
+Do not call `mapper.writeValueAsString(child)` and write that string with `writeStringField()`. That produces a JSON string containing JSON text instead of a nested object. Use `writeObject(child)` or `defaultSerializeField()` to write the proper JSON type.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 generator.writeStringField("payload", mapper.writeValueAsString(user));
 ```
 
-Output sẽ có dạng `"payload": "{\"id\":25,...}"`, tức payload là string.
+Output will look like `"payload": "{\"id\":25,...}"`, meaning payload is a string.
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 generator.writeFieldName("payload");
 generator.writeObject(user);
 ```
 
-Output có dạng `"payload": {"id":25,...}`, tức payload là object.
+Output looks like `"payload": {"id":25,...}`, meaning payload is an object.
 
-### Tạo mapper mới bên trong custom serializer
+### Creating a new mapper inside a custom serializer
 
-Mapper mới có thể mất cấu hình/module và tạo recursion. Dùng `SerializerProvider` để ủy quyền object con.
+A new mapper can lose configuration/modules and cause recursion. Use `SerializerProvider` to delegate nested objects.
 
-### Gọi lại serializer của chính kiểu hiện tại
+### Calling the serializer for the current type recursively
 
-`provider.defaultSerializeValue(value, generator)` bên trong serializer của cùng kiểu có thể gọi lại chính serializer đó vô hạn. Hãy ghi các field hoặc ủy quyền cho kiểu con.
+Calling `provider.defaultSerializeValue(value, generator)` inside the serializer for the same type can invoke that serializer infinitely. Write the fields directly or delegate to child types.
 
-### Đóng generator quá sớm
+### Closing the generator too early
 
-Sau khi generator đóng, không thể tiếp tục ghi token vào nó. Chỉ đóng ở nơi sở hữu vòng đời output; nếu generator được truyền vào một helper, helper thường không nên tự đóng generator của caller.
+Once a generator is closed, no further tokens can be written to it. Close it only where the output lifecycle is owned; if a generator is passed into a helper, the helper should generally not close the caller's generator.
 
-### Áp dụng @JsonInclude cho field envelope được ghi thủ công
+### Expecting @JsonInclude to affect manually written envelope fields
 
-Annotation inclusion trên DTO con chỉ ảnh hưởng property bên trong DTO. Field envelope được ghi bằng generator cần được code điều khiển quyết định có xuất hay không.
+Inclusion annotations on a child DTO only affect properties inside that DTO. Envelope fields written directly by the generator must be conditionally written or omitted by the controlling code.
 
-## 12. Ví dụ hoàn chỉnh: serializer của envelope ủy quyền payload
+## 12. Complete Example: An Envelope Serializer Delegating the Payload
 
-Ví dụ dưới đây kết hợp module custom serializer, generator và serializer mặc định của DTO con:
+The following example combines a custom serializer module, a generator, and the default serializer of a child DTO:
 
 ```java
 public class EventEnvelope {
@@ -586,7 +586,7 @@ public class EventEnvelopeSerializer extends StdSerializer<EventEnvelope> {
 }
 ```
 
-Đăng ký serializer:
+Registering the serializer:
 
 ```java
 SimpleModule eventModule = new SimpleModule("event-module");
@@ -596,7 +596,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(eventModule);
 ```
 
-Serialize envelope:
+Serializing the envelope:
 
 ```java
 EventEnvelope envelope = new EventEnvelope(
@@ -612,7 +612,7 @@ try (JsonGenerator generator = mapper.createGenerator(output)) {
 System.out.println(output);
 ```
 
-Ở đây, generator gọi `EventEnvelopeSerializer` thông qua mapper. Serializer ghi event và version bằng token thủ công, rồi dùng provider để serialize payload `User`. Kết quả có dạng:
+Here, the generator invokes `EventEnvelopeSerializer` through the mapper. The serializer writes `event` and `version` using manual tokens, then uses the provider to serialize the `User` payload. The result looks like:
 
 ```json
 {
@@ -625,19 +625,19 @@ System.out.println(output);
 }
 ```
 
-Nếu payload là một kiểu Java khác, provider sẽ tìm serializer tương ứng theo mapper đã đăng ký. Serializer envelope không cần biết cấu trúc chi tiết của mọi payload.
+If the payload is another Java type, the provider resolves the corresponding serializer registered on the mapper. The envelope serializer does not need to know the detailed structure of every payload.
 
-## 13. Nguyên tắc lựa chọn
+## 13. Selection Principles
 
-- Dùng generator để kiểm soát cấu trúc JSON, thứ tự field, metadata hoặc xử lý tuần tự.
-- Dùng `generator.writeObject()` khi đang ở ngoài custom serializer và generator đã gắn codec.
-- Dùng `SerializerProvider.defaultSerializeValue()` hoặc `defaultSerializeField()` khi đang viết custom serializer và cần serialize object con.
-- Đăng ký custom serializer bằng module trước khi mapper được chia sẻ.
-- Không tự tạo `ObjectMapper` mới trong serializer; hãy giữ cùng serialization context.
-- Không serialize object con thành String rồi ghi nó như một JSON string nếu mục tiêu là object/array lồng nhau.
-- Theo dõi trạng thái object/array và chỉ ghi field name ở đúng vị trí.
-- Xác định quyền sở hữu generator và output target, đóng tài nguyên ở đúng scope.
+- Use a generator to control JSON structure, field order, metadata, or sequential processing.
+- Use `generator.writeObject()` when outside a custom serializer and the generator has a codec attached.
+- Use `SerializerProvider.defaultSerializeValue()` or `defaultSerializeField()` when writing a custom serializer and needing to serialize child objects.
+- Register custom serializers via modules before sharing the mapper.
+- Do not create a new `ObjectMapper` inside a serializer; keep the same serialization context.
+- Do not serialize a child object to a String and write it as a JSON string when the goal is a nested object/array.
+- Track object/array state and write field names only in valid positions.
+- Clarify ownership of the generator and output target, and close resources in the appropriate scope.
 
-## Kết luận
+## Conclusion
 
-`JsonGenerator` và serializer Databind có thể cùng ghi vào một output. Generator kiểm soát phần token và cấu trúc do ứng dụng định nghĩa; `writeObject()` hoặc `SerializerProvider` ủy quyền object con cho serializer phù hợp. Tạo generator từ `ObjectMapper` giúp giữ codec và cấu hình chung, còn custom serializer có thể dùng provider để tái sử dụng serializer mặc định hoặc serializer đã đăng ký cho các kiểu con. Cách kết hợp này tạo JSON tuần tự, rõ ràng và dễ mở rộng mà không phải tự dựng chuỗi hoặc lặp lại logic ánh xạ object.
+`JsonGenerator` and Databind serializers can write together to the same output. The generator controls the application-defined tokens and structure; `writeObject()` or `SerializerProvider` delegates nested objects to the appropriate serializers. Creating the generator from `ObjectMapper` preserves the shared codec and configuration, while custom serializers can use the provider to reuse default or registered serializers for child types. This combination produces JSON sequentially, cleanly, and extensibly without manual string building or duplicating object-mapping logic.

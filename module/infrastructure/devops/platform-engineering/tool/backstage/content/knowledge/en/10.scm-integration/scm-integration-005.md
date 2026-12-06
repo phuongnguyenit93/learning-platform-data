@@ -1,62 +1,62 @@
-# Quản lý host riêng, API endpoint và chứng thư của dịch vụ SCM nội bộ trong Backstage
+# Managing private hosts, API endpoints, and certificates for internal SCM services in Backstage
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Nhiều tổ chức vận hành GitHub Enterprise, GitLab Self-Managed hoặc Bitbucket Data Center bên trong mạng doanh nghiệp. Các máy chủ này có thể dùng DNS nội bộ, cổng hoặc context path riêng, API endpoint khác dịch vụ công cộng và chứng thư TLS được ký bởi CA nội bộ. Để Backstage đọc repository, nhập Software Catalog hoặc tạo repository từ Software Template, backend phải phân giải đúng host, gọi đúng endpoint và tin cậy chuỗi chứng thư của máy chủ.
+Many organizations operate GitHub Enterprise, self-managed GitLab, or Bitbucket Data Center inside a corporate network. These servers may use internal DNS, custom ports or context paths, API endpoints that differ from public SaaS offerings, and TLS certificates signed by an internal CA. For Backstage to read repositories, import into the Software Catalog, or create repositories from Software Templates, the backend must resolve the right host, call the right endpoint, and trust the server's certificate chain.
 
-Bài học thuộc chương **Tích hợp SCM** của module `DEVOPS_BACKSTAGE`, hướng dẫn cách khai báo host riêng, API endpoint, thông tin xác thực và CA cho dịch vụ nội bộ. Trọng tâm là luồng kết nối từ Backstage backend tới SCM; các plugin có thể dùng chung cấu hình tích hợp nhưng mỗi plugin vẫn có thể yêu cầu quyền và endpoint riêng.
+This lesson belongs to the **SCM Integration** chapter of the `DEVOPS_BACKSTAGE` module and guides you through declaring private hosts, API endpoints, authentication details, and internal CAs. The focus is the connection flow from the Backstage backend to the SCM; plugins may share an integration configuration while each plugin can still require its own permissions and endpoints.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `host`, `baseUrl`, `apiBaseUrl` và `rawBaseUrl`.
-2. Cấu hình GitHub Enterprise, GitLab Self-Managed và Bitbucket Server/Data Center.
-3. Hiểu vai trò của `integrations` và cấu hình `connections` trong các backend mới.
-4. Cấp token/credential theo nguyên tắc quyền tối thiểu và phân biệt credential SCM với thông tin đăng nhập người dùng.
-5. Cấu hình Node.js tin cậy CA nội bộ bằng `NODE_EXTRA_CA_CERTS`.
-6. Kiểm tra DNS, API endpoint, chứng thư và quyền truy cập để khoanh vùng lỗi kết nối.
+1. Distinguish `host`, `baseUrl`, `apiBaseUrl`, and `rawBaseUrl`.
+2. Configure GitHub Enterprise, self-managed GitLab, and Bitbucket Server/Data Center.
+3. Understand the role of `integrations` and `connections` configuration in the new backend system.
+4. Provision tokens/credentials following least privilege and distinguish SCM credentials from user sign-in details.
+5. Configure Node.js to trust internal CAs using `NODE_EXTRA_CA_CERTS`.
+6. Verify DNS, API endpoints, certificates, and access permissions to isolate connectivity errors.
 
-## 2. Hiểu các địa chỉ trong một SCM self-hosted
+## 2. Understanding addresses in a self-hosted SCM
 
-### 2.1. Bốn khái niệm không nên đánh đồng
+### 2.1. Four concepts not to conflate
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| `host` | Host của SCM, dùng để nhận diện URL repository và chọn cấu hình tích hợp tương ứng | `git.example.corp` |
-| `baseUrl` | URL gốc của dịch vụ web/instance khi integration có hỗ trợ trường này | `https://gitlab.example.corp` |
-| `apiBaseUrl` | URL gốc của REST API | `https://gitlab.example.corp/api/v4` |
-| `rawBaseUrl` | Endpoint dùng để tải nội dung file thô từ repository, áp dụng với GitHub integration | `https://ghe.example.corp/raw` |
+| `host` | The SCM host, used to identify repository URLs and match the corresponding integration config | `git.example.corp` |
+| `baseUrl` | Root URL of the web service/instance when supported by the integration | `https://gitlab.example.corp` |
+| `apiBaseUrl` | Root URL of the REST API | `https://gitlab.example.corp/api/v4` |
+| `rawBaseUrl` | Endpoint used to fetch raw file contents from repositories, applicable to GitHub integrations | `https://ghe.example.corp/raw` |
 
-`host` thường chỉ chứa hostname; không ghi `https://` hoặc path vào trường này. Với các backend connection dùng chiến lược tra cứu theo host, Backstage phân tích URL mà plugin cung cấp rồi so khớp host chính xác. Nếu repository URL trỏ tới host khác, connection có thể không được chọn dù API endpoint đúng.
+`host` normally contains only the hostname; do not include `https://` or paths in this field. For backend connections using host-based lookup strategies, Backstage parses the URL provided by a plugin and performs an exact host match. If a repository URL points to another host, the connection may not be selected even if the API endpoint is valid.
 
-Các URL `baseUrl`, `apiBaseUrl` và `rawBaseUrl` cần có scheme `https://` trong môi trường production. `apiBaseUrl` phải trỏ tới API của đúng sản phẩm và phiên bản; không tự suy ra rằng mọi SCM đều dùng `/api/v3` hoặc `/api/v4`.
+`baseUrl`, `apiBaseUrl`, and `rawBaseUrl` should use the `https://` scheme in production environments. `apiBaseUrl` must point to the exact product and API version; never assume every SCM uses `/api/v3` or `/api/v4`.
 
-### 2.2. Ví dụ về các endpoint
+### 2.2. Endpoint examples
 
-| Dịch vụ | URL web/repository | API endpoint phổ biến |
+| Service | Web/repository URL | Common API endpoint |
 | --- | --- | --- |
 | GitHub Enterprise Server | `https://ghe.example.corp/acme/payment-api` | `https://ghe.example.corp/api/v3` |
 | GitLab Self-Managed | `https://gitlab.example.corp/platform/payment-api` | `https://gitlab.example.corp/api/v4` |
 | Bitbucket Server/Data Center | `https://bitbucket.example.corp/projects/PLAT/repos/payment-api` | `https://bitbucket.example.corp/rest/api/1.0` |
 
-Các đường dẫn trên là ví dụ phổ biến. Nếu reverse proxy đặt ứng dụng dưới context path, chẳng hạn `/bitbucket`, hãy dùng URL thực tế mà người dùng và backend truy cập được, ví dụ `https://bitbucket.example.corp/bitbucket/rest/api/1.0`. Không thêm context path vào `host`.
+The paths above are common examples. If a reverse proxy mounts the application under a context path such as `/bitbucket`, use the actual URL reachable by users and the backend—for example, `https://bitbucket.example.corp/bitbucket/rest/api/1.0`. Do not append the context path to `host`.
 
-### 2.3. Đảm bảo backend nhìn thấy đúng host
+### 2.3. Ensuring the backend sees the right host
 
-Backstage backend cần phân giải DNS và truy cập mạng tới SCM. Kiểm tra các điểm sau:
+The Backstage backend must be able to resolve DNS and reach the SCM over the network. Verify the following:
 
-- DNS của container/VM Backstage phân giải đúng hostname nội bộ.
-- Firewall và proxy cho phép backend đi tới cổng HTTPS của SCM.
-- URL trong `catalog-info.yaml`, `RepoUrlPicker`, cấu hình integration và `host` dùng cùng hostname chuẩn.
-- Nếu có load balancer hoặc reverse proxy, nó chuyển tiếp đúng API path, header và TLS.
-- Không trộn hostname nội bộ với alias public nếu hai tên đó được xem là hai host khác nhau trong cấu hình.
+- DNS inside the Backstage container/VM resolves the internal hostname accurately.
+- Firewalls and proxies allow the backend to reach the SCM's HTTPS port.
+- URLs in `catalog-info.yaml`, `RepoUrlPicker`, integration configs, and `host` use the same canonical hostname.
+- If a load balancer or reverse proxy is present, it forwards API paths, headers, and TLS properly.
+- Do not mix internal hostnames with public aliases if the two names are treated as separate hosts in configuration.
 
-Một máy lập trình viên truy cập được Git server không chứng minh rằng container production của Backstage cũng truy cập được. Hãy kiểm tra từ đúng môi trường chạy backend.
+A developer workstation reaching the Git server does not prove the Backstage production container can reach it. Always verify from the exact backend runtime environment.
 
-## 3. Cấu hình SCM trong app-config.yaml
+## 3. Configuring SCMs in app-config.yaml
 
 ### 3.1. GitHub Enterprise
 
-GitHub integration hỗ trợ `github.com` và GitHub Enterprise. Với host Enterprise, khai báo rõ API v3 và raw content endpoint:
+The GitHub integration supports `github.com` and GitHub Enterprise. For Enterprise hosts, explicitly declare the v3 API and raw content endpoints:
 
 ```yaml
 integrations:
@@ -67,18 +67,18 @@ integrations:
       token: ${GHE_TOKEN}
 ```
 
-- `host` khớp hostname trong URL repository, ví dụ `https://ghe.example.corp/acme/payment-api`.
-- `apiBaseUrl` trỏ tới REST API v3 của GitHub Enterprise.
-- `rawBaseUrl` trỏ tới endpoint phục vụ nội dung file thô.
-- `token` là credential backend dùng khi gọi SCM; giá trị được lấy từ biến môi trường.
+- `host` matches the hostname in repository URLs, e.g. `https://ghe.example.corp/acme/payment-api`.
+- `apiBaseUrl` points to GitHub Enterprise's REST API v3.
+- `rawBaseUrl` points to the endpoint serving raw file contents.
+- `token` is the backend credential used when calling the SCM; its value comes from an environment variable.
 
-Với GitHub Enterprise, API thường ở `https://<host>/api/v3` hoặc `https://api.<host>` tùy cách triển khai. Hãy xác nhận URL API thực tế của instance. `apiBaseUrl` và `rawBaseUrl` không có dấu `/` ở cuối trong cấu hình ví dụ của tài liệu Backstage.
+For GitHub Enterprise, the API typically lives at `https://<host>/api/v3` or `https://api.<host>` depending on deployment. Confirm the actual API URL of your instance. `apiBaseUrl` and `rawBaseUrl` omit trailing `/` in Backstage documentation examples.
 
-Nếu dùng GitHub App, cấu hình danh sách `apps` thay cho token tĩnh khi integration và plugin hỗ trợ. Private key, client secret và các thông tin App phải được cấp từ secret manager hoặc biến môi trường; không commit file credential vào Git.
+If using a GitHub App, configure the `apps` list instead of a static token where supported by the integration and plugins. Private keys, client secrets, and App details must be supplied from a secret manager or environment variables; never commit credential files to Git.
 
 ### 3.2. GitLab Self-Managed
 
-GitLab integration cho phép khai báo host riêng, URL web của instance và API v4:
+The GitLab integration lets you declare a private host, instance web URL, and API v4:
 
 ```yaml
 integrations:
@@ -89,13 +89,13 @@ integrations:
       token: ${GITLAB_TOKEN}
 ```
 
-`baseUrl` là URL gốc của GitLab instance; `apiBaseUrl` là REST API. Nếu GitLab được publish dưới context path, hãy xác minh cấu hình external URL và endpoint API thực tế trước khi khai báo.
+`baseUrl` is the root URL of the GitLab instance; `apiBaseUrl` is the REST API. If GitLab is published under a context path, verify the external URL configuration and actual API endpoint before declaring them.
 
-Tài liệu integration GitLab hiện hành nêu các scope token cần thiết tùy thao tác; với quy trình có đọc repository và ghi repository, token có thể cần `api`, `read_repository` và `write_repository`. Chỉ cấp scope mà các tính năng Backstage thực sự dùng. Nếu chỉ nhập metadata từ repository, hãy kiểm tra xem token read-only có đáp ứng được nhu cầu hay không.
+Current GitLab integration documentation specifies required token scopes depending on operations; for workflows that both read and write repositories, the token may need `api`, `read_repository`, and `write_repository`. Grant only scopes actually needed by your Backstage features. If only importing metadata from repositories, verify whether a read-only token suffices.
 
-### 3.3. Bitbucket Server hoặc Data Center
+### 3.3. Bitbucket Server or Data Center
 
-Bitbucket Server/Data Center dùng khóa `bitbucketServer` trong `integrations`:
+Bitbucket Server/Data Center uses the `bitbucketServer` key under `integrations`:
 
 ```yaml
 integrations:
@@ -105,17 +105,17 @@ integrations:
       token: ${BITBUCKET_SERVER_TOKEN}
 ```
 
-Nếu instance dùng context path `/bitbucket`, endpoint có thể là:
+If the instance uses the `/bitbucket` context path, the endpoint might be:
 
 ```yaml
 apiBaseUrl: https://bitbucket.example.corp/bitbucket/rest/api/1.0
 ```
 
-Bitbucket Server integration cũng hỗ trợ Basic Auth qua `username` và `password` ở những cấu hình tương ứng. Ưu tiên token hoặc cơ chế xác thực được tổ chức quản lý tập trung. Không dùng cấu hình Bitbucket Cloud cho Bitbucket Server/Data Center vì đây là các loại dịch vụ và endpoint khác nhau.
+The Bitbucket Server integration also supports Basic Auth via `username` and `password` in applicable configurations. Prefer tokens or centrally managed authentication mechanisms. Do not use Bitbucket Cloud configurations for Bitbucket Server/Data Center, as they are different service types and endpoints.
 
-### 3.4. Khai báo nhiều SCM host
+### 3.4. Declaring multiple SCM hosts
 
-Có thể khai báo nhiều máy chủ cùng loại trong một danh sách. Ví dụ:
+Multiple servers of the same type can be declared in a single list. Example:
 
 ```yaml
 integrations:
@@ -136,15 +136,15 @@ integrations:
       token: ${GITLAB_INTERNAL_TOKEN}
 ```
 
-Khi có nhiều host, URL repository là căn cứ để integration chọn cấu hình. Không khai báo hai entry trùng host cho cùng một loại integration nếu không có cơ chế phân biệt được hỗ trợ; điều này có thể gây mơ hồ khi chọn credential.
+When multiple hosts exist, the repository URL determines which configuration the integration selects. Do not declare two entries with duplicate hosts under the same integration type unless a supported disambiguation mechanism exists; doing so can cause ambiguity when selecting credentials.
 
-## 4. integrations và connections: dùng đúng cơ chế
+## 4. integrations and connections: using the right mechanism
 
 ### 4.1. `integrations`
 
-`integrations` là cấu hình SCM phổ biến ở root của `app-config.yaml`. Các thư viện tích hợp và tính năng như Catalog location processing, Catalog Import hoặc Scaffolder có thể sử dụng thông tin host và credential tại đây.
+`integrations` is the standard SCM configuration at the root of `app-config.yaml`. Integration libraries and features such as Catalog location processing, Catalog Import, or Scaffolder can consume host and credential details here.
 
-Ví dụ GitHub Enterprise:
+GitHub Enterprise example:
 
 ```yaml
 integrations:
@@ -155,9 +155,9 @@ integrations:
       token: ${GHE_TOKEN}
 ```
 
-### 4.2. `connections` trong backend system mới
+### 4.2. `connections` in the new backend system
 
-Backstage có Connections service để backend plugin/module lấy endpoint và credential theo loại dịch vụ, host và phạm vi plugin. Ví dụ:
+Backstage provides a Connections service so backend plugins/modules can obtain endpoints and credentials by service type, host, and plugin scope. Example:
 
 ```yaml
 connections:
@@ -171,13 +171,13 @@ connections:
         token: ${GHE_TOKEN}
 ```
 
-Với connection kiểu host lookup, `host` phải khớp host được phân tích từ URL repository; không đưa scheme hoặc path vào đó. Có thể khai báo nhiều connection cùng loại nếu mỗi entry có host khác nhau. Connections service hiện được tài liệu Backstage đánh dấu là **experimental**, vì vậy cấu trúc có thể thay đổi theo phiên bản.
+With host-lookup connections, `host` must match the host parsed from the repository URL; do not include the scheme or path. Multiple connections of the same type can be declared if each entry has a distinct host. The Connections service is currently marked **experimental** in Backstage documentation, so its schema may change across versions.
 
-`integrations` và `connections` phục vụ các API/consumer khác nhau. Không mặc định rằng khai báo một bên sẽ tự cấu hình bên còn lại. Hãy kiểm tra plugin đang dùng API tích hợp SCM truyền thống hay Connections service trước khi chọn cấu hình. Tránh sao chép cả hai block theo thói quen nếu plugin không yêu cầu, vì điều đó làm tăng số credential và nguồn cấu hình phải quản lý.
+`integrations` and `connections` serve different APIs/consumers. Do not assume declaring one automatically configures the other. Verify whether your plugin uses traditional SCM integration APIs or the Connections service before choosing a configuration. Avoid duplicating both blocks out of habit when plugins do not require both, as that increases the number of credentials and config sources to maintain.
 
-### 4.3. Phạm vi credential theo plugin
+### 4.3. Scoping credentials by plugin
 
-Connections service hỗ trợ nhiều authentication entry và có thể giới hạn entry cho plugin cụ thể. Điều này hữu ích khi Catalog chỉ cần quyền đọc còn Scaffolder cần quyền tạo repository:
+The Connections service supports multiple authentication entries and can restrict entries to specific plugins. This is useful when Catalog only needs read permissions while Scaffolder needs repository creation permissions:
 
 ```yaml
 connections:
@@ -198,41 +198,41 @@ connections:
             - scaffolder
 ```
 
-Đây là ví dụ cho Connections service; khả năng scoping phụ thuộc plugin consumer và phiên bản Backstage. Nếu plugin không hỗ trợ Connections hoặc plugin scoping, hãy cấu hình credential theo cơ chế tích hợp mà plugin đó yêu cầu.
+This example applies to the Connections service; scoping capabilities depend on plugin consumers and the Backstage version. If a plugin does not support Connections or plugin scoping, configure credentials using the integration mechanism that plugin requires.
 
-## 5. Phân biệt SCM credential và đăng nhập người dùng
+## 5. Distinguishing SCM credentials from user sign-in
 
-Thông tin trong `integrations` hoặc `connections` thường là credential để **backend Backstage** đọc repository, truy vấn API hoặc publish mã nguồn. Cấu hình OAuth/SAML/identity provider trong `auth.providers` dùng cho **người dùng đăng nhập vào portal**. Hai mục đích khác nhau:
+Entries in `integrations` or `connections` are typically credentials for the **Backstage backend** to read repositories, query APIs, or publish source code. OAuth/SAML/identity provider configs in `auth.providers` are for **users signing into the portal**. These two purposes are distinct:
 
-| Cấu hình | Dùng cho | Ví dụ |
+| Configuration | Used for | Example |
 | --- | --- | --- |
-| `integrations.github` | Backend truy cập GitHub/GitHub Enterprise | PAT hoặc GitHub App |
-| `integrations.gitlab` | Backend truy cập GitLab | Access token |
-| `integrations.bitbucketServer` | Backend truy cập Bitbucket Server | Personal access token hoặc Basic Auth |
-| `auth.providers.github` | Người dùng đăng nhập Backstage bằng GitHub OAuth | Client ID, client secret, callback |
-| `auth.providers.gitlab` | Người dùng đăng nhập Backstage bằng GitLab OAuth | Client ID, client secret, callback URL |
+| `integrations.github` | Backend accessing GitHub/GitHub Enterprise | PAT or GitHub App |
+| `integrations.gitlab` | Backend accessing GitLab | Access token |
+| `integrations.bitbucketServer` | Backend accessing Bitbucket Server | Personal access token or Basic Auth |
+| `auth.providers.github` | Users signing into Backstage via GitHub OAuth | Client ID, client secret, callback |
+| `auth.providers.gitlab` | Users signing into Backstage via GitLab OAuth | Client ID, client secret, callback URL |
 
-Một token có thể đọc được repository không có nghĩa nó là OAuth client dùng cho đăng nhập. Ngược lại, OAuth client đăng nhập người dùng không tự động cấp quyền cho Catalog đọc tất cả repository. Hãy thiết lập riêng theo từng use case.
+A token capable of reading repositories does not mean it is an OAuth client for login. Conversely, a user-login OAuth client does not automatically grant the Catalog permission to read all repositories. Configure each separately by use case.
 
-## 6. Chọn quyền truy cập và lưu credential
+## 6. Choosing access permissions and storing credentials
 
-### 6.1. Quyền tối thiểu theo tác vụ
+### 6.1. Least privilege by task
 
-Trước khi tạo token, liệt kê tính năng cần dùng:
+Before creating tokens, list the features needed:
 
-| Tác vụ Backstage | Quyền cần kiểm tra |
+| Backstage task | Permissions to check |
 | --- | --- |
-| Đọc `catalog-info.yaml` từ repository riêng tư | Quyền đọc repository tương ứng |
-| Đồng bộ User/Group từ tổ chức | Quyền đọc organization/group và hồ sơ người dùng |
-| Catalog Import hoặc tạo pull request | Quyền đọc repository và quyền ghi cần thiết cho import workflow |
-| Scaffolder tạo repository | Quyền tạo repository, ghi mã nguồn và quyền workflow nếu template tạo CI workflow |
-| Gửi webhook hoặc xử lý sự kiện | Quyền cấu hình webhook và xác minh secret phù hợp |
+| Read `catalog-info.yaml` from private repository | Corresponding repository read permission |
+| Sync Users/Groups from organization | Organization/group and user profile read permissions |
+| Catalog Import or create pull requests | Repository read permission and write permissions required by the import workflow |
+| Scaffolder creates repositories | Repository creation, source write, and workflow permissions if templates generate CI workflows |
+| Send webhooks or handle events | Webhook configuration permissions and appropriate secret verification |
 
-Scope và permission chính xác phụ thuộc SCM, loại token, GitHub App installation, GitLab role và cấu hình tổ chức. Không cấp quyền admin toàn tổ chức chỉ để làm cho một bước import hoặc publish chạy được.
+Exact scopes and permissions depend on the SCM, token type, GitHub App installation, GitLab roles, and organization settings. Do not grant organization-wide admin privileges just to make an import or publish step work.
 
-### 6.2. Lưu secret ngoài source control
+### 6.2. Storing secrets outside source control
 
-Trong `app-config.yaml`, chỉ tham chiếu tên biến:
+In `app-config.yaml`, reference only variable names:
 
 ```yaml
 integrations:
@@ -243,31 +243,31 @@ integrations:
       token: ${GHE_TOKEN}
 ```
 
-Khi chạy backend, cấp `GHE_TOKEN` từ secret manager hoặc môi trường runtime. Không ghi token thật vào `app-config.yaml`, `catalog-info.yaml`, Software Template, TechDocs, log hoặc thông tin trả về frontend.
+When running the backend, provide `GHE_TOKEN` from a secret manager or runtime environment. Never put real tokens in `app-config.yaml`, `catalog-info.yaml`, Software Templates, TechDocs, logs, or responses sent to the frontend.
 
-Với máy phát triển cá nhân, có thể dùng `app-config.local.yaml` nếu file được ignore trong Git và quyền truy cập máy được bảo vệ. Với staging/production, ưu tiên secret manager, workload identity hoặc cơ chế cấp credential do nền tảng triển khai quản lý.
+On individual developer machines, `app-config.local.yaml` can be used if it is git-ignored and machine access is protected. For staging/production, prefer a secret manager, workload identity, or credential injection managed by your deployment platform.
 
-### 6.3. Xoay vòng token
+### 6.3. Rotating tokens
 
-Khi thay token:
+When replacing a token:
 
-1. Cấp token mới với scope tối thiểu.
-2. Cập nhật secret trong secret manager hoặc môi trường runtime.
-3. Restart/redeploy backend nếu cấu hình được đọc lúc khởi động.
-4. Kiểm tra thao tác đọc repository và publish theo đúng quyền mới.
-5. Thu hồi token cũ sau khi xác nhận luồng mới hoạt động.
+1. Issue a new token with minimum scopes.
+2. Update the secret in the secret manager or runtime environment.
+3. Restart/redeploy the backend if configuration is read at startup.
+4. Verify repository reading and publishing under the new permissions.
+5. Revoke the old token after confirming the new flow works.
 
-Không xóa token cũ trước khi xác minh các tiến trình hoặc worker còn dùng nó đã chuyển sang credential mới.
+Do not delete the old token before verifying that all processes or workers using it have transitioned to the new credential.
 
-## 7. Quản lý chứng thư TLS của dịch vụ nội bộ
+## 7. Managing TLS certificates for internal services
 
-### 7.1. Vì sao cần CA nội bộ?
+### 7.1. Why is an internal CA needed?
 
-SCM nội bộ thường dùng chứng thư do CA riêng của doanh nghiệp ký. Trình duyệt trên laptop có thể đã tin cậy CA này, trong khi Node.js chạy trong container Backstage chưa có CA tương ứng. Khi đó request HTTPS từ backend có thể thất bại với lỗi xác minh certificate dù URL và token đều đúng.
+Internal SCMs often use certificates signed by an enterprise private CA. Browsers on laptops may already trust this CA, whereas Node.js running inside a Backstage container does not yet have it. In that case, HTTPS requests from the backend fail with certificate verification errors even when URLs and tokens are correct.
 
-Trust store của trình duyệt và trust store của tiến trình Node là hai môi trường riêng. Cài CA trên laptop không tự động cài CA vào container backend; ngược lại, `NODE_EXTRA_CA_CERTS` của backend cũng không cài CA vào trình duyệt của người dùng. Nếu người dùng mở SCM trực tiếp hoặc luồng OAuth chuyển hướng tới SCM, trình duyệt của họ vẫn phải tin cậy certificate của host đó.
+The browser's trust store and the Node process's trust store are separate environments. Installing a CA on a laptop does not automatically install it in the backend container; conversely, `NODE_EXTRA_CA_CERTS` on the backend does not install the CA in users' browsers. If users open the SCM directly or an OAuth flow redirects to the SCM, their browsers must still trust that host's certificate.
 
-Backstage chạy trên Node.js. Cách phổ biến để bổ sung CA tin cậy cho tiến trình Node là biến môi trường `NODE_EXTRA_CA_CERTS` trỏ tới một file PEM chứa một hoặc nhiều chứng thư CA:
+Backstage runs on Node.js. A standard way to add trusted CAs for a Node process is the `NODE_EXTRA_CA_CERTS` environment variable pointing to a PEM file containing one or more CA certificates:
 
 ```text
 -----BEGIN CERTIFICATE-----
@@ -278,9 +278,9 @@ Backstage chạy trên Node.js. Cách phổ biến để bổ sung CA tin cậy 
 -----END CERTIFICATE-----
 ```
 
-Nên dùng CA nội bộ được tổ chức quản lý và cấp chứng thư server đúng hostname. Tránh dựa vào chứng thư self-signed leaf được tạo thủ công cho production.
+Use an organization-managed internal CA issuing server certificates with accurate hostnames. Avoid relying on manually generated self-signed leaf certificates in production.
 
-### 7.2. Cấu hình NODE_EXTRA_CA_CERTS
+### 7.2. Configuring NODE_EXTRA_CA_CERTS
 
 Linux:
 
@@ -303,23 +303,23 @@ $env:NODE_EXTRA_CA_CERTS = 'C:\company\certs\company-ca-bundle.pem'
 yarn start
 ```
 
-Trong container hoặc Kubernetes, mount CA bundle ở chế độ chỉ đọc và đặt `NODE_EXTRA_CA_CERTS` trong môi trường của container backend. Đường dẫn phải tồn tại bên trong container, không phải chỉ trên máy host.
+In containers or Kubernetes, mount the CA bundle read-only and set `NODE_EXTRA_CA_CERTS` in the backend container environment. The path must exist inside the container, not just on the host machine.
 
-Node.js đọc `NODE_EXTRA_CA_CERTS` **khi tiến trình khởi chạy lần đầu**. Nếu đổi biến hoặc cập nhật file CA, hãy khởi động lại tiến trình Backstage. File cần chứa PEM hợp lệ; Node có thể phát warning nếu file không tồn tại hoặc định dạng không đọc được.
+Node.js reads `NODE_EXTRA_CA_CERTS` **when the process starts up**. If you change the variable or update the CA file, restart the Backstage process. The file must contain valid PEM data; Node may emit a warning if the file does not exist or cannot be parsed.
 
-`NODE_EXTRA_CA_CERTS` mở rộng danh sách CA mặc định của Node. Nếu một HTTP/TLS client cấu hình riêng tùy chọn `ca`, danh sách CA mặc định và extra certificates có thể không được dùng cho kết nối đó; khi plugin tự tạo HTTPS agent, cần kiểm tra cấu hình TLS riêng của plugin.
+`NODE_EXTRA_CA_CERTS` extends Node's default CA list. If an HTTP/TLS client explicitly configures a custom `ca` option, the default CA list and extra certificates might not be used for that connection; when a plugin instantiates its own HTTPS agent, check that plugin's own TLS settings.
 
-### 7.3. Kiểm tra chứng thư máy chủ
+### 7.3. Inspecting server certificates
 
-Một certificate server hợp lệ cần:
+A valid server certificate must:
 
-- Còn thời hạn hiệu lực.
-- Có Subject Alternative Name (SAN) khớp hostname mà Backstage gọi.
-- Được ký bởi CA mà Node tin cậy.
-- Máy chủ gửi đủ intermediate certificate để client dựng được chuỗi tin cậy.
-- Dùng thuật toán và phiên bản TLS được runtime hỗ trợ.
+- Be within its validity period.
+- Have a Subject Alternative Name (SAN) matching the hostname Backstage calls.
+- Be signed by a CA trusted by Node.
+- Have the server send full intermediate certificates so clients can build the trust chain.
+- Use TLS algorithms and versions supported by the runtime.
 
-Có thể kiểm tra từ máy có OpenSSL:
+You can test from a machine with OpenSSL:
 
 ```bash
 openssl s_client \
@@ -329,44 +329,44 @@ openssl s_client \
   -verify_return_error
 ```
 
-`-servername` gửi SNI đúng hostname; `-CAfile` chỉ rõ CA bundle dùng để kiểm tra. Nếu lệnh không xác minh được chuỗi, cần kiểm tra CA, intermediate certificate, SAN và cấu hình reverse proxy trước khi điều tra token.
+`-servername` sends SNI with the exact hostname; `-CAfile` specifies the CA bundle used for verification. If the command cannot verify the chain, fix the CA, intermediate certificates, SAN, and reverse proxy configuration before investigating tokens.
 
-### 7.4. Kiểm tra bằng chính Node.js
+### 7.4. Testing with Node.js itself
 
-`curl` và trình duyệt có thể dùng trust store khác với Node.js. Để kiểm tra gần với runtime Backstage, chạy một request bằng Node sau khi cấp CA:
+`curl` and browsers may use a different trust store than Node.js. To test closely against the Backstage runtime, execute a request with Node after supplying the CA:
 
 ```bash
 NODE_EXTRA_CA_CERTS=/run/secrets/company-ca-bundle.pem \
 node -e "fetch('https://ghe.example.corp/api/v3').then(r => console.log(r.status)).catch(e => { console.error(e); process.exitCode = 1; })"
 ```
 
-HTTP `401` hoặc `403` vẫn có thể chứng minh DNS/TLS/API đã tới được máy chủ nhưng credential hoặc quyền chưa hợp lệ. `200` cho thấy endpoint trả lời thành công với request đó; nó không thay thế kiểm tra đầy đủ quyền của Catalog hoặc Scaffolder.
+HTTP `401` or `403` can still prove DNS/TLS/API reached the server while credentials or permissions are invalid. `200` indicates the endpoint answered that request successfully; it does not replace thorough verification of Catalog or Scaffolder permissions.
 
-### 7.5. Không tắt xác minh TLS để sửa lỗi
+### 7.5. Never disable TLS verification to fix errors
 
-Không dùng `NODE_TLS_REJECT_UNAUTHORIZED=0` trong production. Biến này tắt xác minh chứng thư cho request TLS của tiến trình Node, khiến backend dễ bị giả mạo máy chủ hoặc tấn công trung gian. Hãy cài CA đúng, sửa chain hoặc hostname certificate và giữ xác minh TLS bật.
+Never use `NODE_TLS_REJECT_UNAUTHORIZED=0` in production. This variable disables certificate verification for TLS requests in the Node process, leaving the backend vulnerable to server spoofing or man-in-the-middle attacks. Install the CA properly, fix the certificate chain or hostname, and keep TLS verification enabled.
 
-### 7.6. Phân biệt CA trust và mutual TLS
+### 7.6. Distinguishing CA trust and mutual TLS
 
-`NODE_EXTRA_CA_CERTS` giúp Node **tin cậy chứng thư của server**. Nó không tự gửi client certificate/private key để xác thực hai chiều (mTLS).
+`NODE_EXTRA_CA_CERTS` makes Node **trust the server's certificate**. It does not automatically send a client certificate/private key for mutual TLS (mTLS).
 
-Nếu SCM nội bộ yêu cầu mTLS, plugin hoặc HTTP client phải hỗ trợ cấu hình client certificate và private key/HTTPS agent riêng. Cần kiểm tra schema và API của plugin đang sử dụng; không tự thêm `clientCert`, `clientKey` hoặc `tls.ca` vào `integrations` nếu schema của integration không định nghĩa các trường đó. Private key client phải được mount/cấp từ secret manager và bảo vệ quyền đọc.
+If an internal SCM requires mTLS, the plugin or HTTP client must support configuring a client certificate and private key/dedicated HTTPS agent. Check the schema and API of the plugin in use; do not arbitrarily add `clientCert`, `clientKey`, or `tls.ca` to `integrations` if the integration schema does not define those fields. Client private keys must be mounted/supplied from a secret manager with restricted read permissions.
 
-## 8. Quy trình kiểm tra kết nối end-to-end
+## 8. End-to-end connectivity check procedure
 
-Khi một SCM host không hoạt động, kiểm tra theo thứ tự để tách lỗi mạng, endpoint, TLS và authentication:
+When an SCM host fails to work, check in order to isolate networking, endpoint, TLS, and authentication failures:
 
-1. **Host:** xác nhận URL repository dùng đúng hostname đã khai báo trong `host`.
-2. **DNS:** chạy `nslookup ghe.example.corp` hoặc `Resolve-DnsName ghe.example.corp` từ môi trường backend.
-3. **Network:** xác nhận backend truy cập được cổng HTTPS của SCM; kiểm tra firewall, proxy và route.
-4. **Certificate:** kiểm tra SAN, thời hạn, chain và CA bundle.
-5. **Node trust:** khởi chạy lệnh kiểm tra Node với `NODE_EXTRA_CA_CERTS` được đặt trước process.
-6. **API endpoint:** gọi đúng `apiBaseUrl` hoặc `rawBaseUrl`, kiểm tra redirect và context path.
-7. **Authentication:** xác nhận token tồn tại, chưa hết hạn và có scope phù hợp.
-8. **Plugin consumer:** kiểm tra Catalog, Scaffolder hoặc plugin nào đang dùng integration/connection và credential entry nào được chọn.
-9. **Restart:** restart backend sau khi thay cấu hình hoặc biến môi trường.
+1. **Host:** confirm repository URLs use the exact hostname declared in `host`.
+2. **DNS:** run `nslookup ghe.example.corp` or `Resolve-DnsName ghe.example.corp` from the backend environment.
+3. **Network:** confirm the backend can reach the SCM's HTTPS port; check firewalls, proxies, and routes.
+4. **Certificate:** verify SAN, validity period, chain, and CA bundle.
+5. **Node trust:** run a Node test command with `NODE_EXTRA_CA_CERTS` set prior to process startup.
+6. **API endpoint:** call the exact `apiBaseUrl` or `rawBaseUrl`; inspect redirects and context paths.
+7. **Authentication:** confirm the token exists, is unexpired, and has suitable scopes.
+8. **Plugin consumer:** check whether Catalog, Scaffolder, or another plugin is using `integrations`/`connections` and which credential entry is selected.
+9. **Restart:** restart the backend after modifying configs or environment variables.
 
-Ví dụ kiểm tra nhanh:
+Quick check examples:
 
 ```bash
 curl -I https://ghe.example.corp/api/v3
@@ -374,31 +374,31 @@ curl -I https://gitlab.example.corp/api/v4
 curl -I https://bitbucket.example.corp/rest/api/1.0
 ```
 
-Lệnh `curl -I` kiểm tra phản hồi HTTP nhưng có thể trả `401`, `403`, `405` hoặc redirect tùy API. Hãy dùng nó để kiểm tra reachability và TLS, sau đó kiểm tra quyền bằng một request phù hợp với token. Nếu `curl` thành công nhưng Node thất bại, hãy so sánh trust store của hai runtime và xác nhận CA được cấp cho đúng tiến trình Backstage.
+`curl -I` inspects the HTTP response but may return `401`, `403`, `405`, or a redirect depending on the API. Use it to check reachability and TLS, then verify permissions with an authenticated request using the token. If `curl` succeeds while Node fails, compare trust stores across both runtimes and verify the CA is passed to the actual Backstage process.
 
 ## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Host không được nhận diện | `host` không khớp URL repository hoặc có thêm scheme/path | Khai báo đúng hostname và kiểm tra URL nguồn |
-| API trả `404` | Sai `apiBaseUrl`, API version hoặc context path | Kiểm tra endpoint REST thực tế của SCM |
-| GitHub Enterprise tải được repository nhưng không đọc raw file | `rawBaseUrl` thiếu hoặc trỏ sai | Khai báo raw endpoint tương ứng với instance |
-| GitLab API trả `401` | Token thiếu, hết hạn hoặc sai host | Kiểm tra `GITLAB_TOKEN` và credential |
-| GitLab API trả `403` | Token không đủ scope/role hoặc policy tổ chức chặn | Cấp quyền tối thiểu phù hợp tác vụ |
-| Bitbucket API trả `404` ở `/rest/api/1.0` | Instance đặt dưới context path hoặc dùng URL khác | Kiểm tra base URL và reverse proxy |
-| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` | Thiếu intermediate CA hoặc chain server không đầy đủ | Cấu hình server gửi đủ chain và cấp CA đúng |
-| `SELF_SIGNED_CERT_IN_CHAIN` | CA nội bộ chưa được Node tin cậy | Cấp CA bundle qua `NODE_EXTRA_CA_CERTS` |
-| `ERR_TLS_CERT_ALTNAME_INVALID` | SAN của certificate không khớp hostname gọi tới | Dùng hostname chuẩn hoặc cấp lại certificate có SAN phù hợp |
-| Certificate expired | Chứng thư server hoặc intermediate hết hạn | Gia hạn và triển khai lại certificate chain |
-| OpenSSL thành công nhưng Node thất bại | Node chưa nhận CA, biến được đặt sau khi process chạy hoặc client có CA riêng | Đặt biến trước khi start, restart backend và kiểm tra TLS agent |
-| `curl` thành công nhưng plugin lỗi | `curl` và Node dùng trust store khác nhau, hoặc plugin gọi endpoint khác | Kiểm tra bằng Node và xác nhận endpoint thực tế |
-| Catalog đọc được nhưng Scaffolder publish lỗi | Credential chỉ có quyền đọc hoặc action dùng host chưa cấu hình | Cấp credential publish riêng và kiểm tra host picker |
+| Host not recognized | `host` does not match repository URL or includes scheme/path | Declare exact hostname and check source URLs |
+| API returns `404` | Incorrect `apiBaseUrl`, API version, or context path | Verify the SCM's actual REST endpoint |
+| GitHub Enterprise clones/loads repo but cannot read raw files | `rawBaseUrl` missing or misconfigured | Declare the raw endpoint matching the instance |
+| GitLab API returns `401` | Token missing, expired, or wrong host | Check `GITLAB_TOKEN` and credentials |
+| GitLab API returns `403` | Token lacks scope/role or blocked by org policy | Grant minimum permissions appropriate for the task |
+| Bitbucket API returns `404` at `/rest/api/1.0` | Instance deployed under context path or different URL | Check base URL and reverse proxy |
+| `UNABLE_TO_VERIFY_LEAF_SIGNATURE` | Missing intermediate CA or incomplete server chain | Configure server to send full chain and supply proper CA |
+| `SELF_SIGNED_CERT_IN_CHAIN` | Internal CA not yet trusted by Node | Supply CA bundle via `NODE_EXTRA_CA_CERTS` |
+| `ERR_TLS_CERT_ALTNAME_INVALID` | Certificate SAN does not match target hostname | Use canonical hostname or reissue certificate with matching SAN |
+| Certificate expired | Server or intermediate certificate expired | Renew and redeploy the certificate chain |
+| OpenSSL succeeds but Node fails | Node lacks CA, variable set after process started, or client overrides CA | Set variable before start, restart backend, and check TLS agent |
+| `curl` succeeds but plugin fails | `curl` and Node use different trust stores, or plugin calls a different endpoint | Test with Node and confirm actual endpoint |
+| Catalog reads successfully but Scaffolder publish fails | Credential is read-only or action targets an unconfigured host | Provision dedicated publish credentials and verify picker hosts |
 
-## 10. Ví dụ triển khai cho DEVOPS_BACKSTAGE
+## 10. Deployment example for DEVOPS_BACKSTAGE
 
-Giả sử tổ chức có GitHub Enterprise tại `ghe.example.corp`, GitLab tại `gitlab.example.corp` và Bitbucket Data Center tại `bitbucket.example.corp`. Các máy chủ đều dùng certificate do CA doanh nghiệp ký.
+Suppose an organization runs GitHub Enterprise at `ghe.example.corp`, GitLab at `gitlab.example.corp`, and Bitbucket Data Center at `bitbucket.example.corp`. All servers use certificates signed by an enterprise CA.
 
-**Cấu hình dùng chung** trong `app-config.yaml`:
+**Shared configuration** in `app-config.yaml`:
 
 ```yaml
 integrations:
@@ -418,9 +418,9 @@ integrations:
       token: ${BITBUCKET_SERVER_TOKEN}
 ```
 
-**Môi trường chạy backend** cấp các biến token từ secret manager và mount CA bundle tại `/run/secrets/company-ca-bundle.pem`, sau đó đặt `NODE_EXTRA_CA_CERTS` trước khi khởi động tiến trình. Không lưu token hoặc private key trong repository.
+**The backend runtime environment** supplies the token variables from a secret manager, mounts the CA bundle at `/run/secrets/company-ca-bundle.pem`, and sets `NODE_EXTRA_CA_CERTS` prior to process startup. Never store tokens or private keys in repositories.
 
-Trong Software Template, `RepoUrlPicker` cần cho phép các host mà tổ chức hỗ trợ, ví dụ:
+In a Software Template, `RepoUrlPicker` needs to permit the hosts supported by the organization, for example:
 
 ```yaml
 ui:field: RepoUrlPicker
@@ -431,25 +431,25 @@ ui:options:
     - bitbucket.example.corp
 ```
 
-Danh sách host được phép trên giao diện chỉ kiểm soát lựa chọn đầu vào của form. Nó không tự cấu hình backend integration, cấp credential, mở firewall hoặc làm cho certificate được tin cậy. Cần cấu hình cả backend lẫn template.
+The UI allowed-hosts list only restricts form input selection. It does not configure backend integrations, supply credentials, open firewalls, or make certificates trusted. Both the backend and templates must be configured.
 
-Khi triển khai, nhóm platform nên kiểm tra riêng các luồng: Catalog đọc `catalog-info.yaml`, Catalog Import đăng ký entity, Scaffolder tạo repository và thao tác Git cần thiết. Một luồng đọc thành công không chứng minh token đã có quyền ghi.
+During rollout, the platform team should independently test each flow: Catalog reading `catalog-info.yaml`, Catalog Import registering entities, Scaffolder creating repositories, and required Git operations. A successful read flow does not prove the token holds write permissions.
 
-## 11. Bài tập thực hành
+## 11. Practice exercise
 
-Một doanh nghiệp triển khai GitLab Self-Managed tại `gitlab.intra.example`, đặt dưới context path `/git`, và cấp certificate từ CA nội bộ. Backstage chạy trong Kubernetes.
+An enterprise deploys self-managed GitLab at `gitlab.intra.example`, mounted under context path `/git`, with certificates issued by an internal CA. Backstage runs in Kubernetes.
 
-1. Xác định `host`, `baseUrl` và `apiBaseUrl` phù hợp cho GitLab.
-2. Viết cấu hình `integrations.gitlab` sử dụng token lấy từ secret manager.
-3. Mô tả cách mount CA bundle vào backend Pod và đặt `NODE_EXTRA_CA_CERTS`.
-4. Nêu vì sao đổi biến `NODE_EXTRA_CA_CERTS` trong một tiến trình đang chạy không làm Node nạp lại CA.
-5. Đề xuất các bước kiểm tra nếu `curl` thành công nhưng request từ Backstage vẫn báo lỗi TLS.
-6. Phân biệt token dùng để Catalog đọc repository với OAuth client dùng để người dùng đăng nhập portal.
-7. Giải thích vì sao `allowedHosts` trong `RepoUrlPicker` không thay thế cấu hình integration ở backend.
+1. Determine the appropriate `host`, `baseUrl`, and `apiBaseUrl` for GitLab.
+2. Write an `integrations.gitlab` configuration using a token fetched from a secret manager.
+3. Describe how to mount the CA bundle into the backend Pod and set `NODE_EXTRA_CA_CERTS`.
+4. Explain why changing `NODE_EXTRA_CA_CERTS` inside an already-running process does not make Node reload the CA.
+5. Propose troubleshooting steps if `curl` succeeds while requests from Backstage still fail with TLS errors.
+6. Distinguish the token used by the Catalog to read repositories from the OAuth client used for user portal login.
+7. Explain why `allowedHosts` in `RepoUrlPicker` does not replace backend integration configuration.
 
-**Tiêu chí hoàn thành:** cấu hình host và endpoint đúng, token được cấp ngoài source control, Node tin cậy CA nội bộ mà vẫn bật xác minh TLS, và người học có thể phân loại lỗi theo DNS, network, endpoint, certificate hoặc authentication.
+**Completion criteria:** hosts and endpoints are configured accurately, tokens are provisioned outside source control, Node trusts the internal CA while keeping TLS verification enabled, and learners can classify failures by DNS, network, endpoint, certificate, or authentication.
 
-## Tài liệu tham khảo chính thức
+## Official reference documentation
 
 - [Backstage – Integrations overview](https://backstage.io/docs/integrations/)
 - [Backstage – GitHub Locations / GitHub Enterprise](https://backstage.io/docs/integrations/github/locations/)

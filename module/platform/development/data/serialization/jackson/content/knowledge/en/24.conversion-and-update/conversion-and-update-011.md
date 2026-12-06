@@ -1,55 +1,55 @@
-# Kiểm thử ảnh hưởng của annotation và cấu hình lên phép chuyển đổi
+# Testing the Impact of Annotations and Configuration on Conversion
 
-Trong Jackson, kết quả chuyển đổi Java object thành JSON hoặc JSON thành Java object không chỉ phụ thuộc dữ liệu đầu vào. Nó còn phụ thuộc annotation trên class/property, serializer và deserializer đã đăng ký, naming strategy, mapper feature, coercion rule, mix-in, view và cấu hình riêng của từng lần đọc/ghi.
+In Jackson, the result of converting a Java object to JSON or JSON to a Java object depends not only on the input data. It also depends on annotations on classes/properties, registered serializers and deserializers, naming strategies, mapper features, coercion rules, mix-ins, views, and per-read/write configuration.
 
-Vì vậy, khi thay đổi một annotation hoặc một cấu hình `ObjectMapper`, cần kiểm tra **JSON contract thực tế** ở cả hai chiều. Một thay đổi có thể làm đổi tên field khi serialize nhưng lại thay đổi cách nhận input theo hướng khác; một feature có thể áp dụng toàn mapper trong khi annotation chỉ tác động một property; một `ObjectWriter` hoặc `ObjectReader` có thể dùng cấu hình riêng mà không làm thay đổi mapper gốc.
+Therefore, whenever changing an annotation or an `ObjectMapper` setting, you must verify the **actual JSON contract** in both directions. A change may rename a field during serialization while altering input handling differently; a feature may apply mapper-wide whereas an annotation affects only one property; an `ObjectWriter` or `ObjectReader` may apply its own configuration without modifying the base mapper.
 
-Bài này tập trung vào cách thiết kế kiểm thử để nhìn thấy tác động của annotation và cấu hình lên phép chuyển đổi, cách cô lập từng thay đổi và cách tránh những test chỉ kiểm tra chuỗi JSON mong manh. Các ví dụ dùng Jackson 2.x, JUnit 5 và package `com.fasterxml.jackson`.
+This lesson focuses on designing tests to observe the impact of annotations and configuration on conversion, isolating individual changes, and avoiding brittle JSON string comparison tests. Examples use Jackson 2.x, JUnit 5, and the `com.fasterxml.jackson` package.
 
-## 1. Kiểm thử phép chuyển đổi là kiểm thử hợp đồng dữ liệu
+## 1. Testing conversion is testing the data contract
 
-Một phép chuyển đổi có thể được kiểm tra ở nhiều mức:
+A conversion can be verified at several levels:
 
-1. **Cấu trúc JSON:** field nào có mặt, tên field là gì, node có đúng kiểu string/number/boolean/object/array/null không.
-2. **Giá trị JSON:** giá trị được ghi ra có đúng quy tắc định dạng, alias, masking hoặc inclusion không.
-3. **Đối tượng sau deserialize:** property Java có nhận đúng giá trị và đúng kiểu không.
-4. **Chiều chuyển đổi:** annotation hoặc feature ảnh hưởng serialize, deserialize hay cả hai.
-5. **Phạm vi cấu hình:** thay đổi tác động toàn mapper, một class, một property, một view hay chỉ một lần ghi/đọc.
-6. **Tính tương thích:** payload cũ, alias cũ, field lạ hoặc giá trị biên có còn được xử lý theo hợp đồng không.
+1. **JSON structure:** which fields are present, what their names are, and whether nodes have the right type (string/number/boolean/object/array/null).
+2. **JSON values:** whether emitted values follow formatting, aliasing, masking, or inclusion rules.
+3. **Deserialized object:** whether Java properties receive the right values and right types.
+4. **Conversion direction:** whether an annotation or feature affects serialization, deserialization, or both.
+5. **Configuration scope:** whether a change affects the whole mapper, one class, one property, one view, or a single read/write call.
+6. **Compatibility:** whether legacy payloads, legacy aliases, unknown fields, or boundary values are still handled per contract.
 
-Ví dụ, nếu `password` được đánh dấu `WRITE_ONLY`, test chỉ serialize một object và xác nhận password không xuất hiện là chưa đủ. Cần test thêm rằng JSON request vẫn có thể gán password vào object nếu đó là mục đích của property.
+For example, if `password` is marked `WRITE_ONLY`, a test that only serializes an object and asserts password is absent is not enough. You must also test that a JSON request can still populate password on the object if that is the property's purpose.
 
-Tương tự, nếu `@JsonProperty("display_name")` đổi tên property, cần kiểm tra cả output có `display_name` và input có thể đọc đúng tên đó. Nếu API còn hỗ trợ tên cũ, cần test riêng `@JsonAlias`.
+Similarly, if `@JsonProperty("display_name")` renames a property, verify both that output contains `display_name` and that input can read that exact name. If the API still supports the legacy name, write a separate test for `@JsonAlias`.
 
-## 2. Tách rõ serialize và deserialize trong test
+## 2. Separating serialization and deserialization in tests
 
-Jackson có hai hướng chuyển đổi chính:
+Jackson has two primary conversion directions:
 
 ```text
 Java object  -- serialize -->  JSON
 Java object  <-- deserialize -- JSON
 ```
 
-Một số annotation ảnh hưởng cả hai chiều, một số chỉ ảnh hưởng một chiều:
+Some annotations affect both directions, while others affect only one:
 
-| Annotation/cấu hình | Serialize Java → JSON | Deserialize JSON → Java |
+| Annotation/configuration | Serialize Java → JSON | Deserialize JSON → Java |
 |---|---|---|
-| `@JsonProperty("name")` | Đổi tên property output | Nhận property theo tên JSON đã khai báo |
-| `@JsonAlias` | Không đổi tên output | Chấp nhận thêm tên input thay thế |
-| `@JsonIgnore` | Bỏ property | Thông thường bỏ qua property |
-| `@JsonProperty(access = WRITE_ONLY)` | Không ghi property | Cho phép nhận property từ JSON |
-| `@JsonProperty(access = READ_ONLY)` | Có thể ghi property | Bỏ qua giá trị client gửi vào |
-| `@JsonInclude` | Quyết định property/value nào được ghi | Không phải quy tắc nhận input |
-| `@JsonFormat` | Có thể định dạng output | Có thể quy định cách parse input |
-| `PropertyNamingStrategies` | Áp dụng tên property mặc định | Áp dụng tên property khi đọc |
-| `FAIL_ON_UNKNOWN_PROPERTIES` | Không tác động output | Điều khiển việc từ chối property lạ |
-| `WRITE_ENUMS_USING_TO_STRING` | Điều khiển biểu diễn enum | Không tự quyết định cách đọc nếu không cấu hình tương ứng |
+| `@JsonProperty("name")` | Renames output property | Accepts property under declared JSON name |
+| `@JsonAlias` | Does not change output name | Accepts additional alternative input names |
+| `@JsonIgnore` | Omits property | Usually ignores property |
+| `@JsonProperty(access = WRITE_ONLY)` | Does not write property | Allows receiving property from JSON |
+| `@JsonProperty(access = READ_ONLY)` | May write property | Ignores client-supplied value |
+| `@JsonInclude` | Decides which properties/values are written | Not an input acceptance rule |
+| `@JsonFormat` | May format output | May govern how input is parsed |
+| `PropertyNamingStrategies` | Applies default property naming | Applies property naming on read |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | No effect on output | Controls rejecting unknown properties |
+| `WRITE_ENUMS_USING_TO_STRING` | Controls enum representation | Does not govern reading unless configured correspondingly |
 
-Không nên gom tất cả vào một test round-trip duy nhất. Nếu round-trip thất bại, khó biết lỗi nằm ở serialize hay deserialize. Hãy có test riêng cho từng chiều và thêm round-trip khi hai chiều được kỳ vọng tương thích.
+Do not lump everything into a single round-trip test. If a round-trip fails, it is hard to tell whether the bug is in serialization or deserialization. Have dedicated tests for each direction and add round-trip tests when both directions are expected to be compatible.
 
-## 3. Tạo mapper kiểm thử có cấu hình tường minh
+## 3. Building test mappers with explicit configuration
 
-Một test nên tạo mapper với đúng module và feature cần kiểm tra. Ví dụ:
+A test should construct a mapper with the exact modules and features under test. Example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,13 +61,13 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Không nên dựa vào cấu hình ngầm của môi trường test nếu production dùng mapper được framework cấu hình khác. Với Spring hoặc framework tương tự, hãy kiểm thử mapper bean thực tế hoặc HTTP message converter thực tế ở một lớp integration test.
+Do not rely on implicit test environment defaults if production uses a mapper configured differently by a framework. With Spring or similar frameworks, test the actual mapper bean or actual HTTP message converter in an integration test layer.
 
-### 3.1. Cấu hình trước khi mapper được sử dụng
+### 3.1. Configure before the mapper is used
 
-`ObjectMapper` được thiết kế để tái sử dụng sau khi cấu hình hoàn tất. Không nên thay đổi feature hoặc đăng ký module liên tục trên mapper đang phục vụ nhiều request.
+`ObjectMapper` is designed to be reused once configuration is complete. Do not continuously alter features or register modules on a mapper serving concurrent requests.
 
-Trong test, mỗi trường hợp cần cấu hình khác nhau có thể tạo mapper mới hoặc dùng `mapper.copy()`:
+In tests, each case needing different settings can create a fresh mapper or use `mapper.copy()`:
 
 ```java
 ObjectMapper baseMapper = new ObjectMapper();
@@ -77,11 +77,11 @@ ObjectMapper tolerantMapper = baseMapper.copy()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Hai mapper có cấu hình độc lập. Cách này giúp so sánh tác động của một feature mà không làm test khác bị ảnh hưởng bởi trạng thái dùng chung.
+Both mappers have independent configurations. This lets you compare the impact of a feature without letting shared state affect other tests.
 
-### 3.2. Dùng `ObjectReader` và `ObjectWriter` cho cấu hình theo lần gọi
+### 3.2. Using `ObjectReader` and `ObjectWriter` for per-call configuration
 
-Nếu chỉ một lần đọc hoặc ghi cần cấu hình riêng, ưu tiên `ObjectReader` và `ObjectWriter`:
+If only a single read or write requires custom settings, prefer `ObjectReader` and `ObjectWriter`:
 
 ```java
 ObjectReader reader = mapper.readerFor(UserRequest.class)
@@ -91,19 +91,19 @@ ObjectWriter writer = mapper.writer()
         .with(SerializationFeature.INDENT_OUTPUT);
 ```
 
-`ObjectReader` và `ObjectWriter` là đối tượng cấu hình bất biến, phù hợp để dùng cho các biến thể đọc/ghi mà không phải sửa mapper dùng chung. Test nên gọi đúng reader/writer sẽ được sử dụng trong ứng dụng.
+`ObjectReader` and `ObjectWriter` are configurationally immutable, making them suitable for read/write variants without mutating a shared mapper. Tests should invoke the exact reader/writer that the application will use.
 
-## 4. Kiểm tra cấu trúc JSON bằng `JsonNode`
+## 4. Verifying JSON structure with `JsonNode`
 
-Khi kiểm tra serialize, không phải lúc nào cũng nên so sánh toàn bộ JSON string. Thứ tự property của object thường không phải hợp đồng nghiệp vụ, và khoảng trắng có thể thay đổi theo pretty printer.
+When testing serialization, comparing full JSON strings is not always ideal. Object property order is rarely part of the business contract, and whitespace can vary with pretty printers.
 
-Thay vì:
+Instead of:
 
 ```java
 assertEquals("{\"id\":1,\"name\":\"An\"}", json);
 ```
 
-có thể parse output rồi kiểm tra cấu trúc:
+you can parse the output and assert its structure:
 
 ```java
 JsonNode node = mapper.readTree(json);
@@ -114,13 +114,13 @@ assertTrue(node.path("active").isBoolean());
 assertFalse(node.has("password"));
 ```
 
-Kiểu node cần được kiểm tra riêng khi kiểu dữ liệu là một phần của contract. Ví dụ JSON number `123` khác JSON string `"123"`; `asText()` có thể chuyển đổi cả hai thành chuỗi và che giấu lỗi kiểu. Hãy dùng `isNumber()`, `isTextual()`, `isBoolean()`, `isArray()`, `isObject()` khi cần.
+Node types should be checked separately when data type is part of the contract. For example, JSON number `123` differs from JSON string `"123"`; `asText()` can coerce both to text and hide a type bug. Use `isNumber()`, `isTextual()`, `isBoolean()`, `isArray()`, and `isObject()` when needed.
 
-So sánh nguyên chuỗi vẫn phù hợp khi định dạng chính xác là hợp đồng, ví dụ output chữ ký, canonical JSON, chuỗi date format cụ thể hoặc JSON Lines. Khi đó, hãy kiểm tra rõ vì sao thứ tự/khoảng trắng là quan trọng.
+Exact string comparison still fits when exact formatting is the contract, such as signature payloads, canonical JSON, specific date format strings, or JSON Lines. In those cases, make clear why ordering/whitespace matters.
 
-## 5. Kiểm thử `@JsonProperty` và naming strategy
+## 5. Testing `@JsonProperty` and naming strategies
 
-Giả sử class có property `displayName`, nhưng API cần JSON field `display_name`:
+Suppose a class has property `displayName`, yet the API requires JSON field `display_name`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -149,7 +149,7 @@ public class UserProfile {
 }
 ```
 
-Test serialize:
+Serialization test:
 
 ```java
 @Test
@@ -165,7 +165,7 @@ void writesExplicitJsonPropertyName() throws Exception {
 }
 ```
 
-Test deserialize:
+Deserialization test:
 
 ```java
 @Test
@@ -181,16 +181,16 @@ void readsExplicitJsonPropertyName() throws Exception {
 }
 ```
 
-### 5.1. Kiểm tra ảnh hưởng của naming strategy toàn cục
+### 5.1. Checking the impact of a global naming strategy
 
-Jackson có thể áp dụng naming strategy cho property theo cấu hình mapper:
+Jackson can apply a naming strategy to properties via mapper configuration:
 
 ```java
 ObjectMapper snakeCaseMapper = new ObjectMapper()
         .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 ```
 
-Một class không có `@JsonProperty` có thể được chuyển từ `firstName` thành `first_name`. Test nên kiểm tra đúng mapper và đúng class:
+A class without `@JsonProperty` can be converted from `firstName` to `first_name`. Tests should verify the exact mapper and exact class:
 
 ```java
 @Test
@@ -205,11 +205,11 @@ void appliesGlobalSnakeCaseNamingStrategy() throws Exception {
 }
 ```
 
-Tên tường minh qua `@JsonProperty` thường được dùng như tên property được chỉ định, thay vì bị đổi tiếp bởi naming strategy. Nếu class kết hợp annotation tường minh và naming strategy, hãy test output của đúng Jackson version và cấu hình đang dùng; không suy luận tên JSON chỉ từ tên Java.
+Explicit names via `@JsonProperty` are normally used as the specified property name instead of being transformed further by a naming strategy. When a class combines explicit annotations with a naming strategy, test the output on your exact Jackson version and configuration; do not deduce JSON names solely from Java names.
 
-## 6. Kiểm thử `@JsonAlias` và khả năng tương thích input cũ
+## 6. Testing `@JsonAlias` and legacy input compatibility
 
-`@JsonAlias` cho phép deserialize nhận thêm các tên cũ hoặc tên thay thế, trong khi serialize vẫn dùng tên property chính:
+`@JsonAlias` allows deserialization to accept additional legacy or alternative names, while serialization still uses the primary property name:
 
 ```java
 public class PartnerUser {
@@ -227,7 +227,7 @@ public class PartnerUser {
 }
 ```
 
-Test alias:
+Alias test:
 
 ```java
 @ParameterizedTest
@@ -241,7 +241,7 @@ void acceptsCurrentAndLegacyNames(String propertyName) throws Exception {
 }
 ```
 
-Test output canonical:
+Canonical output test:
 
 ```java
 @Test
@@ -257,11 +257,11 @@ void writesOnlyCanonicalPropertyName() throws Exception {
 }
 ```
 
-Đây là mẫu hữu ích khi API đổi tên field nhưng cần tiếp tục nhận payload cũ trong giai đoạn chuyển đổi. Test nên ghi rõ alias nào được hỗ trợ và thời điểm dự kiến loại bỏ alias.
+This pattern is useful when an API renames a field yet must continue accepting old payloads during a transition period. Tests should document which aliases are supported and when legacy aliases are scheduled for removal.
 
-## 7. Kiểm thử `@JsonIgnore` và access direction
+## 7. Testing `@JsonIgnore` and access direction
 
-Annotation có thể tạo ra sự khác nhau rõ rệt giữa input và output.
+Annotations can create marked differences between input and output.
 
 ```java
 public class CredentialsRequest {
@@ -273,11 +273,11 @@ public class CredentialsRequest {
     @JsonIgnore
     private String internalNote;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Test deserialize password:
+Deserializing password test:
 
 ```java
 @Test
@@ -290,7 +290,7 @@ void readsWriteOnlyPassword() throws Exception {
 }
 ```
 
-Test serialize:
+Serialization test:
 
 ```java
 @Test
@@ -308,11 +308,11 @@ void doesNotWriteWriteOnlyOrIgnoredProperties() throws Exception {
 }
 ```
 
-Không dùng round-trip để kết luận `password` được giữ nguyên: serialize đã chủ động loại password, nên deserialize output trở lại sẽ không khôi phục giá trị đó. Hãy test từng chiều theo đúng mục đích của annotation.
+Do not use a round-trip test to verify `password` is preserved: serialization intentionally omits password, so deserializing that output back will not restore the value. Test each direction according to the annotation's purpose.
 
-## 8. Kiểm thử `@JsonInclude` và khác biệt null/empty
+## 8. Testing `@JsonInclude` and null/empty differences
 
-`@JsonInclude` quyết định property nào được đưa vào JSON output dựa trên trạng thái value. Ví dụ:
+`@JsonInclude` decides which properties are included in JSON output based on value state. Example:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -321,11 +321,11 @@ public class ProfileResponse {
     private String phone;
     private List<String> tags;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Test null:
+Null test:
 
 ```java
 @Test
@@ -345,13 +345,13 @@ void omitsNullProperties() throws Exception {
 }
 ```
 
-`NON_NULL` chỉ bỏ null; list rỗng vẫn được ghi. Nếu dùng `NON_EMPTY`, list rỗng và một số giá trị rỗng khác có thể bị bỏ theo quy tắc inclusion. Test nên bao gồm null, empty string, empty collection và giá trị bình thường để đảm bảo contract không thay đổi ngoài ý muốn.
+`NON_NULL` only omits null; empty lists are still written. If using `NON_EMPTY`, empty lists and certain other empty values may be omitted per inclusion rules. Tests should cover null, empty string, empty collection, and normal values to ensure the contract does not change unexpectedly.
 
-`@JsonInclude` là quy tắc output. Đừng viết test deserialize mong `NON_NULL` tự từ chối hoặc bỏ qua một input null; cần annotation hoặc deserialization configuration khác nếu input cũng có chính sách riêng.
+`@JsonInclude` is an output rule. Do not write a deserialization test expecting `NON_NULL` to reject or skip an incoming null; use different annotations or deserialization configuration if input also has a dedicated policy.
 
-## 9. Kiểm thử `@JsonFormat` và module ngày giờ
+## 9. Testing `@JsonFormat` and date/time modules
 
-Một property ngày có thể dùng định dạng riêng:
+A date property can use a custom format:
 
 ```java
 public class ReportRequest {
@@ -368,7 +368,7 @@ public class ReportRequest {
 }
 ```
 
-Mapper cần đăng ký Java Time module:
+The mapper needs the Java Time module registered:
 
 ```java
 ObjectMapper dateMapper = new ObjectMapper()
@@ -376,7 +376,7 @@ ObjectMapper dateMapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Test cả hai chiều:
+Test both directions:
 
 ```java
 @Test
@@ -395,7 +395,7 @@ void formatsAndParsesDateUsingPropertyPattern() throws Exception {
 }
 ```
 
-Test input sai format:
+Test invalid format input:
 
 ```java
 @Test
@@ -407,11 +407,11 @@ void rejectsDateOutsideDeclaredPattern() {
 }
 ```
 
-Một annotation format trên property có thể ghi đè định dạng mặc định của module cho property đó. Hãy test cả property có annotation và property không có annotation nếu cùng kiểu ngày xuất hiện ở nhiều nơi.
+A format annotation on a property can override the module's default format for that property. Test both annotated properties and unannotated properties if the same date type appears in multiple places.
 
-## 10. Kiểm thử enum annotation và mapper feature
+## 10. Testing enum annotations and mapper features
 
-Ví dụ enum có `toString()` khác `name()`:
+Example enum whose `toString()` differs from `name()`:
 
 ```java
 public enum OrderStatus {
@@ -431,7 +431,7 @@ public enum OrderStatus {
 }
 ```
 
-Mapper có thể bật feature để serialize enum bằng `toString()`:
+The mapper can enable features to serialize enums via `toString()`:
 
 ```java
 ObjectMapper enumMapper = new ObjectMapper()
@@ -452,11 +452,11 @@ void usesToStringWhenConfiguredForEnumValues() throws Exception {
 }
 ```
 
-Nếu chỉ bật `WRITE_ENUMS_USING_TO_STRING`, test deserialize cần phản ánh cấu hình đọc thực tế; không mặc định rằng serializer và deserializer tự đổi cùng lúc. Cũng không nên thay đổi `toString()` vì mục đích debug nếu mapper đang dùng `toString()` làm wire representation.
+If only `WRITE_ENUMS_USING_TO_STRING` is enabled, deserialization tests must reflect the actual read configuration; do not assume serializer and deserializer flip together automatically. Also do not change `toString()` for debugging purposes if the mapper uses `toString()` as the wire representation.
 
-## 11. Kiểm thử feature xử lý property không biết
+## 11. Testing unknown-property features
 
-Một mapper strict có thể từ chối property không được khai báo:
+A strict mapper can reject undeclared properties:
 
 ```java
 ObjectMapper strictMapper = new ObjectMapper();
@@ -464,7 +464,7 @@ ObjectMapper tolerantMapper = new ObjectMapper()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Test strict:
+Strict test:
 
 ```java
 @Test
@@ -476,7 +476,7 @@ void strictMapperRejectsUnknownProperty() {
 }
 ```
 
-Test tolerant:
+Tolerant test:
 
 ```java
 @Test
@@ -489,17 +489,17 @@ void tolerantMapperIgnoresUnknownProperty() throws Exception {
 }
 ```
 
-Nếu dùng `@JsonIgnoreProperties(ignoreUnknown = true)` trên class, test nên xác nhận policy của class đó độc lập với mapper strict. Annotation có thể làm class chấp nhận property lạ ngay cả khi mapper mặc định strict.
+If using `@JsonIgnoreProperties(ignoreUnknown = true)` on a class, tests should verify that class's policy independently of the strict mapper. The annotation can cause the class to accept unknown properties even when the default mapper is strict.
 
-Không nên tắt `FAIL_ON_UNKNOWN_PROPERTIES` toàn cục chỉ để một endpoint tương thích payload cũ nếu các endpoint khác cần validation nghiêm ngặt. Có thể dùng `ObjectReader` riêng hoặc DTO riêng cho endpoint đó.
+Do not disable `FAIL_ON_UNKNOWN_PROPERTIES` globally just so one endpoint stays compatible with legacy payloads if other endpoints require strict validation. Use a dedicated `ObjectReader` or a separate DTO for that endpoint.
 
-## 12. Kiểm thử coercion và kiểu dữ liệu đầu vào
+## 12. Testing coercion and input data types
 
-Jackson có thể chuyển đổi một số scalar sang kiểu khác tùy feature/coercion configuration. Ví dụ, một số cấu hình cho phép đọc chuỗi số thành integer hoặc scalar đơn thành collection.
+Jackson can convert certain scalars into other types depending on features/coercion configuration. For example, some configurations allow reading numeric strings as integers or single scalars as collections.
 
-Khi contract yêu cầu `quantity` phải là JSON number, đừng chỉ kiểm tra giá trị Java sau deserialize. Nếu mapper cho phép coercion, JSON string `"3"` có thể được chấp nhận và trở thành integer `3`.
+When the contract requires `quantity` to be a JSON number, do not just assert the Java value after deserialization. If the mapper allows coercion, JSON string `"3"` can be accepted and become integer `3`.
 
-Test contract strict nên xác nhận input sai kiểu bị từ chối:
+Strict contract tests should assert that wrong-type input is rejected:
 
 ```java
 @Test
@@ -511,22 +511,22 @@ void rejectsStringWhenJsonNumberIsRequired() {
 }
 ```
 
-Nếu dùng Jackson 2.12 trở lên, `CoercionConfig` có thể cấu hình hành vi theo logical type hoặc raw class. Vì API coercion và default có thể thay đổi theo version, hãy cấu hình cụ thể theo version đang dùng và viết test cho từng input quan trọng thay vì dựa vào default.
+If using Jackson 2.12 or later, `CoercionConfig` can configure behavior by logical type or raw class. Because coercion APIs and defaults can vary across versions, configure explicitly for your version and write tests for each important input rather than relying on defaults.
 
-Các input biên nên kiểm tra:
+Boundary inputs to test:
 
-- Number thay cho string và string thay cho number.
-- `null` vào primitive hoặc wrapper type.
-- Boolean dạng chuỗi `"true"` so với JSON boolean `true`.
-- Scalar đơn vào property collection.
-- Array một phần tử vào scalar khi feature đó được bật.
-- Chuỗi rỗng và chuỗi chỉ có whitespace.
+- Number instead of string, and string instead of number.
+- `null` into primitive or wrapper types.
+- String boolean `"true"` vs. JSON boolean `true`.
+- Single scalar into collection properties.
+- Single-element array into scalar when that feature is enabled.
+- Empty strings and whitespace-only strings.
 
-## 13. Kiểm thử annotation ở property so với cấu hình toàn mapper
+## 13. Testing property annotations vs. mapper-wide configuration
 
-Một điểm quan trọng là annotation thường có phạm vi hẹp hơn cấu hình mapper. Ví dụ naming strategy áp dụng cho nhiều property, trong khi `@JsonProperty` chỉ định tên cụ thể cho một property.
+An important point is that annotations usually have narrower scope than mapper configuration. For instance, a naming strategy applies across many properties, while `@JsonProperty` specifies a concrete name for one property.
 
-Có thể kiểm tra hai lớp tác động bằng một test:
+Both layers of effect can be verified in a single test:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -574,11 +574,11 @@ public class NamingExample {
 }
 ```
 
-Test này ghi lại hành vi mong đợi khi kết hợp cấu hình toàn cục với tên property tường minh. Nếu thay Jackson version hoặc naming strategy, test sẽ phát hiện thay đổi contract.
+This test documents expected behavior when combining global settings with explicit property names. If the Jackson version or naming strategy changes, the test catches contract regressions.
 
-## 14. Kiểm thử `@JsonView` và filter theo từng writer
+## 14. Testing `@JsonView` and per-writer filters
 
-Nếu một class có nhiều mức output, test từng view riêng:
+If a class has multiple output levels, test each view separately:
 
 ```java
 public class Views {
@@ -602,15 +602,15 @@ String internalJson = mapper.writerWithView(Views.Internal.class)
         .writeValueAsString(account);
 ```
 
-Test public output không có email; test internal output có email. Nếu mapper bật `MapperFeature.DEFAULT_VIEW_INCLUSION`, property không gắn `@JsonView` có thể vẫn xuất hiện trong view. Hãy chọn rõ feature này và viết test phản ánh đúng cấu hình.
+Test that public output omits email; test that internal output includes email. If the mapper enables `MapperFeature.DEFAULT_VIEW_INCLUSION`, properties without `@JsonView` may still appear in views. Choose this feature explicitly and write tests reflecting the real configuration.
 
-Với property filter, tạo các `ObjectWriter` tương ứng với allowlist khác nhau rồi test từng output. Đừng chỉ test filter provider được tạo; test JSON thực tế để bảo đảm target class đã được gắn `@JsonFilter` và writer sử dụng đúng provider.
+For property filters, construct separate `ObjectWriter`s with different allowlists and test each output. Do not only test that the filter provider was created; test actual JSON to ensure the target class has `@JsonFilter` and the writer uses the right provider.
 
-## 15. Kiểm thử custom serializer/deserializer đã đăng ký qua module
+## 15. Testing custom serializers/deserializers registered via modules
 
-Khi một module thay đổi cách chuyển đổi của kiểu, cần test rằng module đã được đăng ký trên mapper đang dùng và serializer/deserializer thực sự được gọi.
+When a module changes how a type is converted, verify that the module is registered on the active mapper and that the serializer/deserializer is actually invoked.
 
-Ví dụ module:
+Module example:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
@@ -620,7 +620,7 @@ module.addDeserializer(Money.class, new MoneyDeserializer());
 ObjectMapper mapper = new ObjectMapper().registerModule(module);
 ```
 
-Test serialize và deserialize:
+Serialization and deserialization tests:
 
 ```java
 @Test
@@ -637,38 +637,38 @@ void usesRegisteredMoneyDeserializer() throws Exception {
 }
 ```
 
-Ngoài test hành vi, có thể dùng spy/fake trong unit test nếu cần xác nhận serializer được gọi, nhưng phần lớn trường hợp assert JSON và object kết quả là bằng chứng tốt hơn vì chúng kiểm tra contract quan sát được.
+Beyond behavioral tests, spies/fakes can be used in unit tests if you need to assert the serializer was called, though in most cases asserting the JSON and resulting object is stronger evidence because it verifies the observable contract.
 
-## 16. Round-trip test: dùng đúng lúc
+## 16. Round-trip tests: when to use them
 
-Round-trip là serialize một object, rồi deserialize JSON kết quả trở lại:
+A round-trip serializes an object, then deserializes the resulting JSON back:
 
 ```java
 String json = mapper.writeValueAsString(original);
 UserProfile restored = mapper.readValue(json, UserProfile.class);
 ```
 
-Có thể so sánh các property cần giữ:
+Properties that must be preserved can be compared:
 
 ```java
 assertEquals(original.getId(), restored.getId());
 assertEquals(original.getDisplayName(), restored.getDisplayName());
 ```
 
-Round-trip hữu ích khi contract yêu cầu dữ liệu được bảo toàn qua hai chiều. Tuy nhiên, nó không phù hợp với mọi model:
+Round-trips are useful when the contract requires data preservation across both directions. However, they do not fit every model:
 
-- `WRITE_ONLY` cố ý loại property khỏi output.
-- `READ_ONLY` cố ý bỏ qua input.
-- `@JsonIgnore` loại property khỏi quá trình binding.
-- `@JsonInclude` có thể bỏ null/empty khỏi output.
-- Serializer có thể chuẩn hóa giá trị, ví dụ đổi timezone hoặc làm tròn số.
-- `@JsonAlias` chấp nhận nhiều input name nhưng chỉ có một output name canonical.
+- `WRITE_ONLY` intentionally excludes properties from output.
+- `READ_ONLY` intentionally ignores input.
+- `@JsonIgnore` drops properties from binding.
+- `@JsonInclude` may omit null/empty from output.
+- Serializers may normalize values, such as converting timezones or rounding numbers.
+- `@JsonAlias` accepts multiple input names yet produces only one canonical output name.
 
-Trong những trường hợp đó, hãy kiểm tra từng chiều theo chính sách thay vì so sánh toàn bộ object trước và sau.
+In such cases, verify each direction per policy instead of comparing the entire object before and after.
 
-## 17. Kiểm tra JSON contract bằng helper tái sử dụng
+## 17. Verifying JSON contracts with reusable helpers
 
-Với nhiều test, có thể tạo helper parse JSON và so sánh node:
+For many tests, you can create a helper that parses JSON and compares nodes:
 
 ```java
 private JsonNode toTree(ObjectMapper mapper, Object value) throws Exception {
@@ -676,7 +676,7 @@ private JsonNode toTree(ObjectMapper mapper, Object value) throws Exception {
 }
 ```
 
-Hoặc so sánh JSON expected với actual theo cấu trúc:
+Or compare expected and actual JSON structurally:
 
 ```java
 JsonNode expected = mapper.readTree("""
@@ -691,13 +691,13 @@ JsonNode actual = mapper.readTree(mapper.writeValueAsString(profile));
 assertEquals(expected, actual);
 ```
 
-`JsonNode.equals()` so sánh cấu trúc và giá trị node; thứ tự property trong object không cần được dùng làm tiêu chí. Với số, cần thống nhất kiểu số và cách biểu diễn nếu contract quan tâm đến precision hoặc scale.
+`JsonNode.equals()` compares structure and node values; property order inside objects does not need to be part of the check. For numbers, keep numeric types and representations consistent if the contract cares about precision or scale.
 
-Không nên tạo helper quá tổng quát che giấu cấu hình mapper. Tên test nên cho biết mapper nào, feature nào và contract nào đang được xác nhận.
+Do not create overly generic helpers that obscure mapper configuration. Test names should state which mapper, which feature, and which contract are being verified.
 
-## 18. Dùng parameterized test cho nhiều cấu hình hoặc input
+## 18. Using parameterized tests for multiple configurations or inputs
 
-JUnit 5 parameterized test giúp kiểm tra cùng một quy tắc với nhiều input:
+JUnit 5 parameterized tests let you verify the same rule across multiple inputs:
 
 ```java
 @ParameterizedTest
@@ -714,33 +714,33 @@ void readsSupportedIsoDates(String input, String expected) throws Exception {
 }
 ```
 
-Có thể tạo test matrix cho:
+You can build a test matrix for:
 
-- Alias field cũ và tên field mới.
-- Enum ID hợp lệ và không hợp lệ.
-- Ngày hợp lệ, ngày không tồn tại và pattern sai.
-- Null, empty và non-empty.
-- Unknown property với mapper strict và tolerant.
-- Scalar/array với feature bật và tắt.
+- Legacy field aliases and new field names.
+- Valid and invalid enum IDs.
+- Valid dates, nonexistent dates, and malformed patterns.
+- Null, empty, and non-empty.
+- Unknown properties with strict and tolerant mappers.
+- Scalars/arrays with features enabled and disabled.
 
-Mỗi test case nên nêu rõ cấu hình được áp dụng. Nếu chỉ thay đổi một feature giữa hai mapper, giữ các cấu hình còn lại giống nhau để kết quả có thể quy về đúng nguyên nhân.
+Each test case should state clearly which configuration applies. When varying one feature between two mappers, keep all other settings identical so results map directly to a single cause.
 
-## 19. Kiểm thử khác biệt giữa mapper mặc định và mapper production
+## 19. Testing differences between default and production mappers
 
-Một lỗi phổ biến là test tạo mapper mới:
+A common mistake is creating a fresh mapper in tests:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 ```
 
-trong khi production dùng mapper đã được cấu hình bởi framework với module, mix-in, naming strategy hoặc feature khác. Test có thể pass nhưng endpoint thực tế serialize khác.
+while production uses a mapper configured by a framework with different modules, mix-ins, naming strategies, or features. Unit tests can pass while the live endpoint serializes differently.
 
-Nên có hai lớp kiểm thử:
+Maintain two testing layers:
 
-1. **Unit test:** tạo mapper nhỏ, cấu hình tường minh để kiểm tra annotation hoặc một feature độc lập.
-2. **Integration test:** lấy mapper bean thực tế hoặc gọi HTTP endpoint/message converter để xác nhận cấu hình production.
+1. **Unit tests:** construct small, explicitly configured mappers to test annotations or isolated features.
+2. **Integration tests:** inject the real mapper bean or call HTTP endpoints/message converters to verify production configuration.
 
-Ví dụ Spring test có thể inject `ObjectMapper` bean:
+For example, a Spring test can inject the `ObjectMapper` bean:
 
 ```java
 @SpringBootTest
@@ -758,30 +758,30 @@ class JacksonConfigurationIntegrationTest {
 }
 ```
 
-Nếu ứng dụng có nhiều mapper bean, inject đúng bean bằng qualifier. Nếu cần xác nhận HTTP serialization, gọi endpoint qua test client để đi qua converter thực tế.
+If the application has multiple mapper beans, inject the exact bean with a qualifier. When verifying HTTP serialization, call endpoints through a test client so traffic passes through the real converter.
 
-## 20. Kiểm thử thứ tự ưu tiên và tương tác cấu hình
+## 20. Testing precedence and configuration interactions
 
-Annotation và cấu hình mapper có thể cùng tác động một property. Không nên chỉ test từng thứ riêng lẻ nếu production dùng chúng đồng thời.
+Annotations and mapper settings can act on the same property simultaneously. Do not only test them individually if production combines them.
 
-Các tổ hợp nên cân nhắc:
+Combinations to consider:
 
-| Cấu hình kết hợp | Điều cần xác nhận |
+| Combined configuration | What to verify |
 |---|---|
-| `@JsonProperty` + naming strategy | Tên JSON cuối cùng của property |
-| `@JsonFormat` + date module | Pattern property có được áp dụng cho cả đọc và ghi không |
-| `@JsonInclude` + global inclusion | Null/empty property có xuất hiện không |
-| `@JsonIgnore` + getter/setter visibility | Property có thực sự bị bỏ ở cả hai chiều không |
-| `@JsonView` + `DEFAULT_VIEW_INCLUSION` | Property không gắn view có xuất hiện không |
-| `@JsonAlias` + unknown property policy | Alias được nhận, tên lạ khác vẫn bị xử lý theo policy nào |
-| Mix-in + annotation target | Annotation cuối cùng được Jackson nhận diện là gì |
-| Module serializer + property `using` | Serializer nào được dùng tại vị trí đó |
+| `@JsonProperty` + naming strategy | Final JSON property name |
+| `@JsonFormat` + date module | Whether property pattern applies to both reading and writing |
+| `@JsonInclude` + global inclusion | Whether null/empty properties appear |
+| `@JsonIgnore` + getter/setter visibility | Whether property is truly excluded in both directions |
+| `@JsonView` + `DEFAULT_VIEW_INCLUSION` | Whether properties without a view appear |
+| `@JsonAlias` + unknown property policy | Aliases accepted while other unknown names follow policy |
+| Mix-in + target annotations | Final annotations recognized by Jackson |
+| Module serializer + property `using` | Which serializer is used at that site |
 
-Không có một bảng ưu tiên duy nhất áp dụng cho mọi annotation. Jackson hợp nhất metadata theo loại annotation, member, property, type introspection và version. Vì vậy, khi hai nguồn cấu hình tương tác, test JSON thực tế là cách xác nhận đáng tin cậy nhất.
+There is no single precedence table covering every annotation. Jackson merges metadata by annotation kind, member, property, type introspection, and version. Thus, when two configuration sources interact, testing actual JSON output is the most reliable verification.
 
-## 21. Kiểm thử cấu hình theo từng lần đọc/ghi
+## 21. Testing per-read/write configuration
 
-`ObjectReader` và `ObjectWriter` giúp kiểm tra policy riêng mà không thay đổi mapper:
+`ObjectReader` and `ObjectWriter` help verify per-call policies without modifying the mapper:
 
 ```java
 ObjectReader strictReader = mapper.readerFor(SimpleUser.class);
@@ -792,7 +792,7 @@ ObjectWriter compactWriter = mapper.writer();
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 ```
 
-Test có thể so sánh:
+Tests can compare:
 
 ```java
 @Test
@@ -807,38 +807,38 @@ void readerSpecificFeatureDoesNotChangeOtherReader() throws Exception {
 }
 ```
 
-Đây là cách tốt để bảo đảm một endpoint cần tolerant input không làm thay đổi hành vi của các endpoint strict khác.
+This is a clean way to verify that an endpoint needing tolerant input does not alter the behavior of stricter endpoints.
 
-## 22. Kiểm thử regression khi thay đổi annotation
+## 22. Regression testing when changing annotations
 
-Khi thay annotation, hãy xác định JSON contract trước và sau thay đổi. Ví dụ đổi:
+When changing annotations, capture the JSON contract before and after the change. For example, changing:
 
 ```java
 @JsonProperty("fullName")
 ```
 
-thành:
+to:
 
 ```java
 @JsonProperty("display_name")
 @JsonAlias("fullName")
 ```
 
-Các test regression nên xác nhận:
+Regression tests should assert:
 
-- Output mới chỉ ghi `display_name`.
-- Input mới với `display_name` vẫn đọc được.
-- Input cũ với `fullName` vẫn đọc được trong giai đoạn tương thích.
-- Input với tên không được hỗ trợ vẫn bị từ chối hoặc xử lý theo unknown-property policy.
-- Các property khác không đổi tên ngoài ý muốn.
+- New output writes only `display_name`.
+- New input with `display_name` reads properly.
+- Legacy input with `fullName` still reads during the compatibility period.
+- Input with unsupported names is still rejected or handled per unknown-property policy.
+- Other properties do not change names unexpectedly.
 
-Một thay đổi annotation nhỏ có thể ảnh hưởng nhiều endpoint nếu class được dùng chung. Trước khi sửa, cần xác định mọi ranh giới serialize/deserialize sử dụng class đó; sau khi sửa, test các contract quan trọng ở từng ranh giới.
+A small annotation change can affect multiple endpoints if a class is shared. Before editing, identify every serialization/deserialization boundary using that class; afterward, test critical contracts at each boundary.
 
-## 23. Kiểm thử lỗi và thông báo lỗi
+## 23. Testing errors and error messages
 
-Không chỉ kiểm tra rằng deserialize thất bại. Với API, nên xác nhận lỗi được chuyển thành response có cấu trúc và không làm lộ payload nhạy cảm.
+Do not merely test that deserialization fails. For APIs, verify errors are translated into structured responses and do not leak sensitive payloads.
 
-Ví dụ test input sai kiểu:
+Example test for wrong-type input:
 
 ```java
 @Test
@@ -853,11 +853,11 @@ void rejectsInvalidQuantity() {
 }
 ```
 
-Ở tầng controller/service, có thể test exception handler trả mã lỗi phù hợp và message không chứa password/token hoặc toàn bộ input. Không nên phụ thuộc chính xác toàn bộ chuỗi exception nội bộ của Jackson nếu version upgrade có thể đổi wording; hãy kiểm tra loại lỗi hoặc path/field quan trọng.
+At the controller/service layer, test that exception handlers return appropriate error codes and messages do not expose passwords/tokens or full raw inputs. Do not depend on exact full internal Jackson exception strings if version upgrades may alter wording; assert exception types and key paths/fields.
 
-## 24. Một bộ test mẫu tổng hợp
+## 24. A comprehensive sample test suite
 
-Một test class có thể gom các ví dụ cơ bản sau:
+A test class can combine these core examples:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -912,43 +912,43 @@ class JacksonConversionContractTest {
 }
 ```
 
-Các model trong ví dụ cần được khai báo theo annotation tương ứng ở những phần trước. Trong dự án thật, nên tách test class theo contract hoặc module để dễ xác định mapper và model đang được kiểm tra.
+The models in these examples must declare the corresponding annotations from earlier sections. In real projects, split test classes by contract or module so it is easy to identify which mapper and model are under test.
 
-## 25. Những lỗi thường gặp khi kiểm thử
+## 25. Common testing pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách cải thiện |
+| Symptom | Possible cause | Improvement |
 |---|---|---|
-| Test so sánh JSON string thất bại dù dữ liệu đúng | Thứ tự property hoặc khoảng trắng thay đổi | Parse thành `JsonNode` và so sánh cấu trúc |
-| Test round-trip không phát hiện field bị mất | Hai chiều cùng bỏ field hoặc test không kiểm tra field đó | Test serialize và deserialize độc lập |
-| Password bị mất sau round-trip | `WRITE_ONLY` cố ý không ghi password ra JSON | Kiểm tra input và output theo hai test riêng |
-| Test pass nhưng production sai | Dùng mapper tự tạo khác mapper framework | Test mapper bean hoặc HTTP converter thực tế |
-| Thay đổi global feature làm test khác lỗi | Mapper dùng chung bị thay đổi cấu hình | Tạo mapper riêng hoặc dùng reader/writer riêng |
-| `asText()` làm test bỏ qua sai kiểu JSON | Number và string đều có thể được đọc thành text | Kiểm tra `isNumber()`/`isTextual()` trước |
-| Alias cũ vô tình trở thành tên output | Nhầm `@JsonAlias` với `@JsonProperty` | Test tên output canonical và các tên input riêng |
-| Test chỉ kiểm tra happy path | Không có input null, empty, unknown hoặc sai kiểu | Tạo test matrix cho dữ liệu biên |
-| Annotation và feature xung đột không được phát hiện | Chỉ test từng cấu hình riêng | Test tổ hợp giống production |
-| Test phụ thuộc message exception chính xác | Wording thay đổi theo version Jackson | Kiểm tra exception type và path quan trọng |
+| JSON string comparison test fails despite valid data | Property order or whitespace changed | Parse into `JsonNode` and compare structure |
+| Round-trip test misses dropped field | Both directions omit the field or test doesn't check it | Test serialization and deserialization independently |
+| Password is lost after round-trip | `WRITE_ONLY` intentionally omits password from JSON | Test input and output in two separate tests |
+| Tests pass but production fails | Custom test mapper differs from framework mapper | Test the actual mapper bean or HTTP converter |
+| Changing a global feature breaks other tests | Shared mapper configuration mutated | Create separate mappers or use dedicated readers/writers |
+| `asText()` makes test ignore wrong JSON type | Both numbers and strings can be read as text | Check `isNumber()`/`isTextual()` first |
+| Legacy alias accidentally becomes output name | Confusing `@JsonAlias` with `@JsonProperty` | Test canonical output name and individual input names |
+| Tests only cover happy paths | Missing null, empty, unknown, or wrong-type inputs | Build a test matrix for boundary inputs |
+| Annotation/feature conflicts go undetected | Only testing each configuration in isolation | Test production-like combinations |
+| Tests depend on exact exception wording | Wording changes across Jackson versions | Assert exception type and relevant path |
 
-## 26. Quy trình xây dựng test matrix
+## 26. Workflow for building a test matrix
 
-Khi một model có nhiều annotation và mapper feature, lập bảng kiểm thử trước khi viết test:
+When a model has many annotations and mapper features, create a test table before writing tests:
 
-| Nhóm | Câu hỏi kiểm tra | Bằng chứng nên assert |
+| Group | Verification question | Evidence to assert |
 |---|---|---|
-| Tên property | JSON dùng tên nào? | `has()` với tên đúng và `has()` với tên không mong muốn |
-| Hướng truy cập | Field nhận input, xuất output hay cả hai? | Giá trị Java sau read và field có/không có sau write |
-| Inclusion | Null/empty có bị bỏ không? | `has()`, `isNull()`, `size()` |
-| Format | Ngày/số/enum được biểu diễn ra sao? | Chuỗi output và object sau parse |
-| Unknown input | Field lạ bị từ chối hay bỏ qua? | Exception hoặc object kết quả |
-| Coercion | Input sai kiểu có được chuyển đổi không? | Exception hoặc node/value kiểu cụ thể |
-| Scope | Cấu hình tác động mapper/property/writer nào? | So sánh hai mapper hoặc hai reader/writer |
-| Tương thích | Alias hoặc payload cũ còn hoạt động không? | Parameterized test cho từng biến thể |
-| Regression | Property khác có bị ảnh hưởng không? | Assert các field quan trọng của toàn JSON contract |
+| Property name | Which JSON name is used? | `has()` for right name and `has()` for unwanted names |
+| Access direction | Does field accept input, emit output, or both? | Java value after read and field presence/absence after write |
+| Inclusion | Are null/empty values omitted? | `has()`, `isNull()`, `size()` |
+| Format | How are dates/numbers/enums represented? | Output string and parsed object |
+| Unknown input | Are unknown fields rejected or ignored? | Exception or resulting object |
+| Coercion | Are wrong-type inputs converted? | Exception or specific node/value type |
+| Scope | Which mapper/property/writer does setting affect? | Compare two mappers or two readers/writers |
+| Compatibility | Do legacy aliases or payloads still work? | Parameterized tests for each variant |
+| Regression | Are other properties affected? | Assert key fields across the full JSON contract |
 
-Mỗi test nên thay đổi một yếu tố chính. Khi cần test tương tác, hãy ghi rõ các annotation và feature đang được kết hợp để người bảo trì hiểu nguyên nhân của output.
+Each test should vary one primary factor. When testing interactions, document which annotations and features are combined so maintainers understand why the output looks the way it does.
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-Annotation và cấu hình Jackson có thể tác động khác nhau lên serialize và deserialize, ở phạm vi property, class, mapper hoặc từng lần đọc/ghi. Hãy test JSON output và object sau deserialize độc lập; dùng `JsonNode` để kiểm tra tên, kiểu và sự hiện diện của field; dùng `ObjectReader`/`ObjectWriter` hoặc mapper riêng để cô lập cấu hình; và chỉ dùng round-trip khi contract thực sự yêu cầu dữ liệu được bảo toàn.
+Jackson annotations and configuration can affect serialization and deserialization differently, at the scope of a property, class, mapper, or individual read/write call. Test JSON output and deserialized objects independently; use `JsonNode` to check field names, types, and presence; use `ObjectReader`/`ObjectWriter` or separate mappers to isolate configuration; and use round-trips only when the contract genuinely requires preserving data across both directions.
 
-Một bộ kiểm thử tốt không chỉ xác nhận trường hợp thành công mà còn ghi lại hành vi với alias, null/empty, field lạ, sai kiểu, format, secret và cấu hình kết hợp. Khi kiểm thử trên mapper thực tế của ứng dụng và kiểm tra đúng hợp đồng quan sát được, thay đổi annotation hoặc feature sẽ ít có nguy cơ làm hỏng dữ liệu của client và hệ thống tích hợp.
+A strong test suite not only verifies happy paths, but also documents behavior for aliases, null/empty values, unknown fields, wrong types, formats, secrets, and combined settings. By testing against the application's actual mapper and asserting the observable contract, annotation or feature changes are far less likely to break clients or integrated systems.

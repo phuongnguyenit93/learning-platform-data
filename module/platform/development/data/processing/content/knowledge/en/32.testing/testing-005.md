@@ -1,112 +1,112 @@
-# Kiểm thử bất biến bằng dữ liệu sinh theo thuộc tính
+# Testing Invariants with Property-Based Generated Data
 
-## 1. Vì sao vài test case cố định chưa đủ cho pipeline dữ liệu?
+## 1. Why Are a Few Fixed Test Cases Insufficient for Data Pipelines?
 
-Trong module **DATA_PROCESSING**, chúng ta thiết kế pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API. Một pipeline có thể chạy đúng với ba đơn hàng minh họa nhưng gặp lỗi khi:
+In the **DATA_PROCESSING** module, we design pipelines to **normalize, filter, transform, join, group, and aggregate** using Java Collections and the Stream API. A pipeline may pass on three illustrative orders yet fail when:
 
-- Danh sách đầu vào **rỗng**, chỉ có một phần tử hoặc gồm nhiều bản ghi trùng khóa.
-- Mã khu vực khác nhau về chữ hoa, chữ thường, dấu cách hoặc không có giá trị.
-- Dữ liệu được phân vùng, đổi thứ tự, xử lý song song hay chạy lại sau lỗi.
-- Tổng số tiền tiến gần giới hạn kiểu số, một số nhóm không xuất hiện hoặc một nhóm có số lượng vượt trội.
-- Một phép join làm **nhân bản** bản ghi, hoặc một bước lọc làm mất dữ liệu mà không được ghi nhận.
+- The input list is **empty**, has a single element, or contains many records with duplicate keys.
+- Region codes differ in letter case, whitespace, or are missing values.
+- Data is partitioned, reordered, processed in parallel, or re-run after failures.
+- Monetary sums approach numeric type limits, some groups never appear, or one group dominates volume.
+- A join **multiplies** records, or a filter drops data without being recorded.
 
-Kiểm thử bằng ví dụ (*example-based testing*) thường viết dữ liệu đầu vào và kết quả mong đợi cố định. **Property-based testing** (kiểm thử dựa trên thuộc tính) diễn đạt những **quy luật phải đúng trên cả một họ dữ liệu**, rồi dùng **generator** sinh nhiều đầu vào để thử các quy luật đó. Khi một thuộc tính thất bại, công cụ thường cố **thu nhỏ phản ví dụ (shrinking)** để tìm đầu vào đơn giản hơn vẫn tái hiện được lỗi.
+*Example-based testing* typically writes fixed input data and fixed expected results. **Property-based testing** expresses **general laws that must hold across an entire family of data**, then uses a **generator** to produce many inputs to challenge those laws. When a property fails, the tool typically attempts **shrinking the counterexample** to find a simpler input that still reproduces the bug.
 
-Ví dụ, thay vì chỉ kiểm tra “ba đơn có tổng 450.000”, ta kiểm tra:
+For example, instead of checking only “three orders sum to 450.000,” we verify:
 
-> Với mọi tập đơn hợp lệ, **tổng doanh thu của các nhóm phải bằng tổng doanh thu của các đơn đầu vào**, trong phạm vi số học đã định nghĩa.
+> For every valid set of orders, **the sum of revenues across all groups must equal the sum of revenues of the input orders**, within defined arithmetic bounds.
 
-Đây là một **bất biến** (*invariant*) của phép gom nhóm khi mỗi đơn thuộc đúng một nhóm và không bị loại, nhân bản hay sửa số tiền.
+This is an **invariant** of grouping when each order belongs to exactly one group and is never dropped, duplicated, or modified in amount.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt test theo ví dụ, kiểm thử thuộc tính và chứng minh toán học.
-2. Viết bất biến có **tiền điều kiện** cho các bước normalize, filter, map, group, join và aggregation.
-3. Tạo dữ liệu hợp lệ, dữ liệu biên và dữ liệu lỗi bằng generator; hiểu shrinking, seed và khả năng tái lập.
-4. Viết bài kiểm thử Java bằng **jqwik** và đối chiếu với mô hình tham chiếu độc lập.
-5. Mở rộng cách kiểm thử sang parallel stream, batch, streaming có window/state và xử lý phân tán.
+1. Distinguish example-based testing, property-based testing, and mathematical proofs.
+2. Write invariants with **preconditions** for normalize, filter, map, group, join, and aggregation steps.
+3. Generate valid, boundary, and invalid data using generators; understand shrinking, seeds, and reproducibility.
+4. Write Java tests using **jqwik** and compare against an independent reference model.
+5. Extend this testing approach to parallel streams, batch, stateful/windowed streaming, and distributed processing.
 
-## 2. Một thuộc tính kiểm thử gồm những phần nào?
+## 2. What Parts Make Up a Property Test?
 
-Một thuộc tính tốt thường có bốn phần:
+A good property usually has four parts:
 
-1. **Miền đầu vào (domain):** những đối tượng và trạng thái nào được phép sinh.
-2. **Tiền điều kiện (precondition):** điều gì phải đúng trước khi áp dụng quy luật.
-3. **Hành động kiểm thử:** gọi hàm hoặc pipeline trên đầu vào được sinh.
-4. **Hậu điều kiện/bất biến (postcondition):** quan hệ nào phải đúng với kết quả.
+1. **Input domain:** which objects and states are allowed to be generated.
+2. **Precondition:** what must hold true before applying the law.
+3. **Test action:** invoke the function or pipeline on the generated input.
+4. **Postcondition/invariant:** what relationship must hold on the result.
 
-Ví dụ, với `amountVnd` là số nguyên không âm và tổng không tràn `long`:
+For example, with non-negative integer `amountVnd` and sums not overflowing `long`:
 
 \[
 \sum_{k \in K}\operatorname{revenueByRegion}(k)
 =\sum_{r \in R}r.\operatorname{amountVnd}
 \]
 
-Trong đó `R` là tập có thứ tự/có thể lặp của các đơn đầu vào; `K` là các khóa nhóm. Tính chất này **không đúng vô điều kiện**: nếu pipeline chủ ý lọc đơn chưa thanh toán, vế phải phải lấy **những đơn đã được giữ lại**; nếu join một-nhiều, một đơn có thể được tính nhiều lần nếu chưa khử trùng phù hợp.
+Here `R` is the ordered/potentially repeating collection of input orders; `K` is the set of group keys. This property is **not unconditionally true**: if the pipeline intentionally filters out unpaid orders, the right-hand side must take **the retained orders**; in a one-to-many join, an order could be counted multiple times if not properly deduplicated.
 
 ```mermaid
 flowchart LR
-    G["Generator tạo đầu vào theo quy tắc"] --> P["Pipeline cần kiểm thử"]
-    G --> O["Oracle / kỳ vọng / bất biến"]
-    P --> C{"Thuộc tính đúng?"}
+    G["Generator creates inputs per rules"] --> P["Pipeline under test"]
+    G --> O["Oracle / expectation / invariant"]
+    P --> C{"Property holds?"}
     O --> C
-    C -->|Đúng| N["Sinh trường hợp tiếp theo"]
-    C -->|Sai| S["Shrink phản ví dụ"]
-    S --> R["Đầu vào nhỏ tái hiện lỗi"]
+    C -->|True| N["Generate next case"]
+    C -->|False| S["Shrink counterexample"]
+    S --> R["Minimal input reproducing bug"]
 ```
 
-**Cần phân biệt:** một bộ thử sinh 300 trường hợp không phải là chứng minh rằng thuộc tính đúng với mọi đầu vào có thể tồn tại. Nó tăng khả năng phát hiện lỗi, đặc biệt khi generator đi qua nhiều tổ hợp mà người viết test ít nghĩ tới. Độ tin cậy phụ thuộc chất lượng thuộc tính, generator và phạm vi được kiểm tra.
+**Important distinction:** a test suite generating 300 cases is not a formal proof that the property holds for every possible input. It raises bug-detection power, especially as the generator explores combinations a test author rarely considers. Confidence depends on property quality, generator quality, and tested range.
 
-## 3. Chuyển yêu cầu nghiệp vụ thành bất biến
+## 3. Turning Business Requirements into Invariants
 
-Trong pipeline dữ liệu, nên ưu tiên các quy luật có thể kiểm chứng độc lập:
+In data pipelines, prioritize laws that can be verified independently:
 
-| Giai đoạn | Bất biến hoặc thuộc tính | Tiền điều kiện quan trọng |
+| Stage | Invariant or Property | Key Precondition |
 | --- | --- | --- |
-| Chuẩn hóa | `normalize(normalize(x)) = normalize(x)` (*idempotence*) | Normalize có quy tắc nhất quán, không phụ thuộc thời điểm/hệ thống |
-| Chuẩn hóa khóa | Các biến thể tương đương như `"hn"` và `" HN "` tạo cùng khóa | Đã định nghĩa rõ các biến thể được xem là tương đương |
-| Lọc | `inputCount = keptCount + rejectedCount` | Mỗi bản ghi được quyết định giữ/bỏ đúng một lần, không tạo thêm bản ghi |
-| Biến đổi một-một | `outputCount = inputCount` | Hàm `map` trả một phần tử cho mỗi phần tử đầu vào, không lỗi |
-| Grouping | Tổng số phần tử qua mọi nhóm bằng số phần tử đầu vào | Mỗi bản ghi được gán đúng một khóa, không có bước lọc |
-| Tổng hợp | Tổng theo tất cả nhóm bằng tổng đầu vào | Không tràn số, không làm tròn/nhân bản, phép cộng phù hợp |
-| Khử trùng | Mỗi khóa nghiệp vụ xuất hiện tối đa một lần | Đã định nghĩa trùng theo ID/sự kiện/trạng thái |
-| Join nhiều-một | Left join giữ nguyên số đơn hàng | Bảng bên phải có nhiều nhất một bản ghi cho mỗi khóa |
-| Phân vùng | Gộp kết quả các partition bằng kết quả xử lý toàn bộ | Phép gộp kết hợp được, không mất/trùng phần tử |
-| Chạy lại | Kết quả công bố không bị cộng trùng | Sink/idempotency có cơ chế xử lý replay phù hợp |
+| Normalization | `normalize(normalize(x)) = normalize(x)` (*idempotence*) | Normalization has consistent rules, independent of clock/system state |
+| Key normalization | Equivalent variants like `"hn"` and `" HN "` yield the same key | Equivalence variants are clearly defined |
+| Filtering | `inputCount = keptCount + rejectedCount` | Every record is kept or rejected once, creating no extra records |
+| One-to-one mapping | `outputCount = inputCount` | `map` returns one element per input element without error |
+| Grouping | Total elements across all groups equals input element count | Each record is assigned one key, with no filtering step |
+| Aggregation | Sum across all groups equals input sum | No overflow, rounding/duplication, appropriate addition |
+| Deduplication | Each business key appears at most once | Duplication defined by ID/event/state |
+| Many-to-one join | Left join preserves order count | Right table has at most one record per key |
+| Partitioning | Merging partition results equals whole-dataset processing | Associative merge, no dropped/duplicated elements |
+| Rerun / Replay | Published output is not double-counted | Sink/idempotency properly handles replays |
 
-**Không chọn bất biến sai với nghiệp vụ.** Ví dụ, `flatMap` được phép tạo 0, 1 hoặc nhiều phần tử nên không yêu cầu số dòng trước/sau bằng nhau. Inner join có thể giảm số dòng; join một-nhiều có thể tăng số dòng. Bất biến phải phản ánh hợp đồng đầu vào, phép biến đổi và cách định nghĩa kết quả.
+**Do not choose invariants that contradict business logic.** For instance, `flatMap` is allowed to emit 0, 1, or many elements, so pre/post row equality does not apply. Inner joins can reduce row counts; one-to-many joins can increase them. Invariants must mirror the input contract, transformation, and output definition.
 
-## 4. Generator cần sinh gì để test có ý nghĩa?
+## 4. What Should a Generator Produce for Meaningful Tests?
 
-Một generator tạo dữ liệu theo một miền xác định. Với đơn hàng, chỉ sinh khu vực `HN` và số tiền `100` sẽ kiểm tra được rất ít điều.
+A generator creates data within a defined domain. For orders, generating only region `HN` and amount `100` tests very little.
 
-Các chiều dữ liệu nên kết hợp:
+Data dimensions to combine:
 
-- **Kích thước:** danh sách rỗng, 1 phần tử, vài phần tử, nhiều phần tử, gần ngưỡng kích thước batch.
-- **Khóa:** cùng khóa, nhiều khóa, khóa lệch phân bố, chữ hoa/thường, có khoảng trắng, `null` hoặc khóa không được nhận diện.
-- **Giá trị số:** 0, số dương rất nhỏ, gần giới hạn miền nghiệp vụ, cặp có thể gây tràn số, giá trị âm nếu hợp đồng cho phép.
-- **Quan hệ:** bản ghi thiếu đối tác join, khóa tham chiếu trùng, bản ghi lặp ID, dữ liệu không theo thứ tự.
-- **Thời gian:** sự kiện sớm, đúng ranh giới cửa sổ, đến trễ, cùng timestamp, sai múi giờ theo đặc tả.
-- **Trạng thái/lỗi:** trộn sự kiện thành công và bị từ chối, retry, ngắt xử lý sau khi đã ghi một phần kết quả.
+- **Sizes:** empty list, 1 element, a few elements, many elements, near batch-size thresholds.
+- **Keys:** repeated keys, multiple keys, skewed key distributions, casing differences, whitespace, `null`, or unrecognized keys.
+- **Numeric values:** 0, very small positives, near domain bounds, pairs that could cause overflow, negative values if allowed by contract.
+- **Relationships:** records missing join partners, duplicate reference keys, duplicate IDs, out-of-order records.
+- **Timestamps:** early events, right on window boundaries, late arrivals, identical timestamps, timezone discrepancies per spec.
+- **Statuses/errors:** mixing succeeded and rejected events, retries, interruption after writing partial results.
 
-Nên có **hai loại test riêng**:
+Use **two separate test kinds**:
 
-1. **Đầu vào hợp lệ:** generator chỉ sinh trong phạm vi được API chấp nhận; kiểm tra bất biến của kết quả thành công.
-2. **Đầu vào không hợp lệ:** generator chủ ý sinh dữ liệu ngoài hợp đồng; kiểm tra hệ thống từ chối hoặc cách ly **có thể quan sát**, không âm thầm làm sai tổng hợp.
+1. **Valid inputs:** generator produces only values accepted by the API; checks invariants of successful outputs.
+2. **Invalid inputs:** generator deliberately produces out-of-contract data; checks that the system **observably** rejects or quarantines it without silently skewing aggregations.
 
-Tạo dữ liệu hợp lệ **từ cấu trúc miền** thường tốt hơn sinh chuỗi tự do rồi loại bỏ phần lớn bằng giả định. Chẳng hạn, muốn kiểm thử join nhiều-một thì nên sinh một bảng khách hàng có **khóa duy nhất ngay từ generator**, sau đó sinh đơn hàng tham chiếu tập khóa đó.
+Constructing valid data **from domain structure** is usually better than generating freeform strings and discarding most of them via assumptions. For example, to test a many-to-one join, generate a customer table with **unique keys directly in the generator**, then generate orders referencing keys from that set.
 
-### Đừng lạm dụng bỏ qua đầu vào bằng assume
+### Avoid Overusing `assume` to Discard Inputs
 
-Một test lọc bỏ 99% dữ liệu sinh ra bằng điều kiện giả định có thể chạy ít trường hợp hữu ích, bỏ sót biên và tốn thời gian. Hãy mô hình hóa quan hệ trong generator: sinh trước tập khóa, sau đó sinh bản ghi có khóa thuộc tập đó. Chỉ dùng `Assume.that(...)` khi tiền điều kiện thật sự khó biểu diễn trực tiếp và tỷ lệ trường hợp bị bỏ không quá cao.
+A test discarding 99% of generated data via assumption guards executes few useful cases, misses boundaries, and wastes time. Model relationships inside the generator: build the key set first, then generate records referencing those keys. Use `Assume.that(...)` only when a precondition is genuinely awkward to construct directly and the discard rate stays low.
 
-## 5. Ví dụ Java với jqwik: kiểm thử phép nhóm và tổng hợp
+## 5. Java Example with jqwik: Testing Grouping and Aggregation
 
-**jqwik** là thư viện property-based testing cho Java, tích hợp qua **JUnit Platform**. Ví dụ bên dưới dùng cú pháp Java 11+ để mô tả các thuộc tính. Khi triển khai trong dự án, bổ sung dependency `net.jqwik:jqwik` với phiên bản tương thích và bật JUnit Platform trong công cụ chạy test (Maven/Gradle/IDE).
+**jqwik** is a property-based testing library for Java integrating via the **JUnit Platform**. The example below uses Java 11+ syntax to express properties. When setting up a project, add the `net.jqwik:jqwik` dependency at a compatible version and enable JUnit Platform in your test runner (Maven/Gradle/IDE).
 
-Đoạn mã là một **lớp kiểm thử tự chứa** ở mức code (không phụ thuộc lớp ứng dụng khác), có thể đặt dưới thư mục test khi đã cấu hình jqwik. Ví dụ minh họa dùng kiểm tra `AssertionError` trực tiếp để không cần thêm thư viện assertion.
+The code is a **self-contained test class** at the code level (depending on no external application classes), ready to place under your test directory once jqwik is configured. The illustration uses direct `AssertionError` checks to avoid extra assertion library dependencies.
 
 ```java
 import net.jqwik.api.Arbitraries;
@@ -144,7 +144,7 @@ class DataProcessingProperties {
         return raw.trim().toUpperCase(Locale.ROOT);
     }
 
-    // Đây là hàm cần kiểm thử (system under test).
+    // Function under test (system under test).
     static Map<String, Long> revenueByRegion(List<Order> orders) {
         return orders.stream().collect(Collectors.groupingBy(
                 o -> normalizeRegion(o.region),
@@ -168,7 +168,7 @@ class DataProcessingProperties {
     @Provide
     Arbitrary<List<Order>> orders() {
         Arbitrary<String> regions = rawRegions();
-        // 100 * 1_000_000 < Long.MAX_VALUE: miền thử không bị tràn.
+        // 100 * 1_000_000 < Long.MAX_VALUE: test domain cannot overflow.
         Arbitrary<Long> amounts =
                 Arbitraries.longs().between(0L, 1_000_000L);
 
@@ -187,7 +187,7 @@ class DataProcessingProperties {
     void normalizationIsIdempotent(@ForAll("rawRegions") String raw) {
         String once = normalizeRegion(raw);
         String twice = normalizeRegion(once);
-        require(once.equals(twice), "normalize không idempotent");
+        require(once.equals(twice), "normalize is not idempotent");
     }
 
     @Property(tries = 300)
@@ -203,15 +203,15 @@ class DataProcessingProperties {
                 .mapToLong(Long::longValue).sum();
 
         require(actualCount == data.size(),
-                "Gom nhóm đã làm mất hoặc nhân bản bản ghi");
+                "Grouping dropped or duplicated records");
         require(actualRevenue == expectedRevenue,
-                "Tổng tiền qua gom nhóm khác tổng đầu vào");
+                "Grouped sum differs from input sum");
     }
 
     @Property(tries = 300)
     void groupingMatchesIndependentOracle(
             @ForAll("orders") List<Order> data) {
-        // Oracle đơn giản: vòng lặp độc lập với Collectors.groupingBy.
+        // Simple oracle: loop independent of Collectors.groupingBy.
         Map<String, Long> expected = new HashMap<>();
         for (Order order : data) {
             String key = normalizeRegion(order.region);
@@ -220,7 +220,7 @@ class DataProcessingProperties {
 
         Map<String, Long> actual = revenueByRegion(data);
         require(expected.equals(actual),
-                "Kết quả grouping khác oracle vòng lặp");
+                "Grouping result differs from loop oracle");
     }
 
     @Property(tries = 300)
@@ -232,18 +232,18 @@ class DataProcessingProperties {
         Map<String, Long> original = revenueByRegion(data);
         Map<String, Long> reordered = revenueByRegion(reversed);
         require(original.equals(reordered),
-                "Đổi thứ tự đầu vào làm đổi số tổng");
+                "Reordering input changed total amounts");
     }
 
     @Example
     void handlesEmptyInputAndMissingRegion() {
         require(revenueByRegion(Collections.emptyList()).isEmpty(),
-                "Dữ liệu rỗng phải tạo map rỗng");
+                "Empty input must yield an empty map");
 
         List<Order> one = Arrays.asList(new Order(null, 100L));
         require(Long.valueOf(100L).equals(
                 revenueByRegion(one).get("UNKNOWN")),
-                "Region null cần được chuẩn hóa thành UNKNOWN");
+                "Null region must normalize to UNKNOWN");
     }
 
     @Example
@@ -253,28 +253,28 @@ class DataProcessingProperties {
                 new Order("HN", 1L));
         try {
             revenueByRegion(input);
-            throw new AssertionError("Phải phát hiện tràn long");
+            throw new AssertionError("Must detect long overflow");
         } catch (ArithmeticException expected) {
-            // Math.addExact đã chặn tổng vượt miền long.
+            // Math.addExact prevented total from exceeding long range.
         }
     }
 }
 ```
 
-### Đọc từng phần của ví dụ
+### Reading Each Part of the Example
 
-- `@Provide` khai báo **generator** được gọi tên `rawRegions` và `orders`.
-- `Arbitraries.longs().between(0L, 1_000_000L)` tạo số tiền hợp lệ trong miền đã chọn; `oneOrder.list().ofMinSize(0).ofMaxSize(100)` tạo danh sách có nhiều kích thước, bao gồm **rỗng**.
-- `Combinators.combine(...).as(Order::new)` sinh đối tượng `Order` từ các thành phần; dễ mở rộng thêm trạng thái thanh toán, thời gian hoặc ID.
-- `@Property(tries = 300)` yêu cầu framework thử nhiều dữ liệu trong miền generator. Số lần thử là cấu hình, không phải độ bao phủ được bảo đảm.
-- `@Example` giữ các trường hợp **biên quan trọng** như `null`, tập rỗng và tràn số, ngay cả khi generator thường không sinh tới.
-- `Math.addExact` bảo đảm phép cộng `long` sẽ ném ngoại lệ khi tràn thay vì lặng lẽ quay vòng. Generator số tiền thông thường tránh tràn để các bất biến thành công có tiền điều kiện rõ ràng.
+- `@Provide` declares **generators** named `rawRegions` and `orders`.
+- `Arbitraries.longs().between(0L, 1_000_000L)` generates valid amounts within the chosen domain; `oneOrder.list().ofMinSize(0).ofMaxSize(100)` generates lists of varying sizes, including **empty**.
+- `Combinators.combine(...).as(Order::new)` constructs `Order` objects from components; easily extended with payment status, timestamp, or ID.
+- `@Property(tries = 300)` instructs the framework to test many inputs from the generator domain. Try count is a configuration parameter, not a guarantee of complete coverage.
+- `@Example` retains **critical boundary cases** like `null`, empty sets, and overflow, even when general random generation might not hit them.
+- `Math.addExact` ensures `long` addition throws on overflow instead of wrapping silently. Normal monetary generation avoids overflow so success-path invariants have clear preconditions.
 
-Với dữ liệu mẫu, phương thức nhóm bằng Stream API là **đối tượng đang kiểm thử**, còn vòng lặp `for` là **oracle tương đối độc lập**. Nếu thay `Collectors.groupingBy` bằng một phép nhóm viết tay mà dùng y hệt thuật toán ở hai bên, oracle sẽ bớt khả năng phát hiện lỗi chung. Độ độc lập của logic kiểm tra rất quan trọng.
+In the sample code, the Stream API grouping method is the **subject under test**, while the `for` loop is a **relatively independent oracle**. Replacing `Collectors.groupingBy` with a hand-written grouping using the exact same algorithm on both sides would reduce the oracle's power to detect shared bugs. Independence of check logic matters greatly.
 
-## 6. Không chỉ so tổng: một bất biến có thể bỏ sót nhiều lỗi
+## 6. Do Not Compare Sums Alone: One Invariant Can Miss Many Bugs
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ```text
 HN,100
@@ -282,7 +282,7 @@ HCM,200
 DN,0
 ```
 
-Nếu lập trình viên vô tình viết:
+If a developer accidentally writes:
 
 ```java
 List<Order> kept = orders.stream()
@@ -290,39 +290,39 @@ List<Order> kept = orders.stream()
         .collect(Collectors.toList());
 ```
 
-Thì **tổng tiền vẫn là 300**, nhưng bản ghi `DN,0` đã biến mất. Thuộc tính “tổng tiền được bảo toàn” **không phát hiện** lỗi này. Thuộc tính “số bản ghi được bảo toàn” sẽ phát hiện.
+Then the **total amount is still 300**, yet record `DN,0` disappeared. The “total sum preserved” property **fails to catch** this bug. The “record count preserved” property will catch it.
 
-Ngược lại, nếu code không chuẩn hóa khóa và nhóm `"HN"` với `" hn "` thành hai nhóm riêng, **tổng tiền và số dòng vẫn có thể đúng**. Khi đó cần bất biến chuẩn hóa khóa và oracle so sánh **giá trị theo từng nhóm**.
+Conversely, if the code fails to normalize keys and puts `"HN"` and `" hn "` into separate groups, **total amount and row count can still be right**. In that case, you need key-normalization invariants and an oracle comparing **per-group values**.
 
-| Lỗi ẩn | Sum conservation | Count conservation | Kiểm tra theo khóa/oracle |
+| Hidden Bug | Sum Conservation | Count Conservation | Per-Key / Oracle Check |
 | --- | --- | --- | --- |
-| Làm mất bản ghi số tiền 0 | Có thể vẫn pass | Fail | Có thể fail |
-| Gán sai khu vực nhưng giữ số tiền | Pass | Pass | Fail |
-| Làm trùng một bản ghi có số tiền dương | Fail | Fail | Fail |
-| Nhân bản và bỏ sót các bản ghi có tiền triệt tiêu | Có thể pass | Có thể pass | Có thể fail |
+| Drops a zero-amount record | May still pass | Fails | May fail |
+| Misassigns region while keeping amount | Passes | Passes | Fails |
+| Duplicates a positive-amount record | Fails | Fails | Fails |
+| Duplicates and drops records whose amounts cancel out | May pass | May pass | May fail |
 
-Thiết kế nhiều thuộc tính **khác nhau về loại sai lệch được phát hiện** sẽ hữu ích hơn viết nhiều test cùng kiểm tra một tổng.
+Designing multiple properties **sensitive to different error types** is much more effective than writing several tests checking the same sum.
 
-## 7. Metamorphic testing: kiểm tra quan hệ khi đầu vào biến đổi
+## 7. Metamorphic Testing: Checking Relationships Under Input Transformations
 
-Khi không thể biết trước toàn bộ đầu ra cho một bộ dữ liệu ngẫu nhiên, có thể kiểm tra **quan hệ giữa hai lần chạy**. Đây là cách kiểm thử theo quan hệ biến đổi (*metamorphic testing*).
+When full outputs for random datasets cannot be known ahead of time, check **relationships between two runs**. This is *metamorphic testing*.
 
-### 7.1. Hoán vị dữ liệu không đổi kết quả tổng hợp
+### 7.1. Permuting Data Does Not Alter Aggregation Results
 
-Với phép cộng số nguyên trong miền không tràn, đổi thứ tự bản ghi không được đổi **`Map<region, sum>`**. Thuộc tính `aggregationDoesNotDependOnInputOrder` ở mục 5 đã dùng phép đảo danh sách làm phép biến đổi.
+With non-overflowing integer addition, reordering records must not change **`Map<region, sum>`**. The `aggregationDoesNotDependOnInputOrder` property in Section 5 used list reversal as its transformation.
 
-Ta cũng có thể trộn danh sách bằng `Collections.shuffle(copy, new Random(seed))`. Không so sánh `Map.toString()` vì thứ tự hiển thị khóa của `HashMap` không được bảo đảm.
+You can also shuffle lists using `Collections.shuffle(copy, new Random(seed))`. Never compare `Map.toString()` because `HashMap` key display order is not guaranteed.
 
-### 7.2. Nhân đôi số tiền làm các tổng tăng gấp đôi
+### 7.2. Doubling Amounts Doubles Every Group Total
 
-Khi mọi `amountVnd` không âm và không tràn trong cả hai lần chạy:
+When all `amountVnd` are non-negative and do not overflow in either run:
 
 \[
 \operatorname{groupSum}(2 \times R)
 =2 \times \operatorname{groupSum}(R)
 \]
 
-Một property bổ sung đặt trong lớp ví dụ mục 5:
+An additional property placed in Section 5's example class:
 
 ```java
 @Property(tries = 200)
@@ -336,20 +336,20 @@ void doublingAmountsDoublesEveryGroup(
     Map<String, Long> original = revenueByRegion(data);
     Map<String, Long> updated = revenueByRegion(doubled);
     require(original.keySet().equals(updated.keySet()),
-            "Thay amount không được đổi khóa nhóm");
+            "Changing amount must not change group keys");
     for (String region : original.keySet()) {
         long expected = Math.multiplyExact(original.get(region), 2L);
         require(updated.get(region) == expected,
-                "Tổng nhóm không tăng gấp đôi");
+                "Group sum did not double");
     }
 }
 ```
 
-Phép so sánh `Long == long` trong ví dụ thực hiện **unboxing để so giá trị số**, không kiểm tra danh tính đối tượng. Miền sinh hiện tại bảo đảm không tràn khi nhân đôi. Nếu mở rộng giá trị tiền đến gần `Long.MAX_VALUE`, phải thay tiền điều kiện hoặc kiểm thử riêng hành vi từ chối do tràn.
+The `Long == long` comparison in the example **unboxes to compare numeric values**, not object identity. The current generation range guarantees no overflow upon doubling. If extending amounts close to `Long.MAX_VALUE`, update preconditions or separately test overflow rejection behavior.
 
-### 7.3. Chia partition rồi gộp phải tương đương chạy toàn bộ
+### 7.3. Partitioning and Merging Must Match Whole-Dataset Execution
 
-Với một tập đơn được chia thành hai phần `A` và `B` mà mỗi đơn xuất hiện đúng một lần:
+For an order set partitioned into two parts `A` and `B` where every order appears exactly once:
 
 \[
 \operatorname{aggregate}(A \uplus B)
@@ -358,10 +358,10 @@ Với một tập đơn được chia thành hai phần `A` và `B` mà mỗi đ
 \operatorname{aggregate}(B))
 \]
 
-Ký hiệu `\uplus` biểu thị hợp của hai phần **có giữ số lần xuất hiện**. Quy luật này đặc biệt quan trọng khi chuyển từ Java Stream tuần tự sang `parallelStream()` hoặc một engine phân tán, nơi dữ liệu được chia partition.
+The `\uplus` symbol denotes multiset union **preserving multiplicities**. This law is crucial when moving from sequential Java Streams to `parallelStream()` or a distributed engine where data is partitioned.
 
 ```java
-// Đặt trong lớp DataProcessingProperties ở mục 5.
+// Placed inside DataProcessingProperties from Section 5.
 @Property(tries = 300)
 void partitionAndMergeMatchesWhole(
         @ForAll("orders") List<Order> data) {
@@ -374,33 +374,33 @@ void partitionAndMergeMatchesWhole(
             (key, value) -> merged.merge(key, value, Math::addExact));
 
     require(merged.equals(revenueByRegion(data)),
-            "Gộp partition khác tổng hợp toàn bộ");
+            "Partition merge differs from whole aggregation");
 }
 ```
 
-**Điều kiện bắt buộc:** phép gộp phải phù hợp với cách phân vùng, không được mất hoặc nhân bản đầu vào. Phép cộng số thực `double` có thể cho sai khác làm tròn khi đổi thứ tự; không thể mặc nhiên so bằng `==` nếu yêu cầu số học cho phép dung sai. Các phép toán phụ thuộc thứ tự, như `first()` hay nối chuỗi theo thời gian, cũng không thỏa quy luật trên nếu không bảo toàn thứ tự và quy tắc kết hợp.
+**Mandatory conditions:** merging must align with partitioning without dropping or duplicating inputs. Floating-point `double` addition can show rounding differences when summation order changes; exact `==` comparisons cannot be assumed if arithmetic tolerance is allowed. Order-dependent operations, like `first()` or time-ordered string concatenation, also do not satisfy this law unless ordering and associativity rules are preserved.
 
-## 8. Kiểm thử lọc, nhóm, join và bảo toàn bản ghi
+## 8. Testing Filtering, Grouping, Joining, and Record Conservation
 
-### 8.1. Lọc: phân chia đầu vào thành kept và rejected
+### 8.1. Filtering: Splitting Input into Kept and Rejected
 
-Nếu quy tắc phân loại là thuần (*pure*) và mọi bản ghi được xếp **đúng một** trạng thái:
+If the classification rule is pure and every record is assigned **exactly one** status:
 
 ```java
-// Giả sử records là List<Order>, validOrder là Predicate<Order>.
+// Assume records is List<Order>, validOrder is Predicate<Order>.
 Map<Boolean, List<Order>> partitions = records.stream()
         .collect(Collectors.partitioningBy(validOrder));
 
 long kept = partitions.get(true).size();
 long rejected = partitions.get(false).size();
 if (kept + rejected != records.size()) {
-    throw new AssertionError("Phân loại đã làm mất bản ghi");
+    throw new AssertionError("Classification dropped records");
 }
 ```
 
-`partitioningBy` trả về hai phía `true`/`false`, kể cả phía rỗng. Với pipeline thực tế, cần đo cả số bản ghi **không thể parse** trước khi tạo `Order`; nếu parser bỏ qua dòng lỗi, bất biến ở cấp `List<Order>` sẽ không phát hiện mất dòng từ file gốc.
+`partitioningBy` always returns both `true`/`false` buckets, even if one is empty. In a real pipeline, also track records that **failed to parse** before constructing `Order`; if a parser skips malformed lines, invariants at the `List<Order>` level will miss lost source rows.
 
-Một quy luật tiếp theo là:
+A follow-on rule is:
 
 \[
 \operatorname{inputCount}
@@ -408,44 +408,44 @@ Một quy luật tiếp theo là:
 +\operatorname{rejectedCount}
 \]
 
-và, nếu mọi bản ghi được chấp nhận thuộc đúng một nhóm:
+and, if every accepted record belongs to exactly one group:
 
 \[
 \operatorname{acceptedCount}
 =\sum_k \operatorname{countByGroup}(k)
 \]
 
-Các tổng tiền **sau lọc** phải được so với **tập accepted**, không tự động bằng tổng tiền của tất cả đầu vào.
+Monetary totals **after filtering** must be checked against the **accepted set**, not automatically equated to the total across all raw inputs.
 
-### 8.2. Join: số dòng đúng phụ thuộc cardinality
+### 8.2. Joins: Correct Row Counts Depend on Cardinality
 
-Cho `orders` và `customers`:
+Given `orders` and `customers`:
 
-| Quan hệ | Bất biến có thể kiểm tra |
+| Relationship | Checkable Invariant |
 | --- | --- |
-| **Left join nhiều-một**, `customerId` duy nhất ở bảng khách hàng | Số dòng kết quả bằng số dòng orders |
-| **Inner join nhiều-một** | Số dòng kết quả bằng số orders có đối tác; không vượt số orders |
-| **Left join một-nhiều** | Số dòng kết quả có thể lớn hơn số orders; không áp dụng bất biến đếm như trường hợp nhiều-một |
-| **Join có thể thiếu đối tác** | `matched + unmatched = input` dưới quy tắc phân loại rõ ràng |
+| **Many-to-one left join**, unique `customerId` in customer table | Output row count equals `orders` row count |
+| **Many-to-one inner join** | Output row count equals matched `orders` count; never exceeds `orders` |
+| **One-to-many left join** | Output row count can exceed `orders`; many-to-one count invariant does not apply |
+| **Join with possible unmatched keys** | `matched + unmatched = input` under explicit classification rules |
 
-Ví dụ kiểm thử generator cho join nhiều-một nên:
+For example, a generator test for a many-to-one join should:
 
-1. Sinh một tập `customerId` không trùng.
-2. Sinh các đơn hàng, có bản ghi tham chiếu khách hàng tồn tại và một số bản ghi tham chiếu ID không tồn tại.
-3. Chạy left join, kiểm tra số đơn được bảo toàn, số unmatched và tiền của từng đơn không bị nhân lên.
-4. Biến đổi generator để cố tình sinh khóa khách hàng trùng, kiểm tra hệ thống **từ chối dữ liệu tham chiếu sai** hoặc áp dụng quy tắc chọn một bản ghi đã được định nghĩa.
+1. Generate a set of unique `customerId`s.
+2. Generate orders, some referencing existing customers and some referencing nonexistent IDs.
+3. Run the left join; verify order counts are preserved, unmatched counts match, and order amounts are not multiplied.
+4. Mutate the generator to intentionally produce duplicate customer keys; verify the system **rejects corrupt reference data** or applies a defined selection rule.
 
-Nếu một khách hàng có nhiều phiên bản hợp lệ theo thời gian, phải xác định logic chọn phiên bản (effective time/SCD) trước khi viết bất biến. Không thể dùng “khóa luôn duy nhất” khi mô hình dữ liệu cố ý lưu lịch sử.
+If a customer legitimately has multiple historical versions over time, define the version-selection logic (effective time/SCD) before writing invariants. Do not enforce “keys are always unique” when the data model intentionally tracks history.
 
-### 8.3. Khử trùng: phân biệt duplicate với cập nhật hợp lệ
+### 8.3. Deduplication: Distinguishing Duplicates from Valid Updates
 
-Thuộc tính “mỗi `orderId` chỉ còn một dòng” phù hợp với bảng **trạng thái hiện hành** nếu hợp đồng quy định upsert theo ID. Nhưng dòng sự kiện **append-only** có thể chứa nhiều cập nhật hợp lệ của cùng đơn, ví dụ `Created`, `Paid` và `Cancelled`. Khi đó deduplicate theo `orderId` sẽ làm mất thông tin. Generator cần mô phỏng đúng phiên bản sự kiện, ID sự kiện và quy tắc nghiệp vụ.
+The property “each `orderId` has at most one row” suits a **current-state** table when the contract defines key-based upserts. However, an **append-only** event stream can hold multiple valid updates for the same order, such as `Created`, `Paid`, and `Cancelled`. Deduplicating by `orderId` there would lose information. Generators must faithfully simulate event versions, event IDs, and business rules.
 
-## 9. Shrinking: từ đầu vào dài đến phản ví dụ dễ hiểu
+## 9. Shrinking: From Long Inputs to Understandable Counterexamples
 
-Khi một thuộc tính thất bại, framework thử **thu nhỏ đầu vào** trong phạm vi mà generator cho phép. Với danh sách đơn, shrinker có thể thử giảm số phần tử, giảm giá trị số hoặc chọn một khóa đơn giản hơn.
+When a property fails, the framework attempts to **shrink the input** within the bounds allowed by the generator. For an order list, the shrinker may drop elements, reduce numeric values, or pick simpler keys.
 
-Giả sử code lỗi bỏ bản ghi có `amountVnd == 0`, nhưng chỉ kiểm tra bảo toàn số dòng. Một phản ví dụ lý tưởng là:
+Suppose buggy code drops records with `amountVnd == 0`, while only checking row-count conservation. An ideal counterexample is:
 
 ```text
 Input:  [Order(region="HN", amountVnd=0)]
@@ -454,23 +454,23 @@ Expected count: 1
 Actual count: 0
 ```
 
-Trường hợp này dễ hiểu hơn một danh sách 100 đơn lẫn nhiều trạng thái. Tuy nhiên, shrinking **không bảo đảm luôn tìm được phản ví dụ nhỏ nhất tuyệt đối**; kết quả phụ thuộc generator và cách định nghĩa điều kiện lỗi.
+This case is far easier to understand than a 100-order list mixing multiple statuses. Still, shrinking **does not guarantee finding the absolute smallest counterexample**; results depend on the generator and how failure conditions are formulated.
 
-Để một lần chạy thất bại có thể tái hiện:
+To make a failing run reproducible:
 
-- Lưu **seed** và phản ví dụ mà framework báo, kèm phiên bản generator, mã nguồn, JDK và thư viện kiểm thử khi cần.
-- Chạy lại với **cùng seed và cấu hình** theo khả năng hỗ trợ của framework; chú ý thay đổi phiên bản generator có thể làm chuỗi dữ liệu khác.
-- Sau khi sửa lỗi, bổ sung một `@Example` cố định cho phản ví dụ nhỏ bên cạnh property, giúp chống tái phát rõ ràng.
-- Tránh generator lấy `Instant.now()`, `Math.random()` hoặc gọi dịch vụ ngoài không kiểm soát; chúng làm giảm tính tái lập.
-- Nếu thuộc tính liên quan song song, đừng mặc định seed kiểm soát được **lịch thực thi thread**. Các lỗi race có thể cần stress test và cách điều khiển lịch riêng.
+- Record the **seed** and counterexample reported by the framework, along with generator version, source commit, JDK, and test library versions when needed.
+- Re-run with the **same seed and configuration** as supported by the framework; note that changing generator versions can alter the generated sequence.
+- After fixing the bug, add a fixed `@Example` for the minimal counterexample alongside the property for clear regression protection.
+- Avoid generators reading `Instant.now()`, `Math.random()`, or uncontrolled external services; they hurt reproducibility.
+- If properties involve concurrency, do not assume a seed controls **thread scheduling**. Race bugs may require stress tests and dedicated schedule control.
 
-**Đừng viết property chỉ để nó xanh.** Nếu test tìm thấy một phản ví dụ nằm trong miền nghiệp vụ hợp lệ, hãy kiểm tra hợp đồng và sửa triển khai. Chỉ thu hẹp miền generator khi thật sự có tiền điều kiện được nghiệp vụ xác nhận; không loại dữ liệu khó chỉ vì nó làm test thất bại.
+**Do not rewrite properties just to make them green.** If a test uncovers a counterexample inside the valid business domain, inspect the contract and fix the implementation. Narrow generator domains only when an actual business-confirmed precondition exists; never exclude tricky data merely because it breaks a test.
 
-## 10. Kiểm thử song song và phân tán
+## 10. Testing Parallel and Distributed Execution
 
 ### Java `parallelStream()`
 
-Các hàm `map`, `filter` và classifier của `groupingBy` nên thuần, không sửa biến dùng chung thiếu đồng bộ. Có thể viết một thuộc tính so sánh kết quả tuần tự và song song:
+`map`, `filter`, and `groupingBy` classifiers should be pure, without mutating unsynchronized shared variables. You can write a property comparing sequential and parallel outputs:
 
 ```java
 @Property(tries = 300)
@@ -483,77 +483,77 @@ void parallelMatchesSequential(@ForAll("orders") List<Order> data) {
                             0L, o -> o.amountVnd, Math::addExact)));
 
     require(sequential.equals(parallel),
-            "Parallel aggregation khác tuần tự");
+            "Parallel aggregation differs from sequential");
 }
 ```
 
-Với `long` trong miền không tràn, phép cộng có tính kết hợp và giao hoán, nên hai cách cho kết quả bằng nhau. Với `double`, khác biệt thứ tự cộng có thể gây chênh lệch làm tròn; nếu nghiệp vụ cho phép, dùng giới hạn sai số được giải thích rõ thay vì so bằng tuyệt đối. `Map.equals` kiểm tra ánh xạ khóa-giá trị, không phụ thuộc thứ tự in.
+With non-overflowing `long`s, addition is associative and commutative, so both approaches produce equal results. With `double`, different summation orders can create rounding differences; when business permits, use an explicitly justified error tolerance instead of exact equality. `Map.equals` checks key-value mappings regardless of print order.
 
-Một property cho kết quả đúng không đủ để loại trừ **race condition**, deadlock hoặc rò rỉ tài nguyên; cần thêm kiểm thử đồng thời và thử tải phù hợp khi pipeline dùng trạng thái chung, I/O hoặc executor.
+A passing property does not suffice to rule out **race conditions**, deadlocks, or resource leaks; supplement with concurrency and load tests whenever pipelines use shared state, I/O, or executors.
 
-### Engine phân tán
+### Distributed Engines
 
-Với Spark hoặc công cụ xử lý phân tán khác, có thể sinh một tập dữ liệu nhỏ rồi:
+With Spark or other distributed engines, generate a small dataset and then:
 
-1. Chạy **oracle tuần tự** trên JVM.
-2. Nạp đúng tập đó thành nhiều partition, thay đổi số partition và phân bố khóa.
-3. Chạy phép xử lý phân tán và thu **kết quả đủ nhỏ** để so sánh theo khóa.
-4. Thử đầu vào trống, khóa nóng, dữ liệu trùng và lỗi một task/partition.
-5. Xác nhận retry hoặc chạy lại không làm đầu ra được công bố trùng nếu hợp đồng yêu cầu idempotency.
+1. Run a **sequential oracle** on the JVM.
+2. Load that exact set across multiple partitions, varying partition counts and key skew.
+3. Run the distributed processing and collect a **small enough output** to compare by key.
+4. Test empty inputs, hot keys, duplicates, and single task/partition failures.
+5. Verify retries or reruns do not duplicate published output when the contract requires idempotency.
 
-Với kết quả lớn, không được `collect()` mọi dữ liệu về driver chỉ để so sánh. Có thể đối chiếu metric theo partition, checksum phù hợp hoặc mẫu dữ liệu có chủ đích; cần hiểu giới hạn của kiểm tra gần đúng.
+For large outputs, never `collect()` everything to the driver just to compare. Reconcile per-partition metrics, appropriate checksums, or targeted samples; understand the limits of approximate checks.
 
-## 11. Streaming: bất biến phụ thuộc cửa sổ, trạng thái và thời điểm quan sát
+## 11. Streaming: Invariants Dependent on Windows, State, and Observation Time
 
-Trong streaming, cùng một tập sự kiện có thể tạo kết quả trung gian khác nhau vì **thứ tự đến**, **thời gian sự kiện**, **watermark**, **grace** và **điểm khôi phục trạng thái**. Vì vậy phải nêu rõ *khi nào* bất biến được kiểm tra.
+In streaming, the exact same set of events can produce different intermediate outputs depending on **arrival order**, **event time**, **watermarks**, **grace periods**, and **state recovery points**. Therefore, state explicitly *when* an invariant is checked.
 
-Ví dụ, tính doanh thu trong các cửa sổ tumbling 5 phút:
+For example, computing revenue in 5-minute tumbling windows:
 
-- Sự kiện 10:01 thuộc cửa sổ `[10:00, 10:05)`; sự kiện đúng 10:05 thuộc cửa sổ kế tiếp `[10:05, 10:10)`.
-- Một sự kiện có event time 10:02 nhưng đến lúc 10:07 có thể vẫn được nhận hoặc bị coi quá trễ, phụ thuộc watermark/grace và hợp đồng xử lý.
-- Tổng doanh thu lúc 10:04 chỉ là **tổng tạm thời** khi cửa sổ chưa hoàn tất; không nên so với tổng batch của mọi sự kiện sẽ đến trong tương lai.
+- An event at 10:01 belongs to window `[10:00, 10:05)`; an event right at 10:05 belongs to the next window `[10:05, 10:10)`.
+- An event with event time 10:02 arriving at 10:07 may still be accepted or deemed too late depending on watermark/grace and the processing contract.
+- Total revenue at 10:04 is only an **interim total** while the window is open; do not compare it against the final batch total of all future events.
 
-Những thuộc tính nên kiểm tra:
+Properties worth checking:
 
-| Thuộc tính | Tiền điều kiện/phạm vi |
+| Property | Precondition / Scope |
 | --- | --- |
-| Mỗi sự kiện thuộc đúng một cửa sổ tumbling | Dùng quy tắc half-open `[start, end)` và event time hợp lệ |
-| Tổng theo cửa sổ bằng batch oracle | Chỉ tính các sự kiện được chấp nhận theo chính sách late event, tại thời điểm cửa sổ đã chốt |
-| Thứ tự nhận thay đổi không làm đổi tổng cuối | Các sự kiện như nhau và vẫn nằm trong vùng được chấp nhận; aggregator kết hợp được |
-| Khôi phục sau lỗi không làm tổng tăng đôi | Trạng thái, offset, checkpoint và ghi kết quả có bảo đảm phù hợp |
-| Số bản ghi lỗi/đến trễ được ghi nhận | Hệ thống có kênh hoặc metric biểu diễn rõ record bị từ chối |
+| Each event belongs to one tumbling window | Uses half-open `[start, end)` rule and valid event time |
+| Window sum equals batch oracle | Counts only accepted events per late-event policy, once window has closed |
+| Changing arrival order leaves final sum unchanged | Same events within accepted bounds; associative aggregator |
+| Recovery after failure does not double sums | State, offsets, checkpoints, and output writes meet required guarantees |
+| Error/late record counts are tracked | System exposes a clear channel or metric for rejected records |
 
-Đối với stream có join, generator nên tạo **hai chuỗi sự kiện** cùng khóa hoặc không khớp, với các timestamp ở ranh giới cửa sổ, sau đó mô phỏng nhiều thứ tự đến. Không thể mặc định “mọi cặp trùng khóa sẽ join” khi engine áp dụng giới hạn thời gian hoặc loại bỏ state cũ.
+For stream joins, generators should produce **two event streams** with matching or mismatched keys and timestamps near window boundaries, then simulate multiple arrival orders. Never assume “every key-matching pair will join” when an engine applies time bounds or expires old state.
 
-Các property mô tả **logic nghiệp vụ**; test end-to-end còn phải kiểm tra **timeout, backpressure, retry, duplicate và retention**. Việc một engine cung cấp checkpoint không tự bảo đảm phép ghi ra hệ ngoài có exactly-once.
+Properties describe **business logic**; end-to-end tests must also verify **timeouts, backpressure, retries, duplicates, and retention**. An engine offering checkpoints does not automatically guarantee exactly-once writes to an external system.
 
-## 12. Những sai lầm thường gặp khi viết property-based test
+## 12. Common Mistakes When Writing Property-Based Tests
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | How to Fix |
 | --- | --- | --- |
-| Generator chỉ sinh giá trị “đẹp” | Không chạm tới rỗng, null, trùng khóa, biên | Sinh có chủ đích các lớp tương đương và giá trị biên |
-| Test sao chép nguyên thuật toán production | Cùng lỗi có thể xuất hiện trong test và triển khai | Dùng oracle đơn giản/độc lập hoặc quan hệ metamorphic |
-| Bất biến không có tiền điều kiện | Fail giả khi có lọc, join, overflow hoặc rounding hợp lệ | Ghi rõ miền và hợp đồng đầu ra |
-| Chỉ kiểm tra tổng, bỏ qua số dòng và từng nhóm | Có thể bỏ sót bản ghi số tiền 0 hoặc gán sai khóa | Kết hợp count, sum, key set, oracle |
-| Dùng `==` tuyệt đối với `double` | Thứ tự cộng làm tròn khác nhau | Chọn mô hình số tiền chính xác hoặc tolerance phù hợp |
-| Dựa vào thứ tự `HashMap` | Kết quả in có thể thay đổi | So `Map.equals` hoặc sắp xếp để hiển thị |
-| Lạm dụng `assume` bỏ nhiều đầu vào | Ít trường hợp hợp lệ được thực thi | Sinh dữ liệu hợp lệ trực tiếp theo cấu trúc |
-| Bỏ seed và phản ví dụ sau lỗi | Khó tái hiện và chống tái phát | Ghi seed, lưu regression example |
-| Sinh dữ liệu phụ thuộc thời gian/hệ thống | Test không ổn định giữa máy và lần chạy | Cố định `Clock`, `ZoneId`, `Locale`, dữ liệu tham chiếu |
-| Property kết quả đúng nên kết luận không có race | Race có thể hiếm và phụ thuộc lịch thread | Bổ sung kiểm thử đồng thời, stress, fault injection |
-| Dùng test trên tập quá nhỏ như chứng minh hiệu năng | Correctness và throughput là hai thuộc tính khác nhau | Tách bài đo hiệu năng, profile trên dữ liệu đại diện |
+| Generator only produces “clean” values | Never touches empty, null, duplicate keys, boundaries | Deliberately generate equivalence classes and boundary values |
+| Test copies production algorithm verbatim | Same bug can appear in both test and implementation | Use simple/independent oracles or metamorphic relations |
+| Invariant lacks preconditions | False failures from valid filtering, joins, overflows, or rounding | Document domain and output contract explicitly |
+| Checking only totals, skipping counts and per-group values | Can miss zero-amount drops or key misassignments | Combine count, sum, key set, and oracle |
+| Using exact `==` on `double` | Summation order changes rounding | Choose an exact monetary model or proper tolerance |
+| Relying on `HashMap` ordering | Print order can vary | Compare with `Map.equals` or sort for display |
+| Overusing `assume` and discarding many inputs | Few valid cases execute | Construct valid data directly by structure |
+| Discarding seeds and counterexamples after failures | Hard to reproduce and guard against regressions | Log seed, save regression example |
+| Generating time/system-dependent data | Flaky across machines and runs | Fix `Clock`, `ZoneId`, `Locale`, and reference data |
+| Concluding no races because property output matches | Races can be rare and schedule-dependent | Add concurrency, stress, and fault-injection tests |
+| Using tiny-dataset tests as performance proof | Correctness and throughput are distinct properties | Separate benchmarking, profile on representative data |
 
-## 13. Quy trình áp dụng vào module DATA_PROCESSING
+## 13. Process for Applying to the DATA_PROCESSING Module
 
-Khi phát triển một pipeline mới, có thể triển khai theo trình tự:
+When developing a new pipeline, proceed in order:
 
-1. **Viết hợp đồng mỗi bước:** số bản ghi vào/ra, trường bắt buộc, khóa, quy tắc filter, cardinality join, phép tổng hợp và chính sách dữ liệu lỗi.
-2. **Chọn bất biến có giá trị:** bảo toàn count/sum khi thích hợp, idempotence normalize, không thay đổi kết quả do hoán vị, tính tương đương giữa partition và toàn bộ, tính đúng theo key.
-3. **Thiết kế generator phản ánh miền:** kích thước, phân bố khóa, null/missing, duplicate, dữ liệu trễ, timestamp biên, số lớn và tình huống thiếu join partner.
-4. **Dùng oracle đơn giản:** vòng lặp tuần tự hoặc phép tính độc lập trên tập nhỏ; kết hợp metamorphic properties khi không thể biết trước toàn bộ kết quả.
-5. **Cho framework sinh và shrink:** đọc phản ví dụ cùng seed; xác định lỗi ở đặc tả, pipeline hay generator.
-6. **Lưu regression test:** sau khi sửa, ghi lại ca nhỏ gây lỗi để test nhanh ngay cả khi số lần sinh ngẫu nhiên thay đổi.
-7. **Mở rộng thực thi:** so tuần tự với song song, theo partition và theo cửa sổ; xác minh khả năng chịu lỗi/retry/idempotency trong tích hợp.
-8. **Theo dõi chất lượng thực tế:** đưa các chỉ số count, sum, rejected, unmatched, duplicate và lineage vào giám sát để phát hiện sai lệch sau triển khai.
+1. **Write each step's contract:** input/output counts, required fields, keys, filter rules, join cardinality, aggregations, and bad-data policies.
+2. **Select valuable invariants:** count/sum conservation where applicable, normalization idempotence, permutation invariance, partition-vs-whole equivalence, per-key accuracy.
+3. **Design domain-reflective generators:** sizes, key distribution, nulls/missing, duplicates, late data, boundary timestamps, large numbers, and missing join partners.
+4. **Use a simple oracle:** sequential loop or independent calculation on small sets; combine with metamorphic properties when full results cannot be known upfront.
+5. **Let the framework generate and shrink:** inspect counterexamples with their seeds; determine whether the bug is in the spec, pipeline, or generator.
+6. **Save regression tests:** after fixing, record the minimal failing case for fast checks even if random try counts change.
+7. **Scale execution:** compare sequential vs. parallel, partitioned, and windowed runs; verify fault/retry/idempotency resilience in integration.
+8. **Monitor real quality:** feed count, sum, rejected, unmatched, duplicate, and lineage metrics into monitoring to spot drift after deployment.
 
-Một bất biến nên trả lời được câu hỏi cụ thể: **“Điều gì phải luôn đúng, trên miền dữ liệu nào, ở giai đoạn nào và tại thời điểm nào?”**. Khi trả lời rõ bốn phần này, property-based testing giúp khám phá nhiều lỗi tinh vi của pipeline hơn việc chỉ kiểm tra một vài dòng ví dụ, đồng thời tạo nền tảng kiểm chứng đáng tin cậy cho xử lý batch, streaming và phân tán.
+An invariant should answer one concrete question: **“What must always be true, on what data domain, at which stage, and at what observation point?”** Answering those four parts clearly enables property-based testing to uncover subtle pipeline bugs far beyond a handful of fixed examples, while establishing a reliable verification baseline for batch, streaming, and distributed processing.

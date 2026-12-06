@@ -1,40 +1,40 @@
-# Kết nối PostgreSQL, search engine và kho TechDocs dùng chung
+# Connecting PostgreSQL, Search Engine, and Shared TechDocs Storage
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Khi đưa Backstage từ môi trường phát triển lên production, backend không thể phụ thuộc vào dữ liệu trong bộ nhớ hoặc filesystem riêng của một container. Các replica phải cùng nhìn thấy dữ liệu nghiệp vụ, kết quả tìm kiếm và tài liệu đã sinh; từng dịch vụ lưu trữ cũng cần quyền, khả năng phục hồi và cách vận hành phù hợp.
+When moving Backstage from development to production, the backend cannot depend on in-memory data or a single container's local filesystem. Replicas must share a consistent view of business data, search results, and generated documentation; each storage service also requires appropriate permissions, resilience, and operational practices.
 
-Bài học này thiết kế ba thành phần:
+This lesson designs three components:
 
-- **PostgreSQL:** lưu dữ liệu bền vững của backend plugins như Catalog, Scaffolder, Auth và plugin nội bộ.
-- **Search engine:** lập chỉ mục và truy vấn tài liệu tìm kiếm. Có thể dùng PostgreSQL hoặc dịch vụ Elasticsearch/OpenSearch tùy quy mô.
-- **Kho TechDocs dùng chung:** lưu file HTML, CSS, JSON và hình ảnh do TechDocs generator tạo ra, để mọi Backstage replica cùng đọc được.
+- **PostgreSQL:** stores persistent data for backend plugins such as Catalog, Scaffolder, Auth, and internal plugins.
+- **Search engine:** indexes and queries searchable documents. Can use PostgreSQL or an Elasticsearch/OpenSearch service depending on scale.
+- **Shared TechDocs storage:** stores HTML, CSS, JSON, and image files produced by the TechDocs generator so all Backstage replicas can read them.
 
-Trong developer portal DEVOPS_BACKSTAGE, Software Catalog và ownership metadata kết hợp với Software Templates, TechDocs và các tích hợp DevOps để tạo trải nghiệm tự phục vụ. Cấu hình production cần bảo đảm entity, tài liệu, kết quả tìm kiếm và trạng thái task tồn tại ổn định khi pod restart hoặc khi tăng số replica.
+In the DEVOPS_BACKSTAGE developer portal, Software Catalog and ownership metadata combine with Software Templates, TechDocs, and DevOps integrations to deliver a self-service experience. Production configuration must ensure entities, documentation, search results, and task states persist reliably across pod restarts and replica scaling.
 
-Bài học thuộc chương **Triển khai** của module DEVOPS_BACKSTAGE. Sau bài học, bạn có thể:
+This lesson belongs to the **Deployment** chapter of the DEVOPS_BACKSTAGE module. After this lesson, you can:
 
-1. Phân biệt vai trò và vòng đời dữ liệu của PostgreSQL, Search và TechDocs storage.
-2. Kết nối Backstage tới PostgreSQL dùng chung và hiểu database-per-plugin/schema-per-plugin.
-3. Chọn PostgreSQL Search hoặc Elasticsearch/OpenSearch.
-4. Đăng ký Search backend, engine module và Catalog/TechDocs collators.
-5. Cấu hình TechDocs dùng object storage chung như AWS S3, Google Cloud Storage hoặc Azure Blob Storage.
-6. Tách quyền đọc của Backstage backend và quyền ghi của CI publisher.
-7. Thiết kế network, TLS, connection pool, backup, restore và kiểm tra sau triển khai.
+1. Distinguish the roles and data lifecycles of PostgreSQL, Search, and TechDocs storage.
+2. Connect Backstage to shared PostgreSQL and understand database-per-plugin/schema-per-plugin.
+3. Choose between PostgreSQL Search and Elasticsearch/OpenSearch.
+4. Register the Search backend, engine modules, and Catalog/TechDocs collators.
+5. Configure TechDocs to use shared object storage such as AWS S3, Google Cloud Storage, or Azure Blob Storage.
+6. Separate read permissions for the Backstage backend from write permissions for the CI publisher.
+7. Design networking, TLS, connection pools, backups, restores, and post-deployment verification.
 
-## 2. Kiến trúc lưu trữ production
+## 2. Production storage architecture
 
-### 2.1. Ba loại dữ liệu, ba vai trò
+### 2.1. Three data types, three roles
 
-| Thành phần | Lưu nội dung gì? | Nguồn tạo dữ liệu | Có thể tái tạo? |
+| Component | What does it store? | Data source | Can it be regenerated? |
 | --- | --- | --- | --- |
-| PostgreSQL | Entity state, task state, plugin metadata và dữ liệu nghiệp vụ | Backend plugins và API | Một phần; cần backup để bảo toàn state |
-| Search index | Bản ghi đã chuẩn hóa để truy vấn theo từ khóa | Search collators đọc Catalog, TechDocs và nguồn khác | Có thể xây dựng lại từ nguồn gốc |
-| TechDocs object storage | Site tĩnh: HTML, CSS, JSON, ảnh và metadata | TechDocs CLI/CI hoặc TechDocs backend | Có thể build lại từ docs source, nhưng nên giữ version/backup |
+| PostgreSQL | Entity state, task state, plugin metadata, and business data | Backend plugins and APIs | Partially; requires backups to preserve state |
+| Search index | Normalized records for keyword queries | Search collators reading Catalog, TechDocs, and other sources | Can be rebuilt from original sources |
+| TechDocs object storage | Static site: HTML, CSS, JSON, images, and metadata | TechDocs CLI/CI or TechDocs backend | Can be rebuilt from docs source, but versioning/backups are recommended |
 
-Không coi ba nơi này là một database duy nhất. PostgreSQL lưu state ứng dụng; Search index phục vụ truy vấn; TechDocs storage chứa tài liệu tĩnh đã sinh. Mỗi thành phần có cơ chế backup, quyền và cách phục hồi khác nhau.
+Do not treat these three locations as a single database. PostgreSQL stores application state; the Search index serves queries; TechDocs storage holds generated static documentation. Each component has distinct backup, permission, and recovery mechanisms.
 
-### 2.2. Sơ đồ kết nối
+### 2.2. Connection diagram
 
 ```mermaid
 flowchart TD
@@ -61,47 +61,47 @@ flowchart TD
     B1 -. "Catalog / TechDocs collators" .-> SE
 ```
 
-Các replica Backstage cùng dùng PostgreSQL, Search và TechDocs storage. CI của từng repository tạo TechDocs site rồi publish vào object storage. TechDocs backend đọc file từ kho dùng chung và trả nội dung cho TechDocs Reader.
+Backstage replicas share PostgreSQL, Search, and TechDocs storage. Each repository's CI builds its TechDocs site and publishes it to object storage. The TechDocs backend reads files from the shared store and returns content to the TechDocs Reader.
 
-### 2.3. Nguyên tắc thiết kế
+### 2.3. Design principles
 
-- Backstage application pod là stateless; state bền vững nằm ở dịch vụ ngoài.
-- Không lưu TechDocs production chỉ trong filesystem của một pod.
-- Mọi replica dùng cùng endpoint, database credentials và storage bucket/container theo môi trường.
-- Search index được cập nhật từ collators; không chỉnh sửa trực tiếp index như nguồn dữ liệu gốc.
-- CI publisher có quyền ghi tài liệu; Backstage runtime chỉ cần quyền đọc trong kiến trúc TechDocs external/recommended.
-- Mọi endpoint dữ liệu chỉ được truy cập qua private network hoặc đường kết nối đã kiểm soát.
+- Backstage application pods are stateless; persistent state resides in external services.
+- Never store production TechDocs solely on a single pod's filesystem.
+- All replicas use the same endpoints, database credentials, and storage bucket/container per environment.
+- Search indexes are updated via collators; never edit indexes directly as a primary data source.
+- The CI publisher holds write access for docs; Backstage runtime needs only read access in the external/recommended TechDocs architecture.
+- All data endpoints are reachable only over private networks or controlled connections.
 
-## 3. Chuẩn bị PostgreSQL cho Backstage
+## 3. Preparing PostgreSQL for Backstage
 
-### 3.1. Dùng PostgreSQL bên ngoài vòng đời Backstage
+### 3.1. Using PostgreSQL outside Backstage's lifecycle
 
-Production nên dùng PostgreSQL được quản lý riêng với Backstage app, ví dụ managed database hoặc PostgreSQL cluster do đội hạ tầng vận hành. Khi Backstage tăng từ một lên nhiều replica, các instance vẫn kết nối tới cùng database service.
+Production should use a PostgreSQL instance managed separately from the Backstage app, such as a managed database or a PostgreSQL cluster operated by the infrastructure team. As Backstage scales from one to multiple replicas, instances continue connecting to the same database service.
 
-Trước khi cấu hình:
+Before configuring:
 
-1. Tạo PostgreSQL instance/database service cho môi trường cần triển khai.
-2. Xác định hostname, port, TLS policy và network route từ backend tới database.
-3. Tạo role dành cho Backstage với quyền đúng phạm vi.
-4. Chọn database-per-plugin mặc định hoặc schema-per-plugin theo giới hạn DBA.
-5. Đặt backup, point-in-time recovery (PITR), retention và cảnh báo dung lượng.
-6. Kiểm tra phiên bản PostgreSQL tương thích với phiên bản Backstage và Search module đã chọn.
+1. Create a PostgreSQL instance/database service for the target environment.
+2. Identify the hostname, port, TLS policy, and network route from the backend to the database.
+3. Create a dedicated role for Backstage with appropriately scoped permissions.
+4. Choose default database-per-plugin or schema-per-plugin per DBA constraints.
+5. Configure backups, point-in-time recovery (PITR), retention, and storage capacity alerts.
+6. Verify PostgreSQL version compatibility with your Backstage and Search module versions.
 
-PostgreSQL mặc định dùng port **5432**. Không expose port database ra Internet công cộng; chỉ cho phép subnet/security group của Backstage và tác vụ quản trị được duyệt kết nối.
+PostgreSQL uses port **5432** by default. Do not expose the database port to the public Internet; allow connections only from Backstage subnets/security groups and approved administrative tasks.
 
-### 3.2. Cài PostgreSQL driver
+### 3.2. Installing the PostgreSQL driver
 
-Từ root của Backstage monorepo:
+From the Backstage monorepo root:
 
 ```bash
 yarn --cwd packages/backend add pg
 ```
 
-Driver **pg** phải có trong backend package được đóng gói. Không chỉ cài trên máy developer rồi kỳ vọng container production tự có dependency đó.
+The **pg** driver must be present in the packaged backend package. Do not install it only on a developer machine and expect the production container to include the dependency automatically.
 
-### 3.3. Cấu hình connection
+### 3.3. Configuring the connection
 
-Ví dụ cấu hình base connection trong **app-config.production.yaml**:
+Example base connection configuration in **app-config.production.yaml**:
 
 ```yaml
 backend:
@@ -124,23 +124,23 @@ backend:
         idleTimeoutMillis: 30000
 ```
 
-Các giá trị host, port, user và password là environment variables được Backstage resolve từ runtime environment. Trong file cấu hình thực tế, dùng cú pháp placeholder environment variable của Backstage.
+Host, port, user, and password are environment variables resolved by Backstage from the runtime environment. In actual config files, use Backstage's environment variable placeholder syntax.
 
-Thiết lập **ssl.rejectUnauthorized: true** yêu cầu xác minh chứng chỉ máy chủ. Cấp CA bundle qua secret mount hoặc file được quản lý bởi hạ tầng. Không tắt certificate verification trong production chỉ để vượt qua lỗi TLS.
+Setting **ssl.rejectUnauthorized: true** enforces server certificate verification. Provide the CA bundle via a secret mount or infrastructure-managed file. Do not disable certificate verification in production just to bypass TLS errors.
 
-Không commit password hoặc private key vào repository. Dùng Kubernetes Secret, cloud secret manager hoặc workload identity theo nền tảng triển khai.
+Never commit passwords or private keys to the repository. Use Kubernetes Secrets, cloud secret managers, or workload identity according to your deployment platform.
 
-### 3.4. Database-per-plugin và schema-per-plugin
+### 3.4. Database-per-plugin and schema-per-plugin
 
-Backstage Database Manager mặc định tạo logical database riêng theo plugin ID với tên dạng **backstage_plugin_<pluginId>**, ví dụ **backstage_plugin_catalog**, **backstage_plugin_auth** và **backstage_plugin_search**. Các database này có thể cùng nằm trên một PostgreSQL cluster.
+Backstage Database Manager creates a separate logical database per plugin ID by default, named **backstage_plugin_<pluginId>**, such as **backstage_plugin_catalog**, **backstage_plugin_auth**, and **backstage_plugin_search**. These databases can reside on the same PostgreSQL cluster.
 
-Ưu điểm của database-per-plugin:
+Advantages of database-per-plugin:
 
-- Mỗi plugin có vùng dữ liệu riêng.
-- Có thể cấp quyền và cấu hình riêng theo plugin.
-- Tránh xung đột tên bảng và dễ theo dõi dung lượng.
+- Each plugin has an isolated data space.
+- Permissions and configurations can be granted per plugin.
+- Prevents table name collisions and simplifies storage tracking.
 
-Nếu DBA chỉ cấp một database và không cho tạo database mới, có thể dùng schema-per-plugin:
+If the DBA provides only a single database and does not allow creating new databases, you can use schema-per-plugin:
 
 ```yaml
 backend:
@@ -156,37 +156,37 @@ backend:
       database: backstage
 ```
 
-Với cấu hình này, các plugin được phân vùng bằng schema trong database **backstage**, ví dụ **backstage_catalog**, **backstage_auth** và **backstage_search**. Tên schema kết hợp prefix và plugin ID không được vượt quá giới hạn 63 byte của PostgreSQL.
+With this configuration, plugins are partitioned by schema inside the **backstage** database, e.g., **backstage_catalog**, **backstage_auth**, and **backstage_search**. The combined schema prefix and plugin ID must not exceed PostgreSQL's 63-byte identifier limit.
 
-Chốt **pluginDivisionMode** và **schemaPrefix** trước khi khởi tạo dữ liệu production. Đổi mode hoặc thêm prefix trên hệ thống đã có dữ liệu không tự động di chuyển bảng và record sang vùng mới; cần migration/cutover có backup và kiểm tra dữ liệu.
+Finalize **pluginDivisionMode** and **schemaPrefix** before initializing production data. Changing modes or adding a prefix on a system with existing data does not automatically migrate tables and records to the new location; it requires a planned migration/cutover with backups and data verification.
 
-### 3.5. Quyền tạo database và quyền runtime
+### 3.5. Database creation and runtime permissions
 
-Database Manager có thể thử tạo logical database khi chưa tồn tại. Nếu role của Backstage không có quyền tạo database, DBA phải provision database trước và cấp quyền cần thiết. PostgreSQL có thể cần quyền đọc metadata database để Database Manager kiểm tra sự tồn tại.
+Database Manager may attempt to create a logical database if it does not yet exist. If Backstage's role lacks database creation privileges, the DBA must pre-provision the databases and grant required permissions. PostgreSQL may require database metadata read access for Database Manager to check existence.
 
-Không dùng role **postgres** hoặc superuser làm credential runtime. Nên:
+Do not use the **postgres** role or a superuser as runtime credentials. Instead:
 
-- Dùng role riêng cho Backstage.
-- Cấp quyền CONNECT và quyền schema/table theo chế độ phân vùng.
-- Cấp quyền DDL/migration có kiểm soát; nếu tách migration role thì chạy migration job trước rollout.
-- Không cấp quyền quản trị cluster, tạo role hoặc sửa cấu hình server cho ứng dụng.
-- Không dùng chung credential giữa production, staging và development.
+- Use a dedicated role for Backstage.
+- Grant CONNECT and schema/table permissions matching the division mode.
+- Grant controlled DDL/migration privileges; if separating migration roles, run a migration job before rollout.
+- Do not grant cluster administration, role creation, or server configuration privileges to the application.
+- Do not share credentials across production, staging, and development.
 
-## 4. Connection pool, HA và vận hành PostgreSQL
+## 4. Connection pools, HA, and PostgreSQL operations
 
-### 4.1. Tính tổng connection
+### 4.1. Calculating total connections
 
-Mỗi plugin gọi **coreServices.database.getClient()** nhận một Knex connection pool. Nếu Backstage có nhiều replica, tổng connection tăng theo số replica, số plugin dùng database và **pool.max** của từng plugin.
+Each plugin calling **coreServices.database.getClient()** receives a Knex connection pool. When Backstage runs multiple replicas, total connections scale with replica count, the number of database-using plugins, and each plugin's **pool.max**.
 
-Ước lượng giới hạn trên: số replica nhân tổng pool tối đa của các plugin.
+Upper-bound estimate: number of replicas multiplied by the sum of max pools across plugins.
 
-Ví dụ 3 replica, 6 plugin có pool tối đa 5 connection: **3 x 6 x 5 = 90**.
+For example, 3 replicas and 6 plugins with a max pool of 5 connections each: **3 x 6 x 5 = 90**.
 
-Đây là giới hạn lý thuyết; pool không nhất thiết mở đủ connection ngay lập tức. Cần dành connection cho migration job, admin, monitoring và workload khác dùng chung PostgreSQL.
+This is a theoretical ceiling; pools do not necessarily open all connections immediately. Reserve connections for migration jobs, administration, monitoring, and other workloads sharing PostgreSQL.
 
-### 4.2. Cấu hình pool theo workload
+### 4.2. Configuring pools per workload
 
-Có thể đặt pool mặc định và override plugin nặng:
+You can set a default pool and override heavy plugins:
 
 ```yaml
 backend:
@@ -207,70 +207,70 @@ backend:
             idleTimeoutMillis: 30000
 ```
 
-PostgreSQL/MySQL pool mặc định có minimum bằng 0. Backstage không gửi query định kỳ để giữ idle connection hoạt động; pool có thể đóng connection idle và mở lại khi cần. Chỉ bật **backend.database.keepalive: true** nếu proxy/database yêu cầu giữ connection sống.
+PostgreSQL/MySQL pools default to a minimum of 0. Backstage does not send periodic keepalive queries for idle connections; pools can close idle connections and reopen them when needed. Enable **backend.database.keepalive: true** only if a proxy/database requires keeping connections alive.
 
 ### 4.3. High availability
 
-Backstage có thể chạy nhiều replica sau load balancer khi tất cả replica dùng cùng external database. PostgreSQL phải có cơ chế HA phù hợp như managed failover hoặc primary/standby do DBA quản lý.
+Backstage can run multiple replicas behind a load balancer when all replicas use the same external database. PostgreSQL must have an appropriate HA mechanism such as managed failover or DBA-managed primary/standby.
 
-Kiểm tra:
+Verify:
 
-- Endpoint kết nối ổn định sau failover.
-- TLS certificate hợp lệ với hostname endpoint.
-- Connection pool có thể phục hồi sau database restart/failover.
-- Backup/PITR có thể khôi phục về thời điểm cần thiết.
-- Migration không chạy đồng thời thiếu kiểm soát trong rollout.
+- Connection endpoints remain stable after failover.
+- TLS certificates are valid for the endpoint hostname.
+- Connection pools recover after database restarts/failovers.
+- Backups/PITR can restore to the required recovery point.
+- Migrations do not run concurrently without coordination during rollouts.
 
-Không đặt PostgreSQL production trên một pod/volume local không có backup và failover. Một Kubernetes Deployment với một replica và local hostPath phù hợp cho lab, không phải nền tảng HA.
+Do not run production PostgreSQL on a single pod/local volume without backups and failover. A single-replica Kubernetes Deployment with local hostPath is for labs, not an HA platform.
 
-### 4.4. Backup và restore
+### 4.4. Backup and restore
 
-PostgreSQL chứa state quan trọng của Backstage. Cần:
+PostgreSQL holds critical Backstage state. You need:
 
-- Backup tự động theo lịch và retention policy.
-- PITR nếu yêu cầu RPO thấp.
-- Mã hóa backup và giới hạn người được restore.
-- Kiểm tra restore định kỳ vào môi trường cách ly.
-- Lưu lại phiên bản schema/migration cùng release.
-- Có kế hoạch rollback hoặc forward-fix nếu migration đã thay đổi schema.
+- Automated scheduled backups and retention policies.
+- PITR if low RPO is required.
+- Encrypted backups and restricted restore permissions.
+- Regular restore tests in an isolated environment.
+- Schema/migration versions recorded alongside releases.
+- Rollback or forward-fix plans if migrations alter schemas.
 
-Một bản backup chỉ được xem là có giá trị khi đã thử restore và xác minh ứng dụng đọc được dữ liệu sau restore.
+A backup is only valuable once you have tested restoring it and verified the application can read the restored data.
 
-## 5. Chọn Search Engine
+## 5. Choosing a Search Engine
 
-### 5.1. Search backend và search engine là hai lớp khác nhau
+### 5.1. Search backend and search engine are two separate layers
 
-Backstage Search là lớp tích hợp giữa giao diện tìm kiếm, collators và search engine. Search backend nhận tài liệu từ collators, đưa vào index và xử lý truy vấn. Search engine là nơi lưu/truy vấn index.
+Backstage Search integrates the search UI, collators, and the search engine. The Search backend receives documents from collators, indexes them, and handles queries. The search engine stores and queries the index.
 
-Các lựa chọn được Backstage hỗ trợ:
+Options supported by Backstage:
 
-| Engine | Đặc điểm | Khuyến nghị sử dụng |
+| Engine | Characteristics | Recommended usage |
 | --- | --- | --- |
-| Lunr | In-memory, cấu hình gần như không cần thêm | Development/local; không khuyến nghị production |
-| PostgreSQL | Dùng database manager và PostgreSQL đã có | Portal vừa/nhỏ, muốn giảm dịch vụ phải vận hành |
-| Elasticsearch | Search service chuyên dụng | Index lớn, cần scale độc lập và khả năng tìm kiếm chuyên sâu |
-| OpenSearch | Tương thích module Elasticsearch của Backstage | Hệ thống dùng AWS OpenSearch hoặc cluster OpenSearch tự quản lý |
+| Lunr | In-memory, nearly zero configuration | Development/local; not recommended for production |
+| PostgreSQL | Uses database manager and existing PostgreSQL | Small/medium portals wanting fewer services to operate |
+| Elasticsearch | Dedicated search service | Large indexes needing independent scaling and advanced search capabilities |
+| OpenSearch | Compatible with Backstage's Elasticsearch module | Systems using AWS OpenSearch or self-managed OpenSearch clusters |
 
-PostgreSQL Search module yêu cầu PostgreSQL tối thiểu phiên bản 12 và tài liệu Backstage mô tả hiệu năng phù hợp với hàng chục nghìn tài liệu được index. Với số lượng lớn hơn hoặc yêu cầu search workload độc lập, cân nhắc Elasticsearch/OpenSearch.
+The PostgreSQL Search module requires at least PostgreSQL version 12, and Backstage documentation notes performance suited for tens of thousands of indexed documents. For larger volumes or isolated search workloads, consider Elasticsearch/OpenSearch.
 
-Theo compatibility matrix hiện hành của Backstage Search, Elasticsearch cần phiên bản từ 8.19; OpenSearch hỗ trợ nhánh 1.x và 2.x. Elasticsearch 7.x đã không còn được hỗ trợ trong tài liệu hiện hành. Kiểm tra lại matrix khi nâng cấp Backstage.
+Per Backstage Search's current compatibility matrix, Elasticsearch requires version 8.19 or higher; OpenSearch supports 1.x and 2.x branches. Elasticsearch 7.x is no longer supported in current documentation. Re-check the matrix when upgrading Backstage.
 
-### 5.2. Dùng PostgreSQL làm Search Engine
+### 5.2. Using PostgreSQL as the Search Engine
 
-Đây là lựa chọn gọn nếu Backstage đã dùng PostgreSQL và quy mô index phù hợp. Search module sử dụng database manager của Backstage, vì vậy không cần khai báo một URL database riêng trong search config.
+This is a clean choice if Backstage already uses PostgreSQL and index size fits. The Search module uses Backstage's database manager, so no separate database URL needs to be declared in search config.
 
-Cài các package:
+Install the packages:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-pg @backstage/plugin-search-backend-module-catalog @backstage/plugin-search-backend-module-techdocs
 ```
 
-Đăng ký trong **packages/backend/src/index.ts**:
+Register in **packages/backend/src/index.ts**:
 
 ```ts
 const backend = createBackend();
 
-// Các backend plugins khác...
+// Other backend plugins...
 
 backend.add(import('@backstage/plugin-search-backend'));
 backend.add(import('@backstage/plugin-search-backend-module-pg'));
@@ -280,9 +280,9 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-**plugin-search-backend-module-pg** cung cấp Search Engine; Catalog và TechDocs modules cung cấp collators để thu thập nội dung. Database của Search được cấp qua Database Manager giống các plugin khác, theo plugin ID của Search.
+**plugin-search-backend-module-pg** provides the Search Engine; the Catalog and TechDocs modules provide collators to collect content. The Search database is provisioned via Database Manager like other plugins, scoped to Search's plugin ID.
 
-Có thể cấu hình highlight:
+You can configure highlighting:
 
 ```yaml
 search:
@@ -294,7 +294,7 @@ search:
       shortWord: 3
 ```
 
-Highlight sử dụng PostgreSQL ts_headline; nếu query bị chậm, có thể thử tắt:
+Highlighting uses PostgreSQL `ts_headline`; if queries become slow, you can try disabling it:
 
 ```yaml
 search:
@@ -303,17 +303,17 @@ search:
       useHighlight: false
 ```
 
-Không tạo một Search index bằng cách tự viết bảng trong database nghiệp vụ của Catalog. Hãy để Search module quản lý cấu trúc và vòng đời index của nó.
+Do not build a custom Search index by writing tables directly into Catalog's business database. Let the Search module manage its own index structure and lifecycle.
 
-### 5.3. Dùng Elasticsearch hoặc OpenSearch
+### 5.3. Using Elasticsearch or OpenSearch
 
-Nếu cần search service độc lập, cài module:
+If a standalone search service is required, install the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-elasticsearch @backstage/plugin-search-backend-module-catalog @backstage/plugin-search-backend-module-techdocs
 ```
 
-Đăng ký:
+Register:
 
 ```ts
 const backend = createBackend();
@@ -326,7 +326,7 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-Ví dụ kết nối OpenSearch:
+OpenSearch connection example:
 
 ```yaml
 search:
@@ -338,7 +338,7 @@ search:
       password: ${SEARCH_PASSWORD}
 ```
 
-Với Elasticsearch mặc định, có thể dùng username/password hoặc API key:
+For default Elasticsearch, you can use username/password or an API key:
 
 ```yaml
 search:
@@ -348,69 +348,69 @@ search:
       apiKey: ${ELASTICSEARCH_API_KEY}
 ```
 
-Với AWS OpenSearch service, có thể cấu hình provider aws và endpoint node; client sử dụng AWS credential chain/SigV4 theo tài liệu module. Không dùng cấu hình username/password của OpenSearch tự quản lý cho AWS provider nếu cơ chế xác thực yêu cầu SigV4.
+For AWS OpenSearch Service, you can configure the `aws` provider and node endpoint; the client uses the AWS credential chain/SigV4 per module docs. Do not use self-managed OpenSearch username/password settings for the AWS provider if authentication requires SigV4.
 
-Chỉ đăng ký một Search Engine module cho một backend deployment. Không đồng thời thêm PostgreSQL Search và Elasticsearch module rồi kỳ vọng Backstage tự phân phối truy vấn giữa hai engine.
+Register only one Search Engine module per backend deployment. Do not add both PostgreSQL Search and the Elasticsearch module expecting Backstage to automatically split queries between two engines.
 
-### 5.4. Collators và lịch cập nhật index
+### 5.4. Collators and index update schedules
 
-Collator chuyển dữ liệu nguồn thành search documents:
+Collators transform source data into search documents:
 
-- Catalog collator index entity metadata, name, description, owner và các trường liên quan.
-- TechDocs collator index nội dung/metadata tài liệu đã được TechDocs cung cấp.
-- Plugin khác có thể đăng ký collator riêng cho API, CI status hoặc nội dung nội bộ.
+- The Catalog collator indexes entity metadata, name, description, owner, and related fields.
+- The TechDocs collator indexes documentation content/metadata provided by TechDocs.
+- Other plugins can register custom collators for APIs, CI statuses, or internal content.
 
-Khi source thay đổi, index không nhất thiết cập nhật ngay cùng thời điểm. Cần cấu hình và theo dõi lịch chạy collator, log indexing, số lượng document và lỗi từng batch. Nếu tài liệu đã publish lên S3 nhưng search chưa thấy kết quả, kiểm tra TechDocs collator và Search index refresh.
+When sources change, the index does not necessarily update at the exact same instant. Configure and monitor collator schedules, indexing logs, document counts, and per-batch errors. If docs are published to S3 but search shows no results, check the TechDocs collator and Search index refresh.
 
-Search index là dữ liệu dẫn xuất; có thể tái tạo từ Catalog, TechDocs và các nguồn gốc nếu index bị hỏng. Vẫn có thể snapshot index để rút ngắn thời gian phục hồi nếu quy mô lớn.
+The Search index is derived data; it can be rebuilt from Catalog, TechDocs, and source systems if corrupted. You can still snapshot indexes to shorten recovery times at large scale.
 
-## 6. Thiết kế kho TechDocs dùng chung
+## 6. Designing shared TechDocs storage
 
-### 6.1. Vì sao filesystem local không phù hợp cho nhiều replica?
+### 6.1. Why is the local filesystem unsuitable for multiple replicas?
 
-Ở cấu hình cơ bản, TechDocs backend tạo site và lưu file trong filesystem của process/container. Cách này dễ chạy local nhưng gặp vấn đề khi:
+In the basic setup, the TechDocs backend generates sites and stores files in the process/container filesystem. This works locally but causes issues when:
 
-- Pod restart hoặc được thay thế: file trong filesystem tạm có thể mất.
-- Có nhiều replica: mỗi pod có thể có một bản site riêng, không đồng bộ.
-- CI publish tài liệu từ repository: không có nơi dùng chung để backend replica đọc.
-- Cần backup, versioning, lifecycle và mở rộng dung lượng.
+- Pods restart or are replaced: files on ephemeral filesystems can be lost.
+- Running multiple replicas: each pod may hold an out-of-sync local copy of sites.
+- CI publishes docs from repositories: there is no shared location for backend replicas to read from.
+- Backups, versioning, lifecycle management, and capacity scaling are needed.
 
-Production nên dùng object storage dùng chung như Amazon S3, Google Cloud Storage hoặc Azure Blob Storage.
+Production should use shared object storage such as Amazon S3, Google Cloud Storage, or Azure Blob Storage.
 
 ### 6.2. Recommended TechDocs architecture
 
-Trong mô hình khuyến nghị:
+In the recommended model:
 
-1. Repository chứa docs/, mkdocs.yml và Catalog descriptor.
-2. CI checkout source, chạy TechDocs generator và tạo static site.
-3. CI publish site vào bucket/container dùng chung.
-4. techdocs-backend đọc site từ object storage.
-5. TechDocs Reader nhận static files từ backend và hiển thị trong Backstage.
+1. Repositories contain `docs/`, `mkdocs.yml`, and Catalog descriptors.
+2. CI checks out source, runs the TechDocs generator, and produces a static site.
+3. CI publishes the site to a shared bucket/container.
+4. `techdocs-backend` reads the site from object storage.
+5. TechDocs Reader receives static files from the backend and renders them in Backstage.
 
-Đặt **techdocs.builder: external** để backend chỉ fetch tài liệu đã được build/publish từ CI, không cố tạo lại tài liệu khi người dùng mở trang.
+Set **techdocs.builder: external** so the backend only fetches docs already built/published by CI rather than attempting to rebuild docs when a user opens a page.
 
-Đảm bảo backend đã cài và đăng ký **@backstage/plugin-techdocs-backend**. Plugin này cung cấp API để TechDocs Reader lấy static files từ publisher đã cấu hình. Search TechDocs collator ở mục trước là thành phần riêng để lập chỉ mục tài liệu; chỉ cài collator không thay thế TechDocs backend reader.
+Ensure the backend has installed and registered **@backstage/plugin-techdocs-backend**. This plugin provides the API for TechDocs Reader to fetch static files from the configured publisher. The Search TechDocs collator in the previous section is a separate component for indexing docs; installing only the collator does not replace the TechDocs backend reader.
 
-### 6.3. Chọn provider
+### 6.3. Choosing a provider
 
-| Provider | Publisher type | Vị trí lưu |
+| Provider | Publisher type | Storage location |
 | --- | --- | --- |
-| Amazon S3 | awsS3 | S3 bucket |
-| Google Cloud Storage | googleGcs | GCS bucket |
-| Azure Blob Storage | azureBlobStorage | Blob container |
-| Local filesystem | local | Filesystem của TechDocs backend; phù hợp local/basic |
+| Amazon S3 | `awsS3` | S3 bucket |
+| Google Cloud Storage | `googleGcs` | GCS bucket |
+| Azure Blob Storage | `azureBlobStorage` | Blob container |
+| Local filesystem | `local` | TechDocs backend filesystem; suitable for local/basic |
 
-Tạo bucket/container riêng cho TechDocs, bật encryption at rest, versioning/retention theo policy và chặn public access mặc định. Không đặt tài liệu nội bộ trong bucket public chỉ để Backstage hiển thị được; để backend làm lớp đọc có kiểm soát.
+Create a dedicated bucket/container for TechDocs, enable encryption at rest, set versioning/retention per policy, and block public access by default. Do not place internal documentation in a public bucket just so Backstage can display it; let the backend act as the controlled reading layer.
 
-### 6.4. Định danh object theo Catalog entity
+### 6.4. Object naming by Catalog entity
 
-TechDocs publish theo entity identifier có dạng:
+TechDocs publishes under an entity identifier path formatted as:
 
 ```text
 <namespace>/<kind>/<name>/
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 default/Component/payments-api/
@@ -418,13 +418,13 @@ default/Component/developer-portal/
 default/API/payments-api/
 ```
 
-Các phần định danh có phân biệt chữ hoa/chữ thường trong lệnh publish. Nếu namespace không được khai báo trong catalog-info.yaml, dùng default. kind và name phải khớp entity trong Catalog; không dùng tên repository thay cho entity name nếu chúng khác nhau.
+Identifier segments are case-sensitive in publish commands. If `namespace` is not declared in `catalog-info.yaml`, use `default`. `kind` and `name` must match the Catalog entity; do not use the repository name instead of the entity name if they differ.
 
-## 7. Cấu hình TechDocs với AWS S3
+## 7. Configuring TechDocs with AWS S3
 
-### 7.1. Cấu hình Backstage backend
+### 7.1. Backstage backend configuration
 
-Ví dụ production:
+Production example:
 
 ```yaml
 techdocs:
@@ -437,41 +437,41 @@ techdocs:
       sse: AES256
 ```
 
-Nếu dùng AWS KMS, cấu hình sse: aws:kms theo policy và key của tổ chức. Bucket phải nằm trong region phù hợp và endpoint có thể truy cập từ Backstage backend.
+If using AWS KMS, configure `sse: aws:kms` according to your organization's policy and key. The bucket must reside in the appropriate region and its endpoint must be reachable from the Backstage backend.
 
-builder external nghĩa là CI/repository pipeline chịu trách nhiệm generate và publish. Backend vẫn cần publisher/storage configuration để đọc site từ bucket.
+`builder: external` means CI/repository pipelines are responsible for generating and publishing. The backend still needs the publisher/storage configuration to read sites from the bucket.
 
-### 7.2. Quyền IAM tách theo vai trò
+### 7.2. Separating IAM permissions by role
 
-Với kiến trúc external/recommended, tách quyền:
+With the external/recommended architecture, separate permissions:
 
-| Thành phần | Quyền tối thiểu điển hình |
+| Component | Typical minimum permissions |
 | --- | --- |
-| Backstage runtime | s3:ListBucket, s3:GetObject |
-| CI TechDocs publisher | s3:ListBucket, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion |
+| Backstage runtime | `s3:ListBucket`, `s3:GetObject` |
+| CI TechDocs publisher | `s3:ListBucket`, `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion` |
 
-Publisher có thể cần quyền xóa object cũ khi publish lại site. Không cấp quyền ghi bucket cho Backstage runtime nếu backend chỉ cần đọc tài liệu.
+The publisher may need delete permissions to clean up old objects when republishing sites. Do not grant bucket write permissions to the Backstage runtime if the backend only needs to read docs.
 
-Ưu tiên IAM role/workload identity cho EKS/ECS/EC2 thay cho access key dài hạn. CI dùng OIDC assume role nếu nền tảng hỗ trợ. Giới hạn resource policy vào đúng bucket và prefix TechDocs.
+Prefer IAM roles/workload identity for EKS/ECS/EC2 over long-lived access keys. CI should use OIDC assume role if the platform supports it. Scope resource policies strictly to the TechDocs bucket and prefix.
 
-### 7.3. CI generate và publish
+### 7.3. CI generate and publish
 
-Trong repository có tài liệu, pipeline có thể chạy:
+In a repository containing docs, the pipeline can run:
 
 ```bash
 npx @techdocs/cli generate --no-docker --source-dir . --output-dir ./site
 npx @techdocs/cli publish --publisher-type awsS3 --storage-name ${TECHDOCS_S3_BUCKET} --entity default/Component/payments-api --directory ./site --skip-if-unchanged
 ```
 
-Workflow nên trigger khi thay đổi nội dung docs hoặc file cấu hình MkDocs, ví dụ docs/** và mkdocs.yml, đồng thời chạy sau khi thay đổi Catalog entity name/kind/namespace liên quan tới TechDocs.
+Workflows should trigger on changes to documentation content or MkDocs config files, e.g., `docs/**` and `mkdocs.yml`, as well as after changes to the Catalog entity's name/kind/namespace associated with TechDocs.
 
-Khi dùng no-docker, CI runner phải cài đúng Python, MkDocs và mkdocs-techdocs-core cùng các plugin cần thiết. Nếu dùng TechDocs container/generator khác, cấu hình pipeline theo cách chạy tương ứng.
+When using `--no-docker`, the CI runner must have compatible Python, MkDocs, `mkdocs-techdocs-core`, and any required plugins installed. If using a different TechDocs container/generator, configure the pipeline accordingly.
 
-skip-if-unchanged cho phép CLI so sánh content hash/etag và bỏ qua upload khi nội dung không đổi, giảm thời gian và băng thông.
+`--skip-if-unchanged` lets the CLI compare content hashes/ETags and skip uploading when contents have not changed, saving time and bandwidth.
 
-### 7.4. Google Cloud Storage và Azure Blob Storage
+### 7.4. Google Cloud Storage and Azure Blob Storage
 
-Ví dụ GCS:
+GCS example:
 
 ```yaml
 techdocs:
@@ -483,9 +483,9 @@ techdocs:
       projectId: ${GCP_PROJECT_ID}
 ```
 
-GCS client có thể dùng Application Default Credentials qua GOOGLE_APPLICATION_CREDENTIALS hoặc workload identity của nền tảng. Tránh commit JSON service account key.
+The GCS client can use Application Default Credentials via `GOOGLE_APPLICATION_CREDENTIALS` or platform workload identity. Avoid committing JSON service account keys.
 
-Ví dụ Azure:
+Azure example:
 
 ```yaml
 techdocs:
@@ -498,50 +498,50 @@ techdocs:
         accountName: ${TECHDOCS_AZURE_STORAGE_ACCOUNT}
 ```
 
-Azure client hỗ trợ DefaultAzureCredential, managed identity và workload identity. Backstage runtime cần quyền đọc blob; CI publisher cần quyền ghi/xóa blob theo nhu cầu publish.
+The Azure client supports `DefaultAzureCredential`, managed identities, and workload identities. Backstage runtime needs blob read access; the CI publisher needs blob write/delete access as required for publishing.
 
-Chọn một provider và thống nhất cấu hình giữa CI publisher và Backstage reader. Không để CI publish vào bucket/container khác với nơi backend đang đọc.
+Choose one provider and align configuration between the CI publisher and Backstage reader. Never let CI publish to a different bucket/container than the one the backend reads from.
 
-## 8. Bảo mật và network connectivity
+## 8. Security and network connectivity
 
 ### 8.1. Network paths
 
-Backstage backend cần đường kết nối:
+The Backstage backend needs connectivity paths to:
 
-| Nguồn | Đích | Mục đích |
+| Source | Destination | Purpose |
 | --- | --- | --- |
-| Backstage backend | PostgreSQL endpoint | Persistence và Search PG nếu chọn |
-| Backstage backend | Elasticsearch/OpenSearch endpoint | Search query/index nếu chọn engine riêng |
-| Backstage backend | S3/GCS/Azure Blob endpoint | Đọc TechDocs site |
-| Repository CI runner | S3/GCS/Azure Blob endpoint | Publish TechDocs |
-| Backstage backend | Git provider/API | Catalog, integrations và các plugin liên quan |
+| Backstage backend | PostgreSQL endpoint | Persistence and PG Search if chosen |
+| Backstage backend | Elasticsearch/OpenSearch endpoint | Search query/indexing if using dedicated engine |
+| Backstage backend | S3/GCS/Azure Blob endpoint | Reading TechDocs sites |
+| Repository CI runner | S3/GCS/Azure Blob endpoint | Publishing TechDocs |
+| Backstage backend | Git provider/API | Catalog, integrations, and related plugins |
 
-Dùng private endpoint/VPC endpoint khi có thể. Nếu object storage nằm ngoài VPC, chỉ mở egress tới endpoint/provider cần thiết và bật TLS.
+Use private endpoints/VPC endpoints whenever possible. If object storage sits outside the VPC, open egress only to the required endpoints/providers and enable TLS.
 
-### 8.2. Credentials và least privilege
+### 8.2. Credentials and least privilege
 
-- PostgreSQL: role runtime riêng, không dùng superuser.
-- Search: credential chỉ có quyền cần thiết để tạo/đọc index và mapping.
-- TechDocs backend: read-only object storage permission trong recommended setup.
-- TechDocs CI: write permission giới hạn đúng bucket/prefix.
-- Secret lấy từ secret manager hoặc workload identity.
-- Rotate credentials và audit access.
+- PostgreSQL: dedicated runtime role, never superuser.
+- Search: credentials restricted to creating/reading required indexes and mappings.
+- TechDocs backend: read-only object storage permission in the recommended setup.
+- TechDocs CI: write permission scoped to the exact bucket/prefix.
+- Secrets sourced from a secret manager or workload identity.
+- Rotate credentials and audit access.
 
-Không đặt token, password hoặc private key trong app-config.yaml được commit. Secret phải được inject tại runtime/CI.
+Never place tokens, passwords, or private keys in a committed `app-config.yaml`. Secrets must be injected at runtime/CI.
 
-### 8.3. TLS và mã hóa
+### 8.3. TLS and encryption
 
-- Bật TLS tới PostgreSQL và xác minh CA/certificate.
-- Dùng HTTPS cho Elasticsearch/OpenSearch và object storage.
-- Bật encryption at rest cho database volume/snapshot, search volume/snapshot và object storage.
-- Nếu dùng SSE-KMS, đảm bảo runtime/CI role có quyền KMS phù hợp.
-- Không tắt certificate validation để sửa lỗi kết nối tạm thời.
+- Enable TLS to PostgreSQL and verify CA/certificates.
+- Use HTTPS for Elasticsearch/OpenSearch and object storage.
+- Enable encryption at rest for database volumes/snapshots, search volumes/snapshots, and object storage.
+- If using SSE-KMS, ensure runtime/CI roles have appropriate KMS permissions.
+- Do not disable certificate validation as a workaround for transient connection errors.
 
-## 9. Triển khai nhiều replica và cache
+## 9. Multi-replica deployments and caching
 
-### 9.1. Backstage replicas cùng dùng tài nguyên ngoài
+### 9.1. Backstage replicas sharing external resources
 
-Một deployment Kubernetes có thể chạy nhiều Backstage replicas sau Service/Ingress:
+A Kubernetes Deployment can run multiple Backstage replicas behind a Service/Ingress:
 
 ```yaml
 apiVersion: apps/v1
@@ -569,156 +569,156 @@ spec:
                 name: backstage-runtime-secrets
 ```
 
-Đây là skeleton minh họa; bổ sung securityContext, resource limits và readiness/liveness probes theo health endpoint thực tế được cấu hình trong backend. Không sao chép một probe path chung nếu app chưa đăng ký endpoint đó. Không đưa PostgreSQL, Elasticsearch hoặc object storage vào cùng pod Backstage chỉ để chia sẻ lifecycle.
+This is an illustrative skeleton; add `securityContext`, resource limits, and readiness/liveness probes targeting actual health endpoints configured in your backend. Do not copy a generic probe path if the app has not registered that endpoint. Never bundle PostgreSQL, Elasticsearch, or object storage inside the Backstage pod just to share lifecycles.
 
-Tất cả replica phải dùng cùng cấu hình PostgreSQL, Search engine và TechDocs bucket/container. Không gắn volume local riêng làm nơi lưu TechDocs production.
+All replicas must share the same PostgreSQL, Search engine, and TechDocs bucket/container configuration. Do not attach separate local volumes to store production TechDocs.
 
-### 9.2. Search và TechDocs có độ trễ cập nhật
+### 9.2. Search and TechDocs update lag
 
-Sau khi CI publish tài liệu, object storage đã có bản mới nhưng Search index có thể chưa được cập nhật cho tới lần chạy TechDocs collator tiếp theo. Đây là hai luồng độc lập:
+After CI publishes docs, object storage holds the new version immediately, but the Search index may not reflect it until the next TechDocs collator run. These are two independent pipelines:
 
-1. CI generate/publish site.
-2. TechDocs backend đọc site từ object storage.
-3. Search collator lấy tài liệu cần index.
-4. Search engine cập nhật index và phục vụ query.
+1. CI generates/publishes the site.
+2. TechDocs backend reads the site from object storage.
+3. Search collator fetches documents to index.
+4. Search engine updates the index and serves queries.
 
-Theo dõi thời gian từ publish đến khi search thấy tài liệu. Nếu cần gần real-time, điều chỉnh lịch collator hoặc xây cơ chế trigger phù hợp; tránh giả định publish object storage đồng nghĩa Search index cập nhật tức thời.
+Monitor the lag from publish time until search returns the docs. If near-real-time updates are needed, tune collator schedules or build an appropriate trigger mechanism; avoid assuming publishing to object storage updates the Search index instantaneously.
 
-### 9.3. Cache TechDocs
+### 9.3. TechDocs caching
 
-Nếu object storage ở xa backend hoặc thời gian tải trang cao, có thể cấu hình cache backend được Backstage hỗ trợ để cache response của TechDocs. Cache là lớp tăng tốc; object storage vẫn là nguồn lưu trữ chuẩn.
+If object storage is far from the backend or page load latency is high, you can configure a Backstage-supported cache backend to cache TechDocs responses. Caching is an acceleration layer; object storage remains the authoritative source.
 
-Đặt TTL và invalidation phù hợp để khi CI publish bản mới, người dùng không tiếp tục thấy nội dung cũ quá lâu. Không dùng cache local của từng pod làm nơi lưu bản duy nhất.
+Set appropriate TTLs and invalidation so users do not continue seeing stale content for too long after CI publishes a new version. Do not rely on a pod's local cache as the sole copy.
 
-## 10. Backup, restore và disaster recovery
+## 10. Backup, restore, and disaster recovery
 
 ### 10.1. PostgreSQL
 
-PostgreSQL chứa state nghiệp vụ:
+PostgreSQL holds business state:
 
-- Backup/snapshot định kỳ.
-- PITR nếu cần phục hồi theo thời điểm.
-- Kiểm tra restore database và plugin migrations.
-- Lưu retention theo yêu cầu tổ chức.
-- Xác minh quyền truy cập và TLS sau failover/restore.
+- Scheduled backups/snapshots.
+- PITR if point-in-time recovery is required.
+- Test database restores and plugin migrations.
+- Maintain retention per organizational policy.
+- Verify access permissions and TLS after failover/restore.
 
 ### 10.2. Search index
 
-Search index có thể được tạo lại từ Catalog, TechDocs và các collators. Khi cần rút ngắn thời gian phục hồi, có thể snapshot search cluster. Sau restore, kiểm tra mapping/index version và chạy collators để đồng bộ dữ liệu mới nhất.
+The Search index can be rebuilt from Catalog, TechDocs, and collators. To shorten recovery times, you can snapshot the search cluster. After a restore, check mapping/index versions and run collators to synchronize the latest data.
 
-Không coi Search index là bản backup duy nhất của Catalog entity hoặc tài liệu.
+Do not treat the Search index as the sole backup for Catalog entities or documentation.
 
 ### 10.3. TechDocs object storage
 
-- Bật versioning hoặc cơ chế giữ object cũ theo policy.
-- Dùng replication/cross-region backup nếu RPO/RTO yêu cầu.
-- Giữ source docs trong Git repository; object storage chứa output đã sinh.
-- Kiểm tra object count, dung lượng, access log và lỗi publish.
-- Kiểm thử khôi phục một entity site theo namespace/kind/name.
+- Enable versioning or mechanisms to retain old objects per policy.
+- Use replication/cross-region backups if RPO/RTO require them.
+- Keep doc sources in Git repositories; object storage holds generated outputs.
+- Monitor object counts, storage usage, access logs, and publish failures.
+- Test restoring a sample entity site by `namespace/kind/name`.
 
-TechDocs source trong Git và static output trong object storage là hai lớp khác nhau. Nếu bucket bị xóa, có thể generate/publish lại từ source, nhưng cần pipeline, credentials và thời gian build để khôi phục.
+TechDocs sources in Git and static outputs in object storage are two distinct layers. If a bucket is deleted, sites can be regenerated/republished from source, though recovery still requires pipelines, credentials, and build time.
 
-### 10.4. Runbook phục hồi
+### 10.4. Recovery runbook
 
-1. Khôi phục PostgreSQL tới snapshot/PITR phù hợp.
-2. Khởi động Backstage với cùng phiên bản code/config tương thích schema.
-3. Xác minh Catalog, Auth, Scaffolder và plugin persistence.
-4. Khôi phục hoặc tái tạo Search index, sau đó chạy collators.
-5. Khôi phục TechDocs bucket hoặc publish lại site từ repository.
-6. Chạy smoke tests và xác nhận owner/entity links, TechDocs và Search.
-7. Ghi nhận thời điểm dữ liệu cuối cùng được phục hồi và các thay đổi bị mất nếu có.
+1. Restore PostgreSQL to the appropriate snapshot/PITR point.
+2. Start Backstage with a schema-compatible code/config version.
+3. Verify Catalog, Auth, Scaffolder, and plugin persistence.
+4. Restore or rebuild the Search index, then run collators.
+5. Restore the TechDocs bucket or republish sites from repositories.
+6. Run smoke tests and verify owner/entity links, TechDocs, and Search.
+7. Record the last recovered data timestamp and any lost changes.
 
-## 11. Kiểm thử kết nối và troubleshooting
+## 11. Connectivity testing and troubleshooting
 
-### 11.1. Ma trận kiểm tra
+### 11.1. Verification matrix
 
-| Kiểm tra | Cách xác minh | Kết quả mong đợi |
+| Check | How to verify | Expected result |
 | --- | --- | --- |
-| PostgreSQL network | Kết nối từ Backstage pod tới host/port | TCP/TLS thành công |
-| PostgreSQL auth | Khởi động backend và gọi plugin cần DB | Không có authentication/permission error |
-| Plugin databases/schemas | Kiểm tra database/schema theo plugin ID | Vùng dữ liệu được tạo/provision đúng |
-| Connection pool | Theo dõi active/idle/waiting connections | Không cạn connection khi tải bình thường |
-| Search engine | Query thử Catalog entity | Có kết quả đúng |
-| Catalog collator | Kiểm tra index sau khi Catalog thay đổi | Entity mới/cập nhật xuất hiện |
-| TechDocs publisher | Publish site test từ CI | Object xuất hiện đúng entity path |
-| TechDocs reader | Mở trang trong Backstage | Tài liệu được tải qua backend |
-| Shared replicas | Mở TechDocs/Search qua nhiều replica | Kết quả nhất quán |
-| Restore | Khôi phục bản backup vào môi trường thử | Dữ liệu đọc được và ứng dụng khởi động |
+| PostgreSQL network | Connect from Backstage pod to host/port | TCP/TLS succeeds |
+| PostgreSQL auth | Start backend and call DB-backed plugins | No authentication/permission errors |
+| Plugin databases/schemas | Inspect databases/schemas per plugin ID | Data spaces created/provisioned properly |
+| Connection pool | Monitor active/idle/waiting connections | No connection exhaustion under normal load |
+| Search engine | Query a sample Catalog entity | Accurate results returned |
+| Catalog collator | Check index after Catalog updates | New/updated entities appear |
+| TechDocs publisher | Publish a test site from CI | Objects appear at the expected entity path |
+| TechDocs reader | Open the page in Backstage | Documentation loads through the backend |
+| Shared replicas | Open TechDocs/Search across multiple replicas | Consistent results |
+| Restore | Restore a backup into a test environment | Data is readable and app starts |
 
-### 11.2. Lỗi PostgreSQL
+### 11.2. PostgreSQL issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| ECONNREFUSED | Sai host/port, firewall hoặc database chưa sẵn sàng | Kiểm tra DNS, route, security group và service |
-| Password authentication failed | Secret sai hoặc role chưa được provision | Kiểm tra secret version và PostgreSQL role |
-| Permission denied to create database | Role không có quyền tạo database | DBA tạo trước logical databases hoặc cấp quyền phù hợp |
-| TLS error | CA bundle hoặc hostname không khớp | Cập nhật CA và kiểm tra certificate chain |
-| Pool acquire timeout | Pool quá nhỏ hoặc query/transaction giữ connection lâu | Theo dõi pool wait, tối ưu query và tính lại connection budget |
-| Dữ liệu plugin trống sau đổi mode | Database/schema đích mới chưa có dữ liệu | Kiểm tra pluginDivisionMode/prefix và thực hiện data migration |
+| `ECONNREFUSED` | Wrong host/port, firewall, or database not ready | Check DNS, routing, security groups, and service |
+| Password authentication failed | Wrong secret or role not provisioned | Check secret version and PostgreSQL role |
+| Permission denied to create database | Role lacks database creation privilege | DBA pre-creates logical databases or grants privilege |
+| TLS error | CA bundle or hostname mismatch | Update CA and verify certificate chain |
+| Pool acquire timeout | Pool too small or queries/transactions hold connections too long | Monitor pool wait, optimize queries, recalculate connection budget |
+| Empty plugin data after mode change | New target database/schema has no data | Check `pluginDivisionMode`/prefix and perform data migration |
 
-### 11.3. Lỗi Search
+### 11.3. Search issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Search vẫn dùng Lunr | Chưa cài/đăng ký engine module hoặc module load lỗi | Kiểm tra backend registration và startup log |
-| PostgreSQL Search lỗi version | PostgreSQL thấp hơn yêu cầu Search module | Nâng PostgreSQL lên phiên bản được hỗ trợ |
-| Elasticsearch/OpenSearch không kết nối | Sai endpoint, TLS hoặc credentials | Kiểm tra DNS, certificate, auth và network |
-| Không tìm thấy entity | Catalog collator chưa chạy hoặc indexing lỗi | Kiểm tra collator schedule/log và index |
-| Không tìm thấy TechDocs page | Site chưa publish hoặc TechDocs collator chưa index | Kiểm tra object path và collator |
-| Search query chậm | Index lớn, thiếu tài nguyên hoặc highlight tốn chi phí | Theo dõi latency và điều chỉnh engine/highlight |
+| Search still uses Lunr | Engine module not installed/registered or failed to load | Check backend registration and startup logs |
+| PostgreSQL Search version error | PostgreSQL older than Search module requirement | Upgrade PostgreSQL to a supported version |
+| Elasticsearch/OpenSearch cannot connect | Wrong endpoint, TLS, or credentials | Check DNS, certificates, auth, and network |
+| Entities not found | Catalog collator hasn't run or indexing failed | Check collator schedule/logs and index |
+| TechDocs pages not found | Site not published or TechDocs collator hasn't indexed | Check object path and collator |
+| Slow search queries | Large index, resource shortage, or expensive highlighting | Monitor latency and tune engine/highlighting |
 
-### 11.4. Lỗi TechDocs storage
+### 11.4. TechDocs storage issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| AccessDenied khi publish | CI role thiếu Put/Delete/List permission | Kiểm tra IAM policy đúng bucket và prefix |
-| Backstage không đọc được site | Runtime role thiếu GetObject/ListBucket | Cấp read-only permission |
-| Site trả 404 | Sai namespace/kind/name hoặc chưa publish | So sánh Catalog entity ID với CLI entity |
-| Pod A có docs, pod B không có | Đang dùng local filesystem | Chuyển sang shared object storage |
-| Publish thành công nhưng Search không thấy | Collator chưa chạy hoặc indexing lỗi | Kiểm tra TechDocs collator và Search logs |
-| Trang hiển thị nội dung cũ | Cache chưa hết hạn/invalidation | Kiểm tra cache TTL và publish time |
-| techdocs_metadata.json thiếu | Dùng generator/output không tương thích | Dùng TechDocs CLI/container đúng phiên bản |
+| `AccessDenied` on publish | CI role missing Put/Delete/List permissions | Verify IAM policy matches bucket and prefix |
+| Backstage cannot read site | Runtime role missing GetObject/ListBucket | Grant read-only permissions |
+| Site returns 404 | Wrong `namespace/kind/name` or unpublished | Compare Catalog entity ID with CLI entity argument |
+| Pod A has docs, Pod B does not | Using local filesystem | Switch to shared object storage |
+| Publish succeeded but missing in Search | Collator hasn't run or indexing error | Check TechDocs collator and Search logs |
+| Page shows stale content | Cache not yet expired/invalidated | Check cache TTL and publish timestamp |
+| Missing `techdocs_metadata.json` | Incompatible generator/output used | Use matching TechDocs CLI/container version |
 
-## 12. Quy trình triển khai mẫu cho DEVOPS_BACKSTAGE
+## 12. Sample deployment workflow for DEVOPS_BACKSTAGE
 
-Giả sử Backstage chạy trên Kubernetes với ba replica, Catalog có vài nghìn entity và các repository dịch vụ publish TechDocs riêng:
+Assume Backstage runs on Kubernetes with three replicas, Catalog has several thousand entities, and service repositories publish TechDocs independently:
 
-1. Provision PostgreSQL managed instance trong private network.
-2. Cấu hình backend.database.client: pg, TLS và role runtime.
-3. Dùng database-per-plugin mặc định; nếu chỉ được cấp một database thì chọn schema mode trước khi tạo dữ liệu.
-4. Cài pg driver và kiểm tra plugin migrations/startup.
-5. Chọn PostgreSQL Search cho quy mô index phù hợp; cài Search backend, PG engine, Catalog và TechDocs collators.
-6. Nếu search workload lớn, provision Elasticsearch/OpenSearch và thay PG engine bằng Elasticsearch module.
-7. Tạo S3 bucket riêng cho TechDocs, bật encryption/versioning và chặn public access.
-8. Cấu hình techdocs.builder: external và techdocs.publisher.type: awsS3 cho Backstage.
-9. Cấp read-only S3 role cho Backstage runtime; cấp write role cho repository CI.
-10. Thêm techdocs-cli generate và publish vào CI của các repository có docs.
-11. Tăng Backstage replicas sau load balancer; mọi replica dùng chung PostgreSQL, Search và bucket.
-12. Thiết lập backup/PITR, object retention, Search rebuild và smoke test.
-13. Kiểm thử failover PostgreSQL, mất kết nối Search, object storage AccessDenied và phục hồi TechDocs.
+1. Provision a managed PostgreSQL instance in a private network.
+2. Configure `backend.database.client: pg`, TLS, and runtime role.
+3. Use default database-per-plugin; if given only one database, choose `schema` mode before generating data.
+4. Install the `pg` driver and verify plugin migrations/startup.
+5. Choose PostgreSQL Search for matching index scale; install Search backend, PG engine, Catalog, and TechDocs collators.
+6. If search workload is large, provision Elasticsearch/OpenSearch and replace the PG engine with the Elasticsearch module.
+7. Create a dedicated S3 bucket for TechDocs, enable encryption/versioning, and block public access.
+8. Configure `techdocs.builder: external` and `techdocs.publisher.type: awsS3` for Backstage.
+9. Grant a read-only S3 role to Backstage runtime; grant a write role to repository CI.
+10. Add `techdocs-cli generate` and `publish` to CI in repositories containing docs.
+11. Scale Backstage replicas behind a load balancer; all replicas share PostgreSQL, Search, and the bucket.
+12. Set up backups/PITR, object retention, Search rebuild, and smoke tests.
+13. Test PostgreSQL failover, Search disconnect, object storage AccessDenied, and TechDocs recovery.
 
-Với cách này, vòng đời pod Backstage độc lập với vòng đời dữ liệu. Khi scale hoặc rollout, các replica cùng truy cập một nguồn state và tài liệu nhất quán.
+With this approach, Backstage pod lifecycles are independent of data lifecycles. During scaling or rollouts, replicas access a single consistent source of state and documentation.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Một tổ chức triển khai DEVOPS_BACKSTAGE trên Kubernetes với hai môi trường staging và production. Portal có Catalog, Scaffolder, TechDocs, plugin CI status và khoảng 20.000 tài liệu/entity được đưa vào Search.
+An organization deploys DEVOPS_BACKSTAGE on Kubernetes across staging and production environments. The portal includes Catalog, Scaffolder, TechDocs, CI status plugins, and roughly 20,000 documents/entities indexed in Search.
 
-Hãy thiết kế:
+Design:
 
-1. PostgreSQL connection config cho từng môi trường, TLS và role runtime.
-2. Cách chia database theo plugin hoặc schema nếu DBA chỉ cấp một database.
-3. Lựa chọn PostgreSQL Search hay OpenSearch, kèm lý do dựa trên quy mô và vận hành.
-4. Danh sách backend modules và collators cần đăng ký.
-5. TechDocs bucket/container dùng chung, entity path và builder external.
-6. IAM/workload identity tách quyền đọc của Backstage và quyền publish của CI.
-7. Network policy cho PostgreSQL, Search và object storage.
-8. Connection budget khi có ba replica và nhiều plugin dùng database.
-9. Backup/restore plan cho PostgreSQL, Search index và TechDocs object storage.
-10. Test matrix xác nhận Search, TechDocs và Catalog hoạt động nhất quán trên mọi replica.
+1. PostgreSQL connection config per environment, TLS, and runtime roles.
+2. Database partitioning per plugin, or schema mode if the DBA provides only a single database.
+3. Choice of PostgreSQL Search or OpenSearch, with rationale based on scale and operations.
+4. List of backend modules and collators to register.
+5. Shared TechDocs bucket/container, entity paths, and `builder: external`.
+6. IAM/workload identity separating Backstage read access from CI publish access.
+7. Network policies for PostgreSQL, Search, and object storage.
+8. Connection budget for three replicas and multiple database-backed plugins.
+9. Backup/restore plan for PostgreSQL, Search index, and TechDocs object storage.
+10. Test matrix verifying Search, TechDocs, and Catalog work consistently across all replicas.
 
-**Tiêu chí hoàn thành:** PostgreSQL là nguồn persistence bền vững; Search engine được đăng ký và index từ đúng collators; TechDocs CI publish vào một kho dùng chung; Backstage runtime chỉ có quyền cần thiết; các replica không phụ thuộc filesystem local; backup/restore và smoke tests được xác minh.
+**Completion criteria:** PostgreSQL serves as the durable persistence source; the Search engine is registered and indexes from the right collators; TechDocs CI publishes to a single shared store; Backstage runtime holds only needed permissions; replicas do not depend on local filesystems; backups/restores and smoke tests are verified.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Backstage – Database](https://backstage.io/docs/getting-started/config/database/)
 - [Backstage – Database Service](https://backstage.io/docs/backend-system/core-services/database/)

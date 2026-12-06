@@ -1,43 +1,43 @@
-# Phân biệt sensitive với mã hóa và bảo vệ dữ liệu thực tế
+# Distinguishing `sensitive` from Encryption and Actual Data Protection
 
-## Mục tiêu
+## Objectives
 
-Trong Terraform, đánh dấu một giá trị là `sensitive` giúp che giá trị đó khỏi phần lớn đầu ra hiển thị của CLI và plan. Tuy nhiên, nhãn này không tự mã hóa dữ liệu, không ngăn người có quyền đọc state lấy được secret và cũng không bảo vệ file plan, log hoặc bản sao lưu. Nếu nhầm redaction với encryption, nhóm có thể vô tình lưu mật khẩu, token hoặc private key ở nơi nhiều người có thể truy cập.
+In Terraform, marking a value as `sensitive` masks that value from most CLI and plan display outputs. However, this label does not encrypt data on its own, does not prevent anyone with state read permissions from obtaining the secret, and does not protect plan files, logs, or backups. Confusing redaction with encryption can lead teams to inadvertently store passwords, tokens, or private keys in places accessible to many people.
 
-Bài học này phân biệt ba việc thường bị nhầm lẫn: che giá trị khi hiển thị, mã hóa dữ liệu khi lưu/truyền và kiểm soát ai được phép đọc hoặc sử dụng bí mật. Bạn sẽ học cách giảm dữ liệu nhạy cảm đi vào state/plan, bảo vệ backend và artifact, sử dụng secret manager cùng credential ngắn hạn, và xác định khi nào cần ephemeral values hoặc write-only arguments.
+This lesson distinguishes three concepts that are frequently confused: masking values on display, encrypting data at rest/in transit, and controlling who is permitted to read or use a secret. You will learn how to minimize sensitive data entering state/plans, protect backends and artifacts, use secret managers alongside short-lived credentials, and determine when ephemeral values or write-only arguments are needed.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Bảo mật và bí mật`, trọng tâm là bảo vệ dữ liệu nhạy cảm trong toàn bộ vòng đời Terraform, từ input, provider, state và plan tới backend, CI/CD và vận hành.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module teaches practical infrastructure management using Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs—while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. Within the `Secrets and Security` chapter, the focus is on protecting sensitive data across the entire Terraform lifecycle, from inputs, providers, state, and plans to backends, CI/CD, and operations.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích `sensitive = true` làm gì và không làm gì.
-- Phân biệt redaction, encryption, access control và giảm lưu trữ secret.
-- Nhận diện những nơi Terraform có thể lưu hoặc làm lộ dữ liệu nhạy cảm.
-- Bảo vệ state, saved plan, log, backup và backend bằng nhiều lớp kiểm soát.
-- Truyền secret qua secret manager hoặc cơ chế cấp credential ngắn hạn.
-- Hiểu giới hạn khi đọc secret bằng data source của provider.
-- Nhận biết ephemeral values và write-only arguments theo khả năng của phiên bản Terraform/provider.
-- Thiết kế quy trình CI/CD giảm nguy cơ secret xuất hiện trong source, log và artifact.
-- Xử lý secret đã bị commit hoặc lộ mà không nhầm việc xóa file với thu hồi credential.
+- Explain what `sensitive = true` does and does not do.
+- Distinguish redaction, encryption, access control, and minimizing secret persistence.
+- Identify places where Terraform can store or expose sensitive data.
+- Protect state, saved plans, logs, backups, and backends using layered controls.
+- Deliver secrets via a secret manager or short-lived credential mechanisms.
+- Understand the limitations of reading secrets through provider data sources.
+- Recognize ephemeral values and write-only arguments according to Terraform/provider version capabilities.
+- Design CI/CD workflows that reduce the risk of secrets appearing in source, logs, and artifacts.
+- Respond to committed or exposed secrets without confusing file deletion with credential revocation.
 
-## Bốn khái niệm cần phân biệt
+## Four Concepts to Distinguish
 
-| Cơ chế | Mục đích | Ví dụ | Không giải quyết được |
+| Mechanism | Purpose | Example | What It Does Not Solve |
 |---|---|---|---|
-| Redaction (`sensitive`) | Che giá trị trong đầu ra hiển thị của Terraform | CLI hiển thị `(sensitive value)` | Không mã hóa state hoặc plan; không chặn người có quyền đọc state |
-| Encryption | Làm dữ liệu không thể đọc nếu không có khóa phù hợp | Mã hóa backend state bằng KMS; TLS khi truyền | Không ngăn người dùng được cấp quyền hợp lệ đọc secret sau giải mã |
-| Access control | Giới hạn ai được đọc, ghi, giải mã hoặc dùng dữ liệu | IAM role, RBAC, bucket policy, secret policy | Không tự mã hóa bản sao đã bị tải xuống hoặc commit |
-| Data minimization / ephemeral | Hạn chế secret tồn tại trong state/plan lâu dài | Credential ngắn hạn, ephemeral value, write-only argument | Không thay thế kiểm soát quyền và bảo vệ dữ liệu trong lúc sử dụng |
+| Redaction (`sensitive`) | Mask values in Terraform display outputs | CLI prints `(sensitive value)` | Does not encrypt state or plans; does not block users who can read state |
+| Encryption | Make data unreadable without the appropriate key | Backend state encryption with KMS; TLS in transit | Does not prevent authorized users from reading the secret after decryption |
+| Access control | Limit who can read, write, decrypt, or use data | IAM roles, RBAC, bucket policies, secret policies | Does not encrypt copies that have already been downloaded or committed |
+| Data minimization / ephemeral | Limit secrets persisting long-term in state/plans | Short-lived credentials, ephemeral values, write-only arguments | Does not replace access controls or data protection during use |
 
-Các lớp này bổ sung cho nhau. Một secret nên được che khi hiển thị, mã hóa khi lưu/truyền, chỉ cấp cho identity cần thiết và tránh ghi vào state/plan nếu Terraform không cần lưu giá trị đó.
+These layers complement one another. A secret should be masked when displayed, encrypted at rest and in transit, granted only to necessary identities, and kept out of state/plans if Terraform does not need to store that value.
 
-## `sensitive` thực sự làm gì?
+## What Does `sensitive` Actually Do?
 
-Terraform cho phép đánh dấu input variable và output là nhạy cảm:
+Terraform lets you mark input variables and outputs as sensitive:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu khởi tạo database."
+  description = "Initial password for the database."
   type        = string
   sensitive   = true
 }
@@ -48,30 +48,30 @@ output "database_password" {
 }
 ```
 
-Khi giá trị nhạy cảm được dùng trong resource hoặc biểu thức, Terraform theo dõi tính nhạy cảm và che giá trị trong các đầu ra CLI thông thường. Ví dụ plan có thể hiển thị:
+When a sensitive value is used in a resource or expression, Terraform tracks its sensitivity and masks the value in standard CLI outputs. For example, a plan may show:
 
 ```text
 password = (sensitive value)
 ```
 
-Điều này giảm khả năng người vô tình nhìn thấy secret trong terminal, pull request review hoặc log CI. Tuy nhiên, giá trị vẫn có thể được lưu trong Terraform state hoặc plan file nếu nó được dùng làm đối số cần lưu của resource/provider.
+This reduces the chance of someone accidentally seeing the secret in a terminal, pull request review, or CI log. However, the value can still be saved in Terraform state or a plan file if it is used as a stored resource/provider argument.
 
-`sensitive` là nhãn kiểm soát hiển thị, không phải lệnh mã hóa. Nó không tự bật encryption cho local state, remote backend, saved plan, crash log hoặc bản backup.
+`sensitive` is a display-control label, not an encryption directive. It does not automatically enable encryption for local state, remote backends, saved plans, crash logs, or backups.
 
-### Những điều sensitive không bảo đảm
+### What `sensitive` Does Not Guarantee
 
-- Không ngăn người có quyền đọc state lấy giá trị gốc.
-- Không tự mã hóa file `terraform.tfstate` hoặc file plan nhị phân.
-- Không xóa secret khỏi lịch sử Git, shell history, log hay artifact đã tạo.
-- Không ngăn provider gửi giá trị tới API của nền tảng đích.
-- Không tự thu hồi hoặc xoay vòng credential khi có sự cố.
-- Không biến một secret thành an toàn nếu nó được đưa vào tên resource, tag, URL hoặc thông báo lỗi.
+- Does not prevent users with state read permissions from retrieving the original value.
+- Does not encrypt `terraform.tfstate` or binary plan files.
+- Does not remove secrets from Git history, shell history, logs, or generated artifacts.
+- Does not stop the provider from sending the value to the target platform's API.
+- Does not automatically revoke or rotate credentials during an incident.
+- Does not make a secret safe if embedded in resource names, tags, URLs, or error messages.
 
-Vì vậy, không dùng `sensitive = true` như bằng chứng duy nhất rằng dữ liệu đã được bảo vệ.
+Therefore, never treat `sensitive = true` as standalone proof that data is protected.
 
-## Secret có thể xuất hiện ở đâu trong quy trình Terraform?
+## Where Can Secrets Appear in a Terraform Workflow?
 
-Một secret có thể đi qua nhiều thành phần:
+A secret can pass through multiple components:
 
 ```text
 Secret manager / CI identity
@@ -84,32 +84,32 @@ Terraform expression and provider
           |
           +------> Provider API / target service
           |
-          +------> Plan and state (nếu thuộc tính được lưu)
+          +------> Plan and state (if the attribute is persisted)
           |
           +------> CLI output, debug log, test artifact
           |
           +------> Backup, cache, CI artifact, local disk
 ```
 
-Các điểm cần rà soát:
+Areas to audit:
 
-| Vị trí | Nguy cơ | Biện pháp |
+| Location | Risk | Mitigation |
 |---|---|---|
-| `.tf` source | Hard-code secret trong repository | Không đặt secret literal; dùng biến hoặc secret manager |
-| `.tfvars` | File chứa password/token bị commit | Dùng file ngoài repository, quyền file hạn chế và ignore phù hợp |
-| Environment variables | Secret bị lộ qua process inspection hoặc log script | Giới hạn runner, tránh echo, dùng identity ngắn hạn |
-| CLI arguments | Secret có thể vào shell history hoặc process list | Tránh truyền secret trực tiếp qua command line |
-| Provider configuration | Credential nằm trong cấu hình hoặc log | Dùng workload identity/credential chain và quyền tối thiểu |
-| Terraform state | Giá trị thuộc tính resource/data source có thể được lưu nguyên văn | Mã hóa backend, giới hạn quyền đọc, versioning và audit |
-| Saved plan | Có thể chứa input và dữ liệu nhạy cảm cần cho apply | Bảo vệ artifact, hạn chế tải xuống và đặt retention ngắn |
-| Debug/crash log | Có thể chứa request, response hoặc giá trị nhạy cảm | Không bật debug rộng trong CI; bảo vệ log và xóa theo retention |
-| Backup/cache | Bản sao có thể tồn tại lâu hơn state chính | Mã hóa, kiểm soát truy cập và chính sách xóa/retention |
+| `.tf` source | Hardcoded secrets in the repository | Never place literal secrets; use variables or a secret manager |
+| `.tfvars` | Files containing passwords/tokens get committed | Keep outside the repository, restrict file permissions, and configure ignore rules |
+| Environment variables | Secrets exposed via process inspection or script logs | Restrict runners, avoid echoing, and use short-lived identities |
+| CLI arguments | Secrets can enter shell history or process lists | Avoid passing secrets directly via the command line |
+| Provider configuration | Credentials embedded in config or logs | Use workload identity/credential chains and least privilege |
+| Terraform state | Resource/data source attributes may be stored in plaintext | Encrypt backend, restrict read access, enable versioning and auditing |
+| Saved plan | May contain inputs and sensitive data needed for apply | Protect artifacts, restrict downloads, and set short retention |
+| Debug/crash log | May contain requests, responses, or sensitive values | Do not enable broad debugging in CI; protect logs and expire per retention |
+| Backup/cache | Copies may outlive the primary state | Apply encryption, access controls, and deletion/retention policies |
 
-State và plan là dữ liệu nhạy cảm ngay cả khi CLI đã che các giá trị. Hãy giả định người có quyền đọc raw state hoặc plan có thể lấy được các giá trị mà Terraform đã lưu trong đó.
+State and plans are sensitive data even when the CLI masks values. Assume anyone who can read raw state or plans can obtain the values Terraform stored inside them.
 
-## Ví dụ: sensitive value vẫn nằm trong state
+## Example: Sensitive Values Still Reside in State
 
-Giả sử resource database nhận mật khẩu:
+Suppose a database resource accepts a password:
 
 ```hcl
 variable "db_password" {
@@ -123,13 +123,13 @@ resource "example_database" "main" {
 }
 ```
 
-CLI có thể che giá trị password khi hiển thị plan. Nhưng nếu provider/resource schema lưu thuộc tính này trong state, Terraform vẫn phải giữ giá trị để quản lý resource ở các lần chạy sau. Người có quyền đọc state raw hoặc truy cập backend có thể lấy được password.
+The CLI can mask the password when displaying the plan. But if the provider/resource schema stores this attribute in state, Terraform must keep the value to manage the resource on future runs. Anyone authorized to read raw state or access the backend can obtain the password.
 
-Không giả định rằng đánh dấu variable `sensitive` sẽ khiến provider bỏ qua việc lưu thuộc tính. Cần kiểm tra tài liệu resource/provider và schema của argument đó. Nếu provider hỗ trợ write-only argument hoặc Terraform hỗ trợ một ephemeral flow phù hợp, cân nhắc sử dụng để tránh lưu secret trong state/plan.
+Do not assume marking a variable `sensitive` will make the provider skip persisting the attribute. Check the resource/provider documentation and argument schema. If the provider supports a write-only argument or Terraform supports an appropriate ephemeral flow, consider using them to avoid storing the secret in state/plans.
 
-### Cẩn thận với output
+### Be Careful with Outputs
 
-Output có thể được đánh dấu sensitive để che giá trị trong CLI:
+Outputs can be marked sensitive to hide values in the CLI:
 
 ```hcl
 output "service_token" {
@@ -138,42 +138,42 @@ output "service_token" {
 }
 ```
 
-Output nhạy cảm vẫn có thể nằm trong state. Các thao tác xuất output ở dạng raw/JSON hoặc đọc state trực tiếp có thể trả về giá trị thật. Không tạo output secret chỉ để tiện debug hoặc chia sẻ giữa module; chỉ công bố dữ liệu mà consumer thực sự cần.
+Sensitive outputs can still reside in state. Operations that export outputs in raw/JSON form or read state directly can return the actual value. Do not create secret outputs merely for debugging convenience or sharing between modules; publish only data that consumers genuinely require.
 
-## Encryption: bảo vệ dữ liệu khi lưu và truyền
+## Encryption: Protecting Data at Rest and in Transit
 
-Encryption at rest bảo vệ dữ liệu khi nằm trên storage. Encryption in transit bảo vệ dữ liệu trên đường truyền giữa Terraform, backend, provider và dịch vụ.
+Encryption at rest protects data residing on storage. Encryption in transit protects data moving between Terraform, backends, providers, and services.
 
-### Mã hóa khi truyền
+### Encryption in Transit
 
-- Dùng HTTPS/TLS cho kết nối tới remote backend, registry, secret manager và API provider.
-- Xác minh chứng thư TLS; không tắt kiểm tra TLS để khắc phục lỗi kết nối.
-- Tránh truyền secret qua URL hoặc query string vì URL có thể xuất hiện trong log/proxy.
-- Dùng endpoint và network path được tổ chức phê duyệt.
+- Use HTTPS/TLS for connections to remote backends, registries, secret managers, and provider APIs.
+- Verify TLS certificates; do not disable TLS verification to work around connection errors.
+- Avoid passing secrets via URLs or query strings since URLs may appear in logs/proxies.
+- Use endpoints and network paths approved by the organization.
 
-### Mã hóa khi lưu
+### Encryption at Rest
 
-- Bật encryption cho remote backend và chọn customer-managed key khi yêu cầu tổ chức cần.
-- Với S3 backend, cấu hình mã hóa phía server bằng SSE-S3 hoặc SSE-KMS theo chính sách; giới hạn quyền dùng KMS key.
-- Với Azure Storage hoặc Google Cloud Storage, xác minh encryption at rest, key policy và phạm vi account/project.
-- Mã hóa local disk, workspace, runner volume và nơi chứa backup.
-- Bảo vệ plan file, log và artifact bằng cùng mức phân loại dữ liệu phù hợp.
+- Enable encryption for remote backends and choose customer-managed keys when organizational requirements demand it.
+- For an S3 backend, configure server-side encryption using SSE-S3 or SSE-KMS per policy; restrict permissions to use the KMS key.
+- For Azure Storage or Google Cloud Storage, verify encryption at rest, key policies, and account/project scope.
+- Encrypt local disks, workspaces, runner volumes, and backup storage locations.
+- Protect plan files, logs, and artifacts according to the appropriate data classification level.
 
-Encryption at rest không thay thế access control. Nếu role có quyền đọc object và dùng khóa giải mã, role đó vẫn có thể lấy nội dung state. Tách quyền đọc object, quyền dùng KMS key và quyền apply để giảm phạm vi truy cập.
+Encryption at rest does not replace access control. If a role has permission to read an object and use the decryption key, that role can still read the state contents. Separate object read permissions, KMS key usage permissions, and apply permissions to limit access scope.
 
-## Bảo vệ remote state backend
+## Protecting the Remote State Backend
 
-Remote backend thường là nơi tập trung state của nhiều môi trường. Cần cấu hình nhiều lớp:
+A remote backend often centralizes state for many environments. Configure multiple layers:
 
-1. **Encryption:** mã hóa dữ liệu ở storage và dùng TLS khi truyền.
-2. **Identity:** sử dụng role/service identity riêng cho pipeline hoặc người vận hành.
-3. **Least privilege:** chỉ cấp quyền tới bucket/key/container/workspace mà job cần.
-4. **Locking:** bật cơ chế state locking để tránh các lần ghi đồng thời vào cùng state.
-5. **Versioning/backup:** giữ phiên bản hoặc bản backup có thể phục hồi theo retention.
-6. **Audit:** ghi nhận ai đọc, ghi, xóa state hoặc sử dụng khóa mã hóa.
-7. **Network boundary:** giới hạn endpoint hoặc đường truy cập khi nền tảng hỗ trợ.
+1. **Encryption:** encrypt stored data and enforce TLS in transit.
+2. **Identity:** use dedicated roles/service identities for pipelines or operators.
+3. **Least privilege:** grant access only to the specific bucket/key/container/workspace a job requires.
+4. **Locking:** enable state locking to prevent concurrent writes to the same state.
+5. **Versioning/backup:** retain recoverable versions or backups according to retention policies.
+6. **Audit:** log who reads, writes, or deletes state or uses encryption keys.
+7. **Network boundary:** restrict endpoints or access paths when the platform supports it.
 
-Ví dụ cấu hình S3 backend minh họa:
+Illustrative S3 backend configuration example:
 
 ```hcl
 terraform {
@@ -187,36 +187,36 @@ terraform {
 }
 ```
 
-`encrypt = true` yêu cầu mã hóa phía server cho object theo khả năng backend; hãy cấu hình bucket policy/default encryption và KMS key riêng nếu cần kiểm soát chi tiết. `use_lockfile = true` bật cơ chế native S3 lock file trong các phiên bản Terraform/backend hỗ trợ. Quyền truy cập state object và lock object cần được cấp phù hợp với tài liệu backend.
+`encrypt = true` requests server-side encryption for the object per backend capabilities; configure bucket policies/default encryption and a dedicated KMS key if fine-grained control is needed. `use_lockfile = true` enables native S3 lock files in supported Terraform/backend versions. Access to both the state object and lock object must be granted according to backend documentation.
 
-Backend encryption bảo vệ state object ở storage. Nó không tự bảo vệ local plan file đã tải xuống, log CI hoặc bản state đã export ra máy cá nhân.
+Backend encryption protects the state object in storage. It does not automatically protect local plan files downloaded to disk, CI logs, or state copies exported to a personal machine.
 
-## Access control và phân tách quyền
+## Access Control and Separation of Duties
 
-Không phải ai cần xem plan cũng cần đọc raw state; không phải ai có quyền đọc state cũng cần quyền apply. Tách vai trò theo nhiệm vụ:
+Not everyone who needs to view a plan needs to read raw state; not everyone who can read state needs permission to apply. Separate roles by responsibility:
 
-| Vai trò | Quyền cần thiết |
+| Role | Required Permissions |
 |---|---|
-| Pull request validation | Đọc source, tải provider/module; không cần quyền thay đổi hạ tầng |
-| Plan job | Đọc state và đọc resource từ provider; quyền backend theo đúng state |
-| Apply job | Quyền cập nhật resource và ghi state; chỉ chạy sau approval |
-| State administrator | Quản lý backup, versioning, recovery và policy backend |
-| Security/audit | Đọc audit log và metadata cần thiết; không mặc định cần raw secret trong state |
+| Pull request validation | Read source, download providers/modules; no permission to modify infrastructure |
+| Plan job | Read state and read resources from providers; backend permissions scoped to the exact state |
+| Apply job | Update resources and write state; runs only after approval |
+| State administrator | Manage backups, versioning, recovery, and backend policies |
+| Security/audit | Read audit logs and necessary metadata; does not require raw secrets in state by default |
 
-Dùng identity riêng cho từng môi trường hoặc state khi cần cách ly. Ví dụ job development không nên có quyền đọc state production chỉ vì cả hai state nằm trong cùng bucket.
+Use separate identities per environment or state when isolation is needed. For instance, a development job should not have permission to read production state merely because both states reside in the same bucket.
 
-Với KMS, tách quyền truy cập object khỏi quyền giải mã khi có thể. Với secret manager, cấp quyền đọc đúng secret/path cần dùng thay vì quyền đọc toàn bộ vault/project.
+With KMS, separate object access permissions from decryption permissions when possible. With a secret manager, grant read permission only to the exact secret/path needed rather than the entire vault/project.
 
-## Quản lý secret bằng secret manager
+## Managing Secrets with a Secret Manager
 
-Không lưu password, API token hoặc private key lâu dài trong HCL. Dùng secret manager như AWS Secrets Manager, Azure Key Vault, Google Secret Manager hoặc nền tảng nội bộ để cấp dữ liệu khi cần.
+Do not store long-lived passwords, API tokens, or private keys in HCL. Use a secret manager such as AWS Secrets Manager, Azure Key Vault, Google Secret Manager, or an internal platform to provide data when needed.
 
-Có hai cách tiếp cận phổ biến:
+Two common approaches exist:
 
-- Terraform chỉ cấu hình tham chiếu hoặc policy để workload đọc secret lúc runtime. Đây thường là cách giảm việc secret đi qua Terraform state.
-- Terraform cần secret trong lúc provision, ví dụ đặt password khởi tạo database. Khi đó cần hiểu giá trị có đi vào plan/state không, chọn ephemeral/write-only nếu hỗ trợ, và bảo vệ state nếu không thể tránh lưu.
+- Terraform only configures references or policies so the workload reads the secret at runtime. This is typically the best way to reduce secrets flowing through Terraform state.
+- Terraform needs the secret during provisioning, such as setting an initial database password. In that case, check whether the value enters plans/state, choose ephemeral/write-only if supported, and protect state if persistence cannot be avoided.
 
-Ví dụ ưu tiên workload đọc secret lúc runtime:
+Example preferring runtime secret retrieval by the workload:
 
 ```hcl
 resource "aws_iam_role_policy" "app_read_secret" {
@@ -233,25 +233,25 @@ resource "aws_iam_role_policy" "app_read_secret" {
 }
 ```
 
-Terraform quản lý quyền truy cập và ARN của secret; ứng dụng lấy giá trị secret khi chạy bằng workload identity. Cách này giúp Terraform không cần đọc nội dung secret để tạo resource ứng dụng.
+Terraform manages access permissions and the secret ARN; the application retrieves the secret value at runtime using its workload identity. This eliminates the need for Terraform to read the secret contents to create application resources.
 
-Nếu dùng data source để đọc secret vào Terraform, giá trị có thể được ghi vào state. Ví dụ đọc `secret_string` rồi truyền vào resource có thể làm secret xuất hiện trong state và plan, dù biến hoặc output đã được đánh dấu sensitive. Hãy kiểm tra provider documentation và state behavior trước khi chọn cách này.
+If you use a data source to read a secret into Terraform, the value may be written to state. For instance, reading `secret_string` and passing it into a resource can cause the secret to appear in state and plans, even if the variable or output is marked sensitive. Check provider documentation and state behavior before choosing this approach.
 
-## Credential ngắn hạn và workload identity
+## Short-Lived Credentials and Workload Identity
 
-Ưu tiên credential có thời hạn ngắn thay cho access key dài hạn:
+Prefer short-lived credentials over long-lived access keys:
 
-- CI/CD dùng OIDC federation để assume cloud role.
-- Workload trên cloud dùng instance profile, managed identity hoặc service account.
-- Developer dùng SSO/profile được tổ chức quản lý.
-- Secret manager cấp token tạm thời hoặc dynamic database credential.
+- CI/CD uses OIDC federation to assume a cloud role.
+- Cloud workloads use instance profiles, managed identities, or service accounts.
+- Developers use organization-managed SSO/profiles.
+- Secret managers issue temporary tokens or dynamic database credentials.
 
-Credential ngắn hạn giảm thời gian sử dụng được nếu bị lộ và tránh phải lưu key lâu dài trong repository. Tuy nhiên, token tạm thời vẫn có thể bị lộ trong process, log hoặc plan trong thời gian hiệu lực; vẫn cần bảo vệ runner và giới hạn quyền.
+Short-lived credentials reduce the usable window if exposed and avoid storing long-lived keys in repositories. However, temporary tokens can still leak via processes, logs, or plans while valid; runners must still be protected and permissions restricted.
 
-Không nhúng access key vào provider block:
+Do not embed access keys in provider blocks:
 
 ```hcl
-# Không nên hard-code credential trong cấu hình.
+# Do not hardcode credentials in configuration.
 provider "aws" {
   region     = "ap-southeast-1"
   access_key = "EXAMPLE_ACCESS_KEY"
@@ -259,29 +259,29 @@ provider "aws" {
 }
 ```
 
-Thay vào đó, để AWS provider sử dụng credential chain của môi trường hoặc role được assume theo cấu hình an toàn. Không ghi secret vào `terraform.tfvars`, command line hoặc file mẫu được commit.
+Instead, let the AWS provider use the environment credential chain or securely assumed roles. Do not write secrets into `terraform.tfvars`, the command line, or committed example files.
 
-## Ephemeral values: tránh ghi dữ liệu tạm vào state/plan
+## Ephemeral Values: Avoiding Temporary Data in State/Plans
 
-Terraform hỗ trợ ephemeral values từ phiên bản 1.10.0. Ephemeral value chỉ tồn tại trong thời gian Terraform thực hiện operation và được thiết kế để không ghi vào state hoặc plan file. Có thể đánh dấu input variable là `ephemeral = true`:
+Terraform supports ephemeral values starting in version 1.10.0. An ephemeral value exists only during the Terraform operation and is designed not to be written into state or plan files. An input variable can be marked `ephemeral = true`:
 
 ```hcl
 variable "bootstrap_token" {
-  description = "Token tạm dùng trong bước bootstrap."
+  description = "Temporary token used during bootstrap."
   type        = string
   sensitive   = true
   ephemeral   = true
 }
 ```
 
-`sensitive` và `ephemeral` giải quyết hai vấn đề khác nhau:
+`sensitive` and `ephemeral` solve two different problems:
 
-- `sensitive = true`: che giá trị khi Terraform hiển thị.
-- `ephemeral = true`: loại giá trị khỏi state và plan persistence theo các quy tắc ephemeral.
+- `sensitive = true`: masks the value when Terraform displays it.
+- `ephemeral = true`: excludes the value from state and plan persistence according to ephemeral rules.
 
-Ephemeral value chỉ được dùng trong những ngữ cảnh cho phép giá trị tạm thời, chẳng hạn provider configuration, provisioner connection, ephemeral resource hoặc write-only argument được hỗ trợ. Không thể đưa một ephemeral value vào thuộc tính resource bình thường rồi kỳ vọng Terraform lưu lại mà không có giá trị trong state.
+Ephemeral values can only be used in contexts that allow temporary values, such as provider configurations, provisioner connections, ephemeral resources, or supported write-only arguments. You cannot pass an ephemeral value into a regular resource attribute and expect Terraform to store the resource without recording the value in state.
 
-Ví dụ dùng token tạm trong provider configuration:
+Example using a temporary token in a provider configuration:
 
 ```hcl
 provider "example" {
@@ -289,31 +289,31 @@ provider "example" {
 }
 ```
 
-Khả năng sử dụng cụ thể phụ thuộc provider và ngữ cảnh. Hãy xác minh schema/argument có chấp nhận ephemeral value; nếu Terraform báo ephemeral value không được dùng tại vị trí đó, không loại bỏ `ephemeral` chỉ để làm cấu hình chạy được mà chưa đánh giá việc secret sẽ đi vào state.
+Exact usability depends on the provider and context. Verify that the schema/argument accepts ephemeral values; if Terraform reports that an ephemeral value cannot be used in that location, do not remove `ephemeral` just to make the configuration run without evaluating the impact of the secret entering state.
 
-## Write-only arguments: gửi secret mà không lưu lại giá trị
+## Write-Only Arguments: Sending Secrets Without Persisting Values
 
-Một số provider/resource hỗ trợ write-only argument. Terraform gửi giá trị tới API trong thao tác cần thiết nhưng không lưu giá trị đó vào state hoặc plan như một thuộc tính có thể đọc lại. Đây là cơ chế phù hợp cho các trường password/token nếu resource schema có hỗ trợ.
+Some providers/resources support write-only arguments. Terraform sends the value to the API during the required operation without saving it to state or plans as a readable attribute. This is an appropriate mechanism for password/token fields when supported by the resource schema.
 
-Terraform hỗ trợ write-only managed resource arguments từ phiên bản 1.11.0; việc dùng được hay không còn phụ thuộc provider và resource cụ thể. Một số resource dùng cặp thuộc tính như `password_wo` và `password_wo_version`: một trường nhận secret để ghi, trường version giúp Terraform biết khi nào cần gửi lại giá trị mới mà không cần lưu chính password.
+Terraform supports write-only managed resource arguments starting in version 1.11.0; actual availability depends on the specific provider and resource. Some resources use an attribute pair such as `password_wo` and `password_wo_version`: one field accepts the secret to write, and the version field tells Terraform when to resend a new value without storing the password itself.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```hcl
 variable "db_password" {
   type        = string
   sensitive   = true
   ephemeral   = true
-  description = "Mật khẩu mới cấp cho database."
+  description = "New password assigned to the database."
 }
 
 variable "db_password_version" {
   type        = string
-  description = "Phiên bản secret để kích hoạt lần ghi password mới."
+  description = "Secret version to trigger writing a new password."
 }
 
-# Tên argument minh họa; phải dùng đúng tên write-only
-# được provider resource thực tế hỗ trợ.
+# Illustrative argument names; must use the exact write-only names
+# supported by the actual provider resource.
 resource "example_database" "main" {
   name                 = "orders"
   password_wo          = var.db_password
@@ -321,13 +321,13 @@ resource "example_database" "main" {
 }
 ```
 
-Ví dụ write-only argument yêu cầu Terraform 1.11.0 trở lên. Không sao chép tên argument minh họa vào resource thật nếu provider không định nghĩa chúng. Kiểm tra tài liệu provider version đang khóa để biết resource nào có write-only argument, kiểu dữ liệu, giới hạn và cơ chế trigger cập nhật.
+The write-only argument example requires Terraform 1.11.0 or later. Do not copy illustrative argument names into real resources if the provider does not define them. Check the locked provider version's documentation to see which resources offer write-only arguments, data types, limitations, and update triggers.
 
-Nếu provider không hỗ trợ write-only argument, cần đánh giá các phương án: để workload tự lấy secret khi runtime, dùng ephemeral resource/flow nếu phù hợp, hoặc chấp nhận secret được lưu trong state nhưng tăng cường mã hóa, access control, retention và rotation.
+If a provider does not support write-only arguments, evaluate alternatives: let the workload fetch the secret at runtime, use an ephemeral resource/flow if applicable, or accept state storage while strengthening encryption, access control, retention, and rotation.
 
-## `nonsensitive` và nguy cơ bỏ nhãn bảo vệ
+## `nonsensitive` and the Risk of Stripping Protection Labels
 
-Terraform cung cấp hàm `nonsensitive` để loại bỏ nhãn sensitive khỏi một giá trị khi người viết cấu hình xác nhận phần dữ liệu đó không còn nhạy cảm:
+Terraform provides the `nonsensitive` function to remove the sensitive label from a value when the configuration author confirms that piece of data is no longer sensitive:
 
 ```hcl
 locals {
@@ -335,25 +335,25 @@ locals {
 }
 ```
 
-Chỉ dùng khi giá trị thực sự không bí mật. Không áp dụng `nonsensitive` lên password, token hoặc object chứa secret chỉ để Terraform in giá trị ra plan. Việc bỏ nhãn có thể làm lộ dữ liệu trong CLI, log, policy output và review.
+Use it only when the value is genuinely non-secret. Never apply `nonsensitive` to passwords, tokens, or objects containing secrets just to make Terraform print the value in a plan. Stripping the label can expose data in the CLI, logs, policy outputs, and reviews.
 
-Hàm `issensitive` có thể kiểm tra một giá trị có đang mang nhãn sensitive hay không, hữu ích khi viết biểu thức hoặc module cần xác minh luồng dữ liệu. Nhưng kiểm tra nhãn không thay thế việc xác minh dữ liệu có thực sự là secret và có được lưu an toàn hay không.
+The `issensitive` function checks whether a value currently carries a sensitive label, which is helpful when writing expressions or modules that verify data flows. However, checking the label does not replace verifying whether data is actually a secret and stored securely.
 
-## Bảo vệ file plan, log và artifact
+## Protecting Plan Files, Logs, and Artifacts
 
-Saved plan là artifact cần bảo vệ. Nó có thể chứa giá trị đầu vào, dữ liệu state và thông tin provider đã thu thập. Dù output terminal redacted, không nên coi file plan là dữ liệu công khai.
+A saved plan is an artifact that must be protected. It can contain input values, state data, and collected provider information. Even if terminal output is redacted, never treat a plan file as public data.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Không commit `*.tfstate`, `*.tfstate.*`, saved plan, `.tfplan` hoặc file `.tfvars` chứa secret.
-- Đưa các file này vào `.gitignore`, nhưng nhớ `.gitignore` không xóa file đã được Git tracking.
-- Giới hạn quyền đọc artifact của pipeline và đặt retention ngắn.
-- Không upload plan/state vào issue, chat công khai hoặc log không được phân loại.
-- Không bật `TF_LOG=TRACE` trong pipeline thông thường; debug log có thể chứa request/response nhạy cảm.
-- Khi cần debug, dùng môi trường cô lập, giới hạn thời gian và quyền đọc log; xóa artifact theo chính sách sau khi xử lý.
-- Bảo vệ crash log, cache và backup như state nếu chúng có thể chứa cùng dữ liệu.
+- Do not commit `*.tfstate`, `*.tfstate.*`, saved plans, `.tfplan`, or `.tfvars` files containing secrets.
+- Add these files to `.gitignore`, remembering that `.gitignore` does not remove files already tracked by Git.
+- Restrict pipeline artifact read permissions and set short retention periods.
+- Do not upload plans/state to issues, public chat, or unclassified logs.
+- Do not enable `TF_LOG=TRACE` in routine pipelines; debug logs can contain sensitive requests/responses.
+- When debugging is needed, use an isolated environment, restrict duration and log read access, and delete artifacts per policy afterward.
+- Protect crash logs, caches, and backups like state if they could contain the same data.
 
-Ví dụ `.gitignore` tối thiểu:
+Minimal `.gitignore` example:
 
 ```gitignore
 *.tfstate
@@ -367,118 +367,118 @@ crash.log
 crash.*.log
 ```
 
-Đây là biện pháp giảm nguy cơ commit nhầm, không phải cơ chế mã hóa hoặc phân quyền. Nếu file đã được tracking, cần xử lý lịch sử Git và thu hồi secret theo quy trình incident.
+This reduces the risk of accidental commits; it is not an encryption or authorization mechanism. If a file is already tracked, clean Git history and revoke secrets per the incident process.
 
-## State backup, versioning và rotation
+## State Backups, Versioning, and Rotation
 
-State có thể chứa secret trong nhiều năm nếu không có chính sách retention. Khi bảo vệ backend:
+State can contain secrets for years if there is no retention policy. When protecting a backend:
 
-1. Bật versioning hoặc cơ chế backup có thể phục hồi.
-2. Mã hóa cả bản chính và bản backup.
-3. Giới hạn người có quyền đọc/restore state.
-4. Ghi audit cho thao tác đọc, ghi, xóa và khôi phục.
-5. Kiểm tra thời hạn lưu trữ và quy định xóa dữ liệu.
-6. Diễn tập restore để xác nhận backup dùng được.
-7. Khi secret bị lộ, rotate credential ở hệ thống đích; sau đó cập nhật Terraform/secret manager và đánh giá các bản state/plan cũ.
+1. Enable versioning or a recoverable backup mechanism.
+2. Encrypt both primary state and backups.
+3. Restrict who can read/restore state.
+4. Log audits for read, write, delete, and restore operations.
+5. Review retention periods and data deletion rules.
+6. Drill restores to confirm backups are usable.
+7. When a secret is exposed, rotate credentials in the target system; then update Terraform/secret manager and evaluate old state/plan versions.
 
-Xóa một giá trị khỏi HCL không đồng nghĩa secret đã biến mất khỏi state history, object version, backup hoặc plan artifact cũ. Rotation là thao tác thay credential ở hệ thống thực; xóa file chỉ là một phần của việc xử lý dấu vết.
+Removing a value from HCL does not mean the secret has vanished from state history, object versions, backups, or old plan artifacts. Rotation replaces the credential in the live system; deleting files is only one part of cleaning up traces.
 
-## Xử lý khi secret đã bị lộ
+## Responding When a Secret Has Been Exposed
 
-Nếu secret bị commit, xuất hiện trong log hoặc bị tải xuống ngoài phạm vi:
+If a secret is committed, appears in logs, or is downloaded out of scope:
 
-1. Xác định loại credential, resource/service và phạm vi quyền của nó.
-2. Thu hồi hoặc rotate credential ở hệ thống đích càng sớm càng tốt; không chỉ xóa dòng khỏi HCL.
-3. Kiểm tra audit log để xác định có sử dụng trái phép hay không.
-4. Cấp credential mới qua secret manager hoặc workload identity.
-5. Cập nhật Terraform và pipeline; tạo plan mới để xác minh.
-6. Hạn chế quyền truy cập state, plan, log, artifact và bản backup có chứa secret cũ.
-7. Xử lý lịch sử Git và artifact theo quy trình tổ chức; giả định bản sao cũ có thể vẫn tồn tại.
-8. Ghi incident, owner, thời điểm rotate và biện pháp ngăn tái diễn.
+1. Identify the credential type, resource/service, and permission scope.
+2. Revoke or rotate the credential on the target system as soon as possible; do not merely delete the line from HCL.
+3. Inspect audit logs to determine if unauthorized usage occurred.
+4. Provision new credentials via secret manager or workload identity.
+5. Update Terraform and the pipeline; generate a new plan to verify.
+6. Restrict access to state, plans, logs, artifacts, and backups containing the old secret.
+7. Handle Git history and artifacts per organizational procedure; assume old copies may still exist.
+8. Record the incident, owner, rotation timestamp, and measures to prevent recurrence.
 
-Không chia sẻ lại secret bị lộ trong ticket hoặc báo cáo. Chỉ ghi định danh secret, nơi xuất hiện và trạng thái rotation; dùng kênh bảo mật để trao đổi thông tin cần thiết.
+Do not re-share the exposed secret in tickets or reports. Record only the secret identifier, where it appeared, and rotation status; use secure channels to exchange required details.
 
-## Thiết kế quy trình CI/CD an toàn
+## Designing a Secure CI/CD Workflow
 
-Một pipeline Terraform nên tách job kiểm tra, plan và apply, đồng thời dùng identity riêng:
+A Terraform pipeline should separate check, plan, and apply jobs while using distinct identities:
 
 ```text
 Pull request
     |
     v
-Static validation (không cần secret production)
+Static validation (no production secrets needed)
     |
     v
-Plan job (read state + read cloud, identity giới hạn)
+Plan job (read state + read cloud, restricted identity)
     |
     v
 Policy / review / approval
     |
     v
-Apply job (write resource + state, credential ngắn hạn)
+Apply job (write resources + state, short-lived credentials)
     |
     v
 Post-deploy verification
 ```
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng OIDC/workload identity để cấp credential ngắn hạn cho runner.
-- Không đưa secret vào source, command line hoặc output của pipeline.
-- Dùng secret manager khi job thật sự cần giá trị bí mật.
-- Dùng `sensitive` để giảm hiển thị; dùng ephemeral/write-only khi phù hợp để giảm persistence.
-- Bảo vệ saved plan bằng quyền artifact và retention; chỉ apply plan đã được review.
-- Tách plan role và apply role khi kiến trúc cho phép.
-- Giới hạn state access theo backend key/workspace và môi trường.
-- Không dùng chung production credential với test/mock job.
-- Masking log của CI là lớp bổ sung; không thay thế việc ngăn secret đi vào log.
-- Ghi audit cho ai tạo plan, ai phê duyệt và identity nào thực hiện apply.
+- Use OIDC/workload identity to issue short-lived credentials to runners.
+- Do not put secrets into source, command lines, or pipeline outputs.
+- Use a secret manager when a job genuinely requires a secret value.
+- Use `sensitive` to reduce display; use ephemeral/write-only where appropriate to reduce persistence.
+- Protect saved plans with artifact permissions and retention; apply only reviewed plans.
+- Separate the plan role and apply role when architecture allows.
+- Restrict state access by backend key/workspace and environment.
+- Do not share production credentials with test/mock jobs.
+- CI log masking is a supporting layer, not a substitute for keeping secrets out of logs.
+- Audit who generated the plan, who approved it, and which identity executed apply.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| `sensitive = true` mã hóa password | Nó chủ yếu che giá trị trong đầu ra hiển thị; state/plan có thể vẫn lưu giá trị |
-| Remote backend tự động an toàn | Cần encryption, IAM, locking, versioning, audit và network control |
-| Secret manager nghĩa là Terraform không lưu secret | Nếu Terraform đọc secret vào data source và dùng trong resource argument thông thường, state có thể chứa giá trị |
-| `.gitignore` bảo vệ state | Nó chỉ ngăn một số file mới bị thêm nhầm; không mã hóa và không gỡ file đã tracking |
-| Xóa secret khỏi Git là đủ | Credential cần được rotate; bản sao cũ có thể còn trong history, cache, artifact và backup |
-| Mask log của CI ngăn mọi rò rỉ | Secret có thể bị biến đổi, encode, ghi qua tool khác hoặc xuất hiện trong artifact |
-| Ephemeral value dùng được ở mọi thuộc tính | Chỉ được dùng trong các ngữ cảnh ephemeral được Terraform cho phép |
-| Mọi provider resource đều có write-only argument | Cần provider/resource cụ thể hỗ trợ và tài liệu hóa argument đó |
+| `sensitive = true` encrypts passwords | It mainly masks values in display output; state/plans can still store values |
+| Remote backends are automatically secure | Requires encryption, IAM, locking, versioning, auditing, and network controls |
+| Using a secret manager means Terraform never stores secrets | If Terraform reads a secret into a data source and passes it to a regular resource argument, state can store the value |
+| `.gitignore` protects state | It only prevents certain new files from being added accidentally; it does not encrypt or untrack existing files |
+| Removing the secret from Git is enough | Credentials must be rotated; old copies may persist in history, caches, artifacts, and backups |
+| CI log masking prevents all leaks | Secrets can be transformed, encoded, logged by other tools, or appear in artifacts |
+| Ephemeral values work in every attribute | They can only be used in ephemeral contexts permitted by Terraform |
+| Every provider resource has write-only arguments | Requires specific provider/resource support and documented arguments |
 
-## Checklist bảo vệ dữ liệu thực tế
+## Practical Data Protection Checklist
 
-- [ ] Không hard-code password, token, private key hoặc access key trong HCL.
-- [ ] Input/output nhạy cảm được đánh dấu `sensitive` để hạn chế hiển thị.
-- [ ] Đã kiểm tra liệu resource/provider có lưu secret trong state hay plan không.
-- [ ] Ưu tiên workload identity và credential ngắn hạn.
-- [ ] Dùng secret manager với quyền đọc đúng secret/path cần thiết.
-- [ ] Xem xét ephemeral values hoặc write-only arguments khi Terraform/provider hỗ trợ.
-- [ ] Backend state được mã hóa khi lưu và truyền.
-- [ ] State, plan, backup, log và artifact có access control và retention phù hợp.
-- [ ] State locking, versioning và audit được bật theo yêu cầu backend.
-- [ ] Plan/apply identity được phân tách và giới hạn quyền.
-- [ ] Không commit state, plan hoặc tfvars có secret; `.gitignore` đã được cấu hình.
-- [ ] Có quy trình rotate credential và xử lý incident khi secret bị lộ.
-- [ ] Đã diễn tập restore state và kiểm tra chính sách retention.
+- [ ] No hardcoded passwords, tokens, private keys, or access keys in HCL.
+- [ ] Sensitive inputs/outputs marked `sensitive` to limit display.
+- [ ] Verified whether resources/providers store secrets in state or plans.
+- [ ] Prefer workload identity and short-lived credentials.
+- [ ] Secret manager used with read permissions scoped to required secrets/paths.
+- [ ] Ephemeral values or write-only arguments evaluated when supported by Terraform/providers.
+- [ ] Backend state encrypted at rest and in transit.
+- [ ] State, plans, backups, logs, and artifacts have appropriate access controls and retention.
+- [ ] State locking, versioning, and auditing enabled per backend requirements.
+- [ ] Plan/apply identities separated and permission-scoped.
+- [ ] State, plans, and tfvars with secrets never committed; `.gitignore` configured.
+- [ ] Credential rotation and incident response processes exist for exposed secrets.
+- [ ] State restoration practiced and retention policies verified.
 
-## Bài tự kiểm tra
+## Self-Check Questions
 
-1. `sensitive = true` khác encryption at rest ở điểm nào?
-2. Vì sao một password đã được redacted trong plan output vẫn có thể nằm trong state?
-3. Ai có thể đọc secret từ raw state và cần kiểm soát quyền đó như thế nào?
-4. Vì sao đọc secret qua data source của provider không mặc định loại secret khỏi state?
-5. Ephemeral values khác sensitive values như thế nào?
-6. Write-only argument giúp giảm dữ liệu lưu trong state/plan ra sao?
-7. Vì sao backend encryption không thay thế IAM và KMS key policy?
-8. Khi secret bị commit vào Git, vì sao cần rotate credential thay vì chỉ xóa file?
+1. How does `sensitive = true` differ from encryption at rest?
+2. Why can a password redacted in plan output still reside in state?
+3. Who can read secrets from raw state, and how should those permissions be controlled?
+4. Why does reading a secret via a provider data source not automatically keep the secret out of state?
+5. How do ephemeral values differ from sensitive values?
+6. How do write-only arguments help reduce data stored in state/plans?
+7. Why does backend encryption not replace IAM and KMS key policies?
+8. When a secret is committed to Git, why must the credential be rotated instead of just deleting the file?
 
-Bạn hoàn thành bài khi có thể giải thích chính xác `sensitive` bảo vệ phần hiển thị nào, xác định nơi secret thực sự được lưu, thiết kế encryption và access control cho state/plan, và chọn cơ chế ephemeral/write-only hoặc runtime secret retrieval để giảm dữ liệu bí mật tồn tại lâu dài.
+You have completed this lesson when you can accurately explain what `sensitive` protects visually, pinpoint where secrets are actually stored, design encryption and access controls for state/plans, and choose ephemeral/write-only mechanisms or runtime secret retrieval to minimize long-lived secret persistence.
 
-Trong module Terraform, hãy coi `sensitive` là lớp che hiển thị, không phải biện pháp bảo mật dữ liệu toàn diện. Bảo vệ state, plan, log và backup bằng encryption cùng access control; ưu tiên credential ngắn hạn và secret manager; giảm việc lưu secret bằng runtime retrieval, ephemeral values hoặc write-only arguments khi được hỗ trợ. Khi có rò rỉ, rotate credential và xử lý mọi bản sao có thể còn tồn tại.
+In Terraform modules, treat `sensitive` as a display-masking layer, not a comprehensive data security control. Protect state, plans, logs, and backups with encryption and access control; prefer short-lived credentials and secret managers; minimize secret storage via runtime retrieval, ephemeral values, or write-only arguments when supported. When a leak occurs, rotate credentials and address all remaining copies.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
 - [Terraform: Ephemeral values](https://developer.hashicorp.com/terraform/language/manage-sensitive-data/ephemeral)

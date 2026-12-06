@@ -1,30 +1,30 @@
-# Lấy cấu hình từ Environment đúng thời điểm khởi tạo
+# Reading Configuration from Environment at the Right Initialization Time
 
-Trong chương **Cấu hình Java** của module **SPRING_VAULT**, ứng dụng cần đọc địa chỉ HashiCorp Vault, cơ chế xác thực và các lựa chọn kết nối trước khi tạo `VaultTemplate`. Một lỗi thường gặp là **đọc cấu hình quá sớm**, lúc Spring chưa chuẩn bị xong nguồn thuộc tính, hoặc **đọc quá muộn**, sau khi bean kết nối Vault đã được tạo bằng giá trị cũ.
+In the **Java Configuration** chapter of the **SPRING_VAULT** module, the application needs to read the HashiCorp Vault address, authentication mechanism, and connection options before creating `VaultTemplate`. A common mistake is **reading configuration too early**, before Spring has finished preparing property sources, or **reading too late**, after the Vault connection bean has already been built with stale values.
 
-Bài này giải thích cách sử dụng `org.springframework.core.env.Environment` **đúng thời điểm trong vòng đời khởi tạo Spring**. Chúng ta sẽ tạo các bean `VaultEndpoint`, `ClientAuthentication` và `VaultTemplate` dựa trên thuộc tính hiện hành, chuyển môi trường bằng Spring profiles và biến môi trường, kiểm tra lỗi cấu hình từ startup, sau đó xác minh kết nối bằng một secret KV v2. Các nguyên tắc tương tự cũng áp dụng khi ứng dụng tiến tới xác thực theo workload, token/lease lifecycle, Transit encryption và PKI.
+This lesson explains how to use `org.springframework.core.env.Environment` **at the right point in Spring's initialization lifecycle**. We will create `VaultEndpoint`, `ClientAuthentication`, and `VaultTemplate` beans based on effective properties, switch environments with Spring profiles and environment variables, catch configuration errors at startup, and then verify connectivity using a KV v2 secret. The same principles apply as the application moves on to workload authentication, token/lease lifecycles, Transit encryption, and PKI.
 
-**Mục tiêu sau bài học:**
+**Goals after this lesson:**
 
-- Giải thích khi nào Spring chuẩn bị `Environment` và khi nào các phương thức `@Bean` được thực thi.
-- Phân biệt `getProperty(...)` và `getRequiredProperty(...)`, `@Value`, `@ConfigurationProperties` và biến môi trường hệ điều hành.
-- Đưa cấu hình Vault vào bean **trong lúc Spring khởi tạo context**, thay vì dùng biến `static` hoặc đọc trễ trong `CommandLineRunner`.
-- Hiểu thay đổi cấu hình sau startup có tác động gì tới các bean `VaultTemplate` đang chạy.
-- Viết và kiểm tra một cấu hình Java tự chứa, có bảo vệ token và cơ chế báo lỗi rõ ràng.
+- Explain when Spring prepares `Environment` and when `@Bean` methods execute.
+- Distinguish `getProperty(...)` vs. `getRequiredProperty(...)`, `@Value`, `@ConfigurationProperties`, and OS environment variables.
+- Pass Vault configuration into beans **while Spring initializes the context**, rather than using `static` variables or reading late inside `CommandLineRunner`.
+- Understand what impact post-startup configuration changes have on already-running `VaultTemplate` beans.
+- Write and test a self-contained Java configuration with token protection and clear error reporting.
 
-## 1. Environment là gì trong ứng dụng Spring?
+## 1. What Is Environment in a Spring Application?
 
-`Environment` là abstraction của Spring để đọc **properties** và **profiles** đang có hiệu lực. Nó hợp nhất nhiều `PropertySource` theo độ ưu tiên do Spring Framework/Spring Boot quy định, chẳng hạn:
+`Environment` is Spring's abstraction for reading active **properties** and **profiles**. It merges multiple `PropertySource`s according to the precedence defined by Spring Framework/Spring Boot, such as:
 
-- Biến môi trường của process (ví dụ `VAULT_ADDR`).
+- Process environment variables (e.g., `VAULT_ADDR`).
 - Java system properties (`-Dapp.vault.uri=...`).
-- `application.yml`, `application.properties` và các file dành cho profile.
-- Thuộc tính truyền từ command line hoặc công cụ triển khai.
-- Nguồn cấu hình được đăng ký sớm qua cơ chế thích hợp của Spring Boot/Spring Framework.
+- `application.yml`, `application.properties`, and profile-specific files.
+- Properties passed via command line or deployment tools.
+- Configuration sources registered early through appropriate Spring Boot/Spring Framework hooks.
 
-`Environment` **không phải** chính HashiCorp Vault. Nó chỉ là nơi Spring tra cứu những giá trị cần thiết để **kết nối tới Vault**.
+`Environment` **is not** HashiCorp Vault itself. It is only where Spring looks up values needed to **connect to Vault**.
 
-Ví dụ trong ứng dụng tự cấu hình:
+Example in a self-configured application:
 
 ~~~yaml
 app:
@@ -33,13 +33,13 @@ app:
     token: ${VAULT_TOKEN}
 ~~~
 
-Hai khóa `app.vault.uri`, `app.vault.token` là **quy ước do ứng dụng tự đặt**. Spring Boot giải quyết các placeholder `${VAULT_ADDR}` và `${VAULT_TOKEN}` khi truy xuất thuộc tính; còn `Environment.getRequiredProperty("app.vault.uri")` trả về giá trị URL sau khi placeholder được xử lý.
+The two keys `app.vault.uri` and `app.vault.token` are **application-defined conventions**. Spring Boot resolves `${VAULT_ADDR}` and `${VAULT_TOKEN}` placeholders when accessing the properties, while `Environment.getRequiredProperty("app.vault.uri")` returns the URL after placeholder resolution.
 
-Nếu dùng `EnvironmentVaultConfiguration` có sẵn của Spring Vault, nhóm khóa được mong đợi lại là **`vault.uri`, `vault.authentication` và `vault.token`**. Không nên nhầm `app.vault.*` trong ví dụ tự tạo bean với `vault.*` của lớp cấu hình có sẵn hoặc `spring.cloud.vault.*` của Spring Cloud Vault.
+If you use Spring Vault's built-in `EnvironmentVaultConfiguration`, the expected key group is instead **`vault.uri`, `vault.authentication`, and `vault.token`**. Do not confuse `app.vault.*` in manual bean examples with `vault.*` from the built-in configuration class or `spring.cloud.vault.*` from Spring Cloud Vault.
 
-## 2. Vòng đời khởi động: lúc nào cấu hình đã sẵn sàng?
+## 2. Startup Lifecycle: When Is Configuration Ready?
 
-Với Spring Boot, trình tự khái niệm như sau:
+With Spring Boot, the conceptual sequence is as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -47,36 +47,36 @@ sequenceDiagram
     participant Boot as Spring Boot
     participant Env as Spring Environment
     participant Ctx as ApplicationContext
-    participant Vault as Bean VaultTemplate
+    participant Vault as VaultTemplate Bean
     participant Runner as CommandLineRunner
 
-    Runtime->>Boot: Cấp env vars, system properties, args
-    Boot->>Env: Chuẩn bị property sources và profiles
-    Note over Env: Nạp application.yml và cấu hình profile
-    Boot->>Ctx: Tạo/refresh ApplicationContext
-    Ctx->>Env: Resolve properties cần cho bean
-    Ctx->>Vault: Gọi @Bean để dựng endpoint/auth/template
-    Vault-->>Ctx: Bean sẵn sàng để inject
-    Ctx->>Runner: Chạy sau khi context đã khởi tạo
-    Runner->>Vault: Thực hiện kiểm tra đọc secret nếu cần
+    Runtime->>Boot: Supply env vars, system properties, args
+    Boot->>Env: Prepare property sources and profiles
+    Note over Env: Load application.yml and profile configs
+    Boot->>Ctx: Create/refresh ApplicationContext
+    Ctx->>Env: Resolve properties needed for beans
+    Ctx->>Vault: Call @Bean to build endpoint/auth/template
+    Vault-->>Ctx: Bean ready for injection
+    Ctx->>Runner: Run after context is initialized
+    Runner->>Vault: Run secret-read check if needed
 ~~~
 
-Các giai đoạn cần nhớ:
+Stages to remember:
 
-| Giai đoạn | Điều đã xảy ra | Việc nên làm |
+| Stage | What has happened | What to do |
 | --- | --- | --- |
-| **Trước khi tạo Spring context** | Hệ điều hành/nền tảng cấp biến môi trường | Cấp đúng `VAULT_ADDR`, auth credentials, TLS settings |
-| **Spring Boot chuẩn bị Environment** | Nguồn cấu hình và active profiles được tổng hợp | Đăng ký nguồn cấu hình cần có **trước lúc tạo bean** |
-| **Spring khởi tạo bean** | `@Bean` methods/constructor injection được thực hiện | Đọc `Environment` và tạo `VaultEndpoint`, `ClientAuthentication`, `VaultTemplate` |
-| **Context sẵn sàng** | Bean đã được tạo, các service có thể inject | Gọi KV/Transit/PKI theo thiết kế; kiểm tra quyền |
-| **Ứng dụng đang chạy** | Bean thường giữ trạng thái cấu hình lúc tạo | Không mong đợi thay đổi một property sẽ tự tạo lại bean |
-| **Shutdown/restart** | Spring quản lý destroy/lifecycle của bean | Giải phóng scheduler/session và khởi tạo lại nếu endpoint thay đổi |
+| **Before creating Spring context** | OS/platform supplies environment variables | Provide proper `VAULT_ADDR`, auth credentials, TLS settings |
+| **Spring Boot prepares Environment** | Property sources and active profiles are aggregated | Register any required config sources **before bean creation** |
+| **Spring creates beans** | `@Bean` methods/constructor injection execute | Read `Environment` and create `VaultEndpoint`, `ClientAuthentication`, `VaultTemplate` |
+| **Context ready** | Beans are created; services can inject them | Call KV/Transit/PKI as designed; verify permissions |
+| **Application running** | Beans generally retain configuration from creation time | Do not expect changing a property to automatically recreate beans |
+| **Shutdown/restart** | Spring manages bean destruction/lifecycle | Clean up scheduler/session and reinitialize if endpoint changes |
 
-**Điểm quan trọng:** việc Spring chuẩn bị `Environment` trước khi tạo bean không có nghĩa mọi nguồn cấu hình trên thế giới đều đã có sẵn. Nếu ứng dụng tự thêm một `PropertySource` **trong `CommandLineRunner`**, bean `VaultTemplate` đã được tạo trước đó và không tự thay endpoint hoặc token theo giá trị mới.
+**Key point:** the fact that Spring prepares `Environment` before creating beans does not mean every possible custom source is already loaded. If an application adds a `PropertySource` **inside `CommandLineRunner`**, the `VaultTemplate` bean was already created earlier and will not automatically update its endpoint or token to the new value.
 
-### “Đọc lúc tạo bean” không giống “đọc mỗi request”
+### "Reading at Bean Creation" Is Not "Reading on Every Request"
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -87,29 +87,29 @@ VaultEndpoint vaultEndpoint(Environment environment) {
 }
 ~~~
 
-Spring gọi phương thức bean khi cần khởi tạo `VaultEndpoint` (thường là trong refresh context đối với singleton không lazy). Giá trị được đọc ở **thời điểm khởi tạo bean**, không phải mỗi lần `VaultTemplate` gửi một HTTP request.
+Spring calls the bean method when instantiating `VaultEndpoint` (usually during context refresh for non-lazy singletons). The value is read at **bean creation time**, not every time `VaultTemplate` sends an HTTP request.
 
-Dù `Environment` có thể được hỏi lại lúc chạy, một `VaultEndpoint` đã được tạo từ URL cũ **không tự nhận URL mới**.
+Even if `Environment` can be queried again at runtime, an already-created `VaultEndpoint` from an old URL **does not automatically pick up a new URL**.
 
-## 3. Đọc thuộc tính bằng Environment: chọn API phù hợp
+## 3. Reading Properties with Environment: Choosing the Right API
 
-`Environment` có các phương thức thường dùng sau:
+`Environment` provides the following commonly used methods:
 
-| Cách đọc | Khi phù hợp | Nếu thiếu |
+| Read method | When appropriate | If missing |
 | --- | --- | --- |
-| `getProperty("app.vault.uri")` | Thuộc tính thật sự optional | Trả `null` |
-| `getProperty("app.vault.timeout", Integer.class, 3000)` | Optional có giá trị mặc định hợp lý | Trả `3000` nếu property không tồn tại |
-| `getRequiredProperty("app.vault.uri")` | Endpoint phải có để khởi động | Ném lỗi khi thiếu |
-| `getRequiredProperty("app.vault.token")` | Ví dụ token lab bắt buộc | Ném lỗi khi thiếu |
-| `getActiveProfiles()` | Biết profile nào đang hoạt động | Mảng rỗng nếu không bật profile |
-| `@Value("${app.vault.uri}")` | Inject một giá trị vào parameter/field do Spring quản lý | Có thể lỗi placeholder nếu không có fallback |
-| `@ConfigurationProperties` | Gom nhiều thuộc tính cùng prefix và validation | Cần đăng ký/binding theo Spring Boot |
+| `getProperty("app.vault.uri")` | Truly optional property | Returns `null` |
+| `getProperty("app.vault.timeout", Integer.class, 3000)` | Optional with a sensible default | Returns `3000` if property does not exist |
+| `getRequiredProperty("app.vault.uri")` | Endpoint required for startup | Throws an exception when missing |
+| `getRequiredProperty("app.vault.token")` | Required lab token example | Throws an exception when missing |
+| `getActiveProfiles()` | Know which profiles are active | Empty array if no profile is active |
+| `@Value("${app.vault.uri}")` | Inject a single value into a Spring-managed parameter/field | May fail placeholder resolution without a fallback |
+| `@ConfigurationProperties` | Group multiple properties with a shared prefix and validation | Requires Spring Boot registration/binding |
 
-Với endpoint Vault, **`getRequiredProperty(...)` là mặc định an toàn hơn `getProperty(...)`**: nếu thiếu URI ở production, ứng dụng báo lỗi rõ thay vì truyền `null` cho HTTP client hoặc âm thầm kết nối tới Vault không mong đợi.
+For the Vault endpoint, **`getRequiredProperty(...)` is a safer default than `getProperty(...)`**: if the URI is missing in production, the application fails explicitly instead of passing `null` to an HTTP client or silently connecting to an unintended Vault.
 
-Dùng `getProperty(..., defaultValue)` chỉ khi fallback thật sự hợp lệ, chẳng hạn timeout có đơn vị và giới hạn phù hợp. **Không tạo mặc định root token hoặc endpoint HTTP cho production**.
+Use `getProperty(..., defaultValue)` only when a fallback is genuinely valid, such as a timeout with clear units and bounds. **Never provide a default root token or HTTP endpoint for production.**
 
-Ví dụ:
+Example:
 
 ~~~java
 String endpoint = environment.getRequiredProperty("app.vault.uri");
@@ -118,19 +118,19 @@ int timeoutMillis = environment.getProperty(
 
 if (timeoutMillis <= 0) {
     throw new IllegalArgumentException(
-            "app.vault.connect-timeout-ms phải > 0");
+            "app.vault.connect-timeout-ms must be > 0");
 }
 ~~~
 
-`getRequiredProperty` chỉ kiểm tra **có giá trị property**; bạn vẫn phải tự kiểm tra chuỗi rỗng, cấu trúc URI, scheme và các ràng buộc khác theo nghiệp vụ.
+`getRequiredProperty` only checks **that the property has a value**; you still must validate blank strings, URI structure, scheme, and other domain constraints yourself.
 
-## 4. Ví dụ hoàn chỉnh: tạo bean từ Environment đúng thời điểm
+## 4. Complete Example: Creating Beans from Environment at the Right Time
 
-Ví dụ này dùng **Spring Boot, Java 17+ và `spring-vault-core`**, đồng thời tự khai báo bean. Cách tạo `VaultTemplate(VaultEndpoint, ClientAuthentication)` dùng được ở các nhánh Spring Vault thông dụng như 3.2, 4.0 và 4.1. Để đơn giản và có thể chạy ở local, authentication dùng token demo. Production nên dùng phương thức auth theo workload và session management phù hợp.
+This example uses **Spring Boot, Java 17+, and `spring-vault-core`** with manual bean declarations. `VaultTemplate(VaultEndpoint, ClientAuthentication)` works across common Spring Vault branches such as 3.2, 4.0, and 4.1. For simplicity and local execution, authentication uses a demo token. Production should use workload-based auth and proper session management.
 
-### 4.1. Thêm dependency
+### 4.1. Adding the Dependency
 
-Trong dự án Maven có dependency management phù hợp:
+In a Maven project with appropriate dependency management:
 
 ~~~xml
 <dependency>
@@ -139,9 +139,9 @@ Trong dự án Maven có dependency management phù hợp:
 </dependency>
 ~~~
 
-Nếu dự án chưa quản lý phiên bản của Spring Vault bằng BOM hoặc `dependencyManagement`, phải khai báo một version tương thích với Spring Framework/Spring Boot đang sử dụng.
+If the project does not yet manage the Spring Vault version via a BOM or `dependencyManagement`, declare a version compatible with the Spring Framework/Spring Boot version in use.
 
-### 4.2. Khai báo properties
+### 4.2. Declaring Properties
 
 `src/main/resources/application.yml`:
 
@@ -160,11 +160,11 @@ app:
     uri: ${VAULT_ADDR:http://127.0.0.1:8200}
 ~~~
 
-Profile `local` cho phép URL mặc định chỉ trong lab. Nếu chạy với profile staging/prod, ứng dụng phải được cấp `VAULT_ADDR`. Ví dụ `app.vault.token` vẫn được yêu cầu vì đây là bài lab với token tĩnh; không coi mẫu này là hướng xác thực production.
+The `local` profile permits a default URL strictly for labs. When running under `staging` or `prod` profiles, the application must be supplied `VAULT_ADDR`. Here `app.vault.token` is also required because this is a static-token lab; do not treat this pattern as a production authentication guide.
 
-### 4.3. Cấu hình Java: inject Environment vào phương thức bean
+### 4.3. Java Configuration: Injecting Environment into Bean Methods
 
-Tạo `VaultBeansConfiguration.java`:
+Create `VaultBeansConfiguration.java`:
 
 ~~~java
 package com.example.vault;
@@ -201,7 +201,7 @@ public class VaultBeansConfiguration {
                     && !uri.getRawPath().isEmpty()
                     && !"/".equals(uri.getRawPath()))) {
             throw new IllegalArgumentException(
-                    "app.vault.uri phải là base URL http(s)://host[:port]");
+                    "app.vault.uri must be an http(s)://host[:port] base URL");
         }
 
         int port = uri.getPort();
@@ -210,7 +210,7 @@ public class VaultBeansConfiguration {
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
-                    "Vault port phải nằm trong khoảng 1..65535");
+                    "Vault port must be in the range 1..65535");
         }
 
         VaultEndpoint endpoint =
@@ -228,10 +228,10 @@ public class VaultBeansConfiguration {
 
         if (token.isBlank()) {
             throw new IllegalArgumentException(
-                    "app.vault.token không được rỗng");
+                    "app.vault.token must not be blank");
         }
 
-        // Chỉ phục vụ lab: không tự renew hoặc login lại khi token hết hạn.
+        // Lab only: does not renew or re-login when token expires.
         return new TokenAuthentication(token);
     }
 
@@ -245,25 +245,25 @@ public class VaultBeansConfiguration {
 }
 ~~~
 
-**Vì sao đây là cách đọc đúng thời điểm?**
+**Why is this reading at the right time?**
 
-1. `Environment` được Spring **inject trực tiếp vào phương thức `@Bean`**; không cần gọi `System.getenv(...)` hoặc tự khởi tạo `Environment`.
-2. Spring có thể resolve `app.vault.uri` từ các nguồn đã chuẩn bị và tạo `VaultEndpoint` lúc tạo bean.
-3. Nếu thiếu URI/token, phương thức bean báo lỗi **ngay tại startup** thay vì tiếp tục với một endpoint hoặc credential sai.
-4. `VaultTemplate` nhận đúng instance `VaultEndpoint` và `ClientAuthentication` do Spring quản lý, không đọc lại cấu hình trong mỗi service.
-5. `@Configuration(proxyBeanMethods = false)` phù hợp vì các phương thức bean nhận dependency qua tham số, **không tự gọi chéo** phương thức `@Bean`; tránh nhầm với cách tự gọi bean method trong chế độ non-proxy.
+1. `Environment` is **injected directly by Spring into the `@Bean` methods**; no need to call `System.getenv(...)` or construct an `Environment` manually.
+2. Spring resolves `app.vault.uri` from the prepared sources and constructs `VaultEndpoint` during bean creation.
+3. If URI/token is missing, the bean method fails **right at startup** instead of continuing with a bad endpoint or credential.
+4. `VaultTemplate` receives the exact Spring-managed `VaultEndpoint` and `ClientAuthentication` instances rather than re-reading config in every service.
+5. `@Configuration(proxyBeanMethods = false)` fits because bean methods receive dependencies via parameters and **do not cross-call** other `@Bean` methods directly; avoid calling bean methods directly in non-proxy mode.
 
-**Lưu ý về xác thực:** `TokenAuthentication` dùng một token đã có. Nó không biến token tĩnh thành một cơ chế xác thực workload có thể đăng nhập lại; nếu token hết TTL hoặc bị revoke, cần cấp lại token hoặc chuyển sang auth method phù hợp. Khi cần quản lý token lifecycle, dùng `SessionManager` và cơ chế login/renew tương ứng thay vì dựa vào một `VaultTemplate(endpoint, authentication)` đơn giản.
+**Note on authentication:** `TokenAuthentication` uses a pre-supplied token. It does not turn a static token into a workload auth mechanism capable of re-logging in; if the token's TTL expires or it is revoked, you must reissue a token or switch to an appropriate auth method. When token lifecycle management is needed, use `SessionManager` and a corresponding login/renewal mechanism instead of relying on a simple `VaultTemplate(endpoint, authentication)`.
 
-### 4.4. Cách chạy local
+### 4.4. Running Locally
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=dev-only-token
 ~~~
 
-Terminal thứ hai (Bash):
+Second terminal (Bash):
 
 ~~~bash
 export SPRING_PROFILES_ACTIVE=local
@@ -273,7 +273,7 @@ export VAULT_TOKEN=dev-only-token
 vault kv put secret/demo/app username=demo-user
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
@@ -283,11 +283,11 @@ $env:VAULT_TOKEN = "dev-only-token"
 vault kv put secret/demo/app username=demo-user
 ~~~
 
-Ví dụ giả định Vault dev server có KV v2 tại mount `secret`. Có thể kiểm tra bằng `vault secrets list -detailed`. **HTTP và root token của dev server chỉ dùng trong lab**, không đưa vào staging/production.
+Assumes the Vault dev server has KV v2 at mount `secret`. Check with `vault secrets list -detailed`. **Dev server HTTP and root tokens are strictly for labs**, never for staging/production.
 
-## 5. Xác minh với VaultTemplate sau khi Spring khởi tạo bean
+## 5. Verifying with VaultTemplate After Spring Initializes Beans
 
-Tạo `DemoSecretReader.java`:
+Create `DemoSecretReader.java`:
 
 ~~~java
 package com.example.vault;
@@ -323,7 +323,7 @@ public class DemoSecretReader {
 }
 ~~~
 
-`VaultTemplate` triển khai `VaultOperations` nên Spring có thể inject vào service. Trong lớp chính `@SpringBootApplication`:
+`VaultTemplate` implements `VaultOperations`, so Spring injects it into the service. In the `@SpringBootApplication` main class:
 
 ~~~java
 @Bean
@@ -331,18 +331,18 @@ CommandLineRunner verifyVault(DemoSecretReader reader) {
     return args -> {
         if (!reader.sampleSecretExists()) {
             throw new IllegalStateException(
-                    "Chưa đọc được secret mẫu tại secret/demo/app");
+                    "Unable to read sample secret at secret/demo/app");
         }
         System.out.println("Spring Environment -> VaultTemplate -> KV v2: OK");
     };
 }
 ~~~
 
-Nhớ import `org.springframework.boot.CommandLineRunner` và `org.springframework.context.annotation.Bean`. Phương thức nằm **bên trong** lớp application/configuration, không phải một class độc lập.
+Remember to import `org.springframework.boot.CommandLineRunner` and `org.springframework.context.annotation.Bean`. This method belongs **inside** the application/configuration class, not as a standalone class.
 
-Khi `CommandLineRunner` chạy, Spring context đã khởi tạo bean `VaultTemplate`. Bởi vậy đoạn này thích hợp để **kiểm tra kết nối sau khi cấu hình đã được đọc**, nhưng **không phải nơi nên đặt `VAULT_ADDR` hoặc `app.vault.uri` lần đầu**.
+When `CommandLineRunner` runs, the Spring context has already initialized the `VaultTemplate` bean. Hence this is suitable for **verifying connectivity after configuration has been read**, yet **not the place to set `VAULT_ADDR` or `app.vault.uri` for the first time**.
 
-Với mount `secret`, path `demo/app` và backend KV v2, request HTTP tương ứng là `GET /v1/secret/data/demo/app`. Policy đọc tối thiểu:
+With mount `secret`, path `demo/app`, and KV v2 backend, the corresponding HTTP request is `GET /v1/secret/data/demo/app`. Minimum read policy:
 
 ~~~hcl
 path "secret/data/demo/app" {
@@ -350,13 +350,13 @@ path "secret/data/demo/app" {
 }
 ~~~
 
-Policy phải gắn với danh tính/token thật của Java workload. Chạy CLI bằng dev root token đọc được secret chưa chứng minh role production có quyền tương tự. Chỉ in trạng thái thành công, không in giá trị secret, token hoặc toàn bộ `VaultResponse`.
+The policy must be attached to the Java workload's actual identity/token. Succeeding with a dev root token in the CLI does not prove a production role has equivalent permissions. Print only the success status—never print secret values, tokens, or the entire `VaultResponse`.
 
-## 6. Cách khác: đọc Environment trong AbstractVaultConfiguration
+## 6. Alternative: Reading Environment Inside AbstractVaultConfiguration
 
-Nếu dự án chọn kế thừa `AbstractVaultConfiguration`, **không đồng thời tạo bộ bean `VaultTemplate` như ở mục 4**. Lớp cơ sở đã cung cấp hạ tầng Vault và cho phép ứng dụng override hai phương thức bắt buộc.
+If the project chooses to extend `AbstractVaultConfiguration`, **do not simultaneously define the manual `VaultTemplate` beans from section 4**. The base class already supplies Vault infrastructure and lets the application override the two mandatory methods.
 
-Một mẫu cấu hình riêng có thể là:
+A custom configuration example might look like:
 
 ~~~java
 package com.example.vault;
@@ -382,7 +382,7 @@ public class VaultAbstractConfiguration
 
     @Override
     public VaultEndpoint vaultEndpoint() {
-        // Được gọi trong quá trình Spring tạo hạ tầng Vault.
+        // Invoked while Spring builds Vault infrastructure.
         String address = environment.getRequiredProperty("app.vault.uri");
         return VaultEndpoint.from(URI.create(address));
     }
@@ -391,40 +391,40 @@ public class VaultAbstractConfiguration
     public ClientAuthentication clientAuthentication() {
         String token = environment.getRequiredProperty("app.vault.token");
         if (token.isBlank()) {
-            throw new IllegalArgumentException("app.vault.token rỗng");
+            throw new IllegalArgumentException("app.vault.token is blank");
         }
         return new TokenAuthentication(token);
     }
 }
 ~~~
 
-Ví dụ ngắn này giả định `app.vault.uri` là **base URL hợp lệ**. Trong production, cần bổ sung kiểm tra URI/path/HTTPS/TLS tương tự mục 4. Hai override là các **điểm Spring Vault gọi khi dựng hạ tầng**, không phải các callback được gọi để refresh mọi lần đọc secret.
+This short example assumes `app.vault.uri` is a **valid base URL**. In production, add URI/path/HTTPS/TLS checks similar to section 4. The two overrides are **points Spring Vault calls when building infrastructure**, not callbacks invoked to refresh on every secret read.
 
-**Constructor injection** của `Environment` giúp bạn sử dụng trường `environment` sau khi constructor đã chạy. Không viết field initializer truy cập một trường môi trường chưa được inject, ví dụ:
+**Constructor injection** of `Environment` lets you use the `environment` field after the constructor completes. Never write a field initializer accessing an uninjected environment field, for example:
 
 ~~~java
-// KHÔNG NÊN: environment chưa được gán trong field initializer.
+// DO NOT DO THIS: environment is not yet assigned during field initialization.
 private final Environment environment;
 private final String vaultUri =
         environment.getRequiredProperty("app.vault.uri");
 ~~~
 
-Ngoài lỗi thứ tự khởi tạo Java, cách rải việc đọc thuộc tính ra các field initializer/static initializer khiến code khó phân biệt giai đoạn chuẩn bị cấu hình với giai đoạn tạo bean.
+Beyond Java initialization order errors, scattering property reads into field initializers or static initializers makes it harder to separate configuration preparation from bean creation.
 
-Nếu chỉ cần cấu hình dựa trên nhóm khóa `vault.*` đã được Spring Vault hỗ trợ, có thể cân nhắc `@Import(EnvironmentVaultConfiguration.class)` thay cho tự override. Khi đó lớp có sẵn đọc `vault.uri`, `vault.authentication` và các tùy chọn auth từ `Environment`. **`vault.*` không phải `app.vault.*`**: chọn đúng nhóm khóa theo hướng cấu hình đang dùng.
+If you only need configuration based on the `vault.*` keys already supported by Spring Vault, consider `@Import(EnvironmentVaultConfiguration.class)` instead of overriding manually. The built-in class reads `vault.uri`, `vault.authentication`, and auth options from `Environment`. **`vault.*` is not `app.vault.*`**: pick the right key group for your chosen configuration approach.
 
-## 7. So sánh Environment, @Value và @ConfigurationProperties
+## 7. Comparing Environment, @Value, and @ConfigurationProperties
 
-Ba cách đều đọc giá trị từ cơ chế externalized configuration của Spring, nhưng mức độ kiểm soát khác nhau:
+All three read values from Spring's externalized configuration mechanism, with different levels of control:
 
-| Cách | Đọc giá trị khi nào? | Ưu điểm | Cần lưu ý |
+| Approach | When is the value read? | Advantages | Caveats |
 | --- | --- | --- | --- |
-| `Environment` trong `@Bean` | Khi method được Spring gọi để tạo bean | Rõ thời điểm, xử lý optional/required, validation có chủ đích | Phải tự chuyển kiểu và validate đủ |
-| `@Value("${app.vault.uri}")` ở tham số `@Bean` | Khi Spring resolve tham số cho lần tạo bean | Rất ngắn với một vài khóa | Rải nhiều `@Value` khó quản lý |
-| `@ConfigurationProperties(prefix = "app.vault")` | Khi Boot bind và đăng ký bean properties | Hợp nhiều khóa, validation và metadata | Phải kích hoạt binding đúng, chọn cách xử lý credential an toàn |
-| `System.getenv("VAULT_ADDR")` trực tiếp | Khi code gọi hệ điều hành | Không cần Spring | Bỏ qua profile/property precedence/placeholder; khó test và có thể đọc sai thời điểm |
+| `Environment` in `@Bean` | When Spring calls the method to create the bean | Clear timing, handles optional/required, deliberate validation | Must handle type conversion and validation yourself |
+| `@Value("${app.vault.uri}")` on `@Bean` param | When Spring resolves parameters for bean creation | Very concise for a few keys | Scattering many `@Value` annotations becomes hard to manage |
+| `@ConfigurationProperties(prefix = "app.vault")` | When Boot binds and registers the properties bean | Groups many keys, supports validation and metadata | Requires enabling binding properly and handling credentials safely |
+| `System.getenv("VAULT_ADDR")` directly | When code calls the OS directly | No Spring dependency | Bypasses profiles/property precedence/placeholders; hard to test and risks wrong timing |
 
-Ví dụ `@Value` nhận endpoint tại thời điểm tạo bean:
+Example using `@Value` to receive the endpoint at bean creation time:
 
 ~~~java
 @Bean
@@ -434,26 +434,26 @@ VaultEndpoint vaultEndpoint(
 }
 ~~~
 
-Đây là **phương án thay thế** cho method `vaultEndpoint(Environment)` ở mục 4, không phải một bean thứ hai. Nếu dùng nhiều properties (URI, auth method, namespace, timeout, TLS), `@ConfigurationProperties` giúp gom nhóm và validate rõ hơn. Tuy nhiên, quá trình bind vẫn diễn ra theo vòng đời Spring — không tự động đọc lại mọi giá trị ở mỗi request.
+This is an **alternative** to the `vaultEndpoint(Environment)` method in section 4, not a second bean. If using many properties (URI, auth method, namespace, timeouts, TLS), `@ConfigurationProperties` provides cleaner grouping and validation. Still, binding occurs per Spring's lifecycle—it does not automatically re-read every value on every request.
 
-### @PropertySource và application.yml
+### @PropertySource and application.yml
 
-`@PropertySource("classpath:vault.properties")` có thể thêm một nguồn dạng properties vào `Environment` trong quá trình xử lý cấu hình Spring, trước khi những bean thông thường cần giá trị đó được khởi tạo. Nhưng:
+`@PropertySource("classpath:vault.properties")` can add a properties source to `Environment` during Spring configuration processing, before regular beans needing those values are initialized. However:
 
-- `@PropertySource` chuẩn **không tự đọc YAML** nếu không cấu hình factory.
-- Với Spring Boot, `application.yml`/`application.properties` được hệ thống config data tải sớm; thường **không cần** dùng `@PropertySource` chỉ để tải hai file đó.
-- Một số cấu hình Boot **rất sớm**, chẳng hạn logging hoặc lựa chọn khởi động, có thể được quyết định trước khi `@PropertySource` trong context được xử lý. Không dùng `@PropertySource` cho những giá trị phải có trước giai đoạn đó.
-- Spring `Environment` là một abstraction chứa property sources, chứ không bảo đảm mọi nguồn được thêm quá muộn sẽ làm bean cũ cập nhật.
+- Standard `@PropertySource` **does not read YAML** without configuring a factory.
+- With Spring Boot, `application.yml`/`application.properties` are loaded early by Boot's config data system; you usually **do not need** `@PropertySource` just to load those two files.
+- Certain **very early** Boot settings, such as logging or startup choices, may be resolved before `@PropertySource` inside the context is processed. Do not use `@PropertySource` for values required prior to that phase.
+- Spring `Environment` is an abstraction over property sources; it does not guarantee that sources added too late will update existing beans.
 
-## 8. Thêm PropertySource trước hay sau context refresh?
+## 8. Adding a PropertySource Before or After Context Refresh?
 
-Đây là trọng tâm của “**đúng thời điểm khởi tạo**”.
+This is the core of "**at the right initialization time**."
 
-### 8.1. Nguồn cấu hình phải có trước khi tạo bean
+### 8.1. Property Sources Must Exist Before Bean Creation
 
-Thông thường nên dùng `application.yml`, profile-specific YAML, biến môi trường hoặc system properties do công cụ triển khai cung cấp **trước lúc process Java khởi động**. Nếu phải thêm nguồn cấu hình bằng code, dùng một hook **được gọi trước khi context tạo các bean phụ thuộc**, chẳng hạn `ApplicationContextInitializer` hoặc `EnvironmentPostProcessor` trong phạm vi và trình tự lifecycle phù hợp của Spring Boot.
+Normally, prefer `application.yml`, profile-specific YAML, environment variables, or system properties provided by deployment tooling **before the Java process starts**. If you must add a property source programmatically, use a hook **invoked before the context creates dependent beans**, such as `ApplicationContextInitializer` or `EnvironmentPostProcessor` within Spring Boot's appropriate lifecycle scope and order.
 
-Ví dụ khái niệm với `ApplicationContextInitializer`, chỉ thêm endpoint **không nhạy cảm** trước khi khởi tạo context:
+Conceptual example with `ApplicationContextInitializer`, adding only a **non-sensitive** endpoint before context initialization:
 
 ~~~java
 import java.util.Map;
@@ -475,13 +475,13 @@ app.addInitializers(context -> {
 app.run(args);
 ~~~
 
-Đoạn trên minh họa **trình tự**: thêm property source khi initializer chạy **trước khi refresh bean**. Nó không phải file `main` hoàn chỉnh nếu chưa đặt vào một class Java có các import/chữ ký phù hợp và không thay cho việc cấu hình HTTPS ở production. Trong ứng dụng thật, nên ưu tiên cấu hình ngoài và chỉ dùng initializer khi có lý do rõ ràng.
+This snippet illustrates **ordering**: adding a property source when the initializer runs **before bean refresh**. It is not a complete `main` file unless placed inside a Java class with proper imports/signatures, and it does not replace HTTPS configuration in production. In real applications, prefer external configuration and only use an initializer when there is a clear reason.
 
-**Không thêm token/SecretID/JWT thật bằng literal trong `Map.of(...)`.** Chúng phải được cấp an toàn theo workload và không xuất hiện trong Git.
+**Never add real tokens/SecretIDs/JWTs as literals inside `Map.of(...)`.** They must be delivered securely per workload and never appear in Git.
 
-### 8.2. Thêm thuộc tính trong CommandLineRunner là quá muộn để thay bean
+### 8.2. Adding Properties Inside CommandLineRunner Is Too Late to Change Beans
 
-Ví dụ phản tác dụng:
+Counter-productive example:
 
 ~~~java
 @Bean
@@ -495,13 +495,13 @@ CommandLineRunner tooLate(
 }
 ~~~
 
-Đoạn này giả định import `ConfigurableEnvironment`, `MapPropertySource` và `Map` đã có. Nó minh họa **điều không nên làm**: `CommandLineRunner` chạy sau khi Spring đã khởi tạo nhiều singleton bean, bao gồm `VaultEndpoint` và `VaultTemplate` trong cấu hình bài này. Gọi `environment.getProperty("app.vault.uri")` sau đó có thể thấy giá trị mới, nhưng **template đã được khởi tạo không tự động chuyển địa chỉ**.
+This snippet assumes imports for `ConfigurableEnvironment`, `MapPropertySource`, and `Map` are present. It illustrates **what not to do**: `CommandLineRunner` executes after Spring has already instantiated many singleton beans, including `VaultEndpoint` and `VaultTemplate` in this lesson's configuration. Calling `environment.getProperty("app.vault.uri")` afterward may show the new value, yet **the already-created template does not automatically switch addresses**.
 
-Thậm chí việc thay một property source trong lúc runtime còn có thể gây tình trạng không nhất quán: phần code hỏi `Environment` trực tiếp nhận giá trị mới, phần code sử dụng bean đã tạo vẫn dùng giá trị cũ.
+Even worse, mutating a property source at runtime can cause inconsistency: code querying `Environment` directly sees the new value, while code using previously created beans keeps using the old value.
 
-## 9. Active profiles và độ ưu tiên của PropertySource
+## 9. Active Profiles and PropertySource Precedence
 
-Spring Boot cho phép cấu hình theo profile, ví dụ:
+Spring Boot supports profile-based configuration, for example:
 
 ~~~yaml
 # application.yml
@@ -518,25 +518,25 @@ app:
     uri: ${VAULT_ADDR:http://127.0.0.1:8200}
 ~~~
 
-Ví dụ kết quả hiệu lực:
+Illustrative effective results:
 
-| Profile | Có VAULT_ADDR? | Giá trị app.vault.uri dự kiến |
+| Profile | Is VAULT_ADDR set? | Expected app.vault.uri value |
 | --- | --- | --- |
-| `local` | Không | `http://127.0.0.1:8200` |
-| `local` | Có | Giá trị `VAULT_ADDR` |
-| `staging` | Không | Thiếu placeholder/không thể resolve; ứng dụng nên thất bại |
-| `staging` | Có | Giá trị `VAULT_ADDR` |
-| `prod` | Có | Giá trị `VAULT_ADDR` của production |
+| `local` | No | `http://127.0.0.1:8200` |
+| `local` | Yes | Value of `VAULT_ADDR` |
+| `staging` | No | Unresolved placeholder; application should fail |
+| `staging` | Yes | Value of `VAULT_ADDR` |
+| `prod` | Yes | Production `VAULT_ADDR` value |
 
-Phần này giả định không có một PropertySource ưu tiên cao khác ghi đè `app.vault.uri`. Thứ tự ưu tiên thật của Spring Boot có nhiều lớp: command-line properties, Java system properties, environment variables, config data, profile-specific files và những nguồn được thêm thủ công. **Đừng suy ra một quy tắc duy nhất “YAML luôn thắng biến môi trường”**; hãy kiểm tra `Environment` hiệu lực trong test hoặc tại runtime bằng phương thức an toàn.
+This assumes no higher-precedence `PropertySource` overrides `app.vault.uri`. Spring Boot's real precedence order has many layers: command-line properties, Java system properties, environment variables, config data, profile-specific files, and programmatically added sources. **Do not invent a single rule like "YAML always beats environment variables"**; verify the effective `Environment` in tests or safely at runtime.
 
-Không log giá trị token. Đối với URI, nếu cần chẩn đoán thì chỉ ghi dạng đã được làm sạch, ví dụ scheme và hostname đã được kiểm soát, không để URL chứa userinfo hoặc query mang credential.
+Never log token values. For URIs, if diagnostic logging is needed, log only a sanitized form such as controlled scheme and hostname, ensuring the URL carries no userinfo or credential-bearing query parameters.
 
-### Tách config và danh tính theo môi trường
+### Separating Config and Identity by Environment
 
-Ở local, `app.vault.token` làm bài thực hành dễ chạy. Khi chuyển sang Kubernetes, AppRole hoặc cloud identity, bạn cần đổi implementation `ClientAuthentication` theo workload, không chỉ thay URL.
+Locally, `app.vault.token` keeps the exercise easy to run. When moving to Kubernetes, AppRole, or cloud identity, switch the `ClientAuthentication` implementation to match the workload—not just the URL.
 
-Ví dụ, một môi trường production có thể có:
+For example, a production setup might look like:
 
 ~~~yaml
 app:
@@ -546,50 +546,50 @@ app:
     auth-role: ${VAULT_K8S_ROLE}
 ~~~
 
-Các khóa `app.vault.auth-method` và `app.vault.auth-role` ở đây **chỉ là quy ước đề xuất** nếu bạn tự viết cấu hình Java cho Kubernetes auth; chúng **không tự kích hoạt provider** khi ứng dụng vẫn đang dùng `TokenAuthentication` của mục 4. Muốn dùng chúng, phải tạo `ClientAuthentication` tương ứng hoặc chuyển sang `EnvironmentVaultConfiguration` với khóa `vault.authentication=KUBERNETES` và `vault.kubernetes.*` được hỗ trợ.
+`app.vault.auth-method` and `app.vault.auth-role` here are **only suggested custom conventions** if you write your own Java configuration for Kubernetes auth; they **do not automatically enable a provider** while the application still uses section 4's `TokenAuthentication`. To use them, instantiate the corresponding `ClientAuthentication` or switch to `EnvironmentVaultConfiguration` with the supported `vault.authentication=KUBERNETES` and `vault.kubernetes.*` keys.
 
-## 10. Thay đổi cấu hình sau startup có tự cập nhật VaultTemplate không?
+## 10. Do Post-Startup Config Changes Automatically Update VaultTemplate?
 
-**Không theo mặc định.** Với singleton `VaultEndpoint`/`ClientAuthentication`/`VaultTemplate` do Spring tạo khi khởi động:
+**Not by default.** With singleton `VaultEndpoint`/`ClientAuthentication`/`VaultTemplate` beans created by Spring at startup:
 
-- Sửa `application.yml` trên ổ đĩa thường **không làm Spring Boot nạp lại bean ngay**.
-- Thay `VAULT_ADDR` bên ngoài process đang chạy **không có nghĩa process Java tự nhận giá trị mới**.
-- Dù một PropertySource được thêm hoặc thay đổi động, bean đã đọc chuỗi URI/token trước đó **không tự tạo lại**.
-- `@Value`, `@ConfigurationProperties` và constructor injection thông thường không mặc nhiên biến bean thành “live configuration” theo mỗi request.
-- Với các cơ chế refresh chuyên dụng, cần bảo đảm refresh **đồng bộ toàn bộ** endpoint, auth/session, HTTP client, connection và phụ thuộc; không chỉ refresh một trường rồi để những bean khác giữ cấu hình cũ.
+- Editing `application.yml` on disk usually **does not cause Spring Boot to reload beans immediately**.
+- Changing `VAULT_ADDR` outside a running process **does not mean the Java process picks up the new value**.
+- Even if a `PropertySource` is added or modified dynamically, beans that already read the URI/token string **do not recreate themselves**.
+- `@Value`, `@ConfigurationProperties`, and standard constructor injection do not turn beans into per-request "live configuration."
+- With specialized refresh mechanisms, you must ensure **coordinated refresh across** the endpoint, auth/session, HTTP client, connections, and dependents—never refresh just one field while leaving other beans on old config.
 
-Nếu đơn giản là đổi endpoint khi triển khai, **restart/redeploy có kiểm soát** thường rõ ràng và dễ kiểm thử hơn. Nếu yêu cầu runtime refresh, phải thiết kế riêng: an toàn concurrency, dọn dẹp kết nối cũ, quản lý token/lease và khôi phục khi reload thất bại.
+If you simply need to switch endpoints during deployment, a **controlled restart/redeploy** is usually clearer and easier to test. If runtime refresh is genuinely required, design it explicitly for concurrency safety, cleanup of old connections, token/lease management, and recovery when reload fails.
 
-### Token rotation khác với đổi property
+### Token Rotation Differs from Property Changes
 
-`TokenAuthentication` giữ một token đã cung cấp; nó không tự login lại để lấy token mới khi token bị revoke. Trong hệ thống thật, có thể dùng Kubernetes/AppRole/cloud auth với session manager có cơ chế renew/login lại tùy loại token và điều kiện Vault, thay vì yêu cầu đổi `Environment` liên tục.
+`TokenAuthentication` holds a supplied token; it cannot re-log in to fetch a new token when revoked. In real systems, use Kubernetes/AppRole/cloud auth with a session manager supporting renewal/re-login per token type and Vault rules, rather than constantly changing `Environment`.
 
-Đọc **KV secret tĩnh** không tạo một lease riêng cho mỗi lần đọc. Với **secret động** như database credentials, cần thêm cơ chế theo dõi lease/renew/revoke (ví dụ `SecretLeaseContainer` hoặc một integration tương ứng). Thời điểm khởi tạo hạ tầng Vault và vòng đời token/lease có liên hệ với nhau, nhưng không phải cùng một bài toán.
+Reading **static KV secrets** does not create a separate lease per read. For **dynamic secrets** like database credentials, add lease/renew/revoke tracking (such as `SecretLeaseContainer` or a corresponding integration). Initialization timing of Vault infrastructure and token/lease lifecycles are related, yet they are not the same problem.
 
-## 11. Lỗi thường gặp do đọc Environment sai thời điểm
+## 11. Common Errors Caused by Reading Environment at the Wrong Time
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| `Could not resolve placeholder VAULT_ADDR` | Chưa cấp env var hoặc profile không nạp fallback | Xem active profile và biến môi trường của process Java |
-| `IllegalStateException: required property ... not found` | `getRequiredProperty(...)` thiếu khóa | Cấp thuộc tính trước khi Spring tạo bean |
-| `NullPointerException` khi tạo endpoint | Gọi `getProperty(...)` rồi dùng giá trị null | Dùng `getRequiredProperty(...)` và validate rõ |
-| URI có path API hoặc scheme không hợp lệ | Giá trị `app.vault.uri` không phải Vault base URL | Kiểm tra format `http(s)://host[:port]` |
-| Field initializer không dùng được Environment | Trường chưa inject khi initializer chạy | Đọc trong constructor sau injection hoặc phương thức `@Bean` |
-| Runtime thấy property mới nhưng Vault vẫn gọi server cũ | Bean singleton đã được tạo trước khi đổi property | Restart/redeploy hoặc thiết kế refresh toàn bộ hạ tầng |
-| Code dùng `System.getenv` mà YAML profile không có tác dụng | Bỏ qua abstraction của Spring | Đọc từ `Environment`/`@Value` |
-| Lỗi `NoSuchBeanDefinitionException` | `@Configuration` không được scan/import | Kiểm tra cấu hình Spring context |
-| Lỗi nhiều bean `VaultTemplate` | Cấu hình thủ công trùng `AbstractVaultConfiguration` hoặc Spring Cloud Vault | Chọn một nguồn bean hoặc qualifier tường minh |
-| Kết nối từ container tới localhost bị từ chối | `127.0.0.1` chỉ container/pod hiện tại | Dùng Vault Service/DNS phù hợp |
-| HTTP 401/403 | Token sai, hết hạn hoặc policy thiếu quyền | Kiểm tra auth/session, policy KV v2 path |
-| HTTP 404/null | Sai mount KV, path hoặc engine version | Kiểm tra `secret`/`demo/app` và `KeyValueBackend.KV_2` |
-| `SSLHandshakeException`/PKIX | HTTPS/TLS CA hoặc hostname sai | Cấu hình trust store/HTTP client, không tắt TLS verification |
-| KV đọc được lúc khởi động nhưng sau đó lỗi | Token hết TTL, bị revoke, Vault unavailable | Thiết kế quản lý session/token và retry/timeout |
+| `Could not resolve placeholder VAULT_ADDR` | Env var not supplied or profile has no fallback | Check active profiles and Java process env vars |
+| `IllegalStateException: required property ... not found` | `getRequiredProperty(...)` missing key | Supply the property before Spring creates beans |
+| `NullPointerException` creating endpoint | Called `getProperty(...)` and used null value | Use `getRequiredProperty(...)` and validate explicitly |
+| URI has API path or invalid scheme | `app.vault.uri` is not a Vault base URL | Check format `http(s)://host[:port]` |
+| Field initializer fails on Environment | Field not yet injected when initializer runs | Read inside constructor after injection or in `@Bean` method |
+| Runtime shows new property but Vault still calls old server | Singleton bean was already created before property changed | Restart/redeploy or design full infrastructure refresh |
+| Code uses `System.getenv` and YAML profile has no effect | Bypassed Spring's abstraction | Read from `Environment`/`@Value` |
+| `NoSuchBeanDefinitionException` | `@Configuration` not scanned/imported | Check Spring context configuration |
+| Multiple `VaultTemplate` beans error | Manual config overlaps `AbstractVaultConfiguration` or Spring Cloud Vault | Pick one bean source or explicit qualifiers |
+| Connection from container to localhost refused | `127.0.0.1` refers to the current container/pod | Use the proper Vault Service/DNS |
+| HTTP 401/403 | Invalid/expired token or policy lacks permission | Check auth/session and KV v2 path policy |
+| HTTP 404/null | Wrong KV mount, path, or engine version | Verify `secret`/`demo/app` and `KeyValueBackend.KV_2` |
+| `SSLHandshakeException`/PKIX | Wrong HTTPS/TLS CA or hostname | Configure trust store/HTTP client; never disable TLS verification |
+| KV read works at startup then fails later | Token hit TTL, revoked, or Vault unavailable | Design session/token management and retry/timeout policies |
 
-**Một lỗi cấu hình xuất hiện ở startup không phải thất bại của Vault server.** Cần phân biệt lỗi resolve property, khởi tạo bean, kết nối mạng, authentication, authorization và dữ liệu để xử lý đúng tầng.
+**A configuration error at startup is not a Vault server failure.** Distinguish property resolution, bean initialization, network connectivity, authentication, authorization, and data errors so you fix the right layer.
 
-## 12. Kiểm thử khởi tạo bằng ApplicationContextRunner
+## 12. Testing Initialization with ApplicationContextRunner
 
-Có thể kiểm tra **cấu hình khi startup** mà chưa cần chạy Vault thật bằng `ApplicationContextRunner` từ `spring-boot-test`. Ví dụ dưới đây chỉ xác minh bean khởi tạo với property được cung cấp, không gọi HTTP API.
+You can test **startup configuration** without running a real Vault server using `ApplicationContextRunner` from `spring-boot-test`. The example below only verifies bean creation with supplied properties and makes no HTTP calls.
 
 ~~~java
 package com.example.vault;
@@ -634,69 +634,68 @@ class VaultBeansConfigurationTest {
 }
 ~~~
 
-Đoạn test này dùng `JUnit Jupiter`, `AssertJ` và `spring-boot-test`. Trong test không có mạng, `VaultTemplate` được tạo bằng token giả nhưng chưa gọi Vault; không kết luận policy hoặc TLS đã đúng.
+This test uses `JUnit Jupiter`, `AssertJ`, and `spring-boot-test`. In a network-free test, `VaultTemplate` is created with a dummy token without calling Vault; do not conclude policies or TLS are correct.
 
-### Kiểm tra thêm các nhánh cấu hình
+### Testing Additional Configuration Branches
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Có URI và token | Có `VaultEndpoint`, `ClientAuthentication`, `VaultTemplate` |
-| Thiếu `app.vault.uri` | Context khởi tạo lỗi rõ |
-| Thiếu `app.vault.token` | Context khởi tạo lỗi rõ |
-| Token rỗng | Bean authentication từ chối |
-| URI có `/v1/secret` | Bean endpoint từ chối |
-| URI không có scheme | Bean endpoint từ chối |
-| URI HTTPS và port 8200 | Endpoint giữ đúng scheme/cổng |
-| Tạo bean xong rồi sửa PropertySource | Bean đã tạo vẫn giữ endpoint cũ |
-| Hai nguồn cấu hình có thứ tự ưu tiên khác nhau | Xác nhận bean dùng **giá trị hiệu lực** tại thời điểm tạo |
+| URI and token present | `VaultEndpoint`, `ClientAuthentication`, and `VaultTemplate` exist |
+| Missing `app.vault.uri` | Context initialization fails clearly |
+| Missing `app.vault.token` | Context initialization fails clearly |
+| Blank token | Authentication bean rejects it |
+| URI contains `/v1/secret` | Endpoint bean rejects it |
+| URI missing scheme | Endpoint bean rejects it |
+| HTTPS URI with port 8200 | Endpoint preserves right scheme/port |
+| Modify PropertySource after bean creation | Already-created bean retains the old endpoint |
+| Two config sources with different precedence | Verify bean uses the **effective value** at creation time |
 
-Kiểm thử với `ApplicationContextRunner` phù hợp để kiểm tra **lifecycle và externalized configuration**. Test tích hợp thật cần chạy Vault instance có auth, policy và secret thực tế.
+Testing with `ApplicationContextRunner` is great for verifying **lifecycle and externalized configuration**. Real integration tests still need a running Vault instance with actual auth, policies, and secrets.
 
-## 13. Kiểm thử tích hợp, giám sát và an toàn
+## 13. Integration Testing, Observability, and Safety
 
-Sau khi test startup qua, nên có ít nhất một phép thử tích hợp sử dụng Vault dev/test instance hoặc Testcontainers phù hợp với module:
+Once startup tests pass, include at least one integration test using a Vault dev/test instance or Testcontainers as fits your module:
 
-1. Nạp profile local và các biến môi trường cần thiết **trước khi** tạo Spring context.
-2. Khởi chạy Vault test instance, mount KV v2 ở `secret` và ghi dữ liệu `demo/app`.
-3. Tạo một token **không phải root** với policy `read` tại `secret/data/demo/app` nếu cần kiểm tra least privilege.
-4. Tạo Spring context, xác nhận `VaultTemplate` được inject.
-5. Gọi `DemoSecretReader.sampleSecretExists()`, kiểm tra giá trị boolean thay vì in secret.
-6. Thử token thiếu quyền: request bị từ chối; không chuyển 403 thành dữ liệu giả.
-7. Thử sai URL, TLS, mount/path và lỗi mạng để khoanh vùng chính xác.
-8. Nếu chuyển sang workload auth, kiểm tra TTL/token lifecycle và quyền của identity thực tế.
+1. Load the local profile and required environment variables **before** creating the Spring context.
+2. Start a Vault test instance, mount KV v2 at `secret`, and write `demo/app` data.
+3. Create a **non-root** token with a `read` policy on `secret/data/demo/app` when testing least privilege.
+4. Create the Spring context and confirm `VaultTemplate` is injected.
+5. Call `DemoSecretReader.sampleSecretExists()` and assert the boolean result instead of printing secrets.
+6. Test a token lacking permission: request is rejected; never turn a 403 into fake data.
+7. Test wrong URL, TLS, mount/path, and network errors to verify clean isolation.
+8. When moving to workload auth, test TTL/token lifecycle and permissions of the actual identity.
 
-Các thao tác KV, Transit và PKI có endpoint/policy khác nhau; nhưng **chúng đều cần hạ tầng được tạo sau khi Environment có cấu hình phù hợp**. Sự đúng đắn của phần bean không thay thế kiểm tra policy engine-specific.
+KV, Transit, and PKI operations have different endpoints/policies, yet **all rely on infrastructure built after `Environment` has valid configuration**. Correct bean wiring does not replace engine-specific policy verification.
 
-**Giám sát:** theo dõi startup failures (thiếu property), latency của Vault API, tỷ lệ 401/403/404, lỗi DNS/TLS, timeout, và tình trạng renew token khi dùng manager có lifecycle. Không đưa `VAULT_TOKEN`, AppRole SecretID, Kubernetes JWT, khóa Transit, private key PKI hay giá trị KV vào logs, trace, metric labels, exception messages gửi cho người dùng.
+**Observability:** monitor startup failures (missing properties), Vault API latency, 401/403/404 rates, DNS/TLS errors, timeouts, and token renewal health when using a lifecycle manager. Never put `VAULT_TOKEN`, AppRole SecretIDs, Kubernetes JWTs, Transit keys, PKI private keys, or KV values into logs, traces, metric labels, or user-facing exception messages.
 
-Với `/actuator/env` hoặc `/actuator/configprops` (nếu có Spring Boot Actuator), phải quản lý truy cập và cơ chế che giấu dữ liệu nhạy cảm; không dùng các endpoint quản trị đó để công khai credential chỉ nhằm kiểm tra precedence của property.
+For `/actuator/env` or `/actuator/configprops` (if Spring Boot Actuator is present), strictly control access and sensitive-data sanitization; never expose admin endpoints to leak credentials just to inspect property precedence.
 
-## 14. Tổng kết và câu hỏi tự luyện
+## 14. Summary and Practice Questions
 
-**Mô hình nên nhớ:** nguồn cấu hình đến trước → Spring chuẩn bị `Environment` → Spring tạo bean bằng giá trị đã resolve → `VaultTemplate` bắt đầu thực hiện nghiệp vụ. Sau khi bean được tạo, thay property source không có nghĩa nó được tạo lại.
+**Mental model to remember:** property sources come first → Spring prepares `Environment` → Spring creates beans using resolved values → `VaultTemplate` starts executing operations. Once a bean is created, changing a property source does not mean the bean is recreated.
 
-Tự luyện:
+Practice questions:
 
-1. `Environment` trong Spring khác với `System.getenv(...)` ở khả năng nào?
-2. Tại sao `getRequiredProperty("app.vault.uri")` thích hợp hơn `getProperty(...)` cho endpoint production?
-3. Trong thứ tự khởi động, `CommandLineRunner` chạy trước hay sau khi `VaultTemplate` được tạo?
-4. Nếu bạn thay `app.vault.uri` bằng cách thêm `MapPropertySource` ở runtime, `VaultEndpoint` singleton có tự cập nhật không?
-5. Khi viết `@Configuration(proxyBeanMethods = false)`, vì sao ví dụ nên inject các dependency `@Bean` qua tham số?
-6. Những phương thức nào phải override nếu dùng `AbstractVaultConfiguration` thay cho ba bean thủ công?
-7. `EnvironmentVaultConfiguration` kỳ vọng `vault.uri` hay `app.vault.uri`? Spring Cloud Vault thường dùng nhóm khóa nào?
-8. Cấu hình theo profile local nên đặt fallback HTTP ở đâu để không vô tình áp dụng cho production?
-9. Test `ApplicationContextRunner` chứng minh được điều gì, và điều gì chỉ một bài kiểm thử tích hợp Vault mới chứng minh được?
-10. Khi token tĩnh hết hạn sau một giờ, đổi `VAULT_ADDR` có giúp lấy token mới không?
-11. Vì sao việc đọc KV secret tĩnh không đồng nghĩa có một secret lease mới cho mỗi lần đọc?
-12. Tại sao không được in token/SecretID hoặc toàn bộ `VaultResponse` chỉ để debug cấu hình?
+1. How does Spring's `Environment` differ in capability from `System.getenv(...)`?
+2. Why is `getRequiredProperty("app.vault.uri")` better than `getProperty(...)` for a production endpoint?
+3. In the startup sequence, does `CommandLineRunner` run before or after `VaultTemplate` is created?
+4. If you change `app.vault.uri` by adding a `MapPropertySource` at runtime, does a singleton `VaultEndpoint` automatically update?
+5. When writing `@Configuration(proxyBeanMethods = false)`, why should `@Bean` dependencies be injected via method parameters?
+6. Which methods must be overridden if you use `AbstractVaultConfiguration` instead of three manual beans?
+7. Does `EnvironmentVaultConfiguration` expect `vault.uri` or `app.vault.uri`? Which key group does Spring Cloud Vault usually use?
+8. Under profile-based configuration, where should an HTTP fallback live so it is never accidentally applied to production?
+9. What does an `ApplicationContextRunner` test prove, and what can only a real Vault integration test prove?
+10. When a static token expires after one hour, will changing `VAULT_ADDR` obtain a new token?
+11. Why does reading a static KV secret not create a new secret lease on every read?
+12. Why must you never print tokens/SecretIDs or the entire `VaultResponse` just to debug configuration?
 
-**Kết quả mong đợi:** bạn có thể đọc thuộc tính Vault từ `Environment` **đúng lúc tạo bean**, nhận lỗi cấu hình sớm, dùng profiles và externalized configuration phù hợp, và chứng minh `VaultTemplate` đọc được KV v2 bằng danh tính có quyền. Kiến thức này giúp mở rộng SPRING_VAULT sang xác thực workload, token và lease lifecycle, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp mà không tạo ra sự khác biệt ngầm giữa cấu hình ở startup và trạng thái đang chạy.
+**Expected outcome:** you can read Vault properties from `Environment` **right at bean creation time**, fail fast on missing configuration, use profiles and externalized configuration appropriately, and prove `VaultTemplate` reads KV v2 using an authorized identity. This knowledge lets you extend SPRING_VAULT to workload authentication, token and lease lifecycles, Transit encryption, PKI, error handling, observability, and integration testing without hidden drift between startup configuration and runtime state.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework Reference: Environment Abstraction](https://docs.spring.io/spring-framework/reference/core/beans/environment.html)
 - [Spring Boot Reference: Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Vault Reference: VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault Reference: Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [HashiCorp Vault: KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
-

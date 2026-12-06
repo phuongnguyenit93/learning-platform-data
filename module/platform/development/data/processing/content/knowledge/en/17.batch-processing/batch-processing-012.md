@@ -1,84 +1,84 @@
-# Đối chiếu số lượng đầu vào, thành công, bị loại và thất bại
+# Reconciling Input, Success, Rejected, and Failed Record Counts
 
-> **Chương:** Xử lý theo lô  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán, đồng thời xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Batch Processing  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joins, and aggregation combining Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, load throttling, errors, and result verification.
 
-Một batch đọc 11 giao dịch và ghi được 3 giao dịch hợp lệ ra báo cáo. Vậy 8 giao dịch còn lại đã đi đâu? Hai giao dịch có thể bị loại vì chưa thanh toán, một giao dịch là bản phát lại, năm giao dịch có thể chứa dữ liệu sai hoặc xung đột. Nếu job chỉ in `processed = 11` và `written = 3`, người vận hành không thể biết số bản ghi chênh lệch là **hành vi đúng theo quy tắc lọc** hay **thất thoát ngoài ý muốn**.
+A batch reads 11 transactions and writes 3 valid transactions to a report. Where did the remaining 8 transactions go? Two might be excluded because they were unpaid, one might be a redelivery, and five might carry malformed data or conflicts. If the job only logs `processed = 11` and `written = 3`, operators cannot tell whether the discrepancy is **expected filtering behavior** or **unintended data loss**.
 
-**Đối chiếu số lượng** (*record-count reconciliation*) là việc xác định một ranh giới xử lý, định nghĩa các trạng thái kết quả **không chồng lấp**, rồi kiểm chứng mọi bản ghi đi vào đã được xử lý hoặc có lý do rõ ràng vì sao chưa xử lý. Đây là một hợp đồng chất lượng dữ liệu, không chỉ là vài bộ đếm phục vụ dashboard.
+**Record-count reconciliation** means defining a processing boundary, specifying **non-overlapping** outcome states, and verifying that every entering record was accounted for or explicitly flagged as unprocessed. This is a data quality contract, not merely a few dashboard counters.
 
-Trong bài này, với một batch hoàn thành và **mỗi bản ghi đầu vào nhận đúng một quyết định cuối**, ta sử dụng bất biến:
+In this lesson, for a completed batch where **every input record receives exactly one final decision**, we use the invariant:
 
 \[
 N_{\text{input}} = N_{\text{success}} + N_{\text{rejected}} + N_{\text{failed}}.
 \]
 
-Công thức đúng khi các đại lượng cùng đo **số lượt bản ghi tại cùng ranh giới**, và ba nhóm kết quả loại trừ nhau, bao phủ toàn bộ đầu vào. Khi job dừng nửa chừng, còn record chưa xử lý, hoặc join/`flatMap` làm thay đổi số dòng, **không được áp dụng máy móc** công thức trên mà phải bổ sung số chưa xử lý hay đối chiếu riêng cho từng stage.
+This formula holds when all quantities measure **record occurrences at the same boundary**, and the three outcomes are mutually exclusive and collectively exhaustive over the input. When a job stops midway with unread records, or when joins/`flatMap` change row counts, **do not apply this formula mechanically**; track unprocessed counts or reconcile stage by stage.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa chính xác các bộ đếm `input`, `success`, `rejected` và `failed` theo một hợp đồng batch cụ thể.
-2. Phân biệt **bị loại đúng chính sách** với **thất bại vì dữ liệu sai**, **lỗi kỹ thuật** và **job bị dừng khi chưa xử lý hết**.
-3. Xây một `Decision` cho mỗi bản ghi, lưu reason code và kiểm chứng `input = success + rejected + failed` mà không đếm chồng.
-4. Sử dụng Java 17, `record`, `Map`, `List`, `Stream API`, `Collectors.groupingBy` và `BigDecimal` để tổng hợp báo cáo đối soát.
-5. Nhận diện các điểm làm đổi số dòng: `filter`, dedup, `flatMap`, join một-nhiều, group/aggregate, window và cập nhật revision.
-6. Đối chiếu giữa partition, lần chạy lại, source offset/checkpoint và sink commit mà không đếm một sự kiện nhiều lần.
-7. Viết kiểm thử cho trường hợp thành công, dữ liệu lỗi, xung đột, bản lặp, thiếu dữ liệu, abort, retry và các bất biến số tiền.
+1. Define `input`, `success`, `rejected`, and `failed` counters precisely under a concrete batch contract.
+2. Distinguish **policy-based rejections** from **bad-data failures**, **technical failures**, and **jobs halted before finishing input**.
+3. Construct one `Decision` per record storing reason codes and verify `input = success + rejected + failed` without double-counting.
+4. Use Java 17, `record`, `Map`, `List`, the `Stream API`, `Collectors.groupingBy`, and `BigDecimal` to produce reconciliation reports.
+5. Identify points that alter row counts: `filter`, dedup, `flatMap`, one-to-many joins, group/aggregate, windows, and revision updates.
+6. Reconcile across partitions, retries, source offsets/checkpoints, and sink commits without counting an event multiple times.
+7. Write tests for success, bad data, conflicts, duplicates, missing data, aborts, retries, and monetary invariants.
 
-## 2. Trước khi đếm, phải định nghĩa **đơn vị đếm**
+## 2. Before Counting, Define the **Counting Unit**
 
-Số lượng có thể là số **thông điệp**, số **dòng CSV**, số **logical record**, số **event ID duy nhất**, số **giao dịch hiện hành** hoặc số **dòng kết quả join**. Những đại lượng ấy không thể cộng/trừ với nhau nếu chưa chuyển về cùng đơn vị.
+Counts may measure **messages**, **CSV rows**, **logical records**, **unique event IDs**, **current transactions**, or **joined output rows**. These quantities cannot be added or subtracted until converted to the same unit.
 
-| Tên số đếm | Đơn vị phải nêu rõ | Ví dụ |
+| Count Name | Unit That Must Be Stated | Example |
 | --- | --- | --- |
-| `source_messages` | Số thông điệp đọc từ queue/topic | Một event phát lại hai lần tạo hai messages |
-| `input_records` | Số logical record đã được nhận vào batch | Một record CSV có trường xuống dòng vẫn là **một** record |
-| `unique_event_ids` | Số ID sự kiện duy nhất sau phân giải khóa | Hai messages cùng ID có thể chỉ còn một event nghiệp vụ |
-| `accepted_records` | Số bản ghi được chấp nhận theo hợp đồng stage | Có thể khác số ghi thành công vào sink |
-| `joined_rows` | Số dòng phát ra sau join | Join một-nhiều có thể nhân dòng |
-| `aggregate_groups` | Số nhóm sau `groupingBy` | Một triệu giao dịch có thể chỉ tạo 20 vùng |
-| `sink_committed_rows` | Số dòng được lưu bền và nhìn thấy sau commit | Retry có thể ghi đè cùng khóa hoặc tạo bản mới |
-| `processing_attempts` | Số lượt thử xử lý, kể cả retry | Không đồng nghĩa số sự kiện duy nhất |
+| `source_messages` | Messages read from queue/topic | One event redelivered twice produces two messages |
+| `input_records` | Logical records entering the batch | A CSV record with a quoted newline is still **one** record |
+| `unique_event_ids` | Unique event IDs after key resolution | Two messages sharing an ID collapse into one business event |
+| `accepted_records` | Records accepted per stage contract | Can differ from rows committed to sink |
+| `joined_rows` | Rows emitted after join | One-to-many join can multiply rows |
+| `aggregate_groups` | Groups after `groupingBy` | One million transactions may yield 20 regions |
+| `sink_committed_rows` | Rows durably persisted and visible post-commit | Retries may overwrite same key or create new versions |
+| `processing_attempts` | Execution tries including retries | Not synonymous with unique events |
 
-Ví dụ một file chứa 1.000 logical record, trong đó 40 bản là phát lại của những bản còn lại. Có thể có `input_records = 1000` nhưng `unique_event_ids = 960`. Hai số đều đúng nếu được gắn nhãn rõ. Không nên lấy `1000 - 960 = 40` rồi tự gọi tất cả là “lỗi”: theo chính sách, 40 bản ấy có thể thuộc nhóm **REJECTED_DUPLICATE**, còn bản có cùng ID nhưng payload trái nhau cần được xét là **CONFLICT**.
+Suppose a file contains 1,000 logical records, of which 40 are redeliveries of earlier records. You can have `input_records = 1000` and `unique_event_ids = 960`. Both are right if labeled explicitly. Never compute `1000 - 960 = 40` and call all 40 "errors": per policy, those 40 may be **REJECTED_DUPLICATE**, while records sharing an ID with conflicting payloads should be classified **CONFLICT**.
 
-### Ranh giới cụ thể của bài
+### Specific Boundaries of This Lesson
 
-Trong ví dụ chính:
+In the main example:
 
-- **Một dòng input** được xem là **một logical record**, theo định dạng đơn giản `eventId|status|region|amount`.
-- `inputCount` là số dòng được giao cho hàm xử lý; với file thật, parser phải quyết định thế nào là một record và đếm tại điểm nhận.
-- Mỗi dòng nhận **một và chỉ một** quyết định: `SUCCESS`, `REJECTED` hoặc `FAILED`.
-- `SUCCESS` nghĩa là bản ghi hợp lệ, được chấp nhận để đưa vào **báo cáo trong bộ nhớ** của ví dụ; chưa có sink ngoài hay transaction.
-- `REJECTED` nghĩa là đã hiểu và xử lý bản ghi, nhưng nó **không được đóng góp vào doanh thu** theo chính sách đã công bố.
-- `FAILED` nghĩa là không thể chấp nhận bản ghi do parse, validation hoặc xung đột dữ liệu; cần side output/quarantine/đối soát. Đây là **lỗi cấp bản ghi có thể xử lý**, không phải một lỗi khiến toàn job dừng.
-- Nếu có lỗi bất ngờ làm batch phải **ABORT**, đó là **trạng thái cấp job**. Không đánh dấu mọi dòng chưa xử lý là `FAILED` chỉ để làm tròn tổng.
+- **One input line** counts as **one logical record**, in the simplified format `eventId|status|region|amount`.
+- `inputCount` is the number of lines passed to the processor; with real files, the parser defines record boundaries and counts at intake.
+- Each row receives **one and only one** decision: `SUCCESS`, `REJECTED`, or `FAILED`.
+- `SUCCESS` means a valid record accepted into the example's **in-memory report**; there is no external sink or transaction yet.
+- `REJECTED` means the record was understood and evaluated, yet **excluded from revenue** per published policy.
+- `FAILED` means the record cannot be accepted due to parse, validation, or data conflict; requires side output/quarantine/reconciliation. This is a **handleable record-level failure**, not a fatal whole-job crash.
+- If an unexpected failure forces the batch to **ABORT**, that is a **job-level status**. Never mark unread rows `FAILED` just to make sums balance.
 
-## 3. Ba kết quả cuối phải loại trừ nhau
+## 3. Three Mutually Exclusive Final Outcomes
 
-Một mẫu phân loại nhất quán:
+A consistent classification model:
 
-| Kết quả | Ý nghĩa | Ví dụ | Có đóng góp doanh thu trong bài? |
+| Outcome | Meaning | Examples | Contributes Revenue Here? |
 | --- | --- | --- | --- |
-| **SUCCESS** | Bản ghi hợp lệ, qua mọi quy tắc và đủ thông tin để sử dụng | `PAID`, khóa hợp lệ, amount đã parse, không trùng | Có |
-| **REJECTED** | Bản ghi được xét xong nhưng chủ động bỏ theo chính sách | `CANCELLED`, duplicate giống hệt sau chuẩn hóa | Không |
-| **FAILED** | Bản ghi lỗi, mâu thuẫn hoặc không thể diễn giải theo hợp đồng | Amount sai, thiếu cột, region không hợp lệ, cùng ID nhưng payload khác | Không |
+| **SUCCESS** | Valid record passing all rules with complete info | `PAID`, valid keys, parsed amount, non-duplicate | Yes |
+| **REJECTED** | Evaluated record intentionally dropped by policy | `CANCELLED`, canonical identical duplicate | No |
+| **FAILED** | Malformed, conflicting, or uninterpretable per contract | Bad amount, missing columns, invalid region, same ID differing payload | No |
 
-Các nhóm phải có **reason code** chi tiết, chẳng hạn:
+Outcomes must carry granular **reason codes**, such as:
 
 - `SUCCESS/ACCEPTED`.
 - `REJECTED/NOT_PAID`, `REJECTED/DUPLICATE`.
 - `FAILED/SCHEMA`, `FAILED/BAD_AMOUNT`, `FAILED/UNKNOWN_REGION`, `FAILED/CONFLICT`.
 
-Nếu một bản ghi vừa có `status = CANCELLED` vừa có `amount` không thể parse, nó có thể thỏa điều kiện “bị loại theo trạng thái” **và** “dữ liệu lỗi”. Để không đếm hai lần, **thứ tự đánh giá phải được định nghĩa**. Trong ví dụ, parse/schema/validation được thực hiện trước, rồi dedup/conflict, sau cùng mới áp chính sách trạng thái. Vì thế bản ghi đó là `FAILED/BAD_AMOUNT`, không đồng thời là `REJECTED/NOT_PAID`.
+If a record has both `status = CANCELLED` and an unparseable `amount`, it satisfies both "policy exclusion" **and** "invalid data." To prevent double-counting, **evaluation priority must be defined**. Here parse/schema/validation runs first, then dedup/conflict, and finally status policy. Thus that record becomes `FAILED/BAD_AMOUNT`, never simultaneously `REJECTED/NOT_PAID`.
 
-Đây là một lựa chọn được công bố, không phải chân lý cho mọi hệ thống. Một pipeline khác có thể lọc trước khi parse trường không cần dùng, nhưng phải có hợp đồng rõ và biết việc đó có che mất dữ liệu lỗi hay không.
+This is a published choice, not universal dogma. Another pipeline might filter before parsing unused columns, provided the contract states it explicitly and accepts whether bad data goes unseen.
 
-### Vì sao không dùng hai bộ lọc độc lập?
+### Why Avoid Two Independent Filters?
 
-Giả sử chương trình viết:
+Suppose a program writes:
 
 ```java
 long rejected = rows.stream()
@@ -90,102 +90,102 @@ long failed = rows.stream()
     .count();
 ```
 
-Một dòng vừa `!isPaid()` vừa `!isValidAmount()` sẽ được tính vào **cả hai** nhóm. Khi đó công thức `input = success + rejected + failed` không còn đúng, dù số đếm riêng của từng điều kiện không sai.
+A row with both `!isPaid()` and `!isValidAmount()` gets counted in **both** buckets. Then `input = success + rejected + failed` breaks even though each individual filter count looks reasonable.
 
-**Cách sửa:** định nghĩa một hàm quyết định có thứ tự ưu tiên, trả **một Disposition** cho mỗi record; nếu cần thống kê nhiều lỗi trên cùng record, đó là một hệ thống **multi-label diagnostics riêng**, không lấy tổng số lỗi đó làm tổng số bản ghi thất bại.
+**Fix:** define one prioritized decision function returning **a single Disposition** per record; if tracking multiple faults on one record is needed, treat that as a separate **multi-label diagnostics** system rather than summing fault counts as failed record counts.
 
-## 4. Đối chiếu theo ranh giới pipeline
+## 4. Reconciling at Pipeline Boundaries
 
-Một pipeline DATA_PROCESSING có thể qua nhiều giai đoạn:
+A DATA_PROCESSING pipeline can span several stages:
 
 ```mermaid
 flowchart TD
-    A["Input records / source offset"] --> B["Parse & validate"]
-    B -->|Không hợp lệ| X["FAILED + reason + quarantine"]
-    B -->|Hợp lệ| C["Normalize khóa / số tiền"]
-    C --> D["Dedup và xử lý xung đột"]
-    D -->|Trùng bản hợp lệ| Y["REJECTED / DUPLICATE"]
-    D -->|Xung đột| X
-    D -->|Bản ghi ứng viên| E{"Đủ điều kiện nghiệp vụ?"}
-    E -->|Không| Z["REJECTED / POLICY"]
-    E -->|Có| F["SUCCESS candidate"]
-    F --> G["Group / aggregate theo khu vực"]
-    G --> H["Validate invariant / reconcile"]
-    H --> I["Commit kết quả nếu batch hoàn chỉnh"]
+    A["Input records / source offsets"] --> B["Parse & validate"]
+    B -->|Invalid| X["FAILED + reason + quarantine"]
+    B -->|Valid| C["Normalize keys / amounts"]
+    C --> D["Dedup and conflict check"]
+    D -->|Matches valid record| Y["REJECTED / DUPLICATE"]
+    D -->|Conflict| X
+    D -->|Candidate record| E{"Meets business rules?"}
+    E -->|No| Z["REJECTED / POLICY"]
+    E -->|Yes| F["SUCCESS candidate"]
+    F --> G["Group / aggregate by region"]
+    G --> H["Validate invariants / reconcile"]
+    H --> I["Commit result if batch complete"]
     X --> J["Decision ledger + metrics"]
     Y --> J
     Z --> J
     I --> J
 ```
 
-Không được so `N_input` ở đầu với `N_output` ở cuối **mà bỏ qua** nơi thay đổi cardinality.
+Never compare `N_input` at the start directly to `N_output` at the end **while ignoring** cardinality-changing stages.
 
-| Stage | Đặc điểm số lượng | Cách đối chiếu đúng |
+| Stage | Count Behavior | Proper Reconciliation |
 | --- | --- | --- |
-| Parse + validate | Một record → hợp lệ hoặc lỗi | `N_in = N_valid + N_invalid` khi phân loại hết |
-| Filter theo policy | Một record hợp lệ → pass hoặc reject | `N_valid = N_pass + N_policy_reject` |
-| Dedup theo ID | N bản nhận → số ứng viên duy nhất + bản lặp/xung đột | Giữ reason và phạm vi key/revision rõ |
-| `map` một-một | Mỗi input tạo một output | `N_out = N_in` nếu không lỗi/phân nhánh khác |
-| `flatMap` / nhiều nhãn | Một input tạo 0–nhiều output | Theo dõi số **assignment**; không kỳ vọng bằng input |
-| Join many-to-one | Mỗi bản có 0 hoặc 1 match | `N_in = N_matched + N_unmatched` nếu giữ outcome |
-| Join one-to-many | Một input có thể tạo nhiều output | `N_join = Σ_i matchCount(i)` (inner join) |
-| Group/aggregate | N dòng thành K nhóm | `K` không phải số dòng đã xử lý; giữ `sum(countByGroup)` |
-| Top-K | Lấy nhiều nhất K mục từ tập kết quả đã sort | Theo dõi số ứng viên trước/sau chọn, không gọi phần còn lại là lỗi |
-| Sink | Staging/commit có thể retry/rollback | Đối soát kết quả **đã commit**, không chỉ số lần gọi write |
+| Parse + validate | One record → valid or invalid | `N_in = N_valid + N_invalid` when all classified |
+| Policy filter | One valid record → pass or reject | `N_valid = N_pass + N_policy_reject` |
+| Dedup by ID | N deliveries → unique candidates + duplicates/conflicts | Keep clear reasons and key/revision scope |
+| 1-to-1 `map` | One input emits one output | `N_out = N_in` if no errors or branches |
+| `flatMap` / multi-tag | One input emits 0–many outputs | Track **assignments**; don't expect equality with input |
+| Many-to-one join | Each row has 0 or 1 match | `N_in = N_matched + N_unmatched` when outcomes retained |
+| One-to-many join | One input can emit multiple rows | `N_join = Σ_i matchCount(i)` (inner join) |
+| Group/aggregate | N rows collapse into K groups | `K` is not processed row count; track `sum(countByGroup)` |
+| Top-K | Keep at most K sorted results | Track candidates before/after selection; don't call the rest errors |
+| Sink | Staging/commit can retry/roll back | Reconcile **committed** outputs, not write call count |
 
-### Tách số đếm theo giai đoạn với số quyết định cuối
+### Separating Stage Counters from Final Dispositions
 
-Một bản ghi có thể đi qua `PARSED_OK`, `DEDUP_OK`, `FILTER_PASSED` rồi `SUCCESS`. Đây là **bốn quan sát về cùng một bản ghi**, không phải bốn bản ghi thành công. Bộ đếm *stage throughput* có thể chồng lấp vì mục đích giám sát; bộ đếm *terminal disposition* phải loại trừ nhau để đối chiếu.
+A single record may pass `PARSED_OK`, `DEDUP_OK`, `FILTER_PASSED`, and `SUCCESS`. Those are **four stage observations of one record**, not four successful records. *Stage throughput* counters can overlap for monitoring; *terminal disposition* counters must be mutually exclusive for reconciliation.
 
-Đừng cộng `parsed_success`, `dedup_success`, `filter_success` và `sink_success` lại thành một tổng. Thay vào đó, vẽ luồng chuyển trạng thái và kiểm tra conservation tại từng nhánh.
+Never sum `parsed_success + dedup_success + filter_success + sink_success`. Instead, trace state transitions and verify conservation at each branch.
 
-## 5. Một tập dữ liệu minh họa gồm 11 bản ghi
+## 5. An 11-Record Illustrative Dataset
 
-Giả định: event ID có phân biệt chữ hoa/thường; region chỉ nhận `HCM` hoặc `HN` sau `strip + UPPERCASE`; amount không âm, tối đa 2 chữ số thập phân; cùng một event ID chỉ có **một payload canonical hợp lệ** trong một batch.
+Assumptions: `eventId` is case-sensitive; `region` accepts only `HCM` or `HN` after `strip + UPPERCASE`; `amount` is non-negative with up to 2 decimal places; each `eventId` has **one valid canonical payload** per batch.
 
-| Dòng | Input giản lược | Kết quả | Lý do |
+| Row | Simplified Input | Outcome | Reason |
 | ---: | --- | --- | --- |
-| 1 | `e1\|PAID\|HCM\|100.00` | SUCCESS | Thanh toán hợp lệ |
-| 2 | `e2\|PAID\|HN\|50.00` | SUCCESS | Thanh toán hợp lệ |
+| 1 | `e1\|PAID\|HCM\|100.00` | SUCCESS | Valid payment |
+| 2 | `e2\|PAID\|HN\|50.00` | SUCCESS | Valid payment |
 | 3 | `e3\|CANCELLED\|HCM\|20.00` | REJECTED | `NOT_PAID` |
-| 4 | `e1\|PAID\|HCM\|100.0` | REJECTED | `DUPLICATE`: tương đương sau chuẩn hóa |
+| 4 | `e1\|PAID\|HCM\|100.0` | REJECTED | `DUPLICATE`: equivalent after normalization |
 | 5 | `e4\|PAID\|HCM\|oops` | FAILED | `BAD_AMOUNT` |
 | 6 | `broken` | FAILED | `SCHEMA` |
-| 7 | `e5\|PAID\| HCM \|0.00` | SUCCESS | Số tiền 0 hợp lệ |
-| 8 | `e6\|PAID\|HN\|-5.00` | FAILED | `BAD_AMOUNT`: âm |
-| 9 | `e2\|PAID\|HN\|55.00` | FAILED | `CONFLICT`: cùng ID, tiền khác |
+| 7 | `e5\|PAID\| HCM \|0.00` | SUCCESS | Zero amount valid |
+| 8 | `e6\|PAID\|HN\|-5.00` | FAILED | `BAD_AMOUNT`: negative |
+| 9 | `e2\|PAID\|HN\|55.00` | FAILED | `CONFLICT`: same ID, different amount |
 | 10 | `e7\|CANCELLED\|HN\|0.00` | REJECTED | `NOT_PAID` |
 | 11 | `e8\|PAID\|DN\|10.00` | FAILED | `UNKNOWN_REGION` |
 
-Kết quả sau khi xét **tất cả** 11 dòng:
+Results after evaluating **all** 11 rows:
 
 ```text
 N_input    = 11
-N_success  =  3  (dòng 1, 2, 7)
-N_rejected =  3  (dòng 3, 4, 10)
-N_failed   =  5  (dòng 5, 6, 8, 9, 11)
-Tổng       =  3 + 3 + 5 = 11
+N_success  =  3  (rows 1, 2, 7)
+N_rejected =  3  (rows 3, 4, 10)
+N_failed   =  5  (rows 5, 6, 8, 9, 11)
+Total      =  3 + 3 + 5 = 11
 ```
 
-Doanh thu được chấp nhận (theo hợp đồng ví dụ) là `HCM = 100.00` và `HN = 50.00`; dòng `e5` có amount 0 vẫn là một SUCCESS, không biến thành missing. Các dòng lỗi và bị loại **không được cộng vào doanh thu**.
+Accepted revenue (under example contract) is `HCM = 100.00` and `HN = 50.00`; row `e5` with amount 0 is still `SUCCESS`, not missing. Excluded and failed rows **contribute nothing to revenue**.
 
-Lưu ý: `e2` đã được chấp nhận ở dòng 2 trước khi xuất hiện bản xung đột ở dòng 9. Chính sách ví dụ là **giữ bản đầu hợp lệ trong batch, đánh dấu bản đến sau xung đột là FAILED để điều tra**; đây **không phải** quy tắc phù hợp cho mọi hệ thống tài chính. Nếu xung đột cùng event ID phải làm mất hiệu lực mọi bản của khóa, cần **quarantine cả khóa**, thu hồi đóng góp đã chấp nhận và tính lại counter/output theo chính sách ấy. Không được chỉ đổi lý do của dòng 9 mà giữ nguyên doanh thu nếu policy quy định hủy cả `e2`.
+Note: `e2` was accepted at row 2 before the conflict appeared at row 9. The example policy **keeps the first valid record in the batch and marks later conflicting arrivals FAILED for investigation**; this is **not** suitable for every financial system. If conflicts on an event ID must invalidate all occurrences of that key, **quarantine the whole key**, retract prior contributions, and recompute counters/outputs accordingly. Never merely label row 9 while keeping `e2`'s revenue if policy requires voiding `e2`.
 
-## 6. Java 17: phân loại một lần, đối chiếu cả số lượng lẫn số tiền
+## 6. Java 17: Single-Pass Classification, Reconciling Counts and Monetary Totals
 
-Ví dụ dưới đây là một chương trình độc lập dùng Java 17. Bản ghi được parse từ định dạng học tập `eventId|status|region|amount`, không phải parser CSV tổng quát.
+The standalone Java 17 program below parses the educational `eventId|status|region|amount` format rather than general CSV.
 
-**Hợp đồng ví dụ:**
+**Example contract:**
 
-- Một dòng sinh đúng một `Decision`.
-- Parse, validation và chuẩn hóa trước dedup.
-- Trong một batch, lần xuất hiện đầu tiên của ID hợp lệ tạo bản ứng viên; bản lặp canonical được `REJECTED/DUPLICATE`; payload khác cùng ID là `FAILED/CONFLICT`.
-- Bản hợp lệ có `CANCELLED` được `REJECTED/NOT_PAID`. Bản `PAID` hợp lệ, chưa trùng được `SUCCESS`.
-- Chỉ `SUCCESS` mới đóng góp số tiền vào `revenueByRegion`.
-- Kết quả được trả thành snapshot bất biến; map `seen` chỉ thuộc phạm vi một lần gọi.
-- Batch không có sink ngoài; từ “thành công” trong code là **thành công ở bước phân loại và tổng hợp in-memory**, không phải commit giao dịch vào DB.
+- One row produces one `Decision`.
+- Parsing, validation, and normalization precede dedup.
+- Within a batch, the first occurrence of a valid ID becomes the candidate; canonical duplicates become `REJECTED/DUPLICATE`; differing payloads on the same ID become `FAILED/CONFLICT`.
+- Valid `CANCELLED` rows become `REJECTED/NOT_PAID`. Valid, non-duplicate `PAID` rows become `SUCCESS`.
+- Only `SUCCESS` contributes money to `revenueByRegion`.
+- Output returns as an immutable snapshot; `seen` lives only for one invocation.
+- No external sink exists; "success" in code means **in-memory classification and aggregation success**, not a DB transaction commit.
 
-Lưu thành `BatchReconciliationDemo.java` và chạy trên Java 17+:
+Save as `BatchReconciliationDemo.java` and run on Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -282,15 +282,15 @@ public class BatchReconciliationDemo {
         BigDecimal amount = new BigDecimal(amountText)
             .setScale(2, RoundingMode.UNNECESSARY);
 
-        // Scale cố định để equals của record có ý nghĩa
-        // với các biểu diễn "100.0" và "100.00".
+        // Fixed scale ensures record equals treats
+        // "100.0" and "100.00" identically.
         return new Event(id, status, region, amount);
     }
 
     static Report run(List<String> rawRecords) {
         Objects.requireNonNull(rawRecords, "rawRecords");
 
-        // State cục bộ: không chia sẻ sang run kế tiếp.
+        // Local state: never leaks into subsequent runs.
         Map<String, Event> seen = new HashMap<>();
         List<Decision> decisions = new ArrayList<>();
 
@@ -428,8 +428,8 @@ public class BatchReconciliationDemo {
         check(acceptedTotal.compareTo(groupedTotal) == 0,
             "Amount reconciliation failed");
 
-        // Chạy lại một input cố định không thừa hưởng seen
-        // hoặc số liệu từ lời gọi trước.
+        // Rerunning fixed input never inherits seen or counters
+        // from prior calls.
         check(result.equals(run(input)), "Replay mismatch");
 
         System.out.println(
@@ -447,7 +447,7 @@ public class BatchReconciliationDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 INPUT=11 SUCCESS=3 REJECTED=3 FAILED=5
@@ -456,128 +456,128 @@ HN=50.00
 Reconciliation: PASS
 ```
 
-### Giải thích thiết kế
+### Design Explanation
 
-1. `Decision` ghi một `rowNumber` và đúng một `Disposition`. Với dòng parse thất bại, `event = null` nhưng vẫn có reason code và vị trí dòng để điều tra; không tạo một `Event` chứa amount 0 giả.
-2. `parse` xử lý mọi trường trước khi quyết định bị loại theo nghiệp vụ. `strip` và chuẩn hóa region có quy tắc; amount được đưa về `BigDecimal` với scale 2. Vì vậy `100.0` và `100.00` có cùng payload canonical.
-3. `seen` cục bộ nhận bản đầu đã parse hợp lệ cho mỗi ID, kể cả khi bản ấy là `CANCELLED`. Khi xuất hiện bản cùng ID, nó được kiểm tra trước khi áp policy trạng thái; không thể lặng lẽ chọn bản đến sau.
-4. Hai bản cùng ID nhưng payload khác được phân loại `FAILED/CONFLICT`. Đây là **quy tắc first-valid-seen cho ví dụ**, chịu ảnh hưởng encounter order. Nếu cần kết quả độc lập thứ tự, phải gom toàn bộ các candidate theo ID rồi phân xử bằng revision/source authority trước khi công bố.
-5. `countByReason` trả số lượt theo reason, còn ba `successCount/rejectedCount/failedCount` là **ba nhóm loại trừ**. Có thể kiểm tra `sum(countByReason.values()) == inputCount` vì trong ví dụ mỗi quyết định có đúng một reason.
-6. `revenueByRegion` chỉ nhận `Decision` thành công; `Collectors.toMap` với `BigDecimal::add` nêu rõ cách gộp các giao dịch cùng vùng. Nếu không có giao dịch hợp lệ ở một vùng, vùng ấy có thể **không xuất hiện** trong map, không phải lỗi null của phép cộng.
-7. `Report` sao chép map và list bằng `Map.copyOf`/`List.copyOf` để bảo vệ cấu trúc báo cáo. Các thành phần `Event`, `Decision` và `BigDecimal` của ví dụ đều bất biến.
-8. Một vòng chạy mới tạo `seen` và `decisions` mới, nên không nhiễm số liệu batch trước. Điều này **không** thay cho idempotency xuyên nhiều lần ghi ra sink; ví dụ chưa tương tác với sink.
-9. Số lượng và tổng tiền được đối chiếu **riêng**. `inputCount` đúng không chứng minh doanh thu đúng; `BigDecimal` đúng không chứng minh không bỏ sót record.
+1. `Decision` captures a `rowNumber` and exactly one `Disposition`. For parse failures, `event = null` while preserving reason code and line number for triage; never invent a dummy `Event` with amount 0.
+2. `parse` validates all fields before business exclusions apply. `strip` and region uppercasing follow defined rules; `amount` scales to `BigDecimal` scale 2, giving `100.0` and `100.00` the same canonical payload.
+3. Local `seen` captures the first valid parsed record per ID, even if `CANCELLED`. Subsequent occurrences check against it before status policy runs; later records never silently override.
+4. Two occurrences of an ID with differing payloads become `FAILED/CONFLICT`. This is a **first-valid-seen rule for the example**, sensitive to encounter order. If order independence is required, collect all candidates per ID and arbitrate via authoritative revisions before publishing.
+5. `countByReason` counts occurrences per reason, while `successCount/rejectedCount/failedCount` are **three mutually exclusive buckets**. `sum(countByReason.values()) == inputCount` holds because each decision carries one reason here.
+6. `revenueByRegion` ingests only `SUCCESS` decisions; `Collectors.toMap` with `BigDecimal::add` explicitly sums same-region amounts. If a region had zero valid transactions, it may be **absent** from the map rather than throwing a null addition error.
+7. `Report` defensively copies maps and lists via `Map.copyOf`/`List.copyOf` to protect report structure. `Event`, `Decision`, and `BigDecimal` are immutable.
+8. Each invocation allocates fresh `seen` and `decisions`, avoiding cross-batch contamination. That does **not** replace sink write idempotency; this demo has no sink.
+9. Counts and monetary totals reconcile **independently**. Correct `inputCount` does not prove revenue accuracy; using `BigDecimal` does not prove zero dropped rows.
 
-**Giới hạn quan trọng:** chương trình thu toàn bộ `Decision` vào list nên bộ nhớ phụ tỷ lệ với số bản ghi; nó phù hợp để minh họa và audit batch nhỏ. Với batch rất lớn, có thể ghi quyết định vào side output có độ bền phù hợp và chỉ giữ counters/accumulator theo khóa, miễn cơ chế ghi quyết định và commit kết quả được phối hợp nhất quán.
+**Important limitation:** storing all `Decision` objects in a list consumes memory proportional to record count; suited for small audit batches and illustration. For massive batches, stream decisions to a durable side-output sink and keep only keyed counters/accumulators in RAM, coordinating decision writes with result commits consistently.
 
-## 7. Phân biệt đối chiếu số lượng với đối chiếu giá trị
+## 7. Distinguishing Count Reconciliation from Value Reconciliation
 
-Ngay cả khi:
+Even when:
 
 \[
 N_{\text{input}}=N_{\text{success}}+N_{\text{rejected}}+N_{\text{failed}},
 \]
 
-pipeline vẫn có thể tính sai tiền nếu chọn nhầm giá trị, làm tròn sai hoặc join nhân dòng.
+the pipeline can still miscalculate money if it picks wrong values, rounds incorrectly, or multiplies rows in joins.
 
-Với một stage thành công mà mỗi event hợp lệ đóng góp đúng một số tiền cùng đơn vị:
+For a successful stage where each valid event contributes one same-unit amount:
 
 \[
 \sum_{\text{accepted events}}\text{amount}
 =\sum_{\text{groups}}\text{amountTotal}.
 \]
 
-Nếu group theo `region` và `windowStart`, mỗi event của tumbling window thuộc **một cặp khóa**; tổng tiền theo nhóm phải bằng tổng tiền của các event được chấp nhận, sau khi áp cùng chính sách làm tròn/đơn vị.
+When grouping by `region` and `windowStart`, every event in a tumbling window belongs to **one key pair**; grouped totals must match accepted event totals after applying identical rounding/unit rules.
 
-### Không cộng tiền của FAILED như giá trị 0
+### Never Treat FAILED Amounts as Zero
 
-Bản ghi có `amount="oops"` không phải giao dịch 0 đồng. Nếu đưa nó vào `BigDecimal.ZERO` để tránh exception, báo cáo mất thông tin về lỗi và có thể tạo nhóm sai. Cần giữ quyết định `FAILED/BAD_AMOUNT` và đo **giá trị chưa thể định lượng** nếu dữ liệu không parse được; không giả vờ tổng tiền lỗi bằng 0.
+A row with `amount="oops"` is not a zero-dong transaction. Substituted into `BigDecimal.ZERO` to avoid exceptions, the report hides data corruption and invents bogus group entries. Keep `FAILED/BAD_AMOUNT` decisions and track **unquantifiable error volume** separately instead of pretending bad money equals 0.
 
-### Sửa revision có thể thay đổi tổng mà không đổi số dòng
+### Revision Updates Can Alter Totals Without Changing Row Counts
 
-Giả sử một order trước đó `PAID amount=100`, revision mới sửa hợp lệ thành `120`. Nếu đầu vào mang **snapshot trạng thái hiện hành**, nó vẫn chỉ là **một** giao dịch được chấp nhận, amount cuối là 120. Nếu là **event log** có sự kiện correction, không được cộng cả 100 và 120 như hai khoản doanh thu độc lập; cần upsert trạng thái cuối hoặc phát delta `+20`.
+Suppose an order was `PAID amount=100`, and a valid revision amends it to `120`. In a **current-state snapshot**, it remains **one** accepted transaction with final amount 120. In a **correction event log**, never add 100 and 120 as two separate revenues; upsert final state or emit a `+20` delta.
 
-Công thức đối chiếu count và amount phải dựa trên **mô hình sự kiện** hay **mô hình trạng thái** đã xác định. Một sự kiện correction có thể tạo thao tác trừ ở nhóm cũ và cộng ở nhóm mới, nhưng đó không làm hai sự kiện đầu vào biến thành hai giao dịch nghiệp vụ cuối cùng.
+Count and amount reconciliation formulas must match the chosen **event model** or **state model**. A correction event may subtract from an old group and add to a new group without turning two input events into two final business transactions.
 
-## 8. Lỗi bản ghi khác lỗi cả batch
+## 8. Record-Level Errors vs. Whole-Batch Failures
 
-Đây là điểm dễ nhầm nhất khi vận hành.
+This is one of the easiest places to make operational mistakes.
 
-### 8.1. Lỗi cấp bản ghi đã được xử lý
+### 8.1. Handled Record-Level Errors
 
-Nếu một record có số tiền không hợp lệ, code có thể ghi `Decision(FAILED, BAD_AMOUNT)`, đưa bản gốc vào quarantine, rồi tiếp tục đọc record sau. Batch **có thể hoàn thành** với một tỷ lệ failed rõ ràng nếu chính sách chấp nhận.
+If one record has an invalid amount, code records `Decision(FAILED, BAD_AMOUNT)`, routes the raw record to quarantine, and continues reading. The batch **can finish** with an explicit failed rate if policy allows.
 
-Ví dụ chính nhận 11, phân loại đủ 11, trong đó 5 failed. Trạng thái job có thể là `COMPLETED_WITH_RECORD_ERRORS` thay vì `FAILED_JOB` nếu yêu cầu nghiệp vụ cho phép và các quyết định/quarantine đã được commit.
+The main example receives 11, classifies all 11, with 5 failed. Job status might be `COMPLETED_WITH_RECORD_ERRORS` rather than `FAILED_JOB` when business rules permit and decisions/quarantine commit durably.
 
-### 8.2. Lỗi cấp job khiến còn dữ liệu chưa xử lý
+### 8.2. Job-Level Errors Leaving Unprocessed Data
 
-Giả sử manifest nguồn có 100 logical records, job xử lý xong 40 rồi mất kết nối:
+Suppose a source manifest lists 100 logical records, and the job crashes after 40:
 
 ```text
-N_expected  = 100   (từ manifest có thẩm quyền)
+N_expected  = 100   (from authoritative manifest)
 N_attempted = 40
 N_unread    = 60
 ```
 
-Giả sử trong 40 record đã thử, có 25 success, 10 rejected, 5 failed. Khi đó hai bất biến khác nhau:
+Suppose the 40 attempted comprise 25 success, 10 rejected, and 5 failed. Two distinct invariants apply:
 
 \[
 N_{\text{attempted}} = 25+10+5 = 40
 \]
 
-và, **chỉ nếu manifest 100 tin cậy**:
+and, **only if the manifest of 100 is trustworthy**:
 
 \[
 N_{\text{expected}}=N_{\text{attempted}}+N_{\text{unread}}=40+60.
 \]
 
-Không được đổi 60 chưa đọc thành `FAILED`. Chúng chưa được kiểm tra, vì vậy có thể bị tính sai ở lần retry hoặc khiến người vận hành hiểu lầm chất lượng dữ liệu.
+Never convert the 60 unread rows into `FAILED`. They were never inspected; mislabeling them corrupts retry handling and misleads operators about data quality.
 
-Trạng thái job lúc này là `ABORTED` hoặc `INCOMPLETE`; **không phát báo cáo final** như thể đã xử lý đủ 100. Nếu đã ghi 25 output vào staging, phải rollback/xóa staging hoặc dùng giao thức commit có thể khôi phục. `successCount=25` ở đây chỉ mô tả **quyết định đã tính**, chưa chứng minh 25 output được sink commit.
+The job status here is `ABORTED` or `INCOMPLETE`; **never publish a final report** claiming all 100 were processed. If 25 outputs reached staging, roll back/discard staging or use a recoverable commit protocol. `successCount=25` describes **computed decisions**, not sink-committed outputs.
 
-### 8.3. Trạng thái công bố và trạng thái phân loại
+### 8.3. Publication State vs. Classification State
 
-Một mô hình đơn giản:
+A clean model:
 
-| Trạng thái job | Điều kiện | Có được xem đối chiếu cuối cùng là hoàn tất? |
+| Job Status | Condition | Is Final Reconciliation Complete? |
 | --- | --- | --- |
-| `RUNNING` | Còn record chưa phân loại | Không |
-| `ABORTED` | Lỗi hạ tầng/cancel làm dừng | Không; báo attempted/unprocessed |
-| `VALIDATED` | Đủ decision và invariant đạt | Chưa; cần commit |
-| `COMMITTED` | Kết quả và ledger/metric theo giao thức đã công bố | Có, theo phạm vi commit |
-| `COMMITTED_WITH_RECORD_ERRORS` | Commit thành công nhưng có record `FAILED` được quarantine đúng policy | Có, nhưng báo tỷ lệ lỗi và điều kiện cảnh báo |
-| `COMMIT_UNKNOWN` | Lỗi liên lạc khiến chưa rõ sink đã commit chưa | Không tự retry cộng dồn; cần đối soát trạng thái sink |
+| `RUNNING` | Unclassified records remain | No |
+| `ABORTED` | Halted by infra fault or cancellation | No; report attempted/unprocessed |
+| `VALIDATED` | All decisions and invariants pass | Not yet; awaits commit |
+| `COMMITTED` | Results and ledger/metrics published per protocol | Yes, within commit scope |
+| `COMMITTED_WITH_RECORD_ERRORS` | Committed with `FAILED` records quarantined per policy | Yes, reporting error rate and alert status |
+| `COMMIT_UNKNOWN` | Communication lost; sink commit state unknown | Never blindly retry additively; reconcile sink state |
 
-Có những hệ thống yêu cầu `failedCount=0` mới được commit; hệ thống khác chấp nhận lỗi dưới một ngưỡng. **Ngưỡng chất lượng** là điều kiện nghiệp vụ riêng, không thay thế phương trình đối chiếu.
+Some systems require `failedCount=0` to commit; others tolerate failures below a cap. **Quality thresholds** are separate business rules, not replacements for reconciliation equations.
 
-## 9. Cách lưu bằng chứng: decision ledger và reason code
+## 9. Storing Evidence: Decision Ledgers and Reason Codes
 
-Counters cho biết “bao nhiêu”, còn **decision ledger** cho biết “bản ghi nào và vì sao”.
+Counters answer "how many," while a **decision ledger** answers "which record and why."
 
-Một record audit nên có thông tin thích hợp:
+Audit records should include appropriate fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `runId` và `attemptId` | Phân biệt logical job và lần thử; tránh cộng lẫn retry |
-| `sourceId`, partition, offset/file và row number | Truy lại vị trí gốc; row number không thay thế event ID |
-| `eventId`/`revision` khi hợp lệ | Khóa nghiệp vụ và phiên bản |
-| `disposition` | Đúng một trong SUCCESS/REJECTED/FAILED |
+| `runId` and `attemptId` | Distinguishes logical job from attempt; avoids mixing retries |
+| `sourceId`, partition, offset/file, row number | Traces back to origin; row number doesn't replace event ID |
+| `eventId`/`revision` when valid | Business key and version |
+| `disposition` | Exactly one of SUCCESS/REJECTED/FAILED |
 | `reasonCode` | `ACCEPTED`, `DUPLICATE`, `BAD_AMOUNT`, `CONFLICT`... |
-| `policyVersion`, `schemaVersion` | Giải thích cách phân loại; có thể replay |
-| `referenceVersion` | Bảng tham chiếu sử dụng khi join/enrich |
-| `processedAt` và event time | Theo dõi độ trễ; không dùng processing time làm revision |
-| `outputId` hoặc commit marker | Liên kết decision với kết quả đã công bố |
-| `qualityDetails` | Lỗi schema/field, đủ cho triage nhưng không ghi dữ liệu nhạy cảm bừa bãi |
+| `policyVersion`, `schemaVersion` | Explains classification; enables replay |
+| `referenceVersion` | Reference table used during join/enrichment |
+| `processedAt` and event time | Tracks lag; never use processing time as revision |
+| `outputId` or commit marker | Links decision to published result |
+| `qualityDetails` | Schema/field failure info for triage without exposing raw PII |
 
-Không nhất thiết lưu nguyên payload lỗi ở log công khai. Có thể giữ ID, fingerprint, vị trí nguồn, reason và con trỏ đến bản gốc được quản lý quyền truy cập.
+You need not dump raw failing payloads into public logs. Keep IDs, fingerprints, source locations, reasons, and pointers to access-controlled raw archives.
 
-### Reason là thuộc tính phụ, không phải disposition thứ hai
+### Reason Is a Secondary Attribute, Not a Second Disposition
 
-Nếu một bản ghi vừa thiếu currency vừa có amount sai, bạn có thể lưu **nhiều mã chẩn đoán** để hỗ trợ sửa nguồn. Tuy nhiên, bảng tổng cuối vẫn cần **một disposition chính**. Khi thống kê nhiều reason trên cùng record, `sum(reason_count)` có thể lớn hơn `failedCount`; phải ghi rõ metric ấy đếm **số lỗi** chứ không phải **số record**.
+If a record lacks currency and has a bad amount, you can record **multiple diagnostic codes** to help upstream fix data. Yet summary tables still require **one primary disposition**. When tallying multi-reason diagnostics, `sum(reason_count)` can exceed `failedCount`; explicitly label that metric as counting **fault occurrences**, not **failed records**.
 
-### Đối chiếu metric bằng reason
+### Reconciling Metrics by Reason
 
-Với mô hình chỉ một reason trên một decision như ví dụ Java:
+In a single-reason-per-decision model like the Java demo:
 
 \[
 N_{\text{failed}}=
@@ -586,9 +586,9 @@ N_{\text{SCHEMA}}+N_{\text{BAD\_AMOUNT}}
 +\cdots
 \]
 
-và tương tự cho REJECTED. Để công thức đúng, reason phải có mapping rõ ràng đến disposition, không dùng chung một mã cho hai trạng thái khác nhau.
+and likewise for `REJECTED`. For this to hold, reasons must map uniquely to one disposition instead of sharing one code across two outcomes.
 
-## 10. Khi nào `filter`, dedup và join làm lệch số dòng?
+## 10. When `filter`, Dedup, and Joins Shift Row Counts
 
 ### Filter
 
@@ -598,348 +598,347 @@ List<Event> paid = events.stream()
     .toList();
 ```
 
-Cách viết trên chỉ cho số lượng **còn lại**. Nếu báo cáo cần lý do dòng biến mất, phải phân loại chúng ở bước lọc hoặc đối chiếu tại ranh giới có lưu count:
+This reveals only the **remaining** count. To explain where dropped rows went, classify them during filtering or reconcile across the boundary:
 
 \[
 N_{\text{afterValidate}} =
 N_{\text{paid}} + N_{\text{filteredByPolicy}}.
 \]
 
-Nếu một dòng không thể parse status, nó thuộc lỗi parse trước filter; đừng tự coi nó là `NOT_PAID`.
+If a row fails status parsing, that is a pre-filter parse error; never lump it into `NOT_PAID`.
 
 ### Dedup
 
-Một `HashSet` hoặc `distinct` có thể loại bản lặp theo identity/equals; nhưng **same key** và **same payload** là hai điều khác nhau. Nếu hai dòng cùng `eventId` nhưng số tiền khác nhau, xử lý bằng “first wins” sẽ che một xung đột. Cần reason `CONFLICT` hoặc cơ chế version đáng tin cậy.
+A `HashSet` or `distinct` removes duplicates by identity/`equals`; yet **same key** and **same payload** differ. Two rows sharing an `eventId` with differing amounts hide a conflict under "first wins." Use `CONFLICT` or authoritative version resolution.
 
-Nếu một bản phát lại xuất hiện 3 lần, theo số **lượt input**, có thể 1 accepted và 2 rejected duplicate. Theo số **unique business events**, chỉ có 1 ID. Việc một bản lặp bị loại không đồng nghĩa bản ghi nguồn đã thất bại.
+If a redelivered event arrives 3 times, in terms of **input deliveries** there is 1 accepted and 2 rejected duplicates. In terms of **unique business events**, there is 1 ID. Dropping duplicates does not mean source records failed.
 
-### Join
+### Joins
 
-Một giao dịch có thể match 3 dòng trong bảng tham chiếu, tạo 3 dòng kết quả. Nếu đối chiếu trực tiếp `N_input= N_joined` thì sai theo đặc tính join. Với inner join:
+One transaction matching 3 reference rows produces 3 joined rows. Checking `N_input == N_joined` directly breaks on join semantics. For an inner join:
 
 \[
 N_{\text{joined}}=\sum_{i=1}^{N_{\text{input}}}m_i,
 \]
 
-trong đó `m_i` là số match của bản ghi đầu vào thứ `i`. Với many-to-one đã kiểm tra uniqueness, `m_i` chỉ có thể là 0 hoặc 1; có thể đối chiếu `matched + unmatched = input` theo **input record**.
+where `m_i` is the match count of input row `i`. In a uniqueness-verified many-to-one join, `m_i` is 0 or 1, allowing `matched + unmatched = input` per **input record**.
 
-Nếu pipeline hợp đồng many-to-one mà thấy một input sinh 3 dòng, đó là dấu hiệu bảng tham chiếu có khóa trùng và có thể nhân doanh thu. Cần kiểm chứng cardinality trước khi aggregate, không “chữa” bằng cách giảm counter.
+If a contracted many-to-one pipeline emits 3 rows for one input, the reference table has duplicate keys and will inflate revenue. Check cardinality before aggregating instead of hiding it by tweaking counters.
 
-### Group và tổng hợp
+### Grouping and Aggregation
 
-`groupingBy(region, counting())` biến `N` giao dịch thành `K` nhóm. `K` không cần bằng `N`. Bất biến phù hợp là:
+`groupingBy(region, counting())` reduces `N` transactions into `K` groups. `K` need not equal `N`. The proper invariant is:
 
 \[
 \sum_{g\in\text{groups}}\operatorname{count}(g)
 = N_{\text{accepted}},
 \]
 
-nếu mỗi accepted record chỉ thuộc **một** nhóm và không có phép mở rộng dòng trước đó.
+provided every accepted record belongs to **one** group with no prior row expansion.
 
-Với nhiều nhãn/`flatMap`, mỗi record có thể đóng góp vào nhiều nhóm; lúc đó tổng số lượt gắn nhãn lớn hơn accepted count và cần metric riêng `assignmentCount`, `uniqueAssignedCount`.
+With multi-label/`flatMap`, one record contributes to multiple groups; total label assignments exceed accepted count, requiring separate `assignmentCount` and `uniqueAssignedCount` metrics.
 
-## 11. Thiết kế đối chiếu theo partition và file trong batch lớn
+## 11. Partition and File Reconciliation in Large Batches
 
-Một batch có thể gồm nhiều file hoặc partition; mỗi phần giữ một bộ đếm cùng định nghĩa:
+A batch may span many files or partitions, each keeping identically defined counters:
 
-| Partition | Input | Success | Rejected | Failed | Đối chiếu |
+| Partition | Input | Success | Rejected | Failed | Reconciliation |
 | --- | ---: | ---: | ---: | ---: | --- |
-| part-0 | 1.000 | 900 | 70 | 30 | 1.000 = 900 + 70 + 30 |
+| part-0 | 1,000 | 900 | 70 | 30 | 1,000 = 900 + 70 + 30 |
 | part-1 | 500 | 430 | 50 | 20 | 500 = 430 + 50 + 20 |
 | part-2 | 750 | 700 | 40 | 10 | 750 = 700 + 40 + 10 |
-| **Tổng** | **2.250** | **2.030** | **160** | **60** | **2.250 = 2.030 + 160 + 60** |
+| **Total** | **2,250** | **2,030** | **160** | **60** | **2,250 = 2,030 + 160 + 60** |
 
-Tổng toàn batch đúng **không chứng minh** từng partition đúng. Ví dụ một partition thiếu 10 dòng và partition khác đếm thừa 10 dòng có thể khiến tổng số vẫn khớp. Do đó cần kiểm tra **từng nguồn/partition** rồi mới cộng toàn job.
+A matching batch total **does not prove** every partition is healthy. Missing 10 rows in one partition and double-counting 10 in another still sums right globally. Verify **each source/partition** first before rolling up to the whole job.
 
-### Ranh giới cần ghi rõ
+### Boundaries to Document
 
-- **Input snapshot**: tập file/offset nào thuộc batch? Nếu source thay đổi khi job chạy, một metric đầu vào đơn giản có thể không ổn định.
-- **Logical record**: có parser nào biến một message thành nhiều record hoặc nhiều message thành một record không?
-- **Partition ownership**: một record có thể bị hai worker đọc khi rebalancing/retry; metric thuộc attempt nào?
-- **Unique event ID**: nếu dedup mang tính toàn cục, các partition cần phân giải cùng khóa; local dedup không tự bảo đảm global uniqueness.
-- **Dữ liệu lỗi**: quarantine record có được lưu thành công hay chỉ tăng counter trong RAM?
-- **Output commit**: quyết định đã count có tương ứng với output committed không?
+- **Input snapshot**: which files/offsets belong to the batch? Live source edits make intake counts unstable.
+- **Logical records**: does any parser split one message into many records or combine many into one?
+- **Partition ownership**: during rebalances/retries, two workers might read one record; which attempt owns the metric?
+- **Unique event ID**: for global dedup, partitions must resolve keys together; local dedup doesn't ensure global uniqueness.
+- **Error data**: were quarantined records durably stored or only counted in RAM?
+- **Output commit**: do counted decisions match actually committed sink records?
 
-### Đừng đếm cộng mọi attempt khi retry
+### Never Sum Counters Across Retry Attempts
 
-Giả sử `part-1` có 500 input. Attempt A xử lý 300 dòng rồi crash; attempt B chạy lại toàn bộ 500 và commit. Nếu cộng counters từ cả A và B, dashboard có thể báo `input=800` dù logical partition chỉ có 500 record.
+Suppose `part-1` has 500 inputs. Attempt A processes 300 rows and crashes; attempt B reruns all 500 and commits. Summing counters from A and B displays `input=800` for a 500-record partition.
 
-Cần phân biệt:
+Separate:
 
-- **Attempt metrics**: dùng để đo công xử lý/chi phí/độ ổn định, cho phép lớn hơn số record logical.
-- **Committed logical metrics**: chỉ tính attempt đã được chọn commit hoặc hợp nhất bằng giao thức exactly-once/idempotent phù hợp.
+- **Attempt metrics**: measure compute work, cost, and stability; may exceed logical records.
+- **Committed logical metrics**: include only accepted committed attempts or idempotently merged results.
 
-Một báo cáo final nên gắn `jobId`, `inputSnapshotId`, `attemptId` và commit/version để biết mỗi bộ đếm đến từ đâu. Attempt thất bại vẫn có log chẩn đoán, nhưng không bị cộng lẫn vào kết quả nghiệp vụ đã cam kết.
+Final reports should carry `jobId`, `inputSnapshotId`, `attemptId`, and commit/version so every counter's origin is traceable. Failed attempts keep diagnostic logs without polluting committed business metrics.
 
-## 12. Batch commit: đối chiếu trước hay sau khi ghi sink?
+## 12. Batch Commit: Reconcile Before or After Sink Write?
 
-Tùy hệ thống, một batch có thể:
+Depending on architecture, a batch can:
 
-1. Ghi quyết định và kết quả vào **staging**.
-2. Kiểm tra phương trình số lượng, tổng tiền, schema, duplicate và ngưỡng chất lượng.
-3. Commit/publish đầu ra chính thức bằng transaction hoặc manifest.
-4. Chỉ khi commit xác nhận thành công mới phát metric `committed_success` và trạng thái `COMPLETED`.
+1. Write decisions and results to **staging**.
+2. Verify count equations, monetary sums, schemas, duplicates, and quality thresholds.
+3. Commit/publish official outputs via transactions or manifests.
+4. Emit `committed_success` metrics and `COMPLETED` status only once commit confirms.
 
-Nếu đánh dấu `SUCCESS` ngay sau khi parse rồi job crash trước khi DB ghi, số success **trong bộ nhớ** vẫn tăng, nhưng chưa có output đã commit. Muốn đối chiếu end-to-end phải có **hai tầng số liệu**: quyết định xử lý và kết quả công bố.
+Marking `SUCCESS` right after parsing before DB writes leaves in-memory counts high while nothing is committed. End-to-end reconciliation requires **two metric tiers**: processing decisions and published outputs.
 
-### Mô hình hai tầng
+### Two-Tier Model
 
-| Tầng | Câu hỏi | Ví dụ |
+| Tier | Question | Example |
 | --- | --- | --- |
-| **Classification reconciliation** | Mỗi input đã được phân loại đúng một lần chưa? | `11 = 3 + 3 + 5` |
-| **Publication reconciliation** | Các output được chấp nhận/quarantine có được commit đúng số không? | 3 accepted result và 5 quarantine decision tồn tại theo policy |
+| **Classification reconciliation** | Was every input classified exactly once? | `11 = 3 + 3 + 5` |
+| **Publication reconciliation** | Did accepted/quarantined outputs commit in matching counts? | 3 accepted results and 5 quarantine records exist per policy |
 
-Nếu chương trình lưu cả rejected audit, số dòng lưu ở audit có thể nhiều hơn 3; không được gọi tổng số dòng ở tất cả sink là “successful records”. Mỗi sink phục vụ một mục tiêu và có đơn vị đo riêng.
+If rejected audits are also persisted, total rows written across all sinks exceed 3; never label the sum across every sink as "successful records." Each sink serves a distinct role with its own unit.
 
-### Đừng xóa ledger cần đối soát sau cleanup
+### Never Purge Audit Ledgers During Cleanup
 
-Khi job hoàn tất, scratch file có thể xóa. Nhưng decision ledger, metric theo partition, checkpoint liên quan và manifest kết quả có thể cần lưu theo retention. Quản lý tài nguyên đúng phải phân biệt **dữ liệu tạm có thể tái tạo** với **bằng chứng nghiệp vụ và trạng thái đã commit**.
+Once a job ends, scratch files can be deleted. Yet decision ledgers, per-partition metrics, related checkpoints, and result manifests may require retention. Proper resource cleanup distinguishes **reproducible temp data** from **business evidence and committed state**.
 
-## 13. Khi lượng lỗi vượt ngưỡng chấp nhận
+## 13. When Errors Exceed Acceptable Thresholds
 
-Đối chiếu đúng không đồng nghĩa batch đủ chất lượng để công bố. Có thể định nghĩa hai ngưỡng độc lập:
+Balanced counts do not mean batch quality suffices for publication. Define two independent rates:
 
-- **Error rate:** `failedCount / inputCount` theo lượt bản ghi.
-- **Reject rate:** `rejectedCount / inputCount`, có thể chủ động cao nếu chính sách filter chọn tập nhỏ.
+- **Error rate:** `failedCount / inputCount` by record occurrence.
+- **Reject rate:** `rejectedCount / inputCount`, which may legitimately be high when filters select a narrow slice.
 
-Với tập minh họa, error rate là `5 / 11`, khoảng **45,45%**; reject rate là `3 / 11`, khoảng **27,27%**. Một hệ thống tài chính có thể không chấp nhận tỷ lệ failed như vậy dù phương trình count khớp hoàn toàn.
+In the sample dataset, error rate is `5 / 11` (~**45.45%**) and reject rate is `3 / 11` (~**27.27%**). A financial system would likely block such a failed rate even though every count equation balances perfectly.
 
-Không tự đặt ngưỡng “5% lỗi” như một chuẩn áp dụng cho mọi pipeline. Ngưỡng phụ thuộc nghiệp vụ, loại dữ liệu, mức nhạy cảm, nguồn, rủi ro và quy định tổ chức. Cần chỉ rõ:
+Never hardcode a blanket "5% error cap" for every pipeline. Thresholds depend on domain, data sensitivity, source, risk, and organizational standards. Specify clearly:
 
-- Điều kiện nào **block toàn batch**.
-- Điều kiện nào cho phép `COMMITTED_WITH_RECORD_ERRORS`.
-- Loại lỗi nào bắt buộc quarantine và điều tra thủ công.
-- Khi một nguồn tham chiếu quan trọng lỗi, nên dừng batch hay dùng snapshot đã được duyệt trước đó.
-- Khi lỗi được sửa và replay, báo cáo mới là **thay thế**, **hiệu chỉnh**, hay **một batch version khác**.
+- Conditions that **block the whole batch**.
+- Conditions allowing `COMMITTED_WITH_RECORD_ERRORS`.
+- Error types requiring quarantine and manual investigation.
+- When a critical reference source fails, whether to halt or reuse a pre-approved snapshot.
+- Once errors are fixed and replayed, whether the new report is a **replacement**, **adjustment**, or **new batch version**.
 
-### Mẫu số phải ổn định
+### Denominators Must Stay Consistent
 
-Nếu 100.000 record raw gồm 20.000 bản bị filter trước bước parse amount, tỷ lệ bad amount tính trên 80.000 bản có thể khác khi tính trên 100.000. Hai metric đều có thể hợp lệ, nhưng tên và mẫu số phải công bố rõ: `bad_amount_rate_among_parsed_candidates` khác `bad_amount_rate_of_raw_input`.
+If 100,000 raw records include 20,000 filtered out before amount parsing, the bad-amount rate over 80,000 candidates differs from the rate over 100,000 raw records. Both can be valid if named and documented unambiguously: `bad_amount_rate_among_parsed_candidates` vs. `bad_amount_rate_of_raw_input`.
 
-## 14. Streaming và micro-batch: cửa sổ đối chiếu vẫn cần ranh giới
+## 14. Streaming and Micro-Batches: Reconciliation Windows Still Need Boundaries
 
-Trong streaming, nguồn có thể chạy vô hạn nên không có một `N_input` cuối cùng cho toàn lịch sử. Có thể đối chiếu theo **micro-batch**, **source offset range**, **checkpoint epoch** hoặc **event-time window đã đóng theo policy**.
+In streaming, sources run unboundedly, so no final whole-history `N_input` exists. Reconcile per **micro-batch**, **source offset range**, **checkpoint epoch**, or **policy-closed event-time window**.
 
-Ví dụ mỗi checkpoint xử lý một tập offset xác định:
+For example, each checkpoint handles a bounded offset slice:
 
 ```text
 source offsets [1000, 1500)
-    -> 500 message được phân loại
+    -> 500 messages classified
     -> 420 SUCCESS, 50 REJECTED, 30 FAILED
-    -> sink commit checkpoint-17
+    -> sink commits checkpoint-17
 ```
 
-Đó là đối chiếu của **500 lượt message thuộc phạm vi offset**. Không được tự cộng toàn bộ attempt bị replay sau crash như những message mới của checkpoint kế tiếp.
+That reconciles the **500 message deliveries in that offset range**. Never blindly add replayed crash attempts as brand-new messages into the next checkpoint.
 
-### Event time khác processing time
+### Event Time vs. Processing Time
 
-Một event có event time 01:03 nhưng đến processing time 01:12 vẫn thuộc cửa sổ 01:00–01:05 nếu chính sách window theo event time. Vì vậy có ít nhất hai chiều đếm:
+An event occurring at 01:03 yet arriving at processing time 01:12 belongs to window 01:00–01:05 under event-time windowing. Hence two counting dimensions exist:
 
-1. **Số record đã đọc/xử lý tại checkpoint hiện tại** — theo tiến độ nguồn và thời gian xử lý.
-2. **Số event đóng góp vào từng cửa sổ event time** — theo thời gian sự kiện và logic lateness.
+1. **Records read/processed in the current checkpoint** — by source progress and processing time.
+2. **Events contributing to each event-time window** — by occurrence time and lateness rules.
 
-Một late event xử lý ở checkpoint 17 có thể cập nhật doanh thu cửa sổ đã phát ở checkpoint 12. **Không nên chuyển số input của checkpoint 17 về checkpoint 12** chỉ để công thức “trông khớp”; phải dùng một hệ thống quyết định đầu vào và một hệ thống cập nhật aggregate có lineage riêng.
+A late event handled in checkpoint 17 may update revenue for a window emitted at checkpoint 12. **Do not back-port checkpoint 17's input count into checkpoint 12** just to make equations look tidy; maintain input decision tracking and windowed aggregate lineage separately.
 
-### Watermark, TTL và record bị loại do trễ
+### Watermarks, TTL, and Late Drops
 
-Watermark giúp ước lượng tiến độ event time và quyết định khi nào phát kết quả; không bảo đảm tuyệt đối rằng mọi event cũ đã đến. Nếu sự kiện đến muộn hơn allowed lateness và bị bỏ, hãy phân loại `REJECTED/LATE_EVENT` (nếu đây là policy chủ động) hoặc một reason phù hợp, không để nó biến mất âm thầm.
+Watermarks estimate event-time progress to emit results; they never guarantee zero older events remain. If an event arrives past allowed lateness and gets dropped, classify it as `REJECTED/LATE_EVENT` (if intentional policy) or a clear reason rather than letting it vanish silently.
 
-Nếu source có retry sau TTL dedup, cùng ID có thể đi qua lần nữa; một dashboard kiểm tra input vs disposition có thể vẫn khớp nhưng **aggregate bị double count**. Do đó ngoài số lượng, cần kiểm chứng state/retention và idempotency end-to-end.
+If sources retry past dedup TTL, the same ID passes again; an input-vs-disposition dashboard still balances while **aggregates double-count**. Always monitor state retention and end-to-end idempotency alongside counts.
 
 ### Backpressure
 
-Nếu tốc độ nhận lớn hơn tốc độ xử lý, `N_received`, `N_attempted` và `N_committed` trong cùng một thời điểm có thể khác nhau do hàng đợi:
+When intake outpaces processing, `N_received`, `N_attempted`, and `N_committed` diverge at a point in time due to queues:
 
 \[
 N_{\text{received}} =
 N_{\text{classified}}+N_{\text{queued/unprocessed}}
 \]
 
-theo một snapshot **nhất quán**, nếu không có các nhánh khác. Đếm ở nhiều thời điểm khác nhau có thể khiến công thức sai tạm thời dù hệ thống đang hoạt động đúng. Với streaming, nên dùng phạm vi offset/checkpoint rõ và giám sát thêm queue depth, processing lag, event-time lag, số cửa sổ sống và checkpoint duration.
+under a **consistent snapshot**, assuming no other branches. Sampling counts at mismatched instants creates transient mismatches even in healthy systems. For streaming, reconcile on explicit offset/checkpoint bounds and monitor queue depth, processing lag, event-time lag, live windows, and checkpoint duration.
 
-## 15. Xử lý phân tán: merge counters đúng nhưng chưa đủ
+## 15. Distributed Processing: Merging Counters Is Necessary Yet Insufficient
 
-Về mặt số học, các count là phép cộng nên có thể gộp qua partition:
+Arithmetically, counts add across partitions:
 
 \[
 N_{\text{success,total}}=\sum_p N_{\text{success},p}.
 \]
 
-Nhưng phép cộng chỉ tạo kết quả chính xác nếu **mỗi logical input được phân loại đúng một lần trong tập attempt được commit**, không thiếu hoặc trùng partition. Cần đảm bảo:
+Yet summing works only if **every logical input was classified once across committed attempts**, with no missing or duplicate partitions. Verify:
 
-1. Partition không bị chồng phạm vi offset/file, hoặc có dedup/commit chống trùng phù hợp.
-2. Reason/disposition policy giống nhau giữa các worker (cùng `schemaVersion`, `normalizationVersion`, `referenceVersion`).
-3. Counter theo attempt bị lỗi không nhập vào final committed count.
-4. Xung đột ID qua nhiều partition được phân xử ở nơi nhìn thấy tất cả candidate của key.
-5. Một worker chưa kết thúc không bị coi là đã xử lý xong chỉ vì báo cáo partial.
-6. Với join/`flatMap`, output cardinality có metric riêng thay vì gộp vào input count.
-7. Nếu có correction/retraction, sink và aggregate theo window được cập nhật đúng một lần.
+1. Partitions never overlap offset/file bounds, or dedup/commit protocols guard duplicates.
+2. All workers share identical reason/disposition rules (`schemaVersion`, `normalizationVersion`, `referenceVersion`).
+3. Failed attempt counters never enter final committed totals.
+4. Cross-partition ID conflicts resolve where all candidates for a key meet.
+5. Unfinished workers are never counted done from partial reports.
+6. With joins/`flatMap`, output cardinality has dedicated metrics separate from input counts.
+7. Corrections/retractions update sinks and windowed aggregates exactly once.
 
-### Hot key và phân bố lỗi
+### Hot Keys and Error Skew
 
-Một partition có thể chứa nhiều bản ghi sai cùng một nguồn, trong khi các partition khác gần như không lỗi. Báo cáo tổng thể có thể che khuất bất thường ấy. Nên có metric theo `sourceId`/partition/reason, nhưng tránh để nhãn metric có cardinality không giới hạn như mọi `eventId` riêng lẻ làm hệ thống quan sát quá tải.
+One partition may contain bad records from one broken upstream feed while other partitions are clean. Aggregate batch rates can hide such anomalies. Emit metrics by `sourceId`/partition/reason while avoiding unbounded high-cardinality labels like individual `eventId`s that crash monitoring.
 
-Nếu 99% lỗi `BAD_AMOUNT` đến từ một thiết bị, điều quan trọng không chỉ là tổng failed, mà là phân bố nguyên nhân và thời điểm xuất hiện. Đây là đầu vào cho cảnh báo chất lượng và phối hợp với đội cung cấp dữ liệu.
+If 99% of `BAD_AMOUNT` errors come from one device, knowing which source and when matters more than the raw failed sum—driving quality alerts and upstream fixes.
 
-## 16. Phân tích độ phức tạp và chi phí đối chiếu
+## 16. Complexity and Cost Analysis of Reconciliation
 
-Đối chiếu phải đủ đáng tin mà không biến thành điểm nghẽn mới.
+Reconciliation must be reliable without becoming the new bottleneck.
 
-| Thành phần | Chi phí dự kiến | Tài nguyên cần chú ý |
+| Component | Expected Cost | Resources to Watch |
 | --- | --- | --- |
-| Phân loại một record | Gần `O(1)` ngoài chi phí parse/policy/lookup | CPU, regex, chuẩn hóa khóa |
-| Duyệt N record | Thường `O(N)` theo số record | I/O, throughput, backpressure |
-| Tăng 3 bộ đếm | `O(1)` mỗi decision | Bộ đếm `long`, xử lý tràn |
-| Gom count theo reason R loại | Trung bình `O(N)` với hash map | `O(R)` state, nếu reason bounded |
-| Dedup D ID trong batch | Trung bình `O(N)` lookup/update | `O(D)` bộ nhớ |
-| Giữ toàn bộ decision ledger trong RAM | `O(N)` | Heap/GC có thể lớn |
-| Ghi decision ra audit sink | Theo N và số byte được ghi | Network/disk/transaction |
-| Tổng tiền theo K region | Trung bình `O(N)` | `O(K)` accumulator |
-| Merge count của P partition | Theo số partition và loại metric | Cần chống nhập trùng attempt |
-| Đối soát theo nhiều cửa sổ | Theo số cặp key-window còn sống | TTL, watermark, checkpoint state |
+| Classify one record | Near `O(1)` besides parse/policy/lookup | CPU, regex, key normalization |
+| Scan N records | Usually `O(N)` in records | I/O, throughput, backpressure |
+| Increment 3 counters | `O(1)` per decision | `long` counters, overflow checks |
+| Group counts across R reasons | Average `O(N)` with hash map | `O(R)` state, assuming bounded reasons |
+| Dedup D IDs in batch | Average `O(N)` lookup/update | `O(D)` memory |
+| Keep full decision ledger in RAM | `O(N)` | Heap/GC pressure |
+| Write decisions to audit sink | Scales with N and bytes written | Network/disk/transactions |
+| Sum totals across K regions | Average `O(N)` | `O(K)` accumulators |
+| Merge counts across P partitions | Scales with partitions and metrics | Guard against duplicate attempt merging |
+| Multi-window reconciliation | Scales with live key-window pairs | TTL, watermarks, checkpoint state |
 
-Trong ví dụ Java, `seen` chứa nhiều nhất `D` ID của các record parse hợp lệ; `decisions` chứa đúng `N` phần tử. Đọc đi đọc lại `decisions` bằng vài Stream để tạo metric vẫn giữ tổng thời gian `O(N)` theo số lượt hữu hạn, nhưng tăng chi phí thực tế. Với batch lớn, có thể cập nhật các counter ngay khi tạo decision rồi xuất sổ quyết định ra streaming sink; cần đảm bảo các counter và side output được commit nhất quán.
+In the Java example, `seen` holds at most `D` valid IDs; `decisions` holds all `N` items. Scanning `decisions` repeatedly with multiple Streams stays `O(N)` asymptotically yet raises practical constant costs. For massive batches, increment counters inline as decisions are created and stream the ledger out to an audit sink, coordinating counter updates and side outputs consistently.
 
-Không dùng `int` cho counter có thể vượt miền số nguyên 32-bit; `long` rộng hơn nhưng vẫn có giới hạn, và `Math.addExact` giúp phát hiện tràn. Bộ đếm phải ghi rõ lúc nào reset, ví dụ mỗi batch hoặc mỗi checkpoint, và không được giữ một `static AtomicLong` vô tình cộng xuyên nhiều run.
+Never use 32-bit `int` for counters that can overflow; `long` gives headroom, and `Math.addExact` catches overflows. Define explicitly when counters reset—per batch or per checkpoint—and never leave a `static AtomicLong` leaking totals across runs.
 
-## 17. Kiểm thử bất biến đối chiếu
+## 17. Testing Reconciliation Invariants
 
-Một bộ kiểm thử có ích không chỉ kiểm tra công thức tổng mà còn kiểm tra **tính đúng của từng quyết định**.
+A thorough test suite checks **individual decisions** as well as total equations.
 
-| Trường hợp | Dữ liệu | Kết quả cần đạt |
+| Case | Data | Expected Outcome |
 | --- | --- | --- |
-| Batch rỗng | Không có dòng | `0 = 0 + 0 + 0`; không lỗi |
-| Tất cả thành công | N bản PAID hợp lệ, ID khác nhau | `success = N` |
-| Tất cả bị loại | N bản CANCELLED hợp lệ | `rejected = N` |
-| Tất cả lỗi | Mọi dòng sai schema | `failed = N` và có reason |
-| Trùng canonical | `100.0` và `100.00` cùng ID | Một accepted, một rejected duplicate |
-| Xung đột cùng ID | Payload khác ở bản thứ hai | FAIL/CONFLICT theo policy ví dụ |
-| Lỗi và policy cùng đúng | CANCELLED nhưng amount không parse được | Một FAILED, không đồng thời REJECTED |
-| Số tiền bằng 0 | PAID amount 0 | SUCCESS hợp lệ, không coi là missing |
-| Region alias/chữ hoa | `" hcm "` | Nhóm HCM nếu quy tắc cho phép |
-| Số tiền âm / sai format | `-5.00`, `oops` | FAILED/BAD_AMOUNT |
-| Filter thay đổi | Đổi policy PAID/CANCELLED | Reason và tổng được tính lại đúng, có rule version |
-| Join nhiều dòng | Một event khớp nhiều reference | Metric input và join output có đơn vị riêng |
-| Chạy lại cùng input | Hai lần gọi `run(input)` | Kết quả bằng nhau trong phạm vi batch ví dụ |
-| Job lỗi ở 40/100 | Đọc/đánh giá được 40, còn 60 | Trạng thái INCOMPLETE, không đánh 60 là FAILED |
-| Retry partition | Attempt cũ crash, attempt mới commit | Final metric chỉ tính attempt committed |
-| Late event | Event tới sau window trigger | REJECTED/LATE hoặc correction theo policy |
-| Conflict cần quarantine toàn key | Hai payload cùng ID trái nhau | Thu hồi/loại contribution cũ nếu policy yêu cầu |
-| Sink thất bại giữa commit | Một phần staging đã ghi | Không công bố `COMPLETED` giả |
-| Metric cùng reason nhiều lỗi | Một record có hai lỗi diagnostic | Terminal disposition vẫn chỉ một |
-| Input manifest không khớp | File thiếu 1 record | Báo thiếu theo snapshot/file, không tự tạo bản ghi giả |
+| Empty batch | Zero rows | `0 = 0 + 0 + 0`; zero errors |
+| All succeed | N valid PAID, unique IDs | `success = N` |
+| All rejected | N valid CANCELLED | `rejected = N` |
+| All failed | Every row bad schema | `failed = N` with reasons |
+| Canonical duplicate | `100.0` and `100.00` same ID | One accepted, one rejected duplicate |
+| Conflicting ID | Differing second payload | FAIL/CONFLICT per example policy |
+| Both policy and data error | CANCELLED with unparseable amount | Single FAILED, not also REJECTED |
+| Zero amount | PAID amount 0 | Valid SUCCESS, not treated as missing |
+| Region casing/whitespace | `" hcm "` | Grouped under HCM if rules permit |
+| Negative/bad amount | `-5.00`, `oops` | FAILED/BAD_AMOUNT |
+| Policy change | Flip PAID/CANCELLED rule | Recomputed reasons and totals under rule version |
+| Many-row join | Event matches multiple references | Separate units for input vs. join output |
+| Rerun same input | Two `run(input)` calls | Equal outputs in demo batch scope |
+| Job fails at 40/100 | 40 attempted, 60 unread | INCOMPLETE status, never mark 60 FAILED |
+| Partition retry | Old attempt crashes, new commits | Final metrics reflect committed attempt only |
+| Late event | Arrives past window trigger | REJECTED/LATE or correction per policy |
+| Whole-key quarantine on conflict | Two conflicting payloads same ID | Retract prior contribution if policy requires |
+| Sink fails mid-commit | Partial staging written | Never publish false `COMPLETED` |
+| Multi-diagnostic errors | Record has two diagnostic faults | Still exactly one terminal disposition |
+| Input manifest mismatch | File missing 1 record | Report missing per snapshot/file; never invent rows |
 
-### Các bất biến bổ sung nên kiểm tra
+### Additional Invariants to Verify
 
-**Bất biến phân hoạch cuối:**
+**Final partition invariant:**
 
 \[
 N_{\mathrm{input}}=
 N_{\mathrm{success}}+N_{\mathrm{rejected}}+N_{\mathrm{failed}}
 \]
 
-khi batch hoàn chỉnh và mọi record có một disposition.
+when the batch completes and every record has one disposition.
 
-**Bất biến lý do (mỗi record một reason):**
+**Reason invariant (one reason per record):**
 
 \[
 N_{\mathrm{input}}=\sum_r N_{\mathrm{reason}=r}.
 \]
 
-Nếu một record có nhiều diagnostic, công thức này không áp dụng cho **số lần xuất hiện lỗi**.
+If one record emits multiple diagnostics, this equation does not hold for **fault occurrence counts**.
 
-**Bất biến tổng hợp:**
+**Aggregation invariant:**
 
 \[
 \sum_g \mathrm{groupCount}(g)=N_{\mathrm{success}},
 \]
 
-nếu mỗi successful record tạo đúng một contribution và không bị join nhân dòng.
+when each successful record contributes once with no join expansion.
 
-**Bất biến số tiền:**
+**Monetary invariant:**
 
 \[
 \sum_g \mathrm{groupAmount}(g)=
 \sum_{\mathrm{success\ records}}\mathrm{amount},
 \]
 
-với cùng đơn vị, scale và chính sách xử lý correction.
+using consistent units, scale, and correction handling.
 
-**Bất biến manifest:**
+**Manifest invariant:**
 
 \[
 N_{\mathrm{expected}}=
 N_{\mathrm{attempted}}+N_{\mathrm{unprocessed}}
 \]
 
-chỉ khi số expected được nguồn đáng tin xác nhận và snapshot đang được xét nhất quán.
+only when expected count is confirmed by a reliable source and consistent snapshot.
 
-**Bất biến committed attempt:** không có hai attempt cùng một logical partition cùng đóng góp vào bảng kết quả cuối, trừ khi có cơ chế hợp nhất idempotent đã được chứng minh đúng.
+**Committed-attempt invariant:** no two attempts of the same logical partition contribute to final output unless merged via a provably idempotent protocol.
 
-### Property-based testing
+### Property-Based Testing
 
-Sinh dữ liệu ngẫu nhiên từ các nhóm hợp lệ, không hợp lệ, duplicate và conflict. Kiểm tra mọi input tạo một decision, reason/disposition không mâu thuẫn, count được cộng đúng. Khi hoán vị input, **không tự đòi cùng winner** nếu policy là first-valid-seen; thay vào đó, thử một resolver theo revision/source authority nếu nghiệp vụ đòi độc lập thứ tự đầu vào.
+Generate randomized batches mixing valid, invalid, duplicate, and conflicting inputs. Verify every input yields one decision, reasons/dispositions never contradict, and counts add up. When permuting input order, **never demand identical winners** under first-valid-seen; instead test an authoritative revision-based resolver if order independence is required.
 
-Có thể sinh các bộ dữ liệu mà mọi ID đều duy nhất để kiểm tra việc hoán vị **không đổi** count và doanh thu theo khu vực. Sau đó sinh dữ liệu có conflict để kiểm tra ảnh hưởng của chính sách phân xử đã được chọn.
+Generate datasets where all IDs are unique to prove permutations leave regional counts and revenue **invariant**. Then inject conflicts to verify arbitration behavior per policy.
 
-## 18. Các sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đếm input và output | Không biết chênh lệch do filter, duplicate hay lỗi | Phân loại reason/disposition |
-| Cộng các bộ đếm từ nhiều stage | Đếm chồng một record nhiều lần | Tách stage metrics và terminal decisions |
-| Một record vừa rejected vừa failed | `success + rejected + failed > input` | Quy tắc ưu tiên, một disposition cuối |
-| Biến missing thành amount 0 | Che lỗi dữ liệu | Giữ FAILED/quarantine, 0 chỉ cho giá trị thật |
-| Gọi bản phát lại là lỗi source | Phóng đại tỷ lệ failed | REJECTED_DUPLICATE riêng theo policy |
-| Chọn bản đầu của conflict mà không báo | Dữ liệu mâu thuẫn bị che | Resolver theo version hoặc CONFLICT rõ |
-| Đếm số nhóm `K` như số successful records | Báo cáo sai quy mô | Tổng `count` theo nhóm |
-| So input trực tiếp với join output | Báo thiếu/nhân giả khi join một-nhiều | Theo dõi cardinality `m_i` |
-| Đánh dấu mọi dòng chưa đọc là FAILED | Bịa lỗi chất lượng khi job crash | Nêu attempted/unprocessed, ABORTED |
-| Cộng counter của retry attempt | Double count logical batch | Chỉ commit một attempt hoặc merge idempotent |
-| Count success trước khi sink commit rồi gọi final | Báo cáo kết quả chưa bền | Phân biệt classified success và committed output |
-| Dùng `static Map`/counter qua nhiều run | Batch sau kế thừa số liệu cũ | State per-run/partition/window |
-| Không ghi rule/reference version | Replay thay số lượng, khó giải trình | Metadata/version cho mọi quyết định |
-| Bỏ audit các dòng bị filter | Không chứng minh conservation | Side output, reason và kiểm chứng theo input |
-| Giữ mọi decision trong RAM với N rất lớn | Hết heap dù thuật toán tuyến tính | Stream audit ra sink, giữ counter/key state có giới hạn |
+| Counting only inputs and outputs | Cannot separate filtering, duplicates, or errors | Classify reasons and dispositions |
+| Summing counters from multiple stages | Double-counts single records across stages | Separate stage metrics from terminal decisions |
+| Marking a record both rejected and failed | `success + rejected + failed > input` | Prioritized rules, single final disposition |
+| Turning missing values into amount 0 | Hides bad data | Keep FAILED/quarantine; 0 only for true zeros |
+| Calling redeliveries source failures | Inflates failure rate | Separate `REJECTED_DUPLICATE` per policy |
+| Silently picking first record on conflict | Hides conflicting data | Versioned resolver or explicit `CONFLICT` |
+| Reporting group count `K` as successful records | Misstates volume | Sum `count` across groups |
+| Comparing input directly to join output | False omissions/duplicates on 1:N joins | Track cardinality `m_i` |
+| Marking unread lines FAILED on crash | Fabricates quality failures | Track attempted/unprocessed, set `ABORTED` |
+| Adding counters from retried attempts | Double-counts logical batch | Count committed attempts or idempotent merge |
+| Treating pre-commit `success` as final | Reports unpersisted results | Separate classified success from committed output |
+| Keeping `static Map`/counters across runs | Future batches inherit stale totals | Scope state per run/partition/window |
+| Omitting rule/reference versions | Reruns shift numbers inexplicably | Attach version metadata to all decisions |
+| Skipping audit on filtered rows | Breaks conservation proof | Side outputs, reasons, and input reconciliation |
+| Holding all decisions in RAM for huge N | Exhausts heap despite `O(N)` logic | Stream audits to sink; keep bounded state |
 
-## 19. Bài tập vận dụng
+## 19. Practical Exercise
 
-Một hệ thống thanh toán xử lý batch từ 20 file trong object store, mỗi file chứa từ 100.000 đến 1.000.000 bản ghi. Mỗi record gồm `tenantId`, `eventId`, `revision`, `status`, `region`, `currency`, `amount`, `eventTime` và `sourcePosition`.
+A payment system processes batches from 20 files in object storage, each holding 100,000 to 1,000,000 records. Each record has `tenantId`, `eventId`, `revision`, `status`, `region`, `currency`, `amount`, `eventTime`, and `sourcePosition`.
 
 Pipeline:
 
 ```text
 manifest / input snapshot
    → parse + normalize
-   → dedup và resolve revision
-   → join bảng tham chiếu region/currency
-   → filter giao dịch PAID
-   → group theo (region, businessDay)
+   → dedup and resolve revision
+   → join region/currency reference tables
+   → filter PAID transactions
+   → group by (region, businessDay)
    → aggregate amount/count
-   → validate kết quả
+   → validate results
    → commit accepted / rejected / quarantine / metrics
 ```
 
-Thử giải quyết các yêu cầu:
+Work through these requirements:
 
-1. Định nghĩa **đơn vị đếm** `N_input` (message, logical record hay unique event), phạm vi batch, manifest và dữ liệu nguồn có quyền thay đổi hay không.
-2. Xây bảng quyết định cho `SUCCESS`, `REJECTED` và `FAILED`. Trong đó phân biệt duplicate giống nhau, xung đột cùng revision, source region không tồn tại, amount không hợp lệ và status không được tính doanh thu.
-3. Thiết kế `Decision` có đúng một disposition, reason code, sourcePosition và policyVersion; mô tả các nhánh phụ nếu một record có nhiều diagnostic.
-4. Chọn hai bộ đếm khác nhau cho **đã phân loại** và **đã commit**. Khi sink trả timeout sau lệnh commit, trạng thái final được quyết định thế nào?
-5. Đề xuất cách đối chiếu từ `inputCount` tới số kết quả sau join, rồi từ số contribution thành công tới số nhóm, không so hai cardinality khác đơn vị.
-6. Viết Java 17 dùng `Collectors.groupingBy` hoặc accumulator cục bộ để tạo `countByReason` và `amountByRegion` từ các decision thành công.
-7. Với 100 record trong manifest, 60 đã thử, trong đó 40 success, 15 rejected, 5 failed, giải thích trạng thái của 40 record chưa đọc khi job bị hủy.
-8. Thiết kế cơ chế retry cho một partition đã ghi partial staging, bảo đảm counters của attempt lỗi không bị cộng vào final report.
-9. Nêu chính sách khi hai payload của cùng event ID có số tiền khác và revision không xác thực: có quarantine cả key không, và nếu đã cộng tiền trước đó thì rút lại ra sao?
-10. Đề xuất metric cho từng file/partition/source và cảnh báo theo reason; tránh gắn eventId làm nhãn metric có cardinality vô hạn.
-11. Tạo ít nhất mười test bao gồm all-success, all-rejected, all-failed, parse lỗi trước filter, duplicate canonical, conflict, late event, join one-to-many, retry, abort và correction đổi nhóm.
-12. Giải thích ngưỡng cho phép lỗi của batch nếu source hôm nay có tỷ lệ FAILED tăng mạnh, và cách lưu bằng chứng để chạy lại theo cùng input/rule/reference version.
+1. Define the **counting unit** `N_input` (message, logical record, or unique event), batch scope, manifest, and whether source data may mutate.
+2. Build a decision table for `SUCCESS`, `REJECTED`, and `FAILED`, distinguishing identical duplicates, same-revision conflicts, missing region lookups, invalid amounts, and revenue-ineligible statuses.
+3. Design `Decision` carrying one disposition, reason code, `sourcePosition`, and `policyVersion`; describe secondary diagnostics if a record has multiple errors.
+4. Separate counters for **classified** vs. **committed**. If the sink times out after commit, how is final status resolved?
+5. Design reconciliation from `inputCount` through joined outputs, and from successful contributions to group counts, never equating mismatched units.
+6. Write Java 17 using `Collectors.groupingBy` or local accumulators to produce `countByReason` and `amountByRegion` from successful decisions.
+7. With 100 records in the manifest and 60 attempted (40 success, 15 rejected, 5 failed), explain the status of the 40 unread records if the job is canceled.
+8. Design retry handling for a partition with partial staging so failed-attempt counters never enter the final report.
+9. Define the policy when two payloads sharing an event ID differ in amount without verifiable revisions: do you quarantine the whole key, and if prior revenue was already counted, how is it retracted?
+10. Design metrics per file/partition/source and reason-based alerts without attaching unbounded `eventId` labels.
+11. Write at least ten test cases covering all-success, all-rejected, all-failed, parse failure before filter, canonical duplicate, conflict, late event, one-to-many join, retry, abort, and group-changing corrections.
+12. Explain acceptable batch error thresholds if today's source spikes in `FAILED` records, and how to retain audit evidence for exact replays under matching input/rule/reference versions.
 
-**Tiêu chí hoàn thành:** reviewer có thể truy từng logical record đến **một quyết định cuối**, tái tạo số liệu từng partition rồi toàn batch, giải thích mọi chênh lệch trước/sau join/group, và xác nhận rằng chỉ số đã công bố phản ánh kết quả **được commit**, không phải dữ liệu dở dang từ attempt lỗi.
+**Completion criteria:** a reviewer can trace every logical record to **one final decision**, reconstruct per-partition and batch-wide totals, explain every cardinality change across joins/grouping, and confirm published numbers reflect **committed** outputs rather than incomplete failed attempts.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đối chiếu batch không phải việc lấy input trừ output rồi gọi phần chênh lệch là lỗi.** Muốn kết luận số liệu đúng, phải định nghĩa cùng đơn vị đếm, cùng ranh giới, đúng một disposition cho mỗi bản ghi và reason code giải thích được. Khi batch hoàn chỉnh, bất biến `input = success + rejected + failed` là một công cụ mạnh; khi job dừng, cần ghi thêm attempted/unprocessed và trạng thái chưa commit.
+**Batch reconciliation is not subtracting output from input and calling the difference errors.** To prove numbers are right, enforce one counting unit, one boundary, one disposition per record, and explainable reason codes. For completed batches, `input = success + rejected + failed` is a powerful invariant; when jobs stop early, also record attempted/unprocessed counts and uncommitted states.
 
-Trong DATA_PROCESSING, các phép `filter`, dedup, `flatMap`, join, group, aggregate và top-K làm số dòng thay đổi theo những cách khác nhau. Hãy đối chiếu tại từng điểm đổi cardinality, kiểm tra cả số tiền, tách metric theo attempt khỏi metric logical committed, quản lý retry/checkpoint/window và giữ decision ledger để audit. **Một batch đáng tin là batch có thể giải thích mọi record đi đâu, có được dùng không, vì sao và đã được công bố thành công hay chưa.**
-
+In DATA_PROCESSING, `filter`, dedup, `flatMap`, joins, grouping, aggregation, and top-K each shift row counts differently. Reconcile at every cardinality transition, reconcile monetary values too, separate attempt metrics from committed logical metrics, manage retries/checkpoints/windows, and retain a decision ledger for auditing. **A trustworthy batch can explain where every single record went, whether it was used, why, and whether it was durably published.**

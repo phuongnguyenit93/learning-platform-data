@@ -1,223 +1,223 @@
-# Lab chẩn đoán lỗi cổng, DNS, permission và entrypoint từ bằng chứng vận hành
+# Lab Diagnosing Port, DNS, Permission, and Entrypoint Failures from Operational Evidence
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Một container có thể được tạo thành công nhưng ứng dụng vẫn không phục vụ được yêu cầu. Client có thể không kết nối được qua host port; container không phân giải được hostname của service khác; process bị từ chối đọc file được mount; hoặc runtime không khởi chạy được executable được khai báo làm entrypoint.
+A container can be created successfully yet still fail to serve requests. Clients might fail to connect through a host port; a container might fail to resolve another service's hostname; a process might be denied read access to a mounted file; or the runtime might fail to launch the executable declared as the entrypoint.
 
-Các triệu chứng này dễ bị gộp thành một nhận định chung như “container không chạy”. Cách xử lý hiệu quả là phân loại lỗi theo lớp và thu thập bằng chứng trước khi thay đổi cấu hình:
+These symptoms are easily lumped into a generic claim like "the container isn't running." An effective approach classifies failures by layer and gathers evidence before changing configuration:
 
-- **Port và listener:** kiểm tra ứng dụng lắng nghe ở địa chỉ/port nào, container port được publish ra host ra sao và client đang kết nối từ đâu.
-- **DNS và network:** kiểm tra hostname có phân giải trong đúng network namespace, container có chung network và route hay không.
-- **Permission:** đối chiếu user/UID/GID của process với owner, group, mode và mount option của file hoặc volume.
-- **Entrypoint và command:** xác minh image config, executable, shebang, quyền thực thi, kiến trúc binary và exit code.
-- **Runtime evidence:** dùng inspect, logs, events, process state và trạng thái health để xác định lỗi xuất hiện ở giai đoạn nào.
+- **Ports and listeners:** check which address/port the application listens on, how the container port is published to the host, and where the client is connecting from.
+- **DNS and networking:** check whether hostnames resolve inside the proper network namespace and whether containers share a network and route.
+- **Permissions:** compare the process's user/UID/GID against the owner, group, mode, and mount options of files or volumes.
+- **Entrypoint and command:** verify image config, executable path, shebang, execute permissions, binary architecture, and exit code.
+- **Runtime evidence:** use `inspect`, `logs`, `events`, process state, and health status to pinpoint which stage failed.
 
-Bài học thuộc chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân loại lỗi port, DNS, permission và entrypoint từ triệu chứng.
-- Thu thập trạng thái, cấu hình và log bằng Docker CLI.
-- Phân biệt host port với container port và listener address.
-- Xác định lỗi DNS do sai service name hoặc network membership.
-- Kiểm tra route, resolver và khả năng kết nối TCP.
-- Đối chiếu UID/GID, file ownership, mode và mount.
-- Đọc Entrypoint/Cmd và xác định nguyên nhân process không khởi chạy.
-- Dùng một phép thử có kiểm soát để xác nhận giả thuyết.
-- Sửa đúng lớp cấu hình và chạy lại phép kiểm chứng.
-- Ghi lại bằng chứng trước/sau, cleanup tài nguyên lab an toàn.
+- Classify port, DNS, permission, and entrypoint failures from symptoms.
+- Collect status, configuration, and logs using the Docker CLI.
+- Distinguish host ports from container ports and listener addresses.
+- Identify DNS failures caused by wrong service names or network membership.
+- Inspect routes, resolvers, and TCP connectivity.
+- Compare UID/GID, file ownership, modes, and mounts.
+- Read `Entrypoint`/`Cmd` and determine why a process fails to start.
+- Use a controlled test to confirm or refute a hypothesis.
+- Fix the exact configuration layer and re-run verification checks.
+- Record before/after evidence and safely clean up lab resources.
 
-## Nguyên tắc điều tra: triệu chứng, bằng chứng, giả thuyết và phép thử
+## Investigation Principle: Symptom, Evidence, Hypothesis, and Test
 
-Không bắt đầu bằng việc thay đổi nhiều tham số cùng lúc. Với mỗi lỗi, thực hiện theo chuỗi:
+Do not begin by changing multiple parameters at once. For each failure, follow this sequence:
 
-1. **Ghi nhận triệu chứng:** thông báo lỗi, thời điểm, client, container và thao tác vừa thực hiện.
-2. **Thu thập bằng chứng:** inspect, logs, events, listener, DNS response, mount và permission.
-3. **Đặt giả thuyết:** nêu nguyên nhân cụ thể có thể giải thích bằng chứng.
-4. **Chọn phép thử phân biệt:** thay đổi hoặc truy vấn tối thiểu để xác nhận hay bác bỏ giả thuyết.
-5. **Sửa nguyên nhân:** chỉ thay port, network, ownership hoặc command liên quan.
-6. **Kiểm chứng lại:** chạy cùng phép thử và xác nhận hành vi mong đợi.
-7. **Lưu kết quả:** ghi lại cấu hình trước/sau và bằng chứng đã loại bỏ secret.
+1. **Record the symptom:** error message, timestamp, client, container, and recent action.
+2. **Gather evidence:** `inspect`, `logs`, `events`, listeners, DNS responses, mounts, and permissions.
+3. **Form a hypothesis:** state a concrete cause that explains the observed evidence.
+4. **Pick a discriminating test:** make a minimal query or change to confirm or refute the hypothesis.
+5. **Fix the root cause:** alter only the relevant port, network, ownership, or command setting.
+6. **Re-verify:** run the same check and confirm the expected behavior.
+7. **Save results:** record before/after configuration and evidence with secrets removed.
 
-Ví dụ, connection refused không tự động có nghĩa DNS lỗi. Nếu hostname đã phân giải thành IP nhưng port không có listener, sửa DNS sẽ không giải quyết được. Tương tự, Permission denied thường cần kiểm tra UID/GID và mount policy trước khi thử chạy container bằng root.
+For instance, `connection refused` does not automatically imply a DNS failure. If the hostname already resolves to an IP yet no listener exists on that port, changing DNS settings will not solve it. Similarly, `Permission denied` usually calls for checking UID/GID and mount policies before trying to run the container as `root`.
 
-## Chuẩn bị lab và phạm vi tài nguyên
+## Preparing the Lab and Resource Scope
 
-### Yêu cầu
+### Requirements
 
-Cần Docker Engine hoặc Docker Desktop hoạt động, quyền tạo container/network/volume và một terminal có Docker CLI. Lab sử dụng các image phổ biến:
+A working Docker Engine or Docker Desktop installation, permissions to create containers/networks/volumes, and a terminal with the Docker CLI are required. The lab uses common images:
 
-- nginx:alpine để tạo HTTP server.
-- alpine:3.21 làm client và môi trường kiểm tra permission.
-- nicolaka/netshoot làm toolbox có ss, dig, nc và các tiện ích mạng.
+- `nginx:alpine` to run an HTTP server.
+- `alpine:3.21` as a client and permission-testing environment.
+- `nicolaka/netshoot` as a toolbox providing `ss`, `dig`, `nc`, and networking utilities.
 
-Nếu môi trường không cho phép tải netshoot, có thể dùng toolbox được tổ chức phê duyệt có các tiện ích tương đương. Không cần cài công cụ debug vào image ứng dụng.
+If the environment blocks pulling `netshoot`, use an organization-approved toolbox with equivalent utilities. You do not need to install debugging tools into application images.
 
-### Tên tài nguyên lab
+### Lab Resource Names
 
-Các tên sau dành riêng cho bài thực hành:
+The following names are reserved for this lab:
 
-| Loại | Tên |
+| Type | Name |
 |---|---|
-| Network | lab-app, lab-data |
-| Container web sai port | web-port-bad |
-| Container web đúng port | web-port-ok |
-| Backend DNS | backend |
-| Client DNS | client |
-| Volume permission | perm-lab |
-| Volume test file | /data/report.txt |
-| Image entrypoint lỗi | lab/entrypoint-bad |
-| Image entrypoint đúng | lab/entrypoint-ok |
+| Network | `lab-app`, `lab-data` |
+| Web container (wrong port) | `web-port-bad` |
+| Web container (right port) | `web-port-ok` |
+| DNS backend | `backend` |
+| DNS client | `client` |
+| Permission volume | `perm-lab` |
+| Volume test file | `/data/report.txt` |
+| Broken entrypoint image | `lab/entrypoint-bad` |
+| Working entrypoint image | `lab/entrypoint-ok` |
 
-Trước khi bắt đầu, kiểm tra các tên này chưa được dùng cho tài nguyên khác:
+Before starting, verify these names are not already in use by other resources:
 
     docker ps -a
     docker network ls
     docker volume ls
     docker image ls
 
-Nếu có tên trùng, chọn tên khác cho toàn bộ bài lab. Không xóa tài nguyên không rõ owner.
+If any name collides, pick different names for the entire lab. Never remove resources with unknown owners.
 
-## Phần A: Chẩn đoán lỗi port và listener
+## Part A: Diagnosing Port and Listener Failures
 
-### Tình huống
+### Scenario
 
-Nginx mặc định lắng nghe TCP port 80 trong container. Người vận hành publish host port 18081 tới container port 8080. Container ở trạng thái Running nhưng client gọi http://127.0.0.1:18081 không nhận được response.
+Nginx listens on TCP port 80 inside the container by default. The operator publishes host port 18081 to container port 8080. The container is `Running`, yet a client calling `http://127.0.0.1:18081` receives no response.
 
-### Bước 1: Tạo container với mapping sai
+### Step 1: Create a Container with Wrong Mapping
 
     docker run -d \
       --name web-port-bad \
       -p 127.0.0.1:18081:8080 \
       nginx:alpine
 
-Cấu trúc mapping là:
+Mapping structure:
 
     host-address:host-port:container-port
 
-Trong lệnh trên:
-- Host bind address: 127.0.0.1.
-- Host port: 18081.
-- Container port: 8080.
-- Nginx mặc định lắng nghe: 80.
+In this command:
+- Host bind address: `127.0.0.1`.
+- Host port: `18081`.
+- Container port: `8080`.
+- Nginx default listen port: `80`.
 
-Docker không tự đổi port ứng dụng từ 80 sang 8080. Mapping hiện tại chuyển traffic tới port 8080 bên trong container, nơi Nginx không lắng nghe.
+Docker does not automatically reconfigure the application's port from 80 to 8080. The current mapping forwards traffic to port 8080 inside the container, where Nginx is not listening.
 
-### Bước 2: Thu thập runtime evidence
+### Step 2: Gather Runtime Evidence
 
-Kiểm tra trạng thái:
+Check status:
 
     docker ps -a --filter name=web-port-bad
     docker inspect web-port-bad
 
-Kiểm tra port mapping:
+Check port mapping:
 
     docker port web-port-bad
     docker inspect --format '{{json .HostConfig.PortBindings}}' web-port-bad
 
-Kiểm tra log:
+Check logs:
 
     docker logs --tail 100 web-port-bad
 
-Nginx có thể khởi động bình thường và log không có lỗi. Điều đó phù hợp với giả thuyết ứng dụng vẫn chạy nhưng mapping sai.
+Nginx may start normally with error-free logs. That matches the hypothesis that the application is running while the mapping is wrong.
 
-### Bước 3: Kiểm tra listener trong network namespace
+### Step 3: Inspect Listeners in the Network Namespace
 
-Dùng toolbox chia sẻ network namespace của container:
+Use the toolbox sharing the container's network namespace:
 
     docker run --rm \
       --network container:web-port-bad \
       nicolaka/netshoot \
       ss -lnt
 
-Kết quả dự kiến cho thấy Nginx lắng nghe port 80, không phải 8080. Có thể xác minh cấu hình Nginx:
+Expected output shows Nginx listening on port 80, not 8080. You can also verify Nginx's config:
 
     docker exec web-port-bad nginx -T
 
-Lệnh docker exec ở đây gọi trực tiếp executable nginx, không cần shell trong container.
+Here `docker exec` invokes the `nginx` executable directly without requiring a shell inside the container.
 
-Nếu không dùng netshoot, có thể kiểm tra bằng cách chạy một client trong cùng network hoặc dùng công cụ host tham gia network namespace. Không kết luận port từ riêng thông tin EXPOSE trong image; EXPOSE là metadata, không chứng minh process đang listen.
+Without `netshoot`, you can test by running a client on the same network or using host tools entering the network namespace. Do not infer active ports solely from `EXPOSE` in the image; `EXPOSE` is metadata and does not prove a process is listening.
 
-### Bước 4: Thử kết nối và xác định lớp lỗi
+### Step 4: Test Connectivity and Identify the Failure Layer
 
-Từ host:
+From the host:
 
     curl -v http://127.0.0.1:18081/
 
-Từ toolbox:
+From the toolbox:
 
     docker run --rm \
       --network container:web-port-bad \
       nicolaka/netshoot \
       nc -vz 127.0.0.1 80
 
-Phép thử thứ hai xác nhận listener nội bộ trên port 80. Nếu kết nối nội bộ thành công nhưng host mapping không đến được port đó, cần đối chiếu port binding.
+The second test confirms an internal listener on port 80. When internal connectivity works yet host mapping fails to reach that port, inspect the port binding.
 
-### Bước 5: Sửa mapping
+### Step 5: Fix the Mapping
 
-Dừng và xóa container lab sai:
+Stop and remove the misconfigured lab container:
 
     docker rm -f web-port-bad
 
-Tạo lại với host port 18081 map tới container port 80:
+Recreate with host port 18081 mapped to container port 80:
 
     docker run -d \
       --name web-port-ok \
       -p 127.0.0.1:18081:80 \
       nginx:alpine
 
-Kiểm tra:
+Verify:
 
     docker port web-port-ok
     curl -i http://127.0.0.1:18081/
 
-Response HTTP từ Nginx xác nhận đường đi host port tới listener container đã hoạt động.
+An HTTP response from Nginx confirms the path from host port to container listener works.
 
-### Phân biệt các trường hợp port
+### Distinguishing Port Cases
 
-| Triệu chứng | Bằng chứng cần xem | Nguyên nhân có thể |
+| Symptom | Evidence to Inspect | Possible Cause |
 |---|---|---|
-| Host nhận connection refused | Port binding và listener nội bộ | Mapping tới port không có listener hoặc process chưa chạy |
-| Host timeout | Route, firewall, bind address và policy | Packet bị drop hoặc đường đi không thông |
-| Container khác gọi service bị refused | Listener address/port của service | App chỉ bind loopback hoặc sai container port |
-| Host gọi được nhưng container khác không gọi được | Network membership và DNS | Service không chung network hoặc client dùng sai hostname |
-| Port không truy cập từ máy khác | Host bind address | Port chỉ publish trên 127.0.0.1 |
-| docker port không có output | HostConfig.PortBindings | Container không publish port hoặc khai báo sai |
+| Host gets `connection refused` | Port bindings and internal listeners | Mapping targets a port with no listener, or process stopped |
+| Host times out | Routes, firewalls, bind addresses, and policies | Packets dropped or route broken |
+| Another container gets refused calling service | Service listener address/port | App binds only to loopback or wrong container port |
+| Host reaches app but another container cannot | Network membership and DNS | Services not on shared network or client uses wrong hostname |
+| Port unreachable from other machines | Host bind address | Port published only on `127.0.0.1` |
+| `docker port` produces no output | `HostConfig.PortBindings` | Container publishes no ports or flag misconfigured |
 
-Không cần publish port để hai container cùng user-defined network giao tiếp với nhau. Container-to-container thường dùng service/container name và container port.
+You do not need to publish ports for two containers on the same user-defined network to communicate. Container-to-container traffic typically uses service/container names and container ports.
 
-## Phần B: Chẩn đoán lỗi DNS do khác network
+## Part B: Diagnosing DNS Failures Across Separate Networks
 
-### Tình huống
+### Scenario
 
-Container backend chạy trên network lab-data. Client chạy trên network lab-app và gọi hostname backend. Docker embedded DNS không đăng ký tên service trong network mà client không tham gia.
+The `backend` container runs on network `lab-data`. The `client` runs on network `lab-app` and queries hostname `backend`. Docker's embedded DNS does not register service names in networks the client has not joined.
 
-### Bước 1: Tạo hai network
+### Step 1: Create Two Networks
 
     docker network create lab-app
     docker network create lab-data
 
-Kiểm tra:
+Check:
 
     docker network ls
 
-User-defined bridge network cung cấp DNS tích hợp cho các container tham gia cùng network. Hai network độc lập có phạm vi DNS riêng.
+A user-defined bridge network provides embedded DNS for containers participating in that same network. Two independent networks maintain separate DNS scopes.
 
-### Bước 2: Chạy backend
+### Step 2: Run the Backend
 
     docker run -d \
       --name backend \
       --network lab-data \
       nginx:alpine
 
-Kiểm tra network membership:
+Check network membership:
 
     docker network inspect lab-data
     docker inspect --format '{{json .NetworkSettings.Networks}}' backend
 
-Xác nhận backend chỉ tham gia lab-data.
+Confirm `backend` belongs only to `lab-data`.
 
-### Bước 3: Chạy client trong network khác
+### Step 3: Run the Client on a Different Network
 
     docker run -d \
       --name client \
@@ -225,54 +225,54 @@ Xác nhận backend chỉ tham gia lab-data.
       alpine:3.21 \
       sleep 3600
 
-Thử phân giải hostname:
+Try resolving the hostname:
 
     docker exec client nslookup backend
 
-Kết quả không phân giải được là bằng chứng client chưa thấy tên backend trong DNS của network hiện tại. Không cần đổi DNS server công cộng; vấn đề là phạm vi network membership.
+Failure to resolve is evidence that `client` cannot see the name `backend` in the DNS of its current network. Do not change public DNS servers; the issue is network membership scope.
 
-### Bước 4: Kiểm tra resolver và network
+### Step 4: Inspect the Resolver and Networks
 
     docker exec client cat /etc/resolv.conf
     docker network inspect lab-app
     docker network inspect lab-data
 
-Trong user-defined network, Docker thường cung cấp embedded DNS resolver. Tên container và network alias được phân giải trong phạm vi network phù hợp.
+On user-defined networks, Docker typically provides an embedded DNS resolver. Container names and network aliases resolve within the appropriate network scope.
 
-Nếu hostname sai, cần sửa tên. Nếu hostname đúng nhưng container không cùng network, cần thay đổi network membership theo kiến trúc được phép.
+If the hostname is misspelled, fix the name. If the hostname is right yet containers are on separate networks, update network membership according to allowed architecture.
 
-### Bước 5: Kết nối backend vào network chung
+### Step 5: Connect the Backend to the Shared Network
 
     docker network connect lab-app backend
 
-Kiểm tra lại:
+Re-check:
 
     docker network inspect lab-app
     docker exec client nslookup backend
 
-Thử HTTP:
+Test HTTP:
 
     docker exec client wget -qO- http://backend/
 
-Kết quả HTML mặc định từ Nginx chứng minh client phân giải được tên và kết nối được backend qua network chung.
+Default HTML from Nginx proves `client` resolves the name and connects to `backend` over the shared network.
 
-### Bước 6: Rút ra cách sửa bền vững
+### Step 6: Establish a Durable Fix
 
-Trong môi trường thật, khai báo network rõ ràng trong Compose hoặc cấu hình orchestrator. Không dựa vào IP container vì IP có thể thay đổi khi container được recreate.
+In real environments, declare networks explicitly in Compose or orchestrator configurations. Never rely on container IPs because IPs can change when containers are recreated.
 
-Nếu hai service cần giao tiếp, nối chúng vào một network chung có chủ đích. Không nối tất cả workload vào một network rộng chỉ để sửa lỗi DNS; network segmentation là một phần của ranh giới bảo mật.
+When two services must communicate, attach them intentionally to a shared network. Do not attach every workload to one broad network just to fix DNS errors; network segmentation is part of your security boundary.
 
-## Phần C: Chẩn đoán lỗi permission trên volume
+## Part C: Diagnosing Volume Permission Failures
 
-### Tình huống
+### Scenario
 
-Ứng dụng chạy bằng UID 10001 cần đọc file /data/report.txt trong named volume. File thuộc root và có mode 600. Container chạy bằng UID 10001 nhận Permission denied.
+An application running as UID `10001` needs to read `/data/report.txt` inside a named volume. The file is owned by `root` with mode `600`. The container running as UID `10001` receives `Permission denied`.
 
-### Bước 1: Tạo volume và file có quyền hạn chế
+### Step 1: Create a Volume and File with Restricted Permissions
 
     docker volume create perm-lab
 
-Tạo file bằng container chạy root:
+Create the file using a container running as `root`:
 
     docker run --rm \
       --user 0:0 \
@@ -280,19 +280,19 @@ Tạo file bằng container chạy root:
       alpine:3.21 \
       sh -c 'printf "lab report data\n" > /data/report.txt && chown 0:0 /data/report.txt && chmod 600 /data/report.txt'
 
-Kiểm tra owner và mode bằng container có công cụ:
+Check owner and mode with a container having standard utilities:
 
     docker run --rm \
       --mount source=perm-lab,target=/data \
       alpine:3.21 \
       ls -ln /data
 
-Kết quả dự kiến:
-- UID owner: 0.
-- GID owner: 0.
-- Mode: -rw-------.
+Expected output:
+- Owner UID: `0`.
+- Owner GID: `0`.
+- Mode: `-rw-------`.
 
-### Bước 2: Chạy bằng UID ứng dụng
+### Step 2: Run as the Application UID
 
     docker run --rm \
       --user 10001:10001 \
@@ -300,42 +300,42 @@ Kết quả dự kiến:
       alpine:3.21 \
       sh -c 'id; ls -ln /data; cat /data/report.txt'
 
-Lệnh cat sẽ thất bại vì UID 10001 không phải owner, không thuộc group được cấp quyền và file không cấp quyền cho others.
+`cat` will fail because UID `10001` is neither the owner, in an authorized group, nor granted `others` read access.
 
-Đây là bằng chứng permission ở filesystem. Container có thể Running và volume mount thành công nhưng process vẫn không có quyền đọc nội dung.
+This is filesystem-level permission evidence. A container can be `Running` with a successfully mounted volume while the process still lacks permission to read its contents.
 
-### Bước 3: Thu thập bằng chứng bổ sung
+### Step 3: Gather Additional Evidence
 
-Kiểm tra user cấu hình:
+Check configured user:
 
     docker inspect --format '{{.Config.User}}' CONTAINER_NAME
 
-Kiểm tra mount:
+Check mounts:
 
     docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
 
-Trong container debug, xem UID/GID và mode:
+In a debug container, inspect UID/GID and mode:
 
     id
     ls -ln /data
     stat /data/report.txt
 
-Với container đang chạy, có thể dùng docker exec gọi trực tiếp id, ls hoặc stat nếu image chứa các executable đó. Nếu image distroless không có công cụ, dùng toolbox hoặc host-side inspection theo quyền được phép.
+For a running container, you can call `id`, `ls`, or `stat` directly via `docker exec` if those executables exist in the image. If a distroless image lacks tools, use a toolbox or host-side inspection per allowed permissions.
 
-Cần phân biệt:
-- Permission trên file và thư mục cha.
-- Owner/group theo UID/GID numeric.
-- Read/write/execute bit.
-- Read-only mount.
-- User namespace mapping hoặc rootless mode.
-- SELinux/AppArmor label và policy.
-- ACL hoặc filesystem đặc thù.
+Distinguish:
+- Permissions on the file and parent directories.
+- Owner/group by numeric UID/GID.
+- Read/write/execute bits.
+- Read-only mounts.
+- User namespace mapping or rootless mode.
+- SELinux/AppArmor labels and policies.
+- ACLs or specialized filesystems.
 
-Quyền đọc file còn phụ thuộc execute permission trên từng thư mục cha. Một file có mode 644 vẫn không truy cập được nếu process không traverse được directory.
+Reading a file also depends on execute (`x`) permission on every parent directory. A file with mode `644` remains inaccessible if the process cannot traverse a parent directory.
 
-### Bước 4: Sửa quyền theo nguyên tắc least privilege
+### Step 4: Fix Permissions Following Least Privilege
 
-Trong lab, chuyển ownership cho UID/GID ứng dụng:
+In the lab, transfer ownership to the application UID/GID:
 
     docker run --rm \
       --user 0:0 \
@@ -343,7 +343,7 @@ Trong lab, chuyển ownership cho UID/GID ứng dụng:
       alpine:3.21 \
       sh -c 'chown 10001:10001 /data/report.txt && chmod 640 /data/report.txt'
 
-Kiểm tra lại:
+Verify again:
 
     docker run --rm \
       --user 10001:10001 \
@@ -351,73 +351,73 @@ Kiểm tra lại:
       alpine:3.21 \
       sh -c 'id; ls -ln /data; cat /data/report.txt'
 
-Lần này UID 10001 là owner và có quyền đọc. Mode 640 cũng cấp quyền đọc cho group, nhưng không cấp cho others.
+This time UID `10001` is the owner and has read access. Mode `640` also permits group reads while denying `others`.
 
-Trong production, quyền phải phù hợp user của ứng dụng và chính sách tổ chức. Có thể dùng init container hoặc bước chuẩn bị volume để đặt owner. Không dùng chmod 777 để né lỗi; cách đó mở quyền rộng cho mọi user và che giấu nguyên nhân.
+In production, permissions must align with the application's user and organizational policies. You can use an init container or volume preparation step to set ownership. Never use `chmod 777` to bypass errors; that grants broad access to all users and hides the root cause.
 
-### Bước 5: Kiểm tra mount read-only
+### Step 5: Check for Read-Only Mounts
 
-Một trường hợp khác là file có quyền ghi nhưng volume được mount read-only. Kiểm tra:
+Another case occurs when file permissions permit writing yet the volume is mounted read-only. Check:
 
     docker inspect --format '{{json .Mounts}}' CONTAINER_NAME
 
-Tìm RW: false hoặc cấu hình mount readonly. Nếu ứng dụng cần ghi, sửa mount mode theo yêu cầu; nếu dữ liệu cần chỉ đọc, giữ read-only và điều chỉnh ứng dụng không ghi vào đó.
+Look for `RW: false` or a `readonly` mount setting. If the application needs to write, adjust the mount mode as required; if data must stay read-only, keep `readonly` and configure the application not to write there.
 
-## Phần D: Chẩn đoán lỗi entrypoint và command
+## Part D: Diagnosing Entrypoint and Command Failures
 
-### Tình huống
+### Scenario
 
-Image khai báo ENTRYPOINT trỏ đến /app/start.sh, nhưng file không tồn tại trong image. Container không thể khởi chạy process chính.
+An image declares `ENTRYPOINT` pointing to `/app/start.sh`, yet the file does not exist in the image. The container cannot launch its main process.
 
-### Bước 1: Tạo Dockerfile lỗi
+### Step 1: Create a Broken Dockerfile
 
-Tạo file Dockerfile.bad:
+Create `Dockerfile.bad`:
 
     FROM alpine:3.21
     ENTRYPOINT ["/app/start.sh"]
 
-Build image:
+Build the image:
 
     docker build -f Dockerfile.bad -t lab/entrypoint-bad .
 
-Chạy:
+Run:
 
     docker run --name entry-bad lab/entrypoint-bad
 
-Runtime sẽ báo lỗi không tìm thấy executable /app/start.sh hoặc lỗi tương đương. Container có thể ở trạng thái created/exited tùy runtime và phiên bản; cần dùng inspect để xác nhận thực tế.
+The runtime will report that executable `/app/start.sh` was not found or an equivalent error. Depending on runtime and version, the container may appear in `created`/`exited` state; use `inspect` to verify actual state.
 
-### Bước 2: Đọc image config và runtime evidence
+### Step 2: Read Image Config and Runtime Evidence
 
     docker image inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' lab/entrypoint-bad
     docker ps -a --filter name=entry-bad
     docker inspect entry-bad
     docker logs entry-bad
 
-Image config cho biết lệnh được yêu cầu. Runtime state và error cho biết lỗi xảy ra lúc tạo process hay sau khi process đã chạy. Nếu container không được tạo thành công, lệnh inspect/logs có thể không có object để đọc; giữ lại thông báo lỗi trực tiếp từ docker run.
+Image config shows the requested command. Runtime state and error fields show whether failure happened during process creation or after startup. If container creation fails completely, `inspect`/`logs` may have no object to read; preserve the direct error message from `docker run`.
 
-### Bước 3: Phân biệt các lỗi entrypoint
+### Step 3: Distinguish Entrypoint Failure Modes
 
-| Triệu chứng | Nguyên nhân thường gặp | Bằng chứng |
+| Symptom | Common Cause | Evidence |
 |---|---|---|
-| Executable file not found | Entrypoint/Cmd trỏ tới path không có trong image | Image config, filesystem listing |
-| Permission denied khi exec | File không có execute bit hoặc policy chặn | ls -l, UID, mount và security policy |
-| no such file or directory dù script tồn tại | Shebang interpreter không tồn tại hoặc CRLF làm sai interpreter path | head, file, byte cuối dòng và interpreter |
-| exec format error | Binary sai kiến trúc hoặc file format | file, ELF machine, image platform |
-| Process thoát ngay với code 1/2 | Script chạy nhưng command/config bên trong lỗi | docker logs, exit code và command |
-| Process chạy nhưng service không nghe port | Entrypoint khởi động sai mode hoặc app bind sai | ps, logs, ss -lntp |
+| `Executable file not found` | `Entrypoint`/`Cmd` points to a path missing from the image | Image config, filesystem listing |
+| `Permission denied` on exec | File lacks execute bit or security policy blocks execution | `ls -l`, UID, mounts, and security policies |
+| `no such file or directory` even though script exists | Missing shebang interpreter or CRLF corrupting interpreter path | `head`, `file`, trailing line-ending bytes, and interpreter |
+| `exec format error` | Binary architecture or file format mismatch | `file`, ELF machine header, image platform |
+| Process exits immediately with code 1/2 | Script ran but internal command/config failed | `docker logs`, exit code, and command |
+| Process runs but service does not listen on port | Entrypoint started wrong mode or app bound wrong address | `ps`, `logs`, `ss -lntp` |
 
-Không gộp lỗi executable không tồn tại, lỗi permission và lỗi kiến trúc thành một nguyên nhân. Mỗi loại cần phép thử riêng.
+Do not lump missing executables, permission errors, and architecture mismatches into a single cause. Each requires its own check.
 
-### Bước 4: Sửa Dockerfile
+### Step 4: Fix the Dockerfile
 
-Tạo start.sh:
+Create `start.sh`:
 
     #!/bin/sh
     set -eu
     echo "entrypoint started"
     exec "$@"
 
-Tạo Dockerfile.good:
+Create `Dockerfile.good`:
 
     FROM alpine:3.21
     WORKDIR /app
@@ -426,35 +426,35 @@ Tạo Dockerfile.good:
     ENTRYPOINT ["/app/start.sh"]
     CMD ["sleep", "3600"]
 
-Build và chạy:
+Build and run:
 
     docker build -f Dockerfile.good -t lab/entrypoint-ok .
     docker run -d --name entry-ok lab/entrypoint-ok
 
-Kiểm tra:
+Verify:
 
     docker inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' entry-ok
     docker logs entry-ok
     docker top entry-ok
 
-Entrypoint script dùng exec để thay shell bằng process đích, giúp tín hiệu dừng được chuyển tới process chính theo cách phù hợp.
+The entrypoint script uses `exec` to replace the shell with the target process, ensuring stop signals reach the main process properly.
 
-### Bước 5: Kiểm tra CRLF và shebang
+### Step 5: Check CRLF and Shebangs
 
-Script shell thường cần:
-- Shebang trỏ tới interpreter tồn tại, ví dụ #!/bin/sh.
-- Line ending LF trong môi trường Linux.
-- Execute bit nếu được gọi trực tiếp.
-- Kiến trúc và định dạng đúng nếu executable là binary.
+Shell scripts typically require:
+- A shebang pointing to an existing interpreter, e.g. `#!/bin/sh`.
+- `LF` line endings in Linux environments.
+- The execute bit if invoked directly.
+- Matching architecture and binary format if the executable is a compiled binary.
 
-Nếu file được tạo trên Windows, CRLF có thể khiến kernel tìm interpreter với ký tự carriage return ở cuối path. Có thể chuẩn hóa line ending trong source control hoặc build stage. Không nên giải quyết bằng cách gọi shell khác mà không hiểu nguyên nhân.
+If a file was created on Windows, `CRLF` can cause the kernel to search for an interpreter path ending with a carriage return character. Normalize line endings in source control or during the build stage. Do not work around this by invoking a different shell without understanding the cause.
 
-### Bước 6: Phân biệt ENTRYPOINT và CMD
+### Step 6: Distinguish `ENTRYPOINT` and `CMD`
 
-- ENTRYPOINT xác định executable chính của container.
-- CMD cung cấp default command hoặc default arguments cho ENTRYPOINT.
-- Khi chạy docker run IMAGE arg1, args thường thay thế CMD hoặc được nối vào ENTRYPOINT tùy dạng khai báo.
-- Dùng --entrypoint để override executable khi debug có chủ đích.
+- `ENTRYPOINT` defines the container's main executable.
+- `CMD` provides the default command or default arguments passed to `ENTRYPOINT`.
+- When running `docker run IMAGE arg1`, arguments typically override `CMD` or append to `ENTRYPOINT` depending on declaration form.
+- Use `--entrypoint` to intentionally override the executable when debugging.
 
 Exec form:
 
@@ -465,126 +465,126 @@ Shell form:
 
     ENTRYPOINT /app/start.sh
 
-Shell form thường được thực thi thông qua shell mặc định và có thể ảnh hưởng cách truyền signal/PID 1. Với ứng dụng container, exec form thường dễ dự đoán hơn.
+Shell form typically executes via a default shell and can affect signal forwarding and PID 1 behavior. For containerized applications, exec form is generally more predictable.
 
-## Quy trình tổng hợp chẩn đoán bốn lớp
+## Consolidated Four-Layer Troubleshooting Workflow
 
-Khi gặp một container không phục vụ, thu thập evidence theo thứ tự:
+When faced with a container failing to serve traffic, gather evidence in order:
 
-### 1. Xác nhận trạng thái và command
+### 1. Confirm Status and Command
 
     docker ps -a
     docker inspect CONTAINER
     docker logs --tail 200 CONTAINER
     docker events --since 15m
 
-Xác định container có được tạo, process có chạy, exit code, restart và error.
+Check whether the container was created, whether the process is running, its exit code, restarts, and error fields.
 
-### 2. Kiểm tra entrypoint trước khi kiểm tra network
+### 2. Check Entrypoint Before Checking Networking
 
-Nếu process không khởi chạy, port và DNS có thể không phải nguyên nhân gốc. Kiểm tra image config, executable path, user, shebang, file mode và architecture.
+If the process fails to start, ports and DNS are likely not the root cause. Inspect image config, executable path, user, shebang, file mode, and architecture.
 
-### 3. Nếu process chạy, kiểm tra listener
+### 3. If the Process Runs, Check Listeners
 
     docker port CONTAINER
     docker inspect --format '{{json .HostConfig.PortBindings}}' CONTAINER
 
-Dùng ss -lntp trong đúng network namespace để xác định listener address/port. Phân biệt port nội bộ với host port.
+Use `ss -lntp` inside the exact network namespace to verify listener address and port. Distinguish internal container ports from host ports.
 
-### 4. Kiểm tra DNS và network membership
+### 4. Check DNS and Network Membership
 
     docker network ls
     docker network inspect NETWORK
     docker inspect --format '{{json .NetworkSettings.Networks}}' CONTAINER
 
-Thử getent hosts, nslookup hoặc dig từ đúng container/network. Nếu DNS đúng, thử TCP bằng nc hoặc HTTP bằng curl.
+Test `getent hosts`, `nslookup`, or `dig` from the target container/network. If DNS succeeds, test TCP with `nc` or HTTP with `curl`.
 
-### 5. Kiểm tra quyền khi lỗi liên quan file
+### 5. Check Permissions When Errors Involve Files
 
     docker inspect --format '{{.Config.User}}' CONTAINER
     docker inspect --format '{{json .Mounts}}' CONTAINER
 
-Đối chiếu UID/GID và mode bằng công cụ có sẵn hoặc toolbox. Kiểm tra cả thư mục cha, read-only mount và security policy.
+Compare UID/GID and mode using built-in tools or a toolbox. Also check parent directories, read-only mounts, and security policies.
 
-### 6. Sửa một nguyên nhân mỗi lần
+### 6. Change One Cause at a Time
 
-Không đồng thời đổi port, DNS, user và entrypoint. Thay một yếu tố rồi chạy lại phép thử tương ứng. Nếu kết quả thay đổi, ghi nhận quan hệ giữa thay đổi và triệu chứng.
+Do not change port, DNS, user, and entrypoint simultaneously. Change one variable and re-run the corresponding check. When the outcome changes, document the causal link between change and symptom.
 
-## Bảng đối chiếu triệu chứng và bằng chứng
+## Symptom-to-Evidence Reference Matrix
 
-| Triệu chứng quan sát | Lớp cần kiểm tra | Bằng chứng ưu tiên | Phép thử xác nhận |
+| Observed Symptom | Layer to Inspect | Priority Evidence | Confirmation Test |
 |---|---|---|---|
-| Host không gọi được port publish | Port mapping/listener | docker port, inspect PortBindings, ss | curl từ host và nc trong namespace |
-| Container gọi service bằng hostname thất bại | DNS/network | resolv.conf, network inspect, DNS answer | nslookup/getent từ client |
-| Hostname phân giải nhưng TCP refused | Listener/port | ss, app logs, target port | nc tới IP:port |
-| TCP timeout | Route/firewall/policy | ip route, network membership, policy | traceroute/tcpdump theo quyền |
-| Process báo Permission denied khi đọc file | UID/GID/mode/mount | id, ls -ln, stat, inspect Mounts | chạy cùng user và đọc file |
-| Container thoát ngay khi start | Entrypoint/Cmd/runtime | image inspect, state, exit code, logs | gọi executable hoặc kiểm tra file/interpreter |
-| exec format error | Binary/platform | image architecture, file/ELF metadata | chạy trên platform native hoặc kiểm tra binfmt |
-| App chạy nhưng không nhận traffic | Bind address/readiness | ss, health, logs | gọi listener từ network namespace khác |
+| Host cannot reach published port | Port mapping/listener | `docker port`, `inspect PortBindings`, `ss` | `curl` from host and `nc` in namespace |
+| Container fails calling service by hostname | DNS/networking | `resolv.conf`, `network inspect`, DNS answer | `nslookup`/`getent` from client |
+| Hostname resolves yet TCP refused | Listener/port | `ss`, app logs, target port | `nc` to `IP:port` |
+| TCP timeout | Route/firewall/policy | `ip route`, network membership, policy | `traceroute`/`tcpdump` per permissions |
+| Process reports `Permission denied` reading file | UID/GID/mode/mount | `id`, `ls -ln`, `stat`, `inspect Mounts` | Run as same user and read file |
+| Container exits immediately on start | Entrypoint/Cmd/runtime | `image inspect`, state, exit code, logs | Invoke executable or inspect file/interpreter |
+| `exec format error` | Binary/platform | Image architecture, `file`/ELF metadata | Run on native platform or check `binfmt` |
+| App runs yet receives no traffic | Bind address/readiness | `ss`, health, logs | Call listener from another network namespace |
 
-## Lưu bằng chứng và tránh thay đổi không cần thiết
+## Preserving Evidence and Avoiding Unnecessary Changes
 
-Một phiếu điều tra ngắn nên ghi:
+A brief investigation record should capture:
 
-- Thời điểm và môi trường.
-- Container ID, image tag/digest và host.
-- Command/Entrypoint/Cmd/User.
-- State, exit code, restart count và health.
-- Port binding và listener.
+- Timestamp and environment.
+- Container ID, image tag/digest, and host.
+- Command/`Entrypoint`/`Cmd`/`User`.
+- State, exit code, restart count, and health.
+- Port bindings and listeners.
 - Network membership, DNS query/answer.
-- Mount, UID/GID, owner và mode.
-- Log liên quan đã loại bỏ secret.
-- Giả thuyết, phép thử và kết quả.
-- Thay đổi đã thực hiện và kết quả sau sửa.
+- Mounts, UID/GID, owner, and mode.
+- Relevant logs with secrets removed.
+- Hypothesis, test, and outcome.
+- Change applied and post-fix verification result.
 
-Không đưa password, token, private key hoặc dữ liệu người dùng vào output chia sẻ. Tránh bật privileged, chạy root hoặc mở rộng network chỉ để “thử xem có được không”. Quyền debug cần đúng phạm vi và được thu hồi sau khi hoàn tất.
+Never include passwords, tokens, private keys, or user data in shared outputs. Avoid enabling `privileged`, running as `root`, or broadening network access just to "see if it works." Debugging privileges should be tightly scoped and revoked afterward.
 
-## Cleanup lab
+## Lab Cleanup
 
-Dừng và xóa các container đã tạo:
+Stop and remove created containers:
 
     docker rm -f web-port-ok backend client entry-ok
 
-Nếu container entry-bad tồn tại, xóa nó:
+If `entry-bad` still exists, remove it:
 
     docker rm -f entry-bad
 
-Xóa network:
+Remove networks:
 
     docker network rm lab-app lab-data
 
-Xóa volume permission:
+Remove the permission volume:
 
     docker volume rm perm-lab
 
-Xóa image lab nếu không cần:
+Remove lab images if no longer needed:
 
     docker image rm lab/entrypoint-bad lab/entrypoint-ok
 
-Chỉ xóa tài nguyên có đúng tên lab và đã xác nhận không còn được sử dụng. Không dùng docker system prune --volumes để dọn bài này vì phạm vi rộng hơn các tài nguyên vừa tạo.
+Remove only resources with exact lab names and confirm they are no longer in use. Do not run `docker system prune --volumes` to clean up this lab because its scope extends beyond the resources just created.
 
-## Bài tập đánh giá
+## Assessment Exercise
 
-Thực hiện trong môi trường lab riêng và nộp bằng chứng cho từng phần:
+Execute in a dedicated lab environment and submit evidence for each part:
 
-1. Tạo một container web publish sai container port; chứng minh container Running nhưng host request thất bại.
-2. Dùng inspect và ss xác định port ứng dụng thực sự lắng nghe; sửa mapping và xác nhận HTTP thành công.
-3. Tạo hai network riêng, đặt backend và client ở hai network khác nhau; ghi lại DNS failure.
-4. Kết nối backend vào network chung, phân giải hostname và gọi HTTP thành công.
-5. Tạo file trong volume với owner root và mode 600; chạy reader bằng UID khác để tái hiện Permission denied.
-6. Dùng ls -ln, id và inspect xác định nguyên nhân; sửa ownership/mode theo least privilege và đọc thành công.
-7. Build image có ENTRYPOINT trỏ tới file không tồn tại; lưu lỗi runtime và image config.
-8. Sửa Dockerfile, bảo đảm script có shebang, LF và execute bit; xác nhận process khởi chạy.
-9. Với mỗi lỗi, ghi triệu chứng, bằng chứng, giả thuyết, phép thử, sửa đổi và kết quả.
-10. Cleanup đúng container, network, volume và image của lab.
+1. Create a web container publishing the wrong container port; prove the container is `Running` while host requests fail.
+2. Use `inspect` and `ss` to identify the port the application actually listens on; fix the mapping and verify HTTP succeeds.
+3. Create two separate networks and place `backend` and `client` on different networks; record the DNS failure.
+4. Connect `backend` to the shared network, resolve the hostname, and complete a successful HTTP request.
+5. Create a file in a volume owned by `root` with mode `600`; run a reader under a different UID to reproduce `Permission denied`.
+6. Use `ls -ln`, `id`, and `inspect` to diagnose the cause; fix ownership/mode per least privilege and read successfully.
+7. Build an image with `ENTRYPOINT` pointing to a non-existent file; save the runtime error and image config.
+8. Fix the Dockerfile, ensuring the script has a shebang, `LF` line endings, and execute bit; verify the process starts.
+9. For each failure, document the symptom, evidence, hypothesis, test, fix, and outcome.
+10. Clean up the exact lab containers, networks, volume, and images.
 
-Một bài làm đạt yêu cầu phải chỉ ra được bằng chứng phân biệt giữa lỗi port, DNS, permission và entrypoint; không chỉ liệt kê lệnh đã chạy.
+A passing submission must provide evidence distinguishing port, DNS, permission, and entrypoint failures rather than merely listing commands executed.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chẩn đoán container cần bắt đầu từ bằng chứng runtime. docker inspect, docker logs, docker events và docker ps -a cho biết trạng thái, cấu hình command, exit code, mount và network. Với lỗi port, đối chiếu host binding với listener thực tế; EXPOSE không chứng minh ứng dụng đang nghe port. Với lỗi DNS, kiểm tra resolver và network membership từ chính client container.
+Container diagnostics must begin with runtime evidence. `docker inspect`, `docker logs`, `docker events`, and `docker ps -a` reveal state, command configuration, exit codes, mounts, and networking. For port errors, compare host bindings against actual listeners; `EXPOSE` does not prove an application is listening. For DNS errors, check the resolver and network membership from inside the client container itself.
 
-Với Permission denied, đối chiếu UID/GID của process với owner, group, mode, thư mục cha, mount option và security policy. Với lỗi entrypoint, xác minh executable path, shebang, line ending, execute bit, binary format và image architecture. Sửa đúng một nguyên nhân mỗi lần rồi chạy lại phép thử đã dùng để xác nhận.
+For `Permission denied`, compare the process UID/GID against owner, group, mode, parent directories, mount options, and security policies. For entrypoint errors, check executable path, shebang, line endings, execute bit, binary format, and image architecture. Fix one root cause at a time and re-run the same check to confirm.
 
-Lab tạo bốn lỗi có kiểm soát và yêu cầu người học lưu lại triệu chứng, bằng chứng trước/sau, kết quả phép thử và cleanup. Cách làm này giúp phân biệt lỗi ở runtime, network, filesystem và process startup thay vì thay đổi cấu hình theo cảm tính.
+This lab reproduces four controlled failures and requires learners to capture symptoms, before/after evidence, test results, and cleanup. This builds the habit of separating failures across runtime, networking, filesystem, and process startup layers instead of changing configuration by guesswork.

@@ -1,30 +1,30 @@
-# Thiết kế log có cấu trúc và mã tương quan sự kiện
+# Designing Structured Logs and Event Correlation IDs
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn thiết kế log có cấu trúc và mã tương quan để theo dõi một sự kiện qua producer, Kafka broker, consumer, retry, dead-letter topic (DLT) và các hệ thống downstream.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understanding topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implementing Java/Spring Kafka event flows with retries, ordering, and transactions; integrating Kafka Connect/Streams; and monitoring, tuning, and recovering clusters. This lesson guides designing structured logs and correlation identifiers to trace an event across producers, Kafka brokers, consumers, retries, dead-letter topics (DLT), and downstream systems.
 
-Trong một hệ thống event streaming, producer và consumer thường chạy ở process, host hoặc service khác nhau. Một dòng log chỉ có message text như “publish success” hoặc “processing failed” không đủ để nối các hoạt động lại với nhau. Cần một schema log thống nhất, định danh sự kiện ổn định và quy ước truyền context qua Kafka record headers. Khi thiết kế đúng, người vận hành có thể lần theo event ID, correlation ID, trace ID và vị trí record để xác định sự kiện bắt đầu ở đâu, đã đi qua service nào và lỗi tại bước nào.
+In an event streaming system, producers and consumers typically run in different processes, hosts, or services. A log line containing only free-text messages like "publish success" or "processing failed" is insufficient to connect activities together. You need a unified log schema, stable event identifiers, and conventions for passing context in Kafka record headers. When designed well, operators can follow `eventId`, `correlationId`, `traceId`, and record coordinates to pinpoint where an event started, which services it traversed, and where it failed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao log text tự do khó tìm kiếm và tương quan trong hệ thống phân tán.
-- Thiết kế JSON log schema có field ổn định và có version.
-- Phân biệt eventId, correlationId, traceId, spanId, requestId và Kafka record key.
-- Chọn nơi tạo correlation ID và cách truyền nó qua event flow.
-- Dùng Kafka headers để mang correlation ID và trace context.
-- Ghi log producer cùng topic, partition, offset từ RecordMetadata.
-- Ghi log consumer cùng topic, partition, offset, group và event ID.
-- Dùng MDC trong Java/Spring để tự động gắn context vào log.
-- Xử lý MDC đúng với listener thread, async callback, executor và batch listener.
-- Tương quan log qua retry, retry topic và DLT mà không làm mất metadata gốc.
-- Bảo vệ log khỏi PII, secret, header injection và payload quá lớn.
-- Kết hợp structured log, metrics và distributed tracing.
-- Thiết kế truy vấn, dashboard, alert và kiểm thử correlation end-to-end.
+- Explain why free-text logs are hard to search and correlate in distributed systems.
+- Design a JSON log schema with stable, versioned fields.
+- Distinguish `eventId`, `correlationId`, `traceId`, `spanId`, `requestId`, and Kafka record keys.
+- Choose where to generate correlation IDs and how to propagate them through event flows.
+- Use Kafka headers to carry correlation IDs and trace context.
+- Log producer activity alongside topic, partition, and offset from `RecordMetadata`.
+- Log consumer activity alongside topic, partition, offset, group, and event ID.
+- Use MDC in Java/Spring to attach context to logs automatically.
+- Handle MDC correctly across listener threads, async callbacks, executors, and batch listeners.
+- Correlate logs across retries, retry topics, and DLTs without losing original metadata.
+- Protect logs from PII, secrets, header injection, and oversized payloads.
+- Combine structured logs, metrics, and distributed tracing.
+- Design queries, dashboards, alerts, and end-to-end correlation tests.
 
-## 2. Vì sao cần log có cấu trúc?
+## 2. Why Do We Need Structured Logs?
 
-Log text truyền thống thường ghi thông tin thành một câu:
+Traditional text logs record information as a sentence:
 
 ~~~text
 2026-11-20 10:15:31 INFO OrderService Published order ORD-1001
@@ -32,17 +32,17 @@ Log text truyền thống thường ghi thông tin thành một câu:
 2026-11-20 10:15:33 ERROR InventoryConsumer Failed to reserve stock
 ~~~
 
-Người đọc có thể hiểu nội dung, nhưng hệ thống log khó trả lời nhất quán các câu hỏi:
+Human readers can understand the text, yet log systems struggle to answer questions consistently:
 
-- Các dòng log thuộc cùng một luồng nghiệp vụ có mã chung không?
-- Record được publish vào topic, partition và offset nào?
-- Consumer nào đã xử lý record?
-- Đây là lần xử lý đầu hay retry lần thứ ba?
-- Lỗi có xảy ra trước hay sau khi gọi database?
-- Sự kiện được đưa sang DLT từ record gốc nào?
-- Có thể lọc toàn bộ hoạt động theo một event ID mà không tìm theo nội dung message không?
+- Do log lines from the same business flow share a common identifier?
+- Which topic, partition, and offset was the record published to?
+- Which consumer processed the record?
+- Is this the first attempt or the third retry?
+- Did the error happen before or after calling the database?
+- Which original record produced this DLT entry?
+- Can all activity for one event ID be filtered without searching free-text message bodies?
 
-Structured logging ghi log thành các field có kiểu và tên ổn định, thường ở dạng JSON:
+Structured logging emits logs as fields with stable types and names, typically in JSON:
 
 ~~~json
 {
@@ -62,61 +62,61 @@ Structured logging ghi log thành các field có kiểu và tên ổn định, t
 }
 ~~~
 
-Hệ thống log có thể lọc theo field, nhóm theo service, đếm lỗi theo event type hoặc nối các log cùng correlation ID. Việc tìm kiếm không phụ thuộc vào cách viết một câu message.
+Log platforms can filter by field, group by service, count errors by event type, or join logs sharing a correlation ID. Searching no longer depends on how a text sentence was phrased.
 
-### 2.1. Log có cấu trúc không đồng nghĩa log đầy đủ mọi dữ liệu
+### 2.1. Structured Logging Does Not Mean Logging Everything
 
-Structured logging chuẩn hóa cách ghi nhận sự kiện vận hành. Nó không có nghĩa mọi request hoặc mọi Kafka record đều phải in toàn bộ payload.
+Structured logging standardizes how operational events are recorded. It does not mean every request or every Kafka record must dump its entire payload.
 
-Nên log metadata đủ để chẩn đoán:
+Log sufficient metadata for diagnosis:
 
-- Loại hoạt động.
-- Service và phiên bản.
-- Event ID/correlation ID.
-- Kafka topic, partition, offset khi đã biết.
-- Thời gian, kết quả và thời lượng.
-- Error type và thông tin lỗi đã được làm sạch.
+- Operation type.
+- Service and version.
+- Event ID / correlation ID.
+- Kafka topic, partition, and offset once known.
+- Timestamp, outcome, and duration.
+- Error type and sanitized error details.
 
-Payload nghiệp vụ, thông tin định danh cá nhân, token và credential cần chính sách riêng. Trong nhiều hệ thống, log chỉ chứa một số business identifier đã được phân loại hoặc pseudonymize.
+Business payloads, personal identifiers, tokens, and credentials require separate policies. In many systems, logs include only classified or pseudonymized business identifiers.
 
-## 3. Phân biệt các mã định danh
+## 3. Distinguishing Identifiers
 
-Các ID có mục đích khác nhau. Dùng một ID thay cho tất cả sẽ làm mất ngữ nghĩa hoặc gây khó khăn khi điều tra.
+Each ID serves a distinct purpose. Using one ID for everything loses semantics or complicates investigations.
 
-| ID | Phạm vi | Mục đích | Ví dụ |
+| ID | Scope | Purpose | Example |
 |---|---|---|---|
-| eventId | Một event logic | Nhận diện duy nhất sự kiện, giữ ổn định qua retry/replay | evt-7f81a9 |
-| correlationId | Một luồng nghiệp vụ | Nối nhiều event/request cùng một business operation | corr-order-1001 |
-| traceId | Một distributed trace | Nối các span trong một trace | 4bf92f... |
-| spanId | Một operation trong trace | Nhận diện một bước xử lý cụ thể | 00f067aa0ba902b7 |
-| requestId | Một request tới service/API | Tìm log trong phạm vi request đó | req-82a1 |
-| Kafka key | Định tuyến record | Chọn partition và hỗ trợ ordering theo key | order-1001 |
-| topic/partition/offset | Vị trí record trong log | Định vị record Kafka đã được append | orders/2/18420 |
+| `eventId` | One logical event | Uniquely identifies an event; stays stable across retries/replays | `evt-7f81a9` |
+| `correlationId` | One business flow | Links multiple events/requests in a single business operation | `corr-order-1001` |
+| `traceId` | One distributed trace | Links spans within a trace | `4bf92f...` |
+| `spanId` | One operation in a trace | Identifies a specific processing step | `00f067aa0ba902b7` |
+| `requestId` | One request to a service/API | Finds logs within that request's scope | `req-82a1` |
+| Kafka key | Record routing | Chooses partition and supports per-key ordering | `order-1001` |
+| topic/partition/offset | Record position in log | Locates an appended Kafka record | `orders/2/18420` |
 
-### 3.1. eventId
+### 3.1. `eventId`
 
-eventId nhận diện một event cụ thể. Nếu event được retry hoặc publish lại, nên giữ nguyên eventId để downstream có thể nhận ra cùng một sự kiện logic.
+`eventId` identifies a single specific event. If an event is retried or republished, preserve `eventId` so downstream systems recognize the same logical event.
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderCreated event:
   eventId = evt-7f81a9
 
-Retry lần 1:
+Retry attempt 1:
   eventId = evt-7f81a9
 
-Retry lần 2:
+Retry attempt 2:
   eventId = evt-7f81a9
 ~~~
 
-eventId hỗ trợ idempotency, deduplication và điều tra duplicate. Không dùng Kafka offset làm eventId vì offset chỉ có ý nghĩa trong một partition của một topic và có thể thay đổi khi record được republish.
+`eventId` supports idempotency, deduplication, and duplicate investigation. Never use a Kafka offset as `eventId`, because an offset is scoped to a single partition of a single topic and changes when a record is republished.
 
-### 3.2. correlationId
+### 3.2. `correlationId`
 
-correlationId nối các hoạt động thuộc cùng một nghiệp vụ, kể cả khi nghiệp vụ tạo ra nhiều event hoặc đi qua nhiều service.
+`correlationId` connects operations belonging to the same business workflow, even when the workflow spans multiple events or services.
 
-Ví dụ một yêu cầu checkout có thể tạo:
+For example, a checkout request may emit:
 
 ~~~text
 CheckoutRequested
@@ -127,70 +127,70 @@ CheckoutRequested
   -> OrderConfirmed
 ~~~
 
-Các event có eventId riêng nhưng có thể dùng chung correlationId để truy vấn toàn bộ hành trình checkout.
+Each event has its own `eventId` while sharing `correlationId` to query the entire checkout journey.
 
-Nếu request đầu vào đã có correlation ID từ một gateway đáng tin cậy, service có thể tiếp tục dùng sau khi validate. Nếu không có, service đầu tiên trong hệ thống tạo ID mới. Không tin vô điều kiện một header do client Internet gửi lên: cần kiểm tra độ dài, ký tự, định dạng và tránh cho phép giá trị tùy ý làm nhiễu log.
+If an inbound request already carries a correlation ID from a trusted gateway, the service can reuse it after validation. Otherwise, the first service generates a new ID. Never blindly trust headers sent by public Internet clients: validate length, allowed characters, and format to prevent arbitrary values from polluting logs.
 
-### 3.3. traceId và spanId
+### 3.3. `traceId` and `spanId`
 
-traceId thuộc distributed tracing, thường theo chuẩn W3C Trace Context. Mỗi operation được biểu diễn bằng một span có spanId riêng.
+`traceId` belongs to distributed tracing, commonly following W3C Trace Context. Each operation is represented by a span with its own `spanId`.
 
-- traceId nối các span trong cùng trace.
-- spanId nhận diện một span.
-- parent span hoặc span link thể hiện quan hệ giữa các bước.
-- trace context có thể được truyền qua Kafka headers.
+- `traceId` links spans within the same trace.
+- `spanId` identifies one span.
+- Parent span or span link captures relationships between steps.
+- Trace context can be propagated via Kafka headers.
 
-Một trace có thể kết thúc trong khi correlationId của nghiệp vụ tiếp tục tồn tại qua retry nhiều phút hoặc nhiều giờ. Vì vậy, correlationId và traceId không nên bị đồng nhất.
+A trace can finish while the business `correlationId` continues across retries minutes or hours later. Thus, `correlationId` and `traceId` should not be treated as identical.
 
-Với retry bất đồng bộ hoặc event được xử lý sau một khoảng thời gian dài, có thể tạo trace/span mới và dùng span link để nối với context ban đầu theo chính sách tracing của hệ thống. Correlation ID vẫn giữ nguyên để tra cứu nghiệp vụ.
+For asynchronous retries or events processed after long delays, you can start a new trace/span and attach a span link back to the original context per your tracing policy. `correlationId` remains unchanged for business lookup.
 
-### 3.4. Kafka key không phải correlation ID
+### 3.4. Kafka Key Is Not Correlation ID
 
-Kafka key thường dùng để quyết định partition. Các record cùng key thường được route về cùng partition, giúp giữ thứ tự append trong partition đó.
+The Kafka key typically determines partition routing. Records sharing a key route to the same partition, preserving append order within that partition.
 
-Không chọn correlationId làm key một cách mặc định. Một correlationId có thể gom nhiều loại event và tạo hot partition nếu một nghiệp vụ phát ra quá nhiều record. Chọn key theo yêu cầu ordering, phân bố tải và semantics của dữ liệu.
+Do not default to using `correlationId` as the Kafka key. One `correlationId` might span many event types or create hot partitions if a single workflow emits high volume. Choose keys based on ordering requirements, load balance, and data semantics.
 
-## 4. Thiết kế JSON log schema
+## 4. Designing a JSON Log Schema
 
-Một schema log thống nhất giúp service khác nhau ghi được dữ liệu tương thích.
+A unified log schema lets different services emit compatible records.
 
-Ví dụ schema đề xuất:
+Suggested schema example:
 
-| Field | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 |---|---|---|
-| @timestamp | string UTC ISO-8601 | Thời điểm log được tạo |
-| severity | string | DEBUG, INFO, WARN, ERROR |
-| service.name | string | Tên service |
-| service.version | string | Phiên bản ứng dụng |
-| deployment.environment | string | local, dev, staging, production |
-| logger | string | Logger/class phát log |
-| thread.name | string | Thread xử lý |
-| event.name | string | Tên sự kiện vận hành |
-| event.id | string | ID event nghiệp vụ |
-| correlation.id | string | ID nối luồng nghiệp vụ |
-| trace.id | string | Distributed trace ID |
-| span.id | string | Span hiện tại |
-| request.id | string | Request ID nếu có |
-| kafka.topic | string | Topic |
-| kafka.partition | integer | Partition |
-| kafka.offset | integer | Offset |
-| kafka.consumer.group | string | Consumer group |
-| kafka.client.id | string | Kafka client ID |
-| kafka.key_hash | string | Hash key nếu cần đối chiếu mà không lộ key |
-| operation.duration_ms | number | Thời gian xử lý |
-| outcome | string | success, failure, skipped, retried |
-| error.type | string | Loại exception |
-| error.message | string | Message đã được làm sạch |
-| retry.attempt | integer | Lần thử hiện tại |
-| code | string | Mã lỗi hoặc kết quả nghiệp vụ |
+| `@timestamp` | string UTC ISO-8601 | Timestamp when the log entry was emitted |
+| `severity` | string | `DEBUG`, `INFO`, `WARN`, `ERROR` |
+| `service.name` | string | Service name |
+| `service.version` | string | Application version |
+| `deployment.environment` | string | `local`, `dev`, `staging`, `production` |
+| `logger` | string | Logger/class emitting the log |
+| `thread.name` | string | Executing thread |
+| `event.name` | string | Operational event name |
+| `event.id` | string | Business event ID |
+| `correlation.id` | string | Business flow correlation ID |
+| `trace.id` | string | Distributed trace ID |
+| `span.id` | string | Current span ID |
+| `request.id` | string | Request ID if present |
+| `kafka.topic` | string | Topic |
+| `kafka.partition` | integer | Partition |
+| `kafka.offset` | integer | Offset |
+| `kafka.consumer.group` | string | Consumer group |
+| `kafka.client.id` | string | Kafka client ID |
+| `kafka.key_hash` | string | Key hash if correlation is needed without exposing raw key |
+| `operation.duration_ms` | number | Processing duration |
+| `outcome` | string | `success`, `failure`, `skipped`, `retried` |
+| `error.type` | string | Exception class/type |
+| `error.message` | string | Sanitized error message |
+| `retry.attempt` | integer | Current attempt number |
+| `code` | string | Error code or business outcome code |
 
-Tên field là quy ước của ứng dụng; có thể ánh xạ sang OpenTelemetry Logs hoặc schema của nền tảng log đang dùng. Chọn một naming convention thống nhất, tránh service này dùng correlationId, service khác dùng correlation_id và service thứ ba dùng requestCorrelation.
+Field names are application conventions; they can map to OpenTelemetry Logs or your log platform's schema. Pick one consistent naming convention rather than mixing `correlationId`, `correlation_id`, and `requestCorrelation` across services.
 
-### 4.1. Version schema log
+### 4.1. Versioning the Log Schema
 
-Nếu cần thay đổi schema, hãy có field version hoặc quản lý schema theo hợp đồng tập trung.
+When evolving the schema, include a version field or manage schemas via a central contract.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -204,61 +204,61 @@ Ví dụ:
 }
 ~~~
 
-Không đổi ý nghĩa một field đã tồn tại mà không có kế hoạch migration. Ví dụ correlation.id phải luôn là business correlation ID; không lúc thì ghi trace ID, lúc thì ghi request ID.
+Never change the meaning of an existing field without a migration plan. For example, `correlation.id` must always hold the business correlation ID—never sometimes a trace ID and other times a request ID.
 
-### 4.2. Field bắt buộc và field tùy chọn
+### 4.2. Required vs. Optional Fields
 
-Không phải mọi log đều có Kafka metadata. Log trước khi producer gửi record chưa có offset; log ở HTTP entry point có thể chưa có eventId.
+Not every log line has Kafka metadata. Logs before producer send do not have offsets yet; logs at an HTTP entry point may not have an `eventId` yet.
 
-Có thể phân loại:
+Fields can be grouped as:
 
-- Field nền tảng: timestamp, severity, service.name, event.name.
-- Field correlation: event.id, correlation.id, trace.id, span.id, request.id.
-- Field Kafka: topic, partition, offset, group, client.id.
-- Field kết quả: outcome, duration, error.
-- Field retry: retry.attempt, original topic/partition/offset.
+- Baseline fields: timestamp, severity, `service.name`, `event.name`.
+- Correlation fields: `event.id`, `correlation.id`, `trace.id`, `span.id`, `request.id`.
+- Kafka fields: topic, partition, offset, group, `client.id`.
+- Outcome fields: outcome, duration, error.
+- Retry fields: `retry.attempt`, original topic/partition/offset.
 
-Field chưa biết nên được bỏ qua hoặc để null theo schema policy; không gán giá trị giả như offset 0 để lấp chỗ trống.
+Unknown fields should be omitted or set to `null` per schema policy; never substitute fake placeholder values such as offset `0`.
 
-## 5. Tạo và truyền correlation ID
+## 5. Generating and Propagating Correlation IDs
 
-Có hai cách phổ biến để tạo correlation ID:
+Two common ways to generate a correlation ID:
 
-1. Tạo tại API gateway hoặc entry service khi bắt đầu business flow.
-2. Tạo tại service đầu tiên nếu request chưa có ID đáng tin cậy.
+1. Generate at the API gateway or entry service when a business flow starts.
+2. Generate at the first service if the inbound request lacks a trusted ID.
 
-ID có thể dùng UUID ngẫu nhiên hoặc định dạng opaque khác. Không nhúng email, số điện thoại, access token hoặc dữ liệu cá nhân vào correlation ID.
+IDs can use random UUIDs or another opaque format. Never embed email addresses, phone numbers, access tokens, or personal data inside correlation IDs.
 
-### 5.1. Quy tắc truyền
+### 5.1. Propagation Rules
 
-- Giữ correlationId ổn định qua các event thuộc cùng business flow.
-- Tạo eventId mới cho mỗi event logic mới.
-- Không tạo correlationId mới mỗi khi retry cùng một event.
-- Truyền trace context theo chuẩn tracing riêng.
-- Kiểm tra header trùng lặp và quy định cách chọn giá trị.
-- Giới hạn độ dài header và ký tự hợp lệ.
-- Không dùng correlationId làm cơ chế xác thực hoặc phân quyền.
+- Keep `correlationId` stable across events belonging to the same business flow.
+- Generate a new `eventId` for each new logical event.
+- Do not generate a new `correlationId` when retrying the same event.
+- Propagate trace context via the dedicated tracing standard.
+- Handle duplicate headers and define deterministic selection rules.
+- Enforce header length and valid character limits.
+- Never use `correlationId` for authentication or authorization.
 
-### 5.2. Kafka record headers
+### 5.2. Kafka Record Headers
 
-Kafka record hỗ trợ headers dưới dạng danh sách cặp key/value bytes. Ứng dụng có thể mang correlation ID và trace context qua headers mà không phải sửa business payload.
+Kafka records support headers as key/byte-value pairs. Applications can carry correlation IDs and trace context in headers without altering business payloads.
 
-Ví dụ header convention:
+Example header convention:
 
-| Header | Nội dung |
+| Header | Content |
 |---|---|
-| x-correlation-id | Business correlation ID |
-| x-event-id | Event ID |
-| traceparent | W3C trace context |
-| tracestate | W3C vendor trace state nếu có |
-| x-request-id | Request ID từ API nếu cần |
-| x-schema-version | Version event contract nếu ứng dụng dùng quy ước này |
+| `x-correlation-id` | Business correlation ID |
+| `x-event-id` | Event ID |
+| `traceparent` | W3C trace context |
+| `tracestate` | W3C vendor trace state if present |
+| `x-request-id` | API request ID if needed |
+| `x-schema-version` | Event contract version if used by the application |
 
-Tên header là convention của hệ thống. Trước khi tạo convention mới cho traceparent hoặc tracestate, hãy kiểm tra instrumentation đang dùng để tránh ghi đè hoặc tạo duplicate header.
+Header names are system conventions. Before defining custom handling for `traceparent` or `tracestate`, inspect active instrumentation to avoid overwriting or duplicating headers.
 
-### 5.3. Producer thêm header
+### 5.3. Producer Attaching Headers
 
-Ví dụ Java Kafka Producer:
+Java Kafka Producer example:
 
 ~~~java
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -295,13 +295,13 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Nếu dùng OpenTelemetry instrumentation, để instrumentation inject traceparent/tracestate theo cơ chế tương thích. Không tự tạo traceparent ngẫu nhiên vì format này chứa trace ID, parent span ID và trace flags theo chuẩn W3C.
+When using OpenTelemetry instrumentation, let instrumentation inject `traceparent`/`tracestate` through its compatible mechanism. Never craft random `traceparent` values manually, since the format encodes W3C trace ID, parent span ID, and trace flags.
 
-## 6. Đọc correlation ID ở consumer
+## 6. Reading Correlation IDs in Consumers
 
-Consumer nhận Kafka record cùng headers. Cần xử lý trường hợp header thiếu, null, trùng hoặc có giá trị không hợp lệ.
+Consumers receive Kafka records along with headers. Handle missing, null, duplicate, or invalid header values gracefully.
 
-Ví dụ helper đọc header:
+Example header reader helper:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -332,31 +332,31 @@ public final class KafkaHeaderReader {
 }
 ~~~
 
-Kafka headers có thể chứa nhiều header cùng tên. Ví dụ trên chọn header cuối cùng. Hệ thống cần thống nhất duplicate-header policy: từ chối record, lấy giá trị đầu/cuối hoặc ghi nhận lỗi. Không để mỗi consumer tự chọn cách khác nhau.
+Kafka headers can contain multiple entries with the same key. The example above selects the last header. Your system must standardize its duplicate-header policy: reject the record, take first/last value, or log an error—never leave each consumer to pick ad hoc behavior.
 
-### 6.1. Fallback khi header thiếu
+### 6.1. Fallback When Headers Are Missing
 
-Nếu correlation ID thiếu:
+If correlation ID is missing:
 
-- Tạo ID mới tại boundary nếu đây là luồng mới.
-- Nếu consumer đang xử lý event đã tồn tại, có thể dùng eventId làm khóa điều tra cục bộ nhưng cần đánh dấu rằng correlation ID gốc bị thiếu.
-- Ghi metric thiếu header.
-- Không dùng chuỗi rỗng hoặc giá trị chung như unknown cho mọi event trong truy vấn vì sẽ gom tất cả record thành một luồng giả.
+- Generate a new ID at the boundary if starting a new flow.
+- If the consumer processes an existing event, use `eventId` as a local investigation key while explicitly flagging that the original correlation ID was missing.
+- Increment a missing-header metric.
+- Never substitute an empty string or shared fallback like `unknown`, which lumps unrelated records into a false single flow in queries.
 
-Nếu eventId cũng thiếu, ghi nhận lỗi contract và áp dụng policy validation/retry/DLT phù hợp.
+If `eventId` is also missing, record a contract violation and apply your validation/retry/DLT policy.
 
-## 7. Log producer: từ send đến broker acknowledgement
+## 7. Producer Logging: From `send()` to Broker Acknowledgment
 
-Producer có thể log hai giai đoạn:
+Producers can log two milestones:
 
-1. Bắt đầu gửi record.
-2. Nhận kết quả send thành công hoặc thất bại.
+1. Initiating the record send.
+2. Receiving send success or failure outcome.
 
-Trước khi broker xác nhận, producer chưa biết offset cuối cùng. Khi send thành công, callback nhận RecordMetadata chứa topic, partition, offset và timestamp.
+Before broker acknowledgment, the producer does not know the final offset. Upon success, the callback receives `RecordMetadata` containing topic, partition, offset, and timestamp.
 
-### 7.1. Producer callback
+### 7.1. Producer Callback
 
-Ví dụ với Java Producer API:
+Java Producer API example:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -373,8 +373,8 @@ public class ProducerLoggingExample {
 
         producer.send(record, (RecordMetadata metadata, Exception error) -> {
             if (error != null) {
-                // Log eventId/correlationId cùng error type.
-                // Không log toàn bộ payload hoặc secret.
+                // Log eventId/correlationId with error type.
+                // Do not log full payloads or secrets.
                 logFailure(eventId, correlationId, error);
                 return;
             }
@@ -394,7 +394,7 @@ public class ProducerLoggingExample {
             String eventId,
             String correlationId,
             Exception error) {
-        // Thay bằng structured logger của ứng dụng.
+        // Replace with the application's structured logger.
     }
 
     private void logSuccess(
@@ -404,42 +404,42 @@ public class ProducerLoggingExample {
             int partition,
             long offset,
             long timestamp) {
-        // Thay bằng structured logger của ứng dụng.
+        // Replace with the application's structured logger.
     }
 }
 ~~~
 
-Ví dụ chỉ minh họa vị trí ghi log; các hàm logSuccess/logFailure cần triển khai bằng logger JSON của dự án.
+This snippet illustrates where to log; implement `logSuccess`/`logFailure` with your project's JSON logger.
 
-### 7.2. Không log hai lần cùng một ý nghĩa
+### 7.2. Avoid Ambiguous Duplicate Event Names
 
-Một producer có thể log “send started”, callback log “send completed” và framework cũng log retry. Đặt event.name khác nhau để phân biệt:
+A producer may log "send started", its callback log "send completed", and the framework log retries. Use distinct `event.name` values:
 
-- kafka.producer.send.started
-- kafka.producer.send.acknowledged
-- kafka.producer.send.failed
+- `kafka.producer.send.started`
+- `kafka.producer.send.acknowledged`
+- `kafka.producer.send.failed`
 
-Không dùng một message chung “sent” cho cả lúc bắt đầu và lúc đã nhận acknowledgement.
+Avoid reusing a generic "sent" message for both initiating a send and receiving broker acknowledgment.
 
-### 7.3. Đo thời gian gửi
+### 7.3. Measuring Send Duration
 
-Đo duration từ lúc gọi send đến lúc callback hoàn tất. Nếu producer retry nội bộ, thời gian này có thể gồm nhiều lần gửi. Ghi rõ đây là application-observed send duration, không phải thời gian broker xử lý riêng lẻ.
+Measure duration from the `send()` call until callback completion. If the producer retries internally, this duration includes multiple attempts. Document clearly that this is application-observed send duration, not isolated broker processing time.
 
-## 8. Log consumer: nhận, xử lý và hoàn tất
+## 8. Consumer Logging: Receive, Process, and Complete
 
-Consumer cần ghi lại vị trí record và kết quả nghiệp vụ. Một log “received” không có nghĩa xử lý đã hoàn tất hoặc offset đã commit.
+Consumers must log record location and business outcome. A "received" log does not mean processing finished or offsets committed.
 
-Các mốc nên phân biệt:
+Distinguish these milestones:
 
-- Record được poll.
-- Bắt đầu xử lý.
-- Business operation hoàn tất.
-- Offset được commit hoặc transaction hoàn tất.
-- Record được retry, recover hoặc chuyển DLT.
+- Record polled.
+- Processing started.
+- Business operation completed.
+- Offset committed or transaction finished.
+- Record retried, recovered, or sent to DLT.
 
-### 8.1. ConsumerRecord metadata
+### 8.1. `ConsumerRecord` Metadata
 
-Record metadata gồm:
+Record metadata includes:
 
 - topic.
 - partition.
@@ -448,11 +448,11 @@ Record metadata gồm:
 - key.
 - headers.
 
-Consumer group và client.id là thuộc tính consumer/application, không nằm trực tiếp trong ConsumerRecord. Đưa chúng vào log từ context cấu hình hoặc instrumentation.
+Consumer group and `client.id` are consumer/application properties, not fields on `ConsumerRecord`. Inject them into logs from configuration context or instrumentation.
 
-### 8.2. Spring Kafka listener
+### 8.2. Spring Kafka Listener
 
-Ví dụ listener nhận ConsumerRecord:
+Example listener receiving `ConsumerRecord`:
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -493,7 +493,7 @@ public class OrderConsumer {
     }
 
     private void processOrder(String payload) {
-        // Validate và xử lý nghiệp vụ.
+        // Validate and run business logic.
     }
 
     private void logReceived(
@@ -502,7 +502,7 @@ public class OrderConsumer {
             String topic,
             int partition,
             long offset) {
-        // Ghi JSON log với metadata.
+        // Emit JSON log with metadata.
     }
 
     private void logProcessed(
@@ -511,28 +511,28 @@ public class OrderConsumer {
             String topic,
             int partition,
             long offset) {
-        // Ghi JSON log sau khi business processing thành công.
+        // Emit JSON log after business processing succeeds.
     }
 }
 ~~~
 
-Nếu processOrder ném exception, log processed không được ghi. Error handler của Spring Kafka có thể retry hoặc chuyển record sang DLT; log retry/recovery cần giữ eventId, correlationId và vị trí record gốc.
+If `processOrder` throws an exception, the processed log is skipped. Spring Kafka's error handler can retry or route the record to a DLT; retry/recovery logs must retain `eventId`, `correlationId`, and original record coordinates.
 
-### 8.3. Received không phải committed
+### 8.3. Received Is Not Committed
 
-Consumer có thể đã poll và xử lý record nhưng chưa commit offset. Nếu process crash trước commit, record có thể được đọc lại. Vì vậy:
+A consumer can poll and process a record without having committed the offset yet. If the process crashes before commit, the record can be re-read. Therefore:
 
-- received: consumer đã nhận record.
-- processed: business handler đã hoàn tất theo logic ứng dụng.
-- committed: offset đã được commit theo consumer semantics.
+- `received`: consumer received the record.
+- `processed`: business handler completed per application logic.
+- `committed`: offset committed per consumer semantics.
 
-Không dùng một log “success” chung cho cả ba mốc. Nếu cần xác minh exactly-once hoặc transaction, phải kết hợp log với transaction/commit behavior và trạng thái downstream.
+Never use one generic "success" log for all three milestones. To verify exactly-once or transactional guarantees, correlate logs with transaction/commit behavior and downstream state.
 
-## 9. Dùng MDC để tự động gắn context vào log
+## 9. Using MDC to Attach Context Automatically
 
-MDC (Mapped Diagnostic Context) của SLF4J/Logback lưu các field theo thread để logger có thể tự thêm chúng vào mỗi log event.
+SLF4J/Logback's MDC (Mapped Diagnostic Context) stores per-thread fields so loggers include them automatically on every log event.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.slf4j.MDC;
@@ -575,36 +575,36 @@ public void processWithMdc(
 }
 ~~~
 
-Dùng finally để xóa context. Kafka listener thread thường được tái sử dụng cho nhiều record; nếu không xóa MDC, record sau có thể bị gắn ID của record trước.
+Use `finally` to clean up context. Kafka listener threads are reused across many records; failing to clear MDC causes subsequent records to inherit IDs from earlier ones.
 
-### 9.1. MDC là thread-local
+### 9.1. MDC Is Thread-Local
 
-MDC không tự động truyền sang thread khác trong mọi executor hoặc callback. Khi xử lý bất đồng bộ:
+MDC does not propagate automatically across threads in arbitrary executors or callbacks. When processing asynchronously:
 
-1. Capture MDC context trước khi submit task.
-2. Chuyển context sang thread thực thi.
-3. Khôi phục context cũ sau khi task hoàn tất.
-4. Xóa hoặc restore trong finally.
+1. Capture MDC context before submitting the task.
+2. Restore that context on the worker thread.
+3. Restore the worker thread's prior context when done.
+4. Clean up or restore in `finally`.
 
-Không dùng MDC như một kho context toàn cục. Với reactive pipeline hoặc virtual thread, kiểm tra cơ chế context propagation của framework và phiên bản đang dùng.
+Never treat MDC as global state. With reactive pipelines or virtual threads, verify the context propagation mechanism supported by your framework and version.
 
-### 9.2. Filter/interceptor cho Spring Kafka
+### 9.2. Filters/Interceptors for Spring Kafka
 
-Có thể đặt MDC tại một lớp boundary chung như RecordInterceptor hoặc listener wrapper để không lặp code trong mọi listener. Khi chọn cơ chế này, cần kiểm tra:
+You can populate MDC in a shared boundary layer such as a `RecordInterceptor` or listener wrapper to avoid boilerplate in every listener. When adopting this pattern, verify:
 
-- Listener record và batch listener.
-- Exception trước/sau listener invocation.
-- Retry và DLT listener.
-- Async listener hoặc handoff sang executor.
-- Context được cleanup khi listener ném exception.
+- Single-record and batch listeners.
+- Exceptions thrown before or after listener invocation.
+- Retry and DLT listeners.
+- Async listeners or handoffs to executors.
+- Context cleanup when listeners throw exceptions.
 
-Không giữ MDC qua nhiều record trong batch bằng cách chỉ set một lần nếu mỗi record có eventId/correlationId khác nhau. Batch logging có thể ghi batch ID và số lượng, sau đó log riêng những record lỗi theo policy.
+Do not hold a single MDC across all records in a batch if each record has a distinct `eventId`/`correlationId`. Batch logging can log a batch ID and count, then log individual failed records per policy.
 
-## 10. Cấu hình JSON logging trong Java/Spring
+## 10. Configuring JSON Logging in Java/Spring
 
-Một cách phổ biến là dùng Logback encoder để phát log JSON. Tên dependency và cấu hình chi tiết phụ thuộc phiên bản Spring Boot/Logback/encoder; cần chọn version tương thích với dependency tree của dự án.
+A common approach uses a Logback encoder to emit JSON logs. Dependency names and detailed settings depend on Spring Boot/Logback/encoder versions; choose versions compatible with your project's dependency tree.
 
-Ví dụ cấu hình Logback:
+Example Logback configuration:
 
 ~~~xml
 <configuration>
@@ -624,11 +624,11 @@ Ví dụ cấu hình Logback:
 </configuration>
 ~~~
 
-Cấu hình trên minh họa cách đưa MDC vào JSON. Nếu dùng OpenTelemetry Logback appender hoặc Spring Boot structured logging tích hợp, hãy chọn một pipeline chính và tránh xuất hai bản log trùng nhau.
+This illustrates forwarding MDC keys into JSON. If using an OpenTelemetry Logback appender or Spring Boot's built-in structured logging, pick one primary pipeline and avoid emitting duplicate log lines.
 
-### 10.1. Ví dụ dependency
+### 10.1. Example Dependency
 
-Với Gradle, thêm encoder tương thích với Logback đang dùng:
+In Gradle, add an encoder compatible with your Logback version:
 
 ~~~groovy
 dependencies {
@@ -636,32 +636,32 @@ dependencies {
 }
 ~~~
 
-Không dùng placeholder version trong build production. Pin version đã được kiểm tra với Spring Boot và Logback của dự án.
+Never leave placeholder versions in production builds. Pin a version verified against your Spring Boot and Logback versions.
 
-### 10.2. Log level và volume
+### 10.2. Log Levels and Volume
 
-- ERROR: thao tác thất bại cần xử lý hoặc điều tra.
-- WARN: dữ liệu bất thường, retry, fallback hoặc tình huống có thể phục hồi.
-- INFO: mốc nghiệp vụ/vận hành quan trọng, không phải mọi record ở throughput cao.
-- DEBUG: chi tiết chẩn đoán trong môi trường hoặc thời gian giới hạn.
-- TRACE: chỉ bật có kiểm soát khi thực sự cần.
+- `ERROR`: failed operations requiring attention or investigation.
+- `WARN`: anomalous data, retries, fallbacks, or recoverable conditions.
+- `INFO`: key business/operational milestones—not every record under high throughput.
+- `DEBUG`: diagnostic details in bounded environments or time windows.
+- `TRACE`: enable only under tight control when strictly needed.
 
-Không ghi một INFO log cho mọi record nếu topic có hàng triệu record mỗi phút. Dùng metric cho số lượng/throughput, sampling cho log chi tiết và chỉ log từng event khi có nhu cầu điều tra.
+Do not emit an `INFO` log for every record on topics processing millions of messages per minute. Use metrics for counts/throughput, sampling for verbose logs, and per-event logging only where investigation demands it.
 
-## 11. Truyền trace context qua Kafka
+## 11. Propagating Trace Context Across Kafka
 
-Correlation ID phục vụ truy vấn business flow. Trace context phục vụ distributed tracing. Khi dùng OpenTelemetry hoặc tracing framework, producer thường inject trace context vào Kafka headers và consumer extract để tạo quan hệ span.
+Correlation IDs serve business flow queries; trace context serves distributed tracing. With OpenTelemetry or a tracing framework, producers typically inject trace context into Kafka headers and consumers extract it to establish span relationships.
 
-Với W3C Trace Context, các header phổ biến là:
+Under W3C Trace Context, common headers are:
 
-- traceparent.
-- tracestate.
+- `traceparent`.
+- `tracestate`.
 
-Baggage có thể truyền thêm metadata nhưng cần giới hạn field, kích thước và dữ liệu được phép chia sẻ. Không đưa PII hoặc secret vào baggage.
+Baggage can carry extra metadata, but bound field count, size, and permitted data. Never put PII or secrets into baggage.
 
-### 11.1. Producer và consumer span
+### 11.1. Producer and Consumer Spans
 
-Một luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart LR
@@ -672,37 +672,37 @@ flowchart LR
     C --> E[Downstream publish span]
 ~~~
 
-Instrumentation có thể tạo producer/consumer span tự động. Nếu tự tạo span thủ công, phải theo đúng semantic convention của phiên bản OpenTelemetry đang dùng để tránh span trùng hoặc sai quan hệ parent/link.
+Instrumentation can generate producer/consumer spans automatically. If creating spans manually, follow the semantic conventions of your OpenTelemetry version to avoid duplicate spans or broken parent/link edges.
 
-### 11.2. Fan-out và fan-in
+### 11.2. Fan-Out and Fan-In
 
-Một event có thể kích hoạt nhiều consumer độc lập. Mỗi nhánh có span riêng nhưng vẫn có thể chia sẻ correlation ID. Khi nhiều nhánh hội tụ, trace có thể dùng span links thay vì ép mọi nhánh thành một chuỗi parent-child giả tạo.
+One event can trigger multiple independent consumers. Each branch gets its own spans while sharing the correlation ID. When multiple branches converge, traces can use span links rather than forcing an artificial single-parent chain.
 
-Correlation ID vẫn giúp truy vấn toàn bộ nghiệp vụ dù các nhánh chạy song song hoặc trace bị sampling.
+Correlation ID still allows querying the whole business flow even when branches run concurrently or traces are sampled out.
 
-### 11.3. Trace sampling và log correlation
+### 11.3. Trace Sampling and Log Correlation
 
-Một trace có thể không được export do sampling hoặc exporter lỗi. Log có traceId vẫn hữu ích để tìm kiếm, nhưng không bảo đảm backend có đủ span tương ứng.
+A trace might not be exported due to sampling or exporter failures. Logs containing `traceId` remain searchable, though the backend is not guaranteed to hold every corresponding span.
 
-Không phụ thuộc duy nhất vào trace backend. Giữ eventId/correlationId trong structured log và Kafka headers để có đường truy vết khác.
+Do not depend solely on the trace backend. Keep `eventId`/`correlationId` in structured logs and Kafka headers to maintain an independent correlation trail.
 
-## 12. Retry, retry topic và DLT
+## 12. Retries, Retry Topics, and DLT
 
-Retry làm một event có nhiều lần xử lý. Nếu mỗi lần retry tạo eventId hoặc correlationId mới, việc nối các lần thử trở nên khó khăn và downstream có thể hiểu nhầm đó là event mới.
+Retries produce multiple processing attempts for one event. If each retry generates a new `eventId` or `correlationId`, connecting attempts becomes difficult and downstream systems may mistake retries for new events.
 
-Quy ước khuyến nghị:
+Recommended conventions:
 
-- Giữ nguyên eventId cho cùng event logic.
-- Giữ nguyên correlationId cho cùng business flow.
-- Ghi retry.attempt riêng.
-- Ghi original topic, partition, offset.
-- Ghi tên retry topic hoặc DLT hiện tại.
-- Ghi error.type và exception class đã làm sạch.
-- Trace context có thể tiếp tục hoặc tạo trace mới với link theo retry policy.
+- Keep `eventId` identical for the same logical event.
+- Keep `correlationId` identical for the same business flow.
+- Record `retry.attempt` separately.
+- Record original topic, partition, and offset.
+- Record the current retry topic or DLT name.
+- Record `error.type` and sanitized exception class.
+- Trace context may continue or start a linked new trace per retry policy.
 
-### 12.1. Log retry
+### 12.1. Retry Log
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -721,44 +721,44 @@ Ví dụ JSON:
 }
 ~~~
 
-Không log toàn bộ stack trace cho mọi retry ở mức ERROR nếu hệ thống có retry liên tục; có thể tạo lượng log rất lớn. Ghi WARN có sampling/rate limit và ghi ERROR khi exhausted hoặc chuyển DLT.
+Avoid logging full stack traces at `ERROR` on every retry in continuous retry loops, which can flood log storage. Log `WARN` with sampling/rate limits and `ERROR` when retries are exhausted or routed to DLT.
 
-### 12.2. DLT cần giữ metadata gốc
+### 12.2. DLT Must Preserve Original Metadata
 
-Khi record được publish sang DLT, topic/partition/offset mới là vị trí của bản DLT. Muốn tìm record gốc, cần giữ metadata nguồn trong header hoặc envelope.
+When a record is published to a DLT, the new topic/partition/offset points to the DLT entry. To find the original record, preserve source metadata in headers or the envelope.
 
-Các field nên có:
+Fields to include:
 
-- original.topic.
-- original.partition.
-- original.offset.
-- original.timestamp.
-- event.id.
-- correlation.id.
-- retry.attempt.
-- error.type.
-- error.message đã redact.
-- failed.at hoặc thời điểm đưa vào DLT.
+- `original.topic`.
+- `original.partition`.
+- `original.offset`.
+- `original.timestamp`.
+- `event.id`.
+- `correlation.id`.
+- `retry.attempt`.
+- `error.type`.
+- Redacted `error.message`.
+- `failed.at` or DLT insertion timestamp.
 
-Framework có thể tự thêm một số header exception/original record. Hãy kiểm tra cấu hình DeadLetterPublishingRecoverer hoặc cơ chế DLT tương ứng; tránh tự thêm header trùng hoặc vô tình chuyển secret sang DLT.
+Frameworks may add exception/original-record headers automatically. Check `DeadLetterPublishingRecoverer` or your DLT handler settings to avoid duplicating headers or accidentally leaking secrets into the DLT.
 
-### 12.3. Log DLT và thao tác replay
+### 12.3. DLT Logs and Replay Operations
 
-Khi operator replay DLT:
+When an operator replays a DLT record:
 
-- Giữ eventId để idempotency.
-- Giữ correlationId để nối business flow.
-- Ghi replay.request.id và actor.
-- Ghi source DLT topic/partition/offset.
-- Ghi target topic và kết quả publish.
-- Không sửa event payload âm thầm.
-- Nếu phải sửa payload, ghi rõ transformation/version và tạo audit event.
+- Preserve `eventId` for idempotency.
+- Preserve `correlationId` to maintain business flow linkage.
+- Record `replay.request.id` and actor.
+- Record source DLT topic/partition/offset.
+- Record target topic and publish outcome.
+- Never alter event payloads silently.
+- If payload modification is required, record transformation/version details and emit an audit event.
 
-Replay là một thao tác vận hành có side effect, nên có audit riêng thay vì chỉ log như một consumer bình thường.
+Replay is an operational action with side effects, so give it dedicated audit logs rather than logging it like ordinary consumption.
 
-## 13. Tương quan end-to-end
+## 13. End-to-End Correlation
 
-Một hành trình event có thể được theo dõi bằng nhiều lớp ID và metadata.
+An event journey can be traced across multiple ID and metadata layers.
 
 ~~~mermaid
 sequenceDiagram
@@ -780,161 +780,161 @@ sequenceDiagram
     Note over API,D: eventId and correlationId connect the business flow
 ~~~
 
-Ví dụ truy vấn:
+Example investigation steps:
 
-1. Tìm correlation.id = corr-order-1001.
-2. Xem các event.id theo thứ tự thời gian.
-3. Lọc theo service.name để xác định service gây lỗi.
-4. Dùng trace.id để mở distributed trace nếu có.
-5. Dùng kafka.topic + partition + offset để định vị record.
-6. Kiểm tra retry.attempt và DLT metadata nếu event thất bại.
-7. Đối chiếu request ID hoặc business order ID nếu được phép.
+1. Search `correlation.id = "corr-order-1001"`.
+2. Inspect `event.id` values chronologically.
+3. Filter by `service.name` to identify the failing service.
+4. Use `trace.id` to open the distributed trace if available.
+5. Use `kafka.topic` + `partition` + `offset` to locate the record.
+6. Inspect `retry.attempt` and DLT metadata if the event failed.
+7. Cross-reference request ID or business order ID where permitted.
 
-Không sắp xếp toàn bộ log chỉ theo Kafka offset vì offset chỉ so sánh được trong cùng partition. Với nhiều partition/service, dùng timestamp, trace/span relationship và event sequence nghiệp vụ.
+Do not sort all logs globally by Kafka offset, because offsets are only comparable within a single partition. Across multiple partitions/services, use timestamps, trace/span edges, and business event sequences.
 
-## 14. Bảo vệ log và correlation metadata
+## 14. Protecting Logs and Correlation Metadata
 
-Log và Kafka headers đều có thể chứa dữ liệu do client hoặc producer bên ngoài gửi. Không coi header là trusted input.
+Logs and Kafka headers can carry input from external clients or producers. Never treat headers as trusted input.
 
-### 14.1. Tránh log dữ liệu nhạy cảm
+### 14.1. Avoid Logging Sensitive Data
 
-Không ghi:
+Never log:
 
-- Password, SASL JAAS config.
-- OAuth access/refresh token.
-- Private key hoặc certificate secret.
-- Authorization header hoặc cookie.
-- Toàn bộ payload chứa PII nếu không có nhu cầu và cơ sở phù hợp.
-- Thông tin thanh toán hoặc dữ liệu định danh vượt quá mức cần thiết.
+- Passwords or SASL JAAS configs.
+- OAuth access/refresh tokens.
+- Private keys or certificate secrets.
+- Authorization headers or cookies.
+- Full PII payloads without explicit justification and safeguards.
+- Payment details or identifiers beyond operational necessity.
 
-Nếu cần đối chiếu customer ID, cân nhắc HMAC hoặc tokenization với key được bảo vệ thay vì hash thường có thể dò ngược bằng dictionary.
+If customer ID matching is needed, consider HMAC or protected tokenization rather than plain hashes vulnerable to dictionary reversal.
 
-### 14.2. Chống log injection
+### 14.2. Preventing Log Injection
 
-Header có thể chứa ký tự xuống dòng, tab hoặc chuỗi rất dài. Trước khi ghi log:
+Headers can contain newlines, tabs, or huge strings. Before logging:
 
-- Giới hạn độ dài.
-- Kiểm tra encoding.
-- Loại bỏ hoặc escape ký tự điều khiển.
-- Dùng JSON encoder đúng chuẩn thay vì nối chuỗi thủ công.
-- Không cho phép header ghi đè các field hệ thống như service.name hoặc severity.
-- Ghi nhận header duplicate theo policy.
+- Enforce length limits.
+- Validate encoding.
+- Strip or escape control characters.
+- Use a proper JSON encoder instead of manual string concatenation.
+- Never allow headers to overwrite system fields such as `service.name` or `severity`.
+- Handle duplicate headers per policy.
 
-Không dùng giá trị correlation ID không kiểm tra làm tên logger, metric label hoặc tên file.
+Never use unvalidated correlation IDs as logger names, metric labels, or filenames.
 
-### 14.3. Giới hạn cardinality
+### 14.3. Limiting Cardinality
 
-eventId, correlationId và traceId có độ đa dạng rất cao. Chúng phù hợp để tìm log/trace nhưng thường không phù hợp làm metric label vì tạo cardinality lớn và làm tăng chi phí backend.
+`eventId`, `correlationId`, and `traceId` have very high cardinality. They work well in log/trace search, yet are unsuitable as metric labels where unbounded series drive up backend costs.
 
-Metric nên dùng label có tập giá trị giới hạn như service, topic, outcome, error.type đã chuẩn hóa. ID cụ thể để trong log hoặc trace.
+Metrics should use bounded labels such as `service`, `topic`, `outcome`, and normalized `error.type`. Keep individual IDs in logs or traces.
 
-### 14.4. Quyền truy cập và retention
+### 14.4. Access Control and Retention
 
-Log có thể chứa dữ liệu nhạy cảm ngay cả khi payload không được ghi trực tiếp. Cần:
+Logs can still reveal sensitive context even without full payloads. Enforce:
 
-- RBAC cho log search và export.
-- Retention theo mục đích và chính sách dữ liệu.
-- Encryption in transit và at rest.
-- Audit thao tác tìm kiếm/export khi dữ liệu nhạy cảm.
-- Redaction ở application trước khi gửi.
-- Kiểm soát quyền truy cập DLT và retry topic.
+- RBAC on log search and export.
+- Retention aligned with purpose and data policies.
+- Encryption in transit and at rest.
+- Auditing on searches/exports involving sensitive data.
+- Application-side redaction prior to emission.
+- Access controls on DLT and retry topics.
 
-## 15. Logging trong Kafka Streams
+## 15. Logging in Kafka Streams
 
-Kafka Streams xử lý record qua topology, có thể đổi key, aggregate, join và tạo internal topic. Nên giữ event/correlation context qua các bước biến đổi khi còn ý nghĩa.
+Kafka Streams processes records through topologies that can re-key, aggregate, join, and write internal topics. Preserve event/correlation context across transformations wherever meaningful.
 
-Gợi ý:
+Recommendations:
 
-- Log ở boundary input khi nhận event.
-- Log ở boundary output khi publish kết quả.
-- Dùng eventId/correlationId trong payload hoặc headers theo event contract.
-- Giữ trace context theo instrumentation hoặc processor policy.
-- Không log từng bước map/filter stateless ở INFO.
-- Với aggregate, log key/aggregate window và kết quả theo sampling.
-- Với lỗi record, ghi topic/partition/offset và exception class.
-- Với repartition, dùng topology description và metrics để quan sát; không cần log từng internal record.
+- Log at input boundaries when receiving events.
+- Log at output boundaries when publishing results.
+- Carry `eventId`/`correlationId` in payloads or headers per contract.
+- Propagate trace context per instrumentation or processor policy.
+- Avoid logging every stateless `map`/`filter` step at `INFO`.
+- For aggregations, log keys/aggregate windows and results using sampling.
+- On record errors, log topic/partition/offset and exception class.
+- For repartitions, use topology descriptions and metrics rather than logging every internal record.
 
-Một aggregate có thể đại diện cho nhiều event đầu vào. Nếu cần truy vết từng event đóng góp, hãy thiết kế event lineage hoặc audit riêng; không thể suy ra đầy đủ eventId nguồn chỉ từ giá trị aggregate cuối.
+An aggregate can summarize many input events. If per-event lineage is required, build dedicated event lineage or audit records; source `eventId` values cannot all be inferred from the final aggregate alone.
 
-## 16. Logging trong Kafka Connect
+## 16. Logging in Kafka Connect
 
-Kafka Connect worker và connector có log riêng. Khi điều tra một record đi qua source/sink connector, nên nối:
+Kafka Connect workers and connectors emit their own logs. When tracing a record through source/sink connectors, correlate:
 
 - Connector name.
 - Task ID.
 - Worker ID.
-- Source system hoặc sink destination.
-- Kafka topic/partition/offset nếu có.
-- Event ID/correlation ID trong record/header nếu connector bảo toàn.
-- Error class, retry state và DLQ metadata nếu cấu hình hỗ trợ.
+- Source system or sink destination.
+- Kafka topic/partition/offset if available.
+- Event ID/correlation ID in record/headers if preserved by the connector.
+- Error class, retry state, and DLQ metadata if configured.
 
-Không phải connector/plugin nào cũng bảo toàn mọi header hoặc metadata giống nhau. Hãy kiểm tra converter, SMT, connector behavior và DLQ configuration thực tế.
+Not every connector/plugin preserves headers or metadata identically. Verify actual converters, SMTs, connector behavior, and DLQ configuration.
 
-REST API thao tác connector cần audit actor, action, connector name, before/after config đã redact và request ID. Worker log chỉ là một nguồn bằng chứng; nên nối với audit gateway hoặc management plane.
+REST API calls managing connectors must audit actor, action, connector name, redacted before/after config, and request ID. Worker logs are only one piece of evidence; correlate them with the audit gateway or management plane.
 
-## 17. Chọn log level, sampling và metric
+## 17. Choosing Log Levels, Sampling, and Metrics
 
-Structured log không thay thế metric. Mỗi loại tín hiệu trả lời một nhóm câu hỏi:
+Structured logs do not replace metrics. Each signal answers different questions:
 
-| Tín hiệu | Câu hỏi phù hợp |
+| Signal | Best Suited Questions |
 |---|---|
-| Log | Event cụ thể nào thất bại và metadata nào liên quan? |
-| Metric | Tỷ lệ lỗi, throughput, latency và backlog thay đổi ra sao? |
-| Trace | Một request/event đi qua những service/span nào và mất bao lâu? |
-| Audit | Ai đã thực hiện thao tác quản trị hoặc truy cập nhạy cảm? |
+| Log | Which specific event failed and what metadata was involved? |
+| Metric | How are error rates, throughput, latency, and backlog trending? |
+| Trace | Which services/spans did a request/event traverse and how long did each take? |
+| Audit | Who performed administrative actions or accessed sensitive data? |
 
-### 17.1. Khi nào ghi từng record?
+### 17.1. When to Log Every Record?
 
-Ghi log mỗi record có thể hữu ích trong lab hoặc lưu lượng thấp. Với throughput cao, chi phí CPU, network, storage và index có thể rất lớn.
+Logging every record works in labs or low-volume flows. At high throughput, CPU, network, storage, and indexing costs become prohibitive.
 
-Có thể chọn:
+Balanced strategy:
 
-- INFO cho mốc business quan trọng.
-- WARN cho retry hoặc dữ liệu bất thường.
-- ERROR cho xử lý thất bại cuối cùng.
-- DEBUG có thời hạn để điều tra.
-- Sampling cho log chi tiết theo tỷ lệ.
-- Metric cho throughput, retry count và error rate.
+- `INFO` for major business milestones.
+- `WARN` for retries or anomalous data.
+- `ERROR` for terminal processing failures.
+- Time-bounded `DEBUG` for targeted investigation.
+- Percentage sampling for verbose logs.
+- Metrics for throughput, retry counts, and error rates.
 
-Nếu sample log, không được dùng mẫu đó làm bằng chứng đầy đủ rằng mọi record đã được xử lý. Với yêu cầu audit, cần một cơ chế ghi nhận riêng có durability và retention phù hợp.
+If sampling logs, never treat sampled logs as proof that every record was processed. For audit compliance, build a dedicated recording mechanism with appropriate durability and retention.
 
-### 17.2. Metric nên có
+### 17.2. Recommended Metrics
 
-- kafka_producer_send_total theo outcome.
-- kafka_producer_send_duration_ms histogram.
-- kafka_consumer_process_total theo outcome.
-- kafka_consumer_process_duration_ms histogram.
-- kafka_consumer_retry_total theo error class đã chuẩn hóa.
-- kafka_consumer_dlt_total theo topic/error category.
-- kafka_correlation_header_missing_total.
-- kafka_event_duplicate_total nếu có deduplication.
-- kafka_event_processing_lag_ms.
-- kafka_log_dropped_total nếu logging pipeline có thể drop event.
+- `kafka_producer_send_total` by outcome.
+- `kafka_producer_send_duration_ms` histogram.
+- `kafka_consumer_process_total` by outcome.
+- `kafka_consumer_process_duration_ms` histogram.
+- `kafka_consumer_retry_total` by normalized error class.
+- `kafka_consumer_dlt_total` by topic/error category.
+- `kafka_correlation_header_missing_total`.
+- `kafka_event_duplicate_total` if deduplicating.
+- `kafka_event_processing_lag_ms`.
+- `kafka_log_dropped_total` if the logging pipeline can drop events.
 
-Không đưa eventId/correlationId vào label. Dùng topic, service, outcome và error category có giới hạn cardinality.
+Do not put `eventId`/`correlationId` in labels. Use cardinality-bounded labels such as `topic`, `service`, `outcome`, and `error_category`.
 
-## 18. Truy vấn log và dashboard
+## 18. Log Queries and Dashboards
 
-Một dashboard vận hành nên có:
+An operational dashboard should include:
 
-1. Producer send success/failure theo service và topic.
-2. Consumer process success/failure theo group.
-3. Retry và DLT count theo error type.
+1. Producer send success/failure by service and topic.
+2. Consumer process success/failure by group.
+3. Retry and DLT counts by error type.
 4. Processing duration p50/p95/p99.
-5. Event-time lag hoặc end-to-end age theo định nghĩa thống nhất.
-6. Số record thiếu eventId/correlationId.
-7. Top service phát sinh lỗi.
-8. Log ingestion delay và dropped log events.
-9. Trace link hoặc correlation search link từ log record.
+5. Event-time lag or end-to-end age under a consistent definition.
+6. Records missing `eventId`/`correlationId`.
+7. Top services generating errors.
+8. Log ingestion delay and dropped log events.
+9. Trace links or correlation search links from log entries.
 
-Ví dụ truy vấn dạng giả lập theo cú pháp của hệ thống log:
+Pseudo-query examples in log query syntax:
 
 ~~~text
 correlation.id = "corr-order-1001"
 AND deployment.environment = "production"
 ~~~
 
-Tìm event thất bại:
+Find failed events:
 
 ~~~text
 event.name = "kafka.consumer.process"
@@ -942,211 +942,210 @@ AND outcome = "failure"
 AND kafka.topic = "orders"
 ~~~
 
-Tìm retry vượt ngưỡng:
+Find retries exceeding threshold:
 
 ~~~text
 event.name = "kafka.consumer.retry"
 AND retry.attempt >= 3
 ~~~
 
-Cú pháp truy vấn thực tế phụ thuộc Elasticsearch, OpenSearch, Loki, Splunk hoặc nền tảng đang dùng. Điều quan trọng là field name và type phải nhất quán giữa các service.
+Actual syntax depends on Elasticsearch, OpenSearch, Loki, Splunk, or your chosen platform. Ensure field names and types stay consistent across all services.
 
-## 19. Kiểm thử correlation end-to-end
+## 19. Testing End-to-End Correlation
 
-Không chỉ unit test helper đọc header. Cần kiểm thử toàn bộ đường đi của một event.
+Do not test only the header-reader helper. Test the entire journey of an event.
 
-### 19.1. Unit test
+### 19.1. Unit Tests
 
-Kiểm tra:
+Verify:
 
-- Header có giá trị hợp lệ.
-- Header thiếu.
-- Header value null.
-- Header trùng tên.
-- Encoding không hợp lệ.
-- Giá trị quá dài.
-- Ký tự điều khiển.
-- MDC được cleanup sau success và exception.
+- Valid header values.
+- Missing headers.
+- Null header values.
+- Duplicate header keys.
+- Invalid encoding.
+- Oversized values.
+- Control characters.
+- MDC cleanup after both success and exceptions.
 
-### 19.2. Integration test
+### 19.2. Integration Tests
 
-Một bài test có thể:
+A test suite can:
 
-1. Tạo event với eventId và correlationId xác định.
-2. Publish qua KafkaTemplate.
-3. Consumer đọc record và log metadata.
-4. Consumer phát event downstream.
-5. Cố ý gây lỗi để kích hoạt retry.
-6. Chuyển record sang DLT.
-7. Kiểm tra eventId/correlationId được giữ.
-8. Kiểm tra original topic/partition/offset có thể truy vết.
-9. Kiểm tra log không chứa payload/secret nhạy cảm.
-10. Kiểm tra metric retry/DLT tăng đúng.
+1. Create an event with known `eventId` and `correlationId`.
+2. Publish via `KafkaTemplate`.
+3. Consume the record and log metadata.
+4. Emit a downstream event.
+5. Intentionally inject an error to trigger retries.
+6. Route the record to DLT.
+7. Verify `eventId`/`correlationId` are preserved.
+8. Verify original topic/partition/offset remain traceable.
+9. Verify logs omit sensitive payloads/secrets.
+10. Verify retry/DLT metrics increment accurately.
 
-Với Testcontainers hoặc Kafka broker test, xác minh metadata thật từ RecordMetadata và ConsumerRecord. Unit test đơn lẻ không kiểm tra được toàn bộ serialization, header propagation và listener lifecycle.
+With Testcontainers or a test Kafka broker, assert real metadata from `RecordMetadata` and `ConsumerRecord`. Isolated unit tests cannot cover serialization, header propagation, and listener lifecycles end-to-end.
 
-### 19.3. Kiểm thử async context
+### 19.3. Testing Async Context
 
-Tạo một test dùng executor để xác nhận MDC không bị mất hoặc rò từ task trước sang task sau. Sau mỗi task, kiểm tra thread không còn eventId/correlationId cũ.
+Write an executor test confirming MDC is neither lost nor leaked across tasks on reused threads. After each task, assert the thread retains no stale `eventId`/`correlationId`.
 
-Với reactive pipeline, kiểm tra context propagation theo thư viện và instrumentation đang dùng; MDC thread-local truyền thống không tự đại diện cho reactive context.
+For reactive pipelines, test context propagation according to your library and instrumentation; traditional thread-local MDC does not automatically map to reactive context.
 
 ## 20. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Không tìm được log producer và consumer cùng event | Header không được inject hoặc consumer không đọc | Kiểm tra ProducerRecord headers và ConsumerRecord |
-| correlationId thay đổi ở retry | Retry code tạo ID mới | Giữ correlationId và eventId gốc |
-| eventId bị trùng giữa event mới | ID được tạo từ orderId hoặc key | Sinh eventId riêng cho từng event logic |
-| Nhiều event bị gom vào một correlation | Dùng giá trị mặc định unknown hoặc ID rỗng | Tạo ID tại boundary và validate header |
-| MDC của record trước xuất hiện ở record sau | Không cleanup MDC trong finally | Luôn restore/remove context |
-| MDC mất trong callback async | Thread-local không được truyền sang executor | Capture và restore context |
-| Log producer không có offset | Ghi trước callback acknowledgement | Ghi metadata sau send completion |
-| Log consumer báo success nhưng record bị đọc lại | Nhầm processed với committed | Tách log processing và offset commit |
-| DLT không tìm được record gốc | Không lưu original topic/partition/offset | Bảo toàn metadata gốc trong header |
-| Log JSON parse lỗi | Payload log hoặc message chưa được encode đúng | Dùng JSON encoder và kiểm tra schema |
-| Log volume tăng đột biến | INFO mỗi record hoặc retry log lặp | Sampling, rate limit và metric |
-| Trace không nối qua Kafka | Instrumentation không inject/extract context | Kiểm tra trace headers và agent/framework |
-| Trace không tồn tại nhưng correlation vẫn có | Sampling hoặc exporter không ghi trace | Tìm bằng correlation/event ID và log |
-| Header chứa dữ liệu nhạy cảm | Producer đưa token/PII vào headers | Redact, allowlist và sửa event contract |
-| Tìm kiếm chậm | Field không được index hoặc schema không thống nhất | Chuẩn hóa field mapping và retention |
+| Cannot link producer and consumer logs for an event | Headers not injected or consumer not reading them | Inspect `ProducerRecord` headers and `ConsumerRecord` |
+| `correlationId` changes on retry | Retry code generates a new ID | Preserve original `correlationId` and `eventId` |
+| `eventId` duplicated across new events | ID derived from `orderId` or key | Generate a unique `eventId` per logical event |
+| Unrelated events grouped under one correlation | Defaulting to `unknown` or empty string | Generate ID at boundary and validate headers |
+| Previous record's MDC appears on next record | Missing MDC cleanup in `finally` | Always restore/remove context |
+| MDC lost in async callback | Thread-local not propagated across executor | Capture and restore context |
+| Producer logs lack offset | Logged before acknowledgment callback | Log metadata after send completion |
+| Consumer logs success yet record re-reads | Conflated processed with committed | Separate processing logs from offset commit logs |
+| DLT record cannot trace back to original | Original topic/partition/offset omitted | Preserve original metadata in headers |
+| JSON log parsing errors | Unescaped payload or encoding issues | Use a JSON encoder and validate schema |
+| Log volume spikes | `INFO` on every record or noisy retry logs | Apply sampling, rate limits, and metrics |
+| Traces disconnected across Kafka | Instrumentation not injecting/extracting context | Check trace headers and agent/framework config |
+| Trace missing while correlation exists | Sampling or exporter dropped trace | Search via correlation/event ID and logs |
+| Headers contain sensitive data | Producer placed tokens/PII in headers | Redact, allowlist, and fix event contracts |
+| Slow queries | Unindexed fields or inconsistent schemas | Standardize field mappings and retention |
 
-## 21. Checklist production
+## 21. Production Checklist
 
-Trước khi đưa structured logging và correlation vào production, hãy xác nhận:
+Before enabling structured logging and correlation in production, verify:
 
-1. Có JSON log schema chung cho các service không?
-2. Có field version và naming convention ổn định không?
-3. eventId có duy nhất cho từng event logic không?
-4. correlationId có ổn định qua retry và downstream event không?
-5. traceId/spanId có tuân theo tracing framework không?
-6. Kafka key có được chọn theo ordering/partitioning thay vì tùy tiện dùng correlationId không?
-7. Header convention có được tài liệu hóa không?
-8. Có policy cho header thiếu, duplicate, null và quá dài không?
-9. Producer log có RecordMetadata sau acknowledgement không?
-10. Consumer log có topic, partition, offset và group không?
-11. Received, processed và committed có được phân biệt không?
-12. MDC có cleanup trong finally không?
-13. Async callback/executor có context propagation không?
-14. Retry/DLT có giữ eventId, correlationId và original location không?
-15. Log có redact PII, token, password và private key không?
-16. Có chống log injection và giới hạn kích thước field không?
-17. ID có bị dùng làm metric label gây cardinality cao không?
-18. Có sampling/rate limit cho log throughput cao không?
-19. Log pipeline có retention, RBAC và encryption không?
-20. Có integration test nối producer, consumer, retry và DLT không?
+1. Shared JSON log schema defined across services?
+2. Schema version field and stable naming convention established?
+3. Unique `eventId` per logical event?
+4. Stable `correlationId` preserved across retries and downstream events?
+5. `traceId`/`spanId` aligned with the tracing framework?
+6. Kafka keys chosen for ordering/partitioning rather than defaulting to `correlationId`?
+7. Header conventions documented?
+8. Policies defined for missing, duplicate, null, and oversized headers?
+9. Producer logs capture `RecordMetadata` after acknowledgment?
+10. Consumer logs capture topic, partition, offset, and group?
+11. Received, processed, and committed logged distinctly?
+12. MDC cleaned up in `finally`?
+13. Async callbacks/executors propagate context?
+14. Retries/DLT preserve `eventId`, `correlationId`, and original location?
+15. Logs redact PII, tokens, passwords, and private keys?
+16. Log injection protections and field length limits enforced?
+17. High-cardinality IDs kept out of metric labels?
+18. Sampling/rate limiting configured for high-throughput logs?
+19. Log pipeline enforces retention, RBAC, and encryption?
+20. Integration tests cover producer, consumer, retry, and DLT end-to-end?
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercises
 
-### Bài 1: Thiết kế log schema
+### Exercise 1: Designing a Log Schema
 
-1. Chọn một luồng OrderCreated.
-2. Định nghĩa field nền tảng, business và Kafka metadata.
-3. Tạo JSON log cho producer send started và acknowledged.
-4. Tạo JSON log cho consumer received và processed.
-5. Thêm schema version.
-6. Giải thích vì sao không ghi toàn bộ payload.
+1. Pick an `OrderCreated` flow.
+2. Define baseline, business, and Kafka metadata fields.
+3. Produce JSON logs for producer send started and acknowledged.
+4. Produce JSON logs for consumer received and processed.
+5. Add a schema version field.
+6. Explain why full payloads are omitted.
 
-### Bài 2: Truyền correlation ID qua Kafka headers
+### Exercise 2: Propagating Correlation IDs via Kafka Headers
 
-1. Tạo correlationId tại REST entry point.
-2. Tạo eventId mới cho OrderCreated.
-3. Thêm x-correlation-id và x-event-id vào ProducerRecord.
-4. Consumer đọc headers.
-5. Publish PaymentRequested và giữ correlationId.
-6. Kiểm tra eventId của event downstream là ID mới.
+1. Generate `correlationId` at a REST entry point.
+2. Generate a new `eventId` for `OrderCreated`.
+3. Attach `x-correlation-id` and `x-event-id` to `ProducerRecord`.
+4. Read headers in the consumer.
+5. Publish `PaymentRequested` while keeping `correlationId`.
+6. Verify the downstream event receives a new `eventId`.
 
-### Bài 3: Dùng MDC trong Spring Kafka
+### Exercise 3: Using MDC in Spring Kafka
 
-1. Tạo helper set/remove MDC.
-2. Gọi helper trong listener.
-3. Cấu hình JSON encoder.
-4. Gây exception trong listener.
-5. Xác nhận MDC được cleanup.
-6. Xử lý hai record liên tiếp trên cùng listener thread và kiểm tra không rò context.
+1. Write a helper to set/remove MDC.
+2. Invoke the helper inside a listener.
+3. Configure a JSON encoder.
+4. Trigger an exception inside the listener.
+5. Verify MDC is cleaned up.
+6. Process two consecutive records on the same listener thread and verify zero context leakage.
 
-### Bài 4: Tương quan retry và DLT
+### Exercise 4: Correlating Retries and DLT
 
-1. Cấu hình retry cho consumer.
-2. Tạo event lỗi có eventId/correlationId.
-3. Ghi retry.attempt.
-4. Cho event hết retry và đi vào DLT.
-5. Kiểm tra original topic/partition/offset.
-6. Replay event và giữ eventId/correlationId.
-7. Ghi actor và replay.request.id.
+1. Configure retries on a consumer.
+2. Send a failing event with `eventId`/`correlationId`.
+3. Log `retry.attempt`.
+4. Let the event exhaust retries and route to DLT.
+5. Inspect original topic/partition/offset.
+6. Replay the event while preserving `eventId`/`correlationId`.
+7. Log actor and `replay.request.id`.
 
-### Bài 5: Nối trace và log
+### Exercise 5: Linking Traces and Logs
 
-1. Bật OpenTelemetry instrumentation phù hợp.
-2. Gửi trace context qua Kafka headers.
-3. Consumer extract context.
-4. Tạo log có traceId/spanId/correlationId.
-5. Tìm log theo correlationId.
-6. Mở trace theo traceId.
-7. Thử sampling và giải thích vì sao log vẫn có thể tìm thấy khi trace không được export.
+1. Enable appropriate OpenTelemetry instrumentation.
+2. Propagate trace context in Kafka headers.
+3. Extract context in the consumer.
+4. Emit logs containing `traceId`/`spanId`/`correlationId`.
+5. Search logs by `correlationId`.
+6. Open the trace by `traceId`.
+7. Test sampling and explain why logs remain searchable when a trace is not exported.
 
-### Bài 6: Kiểm tra an toàn log
+### Exercise 6: Log Security Checks
 
-1. Gửi header có chuỗi dài và ký tự xuống dòng.
-2. Gửi payload có token giả lập.
-3. Kiểm tra log output.
-4. Bổ sung length limit, escaping và redaction.
-5. Xác nhận metric labels không chứa eventId/correlationId.
-6. Kiểm tra quyền truy cập và retention của log backend.
+1. Send a header with an oversized string and newline characters.
+2. Send a payload with a mock token.
+3. Inspect log output.
+4. Add length limits, escaping, and redaction.
+5. Verify metric labels exclude `eventId`/`correlationId`.
+6. Verify access control and retention on the log backend.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao structured logging dễ truy vấn hơn log text tự do?
-2. eventId và correlationId khác nhau như thế nào?
-3. traceId và spanId dùng để làm gì?
-4. Vì sao Kafka offset không phải eventId?
-5. Kafka key có vai trò gì và vì sao không mặc định dùng correlationId làm key?
-6. Khi nào nên tạo correlationId?
-7. Vì sao không tin vô điều kiện correlation header từ client?
-8. Kafka record headers có thể mang những loại metadata nào?
-9. Vì sao producer chỉ biết offset sau acknowledgement?
-10. ConsumerRecord cung cấp metadata gì cho log?
-11. Received, processed và committed khác nhau thế nào?
-12. MDC là gì và vì sao phải cleanup trong finally?
-13. Vì sao MDC có thể mất trong async callback?
-14. Retry nên giữ eventId và correlationId như thế nào?
-15. Vì sao DLT cần original topic/partition/offset?
-16. Trace context khác business correlation như thế nào?
-17. Vì sao không dùng eventId làm metric label?
-18. Những field nào không nên ghi vào log?
-19. Kafka Streams aggregate có thể giữ lineage event như thế nào?
-20. Cần kiểm thử gì để xác nhận correlation end-to-end?
+1. Why is structured logging easier to query than free-text logs?
+2. How do `eventId` and `correlationId` differ?
+3. What are `traceId` and `spanId` used for?
+4. Why is a Kafka offset not an `eventId`?
+5. What role does the Kafka key play, and why should `correlationId` not be used as the key by default?
+6. When should a `correlationId` be generated?
+7. Why should client-supplied correlation headers not be trusted unconditionally?
+8. What metadata can Kafka record headers carry?
+9. Why does the producer know the offset only after acknowledgment?
+10. What metadata does `ConsumerRecord` provide for logging?
+11. How do received, processed, and committed differ?
+12. What is MDC and why must it be cleaned up in `finally`?
+13. Why can MDC be lost inside async callbacks?
+14. How should retries preserve `eventId` and `correlationId`?
+15. Why does DLT need original topic/partition/offset?
+16. How does trace context differ from business correlation?
+17. Why should `eventId` not be used as a metric label?
+18. Which fields should never be logged?
+19. How can Kafka Streams aggregates preserve event lineage?
+20. What should be tested to confirm end-to-end correlation?
 
-## Kết luận
+## Conclusion
 
-Structured logging cung cấp schema field ổn định để truy vấn và phân tích hoạt động của các service. eventId nhận diện một event logic, correlationId nối một business flow, traceId/spanId nối distributed trace, còn topic/partition/offset định vị record trong Kafka log. Các ID này bổ sung cho nhau và không nên dùng thay thế nhau.
+Structured logging provides a stable field schema for querying and analyzing service activity. `eventId` identifies a logical event, `correlationId` ties together a business flow, `traceId`/`spanId` link distributed traces, and topic/partition/offset pinpoint records in the Kafka log. These identifiers complement each other and should never replace one another.
 
-Kafka headers là kênh phù hợp để truyền correlation ID và trace context giữa producer và consumer. Producer nên ghi RecordMetadata sau acknowledgement; consumer nên ghi vị trí record cùng event ID, correlation ID và kết quả xử lý. Với Spring Kafka, MDC giúp tự động gắn context vào log nhưng phải cleanup và truyền context đúng qua async boundary.
+Kafka headers provide the right channel to pass correlation IDs and trace context between producers and consumers. Producers should log `RecordMetadata` after acknowledgment; consumers should log record position alongside event ID, correlation ID, and processing outcome. In Spring Kafka, MDC attaches context to logs automatically, provided it is cleaned up and propagated cleanly across async boundaries.
 
-Retry và DLT cần giữ eventId, correlationId cùng metadata nguồn để điều tra và replay. Log phải được bảo vệ khỏi secret, PII, header injection và cardinality không cần thiết. Kết hợp structured logs, metrics, distributed traces và audit giúp vận hành có thể lần theo event từ lúc phát sinh đến khi hoàn tất hoặc thất bại.
+Retries and DLTs must preserve `eventId`, `correlationId`, and source coordinates for debugging and replay. Logs must be safeguarded against secrets, PII, header injection, and unnecessary cardinality. Combining structured logs, metrics, distributed traces, and audits enables operations to follow an event from creation to completion or failure.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Structured logging | Ghi log theo field có cấu trúc, thường ở dạng JSON. |
-| Log schema | Hợp đồng field, kiểu dữ liệu và naming convention của log. |
-| eventId | ID duy nhất nhận diện một event logic. |
-| correlationId | ID nối nhiều request/event thuộc cùng một business flow. |
-| traceId | ID nối các span thuộc một distributed trace. |
-| spanId | ID của một operation trong distributed trace. |
-| requestId | ID của một request API hoặc operation đầu vào. |
-| Kafka key | Key dùng cho partitioning và semantics xử lý theo key. |
-| RecordMetadata | Metadata producer nhận sau khi Kafka xác nhận gửi record. |
-| ConsumerRecord | Record consumer đọc, kèm topic, partition, offset, timestamp và headers. |
-| Kafka headers | Danh sách metadata key/value bytes gắn với record. |
-| MDC | Mapped Diagnostic Context, lưu field theo thread để logger đưa vào log event. |
-| traceparent | Header W3C mang trace ID, parent span ID và trace flags. |
-| tracestate | Header W3C mang vendor-specific trace context. |
-| Retry | Cơ chế thử xử lý lại event khi gặp lỗi có thể phục hồi. |
-| DLT | Dead-letter topic lưu record không xử lý thành công sau policy retry/recovery. |
-| Original record metadata | Topic, partition, offset và timestamp của record nguồn trước khi chuyển retry/DLT. |
-| Cardinality | Số lượng giá trị khác nhau của một field/label; cao quá mức làm tăng chi phí metrics backend. |
-| Sampling | Chọn một phần log/trace để ghi hoặc export nhằm kiểm soát chi phí. |
-| Redaction | Loại bỏ hoặc che dữ liệu nhạy cảm trước khi ghi log. |
-
+| Structured logging | Emitting logs as structured fields, typically in JSON format. |
+| Log schema | Contract defining field names, data types, and naming conventions for logs. |
+| `eventId` | Unique ID identifying one logical event. |
+| `correlationId` | ID connecting multiple requests/events belonging to one business flow. |
+| `traceId` | ID connecting spans within a distributed trace. |
+| `spanId` | ID of a single operation within a distributed trace. |
+| `requestId` | ID of an API request or inbound operation. |
+| Kafka key | Key used for partitioning and key-based processing semantics. |
+| `RecordMetadata` | Metadata returned to the producer after Kafka acknowledges a record send. |
+| `ConsumerRecord` | Record read by a consumer, containing topic, partition, offset, timestamp, and headers. |
+| Kafka headers | List of key/byte-value metadata pairs attached to a record. |
+| MDC | Mapped Diagnostic Context, storing thread-local fields for loggers to include in log events. |
+| `traceparent` | W3C header carrying trace ID, parent span ID, and trace flags. |
+| `tracestate` | W3C header carrying vendor-specific trace context. |
+| Retry | Mechanism to reprocess an event upon recoverable errors. |
+| DLT | Dead-letter topic storing records that failed processing after retry/recovery policies. |
+| Original record metadata | Topic, partition, offset, and timestamp of the source record before routing to retry/DLT. |
+| Cardinality | Count of distinct values for a field/label; excessive cardinality inflates metrics backend cost. |
+| Sampling | Selecting a subset of logs/traces to record or export to manage cost. |
+| Redaction | Removing or masking sensitive data before writing logs. |

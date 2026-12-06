@@ -1,120 +1,120 @@
-# Session tồn tại lâu, bộ nhớ tăng và dữ liệu bị cũ trong Hibernate ORM
+# Long-Lived Sessions, Memory Growth, and Stale Data in Hibernate ORM
 
-## 1. Bối cảnh: một Session không phải kho dữ liệu vô hạn
+## 1. Context: A Session Is Not an Infinite Data Store
 
-Hãy hình dung hệ thống thương mại điện tử có các thực thể **Customer**, **PurchaseOrder**, **OrderItem** và **Product**. Ban đầu ứng dụng chỉ xử lý một đơn hàng trong mỗi HTTP request, Hibernate hoạt động bình thường. Sau đó nhóm phát triển bổ sung công việc hàng đêm:
+Imagine an e-commerce system with **Customer**, **PurchaseOrder**, **OrderItem**, and **Product** entities. Initially the application handles just one order per HTTP request, and Hibernate performs fine. Later the team adds a nightly job:
 
-- Đọc 300.000 đơn hàng chưa đồng bộ.
-- Chuẩn hóa trạng thái của từng đơn.
-- Gửi dữ liệu sang một hệ thống bên ngoài.
-- Ghi lại thời điểm đã đồng bộ.
+- Read 300,000 unsynchronized orders.
+- Normalize the status of each order.
+- Send data to an external system.
+- Record the synchronized timestamp.
 
-Một lập trình viên đặt toàn bộ vòng lặp trong **@Transactional** và dùng **findAll()** để lấy danh sách. Chương trình ban đầu chạy được nhưng sau nhiều phút heap sử dụng tăng, garbage collector hoạt động liên tục, thời gian flush kéo dài hoặc cuối cùng gặp **OutOfMemoryError**.
+A developer wraps the entire loop in **@Transactional** and uses **findAll()** to fetch the list. At first the program works, yet after several minutes heap usage climbs, the garbage collector runs continuously, flush duration stretches out, or it eventually throws **OutOfMemoryError**.
 
-Một lỗi khác xuất hiện ở màn hình quản trị: cùng một EntityManager/Session được giữ quá lâu. Nhân viên A cập nhật trạng thái đơn hàng và commit, nhân viên B truy vấn cùng bản ghi qua Session cũ nhưng vẫn nhìn thấy trạng thái trước đó.
+Another bug surfaces on the admin screen: the same EntityManager/Session is kept open too long. Staff member A updates an order status and commits, while staff member B queries the same record through the old Session and still sees the prior status.
 
-Hai hiện tượng này có chung một yếu tố: **persistence context cấp một (first-level cache) tồn tại lâu và giữ state của những entity đã được quản lý**.
+Both phenomena share one factor: **a long-lived first-level persistence context retaining the state of managed entities**.
 
-Trong Hibernate ORM, việc một Session tồn tại lâu không tự nó luôn gây lỗi. Vấn đề là **Session tích lũy quá nhiều entity/collection**, hoặc **ứng dụng tưởng dữ liệu được làm mới sau mỗi lần query trong khi persistence context vẫn giữ object cũ**.
+In Hibernate ORM, a long-lived Session does not automatically cause errors on its own. The trouble arises when **the Session accumulates too many entities/collections**, or **the application assumes data refreshes on every query while the persistence context keeps returning old objects**.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Session**, **EntityManager**, **persistence context**, transaction và JDBC connection.
-2. Giải thích vì sao số entity managed tăng làm tăng heap, chi phí dirty checking và thời gian flush.
-3. Hiểu vì sao gọi **find()** hai lần trong cùng persistence context có thể trả lại cùng object dù DB đã thay đổi.
-4. Sử dụng có chủ đích **flush()**, **clear()**, **detach()/evict()**, **refresh()** và transaction boundary.
-5. Xử lý batch theo từng phần để tránh giữ hàng trăm nghìn entity trong cùng một Session.
-6. Tổ chức **@Transactional**, **spring.jpa.open-in-view**, streaming và tác vụ chạy lâu đúng phạm vi.
-7. Phân biệt dữ liệu cũ trong persistence context với cache cấp hai, isolation level và optimistic locking.
-8. Quan sát và kiểm thử vấn đề bộ nhớ/dữ liệu cũ bằng SQL log, Hibernate Statistics và phép thử tích hợp.
+1. Distinguish **Session**, **EntityManager**, **persistence context**, transactions, and JDBC connections.
+2. Explain why increasing managed entity count increases heap usage, dirty-checking overhead, and flush time.
+3. Understand why calling **find()** twice in the same persistence context can return the same object even after the DB changed.
+4. Intentionally use **flush()**, **clear()**, **detach()/evict()**, **refresh()**, and transaction boundaries.
+5. Process batches in chunks to avoid holding hundreds of thousands of entities in a single Session.
+6. Organize **@Transactional**, **spring.jpa.open-in-view**, streaming, and long-running tasks with proper scopes.
+7. Distinguish stale data in the persistence context from second-level caches, isolation levels, and optimistic locking.
+8. Observe and test memory/stale-data issues via SQL logs, Hibernate Statistics, and integration tests.
 
-Ví dụ dùng Java 17+, Jakarta Persistence (package **jakarta.persistence**), Hibernate ORM 6.x, Spring Boot 3.x và PostgreSQL. Các chiến lược chính có thể áp dụng cho ứng dụng Hibernate thuần; tên cấu hình và chi tiết API nâng cao có thể khác tùy version.
+Examples use Java 17+, Jakarta Persistence (package **jakarta.persistence**), Hibernate ORM 6.x, Spring Boot 3.x, and PostgreSQL. Core strategies apply to plain Hibernate applications as well; configuration names and advanced API details can vary by version.
 
-## 2. Những đối tượng có vòng đời khác nhau
+## 2. Objects with Different Lifecycles
 
-Trước khi xử lý Session tồn tại lâu, cần tránh nhầm lẫn các lớp trách nhiệm:
+Before addressing long-lived Sessions, avoid mixing up layers of responsibility:
 
-| Thành phần | Vai trò | Vòng đời thông thường |
+| Component | Role | Typical Lifecycle |
 |---|---|---|
-| **SessionFactory / EntityManagerFactory** | Factory quản lý metadata mapping, tạo Session/EntityManager | Dùng chung dài hạn trong ứng dụng; được thiết kế để chia sẻ giữa thread |
-| **Session / EntityManager** | Unit of work với persistence context, API đọc/ghi entity | Thường ngắn, gắn một thao tác/transaction hoặc scope được quản lý |
-| **Persistence context** | Tập entity managed theo identity và trạng thái theo dõi | Gắn với EntityManager/Session; có thể sống qua nhiều transaction nếu cố tình mở rộng |
-| **Transaction** | Ranh giới commit/rollback và tính nguyên tử của thao tác DB | Nên ngắn theo một use case hoặc một batch |
-| **JDBC connection** | Kết nối vật lý/logical tới database qua pool | Có thể được cấp phát và trả pool theo chế độ quản lý connection |
-| **HTTP request** | Ranh giới giao tiếp với client | Có thể chứa một hoặc nhiều use case/transaction; không mặc nhiên là transaction |
+| **SessionFactory / EntityManagerFactory** | Factory managing mapping metadata, creating Sessions/EntityManagers | Long-lived and shared in the application; designed to be thread-safe |
+| **Session / EntityManager** | Unit of work with persistence context, entity read/write API | Typically short-lived, tied to one operation/transaction or managed scope |
+| **Persistence context** | Set of managed entities by identity and tracking state | Tied to EntityManager/Session; can live across multiple transactions if intentionally extended |
+| **Transaction** | Commit/rollback boundary and atomicity of DB operations | Should be short, scoped to one use case or one batch |
+| **JDBC connection** | Physical/logical connection to database from pool | Can be acquired and returned to pool per connection management mode |
+| **HTTP request** | Client communication boundary | May contain one or more use cases/transactions; not inherently a transaction |
 
-**Session không đồng nghĩa JDBC connection.** Một Session có thể còn mở nhưng chưa giữ connection trong suốt thời gian tồn tại; Hibernate có những chế độ cấp phát/giải phóng connection khác nhau. Ngược lại, một transaction dài có thể giữ lock hoặc connection lâu dù số entity trong cache ít.
+**A Session is not a JDBC connection.** A Session can stay open without holding a connection for its entire lifetime; Hibernate has different connection acquisition/release modes. Conversely, a long transaction can hold locks or a connection for a long time even with few entities in cache.
 
-**Session cũng không đồng nghĩa transaction.** Cách ứng dụng cấu hình có thể cho Session tồn tại qua nhiều transaction. Đó là nguồn thường gặp của dữ liệu cũ và state tồn đọng.
+**A Session is also not a transaction.** Depending on application configuration, a Session can outlive multiple transactions. That is a common source of stale data and lingering state.
 
 ~~~mermaid
 flowchart TD
-    SF[SessionFactory - dùng chung] --> S1[Session A]
+    SF[SessionFactory - shared] --> S1[Session A]
     SF --> S2[Session B]
     S1 --> PC1[Persistence context A]
     S2 --> PC2[Persistence context B]
     PC1 --> A1[Customer #10]
     PC1 --> A2[Order #51]
     PC1 --> A3[Order #52]
-    PC2 --> B1[Customer #10 - instance khác]
-    S1 -. SQL trong transaction .-> DB[(Database)]
-    S2 -. SQL trong transaction .-> DB
+    PC2 --> B1[Customer #10 - different instance]
+    S1 -. SQL within transaction .-> DB[(Database)]
+    S2 -. SQL within transaction .-> DB
 ~~~
 
-Hai Session có thể quản lý **hai Java object khác nhau cho cùng một hàng** Customer #10. Việc Session A cập nhật object của mình không tự cập nhật object Customer #10 trong Session B.
+Two Sessions can manage **two different Java objects for the same row** Customer #10. Session A updating its own object does not automatically update the Customer #10 object inside Session B.
 
-## 3. First-level cache: Hibernate ghi nhớ entity nào?
+## 3. First-Level Cache: Which Entities Does Hibernate Remember?
 
-Mỗi persistence context có cơ chế **identity map**: với một entity type và identifier cụ thể, trong một context thông thường chỉ có một managed instance tương ứng. Khi gọi:
+Every persistence context has an **identity map**: for a specific entity type and identifier, within a standard context there is only one corresponding managed instance. When calling:
 
 ~~~java
 Customer first = entityManager.find(Customer.class, 10L);
 Customer second = entityManager.find(Customer.class, 10L);
 
-System.out.println(first == second); // true trong cùng persistence context
+System.out.println(first == second); // true in the same persistence context
 ~~~
 
-Hibernate có thể dùng object đã managed cho lần đọc thứ hai mà không cần query SQL nữa. Điều này hữu ích:
+Hibernate can use the already-managed object for the second read without running SQL again. This is useful for:
 
-- Giữ tính nhất quán object graph trong một unit of work.
-- Tránh đọc lặp lại cùng entity không cần thiết.
-- Theo dõi thay đổi và tự flush qua dirty checking.
-- Quản lý quan hệ, proxy và cascades theo cùng ranh giới.
+- Preserving object graph consistency within a unit of work.
+- Avoiding redundant repeated reads of the same entity.
+- Tracking changes and auto-flushing via dirty checking.
+- Managing relationships, proxies, and cascades within the same boundary.
 
-Nhưng first-level cache **không phải cache tự hết hạn sau vài giây**. Khi persistence context còn giữ entity managed, Hibernate không mặc định đuổi entity cũ ra theo TTL, số lượng hoặc dung lượng heap. Một local variable ra khỏi scope **không có nghĩa** entity được giải phóng nếu persistence context vẫn tham chiếu đến nó.
+However, the first-level cache **is not a cache that auto-expires after a few seconds**. As long as the persistence context keeps an entity managed, Hibernate does not by default evict old entities based on TTL, count, or heap size. A local variable going out of scope **does not mean** the entity is freed if the persistence context still references it.
 
-### 3.1. Vòng đời entity liên quan đến memory
+### 3.1. Entity Lifecycle Related to Memory
 
 ~~~mermaid
 flowchart LR
     N[Transient - new] -->|persist| M[Managed]
-    D[Detached] -->|merge trả managed copy| M
+    D[Detached] -->|merge returns managed copy| M
     M -->|detach / clear / close| D
     M -->|remove| R[Removed]
-    R -->|flush/commit| X[(Hàng bị xóa)]
-    M -->|dirty checking và flush| DB[(SQL INSERT/UPDATE)]
+    R -->|flush/commit| X[(Row deleted)]
+    M -->|dirty checking and flush| DB[(SQL INSERT/UPDATE)]
 ~~~
 
-Một entity **managed** được Hibernate theo dõi. Một entity **detached** vẫn là object Java hợp lệ nhưng không còn được persistence context cũ theo dõi. **clear()** và **detach()** chuyển trạng thái quản lý, không tự xóa object khỏi bộ nhớ nếu code của bạn vẫn giữ tham chiếu trong List, Map, queue hoặc biến singleton.
+A **managed** entity is tracked by Hibernate. A **detached** entity remains a valid Java object yet is no longer tracked by the old persistence context. **clear()** and **detach()** switch management status; they do not remove objects from memory if your code still holds references in a List, Map, queue, or singleton field.
 
-### 3.2. Hibernate còn lưu những gì ngoài entity?
+### 3.2. What Else Does Hibernate Store Beyond Entities?
 
-Tùy mapping và cơ chế Hibernate, persistence context có thể giữ:
+Depending on mappings and Hibernate mechanisms, a persistence context can retain:
 
-- Các instance entity managed được tra theo entity key/ID.
-- Thông tin entry/state giúp theo dõi trạng thái và phiên bản entity.
-- Snapshot của thuộc tính đã tải phục vụ dirty checking; một số cấu hình read-only/enhancement có thể thay đổi cách theo dõi.
-- Collection wrapper và snapshot của collection persistent.
-- Proxy và thông tin để khởi tạo lazy association.
-- Pending actions của các thao tác INSERT/UPDATE/DELETE chưa flush.
+- Managed entity instances indexed by entity key/ID.
+- Entry/state metadata tracking entity status and version.
+- Snapshots of loaded properties for dirty checking; certain read-only/enhancement settings can alter how tracking is stored.
+- Collection wrappers and persistent collection snapshots.
+- Proxies and metadata for initializing lazy associations.
+- Pending actions for unflushed INSERT/UPDATE/DELETE operations.
 
-Vì vậy một đơn hàng có 10 dòng, mỗi dòng tham chiếu một sản phẩm, có thể kéo theo nhiều object và metadata hơn một bản ghi PurchaseOrder đơn lẻ. Nếu code join fetch nhiều collection, số object được tạo/giữ còn tăng mạnh.
+Thus, an order with 10 lines, each referencing a product, can pull in far more objects and metadata than a standalone PurchaseOrder record. If code join-fetches multiple collections, the number of created/retained objects grows even faster.
 
-## 4. Vì sao Session tồn tại lâu làm heap tăng?
+## 4. Why Does a Long-Lived Session Grow Heap Usage?
 
-Xét một service chạy import như sau:
+Consider an import service written like this:
 
 ~~~java
 @Service
@@ -135,16 +135,16 @@ public class BadOrderMaintenanceService {
 }
 ~~~
 
-Ví dụ trên giả định entity có method **normalizeStatus()**. Vấn đề không nằm ở tên method, mà ở hai hành vi:
+This example assumes the entity has a **normalizeStatus()** method. The problem is not the method name, but two behaviors:
 
-1. **findAll()** đưa toàn bộ dữ liệu vào một List rất lớn.
-2. Entity được load trong **cùng một persistence context** và có thể vẫn được Hibernate quản lý tới lúc transaction kết thúc.
+1. **findAll()** loads the entire dataset into a huge List.
+2. Entities are loaded in **the same persistence context** and can remain managed by Hibernate until the transaction ends.
 
-Trong batch 300.000 đơn, ứng dụng có thể giữ đồng thời List Java, hàng trăm nghìn entity, snapshot, collection/proxy và action queue. Khi gần cuối, dirty checking và flush phải xử lý lượng state lớn. Heap tăng, GC liên tục và transaction kéo dài.
+In a 300,000-order batch, the application can simultaneously retain the Java List, hundreds of thousands of entities, snapshots, collections/proxies, and the action queue. Toward the end, dirty checking and flushing must process a massive amount of state. Heap grows, GC runs constantly, and the transaction drags on.
 
-### 4.1. Thay findAll bằng từng query nhưng vẫn dùng cùng Session
+### 4.1. Replacing `findAll` with Individual Queries Still Inside the Same Session
 
-Một biến thể trông có vẻ cải thiện:
+A variation that looks improved on the surface:
 
 ~~~java
 @Transactional
@@ -158,122 +158,122 @@ public void normalizeAll() {
 }
 ~~~
 
-Đoạn này không giữ một List 300.000 phần tử. Tuy nhiên **mỗi entity tìm được vẫn có thể vào persistence context**. Nếu không clear/detach hoặc kết thúc context, state được quản lý tiếp tục tích lũy. Ngoài ra, code phát sinh rất nhiều truy vấn theo ID và không xử lý tốt ID bị thiếu/nhảy số.
+This snippet avoids holding a 300,000-element List. Yet **every found entity can still enter the persistence context**. Without clearing/detaching or ending the context, managed state keeps accumulating. Additionally, the code fires huge numbers of per-ID queries and handles missing/gapped IDs poorly.
 
-Giảm số object được giữ bởi **một biến Java** không nhất thiết giảm số object mà **Hibernate** còn giữ.
+Reducing the number of objects held by **one Java variable** does not necessarily reduce the objects retained by **Hibernate**.
 
-### 4.2. Chi phí không chỉ là memory
+### 4.2. The Cost Is Not Just Memory
 
-| Hiện tượng | Cơ chế thường gặp | Hệ quả |
+| Symptom | Common Mechanism | Consequence |
 |---|---|---|
-| Heap tăng dần | Entity, loaded-state, collection, action queue tích lũy | GC pressure, OutOfMemoryError |
-| Flush chậm dần | Nhiều entity/collection cần kiểm tra và đồng bộ | Thời gian commit tăng |
-| Transaction quá dài | Một transaction giữ hàng trăm nghìn thay đổi | Lock dài, log/WAL lớn, rollback tốn kém |
-| SQL phát sinh bất ngờ | Lazy associations hoặc flush tự động | Số statement cao, N+1 |
-| Dữ liệu bị cũ | Object managed được tái sử dụng trong PC lâu | Logic dựa vào state cũ |
-| Lỗi khi cuối batch | Constraint, deadlock, lock timeout phát hiện muộn | Phải rollback công việc lớn |
+| Heap grows steadily | Entities, loaded-state, collections, action queue accumulate | GC pressure, OutOfMemoryError |
+| Flush gets slower | Many entities/collections must be checked and synced | Commit latency increases |
+| Overly long transaction | Single transaction holds hundreds of thousands of changes | Long locks, huge log/WAL, costly rollback |
+| Unexpected SQL | Lazy associations or auto-flush | High statement count, N+1 |
+| Stale data | Managed objects reused in a long-lived PC | Logic relies on outdated state |
+| Failure at end of batch | Constraints, deadlocks, lock timeouts detected late | Massive amount of work must roll back |
 
-Mỗi nguyên nhân có cách sửa khác nhau: **clear()** có thể giảm số entity managed, nhưng không rút ngắn một transaction; chia transaction giúp giới hạn thời gian transaction, nhưng không hiệu quả nếu code ngoài vẫn giữ toàn bộ List trong bộ nhớ.
+Each cause has a different fix: **clear()** can reduce managed entity counts, yet does not shorten a transaction; splitting transactions bounds transaction duration, yet fails to help if outside code still holds the entire List in memory.
 
-## 5. Flush, clear, detach, refresh và close: tác động khác nhau
+## 5. Flush, Clear, Detach, Refresh, and Close: Different Effects
 
-Hibernate/JPA cung cấp nhiều thao tác. Chúng không phải những tên thay thế cho nhau:
+Hibernate/JPA provides several operations. They are not interchangeable synonyms:
 
-| Thao tác | Tác động chính | Có ghi SQL pending? | Có làm entity rời persistence context? |
+| Operation | Primary Effect | Writes Pending SQL? | Removes Entity from Persistence Context? |
 |---|---|---|---|
-| **flush()** | Đồng bộ state hiện tại thành SQL trong transaction | Có, khi có thay đổi cần đồng bộ | **Không** |
-| **clear()** | Detach tất cả entity trong persistence context | **Không tự flush** | **Có**, với mọi managed entity |
-| **detach(entity)** / Hibernate **evict(entity)** | Dừng quản lý một entity cụ thể | Không tự flush | **Có**, riêng entity được chỉ định |
-| **refresh(entity)** | Nạp lại state từ DB vào managed entity | Không mang nghĩa commit; có thể tương tác flush mode | **Không** |
-| **close()** | Đóng EntityManager/Session; kết thúc scope quản lý | Không phải thao tác commit | Context hết hiệu lực; object cũ không còn managed ở đó |
-| **commit()** | Hoàn tất transaction sau khi đồng bộ thích hợp | Thường flush trước commit | Không nhất thiết đóng một extended Session |
+| **flush()** | Synchronizes current state into SQL within transaction | Yes, when writable changes exist | **No** |
+| **clear()** | Detaches all entities in persistence context | **Does not auto-flush** | **Yes**, for all managed entities |
+| **detach(entity)** / Hibernate **evict(entity)** | Stops managing one specific entity | Does not auto-flush | **Yes**, only the specified entity |
+| **refresh(entity)** | Reloads state from DB into managed entity | Does not mean commit; may interact with flush mode | **No** |
+| **close()** | Closes EntityManager/Session; ends management scope | Not a commit operation | Context ends; old objects are no longer managed there |
+| **commit()** | Completes transaction after proper sync | Typically flushes before commit | Does not necessarily close an extended Session |
 
-**Hai nhầm lẫn nguy hiểm nhất:**
+**Two most dangerous confusions:**
 
-- Gọi **flush()** nhiều lần nhưng **không clear()**: các entity vẫn managed và có thể tiếp tục chiếm heap.
-- Gọi **clear()** khi còn thay đổi chưa flush: pending state không được đồng bộ có thể bị mất, tùy trạng thái thao tác và flush đã diễn ra trước đó.
+- Calling **flush()** repeatedly without **clear()**: entities stay managed and keep occupying heap.
+- Calling **clear()** while unflushed changes remain: unsynchronized pending state can be lost, depending on operation state and earlier flushes.
 
-### 5.1. Flush không đồng nghĩa commit
+### 5.1. Flush Does Not Mean Commit
 
 ~~~java
 entityManager.persist(order);
-entityManager.flush(); // SQL INSERT có thể đã chạy, transaction vẫn mở.
-// Nếu transaction sau đó rollback, dữ liệu đã flush bị rollback.
+entityManager.flush(); // SQL INSERT may have executed; transaction is still open.
+// If the transaction rolls back afterward, flushed data is rolled back.
 ~~~
 
-Flush làm Hibernate gửi SQL cần thiết để đồng bộ state với database **trong transaction hiện tại**. Không vì thấy INSERT trong log mà kết luận dữ liệu đã được commit và đọc được từ transaction khác.
+Flush causes Hibernate to send SQL needed to synchronize state with the database **within the current transaction**. Seeing an INSERT in the logs does not mean data is committed and readable from other transactions.
 
-### 5.2. Clear không có nghĩa xóa dữ liệu DB
+### 5.2. Clear Does Not Mean Deleting DB Data
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
-order.changeNote("đã đối soát");
-em.clear(); // Nếu chưa flush, Hibernate không còn theo dõi thay đổi này.
+order.changeNote("reconciled");
+em.clear(); // Without flushing first, Hibernate no longer tracks this change.
 ~~~
 
-Từ sau clear, **order** vẫn là object Java nhưng detached. Việc sửa tiếp không được Hibernate tự lưu. Khi muốn giải phóng state sau khi đã ghi, thứ tự thông thường là:
+After clear, **order** remains a Java object, yet detached. Subsequent edits are not automatically saved by Hibernate. When wanting to release state after writing, the usual order is:
 
 ~~~java
-em.flush();  // SQL đã được gửi trong transaction.
-em.clear();  // Giải phóng managed state của persistence context.
+em.flush();  // SQL sent within transaction.
+em.clear();  // Release persistence context managed state.
 ~~~
 
-**Không dùng clear chỉ như một thủ thuật giải phóng RAM mà quên các thay đổi cần lưu.** Với một transaction lớn, flush+clear giúp giảm phần context đang giữ, nhưng transaction vẫn tồn tại và có thể giữ lock/trạng thái DB lâu.
+**Do not use clear merely as a RAM-freeing trick while forgetting changes needing saving.** Within a large transaction, flush+clear reduces what the context holds, yet the transaction stays open and can still hold DB locks/state for a long time.
 
-### 5.3. Detach hoặc evict khi chỉ cần bỏ một entity
+### 5.3. Detach or Evict When Dropping Only One Entity
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.detach(order);
 
-order.changeNote("không tự được ghi");
+order.changeNote("not auto-written");
 ~~~
 
-Đôi khi cần giữ những entity khác trong context nhưng không muốn quản lý một object đọc-only. **detach()** (JPA) hoặc **Session.evict()** (Hibernate) có thể hữu ích. Tuy nhiên các association/cascade detach và object graph đã được load cần được hiểu đúng; detaching parent không bảo đảm mọi object/collection liên quan cũng không còn managed.
+Sometimes you need to keep other entities in the context while stopping tracking a read-only object. **detach()** (JPA) or **Session.evict()** (Hibernate) can help. Still, association/cascade detach rules and already-loaded object graphs must be understood properly; detaching a parent does not guarantee every related object/collection stops being managed.
 
-### 5.4. Refresh để nạp dữ liệu DB mới
+### 5.4. Refresh to Reload Fresh DB Data
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
-em.refresh(order); // Yêu cầu đọc lại state hiện tại từ DB.
+em.refresh(order); // Requests re-reading current state from DB.
 ~~~
 
-**refresh()** khác clear: nó giữ đối tượng ở trạng thái managed và tải lại các giá trị theo mapping, có thể **ghi đè những thay đổi chưa lưu ở local**. Nó không tự vượt qua giới hạn của transaction isolation: trong một transaction REPEATABLE READ, snapshot DB có thể vẫn là snapshot cũ theo quy tắc database, kể cả khi refresh được gọi.
+**refresh()** differs from clear: it keeps the object managed and reloads mapped values, potentially **overwriting unsaved local changes**. It does not bypass transaction isolation limits: inside a REPEATABLE READ transaction, the DB snapshot may remain the old snapshot per database rules, even when refresh is called.
 
-Khi chỉ cần giá trị cập nhật mới nhất sau một transaction khác, thường nên **kết thúc transaction/use case hiện tại rồi mở persistence context/transaction mới**, thay vì giữ Session từ rất lâu và refresh hàng trăm entity.
+When only needing the latest updated value after another transaction, it is usually better to **end the current transaction/use case and open a new persistence context/transaction**, rather than keeping a Session alive long-term and refreshing hundreds of entities.
 
-## 6. Quy tắc thực hành: transaction ngắn, mỗi batch một persistence context
+## 6. Practical Rule: Short Transactions, One Persistence Context per Batch
 
-Đối với import/migration/maintenance có lượng bản ghi lớn, chiến lược dễ kiểm soát là:
+For large imports/migrations/maintenance jobs, an easily controlled strategy is:
 
-1. Đọc một batch có giới hạn bằng pagination/keyset.
-2. Mở transaction xử lý batch đó.
-3. Load/sửa entity cần thiết, commit batch.
-4. Để persistence context của batch kết thúc.
-5. Tiếp tục batch kế tiếp bằng một transaction mới.
+1. Read a bounded batch via pagination/keyset.
+2. Open a transaction to process that batch.
+3. Load/edit required entities, commit the batch.
+4. Let the batch's persistence context end.
+5. Continue to the next batch with a new transaction.
 
 ~~~mermaid
 flowchart TD
-    A[Start job] --> B[Lấy batch đầu theo ID]
-    B --> C{Có bản ghi?}
-    C -->|Không| H[Hoàn thành job]
-    C -->|Có| D[Transaction: xử lý batch]
+    A[Start job] --> B[Fetch first batch by ID]
+    B --> C{Records left?}
+    C -->|No| H[Finish job]
+    C -->|Yes| D[Transaction: process batch]
     D --> E[Flush / commit]
-    E --> F[Đóng persistence context batch]
-    F --> G[Lưu checkpoint lastId]
+    E --> F[Close batch persistence context]
+    F --> G[Save lastId checkpoint]
     G --> B
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Số entity managed tại một thời điểm được giới hạn gần với kích thước batch (trừ quan hệ lazy/fetch và tham chiếu khác).
-- Mỗi transaction nhỏ hơn, lock/rollback thường dễ quản lý hơn.
-- Có checkpoint để tiếp tục job nếu một batch lỗi.
-- Hạn chế việc một Session được giữ mở trong suốt hàng giờ.
+- Managed entity count at any instant stays bounded near the batch size (aside from lazy/fetched relationships and other references).
+- Each transaction is smaller, making locks/rollbacks easier to manage.
+- Checkpoints allow resuming the job if one batch fails.
+- Prevents a Session from staying open for hours.
 
-**Đổi lại:** job không còn một transaction nguyên tử cho tất cả bản ghi. Các batch trước đã commit không tự rollback khi batch sau lỗi. Muốn có tính nhất quán giữa các batch, cần checkpoint, idempotency, retry và workflow phù hợp.
+**Trade-off:** the job no longer has a single atomic transaction for all records. Earlier committed batches do not auto-roll back when a later batch fails. Cross-batch consistency requires checkpoints, idempotency, retries, and an appropriate workflow.
 
-### 6.1. Repository đọc theo keyset ID
+### 6.1. Repository Reading by Keyset ID
 
 ~~~java
 package com.example.shop.persistence;
@@ -293,9 +293,9 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Truy vấn theo **id > lastId ORDER BY id** giúp tránh OFFSET ngày càng lớn, và không phụ thuộc việc ID liền nhau. Cần có khóa duy nhất/ổn định cho thứ tự. Nếu business data còn thay đổi đồng thời, phải định nghĩa điều kiện chọn tập xử lý (ví dụ thời điểm cutoff hoặc trạng thái) rõ ràng; keyset chỉ giải quyết một phần bài toán pagination.
+Querying by **id > lastId ORDER BY id** avoids growing OFFSET costs and does not assume contiguous IDs. A unique/stable key is needed for ordering. If business data changes concurrently, define selection conditions (e.g., cutoff time or status) explicitly; keyset only solves part of pagination.
 
-### 6.2. Service xử lý đúng một batch
+### 6.2. Service Processing Exactly One Batch
 
 ~~~java
 package com.example.shop.application;
@@ -318,7 +318,7 @@ public class OrderBatchWorker {
     @Transactional
     public BatchResult processAfter(Long lastId, int batchSize) {
         if (batchSize < 1 || batchSize > 1_000) {
-            throw new IllegalArgumentException("batchSize phải trong khoảng 1..1000");
+            throw new IllegalArgumentException("batchSize must be between 1..1000");
         }
 
         List<PurchaseOrder> batch =
@@ -334,16 +334,16 @@ public class OrderBatchWorker {
             : batch.get(batch.size() - 1).getId();
 
         return new BatchResult(batch.size(), nextId);
-        // Transaction commit sau khi method kết thúc thành công.
+        // Transaction commits after method returns successfully.
     }
 
     public record BatchResult(int count, Long lastId) {}
 }
 ~~~
 
-Ví dụ trên giả định **PurchaseOrder.normalizeStatus()** là business method có kiểm tra phù hợp và thao tác này có thể lặp lại an toàn. Mỗi batch load tối đa batchSize entity root; nếu normalizeStatus đụng các collection lớn hoặc một association graph, cần tiếp tục giới hạn fetch plan.
+This example assumes **PurchaseOrder.normalizeStatus()** is a business method with proper checks and that the operation is safely repeatable. Each batch loads at most `batchSize` root entities; if `normalizeStatus` touches large collections or association graphs, further bound the fetch plan.
 
-### 6.3. Orchestrator bên ngoài transaction
+### 6.3. Orchestrator Outside the Transaction
 
 ~~~java
 package com.example.shop.application;
@@ -369,33 +369,33 @@ public class OrderMaintenanceJob {
             }
 
             lastId = result.lastId();
-            // Ghi checkpoint bền vững nếu job cần resume.
+            // Write durable checkpoint if job needs resume capability.
         }
     }
 }
 ~~~
 
-**Tại sao tách thành hai Spring bean?** Vì **@Transactional** kiểu proxy trong Spring chỉ áp dụng khi lời gọi đi qua proxy. Nếu một method trong cùng class gọi trực tiếp method khác của chính mình (self-invocation), annotation transaction ở method được gọi có thể không được áp dụng như tưởng tượng.
+**Why split into two Spring beans?** Because proxy-based **@Transactional** in Spring only applies when calls pass through the proxy. If a method in the same class directly calls another method on itself (self-invocation), the transaction annotation on the callee may not apply as imagined.
 
-Ở cấu trúc trên, **OrderMaintenanceJob.run()** không mở một transaction lớn; mỗi lời gọi đến **OrderBatchWorker.processAfter()** qua bean Spring có transaction riêng và kết thúc sau batch. Với cấu hình transaction manager thông thường, transaction-bound EntityManager/Session của batch được giải phóng sau khi transaction kết thúc.
+In this structure, **OrderMaintenanceJob.run()** does not open a huge transaction; each call to **OrderBatchWorker.processAfter()** through the Spring bean gets its own transaction and ends after the batch. With standard transaction manager setup, the batch's transaction-bound EntityManager/Session is released once the transaction finishes.
 
-Không đặt **@Transactional** ở run() nếu mục tiêu là mỗi batch một transaction: transaction bao ngoài sẽ làm mất ranh giới ngắn và có thể khiến các thao tác dùng cùng một context/transaction không như mong muốn.
+Do not place **@Transactional** on `run()` if the goal is one transaction per batch: an outer transaction removes the short boundary and can force operations into the same context/transaction unexpectedly.
 
-### 6.4. Chọn batch size
+### 6.4. Choosing Batch Size
 
-Không có một con số tối ưu duy nhất. Batch 50–500 entity root thường là điểm khởi đầu để thực nghiệm, nhưng nếu mỗi root có nhiều relation, giá trị thấp hơn có thể cần thiết; với thao tác rất đơn giản có thể tăng. Hãy đo:
+There is no single optimal number. A batch of 50–500 root entities is a typical starting point for testing, though if each root has many relationships a smaller number may be needed; very simple operations can go higher. Measure:
 
-- Heap còn lại sau mỗi batch và sau GC.
-- Số SQL, row và độ trễ.
-- Thời gian commit/flush.
-- Lock, network và connection pool.
-- Kích thước entity graph thực tế, không chỉ kích thước List root.
+- Remaining heap after each batch and after GC.
+- SQL counts, row counts, and latency.
+- Commit/flush duration.
+- Locks, network, and connection pool behavior.
+- Actual entity graph size, not merely the root List size.
 
-Đừng tăng batchSize chỉ vì việc gọi repository ít lần hơn. Batch quá lớn có thể làm context và transaction lại phình to.
+Do not raise `batchSize` just to make fewer repository calls. Excessively large batches cause the context and transaction to bloat again.
 
-## 7. Flush + clear theo lô trong một transaction: khi nào có ích?
+## 7. Batch Flush + Clear in One Transaction: When Is It Useful?
 
-Đôi khi một nghiệp vụ bắt buộc xử lý theo một transaction, hoặc framework đã giao cho bạn một Session cố định. Khi đó có thể **flush rồi clear định kỳ**:
+Sometimes business rules mandate all-or-nothing processing in one transaction, or the framework hands you a fixed Session. Then you can **periodically flush then clear**:
 
 ~~~java
 @Transactional
@@ -417,19 +417,19 @@ public void importWithinOneTransaction(List<OrderInput> source) {
 }
 ~~~
 
-Ví dụ giả định **OrderInput**, **PurchaseOrder.from(input)** và **entityManager** đã được định nghĩa trong ứng dụng. Đây là cấu trúc minh họa, không phải code chạy độc lập. Khi dataset rất lớn, **source** bản thân cũng không nên là một List chứa toàn bộ dữ liệu; cần nguồn đọc theo từng phần.
+The example assumes **OrderInput**, **PurchaseOrder.from(input)**, and **entityManager** are defined in the application. This is an illustrative structure, not standalone runnable code. For very large datasets, **source** itself should not be a List holding the whole dataset; use a streaming or chunked reader.
 
-**Ưu điểm:** context không giữ tất cả entity đã xử lý. **Hạn chế:**
+**Advantage:** the context does not hold every processed entity. **Limitations:**
 
-- Toàn bộ vòng lặp vẫn nằm trong một transaction; lock, WAL/undo và chi phí rollback vẫn có thể lớn.
-- Sau clear, những object trước đó là detached; sửa tiếp không tự lưu.
-- Nếu các phần sau của nghiệp vụ cần tham chiếu entity trước đó như managed, phải load lại/thiết kế khác.
-- Kích thước object graph và ActionQueue trong từng đoạn vẫn cần theo dõi.
-- Với các lệnh phụ thuộc ID/quan hệ, phải hiểu thứ tự persist/flush và constraint.
+- The entire loop remains in one transaction; locks, WAL/undo, and rollback cost can still grow large.
+- After clear, earlier objects are detached; further edits are not auto-saved.
+- If later steps need an earlier entity as managed, reload it or redesign.
+- Object graph size and ActionQueue within each chunk still need monitoring.
+- For statements depending on IDs/relationships, understand persist/flush order and constraints.
 
-Đối với import dài hàng giờ, **transaction theo batch riêng** thường là thiết kế bền vững hơn. Dùng flush+clear trong một transaction chỉ khi có yêu cầu nguyên tử rõ ràng và chi phí transaction được chấp nhận.
+For multi-hour imports, **per-batch transactions** are usually a more resilient design. Use flush+clear in one transaction only when atomicity is strictly required and the transaction cost is acceptable.
 
-### 7.1. JDBC batching là vấn đề khác
+### 7.1. JDBC Batching Is a Different Concern
 
 ~~~yaml
 spring:
@@ -442,21 +442,21 @@ spring:
         order_updates: true
 ~~~
 
-**hibernate.jdbc.batch_size** giúp gộp các statement JDBC tương thích khi Hibernate flush, giảm round-trip trong một số trường hợp. Nó **không giới hạn số entity managed trong persistence context**. Với IDENTITY ID generation, batch insert có thể bị hạn chế vì Hibernate cần lấy ID ngay.
+**hibernate.jdbc.batch_size** groups compatible JDBC statements when Hibernate flushes, cutting round trips in suitable cases. It **does not limit how many managed entities sit in the persistence context**. With IDENTITY ID generation, batch inserts may be restricted because Hibernate needs IDs immediately.
 
-Ba khái niệm phải tách bạch:
+Keep three concepts separate:
 
-- **Page/batch xử lý:** giới hạn số bản ghi ứng dụng xử lý trong một lần.
-- **JDBC batch:** gộp SQL tương thích để gửi hiệu quả.
-- **flush + clear:** đồng bộ rồi dọn managed state.
+- **Processing page/batch:** bounds how many records the application handles at once.
+- **JDBC batch:** groups compatible SQL for efficient transmission.
+- **flush + clear:** synchronizes and then clears managed state.
 
-Chúng có thể phối hợp, nhưng không thay thế nhau.
+They can work together, yet do not replace one another.
 
-## 8. Khi chỉ cần đọc dữ liệu: projection, read-only và streaming
+## 8. When Only Reading Data: Projections, Read-Only, and Streaming
 
-Nếu job xuất báo cáo CSV/JSON mà **không sửa entity**, không nhất thiết tải từng PurchaseOrder managed.
+If a job exports CSV/JSON reports **without modifying entities**, loading each PurchaseOrder as managed is unnecessary.
 
-### 8.1. DTO projection làm giảm managed state
+### 8.1. DTO Projections Reduce Managed State
 
 ~~~java
 public record OrderExportRow(Long id, Long customerId, String status) {}
@@ -477,11 +477,11 @@ List<OrderExportRow> findExportRowsAfter(
 );
 ~~~
 
-Đoạn này minh họa query method trong repository, với mapping PurchaseOrder có các field **id**, **customerId**, **status** tương ứng (nếu entity thực tế có quan hệ Customer thì truy vấn nên dùng **o.customer.id** thay vì o.customerId). DTO projection tránh biến mỗi hàng thành một managed PurchaseOrder, thường tiết kiệm bộ nhớ và chi phí dirty checking.
+This illustrates a repository query method where PurchaseOrder has matching **id**, **customerId**, and **status** fields (if the actual entity has a Customer association, the query should use **o.customer.id** instead of `o.customerId`). DTO projections avoid turning every row into a managed PurchaseOrder, usually saving memory and dirty-checking overhead.
 
-Kết hợp DTO với keyset/page để giới hạn kích thước List được tạo trong memory. Dù là DTO, **một List hàng triệu phần tử vẫn có thể gây OutOfMemoryError**.
+Pair DTOs with keyset/paging to cap the List size allocated in memory. Even with DTOs, **a List of millions of items can still trigger OutOfMemoryError**.
 
-### 8.2. Đọc entity read-only
+### 8.2. Reading Read-Only Entities
 
 Spring:
 
@@ -492,20 +492,20 @@ public List<PurchaseOrder> findRecent() {
 }
 ~~~
 
-**readOnly = true** là hint và chính sách transaction; Hibernate/Spring có thể tối ưu flush mode, read-only entity state tùy cấu hình. Nó **không biến một Session sống lâu thành Session có eviction tự động** và cũng không ngăn mọi kiểu ghi trong mọi database. Entity load vào persistence context vẫn có thể bị giữ đến khi context kết thúc.
+**readOnly = true** is a transaction hint and policy; Hibernate/Spring can optimize flush modes and read-only entity state depending on configuration. It **does not turn a long-lived Session into one with automatic eviction**, nor does it block all write forms in every database. Entities loaded into the persistence context can still be retained until the context ends.
 
-Hibernate còn có **Session.setDefaultReadOnly(true)** và query read-only hints cho một số use case; trong read-only mode, Hibernate có thể giảm hoặc bỏ việc lưu snapshot phục vụ dirty checking cho entity tương ứng. Nhưng cần hiểu rõ đối tượng nào đã load trước khi thay đổi flag và việc cập nhật entity read-only không được đồng bộ theo cách nào. Với báo cáo thuần đọc, **DTO projection + batch** vẫn thường đơn giản hơn.
+Hibernate also has **Session.setDefaultReadOnly(true)** and query read-only hints for certain use cases; in read-only mode, Hibernate can shrink or skip retaining dirty-checking snapshots for corresponding entities. Yet you must track which objects loaded before changing the flag and how read-only entity updates behave. For pure-read reports, **DTO projection + batching** is still usually simpler.
 
-### 8.3. Stream/scroll không tự giải quyết cache tăng
+### 8.3. Stream/Scroll Does Not Automatically Prevent Cache Growth
 
-Hibernate và Spring Data JPA hỗ trợ một số cách đọc kết quả theo stream/cursor:
+Hibernate and Spring Data JPA support reading results via streams/cursors:
 
 ~~~java
 @Query("select o from PurchaseOrder o order by o.id")
 Stream<PurchaseOrder> streamAll();
 ~~~
 
-Và cần đóng stream khi dùng:
+And the stream must be closed after use:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -516,32 +516,32 @@ public void export() {
 }
 ~~~
 
-Ví dụ giả định lớp có **repository** và method **writeRow**. Stream phải được tiêu thụ khi transaction/EntityManager còn mở và được đóng; JDBC driver có thể giữ cursor/connection trong thời gian đọc. Khả năng server-side streaming phụ thuộc driver, fetch size, auto-commit và cấu hình.
+The example assumes the class has **repository** and **writeRow**. The stream must be consumed while the transaction/EntityManager stays open and then closed; the JDBC driver can hold a cursor/connection while reading. Server-side streaming depends on driver, fetch size, auto-commit, and configuration.
 
-Quan trọng: **Stream<ENTITY> vẫn có thể đưa các entity vào persistence context**. Nếu stream kéo dài qua hàng trăm nghìn hàng mà không quản lý state, memory vẫn có thể tăng. Vì thế với dữ liệu lớn cần cân nhắc:
+Crucially: **Stream<ENTITY> can still put entities into the persistence context**. If a stream iterates over hundreds of thousands of rows without managing state, memory can still climb. Therefore, for large datasets consider:
 
-- Stream **DTO/scalar** thay vì entity nếu chỉ xuất dữ liệu.
-- Đọc từng trang với keyset rồi để transaction/context kết thúc sau trang.
-- Streaming qua API nâng cao có kiểm soát fetch size và giải phóng state.
-- Dùng **StatelessSession** cho thao tác độc lập phù hợp khi không cần persistence context.
+- Streaming **DTOs/scalars** instead of entities if only exporting data.
+- Reading page by page with keyset and letting the transaction/context end after each page.
+- Streaming through advanced APIs with controlled fetch size and state release.
+- Using **StatelessSession** for independent operations when a persistence context is not needed.
 
-Tránh mở stream rồi trả nó ra HTTP controller khi transaction đã kết thúc: lazy loading/cursor có thể lỗi; giữ transaction mở suốt một HTTP download lớn cũng cần đánh giá lock, timeout và tải hệ thống.
+Avoid opening a stream and returning it out to an HTTP controller after the transaction ends: lazy loading/cursors can fail; keeping a transaction open across a large HTTP download also needs lock, timeout, and system-load evaluation.
 
-## 9. StatelessSession: một lựa chọn nâng cao cho batch
+## 9. `StatelessSession`: An Advanced Option for Batching
 
-Hibernate cung cấp **StatelessSession**, khác với Session thông thường:
+Hibernate provides **StatelessSession**, differing from a normal Session:
 
-| Đặc tính | Session thường | StatelessSession |
+| Characteristic | Normal Session | StatelessSession |
 |---|---|---|
-| First-level cache / identity map | Có | Không theo mô hình stateful |
-| Dirty checking tự động | Có đối với entity managed | Không theo cơ chế stateful thông thường |
-| Thay đổi field tự flush | Có thể, theo transaction/flush | Không; phải gọi thao tác explicit |
-| Cascade entity graph như Session thường | Có theo mapping | Không theo hành vi cascade truyền thống của stateful Session |
-| Collection wrapper/persistent graph | Có | Không quản lý collection theo cách stateful |
-| Dùng cho business aggregate phong phú | Thích hợp | Cần cẩn trọng |
-| Dùng để xử lý khối lượng lớn với thao tác rõ ràng | Có, nhưng phải quản lý context | Có thể phù hợp |
+| First-level cache / identity map | Yes | Not in the stateful model |
+| Automatic dirty checking | Yes for managed entities | Not via standard stateful tracking |
+| Field changes auto-flushed | Yes, per transaction/flush | No; explicit operations required |
+| Entity graph cascades like normal Session | Yes per mapping | No traditional stateful Session cascade behavior |
+| Collection wrappers/persistent graph | Yes | Does not manage collections in stateful fashion |
+| Suitable for rich business aggregates | Yes | Requires caution |
+| Suitable for high-volume explicit operations | Yes, with context management | Can fit well |
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 try (var session = sessionFactory.openStatelessSession()) {
@@ -549,7 +549,7 @@ try (var session = sessionFactory.openStatelessSession()) {
     try {
         PurchaseOrder order = session.get(PurchaseOrder.class, orderId);
         order.normalizeStatus();
-        session.update(order); // Explicit, không dựa vào dirty checking.
+        session.update(order); // Explicit, does not rely on dirty checking.
         tx.commit();
     } catch (RuntimeException ex) {
         tx.rollback();
@@ -558,20 +558,20 @@ try (var session = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Đây là ví dụ API Hibernate, không phải JPA portable. Cách session tương tác với SQL, batching, lifecycle, cache và các tính năng nâng cao có thể khác giữa phiên bản Hibernate, nên cần xem tài liệu đúng version và thử nghiệm trước khi áp dụng hàng loạt.
+This is a Hibernate API example, not portable JPA. How the session interacts with SQL, batching, lifecycles, caching, and advanced features can vary between Hibernate versions, so read documentation for your exact version and test before broad adoption.
 
-StatelessSession **không phù hợp để thay Session thường vô điều kiện**:
+StatelessSession **is not suitable as an unconditional drop-in replacement for normal Sessions**:
 
-- Logic cascade/orphan removal và collection thay đổi không hoạt động như managed graph.
-- Cùng một row được đọc hai lần có thể cho ra các object độc lập, không có identity guarantee của persistence context.
-- Business method dựa vào lazy associations hoặc entity lifecycle callbacks phải được thiết kế lại.
-- Nếu có optimistic locking, cần hiểu cơ chế version trên các thao tác explicit.
+- Cascade/orphan-removal logic and collection mutations do not behave like a managed graph.
+- Reading the same row twice can produce independent objects without persistence-context identity guarantees.
+- Business methods relying on lazy associations or entity lifecycle callbacks must be redesigned.
+- If optimistic locking exists, understand version handling on explicit operations.
 
-Nó hữu ích khi job xử lý từng bản ghi độc lập, SQL/action rõ và cần tránh tích lũy persistence context.
+It is useful when a job processes independent records with explicit SQL/actions and needs to avoid persistence context accumulation.
 
-## 10. Dữ liệu bị cũ: hai Session, một hàng
+## 10. Stale Data: Two Sessions, One Row
 
-Giả sử database ban đầu có:
+Suppose the database initially holds:
 
 ~~~text
 purchase_orders:
@@ -580,7 +580,7 @@ status = DRAFT
 version = 0
 ~~~
 
-Diễn biến:
+Sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -589,23 +589,23 @@ sequenceDiagram
     participant B as Session B
     A->>DB: SELECT order #51
     DB-->>A: status=DRAFT, version=0
-    Note over A: Order #51 được giữ managed
+    Note over A: Order #51 kept managed
     B->>DB: SELECT order #51
     DB-->>B: status=DRAFT
     B->>DB: UPDATE status=CONFIRMED, version=1
     B->>DB: COMMIT
-    Note over DB: Database hiện là CONFIRMED
-    A->>A: find(Order, 51) lần nữa
-    Note over A: Có thể dùng managed object cũ DRAFT
-    A->>DB: refresh hoặc transaction/context mới
-    DB-->>A: CONFIRMED theo isolation phù hợp
+    Note over DB: Database is now CONFIRMED
+    A->>A: find(Order, 51) again
+    Note over A: May reuse old managed object DRAFT
+    A->>DB: refresh or new transaction/context
+    DB-->>A: CONFIRMED per appropriate isolation
 ~~~
 
-Session A có thể vẫn trả **DRAFT** vì object Order #51 đã nằm trong persistence context của nó. First-level cache được ưu tiên cho các lời gọi như **find()**, nhằm giữ identity và state nhất quán trong unit of work.
+Session A can still return **DRAFT** because Order #51 already sits in its persistence context. The first-level cache takes precedence for calls like **find()** to maintain consistent identity and state within the unit of work.
 
-### 10.1. Query lại không có nghĩa lúc nào cũng làm mới entity
+### 10.1. Re-Querying Does Not Always Mean Refreshing Entities
 
-Một câu JPQL:
+A JPQL query:
 
 ~~~java
 List<PurchaseOrder> result = em.createQuery(
@@ -614,26 +614,26 @@ List<PurchaseOrder> result = em.createQuery(
 ).setParameter("id", 51L).getResultList();
 ~~~
 
-có thể gửi SELECT xuống database, nhưng entity có ID ấy **đã managed** có thể được tái sử dụng mà không hydrate đè toàn bộ field đã giữ. Kết quả phụ thuộc query, flush mode và trạng thái context; đừng suy luận “có SQL SELECT trong log là object đã có giá trị mới nhất”.
+can send a SELECT to the database, yet an entity with that ID that is **already managed** can be reused without overwriting all held fields. Outcomes depend on query, flush mode, and context state; do not assume "there is a SQL SELECT in the logs so the object has the newest values".
 
-Đó là đặc điểm quan trọng khi lập trình viên giữ một EntityManager qua nhiều request hoặc transaction.
+That is a crucial trait whenever developers keep an EntityManager across multiple requests or transactions.
 
-### 10.2. Hai nguyên nhân stale khác nhau
+### 10.2. Two Different Causes of Stale Data
 
-| Nguyên nhân | Ví dụ | Hướng xử lý |
+| Cause | Example | Remedy |
 |---|---|---|
-| **State cũ trong persistence context** | find lần hai trả instance Order đã nạp trước đó | Kết thúc context, clear/detach rồi load lại, hoặc refresh phù hợp |
-| **Transaction isolation giữ snapshot DB cũ** | Transaction REPEATABLE READ không thấy commit mới của transaction khác | Kết thúc transaction/đổi ranh giới hoặc xem lại isolation policy |
+| **Stale state in persistence context** | Second `find` returns previously loaded Order instance | End context, clear/detach then reload, or refresh appropriately |
+| **Transaction isolation retains old DB snapshot** | REPEATABLE READ transaction does not see another transaction's commit | End transaction/change boundaries or review isolation policy |
 
-Ngay cả khi clear persistence context, transaction đang chạy dưới REPEATABLE READ có thể tiếp tục thấy snapshot DB cũ. Ngược lại, ở READ COMMITTED, query mới có thể nhìn thấy dữ liệu commit gần nhất **ở cấp statement**, nhưng persistence context vẫn có thể trả object đã managed. Hai lớp này không được nhầm lẫn.
+Even after clearing the persistence context, a running REPEATABLE READ transaction can continue seeing the old DB snapshot. Conversely, under READ COMMITTED, a new query can observe the latest committed data **at the statement level**, while the persistence context can still return an already-managed object. Never conflate these two layers.
 
-**Một Session mới không bảo đảm “dữ liệu thời gian thực tuyệt đối”** nếu hệ thống có replica lag, cache cấp hai stale do nguồn ghi ngoài hệ thống, transaction isolation khác hoặc dữ liệu lại thay đổi ngay sau khi đọc. Cần xác định yêu cầu nhất quán của use case.
+**A new Session does not guarantee "absolute real-time data"** if the system has replica lag, a stale second-level cache from out-of-band writers, differing transaction isolation, or data changing again right after reading. Define consistency requirements for each use case.
 
-## 11. Ba cách ứng phó stale state: scope mới, refresh, clear
+## 11. Three Ways to Handle Stale State: New Scope, Refresh, Clear
 
-### 11.1. Ưu tiên ranh giới unit of work ngắn
+### 11.1. Prefer Short Unit-of-Work Boundaries
 
-Với các API thông thường, cách đơn giản nhất để tránh stale state lâu ngày là **không giữ Session lâu ngày**. Mỗi use case bắt đầu transaction, đọc dữ liệu cần thiết, xử lý/ghi, rồi đóng transaction và để context kết thúc.
+For standard APIs, the simplest way to avoid long-lived stale state is **not keeping Sessions alive long-term**. Each use case starts a transaction, reads required data, processes/writes, then closes the transaction and lets the context end.
 
 ~~~java
 @Service
@@ -647,15 +647,15 @@ public class OrderQueryService {
     @Transactional(readOnly = true)
     public OrderStatus getStatus(Long id) {
         PurchaseOrder order = repository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Không có đơn"));
+            .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         return order.getStatus();
     }
 }
 ~~~
 
-Ví dụ này trả một enum/DTO ra ngoài transaction, không trả nguyên managed entity. Khi request mới dùng transaction-bound persistence context mới, nó không tái sử dụng entity managed từ request trước theo cơ chế first-level cache.
+This example returns an enum/DTO outside the transaction rather than returning a raw managed entity. When a new request uses a fresh transaction-bound persistence context, it does not reuse managed entities from the prior request via the first-level cache.
 
-### 11.2. Refresh khi thật sự cần đọc lại một entity
+### 11.2. Refresh When You Truly Need to Re-read One Entity
 
 ~~~java
 @Transactional
@@ -666,34 +666,34 @@ public OrderStatus reloadStatus(Long id) {
 }
 ~~~
 
-Điều kiện quan trọng:
+Important conditions:
 
-- Entity phải ở trạng thái managed để refresh theo cách sử dụng thông thường.
-- **refresh có thể ghi đè thay đổi local chưa lưu** của entity.
-- Nó có thể gây thêm SQL và kéo theo trạng thái quan hệ theo quy tắc mapping/cascade.
-- Không bảo đảm nhìn thấy commit khác nếu transaction isolation vẫn giữ snapshot cũ.
+- The entity must be managed to refresh in standard usage.
+- **refresh can overwrite unsaved local changes** on the entity.
+- It can trigger extra SQL and pull in relationship states per mapping/cascade rules.
+- Does not guarantee seeing external commits if transaction isolation still holds an old snapshot.
 
-Đừng gọi refresh sau mọi find như một “cách tắt cache” toàn cục; việc ấy làm mất lợi ích identity map và tạo truy vấn thừa.
+Do not call refresh after every find as a global "disable cache" workaround; doing so forfeits identity map benefits and adds redundant queries.
 
-### 11.3. Clear để bắt đầu lại state trong cùng EntityManager
+### 11.3. Clear to Reset State Within the Same EntityManager
 
 ~~~java
 PurchaseOrder old = em.find(PurchaseOrder.class, id);
 em.clear();
 PurchaseOrder reloaded = em.find(PurchaseOrder.class, id);
 
-System.out.println(old == reloaded); // false đối với hai object khác nhau
+System.out.println(old == reloaded); // false for two distinct objects
 ~~~
 
-Sau clear, old bị detached; reloaded được nạp thành managed instance mới. Nhưng trong transaction REPEATABLE READ, hai lần query vẫn có thể đọc snapshot SQL cũ. Và nếu code còn dùng biến **old** sau clear, nó vẫn chứa dữ liệu cũ trong bộ nhớ.
+After clear, `old` is detached; `reloaded` is loaded as a fresh managed instance. Yet within a REPEATABLE READ transaction, both queries may still read the old SQL snapshot. And if code still uses the **old** variable after clear, it still holds stale in-memory data.
 
-Việc **em.clear()** ảnh hưởng **tất cả** entity managed trong context, nên có thể làm các phần khác của use case mất dirty tracking. Với chỉ một entity cần bỏ, dùng detach; với nhiều thao tác ghi chưa flush, xử lý pending changes trước khi clear.
+Calling **em.clear()** affects **every** managed entity in the context, which can strip dirty tracking from other parts of the use case. To drop only one entity, use detach; with multiple unflushed writes, handle pending changes before clearing.
 
-## 12. Optimistic locking bảo vệ ghi đè, không tự làm mới dữ liệu đọc
+## 12. Optimistic Locking Protects Against Overwrites, Not Automatically Refreshing Reads
 
-Một trong những nguy hiểm của Session tồn tại lâu là **ghi đè state mới bằng dữ liệu cũ** (*lost update*). Ví dụ Session A đọc DRAFT, Session B xác nhận đơn thành CONFIRMED, sau đó Session A thay đổi ghi chú rồi flush cả state của Order. Nếu mapping/update phù hợp, A có nguy cơ cập nhật dựa trên dữ liệu đã lỗi thời.
+One danger of long-lived Sessions is **overwriting newer state with stale data** (*lost update*). For instance, Session A reads DRAFT, Session B confirms the order to CONFIRMED, then Session A edits a note and flushes the whole Order state. Depending on mapping/updates, A risks updating based on outdated data.
 
-Thêm version:
+Adding a version:
 
 ~~~java
 @Entity
@@ -719,7 +719,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Hibernate có thể tạo câu cập nhật tương tự:
+Hibernate can generate an update statement similar to:
 
 ~~~sql
 UPDATE purchase_orders
@@ -727,13 +727,13 @@ SET note = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Nếu Session B đã commit khiến version đổi từ 0 lên 1, Session A cập nhật với **WHERE version = 0** không còn khớp row, và Hibernate báo lỗi optimistic locking. Ứng dụng xử lý bằng cách thông báo xung đột hoặc **đọc lại state trong transaction mới và retry use case sau khi kiểm tra quy tắc nghiệp vụ**.
+If Session B already committed causing version to advance from 0 to 1, Session A updating with **WHERE version = 0** no longer matches the row, and Hibernate throws an optimistic locking failure. The application handles it by reporting the conflict or **re-reading state in a new transaction and retrying the use case after checking business rules**.
 
-### 12.1. Version không phải cơ chế refresh
+### 12.1. Version Is Not a Refresh Mechanism
 
-Session A có thể tiếp tục **hiển thị DRAFT cũ** cho đến khi re-read/refresh, ngay cả khi dùng @Version. Version chủ yếu ngăn cập nhật dựa trên version cũ được commit một cách âm thầm; nó **không tự đẩy thay đổi từ DB vào mọi Session**.
+Session A can keep **displaying stale DRAFT** until re-read/refreshed, even when using `@Version`. Version primarily prevents silent commits based on an outdated version; it **does not push DB changes into all open Sessions**.
 
-### 12.2. Bulk JPQL/native SQL có thể bỏ qua @Version
+### 12.2. Bulk JPQL/Native SQL Can Bypass `@Version`
 
 ~~~java
 int changed = em.createQuery("""
@@ -746,13 +746,13 @@ int changed = em.createQuery("""
     .executeUpdate();
 ~~~
 
-JPQL bulk update thường thao tác trực tiếp trên DB, **không đồng bộ state của các entity managed** đang có trong persistence context, và không tự động áp dụng cùng một cơ chế version/lifecycle event như dirty checking entity. Nếu use case yêu cầu version, phải có thiết kế query/điều kiện version phù hợp hoặc dùng entity-managed update.
+Bulk JPQL updates typically operate directly on the DB, **do not sync state of already-managed entities** in the persistence context, and do not automatically apply the same version/lifecycle event mechanics as entity dirty checking. If a use case requires versioning, design appropriate version queries/predicates or use entity-managed updates.
 
-Sau bulk update, entity **đã load trước đó** có thể vẫn cũ. Đừng tưởng SQL ảnh hưởng một row thì object managed tương ứng tự đổi field.
+After a bulk update, **previously loaded** entities can remain stale. Do not assume that because SQL affected a row, the corresponding managed object updated its fields.
 
-## 13. Bulk update, native query và stale persistence context
+## 13. Bulk Updates, Native Queries, and Stale Persistence Contexts
 
-Một tình huống rất thường gặp:
+A very common situation:
 
 ~~~java
 @Transactional
@@ -768,18 +768,18 @@ public void markConfirmed(Long orderId) {
         .setParameter("id", orderId)
         .executeUpdate();
 
-    // loaded.getStatus() có thể vẫn là giá trị trước bulk UPDATE.
+    // loaded.getStatus() may still be the pre-bulk-UPDATE value.
 }
 ~~~
 
-Hướng giải quyết tùy use case:
+Solutions depending on use case:
 
-1. **Không dùng bulk update** nếu chỉ sửa một managed entity; gọi business method rồi để dirty checking flush.
-2. Sau bulk update, **clear()** khi không có pending managed changes cần giữ, rồi nạp lại.
-3. **refresh(entity)** nếu cần đồng bộ một entity cụ thể và mapping/isolation phù hợp.
-4. Với tác vụ bulk rộng, thực hiện DML trong **transaction/persistence context riêng**, đừng đồng thời giữ một graph managed lớn đang sửa.
+1. **Do not use bulk updates** if editing just one managed entity; call business methods and let dirty checking flush.
+2. After bulk updates, call **clear()** when no pending managed changes need preserving, then reload.
+3. Call **refresh(entity)** if needing to sync a specific entity and mapping/isolation permits.
+4. For broad bulk tasks, run DML in a **separate transaction/persistence context**, avoiding simultaneously holding a large managed graph under modification.
 
-Trong Spring Data JPA:
+In Spring Data JPA:
 
 ~~~java
 @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -792,23 +792,23 @@ int bulkChangeStatus(@Param("id") Long id,
                      @Param("status") OrderStatus status);
 ~~~
 
-**flushAutomatically = true** yêu cầu flush trước khi chạy query; **clearAutomatically = true** yêu cầu clear context sau đó. Đây là công cụ có ích nhưng không nên bật máy móc: flush các thay đổi khác có thể phát sinh SQL sớm, còn clear detach toàn bộ entity trong context, làm các thao tác Java sau đó không còn được quản lý tự động.
+**flushAutomatically = true** requests flushing before running the query; **clearAutomatically = true** requests clearing the context afterward. This is useful yet should not be enabled mechanically: flushing other changes can emit SQL early, while clearing detaches every entity in the context, leaving subsequent Java operations unmanaged.
 
-Với native SQL từ một tiến trình khác, tình trạng tương tự xảy ra: database thay đổi nhưng Session hiện hữu không biết state cần cập nhật. Database trigger có thể sửa cột sau INSERT/UPDATE; Hibernate cần mapping generated phù hợp hoặc refresh để phản ánh giá trị đó.
+With native SQL from another process, the same situation occurs: the database changes while the existing Session does not know state needs updating. Database triggers can modify columns after INSERT/UPDATE; Hibernate needs matching generated mappings or refresh to reflect those values.
 
-## 14. Open Session in View: kéo dài scope qua tầng web
+## 14. Open Session in View: Extending Scope Through the Web Layer
 
-Trong ứng dụng web, **Open Session in View (OSIV)** hoặc **Open EntityManager in View** giữ EntityManager/Session mở trong quá trình xử lý request và render view/serialize response. Một lợi ích là controller/view có thể truy cập lazy association sau khi service transaction kết thúc.
+In web applications, **Open Session in View (OSIV)** or **Open EntityManager in View** keeps the EntityManager/Session open during request handling and view rendering/response serialization. One benefit is controllers/views can access lazy associations after the service transaction finishes.
 
-Nhưng OSIV có trade-off:
+However, OSIV has trade-offs:
 
-- Persistence context tồn tại lâu hơn phạm vi service transaction.
-- JSON serialization có thể vô tình khởi tạo nhiều quan hệ lazy, gây N+1.
-- Code tầng web có thể trở thành nơi phát sinh SQL không được đo/kiểm soát tại service.
-- Khi xử lý view/response lâu, Session tồn tại lâu; chi phí connection phụ thuộc cách cấp/giữ connection và transaction, **không tự mặc định giữ một JDBC connection từ đầu đến cuối request**.
-- Nếu trong cùng request có nhiều transaction hoặc thao tác DB bên ngoài, các entity đã managed có thể không tự phản ánh thay đổi.
+- The persistence context lives longer than the service transaction scope.
+- JSON serialization can accidentally initialize many lazy relationships, causing N+1 queries.
+- Web-layer code can become a source of SQL unmeasured/uncontrolled in services.
+- When view/response processing takes long, the Session stays open long; connection cost depends on connection acquisition/release and transaction settings, **not automatically holding one JDBC connection from start to finish of the request**.
+- If multiple transactions or external DB operations happen within the same request, already-managed entities may not auto-reflect changes.
 
-Với Spring Boot, có thể chọn chính sách rõ ràng:
+With Spring Boot, you can choose an explicit policy:
 
 ~~~yaml
 spring:
@@ -816,13 +816,13 @@ spring:
     open-in-view: false
 ~~~
 
-Khi tắt OSIV, hãy tạo response DTO trong **service @Transactional** và fetch đúng dữ liệu cần thiết:
+When disabling OSIV, construct response DTOs inside **@Transactional services** and fetch exact required data:
 
 ~~~java
 @Transactional(readOnly = true)
 public OrderDetailView getDetail(Long id) {
     PurchaseOrder order = repository.findDetailById(id)
-        .orElseThrow(() -> new IllegalArgumentException("Không có đơn"));
+        .orElseThrow(() -> new IllegalArgumentException("Order not found"));
     return new OrderDetailView(
         order.getId(),
         order.getStatus(),
@@ -833,23 +833,23 @@ public OrderDetailView getDetail(Long id) {
 }
 ~~~
 
-Đoạn trên giả định **OrderDetailView**, **ItemView**, **findDetailById** và association **items** đã được định nghĩa phù hợp. Mục tiêu là giải thích ranh giới đọc dữ liệu; không phải bật EAGER cho toàn bộ association.
+This snippet assumes **OrderDetailView**, **ItemView**, **findDetailById**, and the **items** association are defined appropriately. The goal is clarifying data-read boundaries; not turning all associations into EAGER.
 
-**OSIV không phải nguyên nhân duy nhất của long Session.** Session còn có thể bị giữ lâu vì:
+**OSIV is not the only cause of long Sessions.** Sessions can also stay open long due to:
 
-- EntityManager được tạo thủ công rồi không close.
-- Conversation-scoped/extended persistence context.
-- @Transactional bao một tác vụ background rất dài.
-- Tầng ứng dụng cất EntityManager hoặc entity graph managed vào field singleton.
-- Stream/cursor chưa đóng.
+- Manually created EntityManagers left unclosed.
+- Conversation-scoped/extended persistence contexts.
+- `@Transactional` wrapping a very long background job.
+- Application layers storing an EntityManager or managed entity graph in a singleton field.
+- Unclosed streams/cursors.
 
-Chỉ tắt OSIV mà vẫn giữ EntityManager thủ công trong hàng giờ thì vấn đề chưa được giải quyết.
+Turning off OSIV while still holding manual EntityManagers open for hours leaves the problem unsolved.
 
-## 15. Session không thread-safe và không nên giữ trong singleton
+## 15. Sessions Are Not Thread-Safe and Must Not Live in Singletons
 
-**Hibernate Session/EntityManager không được thiết kế để dùng đồng thời từ nhiều thread.** SessionFactory/EntityManagerFactory có thể được chia sẻ; Session thông thường thì không.
+**Hibernate Session/EntityManager is not designed for concurrent use across threads.** SessionFactory/EntityManagerFactory can be shared; normal Sessions cannot.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 @Component
@@ -866,21 +866,21 @@ public class UnsafeSessionHolder {
 }
 ~~~
 
-Nếu đây là Spring singleton, mọi request gọi cùng Session. Hệ quả có thể là:
+If this is a Spring singleton, every request calls the same Session. Consequences can include:
 
-- Race condition trên persistence context không thread-safe.
-- Entity managed tích lũy qua nhiều request.
-- Dữ liệu cũ được tái sử dụng.
-- Quản lý transaction/connection lẫn lộn và khả năng rò rỉ Session.
+- Race conditions on a non-thread-safe persistence context.
+- Managed entities accumulating across requests.
+- Stale data being reused.
+- Tangled transaction/connection management and Session leaks.
 
-Thiết kế đúng thường inject **EntityManager** theo cơ chế Spring/JPA để framework cung cấp proxy gắn vào transaction/request context thích hợp, hoặc mở Session trong một scope rõ rồi đóng:
+Proper design injects **EntityManager** via Spring/JPA so the framework provides a proxy routing to the current transaction/request context, or opens a Session in a clean scope and closes it:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
     try {
         PurchaseOrder order = session.get(PurchaseOrder.class, orderId);
-        // Xử lý ngắn trong transaction.
+        // Short work inside transaction.
         tx.commit();
     } catch (RuntimeException ex) {
         tx.rollback();
@@ -889,44 +889,44 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Ví dụ trên dùng API Hibernate trực tiếp; với Spring Boot, **@Transactional** và dependency injection thường tiện và an toàn hơn cho service thông thường. Nếu dùng async hoặc thread pool, mỗi task cần transaction/context riêng, **không truyền Session đang mở cho thread khác**.
+This example uses native Hibernate APIs; with Spring Boot, **@Transactional** and dependency injection are usually more convenient and safer for standard services. When using async or thread pools, each task needs its own transaction/context; **do not pass an open Session to another thread**.
 
-## 16. Extended persistence context: có lý do tồn tại nhưng phải quản lý
+## 16. Extended Persistence Context: Exists for a Reason, Must Be Managed
 
-JPA hỗ trợ **extended persistence context** trong một số môi trường ứng dụng stateful, tồn tại qua nhiều transaction và gắn với một cuộc hội thoại nghiệp vụ (*conversation*). Mục tiêu có thể là cho người dùng chỉnh một graph qua nhiều bước trước khi commit.
+JPA supports **extended persistence contexts** in certain stateful application environments, surviving across multiple transactions and tied to a business *conversation*. The goal might be letting a user edit a graph across multiple steps before committing.
 
-Đây là lựa chọn có chủ đích, không phải pattern mặc định cho REST API stateless.
+This is a deliberate choice, not a default pattern for stateless REST APIs.
 
-Rủi ro khi conversation kéo dài:
+Risks as a conversation drags on:
 
-- Entity đã load tiếp tục managed qua thời gian dài.
-- Memory tăng nếu mỗi bước nạp thêm dữ liệu.
-- Dữ liệu bên ngoài thay đổi có thể không hiện trong graph đang giữ.
-- Khi commit cuối, conflict version hoặc constraint phát hiện muộn.
-- Cần quản lý thời hạn conversation, rollback/hủy thao tác và giới hạn số entity.
+- Loaded entities stay managed for long periods.
+- Memory grows as each step loads more data.
+- External data changes may not appear in the held graph.
+- At final commit, version or constraint conflicts surface late.
+- Requires managing conversation timeouts, rollback/cancellation, and entity count limits.
 
-Đối với workflow nhiều bước như checkout, nhiều hệ thống sẽ lưu **DTO/draft state** (hoặc bản ghi nháp riêng) thay vì giữ một Session và graph managed từ lần HTTP đầu tới cuối. Mỗi bước đọc/ghi qua transaction ngắn, dùng **@Version** và quy tắc kiểm tra trước khi xác nhận.
+For multi-step workflows like checkout, many systems save **DTOs/draft state** (or dedicated draft records) instead of holding one Session and managed graph from the first HTTP call to the last. Each step reads/writes in a short transaction using **@Version** and validation rules before confirming.
 
-Nếu dùng extended context thật sự, cần xác định chiến lược refresh/merge, conflict resolution và memory budget, không coi nó là “Session được phép tồn tại mãi”.
+If genuinely using an extended context, define refresh/merge, conflict resolution, and memory-budget strategies; do not treat it as "a Session allowed to live forever".
 
-## 17. Monitoring: nhận biết memory leak hay chỉ là working set lớn
+## 17. Monitoring: Distinguishing Memory Leaks from Large Working Sets
 
-Đừng đoán chỉ bằng thông báo “heap tăng”. Một batch xử lý có thể tạo nhiều object tạm rồi giải phóng bình thường sau GC. Một Session giữ managed object mới gây vấn đề kéo dài khi object không còn cần thiết nhưng vẫn được giữ bởi context.
+Do not guess solely from "heap grew". A batch run can allocate many temporary objects and free them normally after GC. A Session retaining managed objects only creates a sustained leak when objects are no longer needed yet remain held by the context.
 
-### 17.1. Các tín hiệu cần theo dõi
+### 17.1. Signals to Monitor
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to Answer |
 |---|---|
-| Used heap sau full GC hoặc sau các batch | Working set có tiếp tục tăng hay ổn định? |
-| GC pause/time và allocation rate | Có áp lực tạo/giữ object quá mức? |
-| Số entity load trong Hibernate Statistics | Mỗi batch tạo bao nhiêu entity managed? |
-| Thời gian flush/commit | Có tăng theo tổng số entity đã xử lý trong một context? |
-| Prepared statement count | Có N+1 hoặc quá nhiều query theo ID? |
-| Số row đọc và fetch size | Dữ liệu có được giới hạn từng phần? |
-| DB transaction age, lock waits | Transaction dài có giữ tài nguyên DB? |
-| Connection pool active/awaiting | Có tình trạng giữ connection/cursor quá lâu? |
+| Used heap after full GC or across batches | Does the working set keep growing or stabilize? |
+| GC pause/time and allocation rate | Is there excessive object allocation/retention pressure? |
+| Entity load count in Hibernate Statistics | How many managed entities does each batch create? |
+| Flush/commit duration | Does it grow with total entities processed in one context? |
+| Prepared statement count | Are there N+1s or excessive per-ID queries? |
+| Rows read and fetch size | Is data bounded incrementally? |
+| DB transaction age, lock waits | Are long transactions holding DB resources? |
+| Connection pool active/awaiting | Are connections/cursors held too long? |
 
-Không suy luận “session giữ entity N” chỉ từ **getEntityLoadCount()**: Statistics là counter tích lũy, không phải số entity đang managed tại một thời điểm. Nó giúp xác định khối lượng load, nhưng để hiểu retaining references cần quan sát heap, session scope và object graph.
+Do not deduce "the session holds N entities" solely from **getEntityLoadCount()**: Statistics are cumulative counters, not live counts of currently managed entities. They gauge load volume, whereas identifying retaining references requires inspecting heap, session scopes, and object graphs.
 
 ### 17.2. Hibernate Statistics
 
@@ -942,7 +942,7 @@ logging:
     org.hibernate.SQL: DEBUG
 ~~~
 
-Đọc thống kê:
+Reading statistics:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -958,13 +958,13 @@ long flushes = stats.getFlushCount();
 long updates = stats.getEntityUpdateCount();
 ~~~
 
-Ví dụ trên giả định **emf** là EntityManagerFactory đã có sẵn. Bộ đếm thuộc **SessionFactory**, cộng dồn từ lúc bắt đầu hoặc clear thống kê; nhiều request/batch có thể cùng tăng chúng. Chúng không tự trả lời “heap bị ai giữ” hoặc “row nào đang stale”.
+This example assumes **emf** is an available EntityManagerFactory. Counters belong to **SessionFactory**, accumulating since startup or last clear; multiple requests/batches increment them concurrently. They do not directly answer "who retains the heap" or "which row is stale".
 
-Trong môi trường test cô lập, có thể so sánh số liệu trước/sau một batch. Không nên gọi **Statistics.clear()** từ một request production vì nó reset số liệu chung của ứng dụng.
+In isolated tests, compare metrics before/after a batch. Do not call **Statistics.clear()** from a production request as it resets application-wide metrics.
 
-### 17.3. SQL log và heap inspection
+### 17.3. SQL Logs and Heap Inspection
 
-Ở local với Hibernate 6:
+Locally with Hibernate 6:
 
 ~~~yaml
 logging:
@@ -973,18 +973,18 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Logger bind có thể chứa thông tin cá nhân, nên chỉ bật theo chính sách bảo mật và trong thời gian phù hợp. SQL log giúp nhìn:
+The bind logger can expose personal info, so enable it only under security policies and for appropriate durations. SQL logs help spot:
 
-- Có hàng trăm nghìn **SELECT by ID** thay vì query theo batch không?
-- Có N+1 từ việc load OrderItem/Product?
-- Khi flush cuối job, có rất nhiều UPDATE/INSERT chờ thực thi?
-- Đọc lại Order bằng find() có phát SQL hay lấy object đã managed?
+- Hundreds of thousands of **SELECT by ID** queries instead of batched queries.
+- N+1 queries from loading OrderItem/Product.
+- Many pending UPDATE/INSERT statements executing at job-end flush.
+- Whether re-reading Order via `find()` fires SQL or reuses a managed object.
 
-Đối với memory, có thể dùng Java Flight Recorder, VisualVM, heap histogram hoặc heap dump trong môi trường có quyền phù hợp để tìm retained object và đường tham chiếu. Heap dump có thể chứa dữ liệu nhạy cảm của người dùng; phải quản lý truy cập và lưu trữ cẩn thận. **Không tự gắn nhãn memory leak** nếu heap tăng tạm thời nhưng sau GC trở về mức ổn định.
+For memory, use Java Flight Recorder, VisualVM, heap histograms, or heap dumps in authorized environments to inspect retained objects and reference paths. Heap dumps can contain sensitive user data; manage access and storage carefully. **Do not label something a memory leak** if heap rises temporarily and returns to baseline after GC.
 
-## 18. Kiểm thử tình huống dữ liệu cũ và bộ nhớ tăng
+## 18. Testing Stale Data and Memory Growth Scenarios
 
-### 18.1. Thử nghiệm identity map trong một context
+### 18.1. Testing the Identity Map in One Context
 
 ~~~java
 @Transactional
@@ -993,64 +993,64 @@ public void showIdentity(Long id) {
     PurchaseOrder b = em.find(PurchaseOrder.class, id);
 
     if (a != b) {
-        throw new AssertionError("Cùng persistence context phải có identity nhất quán");
+        throw new AssertionError("Same persistence context must have consistent identity");
     }
 }
 ~~~
 
-Quan sát SQL log để thấy lần find thứ hai thường không cần SELECT nếu entity đã managed. Điều này chứng minh first-level cache hoạt động.
+Watch SQL logs to see that the second `find` typically needs no SELECT if the entity is already managed. This proves the first-level cache is active.
 
-### 18.2. Thử nghiệm stale state với hai context
+### 18.2. Testing Stale State with Two Contexts
 
-Tạo hai EntityManager riêng từ cùng EntityManagerFactory và chạy transaction rõ ràng:
+Create two separate EntityManagers from the same EntityManagerFactory and run explicit transactions:
 
-1. **EM A**: bắt đầu transaction, đọc Order #51 là DRAFT.
-2. **EM B**: trong transaction khác, chuyển Order #51 sang CONFIRMED và commit.
-3. **EM A**: đọc lại bằng **find()** và so sánh object/state đang managed.
-4. **EM A**: thử **refresh()** rồi quan sát state theo isolation level hiện tại.
-5. Kết thúc transaction/context A, mở **EM C** mới và đọc Order #51.
+1. **EM A**: start transaction, read Order #51 as DRAFT.
+2. **EM B**: in another transaction, change Order #51 to CONFIRMED and commit.
+3. **EM A**: read again via **find()** and compare the managed object/state.
+4. **EM A**: try **refresh()** and observe state under current isolation level.
+5. End A's transaction/context, open a new **EM C**, and read Order #51.
 
-Nếu dùng PostgreSQL READ COMMITTED, refresh hoặc context mới thường có cơ hội thấy commit của B khi bắt đầu statement mới; với REPEATABLE READ, transaction A vẫn có snapshot cũ. Cần thực sự cấu hình isolation mong muốn và tránh dựa trên transaction test tự rollback che kết quả.
+Under PostgreSQL READ COMMITTED, refresh or a new context generally sees B's commit at the start of a new statement; under REPEATABLE READ, transaction A still sees the old snapshot. Actually configure the intended isolation and avoid letting test auto-rollbacks mask results.
 
-### 18.3. Thử nghiệm bulk update
+### 18.3. Testing Bulk Updates
 
-Trong cùng persistence context:
+Within the same persistence context:
 
-1. find Order #51, ghi lại status ở object Java.
-2. Chạy JPQL bulk UPDATE để sửa status.
-3. Đọc status từ object đã managed và từ SQL/database.
-4. clear hoặc refresh phù hợp rồi quan sát lại.
+1. `find` Order #51, record status on the Java object.
+2. Run a JPQL bulk UPDATE to change status.
+3. Read status from the managed object and from SQL/database.
+4. Call clear or refresh appropriately and observe again.
 
-Mục tiêu: chứng minh bulk DML không tự hydrate managed entity.
+Goal: demonstrate that bulk DML does not auto-hydrate managed entities.
 
-### 18.4. Thử nghiệm flush + clear trên batch
+### 18.4. Testing Flush + Clear on a Batch
 
-Tạo đủ dữ liệu đại diện, ví dụ 50.000 đơn hàng (không cần sinh dữ liệu trong bài đọc). Chạy hai biến thể trên schema test:
+Create a representative dataset, e.g., 50,000 orders (no need to generate data inside the lesson). Run variants on a test schema:
 
-| Biến thể | Cách xử lý | Điều quan sát |
+| Variant | Approach | What to Observe |
 |---|---|---|
-| A | Một transaction, load toàn bộ entity, commit cuối | Heap, số entity load, thời gian flush cuối |
-| B | Batches 200 hoặc 500 entity, transaction riêng từng batch | Heap giữa batch, commit latency, tổng thời gian |
-| C | Một transaction có flush+clear mỗi 200 entity | Heap giảm nhưng transaction/lock vẫn dài |
-| D | DTO projection theo keyset để xuất báo cáo | Managed entity ít hơn; vẫn cần giới hạn DTO list |
+| A | Single transaction, load all entities, commit at end | Heap, entity load count, final flush time |
+| B | Batches of 200 or 500 entities, separate transaction per batch | Mid-batch heap, commit latency, total duration |
+| C | Single transaction with flush+clear every 200 entities | Heap drops, yet transaction/locks remain long |
+| D | Keyset DTO projection for export report | Fewer managed entities; still bound DTO list size |
 
-Số liệu phải do người học đo, không dự đoán chính xác số megabyte hay số mili giây cho mọi hệ thống. Quan trọng là **đối chiếu cùng workload** và giải thích sự khác biệt từ vòng đời persistence context.
+Measurements must be taken by the learner rather than guessing exact megabytes or milliseconds for all systems. What matters is **comparing the same workload** and explaining differences from persistence context lifecycles.
 
-## 19. Những tình huống khó thường bị bỏ sót
+## 19. Subtle Cases Often Missed
 
-### 19.1. Clear rồi vẫn OutOfMemoryError
+### 19.1. OutOfMemoryError Even After Calling `clear`
 
-Có thể code vẫn giữ List toàn bộ entity:
+Code might still keep a List of all entities:
 
 ~~~java
 List<PurchaseOrder> all = repository.findAll();
 em.clear();
-// all vẫn giữ các object Java, heap chưa được giải phóng.
+// all still holds the Java objects; heap is not freed.
 ~~~
 
-**clear()** chỉ bỏ tham chiếu quản lý của Hibernate, không xóa các tham chiếu trong biến **all**. Phải đổi cách đọc theo page/stream DTO hoặc bỏ tham chiếu khỏi collection của ứng dụng.
+**clear()** only drops Hibernate's management references, not references inside **all**. Switch to paged/streamed DTO reading or drop references from application collections.
 
-### 19.2. Đọc theo trang nhưng một transaction vẫn giữ rất nhiều entity
+### 19.2. Paged Reads Yet One Transaction Still Retains Many Entities
 
 ~~~java
 @Transactional
@@ -1063,99 +1063,99 @@ public void processPages() {
 }
 ~~~
 
-Mỗi List có 200 row, nhưng **một transaction/persistence context** có thể giữ tất cả entity đã load. Ngoài ra OFFSET lớn có thể làm truy vấn ngày càng tốn kém và các thay đổi tập dữ liệu trong lúc paging có thể gây bỏ sót/lặp. Cần per-batch transaction hoặc flush+clear, và cân nhắc keyset.
+Each List holds 200 rows, yet **one transaction/persistence context** can retain all loaded entities. Furthermore, large OFFSETs make queries progressively more expensive and dataset changes during paging can skip/duplicate rows. Use per-batch transactions or flush+clear, and consider keyset pagination.
 
-### 19.3. Clear sau khi update một phần của graph
+### 19.3. Clearing After Updating Part of a Graph
 
-Nếu một Order managed có OrderItem chưa flush, clear đột ngột có thể làm mất thay đổi pending. Nếu một đoạn nghiệp vụ cần tiếp tục sửa chính graph ấy sau clear, object trở thành detached. Sửa **order** rồi mong Hibernate tự lưu lúc commit sẽ không còn hoạt động như trước.
+If a managed Order has an unflushed OrderItem, a sudden clear can lose pending changes. If business logic later needs to keep editing that graph after clear, the object is detached. Modifying **order** expecting Hibernate to auto-save at commit will no longer work as before.
 
-**Nguyên tắc:** đặt clear ở ranh giới nơi đơn vị công việc đã hoàn chỉnh và được đồng bộ; không chen clear giữa các invariant cần kiểm tra trên cùng managed graph.
+**Rule:** place clear at boundaries where a unit of work is complete and synchronized; never insert clear mid-way across invariants checked on the same managed graph.
 
-### 19.4. Batch có external API chậm
+### 19.4. Batches with Slow External APIs
 
-Không nên giữ transaction mở trong lúc gọi HTTP tới hệ thống khác hàng phút:
+Do not hold a transaction open while making multi-minute HTTP calls to external systems:
 
 ~~~java
 @Transactional
 public void synchronize(PurchaseOrder order) {
-    externalApi.sendOrder(order); // Có thể timeout hoặc chậm.
+    externalApi.sendOrder(order); // Can time out or be slow.
     order.markSynchronized();
 }
 ~~~
 
-Cần cân nhắc pattern như outbox, queue, checkpoint/idempotency, hoặc tách bước đọc và ghi trạng thái thành transaction ngắn. Gọi API bên ngoài khi giữ lock/connection/transaction tăng rủi ro contention, và một transaction rollback không thể tự hoàn tác side effect HTTP đã gửi.
+Consider patterns like outbox, queues, checkpoints/idempotency, or splitting reads and status writes into short transactions. Calling external APIs while holding locks/connections/transactions raises contention risk, and a transaction rollback cannot automatically undo already-sent HTTP side effects.
 
-### 19.5. Retry lỗi optimistic lock trong cùng Session cũ
+### 19.5. Retrying Optimistic Lock Errors in the Same Old Session
 
-Sau optimistic locking failure, transaction thường đã không còn thích hợp để tiếp tục. Không nên sửa lại version hay retry bằng chính managed entity cũ trong cùng transaction. **Rollback, mở transaction/persistence context mới, đọc state hiện tại và quyết định retry toàn bộ use case** nếu nghiệp vụ cho phép.
+After an optimistic locking failure, the transaction is usually no longer suitable to continue. Do not patch the version or retry using the exact old managed entity in the same transaction. **Roll back, open a new transaction/persistence context, read current state, and decide whether to retry the whole use case** if business rules allow.
 
-### 19.6. Kéo dài read-only transaction để “giữ dữ liệu nhất quán”
+### 19.6. Prolonging Read-Only Transactions to "Keep Data Consistent"
 
-Một read-only transaction dài có thể tránh một số hiện tượng thay đổi giữa các câu query tùy isolation level, nhưng cũng có thể giữ snapshot DB lâu, tăng áp lực MVCC/vacuum trong PostgreSQL và ảnh hưởng tài nguyên. Read-only không đồng nghĩa không có chi phí vận hành. Với báo cáo lớn, cần xác định snapshot consistency thật sự cần thiết và cách xuất dữ liệu phù hợp.
+A long read-only transaction can prevent certain inter-query changes depending on isolation level, yet can also pin DB snapshots long-term, increasing MVCC/vacuum pressure in PostgreSQL and affecting resources. Read-only does not mean zero operational cost. For large reports, determine what snapshot consistency is truly required and choose an appropriate export method.
 
-## 20. Bảng chẩn đoán nhanh
+## 20. Quick Diagnostic Table
 
-| Dấu hiệu | Khả năng nguyên nhân | Hướng giải quyết |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Heap tăng đều trong một batch lớn | Persistence context giữ entity/snapshot/collection | Xử lý theo batch với context ngắn; flush+clear khi phù hợp |
-| Heap không giảm dù em.clear() | List/Map/queue của ứng dụng còn tham chiếu object | Bỏ tham chiếu, đổi sang paging/DTO/stream giới hạn |
-| Commit cuối job mất rất lâu | Dirty checking/action queue quá lớn, transaction dài | Batch transaction, giới hạn entity graph, xem SQL |
-| find cùng ID không phát SELECT lần hai | First-level cache có object managed | Đúng semantics; mở context mới hoặc refresh nếu cần dữ liệu mới |
-| SELECT đã chạy nhưng field entity vẫn cũ | Managed instance được tái sử dụng | Refresh/clear theo ranh giới; kiểm tra isolation |
-| Clear rồi dữ liệu cập nhật không được lưu | Clear trước flush, entity thành detached | Flush trước clear, hoặc tránh clear giữa use case |
-| Đọc lại vẫn cũ sau refresh | Transaction snapshot/replica lag hoặc nguồn dữ liệu khác | Xem isolation, transaction mới, đường đọc DB |
-| Cập nhật bị OptimisticLockException | Version DB đã đổi, entity local cũ | Rollback, đọc lại ở transaction mới, xử lý conflict |
-| Bulk update thành công nhưng Java giữ status cũ | Bulk DML bypass managed state | Flush/clear hoặc refresh phù hợp |
-| Nhiều SQL khi serialize response | OSIV/lazy loading hoặc N+1 | Tạo DTO ở service, fetch plan phù hợp, cân nhắc tắt OSIV |
-| Stream đọc lâu và giữ connection | Cursor/transaction chưa đóng | Đóng stream, dùng paging/transaction ngắn |
-| Session hỏng khi request đồng thời | Dùng chung Session qua nhiều thread | Chỉ chia sẻ SessionFactory; mỗi task có context riêng |
-| JDBC batch bật mà RAM vẫn tăng | JDBC batching không evict entity | Quản lý persistence context độc lập |
-| @Transactional không có hiệu lực | Self-invocation hoặc bean không qua proxy | Tách service/worker bean hoặc dùng transaction management rõ ràng |
+| Heap grows steadily in a large batch | Persistence context holds entities/snapshots/collections | Process in short-context batches; flush+clear when appropriate |
+| Heap doesn't shrink despite `em.clear()` | Application List/Map/queue still holds object references | Drop references, switch to bounded paging/DTO/streaming |
+| Job-end commit takes very long | Huge dirty-checking/action queue, long transaction | Batch transactions, bound entity graphs, inspect SQL |
+| Second `find` with same ID fires no SELECT | First-level cache holds managed object | Expected semantics; open new context or refresh if fresh data needed |
+| SELECT ran yet entity fields stayed stale | Managed instance was reused | Refresh/clear at boundaries; check isolation |
+| Updated data lost after clear | Cleared before flushing; entities detached | Flush before clear, or avoid clearing mid-use-case |
+| Still stale after refresh | Transaction snapshot/replica lag or different data source | Check isolation, new transaction, DB read path |
+| Update hits `OptimisticLockException` | DB version changed, local entity stale | Roll back, reload in new transaction, handle conflict |
+| Bulk update succeeds yet Java keeps old status | Bulk DML bypassed managed state | Flush/clear or refresh as appropriate |
+| Many SQL statements serializing response | OSIV/lazy loading or N+1 | Build DTOs in service, proper fetch plans, consider disabling OSIV |
+| Stream reads long and holds connection | Unclosed cursor/transaction | Close stream, use paging/short transactions |
+| Session corrupts under concurrent requests | Shared Session across threads | Share only SessionFactory; dedicated context per task |
+| JDBC batch enabled yet RAM still climbs | JDBC batching does not evict entities | Manage persistence context independently |
+| `@Transactional` has no effect | Self-invocation or non-proxied bean | Separate service/worker bean or explicit transaction management |
 
-## 21. Bài thực hành cuối bài
+## 21. End-of-Lesson Lab
 
-Xây dựng một ứng dụng nhỏ Spring Boot + Hibernate + PostgreSQL với các bảng **customers**, **purchase_orders**, **order_items**, **products**. Thiết kế PurchaseOrder có **@Version**, **status**, **note** và quan hệ LAZY tới OrderItem. Thực hiện:
+Build a small Spring Boot + Hibernate + PostgreSQL application with **customers**, **purchase_orders**, **order_items**, and **products** tables. Design PurchaseOrder with **@Version**, **status**, **note**, and a LAZY relationship to OrderItem. Perform:
 
-**Phần A — Bộ nhớ**
+**Part A — Memory**
 
-1. Tạo fixture vài chục nghìn đơn và dòng hàng ở database test.
-2. Viết phiên bản xử lý một transaction với findAll(), ghi heap/SQL/flush time.
-3. Viết phiên bản đọc 200 đơn mỗi batch, mỗi batch một transaction; dùng keyset theo ID.
-4. Thử cùng một transaction nhưng flush+clear mỗi 200 entity, giải thích trade-off về lock/rollback.
-5. Thay query full entity bằng DTO projection cho job chỉ xuất dữ liệu.
-6. So sánh heap sau GC, transaction age và total execution time; không chỉ so statement count.
+1. Seed tens of thousands of orders and line items in a test database.
+2. Write a version processing everything in one transaction with `findAll()`; record heap/SQL/flush time.
+3. Write a version reading 200 orders per batch, one transaction per batch; use ID-based keyset pagination.
+4. Try a single transaction calling flush+clear every 200 entities; explain lock/rollback trade-offs.
+5. Replace full-entity queries with DTO projections for an export-only job.
+6. Compare post-GC heap, transaction age, and total execution time; do not compare statement counts alone.
 
-**Phần B — Dữ liệu bị cũ**
+**Part B — Stale Data**
 
-1. Mở EM A đọc Order #51.
-2. Dùng EM B cập nhật, commit và đổi version.
-3. Thử **find()** lại qua EM A, rồi thử **refresh()** và transaction mới.
-4. Lặp phép thử với isolation READ COMMITTED và REPEATABLE READ nếu môi trường hỗ trợ.
-5. Chạy bulk JPQL update trong context đã load Order, chứng minh entity managed có thể cũ.
-6. Thử sửa Order cũ có @Version và quan sát optimistic locking conflict.
+1. Open EM A and read Order #51.
+2. Use EM B to update, commit, and advance version.
+3. Call **find()** again through EM A, then try **refresh()** and a new transaction.
+4. Repeat the test under READ COMMITTED and REPEATABLE READ isolation if your environment supports it.
+5. Run a bulk JPQL update inside a context that already loaded Order, proving managed entities can turn stale.
+6. Attempt editing the stale Order with `@Version` and observe the optimistic locking conflict.
 
-**Phần C — Ranh giới ứng dụng**
+**Part C — Application Boundaries**
 
-1. Tắt **spring.jpa.open-in-view**, viết service trả DTO chi tiết đơn.
-2. Tạo job orchestrator và worker ở hai bean, xác nhận mỗi batch có transaction riêng.
-3. Thử truy vấn bằng stream, bảo đảm transaction/cursor được đóng; quan sát vì sao streaming entity vẫn cần quản lý context.
-4. Thảo luận cách tách external API call khỏi DB transaction bằng queue/outbox hoặc checkpoint.
+1. Disable **spring.jpa.open-in-view**, write a service returning an order-detail DTO.
+2. Put job orchestrator and worker in two beans, verifying each batch gets its own transaction.
+3. Try querying via stream, ensuring transaction/cursor closure; observe why streaming entities still needs context management.
+4. Discuss separating external API calls from DB transactions using queues/outbox or checkpoints.
 
-Kết quả cần đạt là có thể chứng minh bằng SQL, dữ liệu DB, log và đo memory:
+Target outcome is being able to prove via SQL, DB data, logs, and memory metrics:
 
-- **Entity managed không bị giải phóng chỉ vì biến local kết thúc.**
-- **Flush không clear; clear không commit.**
-- **Session lâu sống có thể giữ state cũ dù DB đã được transaction khác cập nhật.**
-- **@Version ngăn lost update nhưng không biến Session thành nguồn dữ liệu luôn mới.**
-- **Transaction/context ngắn và xử lý theo batch có giới hạn là mặc định an toàn cho tác vụ lớn.**
+- **Managed entities are not freed just because local variables go out of scope.**
+- **Flush does not clear; clear does not commit.**
+- **Long-lived Sessions can hold stale state even after other transactions update the DB.**
+- **`@Version` prevents lost updates but does not turn a Session into an always-fresh data source.**
+- **Short transactions/contexts and bounded batch processing are the safe default for large workloads.**
 
-## 22. Nguyên tắc thiết kế cuối cùng
+## 22. Final Design Principles
 
-Một Session là **unit of work**, không phải nơi lưu lâu dài mọi object của ứng dụng. Hibernate giữ persistence context để bảo đảm identity, lazy loading và dirty checking **trong một phạm vi hữu ích**; khi phạm vi đó không có điểm kết thúc rõ ràng, hai rủi ro xuất hiện:
+A Session is a **unit of work**, not a long-term store for every object in the application. Hibernate maintains the persistence context to guarantee identity, lazy loading, and dirty checking **within a useful scope**; when that scope lacks a clear end, two risks emerge:
 
-1. **Bộ nhớ tăng:** context tiếp tục tham chiếu entity, snapshot, collection, proxy và pending action. Cách xử lý là giới hạn khối lượng công việc, kết thúc transaction/context, hoặc flush+clear/detach khi có chủ đích.
-2. **Dữ liệu bị cũ:** context tiếp tục trả managed instance đã load trước đó. Cách xử lý là đặt ranh giới transaction/persistence context phù hợp, sử dụng refresh/clear khi thật sự cần, và bảo vệ cập nhật đồng thời bằng version/locking theo nghiệp vụ.
+1. **Memory growth:** the context keeps referencing entities, snapshots, collections, proxies, and pending actions. Fix it by bounding work volume, ending transactions/contexts, or intentionally flushing+clearing/detaching.
+2. **Stale data:** the context keeps returning previously loaded managed instances. Fix it by setting proper transaction/persistence context boundaries, using refresh/clear when truly needed, and protecting concurrent updates with versions/locks per business rules.
 
-Đừng sửa triệu chứng bằng cách tùy tiện tăng heap, bật JDBC batch hoặc gọi refresh ở mọi nơi. Hãy bắt đầu từ câu hỏi: **Session này do ai tạo, quản lý bao nhiêu entity, kết thúc ở đâu, và dữ liệu trong nó cần mới đến mức nào?**
+Do not treat symptoms by arbitrarily bumping heap size, turning on JDBC batching, or calling refresh everywhere. Start by asking: **Who creates this Session, how many entities does it manage, where does it end, and how fresh does the data inside it need to be?**
 
-Khi trả lời rõ những câu hỏi đó, bạn có thể sử dụng Hibernate ORM hiệu quả cả trong HTTP request nhỏ lẫn job xử lý hàng triệu bản ghi, đồng thời giữ nhất quán dữ liệu mà không biến persistence context thành một kho state lâu sống khó kiểm soát.
+When you answer those questions clearly, you can use Hibernate ORM effectively in both small HTTP requests and jobs processing millions of records, keeping data consistent without turning the persistence context into an uncontrollable long-lived state store.

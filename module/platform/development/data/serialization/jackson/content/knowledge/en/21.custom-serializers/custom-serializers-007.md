@@ -1,16 +1,16 @@
-# Tùy biến cách ghi khóa Map
+# Customizing How Map Keys Are Written
 
-Trong JSON, một object được biểu diễn bằng các cặp **tên property** và **giá trị**. Tên property luôn là chuỗi, kể cả khi ứng dụng Java dùng kiểu key khác như Long, enum hoặc một value object riêng. Khi serialize một Map<K, V>, Jackson phải chuyển mỗi key Java thành tên property JSON.
+In JSON, an object is represented by pairs of **property names** and **values**. Property names are always strings, even when a Java application uses another key type such as `Long`, an enum, or a custom value object. When serializing a `Map<K, V>`, Jackson must convert each Java key into a JSON property name.
 
-Với các kiểu phổ biến như String, Integer, Long hoặc enum, Jackson đã có cách biểu diễn mặc định. Nhưng trong domain model, key có thể là một kiểu riêng như mã tiền tệ, mã tenant, cặp vùng/phiên bản hoặc định danh tổng hợp. Khi đó, cách ghi mặc định có thể không đúng hợp đồng JSON.
+For common types like `String`, `Integer`, `Long`, or enums, Jackson already has default representations. In a domain model, however, keys may be custom types such as currency codes, tenant codes, region/version pairs, or composite identifiers. In such cases, the default serialization may not match the JSON contract.
 
-Jackson cho phép tùy biến việc này bằng **key serializer**. Key serializer quyết định chuỗi nào sẽ được ghi làm tên property cho mỗi entry của Map. Nếu ứng dụng cũng cần đọc JSON trở lại kiểu key đó, hãy định nghĩa thêm **key deserializer** để chuyển tên property thành đối tượng Java tương ứng.
+Jackson allows customizing this with a **key serializer**. A key serializer determines which string is written as the property name for each `Map` entry. If the application also needs to read JSON back into that key type, define a corresponding **key deserializer** to turn property names back into Java objects.
 
-Bài học tập trung vào cách ghi khóa Map bằng Jackson Databind: hình dạng JSON, API key serializer, đăng ký toàn cục và theo property, quy tắc mã hóa ổn định, xử lý va chạm và kiểm thử round-trip.
+This lesson focuses on writing `Map` keys with Jackson Databind: JSON shapes, the key serializer API, global and property-level registration, stable encoding rules, collision handling, and round-trip testing.
 
-## 1. Vì sao khóa Map cần serializer riêng?
+## 1. Why do Map keys need a separate serializer?
 
-Xét Map trong Java:
+Consider a `Map` in Java:
 
 ```java
 Map<String, Integer> stock = new LinkedHashMap<>();
@@ -18,7 +18,7 @@ stock.put("SKU-1001", 25);
 stock.put("SKU-1002", 80);
 ```
 
-Jackson có thể ghi trực tiếp thành JSON object:
+Jackson can write this directly as a JSON object:
 
 ```json
 {
@@ -27,9 +27,9 @@ Jackson có thể ghi trực tiếp thành JSON object:
 }
 ```
 
-Ở đây, key Java trở thành tên property JSON; value Java trở thành giá trị của property.
+Here, the Java key becomes the JSON property name; the Java value becomes the property value.
 
-Với key là kiểu số:
+With numeric keys:
 
 ```java
 Map<Long, String> names = Map.of(
@@ -38,7 +38,7 @@ Map<Long, String> names = Map.of(
 );
 ```
 
-JSON object vẫn phải dùng tên property dạng chuỗi:
+A JSON object must still use string property names:
 
 ```json
 {
@@ -47,31 +47,31 @@ JSON object vẫn phải dùng tên property dạng chuỗi:
 }
 ```
 
-Nếu domain model dùng một kiểu riêng:
+If the domain model uses a custom type:
 
 ```java
 public record CurrencyCode(String value) {}
 ```
 
-và Map:
+and a `Map`:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates;
 ```
 
-Jackson cần quy tắc để chuyển CurrencyCode thành field name. Đây là nhiệm vụ của key serializer. Serializer thông thường dành cho value không giải quyết đúng vị trí này, vì JSON object yêu cầu key được ghi như tên property chứ không phải một JSON value độc lập.
+Jackson needs a rule to convert `CurrencyCode` into a field name. That is the job of a key serializer. A regular value serializer does not handle this position properly, because a JSON object requires keys to be written as property names rather than standalone JSON values.
 
-## 2. Phân biệt key serializer và value serializer
+## 2. Distinguishing key serializers and value serializers
 
-Một entry trong Map có hai phần độc lập:
+An entry in a `Map` has two independent parts:
 
 ```text
 Map entry
-  ├── key   ──> tên property JSON
-  └── value ──> giá trị JSON
+  ├── key   ──> JSON property name
+  └── value ──> JSON value
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = ...;
@@ -86,18 +86,18 @@ JSON:
 }
 ```
 
-| Thành phần | Java | Vị trí trong JSON | Cơ chế Jackson |
+| Part | Java | Position in JSON | Jackson mechanism |
 | --- | --- | --- | --- |
-| Key | CurrencyCode | Tên property, ví dụ "USD" | Key serializer |
-| Value | BigDecimal | Giá trị number, ví dụ 1.0 | Value serializer |
+| Key | CurrencyCode | Property name, e.g., `"USD"` | Key serializer |
+| Value | BigDecimal | Numeric value, e.g., `1.0` | Value serializer |
 
-Key serializer phải ghi tên property bằng API tương ứng của JsonGenerator. Value serializer ghi nội dung value theo kiểu JSON phù hợp.
+A key serializer must write the property name using the appropriate `JsonGenerator` API. A value serializer writes the value content using the appropriate JSON type.
 
-Ví dụ, với một Map có key là CurrencyCode và value là BigDecimal, custom key serializer không quyết định BigDecimal được ghi thành number hay string. Hai nhiệm vụ này độc lập.
+For example, with a `Map` whose key is `CurrencyCode` and value is `BigDecimal`, a custom key serializer does not decide whether `BigDecimal` is written as a number or a string. Those two responsibilities are independent.
 
-## 3. JSON object chỉ có tên property dạng chuỗi
+## 3. JSON objects only allow string property names
 
-JSON không hỗ trợ trực tiếp object key là một object Java tùy ý. Những dạng sau không phải cách biểu diễn JSON object hợp lệ:
+JSON does not directly support object keys that are arbitrary Java objects. The following are not valid JSON object representations:
 
 ```text
 {
@@ -105,7 +105,7 @@ JSON không hỗ trợ trực tiếp object key là một object Java tùy ý. N
 }
 ```
 
-hoặc:
+or:
 
 ```text
 {
@@ -113,9 +113,9 @@ hoặc:
 }
 ```
 
-Tên property JSON phải là string được quote theo cú pháp JSON. Vì vậy, custom key serializer phải chuyển key Java thành một chuỗi field name duy nhất.
+A JSON property name must be a quoted string per JSON syntax. Therefore, a custom key serializer must turn the Java key into a unique field-name string.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```json
 {
@@ -124,13 +124,13 @@ Ví dụ hợp lệ:
 }
 ```
 
-Nếu key gồm nhiều thành phần, ứng dụng phải định nghĩa cách mã hóa chúng thành một chuỗi. Nếu key phức tạp đến mức không thể biểu diễn rõ ràng bằng một chuỗi ổn định, hãy cân nhắc đổi JSON thành array các entry thay vì cố nhét object phức tạp vào tên property.
+If a key consists of multiple components, the application must define how to encode them into a single string. If a key is too complex to represent cleanly as a stable string, consider changing the JSON structure to an array of entries instead of cramming complex objects into property names.
 
-## 4. API tạo key serializer
+## 4. API for creating a key serializer
 
-Key serializer thường được viết bằng cách kế thừa JsonSerializer<K>. Trong method serialize, ghi tên property bằng JsonGenerator.writeFieldName(...).
+A key serializer is typically written by extending `JsonSerializer<K>`. Inside `serialize`, write the property name using `JsonGenerator.writeFieldName(...)`.
 
-Cấu trúc tổng quát:
+General structure:
 
 ```java
 public final class CustomKeySerializer
@@ -148,19 +148,19 @@ public final class CustomKeySerializer
 }
 ```
 
-Ba tham số:
+Three parameters:
 
-- value: key Java của entry hiện tại.
-- generator: generator đang ghi JSON.
-- serializers: ngữ cảnh serializer do Jackson cung cấp; có thể dùng nếu logic cần thông tin từ provider.
+- `value`: the Java key of the current entry.
+- `generator`: the generator writing JSON.
+- `serializers`: the serializer context provided by Jackson; usable if logic needs information from the provider.
 
-Điểm quan trọng là gọi writeFieldName. Nếu gọi writeString, generator sẽ ghi một string value trong vị trí value của object. Nó không tạo tên property cho Map entry.
+The critical point is calling `writeFieldName`. Calling `writeString` writes a string value in an object's value position; it does not create a property name for the `Map` entry.
 
-Không tự thêm dấu ngoặc kép hoặc escape thủ công. JsonGenerator chịu trách nhiệm quote và escape field name theo cú pháp JSON.
+Do not add quotes or escape manually. `JsonGenerator` is responsible for quoting and escaping the field name according to JSON syntax.
 
-## 5. Ví dụ: ghi CurrencyCode thành tên property
+## 5. Example: writing CurrencyCode as a property name
 
-Giả sử domain có kiểu mã tiền tệ:
+Suppose the domain has a currency code type:
 
 ```java
 public record CurrencyCode(String value) {
@@ -176,9 +176,9 @@ public record CurrencyCode(String value) {
 }
 ```
 
-Record này dùng constructor để bảo đảm key luôn có ba chữ cái in hoa. Vì record tự sinh equals và hashCode, nó cũng có thể được dùng làm key của Map.
+This record uses its constructor to guarantee keys always consist of three uppercase letters. Because records automatically generate `equals` and `hashCode`, it can also serve as a `Map` key.
 
-Tạo key serializer:
+Create the key serializer:
 
 ```java
 public final class CurrencyCodeKeySerializer
@@ -195,9 +195,9 @@ public final class CurrencyCodeKeySerializer
 }
 ```
 
-Serializer dùng value.value() làm tên property. Không cần ghi string value riêng, vì chính chuỗi đó là field name.
+The serializer uses `value.value()` as the property name. Do not write a separate string value, because that string itself is the field name.
 
-Tạo Map:
+Create the `Map`:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = new LinkedHashMap<>();
@@ -213,7 +213,7 @@ rates.put(
 );
 ```
 
-Sau khi đăng ký serializer, Jackson có thể ghi:
+After registering the serializer, Jackson can write:
 
 ```json
 {
@@ -222,11 +222,11 @@ Sau khi đăng ký serializer, Jackson có thể ghi:
 }
 ```
 
-Giá trị BigDecimal được xử lý bởi value serializer mặc định. Key serializer chỉ biến CurrencyCode thành tên property.
+`BigDecimal` values are handled by the default value serializer. The key serializer only turns `CurrencyCode` into the property name.
 
-## 6. Đăng ký key serializer bằng SimpleModule
+## 6. Registering a key serializer with SimpleModule
 
-Cách phổ biến để đăng ký custom key serializer cho một kiểu là dùng SimpleModule:
+A common way to register a custom key serializer for a type is `SimpleModule`:
 
 ```java
 SimpleModule module = new SimpleModule();
@@ -240,7 +240,7 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Sau khi đăng ký, mọi Map có key type phù hợp trên mapper này có thể sử dụng serializer đã khai báo:
+After registration, any `Map` with the matching key type on this mapper can use the declared serializer:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = ...;
@@ -248,11 +248,11 @@ Map<CurrencyCode, BigDecimal> rates = ...;
 String json = mapper.writeValueAsString(rates);
 ```
 
-Đăng ký bằng module phù hợp khi cách biểu diễn của CurrencyCode là quy ước chung trong ứng dụng. Nếu nhiều DTO và Map cùng dùng kiểu key đó, không cần gắn annotation lặp lại ở từng nơi.
+Module registration is appropriate when the representation of `CurrencyCode` is a shared convention across the application. When many DTOs and `Map` instances use the same key type, you avoid repeating annotations everywhere.
 
-### 6.1. Một module có thể đăng ký cả key serializer và key deserializer
+### 6.1. One module can register both key serializer and key deserializer
 
-Nếu ứng dụng cũng đọc JSON trở lại, đăng ký cả hai chiều trong cùng module:
+If the application also reads JSON back, register both directions in the same module:
 
 ```java
 SimpleModule module = new SimpleModule("currency-code-module");
@@ -271,21 +271,21 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Key serializer xử lý chiều Java Map → JSON property name. Key deserializer xử lý chiều JSON property name → Java Map key. Chúng cần dùng cùng một quy ước biểu diễn để round-trip giữ nguyên key.
+The key serializer handles Java `Map` -> JSON property name. The key deserializer handles JSON property name -> Java `Map` key. They must follow the same representation convention so round-trips preserve keys.
 
-### 6.2. Đăng ký trên đúng ObjectMapper
+### 6.2. Registering on the right ObjectMapper
 
-Module chỉ có tác dụng trên mapper đã đăng ký nó. Nếu ứng dụng có nhiều ObjectMapper, ví dụ mapper cho HTTP API, mapper cho file import và mapper cho message queue, hãy xác định mapper nào thực sự thực hiện serialization.
+A module only affects the mapper on which it is registered. If an application has multiple `ObjectMapper` instances—such as a mapper for HTTP APIs, a mapper for file imports, and a mapper for message queues—verify which mapper actually performs serialization.
 
-Trong Spring Boot, ưu tiên cấu hình mapper do framework quản lý thông qua builder/customizer hoặc module bean theo cách dự án đang dùng. Một mapper được tạo bằng new ObjectMapper() trong service không tự động nhận các module đã đăng ký trên mapper của Spring.
+In Spring Boot, prefer configuring the framework-managed mapper through builders/customizers or module beans per your project's convention. A mapper created with `new ObjectMapper()` inside a service will not automatically receive modules registered on Spring's mapper.
 
-Không nên thay đổi mapper sau khi đã đưa vào sử dụng đồng thời. Hoàn tất cấu hình module trước khi chia sẻ mapper cho các service hoặc thread.
+Do not mutate a mapper once it is in concurrent use. Finish module configuration before sharing the mapper across services or threads.
 
-## 7. Gắn key serializer ở cấp property
+## 7. Attaching a key serializer at the property level
 
-Không phải lúc nào cũng muốn áp dụng quy tắc key cho mọi Map có cùng kiểu key. Nếu chỉ một property cần cách ghi đặc biệt, có thể dùng annotation @JsonSerialize(keyUsing = ...).
+You may not always want to apply a key rule to every `Map` sharing the same key type. If only one property needs special formatting, use `@JsonSerialize(keyUsing = ...)`.
 
-Ví dụ:
+For example:
 
 ```java
 public record ExchangeRateResponse(
@@ -294,9 +294,9 @@ public record ExchangeRateResponse(
 ) {}
 ```
 
-Annotation này chỉ định key serializer cho Map property rates.
+This annotation specifies the key serializer for the `rates` `Map` property.
 
-Nếu cần deserialize property đó bằng key deserializer riêng:
+If you need to deserialize that property with a dedicated key deserializer:
 
 ```java
 public record ExchangeRateResponse(
@@ -306,26 +306,26 @@ public record ExchangeRateResponse(
 ) {}
 ```
 
-Các annotation thuộc package:
+Annotations come from the package:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 ```
 
-Chọn phạm vi cấu hình:
+Choosing configuration scope:
 
-| Phạm vi | Cách đăng ký | Khi phù hợp |
+| Scope | Registration method | When appropriate |
 | --- | --- | --- |
-| Toàn mapper/module | SimpleModule.addKeySerializer | Một kiểu key có cách biểu diễn chung trong ứng dụng |
-| Một property Map | @JsonSerialize(keyUsing = ...) | Một Map cần quy tắc riêng |
-| Một property Map ở cả hai chiều | keyUsing kết hợp keyUsing của deserialize | Hợp đồng property có quy tắc đọc/ghi riêng |
+| Entire mapper/module | `SimpleModule.addKeySerializer` | A key type has an application-wide representation |
+| Single Map property | `@JsonSerialize(keyUsing = ...)` | One `Map` needs a special rule |
+| Single Map property in both directions | `keyUsing` paired with `keyUsing` on deserialize | Property contract has custom read/write rules |
 
-Nếu module toàn cục và annotation property cùng chỉ định serializer, cần kiểm tra precedence theo cách cấu hình Jackson của dự án. Tránh đăng ký hai quy tắc cạnh tranh cho cùng một property nếu không có lý do rõ ràng.
+If both a global module and a property annotation specify serializers, check precedence under your project's Jackson configuration. Avoid registering two competing rules for the same property without a clear reason.
 
-## 8. Tạo key deserializer tương ứng
+## 8. Creating the corresponding key deserializer
 
-Khi đọc JSON:
+When reading JSON:
 
 ```json
 {
@@ -334,7 +334,7 @@ Khi đọc JSON:
 }
 ```
 
-Jackson nhận tên property dưới dạng String. Key deserializer chuyển String đó thành CurrencyCode.
+Jackson receives each property name as a `String`. A key deserializer turns that `String` into a `CurrencyCode`.
 
 ```java
 public final class CurrencyCodeKeyDeserializer
@@ -358,14 +358,14 @@ public final class CurrencyCodeKeyDeserializer
 }
 ```
 
-Method deserializeKey nhận:
+The `deserializeKey` method receives:
 
-- key: tên property JSON.
-- context: ngữ cảnh deserialize, dùng để tạo lỗi mapping có thông tin kiểu key và giá trị gây lỗi.
+- `key`: the JSON property name.
+- `context`: deserialization context, used to construct mapping errors carrying the key type and offending value.
 
-Nếu key không hợp lệ, hãy báo lỗi mapping thay vì trả về null hoặc key mặc định. Một key sai định dạng không nên âm thầm trở thành entry khác trong Map.
+If a key is invalid, throw a mapping error rather than returning null or a default key. A malformed key should not silently turn into a different entry in the `Map`.
 
-Đăng ký:
+Registration:
 
 ```java
 SimpleModule module = new SimpleModule();
@@ -384,7 +384,7 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Đọc Map có kiểu đầy đủ:
+Reading a `Map` with full generic types:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = mapper.readValue(
@@ -393,48 +393,48 @@ Map<CurrencyCode, BigDecimal> rates = mapper.readValue(
 );
 ```
 
-Nếu chỉ truyền Map.class, Jackson không biết kiểu key/value mong muốn một cách đầy đủ. Dùng TypeReference hoặc JavaType để giữ generic type.
+If you only pass `Map.class`, Jackson lacks full key/value type information. Use `TypeReference` or `JavaType` to preserve generic types.
 
-## 9. Quy tắc mã hóa key phải ổn định và không nhập nhằng
+## 9. Key encoding rules must be stable and unambiguous
 
-Một key serializer tốt cần các thuộc tính:
+A good key serializer has these properties:
 
-1. **Ổn định**: cùng một key luôn tạo cùng một field name.
-2. **Không nhập nhằng**: hai key khác nhau không được vô tình tạo cùng một field name.
-3. **Có thể đảo ngược**: nếu cần deserialize, key deserializer phải khôi phục đúng key ban đầu.
-4. **Độc lập locale**: không thay đổi theo ngôn ngữ hoặc cấu hình vùng của máy chạy.
-5. **Có quy tắc rõ ràng**: format và giới hạn phải được định nghĩa trong hợp đồng.
+1. **Stable**: the same key always produces the same field name.
+2. **Unambiguous**: two different keys must never accidentally produce the same field name.
+3. **Reversible**: if deserialization is needed, the key deserializer must restore the exact original key.
+4. **Locale-independent**: does not change based on the host machine's language or regional settings.
+5. **Explicitly specified**: format and constraints must be defined in the contract.
 
-Ví dụ không tốt là dùng toString() nếu method đó chỉ được viết để debug; format có thể thay đổi khi refactor. Không nên dùng biểu diễn debug làm hợp đồng JSON.
+A poor practice is relying on `toString()` when that method was written only for debugging; its format can change during refactoring. Do not use debug representations as a JSON contract.
 
-Nên gọi method có ý nghĩa rõ ràng như code() hoặc toExternalForm():
+Instead, call an explicit method such as `code()` or `toExternalForm()`:
 
 ```java
 generator.writeFieldName(value.toExternalForm());
 ```
 
-Method đó cần được xem là một phần của định dạng trao đổi dữ liệu và được kiểm thử.
+That method should be treated as part of the wire interchange format and covered by tests.
 
-### 9.1. Không dùng format phụ thuộc locale
+### 9.1. Do not use locale-dependent formatting
 
-Không nên dùng NumberFormat theo locale mặc định để tạo key số. Cùng một giá trị có thể được ghi thành 1,000 hoặc 1.000 tùy locale. Dùng định dạng chuẩn hóa độc lập locale, như biểu diễn số nguyên thập phân hoặc một format được định nghĩa rõ.
+Do not use `NumberFormat` with the default locale to build numeric keys. The same value might be written as `1,000` or `1.000` depending on locale. Use a normalized, locale-independent format, such as a plain decimal integer representation or an explicitly defined format.
 
-Với ngày giờ, nếu key chứa thời gian, hãy dùng format cố định như ISO-8601 và timezone được quy định rõ. Không dùng format phụ thuộc thiết lập máy.
+For dates and times, if a key includes temporal data, use a fixed format such as ISO-8601 with an explicit timezone. Never use machine-dependent formats.
 
-### 9.2. Tránh hai key khác nhau cùng tạo một field name
+### 9.2. Prevent two different keys from producing the same field name
 
-Giả sử key serializer bỏ dấu cách và chuyển chữ thường thành chữ hoa:
+Suppose a key serializer trims spaces and converts lowercase to uppercase:
 
-- CurrencyCode("usd") → "USD".
-- CurrencyCode("USD") → "USD".
+- `CurrencyCode("usd")` -> `"USD"`.
+- `CurrencyCode("USD")` -> `"USD"`.
 
-Nếu hai key khác nhau cùng tồn tại trong Map, JSON output có thể chứa hai property name trùng nhau. Một số consumer sẽ giữ giá trị cuối, một số parser có thể từ chối, còn consumer khác có thể xử lý khác.
+If two distinct keys coexist in the `Map`, the JSON output may contain duplicate property names. Some consumers keep the last value, some parsers reject it, and others behave differently.
 
-Tốt hơn là chuẩn hóa key ngay khi tạo domain object, bảo đảm equals/hashCode phù hợp với biểu diễn chuẩn và từ chối dữ liệu va chạm trước khi serialize.
+It is better to normalize keys upon domain object creation, ensure `equals`/`hashCode` match the canonical representation, and reject colliding data before serialization.
 
-## 10. Mã hóa key tổng hợp từ nhiều thành phần
+## 10. Encoding composite keys from multiple components
 
-Một số Map dùng key gồm nhiều thành phần:
+Some `Map` structures use multi-part keys:
 
 ```java
 public record TenantRegionKey(
@@ -443,13 +443,13 @@ public record TenantRegionKey(
 ) {}
 ```
 
-Có thể muốn ghi Map:
+You might want to write a `Map`:
 
 ```java
 Map<TenantRegionKey, BigDecimal> taxRates;
 ```
 
-thành JSON:
+as JSON:
 
 ```json
 {
@@ -458,9 +458,9 @@ thành JSON:
 }
 ```
 
-Dấu | là delimiter. Cách này chỉ an toàn nếu hợp đồng bảo đảm từng thành phần không chứa |, hoặc có quy tắc escape delimiter.
+The `|` character is a delimiter. This is only safe if the contract guarantees components cannot contain `|`, or if there is a delimiter escaping rule.
 
-Ví dụ serializer đơn giản với quy tắc cấm delimiter trong từng thành phần:
+Example simple serializer forbidding the delimiter inside components:
 
 ```java
 public final class TenantRegionKeySerializer
@@ -487,7 +487,7 @@ public final class TenantRegionKeySerializer
 }
 ```
 
-Key deserializer có thể tách chuỗi theo đúng một delimiter:
+The key deserializer can split the string on exactly one delimiter:
 
 ```java
 public final class TenantRegionKeyDeserializer
@@ -515,9 +515,9 @@ public final class TenantRegionKeyDeserializer
 }
 ```
 
-Ví dụ này chỉ đúng với quy tắc delimiter được nêu. Nếu dữ liệu thành phần có thể chứa ký tự phân cách, hãy dùng một encoding không nhập nhằng như length-prefix, escaping có định nghĩa hoặc một định dạng mã hóa khác được kiểm thử đầy đủ.
+This example holds only under the stated delimiter rule. If component values can contain the separator character, use an unambiguous encoding such as length-prefixing, well-defined escaping, or another thoroughly tested encoding format.
 
-Nếu key gồm nhiều trường tùy ý, cách biểu diễn array các entry thường dễ hiểu và dễ mở rộng hơn:
+If a key has arbitrary multiple fields, representing it as an array of entries is often clearer and easier to evolve:
 
 ```json
 {
@@ -536,13 +536,13 @@ Nếu key gồm nhiều trường tùy ý, cách biểu diễn array các entry 
 }
 ```
 
-Trong cấu trúc này, tenant và region là property riêng; không cần mã hóa cả hai vào một tên property.
+In this structure, `tenant` and `region` are distinct properties; there is no need to encode both into a single property name.
 
-## 11. Key serializer không thay đổi tên field DTO thông thường
+## 11. Key serializers do not change regular DTO field names
 
-Custom key serializer chỉ áp dụng cho key của Map. Nó không đổi tên các property cố định của DTO.
+A custom key serializer only applies to `Map` keys. It does not rename fixed properties on DTOs.
 
-Ví dụ:
+For example:
 
 ```java
 public record Report(
@@ -551,7 +551,7 @@ public record Report(
 ) {}
 ```
 
-Nếu dùng key serializer cho CurrencyCode, JSON có dạng:
+With a key serializer for `CurrencyCode`, the JSON looks like:
 
 ```json
 {
@@ -563,44 +563,44 @@ Nếu dùng key serializer cho CurrencyCode, JSON có dạng:
 }
 ```
 
-reportName vẫn được xử lý theo property naming của DTO. Key serializer chỉ điều khiển "USD" và "EUR" bên trong object rates.
+`reportName` still follows DTO property naming. The key serializer only controls `"USD"` and `"EUR"` inside the `rates` object.
 
-Nếu muốn đổi tên rates thành exchange_rates, hãy dùng @JsonProperty("exchange_rates") trên property đó. Đó là việc đặt tên property DTO, khác với tùy biến key bên trong Map.
+If you want to rename `rates` to `exchange_rates`, use `@JsonProperty("exchange_rates")` on that property. That is DTO property naming, distinct from customizing keys inside a `Map`.
 
-## 12. Xử lý key null và value null
+## 12. Handling null keys and null values
 
-Key null và value null là hai trường hợp khác nhau.
+Null keys and null values are two different cases.
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = new LinkedHashMap<>();
 rates.put(new CurrencyCode("USD"), null);
 ```
 
-Entry trên có key hợp lệ và value null. Việc ghi value null chịu cấu hình serialize Map value, ví dụ chính sách ghi hoặc bỏ qua null map value.
+This entry has a valid key and a null value. Writing null values is governed by `Map` value serialization settings, such as policies for writing or omitting null map values.
 
-Ngược lại:
+Conversely:
 
 ```java
 rates.put(null, new BigDecimal("1.0"));
 ```
 
-là Map có key null. JSON object không có một tên property thông thường để biểu diễn key null. Jackson xử lý null Map key qua cơ chế null-key serializer riêng; serializer cho CurrencyCode không nhất thiết được gọi cho null. Cấu hình mặc định thường từ chối null key.
+is a `Map` with a null key. A JSON object has no standard property name to represent a null key. Jackson handles null `Map` keys through a dedicated null-key serializer mechanism; the `CurrencyCode` serializer is not necessarily called for null. The default configuration normally rejects null keys.
 
-Trong domain model, cách đơn giản và an toàn thường là không cho phép null key. Nếu trạng thái chưa xác định là hợp lệ, hãy biểu diễn nó bằng một key sentinel có ý nghĩa rõ ràng hoặc dùng array entry với property key có thể null theo hợp đồng.
+In domain models, the simplest and safest approach is disallowing null keys. If an unknown state is valid, represent it with an explicit sentinel key with clear meaning, or use an array of entries whose key property is nullable per the contract.
 
-Không nên biến null thành chuỗi "null" nếu consumer không thể phân biệt key null thật với key có nội dung chữ null.
+Do not turn null into the string `"null"` if consumers cannot distinguish an actual null key from a key literally containing the text `"null"`.
 
-## 13. Thứ tự Map và tính ổn định của output
+## 13. Map ordering and output stability
 
-JSON object về mặt ngữ nghĩa không nên phụ thuộc vào thứ tự property. Tuy nhiên, thứ tự output có thể quan trọng với snapshot test, diff, cache key hoặc hệ thống legacy.
+Semantically, JSON objects should not depend on property ordering. However, output ordering can matter for snapshot tests, diffs, cache keys, or legacy systems.
 
-Nếu cần thứ tự ổn định:
+When stable ordering is needed:
 
-- Dùng LinkedHashMap khi muốn giữ thứ tự chèn.
-- Dùng TreeMap khi muốn sắp xếp theo comparator.
-- Có thể cấu hình thứ tự property khi phù hợp, nhưng cần phân biệt thứ tự Map key với thứ tự property DTO.
+- Use `LinkedHashMap` to preserve insertion order.
+- Use `TreeMap` to sort by a comparator.
+- Configure property ordering where appropriate, keeping `Map` key order distinct from DTO property order.
 
-Ví dụ:
+For example:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = new TreeMap<>(
@@ -608,15 +608,15 @@ Map<CurrencyCode, BigDecimal> rates = new TreeMap<>(
 );
 ```
 
-Key serializer vẫn quyết định cách ghi từng key. Comparator chỉ quyết định thứ tự duyệt Map.
+The key serializer still decides how each key is written. The comparator only determines `Map` iteration order.
 
-Nếu serializer biến key thành chuỗi khác với thứ tự domain, thứ tự Map và thứ tự field name có thể không giống nhau. Nếu thứ tự serialized field name là yêu cầu, hãy sắp xếp theo chính biểu diễn chuẩn trước khi ghi.
+If a serializer transforms keys into strings differently from domain ordering, the `Map` order and field-name order may not match. If serialized field-name order is required, sort by the canonical external representation before writing.
 
-Đừng coi thứ tự field JSON là một cơ chế định danh hoặc thay thế validation.
+Do not treat JSON field order as an identification mechanism or a substitute for validation.
 
-## 14. Kiểm soát duplicate field name
+## 14. Controlling duplicate field names
 
-Có thể có hai key Java khác nhau nhưng serializer tạo ra cùng một field name. Ví dụ:
+Two distinct Java keys can cause a serializer to emit the same field name. For example:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = new LinkedHashMap<>();
@@ -625,25 +625,25 @@ rates.put(new CurrencyCode("USD"), new BigDecimal("1.0"));
 rates.put(new CurrencyCode("usd"), new BigDecimal("0.9"));
 ```
 
-Nếu serializer uppercase mọi key, cả hai entry có thể trở thành "USD".
+If the serializer uppercases every key, both entries may become `"USD"`.
 
-Đây là collision ở bước serialize. Nó khác với duplicate key đã có sẵn trong JSON đầu vào.
+This is a collision at serialization time. It differs from duplicate keys already present in incoming JSON.
 
-Có thể xử lý bằng cách:
+You can address this by:
 
-1. Chuẩn hóa key trong constructor/factory của domain type.
-2. Định nghĩa equals và hashCode theo giá trị canonical.
-3. Từ chối key trùng sau chuẩn hóa trước khi ghi.
-4. Bật cơ chế duplicate field detection của generator nếu phiên bản/cấu hình Jackson hỗ trợ và muốn phát hiện thêm ở tầng ghi.
-5. Viết test xác nhận serializer không tạo ra hai tên property giống nhau.
+1. Normalizing keys inside the domain type's constructor/factory.
+2. Defining `equals` and `hashCode` based on the canonical value.
+3. Rejecting duplicate keys after normalization prior to writing.
+4. Enabling generator duplicate field detection if your Jackson version/configuration supports it and you want an extra check at the writing layer.
+5. Writing tests verifying the serializer never emits two identical property names.
 
-Không nên dựa hoàn toàn vào duplicate detection của generator. Kiểm tra domain trước khi serialize giúp thông báo lỗi có ý nghĩa hơn và ngăn dữ liệu sai đi xa hơn trong pipeline.
+Do not rely solely on generator duplicate detection. Validating in the domain before serialization produces clearer error messages and prevents bad data from traveling further down the pipeline.
 
-## 15. Kiểm thử key serializer
+## 15. Testing key serializers
 
-Nên kiểm tra cả output chính xác lẫn round-trip.
+Test both exact output and round-tripping.
 
-### 15.1. Test serialize một Map
+### 15.1. Testing Map serialization
 
 ```java
 @Test
@@ -659,9 +659,9 @@ void writesCurrencyCodeAsObjectFieldName() throws Exception {
 }
 ```
 
-Test dùng JsonNode để kiểm tra key xuất hiện đúng vị trí object property. Có thể so sánh JSON tree thay vì so sánh chuỗi nếu whitespace hoặc thứ tự property không thuộc hợp đồng.
+The test uses `JsonNode` to verify the key appears in the object property position. Compare JSON trees rather than raw strings when whitespace or property order is not part of the contract.
 
-### 15.2. Test deserialize với key deserializer
+### 15.2. Testing deserialization with a key deserializer
 
 ```java
 @Test
@@ -685,7 +685,7 @@ void readsObjectFieldNameAsCurrencyCode() throws Exception {
 }
 ```
 
-### 15.3. Test round-trip
+### 15.3. Round-trip testing
 
 ```java
 @Test
@@ -705,9 +705,9 @@ void preservesTypedMapKeysAfterRoundTrip() throws Exception {
 }
 ```
 
-Round-trip test chứng minh serializer và deserializer dùng cùng quy ước. Nếu ứng dụng chỉ xuất JSON và không đọc lại, vẫn cần test tên property đầu ra theo hợp đồng consumer.
+Round-trip tests prove the serializer and deserializer follow the same convention. If the application only emits JSON and never reads it back, you still need tests verifying output property names against the consumer contract.
 
-### 15.4. Test key không hợp lệ
+### 15.4. Testing invalid keys
 
 ```java
 @Test
@@ -728,48 +728,48 @@ void rejectsInvalidCurrencyCodeInPropertyName() {
 }
 ```
 
-### 15.5. Test key collision
+### 15.5. Testing key collisions
 
-Tạo hai key Java khác nhau nhưng sau khi canonicalize lại có cùng external form. Xác nhận tầng domain hoặc tầng chuẩn bị dữ liệu từ chối trước khi output được công bố. Nếu dùng generator duplicate detection, kiểm thử hành vi của đúng phiên bản Jackson đang chạy.
+Create two distinct Java keys that share the same external form after canonicalization. Verify the domain or data-preparation layer rejects them before output is published. If using generator duplicate detection, test the behavior on your exact running Jackson version.
 
-## 16. Lỗi thường gặp khi tùy biến cách ghi khóa Map
+## 16. Common pitfalls when customizing Map key output
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Key xuất hiện như string value thay vì tên property | Key serializer gọi writeString | Dùng writeFieldName |
-| Jackson vẫn ghi dạng mặc định | Module chưa đăng ký trên mapper thực tế hoặc annotation không nằm trên property được serialize | Kiểm tra đúng ObjectMapper và vị trí annotation |
-| Map key không được đọc về kiểu domain | Chỉ đăng ký key serializer, thiếu key deserializer | Đăng ký cả hai chiều nếu cần deserialize |
-| Key bị ghi thành format debug | Dùng toString() không ổn định | Tạo method external form có hợp đồng rõ |
-| Hai key khác nhau tạo cùng field name | Encoding mất thông tin hoặc chuẩn hóa không kiểm soát | Dùng encoding injective và kiểm tra collision |
-| Key tổng hợp bị tách sai | Delimiter có thể xuất hiện trong thành phần | Escape delimiter hoặc dùng encoding không nhập nhằng |
-| Key có dấu quote làm JSON sai | Tự nối chuỗi JSON | Dùng writeFieldName, để generator escape |
-| Null key gây lỗi | JSON object không có biểu diễn key null thông thường | Không cho phép null key hoặc định nghĩa biểu diễn riêng |
-| Key type generic bị mất | Dùng raw Map hoặc Map.class | Dùng TypeReference hoặc JavaType |
-| Chỉ một Map bị ghi sai format | Cấu hình module toàn cục không phù hợp với property đó | Dùng annotation keyUsing ở cấp property |
-| Output order không ổn định | Dùng Map không bảo đảm thứ tự duyệt | Chọn LinkedHashMap, TreeMap hoặc sắp xếp trước khi ghi |
+| Key appears as a string value instead of a property name | Key serializer calls `writeString` | Use `writeFieldName` |
+| Jackson still writes default format | Module not registered on the actual mapper or annotation not on the serialized property | Check the exact `ObjectMapper` and annotation placement |
+| Map key is not read back as domain type | Only key serializer registered, missing key deserializer | Register both directions if deserialization is needed |
+| Key written in debug format | Relying on unstable `toString()` | Provide an explicit external-form method with a defined contract |
+| Two different keys produce the same field name | Lossy encoding or uncontrolled normalization | Use an injective encoding and check for collisions |
+| Composite key splits incorrectly | Delimiter can appear inside components | Escape the delimiter or use an unambiguous encoding |
+| Keys with quotes produce invalid JSON | Manual JSON string concatenation | Use `writeFieldName` and let the generator escape |
+| Null key causes an error | JSON objects have no standard null key representation | Disallow null keys or define an explicit representation |
+| Generic key type lost | Using raw `Map` or `Map.class` | Use `TypeReference` or `JavaType` |
+| Only one Map formatted wrongly | Global module configuration does not fit that property | Use `keyUsing` annotation at the property level |
+| Output order unstable | Using a `Map` without guaranteed iteration order | Choose `LinkedHashMap`, `TreeMap`, or sort prior to writing |
 
-Khi debug, xác định vấn đề ở bước chọn serializer, bước tạo field name, bước escape của generator hay bước chuyển ngược khi deserialize. Mỗi bước có trách nhiệm riêng.
+When debugging, isolate whether the issue lies in serializer selection, field-name generation, generator escaping, or reverse conversion during deserialization. Each step has its own responsibility.
 
-## 17. Quy trình thiết kế key serializer
+## 17. Key serializer design checklist
 
-Khi cần tùy biến key Map:
+When customizing `Map` keys:
 
-1. Xác định kiểu key Java và hình dạng JSON mà consumer yêu cầu.
-2. Định nghĩa một external form duy nhất cho key.
-3. Bảo đảm hai key khác nhau không tạo cùng một field name.
-4. Viết JsonSerializer<K> và ghi bằng writeFieldName.
-5. Đăng ký bằng SimpleModule.addKeySerializer hoặc annotation keyUsing.
-6. Nếu cần đọc lại, viết KeyDeserializer dùng cùng quy tắc và đăng ký tương ứng.
-7. Quyết định chính sách cho key null, key sai định dạng và collision.
-8. Giữ generic type đầy đủ khi đọc Map.
-9. Kiểm thử output, deserialize, round-trip và dữ liệu biên.
-10. Xác nhận mapper thực tế của ứng dụng có cấu hình serializer.
+1. Identify the Java key type and the JSON shape required by consumers.
+2. Define a unique external form for the key.
+3. Ensure two distinct keys cannot produce the same field name.
+4. Write `JsonSerializer<K>` and write via `writeFieldName`.
+5. Register via `SimpleModule.addKeySerializer` or the `keyUsing` annotation.
+6. If reading back is needed, write a `KeyDeserializer` using the same rule and register it correspondingly.
+7. Decide policies for null keys, malformed keys, and collisions.
+8. Preserve full generic types when reading `Map`s.
+9. Test output, deserialization, round-tripping, and edge-case data.
+10. Verify the application's actual mapper has the serializer configured.
 
-Nếu key có nhiều thành phần, xác định encoding trước khi viết serializer. Nếu không thể tạo encoding đơn giản, ổn định và đảo ngược, đổi cấu trúc JSON sang array các entry.
+If a key has multiple parts, define the encoding before writing the serializer. If you cannot craft a simple, stable, reversible encoding, switch the JSON structure to an array of entries.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive practice exercise
 
-Tạo kiểu key tiền tệ:
+Create a currency code key type:
 
 ```java
 public record CurrencyCode(String value) {
@@ -783,39 +783,39 @@ public record CurrencyCode(String value) {
 }
 ```
 
-Thực hiện:
+Tasks:
 
-1. Tạo Map<CurrencyCode, BigDecimal> với USD, EUR và JPY.
-2. Viết CurrencyCodeKeySerializer bằng JsonSerializer<CurrencyCode>.
-3. Ghi field name bằng JsonGenerator.writeFieldName.
-4. Đăng ký key serializer qua SimpleModule.
-5. Serialize Map và quan sát JSON object.
-6. Viết CurrencyCodeKeyDeserializer.
-7. Đăng ký cả hai chiều và đọc JSON trở lại.
-8. Gắn @JsonSerialize(keyUsing = ...) và @JsonDeserialize(keyUsing = ...) trên một Map property riêng.
-9. Thử key sai định dạng và xác nhận mapping thất bại.
-10. Thử một kiểu key tổng hợp gồm tenant và region; định nghĩa delimiter hoặc encoding có thể đảo ngược.
-11. Tạo hai key có external form trùng nhau và kiểm tra collision.
-12. Kiểm tra key null và xác định chính sách của ứng dụng.
-13. So sánh thứ tự output của HashMap, LinkedHashMap và TreeMap.
-14. Viết round-trip test và test tên property đầu ra theo hợp đồng.
+1. Create a `Map<CurrencyCode, BigDecimal>` with `USD`, `EUR`, and `JPY`.
+2. Write `CurrencyCodeKeySerializer` using `JsonSerializer<CurrencyCode>`.
+3. Write field names via `JsonGenerator.writeFieldName`.
+4. Register the key serializer through `SimpleModule`.
+5. Serialize the `Map` and inspect the JSON object.
+6. Write `CurrencyCodeKeyDeserializer`.
+7. Register both directions and read the JSON back.
+8. Attach `@JsonSerialize(keyUsing = ...)` and `@JsonDeserialize(keyUsing = ...)` on a separate `Map` property.
+9. Test a malformed key and verify mapping fails.
+10. Try a composite key containing `tenant` and `region`; define a reversible delimiter or encoding.
+11. Create two keys whose external forms collide and test collision handling.
+12. Test null keys and define the application's policy.
+13. Compare output ordering of `HashMap`, `LinkedHashMap`, and `TreeMap`.
+14. Write round-trip tests and contract tests for output property names.
 
-Bài thực hành hoàn thành khi có thể giải thích chính xác key serializer được gọi ở đâu, tại sao cần writeFieldName, cách đăng ký theo module/property và cách bảo đảm key được ghi ổn định, không nhập nhằng.
+The exercise is complete when you can explain accurately where the key serializer is invoked, why `writeFieldName` is required, how module vs. property registration works, and how to guarantee keys are written stably and unambiguously.
 
-## 19. Nguyên tắc ghi nhớ
+## 19. Principles to remember
 
-- JSON object luôn dùng string làm tên property; Map key Java cần được chuyển thành field name.
-- Key serializer xử lý key của Map; value serializer xử lý value của entry.
-- Kế thừa JsonSerializer<K> và ghi tên key bằng JsonGenerator.writeFieldName.
-- Không dùng writeString để ghi tên property và không tự quote/escape thủ công.
-- SimpleModule.addKeySerializer đăng ký quy tắc theo kiểu key trên một ObjectMapper.
-- @JsonSerialize(keyUsing = ...) giới hạn serializer vào một Map property.
-- Nếu cần đọc lại, đăng ký KeyDeserializer hoặc dùng @JsonDeserialize(keyUsing = ...).
-- External form phải ổn định, không phụ thuộc locale và có thể đảo ngược nếu cần round-trip.
-- Hai key khác nhau không được tạo cùng field name; kiểm tra collision sau chuẩn hóa.
-- Key tổng hợp cần delimiter/encoding không nhập nhằng; nếu quá phức tạp, dùng array các entry.
-- Key null có xử lý riêng; đừng giả định key serializer thông thường nhận null.
-- Giữ generic type bằng TypeReference/JavaType khi deserialize Map.
-- Kiểm thử output, key sai định dạng, round-trip, collision và mapper thực tế.
+- JSON objects always use strings as property names; Java `Map` keys must be converted into field names.
+- Key serializers handle `Map` keys; value serializers handle entry values.
+- Extend `JsonSerializer<K>` and write key names with `JsonGenerator.writeFieldName`.
+- Do not use `writeString` to write property names and do not manually quote/escape.
+- `SimpleModule.addKeySerializer` registers a rule by key type on an `ObjectMapper`.
+- `@JsonSerialize(keyUsing = ...)` scopes a serializer to a single `Map` property.
+- If reading back is needed, register a `KeyDeserializer` or use `@JsonDeserialize(keyUsing = ...)`.
+- The external form must be stable, locale-independent, and reversible if round-tripping is required.
+- Two different keys must never produce the same field name; check for collisions after normalization.
+- Composite keys require an unambiguous delimiter/encoding; if overly complex, use an array of entries.
+- Null keys have separate handling; do not assume regular key serializers receive null.
+- Preserve generic types with `TypeReference`/`JavaType` when deserializing `Map`s.
+- Test output, malformed keys, round-trips, collisions, and the actual mapper.
 
-Khi tùy biến cách ghi khóa Map, hãy định nghĩa external form của key trước, triển khai key serializer bằng writeFieldName, đăng ký đúng phạm vi và kiểm thử để mỗi key Java luôn được ghi thành một tên property JSON ổn định, duy nhất và đúng hợp đồng.
+When customizing how `Map` keys are written, define the key's external form first, implement the key serializer with `writeFieldName`, register it at the right scope, and write tests so every Java key is always written as a stable, unique, contract-compliant JSON property name.

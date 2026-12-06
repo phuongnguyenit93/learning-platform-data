@@ -1,16 +1,16 @@
-# FlowExecutionExceptionHandler và trạng thái nhất quán sau xử lý
+# `FlowExecutionExceptionHandler` and Consistent Post-Handling State
 
-Trong một flow nhiều bước, action có thể gọi service đặt lịch, trừ tồn kho, ghi đơn hàng hoặc gửi yêu cầu thanh toán. Nếu service ném exception, ứng dụng phải trả lời hai câu hỏi cùng lúc: **người dùng sẽ được đưa tới đâu tiếp theo**, và **dữ liệu nghiệp vụ cùng trạng thái flow hiện tại có còn nhất quán không**?
+In a multi-step flow, an action may call a service to book an appointment, deduct inventory, record an order, or submit a payment request. If the service throws an exception, the application must answer two questions at once: **where will the user be routed next**, and **are the business data and current flow state still consistent**?
 
-Spring Web Flow (SWF) cung cấp **FlowExecutionExceptionHandler** để xử lý một số exception phát sinh trong lúc flow đang chạy. Handler có thể điều hướng execution sang một state phục hồi phù hợp. Tuy nhiên, handler không tự hoàn tác transaction cơ sở dữ liệu, không sửa một giao dịch bên ngoài đã hoàn tất và cũng không bảo đảm mọi thay đổi trong flow scope tự quay lại trạng thái trước đó. Thiết kế phục hồi phải kết hợp flow transition, transaction service, idempotency và cách lưu trạng thái execution.
+Spring Web Flow (SWF) provides **`FlowExecutionExceptionHandler`** to handle certain exceptions arising while a flow is running. The handler can route the execution to an appropriate recovery state. However, the handler does not automatically roll back database transactions, reverse a completed external transaction, or ensure that every change in flow scope reverts to its prior state. Recovery design must combine flow transitions, service transactions, idempotency, and execution state storage.
 
-Bài học thuộc chương **Ngoại lệ và phục hồi** của module **SPRING_WEB_FLOW**. Module giúp mô hình hóa hành trình web bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, scope/phiên, tích hợp Spring MVC và kiểm thử. Ta sẽ dùng flow đặt lịch để phân biệt lỗi nghiệp vụ với lỗi thực thi flow, cấu hình handler, chọn state đích an toàn và kiểm chứng trạng thái sau khi exception được xử lý.
+This lesson belongs to the **Exceptions and Recovery** chapter of the **SPRING_WEB_FLOW** module. The module helps model web journeys using states, events, transitions, and subflows, while practicing form binding, validation, scope/session handling, Spring MVC integration, and testing. We will use an appointment booking flow to distinguish business errors from flow execution errors, configure handlers, choose safe target states, and verify state consistency after an exception is handled.
 
-> Các ví dụ API tập trung vào Spring Web Flow 2.5.x. Tên package, schema và tích hợp servlet cần được đối chiếu với phiên bản cụ thể của dự án. Bài này không giả định mọi ứng dụng Spring Boot đã tự cấu hình FlowExecutor hoặc exception handler.
+> API examples focus on Spring Web Flow 2.5.x. Package names, schemas, and servlet integration must be verified against your project's specific version. This lesson does not assume every Spring Boot application auto-configures `FlowExecutor` or exception handlers.
 
-## 1. Bài toán phục hồi: điều hướng đúng chưa đủ
+## 1. The Recovery Problem: Routing Correctly Is Not Enough
 
-Giả sử flow đặt lịch có các state:
+Suppose a booking flow has these states:
 
 ~~~text
 details → review → reserve → confirmation
@@ -18,87 +18,87 @@ details → review → reserve → confirmation
                          └→ technicalError
 ~~~
 
-Người dùng chọn một khung giờ và bấm xác nhận. Service kiểm tra khả dụng rồi ghi đặt lịch. Trong lúc đó có thể xảy ra:
+The user selects a time slot and clicks confirm. The service checks availability and writes the booking. Meanwhile, any of the following can happen:
 
-- Khung giờ vừa được người khác đặt trước.
-- Database mất kết nối.
-- Transaction bị rollback.
-- Giao dịch đã commit nhưng response bị mất.
-- Flow execution repository không lưu được snapshot mới.
-- View đích không render được.
-- Execution key đã hết hạn trước khi request tiếp theo tới server.
+- Someone else just booked the slot first.
+- The database loses connection.
+- The transaction rolls back.
+- The transaction committed, but the response was lost.
+- The flow execution repository fails to save the new snapshot.
+- The target view fails to render.
+- The execution key expired before the next request reached the server.
 
-Một cách xử lý đơn giản là bắt mọi exception rồi chuyển tới màn hình lỗi. Nhưng nếu exception xảy ra **sau khi database đã commit**, người dùng thấy lỗi và bấm thử lại có thể tạo đặt lịch thứ hai. Ngược lại, nếu flow chuyển sang confirmation dù transaction chưa commit, giao diện sẽ nói thành công trong khi dữ liệu chưa được ghi.
+A naive approach catches every exception and routes to an error screen. Yet if the exception happens **after the database committed**, a user who sees an error and clicks retry could create a second booking. Conversely, if the flow transitions to `confirmation` while the transaction did not commit, the UI claims success even though no data was persisted.
 
-Vì vậy, phục hồi cần bảo đảm ít nhất bốn điều:
+Therefore, recovery must guarantee at least four things:
 
-1. **Flow control hợp lệ:** execution có state hiện tại rõ ràng hoặc được kết thúc theo một nhánh đã định nghĩa.
-2. **Dữ liệu nghiệp vụ đúng:** transaction thành công hoặc rollback theo chính sách.
-3. **Không tạo side effect trùng:** request lặp có thể được nhận diện và trả lại kết quả phù hợp.
-4. **Thông báo trung thực:** người dùng biết nên sửa dữ liệu, thử lại, kiểm tra kết quả hay liên hệ hỗ trợ.
+1. **Valid flow control:** the execution has a clear current state or terminates along a defined branch.
+2. **Accurate business data:** the transaction commits or rolls back according to policy.
+3. **No duplicate side effects:** repeated requests can be recognized and return the appropriate prior result.
+4. **Honest messaging:** the user knows whether to edit data, retry, check status, or contact support.
 
 ~~~mermaid
 flowchart TD
-    A["Action trong flow gọi service"] --> B{"Kết quả"}
-    B -->|"Thành công"| C["Outcome success"]
-    B -->|"Lỗi nghiệp vụ có thể dự đoán"| D["Outcome event riêng"]
-    B -->|"Lỗi flow đã được map"| E["FlowExecutionExceptionHandler"]
-    B -->|"Lỗi không được xử lý"| F["FlowHandler / Spring MVC"]
-    C --> G["State thành công"]
-    D --> H["State sửa dữ liệu hoặc chọn lại"]
-    E --> I["State phục hồi đã khai báo"]
-    F --> J["HTTP error / trang lỗi chung"]
-    G --> K["Đối chiếu DB, execution và side effect"]
+    A["Action in flow calls service"] --> B{"Outcome"}
+    B -->|"Success"| C["Outcome success"]
+    B -->|"Predictable business error"| D["Dedicated event outcome"]
+    B -->|"Mapped flow error"| E["FlowExecutionExceptionHandler"]
+    B -->|"Unhandled error"| F["FlowHandler / Spring MVC"]
+    C --> G["Success state"]
+    D --> H["Edit data or re-select state"]
+    E --> I["Declared recovery state"]
+    F --> J["HTTP error / generic error page"]
+    G --> K["Reconcile DB, execution, and side effects"]
     H --> K
     I --> K
 ~~~
 
-**Flow state và trạng thái nghiệp vụ là hai thứ liên quan nhưng độc lập.** Chuyển được sang state lỗi không chứng minh transaction đã rollback; database rollback cũng không tự đưa flow về state trước đó.
+**Flow state and business state are related yet independent.** Transitioning to an error state does not prove the transaction rolled back; a database rollback does not automatically rewind the flow to its prior state.
 
-## 2. Phân loại lỗi trước khi chọn handler
+## 2. Classify Errors Before Choosing a Handler
 
-Không phải lỗi nào cũng nên được xử lý bằng FlowExecutionExceptionHandler. Hãy phân loại theo nguồn gốc và khả năng phục hồi:
+Not every error should be handled by `FlowExecutionExceptionHandler`. Classify by origin and recoverability:
 
-| Loại | Ví dụ | Cách xử lý thường phù hợp |
+| Category | Example | Usually Appropriate Handling |
 |---|---|---|
-| Validation đầu vào | Email sai, ngày không hợp lệ | Giữ ở view-state, hiển thị lỗi field |
-| Kết quả nghiệp vụ dự đoán được | Hết chỗ, mã giảm giá hết hạn | Action trả event riêng để đi tới state nghiệp vụ |
-| Xung đột đồng thời | Optimistic lock, khung giờ vừa được đặt | Tải lại dữ liệu, cho người dùng xem và quyết định lại |
-| Exception trong flow | Action ném lỗi, không khớp transition, lỗi mapping | Handler nếu có nhánh phục hồi an toàn |
-| Hạ tầng tạm thời | Timeout, dịch vụ ngoài tạm ngừng | Retry có giới hạn hoặc trang thử lại có kiểm soát |
-| Lỗi lập trình/cấu hình | NullPointerException, sai expression, XML lỗi logic | Log, báo lỗi hệ thống; không che giấu bằng retry vô hạn |
-| Bảo mật | AccessDeniedException, CSRF failure | Để Spring Security xử lý theo chính sách |
-| Execution không còn tồn tại | Key hết hạn, execution đã kết thúc | Xử lý ở tầng HTTP/FlowHandler; phục hồi bản nháp bền vững nếu có |
+| Input validation | Invalid email, invalid date | Keep at `view-state`, display field error |
+| Predictable business outcome | Sold out, expired promo code | Action returns dedicated event to reach business state |
+| Concurrency conflict | Optimistic lock, slot just booked | Reload data, let user review and decide again |
+| In-flow exception | Action throws error, no matching transition, mapping error | Handler if a safe recovery branch exists |
+| Transient infrastructure | Timeout, external service briefly down | Bounded retry or controlled retry page |
+| Programming/config bug | `NullPointerException`, bad expression, broken XML logic | Log, report system error; do not mask with infinite retries |
+| Security | `AccessDeniedException`, CSRF failure | Let Spring Security enforce policy |
+| Execution no longer exists | Expired key, execution ended | Handle at HTTP/`FlowHandler` layer; recover durable draft if available |
 
-### 2.1. Validation không phải exception handler
+### 2.1. Validation Is Not an Exception Handler
 
-Nếu người dùng nhập số lượng âm hoặc bỏ trống email, đó là lỗi dữ liệu có thể dự đoán. Dùng binder và validation để giữ người dùng ở đúng view-state, gắn message vào field và cho phép sửa. Không nên ném một FlowExecutionException chỉ để điều hướng các lỗi nhập liệu bình thường.
+If the user enters a negative quantity or leaves email blank, that is a predictable data error. Use binder and validation to keep the user on the right `view-state`, attach messages to fields, and allow edits. Do not throw a `FlowExecutionException` merely to route routine input errors.
 
-### 2.2. Business exception có thể trở thành event
+### 2.2. Business Exceptions Can Become Events
 
-Nếu “không còn khung giờ trống” là một kết quả nghiệp vụ dự kiến, action có thể bắt exception cụ thể và trả event như **slotUnavailable**. Flow định nghĩa transition tới state chọn lại. Đây thường là cách rõ ràng hơn một exception handler tổng quát.
+If "no time slots available" is an expected business outcome, the action can catch the specific exception and return an event such as **`slotUnavailable`**. The flow defines a transition to a re-selection state. This is usually clearer than a broad exception handler.
 
-### 2.3. FlowExecutionException là lỗi lúc flow đang thực thi
+### 2.3. `FlowExecutionException` Represents Runtime Flow Errors
 
-**FlowExecutionException** là lớp cơ sở cho exception xảy ra trong runtime của flow. Một số lớp con trong SWF 2.5.x gồm:
+**`FlowExecutionException`** is the base class for exceptions occurring during flow runtime. Some subclasses in SWF 2.5.x include:
 
-- **ActionExecutionException:** lỗi khi thực thi action.
-- **EnterStateVetoException:** việc vào state bị ngăn.
-- **FlowAttributeMappingException:** lỗi mapping input/output của flow.
-- **NoMatchingTransitionException:** event không tìm được transition phù hợp.
-- **ViewRenderingException:** lỗi khi render view.
+- **ActionExecutionException:** error while executing an action.
+- **EnterStateVetoException:** entry into a state was vetoed.
+- **FlowAttributeMappingException:** flow input/output mapping error.
+- **NoMatchingTransitionException:** event found no matching transition.
+- **ViewRenderingException:** error while rendering a view.
 
-Đây là những lỗi ở các giai đoạn khác nhau. Không nên map tất cả về cùng một state “thử lại” mà không kiểm tra nguyên nhân. Ví dụ, lỗi mapping hoặc lỗi cấu hình thường cần sửa phần mềm; retry request không làm nó biến mất.
+These errors occur at different phases. Do not map all of them to the same "try again" state without inspecting the cause. For instance, mapping or configuration bugs require software fixes; retrying the request will not make them disappear.
 
-## 3. FlowExecutionExceptionHandler làm nhiệm vụ gì?
+## 3. What Does `FlowExecutionExceptionHandler` Do?
 
-**FlowExecutionExceptionHandler** là một strategy xử lý exception xảy ra trong một **flow execution đang hoạt động**. Interface nằm trong package:
+**`FlowExecutionExceptionHandler`** is a strategy for handling exceptions occurring inside an **active flow execution**. The interface resides in package:
 
 ~~~java
 org.springframework.webflow.engine.FlowExecutionExceptionHandler
 ~~~
 
-Hợp đồng chính gồm hai phương thức:
+Its primary contract has two methods:
 
 ~~~java
 public interface FlowExecutionExceptionHandler {
@@ -112,42 +112,42 @@ public interface FlowExecutionExceptionHandler {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **canHandle(exception):** handler xác định nó có nhận xử lý exception này hay không.
-- **handle(exception, context):** xử lý exception trong request hiện tại, sử dụng execution control context.
-- Khi xử lý, handler được kỳ vọng **thực hiện một transition** qua RequestControlContext; chỉ trả về mà không đưa flow tới state hợp lệ có thể làm execution không dùng được ở request sau.
+- **canHandle(exception):** the handler determines whether it accepts handling this exception.
+- **handle(exception, context):** handles the exception in the current request using the execution control context.
+- When handling, the handler is expected to **execute a transition** via `RequestControlContext`; returning without putting the flow into a valid state can leave the execution unusable on subsequent requests.
 
-Handler giống một transition đặc biệt được kích hoạt bởi exception. Nó có quyền điều khiển flow, vì vậy phức tạp hơn một action chỉ trả outcome.
+A handler acts like a special exception-triggered transition. It holds control over the flow, making it more complex than an action that simply returns an outcome.
 
-### 3.1. Handler không phải nơi thay thế transaction
+### 3.1. A Handler Is Not a Replacement for Transactions
 
-FlowExecutionExceptionHandler không có nhiệm vụ tự động:
+`FlowExecutionExceptionHandler` is not responsible for automatically:
 
-- Gọi rollback cho transaction service.
-- Xóa một bản ghi database đã commit.
-- Hủy email hoặc thông điệp đã gửi tới hệ thống khác.
-- Khôi phục mọi field đã thay đổi trong flowScope.
-- Biến một execution đã hết hạn thành execution cũ còn dùng được.
+- Rolling back a service transaction.
+- Deleting a committed database record.
+- Cancelling emails or messages already sent to external systems.
+- Restoring every modified field in `flowScope`.
+- Turning an expired execution back into a usable live execution.
 
-Handler chỉ quyết định cách **flow execution đang hoạt động** tiếp tục hoặc chuyển sang nhánh phục hồi. Transaction và side effect phải được quản lý ở service/integration layer.
+The handler only decides how an **active flow execution** continues or moves to a recovery branch. Transactions and side effects must be managed in the service/integration layer.
 
-### 3.2. Handler không phải nơi bắt mọi Throwable
+### 3.2. A Handler Is Not a Catch-All for Every `Throwable`
 
-Chỉ nhận các loại exception mà ứng dụng có thể xử lý an toàn. Nếu handler nhận quá rộng, lỗi lập trình như NullPointerException có thể bị chuyển thành trang “thử lại” và che mất nguyên nhân thật.
+Accept only exception types that the application can handle safely. If a handler accepts too broadly, programming bugs like `NullPointerException` can get routed to a "retry" screen and hide the real root cause.
 
-Một nguyên tắc hữu ích:
+A helpful rule of thumb:
 
-- Lỗi nghiệp vụ có thể dự đoán: ưu tiên outcome event từ action.
-- Exception runtime đã biết và có state phục hồi: dùng handler map theo loại cụ thể.
-- Lỗi không biết nguyên nhân hoặc lỗi hạ tầng nghiêm trọng: để lan tới tầng xử lý lỗi chung sau khi đã ghi log phù hợp.
-- Lỗi authorization/CSRF: giữ nguyên cơ chế bảo mật, không chuyển thành outcome thành công.
+- Predictable business errors: prefer outcome events from actions.
+- Known runtime exceptions with a recovery state: use a handler mapped by specific type.
+- Unknown causes or severe infrastructure failures: let them propagate to the general error-handling layer after logging properly.
+- Authorization/CSRF errors: preserve security mechanisms; never convert into success outcomes.
 
-## 4. Ưu tiên action trả event cho nhánh nghiệp vụ bình thường
+## 4. Prefer Actions Returning Events for Normal Business Branches
 
-Tài liệu Spring Web Flow khuyến nghị trong nhiều trường hợp nên bắt exception tại action và trả **result event** để flow thực hiện transition chuẩn. Ví dụ, đặt lịch không thành công vì khung giờ vừa hết là kết quả nghiệp vụ mà flow có thể dự đoán.
+Spring Web Flow documentation recommends in many cases catching exceptions in the action and returning a **result event** so the flow executes a standard transition. For example, booking failing because the slot just filled is a business result the flow can anticipate.
 
-Một action dạng POJO:
+A POJO action:
 
 ~~~java
 public class BookingAction {
@@ -170,7 +170,7 @@ public class BookingAction {
                 new MessageBuilder()
                     .error()
                     .defaultText(
-                        "Khung giờ vừa được đặt. Hãy chọn thời gian khác."
+                        "This time slot was just booked. Please select another time."
                     )
                     .build()
             );
@@ -191,23 +191,23 @@ Flow XML:
 </action-state>
 ~~~
 
-Ví dụ cần bean **bookingAction**, **bookingService**, **BookingDraft** và **BookingReceipt** được cấu hình theo dự án. Chữ ký phương thức phải khớp expression và cách gọi action của phiên bản SWF đang dùng.
+The example requires **`bookingAction`**, **`bookingService`**, **`BookingDraft`**, and **`BookingReceipt`** beans configured per your project. Method signatures must match expressions and action invocation conventions of your SWF version.
 
-Cách làm này phù hợp vì:
+This approach works well because:
 
-- Flow thể hiện rõ kết quả nghiệp vụ bằng event.
-- State đích nằm trong flow definition, dễ hiểu và review.
-- Validation/message có thể được hiển thị ở view-state tiếp theo.
-- Không cần tạo exception handler cho mọi nhánh bình thường.
-- Các exception không dự kiến vẫn có thể lan tới cơ chế xử lý lỗi chuyên biệt.
+- The flow clearly expresses business outcomes via events.
+- Target states live inside the flow definition, making them easy to understand and review.
+- Validation/messages can be displayed on the next `view-state`.
+- No exception handler is needed for routine branches.
+- Unexpected exceptions can still propagate to dedicated error-handling mechanisms.
 
-**Không bắt mọi Exception rồi trả về success hoặc một event chung.** Nếu lỗi database hoặc lỗi lập trình bị coi là “không còn khung giờ”, người dùng sẽ nhận thông báo sai và log khó chẩn đoán.
+**Never catch every `Exception` and return `success` or a generic event.** If a database outage or programming bug is treated as "no slots left," users get misleading messages and logs become hard to diagnose.
 
-## 5. Cấu hình TransitionExecutingFlowExecutionExceptionHandler
+## 5. Configuring `TransitionExecutingFlowExecutionExceptionHandler`
 
-SWF cung cấp sẵn **TransitionExecutingFlowExecutionExceptionHandler**, một implementation của FlowExecutionExceptionHandler. Handler này ánh xạ loại exception cụ thể tới **state ID** đích.
+SWF provides **`TransitionExecutingFlowExecutionExceptionHandler`**, a built-in implementation of `FlowExecutionExceptionHandler`. This handler maps specific exception types to target **state IDs**.
 
-API có phương thức:
+The API provides the method:
 
 ~~~java
 add(
@@ -216,7 +216,7 @@ add(
 )
 ~~~
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ~~~java
 @Bean
@@ -227,17 +227,17 @@ public FlowExecutionExceptionHandler bookingExceptionHandler() {
 }
 ~~~
 
-Trong đó:
+Here:
 
-- **SlotUnavailableException** được ánh xạ tới state **chooseAnotherSlot**.
-- **BookingConflictException** được ánh xạ tới state **reviewCurrentBooking**.
-- Các state đích phải tồn tại trong flow tương ứng và có thể xử lý dữ liệu còn lại sau exception.
+- **`SlotUnavailableException`** is mapped to state **`chooseAnotherSlot`**.
+- **`BookingConflictException`** is mapped to state **`reviewCurrentBooking`**.
+- Target states must exist in the corresponding flow and be able to handle data remaining after the exception.
 
-Handler built-in tìm loại exception phù hợp trong **cause chain**, nên có thể nhận ra exception nghiệp vụ nằm bên trong một FlowExecutionException hoặc exception bọc khác. Tuy vậy, chỉ nên map những exception có ý nghĩa phục hồi rõ ràng.
+The built-in handler searches the **cause chain** for matching exception types, so it can recognize business exceptions nested inside a `FlowExecutionException` or other wrapper exceptions. Even so, map only exceptions with clear recovery semantics.
 
-### 5.1. Đăng ký handler trong state
+### 5.1. Registering the Handler on a State
 
-Phần tử **exception-handler** có thể được khai báo như phần tử con của state type và tham chiếu bean handler bằng thuộc tính **bean**:
+The **`exception-handler`** element can be declared as a child element of a state type, referencing the handler bean via the **`bean`** attribute:
 
 ~~~xml
 <action-state id="reserve">
@@ -266,24 +266,24 @@ Phần tử **exception-handler** có thể được khai báo như phần tử 
 </view-state>
 ~~~
 
-Ví dụ cho thấy handler gắn với state **reserve**. Khi exception thuộc loại đã map xảy ra trong state này, handler chuyển flow tới state tương ứng. Cần kiểm tra schema của phiên bản SWF đang sử dụng và bảo đảm bean có mặt trong application context mà flow builder nhìn thấy.
+The example attaches the handler to state **`reserve`**. When an exception of a mapped type occurs in this state, the handler transitions the flow to the corresponding state. Check the schema for your SWF version and ensure the bean exists in the application context visible to the flow builder.
 
-### 5.2. Handler có thể xử lý exception chưa được map không?
+### 5.2. Can the Handler Process Unmapped Exceptions?
 
-**canHandle** của implementation built-in trả lời dựa trên các exception mapping đã đăng ký. Nếu không có mapping phù hợp, exception không được handler nhận; nó tiếp tục đi qua các handler khác hoặc lan ra tầng xử lý bên ngoài.
+**`canHandle`** on the built-in implementation answers based on registered exception mappings. If no mapping matches, the handler declines the exception; it continues to any other handlers or propagates to outer handling layers.
 
-Đừng thêm mapping cho **Exception.class** chỉ để mọi lỗi đều được bắt. Mapping quá rộng dễ biến lỗi hệ thống thành trạng thái phục hồi giả tạo, trong khi flow hoặc database có thể đang ở trạng thái không xác định.
+Do not add a mapping for **`Exception.class`** just to catch all errors. Overly broad mappings turn system failures into illusory recovery states while the flow or database may sit in an indeterminate condition.
 
-## 6. Dữ liệu exception được đưa vào flash scope
+## 6. Exception Data Placed in Flash Scope
 
-Khi **TransitionExecutingFlowExecutionExceptionHandler** xử lý exception, nó đưa flow exception và root cause vào flash scope để view đích có thể sử dụng:
+When **`TransitionExecutingFlowExecutionExceptionHandler`** handles an exception, it places the flow exception and root cause into flash scope for the target view to use:
 
-| Thuộc tính | Tên trong flash scope | Ý nghĩa |
+| Attribute | Name in Flash Scope | Meaning |
 |---|---|---|
-| Exception của flow | **flowExecutionException** | FlowExecutionException đã được handler xử lý |
-| Root cause | **rootCauseException** | Exception gốc được tìm trong cause chain |
+| Flow exception | **flowExecutionException** | The `FlowExecutionException` handled by the handler |
+| Root cause | **rootCauseException** | Root exception found in the cause chain |
 
-Các tên tương ứng với hằng số trong API:
+These names match constants in the API:
 
 ~~~java
 TransitionExecutingFlowExecutionExceptionHandler
@@ -293,87 +293,87 @@ TransitionExecutingFlowExecutionExceptionHandler
     .ROOT_CAUSE_EXCEPTION_ATTRIBUTE
 ~~~
 
-Flash scope phù hợp với dữ liệu tạm thời phục vụ lần render sau. Nó không phải nơi lưu một trạng thái lỗi bền vững hoặc bản ghi audit lâu dài.
+Flash scope suits temporary data needed for the next render. It is not the place to store durable error state or long-term audit records.
 
-### 6.1. Không hiển thị raw exception cho người dùng
+### 6.1. Do Not Display Raw Exceptions to Users
 
-View không nên in trực tiếp giá trị của **flashScope.rootCauseException**. Thông tin này có thể chứa tên lớp nội bộ, SQL, endpoint, tên bảng hoặc dữ liệu nhạy cảm. Thay vào đó:
+Views should not directly print **`flashScope.rootCauseException`**. That info can contain internal class names, SQL, endpoints, table names, or sensitive data. Instead:
 
-- Ghi exception vào log server với correlation ID.
-- Chuyển mã lỗi an toàn hoặc message code vào view.
-- Hiển thị hướng dẫn có thể hành động: thử lại, chọn thời gian khác, kiểm tra trạng thái hoặc liên hệ hỗ trợ.
-- Không đưa stack trace vào HTML.
-- Không lưu cookie, execution key hoặc token trong message.
+- Log the exception on the server with a correlation ID.
+- Pass safe error codes or message codes to the view.
+- Display actionable guidance: retry, pick another time, check status, or contact support.
+- Never put stack traces in HTML.
+- Never include cookies, execution keys, or tokens in messages.
 
-Nếu cần hiển thị loại lỗi, dùng mapping sang mã lỗi do ứng dụng định nghĩa, không dùng nguyên văn exception message.
+If you need to display an error category, map to application-defined error codes rather than printing raw exception messages.
 
-### 6.2. Flash scope không thay thế audit record
+### 6.2. Flash Scope Does Not Replace Audit Records
 
-Nếu cần biết một lần đặt lịch thất bại vì lý do nào, hãy ghi audit/diagnostic event theo chính sách ứng dụng. Flash scope có vòng đời ngắn và có thể mất khi redirect hoặc execution kết thúc; nó không đủ để phục vụ đối soát.
+If you need to track why a booking attempt failed, write an audit/diagnostic event per application policy. Flash scope is short-lived and disappears after redirect or execution completion; it is insufficient for reconciliation.
 
-## 7. Custom FlowExecutionExceptionHandler và rủi ro trạng thái không hợp lệ
+## 7. Custom `FlowExecutionExceptionHandler` and Invalid-State Risks
 
-Có thể tự viết class implements FlowExecutionExceptionHandler khi built-in mapping không đủ. Nhưng đây là extension point cần cẩn trọng.
+You can write a custom class implementing `FlowExecutionExceptionHandler` when built-in mappings fall short. However, this is an extension point requiring care.
 
-Hợp đồng:
+Contract:
 
 ~~~java
 public boolean canHandle(FlowExecutionException exception) {
-    // Chỉ nhận các exception có thể phục hồi an toàn.
+    // Accept only exceptions that can be safely recovered.
 }
 
 public void handle(
         FlowExecutionException exception,
         RequestControlContext context) {
-    // Thực hiện transition hợp lệ trong execution context.
+    // Execute a valid transition in the execution context.
 }
 ~~~
 
-Trong **handle**, implementation được kỳ vọng gọi cơ chế thực thi transition trên **RequestControlContext**. Không chỉ ghi log, set một biến rồi trả về. Nếu handler kết thúc mà flow không có current state hợp lệ, execution có thể không sử dụng được ở request sau.
+Inside **`handle`**, the implementation is expected to invoke transition execution via **`RequestControlContext`**. Do not merely log, set a variable, and return. If the handler finishes without leaving the flow in a valid current state, the execution may be unusable on the next request.
 
-### 7.1. Trường hợp exception xảy ra lúc flow khởi động
+### 7.1. When an Exception Occurs During Flow Startup
 
-Đây là trường hợp đặc biệt. Nếu exception phát sinh khi khởi tạo flow session và được chuyển tới exception handler, handler phải bảo đảm flow trở về trạng thái nhất quán. Tài liệu API nêu rõ: trong tình huống này, handler cần transition flow tới **start state**. Chỉ return mà không thiết lập current state có thể làm execution không dùng được.
+This is a special case. If an exception arises while starting a flow session and is routed to an exception handler, the handler must ensure the flow returns to a consistent state. The API docs explicitly note: in this situation, the handler needs to transition the flow to its **start state**. Returning without establishing a current state can render the execution unusable.
 
-Điều này cũng là lý do nên ưu tiên built-in **TransitionExecutingFlowExecutionExceptionHandler** nếu chỉ cần map exception sang state. Custom handler cần test cả exception lúc startup, exception khi vào state và exception khi xử lý event.
+This is another reason to prefer the built-in **`TransitionExecutingFlowExecutionExceptionHandler`** when all you need is mapping exceptions to states. Custom handlers must be tested for startup exceptions, state-entry exceptions, and event-processing exceptions.
 
-### 7.2. Đừng sửa state bằng cách thay đổi nội bộ không có transition
+### 7.2. Never Mutate State Internally Without a Transition
 
-Một handler không nên:
+A handler must never:
 
-- Gán current state bằng reflection.
-- Xóa flow session khỏi repository rồi giả vờ request đã phục hồi.
-- Đưa execution tới một state không tồn tại.
-- Để execution ở trạng thái không có current state.
-- Đánh dấu flow completed trong khi nghiệp vụ chưa hoàn tất.
+- Assign current state via reflection.
+- Delete the flow session from the repository and pretend the request recovered.
+- Point the execution to a nonexistent state.
+- Leave the execution with no current state.
+- Mark a flow completed when business work is unfinished.
 
-Hãy dùng cơ chế transition được SWF hỗ trợ và bảo đảm state đích được định nghĩa trong flow.
+Use SWF-supported transition mechanisms and ensure target states are defined in the flow.
 
-## 8. Khi nào nên để exception đi ra ngoài flow?
+## 8. When Should Exceptions Propagate Outside the Flow?
 
-Không phải mọi exception đều có state phục hồi bên trong flow. Ví dụ:
+Not every exception has a recovery state inside the flow. Examples:
 
-- XML flow definition sai hoặc expression không thể được tạo.
-- View template bị thiếu hoặc lỗi renderer nghiêm trọng.
-- Flow ID không tồn tại.
-- Execution key hết hạn hoặc repository không khôi phục được execution.
-- Request không còn session hoặc không đủ dữ liệu để resume.
-- Lỗi lập trình không thể xử lý an toàn trong flow.
+- Broken XML flow definition or unparseable expressions.
+- Missing view template or severe rendering failure.
+- Nonexistent flow ID.
+- Expired execution key or repository failure to restore execution.
+- Request lost its session or lacks data required to resume.
+- Programming bug that cannot be handled safely inside the flow.
 
-Các trường hợp này có thể cần **FlowHandler.handleException** hoặc cơ chế **Spring MVC HandlerExceptionResolver**.
+These cases may require **`FlowHandler.handleException`** or **`Spring MVC HandlerExceptionResolver`**.
 
-Phân biệt hai tầng:
+Distinguish the layers:
 
-| Thành phần | Phạm vi | Dùng khi |
+| Component | Scope | When to Use |
 |---|---|---|
-| FlowExecutionExceptionHandler | Bên trong một flow execution đang hoạt động | Có exception và flow còn đủ ngữ cảnh để chuyển state |
-| FlowHandler.handleException | Tích hợp HTTP/Spring MVC cho FlowException chưa được xử lý trong flow | Cần chọn response hoặc trang lỗi khi flow handler nhận exception |
-| Spring MVC HandlerExceptionResolver | Tầng MVC | Xử lý exception được ném ra khỏi flow adapter/handler |
-| Servlet container error handling | Tầng web server | Lỗi không được xử lý ở các tầng trên |
+| `FlowExecutionExceptionHandler` | Inside an active flow execution | An exception occurs and the flow still has enough context to transition states |
+| `FlowHandler.handleException` | HTTP/Spring MVC integration for unhandled `FlowException` | Need to select a response or error page when the flow handler receives an exception |
+| Spring MVC `HandlerExceptionResolver` | MVC layer | Handle exceptions thrown out of the flow adapter/handler |
+| Servlet container error handling | Web server layer | Errors unhandled by the layers above |
 
-### 8.1. FlowHandler.handleException
+### 8.1. `FlowHandler.handleException`
 
-Interface **FlowHandler** có phương thức:
+The **`FlowHandler`** interface has the method:
 
 ~~~java
 String handleException(
@@ -383,28 +383,28 @@ String handleException(
 );
 ~~~
 
-Phương thức này xử lý FlowException chưa được Web Flow xử lý trong execution. Một custom handler có thể trả về location của trang lỗi hoặc trả null để tầng gọi tiếp tục xử lý theo cơ chế mặc định.
+This method handles a `FlowException` not handled inside Web Flow execution. A custom handler can return an error page location or return null so the calling layer proceeds with default handling.
 
-**AbstractFlowHandler** là base class tiện dụng nếu ứng dụng muốn tùy biến hành vi cho một flow cụ thể. Ví dụ, ứng dụng có thể chuyển tới trang giải thích execution đã hết hạn hoặc hiển thị mã hỗ trợ.
+**`AbstractFlowHandler`** is a convenient base class when customizing behavior for a specific flow. For example, an application can redirect to a page explaining that the execution expired or showing a support reference code.
 
-### 8.2. Execution hết hạn không phải exception trong một flow còn hoạt động
+### 8.2. An Expired Execution Is Not an Exception Inside a Live Flow
 
-Khi execution key đã hết hạn hoặc execution đã kết thúc, SWF có thể không khôi phục được flow execution. Khi không có active execution context, **FlowExecutionExceptionHandler không thể chuyển state của execution đã mất**.
+When an execution key expires or an execution has already ended, SWF may be unable to restore the flow execution. Without an active execution context, **`FlowExecutionExceptionHandler` cannot transition a lost execution**.
 
-Trong Spring Web Flow 2.5.x, hành vi mặc định của **FlowHandlerAdapter** có thể cố gắng khởi động execution mới khi gặp **NoSuchFlowExecutionException** cho một execution đã kết thúc/hết hạn; các exception khác thường được ném lại cho Spring MVC ExceptionResolver nếu FlowHandler không xử lý. Hành vi này không khôi phục tự động dữ liệu flow scope cũ. Nếu ứng dụng cần tiếp tục bản nháp, phải lưu bản nháp bền vững và khởi tạo execution mới từ một draft ID được kiểm tra quyền.
+In Spring Web Flow 2.5.x, **`FlowHandlerAdapter`**'s default behavior may attempt to start a new execution upon encountering **`NoSuchFlowExecutionException`** for an ended/expired execution; other exceptions are typically rethrown to Spring MVC's `ExceptionResolver` if `FlowHandler` does not handle them. This behavior does not automatically restore old `flowScope` data. If the application needs to resume a draft, it must persist the draft durably and initialize a new execution from an authorization-checked draft ID.
 
-## 9. Trạng thái flow và transaction database phải nhất quán
+## 9. Flow State and Database Transactions Must Stay Consistent
 
-Đây là phần quan trọng nhất khi xử lý exception trong một action có side effect.
+This is the most critical part when handling exceptions in an action with side effects.
 
-Giả sử action gọi service:
+Suppose the action calls a service:
 
 ~~~java
 BookingReceipt receipt = bookingService.reserve(draft);
 context.getFlowScope().put("receipt", receipt);
 ~~~
 
-Service có thể ghi database trong transaction, còn SWF lưu execution/snapshot qua **FlowExecutionRepository**. Hai cơ chế này không mặc nhiên nằm trong cùng một transaction.
+The service may write to the database inside a transaction, while SWF saves execution/snapshots via **`FlowExecutionRepository`**. These two mechanisms do not automatically participate in the same transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -414,36 +414,36 @@ sequenceDiagram
     participant DB as Database
     participant R as FlowExecutionRepository
 
-    B->>F: POST event confirm
+    B->>F: POST confirm event
     F->>S: reserve(draft)
     S->>DB: INSERT booking
     DB-->>S: COMMIT
     S-->>F: receipt
-    F->>R: Lưu execution snapshot mới
-    R--xF: Lỗi lưu snapshot
-    F-->>B: Request thất bại / response không hoàn tất
-    Note over B,R: Database có booking, browser có thể vẫn giữ URL cũ
+    F->>R: Save new execution snapshot
+    R--xF: Snapshot save error
+    F-->>B: Request failed / incomplete response
+    Note over B,R: Database has booking, browser may still hold old URL
 ~~~
 
-Nếu database commit thành công nhưng execution snapshot không được lưu, người dùng có thể gửi lại request theo key cũ. Nếu service không nhận diện yêu cầu lặp, hệ thống có thể tạo booking thứ hai.
+If the database commits successfully yet the execution snapshot fails to save, the user may resubmit using the old key. If the service does not recognize repeated requests, the system could create a second booking.
 
-Tình huống ngược lại cũng cần tránh: flow đã đi tới state confirmation nhưng transaction nghiệp vụ chưa commit hoặc đã rollback. Khi đó giao diện hiển thị thành công sai sự thật.
+The opposite situation must also be avoided: the flow reaches `confirmation` even though the business transaction did not commit or rolled back. The UI would then falsely report success.
 
-### 9.1. Flow scope không phải transaction
+### 9.1. Flow Scope Is Not a Transaction
 
-**flowScope** giữ dữ liệu trong một flow execution. Nó giúp chia sẻ draft giữa các state, nhưng không tự:
+**`flowScope`** holds data across a flow execution. It helps share a draft across states, but it does not automatically:
 
-- Commit/rollback database.
-- Khóa bản ghi nghiệp vụ.
-- Chống request lặp.
-- Đồng bộ với message broker.
-- Bảo đảm snapshot execution được lưu cùng transaction service.
+- Commit/roll back the database.
+- Lock business records.
+- Prevent duplicate requests.
+- Synchronize with a message broker.
+- Guarantee the execution snapshot saves in the same transaction as the service.
 
-Không nên xem việc xóa một biến trong flowScope là rollback của nghiệp vụ.
+Deleting a variable in `flowScope` must never be mistaken for rolling back business work.
 
-### 9.2. Transaction nên nằm ở service nghiệp vụ
+### 9.2. Transactions Belong in the Business Service
 
-Một thao tác ghi database nên được bao quanh bởi transaction ở service:
+A database write operation should be wrapped in a service-layer transaction:
 
 ~~~java
 @Service
@@ -451,18 +451,18 @@ public class BookingService {
 
     @Transactional
     public BookingReceipt reserve(BookingDraft draft) {
-        // Kiểm tra slot, ghi booking và trả receipt.
-        // Tất cả thao tác database thuộc một transaction.
+        // Check slot, write booking, and return receipt.
+        // All database operations belong to one transaction.
         return persistReservation(draft);
     }
 }
 ~~~
 
-Nếu thao tác ghi thất bại bằng unchecked exception, transaction mặc định của Spring rollback. Với checked exception, mặc định không rollback; cần khai báo rollback rule phù hợp, ví dụ **rollbackFor** trên @Transactional hoặc cấu hình tương đương.
+If the write fails with an unchecked exception, Spring's default transaction behavior rolls back. For checked exceptions, it does not roll back by default; you must declare appropriate rollback rules, such as **`rollbackFor`** on `@Transactional` or equivalent configuration.
 
-### 9.3. Cẩn thận khi catch exception bên trong transaction
+### 9.3. Be Careful When Catching Exceptions Inside a Transaction
 
-Xem ví dụ:
+Look at this example:
 
 ~~~java
 @Transactional
@@ -476,26 +476,26 @@ public BookingResult reserve(BookingDraft draft) {
 }
 ~~~
 
-Nếu exception bị bắt bên trong phương thức transactional và phương thức trả về bình thường, transaction interceptor có thể không nhận được exception để đánh dấu rollback. Nếu trước đó đã có thay đổi dữ liệu, transaction có thể commit ngoài ý muốn.
+If an exception is caught inside a transactional method and the method returns normally, the transaction interceptor may never see the exception to mark rollback. If data modifications happened earlier in the method, the transaction could commit unintentionally.
 
-Các lựa chọn an toàn:
+Safe options:
 
-1. Để exception thoát khỏi phương thức transactional và bắt ở action bên ngoài proxy.
-2. Khai báo rollback rule cho loại exception phù hợp.
-3. Nếu đó là một kết quả nghiệp vụ bình thường, kiểm tra điều kiện trước khi ghi và trả result type rõ ràng.
-4. Chỉ dùng setRollbackOnly khi thật sự cần đánh dấu rollback trong transaction hiện tại và hiểu rõ hệ quả.
+1. Let the exception exit the transactional method and catch it in the action outside the proxy.
+2. Declare rollback rules for the appropriate exception type.
+3. If it is a normal business result, check conditions before writing and return an explicit result type.
+4. Use `setRollbackOnly` only when genuinely marking the current transaction for rollback and you understand the consequences.
 
-Không catch mọi exception rồi trả một object “failure” nếu chưa xác định transaction cần commit hay rollback.
+Never catch all exceptions and return a "failure" object without determining whether the transaction should commit or roll back.
 
-### 9.4. Checked và unchecked exception
+### 9.4. Checked and Unchecked Exceptions
 
-Theo mặc định của Spring transaction management:
+Under Spring transaction management defaults:
 
-- RuntimeException và Error làm transaction rollback.
-- Checked Exception không tự động rollback nếu không có rollback rule.
-- Có thể dùng rollbackFor/noRollbackFor để tùy biến.
+- `RuntimeException` and `Error` trigger transaction rollback.
+- Checked exceptions do not roll back automatically without a rollback rule.
+- Use `rollbackFor`/`noRollbackFor` to customize.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(rollbackFor = ExternalReservationException.class)
@@ -505,57 +505,57 @@ public BookingReceipt reserve(BookingDraft draft)
 }
 ~~~
 
-Chọn rule dựa trên ý nghĩa nghiệp vụ và trạng thái dữ liệu. Đừng đổi mọi exception thành RuntimeException chỉ để ép rollback mà không xác định loại lỗi và cách flow phục hồi.
+Choose rules based on business semantics and data state. Never convert every exception into a `RuntimeException` solely to force rollback without classifying the error type and how the flow recovers.
 
-## 10. Thiết kế state phục hồi an toàn
+## 10. Design Safe Recovery States
 
-State đích cần phản ánh **điều người dùng có thể làm tiếp theo** và **mức độ chắc chắn của kết quả nghiệp vụ**.
+The target state must reflect **what the user can do next** and **how certain the business outcome is**.
 
-| State phục hồi | Dùng khi | Hành động phù hợp |
+| Recovery State | Use When | Appropriate Action |
 |---|---|---|
-| chooseAnotherSlot | Slot không còn khả dụng và transaction không tạo booking | Chọn thời gian khác |
-| reviewCurrentBooking | Dữ liệu xung đột hoặc bị thay đổi | Tải lại dữ liệu server và xác nhận lại |
-| retryOperation | Lỗi tạm thời, kết quả thao tác đã được xác định là chưa commit | Thử lại có giới hạn |
-| checkOperationStatus | Không biết request trước đã commit hay chưa | Tra cứu bằng idempotency key |
-| technicalError | Lỗi không thể phục hồi trong flow | Hiển thị thông báo và mã hỗ trợ |
-| cancelled | Người dùng chủ động hủy | Kết thúc flow, giải phóng tài nguyên cần thiết |
+| `chooseAnotherSlot` | Slot is unavailable and transaction created no booking | Choose another time |
+| `reviewCurrentBooking` | Data conflicted or changed | Reload server data and reconfirm |
+| `retryOperation` | Transient error and operation confirmed not committed | Bounded retry |
+| `checkOperationStatus` | Unknown whether prior request committed | Look up by idempotency key |
+| `technicalError` | Unrecoverable in-flow error | Display message and support code |
+| `cancelled` | User explicitly cancelled | End flow, release resources as needed |
 
-### 10.1. Retry không phải lúc nào cũng an toàn
+### 10.1. Retrying Is Not Always Safe
 
-Chỉ cho retry tự động hoặc thủ công khi service có thể xác định request trước **chưa tạo side effect**, hoặc thao tác được bảo vệ bằng idempotency.
+Allow automatic or manual retries only when the service can verify the previous request **produced no side effects**, or when the operation is protected by idempotency.
 
-Không tự động retry:
+Do not automatically retry:
 
-- Gửi email mà không có cơ chế chống gửi trùng.
-- Charge thẻ thanh toán khi chưa biết request trước đã thành công hay chưa.
-- Tạo booking mới nếu request cũ có thể đã commit.
-- Gọi API bên ngoài có side effect nhưng không có idempotency key.
+- Sending emails without duplicate-send protection.
+- Charging a payment card when unsure if the previous request succeeded.
+- Creating a new booking if the prior request might have committed.
+- Calling external APIs with side effects without an idempotency key.
 
-Nếu không xác định được kết quả, state phù hợp thường là **checkOperationStatus** để tra cứu trạng thái trước khi gửi lại lệnh.
+When the outcome cannot be determined, the appropriate state is usually **`checkOperationStatus`** to look up status before re-sending a command.
 
-### 10.2. State lỗi phải có thể render ổn định
+### 10.2. Error States Must Render Reliably
 
-Nếu exception xuất hiện khi render view, không map về một view cũng đang dùng template hoặc bean bị lỗi. State phục hồi nên tối giản, ít dependency, có thể hiển thị một thông báo chung và mã hỗ trợ.
+If an exception occurred while rendering a view, do not map to a view using the same broken template or failing bean. Recovery states should be minimal with few dependencies, capable of showing a general message and support reference code.
 
-Không để error state gọi lại ngay service đã ném exception trong on-entry; điều đó có thể tạo vòng lặp exception-handler.
+Never let an error state immediately re-invoke the failing service inside `on-entry`; that can create an exception-handler loop.
 
-### 10.3. Chỉ giữ dữ liệu cần thiết
+### 10.3. Keep Only Necessary Data
 
-Nếu exception handler đưa exception vào flash scope, view đích nên lấy message code hoặc thông tin đã được làm sạch. Draft vẫn nằm trong scope theo thiết kế, nhưng không đưa toàn bộ stack trace, entity nhạy cảm hoặc object service vào flow scope.
+If an exception handler places exception details into flash scope, the target view should extract a message code or sanitized info. The draft stays in scope as designed, but never store full stack traces, sensitive entities, or service objects inside flow scope.
 
-## 11. Idempotency bảo vệ khi request được gửi lại
+## 11. Idempotency Protects Against Resubmitted Requests
 
-**Idempotency** giúp cùng một yêu cầu nghiệp vụ được gửi lại mà không tạo thêm side effect. Với flow đặt lịch, có thể sinh một request ID duy nhất ở server khi người dùng bắt đầu thao tác xác nhận.
+**Idempotency** enables the same business request to be re-sent without creating extra side effects. For a booking flow, a unique request ID can be generated on the server when the user initiates confirmation.
 
 ~~~java
 public class BookingDraft {
     private UUID draftId;
     private UUID idempotencyKey;
-    // Các trường đặt lịch khác.
+    // Other booking fields.
 }
 ~~~
 
-Service có thể lưu idempotency key cùng kết quả:
+The service can store the idempotency key alongside the result:
 
 ~~~java
 @Transactional
@@ -565,79 +565,79 @@ public BookingReceipt reserve(BookingDraft draft) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Triển khai thật phải bảo đảm **atomicity** bằng unique constraint hoặc cơ chế khóa thích hợp; nếu hai request đồng thời cùng không tìm thấy key, cả hai không được tạo hai booking.
+This is illustrative pseudocode. Real implementations must guarantee **atomicity** via a unique constraint or proper locking; if two concurrent requests both fail to find the key, they must not create two bookings.
 
-Các quy tắc:
+Rules:
 
-- Key được tạo và quản lý ở server; không dùng execution key của SWF thay thế.
-- Key phải gắn với user/tenant và nghiệp vụ phù hợp.
-- Cùng key và cùng payload hợp lệ trả về cùng kết quả đã ghi.
-- Cùng key nhưng payload khác phải bị từ chối hoặc xử lý theo chính sách rõ ràng.
-- Có thời hạn lưu idempotency record phù hợp với thời gian retry và đối soát.
+- Key is created and managed on the server; do not use SWF's execution key as a substitute.
+- Key must be scoped to the appropriate user/tenant and business operation.
+- Same key and same valid payload return the previously recorded result.
+- Same key with a different payload must be rejected or handled per explicit policy.
+- Retain idempotency records for a duration matching retry and reconciliation windows.
 
-### 11.1. Kiểm tra trạng thái trước khi retry
+### 11.1. Check Status Before Retrying
 
-Nếu browser gửi lại POST sau timeout, action không nên mù quáng gọi create mới. Service tra cứu theo idempotency key:
+If the browser re-sends POST after a timeout, the action should not blindly invoke create again. The service looks up by idempotency key:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu reserve"] --> B{"Có idempotency record?"}
-    B -->|"Có, đã thành công"| C["Trả receipt đã lưu"]
-    B -->|"Có, đang xử lý"| D["Trả trạng thái pending"]
-    B -->|"Có, thất bại cuối cùng"| E["Trả kết quả thất bại"]
-    B -->|"Chưa có"| F["Thực hiện transaction"]
-    F --> G{"Commit thành công?"}
-    G -->|"Có"| H["Lưu/đọc receipt"]
-    G -->|"Không"| I["Rollback và ghi nhận kết quả phù hợp"]
+    A["Receive reserve request"] --> B{"Idempotency record exists?"}
+    B -->|"Yes, succeeded"| C["Return saved receipt"]
+    B -->|"Yes, processing"| D["Return pending status"]
+    B -->|"Yes, final failure"| E["Return failure outcome"]
+    B -->|"Not yet"| F["Execute transaction"]
+    F --> G{"Commit succeeded?"}
+    G -->|"Yes"| H["Save/read receipt"]
+    G -->|"No"| I["Roll back and record appropriate result"]
 ~~~
 
-Khi FlowExecutionRepository gặp lỗi sau khi service commit, lần request tiếp theo có thể dùng cùng key để lấy lại receipt. Flow có thể tiếp tục tới confirmation mà không tạo bản ghi mới.
+When `FlowExecutionRepository` fails after the service committed, the next request can use the same key to retrieve the receipt. The flow can proceed to `confirmation` without creating a new record.
 
-## 12. External side effect và mô hình outbox
+## 12. External Side Effects and the Outbox Pattern
 
-Database transaction không thể tự rollback một email đã gửi hoặc một message đã được broker nhận. Nếu action làm cả hai:
+Database transactions cannot automatically roll back an already sent email or a message already accepted by a broker. If an action performs both:
 
-1. Ghi booking vào database.
-2. Gửi email xác nhận.
-3. Sau đó flow execution lưu snapshot thất bại.
+1. Save booking to the database.
+2. Send confirmation email.
+3. Then flow execution snapshot saving fails.
 
-Một lần retry có thể gửi email thứ hai.
+A retry could send a second email.
 
-Mô hình **transactional outbox** giúp giảm khoảng trống giữa ghi dữ liệu và phát thông điệp:
+The **transactional outbox** pattern closes the gap between writing data and publishing messages:
 
-- Trong cùng transaction, ghi booking và một outbox record.
-- Worker riêng đọc outbox và gửi message.
-- Sau khi gửi, worker đánh dấu record đã xử lý.
-- Consumer hoặc worker cần idempotency để chịu được gửi lại.
-- Flow chỉ hiển thị confirmation dựa trên booking đã được ghi nhận.
+- In the same transaction, write the booking and an outbox record.
+- A separate worker reads the outbox and dispatches the message.
+- After sending, the worker marks the record processed.
+- Consumers or workers need idempotency to tolerate redelivery.
+- The flow displays confirmation solely based on the persisted booking.
 
-Đây là kiến trúc xử lý side effect bền vững, không phải tính năng tự động của FlowExecutionExceptionHandler. Flow handler chỉ điều hướng execution; outbox/worker chịu trách nhiệm phân phối sự kiện nghiệp vụ.
+This is a durable side-effect architecture, not an automatic feature of `FlowExecutionExceptionHandler`. Flow handlers only route execution; the outbox/worker handles reliable business event delivery.
 
-### 12.1. Compensation khi không thể rollback
+### 12.1. Compensation When Rollback Is Impossible
 
-Với hệ thống bên ngoài, đôi khi cần **compensating action** thay vì rollback thật. Ví dụ đã giữ chỗ ở hệ thống đối tác nhưng bước ghi nội bộ thất bại, ứng dụng có thể gọi API giải phóng chỗ.
+With external systems, a **compensating action** is sometimes needed instead of a true rollback. For instance, if a partner system reserved a spot but internal persistence failed, the application may call an API to release the spot.
 
-Compensation cũng có thể thất bại hoặc được gửi lặp, nên cần:
+Compensation can also fail or be sent twice, so it requires:
 
-- Ghi trạng thái từng bước.
-- Có operation ID ổn định.
-- Retry có giới hạn và backoff.
-- Audit rõ ràng.
-- State phục hồi cho nhân viên xử lý thủ công nếu cần.
+- Recording step-by-step state.
+- A stable operation ID.
+- Bounded retries with backoff.
+- Clear audit trail.
+- A recovery state for manual staff intervention if needed.
 
-Không đặt toàn bộ compensation trong một exception handler rồi giả định nó luôn chạy thành công.
+Never put all compensation inside an exception handler and assume it always succeeds.
 
-## 13. Ví dụ hoàn chỉnh: xử lý exception khi giữ chỗ
+## 13. Complete Example: Exception Handling During Reservation
 
-Tình huống:
+Scenario:
 
-- User chọn ngày và khung giờ.
-- Flow gọi service giữ chỗ.
-- Slot conflict là lỗi nghiệp vụ có thể phục hồi.
-- Database timeout là lỗi hạ tầng cần được log và chuyển nhánh an toàn.
-- Request lặp phải dùng idempotency key.
+- User selects date and time slot.
+- Flow calls the reservation service.
+- Slot conflict is a recoverable business error.
+- Database timeout is an infrastructure error to log and route safely.
+- Repeated requests must use an idempotency key.
 
-Flow XML minh họa:
+Illustrative flow XML:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -714,7 +714,7 @@ Flow XML minh họa:
 </flow>
 ~~~
 
-Java config cho handler:
+Java configuration for the handler:
 
 ~~~java
 @Bean
@@ -725,138 +725,138 @@ public FlowExecutionExceptionHandler bookingExceptionHandler() {
 }
 ~~~
 
-Trong ví dụ, **BookingConflictException** được ánh xạ tới state chọn khung giờ khác. **UnknownBookingOutcomeException** được ánh xạ tới state tra cứu trạng thái operation. Không map tất cả **DataAccessException** hoặc **Exception** sang retry; cần xác định loại lỗi nào thực sự có thể phục hồi.
+In this example, **`BookingConflictException`** maps to the state for picking another slot. **`UnknownBookingOutcomeException`** maps to the operation-status lookup state. Do not map all **`DataAccessException`** or **`Exception`** instances to retry; identify which error classes are truly recoverable.
 
-Nếu action bắt **SlotUnavailableException** và trả event **slotUnavailable**, transition trong action-state sẽ đưa flow tới chooseAnotherSlot mà không cần handler. Handler dành cho những exception đã được định nghĩa mapping cụ thể.
+If the action catches **`SlotUnavailableException`** and returns event **`slotUnavailable`**, the `action-state` transition takes the flow to `chooseAnotherSlot` without needing the handler. The handler serves exceptions with explicit mappings.
 
-**Lưu ý về consistency:** service phải commit booking trước khi action đặt receipt vào flow scope và trả success. Nếu service commit nhưng execution repository không lưu được, idempotency key cho phép lần request sau đọc lại receipt. Nếu transaction rollback, flow không được hiển thị confirmation.
+**Note on consistency:** the service must commit the booking before the action places the receipt in flow scope and returns `success`. If the service commits but the execution repository fails to save, the idempotency key allows the next request to read the receipt back. If the transaction rolls back, the flow must never display `confirmation`.
 
-## 14. Kiểm thử handler và trạng thái sau xử lý
+## 14. Testing Handlers and Post-Handling State
 
-Một test chỉ xác nhận view lỗi xuất hiện là chưa đủ. Cần kiểm tra cả **state flow**, **transaction database** và **side effect**.
+A test asserting only that an error view rendered is insufficient. You must test **flow state**, **database transactions**, and **side effects**.
 
-### 14.1. Test action trả business event
+### 14.1. Test Action Returning Business Event
 
-Khi slot không khả dụng:
+When the slot is unavailable:
 
-1. Mock service ném SlotUnavailableException.
-2. Gọi action.
-3. Xác nhận action trả event **slotUnavailable**.
-4. Xác nhận message được thêm vào MessageContext.
-5. Phát event trong flow execution test.
-6. Kiểm tra flow ở state chooseAnotherSlot.
-7. Xác nhận không có booking được ghi.
+1. Mock the service to throw `SlotUnavailableException`.
+2. Call the action.
+3. Verify the action returns event **`slotUnavailable`**.
+4. Verify a message is added to `MessageContext`.
+5. Fire the event in a flow execution test.
+6. Verify the flow is at state `chooseAnotherSlot`.
+7. Verify no booking was saved.
 
-### 14.2. Test built-in exception handler
+### 14.2. Test Built-In Exception Handler
 
-Dùng flow execution test hoặc integration test để kiểm tra:
+Use flow execution tests or integration tests to verify:
 
-- Exception class đã map chuyển tới đúng target state.
-- Exception không được map không bị handler nhận.
-- Exception lồng trong cause chain được nhận theo mapping.
-- State đích tồn tại và có thể render.
-- Flash scope chứa exception/root-cause attribute theo API.
-- UI chỉ hiển thị message đã làm sạch.
-- Không có action side effect nào chạy sau khi exception bị từ chối.
+- Mapped exception class transitions to the right target state.
+- Unmapped exceptions are not accepted by the handler.
+- Exceptions nested in the cause chain are recognized per mapping.
+- Target state exists and can render.
+- Flash scope contains exception/root-cause attributes per the API.
+- UI displays only sanitized messages.
+- No side-effect actions execute after the exception is rejected.
 
-### 14.3. Test transaction rollback
+### 14.3. Test Transaction Rollback
 
-Dùng database test thật hoặc transaction test phù hợp:
+Use a real test database or appropriate transaction test:
 
-1. Service bắt đầu transaction.
-2. Ghi một thay đổi.
-3. Ném unchecked exception.
-4. Xác nhận thay đổi không tồn tại sau rollback.
-5. Lặp lại với checked exception và rollback rule được cấu hình.
-6. Thử trường hợp exception bị catch bên trong service và xác nhận hành vi commit/rollback đúng thiết kế.
+1. Service starts a transaction.
+2. Writes a modification.
+3. Throws an unchecked exception.
+4. Verify the modification does not exist after rollback.
+5. Repeat with a checked exception and configured rollback rule.
+6. Test catching an exception inside the service and verify commit/rollback matches design.
 
-Không chỉ mock service rồi assert exception; cần một test persistence để chứng minh trạng thái database.
+Do not merely mock the service and assert an exception; a persistence test is needed to prove database state.
 
-### 14.4. Test request lặp sau lỗi snapshot
+### 14.4. Test Duplicate Request After Snapshot Failure
 
-Mô phỏng:
+Simulate:
 
-1. Request confirm gọi service và commit booking.
-2. Flow execution persistence gặp lỗi hoặc response bị mất.
-3. Client gửi lại cùng operation/idempotency key.
-4. Service trả receipt đã tồn tại.
-5. Không có booking thứ hai.
-6. Flow tiếp tục tới confirmation với receipt đúng.
+1. Confirm request calls service and commits booking.
+2. Flow execution persistence fails or response is lost.
+3. Client resends the same operation/idempotency key.
+4. Service returns the existing receipt.
+5. No second booking exists.
+6. Flow continues to `confirmation` with the right receipt.
 
-Đây là test quan trọng cho tình huống database commit và execution snapshot không cùng transaction.
+This is a vital test for when database commit and execution snapshot are in separate transactions.
 
-### 14.5. Test custom handler khi startup lỗi
+### 14.5. Test Custom Handler on Startup Failure
 
-Nếu có custom FlowExecutionExceptionHandler, hãy tạo tình huống exception lúc flow session startup và xác nhận handler đưa execution về start state hợp lệ. Nếu handler không làm được điều đó, không nên phát hành implementation này.
+If you have a custom `FlowExecutionExceptionHandler`, create an exception scenario during flow session startup and verify the handler moves the execution to a valid start state. If the handler fails to do so, do not ship that implementation.
 
-## 15. Ma trận kiểm thử lỗi và phục hồi
+## 15. Error and Recovery Test Matrix
 
-| ID | Tình huống | Handler/nhánh | Trạng thái cần xác minh |
+| ID | Scenario | Handler/Branch | State to Verify |
 |---|---|---|---|
-| E01 | Validation form thất bại | Message + giữ view-state | Draft giữ dữ liệu hợp lệ, không transition sai |
-| E02 | Slot không còn khả dụng | Action trả slotUnavailable | State chọn slot khác, không tạo booking |
-| E03 | Booking conflict | Exception handler map | State review lại dữ liệu mới |
-| E04 | DB timeout trước commit | Handler/outer error theo policy | Transaction rollback hoặc trạng thái chưa commit được xác nhận |
-| E05 | DB commit nhưng response mất | Check operation status/idempotency | Chỉ một booking, receipt được khôi phục |
-| E06 | Exception không có mapping | Lan tới tầng ngoài | Không giả vờ thành công, log có correlation ID |
-| E07 | Handler target state sai | Test cấu hình thất bại | Không phát hành flow có target không tồn tại |
-| E08 | Exception lúc flow startup | Handler về start state | Execution có current state hợp lệ |
-| E09 | View lỗi khi render | Fallback view hoặc MVC error | Không lặp exception trong cùng view |
-| E10 | Execution key hết hạn | FlowHandler/MVC layer | Không gọi in-flow handler trên execution đã mất |
-| E11 | Request confirm gửi lặp | Idempotency | Không tạo booking hoặc email trùng |
-| E12 | Service ném checked exception | rollbackFor phù hợp | DB không giữ thay đổi dở dang |
-| E13 | External API đã thực hiện side effect | Compensation/outbox | Operation có trạng thái đối soát rõ |
-| E14 | Exception bị catch bên trong transaction | Kiểm tra transaction rule | Không commit dữ liệu dở dang ngoài ý muốn |
-| E15 | AccessDeniedException | Security handling | Không chuyển thành state success hoặc lộ dữ liệu |
+| E01 | Form validation fails | Message + stay in `view-state` | Draft keeps valid data, no wrong transition |
+| E02 | Slot no longer available | Action returns `slotUnavailable` | Choose-another-slot state, no booking created |
+| E03 | Booking conflict | Exception handler map | Review fresh data state |
+| E04 | DB timeout before commit | Handler/outer error per policy | Transaction rolled back or uncommitted status confirmed |
+| E05 | DB committed but response lost | Check operation status/idempotency | Single booking only, receipt recovered |
+| E06 | Unmapped exception | Propagates to outer layer | No fake success, log has correlation ID |
+| E07 | Handler target state invalid | Config test fails | Never ship flow with nonexistent target |
+| E08 | Exception on flow startup | Handler routes to start state | Execution has valid current state |
+| E09 | View fails while rendering | Fallback view or MVC error | No exception loop in the same view |
+| E10 | Execution key expired | `FlowHandler`/MVC layer | Do not invoke in-flow handler on lost execution |
+| E11 | Confirm request sent twice | Idempotency | No duplicate booking or email |
+| E12 | Service throws checked exception | Appropriate `rollbackFor` | DB holds no partial changes |
+| E13 | External API already caused side effect | Compensation/outbox | Operation has clear reconciliation state |
+| E14 | Exception caught inside transaction | Check transaction rules | No unintended partial commit |
+| E15 | `AccessDeniedException` | Security handling | Never turns into success state or leaks data |
 
-## 16. Chẩn đoán khi flow không phục hồi như dự kiến
+## 16. Diagnosing When the Flow Does Not Recover as Expected
 
-### 16.1. Handler không được gọi
+### 16.1. Handler Is Not Invoked
 
-Kiểm tra:
+Check:
 
-- Exception có phải FlowExecutionException hoặc được bọc thành loại phù hợp không?
-- Exception có phát sinh trong active flow execution không?
-- Handler có được khai báo trong đúng state không?
-- Bean reference có tồn tại trong context mà flow builder sử dụng không?
-- canHandle có trả true cho exception thực tế/cause chain không?
-- Exception có bị action bắt và trả event trước khi tới handler không?
+- Is the exception a `FlowExecutionException` or wrapped into a compatible type?
+- Did the exception occur inside an active flow execution?
+- Is the handler declared on the right state?
+- Does the bean reference exist in the context used by the flow builder?
+- Does `canHandle` return true for the actual exception/cause chain?
+- Did an action catch the exception and return an event before it reached the handler?
 
-### 16.2. Flow chuyển state nhưng vẫn báo lỗi ở request sau
+### 16.2. Flow Transitions State Yet Errors Again on Next Request
 
-Có thể handler đã transition nhưng:
+The handler may have transitioned, yet:
 
-- State đích không có view/bean cần thiết.
-- Execution repository không lưu snapshot.
-- Dữ liệu trong flowScope đã bị thay đổi một phần trước exception.
-- State đích tiếp tục gọi lại service lỗi.
-- Request sau dùng execution key cũ hoặc session đã hết hạn.
+- The target state lacks required views/beans.
+- The execution repository failed to save the snapshot.
+- Data in `flowScope` was partially mutated before the exception.
+- The target state keeps re-invoking the failing service.
+- The next request used an old execution key or the session expired.
 
-Kiểm tra state đích và execution URL được phát hành sau response; đừng chỉ xem log của handler.
+Inspect the target state and execution URL emitted after the response; do not look only at the handler logs.
 
-### 16.3. Database đã có bản ghi nhưng flow báo lỗi
+### 16.3. Database Has the Record Yet Flow Reports Error
 
-Đây là dấu hiệu hai transaction boundary không cùng hoàn tất. Tra cứu theo idempotency key hoặc operation ID, sau đó trả kết quả đã lưu. Không xóa booking chỉ vì browser không nhận được response; có thể người dùng đã nhận được dịch vụ hoặc hệ thống ngoài đã phát thông báo.
+This signals two transaction boundaries did not complete together. Look up by idempotency key or operation ID, then return the saved result. Do not delete the booking just because the browser missed the response; the user may already have received service or an external system may have sent notifications.
 
-### 16.4. Flow báo thành công nhưng database không có dữ liệu
+### 16.4. Flow Reports Success Yet Database Has No Data
 
-Kiểm tra:
+Check:
 
-- Action có trả event success quá sớm không?
-- Service có thực sự commit không?
-- Checked exception có rollback rule phù hợp không?
-- Exception có bị catch và biến thành success không?
-- Receipt trong flow scope có phải object giả được tạo trước khi ghi dữ liệu không?
+- Did the action return `success` too early?
+- Did the service actually commit?
+- Does a checked exception have the right rollback rule?
+- Was an exception caught and converted to `success`?
+- Was the receipt in flow scope a dummy object built before writing data?
 
-Confirmation nên dựa trên kết quả đã commit hoặc operation record có trạng thái rõ ràng.
+Confirmation must rely on a committed outcome or an operation record with a verified state.
 
-### 16.5. Exception handler tạo vòng lặp
+### 16.5. Exception Handler Creates a Loop
 
-Nếu state đích có action lại ném đúng exception đã map, flow có thể lặp qua handler nhiều lần. Chọn state phục hồi không gọi lại cùng hành động trong on-entry, hoặc thêm điều kiện giới hạn retry và yêu cầu người dùng chủ động tiếp tục.
+If the target state has an action that throws the same mapped exception again, the flow can cycle through the handler repeatedly. Choose a recovery state that does not re-call the same action in `on-entry`, or add retry limits requiring explicit user action to continue.
 
-## 17. Bài tập thực hành: phục hồi quy trình đặt lịch
+## 17. Practice Exercise: Recovering a Booking Flow
 
-Tạo flow:
+Create a flow:
 
 ~~~text
 details → review → reserve → confirmation
@@ -865,66 +865,66 @@ details → review → reserve → confirmation
                     └→ technicalError
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Service reserve dùng transaction để kiểm tra slot và ghi booking.
-2. Nếu slot hết chỗ, action trả event **slotUnavailable** và thêm message cho người dùng.
-3. Nếu booking conflict, built-in TransitionExecutingFlowExecutionExceptionHandler map tới state chooseAnotherSlot.
-4. Nếu không xác định được kết quả request, handler map tới checkOperationStatus.
-5. Dùng idempotency key cho mỗi thao tác confirm.
-6. Nếu transaction rollback, không được đưa flow tới confirmation.
-7. Nếu database commit nhưng response mất, lần retry trả receipt cũ, không tạo booking mới.
-8. Nếu exception không được map, để nó đi tới tầng xử lý lỗi chung và ghi log.
-9. Kiểm thử exception lúc startup nếu có custom handler.
-10. Kiểm thử request confirm hai lần và đối chiếu số booking/email thực tế.
-11. Kiểm tra view error không render raw exception hoặc dữ liệu nhạy cảm.
-12. Viết test cho execution key hết hạn ở tầng HTTP/FlowHandler thay vì in-flow handler.
+1. The `reserve` service uses a transaction to check the slot and write the booking.
+2. If the slot is taken, the action returns event **`slotUnavailable`** and adds a user message.
+3. On booking conflict, the built-in `TransitionExecutingFlowExecutionExceptionHandler` maps to state `chooseAnotherSlot`.
+4. When the request outcome cannot be determined, the handler maps to `checkOperationStatus`.
+5. Use an idempotency key for every confirm operation.
+6. If the transaction rolls back, never route the flow to `confirmation`.
+7. If the database commits yet the response is lost, retrying returns the existing receipt without creating a new booking.
+8. If an unmapped exception occurs, let it propagate to the general error-handling layer and log it.
+9. Test startup exceptions if using a custom handler.
+10. Test sending the confirm request twice and verify actual booking/email counts.
+11. Verify the error view renders neither raw exceptions nor sensitive data.
+12. Write a test for expired execution keys at the HTTP/`FlowHandler` layer rather than an in-flow handler.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. FlowExecutionExceptionHandler xử lý lỗi ở phạm vi nào?** Trong một flow execution đang hoạt động; nó quyết định cách flow chuyển tiếp sau exception.
+**1. At what scope does `FlowExecutionExceptionHandler` handle errors?** Inside an active flow execution; it decides how the flow transitions after an exception.
 
-**2. Vì sao action trả event thường phù hợp với lỗi nghiệp vụ dự đoán được?** Vì flow có transition tường minh cho kết quả đó, dễ hiểu và không cần exception handler tổng quát.
+**2. Why is an action returning an event usually better for predictable business errors?** Because the flow has explicit transitions for those results, stays readable, and avoids needing broad exception handlers.
 
-**3. handle() của custom handler phải làm gì?** Thực hiện transition hợp lệ qua RequestControlContext; không được chỉ return và để execution thiếu current state.
+**3. What must a custom handler's `handle()` do?** Execute a valid transition via `RequestControlContext`; it must never just return and leave the execution without a current state.
 
-**4. Vì sao built-in TransitionExecutingFlowExecutionExceptionHandler hữu ích?** Nó map exception class tới state ID, tìm trong cause chain và đưa exception/root cause vào flash scope.
+**4. Why is the built-in `TransitionExecutingFlowExecutionExceptionHandler` useful?** It maps exception classes to state IDs, searches the cause chain, and places exception/root-cause attributes in flash scope.
 
-**5. Handler có tự rollback database không?** Không. Transaction rollback thuộc transaction manager/service và rollback rules.
+**5. Does the handler roll back the database automatically?** No. Transaction rollback belongs to the transaction manager/service and rollback rules.
 
-**6. Vì sao checked exception có thể không rollback theo mặc định?** Vì Spring declarative transaction mặc định rollback RuntimeException và Error, còn checked exception cần rollbackFor hoặc rule tương ứng.
+**6. Why might a checked exception not roll back by default?** Because Spring declarative transactions roll back `RuntimeException` and `Error` by default, while checked exceptions require `rollbackFor` or equivalent rules.
 
-**7. Nếu DB đã commit nhưng flow snapshot không lưu được thì sao?** Request lặp có thể tạo side effect trùng; dùng idempotency key và tra cứu kết quả đã commit.
+**7. What if the DB committed yet the flow snapshot failed to save?** Repeated requests could create duplicate side effects; use an idempotency key and look up the committed result.
 
-**8. Execution key hết hạn có thể được FlowExecutionExceptionHandler chuyển về state retry không?** Không nếu execution đã không thể khôi phục; xử lý ở FlowHandler/MVC layer và khởi tạo execution mới từ dữ liệu bền vững nếu có.
+**8. Can `FlowExecutionExceptionHandler` route an expired execution key to a retry state?** No, if the execution can no longer be restored; handle it in the `FlowHandler`/MVC layer and start a new execution from durable data if available.
 
-**9. Có nên map mọi Exception sang technicalError không?** Không. Lỗi lập trình, lỗi cấu hình, authorization và lỗi nghiệp vụ cần cách xử lý khác nhau; mapping quá rộng che giấu nguyên nhân.
+**9. Should you map every `Exception` to `technicalError`?** No. Programming bugs, configuration issues, authorization errors, and business errors require different handling; overly broad mappings hide root causes.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- [ ] Đã phân biệt validation, business result, flow exception và lỗi HTTP/execution repository.
-- [ ] Action trả event cho nhánh nghiệp vụ có thể dự đoán.
-- [ ] Handler chỉ nhận exception class đã biết và có nhánh phục hồi an toàn.
-- [ ] Built-in TransitionExecutingFlowExecutionExceptionHandler được ưu tiên khi chỉ cần map exception tới state.
-- [ ] Bean handler được đăng ký đúng context và exception-handler đặt trong state phù hợp.
-- [ ] Target state tồn tại, có thể render và không tự lặp lại lỗi.
-- [ ] Custom handler thực hiện transition hợp lệ và xử lý trường hợp startup exception.
-- [ ] Exception không được map có thể lan tới tầng xử lý lỗi chung.
-- [ ] AccessDeniedException và lỗi CSRF không bị biến thành business success.
-- [ ] Flow scope không bị coi là transaction hoặc kho dữ liệu bền vững.
-- [ ] Service transaction có rollback rules đúng với checked/unchecked exception.
-- [ ] Không catch exception trong transaction rồi commit dữ liệu dở dang ngoài ý muốn.
-- [ ] Side effect dùng idempotency hoặc cơ chế chống lặp phù hợp.
-- [ ] Database commit và FlowExecutionRepository được xem là hai boundary riêng nếu không có transaction coordination rõ ràng.
-- [ ] External side effect có outbox, idempotency hoặc compensation phù hợp.
-- [ ] Flash scope chỉ giữ thông tin tạm thời và view không lộ raw exception.
-- [ ] Execution hết hạn được xử lý ở tầng HTTP/FlowHandler.
-- [ ] Test bao phủ state, transaction, duplicate request, snapshot failure và exception không được map.
-- [ ] Log có correlation ID và không chứa cookie, token, execution key hoặc dữ liệu cá nhân không cần thiết.
+- [ ] Distinguished validation, business results, flow exceptions, and HTTP/execution repository errors.
+- [ ] Actions return events for predictable business branches.
+- [ ] Handlers accept only known exception classes with safe recovery branches.
+- [ ] Built-in `TransitionExecutingFlowExecutionExceptionHandler` preferred when only exception-to-state mapping is needed.
+- [ ] Handler bean registered in the right context and `exception-handler` placed on the appropriate state.
+- [ ] Target states exist, can render, and do not re-trigger the same error.
+- [ ] Custom handlers perform valid transitions and handle startup exceptions.
+- [ ] Unmapped exceptions propagate to the general error-handling layer.
+- [ ] `AccessDeniedException` and CSRF failures cannot turn into business success.
+- [ ] Flow scope is not treated as a transaction or durable store.
+- [ ] Service transactions declare proper rollback rules for checked/unchecked exceptions.
+- [ ] Exceptions are not caught inside transactions in ways that commit unintended partial data.
+- [ ] Side effects use idempotency or appropriate deduplication mechanisms.
+- [ ] Database commits and `FlowExecutionRepository` are treated as separate boundaries unless explicitly coordinated.
+- [ ] External side effects use outbox, idempotency, or compensation as needed.
+- [ ] Flash scope holds only temporary info and views leak no raw exceptions.
+- [ ] Expired executions are handled at the HTTP/`FlowHandler` layer.
+- [ ] Tests cover states, transactions, duplicate requests, snapshot failures, and unmapped exceptions.
+- [ ] Logs include correlation IDs and omit cookies, tokens, execution keys, or unnecessary personal data.
 
-**Ghi nhớ:** FlowExecutionExceptionHandler giúp flow chuyển sang một state phục hồi khi exception xảy ra trong execution đang hoạt động. Handler phải đưa execution tới state hợp lệ; nó không thay thế transaction, idempotency hoặc cơ chế đối soát side effect. Hãy dùng action event cho lỗi nghiệp vụ dự đoán được, handler map cho exception đã biết, và tầng FlowHandler/MVC cho execution không còn khôi phục được. Chỉ khi flow state, database và side effect cùng có trạng thái xác định thì người dùng mới có thể tiếp tục an toàn.
+**Remember:** `FlowExecutionExceptionHandler` helps a flow transition to a recovery state when an exception occurs in an active execution. The handler must move the execution to a valid state; it does not replace transactions, idempotency, or side-effect reconciliation. Use action events for predictable business errors, handler mappings for known exceptions, and the `FlowHandler`/MVC layer for unrecoverable executions. Only when flow state, database, and side effects all reach a determined state can the user proceed safely.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 2.5.x Reference — Action Exceptions and exception-handler element](https://docs.spring.io/spring-webflow/docs/2.5.x-SNAPSHOT/reference/)
 - [Spring Web Flow 2.5.x API — FlowExecutionExceptionHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html)
@@ -932,4 +932,3 @@ details → review → reserve → confirmation
 - [Spring Web Flow 2.5.x API — FlowExecutionException](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/execution/FlowExecutionException.html)
 - [Spring Web Flow 2.5.x API — AbstractFlowHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html)
 - [Spring Framework Reference — Rolling Back a Declarative Transaction](https://docs.spring.io/spring/reference/7.0/data-access/transaction/declarative/rolling-back.html)
-

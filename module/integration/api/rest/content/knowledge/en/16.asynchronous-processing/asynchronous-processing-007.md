@@ -1,105 +1,105 @@
-# Hết hạn job, lưu kết quả và phản hồi với tài nguyên đã dọn
+# Job Expiration, Result Retention, and Responding for Cleaned-Up Resources
 
-> **Chương:** Xử lý bất đồng bộ  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API theo resource, URI, HTTP methods/status codes và hợp đồng dữ liệu; thực hành xác thực, phân quyền, lỗi, idempotency và kiểm thử bằng Java/Spring.
+> **Chapter:** Asynchronous Processing  
+> **Module:** `INTEGRATION_API_REST` — designing REST APIs around resources, URIs, HTTP methods/status codes, and data contracts; practicing authentication, authorization, error handling, idempotency, and testing with Java/Spring.
 
-Một API xuất báo cáo có thể trả `202 Accepted` trong vài mili giây, nhưng tệp CSV chỉ sẵn sàng sau vài phút. Tệp được giữ bảy ngày; thông tin theo dõi job được giữ ba mươi ngày; hệ thống còn lưu dấu vết rằng job từng tồn tại một thời gian nữa. Khi client truy cập lại URL sau hai tuần, trả `200`, `404` hay `410`? Nếu worker vẫn chạy khi deadline đã qua thì có thể ghi `SUCCEEDED` hay không?
+A reporting API can return `202 Accepted` in milliseconds, while the CSV file takes several minutes to become ready. The file is retained for seven days; job tracking metadata is kept for thirty days; the system also retains a trace that the job existed for a while longer. When a client visits the URL again two weeks later, should it receive `200`, `404`, or `410`? If a worker is still running past the deadline, may it still record `SUCCEEDED`?
 
-Điểm cốt lõi là **không đồng nhất ba sự kiện**: *job hết hạn xử lý*, *kết quả hết hạn tải* và *tài nguyên theo dõi đã được dọn*. Chúng xảy ra ở các thời điểm khác nhau, có ảnh hưởng khác nhau tới trạng thái nghiệp vụ, HTTP response, bảo mật và chiến lược cleanup.
+The core principle is **never conflating three separate events**: *job execution expiration*, *result download expiration*, and *tracking resource cleanup*. They occur at different times and carry different consequences for business state, HTTP responses, security, and cleanup strategies.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế các deadline/TTL riêng cho thực thi, tệp kết quả, operation, tombstone và idempotency key.
-2. Ánh xạ từng trường hợp sang `200`, `202`, `404` hoặc `410` theo **tài nguyên đích** và khả năng biết lịch sử của server.
-3. Trình bày quy trình dọn dẹp có thể chạy lại khi metadata ở database, tệp ở object storage.
-4. Bảo vệ hệ thống trước race giữa worker finalize, timeout, xóa kết quả và tải file.
-5. Minh họa Spring Boot REST controller, Problem Details, cleanup worker và phân quyền.
-6. Viết integration tests với đồng hồ giả lập, nhiều cleanup worker, sự cố storage và trường hợp cross-tenant.
+1. Design separate deadlines/TTLs for execution, result artifacts, operations, tombstones, and idempotency keys.
+2. Map each case to `200`, `202`, `404`, or `410` based on the **target resource** and what history the server knows.
+3. Describe a retryable cleanup pipeline when metadata resides in a database and files reside in object storage.
+4. Protect the system against races among worker finalization, timeouts, result deletion, and file downloads.
+5. Illustrate a Spring Boot REST controller, Problem Details, cleanup worker, and authorization.
+6. Write integration tests with a simulated clock, multiple cleanup workers, storage failures, and cross-tenant checks.
 
-## 1. Định nghĩa năm mốc thời gian khác nhau
+## 1. Defining Five Distinct Timestamps
 
-Giả sử `POST /api/exports` tạo operation `op-72a`. Không nên dùng duy nhất trường `expiresAt` vì nó không nói rõ *cái gì* hết hạn.
+Suppose `POST /api/exports` creates operation `op-72a`. Do not use a single `expiresAt` field because it leaves unclear *what* expires.
 
-| Trường | Ý nghĩa chính xác | Hành vi khi vượt hạn |
+| Field | Exact meaning | Behavior once exceeded |
 | --- | --- | --- |
-| `executionDeadlineAt` | Thời điểm cuối cùng job được phép hoàn tất theo SLA/quy tắc nghiệp vụ. | Job chưa terminal có thể thành `EXPIRED`; worker không được tự ghi thành công sau deadline. |
-| `resultAvailableUntil` | Thời điểm tệp/artifact còn được phép tải. | Ngừng cấp quyền tải dù bytes chưa xóa vật lý; bắt đầu thu hồi artifact. |
-| `operationRetainedUntil` | Thời điểm cuối vẫn cung cấp representation chi tiết của operation. | Có thể dọn metadata chi tiết và chuyển sang tombstone. |
-| `tombstoneRetainedUntil` | Thời điểm cuối lưu chứng cứ “URI này từng có tài nguyên đã dọn”. | Sau khi tombstone bị xóa, thường chỉ còn khả năng trả `404`. |
-| `idempotencyRetainedUntil` | Thời điểm cuối giữ ánh xạ idempotency key → logical operation. | Request gửi lại sau đó có thể bị coi là mới, theo hợp đồng và ràng buộc nghiệp vụ. |
+| `executionDeadlineAt` | Latest time the job is allowed to finish per SLA/business rules. | Non-terminal jobs can become `EXPIRED`; workers must not record success past the deadline. |
+| `resultAvailableUntil` | Time until the file/artifact may still be downloaded. | Stop granting download access even if bytes are not physically deleted yet; begin purging artifact. |
+| `operationRetainedUntil` | Latest time detailed operation representations are still served. | Clean up detailed metadata and transition to a tombstone. |
+| `tombstoneRetainedUntil` | Latest time evidence is kept that “this URI once held a cleaned-up resource.” | Once the tombstone is deleted, usually only `404` can be returned. |
+| `idempotencyRetainedUntil` | Latest time the idempotency key → logical operation mapping is retained. | Requests resent afterward may be treated as new, subject to contract and business constraints. |
 
-Các hạn này là **chính sách API**, không phải thời hạn mặc định của HTTP. Với tình huống giả định:
+These limits are **API policies**, not default HTTP expirations. Under an illustrative scenario:
 
-- Job phải hoàn tất trong **30 phút từ acceptedAt**.
-- Tệp CSV tồn tại **7 ngày sau completedAt**.
-- Operation detail được giữ **30 ngày sau completedAt**.
-- Tombstone tồn tại thêm **30 ngày** sau khi dọn detail.
-- Idempotency record được giữ ít nhất đủ lâu cho **cửa sổ retry được cam kết**; không tự gắn với TTL bảy ngày của tệp.
+- The job must finish within **30 minutes of acceptedAt**.
+- The CSV file lives for **7 days after completedAt**.
+- Operation details are kept for **30 days after completedAt**.
+- The tombstone survives an extra **30 days** after details are purged.
+- Idempotency records live at least long enough for the **committed retry window**; do not tie them blindly to the file's 7-day TTL.
 
 ```text
 18/11 09:00Z   POST -> 202; op-72a = QUEUED
-18/11 09:02Z   Worker hoàn tất -> SUCCEEDED
-25/11 09:02Z   resultAvailableUntil: không cho tải CSV mới
-18/12 09:02Z   operationRetainedUntil: chuyển detail sang tombstone
-17/01 09:02Z   tombstoneRetainedUntil: xóa tombstone
+18/11 09:02Z   Worker finishes -> SUCCEEDED
+25/11 09:02Z   resultAvailableUntil: block new CSV downloads
+18/12 09:02Z   operationRetainedUntil: replace details with tombstone
+17/01 09:02Z   tombstoneRetainedUntil: delete tombstone
 ```
 
 
-## 2. Hai chiều trạng thái: thực thi và khả năng tải kết quả
+## 2. Two State Dimensions: Execution and Result Downloadability
 
-**Job state** thể hiện tiến trình đã hoàn thành hay chưa. **Result state** thể hiện tệp có còn khả dụng không. Không chuyển job `SUCCEEDED` thành `FAILED` chỉ vì tệp đã hết hạn lưu.
+**Job state** indicates whether execution finished. **Result state** indicates whether the file is still available. Never flip a `SUCCEEDED` job to `FAILED` simply because the artifact TTL expired.
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED: accepted
     QUEUED --> RUNNING: worker claim
     RUNNING --> SUCCEEDED: commit result
-    RUNNING --> FAILED: lỗi cuối / hết retry
+    RUNNING --> FAILED: terminal error / out of retries
     QUEUED --> EXPIRED: execution deadline
     RUNNING --> EXPIRED: deadline + fencing
-    QUEUED --> CANCELLED: hủy được chấp nhận
-    RUNNING --> CANCELLED: hủy được xác nhận
+    QUEUED --> CANCELLED: cancellation accepted
+    RUNNING --> CANCELLED: cancellation confirmed
     SUCCEEDED --> [*]
     FAILED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-| `jobState` | `resultState` | Diễn giải |
+| `jobState` | `resultState` | Interpretation |
 | --- | --- | --- |
-| `QUEUED` / `RUNNING` | `NONE` | Chưa có kết quả để tải. |
-| `SUCCEEDED` | `AVAILABLE` | Có kết quả và chưa vượt thời hạn tải. |
-| `SUCCEEDED` | `PURGING` | Đã thu hồi quyền tải, cleanup đang xóa object. |
-| `SUCCEEDED` | `EXPIRED` | Kết quả không còn; job vẫn đã thành công. |
-| `FAILED` / `CANCELLED` / `EXPIRED` | `NONE` | Không có kết quả thành công theo hợp đồng ví dụ. |
+| `QUEUED` / `RUNNING` | `NONE` | No downloadable result yet. |
+| `SUCCEEDED` | `AVAILABLE` | Result exists and is within download window. |
+| `SUCCEEDED` | `PURGING` | Download access revoked; cleanup is deleting the object. |
+| `SUCCEEDED` | `EXPIRED` | Result is gone; the job still succeeded. |
+| `FAILED` / `CANCELLED` / `EXPIRED` | `NONE` | No successful result under the example contract. |
 
 
-**Execution expiry không phải artifact expiry.** Job có thể hết hạn khi chưa thực hiện xong nên state là `EXPIRED`; một job hoàn tất đúng giờ có thể giữ `SUCCEEDED` vĩnh viễn trong lịch sử cho tới khi metadata bị dọn, bất kể tệp còn hay không.
+**Execution expiry is not artifact expiry.** A job can expire before finishing, giving state `EXPIRED`; a job that completed on time can stay `SUCCEEDED` in history until metadata is cleaned up, regardless of whether the file still exists.
 
-## 3. HTTP semantics: chọn theo URI đang được yêu cầu
+## 3. HTTP Semantics: Choose Based on the Requested URI
 
-Cùng một logical job nhưng có ít nhất hai URI: `/api/operations/{id}` (trạng thái) và `/api/exports/{id}/file` (artifact). Mỗi request hỏi **một tài nguyên khác nhau**.
+One logical job has at least two URIs: `/api/operations/{id}` (status) and `/api/exports/{id}/file` (artifact). Each request asks about a **different resource**.
 
-| Request và điều kiện | HTTP status phù hợp | Giải thích |
+| Request and condition | Appropriate HTTP status | Explanation |
 | --- | --- | --- |
-| `POST /api/exports` đã được nhận bền vững nhưng còn phải xử lý. | **`202 Accepted`** | Yêu cầu chấp nhận để xử lý, chưa khẳng định kết quả cuối. |
-| `GET /api/operations/op-72a` khi job đang chạy. | **`200 OK`** với `RUNNING` | GET trạng thái thành công; job chưa xong. |
-| `GET` operation khi job đã `FAILED` hoặc `EXPIRED`. | **`200 OK`** với state/error ứng dụng | Không dùng HTTP `500` để mô tả một job từng thất bại nhưng GET trạng thái vẫn hoạt động. |
-| `GET` operation đã `SUCCEEDED` nhưng result hết hạn. | **`200 OK`** với `result.state=EXPIRED` nếu metadata còn. | Lịch sử thành công vẫn có. |
-| `GET /api/exports/{id}/file` khi file chưa sẵn sàng. | Ví dụ **`409 Conflict`**, `RESULT_NOT_READY` | Xung đột với trạng thái hiện tại; đây là **quy ước contract**, không bắt buộc mọi API phải chọn 409. |
-| `GET` result mà server biết đã hết hạn cung cấp vĩnh viễn. | **`410 Gone`** nếu được phép tiết lộ. | Kết quả từng có nhưng không còn được phục vụ. |
-| `GET` operation sau khi dọn detail, tombstone còn. | **`410 Gone`** nếu được phép tiết lộ. | Server có chứng cứ resource đã bị dọn. |
-| `GET` ID chưa từng tồn tại hoặc đã xóa hết dấu vết. | **`404 Not Found`** | Không có representation và không đủ căn cứ nói tài nguyên từng tồn tại. |
-| Principal không được biết job của tenant khác. | **`403` hoặc `404`** theo security policy. | Không dùng `410` tiết lộ lịch sử cho người không đủ quyền. |
+| `POST /api/exports` durably accepted but still needs processing. | **`202 Accepted`** | Accepted for processing; final outcome not asserted yet. |
+| `GET /api/operations/op-72a` while job is running. | **`200 OK`** with `RUNNING` | Status GET succeeded; job not done yet. |
+| `GET` operation when job is `FAILED` or `EXPIRED`. | **`200 OK`** with application state/error | Do not use HTTP `500` to describe a past job failure when status GET works normally. |
+| `GET` operation that `SUCCEEDED` whose result expired. | **`200 OK`** with `result.state=EXPIRED` if metadata remains. | Success history is still retained. |
+| `GET /api/exports/{id}/file` before file is ready. | E.g. **`409 Conflict`**, `RESULT_NOT_READY` | Conflicts with current state; this is a **contract convention**, not mandatory for every API. |
+| `GET` result that server knows permanently expired. | **`410 Gone`** if authorized to disclose. | Result once existed but is no longer served. |
+| `GET` operation after detail cleanup while tombstone remains. | **`410 Gone`** if authorized to disclose. | Server has evidence the resource was purged. |
+| `GET` ID that never existed or had all traces erased. | **`404 Not Found`** | No representation and insufficient basis to claim prior existence. |
+| Principal unauthorized to know another tenant's job. | **`403` or `404`** per security policy. | Never use `410` to leak history to unauthorized callers. |
 
-Theo HTTP Semantics (RFC 9110), `410 Gone` biểu thị rằng quyền truy cập đến tài nguyên không còn được cung cấp tại server gốc và tình trạng **có khả năng lâu dài**. Khi không biết có phải vĩnh viễn hay không, `404` có thể đúng hơn. **`410` không có nghĩa job thất bại hoặc đang chờ.**
+According to HTTP Semantics (RFC 9110), `410 Gone` indicates that access to the target resource is no longer available at the origin server and that this condition **is likely to be permanent**. When permanence is unknown, `404` may be more accurate. **`410` does not mean a job failed or is pending.**
 
 
-## 4. Hợp đồng HTTP từ lúc tiếp nhận đến lúc dọn
+## 4. HTTP Contract from Acceptance Through Cleanup
 
-### 4.1 Tiếp nhận export
+### 4.1 Accepting the Export
 
 ```http
 POST /api/exports HTTP/1.1
@@ -125,9 +125,9 @@ Cache-Control: no-store
 }
 ```
 
-`Location` được hợp đồng bài học dùng để dẫn đến operation resource; không suy nó có cùng ngữ nghĩa bắt buộc với `201 Created`. `Retry-After` là gợi ý polling, không cam kết hoàn thành sau 5 giây.
+`Location` is used by this lesson's contract to lead to the operation resource; do not assume it carries the same mandatory semantics as `201 Created`. `Retry-After` is a polling hint, not a guarantee of completion within 5 seconds.
 
-### 4.2 Job thành công và tệp còn hạn
+### 4.2 Job Succeeded and File Still Valid
 
 ```http
 GET /api/operations/op-72a HTTP/1.1
@@ -152,9 +152,9 @@ Cache-Control: private, no-store
 }
 ```
 
-URI tải file **không phải quyền truy cập**; endpoint file luôn xác minh authz, retention và sự tồn tại artifact khi nhận GET.
+Having the file download URI **is not authorization**; the file endpoint always verifies authz, retention, and artifact existence upon receiving GET.
 
-### 4.3 Kết quả hết hạn nhưng lịch sử còn
+### 4.3 Result Expired While History Remains
 
 ```http
 HTTP/1.1 200 OK
@@ -174,7 +174,7 @@ Cache-Control: private, no-store
 ```
 
 
-### 4.4 Yêu cầu tải artifact đã hết hạn
+### 4.4 Requesting to Download an Expired Artifact
 
 ```http
 GET /api/exports/exp-19/file HTTP/1.1
@@ -195,9 +195,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Chỉ áp `410` sau khi đã kiểm tra người gọi **được phép biết** kết quả từng tồn tại. Nếu tài nguyên không được công bố cho họ, `404` trung tính có thể là lựa chọn phù hợp.
+Apply `410` only after confirming the caller **is authorized to know** the result once existed. If the resource may not be disclosed to them, a neutral `404` is the right choice.
 
-### 4.5 Operation detail đã dọn, còn tombstone
+### 4.5 Operation Detail Cleaned Up, Tombstone Remaining
 
 ```http
 HTTP/1.1 410 Gone
@@ -214,52 +214,52 @@ Cache-Control: private, no-store
 ```
 
 
-## 5. Thu hồi quyền tải và xóa vật lý là hai bước riêng
+## 5. Revoking Download Access and Physical Deletion Are Separate Steps
 
-Metadata thường ở database, tệp ở object storage. Không có một transaction ACID chung giữa thao tác `UPDATE operations` và `DELETE object`, nên cleanup phải **idempotent và có thể tiếp tục sau crash**.
+Metadata typically lives in a database and files live in object storage. There is no shared ACID transaction spanning `UPDATE operations` and `DELETE object`, so cleanup must be **idempotent and crash-resumable**.
 
 ```mermaid
 flowchart TD
-    A["Đến resultAvailableUntil"] --> B["DB: AVAILABLE → PURGING<br/>claim bằng CAS/lease"]
-    B --> C["API không phát link hoặc cho download mới"]
-    C --> D["Cleanup worker gọi deleteIfExists<br/>trên object storage"]
-    D --> E{"Đã xóa hoặc object<br/>không còn?"}
-    E -- "Chưa" --> F["Ghi lỗi, retry có giới hạn<br/>và cảnh báo"]
+    A["Reached resultAvailableUntil"] --> B["DB: AVAILABLE → PURGING<br/>claim via CAS/lease"]
+    B --> C["API stops issuing links or allowing new downloads"]
+    C --> D["Cleanup worker calls deleteIfExists<br/>on object storage"]
+    D --> E{"Deleted or object<br/>already absent?"}
+    E -- "No" --> F["Log error, bounded retry<br/>and alert"]
     F --> D
-    E -- "Đúng" --> G["DB: PURGING → EXPIRED"]
-    G --> H["Đến hạn giữ metadata:<br/>lưu tombstone rồi xóa detail"]
-    H --> I["Đến hạn tombstone:<br/>xóa tombstone"]
+    E -- "Yes" --> G["DB: PURGING → EXPIRED"]
+    G --> H["Metadata retention reached:<br/>save tombstone then delete detail"]
+    H --> I["Tombstone retention reached:<br/>delete tombstone"]
 ```
 
-**Quy tắc quan trọng:** tại `resultAvailableUntil`, API phải chặn **việc cấp quyền tải mới**, dù object bytes chưa bị xóa. Cleanup scheduler chạy trễ không được kéo dài retention công khai một cách ngầm định.
+**Critical rule:** at `resultAvailableUntil`, the API must block **issuing new download access**, even if object bytes have not yet been deleted. A delayed cleanup scheduler must never implicitly extend public retention.
 
-| Tình huống lỗi/race | Hành vi an toàn |
+| Failure/race scenario | Safe behavior |
 | --- | --- |
-| Xóa object thành công nhưng cập nhật DB thất bại. | Giữ `PURGING`; retry xóa (idempotent) rồi đánh dấu `EXPIRED`. |
-| Đánh dấu `PURGING` thành công nhưng object store tạm lỗi. | API vẫn không cấp link; cleanup retry và báo cảnh báo. |
-| Hai cleanup workers nhận cùng candidate. | Claim bằng lease/CAS để một worker sở hữu; thao tác vẫn thiết kế idempotent. |
-| Worker tạo object đúng lúc job bị timeout. | Không ghi `SUCCEEDED` nếu CAS state/deadline/lease thất bại; dọn object mồ côi. |
-| Một download đang stream khi cleanup bắt đầu. | Phải định nghĩa chính sách stream đang mở; có thể dùng lease/stream proxy hoặc chấp nhận stream đã mở tiếp tục theo contract. |
-| URL ký sẵn còn sống sau TTL logic. | Không cam kết revoke tức thì nếu storage không hỗ trợ; giới hạn TTL URL và/hoặc proxy kiểm tra quyền ở mỗi request. |
+| Object deletion succeeds, DB update fails. | Stay in `PURGING`; retry deletion (idempotent) then mark `EXPIRED`. |
+| Marking `PURGING` succeeds, object store temporarily errors. | API still denies links; cleanup retries and raises alerts. |
+| Two cleanup workers pick up the same candidate. | Claim via lease/CAS so one worker owns it; operation remains idempotent. |
+| Worker creates object just as job times out. | Do not record `SUCCEEDED` if CAS on state/deadline/lease fails; clean up orphan object. |
+| A download is actively streaming when cleanup starts. | Must define open-stream policy; use lease/stream proxy or allow active streams to finish per contract. |
+| Pre-signed URL still valid past logical TTL. | Do not promise instant revocation if storage lacks support; cap URL TTL and/or proxy requests with auth checks. |
 
-**Lưu ý presigned URL:** một URL đã ký có thể tiếp tục được dùng đến khi signature hết hạn, dù database đã đổi `resultState`. Để cam kết “không tải sau 09:02”, cần cơ chế có khả năng thực thi cam kết đó, không chỉ cập nhật một flag.
+**Note on presigned URLs:** a signed URL can remain usable until its signature expires, even if the database changed `resultState`. To enforce “no downloads after 09:02,” you need a mechanism capable of enforcing that promise, not merely flipping a flag.
 
-### Dọn metadata nhưng vẫn trả 410
+### Cleaning Up Metadata While Still Returning 410
 
-Không xóa operation detail và tombstone cùng lúc nếu hợp đồng hứa `410` trong một cửa sổ nhất định. Một mô hình:
+Do not delete operation details and tombstones at the same time if the contract promises `410` for a defined window. One pattern:
 
-1. Chỉ dọn detail của job **terminal** và result đã `NONE/EXPIRED`.
-2. Trong transaction, lưu tombstone tối thiểu gồm operation ID, owner scope phù hợp, ngày hết hạn; sau đó xóa detail.
-3. Khi tombstone còn và người gọi đủ quyền, trả `410`.
-4. Khi tombstone hết hạn, dọn và trả `404` cho các request về sau nếu không còn metadata khác.
+1. Purge details only for **terminal** jobs whose results are already `NONE/EXPIRED`.
+2. Within a transaction, write a minimal tombstone containing operation ID, appropriate owner scope, and expiration date; then delete the detail record.
+3. While the tombstone exists and the caller is authorized, return `410`.
+4. Once the tombstone expires, delete it and return `404` for subsequent requests if no other metadata remains.
 
-Tombstone cũng có retention và có thể bị buộc xóa sớm theo chính sách quyền riêng tư. Không lưu request payload, PII hoặc secret không cần thiết chỉ để trả một status đẹp.
+Tombstones also have retention limits and may need early deletion under privacy policies. Never store request payloads, PII, or secrets unnecessarily just to return a tidy status code.
 
-## 6. Ngăn job hết deadline nhưng worker vẫn ghi thành công
+## 6. Preventing Timed-Out Jobs from Being Marked Successful by Workers
 
-Đánh dấu `EXPIRED` trong database không tự dừng code đang chạy hoặc hủy giao dịch với đối tác. Worker phải sử dụng **lease/fencing token** và kiểm tra deadline tại điểm finalize.
+Marking `EXPIRED` in the database does not automatically halt running code or cancel partner transactions. Workers must use a **lease/fencing token** and verify the deadline at finalization.
 
-SQL minh họa trên PostgreSQL:
+Illustrative PostgreSQL SQL:
 
 ```sql
 UPDATE operations
@@ -273,7 +273,7 @@ WHERE id = :id
   AND execution_deadline_at > now();
 ```
 
-Nếu `updated=0`, worker **không được công bố kết quả thành công**, dù đã sinh tệp. Nó cần xác minh token đã mất quyền, job đã hủy hay deadline qua, rồi dọn artifact chưa liên kết. Một tác vụ timeout có thể chuyển trạng thái:
+If `updated=0`, the worker **must not publish a successful result**, even if it already generated the file. It must verify whether the token lost ownership, the job was cancelled, or the deadline passed, and clean up the unlinked artifact. A timeout sweeper can transition state:
 
 ```sql
 UPDATE operations
@@ -284,13 +284,13 @@ WHERE state IN ('QUEUED', 'RUNNING')
   AND execution_deadline_at <= now();
 ```
 
-Hai câu lệnh cạnh tranh phải nằm trong mô hình transaction/isolation có thể chứng minh **chỉ một trạng thái terminal thắng**. Chúng **không tự rollback side effect bên ngoài**: với thanh toán hoặc email đã gửi, cần idempotency, reconciliation và quy tắc hủy riêng.
+These two competing statements must sit within a transaction/isolation model proving **only one terminal state wins**. They **do not automatically roll back external side effects**: for payments or sent emails, idempotency, reconciliation, and dedicated cancellation rules are needed.
 
-Nếu hệ thống có cả **timeout cho từng attempt** và **deadline tổng**, phải dùng hai trường và hai cơ chế. Retry một attempt không được vô tình kéo dài deadline tổng đã cam kết.
+If the system uses both **per-attempt timeouts** and an **overall deadline**, maintain two separate fields and mechanisms. Retrying an attempt must never accidentally extend the committed overall deadline.
 
-## 7. Java/Spring: status endpoint và Problem Details
+## 7. Java/Spring: Status Endpoint and Problem Details
 
-Ví dụ dùng Spring Boot 3 / Spring Framework 6. Service/repository là điểm tích hợp của ứng dụng thật; mục tiêu chính là cho thấy **lớp HTTP không được đoán trạng thái đã dọn** và phải kiểm tra phân quyền trước khi phản hồi.
+Example using Spring Boot 3 / Spring Framework 6. Services/repositories are integration points of a real application; the main goal is demonstrating that **the HTTP layer must not guess cleaned-up states** and must check authorization before responding.
 
 ```java
 import java.time.*;
@@ -309,11 +309,11 @@ record OperationView(
 ) {}
 
 interface OperationQueries {
-    // UNKNOWN hoặc không có quyền biết -> NotFoundException.
-    // Tombstone thấy được -> OperationGoneException.
+    // UNKNOWN or unauthorized to know -> NotFoundException.
+    // Visible tombstone -> OperationGoneException.
     OperationView readVisible(String id, String principal, Instant now);
 
-    // Demo tệp nhỏ; service xác minh authz và TTL trước khi đọc.
+    // Demo for small files; service verifies authz and TTL before reading.
     byte[] readSmallResult(String exportId, String principal, Instant now);
 }
 
@@ -357,9 +357,9 @@ class OperationController {
 }
 ```
 
-**Giới hạn:** dùng `byte[]` chỉ cho file rất nhỏ. Export lớn cần streaming/`Resource` hoặc đường tải có bảo vệ quyền và giới hạn bộ nhớ; URL ký phải tuân TTL đã công bố. Trong production, cấu hình Spring Security/authorization ở service và filter, không chỉ một kiểm tra `Authentication` ở controller.
+**Limitation:** using `byte[]` is only for tiny files. Large exports require streaming/`Resource` or a permission-protected, memory-bounded download path; signed URLs must honor published TTLs. In production, configure Spring Security/authorization in services and filters rather than just a single `Authentication` check in the controller.
 
-### 7.1 Ánh xạ 410 qua Problem Details
+### 7.1 Mapping 410 via Problem Details
 
 ```java
 import java.net.URI;
@@ -413,18 +413,18 @@ class JobErrorHandler {
 }
 ```
 
-**Thứ tự an toàn trong service:**
+**Safe evaluation order in the service:**
 
-1. Xác minh người dùng có quyền **biết** operation/export đó. Nếu không, trả `403` hoặc `404` theo security policy.
-2. Nếu detail còn, trả trạng thái và chỉ phát result href khi **chưa qua hạn** và có quyền tải.
-3. Nếu detail đã dọn nhưng tombstone hợp lệ của người có quyền còn, trả `410`.
-4. Nếu không còn detail/tombstone hoặc không thể xác định lịch sử, trả `404`.
+1. Verify the caller is authorized to **know** about the operation/export. If not, return `403` or `404` per security policy.
+2. If details remain, return the status and emit the result href only when **unexpired** and authorized for download.
+3. If details were purged but a valid tombstone accessible to the caller remains, return `410`.
+4. If neither details nor a tombstone exists, or history cannot be determined, return `404`.
 
-Handler 410 **không tự bảo đảm an toàn** nếu service ném `GoneException` trước khi kiểm tra quyền. Cần test không có phân biệt thời gian/status giữa ID có thật của tenant khác và ID ngẫu nhiên khi chính sách che giấu sự tồn tại được áp dụng.
+The 410 handler **does not guarantee safety on its own** if the service throws `GoneException` before checking authorization. Test that there is no timing or status discrepancy between a real ID from another tenant and a random ID when existence-hiding policy applies.
 
-## 8. Spring cleanup worker: idempotent và có lease
+## 8. Spring Cleanup Worker: Idempotent and Leased
 
-Một scheduler có thể dọn artifact theo batch. Phần quan trọng nhất nằm ở **repository claim nguyên tử**, không phải annotation `@Scheduled`:
+A scheduler can clean up artifacts in batches. The most critical piece is **atomic repository claiming**, not the `@Scheduled` annotation:
 
 ```java
 import java.time.*;
@@ -435,14 +435,14 @@ import org.springframework.stereotype.Component;
 record CleanupClaim(String operationId, String objectKey, String token) {}
 
 interface CleanupRepository {
-    // Claim với CAS/lease. Không giao cùng job cho hai worker còn lease.
+    // Claim with CAS/lease. Never assign the same job to two workers with active leases.
     List<CleanupClaim> claimExpired(Instant now, int batchSize);
     void markExpiredIfOwner(String operationId, String token);
     void recordFailure(String operationId, String token);
 }
 
 interface ArtifactStore {
-    // Xóa object đã không tồn tại cũng được xem là thành công.
+    // Deleting an already absent object is also treated as success.
     void deleteIfExists(String objectKey);
 }
 
@@ -470,61 +470,61 @@ class ResultCleanup {
             } catch (Exception ex) {
                 repository.recordFailure(
                     claim.operationId(), claim.token());
-                // Log/metric + retry/backoff theo chính sách vận hành.
+                // Log/metric + retry/backoff per operational policy.
             }
         }
     }
 }
 ```
 
-Skeleton cần các implementation, cấu hình scheduling, lease timeout, retry, metrics và quyền object storage. Nhiều replica `@Scheduled` vẫn phải dùng claim nguyên tử.
+The skeleton needs concrete implementations, scheduling config, lease timeouts, retries, metrics, and object storage permissions. Multiple `@Scheduled` replicas must still rely on atomic claiming.
 
-Nếu xóa object thành công nhưng DB thất bại, lần sau xóa lại object phải an toàn. Nếu xóa DB detail trước khi xóa bytes hoặc ghi tombstone, có thể mất căn cứ cleanup; vì vậy thứ tự và transaction của từng pha rất quan trọng.
+If object deletion succeeds while the DB update fails, deleting the object again on the next run must be safe. Deleting DB details before deleting bytes or writing the tombstone can lose cleanup tracking; therefore, phase ordering and transactions are critical.
 
-## 9. Idempotency khi job cũ đã hết hạn lưu
+## 9. Idempotency When an Old Job Has Expired Retention
 
-Một client mất response sau `POST` có thể retry cùng `Idempotency-Key`. Hệ thống cần giữ ánh xạ key → logical operation trong cửa sổ retry đã cam kết. **Hết TTL của file không có nghĩa được quên request cũ.**
+A client losing the response after `POST` may retry with the same `Idempotency-Key`. The system must retain the key → logical operation mapping across the committed retry window. **File TTL expiration does not mean forgetting the original request.**
 
-| Tình huống | Hành vi theo contract minh họa |
+| Scenario | Behavior under illustrative contract |
 | --- | --- |
-| Key cũ, payload giống, job còn chạy. | Trả reference cũ, không tạo operation khác. |
-| Key cũ, payload giống, job thành công và file còn. | Trả reference/receipt cũ. |
-| Key cũ, payload giống, file đã dọn nhưng mapping còn. | Cho biết kết quả đã hết hạn hoặc hướng dẫn tạo **yêu cầu mới với key mới**; không lặp công việc dưới key cũ. |
-| Key cũ, payload giống, operation detail dọn nhưng receipt còn. | Trả thông tin tối thiểu hoặc lỗi hợp đồng về receipt hết hạn; không tạo side effect mới âm thầm. |
-| Key cũ, payload khác trong cửa sổ bảo vệ. | `409 Conflict` theo idempotency contract. |
-| Key đã bị xóa do retention. | Quy tắc request mới áp dụng; không hứa chống lặp vượt TTL nếu không có ràng buộc nghiệp vụ khác. |
+| Existing key, same payload, job still running. | Return old reference, do not create another operation. |
+| Existing key, same payload, job succeeded and file remains. | Return old reference/receipt. |
+| Existing key, same payload, file purged but mapping remains. | Indicate the result expired or instruct creating a **new request with a new key**; do not rerun work under the old key. |
+| Existing key, same payload, operation detail purged but receipt remains. | Return minimal info or contract error regarding expired receipt; never silently create new side effects. |
+| Existing key, different payload within protection window. | `409 Conflict` per idempotency contract. |
+| Key deleted due to retention. | New-request rules apply; do not promise deduplication beyond TTL unless separate business constraints exist. |
 
 
-## 10. Bảo mật, quyền riêng tư và caching
+## 10. Security, Privacy, and Caching
 
-- **Kiểm tra quyền trước khi trả 410:** response `410` có thể tiết lộ job từng tồn tại, ngay cả khi body chỉ chứa một mã lỗi.
-- **Tombstone tối thiểu:** giữ ID, owner scope cần thiết, thời hạn và trạng thái dọn; không giữ raw request, email, token hoặc nội dung báo cáo.
-- **Xóa trước hạn:** quy định quyền riêng tư hoặc yêu cầu thu hồi có thể buộc xóa sớm hơn retention mặc định. API cần phản ánh thực tế, không phát link còn quyền truy cập.
-- **Signed URL:** hạn chữ ký không vượt chính sách đã hứa; nếu cần revoke tức thì, dùng download proxy hoặc cơ chế thực thi tương ứng.
-- **Cache:** đặt `Cache-Control: private, no-store` cho operation/result và lỗi riêng tư; không để proxy cache 410/404 theo heuristic rồi trả nhầm cho principal khác.
-- **Audit và backup:** xóa artifact khỏi storage nóng không đồng nghĩa mọi bản sao backup/log đã biến mất. Cần kiểm tra chính sách dữ liệu thực tế.
-- **Khóa lưu trữ:** không tái sử dụng cùng object key cho operation mới. Dùng generation/version để tránh cleanup cũ xóa nhầm artifact mới.
+- **Authorize before returning 410:** a `410` response can reveal that a job used to exist, even if its body only carries an error code.
+- **Minimal tombstones:** keep ID, required owner scope, expiration timestamp, and cleanup status; never retain raw requests, emails, tokens, or report contents.
+- **Early deletion:** privacy regulations or revocation requests may force deletion earlier than default retention. The API must reflect reality and stop issuing access links.
+- **Signed URLs:** signature lifetime must not exceed the promised policy; if instant revocation is required, use a download proxy or equivalent enforcement mechanism.
+- **Caching:** set `Cache-Control: private, no-store` on private operations/results and errors; prevent proxies from heuristically caching 410/404 and serving them to a different principal.
+- **Audits and backups:** deleting an artifact from hot storage does not automatically purge all backups or logs. Verify actual data-governance policies.
+- **Storage keys:** never reuse the same object key for a new operation. Use generation/version IDs so stale cleanup never deletes a newly created artifact.
 
 
-## 11. Kiểm thử TTL và cuộc đua
+## 11. Testing TTLs and Races
 
-Sử dụng `java.time.Clock` được inject để kiểm thử ranh giới thời gian; có thể dùng `Clock.fixed(...)` hoặc clock giả thay đổi được. Không nên dùng `Thread.sleep` trong test chỉ để chờ TTL nhiều ngày.
+Use an injected `java.time.Clock` to test time boundaries; you can use `Clock.fixed(...)` or a mutable fake clock. Never use `Thread.sleep` in tests just to wait for multi-day TTLs.
 
-| Test | Thiết lập | Kỳ vọng |
+| Test | Setup | Expectation |
 | --- | --- | --- |
-| T02 | Job `RUNNING` chưa đến hạn. | `GET operation → 200 RUNNING`; không có file URL. |
-| T03 | Đúng tại execution deadline, worker chưa finalize. | Job chuyển `EXPIRED` theo CAS/fencing; GET vẫn `200` với state `EXPIRED`. |
-| T05 | Vừa qua result TTL nhưng cleanup chưa xóa bytes. | Không cấp link/download mới; GET operation `200 SUCCEEDED` + `resultState=EXPIRED/PURGING`. |
-| T06 | Xóa object thành công, DB update lỗi. | Retry idempotent, cuối cùng `EXPIRED`; không phục hồi link. |
-| T07 | Hai cleanup workers chạy đồng thời. | Chỉ một claim hợp lệ; trạng thái nhất quán. |
-| T08 | Worker finalize cùng lúc timeout. | Chỉ một terminal transition thắng; không publish artifact sau deadline. |
-| T09 | Detail bị dọn, tombstone còn. | Owner thấy `410` với `no-store`. |
-| T10 | Tombstone hết hạn/xóa. | `404`; không giả định lịch sử. |
-| T11 | User tenant khác biết ID đã dọn. | `403/404` theo chính sách; không dùng 410 tiết lộ. |
-| T13 | URL ký còn sống sau hạn logic. | Test phát hiện vi phạm; điều chỉnh hạn ký hoặc cơ chế revoke. |
-| T14 | Download và cleanup diễn ra đồng thời. | Tuân quy tắc stream/lease đã công bố, không tạo lỗ hổng quyền. |
+| T02 | `RUNNING` job before deadline. | `GET operation → 200 RUNNING`; no file URL. |
+| T03 | Right at execution deadline, worker not finalized. | Job moves to `EXPIRED` via CAS/fencing; GET still `200` with state `EXPIRED`. |
+| T05 | Just past result TTL, cleanup hasn't deleted bytes yet. | Deny new download links/access; GET operation `200 SUCCEEDED` + `resultState=EXPIRED/PURGING`. |
+| T06 | Object deletion succeeds, DB update fails. | Idempotent retry eventually reaches `EXPIRED`; never restores the link. |
+| T07 | Two cleanup workers run concurrently. | Only one valid claim; consistent state. |
+| T08 | Worker finalizes simultaneously with timeout. | Only one terminal transition wins; never publishes artifact past deadline. |
+| T09 | Details purged, tombstone remains. | Owner gets `410` with `no-store`. |
+| T10 | Tombstone expired/deleted. | `404`; no history assumed. |
+| T11 | User in another tenant knows purged ID. | `403/404` per policy; no 410 disclosure. |
+| T13 | Signed URL still valid past logical expiry. | Test catches violation; tighten signing TTL or add revocation mechanism. |
+| T14 | Download and cleanup happen concurrently. | Follows published stream/lease rules without permission leaks. |
 
-### MockMvc: xác minh 410 và cache policy
+### MockMvc: Verifying 410 and Cache Policy
 
 ```java
 // Test sketch: Spring Security Test + MockMvc + mock service.
@@ -543,57 +543,57 @@ void operationGoneIsNotCacheable() throws Exception {
 }
 ```
 
-MockMvc trên chỉ chứng minh **HTTP contract**. Integration test cần DB/object storage thật hoặc môi trường kiểm chứng tương đương:
+MockMvc alone only proves the **HTTP contract**. Integration tests need a real DB/object storage or equivalent verification environment:
 
 ```text
-Given  operation O = SUCCEEDED, artifact A hết hạn tại T.
-When   thời gian > T; cleanup claim rồi xóa A;
-       cập nhật DB bị lỗi một lần và cleanup retry.
-Then   GET file không cấp quyền tải từ thời điểm T;
-       xóa A cuối cùng thành công, không xóa object khác;
-       O vẫn SUCCEEDED với resultState EXPIRED;
-       GET O là 200 trước hạn metadata,
-       410 khi chỉ còn tombstone hợp lệ và đủ quyền,
-       404 khi không còn dấu vết.
+Given  operation O = SUCCEEDED, artifact A expires at T.
+When   time > T; cleanup claims then deletes A;
+       DB update fails once and cleanup retries.
+Then   GET file denies downloads from time T onward;
+       deletion of A eventually succeeds without deleting other objects;
+       O stays SUCCEEDED with resultState EXPIRED;
+       GET O is 200 before metadata expiry,
+       410 when only a valid authorized tombstone remains,
+       404 once no trace remains.
 ```
 
-Nếu SQL dùng `now()` từ database nhưng API dùng `Clock` của JVM, cần kiểm tra lệch thời gian giữa hai nguồn. Một phương án là nhất quán sử dụng thời gian database cho các cập nhật nguyên tử và định nghĩa rõ cách API đánh giá ranh giới TTL.
+If SQL uses the database's `now()` while the API uses the JVM's `Clock`, check for clock skew between the two sources. One approach is consistently using database time for atomic updates and clearly defining how the API evaluates TTL boundaries.
 
-## 12. Bài thực hành: job nhập dữ liệu hết hạn và dọn tệp lỗi
+## 12. Exercise: Expiring Import Jobs and Cleaning Up Error Files
 
-Hệ thống `POST /api/imports` nhận tối đa 100.000 dòng. Yêu cầu giả định:
+`POST /api/imports` accepts up to 100,000 rows. Assumed requirements:
 
-- Execution deadline: **20 phút từ lúc accepted**.
-- File lỗi CSV (nếu có): giữ **3 ngày từ lúc job terminal**.
-- Operation detail: giữ **14 ngày từ lúc terminal**.
-- Tombstone: giữ thêm **14 ngày**.
-- Chỉ chủ yêu cầu được xem trạng thái và tải file.
-- Client có thể retry sau mất response trong cửa sổ được công bố.
+- Execution deadline: **20 minutes from acceptance**.
+- CSV error file (if any): retained **3 days from job terminal time**.
+- Operation details: retained **14 days from terminal time**.
+- Tombstone: retained an extra **14 days**.
+- Only the requester may view status and download files.
+- Clients may retry after lost responses within a published window.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thiết kế các trường `acceptedAt`, `executionDeadlineAt`, `completedAt`, `resultAvailableUntil`, `operationRetainedUntil`, `tombstoneRetainedUntil`. Với job chưa terminal, chưa được phép giả định có `completedAt`.
-2. Chọn HTTP response cho bốn tình huống: job `EXPIRED` nhưng detail còn; job `SUCCEEDED` nhưng tệp lỗi hết hạn; chỉ còn tombstone; mọi dấu vết đã bị xóa.
-3. Thiết kế thứ tự kiểm tra quyền để người thuộc tenant khác không suy ra job đã từng tồn tại.
-4. Viết pseudocode cleanup có lease, delete-idempotent và retry nếu storage/DB lỗi ở giữa.
-5. Viết test cho worker finalize cùng lúc deadline, cleanup chạy hai lần và URL ký còn hiệu lực sau TTL.
-6. Chọn TTL cho idempotency key và giải thích hậu quả khi client retry sau TTL đó.
+1. Design the fields `acceptedAt`, `executionDeadlineAt`, `completedAt`, `resultAvailableUntil`, `operationRetainedUntil`, and `tombstoneRetainedUntil`. For non-terminal jobs, `completedAt` must not be assumed populated yet.
+2. Choose HTTP responses for four cases: `EXPIRED` job with details intact; `SUCCEEDED` job with expired error file; tombstone only; all traces deleted.
+3. Design the authorization check order so another tenant cannot infer that a job ever existed.
+4. Write cleanup pseudocode with leases, idempotent deletion, and retries if storage/DB fails halfway.
+5. Write tests for worker finalization racing the deadline, cleanup running twice, and signed URLs outliving TTL.
+6. Choose an idempotency key TTL and explain what happens when a client retries after that TTL.
 
-**Gợi ý:** câu 2 lần lượt có thể là `200` với `state=EXPIRED`; `200` ở operation với `resultState=EXPIRED` và `410` nếu request vào URI file đã dọn; `410` cho chủ thể được quyền biết tombstone; `404` khi không còn metadata. Nếu operator cố trả `410` cho job chỉ vì worker chạy timeout, cần sửa lại mô hình: **resource theo dõi vẫn tồn tại**.
+**Hints:** Question 2 answers can be `200` with `state=EXPIRED`; `200` on the operation with `resultState=EXPIRED` and `410` on requests to the purged file URI; `410` for principals authorized to see the tombstone; `404` when no metadata remains. If an operator tries returning `410` simply because a worker timed out, fix the model: **the tracking resource still exists**.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Có deadline thực thi, TTL file, TTL operation, TTL tombstone và TTL idempotency riêng.
-- [ ] `202` không bị nhầm với kết quả nghiệp vụ cuối; `GET operation` còn trả `200` khi state `FAILED/EXPIRED`.
-- [ ] Job `SUCCEEDED` không bị đổi thành `FAILED` khi artifact bị dọn.
-- [ ] API từ chối cấp quyền tải sau hạn logic, dù bytes chưa xóa vật lý.
-- [ ] `404`/`410` được quyết định theo tài nguyên đích, bằng chứng lịch sử và quyền caller.
-- [ ] Tombstone không chứa PII không cần thiết; có hạn lưu riêng.
-- [ ] Worker finalize có CAS/lease/deadline để ngăn ghi thành công sau khi job bị timeout.
-- [ ] Cleanup object storage có claim, idempotency, retry, cảnh báo và không tái sử dụng object key.
-- [ ] Hạn URL ký/download lease tương thích chính sách retention.
-- [ ] Idempotency mapping giữ đủ cho cửa sổ retry cam kết và side effect nghiệp vụ.
-- [ ] Response riêng tư có cache policy rõ; không để 410 thành “existence oracle”.
-- [ ] Integration tests bao phủ clock boundary, cross-tenant, race và sự cố hai kho dữ liệu.
+- [ ] Separate execution deadline, file TTL, operation TTL, tombstone TTL, and idempotency TTL.
+- [ ] `202` is not confused with final business outcome; `GET operation` still returns `200` for `FAILED/EXPIRED`.
+- [ ] A `SUCCEEDED` job is never changed to `FAILED` when its artifact is cleaned up.
+- [ ] The API denies download access past logical expiration, even before physical byte deletion.
+- [ ] `404`/`410` is chosen based on target resource, historical evidence, and caller permissions.
+- [ ] Tombstones exclude unnecessary PII and have their own retention limit.
+- [ ] Worker finalization uses CAS/lease/deadline to block success writes after job timeout.
+- [ ] Object storage cleanup uses claiming, idempotency, retries, alerts, and never reuses object keys.
+- [ ] Signed URL / download lease lifetimes align with retention policies.
+- [ ] Idempotency mappings live long enough for committed retry windows and business side effects.
+- [ ] Private responses have clear cache policies; `410` never acts as an “existence oracle.”
+- [ ] Integration tests cover clock boundaries, cross-tenant checks, races, and dual-store failures.
 
-**Kết luận:** một job có thể **thành công**, trong khi **kết quả của nó không còn tải được** và **thông tin theo dõi chỉ được giữ thêm một thời gian**. REST API tốt phân biệt rõ những mốc này; HTTP status nói **tài nguyên đang hỏi còn tồn tại và được phục vụ hay không**, còn quy trình timeout/cleanup phải đảm bảo dữ liệu đúng, bảo mật và có thể khôi phục sau sự cố.
+**Conclusion:** A job can have **succeeded**, while **its result is no longer downloadable**, and **its tracking metadata is retained only for a limited window**. A good REST API distinguishes these milestones cleanly; the HTTP status states **whether the requested resource still exists and is served**, while timeout and cleanup workflows ensure correctness, security, and failure recovery.

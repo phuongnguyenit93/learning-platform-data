@@ -1,24 +1,24 @@
-# Xử lý lô có lệnh thất bại và phần đã được thực thi trong JDBC
+# Handling Failed Batch Commands and Already Executed Parts in JDBC
 
-## 1. Bài toán: một lệnh trong batch lỗi thì những lệnh khác ra sao?
+## 1. The Problem: When One Command in a Batch Fails, What Happens to the Others?
 
-**Batch processing** trong JDBC cho phép gom nhiều lệnh SQL để giảm số lần trao đổi giữa ứng dụng Java và cơ sở dữ liệu. Với `PreparedStatement`, ứng dụng có thể gán nhiều bộ tham số qua `addBatch()`, rồi gọi `executeBatch()` một lần. Tuy nhiên, nếu một phần tử vi phạm khóa duy nhất, giá trị không hợp lệ hoặc kết nối bị ngắt, câu hỏi quan trọng là:
+**Batch processing** in JDBC allows grouping multiple SQL commands to reduce round trips between a Java application and a database. With `PreparedStatement`, an application can bind multiple parameter sets via `addBatch()` and then call `executeBatch()` once. However, if one entry violates a unique key, contains an invalid value, or encounters a dropped connection, the critical question is:
 
-> Những phần tử trước hoặc sau lệnh lỗi đã được thực thi chưa, và thay đổi nào thực sự được lưu vào cơ sở dữ liệu?
+> Have the entries before or after the failing command been executed, and which changes were actually saved to the database?
 
-Câu trả lời phụ thuộc vào **kết quả batch do driver báo**, chính sách dừng/tiếp tục khi lỗi, việc dùng **transaction** và trạng thái `commit`/`rollback`. Hai từ **đã thực thi** và **đã commit** không đồng nghĩa.
+The answer depends on the **batch results reported by the driver**, the stop/continue policy on error, **transaction** usage, and `commit`/`rollback` state. The terms **executed** and **committed** are not synonymous.
 
-Bài thuộc chương **Xử lý theo lô** của module **JDBC**, trong phạm vi truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, CRUD, transaction, xử lý lỗi và hiệu năng bằng API chuẩn. Sau bài học, bạn có thể:
+This lesson belongs to the **Batch Processing** chapter of the **JDBC** module, within the scope of relational database access using drivers, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, parameterized SQL, CRUD, transactions, error handling, and performance via standard APIs. After this lesson, you will be able to:
 
-1. Đọc `BatchUpdateException` và `getUpdateCounts()` để hiểu trạng thái được **driver báo cáo** cho từng lệnh.
-2. Phân biệt driver **dừng ở phần tử lỗi** và driver **tiếp tục thử các phần tử còn lại**.
-3. Quyết định rõ khi nào rollback toàn bộ batch, khi nào cho phép thành công từng phần.
-4. Xử lý `Statement.SUCCESS_NO_INFO`, `Statement.EXECUTE_FAILED`, các phần tử không có update count và lỗi transaction.
-5. Thiết kế cơ chế ghi log, kiểm thử, phân lô, retry và đối soát để tránh mất dữ liệu hoặc ghi trùng.
+1. Read `BatchUpdateException` and `getUpdateCounts()` to understand the status **reported by the driver** for each command.
+2. Distinguish a driver that **stops at the failing entry** from a driver that **continues trying remaining entries**.
+3. Decide explicitly when to roll back the entire batch and when to allow partial success.
+4. Handle `Statement.SUCCESS_NO_INFO`, `Statement.EXECUTE_FAILED`, entries missing update counts, and transaction errors.
+5. Design logging, testing, chunking, retry, and reconciliation mechanisms to prevent data loss or duplicate writes.
 
-## 2. Batch trong JDBC vận hành như thế nào?
+## 2. How Batching Operates in JDBC
 
-Giả sử ứng dụng nhập dữ liệu tồn kho vào bảng có khóa yêu cầu duy nhất:
+Suppose an application imports inventory data into a table with a unique request key:
 
 ```sql
 CREATE TABLE inventory_imports (
@@ -28,18 +28,18 @@ CREATE TABLE inventory_imports (
 );
 ```
 
-Cú pháp `CREATE TABLE` ở đây có tính minh họa; cần kiểm tra chi tiết kiểu dữ liệu và ràng buộc theo hệ quản trị đang dùng. Mỗi `request_id` đại diện cho một yêu cầu nhập dữ liệu và phải là duy nhất.
+This `CREATE TABLE` syntax is illustrative; check exact data types and constraints for your DBMS. Each `request_id` represents an import request and must be unique.
 
-Ứng dụng đưa bốn bộ tham số vào một batch:
+The application adds four parameter sets to one batch:
 
-| Vị trí trong batch | `request_id` | `sku` | `quantity` | Giả định ban đầu |
+| Batch position | `request_id` | `sku` | `quantity` | Initial assumption |
 |---:|---|---|---:|---|
-| 0 | `req-101` | `SKU-A` | 10 | Dự kiến hợp lệ |
-| 1 | `req-102` | `SKU-B` | 5 | Dự kiến hợp lệ |
-| 2 | `req-101` | `SKU-C` | 2 | Trùng khóa với phần tử 0 |
-| 3 | `req-103` | `SKU-D` | 7 | Dự kiến hợp lệ |
+| 0 | `req-101` | `SKU-A` | 10 | Expected valid |
+| 1 | `req-102` | `SKU-B` | 5 | Expected valid |
+| 2 | `req-101` | `SKU-C` | 2 | Duplicate key with entry 0 |
+| 3 | `req-103` | `SKU-D` | 7 | Expected valid |
 
-Ví dụ ghi dữ liệu:
+Write example:
 
 ```java
 String sql = """
@@ -56,81 +56,81 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     }
 
     int[] counts = ps.executeBatch();
-    // Chỉ đến đây khi executeBatch() kết thúc bình thường.
+    // Reached only when executeBatch() completes normally.
 }
 ```
 
-Đoạn này giả định `connection` và danh sách `items` đã tồn tại, `ImportItem` là record Java mang ba giá trị trên. Nó minh họa thao tác batch; chưa xử lý transaction hay lỗi. `PreparedStatement` sử dụng dấu `?` và các setter để truyền **giá trị** đúng kiểu mà không nối dữ liệu người dùng trực tiếp vào SQL.
+This snippet assumes `connection` and `items` already exist, with `ImportItem` being a Java record holding the three values above. It illustrates batch execution without handling transactions or errors yet. `PreparedStatement` uses `?` placeholders and setters to pass properly typed **values** without concatenating user data directly into SQL.
 
-Vòng `addBatch()` đưa các bộ tham số vào danh sách lệnh cần thực thi; nó **không phải bằng chứng** các hàng đã được lưu. Khi gọi `executeBatch()`, driver gửi hoặc tổ chức thực thi những lệnh đó theo cách hỗ trợ. Một số driver có thể tối ưu hóa bằng cách gộp các thao tác, nên không nên dựa vào giả định “mỗi lần `addBatch()` tương ứng một lượt đi mạng”.
+The `addBatch()` loop adds parameter sets to the list of pending commands; it is **not proof** that rows have been saved. When `executeBatch()` is called, the driver sends or executes those commands in whatever manner it supports. Some drivers may optimize by combining operations, so never assume "each `addBatch()` call equals one network round trip."
 
-## 3. `executeBatch()`, `BatchUpdateException` và update counts
+## 3. `executeBatch()`, `BatchUpdateException`, and Update Counts
 
-### 3.1. Khi batch hoàn thành bình thường
+### 3.1. When a Batch Completes Normally
 
-`executeBatch()` trả về `int[]`, trong đó các phần tử mô tả kết quả thực thi các lệnh được thêm vào batch. Với JDBC chuẩn, giá trị cần hiểu gồm:
+`executeBatch()` returns an `int[]` whose elements describe execution outcomes for the commands added to the batch. In standard JDBC, the values to understand are:
 
-| Giá trị `counts[i]` | Ý nghĩa | Có thể kết luận gì? |
+| Value `counts[i]` | Meaning | What can be concluded? |
 |---|---|---|
-| Số nguyên không âm, ví dụ `0`, `1`, `3` | Số hàng bị tác động theo báo cáo của driver | Lệnh đã được xử lý; số này **chưa xác nhận commit** |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Lệnh được báo là thực thi thành công nhưng không có số hàng cụ thể | Có tín hiệu thành công; **không biết** chính xác số hàng bị tác động |
-| `Statement.EXECUTE_FAILED` (`-3`) | Lệnh tương ứng thất bại | Thường thấy trong mảng từ `BatchUpdateException` khi driver tiếp tục sau lỗi |
+| Non-negative integer, e.g., `0`, `1`, `3` | Affected row count reported by the driver | Command was processed; this number **does not confirm commit** |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Command reported as executed successfully, without a concrete row count | Success signal present; exact affected row count **unknown** |
+| `Statement.EXECUTE_FAILED` (`-3`) | Corresponding command failed | Commonly seen in `BatchUpdateException` arrays when the driver continues after an error |
 
-Các hằng `SUCCESS_NO_INFO` và `EXECUTE_FAILED` nằm trong `java.sql.Statement`. **Không tính `-2` thành âm hai hàng** và không cộng `-3` vào tổng cập nhật.
+The constants `SUCCESS_NO_INFO` and `EXECUTE_FAILED` reside on `java.sql.Statement`. **Never treat `-2` as negative two rows**, and never add `-3` into update totals.
 
-Đối với lệnh `UPDATE ... WHERE id = ?`, update count bằng `0` có thể là SQL chạy thành công nhưng **không có hàng nào khớp**. Nếu nghiệp vụ yêu cầu đúng một hàng, đó là **thất bại về hợp đồng nghiệp vụ**, kể cả khi JDBC không ném lỗi. Ngược lại, với một số loại lệnh hoặc driver, `SUCCESS_NO_INFO` là hợp lệ dù ứng dụng không có số hàng cụ thể.
+For `UPDATE ... WHERE id = ?`, an update count of `0` may mean the SQL executed cleanly but **matched no rows**. If business rules require exactly one row, that is a **business contract failure**, even if JDBC threw no exception. Conversely, with some statement types or drivers, `SUCCESS_NO_INFO` is normal even though the application gets no concrete row count.
 
-### 3.2. Khi có phần tử lỗi
+### 3.2. When an Entry Fails
 
-Nếu `executeBatch()` gặp lỗi, JDBC có thể ném `java.sql.BatchUpdateException` (là một subclass của `SQLException`). Lấy thông tin bằng:
+If `executeBatch()` encounters an error, JDBC may throw `java.sql.BatchUpdateException` (a subclass of `SQLException`). Retrieve diagnostic info using:
 
 ```java
 try {
     int[] counts = statement.executeBatch();
-    // Đánh giá counts theo hợp đồng nghiệp vụ.
+    // Evaluate counts against the business contract.
 } catch (BatchUpdateException failure) {
     int[] reported = failure.getUpdateCounts();
     String sqlState = failure.getSQLState();
     int vendorCode = failure.getErrorCode();
 
-    // reported mô tả phần driver đã báo; chưa phải kết luận commit.
+    // reported reflects what the driver reported; not commit confirmation.
     throw failure;
 }
 ```
 
-`statement` là `PreparedStatement` đã có batch. Ví dụ cần import `java.sql.BatchUpdateException`.
+`statement` is a `PreparedStatement` containing the batch. This snippet requires importing `java.sql.BatchUpdateException`.
 
-Ngoài `getUpdateCounts()`, `BatchUpdateException` cung cấp `getLargeUpdateCounts()` với mảng `long[]` nếu số hàng lớn cần được biểu diễn rộng hơn; API `executeLargeBatch()` cũng dùng `long[]`. Cần thống nhất API theo quy mô dữ liệu và khả năng của driver.
+Beyond `getUpdateCounts()`, `BatchUpdateException` provides `getLargeUpdateCounts()` returning `long[]` when large row counts need wider representation; `executeLargeBatch()` likewise uses `long[]`. Align your API choice with your data scale and driver capabilities.
 
-**Đặc điểm quan trọng:** JDBC cho phép driver **dừng** khi gặp phần tử lỗi hoặc **tiếp tục** thử các phần tử còn lại. Hai trường hợp này có hình dạng mảng update counts khác nhau.
+**Important characteristic:** JDBC allows a driver either to **stop** on a failing entry or to **continue** trying remaining entries. These two behaviors produce different shapes for the update counts array.
 
-## 4. Hai tình huống dừng và tiếp tục sau lỗi
+## 4. The Two Behaviors: Stop vs. Continue After Error
 
-Với ví dụ 4 phần tử ở mục 2, giả sử lệnh thứ ba (index 2) vi phạm `PRIMARY KEY`:
+In the 4-element example from Section 2, suppose the third command (index 2) violates the `PRIMARY KEY`:
 
-### 4.1. Driver dừng khi gặp lỗi
+### 4.1. Driver Stops on Error
 
-Một tình huống báo cáo có thể là:
+One reporting scenario might be:
 
 ```text
 Batch index :   0     1     2     3
-Dữ liệu     : req101 req102 req101 req103
+Data        : req101 req102 req101 req103
 
-Update counts từ BatchUpdateException:
+Update counts from BatchUpdateException:
                 [1,    1]
-                       ^ 2 phần tử đầu được báo thành công
+                       ^ first 2 elements reported successful
 
-Phần tử index 2: lệnh gây lỗi tại điểm dừng
-Phần tử index 3: chưa được thử theo chính sách dừng
+Index 2 element: command causing error at stop point
+Index 3 element: not attempted under stop policy
 ```
 
-Nếu driver thực hiện theo cơ chế dừng của JDBC, `getUpdateCounts()` có một entry cho mỗi lệnh đã thành công **trước khi** gặp lệnh thất bại. Số phần tử trong mảng nhỏ hơn tổng số lệnh được đưa vào batch.
+If the driver follows JDBC's stop-on-error mode, `getUpdateCounts()` has one entry for each command that succeeded **before** encountering the failure. The array length is smaller than the total number of commands added to the batch.
 
-Mảng `[1, 1]` **không có nghĩa** hai hàng đó chắc chắn đang tồn tại trong DB sau khi phương thức trả về. Nếu transaction bị rollback, cả hai thay đổi được hoàn tác. Nếu kết nối hỏng hoặc lỗi xuất hiện trong quá trình gửi, cần xác minh trạng thái thực tế trước khi đưa ra kết luận nghiệp vụ.
+The array `[1, 1]` **does not mean** those two rows definitely exist in the DB when the method returns. If the transaction rolls back, both changes are undone. If the connection broke or an error occurred during transmission, verify actual state before drawing business conclusions.
 
-### 4.2. Driver tiếp tục sau lỗi
+### 4.2. Driver Continues After Error
 
-Một tình huống báo cáo khác có thể là:
+Another reporting scenario might be:
 
 ```text
 Batch index :   0     1      2       3
@@ -139,62 +139,62 @@ Update counts: [1,    1,    -3,      1]
                               +-- Statement.EXECUTE_FAILED
 ```
 
-Khi driver tiếp tục, mảng update counts thường có một phần tử **cho mỗi lệnh trong batch**. Phần tử lỗi được đánh dấu bằng `Statement.EXECUTE_FAILED`; các phần tử thành công có số hàng hoặc `SUCCESS_NO_INFO`.
+When a driver continues, the update counts array usually has one element **for every command in the batch**. Failed elements are marked with `Statement.EXECUTE_FAILED`; succeeded elements contain row counts or `SUCCESS_NO_INFO`.
 
-Với hệ quản trị có cơ chế “transaction bị đánh dấu thất bại sau một lỗi SQL”, các câu lệnh phía sau có thể tiếp tục báo lỗi cho đến khi rollback. Do đó mảng cụ thể hoàn toàn có thể giống `[1, 1, -3, -3]`, tùy DB, driver và chính sách thực thi. Không nên kỳ vọng phần tử 3 chắc chắn thành công chỉ vì nó hợp lệ về dữ liệu riêng lẻ.
+With DBMSs that mark a transaction as "aborted after an SQL error," subsequent commands may keep failing until rollback. Thus, the concrete array could look like `[1, 1, -3, -3]`, depending on the DB, driver, and execution policy. Do not assume element 3 is guaranteed to succeed simply because its own data is valid in isolation.
 
-### 4.3. Điều được và không được suy luận từ mảng
+### 4.3. What Can and Cannot Be Inferred From the Array
 
-| Nhận định | Đúng hay sai? | Lý do |
+| Statement | True or false? | Reason |
 |---|---|---|
-| `counts[i] == 1` nghĩa là driver báo một hàng bị tác động | Đúng | Đây là update count của lệnh đó |
-| `counts[i] == 1` nghĩa là hàng đã commit | **Sai** | Có thể vẫn trong transaction và bị rollback |
-| `SUCCESS_NO_INFO` nghĩa là lệnh lỗi | **Sai** | Đây là tín hiệu thành công, nhưng số hàng chưa biết |
-| `EXECUTE_FAILED` nghĩa là một phần tử lỗi | Đúng | Đây là mã báo lệnh thất bại |
-| Mảng ngắn hơn số input luôn đồng nghĩa toàn bộ phần còn lại đã commit/rollback | **Sai** | Update counts không thay thế transaction state |
-| Không có exception nghĩa là tất cả đều thỏa hợp đồng nghiệp vụ | **Sai** | Một số `UPDATE` có thể trả `0` hàng |
-| Có `BatchUpdateException` thì toàn batch tự rollback | **Sai** | Phụ thuộc transaction và cơ chế DB |
+| `counts[i] == 1` means the driver reported one affected row | True | That is the command's update count |
+| `counts[i] == 1` means the row is committed | **False** | It may still be inside a transaction and get rolled back |
+| `SUCCESS_NO_INFO` means the command failed | **False** | It is a success signal, with unknown row count |
+| `EXECUTE_FAILED` means an element failed | True | It is the code reporting command failure |
+| An array shorter than the input always means everything else committed/rolled back | **False** | Update counts do not replace transaction state |
+| No exception means all business contract rules passed | **False** | Some `UPDATE` commands can return `0` rows |
+| `BatchUpdateException` means the whole batch automatically rolls back | **False** | Depends on transaction setup and DB mechanisms |
 
-Điều đặc biệt quan trọng khi phân tích lỗi là **không gắn nhãn “đã commit” chỉ từ update counts**. Kết quả thực thi là một tầng thông tin; kết quả giao dịch là tầng thông tin khác.
+A critical rule during failure analysis is **never to label items "committed" solely from update counts**. Execution results are one layer of information; transaction outcomes are another layer.
 
-## 5. Ba trạng thái cần tách bạch: queued, executed và committed
+## 5. Three States to Keep Separate: Queued, Executed, and Committed
 
 ```mermaid
 flowchart TD
-    A["setXxx và addBatch()"] --> B["Đã xếp vào batch"]
+    A["setXxx and addBatch()"] --> B["Queued in batch"]
     B --> C["executeBatch()"]
-    C --> D{"Driver thực thi từng lệnh thế nào?"}
-    D --> E["Báo count >= 0 hoặc SUCCESS_NO_INFO"]
-    D --> F["Báo EXECUTE_FAILED / dừng / mất kết nối"]
-    E --> G{"Transaction có commit thành công?"}
-    G -->|Có| H["Thay đổi được commit"]
-    G -->|Không, rollback| I["Thay đổi đã thực thi được hoàn tác"]
-    F --> J["Đọc BatchUpdateException; quyết định rollback, phục hồi hoặc đối soát"]
+    C --> D{"How did the driver execute each command?"}
+    D --> E["Reports count >= 0 or SUCCESS_NO_INFO"]
+    D --> F["Reports EXECUTE_FAILED / stops / drops connection"]
+    E --> G{"Did the transaction commit successfully?"}
+    G -->|Yes| H["Changes are committed"]
+    G -->|No, rolled back| I["Executed changes are undone"]
+    F --> J["Read BatchUpdateException; decide rollback, recovery, or reconciliation"]
 ```
 
-- **Queued:** đã `addBatch()`; chưa có cam kết thực thi.
-- **Executed:** driver/DB báo đã thực hiện hoặc có số hàng bị tác động, nhưng thay đổi có thể **chưa commit**.
-- **Committed:** transaction hoàn tất thành công và DB chấp nhận ghi bền vững theo cơ chế của DB.
+- **Queued:** `addBatch()` called; no execution commitment yet.
+- **Executed:** driver/DB reported execution or affected row counts, but changes may **not yet be committed**.
+- **Committed:** transaction completed successfully and the DB durably accepted the writes per its guarantees.
 
-Một thông điệp timeout hoặc mất kết nối quanh `commit()` có thể làm ứng dụng **không biết chắc** lệnh đã được commit hay chưa, vì phản hồi từ server có thể bị mất. Trường hợp này là **unknown outcome**, không nên tự gộp vào “failed, safe to retry”.
+A timeout or dropped connection around `commit()` can leave the application **uncertain** whether the commands committed or not, because the server's response may have been lost. This is an **unknown outcome**, and should not be lumped into "failed, safe to retry."
 
-Sự phân biệt này đặc biệt quan trọng với thao tác có tác động bên ngoài: tạo đơn hàng, ghi giao dịch tiền, cấp coupon, trừ tồn kho hoặc phát sinh khóa sinh. Retry lô tùy tiện có thể tạo bản ghi trùng hoặc tác động nghiệp vụ hai lần.
+This distinction is vital for operations with external or side-effect impact: creating orders, recording financial entries, issuing coupons, deducting stock, or generating keys. Blind batch retries can create duplicate records or double-apply business actions.
 
-## 6. Thiết kế batch tất cả hoặc không có gì (all-or-nothing)
+## 6. Designing an All-or-Nothing Batch
 
-Khi yêu cầu nghiệp vụ là **mọi hàng cùng thành công, hoặc không hàng nào được lưu**, nên:
+When business rules require **all rows to succeed together, or none to be saved**, you should:
 
-1. Lấy **một** `Connection` từ `DataSource`.
-2. Tắt `autoCommit` trước khi gọi các lệnh ghi.
-3. Thêm batch và thực thi bằng `executeBatch()`.
-4. Kiểm tra update counts theo hợp đồng nghiệp vụ.
-5. Chỉ gọi `commit()` sau khi mọi điều kiện thành công.
-6. Nếu có lỗi, thử `rollback()` **trên chính Connection đó**; không bắt lỗi rồi commit phần còn lại.
-7. Đóng `PreparedStatement` và `Connection` bằng `try-with-resources`.
+1. Obtain **one** `Connection` from `DataSource`.
+2. Disable `autoCommit` before executing write commands.
+3. Queue the batch and execute with `executeBatch()`.
+4. Inspect update counts against the business contract.
+5. Call `commit()` only after all conditions succeed.
+6. On error, attempt `rollback()` **on that same `Connection`**; never catch the error and commit the rest.
+7. Close `PreparedStatement` and `Connection` via `try-with-resources`.
 
-### 6.1. Ví dụ Java đầy đủ
+### 6.1. Complete Java Example
 
-Mã dưới đây dùng Java 17+, `javax.sql.DataSource` và API JDBC chuẩn. Nó yêu cầu `Connection` được cấp với `autoCommit=true` lúc bắt đầu để tránh chiếm quyền một transaction mà caller đã mở. Với pool được cấu hình khác, cần một transaction manager có hợp đồng riêng.
+The code below uses Java 17+, `javax.sql.DataSource`, and standard JDBC APIs. It requires the provided `Connection` to start with `autoCommit=true` so it does not hijack a transaction already opened by a caller. For differently configured pools, use a transaction manager with its own contract.
 
 ```java
 import javax.sql.DataSource;
@@ -242,7 +242,7 @@ public final class InventoryBatchImporter {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Connection đã ở một ngữ cảnh manual transaction");
+                        "Connection is already in a manual transaction context");
             }
 
             connection.setAutoCommit(false);
@@ -265,15 +265,15 @@ public final class InventoryBatchImporter {
                     try {
                         counts = ps.executeBatch();
                     } catch (BatchUpdateException batchFailure) {
-                        // Giữ nguyên exception và update counts để
-                        // caller có thể chẩn đoán sau khi rollback.
+                        // Preserve the exception and update counts so the
+                        // caller can diagnose after rollback.
                         throw batchFailure;
                     }
                 }
 
                 if (counts.length != items.size()) {
                     throw new SQLException(
-                            "Số update counts không khớp số input");
+                            "Update counts length does not match input size");
                 }
 
                 long affectedRows = 0;
@@ -286,18 +286,18 @@ public final class InventoryBatchImporter {
                         unknownCounts++;
                     } else {
                         throw new SQLException(
-                                "Batch có mã kết quả không thành công: "
+                                "Batch has unsuccessful result code: "
                                         + count);
                     }
                 }
 
-                // Với INSERT từng hàng, kết quả 0 không phù hợp
-                // với hợp đồng ví dụ này. Nếu driver không công bố
-                // số hàng, SUCCESS_NO_INFO vẫn được chấp nhận.
+                // For single-row INSERT, a count of 0 violates this
+                // example's contract. If the driver withholds row
+                // counts, SUCCESS_NO_INFO is still accepted.
                 for (int count : counts) {
                     if (count == 0) {
                         throw new SQLException(
-                                "INSERT thành công về SQL nhưng count = 0");
+                                "INSERT succeeded at SQL level but count = 0");
                     }
                 }
 
@@ -318,8 +318,8 @@ public final class InventoryBatchImporter {
 
                 throw failure;
             } finally {
-                // Chỉ chuyển lại autoCommit sau khi transaction
-                // được giải quyết thành công (commit/rollback).
+                // Restore autoCommit only after the transaction
+                // has been cleanly resolved (committed/rolled back).
                 if (transactionResolved) {
                     try {
                         connection.setAutoCommit(true);
@@ -348,35 +348,35 @@ public final class InventoryBatchImporter {
                     || item.sku().length() > 80
                     || item.quantity() <= 0) {
                 throw new IllegalArgumentException(
-                        "ImportItem không hợp lệ ở index " + i);
+                        "Invalid ImportItem at index " + i);
             }
         }
     }
 }
 ```
 
-**Điểm cần hiểu trong ví dụ:**
+**Key points in the example:**
 
-- Tất cả phần tử dùng cùng một `PreparedStatement` và một `Connection`. `executeBatch()` có thể thực thi một số câu lệnh trước khi ném `BatchUpdateException`; khối `catch` ngoài vẫn rollback **toàn transaction**.
-- `validate` chỉ kiểm tra cú pháp dữ liệu cơ bản trước khi mở connection; constraint `PRIMARY KEY` tại DB vẫn là nguồn xác định duy nhất khi có cạnh tranh đồng thời. Hai item trùng `requestId` trong cùng batch cũng sẽ dẫn tới lỗi constraint nếu DB thực thi cả hai.
-- Các count không âm được cộng vào `reportedAffectedRows`, còn `SUCCESS_NO_INFO` tăng `commandsWithoutCount`. Vì vậy `reportedAffectedRows` **không phải tổng chính xác** nếu `commandsWithoutCount > 0`.
-- Với ví dụ `INSERT` một hàng cho mỗi input, update count `0` là tín hiệu bất thường cần kiểm tra; cách quyết định có lỗi hay không sẽ khác nếu SQL dùng `ON CONFLICT DO NOTHING` hoặc câu `UPDATE` được phép tác động 0 hàng.
-- `Connection` có thể thuộc pool. Phải hoàn thành `commit`/`rollback` trước khi trả về pool. Nếu rollback thất bại, code **không** gọi `setAutoCommit(true)`, bởi thay đổi trạng thái auto-commit khi còn giao dịch chưa giải quyết có thể commit ngoài ý muốn.
-- Nếu `commit()` thành công nhưng thao tác khôi phục `autoCommit` hoặc `close()` gặp lỗi, người gọi vẫn có thể thấy exception **sau khi dữ liệu đã commit**. Với hệ thống quan trọng, cần có request ID và cách đối soát riêng.
+- All elements share one `PreparedStatement` and one `Connection`. `executeBatch()` may run several statements before throwing `BatchUpdateException`; the outer `catch` block still rolls back **the entire transaction**.
+- `validate` performs only basic syntactic data checks before opening a connection; the `PRIMARY KEY` constraint in the DB remains the authoritative check under concurrency. Two items with the same `requestId` in the same batch will also trigger a constraint failure if the DB executes both.
+- Non-negative counts are summed into `reportedAffectedRows`, while `SUCCESS_NO_INFO` increments `commandsWithoutCount`. Therefore `reportedAffectedRows` is **not the exact total** if `commandsWithoutCount > 0`.
+- For single-row-per-input `INSERT`s here, an update count of `0` is an anomaly to investigate; deciding whether it is an error differs if SQL uses `ON CONFLICT DO NOTHING` or an `UPDATE` allowed to match 0 rows.
+- The `Connection` may come from a pool. You must finish `commit`/`rollback` before returning it to the pool. If rollback fails, the code **does not** call `setAutoCommit(true)`, because toggling auto-commit while an unresolved transaction remains open could trigger an unintended commit.
+- If `commit()` succeeds but restoring `autoCommit` or `close()` throws an error, the caller still receives an exception **after the data has committed**. Critical systems need request IDs and dedicated reconciliation.
 
-Bản thân transaction chỉ bảo đảm all-or-nothing nếu **DB engine, bảng và loại câu lệnh hỗ trợ transaction phù hợp**. Các DDL có implicit commit, thao tác bên ngoài DB hoặc bảng/engine không có transaction có thể không rollback theo mong muốn. Cần kiểm thử bằng DB thật thay vì chỉ xem code.
+A transaction guarantees all-or-nothing only if **the DB engine, tables, and statement types properly support transactions**. DDL with implicit commits, external non-DB operations, or non-transactional storage engines may not roll back as desired. Test against a real DB rather than relying on code inspection alone.
 
-### 6.2. Kết quả sau rollback là gì?
+### 6.2. What Is the State After Rollback?
 
-Giả sử `req-101` và `req-102` được thực thi trước khi phần tử index 2 thất bại, mảng update counts ghi nhận chúng thành công. Nếu `connection.rollback()` thành công trong DB hỗ trợ transaction, các bản ghi mới do **giao dịch này** tạo ra được hoàn tác; bản ghi đã tồn tại từ transaction khác vẫn giữ nguyên.
+Suppose `req-101` and `req-102` executed before index 2 failed, and the update counts array recorded them as successful. If `connection.rollback()` succeeds on a transactional DB, new records created by **this transaction** are undone; existing records from other transactions remain untouched.
 
-Để kiểm chứng, mở **kết nối mới sau khi hàm kết thúc** và truy vấn theo `request_id`. Không coi việc `getUpdateCounts()` trả số dương là bằng chứng dữ liệu còn tồn tại sau rollback.
+To verify, open a **fresh connection after the method completes** and query by `request_id`. Never treat positive values in `getUpdateCounts()` as proof that data survived a rollback.
 
-## 7. Đọc và báo cáo vị trí lỗi trong BatchUpdateException
+## 7. Reading and Reporting Failure Positions in `BatchUpdateException`
 
-### 7.1. Bộ phân tích trạng thái được driver báo cáo
+### 7.1. Parser for Driver-Reported Statuses
 
-Một chức năng chẩn đoán có thể gắn mỗi phần tử trong `getUpdateCounts()` với **vị trí input** tương ứng. Để tránh lộ dữ liệu nhạy cảm, ví dụ chỉ trả chỉ số:
+A diagnostic utility can pair each element of `getUpdateCounts()` with its corresponding **input position**. To avoid exposing sensitive data, this example returns only indices:
 
 ```java
 import java.sql.BatchUpdateException;
@@ -400,7 +400,7 @@ public final class BatchDiagnostics {
         for (int i = 0; i < submittedCommands; i++) {
             if (i >= counts.length) {
                 reports.add(new Report(
-                        i, "Không có update count từ driver"));
+                        i, "No update count from driver"));
                 continue;
             }
 
@@ -408,13 +408,13 @@ public final class BatchDiagnostics {
             String status;
 
             if (count == Statement.EXECUTE_FAILED) {
-                status = "Driver báo EXECUTE_FAILED";
+                status = "Driver reported EXECUTE_FAILED";
             } else if (count == Statement.SUCCESS_NO_INFO) {
-                status = "Driver báo thành công, không rõ số hàng";
+                status = "Driver reported success, row count unknown";
             } else if (count >= 0) {
-                status = "Driver báo tác động " + count + " hàng";
+                status = "Driver reported " + count + " affected rows";
             } else {
-                status = "Mã trạng thái chưa được nhận diện: " + count;
+                status = "Unrecognized status code: " + count;
             }
 
             reports.add(new Report(i, status));
@@ -425,21 +425,21 @@ public final class BatchDiagnostics {
 }
 ```
 
-Hàm `inspect` diễn giải thông tin có trong mảng chứ **không** quyết định trạng thái commit. Ví dụ `counts = [1, 1]` với 4 input tạo báo cáo có count cho index 0–1, và “không có update count” cho 2–3. Nếu driver tuân theo chính sách dừng tại phần tử lỗi, index 2 là vị trí thất bại và 3 chưa được thử; khi mất kết nối hoặc driver tối ưu hóa batch, vẫn phải dựa vào tài liệu driver và bằng chứng DB để khẳng định điều gì đã thực sự xảy ra.
+`inspect` interprets what is present in the array rather than determining commit status. For instance, `counts = [1, 1]` with 4 inputs produces reports with counts for indices 0–1, and "No update count" for 2–3. If the driver obeys stop-at-error semantics, index 2 is the failing position and 3 was not attempted; on connection drops or driver batch rewrites, rely on driver documentation and DB evidence to confirm what actually happened.
 
-Không nên viết:
+Avoid writing:
 
 ```java
-// Sai: phần tử không có count bị coi chắc chắn là chưa ghi,
-// hoặc count > 0 bị coi chắc chắn là đã commit.
+// Wrong: entries without a count are assumed definitely unwritten,
+// or count > 0 is assumed definitely committed.
 boolean persisted = i < counts.length && counts[i] > 0;
 ```
 
-Một nhãn báo cáo hữu ích hơn là **driverReportedSuccess**, **driverReportedFailure**, **notReported** và một trường riêng cho **transactionOutcome** (`COMMITTED`, `ROLLED_BACK`, `UNKNOWN`). Nếu transaction đã rollback thành công, mọi phần tử trước đó được báo thành công cũng không còn là dữ liệu mới đã commit của transaction này.
+More useful reporting labels are **driverReportedSuccess**, **driverReportedFailure**, **notReported**, plus a separate field for **transactionOutcome** (`COMMITTED`, `ROLLED_BACK`, `UNKNOWN`). Once a transaction rolls back cleanly, previously reported successful items are no longer newly committed data from this transaction.
 
-### 7.2. Xem SQLState, vendor code và chuỗi lỗi
+### 7.2. Inspecting `SQLState`, Vendor Code, and Exception Chain
 
-`BatchUpdateException` là `SQLException`, nên có các API:
+`BatchUpdateException` is an `SQLException`, so it exposes these APIs:
 
 ```java
 System.out.println("SQLState: " + failure.getSQLState());
@@ -456,44 +456,44 @@ for (SQLException e = failure;
 }
 ```
 
-Đoạn này giả định biến `failure` là `BatchUpdateException`, cần import `java.sql.SQLException`. Trong môi trường sản xuất, không nên `System.out` một cách tùy tiện; hãy dùng logger có request ID, tên thao tác, chỉ số batch và thông tin chẩn đoán đã loại dữ liệu nhạy cảm.
+This snippet assumes `failure` is a `BatchUpdateException` and requires importing `java.sql.SQLException`. In production, do not dump freely to `System.out`; use a structured logger carrying request ID, operation name, batch index, and sanitized diagnostics.
 
-Các nhóm `SQLState` thường hữu ích gồm **`23`** (vi phạm ràng buộc), **`22`** (dữ liệu không hợp lệ/chuyển đổi), **`42`** (cú pháp hoặc quy tắc truy cập SQL), **`08`** (kết nối) và **`40`** (transaction rollback). Mã đầy đủ, phân loại exception và cách xử lý có thể khác giữa driver và DB; không được suy luận lỗi nào cũng nên retry.
+Commonly useful `SQLState` classes include **`23`** (constraint violation), **`22`** (invalid data/conversion), **`42`** (SQL syntax or access rule), **`08`** (connection), and **`40`** (transaction rollback). Full codes, exception subtypes, and handling can vary by driver and DB; never assume every error class is safe to retry.
 
-Với số lượng hàng có thể vượt giới hạn `int`, cân nhắc `executeLargeBatch()` và `BatchUpdateException.getLargeUpdateCounts()`, kiểm thử driver thực tế trước khi dùng.
+When row counts can exceed `int` limits, consider `executeLargeBatch()` and `BatchUpdateException.getLargeUpdateCounts()`, testing against the real driver before adoption.
 
-## 8. Khi nghiệp vụ cho phép một phần batch thành công
+## 8. When Business Rules Allow Partial Batch Success
 
-Không phải mọi tác vụ nhập dữ liệu đều đòi hỏi all-or-nothing. Ví dụ import 10.000 dòng CSV có thể cần ghi những dòng hợp lệ và trả báo cáo các dòng sai. Trong trường hợp đó, phải **thiết kế đơn vị commit** rõ ràng thay vì phó mặc cho hành vi tiếp tục/dừng của driver.
+Not every import task requires all-or-nothing. For instance, importing 10,000 CSV rows may need to save valid rows and return a report of invalid ones. In that scenario, **design the commit unit** explicitly rather than leaving it to the driver's stop/continue behavior.
 
-### 8.1. Ba chính sách phổ biến
+### 8.1. Three Common Policies
 
-| Chính sách | Cách triển khai | Ưu điểm | Hạn chế |
+| Policy | Implementation | Advantages | Drawbacks |
 |---|---|---|---|
-| **All-or-nothing cho toàn lô** | Một transaction; lỗi thì rollback toàn bộ | Đơn giản để bảo đảm đồng bộ nghiệp vụ | Một hàng xấu khiến cả lô không được lưu |
-| **Từng chunk nguyên tử** | Chia thành các nhóm, mỗi nhóm một transaction | Giới hạn bộ nhớ/transaction, dễ retry nhóm đã rollback | Có thể đã commit các chunk trước khi chunk sau lỗi |
-| **Từng bản ghi độc lập** | Tách transaction cho từng item; ghi trạng thái từng item | Biết rõ bản ghi nào thành công/thất bại khi có kết quả rõ ràng | Nhiều lượt DB, có thể chậm hơn; vẫn phải xử lý mất kết nối lúc commit |
+| **All-or-nothing for the whole batch** | One transaction; roll back everything on failure | Simple to guarantee business consistency | One bad row prevents saving the entire batch |
+| **Atomic per chunk** | Split into groups, one transaction per group | Bounds memory/transaction size; easy to retry rolled-back chunks | Earlier chunks may commit before a later chunk fails |
+| **Independent per record** | Separate transaction per item; record status per item | Exact clarity on which record succeeded/failed when outcomes are known | More DB round trips, potentially slower; still must handle commit connection drops |
 
-Cách chọn phụ thuộc yêu cầu của dữ liệu. Với chuyển tiền hoặc các hàng phải luôn đồng bộ với nhau, chỉ rollback các phần tử lỗi là **không đủ**. Với import độc lập, chấp nhận một số hàng thành công có thể hữu ích hơn.
+The right choice depends on data requirements. For money transfers or rows that must stay mutually consistent, rolling back only failed items is **insufficient**. For independent imports, accepting partial successes can be more practical.
 
-### 8.2. Chiến lược thử batch, rollback chunk lỗi, rồi xử lý lại từng hàng
+### 8.2. Strategy: Try Batch, Roll Back Failing Chunk, Then Reprocess Row-by-Row
 
-Một cách xây dựng công cụ import chấp nhận lỗi từng dòng:
+One way to build an import tool that tolerates per-row errors:
 
-1. Chia input thành các **chunk** có kích thước giới hạn, ví dụ tối đa 200 item/chunk.
-2. Mở transaction cho từng chunk, thực thi batch.
-3. Nếu thành công, kiểm tra kết quả và commit chunk.
-4. Nếu xảy ra `BatchUpdateException`, **rollback cả chunk** rồi đánh dấu chunk chưa được commit.
-5. Sau rollback thành công, xử lý các phần tử trong chunk bằng **transaction riêng** (hoặc savepoint có hợp đồng rõ ràng) để xác định item hợp lệ và báo item lỗi.
-6. Lưu trạng thái theo `request_id` ổn định; nếu kết quả commit không chắc chắn, đối soát trước khi gửi lại.
+1. Split input into bounded **chunks**, e.g., up to 200 items/chunk.
+2. Open a transaction per chunk and execute the batch.
+3. On success, verify results and commit the chunk.
+4. On `BatchUpdateException`, **roll back the entire chunk** and mark the chunk uncommitted.
+5. After rollback succeeds, process items in that chunk in **individual transactions** (or savepoints with a clear contract) to identify valid items and report failing ones.
+6. Persist status keyed by a stable `request_id`; if commit outcome is uncertain, reconcile before resubmitting.
 
-Lợi ích: không phụ thuộc việc driver đã dừng hay tiếp tục sau phần tử lỗi để quyết định **phần nào đã commit**. Chi phí: lô có lỗi có thể cần thực thi thêm nhiều câu SQL. Việc retry đơn lẻ phải tuân theo bất biến nghiệp vụ và cơ chế idempotency; không được làm lại vô điều kiện những lệnh có thể đã được commit.
+Benefit: avoids relying on whether the driver stopped or continued after an error to know **what committed**. Cost: chunks with errors require executing additional SQL statements. Single-item retries must honor business invariants and idempotency; never unconditionally rerun commands that might have committed.
 
-**Quan trọng:** Sau một `BatchUpdateException`, một số DB (điển hình PostgreSQL) có thể đánh dấu transaction đang thất bại. Không thể cứ bắt exception rồi tiếp tục chạy `executeUpdate()` trong transaction đó mà không thực hiện rollback hợp lệ.
+**Important:** After a `BatchUpdateException`, some DBs (notably PostgreSQL) mark the active transaction as aborted. You cannot simply catch the exception and keep running `executeUpdate()` inside that same transaction without performing a valid rollback.
 
-### 8.3. Savepoint cho phạm vi phục hồi nhỏ hơn
+### 8.3. Savepoints for Smaller Recovery Scopes
 
-Nếu DB và driver hỗ trợ `Savepoint`, có thể tạo checkpoint trước batch:
+If the DB and driver support `Savepoint`, you can set a checkpoint before a batch:
 
 ```java
 Savepoint beforeBatch = connection.setSavepoint();
@@ -502,109 +502,109 @@ try {
     statement.executeBatch();
 } catch (BatchUpdateException failure) {
     connection.rollback(beforeBatch);
-    // Batch đã được hoàn tác tới savepoint;
-    // ở đây mới được quyết định thử lệnh riêng lẻ
-    // hoặc thông báo lỗi, theo hợp đồng nghiệp vụ.
+    // The batch has been rolled back to the savepoint;
+    // only here can you decide to try individual commands
+    // or report the error, per your business contract.
 }
 ```
 
-Đoạn này cần import `java.sql.Savepoint` và `java.sql.BatchUpdateException`. `connection` phải ở chế độ transaction tường minh (`autoCommit=false`) và `statement` là statement đã thêm batch. Chỉ tiếp tục nếu `rollback(beforeBatch)` **thành công** và trạng thái DB hợp lệ. Nếu rollback về savepoint cũng lỗi, phải để tầng điều phối cố gắng rollback toàn bộ.
+This snippet requires importing `java.sql.Savepoint` and `java.sql.BatchUpdateException`. `connection` must be in manual transaction mode (`autoCommit=false`) and `statement` is the statement holding the batch. Continue only if `rollback(beforeBatch)` **succeeds** and the DB state is healthy. If rolling back to the savepoint also fails, let the outer coordinator attempt a full rollback.
 
-`Savepoint` **không tự commit** phần trước checkpoint; transaction bên ngoài vẫn phải được commit/rollback. `Connection.getMetaData().supportsSavepoints()` có thể cung cấp tín hiệu khả năng hỗ trợ, nhưng cần kiểm thử cùng loại câu SQL và driver cụ thể. Tránh dùng savepoint như phương thức chữa mọi loại lỗi mạng/commit không rõ kết quả.
+`Savepoint` **does not auto-commit** anything prior to the checkpoint; the outer transaction must still be committed or rolled back. `Connection.getMetaData().supportsSavepoints()` gives a capability hint, though you must test with your exact SQL statements and driver. Avoid treating savepoints as a cure-all for network drops or uncertain commit outcomes.
 
-### 8.4. Vì sao không “commit những lệnh đã báo thành công” ngay?
+### 8.4. Why Not Immediately "Commit Commands Reported as Successful"?
 
-Trường hợp một batch đã có lỗi, thao tác commit các lệnh trước đó có thể:
+When a batch encounters an error, trying to commit the preceding commands can:
 
-- Trái với yêu cầu nghiệp vụ phải nhập đủ cả bộ dữ liệu.
-- Không khả thi vì DB đã đánh dấu transaction ở trạng thái lỗi và yêu cầu rollback.
-- Bỏ sót lệnh chưa được thử và không phản ánh đủ kết quả của batch.
-- Làm sai quan hệ giữa các hàng, ví dụ insert cha thành công nhưng insert con thất bại.
-- Khó đối soát nếu driver dùng batch rewrite hoặc response không đầy đủ.
+- Violate a business requirement to import the complete dataset together.
+- Be impossible because the DB marked the transaction aborted and requires rollback.
+- Skip unattempted commands and fail to reflect the full batch outcome.
+- Corrupt relationships across rows, such as saving a parent row when child inserts failed.
+- Complicate reconciliation if the driver rewrote the batch or returned incomplete responses.
 
-Nếu mục tiêu là nhập dữ liệu từng phần, hãy tạo **quy tắc commit rõ ràng từ đầu**, theo item hoặc chunk, và xác định cách lưu báo cáo lỗi. Không suy ra chiến lược commit từ một mảng counts tình cờ trả về.
+If your goal is partial data ingestion, establish **explicit commit rules upfront**, per item or per chunk, and define how error reports are persisted. Never derive a commit strategy ad hoc from whatever counts array happens to come back.
 
-## 9. Retry, idempotency và tính nhất quán sau lỗi
+## 9. Retries, Idempotency, and Post-Error Consistency
 
-### 9.1. Có nên chạy lại cả batch?
+### 9.1. Should You Rerun the Entire Batch?
 
-Không có câu trả lời “luôn retry” hoặc “không bao giờ retry”. Cần phân biệt:
+There is no "always retry" or "never retry" rule. Distinguish the scenarios:
 
-| Tình huống | Quyết định an toàn hơn |
+| Situation | Safer decision |
 |---|---|
-| `UNIQUE`, `FOREIGN KEY`, `CHECK` hoặc dữ liệu sai kiểu | Sửa dữ liệu/xung đột; retry nguyên trạng thường sẽ lặp lỗi |
-| Lỗi cú pháp hoặc tên cột sai | Sửa SQL/schema; không retry vô hạn |
-| Deadlock hoặc lỗi serialization khi transaction rollback thành công | Có thể retry **toàn transaction mới** với giới hạn lượt và backoff, nếu nghiệp vụ cho phép |
-| Mất kết nối trước khi gửi bất kỳ SQL nào | Có thể kết nối lại và thử theo chính sách |
-| Mất kết nối sau `executeBatch()` hoặc quanh `commit()` | Kết quả có thể **không xác định**; cần đối soát, không gửi lại mù quáng |
-| Một `UPDATE` trả count `0` | Kiểm tra hợp đồng nghiệp vụ; đôi khi là trạng thái bình thường, đôi khi là xung đột |
+| `UNIQUE`, `FOREIGN KEY`, `CHECK`, or type-mismatch data error | Fix the data or conflict; retrying verbatim will usually fail again |
+| Syntax error or invalid column name | Fix SQL/schema; do not retry indefinitely |
+| Deadlock or serialization failure when the transaction rolled back cleanly | Can retry **a fresh full transaction** with bounded attempts and backoff, if business rules allow |
+| Connection lost before any SQL was sent | Can reconnect and retry per policy |
+| Connection lost after `executeBatch()` or around `commit()` | Outcome may be **unknown**; reconcile rather than resending blindly |
+| An `UPDATE` returns count `0` | Check business contract; sometimes normal, sometimes a conflict |
 
-Dùng retry **có giới hạn** (số lần, thời gian, backoff và logging) nếu chứng minh được an toàn. Driver có thể dùng subclass `SQLTransientException`, nhưng tên class này chỉ là gợi ý khả năng tạm thời, không chứng minh một `INSERT` có thể gửi lại mà không ghi trùng.
+Use **bounded** retries (max attempts, time limit, backoff, and logging) when proven safe. Drivers may throw subclasses of `SQLTransientException`, yet that class hierarchy is only a transience hint—it does not prove an `INSERT` can be re-sent without creating duplicates.
 
-### 9.2. Dùng khóa yêu cầu ổn định để đối soát
+### 9.2. Using a Stable Request Key for Reconciliation
 
-Bảng ví dụ có `request_id PRIMARY KEY`. Trước khi retry một batch có kết quả commit chưa rõ, hệ thống có thể kiểm tra những `request_id` tương ứng trong DB bằng một **kết nối hợp lệ mới**, rồi đối chiếu trạng thái nhập.
+The sample table has `request_id PRIMARY KEY`. Before retrying a batch whose commit outcome is unclear, the system can inspect those `request_id` values in the DB over a **fresh valid connection** and reconcile import status.
 
-Tuy nhiên, chỉ kiểm tra tồn tại `request_id` vẫn chưa đủ nếu cùng khóa có thể gắn với **payload khác**. Một cơ chế idempotency chặt chẽ phải xác nhận khóa, nội dung nghiệp vụ và trạng thái xử lý thuộc cùng một yêu cầu. Nếu lệnh ghi có tác động phụ như cộng số lượng tồn kho, cần bảo đảm thao tác đó cũng không bị áp dụng hai lần.
+However, checking only whether `request_id` exists is insufficient if the same key could carry a **different payload**. Strict idempotency must verify that the key, business payload, and processing state belong to the same request. If writes carry side effects such as adding stock quantities, ensure those effects are never applied twice.
 
-Nếu yêu cầu hỗ trợ bỏ qua khóa trùng bằng `ON CONFLICT DO NOTHING`, `INSERT IGNORE` hoặc `MERGE`, đó là **cú pháp và ngữ nghĩa riêng DB**. Những cú pháp này có thể tạo update count `0` một cách bình thường; phải viết lại chính sách kiểm tra counts theo hợp đồng SQL cụ thể.
+If the requirement supports ignoring duplicate keys via `ON CONFLICT DO NOTHING`, `INSERT IGNORE`, or `MERGE`, those use **DBMS-specific syntax and semantics**. They can legitimately produce update count `0`, requiring you to adapt count-checking rules to that SQL contract.
 
-## 10. Batch và transaction liên quan đến hiệu năng như thế nào?
+## 10. How Batching and Transactions Affect Performance
 
-Batch giúp giảm chi phí gọi lệnh lặp lại, nhưng không phải càng nhiều phần tử trong một batch càng tốt. Những yếu tố cần cân nhắc:
+Batching cuts repeated statement-call overhead, though stuffing more elements into a single batch is not always better. Factors to weigh:
 
-- **Chunk size:** batch quá lớn có thể dùng nhiều bộ nhớ, làm transaction kéo dài, tăng thời gian giữ khóa và khó khôi phục sau lỗi. Thử các cỡ thực tế (ví dụ 100, 500, 1.000) bằng phép đo thay vì chọn một con số cố định cho mọi DB.
-- **Ranh giới commit:** commit mỗi chunk làm giảm thời gian giữ transaction nhưng có nghĩa các chunk trước có thể đã được lưu khi chunk sau thất bại. Ghi rõ trạng thái mỗi chunk.
-- **Batch rewrite:** một số driver có tùy chọn gộp nhiều `INSERT` thành SQL nhiều hàng; nó có thể thay đổi hiệu năng cũng như cách phân bố update counts và generated keys. Kiểm thử trên cùng driver, version và cấu hình triển khai.
-- **Chỉ số và constraint:** batch có thể thất bại do `UNIQUE`, `CHECK`, `FOREIGN KEY` hoặc deadlock; giảm network round-trip không xóa được các kiểm tra dữ liệu đó.
-- **Tài nguyên:** dùng `try-with-resources`, không giữ `ResultSet` hay `PreparedStatement` mở quá lâu. Với statement tái sử dụng theo chunk, `clearBatch()` giúp dọn danh sách lệnh còn giữ khi cần; hành vi reset và lỗi của driver cần được xác nhận.
-- **Đo đầu-cuối:** đánh giá tốc độ hàng/giây, độ trễ, phân bổ bộ nhớ, số transaction bị rollback và số lần retry. Một thiết kế nhanh ở tình huống hoàn toàn thành công có thể rất tốn kém khi 1% input chứa lỗi.
+- **Chunk size:** overly large batches consume more memory, lengthen transactions, extend lock durations, and complicate recovery. Test realistic sizes (e.g., 100, 500, 1,000) via benchmarking instead of picking one fixed constant for every DB.
+- **Commit boundary:** committing per chunk shortens transaction duration, meaning earlier chunks stay saved if a later chunk fails. Record each chunk's state clearly.
+- **Batch rewrite:** some drivers offer options to combine multiple `INSERT` statements into multi-row SQL; this can alter throughput as well as how update counts and generated keys are returned. Test under the exact driver, version, and deployment config.
+- **Indexes and constraints:** batches can still hit `UNIQUE`, `CHECK`, `FOREIGN KEY`, or deadlocks; fewer network round trips do not remove those checks.
+- **Resources:** use `try-with-resources`; do not leave `ResultSet` or `PreparedStatement` open unnecessarily long. With a statement reused across chunks, `clearBatch()` clears retained pending commands when needed; verify driver reset and error behavior.
+- **End-to-end measurement:** evaluate committed rows/second, latency, memory allocation, rolled-back transactions, and retry counts. A design that runs fast on 100% clean input can become very expensive when 1% of input contains errors.
 
-### Generated keys trong batch
+### Generated Keys in Batches
 
-Có thể tạo `PreparedStatement` bằng `Statement.RETURN_GENERATED_KEYS` rồi gọi `getGeneratedKeys()` sau batch. Tuy nhiên, **không** mặc định mọi driver trả đủ N khóa và giữ thứ tự 1–1 với N input khi batch chứa lỗi hoặc có batch rewrite. Nếu cần liên kết chắc chắn kết quả với dữ liệu gốc, nên có khóa nghiệp vụ/mã tương quan ổn định và kiểm thử cơ chế trả khóa trên DB/driver mục tiêu.
+You can create a `PreparedStatement` with `Statement.RETURN_GENERATED_KEYS` and call `getGeneratedKeys()` after the batch. However, **never** assume every driver returns all N keys in exact 1-to-1 order with the N inputs when a batch errors or uses batch rewriting. To reliably correlate outputs back to inputs, use a stable business/correlation key and test key retrieval on your target DB/driver.
 
-## 11. Kiểm thử tích hợp: tạo lỗi có chủ đích
+## 11. Integration Testing: Inducing Intentional Errors
 
-Nên dùng DB và driver gần môi trường thật, thực hiện thao tác với dữ liệu mẫu độc lập rồi kiểm tra từ một connection mới sau khi transaction đã kết thúc.
+Use a DB and driver close to production, operate on isolated sample data, and inspect results from a fresh connection after the transaction completes.
 
-| Trường hợp | Kịch bản | Điều cần xác nhận |
+| Case | Scenario | What to confirm |
 |---|---|---|
-| Batch toàn bộ hợp lệ | Bốn request ID khác nhau, quantity dương | Counts hợp lệ, số hàng đúng hợp đồng, commit thành công |
-| Một phần tử trùng khóa | Index 2 trùng `request_id` | Nhận `BatchUpdateException`; ghi nhận counts, SQLState, vị trí lỗi và rollback |
-| Lỗi ở phần tử đầu tiên | Index 0 trùng khóa | Mảng count có thể rỗng hoặc có mã lỗi tùy driver; không mặc định phần tử sau đã chạy |
-| Lỗi ở phần tử cuối | Index cuối vi phạm `CHECK` | Kiểm tra các lệnh trước có count nhưng vẫn rollback khi all-or-nothing |
-| Driver tiếp tục sau lỗi | Cấu hình/DB hỗ trợ | Nhận `EXECUTE_FAILED` ở phần tử lỗi và xem các phần tử sau |
-| `SUCCESS_NO_INFO` | Driver hoặc dạng batch trả mã này | Không cộng `-2` vào tổng; vẫn hiểu là driver báo thành công |
-| `UPDATE` khớp 0 hàng | Dùng batch `UPDATE ... WHERE id=?` | SQL có thể thành công nhưng nghiệp vụ cần quyết định count `0` |
-| Batch lỗi trong transaction | Lỗi tại phần tử giữa | Sau rollback, không tồn tại bản ghi mới nào của lô |
-| Import theo chunk | Chunk 1 thành công, chunk 2 thất bại | Trạng thái commit khác nhau giữa các chunk được biểu diễn rõ |
-| Lỗi mất kết nối quanh commit | Fault injection trong môi trường thử | Kết quả được ghi `UNKNOWN`; không retry tạo dữ liệu trùng |
-| Lỗi rollback | Giả lập lỗi hoặc dùng môi trường kiểm soát | Giữ lỗi gốc và thông tin suppressed exception |
-| Retry có ID ổn định | Gửi lại yêu cầu sau khi trạng thái commit rõ | Không ghi trùng hoặc nhân đôi tác động nghiệp vụ |
+| Fully valid batch | Four distinct request IDs, positive quantities | Valid counts, row count matches contract, commit succeeds |
+| One duplicate-key item | Index 2 duplicates `request_id` | Throws `BatchUpdateException`; capture counts, `SQLState`, error index, and roll back |
+| Failure at first element | Index 0 duplicates key | Count array may be empty or contain error codes depending on driver; do not assume later items ran |
+| Failure at last element | Last index violates `CHECK` | Confirm prior items got counts yet roll back under all-or-nothing |
+| Driver continues after error | Supported config/DB | Receives `EXECUTE_FAILED` at failing item and inspects subsequent items |
+| `SUCCESS_NO_INFO` | Driver or batch mode returning this code | Do not add `-2` to totals; still treat as driver-reported success |
+| `UPDATE` matches 0 rows | Run batch `UPDATE ... WHERE id=?` | SQL succeeds, while business logic decides how to handle `0` |
+| Batch fails inside transaction | Error at middle element | After rollback, zero new rows from the batch exist |
+| Chunked import | Chunk 1 succeeds, chunk 2 fails | Distinct commit states between chunks are accurately represented |
+| Connection loss around commit | Fault injection in test environment | Outcome recorded as `UNKNOWN`; no duplicate-creating retry |
+| Rollback failure | Simulated error or controlled fault | Preserves original exception and suppressed rollback error |
+| Retry with stable ID | Resubmits after commit state is resolved | No duplicate writes or doubled business side effects |
 
-### Một phép kiểm thử cụ thể
+### A Concrete Test Walkthrough
 
-Với 4 item ở phần 2:
+Using the 4 items from Section 2:
 
-1. Tạo bảng `inventory_imports` trống và xác minh chưa có `req-101`, `req-102`, `req-103`.
-2. Gọi `importAll(items)`; phần tử index 2 gây vi phạm khóa duy nhất nếu hai insert đầu thành công trong transaction.
-3. Bắt `BatchUpdateException` hoặc `SQLException` thích hợp, xem `getUpdateCounts()` khi exception thực sự là `BatchUpdateException`; **không** yêu cầu cứng một hình dạng mảng cho mọi driver.
-4. Sau khi runner rollback và đóng connection, dùng **connection mới** để kiểm tra không còn hàng mới nào của lô.
-5. Sửa request ID phần tử index 2 thành `req-104`, chạy lại từ đầu và kiểm tra cả 4 hàng được lưu đúng một lần.
+1. Create an empty `inventory_imports` table and verify `req-101`, `req-102`, `req-103` do not exist.
+2. Call `importAll(items)`; index 2 triggers a unique key violation if the first two inserts succeed in the transaction.
+3. Catch `BatchUpdateException` or the appropriate `SQLException`, inspect `getUpdateCounts()` when the exception is indeed `BatchUpdateException`; **do not** hardcode one array shape across all drivers.
+4. After the runner rolls back and closes the connection, use a **fresh connection** to verify no new rows from the batch remain.
+5. Change index 2's request ID to `req-104`, rerun from scratch, and verify all 4 rows are saved once.
 
-Trong một số hệ quản trị, kiểu exception hoặc mức chi tiết báo cáo có thể khác. Kiểm thử phải đánh giá **ngữ nghĩa dữ liệu cuối cùng** cùng với thông tin chẩn đoán, không chỉ so sánh chuỗi thông báo exception.
+Across DBMSs, exception subtypes or reporting granularity may differ. Tests must evaluate **final data semantics** alongside diagnostic info, rather than matching exception message strings verbatim.
 
-## 12. Checklist xử lý lô có lỗi
+## 12. Checklist for Handling Failing Batches
 
-Khi một batch JDBC thất bại, lần lượt trả lời:
+When a JDBC batch fails, answer in order:
 
-1. **Lô đang chạy trong transaction nào?** `autoCommit` hiện ra sao, ai sở hữu `commit`/`rollback`, DB có hỗ trợ transaction cho bảng/lệnh này không?
-2. **Driver báo gì?** Có `BatchUpdateException` không; `getUpdateCounts()` dài bao nhiêu; có `SUCCESS_NO_INFO`, `EXECUTE_FAILED` hoặc lỗi thiếu count không?
-3. **Có thể tin vào thứ tự ánh xạ input không?** Xem driver, dạng SQL, tùy chọn batch rewrite và generated keys.
-4. **Nghiệp vụ yêu cầu tất cả cùng thành công hay cho phép một phần?** Chọn đơn vị commit là toàn lô, từng chunk hoặc từng bản ghi.
-5. **Rollback đã thành công chưa?** Nếu thất bại hoặc mất kết nối, giữ trạng thái chưa chắc chắn và đối soát.
-6. **Có được retry không?** Xem nguyên nhân, idempotency, request ID và khả năng commit đã xảy ra.
-7. **Đã kiểm chứng bằng connection độc lập sau transaction chưa?** Dữ liệu thực tế mới là cơ sở xác nhận kết quả.
+1. **What transaction was the batch running in?** What is `autoCommit`, who owns `commit`/`rollback`, and does the DB support transactions for this table/statement?
+2. **What did the driver report?** Was there a `BatchUpdateException`; how long is `getUpdateCounts()`; are there `SUCCESS_NO_INFO`, `EXECUTE_FAILED`, or missing counts?
+3. **Can input index ordering be trusted?** Check the driver, SQL shape, batch rewrite options, and generated keys behavior.
+4. **Does business logic require all-or-nothing or allow partial success?** Choose a commit unit of the whole batch, per chunk, or per record.
+5. **Did rollback succeed?** If it failed or the connection dropped, keep the state uncertain and reconcile.
+6. **Is a retry permitted?** Check root cause, idempotency, request IDs, and whether commit might already have occurred.
+7. **Did you verify on an independent connection after the transaction?** Actual database state is the ultimate source of truth.
 
-**Ghi nhớ:** `BatchUpdateException.getUpdateCounts()` cho biết **driver báo những lệnh nào được xử lý ra sao**, còn `commit()`/`rollback()` cùng việc kiểm tra DB xác định **những thay đổi nào còn tồn tại**. Thiết kế batch đúng phải giữ hai loại thông tin đó tách biệt và có chính sách xử lý rõ ràng khi kết quả chưa xác định.
+**Remember:** `BatchUpdateException.getUpdateCounts()` tells you **which commands the driver reported processing and how**, while `commit()`/`rollback()` plus database verification determine **which changes actually persist**. Sound batch design keeps those two facts separate and establishes clear policies when outcomes are uncertain.

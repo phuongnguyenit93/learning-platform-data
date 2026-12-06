@@ -1,31 +1,31 @@
-# Group: cung cấp điểm truy cập chung cho nhiều repository trong Sonatype Nexus
+# Group: providing a single access point for multiple repositories in Sonatype Nexus
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chuỗi build và phát hành, một dự án có thể cần đồng thời thư viện tự phát triển, bản release ổn định và package công khai. Nếu mỗi dự án tự cấu hình nhiều địa chỉ repository, việc kiểm soát nguồn phụ thuộc và chuyển đổi hạ tầng sẽ nhanh chóng trở nên phức tạp.
+In build and release pipelines, a project may simultaneously require internally developed libraries, stable releases, and public packages. If every project configures multiple repository addresses on its own, controlling dependency sources and migrating infrastructure quickly becomes unmanageable.
 
-**Group repository** của **Sonatype Nexus Repository** cung cấp một điểm truy cập thống nhất để **đọc và phân giải artifact** từ nhiều repository thành viên cùng định dạng. Bài thuộc chương **Mô hình repository** này giúp người học:
+A **group repository** in **Sonatype Nexus Repository** provides a unified endpoint to **read and resolve artifacts** across multiple member repositories of the same format. This lesson in the **Repository model** chapter helps learners:
 
-1. Phân biệt vai trò và quan hệ giữa `hosted`, `proxy` và `group`.
-2. Giải thích cách một yêu cầu Maven, npm hoặc Docker được phân giải qua group và các repository thành viên.
-3. Thiết kế group phù hợp cho development, CI và production, có cân nhắc thứ tự thành viên, xung đột tên package và phạm vi tin cậy.
-4. Cấu hình client sử dụng URL group để tải package, nhưng đưa artifact do CI build đến nơi publish được cấp quyền.
-5. Chẩn đoán các lỗi thường gặp: package không tìm thấy, lấy nhầm bản, metadata/cache chưa cập nhật, lỗi TLS, quyền truy cập hoặc Docker registry endpoint.
-6. Xác định ảnh hưởng của group đối với hiệu năng, lưu trữ, retention, backup và khả năng sẵn sàng của hệ thống.
+1. Distinguish the roles and relationships of `hosted`, `proxy`, and `group`.
+2. Explain how a Maven, npm, or Docker request is resolved through a group and its member repositories.
+3. Design suitable groups for development, CI, and production while accounting for member order, package name collisions, and trust boundaries.
+4. Configure clients to download packages via a group URL while directing CI-built artifacts to authorized publish endpoints.
+5. Diagnose common errors: missing packages, resolving the wrong version, stale metadata/cache, TLS issues, permissions, or Docker registry endpoints.
+6. Identify the impact of groups on performance, storage, retention, backups, and system availability.
 
-> **Giới hạn phiên bản:** Bài trình bày mô hình sử dụng phổ biến của Nexus Repository 3. Tên chức năng, giao diện cấu hình, định dạng được hỗ trợ, quy tắc phân giải và khả năng ghi qua group có thể khác theo phiên bản/edition. Khi triển khai thực tế, cần xác nhận trên phiên bản đang dùng; không áp dụng giả định của Maven nguyên xi cho npm hoặc Docker.
+> **Version scope:** This lesson covers common Nexus Repository 3 usage patterns. Feature names, configuration UIs, supported formats, resolution rules, and write-through-group capabilities can vary by version and edition. Always verify against your running version; never apply Maven assumptions verbatim to npm or Docker.
 
-## 1. Tại sao phải có group repository?
+## 1. Why have a group repository?
 
-Giả sử một ứng dụng Java cần ba nguồn dependency:
+Suppose a Java application needs three dependency sources:
 
-- Thư viện nội bộ đã phát hành của doanh nghiệp.
-- Bản snapshot đang được nhóm phát triển thử nghiệm.
-- Thư viện nguồn mở từ Maven Central qua proxy.
+- Internally released enterprise libraries.
+- Snapshot builds currently under active team testing.
+- Open-source libraries from Maven Central via a proxy.
 
-Nếu không có group, mỗi dự án hoặc pipeline phải biết nhiều endpoint và quy tắc chọn nguồn. Cấu hình rời rạc có thể gây tình trạng dự án A tải từ proxy của công ty, dự án B tải thẳng Internet, còn dự án C dùng một địa chỉ hosted cũ.
+Without a group, every project or pipeline must track multiple endpoints and source rules. Fragmented configs lead to situations where project A downloads from the company proxy, project B hits the Internet directly, and project C points to a legacy hosted URL.
 
-Với group, client có thể gửi yêu cầu đọc tới **một URL logic**; Nexus xử lý yêu cầu đối với các repository thành viên theo cơ chế định dạng và cấu hình.
+With a group, clients send read requests to **one logical URL**; Nexus resolves requests across member repositories according to format rules and configuration.
 
 ```mermaid
 flowchart LR
@@ -36,43 +36,43 @@ flowchart LR
     P["Proxy: maven-central"]
     UP["Maven Central"]
 
-    CI -->|"Đọc dependency"| GR
+    CI -->|"Read dependencies"| GR
     GR --> R
     GR --> S
     GR --> P
-    P -->|"Cache miss / metadata refresh khi cần"| UP
+    P -->|"Cache miss / metadata refresh as needed"| UP
 ```
 
-**Group tạo một điểm truy cập**, không đồng nghĩa tạo thêm một bản sao đầy đủ của mọi artifact. Byte được lưu và quản lý ở repository thành viên hoặc cache của proxy, còn group cung cấp lớp tổng hợp để client đọc.
+**A group provides an access point**, not an extra full copy of every artifact. Bytes are stored and managed inside member hosted repositories or proxy caches, while the group acts as the aggregation layer for client reads.
 
-### 1.1. So sánh ba loại repository
+### 1.1. Comparing the three repository types
 
-| Loại | Câu hỏi giải quyết | Nguồn nội dung | Tác vụ điển hình |
+| Type | Question answered | Content source | Typical operations |
 | --- | --- | --- | --- |
-| **Hosted** | Chúng ta sẽ lưu artifact do tổ chức xuất bản ở đâu? | Artifact được upload/publish vào Nexus | `mvn deploy`, `npm publish`, `docker push` vào endpoint phù hợp |
-| **Proxy** | Làm sao kiểm soát và cache gói từ repository bên ngoài? | Upstream và nội dung đã cache | Dependency download qua proxy; Nexus lấy từ upstream khi cần |
-| **Group** | Làm sao cho client đọc qua một địa chỉ chung? | Các hosted/proxy repository thành viên tương thích | Maven resolve dependency, npm install, Docker pull tùy cấu hình |
+| **Hosted** | Where do we store artifacts published by our organization? | Artifacts uploaded/published into Nexus | `mvn deploy`, `npm publish`, `docker push` to the appropriate endpoint |
+| **Proxy** | How do we govern and cache packages from external repositories? | Upstream and cached content | Downloading dependencies via proxy; Nexus fetches upstream when needed |
+| **Group** | How do clients read through a single shared address? | Compatible hosted/proxy member repositories | Maven dependency resolution, npm install, Docker pull as configured |
 
-Group đặc biệt hữu ích khi nhiều client **đọc** từ nhiều nguồn. Trong mô hình vận hành phổ biến, **job publish ghi trực tiếp vào hosted repository**, còn job build/triển khai đọc qua group. Một số khả năng ghi thông qua group có thể được hỗ trợ theo định dạng/phiên bản và cấu hình thành viên ghi đích; không mặc định rằng mọi group đều hỗ trợ publish.
+Groups are especially valuable when many clients **read** from multiple sources. In standard operations, **publish jobs write directly to hosted repositories**, whereas build/deploy jobs read through groups. Limited write-through-group capabilities may exist depending on format, version, and writable-member configuration; never assume every group supports publishing.
 
-### 1.2. Group không thực hiện những việc nào?
+### 1.2. What does a group NOT do?
 
-Group tự thân:
+By itself, a group:
 
-- Không biến mọi package bên ngoài thành package đã được kiểm duyệt an toàn.
-- Không tải trước toàn bộ package từ upstream vào blob store.
-- Không tạo vùng lưu trữ độc lập chứa bản sao của mọi thành viên.
-- Không làm các version hoặc tag trở nên bất biến nếu repository thành viên cho phép ghi đè.
-- Không bảo đảm client luôn nhận được nội dung mong muốn khi có xung đột package giữa các thành viên.
-- Không thay thế quyền truy cập, chính sách retention, backup hoặc kiểm tra tính toàn vẹn.
+- Does not turn external packages into vetted, secure packages.
+- Does not pre-download all upstream packages into the blob store.
+- Does not create an independent storage pool holding duplicate copies of every member.
+- Does not make versions or tags immutable if member repositories allow overwrites.
+- Does not guarantee clients get the expected payload when package collisions exist across members.
+- Does not replace access controls, retention policies, backups, or integrity checks.
 
-Cách hiểu quan trọng là **group là lớp định tuyến/phân giải và hợp nhất kết quả đọc theo cơ chế được hỗ trợ**, chứ không phải công cụ đồng bộ nhị phân hay giải pháp sao lưu.
+The critical mental model is that **a group is a routing/resolution and read-aggregation layer per supported mechanisms**, not a binary sync tool or backup solution.
 
-## 2. Mô hình logic và phạm vi thành viên
+## 2. Logical model and member scope
 
-Một group gắn với **định dạng repository** cụ thể. Maven group phục vụ Maven client; npm group phục vụ npm client; Docker group phục vụ Docker Registry client. Không xây một group duy nhất pha trộn repository Maven, npm và Docker.
+A group is bound to a specific **repository format**. A Maven group serves Maven clients; an npm group serves npm clients; a Docker group serves Docker Registry clients. Never build a single group mixing Maven, npm, and Docker repositories.
 
-Ví dụ một Nexus có thể chứa:
+Example Nexus layout:
 
 ```text
 Nexus Repository
@@ -85,41 +85,41 @@ Nexus Repository
 ├── npmjs-proxy         (npm proxy)
 ├── npm-read            (npm group: internal + proxy)
 ├── docker-internal     (Docker hosted)
-├── docker-upstream     (Docker proxy, nếu cần)
+├── docker-upstream     (Docker proxy, if needed)
 └── docker-read         (Docker group: internal + upstream)
 ```
 
-Đây là mô hình đề xuất để thảo luận, **không phải cấu trúc mặc định** khi cài Nexus. Từng định dạng có endpoint, cơ chế authentication và cấu hình khác nhau.
+This is a discussion layout, **not the default structure** installed with Nexus. Each format has distinct endpoints, authentication mechanisms, and configuration fields.
 
-### 2.1. Nhóm thành viên nên được chọn dựa trên mục tiêu
+### 2.1. Select group members based on purpose
 
-Thay vì tạo một group chứa mọi repository, hãy xác định ai sẽ sử dụng:
+Rather than dumping every repository into one group, identify who consumes it:
 
-| Nhóm client | Group được cân nhắc | Nội dung có thể thấy |
+| Client group | Candidate group | Visible content |
 | --- | --- | --- |
-| Developer đang phát triển | `maven-dev` | Snapshot thử nghiệm, release nội bộ và dependency công khai đã cho phép |
-| Pipeline release chính thức | `maven-prod` | Release nội bộ và dependency công khai; thường loại snapshot không ổn định |
-| Dự án Node.js nội bộ | `npm-read` | Package do tổ chức publish và package nguồn ngoài phù hợp |
-| Hệ thống pull Docker image | `docker-read` | Image từ hosted/proxy theo chính sách; cần kiểm tra cấu hình registry |
+| Developers in active development | `maven-dev` | Experimental snapshots, internal releases, and permitted public dependencies |
+| Formal release pipelines | `maven-prod` | Internal releases and permitted public dependencies; typically excludes unstable snapshots |
+| Internal Node.js projects | `npm-read` | Organization-published packages and approved external packages |
+| Container image consumers | `docker-read` | Images from hosted/proxy per policy; check registry configuration |
 
-Nếu production không được phép dùng Maven snapshot, **không thêm `maven-snapshots` vào group production**. Chỉ đặt tên group là “prod” mà vẫn đưa snapshot vào thành viên sẽ không thực thi được chính sách này.
+If production builds must not consume Maven snapshots, **do not include `maven-snapshots` in the production group**. Simply naming a group "prod" while keeping snapshots in its member list will not enforce that policy.
 
-### 2.2. Địa chỉ logic và dữ liệu vật lý
+### 2.2. Logical address vs. physical storage
 
-Một Maven client có thể gửi yêu cầu:
+A Maven client may send:
 
 ```text
 GET https://nexus.example.internal/repository/maven-prod/
     org/example/billing-api/1.4.2/billing-api-1.4.2.jar
 ```
 
-Nexus phân giải đường dẫn logic trong các thành viên; dữ liệu nhị phân được trả về từ hosted hoặc proxy cache tương ứng. Nếu proxy chưa cache và chính sách cho phép, Nexus có thể truy cập upstream.
+Nexus resolves the logical path across members; binary bytes are served from the corresponding hosted repository or proxy cache. If the proxy has not cached the item and policy allows, Nexus contacts upstream.
 
-Group không yêu cầu blob store riêng chứa mọi asset được trả qua group. Xóa hoặc ngắt một repository thành viên có thể làm các artifact từ thành viên đó không còn xuất hiện qua group dù artifact ở thành viên khác vẫn nguyên vẹn.
+A group does not need its own blob store containing duplicates of assets served through it. Removing or disabling a member repository immediately removes its artifacts from group resolution even though artifacts in other members remain intact.
 
-## 3. Một yêu cầu đi qua group như thế nào?
+## 3. How does a request flow through a group?
 
-Hãy theo dõi một build yêu cầu `org.example:billing-api:1.4.2`.
+Let us trace a build requesting `org.example:billing-api:1.4.2`.
 
 ```mermaid
 sequenceDiagram
@@ -129,85 +129,85 @@ sequenceDiagram
     participant P as Proxy Central
     participant U as Upstream
 
-    C->>G: GET đường dẫn asset / metadata
-    G->>H: Tìm tài nguyên theo quy tắc group
-    alt Có tài nguyên nội bộ phù hợp
+    C->>G: GET asset path / metadata
+    G->>H: Search resource per group rules
+    alt Matching internal resource found
         H-->>G: Metadata / asset
-        G-->>C: Phản hồi phù hợp
-    else Không tìm thấy ở hosted
-        G->>P: Phân giải trong proxy
-        alt Có cache hợp lệ
-            P-->>G: Asset đã cache
-        else Cần truy vấn nguồn ngoài
-            P->>U: Yêu cầu upstream
-            U-->>P: Kết quả theo khả năng truy cập
-            P-->>G: Asset / metadata phù hợp
+        G-->>C: Matching response
+    else Not found in hosted
+        G->>P: Resolve in proxy
+        alt Valid cache available
+            P-->>G: Cached asset
+        else Needs external query
+            P->>U: Upstream request
+            U-->>P: Result per availability
+            P-->>G: Matching asset / metadata
         end
-        G-->>C: Phản hồi hoặc lỗi nếu không khả dụng
+        G-->>C: Response or error if unavailable
     end
 ```
 
-*Sơ đồ chỉ minh họa đường đi logic. Thứ tự kiểm tra thành viên, quy tắc “hợp lệ”, cách kết hợp metadata, negative cache và phản hồi lỗi tùy định dạng/cấu hình. Một request thực tế có thể không đi lần lượt qua tất cả thành viên.*
+*This diagram illustrates the logical path. Exact member check order, validity rules, metadata merging, negative caching, and error handling vary by format and configuration. A real request may not sequentially walk every member.*
 
-Các bước thiết kế cần hiểu:
+Design steps to understand:
 
-1. **Client gọi endpoint group.** URL hoặc registry address phải phù hợp định dạng mà client đang sử dụng.
-2. **Nexus xác thực/kiểm quyền** theo tài khoản, ngữ cảnh repository và privilege được cấu hình.
-3. **Group phân giải tài nguyên** theo cấu hình thành viên và quy tắc riêng cho format.
-4. **Proxy thành viên** nếu được dùng có thể phục vụ cache hoặc giao tiếp với upstream.
-5. **Nexus trả nội dung/metadata hoặc lỗi**, có thể chịu tác động bởi trùng đường dẫn, version, TTL, trạng thái upstream và quyền.
+1. **Client calls the group endpoint.** The URL or registry address must match the client's format.
+2. **Nexus authenticates and authorizes** based on account, repository context, and configured privileges.
+3. **Group resolves the resource** according to member configuration and format-specific rules.
+4. **Member proxies**, if reached, serve from cache or communicate with upstream.
+5. **Nexus returns content/metadata or an error**, potentially influenced by path collisions, versions, TTLs, upstream status, and permissions.
 
-**Không suy diễn:** một `200 OK` từ URL group chỉ cho biết đã có phản hồi thành công với tài nguyên được yêu cầu. Nó không tự chứng minh byte đến từ hosted hay proxy nào, có được phê duyệt hay không, và có giống artifact ở lần build trước hay không. Muốn truy xuất cần kiểm tra đường nguồn, checksum/digest và bản ghi CI tương ứng.
+**Do not over-infer:** a `200 OK` from a group URL only indicates a successful response for the requested resource. It does not by itself prove whether the bytes came from hosted or a proxy, whether the artifact was approved, or whether it matches an earlier build. Traceability requires verifying source repository, checksums/digests, and CI records.
 
-## 4. Thứ tự thành viên và xung đột artifact
+## 4. Member order and artifact collisions
 
-Trong nhiều workflow, Nexus cho phép quản trị viên chọn/thay đổi **thứ tự thành viên** của group. Điều này quan trọng khi có nhiều repository có cùng tên/path hoặc cùng package/version.
+In many workflows, Nexus lets administrators choose and reorder **group members**. This matters whenever multiple repositories contain the same path/name or package/version.
 
-Giả sử:
+Suppose:
 
 ```text
 Hosted releases:
-  org/acme/shared/1.0.0/shared-1.0.0.jar  -> nội dung A
+  org/acme/shared/1.0.0/shared-1.0.0.jar  -> content A
 
 Proxy public:
-  org/acme/shared/1.0.0/shared-1.0.0.jar  -> nội dung B
+  org/acme/shared/1.0.0/shared-1.0.0.jar  -> content B
 ```
 
-Client chỉ yêu cầu `org.acme:shared:1.0.0` từ group. Nếu cả hai nguồn đều chứa tài nguyên phù hợp nhưng byte khác nhau, kết quả có thể phụ thuộc thứ tự, quy tắc phân giải và cache của định dạng. Vì vậy, **không dựa vào group để phân biệt nguồn có cùng tọa độ nhưng khác nội dung**.
+A client simply asks the group for `org.acme:shared:1.0.0`. If both sources contain matching coordinates with different bytes, the result depends on member order, format resolution rules, and caching. Therefore, **never rely on a group to disambiguate sources sharing coordinates but differing in content**.
 
-Biện pháp thiết kế:
+Design safeguards:
 
-- Quy hoạch **namespace/groupId/package scope** cho artifact nội bộ, tránh trùng với gói công khai.
-- Cấu hình thành viên group theo nguồn được ưu tiên và phạm vi sử dụng; sau thay đổi phải thử lại từ client thực.
-- Định nghĩa release bất biến và kiểm tra checksum/digest đối với package quan trọng.
-- Ghi rõ group dành cho build production và group dành cho development; tránh đưa nguồn thử nghiệm vào đường phát hành.
-- Với package trùng hoặc nghi ngờ bị giả mạo, điều tra bản thân từng repository thành viên thay vì chỉ xem kết quả group.
+- Plan **namespaces/groupIds/package scopes** for internal artifacts so they do not collide with public packages.
+- Order group members according to trusted priority and scope; retest with actual clients after changes.
+- Enforce immutable releases and verify checksums/digests for critical packages.
+- Clearly separate production build groups from development groups; keep experimental sources out of release paths.
+- When collisions or suspected spoofing occur, inspect individual member repositories rather than checking only the group output.
 
-### 4.1. Thứ tự không phải chính sách bảo mật đầy đủ
+### 4.1. Order is not a complete security policy
 
-Đặt hosted lên trước proxy có thể là một phần trong cấu hình, nhưng chưa đủ để phòng mọi trường hợp **dependency confusion**. Một nhà phát triển có thể dùng sai tên, thiếu scope hoặc build tool chọn một version từ nguồn công khai tùy quy tắc định dạng.
+Putting hosted ahead of proxy can be part of a configuration, but it is insufficient to stop all forms of **dependency confusion**. A developer might mistype a package name, omit a scope, or a build tool might pick a newer version from a public source depending on format resolution rules.
 
-Ví dụ npm:
+Example in npm:
 
-- Package nội bộ dự định dùng `@acme/internal-utils`.
-- Một dự án lại khai báo dependency không có scope, ví dụ `internal-utils`.
-- Nếu group có proxy đến public registry, một package public trùng tên có thể được xem xét trong quá trình phân giải.
+- Intended internal package: `@acme/internal-utils`.
+- A project mistakenly declares an unscoped dependency: `internal-utils`.
+- If the group includes a public registry proxy, a public package with that name may be considered during resolution.
 
-Để giảm rủi ro: dùng scope/namespace có chủ sở hữu, khóa version bằng lockfile hoặc build policy, hạn chế nguồn upstream, kiểm soát phiên bản cho phép và theo dõi package mới. Group **không tự xác thực uy tín nhà xuất bản**; các yêu cầu quét lỗ hổng hoặc duyệt thành phần cần quy trình và công cụ tương ứng.
+To reduce risk: enforce owned scopes/namespaces, lock versions with lockfiles or build policies, limit upstream sources, govern allowed versions, and monitor new packages. Groups **do not validate publisher trustworthiness**; vulnerability scanning and component approval require dedicated tooling and processes.
 
-### 4.2. Metadata được tổng hợp theo định dạng
+### 4.2. Format-specific metadata aggregation
 
-Không phải yêu cầu nào cũng tải trực tiếp một file nhị phân. Build tool có thể yêu cầu metadata:
+Not every request directly fetches a binary file. Build tools request metadata:
 
-- **Maven:** `maven-metadata.xml`, POM, thông tin phiên bản và snapshots.
-- **npm:** document/packument của package, danh sách version, dist-tag và URL tarball.
-- **Docker/OCI:** manifest theo tag/digest, metadata và các blob được tham chiếu.
+- **Maven:** `maven-metadata.xml`, POMs, version listings, and snapshots.
+- **npm:** package documents (packuments), version lists, dist-tags, and tarball URLs.
+- **Docker/OCI:** manifests by tag/digest, metadata, and referenced blobs.
 
-Những endpoint metadata có cách phân giải, làm mới hoặc tổng hợp khác nhau tùy định dạng và bản Nexus. **Không giả định phép hợp nhất metadata là “ghép toàn bộ danh sách version của mọi thành viên theo thứ tự”**. Khi thấy khác nhau giữa kết quả tìm kiếm UI, metadata và `install` thực tế, kiểm tra chính request và cache trước khi kết luận lỗi group.
+Metadata endpoints resolve, refresh, and merge differently across formats and Nexus versions. **Never assume metadata merging simply concatenates all member version lists in order.** When UI search results, metadata, and actual `install` behavior disagree, inspect the exact HTTP requests and caches before assuming a group bug.
 
-## 5. Thiết kế Maven group cho phát triển và phát hành
+## 5. Designing Maven groups for development and release
 
-Với Maven, mô hình thường gặp là:
+For Maven, a common pattern is:
 
 ```mermaid
 flowchart TB
@@ -230,28 +230,28 @@ flowchart TB
     PC --> PUB
 ```
 
-- `maven-releases` nhận các phiên bản release được publish từ pipeline kiểm soát.
-- `maven-snapshots` nhận bản thử nghiệm, có retention và quyền khác.
-- `maven-central` truy cập/cache thư viện public từ upstream đã được phê duyệt.
-- `maven-dev` cho phép đọc cả snapshot (khi cần).
-- `maven-prod` phục vụ build production và không expose snapshot qua group này.
+- `maven-releases` receives release versions published from controlled pipelines.
+- `maven-snapshots` receives experimental builds with distinct retention and permissions.
+- `maven-central` accesses/caches public libraries from approved upstreams.
+- `maven-dev` allows reading snapshots (where needed).
+- `maven-prod` serves production builds and does not expose snapshots through this group.
 
-### 5.1. Tạo group qua giao diện quản trị
+### 5.1. Creating a group in the admin UI
 
-Các bước mang tính khái niệm trong Nexus Repository 3:
+Conceptual steps in Nexus Repository 3:
 
-1. Tạo các repository **Maven hosted** và **Maven proxy** cần thiết; kiểm tra chúng chạy và URL upstream được phép.
-2. Vào khu vực quản lý repository, chọn tạo loại **Maven (group)**, đặt tên ví dụ `maven-prod`.
-3. Chọn các **member repositories** đúng định dạng và mục tiêu (`maven-releases`, `maven-central`); xem xét thứ tự.
-4. Lưu cấu hình, kiểm tra quyền truy cập và endpoint group hiển thị trong giao diện.
-5. Từ máy CI, tải một JAR nội bộ và một dependency công khai qua group, so checksum với nguồn mong đợi.
-6. Với `maven-dev`, thêm `maven-snapshots` khi cần; thử khả năng tải snapshot và bảo đảm group production không expose bản thử nghiệm.
+1. Create required **Maven hosted** and **Maven proxy** repositories; confirm they are running and upstream URLs are approved.
+2. Open repository administration, choose **Maven (group)**, and name it e.g. `maven-prod`.
+3. Select compatible **member repositories** (`maven-releases`, `maven-central`) and verify their order.
+4. Save the configuration and check permissions and the displayed group endpoint.
+5. From a CI runner, download an internal JAR and a public dependency through the group, comparing checksums against expected sources.
+6. For `maven-dev`, add `maven-snapshots` if needed; verify snapshot downloads while ensuring the production group does not expose test builds.
 
-Tên trường giao diện có thể thay đổi. Không nên tự động hóa bằng các API tùy đoán; nếu dùng API quản trị, lấy schema và endpoint từ tài liệu đúng phiên bản.
+UI field names vary by version. Do not automate with guessed API payloads; consult the API schema and endpoints documented for your exact version.
 
-### 5.2. Cấu hình Maven client dùng group để đọc
+### 5.2. Configuring a Maven client to read via group
 
-Trong `~/.m2/settings.xml`, có thể cấu hình `mirror` cho các repository bên ngoài:
+In `~/.m2/settings.xml`, configure a `mirror` for external repositories:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -265,14 +265,14 @@ Trong `~/.m2/settings.xml`, có thể cấu hình `mirror` cho các repository b
 </settings>
 ```
 
-Giải thích:
+Explanation:
 
-- `mirrorOf=external:*` yêu cầu Maven chuyển các repository bên ngoài được khớp về mirror; đây là ví dụ cơ bản, cần kiểm tra plugin repositories và các repository đặc biệt của dự án.
-- URL trỏ vào **group endpoint để đọc dependency**.
-- Nếu group yêu cầu đăng nhập, cấu hình `<server>` tương ứng với `id` mirror; đưa credential qua secret manager hoặc Maven settings được CI tạo an toàn, không commit mật khẩu vào Git.
-- Các dự án có chính sách riêng về snapshots, plugin, multiple repositories hoặc mirrors cần điều chỉnh phù hợp. Đừng đặt mọi pipeline production vào `maven-dev` chỉ để một build thiếu snapshot được chạy qua.
+- `mirrorOf=external:*` instructs Maven to route matching external repositories through the mirror; this is a basic example—verify plugin repositories and project-specific repositories.
+- The URL points to the **group endpoint for dependency reads**.
+- If the group requires authentication, add a `<server>` matching mirror `id`; supply credentials via a secret manager or CI-generated settings without committing passwords to Git.
+- Projects with specific rules for snapshots, plugins, or multiple repositories/mirrors must adjust accordingly. Never point production pipelines to `maven-dev` just to let a build missing a snapshot pass.
 
-Để **publish** một release, cấu hình `distributionManagement` hoặc lệnh deployment trỏ đến **hosted repository phát hành**, không tự động trỏ vào group:
+To **publish** a release, point `distributionManagement` or deploy commands to the **release hosted repository**, never blindly to the group:
 
 ```xml
 <distributionManagement>
@@ -287,88 +287,88 @@ Giải thích:
 </distributionManagement>
 ```
 
-Đây là **đoạn trong `pom.xml`**, không phải toàn bộ POM. Credential để Maven deploy được cấu hình theo `server id` trong settings của CI, với quyền publish tối thiểu.
+This is a **`pom.xml` snippet**, not a full POM. Maven deploy credentials are configured under matching `server id` entries in CI settings with least-privilege publish permissions.
 
-**Kiểm tra định tuyến:** `mvn dependency:tree` giúp quan sát dependency được phân giải; để xác nhận request thực sự qua group, xem log Maven (`-X` khi cần và kiểm soát thông tin nhạy cảm) cùng log/metrics của Nexus. Dùng `mvn -U` có thể giúp yêu cầu cập nhật metadata theo hành vi Maven, nhưng không nên coi nó là cách sửa mọi lỗi cache hoặc quyền.
+**Routing verification:** `mvn dependency:tree` shows resolved dependencies; to verify requests actually go through the group, inspect Maven logs (`-X` when needed, sanitizing sensitive info) alongside Nexus logs/metrics. `mvn -U` forces metadata updates per Maven behavior, but should not be treated as a cure-all for cache or permission errors.
 
-## 6. Thiết kế npm group và phân biệt đường cài đặt với đường publish
+## 6. Designing npm groups and separating install vs. publish paths
 
-Đối với npm:
+For npm:
 
 ```text
-npm-internal  = npm hosted  (package của tổ chức)
-npmjs-proxy   = npm proxy   (registry công khai được phép)
+npm-internal  = npm hosted  (organization packages)
+npmjs-proxy   = npm proxy   (approved public registry)
 npm-read      = npm group   (internal + proxy)
 ```
 
-Client có thể đọc từ group bằng `.npmrc`:
+Clients can read from the group using `.npmrc`:
 
 ```ini
 registry=https://nexus.example.internal/repository/npm-read/
 always-auth=true
 ```
 
-`always-auth` là ví dụ tùy chọn cần kiểm tra với phiên bản npm và yêu cầu xác thực; tùy phiên bản client, tùy chọn này có thể không còn được hỗ trợ hoặc cần thiết. Có thể dùng cấu hình registry thuần:
+`always-auth` is an example option whose necessity and support depend on your npm client version and authentication requirements. You can also use a plain registry setting:
 
 ```ini
 registry=https://nexus.example.internal/repository/npm-read/
 ```
 
-Nếu cần scope riêng, cấu hình registry theo scope, ví dụ:
+For specific scopes, configure scoped registries, for example:
 
 ```ini
 @acme:registry=https://nexus.example.internal/repository/npm-read/
 ```
 
-Các cấu hình npm trên là minh họa **đọc/cài đặt**. Credential nên được inject bởi CI hoặc secret manager theo host/path registry chính xác, tránh đưa token vào file được commit.
+These npm snippets illustrate **read/install** settings. Credentials should be injected by CI or a secret manager scoped to the exact registry host/path rather than committing tokens.
 
-Ví dụ kiểm tra:
+Verification commands:
 
 ```bash
 npm view lodash version --registry=https://nexus.example.internal/repository/npm-read/
 npm install --registry=https://nexus.example.internal/repository/npm-read/
 ```
 
-Nếu thư viện nội bộ được publish vào `npm-internal`, có thể chỉ định đường publish trực tiếp đến hosted repository:
+To publish internal libraries to `npm-internal`, target the hosted repository directly:
 
 ```bash
 npm publish --registry=https://nexus.example.internal/repository/npm-internal/
 ```
 
-`npm publish` dùng package hiện tại và các yêu cầu xác thực phù hợp; chỉ thực hiện với package thử nghiệm trong repository được cấp quyền. Tùy loại package/scoped package và phiên bản client, `publishConfig.registry` trong `package.json` cũng có thể được dùng để chỉ rõ endpoint publish.
+`npm publish` uses the current package and matching authentication; test only with test packages in authorized repositories. Depending on package/scope and client version, `publishConfig.registry` in `package.json` can also pin the publish endpoint.
 
-**Lưu ý:** Khi một package tồn tại cả ở hosted và proxy, việc npm nhìn thấy các version, dist-tag và tarball chịu tác động của quy tắc metadata của registry/group. Không tự khẳng định “internal luôn thắng” cho mọi yêu cầu. Kiểm tra `npm view <package>@<version>` và nguồn tarball thực tế; với build quan trọng, dùng `package-lock.json` được kiểm soát và đối chiếu checksum integrity.
+**Note:** When a package exists in both hosted and proxy, how npm sees versions, dist-tags, and tarballs depends on registry/group metadata rules. Never assume "internal always wins" for every request. Inspect `npm view <package>@<version>` and the actual tarball URL; for important builds, enforce controlled `package-lock.json` files and verify integrity checksums.
 
-## 7. Thiết kế Docker group: endpoint registry, manifest và layer
+## 7. Designing Docker groups: registry endpoints, manifests, and layers
 
-Docker khác Maven/npm vì client giao tiếp bằng **Docker Registry HTTP API** (thường qua đường `/v2/` của hostname registry). Trong Nexus, một Docker group có thể tổng hợp các Docker hosted/proxy repository được cấu hình hợp lệ.
+Docker differs from Maven/npm because clients communicate over the **Docker Registry HTTP API** (typically under `/v2/` on a registry hostname). In Nexus, a Docker group aggregates properly configured Docker hosted and proxy repositories.
 
 ```mermaid
 flowchart LR
     D["Docker client / Kubernetes"]
     DG["Docker group endpoint"]
-    DH["Docker hosted: nội bộ"]
+    DH["Docker hosted: internal"]
     DP["Docker proxy: upstream"]
-    DU["Upstream registry được phép"]
-    D -->|"pull image theo tag/digest"| DG
+    DU["Approved upstream registry"]
+    D -->|"pull image by tag/digest"| DG
     DG --> DH
     DG --> DP
     DP --> DU
 ```
 
-Một môi trường có thể cấu hình hostname/port riêng cho endpoint đọc group, ví dụ:
+An environment might expose a dedicated hostname/port for the group read endpoint, for example:
 
 ```text
 registry-read.example.internal
 ```
 
-Và endpoint khác cho hosted dùng để push:
+And a separate endpoint for pushing to hosted:
 
 ```text
 registry-push.example.internal
 ```
 
-Khi được định tuyến HTTPS đúng cách, client có thể chạy:
+When HTTPS routing is properly configured, clients can run:
 
 ```bash
 docker pull registry-read.example.internal/team/api:1.4.0
@@ -376,106 +376,106 @@ docker tag local-api:1.4.0 registry-push.example.internal/team/api:1.4.0
 docker push registry-push.example.internal/team/api:1.4.0
 ```
 
-Lưu ý các tên host và image là giả định. Image `local-api:1.4.0` phải tồn tại trước khi `docker tag`; tài khoản Docker cần được xác thực và có quyền tương ứng với endpoint. Một số triển khai dùng port registry riêng (ví dụ `:5001`) hoặc reverse proxy theo hostname; chọn cách **được phiên bản Nexus và Docker client hỗ trợ**, không mặc định endpoint `/repository/docker-read/` có thể dùng làm `docker pull` theo cú pháp Maven.
+Note that these hostnames and image names are illustrative. `local-api:1.4.0` must exist before `docker tag`; the Docker account must authenticate and hold permissions for each endpoint. Some deployments use dedicated registry ports (e.g., `:5001`) or hostname-based reverse proxies; choose a routing mode **supported by your Nexus version and Docker client**, and never assume `/repository/docker-read/` works with `docker pull` like a Maven URL.
 
-**Tại sao phải thử riêng Docker?** Docker pull liên quan manifest, config và nhiều layer theo digest; tag có thể thay đổi tham chiếu. Nếu hai nguồn có cùng tên image/tag nhưng nội dung khác nhau, group có thể trả image không trùng với kỳ vọng. Truyền tham chiếu `image@sha256:...` giúp cố định nội dung theo digest, nhưng vẫn cần bảo đảm manifest/blob đó tồn tại và được phép truy cập qua endpoint đang sử dụng. Với image đa nền tảng, phân biệt digest của image index/manifest list và manifest cho từng kiến trúc.
+**Why test Docker separately?** Docker pulls involve manifests, configs, and multiple layers by digest; tags can be reassigned. If two members share an image/tag name with different contents, a group may serve an unexpected image. Referencing `image@sha256:...` pins content by digest, though the manifest and blobs must still exist and be accessible through the endpoint. For multi-platform images, distinguish the image index/manifest list digest from individual architecture manifest digests.
 
-**Đường push:** mặc định thiết kế publish trực tiếp vào Docker hosted để dễ kiểm soát. Trước khi cho phép push qua group hoặc thành viên ghi đích, phải xác nhận chức năng đó được **đúng phiên bản/edition/cấu hình** hỗ trợ, tránh coi mọi group là endpoint ghi.
+**Push path:** by default, design pipelines to push directly to Docker hosted for clarity and control. Before allowing pushes via a group or writable target, confirm the feature is supported in your **exact version, edition, and configuration** rather than assuming every group accepts writes.
 
-## 8. Quyền truy cập và ranh giới tin cậy
+## 8. Access permissions and trust boundaries
 
-Một URL group đơn giản hóa cấu hình, nhưng làm tăng tầm quan trọng của **quyền đọc đúng phạm vi**. Nếu group đưa một repository nhạy cảm vào tập thành viên, cần kiểm tra quyền của người gọi có thực sự ngăn truy cập ngoài phạm vi cho phép không.
+A single group URL simplifies client configuration, which makes **properly scoped read permissions** even more critical. If a group includes a sensitive repository as a member, verify whether caller privileges actually prevent unauthorized access.
 
-Thiết kế quyền theo vai trò:
+Role-based permission design:
 
-| Chủ thể | Điểm truy cập | Mục đích và quyền cần thiết |
+| Subject | Access point | Purpose and required permissions |
 | --- | --- | --- |
-| Developer thông thường | Group dành cho development | Đọc artifact công khai/nội bộ được cho phép |
-| CI build | Group cho CI | Đọc dependency cần build, không có quyền xóa hoặc sửa cấu hình |
-| Job publish release | Hosted release | Upload phiên bản sau kiểm thử, không có quyền quản trị hệ thống |
-| Job publish snapshot | Hosted snapshot | Upload bản thử nghiệm, có phạm vi riêng |
-| Job triển khai | Group/hosted release theo chính sách | Đọc artifact theo version/digest đã phê duyệt |
-| Nexus administrator | Giao diện và API quản trị | Thay đổi thành viên, quyền, retention theo quy trình được duyệt |
+| Regular developer | Development group | Read permitted public and internal artifacts |
+| CI build | CI group | Read build dependencies; no delete or configuration rights |
+| Release publish job | Hosted release | Upload post-test releases; no system admin rights |
+| Snapshot publish job | Hosted snapshot | Upload experimental builds within scoped repository |
+| Deployment job | Approved release group/hosted | Read artifacts by approved version/digest |
+| Nexus administrator | Admin UI and API | Modify members, permissions, retention per approved change process |
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-1. **Tách tài khoản dịch vụ** dùng để đọc và để ghi; giới hạn quyền tối thiểu.
-2. **Không dùng admin credential trong CI** để Maven/npm/Docker cài package.
-3. **Bảo vệ secret** bằng cơ chế của hệ thống CI; tránh xuất token ra log và không lưu trong repository mã nguồn.
-4. **Dùng HTTPS** và chứng chỉ được client tin cậy; không sao chép cấu hình bỏ kiểm tra TLS từ lab sang production.
-5. **Rà soát thành viên group** trước khi thêm kho chứa dữ liệu nội bộ hạn chế, kho thử nghiệm hoặc proxy tới upstream mới.
-6. **Kiểm thử quyền âm tính**: tài khoản chỉ đọc phải bị từ chối khi publish, xóa hoặc truy cập repository vượt quyền.
+1. **Separate read and write service accounts** with least-privilege scope.
+2. **Never use admin credentials in CI** for Maven/npm/Docker package installs.
+3. **Protect secrets** via CI secret management; avoid logging tokens and never store them in source repositories.
+4. **Enforce HTTPS** with client-trusted certificates; never copy TLS-skip settings from labs into production.
+5. **Audit group members** before adding repositories with restricted internal data, experimental builds, or new upstream proxies.
+6. **Run negative permission tests**: read-only accounts must be denied when attempting to publish, delete, or access out-of-scope repositories.
 
-### 8.1. Group không có nghĩa là được đọc mọi thứ trong thành viên
+### 8.1. Group read access does not imply direct member access
 
-Quyền thực tế phụ thuộc mô hình privilege, version/edition và endpoint được yêu cầu. Không suy diễn rằng “đã được đọc group” đồng nghĩa “được phép đọc trực tiếp mọi hosted repository thành viên”, hoặc ngược lại. Khi kiểm thử, thử **cả URL group và URL từng repository đích** với đúng tài khoản để xác định phạm vi có đúng chính sách hay không.
+Effective access depends on the privilege model, version/edition, and requested endpoint. Do not assume that "allowed to read the group" means "allowed to read every member hosted repository directly," or vice versa. During testing, test **both the group URL and individual target repository URLs** with the same account to confirm scope matches policy.
 
-Tương tự, nếu một group chứa nhiều repository, việc client thấy gói nào còn phụ thuộc quyền và chính sách phân giải. Không dùng group để vượt qua những giới hạn đã được thiết lập ở các repository.
+Similarly, if a group contains multiple repositories, which packages a client sees still depends on permissions and resolution policies. Never use a group to bypass restrictions configured on member repositories.
 
-## 9. Hiệu năng, cache và tác động đến độ tin cậy
+## 9. Performance, caching, and reliability impact
 
-Group giảm số endpoint mà client cần cấu hình. Tuy nhiên, lợi ích về tốc độ thường đến từ **proxy cache**, vị trí mạng và cách Nexus phục vụ blob, chứ không phải vì group tự tạo thêm bản sao local.
+Groups reduce the number of endpoints clients must configure. However, speed gains come primarily from **proxy caching**, network proximity, and Nexus blob delivery—not because the group creates an extra local copy.
 
-Các tình huống:
+Operational scenarios:
 
-| Trường hợp | Điều thường xảy ra | Điều cần xác minh |
+| Case | What typically happens | What to verify |
 | --- | --- | --- |
-| Package đã ở hosted | Có thể phục vụ từ Nexus nội bộ | Disk I/O, mạng, quyền và mức tải |
-| Package public đã được proxy cache | Có thể tránh tải lại byte từ upstream | Chính sách cache, metadata và trạng thái cache |
-| Package lần đầu yêu cầu | Proxy có thể cần upstream | DNS, TLS, egress, timeout, upstream availability |
-| Proxy upstream bị lỗi | Nội dung chưa cache có thể không truy cập được | Hành vi cache miss/TTL, kỳ vọng offline |
-| Nhiều CI runner cùng tải | Một endpoint chung giúp chuẩn hóa nhưng tạo tải tập trung | Thông lượng đồng thời, p95 latency, 4xx/5xx, disk/network |
-| Group có nhiều thành viên | Có thể tăng độ phức tạp phân giải | Trùng tên/path, metadata, thứ tự và thời gian phản hồi |
+| Package is already in hosted | Served internally from Nexus | Disk I/O, network, permissions, and load |
+| Public package is cached in proxy | Avoids re-downloading bytes from upstream | Cache policies, metadata, and cache state |
+| Package requested for the first time | Proxy may contact upstream | DNS, TLS, egress, timeouts, upstream availability |
+| Upstream proxy outage | Uncached content may become unreachable | Cache miss/TTL behavior, offline expectations |
+| Many CI runners pulling concurrently | Single shared endpoint standardizes config but concentrates load | Concurrent throughput, p95 latency, 4xx/5xx, disk/network |
+| Group has many members | Can increase resolution complexity | Name/path collisions, metadata, ordering, response times |
 
-**Điểm lỗi tập trung:** nếu mọi CI chỉ cấu hình URL Nexus group, sự cố Nexus hoặc DNS/reverse proxy có thể ảnh hưởng nhiều pipeline. Cần giám sát, dự phòng lưu trữ và khôi phục; với yêu cầu HA, sử dụng kiến trúc được phiên bản/edition hỗ trợ. Chỉ tạo nhiều replica container không bảo đảm HA an toàn cho datastore và blob.
+**Central point of failure:** if every CI pipeline relies on one Nexus group URL, an outage in Nexus, DNS, or the reverse proxy impacts many pipelines. Implement monitoring, storage redundancy, and recovery plans; for HA requirements, use an architecture supported by your version/edition. Simply scaling container replicas does not guarantee safe HA for datastores and blobs.
 
-### 9.1. Thay đổi group cần quản lý như thay đổi hạ tầng
+### 9.1. Treat group changes like infrastructure changes
 
-Thêm, bỏ hoặc đổi thứ tự thành viên có thể thay đổi kết quả resolution của các build mà không sửa `pom.xml` hay `package.json`. Trước khi sửa:
+Adding, removing, or reordering members can alter build resolution without changing `pom.xml` or `package.json`. Before modifying a group:
 
-1. Ghi lại **cấu hình thành viên hiện tại** và lý do thay đổi.
-2. Chọn dependency/image đại diện, gồm trường hợp có khả năng trùng tên.
-3. Thử cấu hình mới trên môi trường không ảnh hưởng production.
-4. So sánh version và checksum/digest trước/sau; kiểm tra lockfile và logs.
-5. Triển khai thay đổi theo lịch phù hợp, theo dõi lỗi download và có cách phục hồi cấu hình.
+1. Record **current member configuration** and the reason for the change.
+2. Pick representative dependencies/images, including any potential name collisions.
+3. Test the new configuration in a non-production environment.
+4. Compare resolved versions and checksums/digests before and after; check lockfiles and logs.
+5. Roll out during an appropriate window, monitor download errors, and keep a rollback plan.
 
-Khi rút một proxy khỏi group, đừng coi dữ liệu cache cũ ở blob store là đảm bảo rằng client sẽ tiếp tục phân giải được package đó. Group chỉ cung cấp các nguồn còn được cấu hình và cho phép.
+When removing a proxy from a group, do not treat old cached blobs in the blob store as guaranteeing clients can still resolve those packages. A group only resolves through its currently configured and permitted members.
 
-## 10. Retention, cleanup và backup: group không giữ bản sao riêng
+## 10. Retention, cleanup, and backup: groups do not keep separate copies
 
-Một câu hỏi thực tế: “Đã tải artifact qua `maven-prod` rồi, nếu xóa release trong `maven-releases` thì group vẫn còn bản sao chứ?” Thông thường **không**. Group tổng hợp quyền truy cập các thành viên; nó không tự sao chép toàn bộ byte vào vùng lưu trữ độc lập của group.
+A practical question: "If an artifact was downloaded through `maven-prod` and we delete the release from `maven-releases`, does the group still keep a copy?" Typically **no**. A group aggregates access across members; it does not copy bytes into independent group storage.
 
-Hệ quả:
+Consequences:
 
-- **Cleanup policy** cần đánh giá ở repository/blob store thực sự lưu hoặc cache artifact; không mặc định cleanup trên group sẽ tạo vòng đời độc lập.
-- **Retention** của hosted release phải đủ dài cho rollback và điều tra sự cố. Với proxy, thời hạn cache và hành vi làm mới metadata có thể khác chính sách giữ artifact nội bộ.
-- **Backup** phải bao gồm nội dung blob và metadata/cấu hình cần thiết theo kiến trúc Nexus và quy trình được hỗ trợ. Sao lưu một danh sách tên group **không** đủ phục hồi các artifact thuộc hosted/proxy.
-- **Restore test** phải xác nhận client tải lại được artifact qua group và checksum/digest trùng bản đã lưu.
+- **Cleanup policies** must be evaluated on the member repositories/blob stores that actually store or cache artifacts; do not assume group-level cleanup gives independent lifecycles.
+- **Retention** of hosted releases must cover rollback and incident investigation needs. For proxies, cache expiry and metadata refresh differ from internal artifact retention policies.
+- **Backups** must cover blob contents and required metadata/configs per Nexus architecture and supported procedures. Backing up a YAML list of group names is **not** enough to restore hosted or proxy artifacts.
+- **Restore tests** must verify clients can re-download artifacts through the group with matching checksums/digests.
 
 ```text
-Backup/restore Nexus hiệu quả
-    = repository config + metadata cần thiết + nội dung blob
-    + phương án nhất quán và kiểm chứng phục hồi
+Effective Nexus backup/restore
+    = repository config + required metadata + blob contents
+    + consistent procedure and verified recovery testing
 ```
 
-Không sửa trực tiếp file trong blob store để “chuyển artifact sang group” hoặc giải quyết lỗi không tìm thấy. Dữ liệu và tham chiếu phải được quản lý qua cơ chế/API được hỗ trợ của Nexus.
+Never manually edit files inside a blob store to "move artifacts into a group" or fix missing packages. Data and references must be managed through Nexus-supported mechanisms and APIs.
 
-## 11. Hướng dẫn kiểm thử group từ phía client
+## 11. Client-side group testing guide
 
-Sau khi cấu hình, cần test ít nhất ba nhóm: **đọc được đúng artifact**, **không đọc/ghi vượt quyền**, **ổn định khi cache/upstream có vấn đề**.
+After configuration, test at least three dimensions: **reading the right artifacts**, **enforcing read/write boundaries**, and **behavior during cache/upstream disruptions**.
 
-### 11.1. Maven — kiểm tra tài nguyên nội bộ và công khai
+### 11.1. Maven — verifying internal and public resources
 
-Ví dụ chỉ kiểm tra status qua URL group (đổi tên miền, path và artifact thành dữ liệu của hệ thống bạn):
+Example checking HTTP status via group URL (replace domain, path, and artifact with your environment's values):
 
 ```bash
 curl --fail --location --head \
   "https://nexus.example.internal/repository/maven-prod/org/example/billing-api/1.4.2/billing-api-1.4.2.jar"
 ```
 
-Lưu ý: `HEAD` có thể được backend/proxy/format xử lý khác `GET`. Nếu muốn xác thực đầy đủ byte, tải bằng `GET`, đối chiếu checksum và chạy `mvn dependency:resolve` bằng client thật.
+Note: `HEAD` may be handled differently from `GET` by backends/proxies/formats. To fully verify bytes, download with `GET`, compare checksums, and run `mvn dependency:resolve` using a real client.
 
-Ví dụ tải để so checksum:
+Example downloading for checksum verification:
 
 ```bash
 curl --fail --location \
@@ -484,9 +484,9 @@ curl --fail --location \
 sha256sum billing-api-1.4.2.jar
 ```
 
-Nếu group yêu cầu đăng nhập, sử dụng credential được quản lý và truyền an toàn qua cơ chế phù hợp; không gõ mật khẩu trong lệnh mà shell history hoặc CI log sẽ ghi lại.
+If the group requires login, use managed credentials passed safely through standard mechanisms; avoid typing passwords directly in commands where shell history or CI logs might capture them.
 
-### 11.2. npm — kiểm tra metadata và tarball
+### 11.2. npm — verifying metadata and tarballs
 
 ```bash
 npm view @acme/internal-utils versions --json \
@@ -496,9 +496,9 @@ npm install --ignore-scripts \
   --registry=https://nexus.example.internal/repository/npm-read/
 ```
 
-`--ignore-scripts` chỉ phù hợp cho một số bài kiểm tra ban đầu và có thể làm ứng dụng thực không hoạt động nếu package cần lifecycle scripts. Với test end-to-end thực tế, dùng môi trường cách ly và quy trình install đúng của dự án. Khi lỗi, kiểm tra npm client đang dùng registry nào (kể cả cấu hình theo scope) và URL tarball trong metadata.
+`--ignore-scripts` is useful only for initial sanity checks and may break real applications requiring lifecycle scripts. For full end-to-end testing, use an isolated environment and the project's actual install workflow. On errors, check which registry the npm client is using (including scoped overrides) and inspect tarball URLs inside metadata.
 
-### 11.3. Docker — kiểm tra registry endpoint và image digest
+### 11.3. Docker — verifying registry endpoints and image digests
 
 ```bash
 docker login registry-read.example.internal
@@ -506,90 +506,90 @@ docker pull registry-read.example.internal/team/api:1.4.0
 docker image inspect registry-read.example.internal/team/api:1.4.0
 ```
 
-Không chạy lệnh đăng nhập nếu registry đã cho phép pull ẩn danh và chính sách không yêu cầu; tránh dùng mật khẩu inline. Với yêu cầu cố định artifact, lấy và ghi nhận manifest digest từ pipeline đáng tin cậy, sau đó test pull bằng tham chiếu `@sha256:` chính xác.
+Skip `docker login` if anonymous pulls are enabled and policy allows; avoid inline passwords. When pinning artifacts, capture the manifest digest from a trusted pipeline and test pulling by exact `@sha256:` reference.
 
-### 11.4. Ma trận kiểm thử trước khi go-live
+### 11.4. Pre-go-live test matrix
 
-| Bài test | Kỳ vọng | Nếu không đạt |
+| Test | Expected result | If it fails |
 | --- | --- | --- |
-| Maven release nội bộ qua group production | Đúng phiên bản, checksum | Kiểm tra hosted thành viên, URL, quyền, trùng path |
-| Maven dependency công khai qua proxy thành viên | Tải được theo chính sách cache/upstream | Kiểm tra proxy, egress, DNS/TLS, cache |
-| Maven snapshot qua group production | Không truy cập nếu chính sách cấm snapshot | Kiểm tra membership và nguồn khác có trùng artifact |
-| npm package nội bộ qua group | Metadata version và tarball phù hợp | Kiểm tra scope, publish path, metadata và auth |
-| Docker image qua group | Pull manifest/layer thành công, digest phù hợp | Kiểm tra hostname/port, connector, TLS và storage |
-| User chỉ đọc cố publish | Bị từ chối theo chính sách | Kiểm tra privilege/role và endpoint publish |
-| Thay đổi thứ tự thành viên ở staging | Không đổi byte ngoài dự kiến | So checksum/digest, trùng tên và cache |
-| Upstream tạm không truy cập | Hành vi đúng với giới hạn cache đã thống nhất | Kiểm tra cache miss, TTL, timeout và retry |
-| Khôi phục từ backup | Group vẫn phân giải đúng artifact đã lưu | Kiểm tra metadata, blob, cấu hình thành viên |
+| Internal Maven release via production group | Exact version and checksum | Check hosted member, URL, permissions, path collisions |
+| Public Maven dependency via proxy member | Downloads per cache/upstream policy | Check proxy, egress, DNS/TLS, cache |
+| Maven snapshot via production group | Denied/absent if policy forbids snapshots | Check membership and other sources for duplicate artifacts |
+| Internal npm package via group | Expected version metadata and tarball | Check scope, publish path, metadata, and auth |
+| Docker image via group | Manifest/layer pull succeeds with matching digest | Check hostname/port, connector, TLS, and storage |
+| Read-only user attempts publish | Rejected per policy | Check privileges/roles and publish endpoint |
+| Reordering members in staging | No unexpected byte changes | Compare checksums/digests, name collisions, and caches |
+| Temporary upstream outage | Behavior matches agreed cache limits | Check cache miss, TTL, timeouts, and retries |
+| Restore from backup | Group still resolves stored artifacts properly | Check metadata, blobs, and member configurations |
 
-## 12. Xử lý sự cố khi dùng group
+## 12. Troubleshooting group issues
 
-| Triệu chứng | Nguyên nhân cần phân biệt | Hướng kiểm tra |
+| Symptom | Causes to distinguish | Investigation path |
 | --- | --- | --- |
-| `404 Not Found` qua group | Sai tọa độ/path, thiếu member, policy hoặc asset bị xóa | So URL group và hosted/proxy thành viên, kiểm tra version và quyền |
-| `401 Unauthorized` / `403 Forbidden` | Chưa đăng nhập, credential hết hạn, privilege không đủ | Kiểm auth đúng format, role, token và log liên quan |
-| Maven thấy bản snapshot khi release | Group production chứa kho snapshot hoặc trùng version | Kiểm membership, version policy, metadata và cấu hình Maven |
-| npm nhận version/tag ngoài mong đợi | Metadata cache, `dist-tags`, package trùng hoặc registry theo scope | Kiểm `npm view`, URL registry, lockfile và thành viên |
-| Docker pull lỗi dù UI Nexus vẫn chạy | Registry host/port, reverse proxy, TLS hoặc thiếu layer/manifest | Test registry `/v2/`, client error, connector và blob/log |
-| Một dependency public tải được trên mạng A nhưng không trên mạng B | DNS, firewall, TLS trust hoặc đường truy cập khác nhau | So runner/network, CA, proxy, NAT và log |
-| Build chậm lần đầu rồi nhanh về sau | Proxy cache miss và tải upstream lần đầu | Đo latency/cache với package đại diện |
-| Search UI có artifact nhưng group tải lỗi | Chỉ mục, phân giải path, quyền hoặc blob | Kiểm GET thực, thành viên, checksum và log |
-| Sau khi sửa group, build lấy bản khác | Đổi membership/order hoặc metadata/cache | So cấu hình trước/sau và kiểm checksum/digest |
+| `404 Not Found` via group | Wrong coordinates/path, missing member, policy, or deleted asset | Compare group URL against hosted/proxy members; verify version and permissions |
+| `401 Unauthorized` / `403 Forbidden` | Unauthenticated, expired credentials, insufficient privileges | Verify format-specific auth, roles, tokens, and logs |
+| Maven resolves a snapshot during release | Production group includes snapshot repo or version collision | Check membership, version policy, metadata, and Maven config |
+| npm receives unexpected version/tag | Metadata cache, `dist-tags`, duplicate packages, or scoped registry | Check `npm view`, registry URL, lockfile, and members |
+| Docker pull fails while Nexus UI works | Registry host/port, reverse proxy, TLS, or missing layer/manifest | Test registry `/v2/`, client error, connector, and blobs/logs |
+| Public dependency works on network A, fails on network B | Differences in DNS, firewall, TLS trust, or access paths | Compare runner/network, CA, proxy, NAT, and logs |
+| First build slow, subsequent builds fast | Proxy cache miss and initial upstream fetch | Measure latency/caching on representative packages |
+| Search UI shows artifact but group download fails | Index lag, path resolution, permissions, or missing blob | Test actual GET, members, checksum, and logs |
+| After editing group, builds pick different version | Member/order change or metadata/cache difference | Diff before/after config and compare checksums/digests |
 
-### 12.1. Quy trình chẩn đoán từng bước
+### 12.1. Step-by-step diagnostic workflow
 
-Khi một pipeline thông báo không tìm thấy dependency:
+When a pipeline reports a missing dependency:
 
-1. **Thu thập yêu cầu cụ thể:** loại package, group URL, name/version, classifier hoặc image tag/digest, mã lỗi, thời điểm và runner.
-2. **Xác nhận cấu hình client:** Maven settings/mirror, npm registry theo scope, Docker host/port/TLS. Client có thực sự gọi đúng group không?
-3. **Kiểm tra quyền:** dùng tài khoản dịch vụ thật với quyền cần thiết; tránh thay ngay bằng admin để “chạy cho được”.
-4. **Xác nhận thành viên:** repository được kỳ vọng có nằm trong group, đúng định dạng, trạng thái hoạt động và policy không?
-5. **Kiểm tra nguồn:** hosted có asset đúng không; proxy đã cache hay cần upstream; upstream có đang lỗi hoặc trả metadata khác không?
-6. **So nội dung:** nếu lấy được artifact nhưng nghi sai nguồn, đối chiếu checksum/digest với bản CI đã kiểm thử.
-7. **Xem log và tác vụ nền:** kiểm tra lỗi lưu trữ, timeout, metadata/index, reverse proxy. Chỉ dùng API/công cụ được hỗ trợ.
-8. **Khắc phục có kiểm soát:** thay cấu hình hoặc chính sách cần thiết, test trên staging, rồi kiểm tra lại pipeline.
+1. **Collect exact request details:** package type, group URL, name/version, classifier or image tag/digest, error code, timestamp, and runner.
+2. **Verify client config:** Maven settings/mirrors, scoped npm registries, Docker host/port/TLS. Is the client actually hitting the right group?
+3. **Check permissions:** test with the actual service account and required roles; avoid switching straight to admin "just to make it pass."
+4. **Verify members:** is the expected repository in the group, matching format, online, and permitted by policy?
+5. **Inspect sources:** does hosted have the exact asset; has proxy cached it or does it need upstream; is upstream failing or serving different metadata?
+6. **Compare contents:** if an artifact downloads but appears wrong, compare checksums/digests against the CI-verified build.
+7. **Review logs and background tasks:** check storage errors, timeouts, metadata/indexing, and reverse proxies. Use only supported APIs/tools.
+8. **Remediate under control:** adjust config or policy, validate in staging, then rerun the pipeline.
 
-Đừng xóa ngẫu nhiên blob, chỉnh trực tiếp database hoặc đổi cấu hình group production nhiều lần khi chưa xác định nguyên nhân. Những thao tác đó có thể làm mất thông tin cần điều tra hoặc tăng rủi ro gián đoạn.
+Never randomly delete blobs, edit the database directly, or repeatedly toggle production group settings before finding root cause. Such actions destroy diagnostic evidence and increase outage risk.
 
-## 13. Tình huống thực tế: chọn cấu trúc group cho doanh nghiệp
+## 13. Real-world scenarios: choosing group structures for an enterprise
 
-### Tình huống A — Một endpoint Maven cho tất cả nhóm
+### Scenario A — One Maven endpoint across all teams
 
-**Bối cảnh:** Doanh nghiệp có 15 dịch vụ Java, 4 thư viện nội bộ và dependency từ Maven Central. Một số dự án dùng snapshots, còn pipeline release phải ổn định.
+**Context:** An enterprise runs 15 Java services, 4 internal libraries, and Maven Central dependencies. Some projects use snapshots while release pipelines require stability.
 
-**Thiết kế:** Tạo `maven-dev` (snapshot + release + proxy) cho phát triển và `maven-prod` (release + proxy) cho phát hành. Mỗi pipeline có mirror đúng môi trường; lệnh publish gửi đến hosted phù hợp.
+**Design:** Create `maven-dev` (snapshot + release + proxy) for development and `maven-prod` (release + proxy) for releases. Pipelines use environment-appropriate mirrors; publish jobs target their respective hosted repositories.
 
-**Kiểm chứng:** Build CI release không resolve được snapshot chỉ tồn tại ở `maven-snapshots`; build dev tải đúng snapshot; dependency công khai qua proxy hoạt động. Kiểm tra trường hợp tọa độ Maven trùng giữa nội bộ và public trước khi go-live.
+**Verification:** Release CI builds cannot resolve snapshot-only artifacts in `maven-snapshots`; dev builds resolve snapshots cleanly; public dependencies work via proxy. Check for Maven coordinate collisions between internal and public repos before go-live.
 
-### Tình huống B — Một package npm bị trùng tên
+### Scenario B — Colliding npm package name
 
-**Bối cảnh:** `internal-utils` tồn tại trong npm hosted, nhưng public registry cũng có một package cùng tên. Một dự án tự động nâng version theo range và install qua npm group.
+**Context:** `internal-utils` exists in npm hosted, while the public registry also has a package with the same name. A project upgrades versions dynamically via a semver range and installs through the npm group.
 
-**Rủi ro:** Kết quả phân giải version/metadata có thể không như ý hoặc tải nhầm package; tùy format, thứ tự, cache và lockfile, behavior khác nhau.
+**Risk:** Version/metadata resolution can behave unpredictably or pull the wrong package; exact behavior varies by format, order, cache, and lockfile.
 
-**Thiết kế:** Chuyển package nội bộ sang scope do công ty kiểm soát như `@acme/internal-utils`, xác định namespace và policy rõ ràng, dùng lockfile, pin version và kiểm tra provenance. Đánh giá package hiện có trước khi thay đổi tên để tránh phá build.
+**Design:** Migrate internal packages under an organization-controlled scope such as `@acme/internal-utils`, enforce clear namespaces and policies, use lockfiles, pin versions, and verify provenance. Assess existing consumers before renaming to avoid breaking builds.
 
-### Tình huống C — Docker group đọc chung, hosted dùng publish
+### Scenario C — Shared Docker read group, hosted for publishing
 
-**Bối cảnh:** Có Docker image nội bộ và image upstream; nhóm muốn người triển khai chỉ nhớ một hostname để pull. CI vẫn build/push image nội bộ.
+**Context:** Both internal and upstream Docker images are used; teams want deployers to remember only one pull hostname while CI builds and pushes internal images.
 
-**Thiết kế:** Dùng Docker group làm endpoint đọc đã được kiểm tra trên version/edition triển khai; CI publish vào Docker hosted qua endpoint riêng. Thiết lập TLS, reverse proxy/connector, tài khoản và quyền theo mục đích.
+**Design:** Use a Docker group as the read endpoint after validating support on your deployed version/edition; CI publishes to Docker hosted via a dedicated endpoint. Configure TLS, reverse proxies/connectors, accounts, and purpose-scoped privileges.
 
-**Kiểm chứng:** Pull image nội bộ và upstream qua group, ghi digest; thử quyền user chỉ đọc không thể push. Kiểm tra xung đột tên image/tag và hành vi khi upstream không khả dụng.
+**Verification:** Pull internal and upstream images through the group, record digests, and verify read-only users cannot push. Check image/tag collisions and behavior during upstream outages.
 
-### Tình huống D — Thay đổi nhóm repository làm build thất bại
+### Scenario D — Changing group membership breaks builds
 
-**Bối cảnh:** Quản trị viên bỏ một proxy khỏi `maven-prod` để kiểm soát egress. Ngày hôm sau, một pipeline báo thiếu dependency.
+**Context:** An administrator removes a proxy from `maven-prod` to tighten egress controls. The next day, a pipeline fails with missing dependencies.
 
-**Phân tích:** Group không giữ bản sao riêng thay thế proxy. Dependency chỉ có qua proxy đó sẽ không còn được phân giải thông qua group, dù blob cache có thể vẫn nằm trong backend.
+**Analysis:** The group does not hold a standalone copy replacing the proxy. Dependencies originating exclusively from that proxy cease resolving through the group even if cached blobs remain on disk.
 
-**Hướng xử lý:** Đối chiếu dependency thực tế, xác định nguồn hợp lệ mới hoặc repository đã được mirror/nhập artifact theo quy trình; kiểm tra trên staging rồi thay đổi thành viên có chủ đích. Không giải quyết bằng việc thêm lại upstream không được phê duyệt mà không đánh giá chính sách.
+**Resolution:** Audit actual dependencies, identify an approved new source or import/mirror artifacts via governance procedures, test in staging, and update membership intentionally. Do not resolve by re-adding unapproved upstreams without policy review.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1 — Thiết kế group theo môi trường
+### Exercise 1 — Designing groups by environment
 
-Một công ty có:
+A company operates:
 
 - `maven-releases` (hosted).
 - `maven-snapshots` (hosted).
@@ -598,66 +598,66 @@ Một công ty có:
 - `npmjs` (proxy).
 - `docker-hosted` (hosted).
 
-Yêu cầu: production không dùng Maven snapshot; developer được dùng snapshot; npm client đọc được package nội bộ và công khai; CI phải publish artifact lên đúng đích.
+Requirements: production must not use Maven snapshots; developers may use snapshots; npm clients read both internal and public packages; CI must publish artifacts to the right targets.
 
-**Câu hỏi:** Tạo những group nào? Group nào có thành viên gì? Job publish dùng endpoint nào?
+**Questions:** Which groups should be created? What members does each have? Which endpoints do publish jobs use?
 
-**Gợi ý đáp án:** `maven-prod` chứa `maven-releases` + `maven-central`; `maven-dev` thêm `maven-snapshots`; `npm-read` chứa `npm-internal` + `npmjs`. CI Maven publish trực tiếp vào hosted releases/snapshots; npm publish vào `npm-internal`. Với Docker, trước tiên hosted đủ cho push/pull; chỉ tạo Docker group nếu có nhu cầu nhiều nguồn Docker tương thích và cấu hình client/registry phù hợp.
+**Suggested answer:** `maven-prod` includes `maven-releases` + `maven-central`; `maven-dev` adds `maven-snapshots`; `npm-read` includes `npm-internal` + `npmjs`. Maven CI publishes directly to hosted releases/snapshots; npm publishes to `npm-internal`. For Docker, hosted alone suffices for push/pull initially; create a Docker group only when aggregating multiple compatible Docker sources with proper client/registry setup.
 
-### Bài tập 2 — Phát hiện xung đột version
+### Exercise 2 — Detecting version collisions
 
-Group Maven gồm hosted nội bộ và proxy public, cả hai có đường dẫn tương ứng `org/acme/util/1.0.0/util-1.0.0.jar`, nhưng checksum khác nhau.
+A Maven group combines internal hosted and public proxy, and both contain `org/acme/util/1.0.0/util-1.0.0.jar` with differing checksums.
 
-**Câu hỏi:** Có thể kết luận artifact trả về luôn là bản của hosted không? Cần làm gì trước khi dùng ở production?
+**Questions:** Can you conclude the returned artifact is always from hosted? What should you do before production use?
 
-**Gợi ý đáp án:** Không được kết luận chỉ từ kiểu repository. Kiểm tra thứ tự thành viên, behavior phiên bản/định dạng, metadata/cache và request thực. Quy hoạch namespace tránh trùng, pin phiên bản, dùng checksum/digest, xây chính sách phát hành bất biến và thử bằng Maven client thực.
+**Suggested answer:** Never conclude solely from repository type. Inspect member order, version/format behavior, metadata/cache, and real requests. Standardize namespaces to eliminate collisions, pin versions, verify checksums/digests, enforce immutable release policies, and test with an actual Maven client.
 
-### Bài tập 3 — Group có phải backup?
+### Exercise 3 — Is a group a backup?
 
-Mỗi tuần công ty backup file YAML ghi tên group và thành viên, nhưng không backup blob store hoặc metadata của các hosted repository. Sau lỗi ổ đĩa, họ muốn khôi phục các bản release cũ.
+Every week a company backs up a YAML file listing group names and members, without backing up blob stores or hosted repository metadata. After a disk failure, they try to restore older releases.
 
-**Câu hỏi:** Vì sao cách này không đủ? Cần bổ sung những gì?
+**Questions:** Why is this insufficient? What must be added?
 
-**Gợi ý đáp án:** Cấu hình group chỉ mô tả đường đọc; không chứa artifact thực. Cần backup nhất quán nội dung blob, metadata/datastore, cấu hình và thành phần liên quan theo quy trình hỗ trợ; định kỳ restore thử và tải artifact bằng version/digest để kiểm chứng.
+**Suggested answer:** Group configs only describe read routing; they contain no actual artifacts. Consistently back up blob data, metadata/datastore, configurations, and related components per supported procedures; periodically run restore drills and re-fetch artifacts by version/digest to verify.
 
-### Bài tập 4 — Tái lập kết quả npm
+### Exercise 4 — Reproducing npm install results
 
-Một pipeline dùng `npm install` qua group, `package.json` khai báo `"some-package": "^2.0.0"` nhưng không commit lockfile. Sau khi upstream phát hành version mới, build cho kết quả khác.
+A pipeline runs `npm install` through a group with `"some-package": "^2.0.0"` in `package.json` and no committed lockfile. After upstream releases a new version, builds produce different results.
 
-**Câu hỏi:** Có phải group bị lỗi? Làm sao tăng độ tái lập?
+**Questions:** Is the group broken? How do you improve reproducibility?
 
-**Gợi ý đáp án:** Không đủ bằng chứng kết luận group lỗi: quy tắc semver cho phép version mới trong range, metadata cache có thể thay đổi. Sử dụng lockfile được kiểm soát và `npm ci` khi phù hợp, kiểm tra package integrity, nguồn registry, chính sách version và provenance. Group cung cấp đường đọc chung nhưng không khóa dependency thay client.
+**Suggested answer:** Not enough evidence to blame the group: semver ranges permit newer matching versions and metadata caches refresh. Commit controlled lockfiles and run `npm ci` where appropriate, verify package integrity, registry source, version policies, and provenance. A group provides a shared read path, not dependency locking on behalf of clients.
 
-### Bài tập 5 — Đo hiệu quả group/proxy
+### Exercise 5 — Measuring group/proxy impact
 
-Một nhóm nhận định “sau khi tạo group, mọi build sẽ nhanh gấp đôi”.
+A team claims "creating a group will make every build twice as fast."
 
-**Câu hỏi:** Thiết kế phép đo bác bỏ hoặc xác nhận nhận định này.
+**Questions:** Design a measurement to confirm or refute this claim.
 
-**Gợi ý đáp án:** Chọn workload đại diện, đo p50/p95 thời gian tải, tỷ lệ lỗi, số byte mạng, cache hit/miss, CPU/đĩa Nexus; chạy cả trường hợp cache lạnh và cache ấm từ runner tương đương. Group có thể đơn giản hóa cấu hình; tăng tốc thường đến từ proxy cache, mạng và năng lực máy chủ, nên không có hệ số tăng tốc cố định.
+**Suggested answer:** Select representative workloads and measure p50/p95 download latency, error rates, network bytes, cache hit/miss rates, and Nexus CPU/disk metrics; test both cold and warm caches from equivalent runners. Groups simplify configuration; speedups come primarily from proxy caching, network placement, and server capacity, so there is no fixed multiplier.
 
-## 15. Checklist thiết kế group trước khi triển khai
+## 15. Pre-deployment group design checklist
 
-| Hạng mục | Câu hỏi xác minh |
+| Item | Verification question |
 | --- | --- |
-| Định dạng | Group và các thành viên có cùng format được hỗ trợ không? |
-| Mục đích | Group này dành cho dev, CI hay production? Có nguồn thử nghiệm không phù hợp không? |
-| Membership | Đã có danh sách member và thứ tự được phê duyệt? |
-| Xung đột | Có package trùng tọa độ/tên/tag giữa hosted và proxy không? |
-| Upstream | Proxy có nguồn tin cậy, TLS, egress và chính sách cache phù hợp? |
-| Client | Maven/npm/Docker dùng đúng endpoint/hostname và phiên bản client hỗ trợ? |
-| Publish | Job publish đi đúng hosted; nếu dùng group writable có bằng chứng hỗ trợ? |
-| Phân quyền | Tài khoản đọc, publish và admin tách biệt, đã kiểm thử quyền âm tính? |
-| Tính toàn vẹn | Có lockfile/checksum/digest và khả năng truy xuất bản phát hành? |
-| Hiệu năng | Đã đo tải đồng thời, metadata, cache miss và lỗi upstream? |
-| Vòng đời | Retention/cleanup áp dụng tại thành viên phù hợp; không xóa release còn cần rollback? |
-| Phục hồi | Backup/restore cả blob, metadata, cấu hình và thử pull artifact qua group? |
-| Thay đổi | Có kế hoạch rollback cấu hình group, xác minh trước/sau bằng build tiêu biểu? |
+| Format | Do the group and all members share a supported format? |
+| Purpose | Is this group for dev, CI, or production? Are unsuitable experimental sources excluded? |
+| Membership | Is the member list and order documented and approved? |
+| Collisions | Do any packages share coordinates/names/tags across hosted and proxy? |
+| Upstream | Do proxies have trusted sources, TLS, egress, and appropriate cache policies? |
+| Client | Do Maven/npm/Docker use valid endpoints/hostnames and supported client versions? |
+| Publish | Do publish jobs target hosted directly; if using a writable group, is support verified? |
+| Permissions | Are read, publish, and admin accounts separated and negatively tested? |
+| Integrity | Are lockfiles/checksums/digests and release traceability enforced? |
+| Performance | Have concurrent loads, metadata behavior, cache misses, and upstream outages been tested? |
+| Lifecycle | Are retention/cleanup applied on appropriate members so rollback releases are protected? |
+| Recovery | Do backup/restore cover blobs, metadata, and configs, and can artifacts be pulled via group? |
+| Changes | Is there a group-config rollback plan with before/after verification builds? |
 
-## 16. Tổng kết
+## 16. Summary
 
-**Group repository là một điểm truy cập thống nhất để client đọc artifact từ nhiều repository thành viên cùng định dạng.** Nó đơn giản hóa cấu hình Maven, npm, Docker trong CI/CD và tạo nơi quản lý các nguồn phụ thuộc, nhưng không tự sao chép mọi artifact hoặc đảm bảo an toàn cho package.
+**A group repository is a unified access point allowing clients to read artifacts across multiple same-format member repositories.** It simplifies Maven, npm, and Docker configuration in CI/CD and centralizes dependency source management, though it neither duplicates all artifacts nor guarantees package safety.
 
-Kiến trúc hiệu quả thường **publish vào hosted**, **proxy nguồn ngoài có kiểm soát** và **cho client đọc qua group** phù hợp từng môi trường. Hiểu thứ tự thành viên, xung đột tọa độ, cơ chế metadata/cache, phân quyền, retention và backend giúp tránh tình trạng build lấy nhầm artifact hoặc không tìm được phiên bản cần rollback.
+An effective architecture **publishes to hosted**, **proxies external sources under governance**, and **serves clients through environment-appropriate groups**. Understanding member order, coordinate collisions, metadata/caching behavior, permissions, retention, and backend storage prevents builds from resolving wrong artifacts or losing versions required for rollback.
 
-Khi đưa group vào production, cần kiểm thử thực tế với từng định dạng và tài khoản CI, so sánh checksum/digest của các phiên bản quan trọng, đo hiệu năng từ runner thật và thử khôi phục end-to-end.
+Before promoting a group to production, test across every target format and CI account, verify checksums/digests of key versions, measure performance from real runners, and rehearse end-to-end recovery.

@@ -1,92 +1,92 @@
-# mTLS và định danh giữa các dịch vụ trong REST API
+# mTLS and Service-to-Service Identity in REST APIs
 
-## 1. Khi hai dịch vụ gọi nhau, HTTPS thông thường còn thiếu điều gì?
+## 1. When Two Services Call Each Other, What Is Standard HTTPS Missing?
 
-Một `Orders Service` gọi `Payments Service` để yêu cầu đối soát. Với **HTTPS thông thường**, phía client kiểm tra chứng chỉ máy chủ, bảo đảm đang kết nối tới một endpoint đáng tin; máy chủ chưa nhất thiết biết **dịch vụ nào** đang gọi. Nếu một ứng dụng bên trong mạng lấy được URL nội bộ, điều kiện “đang ở cùng VPC/Kubernetes cluster” không nên tự động trao quyền gọi API nhạy cảm.
+An `Orders Service` calls `Payments Service` to request reconciliation. With **standard HTTPS**, the client checks the server certificate to ensure it is talking to a trusted endpoint; the server does not necessarily know **which service** is calling. If an internal application obtains an internal URL, simply "being inside the same VPC/Kubernetes cluster" must not automatically grant permission to call sensitive APIs.
 
-**Mutual TLS (mTLS)** bổ sung xác thực hai chiều: **server trình chứng chỉ cho client kiểm tra; client cũng trình chứng chỉ cho server kiểm tra**. Sau handshake thành công, hai bên thiết lập kênh mã hóa và server có bằng chứng mật mã rằng phía kết nối đang nắm private key tương ứng với chứng chỉ client được tin cậy.
+**Mutual TLS (mTLS)** adds two-way authentication: **the server presents a certificate for the client to verify; the client also presents a certificate for the server to verify**. After a successful handshake, both sides establish an encrypted channel and the server holds cryptographic proof that the peer possesses the private key matching a trusted client certificate.
 
 ```mermaid
 sequenceDiagram
     participant O as Orders Service (TLS client)
     participant P as Payments Service (TLS server)
-    O->>P: ClientHello, tham số TLS
-    P-->>O: Chứng chỉ server + yêu cầu chứng chỉ client
-    Note over O: Kiểm tra CA, SAN/hostname, thời hạn, chính sách
-    O->>P: Chứng chỉ client + chứng minh sở hữu private key
-    Note over P: Kiểm tra chain, hạn dùng, mục đích, trust policy
-    P-->>O: TLS handshake hoàn tất (nếu hợp lệ)
-    O->>P: POST /api/internal/reconciliations qua TLS
-    Note over P: Ánh xạ SAN -> service identity rồi phân quyền thao tác
-    P-->>O: HTTP 202 hoặc 403 theo chính sách
+    O->>P: ClientHello, TLS parameters
+    P-->>O: Server certificate + client certificate request
+    Note over O: Verify CA, SAN/hostname, validity, policy
+    O->>P: Client certificate + proof of private-key possession
+    Note over P: Verify chain, validity, purpose, trust policy
+    P-->>O: TLS handshake completes (if valid)
+    O->>P: POST /api/internal/reconciliations over TLS
+    Note over P: Map SAN -> service identity, then authorize operation
+    P-->>O: HTTP 202 or 403 per policy
 ```
 
-Sơ đồ mô tả **ý nghĩa** handshake (đường đi thông điệp cụ thể khác giữa TLS 1.2 và TLS 1.3), không biểu diễn mọi thông điệp `CertificateVerify`/`Finished`.
+This diagram illustrates the **meaning** of the handshake (exact message flows differ between TLS 1.2 and TLS 1.3) and does not depict every `CertificateVerify`/`Finished` message.
 
-Bài thuộc chương **Xác thực** của module **INTEGRATION_API_REST**: học thiết kế REST theo resource/URI, phương thức và mã HTTP, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử với Java/Spring. Trọng tâm ở đây là **xác minh danh tính workload khi dịch vụ gọi dịch vụ**, không phải đăng nhập người dùng cuối.
+This lesson belongs to the **Authentication** chapter of module **INTEGRATION_API_REST**: learning REST design by resource/URI, HTTP methods and statuses, data contracts, pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and testing with Java/Spring. The focus here is **verifying workload identity in service-to-service calls**, not end-user sign-in.
 
-**Mục tiêu:** giải thích mTLS, PKI và identity; nhận diện trust boundary khi có ingress/mesh; cấu hình Java/Spring và client an toàn; kết hợp mTLS với authorization/token; thiết kế rotation, quan sát và kiểm thử âm tính; tránh nhầm handshake fail thành HTTP `401`.
+**Objectives:** explain mTLS, PKI, and identity; identify trust boundaries with ingress/meshes; configure Java/Spring and clients safely; combine mTLS with authorization/tokens; design rotation, observability, and negative tests; and avoid mistaking handshake failures for HTTP `401`.
 
-### 1.1. HTTPS, mTLS, OAuth token và API key không thay thế nhau hoàn toàn
+### 1.1. HTTPS, mTLS, OAuth Tokens, and API Keys Do Not Fully Replace Each Other
 
-| Cơ chế | Câu hỏi chủ yếu | Giới hạn |
+| Mechanism | Primary Question | Limitation |
 | --- | --- | --- |
-| HTTPS/TLS server authentication | Tôi đang nói với **server đúng** và kênh có mã hóa không? | Server chưa chắc xác thực client bằng chứng chỉ |
-| mTLS client authentication | Bên kết nối có **chứng chỉ client hợp lệ** và private key tương ứng không? | Chứng chỉ hợp lệ chưa chắc được **phép** gọi operation này |
-| OAuth 2.0 access token | Chủ thể/client được cấp **scope/audience** nào cho API? | Bearer token bị đánh cắp có thể bị dùng lại nếu không ràng buộc |
-| API key | Caller có credential được phát hành trong hệ thống không? | Không tự cung cấp bằng chứng sở hữu khóa riêng như mTLS |
-| Business authorization | Service/user có quyền trên **tenant/order/payment cụ thể** không? | Cần dữ liệu nghiệp vụ có thẩm quyền, không chỉ TLS |
+| HTTPS/TLS server authentication | Am I talking to the **right server** over an encrypted channel? | Server does not necessarily authenticate the client via certificate |
+| mTLS client authentication | Does the peer hold a **valid client certificate** and matching private key? | A valid certificate does not guarantee **permission** to call this operation |
+| OAuth 2.0 access token | Which **scopes/audience** were granted to the subject/client for this API? | Stolen bearer tokens can be replayed unless constrained |
+| API key | Does the caller hold an issued system credential? | Does not prove private-key possession like mTLS |
+| Business authorization | Does the service/user have permission on this **specific tenant/order/payment**? | Requires authoritative business data, not just TLS |
 
-Một REST API có thể yêu cầu **mTLS AND OAuth scope** cho endpoint nội bộ có rủi ro cao. mTLS không buộc API đổi `POST` thành `GET`, không quyết định `201` hay `202`, cũng không tự sinh idempotency key.
+A REST API may require **mTLS AND OAuth scope** for a high-risk internal endpoint. mTLS does not force an API to change `POST` to `GET`, does not decide between `201` and `202`, and does not generate idempotency keys.
 
-## 2. X.509, chứng chỉ và danh tính dịch vụ
+## 2. X.509, Certificates, and Service Identity
 
-### 2.1. Những thành phần trong chứng chỉ
+### 2.1. Components Inside a Certificate
 
-Một X.509 certificate của workload thường có:
+A workload's X.509 certificate typically includes:
 
-- **Subject/Public key**: khóa công khai và metadata chứng chỉ; private key ở workload hoặc khóa bảo vệ tương ứng, **không được gửi** trong handshake.
-- **Issuer/chain**: CA phát hành và chuỗi intermediate; bên nhận xây dựng đường tin cậy tới trust anchor được cấu hình.
-- **Validity**: `notBefore`, `notAfter`; chứng chỉ hết hạn hoặc chưa có hiệu lực không được chấp nhận.
-- **Subject Alternative Name (SAN)**: DNS name hoặc URI name biểu thị identity, ví dụ `spiffe://prod.example/ns/orders/sa/worker`.
-- **Extended Key Usage (EKU)**: mục đích dùng khóa, ví dụ `clientAuth` và `serverAuth` khi profile yêu cầu.
-- **Serial / key identifiers**: phục vụ điều tra, thu hồi và rotation theo hệ thống PKI.
+- **Subject/Public key**: public key and certificate metadata; the private key stays on the workload or in a protected keystore and is **never sent** during the handshake.
+- **Issuer/chain**: issuing CA and intermediate chain; the verifier builds a trust path to a configured trust anchor.
+- **Validity**: `notBefore`, `notAfter`; expired or not-yet-valid certificates must be rejected.
+- **Subject Alternative Name (SAN)**: DNS name or URI name representing identity, e.g., `spiffe://prod.example/ns/orders/sa/worker`.
+- **Extended Key Usage (EKU)**: key purpose, such as `clientAuth` and `serverAuth` when required by profile.
+- **Serial / key identifiers**: used for investigation, revocation, and PKI rotation.
 
-**Chứng chỉ do một CA được tin không có nghĩa mọi SAN trong trust domain đều được phép gọi mọi API.** CA xác nhận danh tính theo chính sách cấp phát; **service authorization** quyết định endpoint cụ thể có chấp nhận danh tính ấy hay không.
+**A certificate issued by a trusted CA does not mean every SAN in that trust domain may call every API.** The CA attests identity under issuance policy; **service authorization** decides whether a specific endpoint accepts that identity.
 
-### 2.2. SAN, DNS identity và SPIFFE ID
+### 2.2. SAN, DNS Identity, and SPIFFE ID
 
-Định danh theo **DNS SAN** phù hợp xác thực một hostname server, ví dụ `payments.internal.example`. Với workload identity, **URI SAN** theo mô hình SPIFFE tách danh tính logic khỏi pod IP, port và hostname tạm thời:
+**DNS SAN** identity suits authenticating a server hostname, such as `payments.internal.example`. For workload identity, a **URI SAN** under the SPIFFE model decouples logical identity from ephemeral pod IPs, ports, and hostnames:
 
 ```text
 spiffe://prod.example/ns/orders/sa/worker
 spiffe://prod.example/ns/orders/sa/reconciler
 ```
 
-Đây chỉ là ví dụ. SPIFFE/SPIRE có thể cấp **X.509-SVID** và trust bundle; mTLS **không bắt buộc** dùng SPIFFE. Một chuỗi `spiffe://...` trong HTTP header không phải bằng chứng danh tính nếu thiếu xác minh mật mã.
+These are only examples. SPIFFE/SPIRE can issue **X.509-SVIDs** and trust bundles; mTLS **does not require** SPIFFE. A `spiffe://...` string in an HTTP header is not proof of identity without cryptographic verification.
 
-Tránh dùng **CN-only** làm danh tính workload mặc định. Hiện đại hóa kiểm chứng hostname/server identity dựa trên SAN; khi cấp quyền machine-to-machine nên dùng **SAN URI/DNS đã xác thực và mapping rõ ràng**. Đặc biệt tránh coi một chuỗi `CN=orders` giống nhau ở hai CA/trust domain khác nhau là cùng một service.
+Avoid **CN-only** workload identities by default. Modern server/hostname verification relies on SANs; for machine-to-machine authorization, use **verified URI/DNS SANs with explicit mappings**. Especially avoid treating identical strings like `CN=orders` across two different CAs/trust domains as the same service.
 
-### 2.3. Trust domain và nguyên tắc cấp quyền tối thiểu
+### 2.3. Trust Domains and Least-Privilege Authorization
 
-Ví dụ policy:
+Example policy:
 
-| Danh tính đã xác thực | Phạm vi TLS | Quyền REST |
+| Verified Identity | TLS Scope | REST Permission |
 | --- | --- | --- |
-| `spiffe://prod.example/ns/orders/sa/worker` | Cert chain hợp lệ từ trust bundle production | `POST /api/internal/reservations` |
-| `spiffe://prod.example/ns/orders/sa/reconciler` | Cert chain hợp lệ từ trust bundle production | `POST /api/internal/reconciliations` |
-| `spiffe://dev.example/ns/orders/sa/reconciler` | Trust domain dev | **Không** có quyền production |
-| Không có chứng chỉ client | Không đạt yêu cầu mTLS trên listener | Handshake bị từ chối |
+| `spiffe://prod.example/ns/orders/sa/worker` | Valid cert chain from production trust bundle | `POST /api/internal/reservations` |
+| `spiffe://prod.example/ns/orders/sa/reconciler` | Valid cert chain from production trust bundle | `POST /api/internal/reconciliations` |
+| `spiffe://dev.example/ns/orders/sa/reconciler` | Dev trust domain | **No** production access |
+| No client certificate | Fails mTLS requirement on listener | Handshake rejected |
 
-Policy cần **identity chính xác**, trust domain, method/path và quyền nghiệp vụ; prefix `spiffe://prod.example/` là quá rộng. Cũng phải kiểm soát việc workload có thể xin chứng chỉ mang identity nào.
+Policies require **exact identities**, trust domain, method/path, and business permissions; a prefix like `spiffe://prod.example/` is far too broad. Also control which identities a workload is permitted to request certificates for.
 
-## 3. Từ kết nối TLS đến HTTP: xác thực xảy ra ở tầng nào?
+## 3. From TLS Connection to HTTP: Which Layer Authenticates?
 
-### 3.1. Handshake không thành công thường không có response HTTP
+### 3.1. Failed Handshakes Usually Produce No HTTP Response
 
-Khi server **yêu cầu** chứng chỉ client và phía gọi không có cert, cert hết hạn, issuer không tin cậy hoặc proof-of-possession sai, kết nối TLS có thể bị từ chối **trước** khi server nhận HTTP request. Client có thể thấy `SSLHandshakeException`, TLS alert hoặc lỗi transport. **Không được viết unit test mong `401 Unauthorized` cho một TLS handshake chưa hoàn tất.**
+When the server **requires** a client certificate and the caller has no cert, an expired cert, an untrusted issuer, or invalid proof-of-possession, the TLS connection can be rejected **before** the server ever receives an HTTP request. The client sees `SSLHandshakeException`, a TLS alert, or a transport error. **Never write unit tests expecting `401 Unauthorized` for an incomplete TLS handshake.**
 
-Sau handshake thành công, HTTP vẫn cần phân biệt:
+After a successful handshake, HTTP still needs clear distinctions:
 
 ```http
 POST /api/internal/reconciliations HTTP/1.1
@@ -106,78 +106,78 @@ Content-Type: application/json
 {"id":"op-41","status":"PENDING"}
 ```
 
-Đây là **một kịch bản nghiệp vụ**: HTTP `202` nghĩa là thao tác đối soát đã được **tiếp nhận** nhưng chưa hoàn tất; không phải vì dùng mTLS. Idempotency key cần có chính sách lưu bền vững để retry không tạo hai lệnh. Client certificate identity cần được kiểm tra **trước khi tiếp nhận** thao tác.
+This is a **business scenario**: HTTP `202` means the reconciliation operation was **accepted** but not yet finished—not because mTLS was used. The idempotency key needs durable storage so retries do not create duplicate jobs. Client certificate identity must be verified **before accepting** the operation.
 
-Nếu cert TLS hợp lệ nhưng service **không được phép** vào resource hoặc thiếu OAuth scope, server có thể trả `403 Forbidden` theo policy. Nếu access token bắt buộc mà thiếu/sai, có thể trả `401` cùng `WWW-Authenticate` phù hợp **sau** TLS. Việc kết hợp mTLS và bearer yêu cầu định nghĩa rõ cả hai lớp để không trả mã lỗi mơ hồ.
+If the TLS cert is valid yet the service is **not permitted** on the resource or lacks an OAuth scope, the server may return `403 Forbidden` per policy. If a required access token is missing/invalid, it may return `401` with `WWW-Authenticate` **after** TLS. Combining mTLS and bearer tokens requires defining both layers cleanly so error codes remain unambiguous.
 
-### 3.2. Đường kết nối trực tiếp và TLS termination
+### 3.2. Direct Connections vs. TLS Termination
 
 ```text
-Trực tiếp:
+Direct:
 Orders Client == mTLS ==> Payments Application
 
-Qua proxy:
-Orders Client == mTLS ==> Gateway/Sidecar --(kênh nội bộ)--> Payments App
+Via proxy:
+Orders Client == mTLS ==> Gateway/Sidecar --(internal channel)--> Payments App
 ```
 
-Trong trường hợp thứ hai, gateway/sidecar là bên **trực tiếp** xác minh certificate. Backend không mặc nhiên được thấy certificate client TLS gốc. Nếu proxy chuyển identity bằng HTTP header, header ấy **chỉ đáng tin** khi:
+In the second case, the gateway/sidecar **directly** verifies the certificate. The backend does not automatically see the original TLS client certificate. If the proxy forwards identity via an HTTP header, that header is **only trustworthy** when:
 
-1. Backend chỉ nhận request từ proxy đáng tin qua kênh được bảo vệ, có network policy/identity phù hợp.
-2. Proxy **xóa và ghi đè** mọi identity header do client bên ngoài gửi.
-3. Proxy trích identity từ handshake đã xác minh; có allowlist route/operation và log nguồn xác minh.
-4. Không có đường bypass cho client trực tiếp gọi backend mà tự điền header.
+1. The backend accepts requests exclusively from the trusted proxy over a protected channel with proper network policy/identity.
+2. The proxy **strips and overwrites** any identity headers sent by external clients.
+3. The proxy extracts identity from the verified handshake, enforces route/operation allowlists, and logs the verification source.
+4. No bypass path allows clients to call the backend directly and inject headers.
 
-**Không tin** `X-Forwarded-Client-Cert`, `X-Client-Cert` hoặc `X-Service-Identity` chỉ vì chúng tồn tại; trong môi trường không proxy kiểm soát, đó chỉ là chuỗi có thể bị giả mạo. TLS ingress ở cổng Internet có thể yêu cầu cert đối tác; sidecar mesh có thể cung cấp mTLS **riêng giữa workloads**. Cần định nghĩa rõ mỗi hop được xác minh và authorization diễn ra tại điểm nào.
+**Never trust** `X-Forwarded-Client-Cert`, `X-Client-Cert`, or `X-Service-Identity` merely because they exist; without proxy enforcement, they are trivial to spoof. Internet-facing ingress TLS may require partner certs, while a sidecar mesh can provide separate mTLS **between workloads**. Clearly define what each hop verifies and where authorization happens.
 
-### 3.3. SNI, ALPN, proxy và HTTP/2
+### 3.3. SNI, ALPN, Proxies, and HTTP/2
 
-Client vẫn phải kiểm tra **hostname/SAN của TLS server**. SNI giúp chọn cert, ALPN thương lượng HTTP/2 hoặc HTTP/1.1; proxy/mesh có thể đổi peer TLS thực tế, nên đừng nhầm HTTP `Host` với identity đã được xác minh.
+Clients must still verify the **TLS server's hostname/SAN**. SNI selects the server certificate, and ALPN negotiates HTTP/2 or HTTP/1.1; proxies/meshes can change the actual TLS peer, so never confuse the HTTP `Host` header with verified identity.
 
-## 4. Thiết kế PKI và vòng đời chứng chỉ an toàn
+## 4. Designing PKI and Safe Certificate Lifecycles
 
-### 4.1. Ai phát hành, ai lưu khóa, ai quyết định tin cậy?
+### 4.1. Who Issues, Who Stores Keys, and Who Decides Trust?
 
-Một hệ thống mTLS cần tối thiểu:
+An mTLS system needs at least:
 
-1. **Identity authority** xác minh workload trước khi cấp cert; quy trình bootstrap không được cho phép một service tự yêu cầu SAN của service khác.
-2. **CA và trust bundle** có phạm vi rõ giữa production/staging, tenant và vùng; tránh nhập tất cả CA không liên quan vào một trust store dùng chung.
-3. **Kho khóa riêng** ở quyền truy cập tối thiểu (secret mount/keystore/HSM nếu phù hợp); không commit `.p12`, `.key`, mật khẩu hay private key vào repository hoặc Docker image.
-4. **Cấp phát/rotation/thu hồi**: cert có thời hạn hữu hạn, được cấp lại trước khi hết hạn, trust bundle được xoay vòng có khoảng chồng lấp.
-5. **Policy authorization** dựa trên identity đã xác thực, không chỉ dựa vào chuyện cert có một chữ ký thuộc CA được tin.
+1. **Identity authority** verifying workloads before issuing certs; bootstrap workflows must prevent one service from requesting another service's SAN.
+2. **CA and trust bundles** clearly scoped across production/staging, tenants, and regions; avoid dumping unrelated CAs into one shared trust store.
+3. **Private key storage** with least-privilege access (secret mounts/keystores/HSMs where appropriate); never commit `.p12`, `.key`, passwords, or private keys into repositories or Docker images.
+4. **Issuance/rotation/revocation**: finite cert lifetimes, renewal before expiration, and overlapping trust-bundle rotation.
+5. **Authorization policy** based on verified identity rather than solely on whether a cert was signed by a trusted CA.
 
-Mẫu tổ chức dữ liệu:
+Example setup:
 
 ```text
 Payments listener:
-  server identity  = payments.internal.example
-  server key + cert = secret riêng của Payments
-  trusted client CA = bundle workload production
+  server identity   = payments.internal.example
+  server key + cert = Payments' dedicated secret
+  trusted client CA = production workload bundle
   clientAuth        = REQUIRED
   allowed caller    = spiffe://prod.example/ns/orders/sa/reconciler
   allowed action    = POST /api/internal/reconciliations
 ```
 
-**Một trust store không phải ACL.** Nếu CA phát cert cho hàng trăm service, dựa vào CA mà không xét SAN khiến hàng trăm service đó có thể qua được handshake. Hãy kiểm tra service identity sau TLS và phân quyền theo method/resource.
+**A trust store is not an ACL.** If a CA issues certs to hundreds of services, checking only the CA lets all hundreds pass the handshake. Verify service identity after TLS and authorize by method/resource.
 
-### 4.2. Rotation không gây gián đoạn
+### 4.2. Zero-Downtime Rotation
 
-- Cấp cert mới trước khi cert cũ hết hạn; workload cập nhật keystore hoặc sidecar certificate source, thiết lập kết nối mới bằng cert mới.
-- Khi **đổi CA**, phát hành trust bundle chấp nhận CA cũ và mới trong cửa sổ chuyển tiếp, cập nhật verifier trước, rồi chuyển issuer/cert của clients, cuối cùng loại CA cũ sau kiểm chứng.
-- Theo dõi `notAfter` theo workload/issuer; alert đủ sớm để tránh tất cả replica hết hạn cùng lúc.
-- Kiểm thử connection **mới**, không chỉ request đi qua keep-alive connection đã handshake từ trước; cert rotation không bắt buộc kết nối đang mở xác thực lại ngay.
-- Lên kế hoạch phản ứng với **lộ private key**: revoke/thu hồi khi có cơ chế phù hợp, thu hẹp trust, rotate secret và cắt session theo policy.
+- Issue new certs before old ones expire; workloads update keystores or sidecar cert sources and open new connections with the new cert.
+- When **rotating CAs**, distribute a trust bundle accepting both old and new CAs during the transition window, update verifiers first, then rotate client issuers/certs, and finally remove the old CA after verification.
+- Monitor `notAfter` per workload/issuer; alert early enough to avoid all replicas expiring simultaneously.
+- Test **new** connections, not just requests reusing existing keep-alive handshakes; cert rotation does not automatically force open connections to re-authenticate immediately.
+- Plan for **private-key compromise**: revoke where supported, narrow trust, rotate secrets, and sever sessions per policy.
 
-CRL/OCSP và chính sách fail-open/fail-closed phụ thuộc TLS stack/PKI. Cert ngắn hạn và rotation nhanh **không thay** kế hoạch xử lý private key bị lộ.
+CRL/OCSP and fail-open/fail-closed behavior depend on your TLS stack/PKI. Short-lived certs and frequent rotation **do not replace** a private-key compromise response plan.
 
-### 4.3. Không chỉ kiểm tra cert chain
+### 4.3. Do Not Check Only the Certificate Chain
 
-TLS phải kiểm tra hạn dùng, issuer, **EKU**, SAN/peer identity và sở hữu private key; authorization kiểm tra quyền workload. Code REST đọc kết quả **đã xác minh**, không thay PKIX validation bằng regex CN.
+TLS must validate expiration, issuer, **EKU**, SAN/peer identity, and private-key possession; authorization checks workload permissions. REST code reads the **verified** result and never replaces PKIX validation with regexes on CN.
 
-## 5. Spring Boot: mTLS trực tiếp tại ứng dụng
+## 5. Spring Boot: Direct mTLS at the Application
 
-Ví dụ này dùng **Java 17, Spring Boot 3.x / Spring Security 6, Spring MVC** với embedded server xử lý TLS trực tiếp. Với ingress hoặc service mesh terminate TLS, ví dụ servlet certificate attribute bên dưới **không thể được áp dụng nguyên xi**; phải dùng cơ chế identity propagation tin cậy ở mục 3.2.
+This example uses **Java 17, Spring Boot 3.x / Spring Security 6, Spring MVC** with the embedded server terminating TLS directly. When an ingress or service mesh terminates TLS, the servlet certificate attribute example below **cannot be applied verbatim**; use the trusted identity propagation patterns from section 3.2.
 
-### 5.1. Cấu hình HTTPS bắt buộc chứng chỉ client
+### 5.1. Configuring HTTPS Requiring Client Certificates
 
 ```yaml
 server:
@@ -193,13 +193,13 @@ server:
     client-auth: need
 ```
 
-`client-auth: need` yêu cầu client certificate trong handshake trên **listener này**; `want` chỉ yêu cầu tùy chọn nên không đủ thay thế khi endpoint buộc mTLS. Chứng chỉ server trong keystore phải có SAN hợp lệ cho hostname mà client kết nối; trust store phía server chứa CA dùng kiểm chứng cert client.
+`client-auth: need` requires a client certificate during the handshake on **this listener**; `want` makes it optional and is insufficient when an endpoint mandates mTLS. The server certificate in the keystore must carry a valid SAN for the hostname clients connect to; the server's trust store holds the CA verifying client certs.
 
-Không cho listener/cổng nội bộ khác bypass mTLS; tách health endpoint có ranh giới an ninh riêng thay vì hạ `client-auth`. Spring SSL bundles có thể thay keystore properties khi phiên bản hỗ trợ.
+Do not leave another internal port/listener bypassing mTLS; isolate health endpoints with separate security boundaries rather than downgrading `client-auth`. Spring SSL bundles can replace keystore properties where supported by your version.
 
-### 5.2. Ánh xạ URI SAN thành service identity đã xác minh
+### 5.2. Mapping URI SAN to a Verified Service Identity
 
-Tại **mô hình terminate TLS trực tiếp** này, Servlet container cung cấp certificate chain của client đã qua handshake tại request attribute `jakarta.servlet.request.X509Certificate`. Code application chỉ **đọc** chain đó; container/TLS đã chịu trách nhiệm xác minh CA/chain/key proof. Không cho caller gửi header giả để thay attribute.
+In this **direct TLS termination model**, the Servlet container exposes the handshake-verified client certificate chain in request attribute `jakarta.servlet.request.X509Certificate`. Application code only **reads** that chain; the container/TLS stack handled CA/chain/key-proof verification. Never let callers inject spoofed headers to replace this attribute.
 
 ```java
 package example.payments.security;
@@ -236,7 +236,7 @@ final class VerifiedClientIdentity {
                     uriNames.add(value);
                 }
             }
-            // Fail closed khi thiếu hoặc có nhiều URI identities.
+            // Fail closed when missing or multiple URI identities exist.
             return uriNames.size() == 1
                 ? Optional.of(uriNames.iterator().next())
                 : Optional.empty();
@@ -247,13 +247,13 @@ final class VerifiedClientIdentity {
 }
 ```
 
-`uriSan(...)` **không xác minh** chain/expiry/EKU hoặc private key; nó chỉ đáng tin sau mTLS do container thực thi với `client-auth: need`. Mock attribute hoặc proxy header không bảo vệ không thay được handshake thật.
+`uriSan(...)` **does not verify** chain/expiry/EKU or private key; it is trustworthy only after mTLS enforced by the container with `client-auth: need`. Mocking the attribute or reading unprotected proxy headers cannot substitute for a real handshake.
 
-Ví dụ từ chối nhiều URI SAN để tránh nhập nhằng identity. Nếu dùng DNS SAN, kiểm tra đúng loại SAN/policy; không âm thầm fallback sang CN.
+The example rejects multiple URI SANs to avoid identity ambiguity. If using DNS SANs, validate the proper SAN type and policy—never silently fall back to CN.
 
-### 5.3. Spring Security: mTLS identity AND quyền OAuth
+### 5.3. Spring Security: mTLS Identity AND OAuth Scope
 
-Ví dụ đường `POST /api/internal/reconciliations` yêu cầu **cả** mTLS identity đúng **và** bearer access token có authority `SCOPE_payments:reconcile`. Spring Security kiểm tra JWT qua OAuth2 Resource Server; phần TLS client authentication vẫn do embedded server thực hiện.
+Suppose `POST /api/internal/reconciliations` requires **both** the right mTLS identity **and** a bearer access token with `SCOPE_payments:reconcile`. Spring Security validates the JWT via OAuth2 Resource Server, while TLS client authentication is performed by the embedded server.
 
 ```java
 package example.payments.security;
@@ -307,30 +307,30 @@ public class PaymentsSecurityConfiguration {
 }
 ```
 
-Đây là **một mẫu tối giản cho ứng dụng chỉ cung cấp endpoint được cấp quyền ở trên**: `anyRequest().denyAll()` chặn các route còn lại. Với API có nhiều route, cần thiết kế matcher/policy riêng, không bỏ `denyAll` rồi vô tình mở mặc định. `SCOPE_` là cách ánh xạ scope phổ biến của Spring Security JWT converter, nhưng phải xác nhận claim (`scope`/`scp`) của issuer và cấu hình converter nếu cần.
+This is a **minimal pattern for an app exposing only the authorized endpoint above**: `anyRequest().denyAll()` blocks all remaining routes. Multi-route APIs require explicit matchers/policies rather than removing `denyAll` and accidentally leaving routes open. `SCOPE_` is Spring Security's standard JWT converter prefix, though you must confirm the issuer's claim (`scope`/`scp`) and configure a converter if needed.
 
-Với JWT, cấu hình issuer/JWK validation trong Spring Resource Server **chưa đủ** nếu API không xác minh `aud` theo hợp đồng: kiểm tra signature, issuer, expiry, not-before, **audience** và các ràng buộc thuật toán đúng. Spring Security sẽ quyết định `401`/`403` theo authentication/authorization flow thực tế; kiểm thử cả hai. Với endpoint không cần bearer, có thể dùng policy **mTLS-only** và principal extraction chuyên biệt; đừng bật OAuth chỉ để làm mTLS “trông bảo mật hơn”.
+For JWTs, configuring issuer/JWK validation in Spring Resource Server **is not enough** unless the API also verifies `aud` per contract: check signature, issuer, expiry, not-before, **audience**, and allowed algorithms. Spring Security determines `401`/`403` through the active authentication/authorization flow; test both. For endpoints needing no bearer token, use an **mTLS-only** policy and dedicated principal extraction; do not enable OAuth merely to make mTLS "look more secure."
 
-**Bảo vệ CSRF:** chỉ tắt CSRF như ví dụ khi endpoint máy–máy **stateless**, dùng bearer header và client cert, không dựa cookie/session của browser. Nếu cùng ứng dụng có browser credential, cần chính sách CSRF tương ứng. Authorization tại TLS/security filter vẫn chưa thay kiểm tra **quyền trên từng batch, tenant, hạn mức và trạng thái** ở business service.
+**CSRF protection:** disable CSRF as shown only for **stateless** machine-to-machine endpoints using bearer headers and client certs, with no browser cookies/sessions. If the same app serves browser credentials, enforce appropriate CSRF policies. Authorization in TLS/security filters still does not replace checking **per-batch, tenant, quota, and state permissions** in the business service.
 
-### 5.4. Mã HTTP sau xác thực
+### 5.4. HTTP Status Codes After Authentication
 
-| Điều kiện | Biểu hiện thường gặp |
+| Condition | Typical Behavior |
 | --- | --- |
-| Client không có cert hoặc cert không đáng tin khi `client-auth: need` | Handshake TLS thất bại, **không có HTTP status** |
-| Cert hợp lệ, thiếu bearer token bắt buộc | `401 Unauthorized` và `WWW-Authenticate: Bearer` theo cấu hình |
-| Cert hợp lệ, JWT sai issuer/audience/expiry | Thường `401`, không cho truy cập |
-| Cert hợp lệ nhưng URI SAN không được phép hoặc thiếu scope | `403` khi đã xác thực nhưng không đủ quyền; kiểm tra entry point thực tế |
-| Đúng mTLS + scope, nhưng không được truy cập batch cụ thể | `403` hoặc `404` theo policy che resource |
-| Đúng mTLS + scope + quyền nghiệp vụ, lệnh được nhận | `202`/`200`/`201` theo semantics thao tác |
+| Client lacks cert or untrusted cert under `client-auth: need` | TLS handshake fails, **no HTTP status** |
+| Valid cert, missing required bearer token | `401 Unauthorized` and `WWW-Authenticate: Bearer` per config |
+| Valid cert, JWT wrong issuer/audience/expired | Typically `401`, access denied |
+| Valid cert, disallowed URI SAN or missing scope | `403` when authenticated with insufficient permissions; test actual entry point |
+| Valid mTLS + scope, unauthorized for specific batch | `403` or `404` per resource-hiding policy |
+| Valid mTLS + scope + business permission, request accepted | `202`/`200`/`201` per operation semantics |
 
-Không gửi raw certificate chain, private key, token, stack trace hoặc nội bộ issuer/trust configuration trong HTTP error body. Dùng `application/problem+json` với mã lỗi ổn định cho **lỗi sau handshake** khi phù hợp, nhưng TLS error trước HTTP không thể biến thành Problem Details ở controller.
+Never return raw certificate chains, private keys, tokens, stack traces, or internal issuer/trust config in HTTP error bodies. Use `application/problem+json` with stable error codes for **post-handshake errors** when appropriate, while recognizing pre-HTTP TLS errors cannot become controller Problem Details.
 
-## 6. Java HTTP client: trình chứng chỉ client và kiểm tra server
+## 6. Java HTTP Client: Presenting a Client Certificate and Verifying the Server
 
-Ứng dụng gọi Payments cần **hai kho tin cậy khác nhau về vai trò**: key material chứa cert **và private key của caller** để trình trong handshake, và trust material để xác minh chứng chỉ **server**. Không đổi vị trí hoặc dùng trust-all manager chỉ để làm test thành công.
+An application calling Payments needs **two distinct trust stores by role**: key material holding the **caller's cert and private key** to present in the handshake, and trust material to verify the **server's** certificate. Never swap them or use a trust-all manager just to make tests pass.
 
-Ví dụ Java 17 dùng `java.net.http.HttpClient`, PKCS#12 cho client identity và server CA:
+Java 17 example using `java.net.http.HttpClient` with PKCS#12 for client identity and server CA:
 
 ```java
 package example.orders.integration;
@@ -405,21 +405,21 @@ public final class PaymentsMtlsClient {
 }
 ```
 
-**Phạm vi của ví dụ:** dùng Jackson để serialize dữ liệu thay vì nối JSON tùy ý; validation của `batchId` và `idempotencyKey` vẫn thuộc service. Key cần ổn định qua retry **cùng một ý định**, theo entropy/policy của API. `endpoint` phải là HTTPS URI từ cấu hình đáng tin, không lấy từ caller để tránh SSRF. Trong ứng dụng thật, parse/validate body và status; trả `int` chỉ minh họa transport.
+**Scope of the example:** uses Jackson to serialize data instead of manual JSON string concatenation; validation of `batchId` and `idempotencyKey` still belongs to the service. The key must remain stable across retries of the **same intent**, with entropy matching API policy. `endpoint` must be a trusted configured HTTPS URI, never caller-supplied, to prevent SSRF. Real apps parse/validate the body and status; returning `int` only illustrates transport.
 
-`SSLContext` quyết định key/trust managers. JDK `HttpClient` mặc định vẫn cần **kiểm chứng hostname của TLS server**: không tắt endpoint identification hoặc hostname verification. `followRedirects(NEVER)` tránh chuyển token sang destination mới ngoài chính sách. Một HTTP client dùng chung có thể tái sử dụng các kết nối tới service, nhưng phải gắn **bearer token và idempotency key theo request**, không lưu credential của người dùng cuối làm state mutable của singleton.
+`SSLContext` governs key/trust managers. JDK `HttpClient` must still enforce **TLS server hostname verification**: never disable endpoint identification or hostname verification. `followRedirects(NEVER)` prevents forwarding tokens to unexpected destinations. A shared HTTP client can reuse service connections, while attaching **bearer tokens and idempotency keys per request**—never store end-user credentials as mutable singleton state.
 
-Trong JDK 17, `HttpClient` không có lifecycle `close()` như một số JDK mới; nếu tự tạo `ExecutorService` cho builder, ứng dụng phải quản lý executor. Với `HttpResponse.BodyHandlers.ofInputStream()`, đóng stream ở cả đường lỗi để không giữ socket/pool. Khi rotate private key/CA, SSLContext và client đã build **không tự bảo đảm reload keystore**; cần cơ chế tái tạo client và giải phóng tài nguyên cũ có kiểm soát.
+In JDK 17, `HttpClient` has no `close()` lifecycle as in newer JDKs; if you supply a custom `ExecutorService`, the application manages it. With `HttpResponse.BodyHandlers.ofInputStream()`, close the stream on error paths too so sockets/pool slots are not leaked. When rotating private keys/CAs, an already-built `SSLContext` and client **do not automatically reload keystores**; rebuild clients and retire old resources cleanly.
 
-### 6.1. Spring RestClient và WebClient có dùng được mTLS không?
+### 6.1. Can Spring `RestClient` and `WebClient` Use mTLS?
 
-**Có**, nhưng cấu hình mTLS nằm ở **transport của từng client**:
+**Yes**, by configuring mTLS on **each client's transport**:
 
-- `RestClient` trên JDK HTTP transport có thể dùng `JdkClientHttpRequestFactory` với `HttpClient` đã cấu hình `SSLContext`.
-- `WebClient` trên Reactor Netty dùng `ReactorClientHttpConnector` và `HttpClient.secure(...)` với trust/key manager theo Reactor Netty/Netty API của phiên bản dự án.
-- Nếu dùng Apache HttpComponents, cần cấu hình TLS strategy/connection manager, không lấy keystore property của server rồi giả định nó tự áp vào outbound HTTP client.
+- `RestClient` on the JDK HTTP transport can use `JdkClientHttpRequestFactory` backed by an `HttpClient` configured with `SSLContext`.
+- `WebClient` on Reactor Netty uses `ReactorClientHttpConnector` and `HttpClient.secure(...)` with trust/key managers per your project's Reactor Netty/Netty API.
+- With Apache HttpComponents, configure the TLS strategy/connection manager—never assume server keystore properties automatically apply to outbound HTTP clients.
 
-Ví dụ bean RestClient trên Java 17/Spring Framework 6.1+ (dùng `HttpClient` đã cấu hình như trên, hoặc factory tạo riêng từ cùng identity/trust policy):
+Example `RestClient` bean on Java 17/Spring Framework 6.1+ (using an `HttpClient` configured as above, or a factory built from the same identity/trust policy):
 
 ```java
 @Bean
@@ -434,13 +434,13 @@ RestClient paymentsRestClient(
 }
 ```
 
-`configuredPaymentsTransport` **phải là** client tạo với đúng SSLContext trong phương án ở trên, không phải bean default chưa có client cert. Nếu nhiều upstream có trust domain/cert khác nhau, chọn **transport và pool theo chính sách**, không chia sẻ bừa identity giữa các kết nối.
+`configuredPaymentsTransport` **must be** the client created with the proper `SSLContext` above, not a default bean without client certs. When different upstreams have different trust domains/certs, select **transports and pools per policy** rather than sharing identities across unrelated connections.
 
-## 7. OpenAPI, OAuth token và quyền nghiệp vụ
+## 7. OpenAPI, OAuth Tokens, and Business Permissions
 
-### 7.1. Khai báo mTLS và OAuth ở cùng Security Requirement Object
+### 7.1. Declaring mTLS and OAuth in the Same Security Requirement Object
 
-OpenAPI 3.1 có kiểu `mutualTLS`:
+OpenAPI 3.1 defines the `mutualTLS` type:
 
 ```yaml
 openapi: 3.1.0
@@ -451,14 +451,14 @@ components:
   securitySchemes:
     internalMtls:
       type: mutualTLS
-      description: Client certificate thuộc production trust domain.
+      description: Client certificate belonging to the production trust domain.
     machineOAuth:
       type: oauth2
       flows:
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            payments:reconcile: Được yêu cầu đối soát trong phạm vi được cấp.
+            payments:reconcile: Allowed to request reconciliation within granted scope.
 paths:
   /api/internal/reconciliations:
     post:
@@ -471,7 +471,7 @@ paths:
         '403': { description: Client identity or scope not authorized }
 ```
 
-Trong **cùng một object**, `internalMtls` **AND** `machineOAuth` đều cần thỏa. Nếu tách thành hai phần tử:
+Inside the **same object**, both `internalMtls` **AND** `machineOAuth` must be satisfied. Splitting them into two list items:
 
 ```yaml
 security:
@@ -479,25 +479,25 @@ security:
   - machineOAuth: [payments:reconcile]
 ```
 
-đó lại là **OR**, vô tình mô tả rằng chỉ cần *một trong hai*. Đừng dùng `http: bearer` rồi tự ghi `[payments:reconcile]` như OAuth requirement; cần scheme OAuth2/OIDC phù hợp với scope model.
+means **OR**, accidentally documenting that *either* suffices. Never use `http: bearer` and attach `[payments:reconcile]` as if it were an OAuth requirement; use an OAuth2/OIDC scheme matching the scope model.
 
-OpenAPI **mô tả hợp đồng**, không tự cấu hình listener mTLS, cấp cert, xác minh JWT hoặc check quyền. Nếu TLS handshake thất bại, không nên kỳ vọng server sẽ trả body của response `'401'` trong spec; đó là điều kiện vận chuyển trước HTTP.
+OpenAPI **documents the contract**; it does not configure mTLS listeners, issue certs, validate JWTs, or check permissions. If the TLS handshake fails, do not expect the server to return the `'401'` body from the spec; that is a pre-HTTP transport condition.
 
-### 7.2. mTLS kết hợp token: AND khác certificate-bound token
+### 7.2. Combining mTLS with Tokens: AND Differs from Certificate-Bound Tokens
 
-Yêu cầu **mTLS AND bearer token** cung cấp hai điều kiện riêng: cert phải từ một workload được cho phép, token phải hợp lệ và có scope. Nếu token chỉ là bearer token độc lập, nó có thể bị dùng lại từ một service khác cũng có cert được phép nếu chính sách danh tính/token không liên kết chặt chẽ.
+Requiring **mTLS AND bearer token** enforces two separate checks: the cert belongs to an allowed workload, and the token is valid with the required scope. If the token is an independent bearer token, it could still be replayed by another service that also holds an allowed cert unless identity/token policies are tightly linked.
 
-OAuth 2.0 Mutual-TLS Client Authentication và **certificate-bound access tokens** (RFC 8705) bổ sung cơ chế ràng buộc token với client certificate, thường thông qua confirmation claim (`cnf`, `x5t#S256`) và kiểm tra thumbprint chứng chỉ trên kết nối hiện tại. **Chỉ yêu cầu hai credential cùng hiện diện chưa đồng nghĩa đã kiểm tra sự ràng buộc này.** Nếu chọn certificate-bound token, Resource Server bắt buộc kiểm tra binding và token audience/scope, không chỉ dựa vào `.oauth2ResourceServer(...jwt())` mặc định.
+OAuth 2.0 Mutual-TLS Client Authentication and **certificate-bound access tokens** (RFC 8705) bind tokens directly to the client certificate, typically via the confirmation claim (`cnf`, `x5t#S256`) checked against the current connection's certificate thumbprint. **Merely requiring both credentials to be present does not verify this binding.** If using certificate-bound tokens, the Resource Server must verify the binding along with token audience/scope, rather than relying only on default `.oauth2ResourceServer(...jwt())`.
 
-### 7.3. Định danh service không phải định danh user cuối
+### 7.3. Service Identity Is Not End-User Identity
 
-Cert của `Orders Service` xác thực **workload**, không tự xác nhận Alice đã yêu cầu thanh toán. Nếu hệ thống tác động dữ liệu của người dùng, cần mô hình ủy quyền rõ: service principal, delegation/on-behalf-of token đáng tin, tenant context có nguồn gốc xác thực, audit identity của caller và quyền nghiệp vụ. Không cho phép một internal service đọc mọi tài khoản chỉ vì đang dùng mTLS.
+`Orders Service`'s cert authenticates the **workload**, not that Alice requested a payment. When a system acts on user data, establish a clear delegation model: service principal, trusted delegation/on-behalf-of token, verified tenant context, caller identity auditing, and business permissions. Never allow an internal service to read every account merely because it uses mTLS.
 
-## 8. Kiểm thử mTLS và chính sách ở đúng tầng
+## 8. Testing mTLS and Policies at the Right Layers
 
-### 8.1. Unit test SAN extraction không phải TLS integration test
+### 8.1. Unit Testing SAN Extraction Is Not a TLS Integration Test
 
-`VerifiedClientIdentity` có thể được unit test bằng Mockito/JUnit 5 để kiểm tra URI SAN type 6 và cách fail-closed. Ví dụ đặt test trong cùng package `example.payments.security`:
+`VerifiedClientIdentity` can be unit-tested with Mockito/JUnit 5 to check type-6 URI SAN extraction and fail-closed behavior. Example test placed in the same package `example.payments.security`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -535,13 +535,13 @@ class VerifiedClientIdentityTest {
 }
 ```
 
-Test này kiểm tra **thuật toán trích SAN**, không chứng minh cert do CA tin cậy ký hoặc key proof hợp lệ: Mockito có thể tạo ra cert giả tùy ý. Tương tự, `MockMvc` với `.requestAttr("jakarta.servlet.request.X509Certificate", ...)` chỉ test policy ở tầng MVC/Spring Security, **không thực hiện TLS handshake**.
+This test verifies the **SAN-extraction logic**, not that a cert was signed by a trusted CA or that key proof succeeded: Mockito can stub arbitrary fake certs. Likewise, `MockMvc` with `.requestAttr("jakarta.servlet.request.X509Certificate", ...)` tests only MVC/Spring Security policy, **without performing a TLS handshake**.
 
-### 8.2. TLS integration test trên loopback/ephemeral listener
+### 8.2. TLS Integration Test on Loopback/Ephemeral Listener
 
-Để chứng minh mTLS thật, khởi động embedded Spring Boot server với `client-auth: need` và bộ test PKI có **CA server riêng, CA client production-test, cert caller được cấp đúng SAN và cert caller sai identity**. Có thể dùng JUnit/Spring Boot random port, Testcontainers hoặc một local TLS server; **không** để fixture private key production trong repository.
+To prove real mTLS, boot an embedded Spring Boot server with `client-auth: need` and a test PKI featuring a **dedicated server CA, production-test client CA, caller cert with valid SAN, and caller cert with wrong identity**. Use JUnit/Spring Boot random port, Testcontainers, or a local TLS server; **never** store production private keys in test fixtures or the repository.
 
-Ví dụ gửi request bằng `curl` với chứng chỉ **test** khi server TLS đang chạy trên loopback cổng 8443:
+Example `curl` request with **test** certificates when the TLS server listens on loopback port 8443:
 
 ```bash
 curl --resolve payments.internal.example:8443:127.0.0.1 \
@@ -555,49 +555,48 @@ curl --resolve payments.internal.example:8443:127.0.0.1 \
   https://payments.internal.example:8443/api/internal/reconciliations
 ```
 
-Không sử dụng `-k`/`--insecure`: lệnh phải kiểm tra **server hostname/SAN và CA**. Token `TEST_ACCESS_TOKEN` phải được phát bởi **test Authorization Server** với issuer/audience/scope hợp lệ, không phải chuỗi giả trong production. `--resolve` giữ hostname TLS đúng nhưng trỏ mạng tới loopback, giúp kiểm tra hostname verification ngay cả trong môi trường local.
+Never use `-k`/`--insecure`: the command must verify **server hostname/SAN and CA**. `TEST_ACCESS_TOKEN` must be issued by a **test Authorization Server** with valid issuer/audience/scope, not a fake production string. `--resolve` keeps the TLS hostname intact while routing locally, exercising hostname verification even locally.
 
-**Ma trận kiểm thử bắt buộc:**
+**Required test matrix:**
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Cert caller hợp lệ + đúng URI SAN + JWT hợp lệ/scope và quyền batch | HTTP `202` theo contract |
-| Không gửi client certificate | TLS handshake bị từ chối, **không kỳ vọng HTTP 401** |
-| Cert hết hạn, sai CA hoặc sai EKU theo TLS policy | Handshake từ chối; không xử lý HTTP operation |
-| Cert client hợp lệ, URI SAN thuộc service khác | HTTP authorization từ chối; không thực thi đối soát |
-| Cert hợp lệ, token sai issuer/audience/hết hạn | HTTP `401`, response không tiết lộ token |
-| Cert hợp lệ, token thiếu `payments:reconcile` | HTTP `403` khi authenticated; không có side effect |
-| Cert + token hợp lệ nhưng batch ngoài tenant/quyền | HTTP `403` hoặc `404` nhất quán |
-| Proxy gửi header `X-Client-Cert` giả từ bên ngoài | Bị loại/ghi đè, không tạo danh tính hợp lệ |
-| Rotate client cert khi keep-alive còn mở | Kết nối **mới** dùng cert mới; cert/trust cũ bị loại đúng thời điểm |
+| Valid caller cert + right URI SAN + valid JWT/scope and batch permission | HTTP `202` per contract |
+| No client certificate sent | TLS handshake rejected, **do not expect HTTP 401** |
+| Expired cert, wrong CA, or wrong EKU per TLS policy | Handshake rejected; HTTP operation never runs |
+| Valid client cert, URI SAN belongs to another service | HTTP authorization denies; reconciliation never runs |
+| Valid cert, token wrong issuer/audience/expired | HTTP `401`, response leaks no token |
+| Valid cert, token missing `payments:reconcile` | HTTP `403` when authenticated; no side effects |
+| Valid cert + token, batch outside tenant/permission | Consistent HTTP `403` or `404` |
+| External caller sends spoofed `X-Client-Cert` to proxy | Stripped/overwritten, produces no valid identity |
+| Client cert rotated while keep-alive connections remain open | **New** connections use new cert; old cert/trust rejected on schedule |
 
-**Kết quả âm tính phải xác minh cả side effect:** không đủ nếu test thấy 403 nhưng business service đã tạo reconciliation job trước khi check quyền. Với endpoint có idempotency, retry cùng key phải bảo đảm không tạo hai lệnh trong DB/queue.
+**Negative results must also verify side effects:** seeing 403 is not enough if the business service already created a reconciliation job before checking permissions. On idempotent endpoints, retries with the same key must never create duplicate DB/queue records.
 
-### 8.3. Test certificate-bound token nếu có sử dụng
+### 8.3. Testing Certificate-Bound Tokens When Used
 
-Với RFC 8705 token binding, thêm test: token được cấp cho cert A, nhưng request trình cert B (cả hai đều thuộc CA tin cậy) **bị từ chối**. Đây là trường hợp mà chỉ kiểm tra “có cert được phép và có scope” chưa đủ. Kiểm tra resource server lấy thumbprint cert **đã xác minh bởi TLS/proxy tin cậy**, so sánh với confirmation claim trong token và từ chối mismatch. Nếu không triển khai token binding, tài liệu phải nói rõ hai cơ chế chỉ đang kết hợp theo AND.
+For RFC 8705 token binding, add a test: a token issued for cert A presented on a connection using cert B (both signed by trusted CAs) **is rejected**. Checking merely "allowed cert and valid scope" misses this case. Verify the resource server reads the cert thumbprint **authenticated by TLS/trusted proxy**, compares it to the token's confirmation claim, and rejects mismatches. If token binding is not implemented, documentation must state explicitly that the two mechanisms are only combined via AND.
 
-## 9. Lựa chọn triển khai và xử lý sự cố
+## 9. Deployment Choices and Troubleshooting
 
-Ứng dụng terminate mTLS trực tiếp thì đọc được cert đã xác minh; gateway/ingress tập trung TLS policy nhưng phải truyền identity tới backend **qua ranh giới đáng tin**; mesh tự động hóa cert workload song vẫn cần kiểm tra authorization. Khi xử lý sự cố, đừng hạ TLS verification: với handshake failure, kiểm tra DNS/SNI/SAN/CA/EKU/cert expiry; với `401`, kiểm tra token issuer/audience; với `403`, kiểm tra SAN/scope/ACL; với lỗi sau rotation, kiểm tra trust bundle và **connection mới**. Theo dõi handshake failures, cert expiry và HTTP 401/403 theo route template, không log key/token/PEM nhạy cảm.
+Applications terminating mTLS directly read the verified cert; gateways/ingresses centralize TLS policy yet must propagate identity to backends **across a trusted boundary**; service meshes automate workload certs while still requiring authorization checks. When troubleshooting, never weaken TLS verification: for handshake failures, check DNS/SNI/SAN/CA/EKU/cert expiry; for `401`, check token issuer/audience; for `403`, check SAN/scope/ACL; for post-rotation errors, check trust bundles and **new connections**. Monitor handshake failures, cert expirations, and HTTP 401/403 by route template without logging sensitive keys/tokens/PEMs.
 
-## 10. Bài tập tình huống và checklist
+## 10. Scenario Exercise and Checklist
 
-`Orders Service` gọi `POST /api/internal/reconciliations` trên `Payments Service`. Cả hai nằm trong Kubernetes, có service mesh. Một nhóm đề xuất chỉ kiểm tra `X-Client-Cert` ở controller, bật `client-auth: want` tại gateway, rồi coi mọi chứng chỉ từ CA production đều có quyền đối soát.
+`Orders Service` calls `POST /api/internal/reconciliations` on `Payments Service`. Both run in Kubernetes with a service mesh. One team proposes checking only `X-Client-Cert` in the controller, setting `client-auth: want` at the gateway, and treating any certificate from the production CA as authorized for reconciliation.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất ba lỗ hổng trong thiết kế và mô tả đường attacker có thể lợi dụng.
-2. Thiết kế danh tính service theo URI SAN/SPIFFE và policy phân quyền cho đúng operation.
-3. Nêu điều kiện để `X-Forwarded-Client-Cert` có thể được backend tin cậy; có thể loại bỏ header hoàn toàn không?
-4. Định nghĩa response/sự cố cho bốn trường hợp: thiếu cert, cert hợp lệ nhưng service sai, cert đúng nhưng OAuth scope thiếu, và tất cả hợp lệ nhưng batch ngoài tenant.
-5. Lập ma trận kiểm thử certificate rotation và retry POST có `Idempotency-Key`.
+1. Identify at least three flaws in the design and describe how an attacker could exploit them.
+2. Design service identities via URI SAN/SPIFFE and an authorization policy for the operation.
+3. State the conditions required for `X-Forwarded-Client-Cert` to be trusted by the backend; can the header be eliminated entirely?
+4. Define responses/failures for four cases: missing cert, valid cert for wrong service, valid cert missing OAuth scope, and everything valid except batch outside tenant.
+5. Build a test matrix covering certificate rotation and POST retries with `Idempotency-Key`.
 
-**Hướng giải:** `want` là mTLS **tùy chọn**, còn header từ client có thể giả mạo; CA trust là xác thực nguồn cấp cert chứ không phải ACL. Mesh/gateway cần verify peer cert, xóa header caller, ngăn đường bypass và truyền identity có bảo vệ; hoặc dùng identity đã xác thực của sidecar qua cơ chế tích hợp đáng tin. Policy chỉ cho phép URI SAN cụ thể cùng OAuth scope và quyền batch. Thiếu cert trên listener `need` gây **TLS failure**; cert sai service hoặc thiếu scope sau TLS dẫn đến HTTP denial theo policy; batch ngoài tenant bị 403/404. Test cert mới/cũ, kết nối mới sau rotation, hai client cert khác nhau và retry cùng idempotency key không tạo hai side effects.
+**Solution outline:** `want` makes mTLS **optional**, and client headers can be spoofed; trusting a CA authenticates issuance rather than acting as an ACL. The mesh/gateway must verify peer certs, strip caller headers, prevent bypass routes, and pass protected identity—or use verified sidecar identities through a trusted integration mechanism. Policy allows only the specific URI SAN plus OAuth scope and batch permission. Missing certs on a `need` listener cause a **TLS failure**; wrong service cert or missing scope post-TLS yields HTTP denial per policy; cross-tenant batches return 403/404. Test old/new certs, new connections post-rotation, two distinct client certs, and retries with the same idempotency key producing zero duplicate side effects.
 
-**Checklist ngắn:** cert client và server được xác minh hai chiều; trust bundle giới hạn; danh tính lấy từ SAN đã verify; TLS termination/bypass được kiểm soát; route/resource authorization áp dụng độc lập; bearer token được xác minh issuer/audience/scope; private key được bảo vệ và rotate; TLS/HTTP test âm tính đầy đủ.
+**Short checklist:** client and server certs mutually verified; trust bundle scoped; identity taken from verified SAN; TLS termination/bypasses controlled; route/resource authorization enforced independently; bearer tokens checked for issuer/audience/scope; private keys protected and rotated; full negative TLS/HTTP tests.
 
-## 11. Kết luận
+## 11. Conclusion
 
-**mTLS xác thực workload đang nắm private key hợp lệ tại ranh giới TLS; authorization xác định workload ấy được làm gì với REST resource.** Không nhầm một trust chain hợp lệ với quyền truy cập, không dựa vào header định danh dễ giả mạo và không đánh đồng TLS handshake failure với HTTP `401`. Java/Spring có thể triển khai trực tiếp hoặc dùng gateway/mesh, nhưng mọi lựa chọn đều cần identity SAN rõ, trust boundary nhất quán, certificate lifecycle an toàn, kiểm thử end-to-end và quyền nghiệp vụ ở điểm thực thi.
-
+**mTLS authenticates the workload holding a valid private key at the TLS boundary; authorization decides what that workload may do on REST resources.** Never confuse a valid trust chain with access permission, never rely on easily spoofed identity headers, and never equate TLS handshake failures with HTTP `401`. Java/Spring can implement mTLS directly or behind a gateway/mesh, yet every option requires explicit SAN identity, consistent trust boundaries, safe certificate lifecycles, end-to-end tests, and business authorization at enforcement points.

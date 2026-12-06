@@ -1,101 +1,101 @@
-# Ánh xạ một bản ghi thành một bản ghi
+# Mapping One Record to One Record
 
-Trong một pipeline dữ liệu, nhiều thay đổi được thực hiện **riêng trên từng bản ghi**: đổi tên trường, chuyển kiểu, chuẩn hóa đơn vị, suy ra trường mới hoặc chuyển một DTO nguồn sang mô hình dữ liệu chuẩn. Khi một bản ghi đầu vào hợp lệ tạo ra **đúng một bản ghi đầu ra**, phép biến đổi đó gọi là **ánh xạ một-một** (*one-to-one record mapping*). Trong Java, thao tác điển hình là `Stream.map(...)`.
+In a data pipeline, many transformations are performed **per individual record**: renaming fields, converting types, normalizing units, deriving new fields, or converting a source DTO to a canonical data model. When a valid input record produces **exactly one output record**, that transformation is called **one-to-one record mapping**. In Java, the typical operation is `Stream.map(...)`.
 
-Ở chương **Biến đổi dữ liệu** của module **DATA_PROCESSING**, học viên cần phân biệt ánh xạ một-một với lọc, mở rộng, gom nhóm và tổng hợp; thiết kế hợp đồng đầu vào/đầu ra rõ ràng; sử dụng Java Collections và Stream API để triển khai có thể kiểm chứng. Dù dữ liệu đến theo batch, stream liên tục hay các phân vùng xử lý phân tán, ý nghĩa của mỗi phép ánh xạ phải nhất quán để tránh sai số và mất dấu vết dữ liệu.
+In the **Data Transformation** chapter of the **DATA_PROCESSING** module, learners need to distinguish one-to-one mapping from filtering, expanding, grouping, and aggregating; design clear input/output contracts; and use Java Collections and the Stream API for verifiable implementations. Whether data arrives in batches, continuous streams, or distributed processing partitions, the semantics of each mapping must remain consistent to avoid discrepancies and loss of data lineage.
 
-## 1. Định nghĩa và phạm vi
+## 1. Definition and Scope
 
-Về mặt khái niệm, ánh xạ một-một là hàm:
+Conceptually, a one-to-one mapping is a function:
 
 \[
-f: A \rightarrow B,\qquad \forall x \in A_{\mathrm{hợp\ lệ}},\ f(x)\in B
+f: A \rightarrow B,\qquad \forall x \in A_{\mathrm{valid}},\ f(x)\in B
 \]
 
-Mỗi đầu vào hợp lệ tạo **một** đầu ra theo hợp đồng. Hai đầu vào khác nhau có thể cho các giá trị đầu ra bằng nhau; “một-một” ở đây mô tả **số bản ghi trên mỗi lần gọi**, không khẳng định hàm là đơn ánh theo nghĩa toán học.
+Each valid input produces **one** output according to the contract. Two different inputs may yield equal output values; "one-to-one" here describes **record cardinality per invocation**, not an assertion that the function is injective in the mathematical sense.
 
 ```text
 Raw A ------> map --------> Canonical A
 Raw B ------> map --------> Canonical B
 Raw C ------> map --------> Canonical C
 
-N bản ghi hợp lệ       --> N bản ghi kết quả
+N valid records         --> N result records
 ```
 
-Các phép biến đổi thường là:
+Common transformations include:
 
-| Loại ánh xạ | Đầu vào | Đầu ra | Điều cần xác định |
+| Mapping Type | Input | Output | What Must Be Specified |
 |---|---|---|---|
-| Đổi tên/chiếu trường | `full_name`, `user_id` | `displayName`, `userId` | Trường nào bị bỏ, trường nào phải giữ để truy vết |
-| Chuyển kiểu | `"1250"` (chuỗi) | `1250L` | Định dạng số và miền giá trị |
-| Đổi đơn vị | `1.5 km` | `1500 m` | Hệ số, đơn vị, độ chính xác |
-| Chuẩn hóa văn bản | `"  KH001  "` | `"KH001"` | Khoảng trắng có phải là phần của ID không |
-| Chuẩn hóa thời gian | `"2026-11-29T09:00:00+07:00"` | `Instant` tương ứng 02:00 UTC | Offset/múi giờ và ý nghĩa thời điểm |
-| Tạo trường dẫn xuất | `unitPrice`, `quantity` | `lineTotal` | Số học chính xác, tràn số và quy tắc làm tròn |
-| Chuyển cấu trúc | `RawOrder` | `CanonicalOrder` | Schema đích, kiểu, trường bắt buộc |
+| Field renaming / projection | `full_name`, `user_id` | `displayName`, `userId` | Which fields are dropped, which must be retained for traceability |
+| Type conversion | `"1250"` (string) | `1250L` | Number format and value domain |
+| Unit conversion | `1.5 km` | `1500 m` | Factor, unit, precision |
+| Text normalization | `"  KH001  "` | `"KH001"` | Whether whitespace is part of the ID |
+| Timestamp normalization | `"2026-11-29T09:00:00+07:00"` | `Instant` corresponding to 02:00 UTC | Offset/time zone and point-in-time semantics |
+| Derived field creation | `unitPrice`, `quantity` | `lineTotal` | Exact arithmetic, overflow, and rounding rules |
+| Structure conversion | `RawOrder` | `CanonicalOrder` | Target schema, types, required fields |
 
-**Không phải ánh xạ một-một:** `filter` có thể phát **0 hoặc 1** bản ghi; `flatMap` có thể phát **0 đến nhiều**; `groupingBy` hoặc phép tổng hợp thường kết hợp **nhiều đầu vào thành một kết quả**; join có thể làm nở số dòng. Một hàm `map` bên trong vẫn có thể kiểm tra và từ chối bản ghi sai, nhưng lúc ấy cần công bố rõ hành vi lỗi thay vì giả định mọi lần gọi đều trả đầu ra thành công.
+**Not a one-to-one mapping:** `filter` can emit **0 or 1** record; `flatMap` can emit **0 to many**; `groupingBy` or aggregations typically combine **multiple inputs into one result**; joins can multiply row counts. A `map` function can still validate and reject invalid records internally, in which case the error behavior must be explicitly declared rather than assuming every call returns a successful output.
 
-## 2. Viết hợp đồng ánh xạ trước khi viết code
+## 2. Write the Mapping Contract Before Writing Code
 
-Để hai công đoạn phối hợp mà không suy đoán ý nghĩa dữ liệu, hãy mô tả:
+So two stages can coordinate without guessing data semantics, specify:
 
-1. **Kiểu đầu vào:** tên trường, kiểu, trường bắt buộc, trường có thể thiếu hoặc `null`, phiên bản schema và cách giải mã.
-2. **Kiểu đầu ra:** tên trường chuẩn, đơn vị, độ chính xác, miền hợp lệ, phiên bản schema, trường dùng để đối soát.
-3. **Quy tắc chuyển đổi:** phép tính cụ thể, cách xử lý khoảng trắng, chữ hoa/thường, ngày giờ và quy ước làm tròn.
-4. **Định danh và thứ tự:** ID có giữ nguyên không, có thêm khóa nguồn hay không, thứ tự đầu ra có phụ thuộc thứ tự đầu vào không.
-5. **Cardinality:** một bản ghi hợp lệ tạo đúng một kết quả; một bản ghi sai được báo lỗi hay được gói vào kết quả phân loại.
-6. **Tính xác định:** cùng dữ liệu và cùng phiên bản cấu hình/bảng tham chiếu phải cho cùng kết quả.
-7. **Chính sách lỗi:** từ chối trường sai, báo nguyên nhân, retry lỗi tạm thời, xử lý bản ghi thiếu trường; không âm thầm thay bằng giá trị mặc định.
-8. **Khả năng tiến hóa:** consumer có chịu được schema mới không, có thể chạy lại dữ liệu cũ bằng cùng quy tắc không.
+1. **Input type:** field names, types, required fields, fields that may be missing or `null`, schema version, and decoding rules.
+2. **Output type:** canonical field names, units, precision, valid domain, schema version, fields used for reconciliation.
+3. **Conversion rules:** exact calculations, handling of whitespace, letter case, dates/times, and rounding conventions.
+4. **Identifiers and ordering:** whether IDs are preserved, whether source keys are included, and whether output order depends on input order.
+5. **Cardinality:** one valid record produces exactly one result; whether an invalid record raises an error or is wrapped into a classified result.
+6. **Determinism:** the same data and the same configuration/reference table version must produce the same result.
+7. **Error policy:** reject invalid fields, report reasons, retry transient errors, handle records with missing fields; never silently substitute default values.
+8. **Evolvability:** whether consumers can tolerate a new schema, and whether historical data can be reprocessed with the same rules.
 
-Ví dụ hợp đồng ngắn cho thanh toán:
+Brief contract example for payments:
 
-| Thuộc tính | Quy tắc minh họa |
+| Property | Illustrative Rule |
 |---|---|
-| Nguồn | `RawOrder(sourceId, orderId, customerId, amountUsd, currency, status, occurredAt)` |
-| Đích | `CanonicalOrder` với `amountCents: long`, `eventTime: Instant` và trạng thái enum |
-| Đồng tiền | Ví dụ này **chỉ nhận USD** và diễn giải `amountUsd` theo đơn vị USD |
-| Grammar số | Dấu chấm thập phân, tối đa hai chữ số sau dấu chấm, không có dấu nhóm nghìn |
-| Thời gian | `occurredAt` là thời điểm UTC ISO-8601 có ký hiệu `Z` |
-| Định danh | Giữ cặp `(sourceId, orderId)`; chỉ bỏ khoảng trắng bao ngoài vì hợp đồng cho phép |
-| Trạng thái | Chỉ nhận `PAID` hoặc `FAILED`; không suy đoán giá trị lạ |
-| Bản ghi hợp lệ | Một `RawOrder` tạo đúng một `CanonicalOrder` |
-| Bản ghi sai | Báo lỗi có mã; không phát `CanonicalOrder` không đáng tin |
+| Source | `RawOrder(sourceId, orderId, customerId, amountUsd, currency, status, occurredAt)` |
+| Target | `CanonicalOrder` with `amountCents: long`, `eventTime: Instant`, and enum status |
+| Currency | This example **accepts USD only** and interprets `amountUsd` in USD units |
+| Number grammar | Decimal point, at most two digits after the decimal point, no thousands separators |
+| Timestamp | `occurredAt` is an ISO-8601 UTC instant with the `Z` suffix |
+| Identifiers | Keep `(sourceId, orderId)`; strip leading/trailing whitespace only because the contract permits it |
+| Status | Accept only `PAID` or `FAILED`; never guess unknown values |
+| Valid record | One `RawOrder` produces exactly one `CanonicalOrder` |
+| Invalid record | Report error with a code; do not emit an untrustworthy `CanonicalOrder` |
 
-Các lựa chọn “USD”, hai chữ số thập phân và việc xóa khoảng trắng bao ngoài là **quy ước riêng của ví dụ**, không phải giá trị mặc định áp dụng cho mọi đồng tiền hoặc hệ thống định danh. Nếu nguồn dùng EUR, VND, một thang đo khác hoặc định dạng phụ thuộc locale, phải có hợp đồng tương ứng trước khi đổi kiểu.
+Choosing "USD", two decimal places, and stripping outer whitespace are **conventions specific to this example**, not defaults applicable to every currency or identifier system. If a source uses EUR, VND, another scale, or a locale-dependent format, a corresponding contract must be established before type conversion.
 
-## 3. Tại sao tách mô hình nguồn và mô hình chuẩn?
+## 3. Why Separate the Source Model from the Canonical Model?
 
-Một cách viết dễ gặp là truyền nguyên `Map<String, Object>` qua mọi công đoạn rồi mỗi bước tự ép kiểu. Hệ quả là cùng trường `amount` có thể được bước A hiểu bằng USD, bước B hiểu bằng cent, bước C nhận thành `double`. Kiểu Java không còn giúp phát hiện sai phạm.
+A common pattern is passing raw `Map<String, Object>` across every stage and letting each step cast types on its own. As a result, the same `amount` field might be interpreted by step A in USD, step B in cents, and step C as a `double`. Java's type system can no longer help catch violations.
 
-Tách kiểu nguồn và kiểu chuẩn mang lại những ranh giới cụ thể:
+Separating source types from canonical types establishes clear boundaries:
 
 ```text
 CSV / JSON / DB row
       |
       v
-RawOrder              (chuỗi từ nguồn, schema nguồn)
+RawOrder              (source strings, source schema)
       |
       v
-Validate + map        (hợp đồng chuyển đổi)
+Validate + map        (conversion contract)
       |
       v
-CanonicalOrder        (kiểu và ngữ nghĩa nội bộ đã chuẩn hóa)
+CanonicalOrder        (normalized internal types and semantics)
       |
-      +--> filter     (trạng thái nghiệp vụ)
-      +--> group      (khách hàng, ngày)
-      +--> join       (khóa và dữ liệu tham chiếu)
-      +--> aggregate  (tổng tiền với cùng currency)
+      +--> filter     (business status)
+      +--> group      (customer, date)
+      +--> join       (keys and reference data)
+      +--> aggregate  (total amount in the same currency)
 ```
 
-Nếu một bước downstream nhận `CanonicalOrder`, nó được phép dựa vào bất biến đã công bố (ví dụ `amountCents > 0`, thời gian là `Instant`), nhưng vẫn phải biết các bất biến đó **được kiểm ở đâu**. Đổi kiểu không tự bảo đảm dữ liệu đúng; `long` vẫn có thể âm, `String` vẫn có thể rỗng.
+If a downstream step receives `CanonicalOrder`, it may rely on the declared invariants (for example `amountCents > 0`, time is an `Instant`), but it must still know **where those invariants are enforced**. Changing types does not automatically guarantee valid data; a `long` can still be negative, and a `String` can still be empty.
 
-**Quy tắc thiết kế:** chuẩn hóa ở ranh giới đọc, đưa dữ liệu lỗi vào luồng xử lý riêng, truyền mô hình nội bộ có ngữ nghĩa ổn định cho các phép biến đổi tiếp theo.
+**Design rule:** normalize at the read boundary, route invalid data to a separate handling stream, and pass an internal model with stable semantics to downstream transformations.
 
-## 4. Java 17: ánh xạ bằng hàm thuần và `Stream.map`
+## 4. Java 17: Mapping with Pure Functions and `Stream.map`
 
-Ví dụ sau biểu diễn một ánh xạ có hợp đồng rõ ràng. `RawOrder` giữ dạng chuỗi của nguồn; `CanonicalOrder` biểu diễn tiền bằng cent nguyên và thời gian bằng `Instant`. Hàm `mapOne` không thực hiện I/O, không đọc đồng hồ, không sử dụng trạng thái chia sẻ và không sửa đầu vào.
+The following example expresses a mapping with an explicit contract. `RawOrder` retains the source string representation; `CanonicalOrder` represents money as integer cents and time as an `Instant`. The `mapOne` function performs no I/O, does not read the system clock, uses no shared state, and does not mutate its input.
 
 ```java
 import java.math.BigDecimal;
@@ -145,7 +145,7 @@ class OrderMapper {
             throw new IllegalArgumentException("Unsupported currency");
         }
 
-        // Chỉ nhận số không âm với tối đa hai chữ số thập phân.
+        // Accept only non-negative numbers with at most two decimal places.
         String amountText = required(raw.amountUsd(), "amountUsd");
         if (!amountText.matches("[0-9]+(\\.[0-9]{1,2})?")) {
             throw new IllegalArgumentException("Invalid amount format");
@@ -157,7 +157,7 @@ class OrderMapper {
             throw new IllegalArgumentException("Non-positive amount");
         }
 
-        // valueOf chỉ nhận đúng PAID hoặc FAILED theo hợp đồng.
+        // valueOf accepts only exact PAID or FAILED per contract.
         OrderStatus status = OrderStatus.valueOf(
             required(raw.status(), "status")
         );
@@ -182,7 +182,7 @@ class OrderMapper {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<RawOrder> input = List.of(
@@ -205,31 +205,31 @@ List<CanonicalOrder> output = OrderMapper.mapAll(input);
 // output.get(1).amountCents() == 800
 ```
 
-### Những điểm quan trọng trong ví dụ
+### Key Points in the Example
 
-- **`map` giữ số lượng:** với hai đầu vào hợp lệ, `mapAll` tạo hai `CanonicalOrder`. Trạng thái `FAILED` vẫn được ánh xạ, vì việc chỉ lấy thanh toán thành công thuộc trách nhiệm của `filter` sau đó.
-- **Tránh số thực nhị phân cho tiền:** `BigDecimal` tạo từ chuỗi và `longValueExact()` kiểm tra có thể đổi chính xác sang `long`. Nếu tràn miền `long`, phép ánh xạ thất bại có tín hiệu rõ.
-- **Không bỏ dấu phân cách theo cảm tính:** `"12,50"` bị từ chối vì hợp đồng chỉ nhận dấu chấm. Nguồn dùng locale khác cần một lớp parse với locale đã được khai báo.
-- **Không đổi thời điểm thành ngày địa phương:** `Instant.parse` giữ thời điểm tuyệt đối. Chuyển sang `LocalDate` theo timezone nghiệp vụ là một phép biến đổi có hợp đồng riêng.
-- **Định danh:** `sourceId` và `orderId` được giữ; không sinh ID ngẫu nhiên. `strip()` trên ID được phép **chỉ vì ví dụ đã định nghĩa quy tắc đó**.
-- **Một-một không có nghĩa luôn thành công:** nếu một dòng sai, terminal operation sẽ ném ngoại lệ và không tạo danh sách kết quả hoàn chỉnh. Phần sau mô tả cách phân loại lỗi trong pipeline thực tế.
+- **`map` preserves cardinality:** given two valid inputs, `mapAll` produces two `CanonicalOrder` instances. The `FAILED` status is still mapped, because keeping only successful payments is the responsibility of a subsequent `filter`.
+- **Avoid binary floating-point for money:** `BigDecimal` constructed from a string and `longValueExact()` verify that the value can be converted accurately to `long`. If the `long` range overflows, the mapping fails with a clear signal.
+- **Do not strip separators by guesswork:** `"12,50"` is rejected because the contract accepts only a decimal point. Sources using another locale require a parsing layer with an explicitly declared locale.
+- **Do not convert instants to local dates:** `Instant.parse` preserves the absolute point in time. Converting to a `LocalDate` in a business time zone is a separate transformation with its own contract.
+- **Identity:** `sourceId` and `orderId` are preserved; no random ID is generated. Calling `strip()` on IDs is permitted **only because the example defines that rule**.
+- **One-to-one does not mean always succeeding:** if a row is invalid, the terminal operation throws an exception and does not produce a complete result list. The next section describes how errors are classified in production pipelines.
 
-`record` trong Java giúp biểu diễn dữ liệu có cấu trúc với trường `final` và accessor rõ ràng. Tuy nhiên `record` chỉ bất biến **nông**: nếu chứa `List` hoặc đối tượng mutable, cần phòng thủ bằng bản sao/kiểu bất biến. Ở ví dụ này, thành phần đầu ra đều dùng kiểu bất biến hoặc giá trị nguyên thủy.
+Java `record`s help represent structured data with `final` fields and explicit accessors. However, a `record` is only **shallowly** immutable: if it holds a `List` or mutable object, defensive copying or immutable types are needed. In this example, all output components use immutable types or primitives.
 
-## 5. Hợp đồng lỗi: từ “mỗi bản ghi một đầu ra” đến “mỗi bản ghi một kết quả phân loại”
+## 5. Error Contracts: From "One Output per Record" to "One Classified Result per Record"
 
-Một stream `map(OrderMapper::mapOne)` gặp bản ghi sai sẽ ném lỗi, khiến việc tính danh sách dừng và caller phải quyết định rollback/retry. Cách này phù hợp khi toàn bộ batch phải nguyên tử hoặc dữ liệu sai là lỗi không thể chấp nhận. Nếu yêu cầu **xử lý tiếp các bản ghi còn lại**, có thể ánh xạ mỗi đầu vào thành **một đối tượng kết quả phân loại**:
+A stream `map(OrderMapper::mapOne)` that encounters an invalid record throws an exception, halting list computation and forcing the caller to decide whether to roll back or retry. This suits cases where the entire batch must be atomic or invalid data is unacceptable. If the requirement is to **continue processing the remaining records**, each input can be mapped to **a classified result object**:
 
 ```text
 RawOrder A --> mapWithResult --> Mapped(CanonicalOrder A)
 RawOrder B --> mapWithResult --> Invalid("INVALID_AMOUNT_FORMAT")
 RawOrder C --> mapWithResult --> Mapped(CanonicalOrder C)
 
-3 đầu vào --> 3 MappingResult
-             -> 2 bản ghi chuẩn + 1 bản ghi lỗi
+3 inputs --> 3 MappingResult
+             -> 2 canonical records + 1 error record
 ```
 
-Mô hình Java 17 tiếp nối các kiểu ở mục trước:
+A Java 17 model continuing from the types in the previous section:
 
 ```java
 import java.time.format.DateTimeParseException;
@@ -262,7 +262,7 @@ class OrderMappingResults {
 }
 ```
 
-Hàm trên giữ cardinality `1 RawOrder -> 1 MappingResult` với các lỗi dự kiến đã bắt. **Cardinality của kênh thành công** sẽ nhỏ hơn hoặc bằng số đầu vào, vì phần còn lại được tách sang kênh lỗi. Khi tách nhánh:
+This function preserves the `1 RawOrder -> 1 MappingResult` cardinality for expected caught errors. **The cardinality of the success channel** will be less than or equal to the input count, because the remainder is routed to the error channel. When splitting branches:
 
 ```java
 List<MappingResult> results =
@@ -280,7 +280,7 @@ List<Invalid> rejected = results.stream()
     .toList();
 ```
 
-Trong một lượt xử lý hữu hạn **không phát lại và không tự nhân bản**, bất biến phân loại là:
+In a finite processing pass **without replays and without self-duplication**, the classification invariant is:
 
 \[
 \operatorname{count}(\text{input}) =
@@ -288,23 +288,23 @@ Trong một lượt xử lý hữu hạn **không phát lại và không tự nh
 \operatorname{count}(\text{rejected})
 \]
 
-Khi triển khai thực tế, `reason` nên là mã lỗi ổn định (ví dụ `INVALID_AMOUNT_FORMAT`, `INVALID_TIMESTAMP`, `UNSUPPORTED_CURRENCY`) thay vì chỉ dựa vào tên lớp exception. Có thể gắn cả tên trường, giá trị gốc đã được bảo vệ, `sourceId`, `orderId`, schema version và trace ID để điều tra. Ví dụ trên chọn mã tạm bằng tên exception cho gọn, nên **chưa** phải một hợp đồng lỗi hoàn chỉnh. Lỗi hạ tầng hay bug lập trình bất ngờ cần làm thất bại công đoạn hoặc retry phù hợp; không nên bắt mọi `Exception` rồi coi tất cả là dữ liệu sai.
+In production implementations, `reason` should be a stable error code (such as `INVALID_AMOUNT_FORMAT`, `INVALID_TIMESTAMP`, `UNSUPPORTED_CURRENCY`) rather than relying solely on the exception class name. You can also attach the field name, protected raw value, `sourceId`, `orderId`, schema version, and trace ID for investigation. The example above uses the exception name as a placeholder code for brevity, so it is **not yet** a complete error contract. Infrastructure errors or unexpected programming bugs must fail the stage or trigger appropriate retries; never catch every `Exception` and treat all of them as bad data.
 
-Nếu một nhánh lỗi ghi thất bại nhưng upstream đã xác nhận tiến độ, có thể mất dấu vết của bản ghi. Vì vậy trong streaming, cam kết “mỗi bản ghi được phân loại” còn đòi hỏi cơ chế ghi hai nhánh, checkpoint/acknowledgment và khả năng replay phù hợp.
+If writing the error branch fails after upstream progress has already been acknowledged, record lineage can be lost. Therefore, in streaming, the guarantee that "every record is classified" also requires dual-branch writing, proper checkpoint/acknowledgment coordination, and replay capability.
 
-## 6. Phân biệt `map` với các phép biến đổi lân cận
+## 6. Distinguishing `map` from Neighboring Transformations
 
-| Phép trong Stream API | Số đầu ra đối với một đầu vào | Ví dụ | Khi nào nên dùng |
+| Stream API Operation | Outputs per Input | Example | When to Use |
 |---|---|---|---|
-| `map` | Một, nếu hàm chạy thành công | `RawOrder -> CanonicalOrder` | Đổi mô hình, kiểu, đơn vị trên từng bản ghi |
-| `filter` | Không hoặc một | Chỉ giữ `status == PAID` | Loại theo điều kiện không cần tạo bản ghi mới |
-| `flatMap` | Không đến nhiều | Một đơn thành nhiều dòng hàng | Tách bản ghi, tạo phần tử con |
-| `mapMulti` | Không đến nhiều | Phát nhiều phần tử qua consumer | Ánh xạ phát số phần tử biến đổi |
-| `distinct` | Có thể giảm toàn bộ tập | Loại phần tử bằng nhau | Khử trùng theo `equals/hashCode`, cần đúng khóa nghiệp vụ |
-| `collect(groupingBy)` | Nhiều vào, một giá trị tổng hợp theo nhóm | Tổng tiền theo khách | Gom nhóm/cần trạng thái từ nhiều bản ghi |
-| `reduce` | Nhiều vào, một kết quả gộp | Tổng `amountCents` | Tổng hợp theo phép gộp phù hợp |
+| `map` | One, if the function succeeds | `RawOrder -> CanonicalOrder` | Convert model, types, or units per record |
+| `filter` | Zero or one | Keep only `status == PAID` | Exclude by predicate without creating new records |
+| `flatMap` | Zero to many | One order to many line items | Split records, emit child elements |
+| `mapMulti` | Zero to many | Emit multiple elements via a consumer | Mapping that emits a variable number of elements |
+| `distinct` | Can shrink the entire set | Remove equal elements | Deduplicate by `equals/hashCode`; requires exact business key |
+| `collect(groupingBy)` | Many in, one aggregate value per group | Total amount per customer | Group / requires state across multiple records |
+| `reduce` | Many in, one combined result | Sum of `amountCents` | Aggregate with an appropriate combiner |
 
-Ví dụ nối các bước với vai trò rõ ràng:
+Example chaining steps with distinct responsibilities:
 
 ```java
 import java.util.Map;
@@ -312,7 +312,7 @@ import java.util.stream.Collectors;
 
 Map<String, Long> paidCentsByCustomer = input.stream()
     .map(OrderMapper::mapOne)                     // 1 -> 1
-    .filter(o -> o.status() == OrderStatus.PAID)  // 1 -> 0 hoặc 1
+    .filter(o -> o.status() == OrderStatus.PAID)  // 1 -> 0 or 1
     .collect(Collectors.groupingBy(
         CanonicalOrder::customerId,
         Collectors.reducing(
@@ -321,9 +321,9 @@ Map<String, Long> paidCentsByCustomer = input.stream()
     ));
 ```
 
-**Điều kiện của ví dụ tổng hợp:** danh sách phải được xử lý theo chính sách lỗi; các đơn được tính không bị trùng nghiệp vụ; đều dùng USD; khóa khách hàng đã đủ chuẩn; dữ liệu nguồn thuộc phạm vi báo cáo. `map` không tự khử bản ghi trùng, không đóng cửa sổ thời gian, không quyết định một order đã được hoàn tất hay chưa.
+**Preconditions for the aggregation example:** the input list must already follow the error policy; counted orders must not contain business duplicates; all must use USD; customer keys must already be normalized; and source data must fall within the reporting scope. `map` does not deduplicate records, does not close time windows, and does not determine whether an order is finalized.
 
-Trong một pipeline, có thể **gộp nhiều bước ánh xạ liên tiếp**:
+Within a pipeline, it is possible to **merge consecutive mapping steps**:
 
 ```java
 var canonical = rawOrders.stream()
@@ -335,91 +335,91 @@ var canonical = rawOrders.stream()
     .toList();
 ```
 
-Ví dụ thứ hai cố tình tạo bản sao y nguyên và **không mang thêm ý nghĩa**; bước như vậy nên bỏ. Khi tách hàm ánh xạ thành nhiều bước, mỗi bước cần có mục đích rõ (ví dụ parse nguồn, normalize định danh, enrich từ bảng tham chiếu). Có thể kết hợp các hàm để giảm thao tác và chi phí cấp phát đối tượng, miễn không che giấu các ranh giới hợp đồng cần kiểm tra.
+The second step intentionally creates an identical copy and **adds no new semantics**; such a step should be removed. When splitting a mapping function into multiple steps, each step should have a clear purpose (e.g., source parsing, identifier normalization, enrichment from a reference table). Functions may be composed to reduce operations and object allocation overhead, provided it does not obscure contract boundaries that need to be tested.
 
-## 7. Giữ tính thuần, khả năng tái lập và thứ tự
+## 7. Preserving Purity, Reproducibility, and Ordering
 
-Phép ánh xạ thuận lợi nhất cho kiểm thử và xử lý song song khi là **hàm xác định**: cùng giá trị nguồn và cùng cấu hình phiên bản cố định tạo cùng giá trị đích.
+Mappings are easiest to test and parallelize when they are **deterministic functions**: the same source values and the same fixed configuration version produce the same target values.
 
-### Các thao tác nên tránh trong hàm `map`
+### Operations to Avoid Inside a `map` Function
 
 ```java
-// Không nên: kết quả phụ thuộc thời điểm chạy.
+// Avoid: result depends on execution time.
 var mapped = input.stream()
     .map(raw -> new Object[] { raw.orderId(), Instant.now() })
     .toList();
 
-// Không nên: tích lũy side effect trên danh sách chia sẻ.
+// Avoid: accumulating side effects in a shared list.
 List<CanonicalOrder> shared = new java.util.ArrayList<>();
 input.parallelStream()
     .map(OrderMapper::mapOne)
-    .forEach(shared::add); // không an toàn với ArrayList
+    .forEach(shared::add); // unsafe with ArrayList
 ```
 
-Khi cần thời gian ingest để giám sát, tạo/truyền `ingestedAt` **ở ranh giới xử lý có hợp đồng rõ**, không thay thế `eventTime` của sự kiện. Khi cần định danh mới, nên thiết kế khóa ổn định theo bản ghi và nguồn hoặc ghi rõ chiến lược phát ID; việc gọi `UUID.randomUUID()` trong `map` khiến replay tạo ID khác, dễ phá tính idempotent ở sink.
+When an ingestion timestamp is needed for monitoring, generate or pass `ingestedAt` **at a processing boundary with an explicit contract**, rather than replacing the event's `eventTime`. When a new identifier is needed, design a stable key derived from the record and source or document the ID generation strategy; calling `UUID.randomUUID()` inside `map` causes replays to produce different IDs, which easily breaks sink idempotency.
 
-Về **thứ tự**, Stream tuần tự trên `List` có encounter order thì `map` duy trì thứ tự các phần tử của stream. `toList()` giữ encounter order **nếu stream có thứ tự**. Với `HashSet`, nguồn không có thứ tự xác định; với `unordered()` hoặc thực thi phân tán nhiều partition, không được cam kết thứ tự toàn cục. `parallelStream().map(...).toList()` vẫn có thể trả theo encounter order của nguồn có thứ tự, nhưng side effect trong `map` có thể chạy xen kẽ; hãy ưu tiên hàm thuần và tránh dựa vào thời điểm thực thi.
+Regarding **ordering**, a sequential Stream over a `List` has an encounter order, and `map` preserves the stream's element order. `toList()` preserves encounter order **if the stream is ordered**. With a `HashSet`, the source has no defined order; with `unordered()` or distributed execution across multiple partitions, global ordering is not guaranteed. `parallelStream().map(...).toList()` can still return results in the encounter order of an ordered source, but side effects inside `map` can execute interleaved; prefer pure functions and avoid relying on execution timing.
 
-**Cảnh báo tính lười (laziness):** `map` là phép toán trung gian. Nó chỉ được thực thi khi có terminal operation như `toList()`, `count()` hay `forEach()`, và một số phép tối ưu có thể bỏ qua việc thực thi hàm với terminal operation không cần giá trị ánh xạ. Không đặt logic ghi DB, tăng counter bắt buộc hoặc gửi message vào `map` rồi kỳ vọng cứ tạo pipeline là chúng đã chạy.
+**Laziness warning:** `map` is an intermediate operation. It runs only when a terminal operation such as `toList()`, `count()`, or `forEach()` is invoked, and certain optimizations may skip invoking the mapper when a terminal operation does not need the mapped value. Do not place database writes, required counter increments, or message sends inside `map` expecting them to run merely upon pipeline construction.
 
-## 8. Tính đúng đắn của các phép chuyển đổi phổ biến
+## 8. Correctness of Common Conversions
 
-### Chuyển kiểu số và giá trị thiếu
+### Numeric Conversion and Missing Values
 
-Số từ CSV/API có thể mang dấu phân nhóm theo locale. Không nên áp dụng `Double.parseDouble` trực tiếp cho tiền hoặc làm sạch bằng `replace(",", "")` khi chưa biết `1,234` có nghĩa 1234 hay 1,234. Đơn vị phải được gắn trong hợp đồng; nếu cùng đại lượng xuất hiện ở `m` và `km`, cần chuyển về một đơn vị chuẩn trước khi so sánh/tổng hợp.
+Numbers from CSV/API sources may contain locale-specific grouping separators. Do not pass money directly to `Double.parseDouble` or strip commas via `replace(",", "")` without knowing whether `1,234` means 1234 or 1.234. Units must be bound in the contract; if the same quantity appears in both `m` and `km`, convert to a single canonical unit before comparing or aggregating.
 
-`null`, chuỗi rỗng, số 0 và dữ liệu lỗi mang nghĩa khác nhau. Ví dụ đơn hàng thiếu `amountUsd` **không** nên được gán 0 rồi coi như thanh toán hợp lệ nếu hợp đồng không cho phép. Có thể dùng kiểu Optional hoặc một kết quả phân loại để diễn đạt thiếu thông tin, nhưng không coi Optional là quy tắc nghiệp vụ tự động.
+`null`, an empty string, `0`, and malformed data have different meanings. For example, an order missing `amountUsd` must **not** be defaulted to `0` and treated as a valid payment unless the contract allows it. An `Optional` or a classified result can express missing information, but `Optional` should not be treated as an automatic business rule.
 
-### Chuyển đổi thời gian
+### Time Conversion
 
-`Instant` mô tả thời điểm tuyệt đối; `LocalDate` mô tả ngày trên lịch; `LocalDateTime` chưa đủ để biết một thời điểm tuyệt đối nếu thiếu múi giờ. Nếu nguồn gửi `2026-11-29T09:03:15+07:00`, thời điểm đó tương đương `2026-11-29T02:03:15Z`. Có thể parse qua `OffsetDateTime.parse(raw).toInstant()` khi nguồn **cam kết có offset**. Với thời gian chỉ có ngày/giờ địa phương, cần biết `ZoneId` và quy tắc xử lý giờ bị lặp hoặc bị thiếu do thay đổi giờ mùa hè.
+`Instant` represents an absolute point in time; `LocalDate` represents a calendar date; `LocalDateTime` is insufficient to identify an absolute instant without a time zone. If a source sends `2026-11-29T09:03:15+07:00`, that instant equals `2026-11-29T02:03:15Z`. You can parse via `OffsetDateTime.parse(raw).toInstant()` when the source **guarantees an offset**. For timestamps containing only local date/time, you must know the `ZoneId` and the rules for handling ambiguous or nonexistent local times caused by daylight saving transitions.
 
-### Chuẩn hóa khóa
+### Key Normalization
 
-Thao tác `strip()`, `toUpperCase(Locale.ROOT)` hoặc Unicode NFC có thể cần thiết, nhưng chỉ áp dụng nếu hợp đồng định danh cho phép. Tên người không nên tự động chuyển thành khóa join, vì chữ hoa/thường và dấu có thể phân biệt hai thực thể. Khi map tạo khóa cho group hoặc join, mọi producer phải dùng cùng quy tắc chuẩn hóa và phiên bản quy tắc.
+Operations like `strip()`, `toUpperCase(Locale.ROOT)`, or Unicode NFC may be necessary, but apply them only if the identifier contract allows it. Personal names should not be turned into join keys automatically, because case and diacritics can distinguish two entities. When `map` produces keys for grouping or joining, all producers must apply the same normalization rules and rule version.
 
-### Phép biến đổi phụ thuộc dữ liệu tham chiếu
+### Transformations Depending on Reference Data
 
-Nếu ánh xạ cần `productId -> category` từ bảng tham chiếu, hàm không còn chỉ phụ thuộc vào bản ghi đầu vào. Để kết quả tái lập, có thể truyền một snapshot bất biến của bảng tham chiếu theo phiên bản xác định hoặc thực hiện phép join/enrichment ở stage có hợp đồng riêng. Với dữ liệu lịch sử, bảng giá/nhóm sản phẩm có thể cần tra cứu theo `eventTime`; dùng bảng hiện tại cho mọi sự kiện có thể làm thay đổi kết quả quá khứ.
+If a mapping needs `productId -> category` from a reference table, the function no longer depends solely on the input record. To make results reproducible, you can pass an immutable snapshot of the reference table at a specific version or perform the join/enrichment in a stage with its own contract. For historical data, product prices or categories may need to be looked up as of `eventTime`; applying the current table to all historical events can alter past results.
 
-## 9. Khi xử lý batch, streaming và phân tán
+## 9. Batch, Streaming, and Distributed Processing
 
-### Batch trên tập hữu hạn
+### Batch over Bounded Datasets
 
-Ví dụ `input.stream().map(...).toList()` phù hợp với tập dữ liệu vừa trong bộ nhớ. Với file lớn, nên đọc theo từng trang/chunk, áp dụng mapper thuần và ghi đầu ra theo lô. **Kích thước lô không được làm đổi kết quả ánh xạ** của cùng bản ghi. Khi lỗi ở lô giữa, cần quyết định công bố toàn bộ kết quả hay rollback, và cách chạy lại không tạo bản ghi trùng ở sink.
+Patterns like `input.stream().map(...).toList()` suit datasets that fit in memory. For large files, read in pages/chunks, apply the pure mapper, and write outputs in batches. **Batch size must never alter the mapped result** of the same record. When an error occurs in a mid-run batch, decide whether to publish all results or roll back, and ensure reruns do not create duplicate records in the sink.
 
-### Streaming liên tục
+### Continuous Streaming
 
-Một phép ánh xạ bản ghi thuần có thể phát ra ngay khi nhận sự kiện, thường không cần giữ trạng thái giữa các bản ghi. Tuy vậy, nguồn có thể phát trùng hoặc phát lại sau khi lỗi. Ánh xạ thuần giúp **replay có cùng giá trị**, nhưng không bảo đảm hệ thống không ghi trùng; việc xác nhận offset, khôi phục checkpoint và idempotency của sink là trách nhiệm ở cấp pipeline.
+A pure record mapping can emit immediately upon receiving an event, usually without holding cross-record state. However, sources may deliver duplicates or replay events after failures. A pure mapping ensures **replays yield the same value**, but it does not guarantee the system avoids duplicate writes; offset commits, checkpoint recovery, and sink idempotency are pipeline-level responsibilities.
 
-Ánh xạ một-một **không tự giải quyết** event-time window, watermark, sự kiện đến muộn, join theo cửa sổ hoặc trạng thái phân tán. Những bước ấy có hợp đồng riêng. Nếu sink chậm, hệ thống phải có điều tiết tải/backpressure và giới hạn buffer; bản thân `java.util.stream.Stream` không phải hệ thống streaming có sẵn các cơ chế này.
+One-to-one mapping **does not solve** event-time windows, watermarks, late events, windowed joins, or distributed state on its own. Those steps have their own contracts. If the sink is slow, the system must provide backpressure and bounded buffers; `java.util.stream.Stream` itself is not a streaming engine with those built-in mechanisms.
 
-### Phân tán nhiều worker
+### Distributed Multi-Worker Execution
 
-Mỗi worker phải sử dụng **cùng schema, cùng quy tắc map và cùng phiên bản tham chiếu** để một bản ghi cho kết quả tương đương ở mọi partition. Nếu map thay đổi khóa phân vùng (ví dụ chuẩn hóa customerId), phải chọn **khóa đầu ra** thích hợp khi phân phối lại dữ liệu trước phép group/join. Không giả định thứ tự đầu ra từ nhiều worker giống thứ tự gửi vào khi không có quy tắc sắp xếp.
+Every worker must use **the same schema, mapping rules, and reference version** so that a given record produces equivalent results on every partition. If `map` changes a partitioning key (such as normalizing `customerId`), choose the appropriate **output key** when redistributing data before a group or join. Never assume output order across multiple workers matches input order without an explicit ordering rule.
 
-Một hàm ánh xạ chi phí thấp thường có thể song song hóa theo bản ghi. Nhưng `parallelStream` không đương nhiên nhanh hơn: overhead chia việc, GC, số phần tử và cấu trúc nguồn ảnh hưởng kết quả. Với công việc cần gọi API/DB cho mỗi bản ghi, phải cân nhắc giới hạn đồng thời, timeout, retry và tách side effect khỏi phép biến đổi thuần để dễ kiểm chứng.
+Low-cost per-record mapping functions can often be parallelized record by record. However, `parallelStream` is not automatically faster: task-splitting overhead, GC, element count, and source structure affect throughput. When each record requires an API/DB call, evaluate concurrency limits, timeouts, retries, and separate side effects from pure transformations for verifiability.
 
-## 10. Kiểm thử hợp đồng và bất biến của ánh xạ
+## 10. Testing Mapping Contracts and Invariants
 
-| Kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected Result |
 |---|---|---|
-| Bản ghi chuẩn | `"12.50" USD`, `PAID`, thời điểm UTC | Một `CanonicalOrder` với `1250` cent |
-| Chuỗi số nguyên | `"8" USD` | `800` cent, không mất đơn vị |
-| Trường thiếu | `customerId=null` hoặc chuỗi rỗng | Báo lỗi, không sinh ID giả |
-| Giá trị sai grammar | `"12,50"`, `"12.345"`, `"abc"` | Từ chối, không tự làm tròn hoặc đổi locale |
-| Miền số | `"0"`, số vượt `long` sau quy đổi | Từ chối hoặc báo tràn số |
-| Ngoại tệ | `currency="EUR"` | Từ chối ở hợp đồng chỉ nhận USD |
-| Enum lạ | `status="UNKNOWN"` | Báo lỗi; không tự đổi thành `FAILED` |
-| Timestamp sai | Ngày thiếu `Z` hoặc timestamp không hợp lệ | Từ chối theo hợp đồng thời gian |
-| Giữ danh tính | Hai nguồn có cùng `orderId` | Không làm mất `sourceId` |
-| Tính xác định | Gọi mapper hai lần với cùng đầu vào | Hai giá trị đầu ra bằng nhau |
-| Bất biến cardinality | N bản ghi đều hợp lệ | N đầu ra; với phân loại lỗi thì `accepted + rejected = N` |
-| Bất biến theo lô | Chạy cùng dữ liệu theo lô 1, 100, 500 | Kết quả ánh xạ của từng ID không đổi |
-| Replay | Gửi lại cùng bản ghi | Giá trị map không đổi; sink áp dụng chính sách idempotent |
-| Phân tán | Cùng bản ghi xử lý ở hai worker cùng version | Giá trị map tương đương theo hợp đồng |
+| Canonical record | `"12.50" USD`, `PAID`, UTC instant | One `CanonicalOrder` with `1250` cents |
+| Integer string | `"8" USD` | `800` cents, without losing unit scale |
+| Missing field | `customerId=null` or empty string | Report error, do not synthesize dummy ID |
+| Invalid grammar | `"12,50"`, `"12.345"`, `"abc"` | Reject without silent rounding or locale guessing |
+| Numeric domain | `"0"`, number exceeding `long` after conversion | Reject or signal overflow |
+| Foreign currency | `currency="EUR"` | Reject under a USD-only contract |
+| Unknown enum | `status="UNKNOWN"` | Report error; do not convert to `FAILED` |
+| Invalid timestamp | Date missing `Z` or malformed timestamp | Reject according to time contract |
+| Identity preservation | Two sources with the same `orderId` | Do not lose `sourceId` |
+| Determinism | Call mapper twice with the same input | Both outputs are equal |
+| Cardinality invariant | N valid records | N outputs; with error classification, `accepted + rejected = N` |
+| Batch-size invariance | Run the same data in batches of 1, 100, 500 | Mapped result per ID remains unchanged |
+| Replay | Resend the same record | Mapped value unchanged; sink applies idempotent policy |
+| Distributed execution | Same record processed on two workers with same version | Equivalent mapped values per contract |
 
-Ví dụ vài kiểm tra trực tiếp trong Java (sử dụng các kiểu đã định nghĩa ở mục 4):
+Example of direct assertions in Java (using the types defined in Section 4):
 
 ```java
 RawOrder row = new RawOrder(
@@ -442,19 +442,19 @@ if (!"gateway-A".equals(first.sourceId())
 }
 ```
 
-Trong thực tế, bổ sung test theo bảng ở trên với trường hợp sai và đo các chỉ số `input_count`, `mapped_count`, `rejected_count{reason}`, `mapping_latency`. Với streaming có replay, cần phân biệt **lượt xử lý** và **sự kiện duy nhất**; không thể áp dụng phép cân bằng `accepted + rejected = unique_input` nếu counter ở mỗi nhánh dùng phạm vi đếm khác nhau.
+In practice, supplement tests based on the table above with invalid cases and measure `input_count`, `mapped_count`, `rejected_count{reason}`, and `mapping_latency`. In streaming with replays, distinguish **processing attempts** from **unique events**; the balance equation `accepted + rejected = unique_input` does not hold if counters on each branch measure different scopes.
 
-## 11. Checklist khi thiết kế một bước `map`
+## 11. Checklist When Designing a `map` Step
 
-Trước khi nối mapper vào pipeline, hãy tự hỏi:
+Before wiring a mapper into a pipeline, ask yourself:
 
-1. Hàm có thực sự dựa trên **một bản ghi** và cho **một kết quả thành công**? Có tình huống nào cần `filter`, `flatMap` hoặc group không?
-2. Đầu vào/đầu ra có schema, đơn vị, thời gian, khóa và trường bắt buộc được định nghĩa rõ không?
-3. Kết quả có giữ đủ `sourceId`, `recordId` và timestamp để truy vết và xử lý trùng không?
-4. Có phép đổi kiểu nào làm mất độ chính xác, làm tròn ngầm, tràn số hoặc suy đoán locale không?
-5. Bản ghi sai được báo thế nào? Nếu tiếp tục xử lý, có một kết quả phân loại và kênh lỗi ổn định cho mỗi đầu vào không?
-6. Có phụ thuộc đồng hồ, random, biến toàn cục, network hoặc bảng tham chiếu không được phiên bản hóa không?
-7. Tái chạy cùng dữ liệu trên worker khác hoặc theo kích thước lô khác có cho cùng giá trị không?
-8. Consumer downstream có biết phép map **không tự khử trùng**, không đóng cửa sổ và không bảo đảm commit sink không?
+1. Does the function genuinely operate on **one record** and produce **one successful result**? Are there cases that need `filter`, `flatMap`, or grouping?
+2. Do the input and output have clearly defined schemas, units, timestamps, keys, and required fields?
+3. Does the output retain enough `sourceId`, `recordId`, and timestamp metadata for traceability and deduplication?
+4. Could any type conversion lose precision, silently round, overflow, or guess a locale?
+5. How are invalid records reported? If processing continues, is there a classified result and a stable error channel for every input?
+6. Does it depend on the system clock, randomness, global variables, network calls, or unversioned reference tables?
+7. Will rerunning the same data on another worker or with a different batch size produce the same values?
+8. Do downstream consumers know that `map` **does not deduplicate**, does not close windows, and does not guarantee sink commits?
 
-Ánh xạ một-một là khối xây dựng cơ bản của pipeline dữ liệu: nó chuyển **một bản ghi nguồn** thành **một bản ghi có cấu trúc và ý nghĩa rõ ràng**. Một mapper tốt giữ danh tính, dùng kiểu và đơn vị chính xác, không có side effect khó kiểm soát, phân loại lỗi minh bạch và cung cấp bất biến mà các bước lọc, join, gom nhóm và tổng hợp phía sau có thể tin cậy.
+One-to-one mapping is a foundational building block of a data pipeline: it transforms **one source record** into **one record with clear structure and semantics**. A good mapper preserves identity, uses exact types and units, avoids uncontrolled side effects, classifies errors transparently, and provides invariants that downstream filtering, joining, grouping, and aggregation steps can rely on.

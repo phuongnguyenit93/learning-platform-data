@@ -1,14 +1,14 @@
-# Dải địa chỉ, subnet, gateway và xung đột với mạng máy chủ
+# IP Ranges, Subnets, Gateways, and Conflicts with Host Networks
 
-Một container có thể chạy khỏe mạnh và phân giải được tên dịch vụ nhưng không kết nối được VPN, mạng nội bộ công ty hoặc database trong VPC. Nguyên nhân đôi khi không nằm ở ứng dụng, Dockerfile hay DNS: **dải IP do Docker cấp cho mạng container trùng hoặc chồng lấn với dải IP mà máy chủ cần truy cập**. Hệ điều hành chọn đường đi dựa trên bảng định tuyến; nếu tuyến tới subnet Docker cạnh tranh với tuyến LAN/VPN, gói tin có thể đi sai nơi.
+A container can run cleanly and resolve service names yet still fail to reach a VPN, internal corporate network, or database inside a VPC. Sometimes the root cause is not the application, Dockerfile, or DNS: **the IP range Docker assigned to the container network overlaps or collides with an IP range the host needs to reach**. The operating system picks paths from its routing table; if a route to a Docker subnet competes with a LAN/VPN route, packets can go to the wrong place.
 
-Bài thuộc chương **Mạng container** của mô-đun Docker. Bạn sẽ học cách đọc địa chỉ IPv4/CIDR, phân biệt **subnet**, **dải cấp phát IP**, **gateway**, **route** và **cổng publish**; xem Docker IPAM phân phối địa chỉ trên bridge network; nhận diện xung đột với máy chủ, mạng VPN và Docker network khác; cấu hình dải IP phù hợp trong Docker CLI/Compose; và điều tra lỗi mà không làm gián đoạn những mạng đang hoạt động.
+This lesson belongs to the **Container Networking** chapter of the Docker module. You will learn how to read IPv4/CIDR notation; distinguish **subnets**, **IP allocation ranges**, **gateways**, **routes**, and **published ports**; see how Docker IPAM distributes addresses on bridge networks; spot conflicts with hosts, VPNs, and other Docker networks; configure proper IP ranges in Docker CLI/Compose; and investigate issues without disrupting active networks.
 
-Các ví dụ sử dụng Docker Engine với **Linux container** và user-defined bridge network. Docker Desktop trên Windows/macOS có thêm lớp VM/mạng ảo, còn Windows container, Swarm overlay, macvlan và các network driver khác có những quy tắc bổ sung. Những dải IP trong bài **chỉ để minh họa**: trước khi tạo mạng thật, bắt buộc đối chiếu mạng Docker hiện có, LAN, VPN, cloud và chính sách địa chỉ của tổ chức.
+Examples use Docker Engine with **Linux containers** and user-defined bridge networks. Docker Desktop on Windows/macOS adds a VM/virtual network layer, while Windows containers, Swarm overlay, macvlan, and other drivers carry additional rules. IP ranges in this lesson are **illustrative only**: before creating real networks, always cross-check existing Docker networks, LANs, VPNs, cloud networks, and your organization's IP addressing policy.
 
-## 1. Mô hình tư duy: địa chỉ IP nằm trong subnet, gateway dẫn ra ngoài
+## 1. Mental Model: Container IPs Live Inside a Subnet, Gateways Lead Outward
 
-Một container gắn vào mạng bridge thường nhận một địa chỉ IP thuộc subnet của mạng đó, chẳng hạn `10.250.236.130/24`. Bridge của Docker có một địa chỉ gateway, ví dụ `10.250.236.1`; container dùng gateway này làm next hop cho các đích ngoài những mạng có route trực tiếp, tùy bảng định tuyến và các mạng container được gắn.
+A container attached to a bridge network typically receives an IP address from that network's subnet, such as `10.250.236.130/24`. The Docker bridge holds a gateway address, e.g., `10.250.236.1`; the container uses that gateway as the next hop for destinations outside directly connected networks, depending on its routing table and attached networks.
 
 ```mermaid
 flowchart LR
@@ -16,55 +16,55 @@ flowchart LR
         APP["Container app<br/>10.250.236.130"]
         DB["Container db<br/>10.250.236.131"]
         GW["Bridge gateway<br/>10.250.236.1"]
-        APP <-->|"Trong cùng subnet"| DB
+        APP <-->|"Within same subnet"| DB
         APP --> GW
     end
     GW --> ROUTE["Host routing / forwarding / NAT"]
-    ROUTE --> EXT["LAN, VPN, Internet (nếu được phép)"]
+    ROUTE --> EXT["LAN, VPN, Internet (when permitted)"]
 ```
 
-Có ba ý quan trọng:
+Three key points:
 
-1. **IP container** là địa chỉ của endpoint trên network cụ thể. Một container tham gia nhiều mạng có thể có **nhiều địa chỉ IP**.
-2. **Gateway** của user-defined bridge thường là địa chỉ bridge phía daemon host. Nó không đồng nghĩa router LAN, IP máy tính đang dùng trình duyệt hay cổng publish của ứng dụng.
-3. **Route** quyết định gói tin đi đến đích nào. Dải IP khác nhau chỉ hữu ích khi chúng không **chồng lấn theo quy tắc chọn tuyến** với những mạng mà host/VM cần tiếp cận.
+1. **Container IP** is the endpoint's address on a specific network. A container attached to multiple networks can have **multiple IP addresses**.
+2. **Gateway** on a user-defined bridge is typically the bridge's address on the daemon host. It is not the LAN router, the IP of the machine running your browser, or the app's published port.
+3. **Routes** determine where packets travel. Distinct IP ranges only help when they do not **overlap under route-selection rules** with networks the host/VM must reach.
 
-### Năm khái niệm dễ bị nhầm
+### Five Concepts Often Confused
 
-| Khái niệm | Ví dụ | Trả lời câu hỏi |
+| Concept | Example | Question answered |
 | --- | --- | --- |
-| **IP address** | `10.250.236.130` | Endpoint nào đang dùng địa chỉ này? |
-| **Subnet/CIDR** | `10.250.236.0/24` | Những địa chỉ nào thuộc cùng mạng IP? |
-| **IP allocation range** | `10.250.236.128/25` | IPAM có thể tự cấp động từ vùng nào? |
-| **Gateway** | `10.250.236.1` | Với route mặc định/route cần next hop, container gửi gói qua đâu? |
-| **Published port** | `127.0.0.1:18080:8000` | Dịch vụ được công bố tại cổng nào trên host? |
+| **IP address** | `10.250.236.130` | Which endpoint uses this address? |
+| **Subnet/CIDR** | `10.250.236.0/24` | Which addresses belong to the same IP network? |
+| **IP allocation range** | `10.250.236.128/25` | From which range may IPAM dynamically allocate? |
+| **Gateway** | `10.250.236.1` | For default/next-hop routes, where does the container send packets? |
+| **Published port** | `127.0.0.1:18080:8000` | On which host port is the service exposed? |
 
-**Không nhầm `-p 18080:8000` với việc gán IP tĩnh.** Publish port cấu hình đường vào dịch vụ từ host/phía ngoài theo chính sách, còn subnet và gateway quản lý mạng container.
+**Do not confuse `-p 18080:8000` with assigning a static IP.** Port publishing configures inbound access from the host/outside per policy, whereas subnets and gateways govern container network addressing.
 
-## 2. Đọc ký hiệu CIDR và xác định phạm vi địa chỉ
+## 2. Reading CIDR Notation and Determining Address Ranges
 
-IPv4 có 32 bit. Trong địa chỉ `10.250.236.130/24`, phần `/24` cho biết **24 bit dành cho network prefix**; 8 bit còn lại dành cho các địa chỉ thuộc subnet.
+IPv4 addresses are 32 bits. In `10.250.236.130/24`, `/24` indicates **24 bits for the network prefix**; the remaining 8 bits identify addresses within the subnet.
 
-| CIDR ví dụ | Subnet mask | Số địa chỉ tổng cộng | Diễn giải |
+| Example CIDR | Subnet mask | Total addresses | Interpretation |
 | --- | --- | ---: | --- |
-| `10.250.0.0/16` | `255.255.0.0` | 65.536 | Các địa chỉ có hai octet đầu cố định |
-| `10.250.236.0/24` | `255.255.255.0` | 256 | Dải từ `10.250.236.0` tới `10.250.236.255` |
-| `10.250.236.128/25` | `255.255.255.128` | 128 | Nửa trên của dải `10.250.236.0/24` |
-| `10.250.236.0/28` | `255.255.255.240` | 16 | Dải nhỏ, cần tính cả gateway và địa chỉ dành riêng |
+| `10.250.0.0/16` | `255.255.0.0` | 65,536 | Addresses with the first two octets fixed |
+| `10.250.236.0/24` | `255.255.255.0` | 256 | Range from `10.250.236.0` through `10.250.236.255` |
+| `10.250.236.128/25` | `255.255.255.128` | 128 | Upper half of `10.250.236.0/24` |
+| `10.250.236.0/28` | `255.255.255.240` | 16 | Small range; must account for gateway and reserved addresses |
 
-Trong ví dụ mạng `10.250.236.0/24`:
+In the example network `10.250.236.0/24`:
 
 - **Network address:** `10.250.236.0`.
-- **Broadcast theo quy tắc subnet IPv4 thông thường:** `10.250.236.255`.
-- **Một gateway có thể chọn:** `10.250.236.1`.
-- **Địa chỉ container ví dụ:** `10.250.236.10`, `10.250.236.130`.
-- **Vùng cấp phát động tùy chọn:** `10.250.236.128/25`, là một tập con của subnet `/24`.
+- **Broadcast under standard IPv4 subnetting:** `10.250.236.255`.
+- **Example gateway:** `10.250.236.1`.
+- **Example container addresses:** `10.250.236.10`, `10.250.236.130`.
+- **Optional dynamic allocation range:** `10.250.236.128/25`, a subset of the `/24` subnet.
 
-Đừng lấy 256 trừ 2 rồi mặc định Docker luôn cấp được đúng 254 container. Địa chỉ network/broadcast, gateway, địa chỉ do Docker/network driver giữ lại, `aux-address`, endpoint đã dùng và chính sách cấp phát đều ảnh hưởng sức chứa thực tế.
+Do not subtract 2 from 256 and assume Docker can always allocate exactly 254 containers. Network/broadcast addresses, the gateway, addresses reserved by Docker or the driver, `aux-address`, existing endpoints, and allocation policies all affect actual capacity.
 
-### Subnet khác IP range
+### Subnet vs. IP Range
 
-Giả sử bạn cấu hình:
+Suppose you configure:
 
 ```text
 subnet   = 10.250.236.0/24
@@ -72,86 +72,86 @@ gateway  = 10.250.236.1
 ip_range = 10.250.236.128/25
 ```
 
-`subnet` xác định toàn bộ mạng; `gateway` phải phù hợp mạng đó; `ip_range` giới hạn **vùng mà IPAM sử dụng khi tự cấp địa chỉ**. Bạn có thể chủ động dành những địa chỉ hợp lệ bên ngoài vùng tự cấp cho các endpoint cần IP tĩnh, nhưng phải tránh trùng gateway, endpoint khác và những địa chỉ bị giữ lại.
+`subnet` defines the entire network; `gateway` must fit within it; `ip_range` limits **the pool IPAM uses when automatically allocating addresses**. You can reserve valid addresses outside the dynamic pool for endpoints needing static IPs, provided you avoid the gateway, other endpoints, and reserved addresses.
 
-Một địa chỉ như `10.250.237.10` **không thuộc** subnet `10.250.236.0/24`. Ngược lại, hai CIDR `10.250.236.0/24` và `10.250.236.128/25` **chồng lấn** vì dải `/25` nằm bên trong dải `/24`. Chỉ khác cách viết prefix **không** làm chúng thành hai mạng độc lập.
+An address like `10.250.237.10` **does not belong** to `10.250.236.0/24`. Conversely, `10.250.236.0/24` and `10.250.236.128/25` **overlap** because the `/25` lies inside the `/24`. Writing a different prefix length **does not** make them two independent networks.
 
-### Các vùng private IPv4 thường gặp
+### Common Private IPv4 Ranges
 
-Theo RFC 1918, các dải IP private là:
+Under RFC 1918, private IP ranges are:
 
-| Dải private | Prefix |
+| Private range | Prefix |
 | --- | --- |
 | `10.0.0.0` – `10.255.255.255` | `10.0.0.0/8` |
 | `172.16.0.0` – `172.31.255.255` | `172.16.0.0/12` |
 | `192.168.0.0` – `192.168.255.255` | `192.168.0.0/16` |
 
-**Private không có nghĩa “chưa ai dùng”.** Mạng gia đình, VPN công ty, cloud VPC, Kubernetes pod/service network và các Docker network đều có thể sử dụng những dải này. Một subnet không được định tuyến công khai trên Internet vẫn có thể xung đột nghiêm trọng với đường đi trong nội bộ doanh nghiệp.
+**Private does not mean “unused.”** Home networks, corporate VPNs, cloud VPCs, Kubernetes pod/service networks, and other Docker networks can all use these ranges. A subnet not routed on the public Internet can still conflict severely with internal corporate routing.
 
-## 3. Docker IPAM: ai cấp IP, subnet và gateway?
+## 3. Docker IPAM: Who Assigns IPs, Subnets, and Gateways?
 
-**IPAM (IP Address Management)** là thành phần quản lý phân bổ địa chỉ của Docker network. Khi tạo một user-defined bridge mà không khai báo subnet, Docker Engine thường tự chọn một subnet từ **default address pools**. Khi khai báo `--subnet`, bạn yêu cầu IPAM dùng dải cụ thể.
+**IPAM (IP Address Management)** manages address allocation for Docker networks. When you create a user-defined bridge without specifying a subnet, Docker Engine typically picks a subnet from its **default address pools**. When you pass `--subnet`, you tell IPAM to use a specific range.
 
 ```bash
-# Docker Engine chọn một subnet phù hợp từ pool đang cấu hình:
+# Docker Engine selects a suitable subnet from configured pools:
 docker network create --driver bridge ps008-auto
 
-# Xem subnet/gateway thực tế do Engine cấp:
+# View the actual subnet/gateway assigned by the Engine:
 docker network inspect ps008-auto \
   --format '{{json .IPAM.Config}}'
 ```
 
-**Không giả định Docker luôn dùng `172.17.0.0/16`.** Đây là địa chỉ thường gặp trên mạng `bridge` mặc định ở một số cài đặt Linux, trong khi user-defined networks có thể được cấp từ nhiều pool khác nhau theo cấu hình daemon và những mạng đã tồn tại.
+**Do not assume Docker always uses `172.17.0.0/16`.** That range is common on the default `bridge` on many Linux installs, whereas user-defined networks can draw from various pools depending on daemon configuration and already existing networks.
 
-### Mạng `bridge` mặc định và user-defined bridge
+### Default `bridge` Network vs. User-Defined Bridge
 
-| Thuộc tính | Mạng tên `bridge` có sẵn | User-defined bridge |
+| Attribute | Pre-created `bridge` network | User-defined bridge |
 | --- | --- | --- |
-| Cách hình thành | Docker Engine tạo/duy trì | Người dùng/Compose tạo |
-| Địa chỉ | Thường được cấu hình riêng bằng `bip`/`fixed-cidr` nếu cần | Docker chọn từ pool hoặc từ `--subnet`/Compose `ipam` |
-| Phân giải tên container | Không có DNS service discovery tự động theo tên như user-defined bridge, trừ cơ chế legacy | **Có DNS tích hợp** cho tên/alias trong mạng |
-| Tách biệt dịch vụ | Tất cả container không chỉ định mạng thường ở chung default bridge | Tách theo network/project/service |
-| Trường hợp dùng | Tương thích mặc định/đơn giản | Thường tốt hơn cho ứng dụng nhiều container |
+| Creation | Created/maintained by Docker Engine | Created by user/Compose |
+| Addressing | Often configured separately via `bip`/`fixed-cidr` if needed | Chosen by Docker from pools or via `--subnet`/Compose `ipam` |
+| Container-name resolution | Lacks automatic name-based DNS service discovery like user-defined bridges, aside from legacy mechanisms | **Has embedded DNS** for names/aliases on the network |
+| Service separation | All containers omitting `--network` usually share the default bridge | Separated by network/project/service |
+| Usage | Default/simple compatibility | Usually better for multi-container apps |
 
-Một user-defined bridge có một phạm vi broadcast/routing riêng và Docker duy trì các endpoint kết nối. Hai container trên cùng network có thể nói chuyện bằng **service/container name** nếu DNS tích hợp hoạt động; chúng không cần biết IP tĩnh của nhau.
+A user-defined bridge maintains its own broadcast/routing scope and Docker tracks attached endpoints. Two containers on the same network can talk by **service/container name** when embedded DNS works; they do not need static IPs for one another.
 
-### `network inspect` khác `container inspect`
+### `network inspect` Differs from `container inspect`
 
 ```bash
-# Xem thông tin thiết kế/địa chỉ của network:
+# Inspect network-level design and addressing:
 docker network inspect ps008-auto
 
-# Xem những network/IP một container thật sự đang sử dụng:
+# Inspect which networks/IPs a specific container actually uses:
 docker inspect --format '{{json .NetworkSettings.Networks}}' CONTAINER
 ```
 
-Trong network inspect, phần `IPAM.Config` thường chứa `Subnet` và `Gateway`. Trong container inspect, `NetworkSettings.Networks` chứa thông tin endpoint theo network, chẳng hạn `IPAddress`, `Gateway` và `MacAddress` nếu thích hợp.
+In network inspect, `IPAM.Config` typically shows `Subnet` and `Gateway`. In container inspect, `NetworkSettings.Networks` contains per-network endpoint details such as `IPAddress`, `Gateway`, and `MacAddress` where applicable.
 
-Đừng kết luận container dùng địa chỉ `10.x.y.z` chỉ từ cấu hình subnet của network. Phải đọc **IP được cấp cho endpoint**, vì không phải mọi IP trong subnet đều đang được sử dụng.
+Do not assume a container uses `10.x.y.z` purely from the network's subnet config. Read the **IP assigned to the endpoint**, since not every IP in the subnet is in use.
 
-## 4. Gateway và bảng định tuyến: đường đi của gói tin
+## 4. Gateways and Routing Tables: Packet Paths
 
-Trên một bridge network Linux, gateway thường là **địa chỉ bridge interface phía daemon**, ví dụ `10.250.236.1`. Nếu container muốn gửi đến một host không nằm trên các mạng kết nối trực tiếp, route có thể chỉ định `via 10.250.236.1`.
+On a Linux bridge network, the gateway is typically the **daemon-side bridge interface address**, such as `10.250.236.1`. When a container sends traffic to a host outside its directly connected networks, the route can specify `via 10.250.236.1`.
 
-Một bảng route minh họa bên trong container chỉ gắn một bridge:
+Illustrative routing table inside a container attached to a single bridge:
 
 ```text
 default via 10.250.236.1 dev eth0
 10.250.236.0/24 dev eth0 proto kernel scope link src 10.250.236.130
 ```
 
-Nhìn vào hai dòng:
+Looking at both lines:
 
-- Đích trong `10.250.236.0/24` được gửi **trực tiếp qua interface eth0**.
-- Đích không khớp tuyến cụ thể hơn có thể dùng **default route qua gateway**.
+- Destinations inside `10.250.236.0/24` go **directly out `eth0`**.
+- Destinations not matching a more specific route use the **default route via the gateway**.
 
-Đây là ví dụ; route thật phụ thuộc network driver, có bao nhiêu mạng gắn vào container, chế độ `internal`, cấu hình route và phiên bản Docker.
+This is an example; actual routes depend on driver, how many networks attach to the container, `internal` mode, custom route config, and Docker version.
 
-### Longest-prefix match
+### Longest-Prefix Match
 
-Khi một host/router có nhiều tuyến tới cùng đích, route có **network prefix cụ thể hơn** thường được ưu tiên, trước khi xét các tiêu chí tiếp theo như metric.
+When a host/router holds multiple routes to a destination, the route with the **more specific (longer) network prefix** normally takes precedence before considering tie-breakers like metric.
 
-Ví dụ bảng route trên Linux host:
+Example routing table on a Linux host:
 
 ```text
 10.8.0.0/16       dev br-docker
@@ -159,63 +159,63 @@ Ví dụ bảng route trên Linux host:
 0.0.0.0/0         via 192.168.1.1 dev wlan0
 ```
 
-Gói đến `10.8.20.15` khớp cả `/16` và `/24`, nên tuyến `/24` thường thắng vì cụ thể hơn. Gói đến `10.8.30.15` không khớp `/24` và có thể bị gửi vào bridge Docker `/16`, dù người dùng kỳ vọng VPN xử lý toàn dải `10.8.0.0/16`.
+Packets to `10.8.20.15` match both `/16` and `/24`, so `/24` normally wins as more specific. Packets to `10.8.30.15` do not match `/24` and may be sent into Docker's `/16` bridge, even though the user expected the VPN to handle all of `10.8.0.0/16`.
 
-**Không tạo thật mạng `10.8.0.0/16` để thử xung đột với VPN công ty.** Ví dụ này chỉ minh họa việc một mạng Docker trùng vùng địa chỉ có thể làm một phần traffic bị định tuyến sai.
+**Do not actually create `10.8.0.0/16` to test colliding with your company's VPN.** This example merely illustrates how an overlapping Docker address range can misroute a portion of traffic.
 
-### Gateway Docker không phải cổng publish
+### Docker Gateway Is Not a Published Port
 
-Nếu một ứng dụng chạy cổng `8000` ở IP container `10.250.236.130`, lựa chọn:
+If an app listens on port `8000` at container IP `10.250.236.130`, passing:
 
 ```bash
 docker run -p 127.0.0.1:18080:8000 IMAGE
 ```
 
-cho phép host kết nối tới `127.0.0.1:18080` trong những điều kiện hỗ trợ, nhưng **không yêu cầu gateway của container là `127.0.0.1`**. `127.0.0.1` bên trong container là loopback **của container đó**, không phải loopback của host.
+lets the host connect to `127.0.0.1:18080` in supported setups, but **does not require the container's gateway to be `127.0.0.1`**. Inside the container, `127.0.0.1` is **that container's own loopback**, not the host's loopback.
 
-## 5. Nhận diện xung đột IP với LAN, VPN, VPC và Docker networks
+## 5. Identifying IP Conflicts with LANs, VPNs, VPCs, and Docker Networks
 
-Xung đột xuất hiện khi hai hệ thống dùng **các prefix chồng lấn** và các tuyến/địa chỉ liên quan không có quy tắc phân biệt phù hợp. Các nguồn thường gặp:
+Conflicts arise when two systems use **overlapping prefixes** and routing has no clean disambiguation. Common sources:
 
-| Nguồn | Ví dụ minh họa | Hậu quả có thể thấy |
+| Source | Illustrative example | Possible symptom |
 | --- | --- | --- |
-| LAN văn phòng | `192.168.10.0/24` | Container không kết nối được NAS/database trên LAN |
-| VPN công ty | `10.8.0.0/16` hoặc dải private khác | Một số API/VPC qua VPN bị timeout sau khi Docker tạo network |
-| Cloud VPC | `10.20.0.0/16` | Truy cập dịch vụ ở VPC sai tuyến khi chạy runner/container |
-| Docker network khác | `172.28.0.0/16` | Docker có thể từ chối tạo network mới vì pool đã dùng |
-| Kubernetes Pod/Service CIDR | Tùy cluster | Xung đột route ở node chạy đồng thời Docker/kubelet |
-| Docker Desktop VM/internal network | Tùy phiên bản/cấu hình | Conflict giữa lớp mạng VM, VPN và host, khó thấy trực tiếp từ OS host |
+| Office LAN | `192.168.10.0/24` | Containers cannot reach a NAS/database on the LAN |
+| Corporate VPN | `10.8.0.0/16` or another private range | Certain APIs/VPCs over VPN time out after Docker creates a network |
+| Cloud VPC | `10.20.0.0/16` | Accessing VPC services from runners/containers routes wrongly |
+| Other Docker network | `172.28.0.0/16` | Docker refuses to create a new network because pool is in use |
+| Kubernetes Pod/Service CIDR | Cluster-dependent | Route conflicts on nodes running Docker and kubelet together |
+| Docker Desktop VM/internal network | Version/config-dependent | Conflicts between VM layer, VPN, and host, hard to spot from host OS alone |
 
-### Docker có tự phát hiện mọi xung đột không?
+### Does Docker Automatically Detect Every Conflict?
 
-Docker Engine thường tránh chọn những subnet tự động mà nó thấy đã được sử dụng và kiểm tra **xung đột giữa các Docker address pools/networks mà nó quản lý**. Tuy nhiên, không thể giả định nó hiểu **toàn bộ** các route hiện tại và tương lai của VPN doanh nghiệp, mạng ở máy khác, mạng overlay, VPC và cấu hình split tunnel.
+Docker Engine generally avoids auto-picking subnets it sees already in use and checks **overlap among Docker address pools/networks it manages**. However, you cannot assume it knows **every** current and future corporate VPN route, remote network, overlay, VPC, or split-tunnel rule.
 
-Tình huống:
+Scenario:
 
-1. Laptop tạo Docker network lúc **chưa kết nối VPN**.
-2. Network sử dụng dải trùng với prefix của VPN.
-3. Sau đó người dùng kết nối VPN; client VPN thêm route vào host.
-4. Một số đích mạng công ty mất kết nối hoặc chỉ lỗi từ container.
+1. A laptop creates a Docker network while **disconnected from the VPN**.
+2. The network chooses a range overlapping the VPN prefix.
+3. Later the user connects the VPN; the VPN client injects routes onto the host.
+4. Certain corporate destinations fail, or fail only from inside containers.
 
-Do đó, **thành công của lệnh `docker network create` không phải xác nhận rằng subnet không xung đột với toàn bộ hạ tầng**. Cần kiểm tra trước và có chính sách địa chỉ cho máy phát triển/CI.
+Therefore, **`docker network create` succeeding does not verify the subnet is conflict-free across your infrastructure**. Check ahead of time and establish an addressing policy for developer machines and CI runners.
 
-### Xung đột trực tiếp, chồng lấn và route ưu tiên
+### Direct Overlap, Partial Overlap, and Route Precedence
 
-| Tình huống | Có chồng lấn không? | Nhận xét |
+| Situation | Overlaps? | Notes |
 | --- | --- | --- |
-| Docker `10.250.236.0/24` và LAN `192.168.1.0/24` | Không | Chưa có xung đột về prefix giữa hai subnet này |
-| Docker `10.8.0.0/16` và VPN `10.8.20.0/24` | **Có** | VPN `/24` có thể được chọn cho đích trong `/24`, phần khác có thể đi Docker |
-| Docker `172.28.0.0/16` và Docker `172.28.128.0/17` | **Có** | Docker có thể báo pool overlap khi tạo |
-| Docker `10.30.1.0/24` và VPN `10.30.2.0/24` | Không | Cần kiểm tra cả các route tổng quát bao trùm, không chỉ hai `/24` |
-| Hai service **cùng IP** trong cùng một bridge network | Trùng endpoint | Không phải lỗi CIDR; Docker IPAM cần cấp IP duy nhất cho endpoint |
+| Docker `10.250.236.0/24` and LAN `192.168.1.0/24` | No | No prefix overlap between these two subnets |
+| Docker `10.8.0.0/16` and VPN `10.8.20.0/24` | **Yes** | VPN `/24` may be chosen for `/24` targets while the rest goes to Docker |
+| Docker `172.28.0.0/16` and Docker `172.28.128.0/17` | **Yes** | Docker may report pool overlap on creation |
+| Docker `10.30.1.0/24` and VPN `10.30.2.0/24` | No | Still check broader aggregate routes, not just these two `/24`s |
+| Two services with the **same IP** on one bridge | Endpoint collision | Not a CIDR error; Docker IPAM must assign unique endpoint IPs |
 
-Lưu ý “không overlap” mới chỉ giải quyết xung đột địa chỉ. Gói tin vẫn có thể lỗi vì firewall, NAT, DNS, TLS, routing policy hoặc server không lắng nghe cổng.
+Note that “non-overlapping” only solves address collision. Traffic can still fail due to firewalls, NAT, DNS, TLS, routing policies, or a server not listening on the port.
 
-## 6. Kiểm tra trước khi chọn subnet: chỉ đọc, không thay đổi hệ thống
+## 6. Inspecting Before Picking a Subnet: Read-Only, Non-Destructive Checks
 
-Đây là bước nên thực hiện **trước** khi thử `docker network create --subnet`, cấu hình Compose IPAM hoặc thay `daemon.json`.
+Perform these steps **before** trying `docker network create --subnet`, setting Compose IPAM, or editing `daemon.json`.
 
-### 6.1. Liệt kê mạng Docker
+### 6.1. List Docker Networks
 
 ```bash
 docker context show
@@ -223,18 +223,18 @@ docker network ls
 docker network inspect bridge
 ```
 
-Với một network cụ thể:
+For a specific network:
 
 ```bash
 docker network inspect NETWORK_NAME \
   --format '{{json .IPAM.Config}}'
 ```
 
-Khi tổ chức có nhiều Docker networks, cần kiểm kê cả subnet do Compose/stack khác tạo, không chỉ mạng tên `bridge`. Nếu daemon nằm trên server khác, thông tin từ `docker network ls`/`inspect` thuộc **daemon đó**, không phải tất cả Docker Engine trong tổ chức.
+When an organization runs multiple Docker networks, inventory subnets created by Compose/other stacks as well, not just `bridge`. If the daemon runs on another server, `docker network ls`/`inspect` reports **that daemon's** networks, not every Docker Engine in the organization.
 
-### 6.2. Kiểm tra địa chỉ và route của host
+### 6.2. Inspect Host Addresses and Routes
 
-Trên **Linux host**:
+On a **Linux host**:
 
 ```bash
 ip -4 address show
@@ -242,43 +242,43 @@ ip -4 route show
 ip -4 rule show
 ```
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ```powershell
 Get-NetIPAddress -AddressFamily IPv4
 Get-NetRoute -AddressFamily IPv4
 ```
 
-Trên **macOS**:
+On **macOS**:
 
 ```bash
 ifconfig
 netstat -rn -f inet
 ```
 
-Các câu lệnh này **chỉ đọc thông tin**, không thêm route hoặc đổi IP. Nếu dùng Docker Desktop, route của Windows/macOS **không hoàn toàn giống** route bên trong Linux VM của Docker Desktop. Khi VPN đi qua Desktop backend, cần kiểm tra thêm cài đặt mạng Docker Desktop và log/network diagnostics phù hợp.
+These commands are **read-only**—they add no routes and change no IPs. With Docker Desktop, Windows/macOS host routes **do not match one-for-one** the routes inside Docker Desktop's Linux VM. When VPN traffic passes through the Desktop backend, check Docker Desktop network settings and diagnostics as well.
 
-### 6.3. Hỏi người quản trị về các mạng có thể xuất hiện sau này
+### 6.3. Ask Administrators About Future or Disconnected Networks
 
-Không chỉ nhìn route hiện có. Một mạng VPN **đang ngắt kết nối**, VPC chỉ được truy cập khi deploy hoặc dải mạng của chi nhánh khác vẫn có thể xung đột về sau. Với môi trường doanh nghiệp, hãy có danh sách mạng dành riêng cho Docker ở developer host, build runner và runtime node thay vì mỗi người chọn một dải private ngẫu nhiên.
+Do not look solely at currently active routes. A **disconnected** VPN, a VPC accessed only during deploys, or another branch office's subnet can still collide later. In corporate environments, reserve dedicated Docker ranges for dev hosts, build runners, and runtime nodes rather than letting individuals pick random private ranges.
 
-### 6.4. Đọc cấu hình mà không thay đổi daemon
+### 6.4. Read Config Without Modifying the Daemon
 
 ```bash
 docker info
 docker network inspect bridge --format '{{json .IPAM.Config}}'
 ```
 
-Nếu có quyền xem cấu hình daemon phù hợp, tìm `default-address-pools` hoặc cấu hình bridge riêng. **Không mặc định sửa trực tiếp `/etc/docker/daemon.json` trên Docker Desktop hoặc server chia sẻ** chỉ để thử nghiệm: restart daemon có thể làm gián đoạn workloads và mạng.
+If authorized to view daemon settings, check for `default-address-pools` or custom bridge configuration. **Do not edit `/etc/docker/daemon.json` directly on Docker Desktop or a shared server** just to test: restarting the daemon can disrupt running workloads and networks.
 
-## 7. Lab 1 — Tạo bridge tự cấp subnet, quan sát gateway và DNS
+## 7. Lab 1 — Create an Auto-Allocated Bridge, Observe Gateway and DNS
 
-Đây là bài thực hành **an toàn hơn việc ấn định dải IP ngay từ đầu** vì Docker Engine được yêu cầu tự chọn từ pool hiện có. Tuy vậy, nếu mạng công ty có route đặc biệt, người vận hành vẫn phải kiểm tra kết quả `network inspect` trước khi dùng cho dữ liệu nhạy cảm.
+This exercise is **safer than forcing a fixed IP range upfront** because Docker Engine selects from existing pools. Still, if your corporate network uses special routes, inspect `network inspect` output before using it with sensitive workloads.
 
-### Bước 1. Tạo mạng riêng
+### Step 1. Create a Dedicated Network
 
 ```bash
-# Kiểm tra tên ps008-auto chưa thuộc network có giá trị của người khác.
+# Verify ps008-auto does not belong to someone else's active network.
 docker network ls
 docker network create --driver bridge ps008-auto
 
@@ -286,20 +286,20 @@ docker network inspect ps008-auto \
   --format '{{json .IPAM.Config}}'
 ```
 
-Kết quả có thể có cấu trúc:
+Output follows a structure like:
 
 ```json
 [
   {
-    "Subnet": "<subnet-do-Docker-cap>",
-    "Gateway": "<gateway-do-Docker-chon>"
+    "Subnet": "<docker-assigned-subnet>",
+    "Gateway": "<docker-chosen-gateway>"
   }
 ]
 ```
 
-Các chuỗi trong dấu `<...>` là ký hiệu mô tả, **không phải IP thật để sao chép**. Giá trị thực tế phụ thuộc daemon và pool đang dùng.
+Strings inside `<...>` are descriptive placeholders, **not literal IPs to copy**. Actual values depend on your daemon and active pools.
 
-### Bước 2. Chạy web server trong mạng
+### Step 2. Run a Web Server on the Network
 
 ```bash
 docker run -d \
@@ -309,9 +309,9 @@ docker run -d \
   'mkdir -p /site && printf "hello-from-docker-network\n" > /site/index.html && exec python -m http.server 8000 --bind 0.0.0.0 --directory /site'
 ```
 
-Web server chỉ lắng nghe **trong container** ở cổng 8000. Lab này **chưa publish port ra host**; container khác trong cùng user-defined bridge vẫn có thể truy cập qua tên `ps008-web`.
+The web server listens **inside the container** on port 8000. This lab **publishes no port to the host**; another container on the same user-defined bridge reaches it via `ps008-web`.
 
-### Bước 3. Đọc IP và gateway của endpoint
+### Step 3. Inspect Endpoint IP and Gateway
 
 ```bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' ps008-web
@@ -319,11 +319,11 @@ docker network inspect ps008-auto --format '{{json .Containers}}'
 docker exec ps008-web sh -c 'ip -4 addr show; ip -4 route'
 ```
 
-Trên các image Alpine, công cụ `ip` tối giản có thể có tính năng hạn chế. Nếu image thực tế không có `ip`, dùng `docker inspect` hoặc một diagnostic container được phép cài `iproute2`; **không cần sửa host network** để quan sát.
+On Alpine images, BusyBox `ip` can have limited flags. If an image lacks `ip`, rely on `docker inspect` or an authorized diagnostic container with `iproute2`; **no host network changes** are needed to inspect.
 
-Tìm IP mà Docker tự cấp, gateway và route trực tiếp đến subnet. Đừng coi IP đó là một hằng số dùng cho các lần triển khai khác.
+Note the IP Docker assigned, the gateway, and the direct route to the subnet. Do not treat that IP as a constant across future deployments.
 
-### Bước 4. Truy cập qua tên dịch vụ
+### Step 4. Access by Service Name
 
 ```bash
 docker run --rm \
@@ -332,39 +332,39 @@ docker run --rm \
   wget -qO- http://ps008-web:8000/
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 hello-from-docker-network
 ```
 
-User-defined bridge có cơ chế phân giải tên/alias giữa các container trong mạng. Không cần hardcode `IPAddress` của `ps008-web`. Trong một hệ thống nhiều service, **tên dịch vụ** bền hơn IP container vì IP có thể thay đổi sau recreate.
+User-defined bridges resolve container names/aliases on the network. There is no need to hardcode `ps008-web`'s `IPAddress`. In multi-service systems, **service names** outlast container IPs because IPs can change on recreation.
 
-### Bước 5. Dọn đúng network của lab
+### Step 5. Clean Up Only the Lab Network
 
 ```bash
 docker rm -f ps008-web
 docker network rm ps008-auto
 ```
 
-Chỉ chạy khi các đối tượng đó do bạn tạo và không chứa workload cần giữ. Không dùng `docker network prune` hoặc thay daemon config như một bước dọn lab.
+Run only if you created these objects and they hold no workloads to keep. Do not use `docker network prune` or edit daemon config as lab cleanup.
 
-## 8. Lab 2 — Tạo subnet/gateway cụ thể và vùng cấp phát IP động
+## 8. Lab 2 — Specify a Subnet/Gateway and Dynamic IP Allocation Range
 
-Lab này dùng **dải ví dụ `10.250.236.0/24`**, không phải dải mặc định đảm bảo được cấp phát trên mọi môi trường. **Không chạy nguyên lệnh nếu subnet này đang được Docker, LAN, VPN, cloud hoặc route nội bộ sử dụng.** Thay toàn bộ địa chỉ trong lệnh, giải thích và bước kiểm tra bằng subnet được tổ chức cấp riêng cho lab.
+This lab uses the **example range `10.250.236.0/24`**, not a guaranteed free range in every environment. **Do not run verbatim if this subnet is used by Docker, your LAN, VPN, cloud, or internal routes.** Replace every address in the commands, explanations, and verification steps with a subnet allocated for your lab.
 
-### Bước 1. Kiểm tra điều kiện tiên quyết
+### Step 1. Check Prerequisites
 
-Trước khi tạo mạng:
+Before creating the network:
 
 ```bash
 docker network ls
 ip -4 route show
 ```
 
-Lệnh `ip -4 route` chỉ dành cho Linux host; dùng lệnh tương đương ở mục 6 nếu đang ở Windows/macOS. Xác minh **không có route hay prefix được quản lý** chồng lấn `10.250.236.0/24`, kể cả VPN có thể kết nối sau đó.
+`ip -4 route` applies to Linux hosts; use the equivalent commands from Section 6 on Windows/macOS. Verify **no managed route or prefix** overlaps `10.250.236.0/24`, including VPNs that may connect later.
 
-### Bước 2. Tạo user-defined bridge
+### Step 2. Create the User-Defined Bridge
 
 ```bash
 docker network create \
@@ -378,15 +378,15 @@ docker network inspect ps008-static \
   --format '{{json .IPAM.Config}}'
 ```
 
-Trong cấu hình:
+In this configuration:
 
-- `--subnet` thiết lập mạng `10.250.236.0/24`.
-- `--gateway` chỉ rõ gateway `10.250.236.1` thuộc subnet.
-- `--ip-range` yêu cầu IPAM tự cấp động từ vùng con `10.250.236.128/25`, thay vì dùng toàn bộ dải khi có endpoint mới.
+- `--subnet` defines network `10.250.236.0/24`.
+- `--gateway` sets gateway `10.250.236.1` inside the subnet.
+- `--ip-range` instructs IPAM to dynamically allocate from the `10.250.236.128/25` sub-range instead of the full range for new endpoints.
 
-Nếu Docker báo `Pool overlaps with other one on this address space`, **dừng lab tại đây** và chọn subnet được xác minh chưa trùng; không xóa network khác hoặc vô hiệu hóa firewall/daemon security để ép tạo.
+If Docker reports `Pool overlaps with other one on this address space`, **stop the lab here** and choose a verified free subnet; never delete other networks or disable firewall/daemon protections to force creation.
 
-### Bước 3. Dùng IP tĩnh có chủ đích
+### Step 3. Assign an Intentional Static IP
 
 ```bash
 docker run -d \
@@ -399,9 +399,9 @@ docker inspect --format '{{json .NetworkSettings.Networks}}' ps008-static-node
 docker exec ps008-static-node sh -c 'ip -4 addr show eth0; ip -4 route'
 ```
 
-`10.250.236.10` thuộc subnet `/24` nhưng nằm **ngoài vùng cấp phát động `.128/25`**; đây là lựa chọn minh họa để tránh tranh chấp với những IP được IPAM cấp tự động. Vẫn phải bảo đảm IP tĩnh không phải gateway, không thuộc địa chỉ dành riêng và chưa được endpoint khác sử dụng.
+`10.250.236.10` sits within `/24` yet **outside the `.128/25` dynamic pool**; this illustrates avoiding collisions with IPAM-assigned dynamic IPs. You must still verify the static IP is not the gateway, reserved, or already used by another endpoint.
 
-### Bước 4. Tạo endpoint IP động
+### Step 4. Create a Dynamic-IP Endpoint
 
 ```bash
 docker run --rm \
@@ -410,24 +410,24 @@ docker run --rm \
   sh -c 'ip -4 addr show eth0; ip -4 route'
 ```
 
-IP động được kỳ vọng nằm trong dải đã cấu hình, tùy những địa chỉ mà driver giữ lại và pool còn trống. Không nên dựa vào thứ tự cấp phát như `.128`, `.129` hay “IP đầu tiên luôn là `.2`” để thiết kế ứng dụng.
+The dynamic IP is expected within the configured range, subject to driver-reserved addresses and pool availability. Never build application logic expecting specific allocation order such as `.128`, `.129`, or “the first IP is always `.2`.”
 
-### Bước 5. Dọn lab
+### Step 5. Clean Up Lab
 
 ```bash
 docker rm -f ps008-static-node
 docker network rm ps008-static
 ```
 
-**Không xóa network khi vẫn có container khác kết nối.** Docker có thể từ chối xóa network đang có endpoint; khi đó xem `docker network inspect ...` để xác định đúng endpoint, không dọn bừa.
+**Do not delete a network while other containers remain connected.** Docker may refuse removing a network with active endpoints; run `docker network inspect ...` to identify them instead of cleaning up blindly.
 
-## 9. Lab 3 — Docker Compose IPAM, gateway và IP tĩnh
+## 9. Lab 3 — Docker Compose IPAM, Gateway, and Static IP
 
-Compose tự tạo một network riêng cho project theo mặc định. Khi cần biết trước subnet/gateway hoặc phục vụ tích hợp mạng doanh nghiệp, có thể khai báo `networks.*.ipam.config`. Tuy nhiên, **định nghĩa IP tĩnh không cần thiết cho phần lớn giao tiếp giữa các service Compose** vì có DNS theo tên service.
+Compose creates a dedicated project network by default. When predictable subnets/gateways are required for enterprise network integration, declare `networks.*.ipam.config`. Still, **static IPs are unnecessary for most Compose service-to-service communication** thanks to service-name DNS.
 
-### Bước 1. Tạo `compose.yaml`
+### Step 1. Create `compose.yaml`
 
-Ví dụ dùng **dải riêng `10.251.91.0/24`**, khác Lab 2 để tránh tranh chấp giữa hai bài. Dải này cũng **chỉ là minh họa**; phải kiểm tra route và IPAM trước khi chạy.
+This example uses **a separate range `10.251.91.0/24`**, distinct from Lab 2 to avoid conflicts between labs. This range is also **illustrative only**; check routes and IPAM before running.
 
 ```yaml
 name: ps008-compose
@@ -461,15 +461,15 @@ networks:
           gateway: 10.251.91.1
 ```
 
-Các ý quan trọng:
+Key points:
 
-- `web` yêu cầu IP `10.251.91.10` hợp lệ bên trong subnet `10.251.91.0/24`.
-- `client` để IPAM tự cấp địa chỉ.
-- `gateway` cho biết địa chỉ bridge trong mạng này.
-- `name: ps008-compose` đặt tên Compose project cho lab; network thực tế có thể có tên dạng `ps008-compose_appnet`.
-- Không publish cổng ra host: client vẫn giao tiếp được với web qua mạng Compose.
+- `web` requests `10.251.91.10`, valid inside `10.251.91.0/24`.
+- `client` lets IPAM assign an address automatically.
+- `gateway` sets the bridge address on this network.
+- `name: ps008-compose` sets the Compose project name; the actual network name typically becomes `ps008-compose_appnet`.
+- No ports are published to the host: `client` still reaches `web` over the Compose network.
 
-### Bước 2. Chạy và quan sát
+### Step 2. Start and Observe
 
 ```bash
 docker compose config
@@ -479,9 +479,9 @@ docker compose ps
 docker compose exec client wget -qO- http://web:8000/
 ```
 
-Kỳ vọng trả `hello-from-compose`. Nếu gọi quá sớm khi `web` chưa sẵn sàng, hãy kiểm tra `docker compose logs web` rồi thử lại. DNS theo tên service **không cần IP tĩnh**, và `depends_on` không phải phép kiểm readiness.
+Expect `hello-from-compose`. If called too soon before `web` is ready, check `docker compose logs web` and retry. Service-name DNS **needs no static IP**, and `depends_on` is not a readiness check.
 
-### Bước 3. Đọc IP thực tế
+### Step 3. Inspect Actual IPs
 
 ```bash
 docker network ls
@@ -492,33 +492,33 @@ docker compose ps -q web
 docker compose ps -q client
 ```
 
-Lấy ID thực tế rồi kiểm tra:
+Grab the actual IDs and inspect:
 
 ```bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' CONTAINER_ID
 ```
 
-Kỳ vọng web có IP `10.251.91.10`, client có IP khác trong subnet. Nếu project name bị override bằng `-p` hoặc biến môi trường, tên network thực tế có thể khác; hãy lấy **tên từ `docker network ls` hoặc `docker compose config`** thay vì dựa vào tiền tố mặc định.
+Expect `web` to hold `10.251.91.10` and `client` another IP in the subnet. If `-p` or an environment variable overrides the project name, the network name may differ; read the **exact name from `docker network ls` or `docker compose config`** instead of assuming the default prefix.
 
-### Bước 4. Dọn
+### Step 4. Clean Up
 
 ```bash
 docker compose down
 ```
 
-Bài lab không tạo volume bền vững. Với dự án khác có database, **đừng tự thêm `-v` vào `down`** chỉ để xóa network, vì `down -v` còn có thể xóa dữ liệu volume.
+This lab creates no persistent volumes. On other projects with databases, **do not pass `-v` to `down`** just to remove a network, because `down -v` can delete volume data.
 
-### IP tĩnh có luôn là lựa chọn tốt?
+### Is a Static IP Always a Good Choice?
 
-Không. Khi recreate service, scale nhiều replica hoặc thay đổi mạng, địa chỉ tĩnh có thể gây trùng IP, khó tái sử dụng cấu hình và chặn việc scale. Hầu hết ứng dụng nên dùng **DNS service name** như `web`, `db` hoặc alias trong mạng, thay vì lưu IP container vào mã nguồn. IP tĩnh chỉ nên dùng khi có tích hợp/phân vùng địa chỉ thực sự cần và được quản lý bởi quy trình IPAM rõ ràng.
+No. When recreating services, scaling multiple replicas, or refactoring networks, static addresses can cause IP collisions, hurt config reuse, and block scaling. Most applications should use **DNS service names** like `web`, `db`, or network aliases instead of embedding container IPs in code. Use static IPs only when integration or address zoning truly requires them under clear IPAM governance.
 
-## 10. Default address pools và cấu hình Docker daemon
+## 10. Default Address Pools and Docker Daemon Configuration
 
-Nếu Docker Engine thường chọn dải đụng với VPN/LAN, giải pháp có hệ thống là **quy hoạch và cấu hình default address pools** cho những network mới. Việc sửa network riêng lẻ trong Compose có thể phù hợp cho một project, nhưng trên nhiều máy phát triển/CI nên có chính sách chung.
+If Docker Engine frequently picks ranges that collide with a VPN/LAN, the systematic fix is **planning and configuring `default-address-pools`** for new networks. Overriding subnets per Compose file may work for one project, whereas across developer laptops and CI nodes, a shared policy works better.
 
-### `default-address-pools` là gì?
+### What Is `default-address-pools`?
 
-Đây là cấu hình cho Docker daemon, dùng khi Docker cần **tự động chọn subnet** cho những network được tạo mà không có subnet cụ thể. Ví dụ minh họa `daemon.json`:
+This is a Docker daemon setting used when Docker **automatically picks subnets** for newly created networks that omit an explicit subnet. Illustrative `daemon.json` snippet:
 
 ```json
 {
@@ -531,142 +531,142 @@ Nếu Docker Engine thường chọn dải đụng với VPN/LAN, giải pháp c
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `base: 10.252.0.0/16` là **vùng tổng** dành cho network tự cấp.
-- `size: 24` là **độ dài prefix subnet được cấp ra**, không phải “số lượng IP” hoặc “số network”.
-- Về mặt chia CIDR, dải `/16` có thể tạo **256 subnet `/24`** (trước khi trừ những dải được dùng/không khả dụng).
+- `base: 10.252.0.0/16` is the **supernet pool** reserved for auto-allocated networks.
+- `size: 24` is the **prefix length of each allocated subnet**, not “number of IPs” or “number of networks.”
+- Mathematically in CIDR, a `/16` divides into **256 `/24` subnets** (before excluding any reserved/unavailable ranges).
 
-**Đây không phải dải được bảo đảm trống.** `10.252.0.0/16` có thể đã thuộc VPC hoặc VPN của một tổ chức. Chỉ sử dụng dải thật sự được quy hoạch; mọi địa chỉ ví dụ phải được thay trước khi áp dụng.
+**This range is not guaranteed free.** `10.252.0.0/16` may already belong to an organization's VPC or VPN. Use only genuinely allocated ranges; replace all example addresses before applying.
 
-### Cấu hình này ảnh hưởng gì?
+### What Does This Configuration Affect?
 
-| Cấu hình | Phạm vi tác động |
+| Configuration | Scope of impact |
 | --- | --- |
-| `default-address-pools` | Pool tự động để cấp subnet cho **network mới** không chỉ định dải riêng |
-| `--subnet` khi `docker network create` | Subnet của **network cụ thể**, không cần chọn từ pool mặc định |
-| `networks.*.ipam.config[].subnet` trong Compose | Subnet của **network Compose cụ thể** |
-| `bip`/`fixed-cidr` | Cấu hình địa chỉ/ranh giới cấp phát của **default bridge** (đối với Docker Engine Linux) |
-| DNS hoặc `-p HOST:CONTAINER` | Không thay thế việc cấp subnet cho Docker network |
+| `default-address-pools` | Auto-allocation pool for **new networks** created without explicit ranges |
+| `--subnet` on `docker network create` | Subnet of **that specific network**, bypassing the default pool |
+| `networks.*.ipam.config[].subnet` in Compose | Subnet of **that specific Compose network** |
+| `bip`/`fixed-cidr` | Address/allocation boundaries for the **default `bridge`** (Linux Docker Engine) |
+| DNS or `-p HOST:CONTAINER` | Does not replace subnet allocation for Docker networks |
 
-**Quan trọng:** thay `default-address-pools` **không tự đánh số lại tất cả network đang tồn tại**. Network cũ có thể tiếp tục giữ subnet đã được cấp. Với default `bridge`, còn có cấu hình riêng như `bip`; không dùng `default-address-pools` thay cho mọi cấu hình mạng của daemon.
+**Important:** changing `default-address-pools` **does not renumber existing networks**. Pre-existing networks keep their assigned subnets. The default `bridge` also has separate settings like `bip`; `default-address-pools` does not replace every daemon network setting.
 
-### Cảnh báo khi sửa `daemon.json`
+### Warnings When Editing `daemon.json`
 
-Trên Linux Engine, cấu hình daemon thường ở `/etc/docker/daemon.json`; trên Docker Desktop, cấu hình daemon nằm trong môi trường Desktop/VM và có giao diện quản trị riêng. **Không tự ghi đè file cấu hình production hoặc restart Docker daemon từ ví dụ trong bài.**
+On Linux Engine, daemon config typically lives at `/etc/docker/daemon.json`; on Docker Desktop, daemon settings live inside Desktop's VM/settings UI. **Do not overwrite production config files or restart the Docker daemon using examples from this lesson.**
 
-Nếu người quản trị quyết định thay pool, quy trình nên là:
+If an administrator decides to update pools, the proper workflow is:
 
-1. Kiểm kê Docker networks, route LAN/VPN/VPC, network của CI/node và danh sách các prefix cần tránh.
-2. Chọn một pool không chồng lấn được phê duyệt; tính `base` và `size` phù hợp sức chứa.
-3. Sao lưu và **hợp nhất** cấu hình với các key `daemon.json` đang có, không thay toàn bộ file.
-4. Kiểm tra JSON/cấu hình và kế hoạch khôi phục, xem ảnh hưởng tới các container/network đang hoạt động.
-5. Thực hiện thay đổi/restart bằng quy trình bảo trì được phép.
-6. Tạo **network thử nghiệm mới**, kiểm tra `IPAM.Config` và kết nối thực, không suy đoán từ file config.
-7. Xử lý các **network cũ bị overlap** theo kế hoạch recreate có kiểm soát, vì thay pool không di chuyển chúng tự động.
+1. Inventory existing Docker networks, LAN/VPN/VPC routes, CI/node networks, and prefixes to avoid.
+2. Choose an approved non-overlapping pool; calculate `base` and `size` for capacity.
+3. Back up and **merge** into existing `daemon.json` keys rather than replacing the entire file.
+4. Validate JSON/config and prepare a rollback plan, assessing impact on active containers/networks.
+5. Apply changes and restart during an authorized maintenance window.
+6. Create a **new test network**, inspect `IPAM.Config`, and test live connectivity rather than assuming from config files.
+7. Migrate **existing overlapping networks** through controlled recreation, since updating the pool does not move them automatically.
 
-Không dùng `docker network prune` để “giải quyết nhanh” trên daemon chia sẻ: lệnh có thể xóa network không dùng tại thời điểm đó nhưng thuộc project cần tái khởi động sau này.
+Never run `docker network prune` as a “quick fix” on a shared daemon: it can remove currently idle networks belonging to projects that restart later.
 
-## 11. Docker Desktop: mạng trong VM khác mạng của Windows/macOS
+## 11. Docker Desktop: VM Networking Differs from Windows/macOS Host Networking
 
-Docker Desktop cho Linux containers chạy trong backend ảo hóa, có các thành phần mạng, DNS và NAT riêng. Vì vậy:
+Docker Desktop for Linux containers runs inside a virtualized Linux backend with its own networking, DNS, and NAT layers. Therefore:
 
-- `docker network inspect` phản ánh **network do daemon Linux/VM quản lý**.
-- `ip route` của Linux host vật lý và `Get-NetRoute` của Windows/macOS chỉ phản ánh **một lớp** mạng; không phải luôn trùng với routing bên trong Docker Desktop.
-- Container thường truy cập dịch vụ bên ngoài qua NAT/forwarding do Desktop cung cấp; không phải lúc nào bạn cũng truy cập được trực tiếp IP container từ host như trên Linux Engine native.
-- Docker Desktop có thể có **subnet riêng cho dịch vụ nội bộ** (ví dụ mạng backend/host communication) bên cạnh subnet của user-defined Docker bridge.
-- VPN client, split tunneling và chính sách doanh nghiệp có thể can thiệp vào route/DNS của backend.
+- `docker network inspect` reflects **networks managed by the Linux/VM daemon**.
+- `ip route` on a bare-metal Linux host and `Get-NetRoute` on Windows/macOS reflect only **one layer**; they do not always match routing inside Docker Desktop.
+- Containers typically reach external services via Desktop-managed NAT/forwarding; you cannot always connect directly from the host to a container IP as on native Linux Engine.
+- Docker Desktop may allocate **internal subnets for its own services** (e.g., backend/host communication) alongside user-defined Docker bridge subnets.
+- VPN clients, split tunneling, and corporate policies can interfere with backend routing and DNS.
 
-### Đừng “sửa subnet” khi thật ra lỗi nằm ở DNS
+### Do Not “Fix the Subnet” When the Bug Is Actually DNS
 
-Nếu `curl http://api.internal` lỗi, cần biết:
+If `curl http://api.internal` fails, check:
 
-1. Tên `api.internal` phân giải thành IP gì **trên host và trong container**?
-2. IP đích có nằm trong Docker subnet hoặc route VPN không?
-3. Nếu thay tên bằng IP thật, kết nối còn lỗi không (không tắt kiểm tra TLS bừa bãi)?
-4. DNS có bị split-horizon qua VPN không?
+1. What IP does `api.internal` resolve to **on the host and inside the container**?
+2. Does that target IP fall inside a Docker subnet or a VPN route?
+3. If you substitute the real IP, does connectivity still fail (without carelessly disabling TLS verification)?
+4. Is DNS subject to split-horizon over the VPN?
 
-Đổi subnet có thể giải quyết **route conflict**, nhưng không tự sửa DNS server, proxy, CA trust hoặc chính sách VPN. Cũng không nên bật `--network host`/`--privileged` như giải pháp mặc định chỉ vì không truy cập được mạng nội bộ.
+Changing a subnet fixes **route conflicts**, not broken DNS servers, proxies, CA trust, or VPN policies. Nor should you turn on `--network host`/`--privileged` as a default workaround just because an internal network is unreachable.
 
-## 12. Cấu hình mạng khi một container có nhiều network
+## 12. Network Configuration When a Container Joins Multiple Networks
 
-Một container có thể tham gia nhiều bridge networks, ví dụ frontend và backend. Khi đó nó có **một endpoint/IP trên từng network**; hệ thống phải quyết định route nào dùng để ra ngoài.
+A container can join multiple bridge networks, such as frontend and backend. It then holds **one endpoint/IP per network**, and the OS must pick which route leads outbound.
 
 ```mermaid
 flowchart LR
     FRONT["frontend: 10.251.10.0/24"] --> APP["app container<br/>2 interfaces"]
     APP --> BACK["backend: 10.251.20.0/24"]
-    APP --> DEF["Default route qua gateway được chọn"]
-    BACK --> DB["db trong backend"]
+    APP --> DEF["Default route via chosen gateway"]
+    BACK --> DB["db in backend"]
 ```
 
-Với thiết lập đa mạng:
+With multi-network setups:
 
-- Không giả định container chỉ có `eth0` hoặc chỉ một `Gateway`.
-- Đọc `docker inspect .NetworkSettings.Networks` để xem endpoint của từng network.
-- Xem `ip route` **bên trong container** để biết default gateway hiện hành.
-- Nếu cần kiểm soát ưu tiên gateway, dùng tùy chọn được Docker Engine/Compose version hỗ trợ (ví dụ gateway priority) thay vì dựa vào thứ tự attach mơ hồ.
-- Khi hai network có subnet chồng lấn, việc định tuyến càng khó đoán; nên giải quyết thiết kế IPAM trước.
+- Do not assume a container has only `eth0` or only one `Gateway`.
+- Read `docker inspect .NetworkSettings.Networks` to inspect each network's endpoint.
+- Run `ip route` **inside the container** to see the active default gateway.
+- When gateway precedence must be controlled, use options supported by your Docker Engine/Compose version (such as gateway priority) instead of relying on ambiguous attach order.
+- If two networks have overlapping subnets, routing becomes even more unpredictable; fix IPAM design first.
 
-Đặc biệt, một service có quyền truy cập cả frontend và backend cần tuân thủ nguyên tắc phân tách mạng, firewall và authentication. **Nằm trên cùng subnet không đồng nghĩa được phép truy cập mọi cổng hoặc dữ liệu**.
+In particular, a service reaching both frontend and backend must respect network segmentation, firewalls, and authentication. **Sharing a subnet does not authorize access to every port or dataset.**
 
-## 13. Vì sao `localhost` và tên service thường là lựa chọn tốt hơn IP container?
+## 13. Why `localhost` and Service Names Usually Beat Container IPs
 
-Trong Docker Compose user-defined bridge:
+In a Docker Compose user-defined bridge:
 
 ```text
 web  --->  http://api:3000
 api  --->  postgres://db:5432
 ```
 
-`api` và `db` là tên service/alias được DNS của mạng Docker phân giải theo endpoint hiện tại. Nếu recreate container, IP có thể đổi nhưng tên service vẫn có thể được dùng.
+`api` and `db` are service names/aliases resolved by Docker network DNS to active endpoints. When containers recreate, IPs may change while service names stay usable.
 
-**Ngược lại, `localhost` trong một container là chính container đó.** Nếu container `web` gọi `http://localhost:3000`, nó **không** tự gọi container `api` đang chạy trên cùng host. Nó gọi cổng 3000 trong network namespace của `web`.
+**By contrast, `localhost` inside a container is that container itself.** If container `web` calls `http://localhost:3000`, it **does not** reach container `api` on the same host—it calls port 3000 inside `web`'s own network namespace.
 
-| Tình huống | Nên dùng |
+| Scenario | What to use |
 | --- | --- |
-| Container web → container api trên cùng Compose network | `http://api:3000` |
-| Máy phát triển → cổng đã publish lên loopback | `http://127.0.0.1:18080` |
-| Container → dịch vụ chạy trên Docker host Desktop | `host.docker.internal` khi nền tảng hỗ trợ và đã cấu hình đúng |
-| Service có endpoint ổn định do tổ chức quản lý | DNS nội bộ được cấu hình, không hardcode IP container |
-| Routing IP tĩnh bắt buộc theo hệ thống tích hợp | CIDR/IPAM, quyền và cơ chế quản lý IP rõ ràng |
+| Container `web` → container `api` on the same Compose network | `http://api:3000` |
+| Dev machine → port published on host loopback | `http://127.0.0.1:18080` |
+| Container → service running on Docker Desktop host | `host.docker.internal` when supported and configured properly |
+| Service with a stable org-managed endpoint | Configured internal DNS, not hardcoded container IPs |
+| Strict static IP routing required by an integrated system | Explicit CIDR/IPAM, permissions, and IP management |
 
-`host.docker.internal` không phải một tên DNS phổ quát có sẵn trên mọi Docker Engine Linux. Khi cần từ container truy cập host, hãy dùng cơ chế chính thức tương ứng với nền tảng, thay vì giả định một IP gateway cụ thể luôn là host.
+`host.docker.internal` is not universally pre-defined on every Linux Docker Engine. When a container needs to reach the host, use the official mechanism supported by your platform rather than assuming a specific gateway IP is always the host.
 
-## 14. Những lỗi mạng phổ biến và hướng khắc phục
+## 14. Common Network Errors and Remediation Paths
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bước tiếp theo |
+| Symptom | Possible cause to check | Next step |
 | --- | --- | --- |
-| `Pool overlaps with other one on this address space` khi tạo network | Subnet mới chồng lấn một Docker pool/network hiện có | Xem `docker network inspect`, chọn dải khác được phê duyệt |
-| `invalid subnet` hoặc `invalid gateway` | CIDR sai, gateway không thuộc subnet hoặc giá trị không hợp lệ | Tính lại network/prefix/gateway |
-| `address already in use` khi gán `--ip` | IP tĩnh đã có endpoint khác hoặc không sẵn dùng | Xác minh allocation và chọn IP riêng |
-| `no available IPv4 addresses on this network` | Pool quá nhỏ/đã hết địa chỉ phù hợp | Kiểm kê endpoint, mở rộng/quy hoạch lại network |
-| Docker vừa tạo network thì VPN nội bộ mất kết nối | Dải Docker overlap VPN/LAN hoặc route tranh chấp | So sánh host routes, VPN prefixes, IPAM Docker; chuyển Docker subnet theo kế hoạch |
-| Chỉ một số IP trong VPC không truy cập được | Route có prefix cụ thể hơn hoặc tổng quát overlap | Dùng route lookup cho IP đích, đối chiếu các subnet |
-| Container có IP nhưng không gọi được service bằng tên | DNS/network khác nhau, alias hoặc service chưa sẵn sàng | `docker inspect`, `docker compose ps`, kiểm tra DNS/port |
-| Truy cập bằng IP được nhưng hostname thất bại | DNS resolver/split DNS sai | Kiểm tra `/etc/resolv.conf`, resolver và VPN DNS |
-| Gọi `localhost` từ container không tới host/API khác | Loopback thuộc network namespace hiện tại | Dùng service name, published port hoặc host access phù hợp |
-| Host không truy cập trực tiếp IP container trên Docker Desktop | Mạng bridge nằm trong Linux VM/backend | Dùng `-p`/Compose `ports` thay vì route trực tiếp theo IP container |
-| Container đi Internet không được dù subnet không overlap | NAT, firewall, IP forwarding, proxy, DNS hoặc chính sách outbound | Kiểm tra từng tầng, không chỉ gateway |
-| Compose recreate xong IP container đổi | IPAM cấp lại địa chỉ, network bị recreate | Dùng service DNS thay vì hardcode IP |
-| Đổi `default-address-pools` nhưng network cũ không đổi | Cấu hình chỉ ảnh hưởng các lần cấp subnet mới | Recreate network theo kế hoạch, giữ dữ liệu và dịch vụ |
-| Container trên nhiều network chọn gateway không mong đợi | Nhiều default routes, ưu tiên gateway/config | Đọc route trong container, điều chỉnh gateway priority nếu được hỗ trợ |
-| Container có thể kết nối host nhưng bên ngoài không kết nối vào | Chưa publish port, bind address/firewall không phù hợp | Kiểm tra `ports`, service listen address, firewall và exposure |
+| `Pool overlaps with other one on this address space` on creation | New subnet overlaps an existing Docker pool/network | Run `docker network inspect`; pick an approved free range |
+| `invalid subnet` or `invalid gateway` | Malformed CIDR, gateway outside subnet, or invalid value | Recalculate network/prefix/gateway |
+| `address already in use` when passing `--ip` | Static IP already assigned to another endpoint or unavailable | Check allocations and select a free IP |
+| `no available IPv4 addresses on this network` | Pool too small or exhausted | Inventory endpoints; resize/replan the network |
+| Corporate VPN drops right after Docker creates a network | Docker range overlaps VPN/LAN or routes compete | Compare host routes, VPN prefixes, and Docker IPAM; move Docker subnet per plan |
+| Only a subset of VPC IPs fail | A more specific or broader overlapping route exists | Run route lookup for destination IP; compare subnets |
+| Container has an IP but cannot call service by name | Different DNS/networks, wrong alias, or service not ready | `docker inspect`, `docker compose ps`, check DNS/port |
+| Connecting by IP succeeds while hostname fails | Wrong DNS resolver or split-DNS issue | Check `/etc/resolv.conf`, resolvers, and VPN DNS |
+| Calling `localhost` from container misses host or another API | Loopback belongs to the current network namespace | Use service name, published port, or proper host access |
+| Host cannot reach container IP directly on Docker Desktop | Bridge lives inside Linux VM/backend | Use `-p`/Compose `ports` instead of routing directly to container IPs |
+| Container has no Internet even without subnet overlap | NAT, firewall, IP forwarding, proxy, DNS, or outbound policy | Check layer by layer, not just gateway |
+| Compose recreate changes container IP | IPAM reassigned address or recreated network | Use service DNS rather than hardcoded IPs |
+| Updated `default-address-pools` yet old networks keep old subnets | Pool changes apply only to newly allocated subnets | Recreate networks cleanly while preserving data and services |
+| Multi-network container picks unexpected gateway | Multiple default routes, gateway priority/config | Inspect routes inside container; adjust gateway priority where supported |
+| Container reaches host yet outside cannot connect inbound | Port not published, or bind address/firewall blocks it | Check `ports`, service listen address, firewall, and exposure |
 
-### Phân biệt timeout, từ chối kết nối và lỗi DNS
+### Distinguishing Timeouts, Connection Refused, and DNS Errors
 
-- **DNS resolution failed:** chưa lấy được IP từ hostname; kiểm tra resolver trước.
-- **Connection refused:** IP thường đã đến nơi có thể phản hồi nhưng cổng không có listener hoặc có quy tắc chủ động từ chối.
-- **Connection timeout:** có thể do route sai, firewall drop, VPN, đích không phản hồi hoặc service không đến được.
-- **TLS/certificate error:** kết nối TCP có thể đã thành công; vấn đề nằm ở xác thực/đường truyền TLS, không nhất thiết subnet.
+- **DNS resolution failed:** hostname never resolved to an IP; check the resolver first.
+- **Connection refused:** traffic likely reached the destination IP, but nothing listens on that port or an active rule rejects it.
+- **Connection timeout:** can be wrong route, firewall drop, VPN issue, unreachable target, or silent service.
+- **TLS/certificate error:** TCP may already work; the problem lies in TLS verification/transport, not necessarily subnetting.
 
-Một triệu chứng có nhiều nguyên nhân. **Không xóa network hoặc đổi gateway khi chưa đối chiếu route thực tế và log.**
+One symptom can have multiple causes. **Never delete networks or alter gateways before checking real routes and logs.**
 
-## 15. Quy trình điều tra xung đột subnet theo hướng ít rủi ro
+## 15. Low-Risk Workflow for Investigating Subnet Conflicts
 
-Giả sử ứng dụng trong container không gọi được dịch vụ công ty tại `10.8.30.15` sau khi kết nối VPN:
+Suppose an app inside a container cannot reach a corporate service at `10.8.30.15` after connecting to a VPN:
 
-### Bước 1. Ghi nhận hiện trạng
+### Step 1. Record Current State
 
 ```bash
 docker context show
@@ -674,9 +674,9 @@ docker network ls
 docker ps -a
 ```
 
-Xác định daemon, image/service, thời điểm kết nối VPN và container/network nào vừa tạo. Đừng vội restart Docker daemon hoặc VPN trên máy dùng chung.
+Identify the daemon, images/services, when the VPN connected, and which containers/networks were recently created. Do not rush to restart the Docker daemon or VPN on a shared machine.
 
-### Bước 2. Kiểm kê IPAM của network container
+### Step 2. Inventory IPAM of the Container's Networks
 
 ```bash
 docker network inspect NETWORK_NAME \
@@ -684,144 +684,144 @@ docker network inspect NETWORK_NAME \
 docker inspect --format '{{json .NetworkSettings.Networks}}' CONTAINER
 ```
 
-Nếu network Docker sử dụng `10.8.0.0/16`, đích `10.8.30.15` nằm trong subnet đó. Đây là **dấu hiệu mạnh cần điều tra routing overlap**, nhưng vẫn phải xem tuyến thật trước khi kết luận.
+If a Docker network uses `10.8.0.0/16`, `10.8.30.15` falls inside that subnet. That is a **strong indicator of routing overlap**, though you should still inspect actual routes before concluding.
 
-### Bước 3. So sánh route của host và container
+### Step 3. Compare Host and Container Routes
 
-Trên Linux host:
-
-```bash
-ip -4 route show
-ip -4 route get 10.8.30.15
-```
-
-Trong container có công cụ `iproute2`:
+On a Linux host:
 
 ```bash
 ip -4 route show
 ip -4 route get 10.8.30.15
 ```
 
-Lệnh ở trong container được chạy **tại terminal của container hoặc qua `docker exec`**, không mặc định chạy trên host. Trên Windows/macOS, dùng công cụ route tương ứng và xét thêm mạng VM của Docker Desktop. `route get`/`ip route get` là cách đọc tuyến dự kiến, không tự gửi packet ICMP hoặc thay route.
+Inside a container with `iproute2`:
 
-### Bước 4. Kiểm tra lớp DNS và dịch vụ
+```bash
+ip -4 route show
+ip -4 route get 10.8.30.15
+```
 
-Nếu đích là hostname, xác định hostname phân giải thành IP gì ở host/container rồi đối chiếu với prefix. Với Docker user-defined bridge, `/etc/resolv.conf` có thể trỏ tới DNS tích hợp của Docker; truy vấn bên ngoài còn phụ thuộc forwarders/VPN DNS.
+The container commands run **in a container shell or via `docker exec`**, not on the host by default. On Windows/macOS, use the OS route tools and account for Docker Desktop's VM network. `route get`/`ip route get` reads the expected route without sending ICMP packets or modifying routes.
 
-Kiểm tra server **đang lắng nghe đúng IP và port**, firewall có cho phép, và VPN có policy chặn traffic container/VM không. Chỉ ping thành công hoặc thất bại không đủ để kết luận HTTP/TCP hoạt động.
+### Step 4. Check DNS and Target Service Layers
 
-### Bước 5. Lập kế hoạch sửa
+If the target is a hostname, determine what IP it resolves to on the host and inside the container, then compare against prefixes. On a Docker user-defined bridge, `/etc/resolv.conf` typically points to Docker's embedded DNS; external lookups depend on forwarders/VPN DNS.
 
-Nếu xác định CIDR Docker overlap với mạng cần truy cập:
+Verify the server **actually listens on the target IP and port**, firewalls permit traffic, and VPN policies allow container/VM traffic. Ping succeeding or failing alone never proves HTTP/TCP works.
 
-1. Chọn dải Docker mới **không chồng lấn toàn bộ mạng liên quan** với nhóm mạng/VPN.
-2. Kiểm tra service có dùng IP tĩnh hay cấu hình route phụ thuộc subnet cũ không.
-3. Lên kế hoạch recreate network/container theo Docker CLI/Compose, backup dữ liệu nếu liên quan.
-4. Kiểm thử giao tiếp service-to-service, Internet và các đích VPN/VPC từ chính container.
-5. Nếu lỗi lặp lại trên nhiều host, cân nhắc `default-address-pools` và IPAM policy thống nhất.
+### Step 5. Plan the Fix
 
-**Không sửa route của host hoặc tháo VPN để “che” xung đột như giải pháp lâu dài**, trừ khi nhóm mạng đã đánh giá kỹ tác động. Cũng không dùng `--network host` hoặc `--privileged` như cách bỏ qua thiết kế network.
+If you confirm a Docker CIDR overlaps a required network:
 
-## 16. Bảo mật và vận hành: subnet không phải ranh giới tin cậy duy nhất
+1. Select a new Docker range **that does not overlap any related corporate/VPN networks**.
+2. Check whether services rely on static IPs or route configs tied to the old subnet.
+3. Plan network/container recreation via Docker CLI/Compose, backing up any related data.
+4. Test service-to-service, Internet, and VPN/VPC reachability from inside the container.
+5. If this recurs across hosts, adopt `default-address-pools` and a unified IPAM policy.
 
-Địa chỉ mạng quyết định hướng định tuyến, nhưng không tự cung cấp authentication/authorization:
+**Do not edit host routes or disconnect the VPN to “mask” a conflict as a permanent fix**, unless the network team carefully evaluated the impact. Likewise, do not use `--network host` or `--privileged` to bypass proper network design.
 
-- **Tách mạng theo nhu cầu giao tiếp:** web không cần gắn vào mọi network của database. User-defined bridge và Compose networks hỗ trợ tách các nhóm service.
-- **Giới hạn cổng publish:** trong lab ưu tiên `-p 127.0.0.1:18080:8000` thay vì mở mọi interface với `-p 18080:8000` nếu không cần public access. Kiểm tra phiên bản Docker/host firewall và khả năng truy cập thực tế.
-- **Dùng tên dịch vụ, không dựa IP động:** giảm lỗi sau recreate/scale và tránh cấu hình nhạy với pool.
-- **Quản lý network changes:** thay subnet/gateway có thể gián đoạn kết nối; cần review, kế hoạch rollback và quan sát liên tục.
-- **Không tùy tiện dùng macvlan/ipvlan:** các driver này đưa endpoint gần mạng vật lý hơn và có yêu cầu IPAM, parent interface, switch/VLAN/router; không giải quyết xung đột chỉ bằng đổi driver.
-- **Kiểm tra host firewall/NAT:** Docker có thể thiết lập luật forwarding/NAT trên Linux; đừng sửa tay bridge hoặc iptables/nftables do Docker quản lý nếu không có quy trình phối hợp.
-- **Không dùng subnet private làm lớp bảo vệ duy nhất:** secret, TLS, phân quyền service và firewall policy vẫn cần thiết.
+## 16. Security and Operations: Subnets Are Not Sole Trust Boundaries
 
-### Khi nào cần xem IPv6?
+Network addresses govern routing, not authentication or authorization:
 
-Docker có thể vận hành IPv6 khi daemon/network được cấu hình thích hợp; prefix như `fd00::/8` thuộc nhóm ULA cho địa chỉ nội bộ. Một mạng IPv6 thường được thiết kế với `/64` theo các quy tắc IPv6 phù hợp, nhưng yêu cầu cụ thể tùy kiến trúc và driver.
+- **Segment networks by communication need:** `web` does not need to attach to every database network. User-defined bridges and Compose networks isolate service groups cleanly.
+- **Restrict published ports:** in labs prefer `-p 127.0.0.1:18080:8000` over exposing all interfaces with `-p 18080:8000` when public access is not required. Verify Docker version/host firewall behavior and real reachability.
+- **Use service names instead of dynamic IPs:** reduces breakage on recreation/scaling and avoids pool-sensitive hardcoding.
+- **Manage network changes carefully:** changing subnets/gateways can disrupt connections; require review, rollback plans, and continuous observation.
+- **Do not use `macvlan`/`ipvlan` casually:** these drivers place endpoints closer to physical networks with strict IPAM, parent interface, and switch/VLAN/router prerequisites; swapping drivers does not magically solve conflicts.
+- **Inspect host firewall/NAT:** Docker establishes forwarding/NAT rules on Linux; do not hand-edit Docker-managed bridges or iptables/nftables rules without coordinated processes.
+- **Do not rely on private subnets as your sole defense:** secrets, TLS, service authorization, and firewall policies remain essential.
 
-Không tự gán một dải IPv6 ngẫu nhiên rồi giả định hết xung đột: vẫn cần quản lý prefix, route, DNS AAAA và chính sách firewall/forwarding. Các bài lab IPv4 ở trên **không chứng minh** hệ thống IPv6 đã hoạt động.
+### When Should You Look at IPv6?
 
-## 17. Checklist thiết kế địa chỉ cho Docker Engine và Compose
+Docker supports IPv6 when daemon/network settings are configured appropriately; prefixes like `fd00::/8` belong to ULA for internal addressing. IPv6 networks are commonly sized as `/64` per standard IPv6 practices, though exact requirements vary by architecture and driver.
 
-- **Có inventory mạng hiện tại không?** Bao gồm Docker network, host route, VPN, VPC, Kubernetes và subnet có thể xuất hiện sau này.
-- **Dải mới có thuộc RFC 1918 và thật sự được cấp riêng không?** Private chỉ nói về định tuyến công khai, không nói về tính duy nhất nội bộ.
-- **Subnet mask có hợp lý?** Một `/24` có 256 địa chỉ tổng, nhưng sức chứa endpoint thực tế ít hơn.
-- **Gateway thuộc subnet chưa?** Tránh trùng với IP tĩnh hoặc địa chỉ dành riêng.
-- **Có cần `ip_range` không?** Dùng để tách vùng cấp phát động khỏi vùng cấp tĩnh khi có lý do rõ ràng.
-- **Có thực sự cần IP tĩnh không?** Ưu tiên DNS service names trong Compose.
-- **Mạng mới có bị Docker pool khác chồng lấn không?** `docker network inspect` và network create validation.
-- **Host có route cụ thể hơn tới LAN/VPN không?** Xem longest-prefix match; xét cả VPN đang ngắt.
-- **Có dùng Docker Desktop/remote daemon không?** Kiểm tra đúng nơi giữ mạng/route.
-- **Có nhiều network trên một container không?** Kiểm tra default gateway và route ưu tiên.
-- **Traffic ra ngoài cần NAT/proxy/firewall gì?** Đừng chỉ kiểm tra “container đã có IP”.
-- **Có publish port đúng interface không?** Phân biệt `127.0.0.1` với `0.0.0.0` ở host/container.
-- **Có policy phát hành network và rollback không?** Không sửa daemon pool trên server đang chạy nếu chưa có kế hoạch.
-- **Có kế hoạch test thật sau thay đổi không?** DNS, service-to-service, VPN/VPC, external HTTPS và healthcheck.
+Do not pick a random IPv6 range and assume conflicts vanish: you still must manage prefixes, routes, AAAA DNS, and firewall/forwarding policies. The IPv4 labs above **do not prove** IPv6 is operational on your system.
 
-## 18. Câu hỏi và bài tập tự kiểm tra
+## 17. Addressing Design Checklist for Docker Engine and Compose
 
-**Câu 1.** `10.250.236.130/24` thuộc subnet nào? `/24` có bao nhiêu địa chỉ IPv4 về mặt toán học?
+- **Do you have an inventory of existing networks?** Including Docker networks, host routes, VPNs, VPCs, Kubernetes, and future subnets.
+- **Does the new range fall within RFC 1918 and is it genuinely reserved?** Private only means non-publicly routed, not internally unique.
+- **Is the subnet mask sensible?** A `/24` holds 256 total addresses, while usable endpoint capacity is smaller.
+- **Does the gateway belong to the subnet?** Avoid colliding with static IPs or reserved addresses.
+- **Is `ip_range` needed?** Use it to separate dynamic pools from static allocations when clearly justified.
+- **Are static IPs truly needed?** Prefer Compose DNS service names.
+- **Does the new network overlap any other Docker pool?** Validate with `docker network inspect` and network creation checks.
+- **Does the host hold more specific routes to LAN/VPN?** Check longest-prefix match, including disconnected VPNs.
+- **Are you using Docker Desktop or a remote daemon?** Check where the networks and routes actually live.
+- **Does a container attach to multiple networks?** Verify default gateway and route priority.
+- **What NAT/proxy/firewall rules govern outbound traffic?** Never check only whether “the container got an IP.”
+- **Are ports published on the right interface?** Distinguish `127.0.0.1` from `0.0.0.0` on host and container.
+- **Are network rollout and rollback policies ready?** Never alter daemon pools on live servers without a plan.
+- **Is post-change verification scheduled?** Test DNS, service-to-service, VPN/VPC, external HTTPS, and healthchecks.
 
-**Câu 2.** Phân biệt `--subnet`, `--ip-range` và `--gateway` trong `docker network create`.
+## 18. Self-Check Questions and Exercises
 
-**Câu 3.** Docker tự cấp IP `10.250.236.130`, gateway `10.250.236.1`. Ứng dụng container gọi địa chỉ `10.250.236.140` cùng subnet thì có nhất thiết đi qua default gateway không?
+**Q1.** Which subnet does `10.250.236.130/24` belong to? Mathematically, how many IPv4 addresses does a `/24` contain?
 
-**Câu 4.** Docker network `10.8.0.0/16` có chồng lấn VPN `10.8.20.0/24` không? Vì sao một số IP vẫn truy cập được trong khi IP khác bị lỗi?
+**Q2.** Distinguish `--subnet`, `--ip-range`, and `--gateway` in `docker network create`.
 
-**Câu 5.** Lệnh `docker network create` thành công có đảm bảo subnet không trùng tất cả mạng VPN/VPC của tổ chức không?
+**Q3.** Docker assigns IP `10.250.236.130` and gateway `10.250.236.1`. When an app in the container calls `10.250.236.140` on the same subnet, must traffic go through the default gateway?
 
-**Câu 6.** Vì sao cấu hình `default-address-pools` với `base=10.252.0.0/16` và `size=24` không có nghĩa Docker cấp 24 địa chỉ?
+**Q4.** Do Docker network `10.8.0.0/16` and VPN `10.8.20.0/24` overlap? Why might some IPs remain reachable while others fail?
 
-**Câu 7.** Thay `default-address-pools` có làm các Docker network cũ tự nhận subnet mới không?
+**Q5.** Does `docker network create` succeeding guarantee the subnet does not overlap any corporate VPN or VPC?
 
-**Câu 8.** Trong Compose, tại sao `web` có thể gọi `http://api:3000` dù không biết địa chỉ IP hiện tại của container `api`?
+**Q6.** Why does `default-address-pools` with `base=10.252.0.0/16` and `size=24` not mean Docker allocates 24 addresses?
 
-**Câu 9.** Một container gọi `localhost:5432` nhưng database chạy trong container khác. Sai lầm ở đâu?
+**Q7.** Does changing `default-address-pools` automatically assign new subnets to existing Docker networks?
 
-**Câu 10.** Vì sao máy Windows chạy Docker Desktop có thể gọi container qua published port nhưng không truy cập trực tiếp địa chỉ bridge IP của container?
+**Q8.** In Compose, why can `web` call `http://api:3000` without knowing container `api`'s current IP?
 
-**Câu 11.** Hãy mô tả ít nhất năm phép kiểm tra trước khi gắn một subnet tĩnh vào Compose project trên laptop có VPN công ty.
+**Q9.** A container calls `localhost:5432`, yet the database runs in another container. Where is the mistake?
 
-**Câu 12.** Nếu một container có hai endpoint ở hai bridge networks, vì sao không nên suy ra default gateway chỉ từ `.NetworkSettings.Networks` của network đầu tiên?
+**Q10.** Why can a Windows machine running Docker Desktop call a container via a published port yet fail to reach the container's bridge IP directly?
 
-**Câu 13.** Vì sao mạng container có IP và DNS đúng vẫn có thể không truy cập Internet?
+**Q11.** Describe at least five checks before assigning a static subnet in a Compose project on a laptop running a corporate VPN.
 
-**Câu 14.** Lệnh `docker run -p 127.0.0.1:18080:8000` khác gì với IP gateway hoặc IP tĩnh container?
+**Q12.** If a container holds endpoints on two bridge networks, why should you not infer the default gateway solely from the first network under `.NetworkSettings.Networks`?
 
-**Câu 15.** Một user đề nghị dùng `--network host` hoặc `--privileged` để chữa lỗi VPN overlap. Bạn sẽ đề xuất quy trình an toàn nào?
+**Q13.** Why might a container with a valid IP and working DNS still fail to reach the Internet?
 
-**Câu 16.** Khi nào dùng `ip_range` để tách IP động khỏi IP tĩnh và cần kiểm tra những điều kiện nào?
+**Q14.** How does `docker run -p 127.0.0.1:18080:8000` differ from a gateway IP or a container static IP?
 
-### Gợi ý đáp án
+**Q15.** A user proposes using `--network host` or `--privileged` to bypass a VPN overlap error. What safer workflow would you recommend?
 
-1. Thuộc `10.250.236.0/24`, có **256 địa chỉ tổng**; IP dùng được thực tế còn phụ thuộc gateway/địa chỉ dành riêng.
-2. `subnet` định nghĩa toàn bộ mạng, `ip_range` giới hạn cấp phát động, `gateway` là next hop/địa chỉ bridge tương ứng.
-3. Không. Giao tiếp tới IP cùng subnet thường dùng **route trực tiếp**, không đi qua default gateway.
-4. Có; `/24` nằm trong `/16`. Route dài prefix hơn thường được ưu tiên cho `/24`, các IP còn lại có thể đi sai bridge.
-5. Không. Docker chỉ có thông tin về những mạng/route mà daemon nhận biết, không chắc biết các VPN tương lai hoặc hạ tầng ở nơi khác.
-6. `size=24` là **prefix length** của subnet mới; `/16` chia thành **256 subnet /24** về mặt lý thuyết.
-7. Không. Cấu hình pool tác động khi cấp subnet cho network mới; network cũ cần xử lý riêng theo kế hoạch.
-8. User-defined bridge/Compose cung cấp **DNS theo tên service**, không cần hardcode IP endpoint.
-9. `localhost` trong container trỏ về chính network namespace của container, không trỏ đến database container khác. Dùng DNS service name.
-10. Bridge của Linux containers nằm trong VM/backend Docker Desktop; cần NAT/port publishing phù hợp để truy cập từ Windows host.
-11. Kiểm kê IPAM Docker, host/VPN routes, VPC prefixes, kiểm tra overlap, quy hoạch gateway/size, đọc Compose config và kiểm thử endpoint sau tạo.
-12. Mỗi network có gateway/IP riêng; route mặc định thực tế phụ thuộc ưu tiên/driver/cấu hình và phải xem bảng route trong container.
-13. NAT, forwarding, firewall, proxy, route upstream hoặc policy có thể chặn traffic; IP/DNS chỉ giải quyết một phần.
-14. `-p` publish cổng lên loopback host; gateway là next hop trong Docker bridge; IP container là địa chỉ endpoint trong subnet.
-15. Đọc `docker network inspect`, host/container route, xác định CIDR overlap, chọn subnet không trùng được phê duyệt và recreate có kiểm soát.
-16. Khi có yêu cầu cấp IP tĩnh và động khác vùng hoặc quy hoạch IPAM; mọi IP phải thuộc subnet, tránh gateway, reserved addresses và địa chỉ đã dùng.
+**Q16.** When is `ip_range` used to separate dynamic IPs from static IPs, and what conditions must be verified?
 
-## Tài liệu tham khảo chính thức
+### Suggested Answers
 
-- [Docker Docs — Networking overview](https://docs.docker.com/engine/network/): network drivers, tự cấp subnet và cấu hình `default-address-pools`.
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridge, gateway, DNS và cấu hình default `bridge`.
-- [Docker Docs — docker network create](https://docs.docker.com/reference/cli/docker/network/create/): `--subnet`, `--gateway`, `--ip-range` và quản lý overlap.
-- [Docker Docs — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): đọc IPAM, endpoints và network metadata.
+1. It belongs to `10.250.236.0/24`, containing **256 total addresses**; actual usable container IPs depend on the gateway and reserved addresses.
+2. `subnet` defines the whole network, `ip_range` bounds dynamic allocation, and `gateway` is the next-hop/bridge address.
+3. No. Traffic to IPs on the same subnet normally uses a **direct route**, bypassing the default gateway.
+4. Yes; `/24` lies inside `/16`. The longer-prefix route typically takes precedence for the `/24`, while remaining IPs can misroute into the bridge.
+5. No. Docker only knows networks/routes visible to the daemon, not necessarily disconnected VPNs or remote infrastructure.
+6. `size=24` is the **prefix length** of each new subnet; `/16` divides theoretically into **256 `/24` subnets**.
+7. No. Pool config affects subnet allocation for new networks; existing networks require planned migration.
+8. User-defined bridges/Compose provide **service-name DNS**, eliminating hardcoded endpoint IPs.
+9. `localhost` inside a container points to its own network namespace, not another database container. Use the DNS service name.
+10. Linux container bridges live inside Docker Desktop's VM/backend; NAT/port publishing is required to reach them from the Windows host.
+11. Inventory Docker IPAM, host/VPN routes, VPC prefixes, overlap checks, gateway/size planning, inspect Compose config, and test endpoints after creation.
+12. Each network has its own gateway/IP; the actual default route depends on priority/driver/config and must be checked in the container's routing table.
+13. NAT, forwarding, firewalls, proxies, upstream routes, or policies can block traffic; IP/DNS alone only covers part of the path.
+14. `-p` publishes a port onto the host loopback; the gateway is the next hop on the Docker bridge; the container IP is the endpoint's subnet address.
+15. Read `docker network inspect`, host/container routes, pinpoint CIDR overlap, pick an approved non-overlapping subnet, and recreate cleanly.
+16. When static and dynamic IPs need separate sub-ranges or IPAM planning; every IP must belong to the subnet and avoid the gateway, reserved addresses, and active endpoints.
+
+## Official References
+
+- [Docker Docs — Networking overview](https://docs.docker.com/engine/network/): network drivers, automatic subnet allocation, and `default-address-pools` config.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): user-defined bridges, gateways, DNS, and configuring the default `bridge`.
+- [Docker Docs — docker network create](https://docs.docker.com/reference/cli/docker/network/create/): `--subnet`, `--gateway`, `--ip-range`, and overlap handling.
+- [Docker Docs — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/): reading IPAM, endpoints, and network metadata.
 - [Docker Docs — Compose network reference](https://docs.docker.com/reference/compose-file/networks/): `ipam.config`, `subnet`, `ip_range`, `gateway`.
-- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): service discovery, mạng mặc định của Compose và network aliases.
-- [Docker Docs — Compose container networking](https://docs.docker.com/reference/compose-file/container-spec/): `ipv4_address`/`ipv6_address` trên service.
-- [Docker Docs — Docker Desktop networking](https://docs.docker.com/desktop/features/networking/): VM networking, NAT, host access và các hạn chế địa chỉ IP container.
-- [Docker Docs — Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): Docker subnet và cấu hình mạng trong Desktop.
-- [Docker Docs — dockerd reference](https://docs.docker.com/reference/cli/dockerd/): cấu hình daemon, options mạng và yêu cầu quản trị.
-- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): ba dải địa chỉ IPv4 private.
+- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): service discovery, default Compose networks, and network aliases.
+- [Docker Docs — Compose container networking](https://docs.docker.com/reference/compose-file/container-spec/): `ipv4_address`/`ipv6_address` on services.
+- [Docker Docs — Docker Desktop networking](https://docs.docker.com/desktop/features/networking/): VM networking, NAT, host access, and container IP limitations.
+- [Docker Docs — Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): Docker subnets and network settings in Desktop.
+- [Docker Docs — dockerd reference](https://docs.docker.com/reference/cli/dockerd/): daemon configuration, network options, and administrative prerequisites.
+- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): the three private IPv4 address blocks.
 
-**Điểm cần nhớ:** `subnet` xác định tập địa chỉ thuộc Docker network, `ip_range` kiểm soát vùng IPAM tự cấp và `gateway` là next hop của container khi routing yêu cầu. Chọn một dải private **không bảo đảm** tránh xung đột: phải đối chiếu route của Docker, host, Docker Desktop, LAN, VPN, VPC và các mạng dự kiến. Dùng DNS service name thay vì hardcode IP khi có thể, và thay đổi IPAM/daemon network **theo kế hoạch có kiểm thử**, không sửa network sản xuất bằng phỏng đoán.
+**Key point:** `subnet` defines the addresses belonging to a Docker network, `ip_range` constrains IPAM's auto-allocation pool, and `gateway` acts as the container's next hop when routing requires it. Picking a private range **does not guarantee** avoiding collisions: cross-check Docker, host, Docker Desktop, LAN, VPN, VPC, and planned network routes. Prefer DNS service names over hardcoded IPs wherever possible, and apply IPAM or daemon network changes **through tested plans** rather than guessing on production networks.

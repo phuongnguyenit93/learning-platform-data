@@ -1,20 +1,20 @@
-# Thiết lập cụm nhiều broker và controller để mô phỏng sự cố
+# Setting Up a Multi-Broker and Multi-Controller Cluster for Failure Simulation
 
-## Mục tiêu
+## Objectives
 
-Trong bài lab này, bạn triển khai một Kafka cluster chạy KRaft với ba controller chuyên trách và ba broker. Sau khi kiểm tra producer, consumer, partition và replica, bạn chủ động dừng từng broker hoặc controller để quan sát khả năng bầu leader, duy trì quorum và bảo vệ dữ liệu.
+In this lab, you deploy a Kafka cluster running KRaft with three dedicated controllers and three brokers. After verifying producers, consumers, partitions, and replicas, you intentionally stop individual brokers or controllers to observe leader election, quorum maintenance, and data protection.
 
-Hoàn thành bài lab, bạn có thể:
+Upon completing this lab, you will be able to:
 
-- Phân biệt vai trò điều phối metadata của controller với vai trò lưu trữ và phục vụ record của broker.
-- Giải thích vì sao KRaft cần một controller quorum và vì sao cụm ba controller chịu được một controller dừng.
-- Cấu hình listener riêng cho giao tiếp trong Docker network và kết nối từ máy host.
-- Tạo topic có replication factor bằng ba, đọc trạng thái leader, replica và ISR.
-- Quan sát ảnh hưởng của sự cố broker và controller đối với đọc, ghi và thao tác metadata.
+- Distinguish the controller's metadata coordination role from the broker's role of storing and serving records.
+- Explain why KRaft requires a controller quorum and why a three-controller cluster tolerates one stopped controller.
+- Configure separate listeners for intra-Docker network communication and host-machine connections.
+- Create a topic with a replication factor of three and inspect leader, replica, and ISR states.
+- Observe the impact of broker and controller failures on reads, writes, and metadata operations.
 
-## 1. Kiến trúc lab
+## 1. Lab Architecture
 
-KRaft thay ZooKeeper bằng metadata log được quản lý bởi controller quorum. Trong mô hình này, controller chuyên trách xử lý metadata và điều phối cluster; broker chuyên trách nhận request từ client, lưu partition và sao chép record. Các node có `node.id` duy nhất trong toàn cluster.
+KRaft replaces ZooKeeper with a metadata log managed by a controller quorum. In this model, controllers are dedicated to processing metadata and coordinating the cluster; brokers are dedicated to handling client requests, storing partitions, and replicating records. Nodes have unique `node.id` values across the entire cluster.
 
 ```mermaid
 flowchart TB
@@ -41,30 +41,30 @@ flowchart TB
     DATA <--> CTRL
 ```
 
-| Thành phần | Số lượng | Vai trò |
+| Component | Count | Role |
 |---|---:|---|
-| Controller | 3 | Bầu controller leader, lưu và đồng bộ metadata log, điều phối thay đổi metadata |
-| Broker | 3 | Lưu partition, nhận request từ client, replication và phục vụ consumer |
-| Client | Tùy nhu cầu | Kết nối tới một hoặc nhiều broker qua `bootstrap.servers` |
+| Controller | 3 | Elects controller leader, stores and synchronizes the metadata log, coordinates metadata changes |
+| Broker | 3 | Stores partitions, handles client requests, performs replication, and serves consumers |
+| Client | As needed | Connects to one or more brokers via `bootstrap.servers` |
 
-Ba controller tạo quorum có đa số là hai node. Khi một controller dừng, hai node còn lại vẫn có thể duy trì quorum. Khi hai controller dừng, node còn lại không đủ đa số để tiếp tục xử lý các thay đổi metadata. Cụm dùng ba broker để mỗi partition của topic thử nghiệm có thể có ba replica, mỗi replica nằm trên một broker.
+Three controllers form a quorum with a majority of two nodes. When one controller stops, the remaining two nodes can still maintain quorum. When two controllers stop, the single remaining node lacks a majority to continue processing metadata changes. The cluster uses three brokers so that each partition of the test topic can have three replicas, one on each broker.
 
-Lab sử dụng static KRaft quorum để phần khởi tạo dễ quan sát: mọi node khai báo cùng danh sách `KAFKA_CONTROLLER_QUORUM_VOTERS`. Kafka cũng hỗ trợ dynamic controller quorum; hai chế độ có cách bootstrap và quản lý thành viên khác nhau, không cấu hình đồng thời hai kiểu quorum cho cùng cluster.
+The lab uses a static KRaft quorum so initialization is easy to observe: every node declares the same `KAFKA_CONTROLLER_QUORUM_VOTERS` list. Kafka also supports a dynamic controller quorum; the two modes differ in how they bootstrap and manage members, so do not configure both quorum styles simultaneously for the same cluster.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Preparation
 
-Bạn cần:
+You need:
 
-- Docker Desktop hoặc Docker Engine đang chạy và Docker Compose v2 (`docker compose version`).
-- Các cổng `29092`, `39092`, `49092` còn trống trên máy host.
-- Đủ bộ nhớ để chạy sáu tiến trình Kafka trong container. Khi Docker thiếu RAM, node có thể khởi động chậm hoặc bị hệ điều hành dừng.
-- Terminal mở tại thư mục bạn muốn lưu file `compose.yaml`.
+- Docker Desktop or Docker Engine running and Docker Compose v2 (`docker compose version`).
+- Ports `29092`, `39092`, and `49092` available on the host machine.
+- Sufficient memory to run six Kafka processes in containers. When Docker lacks RAM, nodes may start slowly or be killed by the operating system.
+- A terminal opened in the directory where you want to save `compose.yaml`.
 
-Ví dụ dưới đây dùng image chính thức `apache/kafka:4.4.0`, ba controller và ba broker. Tất cả node dùng chung một `CLUSTER_ID`, nhưng mỗi node có `node.id` và volume dữ liệu riêng. Controller chỉ mở listener điều phối nội bộ. Broker mở hai listener: `PLAINTEXT` cho các container trong Docker network và `PLAINTEXT_HOST` cho ứng dụng chạy trên máy host.
+The example below uses the official `apache/kafka:4.4.0` image, three controllers, and three brokers. All nodes share a single `CLUSTER_ID`, but each node has its own `node.id` and data volume. Controllers only open an internal coordination listener. Brokers open two listeners: `PLAINTEXT` for containers on the Docker network and `PLAINTEXT_HOST` for applications running on the host machine.
 
-## 3. Khai báo cluster bằng Docker Compose
+## 3. Declaring the Cluster with Docker Compose
 
-Tạo file `compose.yaml` với nội dung sau:
+Create `compose.yaml` with the following contents:
 
 ```yaml
 name: kafka-kraft-lab
@@ -182,258 +182,258 @@ volumes:
   broker-3-data:
 ```
 
-Các cấu hình quan trọng:
+Key configurations:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `KAFKA_PROCESS_ROLES` | Phân node thành `controller` hoặc `broker`; lab không dùng node combined role |
-| `KAFKA_NODE_ID` | ID duy nhất của từng node: controller `1–3`, broker `4–6` |
-| `KAFKA_CONTROLLER_QUORUM_VOTERS` | Danh sách ba controller và địa chỉ listener quorum; phải giống nhau trên mọi node |
-| `KAFKA_CONTROLLER_LISTENER_NAMES` | Tên listener dùng cho giao tiếp broker/controller |
-| `KAFKA_INTER_BROKER_LISTENER_NAME` | Listener broker dùng để trao đổi dữ liệu với nhau |
-| `KAFKA_ADVERTISED_LISTENERS` | Địa chỉ Kafka trả về trong metadata để client kết nối tới đúng broker |
-| `KAFKA_MIN_INSYNC_REPLICAS` | Mức ISR tối thiểu cho ghi với `acks=all` khi topic dùng cấu hình này |
-| `CLUSTER_ID` | Định danh cluster; mọi node phải được format với cùng cluster ID |
+| `KAFKA_PROCESS_ROLES` | Separates nodes into `controller` or `broker`; the lab does not use combined-role nodes |
+| `KAFKA_NODE_ID` | Unique ID of each node: controllers `1–3`, brokers `4–6` |
+| `KAFKA_CONTROLLER_QUORUM_VOTERS` | List of three controllers and their quorum listener addresses; must be identical on all nodes |
+| `KAFKA_CONTROLLER_LISTENER_NAMES` | Listener name used for broker/controller communication |
+| `KAFKA_INTER_BROKER_LISTENER_NAME` | Listener brokers use to exchange data with one another |
+| `KAFKA_ADVERTISED_LISTENERS` | Addresses Kafka returns in metadata so clients connect to the right broker |
+| `KAFKA_MIN_INSYNC_REPLICAS` | Minimum ISR level for writes with `acks=all` when a topic uses this setting |
+| `CLUSTER_ID` | Cluster identifier; all nodes must be formatted with the same cluster ID |
 
-Hai địa chỉ bootstrap phụ thuộc vị trí ứng dụng:
+Two bootstrap addresses depend on where the application runs:
 
-| Nơi chạy client | `bootstrap.servers` |
+| Where Client Runs | `bootstrap.servers` |
 |---|---|
-| Trong Docker network | `broker-1:19092,broker-2:19092,broker-3:19092` |
-| Trên máy host | `localhost:29092,localhost:39092,localhost:49092` |
+| Inside the Docker network | `broker-1:19092,broker-2:19092,broker-3:19092` |
+| On the host machine | `localhost:29092,localhost:39092,localhost:49092` |
 
-Kafka client dùng bootstrap address để lấy metadata, sau đó kết nối trực tiếp tới broker được chỉ định trong metadata. Vì vậy `advertised.listeners` phải chứa hostname và port mà client thực sự truy cập được. Một ứng dụng trong Docker không thể dùng `localhost:29092` để tới broker trên host của nó; ứng dụng đó phải dùng tên service và listener nội bộ.
+Kafka clients use the bootstrap address to fetch metadata, then connect directly to the broker specified in metadata. Therefore, `advertised.listeners` must contain hostnames and ports that the client can actually reach. An application inside Docker cannot use `localhost:29092` to reach brokers on its host; that application must use the service names and internal listener.
 
-## 4. Khởi động và xác minh cluster
+## 4. Starting and Verifying the Cluster
 
-Từ thư mục chứa `compose.yaml`, khởi động sáu node:
+From the directory containing `compose.yaml`, start the six nodes:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-`depends_on` chỉ đảm bảo controller container được khởi chạy trước broker; nó không đảm bảo controller đã bầu leader hoặc sẵn sàng nhận request. Nếu lệnh kiểm tra chạy quá sớm, hãy xem log và thử lại sau:
+`depends_on` only ensures controller containers are launched before brokers; it does not guarantee controllers have elected a leader or are ready to serve requests. If check commands run too early, inspect the logs and retry shortly:
 
 ```bash
 docker compose logs --tail=100 controller-1 controller-2 controller-3 broker-1 broker-2 broker-3
 ```
 
-Kiểm tra controller quorum từ một broker container:
+Check the controller quorum from a broker container:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller controller-1:9093 describe --status
 ```
 
-Kết quả cần có một `LeaderId` hợp lệ, `CurrentVoters` gồm ba controller và high watermark của metadata log. Có thể dùng một controller bất kỳ còn hoạt động làm địa chỉ bootstrap.
+The output should show a valid `LeaderId`, `CurrentVoters` containing three controllers, and the metadata log high watermark. Any active controller can be used as the bootstrap address.
 
-Kiểm tra các broker đang nhận request:
+Verify the brokers accepting requests:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server broker-1:19092,broker-2:19092,broker-3:19092
 ```
 
-Kết quả liệt kê các broker ID `4`, `5` và `6`. Nếu thiếu node, xem log của node đó và kiểm tra node ID, cluster ID, quorum voter list cùng DNS name trong Docker network.
+The output lists broker IDs `4`, `5`, and `6`. If a node is missing, check its logs and verify the node ID, cluster ID, quorum voter list, and DNS name in the Docker network.
 
-## 5. Tạo topic và quan sát replication
+## 5. Creating a Topic and Observing Replication
 
-Tạo topic `orders` gồm sáu partition, replication factor bằng ba và `min.insync.replicas=2`:
+Create topic `orders` with six partitions, replication factor three, and `min.insync.replicas=2`:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-1:19092,broker-2:19092,broker-3:19092 --create --topic orders --partitions 6 --replication-factor 3 --config min.insync.replicas=2
 ```
 
-Xem trạng thái topic:
+Inspect topic state:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-1:19092 --describe --topic orders
 ```
 
-Đọc các cột trong kết quả:
+Reading the columns in the output:
 
-- `Partition`: số thứ tự partition trong topic.
-- `Leader`: broker đang nhận request đọc/ghi cho partition đó.
-- `Replicas`: các broker lưu bản sao của partition.
-- `Isr`: các replica đang đồng bộ với leader và đủ điều kiện tham gia bầu leader an toàn.
+- `Partition`: partition index within the topic.
+- `Leader`: broker currently handling read/write requests for that partition.
+- `Replicas`: brokers storing copies of the partition.
+- `Isr`: replicas currently in sync with the leader and eligible to participate in safe leader election.
 
-Với ba broker và replication factor bằng ba, mỗi partition có một replica trên mỗi broker. Khi cluster ổn định, ISR của mỗi partition thường chứa đủ ba broker ID `4,5,6`. Leader có thể khác nhau giữa các partition.
+With three brokers and a replication factor of three, each partition has one replica on each broker. When the cluster is healthy, each partition's ISR normally includes all three broker IDs `4,5,6`. Leaders can differ across partitions.
 
-Mở console producer trong một terminal:
+Open a console producer in one terminal:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server broker-1:19092,broker-2:19092,broker-3:19092 --topic orders --producer-property acks=all
 ```
 
-Nhập vài dòng, ví dụ `order-1001 created`, `order-1002 paid`, rồi nhấn `Ctrl+C` để thoát producer. Mở terminal khác và đọc dữ liệu:
+Enter a few lines, such as `order-1001 created`, `order-1002 paid`, then press `Ctrl+C` to exit the producer. Open another terminal and read the data:
 
 ```bash
 docker compose exec broker-2 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server broker-1:19092,broker-2:19092,broker-3:19092 --topic orders --from-beginning
 ```
 
-Consumer sẽ đọc lại các record đã ghi và tiếp tục chờ record mới. Nhấn `Ctrl+C` để dừng consumer.
+The consumer will read back the written records and continue waiting for new ones. Press `Ctrl+C` to stop the consumer.
 
-Nếu ứng dụng Spring Boot chạy trực tiếp trên máy host, cấu hình bootstrap server như sau:
+If a Spring Boot application runs directly on the host machine, configure the bootstrap servers as follows:
 
 ```properties
 spring.kafka.bootstrap-servers=localhost:29092,localhost:39092,localhost:49092
 spring.kafka.producer.acks=all
 ```
 
-Nếu ứng dụng Spring Boot cũng chạy trong Docker Compose network, dùng `broker-1:19092,broker-2:19092,broker-3:19092` thay cho các địa chỉ `localhost`.
+If the Spring Boot application also runs inside the Docker Compose network, use `broker-1:19092,broker-2:19092,broker-3:19092` instead of the `localhost` addresses.
 
-## 6. Mô phỏng sự cố broker
+## 6. Simulating Broker Failures
 
-### 6.1. Dừng một broker
+### 6.1. Stopping One Broker
 
-Dừng broker-1:
+Stop `broker-1`:
 
 ```bash
 docker compose stop broker-1
 ```
 
-Kiểm tra lại topic qua broker-2:
+Re-check the topic via `broker-2`:
 
 ```bash
 docker compose exec broker-2 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-2:19092 --describe --topic orders
 ```
 
-Quan sát leader của một số partition. Với replica còn đồng bộ, Kafka có thể bầu leader mới trên broker-2 hoặc broker-3. ISR của partition thường giảm từ ba xuống hai. Do `min.insync.replicas=2`, producer dùng `acks=all` vẫn có thể ghi khi hai replica còn lại tiếp tục đồng bộ.
+Observe the leader of several partitions. With replicas still in sync, Kafka can elect new leaders on `broker-2` or `broker-3`. Each partition's ISR typically shrinks from three to two. Because `min.insync.replicas=2`, a producer using `acks=all` can still write while the remaining two replicas stay in sync.
 
-Khởi động lại broker-1:
+Restart `broker-1`:
 
 ```bash
 docker compose start broker-1
 ```
 
-Chờ broker đăng ký lại và replica bắt kịp. Chạy lại lệnh `--describe`; ISR sẽ tăng trở lại khi replica đồng bộ xong. Việc container đã ở trạng thái running không có nghĩa dữ liệu đã bắt kịp hoàn toàn.
+Wait for the broker to re-register and replicas to catch up. Rerun `--describe`; the ISR will expand again once the replica finishes synchronizing. Simply having the container in a running state does not mean data has fully caught up.
 
-### 6.2. Dừng hai broker để kiểm tra `min.insync.replicas`
+### 6.2. Stopping Two Brokers to Test `min.insync.replicas`
 
-Sau khi broker-1 đã phục hồi và ISR đủ ba, dừng broker-1 và broker-2:
+After `broker-1` has recovered and all ISRs are back to three, stop `broker-1` and `broker-2`:
 
 ```bash
 docker compose stop broker-1 broker-2
 ```
 
-Broker-3 vẫn giữ một replica cho mỗi partition. Mở producer trên broker-3 và yêu cầu `acks=all`:
+`broker-3` still holds one replica for each partition. Open a producer targeting `broker-3` and require `acks=all`:
 
 ```bash
 docker compose exec broker-3 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server broker-3:19092 --topic orders --producer-property acks=all
 ```
 
-Ghi một record thử nghiệm. Do ISR chỉ còn một replica trong khi topic yêu cầu tối thiểu hai, Kafka từ chối ghi với lỗi liên quan đến `NotEnoughReplicas`. Cơ chế này ưu tiên điều kiện durability đã cấu hình hơn việc xác nhận một bản ghi khi số replica đồng bộ thấp hơn ngưỡng.
+Write a test record. Because the ISR has only one replica left while the topic requires at least two, Kafka rejects the write with an error related to `NotEnoughReplicas`. This mechanism prioritizes the configured durability condition over acknowledging a record when the in-sync replica count falls below the threshold.
 
-Khôi phục hai broker:
+Restore both brokers:
 
 ```bash
 docker compose start broker-1 broker-2
 ```
 
-Chờ cả hai broker bắt kịp rồi kiểm tra ISR trước khi tiếp tục lab.
+Wait for both brokers to catch up and verify the ISR before continuing the lab.
 
-## 7. Mô phỏng sự cố controller quorum
+## 7. Simulating Controller Quorum Failures
 
-Controller quản lý metadata và trạng thái cluster. Với ba voter, quorum cần ít nhất hai voter. Ta sẽ dừng một controller trước, sau đó dừng thêm một controller để quan sát ranh giới chịu lỗi.
+Controllers manage metadata and cluster state. With three voters, the quorum needs at least two voters. We will stop one controller first, then stop another to observe the fault-tolerance boundary.
 
-### 7.1. Mất một controller
+### 7.1. Losing One Controller
 
-Dừng controller-1:
+Stop `controller-1`:
 
 ```bash
 docker compose stop controller-1
 ```
 
-Kiểm tra quorum qua controller-2:
+Check the quorum via `controller-2`:
 
 ```bash
 docker compose exec broker-1 /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller controller-2:9093 describe --status
 ```
 
-Hai controller còn lại vẫn tạo thành đa số. Quorum vẫn có leader và các thao tác metadata có thể tiếp tục. Ghi chú `LeaderId` để so sánh trước và sau sự cố.
+The remaining two controllers still form a majority. The quorum still has a leader and metadata operations can continue. Note the `LeaderId` to compare before and after the failure.
 
-### 7.2. Mất quorum
+### 7.2. Losing Quorum
 
-Tiếp tục dừng controller-2:
+Next, stop `controller-2`:
 
 ```bash
 docker compose stop controller-2
 ```
 
-Chỉ controller-3 còn hoạt động, không đủ đa số hai trên ba. Thử tạo topic mới:
+Only `controller-3` remains active, which is not a two-of-three majority. Try creating a new topic:
 
 ```bash
 docker compose exec broker-3 /opt/kafka/bin/kafka-topics.sh --bootstrap-server broker-3:19092 --create --topic quorum-test --partitions 1 --replication-factor 3
 ```
 
-Request thay đổi metadata sẽ không được quorum commit và có thể chờ đến khi timeout hoặc trả lỗi liên quan đến controller/quorum. Dừng lệnh bằng `Ctrl+C` nếu cần. Mất quorum không đồng nghĩa mọi request đọc/ghi đang chạy lập tức dừng: broker có thể tiếp tục phục vụ một số partition đang có leader dựa trên metadata hiện tại, nhưng các thay đổi metadata và hoạt động cần controller phối hợp sẽ bị ảnh hưởng. Khả năng tiếp tục phục vụ còn phụ thuộc trạng thái broker, leader và thời gian outage.
+Metadata-change requests will not be committed by the quorum and may wait until timeout or return an error related to controller/quorum availability. Stop the command with `Ctrl+C` if needed. Losing quorum does not mean all ongoing read/write requests stop immediately: brokers may continue serving some partitions that already have leaders based on current metadata, but metadata changes and operations requiring controller coordination will be impacted. Whether serving continues also depends on broker state, leader placement, and outage duration.
 
-Khôi phục quorum:
+Restore the quorum:
 
 ```bash
 docker compose start controller-1 controller-2
 ```
 
-Đợi controller tái gia nhập, sau đó chạy lại `kafka-metadata-quorum.sh --bootstrap-controller controller-1:9093 describe --status`. Chỉ tiếp tục khi có leader và quorum đủ ba voter.
+Wait for the controllers to rejoin, then rerun `kafka-metadata-quorum.sh --bootstrap-controller controller-1:9093 describe --status`. Proceed only once there is a leader and the quorum has all three voters.
 
-## 8. Bảng kết quả cần ghi nhận
+## 8. Result Table to Record
 
-| Tình huống | Quorum controller | ISR của partition | Kết quả mong đợi |
+| Scenario | Controller Quorum | Partition ISR | Expected Outcome |
 |---|---|---|---|
-| Cluster bình thường | 3/3 | 3 | Đọc/ghi hoạt động; replica đồng bộ |
-| Dừng một broker | 3/3 | Thường còn 2 | Leader có thể chuyển sang replica khác; ghi `acks=all` vẫn đạt `min.insync.replicas=2` |
-| Dừng hai broker | 3/3 | Còn 1 trên broker sống | Ghi `acks=all` bị từ chối do ISR thấp hơn 2 |
-| Dừng một controller | 2/3 | Không nhất thiết đổi | Controller quorum vẫn hoạt động; metadata tiếp tục được điều phối |
-| Dừng hai controller | 1/3 | Không nhất thiết đổi ngay | Không còn quorum để commit thay đổi metadata; một số traffic hiện hữu có thể còn hoạt động |
+| Normal cluster | 3/3 | 3 | Reads/writes succeed; replicas stay in sync |
+| One broker stopped | 3/3 | Typically 2 | Leaders can move to another replica; `acks=all` writes still satisfy `min.insync.replicas=2` |
+| Two brokers stopped | 3/3 | 1 on the surviving broker | `acks=all` writes are rejected because ISR is below 2 |
+| One controller stopped | 2/3 | Does not necessarily change | Controller quorum remains operational; metadata continues to be coordinated |
+| Two controllers stopped | 1/3 | Does not necessarily change immediately | No quorum to commit metadata changes; some existing data traffic may continue |
 
-Khi thực hiện, ghi lại leader ID, ISR và thông báo lỗi thực tế. Kết quả cụ thể có thể thay đổi theo partition leader, thời điểm controller phát hiện node mất kết nối và thời gian replica bắt kịp.
+While executing, record the leader IDs, ISRs, and actual error messages. Exact observations may vary depending on partition leader placement, when controllers detect a disconnected node, and how quickly replicas catch up.
 
-## 9. Khôi phục và dọn dẹp
+## 9. Recovery and Cleanup
 
-Đưa tất cả node về trạng thái chạy:
+Bring all nodes back to the running state:
 
 ```bash
 docker compose start controller-1 controller-2 controller-3 broker-1 broker-2 broker-3
 ```
 
-Kiểm tra `docker compose ps`, controller quorum và ISR của topic `orders`. Nếu cần dừng lab nhưng giữ dữ liệu để chạy lại, dùng:
+Check `docker compose ps`, the controller quorum, and the ISR of topic `orders`. To stop the lab while keeping data for another run, use:
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên xóa container và network của Compose nhưng giữ named volume. Khi cần xóa cả dữ liệu lab và khởi tạo cluster mới, dùng:
+That command removes Compose containers and networks while preserving named volumes. When you want to delete all lab data and initialize a fresh cluster, use:
 
 ```bash
 docker compose down -v
 ```
 
-`-v` xóa toàn bộ volume được khai báo trong file, bao gồm metadata log của controller và dữ liệu partition của broker. Chỉ chạy lệnh này khi bạn chấp nhận mất dữ liệu lab.
+`-v` deletes all volumes declared in the file, including controller metadata logs and broker partition data. Run this command only when you accept losing lab data.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Broker không đăng ký vào cluster | Controller chưa sẵn sàng, voter hostname sai hoặc node ID bị trùng | Xem log controller/broker; so sánh `KAFKA_NODE_ID` và `KAFKA_CONTROLLER_QUORUM_VOTERS` |
-| Client bootstrap được nhưng request sau đó timeout | `advertised.listeners` trả về hostname/port client không truy cập được | Client trong Docker dùng `broker-N:19092`; client trên host dùng `localhost` và port đã publish |
-| Không tạo được topic ngay sau `up -d` | `depends_on` chỉ đợi container khởi chạy, chưa đợi Kafka sẵn sàng | Kiểm tra quorum và danh sách broker rồi thử lại |
-| ISR chưa trở lại đủ ba sau khi start broker | Replica vẫn đang phục hồi dữ liệu | Theo dõi `--describe` và log; chờ ISR bắt kịp |
-| Node không thể tham gia sau khi đổi cấu hình cluster | Volume chứa metadata đã format theo cấu hình/cluster cũ | Kiểm tra cluster ID và dữ liệu volume; chỉ xóa volume khi có thể bỏ dữ liệu lab |
-| Cổng host đã được sử dụng | Ứng dụng khác đang chiếm `29092`, `39092` hoặc `49092` | Đổi cả host port trong `ports` và host endpoint tương ứng trong `KAFKA_ADVERTISED_LISTENERS` |
+| Broker fails to register in the cluster | Controllers not ready yet, wrong voter hostname, or duplicate node ID | Inspect controller/broker logs; compare `KAFKA_NODE_ID` and `KAFKA_CONTROLLER_QUORUM_VOTERS` |
+| Client bootstraps but subsequent requests time out | `advertised.listeners` returns a hostname/port unreachable by the client | Clients in Docker use `broker-N:19092`; clients on the host use `localhost` and the published port |
+| Topic creation fails right after `up -d` | `depends_on` only waits for container startup, not Kafka readiness | Check the quorum and broker list, then retry |
+| ISR has not returned to three after starting a broker | Replica is still catching up on data | Watch `--describe` and logs; wait for ISR catch-up |
+| Node cannot rejoin after changing cluster config | Volume contains metadata formatted for an old configuration/cluster | Check cluster ID and volume data; delete the volume only if lab data can be discarded |
+| Host port already in use | Another application is occupying `29092`, `39092`, or `49092` | Change both the host port in `ports` and the corresponding host endpoint in `KAFKA_ADVERTISED_LISTENERS` |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao cụm có ba controller có thể tiếp tục hoạt động khi mất một controller, nhưng không thể commit metadata khi chỉ còn một controller?
-2. `controller.quorum.voters` khác `bootstrap.servers` của Kafka client ở mục đích sử dụng nào?
-3. Vì sao broker cần listener nội bộ và listener dành cho host trong cấu hình Docker nhiều node?
-4. `Leader`, `Replicas` và `Isr` mô tả những trạng thái nào? Một replica nằm trong `Replicas` nhưng không nằm trong `Isr` có ý nghĩa gì?
-5. Khi topic đặt `min.insync.replicas=2`, điều gì xảy ra với producer dùng `acks=all` nếu chỉ còn một replica trong ISR?
-6. Vì sao mất controller quorum không nhất thiết làm mọi request đọc/ghi hiện hữu dừng ngay lập tức?
-7. Khi dùng `docker compose down` và `docker compose down -v`, dữ liệu Kafka khác nhau như thế nào?
+1. Why can a three-controller cluster keep operating when it loses one controller, yet fail to commit metadata when only one controller remains?
+2. How does `controller.quorum.voters` differ in purpose from a Kafka client's `bootstrap.servers`?
+3. Why does a broker need both an internal listener and a host-facing listener in a multi-node Docker configuration?
+4. What states do `Leader`, `Replicas`, and `Isr` describe? What does it mean when a replica appears in `Replicas` but not in `Isr`?
+5. When a topic has `min.insync.replicas=2`, what happens to a producer using `acks=all` if only one replica remains in the ISR?
+6. Why does losing the controller quorum not necessarily halt all existing read/write requests immediately?
+7. How does Kafka data differ between running `docker compose down` and `docker compose down -v`?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Docker image — Multiple nodes](https://hub.docker.com/r/apache/kafka): ví dụ triển khai ba broker và ba controller ở KRaft isolated mode, cùng cách cấu hình listener nội bộ và listener cho host.
-- [Apache Kafka — KRaft](https://kafka.apache.org/44/operations/kraft/): vai trò broker/controller, static và dynamic controller quorum, cơ chế quorum và metadata log.
-- [Apache Kafka — Broker configuration](https://kafka.apache.org/44/configuration/broker-configs/): ý nghĩa các cấu hình broker, controller và replication.
+- [Apache Kafka Docker image — Multiple nodes](https://hub.docker.com/r/apache/kafka): example deploying three brokers and three controllers in KRaft isolated mode, along with configuring internal and host listeners.
+- [Apache Kafka — KRaft](https://kafka.apache.org/44/operations/kraft/): broker/controller roles, static and dynamic controller quorums, quorum mechanics, and the metadata log.
+- [Apache Kafka — Broker configuration](https://kafka.apache.org/44/configuration/broker-configs/): definitions of broker, controller, and replication settings.
 
-> Đây là môi trường học tập chạy PLAINTEXT trên Docker network, không cấu hình TLS hoặc SASL. Không đưa các listener này ra mạng công cộng và không dùng nguyên cấu hình lab làm cấu hình production.
+> This is a learning environment running PLAINTEXT over a Docker network with no TLS or SASL configured. Do not expose these listeners to public networks and do not use this raw lab configuration as a production configuration.

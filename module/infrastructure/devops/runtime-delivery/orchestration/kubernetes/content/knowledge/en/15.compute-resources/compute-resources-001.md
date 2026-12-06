@@ -1,51 +1,51 @@
-# Requests và limits cho CPU, memory cùng ý nghĩa đối với lịch chạy
+# CPU and Memory Requests and Limits and Their Meaning for Scheduling
 
-> **Chương:** Tài nguyên tính toán  
-> **Bối cảnh:** Kubernetes điều phối Pod lên node dựa trên **trạng thái mong muốn** và các ràng buộc tài nguyên. Khi thiết kế Deployment, StatefulSet, Job hay một Pod đơn lẻ, người vận hành cần nêu rõ workload **cần bao nhiêu CPU/memory để scheduler có thể đặt Pod** và **được phép tiêu thụ đến mức nào khi chạy**. Hai giá trị `requests` và `limits` liên quan nhưng không giống nhau. Cấu hình sai có thể khiến Pod mãi `Pending`, container bị `OOMKilled`, CPU bị throttling, hoặc cluster bị overcommit dẫn đến hiệu năng không ổn định.
+> **Chapter:** Compute Resources  
+> **Context:** Kubernetes schedules Pods onto nodes based on **desired state** and resource constraints. When designing a Deployment, StatefulSet, Job, or standalone Pod, operators must specify how much CPU/memory the workload **needs so the scheduler can place the Pod** and **how much it is allowed to consume at runtime**. The two fields `requests` and `limits` are related but not identical. Misconfiguration can leave Pods stuck in `Pending`, cause containers to be `OOMKilled`, trigger CPU throttling, or overcommit the cluster leading to unstable performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `resources.requests` với `resources.limits` cho **CPU** và **memory**, biết lớp nào trong Kubernetes sử dụng mỗi giá trị.
-2. Đọc và viết đúng đơn vị `m`, `Mi`, `Gi`, phân biệt decimal/binary unit, tránh lỗi cấu hình sai ba bậc độ lớn.
-3. Giải thích cách scheduler so sánh **Pod effective requests** với **node allocatable** và vì sao limits không phải tiêu chí placement thông thường.
-4. Tính tổng requests cho Pod nhiều container, hiểu khác biệt với init container và overhead, biết trường hợp native sidecar cần cách tính riêng.
-5. Phân biệt **CPU throttling**, **memory OOM kill**, **node memory pressure/eviction** và **FailedScheduling**.
-6. Nhận diện các lớp **QoS Guaranteed, Burstable, BestEffort** và mối liên hệ với requests/limits, eviction và OOM.
-7. Hiểu tác động của **LimitRange**, **ResourceQuota**, defaulting, HPA/VPA và rolling update tới requests/limits.
-8. Triển khai ví dụ Deployment có tài nguyên rõ ràng, kiểm tra Pod đã được đặt node nào, đọc tài nguyên thực và phân tích Events.
-9. Ước lượng capacity, chọn requests dựa trên workload metrics thay vì sao chép ngưỡng tùy tiện, và xây quy trình thay đổi an toàn.
+1. Distinguish `resources.requests` from `resources.limits` for **CPU** and **memory**, and identify which layer in Kubernetes uses each value.
+2. Read and write `m`, `Mi`, and `Gi` units accurately, distinguish decimal/binary units, and avoid order-of-magnitude configuration errors.
+3. Explain how the scheduler compares **Pod effective requests** against **node allocatable** and why limits are not a standard placement criterion.
+4. Calculate total requests for multi-container Pods, understand differences with init containers and overhead, and recognize that native sidecars require separate calculation.
+5. Distinguish **CPU throttling**, **memory OOM kill**, **node memory pressure/eviction**, and **FailedScheduling**.
+6. Identify the **Guaranteed, Burstable, and BestEffort QoS** classes and their relationship to requests/limits, eviction, and OOM.
+7. Understand the impact of **LimitRange**, **ResourceQuota**, defaulting, HPA/VPA, and rolling updates on requests/limits.
+8. Deploy an example Deployment with explicit resources, verify which node a Pod was placed on, inspect actual resource usage, and analyze Events.
+9. Estimate capacity, choose requests based on workload metrics rather than copying arbitrary thresholds, and establish a safe change process.
 
 ---
 
-## 1. Mô hình tư duy: ba câu hỏi tài nguyên khác nhau
+## 1. Mental Model: Three Different Resource Questions
 
-Khi viết cấu hình tài nguyên, hãy tách ba câu hỏi:
+When writing resource configurations, separate three questions:
 
-1. **Placement:** Node nào có đủ phần tài nguyên **được dự trù** để chứa Pod mới?
-2. **Runtime:** Khi container chạy, CPU/memory thực dùng bao nhiêu và hệ điều hành/container runtime áp dụng giới hạn nào?
-3. **Availability:** Nếu ứng dụng bị thiếu tài nguyên, hành vi nào xảy ra và điều gì khiến Pod được xem là `Ready`?
+1. **Placement:** Which node has enough **reserved** resource budget to hold the new Pod?
+2. **Runtime:** While the container runs, how much CPU/memory is actually used and what constraints do the OS/container runtime enforce?
+3. **Availability:** If the application lacks resources, what behavior occurs and what determines whether the Pod is considered `Ready`?
 
-Ba câu hỏi tương ứng với những tầng khác nhau:
+These three questions correspond to different layers:
 
 ```mermaid
 flowchart TD
-    M["Deployment/Job: Pod template có requests và limits"] --> API["Kubernetes API server"]
+    M["Deployment/Job: Pod template with requests and limits"] --> API["Kubernetes API server"]
     API --> SCH["Scheduler"]
-    SCH -->|"Placement dùng Pod effective requests + constraints"| NODE["Node đủ allocatable"]
-    NODE --> K["Kubelet và container runtime"]
-    K --> CG["Linux cgroups / cơ chế giới hạn tài nguyên"]
-    CG --> APP["Tiến trình ứng dụng"]
+    SCH -->|"Placement uses Pod effective requests + constraints"| NODE["Node with sufficient allocatable"]
+    NODE --> K["Kubelet and container runtime"]
+    K --> CG["Linux cgroups / resource enforcement mechanisms"]
+    CG --> APP["Application process"]
     APP --> MET["Metrics, health probes, logs"]
-    MET -. "Dữ liệu phục vụ điều chỉnh cấu hình" .-> M
+    MET -. "Data for tuning configuration" .-> M
 ```
 
-Sơ đồ giản lược luồng logic. Các bước thực tế có admission/defaulting, scheduler plugins, quota và reconciliation bất đồng bộ.
+A simplified diagram of the logical flow. Actual steps include admission/defaulting, scheduler plugins, quotas, and asynchronous reconciliation.
 
-### 1.1. `requests`: lượng tài nguyên được khai báo cho scheduling
+### 1.1. `requests`: Resource Amount Declared for Scheduling
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -54,18 +54,18 @@ resources:
     memory: "128Mi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Container khai báo **CPU request 0,25 core** và **memory request 128 MiB**.
-- Scheduler xét Pod effective requests cùng số tài nguyên đã được cấp phát theo requests của các Pod khác khi chọn node.
-- CPU request còn ảnh hưởng cách chia CPU tương đối khi có cạnh tranh.
-- Memory request góp phần quyết định mức ưu tiên/đánh giá khi node bị áp lực bộ nhớ; **không phải** lệnh đặt sẵn một vùng RAM cố định dành riêng mà ứng dụng bắt buộc dùng hết.
+- The container declares a **CPU request of 0.25 core** and a **memory request of 128 MiB**.
+- The scheduler considers Pod effective requests along with resources already allocated by requests of other Pods when selecting a node.
+- CPU request also influences relative CPU sharing when contention occurs.
+- Memory request contributes to priority/scoring decisions when a node experiences memory pressure; it is **not** a command to pre-allocate a fixed RAM region exclusively reserved for the application to consume in full.
 
-Requests là **cơ sở phân bổ và kế hoạch capacity**, không phải phép đo mức sử dụng CPU/memory đang xảy ra.
+Requests are a **basis for allocation and capacity planning**, not a measurement of ongoing CPU/memory usage.
 
-### 1.2. `limits`: ngưỡng áp dụng khi container chạy
+### 1.2. `limits`: Threshold Enforced at Container Runtime
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -74,70 +74,70 @@ resources:
     memory: "384Mi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Khi dùng đến CPU limit, runtime/cgroup có thể **throttle** việc sử dụng CPU của container.
-- Khi container vượt memory limit và hệ thống không thể giữ mức dùng trong giới hạn, tiến trình có thể bị **OOM kill**, khiến container bị kết thúc/restart theo chính sách.
-- Limits được thực thi **ở runtime**, không phải lời hứa scheduler sẽ giữ lại toàn bộ 750m CPU và 384Mi memory cho Pod.
-- Nếu không đặt CPU limit, container vẫn bị ràng buộc bởi CPU thực có trên node, requests/shares, policy và các giới hạn khác của nền tảng.
+- When reaching the CPU limit, the runtime/cgroup can **throttle** the container's CPU usage.
+- When a container exceeds its memory limit and the system cannot keep usage within bounds, the process may be **OOM killed**, causing the container to terminate/restart according to its policy.
+- Limits are enforced **at runtime**, not a promise that the scheduler reserves the full 750m CPU and 384Mi memory for the Pod.
+- If no CPU limit is set, the container is still constrained by actual CPU available on the node, requests/shares, policies, and other platform limits.
 
-**Khác biệt cốt lõi:** Scheduler nhìn **requests** để quyết định có thể đặt Pod hay không; CPU/memory **limits** chi phối việc thực thi lúc runtime. Nó không lấy tổng limits làm phép kiểm tra placement thông thường.
+**Core distinction:** The scheduler looks at **requests** to decide whether a Pod can be placed; CPU/memory **limits** govern runtime enforcement. It does not sum limits as a standard placement check.
 
-### 1.3. `requests` không phải usage và `limits` không phải capacity node
+### 1.3. `requests` Is Not Usage and `limits` Is Not Node Capacity
 
-Giả sử hai container:
+Suppose two containers:
 
-| Container | CPU request | CPU limit | CPU usage hiện tại |
+| Container | CPU request | CPU limit | Current CPU usage |
 | --- | ---: | ---: | ---: |
 | API A | `200m` | `700m` | `80m` |
 | Worker B | `300m` | `1000m` | `500m` |
 
-- Scheduler đã dự trù tổng **`500m` CPU requests** cho chúng theo phạm vi phù hợp.
-- Tổng CPU limits là `1700m`, nhưng **không có nghĩa đang dùng 1,7 core**.
-- Usage ví dụ đang là `580m`, có thể thay đổi liên tục.
-- CPU quota/runtime có thể throttle nếu từng container muốn dùng CPU vượt hạn mức theo khoảng thời gian được thực thi.
+- The scheduler has budgeted a total of **`500m` CPU requests** for them within the appropriate scope.
+- The sum of CPU limits is `1700m`, which **does not mean 1.7 cores are currently in use**.
+- Example usage is `580m` and can change continuously.
+- CPU quota/runtime may throttle if an individual container attempts to use CPU beyond its enforced limit over an enforcement interval.
 
-Một workload có usage thấp không làm request của nó **tự giảm**. Muốn hạ request, cần thay desired state qua manifest, VPA/controller hoặc quy trình quản lý tương ứng.
+Low workload usage does not **automatically reduce** its request. To lower a request, you must change the desired state via manifests, VPA/controllers, or the corresponding management workflow.
 
 ---
 
-## 2. Cú pháp Kubernetes và đơn vị CPU, memory
+## 2. Kubernetes Syntax and CPU/Memory Units
 
-Kubernetes biểu diễn các đại lượng dưới dạng **resource quantity**. Cần biết đơn vị trước khi tuning.
+Kubernetes represents quantities as **resource quantities**. Know the units before tuning.
 
-### 2.1. CPU: core và millicore
+### 2.1. CPU: Cores and Millicores
 
-| Giá trị YAML | Tương đương | Diễn giải |
+| YAML value | Equivalent | Interpretation |
 | --- | --- | --- |
-| `cpu: "1"` | 1 CPU core | Một đơn vị CPU theo mô hình tài nguyên Kubernetes |
-| `cpu: "500m"` | 0,5 CPU | 500 millicore |
-| `cpu: "250m"` | 0,25 CPU | 250 millicore |
-| `cpu: "100m"` | 0,1 CPU | 100 millicore |
-| `cpu: "2000m"` | 2 CPU | Hai core tương đương |
+| `cpu: "1"` | 1 CPU core | One CPU unit in the Kubernetes resource model |
+| `cpu: "500m"` | 0.5 CPU | 500 millicores |
+| `cpu: "250m"` | 0.25 CPU | 250 millicores |
+| `cpu: "100m"` | 0.1 CPU | 100 millicores |
+| `cpu: "2000m"` | 2 CPU | Two equivalent cores |
 
-`m` trong CPU là **milli**, 1 core = 1000m.
+`m` in CPU means **milli**, 1 core = 1000m.
 
-Không nhầm `100m` CPU với 100 MB memory. CPU request không phải phép đo số thread của chương trình; một Java process có hàng chục thread vẫn có thể dùng trung bình dưới một core.
+Do not confuse `100m` CPU with 100 MB memory. A CPU request is not a measure of a program's thread count; a Java process with dozens of threads can still average under one core.
 
-**Quan trọng:** Kubernetes không hỗ trợ độ chính xác CPU quantity nhỏ hơn `1m` ở các giá trị container resource thông thường. Chọn các mức phù hợp như `5m`, `50m`, `100m`, `500m`, `1`.
+**Important:** Kubernetes does not support CPU quantity precision finer than `1m` for standard container resource values. Choose suitable values such as `5m`, `50m`, `100m`, `500m`, `1`.
 
-### 2.2. Memory: byte, Ki, Mi, Gi và M, G
+### 2.2. Memory: Bytes, Ki, Mi, Gi and M, G
 
-| Giá trị YAML | Lượng xấp xỉ | Ý nghĩa |
+| YAML value | Approximate amount | Meaning |
 | --- | ---: | --- |
-| `memory: "64Mi"` | 67.108.864 byte | 64 mebibyte, cơ số 2 |
-| `memory: "256Mi"` | 268.435.456 byte | 256 MiB |
-| `memory: "1Gi"` | 1.073.741.824 byte | 1 gibibyte |
-| `memory: "1G"` | 1.000.000.000 byte | 1 gigabyte, cơ số 10 |
-| `memory: "500M"` | 500.000.000 byte | 500 megabyte, cơ số 10 |
+| `memory: "64Mi"` | 67,108,864 bytes | 64 mebibytes, base 2 |
+| `memory: "256Mi"` | 268,435,456 bytes | 256 MiB |
+| `memory: "1Gi"` | 1,073,741,824 bytes | 1 gibibyte |
+| `memory: "1G"` | 1,000,000,000 bytes | 1 gigabyte, base 10 |
+| `memory: "500M"` | 500,000,000 bytes | 500 megabytes, base 10 |
 
-`Mi` dùng cơ số **1024²**, `Gi` dùng **1024³**; `M` và `G` dùng cơ số 1000. Khi tính capacity, **không trộn lẫn** hai hệ đơn vị.
+`Mi` uses base **1024²**, `Gi` uses **1024³**; `M` and `G` use base 1000. When calculating capacity, **do not mix** the two unit systems.
 
-Đặc biệt: ký tự `m` viết thường trong quantity là **milli**, không phải megabyte. Cấu hình kiểu `memory: "400m"` không biểu thị 400 MB và có thể được parser diễn giải thành lượng cực nhỏ. Với memory, nên dùng `Mi` hoặc `Gi` để dễ đọc.
+In particular: lowercase `m` in a quantity means **milli**, not megabyte. A configuration like `memory: "400m"` does not denote 400 MB and may be interpreted by the parser as an extremely small amount. For memory, use `Mi` or `Gi` for clarity.
 
-### 2.3. Vì sao nên đặt quantity trong dấu nháy?
+### 2.3. Why Put Quantities in Quotes?
 
-Kubernetes YAML cho phép nhiều cách ghi, nhưng các resource quantities thường được khai báo dưới dạng chuỗi:
+Kubernetes YAML allows multiple notations, but resource quantities are typically declared as strings:
 
 ```yaml
 resources:
@@ -149,23 +149,23 @@ resources:
     memory: "256Mi"
 ```
 
-Dấu nháy giúp trình đọc YAML, tooling và code review hiểu đây là resource quantity. Các giá trị đơn giản như `cpu: 1` cũng có thể hợp lệ, nhưng nên nhất quán quy ước trong dự án.
+Quotes help YAML parsers, tooling, and code reviews recognize these as resource quantities. Simple values like `cpu: 1` can also be valid, but keep project conventions consistent.
 
-### 2.4. Những lỗi đơn vị dễ gây sự cố
+### 2.4. Unit Mistakes That Easily Cause Incidents
 
-**Lỗi 1:** `cpu: "500"` khi định dùng 500 millicore. `500` là **500 core**, không phải `500m`. Pod nhiều khả năng không schedule được trên cluster nhỏ.
+**Mistake 1:** `cpu: "500"` when intending 500 millicores. `500` is **500 cores**, not `500m`. The Pod will very likely fail to schedule on a small cluster.
 
-**Lỗi 2:** `memory: "512M"` khi dự định cấp 512 MiB. Hai giá trị gần nhau nhưng không bằng nhau; cần capacity planning và heap setting đúng đơn vị.
+**Mistake 2:** `memory: "512M"` when intending to allocate 512 MiB. The two values are close but not equal; capacity planning and heap settings must use matching units.
 
-**Lỗi 3:** Giả định `limits.memory: "512Mi"` nghĩa là JVM có thể đặt `-Xmx512m` an toàn. JVM còn cần metaspace, thread stacks, direct buffers, native memory, code cache và overhead; heap phải có headroom phù hợp.
+**Mistake 3:** Assuming `limits.memory: "512Mi"` means the JVM can safely set `-Xmx512m`. The JVM also needs metaspace, thread stacks, direct buffers, native memory, code cache, and overhead; the heap must leave adequate headroom.
 
-**Lỗi 4:** Dùng CPU limit thấp hơn nhu cầu thực tế, rồi chữa độ trễ bằng tăng liveness failure threshold. Nếu bị throttling, nguyên nhân chính là CPU quota/sizing, không chỉ là probe.
+**Mistake 4:** Setting a CPU limit lower than actual demand, then masking latency by raising the liveness failure threshold. If throttling is occurring, the primary cause is CPU quota/sizing, not just the probe.
 
 ---
 
-## 3. Khai báo requests/limits trong Pod template
+## 3. Declaring requests/limits in a Pod Template
 
-Tài nguyên container nằm tại:
+Container resources reside at:
 
 ```yaml
 spec:
@@ -180,30 +180,30 @@ spec:
           memory: "384Mi"
 ```
 
-Đây là **mảnh Pod spec**, không phải manifest độc lập.
+This is a **Pod spec snippet**, not a standalone manifest.
 
-Trong Deployment, đường dẫn đầy đủ là:
+In a Deployment, the full path is:
 
 ```text
 Deployment.spec.template.spec.containers[].resources.requests
 Deployment.spec.template.spec.containers[].resources.limits
 ```
 
-Trong Job:
+In a Job:
 
 ```text
 Job.spec.template.spec.containers[].resources
 ```
 
-Trong StatefulSet:
+In a StatefulSet:
 
 ```text
 StatefulSet.spec.template.spec.containers[].resources
 ```
 
-Các loại workload dùng cùng nguyên tắc cơ bản: controller tạo Pod theo template; scheduler đặt **Pod**, runtime quản lý **từng container**.
+All workload types follow the same basic principle: the controller creates Pods from the template; the scheduler places the **Pod**, and the runtime manages **each container**.
 
-### 3.1. Khi có nhiều container
+### 3.1. With Multiple Containers
 
 ```yaml
 containers:
@@ -227,40 +227,40 @@ containers:
         memory: "128Mi"
 ```
 
-Các image `example.invalid` là **giả** và chỉ dùng để minh họa field. Khi vận hành thật, mỗi container có nguồn image đã phê duyệt.
+The `example.invalid` images are **fictitious** and only used to illustrate fields. In real operations, each container uses an approved image source.
 
-Với hai app container thường cùng hoạt động, tổng requests đơn giản là:
+For two regular app containers running concurrently, the sum of requests is simply:
 
 ```text
 CPU request = 300m + 100m = 400m
 Memory     = 256Mi + 64Mi = 320Mi
 ```
 
-Scheduler không thể đặt `api` lên Node A và `proxy` lên Node B nếu hai container thuộc cùng một Pod. Cả hai chạy ở node mà scheduler chọn cho Pod.
+The scheduler cannot place `api` on Node A and `proxy` on Node B if both containers belong to the same Pod. Both run on the node the scheduler chooses for the Pod.
 
-### 3.2. Tránh suy luận về tổng limits
+### 3.2. Avoid Jumping to Conclusions About Summed Limits
 
-Tổng giới hạn `cpu: 1.4`, `memory: 640Mi` ở ví dụ trên **không tự trở thành một giới hạn Pod cấp API** trong mọi cluster. Từng container có cgroup giới hạn; scheduler xét Pod effective requests và các cơ chế policy/overhead liên quan.
+The summed limits `cpu: 1.4`, `memory: 640Mi` in the example above **do not automatically become an API-level Pod limit** in every cluster. Each container has its own cgroup limits; the scheduler evaluates Pod effective requests and relevant policy/overhead mechanisms.
 
-Ở một số phiên bản Kubernetes mới có cơ chế **Pod-level resources** với điều kiện hỗ trợ tương ứng; không nên giả định cluster của bạn luôn bật tính năng này. Bài này tập trung vào cấu hình phổ biến tại `containers[].resources`.
+Some recent Kubernetes versions include a **Pod-level resources** mechanism with corresponding support conditions; do not assume your cluster always has this feature enabled. This lesson focuses on the common configuration under `containers[].resources`.
 
 ---
 
-## 4. Scheduler đặt Pod bằng cách nào?
+## 4. How Does the Scheduler Place Pods?
 
-### 4.1. Node `capacity` khác `allocatable`
+### 4.1. Node `capacity` Differs From `allocatable`
 
-Mỗi node có các trường tài nguyên:
+Each node has resource fields:
 
 ```text
 status.capacity
 status.allocatable
 ```
 
-- **Capacity:** năng lực tài nguyên node báo cáo ở mức tổng.
-- **Allocatable:** phần tài nguyên có thể phân bổ cho Pod sau khi tính dự trữ và ràng buộc node theo cơ chế Kubernetes.
+- **Capacity:** Total resources reported by the node.
+- **Allocatable:** The portion of resources available to allocate to Pods after accounting for node reservations and constraints under Kubernetes mechanisms.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Node worker-a
@@ -268,29 +268,29 @@ Node worker-a
   Allocatable: 3800m CPU, 7Gi RAM
 ```
 
-Scheduler thường xét **allocatable**, không dùng trọn vẹn 4 CPU và 8Gi làm ngân sách dành cho application Pods.
+The scheduler generally evaluates **allocatable**, rather than treating the full 4 CPUs and 8Gi as the budget for application Pods.
 
-### 4.2. Scheduling xét đã cấp phát requests, không chỉ usage hiện tại
+### 4.2. Scheduling Evaluates Allocated Requests, Not Only Current Usage
 
-Giả sử node `worker-a` có:
+Suppose node `worker-a` has:
 
 ```text
 Allocatable CPU:    3800m
 Allocatable memory: 7168Mi
 
-Tổng requests Pod đã schedule:
+Total requests of scheduled Pods:
   CPU:    3000m
   Memory: 6000Mi
 ```
 
-Ngân sách chưa được phân bổ theo requests:
+Unallocated request budget:
 
 ```text
 CPU    = 3800m - 3000m = 800m
 Memory = 7168Mi - 6000Mi = 1168Mi
 ```
 
-Pod mới:
+A new Pod:
 
 ```yaml
 requests:
@@ -298,9 +298,9 @@ requests:
   memory: "1024Mi"
 ```
 
-có thể thỏa **hai chiều tài nguyên này** trên node trong ví dụ, nếu không vướng các ràng buộc khác.
+can satisfy **these two resource dimensions** on the node in this example, provided no other constraints block it.
 
-Pod khác:
+Another Pod:
 
 ```yaml
 requests:
@@ -308,69 +308,69 @@ requests:
   memory: "512Mi"
 ```
 
-không thỏa CPU request trên node đó vì còn 800m; dù memory vẫn còn 1168Mi và **usage CPU thực tế hiện tại thấp**, scheduler không đơn giản bỏ qua request đã khai báo.
+does not satisfy the CPU request on that node because only 800m remains; even though 1168Mi memory remains and **actual current CPU usage is low**, the scheduler does not simply ignore declared requests.
 
-### 4.3. Một node đủ CPU nhưng thiếu memory vẫn không đặt được
+### 4.3. A Node With Enough CPU but Insufficient Memory Still Cannot Place the Pod
 
-Scheduler cần đáp ứng **tất cả** điều kiện liên quan. Nếu node còn 1200m CPU nhưng chỉ 256Mi memory requests chưa cấp, Pod yêu cầu `cpu: 100m`, `memory: 512Mi` vẫn có thể bị loại bởi bộ lọc resources.
+The scheduler must satisfy **all** relevant conditions. If a node has 1200m CPU remaining but only 256Mi of unallocated memory requests, a Pod requesting `cpu: 100m`, `memory: 512Mi` can still be filtered out by the resources filter.
 
-Ngoài CPU/memory còn có:
+Beyond CPU/memory, there are also:
 
-- Số Pod tối đa được node hỗ trợ.
+- Maximum number of Pods supported by the node.
 - `nodeSelector`, node affinity/anti-affinity, topology spread.
-- Taints và tolerations.
-- PVC/PV binding, volume topology và attach limits.
-- Các loại tài nguyên mở rộng như GPU nếu workload yêu cầu.
-- Chính sách admission, quota và PriorityClass/preemption trong các trường hợp phù hợp.
+- Taints and tolerations.
+- PVC/PV binding, volume topology, and attach limits.
+- Extended resources such as GPUs if required by the workload.
+- Admission policies, quotas, and PriorityClass/preemption where applicable.
 
-**Đủ resources là điều kiện cần, không phải điều kiện đủ để scheduler chọn một node.**
+**Having sufficient resources is a necessary condition, not a sufficient condition, for the scheduler to select a node.**
 
-### 4.4. Công thức trực quan
+### 4.4. Intuitive Formula
 
-Với node `n`, một Pod chỉ xét CPU/memory đủ điều kiện cơ bản khi:
+For node `n`, a Pod meets basic CPU/memory eligibility only when:
 
 \[
 \begin{aligned}
-R_{\text{CPU,đã cấp}}(n) + R_{\text{CPU,Pod mới}} &\le A_{\text{CPU}}(n)\\
-R_{\text{Mem,đã cấp}}(n) + R_{\text{Mem,Pod mới}} &\le A_{\text{Mem}}(n)
+R_{\text{CPU,allocated}}(n) + R_{\text{CPU,new Pod}} &\le A_{\text{CPU}}(n)\\
+R_{\text{Mem,allocated}}(n) + R_{\text{Mem,new Pod}} &\le A_{\text{Mem}}(n)
 \end{aligned}
 \]
 
-Trong đó:
+Where:
 
-- \(R\) là requests mà scheduler tính cho Pods.
-- \(A\) là node allocatable.
-- Điều kiện thực tế còn phải thỏa **các bộ lọc scheduling khác**.
+- \(R\) represents the requests calculated by the scheduler for Pods.
+- \(A\) is node allocatable.
+- Actual placement must also satisfy **all other scheduling filters**.
 
-Không được thay \(R\) bằng CPU usage tức thời hoặc bằng CPU limits khi làm phép tính scheduling theo mô hình phổ biến.
+Do not substitute \(R\) with instantaneous CPU usage or CPU limits when performing scheduling calculations in the standard model.
 
-### 4.5. Scheduler không đợi memory bị dùng thật mới phản ứng
+### 4.5. The Scheduler Does Not Wait for Memory to Be Actually Consumed Before Reacting
 
-Giả sử node có 1Gi RAM allocatable chưa được cấp phát theo requests, nhưng các Pod hiện tại mới thực dùng 1Gi dù chúng đã khai báo requests khác. Scheduler không dựa duy nhất trên “free memory” do `free` hoặc `kubectl top` hiển thị để đánh giá placement.
+Suppose a node has 1Gi of allocatable RAM not yet allocated by requests, while existing Pods currently consume only 1Gi even though they declared different requests. The scheduler does not rely solely on "free memory" shown by `free` or `kubectl top` to evaluate placement.
 
-Requests giúp lập kế hoạch tài nguyên trong một hệ thống có usage biến thiên. Nhưng nếu requests nhỏ hơn nhu cầu thực quá nhiều, node có thể **quá tải lúc runtime** mặc dù scheduler đã đặt Pod hợp lệ.
+Requests enable resource planning in a system with fluctuating usage. However, if requests are far lower than actual demand, the node can become **overloaded at runtime** even though the scheduler placed the Pods validly.
 
 ---
 
-## 5. Pod effective requests: app, init container và overhead
+## 5. Pod Effective Requests: App, Init Containers, and Overhead
 
-Một lỗi khi sizing là cộng các container không đúng cách.
+A common sizing mistake is summing containers incorrectly.
 
-### 5.1. Trường hợp chỉ có app containers
+### 5.1. App Containers Only
 
-Với các container ứng dụng chạy đồng thời:
+For application containers running concurrently:
 
 | Container | CPU request | Memory request |
 | --- | ---: | ---: |
 | `api` | `300m` | `256Mi` |
 | `proxy` | `100m` | `64Mi` |
-| **Tổng app** | **`400m`** | **`320Mi`** |
+| **App total** | **`400m`** | **`320Mi`** |
 
-Trong trường hợp đơn giản không có init, native sidecar hay overhead đặc biệt, Pod request cơ sở là tổng requests của các app containers.
+In the simple case without init containers, native sidecars, or special overhead, the baseline Pod request is the sum of the app containers' requests.
 
-### 5.2. Init container thông thường chạy tuần tự
+### 5.2. Regular Init Containers Running Sequentially
 
-Giả sử cùng Pod có init `prepare-data`:
+Suppose the same Pod has an init container `prepare-data`:
 
 ```yaml
 initContainers:
@@ -383,77 +383,77 @@ initContainers:
         memory: "512Mi"
 ```
 
-Init này thường chạy và kết thúc **trước** app containers. Với mô hình đơn giản **chỉ có init container thông thường**:
+This init container normally runs and finishes **before** the app containers start. In the simple model with **only regular init containers**:
 
 ```text
-App requests tổng: CPU 400m, Memory 320Mi
-Init requests:     CPU 800m, Memory 512Mi
+Total app requests: CPU 400m, Memory 320Mi
+Init requests:      CPU 800m, Memory 512Mi
 
-Effective request cơ bản:
+Basic effective request:
   CPU    = max(400m, 800m)   = 800m
   Memory = max(320Mi, 512Mi) = 512Mi
 ```
 
-Vì cần node đủ cho **giai đoạn init**, một Pod có app chỉ cần 320Mi vẫn có thể `Pending` nếu init yêu cầu 512Mi nhưng node không đáp ứng.
+Because the node must be large enough for the **init phase**, a Pod whose app only needs 320Mi can still stay `Pending` if the init container requests 512Mi and no node satisfies it.
 
-Nếu có nhiều init container thông thường chạy tuần tự, phép tính cơ sở lấy **giá trị lớn nhất theo từng resource** trong các init, so với tổng app containers. Không cộng máy móc mọi init như thể chúng cùng chạy.
+If there are multiple sequential regular init containers, the baseline calculation takes the **maximum per resource** across the init containers, compared against the sum of app containers. Do not mechanically sum every init container as if they ran simultaneously.
 
-### 5.3. Native sidecar/restartable init container cần xét riêng
+### 5.3. Native Sidecar / Restartable Init Containers Require Separate Handling
 
-Kubernetes có cơ chế native sidecar qua một **restartable init container** (`initContainers[]` với `restartPolicy: Always`) trên các phiên bản hỗ trợ. Container này có thể **tiếp tục chạy khi app containers chạy**, nên không thể áp dụng phép tính “max một init tuần tự” cho mọi trường hợp.
+Kubernetes supports native sidecars via a **restartable init container** (`initContainers[]` with `restartPolicy: Always`) on supported versions. This container can **keep running alongside app containers**, so the "max of one sequential init" calculation cannot be applied across the board.
 
-Pod effective requests khi có restartable init container phải xét **tài nguyên tích lũy của các sidecar còn sống trong từng giai đoạn** và các app containers, theo thuật toán Kubernetes phù hợp với version.
+Pod effective requests when restartable init containers are present must account for **cumulative resources of sidecars still alive in each phase** together with app containers, according to the Kubernetes algorithm for the cluster version.
 
-**Không dùng quy tắc `max(sum(app), max(init))` như một công thức tuyệt đối cho mọi kiểu Pod.** Với cấu hình phức tạp, đọc resource request thực tế/Pod status và tài liệu tương ứng phiên bản cluster.
+**Do not treat `max(sum(app), max(init))` as an absolute rule for every Pod type.** For complex configurations, inspect the effective resource request/Pod status and documentation matching your cluster version.
 
-### 5.4. Pod overhead và RuntimeClass
+### 5.4. Pod Overhead and RuntimeClass
 
-Một Pod có thể có overhead được tính theo RuntimeClass và cơ chế `PodOverhead` nếu nền tảng hỗ trợ/cấu hình. Overhead đóng góp vào resource planning; nó không xuất hiện như một app container thông thường.
+A Pod can have overhead accounted for via RuntimeClass and the `PodOverhead` mechanism if supported/configured by the platform. Overhead contributes to resource planning; it does not appear as a standard app container.
 
-Với cluster có sandbox runtime hoặc môi trường cô lập đặc thù, phải tính đến overhead khi sizing. Không cho rằng tổng requests trong danh sách app containers luôn bằng đúng toàn bộ tài nguyên scheduler xét.
+In clusters with sandboxed runtimes or specialized isolation environments, overhead must be factored into sizing. Do not assume the sum of requests in the app container list always equals the full resource footprint the scheduler evaluates.
 
 ---
 
-## 6. CPU request: ưu tiên tương đối khi có cạnh tranh
+## 6. CPU Request: Relative Priority Under Contention
 
-CPU là tài nguyên **compressible** theo nghĩa ứng dụng thường có thể bị giảm lượng CPU được cấp trong một khoảng thời gian thay vì lập tức bị kill.
+CPU is a **compressible** resource in the sense that an application can generally have its allocated CPU time reduced for a period rather than being killed immediately.
 
-### 6.1. Requests ảnh hưởng phân phối CPU
+### 6.1. Requests Influence CPU Distribution
 
-Khi nhiều container cạnh tranh CPU trên node, CPU requests ảnh hưởng cách hệ thống phân phối CPU tương đối qua cơ chế scheduling/shares/weight.
+When multiple containers compete for CPU on a node, CPU requests influence how the system distributes CPU relatively via scheduling/shares/weights.
 
-Ví dụ cùng một vùng tài nguyên đang tranh chấp:
+Example within the same contended resource pool:
 
 ```text
 Container A CPU request = 200m
 Container B CPU request = 600m
 ```
 
-Trong điều kiện đơn giản, B có trọng số CPU cao hơn A. Nhưng **không có hợp đồng** rằng A luôn nhận chính xác 25% và B luôn nhận 75% CPU trên mọi node, vì còn:
+Under simple conditions, B has a higher CPU weight than A. However, there is **no contract** that A always receives exactly 25% and B always receives 75% CPU on every node, because other factors apply:
 
-- CPU limit của từng container.
-- CPU đang rảnh và workload khác.
-- Cgroup implementation và scheduler kernel.
-- CPU manager policy, cpuset và hệ điều hành.
-- Số lượng core, topology và workload scheduling.
+- Each container's CPU limit.
+- Idle CPU and other workloads.
+- Cgroup implementation and kernel scheduler.
+- CPU manager policy, cpuset, and OS.
+- Core count, topology, and workload scheduling.
 
-CPU request không “đóng dấu” một core vật lý riêng cho Pod trong cấu hình thông thường.
+A CPU request does not "pin" a dedicated physical core to the Pod in standard configurations.
 
-### 6.2. Requests có bảo đảm hiệu năng không?
+### 6.2. Do Requests Guarantee Performance?
 
-Nếu scheduler đặt Pod trên node đủ allocatable theo requests, node đã được planning để đáp ứng yêu cầu resource **theo mô hình capacity**. Nhưng latency thực còn phụ thuộc application concurrency, CPU contention, throttling, I/O, GC và network.
+If the scheduler places a Pod on a node with sufficient allocatable capacity for its requests, the node has been planned to meet the resource request **under the capacity model**. However, actual latency still depends on application concurrency, CPU contention, throttling, I/O, GC, and network.
 
-Nếu CPU usage thực luôn 800m trong khi request chỉ 100m, Pod có thể nhận CPU khi node rảnh; khi node đông, độ trễ có thể tăng rõ vì request thấp không phản ánh nhu cầu.
+If actual CPU usage is consistently 800m while the request is only 100m, the Pod may get CPU when the node is idle; when the node gets busy, latency can degrade sharply because the low request fails to reflect demand.
 
-Hãy dùng **đo lường thực tế** để đặt request thay vì coi request là giá trị trang trí chỉ để scheduler cho qua.
+Use **actual measurements** to set requests rather than treating requests as decorative numbers just to get past the scheduler.
 
 ---
 
-## 7. CPU limit: throttling khác memory OOM
+## 7. CPU Limit: Throttling Differs From Memory OOM
 
-### 7.1. Điều gì xảy ra khi CPU vượt limit?
+### 7.1. What Happens When CPU Exceeds the Limit?
 
-Giả sử:
+Suppose:
 
 ```yaml
 requests:
@@ -462,28 +462,28 @@ limits:
   cpu: "500m"
 ```
 
-Khi app có thêm traffic và muốn dùng trung bình 1 core trong thời gian dài, CPU limit 500m có thể khiến hệ thống giới hạn thời gian chạy CPU của container trong chu kỳ quota. Container **không bị kill chỉ vì muốn sử dụng CPU cao hơn limit** theo cơ chế thông thường; nó bị **throttled**.
+When the app receives more traffic and wants to use an average of 1 core over an extended period, the 500m CPU limit can cause the system to restrict the container's CPU execution time within each quota period. The container is **not killed solely for wanting to use more CPU than its limit** under normal mechanisms; it is **throttled**.
 
-Biểu hiện:
+Symptoms:
 
-- Latency P95/P99 tăng, đặc biệt khi tải cao.
-- Throughput thấp hơn kỳ vọng.
-- Queue nội bộ hoặc thread pool backlog tăng.
-- JVM GC/compilation chậm, warm-up kéo dài.
-- Startup/readiness/liveness có thể timeout dù code không lỗi.
-- Metrics CPU throttling tăng nếu stack quan sát cung cấp dữ liệu.
+- Higher P95/P99 latency, especially under high load.
+- Lower throughput than expected.
+- Growing internal queues or thread pool backlogs.
+- Slow JVM GC/compilation and prolonged warm-up.
+- Startup/readiness/liveness probes may time out even without code bugs.
+- CPU throttling metrics rise if the observability stack provides that data.
 
-### 7.2. CPU limit không phải một tốc độ bảo đảm tuyệt đối
+### 7.2. CPU Limit Is Not an Absolute Guaranteed Speed
 
-Giới hạn như `500m` thường tương ứng khoảng 0,5 CPU trung bình trong cơ chế quota, nhưng **không đảm bảo process luôn có chính xác 0,5 core vật lý**. Số CPU thực dùng trong một khoảng ngắn và cách Linux scheduler phân phối còn phụ thuộc cgroup period, node load và runtime.
+A limit like `500m` generally corresponds to about 0.5 CPU on average under the quota mechanism, but **does not guarantee the process always has exactly 0.5 physical core**. Actual CPU consumed over a short interval and how the Linux scheduler distributes it also depend on the cgroup period, node load, and runtime.
 
-Một ứng dụng đa luồng có thể dùng nhiều core trong phần ngắn của quota rồi bị throttle, khiến tail latency xấu hơn dự đoán từ CPU usage trung bình. Nếu app latency-sensitive, cần đo throttling ở cấp cgroup thay vì chỉ nhìn mức CPU trung bình theo phút.
+A multithreaded application can consume multiple cores during a brief slice of the quota period and then get throttled, making tail latency worse than average CPU usage would predict. For latency-sensitive apps, measure throttling at the cgroup level rather than looking only at per-minute average CPU usage.
 
-### 7.3. Khi nào có thể không đặt CPU limit?
+### 7.3. When Might You Omit a CPU Limit?
 
-Một số tổ chức chọn **đặt CPU request hợp lý nhưng không đặt CPU limit** cho workload nhạy latency, để ứng dụng có thể tận dụng CPU rảnh thay vì bị quota throttling.
+Some organizations choose to **set an appropriate CPU request without setting a CPU limit** for latency-sensitive workloads, allowing the app to utilize idle CPU instead of hitting quota throttling.
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -494,50 +494,50 @@ resources:
     memory: "512Mi"
 ```
 
-Không có `limits.cpu` trong ví dụ. **Không có nghĩa được độc quyền CPU vô hạn**: node vẫn hữu hạn, requests/shares và các policy khác còn áp dụng. Cách tiếp cận này cũng có thể bị cấm bởi LimitRange/ResourceQuota hoặc yêu cầu quản trị tài nguyên của tổ chức.
+There is no `limits.cpu` in this example. That **does not mean unlimited CPU monopoly**: the node is still finite, and requests/shares and other policies still apply. This approach may also be prohibited by LimitRange/ResourceQuota or organizational resource governance requirements.
 
-**Không xóa CPU limit chỉ vì thấy throttling** khi chưa xem quota, fairness, multitenancy, capacity, workloads lân cận và policy cluster.
+**Do not remove a CPU limit simply because you see throttling** without checking quotas, fairness, multitenancy, capacity, neighboring workloads, and cluster policies.
 
-### 7.4. Tương tác CPU request/limit với startup probe
+### 7.4. Interaction Between CPU Request/Limit and Startup Probe
 
-Một Java service cần CPU nhiều khi startup nhưng ổn định ở mức thấp sau đó. Nếu CPU limit quá chặt:
+A Java service needs heavy CPU during startup but settles to a low level afterward. If the CPU limit is too tight:
 
-- Lúc warm-up, container bị throttle.
-- Khởi động lâu hơn.
-- Startup probe có thể vượt ngân sách, kubelet restart.
-- Các lần restart lại tiêu thụ CPU, dẫn đến một vòng thất bại kéo dài.
+- During warm-up, the container gets throttled.
+- Startup takes longer.
+- The startup probe may exceed its budget, so the kubelet restarts the container.
+- Repeated restarts consume more CPU, causing a prolonged failure loop.
 
-Giải pháp cần đo CPU throttling và thời gian startup. Có thể tăng CPU limit phù hợp, tối ưu startup hoặc điều chỉnh ngưỡng startup probe có dữ liệu; **không chỉ tăng failureThreshold để che vấn đề sizing**.
+The fix requires measuring CPU throttling and startup time. You can increase the CPU limit appropriately, optimize startup, or adjust startup probe thresholds based on data; **do not just raise `failureThreshold` to mask a sizing problem**.
 
 ---
 
-## 8. Memory request và limit: khác biệt quan trọng hơn CPU
+## 8. Memory Request and Limit: More Critical Differences Than CPU
 
-### 8.1. Memory request không đặt sẵn một vùng RAM riêng cố định
+### 8.1. Memory Request Does Not Pre-Allocate a Fixed Dedicated RAM Region
 
-Với:
+With:
 
 ```yaml
 requests:
   memory: "128Mi"
 ```
 
-Scheduler dùng 128Mi trong tính toán placement; node và kubelet có các cơ chế quản lý/eviction liên quan khi memory pressure.
+The scheduler uses 128Mi in placement calculations; the node and kubelet have management/eviction mechanisms involved during memory pressure.
 
-Nhưng một container **không bị buộc chỉ dùng 128Mi**. Nếu không có memory limit thấp hơn, ứng dụng có thể dùng nhiều hơn request khi tài nguyên vật lý còn cho phép.
+However, a container is **not forced to use only 128Mi**. Without a lower memory limit, the application can consume more than its request when physical resources allow.
 
-**Cảnh báo:** Vượt request không tự động khiến container bị OOM kill. Memory pressure và memory limit có cơ chế riêng.
+**Warning:** Exceeding a request does not automatically trigger an OOM kill on the container. Memory pressure and memory limits operate through distinct mechanisms.
 
-### 8.2. Memory limit có thể dẫn tới OOMKilled
+### 8.2. Memory Limit Can Lead to OOMKilled
 
-Với:
+With:
 
 ```yaml
 limits:
   memory: "256Mi"
 ```
 
-Nếu process yêu cầu memory vượt phạm vi được runtime/kernel cho phép, nó có thể bị chặn cấp phát hoặc bị OOM kill. Kubelet ghi nhận trạng thái container, thường có:
+If the process requests memory beyond what the runtime/kernel permits, allocation may be blocked or the process may be OOM killed. The kubelet records container status, commonly showing:
 
 ```text
 Last State: Terminated
@@ -545,13 +545,13 @@ Reason:     OOMKilled
 Exit Code:  137
 ```
 
-Đây là **đầu ra thường gặp**, không phải cam kết mọi OOM đều có exit code 137 hoặc mọi exit 137 chắc chắn là OOM. Một tiến trình cũng có thể nhận SIGKILL vì nguyên nhân khác. Cần xem `reason`, Events, kernel/node metrics và logs.
+This is a **common output**, not a guarantee that every OOM produces exit code 137 or that every exit code 137 is definitely an OOM. A process can also receive SIGKILL for other reasons. Check `reason`, Events, kernel/node metrics, and logs.
 
-Memory limit không hoạt động giống CPU throttle: kernel không thể đơn giản “cho process dùng RAM chậm lại” để ngăn mọi allocation. Với memory exhaustion, kết quả có thể là **kill/restart**, ảnh hưởng availability và dữ liệu trong memory.
+A memory limit does not behave like CPU throttling: the kernel cannot simply "let the process use RAM more slowly" to prevent every allocation. With memory exhaustion, the outcome can be a **kill/restart**, affecting availability and in-memory data.
 
-### 8.3. Vì sao ứng dụng Java dễ vượt memory limit dù heap nhỏ?
+### 8.3. Why Java Applications Easily Exceed Memory Limits Even With a Small Heap
 
-Bộ nhớ container không chỉ là Java heap:
+Container memory is not only the Java heap:
 
 ```text
 Container memory usage
@@ -560,90 +560,90 @@ Container memory usage
   ├── Thread stacks
   ├── Direct buffers / off-heap
   ├── JIT code cache
-  ├── Native libraries và runtime allocations
-  ├── Một phần page cache / memory accounting
-  └── Các thành phần khác tùy môi trường
+  ├── Native libraries and runtime allocations
+  ├── Portion of page cache / memory accounting
+  └── Other components depending on environment
 ```
 
-Nếu limit là `512Mi` và đặt `-Xmx512m`, JVM còn cần memory native khác; nguy cơ OOMKilled là rõ. Thiết kế heap có headroom cho non-heap, chú ý phiên bản JVM và container awareness.
+If the limit is `512Mi` and `-Xmx512m` is set, the JVM still needs other native memory; the risk of `OOMKilled` is clear. Design the heap with headroom for non-heap usage, paying attention to JVM version and container awareness.
 
-Với Node.js, Go, Python, Rust hoặc các runtime khác, vẫn phải tính memory peak, buffers, mmap/page cache và overhead phù hợp.
+With Node.js, Go, Python, Rust, or other runtimes, you must still account for peak memory, buffers, mmap/page cache, and appropriate overhead.
 
-### 8.4. Memory request thấp khiến scheduler overcommit ra sao?
+### 8.4. How Low Memory Requests Cause Scheduler Overcommit
 
-Giả sử node còn 4Gi allocatable và có 12 Pod, mỗi Pod request `256Mi`:
+Suppose a node has 4Gi allocatable remaining and holds 12 Pods, each requesting `256Mi`:
 
 ```text
 12 × 256Mi = 3072Mi
 ```
 
-Scheduler thấy tổng requests trong phạm vi hợp lý. Nhưng nếu mỗi Pod thực dùng gần `512Mi`:
+The scheduler sees total requests within acceptable bounds. However, if each Pod actually consumes nearly `512Mi`:
 
 ```text
 12 × 512Mi = 6144Mi
 ```
 
-Tổng usage có thể vượt memory vật lý có sẵn; kubelet/kernel phải ứng phó với memory pressure, eviction hoặc OOM. Scheduler **không** quay lại “hủy placement” trước đó vì usage tăng.
+Total usage can exceed available physical memory; the kubelet/kernel must respond with memory pressure handling, eviction, or OOM. The scheduler does **not** go back and "undo placement" afterward because usage increased.
 
-Đây là ví dụ **overcommit do requests thấp hơn nhu cầu thực**, không phải lỗi của scheduler.
+This is an example of **overcommit caused by requests set lower than actual demand**, not a scheduler bug.
 
-### 8.5. Memory limits không bảo đảm một ứng dụng không bao giờ OOM
+### 8.5. Memory Limits Do Not Guarantee an App Will Never OOM
 
-Ngay cả khi limit đặt cao, ứng dụng có thể:
+Even with a high limit, an application can:
 
 - Leak memory.
-- Có peak đột biến chưa được đo trong load test.
-- Nhiều process trong cùng container vượt limit.
-- Bị ảnh hưởng bởi memory pressure toàn node hoặc cấu hình cgroup.
-- Chạy cùng Pod/container phụ trợ tiêu thụ memory khác.
-- Gặp OOM khi thay đổi batch size, traffic hoặc cache.
+- Experience sudden spikes not measured during load testing.
+- Have multiple processes inside the same container exceed the limit.
+- Be affected by node-wide memory pressure or cgroup settings.
+- Run alongside auxiliary containers/Pods consuming other memory.
+- Encounter OOM when batch size, traffic, or cache settings change.
 
-Cần đo memory working set, peak, allocation rate, GC và node pressure cùng trạng thái container. **Tăng limit mù quáng** có thể đẩy rủi ro từ một Pod sang cả node.
+Measure memory working set, peak, allocation rate, GC, and node pressure alongside container status. **Blindly increasing limits** can shift risk from a single Pod to the entire node.
 
 ---
 
-## 9. `OOMKilled`, `Evicted` và `FailedScheduling` khác nhau
+## 9. `OOMKilled`, `Evicted`, and `FailedScheduling` Differ
 
-Ba triệu chứng này thường bị trộn thành “thiếu RAM”, nhưng yêu cầu hành động khác nhau.
+These three symptoms are often lumped together as "out of RAM," yet they require different actions.
 
-| Triệu chứng | Thời điểm | Tầng quyết định | Cần xem trước |
+| Symptom | When it occurs | Decision layer | What to inspect first |
 | --- | --- | --- | --- |
-| `FailedScheduling: Insufficient memory` | Trước khi Pod được gán node | Scheduler | Requests, node allocatable, quota/affinity, Pod effective requests |
-| Container `OOMKilled` | Trong lúc container chạy | Kernel/runtime cgroup, kubelet báo trạng thái | Memory limit, usage peak, application allocations |
-| Pod `Evicted` do memory pressure | Trong lúc node bị áp lực tài nguyên | Kubelet eviction manager theo điều kiện node | Node memory pressure, usage vượt requests, Pod priority/QoS |
-| `CrashLoopBackOff` sau OOM | Sau các lần container restart | Kubelet restart/backoff | `lastState.reason=OOMKilled`, logs và workload sizing |
+| `FailedScheduling: Insufficient memory` | Before the Pod is assigned to a node | Scheduler | Requests, node allocatable, quota/affinity, Pod effective requests |
+| Container `OOMKilled` | While the container is running | Kernel/runtime cgroup, kubelet reports status | Memory limit, peak usage, application allocations |
+| Pod `Evicted` due to memory pressure | While the node is under resource pressure | Kubelet eviction manager per node conditions | Node memory pressure, usage above requests, Pod priority/QoS |
+| `CrashLoopBackOff` after OOM | After repeated container restarts | Kubelet restart/backoff | `lastState.reason=OOMKilled`, logs, and workload sizing |
 
-### 9.1. `OOMKilled` không luôn làm Pod bị xóa
+### 9.1. `OOMKilled` Does Not Always Delete the Pod
 
-Với Deployment `restartPolicy: Always`, nếu container bị OOMKilled, kubelet thường có thể restart **container trong cùng Pod**. Lúc đó:
+With a Deployment's `restartPolicy: Always`, if a container is `OOMKilled`, the kubelet can usually restart **the container within the same Pod**. At that time:
 
-- Pod name/UID có thể giữ nguyên.
-- `restartCount` tăng.
-- `lastState.terminated.reason` có thể là `OOMKilled`.
-- Readiness có thể mất trong lúc container restart.
-- Lỗi lặp lại có thể hiển thị `CrashLoopBackOff`.
+- The Pod name/UID may remain unchanged.
+- `restartCount` increases.
+- `lastState.terminated.reason` may be `OOMKilled`.
+- Readiness may be lost while the container restarts.
+- Repeated failures may show `CrashLoopBackOff`.
 
-Nếu Pod bị evict hoặc node lỗi, Deployment/ReplicaSet có thể cần tạo **Pod mới** thay thế; tên/IP thường khác.
+If a Pod is evicted or a node fails, the Deployment/ReplicaSet may need to create a **new replacement Pod**; its name/IP usually changes.
 
-### 9.2. Eviction có khác OOM limit không?
+### 9.2. Is Eviction Different From Memory Limit OOM?
 
-**Memory limit OOM:** container vượt giới hạn cấp container và hệ thống thực thi ràng buộc memory.
+**Memory limit OOM:** A container exceeds its container-level limit and the system enforces the memory constraint.
 
-**Node-pressure eviction:** node thiếu tài nguyên ở phạm vi node; kubelet có thể chọn Pod để evict theo điều kiện và chính sách, xét priority, usage so với requests và các yếu tố liên quan. QoS có mối liên hệ với eviction, nhưng **không phải thứ tự tuyệt đối chỉ dựa trên tên QoS**.
+**Node-pressure eviction:** The node runs low on node-wide resources; the kubelet may select Pods to evict according to conditions and policy, considering priority, usage relative to requests, and related factors. QoS is related to eviction, but it is **not an absolute ordering based solely on the QoS name**.
 
-Không kết luận “Guaranteed không bao giờ bị evict” hoặc “BestEffort luôn bị evict trước trong mọi hoàn cảnh”: scheduler, PriorityClass, resource usage so với request, local-storage/disk pressure và các trường hợp đặc biệt đều ảnh hưởng.
+Do not conclude "Guaranteed is never evicted" or "BestEffort is always evicted first in every situation": the scheduler, PriorityClass, resource usage relative to request, local-storage/disk pressure, and special cases all affect the outcome.
 
-### 9.3. Đọc bằng chứng
+### 9.3. Reading Evidence
 
 ```bash
 kubectl -n compute-lab get pods -o wide
-kubectl -n compute-lab describe pod TEN_POD
-kubectl -n compute-lab get pod TEN_POD -o yaml
-kubectl describe node TEN_NODE
+kubectl -n compute-lab describe pod POD_NAME
+kubectl -n compute-lab get pod POD_NAME -o yaml
+kubectl describe node NODE_NAME
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Lệnh đọc Events ở tất cả namespace có thể cần quyền cluster-wide; nếu không có, chỉ đọc namespace được cấp phép:
+Reading Events across all namespaces may require cluster-wide permissions; if you lack them, read only permitted namespaces:
 
 ```bash
 kubectl -n compute-lab get events --sort-by=.lastTimestamp
@@ -651,15 +651,15 @@ kubectl -n compute-lab get events --sort-by=.lastTimestamp
 
 ---
 
-## 10. Các lớp QoS: Guaranteed, Burstable và BestEffort
+## 10. QoS Classes: Guaranteed, Burstable, and BestEffort
 
-Kubernetes phân loại Pod theo **Quality of Service (QoS)** dựa trên cấu hình requests/limits của container.
+Kubernetes classifies Pods by **Quality of Service (QoS)** based on container requests/limits configurations.
 
 ### 10.1. Guaranteed
 
-Đối với cấu hình container-level thông thường, Pod thuộc `Guaranteed` khi **mọi container liên quan** có CPU và memory requests, limits và các giá trị tương ứng **bằng nhau**, thỏa các điều kiện QoS.
+For standard container-level configurations, a Pod is `Guaranteed` when **every relevant container** specifies CPU and memory requests and limits, and the corresponding values are **equal**, satisfying QoS conditions.
 
-Ví dụ một app container:
+Example for a single app container:
 
 ```yaml
 resources:
@@ -671,13 +671,13 @@ resources:
     memory: "256Mi"
 ```
 
-Cách này giúp yêu cầu và giới hạn nhất quán, giảm overcommit theo nghĩa requests/limits. Nhưng CPU limit bằng request có thể gây throttling, và **Guaranteed vẫn có thể bị tác động bởi sự cố node, lỗi app hoặc OOM**.
+This keeps requests and limits consistent, reducing overcommit in terms of requests/limits. However, setting CPU limit equal to request can cause throttling, and **Guaranteed Pods can still be impacted by node failures, app bugs, or OOM**.
 
 ### 10.2. Burstable
 
-Pod có một số requests/limits nhưng không đủ điều kiện Guaranteed thường là `Burstable`.
+A Pod that specifies some requests/limits without meeting the Guaranteed criteria is generally `Burstable`.
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -689,13 +689,13 @@ resources:
     memory: "512Mi"
 ```
 
-Đây là lựa chọn phổ biến: container được dự trù mức tải cơ sở và có chỗ tăng usage theo giới hạn. Tuy nhiên requests quá thấp dễ tăng nguy cơ runtime contention.
+This is a common choice: containers reserve a baseline load level and have room to burst usage up to their limits. However, overly low requests increase the risk of runtime contention.
 
 ### 10.3. BestEffort
 
-Pod không khai báo CPU/memory requests hoặc limits cho các container theo điều kiện phân loại có thể thuộc `BestEffort`.
+A Pod that does not declare CPU/memory requests or limits on its containers according to classification rules can be assigned `BestEffort`.
 
-Ví dụ:
+Example:
 
 ```yaml
 containers:
@@ -704,40 +704,40 @@ containers:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Chỉ đúng **khi không có admission/LimitRange làm mặc định thêm requests/limits** và không có cấu hình khác thay đổi phân loại. BestEffort dễ bị ảnh hưởng khi node bị resource pressure; nó không phải lựa chọn mặc định an toàn cho workload quan trọng.
+This holds true **only when no admission/LimitRange injects default requests/limits** and no other configuration alters classification. BestEffort Pods are vulnerable when a node faces resource pressure; they are not a safe default for critical workloads.
 
-### 10.4. Không phải QoS do gõ nhãn thủ công
+### 10.4. QoS Is Not Set by Manually Typing a Field
 
-Bạn **không đặt** `status.qosClass` trực tiếp vào manifest để ép QoS. Kubelet/Kubernetes xác định QoS từ các yêu cầu tài nguyên và quy tắc tương ứng.
+You **do not set** `status.qosClass` directly in a manifest to force QoS. Kubelet/Kubernetes determines QoS from resource requirements and applicable rules.
 
-Kiểm tra:
+Check it:
 
 ```bash
-kubectl -n compute-lab get pod TEN_POD \
+kubectl -n compute-lab get pod POD_NAME \
   -o jsonpath='{.status.qosClass}{"\n"}'
 ```
 
-Nếu có sidecar, init container, defaulting hoặc tính năng pod-level resource đặc thù, phải xem Pod spec đã được API lưu thật và khả năng cluster, không chỉ một container được viết trong file nguồn.
+When sidecars, init containers, defaulting, or specialized pod-level resource features are involved, inspect the Pod spec actually stored by the API and cluster capabilities, not just one container written in a source file.
 
-### 10.5. QoS có liên quan nhưng không thay thế PriorityClass
+### 10.5. QoS Is Related to but Does Not Replace PriorityClass
 
-`PriorityClass` là một cơ chế riêng ảnh hưởng scheduling/preemption và có vai trò trong eviction. Không suy ra “Guaranteed luôn thắng mọi Burstable” nếu bỏ qua priority và thực tế resource usage so với requests.
+`PriorityClass` is a separate mechanism affecting scheduling/preemption and plays a role in eviction. Do not deduce "Guaranteed always beats every Burstable Pod" while ignoring priority and actual resource usage relative to requests.
 
-Để vận hành an toàn:
+For safe operations:
 
-- Đặt requests phản ánh tải thực tế.
-- Đặt memory limit tránh phá vỡ node, nhưng có headroom.
-- Đánh giá CPU limit theo latency/multitenancy.
-- Dùng PriorityClass có chủ đích theo policy tổ chức.
-- Quan sát node pressure và không dựa vào một nhãn QoS duy nhất.
+- Set requests reflecting actual load.
+- Set memory limits to prevent destabilizing the node, while leaving headroom.
+- Evaluate CPU limits based on latency/multitenancy needs.
+- Use `PriorityClass` deliberately according to organizational policy.
+- Monitor node pressure rather than relying on a single QoS label.
 
 ---
 
-## 11. Thiếu requests/limits: defaulting và policy của namespace
+## 11. Missing requests/limits: Defaulting and Namespace Policies
 
-### 11.1. Nếu chỉ khai báo limit mà bỏ request?
+### 11.1. What If Only a Limit Is Declared and Request Is Omitted?
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -746,15 +746,15 @@ resources:
     memory: "256Mi"
 ```
 
-Trong hành vi defaulting tiêu chuẩn của Kubernetes, khi có limit cho resource mà không có request tương ứng, request có thể được **mặc định bằng limit** nếu admission/policy khác chưa đặt giá trị yêu cầu. `LimitRange` có thể thêm requests/limits mặc định của namespace hoặc ràng buộc khác.
+In standard Kubernetes defaulting behavior, when a limit is set for a resource without a corresponding request, the request can be **defaulted to equal the limit** if another admission/policy has not already set a request value. A `LimitRange` can also inject namespace default requests/limits or enforce other constraints.
 
-Hệ quả: bạn có thể tưởng “container không yêu cầu CPU” nhưng Pod live thực ra có `requests.cpu=500m`. Điều này ảnh hưởng scheduling và khả năng Pod Pending.
+Consequence: you might think "the container requests no CPU," yet the live Pod actually has `requests.cpu=500m`. This affects scheduling and the likelihood of the Pod staying `Pending`.
 
-**Luôn kiểm tra object đã được API lưu**, không suy đoán chỉ từ YAML đang xem.
+**Always inspect the object stored by the API**, rather than guessing from the YAML file alone.
 
-### 11.2. Nếu chỉ khai báo request mà bỏ limit?
+### 11.2. What If Only a Request Is Declared and Limit Is Omitted?
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -763,18 +763,18 @@ resources:
     memory: "128Mi"
 ```
 
-Nếu không có policy mặc định thêm limit:
+If no policy injects a default limit:
 
-- Scheduler xét requests.
-- Container không có limit CPU/memory tương ứng ở cấp container.
-- Khả năng sử dụng tài nguyên bị giới hạn bởi node, cgroup/policy chung và điều kiện runtime.
-- ResourceQuota/LimitRange hoặc admission có thể **yêu cầu** phải đặt limits, dẫn tới từ chối manifest.
+- The scheduler evaluates requests.
+- The container has no corresponding container-level CPU/memory limit.
+- Resource usage is bounded by the node, shared cgroup/policies, and runtime conditions.
+- A `ResourceQuota`, `LimitRange`, or admission policy may **require** limits to be set, rejecting the manifest.
 
-Đây không phải quy tắc “request luôn tự thành limit” trên mọi cluster.
+There is no rule that "requests automatically become limits" across all clusters.
 
-### 11.3. `LimitRange`: policy tài nguyên trong namespace
+### 11.3. `LimitRange`: Namespace Resource Policy
 
-Một ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -799,20 +799,20 @@ spec:
         memory: "2Gi"
 ```
 
-**Không tự apply ví dụ này nếu namespace lab là nơi dùng chung**, vì LimitRange ảnh hưởng việc tạo các Pod/container mới của nhiều workload trong namespace. Khi cấu hình thật, cần review với người quản trị platform.
+**Do not apply this example yourself if the lab namespace is shared**, because a LimitRange affects newly created Pods/containers across many workloads in that namespace. For real configurations, review with platform administrators.
 
-LimitRange có thể:
+A LimitRange can:
 
-- Đặt `default` và `defaultRequest`.
-- Ràng buộc `min`, `max` hoặc tỉ lệ request/limit theo chính sách.
-- Khiến Pod bị admission từ chối nếu không đáp ứng.
-- Gây khác biệt giữa manifest ban đầu và Pod live sau admission.
+- Set `default` and `defaultRequest`.
+- Enforce `min`, `max`, or request/limit ratios per policy.
+- Cause Pods to be rejected at admission if non-compliant.
+- Create differences between the initial manifest and the live Pod after admission.
 
-Điều quan trọng: LimitRange **không tự sửa requests/limits của tất cả Pod đang chạy** chỉ vì policy vừa thay đổi.
+Importantly: a LimitRange **does not retroactively modify requests/limits of all already-running Pods** simply because the policy changed.
 
-### 11.4. `ResourceQuota`: giới hạn tổng ở namespace
+### 11.4. `ResourceQuota`: Limiting Namespace Totals
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -829,99 +829,99 @@ spec:
     pods: "20"
 ```
 
-Đây là **một policy minh họa**, không phải thiết lập phải áp dụng cho lab. Quota kiểm soát tổng tài nguyên khai báo/đối tượng trong namespace theo cơ chế admission.
+This is an **illustrative policy**, not a setup you must apply for the lab. Quota controls total declared resources/objects in the namespace at admission.
 
-Khi quota hết:
+When quota is exhausted:
 
-- API có thể từ chối tạo Pod mới hoặc thay đổi làm vượt quota.
-- Deployment/Job vẫn khai báo số replica mong muốn nhưng controller không thể tạo đủ Pod.
-- Có thể thấy Events `FailedCreate`/thông báo quota.
-- Đây là **lỗi admission/quota**, không phải `FailedScheduling` trên một Pod đã được tạo và đang chờ node.
+- The API can reject new Pod creation or updates that exceed quota.
+- A Deployment/Job still declares its desired replica count, but the controller cannot create enough Pods.
+- `FailedCreate` Events/quota messages may appear.
+- This is an **admission/quota error**, not `FailedScheduling` on an already-created Pod waiting for a node.
 
-### 11.5. Bảng phân biệt
+### 11.5. Comparison Table
 
-| Cơ chế | Hoạt động ở lớp nào? | Tác động |
+| Mechanism | Layer where it operates | Effect |
 | --- | --- | --- |
 | Requests | Pod spec, scheduler | Placement/capacity planning |
 | Limits | Pod spec, runtime | CPU throttling, memory limit/OOM |
-| LimitRange | Namespace admission policy | Default/giới hạn requests và limits cho object mới |
-| ResourceQuota | Namespace admission policy | Giới hạn tổng requests/limits và các loại resource |
-| Node allocatable | Node status/scheduler | Ngân sách node được xét khi đặt Pod |
-| QoS | Thuộc tính Pod suy từ resources | Liên hệ với eviction và quản lý tài nguyên |
-| PriorityClass | Scheduling và disruption policy | Ưu tiên khi tranh nguồn lực, không tự tăng capacity |
+| LimitRange | Namespace admission policy | Defaults/bounds requests and limits for new objects |
+| ResourceQuota | Namespace admission policy | Limits total requests/limits and resource counts |
+| Node allocatable | Node status/scheduler | Node budget evaluated when placing Pods |
+| QoS | Pod attribute derived from resources | Related to eviction and resource management |
+| PriorityClass | Scheduling and disruption policy | Priority during contention; does not add capacity |
 
 ---
 
-## 12. HPA, VPA và autoscaling phụ thuộc requests thế nào?
+## 12. How Do HPA, VPA, and Autoscaling Depend on Requests?
 
-### 12.1. HPA dùng CPU utilization theo requests
+### 12.1. HPA Uses CPU Utilization Relative to Requests
 
-Với HPA sử dụng metric CPU utilization, utilization thường được tính trên **mức CPU sử dụng so với CPU request** của Pod/container phù hợp.
+For an HPA using a CPU utilization metric, utilization is typically calculated from **CPU usage relative to the CPU request** of the relevant Pod/container.
 
-Ví dụ minh họa:
-
-```text
-CPU request mỗi Pod = 200m
-CPU usage thực       = 300m
-CPU utilization      = 300m / 200m × 100% = 150%
-```
-
-Nếu HPA đặt target CPU utilization 60%, giá trị 150% có thể khiến HPA đề xuất tăng replicas theo công thức controller (còn tolerance, stabilization, min/max replicas, metrics availability và các chính sách khác).
-
-**Đừng hiểu 150% utilization là CPU đã vượt limit.** Đây là tỉ lệ so với **request**, không phải limit.
-
-### 12.2. HPA có thể gặp khó nếu thiếu CPU request
-
-Nếu HPA cấu hình CPU utilization cho Pod nhưng một số container không có CPU request theo điều kiện tính metric, controller có thể không xác định được utilization cần thiết cho việc scale.
-
-Ví dụ:
+Illustrative example:
 
 ```text
-Usage CPU = 200m
-Request CPU = không có
+CPU request per Pod = 200m
+Actual CPU usage    = 300m
+CPU utilization     = 300m / 200m × 100% = 150%
 ```
 
-Không thể suy ra tỷ lệ phần trăm usage/request có ý nghĩa. HPA có thể báo điều kiện liên quan thiếu requests/metrics. Khi đó cần đặt requests hoặc thay cách đo metrics phù hợp.
+If the HPA has a target CPU utilization of 60%, a value of 150% can prompt the HPA to propose increasing replicas per the controller formula (subject to tolerance, stabilization, min/max replicas, metrics availability, and other policies).
 
-Đừng thay mọi request thành `1m` chỉ để HPA có mẫu số — HPA sẽ thấy utilization rất lớn và scheduler không được planning đúng mức tải.
+**Do not interpret 150% utilization as CPU exceeding its limit.** This is a ratio relative to the **request**, not the limit.
 
-### 12.3. HPA tăng replicas, scheduler vẫn phải đặt Pod
+### 12.2. HPA Can Struggle If CPU Requests Are Missing
 
-HPA điều chỉnh `.spec.replicas` của Deployment/StatefulSet phù hợp. Mỗi Pod mới lại phải được scheduler xét requests và các ràng buộc node.
+If HPA is configured for CPU utilization on a Pod but some containers lack a CPU request under the metric calculation rules, the controller may be unable to compute the utilization needed for scaling.
+
+Example:
+
+```text
+CPU usage   = 200m
+CPU request = none
+```
+
+No meaningful usage/request percentage can be derived. HPA may report conditions indicating missing requests/metrics. In that case, set appropriate requests or switch to a suitable metric approach.
+
+Do not set every request to `1m` just to give HPA a denominator—HPA will observe huge utilization percentages and the scheduler will fail to plan actual load capacity.
+
+### 12.3. HPA Increases Replicas, Scheduler Still Must Place Pods
+
+HPA adjusts `.spec.replicas` on the corresponding Deployment/StatefulSet. Each new Pod must still have its requests and node constraints evaluated by the scheduler.
 
 ```mermaid
 flowchart LR
-    MET["CPU metrics"] --> HPA["HPA: đề xuất replicas"]
-    HPA --> DEP["Deployment desired replicas tăng"]
-    DEP --> POD["ReplicaSet tạo Pod mới"]
-    POD --> SCH["Scheduler xét requests/allocatable"]
-    SCH -->|"Đủ node"| READY["Pod Running / Ready nếu app khỏe"]
-    SCH -->|"Không đủ node"| PENDING["Pod Pending / FailedScheduling"]
+    MET["CPU metrics"] --> HPA["HPA: proposes replicas"]
+    HPA --> DEP["Deployment desired replicas increases"]
+    DEP --> POD["ReplicaSet creates new Pods"]
+    POD --> SCH["Scheduler checks requests/allocatable"]
+    SCH -->|"Sufficient nodes"| READY["Pod Running / Ready if app is healthy"]
+    SCH -->|"Insufficient nodes"| PENDING["Pod Pending / FailedScheduling"]
 ```
 
-Tăng desired replica không đảm bảo số **Ready replicas** tăng ngay; có thể cần cluster autoscaler/Karpenter hoặc thêm node nếu hạ tầng hỗ trợ.
+Increasing desired replicas does not guarantee **Ready replicas** increase immediately; cluster autoscaler/Karpenter or additional nodes may be needed if infrastructure supports it.
 
-### 12.4. VPA và quyền sở hữu trường
+### 12.4. VPA and Field Ownership
 
-Vertical Pod Autoscaler (VPA), nếu được cài và cấu hình, có thể đề xuất hoặc điều chỉnh requests/limits theo resource policy và phiên bản VPA.
+Vertical Pod Autoscaler (VPA), if installed and configured, can recommend or adjust requests/limits according to resource policy and VPA version.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **HPA:** thường thay số Pod replicas theo metrics.
-- **VPA:** thường ảnh hưởng sizing resource requests/limits của Pod.
-- **Cluster autoscaler/node provisioning:** điều chỉnh số node/capacity, không là HPA/VPA.
+- **HPA:** Typically adjusts Pod replica count based on metrics.
+- **VPA:** Typically affects Pod resource requests/limits sizing.
+- **Cluster autoscaler/node provisioning:** Adjusts node count/capacity, not HPA/VPA.
 
-Không mặc định Kubernetes cluster có VPA được cài sẵn. Nếu HPA và VPA cùng điều khiển trên CPU/memory utilization hoặc cùng field, cần thiết kế tránh vòng phản hồi mâu thuẫn và tuân theo hướng dẫn của stack cụ thể.
+Do not assume a Kubernetes cluster has VPA pre-installed. If HPA and VPA both act on CPU/memory utilization or the same fields, design policies to avoid conflicting feedback loops and follow your stack's guidelines.
 
 ---
 
-## 13. Rolling update và requests/limits
+## 13. Rolling Updates and Requests/Limits
 
-Đổi `resources` trong **Pod template** của Deployment thường tạo revision mới, vì Pod template thay đổi.
+Changing `resources` in a Deployment's **Pod template** usually creates a new revision because the Pod template changed.
 
-### 13.1. Ví dụ thay requests
+### 13.1. Example of Changing Requests
 
-Trước:
+Before:
 
 ```yaml
 resources:
@@ -933,7 +933,7 @@ resources:
     memory: "128Mi"
 ```
 
-Sau:
+After:
 
 ```yaml
 resources:
@@ -945,49 +945,49 @@ resources:
     memory: "256Mi"
 ```
 
-Các Pod đang chạy có thể được thay thế qua rolling update theo strategy; Pod mới cần scheduler xét **requests mới**. Không coi việc apply template là thao tác cập nhật cgroups của mọi container cũ ngay lập tức.
+Running Pods may be replaced through a rolling update per strategy; new Pods require the scheduler to evaluate the **new requests**. Do not treat applying the template as immediately updating cgroups on every old container.
 
-Một số phiên bản Kubernetes có hỗ trợ **in-place resize Pod resources** theo feature/API riêng; không giả định cluster của bạn luôn có tính năng đó. Quy trình phổ biến với Deployment vẫn là **đổi Pod template → rollout Pod mới**.
+Some Kubernetes versions support **in-place Pod resource resizing** via dedicated features/APIs; do not assume your cluster always has that capability. The standard Deployment workflow remains **update Pod template → roll out new Pods**.
 
-### 13.2. Khi `maxSurge` làm tài nguyên tăng tạm thời
+### 13.2. When `maxSurge` Temporarily Increases Resource Demand
 
-Deployment 3 replicas, mỗi Pod request:
+Deployment with 3 replicas, each Pod requesting:
 
 ```text
 CPU 500m
 Memory 256Mi
 ```
 
-Nếu rolling update cho phép thêm 1 Pod (`maxSurge: 1`), ở một giai đoạn cluster có thể cần chứa **bốn Pod**, với tổng requests app cơ bản:
+If the rolling update allows 1 extra Pod (`maxSurge: 1`), at some point the cluster may need to hold **four Pods**, with total basic app requests of:
 
 ```text
 CPU    = 4 × 500m  = 2000m
 Memory = 4 × 256Mi = 1024Mi
 ```
 
-Và nếu Pod mới có requests lớn hơn Pod cũ, phép tính cần tách **hai nhóm phiên bản**. Nếu node không đủ capacity cho surge, rollout có thể chờ Pod mới Pending. Chỉ tăng deadline của Deployment không giúp tạo thêm CPU/RAM vật lý.
+And if new Pods have higher requests than old Pods, the calculation must separate the **two version groups**. If nodes lack capacity for the surge, the rollout can stall with new Pods `Pending`. Simply increasing the Deployment deadline will not create additional physical CPU/RAM.
 
-### 13.3. `maxUnavailable` không sửa memory pressure
+### 13.3. `maxUnavailable` Does Not Fix Memory Pressure
 
-Giữ replicas Ready trong rolling update là mục tiêu controller, nhưng ứng dụng còn có thể bị OOM hoặc throttling khi node quá tải. `maxUnavailable: 0` không phải bảo đảm tuyệt đối zero downtime.
+Keeping Ready replicas during a rolling update is a controller goal, yet applications can still OOM or throttle when nodes are overloaded. `maxUnavailable: 0` is not an absolute guarantee of zero downtime.
 
-Trước release:
+Before a release:
 
-1. Tính tổng requests của Pod cũ và Pod mới ở đỉnh surge.
-2. Kiểm tra quota namespace và allocatable nodes.
-3. Kiểm tra readiness/startup/liveness probes không quá nhạy khi CPU bị cạnh tranh.
-4. Đo latency/error rate, CPU throttling, memory peak sau rollout.
-5. Có phương án rollback Pod template và nguồn manifest nhất quán.
+1. Calculate total requests of old and new Pods at peak surge.
+2. Check namespace quotas and node allocatable capacity.
+3. Verify readiness/startup/liveness probes are not overly sensitive under CPU contention.
+4. Measure latency/error rate, CPU throttling, and memory peak after rollout.
+5. Maintain a Pod template rollback plan and a consistent manifest source.
 
 ---
 
-## 14. Thực hành: Deployment có requests/limits rõ ràng
+## 14. Hands-on: Deployment With Explicit Requests/Limits
 
-Phần lab sử dụng NGINX để quan sát một workload đơn giản mà không tạo stress CPU/memory nguy hiểm. Sau đó thêm một Job CPU ngắn để thấy sự khác biệt giữa **request, limit và usage**.
+This lab uses NGINX to observe a simple workload without generating dangerous CPU/memory stress. It then adds a brief CPU Job to illustrate the difference between **request, limit, and usage**.
 
-> **An toàn:** Chỉ chạy trên cluster thử nghiệm và namespace riêng `compute-lab`. Kiểm tra context trước khi apply hoặc xóa. Không cố tình OOM trên node dùng chung; thí nghiệm gây memory pressure có thể làm các workload khác bị ảnh hưởng.
+> **Safety:** Run only on a test cluster and a dedicated namespace `compute-lab`. Check your context before applying or deleting. Do not intentionally trigger OOM on shared nodes; memory pressure experiments can disrupt other workloads.
 
-### 14.1. Chuẩn bị context và namespace
+### 14.1. Prepare Context and Namespace
 
 ```bash
 kubectl config current-context
@@ -1001,20 +1001,20 @@ kubectl auth can-i get pods -n compute-lab
 kubectl auth can-i create jobs.batch -n compute-lab
 ```
 
-Nếu namespace chưa tồn tại, các lệnh `can-i` theo namespace vẫn chỉ kiểm tra authorization; chúng không tạo tài nguyên và không đảm bảo admission/quota thành công.
+If the namespace does not exist yet, namespace-scoped `can-i` checks still only verify authorization; they do not create resources and do not guarantee admission/quota success.
 
-Tạo namespace riêng:
+Create a dedicated namespace:
 
 ```bash
 kubectl create namespace compute-lab
 kubectl get namespace compute-lab
 ```
 
-Nếu namespace đã tồn tại và không rõ quyền sở hữu, **không ghi đè hoặc xóa**. Dùng namespace lab khác được cấp quyền và thay đường dẫn namespace xuyên suốt bài.
+If the namespace already exists and ownership is unclear, **do not overwrite or delete it**. Use another authorized lab namespace and update the namespace path throughout the exercise.
 
 ### 14.2. Manifest `compute-demo.yaml`
 
-Lưu thành file YAML trên máy thực hành:
+Save as a YAML file on your lab machine:
 
 ```yaml
 apiVersion: apps/v1
@@ -1080,19 +1080,19 @@ spec:
       targetPort: http
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Hai Pod, mỗi Pod có một container `nginx`.
-- Mỗi Pod request **100m CPU + 64Mi RAM** cho placement cơ bản.
-- Giới hạn container là **500m CPU + 128Mi RAM**.
-- Tổng app container requests tối thiểu của hai Pod là **200m CPU + 128Mi RAM**; chưa tính Pod overhead hoặc workload khác.
-- Tổng limits của hai container là **1000m CPU + 256Mi RAM**, nhưng scheduler không dùng chúng làm dự trù placement cơ bản.
-- Container có readiness HTTP giúp chứng minh server chạy, nhưng không phải benchmark/đánh giá hiệu năng.
-- Service cung cấp đường HTTP nội bộ; không có LoadBalancer public.
+- Two Pods, each with one `nginx` container.
+- Each Pod requests **100m CPU + 64Mi RAM** for basic placement.
+- Container limits are **500m CPU + 128Mi RAM**.
+- Minimum total app container requests for the two Pods are **200m CPU + 128Mi RAM**, excluding Pod overhead or other workloads.
+- Total container limits are **1000m CPU + 256Mi RAM**, though the scheduler does not use them as the primary placement reservation.
+- The container has an HTTP readiness probe confirming the server runs, though it is not a performance benchmark.
+- The Service provides an internal HTTP route; there is no public LoadBalancer.
 
-**Chú ý image:** `nginx:stable-alpine` dùng cho học tập; tag có thể thay đổi. Production cần image kiểm thử/pin digest, securityContext phù hợp và policy artifact của tổ chức. Một số cluster có admission cấm user root/port đặc quyền, khi đó cần một image lab được phê duyệt, không tắt policy tùy tiện.
+**Image note:** `nginx:stable-alpine` is for learning; tags can change. Production requires tested/digest-pinned images, appropriate `securityContext`, and organizational artifact policies. Some clusters use admission rules disallowing root users or privileged ports; in that case use a platform-approved lab image instead of disabling policies.
 
-### 14.3. Kiểm tra và triển khai
+### 14.3. Validate and Deploy
 
 ```bash
 kubectl apply --dry-run=client -f compute-demo.yaml
@@ -1105,11 +1105,11 @@ kubectl -n compute-lab rollout status deployment/compute-web \
 kubectl -n compute-lab get deployments,pods,services -o wide
 ```
 
-Đầu ra mong đợi khi cluster đủ tài nguyên là Deployment `READY 2/2`, hai Pod `Running`/`Ready`, một Service ClusterIP.
+Expected output when the cluster has sufficient resources: Deployment `READY 2/2`, two Pods `Running`/`Ready`, and one ClusterIP Service.
 
-**Đừng suy ra Pod được schedule thành công chỉ vì API trả `deployment.apps/compute-web created`.** API chấp nhận object trước; scheduler và kubelet thực thi sau.
+**Do not conclude Pods were scheduled successfully merely because the API returned `deployment.apps/compute-web created`.** The API accepts the object first; the scheduler and kubelet act afterward.
 
-### 14.4. Đọc request và limit thực tế
+### 14.4. Inspect Actual Requests and Limits
 
 ```bash
 kubectl -n compute-lab get deployment compute-web -o yaml
@@ -1118,25 +1118,25 @@ kubectl -n compute-lab get pods -l app=compute-web \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .spec.containers[*]}{.name}{" cpuReq="}{.resources.requests.cpu}{" memReq="}{.resources.requests.memory}{" cpuLimit="}{.resources.limits.cpu}{" memLimit="}{.resources.limits.memory}{"\n"}{end}{end}'
 ```
 
-Việc xem **Pod live** giúp phát hiện admission/defaulting/injection đã thêm container hoặc chỉnh requests/limits khác với file nguồn hay chưa.
+Inspecting the **live Pod** reveals whether admission/defaulting/injection added containers or altered requests/limits compared to the source file.
 
-Kiểm tra QoS:
+Check QoS:
 
 ```bash
 kubectl -n compute-lab get pods -l app=compute-web \
   -o jsonpath='{range .items[*]}{.metadata.name}{" qos="}{.status.qosClass}{"\n"}{end}'
 ```
 
-Với hai container NGINX theo YAML đã khai báo (không có sidecar thêm và admission đặc biệt), QoS của Pod thường là **`Burstable`**, vì requests thấp hơn limits.
+For the two NGINX containers declared in YAML (with no injected sidecars or special admission rules), the Pod QoS is normally **`Burstable`**, because requests are lower than limits.
 
-### 14.5. Xem tài nguyên node
+### 14.5. Inspect Node Resources
 
 ```bash
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ```
 
-Trong `describe node`, tìm:
+In `describe node`, look for:
 
 ```text
 Capacity:
@@ -1144,13 +1144,13 @@ Allocatable:
 Allocated resources:
 ```
 
-Bảng `Allocated resources` trong `kubectl describe node` thường tổng hợp requests/limits của Pod trên node; chính requests cho biết ngân sách cấp phát. **Số allocated limits có thể vượt 100%** trong môi trường overcommit mà không tự chứng minh node đang dùng ngần ấy CPU/memory thật.
+The `Allocated resources` table in `kubectl describe node` summarizes Pod requests/limits on the node; requests indicate the allocated scheduling budget. **Allocated limits percentages can exceed 100%** in overcommitted environments without proving the node is actively consuming that much real CPU/memory.
 
-Xem `TEN_NODE` dựa trên cột `NODE` của `kubectl get pods -o wide`, không đoán tên.
+Obtain `NODE_NAME` from the `NODE` column of `kubectl get pods -o wide` rather than guessing.
 
-### 14.6. Xem usage qua Metrics API khi có
+### 14.6. View Usage via Metrics API When Available
 
-Nếu cluster có Metrics Server hoặc metrics API tương ứng:
+If the cluster has Metrics Server or a compatible metrics API:
 
 ```bash
 kubectl top nodes
@@ -1159,29 +1159,29 @@ kubectl -n compute-lab top pods \
   --containers
 ```
 
-Lệnh `kubectl top` là **quan sát usage gần thời điểm truy vấn**, không phải requests/limits. Nó có thể hiển thị CPU theo millicore và memory theo MiB, và cần Metrics API có sẵn. Nếu gặp lỗi như `Metrics API not available`, đó không mặc nhiên là lỗi Pod; tổ chức có thể dùng Prometheus/OpenTelemetry hoặc hệ thống khác.
+`kubectl top` shows **recent usage observations near query time**, not requests/limits. It can display CPU in millicores and memory in MiB, and requires an available Metrics API. An error such as `Metrics API not available` does not imply a Pod failure; an organization may use Prometheus/OpenTelemetry or another system.
 
-Không dùng một mẫu usage duy nhất để quyết định request; cần dữ liệu qua chu kỳ tải, P95/P99 và mức đỉnh.
+Do not use a single usage sample to choose requests; you need data across load cycles, P95/P99, and peaks.
 
-### 14.7. Test Service chỉ để xác minh ứng dụng
+### 14.7. Test the Service Only to Verify the Application
 
 ```bash
 kubectl -n compute-lab port-forward service/compute-web 8080:80
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/
 ```
 
-Port-forward phục vụ debug; nó **không** chứng minh load balancing, node capacity hay CPU limit là đủ. Dừng port-forward bằng `Ctrl+C`.
+Port-forward is for debugging; it **does not** prove load balancing, node capacity, or CPU limit sufficiency. Stop port-forward with `Ctrl+C`.
 
 ---
 
-## 15. Thực hành bổ sung: Job tiêu thụ CPU có giới hạn thời gian
+## 15. Additional Practice: Time-Bounded CPU-Consuming Job
 
-Một cách nhìn trực quan khác biệt requests/limits là chạy một tiến trình tính toán đơn giản khoảng 15 giây. Bài này **không cố tạo OOM** và yêu cầu kiểm tra policy/capacity trước.
+A visual way to observe differences between requests and limits is running a simple compute loop for about 15 seconds. This exercise **does not attempt to cause OOM** and requires checking policies and capacity beforehand.
 
 ### 15.1. Manifest `cpu-work.yaml`
 
@@ -1206,7 +1206,7 @@ spec:
               echo "CPU sample started"
               end=$(( $(date +%s) + 15 ))
               while [ "$(date +%s)" -lt "$end" ]; do
-                : # Vòng lặp chủ động sử dụng CPU trong khoảng có giới hạn
+                : # Loop actively using CPU for a bounded interval
               done
               echo "CPU sample completed"
           resources:
@@ -1218,16 +1218,16 @@ spec:
               memory: "64Mi"
 ```
 
-**Chú ý:** Shell có thể dùng CPU đáng kể; chỉ chạy trên cluster lab có quota và policy cho phép. Workload này có `activeDeadlineSeconds` để tránh một Job chạy quá lâu khi gặp bất thường, và vòng lặp có thời hạn để không tạo CPU load vô hạn.
+**Note:** A shell loop can consume noticeable CPU; run only on a lab cluster whose quotas and policies allow it. This workload includes `activeDeadlineSeconds` to prevent a Job from running too long if something goes wrong, and the loop is time-bounded to avoid infinite CPU load.
 
-### 15.2. Áp dụng và quan sát
+### 15.2. Apply and Observe
 
 ```bash
 kubectl apply -f cpu-work.yaml
 
 kubectl -n compute-lab get jobs,pods -o wide
 
-# Nếu có Metrics API, chạy trong khi Job đang chạy:
+# If Metrics API is available, run while the Job is active:
 kubectl -n compute-lab top pods --containers
 
 kubectl -n compute-lab wait \
@@ -1236,21 +1236,21 @@ kubectl -n compute-lab wait \
 kubectl -n compute-lab logs job/cpu-work -c worker
 ```
 
-Thí nghiệm này **không phải benchmark CPU**: mức `kubectl top` hiển thị tùy thời điểm lấy mẫu, container runtime, lượng CPU node còn rảnh và cách shell thực thi. CPU limit có thể làm quá trình tính toán bị throttled, nhưng muốn chứng minh chính xác phải xem metric throttling tại cgroup/container.
+This experiment is **not a CPU benchmark**: what `kubectl top` shows depends on sampling timing, container runtime, free node CPU, and shell execution. The CPU limit may throttle the computation, but proving it definitively requires inspecting throttling metrics at the cgroup/container level.
 
-### 15.3. Không dùng Job này để kết luận request là giới hạn usage
+### 15.3. Do Not Use This Job to Conclude That Request Caps Usage
 
-Worker request 100m, limit 250m. Nếu Metrics API hiển thị usage lớn hơn 100m nhưng dưới 250m, đó là hành vi hoàn toàn hợp lệ. **Request không cấm container dùng vượt mức request khi CPU rảnh.**
+The worker has a 100m request and 250m limit. If Metrics API reports usage above 100m and below 250m, that is completely normal behavior. **A request does not prohibit a container from using more than its request when CPU is available.**
 
-Nếu muốn thay requests/limits để học, nên tạo **Job mới có tên khác** hoặc xóa Job cũ trong lab sau khi xác nhận không còn cần log; phần lớn Job Pod template là immutable. Không cố `kubectl apply` sửa resource spec của Job đã Complete như cách rollout Deployment.
+To experiment with different requests/limits, create a **new Job with a different name** or delete the old Job in the lab once logs are no longer needed; most fields of a Job's Pod template are immutable. Do not try `kubectl apply` to edit resource specs of a Completed Job as you would for a Deployment rollout.
 
 ---
 
-## 16. Thử tình huống không schedule được mà không gây tải thực
+## 16. Exploring Unschedulable Scenarios Without Generating Real Load
 
-Một Pod khai báo request cao hơn allocatable của mọi node phù hợp sẽ thường ở trạng thái `Pending` với sự kiện `FailedScheduling`, **mà không cần container chạy để tiêu thụ CPU/RAM**.
+A Pod declaring requests higher than the allocatable capacity of all eligible nodes will typically remain `Pending` with a `FailedScheduling` event, **without any container running to consume CPU/RAM**.
 
-### 16.1. Mô hình khái niệm
+### 16.1. Conceptual Example
 
 ```yaml
 resources:
@@ -1262,86 +1262,86 @@ resources:
     memory: "200Gi"
 ```
 
-Đây là **mảnh minh họa cố ý cực lớn**, không dành để áp dụng. Nếu cluster chỉ có nodes 4 CPU/8Gi, không node nào thỏa requests này. Tuy nhiên, chính sách namespace hoặc PriorityClass/preemption có thể gây phản ứng khác, nên **không tạo thử trên cluster shared**.
+This is an **intentionally oversized illustrative snippet**, not meant to be applied. If the cluster only has 4 CPU/8Gi nodes, no node satisfies these requests. However, namespace policies or PriorityClass/preemption may trigger different reactions, so **do not test this on a shared cluster**.
 
-### 16.2. Phải đọc Events thay vì tăng requests tùy tiện
+### 16.2. Read Events Instead of Raising Requests Arbitrarily
 
-Nếu một Pod thực đang `Pending`:
+If a real Pod is `Pending`:
 
 ```bash
 kubectl -n compute-lab get pods -o wide
-kubectl -n compute-lab describe pod TEN_POD
+kubectl -n compute-lab describe pod POD_NAME
 ```
 
-Một Event thường thấy:
+A commonly seen Event:
 
 ```text
 Warning FailedScheduling ... 0/N nodes are available:
 Insufficient cpu, Insufficient memory, ...
 ```
 
-Đó là mẫu **minh họa**, không phải log đã xảy ra. Các nguyên nhân khác có thể nằm ở taints, node affinity, PVC hoặc quota admission.
+That is an **illustrative example**, not an actual observed log. Other causes may include taints, node affinity, PVCs, or admission quotas.
 
-### 16.3. Hướng xử lý đúng
+### 16.3. Proper Troubleshooting Approach
 
-- Xác minh requests của **toàn Pod**, gồm init/sidecar/overhead.
-- Đối chiếu node allocatable và allocated requests.
-- Kiểm tra workload có bị đặt request vô lý do sai đơn vị không.
-- Kiểm tra quota/LimitRange nếu API từ chối hoặc mutate.
-- Cân nhắc tối ưu workload/giảm requests dựa trên đo lường, scale node hoặc đổi placement constraints.
-- Nếu dùng autoscaler, xem controller có thể cấp thêm node phù hợp hay không.
+- Verify requests of the **entire Pod**, including init/sidecar/overhead.
+- Compare against node allocatable and allocated requests.
+- Check whether the workload received absurd requests due to unit typos.
+- Check quotas/LimitRange in case the API rejected or mutated values.
+- Consider optimizing the workload/reducing requests based on measurements, scaling nodes, or adjusting placement constraints.
+- If using an autoscaler, check whether the controller can provision suitable nodes.
 
-**Không** hạ memory request xuống gần 0 chỉ để tránh Pending nếu ứng dụng thực tế cần nhiều RAM; làm vậy có thể chuyển lỗi scheduling thành memory pressure/OOM lúc runtime.
+**Do not** drop memory requests near zero merely to avoid `Pending` if the application actually needs substantial RAM; doing so can turn a scheduling failure into runtime memory pressure/OOM.
 
 ---
 
-## 17. Chọn requests và limits từ đo lường thực tế
+## 17. Choosing Requests and Limits From Real Measurements
 
-### 17.1. Bắt đầu từ workload profile
+### 17.1. Start From the Workload Profile
 
-Các loại workload có nhu cầu khác nhau:
+Different workload types have different profiles:
 
-| Workload | CPU profile | Memory profile | Cần chú ý |
+| Workload | CPU profile | Memory profile | Things to watch |
 | --- | --- | --- | --- |
-| HTTP API | Biến động theo RPS, burst khi traffic tăng | Baseline + cache/heap | Tail latency, HPA, CPU throttling |
-| JVM startup nặng | CPU cao giai đoạn khởi động | Heap/non-heap tăng theo khởi tạo | Startup probe, surge capacity |
-| Queue worker | CPU cao theo message batch | Buffers và batch size biến thiên | Retry, OOM, checkpoint |
-| Data processing Job | Có thể dùng nhiều core liên tục | Peak theo dữ liệu/shard | ActiveDeadline, backoff, throughput |
-| Reverse proxy | CPU theo số kết nối/TLS | Connection buffers | Request rate, throttling |
-| Sidecar agent | CPU nhỏ nhưng nhân theo số Pod | Buffer/batch phụ thuộc log traffic | Tổng overhead khi scale |
-| Database stateful | CPU và I/O/locking | Page cache và heap riêng | PVC, replication/quorum, memory pressure |
+| HTTP API | Varies with RPS, bursts on traffic spikes | Baseline + cache/heap | Tail latency, HPA, CPU throttling |
+| Heavy JVM startup | High CPU during startup | Heap/non-heap rises on initialization | Startup probe, surge capacity |
+| Queue worker | High CPU per message batch | Buffers and variable batch sizes | Retries, OOM, checkpoints |
+| Data processing Job | Can saturate multiple cores continuously | Peaks per data/shard | ActiveDeadline, backoff, throughput |
+| Reverse proxy | CPU scales with connections/TLS | Connection buffers | Request rate, throttling |
+| Sidecar agent | Small CPU, multiplied by Pod count | Buffer/batch depends on log traffic | Total overhead at scale |
+| Stateful database | CPU and I/O/locking | Dedicated page cache and heap | PVCs, replication/quorum, memory pressure |
 
-Không sao chép một bộ requests/limits chung cho mọi dịch vụ có cùng ngôn ngữ lập trình.
+Do not copy one generic requests/limits pair across every service written in the same language.
 
-### 17.2. Quy trình sizing từng bước
+### 17.2. Step-by-Step Sizing Process
 
-1. **Đo baseline:** CPU usage khi idle và tải bình thường; memory working set/snapshot theo thời gian.
-2. **Đo đỉnh:** tải cao, cold start, batch lớn, thời điểm GC hoặc cache fill.
-3. **Ghi nhận SLO:** p95/p99 latency, throughput, error rate, thời gian hoàn thành Job.
-4. **Chọn CPU request:** phản ánh nhu cầu nền/cạnh tranh hợp lý và khả năng HPA; thử dưới contention.
-5. **Chọn memory request:** phù hợp nhu cầu runtime và capacity planning, tránh overcommit quá mạnh.
-6. **Chọn CPU limit:** cân nhắc throttling vs chính sách công bằng; một số trường hợp có thể không đặt nếu platform cho phép.
-7. **Chọn memory limit:** đủ headroom cho peak + native overhead nhưng tránh một container chiếm hết node.
-8. **Test với số replica thực:** một Pod đơn lẻ không phản ánh tải khi 20 Pod cùng warm up.
-9. **Quan sát production:** tính toán lại sau khi thay version, traffic pattern hoặc node class.
-10. **Lưu nguồn:** commit thay đổi, review và rollout có kiểm soát.
+1. **Measure baseline:** CPU usage at idle and normal load; memory working set/snapshots over time.
+2. **Measure peaks:** Real peak traffic, cold starts, large batches, GC cycles, or cache fills.
+3. **Record SLOs:** p95/p99 latency, throughput, error rate, Job completion time.
+4. **Choose CPU request:** Reflects reasonable steady/contention demand and HPA behavior; test under contention.
+5. **Choose memory request:** Matches runtime needs and capacity planning, avoiding severe overcommit.
+6. **Choose CPU limit:** Weigh throttling vs. fairness policies; in some cases it may be omitted if the platform allows.
+7. **Choose memory limit:** Sufficient headroom for peak + native overhead while preventing one container from consuming the whole node.
+8. **Test with realistic replica counts:** One Pod alone does not reflect load when 20 Pods warm up simultaneously.
+9. **Observe production:** Re-evaluate after version upgrades, traffic shifts, or node class changes.
+10. **Commit to source:** Commit changes, review, and roll out safely.
 
-### 17.3. Ví dụ sizing theo số liệu giả định
+### 17.3. Sizing Example With Hypothetical Data
 
-Giả sử API đo được trong nhiều ngày:
+Suppose an API measured over several days shows:
 
 ```text
 CPU idle               40m
 CPU P50               120m
 CPU P95               290m
-CPU peak ngắn         650m
+CPU short peak        650m
 
 Memory working set P50 170Mi
 Memory P95             230Mi
 Memory peak            290Mi
 ```
 
-Một **giả thuyết để test** có thể là:
+A **candidate hypothesis to test** could be:
 
 ```yaml
 resources:
@@ -1353,28 +1353,28 @@ resources:
     memory: "384Mi"
 ```
 
-Giải thích:
+Explanation:
 
-- CPU request 250m ở gần tải P95 giả định, có thể giúp scheduler planning hợp lý; mức phù hợp tùy mục tiêu SLO/HPA.
-- CPU limit 800m lớn hơn peak quan sát, nhưng vẫn cần đo throttling và burst đa luồng.
-- Memory request 256Mi ở trên P95, memory limit 384Mi có headroom cho peak được đo.
-- Chưa tính non-heap tăng sau release hoặc data size mới; không được coi đây là cấu hình production chắc chắn an toàn.
+- CPU request 250m sits near the hypothetical P95 load, aiding reasonable scheduler planning; the ideal value depends on SLO/HPA targets.
+- CPU limit 800m exceeds the observed peak, though throttling and multithreaded bursts still require measurement.
+- Memory request 256Mi is above P95, and memory limit 384Mi leaves headroom for the measured peak.
+- This does not yet account for post-release non-heap growth or new data sizes; it must not be treated as a guaranteed safe production configuration.
 
-Không có công thức bắt buộc kiểu “request = P95, limit = P99 × 1,2” cho mọi workload. Những percentile chỉ là **dữ liệu đầu vào để thiết kế và kiểm thử**.
+There is no mandatory universal formula like "request = P95, limit = P99 × 1.2" for every workload. Percentiles are **input data for design and testing**.
 
-### 17.4. Tại sao đặt requests bằng mức usage tức thời dễ sai?
+### 17.4. Why Setting Requests Equal to Instantaneous Usage Easily Fails
 
-Nếu lấy ảnh chụp lúc 3 giờ sáng, CPU usage có thể 20m; nhưng traffic giờ cao điểm cần 600m. Request 20m làm scheduler packing quá dày và HPA utilization có thể bị phóng đại.
+If you take a snapshot at 3 a.m., CPU usage might be 20m; peak-hour traffic might require 600m. A 20m request leads to overly dense scheduler packing and can exaggerate HPA utilization.
 
-Với memory, GC/caches có thể khiến usage dao động. Một mẫu `kubectl top` không đủ để xác định working set, OOM peak và áp lực node. Nên dùng time series từ monitoring với cửa sổ đo đủ rộng.
+For memory, GC/caches cause usage to fluctuate. A single `kubectl top` sample cannot establish working set, OOM peaks, and node pressure. Use monitoring time series over a sufficiently wide measurement window.
 
 ---
 
-## 18. Quy hoạch capacity cho nhiều replicas
+## 18. Capacity Planning for Multiple Replicas
 
-### 18.1. Tổng requests theo replica count
+### 18.1. Total Requests by Replica Count
 
-Một Deployment có 8 Pod, mỗi Pod có:
+A Deployment has 8 Pods, each Pod having:
 
 ```text
 App request:
@@ -1386,79 +1386,79 @@ Sidecar request:
   Memory = 64Mi
 ```
 
-Tổng requests cơ bản mỗi Pod:
+Basic total requests per Pod:
 
 ```text
 CPU    = 250m + 50m = 300m
 Memory = 256Mi + 64Mi = 320Mi
 ```
 
-Tổng cho 8 Pod:
+Total for 8 Pods:
 
 ```text
-CPU    = 8 × 300m  = 2400m = 2,4 CPU
+CPU    = 8 × 300m  = 2400m = 2.4 CPU
 Memory = 8 × 320Mi = 2560Mi
 ```
 
-Các con số này chưa bao gồm init effective requests, Pod overhead, DaemonSets, system reserved resources hoặc workload khác. Với rolling update có surge hoặc HPA tăng replica, tổng requests cần tính lại.
+These numbers exclude init effective requests, Pod overhead, DaemonSets, system-reserved resources, or other workloads. With rolling update surge or HPA replica increases, total requests must be recalculated.
 
-### 18.2. Không nhìn limits để ước lượng scheduling
+### 18.2. Do Not Use Limits to Estimate Scheduling
 
-Giả sử mỗi Pod có CPU limit `1500m`, memory limit `1Gi`, với 8 Pod:
+Suppose each Pod has CPU limit `1500m`, memory limit `1Gi`, across 8 Pods:
 
 ```text
-Limits cộng đơn giản:
+Simple sum of limits:
 CPU    = 12 CPU
 Memory = 8Gi
 ```
 
-Điều này **không** nghĩa scheduler cần 12 CPU để đặt 8 Pod trong cấu hình request phía trên; nó dùng requests khi xét placement cơ bản. Nhưng **nếu nhiều Pod cùng tiến gần limits**, node có thể quá tải và performance giảm. Đây là lý do cần capacity planning hai tầng:
+This **does not** mean the scheduler needs 12 CPUs to place the 8 Pods with the requests above; it uses requests for basic placement. However, **if many Pods approach their limits simultaneously**, nodes can overload and performance degrades. That is why two-tier capacity planning is required:
 
 - **Scheduler capacity:** requests/allocatable.
-- **Runtime risk:** usage/limits, burst đồng thời, overcommit và khả năng cách ly.
+- **Runtime risk:** usage/limits, concurrent bursts, overcommit, and isolation capability.
 
-### 18.3. Điều kiện để tăng replicas thành capacity phục vụ
+### 18.3. Conditions Needed for More Replicas to Become Serving Capacity
 
-Khi scale từ 8 lên 12:
+When scaling from 8 to 12:
 
-1. Deployment desired replicas đổi.
-2. ReplicaSet tạo thêm Pod objects.
-3. Scheduler tìm node dựa trên requests.
-4. Kubelet tải image và khởi tạo container.
-5. Startup/readiness probes hoàn tất.
-6. Service/EndpointSlice cập nhật backend.
-7. Ứng dụng mới thật sự phục vụ và không quá tải dependency.
+1. Deployment desired replicas changes.
+2. ReplicaSet creates additional Pod objects.
+3. Scheduler finds nodes based on requests.
+4. Kubelet pulls images and starts containers.
+5. Startup/readiness probes pass.
+6. Service/EndpointSlice updates backends.
+7. New application instances actually serve traffic without overloading dependencies.
 
-Nếu node không đủ allocatable, Pod `Pending`. Nếu CPU limit quá thấp, Pod có thể Ready nhưng throughput không tăng như mong đợi. Nếu memory limit thiếu, replica mới có thể OOM trong thời gian warm-up.
+If nodes lack allocatable capacity, Pods stay `Pending`. If CPU limits are too low, Pods may become Ready without delivering the expected throughput gain. If memory limits are insufficient, new replicas may OOM during warm-up.
 
 ---
 
-## 19. Monitoring và cảnh báo tài nguyên
+## 19. Resource Monitoring and Alerting
 
-### 19.1. Các chỉ số ở tầng Kubernetes
+### 19.1. Kubernetes-Layer Indicators
 
-| Chỉ số | Vì sao cần theo dõi? |
+| Indicator | Why track it? |
 | --- | --- |
-| Node allocatable và allocated requests | Capacity còn lại cho scheduler |
+| Node allocatable and allocated requests | Remaining capacity for the scheduler |
 | Pod/Container CPU request & limit | Desired resource budget |
-| CPU usage theo Pod/container | Nhu cầu thực và xu hướng |
-| CPU throttled periods/time | Bằng chứng quota giới hạn CPU |
-| Memory working set/usage/peak | Headroom và áp lực RAM |
-| OOMKilled/restart count | Sự cố memory/process |
+| CPU usage per Pod/container | Actual demand and trends |
+| CPU throttled periods/time | Evidence of CPU quota restriction |
+| Memory working set/usage/peak | Headroom and RAM pressure |
+| OOMKilled/restart count | Memory/process failures |
 | Node memory pressure, eviction | Overcommit/runtime node risk |
-| Pod Pending/FailedScheduling | Không đặt được workload |
-| Deployment ready/available replicas | Availability sau rollout/scale |
-| HPA desired/current replicas và conditions | Autoscaling có đáp ứng không |
-| Quota used/hard | Namespace sắp hết ngân sách |
-| Application latency/error rate/throughput | Tác động nghiệp vụ của resource sizing |
+| Pod Pending/FailedScheduling | Inability to place workloads |
+| Deployment ready/available replicas | Availability after rollout/scale |
+| HPA desired/current replicas and conditions | Whether autoscaling is keeping up |
+| Quota used/hard | Namespace approaching budget limits |
+| Application latency/error rate/throughput | Business impact of resource sizing |
 
-Các metric cụ thể phụ thuộc stack quan sát như cAdvisor, kubelet, Metrics Server, kube-state-metrics hoặc Prometheus; không mặc định mỗi cluster cung cấp đầy đủ.
+Specific metrics depend on the observability stack such as cAdvisor, kubelet, Metrics Server, kube-state-metrics, or Prometheus; do not assume every cluster provides all of them.
 
-### 19.2. Bộ lệnh định kỳ
+### 19.2. Periodic Command Set
 
 ```bash
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 
 kubectl -n compute-lab get deploy,pods -o wide
 kubectl -n compute-lab describe deploy compute-web
@@ -1466,143 +1466,143 @@ kubectl -n compute-lab describe deploy compute-web
 kubectl -n compute-lab get resourcequota
 kubectl -n compute-lab get limitrange
 
-# Khi Metrics API tồn tại:
+# When Metrics API exists:
 kubectl top nodes
 kubectl -n compute-lab top pods --containers
 ```
 
-Đọc Events:
+Reading Events:
 
 ```bash
 kubectl -n compute-lab get events --sort-by=.lastTimestamp
 ```
 
-Để điều tra một container:
+Investigating a container:
 
 ```bash
-kubectl -n compute-lab describe pod TEN_POD
-kubectl -n compute-lab logs TEN_POD -c nginx --tail=100
-kubectl -n compute-lab logs TEN_POD -c nginx --previous --tail=100
+kubectl -n compute-lab describe pod POD_NAME
+kubectl -n compute-lab logs POD_NAME -c nginx --tail=100
+kubectl -n compute-lab logs POD_NAME -c nginx --previous --tail=100
 ```
 
-`--previous` chỉ trả log khi container từng restart và runtime còn log tương ứng; không có phiên trước là điều bình thường.
+`--previous` only returns logs when the container has restarted and the runtime still retains logs; having no previous session is normal.
 
-### 19.3. Alerts có ý nghĩa
+### 19.3. Meaningful Alerts
 
-Ví dụ những điều kiện cần cân nhắc:
+Examples of conditions to consider:
 
-- Pod `Pending` vì Insufficient cpu/memory kéo dài hơn thời gian khởi tạo chấp nhận.
-- Deployment `availableReplicas` thấp hơn mục tiêu liên tục.
-- Nhiều container `OOMKilled` trong một khoảng thời gian.
-- CPU throttling liên quan rõ với latency/error tăng.
-- Node memory pressure hoặc eviction tăng.
-- Namespace quota requests.cpu/requests.memory gần ngưỡng.
-- HPA muốn scale nhưng Pod mới không schedule được.
+- Pods `Pending` due to Insufficient cpu/memory longer than acceptable startup duration.
+- Deployment `availableReplicas` persistently below target.
+- Multiple containers `OOMKilled` within a time window.
+- CPU throttling clearly correlated with rising latency/errors.
+- Node memory pressure or increasing evictions.
+- Namespace `requests.cpu`/`requests.memory` quota near threshold.
+- HPA wants to scale up, but new Pods fail to schedule.
 
-Tránh alert chỉ từ “CPU usage > request” như một lỗi tuyệt đối: việc dùng vượt request **có thể bình thường** trên node còn CPU rảnh. Cần liên hệ performance, contention và mục tiêu SLO.
+Avoid alerting solely on "CPU usage > request" as an absolute error: exceeding a request **can be normal** on a node with spare CPU. Correlate with performance, contention, and SLO targets.
 
 ---
 
-## 20. Troubleshooting theo triệu chứng
+## 20. Symptom-Based Troubleshooting
 
-| Triệu chứng | Cần phân biệt trước | Hướng điều tra |
+| Symptom | What to distinguish first | Investigation steps |
 | --- | --- | --- |
-| `Pending` + `Insufficient cpu` | Request CPU vượt headroom allocatable | Node allocated requests, init/sidecar, sai đơn vị `m` |
-| `Pending` + `Insufficient memory` | Request RAM vượt headroom allocatable | Node resources, init lớn, memory request quá cao |
-| API từ chối Pod vì quota | ResourceQuota admission | Namespace quota `used`/`hard`, requests/limits đã default |
-| API từ chối vì LimitRange | Namespace policy | Min/max/default và tỉ lệ request/limit |
-| Container Running nhưng latency cao | CPU throttling, I/O, app contention | CPU usage/throttled metrics, limits, thread pools |
+| `Pending` + `Insufficient cpu` | CPU request exceeds allocatable headroom | Node allocated requests, init/sidecars, wrong `m` unit |
+| `Pending` + `Insufficient memory` | RAM request exceeds allocatable headroom | Node resources, large init containers, inflated memory request |
+| API rejects Pod due to quota | ResourceQuota admission | Namespace quota `used`/`hard`, defaulted requests/limits |
+| API rejects due to LimitRange | Namespace policy | Min/max/default and request/limit ratios |
+| Container Running but high latency | CPU throttling, I/O, app contention | CPU usage/throttled metrics, limits, thread pools |
 | Container `OOMKilled` | Memory limit, heap/non-heap, peak usage | `lastState.reason`, memory metrics, heap flags |
-| Pod `Evicted` | Node memory/disk pressure, priority | Pod/Node Events, usage so với request |
-| Pod Ready nhưng lỗi HTTP 500 | Ứng dụng/dependency, không nhất thiết resources | Logs/traces, business metrics |
-| HPA utilization rất cao | CPU request đặt thấp, metrics hoặc tải thật | Requests, current usage, target, HPA conditions |
-| HPA không tính CPU utilization | Thiếu requests/metrics | Container resource requests, Metrics API, HPA status |
-| Scale tăng nhưng Ready replicas đứng yên | Scheduling/quota/image/startup | Events, node allocatable, rollout, probes |
-| Sidecar khiến Pod Pending | Tổng requests của nhiều container | Tính effective Pod requests |
-| Startup lặp `CrashLoopBackOff` | OOM, liveness quá sớm, CPU throttle | Logs, Events, startupProbe, memory peak |
-| Node có CPU usage thấp nhưng Pod không được đặt | Scheduler dùng requests đã cấp, không chỉ usage | `describe node`, effective requests |
-| Requests thấp nhưng Pod bị evict nhiều | Overcommit runtime memory | Usage so với requests, priority, node pressure |
-| `kubectl top` không hoạt động | Metrics API unavailable/RBAC | Kiểm tra provider metrics, không kết luận Pod lỗi |
-| Đổi resources trong Deployment nhưng Pod cũ còn thông số cũ | Rolling update chưa hoàn thành | ReplicaSet revision, Pod UID, rollout status |
-| Memory limit cao hơn node allocatable nhưng Pod schedule được | Requests thấp hơn limit; placement không dùng limits | Rủi ro runtime, node memory/eviction |
+| Pod `Evicted` | Node memory/disk pressure, priority | Pod/Node Events, usage vs. request |
+| Pod Ready but HTTP 500 errors | App/dependency issue, not necessarily resources | Logs/traces, business metrics |
+| HPA utilization very high | Low CPU request, metrics, or real load | Requests, current usage, target, HPA conditions |
+| HPA not computing CPU utilization | Missing requests/metrics | Container resource requests, Metrics API, HPA status |
+| Scale increases but Ready replicas stagnant | Scheduling/quota/image/startup | Events, node allocatable, rollout, probes |
+| Sidecar makes Pod Pending | Sum of multiple container requests | Calculate effective Pod requests |
+| Repeated startup `CrashLoopBackOff` | OOM, premature liveness, CPU throttle | Logs, Events, startupProbe, memory peak |
+| Node has low CPU usage yet Pod unplaced | Scheduler uses allocated requests, not just usage | `describe node`, effective requests |
+| Low requests yet frequent Pod evictions | Runtime memory overcommit | Usage vs. requests, priority, node pressure |
+| `kubectl top` fails | Metrics API unavailable/RBAC | Check metrics provider, do not assume Pod failure |
+| Changed Deployment resources but old Pods retain old specs | Rolling update incomplete | ReplicaSet revision, Pod UID, rollout status |
+| Memory limit higher than node allocatable yet Pod scheduled | Requests lower than limit; placement ignores limits | Runtime risk, node memory/eviction |
 
-### 20.1. Quy trình kiểm tra lỗi `Pending`
+### 20.1. Checklist for `Pending` Errors
 
 ```mermaid
 flowchart TD
-    A["Pod Pending?"] --> B{"Có Event FailedScheduling?"}
-    B -->|Có| C["Đọc reason: CPU/memory, affinity, taints, volume"]
+    A["Pod Pending?"] --> B{"FailedScheduling Event present?"}
+    B -->|Yes| C["Read reason: CPU/memory, affinity, taints, volume"]
     C --> D{"Insufficient CPU/memory?"}
-    D -->|Có| E["So effective requests với allocatable và allocated"]
-    D -->|Không| F["Kiểm tra scheduling constraints/CSI"]
-    E --> G{"Sai quantity hoặc requests quá lớn?"}
-    G -->|Có| H["Sửa manifest có cơ sở / rollout"]
-    G -->|Không| I["Tăng node capacity hoặc thay phân bố"]
-    B -->|Không| J["Kiểm tra admission/quota, scheduler status và Events"]
+    D -->|Yes| E["Compare effective requests vs allocatable and allocated"]
+    D -->|No| F["Check scheduling constraints/CSI"]
+    E --> G{"Wrong quantity or requests too large?"}
+    G -->|Yes| H["Fix manifest based on evidence / roll out"]
+    G -->|No| I["Increase node capacity or adjust placement"]
+    B -->|No| J["Check admission/quota, scheduler status, and Events"]
 ```
 
-Đây là trình tự suy luận, không phải một lệnh Kubernetes có thể chạy tự động trong mọi cluster.
+This is a reasoning sequence, not a single Kubernetes command that executes automatically across all clusters.
 
-### 20.2. Quy trình kiểm tra `OOMKilled`
+### 20.2. Checklist for `OOMKilled`
 
-1. Lấy tên Pod và container bị kết thúc.
-2. `kubectl describe pod` tìm `Last State`, `Reason`, exit code và restart count.
-3. So `limits.memory` với peak usage, JVM heap/native hoặc cấu trúc dữ liệu app.
-4. Xem node memory pressure và OOM/eviction khác.
-5. Xác định có memory leak, tải cao, batch size, config cache hay release mới không.
-6. Tối ưu hoặc tăng memory limit/request theo số liệu; đừng tăng limit mù quáng vượt capacity node.
-7. Rollout có kiểm soát và theo dõi OOM, readiness, latency, SLO.
+1. Identify the terminated Pod and container name.
+2. Run `kubectl describe pod` to inspect `Last State`, `Reason`, exit code, and restart count.
+3. Compare `limits.memory` against peak usage, JVM heap/native, or application data structures.
+4. Check node memory pressure and other OOM/eviction events.
+5. Determine whether a memory leak, high load, batch size, cache config, or recent release is involved.
+6. Optimize or adjust memory limit/request based on data; do not blindly raise limits above node capacity.
+7. Roll out safely and monitor OOMs, readiness, latency, and SLOs.
 
-### 20.3. Quy trình kiểm tra CPU throttling
+### 20.3. Checklist for CPU Throttling
 
-1. Đo CPU usage, CPU limit và throttling time/periods.
-2. So thời điểm throttle với latency/throughput/timeout.
-3. Phân tích số threads, concurrency, GC và CPU hotspots.
-4. Kiểm tra CPU request có phản ánh tải thực và node có bị tranh CPU không.
-5. Tăng limit có kiểm soát hoặc cân nhắc bỏ limit theo policy, tránh tạo noisy neighbor.
-6. Load test trước/sau, kiểm tra HPA và node capacity.
+1. Measure CPU usage, CPU limit, and throttling time/periods.
+2. Correlate throttling periods with latency/throughput/timeouts.
+3. Analyze thread counts, concurrency, GC, and CPU hotspots.
+4. Verify whether CPU request reflects real load and whether the node has CPU contention.
+5. Increase limits carefully or consider omitting CPU limits per policy, avoiding noisy neighbors.
+6. Load test before/after and check HPA and node capacity.
 
-**CPU usage 300m trên container limit 500m không loại trừ throttling**: metric trung bình có thể che các burst ngắn nhiều luồng. Tương tự, CPU usage thấp không chứng minh ứng dụng không bị block bởi I/O hoặc lock.
+**CPU usage of 300m on a 500m limit does not rule out throttling**: averaged metrics can hide brief multithreaded bursts. Conversely, low CPU usage does not prove the app is not blocked on I/O or locks.
 
 ---
 
-## 21. Quy trình thay đổi tài nguyên an toàn
+## 21. Safe Resource Change Process
 
-### 21.1. Trước khi thay
+### 21.1. Before Making Changes
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| Kubeconfig/context | Có đúng cluster và namespace? |
-| Chủ sở hữu cấu hình | GitOps, Helm, Kustomize, operator hay thao tác thủ công? |
+| Kubeconfig/context | Correct cluster and namespace? |
+| Config owner | GitOps, Helm, Kustomize, operator, or manual operation? |
 | Baseline usage | CPU P50/P95/peak, memory working set/peak, throttling, OOM? |
-| Pod composition | Có sidecar/init/native sidecar hoặc Pod overhead không? |
-| Namespace policies | LimitRange/ResourceQuota có default/ràng buộc? |
-| Node allocatable | Có headroom sau khi tăng requests? |
-| Rollout surge | Có đủ tài nguyên cho Pod mới và Pod cũ cùng tồn tại? |
-| HPA/VPA | Có controller khác đang điều khiển replicas/resources? |
-| Application SLO | Tác động mục tiêu latency, error rate, throughput? |
-| Recovery | Rollback manifest và cách xác minh app khỏe? |
+| Pod composition | Sidecars/init/native sidecars or Pod overhead present? |
+| Namespace policies | Do LimitRange/ResourceQuota impose defaults or bounds? |
+| Node allocatable | Is there headroom after increasing requests? |
+| Rollout surge | Are there enough resources for old and new Pods to coexist? |
+| HPA/VPA | Is another controller managing replicas/resources? |
+| Application SLO | Impact on latency, error rate, throughput targets? |
+| Recovery | Manifest rollback and health verification steps? |
 
-### 21.2. Trong khi thay
+### 21.2. During the Change
 
-1. Chỉnh resource requests/limits trong **nguồn manifest được quản lý**, không chỉ sửa live object ngẫu nhiên.
-2. Kiểm tra diff và các ràng buộc API/admission.
-3. Apply ở môi trường staging/lab với tải đại diện.
-4. Theo dõi Pod mới schedule được và `Ready`.
-5. So metrics CPU, throttling, memory, OOM, latency trước/sau.
-6. Kiểm tra HPA/ResourceQuota/Node allocations không tạo hệ quả ngoài ý muốn.
-7. Rollout sản xuất theo policy review và thời điểm an toàn.
-8. Ghi nhận kết quả và cập nhật capacity model.
+1. Edit resource requests/limits in the **managed manifest source**, not just ad-hoc edits on live objects.
+2. Review the diff and API/admission constraints.
+3. Apply in staging/lab with representative load.
+4. Confirm new Pods schedule and become `Ready`.
+5. Compare CPU, throttling, memory, OOM, and latency metrics before/after.
+6. Verify HPA/ResourceQuota/Node allocations produce no unintended side effects.
+7. Roll out to production per review policy and safe timing.
+8. Document results and update the capacity model.
 
-### 21.3. Khi cần rollback
+### 21.3. When Rollback Is Needed
 
-Nếu tăng requests khiến Pod mới `Pending`, revert Pod template về cấu hình phù hợp có thể khôi phục khả năng schedule, **nhưng không được tự ý hạ thấp request dưới nhu cầu thật** nếu điều đó gây runtime memory pressure.
+If raising requests leaves new Pods `Pending`, reverting the Pod template to a suitable configuration can restore scheduling, **but do not arbitrarily lower requests below real demand** if doing so causes runtime memory pressure.
 
-Nếu tăng memory limit khiến node overcommit, phải đánh giá tổng workload, quota và runtime usage trước khi quay lại. `kubectl rollout undo` có thể hoàn nguyên Pod template Deployment theo revision còn lưu, nhưng không tự khôi phục node health, dữ liệu hoặc các thay đổi khác ngoài Deployment.
+If increasing memory limits overcommits a node, evaluate total workload, quotas, and runtime usage before reverting. `kubectl rollout undo` can revert a Deployment Pod template to a retained revision, though it does not automatically restore node health, data, or changes outside the Deployment.
 
-### 21.4. Dọn dẹp lab
+### 21.4. Lab Cleanup
 
-Xác minh đúng namespace chỉ phục vụ bài thử:
+Confirm the namespace is solely for this lab exercise:
 
 ```bash
 kubectl config current-context
@@ -1610,7 +1610,7 @@ kubectl -n compute-lab get deployments,jobs,pods,services
 kubectl -n compute-lab get persistentvolumeclaims
 ```
 
-Xóa riêng tài nguyên có tên đã biết nếu muốn giữ namespace:
+Delete specific named resources if you want to keep the namespace:
 
 ```bash
 kubectl -n compute-lab delete deployment compute-web
@@ -1618,196 +1618,196 @@ kubectl -n compute-lab delete service compute-web
 kubectl -n compute-lab delete job cpu-work
 ```
 
-Nếu namespace hoàn toàn do bạn sở hữu, không có dữ liệu hay workload khác:
+If you exclusively own the namespace and it contains no other data or workloads:
 
 ```bash
 kubectl delete namespace compute-lab
 ```
 
-**Không chạy `delete namespace` trên môi trường chia sẻ hoặc production.** `kubectl get all` không liệt kê mọi loại resource namespaced và việc xóa namespace có thể làm mất tài nguyên ngoài phạm vi bài thử.
+**Do not run `delete namespace` on shared or production environments.** `kubectl get all` does not list every namespaced resource type, and deleting a namespace can destroy resources outside the lab scope.
 
 ---
 
-## 22. Những ngộ nhận thường gặp
+## 22. Common Misconceptions
 
-**“Scheduler xét tổng CPU/memory limits để đặt Pod.”**  
-Không theo mô hình scheduling thông thường. Nó xét **effective requests** và các điều kiện khác; limits chủ yếu áp dụng lúc runtime.
+**"The scheduler checks the sum of CPU/memory limits to place Pods."**  
+Not under the standard scheduling model. It checks **effective requests** and other constraints; limits apply primarily at runtime.
 
-**“Đặt request 100m thì container không thể dùng hơn 100m CPU.”**  
-Sai. Request không phải giới hạn usage; CPU limit hoặc capacity/runtime constraints mới giới hạn khả năng dùng.
+**"Setting a 100m request prevents the container from using more than 100m CPU."**  
+False. A request is not a usage cap; CPU limits or capacity/runtime constraints limit actual consumption.
 
-**“Đặt CPU limit 500m khiến container bị OOMKilled khi dùng 700m CPU.”**  
-Sai. CPU có thể bị **throttled**, không bị OOM vì vượt CPU quota.
+**"Setting a 500m CPU limit causes the container to be OOMKilled if it uses 700m CPU."**  
+False. CPU can be **throttled**, not OOM-killed for exceeding CPU quota.
 
-**“Memory limit cũng chỉ làm ứng dụng chậm đi giống CPU limit.”**  
-Sai. Memory limit có thể dẫn tới **OOM kill**, restart và gián đoạn.
+**"Memory limits just slow the app down like CPU limits."**  
+False. Memory limits can lead to **OOM kill**, restarts, and service disruption.
 
-**“Node usage thấp thì Pod request lớn phải được schedule.”**  
-Sai. Scheduler dùng requests đã phân bổ và node allocatable, không chỉ usage tức thời.
+**"Low node usage guarantees a Pod with large requests will schedule."**  
+False. The scheduler uses allocated requests and node allocatable, not just instantaneous usage.
 
-**“Đặt memory request 128Mi là Kubernetes đã giữ nguyên một vùng 128Mi RAM vật lý cho container.”**  
-Không nên hiểu vậy. Request là dự trù scheduling/eviction semantics, không phải cơ chế preallocation cố định trong mọi node/runtime.
+**"Setting a 128Mi memory request means Kubernetes reserves a fixed 128Mi block of physical RAM for the container."**  
+Do not interpret it that way. A request is a scheduling reservation and part of eviction semantics, not a fixed physical pre-allocation across all nodes/runtimes.
 
-**“Nếu chỉ đặt limits thì requests luôn bằng 0.”**  
-Sai. Defaulting/admission có thể đặt request tương ứng bằng limit hoặc theo LimitRange. Phải kiểm tra Pod live.
+**"If only limits are set, requests are always 0."**  
+False. Defaulting/admission can set corresponding requests equal to limits or apply a LimitRange. Always inspect the live Pod.
 
-**“Guaranteed nghĩa là tuyệt đối không bị evict hoặc OOM.”**  
-Sai. Nó là lớp QoS, không chống mọi lỗi memory, node hoặc ứng dụng.
+**"Guaranteed means the Pod can never be evicted or OOM."**  
+False. It is a QoS class, not immunity against memory, node, or application failures.
 
-**“HPA target CPU 80% là 80% CPU limit.”**  
-Sai với CPU utilization metric thông thường. Utilization được tính theo **request**.
+**"HPA target CPU 80% means 80% of CPU limit."**  
+False for the standard CPU utilization metric. Utilization is calculated relative to the **request**.
 
-**“Pod có hai app container được đặt trên hai node khác nhau để giảm tải.”**  
-Sai. Scheduler đặt **cả Pod** trên một node; resource planning tính theo effective Pod requests.
+**"A Pod with two app containers gets placed across two different nodes to balance load."**  
+False. The scheduler places the **entire Pod** on one node; resource planning uses effective Pod requests.
 
-**“Init container luôn được cộng với app container để tính requests.”**  
-Không với init thông thường chạy tuần tự; áp dụng quy tắc hiệu dụng. Native sidecar lại có tính đồng thời riêng.
+**"Init containers are always summed with app containers when calculating requests."**  
+Not for regular sequential init containers; effective request rules apply. Native sidecars have separate concurrency rules.
 
-**“Tăng `backoffLimit` của Job hoặc `failureThreshold` của liveness sẽ sửa OOM.”**  
-Không. Cần sizing/bộ nhớ hoặc sửa ứng dụng.
+**"Increasing Job `backoffLimit` or liveness `failureThreshold` fixes OOM."**  
+No. Fix memory sizing or the application itself.
 
-**“CPU usage thấp hơn limit nghĩa là hoàn toàn không có throttling.”**  
-Sai. Burst ngắn và mẫu trung bình có thể che thời gian throttling.
+**"CPU usage below the limit means zero throttling occurred."**  
+False. Short bursts and averaged samples can hide throttling intervals.
 
-**“Scale replicas tăng tức là cluster có thêm CPU cho ứng dụng.”**  
-Chưa chắc. Pod mới phải schedule/Ready và backend phải chịu được tải; node capacity vẫn hữu hạn.
+**"Scaling replicas automatically gives the application more CPU on the cluster."**  
+Not necessarily. New Pods must schedule and become Ready, and backends must handle the load; node capacity remains finite.
 
-**“Chỉnh request là thay đổi metadata không ảnh hưởng rollout.”**  
-Sai với Pod template Deployment phổ biến: đổi resources có thể tạo revision mới và Pod replacement.
-
----
-
-## 23. Câu hỏi tự đánh giá
-
-**1.** `cpu: "500m"` và `cpu: "500"` khác nhau thế nào?
-
-**Đáp án:** `500m` là 0,5 CPU; `500` là 500 CPU. Sai đơn vị có thể làm Pod không schedule được.
-
-**2.** `memory: "1Gi"` có bằng `memory: "1G"` không?
-
-**Đáp án:** Không. `1Gi` = 1.073.741.824 byte, `1G` = 1.000.000.000 byte.
-
-**3.** CPU request 200m, CPU limit 1 core, usage hiện tại 600m. Có vi phạm request không?
-
-**Đáp án:** Không. Request phục vụ scheduling/relative weight; usage có thể lớn hơn request khi có CPU khả dụng và chưa vượt các giới hạn.
-
-**4.** Một node còn 400m CPU theo requests, Pod mới yêu cầu 500m nhưng CPU usage của node gần 0. Scheduler có nhất thiết đặt Pod đó không?
-
-**Đáp án:** Không. Scheduler thường vẫn coi node không đủ CPU request cho Pod, dù usage thấp.
-
-**5.** Memory request 128Mi, limit 512Mi; process dùng 300Mi. Có nhất thiết bị OOMKilled không?
-
-**Đáp án:** Không vì vượt **request** không phải vượt **limit**; còn phụ thuộc node pressure và các điều kiện runtime.
-
-**6.** Memory limit 256Mi, container peak hơn mức đó và bị kill. Trường trạng thái nào giúp nhận biết?
-
-**Đáp án:** `containerStatuses[].lastState.terminated.reason`, thường `OOMKilled`, cùng Events/logs và metrics.
-
-**7.** Vì sao CPU bị throttled thường gây latency thay vì kill container?
-
-**Đáp án:** CPU có thể bị giới hạn thời gian chạy; memory vượt ngưỡng lại có thể dẫn tới OOM kill.
-
-**8.** Hai app container có requests `200m/128Mi` và `100m/64Mi`. Effective app requests bao nhiêu?
-
-**Đáp án:** 300m CPU và 192Mi memory trước khi xét init, overhead và tính năng khác.
-
-**9.** Một init container thông thường request 1Gi memory, app containers tổng 256Mi. Pod effective request memory cơ bản là bao nhiêu?
-
-**Đáp án:** 1Gi, vì phải có node đủ cho giai đoạn init.
-
-**10.** `podManagementPolicy` hoặc native sidecar có thể làm phức tạp cách tính requests không?
-
-**Đáp án:** Native sidecar là restartable init còn chạy cùng app, nên cần tính theo giai đoạn; `podManagementPolicy` của StatefulSet chủ yếu điều khiển tạo/xóa Pod, không thay công thức tài nguyên của từng Pod.
-
-**11.** Làm sao biết QoS của Pod?
-
-**Đáp án:** Đọc `.status.qosClass`, ví dụ `kubectl get pod NAME -o jsonpath='{.status.qosClass}'`.
-
-**12.** Requests CPU=limits CPU và requests memory=limits memory cho mọi container phù hợp thường thuộc QoS nào?
-
-**Đáp án:** `Guaranteed`, nếu thỏa đầy đủ các điều kiện QoS.
-
-**13.** Vì sao HPA dùng CPU utilization cần request?
-
-**Đáp án:** Cần mẫu số để tính CPU usage/request. Nếu thiếu requests/metrics có thể không tính được utilization.
-
-**14.** Vì sao LimitRange có thể khiến Pod live có requests dù YAML nguồn không ghi?
-
-**Đáp án:** Admission/defaulting có thể chèn default requests/limits khi tạo object.
-
-**15.** ResourceQuota từ chối tạo Pod có phải là `FailedScheduling` không?
-
-**Đáp án:** Không. Quota là quyết định admission trước hoặc trong tạo object; FailedScheduling là khi scheduler không đặt được Pod object đã tồn tại.
-
-**16.** Nếu tăng requests từ 100m lên 500m trong Deployment, điều gì cần kiểm tra trước rollout?
-
-**Đáp án:** Node allocatable/allocated requests, quota, số replicas, `maxSurge`, và tài nguyên của Pod mới/cũ cùng tồn tại.
-
-**17.** Tại sao request quá thấp có thể làm node memory pressure dù scheduler vẫn đặt đủ Pod?
-
-**Đáp án:** Tổng usage thực có thể vượt requests rất nhiều, tạo overcommit khi workload cùng tăng memory.
-
-**18.** Khi `kubectl top` báo lỗi Metrics API unavailable, có thể kết luận Pod không được cấp CPU không?
-
-**Đáp án:** Không. Đây là vấn đề metrics availability/RBAC; xem Pod status/Events và hệ thống đo khác.
-
-**19.** Một Java app có `limits.memory: 512Mi`, `-Xmx512m`. Có chắc an toàn không?
-
-**Đáp án:** Không. Ngoài heap còn có native, metaspace, stack, direct memory và các overhead khác.
-
-**20.** Nên chọn requests/limits theo tiêu chí nào?
-
-**Đáp án:** Số liệu usage theo thời gian và tải đỉnh, QoS/SLO, node capacity, workload concurrency, policy multitenancy và kiểm thử rollout thực tế.
+**"Editing requests is a metadata change that does not trigger a rollout."**  
+False for standard Deployment Pod templates: changing resources typically creates a new revision and replaces Pods.
 
 ---
 
-## 24. Tóm tắt và tài liệu đọc thêm
+## 23. Self-Assessment Questions
 
-| Khái niệm | Tóm tắt |
+**1.** How do `cpu: "500m"` and `cpu: "500"` differ?
+
+**Answer:** `500m` is 0.5 CPU; `500` is 500 CPUs. Unit errors can prevent Pods from scheduling.
+
+**2.** Is `memory: "1Gi"` equal to `memory: "1G"`?
+
+**Answer:** No. `1Gi` = 1,073,741,824 bytes; `1G` = 1,000,000,000 bytes.
+
+**3.** CPU request is 200m, CPU limit is 1 core, current usage is 600m. Does this violate the request?
+
+**Answer:** No. Request governs scheduling and relative weight; usage can exceed request when CPU is available and limits are not exceeded.
+
+**4.** A node has 400m CPU remaining by requests, and a new Pod requests 500m while node CPU usage is near 0. Will the scheduler necessarily place that Pod there?
+
+**Answer:** No. The scheduler still treats the node as lacking sufficient CPU request capacity for the Pod, even though usage is low.
+
+**5.** Memory request is 128Mi, limit is 512Mi; the process uses 300Mi. Will it necessarily be OOMKilled?
+
+**Answer:** No, because exceeding **request** is not exceeding **limit**; outcomes also depend on node pressure and runtime conditions.
+
+**6.** Memory limit is 256Mi, the container spikes above it and is killed. Which status field helps identify this?
+
+**Answer:** `containerStatuses[].lastState.terminated.reason`, typically `OOMKilled`, alongside Events/logs and metrics.
+
+**7.** Why does CPU throttling usually cause latency rather than killing the container?
+
+**Answer:** CPU execution time can be restricted; exceeding memory limits can trigger an OOM kill.
+
+**8.** Two app containers have requests `200m/128Mi` and `100m/64Mi`. What are the effective app requests?
+
+**Answer:** 300m CPU and 192Mi memory before considering init containers, overhead, or other features.
+
+**9.** A regular init container requests 1Gi memory, and app containers total 256Mi. What is the basic effective Pod memory request?
+
+**Answer:** 1Gi, because the node must accommodate the init phase.
+
+**10.** Can `podManagementPolicy` or native sidecars complicate request calculations?
+
+**Answer:** Native sidecars are restartable init containers that continue running alongside app containers, requiring phase-based calculation; StatefulSet `podManagementPolicy` primarily controls Pod creation/deletion ordering and does not alter per-Pod resource formulas.
+
+**11.** How do you check a Pod's QoS class?
+
+**Answer:** Inspect `.status.qosClass`, e.g., `kubectl get pod NAME -o jsonpath='{.status.qosClass}'`.
+
+**12.** Which QoS class typically applies when CPU requests=limits and memory requests=limits on all eligible containers?
+
+**Answer:** `Guaranteed`, assuming all QoS conditions are met.
+
+**13.** Why does HPA using CPU utilization require requests?
+
+**Answer:** It needs a denominator to compute CPU usage/request. Without requests/metrics, utilization may not be computable.
+
+**14.** Why can LimitRange cause a live Pod to have requests even if the source YAML omits them?
+
+**Answer:** Admission/defaulting can inject default requests/limits during object creation.
+
+**15.** Is a Pod creation rejected by ResourceQuota a `FailedScheduling` event?
+
+**Answer:** No. Quota is an admission decision before or during object creation; `FailedScheduling` occurs when the scheduler cannot place an existing Pod object.
+
+**16.** If increasing requests from 100m to 500m in a Deployment, what should be checked before rollout?
+
+**Answer:** Node allocatable/allocated requests, quotas, replica count, `maxSurge`, and combined resources of old and new Pods coexisting.
+
+**17.** Why can overly low requests trigger node memory pressure even though the scheduler placed all Pods?
+
+**Answer:** Total actual usage can far exceed requests, creating overcommit when workloads grow memory concurrently.
+
+**18.** If `kubectl top` returns Metrics API unavailable, can you conclude the Pod is receiving no CPU?
+
+**Answer:** No. That is a metrics availability/RBAC issue; inspect Pod status/Events and other monitoring systems.
+
+**19.** A Java app has `limits.memory: 512Mi` and `-Xmx512m`. Is this guaranteed safe?
+
+**Answer:** No. Beyond heap, memory is needed for native allocations, metaspace, stacks, direct memory, and other overhead.
+
+**20.** What criteria should guide choosing requests and limits?
+
+**Answer:** Time-series usage and peak load metrics, QoS/SLO targets, node capacity, workload concurrency, multitenancy policies, and real rollout testing.
+
+---
+
+## 24. Summary and Further Reading
+
+| Concept | Summary |
 | --- | --- |
-| **CPU request** | Mức CPU dùng cho placement và trọng số chia sẻ khi có cạnh tranh |
-| **Memory request** | Mức bộ nhớ được dự trù khi scheduling, liên quan cơ chế eviction |
-| **CPU limit** | Runtime có thể throttle khi container vượt quota CPU |
-| **Memory limit** | Runtime/kernel có thể gây OOM kill khi vượt giới hạn |
-| **Node allocatable** | Ngân sách tài nguyên node dành cho Pods sau các khoản dự trữ |
-| **Pod effective requests** | Yêu cầu tổng hợp từ containers/init/overhead theo quy tắc Kubernetes |
-| **QoS** | Guaranteed, Burstable, BestEffort dựa trên resources |
-| **LimitRange** | Default/min/max/ratio của requests/limits trong namespace |
-| **ResourceQuota** | Giới hạn tổng resource khai báo trong namespace |
-| **HPA** | Thay replicas theo metrics; CPU utilization dựa trên requests |
-| **VPA** | Có thể đề xuất/điều chỉnh sizing khi được cài và cấu hình |
-| **OOMKilled** | Container bị kill vì vấn đề memory theo điều kiện runtime |
-| **Evicted** | Pod bị đuổi khỏi node theo resource pressure/chính sách |
-| **FailedScheduling** | Scheduler không tìm được node thỏa requests và constraints |
+| **CPU request** | CPU amount used for placement and relative sharing weight under contention |
+| **Memory request** | Memory budgeted for scheduling, involved in eviction semantics |
+| **CPU limit** | Runtime may throttle when a container exceeds its CPU quota |
+| **Memory limit** | Runtime/kernel may trigger OOM kill when exceeded |
+| **Node allocatable** | Node resource budget available for Pods after reservations |
+| **Pod effective requests** | Aggregated requests from containers/init/overhead per Kubernetes rules |
+| **QoS** | Guaranteed, Burstable, BestEffort derived from resources |
+| **LimitRange** | Default/min/max/ratio constraints on requests/limits in a namespace |
+| **ResourceQuota** | Limits total declared resources in a namespace |
+| **HPA** | Adjusts replicas from metrics; CPU utilization is based on requests |
+| **VPA** | Can recommend/adjust sizing when installed and configured |
+| **OOMKilled** | Container terminated due to memory issues under runtime conditions |
+| **Evicted** | Pod removed from a node due to resource pressure/policies |
+| **FailedScheduling** | Scheduler could not find a node satisfying requests and constraints |
 
-### Quy trình ghi nhớ
+### Checklist Workflow
 
 ```text
-1. Đo usage, peak, latency/SLO của ứng dụng
-2. Chọn requests CPU/memory phản ánh tải và khả năng placement
-3. Chọn limits theo memory headroom, CPU throttling và policy
-4. Kiểm tra init/sidecars, QoS, LimitRange và ResourceQuota
-5. Tính tổng requests khi scale và rolling update có surge
-6. Kiểm tra node allocatable/allocated requests
-7. Triển khai theo manifest nguồn; quan sát Pending, OOM, throttling
-8. Xác minh readiness, HPA, business SLO và hiệu chỉnh bằng metrics
+1. Measure application usage, peaks, and latency/SLOs
+2. Choose CPU/memory requests reflecting load and placement needs
+3. Choose limits based on memory headroom, CPU throttling, and policy
+4. Check init/sidecars, QoS, LimitRange, and ResourceQuota
+5. Calculate total requests during scaling and rolling updates with surge
+6. Verify node allocatable and allocated requests
+7. Deploy from source manifests; monitor Pending, OOM, throttling
+8. Confirm readiness, HPA, business SLOs, and refine with metrics
 ```
 
-**Kết luận:** Kubernetes dùng **requests để hoạch định nơi Pod có thể chạy** và dùng **limits để kiểm soát hành vi tiêu thụ tài nguyên khi container thực thi**. CPU thiếu thường thể hiện qua cạnh tranh và throttling; memory vượt ngưỡng có thể gây OOM, còn node overcommit có thể dẫn tới eviction. Requests/limits là **hợp đồng tài nguyên được khai báo**, không phải dữ liệu usage. Kết hợp chúng với node allocatable, QoS, LimitRange/ResourceQuota, HPA và một quy trình sizing dựa trên quan sát sẽ giúp workload được schedule hợp lý, vận hành ổn định và giảm rủi ro khi rollout hay autoscale.
+**Conclusion:** Kubernetes uses **requests to plan where a Pod can run** and **limits to control resource consumption during container execution**. Insufficient CPU commonly manifests as contention and throttling; exceeding memory thresholds can cause OOM, while node overcommit can lead to eviction. Requests/limits are **declared resource contracts**, not usage metrics. Combining them with node allocatable, QoS, LimitRange/ResourceQuota, HPA, and an observation-driven sizing workflow helps workloads schedule cleanly, run stably, and reduce risks during rollouts and autoscaling.
 
-### Tài liệu tham khảo
+### References
 
-- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests, limits, CPU/memory và Pod resource semantics.
-- [Resource Units in Kubernetes](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#resource-units-in-kubernetes) — CPU units và memory quantity.
-- [Node Allocatable Resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/) — Dự trữ tài nguyên cho hệ thống.
-- [Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/) — Memory requests/limits và OOM.
-- [Assign CPU Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-cpu-resource/) — CPU requests/limits và throttling.
-- [Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) — Guaranteed, Burstable và BestEffort.
-- [Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/) — Default, min/max và request/limit policy.
-- [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — Giới hạn ngân sách namespace.
-- [Pod Scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/) — Scheduler selection và placement.
-- [Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — Eviction theo áp lực tài nguyên node.
-- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — HPA utilization và requests.
-- [Vertical Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/vertical-pod-autoscale/) — Khái niệm VPA và resource sizing.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling update và Pod template.
-- [kubectl top](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/) — Usage metrics qua Kubernetes metrics API.
+- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests, limits, CPU/memory, and Pod resource semantics.
+- [Resource Units in Kubernetes](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#resource-units-in-kubernetes) — CPU units and memory quantities.
+- [Node Allocatable Resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/) — Reserving resources for system daemons.
+- [Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/) — Memory requests/limits and OOM.
+- [Assign CPU Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-cpu-resource/) — CPU requests/limits and throttling.
+- [Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) — Guaranteed, Burstable, and BestEffort.
+- [Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/) — Defaults, min/max, and request/limit policies.
+- [Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — Namespace budget limits.
+- [Pod Scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/) — Scheduler selection and placement.
+- [Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — Eviction under node resource pressure.
+- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — HPA utilization and requests.
+- [Vertical Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/vertical-pod-autoscale/) — VPA concepts and resource sizing.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling updates and Pod templates.
+- [kubectl top](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/) — Usage metrics via the Kubernetes metrics API.

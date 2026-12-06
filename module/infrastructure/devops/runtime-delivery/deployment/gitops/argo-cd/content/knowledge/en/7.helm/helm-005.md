@@ -1,24 +1,24 @@
-# Truyền values qua valueFiles, valuesObject hoặc parameters
+# Passing Values via valueFiles, valuesObject, or parameters
 
-Một Helm chart chỉ tạo ra cấu hình triển khai cụ thể sau khi nhận các giá trị đầu vào. Trong Argo CD, ba cách thường dùng là chọn file bằng `valueFiles`, khai báo object YAML bằng `valuesObject` và ghi đè từng giá trị bằng `parameters`. Hiểu cách các nguồn này kết hợp giúp bạn giải thích được vì sao manifest đã render khác với file vừa sửa trong Git.
+A Helm chart only generates concrete deployment configuration after receiving input values. In Argo CD, the three common approaches are selecting files with `valueFiles`, declaring a YAML object with `valuesObject`, and overriding individual values with `parameters`. Understanding how these sources combine helps you explain why the rendered manifest differs from a file you just edited in Git.
 
-Bài học thuộc chương **Helm** của module **DEVOPS_ARGO_CD**, tập trung vào đường đi của values từ khai báo GitOps tới tài nguyên Kubernetes. Mục tiêu là chọn đúng cơ chế, dự đoán giá trị cuối cùng, giữ đúng kiểu dữ liệu và kiểm chứng thay đổi trước khi đồng bộ.
+This lesson belongs to the **Helm** chapter of the **DEVOPS_ARGO_CD** module and focuses on the path values take from GitOps declarations to Kubernetes resources. The goal is to choose the right mechanism, predict the final value, preserve proper data types, and verify changes before synchronizing.
 
-## 1. Values là đầu vào của chart
+## 1. Values Are Chart Inputs
 
-Chart có thể đọc cấu hình từ `.Values`, chẳng hạn:
+Charts can read configuration from `.Values`, such as:
 
 ```yaml
-# Một đoạn trong template Deployment của chart minh họa
+# Excerpt from a Deployment template in an illustrative chart
 spec:
   replicas: {{ .Values.replicaCount }}
 ```
 
-Nếu `.Values.replicaCount` cuối cùng là `3`, manifest được tạo sẽ có `spec.replicas: 3`. Values không sửa trực tiếp tài nguyên đang chạy; chúng tác động vào quá trình render, sau đó Argo CD mới so sánh và sync manifest.
+If `.Values.replicaCount` ends up as `3`, the generated manifest will have `spec.replicas: 3`. Values do not modify running resources directly; they affect the rendering process, and Argo CD then compares and syncs the resulting manifests.
 
-Tên key do chart định nghĩa. `replicaCount`, `image.tag` hoặc `service.port` là những quy ước phổ biến nhưng không phải API chung bắt buộc của mọi chart. Truyền một key mà template không đọc có thể không tạo ra thay đổi nào. Trước khi cấu hình, đọc values mặc định, schema và tài liệu của đúng phiên bản chart. [Helm Values Files](https://helm.sh/docs/chart_template_guide/values_files/).
+Key names are defined by the chart. `replicaCount`, `image.tag`, or `service.port` are common conventions, not a mandatory universal API across all charts. Passing a key that templates do not read may produce no change at all. Before configuring, inspect default values, schemas, and documentation for that exact chart version. [Helm Values Files](https://helm.sh/docs/chart_template_guide/values_files/).
 
-Trong các ví dụ sau, giả sử chart `payments-api` hỗ trợ:
+In the following examples, assume the `payments-api` chart supports:
 
 ```yaml
 replicaCount: 1
@@ -30,21 +30,21 @@ service:
   port: 80
 ```
 
-URL, repository, image và phiên bản thuộc `example.com` là dữ liệu minh họa. Khi thực hành, thay bằng nguồn có thật và dùng đúng các key của chart bạn chọn.
+URLs, repositories, images, and versions under `example.com` are illustrative data. When practicing, replace them with real sources and use the exact keys of your chosen chart.
 
-## 2. Chọn cơ chế phù hợp
+## 2. Choosing the Right Mechanism
 
-| Cơ chế | Dữ liệu đặt ở đâu? | Thích hợp khi | Điểm cần kiểm soát |
+| Mechanism | Where Is Data Placed? | Suitable When | Points to Control |
 |---|---|---|---|
-| `valueFiles` | File YAML mà Argo CD truy cập được từ nguồn đã khai báo | Cấu hình môi trường có nhiều trường, được review thành file riêng | Đường dẫn, thứ tự file và revision chứa file |
-| `valuesObject` | Object YAML trong `Application` | Override nhỏ, cần nhìn ngay trong manifest ứng dụng | Kiểu dữ liệu và tránh lặp cùng key ở nhiều nơi |
-| `parameters` | Danh sách tên key và giá trị trong `Application` | Override một số key cụ thể, đầu vào tự động hóa rõ ràng | Ưu tiên cao nhất và cách Helm diễn giải kiểu |
+| `valueFiles` | YAML files accessible to Argo CD from a declared source | Multi-field environment configs reviewed as separate files | Paths, file order, and revision holding the files |
+| `valuesObject` | YAML object inside the `Application` | Small overrides needed directly inside the app manifest | Data types and avoiding repeating the same key across places |
+| `parameters` | List of key names and values in the `Application` | Overriding specific keys, explicit automation inputs | Highest precedence and how Helm parses types |
 
-Trong cả ba trường hợp, nên lưu cấu hình lâu dài vào Git. Việc nhập giá trị qua UI hoặc CLI cần được hiểu là đang thay đổi khai báo ứng dụng hiện hành; lịch sử Git chỉ phản ánh thay đổi nếu bạn đưa nó trở lại cấu hình được quản lý.
+In all three cases, long-lived configuration should be kept in Git. Entering values via the UI or CLI should be understood as changing the live Application declaration; Git history will only reflect changes if you bring them back into managed configuration.
 
-## 3. Dùng valueFiles cho cấu hình theo môi trường
+## 3. Using valueFiles for Per-Environment Configuration
 
-Giả sử chart được lưu trong Git:
+Suppose the chart is stored in Git:
 
 ```text
 delivery-config/
@@ -59,7 +59,7 @@ delivery-config/
             └── service.yaml
 ```
 
-File `values-common.yaml` chứa cấu hình dùng chung:
+`values-common.yaml` holds shared configuration:
 
 ```yaml
 replicaCount: 2
@@ -67,7 +67,7 @@ service:
   port: 8080
 ```
 
-File `values-staging.yaml` chứa khác biệt của staging:
+`values-staging.yaml` holds staging differences:
 
 ```yaml
 replicaCount: 3
@@ -75,7 +75,7 @@ image:
   tag: "2026.11.0"
 ```
 
-Phần cấu hình Helm trong `Application`:
+The Helm configuration section in the `Application`:
 
 ```yaml
 spec:
@@ -89,13 +89,13 @@ spec:
         - values-staging.yaml
 ```
 
-Đây là một đoạn cấu hình nguồn, chưa phải toàn bộ `Application`. Với nguồn Git này, đường dẫn file được tính tương đối với thư mục chart `charts/payments-api`. Do đó, `values-staging.yaml` trỏ tới `charts/payments-api/values-staging.yaml` trong repository. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+This is a source configuration snippet, not a full `Application`. With this Git source, file paths are resolved relative to the chart directory `charts/payments-api`. Therefore, `values-staging.yaml` points to `charts/payments-api/values-staging.yaml` in the repository. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Thứ tự hai file thể hiện ý định cấu hình: lấy nền dùng chung trước, sau đó áp dụng khác biệt staging. Với key `replicaCount` cùng xuất hiện ở cả hai, file cuối quyết định giá trị `3`. Chart vẫn cung cấp các giá trị mặc định không bị override, ví dụ `image.repository`.
+The order of the two files expresses configuration intent: start with the shared baseline, then apply staging overrides. Since `replicaCount` appears in both, the last file determines the value `3`. The chart still supplies defaults that are not overridden, such as `image.repository`.
 
-### Khi file không tồn tại
+### When a File Does Not Exist
 
-Mặc định, một file được liệt kê nhưng không tồn tại làm quá trình render thất bại. Nếu mô hình cấu hình chủ động cho phép file tùy chọn, có thể khai báo:
+By default, a listed file that does not exist causes rendering to fail. If your configuration model intentionally allows optional files, you can declare:
 
 ```yaml
 helm:
@@ -105,11 +105,11 @@ helm:
   ignoreMissingValueFiles: true
 ```
 
-Trong ví dụ này, nếu `values-optional.yaml` không có, Argo CD bỏ qua file đó. Chỉ dùng tùy chọn khi việc thiếu file là trạng thái đã được thiết kế. Chẳng hạn, nếu file production bắt buộc đặt giới hạn tài nguyên nhưng bị viết sai tên, bỏ qua nó có thể khiến ứng dụng dùng cấu hình mặc định ngoài dự kiến. [Values Files trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#values-files).
+In this example, if `values-optional.yaml` is absent, Argo CD skips that file. Use this option only when a missing file is an intended state. For instance, if a mandatory production file defining resource limits has a typo in its filename, ignoring it could silently leave the application on unintended defaults. [Values Files in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#values-files).
 
-## 4. Dùng valuesObject cho cấu hình nằm ngay trong Application
+## 4. Using valuesObject for Configuration Directly Inside the Application
 
-`valuesObject` nhận một object YAML thay vì một chuỗi chứa YAML:
+`valuesObject` takes a YAML object rather than a string containing YAML:
 
 ```yaml
 spec:
@@ -123,29 +123,29 @@ spec:
           type: ClusterIP
 ```
 
-Ưu điểm thực tế là người review thấy cấu hình ứng dụng và một số override quan trọng ở cùng nơi. Với object lớn gồm hàng trăm dòng, tách thành values file thường giúp việc đọc và tái sử dụng thuận tiện hơn.
+The practical advantage is that reviewers see the application declaration and a few key overrides in one place. For large objects spanning hundreds of lines, splitting into values files usually improves readability and reuse.
 
-Chú ý cấu trúc sau là hai kiểu dữ liệu khác nhau:
+Note that the following two structures are different data types:
 
 ```yaml
-# Đúng: object YAML
+# Correct: YAML object
 valuesObject:
   replicaCount: 4
 ```
 
 ```yaml
-# Sai kiểu cho valuesObject: một chuỗi nhiều dòng
+# Wrong type for valuesObject: a multi-line string
 valuesObject: |
   replicaCount: 4
 ```
 
-Dấu `|` tạo một chuỗi YAML. Cơ chế inline dạng chuỗi của Argo CD có tên `values`, không phải `valuesObject`. Khi chọn object, dùng cấu trúc object đúng với schema của CRD. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+The `|` character creates a YAML string. Argo CD's string-based inline mechanism is named `values`, not `valuesObject`. When choosing an object, use the object structure matching the CRD schema. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Nếu API server không nhận field `valuesObject`, kiểm tra phiên bản Argo CD và CRD `Application` đã cài. Cài binary mới nhưng giữ CRD cũ là một khả năng cần xem xét trong quy trình nâng cấp; không đổi tùy tiện kiểu dữ liệu để vượt qua lỗi schema.
+If the API server rejects the `valuesObject` field, check the Argo CD version and installed `Application` CRD. Installing newer binaries while leaving an older CRD in place is one possibility to check during upgrades; do not arbitrarily change data types to work around a schema error.
 
-## 5. Dùng parameters để ghi đè từng key
+## 5. Using parameters to Override Individual Keys
 
-`parameters` là danh sách các entry có tên đường dẫn và giá trị:
+`parameters` is a list of entries with a path name and value:
 
 ```yaml
 spec:
@@ -159,14 +159,14 @@ spec:
           forceString: true
 ```
 
-Hai entry trên yêu cầu kết quả:
+The two entries request these outcomes:
 
-- `replicaCount` được đặt thành số `5` theo cách Helm phân tích tham số thông thường.
-- `image.tag` được giữ dưới dạng chuỗi `0012` nhờ `forceString: true`.
+- `replicaCount` is set to the number `5` per Helm's standard parameter parsing.
+- `image.tag` is preserved as the string `0012` thanks to `forceString: true`.
 
-`value` của một parameter được biểu diễn bằng chuỗi trong khai báo `Application`. Dấu ngoặc kép quanh `"5"` giúp khai báo field đó đúng kiểu, nhưng không đồng nghĩa với việc Helm phải giữ giá trị cuối cùng là chuỗi. Khi cần giữ chuỗi ở phía Helm, khai báo `forceString`. [Helm Parameters của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters).
+A parameter's `value` is represented as a string in the `Application` declaration. Quotes around `"5"` give that field the proper YAML schema type, but do not require Helm to keep the final value as a string. When Helm must preserve a string, declare `forceString`. [Argo CD Helm Parameters](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters).
 
-Dấu chấm trong `image.tag` phân tách các mức object. Với một key thật sự chứa dấu chấm, cần escape dấu chấm đó. Ví dụ, giả sử chart chuyển `service.annotations` vào metadata của Service:
+Dots in `image.tag` separate object nesting levels. For a key that literally contains a dot, escape that dot. For example, suppose the chart passes `service.annotations` to Service metadata:
 
 ```yaml
 parameters:
@@ -175,7 +175,7 @@ parameters:
     forceString: true
 ```
 
-Ở đây, annotation đích là `prometheus.io/scrape`, không phải một cấu trúc object `prometheus -> io/scrape`. Dùng dấu nháy đơn cho tên parameter giúp giữ nguyên ký tự `\` trong YAML. Với các map key phức tạp, `valuesObject` thường dễ đọc hơn:
+Here, the target annotation is `prometheus.io/scrape`, not a nested structure `prometheus -> io/scrape`. Single-quoting the parameter name preserves the `\` character in YAML. For complex map keys, `valuesObject` is usually easier to read:
 
 ```yaml
 valuesObject:
@@ -184,30 +184,30 @@ valuesObject:
       prometheus.io/scrape: "true"
 ```
 
-### Liên hệ với CLI
+### Connection to the CLI
 
-Các lệnh sau minh họa thay đổi tham số của một ứng dụng thử nghiệm:
+The following commands illustrate modifying parameters of a test application:
 
 ```bash
 argocd app set payments-staging -p replicaCount=5
 argocd app set payments-staging --helm-set-string image.tag=0012
 ```
 
-`--helm-set-string` biểu đạt yêu cầu giữ chuỗi. Với ứng dụng được sinh từ `ApplicationSet` hoặc được một ứng dụng cha quản lý, thay đổi trực tiếp có thể bị bộ điều khiển quản lý đưa trở lại cấu hình gốc. Khi đó, sửa template hoặc manifest nguồn phù hợp trong Git. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
+`--helm-set-string` expresses the intent to keep the value as a string. For applications generated by an `ApplicationSet` or managed by a parent Application, direct changes may be reverted by the managing controller. In that case, update the appropriate source template or manifest in Git. [argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
 
-## 6. Thứ tự ưu tiên và cách tính kết quả
+## 6. Precedence Order and Calculating the Result
 
-Thứ tự ưu tiên từ thấp đến cao là:
+The precedence order from lowest to highest is:
 
 ```text
-values.yaml mặc định của chart
+chart's default values.yaml
     < valueFiles
     < values
     < valuesObject
     < parameters
 ```
 
-Trong danh sách `valueFiles`, file đứng sau có ưu tiên cao hơn file đứng trước. `parameters` có thể làm một chỉnh sửa trong values file không tác động tới kết quả cuối cùng. [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+Within `valueFiles`, later files have higher precedence than earlier files. `parameters` can cause an edit in a values file to have no impact on the final output. [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
 ```mermaid
 flowchart LR
@@ -215,10 +215,10 @@ flowchart LR
     B --> C[Staging file: 3]
     C --> D[valuesObject: 4]
     D --> E[parameters: 5]
-    E --> F[Manifest Deployment: replicas 5]
+    E --> F[Deployment manifest: replicas 5]
 ```
 
-Ví dụ đầy đủ kết hợp các cơ chế để quan sát ưu tiên:
+Full example combining mechanisms to observe precedence:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -252,21 +252,21 @@ spec:
       - CreateNamespace=true
 ```
 
-Kết hợp với values mặc định và hai file ở các phần trước, kết quả cần kiểm chứng là:
+Combining with default values and the two files from earlier sections, the results to verify are:
 
-| Key | Giá trị cuối | Nơi quyết định |
+| Key | Final Value | Deciding Source |
 |---|---|---|
 | `replicaCount` | `5` | `parameters` |
-| `image.repository` | `registry.example.com/team/payments-api` | Values mặc định của chart |
-| `image.tag` | Chuỗi `0012` | Parameter có `forceString` |
-| `service.type` | `ClusterIP` | Values mặc định của chart |
+| `image.repository` | `registry.example.com/team/payments-api` | Chart default values |
+| `image.tag` | String `0012` | Parameter with `forceString` |
+| `service.type` | `ClusterIP` | Chart default values |
 | `service.port` | `8080` | `values-common.yaml` |
 
-Đây là ví dụ phục vụ học quy tắc. Trong cấu hình vận hành, nên giảm việc khai báo cùng một key ở cả file, object và parameter để người review không phải tính lại toàn bộ chuỗi override.
+This is an example for learning the rules. In operational configs, minimize declaring the same key across files, objects, and parameters so reviewers do not have to compute an entire override chain.
 
-### Khi cùng có values và valuesObject
+### When Both values and valuesObject Are Present
 
-`values` là cách truyền inline bằng một chuỗi YAML:
+`values` is the inline method using a YAML string:
 
 ```yaml
 helm:
@@ -277,11 +277,11 @@ helm:
       tag: "2026.11.1"
 ```
 
-Khi cả `values` và `valuesObject` được đặt, Argo CD ưu tiên `valuesObject` và bỏ qua khối `values`. Không diễn giải rằng `replicaCount: 6` chắc chắn được giữ lại chỉ vì object không nhắc tới key này. Nên chọn một trong hai cách inline; với ví dụ trên, chuyển `replicaCount` vào `valuesObject` nếu muốn nó có hiệu lực. [Quy tắc ưu tiên values](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+When both `values` and `valuesObject` are set, Argo CD prioritizes `valuesObject` and ignores the `values` block. Do not interpret this as `replicaCount: 6` being retained simply because the object does not mention that key. Choose one of the two inline forms; in the example above, move `replicaCount` into `valuesObject` if you want it to take effect. [Values precedence rules](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-## 7. Kiểu dữ liệu là một phần của cấu hình
+## 7. Data Types Are Part of Configuration
 
-Trong values file hoặc `valuesObject`:
+In a values file or `valuesObject`:
 
 ```yaml
 replicaCount: 3
@@ -290,20 +290,20 @@ image:
   tag: "0012"
 ```
 
-Ba giá trị lần lượt là số, boolean và chuỗi. Viết `featureEnabled: "false"` sẽ tạo chuỗi, không phải boolean. Tùy template, dùng chuỗi ở nơi cần boolean có thể tạo ra hành vi khác dự kiến; dùng chuỗi ở nơi Kubernetes đòi số có thể làm manifest bị từ chối. [Helm YAML Techniques](https://helm.sh/docs/chart_template_guide/yaml_techniques/).
+The three values are a number, a boolean, and a string, respectively. Writing `featureEnabled: "false"` creates a string, not a boolean. Depending on the template, using a string where a boolean is expected can produce unexpected behavior; using a string where Kubernetes requires a number can cause the manifest to be rejected. [Helm YAML Techniques](https://helm.sh/docs/chart_template_guide/yaml_techniques/).
 
-Một số quy tắc thực hành:
+Some practical rules:
 
-- Đặt dấu nháy cho image tag, mã định danh và dữ liệu cần giữ nguyên biểu diễn chuỗi.
-- Giữ số nguyên cho những key chart yêu cầu số, chẳng hạn `replicaCount` hoặc cổng.
-- Với `parameters`, dùng `forceString` cho chuỗi có thể bị Helm diễn giải thành kiểu khác.
-- Kiểm tra schema của chart thay vì đoán kiểu từ tên key.
+- Quote image tags, identifiers, and data that must keep string representation.
+- Keep integers for keys where the chart expects numbers, such as `replicaCount` or ports.
+- With `parameters`, use `forceString` for strings that Helm might interpret as another type.
+- Check the chart schema rather than guessing types from key names.
 
-`forceString` không sửa được template không phù hợp. Chẳng hạn, chart vẫn phải render một image reference hợp lệ và đặt đúng kiểu ở các field Kubernetes. [Helm Values Best Practices](https://helm.sh/docs/chart_best_practices/values/).
+`forceString` cannot fix an unsuitable template. For instance, the chart must still render a valid image reference and place the right types in Kubernetes fields. [Helm Values Best Practices](https://helm.sh/docs/chart_best_practices/values/).
 
-### Map và list không có cùng cách kết hợp
+### Maps and Lists Do Not Merge the Same Way
 
-Với map, các key có thể được kết hợp theo mức lồng nhau. Ví dụ defaults:
+For maps, keys can be merged across nesting levels. Example defaults:
 
 ```yaml
 resources:
@@ -312,7 +312,7 @@ resources:
     memory: 128Mi
 ```
 
-File môi trường chỉ ghi:
+Environment file only specifies:
 
 ```yaml
 resources:
@@ -320,13 +320,13 @@ resources:
     cpu: 200m
 ```
 
-Kết quả thông thường vẫn giữ `memory: 128Mi` và thay CPU bằng `200m`.
+The typical result preserves `memory: 128Mi` and replaces CPU with `200m`.
 
-Với list như `tolerations`, danh sách override thường thay thế danh sách cũ; không nên giả định hai danh sách được nối thêm theo từng phần tử. Nếu môi trường cần giữ nhiều toleration, viết đầy đủ danh sách mong muốn và kiểm tra manifest. Quy tắc nền tảng của Helm là scalar và array bị thay thế, còn map được kết hợp. [Mã nguồn xử lý values của Helm](https://github.com/helm/helm/blob/main/pkg/chart/common/util/coalesce.go).
+For lists like `tolerations`, an overriding list typically replaces the old list; do not assume two lists are appended element by element. If an environment needs to retain multiple tolerations, write the full desired list and inspect the rendered manifest. Helm's underlying rule is that scalars and arrays are replaced, while maps are merged. [Helm values coalescing source](https://github.com/helm/helm/blob/main/pkg/chart/common/util/coalesce.go).
 
-## 8. Chart từ Helm repository, values từ Git khác
+## 8. Chart from Helm Repository, Values from Another Git Repository
 
-Nếu chart lấy từ Helm repository nhưng file môi trường nằm trong Git, khai báo cả hai nguồn bằng `spec.sources`. Không đặt một tên file cục bộ rồi kỳ vọng Argo CD tự tìm repository chứa nó.
+If the chart comes from a Helm repository while environment files live in Git, declare both sources using `spec.sources`. Do not specify a local filename and expect Argo CD to locate the repository containing it on its own.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -355,32 +355,32 @@ spec:
       - CreateNamespace=true
 ```
 
-Đây là phương án thay thế cho `Application` nguồn Git ở phần trước, không phải một ứng dụng thứ hai để triển khai cùng lúc vào cùng đích.
+This is an alternative to the Git-source `Application` in earlier sections, not a second application to deploy simultaneously to the same destination.
 
-Các điểm quyết định của khai báo:
+Key points of this declaration:
 
-- `ref: values` định nghĩa tiền tố `$values` cho repository Git tương ứng.
-- Phần sau `$values/` luôn tính từ gốc Git repository được tham chiếu.
-- `$values` xuất hiện ở đầu đường dẫn; đây là tham chiếu nguồn của Argo CD, không phải biến môi trường cần tự thay bằng shell.
-- Nguồn Git không có `path`, nên chỉ cung cấp file values; nếu thêm `path`, Argo CD còn có thể cố tạo manifest từ nguồn đó.
-- Dùng `sources` thay cho cấu hình nguồn đơn `source`; quản lý độc lập chart version và Git revision chứa values.
+- `ref: values` defines the `$values` prefix for the corresponding Git repository.
+- Everything after `$values/` is always resolved from the root of the referenced Git repository.
+- `$values` appears at the start of the path; it is an Argo CD source reference, not a shell environment variable you need to substitute yourself.
+- The Git source has no `path`, so it only supplies values files; if you add `path`, Argo CD may also attempt to generate manifests from that source.
+- Using `sources` replaces the single `source` configuration; chart version and the Git revision holding values are managed independently.
 
-Cả hai repository cần được phép sử dụng và truy cập được từ Argo CD. Mô hình nhiều nguồn cho Helm values từ Git có từ Argo CD 2.6; với môi trường cũ, cần kiểm tra khả năng hỗ trợ trước khi áp dụng. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+Both repositories must be permitted and accessible from Argo CD. The multi-source pattern for Helm values from Git has been available since Argo CD 2.6; on older environments, verify support before adopting it. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-## 9. Kiểm chứng cấu hình bằng manifest
+## 9. Verifying Configuration via Manifests
 
-Đừng chỉ nhìn một values file để kết luận Deployment phải có bao nhiêu replica. Đường kiểm chứng đầy đủ là:
+Do not look at just one values file to conclude how many replicas a Deployment should have. The full verification path is:
 
 ```text
-Application hiện hành
-    → chart/revision hiện hành
-    → values files và thứ tự
-    → inline values và parameters
-    → manifest đã render
-    → trạng thái tài nguyên trong cluster
+Current Application
+    → current chart/revision
+    → values files and their order
+    → inline values and parameters
+    → rendered manifests
+    → resource state in the cluster
 ```
 
-Sau khi chuẩn bị chart, URL và quyền truy cập thật, có thể kiểm tra ứng dụng lab:
+Once you have prepared a real chart, URLs, and access permissions, you can inspect the lab application:
 
 ```bash
 kubectl apply -f payments-staging.yaml
@@ -389,54 +389,54 @@ argocd app manifests payments-staging
 argocd app diff payments-staging
 ```
 
-Từ manifest, đối chiếu ít nhất hai kết quả trong ví dụ: Deployment có `replicas: 5` và image có tag `0012`. Nếu chart dựng tên tài nguyên theo release name, tìm Deployment do chính chart tạo thay vì đoán tên.
+From the manifests, verify at least two results in the example: the Deployment has `replicas: 5` and the image has tag `0012`. If the chart constructs resource names from the release name, find the Deployment generated by the chart instead of guessing its name.
 
-`argocd app manifests` cung cấp manifest từ nguồn ứng dụng; `argocd app diff` so sánh với trạng thái cluster. Trong script, phân biệt trạng thái có diff với lỗi render hoặc lỗi kết nối. Hai lệnh này giải quyết hai câu hỏi khác nhau: “sẽ tạo gì?” và “khác cluster ở đâu?”. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+`argocd app manifests` outputs manifests from the application source; `argocd app diff` compares against cluster state. In scripts, distinguish a diff-present status from rendering or connectivity errors. These two commands answer different questions: "what will be created?" and "where does it differ from the cluster?". [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Chỉ sau khi chấp nhận diff mới sync theo chính sách môi trường. Nếu ứng dụng đã bật auto-sync, một thay đổi values có thể được áp dụng sau khi Argo CD nhận trạng thái mong muốn mới; quy trình review cần tính đến chính sách đó.
+Sync according to environment policy only after approving the diff. If the application has auto-sync enabled, a values change can be applied as soon as Argo CD detects the new desired state; review processes must account for that policy.
 
-Khi lưu đầu ra manifest để review hoặc làm bằng chứng, dùng nơi được phép lưu cấu hình nhạy cảm. Chart có thể render `Secret`, nên đầu ra không mặc nhiên chỉ chứa cấu hình công khai.
+When saving manifest outputs for review or evidence, use locations approved for storing sensitive configurations. Charts can render `Secret` resources, so outputs are not guaranteed to contain only public configuration.
 
-## 10. Các tình huống lỗi và cách lần theo nguyên nhân
+## 10. Failure Scenarios and Tracing Root Causes
 
-| Tình huống | Điều cần kiểm tra | Cách sửa có cơ sở |
+| Scenario | What to Check | Grounded Fix |
 |---|---|---|
-| Sửa `values-staging.yaml` nhưng replica vẫn là `5` | Có parameter `replicaCount` ưu tiên cao hơn không? | Sửa hoặc bỏ override ở nguồn cấu hình quản lý parameter |
-| `valuesObject` không được API server chấp nhận | Field đang là object hay chuỗi? CRD có hỗ trợ không? | Sửa kiểu hoặc nâng cấp đồng bộ CRD theo phiên bản Argo CD |
-| Image tag mất biểu diễn mong muốn | Values là chuỗi chưa? Parameter có `forceString` không? | Giữ chuỗi ở đúng cơ chế rồi xem manifest render lại |
-| File được liệt kê nhưng không tìm thấy | Đường dẫn đang tính từ thư mục chart hay từ `$ref` root? | Tính lại đường dẫn theo loại nguồn |
-| Production dùng cấu hình nền ngoài ý định | File override bị thiếu và đang được phép bỏ qua? | Khôi phục file bắt buộc, xem lại việc dùng `ignoreMissingValueFiles` |
-| Thêm một toleration làm mất toleration cũ | List override có thay thế toàn bộ danh sách không? | Khai báo danh sách hoàn chỉnh mong muốn |
-| Tham số annotation tạo object sai hình dạng | Dấu chấm trong key có bị coi là dấu phân cấp không? | Escape đúng key hoặc chuyển map đó sang `valuesObject` |
-| Đổi tham số qua UI/CLI rồi bị trả lại | Application đang được controller hoặc nguồn Git khác quản lý? | Sửa manifest/template tại nơi sở hữu cấu hình |
-| Không có diff sau khi đổi một key | Template chart có sử dụng key đó không? | Đọc chart đúng phiên bản và chọn đúng đường dẫn values |
-| Render thành công nhưng workload lỗi | Giá trị có hợp lệ về nghiệp vụ, tài nguyên hoặc kết nối không? | Xem manifest, sự kiện và log workload theo lỗi thực tế |
+| Edited `values-staging.yaml` but replicas remain `5` | Is there a higher-precedence `replicaCount` parameter? | Edit or remove the override in the source managing parameters |
+| `valuesObject` rejected by API server | Is the field an object or string? Does the CRD support it? | Fix the type or upgrade CRDs alongside the Argo CD version |
+| Image tag loses expected formatting | Are values quoted as strings? Does parameter use `forceString`? | Preserve string type in the right mechanism and re-check rendered manifest |
+| Listed file not found | Is the path relative to the chart directory or `$ref` root? | Recalculate the path based on source type |
+| Production uses unintended baseline defaults | Is the override file missing and allowed to be skipped? | Restore the required file and review `ignoreMissingValueFiles` usage |
+| Adding one toleration wipes out old tolerations | Did the list override replace the entire list? | Declare the complete desired list |
+| Annotation parameter produces wrong object shape | Were dots in the key treated as nesting separators? | Escape the key properly or move that map to `valuesObject` |
+| Changed parameter via UI/CLI and it reverted | Is the Application managed by a controller or another Git source? | Edit the manifest/template at the authoritative configuration owner |
+| No diff after changing a key | Does the chart template actually use that key? | Read the right chart version and choose the right values path |
+| Rendering succeeds but workload fails | Are values valid for app logic, resources, or connectivity? | Inspect manifests, events, and workload logs per actual error |
 
-Phân biệt ba lỗi thường bị gộp chung: **không đọc được values**, **đọc được nhưng override không như dự kiến**, và **render đúng nhưng ứng dụng chạy lỗi**. Mỗi loại cần bằng chứng ở một giai đoạn khác nhau.
+Distinguish three failures that often get lumped together: **unable to read values**, **read successfully but overrides do not apply as expected**, and **rendered properly but the application fails at runtime**. Each requires evidence at a different stage.
 
-## 11. Tổ chức values để dễ vận hành
+## 11. Organizing Values for Easy Operations
 
-Một cách tổ chức phù hợp cho nhiều đội là giữ defaults trong chart, cấu hình dùng chung trong một file và khác biệt môi trường trong file sau cùng. Dùng `valuesObject` cho một số override nhỏ có chủ đích; dành `parameters` cho những key mà quy trình tự động hóa thật sự cần điều khiển.
+A practical structure for many teams is keeping defaults in the chart, shared settings in one file, and environment-specific differences in the last file. Use `valuesObject` for a few deliberate small overrides; reserve `parameters` for keys that automation genuinely needs to control.
 
-Đề xuất quy ước review:
+Recommended review conventions:
 
-1. Mỗi key quan trọng có một nơi sở hữu rõ ràng.
-2. Danh sách file thể hiện thứ tự từ nền chung tới môi trường cụ thể.
-3. Pull request chỉ rõ manifest nào thay đổi sau khi render.
-4. Một đợt phát hành ghi nhận cả phiên bản chart lẫn revision chứa values.
-5. Credential và dữ liệu bí mật được cấp qua cơ chế quản lý bí mật của hệ thống; values chỉ tham chiếu chúng khi chart hỗ trợ.
+1. Each important key has one clear authoritative owner.
+2. The file list reflects the order from shared baseline to specific environment.
+3. Pull requests clearly show which manifests changed after rendering.
+4. A release records both the chart version and the revision containing values.
+5. Credentials and secrets are supplied through the system's secrets management mechanism; values only reference them when supported by the chart.
 
-Khi cần quay về cấu hình cũ, khôi phục đủ các lớp đã thay đổi. Chỉ hoàn tác file staging nhưng để parameter ưu tiên cao ở giá trị mới có thể không đưa manifest về trạng thái trước đó.
+When reverting to an older configuration, restore all layers that changed. Reverting only the staging file while leaving a higher-precedence parameter at a new value may fail to bring manifests back to the previous state.
 
-## 12. Bài thực hành dự đoán trước khi render
+## 12. Practice Exercise: Predicting Before Rendering
 
-Với ví dụ `payments-staging`, thực hiện theo thứ tự sau trong môi trường lab:
+With the `payments-staging` example, follow these steps in the lab environment:
 
-1. Dự đoán kết quả `replicaCount` khi giữ đủ file, object và parameter. Kết quả mong đợi: `5`.
-2. Xóa parameter `replicaCount` trong manifest quản lý và render lại. Kết quả mong đợi: `4`.
-3. Xóa tiếp `valuesObject.replicaCount`. Kết quả mong đợi: `3`.
-4. Đảo thứ tự `values-common.yaml` và `values-staging.yaml`. Kết quả mong đợi cho replica: `2`.
-5. Khôi phục thứ tự file và đổi image tag thành một chuỗi cần giữ nguyên. Kiểm tra kiểu và biểu diễn trong manifest.
-6. Thử một đường dẫn file sai để quan sát lỗi render, rồi sửa lại bằng cách xác định chính xác gốc đường dẫn.
+1. Predict `replicaCount` when keeping all files, object, and parameter. Expected result: `5`.
+2. Remove the `replicaCount` parameter from the managed manifest and re-render. Expected result: `4`.
+3. Next remove `valuesObject.replicaCount`. Expected result: `3`.
+4. Swap the order of `values-common.yaml` and `values-staging.yaml`. Expected replica result: `2`.
+5. Restore the file order and change the image tag to a string that must be preserved verbatim. Verify its type and representation in the manifest.
+6. Try a wrong file path to observe the render error, then fix it by determining the exact path root.
 
-Trước mỗi lần xem kết quả, ghi giá trị dự đoán và nguồn đang quyết định nó. Bạn hoàn thành bài thực hành khi có thể giải thích từng giá trị cuối cùng bằng cấu hình `Application`, thay vì chỉ thử sửa file cho tới khi thấy cluster thay đổi.
+Before viewing each result, write down your predicted value and the source deciding it. You have completed the exercise when you can explain every final value from the `Application` configuration, rather than guessing file edits until the cluster changes.

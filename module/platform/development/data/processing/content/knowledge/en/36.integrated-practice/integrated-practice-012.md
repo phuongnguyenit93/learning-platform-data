@@ -1,120 +1,120 @@
-# Hoàn thiện hợp đồng, kiểm thử, phép đo và hướng dẫn vận hành
+# Finalizing the Contract, Tests, Measurements, and Operations Runbook
 
-## 1. Đích đến của bài thực hành tổng hợp
+## 1. Destination of the Integrated Practice
 
-Một pipeline **DATA_PROCESSING** chỉ thực sự hoàn thành khi đội phát triển và vận hành có thể trả lời bốn câu hỏi: **dữ liệu nào được chấp nhận, kết quả nào là đúng, hiệu năng nào là đủ và phải làm gì khi có sự cố?** Việc viết xong đoạn Java sử dụng Collections hoặc Stream API để lọc, join và tổng hợp mới giải quyết phần tính toán.
+A **DATA_PROCESSING** pipeline is truly complete only when engineering and operations can answer four questions: **which data is accepted, which results are right, what performance is enough, and what to do when things break?** Finishing Java code with Collections or the Stream API to filter, join, and aggregate solves only the computation piece.
 
-Bài thực hành này biến một chương trình xử lý dữ liệu thành một thành phần có thể bàn giao. Ta sẽ lần lượt hoàn thiện:
+This exercise turns a data-processing program into a production-ready deliverable. Step by step, we finalize:
 
-1. **Hợp đồng dữ liệu (data contract):** schema, ngữ nghĩa, đơn vị đo, khóa, độ hạt, ranh giới thời gian, lỗi và phiên bản.
-2. **Kiểm thử:** đáp án tính tay, kiểm thử từng phép biến đổi, kiểm thử tích hợp, các trường hợp bất thường và tính đúng khi chạy lại.
-3. **Phép đo:** throughput, độ trễ, tải bộ nhớ, trạng thái hàng đợi, phân bố khóa, giới hạn tài nguyên và cách so sánh trước/sau tối ưu.
-4. **Hướng dẫn vận hành (runbook):** triển khai, quan sát, xử lý cảnh báo, retry, replay, backfill, khôi phục và đối soát sau sự cố.
+1. **Data contract:** schema, semantics, units, keys, grain, time boundaries, error policies, and versioning.
+2. **Testing:** hand-calculated oracle, per-transform tests, integration tests, anomaly cases, and rerun correctness.
+3. **Measurements:** throughput, latency, memory footprint, queue state, key skew, resource limits, and before/after optimization comparisons.
+4. **Operations runbook:** deployment, observability, alert response, retries, replays, backfills, recovery, and post-incident reconciliation.
 
-Trọng tâm của phần **Thực hành tổng hợp** là liên kết các bước chuẩn hóa, lọc, biến đổi, join, group/aggregate với những cam kết đầu-cuối. Ví dụ được viết bằng **Java 17, Collections và Stream API**, sau đó chỉ ra điều gì phải thay đổi khi mở rộng sang batch, streaming và xử lý phân tán.
+The **Integrated Practice** chapter focuses on tying normalization, filtering, transformation, joins, and grouping/aggregation to end-to-end guarantees. Examples use **Java 17, Collections, and the Stream API**, then detail what changes when scaling to batch, streaming, and distributed execution.
 
-### Kết quả cần bàn giao
+### Deliverables
 
-| Hạng mục | Sản phẩm có thể review | Dấu hiệu đạt |
+| Item | Reviewable artifact | Acceptance sign |
 |---|---|---|
-| Hợp đồng | Bảng schema, quy tắc biến đổi, version và chính sách lỗi | Không phải đoán ý nghĩa cột hoặc xử lý null |
-| Logic | Pipeline Java có đầu vào, đầu ra và hàm tổng hợp rõ ràng | Cùng dữ liệu cho cùng kết quả theo contract |
-| Oracle | Fixture nhỏ và bảng expected tính tay | Có thể tính lại mà không chạy code |
-| Kiểm thử | Danh sách test và assertion ở nhiều tầng | Lọc, join, group, số học và lỗi được bao phủ |
-| Phép đo | Workload profile, SLO, metrics và báo cáo chạy thử | Phát hiện được bottleneck và backlog |
-| Vận hành | Runbook, ID truy vết, chính sách replay/rollback | Có thể xử lý sự cố mà không nhân đôi kết quả |
+| Contract | Schema table, transform rules, versioning, and error policy | Zero guesswork on column meanings or null handling |
+| Logic | Java pipeline with explicit inputs, outputs, and aggregation | Identical data yields identical results per contract |
+| Oracle | Small fixture and hand-calculated expected table | Reproducible manually without running code |
+| Tests | Test suite and assertions across layers | Filtering, joins, grouping, arithmetic, and errors covered |
+| Measurements | Workload profiles, SLOs, metrics, and benchmark report | Bottlenecks and backlogs clearly surfaced |
+| Operations | Runbook, tracing IDs, replay/rollback policy | Incidents resolved without duplicating outputs |
 
-**Ranh giới:** ví dụ dưới đây trình bày một thiết kế có thể triển khai, không giả định đã chạy thử trên hệ thống sản xuất. Những ngưỡng tốc độ/độ trễ chỉ là **mục tiêu minh họa**; cần được thay bằng số liệu thực tế khi áp dụng.
+**Boundary:** the example presents an implementable design without claiming production benchmark validation. Throughput/latency thresholds are **illustrative targets** that must be replaced with real workload measurements in practice.
 
-## 2. Tình huống xuyên suốt: báo cáo doanh thu đã thanh toán
+## 2. End-to-End Scenario: Paid Revenue Report
 
-Nhiệm vụ của job `daily-paid-revenue` là tính doanh thu **đơn hàng PAID** theo ba chiều:
+The `daily-paid-revenue` job computes **PAID order** revenue across three dimensions:
 
 \[
 (\text{business\_date},\ \text{region},\ \text{category})
 \]
 
-Nguồn dữ liệu gồm:
+Data sources:
 
-- **`orders`:** một hàng cho một đơn, với `order_id`, khu vực, trạng thái và thời điểm sự kiện.
-- **`order_lines`:** một hàng cho một dòng sản phẩm, với `line_id`, khóa đơn, SKU, số lượng, giá và giảm giá của dòng.
-- **`products`:** danh mục tra cứu, ánh xạ SKU chuẩn hóa sang danh mục `BOOK` hoặc `TECH`.
+- **`orders`:** one row per order, with `order_id`, region, status, and event timestamp.
+- **`order_lines`:** one row per product line, with `line_id`, order foreign key, SKU, quantity, price, and line discount.
+- **`products`:** lookup catalog mapping normalized SKUs to `BOOK` or `TECH`.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 flowchart LR
-    O["orders"] --> J["Join theo order_id"]
-    L["order_lines"] --> V["Validate và normalize SKU"]
+    O["orders"] --> J["Join by order_id"]
+    L["order_lines"] --> V["Validate and normalize SKU"]
     V --> J
-    P["products"] --> C["Join danh mục theo SKU"]
+    P["products"] --> C["Join catalog by SKU"]
     J --> C
-    C --> F["Chỉ nhận đơn PAID"]
-    F --> G["Group theo ngày, khu vực, danh mục"]
+    C --> F["Keep PAID orders only"]
+    F --> G["Group by date, region, category"]
     G --> A["Sum, count, distinct"]
-    A --> S["Báo cáo + đối soát + metadata run"]
+    A --> S["Report + reconciliation + run metadata"]
 ```
 
-**Grain phải được phân biệt:** đơn hàng là một thực thể; dòng hàng là một thực thể khác; đầu ra là **một nhóm theo ngày × khu vực × danh mục**. Sau join, đếm số dòng không tương đương đếm số đơn. Một đơn có thể xuất hiện ở nhiều danh mục; tổng `distinct_order_count` của các nhóm có thể lớn hơn số đơn duy nhất toàn cục.
+**Distinguish grain carefully:** an order is one entity; an order line is another; output is **one group per date × region × category**. Post-join line counts do not equal order counts. One order can span multiple categories, so summing `distinct_order_count` across groups can exceed the global unique order count.
 
-### 2.1. Hợp đồng đầu vào
+### 2.1. Input Contract
 
-| Tập/trường | Kiểu logic | Bắt buộc | Định nghĩa và ràng buộc |
+| Table/field | Logical type | Required | Definition and constraints |
 |---|---|---|---|
-| `orders.order_id` | String | Có | ID duy nhất trong tập nguồn |
-| `orders.region` | Enum `HCM/HN` | Có | Khu vực của đơn |
-| `orders.status` | Enum `PAID/CANCELLED/PENDING` | Có | Chỉ `PAID` vào báo cáo |
-| `orders.event_time` | Instant | Có | Thời điểm nghiệp vụ có offset/UTC rõ |
-| `order_lines.line_id` | String | Có | ID dòng duy nhất, dùng nhận diện retry |
-| `order_lines.order_id` | String | Có | Khóa ngoại tới `orders.order_id` |
-| `order_lines.sku` | String | Có | Chuẩn hóa `trim` và uppercase `Locale.ROOT` |
-| `order_lines.quantity` | Integer | Có | Lớn hơn 0 |
-| `order_lines.unit_price_vnd` | Long | Có | VND nguyên cho một sản phẩm, không âm |
-| `order_lines.discount_vnd` | Long | Có | Giảm giá **cấp dòng**, từ 0 đến gross |
-| `products.sku` | String | Có | SKU chuẩn hóa duy nhất |
-| `products.category` | Enum | Có | `BOOK` hoặc `TECH` |
+| `orders.order_id` | String | Yes | Unique ID in source dataset |
+| `orders.region` | Enum `HCM/HN` | Yes | Order region |
+| `orders.status` | Enum `PAID/CANCELLED/PENDING` | Yes | Only `PAID` enters the report |
+| `orders.event_time` | Instant | Yes | Business timestamp with explicit offset/UTC |
+| `order_lines.line_id` | String | Yes | Unique line ID, used to detect retries |
+| `order_lines.order_id` | String | Yes | Foreign key to `orders.order_id` |
+| `order_lines.sku` | String | Yes | Normalized via `trim` and `Locale.ROOT` uppercase |
+| `order_lines.quantity` | Integer | Yes | Greater than 0 |
+| `order_lines.unit_price_vnd` | Long | Yes | Whole VND per unit, non-negative |
+| `order_lines.discount_vnd` | Long | Yes | **Line-level** discount, from 0 to gross |
+| `products.sku` | String | Yes | Unique normalized SKU |
+| `products.category` | Enum | Yes | `BOOK` or `TECH` |
 
-Quy tắc ràng buộc tham chiếu: mỗi dòng hàng phải có **đúng một** đơn và một SKU hợp lệ trong danh mục. Dòng tham chiếu tới đơn bị hủy vẫn phải hợp lệ về schema; sau khi xác minh, bước filter loại nó khỏi kết quả. Với hệ thống sản xuất, chính sách đối với bản ghi lỗi có thể là từ chối cả lô hoặc cách ly từng bản ghi; trong ví dụ, **mọi vi phạm hợp đồng đều làm lô thất bại**.
+Referential constraints: every order line must match **exactly one** order and a valid catalog SKU. Lines referencing cancelled orders must still pass schema checks; after validation, filtering drops them from totals. In production, bad records may either fail the batch or route to per-record quarantine; here, **any contract violation fails the batch**.
 
-### 2.2. Hợp đồng phép biến đổi và đầu ra
+### 2.2. Transformation and Output Contract
 
-| Quy tắc | Kết quả/cam kết |
+| Rule | Result / guarantee |
 |---|---|
-| Chuẩn hóa SKU | `" book-a " → "BOOK-A"` |
-| Join | `order_lines.order_id` tới đơn; SKU chuẩn hóa tới `products` |
-| Lọc | Bỏ dòng thuộc đơn có trạng thái khác `PAID` |
-| Ngày nghiệp vụ | `LocalDate` theo `Asia/Ho_Chi_Minh` từ `event_time` |
-| Gross dòng | `quantity × unit_price_vnd` |
-| Net dòng | `gross_vnd − discount_vnd` |
-| Khóa nhóm | `(business_date, region, category)` |
-| `line_count` | Số dòng PAID sau lọc |
-| `units` | Tổng số lượng |
-| `gross_vnd` | Tổng doanh thu gộp |
-| `discount_vnd` | Tổng giảm giá dòng |
+| SKU normalization | `" book-a " → "BOOK-A"` |
+| Join | `order_lines.order_id` to orders; normalized SKU to `products` |
+| Filter | Exclude lines from orders with status other than `PAID` |
+| Business date | `LocalDate` in `Asia/Ho_Chi_Minh` from `event_time` |
+| Line gross | `quantity × unit_price_vnd` |
+| Line net | `gross_vnd − discount_vnd` |
+| Group key | `(business_date, region, category)` |
+| `line_count` | Count of PAID lines after filtering |
+| `units` | Total quantity |
+| `gross_vnd` | Total gross revenue |
+| `discount_vnd` | Total line discounts |
 | `net_vnd` | `gross_vnd − discount_vnd` |
-| `distinct_orders` | Số `order_id` khác nhau trong **chính nhóm ấy** |
+| `distinct_orders` | Distinct `order_id` count **within that group** |
 
-Đồng tiền trong fixture là VND nguyên; vì vậy dùng `long` và `Math.addExact/multiplyExact/subtractExact` để bắt tràn số. Nếu hệ thống có tiền lẻ, nhiều đồng tiền hoặc thuế/phí, phải mở rộng contract (đồng tiền, tỷ giá và hiệu lực, quy tắc làm tròn, cách phân bổ) trước khi reuse logic.
+Fixture currency is whole VND, so we use `long` with `Math.addExact/multiplyExact/subtractExact` to catch overflow. If fractional money, multiple currencies, or taxes/fees exist, extend the contract (currency, exchange rate + effective time, rounding, allocation rules) before reusing the logic.
 
-**Ngày nghiệp vụ khác ngày UTC.** `2026-11-28T16:30:00Z` là 23:30 ngày 28/11 tại TP.HCM; `2026-11-28T17:10:00Z` là 00:10 ngày 29/11. Nhóm theo `Instant` UTC bằng cách lấy ngày UTC sẽ sai đối với đơn thứ hai.
+**Business date differs from UTC date.** `2026-11-28T16:30:00Z` is 23:30 on Nov 28 in Ho Chi Minh City; `2026-11-28T17:10:00Z` is 00:10 on Nov 29. Grouping by UTC date misassigns the second order.
 
-### 2.3. Các trường hợp phải được quyết định trong contract
+### 2.3. Edge Cases Explicit in the Contract
 
-- **Null/rỗng:** thiếu ID, SKU, status, thời điểm, khu vực hoặc category bị từ chối; không tự đoán.
-- **Số học:** quantity ≤ 0, giá âm, giảm giá âm hoặc giảm giá lớn hơn gross bị từ chối.
-- **Uniqueness:** trùng `order_id`, trùng SKU sau chuẩn hóa hoặc trùng `line_id` là lỗi trong lô này.
-- **Không có dòng hợp lệ:** đầu ra là tập nhóm rỗng; nếu yêu cầu đủ ngày với giá trị 0 cần bước sinh nhóm riêng.
-- **Dữ liệu thay đổi:** mô hình ví dụ xử lý snapshot; khi có event cập nhật/hủy sau thanh toán, cần hợp đồng upsert/retraction.
-- **Lỗi lookup:** SKU chưa xuất hiện trong catalog không được mặc định thành danh mục bất kỳ.
-- **Thứ tự nhóm:** không có cam kết thứ tự `Map`; khóa/giá trị mới là hợp đồng.
+- **Null/blank:** missing ID, SKU, status, timestamp, region, or category is rejected; never guessed.
+- **Arithmetic:** quantity ≤ 0, negative price, negative discount, or discount exceeding gross is rejected.
+- **Uniqueness:** duplicate `order_id`, duplicate normalized SKU, or duplicate `line_id` fails this batch.
+- **No qualifying lines:** output is an empty group map; zero-filling missing dates requires a separate calendar-generation step.
+- **Mutating data:** this example processes a snapshot; intraday updates/cancellations post-payment require an upsert/retraction contract.
+- **Lookup miss:** SKUs absent from the catalog never default to an arbitrary category.
+- **Group order:** `Map` iteration order is not promised; keys and values alone form the contract.
 
-## 3. Dữ liệu thực hành và đáp án tính tay
+## 3. Practice Dataset and Hand-Calculated Answers
 
-Để soạn test không phụ thuộc code, ta tính trước từ ba bảng.
+To write code-independent tests, calculate expected results from all three tables first.
 
-### 3.1. Đơn hàng và danh mục
+### 3.1. Orders and Catalog
 
-| Đơn | Khu vực | Trạng thái | `event_time` (UTC) | Ngày nghiệp vụ (+07:00) |
+| Order | Region | Status | `event_time` (UTC) | Business date (+07:00) |
 |---|---|---|---|---|
 | O1 | HCM | PAID | `2026-11-28T16:30:00Z` | 2026-11-28 |
 | O2 | HCM | PAID | `2026-11-28T17:10:00Z` | 2026-11-29 |
@@ -122,32 +122,32 @@ Quy tắc ràng buộc tham chiếu: mỗi dòng hàng phải có **đúng một
 | O4 | HN | PAID | `2026-11-28T08:00:00Z` | 2026-11-28 |
 | O5 | HN | PAID | `2026-11-29T01:00:00Z` | 2026-11-29 |
 
-| SKU chuẩn | Danh mục |
+| Normalized SKU | Category |
 |---|---|
 | BOOK-A | BOOK |
 | BOOK-B | BOOK |
 | TECH-X | TECH |
 
-### 3.2. Dòng hàng và phép tính trước khi lọc
+### 3.2. Order Lines and Pre-Filter Calculations
 
-| Dòng | Đơn | SKU nguồn | Số lượng | Đơn giá VND | Discount VND | Gross VND | Net VND |
+| Line | Order | Source SKU | Qty | Unit price VND | Discount VND | Gross VND | Net VND |
 |---|---|---|---:|---:|---:|---:|---:|
 | L1 | O1 | BOOK-A | 2 | 10.000 | 0 | 20.000 | 20.000 |
 | L2 | O1 | TECH-X | 1 | 30.000 | 5.000 | 30.000 | 25.000 |
 | L3 | O2 | `" book-a "` | 1 | 10.000 | 1.000 | 10.000 | 9.000 |
 | L4 | O2 | TECH-X | 2 | 30.000 | 0 | 60.000 | 60.000 |
-| L5 | O3 | BOOK-A | 4 | 10.000 | 0 | 40.000 | **40.000 (loại)** |
+| L5 | O3 | BOOK-A | 4 | 10.000 | 0 | 40.000 | **40.000 (excluded)** |
 | L6 | O4 | BOOK-B | 3 | 8.000 | 2.000 | 24.000 | 22.000 |
 | L7 | O5 | TECH-X | 1 | 30.000 | 0 | 30.000 | 30.000 |
 | L8 | O5 | BOOK-B | 1 | 8.000 | 0 | 8.000 | 8.000 |
 | L9 | O2 | TECH-X | 1 | 30.000 | 3.000 | 30.000 | 27.000 |
 | L10 | O4 | BOOK-B | 1 | 8.000 | 0 | 8.000 | 8.000 |
 
-Chỉ `L5` bị loại vì thuộc đơn `O3` bị hủy. Có **10 dòng đầu vào, 9 dòng PAID, 4 đơn PAID khác nhau**. SKU của L3 cần chuẩn hóa trước khi join.
+Only `L5` is excluded because order `O3` is cancelled. There are **10 input lines, 9 PAID lines, and 4 distinct PAID orders**. L3's SKU requires normalization before joining.
 
-### 3.3. Bảng expected theo khóa nhóm
+### 3.3. Expected Table by Group Key
 
-| Ngày | Khu vực | Danh mục | Dòng | Units | Gross VND | Discount VND | Net VND | Distinct orders trong nhóm |
+| Date | Region | Category | Lines | Units | Gross VND | Discount VND | Net VND | Distinct orders in group |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | 28/11 | HCM | BOOK | 1 | 2 | 20.000 | 0 | **20.000** | 1 |
 | 28/11 | HCM | TECH | 1 | 1 | 30.000 | 5.000 | **25.000** | 1 |
@@ -156,24 +156,24 @@ Chỉ `L5` bị loại vì thuộc đơn `O3` bị hủy. Có **10 dòng đầu 
 | 29/11 | HCM | TECH | 2 | 3 | 90.000 | 3.000 | **87.000** | 1 |
 | 29/11 | HN | TECH | 1 | 1 | 30.000 | 0 | **30.000** | 1 |
 | 29/11 | HN | BOOK | 1 | 1 | 8.000 | 0 | **8.000** | 1 |
-| **Tổng** | | | **9** | **13** | **220.000** | **11.000** | **209.000** | **4 toàn cục** |
+| **Total** | | | **9** | **13** | **220.000** | **11.000** | **209.000** | **4 global** |
 
-Kiểm chứng:
+Verification:
 
 - 28/11: `20.000 + 25.000 + 30.000 = 75.000 VND`.
 - 29/11: `9.000 + 87.000 + 30.000 + 8.000 = 134.000 VND`.
-- Tổng: `75.000 + 134.000 = 209.000 VND`.
-- Phép đối soát số học: `220.000 − 11.000 = 209.000 VND`.
+- Total: `75.000 + 134.000 = 209.000 VND`.
+- Arithmetic reconciliation: `220.000 − 11.000 = 209.000 VND`.
 
-Tổng distinct orders **không bằng** cộng cột distinct của các nhóm: `1+1+1+1+1+1+1=7` trong khi toàn bộ chỉ có 4 đơn (O1, O2, O4, O5). Một đơn bán hàng có thể tạo dòng ở nhiều danh mục; distinct count không cộng được giữa các nhóm có tập ID giao nhau.
+Total distinct orders **does not equal** the sum of per-group distinct counts: `1+1+1+1+1+1+1=7` whereas overall there are only 4 orders (O1, O2, O4, O5). One sales order can generate lines in multiple categories; distinct counts cannot be summed across groups with overlapping IDs.
 
-Đây là **test oracle độc lập**. Nếu pipeline viết bằng hai thuật toán cùng sai, bảng expected vẫn có khả năng phát hiện lỗi.
+This is an **independent test oracle**. Even if two pipeline implementations share a bug, the hand-calculated table catches it.
 
-## 4. Hiện thực Java 17: chuẩn hóa, join, lọc và tổng hợp
+## 4. Java 17 Implementation: Normalization, Join, Filter, and Aggregation
 
-Chương trình sau sử dụng `record` cho dữ liệu và tổng bất biến. Việc chuẩn hóa, kiểm tra tham chiếu và tính số tiền được gom vào `preparePaidFacts`; hai phép tổng hợp độc lập về cách viết (vòng lặp và Stream API) cùng sử dụng các fact đã được xác thực.
+The program uses `record` types for immutable rows and totals. Normalization, reference checks, and arithmetic sit in `preparePaidFacts`; two independent aggregations (loop and Stream API) consume those validated facts.
 
-Có thể lưu toàn bộ đoạn mã vào `IntegratedDeliveryPractice.java` khi tự thực hành. Mục tiêu của ví dụ là chứng minh hành vi và dữ liệu kỳ vọng; bài viết không giả định đã benchmark hay triển khai database.
+Save as `IntegratedDeliveryPractice.java` to practice locally. The example proves behavior and expected data; it does not include live benchmarks or database deployment.
 
 ```java
 import java.time.Instant;
@@ -308,7 +308,7 @@ public class IntegratedDeliveryPractice {
                     "Discount exceeds gross: " + line.id());
             long net = Math.subtractExact(gross, line.discountVnd());
 
-            // Validate tất cả record, kể cả record sẽ bị filter.
+            // Validate every record, including records that will be filtered.
             if (order.status() != Status.PAID) continue;
 
             LocalDate day = LocalDate.ofInstant(
@@ -404,7 +404,7 @@ public class IntegratedDeliveryPractice {
         Map<GroupKey, Summary> loop = withLoop(facts);
         Map<GroupKey, Summary> stream = withStream(facts);
 
-        // Oracle được nhập độc lập từ bảng tính tay.
+        // Oracle entered independently from hand-calculated table.
         assertEquals(9, facts.size(), "paid line count");
         assertEquals(expected, loop, "loop aggregation");
         assertEquals(expected, stream, "stream aggregation");
@@ -417,7 +417,7 @@ public class IntegratedDeliveryPractice {
                         Set.of("O1", "O2", "O4", "O5")),
                 all, "grand total + distinct orders");
 
-        // Không phụ thuộc thứ tự fact.
+        // Independent of fact ordering.
         List<Fact> reversed = new ArrayList<>(facts);
         Collections.reverse(reversed);
         assertEquals(loop, withLoop(reversed), "order invariance");
@@ -432,23 +432,23 @@ public class IntegratedDeliveryPractice {
 }
 ```
 
-### 4.1. Ý nghĩa các lựa chọn trong code
+### 4.1. Rationale Behind Code Choices
 
-- `preparePaidFacts` là ranh giới **validate → normalize → join → filter → derive**. Cả vòng lặp và Stream dùng cùng fact để tập trung kiểm tra phép group; oracle vẫn kiểm tra cả pipeline vì giá trị expected được lập độc lập.
-- `LocalDate.ofInstant(..., BUSINESS_ZONE)` tránh lấy nhầm ngày UTC; ngày nghiệp vụ được tạo trước khi group.
-- `Summary.orderIds` là một tập để minh họa `count distinct` chính xác; khi merge nhóm, phép hợp của các tập mới cho kết quả đúng cả khi O2 có nhiều dòng cùng nhóm.
-- `Summary::plus` sử dụng phép cộng có kiểm tra tràn; tính bất biến giúp giảm nguy cơ mutation ngoài ý muốn.
-- `Map.equals` kiểm tra toàn bộ khóa và giá trị; không giả định thứ tự của `HashMap`.
-- `Set.copyOf` và `List.copyOf` giúp đầu ra trung gian khó bị thay đổi ngoài ý muốn.
-- Dữ liệu không hợp lệ bị từ chối ngay, kể cả khi thuộc đơn sẽ bị lọc. Nếu muốn xử lý lỗi từng record thay vì từ chối cả lô, phải đổi hợp đồng, đầu ra và kiểm thử tương ứng.
+- `preparePaidFacts` establishes the **validate → normalize → join → filter → derive** boundary. Both loop and Stream share the same facts to focus on grouping checks; the oracle still verifies the entire pipeline because expected figures were derived independently.
+- `LocalDate.ofInstant(..., BUSINESS_ZONE)` avoids extracting the wrong UTC date; the business date is computed before grouping.
+- `Summary.orderIds` uses a set to demonstrate exact `count distinct`; when merging groups, set union handles orders with multiple lines in the same group (like O2).
+- `Summary::plus` performs overflow-checked arithmetic; immutability reduces accidental mutation bugs.
+- `Map.equals` checks all keys and values without relying on `HashMap` iteration order.
+- `Set.copyOf` and `List.copyOf` protect intermediate collections from unintentional mutation.
+- Invalid data fails immediately, even on orders that would be filtered. Moving to per-record error quarantine requires updating the contract, outputs, and tests accordingly.
 
-**Giới hạn của ví dụ:** giữ tập `orderIds` theo nhóm là cách rõ ràng để dạy đếm duy nhất nhưng tốn bộ nhớ ở dữ liệu lớn. Trong thực tế, có thể tính distinct ở grain đơn trước khi join, dùng state/set có TTL phù hợp hoặc giải pháp xấp xỉ khi nghiệp vụ cho phép; tuyệt đối không thay một metric chính xác bằng số xấp xỉ mà không công bố.
+**Example limitations:** storing `orderIds` per group teaches exact distinct counting clearly, yet consumes memory at large scale. In production, pre-aggregate distincts at order grain before joining, use TTL-bounded state/sets, or adopt approximate sketches when business-approved; never swap an exact metric for an approximation silently.
 
-**Lưu ý về số học:** `Math.addExact` và `Math.multiplyExact` ném lỗi khi tràn số nguyên; ở các phép cộng giảm theo `long`, không dùng `Collectors.summingLong` nếu contract yêu cầu phát hiện overflow vì collector đó không tự kiểm tra tràn.
+**Arithmetic note:** `Math.addExact` and `Math.multiplyExact` throw on integer overflow; for `long` reductions, never use `Collectors.summingLong` if the contract requires overflow detection because that collector does not check overflow.
 
-## 5. Hoàn thiện hợp đồng dưới dạng phiên bản có thể kiểm soát
+## 5. Formalizing the Contract as a Versioned Specification
 
-Một mô tả cô đọng để review cùng code (minh họa YAML, chưa phải tệp cấu hình bắt buộc):
+A concise specification to review alongside code (illustrative YAML, not a mandatory config format):
 
 ```yaml
 contract_id: daily-paid-revenue
@@ -481,50 +481,50 @@ empty_input: no_output_groups
 output_write_policy: replace_run_result_atomically
 ```
 
-### 5.1. Quản lý thay đổi hợp đồng
+### 5.1. Managing Contract Changes
 
-| Thay đổi | Ảnh hưởng | Hành động cần làm |
+| Change | Impact | Action required |
 |---|---|---|
-| Thêm cột tùy chọn không làm thay đổi metric | Thường tương thích | Cập nhật schema, test reader |
-| Thay timezone ngày nghiệp vụ | Có thể đổi nhóm ngày và tổng lịch sử | Version semantic, test ranh giới ngày, backfill có kiểm soát |
-| Đổi `discount_vnd` từ giảm giá dòng sang giảm giá đơn | Đổi grain và quy tắc tổng | Thiết kế metric mới/contract version mới |
-| Đổi tiền VND sang đơn vị nghìn VND | Thay đổi đơn vị đo | Đổi tên/schema, test hệ số và rounding |
-| Cho phép `CANCELLED` xuất hiện với hoàn tiền | Thay đổi điều kiện lọc và net | Thêm rule, fixture và oracle mới |
-| Thay lookup danh mục theo phiên bản hiệu lực | Join thay đổi theo event time | Lưu snapshot/catalog version, test temporal join |
+| Adding optional column that leaves metrics unchanged | Usually backward-compatible | Update schema, test reader |
+| Changing business-date time zone | Can shift date buckets and historical totals | Bump semantic version, test day boundaries, controlled backfill |
+| Changing `discount_vnd` from line-level to order-level | Changes grain and summation rules | Design new metric / bump contract version |
+| Changing VND to thousands of VND | Changes measurement units | Rename/update schema, test scaling and rounding |
+| Allowing `CANCELLED` with refunds | Changes filter and net formula | Add new rules, fixtures, and oracle |
+| Switching catalog lookup to effective-time versions | Join varies by event time | Persist snapshot/catalog version, test temporal join |
 
-Ghi `contract_version` và `pipeline_version` cùng đầu ra hoặc metadata run để có thể giải thích vì sao hai lần chạy cùng ngày lại khác nhau. Không thay nghĩa của một cột hiện có một cách âm thầm.
+Record `contract_version` and `pipeline_version` alongside outputs or run metadata so differences between runs for the same day are explainable. Never silently change the meaning of an existing column.
 
-## 6. Chiến lược kiểm thử trước khi bàn giao
+## 6. Pre-Handover Testing Strategy
 
-Một chiến lược tốt kết hợp **đúng giá trị**, **đúng ngữ nghĩa**, **đúng khi gặp lỗi** và **đúng sau retry**.
+A strong strategy combines **value correctness**, **semantic correctness**, **error behavior**, and **rerun stability**.
 
-### 6.1. Ma trận kiểm thử
+### 6.1. Test Matrix
 
-| Lớp kiểm thử | Ca thử | Kết quả mong đợi |
+| Test layer | Case | Expected outcome |
 |---|---|---|
-| Normalize | `" book-a "` | Join được `BOOK-A` |
-| Join | `L3.order_id=O2`, SKU `BOOK-A` | Phân loại HCM/BOOK, ngày 29/11 |
-| Filter | `O3.status=CANCELLED` | L5 bị loại; tổng 9 dòng |
-| Aggregate | L4 và L9 cùng nhóm HCM/TECH ngày 29/11 | `net=87.000`, `lineCount=2`, `distinctOrders=1` |
-| Group date | O1 lúc 16:30Z, O2 lúc 17:10Z | Nằm ở **hai ngày nghiệp vụ khác nhau** |
-| Oracle | Fixture đầy đủ | 7 nhóm, gross 220.000, discount 11.000, net 209.000 |
-| Distinct toàn cục | O1, O2, O4, O5 | 4 đơn, không cộng 7 từ từng nhóm |
-| Empty input | `lines=[]` | Map kết quả rỗng |
-| Missing join key | Dòng tham chiếu `OX` | Lỗi contract; không âm thầm bỏ |
-| Missing SKU | SKU không có catalog | Lỗi contract; không tự tạo danh mục |
-| Duplicate | Hai dòng cùng `line_id` | Lỗi ở lô hiện tại |
-| Invalid numeric | Quantity 0, discount > gross, số âm | Lỗi contract |
-| Overflow | Quantity × price vượt `long` | Bắt lỗi tràn |
-| Invariance | Đảo thứ tự danh sách fact | Kết quả map không đổi |
-| Partition | Chia fact thành hai tập không giao nhau | Merge subtotal bằng `Summary.plus` cho cùng kết quả |
-| Replay | Phát lại cùng event vào pipeline streaming | Kết quả theo chính sách dedup/idempotency |
-| Sink failure | Thất bại khi ghi một phần kết quả | Không công bố báo cáo nửa vời |
+| Normalize | `" book-a "` | Joins `BOOK-A` |
+| Join | `L3.order_id=O2`, SKU `BOOK-A` | Classified HCM/BOOK, date 29/11 |
+| Filter | `O3.status=CANCELLED` | L5 excluded; 9 paid lines total |
+| Aggregate | L4 and L9 in HCM/TECH on 29/11 | `net=87.000`, `lineCount=2`, `distinctOrders=1` |
+| Group date | O1 at 16:30Z, O2 at 17:10Z | Land on **two distinct business dates** |
+| Oracle | Full fixture | 7 groups, gross 220.000, discount 11.000, net 209.000 |
+| Global distinct | O1, O2, O4, O5 | 4 orders, not summing 7 across groups |
+| Empty input | `lines=[]` | Empty result map |
+| Missing join key | Line referencing `OX` | Contract error; never silently dropped |
+| Missing SKU | SKU absent from catalog | Contract error; never auto-created |
+| Duplicate | Two lines sharing `line_id` | Error in current batch |
+| Invalid numeric | Quantity 0, discount > gross, negative | Contract error |
+| Overflow | Quantity × price exceeds `long` | Catches overflow |
+| Invariance | Reverse fact list order | Result map unchanged |
+| Partition | Split facts into two disjoint sets | Merging subtotals via `Summary.plus` yields identical map |
+| Replay | Redeliver same event in streaming pipeline | Handled per dedup/idempotency policy |
+| Sink failure | Failure mid-write | Never publishes partial report |
 
-Những ca replay và sink failure là **kịch bản hệ thống cần kiểm thử thêm**; `List`/`Map` trong ví dụ Java chưa cung cấp checkpoint và transaction thật.
+Replay and sink-failure cases are **system-level scenarios needing additional tests**; in-memory `List`/`Map` code does not provide real checkpoints or transactions.
 
-### 6.2. Kiểm thử tính chất và phép đối soát
+### 6.2. Property-Based Testing and Reconciliation
 
-Bên cạnh oracle cụ thể, bảo vệ các bất biến:
+Alongside exact oracles, enforce invariants:
 
 \[
 \sum_{\text{groups}} \text{net} =
@@ -537,85 +537,85 @@ Bên cạnh oracle cụ thể, bảo vệ các bất biến:
 \text{accepted line count} + \text{filtered line count} + \text{rejected line count}
 \]
 
-Công thức thứ hai áp dụng khi chính sách **phân loại mỗi dòng đúng một lần** và không tạo/bỏ nhân bản giữa các bước. Với ví dụ fail-fast, kết quả chỉ được công bố nếu lô qua validation; ở trường hợp thành công, ta có `10=9+1+0`.
+The second equation holds when **every line is classified exactly once** without duplication or silent drops between stages. Under the fail-fast example, outputs publish only if validation succeeds; in the passing run, `10=9+1+0`.
 
-Những tính chất quan trọng khác:
+Other critical properties:
 
-- Thêm một đơn `CANCELLED` hợp lệ không làm thay đổi các tổng `PAID`.
-- Hoán vị thứ tự fact không thay đổi kết quả group khi phép cộng hợp lệ và không overflow.
-- Tách input thành các tập không giao nhau, group riêng rồi merge bằng phép kết hợp đúng phải cho cùng kết quả.
-- Không dùng `sum(distinctOrdersPerGroup)` để suy ra distinct orders toàn cục.
-- Nếu thay đổi timezone, phải có test ranh giới của ngày và **chủ động chấp nhận** nhóm ngày mới theo contract.
+- Adding a valid `CANCELLED` order leaves all `PAID` totals unchanged.
+- Permuting fact order leaves grouped results unchanged when addition is valid and non-overflowing.
+- Splitting inputs into disjoint sets, grouping separately, and merging via an associative operator yields the exact same result.
+- Never estimate global distinct orders via `sum(distinctOrdersPerGroup)`.
+- Whenever changing time zones, add day-boundary tests and **explicitly approve** shifted date buckets under the contract.
 
-### 6.3. Các phép kiểm tra sau mỗi stage
+### 6.3. Stage-by-Stage Checkpoints
 
-Không chỉ assert tổng cuối. Với fixture, số đo nên là:
+Do not assert only final totals. For the fixture, verify each stage:
 
-| Ranh giới | Chỉ số cần xác minh | Kỳ vọng |
+| Boundary | Metrics to verify | Expected |
 |---|---|---|
-| Input | Số order / line / product | `5 / 10 / 3` |
-| Validate | Dòng sai và ID trùng | `0 / 0` |
-| Normalize + join | Dòng tham chiếu đầy đủ | `10` |
-| Filter PAID | Dòng được giữ / bị loại | `9 / 1` |
-| Aggregate | Số nhóm | `7` |
+| Input | Orders / lines / products count | `5 / 10 / 3` |
+| Validate | Invalid lines and duplicate IDs | `0 / 0` |
+| Normalize + join | Lines with complete references | `10` |
+| Filter PAID | Retained / excluded lines | `9 / 1` |
+| Aggregate | Group count | `7` |
 | Output | Gross / discount / net | `220.000 / 11.000 / 209.000` |
-| Global distinct | `order_id` duy nhất | `4` |
+| Global distinct | Unique `order_id`s | `4` |
 
-Khi một test thất bại, các checkpoint này giúp khoanh vùng: sai count sau join là vấn đề tham chiếu/cardinality; sai số nhóm nhưng net tổng đúng là vấn đề khóa group hoặc ngày; sai net nhưng gross đúng thường liên quan discount.
+When a test fails, these checkpoints pinpoint the stage: wrong post-join counts indicate reference/cardinality bugs; wrong group count with right grand net points to group keys or dates; wrong net with right gross points to discounts.
 
-## 7. Phép đo hiệu năng có mục tiêu và cùng định nghĩa
+## 7. Targeted and Consistently Defined Performance Measurements
 
-### 7.1. Chọn workload đại diện
+### 7.1. Choosing Representative Workloads
 
-Fixture nhỏ chứng minh **tính đúng**; nó không chứng minh hiệu năng. Tạo thêm workload lớn dựa trên profile thực tế:
+Small fixtures prove **correctness**, not performance. Build larger workloads reflecting production profiles:
 
-| Kịch bản | Kích thước minh họa | Phân bố/đặc tính | Mục đích |
-|---|---:|---|---|
-| S0 - correctness | 10 line | Tính tay được | Regression và oracle |
-| S1 - baseline | 100.000 line | Nhiều SKU, đều khu vực | Đo tốc độ cơ sở |
-| S2 - representative | 1.000.000 line | Skew theo SKU và khu vực như thực tế | Đo hash/state/join |
-| S3 - high cardinality | 1.000.000 line | Nhiều khóa nhóm hoặc nhiều cửa sổ | Đo bộ nhớ state |
-| S4 - wide rows | 1.000.000 line | Payload kích thước lớn, p99 rộng | Đo byte throughput và GC |
-| S5 - replay + late | Theo profile nguồn | Trùng ID, event đến muộn | Kiểm tra tính đúng khi tăng tải |
-| S6 - slow sink | Giảm công suất ghi đích | Backpressure, lag, độ trễ phục hồi | Đo ổn định đầu-cuối |
+| Scenario | Illustrative size | Distribution / traits | Purpose |
+|---|---|---|---|
+| S0 - correctness | 10 lines | Hand-calculable | Regression and oracle |
+| S1 - baseline | 100,000 lines | Many SKUs, balanced regions | Baseline throughput |
+| S2 - representative | 1,000,000 lines | Realistic SKU and region skew | Measure hashing/state/joins |
+| S3 - high cardinality | 1,000,000 lines | Many group keys or windows | Measure state memory |
+| S4 - wide rows | 1,000,000 lines | Large payloads, wide p99 | Measure byte throughput and GC |
+| S5 - replay + late | Per source profile | Duplicate IDs, late events | Verify correctness under load |
+| S6 - slow sink | Throttled sink capacity | Backpressure, lag, recovery latency | Measure end-to-end stability |
 
-**Lưu ý phân bố:** nếu chỉ có hai region, hai category và vài ngày, cardinality của khóa group rất nhỏ, dù có hàng triệu đơn. Muốn kiểm tra state lớn, cần kịch bản theo khách hàng/SKU/khung thời gian thực tế hoặc tăng số cửa sổ. Đừng nhầm số dòng nguồn với số khóa nhóm.
+**Distribution note:** with only two regions, two categories, and a few days, group key cardinality stays tiny even at millions of orders. To stress state memory, test realistic customer/SKU keys or many windows. Never confuse input row count with group key count.
 
-Khi sinh dữ liệu, giữ lại `seed`, schema, phiên bản generator, tỷ lệ invalid/duplicate, kích thước byte và tỷ lệ hot key để có thể chạy lại và so sánh.
+When generating datasets, save `seed`, schema, generator version, invalid/duplicate rates, byte sizes, and hot-key distributions for reproducible comparisons.
 
-### 7.2. Xác định rõ phép đo
+### 7.2. Defining Measurements Clearly
 
-| Metric | Định nghĩa | Tại sao cần |
+| Metric | Definition | Why it matters |
 |---|---|---|
-| `input_rows/s` | Dòng nguồn đọc mỗi giây | Đo tải thật, kể cả dòng bị lọc |
-| `accepted_rows/s` | Dòng PAID đã hợp lệ/giây | Đánh giá work thực sự vào aggregate |
-| `join_output_rows/s` | Dòng sau join/giây | Bắt lỗi fan-out ngoài dự kiến |
-| `output_groups` | Số nhóm được tạo | Theo dõi cardinality |
-| `run_wall_time` | Thời gian từ bắt đầu job đến đầu ra có hiệu lực | So deadline batch |
-| `end_to_end_latency` | Từ mốc ingest/event đã quy định đến commit của output | So SLO streaming |
-| `queue_lag` | Dữ liệu còn chờ xử lý | Bắt nghẽn và backpressure |
-| `heap_used/GC_pause` | Dùng heap, tần suất và thời gian GC | Tìm chi phí materialization/state |
-| `sink_commit_rate` | Output được ghi thành công/giây | Đo công suất thật sự của đích |
-| `error/retry/duplicate_rate` | Lỗi, lần thử và event trùng theo mẫu số rõ | Đánh giá độ tin cậy |
+| `input_rows/s` | Source rows read per second | Measures real load, including filtered rows |
+| `accepted_rows/s` | Valid PAID lines/second | Measures actual aggregation work |
+| `join_output_rows/s` | Post-join rows/second | Catches unexpected join fan-out |
+| `output_groups` | Emitted groups | Tracks cardinality |
+| `run_wall_time` | Elapsed time from job start to active output | Compares against batch deadlines |
+| `end_to_end_latency` | From defined ingest/event timestamp to output commit | Evaluates streaming SLOs |
+| `queue_lag` | Backlog awaiting processing | Catches bottlenecks and backpressure |
+| `heap_used/GC_pause` | Heap usage, GC frequency and duration | Exposes materialization/state cost |
+| `sink_commit_rate` | Outputs committed/second | Measures true destination capacity |
+| `error/retry/duplicate_rate` | Errors, retries, duplicates with clear denominators | Evaluates reliability |
 
-Đo p50/p95/p99 độ trễ đầu-cuối thay vì chỉ average. Với batch không có yêu cầu phản hồi theo event, deadline và tổng tài nguyên thường quan trọng hơn latency từng phần tử.
+Measure p50/p95/p99 end-to-end latency rather than averages alone. In batch jobs without per-event response requirements, deadlines and total resource consumption usually matter more than single-item latency.
 
-### 7.3. Ngưỡng tham khảo để xây thử nghiệm
+### 7.3. Reference Thresholds for Designing Experiments
 
-Ví dụ nếu một hệ thống được yêu cầu:
+For instance, suppose a system specifies:
 
-- Batch 1 triệu dòng hoàn thành trong **120 giây** trên cấu hình chuẩn.
-- Streaming nhận ổn định **5.000 event/s** và p99 end-to-end **≤ 2 giây**.
-- Sau burst **10.000 event/s trong 30 giây**, backlog phải trở về ngưỡng bình thường trong vòng **90 giây**.
-- Mọi lần chạy thành công đều không có sai lệch count/sum và không bỏ sót event.
+- 1M-line batch completes within **120 seconds** on standard sizing.
+- Streaming sustains **5,000 events/s** with p99 end-to-end **≤ 2 seconds**.
+- After a **10,000 events/s burst for 30 seconds**, backlog drains to normal within **90 seconds**.
+- Every successful run has zero count/sum drift and zero dropped events.
 
-Các ngưỡng này là **giả định đào tạo**, phải được phê chuẩn bằng yêu cầu nghiệp vụ và số liệu thật. Cần ghi số CPU, memory, worker, partition, heap, database/sink, byte trung bình, phân bố khóa và trạng thái cache cùng mỗi phép đo.
+These targets are **training assumptions** and must be validated against real business requirements and measurements. Log CPU, memory, workers, partitions, heap, DB/sink sizing, average bytes, key skew, and cache state alongside every measurement.
 
-**Đánh giá backlog bằng phép tính tay:** nếu nguồn phát 5.000/s nhưng downstream chỉ xử lý 4.000/s, backlog tăng 1.000/s. Sau 60 giây là khoảng 60.000 event. Một queue lớn hơn chỉ trì hoãn việc đầy; không tăng năng lực. Để thành công, phải nâng công suất downstream, giảm nguồn hoặc chấp nhận cơ chế lưu backlog bền vững theo SLO.
+**Back-of-the-envelope backlog check:** if a source emits 5,000/s while downstream handles 4,000/s, backlog grows at 1,000/s—about 60,000 events after 60 seconds. A larger queue only delays filling up; it adds zero capacity. To sustain load, boost downstream capacity, throttle upstream, or accept durable backlog retention per SLO.
 
-### 7.4. Phép đo Java đơn giản và giới hạn
+### 7.4. Simple Java Timing and Its Limits
 
-Ở trong một JVM, có thể đo elapsed time bằng `System.nanoTime()`:
+Inside one JVM, elapsed time can be sampled with `System.nanoTime()`:
 
 ```java
 long startedNanos = System.nanoTime();
@@ -626,27 +626,27 @@ System.out.println("elapsed_ms=" + elapsedNanos / 1_000_000.0);
 System.out.println("groups=" + result.size());
 ```
 
-**Không lấy một phép đo ngắn làm benchmark chính thức.** JVM cần warm-up, JIT và GC làm kết quả dao động; code phía trên chỉ đo phần aggregation trên dữ liệu đã được chuẩn bị, không bao gồm đọc nguồn, join, ghi sink, network hay checkpoint. Khi so sánh loop với Stream API, giữ cùng dataset, số lần chạy, cấu hình JVM và xác minh map kết quả. Nếu cần microbenchmark đáng tin, dùng công cụ benchmark phù hợp như JMH; kiểm thử tải đầu-cuối phải đo cả các tầng nguồn/sink.
+**Never treat one quick timing print as a formal benchmark.** JVM warm-up, JIT compilation, and GC cause wide variance; the snippet measures only in-memory aggregation on prepared facts, excluding reading, joining, sink writes, networking, or checkpoints. When comparing loops against Streams, keep the dataset, iteration count, and JVM flags identical, and assert map equality. For reliable microbenchmarks use a harness like JMH; end-to-end load tests must include source and sink layers.
 
-## 8. Thiết kế log, metric, trace và lineage trước khi vận hành
+## 8. Designing Logs, Metrics, Traces, and Lineage Before Operations
 
-### 8.1. Định danh cho một lần chạy
+### 8.1. Execution Identifiers
 
-Một quy ước đơn giản:
+A clean convention:
 
-- `job_id`: tên ổn định như `daily-paid-revenue`.
-- `run_id`: ID mới cho **mỗi lần thực thi mới**.
-- `logical_date` hoặc `window_id`: phạm vi dữ liệu nghiệp vụ, có thể giữ nguyên qua backfill.
+- `job_id`: stable job name such as `daily-paid-revenue`.
+- `run_id`: fresh ID for **each execution**.
+- `logical_date` or `window_id`: business data scope, preserved across backfills.
 - `stage_id`: `read`, `validate`, `normalize`, `join`, `filter`, `aggregate`, `write`.
-- `partition_id` và `partition_epoch`: phần việc cụ thể của từng stage nếu phân tán.
-- `attempt`: lần thử lại task hoặc run.
-- `contract_version`, `pipeline_version`, `source_snapshot_id`: đủ thông tin để giải thích kết quả.
+- `partition_id` and `partition_epoch`: stage work slice when distributed.
+- `attempt`: retry counter for a task or run.
+- `contract_version`, `pipeline_version`, `source_snapshot_id`: sufficient provenance to explain outputs.
 
-Khi retry một partition, giữ định danh logic và thay `attempt`; khi tạo một run backfill, tạo `run_id` mới và ghi quan hệ với run trước. **`run_id` không được dùng làm khóa idempotency nghiệp vụ** nếu cùng một sự kiện có thể xuất hiện trong nhiều lần chạy.
+When retrying a partition, preserve logical identifiers and increment `attempt`; when running a backfill, create a new `run_id` and link it to the prior run. **Never use `run_id` as a business idempotency key** if the same event can appear across multiple runs.
 
-### 8.2. Structured log cho pipeline
+### 8.2. Structured Pipeline Logs
 
-Một log tổng kết run có thể như sau:
+A run summary log might look like:
 
 ```json
 {
@@ -671,150 +671,149 @@ Một log tổng kết run có thể như sau:
 }
 ```
 
-Đây là **ví dụ cấu trúc log và giá trị mong đợi của fixture**, không phải log đã phát từ hệ thống đang chạy.
+This is an **illustrative log structure populated with the fixture's expected figures**, not output from a live system.
 
-Mỗi stage nên có `stage_id`, counts in/out, duration, status và `error_code` nếu lỗi. Với streaming/distributed, bổ sung partition, attempt, checkpoint, watermark và sink commit. Log dữ liệu lỗi nên mang ID nguồn và lý do, tránh in toàn bộ payload có thông tin nhạy cảm.
+Each stage should log `stage_id`, in/out counts, duration, status, and `error_code` on failure. In streaming/distributed setups, add partition, attempt, checkpoint, watermark, and sink commit details. Error logs should cite source IDs and reasons rather than printing raw payloads with sensitive fields.
 
-### 8.3. Gắn nhãn metric hợp lý
+### 8.3. Sensible Metric Labeling
 
-Các metric tổng hợp có thể là `pipeline_records_total{job,stage,result}`, `pipeline_run_duration_seconds{job,status}`, `pipeline_lag_seconds{job,source}` và `pipeline_sink_errors_total{job,error_class}`.
+Aggregate metrics might include `pipeline_records_total{job,stage,result}`, `pipeline_run_duration_seconds{job,status}`, `pipeline_lag_seconds{job,source}`, and `pipeline_sink_errors_total{job,error_class}`.
 
-Không đặt `event_id` hay `run_id` ngẫu nhiên vào mọi nhãn metric: số lượng chuỗi thời gian sẽ tăng rất nhanh. ID có cardinality cao nên dùng để truy log/trace hoặc kho metadata run; dashboard và alert dùng nhãn có số giá trị giới hạn.
+Never place `event_id` or random `run_id` values on every metric label: time-series cardinality will explode. High-cardinality IDs belong in logs, traces, or run metadata stores; dashboards and alerts use bounded labels.
 
-Trace thể hiện một số đường xử lý được chọn để hiểu chỗ chờ và call phụ thuộc. Trace được sampling nên không thay cho đối soát số lượng record. Với group hoặc join, lineage thường cần snapshot/range manifest và quy tắc tạo đầu ra, thay vì cố gắn một `event_id` duy nhất cho tổng của hàng triệu dòng.
+Traces inspect sampled executions to expose queuing and dependency wait times. Because traces are sampled, they never replace record-count reconciliation. For groupings or joins, lineage relies on snapshot/range manifests and transform rules rather than linking one `event_id` to a million-row sum.
 
-## 9. Hướng dẫn vận hành: chuẩn bị, chạy, xác minh và bàn giao
+## 9. Operations Runbook: Prepare, Execute, Verify, and Hand Over
 
-### 9.1. Trước khi chạy
+### 9.1. Pre-Run Checks
 
-1. Xác định `contract_version`, `pipeline_version` và phiên bản lookup `products`.
-2. Chốt khoảng dữ liệu: `business_date` hoặc `window_start/end` cùng timezone.
-3. Chọn snapshot/offset nguồn có thể tái dựng; lưu `source_snapshot_id`.
-4. Kiểm tra tài nguyên: CPU, heap, worker, partition, disk, network, dung lượng sink và retention.
-5. Đảm bảo output được ghi qua cơ chế **staging → validate → atomic publish** hoặc phương án transaction/upsert có semantics tương đương.
-6. Lấy `run_id` mới và ghi metadata run `QUEUED/RUNNING`.
-7. Chạy sanity fixture, kiểm tra contract/đầu ra đã công bố và tương thích schema.
-8. Xác nhận dashboard/alert và quyền truy vấn log/trace đã sẵn sàng.
+1. Confirm `contract_version`, `pipeline_version`, and `products` catalog version.
+2. Lock data scope: `business_date` or `window_start/end` and time zone.
+3. Select a reproducible source snapshot/offset and record `source_snapshot_id`.
+4. Verify resources: CPU, heap, workers, partitions, disk, network, sink capacity, and retention.
+5. Ensure outputs follow **staging → validate → atomic publish** or an equivalent transactional/upsert protocol.
+6. Generate a new `run_id` and record `QUEUED/RUNNING` run metadata.
+7. Run sanity fixtures verifying contract outputs and schema compatibility.
+8. Confirm dashboards/alerts and log/trace access permissions are active.
 
-### 9.2. Khi đang chạy
+### 9.2. During Execution
 
-- Theo dõi `input_count`, `accepted_count`, `invalid_count`, `output_count`, tổng tiền và số nhóm.
-- Giám sát throughput, p95/p99 latency hoặc deadline batch, heap/GC, queue lag, lỗi và retries.
-- Khi join có fan-out khác dự kiến, kiểm tra catalog có trùng SKU/vi phạm key contract không.
-- Nếu lỗi chất lượng theo chính sách `fail_batch`, dừng publish và ghi lỗi có thể tái hiện.
-- Nếu downstream chậm, kích hoạt bounded queue/backpressure và giữ backlog ở nơi phù hợp; không tăng buffer vô hạn.
-- Chỉ chuyển run sang `SUCCEEDED` khi dữ liệu đã được **commit và đối soát**; hoàn thành tính toán trong memory chưa đồng nghĩa publish thành công.
+- Watch `input_count`, `accepted_count`, `invalid_count`, `output_count`, monetary totals, and group counts.
+- Monitor throughput, p95/p99 latency or batch deadlines, heap/GC, queue lag, errors, and retries.
+- If join fan-out exceeds expectations, inspect catalog for duplicate SKUs or key violations.
+- If quality violations trigger `fail_batch`, block publication and log reproducible error details.
+- If downstream slows down, engage bounded queues/backpressure and hold backlog safely rather than buffering infinitely.
+- Mark the run `SUCCEEDED` only after outputs are **committed and reconciled**; finishing in-memory computation does not equal successful publication.
 
-### 9.3. Sau khi chạy
+### 9.3. Post-Run Verification
 
-Bảng đối soát tối thiểu:
+Minimum reconciliation table:
 
-| Kiểm tra | Fixture mong đợi | Nếu lệch |
+| Check | Fixture expected | If mismatched |
 |---|---:|---|
-| Input orders | 5 | Sai snapshot/source |
-| Input lines | 10 | Thiếu/trùng đầu vào |
-| Accepted lines | 9 | Sai filter, trạng thái |
-| Filtered lines | 1 | Sai status hoặc logic loại |
-| Output groups | 7 | Sai khóa nhóm/ngày/catalog |
-| Gross VND | 220.000 | Sai quantity, giá hoặc join |
-| Discount VND | 11.000 | Sai discount hoặc nhân bản |
-| Net VND | 209.000 | Sai phép trừ/tổng |
-| Distinct orders | 4 | Đếm sai grain |
+| Input orders | 5 | Wrong snapshot/source |
+| Input lines | 10 | Missing/duplicate input |
+| Accepted lines | 9 | Filter or status bug |
+| Filtered lines | 1 | Status or exclusion logic bug |
+| Output groups | 7 | Group key, date, or catalog bug |
+| Gross VND | 220.000 | Quantity, price, or join bug |
+| Discount VND | 11.000 | Discount or duplication bug |
+| Net VND | 209.000 | Subtraction or summation bug |
+| Distinct orders | 4 | Counting at wrong grain |
 
-Đối với dữ liệu thực, thay số fixture bằng giá trị từ oracle/snapshot đã được đối chiếu. Chỉ publish khi checks qua ngưỡng chấp nhận theo contract. Ghi trạng thái `SUCCEEDED` hoặc `FAILED` cùng run metadata, số lỗi và phiên bản đầu vào.
+For live runs, substitute reconciled oracle/snapshot values for fixture figures. Publish only when checks pass contract acceptance gates. Record `SUCCEEDED` or `FAILED` alongside run metadata, error counts, and input versions.
 
-## 10. Runbook xử lý sự cố thường gặp
+## 10. Common Incident Troubleshooting Runbook
 
-| Triệu chứng | Kiểm tra theo thứ tự | Hướng xử lý | Sau xử lý phải xác minh |
+| Symptom | Check in order | Remediation | Verify after fix |
 |---|---|---|---|
-| Không tìm thấy `order_id` | ID dòng, snapshot order, thời điểm join | Fail/quarantine theo contract; sửa nguồn/đồng bộ snapshot | Không có orphan trong tập đã publish |
-| SKU mới không có catalog | SKU sau normalize, catalog version | Cập nhật catalog có kiểm soát, backfill | Số dòng qua join và category đúng |
-| Tổng net lớn bất thường | Số dòng trước/sau join, trùng `line_id`, fan-out | Sửa cardinality hoặc dedup đúng ID | Gross/discount/net và per-group khớp |
-| Nhóm sai ngày | `event_time`, timezone, window bound | Sửa rule ngày, version và backfill | Fixture ranh giới ngày đạt |
-| p99/lag tăng | Input rate, queue, worker nóng, sink commit | Điều tiết upstream, tăng năng lực downstream | Lag giảm, không mất/nhân đôi event |
-| Worker retry lặp | Error code, attempt, checkpoint, ID nguồn | Backoff có giới hạn; tách lỗi dữ liệu và lỗi tạm | Retry không tạo duplicate |
-| Sink ghi một phần | Transaction/staging, commit marker, run ID | Không publish run nửa vời; rollback hoặc retry idempotent | Chỉ một snapshot output có hiệu lực |
-| State/window phình | Key cardinality, late events, TTL, watermark | Điều chỉnh cấu hình theo semantics đã chốt | State ổn định và kết quả đúng |
-| Mất một partition | Partition/epoch, input offset, checkpoint | Khôi phục state và replay có kiểm soát | Đối soát event ID và tổng cuối |
+| Missing `order_id` | Line ID, order snapshot, join timing | Fail/quarantine per contract; fix source / sync snapshot | Zero orphans in published dataset |
+| New SKU absent from catalog | Normalized SKU, catalog version | Update catalog cleanly, backfill | Post-join row counts and categories match |
+| Abnormally large net total | Pre/post-join line counts, duplicate `line_id`, fan-out | Fix cardinality or ID dedup | Gross/discount/net and per-group totals match |
+| Wrong date bucket | `event_time`, time zone, window bounds | Fix date rule, bump version, backfill | Day-boundary fixture passes |
+| Rising p99 / lag | Input rate, queues, hot workers, sink commits | Throttle upstream, scale downstream | Lag drains without data loss or duplication |
+| Worker retry loop | Error code, attempt, checkpoint, source ID | Bounded backoff; separate data vs. transient errors | Retries create zero duplicates |
+| Partial sink write | Transaction/staging, commit marker, run ID | Block half-written run; roll back or idempotent retry | Only one output snapshot is active |
+| Bloated state/windows | Key cardinality, late events, TTL, watermarks | Tune config per approved semantics | State stabilizes and outputs stay accurate |
+| Lost partition | Partition/epoch, input offsets, checkpoints | Restore state and run controlled replay | Reconcile event IDs and final totals |
 
-### 10.1. Cách xử lý khi kiểm thử cho thấy kết quả sai
+### 10.1. Handling Test Failures Revealing Wrong Outputs
 
-1. Dừng publish của run bị nghi sai; giữ nguyên dữ liệu và metadata để điều tra.
-2. Ghi `run_id`, version, source snapshot và stage có số liệu lệch.
-3. So sánh count/sum qua từng bước để tìm vị trí sai.
-4. Cô lập input tối thiểu tái hiện được lỗi, bổ sung regression test.
-5. Sửa transform hoặc contract, cập nhật phiên bản khi đổi semantics.
-6. Tạo run backfill/repair mới với quan hệ tới run cũ.
-7. Đối soát lại toàn bộ key và các tổng; chỉ sau đó mới chuyển output có hiệu lực.
+1. Halt publication of the suspect run; preserve data and metadata for investigation.
+2. Record `run_id`, versions, source snapshot, and the stage where metrics diverge.
+3. Compare counts/sums stage by stage to isolate the faulty boundary.
+4. Construct a minimal reproducible input fixture and add a regression test.
+5. Fix the transform or contract, bumping version if semantics changed.
+6. Trigger a new backfill/repair run linked to the failed run.
+7. Reconcile all keys and totals; only then promote the repaired output.
 
-Không chỉnh trực tiếp số liệu đầu ra cho khớp báo cáo mà bỏ qua nguồn gốc; điều đó làm mất khả năng tái lập và có thể che lỗi lớn hơn.
+Never hand-edit output numbers to force a report to balance while ignoring the source; that destroys reproducibility and hides deeper bugs.
 
-### 10.2. Retry, replay, rollback và idempotency
+### 10.2. Retry, Replay, Rollback, and Idempotency
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Retry tác vụ:** xử lý lại do lỗi tạm trong cùng run/task logic, attempt thay đổi.
-- **Replay sự kiện:** nguồn phát lại cùng event; `event_id`/business key phải đủ ổn định để nhận ra trùng.
-- **Backfill:** một run mới xử lý lại khoảng dữ liệu cũ, có thể dùng snapshot hoặc version khác.
-- **Rollback:** ngừng đưa bản kết quả mới vào sử dụng và trở lại output đã được xác minh; không giả định đảo ngược mọi side effect là đơn giản.
+- **Task retry:** re-executing after a transient failure inside the same run/logic; `attempt` increments.
+- **Event replay:** source redelivers the same event; `event_id`/business key must remain stable for dedup.
+- **Backfill:** a new run reprocessing historical ranges, potentially with updated snapshots or versions.
+- **Rollback:** stopping use of a bad output and reverting to a previously verified one; never assume every external side effect reverses trivially.
 
-**Chọn khóa đầu ra theo ngữ nghĩa.** Nếu báo cáo là một projection duy nhất cho mỗi `(business_date, region, category)`, khóa nghiệp vụ có thể là bộ ba ấy, kèm version/quy tắc publish. Một bảng audit lịch sử thì có thể thêm `run_id` để lưu đủ các lần chạy. Nếu đưa `run_id` vào khóa projection hiện tại, backfill dễ tạo nhiều bản cùng nghĩa.
+**Key outputs by semantics.** If a report projects one current row per `(business_date, region, category)`, that triple plus publication/version rules is the business key. An audit-history table may include `run_id` to retain every execution. Putting `run_id` into the active projection's key causes backfills to leave duplicate rows with the same business meaning.
 
-Để đạt exactly-once ở ranh giới mong muốn cần kết hợp checkpoint/offset commit, state, sink transaction hoặc upsert idempotent. **Có ID là điều kiện quan sát/dedup hữu ích, không tự tạo bảo đảm exactly-once.**
+Achieving exactly-once at a desired boundary combines checkpoint/offset commits, durable state, sink transactions, or idempotent upserts. **Having IDs enables observability and deduplication, but does not magically guarantee exactly-once.**
 
-## 11. Chuyển cùng hợp đồng sang batch, streaming và xử lý phân tán
+## 11. Migrating the Same Contract to Batch, Streaming, and Distributed Execution
 
 ### 11.1. Batch
 
-- Chốt snapshot đầu vào và catalog trước khi tính; backfill có `run_id` mới.
-- Đọc theo chunk nếu bộ nhớ không chứa hết input; merge `Summary` theo đúng khóa.
-- Có staging để không xuất bản dữ liệu chỉ chạy được một phần.
-- Kết quả cuối phải đối soát theo count, group key và sum; nếu tổng sai, xem join fan-out và version đầu vào.
+- Lock input snapshots and catalogs before computing; backfills get new `run_id`s.
+- Read in chunks when inputs exceed memory; merge `Summary` by exact keys.
+- Use staging so partial runs are never exposed.
+- Reconcile final counts, group keys, and sums; if totals diverge, check join fan-out and input versions.
 
 ### 11.2. Streaming
 
-- Chốt sự kiện theo `event_time` và chính sách watermark/allowed lateness; ngày nghiệp vụ phải có timezone thống nhất.
-- Giữ state theo khóa nhóm và cửa sổ; xác định khi nào state được xóa và xử lý late update.
-- Nếu status đơn thay đổi từ `PENDING` sang `PAID`, hoặc `PAID` sang `CANCELLED`, cần change-log/upsert/retraction; không chỉ cộng thêm mọi event.
-- Theo dõi backlog, processing latency, checkpoint và thời gian phục hồi. Một kết quả tạm của cửa sổ chưa thể so trực tiếp với kết quả đã đóng.
-- Khi phát lại cùng event, áp dụng idempotency theo event/source ID và ranh giới state/sink đã định.
+- Partition by `event_time` under watermark and allowed-lateness policies; business dates require a consistent time zone.
+- Maintain state by group key and window; specify state eviction and late-update handling.
+- If order status changes from `PENDING` to `PAID`, or `PAID` to `CANCELLED`, use changelogs/upserts/retractions—never blindly add every event.
+- Monitor backlog, processing latency, checkpoints, and recovery times. Provisional window results cannot be compared directly against closed windows.
+- On event replays, enforce idempotency by event/source ID across defined state/sink boundaries.
 
-### 11.3. Phân tán
+### 11.3. Distributed
 
-- Partition theo khóa phù hợp để group; khi skew, có thể pre-aggregate cục bộ hoặc dùng hai tầng tổng hợp.
-- Mỗi worker tạo partial `Summary`; merge các subtotal bằng phép cộng đối với dữ liệu **không trùng**, và phép **hợp tập ID** cho distinct.
-- Không cộng `distinctOrders` scalar của các partition nếu cùng đơn có thể ở nhiều partition.
-- Giữ `partition_epoch` và `task_attempt` để điều tra khi reshard/retry.
-- Đo throughput, hot key, spill, heap/GC và queue **theo worker**, không chỉ trung bình cluster.
-- Nâng công suất một stage không được làm downstream quá tải; luôn kiểm tra tốc độ output, queue và latency đầu-cuối.
+- Partition by appropriate grouping keys; under skew, use local pre-aggregation or two-stage aggregation.
+- Workers produce partial `Summary` values; merge subtotals via addition for **non-overlapping** data and **ID-set union** for distinct counts.
+- Never sum scalar `distinctOrders` across partitions if the same order can span partitions.
+- Retain `partition_epoch` and `task_attempt` to debug resharding/retries.
+- Measure throughput, hot keys, spill, heap/GC, and queues **per worker**, not solely cluster-wide averages.
+- Scaling up one stage must not overwhelm downstream; always check output rates, queues, and end-to-end latency.
 
-## 12. Bài tập bàn giao thực tế
+## 12. Practical Handover Exercise
 
-Một đội vận hành nhận yêu cầu mới: thêm **doanh thu theo tuần** và cho phép **đơn hủy sau thanh toán**.
+An operations team receives a new requirement: add **weekly revenue** and allow **post-payment order cancellations**.
 
-Hãy đề xuất thay đổi cần thiết trước khi triển khai:
+Propose the changes needed before implementation:
 
-1. **Hợp đồng:** bổ sung `week_start` theo timezone và quy tắc tuần; xác định cách biểu diễn sự kiện hủy và mối quan hệ với dòng đã được ghi nhận.
-2. **Logic:** khi nhận hủy, phát update/retraction hợp lệ; tránh cộng doanh thu hai lần khi xử lý lại cùng thay đổi trạng thái.
-3. **Oracle:** tạo một đơn nằm sát ranh giới tuần, một đơn hủy sau khi PAID, và tính tay số trước/sau.
-4. **Kiểm thử:** thêm test timezone, retry/replay, thay đổi trạng thái, merge nhiều partition và rollback của sink.
-5. **Phép đo:** đo state size theo số tuần mở, late event, lag và p99 khi có retraction.
-6. **Vận hành:** version contract; chạy backfill tuần cũ vào staging, đối soát rồi publish có kiểm soát.
+1. **Contract:** add `week_start` with time zone and week-boundary rules; define how cancellations are represented and linked to previously recorded lines.
+2. **Logic:** on cancellation, emit valid updates/retractions; prevent double-counting revenue when replaying the same status transition.
+3. **Oracle:** add an order straddling a week boundary and an order cancelled after `PAID`, then hand-calculate before/after figures.
+4. **Tests:** add tests for time zones, retries/replays, status transitions, multi-partition merges, and sink rollbacks.
+5. **Measurements:** measure state size by open weeks, late events, lag, and p99 during retractions.
+6. **Operations:** bump contract version; backfill prior weeks into staging, reconcile, and publish under controlled promotion.
 
-**Tiêu chí chấp nhận:** báo cáo ngày/tuần có định nghĩa rõ, mọi trường hợp hủy và replay cho kết quả nhất quán, lô backfill có lineage và có thể phục hồi bản công bố trước đó.
+**Acceptance criteria:** daily/weekly reports have clear definitions, all cancellations and replays yield consistent results, backfills maintain full lineage, and prior published snapshots remain restorable.
 
-## 13. Checklist kết thúc STEP thực hành
+## 13. End-of-Integrated-Practice Completion Checklist
 
-- [ ] Có hợp đồng cho schema, khóa, grain, đơn vị, timezone, null và policy lỗi.
-- [ ] Có version code/contract, nguồn/snapshot đủ để tái lập.
-- [ ] Có fixture nhỏ, phép tính tay độc lập và kết quả theo từng nhóm.
-- [ ] Kiểm thử join, filter, normalize, grouping, số học, distinct và đầu vào rỗng.
-- [ ] Có test missing reference, duplicate, invalid, overflow, retry và replay theo phạm vi.
-- [ ] Có phép đo với định nghĩa metric, workload đại diện và ngưỡng SLO.
-- [ ] Quan sát được stage, partition, attempt, latency, queue, throughput, lỗi và commit.
-- [ ] Có runbook phát hiện, khoanh vùng, sửa lỗi, backfill, đối soát và rollback.
-- [ ] Có cơ chế publish/commit và idempotency phù hợp, không dựa vào mỗi `run_id`.
-- [ ] Có người chịu trách nhiệm và tiêu chí ký nhận kết quả trước khi vận hành.
+- [ ] Contract covers schema, keys, grain, units, time zones, nulls, and error policies.
+- [ ] Code/contract versions and source/snapshot IDs support full reproducibility.
+- [ ] Small fixture, independent hand calculations, and per-group expected tables exist.
+- [ ] Tests cover joins, filters, normalization, grouping, arithmetic, distincts, and empty inputs.
+- [ ] Tests cover missing references, duplicates, invalid records, overflow, retries, and scoped replays.
+- [ ] Measurements define metrics, representative workloads, and SLO targets.
+- [ ] Stage, partition, attempt, latency, queues, throughput, errors, and commits are observable.
+- [ ] Runbook covers detection, isolation, remediation, backfill, reconciliation, and rollback.
+- [ ] Publication/commit and idempotency mechanisms work properly without misusing `run_id`.
+- [ ] Owners and sign-off criteria are assigned prior to production operation.
 
-**Ghi nhớ:** hoàn thành pipeline dữ liệu nghĩa là bàn giao cả **hợp đồng, bằng chứng tính đúng, phép đo hiệu năng và cách vận hành khi lỗi**. Một phép tổng hợp viết đúng bằng Java Collections/Stream API vẫn chưa đủ nếu ngày nghiệp vụ mơ hồ, join nhân bản bản ghi, sink ghi nửa vời hoặc replay làm cộng đôi. Bốn phần này phải thống nhất thì pipeline DATA_PROCESSING mới có thể được kiểm chứng, mở rộng và phục hồi một cách đáng tin cậy.
-
+**Remember:** finishing a data pipeline means delivering **the contract, correctness proof, performance measurements, and failure-handling operations**. Accurate Java Collections/Stream API aggregation alone falls short if business dates are ambiguous, joins multiply rows, sinks commit halfway, or replays double-count. Only when all four pillars align can a DATA_PROCESSING pipeline be verified, scaled, and recovered reliably.

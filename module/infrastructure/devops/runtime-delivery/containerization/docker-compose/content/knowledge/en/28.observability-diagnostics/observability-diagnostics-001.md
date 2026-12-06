@@ -1,16 +1,16 @@
-# Đọc trạng thái service bằng ps, ls và thông tin container liên quan
+# Reading Service Status with ps, ls, and Related Container Information
 
-Khi một Docker Compose stack gặp sự cố, câu hỏi đầu tiên thường là: **“Service nào đang chạy, service nào đã dừng, và chúng thuộc project nào?”** Nhưng ba câu trả lời “container còn tồn tại”, “tiến trình đang chạy” và “ứng dụng phục vụ nghiệp vụ bình thường” **không đồng nghĩa**. Một container có thể `running` nhưng `unhealthy`; một job có thể ở trạng thái `exited` với exit code `0` và thực tế đã thành công; hoặc bạn có thể không thấy container nào vì đang dùng sai Docker context hay Compose project.
+When a Docker Compose stack encounters an issue, the first question is usually: **"Which services are running, which have stopped, and which project do they belong to?"** However, the three statements "the container still exists," "the process is running," and "the application is serving business traffic normally" **are not synonymous**. A container can be `running` yet `unhealthy`; a job can be in the `exited` state with exit code `0` and have actually succeeded; or you might see no containers at all because you are using the wrong Docker context or Compose project.
 
-Docker Compose cung cấp hai lệnh quan sát cơ bản nhưng khác phạm vi: **`docker compose ps`** để xem **container/service trong một project**, và **`docker compose ls`** để xem **các Compose project trên Docker daemon hiện tại**. Khi cần điều tra sâu, kết hợp chúng với `docker ps`, `docker inspect`, `docker compose logs` và thông tin container liên quan như ID, exit code, healthcheck, port, network, mount và labels.
+Docker Compose provides two basic observability commands with different scopes: **`docker compose ps`** to view **containers/services within a single project**, and **`docker compose ls`** to view **Compose projects on the current Docker daemon**. When deeper investigation is needed, combine them with `docker ps`, `docker inspect`, `docker compose logs`, and related container metadata such as ID, exit code, healthcheck, ports, networks, mounts, and labels.
 
-Bài thuộc chương **Quan sát và chẩn đoán** trong module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là xây dựng quy trình quan sát stack nhiều container có service, network, volume, biến môi trường, healthcheck và dependencies; thực hành trên một lab có **API đang chạy**, **job kết thúc thành công** và **job cố tình lỗi**, rồi rút ra cách đọc trạng thái đúng khi dựng môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+This lesson belongs to the **Observability and Diagnostics** chapter in the **DEVOPS_DOCKER_COMPOSE** module. The goal is to build a workflow for observing a multi-container stack with services, networks, volumes, environment variables, healthchecks, and dependencies; practice on a lab with a **running API**, a **successfully completed job**, and an **intentionally failing job**; and derive the right way to read status when standing up reproducible development or integration-testing environments.
 
-> **Phạm vi:** Các ví dụ dùng Docker Compose V2 và Docker Engine chạy Linux containers. Kết quả hiển thị có thể khác nhẹ theo phiên bản Compose, hệ điều hành và thời điểm đọc. Những câu lệnh trong bài là hướng dẫn thực hành; trong STEP 4 này không có Docker runtime nào được chạy.
+> **Scope:** The examples use Docker Compose V2 and Docker Engine running Linux containers. Displayed output may vary slightly by Compose version, operating system, and observation timing. The commands in this lesson are practical instructions; in this STEP 4, no Docker runtime is actually executed.
 
-## 1. Bản đồ quan sát: project, service và container
+## 1. Observation Map: Project, Service, and Container
 
-Một Compose file mô tả **service**, trong khi Docker Engine vận hành các **container** thật. Một Compose project có thể chứa nhiều service và mỗi service có thể có nhiều replica. Nếu các container đã được gỡ bỏ, định nghĩa trong `compose.yaml` vẫn còn, nhưng không còn container để `ps` quan sát.
+A Compose file describes **services**, while Docker Engine operates the actual **containers**. A Compose project can contain multiple services, and each service can have multiple replicas. If containers have been removed, the definitions in `compose.yaml` remain, but there are no containers left for `ps` to observe.
 
 ```text
                  Docker context / Docker daemon
@@ -39,22 +39,22 @@ Một Compose file mô tả **service**, trong khi Docker Engine vận hành cá
    labels, networks, mounts...
 ```
 
-| Câu hỏi | Lệnh nên dùng đầu tiên | Phạm vi |
+| Question | Command to Use First | Scope |
 | --- | --- | --- |
-| Trên daemon đang kết nối có project Compose nào? | `docker compose ls` | Nhiều project |
-| Project đã dừng có còn container không? | `docker compose ls --all` rồi `docker compose ps -a` | Project và container đã dừng |
-| Service `api` hiện có những container nào? | `docker compose -p ... -f ... ps -a api` | Một service trong một project |
-| Chỉ muốn xem container đang chạy của project? | `docker compose ps` | Project hiện tại |
-| Vì sao container thoát? | `docker compose ps -a`, `docker inspect`, `docker compose logs` | Từng container |
-| Có container ngoài Compose trên cùng daemon không? | `docker ps -a` | Toàn daemon |
-| Container thuộc project/service nào? | `docker inspect` labels hoặc `docker ps --filter label=...` | Metadata container |
-| Ứng dụng thật sự sẵn sàng phục vụ? | Healthcheck cộng với truy vấn nghiệp vụ | Cần kiểm tra bên trong/qua mạng, không chỉ `ps` |
+| Which Compose projects exist on the connected daemon? | `docker compose ls` | Multiple projects |
+| Does a stopped project still have containers? | `docker compose ls --all` then `docker compose ps -a` | Projects and stopped containers |
+| Which containers currently exist for service `api`? | `docker compose -p ... -f ... ps -a api` | One service in one project |
+| Only want to view running containers of the project? | `docker compose ps` | Current project |
+| Why did a container exit? | `docker compose ps -a`, `docker inspect`, `docker compose logs` | Individual container |
+| Are there non-Compose containers on the same daemon? | `docker ps -a` | Entire daemon |
+| Which project/service does a container belong to? | `docker inspect` labels or `docker ps --filter label=...` | Container metadata |
+| Is the application truly ready to serve? | Healthcheck plus business-level requests | Requires internal/network checks, not just `ps` |
 
-**Nguyên tắc:** Bắt đầu từ **Docker context → Compose project → service → container → ứng dụng**. Nếu nhảy thẳng vào logs của một tên container cũ, bạn có thể điều tra nhầm môi trường, replica hoặc một container đã bị recreate.
+**Principle:** Start from **Docker context → Compose project → service → container → application**. If you jump straight into the logs of an old container name, you may end up investigating the wrong environment, replica, or a container that has already been recreated.
 
-## 2. `docker compose ps` trả lời điều gì?
+## 2. What Does `docker compose ps` Answer?
 
-Cú pháp thường dùng:
+Common syntax:
 
 ```bash
 docker compose ps
@@ -62,62 +62,62 @@ docker compose ps -a
 docker compose ps api
 ```
 
-`docker compose ps` liệt kê các container thuộc **Compose project đang được chọn**; mặc định thường hiển thị container còn chạy. `-a` hay `--all` mở rộng sang các container đã dừng, bao gồm job hoàn tất và container lỗi. Đối số `api` giới hạn danh sách về service đó.
+`docker compose ps` lists the containers belonging to the **currently selected Compose project**; by default, it typically displays running containers. `-a` or `--all` expands the list to stopped containers, including completed jobs and failed containers. The `api` argument restricts the list to that service.
 
-Các cột thường gặp ở chế độ bảng gồm:
+Common columns in table mode include:
 
-| Cột/thuộc tính | Ý nghĩa | Cần lưu ý |
+| Column/Attribute | Meaning | Notes |
 | --- | --- | --- |
-| `NAME` | Tên container do Compose quản lý | Có thể đổi sau recreate; tránh hard-code tên làm định danh bền vững. |
-| `IMAGE` | Image thực dùng để tạo container | Có thể khác tag vừa sửa trong YAML nếu chưa recreate. |
-| `COMMAND` | Lệnh chính container được tạo để chạy | Có thể bị rút gọn; không đủ để biết mọi process đang chạy. |
-| `SERVICE` | Tên service trong Compose model | Một service có thể có nhiều container replica. |
-| `CREATED` | Thời gian kể từ khi container được tạo | Không phải thời điểm ứng dụng bắt đầu phục vụ. |
-| `STATUS` | Ví dụ `Up`, `Up (healthy)`, `Exited (0)` | Trạng thái Engine/health; không phải kết quả kiểm thử nghiệp vụ. |
-| `PORTS` | Ánh xạ host ↔ container nếu được publish | Không hiển thị mọi kết nối nội bộ hoặc quyền firewall thực tế. |
+| `NAME` | Container name managed by Compose | Can change after recreate; avoid hard-coding the name as a durable identifier. |
+| `IMAGE` | Actual image used to create the container | May differ from a tag just edited in YAML if not yet recreated. |
+| `COMMAND` | Main command the container was created to run | May be truncated; insufficient to see all running processes. |
+| `SERVICE` | Service name in the Compose model | A single service can have multiple replica containers. |
+| `CREATED` | Time since the container was created | Not the time the application started serving requests. |
+| `STATUS` | E.g., `Up`, `Up (healthy)`, `Exited (0)` | Engine/health state; not the result of business tests. |
+| `PORTS` | Host ↔ container mapping if published | Does not show all internal connections or actual firewall permissions. |
 
-Tên cột, độ rộng và thông tin bổ sung có thể thay đổi theo phiên bản CLI. Không nên viết script CI bằng cách cắt cột từ output bảng theo vị trí ký tự; khi cần máy đọc, ưu tiên **`--format json`** rồi kiểm tra schema của phiên bản đang dùng.
+Column names, widths, and additional details can vary across CLI versions. Do not write CI scripts by slicing table output by character position; when machine-readable output is needed, prefer **`--format json`** and verify the schema of the version in use.
 
-### `ps` không phải danh sách service được khai báo
+### `ps` Is Not the List of Declared Services
 
-Giả sử file có ba định nghĩa `api`, `task`, `faulty` nhưng chỉ `api` đang chạy, `task` đã hoàn tất và `faulty` chưa được tạo. `docker compose ps` có thể chỉ hiện `api`; `docker compose ps -a` có thể hiện `api` và `task`; **không hiện `faulty` nếu chưa từng có container**.
+Suppose a file defines `api`, `task`, and `faulty`, where only `api` is running, `task` has finished, and `faulty` has not been created. `docker compose ps` may show only `api`; `docker compose ps -a` may show `api` and `task`; **it will not show `faulty` if no container has ever been created for it**.
 
-Muốn xem tên service trong mô hình Compose, dùng:
+To view service names in the Compose model, use:
 
 ```bash
 docker compose config --services
 ```
 
-Lệnh này đọc **cấu hình service**, không kiểm kê container thật. Một định nghĩa trong model không chứng minh service đã được chọn chạy, healthy hay thậm chí đã kéo image về. Với service có `profiles`, điều kiện lựa chọn còn phụ thuộc profile và đích của lệnh `up`/`run`; phải phân biệt cấu hình với runtime.
+This command reads the **service configuration**, not an inventory of live containers. A definition in the model does not prove the service was selected to run, is healthy, or even has its image pulled. For services with `profiles`, selection also depends on active profiles and the target of `up`/`run`; distinguish configuration from runtime.
 
-### Các tùy chọn chẩn đoán hữu ích
+### Useful Diagnostic Options
 
 ```bash
-# Cả container đang chạy và đã dừng
+# Both running and stopped containers
 docker compose ps --all
 
-# Lấy ID thay vì bảng
+# Get IDs instead of a table
 docker compose ps -q api
 docker compose ps -a -q task
 
-# Xem tên service có container trong phạm vi kết quả
+# View service names that have containers in the result scope
 docker compose ps --services
 
-# Lọc theo trạng thái nếu CLI hỗ trợ
+# Filter by status if supported by the CLI
 docker compose ps -a --status exited
 
-# Định dạng có thể xử lý trong script
+# Script-processable format
 docker compose ps -a --format json
 
-# Không rút gọn các giá trị dài trong bảng, khi phiên bản hỗ trợ
+# Do not truncate long values in the table, when supported by the version
 docker compose ps -a --no-trunc
 ```
 
-`-q` thường dùng để truyền container ID sang lệnh kiểm tra sâu. Với job đã thoát, nhớ dùng **`-a -q`** để không lấy một chuỗi rỗng rồi kết luận container “biến mất”. `--services` chỉ hiển thị tên service theo kết quả quan sát, không đếm số replica; nếu cần đếm container thật, dùng container ID hoặc JSON.
+`-q` is commonly used to pass container IDs into deeper inspection commands. For exited jobs, remember to use **`-a -q`** so you do not get an empty string and conclude the container "disappeared." `--services` only displays service names from the observed results, not the replica count; if you need to count actual containers, use container IDs or JSON.
 
-## 3. `docker compose ls` trả lời câu hỏi ở cấp project
+## 3. `docker compose ls` Answers Project-Level Questions
 
-`docker compose ls` không phải là `ps` viết ngắn. Nó liệt kê các **Compose projects** mà Docker Compose có thể nhận diện trên **Docker daemon hiện tại**, thường kèm tên project, trạng thái tổng hợp và tập file cấu hình liên quan nếu metadata có sẵn.
+`docker compose ls` is not a shorthand for `ps`. It lists the **Compose projects** that Docker Compose can recognize on the **current Docker daemon**, typically along with the project name, aggregated status, and associated configuration files if metadata is available.
 
 ```bash
 docker compose ls
@@ -125,32 +125,32 @@ docker compose ls --all
 docker compose ls --format json
 ```
 
-| Lệnh | Nhìn thấy gì? | Tình huống sử dụng |
+| Command | What Do You See? | Use Case |
 | --- | --- | --- |
-| `docker compose ls` | Các project đang hoạt động theo cách Compose CLI nhận diện | Biết daemon hiện có stack nào. |
-| `docker compose ls --all` | Mở rộng để thấy project có container đã dừng khi còn được nhận diện | Tìm project “mất khỏi danh sách đang chạy”. |
-| `docker compose ls --format json` | Metadata project có cấu trúc theo phiên bản CLI | Tạo báo cáo CI hoặc kiểm kê nhiều project. |
-| `docker compose ps -a` | **Container** thuộc một project cụ thể | Xác định service nào đang running/exited. |
+| `docker compose ls` | Active projects as recognized by the Compose CLI | Know which stacks currently exist on the daemon. |
+| `docker compose ls --all` | Expanded to show projects with stopped containers when still recognized | Find projects that "disappeared from the running list." |
+| `docker compose ls --format json` | Structured project metadata depending on CLI version | Generate CI reports or inventory multiple projects. |
+| `docker compose ps -a` | **Containers** belonging to a specific project | Identify which services are running/exited. |
 
-Nếu một project đã bị `docker compose down` và container/network đã được gỡ, nó thường **không còn hiển thị trong `ls`**, ngay cả khi một named volume cũ vẫn nằm trên daemon. Đó là lý do `ls` không phải công cụ kiểm kê **toàn bộ volume** hoặc mọi Compose file trên ổ đĩa.
+If a project has been brought down with `docker compose down` and its containers/networks have been removed, it will typically **no longer appear in `ls`**, even if an old named volume still resides on the daemon. That is why `ls` is not an inventory tool for **all volumes** or every Compose file on disk.
 
-Ngược lại, `docker compose ls --all` có thể tìm thấy một project mà mọi container đều đã stop nhưng chưa bị xóa. Trạng thái tổng hợp ở cấp project **không** nói rõ API nào lỗi, replica nào unhealthy hoặc job nào đã kết thúc mã `0`; bước tiếp theo là chọn đúng `-p`/`-f` rồi xem `ps -a`.
+Conversely, `docker compose ls --all` can locate a project whose containers are all stopped but not yet removed. Project-level aggregated status **does not** tell you which API failed, which replica is unhealthy, or which job exited with code `0`; the next step is selecting the right `-p`/`-f` and running `ps -a`.
 
-**Đặc biệt:** `ls` và `ps` đều phụ thuộc Docker context/daemon. Nếu CLI đang trỏ sang một daemon khác, output có thể “trống” dù stack vẫn chạy ở daemon ban đầu. Đừng suy từ việc không thấy project rằng dữ liệu đã bị xóa.
+**Specifically:** Both `ls` and `ps` depend on the Docker context/daemon. If the CLI points to a different daemon, output may look "empty" even though the stack is still running on the original daemon. Do not infer from the absence of a project that data has been deleted.
 
-## 4. Phòng lab: có `healthy`, `Exited (0)` và `Exited (23)`
+## 4. Lab Setup: Having `healthy`, `Exited (0)`, and `Exited (23)`
 
-Ta sẽ tạo một Compose project riêng tên `observe-lab`. Ba service:
+We will create a dedicated Compose project named `observe-lab`. Three services:
 
-1. `api`: HTTP server Python chạy liên tục và có healthcheck; dùng một named volume để quan sát mount.
-2. `task`: lệnh chạy một lần, in dấu mốc và **thoát thành công** với exit code `0`.
-3. `faulty`: lệnh chạy một lần nhưng **thoát lỗi** với exit code `23`; có profile `fault` để không tự chạy trong baseline.
+1. `api`: A continuously running Python HTTP server with a healthcheck; uses a named volume to observe mounts.
+2. `task`: A one-off command that prints a marker and **exits successfully** with exit code `0`.
+3. `faulty`: A one-off command that **exits with an error** using exit code `23`; uses the `fault` profile so it does not run automatically in the baseline.
 
-Lab không cần Dockerfile, database hoặc secrets. Chỉ `api` publish port `127.0.0.1:18086` phục vụ kiểm tra từ chính host. Nếu host port này đã bị dùng, đổi nó **trong Compose file và mọi lệnh kiểm tra có liên quan**, không dùng `network_mode: host` để “chữa” lỗi bind port.
+The lab needs no Dockerfile, database, or secrets. Only `api` publishes port `127.0.0.1:18086` for checks from the host itself. If this host port is already in use, change it **in the Compose file and all related check commands**; do not use `network_mode: host` to "fix" a port bind error.
 
-### Bước 1 — Tạo `compose.yaml`
+### Step 1 — Create `compose.yaml`
 
-Trong một thư mục thực hành mới, lưu đúng nội dung:
+In a new practice directory, save this exact content:
 
 ```yaml
 services:
@@ -219,16 +219,16 @@ volumes:
   scratch_data: {}
 ```
 
-Giải thích:
+Explanation:
 
-- `api` có tiến trình Python phục vụ `GET /health` và không kết thúc bình thường. `APP_MODE` là biến demo, không phải secret.
-- `task` **chủ động exit code 0**. Không được coi tất cả container `exited` là sự cố; với job một lần, `Exited (0)` thường là kết quả thành công.
-- `faulty` **chủ động exit code 23**, khác với crash do thiếu bộ nhớ hoặc bị `SIGKILL`. Nó chỉ chạy khi được nhắm trực tiếp hoặc profile `fault` được bật.
-- `scratch_data` là named volume để minh họa thông tin `Mounts`; không chứa dữ liệu quan trọng trong lab. Volume có thể còn sau `down` bình thường.
-- Healthcheck của `api` chỉ xác nhận server trả `200` ở `/health`; nó **không xác minh nghiệp vụ** hoặc khả năng kết nối database (lab này không có DB).
-- `127.0.0.1` hạn chế publish port về loopback ở host dùng Docker; khi dùng Docker Desktop/remote daemon, cách truy cập từ máy gọi CLI phụ thuộc networking của nền tảng và endpoint được chọn.
+- `api` runs a Python process serving `GET /health` and does not exit normally. `APP_MODE` is a demo variable, not a secret.
+- `task` **intentionally exits with code 0**. Not every `exited` container should be treated as an incident; for one-off jobs, `Exited (0)` is normally a successful outcome.
+- `faulty` **intentionally exits with code 23**, distinct from an out-of-memory crash or `SIGKILL`. It only runs when targeted directly or when the `fault` profile is enabled.
+- `scratch_data` is a named volume to demonstrate `Mounts` information; it holds no critical data in the lab. Volumes may persist after a normal `down`.
+- The healthcheck on `api` only confirms that the server returns `200` on `/health`; it **does not verify business logic** or database connectivity (this lab has no DB).
+- `127.0.0.1` restricts port publishing to loopback on the host running Docker; when using Docker Desktop or a remote daemon, how the CLI machine accesses it depends on the platform's networking and the selected endpoint.
 
-### Bước 2 — Kiểm tra context và mô hình trước khi chạy
+### Step 2 — Check Context and Model Before Running
 
 ```bash
 docker context show
@@ -238,11 +238,11 @@ docker compose -p observe-lab -f compose.yaml config --quiet
 docker compose -p observe-lab -f compose.yaml config --services
 ```
 
-`docker context show` cho biết context được chọn; `docker info` cho biết daemon đang trả lời. Tên context hoặc daemon nghe giống “dev” **không phải bằng chứng tuyệt đối** rằng đó là môi trường an toàn; trong công việc có dữ liệu thật, cần kiểm chứng endpoint đã được phê duyệt trước khi chạy lệnh ghi/xóa.
+`docker context show` shows the selected context; `docker info` shows the responding daemon. A context or daemon name that sounds like "dev" **is not absolute proof** that it is a safe environment; in work involving real data, verify the approved endpoint before running write/delete commands.
 
-`docker compose config --quiet` xác minh cấu hình có thể được Compose đọc. `config --services` liệt kê service trong mô hình cấu hình; đừng nhầm nó với danh sách container đã được tạo. Một service nằm dưới profile có thể xuất hiện trong thông tin cấu hình dù chưa bao giờ chạy.
+`docker compose config --quiet` verifies that Compose can parse the configuration. `config --services` lists services in the configuration model; do not confuse it with the list of created containers. A service under a profile can appear in the configuration output even if it has never run.
 
-### Bước 3 — Khởi động baseline
+### Step 3 — Start the Baseline
 
 ```bash
 docker compose -p observe-lab -f compose.yaml up -d
@@ -251,28 +251,28 @@ docker compose -p observe-lab -f compose.yaml ps -a
 docker compose ls
 ```
 
-Kỳ vọng, sau khi các tiến trình có thời gian khởi động:
+Expected output, after processes have had time to start:
 
-| Service | `ps` mặc định | `ps -a` | Giải thích |
+| Service | Default `ps` | `ps -a` | Explanation |
 | --- | --- | --- | --- |
-| `api` | Thường có mặt, `Up`; sau đó có thể `healthy` | Có mặt | HTTP server còn chạy, healthcheck chuyển từ `starting` sang `healthy`. |
-| `task` | Thường không còn vì đã exit nhanh | Có mặt, thường `Exited (0)` | Job hoàn tất; không phải ứng dụng bị crash. |
-| `faulty` | Không có | Không có | Service chưa được chọn vì profile `fault` chưa bật. |
+| `api` | Usually present, `Up`; later can become `healthy` | Present | HTTP server stays running; healthcheck transitions from `starting` to `healthy`. |
+| `task` | Usually absent because it exits quickly | Present, usually `Exited (0)` | Job completed; not a crashed application. |
+| `faulty` | Absent | Absent | Service was not selected because the `fault` profile is not enabled. |
 
-Trạng thái `api` có thể vẫn là `health: starting` khi bạn xem quá sớm. `task` có thể xuất hiện trong `ps` đúng thời điểm nó chưa kịp thoát; vì vậy muốn kết luận phải xem `ps -a` và, khi cần, đọc lại sau một khoảng hợp lý. **Không đánh giá phép thử dựa vào thứ tự hàng, tên container hoặc một snapshot tức thì.**
+`api` status may still show `health: starting` if you check too early. `task` might appear in `ps` at the exact moment before it exits; therefore, to draw conclusions, inspect `ps -a` and, when needed, re-read after a reasonable interval. **Do not evaluate tests based on row order, container names, or a single instantaneous snapshot.**
 
-Bạn có thể thử:
+You can test:
 
 ```bash
 curl -i http://127.0.0.1:18086/health
 docker compose -p observe-lab -f compose.yaml port api 8000
 ```
 
-Kỳ vọng HTTP `200` với body `ok`. `docker compose port api 8000` cho biết host port được publish cho container port `8000` trong project, nếu mapping có hiệu lực. Lệnh `port` là dữ liệu bổ sung cho cột `PORTS` của `ps`; nó không tự kiểm tra rằng ứng dụng đang thực sự lắng nghe hoặc trả về nội dung đúng.
+Expect HTTP `200` with body `ok`. `docker compose port api 8000` reports the published host port for container port `8000` in the project, if the mapping is active. The `port` command supplements the `PORTS` column of `ps`; it does not itself verify that the application is actually listening or returning valid content.
 
-## 5. Đọc bảng `ps`: trạng thái chính xác của từng service
+## 5. Reading the `ps` Table: Exact Status of Each Service
 
-### Mở rộng sang các container đã thoát
+### Expanding to Exited Containers
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a
@@ -280,37 +280,37 @@ docker compose -p observe-lab -f compose.yaml ps -a task
 docker compose -p observe-lab -f compose.yaml logs --tail=20 task
 ```
 
-Job `task` đã in `TASK_COMPLETE` và exit code `0`. Điều này nghĩa là **tiến trình chính kết thúc thành công theo quy ước exit code**, không nói rằng toàn bộ ứng dụng đã vượt qua mọi kiểm thử nghiệp vụ. Nếu đây là migration thật, vẫn cần kiểm tra schema và dữ liệu sau khi job chạy.
+The `task` job printed `TASK_COMPLETE` and exited with code `0`. This means **the main process ended successfully by exit code convention**, not that the entire application passed all business tests. If this were a real migration, you would still need to verify the schema and data after the job ran.
 
-Khi một service chạy lâu, `running` chỉ chứng tỏ PID chính đang hoạt động; nó có thể bị deadlock hoặc trả HTTP 503. Khi `healthcheck` báo `healthy`, chỉ có thể khẳng định **phép kiểm tra đó** đã vượt qua. Ví dụ healthcheck chỉ gọi `/health` sẽ không phát hiện việc một endpoint khác đang trả sai dữ liệu.
+For a long-running service, `running` only proves the main PID is alive; it could be deadlocked or returning HTTP 503. When `healthcheck` reports `healthy`, you can only assert that **the specific probe** passed. For instance, a healthcheck that only calls `/health` will not detect another endpoint returning bad data.
 
-### Dùng `--status` để thu hẹp phạm vi
+### Using `--status` to Narrow Scope
 
-Với Compose CLI hỗ trợ:
+With a Compose CLI that supports it:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a --status running
 docker compose -p observe-lab -f compose.yaml ps -a --status exited
 ```
 
-Các trạng thái Engine thông thường gồm `created`, `running`, `restarting`, `paused`, `exited`, `dead` và một số trạng thái chuyển tiếp. **`unhealthy` không phải một Engine lifecycle state giống `exited`**; đó là health status khi container đang chạy. Để biết healthy/unhealthy, xem cột trạng thái có health text hoặc `docker inspect .State.Health`.
+Common Engine states include `created`, `running`, `restarting`, `paused`, `exited`, `dead`, and several transitional states. **`unhealthy` is not an Engine lifecycle state like `exited`**; it is a health status while the container is running. To check healthy/unhealthy, look at the status column with health text or `docker inspect .State.Health`.
 
-Nếu phiên bản CLI không hỗ trợ đúng tùy chọn này, kiểm tra `docker compose ps --help` và dùng `ps -a --format json` kết hợp lọc trên dữ liệu có cấu trúc; đừng đoán rằng mọi phiên bản có cùng filter.
+If your CLI version does not support this exact option, check `docker compose ps --help` and use `ps -a --format json` combined with filtering on structured data; do not assume every version shares the same filters.
 
-### Một service có nhiều replica
+### A Service with Multiple Replicas
 
-Trong một project khác, nếu `api` được scale lên ba replica:
+In another project, if `api` is scaled to three replicas:
 
 ```bash
 docker compose ps -a api
 docker compose ps -a -q api
 ```
 
-Có thể nhận **ba container ID** cho cùng tên service. `docker compose ps --services` lại chỉ liệt kê tên `api` theo service, không phải ba hàng replica. Phân biệt **service definition**, **container/replica**, **số replica chạy** và **số replica healthy**. Không scale lab hiện tại nếu còn mapping host port cố định `127.0.0.1:18086:8000`: các replica sẽ tranh cùng host port. Muốn scale cần bỏ mapping cố định backend hoặc đặt gateway/load balancer phù hợp.
+You may get **three container IDs** for the same service name. `docker compose ps --services` still lists only the name `api` by service, not three replica rows. Distinguish **service definition**, **container/replica**, **running replica count**, and **healthy replica count**. Do not scale the current lab while it still has the fixed host port mapping `127.0.0.1:18086:8000`: replicas would contend for the same host port. To scale, remove the fixed backend mapping or place an appropriate gateway/load balancer in front.
 
-## 6. Tạo một container lỗi để đọc exit code chính xác
+## 6. Creating a Failing Container to Read the Exact Exit Code
 
-Chúng ta đã có `task` Exited(0). Bây giờ tạo container `faulty`, vốn thuộc profile `fault`, bằng cách **chỉ định trực tiếp** service:
+We already have `task` in `Exited(0)`. Now create the `faulty` container, which belongs to the `fault` profile, by **explicitly targeting** the service:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml up -d faulty
@@ -318,38 +318,38 @@ docker compose -p observe-lab -f compose.yaml ps -a
 docker compose -p observe-lab -f compose.yaml logs --tail=30 faulty
 ```
 
-Với Docker Compose V2 hỗ trợ explicit targeting service profiled, lệnh `up -d faulty` được phép chọn `faulty` dù không truyền `--profile fault`. Nó **không tự bật mọi service cùng profile**. Trong lab, `faulty` in `FAIL_ON_PURPOSE` ra stderr rồi exit `23`, nên `ps -a` dự kiến hiển thị trạng thái `Exited (23)`.
+With Docker Compose V2 supporting explicit targeting of profiled services, `up -d faulty` is allowed to select `faulty` even without passing `--profile fault`. It **does not automatically enable every service in the same profile**. In the lab, `faulty` prints `FAIL_ON_PURPOSE` to stderr and exits `23`, so `ps -a` is expected to show `Exited (23)`.
 
-Đối chiếu:
+Comparison:
 
-| Container | Trạng thái mong đợi | Ý nghĩa |
+| Container | Expected Status | Meaning |
 | --- | --- | --- |
-| `api` | `Up (healthy)` sau warm-up | Process chạy và phép kiểm tra HTTP thành công. |
-| `task` | `Exited (0)` | Job đã kết thúc bình thường. |
-| `faulty` | `Exited (23)` | Process kết thúc với mã lỗi do chương trình cố tình tạo. |
+| `api` | `Up (healthy)` after warm-up | Process is running and the HTTP probe succeeds. |
+| `task` | `Exited (0)` | Job completed normally. |
+| `faulty` | `Exited (23)` | Process exited with an error code intentionally produced by the program. |
 
-Khi muốn xem riêng:
+To inspect it individually:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a faulty
 docker compose -p observe-lab -f compose.yaml ps -a -q faulty
 ```
 
-**Exit code khác 0 là một dấu hiệu, không phải chẩn đoán hoàn chỉnh.** Một mã `137` thường liên quan đến `SIGKILL` và có thể do OOM hoặc nguyên nhân khác; một mã `143` thường liên quan đến `SIGTERM`. Không suy từ mã thoát đơn lẻ rằng nguyên nhân chắc chắn là bộ nhớ hay thời hạn graceful shutdown. Cần xem logs, `OOMKilled` và dấu mốc thời gian/sự kiện.
+**A non-zero exit code is a signal, not a complete diagnosis.** Code `137` is often associated with `SIGKILL` and may stem from OOM or other causes; code `143` is often associated with `SIGTERM`. Do not infer solely from an exit code whether the root cause is definitely memory or a graceful shutdown timeout. Inspect logs, `OOMKilled`, and timestamps/events.
 
-### Nếu `ps` không thấy container lỗi
+### If `ps` Does Not Show the Failing Container
 
-Ba khả năng phổ biến:
+Three common possibilities:
 
-1. Bạn quên `-a`, nên container `exited` bị lọc khỏi chế độ mặc định.
-2. Lệnh `up -d faulty` không tạo container do lỗi image, cấu hình hoặc đang dùng sai project.
-3. Container đã bị `rm`, `down` hoặc được tạo dưới project/daemon khác.
+1. You omitted `-a`, so `exited` containers are filtered out of the default view.
+2. `up -d faulty` failed to create the container due to an image error, configuration error, or wrong project.
+3. The container was removed via `rm`, `down`, or created under a different project/daemon.
 
-Hãy xác minh `docker context show`, tên project `-p observe-lab`, `ps -a` và `logs` trước khi kết luận rằng lỗi chưa xảy ra.
+Verify `docker context show`, project name `-p observe-lab`, `ps -a`, and `logs` before concluding the failure did not happen.
 
-## 7. `docker compose ls` trước và sau khi dừng project
+## 7. `docker compose ls` Before and After Stopping a Project
 
-Trong khi `api` còn chạy:
+While `api` is still running:
 
 ```bash
 docker compose ls
@@ -357,9 +357,9 @@ docker compose ls --all
 docker compose ls --format json
 ```
 
-Project `observe-lab` thường xuất hiện ở danh sách các project đang hoạt động. Cột trạng thái có thể tổng hợp trạng thái container thuộc project, nhưng bạn vẫn phải dùng `ps -a` để biết service nào bị lỗi.
+Project `observe-lab` should appear in the active projects list. The status column may summarize container states within the project, but you still need `ps -a` to see which specific service failed.
 
-Bây giờ chỉ dừng service `api` (đây là lab riêng):
+Now stop only the `api` service (this is an isolated lab):
 
 ```bash
 docker compose -p observe-lab -f compose.yaml stop api
@@ -369,22 +369,22 @@ docker compose ls
 docker compose ls --all
 ```
 
-Ở thời điểm này `api` đã dừng, `task` và `faulty` cũng đã exit, nhưng **container vẫn tồn tại**. `docker compose ls` mặc định có thể không còn hiển thị project như một project đang hoạt động; `docker compose ls --all` là nơi phù hợp hơn để tìm project chứa các container đã dừng. `ps -a` trên đúng project mới cho biết từng container.
+At this point `api` is stopped, and `task` and `faulty` have also exited, yet **the containers still exist**. Default `docker compose ls` may no longer list the project as an active project; `docker compose ls --all` is the right place to find projects whose containers are stopped. Only `ps -a` on the right project reveals each individual container.
 
-Khởi động lại `api`:
+Restart `api`:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml start api
 docker compose -p observe-lab -f compose.yaml ps -a
 ```
 
-`start` khởi động container đã tồn tại và dùng cấu hình được lưu trong container đó; nó **không tự áp dụng thay đổi YAML mới**. Nếu đã đổi image, mount, environment hoặc command trong file, cần dùng `up` để Compose đối chiếu/recreate theo cấu hình hiệu lực.
+`start` starts an existing container using the configuration stored on that container; it **does not automatically apply new YAML changes**. If you changed the image, mounts, environment, or command in the file, use `up` so Compose reconciles/recreates according to the effective configuration.
 
-Cuối lab, sau khi đã kiểm tra mọi trạng thái, sẽ dùng `down` để gỡ container/network. Khi đó `ls --all` thường không còn tìm thấy project, dù named volume có thể vẫn nằm trên Docker daemon.
+At the end of the lab, after inspecting all states, `down` will be used to remove containers and networks. At that point `ls --all` will typically no longer find the project, even though named volumes may remain on the Docker daemon.
 
-## 8. Khi `ps` chưa đủ: đọc `docker inspect` đúng container
+## 8. When `ps` Is Not Enough: Inspecting the Right Container with `docker inspect`
 
-`docker compose ps` là lớp tóm tắt; `docker inspect` cho phép đọc trạng thái Engine và cấu hình đã được ghi lên **một container cụ thể**. Trước tiên lấy container ID:
+`docker compose ps` is a summary layer; `docker inspect` lets you read Engine state and configuration recorded on **a specific container**. First retrieve the container ID:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a -q api
@@ -392,61 +392,61 @@ docker compose -p observe-lab -f compose.yaml ps -a -q task
 docker compose -p observe-lab -f compose.yaml ps -a -q faulty
 ```
 
-Trong các ví dụ sau, **thay `CONTAINER_ID` bằng ID thật** nhận từ một lệnh trên. Không chạy chữ `CONTAINER_ID` nguyên văn.
+In the following examples, **replace `CONTAINER_ID` with the actual ID** returned by one of the commands above. Do not run the literal string `CONTAINER_ID`.
 
-### 8.1. Xem state, exit code và số lần restart
+### 8.1. Viewing State, Exit Code, and Restart Count
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'name={{.Name}} status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}} restarts={{.RestartCount}}'
 ```
 
-Diễn giải:
+Interpretation:
 
-- `.State.Status`: lifecycle state như `running` hay `exited`.
-- `.State.Running`: boolean cho biết process container đang chạy theo Engine.
-- `.State.ExitCode`: mã kết thúc gần nhất của tiến trình chính; đối với container **đang chạy**, giá trị này không phải mã thành công của một bài test nghiệp vụ.
-- `.RestartCount`: số lần Docker Engine đã restart container theo thông tin Engine. Nó không phải “số lần một người gọi `docker compose up`”, cũng không phải thước đo hệ thống sẵn sàng.
+- `.State.Status`: Lifecycle state such as `running` or `exited`.
+- `.State.Running`: Boolean indicating whether the container process is running according to the Engine.
+- `.State.ExitCode`: Most recent exit code of the main process; for a **running** container, this value is not the pass code of a business test.
+- `.RestartCount`: Number of times Docker Engine has restarted the container according to Engine records. It is not "how many times someone ran `docker compose up`," nor is it a measure of system readiness.
 
-Muốn kiểm tra thêm nguyên nhân kill:
+To check kill reasons further:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'exit={{.State.ExitCode}} oomKilled={{.State.OOMKilled}} error={{.State.Error}}'
 ```
 
-`OOMKilled=true` là bằng chứng hữu ích khi nghi thiếu bộ nhớ; cần kết hợp giới hạn tài nguyên, events và logs để hiểu nguyên nhân đầy đủ. `State.Error` có thể rỗng ngay cả khi ứng dụng đã thất bại, vì lỗi ứng dụng thường xuất hiện trong stderr/log thay vì metadata lỗi khởi chạy của Engine.
+`OOMKilled=true` is useful evidence when suspecting memory exhaustion; combine it with resource limits, events, and logs to understand the full cause. `State.Error` can be empty even when the application failed, because application errors normally appear in stderr/logs rather than Engine startup error metadata.
 
-### 8.2. Đọc health status và lịch sử healthcheck
+### 8.2. Reading Health Status and Healthcheck History
 
-Với container `api` có `healthcheck`:
+For the `api` container with a `healthcheck`:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}'
 ```
 
-`healthy`, `unhealthy` và `starting` là các trạng thái healthcheck phổ biến. Trong những container **không khai báo healthcheck**, `.State.Health` có thể không tồn tại; biểu thức có nhánh `else` tránh lỗi khi đọc field vắng mặt.
+`healthy`, `unhealthy`, and `starting` are common healthcheck statuses. In containers **with no healthcheck declared**, `.State.Health` may be absent; the expression with an `else` branch avoids errors when reading a missing field.
 
-Để điều tra vì sao healthcheck thất bại:
+To investigate why a healthcheck failed:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{end}}'
 ```
 
-Các bản ghi healthcheck có thể cho biết command, exit code, thời gian chạy và output gần đây. **Không đăng nguyên logs/inspect lên kênh công khai**: healthcheck command hoặc output đôi khi làm lộ endpoint nội bộ, đường dẫn secret hay thông tin ứng dụng.
+Healthcheck log entries can show the command, exit code, execution timestamps, and recent output. **Do not post raw logs/inspect output to public channels**: healthcheck commands or outputs can sometimes expose internal endpoints, secret paths, or application details.
 
-**Không nhầm:** `.State.Health.Status=healthy` chỉ có nghĩa healthcheck đã thành công; không bảo đảm request thật qua reverse proxy hoặc truy vấn DB dùng đúng account. Một container có `State.Status=running` mà `State.Health.Status=unhealthy` vẫn có PID chính đang sống.
+**Do not confuse:** `.State.Health.Status=healthy` only means the healthcheck succeeded; it does not guarantee real requests through a reverse proxy or database queries with the right account will succeed. A container with `State.Status=running` and `State.Health.Status=unhealthy` still has its main PID alive.
 
-### 8.3. Đọc labels để xác định project và service
+### 8.3. Reading Labels to Identify Project and Service
 
-Compose gắn metadata labels vào container. Hai nhãn đặc biệt hữu ích là:
+Compose attaches metadata labels to containers. Two particularly useful labels are:
 
-- `com.docker.compose.project`: tên Compose project.
-- `com.docker.compose.service`: tên service mà container thuộc về.
+- `com.docker.compose.project`: The Compose project name.
+- `com.docker.compose.service`: The service name the container belongs to.
 
-Đọc nhãn:
+Read the labels:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -456,11 +456,11 @@ docker inspect CONTAINER_ID \
   --format '{{index .Config.Labels "com.docker.compose.service"}}'
 ```
 
-Với API của lab, kỳ vọng lần lượt là `observe-lab` và `api`. Với `task` hoặc `faulty`, giá trị service sẽ khác. Các nhãn Compose khác có thể cho biết container-number, config hash hoặc một số metadata nội bộ; **không viết automation phụ thuộc vào mọi nhãn nội bộ đều cố định qua mọi phiên bản CLI**.
+For the lab's API, expect `observe-lab` and `api`, respectively. For `task` or `faulty`, the service value will differ. Other Compose labels may indicate container-number, config hash, or internal metadata; **do not write automation that depends on every internal label remaining fixed across all CLI versions**.
 
-Labels giúp kiểm tra một container có đúng thuộc project/service dự kiến hay không, nhất là khi nhiều project chứa service cùng tên `api` trên một daemon.
+Labels help verify whether a container truly belongs to the expected project/service, especially when multiple projects contain a service with the same name `api` on one daemon.
 
-### 8.4. Đọc image, restart policy, mạng và mount
+### 8.4. Reading Image, Restart Policy, Networks, and Mounts
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -473,44 +473,44 @@ docker inspect CONTAINER_ID \
   --format '{{json .Mounts}}'
 ```
 
-`.Config.Image` cho biết image lúc container được tạo; nếu vừa sửa tag trong `compose.yaml` nhưng chưa recreate, nó vẫn có thể là image cũ. `.HostConfig.RestartPolicy.Name` là policy của Docker Engine trên container. `.NetworkSettings.Networks` cho biết network và địa chỉ trong phạm vi Docker Engine; `.Mounts` cho biết loại mount, nguồn, đích và quyền.
+`.Config.Image` shows the image at the time the container was created; if you just edited the tag in `compose.yaml` without recreating, it may still reflect the old image. `.HostConfig.RestartPolicy.Name` is the Docker Engine policy on the container. `.NetworkSettings.Networks` shows networks and addresses within Docker Engine scope; `.Mounts` shows mount type, source, destination, and permissions.
 
-Trong lab, API có mount tên logic `scratch_data`, thường được Compose đặt thành named volume thật `observe-lab_scratch_data`. Quan sát volume:
+In the lab, the API has a mount logically named `scratch_data`, typically created by Compose as the actual named volume `observe-lab_scratch_data`. Inspect the volume:
 
 ```bash
 docker volume inspect observe-lab_scratch_data
 ```
 
-Không mặc định đường dẫn `Mountpoint` từ Docker Engine là thư mục host có thể sửa trực tiếp; với Docker Desktop, dữ liệu volume có thể nằm trong VM. Khi cần đọc/backup dữ liệu, dùng một container phù hợp hoặc công cụ backup có kiểm soát thay vì thao tác trực tiếp vào thư mục nội bộ daemon.
+Do not assume the `Mountpoint` path from Docker Engine is a host directory you can edit directly; with Docker Desktop, volume data may reside inside a VM. When you need to read/back up data, use an appropriate container or controlled backup tool rather than manipulating the daemon's internal directories directly.
 
-### 8.5. Khi cần JSON đầy đủ và những gì không nên in
+### 8.5. When Full JSON Is Needed and What Not to Print
 
 ```bash
 docker inspect CONTAINER_ID
 ```
 
-Lệnh trên có thể trả rất nhiều dữ liệu, bao gồm network details, mounts và **các biến môi trường container đã lưu**. Trong môi trường có secrets, tránh in/sao chép toàn bộ kết quả vào log CI/ticket. Ưu tiên `--format` chỉ lấy trường cần thiết và che giá trị nhạy cảm. `docker compose config` cũng có thể chứa environment đã nội suy; cấu hình hiệu lực không phải một tài liệu công khai mặc định.
+This command can return a large amount of data, including network details, mounts, and **stored container environment variables**. In environments with secrets, avoid printing or copying the entire output into CI logs or tickets. Prefer `--format` to extract only needed fields and mask sensitive values. `docker compose config` can also contain interpolated environment values; the effective configuration is not a public-by-default document.
 
-## 9. `docker ps` khác gì `docker compose ps`?
+## 9. How Does `docker ps` Differ from `docker compose ps`?
 
-`docker ps` là lệnh **Docker Engine** và kiểm kê container trên **daemon hiện tại**, không giới hạn vào Compose project. Nó có thể thấy:
+`docker ps` is a **Docker Engine** command that inventories containers across the **current daemon**, not limited to a Compose project. It can see:
 
-- Container do Compose project `observe-lab` tạo.
-- Container của các Compose project khác.
-- Container tạo trực tiếp bằng `docker run` hoặc bởi công cụ khác trên cùng Docker Engine.
+- Containers created by Compose project `observe-lab`.
+- Containers from other Compose projects.
+- Containers created directly with `docker run` or by other tools on the same Docker Engine.
 
 ```bash
 docker ps
 docker ps -a
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a
 ```
 
-chỉ xem container thuộc **project `observe-lab`** theo phạm vi Compose. Khi có nhiều stack chạy chung một daemon, dùng `docker ps -a` đơn thuần có thể gây nhiễu và làm bạn sửa nhầm container. Hãy lọc bằng labels:
+views only containers belonging to **project `observe-lab`** within Compose's scope. When multiple stacks share one daemon, using plain `docker ps -a` can introduce noise and cause you to modify the wrong container. Filter by labels:
 
 ```bash
 docker ps -a \
@@ -521,24 +521,24 @@ docker ps -a \
   --filter "label=com.docker.compose.service=api"
 ```
 
-Lệnh thứ nhất lấy container của project; lệnh thứ hai giới hạn vào `api`. Labels hữu ích ngay cả khi bạn không còn nhớ chính xác thư mục Compose file, nhưng vẫn phải xác nhận đúng Docker context và ownership trước bất kỳ thao tác thay đổi/xóa nào.
+The first command retrieves the project's containers; the second restricts to `api`. Labels are useful even when you no longer remember the exact Compose file directory, though you must still confirm the right Docker context and ownership before any change or deletion.
 
-### `docker compose ls` không thay cho `docker ps -a`
+### `docker compose ls` Does Not Replace `docker ps -a`
 
-`docker compose ls` chỉ nhóm các tài nguyên **được nhận diện là project Compose**. Nó không phải danh sách mọi container, mọi process hoặc mọi image trên daemon. Ngược lại, `docker ps -a` không tự giải thích toàn bộ cấu trúc service, profile, secrets hay cách các Compose file được ghép. Muốn hiểu “container này thuộc đâu”, dùng **labels** và so với đúng Compose project.
+`docker compose ls` only groups resources **recognized as Compose projects**. It is not a list of every container, process, or image on the daemon. Conversely, `docker ps -a` does not itself explain the full service structure, profiles, secrets, or how Compose files were merged. To understand "where this container belongs," use **labels** and compare against the right Compose project.
 
-## 10. Output JSON cho script, báo cáo CI và kiểm kê
+## 10. JSON Output for Scripting, CI Reports, and Inventory
 
-Nếu cần tự động hóa, dùng JSON thay vì parse bảng bằng khoảng trắng:
+When automation is needed, use JSON instead of whitespace-splitting table output:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml ps -a --format json
 docker compose ls --all --format json
 ```
 
-Tùy phiên bản Compose, `ps --format json` có thể biểu diễn mỗi container bằng một object với những trường kiểu như project, service, name, state, health, exit code và port publishers; `ls --format json` chứa metadata project. **Hình dạng chính xác và cách gom JSON cần được xác minh trên phiên bản CLI đang dùng.** Không giả định mọi phiên bản sẽ in một JSON array hoặc JSON Lines giống nhau nếu chưa thử parser.
+Depending on the Compose version, `ps --format json` may represent each container as an object with fields such as project, service, name, state, health, exit code, and port publishers; `ls --format json` contains project metadata. **Exact shape and JSON grouping must be verified on the CLI version in use.** Do not assume every version prints an identical JSON array or JSON Lines without testing the parser.
 
-Trong Bash CI, một kịch bản đơn giản:
+In Bash CI, a simple script:
 
 ```bash
 set -eu
@@ -548,17 +548,17 @@ docker compose -p observe-lab -f compose.yaml ps -a --format json
 docker compose ls --all --format json
 ```
 
-Đây chỉ là **thu bằng chứng**, chưa phải assertion trạng thái. Để kiểm thử CI chính xác, script cần đọc JSON theo schema được xác minh, kiểm tra số lượng container dự kiến, trạng thái/health/exit code và trả mã lỗi khác `0` nếu không đạt. Không đánh dấu job xanh chỉ vì lệnh `ps` hoặc `ls` trả exit code `0`: các lệnh đó có thể thành công khi liệt kê **một container lỗi**.
+This is only **evidence collection**, not status assertions. For accurate CI checks, the script must parse the JSON against a verified schema, check expected container counts, state/health/exit codes, and return a non-zero exit code if unmet. Do not mark a job green merely because `ps` or `ls` returned exit code `0`: those commands can succeed while listing **a failed container**.
 
-### Vì sao không nên dựa vào tên container mặc định?
+### Why You Should Not Rely on Default Container Names
 
-Compose có thể đặt tên container theo project, service và replica index, nhưng quy ước tên có thể thay đổi theo CLI, phiên bản hoặc cấu hình custom. Khi container được recreate, **container ID chắc chắn là một đối tượng mới**; nếu bạn giữ ID cũ trong script, `docker inspect` sẽ kiểm tra container không còn tồn tại.
+Compose can name containers based on project, service, and replica index, but naming conventions can change by CLI, version, or custom configuration. When a container is recreated, **the container ID is definitely a new object**; if you keep an old ID in a script, `docker inspect` will inspect a container that no longer exists.
 
-Với automation, ưu tiên truy xuất ID động bằng `docker compose ps -a -q SERVICE` hoặc lọc theo labels, và đặt trước guard kiểm tra kết quả có đúng số lượng kỳ vọng. Khi scale nhiều replica, mỗi service sẽ có nhiều ID; đừng lấy ID đầu tiên rồi tuyên bố đại diện cho cả service.
+In automation, prefer fetching IDs dynamically with `docker compose ps -a -q SERVICE` or filtering by labels, and add a guard verifying the result matches the expected count. When scaling to multiple replicas, a service has multiple IDs; never grab the first ID and claim it represents the whole service.
 
-## 11. Dùng trạng thái và logs để phân biệt lỗi vận hành với lỗi ứng dụng
+## 11. Using Status and Logs to Distinguish Operational Errors from Application Errors
 
-`ps` và `inspect` cho biết container **đang ở trạng thái nào**; `logs` giúp hiểu **điều gì dẫn tới trạng thái đó**:
+`ps` and `inspect` tell you **what state** a container is in; `logs` helps explain **what led to that state**:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml logs --tail=50 api
@@ -566,19 +566,19 @@ docker compose -p observe-lab -f compose.yaml logs --tail=50 task
 docker compose -p observe-lab -f compose.yaml logs --tail=50 faulty
 ```
 
-| Quan sát | Diễn giải ban đầu | Bước tiếp theo |
+| Observation | Initial Interpretation | Next Step |
 | --- | --- | --- |
-| `api Up (healthy)` | Process chạy và health endpoint đạt | Thử `curl /health` hoặc kiểm thử nghiệp vụ qua entrypoint đúng. |
-| `api Up (unhealthy)` | PID vẫn chạy, healthcheck liên tiếp fail | Inspect health log, app logs, cổng nội bộ, dependency. |
-| `task Exited (0)` | Tác vụ một lần kết thúc bình thường | Xác minh output/side effect mong muốn; không restart vô cớ. |
-| `faulty Exited (23)` | Lỗi được mô phỏng bởi chương trình | Xem stderr, command, exit code. |
-| `Restarting` | Docker Engine đang thử start lại theo policy | Kiểm tra exit code, RestartCount và lỗi lặp. |
-| `Created` nhưng không chạy | Container được tạo nhưng start chưa thành công/chưa gọi start | Xem lỗi start và cấu hình runtime. |
-| Không thấy service trong `ps -a` | Chưa có container hoặc đang nhìn sai project/daemon | Xem `config --services`, `-p`, `-f`, profile và Docker context. |
+| `api Up (healthy)` | Process is running and health endpoint passes | Test `curl /health` or run business tests through the proper entrypoint. |
+| `api Up (unhealthy)` | PID is still running; healthcheck repeatedly fails | Inspect health log, app logs, internal port, dependencies. |
+| `task Exited (0)` | One-off task completed normally | Verify expected output/side effects; do not restart needlessly. |
+| `faulty Exited (23)` | Programmatically simulated error | Check stderr, command, exit code. |
+| `Restarting` | Docker Engine is attempting restarts per policy | Check exit code, RestartCount, and recurring errors. |
+| `Created` but not running | Container was created but start failed or was not called | Check start errors and runtime configuration. |
+| Service missing from `ps -a` | No container yet or looking at the wrong project/daemon | Check `config --services`, `-p`, `-f`, profiles, and Docker context. |
 
-### Healthcheck khác liveness và nghiệp vụ
+### Healthcheck Differs from Liveness and Business Logic
 
-Một ứng dụng có thể trả `GET /health` 200 dù database của nó không kết nối được. Khi đó Docker vẫn báo `healthy`, nhưng luồng tạo đơn hàng có thể lỗi. Vì vậy quy trình quan sát tốt phân cấp:
+An application can return `GET /health` 200 even when its database is unreachable. Docker still reports `healthy`, yet the order-creation flow fails. A sound observability workflow is therefore layered:
 
 ```text
 Container exists?     → compose ps -a / docker inspect
@@ -588,24 +588,24 @@ Service reachable?    → port / DNS / HTTP / TCP probe
 Business flow correct?→ request + database/queue state readback
 ```
 
-Đặt healthcheck có nghĩa, nhưng đừng biến nó thành một giao dịch ghi dữ liệu chạy mỗi vài giây. Với stack có database hoặc queue, healthcheck nên phản ánh readiness phù hợp và phép thử tích hợp nên kiểm tra riêng những luồng nghiệp vụ có side effect.
+Write meaningful healthchecks, but do not turn them into data-writing transactions every few seconds. For stacks with a database or queue, healthchecks should reflect appropriate readiness, and integration tests should separately verify business flows with side effects.
 
-## 12. Chuyển trạng thái và vòng đời container khi restart, recreate, down
+## 12. State Transitions and Container Lifecycle During Restart, Recreate, and Down
 
-Các lệnh vận hành có tác động khác nhau đến kết quả quan sát:
+Operational commands affect observed results differently:
 
-| Thao tác | Tác động thường gặp lên container | Bạn sẽ thấy gì? |
+| Action | Typical Impact on Container | What Will You See? |
 | --- | --- | --- |
-| `docker compose stop api` | Dừng container hiện tại nhưng không xóa | `ps` mặc định có thể ẩn; `ps -a` thấy `Exited`. |
-| `docker compose start api` | Chạy lại container đã dừng | ID container thường giữ nguyên; state chuyển lại `running`. |
-| `docker compose restart api` | Dừng rồi start container hiện tại | Không nạp lại YAML/env mới; healthcheck cần warm-up lại. |
-| `docker compose up -d api` | Hội tụ cấu hình service; có thể recreate khi cấu hình/image thay đổi | ID có thể đổi nếu container được recreate. |
-| `docker compose up -d --force-recreate api` | Buộc tạo lại container | ID mới; dữ liệu chỉ trong writable layer cũ không tự được mang sang. |
-| `docker compose rm task` | Gỡ container đã dừng của service được chỉ định | Không còn thấy `task` trong `ps -a`. |
-| `docker compose down` | Dừng và gỡ container/network project | `ps -a` không còn container project; `ls` thường không còn project. |
-| `docker compose down --volumes` | Ngoài tác động của `down` còn xóa một số volume managed | **Có thể xóa dữ liệu bền vững**; không dùng để “làm sạch trạng thái quan sát”. |
+| `docker compose stop api` | Stops current container without removing it | Default `ps` may hide it; `ps -a` shows `Exited`. |
+| `docker compose start api` | Starts the stopped container again | Container ID usually stays the same; state returns to `running`. |
+| `docker compose restart api` | Stops then starts current container | Does not reload new YAML/env; healthcheck must warm up again. |
+| `docker compose up -d api` | Converges service config; may recreate if config/image changed | ID may change if the container is recreated. |
+| `docker compose up -d --force-recreate api` | Forces container recreation | New ID; data only in the old writable layer is not carried over automatically. |
+| `docker compose rm task` | Removes stopped container of the specified service | `task` no longer appears in `ps -a`. |
+| `docker compose down` | Stops and removes project containers/networks | `ps -a` has no project containers; `ls` typically drops the project. |
+| `docker compose down --volumes` | In addition to `down`, removes certain managed volumes | **Can delete persistent data**; do not use to "clean up observation state." |
 
-Sau khi hoàn tất các phép thử lab, thực hiện:
+After completing the lab checks, run:
 
 ```bash
 docker compose -p observe-lab -f compose.yaml down
@@ -613,68 +613,68 @@ docker compose ls --all
 docker volume inspect observe-lab_scratch_data
 ```
 
-Với lab không thay đổi project/volume name, named volume `observe-lab_scratch_data` thường vẫn còn sau `down` thông thường. Đừng hiểu việc `docker compose ls --all` không còn hiển thị project là dữ liệu volume đã bị xóa. Nếu muốn dọn volume test, phải xác minh **đúng Docker daemon, project, tên volume và việc được phép mất dữ liệu** trước khi chạy lệnh xóa.
+With a lab that keeps project/volume names unchanged, the named volume `observe-lab_scratch_data` typically persists after a normal `down`. Do not interpret `docker compose ls --all` no longer listing the project as meaning volume data was deleted. If you want to clean up test volumes, verify the **exact Docker daemon, project, volume name, and authorization for data loss** before running removal commands.
 
-**Không dùng `docker system prune` hoặc `docker volume prune` để giải quyết lỗi “không thấy project trong ls”.** Những lệnh đó có phạm vi toàn daemon, có thể ảnh hưởng tài nguyên của project khác.
+**Do not use `docker system prune` or `docker volume prune` to solve "project missing from ls."** Those commands are daemon-wide and can affect resources of other projects.
 
-## 13. Ma trận khắc phục sự cố khi đọc trạng thái Compose
+## 13. Troubleshooting Matrix for Reading Compose Status
 
-| Triệu chứng | Nguyên nhân có thể | Hành động chẩn đoán |
+| Symptom | Possible Cause | Diagnostic Action |
 | --- | --- | --- |
-| `docker compose ls` không hiển thị stack dự kiến | Sai Docker context hoặc project đã stop/down | `docker context show`, `ls --all`, kiểm tra đúng daemon. |
-| `docker compose ps` trống nhưng `config --services` có service | Chưa tạo container, đã stop, hoặc service thuộc profile chưa chạy | `ps -a`, `up` có chủ đích nếu được phép. |
-| `ps` không có job vừa chạy | Job đã `exited` và mặc định bị ẩn | `docker compose ps -a task`, logs và exit code. |
-| `ps -a` thấy `Exited (0)` nhưng CI báo lỗi | Job thoát bình thường nhưng assertion nghiệp vụ không đạt | Đọc output và kiểm tra dữ liệu thực; không xem exit code 0 là bằng chứng đầy đủ. |
-| `ps -a` thấy `Exited (23)` | Ứng dụng/script chủ động trả lỗi | Logs và inspect `State.ExitCode`; tìm lệnh gây lỗi. |
-| `api running` nhưng HTTP không tới được | App chỉ bind loopback trong container, port mapping sai hoặc network/firewall | `docker compose port`, logs, URL và bind address. |
-| `api running` nhưng `unhealthy` | Endpoint health sai, timeout, dependency lỗi hoặc chưa qua start period | `inspect .State.Health.Log` và logs app; không suy rằng Engine sẽ tự restart. |
-| Tên container trong tài liệu không tồn tại | Container đã recreate, tên thay đổi hoặc khác project | Dùng `ps -a -q SERVICE` để lấy ID mới. |
-| `docker ps -a` thấy container lạ | Đây là danh sách toàn Docker daemon, không chỉ Compose project | Lọc label `com.docker.compose.project`. |
-| Hai service tên `api` ở hai stack | Cùng service name nhưng project khác nhau | Xem `-p`, label `com.docker.compose.project` và Docker context. |
-| `docker compose ps --services` chỉ một tên nhưng có ba replica | Tùy chọn trả tên service, không phải số container | `ps -a -q api` và inspect container numbers. |
-| `ls --all` không còn project sau `down` nhưng volume vẫn tồn tại | Container/project resources đã gỡ, named volume còn | `docker volume inspect` trên đúng project volume. |
-| `ps -a --format json` không parse được như script dự đoán | Phiên bản CLI/kiểu JSON khác giả định | Kiểm tra output thực và parser theo schema; không parse bảng thủ công. |
-| `OOMKilled=false` nhưng container exit nonzero | Lỗi ứng dụng, signal hoặc nguyên nhân khác | Logs, exit code, `State.Error`, thời điểm và events. |
-| `docker compose restart` xong nhưng env vẫn cũ | Restart không recreate container theo YAML đã sửa | `docker compose config` và `up -d` để apply cấu hình có kiểm soát. |
-| Volume/port trong `ps` khác file vừa sửa | Container hiện tại tạo từ model cũ | So sánh `docker compose config` với `docker inspect` của container thực. |
-| Không thấy lệnh `ps` trả lỗi nhưng ứng dụng vẫn không phục vụ | `ps` chỉ truy xuất trạng thái Engine, không phải business test | Gọi endpoint qua đường client thật, kiểm tra readiness và dữ liệu. |
+| `docker compose ls` does not show expected stack | Wrong Docker context or project stopped/down | `docker context show`, `ls --all`, check the right daemon. |
+| `docker compose ps` is empty while `config --services` lists services | Containers not created, stopped, or profile-gated services not run | `ps -a`, intentional `up` if permitted. |
+| `ps` misses a job that just ran | Job `exited` and is hidden by default | `docker compose ps -a task`, logs, and exit code. |
+| `ps -a` shows `Exited (0)` but CI fails | Job exited cleanly yet business assertion failed | Read output and inspect actual data; do not treat exit code 0 as complete proof. |
+| `ps -a` shows `Exited (23)` | Application/script intentionally returned an error | Logs and inspect `State.ExitCode`; locate the failing command. |
+| `api running` yet HTTP is unreachable | App bound only to loopback in container, wrong port mapping, or network/firewall | `docker compose port`, logs, URL, and bind address. |
+| `api running` yet `unhealthy` | Wrong health endpoint, timeout, failing dependency, or still in start period | `inspect .State.Health.Log` and app logs; do not assume Engine will auto-restart. |
+| Container name in docs does not exist | Container recreated, name changed, or different project | Use `ps -a -q SERVICE` to obtain the new ID. |
+| `docker ps -a` shows unfamiliar containers | Daemon-wide list, not just the Compose project | Filter by label `com.docker.compose.project`. |
+| Two services named `api` across two stacks | Same service name, different projects | Check `-p`, `com.docker.compose.project` label, and Docker context. |
+| `docker compose ps --services` shows one name despite three replicas | Option returns service names, not container count | `ps -a -q api` and inspect container numbers. |
+| `ls --all` omits project after `down` yet volume remains | Container/project resources removed, named volume persists | `docker volume inspect` on the right project volume. |
+| `ps -a --format json` fails to parse as script expects | CLI version/JSON shape differs from assumption | Inspect actual output and write schema-aware parser; avoid manual table parsing. |
+| `OOMKilled=false` yet container exited nonzero | Application error, signal, or other cause | Logs, exit code, `State.Error`, timestamps, and events. |
+| `docker compose restart` done but env is still old | Restart does not recreate container from edited YAML | `docker compose config` and controlled `up -d` to apply changes. |
+| Volume/port in `ps` differs from edited file | Current container was created from an older model | Compare `docker compose config` with `docker inspect` of the live container. |
+| `ps` shows no error yet app still does not serve | `ps` only queries Engine state, not a business test | Call the endpoint through a real client path, verify readiness and data. |
 
-### Quy trình xử lý có thứ tự
+### Ordered Troubleshooting Workflow
 
 ```bash
-# 1. Chắc chắn đang nhìn đúng Docker daemon.
+# 1. Confirm you are looking at the right Docker daemon.
 docker context show
 docker compose ls --all
 
-# 2. Chắc chắn file/project đúng và Compose model hợp lệ.
+# 2. Confirm the right file/project and valid Compose model.
 docker compose -p observe-lab -f compose.yaml config --quiet
 
-# 3. Xem cả container đã dừng, rồi thu hẹp service.
+# 3. View stopped containers too, then narrow down by service.
 docker compose -p observe-lab -f compose.yaml ps -a
 docker compose -p observe-lab -f compose.yaml ps -a api
 
-# 4. Xem logs của service cần điều tra.
+# 4. Inspect logs of the service under investigation.
 docker compose -p observe-lab -f compose.yaml logs --tail=80 api
 
-# 5. Lấy ID cho inspect state/health/mount/network.
+# 5. Get the ID to inspect state/health/mounts/networks.
 docker compose -p observe-lab -f compose.yaml ps -a -q api
 ```
 
-Đừng bắt đầu bằng xóa container hoặc volume. **Quan sát trước, nhận diện đúng đối tượng, sau đó mới chọn thao tác khắc phục**. Khi môi trường có database, queue và secrets, sai project/daemon có thể gây mất dữ liệu hoặc truy cập nhầm hệ thống thật.
+Do not start by deleting containers or volumes. **Observe first, identify the exact target, and then choose a remediation step.** In environments with databases, queues, and secrets, the wrong project/daemon can cause data loss or touch a live system.
 
-## 14. Dùng quan sát trong CI mà không biến “trạng thái tốt” thành kết luận sai
+## 14. Using Observation in CI Without Turning "Good Status" into a False Conclusion
 
-Với test tích hợp, một chuỗi kiểm tra tối thiểu:
+For integration tests, a minimal check sequence:
 
-1. **Xác nhận daemon và project test riêng.** Không dùng Docker context production; tên project phải đủ duy nhất để không đụng stack khác trên cùng daemon.
-2. **Đọc cấu hình hiệu lực:** `docker compose -p ... -f ... config --quiet` trước khi tạo container.
-3. **Khởi động các service mong đợi:** `docker compose up -d`; nếu cần readiness, chờ healthcheck bằng một cơ chế có timeout thay vì chỉ ngủ cố định.
-4. **Ghi nhận container thực:** `ps -a --format json`, đếm theo service, kiểm tra state/health/exit code.
-5. **Chạy bài test nghiệp vụ:** gọi API qua gateway hoặc chạy one-off tester, đối chiếu kết quả và dữ liệu. Không chỉ kiểm tra `ps`.
-6. **Thu logs và trạng thái khi lỗi:** cần cả container `exited` để đọc exit code; không đưa secrets vào artifacts.
-7. **Cleanup đúng phạm vi:** dùng project name của job; giữ hoặc xóa volume test theo chính sách, không prune toàn daemon.
+1. **Verify the dedicated test daemon and project.** Do not use a production Docker context; the project name must be unique enough not to collide with another stack on the same daemon.
+2. **Read the effective configuration:** `docker compose -p ... -f ... config --quiet` before creating containers.
+3. **Start expected services:** `docker compose up -d`; if readiness is needed, wait for healthchecks using a bounded-timeout mechanism rather than a fixed sleep alone.
+4. **Record actual containers:** `ps -a --format json`, count per service, verify state/health/exit codes.
+5. **Run business tests:** call the API through the gateway or run a one-off tester, verifying responses and stored data. Do not check `ps` alone.
+6. **Collect logs and state on failure:** include `exited` containers to read exit codes; do not put secrets into artifacts.
+7. **Scope-appropriate cleanup:** use the job's project name; keep or remove test volumes per policy, never prune the entire daemon.
 
-Ví dụ phần **thu thông tin**, không phải assertion đầy đủ:
+Example **information collection** (not full assertions):
 
 ```bash
 docker compose -p observe-lab -f compose.yaml config --quiet
@@ -683,48 +683,48 @@ docker compose -p observe-lab -f compose.yaml ps -a --format json
 docker compose -p observe-lab -f compose.yaml logs --tail=50 api
 ```
 
-Lệnh `up -d` có thể trả mã `0` trước khi healthcheck hoàn tất. Lệnh `ps` có thể trả mã `0` dù `task` exit và một container `faulty` đã thất bại. Test CI cần assertion rõ cho **service daemon còn running/healthy**, **job một lần exit 0**, và **business flow đúng**; mỗi loại có điều kiện pass khác nhau.
+`up -d` can return exit code `0` before healthchecks finish. `ps` can return exit code `0` even if `task` exited and a `faulty` container failed. CI tests need explicit assertions for **daemon services running/healthy**, **one-off jobs exiting 0**, and **correct business flow**; each type has distinct pass criteria.
 
-Một pattern phổ biến là **fail-closed**: nếu không tìm được đúng container ID, số lượng replica không khớp, health status chưa đạt trong deadline hoặc job exit code khác dự kiến, CI phải báo lỗi và lưu đủ bằng chứng. Nhưng vẫn cần tránh đọc/hiển thị environment và secrets trong log công khai.
+A common pattern is **fail-closed**: if the expected container ID is not found, replica counts mismatch, health status is not reached within the deadline, or a job exit code differs from expectations, CI must fail and preserve evidence—while still avoiding printing environment variables and secrets into public logs.
 
-### Quan sát khi scale nhiều replica
+### Observing Multiple Replicas at Scale
 
-Khi API được scale, `docker compose ps -a api` có thể trả nhiều container với các trạng thái khác nhau: hai `healthy`, một `restarting` hoặc `unhealthy`. **Trạng thái tổng hợp ở `ls` không có đủ độ chi tiết** để quyết định toàn bộ backend đã sẵn sàng.
+When an API is scaled, `docker compose ps -a api` may return multiple containers in different states: two `healthy`, one `restarting` or `unhealthy`. **Aggregated status in `ls` lacks the granularity** to decide the whole backend is ready.
 
-Trong CI, cần tính riêng số lượng container đang tồn tại, số lượng running, số lượng healthy và endpoint thật mà client sử dụng. Một gateway có thể vẫn gửi traffic tới replica lỗi nếu upstream discovery không cập nhật. Kết quả E2E quan trọng hơn việc chỉ nhìn tất cả container có tên trong `ps`.
+In CI, count existing containers, running containers, and healthy containers separately, and test the real endpoint clients hit. A gateway might still route traffic to a failing replica if upstream discovery has not updated. End-to-end results matter more than merely seeing all containers listed in `ps`.
 
-## 15. Checklist và câu hỏi tự kiểm tra
+## 15. Checklist and Self-Check Questions
 
-- [ ] Phân biệt **`docker compose ps`** (container/service của một project) với **`docker compose ls`** (danh sách Compose project trên daemon).
-- [ ] Biết **`docker ps`** nhìn toàn daemon, không tự giới hạn theo Compose project.
-- [ ] Khi không thấy container lỗi/job đã xong, nhớ dùng `docker compose ps -a`.
-- [ ] Hiểu `docker compose config --services` là định nghĩa service trong cấu hình, không phải danh sách container đang chạy.
-- [ ] Biết trạng thái `running`, `exited`, `restarting` khác với health `starting`/`healthy`/`unhealthy`.
-- [ ] Không xem job `Exited (0)` là thất bại chỉ vì container không còn chạy.
-- [ ] Không xem `healthy` là bằng chứng mọi nghiệp vụ đều thành công.
-- [ ] Biết dùng `ps -a -q SERVICE` lấy ID đúng của container đã dừng.
-- [ ] Có thể đọc `State.Status`, `State.ExitCode`, `State.OOMKilled`, `RestartCount` và `State.Health.Status` từ `docker inspect`.
-- [ ] Biết dùng labels `com.docker.compose.project` và `com.docker.compose.service` để kiểm chứng ownership container.
-- [ ] Có thể đọc `.Mounts`, `.NetworkSettings.Networks`, `.Config.Image` và restart policy của container thật.
-- [ ] Phân biệt `docker compose port` (mapping) với phép thử HTTP hoặc TCP thực tế.
-- [ ] Nhận thức rằng `docker compose ls --all` không bảo đảm liệt kê named volume còn sót sau `down`.
-- [ ] Khi viết CI, ưu tiên `--format json` và kiểm tra schema thực thay vì parse cột bảng.
-- [ ] Không chạy `down --volumes`/`prune` để khắc phục vấn đề quan sát khi chưa xác minh tài nguyên được phép xóa.
+- [ ] Distinguish **`docker compose ps`** (containers/services of one project) from **`docker compose ls`** (Compose projects on the daemon).
+- [ ] Know that **`docker ps`** inspects the entire daemon, not automatically scoped to a Compose project.
+- [ ] When missing failed containers or finished jobs, remember to use `docker compose ps -a`.
+- [ ] Understand that `docker compose config --services` shows configured service definitions, not running containers.
+- [ ] Know that `running`, `exited`, and `restarting` states differ from `starting`/`healthy`/`unhealthy` health statuses.
+- [ ] Do not treat an `Exited (0)` job as a failure merely because the container is no longer running.
+- [ ] Do not treat `healthy` as proof that every business flow works.
+- [ ] Know how to use `ps -a -q SERVICE` to get the exact ID of a stopped container.
+- [ ] Can read `State.Status`, `State.ExitCode`, `State.OOMKilled`, `RestartCount`, and `State.Health.Status` via `docker inspect`.
+- [ ] Know how to use `com.docker.compose.project` and `com.docker.compose.service` labels to verify container ownership.
+- [ ] Can inspect `.Mounts`, `.NetworkSettings.Networks`, `.Config.Image`, and restart policy on an actual container.
+- [ ] Distinguish `docker compose port` (mapping) from actual HTTP or TCP probes.
+- [ ] Recognize that `docker compose ls --all` is not guaranteed to list leftover named volumes after `down`.
+- [ ] When scripting CI, prefer `--format json` and verify the actual schema rather than parsing table columns.
+- [ ] Do not run `down --volumes`/`prune` to work around observation issues without verifying which resources are safe to delete.
 
-**Câu hỏi 1:** `docker compose ps` không hiển thị `task`, nhưng `docker compose ps -a` cho thấy `Exited (0)`. Có nghĩa task thất bại không? **Không.** Đây thường là kết thúc bình thường của job một lần; cần kiểm tra output và hệ quả nghiệp vụ nếu có.
+**Question 1:** `docker compose ps` does not show `task`, while `docker compose ps -a` shows `Exited (0)`. Does that mean `task` failed? **No.** That is typically the normal completion of a one-off job; check output and any expected business side effects.
 
-**Câu hỏi 2:** `docker compose ls` không thấy project `observe-lab` sau khi mọi container đã dừng, nhưng bạn chưa dùng `down`. Phải kiểm tra gì tiếp? **Dùng `docker compose ls --all` và `docker compose -p observe-lab -f compose.yaml ps -a`**, đồng thời xác nhận Docker context.
+**Question 2:** `docker compose ls` does not show project `observe-lab` after all containers stopped, even though you did not run `down`. What should you check next? **Run `docker compose ls --all` and `docker compose -p observe-lab -f compose.yaml ps -a`**, and also confirm the Docker context.
 
-**Câu hỏi 3:** Vì sao `docker compose config --services` có tên `faulty` nhưng `docker compose ps -a` không có nó ở lần khởi động baseline? **Vì `faulty` mới là định nghĩa trong file, thuộc profile tùy chọn và chưa được tạo thành container.**
+**Question 3:** Why does `docker compose config --services` list `faulty`, whereas `docker compose ps -a` omits it on the baseline startup? **Because `faulty` is only a definition in the file, belongs to an optional profile, and has not been instantiated as a container.**
 
-**Câu hỏi 4:** `api` hiển thị `Up (healthy)`, nhưng một request đặt hàng vẫn trả `503`. Có mâu thuẫn không? **Không.** Healthcheck có thể chỉ kiểm tra HTTP `/health` mà không xác minh database, quyền hoặc logic nghiệp vụ.
+**Question 4:** `api` shows `Up (healthy)`, yet an order-placement request returns `503`. Is that a contradiction? **No.** The healthcheck may only test HTTP `/health` without verifying the database, permissions, or business logic.
 
-**Câu hỏi 5:** Bạn muốn biết một container có thật sự thuộc project `observe-lab` hay không. Nên xem gì? **Labels `com.docker.compose.project` và `com.docker.compose.service`** qua `docker inspect` hoặc filter của `docker ps`.
+**Question 5:** You want to know whether a container truly belongs to project `observe-lab`. What should you inspect? **The `com.docker.compose.project` and `com.docker.compose.service` labels** via `docker inspect` or `docker ps` filters.
 
-**Câu hỏi 6:** Container `faulty` báo `Exited (23)`. Có thể kết luận đó là OOM không? **Không.** Lab cố tình exit code `23`; với trường hợp thật cần logs, `OOMKilled`, exit code và sự kiện Engine.
+**Question 6:** Container `faulty` reports `Exited (23)`. Can you conclude it was an OOM? **No.** The lab intentionally exits with code `23`; in real cases check logs, `OOMKilled`, exit code, and Engine events.
 
-**Câu hỏi 7:** `docker compose down` đã gỡ container, nhưng `docker volume inspect observe-lab_scratch_data` vẫn trả thông tin. Có bất thường không? **Không.** Named volume thường được giữ qua `down` mặc định; vòng đời container và dữ liệu là hai lớp khác nhau.
+**Question 7:** `docker compose down` removed the containers, yet `docker volume inspect observe-lab_scratch_data` still returns info. Is that abnormal? **No.** Named volumes normally persist across default `down`; container lifecycle and data lifecycle are separate layers.
 
-**Câu hỏi 8:** Tại sao CI không nên kiểm tra thành công chỉ bằng exit code `0` của lệnh `docker compose ps`? **Vì lệnh liệt kê có thể thành công ngay cả khi container bên trong đang `exited` hoặc `unhealthy`.** CI phải parse trạng thái, health, exit code và chạy kiểm thử nghiệp vụ.
+**Question 8:** Why should CI not determine success solely from exit code `0` of `docker compose ps`? **Because the listing command can succeed even when containers inside are `exited` or `unhealthy`.** CI must parse state, health, and exit codes, and run business tests.
 
-**Kết luận:** Để đọc trạng thái Docker Compose chính xác, bắt đầu bằng **`docker compose ls` để tìm project**, rồi dùng **`docker compose ps -a` để xem từng container**, và **`docker inspect` để xác minh state, health, exit code, labels, network, mounts**. `docker ps` bổ sung góc nhìn toàn daemon; logs và phép thử HTTP/SQL bổ sung bằng chứng nguyên nhân và nghiệp vụ. Phân biệt các lớp này giúp phát hiện service chưa chạy, job đã hoàn tất, container bị lỗi hoặc sai Docker context mà không cần xóa tài nguyên và không đánh đồng “container khỏe” với “ứng dụng đúng”.
+**Conclusion:** To read Docker Compose status accurately, start with **`docker compose ls` to locate projects**, then use **`docker compose ps -a` to inspect each container**, and **`docker inspect` to verify state, health, exit code, labels, networks, and mounts**. `docker ps` adds a daemon-wide view; logs and HTTP/SQL probes provide root-cause and business evidence. Separating these layers helps detect unstarted services, completed jobs, failed containers, or wrong Docker contexts without deleting resources or equating a "healthy container" with a "working application."

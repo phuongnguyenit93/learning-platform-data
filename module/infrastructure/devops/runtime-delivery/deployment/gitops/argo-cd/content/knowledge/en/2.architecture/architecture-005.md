@@ -1,197 +1,197 @@
-# Vai trò của Redis và dữ liệu cache trong hệ thống
+# The Role of Redis and Cached Data in the System
 
-Redis giúp Argo CD tránh lặp lại các công việc tốn chi phí như dựng manifest và truyền lại dữ liệu ứng dụng đã tính được. Nó là một phần quan trọng của đường xử lý, nhưng không phải nơi định nghĩa trạng thái mong muốn hay nơi lưu duy nhất các tài nguyên ứng dụng.
+Redis helps Argo CD avoid repeating expensive tasks such as rendering manifests and re-transmitting precomputed application data. It is an important part of the processing path, but it is neither the place where desired state is defined nor the sole store for application resources.
 
-Trong chương **Kiến trúc** của module `DEVOPS_ARGO_CD`, bài học này phân biệt Redis với Git, Kubernetes và các lớp cache khác. Bạn sẽ hiểu vì sao cache có thể tái tạo mà sự cố Redis vẫn cần được xử lý, khi nào refresh có ích và cần thu thập bằng chứng nào trước khi thay đổi cấu hình cache.
+In the **Architecture** chapter of the `DEVOPS_ARGO_CD` module, this lesson distinguishes Redis from Git, Kubernetes, and other cache layers. You will learn why cache is rebuildable yet Redis incidents still require resolution, when refresh helps, and what evidence to collect before tuning cache configuration.
 
-## 1. Dữ liệu gốc và dữ liệu dẫn xuất
+## 1. Source-of-Truth Data and Derived Data
 
-Tài liệu Argo CD mô tả dữ liệu bền vững của hệ thống được lưu dưới dạng Kubernetes objects; Redis được dùng như cache có thể bỏ và dựng lại. Đây là nguyên tắc kiến trúc, không có nghĩa Redis không ảnh hưởng độ trễ hoặc mọi yêu cầu đều thành công khi Redis mất kết nối. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/)
+Argo CD documentation describes durable system data as being stored as Kubernetes objects; Redis is used as a disposable cache that can be dropped and rebuilt. This is an architectural principle—it does not mean Redis has no impact on latency or that every request succeeds when Redis loses connectivity. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/)
 
-Hãy tách bốn câu hỏi:
+Separate four questions:
 
-| Câu hỏi | Nơi cần xem trước |
+| Question | Where to Check First |
 |---|---|
-| Nhóm muốn triển khai cấu hình nào? | Nguồn Git/chart và cấu hình Application |
-| Application, AppProject và cấu hình Argo CD hiện khai báo thế nào? | Kubernetes objects trong cluster quản lý Argo CD |
-| Tài nguyên workload đang tồn tại và hoạt động thế nào? | Kubernetes API của cluster đích |
-| Kết quả nào đã được tính và có thể dùng lại? | Các lớp cache, trong đó có Redis |
+| Which configuration does the team intend to deploy? | Git/chart sources and `Application` configuration |
+| How are `Application`, `AppProject`, and Argo CD settings currently declared? | Kubernetes objects in the Argo CD management cluster |
+| How do workload resources exist and operate? | Kubernetes API of the target cluster |
+| Which results have been computed and can be reused? | Cache layers, including Redis |
 
-Ví dụ, một Application `catalog-dev` trỏ đến commit A. Repo-server dựng manifest từ A rồi lưu kết quả vào cache. Bản manifest đã dựng là dữ liệu dẫn xuất: có thể tính lại nếu còn nguồn A, đúng đầu vào và công cụ dựng cần thiết. Việc mất bản cache đó không đồng nghĩa commit A hay Deployment đang chạy bị xóa.
+For example, an `Application` `catalog-dev` points to commit A. `repo-server` renders manifests from A and stores the result in cache. The rendered manifests are derived data: they can be recomputed given source A, the right inputs, and required rendering tools. Losing that cache entry does not mean commit A or the running `Deployment` was deleted.
 
-Tương tự, lưu được snapshot Redis không thay thế backup Kubernetes objects, credential/configuration cần phục hồi, nguồn triển khai và dữ liệu của ứng dụng.
+Similarly, taking a Redis snapshot does not replace backing up Kubernetes objects, credentials/configuration needed for recovery, deployment sources, and application data.
 
-## 2. Vì sao Argo CD cần Redis?
+## 2. Why Does Argo CD Need Redis?
 
-Một lần dựng manifest có thể phải đọc repo, resolve revision, tải chart/dependency, chạy Helm/Kustomize hoặc plugin và xử lý một tập tài nguyên lớn. Nếu mọi lần xem giao diện và reconcile đều làm lại mọi bước, số ứng dụng tăng sẽ kéo theo nhiều công việc trùng lặp.
+A single manifest render may have to read a repository, resolve a revision, download charts/dependencies, run Helm/Kustomize or a plugin, and process a large set of resources. If every UI view and reconciliation pass repeated all those steps, growing application counts would cause substantial duplicate work.
 
-Cache giúp tái sử dụng kết quả khi đầu vào tương ứng vẫn phù hợp. Mô hình đơn giản:
+Caching allows reusing results while corresponding inputs remain valid. A simplified model:
 
 ```text
-Yêu cầu dữ liệu
+Data request
     |
     v
-Có kết quả cache phù hợp?
-    | Có                         | Không
+Matching cache entry exists?
+    | Yes                        | No
     v                            v
-Đọc kết quả có sẵn          Đọc nguồn / tính lại
+Read existing result         Read source / recompute
                                  |
                                  v
-                           Ghi kết quả vào cache
+                           Write result to cache
                                  |
                                  v
-                            Trả dữ liệu
+                            Return data
 ```
 
-Đây là nguyên lý chung, không mô tả tất cả nhánh xử lý lỗi và tối ưu nội bộ. Cache miss là tình huống thường gặp của một cache; lỗi kết nối Redis là một loại lỗi khác.
+This is a general principle and does not describe every error-handling branch or internal optimization. A cache miss is a normal event for a cache; a Redis connection failure is a different category of error.
 
-Ví dụ ước lượng để hiểu chi phí: nếu 100 yêu cầu độc lập đều phải render lại và mỗi lần tốn 3 giây công việc, tổng công việc render là 300 giây. Tái sử dụng kết quả có thể giảm phần tính lại. Con số này chỉ minh họa, không phải benchmark hoặc cam kết thời gian phản hồi của Argo CD.
+An illustrative estimate to understand cost: if 100 independent requests each had to re-render and each took 3 seconds of work, total rendering work would be 300 seconds. Reusing results reduces that recomputation. These numbers are purely illustrative, not benchmarks or response-time guarantees for Argo CD.
 
-## 3. Những nhóm dữ liệu nào có thể đi qua Redis?
+## 3. Which Data Groups Can Pass Through Redis?
 
-### 3.1. Kết quả liên quan đến nguồn và manifest
+### 3.1. Source- and Manifest-Related Results
 
-Repo-server có cơ chế cache cho kết quả dựng manifest, thông tin ứng dụng trong nguồn và metadata của revision. Mã nguồn cũng thể hiện khả năng cache kết quả lỗi dựng manifest để tránh lặp lại công việc lỗi liên tục. Tên key và chi tiết cấu trúc là nội bộ, cần đọc theo phiên bản khi điều tra chuyên sâu. [Argo CD repo-server cache](https://raw.githubusercontent.com/argoproj/argo-cd/master/reposerver/cache/cache.go)
+`repo-server` caches manifest rendering results, application information within sources, and revision metadata. Source code also shows support for caching manifest generation error results to avoid continuously repeating failing work. Key names and structural details are internal and should be read per version during deep investigations. [Argo CD repo-server cache](https://raw.githubusercontent.com/argoproj/argo-cd/master/reposerver/cache/cache.go)
 
-Ví dụ:
+For example:
 
-| Đầu vào/tình huống | Kết quả có thể tái sử dụng |
+| Input / Scenario | Reusable Result |
 |---|---|
-| Chart, revision và values xác định | Tập YAML sau render |
-| Một revision đã được truy vấn metadata | Thông tin revision |
-| Lần render gặp một lỗi đã ghi nhận | Kết quả lỗi theo cơ chế cache/retry hiện hành |
+| Specific chart, revision, and values | Rendered YAML set |
+| A revision whose metadata was queried | Revision info |
+| A render pass encountering a recorded error | Error result per active cache/retry mechanism |
 
-Vì vậy, thấy cùng một lỗi render xuất hiện lại không đủ để kết luận tiến trình vừa chạy lại toàn bộ lệnh dựng. Cần đọc log, revision và hành vi refresh của phiên bản đang dùng.
+Therefore, seeing the same render error reappear does not prove the process just re-ran the full rendering command. Check logs, revisions, and refresh behavior for the version in use.
 
-### 3.2. Dữ liệu ứng dụng đã được controller tính
+### 3.2. Application Data Computed by the Controller
 
-Lớp app-state cache trong mã nguồn Argo CD có các thao tác lưu/đọc managed resources, resource tree và thông tin cluster. Đây là dữ liệu phục vụ trao đổi/đọc kết quả quan sát ứng dụng, không biến Redis thành Kubernetes API thay thế. [Argo CD app-state cache](https://raw.githubusercontent.com/argoproj/argo-cd/master/util/cache/appstate/cache.go)
+The `app-state` cache layer in Argo CD's source code stores and retrieves managed resources, resource trees, and cluster info. This data supports exchanging and reading observed application results; it does not turn Redis into a replacement for the Kubernetes API. [Argo CD app-state cache](https://raw.githubusercontent.com/argoproj/argo-cd/master/util/cache/appstate/cache.go)
 
-Ví dụ, giao diện cần dựng cây `Application → Deployment → ReplicaSet → Pod`. Tái sử dụng cây tài nguyên đã tính có thể giảm công việc cho mỗi lượt đọc, nhưng cây đó vẫn phản ánh một quá trình quan sát có độ trễ. Khi có nghi ngờ, cần đối chiếu với trạng thái nguồn và cluster ở thời điểm liên quan.
+For example, the UI needs to build the `Application → Deployment → ReplicaSet → Pod` tree. Reusing the computed resource tree reduces work on each read, yet that tree still reflects an observation process with lag. When in doubt, cross-check against source and cluster state at the relevant timestamp.
 
-### 3.3. Không dùng cấu trúc Redis như giao diện quản trị ổn định
+### 3.3. Do Not Use Redis Structures as a Stable Administrative Interface
 
-Một key nội bộ có thể thay đổi giữa các phiên bản, được chia nhỏ, nén hoặc gắn với nhiều đầu vào. Không xây quy trình vận hành dựa vào việc sửa trực tiếp giá trị cache để thay cấu hình triển khai.
+Internal keys may change across versions, be sharded, compressed, or tied to multiple inputs. Do not build operational procedures around directly editing cache values to alter deployment configuration.
 
-Muốn đổi desired state, sửa nguồn/cấu hình được quản lý. Muốn xem hoặc yêu cầu đối soát, dùng API/CLI được hỗ trợ. Redis không phải nơi để sửa image, đặt `Synced` hay đổi quyền Application bằng tay.
+To change desired state, edit managed sources or configuration. To inspect or request reconciliation, use the supported API/CLI. Redis is not the place to manually edit image tags, mark `Synced`, or change `Application` permissions.
 
-## 4. Redis không phải toàn bộ hệ thống cache
+## 4. Redis Is Not the Entire Caching System
 
-Một nhầm lẫn phổ biến là gọi mọi dữ liệu tạm của Argo CD là “Redis cache”. Thực tế có các lớp khác nhau:
+A common misconception is calling all temporary Argo CD data "the Redis cache." In reality, there are distinct layers:
 
-| Lớp | Nơi lưu điển hình | Công việc được giảm |
+| Layer | Typical Storage Location | Work Reduced |
 |---|---|---|
-| Clone/working copy Git | Đĩa của repo-server | Tải và chuẩn bị lại repo từ đầu |
-| Kết quả dựng manifest và dữ liệu ứng dụng chia sẻ | Redis, cùng các lớp cache nội bộ liên quan | Render/tính/truyền lại kết quả |
-| Live cluster cache | Bộ nhớ application controller, cập nhật qua Kubernetes watch | Truy vấn lại toàn bộ trạng thái cluster cho từng lượt reconcile |
-| Trạng thái trên màn hình người dùng | Dữ liệu UI/API đang quan sát | Cách hiển thị tại một thời điểm |
+| Git clone / working copy | `repo-server` disk | Re-downloading and preparing the repo from scratch |
+| Manifest render results and shared app data | Redis, along with related internal cache layers | Re-rendering/recomputing/re-transmitting results |
+| Live cluster cache | Application controller memory, updated via Kubernetes watch | Re-querying entire cluster state on every reconcile pass |
+| State on user screen | Observed UI/API data | Rendering display at a point in time |
 
-Repo-server giữ bản clone cục bộ; application controller sử dụng watch để duy trì cache cluster. Vì vậy, làm mới manifest không đồng nghĩa xóa bản clone Git hay dựng lại toàn bộ live cache. [Argo CD Scaling Up](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#scaling-up)
+`repo-server` keeps local clones; the application controller uses watches to maintain the cluster cache. Therefore, refreshing manifests does not mean deleting Git clones or rebuilding the entire live cache. [Argo CD Scaling Up](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/#scaling-up)
 
-Hãy nối triệu chứng với lớp dữ liệu:
+Match symptoms to the right data layer:
 
-- Repo-server hết dung lượng vì nhiều repo lớn: cần xem đĩa/bản clone, không chỉ RAM Redis.
-- Controller thiếu bộ nhớ do quy mô tài nguyên: cần xem live cluster cache và tải controller.
-- Cây tài nguyên đọc chậm cùng lỗi Redis: cần điều tra đường đọc/ghi cache liên quan.
-- UI chưa đổi sau một commit: còn phải xem revision, refresh/reconcile và kết nối nguồn trước khi quy lỗi cho Redis.
+- `repo-server` runs out of disk space due to large repos: inspect disk and clones, not just Redis RAM.
+- Controller runs out of memory due to resource scale: inspect the live cluster cache and controller load.
+- Resource tree reads slowly alongside Redis errors: investigate the relevant cache read/write path.
+- UI has not updated after a commit: also check revision, refresh/reconcile, and source connectivity before blaming Redis.
 
-## 5. Cache key, thời hạn và tính mới của dữ liệu
+## 5. Cache Keys, Expiration, and Data Freshness
 
-### 5.1. Cache phải gắn với đầu vào có ý nghĩa
+### 5.1. Cache Must Bind to Meaningful Inputs
 
-Một kết quả render không chỉ phụ thuộc tên repo. Hai Application có cùng commit nhưng values khác nhau có thể sinh manifest khác nhau. Khi phân tích cache, luôn xác định revision đã resolve, path/chart, các tham số và bối cảnh dựng tương ứng.
+A render result does not depend solely on the repository name. Two `Application`s at the same commit with different values can generate different manifests. When analyzing cache behavior, always identify the resolved revision, path/chart, parameters, and rendering context.
 
-Mô hình học tập:
+Learning model:
 
 ```text
-Kết quả manifest = Render(nguồn, revision, đường dẫn/chart, đầu vào cấu hình)
+Manifest result = Render(source, revision, path/chart, config inputs)
 ```
 
-Đây không phải công thức tạo key nội bộ của Argo CD. Nó giúp giải thích vì sao “hai ứng dụng dùng chung repo” chưa đủ để kết luận chúng phải dùng cùng một kết quả.
+This is not Argo CD's internal key formula. It explains why "two applications share the same repo" is insufficient to conclude they must share the same cached result.
 
-### 5.2. TTL và eviction là hai cơ chế khác nhau
+### 5.2. TTL and Eviction Are Two Different Mechanisms
 
-**TTL** là thời gian còn lại trước khi key hết hạn. Trong Redis, lệnh `TTL` trả thời gian còn lại, hoặc giá trị đặc biệt khi key không tồn tại/không có hạn dùng. [Redis TTL](https://redis.io/docs/latest/commands/ttl/)
+**TTL** is the remaining time before a key expires. In Redis, the `TTL` command returns the remaining lifetime, or special values when the key does not exist or has no expiration. [Redis TTL](https://redis.io/docs/latest/commands/ttl/)
 
-**Eviction** là loại bỏ key theo chính sách khi vượt giới hạn bộ nhớ. Tùy chính sách, Redis có thể đẩy key ra hoặc từ chối thao tác ghi khi không thể giải phóng phù hợp. Giới hạn bộ nhớ Redis cũng phải được thiết kế cùng giới hạn tài nguyên container. [Redis Key Eviction](https://redis.io/docs/latest/develop/reference/eviction/)
+**Eviction** removes keys according to policy when memory limits are exceeded. Depending on policy, Redis may evict keys or reject writes when memory cannot be freed appropriately. Redis memory limits must also be designed alongside container resource limits. [Redis Key Eviction](https://redis.io/docs/latest/develop/reference/eviction/)
 
-Một cache entry có thể biến mất trước TTL vì eviction hoặc vì được vô hiệu hóa theo cơ chế ứng dụng. Ngược lại, key còn tồn tại không chứng minh dữ liệu phản ánh trạng thái mới nhất mà người dùng mong muốn; còn phải xem đầu vào và quá trình quan sát.
+A cache entry can disappear before its TTL due to eviction or application-driven invalidation. Conversely, a key still existing does not prove the data reflects the latest state a user desires; inputs and observation progress must also be checked.
 
-### 5.3. Thời hạn cache khác chu kỳ reconcile
+### 5.3. Cache Expiration Differs from Reconcile Interval
 
-Các tham số như `--repo-cache-expiration` và `--revision-cache-expiration` phục vụ những nhóm dữ liệu khác nhau. Chúng không phải cùng một ý nghĩa với thời gian application controller kiểm tra/reconcile nguồn. Tài liệu lệnh repo-server mô tả rõ các nhóm cache đó. [Lệnh argocd-repo-server](https://argo-cd.readthedocs.io/en/stable/operator-manual/server-commands/argocd-repo-server/)
+Flags such as `--repo-cache-expiration` and `--revision-cache-expiration` govern different data groups. They do not mean the same thing as how often the application controller checks or reconciles sources. The `repo-server` command documentation clearly details these cache groups. [argocd-repo-server Command](https://argo-cd.readthedocs.io/en/stable/operator-manual/server-commands/argocd-repo-server/)
 
-Nếu giảm TTL quá thấp, hệ thống có thể phải render, đọc Git và tính lại nhiều hơn. Nếu quá dài trong một quy trình có đầu vào ngoài không được pin ổn định, dữ liệu đích có thể khó dự đoán. Cách bền vững hơn là quản lý revision/dependency rõ ràng, rồi tuning cache dựa trên số đo.
+Lowering TTL too far forces the system to render, read Git, and recompute more frequently. Setting it too long in a workflow with unpinned external inputs makes target data harder to predict. A more durable approach is managing revisions/dependencies explicitly, then tuning cache based on measurements.
 
-Ví dụ, một remote base hoặc chart bị sửa nội dung mà giữ nguyên tham chiếu/phiên bản làm việc tái sử dụng kết quả khó diễn giải. Trước khi thay TTL, hãy xác định nguồn thực tế nào có thể thay đổi mà cấu hình Application không thể hiện thành một revision mới.
+For example, a remote base or chart whose content changes without bumping its reference or version makes cache reuse difficult to interpret. Before changing TTL, identify which actual sources can mutate without `Application` configuration showing a new revision.
 
-## 6. Refresh, hard refresh và sync liên quan thế nào đến cache?
+## 6. How Do Refresh, Hard Refresh, and Sync Relate to Cache?
 
-| Thao tác | Mục đích cần nhớ | Không nên suy ra |
+| Action | Purpose to Remember | Do Not Infer |
 |---|---|---|
-| Refresh Application | Cập nhật dữ liệu quan sát/đối chiếu | Mọi cache toàn hệ thống đều bị xóa |
-| Hard refresh Application | Làm mới cả dữ liệu ứng dụng và target manifest cache | Deployment/PVC/Pod sẽ bị tạo lại |
-| Sync | Thực hiện thay đổi để đưa tài nguyên về đích | Bắt buộc xóa Redis hoặc bỏ qua mọi cache |
+| Refresh `Application` | Updates observed/reconciled data | Every cache across the system is wiped |
+| Hard refresh `Application` | Refreshes both application data and target manifest cache | `Deployment`/`PVC`/`Pod` will be recreated |
+| Sync | Applies changes to bring resources to target | Must flush Redis or bypass all caches |
 
-CLI hỗ trợ:
+The CLI supports:
 
 ```bash
 argocd app get catalog-dev --refresh
 argocd app get catalog-dev --hard-refresh
 ```
 
-`--hard-refresh` bao gồm làm mới target manifests cache. Nó là một cơ chế làm mới dữ liệu, không phải chế độ đồng bộ cưỡng bức. [Lệnh argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+`--hard-refresh` includes refreshing the target manifests cache. It is a data-refresh mechanism, not a forced deployment mode. [argocd app get Command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-Tuy nhiên, trong môi trường auto-sync, diff mới sau refresh có thể làm controller khởi động sync theo chính sách. Do đó, muốn quan sát mà kiểm soát thời điểm triển khai trong lab, cần chuẩn bị chính sách phù hợp từ đầu.
+However, in an auto-sync environment, a new diff after refresh may trigger the controller to start a sync per policy. Therefore, to observe while controlling deployment timing in a lab, configure appropriate policies beforehand.
 
-Hard refresh có thể hữu ích khi đã sửa một nguyên nhân bên ngoài nhưng còn gặp kết quả render cache, hoặc cần kiểm chứng đầu ra được dựng lại. Nếu nguyên nhân gốc vẫn là DNS, quyền repo, template lỗi hay dependency sai, làm mới cache không tự sửa nguyên nhân đó.
+Hard refresh can be helpful after fixing an external cause while still seeing cached render output, or when verifying rebuilt output. If the root cause remains DNS, repo permissions, broken templates, or wrong dependencies, refreshing cache will not fix that root cause.
 
-## 7. Phân biệt mất cache với Redis không khả dụng
+## 7. Distinguishing Cache Misses from Redis Unavailability
 
-Hai tình huống này thường bị gộp nhầm:
+These two scenarios are often conflated:
 
-| Tình huống | Điều xảy ra về nguyên lý | Hướng xử lý |
+| Scenario | What Happens in Principle | Direction to Handle |
 |---|---|---|
-| Redis hoạt động nhưng một key không còn | Cache miss; hệ thống có thể lấy/tính lại từ nguồn theo luồng xử lý | Quan sát chi phí tái tạo, không coi mọi miss là lỗi hạ tầng |
-| Client không kết nối/đọc/ghi được Redis | Lỗi dependency; các đường xử lý liên quan có thể chậm hoặc lỗi | Kiểm tra endpoint, network, auth/TLS và tình trạng Redis |
+| Redis works, but a key is gone | Cache miss; the system can fetch/recompute from source per processing flow | Observe recomputation cost; do not treat every miss as an infrastructure outage |
+| Clients cannot connect/read/write to Redis | Dependency error; affected processing paths may slow down or fail | Check endpoints, network, auth/TLS, and Redis health |
 
-Khả năng tái tạo cache không bảo đảm mọi tính năng vẫn hoạt động như thường khi service Redis không thể truy cập. Hành vi cụ thể phụ thuộc thành phần, loại yêu cầu và phiên bản; phải đọc lỗi thực tế thay vì chỉ dựa vào khẩu hiệu “cache có thể bỏ”.
+Cache rebuildability does not guarantee every feature still operates normally when the Redis service is unreachable. Exact behavior depends on the component, request type, and version; read actual errors rather than relying on the slogan "cache is disposable."
 
-### Các hệ quả cần phân biệt
+### Consequences to Separate
 
-- **Workload đã triển khai:** Pod/Service vẫn do Kubernetes quản lý; Redis của Argo CD không phải database nghiệp vụ của ứng dụng.
-- **Control plane Argo CD:** xem dữ liệu, đối soát, render hoặc sync có thể bị ảnh hưởng ở các bước sử dụng Redis.
-- **Sau khi cache được tạo lại:** nhiều lượt tính lại có thể tăng tải lên repo-server, Git/chart registry và controller trong giai đoạn đầu.
+- **Deployed workloads:** `Pod`s/`Service`s remain managed by Kubernetes; Argo CD's Redis is not the application's business database.
+- **Argo CD control plane:** viewing data, reconciling, rendering, or syncing may be impacted in steps that use Redis.
+- **After cache recovery:** bursts of recomputation can raise load on `repo-server`, Git/chart registries, and the controller initially.
 
-Ví dụ: Redis vừa trở lại nhưng repo nguồn đang mất kết nối. Những dữ liệu đã mất cache không thể được dựng lại thành công chỉ nhờ Redis khỏe. Cần phục hồi cả nguồn và các dependency tính toán tương ứng.
+For example, Redis just recovered, while the source repository lost connectivity. Missing cached entries cannot be successfully rebuilt solely because Redis is healthy. Both the source and corresponding computation dependencies must be restored.
 
-## 8. Redis đơn lẻ, HA và mục tiêu khả dụng
+## 8. Standalone Redis, HA, and Availability Goals
 
-Cài đặt Argo CD có thể dùng Redis đơn lẻ hoặc cấu hình Redis có tính khả dụng cao tùy môi trường. Mục tiêu HA là giảm gián đoạn đường truy cập cache khi một thành phần lỗi; nó không thay thế tính đúng đắn của Git, quyền Kubernetes hoặc khả năng render.
+An Argo CD installation can use standalone Redis or a high-availability Redis setup depending on the environment. HA aims to reduce cache-access disruption when one component fails; it does not substitute for Git correctness, Kubernetes permissions, or rendering capability.
 
-Redis Sentinel hỗ trợ giám sát, phát hiện lỗi và điều phối failover cho Redis không dùng Redis Cluster; client cần sử dụng cách khám phá/kết nối phù hợp. Sentinel và Redis Cluster là các cơ chế khác nhau. [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
+Redis Sentinel provides monitoring, failure detection, and failover orchestration for non-Cluster Redis; clients must use matching discovery/connection mechanisms. Sentinel and Redis Cluster are distinct mechanisms. [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
 
-Khi tiếp quản hệ thống, cần trả lời:
+When taking over a system, answer:
 
-1. Redis được quản lý bởi manifest/chart Argo CD hay dịch vụ bên ngoài?
-2. Client đang trỏ đến Service/proxy trực tiếp hay dùng Sentinel?
-3. Cơ chế auth, CA/TLS và compression có đồng nhất giữa các client không?
-4. Redis và các replica được bố trí ra sao giữa node/vùng lỗi?
-5. Khi failover, client có phục hồi kết nối đúng và thời gian gián đoạn đã được đo chưa?
+1. Is Redis managed by Argo CD manifests/charts or an external service?
+2. Do clients point directly to a `Service`/proxy or use Sentinel?
+3. Are auth, CA/TLS, and compression settings consistent across all clients?
+4. How are Redis and its replicas distributed across nodes/failure domains?
+5. During failover, do clients recover connections properly, and has disruption duration been measured?
 
-Không chỉ tăng số replica của một Deployment Redis rồi coi như đã có failover hoàn chỉnh. Topology, replication, discovery và client configuration cần khớp nhau. Các giá trị cài đặt phải được đọc theo chart/manifests và phiên bản hiện hành của hệ thống.
+Merely increasing replicas on a Redis `Deployment` does not constitute complete failover. Topology, replication, discovery, and client configuration must align. Installation values must be read from the system's active charts/manifests and version.
 
-## 9. Điều tra Redis theo một chuỗi bằng chứng
+## 9. Investigating Redis Through an Evidence Chain
 
-### 9.1. Bắt đầu từ lỗi người dùng thấy
+### 9.1. Start from the User-Visible Error
 
-Ghi Application, thời điểm, API/CLI bị lỗi và message đầy đủ sau khi che thông tin nhạy cảm. Xác định vấn đề chỉ ở một ứng dụng, một repo, một cluster hay trên nhiều luồng cùng lúc.
+Record the `Application`, timestamp, failing API/CLI call, and full message after redacting sensitive info. Determine whether the issue affects a single application, one repo, one cluster, or multiple flows simultaneously.
 
-Ví dụ: nếu một chart duy nhất báo YAML parse error nhưng các ứng dụng khác bình thường, đó không phải bằng chứng đủ mạnh cho sự cố Redis toàn hệ thống.
+For example, if a single chart reports a YAML parse error while other applications behave normally, that is weak evidence for a system-wide Redis outage.
 
-### 9.2. Kiểm tra tài nguyên nền tảng
+### 9.2. Inspect Underlying Resources
 
-Nếu namespace cài đặt là `argocd`:
+If the installation namespace is `argocd`:
 
 ```bash
 kubectl -n argocd get pods,services
@@ -199,102 +199,102 @@ kubectl -n argocd get endpointslices
 kubectl -n argocd get events --sort-by=.metadata.creationTimestamp
 ```
 
-Xác định đúng tên Pod/Service Redis theo cách cài đặt; kiểm tra Ready, restart, OOMKilled, scheduling và endpoint. Sau đó đọc describe/log của Pod liên quan. Không giả định mọi môi trường đều có Pod tên `argocd-redis`.
+Identify the exact Redis `Pod`/`Service` names used by your installation; check Ready status, restarts, `OOMKilled`, scheduling, and endpoints. Then inspect `describe` and logs for the relevant `Pod`s. Do not assume every environment has a `Pod` named `argocd-redis`.
 
-### 9.3. Kiểm tra từ phía client bị ảnh hưởng
+### 9.3. Inspect from Affected Clients
 
-Đọc log của `argocd-server`, `argocd-repo-server` hoặc `argocd-application-controller` tương ứng. Dùng thời gian và message để phân biệt:
+Read logs from `argocd-server`, `argocd-repo-server`, or `argocd-application-controller` as applicable. Use timestamps and messages to distinguish:
 
-| Dấu hiệu | Giả thuyết cần kiểm chứng |
+| Symptom | Hypothesis to Verify |
 |---|---|
-| DNS không phân giải endpoint | Tên service, namespace, DNS và cấu hình client |
-| Timeout/refused | Service/endpoints, mạng, listener hoặc tải |
-| Auth không khớp | Client dùng đúng credential và cơ chế xác thực chưa |
-| TLS/certificate error | Client/server có khớp chế độ TLS, CA và hostname không |
-| Lỗi ghi/bộ nhớ | Memory policy, giới hạn Redis và container, eviction/áp lực dữ liệu |
-| Lỗi sau failover | Endpoint/discovery và khả năng phục hồi kết nối của client |
+| DNS fails to resolve endpoint | Service name, namespace, DNS, and client configuration |
+| Timeout/refused | Service/endpoints, network, listener, or load |
+| Auth mismatch | Whether clients use matching credentials and authentication mode |
+| TLS/certificate error | Whether client/server TLS mode, CA, and hostname match |
+| Write/memory errors | Memory policy, Redis and container limits, eviction/data pressure |
+| Errors after failover | Endpoint/discovery and client connection recovery |
 
-Kiểm tra từ một Pod ngẫu nhiên chưa chắc đại diện đường kết nối từ đúng client. Khi dùng công cụ chẩn đoán được tổ chức cho phép, thực hiện từ cùng phạm vi mạng và danh tính cần kiểm chứng.
+Testing from a random `Pod` may not represent the network path from the actual client. When using diagnostic tools permitted by your organization, test from the same network scope and identity being verified.
 
-### 9.4. Đọc metrics cùng nhau
+### 9.4. Read Metrics Together
 
-Các metric của Argo CD như `argocd_redis_request_duration` và `argocd_redis_request_total` giúp theo dõi độ trễ/lỗi theo client và lệnh. Kết hợp với thời gian reconcile và metrics repo-server để xem ảnh hưởng lan sang đâu. [Argo CD Metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
+Argo CD metrics such as `argocd_redis_request_duration` and `argocd_redis_request_total` help track latency and errors by client and command. Combine them with reconcile durations and `repo-server` metrics to see where impact spreads. [Argo CD Metrics](https://argo-cd.readthedocs.io/en/stable/operator-manual/metrics/)
 
-Ở Redis, cần theo dõi thêm bộ nhớ, connection, CPU, eviction và trạng thái replication/failover tùy topology. Đừng kết luận Redis là nút thắt chỉ từ CPU của Redis thấp hoặc một lần kiểm tra kết nối thành công.
+On Redis itself, also monitor memory, connections, CPU, eviction, and replication/failover status depending on topology. Do not rule out Redis as a bottleneck based solely on low Redis CPU or one successful connection check.
 
-### 9.5. Phục hồi theo nguyên nhân
+### 9.5. Recover by Root Cause
 
-Sửa đúng endpoint, network policy, credential/TLS hoặc tài nguyên trước. Khi kết nối ổn, theo dõi cache được tạo lại, tải render và Application quay về trạng thái quan sát mới. Nếu vẫn lỗi, nối lại chuỗi từ nguồn → render → cache → controller/API.
+Fix the exact endpoint, network policy, credentials/TLS, or resources first. Once connectivity stabilizes, watch caches rebuild, rendering load, and `Application`s returning to fresh observed status. If errors persist, retrace the chain from source → render → cache → controller/API.
 
-Không dùng xóa toàn bộ key như thao tác thử đầu tiên. Mất cache hàng loạt có thể tạo nhiều công việc tái tạo và xóa mất bằng chứng. Nếu cần một thao tác trên cache theo runbook, phải biết phạm vi, dữ liệu ảnh hưởng và điều kiện phục hồi trước khi thực hiện.
+Do not flush all keys as a first troubleshooting attempt. Mass cache loss can trigger heavy recomputation spikes and destroy evidence. If a cache operation is needed per runbook, know the scope, affected data, and recovery conditions before executing it.
 
-## 10. Cache có thể tái tạo vẫn có thể chứa dữ liệu nhạy cảm
+## 10. Rebuildable Cache Can Still Hold Sensitive Data
 
-Tính chất “có thể bỏ” nói về khả năng dựng lại, không nói dữ liệu được phép công khai. Argo CD cache manifest đã sinh trong Redis; nếu plugin đưa Secret vào giai đoạn render, nội dung đã giải mã có thể đi vào cache. Tài liệu Secret Management mô tả rõ rủi ro truy cập trực tiếp Redis/repo-server trong trường hợp này. [Argo CD Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
+"Disposable" refers to rebuildability, not whether data is safe to expose publicly. Argo CD caches rendered manifests in Redis; if a plugin injects `Secret`s during rendering, decrypted contents can enter the cache. The Secret Management docs explicitly describe risks of direct Redis/`repo-server` access in this case. [Argo CD Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
 
-Những hệ quả thiết kế:
+Design implications:
 
-- Giới hạn bên có thể kết nối trực tiếp Redis và repo-server.
-- Kiểm tra auth/TLS theo topology, không suy ra UI dùng HTTPS thì Redis cũng đã được bảo vệ tương tự.
-- Không xuất key/value hoặc dump cache vào ticket, log dùng chung hay repo Git để tiện điều tra.
-- Nén dữ liệu giúp giảm kích thước; nén không phải mã hóa bảo mật.
-- Khi thiết kế cấp Secret, hiểu Secret được tạo ở cluster đích hay được chèn vào manifest trước khi cache.
+- Restrict who can connect directly to Redis and `repo-server`.
+- Verify auth/TLS per topology; do not assume UI HTTPS means Redis is similarly protected.
+- Do not export keys/values or dump cache into tickets, shared logs, or Git repos for convenience.
+- Compression reduces size; compression is not security encryption.
+- When designing `Secret` delivery, know whether `Secret`s are created in the target cluster or injected into manifests prior to caching.
 
-Tài liệu repo-server có các tùy chọn Redis endpoint, TLS, CA và compression; phải cấu hình nhất quán ở các thành phần sử dụng cache và xác minh theo bản cài đặt thực tế. [Argo CD repo-server Options](https://argo-cd.readthedocs.io/en/stable/operator-manual/server-commands/argocd-repo-server/)
+`repo-server` documentation provides options for Redis endpoint, TLS, CA, and compression; configure them consistently across cache-using components and verify against the live installation. [Argo CD repo-server Options](https://argo-cd.readthedocs.io/en/stable/operator-manual/server-commands/argocd-repo-server/)
 
-## 11. Thực hành quan sát cache mà không xóa Redis
+## 11. Practice: Observing Cache Without Flushing Redis
 
-Dùng Application lab `catalog-dev`, nguồn ổn định, không chứa Secret trong nội dung cần quan sát. Đặt sync thủ công và bảo đảm không có thay đổi đồng thời để tập trung vào dữ liệu đọc.
+Use lab `Application` `catalog-dev` with a stable source and no `Secret`s in the observed contents. Set manual sync and ensure no concurrent changes occur so you can focus on read behavior.
 
-### Bước 1 — Ghi đầu vào và trạng thái
+### Step 1 — Record Inputs and State
 
 ```bash
 argocd app get catalog-dev -o yaml
 argocd app get catalog-dev --show-operation
 ```
 
-Ghi lại source/revision, path, đầu vào Helm/Kustomize, sync status và health. Không chia sẻ phần cấu hình có thông tin truy cập nhạy cảm.
+Record source/revision, path, Helm/Kustomize inputs, sync status, and health. Do not share configuration sections containing sensitive access data.
 
-### Bước 2 — Refresh thông thường
+### Step 2 — Standard Refresh
 
 ```bash
 argocd app get catalog-dev --refresh
 ```
 
-Quan sát log/metrics repo-server và controller quanh thời điểm đó. Xác định có lần render mới hay có kết quả được dùng lại nếu log/metric hiện hành cung cấp bằng chứng. Thời gian lệnh ngắn chưa đủ chứng minh cache hit.
+Inspect `repo-server` and controller logs/metrics around that timestamp. Determine whether a new render occurred or a cached result was reused if current logs/metrics provide evidence. Short command duration alone is not enough to prove a cache hit.
 
-### Bước 3 — Hard refresh một Application
+### Step 3 — Hard Refresh an Application
 
 ```bash
 argocd app get catalog-dev --hard-refresh
 ```
 
-Quan sát target manifests và thông tin render. Với nguồn/đầu vào ổn định, kết quả cấu hình cần tương đương sau khi dựng lại. Không kỳ vọng hard refresh tự tạo lại Pod hoặc xóa tài nguyên.
+Inspect target manifests and rendering details. With stable sources/inputs, configuration output should be equivalent after rebuilding. Do not expect hard refresh to recreate `Pod`s or delete resources.
 
-### Bước 4 — Phân tích kết quả
+### Step 4 — Analyze Results
 
-| Quan sát | Cách diễn giải cần kiểm tra |
+| Observation | Interpretation to Verify |
 |---|---|
-| Hard refresh chậm hơn | Có thêm tính toán/đọc nguồn hay còn độ trễ mạng khác? |
-| Hai lần có thời gian gần nhau | Ứng dụng nhỏ, trạng thái cache và tải có giải thích được không? |
-| Manifest đổi dù revision Git không đổi | Dependency ngoài, tham số, plugin hoặc dữ liệu dựng có ổn định không? |
-| Cả hai đều lỗi kết nối Redis | Đây là lỗi dependency, không chỉ một cache miss |
+| Hard refresh is slower | Was extra computation/source reading performed, or was there other network latency? |
+| Both runs have similar durations | Are small app size, cache state, and system load sufficient to explain it? |
+| Manifests changed despite unchanged Git revision | Are external dependencies, parameters, plugins, or build inputs stable? |
+| Both fail with Redis connection error | This is a dependency outage, not just a cache miss |
 
-Bài tập yêu cầu giải thích bằng log, revision và dữ liệu đầu ra. Không cần làm Redis ngừng hoạt động hay xóa key để chứng minh cache có giá trị.
+The exercise requires explaining results using logs, revisions, and output data. You do not need to stop Redis or delete keys to demonstrate the value of caching.
 
-## 12. Backup, khôi phục và tiêu chí hiểu đúng
+## 12. Backup, Recovery, and Understanding Checkpoints
 
-Redis snapshot có thể giúp một số mục tiêu vận hành riêng, nhưng chiến lược phục hồi Argo CD phải bảo vệ dữ liệu quản lý và nguồn triển khai cần thiết. Argo CD cung cấp cơ chế export/import dữ liệu phục hồi; lựa chọn phạm vi, phiên bản và bảo vệ credential phải được xác định theo runbook. [Argo CD Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/)
+Redis snapshots may serve certain operational goals, but an Argo CD recovery strategy must protect management data and required deployment sources. Argo CD provides export/import mechanisms for recovery data; scope selection, versioning, and credential protection must be defined in runbooks. [Argo CD Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/)
 
-Tách riêng backup dữ liệu nghiệp vụ/PVC của workload: cache Argo CD không thay thế cơ chế đó.
+Separate workload business data and PVC backups: Argo CD's cache does not replace those mechanisms.
 
-Bạn nên tự trả lời được:
+You should be able to answer for yourself:
 
-- Mất một cache entry khác Redis không thể kết nối ở điểm nào?
-- Vì sao Pod ứng dụng có thể tiếp tục chạy khi Redis của Argo CD lỗi?
-- Cache Git trên đĩa, cache manifest và live cache trong controller khác nhau thế nào?
-- TTL của manifest khác chu kỳ reconcile và thao tác refresh thế nào?
-- Vì sao hard refresh có thể làm tăng công việc render nhưng không phải lệnh triển khai lại?
-- Vì sao dữ liệu cache có thể tái tạo vẫn cần bảo vệ như dữ liệu nhạy cảm?
+- How does losing a cache entry differ from Redis being unreachable?
+- Why can application `Pod`s continue running when Argo CD's Redis fails?
+- How do Git disk caches, manifest caches, and controller live caches differ?
+- How does manifest TTL differ from the reconcile interval and refresh operations?
+- Why can hard refresh increase rendering work without being a redeploy command?
+- Why must rebuildable cached data still be protected like sensitive data?
 
-Redis giúp giảm công việc lặp lại và chia sẻ dữ liệu dẫn xuất trong Argo CD. Khi điều tra, hãy xác định rõ loại dữ liệu, lớp cache, client và dependency nguồn; từ đó chọn cách làm mới, phục hồi hoặc tuning có căn cứ.
+Redis reduces repetitive work and shares derived data in Argo CD. During investigations, clearly identify the data type, cache layer, client, and source dependency; then choose refresh, recovery, or tuning actions with evidence.

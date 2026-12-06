@@ -1,13 +1,13 @@
-# Log có cấu trúc cho request, response và lỗi
+# Structured Logging for Requests, Responses, and Errors
 
-> **Chương:** Quan sát hệ thống  
-> **Module:** **INTEGRATION_API_REST** — học thiết kế REST API theo resource, URI, HTTP method và status; làm rõ hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và xử lý lỗi, với thực hành Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Observability  
+> **Module:** **INTEGRATION_API_REST** — learning to design REST APIs by resource, URI, HTTP method, and status; clarifying data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, and error handling, with practical implementation in Java/Spring or equivalent technologies.
 >
-> **Nguyên tắc:** Mỗi lần xử lý HTTP cần để lại bằng chứng có thể tìm kiếm và liên kết được, **đúng sự thật về kết quả xử lý**, nhưng không tiết lộ dữ liệu bí mật. Log có cấu trúc là một phần của khả năng quan sát hệ thống; nó không thay thế metrics, tracing hay kiểm thử.
+> **Principle:** Every HTTP handling pass must leave searchable, correlatable evidence that is **truthful about the processing outcome**, without leaking secrets. Structured logging is one part of system observability; it does not replace metrics, tracing, or testing.
 
-## 1. Bài toán: request thất bại nhưng không biết vì sao
+## 1. The Problem: A Request Fails Without Explaining Why
 
-Giả sử frontend gửi:
+Suppose the frontend sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -19,7 +19,7 @@ Content-Type: application/json
 {"sku":"SKU-1008","quantity":2}
 ```
 
-API trả:
+The API returns:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -28,21 +28,21 @@ X-Request-ID: 8c5f1789-7d59-46ef-83a1-6e43db6d45e6
 
 {
   "type": "https://api.example.test/problems/dependency-unavailable",
-  "title": "Tạm thời không thể xử lý đơn hàng",
+  "title": "Unable to process order right now",
   "status": 503,
   "requestId": "8c5f1789-7d59-46ef-83a1-6e43db6d45e6"
 }
 ```
 
-Nếu log chỉ có:
+If the log only contains:
 
 ```text
 Error while creating order
 ```
 
-thì người trực vận hành không biết request nào lỗi, upstream nào hỏng, 503 xuất hiện trước hay sau khi ghi DB, thời gian xử lý bao lâu, retry có tạo đơn trùng hay không. Cũng không nên “bổ sung thông tin” bằng cách ghi nguyên `Authorization`, JSON đơn hàng và stack trace chứa dữ liệu khách hàng.
+then the on-call engineer does not know which request failed, which upstream broke, whether the 503 happened before or after writing to the DB, how long processing took, or whether a retry could create a duplicate order. Nor should you "add context" by dumping raw `Authorization` headers, the order JSON, and stack traces containing customer data.
 
-Thay vào đó, sự kiện log có cấu trúc có thể là:
+Instead, a structured log event might look like:
 
 ```json
 {
@@ -64,25 +64,25 @@ Thay vào đó, sự kiện log có cấu trúc có thể là:
 }
 ```
 
-Đây là **mẫu schema do nhóm API chọn**, không có nghĩa mọi encoder tự tạo ra các tên field này. Các phiên bản SDK/collector thường sử dụng `traceId`/`spanId` hoặc ánh xạ sang quy ước OpenTelemetry; cần chuẩn hóa trong pipeline để truy vấn nhất quán.
+This is a **sample schema chosen by the API team**; not every encoder automatically emits these exact field names. SDK/collector versions often use `traceId`/`spanId` or map to OpenTelemetry conventions; standardize within your pipeline so queries stay consistent.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt log văn bản tự do và log sự kiện có schema; xác định trường cho request, response và lỗi.
-2. Thiết kế `requestId`, `traceId`, `spanId`, event name và mã lỗi để liên kết một request xuyên controller, security filter, downstream và worker.
-3. Ghi đúng HTTP method, route template, status và duration, kể cả lỗi `401`, `403`, `404`, `429`, `5xx`; hiểu các tình huống async/streaming khiến status chưa chắc chắn.
-4. Tạo JSON log bằng Java/Spring Boot, sử dụng SLF4J/MDC có kiểm soát, `@RestControllerAdvice` và Problem Details.
-5. Kiểm thử tính đầy đủ của log, khả năng ẩn bí mật, số lần ghi sự kiện, hiệu năng và ranh giới quyền riêng tư.
+1. Distinguish free-text logs from schema-driven event logs; define fields for requests, responses, and errors.
+2. Design `requestId`, `traceId`, `spanId`, event names, and error codes to link a request across controllers, security filters, downstreams, and workers.
+3. Log accurate HTTP method, route template, status, and duration—including `401`, `403`, `404`, `429`, `5xx`—and understand async/streaming cases where status is not yet settled.
+4. Emit JSON logs with Java/Spring Boot using controlled SLF4J/MDC, `@RestControllerAdvice`, and Problem Details.
+5. Test log completeness, secret redaction, emission counts, performance, and privacy boundaries.
 
-## 2. Log có cấu trúc là gì?
+## 2. What Is Structured Logging?
 
-Log văn bản tự do:
+Free-text log:
 
 ```text
 2026-11-18 21:32:11 ERROR Failed request POST /v1/orders in 187ms: user=alice, error=timeout
 ```
 
-Log có cấu trúc:
+Structured log:
 
 ```json
 {
@@ -99,58 +99,58 @@ Log có cấu trúc:
 }
 ```
 
-Log có cấu trúc biến thông tin thành **cặp khóa–giá trị có kiểu và nghĩa nhất quán**. Backend ghi JSON hoặc logging framework gửi sự kiện với attributes tới collector; công cụ tìm kiếm có thể lọc `route=/v1/orders`, nhóm theo `error_code`, so sánh thời gian, liên kết trace và tạo dashboard.
+Structured logging turns information into **typed key–value pairs with consistent semantics**. The backend writes JSON or the logging framework ships attributed events to a collector; search tools can filter `route=/v1/orders`, group by `error_code`, compare durations, link traces, and build dashboards.
 
-### 2.1. Một schema có ích cần đặc điểm gì?
+### 2.1. What Makes a Schema Useful?
 
-- **Ổn định:** cùng ý nghĩa dùng cùng tên field trên các service, ví dụ `duration_ms` luôn là thời gian theo mili-giây.
-- **Có kiểu:** status là số nguyên, duration là số, timestamp là ISO 8601 UTC; không lúc string, lúc number.
-- **Có ngữ cảnh:** service, environment, route, method, request ID hoặc trace ID.
-- **Có phân loại:** event name, outcome, error code; không buộc máy phải parse tiếng Việt trong `message`.
-- **Có giới hạn:** field nằm trong allowlist, string có chiều dài hợp lý, không sao chép nguyên request/body.
-- **Có vòng đời:** retention, kiểm soát người xem, xóa/ẩn theo chính sách và cơ chế điều tra sự cố.
+- **Stable:** the same meaning uses the same field name across services—e.g., `duration_ms` is always elapsed time in milliseconds.
+- **Typed:** status is an integer, duration is numeric, timestamp is ISO 8601 UTC—never a string in one event and a number in another.
+- **Contextual:** includes service, environment, route, method, and request ID or trace ID.
+- **Classified:** includes event name, outcome, and error code; never force machines to parse prose inside `message`.
+- **Bounded:** fields belong to an allowlist, strings have sensible max lengths, and raw requests/bodies are never copied verbatim.
+- **Lifecycle-managed:** defines retention, viewer access controls, policy-based deletion/masking, and incident-investigation procedures.
 
-**Structured logging khác logging mọi thứ.** Việc ghép toàn bộ JSON body vào một trường `payload` vẫn là JSON log về mặt hình thức nhưng thường tốn dung lượng, lộ PII, gây cardinality cao và có thể phá giới hạn của collector.
+**Structured logging does not mean logging everything.** Stuffing an entire JSON body into a `payload` field is technically a JSON log, yet it wastes storage, leaks PII, creates high cardinality, and can breach collector limits.
 
-### 2.2. Log, metric và trace bổ sung cho nhau
+### 2.2. Logs, Metrics, and Traces Complement Each Other
 
-| Tín hiệu | Trả lời tốt nhất | Ví dụ |
+| Signal | Answers Best | Example |
 |---|---|---|
-| **Logs** | Sự kiện nào đã xảy ra, lý do cụ thể là gì? | Request `req-123` bị từ chối vì `ORDER_NOT_OWNED`. |
-| **Metrics** | Xu hướng/tỷ lệ và độ trễ tổng thể ra sao? | Số request/s, tỷ lệ 5xx, p95 duration. |
-| **Traces** | Thời gian được sử dụng ở những bước/dịch vụ nào? | API 50ms, DB 20ms, payment 350ms. |
+| **Logs** | What specific event occurred, and for what exact reason? | Request `req-123` was rejected due to `ORDER_NOT_OWNED`. |
+| **Metrics** | What are overall rates, trends, and latency? | Requests/s, 5xx ratio, p95 duration. |
+| **Traces** | Where was time spent across steps and services? | API 50 ms, DB 20 ms, payment 350 ms. |
 
-Đừng tạo một metric label theo `request.id`/`orderId`/`userId`: cardinality sẽ bùng nổ. Metrics dùng các chiều hữu hạn như route template, status class, method. Logs và traces được tìm theo định danh cụ thể trong khuôn khổ quyền truy cập phù hợp.
+Do not create metric labels from `request.id`/`orderId`/`userId`: cardinality will explode. Metrics use bounded dimensions like route template, status class, and method. Logs and traces are queried by specific identifiers under appropriate access controls.
 
-## 3. Thiết kế ba loại sự kiện: request, response và lỗi
+## 3. Designing Three Event Types: Request, Response, and Error
 
-Không có một schema duy nhất bắt buộc. Có thể dùng OpenTelemetry Semantic Conventions, Elastic Common Schema hoặc quy ước nội bộ; quan trọng là **được thống nhất, mô tả và kiểm thử**. Dưới đây là một contract tham khảo.
+There is no single mandatory schema. You can adopt OpenTelemetry Semantic Conventions, Elastic Common Schema, or an internal standard; what matters is that it is **agreed upon, documented, and tested**. Below is a reference contract.
 
-### 3.1. Bảng trường log tối thiểu
+### 3.1. Minimum Log Field Table
 
-| Field | Kiểu | Ví dụ | Quy tắc |
+| Field | Type | Example | Rule |
 |---|---|---|---|
-| `@timestamp` | string timestamp UTC | `2026-11-18T14:32:11.421Z` | Sự kiện xảy ra lúc nào. |
-| `level` | enum | `INFO`, `WARN`, `ERROR` | Theo severity, không theo status một cách máy móc. |
-| `service.name` | string thuộc config | `orders-api` | Tên deployment/service, không từ client. |
-| `service.version` | string thuộc build | `2.8.1` | Liên kết log với phiên bản triển khai. |
-| `deployment.environment` | enum | `production` | Không chứa cấu hình bí mật. |
-| `event.name` | string hữu hạn | `http.server.request.completed` | Định danh sự kiện phục vụ query và cảnh báo. |
-| `request.id` | string ID hợp lệ | UUID | Liên kết HTTP request với log và phản hồi. |
-| `trace.id`/`span.id` | string theo trace format | Hex 32/16 ký tự | Có khi instrumentation tracing được cấu hình. |
-| `http.request.method` | string | `GET`, `POST` | Method đã nhận; xử lý method lạ an toàn. |
-| `http.route` | route pattern | `/v1/orders/{id}` | Không dùng URI raw chứa ID hoặc query. |
-| `http.response.status_code` | integer | `201`, `404`, `503` | **Chỉ ghi khi status thực sự xác định.** |
-| `duration_ms` | number | `187` | Dùng đồng hồ monotonic để đo elapsed. |
-| `outcome` | enum | `success`, `rejected`, `failure`, `unknown` | Phân loại theo contract, không suy từ message. |
-| `error.code` | mã ứng dụng hữu hạn | `DEPENDENCY_TIMEOUT` | Dùng ổn định giữa các release. |
-| `error.type` | tên loại lỗi | `UpstreamTimeoutException` | Không đưa raw message người dùng vào đây. |
+| `@timestamp` | UTC timestamp string | `2026-11-18T14:32:11.421Z` | When the event occurred. |
+| `level` | enum | `INFO`, `WARN`, `ERROR` | Based on severity, not mechanically on HTTP status. |
+| `service.name` | configured string | `orders-api` | Deployment/service name, never client-supplied. |
+| `service.version` | build string | `2.8.1` | Links logs to the deployed release. |
+| `deployment.environment` | enum | `production` | Must not contain secret configuration. |
+| `event.name` | bounded string | `http.server.request.completed` | Event identifier for queries and alerts. |
+| `request.id` | valid ID string | UUID | Correlates HTTP request across logs and responses. |
+| `trace.id`/`span.id` | trace-format string | 32/16 hex chars | Present when tracing instrumentation is configured. |
+| `http.request.method` | string | `GET`, `POST` | Received method; handle unknown methods safely. |
+| `http.route` | route pattern | `/v1/orders/{id}` | Never use raw URI containing IDs or query strings. |
+| `http.response.status_code` | integer | `201`, `404`, `503` | **Log only once status is actually determined.** |
+| `duration_ms` | number | `187` | Measure elapsed time with a monotonic clock. |
+| `outcome` | enum | `success`, `rejected`, `failure`, `unknown` | Classify per contract, not inferred from `message`. |
+| `error.code` | bounded app code | `DEPENDENCY_TIMEOUT` | Kept stable across releases. |
+| `error.type` | error class/kind | `UpstreamTimeoutException` | Do not put raw user messages here. |
 
-Các trường tùy chọn khi thật sự cần: `http.request.body.size` (số byte, không phải body), `network.protocol.name`, client class đã được phân loại, downstream service, retry attempt, idempotency fingerprint **đã băm/HMAC**, record count đã kiểm, job ID ngẫu nhiên không chứa PII. Không buộc mọi request đều có đủ tất cả field; sự kiện nên phân biệt field không có nghĩa và field bị mất do lỗi instrumentation.
+Optional fields when genuinely needed: `http.request.body.size` (byte count, not body), `network.protocol.name`, classified client category, downstream service, retry attempt, **hashed/HMAC** idempotency fingerprint, checked record count, and non-PII random job ID. Do not force every request to carry every field; events should distinguish non-applicable fields from fields lost due to instrumentation failure.
 
-### 3.2. Khi nào log request nhận vào?
+### 3.2. When Should Inbound Requests Be Logged?
 
-Một ứng dụng có thể phát sự kiện `http.server.request.started` ngay lúc nhận để biết request đang chạy lâu:
+An application may emit `http.server.request.started` upon arrival to observe long-running in-flight requests:
 
 ```json
 {
@@ -162,11 +162,11 @@ Một ứng dụng có thể phát sự kiện `http.server.request.started` nga
 }
 ```
 
-**Chú ý:** Route template có thể chưa được framework match ở thời điểm request vào; `http.route=unmatched` hoặc bỏ field là trung thực hơn việc ghi raw `/v1/orders/ord-1001?token=...`. Với hệ thống khối lượng lớn, không nhất thiết ghi cả start và complete vì nhân đôi số sự kiện. Có thể đo in-flight bằng metric và chỉ ghi **một completion event** cho mỗi request.
+**Note:** The route template may not yet be matched by the framework at ingress time; logging `http.route=unmatched` or omitting the field is more honest than logging raw `/v1/orders/ord-1001?token=...`. In high-volume systems, emitting both start and completion events doubles event volume unnecessarily; you can track in-flight work with a metric and emit **one completion event** per request.
 
-### 3.3. Response/completion event
+### 3.3. Response/Completion Event
 
-Khi HTTP pipeline hoàn tất và đã biết status, log một sự kiện kết thúc:
+When the HTTP pipeline finishes and the status is known, log one completion event:
 
 ```json
 {
@@ -181,13 +181,13 @@ Khi HTTP pipeline hoàn tất và đã biết status, log một sự kiện kế
 }
 ```
 
-`response.body.bytes` chỉ thêm nếu server đo được số byte thực xuất ra; `Content-Length` header không luôn phản ánh số byte đã truyền, nhất là stream/chunked/compression. Nếu không đo, **không bịa giá trị 0**.
+Include `response.body.bytes` only if the server measures actual written bytes; the `Content-Length` header does not always match bytes transmitted, especially with streaming, chunking, or compression. If not measured, **do not fabricate 0**.
 
-**Một completion event trên mỗi request** giúp đếm và điều tra. Tuy nhiên một số framework có ERROR dispatch, ASYNC dispatch hoặc filter trùng; nếu gắn logging không đúng chỗ có thể đếm request hai lần. Với long polling, streaming hoặc client ngắt kết nối, phải định nghĩa “hoàn tất” là lúc server xử lý xong hay lúc response thực đã flush/đóng; không khẳng định `200` đã đến client khi chỉ mới set status.
+**One completion event per request** makes counting and debugging reliable. However, some frameworks trigger `ERROR` dispatch, `ASYNC` dispatch, or duplicate filters; placing logging in the wrong hook can double-count requests. For long polling, streaming, or client disconnects, define whether "completed" means server logic finished or the response actually flushed/closed—never claim `200` reached the client merely because the status was set.
 
-### 3.4. Error event và Problem Details
+### 3.4. Error Event and Problem Details
 
-Error event cần phân loại **loại lỗi** và **khả năng phục hồi**, không phải copy mọi exception message:
+Error events should classify the **error category** and **recoverability**, not copy every exception message:
 
 ```json
 {
@@ -202,7 +202,7 @@ Error event cần phân loại **loại lỗi** và **khả năng phục hồi**
 }
 ```
 
-Response client dùng Problem Details (RFC 9457), không chứa tên class Java hay stack trace:
+Client responses use Problem Details (RFC 9457), omitting Java class names and stack traces:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -212,30 +212,30 @@ X-Request-ID: 8c5f1789-7d59-46ef-83a1-6e43db6d45e6
 
 {
   "type": "https://api.example.test/problems/dependency-unavailable",
-  "title": "Dịch vụ tạm thời không sẵn sàng",
+  "title": "Service temporarily unavailable",
   "status": 503,
   "requestId": "8c5f1789-7d59-46ef-83a1-6e43db6d45e6"
 }
 ```
 
-Người hỗ trợ có thể dùng `requestId` để tra log. **Request ID không phải thông tin xác thực hoặc một secret đảm bảo quyền truy cập**; luôn kiểm quyền khi truy vấn log/job/error details. Không log toàn bộ payment response hay dữ liệu thẻ để “debug 503”.
+Support engineers can look up the `requestId` in logs. **A request ID is not an authentication credential or a secret granting access**; always enforce authorization when querying logs, jobs, or error details. Never log full payment responses or card data just to "debug a 503."
 
-## 4. Request ID, trace ID, span ID: giống và khác nhau
+## 4. Request ID, Trace ID, Span ID: Similarities and Differences
 
-### 4.1. Ba định danh phục vụ ba phạm vi
+### 4.1. Three Identifiers for Three Scopes
 
-| ID | Phạm vi | Tạo/lan truyền |
+| ID | Scope | Creation / Propagation |
 |---|---|---|
-| `request.id` | Một lần gọi HTTP tại biên hoặc một transaction hỗ trợ khách hàng theo chính sách. | API/gateway phát sinh; trả cho client qua `X-Request-ID` nếu cần. |
-| `trace.id` | Chuỗi gọi xuyên dịch vụ tham gia một distributed trace. | Tracing instrumentation tạo/đọc theo W3C Trace Context khi đáng tin. |
-| `span.id` | Một thao tác con trong trace (HTTP server, DB, upstream call). | Tracing instrumentation. |
-| `job.id` | Resource công việc bất đồng bộ, có thể sống nhiều giờ. | Job service lưu bền, kiểm tenant khi truy vấn. |
+| `request.id` | One HTTP invocation at the edge or one customer-supportable transaction per policy. | Generated by API/gateway; returned to client via `X-Request-ID` if needed. |
+| `trace.id` | A call chain across services participating in one distributed trace. | Created/read by tracing instrumentation via W3C Trace Context when trusted. |
+| `span.id` | One sub-operation within a trace (HTTP server, DB, upstream call). | Tracing instrumentation. |
+| `job.id` | Asynchronous work resource that may live for hours. | Persisted by job service, tenant-checked on query. |
 
-Không đồng nhất `Idempotency-Key` với request ID: cùng một ý định POST có thể retry ba lần, tạo ba request ID nhưng **chung một idempotency key**. Không log raw key nếu nó có thể bị dùng để suy luận/chống replay; thay bằng fingerprint có kiểm soát hoặc chỉ ghi kết quả `idempotency.replayed=true`.
+Do not conflate `Idempotency-Key` with a request ID: the same POST intent retried three times produces three request IDs while sharing **one idempotency key**. Do not log the raw key if it could enable inference or replay attacks; log a controlled fingerprint or simply `idempotency.replayed=true`.
 
-`traceparent` là header chuẩn W3C có thể giúp lan truyền trace; nó do instrumentation quản lý và chứa version, trace ID, span ID và trace flags. Không tự parse tùy tiện rồi coi mọi `traceparent` do client gửi là bằng chứng đáng tin về danh tính. Một hệ thống có thể tiếp tục trace context hợp lệ khi tiếp nhận request công khai, nhưng phải có trust/sampling policy, không nhận baggage tùy ý như quyền hạn hay dữ liệu có thẩm quyền.
+`traceparent` is a W3C standard header for propagating traces; managed by instrumentation, it carries version, trace ID, span ID, and trace flags. Never parse it ad hoc and treat every client-sent `traceparent` as trustworthy identity evidence. A system may continue valid trace context on public requests, but it must enforce a trust/sampling policy and never treat arbitrary `baggage` as permissions or authoritative data.
 
-### 4.2. Luồng xuyên hai service
+### 4.2. Flow Across Two Services
 
 ```mermaid
 sequenceDiagram
@@ -253,68 +253,68 @@ sequenceDiagram
     A-->>B: 503 + X-Request-ID=R1
 ```
 
-Khi có cấu hình Micrometer Tracing/OpenTelemetry, log của các span trong cùng trace có thể chứa chung `traceId` và các `spanId` khác nhau. Request ID `R1` hữu ích để hỗ trợ khách hàng ngay cả khi trace bị sampling bỏ hoặc collector không sẵn sàng.
+When Micrometer Tracing/OpenTelemetry is configured, logs within spans of the same trace share `traceId` while having distinct `spanId` values. Request ID `R1` remains valuable for customer support even when the trace is dropped by sampling or the collector is unavailable.
 
-### 4.3. Nguồn cấp request ID phải được kiểm soát
+### 4.3. Request ID Sources Must Be Controlled
 
-Client có thể gửi:
+A client can send:
 
 ```http
 X-Request-ID: hello%0AERROR%20fake-log
 ```
 
-Không đưa giá trị này nguyên trạng vào log hoặc response. Có hai chiến lược:
+Never copy this value verbatim into logs or responses. Two strategies exist:
 
-1. **Tạo UUID/ULID mới tại gateway/API** bất kể header từ caller; nếu cần liên kết upstream ID, giữ nguồn đáng tin riêng.
-2. **Chỉ giữ incoming ID từ gateway tin cậy**, validate định dạng, chiều dài, character set và chống spoofing; nếu sai, tạo ID mới.
+1. **Generate a fresh UUID/ULID at the gateway/API** regardless of caller headers; if upstream correlation is needed, store trusted sources separately.
+2. **Accept incoming IDs only from a trusted gateway**, validating format, length, character set, and spoofing resistance; otherwise generate a new ID.
 
-Trong bài này, mã Spring ở phần sau dùng **UUID mới** cho mỗi request, dễ kiểm soát và tránh log injection/collision do caller. Ở production nhiều gateway, hãy quyết định rõ **ai là nguồn tạo ID** và bảo đảm không nhân đôi định danh thiếu chủ đích.
+Later in this lesson, the Spring code generates a **fresh UUID** per request, which is straightforward to govern and prevents caller-driven log injection or collisions. In production with multiple gateways, define clearly **who owns ID generation** and avoid unintended duplicate identifiers.
 
-## 5. Ranh giới riêng tư và bảo mật khi ghi log
+## 5. Privacy and Security Boundaries When Logging
 
-Logging là nơi tập trung dữ liệu, nên một thiết kế log “càng nhiều càng tốt” có thể tạo ra kho thông tin nhạy cảm rất lớn.
+Logging centralizes data, so a "log as much as possible" design quickly turns into a high-risk store of sensitive information.
 
-### 5.1. Mặc định không log các dữ liệu sau
+### 5.1. Do Not Log These by Default
 
-| Nguồn | Ví dụ cần tránh | Thay bằng |
+| Source | Examples to Avoid | Replace With |
 |---|---|---|
-| Header | `Authorization`, `Cookie`, `Set-Cookie`, API key, session ID | `auth.type=Bearer`, `auth.result=invalid` nếu cần, không có raw token. |
-| Query string | `?token=...`, `?email=...`, `?code=...` | `http.route` và tên tham số trong allowlist nếu thật sự hữu ích. |
-| Request/response body | Mật khẩu, payment details, địa chỉ, số điện thoại, dữ liệu hồ sơ | Kích thước, schema version, số item, mã lỗi được chuẩn hóa. |
-| URL raw | `/users/alice@example.com/orders/...` | `/users/{userId}/orders/{id}`. |
-| Stack trace/exception | Exception message có SQL, token, provider body | `error.code` và `error.type`; stack chỉ ở sink được bảo vệ sau rà soát. |
-| User, tenant, IP | Email, ID cá nhân, IP đầy đủ | Phân loại, ID đã pseudonymize/HMAC khi có mục đích rõ và quyền phù hợp. |
-| Baggage/tracing attributes | Chuỗi do client tự thêm | Allowlist, không coi là dữ liệu tin cậy. |
-| Tệp tải lên | Tên file/path nhạy cảm, nội dung upload | File type đã kiểm, byte count, scan result, object ID vô danh. |
+| Headers | `Authorization`, `Cookie`, `Set-Cookie`, API keys, session IDs | `auth.type=Bearer`, `auth.result=invalid` if needed—never raw tokens. |
+| Query string | `?token=...`, `?email=...`, `?code=...` | `http.route` and allowlisted parameter names if genuinely useful. |
+| Request/response body | Passwords, payment details, addresses, phone numbers, profile data | Byte size, schema version, item count, standardized error code. |
+| Raw URL | `/users/alice@example.com/orders/...` | `/users/{userId}/orders/{id}`. |
+| Stack trace / exception | Exception messages with SQL, tokens, or provider bodies | `error.code` and `error.type`; stack traces only in protected sinks after review. |
+| User, tenant, IP | Email, personal IDs, full IP | Classification or pseudonymized/HMAC ID with clear purpose and access control. |
+| Baggage / tracing attributes | Client-supplied arbitrary strings | Allowlist; never treat as trusted data. |
+| Uploaded files | Sensitive filenames/paths, upload contents | Verified file type, byte count, scan result, opaque object ID. |
 
-Ẩn một vài từ bằng regex sau khi đã serialize toàn body **không đủ**. Một body JSON có key `accessToken`, `access_token`, `secret`, nested field, chuỗi escape hoặc file nhị phân; bộ lọc chuỗi có thể bỏ sót hoặc vô tình làm hỏng dữ liệu. Hướng an toàn là **allowlist field từ đầu** và chỉ log metadata được thiết kế.
+Masking a few keywords with regex after serializing a whole body **is not enough**. A JSON body may have `accessToken`, `access_token`, `secret`, nested fields, escaped strings, or binary payloads; string filters can miss patterns or corrupt data. The safe approach is to **allowlist fields up front** and log only intentionally designed metadata.
 
-### 5.2. Log injection và dữ liệu do client điều khiển
+### 5.2. Log Injection and Client-Controlled Input
 
-Ví dụ client gửi `User-Agent` chứa newline hoặc một message có HTML/JSON đặc biệt. Không ghép thành nhiều dòng text kiểu:
+Suppose a client sends a `User-Agent` containing newlines or specially crafted HTML/JSON. Never concatenate single-line text like:
 
 ```java
-// Anti-pattern: có thể chèn newline, lộ dữ liệu và phá format.
+// Anti-pattern: allows newline injection, leaks secrets, and breaks formatting.
 log.info("Request: " + request.getRequestURI()
     + ", Authorization: " + request.getHeader("Authorization"));
 ```
 
-Dùng structured encoder sẽ escape ký tự điều khiển trong **giá trị** JSON, nhưng vẫn phải giới hạn độ dài và loại bỏ trường không cần. Đừng đặt `userAgent`, `path`, `userId`, `orderId` làm metric label; log fields chứa nguồn chưa tin cậy phải được phân loại, tránh tốn dung lượng không kiểm soát.
+A structured encoder escapes control characters inside JSON **values**, yet you still must cap lengths and omit unneeded fields. Never turn `userAgent`, `path`, `userId`, or `orderId` into metric labels; classify untrusted log fields carefully to avoid unbounded storage growth.
 
-### 5.3. Stack trace và độ nhạy cảm
+### 5.3. Stack Traces and Sensitivity
 
-Stack trace rất hữu ích khi lỗi 5xx khó điều tra. Tuy vậy, exception message từ thư viện DB/HTTP có thể kèm SQL parameters, URL chứa token hoặc response đối tác. Có thể:
+Stack traces are invaluable when debugging tricky 5xx failures. However, exception messages from DB or HTTP libraries can carry SQL parameters, tokenized URLs, or partner response bodies. Practices:
 
-- Ghi sự kiện lỗi **có mã ổn định** (`error.code`) ở mọi môi trường.
-- Ghi stack trace ở sink có kiểm soát quyền/retention và không có dữ liệu nhạy cảm; cân nhắc sampling khi lỗi lặp.
-- Chỉ gắn cause vào log khi đã có chính sách xử lý dữ liệu exception; không echo cause vào Problem Details.
-- Ghi **một lần tại nơi xử lý lỗi có thẩm quyền**, không để controller, service, gateway và advice cùng log stack trace cho một lỗi.
+- Emit structured error events with **stable codes** (`error.code`) across all environments.
+- Write stack traces only to sinks with restricted permissions/retention and scrubbed sensitive messages; consider sampling repeated errors.
+- Include exception causes only under an established exception-scrubbing policy; never echo causes into Problem Details.
+- Log **once at the authoritative error-handling layer**, rather than having controller, service, gateway, and advice all dump stack traces for the same failure.
 
-Nếu 404 là tình huống hợp đồng bình thường, không log mỗi 404 thành `ERROR` với stack trace. Nếu tỷ lệ 404 tăng bất thường, metrics và cảnh báo mới xác định đó là dấu hiệu abuse hay deployment lỗi.
+If 404 is a normal contract outcome, do not log every 404 as `ERROR` with a stack trace. When 404 rates spike anomalously, metrics and alerts determine whether it indicates scanning abuse or a broken deployment.
 
-## 6. Thời điểm ghi log đúng với vòng đời HTTP
+## 6. Logging at the Right Moment in the HTTP Lifecycle
 
-Một HTTP request đi qua nhiều tầng:
+An HTTP request traverses multiple layers:
 
 ```mermaid
 flowchart TD
@@ -323,23 +323,23 @@ flowchart TD
     S --> M[DispatcherServlet & handler mapping]
     M --> C[Controller]
     C --> B[Service/DB/downstream]
-    B --> E[Exception handler hoặc normal return]
+    B --> E[Exception handler or normal return]
     E --> X[Response serialization]
     X --> F2[Completion event + status/duration]
     F2 --> O[HTTP client]
 ```
 
-Vị trí instrument quyết định phần nào được nhìn thấy:
+Where you instrument determines what you can observe:
 
-- **Log trong controller:** bỏ lỡ 401/403 từ security filter, 404 không match handler, lỗi parse xảy ra trước khi vào method.
-- **Log trong service:** biết business context nhưng chưa biết status HTTP cuối cùng, có thể log trùng một transaction.
-- **Servlet filter ở biên:** thấy phần lớn request đến app, có thể log method, response status và thời gian ở mức HTTP; nhưng cần xử lý async/error dispatch, filter order và trường hợp response chưa commit.
-- **Gateway/ingress:** thấy request trước app, status do gateway trả và thông tin mạng; có thể khác status của service bên trong.
-- **HTTP client instrumentation:** log cuộc gọi outbound với route/host đã kiểm, latency, status của dependency; tránh log raw URL/query/header có credential.
+- **Logging in the controller:** misses 401/403 from security filters, 404s matching no handler, and parse errors before method invocation.
+- **Logging in the service:** has business context but does not yet know the final HTTP status, and risks duplicate transaction logs.
+- **Edge Servlet filter:** sees most requests reaching the app and can log method, response status, and HTTP duration; must handle async/error dispatches, filter ordering, and uncommitted responses.
+- **Gateway/ingress:** sees requests before the app, gateway-generated statuses, and network metadata; may differ from internal service statuses.
+- **HTTP client instrumentation:** logs outbound calls with sanitized route/host, latency, and dependency status; avoids logging raw URLs, queries, or credential headers.
 
-### 6.1. Đừng ghi status 200 giả khi có exception chưa xử lý
+### 6.1. Do Not Log a False 200 on Unhandled Exceptions
 
-Một filter đơn giản:
+A naive filter:
 
 ```java
 try {
@@ -349,27 +349,27 @@ try {
 }
 ```
 
-có thể ghi `status=200` mặc định nếu exception thoát ra và container **chưa** đổi status thành 500. Đây là lỗi quan sát nghiêm trọng: dashboard log báo request thành công trong khi client nhận 500.
+can log the default `status=200` if an exception escapes and the container **has not yet** changed the status to 500. This is a serious observability bug: dashboards report success while the client receives 500.
 
-Với exception **đã được `@RestControllerAdvice` xử lý**, filter gọi tiếp và nhìn thấy status đã được đặt; có thể ghi 500/503 đúng. Với exception **thoát khỏi filter chain**, nên đánh dấu `outcome=unhandled` và không xác quyết status khi chưa biết; đo status cuối cùng qua container/ingress hoặc hooks error dispatch tương ứng.
+For exceptions **handled by `@RestControllerAdvice`**, the filter resumes normally and sees the updated status, accurately logging 500/503. When an exception **escapes the filter chain**, mark `outcome=unhandled` instead of asserting an unknown status; capture final status at the container, ingress, or appropriate error-dispatch hook.
 
-### 6.2. Async, streaming và client disconnect
+### 6.2. Async, Streaming, and Client Disconnects
 
-- `Callable`, `DeferredResult` hoặc Servlet async có thể khiến `doFilter` trở về **trước khi** response hoàn tất.
-- `SseEmitter`, streaming response, file download có thể giữ kết nối dài; `status=200` ở lúc set header không chứng minh client đã nhận đủ bytes.
-- Worker xử lý sau `202 Accepted` là **job riêng**; cần log `job.accepted`, `job.started`, `job.failed/succeeded` liên kết bằng job ID và trace/link thích hợp.
-- Client ngắt kết nối có thể gây `IOException` khi stream; log mức phù hợp, không nhầm với bug 500 do business.
-- Khi sử dụng WebFlux/Reactive, không đặt MDC thread-local kiểu Servlet rồi kỳ vọng tồn tại qua mọi scheduler; cần Reactor Context/tracing instrumentation phù hợp.
+- `Callable`, `DeferredResult`, or Servlet async can cause `doFilter` to return **before** the response finishes.
+- `SseEmitter`, streaming responses, and file downloads hold connections open; `status=200` when headers are set does not prove the client received all bytes.
+- Background workers processing after `202 Accepted` are **separate jobs**; log `job.accepted`, `job.started`, and `job.failed/succeeded` linked by job ID and appropriate trace/link context.
+- Client disconnects can raise `IOException` while streaming; log at an appropriate level without confusing them with business 500 bugs.
+- In WebFlux/Reactive apps, do not rely on Servlet-style thread-local MDC persisting across schedulers; use Reactor Context and compatible tracing instrumentation.
 
-Bài thực hành dưới đây minh họa một filter **cho Servlet request đồng bộ**. Khi có async/streaming, mở rộng bằng `AsyncListener`/container hooks hoặc dùng instrumentation có hỗ trợ đúng lifecycle và kiểm chứng trong test. Không dùng ví dụ đồng bộ làm kết luận rằng mọi response stream đã gửi xong.
+The lab below illustrates a filter for **synchronous Servlet requests**. For async or streaming endpoints, extend it with `AsyncListener`/container hooks or lifecycle-aware instrumentation and verify in tests. Never cite a synchronous example as proof that streamed responses were delivered completely.
 
-## 7. Thực hành Spring Boot: tạo JSON log và correlation
+## 7. Spring Boot Practice: Emitting JSON Logs and Correlation
 
-Ví dụ dựa trên **Java 17+**, **Spring Boot 3.4+**, Spring MVC/Servlet, SLF4J 2 và Logback. Nếu dùng Boot 3.0–3.3, cấu hình JSON encoder/Logback khác và phải điều chỉnh phiên bản. Mẫu dùng API sync; phần job/async cần lifecycle logging riêng.
+Examples assume **Java 17+**, **Spring Boot 3.4+**, Spring MVC/Servlet, SLF4J 2, and Logback. On Boot 3.0–3.3, JSON encoder/Logback configuration differs and must be adapted. The sample targets synchronous APIs; jobs/async require dedicated lifecycle logging.
 
-### 7.1. Cấu hình format và service identity
+### 7.1. Configuring Format and Service Identity
 
-Trong Spring Boot 3.4+, có thể dùng structured logging tích hợp:
+In Spring Boot 3.4+, built-in structured logging can be enabled:
 
 ```yaml
 spring:
@@ -385,13 +385,13 @@ logging:
     example.orders: INFO
 ```
 
-Đây là một cách xuất JSON lên stdout; nơi triển khai (container runtime, collector, log backend) cần parse, quản lý timestamp, retention, access control và redaction. Dạng tên key/bao nhiêu thuộc tính được xuất phụ thuộc formatter/encoder và cấu hình SLF4J/Logback thực. **Phải kiểm JSON thực xuất ra**, không mặc định mọi `addKeyValue` được index ở root với tên nguyên vẹn.
+This emits JSON to stdout; your deployment environment (container runtime, collector, log backend) must parse it and enforce timestamps, retention, access control, and redaction. Exact key names and emitted attributes depend on the actual SLF4J/Logback formatter/encoder configuration. **Inspect the actual JSON output**—never assume every `addKeyValue` lands at the root unmodified.
 
-Nếu ứng dụng chạy Boot 3.0–3.3, có thể dùng encoder JSON tương thích thay vì property `logging.structured.format.console`; không copy property trên rồi kết luận đã có structured log khi formatter chưa hỗ trợ.
+On Boot 3.0–3.3, use a compatible JSON encoder instead of `logging.structured.format.console`; do not paste that property and assume structured logging is active when the formatter ignores it.
 
-### 7.2. Filter tạo request ID và completion event
+### 7.2. Filter Generating Request ID and Completion Event
 
-`OncePerRequestFilter` dùng SLF4J fluent key–value API (2.x). Mã sau chỉ chạm metadata đã được allowlist, không đọc body hay nguyên path/query:
+`OncePerRequestFilter` using the SLF4J fluent key–value API (2.x). The code touches only allowlisted metadata—never reading bodies or raw paths/queries:
 
 ```java
 package example.orders.observability;
@@ -461,7 +461,7 @@ public final class RequestCompletionLogFilter extends OncePerRequestFilter {
                         event.addKeyValue("http.response.status_code", status)
                              .addKeyValue("outcome", outcome);
                     } else {
-                        // Container có thể chưa chuyển mặc định 200 sang 500.
+                        // Container may not have switched default 200 to 500 yet.
                         event.addKeyValue("outcome", "unhandled");
                     }
                     event.log("HTTP request processing finished");
@@ -474,21 +474,21 @@ public final class RequestCompletionLogFilter extends OncePerRequestFilter {
 }
 ```
 
-**Giải thích theo từng quyết định:**
+**Design rationale:**
 
-1. **`System.nanoTime()`** dùng đo elapsed monotonic; JSON logger tự ghi wall-clock timestamp từ logging event, không dùng `System.currentTimeMillis()` để tính duration khi đồng hồ hệ thống đổi.
-2. **UUID tự phát sinh** tránh tin `X-Request-ID` do client đưa. `X-Request-ID` trong response cho phép hỗ trợ khách hàng tra cứu. Nếu gateway đang phát ID đáng tin, cần thống nhất chính sách để không tạo hai ID không liên kết.
-3. **`MDC.put`/`remove`** gắn ngữ cảnh với thread khi xử lý sync; `remove` trong `finally` rất quan trọng vì servlet threads được tái sử dụng. Không gọi `MDC.clear()` tùy tiện vì có thể xóa trace context hoặc dữ liệu của framework khác.
-4. **`HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE`** lấy template `/v1/orders/{id}` khi MVC đã match. Khi security chặn trước MVC, route có thể là `unmatched`. Đây là lựa chọn riêng tư có chủ ý; nếu cần route chính xác cho 401, hãy có mapping từ gateway/security route có kiểm soát.
-5. **`returnedNormally`** không có nghĩa status 2xx: `@RestControllerAdvice` hoặc SecurityFilter có thể tạo 4xx/5xx rồi return bình thường. Khi exception thoát chain, mẫu không ghi status giả.
-6. **`response.getStatus()`** có ý nghĩa khi response đã được xử lý trong filter chain đồng bộ; với async/streaming mẫu **không ghi completion event**, vì thời điểm này chưa thực sự kết thúc. Phải bổ sung `AsyncListener`/instrumentation thích hợp, nếu không sẽ thiếu log cho request async.
-7. SLF4J `addKeyValue` tạo **structured key–value attributes**; JSON encoder cần được cấu hình để xuất attributes. Nếu dùng formatter văn bản thông thường, đầu ra có thể vẫn là text.
+1. **`System.nanoTime()`** measures monotonic elapsed time; the JSON logger supplies the wall-clock timestamp on the log event, avoiding negative or jumping durations from `System.currentTimeMillis()` clock adjustments.
+2. **Server-generated UUID** avoids trusting client-supplied `X-Request-ID`. Returning `X-Request-ID` in the response lets support correlate customer reports. If an upstream gateway generates trusted IDs, align on one policy so you do not create two disconnected identifiers.
+3. **`MDC.put`/`remove`** binds context to the thread during synchronous handling; `remove` inside `finally` is critical because servlet threads are pooled and reused. Never call `MDC.clear()` indiscriminately, as that can wipe trace context or other frameworks' data.
+4. **`HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE`** retrieves `/v1/orders/{id}` once MVC matches a handler. When security blocks a request before MVC, the route may be `unmatched`—an intentional privacy trade-off; if exact routes are needed for 401s, obtain them via controlled gateway or security-route mapping.
+5. **`returnedNormally`** does not imply 2xx: `@RestControllerAdvice` or `SecurityFilter` can emit 4xx/5xx and return normally. When an exception escapes the chain, the sample avoids logging a bogus status.
+6. **`response.getStatus()`** is meaningful when the response completes synchronously within the filter chain; for async or streaming requests the sample **skips the completion event** because the exchange is not finished yet. Add `AsyncListener` or appropriate instrumentation, or async requests will lack completion logs.
+7. SLF4J `addKeyValue` attaches **structured key–value attributes**; a JSON encoder must be configured to serialize them. With a plain-text formatter, output may remain unstructured text.
 
-Ở môi trường nhiều filter, kiểm `@Order` và dispatcher types để ghi một event cho mỗi request; không chỉ dựa vào tên `OncePerRequestFilter` để suy ra không bao giờ xảy ra trùng event khi có redispatch. Để đo kết quả đầy đủ qua async, cần lắng nghe `AsyncListener#onComplete`, `onTimeout`, `onError` và khi khởi động chu kỳ async mới (`onStartAsync`); callback chạy ở thread khác nên truyền các trường theo đối số/tracing context, không tin MDC cũ.
+In multi-filter setups, verify `@Order` and dispatcher types so each request emits one event; do not assume `OncePerRequestFilter` prevents duplicate logs across redispatches by name alone. To observe full async outcomes, attach `AsyncListener#onComplete`, `onTimeout`, `onError`, and `onStartAsync`; since callbacks run on different threads, pass fields explicitly or via tracing context rather than relying on stale MDC.
 
-### 7.3. Error handler: Problem Details và error code
+### 7.3. Error Handler: Problem Details and Error Codes
 
-Tạo domain exception có mã lỗi ổn định. Không đưa request body hoặc upstream response vào exception message:
+Create a domain exception with a stable code. Never embed request bodies or upstream payloads in exception messages:
 
 ```java
 package example.orders.api;
@@ -500,7 +500,7 @@ public final class PaymentProviderUnavailable extends RuntimeException {
 }
 ```
 
-Xử lý tại `@RestControllerAdvice`; một exception được chuyển thành HTTP `503` và một sự kiện lỗi đã phân loại:
+Handle it in `@RestControllerAdvice`; one exception maps to HTTP `503` and one classified error event:
 
 ```java
 package example.orders.api;
@@ -541,8 +541,8 @@ public class OrderErrorAdvice {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.SERVICE_UNAVAILABLE,
-            "Tạm thời không thể xử lý đơn hàng");
-        problem.setTitle("Dịch vụ phụ thuộc không sẵn sàng");
+            "Unable to process order right now");
+        problem.setTitle("Dependent service unavailable");
         problem.setType(URI.create(
             "https://api.example.test/problems/dependency-unavailable"));
         problem.setProperty("requestId", requestId);
@@ -554,33 +554,33 @@ public class OrderErrorAdvice {
 }
 ```
 
-Filter ghi **completion event** có status 503; advice ghi **một error event** với mã nguyên nhân, tạo hai loại thông tin khác nhau. Nếu hạ tầng đã có handler 5xx tập trung, hãy ghi lỗi tại **một** tầng có thẩm quyền và tránh lặp ở mỗi service method.
+The filter logs the **completion event** with status 503; the advice logs **one error event** with the cause code, capturing two distinct kinds of information. If infrastructure already has a centralized 5xx handler, log errors at **one** authoritative layer to avoid duplicates in every service method.
 
-Đây là **một exception handler có chủ đích**, không phải handler bắt tất cả `Exception` rồi đổi mọi tình huống thành 500/503. Trong hệ thống thật phải giữ semantics `400` validation, `401` authentication, `403` authorization, `404` resource, `409` idempotency/concurrency, `429` rate limit, và xử lý lỗi có thể phát sinh từ gateway/security filter ngoài MVC. Không phải tất cả đi qua `@RestControllerAdvice`.
+This is a **targeted exception handler**, not a catch-all `Exception` handler turning everything into 500/503. Production APIs must preserve semantics for `400` validation, `401` authentication, `403` authorization, `404` missing resources, `409` idempotency/concurrency, and `429` rate limits, as well as errors raised in gateways or security filters outside MVC—not everything passes through `@RestControllerAdvice`.
 
-### 7.4. Log lỗi 4xx vừa đủ
+### 7.4. Proportionate Logging for 4xx Errors
 
-Một số tình huống không cần stack trace:
+Several situations do not warrant stack traces:
 
-| Trường hợp | Response | Logging khuyến nghị |
+| Case | Response | Recommended Logging |
 |---|---|---|
-| Thiếu/expired token | `401` | Completion event, security reason code hữu hạn khi cần; không log token. |
-| Có token, thiếu scope | `403` | Completion event; có thể thêm security audit event đã kiểm quyền. |
-| Không có resource | `404` | Completion event ở INFO; tránh spam ERROR. |
-| Body JSON sai | `400` | Validation failure code; không log body có PII. |
-| Idempotency key xung đột | `409` | Contract/business code; không log raw key. |
-| Vượt rate limit | `429` | Completion event và metric counter; sampling/throttle log nếu bị flood. |
-| DB/downstream unavailable | `503` | Completion + error event, nguyên nhân đã phân loại. |
-| Lỗi lập trình không mong đợi | `500` | Error event phù hợp với stack trace đã được bảo vệ, alert theo rate. |
+| Missing/expired token | `401` | Completion event plus bounded security reason code if needed; never log token. |
+| Token present, missing scope | `403` | Completion event; optionally an access-controlled security audit event. |
+| Resource not found | `404` | Completion event at INFO; avoid ERROR log spam. |
+| Malformed JSON body | `400` | Validation failure code; never log bodies containing PII. |
+| Idempotency key conflict | `409` | Contract/business code; never log raw key. |
+| Rate limit exceeded | `429` | Completion event and metric counter; sample/throttle logs under flood. |
+| DB/downstream unavailable | `503` | Completion + error event with classified cause. |
+| Unexpected programming bug | `500` | Error event with protected stack trace, alerted by rate. |
 
-Đừng coi `4xx` từ một client là incident server mặc định. Với 403 do **phân quyền trên từng object**, log không được tiết lộ tenant/owner khác cho người không có quyền xem log.
+Do not treat a client's `4xx` as a server incident by default. For `403` caused by **object-level authorization**, logs must never reveal another owner or tenant to someone not authorized to read that data.
 
-### 7.5. Correlation với Micrometer Tracing/OpenTelemetry
+### 7.5. Correlating with Micrometer Tracing/OpenTelemetry
 
-Nếu ứng dụng cần liên kết log với distributed trace, có thể sử dụng Micrometer Tracing và bridge OpenTelemetry do Spring Boot quản lý dependency versions:
+To link logs with distributed traces, use Micrometer Tracing with the OpenTelemetry bridge managed by Spring Boot dependency versions:
 
 ```kotlin
-// build.gradle.kts (Spring Boot Gradle plugin và dependency management)
+// build.gradle.kts (Spring Boot Gradle plugin and dependency management)
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
@@ -588,7 +588,7 @@ dependencies {
 }
 ```
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 management:
@@ -600,27 +600,27 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ```
 
-Khi instrumentation được cấu hình đúng, log trong phạm vi span có thể có `traceId`/`spanId` qua MDC; tên trường JSON phụ thuộc encoder. Mức sampling 10% là **ví dụ**, không phải mặc định khuyến nghị; chọn theo khối lượng và nhu cầu điều tra. Trace không được export hoặc bị sampling bỏ có thể vẫn để lại request ID trong log. Không tự tạo MDC `traceId` bằng cách đọc header bất kỳ; dùng tracer/propagator để kiểm cấu trúc và quản lý context.
+When properly configured, logs inside an active span receive `traceId`/`spanId` via MDC; JSON field names depend on your encoder. A 10% sampling rate is an **example**, not a universal default; tune it to volume and debugging needs. Even if a trace is dropped by sampling or not exported, the request ID still remains in logs. Never populate MDC `traceId` manually from an arbitrary header; use the tracer/propagator to validate format and manage context.
 
-**Quan sát outbound:** HTTP client instrumentation có thể sinh span cho lời gọi dependency, nhưng structured logs của ứng dụng vẫn nên ghi event code/business decision nếu cần. Với OAuth Bearer hoặc cookie, không log raw request/response body và header từ downstream. Nếu dùng `WebClient`/CompletableFuture/@Async`, bảo đảm trace context được truyền qua scheduler/executor phù hợp; MDC truyền tay chỉ là giải pháp tạm và dễ rò giữa thread.
+**Outbound observability:** HTTP client instrumentation creates spans for dependency calls, while application structured logs should record business decisions or error codes when needed. For OAuth Bearer tokens or cookies, never log raw request/response bodies or headers from downstreams. When using `WebClient`, `CompletableFuture`, or `@Async`, propagate trace context via the proper scheduler/executor hooks; manual MDC copying is error-prone and leaks across threads.
 
-### 7.6. Ghi log khi response lớn hoặc stream
+### 7.6. Logging Large or Streamed Responses
 
-Không dùng `ContentCachingRequestWrapper`/`ContentCachingResponseWrapper` trên mọi request chỉ để “log body”; wrapper có thể sao chép dữ liệu lớn, tăng RAM, phá streaming và đòi `copyBodyToResponse()` để client vẫn nhận dữ liệu. Nếu buộc debug payload một endpoint:
+Never register `ContentCachingRequestWrapper`/`ContentCachingResponseWrapper` globally just to "log bodies"; wrappers copy large payloads, spike RAM, break streaming, and require `copyBodyToResponse()` so clients still receive data. If payload debugging is unavoidable on a single endpoint:
 
-- Chỉ bật tạm bằng feature flag trong môi trường/khu vực được kiểm soát.
-- Chỉ ghi field đã allowlist, hạn chế byte/record count, không cache body lớn.
-- Không ghi file upload, token, password, dữ liệu thanh toán hoặc response cá nhân.
-- Hết thời hạn debug phải tắt và xóa dữ liệu theo retention.
-- Có test chứng minh client vẫn nhận **đúng** response body, status và headers.
+- Enable temporarily via a feature flag in a controlled environment or scope.
+- Log only allowlisted fields, cap byte/record counts, and never buffer large bodies.
+- Exclude file uploads, tokens, passwords, payment data, and personal responses.
+- Turn it off when the debug window expires and purge data per retention rules.
+- Add tests verifying clients still receive the **exact** response body, status, and headers.
 
-Với upload/download và SSE, tốt hơn dùng metadata: `bytes_read`, `bytes_written`, `file_type` được kiểm, `duration_ms`, `stream.outcome`, `client_disconnected`, thay vì body. Nếu đo bytes bằng wrapper thì đo bytes **thực**, không tự suy từ `Content-Length`.
+For uploads, downloads, and SSE, log metadata instead: `bytes_read`, `bytes_written`, verified `file_type`, `duration_ms`, `stream.outcome`, and `client_disconnected` rather than bodies. If measuring bytes with a wrapper, measure **actual** bytes rather than trusting `Content-Length`.
 
-## 8. Logging xuyên service, retry và job bất đồng bộ
+## 8. Logging Across Services, Retries, and Async Jobs
 
-### 8.1. Outbound HTTP client
+### 8.1. Outbound HTTP Clients
 
-Một service gọi `inventory-api` nên có log phân loại riêng:
+A service calling `inventory-api` should emit classified outbound logs:
 
 ```json
 {
@@ -637,13 +637,13 @@ Một service gọi `inventory-api` nên có log phân loại riêng:
 }
 ```
 
-Đừng dùng raw URL có `?api_key=...` hoặc SKU nhạy cảm làm `http.route`. Nếu client retry nhiều lần, phân biệt **mỗi attempt** với **logical operation** để biết vì sao một request inbound tạo năm HTTP calls; log ở mức attempt có thể cần sampling để tránh quá nhiều sự kiện.
+Never put raw URLs with `?api_key=...` or sensitive SKUs into `http.route`. When clients retry, distinguish **each attempt** from the **logical operation** so you can see why one inbound request triggered five outbound calls; attempt-level logs may need sampling under heavy retries.
 
-Trong OpenAPI/REST contract, timeout/`429`/`503`/`Retry-After` quy định cách retry. Logging giúp phân tích retry amplification nhưng không quyết định idempotency. Với POST thay đổi trạng thái, phải dùng idempotency key/transaction phù hợp để ngăn tác động lặp khi client retry sau timeout.
+In the OpenAPI/REST contract, timeouts, `429`, `503`, and `Retry-After` govern retry behavior. Logging helps analyze retry amplification but does not enforce idempotency. State-changing POSTs require idempotency keys and transactions to prevent duplicate side effects after timeouts.
 
-### 8.2. Job dài và tách HTTP request khỏi tác vụ
+### 8.2. Long-Running Jobs and Separating HTTP Requests from Tasks
 
-`POST /v1/report-jobs` trả `202 Accepted` sau khi enqueue bền vững. HTTP request có completion event:
+`POST /v1/report-jobs` returns `202 Accepted` after durably enqueuing work. The HTTP request emits a completion event:
 
 ```json
 {
@@ -656,7 +656,7 @@ Trong OpenAPI/REST contract, timeout/`429`/`503`/`Retry-After` quy định cách
 }
 ```
 
-Worker sau đó log riêng:
+Later, the worker logs separately:
 
 ```json
 {
@@ -670,21 +670,21 @@ Worker sau đó log riêng:
 }
 ```
 
-Không sửa log của request `202` thành lỗi chỉ vì job thất bại sau đó; `202` phản ánh **đã nhận công việc**, không hứa thành công. Liên kết job với request đầu bằng `job.id` hoặc trace link/context theo thiết kế; status API của job phải dùng xác thực/ủy quyền tenant, không coi job ID trong log là quyền đọc dữ liệu.
+Do not retroactively rewrite the `202` log as an error just because the job later failed; `202` truthfully reflects **work accepted**, not guaranteed completion. Link the job to the originating request via `job.id` or an appropriate trace link/context; the job status endpoint must enforce authentication and tenant authorization—never treat a job ID from logs as permission to read data.
 
-### 8.3. Ứng dụng nhiều instance
+### 8.3. Multi-Instance Applications
 
-Mỗi replica ghi stdout JSON, collector tập hợp vào hệ thống tập trung; lưu `service.instance.id`/`pod` nếu có nhưng không dựa duy nhất vào hostname để correlation. Không dùng in-memory queue làm nơi duy nhất giữ log quan trọng vì instance crash có thể mất sự kiện. Với security/compliance audit cần độ bền và bảo đảm ghi phù hợp quy định; **application logs thường là best effort**, không được xem là audit ledger bất biến hay hệ thống giao dịch chính.
+Each replica writes stdout JSON and a collector ships it to centralized storage; record `service.instance.id`/pod if available, but do not rely solely on hostnames for correlation. Never use an in-memory queue as the only store for critical logs because a crash loses events. Security and compliance audits require durability guarantees; **application logs are normally best-effort** and must not serve as an immutable audit ledger or primary system of record.
 
-Nếu collector mất kết nối, ứng dụng cần backpressure/buffer bounded, tránh để log pipeline làm cạn heap/disk hoặc chặn mọi request. Quyết định rõ chế độ fail-safe cho audit sự kiện bắt buộc khác với application debug log.
+If the collector disconnects, enforce bounded buffers and backpressure so the logging pipeline neither exhausts heap/disk nor blocks all requests. Clearly distinguish fail-safe modes for mandatory audit records from best-effort application debug logs.
 
-## 9. Đưa logging vào kiểm thử
+## 9. Bringing Logging Under Automated Test
 
-Test HTTP status/JSON chưa đủ để biết log có thể dùng để chẩn đoán. Trái lại, kiểm log chỉ tìm chuỗi `"error"` không chứng minh schema hay tính bảo mật. Cần test ở đúng lớp.
+Testing HTTP status codes and JSON bodies alone does not prove logs are usable for diagnostics. Conversely, grepping logs for `"error"` proves neither schema compliance nor security. Test at the proper layers.
 
-### 9.1. Test request ID tại HTTP boundary
+### 9.1. Testing Request IDs at the HTTP Boundary
 
-Giả sử ứng dụng đã đăng ký `RequestCompletionLogFilter` và có endpoint test `GET /v1/health` công khai. Dùng Spring Boot + MockMvc:
+Assume the app registers `RequestCompletionLogFilter` and exposes a public test endpoint `GET /v1/health`. Using Spring Boot + MockMvc:
 
 ```java
 package example.orders.observability;
@@ -718,24 +718,24 @@ class RequestIdIntegrationTest {
 }
 ```
 
-Đoạn test kiểm header và generation; không khẳng định log JSON có đủ trường. Khi route có Spring Security, test phải cấu hình endpoint `/v1/health` public hoặc cấp principal test đúng. Sự kiện completion có thể được kiểm riêng bằng Logback `ListAppender`/test appender hoặc capture stdout JSON: parse từng dòng bằng Jackson, tìm `event.name`/`request.id`/`http.response.status_code` và so với HTTP response. Test nên tìm **sự kiện theo request ID**, không phụ thuộc thứ tự log bất kỳ của application context.
+This test verifies the header and ID generation; it does not assert that JSON logs contain all fields. When Spring Security is active, configure `/v1/health` as public or supply a valid test principal. Verify completion events separately using a Logback `ListAppender`/test appender or captured stdout JSON: parse each line with Jackson, inspect `event.name`/`request.id`/`http.response.status_code`, and match against the HTTP response. Locate **events by request ID** rather than relying on fragile log ordering across the application context.
 
-### 9.2. Test error mapping và không rò dữ liệu
+### 9.2. Testing Error Mapping and Leak Prevention
 
-Tạo fixture service ném `PaymentProviderUnavailable`, gọi `POST /v1/orders`. Kiểm:
+Create a service fixture that throws `PaymentProviderUnavailable` and invoke `POST /v1/orders`. Verify:
 
-1. HTTP response là `503` với `application/problem+json`, không có stack trace, token hay upstream body.
-2. `X-Request-ID` bằng `requestId` trong Problem Details.
-3. Có đúng một `http.server.request.completed` với `status_code=503`, `duration_ms>=0`; có một `http.server.exception` với `error.code=DEPENDENCY_UNAVAILABLE`.
-4. Không có log raw `Authorization`, `Cookie`, request/response body hay query chứa secret.
-5. Status `401`/`403` do security filter **cũng** có completion event, không bị log thành `200`.
-6. Validation `400` và resource `404` được ghi với level/policy tương ứng, không tự động có stack trace ERROR.
+1. The HTTP response is `503` with `application/problem+json` and no stack trace, token, or upstream body.
+2. `X-Request-ID` equals `requestId` in Problem Details.
+3. Exactly one `http.server.request.completed` event has `status_code=503` and `duration_ms>=0`; one `http.server.exception` event has `error.code=DEPENDENCY_UNAVAILABLE`.
+4. No log contains raw `Authorization`, `Cookie`, request/response bodies, or queries with secrets.
+5. `401`/`403` rejections from the security filter **also** emit completion events rather than logging `200`.
+6. Validation `400` and missing-resource `404` are logged at their configured level/policy without automatic ERROR stack traces.
 
-Ví dụ một assertion ý tưởng (cần test appender lưu danh sách event có field key-value):
+Conceptual assertion example (requires a test appender storing parsed key-value events):
 
 ```java
-// Pseudocode: events là các sự kiện đã parse từ JSON formatter.
-// Đặt status theo HTTP response thực, so request.id để tránh test lẫn log.
+// Pseudocode: events are records parsed from the JSON formatter output.
+// Assert status matches the real HTTP response, matching request.id to avoid cross-test noise.
 var complete = events.stream()
     .filter(e -> "http.server.request.completed".equals(e.name()))
     .filter(e -> expectedRequestId.equals(e.requestId()))
@@ -746,40 +746,40 @@ assertThat(complete.durationMs()).isGreaterThanOrEqualTo(0);
 assertThat(events).noneMatch(e -> e.serialized().contains("Bearer secret"));
 ```
 
-Đây là pseudocode hướng dẫn, **không phải API của Jackson/Logback**. Khi triển khai, dùng `ListAppender<ILoggingEvent>` hoặc captured JSON để truy cập event và kiểm đúng schema/encoder theo phiên bản thư viện thực tế.
+This is illustrative pseudocode, **not a Jackson/Logback API**. In real code, use `ListAppender<ILoggingEvent>` or captured JSON output to inspect events and assert schema/encoder behavior for your actual library versions.
 
-### 9.3. Test các tình huống dễ bị bỏ sót
+### 9.3. Commonly Missed Edge Cases to Test
 
-| Tình huống | Cần chứng minh |
+| Scenario | Must Prove |
 |---|---|
-| 200, 201, 204 | Một completion event/request; không ghi body. |
-| 400 JSON invalid | Filter ghi status thật; không lưu raw JSON. |
-| 401 JWT thiếu/hết hạn | Security filter vẫn được quan sát, không log Bearer. |
-| 403 scope/owner/tenant | Không lộ người sở hữu/tenant của object bị từ chối. |
-| 404 resource/unmatched route | Route không chứa raw ID/secret query. |
-| 409 idempotency conflict | Không log raw idempotency key hoặc nhân đôi side effect. |
-| 429 do gateway | Log gateway có trạng thái và correlation; app có thể chưa thấy request. |
-| 500 exception trước khi set status | Không ghi `status=200` giả; container/gateway log status cuối. |
-| 503 do downstream timeout | Error code, dependency name, duration đúng; không log body đối tác. |
-| Async `Callable`/`DeferredResult` | Completion khi async kết thúc, không log ngay lúc filter return. |
-| Streaming/SSE/file | Ghi lifecycle/bytes được đo, handle client disconnect; không buffer toàn body. |
-| Retry/duplicate request | Phân biệt request ID với idempotency key và attempt. |
-| Header/query chứa newline | JSON encoder escape, field nguy hiểm không đi vào log. |
-| Lưu lượng lớn | Log không gây chặn request, disk/collector không vượt quota. |
-| Thread pool tái sử dụng | MDC request ID được dọn, không lẫn request kế tiếp. |
-| Một request qua 3 service | Trace context liên kết được, IDs và version đủ tra cứu. |
+| 200, 201, 204 | One completion event per request; no body logged. |
+| 400 invalid JSON | Filter logs actual status; does not save raw JSON. |
+| 401 missing/expired JWT | Security filter still observed; Bearer token never logged. |
+| 403 scope/owner/tenant | Does not reveal owner/tenant of the denied object. |
+| 404 missing resource / unmatched route | Route contains no raw ID or secret query params. |
+| 409 idempotency conflict | Does not log raw idempotency key or duplicate side effects. |
+| 429 from gateway | Gateway logs carry status and correlation; app may not see the request. |
+| 500 exception before status is set | Does not log fake `status=200`; container/gateway logs final status. |
+| 503 from downstream timeout | Error code, dependency name, and duration accurate; no partner body logged. |
+| Async `Callable`/`DeferredResult` | Completion logged when async finishes, not when filter returns early. |
+| Streaming/SSE/files | Lifecycle/measured bytes logged, client disconnect handled; no full-body buffering. |
+| Retries / duplicate requests | Distinguishes request ID from idempotency key and attempt number. |
+| Headers/queries with newlines | JSON encoder escapes control chars; dangerous fields excluded. |
+| High load | Logging does not block requests or exceed disk/collector quotas. |
+| Reused thread pool | MDC request ID cleaned up, never leaks to the next request. |
+| Request across 3 services | Trace context links hops; IDs and versions suffice for lookup. |
 
-### 9.4. Kiểm thử tải và quan sát vận hành
+### 9.4. Load Testing and Pipeline Observability
 
-Tạo tải có các nhóm: `GET` nhanh, `POST` xử lý nghiệp vụ, `401` spam, `429`, dependency timeout, upload và job. So sánh latency/p95, CPU, bytes log mỗi request, throughput collector, tỷ lệ drop và độ trễ ingestion **trước/sau** bật JSON logging. Một event có cấu trúc vẫn có chi phí serialize, I/O và lưu trữ.
+Generate mixed load: fast `GET`s, business `POST`s, `401` floods, `429`s, dependency timeouts, uploads, and background jobs. Compare p95 latency, CPU, log bytes per request, collector throughput, drop rate, and ingestion lag **before and after** enabling JSON logging. Even structured events incur serialization, I/O, and storage costs.
 
-SLO cho pipeline log phải tách với SLO của API: **API error rate** không nhất thiết tăng khi collector hỏng, nhưng mất log là vấn đề khả năng điều tra. Kiểm logging policy khi backend log không sẵn sàng: buffer bounded, giảm sampling hợp lý, ưu tiên error/security events và cảnh báo tỉ lệ drop.
+Keep logging-pipeline SLOs separate from API SLOs: **API error rates** do not necessarily rise when a collector breaks, yet losing logs blinds incident response. Verify logging behavior when the backend is unavailable: bounded buffers, sensible sampling backoff, priority retention for error/security events, and alerts on drop rates.
 
-## 10. Quy tắc truy vấn, retention và dashboard
+## 10. Querying, Retention, and Dashboards
 
-### 10.1. Tìm một request thất bại
+### 10.1. Finding a Failed Request
 
-Người dùng gửi `X-Request-ID=req-123` cho support. Một câu truy vấn log minh họa (pseudo filter DSL):
+A user sends `X-Request-ID=req-123` to support. Illustrative log query (pseudo filter DSL):
 
 ```text
 service.name = "orders-api"
@@ -787,60 +787,60 @@ AND request.id = "req-123"
 ORDER BY @timestamp ASC
 ```
 
-Kết quả lý tưởng có completion event, optional error event, outbound dependency events và trace ID để mở trace. Không cấp support quyền tìm log của mọi tenant nếu không cần; dùng access control, audit truy cập và chỉ trích xuất dữ liệu theo mục đích hỗ trợ.
+Ideally this returns the completion event, optional error event, outbound dependency events, and trace ID to open the trace. Do not grant support blanket access to every tenant's logs unnecessarily; enforce access control, access auditing, and purpose-limited data extraction.
 
-### 10.2. Dashboard hữu ích
+### 10.2. Useful Dashboards
 
-- Tỷ lệ HTTP `5xx`/`4xx` theo `http.route` và `service.version`.
-- `p95`/`p99` request duration từ metrics/traces; nếu tính từ logs, phải xét sampling và dữ liệu mất.
-- Top `error.code`, phụ thuộc nào gây nhiều `503` nhất, timeout rate.
-- Tỷ lệ `401`/`403`/`429` theo route/security policy trong giới hạn riêng tư.
-- Số lần log dropped, ingestion lag, kích thước log/ngày, collector saturation.
-- Tỷ lệ request có `request.id` và `trace.id`; correlation coverage sau deploy.
-- Lỗi có tăng ngay khi thay `service.version` hay cấu hình gateway không?
+- HTTP `5xx`/`4xx` rates by `http.route` and `service.version`.
+- `p95`/`p99` request duration from metrics/traces; if computed from logs, account for sampling and drops.
+- Top `error.code` values, which dependency triggers the most `503`s, and timeout rates.
+- `401`/`403`/`429` rates by route/security policy within privacy limits.
+- Dropped log counts, ingestion lag, daily log volume, and collector saturation.
+- Percentage of requests with `request.id` and `trace.id`; correlation coverage after deploys.
+- Whether error spikes coincide with `service.version` or gateway configuration changes.
 
-**Cardinality:** `route=/v1/orders/{id}` tốt hơn `/v1/orders/ord-1001` cho aggregation. Error codes nên là enum hữu hạn; không đưa exception message thô vào nhóm dashboard vì mỗi message có thể riêng.
+**Cardinality:** `route=/v1/orders/{id}` beats `/v1/orders/ord-1001` for aggregation. Error codes should come from a bounded enum; never group dashboards by raw exception messages since every message can vary.
 
-### 10.3. Retention và chống rò
+### 10.3. Retention and Leak Prevention
 
-- Phân tầng retention: debug ngắn, application log theo mục đích điều tra, security audit theo nghĩa vụ tổ chức. Không tự mặc định tất cả log giữ vô hạn.
-- Mã hóa đường truyền tới collector và dữ liệu lưu trữ theo môi trường, IAM/RBAC hạn chế người xem.
-- Có chính sách xóa/giảm dữ liệu, mask/pseudonymization nếu thật sự phải lưu user identifier; kiểm khả năng suy ngược.
-- Tách audit log cần độ tin cậy/pháp lý cao khỏi application debug log và DB business record.
-- Thiết lập cảnh báo nếu logging pipeline bắt đầu ghi `Authorization`, `Cookie` hoặc dữ liệu định danh ngoài allowlist.
-- Không thay logging contract mà không cập nhật dashboards/alerts và kiểm truy vấn downstream.
+- Tier retention: short for debug logs, investigation-scoped for application logs, policy-mandated for security audits. Never keep all logs forever by default.
+- Encrypt transport to collectors and storage at rest per environment, restricting viewers with IAM/RBAC.
+- Enforce deletion/minimization policies and mask or pseudonymize user identifiers if genuinely required, evaluating re-identification risk.
+- Separate high-durability/compliance audit logs from application debug logs and business DB records.
+- Alert if the logging pipeline starts emitting `Authorization`, `Cookie`, or non-allowlisted identifiers.
+- Never change the logging contract without updating dashboards, alerts, and downstream queries.
 
-## 11. Các sai lầm phổ biến và cách sửa
+## 11. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `log.info("request: {}", request)` | `toString()` có thể thiếu dữ liệu hoặc lộ thông tin; khó parse. | Chỉ field allowlist, định dạng JSON cố định. |
-| Ghi raw URI/query | Rò ID/token và tăng cardinality. | Route template + correlation ID. |
-| Ghi `Authorization`/cookies/body | Lộ credential/PII vào log backend. | Không ghi mặc định; dùng loại sự kiện/mã lỗi. |
-| Mọi 4xx đều ERROR + stack | Spam, tốn chi phí, che lỗi server thật. | Completion INFO; error/security audit theo policy. |
-| Ghi stack ở mọi tầng | Một lỗi nhân 5–10 stack, khó phân tích. | Một handler chính ghi cause đã kiểm soát. |
-| Dùng `Date.now()`/wall clock tính elapsed | Đồng hồ đồng bộ có thể khiến thời gian âm hoặc nhảy. | `System.nanoTime()`/monotonic timer. |
-| Filter `finally` ghi 200 khi exception chưa handle | Dashboard báo thành công sai sự thật. | Ghi `outcome=unhandled`, chỉ ghi status khi xác định. |
-| Kết thúc log ngay sau `doFilter` cho async | Log sớm hoặc thiếu final status. | AsyncListener/hooks/tracing. |
-| Không dọn MDC | Lẫn request ID sang thread/request khác. | `remove` trong finally, truyền context đúng. |
-| Tin client gửi `X-Request-ID` bất kỳ | Log injection, giả mạo correlation, ID quá dài. | Generate hoặc validate từ trusted gateway. |
-| Match route bằng raw path | Mỗi order/user thành một “endpoint” riêng. | Framework route template, fallback an toàn. |
-| JSON chỉ là một chuỗi trong `message` | Collector khó index/truy vấn theo field. | Structured encoder và kiểm output thực. |
-| Bật body capture toàn cục | OOM, phá streaming, rò PII. | Metadata-only và debug allowlist có TTL. |
-| Log theo “mỗi retry” nhưng không ghi attempt | Không biết retry storm hay request logic. | `attempt`, trace/span, logical operation ID. |
-| Coi log là sổ giao dịch chính | Log có thể drop khi collector lỗi. | DB/outbox/audit ledger cho dữ liệu bắt buộc. |
+| `log.info("request: {}", request)` | `toString()` may omit details or leak secrets; hard to parse. | Allowlisted fields only in a fixed JSON schema. |
+| Logging raw URI/query | Leaks IDs/tokens and blows up cardinality. | Route template + correlation ID. |
+| Logging `Authorization`/cookies/bodies | Exposes credentials/PII in the log backend. | Omit by default; log event type and error code. |
+| Logging every 4xx as ERROR + stack | Noise, cost, and hides real server bugs. | INFO completion; error/security audit per policy. |
+| Logging stack traces at every layer | One fault repeats 5–10 stacks, cluttering analysis. | One authoritative handler logs scrubbed causes. |
+| Using `Date.now()`/wall clock for elapsed time | Clock sync jumps can yield negative or skewed durations. | `System.nanoTime()` / monotonic timer. |
+| Filter `finally` logs 200 on unhandled exceptions | Dashboards falsely show success. | Log `outcome=unhandled`; log status only when known. |
+| Completing log right after `doFilter` for async | Logs prematurely or misses final status. | `AsyncListener` / lifecycle hooks / tracing. |
+| Forgetting to clear MDC | Leaks request IDs across pooled threads/requests. | `remove` in `finally` plus proper context propagation. |
+| Trusting arbitrary client `X-Request-ID` | Log injection, spoofed correlation, oversized IDs. | Generate server-side or validate from trusted gateway. |
+| Matching routes by raw path | Every order/user becomes a separate "endpoint." | Framework route template with safe fallback. |
+| JSON is just a string inside `message` | Collector struggles to index/query fields. | Structured encoder verified against real output. |
+| Enabling global body capture | OOMs, breaks streaming, leaks PII. | Metadata-only logging and TTL-bound debug allowlists. |
+| Logging "per retry" without `attempt` | Cannot tell retry storms from logical requests. | Include `attempt`, trace/span, and logical operation ID. |
+| Treating logs as the primary ledger | Logs can drop when collectors fail. | Use DB/outbox/audit ledger for mandatory records. |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Thiết kế event schema
+### Exercise 1 — Event Schema Design
 
-Thiết kế schema log cho `GET /v1/orders/{id}`, `POST /v1/orders` và `POST /v1/report-jobs`. Với mỗi endpoint, xác định field bắt buộc và tùy chọn, enum `outcome`, status, error code, request/trace ID, version, route, duration và điều tuyệt đối không ghi. Trả lời vì sao `orderId` và toàn bộ `?filter=...` không nên là metric label.
+Design log schemas for `GET /v1/orders/{id}`, `POST /v1/orders`, and `POST /v1/report-jobs`. For each endpoint, define required and optional fields, `outcome` enum values, status, error codes, request/trace IDs, version, route, duration, and strictly forbidden data. Explain why `orderId` and full `?filter=...` strings must not become metric labels.
 
-**Đầu ra mong đợi:** ít nhất ba JSON event hợp lệ, một bảng mô tả field/kiểu/ý nghĩa và bộ quy tắc mask.
+**Expected output:** at least three valid JSON events, a table describing field/type/meaning, and a masking rule set.
 
-### Bài 2 — Xử lý một request 503
+### Exercise 2 — Investigating a 503 Request
 
-Client nhận `503` và `X-Request-ID=req-501`. Logs có:
+A client receives `503` and `X-Request-ID=req-501`. Logs show:
 
 ```text
 http.server.request.completed: req-501, POST /v1/orders, 503, 987ms
@@ -848,11 +848,11 @@ http.client.request.completed: req-501, payment-api, 504, 900ms
 http.server.exception: req-501, PAYMENT_PROVIDER_TIMEOUT
 ```
 
-Hãy tái dựng timeline, phân biệt lỗi provider timeout với lỗi input client, thiết kế Problem Details trả về và giải thích tại sao **không** gửi nội dung exception/payment body cho client. Thêm retry policy idempotent cho POST để tránh trùng đơn.
+Reconstruct the timeline, distinguish provider timeout from invalid client input, design the returned Problem Details payload, and explain why you **must not** send raw exception or payment bodies to the client. Add an idempotent retry policy for POST to prevent duplicate orders.
 
-### Bài 3 — Sửa logging filter
+### Exercise 3 — Fixing a Logging Filter
 
-Cho đoạn mã:
+Given:
 
 ```java
 try {
@@ -865,68 +865,68 @@ try {
 }
 ```
 
-Hãy xác định tối thiểu **sáu** vấn đề: raw URL, credential, status có thể giả, không có duration, route template, request ID, async lifecycle, duplicate dispatch, không có structured format. Viết lại bằng filter ở mục 7, thêm test 200, 401, exception chưa handle và request dùng thread pool tái sử dụng.
+Identify at least **six** defects: raw URL, leaked credential, potentially bogus status, missing duration, missing route template, missing request ID, async lifecycle bug, duplicate dispatch risk, and lack of structured format. Rewrite it using the filter from Section 7, and add tests for 200, 401, unhandled exceptions, and reused thread-pool requests.
 
-### Bài 4 — Kiểm chứng JSON formatter
+### Exercise 4 — Verifying the JSON Formatter
 
-Bật JSON logging ở Spring Boot phù hợp phiên bản. Gửi hai request có request IDs và trạng thái khác nhau. Capture stdout hoặc test appender, parse từng dòng thành JSON, xác nhận field có **kiểu** đúng (status integer, duration numeric), route không chứa ID/raw query, request ID match response, token không xuất hiện. Nêu cách phát hiện nếu `addKeyValue` không được encoder xuất ra.
+Enable JSON logging for your Spring Boot version. Send two requests with distinct request IDs and statuses. Capture stdout or use a test appender, parse each line as JSON, and assert exact **field types** (integer status, numeric duration), routes free of IDs/raw queries, request ID matching the response, and absence of tokens. Explain how to detect if `addKeyValue` attributes are omitted by the encoder.
 
-### Bài 5 — Async và job
+### Exercise 5 — Async and Background Jobs
 
-Thiết kế `POST /v1/report-jobs` trả `202`, worker thất bại sau 30 giây và client poll `GET /v1/report-jobs/{id}`. Viết ít nhất bốn event thuộc hai vòng đời HTTP và job, nêu `job.id` liên kết thế nào và vì sao status 202 ban đầu **không chuyển thành 500** sau khi job thất bại. Với streaming response, xác định hook nào sẽ ghi log cuối và phân biệt client disconnect.
+Design `POST /v1/report-jobs` returning `202`, where the worker fails after 30 seconds and the client polls `GET /v1/report-jobs/{id}`. Write at least four events spanning the HTTP and job lifecycles, describe how `job.id` links them, and explain why the initial `202` status **does not change to `500`** after the job fails. For streaming responses, identify the final logging hook and how client disconnects are distinguished.
 
-### Bài 6 — Chính sách privacy và storage
+### Exercise 6 — Privacy and Storage Policy
 
-Nhóm hệ thống muốn log toàn bộ request/response body để hỗ trợ lỗi thanh toán. Hãy phản biện bằng threat model và đề xuất schema thay thế: endpoint template, operation ID, field count, payload byte size, error code, dependency status, request ID. Đưa ra retention, IAM/RBAC, kiểm tra tự động token leak, cost/quota và cơ chế debug có TTL.
+A team wants to log full request/response bodies to debug payment errors. Counter with a threat model and propose an alternative schema: endpoint template, operation ID, field count, payload byte size, error code, dependency status, and request ID. Specify retention, IAM/RBAC, automated token-leak checks, cost/quotas, and a TTL-limited debug toggle.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao JSON log có trường `payload` chứa toàn body vẫn có thể là thiết kế không an toàn?
-2. `request.id` và `trace.id` giống và khác ở phạm vi nào?
-3. Tại sao phải log route template thay vì raw URI chứa ID?
-4. Khi `chain.doFilter` ném exception trước khi container đổi status, điều gì sai nếu filter ghi 200?
-5. `@RestControllerAdvice` có xử lý được mọi lỗi từ Spring Security/gateway không?
-6. Tại sao `MDC.remove()` phải nằm trong `finally`?
-7. `202 Accepted` của request tạo job liên hệ thế nào với event `job.failed` sau đó?
-8. Có nên ghi mọi `401` với stack trace ERROR không? Khi nào cần audit event riêng?
-9. `Content-Length` có chứng minh số bytes response thực được truyền không?
-10. Vì sao một client có thể cung cấp request ID nhưng server không nên tin vô điều kiện?
-11. Structured logging có thay metrics và distributed tracing không?
-12. Làm sao test encoder xuất JSON đúng schema thay vì chỉ test nội dung message?
+1. Why can a JSON log containing the entire body in a `payload` field still be an unsafe design?
+2. How do `request.id` and `trace.id` compare and differ in scope?
+3. Why log route templates instead of raw URIs containing IDs?
+4. If `chain.doFilter` throws before the container updates the status, what goes wrong if the filter logs 200?
+5. Can `@RestControllerAdvice` handle every error from Spring Security or the gateway?
+6. Why must `MDC.remove()` sit inside `finally`?
+7. How does `202 Accepted` on a job-creation request relate to a subsequent `job.failed` event?
+8. Should every `401` log an ERROR stack trace? When is a separate audit event warranted?
+9. Does `Content-Length` prove how many response bytes were actually transmitted?
+10. Why might a client supply a request ID while the server must not trust it unconditionally?
+11. Does structured logging replace metrics and distributed tracing?
+12. How do you test that the encoder emits JSON matching the schema rather than only checking the log message text?
 
-**Tiêu chí đánh giá:** Thiết kế thành công phải phát ra event dùng được để điều tra sự cố; có correlation và HTTP status chính xác; không lộ credential/PII; xử lý đúng 4xx/5xx/async; đo được chi phí logging và có test tự động.
+**Evaluation criteria:** A successful design emits events usable for incident investigation; maintains accurate correlation and HTTP status; leaks no credentials or PII; handles 4xx/5xx/async properly; controls logging cost; and includes automated tests.
 
-## 13. Checklist trước khi vận hành
+## 13. Pre-Production Checklist
 
-- [ ] Có schema event được quản lý version; field names/types nhất quán trong các service.
-- [ ] Có request ID trả về client và liên kết log; trace context được lan truyền bằng instrumentation tin cậy.
-- [ ] Completion event ghi HTTP method, route template, status **khi đã xác định**, duration monotonic.
-- [ ] Lỗi có code/type hữu hạn; HTTP Problem Details dùng thông điệp an toàn và request ID.
-- [ ] Security 401/403, validation 400, rate 429, lỗi 5xx được quan sát ở đúng tầng.
-- [ ] Không ghi Authorization/Cookie/Set-Cookie, secrets, raw body, raw URI/query có token.
-- [ ] Không log exception stack nhiều lần; stack cần được bảo vệ khỏi PII/token trong message.
-- [ ] Không tạo metric labels từ request ID, user ID, order ID hoặc message tự do.
-- [ ] MDC được dọn; async/reactive/stream lifecycle có hooks tương ứng và test riêng.
-- [ ] JSON encoder được test bằng output thực, correlation qua gateway/downstream có thể truy vấn.
-- [ ] Đã test request và response với 2xx/4xx/5xx, exception trước status, retry và client disconnect.
-- [ ] Có giới hạn bytes/log, sampling/throttling hợp lý, monitoring drop/ingestion lag.
-- [ ] Retention, mã hóa, RBAC/audit truy cập và cơ chế xóa được xác định.
-- [ ] Dashboard và alert theo route/status/error code, không dựa vào việc parse text message.
+- [ ] Event schema is versioned; field names and types are consistent across services.
+- [ ] Request ID is returned to clients and correlated in logs; trace context propagates via trusted instrumentation.
+- [ ] Completion events log HTTP method, route template, status **only when determined**, and monotonic duration.
+- [ ] Errors have bounded codes/types; HTTP Problem Details return safe messages and request IDs.
+- [ ] Security 401/403, validation 400, rate-limit 429, and 5xx errors are observed at the right layers.
+- [ ] No logging of `Authorization`/`Cookie`/`Set-Cookie`, secrets, raw bodies, or raw URIs/queries containing tokens.
+- [ ] Exception stacks are not logged repeatedly; stack messages are protected from PII/tokens.
+- [ ] No metric labels created from request IDs, user IDs, order IDs, or free-form messages.
+- [ ] MDC is cleaned up; async, reactive, and streaming lifecycles have dedicated hooks and tests.
+- [ ] JSON encoder is tested on real output; correlation across gateway and downstreams is queryable.
+- [ ] Tested across 2xx/4xx/5xx, exceptions before status commit, retries, and client disconnects.
+- [ ] Log byte limits, sampling/throttling, drop monitoring, and ingestion-lag alerts are in place.
+- [ ] Retention, encryption, RBAC/access auditing, and deletion mechanisms are defined.
+- [ ] Dashboards and alerts query by route/status/error code rather than parsing text messages.
 
-## 14. Kết luận và nguồn tham khảo
+## 14. Conclusion and References
 
-Trong REST API, log có cấu trúc giúp trả lời **request nào, ở đâu, trả HTTP status nào, mất bao lâu và thất bại vì loại nguyên nhân nào**. Việc đo đúng vòng đời HTTP, dùng correlation qua request/trace ID và lọc bỏ credential/PII quan trọng ngang khả năng ghi JSON. Công cụ logging phải được kiểm cùng security filter, exception handling, distributed calls, async và payload lớn; nếu không log có thể “đẹp” nhưng phản ánh sai sự thật.
+In REST APIs, structured logging answers **which request, where, with what HTTP status, how long it took, and what category of failure occurred**. Capturing the HTTP lifecycle accurately, correlating via request and trace IDs, and excluding credentials/PII matter just as much as writing JSON. Test logging alongside security filters, exception handling, distributed calls, async execution, and large payloads; otherwise logs may look tidy while misrepresenting reality.
 
-Tài liệu hữu ích để đối chiếu khi triển khai:
+Useful reference documentation:
 
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — định nghĩa attributes và event names cho HTTP/tracing.
-- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) — log records, severity, resource và trace correlation.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/) — `traceparent`, `tracestate` và lan truyền context.
-- [SLF4J Manual](https://www.slf4j.org/manual.html) — fluent logging, key–value và MDC.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — logging configuration và structured logging theo phiên bản.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Tracing, metrics, instrumentation.
-- [Spring Framework — Servlet Filters](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html) — `OncePerRequestFilter` và xử lý request qua filter.
-- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html) — `ProblemDetail`, exception handling.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — status/method và semantics response.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — định dạng lỗi HTTP.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — events, log injection, dữ liệu cần tránh và operational security.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — standard attribute and event names for HTTP and tracing.
+- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) — log records, severity, resources, and trace correlation.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/) — `traceparent`, `tracestate`, and context propagation.
+- [SLF4J Manual](https://www.slf4j.org/manual.html) — fluent logging, key–value pairs, and MDC.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — logging configuration and structured logging by version.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html) — Micrometer Tracing, metrics, and instrumentation.
+- [Spring Framework — Servlet Filters](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html) — `OncePerRequestFilter` and filter request handling.
+- [Spring Framework — Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html) — `ProblemDetail` and exception handling.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — status/method semantics and responses.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — HTTP error response format.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — events, log injection, excluded data, and operational security.

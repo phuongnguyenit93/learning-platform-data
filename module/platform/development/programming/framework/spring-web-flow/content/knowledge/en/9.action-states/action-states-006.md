@@ -1,20 +1,20 @@
-# Ánh xạ giá trị trả về thành sự kiện kết quả trong Spring Web Flow
+# Mapping Return Values to Outcome Events in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một `action-state` gọi service hoặc action rồi quyết định đi tiếp dựa trên **kết quả thực thi**. Method Java có thể trả về `String`, `Boolean`, `Enum` hoặc một đối tượng nghiệp vụ. Nhưng transition của flow được kích hoạt bởi **event**, vì vậy Spring Web Flow cần ánh xạ giá trị trả về thành một event ID.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), an `action-state` invokes a service or action and then decides how to proceed based on the **execution outcome**. A Java method can return a `String`, `Boolean`, `Enum`, or a business object. However, flow transitions are triggered by **events**, so Spring Web Flow must map the return value into an event ID.
 
-Ví dụ, service kiểm tra chỗ trống có thể trả `true` hoặc `false`. Flow có thể hiểu hai kết quả đó thành event `yes` và `no` để chọn bước tiếp theo. Một service tạo đơn hàng trả về `OrderConfirmation` thì thường được ánh xạ thành event `success`. Nếu muốn phân nhánh theo một kết quả nghiệp vụ cụ thể, method có thể trả một chuỗi như `retry` hoặc một enum như `BookingOutcome.REJECTED`.
+For example, an availability-checking service might return `true` or `false`. The flow can interpret those two outcomes as `yes` and `no` events to pick the next step. An order-creation service returning `OrderConfirmation` is typically mapped to the `success` event. If you want to branch on a specific business result, the method can return a string like `retry` or an enum like `BookingOutcome.REJECTED`.
 
-Bài thuộc chương **Action-state** giải thích quy tắc ánh xạ giá trị trả về thành event, cách khai báo transition tương ứng, cách chủ động tạo event bằng `Action`/`MultiAction`, và cách kiểm thử các nhánh. Nội dung dựa trên cơ chế của Spring Web Flow 2.x/3.x; hãy đối chiếu tài liệu của phiên bản đang triển khai khi dùng API hoặc cấu hình tùy biến.
+This lesson in the **Action-state** chapter explains the return-value-to-event mapping rules, how to declare matching transitions, how to explicitly create events with `Action`/`MultiAction`, and how to test the branches. The content is based on Spring Web Flow 2.x/3.x mechanics; consult your deployed version's documentation when using custom APIs or configurations.
 
-## 1. Vì sao giá trị trả về cần được ánh xạ thành event?
+## 1. Why must return values be mapped to events?
 
-Một action thường thực hiện công việc rồi trả kết quả. Trong khi đó, flow cần biết **nên chuyển sang state nào**. Hai việc này liên quan nhưng không giống nhau:
+An action typically executes work and returns a result. Meanwhile, the flow needs to know **which state to transition to next**. These two things are related, but not identical:
 
-- **Giá trị trả về** là kết quả Java của method hoặc action.
-- **Event** là tín hiệu có ID để flow chọn transition.
-- **State đích** là state mà transition dẫn đến.
+- **Return value** is the Java result of a method or action.
+- **Event** is a signal with an ID that the flow uses to select a transition.
+- **Target state** is the state the transition leads to.
 
-Ví dụ kiểm tra tồn kho:
+Inventory check example:
 
 ```java
 public boolean hasStock(String productCode) {
@@ -22,7 +22,7 @@ public boolean hasStock(String productCode) {
 }
 ```
 
-Flow không viết transition theo kiểu `on="true"` hay `on="false"`. Spring Web Flow ánh xạ kết quả Boolean thành event `yes` hoặc `no`:
+The flow does not write transitions like `on="true"` or `on="false"`. Spring Web Flow maps a Boolean result to a `yes` or `no` event:
 
 ```xml
 <action-state id="checkInventory">
@@ -32,35 +32,35 @@ Flow không viết transition theo kiểu `on="true"` hay `on="false"`. Spring W
 </action-state>
 ```
 
-Kết quả `true` tạo event `yes` và chuyển đến `prepareOrder`. Kết quả `false` tạo event `no` và chuyển đến `outOfStock`.
+A `true` result produces a `yes` event and transitions to `prepareOrder`. A `false` result produces a `no` event and transitions to `outOfStock`.
 
-`action-state` là nơi gọi action và xử lý outcome. Nó không tự suy ra state đích từ tên method hay tên class; flow phải khai báo transition phù hợp với event ID được tạo ra.
+`action-state` is where actions are called and outcomes are handled. It does not infer the target state from method names or class names; the flow must declare transitions matching the generated event IDs.
 
-## 2. Quy tắc ánh xạ các kiểu trả về phổ biến
+## 2. Mapping rules for common return types
 
-Khi gọi method trên một POJO từ `action-state` hoặc `decision-state`, Spring Web Flow ánh xạ một số kiểu trả về thông dụng như sau:
+When invoking a method on a POJO from an `action-state` or `decision-state`, Spring Web Flow maps common return types as follows:
 
-| Kiểu trả về của method | Event ID được ánh xạ | Ví dụ |
+| Method return type | Mapped Event ID | Example |
 | --- | --- | --- |
-| `java.lang.String` | Chính giá trị chuỗi | `"retry"` → `retry` |
-| `java.lang.Boolean` | `yes` nếu `true`, `no` nếu `false` | `true` → `yes` |
-| `java.lang.Enum` | Tên enum constant | `BookingOutcome.REJECTED` → `REJECTED` |
-| Bất kỳ kiểu khác | `success` | `OrderConfirmation`, `Integer`, `BigDecimal` → `success` |
+| `java.lang.String` | The string value itself | `"retry"` → `retry` |
+| `java.lang.Boolean` | `yes` if `true`, `no` if `false` | `true` → `yes` |
+| `java.lang.Enum` | Enum constant name | `BookingOutcome.REJECTED` → `REJECTED` |
+| Any other type | `success` | `OrderConfirmation`, `Integer`, `BigDecimal` → `success` |
 
-Quy tắc này được Spring Web Flow Reference Guide mô tả cho method return value dùng trong action-state và decision-state. Có thể dựa vào nó để đặt tên transition một cách nhất quán.
+These rules are documented in the Spring Web Flow Reference Guide for method return values used in action-states and decision-states. You can rely on them to name transitions consistently.
 
-Một vài hệ quả quan trọng:
+Several important consequences follow:
 
-- Chuỗi `"success"` tạo event `success`; chuỗi `"retry"` tạo event `retry`.
-- Boolean không tạo event có ID `true` hoặc `false`; nó tạo `yes`/`no`.
-- Enum dùng **tên constant**, giữ đúng cách viết đã khai báo, ví dụ `PAYMENT_DECLINED`.
-- Trả về một object nghiệp vụ như `OrderConfirmation` vẫn được ánh xạ thành `success`; kiểu class của object không trở thành event ID.
+- The string `"success"` produces event `success`; `"retry"` produces event `retry`.
+- Booleans do not produce event IDs `true` or `false`; they produce `yes`/`no`.
+- Enums use the **constant name**, preserving exact declared casing, e.g., `PAYMENT_DECLINED`.
+- Returning a business object like `OrderConfirmation` still maps to `success`; the object's class name does not become an event ID.
 
-**Đừng đặt transition theo kiểu Java của giá trị trả về.** Transition lắng nghe event ID sau ánh xạ.
+**Do not write transitions based on the Java type name of the return value.** Transitions listen for the mapped event ID.
 
-## 3. Trả về String để chọn event theo nghiệp vụ
+## 3. Returning String for business-driven event selection
 
-`String` hữu ích khi action có nhiều kết quả nghiệp vụ cần được thể hiện trực tiếp:
+`String` is useful when an action has multiple business outcomes that should be expressed directly:
 
 ```java
 package com.example.booking;
@@ -81,7 +81,7 @@ public class BookingCheckService {
 }
 ```
 
-Flow ánh xạ từng chuỗi thành event ID tương ứng:
+The flow maps each string to its corresponding event ID:
 
 ```xml
 <action-state id="checkBooking">
@@ -93,13 +93,13 @@ Flow ánh xạ từng chuỗi thành event ID tương ứng:
 </action-state>
 ```
 
-Tên chuỗi phải khớp với thuộc tính `on` của transition. Nếu method trả `"noRoom"` nhưng flow chỉ khai báo `on="no-room"`, hai giá trị không khớp. Hãy chọn một quy ước đặt tên event và dùng nhất quán.
+The string must match the transition's `on` attribute. If the method returns `"noRoom"` while the flow declares `on="no-room"`, the two values will not match. Pick one event-naming convention and apply it consistently.
 
-Một method trả chuỗi không cần giới hạn ở `success` hoặc `error`. Có thể dùng các ID phản ánh nghiệp vụ như `duplicateEmail`, `quotaExceeded`, `expired` hoặc `requiresApproval`. Tuy nhiên, không nên tạo quá nhiều event nhỏ đến mức flow khó đọc; những điều kiện thuần Boolean đơn giản có thể dùng decision-state.
+A string-returning method need not be limited to `success` or `error`. You can use business-meaningful IDs like `duplicateEmail`, `quotaExceeded`, `expired`, or `requiresApproval`. Still, avoid creating so many fine-grained events that the flow becomes hard to read; simple pure-Boolean conditions can use a `decision-state`.
 
-## 4. Trả về Boolean để tạo event yes/no
+## 4. Returning Boolean to produce yes/no events
 
-Khi action chỉ cần trả lời một câu hỏi đúng/sai, Boolean là cách ngắn gọn:
+When an action only needs to answer a yes/no question, Boolean is concise:
 
 ```java
 public boolean needsMoreInformation(RegistrationForm form) {
@@ -115,18 +115,18 @@ public boolean needsMoreInformation(RegistrationForm form) {
 </action-state>
 ```
 
-Bảng ánh xạ:
+Mapping table:
 
-| Method trả về | Event | State đích trong ví dụ |
+| Method return | Event | Target state in example |
 | --- | --- | --- |
 | `Boolean.TRUE` | `yes` | `completeMissingFields` |
 | `Boolean.FALSE` | `no` | `reviewRegistration` |
 
-Không viết `on="true"` hay `on="false"` nếu đang dùng quy tắc ánh xạ Boolean mặc định. Nếu muốn tên event mang ý nghĩa riêng, có thể trả String hoặc tự tạo Event.
+Do not write `on="true"` or `on="false"` when relying on default Boolean mapping. If you want custom meaningful event names, return a `String` or construct an `Event` directly.
 
-### Khi nào dùng decision-state?
+### When to use decision-state?
 
-Nếu method chỉ kiểm tra một biểu thức Boolean để chọn một trong hai state và không cần chuỗi action riêng, `decision-state` có thể rõ ràng hơn:
+If a method simply evaluates a Boolean expression to choose between two states without needing a chain of actions, `decision-state` can be clearer:
 
 ```xml
 <decision-state id="checkRegistration">
@@ -136,11 +136,11 @@ Nếu method chỉ kiểm tra một biểu thức Boolean để chọn một tro
 </decision-state>
 ```
 
-`decision-state` dùng cú pháp `if/then/else` nên không cần khai báo event `yes`/`no` bằng transition. Chọn action-state khi cần gọi một hoặc nhiều action và xử lý outcome; chọn decision-state cho quyết định điều hướng Boolean gọn.
+`decision-state` uses `if/then/else` syntax, eliminating the need to declare `yes`/`no` transitions. Choose `action-state` when invoking one or more actions and handling outcomes; choose `decision-state` for concise Boolean routing decisions.
 
-## 5. Trả về Enum để tránh chuỗi event rải rác
+## 5. Returning Enum to avoid scattered event strings
 
-Enum giúp tập hợp các outcome trong một kiểu Java có tên rõ ràng:
+Enums consolidate outcomes inside a strongly named Java type:
 
 ```java
 package com.example.payment;
@@ -152,7 +152,7 @@ public enum PaymentOutcome {
 }
 ```
 
-Service trả về enum:
+Service returning an enum:
 
 ```java
 public PaymentOutcome authorize(PaymentRequest request) {
@@ -168,7 +168,7 @@ public PaymentOutcome authorize(PaymentRequest request) {
 }
 ```
 
-Spring Web Flow ánh xạ enum thành **tên constant**:
+Spring Web Flow maps enums to their **constant name**:
 
 ```xml
 <action-state id="authorizePayment">
@@ -180,17 +180,17 @@ Spring Web Flow ánh xạ enum thành **tên constant**:
 </action-state>
 ```
 
-Lợi ích của enum:
+Benefits of enums:
 
-- Compiler giúp phát hiện việc tham chiếu sai constant trong Java.
-- Các outcome được tập trung thành một tập giá trị rõ ràng.
-- Flow có thể khai báo transition theo tên event tương ứng.
+- The compiler catches typos in constant references on the Java side.
+- Outcomes are centralized into an explicit set of values.
+- The flow can declare transitions matching those event names.
 
-Tuy nhiên, XML vẫn chứa event ID dạng chuỗi. Khi đổi tên enum constant, cần cập nhật các transition liên quan và kiểm thử lại flow. Không đổi tên enum chỉ để làm cho XML đẹp hơn mà không xem xét hợp đồng event.
+However, the XML still contains string event IDs. When renaming an enum constant, update all affected transitions and retest the flow. Never rename an enum merely to make XML look prettier without reviewing the event contract.
 
-## 6. Trả về object nghiệp vụ: event success và dữ liệu kết quả là hai việc khác nhau
+## 6. Returning a business object: the success event and result data are separate
 
-Một service tạo đặt phòng có thể trả về đối tượng xác nhận:
+A booking creation service might return a confirmation object:
 
 ```java
 public BookingConfirmation create(BookingRequest request) {
@@ -198,7 +198,7 @@ public BookingConfirmation create(BookingRequest request) {
 }
 ```
 
-Vì `BookingConfirmation` là kiểu khác String, Boolean và Enum, outcome event được ánh xạ mặc định thành `success`. Nếu muốn dùng object ở state tiếp theo, cần **lưu object vào scope**:
+Because `BookingConfirmation` is neither `String`, `Boolean`, nor `Enum`, the outcome event defaults to `success`. If you want to use the object in the next state, **store it in a scope**:
 
 ```xml
 <action-state id="createBooking">
@@ -209,18 +209,18 @@ Vì `BookingConfirmation` là kiểu khác String, Boolean và Enum, outcome eve
 </action-state>
 ```
 
-Ở đây có hai kết quả độc lập:
+Here there are two independent effects:
 
-1. `result="flowScope.confirmation"` lưu object do expression trả về vào flow scope.
-2. Kiểu object `BookingConfirmation` được ánh xạ thành event `success` để chọn transition.
+1. `result="flowScope.confirmation"` stores the object returned by the expression in flow scope.
+2. The `BookingConfirmation` object type maps to the `success` event to select the transition.
 
-`result` không phải event ID và `flowScope.confirmation` không phải tên transition. Nếu bỏ `result`, event `success` vẫn có thể được tạo, nhưng object trả về không được lưu tại đích scope đã chỉ định.
+`result` is not an event ID and `flowScope.confirmation` is not a transition name. If you omit `result`, the `success` event is still produced, but the returned object is not stored in the specified scope target.
 
-Với dữ liệu lớn hoặc chỉ dùng trong một request, hãy cân nhắc scope ngắn hơn. Đối tượng trong `flowScope` có thể được giữ qua nhiều request và có yêu cầu serialization tùy execution repository.
+For large data or data used only within one request, consider a shorter-lived scope. Objects in `flowScope` may persist across requests and carry serialization requirements depending on the execution repository.
 
-## 7. Khai báo nhiều transition theo outcome
+## 7. Declaring multiple transitions by outcome
 
-Một action-state thường có một transition cho mỗi outcome có thể xảy ra. Ví dụ đăng ký tài khoản:
+An action-state typically declares one transition for each possible outcome. Account registration example:
 
 ```xml
 <action-state id="registerAccount">
@@ -232,7 +232,7 @@ Một action-state thường có một transition cho mỗi outcome có thể x�
 </action-state>
 ```
 
-Service có thể trả chuỗi:
+The service can return strings:
 
 ```java
 public String register(RegistrationForm form) {
@@ -249,13 +249,13 @@ public String register(RegistrationForm form) {
 }
 ```
 
-Flow dùng event ID để điều hướng. Một outcome không được khai báo transition tương ứng có thể khiến flow không tìm được đường đi phù hợp; vì vậy cần liệt kê đầy đủ các kết quả hợp lệ mà action có thể trả.
+The flow navigates using event IDs. An outcome without a matching transition can leave the flow with no valid path; therefore, enumerate all valid outcomes the action can return.
 
-Đối với lỗi bất ngờ như database unavailable, không nên trả một event nghiệp vụ tùy tiện. Hãy phân biệt lỗi có thể xử lý trong quy trình với lỗi kỹ thuật cần được xử lý qua exception policy.
+For unexpected errors like database unavailability, do not return an arbitrary business event. Separate recoverable process errors from technical failures handled by exception policies.
 
-## 8. Tạo Event trực tiếp bằng Action interface
+## 8. Creating Events directly with the Action interface
 
-Khi POJO return mapping không đủ diễn đạt, có thể implement `org.springframework.webflow.execution.Action`. Phương thức `execute(RequestContext)` trả về một đối tượng `Event`:
+When POJO return mapping is not expressive enough, implement `org.springframework.webflow.execution.Action`. Its `execute(RequestContext)` method returns an `Event` object:
 
 ```java
 package com.example.booking;
@@ -284,7 +284,7 @@ public class CheckBookingAction implements Action {
 }
 ```
 
-Khai báo bean và gọi action:
+Bean declaration and action invocation:
 
 ```xml
 <bean id="checkBookingAction"
@@ -300,20 +300,20 @@ Khai báo bean và gọi action:
 </action-state>
 ```
 
-Trong thực tế, ví dụ Java cần khai báo dependency injection tương ứng, chẳng hạn field/setter hoặc constructor. Điểm khác biệt là action **chủ động trả Event** với ID mong muốn, thay vì để Web Flow suy ra event từ kiểu trả về của một POJO method.
+In practice, the Java class must declare the corresponding dependency injection—via field/setter or constructor. The key difference is that the action **explicitly returns an `Event`** with the desired ID instead of letting Web Flow infer an event from a POJO method's return value.
 
-Action interface phù hợp khi logic cần đọc/ghi `RequestContext`, truy cập scope, thêm message hoặc tạo event có payload.
+The `Action` interface fits when logic needs to read/write `RequestContext`, access scopes, add messages, or attach payloads to events.
 
-## 9. Dùng AbstractAction hoặc MultiAction để tạo outcome rõ ràng
+## 9. Using AbstractAction or MultiAction for clear outcomes
 
-Spring Web Flow cung cấp các lớp tiện ích như `AbstractAction` và `MultiAction`. Chúng có các factory method để tạo event thường gặp:
+Spring Web Flow provides helper classes such as `AbstractAction` and `MultiAction`. They include factory methods for common events:
 
-- `success()` và `error()`.
-- `yes()` và `no()`.
+- `success()` and `error()`.
+- `yes()` and `no()`.
 - `result("eventId")`.
-- Các overload `result(...)` có thể gắn attributes cho event.
+- `result(...)` overloads that attach attributes to the event.
 
-Ví dụ `MultiAction`:
+`MultiAction` example:
 
 ```java
 package com.example.booking;
@@ -338,7 +338,7 @@ public class BookingAction extends MultiAction {
             context.getMessageContext().addMessage(
                     new org.springframework.binding.message.MessageBuilder()
                             .error()
-                            .defaultText("Không còn phòng phù hợp.")
+                            .defaultText("No matching room is available.")
                             .build());
             return error();
         }
@@ -346,7 +346,7 @@ public class BookingAction extends MultiAction {
 }
 ```
 
-Gọi method của `MultiAction` trong flow:
+Invoking a `MultiAction` method in a flow:
 
 ```xml
 <action-state id="confirmBooking">
@@ -356,15 +356,15 @@ Gọi method của `MultiAction` trong flow:
 </action-state>
 ```
 
-`MultiAction` dùng chữ ký action method dạng `Event methodName(RequestContext)`. Nó phù hợp khi một bean chứa một nhóm action có liên quan và cần dùng các factory method của Web Flow.
+`MultiAction` uses the `Event methodName(RequestContext)` signature. It fits when a bean groups related action methods and needs Web Flow's event factory helpers.
 
-Đoạn ví dụ bắt `RoomNotAvailableException` như lỗi nghiệp vụ có thể xử lý: ghi message rồi trả `error`. Cần bảo đảm `bookingService` được inject đúng cách; đồng thời không để bean singleton giữ trạng thái riêng của từng flow trong instance field.
+The example catches `RoomNotAvailableException` as a handleable business error: it adds a message and returns `error()`. Make sure `bookingService` is injected properly and never store per-flow state in instance fields on a singleton bean.
 
-## 10. Event ID và event payload
+## 10. Event IDs and event payloads
 
-Một `Event` có **event ID** và có thể có thêm attributes (payload). Event ID được dùng để chọn transition; attributes mang dữ liệu bổ sung cho phần xử lý tiếp theo.
+An `Event` has an **event ID** and may also carry attributes (a payload). The event ID selects the transition; attributes carry extra data for downstream processing.
 
-Ví dụ, action muốn trả event `success` kèm mã xác nhận:
+For example, if an action wants to return a `success` event along with a confirmation code:
 
 ```java
 protected Event doExecute(RequestContext context) {
@@ -375,22 +375,22 @@ protected Event doExecute(RequestContext context) {
 }
 ```
 
-Ví dụ này giả định class đang kế thừa `AbstractAction` để sử dụng `result(...)`. Flow vẫn chọn transition theo `on="success"`; payload `confirmationCode` là dữ liệu bổ sung của event.
+This assumes the class extends `AbstractAction` to use `result(...)`. The flow still selects the transition via `on="success"`; the `confirmationCode` payload is supplementary event data.
 
-Nếu dữ liệu cần dùng ở nhiều state, thường dễ hiểu hơn khi ghi rõ vào `flowScope`:
+If the data is needed across multiple states, it is usually clearer to write it directly into `flowScope`:
 
 ```java
 context.getFlowScope().put("confirmationCode", confirmationCode);
 return success();
 ```
 
-Chọn event payload khi dữ liệu chỉ gắn với outcome của action; chọn scope khi dữ liệu là một phần context cần tồn tại qua các state. Không dùng event ID để nhét toàn bộ object hoặc dữ liệu nhạy cảm vào tên sự kiện.
+Use an event payload when the data belongs strictly to the action outcome; use a scope when the data is part of context needed across states. Never cram entire objects or sensitive data into an event ID string.
 
-## 11. Nhiều action trong một action-state: thứ tự và outcome
+## 11. Multiple actions in one action-state: ordering and outcomes
 
-Một `action-state` có thể khai báo nhiều action. Chúng được thực hiện theo thứ tự. Web Flow kiểm tra outcome sau mỗi action; nếu outcome khớp một transition đi ra khỏi action-state, flow chuyển theo transition đó và các action còn lại không được chạy. Nếu không có transition khớp, chuỗi action có thể tiếp tục với action tiếp theo.
+An `action-state` can declare multiple actions. They execute in sequence. Web Flow checks the outcome after each action; if an outcome matches a transition leaving the action-state, the flow follows that transition and the remaining actions do not run. If no transition matches, execution continues with the next action.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="prepareCheckout">
@@ -404,15 +404,15 @@ Ví dụ:
 </action-state>
 ```
 
-Hãy bảo đảm mỗi action trả đúng outcome và thứ tự được thiết kế rõ. Nếu action đầu trả `invalidCart`, flow đi tới `editCart`; các action giữ chỗ và tính giá không được chạy ở lần thực thi đó.
+Ensure every action returns the expected outcome and the ordering is clearly designed. If the first action returns `invalidCart`, the flow transitions to `editCart`; the reservation and pricing actions do not run on that execution.
 
-Đây là một dạng **Chain of Responsibility**: action-state thử từng action theo thứ tự và dừng khi có outcome khớp transition. Không nên dùng thứ tự ngầm này thay cho transaction orchestration phức tạp; với thao tác ghi nhiều bước, cần thiết kế rollback/compensation phù hợp.
+This is a form of **Chain of Responsibility**: the action-state tries each action in order and stops when an outcome matches a transition. Avoid using this implicit sequence as a substitute for complex transaction orchestration; multi-step write operations need proper rollback/compensation design.
 
-## 12. Exception không tự động trở thành event error
+## 12. Exceptions do not automatically become an error event
 
-Một lỗi thường gặp là nghĩ rằng method ném exception thì Spring Web Flow tự tạo event `error`. **Không nên dựa vào giả định đó.**
+A common mistake is assuming that if a method throws an exception, Spring Web Flow automatically produces an `error` event. **Do not rely on that assumption.**
 
-Tài liệu Web Flow khuyến nghị bắt các exception nghiệp vụ có thể phục hồi trong action, thêm message nếu cần và trả event kết quả phù hợp. Ví dụ:
+The Web Flow documentation recommends catching recoverable business exceptions inside the action, adding messages if needed, and returning an appropriate outcome event. Example:
 
 ```java
 public String makeBooking(BookingRequest request,
@@ -424,14 +424,14 @@ public String makeBooking(BookingRequest request,
         context.getMessageContext().addMessage(
                 new MessageBuilder()
                         .error()
-                        .defaultText("Phòng vừa được đặt bởi khách khác.")
+                        .defaultText("The room was just booked by another guest.")
                         .build());
         return "roomUnavailable";
     }
 }
 ```
 
-Flow xử lý event được trả về:
+The flow handles the returned event:
 
 ```xml
 <action-state id="makeBooking">
@@ -441,11 +441,11 @@ Flow xử lý event được trả về:
 </action-state>
 ```
 
-Các exception không thể phục hồi hoặc lỗi hạ tầng cần được xử lý bằng exception handler/chính sách lỗi của flow execution. Không nên biến mọi lỗi kỹ thuật thành `success` hoặc một event nghiệp vụ giả. Khi dùng `FlowExecutionExceptionHandler`, hãy cấu hình theo hướng dẫn phiên bản; handler sai có thể để flow execution ở trạng thái không hợp lệ.
+Unrecoverable exceptions or infrastructure failures should be handled by flow execution exception handlers/error policies. Never turn arbitrary technical failures into `success` or a misleading business event. When using `FlowExecutionExceptionHandler`, configure it according to your version's docs; a misconfigured handler can leave a flow execution in an invalid state.
 
-## 13. Kết hợp result event với dữ liệu trong scope
+## 13. Combining result events with scoped data
 
-Một action thường vừa tạo outcome, vừa chuẩn bị dữ liệu cho state tiếp theo. Ví dụ:
+An action often both produces an outcome and prepares data for the next state. Example:
 
 ```xml
 <action-state id="loadOrder">
@@ -455,83 +455,83 @@ Một action thường vừa tạo outcome, vừa chuẩn bị dữ liệu cho s
 </action-state>
 ```
 
-Nếu `find(orderId)` trả về `Order`, event được ánh xạ thành `success` theo quy tắc “kiểu khác” và object được lưu vào `flowScope.order` nhờ thuộc tính `result`.
+If `find(orderId)` returns an `Order`, the event maps to `success` under the "other types" rule, and the object is saved in `flowScope.order` via `result`.
 
-Điều cần phân biệt:
+What to distinguish:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| Giá trị trả về của expression | Object `Order` |
-| `result` | Đích lưu object vào `flowScope.order` |
+| Expression return value | `Order` object |
+| `result` | Target storing the object in `flowScope.order` |
 | Event ID | `success` |
-| `transition on="success"` | Điều hướng tới `reviewOrder` |
+| `transition on="success"` | Navigates to `reviewOrder` |
 
-Nếu `orderService.find` trả `null` hoặc lỗi nghiệp vụ khi không tìm thấy đơn, hãy xác định hợp đồng rõ ràng. Có thể để service/action trả event `notFound` hoặc dùng một action chuyên biệt kiểm tra điều kiện; không để flow phụ thuộc vào một giá trị null mơ hồ.
+If `orderService.find` returns `null` or encounters a business error when an order is missing, define an explicit contract. Have the service/action return a `notFound` event or use a dedicated check action; do not let the flow depend on an ambiguous null value.
 
-`result-type` (nếu được dùng cho conversion) nói về **kiểu của dữ liệu được gán**, không phải cách đặt tên event. Đây là hai hợp đồng khác nhau.
+`result-type` (when used for conversion) governs **the type of the assigned data**, not event naming. Those are two separate contracts.
 
-## 14. Kiểm thử event mapping theo từng kiểu trả về
+## 14. Testing event mapping for each return type
 
-Nên kiểm thử chính xác event ID được tạo ra, sau đó xác nhận state đích:
+Test the exact event ID produced, then verify the target state:
 
-| Kịch bản | Giá trị method trả về | Event mong đợi | Transition cần xác nhận |
+| Scenario | Method return value | Expected event | Transition to verify |
 | --- | --- | --- | --- |
-| Có tồn kho | `Boolean.TRUE` | `yes` | `prepareOrder` |
-| Hết tồn kho | `Boolean.FALSE` | `no` | `outOfStock` |
-| Email trùng | `"duplicateEmail"` | `duplicateEmail` | `editEmail` |
-| Đặt phòng được duyệt | `BookingOutcome.APPROVED` | `APPROVED` | `bookingConfirmed` |
-| Service trả object xác nhận | `BookingConfirmation` | `success` | `showConfirmation` |
-| Action chủ động trả Event | `new Event(this, "retry")` | `retry` | `retryPayment` |
-| Exception nghiệp vụ được bắt | Action trả `"roomUnavailable"` | `roomUnavailable` | `reviewBooking` |
+| In stock | `Boolean.TRUE` | `yes` | `prepareOrder` |
+| Out of stock | `Boolean.FALSE` | `no` | `outOfStock` |
+| Duplicate email | `"duplicateEmail"` | `duplicateEmail` | `editEmail` |
+| Booking approved | `BookingOutcome.APPROVED` | `APPROVED` | `bookingConfirmed` |
+| Service returns confirmation object | `BookingConfirmation` | `success` | `showConfirmation` |
+| Action explicitly returns Event | `new Event(this, "retry")` | `retry` | `retryPayment` |
+| Caught business exception | Action returns `"roomUnavailable"` | `roomUnavailable` | `reviewBooking` |
 
-Với test flow, kiểm tra cả:
+In flow tests, verify all of these:
 
-1. Action có được gọi đúng số lần không?
-2. Method trả về đúng kiểu và giá trị như hợp đồng không?
-3. Event ID có khớp transition không?
-4. Flow chuyển tới state dự kiến không?
-5. Các action sau có bị bỏ qua khi một outcome đã chọn transition không?
-6. Dữ liệu cần thiết có được lưu vào scope/payload không?
-7. Exception có được chuyển thành outcome rõ ràng hoặc đi vào exception handler đúng cách không?
+1. Was the action called the expected number of times?
+2. Did the method return the type and value specified by the contract?
+3. Does the event ID match a transition?
+4. Does the flow transition to the expected state?
+5. Are subsequent actions skipped once an outcome matches a transition?
+6. Is required data saved in scope/payload?
+7. Are exceptions translated into explicit outcomes or routed to the exception handler properly?
 
-Test unit cho method chỉ xác nhận logic Java. Cần thêm test Web Flow execution để xác nhận **quy tắc ánh xạ và transition** của framework.
+Unit tests on the method only verify Java logic. Add Web Flow execution tests to verify the framework's **mapping and transition rules**.
 
-## 15. Chẩn đoán khi action không đi đúng nhánh
+## 15. Diagnosing when an action takes the wrong branch
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| Boolean true nhưng không đi nhánh success | Transition đang nghe `on="true"` thay vì `on="yes"` | Kiểm tra mapping Boolean và event ID |
-| String trả về đúng nhưng không có transition | Sai chính tả/khác chữ hoa thường giữa String và `on` | Log giá trị trả về, so sánh event ID |
-| Enum không khớp transition | XML dùng tên khác enum constant | Kiểm tra `Enum.name()` và transition |
-| Object trả về nhưng transition không chạy | Thiếu transition `on="success"` hoặc expression/action thất bại | Xác nhận kiểu object thuộc nhóm ánh xạ mặc định |
-| Có outcome success nhưng view sau không thấy object | Chưa gán `result` hoặc chưa ghi vào scope | Kiểm tra `result="flowScope..."` và tên biến |
-| Action thứ hai không được gọi | Action thứ nhất đã trả event khớp transition | Kiểm tra thứ tự action và transition |
-| Exception bị đẩy ra ngoài flow | Chưa bắt exception phục hồi hoặc chưa có handler phù hợp | Đọc `Caused by`, xác định chính sách lỗi |
-| Event custom không được nhận | Action trả sai ID hoặc tạo Event từ nhầm nguồn | Kiểm tra Event ID và cách đăng ký action |
+| Boolean true does not take success branch | Transition listens for `on="true"` instead of `on="yes"` | Check Boolean mapping and event ID |
+| Returned String has no matching transition | Spelling or case mismatch between String and `on` | Log return value, compare event ID |
+| Enum fails to match transition | XML uses name different from enum constant | Check `Enum.name()` and transition |
+| Object returned but transition does not fire | Missing `on="success"` transition or expression/action failed | Verify object type falls under default mapping |
+| `success` outcome fires but next view lacks object | Missing `result` or not written to scope | Check `result="flowScope..."` and variable name |
+| Second action is never called | First action returned an event matching a transition | Inspect action order and transitions |
+| Exception escapes the flow | Recoverable exception uncaught or missing handler | Read `Caused by`, define error policy |
+| Custom event not recognized | Action returned wrong ID or built Event from wrong source | Check Event ID and action registration |
 
-Khi cần, bật log Web Flow:
+When needed, enable Web Flow logging:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Tên logger và lượng log cụ thể thay đổi theo phiên bản. Khi điều tra, hãy ghi nhận flow ID, state ID, action/method, kiểu trả về, event ID và transition được chọn. Không ghi payload chứa thông tin nhạy cảm vào log dùng chung.
+Exact logger names and output verbosity vary by version. When investigating, note the flow ID, state ID, action/method, return type, event ID, and selected transition. Never write payloads containing sensitive data to shared logs.
 
-## 16. Checklist thiết kế outcome event dễ bảo trì
+## 16. Checklist for maintainable outcome event design
 
-- [ ] Mỗi action có hợp đồng kết quả rõ: String, Boolean, Enum, object hoặc Event.
-- [ ] Với Boolean, transition dùng `yes` và `no`.
-- [ ] Với String, mọi event ID được khai báo đúng trong flow.
-- [ ] Với Enum, transition dùng đúng tên constant.
-- [ ] Với object nghiệp vụ, có transition `success` và gán `result` nếu state sau cần object.
-- [ ] Với custom Action/MultiAction, event được tạo tường minh.
-- [ ] Event ID được đặt theo ngôn ngữ nghiệp vụ và nhất quán chữ hoa/thường.
-- [ ] Exception nghiệp vụ có thể phục hồi được bắt và ánh xạ thành outcome phù hợp.
-- [ ] Lỗi không thể phục hồi được xử lý qua exception policy.
-- [ ] Các action trong action-state có thứ tự và điều kiện dừng rõ.
-- [ ] Test xác nhận event ID, state đích và dữ liệu scope.
+- [ ] Every action has a clear result contract: String, Boolean, Enum, object, or Event.
+- [ ] For Booleans, transitions use `yes` and `no`.
+- [ ] For Strings, all event IDs are declared accurately in the flow.
+- [ ] For Enums, transitions use exact constant names.
+- [ ] For business objects, a `success` transition exists and `result` is set if downstream states need the object.
+- [ ] For custom `Action`/`MultiAction`, events are constructed explicitly.
+- [ ] Event IDs follow domain language and consistent casing.
+- [ ] Recoverable business exceptions are caught and mapped to appropriate outcomes.
+- [ ] Unrecoverable errors are handled via exception policy.
+- [ ] Actions within an action-state have clear ordering and stopping conditions.
+- [ ] Tests verify event IDs, target states, and scoped data.
 
-## 17. Bài thực hành: vì sao flow không đi tới nhánh còn hàng?
+## 17. Practice exercise: why doesn't the flow take the in-stock branch?
 
 Service:
 
@@ -541,7 +541,7 @@ public Boolean isAvailable(String sku) {
 }
 ```
 
-Flow hiện tại:
+Current flow:
 
 ```xml
 <action-state id="checkStock">
@@ -551,19 +551,19 @@ Flow hiện tại:
 </action-state>
 ```
 
-Khi service trả `Boolean.TRUE`, flow không đi tới `prepareOrder`.
+When the service returns `Boolean.TRUE`, the flow does not advance to `prepareOrder`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Spring Web Flow ánh xạ `Boolean.TRUE` thành event ID nào?
-2. Hai thuộc tính `on` trong XML cần sửa ra sao?
-3. Nếu service đổi sang trả `String` với các giá trị `"available"` và `"outOfStock"`, transition phải viết thế nào?
-4. Nếu service trả `InventoryCheckResult`, event mặc định là gì?
-5. Nếu action cần tạo event `retry` kèm mã lỗi, nên dùng POJO return mapping hay custom `Action`?
+1. What event ID does Spring Web Flow map `Boolean.TRUE` to?
+2. How must the two `on` attributes in the XML be fixed?
+3. If the service is changed to return a `String` with values `"available"` and `"outOfStock"`, how should the transitions be written?
+4. If the service returns an `InventoryCheckResult`, what is the default event?
+5. If the action needs to emit a `retry` event with an error code attached, should you use POJO return mapping or a custom `Action`?
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-Với Boolean, event là `yes` hoặc `no`. Sửa flow:
+For Boolean, the events are `yes` and `no`. Fix the flow:
 
 ```xml
 <action-state id="checkStock">
@@ -573,15 +573,15 @@ Với Boolean, event là `yes` hoặc `no`. Sửa flow:
 </action-state>
 ```
 
-Nếu trả String, dùng đúng chuỗi làm event ID. Nếu trả object `InventoryCheckResult`, outcome mặc định là `success`; muốn dùng object ở state sau thì gán vào `flowScope` bằng `result`. Nếu cần event custom có payload, triển khai `Action`/`MultiAction` và trả Event có ID `retry` cùng attributes phù hợp.
+If returning a String, use the exact strings as event IDs. If returning an `InventoryCheckResult` object, the default outcome is `success`; if a later state needs the object, store it in `flowScope` via `result`. If you need a custom event with a payload, implement `Action`/`MultiAction` and return an `Event` with ID `retry` and the appropriate attributes.
 
-**Điểm cần nhớ:** Spring Web Flow ánh xạ giá trị trả về thành event theo kiểu: **String → chính chuỗi, Boolean → yes/no, Enum → tên constant, kiểu khác → success**. Flow dùng event ID đó để chọn transition. Khi cần outcome đặc biệt hoặc payload, hãy tạo Event trực tiếp; khi cần giữ dữ liệu cho state sau, hãy lưu riêng vào scope. Tách rõ **giá trị Java, event ID và state đích** giúp action-state điều hướng minh bạch và dễ kiểm thử.
+**Key takeaway:** Spring Web Flow maps return values to events by type: **String → string itself, Boolean → yes/no, Enum → constant name, other types → success**. The flow uses that event ID to pick a transition. When you need a custom outcome or payload, construct an `Event` directly; when you need to retain data for later states, save it separately into a scope. Keeping **Java value, event ID, and target state** cleanly separated makes action-state routing transparent and easy to test.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Web Flow 2.5.x Reference Guide — Executing Actions](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/actions.html)
 - [Spring Web Flow 3.0.x Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
 - [Action API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/Action.html)
 - [AbstractAction API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/action/AbstractAction.html)
 
-Đối chiếu tài liệu đúng dòng phiên bản đang dùng, nhất là khi custom action, event factory hoặc exception handler đã được tùy chỉnh.
+Verify documentation for the exact version line you are using, especially if custom actions, event factories, or exception handlers have been customized.

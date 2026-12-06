@@ -1,33 +1,33 @@
-# Interceptor, event listener và trường hợp cần cơ chế Hibernate riêng
+# Interceptor, Event Listener, and When Hibernate-Specific Mechanisms Are Needed
 
-Khi ứng dụng Java sử dụng JPA/Hibernate, các thao tác `persist()`, `find()`, thay đổi field, `flush()`, `remove()` và `commit()` không chỉ đơn giản là những lời gọi SQL. Hibernate còn quản lý vòng đời entity, dirty checking, cascading, persistence context, thứ tự các hành động SQL và nhiều loại sự kiện nội bộ. Đôi khi ứng dụng cần **quan sát hoặc can thiệp** vào những thời điểm nhất định trong luồng đó.
+When a Java application uses JPA/Hibernate, operations such as `persist()`, `find()`, field mutations, `flush()`, `remove()`, and `commit()` are not merely SQL calls. Hibernate also manages entity lifecycles, dirty checking, cascading, the persistence context, SQL action ordering, and many internal event types. Sometimes an application needs to **observe or intervene** at specific points in that flow.
 
-Ví dụ:
+Examples:
 
-- Gán thông tin audit như thời điểm tạo, thời điểm sửa hoặc người thao tác.
-- Theo dõi những entity nào được INSERT/UPDATE/DELETE.
-- Kiểm tra một điều kiện kỹ thuật khi Hibernate chuẩn bị ghi entity.
-- Thu thập chỉ số về các thao tác ORM.
-- Tích hợp một cơ chế mở rộng vào Hibernate ở mức `SessionFactory`.
-- Nhận sự kiện collection thay đổi, trong khi JPA callback chỉ cung cấp entity-level lifecycle.
-- Phối hợp một module như Hibernate Envers hoặc một extension riêng với các event groups của Hibernate.
+- Assigning audit metadata such as creation time, modification time, or actor.
+- Tracking which entities are INSERTed/UPDATEd/DELETEd.
+- Checking a technical condition when Hibernate prepares to write an entity.
+- Collecting metrics on ORM operations.
+- Integrating an extension mechanism into Hibernate at the `SessionFactory` level.
+- Receiving events when collections change, whereas JPA callbacks only provide entity-level lifecycle hooks.
+- Coordinating a module like Hibernate Envers or a custom extension with Hibernate's event groups.
 
-Có nhiều cơ chế nghe gần giống nhau nhưng khác đáng kể:
+Several mechanisms sound similar but differ significantly:
 
-1. **Jakarta Persistence lifecycle callback**: `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove`, `@PostLoad` và `@EntityListeners`. Đây là lựa chọn portable, phù hợp khi chỉ cần làm việc với một entity.
-2. **Hibernate `Interceptor`**: API riêng Hibernate để quan sát và, ở những callback cho phép, thay đổi các mảng trạng thái entity trước khi ghi hoặc sau khi đọc.
-3. **Hibernate event listener SPI**: đăng ký callback cho từng `EventType`, như `PRE_INSERT`, `POST_UPDATE`, `PRE_COLLECTION_UPDATE`, `PERSIST`, `FLUSH`. Cơ chế này có thể can thiệp sâu vào chuỗi xử lý nội bộ.
-4. **Các extension chuyên biệt khác**: `StatementInspector`, `AttributeConverter`, Envers, Hibernate filters, custom types, transaction synchronization, database constraints và transactional outbox.
+1. **Jakarta Persistence lifecycle callbacks**: `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove`, `@PostLoad`, and `@EntityListeners`. This is the portable option, suitable when working only with a single entity.
+2. **Hibernate `Interceptor`**: a Hibernate-specific API for observing and, in permitted callbacks, modifying entity state arrays before writing or after reading.
+3. **Hibernate event listener SPI**: registering callbacks for each `EventType`, such as `PRE_INSERT`, `POST_UPDATE`, `PRE_COLLECTION_UPDATE`, `PERSIST`, `FLUSH`. This mechanism can intervene deeply in the internal processing chain.
+4. **Other specialized extensions**: `StatementInspector`, `AttributeConverter`, Envers, Hibernate filters, custom types, transaction synchronization, database constraints, and transactional outbox.
 
-**Nguyên tắc lựa chọn:** dùng cơ chế ít phụ thuộc Hibernate nhất mà vẫn diễn đạt được yêu cầu. Không nên viết event listener cấp thấp chỉ để gán `createdAt`, và càng không nên dùng `@PostPersist` để gửi một thông báo không thể rollback tới hệ thống khác rồi giả định transaction đã commit.
+**Selection principle:** use the mechanism with the least Hibernate dependency that still expresses the requirement. Do not write a low-level event listener just to assign `createdAt`, and certainly do not use `@PostPersist` to send a non-rollbackable notification to another system while assuming the transaction committed.
 
-Bài học trình bày contract và thời điểm thực thi của từng cơ chế, cách đăng ký, cách thay đổi state an toàn, những giới hạn về transaction/reentrancy, trường hợp nên dùng Hibernate SPI và phương án thay thế khi cần bảo đảm nghiệp vụ.
+This lesson presents the contract and execution timing of each mechanism, how to register them, how to safely mutate state, transaction/reentrancy limitations, when to use Hibernate SPI, and alternatives when business guarantees are required.
 
 ---
 
-## 1. Một mô hình entity để đối chiếu các hook
+## 1. An Entity Model to Compare Hooks
 
-Giả sử hệ thống quản lý đơn hàng:
+Suppose an order management system:
 
 ```java
 import jakarta.persistence.*;
@@ -87,9 +87,9 @@ enum OrderStatus {
 }
 ```
 
-Mỗi ví dụ phía dưới **không đồng thời yêu cầu sử dụng tất cả cơ chế**. Ta lần lượt minh họa callback JPA, `Interceptor` và event listener để chọn phương án thích hợp.
+Each example below **does not simultaneously require using all mechanisms**. We illustrate JPA callbacks, `Interceptor`, and event listeners in turn to choose the appropriate approach.
 
-Một workflow:
+A workflow:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -105,15 +105,15 @@ em.flush();
 tx.commit();
 ```
 
-Những điều cần nhớ:
+Things to remember:
 
-- `persist()` chuyển entity mới sang managed state; INSERT có thể được lên lịch để chạy khi flush hoặc thực thi sớm tùy ID generator.
-- Một entity chỉ bị UPDATE nếu Hibernate xác định state đã thay đổi và cần ghi.
-- `flush()` đồng bộ pending actions xuống database trong transaction.
-- `commit()` xác nhận transaction; **flush trước commit không có nghĩa đã commit**.
-- Callback có thể được gọi ở giai đoạn `persist`, dirty checking/flush hoặc khi SQL được thực thi, tùy loại hook.
+- `persist()` transitions a new entity to managed state; INSERT may be scheduled to run at flush or executed early depending on the ID generator.
+- An entity is only UPDATEd if Hibernate determines state changed and needs writing.
+- `flush()` synchronizes pending actions to the database within the transaction.
+- `commit()` confirms the transaction; **flush before commit does not mean already committed**.
+- Callbacks may be invoked during the `persist`, dirty checking/flush, or SQL execution stage, depending on the hook type.
 
-## 2. Sơ đồ các lớp extension point
+## 2. Diagram of Extension Point Layers
 
 ```text
 Application service / domain model
@@ -144,31 +144,31 @@ JPA EntityManager / Hibernate Session
       Transaction commit / rollback
 ```
 
-Sơ đồ này để phân loại trách nhiệm, **không cam kết thứ tự gọi tuyệt đối giữa mọi JPA callback và Hibernate event hook**. Thứ tự chi tiết phụ thuộc event type, entity lifecycle, cascade, flush mode, generator, phiên bản Hibernate và các listeners khác được cài đặt.
+This diagram categorizes responsibilities and **does not promise an absolute invocation order across all JPA callbacks and Hibernate event hooks**. Detailed ordering depends on event type, entity lifecycle, cascade, flush mode, generator, Hibernate version, and other installed listeners.
 
-Đặc biệt, **“Post” trong tên `PostInsertEventListener` không có nghĩa “post commit”**. Nó thường có nghĩa sau thao tác SQL INSERT liên quan. Transaction có thể vẫn đang mở và rollback.
+In particular, **"Post" in `PostInsertEventListener` does not mean "post commit."** It usually means after the corresponding SQL INSERT operation. The transaction may still be open and roll back.
 
-## 3. Chọn cơ chế bằng một bảng ngắn
+## 3. Choosing a Mechanism with a Quick Table
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically Suitable Choice | Reason |
 | --- | --- | --- |
-| Gán `createdAt`, `updatedAt` cho một entity | `@PrePersist`, `@PreUpdate`; hoặc timestamp generation của Hibernate | Ít phụ thuộc SPI |
-| Chuẩn hóa giá trị của một field | Domain method, `AttributeConverter`, JPA callback tùy ngữ nghĩa | Tránh xử lý array state cấp thấp |
-| Kiểm tra quy tắc nghiệp vụ khi gọi command | Service/domain + Bean Validation + DB constraints | Có đủ business context |
-| Quan sát state array trước ORM INSERT/UPDATE | `Interceptor` | Có `state`, `propertyNames`, `types` |
-| Theo dõi một event Hibernate rất cụ thể | Event listener SPI | Có `EventType`/`Event` tương ứng |
-| Theo dõi thay đổi collection membership | Collection event listener | JPA callbacks không cung cấp trực tiếp collection SPI |
-| Ghi lịch sử revision entity | Hibernate Envers | Giải pháp audit chuyên dụng |
-| Inspect SQL text | `StatementInspector` | Đúng extension point của SQL layer |
-| Thay cách bind/map một Java type | `AttributeConverter`, BasicType/UserType | Type conversion khác lifecycle event |
-| Đảm bảo email duy nhất | Database UNIQUE constraint | Bảo vệ mọi writers và concurrency |
-| Gửi message sau khi DB commit an toàn | Transactional outbox + publisher | Không mất event khi process crash |
-| Lọc tenant/quyền truy cập | Hibernate multi-tenancy/filter hoặc query/security layer | Listener không thay authorization |
-| Thay chuỗi xử lý ORM rất sâu | Hibernate event SPI/custom listener | Chỉ khi thật sự cần và có tests |
+| Assign `createdAt`, `updatedAt` for an entity | `@PrePersist`, `@PreUpdate`; or Hibernate timestamp generation | Fewer SPI dependencies |
+| Normalize a field's value | Domain method, `AttributeConverter`, JPA callback depending on semantics | Avoids low-level state array handling |
+| Enforce business rules when a command is called | Service/domain + Bean Validation + DB constraints | Has full business context |
+| Observe state arrays before ORM INSERT/UPDATE | `Interceptor` | Provides `state`, `propertyNames`, `types` |
+| Track a very specific Hibernate event | Event listener SPI | Has corresponding `EventType`/`Event` |
+| Track collection membership changes | Collection event listener | JPA callbacks do not directly provide collection SPI |
+| Record entity revision history | Hibernate Envers | Purpose-built audit solution |
+| Inspect SQL text | `StatementInspector` | Correct extension point at the SQL layer |
+| Change how a Java type is bound/mapped | `AttributeConverter`, BasicType/UserType | Type conversion differs from lifecycle events |
+| Guarantee unique email | Database UNIQUE constraint | Protects all writers and concurrency |
+| Send messages safely after DB commit | Transactional outbox + publisher | No lost events on process crash |
+| Filter tenant/access permissions | Hibernate multi-tenancy/filter or query/security layer | Listeners do not replace authorization |
+| Deeply alter the ORM processing chain | Hibernate event SPI/custom listener | Only when genuinely needed and covered by tests |
 
-## 4. Jakarta Persistence lifecycle callbacks: lựa chọn đầu tiên
+## 4. Jakarta Persistence Lifecycle Callbacks: The First Choice
 
-Jakarta Persistence định nghĩa:
+Jakarta Persistence defines:
 
 ```java
 @PrePersist
@@ -180,7 +180,7 @@ Jakarta Persistence định nghĩa:
 @PostLoad
 ```
 
-Ví dụ gán timestamps tại entity:
+Example assigning timestamps on the entity:
 
 ```java
 @Entity
@@ -211,49 +211,49 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là một **biến thể rút gọn của entity ví dụ**, không phải đoạn bổ sung các field trùng lặp vào class đã trình bày ở mục 1.
+This is a **condensed variant of the example entity**, not a snippet adding duplicate fields to the class presented in Section 1.
 
-Ưu điểm:
+Advantages:
 
-- Thuộc Jakarta Persistence, ít lock-in hơn Hibernate SPI.
-- Logic nằm cạnh entity/lifecycle cần xử lý.
-- Không cần đăng ký `Integrator` hoặc nắm cấu trúc `EventListenerRegistry`.
-- Dễ kiểm thử bằng một transaction thực và flush.
+- Part of Jakarta Persistence, less lock-in than Hibernate SPI.
+- Logic sits next to the entity/lifecycle being handled.
+- No need to register an `Integrator` or understand `EventListenerRegistry` internals.
+- Easy to test with a real transaction and flush.
 
-Nhược điểm:
+Disadvantages:
 
-- Không có các arrays `currentState`/`previousState` từ Hibernate.
-- Không bao quát mọi hoạt động JDBC ngoài ORM.
-- Không có hook “sau transaction commit thành công” chỉ bằng `@PostPersist`.
-- Không phù hợp cho hành động tốn tài nguyên, query lồng hoặc publish message đồng bộ.
+- No `currentState`/`previousState` arrays from Hibernate.
+- Does not cover JDBC operations outside ORM.
+- No "after successful transaction commit" hook using `@PostPersist` alone.
+- Unsuitable for resource-heavy actions, nested queries, or synchronous message publishing.
 
-### 4.1. `@PreUpdate` không chạy khi entity không đổi
+### 4.1. `@PreUpdate` Does Not Run When the Entity Is Unchanged
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 em.flush();
 ```
 
-Nếu entity không dirty, Hibernate thường không phát UPDATE, do đó `@PreUpdate` không được gọi chỉ vì ứng dụng gọi `flush()`.
+If the entity is not dirty, Hibernate normally does not issue an UPDATE, so `@PreUpdate` is not invoked merely because the application called `flush()`.
 
-Đừng dùng `@PreUpdate` làm “heartbeat” bắt buộc mỗi lần request chạm vào entity.
+Do not use `@PreUpdate` as a mandatory "heartbeat" every time a request touches an entity.
 
-### 4.2. `@PostPersist` không đồng nghĩa commit
+### 4.2. `@PostPersist` Does Not Mean Commit
 
 ```text
 persist/order INSERT
        |
        v
-@PostPersist có thể chạy
+@PostPersist may run
        |
        v
-Các SQL khác trong transaction
+Other SQL in the transaction
        |
        v
-Transaction có thể ROLLBACK
+Transaction may ROLLBACK
 ```
 
-Nếu callback gửi email hoặc message tới broker ngay:
+If a callback sends an email or broker message immediately:
 
 ```java
 @PostPersist
@@ -262,15 +262,15 @@ void onPersisted() {
 }
 ```
 
-thì email có thể đã gửi mặc dù DB rollback. Callback không phải một transactional message delivery system.
+the email may have been sent even though the DB rolled back. A callback is not a transactional message delivery system.
 
-### 4.3. `@PostLoad` chỉ khi entity được load/hydrate
+### 4.3. `@PostLoad` Only Runs When the Entity Is Loaded/Hydrated
 
-Nếu `em.find()` trả một entity **đã managed trong L1**, Hibernate không bắt buộc thực hiện lại load/hydration, vì thế đừng dùng `@PostLoad` như logging hook cho **mọi lời gọi find**.
+If `em.find()` returns an entity **already managed in L1**, Hibernate is not required to perform loading/hydration again, so do not use `@PostLoad` as a logging hook for **every `find` call**.
 
-## 5. Tách callbacks bằng `@EntityListeners`
+## 5. Separating Callbacks with `@EntityListeners`
 
-Khi audit timestamps dùng cho nhiều entities, có thể tạo listener theo JPA:
+When audit timestamps are used across multiple entities, a JPA listener can be created:
 
 ```java
 public interface TimeStamped {
@@ -304,72 +304,72 @@ public class TimestampEntityListener {
 @EntityListeners(TimestampEntityListener.class)
 @Entity
 public class Invoice implements TimeStamped {
-    // Fields, mapping và implementations...
+    // Fields, mappings, and implementations...
 }
 ```
 
-`TimeStamped` là interface ứng dụng; các method implementer phải thực sự cập nhật những persistent fields được mapping.
+`TimeStamped` is an application interface; implementer methods must actually update the mapped persistent fields.
 
-Có thể dùng `@MappedSuperclass` để chia sẻ mapping và callbacks nếu nhiều entity dùng cùng contract.
+`@MappedSuperclass` can be used to share mappings and callbacks if multiple entities share the same contract.
 
-### 5.1. Những giới hạn của callback chuẩn
+### 5.1. Limitations of Standard Callbacks
 
-Callback không phải vị trí tốt để:
+Callbacks are not a good place to:
 
-- Gọi `EntityManager` và thực hiện query phức tạp.
-- Truy cập và lazy-initialize collection/proxy không cần thiết.
-- Thay đổi nhiều entities khác.
-- Tạo giao dịch nested.
-- Gửi network request cần reliability.
-- Thực thi logic business cần đầy đủ request/authorization context.
+- Call `EntityManager` and execute complex queries.
+- Access and lazily initialize collections/proxies unnecessarily.
+- Modify multiple other entities.
+- Create nested transactions.
+- Send network requests requiring reliability.
+- Execute business logic needing full request/authorization context.
 
-Các hạn chế và quy tắc portable cụ thể theo Jakarta Persistence spec; nếu một provider tình cờ cho phép thao tác phức tạp trong callback, không nên coi hành vi đó là contract portable.
+Specific portable restrictions and rules follow the Jakarta Persistence spec; if a provider happens to permit complex operations inside a callback, do not treat that behavior as a portable contract.
 
-## 6. Hibernate `Interceptor` là gì?
+## 6. What Is Hibernate `Interceptor`?
 
-`org.hibernate.Interceptor` là extension point riêng Hibernate. Nó cho phép ứng dụng nhận callback về lifecycle entity và collection, kiểm tra hoặc trong một số callback thay đổi **persistent state arrays** mà Hibernate đang xử lý.
+`org.hibernate.Interceptor` is a Hibernate-specific extension point. It allows an application to receive callbacks about entity and collection lifecycles, inspect, or in certain callbacks modify the **persistent state arrays** Hibernate is processing.
 
-Một interface tổng quát:
+A general interface:
 
 ```java
 import org.hibernate.Interceptor;
 
 public class MyInterceptor implements Interceptor {
-    // Chỉ override các callback cần dùng.
+    // Override only the callbacks you need.
 }
 ```
 
-Trong Hibernate 6/7 hiện đại, nhiều methods của `Interceptor` có default implementation, nên có thể implement trực tiếp và override ít methods.
+In modern Hibernate 6/7, many `Interceptor` methods have default implementations, so you can implement the interface directly and override few methods.
 
-Một số tài liệu cũ sử dụng:
+Some older documentation uses:
 
 ```java
 extends EmptyInterceptor
 ```
 
-hoặc:
+or:
 
 ```java
 onSave(...)
 onDelete(...)
 ```
 
-Trong Hibernate 6.6+ các callback kiểu `onSave`/`onDelete` đã được đánh dấu deprecated, hướng API mới cho stateful sessions là `onPersist`/`onRemove`. **Đừng sao chép signature từ Hibernate 5 mà không kiểm tra Javadoc của version hiện tại.**
+In Hibernate 6.6+, callbacks like `onSave`/`onDelete` have been marked deprecated; the newer API direction for stateful sessions is `onPersist`/`onRemove`. **Do not copy signatures from Hibernate 5 without checking the current version's Javadoc.**
 
-### 6.1. Một Interceptor có thể dùng để làm gì?
+### 6.1. What Can an Interceptor Be Used For?
 
-- Quan sát entity trước khi được persist.
-- Quan sát khi Hibernate phát hiện entity dirty ở flush.
-- Nhận state trước khi inject vào entity lúc load.
-- Nhận callbacks collection create/update/remove.
-- Định nghĩa một số heuristics về transient/detached state.
-- Theo dõi transaction begin/before completion/after completion ở mức Hibernate transaction facade.
+- Observing an entity before it is persisted.
+- Observing when Hibernate detects an entity is dirty at flush.
+- Receiving state before it is injected into an entity on load.
+- Receiving collection create/update/remove callbacks.
+- Defining certain heuristics about transient/detached state.
+- Tracking transaction begin/before completion/after completion at the Hibernate transaction facade level.
 
-Nó không phải framework event bus nghiệp vụ, không tự bảo đảm event delivery và không trực tiếp bảo vệ các câu SQL được ứng dụng khác thực thi.
+It is not a business event bus framework, does not automatically guarantee event delivery, and does not directly guard SQL statements executed by other applications.
 
-## 7. `onPersist`: inspect state trước khi entity được persist
+## 7. `onPersist`: Inspecting State Before an Entity Is Persisted
 
-Ví dụ không sửa state, chỉ đếm những lần Hibernate xử lý `PurchaseOrder` trong callback:
+Example without modifying state, only counting how many times Hibernate processes `PurchaseOrder` in the callback:
 
 ```java
 import org.hibernate.Interceptor;
@@ -394,7 +394,7 @@ public final class OrderCountingInterceptor
             persistAttempts.increment();
         }
 
-        return false; // Không sửa mảng state.
+        return false; // State array not modified.
     }
 
     public long getPersistAttempts() {
@@ -403,25 +403,25 @@ public final class OrderCountingInterceptor
 }
 ```
 
-Điều quan trọng:
+Important points:
 
-- `state[i]`, `propertyNames[i]`, `types[i]` tham chiếu **cùng một persistent property**.
-- Callback có thể xảy ra trước khi actual SQL INSERT hoàn tất.
-- `id` có thể chưa phản ánh generated identifier cuối cùng trong mọi mapping/strategy.
-- Counter đo **callback invocations**, không phải số committed rows.
-- Nếu một transaction rollback, counter không tự giảm.
-- Nếu interceptor dùng chung giữa sessions, mọi state mutable cần thread-safe.
+- `state[i]`, `propertyNames[i]`, `types[i]` refer to **the same persistent property**.
+- The callback may occur before the actual SQL INSERT completes.
+- `id` may not yet reflect the final generated identifier in all mappings/strategies.
+- The counter measures **callback invocations**, not the number of committed rows.
+- If a transaction rolls back, the counter does not decrement automatically.
+- If the interceptor is shared across sessions, all mutable state must be thread-safe.
 
-### 7.1. Tại sao `return false`?
+### 7.1. Why `return false`?
 
-Trong callback như `onPersist`, giá trị trả về cho Hibernate biết **interceptor đã chỉnh sửa state array hay chưa**:
+In callbacks like `onPersist`, the return value tells Hibernate **whether the interceptor modified the state array**:
 
-- `false`: không có thay đổi state do interceptor.
-- `true`: có thay đổi trong array mà Hibernate cần áp dụng.
+- `false`: no state changes made by the interceptor.
+- `true`: changes exist in the array that Hibernate needs to apply.
 
-Nó **không phải** kết quả “cho phép/không cho phép INSERT”. Đừng nhầm boolean của Interceptor với boolean veto trong một số `Pre*EventListener`.
+It is **not** an "allow/disallow INSERT" result. Do not confuse an Interceptor's boolean with the veto boolean in certain `Pre*EventListener`s.
 
-## 8. `onFlushDirty`: quan sát entity thay đổi ở flush
+## 8. `onFlushDirty`: Observing Changed Entities at Flush
 
 Callback:
 
@@ -440,9 +440,9 @@ public boolean onFlushDirty(
 }
 ```
 
-Nó được gọi khi Hibernate phát hiện object dirty trong quá trình flush theo lifecycle của interceptor.
+It is invoked when Hibernate detects a dirty object during flush according to the interceptor lifecycle.
 
-Một implementation quan sát property `status`:
+An implementation observing the `status` property:
 
 ```java
 import org.hibernate.Interceptor;
@@ -475,8 +475,8 @@ public final class StatusChangeInterceptor
         Object after = currentState[index];
 
         if (!java.util.Objects.equals(before, after)) {
-            // Log/metric kỹ thuật tối giản tại đây;
-            // không gửi network request và không gọi Session.
+            // Minimal technical log/metric here;
+            // do not send network requests and do not call Session.
         }
 
         return false;
@@ -491,19 +491,19 @@ public final class StatusChangeInterceptor
 }
 ```
 
-Chú ý:
+Note:
 
-- `previousState` có thể null trong một số trường hợp.
-- Không dùng chỉ số cố định như `currentState[2]` nếu không có mapping contract rõ.
-- Không sửa `previousState`; Javadoc khuyến cáo mạnh việc không can thiệp previous snapshot.
-- `onFlushDirty` không cam kết transaction commit thành công.
-- Nếu cần audit *chính xác các bản ghi đã commit*, một metric trong callback chưa đủ.
+- `previousState` can be null in some situations.
+- Do not use hardcoded indices like `currentState[2]` without a clear mapping contract.
+- Do not modify `previousState`; the Javadoc strongly advises against altering the previous snapshot.
+- `onFlushDirty` does not guarantee a successful transaction commit.
+- If you need to audit *only committed records*, a metric in a callback is not enough.
 
-## 9. Khi cần sửa `state[]` trong Interceptor
+## 9. When You Need to Modify `state[]` in an Interceptor
 
-Hibernate `onPersist` và `onFlushDirty` cho phép sửa những giá trị trong state arrays rồi trả `true`, miễn là kiểu và mapping tương thích.
+Hibernate `onPersist` and `onFlushDirty` allow modifying values in state arrays and returning `true`, provided types and mappings are compatible.
 
-Ví dụ cho field `updatedAt`:
+Example for an `updatedAt` field:
 
 ```java
 public final class UpdatedAtInterceptor
@@ -525,7 +525,7 @@ public final class UpdatedAtInterceptor
         for (int i = 0; i < propertyNames.length; i++) {
             if ("updatedAt".equals(propertyNames[i])) {
                 currentState[i] = java.time.Instant.now();
-                return true; // Đã sửa currentState.
+                return true; // Modified currentState.
             }
         }
         return false;
@@ -533,18 +533,18 @@ public final class UpdatedAtInterceptor
 }
 ```
 
-Theo contract của Hibernate, `currentState` đã sửa được dùng trong flush và được propagate vào entity tương ứng.
+Under Hibernate's contract, the modified `currentState` is used during flush and propagated to the corresponding entity.
 
-### 9.1. Có nên dùng Interceptor chỉ để set timestamp?
+### 9.1. Should You Use an Interceptor Just to Set Timestamps?
 
-Thông thường **không cần**. Chọn một trong các cách đơn giản hơn:
+Normally **no**. Choose one of the simpler approaches:
 
 ```java
 @PrePersist
 @PreUpdate
 ```
 
-hoặc tính năng timestamp generation Hibernate:
+or Hibernate's timestamp generation feature:
 
 ```java
 @CreationTimestamp
@@ -554,22 +554,22 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Các annotation của Hibernate là `org.hibernate.annotations.CreationTimestamp` và `UpdateTimestamp`; semantics (VM/DB source, timezone, timing) cần kiểm tra theo Hibernate version.
+Hibernate's annotations are `org.hibernate.annotations.CreationTimestamp` and `UpdateTimestamp`; semantics (VM/DB source, timezone, timing) must be checked against your Hibernate version.
 
-Dùng Interceptor khi đã có lý do rõ ràng về cross-cutting behavior hoặc cần state arrays mà callback JPA không cung cấp. Không xây một interceptor phức tạp chỉ để tránh vài dòng `@PreUpdate`.
+Use an Interceptor when there is a clear reason for cross-cutting behavior or when state arrays unavailable to JPA callbacks are needed. Do not build a complex interceptor just to avoid a few lines of `@PreUpdate`.
 
-### 9.2. Tránh mâu thuẫn nhiều cơ chế
+### 9.2. Avoid Conflicting Multiple Mechanisms
 
-Nếu cùng một field `updatedAt` được sửa bởi:
+If the same `updatedAt` field is modified by:
 
 - JPA `@PreUpdate`.
 - `@UpdateTimestamp`.
 - Interceptor `onFlushDirty`.
 - Database trigger.
 
-thì kết quả phụ thuộc nhiều thời điểm và có thể không ổn định. Chọn **một nơi sở hữu** việc tạo timestamp hoặc xác định contract/precedence cụ thể rồi test.
+the result depends on multiple timings and can become unstable. Pick **one owner** for timestamp generation or define a specific contract/precedence and test it.
 
-## 10. `onLoad` và trạng thái trước khi hydrate entity
+## 10. `onLoad` and State Before Hydrating the Entity
 
 Signature:
 
@@ -586,27 +586,27 @@ public boolean onLoad(
 }
 ```
 
-Hibernate gọi ở giai đoạn state được load trước khi các giá trị được inject vào entity; theo Javadoc, `entity` có thể là một instance **chưa được khởi tạo field state đầy đủ**.
+Hibernate invokes it at the stage where state is loaded before values are injected into the entity; per the Javadoc, `entity` may be an instance **whose field state is not yet fully initialized**.
 
-Vì vậy không viết:
+Therefore, do not write:
 
 ```java
 if (entity instanceof Customer customer) {
-    customer.getAddress().getCity(); // Có thể chưa init/lazy.
+    customer.getAddress().getCity(); // May not be initialized/lazy.
 }
 ```
 
-trong `onLoad`.
+inside `onLoad`.
 
-Nếu cần xử lý một scalar field trước hydration, làm việc với `state` và property metadata theo contract của interceptor. Nếu chỉ cần tính một thuộc tính transient sau load, JPA `@PostLoad` có thể đơn giản hơn.
+If you need to process a scalar field before hydration, work with `state` and property metadata per the interceptor contract. If you only need to compute a transient property after loading, JPA `@PostLoad` may be simpler.
 
-### 10.1. `onLoad` không bảo đảm mọi lần `find()` đều gọi
+### 10.1. `onLoad` Is Not Guaranteed on Every `find()` Call
 
-Một entity đã managed trong L1 có thể được trả lại trực tiếp. Một query cũng có thể chỉ trả DTO/scalars. Do đó `onLoad` không phải hook cho mọi operation đọc của ứng dụng.
+An entity already managed in L1 can be returned directly. A query may also return only DTOs/scalars. Thus `onLoad` is not a hook for every application read operation.
 
-## 11. `onRemove`, collection hooks và các callback khác
+## 11. `onRemove`, Collection Hooks, and Other Callbacks
 
-Một số methods đáng biết:
+Notable methods:
 
 ```java
 onRemove(entity, id, state, propertyNames, types)
@@ -621,17 +621,17 @@ beforeTransactionCompletion(tx)
 afterTransactionCompletion(tx)
 ```
 
-Giới hạn:
+Limitations:
 
-- `onRemove` có mặt ở lifecycle ORM, không phản ánh mọi raw SQL DELETE/DB cascade.
-- Collection callback nói về thay đổi collection được Hibernate xử lý, không bảo đảm mỗi thay đổi quan hệ vật lý đều kích hoạt cùng một event.
-- `preFlush` và `postFlush` liên quan flush; có thể có nhiều flush trong một transaction.
-- Transaction callback có thể chạy cho commit **hoặc rollback**; phải kiểm tra trạng thái nếu cần.
-- Không gọi một `Session` từ callback của Interceptor và không làm lazy initialization theo cảnh báo trong Javadoc Hibernate.
+- `onRemove` exists at the ORM lifecycle level and does not reflect raw SQL DELETEs/DB cascades.
+- Collection callbacks refer to collection changes handled by Hibernate, and do not guarantee every physical relationship change triggers the same event.
+- `preFlush` and `postFlush` are tied to flush; there can be multiple flushes in one transaction.
+- Transaction callbacks may run for commit **or rollback**; check the status if needed.
+- Do not call a `Session` from an Interceptor callback and do not perform lazy initialization per warnings in the Hibernate Javadoc.
 
-### 11.1. `findDirty` không phải nơi tối ưu tùy tiện
+### 11.1. `findDirty` Is Not a Place for Arbitrary Optimization
 
-Interceptor có:
+Interceptor has:
 
 ```java
 int[] findDirty(
@@ -644,17 +644,17 @@ int[] findDirty(
 )
 ```
 
-Ý nghĩa kết quả:
+Meaning of the return value:
 
-- `null`: sử dụng dirty checking mặc định của Hibernate.
-- Mảng rỗng: khẳng định entity **không dirty** theo callback.
-- Mảng property indices: khẳng định những properties tương ứng dirty.
+- `null`: use Hibernate's default dirty checking.
+- Empty array: asserts the entity is **not dirty** according to the callback.
+- Array of property indices: asserts those corresponding properties are dirty.
 
-Một `findDirty` custom sai có thể khiến Hibernate **bỏ qua UPDATE thật sự cần thiết** hoặc UPDATE dư thừa. Hầu hết ứng dụng nên để mặc định; bytecode enhancement/dynamic update và ORM dirty checking đã có cơ chế chuyên dụng.
+An incorrect custom `findDirty` can cause Hibernate to **skip genuinely needed UPDATEs** or issue redundant UPDATEs. Most applications should leave the default; bytecode enhancement/dynamic update and ORM dirty checking already have dedicated mechanisms.
 
-## 12. Scope của Interceptor: một Session hay một SessionFactory?
+## 12. Scope of an Interceptor: One Session or One SessionFactory?
 
-Có hai mô hình quan trọng.
+There are two important models.
 
 **SessionFactory-scoped interceptor**:
 
@@ -675,39 +675,39 @@ SessionFactory
   └─ Session C -> Interceptor C
 ```
 
-Một shared interceptor có thể nhận callbacks đồng thời từ nhiều request threads/sessions. Không lưu biến như `currentUserId` trong field instance trừ khi thiết kế thread-safe và có scoping đúng.
+A shared interceptor can receive callbacks concurrently from multiple request threads/sessions. Do not store variables like `currentUserId` in instance fields unless designed to be thread-safe and properly scoped.
 
-### 12.1. Cấu hình Interceptor theo properties
+### 12.1. Configuring Interceptor via Properties
 
-Trong Hibernate 6/7 hiện đại có các settings:
+In modern Hibernate 6/7, these settings exist:
 
 ```properties
 hibernate.session_factory.interceptor=com.example.persistence.OrderCountingInterceptor
 ```
 
-và:
+and:
 
 ```properties
 hibernate.session_factory.session_scoped_interceptor=com.example.persistence.OrderCountingInterceptor
 ```
 
-- Setting shared có thể nhận instance/class/class name tùy bootstrap.
-- Session-scoped nhận class/class name hoặc supplier để tạo interceptor riêng cho từng Session.
-- Tránh cấu hình cả hai mà không xác định precedence và expected behavior.
-- Cần constructor/DI integration thích hợp để Hibernate tạo được instance.
+- The shared setting can accept an instance/class/class name depending on bootstrap.
+- Session-scoped accepts a class/class name or supplier to create a separate interceptor per Session.
+- Avoid configuring both without determining precedence and expected behavior.
+- Appropriate constructor/DI integration is needed so Hibernate can instantiate it.
 
-Trong ứng dụng Spring Boot, có thể truyền property qua:
+In a Spring Boot application, the property can be passed via:
 
 ```properties
 spring.jpa.properties.hibernate.session_factory.interceptor=\
 com.example.persistence.OrderCountingInterceptor
 ```
 
-Đây là property cách viết minh họa trong file `.properties`; thực tế đặt trên **một dòng**, hoặc dùng cách xuống dòng hợp lệ của properties format.
+This illustrates the property syntax in a `.properties` file; in practice, place it on **one line**, or use valid line continuation for the properties format.
 
-### 12.2. Cấu hình qua Hibernate `SessionFactoryBuilder`
+### 12.2. Configuring via Hibernate `SessionFactoryBuilder`
 
-Khi bootstrap Hibernate trực tiếp:
+When bootstrapping Hibernate directly:
 
 ```java
 SessionFactory sessionFactory = metadata
@@ -716,13 +716,13 @@ SessionFactory sessionFactory = metadata
     .build();
 ```
 
-Có thể cấu hình interceptor riêng khi mở session qua `SessionBuilder.interceptor(...)`, nếu use case đòi hỏi session-level customization.
+A per-session interceptor can be configured when opening a session via `SessionBuilder.interceptor(...)` if the use case requires session-level customization.
 
-Không trộn nhiều cách cài đặt trùng nhau nếu không rõ interceptor nào đang thực sự active.
+Do not mix multiple overlapping configuration methods unless you know which interceptor is actually active.
 
-## 13. Vì sao shared interceptor cần thread-safe?
+## 13. Why Does a Shared Interceptor Need to Be Thread-Safe?
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 public class UnsafeInterceptor implements Interceptor {
@@ -740,58 +740,58 @@ public class UnsafeInterceptor implements Interceptor {
 }
 ```
 
-Nếu một instance được dùng bởi nhiều sessions:
+If one instance is used across multiple sessions:
 
 ```text
 Thread A: currentOrderId = 100
 Thread B: currentOrderId = 200
-Thread A: đọc currentOrderId -> 200 (sai request)
+Thread A: reads currentOrderId -> 200 (wrong request)
 ```
 
-Đừng giữ transaction/request context trong mutable fields của shared interceptor.
+Do not hold transaction/request context in mutable fields of a shared interceptor.
 
-Các lựa chọn:
+Options:
 
-- Logic stateless.
-- Atomic/LongAdder cho counters kỹ thuật aggregate.
-- Một interceptor instance theo Session khi thực sự cần state riêng.
-- Truyền correlation/actor context qua một mechanism có lifecycle rõ ràng.
-- Giữ business context ở application service rồi dùng explicit arguments trong domain methods.
+- Stateless logic.
+- `Atomic`/`LongAdder` for aggregate technical counters.
+- A per-Session interceptor instance when separate state is genuinely needed.
+- Pass correlation/actor context through a mechanism with a clear lifecycle.
+- Keep business context in the application service and use explicit arguments in domain methods.
 
-`ThreadLocal` không tự an toàn trong thread pools và asynchronous flows; nếu dùng phải cleanup, và cũng không làm transaction events đáng tin cậy hơn.
+`ThreadLocal` is not automatically safe in thread pools and asynchronous flows; if used, it must be cleaned up, and it still does not make transaction events more reliable.
 
-## 14. Hibernate event listener SPI là gì?
+## 14. What Is the Hibernate Event Listener SPI?
 
-Ngoài Interceptor, Hibernate có event system với các loại sự kiện riêng:
+Besides `Interceptor`, Hibernate has an event system with its own event types:
 
 ```java
 import org.hibernate.event.spi.EventType;
 ```
 
-Một số groups quan trọng:
+Important groups:
 
-| Event group | Khi nào thường liên quan |
+| Event Group | When Typically Involved |
 | --- | --- |
-| `PERSIST` | ORM xử lý yêu cầu persist/cascade |
-| `MERGE` | Xử lý merge detached state |
-| `DELETE` | Xử lý yêu cầu remove/delete |
-| `PRE_INSERT` | Ngay trước thao tác INSERT của entity |
-| `POST_INSERT` | Sau INSERT của entity |
-| `PRE_UPDATE` | Trước SQL UPDATE của entity |
-| `POST_UPDATE` | Sau SQL UPDATE của entity |
-| `PRE_DELETE` | Trước SQL DELETE |
-| `POST_DELETE` | Sau SQL DELETE |
-| `PRE_LOAD`, `POST_LOAD` | Giai đoạn load entity |
+| `PERSIST` | ORM handles persist/cascade request |
+| `MERGE` | Handles merging detached state |
+| `DELETE` | Handles remove/delete request |
+| `PRE_INSERT` | Right before entity INSERT operation |
+| `POST_INSERT` | After entity INSERT |
+| `PRE_UPDATE` | Before entity SQL UPDATE |
+| `POST_UPDATE` | After entity SQL UPDATE |
+| `PRE_DELETE` | Before SQL DELETE |
+| `POST_DELETE` | After SQL DELETE |
+| `PRE_LOAD`, `POST_LOAD` | Entity loading phase |
 | `FLUSH`, `AUTO_FLUSH`, `FLUSH_ENTITY` | Flush/dirty checking processing |
-| `PRE_COLLECTION_RECREATE/UPDATE/REMOVE` | Collection operations trước thực thi |
-| `POST_COLLECTION_RECREATE/UPDATE/REMOVE` | Collection operations sau thực thi |
-| `POST_COMMIT_INSERT/UPDATE/DELETE` | Các event groups liên quan transaction-completion hooks |
+| `PRE_COLLECTION_RECREATE/UPDATE/REMOVE` | Collection operations before execution |
+| `POST_COLLECTION_RECREATE/UPDATE/REMOVE` | Collection operations after execution |
+| `POST_COMMIT_INSERT/UPDATE/DELETE` | Event groups related to transaction-completion hooks |
 
-**Không nên giả định tên gần giống nhau có cùng callback signature**. `PersistEventListener` không giống `PreInsertEventListener`; `PostInsertEventListener` cũng không phải `PostCommitInsertEventListener`.
+**Do not assume similarly named types share the same callback signature.** `PersistEventListener` is not the same as `PreInsertEventListener`; `PostInsertEventListener` is not `PostCommitInsertEventListener`.
 
-## 15. Khi nào chọn `PRE_INSERT` thay vì `PERSIST`?
+## 15. When to Choose `PRE_INSERT` Over `PERSIST`?
 
-Phân biệt:
+Distinguish:
 
 ```text
 em.persist(entity)
@@ -800,10 +800,10 @@ em.persist(entity)
 PERSIST event handling
       |
       v
-Entity trở thành managed / ActionQueue
+Entity becomes managed / ActionQueue
       |
       v
-Flush hoặc INSERT sớm nếu generator yêu cầu
+Flush or early INSERT if generator requires
       |
       v
 PRE_INSERT
@@ -815,20 +815,20 @@ JDBC INSERT
 POST_INSERT
       |
       v
-Có thể tiếp tục transaction rồi COMMIT/ROLLBACK
+Transaction may continue then COMMIT/ROLLBACK
 ```
 
-Đây là luồng khái niệm; cascade và implementation có thể thêm nhiều bước.
+This is a conceptual flow; cascading and implementations may add more steps.
 
-Nếu cần biết **application đã yêu cầu persist**, `PERSIST` nằm gần lifecycle operation hơn.
+If you need to know **the application requested a persist**, `PERSIST` sits closer to the lifecycle operation.
 
-Nếu cần observe **SQL INSERT sắp thực thi**, `PRE_INSERT` là hook thích hợp.
+If you need to observe **a SQL INSERT about to execute**, `PRE_INSERT` is the suitable hook.
 
-Nếu cần quan sát **SQL INSERT đã thực thi**, `POST_INSERT` phù hợp hơn — nhưng vẫn chưa chứng minh transaction đã commit.
+If you need to observe **a SQL INSERT that has executed**, `POST_INSERT` is more suitable — though it still does not prove the transaction committed.
 
-## 16. Một `PreInsertEventListener` đơn giản và an toàn
+## 16. A Simple and Safe `PreInsertEventListener`
 
-Ví dụ chỉ thu thập số lần INSERT chuẩn bị thực thi:
+Example only collecting the number of INSERTs about to execute:
 
 ```java
 package com.example.persistence;
@@ -859,13 +859,13 @@ public final class OrderPreInsertListener
 }
 ```
 
-Điểm quan trọng: `PreInsertEventListener.onPreInsert()` trả **`true` nếu veto thao tác INSERT**, `false` để cho phép tiếp tục theo contract Hibernate tương ứng.
+Important point: `PreInsertEventListener.onPreInsert()` returns **`true` to veto the INSERT operation**, and `false` to allow continuation under the corresponding Hibernate contract.
 
-Điều đó trái với semantics boolean của `Interceptor.onPersist()`, trong đó `true` nghĩa **state array đã được sửa**.
+This is the opposite of the boolean semantics of `Interceptor.onPersist()`, where `true` means **the state array was modified**.
 
-### 16.1. Không veto INSERT chỉ để “bỏ qua dữ liệu không hợp lệ”
+### 16.1. Do Not Veto INSERT Just to "Skip Invalid Data"
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -874,24 +874,24 @@ public boolean onPreInsert(PreInsertEvent event) {
 }
 ```
 
-có thể để lại entity lifecycle và object graph ở tình trạng không như application kỳ vọng, vì ứng dụng đã gọi persist nhưng SQL lại bị chặn ở tầng rất thấp.
+can leave the entity lifecycle and object graph in a state different from what the application expects, because the application called `persist` yet the SQL was silently blocked at a very low layer.
 
-Với business validation, ưu tiên:
+For business validation, prefer:
 
 - Domain method validation.
 - Bean Validation.
 - Database `NOT NULL`, `CHECK`, `UNIQUE`, FK.
-- Application service reject trước `persist()`.
+- Application service rejection before `persist()`.
 
-Nếu event veto là requirement thực sự của một Hibernate extension, phải test cẩn thận cả persistence context, flush order, cascades, generated IDs và transaction behavior.
+If event vetoing is a genuine requirement of a Hibernate extension, thoroughly test persistence context, flush order, cascades, generated IDs, and transaction behavior.
 
-### 16.2. Listener cũng không đếm committed rows
+### 16.2. Listeners Also Do Not Count Committed Rows
 
-Một `PRE_INSERT` hook chạy và tăng counter không có nghĩa INSERT sẽ commit. DB có thể ném constraint error; transaction có thể rollback. Counter nên có tên `observedAttempts`, không phải `successfullyCommittedOrders`.
+A `PRE_INSERT` hook running and incrementing a counter does not mean the INSERT will commit. The DB may throw a constraint error; the transaction may roll back. The counter should be named `observedAttempts`, not `successfullyCommittedOrders`.
 
-## 17. `PostInsertEventListener`: sau SQL nhưng chưa chắc sau commit
+## 17. `PostInsertEventListener`: After SQL, Not Necessarily After Commit
 
-Một sample:
+A sample:
 
 ```java
 package com.example.persistence;
@@ -906,31 +906,31 @@ public final class OrderPostInsertListener
     @Override
     public void onPostInsert(PostInsertEvent event) {
         if (event.getEntity() instanceof PurchaseOrder order) {
-            // Có thể ghi telemetry kỹ thuật ít tốn chi phí.
-            // Không publish business message ra ngoài DB tại đây.
+            // Can record low-cost technical telemetry.
+            // Do not publish business messages outside the DB here.
         }
     }
 }
 ```
 
-`requiresPostCommitHandling(EntityPersister)` có default implementation trên các Hibernate versions hiện đại; nếu version cũ yêu cầu override, dùng Javadoc của version đang triển khai.
+`requiresPostCommitHandling(EntityPersister)` has a default implementation on modern Hibernate versions; if an older version requires an override, consult the Javadoc of the deployed version.
 
-`onPostInsert` không phải một callback after-commit. SQL đã chạy trong transaction nhưng một lỗi ở action tiếp theo có thể làm transaction rollback.
+`onPostInsert` is not an after-commit callback. The SQL has executed inside the transaction, but an error on a subsequent action can still roll back the transaction.
 
-### 17.1. “INSERT đã thực thi” vẫn có thể rollback
+### 17.1. "INSERT Executed" Can Still Roll Back
 
 ```text
-SQL INSERT order -> thành công
-POST_INSERT listener -> chạy
-SQL INSERT outbox? -> lỗi UNIQUE
-TRANSACTION ROLLBACK -> order không được commit
+SQL INSERT order -> succeeds
+POST_INSERT listener -> runs
+SQL INSERT outbox? -> UNIQUE error
+TRANSACTION ROLLBACK -> order is not committed
 ```
 
-Nếu listener đã gửi message đến Kafka/HTTP trước rollback, hệ thống ngoài có thể tin có order không tồn tại.
+If the listener sent a message to Kafka/HTTP before rollback, external systems may believe an order exists that does not.
 
-## 18. Các event groups POST_COMMIT
+## 18. The `POST_COMMIT` Event Groups
 
-Hibernate có các groups:
+Hibernate provides these groups:
 
 ```java
 EventType.POST_COMMIT_INSERT
@@ -938,29 +938,29 @@ EventType.POST_COMMIT_UPDATE
 EventType.POST_COMMIT_DELETE
 ```
 
-và các listener interfaces tương ứng, ví dụ `PostCommitInsertEventListener`. Callback/registration yêu cầu xem chính xác contract `onPostInsert`, `onPostInsertCommitFailed`, `requiresPostCommitHandling(...)` của Hibernate version.
+and corresponding listener interfaces, such as `PostCommitInsertEventListener`. Callbacks/registration require checking the exact `onPostInsert`, `onPostInsertCommitFailed`, `requiresPostCommitHandling(...)` contracts of your Hibernate version.
 
-Cơ chế này phù hợp với một số extension cần nhận transaction outcome, nhưng cần xét:
+This mechanism suits certain extensions needing transaction outcomes, but consider:
 
-- Có session/transaction thực sự của Hibernate phù hợp không?
-- Có phát sinh callbacks cho failed commits không?
-- Logic xử lý callback có thể chạy trước process crash không?
-- Có transaction broker/network khác không?
-- Event đã được persist/durable ở đâu?
-- Có retry/idempotency khi việc publish thất bại không?
+- Is there an appropriate Hibernate session/transaction?
+- Are callbacks emitted for failed commits?
+- Could callback logic run before a process crash?
+- Is there a separate broker/network transaction?
+- Where was the event persisted/made durable?
+- Are there retries/idempotency if publishing fails?
 
-**Post-commit hook nội bộ không phải một message queue bền vững.** Nó không thể tự bảo đảm delivery nếu JVM crash ngay sau DB commit hoặc broker mất kết nối.
+**An internal post-commit hook is not a durable message queue.** It cannot guarantee delivery by itself if the JVM crashes right after DB commit or the broker loses connectivity.
 
-## 19. Đăng ký listeners bằng `EventListenerRegistry`
+## 19. Registering Listeners with `EventListenerRegistry`
 
-Hibernate quản lý event handlers theo `EventType`.
+Hibernate manages event handlers by `EventType`.
 
 ```java
 import org.hibernate.event.service.spi.EventListenerRegistry;
 import org.hibernate.event.spi.EventType;
 ```
 
-Các thao tác quan trọng:
+Key operations:
 
 ```java
 registry.appendListeners(
@@ -973,30 +973,30 @@ registry.prependListeners(
     new OrderPostInsertListener()
 );
 
-// Có thể thay toàn bộ listeners của một group:
+// Can replace all listeners of a group:
 registry.setListeners(EventType.PRE_INSERT, listener);
 ```
 
-Khác nhau:
+Differences:
 
-| API | Ý nghĩa | Rủi ro |
+| API | Meaning | Risk |
 | --- | --- | --- |
-| `appendListeners(type, listener)` | Thêm vào cuối group | Ít can thiệp hơn, vẫn cần hiểu thứ tự |
-| `prependListeners(type, listener)` | Thêm vào đầu group | Listener chạy trước các handlers khác |
-| `setListeners(type, listener)` | **Thay thế** listeners trong group | Có thể làm mất default behavior quan trọng |
-| Duplication strategy | Quy định cách nhận diện/tránh listener trùng | Phải cấu hình nhất quán |
+| `appendListeners(type, listener)` | Add to the end of the group | Less intrusive, still requires understanding ordering |
+| `prependListeners(type, listener)` | Add to the front of the group | Listener runs before other handlers |
+| `setListeners(type, listener)` | **Replace** listeners in the group | Can remove critical default behavior |
+| Duplication strategy | Defines how to identify/prevent duplicate listeners | Must be configured consistently |
 
-### 19.1. Không `setListeners()` chỉ để thêm một listener
+### 19.1. Do Not Call `setListeners()` Just to Add One Listener
 
-Một event group có thể đã chứa default Hibernate listener, Envers listener, validation listener hoặc extension khác. Thay thế group có thể làm mất cascade, persistence behavior hoặc tích hợp đã hoạt động.
+An event group may already contain default Hibernate listeners, Envers listeners, validation listeners, or other extensions. Replacing the group can break cascading, persistence behavior, or working integrations.
 
-**Mặc định ưu tiên `appendListeners()`** nếu chỉ quan sát một event, và xác định thứ tự nếu business yêu cầu. Chỉ replace default listeners khi thực sự phát triển một Hibernate engine integration và hiểu toàn bộ contract.
+**Default to `appendListeners()`** when merely observing an event, and determine ordering if business logic requires it. Only replace default listeners when genuinely building a Hibernate engine integration and understanding the entire contract.
 
-## 20. Đăng ký qua `Integrator`
+## 20. Registering via `Integrator`
 
-Một cách phổ biến và được Hibernate tài liệu hóa là dùng `org.hibernate.integrator.spi.Integrator`.
+A common and Hibernate-documented approach is using `org.hibernate.integrator.spi.Integrator`.
 
-Ví dụ cho Hibernate 7.1-style API:
+Example for a Hibernate 7.1-style API:
 
 ```java
 package com.example.persistence;
@@ -1031,70 +1031,70 @@ public final class OrderEventIntegrator implements Integrator {
 }
 ```
 
-`Integrator` được gọi trong quá trình bootstrap SessionFactory. Tài liệu Hibernate lưu ý instance SessionFactory được truyền vào **chưa hoàn tất initialization** khi `integrate()` chạy, vì vậy không dùng nó để thực thi query/business transaction tùy tiện.
+`Integrator` is invoked during `SessionFactory` bootstrap. Hibernate documentation notes that the `SessionFactory` instance passed in **has not finished initialization** when `integrate()` runs, so do not use it to execute arbitrary queries/business transactions.
 
-Trong những Hibernate 6.x variants, cách truy cập `EventListenerRegistry` có thể là qua service registry của SessionFactory. Chọn **Javadoc đúng version**; code ví dụ theo Hibernate 7.1 và API hiện đại, không phải một adapter hỗ trợ mọi major release.
+In Hibernate 6.x variants, accessing `EventListenerRegistry` may go through the `SessionFactory` service registry. Pick the **right version's Javadoc**; the example code follows Hibernate 7.1 and modern APIs, not an adapter supporting every major release.
 
 ### 20.1. Java ServiceLoader
 
-Tạo file:
+Create file:
 
 ```text
 src/main/resources/META-INF/services/org.hibernate.integrator.spi.Integrator
 ```
 
-Nội dung là fully qualified class name:
+The content is the fully qualified class name:
 
 ```text
 com.example.persistence.OrderEventIntegrator
 ```
 
-Nếu có nhiều integrators, mỗi class name một dòng.
+If there are multiple integrators, put one class name per line.
 
-Điều kiện:
+Conditions:
 
-- File được đóng gói vào runtime classpath/JAR.
-- Class thực sự implements `Integrator`.
-- Constructor có thể được ServiceLoader tạo.
-- Không có lỗi classloader/module permissions.
-- Không bị merge/shading mất service descriptor khi đóng gói fat JAR.
+- The file is packaged into the runtime classpath/JAR.
+- The class actually implements `Integrator`.
+- The constructor can be instantiated by `ServiceLoader`.
+- No classloader/module permission errors.
+- Service descriptors are not lost due to merging/shading when packaging a fat JAR.
 
-**Chỉ tạo class Java mà không đăng ký ServiceLoader thường chưa đủ** để Hibernate tự phát hiện extension.
+**Merely creating the Java class without ServiceLoader registration is usually not enough** for Hibernate to auto-discover the extension.
 
-## 21. Spring Boot và dependency injection cho listener
+## 21. Spring Boot and Dependency Injection for Listeners
 
-`Integrator` do Hibernate ServiceLoader khởi tạo không mặc nhiên là một Spring bean đã được autowire.
+An `Integrator` instantiated by Hibernate `ServiceLoader` is not automatically an autowired Spring bean.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 public class OrderPreInsertListener
         implements PreInsertEventListener {
 
     @Autowired
-    private MessagePublisher publisher; // Không chắc được inject.
+    private MessagePublisher publisher; // Not guaranteed to be injected.
 }
 ```
 
-Nếu listener được khởi tạo trực tiếp bằng `new` trong Integrator, Spring sẽ không tự inject field này.
+If the listener is instantiated directly with `new` inside the `Integrator`, Spring will not automatically inject this field.
 
-Các hướng tích hợp:
+Integration approaches:
 
-- Giữ listener stateless và không phụ thuộc Spring services.
-- Dùng cơ chế Spring/Hibernate bootstrap customization được Spring Boot hỗ trợ trong version đó để truyền dependencies.
-- Tạo một Spring-managed contributor/Integrator integration theo lifecycle chuẩn, không dùng static ApplicationContext holder.
-- Để logic publish event ở service layer thay vì listener.
-- Kiểm thử trong **Spring Boot application context thực**, không chỉ unit test `new Listener()`.
+- Keep listeners stateless and free of Spring service dependencies.
+- Use Spring/Hibernate bootstrap customization supported by Spring Boot in that version to pass dependencies.
+- Create a Spring-managed contributor/Integrator integration following standard lifecycle, without using a static `ApplicationContext` holder.
+- Keep event publishing logic in the service layer rather than in listeners.
+- Test within a **real Spring Boot application context**, not only a `new Listener()` unit test.
 
-Nếu có nhiều EntityManagerFactory, cần đăng ký listener đúng factory, tránh listener chạy nhầm database/module.
+If there are multiple `EntityManagerFactory` instances, register listeners on the right factory to avoid running a listener on the wrong database/module.
 
-### 21.1. Không đăng ký listener sau khi factory đã phục vụ traffic
+### 21.1. Do Not Register Listeners After the Factory Is Serving Traffic
 
-Event listeners thường được cấu hình lúc bootstrap. Không tự thay đổi event listener registry trong lúc các Sessions đang chạy để phục vụ một request, vì thứ tự/consistency/thread safety có thể không được bảo đảm.
+Event listeners are normally configured at bootstrap. Do not modify the event listener registry while Sessions are running to serve a request, as ordering/consistency/thread safety may not be guaranteed.
 
-## 22. Event ordering và tương tác với listeners khác
+## 22. Event Ordering and Interaction with Other Listeners
 
-Giả sử có ba listeners trong `PRE_INSERT`:
+Suppose `PRE_INSERT` has three listeners:
 
 ```text
 Default Hibernate handler
@@ -1102,63 +1102,63 @@ Audit listener
 Validation listener
 ```
 
-Thứ tự có thể ảnh hưởng:
-- State đã bị chỉnh sửa trước đó.
-- Có exception/veto hay không.
+Ordering can affect:
+- State modified earlier.
+- Whether an exception/veto occurs.
 - Logging/metrics.
-- Việc các extensions cùng yêu cầu can thiệp.
+- Multiple extensions attempting to intervene together.
 
-`prependListeners` và `appendListeners` thể hiện vị trí tương đối trong group. Nhưng không dựa vào thứ tự giữa **các event groups khác nhau** như một contract bất biến nếu chưa được tài liệu hóa và kiểm chứng cho version.
+`prependListeners` and `appendListeners` express relative position within a group. However, do not rely on ordering **across different event groups** as an immutable contract unless documented and verified for your version.
 
-Nếu phải xử lý thứ tự, cân nhắc:
-1. Gộp phần liên quan trong một service/domain operation.
-2. Dùng listener ordering được registry hỗ trợ.
-3. Tránh nhiều listeners chỉnh cùng một property.
-4. Test với chính Hibernate version và extensions đang chạy.
-5. Đừng replace default listeners chỉ để đổi thứ tự một observer.
+If ordering must be handled, consider:
+1. Consolidating related logic in a single service/domain operation.
+2. Using listener ordering supported by the registry.
+3. Avoiding multiple listeners modifying the same property.
+4. Testing against the exact Hibernate version and active extensions.
+5. Never replacing default listeners just to reorder an observer.
 
-## 23. Tránh truy vấn đệ quy và tái nhập Session
+## 23. Avoiding Recursive Queries and Session Reentrancy
 
-Một lỗi nguy hiểm là từ event listener lại dùng chính Session để `persist`, `flush`, `find` hoặc query một graph khác.
+A dangerous mistake is using the Session itself from an event listener to `persist`, `flush`, `find`, or query another graph.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
 public boolean onPreInsert(PreInsertEvent event) {
-    // Không nên:
+    // Do not do:
     // event.getSession().persist(new AuditLog(...));
     return false;
 }
 ```
 
-Sự kiện đang xảy ra **bên trong quá trình flush/ActionQueue**. Re-enter Session có thể:
+The event is occurring **inside flush/`ActionQueue` processing**. Re-entering the Session can:
 
-- Gây nested flush/recursion.
-- Thay đổi ActionQueue trong lúc đang duyệt.
-- Dẫn tới `ConcurrentModificationException` hoặc state inconsistent.
-- Tạo các event lặp vô hạn (AuditLog insert lại kích AuditLog listener).
-- Gây SQL order/constraint bugs khó xác định.
+- Cause nested flush/recursion.
+- Mutate `ActionQueue` while it is being iterated.
+- Lead to `ConcurrentModificationException` or inconsistent state.
+- Create infinite event loops (`AuditLog` insert triggers `AuditLog` listener again).
+- Cause hard-to-diagnose SQL ordering/constraint bugs.
 
-Hibernate Javadoc `Interceptor` đặc biệt cảnh báo **không được gọi Session từ interceptor callback** và không lazy-initialize collection/proxy trong đó. Với event SPI, dù có `event.getSession()`, cũng không nên xem đó là giấy phép cho thao tác ORM tùy ý.
+The Hibernate `Interceptor` Javadoc specifically warns **not to call Session from an interceptor callback** and not to lazily initialize collections/proxies inside it. For the event SPI, even though `event.getSession()` exists, it should not be treated as a license for arbitrary ORM operations.
 
-### 23.1. Nếu cần ghi audit row thì làm thế nào?
+### 23.1. What If You Need to Write an Audit Row?
 
-Các phương án thường tốt hơn:
+Generally better approaches:
 
-- **Hibernate Envers** cho revision audit được hỗ trợ.
-- **Service layer** gọi `em.persist(order)` và `em.persist(auditEntry)` trong cùng transaction.
-- **Transactional outbox** cho domain events.
-- **Database trigger** nếu muốn bao quát SQL từ mọi writers.
-- Một Hibernate SPI integration chuyên dụng chỉ khi đã có hiểu biết sâu về Event processing và test version-specific.
+- **Hibernate Envers** for supported revision auditing.
+- **Service layer** calling `em.persist(order)` and `em.persist(auditEntry)` in the same transaction.
+- **Transactional outbox** for domain events.
+- **Database trigger** if you want to cover SQL from all writers.
+- A specialized Hibernate SPI integration only when you have deep understanding of event processing and version-specific tests.
 
-Không biến generic `PreInsertEventListener` thành một “repository” có thể chạy mọi nghiệp vụ trong callback.
+Do not turn a generic `PreInsertEventListener` into a "repository" capable of executing arbitrary business logic inside a callback.
 
-## 24. Ghi audit history: chọn Envers hay listener tự viết?
+## 24. Recording Audit History: Choose Envers or a Custom Listener?
 
-Yêu cầu: lưu các phiên bản trước/sau của `PurchaseOrder` mỗi lần dữ liệu thay đổi.
+Requirement: save before/after versions of `PurchaseOrder` each time data changes.
 
-Hibernate Envers được thiết kế cho entity revision history:
+Hibernate Envers is designed for entity revision history:
 
 ```java
 import org.hibernate.envers.Audited;
@@ -1172,27 +1172,27 @@ public class PurchaseOrder {
 }
 ```
 
-Envers thường tạo/đòi hỏi audit tables như `purchase_orders_AUD` và revision metadata table theo naming/configuration; schema migration cần quản lý tương ứng trong dự án migration-owned.
+Envers typically creates/requires audit tables such as `purchase_orders_AUD` and a revision metadata table per naming/configuration; schema migrations must be managed accordingly in migration-owned projects.
 
-Ưu điểm:
-- Có cấu trúc audit/revision chuyên dụng.
-- Tích hợp với Hibernate entity changes.
-- Hỗ trợ truy vấn revision history theo API Envers.
-- Tránh tự duy trì nhiều event listeners cho INSERT/UPDATE/DELETE.
+Advantages:
+- Dedicated audit/revision structure.
+- Integrates with Hibernate entity changes.
+- Supports querying revision history via the Envers API.
+- Avoids maintaining multiple custom event listeners for INSERT/UPDATE/DELETE.
 
-Giới hạn:
-- Không tự audit mọi SQL UPDATE từ process khác ngoài Hibernate.
-- Bulk HQL/native SQL có thể bypass normal entity lifecycle.
-- Cần hiểu relation auditing, performance, retention và DB schema.
-- Không thay thế compliance audit/security event pipeline toàn hệ thống nếu cần nguồn dữ liệu khác ORM.
+Limitations:
+- Does not automatically audit SQL UPDATEs from other processes outside Hibernate.
+- Bulk HQL/native SQL can bypass the normal entity lifecycle.
+- Requires understanding relation auditing, performance, retention, and DB schema.
+- Does not replace a system-wide compliance audit/security event pipeline if non-ORM data sources exist.
 
-Nếu yêu cầu audit **mọi writer**, có thể cần database triggers/CDC, không chỉ Envers.
+If auditing **all writers** is required, database triggers/CDC may be needed, not just Envers.
 
-## 25. Domain event và transactional outbox
+## 25. Domain Events and Transactional Outbox
 
-Yêu cầu: khi order được PAID, hệ thống phải phát `OrderPaid` sang service fulfillment **chỉ khi DB commit thành công**, có retry nếu broker tạm lỗi.
+Requirement: when an order becomes PAID, the system must emit `OrderPaid` to the fulfillment service **only when the DB commits successfully**, with retries if the broker is temporarily unavailable.
 
-Không nên:
+Do not:
 
 ```java
 @PostUpdate
@@ -1201,7 +1201,7 @@ void afterUpdate() {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Override
@@ -1210,11 +1210,11 @@ public void onPostUpdate(PostUpdateEvent event) {
 }
 ```
 
-Vì nếu transaction rollback, message có thể đã được gửi. Nếu chỉ dùng after-commit callback, process crash ngay sau commit có thể làm mất message.
+Because if the transaction rolls back, the message may already have been sent. If only an after-commit callback is used, a process crash right after commit can lose the message.
 
-### 25.1. Transactional outbox pattern
+### 25.1. Transactional Outbox Pattern
 
-Trong một transaction:
+Within a single transaction:
 
 ```java
 @Transactional
@@ -1233,7 +1233,7 @@ public void payOrder(Long orderId) {
 }
 ```
 
-`OutboxMessage` là entity riêng chứa:
+`OutboxMessage` is a separate entity containing:
 
 ```text
 id / event_id
@@ -1245,7 +1245,7 @@ created_at
 published_at / delivery_status
 ```
 
-Khi commit thành công, **order update và outbox insert** cùng được commit. Một background publisher đọc các outbox records chưa gửi, publish tới broker rồi đánh dấu trạng thái, với retries và idempotency.
+When commit succeeds, **the order update and outbox insert** commit together. A background publisher reads unsent outbox records, publishes to the broker, and updates status, with retries and idempotency.
 
 ```text
 Application transaction
@@ -1264,23 +1264,23 @@ Outbox relay (retryable)
 Message broker / consumer (idempotent)
 ```
 
-### 25.2. Outbox không có nghĩa exactly-once delivery tự động
+### 25.2. Outbox Does Not Mean Automatic Exactly-Once Delivery
 
-Nếu relay publish thành công nhưng crash trước khi đánh dấu `published_at`, event có thể được publish lại.
+If the relay publishes successfully but crashes before marking `published_at`, the event may be published again.
 
-Thiết kế cần:
+The design needs:
 - Unique event ID/idempotency key.
 - Consumer deduplication.
-- Retry và dead-letter strategy.
-- Monitoring lag/backlog.
-- Không xóa outbox record trước khi confirmed durable delivery.
-- Transaction/locking strategy cho nhiều relay workers.
+- Retry and dead-letter strategy.
+- Lag/backlog monitoring.
+- Not deleting outbox records before confirmed durable delivery.
+- Transaction/locking strategy for multiple relay workers.
 
-Nhưng outbox mạnh hơn một JPA/Hibernate post callback đơn lẻ về độ bền của sự kiện.
+Still, outbox is stronger than a standalone JPA/Hibernate post callback regarding event durability.
 
-## 26. `@TransactionalEventListener` trong Spring
+## 26. `@TransactionalEventListener` in Spring
 
-Spring có thể gọi handler sau commit:
+Spring can invoke a handler after commit:
 
 ```java
 @Component
@@ -1290,25 +1290,25 @@ public class OrderPaidHandler {
         phase = TransactionPhase.AFTER_COMMIT
     )
     public void onOrderPaid(OrderPaid event) {
-        // Side effect sau commit.
+        // Side effect after commit.
     }
 }
 ```
 
-Đây là Spring application event, **không phải Hibernate `EventType`**.
+This is a Spring application event, **not a Hibernate `EventType`**.
 
-Phù hợp với:
-- In-process notification không yêu cầu durable guarantee cao.
-- Cập nhật cache/application metrics sau commit.
-- Trigger nội bộ có thể retry bằng cơ chế riêng.
+Suitable for:
+- In-process notifications not requiring high durability guarantees.
+- Updating caches/application metrics after commit.
+- Internal triggers that can be retried via a separate mechanism.
 
-Nhưng nếu JVM crash sau DB commit mà trước callback, message có thể bị mất. Nếu hệ thống cần phát tin reliably cho service khác, dùng outbox/CDC.
+However, if the JVM crashes after DB commit and before the callback, the message can be lost. If the system must reliably notify another service, use outbox/CDC.
 
-Ngoài ra, `AFTER_COMMIT` handler chạy trong giai đoạn transaction completion; resource có thể còn bound. Nếu cần ghi DB mới trong handler, phải xác định transaction propagation mới phù hợp thay vì dựa vào transaction đã commit.
+Additionally, an `AFTER_COMMIT` handler runs during transaction completion; resources may still be bound. If a new DB write is needed in the handler, configure a new appropriate transaction propagation rather than relying on the already-committed transaction.
 
-## 27. Bulk HQL/JPQL/native SQL thường bypass per-entity callbacks
+## 27. Bulk HQL/JPQL/Native SQL Usually Bypass Per-Entity Callbacks
 
-Ví dụ bulk HQL:
+Bulk HQL example:
 
 ```java
 int count = em.createQuery("""
@@ -1321,7 +1321,7 @@ int count = em.createQuery("""
     .executeUpdate();
 ```
 
-Đây là bulk mutation, **không load từng entity, gọi setter rồi dirty-check như vòng lặp Java**. Vì vậy không được mong `@PreUpdate`, `Interceptor.onFlushDirty` hoặc `PreUpdateEventListener` sẽ chạy **cho từng row** bị ảnh hưởng.
+This is a bulk mutation, **not loading each entity, calling setters, and dirty-checking like a Java loop**. Thus, do not expect `@PreUpdate`, `Interceptor.onFlushDirty`, or `PreUpdateEventListener` to run **for each affected row**.
 
 Native SQL:
 
@@ -1336,29 +1336,29 @@ em.createNativeQuery("""
     .executeUpdate();
 ```
 
-càng không phải entity-by-entity lifecycle.
+is even further removed from the entity-by-entity lifecycle.
 
-Database constraints và triggers vẫn có thể áp dụng theo quy tắc DBMS. Persistence Context đã load entity có thể bị stale sau bulk DML, và cache synchronization cần xem theo Hibernate/query spaces.
+Database constraints and triggers can still apply per DBMS rules. Persistence Context entities already loaded may become stale after bulk DML, and cache synchronization must be checked per Hibernate/query spaces.
 
-### 27.1. Tại sao đây là bẫy audit nghiêm trọng?
+### 27.1. Why Is This a Serious Audit Trap?
 
-Nếu hệ thống “audit mọi UPDATE” chỉ dựa vào `@PreUpdate` hoặc Hibernate `PreUpdateEventListener`, một bulk UPDATE có thể thay đổi hàng nghìn rows mà không tạo audit records tương ứng.
+If a system "audits all UPDATEs" solely via `@PreUpdate` or a Hibernate `PreUpdateEventListener`, a bulk UPDATE can alter thousands of rows without creating corresponding audit records.
 
-Hãy xác định mọi write paths:
-- Entity managed updates.
+Identify all write paths:
+- Managed entity updates.
 - Bulk HQL/JPQL.
 - Native SQL.
 - JDBC batch/ETL.
 - DB jobs/triggers.
-- Các service khác chia sẻ DB.
+- Other services sharing the DB.
 
-Nếu yêu cầu bảo đảm audit toàn DB, cần cơ chế ở database/log/CDC hoặc ép mọi writes đi qua một service boundary được bảo vệ.
+If DB-wide auditing must be guaranteed, you need a database/log/CDC mechanism or must force all writes through a protected service boundary.
 
-## 28. `StatelessSession` không giống stateful Session
+## 28. `StatelessSession` Is Not Like a Stateful Session
 
-Hibernate có `StatelessSession` cho các thao tác đọc/ghi theo kiểu stateless/bulk-oriented. Nó không có Persistence Context stateful như Session thông thường và không dùng cùng automatic dirty checking/cascade semantics.
+Hibernate has `StatelessSession` for stateless/bulk-oriented reads and writes. It lacks a stateful Persistence Context like a regular Session and does not use the same automatic dirty checking/cascade semantics.
 
-Trong Hibernate hiện đại, `Interceptor` có các callback riêng cho stateless operations:
+In modern Hibernate, `Interceptor` has separate callbacks for stateless operations:
 
 ```java
 onInsert(...)
@@ -1367,7 +1367,7 @@ onUpsert(...)
 onDelete(...)
 ```
 
-và các methods này khác với stateful:
+and these methods differ from the stateful ones:
 
 ```java
 onPersist(...)
@@ -1375,17 +1375,17 @@ onFlushDirty(...)
 onRemove(...)
 ```
 
-Không giả định một interceptor chỉ override `onFlushDirty()` sẽ nhận mọi UPDATE được `StatelessSession` thực hiện.
+Do not assume an interceptor overriding only `onFlushDirty()` will receive every UPDATE executed by `StatelessSession`.
 
-Trước khi chọn extension:
-- Xác định code dùng `Session` hay `StatelessSession`.
-- Đọc Javadoc chính xác của version.
-- Kiểm thử callback semantics khi insert/update/upsert/delete.
-- Đừng mặc định JPA lifecycle callbacks và Hibernate event system hoạt động y hệt với stateless operations.
+Before choosing an extension:
+- Determine whether the code uses `Session` or `StatelessSession`.
+- Read the exact Javadoc for your version.
+- Test callback semantics on insert/update/upsert/delete.
+- Do not assume JPA lifecycle callbacks and the Hibernate event system work identically with stateless operations.
 
-## 29. Collection events: khi nào cần?
+## 29. Collection Events: When Are They Needed?
 
-Một `Order` có collection:
+An `Order` has a collection:
 
 ```java
 @OneToMany(
@@ -1396,14 +1396,14 @@ Một `Order` có collection:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Các thao tác:
+Operations:
 
 ```java
 order.addLine(line);
 order.removeLine(line);
 ```
 
-có thể dẫn đến collection actions khi flush. Hibernate có groups:
+can lead to collection actions at flush. Hibernate has groups:
 
 ```java
 EventType.PRE_COLLECTION_RECREATE
@@ -1415,24 +1415,24 @@ EventType.POST_COLLECTION_UPDATE
 EventType.POST_COLLECTION_REMOVE
 ```
 
-Những listener interfaces tương ứng cho phép quan sát collection event và owner/role information theo SPI.
+The corresponding listener interfaces allow observing collection events and owner/role information via the SPI.
 
-Dùng khi:
-- Phải quan sát cache invalidation cho collection membership.
-- Có extension engine liên quan collection state.
-- Cần telemetry kỹ thuật đặc thù của Hibernate.
+Use when:
+- You must observe cache invalidation for collection membership.
+- An engine extension depends on collection state.
+- Hibernate-specific technical telemetry is needed.
 
-Nhưng nếu yêu cầu nghiệp vụ là “khi order có một line được thêm, cập nhật tổng tiền” thì **domain method `order.addLine()` và constraint/invariant** rõ ràng hơn. Không nên dựa vào một collection listener để suy đoán mọi thay đổi FK, nhất là khi owning side có thể được sửa qua đường khác hoặc native SQL.
+However, if the business requirement is "when a line is added to an order, update the total," then **the `order.addLine()` domain method and constraints/invariants** are clearer. Do not rely on a collection listener to infer every FK change, especially when the owning side can be modified via another path or native SQL.
 
-### 29.1. `orphanRemoval` và callback trên child
+### 29.1. `orphanRemoval` and Callbacks on Children
 
-Khi orphan removal dẫn đến DELETE entity, Hibernate có thể phát entity delete events theo hành động thực tế. Nhưng một collection event không phải một event cho từng phần tử theo contract business.
+When orphan removal results in an entity DELETE, Hibernate may emit entity delete events corresponding to the actual action. Yet a collection event is not a per-element event under a business contract.
 
-Cần kiểm thử collection update/recreate/remove, batch, cascade và orphan deletion riêng nếu extension phụ thuộc những chi tiết đó.
+Test collection update/recreate/remove, batching, cascading, and orphan deletion separately if an extension depends on those details.
 
-## 30. `StatementInspector` khi mục tiêu thật sự là SQL
+## 30. `StatementInspector` When the Real Goal Is SQL
 
-Nếu cần quan sát SQL text do Hibernate tạo, `Interceptor` không phải cơ chế lý tưởng. Hibernate cung cấp:
+If you need to observe SQL text generated by Hibernate, `Interceptor` is not the ideal mechanism. Hibernate provides:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -1442,21 +1442,21 @@ public final class SqlLoggingInspector
 
     @Override
     public String inspect(String sql) {
-        // Thêm correlation metadata vào telemetry,
-        // hoặc quan sát SQL trong môi trường debug.
+        // Add correlation metadata to telemetry,
+        // or observe SQL in debug environments.
         return sql;
     }
 }
 ```
 
-Cấu hình (theo Hibernate settings):
+Configuration (per Hibernate settings):
 
 ```properties
 hibernate.session_factory.statement_inspector=\
 com.example.persistence.SqlLoggingInspector
 ```
 
-Hoặc trong bootstrap:
+Or during bootstrap:
 
 ```java
 metadata.getSessionFactoryBuilder()
@@ -1464,22 +1464,22 @@ metadata.getSessionFactoryBuilder()
     .build();
 ```
 
-`StatementInspector.inspect(sql)` chạy khi SQL được Hibernate chuẩn bị để gửi JDBC, không đồng nghĩa statement đã execute/commit. Nó thường không chứa các **giá trị bind parameters**; không lấy SQL text làm log đầy đủ cho business auditing.
+`StatementInspector.inspect(sql)` runs when SQL is prepared by Hibernate to send to JDBC, which does not mean the statement has executed/committed. It generally does not contain **bound parameter values**; do not treat SQL text as a complete log for business auditing.
 
-### 30.1. Không rewrite SQL tùy tiện
+### 30.1. Do Not Rewrite SQL Arbitrarily
 
-Một inspector có thể thay đổi SQL string nếu contract cho phép, nhưng sửa SQL bằng thao tác string replace thiếu parser có thể:
+An inspector can alter the SQL string if the contract permits, but modifying SQL via string replacement without a parser can:
 
-- Đụng SQL literals/comments.
-- Làm sai generated SQL aliases/parameter positions.
-- Phá pagination/locking syntax của dialect.
-- Làm sai cache/query semantics.
+- Hit SQL literals/comments.
+- Corrupt generated SQL aliases/parameter positions.
+- Break dialect pagination/locking syntax.
+- Corrupt cache/query semantics.
 
-Dùng SQL comments/telemetry có kiểm soát hoặc provider feature chuyên biệt. Nếu cần thay đổi mapping/query filtering, sửa ở HQL/Criteria/filter/multi-tenancy layer thay vì string-rewrite SQL cuối cùng.
+Use controlled SQL comments/telemetry or specialized provider features. If mapping/query filtering needs to change, fix it at the HQL/Criteria/filter/multi-tenancy layer rather than string-rewriting final SQL.
 
-## 31. `AttributeConverter` và custom type: không phải lifecycle event
+## 31. `AttributeConverter` and Custom Types: Not Lifecycle Events
 
-Nếu muốn lưu một enum mã nghiệp vụ dưới dạng string:
+If you want to store a business enum code as a string:
 
 ```java
 public enum PaymentState {
@@ -1528,75 +1528,75 @@ public class PaymentStateConverter
 private PaymentState paymentState;
 ```
 
-Đây là **type conversion**, không phải event hook. Dùng converter để ánh xạ value object/enum, không dùng `onLoad` hoặc `PreInsertEventListener` để tự chuyển từng field trừ khi có lý do kiến trúc đặc biệt.
+This is **type conversion**, not an event hook. Use a converter to map value objects/enums, rather than using `onLoad` or `PreInsertEventListener` to convert individual fields manually unless there is a specific architectural reason.
 
-Custom `UserType`, `JavaType`, `JdbcType` hoặc `@JdbcTypeCode` phù hợp hơn nếu cần Hibernate type system sâu hơn.
+Custom `UserType`, `JavaType`, `JdbcType`, or `@JdbcTypeCode` are more appropriate if deeper Hibernate type-system integration is required.
 
-## 32. Nếu cần kiểm soát truy cập hoặc multi-tenancy
+## 32. If Access Control or Multi-Tenancy Is Needed
 
-Một ý tưởng không an toàn:
+An unsafe idea:
 
 ```java
 @Override
 public boolean onPreInsert(PreInsertEvent event) {
     if (!currentUserCanWrite(event.getEntity())) {
-        return true; // Chặn INSERT âm thầm.
+        return true; // Silently block INSERT.
     }
     return false;
 }
 ```
 
-Vấn đề:
-- Veto không phải exception authorization rõ ràng.
-- Nhiều write paths có thể bypass per-entity listener.
-- `currentUser` khó quản lý đúng trong shared listener.
-- Data từ native SQL/DB job không đi qua listener.
-- Query đọc dữ liệu nhạy cảm không tự được bảo vệ.
+Issues:
+- Vetoing is not a clear authorization exception.
+- Many write paths can bypass per-entity listeners.
+- `currentUser` is hard to manage properly in a shared listener.
+- Data from native SQL/DB jobs does not go through the listener.
+- Queries reading sensitive data are not automatically protected.
 
-Thay vào đó:
-- Xác thực/authorization tại service boundary.
-- Hibernate multi-tenancy nếu model phù hợp.
-- Hibernate `@Filter`/query predicates cho dynamic data scoping.
-- DB row-level security khi yêu cầu multi-writer protection.
-- Constraints/triggers cho data integrity.
+Instead:
+- Authenticate/authorize at the service boundary.
+- Hibernate multi-tenancy if the model fits.
+- Hibernate `@Filter`/query predicates for dynamic data scoping.
+- DB row-level security (RLS) when multi-writer protection is required.
+- Constraints/triggers for data integrity.
 
-**Listener không phải lớp bảo mật cuối cùng.** Test phải bao quát native/bulk SQL và nhiều tenants.
+**Listeners are not the final security layer.** Tests must cover native/bulk SQL and multiple tenants.
 
-## 33. Transaction boundary và side effects
+## 33. Transaction Boundaries and Side Effects
 
-Cần phân biệt:
+Distinguish:
 
-| Sự kiện | DB transaction đã commit? | Có thể rollback sau đó? |
+| Event | Has DB Transaction Committed? | Can It Roll Back Afterward? |
 | --- | --- | --- |
-| JPA `@PrePersist` | Chưa | Có |
-| JPA `@PostPersist` | Không bảo đảm | Có |
-| Interceptor `onPersist` | Chưa | Có |
-| Interceptor `onFlushDirty` | Chưa | Có |
-| Hibernate `PRE_INSERT` | Chưa | Có |
-| Hibernate `POST_INSERT` | Không bảo đảm | Có |
-| Hibernate `POST_COMMIT_*` phù hợp | Gắn với transaction-completion handling | Phụ thuộc callback/commit outcome |
-| Spring `@TransactionalEventListener(AFTER_COMMIT)` | Sau commit thành công theo Spring | DB commit đã xảy ra, nhưng callback vẫn có thể thất bại |
-| Outbox relay | Sau khi outbox record đã commit | Có retry/idempotency riêng |
+| JPA `@PrePersist` | Not yet | Yes |
+| JPA `@PostPersist` | Not guaranteed | Yes |
+| Interceptor `onPersist` | Not yet | Yes |
+| Interceptor `onFlushDirty` | Not yet | Yes |
+| Hibernate `PRE_INSERT` | Not yet | Yes |
+| Hibernate `POST_INSERT` | Not guaranteed | Yes |
+| Appropriate Hibernate `POST_COMMIT_*` | Tied to transaction-completion handling | Depends on callback/commit outcome |
+| Spring `@TransactionalEventListener(AFTER_COMMIT)` | After successful commit per Spring | DB commit already happened, but callback can still fail |
+| Outbox relay | After outbox record committed | Has separate retry/idempotency |
 
-Các callback dạng `Post*` ở entity/ORM level thường biểu diễn **vị trí trong persistence lifecycle**, không phải cam kết dữ liệu đã bền vững ngoài DB transaction.
+`Post*` callbacks at the entity/ORM level usually represent **a position in the persistence lifecycle**, not a guarantee that data is durable outside the DB transaction.
 
-### 33.1. Side effect trong callback có được rollback không?
+### 33.1. Are Side Effects Inside Callbacks Rolled Back?
 
-- Thay đổi SQL trong cùng DB transaction: rollback có thể hoàn tác.
-- Ghi log process: không rollback.
-- Gửi email: không rollback.
-- Gọi REST API service khác: không rollback tự động.
-- Publish Kafka message: không đồng bộ commit với DB chỉ vì gọi trong listener.
-- Tăng in-memory counter: không rollback.
-- Ghi metrics: không rollback.
+- SQL changes in the same DB transaction: rollback can undo them.
+- Writing process logs: not rolled back.
+- Sending emails: not rolled back.
+- Calling another service's REST API: not automatically rolled back.
+- Publishing Kafka messages: not atomically committed with the DB merely because it was called in a listener.
+- Incrementing an in-memory counter: not rolled back.
+- Recording metrics: not rolled back.
 
-Vì vậy tên các metric/notification phải phản ánh **attempted, executed hoặc committed**, không trộn lẫn.
+Therefore, metric/notification names should reflect **attempted, executed, or committed**, without conflating them.
 
-## 34. Exception trong listener ảnh hưởng transaction
+## 34. Exceptions in Listeners Affect Transactions
 
-Nếu một callback ném exception khi Hibernate đang flush, transaction có thể bị đánh dấu rollback-only, flush dừng và persistence context có thể không còn sử dụng an toàn.
+If a callback throws an exception while Hibernate is flushing, the transaction may be marked rollback-only, flushing halts, and the persistence context may no longer be safe to use.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -1608,76 +1608,76 @@ public boolean onPreInsert(PreInsertEvent event) {
 }
 ```
 
-Với một invariant thực sự cần kiểm tra, hãy ưu tiên xác thực sớm ở service/domain hoặc Bean Validation và dùng DB constraint để bảo vệ dữ liệu. Nếu listener báo exception, application nên:
+For an invariant that genuinely needs checking, prefer validating early in the service/domain or Bean Validation and using DB constraints to protect data. If a listener throws an exception, the application should:
 
-1. Ghi nhận nguyên nhân.
-2. Rollback transaction.
-3. Đóng/loại bỏ EntityManager/Session liên quan nếu flush lỗi.
-4. Không `clear()` rồi tiếp tục cùng transaction như chưa có gì.
-5. Retry trong transaction mới **chỉ khi lỗi có thể retry**, ví dụ deadlock/transient connectivity, và có idempotency đúng.
+1. Log the cause.
+2. Roll back the transaction.
+3. Close/discard the affected `EntityManager`/`Session` if flush failed.
+4. Do not `clear()` and continue the same transaction as if nothing happened.
+5. Retry in a new transaction **only when the error is retryable**, e.g., deadlock/transient connectivity, with proper idempotency.
 
-Đừng nuốt exception và cho rằng một INSERT bị veto/skip không ảnh hưởng đến graph/consistency.
+Do not swallow exceptions and assume a vetoed/skipped INSERT has no impact on the graph/consistency.
 
-## 35. Performance: callback chạy trong hot path
+## 35. Performance: Callbacks Run on the Hot Path
 
-Một listener được gọi cho mỗi entity INSERT có thể chạy hàng chục nghìn lần trong batch.
+A listener invoked for every entity INSERT can run tens of thousands of times in a batch.
 
 ```text
-100.000 entities
+100,000 entities
       |
       v
-100.000 PRE_INSERT callbacks
+100,000 PRE_INSERT callbacks
       |
       v
-Nếu mỗi callback thêm 3 ms:
-  300.000 ms thời gian xử lý phụ thêm
+If each callback adds 3 ms:
+  300,000 ms of extra processing time
 ```
 
-Đây là phép tính minh họa, không phải benchmark thực tế. Nó cho thấy tại sao logic hook phải nhẹ:
+This is an illustrative calculation, not a real benchmark. It shows why hook logic must be lightweight:
 
-- Không gọi HTTP, broker, filesystem hoặc query không cần thiết trong callback.
-- Không serialize object graph lớn.
-- Không gọi `toString()` có thể chạm lazy associations.
-- Không query metadata bằng reflection mỗi callback nếu có thể tính trước.
-- Không log INFO cho từng entity trong import hàng triệu rows.
-- Không thao tác trên shared mutable collections thiếu synchronization.
+- Do not make HTTP, broker, filesystem, or unnecessary query calls inside callbacks.
+- Do not serialize large object graphs.
+- Do not call `toString()` that could touch lazy associations.
+- Do not inspect metadata via reflection on every callback if it can be precomputed.
+- Do not log at INFO for every entity in a multi-million-row import.
+- Do not operate on shared mutable collections without synchronization.
 
-Có thể dùng `LongAdder`, histogram aggregates và sampled traces nhưng tránh coi attempted callback counters là committed counts.
+`LongAdder`, histogram aggregates, and sampled traces can be used, while avoiding treating attempted callback counters as committed counts.
 
-### 35.1. Instrument SQL và ORM riêng biệt
+### 35.1. Instrument SQL and ORM Separately
 
-Nếu muốn biết:
-- Entity events: dùng listener/Interceptor metrics.
-- SQL statements executed: datasource proxy/JDBC metrics/DB logs.
+If you want to know:
+- Entity events: use listener/Interceptor metrics.
+- Executed SQL statements: datasource proxy/JDBC metrics/DB logs.
 - Query latency: tracing/DB metrics.
-- Committed business operations: đo ở transaction completion/outbox.
+- Committed business operations: measure at transaction completion/outbox.
 - Data-integrity violations: DB constraints/error metrics.
 
-Một chỉ số duy nhất không giải thích được toàn bộ persistence pipeline.
+No single metric explains the entire persistence pipeline.
 
-## 36. Thiết kế listener idempotent và có thể đăng ký lặp
+## 36. Designing Idempotent Listeners Tolerant of Duplicate Registration
 
-Nếu ServiceLoader resource bị merge trùng hoặc cùng `Integrator` được cài qua hai cơ chế bootstrap, cùng listener có thể được đăng ký hai lần.
+If ServiceLoader resources get merged twice or the same `Integrator` is installed via two bootstrap mechanisms, the same listener can be registered twice.
 
-Hệ quả:
-- Metrics tăng đôi.
-- Side effect lặp.
-- Audit logic chạy hai lần.
-- Thứ tự listeners thay đổi.
+Consequences:
+- Metrics double-counted.
+- Repeated side effects.
+- Audit logic runs twice.
+- Listener ordering changes.
 
-Hibernate `EventListenerRegistry` có khả năng duplication strategy cho các event listener groups. Nếu cần, định nghĩa `DuplicationStrategy` theo SPI của version dùng và quyết định thế nào là duplicate.
+Hibernate `EventListenerRegistry` supports duplication strategies for event listener groups. If needed, define a `DuplicationStrategy` per your version's SPI and decide what counts as a duplicate.
 
-Một lựa chọn tốt hơn là:
-- Có **một chủ sở hữu đăng ký**.
-- Sử dụng ServiceLoader **hoặc** bootstrap customization theo quy trình rõ.
-- Kiểm thử listener được gọi đúng số lần trong một thao tác đơn giản, không phụ thuộc số sự kiện nội bộ khác.
-- Không giữ side effects không idempotent trong listener.
+A better choice is:
+- Have **one registration owner**.
+- Use ServiceLoader **or** bootstrap customization per a clear process.
+- Test that the listener is called the expected number of times in a simple operation, independent of other internal event counts.
+- Do not keep non-idempotent side effects inside listeners.
 
-## 37. Integration test: callback chạy vào thời điểm nào?
+## 37. Integration Testing: When Do Callbacks Run?
 
-Một test có thể dùng `EntityManagerFactory`/database Testcontainers và một listener đếm attempt.
+A test can use `EntityManagerFactory`/Testcontainers database and an attempt-counting listener.
 
-Dữ liệu entity:
+Entity data:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(
@@ -1686,7 +1686,7 @@ PurchaseOrder order = new PurchaseOrder(
 );
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 tx.begin();
@@ -1694,35 +1694,35 @@ tx.begin();
 em.persist(order);
 em.flush();
 
-// Lúc này INSERT có thể đã chạy,
-// nhưng transaction vẫn chưa commit.
+// At this point INSERT may have executed,
+// but the transaction has not committed yet.
 
 tx.rollback();
 ```
 
-Một `POST_INSERT` counter có thể tăng, trong khi transaction rollback và DB không còn order.
+A `POST_INSERT` counter may increment, while the transaction rolls back and the DB no longer has the order.
 
-Test nên xác minh **hai điều tách biệt**:
+Tests should verify **two separate things**:
 
-1. Hook có được gọi theo event được thiết kế không?
-2. Row có tồn tại sau commit hoặc không tồn tại sau rollback không?
+1. Was the hook invoked for the designed event?
+2. Does the row exist after commit or not exist after rollback?
 
-Chúng không tương đương.
+They are not equivalent.
 
-### 37.1. Test JPA `@PreUpdate` chỉ khi dirty
+### 37.1. Testing JPA `@PreUpdate` Only When Dirty
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 
-em.flush(); // Không đổi field.
+em.flush(); // No field modified.
 
 order.markPaid();
-em.flush(); // Entity dirty, Hibernate có thể phát UPDATE.
+em.flush(); // Entity dirty, Hibernate may issue UPDATE.
 ```
 
-Test số lần callback bằng counter phù hợp hoặc assert timestamp/DB state. Chú ý event có thể được gọi nhiều lần trong những flow flush phức tạp; không cứng hóa giả định “mỗi service call đúng một callback” trừ khi contract và test fixture bảo đảm.
+Test callback counts with an appropriate counter or assert timestamp/DB state. Note that events may fire multiple times in complex flush flows; do not hardcode an assumption of "exactly one callback per service call" unless the contract and test fixture guarantee it.
 
-### 37.2. Test bulk DML không tạo per-row event
+### 37.2. Testing That Bulk DML Does Not Emit Per-Row Events
 
 ```java
 em.createQuery("""
@@ -1733,39 +1733,39 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-Assert database rows đổi, nhưng per-entity JPA callbacks/PreUpdate listener không bị gọi cho từng row theo semantics bulk DML.
+Assert that database rows changed, while per-entity JPA callbacks/`PreUpdate` listeners were not invoked per row under bulk DML semantics.
 
-Nếu test cùng EntityManager đã có managed orders, refresh/clear đúng để tránh L1 stale làm assertion sai.
+If the test uses the same `EntityManager` that already held managed orders, refresh/clear properly so stale L1 state does not skew assertions.
 
-## 38. Kiểm thử Integrator/ServiceLoader được phát hiện
+## 38. Testing Integrator/ServiceLoader Discovery
 
-Một lỗi phổ biến: class `OrderEventIntegrator` được viết đúng nhưng service file không nằm trong packaged JAR.
+A common mistake: `OrderEventIntegrator` is written properly, but the service file is missing from the packaged JAR.
 
-Các bước:
+Steps:
 
-1. Kiểm tra resource tồn tại:
+1. Check the resource exists:
    `META-INF/services/org.hibernate.integrator.spi.Integrator`.
-2. Kiểm tra tên fully qualified class và package thật.
-3. Kiểm tra class implements `Integrator`, constructor có thể truy cập.
-4. Kiểm tra build artifact chứa file resource.
-5. Nếu dùng shading/fat JAR, kiểm tra service descriptors không bị overwrite.
-6. Bootstrap `SessionFactory` trong integration test.
-7. Persist entity, flush và assert observer nhận event.
-8. Test các add-on Hibernate khác vẫn hoạt động (Envers, validation, cascades).
+2. Check the fully qualified class name and actual package.
+3. Check the class implements `Integrator` and has an accessible constructor.
+4. Check the built artifact contains the resource file.
+5. If using shading/fat JAR, check service descriptors were not overwritten.
+6. Bootstrap `SessionFactory` in an integration test.
+7. Persist an entity, flush, and assert the observer receives the event.
+8. Test that other Hibernate add-ons still work (Envers, validation, cascades).
 
-Chỉ unit test:
+Merely unit-testing:
 
 ```java
 new OrderPreInsertListener().onPreInsert(mockEvent);
 ```
 
-không chứng minh Hibernate đã load và gắn listener vào event registry thật.
+does not prove Hibernate loaded and attached the listener to the real event registry.
 
-## 39. Integration test với PostgreSQL/Testcontainers
+## 39. Integration Testing with PostgreSQL/Testcontainers
 
-Khi extension phụ thuộc thứ tự SQL, constraints hoặc ID generation, dùng DBMS gần production.
+When an extension depends on SQL ordering, constraints, or ID generation, use a DBMS close to production.
 
-Một test setup khái niệm:
+A conceptual test setup:
 
 ```java
 @Testcontainers
@@ -1796,28 +1796,28 @@ class OrderEventIntegrationTest {
 }
 ```
 
-Đoạn trên minh họa kiểu setup và cần các imports/dependencies Testcontainers, JUnit 5, Spring Boot phù hợp.
+The snippet above illustrates the setup pattern and requires appropriate Testcontainers, JUnit 5, and Spring Boot imports/dependencies.
 
-Hãy test:
-- Bootstrap đăng ký listener đúng.
+Test:
+- Bootstrap registers listeners properly.
 - `persist()`/`flush()`/`commit()`/`rollback()`.
-- `IDENTITY` và `SEQUENCE` nếu ID timing quan trọng.
+- `IDENTITY` and `SEQUENCE` if ID timing matters.
 - INSERT/UPDATE/DELETE + collection changes.
-- Cascade và orphan removal.
+- Cascades and orphan removal.
 - Bulk HQL/native SQL.
 - Multi-session, concurrency.
-- Nhiều EntityManagerFactories nếu ứng dụng có.
-- Cache/provider/integration khác như Envers.
-- SQL logs/DB rows thay vì chỉ nhìn callback counter.
+- Multiple `EntityManagerFactory` instances if the application uses them.
+- Caches/providers/other integrations such as Envers.
+- SQL logs/DB rows instead of looking only at callback counters.
 
-## 40. Ví dụ một test toàn diện về rollback
+## 40. Comprehensive Rollback Test Example
 
-Ý tưởng:
+Idea:
 
 ```java
 @Test
 void postInsertIsNotProofOfCommit() {
-    // Có listener POST_INSERT đã đăng ký trong EMF.
+    // POST_INSERT listener already registered in EMF.
 
     Long id;
 
@@ -1837,7 +1837,7 @@ void postInsertIsNotProofOfCommit() {
 
         id = order.getId();
 
-        // POST_INSERT đã có cơ hội chạy.
+        // POST_INSERT has already had a chance to run.
         tx.rollback();
     } finally {
         if (tx.isActive()) tx.rollback();
@@ -1854,212 +1854,212 @@ void postInsertIsNotProofOfCommit() {
 }
 ```
 
-Nếu ID generator trả ID khi persist/flush, sau rollback vẫn có thể thấy **khoảng trống ID** do sequence/identity không rollback theo cùng cách transaction rows; đó là behavior DBMS, không chứng minh INSERT đã commit.
+If the ID generator assigns an ID on `persist`/`flush`, **ID gaps** may still remain after rollback because sequences/identities do not roll back the same way transaction rows do; that is DBMS behavior, not proof that the INSERT committed.
 
-Test cần fixture có `emf`, migrations, listener registration và đủ imports. Không dùng constructor trên `PurchaseOrder` rút gọn có thiếu các `@PrePersist`/audit fields ở schema production; test fixture phải chọn đúng biến thể entity đang được chạy.
+The test requires fixtures with `emf`, migrations, listener registration, and full imports. Do not use the condensed `PurchaseOrder` constructor missing `@PrePersist`/audit fields against a production schema; the test fixture must match the entity variant actually being run.
 
-## 41. Những lỗi thường gặp và hướng xử lý
+## 41. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `onSave()` override không chạy sau nâng cấp | Hibernate version dùng `onPersist()` mới | Đối chiếu Interceptor Javadoc, cập nhật signature |
-| Interceptor `onPersist()` trả true nhưng INSERT bị chặn? | Hiểu sai return value | `true` nghĩa state đã bị sửa, không phải veto |
-| `PreInsertEventListener` trả true và INSERT biến mất | Return true là veto | Chỉ veto khi thực sự phát triển extension hiểu hậu quả |
-| Listener không chạy | Integrator chưa được ServiceLoader discover | Kiểm tra `META-INF/services`, classpath và bootstrap |
-| Listener chạy hai lần | Đăng ký trùng | Chọn một registration owner/duplication strategy |
-| Callback bị gọi khi chưa commit | Hook chạy ở persist/flush/SQL lifecycle | Dùng outbox/after-commit phù hợp |
-| PostPersist gửi email nhưng DB rollback | External side effect không transactional | Không publish trong callback, dùng outbox |
-| Listener bị N+1/timeout | Query/network call bên trong hook | Giữ hook nhẹ, chuyển việc ra service/worker |
-| Reentrant flush/exception | Gọi Session từ callback đang flush | Tránh ORM calls/lazy initialization trong callback |
-| Custom `findDirty` làm mất UPDATE | Trả mảng dirty indices sai | Để default `null` nếu không có lý do mạnh |
-| Timestamp thay đổi không ổn định | Nhiều cơ chế cùng sở hữu field | Chọn một generation policy |
-| `onLoad` đọc field chưa được hydrate | Entity chưa initialized khi callback | Dùng state array hoặc `@PostLoad` |
-| Shared interceptor lẫn request state | Singleton mutable state không thread-safe | Stateless hoặc session-scoped |
-| Spring `@Autowired` null trong listener | Listener được Hibernate tự `new` | DI integration đúng hoặc không phụ thuộc Spring |
-| Bulk HQL update không audit từng entity | Bypass entity lifecycle | Envers không bao trùm bulk; dùng DB trigger/CDC/service boundary |
-| Native SQL thay dữ liệu mà listener không chạy | JDBC ngoài ORM | Database-level hooks hoặc capture writer path |
-| `POST_COMMIT_*` event vẫn có thể mất message | Không durable khi JVM crash | Transactional outbox và retries |
-| Collection listener không bắt mọi FK change | Thay đổi owning side/native SQL khác | Domain invariant + integration tests |
-| `setListeners` làm mất behavior Hibernate | Ghi đè default listeners | Dùng append/prepend cho observer |
-| Một testcase H2 pass, PostgreSQL lỗi | SQL/ID/constraint behavior khác | Testcontainers đúng DBMS |
-| Counter listener khác rows committed | Đếm attempts hoặc SQL operations, rollback xảy ra | Metric name đúng và đo commit riêng |
-| Version nâng cấp phá SPI | Hibernate internals không portable | Pin version, compile/integration tests trước upgrade |
+| `onSave()` override stops running after upgrade | Hibernate version uses new `onPersist()` | Check Interceptor Javadoc, update signature |
+| Interceptor `onPersist()` returns true, yet INSERT blocked? | Misunderstanding return value | `true` means state was modified, not veto |
+| `PreInsertEventListener` returns true and INSERT vanishes | Returning true is a veto | Only veto when building an extension whose consequences are understood |
+| Listener does not run | `Integrator` not discovered by `ServiceLoader` | Check `META-INF/services`, classpath, and bootstrap |
+| Listener runs twice | Duplicate registration | Choose one registration owner/duplication strategy |
+| Callback invoked before commit | Hook runs in persist/flush/SQL lifecycle | Use outbox/appropriate after-commit hook |
+| `PostPersist` sends email, then DB rolls back | Non-transactional external side effect | Do not publish inside callbacks; use outbox |
+| Listener suffers N+1/timeouts | Queries/network calls inside hook | Keep hook lightweight, move work to service/worker |
+| Reentrant flush/exception | Calling `Session` from a flushing callback | Avoid ORM calls/lazy initialization in callbacks |
+| Custom `findDirty` drops UPDATEs | Returning wrong dirty indices array | Leave default `null` without a strong reason |
+| Timestamps update erratically | Multiple mechanisms owning the same field | Choose one generation policy |
+| `onLoad` reads unhydrated field | Entity not initialized yet during callback | Use state array or `@PostLoad` |
+| Shared interceptor mixes request state | Non-thread-safe singleton mutable state | Stateless or session-scoped |
+| Spring `@Autowired` null in listener | Listener instantiated directly via `new` by Hibernate | Proper DI integration or remove Spring dependency |
+| Bulk HQL update does not audit per entity | Bypasses entity lifecycle | Envers does not cover bulk; use DB trigger/CDC/service boundary |
+| Native SQL alters data without running listener | JDBC outside ORM | Database-level hooks or capture writer path |
+| `POST_COMMIT_*` event still loses messages | Not durable on JVM crash | Transactional outbox and retries |
+| Collection listener misses some FK changes | Owning side/native SQL changed elsewhere | Domain invariant + integration tests |
+| `setListeners` breaks Hibernate behavior | Overwrites default listeners | Use append/prepend for observers |
+| Test passes on H2, fails on PostgreSQL | SQL/ID/constraint behavior differs | Testcontainers with real DBMS |
+| Listener counter differs from committed rows | Counts attempts or SQL ops; rollbacks happen | Name metric accurately and measure commits separately |
+| Version upgrade breaks SPI | Hibernate internals are non-portable | Pin version, run compile/integration tests before upgrade |
 
-## 42. Quy trình quyết định trước khi viết một listener
+## 42. Decision Workflow Before Writing a Listener
 
-**Bước 1 — Phát biểu rõ yêu cầu:** cần validate state, mutate field, audit history, observe SQL, security, publish event hay kiểm tra collection?
+**Step 1 — State the requirement clearly:** do you need state validation, field mutation, audit history, SQL observation, security, event publishing, or collection checks?
 
-**Bước 2 — Xác định source of truth:** yêu cầu chỉ áp cho ORM-managed writes hay cho mọi writer kể cả native SQL/ETL/service khác?
+**Step 2 — Determine the source of truth:** does the requirement apply only to ORM-managed writes or to every writer including native SQL/ETL/other services?
 
-**Bước 3 — Chọn cơ chế có hợp đồng nhỏ nhất:** domain/service/Bean Validation/DB constraint → JPA callback → Hibernate Interceptor → event SPI.
+**Step 3 — Choose the mechanism with the smallest contract:** domain/service/Bean Validation/DB constraint → JPA callback → Hibernate Interceptor → event SPI.
 
-**Bước 4 — Cần entity values hay state arrays?** Nếu chỉ field của entity, callback chuẩn có thể đủ; nếu cần `previousState/currentState`, Interceptor phù hợp hơn.
+**Step 4 — Do you need entity values or state arrays?** If only entity fields, standard callbacks may suffice; if `previousState/currentState` are needed, `Interceptor` fits better.
 
-**Bước 5 — Cần event cụ thể nào?** Phân biệt `PERSIST`, `PRE_INSERT`, `POST_INSERT`, `POST_COMMIT_INSERT`; đọc đúng Javadoc.
+**Step 5 — Which specific event is needed?** Distinguish `PERSIST`, `PRE_INSERT`, `POST_INSERT`, `POST_COMMIT_INSERT`; read the exact Javadoc.
 
-**Bước 6 — Có chỉnh sửa state không?** Hiểu return value; với Interceptor true = modified state, với `PreInsertEventListener` true = veto.
+**Step 6 — Is state being modified?** Understand return values; for `Interceptor`, `true` = modified state, while for `PreInsertEventListener`, `true` = veto.
 
-**Bước 7 — Có network/SQL side effect không?** Đưa ra khỏi hook nếu có thể. Không reenter Session đang flush.
+**Step 7 — Are there network/SQL side effects?** Move them out of the hook if possible. Do not re-enter a flushing Session.
 
-**Bước 8 — Có transaction consistency requirement không?** Nếu cần reliable external publish, dùng outbox/CDC thay callback trực tiếp.
+**Step 8 — Is there a transaction consistency requirement?** If reliable external publishing is needed, use outbox/CDC instead of direct callbacks.
 
-**Bước 9 — Một Session hay nhiều Sessions?** Kiểm tra shared vs session-scoped interceptor, thread safety và DI.
+**Step 9 — One Session or multiple Sessions?** Check shared vs. session-scoped interceptor, thread safety, and DI.
 
-**Bước 10 — Đăng ký có làm mất default behavior không?** Ưu tiên `appendListeners()`, tránh `setListeners()` khi không cần.
+**Step 10 — Does registration drop default behavior?** Prefer `appendListeners()`, avoid `setListeners()` unless necessary.
 
-**Bước 11 — Có bulk/native/stateless writes?** Không giả định listener nhận tất cả đường đi; test write-path matrix.
+**Step 11 — Are there bulk/native/stateless writes?** Do not assume listeners receive all paths; test the write-path matrix.
 
-**Bước 12 — Version compatibility:** Hibernate event SPI có thể đổi ở major version; pin API và chạy integration tests trước upgrade.
+**Step 12 — Version compatibility:** Hibernate event SPI can change in major versions; pin APIs and run integration tests before upgrading.
 
-**Bước 13 — Đo performance:** sample latency/SQL count/memory với workload lớn.
+**Step 13 — Measure performance:** sample latency/SQL count/memory under large workloads.
 
-**Bước 14 — Xác nhận correctness:** test commit, rollback, exception, cascade, collection changes, multi-thread và real DB.
+**Step 14 — Verify correctness:** test commits, rollbacks, exceptions, cascades, collection changes, multi-threading, and a real DB.
 
-## 43. Bài tập tình huống
+## 43. Scenario Exercises
 
-### Bài 1 — Gán timestamp
+### Exercise 1 — Assigning Timestamps
 
-Muốn điền `createdAt` và `updatedAt` trước INSERT. Có cần `PreInsertEventListener`?
+You want to populate `createdAt` and `updatedAt` before INSERT. Do you need a `PreInsertEventListener`?
 
-**Đáp án:** Thường không. Dùng JPA `@PrePersist`, `@PreUpdate` hoặc Hibernate timestamp annotations khi phù hợp.
+**Answer:** Usually no. Use JPA `@PrePersist`, `@PreUpdate`, or Hibernate timestamp annotations when appropriate.
 
-### Bài 2 — So sánh state cũ/mới
+### Exercise 2 — Comparing Old/New State
 
-Cần biết `status` trước và sau khi Hibernate flush dirty entity. Chọn JPA callback hay Interceptor?
+You need to know `status` before and after Hibernate flushes a dirty entity. Choose JPA callbacks or `Interceptor`?
 
-**Đáp án:** `Interceptor.onFlushDirty` cung cấp `previousState` và `currentState` arrays; callback JPA không cung cấp hai arrays đó trực tiếp.
+**Answer:** `Interceptor.onFlushDirty` provides `previousState` and `currentState` arrays; JPA callbacks do not directly provide those two arrays.
 
-### Bài 3 — Return value
+### Exercise 3 — Return Value
 
-`Interceptor.onPersist()` sửa `state[i]` rồi trả `true`. `true` có nghĩa INSERT bị chặn không?
+`Interceptor.onPersist()` modifies `state[i]` and returns `true`. Does `true` mean the INSERT is blocked?
 
-**Đáp án:** Không. Nó thông báo state array đã được sửa.
+**Answer:** No. It informs Hibernate that the state array was modified.
 
-### Bài 4 — Veto
+### Exercise 4 — Veto
 
-`PreInsertEventListener.onPreInsert()` trả `true`. Điều gì xảy ra?
+`PreInsertEventListener.onPreInsert()` returns `true`. What happens?
 
-**Đáp án:** Theo contract của listener này, `true` veto thao tác INSERT. Dùng rất thận trọng; validation thường nên reject bằng domain/Bean Validation/constraint.
+**Answer:** Under this listener's contract, `true` vetoes the INSERT operation. Use very cautiously; validation should normally reject via domain/Bean Validation/constraints.
 
-### Bài 5 — `@PostPersist` gửi Kafka
+### Exercise 5 — `@PostPersist` Sending Kafka
 
-Order INSERT thành công rồi `@PostPersist` gửi Kafka; transaction sau đó rollback. Có thể xảy ra sai lệch gì?
+Order INSERT succeeds and `@PostPersist` sends to Kafka; the transaction then rolls back. What discrepancy can occur?
 
-**Đáp án:** Kafka đã nhận event về một order không commit. Dùng transactional outbox nếu cần reliable cross-system messaging.
+**Answer:** Kafka received an event for an uncommitted order. Use a transactional outbox if reliable cross-system messaging is required.
 
-### Bài 6 — `POST_INSERT` và `POST_COMMIT_INSERT`
+### Exercise 6 — `POST_INSERT` and `POST_COMMIT_INSERT`
 
-Hai event groups có giống nhau không?
+Are these two event groups the same?
 
-**Đáp án:** Không. POST_INSERT gắn với SQL entity insert; POST_COMMIT_INSERT là cơ chế callback liên quan transaction completion theo SPI. Cả hai không tự mang lại durable broker delivery.
+**Answer:** No. `POST_INSERT` is tied to the SQL entity insert; `POST_COMMIT_INSERT` is a callback mechanism related to transaction completion per the SPI. Neither automatically provides durable broker delivery.
 
-### Bài 7 — Đăng ký event listener
+### Exercise 7 — Registering an Event Listener
 
-Muốn thêm observer vào PRE_INSERT group nhưng giữ default listeners. Nên gọi gì?
+You want to add an observer to the `PRE_INSERT` group while keeping default listeners. What should you call?
 
-**Đáp án:** `registry.appendListeners(EventType.PRE_INSERT, observer)` hoặc prepend nếu cần priority; không `setListeners()` tùy tiện.
+**Answer:** `registry.appendListeners(EventType.PRE_INSERT, observer)` or prepend if priority is needed; do not arbitrarily call `setListeners()`.
 
-### Bài 8 — Không được DI
+### Exercise 8 — Missing DI
 
-Listener có `@Autowired` field nhưng null khi Hibernate chạy. Vì sao?
+A listener has an `@Autowired` field that is null when Hibernate runs. Why?
 
-**Đáp án:** Integrator/ServiceLoader khởi tạo listener ngoài Spring bean lifecycle; cần bridge/injection chính thức hoặc bỏ dependency.
+**Answer:** `Integrator`/`ServiceLoader` instantiates the listener outside the Spring bean lifecycle; use an official DI bridge/integration or remove the dependency.
 
-### Bài 9 — Shared state
+### Exercise 9 — Shared State
 
-Một interceptor được cấu hình qua `hibernate.session_factory.interceptor`, có field `currentUserId` mutable. Có nguy cơ gì?
+An interceptor configured via `hibernate.session_factory.interceptor` has a mutable `currentUserId` field. What is the risk?
 
-**Đáp án:** Nhiều Sessions dùng cùng instance có thể ghi đè state lẫn nhau. Dùng stateless/session-scoped design.
+**Answer:** Multiple Sessions sharing the same instance can overwrite each other's state. Use a stateless/session-scoped design.
 
-### Bài 10 — `onLoad` và proxy
+### Exercise 10 — `onLoad` and Proxies
 
-Có nên gọi lazy association getter trong `Interceptor.onLoad()`?
+Should you call a lazy association getter inside `Interceptor.onLoad()`?
 
-**Đáp án:** Không. Entity có thể chưa được hydrate; Interceptor Javadoc còn cảnh báo không lazy-initialize proxy/collection từ callback.
+**Answer:** No. The entity may not yet be hydrated; the `Interceptor` Javadoc also warns against lazily initializing proxies/collections from callbacks.
 
-### Bài 11 — Bulk update
+### Exercise 11 — Bulk Update
 
-Bulk HQL UPDATE 10.000 rows. Có 10.000 callback `@PreUpdate` không?
+A bulk HQL UPDATE modifies 10,000 rows. Will there be 10,000 `@PreUpdate` callbacks?
 
-**Đáp án:** Không. Bulk mutation không đi qua vòng đời từng managed entity như cập nhật từng object.
+**Answer:** No. Bulk mutations do not go through the per-managed-entity lifecycle like updating individual objects.
 
-### Bài 12 — Delete ngoài Hibernate
+### Exercise 12 — Deleting Outside Hibernate
 
-Một DBA chạy `DELETE FROM purchase_orders`. Event listener `POST_DELETE` có được gọi không?
+A DBA runs `DELETE FROM purchase_orders`. Will the `POST_DELETE` event listener be invoked?
 
-**Đáp án:** Không, vì Hibernate không xử lý những rows đó. Cần database-level auditing/CDC nếu muốn mọi writer.
+**Answer:** No, because Hibernate is not processing those rows. Database-level auditing/CDC is needed if all writers must be covered.
 
-### Bài 13 — Audit revisions
+### Exercise 13 — Audit Revisions
 
-Muốn lịch sử entity theo revision, không cần thao tác SQL ngoài Hibernate. Nên cân nhắc gì?
+You want entity history by revision, with no SQL operations outside Hibernate. What should you consider?
 
-**Đáp án:** Hibernate Envers thường phù hợp hơn việc tự viết Pre/Post listeners.
+**Answer:** Hibernate Envers is usually better suited than writing custom Pre/Post listeners yourself.
 
-### Bài 14 — SQL inspection
+### Exercise 14 — SQL Inspection
 
-Muốn xem generated SQL text trước khi JDBC prepare. Có nên dùng `Interceptor.onFlushDirty()`?
+You want to inspect generated SQL text before JDBC preparation. Should you use `Interceptor.onFlushDirty()`?
 
-**Đáp án:** Không. Dùng `StatementInspector` hoặc JDBC tracing phù hợp.
+**Answer:** No. Use `StatementInspector` or appropriate JDBC tracing.
 
-### Bài 15 — Một field enum custom
+### Exercise 15 — Custom Enum Field
 
-Muốn lưu `PaymentState.NEW` thành `'N'` trong VARCHAR. Dùng event listener?
+You want to store `PaymentState.NEW` as `'N'` in a VARCHAR. Use an event listener?
 
-**Đáp án:** Không cần. Dùng `AttributeConverter<PaymentState, String>` hoặc type mapping thích hợp.
+**Answer:** Not necessary. Use an `AttributeConverter<PaymentState, String>` or appropriate type mapping.
 
-### Bài 16 — Ghi một outbox row
+### Exercise 16 — Writing an Outbox Row
 
-Muốn atomically ghi order update và outbox event. Nên viết ở listener đang flush hay service transaction?
+You want to atomically write an order update and an outbox event. Should this be written in a flushing listener or a service transaction?
 
-**Đáp án:** Ưu tiên service method ghi cả hai trong cùng DB transaction; relay ngoài transaction publish sau commit và retry.
+**Answer:** Prefer a service method writing both in the same DB transaction; an out-of-transaction relay publishes after commit and retries.
 
-### Bài 17 — `clear()` sau callback
+### Exercise 17 — `clear()` After Callback
 
-Listener ghi metrics khi flush; application gọi `clear()`. Metrics có tự rollback hoặc biến mất không?
+A listener records metrics at flush; the application calls `clear()`. Are metrics automatically rolled back or cleared?
 
-**Đáp án:** Không. Metrics là side effect ngoài DB transaction; `clear()` chỉ detach managed entities.
+**Answer:** No. Metrics are side effects outside the DB transaction; `clear()` only detaches managed entities.
 
-### Bài 18 — Two-pass test
+### Exercise 18 — Two-Pass Test
 
-Tại sao phải test cả rollback nếu listener báo `POST_INSERT` đã chạy?
+Why must rollback also be tested if a listener reports `POST_INSERT` ran?
 
-**Đáp án:** Để chứng minh event after SQL không đồng nghĩa commit. Phải assert row absent sau rollback.
+**Answer:** To prove that an after-SQL event does not equal a commit. You must assert the row is absent after rollback.
 
-### Bài 19 — Multi-tenant security
+### Exercise 19 — Multi-Tenant Security
 
-Có nên dùng PreInsertEventListener để bảo vệ mọi tenant writes, kể cả native SQL?
+Should `PreInsertEventListener` be used to guard all tenant writes, including native SQL?
 
-**Đáp án:** Không. Native SQL và writers ngoài ORM có thể bypass per-entity events; cần authorization/service, Hibernate tenancy và/hoặc DB RLS.
+**Answer:** No. Native SQL and writers outside ORM can bypass per-entity events; you need service authorization, Hibernate tenancy, and/or DB RLS.
 
-### Bài 20 — Version upgrade
+### Exercise 20 — Version Upgrade
 
-Dự án nâng Hibernate 5 lên Hibernate 7 và `onSave` cũ deprecated. Cần làm gì?
+A project upgrades from Hibernate 5 to Hibernate 7 and the old `onSave` is deprecated. What needs to be done?
 
-**Đáp án:** Đối chiếu API mới (`onPersist`, `onRemove`), kiểm tra registration và semantics bằng integration tests với chính version mới.
+**Answer:** Check the new APIs (`onPersist`, `onRemove`), and verify registration and semantics via integration tests on the new version itself.
 
-## 44. Tài liệu tham khảo chính thức
+## 44. Official References
 
-- [Hibernate ORM User Guide — Interceptors and Events](https://docs.hibernate.org/orm/7.1/userguide/html_single/#events): interceptor, event listener registration và callbacks.
-- [Hibernate ORM 7.1 Javadoc — `Interceptor`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/Interceptor.html): state arrays, `onPersist`, `onFlushDirty`, `onLoad`, `findDirty`, transaction callbacks và phạm vi session.
-- [Hibernate ORM 7.1 Javadoc — `EventType`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/EventType.html): các groups `PRE_INSERT`, `POST_INSERT`, collection và post-commit.
-- [Hibernate ORM 7.1 Javadoc — `EventListenerRegistry`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/service/spi/EventListenerRegistry.html): `appendListeners`, `prependListeners`, `setListeners` và duplication strategy.
-- [Hibernate ORM 7.1 Javadoc — `PreInsertEventListener`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/PreInsertEventListener.html): semantics callback và veto.
-- [Hibernate ORM 7.1 Javadoc — `PostInsertEventListener`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/PostInsertEventListener.html): post-insert callback và post-commit handling contract.
-- [Hibernate ORM 7.1 Javadoc — `Integrator`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/integrator/spi/Integrator.html): bootstrapping và ServiceLoader.
+- [Hibernate ORM User Guide — Interceptors and Events](https://docs.hibernate.org/orm/7.1/userguide/html_single/#events): interceptors, event listener registration, and callbacks.
+- [Hibernate ORM 7.1 Javadoc — `Interceptor`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/Interceptor.html): state arrays, `onPersist`, `onFlushDirty`, `onLoad`, `findDirty`, transaction callbacks, and session scoping.
+- [Hibernate ORM 7.1 Javadoc — `EventType`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/EventType.html): `PRE_INSERT`, `POST_INSERT`, collection, and post-commit groups.
+- [Hibernate ORM 7.1 Javadoc — `EventListenerRegistry`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/service/spi/EventListenerRegistry.html): `appendListeners`, `prependListeners`, `setListeners`, and duplication strategy.
+- [Hibernate ORM 7.1 Javadoc — `PreInsertEventListener`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/PreInsertEventListener.html): callback semantics and vetoing.
+- [Hibernate ORM 7.1 Javadoc — `PostInsertEventListener`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/event/spi/PostInsertEventListener.html): post-insert callback and post-commit handling contract.
+- [Hibernate ORM 7.1 Javadoc — `Integrator`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/integrator/spi/Integrator.html): bootstrapping and ServiceLoader.
 - [Hibernate ORM 7.1 Javadoc — `SessionEventSettings`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/cfg/SessionEventSettings.html): shared/session-scoped interceptor configuration.
-- [Hibernate ORM Javadoc — `StatementInspector`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html): SQL inspection đúng vị trí.
+- [Hibernate ORM Javadoc — `StatementInspector`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html): SQL inspection in the proper place.
 - [Hibernate ORM User Guide — Envers](https://docs.hibernate.org/orm/7.1/userguide/html_single/#envers): audit revision history.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity lifecycle callbacks, `@EntityListeners` và portable restrictions.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và transaction phases.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries, after commit, exceptions.
-- [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html): commit DB và publish event đáng tin cậy bằng outbox.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity lifecycle callbacks, `@EntityListeners`, and portable restrictions.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and transaction phases.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries, after commit, and exceptions.
+- [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html): reliably committing DB state and publishing events via an outbox.
 
-**Ghi chú phiên bản:** Ví dụ tập trung Jakarta Persistence và Hibernate 6.6+/7.1. Các event SPI, interceptor callback names, bootstrap integration và `StatelessSession` callbacks có thể khác đáng kể giữa Hibernate 5, 6, 7 và 8. Hãy dùng Javadoc/implementation tests đúng Hibernate version của ứng dụng. Những API `Interceptor`, `EventType`, `Integrator`, `StatementInspector` và Envers là Hibernate-specific, không portable sang JPA provider khác.
+**Version note:** Examples focus on Jakarta Persistence and Hibernate 6.6+/7.1. Event SPIs, interceptor callback names, bootstrap integrations, and `StatelessSession` callbacks can differ significantly across Hibernate 5, 6, 7, and 8. Use Javadocs and implementation tests for your application's exact Hibernate version. The APIs `Interceptor`, `EventType`, `Integrator`, `StatementInspector`, and Envers are Hibernate-specific and not portable to other JPA providers.
 
-## Kết luận
+## Conclusion
 
-JPA lifecycle callbacks đủ cho phần lớn nhu cầu gắn liền với **một entity**: khởi tạo timestamps, xử lý field nhẹ và quan sát persistence lifecycle. Hibernate `Interceptor` cần thiết khi ứng dụng muốn inspect/change `state[]`, có `previousState/currentState` hoặc cần một hook dùng chung ở nhiều entity types. Hibernate event listeners đi sâu hơn, cho phép tham gia các `EventType` cụ thể như `PRE_INSERT`, `POST_UPDATE`, collection events hay flush processing; việc đăng ký phải giữ nguyên các default handlers và hiểu rõ thứ tự trong event groups.
+JPA lifecycle callbacks suffice for most needs tied to **a single entity**: initializing timestamps, lightweight field processing, and observing the persistence lifecycle. Hibernate `Interceptor` is necessary when the application needs to inspect/change `state[]`, access `previousState/currentState`, or share a hook across multiple entity types. Hibernate event listeners go deeper, participating in specific `EventType`s like `PRE_INSERT`, `POST_UPDATE`, collection events, or flush processing; registration must preserve default handlers and account for event-group ordering.
 
-Bất kỳ callback nào chạy quanh `persist()`/`flush()`/SQL **đều không tự chứng minh transaction đã commit**. Không query/lazy-initialize entity graph hoặc publish network messages từ hook đang flush; không dùng listener để thay database constraints/authorization; và không chờ per-entity listeners cho các bulk/native SQL operations. Nếu cần revision auditing, cân nhắc Envers; nếu cần SQL inspection, dùng `StatementInspector`; nếu cần publish domain event đáng tin cậy, dùng transactional outbox.
+Any callback running around `persist()`/`flush()`/SQL **does not by itself prove that the transaction committed**. Do not query/lazily initialize the entity graph or publish network messages from a flushing hook; do not use listeners to replace database constraints/authorization; and do not expect per-entity listeners for bulk/native SQL operations. If revision auditing is needed, consider Envers; if SQL inspection is needed, use `StatementInspector`; if reliable domain event publishing is needed, use a transactional outbox.
 
-Chọn extension point ít xâm lấn nhất, kiểm soát thread safety và transaction outcomes, test cả commit lẫn rollback và kiểm tra behavior trên đúng Hibernate version/DBMS trước khi đưa một listener vào production.
+Choose the least intrusive extension point, control thread safety and transaction outcomes, test both commits and rollbacks, and verify behavior on the exact Hibernate version/DBMS before deploying any listener to production.

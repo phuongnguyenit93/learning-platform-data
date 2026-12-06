@@ -1,24 +1,24 @@
-# Chuyển đổi phiên bản HTTP giữa các chặng
+# HTTP version conversion across hops
 
-Browser gọi `https://api.example/v1/orders/42` qua **HTTP/3**, CDN liên hệ API gateway bằng **HTTP/2**, còn gateway kết nối backend qua **HTTP/1.1**. Response đi ngược lại: backend phát H1 response, gateway đóng gói thành H2 response, CDN gửi cho browser bằng H3. Đối với ứng dụng, method `GET`, status `200` và JSON có thể vẫn giữ đúng ý nghĩa, nhưng **byte format, đường ranh giới message, header rules, stream lifecycle và transport hoàn toàn khác**.
+A browser calls `https://api.example/v1/orders/42` over **HTTP/3**, the CDN contacts the API gateway over **HTTP/2**, and the gateway connects to the backend over **HTTP/1.1**. The response returns in reverse: backend emits an H1 response, gateway packs it into an H2 response, and CDN sends H3 to the browser. To the application, method `GET`, status `200`, and JSON keep their exact meaning, yet **wire byte format, message boundaries, header rules, stream lifecycles, and transports differ completely**.
 
-Chuyển đổi phiên bản HTTP tại intermediary (thường gọi *protocol translation*, *downgrade* hoặc *upgrade* theo hướng version) không phải đổi một chuỗi `HTTP/1.1` thành `HTTP/2`. Nó cần **đọc thông điệp inbound bằng đúng parser**, chuẩn hóa nội dung theo ngữ nghĩa HTTP, loại bỏ metadata chỉ hợp lệ trên một kết nối, rồi **tạo thông điệp outbound theo quy tắc phiên bản mới**. Một bước làm sai có thể biến thành `400`, `421`, `502`, request smuggling, nội dung response hỏng, cache nhầm tenant hoặc streaming bị dồn cục.
+HTTP version conversion at an intermediary (often called *protocol translation*, *downgrade*, or *upgrade* depending on direction) is not replacing the string `HTTP/1.1` with `HTTP/2`. It requires **parsing the inbound message with the proper parser**, normalizing content to HTTP semantics, stripping metadata valid only on a single connection, and **constructing an outbound message obeying the target version's rules**. One wrong step turns into `400`, `421`, `502`, request smuggling, corrupted response bodies, cross-tenant cache hits, or clumped streaming.
 
-Đây là bài thuộc chương **Trung gian HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mô-đun giúp hiểu đầy đủ hành trình request–response qua URL, method, status, headers, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa. Trong bài này, trọng tâm là **chuyển đổi trên từng hop nhưng không phá hợp đồng HTTP đầu–cuối**.
+This lesson belongs to the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module teaches the full request–response journey across URL, method, status, headers, body, protocol version, and connection, practicing message reading, caching, redirects, content negotiation, and transport errors for semantically sound client–server communication. Here, the focus is **translating across hops without breaking the end-to-end HTTP contract**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ hành trình H1↔H2↔H3 và phân biệt **phiên bản inbound/outbound** của từng intermediary.
-2. Chuyển ngữ nghĩa **request-target / Host** của H1 sang `:method`, `:scheme`, `:authority`, `:path` của H2/H3 và ngược lại, có xác thực authority.
-3. Hiểu vì sao H1 `Transfer-Encoding: chunked` **không được copy** sang H2/H3, trong khi `Content-Encoding` có ý nghĩa khác.
-4. Xử lý `Content-Length`, trailers, end-of-message, HEAD/204/304, 1xx interim responses và `CONNECT` đúng ngữ nghĩa.
-5. Phân biệt HTTP/1.1 persistent connections với H2/H3 multiplexing, flow control, stream reset, deadline và backpressure.
-6. Giải thích TLS/ALPN, H3/QUIC discovery, `Alt-Svc`, `Via` và `Forwarded` mà không suy vượt quá dữ liệu.
-7. Nhận diện các vấn đề security như CL/TE ambiguity, header injection, `Host`/`:authority` mismatch, hop-by-hop metadata và trust boundary.
-8. Chẩn đoán lỗi 421/502/503/504/stream reset qua từng hop, kể cả cache, redirect, SSE, gRPC và WebSocket.
-9. Thực hành Java 11 mô phỏng translation ở **mức mô hình dữ liệu**, không kết nối mạng hoặc đóng giả một H2/H3 parser thực sự.
+1. Draw H1↔H2↔H3 journeys and distinguish each intermediary's **inbound and outbound versions**.
+2. Translate H1 **request-target / Host** to H2/H3 `:method`, `:scheme`, `:authority`, `:path` and back while validating authority.
+3. Explain why H1 `Transfer-Encoding: chunked` **must not be copied** to H2/H3, whereas `Content-Encoding` means something else.
+4. Handle `Content-Length`, trailers, end-of-message, HEAD/204/304, 1xx interim responses, and `CONNECT` semantically accurately.
+5. Distinguish HTTP/1.1 persistent connections from H2/H3 multiplexing, flow control, stream resets, deadlines, and backpressure.
+6. Explain TLS/ALPN, H3/QUIC discovery, `Alt-Svc`, `Via`, and `Forwarded` without over-inferring beyond the data.
+7. Identify security issues like CL/TE ambiguity, header injection, `Host`/`:authority` mismatch, hop-by-hop metadata, and trust boundaries.
+8. Diagnose 421/502/503/504/stream resets across hops, including caching, redirects, SSE, gRPC, and WebSockets.
+9. Practice simulating translation in Java 11 at the **data-model level**, without networking or pretending to build a real H2/H3 parser.
 
-## 1. Phiên bản HTTP là thuộc tính của từng hop, không phải của toàn hành trình
+## 1. HTTP version is a per-hop property, not a whole-journey property
 
 ~~~mermaid
 flowchart LR
@@ -30,9 +30,9 @@ flowchart LR
     E --> C
 ~~~
 
-Giả định trên là **một kiến trúc minh họa**. Mỗi kết nối có thể thương lượng protocol và TLS khác nhau:
+This setup is an **illustrative architecture**. Each connection negotiates protocol and TLS independently:
 
-| Chặng | Bên gửi | Bên nhận | Protocol **trên kết nối đó** |
+| Hop | Sender | Receiver | Protocol **on that connection** |
 |---|---|---|---|
 | Browser→CDN | Browser | CDN | HTTP/3 |
 | CDN→gateway | CDN | Gateway | HTTP/2 |
@@ -41,9 +41,9 @@ Giả định trên là **một kiến trúc minh họa**. Mỗi kết nối có
 | Gateway→CDN | Gateway | CDN | HTTP/2 |
 | CDN→browser | CDN | Browser | HTTP/3 |
 
-Gateway là **server** đối với request nó nhận từ CDN, đồng thời là **client** đối với request nó phát tới origin. Khi trả response, hướng trao đổi đảo lại nhưng protocol của mỗi kết nối đang tồn tại vẫn áp dụng cho hop tương ứng.
+The gateway is a **server** for requests received from the CDN and a **client** for requests issued to the origin. On the return path, direction reverses while each existing connection keeps its negotiated protocol.
 
-### 1.1. “HTTPS” không đồng nghĩa “HTTP/2”
+### 1.1. "HTTPS" does not imply "HTTP/2"
 
 URL:
 
@@ -51,16 +51,16 @@ URL:
 https://api.example/v1/orders/42
 ~~~
 
-cho biết scheme HTTPS, **không** nêu Browser phải dùng H1/H2/H3. HTTP/1.1 và HTTP/2 có thể chạy trên TLS/TCP; HTTP/3 chạy trên QUIC với TLS tích hợp. Endpoint/người dùng có thể chọn hoặc thương lượng theo khả năng/cấu hình.
+specifies scheme HTTPS, **not** whether the browser must speak H1, H2, or H3. HTTP/1.1 and HTTP/2 can run over TLS/TCP; HTTP/3 runs over QUIC with integrated TLS. Endpoints choose or negotiate per capabilities and configuration.
 
-### 1.2. “Upgrade” có ít nhất hai nghĩa dễ nhầm
+### 1.2. "Upgrade" has at least two easily confused meanings
 
-- **Chuyển giữa các hop:** CDN nhận H3 rồi phát H2 upstream; đây là *protocol translation*, không có nghĩa browser đã “hạ cấp” kết nối của chính nó.
-- **HTTP/1.1 Upgrade mechanism:** một kết nối H1 dùng `Connection: Upgrade` và `Upgrade: ...` để đổi protocol trên kết nối hiện tại (ví dụ WebSocket H1). Nó **không** đồng nghĩa mọi gateway H1→H2 phải dùng H1 `Upgrade`.
+- **Cross-hop translation:** CDN receives H3 and speaks H2 upstream; this is *protocol translation*, not the browser "downgrading" its own connection.
+- **HTTP/1.1 Upgrade mechanism:** an H1 connection uses `Connection: Upgrade` and `Upgrade: ...` to switch protocols on the existing connection (e.g., H1 WebSocket). It **does not** mean every H1→H2 gateway uses H1 `Upgrade`.
 
-H2 thường được chọn qua TLS ALPN trong triển khai HTTPS, còn H3 có cơ chế discovery riêng; đừng dùng từ “upgrade” để thay thế cả ba cơ chế.
+H2 is normally selected via TLS ALPN in HTTPS deployments, while H3 uses separate discovery mechanisms; avoid using the word "upgrade" interchangeably for all three.
 
-### 1.3. Chuyển đổi thành công nghĩa là bảo toàn **semantics**
+### 1.3. Successful translation means preserving **semantics**
 
 ~~~text
 Request:
@@ -74,22 +74,22 @@ Response:
   body = {"id":42}
 ~~~
 
-Mô hình dữ liệu ở trên có thể được biểu diễn trên H1/H2/H3 khác nhau. **Bảo toàn ngữ nghĩa** không có nghĩa phải giữ nguyên tất cả bytes:
+This data model is serialized differently across H1/H2/H3. **Preserving semantics** does not mean keeping every wire byte identical:
 
-- H1 start-line được chuyển thành H2/H3 pseudo-headers.
-- H1 chunk framing được bỏ khi tạo DATA.
-- Hop-by-hop H1 fields bị loại.
-- Content bytes có thể được stream theo những ranh giới khác.
-- Reverse proxy có thể rewrite target nội bộ theo hợp đồng routing.
-- Metadata như `Content-Length`, validators hoặc compression phải được cập nhật **nếu body thực sự biến đổi**.
+- H1 start-lines map to H2/H3 pseudo-headers.
+- H1 chunk framing is removed when producing DATA.
+- Hop-by-hop H1 fields are stripped.
+- Content bytes can stream across different frame boundaries.
+- Reverse proxies can rewrite internal targets per routing contract.
+- Metadata such as `Content-Length`, validators, or compression must update **if the body actually transforms**.
 
-Đừng nhầm “không copy nguyên bytes” với “được tự sửa method, cache semantics hoặc user authentication”.
+Do not confuse "do not copy raw bytes verbatim" with "permission to arbitrarily change method, cache semantics, or user authentication."
 
-## 2. Ba họ wire format: H1 text, H2 binary frames, H3 QUIC streams
+## 2. Three wire families: H1 text, H2 binary frames, H3 QUIC streams
 
-### 2.1. HTTP/1.1: start-line, field lines và body framing
+### 2.1. HTTP/1.1: start-line, field lines, and body framing
 
-Request H1:
+H1 request:
 
 ~~~http
 GET /v1/orders/42 HTTP/1.1
@@ -98,7 +98,7 @@ Accept: application/json
 
 ~~~
 
-Response H1:
+H1 response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -108,21 +108,21 @@ Content-Length: 9
 {"id":42}
 ~~~
 
-Đoạn response trên có **9 byte ASCII** cho content `{"id":42}`. Bản in Markdown dùng xuống dòng dễ nhìn; trên H1 wire phải tuân thủ CRLF và rules về message framing. Header/body boundary là dòng trống theo format H1.
+This response has **9 ASCII bytes** for content `{"id":42}`. Markdown renders clean line breaks; on the H1 wire, strict CRLFs and message framing rules apply. The header/body boundary is an empty line per H1 format.
 
-### 2.2. HTTP/2: pseudo-headers, HEADERS/DATA, stream
+### 2.2. HTTP/2: pseudo-headers, HEADERS/DATA, streams
 
-Thông điệp tương đương ở **mức field block đã giải mã** có thể biểu diễn:
+The equivalent message at the **decoded field-block level** looks like:
 
 ~~~text
-Request (logic; KHÔNG phải bytes H2 trên wire):
+Request (logical; NOT H2 wire bytes):
   :method: GET
   :scheme: https
   :authority: api.example
   :path: /v1/orders/42
   accept: application/json
 
-Response (logic; KHÔNG phải bytes H2 trên wire):
+Response (logical; NOT H2 wire bytes):
   :status: 200
   content-type: application/json
   content-length: 9
@@ -130,49 +130,49 @@ Response (logic; KHÔNG phải bytes H2 trên wire):
   END_STREAM
 ~~~
 
-H2 không dùng `GET /... HTTP/2` như một text request-line trên wire. H2 dùng **binary frames, HTTP field blocks** được mã hóa bằng HPACK và streams được ghép kênh trên một kết nối.
+H2 never puts `GET /... HTTP/2` as a text request-line on the wire. H2 uses **binary frames, HTTP field blocks** compressed with HPACK, and streams multiplexed over one connection.
 
-### 2.3. HTTP/3: ngữ nghĩa field tương tự, transport khác
+### 2.3. HTTP/3: similar field semantics, different transport
 
 ~~~text
-Request (logic; KHÔNG phải bytes H3 trên wire):
+Request (logical; NOT H3 wire bytes):
   :method: GET
   :scheme: https
   :authority: api.example
   :path: /v1/orders/42
   accept: application/json
 
-Response (logic; KHÔNG phải bytes H3 trên wire):
+Response (logical; NOT H3 wire bytes):
   :status: 200
   content-type: application/json
   content-length: 9
   DATA: {"id":42}
-  stream kết thúc theo quy tắc H3/QUIC
+  stream ends per H3/QUIC rules
 ~~~
 
-H3 dùng HTTP framing trên **QUIC streams**, field sections nén bằng QPACK, không dùng TCP/H2 frame format. H2 và H3 cùng chia sẻ HTTP semantics và nhiều pseudo-header conventions, nhưng **không có nghĩa một H2 frame được copy nguyên vào QUIC stream**.
+H3 places HTTP framing over **QUIC streams**, compressing field sections with QPACK, without TCP/H2 frame formats. H2 and H3 share HTTP semantics and pseudo-header conventions, yet **you cannot copy raw H2 frames directly into QUIC streams**.
 
-### 2.4. So sánh trực quan
+### 2.4. Visual comparison
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Transport phổ biến | TCP, có thể TLS | TCP, thường TLS | QUIC với TLS tích hợp |
-| Message start | Text start-line | Pseudo-headers + binary frames | Pseudo-headers + H3 frames trên QUIC |
-| Header compression | Không có cơ chế H1 tương đương HPACK | HPACK | QPACK |
-| Content framing | `Content-Length`, chunked, rules đặc thù | DATA frames/END_STREAM | DATA frames và QUIC stream end |
-| H1 `Transfer-Encoding: chunked` | Hợp lệ theo quy tắc H1 | Không dùng, bị cấm | Không dùng, bị cấm |
-| Multiplexing | Không như H2/H3 | Nhiều streams | Nhiều streams |
-| Flow control | TCP và tầng ứng dụng | TCP + HTTP/2 DATA flow control | QUIC stream/connection flow control |
-| Abort một stream | Không có H2 stream reset độc lập | `RST_STREAM` | QUIC/H3 stream error/reset |
+| Common transport | TCP, optionally TLS | TCP, normally TLS | QUIC with integrated TLS |
+| Message start | Text start-line | Pseudo-headers + binary frames | Pseudo-headers + H3 frames over QUIC |
+| Header compression | No H1 equivalent to HPACK | HPACK | QPACK |
+| Content framing | `Content-Length`, chunked, special rules | DATA frames/END_STREAM | DATA frames and QUIC stream end |
+| H1 `Transfer-Encoding: chunked` | Valid per H1 rules | Not used, forbidden | Not used, forbidden |
+| Multiplexing | Not like H2/H3 | Multiple streams | Multiple streams |
+| Flow control | TCP and application layer | TCP + HTTP/2 DATA flow control | QUIC stream/connection flow control |
+| Aborting one stream | No independent H2 stream reset | `RST_STREAM` | QUIC/H3 stream error/reset |
 | Connection-level close | TCP close | GOAWAY/TCP close | H3 GOAWAY/QUIC connection close |
 
-**Đọc bảng theo protocol version, không theo URL scheme.** Cùng `https://...` có thể được chở bằng cả ba phiên bản tùy hop.
+**Read the table by protocol version, not URL scheme.** The same `https://...` URL can travel over all three versions depending on the hop.
 
-## 3. Đường đi của request target: Host H1 và pseudo-headers H2/H3
+## 3. Path of the request target: H1 Host and H2/H3 pseudo-headers
 
-Đây là một trong những bước dễ gây routing và security bugs nhất khi translation.
+This step is one of the most frequent sources of routing and security bugs during translation.
 
-### 3.1. H1 origin-form với Host
+### 3.1. H1 origin-form with Host
 
 ~~~http
 GET /v1/orders/42?include=items HTTP/1.1
@@ -181,9 +181,9 @@ Accept: application/json
 
 ~~~
 
-Trong **origin-form**, request-target chứa path và query; authority nằm trong `Host`. Nếu inbound hop dùng TLS, gateway có thể biết connection scheme là HTTPS từ listener/transport đã xác minh, không phải từ một header `X-Forwarded-Proto` client tự khai.
+In **origin-form**, the request-target carries path and query; authority lives in `Host`. If the inbound hop uses TLS, the gateway derives scheme HTTPS from the verified listener/transport, never from a client-declared `X-Forwarded-Proto`.
 
-Đối với request H2/H3 thông thường, gateway sẽ có một field block logic:
+For a standard H2/H3 request, the gateway builds a logical field block:
 
 ~~~text
 :method: GET
@@ -193,9 +193,9 @@ Trong **origin-form**, request-target chứa path và query; authority nằm tro
 accept: application/json
 ~~~
 
-Các pseudo-headers mang semantics của method, scheme, authority và path. **Không tạo một chuỗi `GET /... HTTP/2` trên wire**.
+Pseudo-headers carry method, scheme, authority, and path semantics. **Never emit `GET /... HTTP/2` on the wire.**
 
-### 3.2. H1 absolute-form khi client gọi forward proxy
+### 3.2. H1 absolute-form when a client calls a forward proxy
 
 ~~~http
 GET http://catalog.example:8080/items?q=java HTTP/1.1
@@ -204,7 +204,7 @@ Accept: application/json
 
 ~~~
 
-Forward proxy H1 có thể nhận **absolute-form** target. Khi chuyển sang H2/H3, proxy phải xác định target URI từ request-target đúng quy tắc, không đơn thuần copy raw `Host` mà bỏ qua authority của absolute URI. Ngược lại khi phát H1 lên origin, proxy thường sử dụng origin-form và `Host` phù hợp:
+An H1 forward proxy can receive an **absolute-form** target. When translating to H2/H3, the proxy must extract the target URI from the request-target per rules, not blindly copy raw `Host` while ignoring the absolute URI's authority. Conversely, when emitting H1 toward an origin, proxies typically emit origin-form and matching `Host`:
 
 ~~~http
 GET /items?q=java HTTP/1.1
@@ -213,7 +213,7 @@ Accept: application/json
 
 ~~~
 
-### 3.3. H1 authority-form với CONNECT
+### 3.3. H1 authority-form with CONNECT
 
 ~~~http
 CONNECT api.example:443 HTTP/1.1
@@ -221,9 +221,9 @@ Host: api.example:443
 
 ~~~
 
-`CONNECT` yêu cầu xử lý đặc biệt: request target là **authority-form** và sau khi tunnel thành công, data bên trong tunnel **không trở thành một HTTP response body thông thường** để tự thêm fields. Với H2/H3, `CONNECT` có pseudo-header conventions riêng; sẽ xem kỹ ở phần tunnel.
+`CONNECT` requires special handling: the request target is **authority-form**, and once the tunnel succeeds, bytes inside the tunnel **do not become a normal HTTP response body** for adding headers. In H2/H3, `CONNECT` has special pseudo-header rules covered in section 9.
 
-### 3.4. H1 asterisk-form cho server-wide OPTIONS
+### 3.4. H1 asterisk-form for server-wide OPTIONS
 
 ~~~http
 OPTIONS * HTTP/1.1
@@ -231,11 +231,11 @@ Host: api.example
 
 ~~~
 
-Trong trường hợp phù hợp, representation H2/H3 có `:method: OPTIONS` và `:path: *`. Đừng tự biến `*` thành `/`, vì request-target semantics đã khác.
+Where appropriate, the H2/H3 representation uses `:method: OPTIONS` and `:path: *`. Never convert `*` into `/`, as request-target semantics differ.
 
-### 3.5. Quy tắc không được tùy tiện trộn authority
+### 3.5. Rule against arbitrarily mixing authorities
 
-Một request sai/mâu thuẫn:
+An invalid/conflicting request:
 
 ~~~text
 H1 absolute URI authority: billing.example
@@ -243,9 +243,9 @@ H1 Host: admin.example
 Client-provided X-Forwarded-Host: internal.example
 ~~~
 
-Không được tùy tiện chọn “header cuối”, “header đầu” hoặc “giá trị có vẻ nội bộ” làm target. H1 absolute-form, `Host` và H2/H3 `:authority` có quy tắc validation/consistency; proxy còn phải kiểm tra trusted forwarding metadata. Nếu chọn khác nhau giữa CDN và backend, có thể xảy ra **host confusion, cache poisoning, tenant crossover hoặc SSRF**.
+Never pick "last header," "first header," or "the internal-looking value" arbitrarily as target. H1 absolute-form, `Host`, and H2/H3 `:authority` have validation/consistency rules; proxies must also enforce trusted forwarding boundaries. Choosing differently between CDN and backend risks **host confusion, cache poisoning, tenant crossover, or SSRF**.
 
-### 3.6. Route rewrite phải là một bước có chủ đích
+### 3.6. Route rewrites must be deliberate
 
 ~~~text
 Public request:
@@ -255,9 +255,9 @@ Gateway upstream target:
   https://orders.internal:8443/orders/42
 ~~~
 
-Gateway có thể đổi authority/path outbound theo route mapping đã cấu hình. Điều này **khác** việc tự ý đổi public request semantics hoặc tin `X-Forwarded-Host` giả. Nếu backend cần public host/scheme để tạo redirect/cookie, truyền qua một hợp đồng proxy **được xác thực**, không suy từ upstream `Host: orders.internal` rằng người dùng truy cập hostname nội bộ.
+A gateway may alter outbound authority/path per configured route mapping. This **differs** from arbitrarily rewriting public request semantics or trusting spoofed `X-Forwarded-Host`. If the backend needs public host/scheme for redirects/cookies, pass them via an **authenticated proxy contract** rather than letting upstream `Host: orders.internal` imply users visited an internal hostname.
 
-## 4. Response status và message semantics không thay theo version
+## 4. Response status and message semantics do not change by version
 
 H1:
 
@@ -270,7 +270,7 @@ Content-Length: 9
 {"id":42}
 ~~~
 
-H2/H3 logic:
+Logical H2/H3:
 
 ~~~text
 :status: 201
@@ -281,31 +281,31 @@ DATA: {"id":42}
 end of message
 ~~~
 
-Status và representation vẫn là `201 Created` với relative `Location`. Reason phrase `Created` của H1 không có một trường tương ứng bắt buộc trên H2/H3. **Đừng nhầm việc không có reason phrase thành mất status semantics**.
+Status and representation remain `201 Created` with relative `Location`. H1's reason phrase `Created` has no mandatory counterpart in H2/H3. **Never confuse losing the reason phrase with losing status semantics.**
 
-### 4.1. Đừng tự chuyển status vì đổi H1→H2
+### 4.1. Do not alter status simply when translating H1→H2
 
-| Inbound | Outbound nếu response hợp lệ và không có policy rewrite | Lưu ý |
+| Inbound | Outbound when valid and no rewrite policy applies | Notes |
 |---|---|---|
-| H1 `200 OK` | H2/H3 `:status: 200` | Không nhất thiết có body ngay |
-| H1 `201 Created` | H2/H3 `:status: 201` | Giữ `Location` hợp lệ |
-| H1 `301/307/308` | H2/H3 status tương ứng | Redirect là **request mới** khi client follow |
-| H1 `304 Not Modified` | H2/H3 `:status: 304` | Không gửi response content thông thường |
-| H1 `401 Unauthorized` | H2/H3 `:status: 401` | Bảo toàn `WWW-Authenticate` hợp lệ |
-| H1 `429 Too Many Requests` | H2/H3 `:status: 429` | `Retry-After` không tự cho phép replay |
-| H1 `502/503/504` | H2/H3 status tương ứng khi forward | Không tự chứng minh ai tạo lỗi |
+| H1 `200 OK` | H2/H3 `:status: 200` | Body need not all arrive immediately |
+| H1 `201 Created` | H2/H3 `:status: 201` | Preserve valid `Location` |
+| H1 `301/307/308` | Matching H2/H3 status | Redirect triggers a **new request** if client follows |
+| H1 `304 Not Modified` | H2/H3 `:status: 304` | Carries no ordinary response content |
+| H1 `401 Unauthorized` | H2/H3 `:status: 401` | Preserve valid `WWW-Authenticate` |
+| H1 `429 Too Many Requests` | H2/H3 `:status: 429` | `Retry-After` does not automatically permit replay |
+| H1 `502/503/504` | Matching H2/H3 status when forwarded | Does not alone prove who generated the error |
 
-Một intermediary **có thể** tạo status mới khi chính nó gặp lỗi, bị WAF chặn hoặc dùng cache đúng policy, nhưng đó là **quyết định xử lý request** — không phải điều tự động phải làm chỉ vì đổi version.
+An intermediary **may** produce a new status when encountering its own error, WAF block, or valid cache hit, yet that is a **request-handling decision** — never something required merely because the protocol version changed.
 
-### 4.2. HEAD, 204, 304 và các trường hợp không có response body
+### 4.2. HEAD, 204, 304, and bodyless cases
 
-- `HEAD` có response semantics tương ứng GET về metadata, nhưng **không gửi response content**.
-- Response status `204 No Content` và `304 Not Modified` **không mang response content** như một 200 thông thường.
-- Các response 1xx (interim), bao gồm `100 Continue`, cũng **không mang response content của final response**.
+- `HEAD` shares GET metadata semantics, yet **sends no response content**.
+- Statuses `204 No Content` and `304 Not Modified` **carry no response content** like a normal 200.
+- 1xx interim responses, including `100 Continue`, also **carry no final response content**.
 
-Một gateway không được tự lấy `Content-Length` metadata của một HEAD rồi đợi chừng đó body bytes; cũng không được thêm DATA content vào 204/304 để “khớp length”. H1 message framing và H2/H3 end-stream cần phản ánh **quy tắc semantics của method/status**.
+A gateway must not read a HEAD's `Content-Length` metadata and wait for that many body bytes, nor inject fake DATA into 204/304 to "match length." H1 framing and H2/H3 end-of-stream must reflect **method/status semantics**.
 
-### 4.3. Content negotiation và representation
+### 4.3. Content negotiation and representations
 
 ~~~http
 Accept: application/json
@@ -313,7 +313,7 @@ Accept-Encoding: gzip
 Accept-Language: vi
 ~~~
 
-Các field này giữ ý nghĩa khi đi H1→H2/H3. Nếu upstream chọn gzip/vi representation:
+These fields retain their meaning across H1→H2/H3. If the upstream picks a gzip/vi representation:
 
 ~~~http
 Content-Type: application/json
@@ -322,11 +322,11 @@ Content-Language: vi
 Vary: Accept-Encoding, Accept-Language
 ~~~
 
-thì gateway không được tự bỏ `Content-Encoding` hoặc `Vary` vì nó thấy H1 chunked. Chỉ khi thực sự transform representation mới xem xét cập nhật metadata tương ứng.
+the gateway must never drop `Content-Encoding` or `Vary` just because it saw H1 chunked. Only update corresponding metadata if the gateway actually transforms the representation.
 
-## 5. H1 hop-by-hop fields: không được copy vào H2/H3
+## 5. H1 hop-by-hop fields: never copy into H2/H3
 
-Một request H1 có thể chứa:
+An H1 request may contain:
 
 ~~~http
 GET /items HTTP/1.1
@@ -340,65 +340,65 @@ Via: 1.1 edge-a
 
 ~~~
 
-Các fields do `Connection` liệt kê có ý nghĩa **chỉ trên kết nối hiện tại**. Khi forward, intermediary phải xử lý và loại bỏ `Connection` cùng các connection-specific fields không được mang sang hop mới. HTTP/2/HTTP/3 **cấm** những field connection-specific kiểu H1 như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Upgrade` và `Transfer-Encoding`.
+Fields listed in `Connection` apply **only to the current connection**. When forwarding, intermediaries must handle and remove `Connection` and connection-specific fields that must not cross hops. HTTP/2 and HTTP/3 **forbid** H1-style connection-specific fields such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Upgrade`, and `Transfer-Encoding`.
 
-### 5.1. Xử lý token trong Connection
+### 5.1. Processing tokens in Connection
 
-Ở ví dụ:
+In the example:
 
 ~~~http
 Connection: keep-alive, X-Hop-Debug
 ~~~
 
-`X-Hop-Debug` là một field **được nêu đích danh để không forward qua kết nối khác**, dù tên của nó không nằm trong danh sách nổi tiếng. Intermediary H1 cần parse các option tokens case-insensitively, xóa field được nêu và xóa chính `Connection` trước khi tạo message trên hop outbound.
+`X-Hop-Debug` is a field **explicitly nominated not to cross onto another connection**, even though its name is not on a well-known list. An H1 intermediary must parse option tokens case-insensitively, drop nominated fields, and drop `Connection` itself before building the outbound message.
 
-Không chỉ xóa cố định `Keep-Alive` rồi giữ `X-Hop-Debug`. Cũng không được coi một giá trị `Connection: Authorization` do client gắn vào là mánh để hủy end-to-end authentication trong một boundary tin cậy; cấu hình ingress phải reject/sanitize những trường hợp đáng ngờ và bảo vệ auth semantics.
+Do not hardcode removing only `Keep-Alive` while leaving `X-Hop-Debug`. Conversely, never let a client-supplied `Connection: Authorization` trick a trust boundary into stripping end-to-end authentication; ingress validation should reject/sanitize suspicious inputs and protect auth semantics.
 
-### 5.2. `TE: trailers` không phải `Transfer-Encoding: chunked`
+### 5.2. `TE: trailers` is not `Transfer-Encoding: chunked`
 
-HTTP/2 cho phép trường `TE` trong **request** với giá trị giới hạn `trailers` theo quy tắc protocol; H3 cũng có quy tắc tương ứng về TE/trailers. Điều này **không có nghĩa** H2/H3 cho phép:
+HTTP/2 permits `TE` in **requests** with the restricted value `trailers` per protocol rules; H3 has matching TE/trailers rules. This **does not mean** H2/H3 allows:
 
 ~~~http
 Transfer-Encoding: chunked
 ~~~
 
-H1 chunked được giải mã ở chặng H1 và chuyển thành DATA/end-of-stream ở H2/H3. Khi đơn giản hóa proxy và không cần truyền tín hiệu TE, có thể lược bỏ `TE` phù hợp chính sách/hợp đồng; không giữ các hop-by-hop giá trị khác.
+H1 chunked is decoded at the H1 leg and turned into DATA/end-of-stream in H2/H3. Simplifying proxies not forwarding TE signaling may omit `TE` per policy/contract; never preserve other hop-by-hop values.
 
-### 5.3. `Content-Encoding` không phải connection-specific field
+### 5.3. `Content-Encoding` is not a connection-specific field
 
 ~~~http
 Content-Encoding: gzip
 ~~~
 
-`gzip` mô tả cách representation được mã hóa, không phải H1 message framing. Một proxy đổi H1→H2 vẫn có thể giữ `Content-Encoding: gzip` và body gzip **nguyên byte**, đồng thời bỏ `Transfer-Encoding: chunked` vì nó thuộc H1 hop. Nếu proxy thật sự giải nén/đổi representation, phải cập nhật `Content-Encoding`, `Content-Length`, validators/cache metadata nếu liên quan.
+`gzip` describes representation encoding, not H1 message framing. A proxy translating H1→H2 can keep `Content-Encoding: gzip` and the gzip body **byte-for-byte intact** while stripping `Transfer-Encoding: chunked` because chunked belongs to the H1 hop. If the proxy actually decompresses/changes the representation, it must update `Content-Encoding`, `Content-Length`, and validators/cache metadata where relevant.
 
-### 5.4. `Via` và `Forwarded` không giống Connection
+### 5.4. `Via` and `Forwarded` differ from Connection
 
-`Via` cho biết forwarding intermediaries/received protocols, `Forwarded` khai một số thông tin trước proxy như `for`/`proto`/`host`. Chúng có ý nghĩa nhiều chặng theo quy tắc và chính sách, **không bị loại tự động như `Connection`** chỉ vì đổi version. Nhưng các giá trị đã có trong request vẫn có thể **do client giả mạo**; chúng không tự là chứng cứ xác thực client/proxy identity.
+`Via` records forwarding intermediaries/received protocols, while `Forwarded` reports prior-hop info like `for`/`proto`/`host`. Both carry multi-hop semantics per rules and policies, **not stripped automatically like `Connection`** on version changes. Yet client-sent values inside requests can still be **spoofed**; they never authenticate client or proxy identity by themselves.
 
-### 5.5. Yêu cầu lowercase ở H2/H3
+### 5.5. Lowercase requirement in H2/H3
 
-H1 names không phân biệt hoa–thường:
+H1 names are case-insensitive:
 
 ~~~http
 Content-Type: application/json
 X-Request-ID: req-42
 ~~~
 
-Outbound H2/H3 field names phải lowercase:
+Outbound H2/H3 field names must be lowercase:
 
 ~~~text
 content-type: application/json
 x-request-id: req-42
 ~~~
 
-Đổi tên field sang lowercase **không đồng nghĩa đổi ngữ nghĩa giá trị**. Không tự lowercase token case-sensitive trong credentials hoặc content metadata; ví dụ Bearer token là dữ liệu nhạy cảm cần giữ và xác thực đúng.
+Lowercasing field names **does not mean altering value semantics**. Never lowercase case-sensitive tokens in credentials or content metadata; Bearer tokens, for instance, are sensitive values whose exact casing must be preserved and verified.
 
-## 6. Framing H1: Content-Length, chunked và connection close
+## 6. H1 framing: Content-Length, chunked, and connection close
 
-Một intermediary phải xác định **đâu là phần content thực** và **đâu là bytes chỉ dùng để đóng khung message trên một hop** trước khi chuyển sang H2/H3.
+An intermediary must separate **actual content bytes** from **bytes used purely to frame a message on one hop** before translating to H2/H3.
 
-### 6.1. H1 với Content-Length
+### 6.1. H1 with Content-Length
 
 ~~~http
 HTTP/1.1 200 OK
@@ -408,9 +408,9 @@ Content-Length: 5
 hello
 ~~~
 
-`Content-Length: 5` mô tả độ dài content hợp lệ trong ví dụ này. Gateway có thể nhận content theo nhiều lần đọc từ socket; **biết trước tổng độ dài không bắt buộc nó buffer hết 5 byte trước khi chuyển**. Khi outbound H2/H3, nó có thể giữ `content-length: 5` nếu số byte DATA content thực sự là 5 và các điều kiện semantics thỏa mãn.
+`Content-Length: 5` states valid content length in this example. The gateway can read content across multiple socket reads; **knowing total length ahead of time does not force buffering all 5 bytes before forwarding**. Outbound on H2/H3, it may keep `content-length: 5` if actual DATA content bytes equal 5 and semantic rules hold.
 
-### 6.2. H1 với Transfer-Encoding: chunked
+### 6.2. H1 with Transfer-Encoding: chunked
 
 ~~~http
 HTTP/1.1 200 OK
@@ -425,13 +425,13 @@ llo
 
 ~~~
 
-Transcript ở trên hiển thị các dòng bằng Markdown; **wire H1 thực tế cần CRLF đúng cú pháp**. Các chunk sizes `2`, `3` và `0` là **transfer coding/framing**, không thuộc content. Sau khi dechunk, body content đúng là 5 byte:
+This transcript uses Markdown line breaks for readability; **real H1 wire syntax requires proper CRLFs**. Chunk sizes `2`, `3`, and `0` are **transfer coding/framing**, not content. After dechunking, the actual body content is 5 bytes:
 
 ~~~text
 hello
 ~~~
 
-### 6.3. Chuyển H1 chunked sang H2
+### 6.3. Translating H1 chunked to H2
 
 ~~~mermaid
 flowchart LR
@@ -440,7 +440,7 @@ flowchart LR
     C --> H2["H2 outbound: HEADERS + DATA hello + END_STREAM"]
 ~~~
 
-H2 outbound representation logic:
+Logical H2 outbound representation:
 
 ~~~text
 :status: 200
@@ -450,11 +450,11 @@ DATA frame(s): hello
 END_STREAM
 ~~~
 
-**Không đưa các bytes `2\r\n`, `3\r\n` hay `0\r\n` vào H2 DATA.** Nếu gateway gửi nguyên H1 chunk text làm H2 content, client sẽ nhận dữ liệu sai. Ngược lại, gateway không cần giữ nguyên ranh giới chunk khi phát DATA frames.
+**Never place bytes `2\r\n`, `3\r\n`, or `0\r\n` inside H2 DATA.** If a gateway puts raw H1 chunk text into H2 content, the client receives corrupted data. Equally, the gateway need not mirror H1 chunk boundaries when emitting DATA frames.
 
-### 6.4. Chuyển H2/H3 về H1: phải tạo framing mới
+### 6.4. Translating H2/H3 back to H1: construct new framing
 
-Giả sử gateway nhận H2 response với content được gửi thành nhiều DATA frames nhưng **không có Content-Length đã biết trước**. Khi phát H1 response cho một connection HTTP/1.1 còn duy trì, gateway có thể dùng chunked framing hợp lệ khi được phép:
+Suppose a gateway receives an H2 response across multiple DATA frames **with no prior known Content-Length**. When sending an H1 response on a kept-alive HTTP/1.1 connection, the gateway can use valid chunked framing when allowed:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -467,15 +467,15 @@ hello
 
 ~~~
 
-Nếu tổng độ dài đã biết và hợp lệ, có thể sử dụng `Content-Length`. Trong những tình huống phù hợp H1 có thể dùng **connection-close delimitation** cho response, nhưng không nên chọn bừa nếu cần giữ persistent connection hoặc có status/method special cases. H2/H3 stream end **không tự trở thành** `Connection: close` trên H1.
+If total length is known and valid, `Content-Length` can be used. Under suitable conditions, H1 allows **connection-close delimitation** for responses, yet avoid using it casually when persistent connections or special status/method rules apply. H2/H3 stream end **does not automatically become** `Connection: close` on H1.
 
-### 6.5. Content-Length khi có H2/H3 DATA
+### 6.5. Content-Length with H2/H3 DATA
 
-H2/H3 vẫn có thể mang trường `content-length`. Nếu có, nó phải nhất quán với content được truyền theo quy tắc protocol. Receiver kiểm tra length khi message hoàn tất; thiếu bytes hoặc thừa bytes có thể là malformed response/request và bị coi là lỗi.
+H2/H3 can still carry `content-length`. When present, it must match transmitted content bytes per protocol rules. Recipients verify length upon message completion; too few or too many bytes constitutes a malformed request/response error.
 
-**DATA frame count ≠ Content-Length.** Một content 1 MiB có thể được chia thành nhiều frames. Một DATA frame còn có framing overhead không thuộc content.
+**DATA frame count ≠ Content-Length.** A 1 MiB content payload can span many frames. DATA frames also carry framing overhead outside content length.
 
-### 6.6. Quy tắc tránh CL/TE desynchronization
+### 6.6. Rule against CL/TE desynchronization
 
 ~~~http
 POST /import HTTP/1.1
@@ -485,19 +485,19 @@ Transfer-Encoding: chunked
 
 ~~~
 
-Sender H1 không được tạo request vừa khai `Content-Length` vừa khai `Transfer-Encoding`. Nếu CDN chọn Content-Length còn gateway chọn chunked, chúng có thể bất đồng nơi kết thúc request, mở đường cho **HTTP request smuggling**.
+An H1 sender must not emit a request declaring both `Content-Length` and `Transfer-Encoding`. If the CDN obeys Content-Length while the gateway obeys chunked, they disagree on where the request ends, opening the door to **HTTP request smuggling**.
 
-Một intermediary phải dùng **HTTP-compliant parser**, xử lý các message mơ hồ theo quy tắc và policy bảo mật, không tạo một H2 request được diễn giải khác với H1 request mà client thực sự gửi. Không coi việc xóa một field rồi forward **những bytes chưa được kiểm tra** là đủ.
+Intermediaries must use **HTTP-compliant parsers**, handle ambiguous messages per RFC rules and security policies, and never build an H2 request interpreted differently from the H1 request the client actually sent. Simply stripping one field and forwarding **unvalidated bytes** is never enough.
 
-### 6.7. Content-Encoding và Content-Length khi transform
+### 6.7. Content-Encoding and Content-Length during transforms
 
-Nếu proxy chỉ **dechunk**, `Content-Encoding: gzip` và compressed content bytes có thể giữ nguyên. Nếu nó **decompress gzip**, content bytes đổi, nên cần cập nhật `Content-Encoding`, độ dài (nếu có), validators, byte ranges và cache metadata khi phù hợp. **Transfer decoding khác representation decoding.**
+If a proxy merely **dechunks**, `Content-Encoding: gzip` and the compressed content bytes stay intact. If it **decompresses gzip**, content bytes change, so `Content-Encoding`, length (if any), validators, byte ranges, and cache metadata must be updated where applicable. **Transfer decoding differs from representation decoding.**
 
-## 7. Trailers và kết thúc message qua H1/H2/H3
+## 7. Trailers and message completion across H1/H2/H3
 
-**Trailers** là HTTP fields xuất hiện **sau content** trong các điều kiện protocol cho phép. Chúng không phải request headers thông thường xuất hiện trước body.
+**Trailers** are HTTP fields appearing **after content** where protocols permit. They are not ordinary request headers preceding the body.
 
-### 7.1. Trailers trong H1 chunked
+### 7.1. Trailers in H1 chunked
 
 ~~~http
 HTTP/1.1 200 OK
@@ -512,13 +512,13 @@ Digest: sha-256=EXAMPLE_VALUE
 
 ~~~
 
-Đây là minh họa syntax; `EXAMPLE_VALUE` **không phải một checksum được tính thực cho hello**. Tên trường `Digest` trong ví dụ thuộc loại metadata hỗ trợ thông điệp; trong triển khai hiện đại, cần tuân thủ các định nghĩa field và chuẩn integrity tương ứng, không dùng chuỗi ví dụ như chứng cứ xác minh.
+This is a syntax illustration; `EXAMPLE_VALUE` **is not a real computed checksum for hello**. Field name `Digest` illustrates message-supporting metadata; modern deployments must follow active integrity field specs rather than treating example strings as verification proof.
 
-Với H1 chunked, final zero-size chunk có thể đi kèm trailer section. Header `Trailer` có vai trò báo trước một số tên field trong những điều kiện cho phép, nhưng việc một trailer hợp lệ có được recipient xử lý hay không còn tùy protocol/client implementation và hợp đồng ứng dụng.
+With H1 chunked, the final zero-size chunk can carry a trailer section. The `Trailer` header pre-announces permitted field names, yet whether valid trailers are processed depends on protocol/client implementation and application contracts.
 
 ### 7.2. H2/H3 trailing field sections
 
-Trong H2/H3, trailers được truyền bằng một **trailing field block/section** theo framing của protocol sau content, không phải bytes H1 `0\r\n...`. Mô tả logic:
+In H2/H3, trailers travel as a **trailing field block/section** per protocol framing after content, not H1 `0\r\n...` bytes. Logically:
 
 ~~~text
 H2 response:
@@ -530,14 +530,14 @@ H2 response:
   END_STREAM
 ~~~
 
-Gateway phải bảo toàn **ngữ nghĩa trailers cần thiết** hoặc có policy/contract rõ nếu không hỗ trợ, vì một ứng dụng có thể cần thông tin trạng thái cuối hoặc integrity marker sau streaming content.
+Gateways must preserve **needed trailer semantics** or define clear unsupported policies/contracts, because applications may rely on trailing status or integrity markers after streaming content.
 
-### 7.3. gRPC cần trailers đúng
+### 7.3. gRPC requires proper trailers
 
-gRPC qua H2 thường dùng trailing metadata như `grpc-status`:
+gRPC over H2 relies on trailing metadata such as `grpc-status`:
 
 ~~~text
-H2 response (logic):
+H2 response (logical):
   :status: 200
   content-type: application/grpc
   DATA: framed gRPC message
@@ -545,31 +545,31 @@ H2 response (logic):
     grpc-status: 0
 ~~~
 
-Một gateway chuyển H2 gRPC sang H1 **không thể chỉ xóa trailers rồi cho là đã chuyển protocol thành công**. Nếu sản phẩm không hỗ trợ một chế độ gRPC-over-H1 tương thích, phải cấu hình routing/transport phù hợp hoặc dùng một gateway application-level có contract dịch giao thức. Không coi HTTP `200` là RPC success nếu mất `grpc-status`.
+A gateway converting H2 gRPC to H1 **cannot simply drop trailers and consider the protocol translated**. If the product lacks a compatible gRPC-over-H1 mode, configure routing/transport to keep H2 or use an application-level transcoding gateway. Never treat HTTP `200` as RPC success when `grpc-status` is lost.
 
-### 7.4. Không đưa pseudo-headers vào trailing fields
+### 7.4. Never put pseudo-headers in trailing fields
 
-Pseudo-headers như `:status`, `:method`, `:authority` có vai trò trong initial headers; không được tự xuất hiện trong trailing fields. Một H1→H2 gateway cần phân biệt **initial field section** và **trailing section**, không ghép tất cả thành một dictionary rồi phát lại bất kỳ lúc nào.
+Pseudo-headers such as `:status`, `:method`, and `:authority` belong in initial headers; they must never appear in trailing fields. An H1→H2 gateway must distinguish the **initial field section** from the **trailing section** rather than dumping everything into one dictionary to emit anytime.
 
-### 7.5. Giới hạn kích thước trailers
+### 7.5. Trailer size limits
 
-Trailers cũng tiêu thụ bytes, parser state và có thể bị bỏ qua bởi một số intermediaries/clients. Không dùng trailers để vượt hạn mức header fields hoặc tuồn credential không được validation. Thiết kế phải cân nhắc max field section size và response integrity khi mất phần cuối.
+Trailers consume bytes, parser state, and may be dropped by some intermediaries/clients. Never use trailers to dodge header limits or sneak unvalidated credentials past checks. Designs must cap max field section sizes and handle integrity when tails are lost.
 
-### 7.6. End-of-stream không đồng nghĩa connection close
+### 7.6. End-of-stream is not connection close
 
 ~~~text
 H2 stream 1: HEADERS → DATA → END_STREAM
-H2 stream 3: HEADERS → DATA → vẫn còn hoạt động
-H2 connection: vẫn tồn tại
+H2 stream 3: HEADERS → DATA → still active
+H2 connection: stays open
 ~~~
 
-Kết thúc một H2/H3 stream **không bắt buộc đóng connection**, cũng không đồng nghĩa socket H1 downstream phải đóng. Ngược lại, H1 connection close có thể có vai trò đóng khung một response nhất định. Một gateway cần biết **đối tượng nào kết thúc: message, stream hay transport connection**.
+Ending one H2/H3 stream **does not require closing the connection**, nor does it force a downstream H1 socket to close. Conversely, an H1 connection close can delimit one specific response. A gateway must track **which entity ended: message, stream, or transport connection**.
 
-## 8. Phản hồi tạm thời 1xx: 100 Continue, 103 Early Hints và 101
+## 8. Interim 1xx responses: 100 Continue, 103 Early Hints, and 101
 
-### 8.1. Một exchange có thể có interim response trước final response
+### 8.1. An exchange can have interim responses before the final response
 
-Ví dụ H1 upload:
+H1 upload example:
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -579,14 +579,14 @@ Expect: 100-continue
 
 ~~~
 
-Server hoặc intermediary phù hợp có thể gửi:
+An appropriate server or intermediary may reply:
 
 ~~~http
 HTTP/1.1 100 Continue
 
 ~~~
 
-Sau đó, khi nhận/xử lý body, một **final response** khác có thể đến:
+Later, after reading/processing the body, a **final response** arrives:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -595,15 +595,15 @@ Content-Length: 0
 
 ~~~
 
-`100 Continue` **không phải** “upload đã thành công”; nó là thông tin tạm trong HTTP. Gateway không được nhầm nó với final `201` hoặc biến body upload thành response body.
+`100 Continue` **does not mean** "upload succeeded"; it is interim HTTP information. Gateways must not mistake it for final `201` or turn the upload body into a response body.
 
-### 8.2. H2/H3 cũng có cách biểu diễn 1xx
+### 8.2. H2/H3 also represent 1xx
 
-Interim status (khi được phép) được biểu diễn bằng field section mang `:status` tương ứng, không phải text `HTTP/2 100 Continue` trên wire. Khi translation, phải phân biệt **initial interim headers**, final headers, content và trailers đúng thứ tự/semantics.
+Interim statuses (where permitted) are transmitted as field sections bearing the matching `:status`, not wire text `HTTP/2 100 Continue`. During translation, keep **initial interim headers**, final headers, content, and trailers in accurate semantic order.
 
-### 8.3. 103 Early Hints không thay final response
+### 8.3. 103 Early Hints does not replace the final response
 
-Một origin có thể gửi `103 Early Hints` với `Link` giúp client khởi động một số hoạt động trước khi final status đến:
+An origin can send `103 Early Hints` with `Link` to help clients start preloads before final status arrives:
 
 ~~~http
 HTTP/1.1 103 Early Hints
@@ -611,9 +611,9 @@ Link: </styles/app.css>; rel=preload; as=style
 
 ~~~
 
-Sau đó vẫn có final response. Nếu một intermediary không hỗ trợ forward 103, cách nó xử lý phải theo quy tắc/capability của implementation; không tự đổi 103 thành 200 hoặc tự kết luận response đã hoàn tất.
+A final response still follows. If an intermediary does not support forwarding 103, handle per implementation rules/capabilities; never turn 103 into 200 or assume the response completed.
 
-### 8.4. 101 Switching Protocols là cơ chế đặc biệt của H1
+### 8.4. 101 Switching Protocols is an H1-specific mechanism
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -622,15 +622,15 @@ Upgrade: websocket
 
 ~~~
 
-`101` liên quan việc **đổi protocol trên kết nối H1** theo quy tắc Upgrade. H2/H3 không sử dụng `Connection: Upgrade` và không đơn thuần gửi `:status: 101` để tái tạo H1 WebSocket handshake. Việc chuyển WebSocket H1 sang H2/H3 cần cơ chế **extended CONNECT** khi hỗ trợ (xem phần 9).
+`101` concerns **switching protocols on an H1 connection** per Upgrade rules. H2/H3 forbid `Connection: Upgrade` and do not simply emit `:status: 101` to mimic H1 WebSocket handshakes. Bridging H1 WebSockets to H2/H3 uses **extended CONNECT** when supported (see section 9).
 
-### 8.5. 1xx không giải quyết body policy
+### 8.5. 1xx does not solve body policy
 
-Proxy có thể chọn buffering request hoặc quét body đầy đủ trước khi forward. `Expect: 100-continue` có thể giúp tránh gửi không cần thiết trong một số trường hợp, nhưng client cũng có thể gửi body theo thời gian chờ/implementation. Gateway vẫn cần body limits, timeout, parser validation và backpressure; không coi 100 là bảo đảm bảo mật.
+Proxies may buffer requests or inspect full bodies before forwarding. `Expect: 100-continue` can reduce wasted sends in some cases, yet clients can still begin sending bodies after a wait depending on implementation. Gateways still need body caps, timeouts, parser validation, and backpressure; never treat 100 as a security guarantee.
 
-## 9. CONNECT, tunnel, WebSocket và những thứ không thể “dechunk rồi dịch”
+## 9. CONNECT, tunnels, WebSockets, and things you cannot "dechunk and translate"
 
-### 9.1. H1 CONNECT tạo tunnel
+### 9.1. H1 CONNECT establishes a tunnel
 
 ~~~http
 CONNECT api.example:443 HTTP/1.1
@@ -638,21 +638,21 @@ Host: api.example:443
 
 ~~~
 
-Forward proxy có thể cho phép tunnel và gửi successful CONNECT response theo protocol, sau đó chuyển tiếp bytes theo tunnel. TLS/HTTP messages bên trong tunnel **không tự được proxy xem là HTTP message để thêm Via hay chuyển H1→H2/H3** nếu nó không giải mã/kết thúc lớp bên trong theo quyền hợp lệ.
+A forward proxy can permit the tunnel, return a successful CONNECT response per protocol, and relay tunnel bytes. TLS/HTTP messages inside the tunnel **are not treated by the proxy as HTTP messages to add Via or translate H1→H2/H3** unless it lawfully decrypts/terminates the inner layer.
 
-Một `200` báo CONNECT thành công **không phải** `200 OK` của API `GET /orders` sau đó.
+A `200` signaling CONNECT success **is not** the `200 OK` of a subsequent `GET /orders`.
 
-### 9.2. CONNECT trong H2/H3
+### 9.2. CONNECT in H2/H3
 
-H2/H3 sử dụng semantics CONNECT với pseudo-header requirements đặc biệt:
+H2/H3 use CONNECT semantics with special pseudo-header rules:
 
 ~~~text
-Standard CONNECT request (logic, H2/H3):
+Standard CONNECT request (logical, H2/H3):
   :method: CONNECT
   :authority: api.example:443
 ~~~
 
-Đối với standard CONNECT, các pseudo-headers `:scheme` và `:path` **không được tự thêm như một GET thông thường**. Sau khi thiết lập tunnel, dữ liệu tunnel chảy trong stream phù hợp. Một gateway phải hỗ trợ **stream/tunnel lifecycle** thay vì cố parse từng byte tunnel như một HTTP request mới của hop hiện tại.
+For standard CONNECT, `:scheme` and `:path` **must not be added as on a normal GET**. Once the tunnel is established, tunnel bytes flow inside the stream. A gateway must manage **stream/tunnel lifecycles** instead of trying to parse tunnel bytes as fresh current-hop HTTP requests.
 
 ### 9.3. WebSocket H1 Upgrade
 
@@ -666,7 +666,7 @@ Sec-WebSocket-Version: 13
 
 ~~~
 
-Khi được chấp nhận, H1 response có thể là:
+When accepted, the H1 response can be:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -676,11 +676,11 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 ~~~
 
-Sau `101`, WebSocket messages/frames là một protocol khác, không phải response H1 body mang Content-Length hoặc chunked như thông thường.
+After `101`, WebSocket messages/frames speak a distinct protocol, not an ordinary H1 body using Content-Length or chunked.
 
-### 9.4. WebSocket trên H2/H3 dùng extended CONNECT khi hỗ trợ
+### 9.4. WebSocket over H2/H3 uses extended CONNECT when supported
 
-HTTP/2 theo RFC 8441 và HTTP/3 theo RFC 9220 có cơ chế extended CONNECT với pseudo-header `:protocol: websocket` theo quy tắc tương ứng. Một request conceptually có thể gồm:
+HTTP/2 per RFC 8441 and HTTP/3 per RFC 9220 define extended CONNECT with pseudo-header `:protocol: websocket` under their respective rules. Conceptually a request looks like:
 
 ~~~text
 :method: CONNECT
@@ -690,50 +690,50 @@ HTTP/2 theo RFC 8441 và HTTP/3 theo RFC 9220 có cơ chế extended CONNECT v�
 :path: /chat
 ~~~
 
-Khả năng sử dụng phụ thuộc **feature negotiation/settings và implementation**. Không copy H1 `Connection: Upgrade` hay H1 `101 Switching Protocols` thẳng sang H2/H3 như thể chỉ cần lowercase field names.
+Availability depends on **feature negotiation/settings and implementation**. Never copy H1 `Connection: Upgrade` or H1 `101 Switching Protocols` straight into H2/H3 as if lowercasing field names were enough.
 
-### 9.5. WebSocket successful response trong extended CONNECT
+### 9.5. Successful WebSocket responses in extended CONNECT
 
-H2/H3 extended CONNECT WebSocket thiết lập tunnel/stream bằng **successful response phù hợp cơ chế**, không dùng H1 `101` làm final status như trên. Gateway H1↔H2/H3 phải thực hiện một **protocol-aware mapping** giữa H1 upgrade handshake và extended CONNECT behavior, kể cả authentication, path, subprotocol negotiation, stream errors và connection termination.
+H2/H3 extended CONNECT WebSocket establishes a tunnel/stream using the **mechanism's matching success response**, not H1 `101` as a final status as above. An H1↔H2/H3 gateway must perform **protocol-aware mapping** between the H1 upgrade handshake and extended CONNECT behavior, covering auth, path, subprotocol negotiation, stream errors, and connection teardown.
 
-### 9.6. TLS passthrough khác HTTP translation
+### 9.6. TLS passthrough is not HTTP translation
 
 ~~~text
 Browser == TLS-encrypted HTTP ==> L4 load balancer ==> TLS endpoint
 ~~~
 
-Một L4 passthrough device không đọc HTTP fields bên trong TLS, nên không tự đổi H3/H2/H1 message format. Muốn translation, cần HTTP-aware intermediary có khả năng **kết thúc/đọc protocol inbound** và tạo connection outbound theo policy, không đơn thuần chuyển bytes mã hóa.
+An L4 passthrough appliance cannot read HTTP fields inside TLS, so it cannot translate H3/H2/H1 message formats. Translation requires an HTTP-aware intermediary able to **terminate/read the inbound protocol** and initiate outbound connections per policy, rather than blindly shuffling encrypted bytes.
 
-## 10. Multiplexing, flow control, backpressure và buffer theo từng phiên bản
+## 10. Multiplexing, flow control, backpressure, and buffers per version
 
-### 10.1. HTTP/1.1 không có H2-style multiplexing
+### 10.1. HTTP/1.1 lacks H2-style multiplexing
 
-H1 persistent connection có thể dùng lại cho nhiều request/response theo thời gian. H1 có **pipelining** với quy tắc trả response theo thứ tự, nhưng không có các independent bidirectional streams được multiplex như H2/H3; pipelining không phải lựa chọn concurrency chủ đạo của phần lớn HTTP clients hiện đại.
+An H1 persistent connection can be reused across sequential requests/responses. H1 has **pipelining** requiring ordered replies, yet lacks independent multiplexed bidirectional streams like H2/H3; pipelining is rarely the default concurrency model in modern HTTP clients.
 
-### 10.2. H2 nhiều streams trên một TCP connection
+### 10.2. H2 carries many streams over one TCP connection
 
 ~~~text
 H2 connection gateway → origin
     ├─ stream 1: GET /orders
     ├─ stream 3: POST /items
-    ├─ stream 5: GET /events (SSE, còn mở)
+    ├─ stream 5: GET /events (SSE, still open)
     └─ stream 7: gRPC unary
 ~~~
 
-Một connection có thể chở nhiều streams, nhưng:
+One connection can carry multiple streams, yet:
 
-- Có `SETTINGS_MAX_CONCURRENT_STREAMS` và HTTP/2 flow-control windows.
-- Application vẫn có concurrency/worker/DB pool limits riêng.
-- Stream reset không nhất thiết đóng toàn connection.
-- Một TCP connection failure có thể ảnh hưởng nhiều H2 streams cùng lúc.
+- `SETTINGS_MAX_CONCURRENT_STREAMS` and HTTP/2 flow-control windows apply.
+- Applications still maintain their own concurrency/worker/DB pool caps.
+- A single stream reset need not close the entire connection.
+- A single TCP connection failure impacts multiple H2 streams simultaneously.
 
-### 10.3. H3 dùng QUIC streams
+### 10.3. H3 uses QUIC streams
 
-H3 dùng QUIC streams/flow control. So với HTTP/2 chạy trên TCP, QUIC cho phép nhiều streams có cơ chế khôi phục mất gói độc lập ở transport, tránh một số dạng **TCP head-of-line blocking** giữa streams. Điều này **không hứa latency bằng 0**, không loại bỏ queue/congestion và không biến một stream bị application buffer thành realtime.
+H3 uses QUIC streams and flow control. Compared with HTTP/2 over TCP, QUIC gives streams independent transport loss recovery, avoiding certain forms of **cross-stream TCP head-of-line blocking**. This **does not promise zero latency**, eliminate queuing/congestion, or turn an application-buffered stream into realtime delivery.
 
-### 10.4. H2→H1 gateway phải điều tiết concurrency
+### 10.4. H2→H1 gateways must pace concurrency
 
-Giả sử gateway nhận **100 H2 streams đồng thời** nhưng có **10 H1 upstream connections** với model một in-flight request phổ biến trên mỗi connection:
+Suppose a gateway accepts **100 concurrent H2 streams** over **10 H1 upstream connections** using the standard one-in-flight-request-per-connection model:
 
 ~~~text
 Inbound: 100 H2 streams
@@ -745,13 +745,13 @@ Outbound: 10 H1 connections
 Origin: limited workers
 ~~~
 
-Không thể “nhét 100 streams” vào một H1 connection như thể nó là H2. Gateway có thể dùng nhiều H1 connections, queue/backpressure hoặc reject theo policy. Nếu queue không giới hạn, memory và deadline failures tăng.
+You cannot "shove 100 streams" down one H1 connection as if it were H2. The gateway can open more H1 connections, queue with backpressure, or reject per policy. Unbounded queues drive up memory usage and deadline failures.
 
-### 10.5. H1→H2 gateway phải điều tiết outbound stream slots
+### 10.5. H1→H2 gateways must pace outbound stream slots
 
-Một gateway có hàng trăm H1 client connections nhưng chỉ một vài H2 upstream connections. Cần xét maximum concurrent streams, connection pool, stream admission, resets, GOAWAY và queue wait. **Connection count ≠ stream count ≠ requests/s**.
+A gateway may have hundreds of H1 client connections feeding only a few H2 upstream connections. Account for max concurrent streams, connection pools, stream admission, resets, GOAWAY, and queue wait. **Connection count ≠ stream count ≠ requests/sec.**
 
-### 10.6. Streaming vẫn có buffer
+### 10.6. Streaming still uses buffers
 
 ~~~mermaid
 sequenceDiagram
@@ -767,24 +767,24 @@ sequenceDiagram
     E-->>C: DATA B
 ~~~
 
-Đây là **streaming end-to-end** ở mức ý tưởng. Thực tế mỗi hop có buffer để điều tiết tốc độ. Nếu gateway nhận nhanh hơn edge/client đọc, phải áp **backpressure**, không tích lũy vô hạn RAM/disk. Nếu gateway đệm toàn response trước khi gửi H2, client thấy event bị dồn một lần dù inbound H1 dùng chunked đúng.
+This depicts **end-to-end streaming** conceptually. In practice, every hop holds small buffers to pace rates. If the gateway reads faster than edge/client reads, it must apply **backpressure** rather than accumulating unbounded RAM/disk. If the gateway buffers the full response before emitting H2, clients get clumped events even though inbound H1 used chunked properly.
 
-### 10.7. SSE, gRPC và các timeout khác nhau
+### 10.7. SSE, gRPC, and differing timeouts
 
-- SSE `text/event-stream` cần response events/heartbeats được flush qua các hop, không bị buffer toàn body.
-- gRPC streaming cần H2 framing, DATA và trailing metadata `grpc-status`; không phải mọi H1 reverse proxy đều hỗ trợ gRPC translation tương thích.
-- WebSocket cần tunnel/upgrade semantics như phần 9.
-- Idle timeout có thể bị heartbeat reset nếu heartbeat **thật sự đến hop theo policy**; absolute deadline vẫn có thể hết dù stream đang hoạt động.
+- SSE `text/event-stream` needs events/heartbeats flushed across hops without whole-body buffering.
+- gRPC streaming needs H2 framing, DATA, and trailing metadata `grpc-status`; not every H1 reverse proxy supports compatible gRPC translation.
+- WebSocket needs tunnel/upgrade semantics as in section 9.
+- Idle timeouts can be reset by heartbeats if heartbeats **genuinely reach that hop per policy**; absolute deadlines still expire even on active streams.
 
-### 10.8. Message boundary không phải frame boundary
+### 10.8. Message boundaries are not frame boundaries
 
-Một HTTP message body có thể được chia thành H1 chunks, H2 DATA frames hoặc H3 DATA frames với kích thước khác nhau. **Không dùng số lượng chunk/frame để đo số messages nghiệp vụ**. Application protocols như SSE/gRPC còn có framing riêng của chúng trong content stream.
+An HTTP message body can span H1 chunks, H2 DATA frames, or H3 DATA frames of varying sizes. **Never count chunks/frames to count business messages.** Application protocols like SSE/gRPC maintain their own message framing inside the content stream.
 
-## 11. TLS, ALPN, HTTP/3 discovery và connection coalescing
+## 11. TLS, ALPN, HTTP/3 discovery, and connection coalescing
 
-### 11.1. TLS/ALPN cho H1 và H2
+### 11.1. TLS/ALPN for H1 and H2
 
-Một HTTPS server trên TCP/TLS có thể hỗ trợ ALPN identifiers như `http/1.1` và `h2`. Client và server thương lượng **trên chính kết nối đó** khi dùng TLS/ALPN. Ví dụ:
+An HTTPS server on TCP/TLS can advertise ALPN identifiers such as `http/1.1` and `h2`. Client and server negotiate **on that specific connection** when using TLS/ALPN. Example:
 
 ~~~text
 Client → CDN (TLS over TCP)
@@ -796,17 +796,17 @@ CDN → Gateway (TLS over TCP)
   Gateway ALPN selects: http/1.1
 ~~~
 
-Đó là hai kết nối độc lập; kết quả thương lượng ở chặng thứ nhất **không ép** chặng sau dùng cùng phiên bản. HTTP/2 cũng có cơ chế h2c cho cleartext trong bối cảnh phù hợp, nhưng không mặc định mọi dịch vụ đều cho phép H2 không TLS.
+These are two independent connections; negotiation on the first hop **does not force** the next hop to pick the same version. HTTP/2 also specifies `h2c` for cleartext in suitable contexts, yet never assume services permit unencrypted H2 by default.
 
-### 11.2. HTTP/3 dùng QUIC
+### 11.2. HTTP/3 uses QUIC
 
-HTTP/3 không phải H2 được gửi vào TCP port khác. Nó vận hành trên QUIC với TLS tích hợp và HTTP/3 framing/field encoding riêng. Việc client biết một origin hỗ trợ H3 có thể thông qua những cơ chế discovery như:
+HTTP/3 is not H2 sent on a different TCP port. It runs over QUIC with integrated TLS and dedicated HTTP/3 framing/field encoding. Clients learn an origin supports H3 through discovery mechanisms such as:
 
-- `Alt-Svc` do server quảng bá alternative service.
-- DNS HTTPS records/service binding khi client và hệ thống hỗ trợ.
-- Thông tin đã có từ những lần kết nối/khám phá trước theo policy.
+- `Alt-Svc` emitted by servers advertising alternative services.
+- DNS HTTPS/SVCB records when supported by client and infrastructure.
+- Prior connection/discovery knowledge per policy.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -816,44 +816,44 @@ Content-Length: 5
 hello
 ~~~
 
-`Alt-Svc` **không tự chuyển response H1 hiện tại thành H3**; nó quảng bá alternative service cho các request/kết nối phù hợp sau đó, tùy client support và xác thực endpoint. Ví dụ `ma` là giá trị quảng bá tối đa thời gian sử dụng alternative service theo cơ chế tương ứng, không phải idle timeout của HTTP request.
+`Alt-Svc` **does not convert the current H1 response into H3**; it advertises an alternative service for suitable subsequent requests/connections, subject to client support and endpoint verification. `ma` here is the advertised max age for using the alternative service per mechanism rules, not an HTTP request idle timeout.
 
-### 11.3. Downgrade/fallback không có nghĩa bỏ bảo mật
+### 11.3. Downgrade/fallback does not mean dropping security
 
-Client không thiết lập được H3 có thể fallback sang H2/H1 qua HTTPS theo policy. Nhưng “fallback” không phải lý do tắt TLS certificate validation hay đổi `https` thành `http` không có hợp đồng rõ. Với backend internal, gateway dùng H1 over TLS hoặc cleartext phải là **quyết định kiến trúc và security policy** — không suy an toàn chỉ vì client-facing hop là HTTPS.
+A client unable to establish H3 can fall back to H2/H1 over HTTPS per policy. Yet "fallback" is never a reason to disable TLS certificate validation or silently switch `https` to `http` without an explicit contract. For internal backends, running gateway H1 over TLS versus cleartext is an **architecture and security policy decision** — never assume safety merely because the client-facing hop uses HTTPS.
 
-### 11.4. SNI, Host và :authority
+### 11.4. SNI, Host, and :authority
 
-Một HTTP connection có thể phục vụ nhiều origins khi đáp ứng điều kiện protocol, certificate và server authority. Cần phân biệt:
+One HTTP connection can serve multiple origins when protocol, certificate, and server-authority conditions hold. Distinguish:
 
-| Dữ liệu | Nó mô tả gì? |
+| Data | What does it describe? |
 |---|---|
-| TLS SNI | Tên server mà client đưa vào TLS handshake trong trường hợp có SNI |
-| Certificate SAN | Những tên/identity được certificate bao phủ, cần validate |
-| H1 `Host` | Target authority được nêu trong HTTP request trên hop H1 |
-| H2/H3 `:authority` | Target authority trong request trên hop H2/H3 |
-| `Forwarded: host=...` | Prior/public host do intermediary khai báo, cần trusted boundary |
-| `Alt-Svc` | Khả năng alternative service được quảng bá theo cơ chế riêng |
+| TLS SNI | Server name the client places in the TLS handshake when SNI is used |
+| Certificate SAN | Names/identities covered by the certificate, requiring validation |
+| H1 `Host` | Target authority stated in an HTTP request on an H1 hop |
+| H2/H3 `:authority` | Target authority in a request on an H2/H3 hop |
+| `Forwarded: host=...` | Prior/public host declared by an intermediary, requiring a trust boundary |
+| `Alt-Svc` | Alternative service capability advertised under its own rules |
 
-Các giá trị có thể liên quan nhưng **không tương đương**. Một host mismatch có thể dẫn tới `400`/`421`/routing error theo bối cảnh, không phải chỉ “phiên bản HTTP không tương thích”.
+Values may relate yet **are not equivalent**. Host mismatches can yield `400`/`421`/routing errors depending on context, not simply "incompatible HTTP version."
 
-### 11.5. Connection coalescing và 421
+### 11.5. Connection coalescing and 421
 
-HTTP/2 connection coalescing có thể cho phép dùng một connection cho nhiều origins **khi thỏa điều kiện**, nhưng server vẫn có thể từ chối target origin không thể phục vụ trên connection đó, ví dụ bằng `421 Misdirected Request`. Một gateway chuyển `:authority` sai hoặc chọn SNI/connection pool sai có thể làm lỗi chỉ xuất hiện với một số hosts.
+HTTP/2 connection coalescing can allow sharing one connection across multiple origins **when conditions hold**, yet servers can still reject requests for origins they cannot serve on that connection—e.g., via `421 Misdirected Request`. A gateway forwarding wrong `:authority` or picking the wrong SNI/connection pool can trigger failures on specific hosts only.
 
-### 11.6. 0-RTT và side effects không phải chuyện “đổi H3 là được”
+### 11.6. 0-RTT and side effects are not solved by "just switching to H3"
 
-QUIC/TLS có thể hỗ trợ early data (0-RTT) trong điều kiện phù hợp. Early data có rủi ro replay riêng; không tự cho phép thực thi mọi POST có side effects chỉ vì H3 nhanh hơn. HTTP có status `425 Too Early` hỗ trợ những tình huống từ chối early data. Gateway cần hiểu handshake/early-data policy, idempotency và authentication trên đúng hop.
+QUIC/TLS can support early data (0-RTT) under certain conditions. Early data carries its own replay risks; never blindly execute side-effectful POSTs just because H3 is faster. HTTP provides `425 Too Early` for rejecting early data where applicable. Gateways must align handshake/early-data policy, idempotency, and authentication per hop.
 
-## 12. Via, Forwarded và dấu vết version chuyển tiếp
+## 12. Via, Forwarded, and version forwarding traces
 
-### 12.1. Via nêu **received protocol**, không phải outbound protocol
+### 12.1. Via states **received protocol**, not outbound protocol
 
 ~~~text
 Client --H3--> Edge --H2--> Gateway --H1--> Origin
 ~~~
 
-Request tại origin có thể mang:
+The request at the origin may carry:
 
 ~~~http
 GET /v1/orders/42 HTTP/1.1
@@ -862,38 +862,38 @@ Via: 3 edge-a, 2 gateway-b
 
 ~~~
 
-Trong mô hình trên:
+In this model:
 
-- `3 edge-a`: edge khai **đã nhận HTTP/3**.
-- `2 gateway-b`: gateway khai **đã nhận HTTP/2**.
-- Origin nhận request qua H1, được biết từ **kết nối gateway→origin** — không phải từ phần tử `2 gateway-b`.
+- `3 edge-a`: edge declares **it received HTTP/3**.
+- `2 gateway-b`: gateway declares **it received HTTP/2**.
+- Origin received the request over H1, known from the **gateway→origin connection** — not from `2 gateway-b`.
 
-**Không đọc entry cuối Via như protocol outbound mà gateway gửi.** Khi response đi chiều ngược, mỗi intermediary append entry theo response protocol inbound, nên `Via` của response có thể khác thứ tự và giá trị với request Via.
+**Never read the final Via entry as the gateway's outbound protocol.** On the return path, each intermediary appends its inbound response protocol, so response `Via` can differ in order and values from request Via.
 
-### 12.2. Received-by và pseudonym
+### 12.2. Received-by and pseudonyms
 
 ~~~http
 Via: 3 cdn-edge, 2 api-gw
 ~~~
 
-`cdn-edge` và `api-gw` có thể là pseudonym giảm lộ topology nội bộ. **Pseudonym không phải authenticated peer identity**: một client cũng có thể tự gửi field `Via`. Muốn điều tra chính xác version từng hop, đối chiếu ALPN/QUIC/connection logs của proxy đã xác thực.
+`cdn-edge` and `api-gw` can be pseudonyms hiding internal topology. **Pseudonyms are not authenticated peer identities**: clients can also self-send `Via`. To verify per-hop versions accurately, cross-check ALPN/QUIC/connection logs from authenticated proxies.
 
-### 12.3. Forwarded proto khác HTTP version
+### 12.3. Forwarded proto differs from HTTP version
 
 ~~~http
 Forwarded: for=198.51.100.77;proto=https;host=api.example
 ~~~
 
-`proto=https` mô tả scheme theo lời khai proxy, **không có nghĩa HTTP/2 hoặc HTTP/3**. HTTPS có thể đi cùng H1/H2/H3. `Forwarded` cũng không chứng minh client IP đã được xác thực nếu ingress không strip/normalize input từ client không tin cậy.
+`proto=https` describes a proxy-claimed scheme, **not HTTP/2 or HTTP/3**. HTTPS runs alongside H1, H2, and H3. Nor does `Forwarded` authenticate client IPs unless ingress strips/normalizes untrusted client input.
 
-### 12.4. Trace context khác Via
+### 12.4. Trace context differs from Via
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 X-Request-ID: req-demo-42
 ~~~
 
-`traceparent` giúp liên kết distributed trace spans; `X-Request-ID` có thể giúp correlation theo convention hệ thống. Chúng không nêu received HTTP version như Via, cũng không phải credentials. Khi debug translation, log thêm:
+`traceparent` links distributed trace spans; `X-Request-ID` correlates per system convention. Neither states received HTTP version like Via, nor acts as credentials. When debugging translation, log:
 
 ~~~text
 hop=api-gateway
@@ -905,15 +905,15 @@ route=orders-v1
 request_id=req-demo-42
 ~~~
 
-Các trường log ở trên **chỉ là minh họa**, không phải định dạng bắt buộc của một proxy. Không ghi token/PII vào logs chỉ để có dấu vết chuyển đổi.
+These log fields **are illustrative**, not a mandatory proxy format. Never log tokens or PII just to trace conversions.
 
-### 12.5. Không đồng nhất số lượng Via entries với số connections
+### 12.5. Do not equate Via entry count with connection count
 
-Một L4 passthrough/tunnel có thể chuyển bytes mà không đọc inner HTTP để append Via. Một intermediary có thể mở thêm/retry upstream connections, trong khi Via chỉ ghi một forwarding application theo cách nó hoạt động. **Một request không có Via không chứng minh không có proxy**; có Via không chứng minh mọi hop đều đáng tin.
+An L4 passthrough/tunnel relays bytes without reading inner HTTP to append Via. An intermediary may open or retry multiple upstream connections while adding one forwarding-application Via entry. **Missing Via does not prove no proxy exists**; present Via does not prove every hop is trustworthy.
 
-## 13. Cache, redirect, authentication và representation khi đổi protocol
+## 13. Caching, redirects, authentication, and representations across version changes
 
-### 13.1. Cache semantics không phụ thuộc H1/H2/H3
+### 13.1. Cache semantics do not depend on H1/H2/H3
 
 ~~~http
 GET /docs HTTP/1.1
@@ -934,20 +934,20 @@ Content-Encoding: gzip
 
 ~~~
 
-Khi CDN nhận/gửi request/response ở các versions khác nhau, HTTP caching rules vẫn dựa trên **cache key, target URI, method, freshness, Vary, validators, authorization và sharing restrictions**. Đừng dùng “H2 response” và “H3 response” như hai cache buckets tách biệt bất kể semantics, trừ khi hệ thống có policy đúng lý do.
+When a CDN receives/serves requests/responses across different versions, HTTP caching rules still govern **cache key, target URI, method, freshness, Vary, validators, authorization, and sharing rules**. Never treat "H2 responses" and "H3 responses" as separate cache buckets regardless of semantics unless a system has a valid policy reason.
 
-### 13.2. Cache hit làm một số hops không xuất hiện
+### 13.2. Cache hits bypass downstream hops
 
 ~~~text
-Client --H3--> CDN: fresh cache hit → Client nhận 200
+Client --H3--> CDN: fresh cache hit → Client receives 200
 
 Client --H3--> CDN: cache miss
      CDN --H2--> Gateway --H1--> Origin
 ~~~
 
-Ở cache hit, gateway/origin **không nhận request hiện tại**. Vì thế một client nhận 200 không chứng minh H3→H2→H1 translation đã diễn ra cho lần gọi đó. Khi test conversion, phải phân biệt cache hit/miss hoặc dùng endpoint/test policy làm đường upstream thực sự hoạt động.
+On a cache hit, gateway and origin **never receive the request**. Thus a client getting 200 does not prove H3→H2→H1 translation ran on that call. When testing translation, separate cache hits from misses or use test conditions exercising the upstream path without breaking HTTP caching or privacy rules. Cache bypasses require product/auth awareness rather than randomizing headers and polluting cache keys.
 
-### 13.3. 304 và ETag khi validation
+### 13.3. 304 and ETag during validation
 
 ~~~http
 GET /docs HTTP/1.1
@@ -962,9 +962,9 @@ ETag: "v42"
 
 ~~~
 
-`304` không mang response content như 200. Intermediary có thể dùng metadata của 304 để cập nhật cached response theo quy tắc; không tự biến 304 thành một H2/H3 DATA body rỗng với nội dung “Not Modified” rồi thay semantics. Validators/ETags phải được giữ hoặc cập nhật nếu representation thực thay đổi.
+`304` carries no response content like 200. Intermediaries use `304` metadata to refresh cached entries per rules; never turn `304` into an H2/H3 DATA body saying "Not Modified" and break semantics. Preserve validators/ETags, or update them if the real representation changed.
 
-### 13.4. Redirect là request mới
+### 13.4. Redirects create new requests
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -973,9 +973,9 @@ Content-Length: 0
 
 ~~~
 
-Khi client follow `Location`, nó tạo **request mới**; URL, DNS, TLS, ALPN, protocol version và route có thể khác request trước. Với `307`/`308`, client phải giữ method theo semantics khi thực hiện redirect; upload body còn phải replayable theo policy, và credentials không được tự gửi sang origin khác mà không xem xét security boundary.
+When a client follows `Location`, it builds a **new request** whose URL, DNS, TLS, ALPN, protocol version, and route can all differ from the prior one. For `307`/`308`, clients preserve the method when following; upload bodies must be replayable per policy, and credentials must not leak cross-origin without security checks.
 
-### 13.5. Authorization không được mất do hop-by-hop cleanup
+### 13.5. Authorization must not vanish during hop-by-hop cleanup
 
 ~~~http
 GET /account HTTP/1.1
@@ -985,33 +985,33 @@ Cookie: sid=REDACTED
 
 ~~~
 
-`Authorization` và `Cookie` không trở thành connection-specific chỉ vì outbound H2 lowercase field names. Nhưng việc **có forward credentials tới origin nào** còn phụ thuộc architecture/auth model và trust boundaries; gateway có thể kết thúc authentication rồi chuyển một principal assertion **được bảo vệ** theo hợp đồng, thay vì copy raw bearer token đến mọi service.
+`Authorization` and `Cookie` do not become connection-specific merely because outbound H2 lowercases field names. Yet **which credentials reach which origins** still depends on architecture, auth models, and trust boundaries; gateways may terminate auth and pass a **protected** principal assertion per contract rather than copying raw bearer tokens everywhere.
 
-### 13.6. Proxy-Authorization khác Authorization
+### 13.6. Proxy-Authorization differs from Authorization
 
-`Proxy-Authorization` có vai trò credentials để xác thực với proxy được chỉ định theo HTTP semantics; không được tự copy qua mỗi hop tới origin như thể là resource server credentials. Một proxy thực hiện `CONNECT`/forward proxy phải có quy tắc xử lý `407 Proxy Authentication Required` và `Proxy-Authenticate`, khác `401`/`WWW-Authenticate` của origin.
+`Proxy-Authorization` holds credentials authenticating to a designated proxy per HTTP semantics; never blindly forward it across hops to origins as resource-server credentials. Proxies handling `CONNECT`/forward proxying apply `407 Proxy Authentication Required` and `Proxy-Authenticate`, distinct from origin `401`/`WWW-Authenticate`.
 
-### 13.7. Cookies và HTTPS phía public
+### 13.7. Cookies and public HTTPS
 
-Backend kết nối H1 cleartext trong private network không tự có nghĩa browser đang gọi URL `http://...`. Nếu gateway tạo redirects/cookies theo **public scheme**, nó phải lấy public context từ trusted ingress contract. Một `Forwarded: proto=https` do client tự cung cấp không phải chứng cứ TLS; tạo `Secure` cookies và absolute `Location` cần hiểu đúng public origin, không chỉ nhìn scheme trên kết nối cuối.
+A backend talking cleartext H1 on a private network does not mean the browser called `http://...`. If gateways/backends generate redirects or cookies using the **public scheme**, they must obtain public context from a trusted ingress contract. A client-sent `Forwarded: proto=https` is not TLS proof; emitting `Secure` cookies and absolute `Location` requires accurate public origin knowledge, not looking solely at the final connection's scheme.
 
-### 13.8. Content transformations phải sửa metadata tương ứng
+### 13.8. Content transforms must update matching metadata
 
-Proxy có thể giải nén, nén lại, rewrite HTML/JSON hoặc chuyển charset theo chính sách. Nếu byte representation đổi:
+A proxy may decompress, recompress, rewrite HTML/JSON, or transcode charsets per policy. If representation bytes change:
 
-- `Content-Length` phải được tính lại hoặc bỏ khi không biết trước (tùy protocol/framing).
-- `Content-Encoding` và `Content-Type` phải phản ánh content mới.
-- Strong ETag/digest và byte-range semantics có thể không còn hợp lệ.
-- `Vary` và cache freshness/revalidation phải còn đúng.
-- Phải tránh rò rỉ response cá nhân khi dùng shared cache.
+- `Content-Length` must be recalculated or omitted if unknown ahead of time (per protocol/framing).
+- `Content-Encoding` and `Content-Type` must reflect the new content.
+- Strong ETags/digests and byte-range semantics may become invalid.
+- `Vary` and cache freshness/revalidation must stay accurate.
+- Avoid leaking personalized responses via shared caches.
 
-Nếu chỉ chuyển H1 chunked→H2 DATA **không làm đổi content**, thì không nên tự xóa ETag/`Vary` hoặc tính lại gzip representation chỉ vì framing đổi.
+If merely translating H1 chunked→H2 DATA **leaves content untouched**, do not strip ETags/`Vary` or recompute gzip representations just because framing changed.
 
-## 14. Security: những lỗi translation có thể biến thành tấn công
+## 14. Security: translation bugs that become vulnerabilities
 
-### 14.1. Request smuggling do mâu thuẫn message boundaries
+### 14.1. Request smuggling from conflicting message boundaries
 
-Hai parser giải thích H1 `Content-Length` và `Transfer-Encoding` không thống nhất có thể cho phép một chuỗi bytes được hiểu là **một request ở proxy nhưng thành nhiều requests ở backend**. Khi H1→H2 hoặc H2→H1, nguy cơ không tự mất:
+Two parsers interpreting H1 `Content-Length` and `Transfer-Encoding` differently can let one byte stream look like **one request at the proxy yet multiple requests at the backend**. Translating H1→H2 or H2→H1 does not automatically erase the risk:
 
 ~~~text
 Attacker → Edge H1 parser → Gateway H2 mapper → Origin H1 parser
@@ -1019,44 +1019,44 @@ Attacker → Edge H1 parser → Gateway H2 mapper → Origin H1 parser
          boundary A          content DATA       boundary B?
 ~~~
 
-Phòng vệ là **parse/validate theo RFC, loại message mơ hồ, xác định message length nhất quán, không nối raw bytes trái protocol**. Chỉ thêm `Content-Length`, tăng header limit hoặc bật buffer không phải bản vá tổng quát.
+Defense requires **RFC-compliant parsing/validation, rejecting ambiguous messages, consistent length determination, and never splicing raw bytes across protocols**. Adding `Content-Length`, raising header limits, or enabling buffering are not universal fixes.
 
-### 14.2. H2/H3 pseudo-header injection và Host confusion
+### 14.2. H2/H3 pseudo-header injection and Host confusion
 
-Một H2/H3 request có `:authority` xác định target. Nếu gateway chuyển sang H1 bằng cách **copy thêm một Host field mâu thuẫn**, backend có thể chọn target khác:
+An H2/H3 request uses `:authority` for target. If a gateway translates to H1 by **also copying a conflicting Host field**, the backend may pick a different target:
 
 ~~~text
 H2 :authority = api.example
-Regular host = admin.internal
+Regular host  = admin.internal
 H1 generated Host = ?
 ~~~
 
-Cần kiểm tra duplicate/conflicting authority theo protocol và policy, chọn target đã được xác minh và tạo **một HTTP/1.1 Host hợp lệ**, không chấp nhận arbitrary first/last field để né tenant routing.
+Validate duplicate/conflicting authorities per protocol and policy, pick the verified target, and emit **one valid HTTP/1.1 Host**, never accepting arbitrary first/last fields to bypass tenant routing.
 
-### 14.3. Không copy H1 connection options
+### 14.3. Never copy H1 connection options
 
 ~~~http
 Connection: keep-alive, X-Internal-Auth
 X-Internal-Auth: trusted
 ~~~
 
-`Connection` chỉ định fields có ý nghĩa trên hop hiện tại; nếu gateway copy `X-Internal-Auth` sang H2 hoặc origin khác như một credential, có thể làm sai security boundary. Ngược lại, attacker có thể dùng `Connection: Authorization` để tìm cách buộc proxy xóa auth trong một điểm kiểm soát; ingress cần validation và hợp đồng rõ cho auth propagation.
+`Connection` nominates hop-local fields; copying `X-Internal-Auth` into H2 or another origin as a credential breaks security boundaries. Conversely, attackers might try `Connection: Authorization` to trick a proxy into stripping auth ahead of a checkpoint; ingress requires strict validation and explicit auth-propagation contracts.
 
-### 14.4. Trailer confusion và header injection
+### 14.4. Trailer confusion and header injection
 
-Một hệ thống có thể bảo vệ request auth từ initial headers nhưng không kiểm tra trailers, hoặc ngược lại. Không cho attacker đặt `Authorization`/routing fields không hợp lệ ở trailer rồi chờ backend ưu tiên giá trị ấy. Mọi trailer name/value phải theo semantics/phạm vi hợp lệ và parser giới hạn size.
+A system might validate auth on initial headers while skipping trailers, or vice versa. Never let attackers tuck invalid `Authorization`/routing fields into trailers hoping the backend honors them. All trailer names/values must satisfy valid scopes/semantics, with parser size caps.
 
 ### 14.5. HTTP header compression resource attacks
 
-HPACK/QPACK giảm wire bytes nhưng có thể yêu cầu giải mã field sections lớn. Receiver cần max decoded header list/field section limits, field count/size và bounded memory. **Header compression không giống gzip `Content-Encoding`**; cả hai đều cần giới hạn khác nhau khi parsing hoặc decoding.
+HPACK/QPACK shrink wire bytes yet can expand into huge decoded field sections. Receivers need decoded max header-list/field-section caps, field count/size limits, and bounded memory. **Header compression differs from gzip `Content-Encoding`**; both require dedicated parsing/decoding caps.
 
-### 14.6. Decompression bombs qua representation
+### 14.6. Representation decompression bombs
 
-Một encoded body 4 KiB có thể bung thành lượng content rất lớn khi được giải nén. Gateway cần phân biệt **encoded byte limit, decoded byte limit, expansion ratio, parser depth, CPU và memory budgets**. H1↔H2 framing translation không tự kiểm soát được rủi ro này.
+A 4 KiB encoded body can expand into vast content when decompressed. Gateways must enforce **encoded byte limits, decoded byte limits, expansion ratios, parser depth, CPU, and memory budgets**. H1↔H2 framing conversion does not mitigate this by itself.
 
-### 14.7. Không tự tạo “trusted protocol version” từ header
+### 14.7. Never trust "protocol version" headers
 
-Client có thể gửi:
+Clients can send:
 
 ~~~http
 X-Forwarded-Proto: https
@@ -1064,24 +1064,24 @@ X-Http-Version: 3
 Via: 3 trusted-cdn
 ~~~
 
-Không dùng chúng như bằng chứng request đã qua H3/QUIC, TLS hoặc CDN. Received HTTP version phải đến từ **HTTP parser và connection metadata** của hop thực sự; trusted proxy assertions cần peer authentication và strip/normalize policy.
+Never treat these as proof the request arrived via H3/QUIC, TLS, or CDN. Received HTTP versions must come from the **HTTP parser and connection metadata** of the real hop; trusted proxy assertions require peer authentication and strip/normalize policies.
 
-### 14.8. HTTP errors và việc tiết lộ thông tin
+### 14.8. HTTP errors and information disclosure
 
-Gateway khi translation thất bại có thể trả `400`/`421`/`502`/`503`/`504` tùy loại lỗi và policy. Response công khai nên có stable error schema và correlation ID an toàn, **không lộ internal hostname/port, mTLS secrets, stack trace hoặc token**. Status 5xx không phải lý do bỏ ngữ nghĩa cache/auth hoặc biến mọi lỗi thành `200 OK`.
+On translation failure, gateways can emit `400`/`421`/`502`/`503`/`504` depending on failure and policy. Public error responses should use a stable schema and safe correlation ID, **never leaking internal hostnames/ports, mTLS secrets, stack traces, or tokens**. Returning 5xx is never a reason to drop cache/auth semantics or mask errors as `200 OK`.
 
-## 15. Chẩn đoán translation: phải quan sát cả hai đầu của một gateway
+## 15. Diagnosing translation: observe both sides of a gateway
 
-### 15.1. Bốn câu hỏi trước khi sửa configuration
+### 15.1. Four questions before editing configuration
 
-1. **Inbound protocol thật là gì?** H1/H2/H3 từ parser và connection metadata; TLS/ALPN nếu có.
-2. **Outbound protocol thật là gì?** Không suy từ inbound hoặc từ `Via` cuối.
-3. **Translation có thay target/content framing/metadata nào?** Kiểm tra method, authority, path, `Host`/pseudo-headers, content bytes và trailers.
-4. **Lỗi ở pha nào?** Parser inbound, chọn route, connect/TLS upstream, stream admission, gửi request, nhận response headers/body, reset/timeout hay khi phát downstream?
+1. **What is the real inbound protocol?** H1/H2/H3 from parser and connection metadata, plus TLS/ALPN if present.
+2. **What is the real outbound protocol?** Never guess from inbound or the last `Via` entry.
+3. **Did translation alter target, content framing, or metadata?** Inspect method, authority, path, `Host`/pseudo-headers, content bytes, and trailers.
+4. **In which phase did it fail?** Inbound parser, route selection, upstream connect/TLS, stream admission, sending request, receiving response headers/body, reset/timeout, or emitting downstream?
 
-Một status `502` không tự cho biết một H2 protocol error hay TLS certificate mismatch ở hop nào; một `421` có thể liên quan authority/coalescing, không phải ứng dụng backend chưa sẵn sàng.
+A `502` alone does not tell you whether it was an H2 protocol error or an upstream TLS certificate mismatch; `421` can stem from authority/coalescing rather than an unready backend.
 
-### 15.2. Log được gắn với từng hop
+### 15.2. Hop-tagged logging
 
 ~~~text
 request_id=req-demo-42
@@ -1103,78 +1103,78 @@ response_source=origin
 translation_error=none
 ~~~
 
-Tất cả giá trị là **minh họa**. Các tên không đại diện một proxy cụ thể. Trong production, không dùng một field `upstream_tls_verified=true` từ HTTP header do client gửi; nó phải xuất phát từ telemetry xác thực của TLS connection trên hop.
+All values are **illustrative**. Field names represent no specific proxy. In production, never populate `upstream_tls_verified=true` from a client header; it must come from verified connection TLS telemetry on that hop.
 
-### 15.3. Ma trận nhận diện lỗi
+### 15.3. Error identification matrix
 
-| Dấu hiệu | Vị trí cần kiểm tra | Không nên sửa vội |
+| Symptom | Where to check | Do not jump to fixing |
 |---|---|---|
-| H1 request bị reject trước gateway | H1 parser, request-target, Host, CL/TE | H2 max streams |
-| H2 field name có uppercase | Gateway H2 inbound validation | Body timeout |
-| H2 `Connection: keep-alive` | Hop-by-hop cleanup, outbound generator | Ứng dụng JSON parser |
-| H2 :authority sai | Route, Host conversion, TLS SNI | Tăng Content-Length |
-| H2 421 | Connection coalescing/authority support | Mặc định backend quá tải |
-| H1 chunk markers xuất hiện trong H2 DATA | Dechunk/encoding step | Client charset |
-| Body length mismatch | Content-Length, framing, stream end | Chỉ retry GET |
-| Response 200 rồi reset | Response streaming, upstream reset | “Đổi status thành 502” |
-| H2 RST_STREAM trước response headers | Stream error hoặc gateway-local mapping | Mặc định HTTP 502 từ origin |
-| H3 QUIC close | Transport/connection lifecycle | Gán HTTP 504 khi chưa có status |
-| gRPC HTTP 200 nhưng RPC error | `grpc-status` trailers/stream | Chỉ xem HTTP status |
-| SSE đến cùng một đợt | Buffer/flush/compression từng hop | `Cache-Control: no-cache` như công tắc streaming |
-| H3 fallback H2 | Alt-Svc/QUIC reachability/capability | Tắt TLS verification |
-| Upstream TLS mismatch | SNI, certificate SAN/trust, identity | Thay `Forwarded: proto=https` |
+| H1 request rejected before gateway | H1 parser, request-target, Host, CL/TE | H2 max streams |
+| H2 field name contains uppercase | Gateway H2 inbound validation | Body timeout |
+| H2 `Connection: keep-alive` | Hop-by-hop cleanup, outbound generator | App JSON parser |
+| Wrong H2 `:authority` | Routing, Host conversion, TLS SNI | Raising Content-Length |
+| H2 421 | Connection coalescing/authority support | Assuming backend overloaded |
+| H1 chunk markers appear in H2 DATA | Dechunk/encoding step | Client charset |
+| Body length mismatch | Content-Length, framing, stream end | Simply retrying GET |
+| Response 200 then reset | Response streaming, upstream reset | "Changing status to 502" |
+| H2 RST_STREAM before response headers | Stream error or gateway-local mapping | Assuming HTTP 502 from origin |
+| H3 QUIC close | Transport/connection lifecycle | Assigning HTTP 504 with no status |
+| gRPC HTTP 200 yet RPC error | `grpc-status` trailers/stream | Reading HTTP status alone |
+| SSE arrives all at once | Per-hop buffering/flushing/compression | `Cache-Control: no-cache` as streaming toggle |
+| H3 falls back to H2 | Alt-Svc/QUIC reachability/capability | Disabling TLS verification |
+| Upstream TLS mismatch | SNI, certificate SAN/trust, identity | Changing `Forwarded: proto=https` |
 
-### 15.4. Test request và response riêng
+### 15.4. Test requests and responses separately
 
 ~~~text
 Browser H3 → CDN H2 → Gateway H1 → Origin
-    request:                         ← kiểm tra method/path/body tại origin
-    response:                        → kiểm tra status/headers/body tại client
+    request:                         ← verify method/path/body at origin
+    response:                        → verify status/headers/body at client
 ~~~
 
-Một test request conversion thành công không bảo đảm response conversion thành công. Một gateway có thể gửi POST đúng tới origin nhưng parse chunked response sai, bỏ gRPC trailers, hoặc cache header bị biến đổi khi trả xuống H3. Vì vậy test **hai chiều**, cả success/error responses và body/no-body cases.
+Passing request translation does not guarantee response translation passes. A gateway can deliver POST cleanly to the origin while misparsing chunked responses, dropping gRPC trailers, or corrupting cache headers returning to H3. Test **both directions**, covering success/error responses and body/no-body cases.
 
-### 15.5. Dùng curl cho quan sát, không cho kết luận toàn hệ thống
+### 15.5. Use curl for observation, not whole-system conclusions
 
-Các lệnh chỉ là **ví dụ tham khảo, không được thực thi trong bài**:
+Commands are **reference examples, not executed here**:
 
 ~~~bash
-# Quan sát phiên bản được chọn trên client → public endpoint.
+# Observe protocol negotiated on client → public endpoint.
 curl --http1.1 -v https://api.example/health
 curl --http2 -v https://api.example/health
 
-# Chỉ khi curl build và hạ tầng hỗ trợ H3/QUIC.
+# Only when curl build and infrastructure support H3/QUIC.
 curl --http3 -v https://api.example/health
 
-# Quan sát TLS/ALPN của một kết nối TCP/TLS (không trực tiếp kiểm tra H3).
+# Inspect TLS/ALPN on a TCP/TLS connection (does not test H3 directly).
 openssl s_client -connect api.example:443 \
   -servername api.example -alpn h2,http/1.1
 
-# Test response-stream behavior phía client; -N chỉ tắt curl stdout buffering.
+# Test client-side response-stream behavior; -N disables only curl stdout buffering.
 curl -N https://api.example/events
 ~~~
 
-`curl --http2` là yêu cầu từ client khi được hỗ trợ, **không kiểm soát protocol gateway→origin**. `curl -N` không tắt buffering ở CDN. `openssl s_client` qua TCP/TLS không cho biết H3 QUIC. Muốn chứng minh translation, cần telemetry **hai connection** từ phía intermediary.
+`curl --http2` requests H2 from the client when supported, **without controlling the gateway→origin protocol**. `curl -N` does not stop CDN buffering. `openssl s_client` over TCP/TLS reveals nothing about H3 QUIC. Proving translation requires telemetry from **both connections** at the intermediary.
 
-### 15.6. Status lỗi và tính an toàn của retry
+### 15.6. Error statuses and retry safety
 
-| Tín hiệu | Câu hỏi trọng yếu |
+| Signal | Critical question |
 |---|---|
-| `400 Bad Request` | Parser/target/field syntax inbound có hợp lệ? |
-| `413 Content Too Large` | Byte limit theo encoded/decoded content ở hop nào? |
-| `421 Misdirected Request` | Authority và connection coalescing/SNI có phù hợp? |
-| `429 Too Many Requests` | Quota/rate limit key có đáng tin? |
-| `431 Request Header Fields Too Large` | Header list/field section sau decoding quá lớn ở đâu? |
-| `502 Bad Gateway` | Upstream HTTP response invalid hay sản phẩm map lỗi khác? |
-| `503 Service Unavailable` | No healthy endpoints, overload hay origin chủ động 503? |
-| `504 Gateway Timeout` | Gateway nào chờ upstream ở pha nào, response đã commit chưa? |
-| Không có HTTP status | Client/transport error trước response hay stream reset? |
+| `400 Bad Request` | Were inbound parser/target/field syntax valid? |
+| `413 Content Too Large` | Encoded/decoded byte limit at which hop? |
+| `421 Misdirected Request` | Do authority and connection coalescing/SNI align? |
+| `429 Too Many Requests` | Is the quota/rate-limit key trustworthy? |
+| `431 Request Header Fields Too Large` | Where did decoded header list/field section exceed limits? |
+| `502 Bad Gateway` | Invalid upstream HTTP response or product-mapped error? |
+| `503 Service Unavailable` | No healthy endpoints, overload, or proactive origin 503? |
+| `504 Gateway Timeout` | Which gateway waited in which phase, and had the response committed? |
+| No HTTP status | Pre-response client/transport failure or stream reset? |
 
-**Đừng tự retry POST** khi gateway trả 502/504 chỉ vì protocol translation thất bại; origin có thể đã thực thi request. Cần idempotency contract/transaction lookup và bounded retry budget.
+**Never auto-retry POST** when a gateway returns 502/504 due to failed protocol translation; the origin may already have executed the request. Use idempotency contracts/transaction lookups and bounded retry budgets.
 
-## 16. Java 11: mô phỏng H1 request được chuẩn hóa thành H2 field block, không kết nối mạng
+## 16. Java 11: simulating normalized H1 request to H2 field block without networking
 
-Ví dụ dưới đây **không parse raw HTTP/1.1 bytes** và **không tạo HTTP/2 frames**. Nó nhận một request H1 **đã parse bởi một thành phần đáng tin** dưới dạng method, target, scheme, header list và content bytes **đã dechunk**, rồi xuất một danh sách pseudo-headers/regular fields ở mức **logic**. Đây là mô hình để luyện quy tắc chuyển đổi, **không phải production reverse proxy**.
+This example **does not parse raw HTTP/1.1 wire bytes** and **does not generate HTTP/2 frames**. It accepts an H1 request **already parsed by a trusted component** as method, target, scheme, header list, and **dechunked** content bytes, outputting a **logical** list of pseudo-headers and regular fields. This is a model for practicing translation rules, **not a production reverse proxy**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -1230,7 +1230,7 @@ public final class HttpVersionTranslationDemo {
     }
 
     static LogicalH2Request translateParsedH1ToH2(ParsedH1Request r) {
-        // Demo chỉ hỗ trợ origin-form GET/POST, không CONNECT/OPTIONS *.
+        // Demo supports only origin-form GET/POST, not CONNECT/OPTIONS *.
         if (!r.method.equals("GET") && !r.method.equals("POST")) {
             throw new IllegalArgumentException("Demo method unsupported");
         }
@@ -1299,7 +1299,7 @@ public final class HttpVersionTranslationDemo {
             }
         }
 
-        // Demo reject Connection options that target key semantic fields.
+        // Demo rejects Connection options targeting key semantic fields.
         if (connectionOptions.contains("host")
             || connectionOptions.contains("authorization")
             || connectionOptions.contains("content-length")) {
@@ -1324,11 +1324,11 @@ public final class HttpVersionTranslationDemo {
                 || connectionOptions.contains(lower)) {
                 continue;
             }
-            // Content-Length chỉ được giữ nếu đã validate ở trên.
+            // Content-Length is kept only if validated above.
             out.add(new Field(lower, f.value));
         }
 
-        // Raw H1 chunk markers không thuộc decodedContent!
+        // Raw H1 chunk markers do NOT belong in decodedContent!
         return new LogicalH2Request(
             out, Arrays.copyOf(r.decodedContent, r.decodedContent.length));
     }
@@ -1358,7 +1358,7 @@ public final class HttpVersionTranslationDemo {
         System.out.println(
             new String(h2.content, StandardCharsets.US_ASCII));
 
-        // Dự kiến:
+        // Expected:
         // :method: POST
         // :scheme: https
         // :authority: api.example
@@ -1372,52 +1372,52 @@ public final class HttpVersionTranslationDemo {
 }
 ~~~
 
-### 16.1. Code minh họa điều gì?
+### 16.1. What the code illustrates
 
-- **`:scheme` lấy từ trusted connection context**, không lấy `X-Forwarded-Proto` bất kỳ.
-- **`:authority` lấy từ `Host` đã được validate** trong subset H1 origin-form của demo.
-- `Connection` và `X-Hop-Debug` do nó nêu cùng `Keep-Alive`/`Transfer-Encoding` không xuất hiện ở H2 field block.
-- H2 regular field names lowercase, nhưng `text/plain` và `Via` values không bị sửa tùy tiện.
-- Content thực là `hello` (5 byte). H1 chunk sizes/CRLF đã được parser trước đó loại bỏ theo **giả định đầu vào**.
-- Nếu request có cả CL và TE, code **reject**, không tự đoán framing.
+- **`:scheme` comes from the trusted connection context**, never an arbitrary `X-Forwarded-Proto`.
+- **`:authority` comes from the validated `Host`** in the demo's H1 origin-form subset.
+- `Connection` and the nominated `X-Hop-Debug` along with `Keep-Alive`/`Transfer-Encoding` never appear in the H2 field block.
+- H2 regular field names are lowercased, while `text/plain` and `Via` values remain unaltered.
+- Real content is `hello` (5 bytes). H1 chunk sizes/CRLFs were removed beforehand per the **input assumption**.
+- If a request contains both CL and TE, the code **rejects** instead of guessing framing.
 
-### 16.2. Tại sao đây không phải một HTTP/2 implementation?
+### 16.2. Why is this not an HTTP/2 implementation?
 
-Chương trình không hỗ trợ:
+The program does not support:
 
-1. Parsing raw H1 bytes, request-line grammar, folded invalid fields, duplicate-field nuances, transfer coding chains hoặc real chunk decoding.
-2. Absolute-form/authority-form/asterisk-form, CONNECT, extended CONNECT, WebSocket, 1xx, trailers hoặc response conversion.
-3. HPACK/QPACK, H2/H3 binary frames, pseudo-header validation đầy đủ, flow-control, cancellation, GOAWAY/QUIC.
-4. HTTP client/networking, TLS/ALPN, peer identity, routing, caches, retries hoặc load balancing.
-5. Full RFC-conformant hostname/IPv6 authority parsing; regex `Host` chỉ là **subset demo**.
-6. Correct handling of arbitrary `Connection` options or all security/HTTP semantics in production; các tên nhạy cảm được reject để minh họa policy.
-7. Body streaming: `byte[]` được nạp trước; production phải dùng bounded buffers và backpressure.
+1. Parsing raw H1 bytes, request-line grammar, invalid folded lines, duplicate-field nuances, transfer coding chains, or real chunk decoding.
+2. Absolute-form/authority-form/asterisk-form, CONNECT, extended CONNECT, WebSockets, 1xx, trailers, or response translation.
+3. HPACK/QPACK, H2/H3 binary frames, full pseudo-header validation, flow control, cancellation, or GOAWAY/QUIC.
+4. HTTP client/networking, TLS/ALPN, peer identity, routing, caches, retries, or load balancing.
+5. Full RFC-compliant hostname/IPv6 authority parsing; the `Host` regex is strictly a **demo subset**.
+6. Production handling of arbitrary `Connection` options or full HTTP security semantics; sensitive names are rejected solely to illustrate policy.
+7. Body streaming: `byte[]` is preloaded; production requires bounded buffers and backpressure.
 
-Không đưa code này vào public ingress thay cho mature HTTP library/proxy. **Điểm học** là tách *parser inbound*, *semantic representation* và *serializer outbound*.
+Never put this code on public ingress in place of a mature HTTP library/proxy. **The learning point** is separating *inbound parser*, *semantic representation*, and *outbound serializer*.
 
-### 16.3. H2→H1 và H3→H2 còn cần gì?
+### 16.3. What more do H2→H1 and H3→H2 need?
 
-H2→H1 phải **tạo H1 start-line và Host**, chọn valid H1 framing (Content-Length, chunked, hoặc delimitation đúng), quản lý connection reuse và trailers. H3→H2 phải chuyển giữa **H3/QUIC stream framing + QPACK** và **H2/TCP frames + HPACK**, giữ pseudo-header semantics và message content. Cả hai cần xử lý H2/H3 stream reset, resource limits và errors, không chỉ field map.
+H2→H1 must **generate the H1 start-line and Host**, choose valid H1 framing (Content-Length, chunked, or proper delimitation), and manage connection reuse and trailers. H3→H2 must convert between **H3/QUIC stream framing + QPACK** and **H2/TCP frames + HPACK**, preserving pseudo-header semantics and message content. Both must handle H2/H3 stream resets, resource limits, and errors—not just a field map.
 
-### 16.4. Kiểm thử chương trình theo nội dung
+### 16.4. Verifying invariants of the program
 
-| Input thay đổi | Kết quả mong đợi |
+| Changed input | Expected result |
 |---|---|
-| H1 `Host: api.example` hợp lệ | H2 `:authority: api.example` |
-| `Connection: X-Hop-Debug` | `x-hop-debug` bị loại |
-| `Transfer-Encoding: chunked` | Không có `transfer-encoding` trong H2 block |
-| `decodedContent = hello` | DATA content 5 byte `hello` |
-| CL cùng TE | Bị reject trước conversion |
-| CL không khớp bytes | Bị reject |
-| Duplicate Host | Bị reject |
-| Connection nêu `Authorization` | Bị reject theo policy demo |
-| Inbound `Via` | Có thể giữ regular field `via`, không tự xác thực |
+| Valid H1 `Host: api.example` | H2 `:authority: api.example` |
+| `Connection: X-Hop-Debug` | `x-hop-debug` stripped |
+| `Transfer-Encoding: chunked` | No `transfer-encoding` in H2 block |
+| `decodedContent = hello` | DATA content 5 bytes `hello` |
+| CL alongside TE | Rejected before translation |
+| CL mismatches byte length | Rejected |
+| Duplicate Host | Rejected |
+| Connection nominates `Authorization` | Rejected per demo policy |
+| Inbound `Via` | May remain regular field `via`, not self-authenticating |
 
-Mục đích là **kiểm chứng bất biến**, không đòi người học dựng một HTTP proxy từ đầu.
+The aim is **checking invariants**, not asking learners to write an HTTP proxy from scratch.
 
-## 17. Bốn kịch bản end-to-end khi chuyển H1/H2/H3
+## 17. Four end-to-end scenarios across H1/H2/H3
 
-### 17.1. Kịch bản A: H3 browser → H2 gateway → H1 backend
+### 17.1. Scenario A: H3 browser → H2 gateway → H1 backend
 
 ~~~text
 Browser:
@@ -1450,14 +1450,14 @@ CDN:
   emits H3 :status 200 + DATA
 ~~~
 
-Ở đây:
+Here:
 
-- Public target và internal route khác nhau có chủ đích.
-- H3 ở client không khiến backend cần hỗ trợ QUIC.
-- H2 `:authority: api.example` inbound không có nghĩa H1 `Host` outbound luôn phải là `api.example`; gateway đã rewrite upstream target theo route.
-- Response có thể giữ status/content semantics, dù H1 start-line và H2/H3 framing khác.
+- Public target and internal route differ deliberately.
+- H3 on the client does not force the backend to speak QUIC.
+- Inbound H2 `:authority: api.example` does not force outbound H1 `Host` to remain `api.example`; the gateway rewrote the upstream target per route.
+- The response preserves status/content semantics despite different H1 start-lines and H2/H3 framing.
 
-### 17.2. Kịch bản B: H1 chunked upload → H2 upstream
+### 17.2. Scenario B: H1 chunked upload → H2 upstream
 
 ~~~http
 POST /echo HTTP/1.1
@@ -1473,7 +1473,7 @@ llo
 
 ~~~
 
-Gateway nhận và dechunk nội dung thành 5 byte ASCII `hello`. Trên outbound H2 (mức logic):
+The gateway reads and dechunks the content into 5 ASCII bytes `hello`. On outbound H2 (logically):
 
 ~~~text
 :method: POST
@@ -1486,36 +1486,36 @@ DATA: hello
 END_STREAM
 ~~~
 
-Nếu phía origin thấy chuỗi `2\r\nhe\r\n3\r\nllo...` như content, translation đã sai. Ngược lại, nếu gateway nhận raw H1 stream malformed, không được “cứ phát H2 DATA theo những bytes đọc được” rồi để origin quyết định ranh giới message khác.
+If the origin sees literal `2\r\nhe\r\n3\r\nllo...` as content, translation is broken. Conversely, if the gateway receives a malformed raw H1 stream, it must never "just emit H2 DATA for bytes read so far" and let the origin interpret a different message boundary.
 
-### 17.3. Kịch bản C: H2 gRPC stream, một gateway upstream chỉ hỗ trợ H1
+### 17.3. Scenario C: H2 gRPC stream through an H1-only upstream gateway
 
-Một client gửi gRPC server-streaming qua H2 và mong nhiều gRPC messages, cùng `grpc-status` ở trailers. Gateway được cấu hình upstream H1 nhưng **không có cơ chế gRPC-compatible translation**.
+A client sends a gRPC server-streaming call over H2 expecting multiple gRPC messages and trailing `grpc-status`. The gateway is configured for H1 upstream **without a gRPC-compatible translation mechanism**.
 
-**Điểm sai** là lựa chọn protocol/path không hỗ trợ gRPC contract, không đơn thuần là thiếu `Content-Length`. Phương án đúng có thể gồm:
+**The root mistake** is choosing a protocol/path incompatible with the gRPC contract, not merely missing `Content-Length`. Valid fixes include:
 
-1. Giữ H2 trên hop bắt buộc của gRPC.
-2. Dùng gateway gRPC-aware được thiết kế để chuyển sang một API application-level khác (chẳng hạn gRPC-JSON transcoding có schema và semantics rõ).
-3. Nếu dùng một protocol streaming khác, thiết kế contract message framing/trailers/status mapping rõ, không cố đưa raw gRPC H2 bytes thành H1 JSON.
+1. Keep H2 across every hop required by gRPC.
+2. Use a gRPC-aware gateway designed to bridge to another application-level API (such as gRPC-JSON transcoding with explicit schemas and semantics).
+3. If using another streaming protocol, define explicit message framing/trailers/status mappings rather than stuffing raw H2 gRPC bytes into H1 JSON.
 
-Một 5xx do gateway hoặc một RPC error do client nhận có thể là **triệu chứng**; muốn khắc phục phải kiểm tra khả năng hỗ trợ protocol của toàn đường đi.
+A gateway 5xx or client RPC error is the **symptom**; fix protocol support along the entire path.
 
-### 17.4. Kịch bản D: Edge H3 trả cache hit
+### 17.4. Scenario D: H3 edge serves a cache hit
 
-Client gửi:
+Client sends:
 
 ~~~text
 GET https://docs.example/guide
-HTTP/3 tới CDN
+HTTP/3 to CDN
 ~~~
 
-CDN có representation cacheable còn fresh, nên trả response ngay trên H3 mà **không mở H2 connection tới gateway**. Nếu thử “backend H2/H1 hỗ trợ không?” chỉ bằng cache hit này, kết quả không có giá trị kiểm chứng translation.
+The CDN holds a fresh cacheable representation and responds immediately over H3 **without opening an H2 connection to the gateway**. Testing "does the backend support H2/H1?" with a cache hit proves nothing about translation.
 
-Một test thực nên dùng một route/điều kiện đảm bảo đi upstream theo policy, đồng thời không vi phạm HTTP caching semantics hoặc dữ liệu riêng tư. Cache bypass cần hiểu sản phẩm và authorization, không lạm dụng random headers gây sai cache key.
+Real translation tests must use a route/condition exercising the upstream path per policy while respecting HTTP caching semantics and privacy. Cache bypassing requires understanding the product and auth rather than scattering random headers that corrupt cache keys.
 
-### 17.5. Kịch bản E: H2 downstream đã commit 200 rồi origin H1 đóng sớm
+### 17.5. Scenario E: Downstream H2 committed 200, then H1 origin closes early
 
-Origin H1 trả:
+H1 origin returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1524,11 +1524,11 @@ Content-Length: 100
 hello
 ~~~
 
-Giả sử origin đóng connection sau 5 byte content. Nếu gateway **chưa phát response headers downstream**, nó có cơ hội tạo local error phù hợp (thường một gateway có thể dùng 502). Nhưng nếu gateway đã gửi H2 `:status: 200` và một DATA frame tới client, **không được gửi final `:status: 502` mới trên cùng stream như cách “thay” status**. Nó phải báo incomplete/reset theo H2/implementation, và client cần phát hiện body không đầy đủ.
+Suppose the origin closes the connection after 5 bytes. If the gateway **has not sent response headers downstream yet**, it can emit a local error (often `502`). Once the gateway has sent H2 `:status: 200` and a DATA frame to the client, **it must not send a new final `:status: 502` on that same stream to "change" status**. It must signal incomplete/reset per H2/implementation, and the client must detect the incomplete body.
 
-### 17.6. Kịch bản F: Gateway nhận H1 request nhưng public URL bị spoof
+### 17.6. Scenario F: Gateway receives H1 request with spoofed public URL
 
-Client gửi:
+Client sends:
 
 ~~~http
 GET /admin HTTP/1.1
@@ -1539,109 +1539,109 @@ Via: 3 trusted-edge
 
 ~~~
 
-Nếu gateway tạo H2 `:authority: admin.internal` từ **X-Forwarded-Host do client tự cung cấp**, nó có thể định tuyến sai. Authority phải đến từ parsed target/Host và trusted route context; chỉ sử dụng forwarded metadata khi **proxy peer đã xác thực** và boundary policy cho phép. `Via` giả cũng không chứng minh request đã đi qua edge.
+If a gateway builds H2 `:authority: admin.internal` from **client-supplied `X-Forwarded-Host`**, it routes wrongly. Authority must come from parsed target/Host and trusted route context; use forwarded metadata only when the **proxy peer is authenticated** and boundary policy permits. Spoofed `Via` likewise never proves edge traversal.
 
-## 18. Ma trận kiểm thử chuyển phiên bản và debug
+## 18. Version conversion testing and debugging matrix
 
 ### 18.1. Test matrix
 
-| Trường hợp | Điều cần bảo toàn | Lỗi cần phát hiện |
+| Case | What to preserve | Bug to catch |
 |---|---|---|
-| H1 GET origin-form → H2 | Method, path/query, authority | Mất query hoặc Host sai |
-| H1 absolute-form → H2 | URI scheme/authority từ absolute target đúng quy tắc | Tin Host mâu thuẫn |
-| H1 OPTIONS * → H2 | `:path: *` | Tự đổi thành `/` |
-| H1 CONNECT → H2 | Special CONNECT pseudo-headers, tunnel lifecycle | Thêm `:scheme`/`:path` kiểu GET |
-| H1 WebSocket 101 → H2 | Extended CONNECT khi support | Copy H1 `101`/`Connection: Upgrade` |
-| H1 chunked → H2 DATA | Content bytes nguyên vẹn | Chunk size markers lẫn vào content |
-| H2 DATA → H1 chunked | Tạo H1 framing hợp lệ | Copy H2 frames như H1 bytes |
-| H1 CL 5 / body `hello` → H2 | Content length nhất quán | Đổi thành 4 hoặc 6 byte |
-| H1 CL/TE mâu thuẫn | Reject/normalize theo HTTP security rules | Request smuggling |
-| H1 `Connection: X-Hop` | Loại field được nêu và Connection | Giữ field nội bộ sang H2 |
-| H1 `Content-Encoding: gzip` | Representation coding/bytes khi không transform | Bỏ gzip vì tưởng chunked |
-| H1 mixed-case headers → H2 | Lowercase names, giữ values | Lowercase bearer token |
-| H1 chunked trailers → H2 | Trailing fields/semantics khi được hỗ trợ | Ghép trailer thành body |
-| H2 gRPC → H1 | Contract RPC/streaming/trailers nếu translation được thiết kế | Mất `grpc-status` |
-| H1 100 Continue → H2 | Interim vs final response semantics | Gọi 100 là success cuối |
-| H1 103 Early Hints → H2 | Interim metadata theo policy support | Tự biến 103 thành 200 |
-| H1 HEAD/204/304 → H2 | Không có response body | Tạo DATA sai để “khớp length” |
-| H2 :authority khác regular Host | Validate authority/route | Tenant confusion |
-| H2/H3 field block quá lớn | Header list/field section limits | Chỉ xem compressed bytes |
-| H2 RST_STREAM | Stream error vs HTTP status | Gán RST_STREAM là 502 |
-| H3 QUIC connection close | Transport vs HTTP error | Gán 504 không có status |
-| H3 client → H2 CDN upstream | Version riêng từng hop | Suy origin đã nhận H3 |
-| H2 upstream connection full | Bounded queues, stream concurrency | Queue unbounded |
-| SSE H1 → H2/H3 | Events đến từng phần, stream completion | Full response buffering |
-| CDN cache hit | HTTP caching đúng | Dùng cache hit chứng minh upstream translation |
-| Origin 503 forwarded | Response producer origin | Quy lỗi cho CDN |
-| Retry POST timeout | Idempotency/business outcome | Replay thanh toán không kiểm soát |
-| `Via: 3 edge, 2 gw` | Received version semantics | Đọc `2 gw` thành outbound H2 |
+| H1 GET origin-form → H2 | Method, path/query, authority | Lost query or wrong Host |
+| H1 absolute-form → H2 | URI scheme/authority from absolute target per rules | Trusting conflicting Host |
+| H1 OPTIONS * → H2 | `:path: *` | Turning `*` into `/` |
+| H1 CONNECT → H2 | Special CONNECT pseudo-headers, tunnel lifecycle | Adding GET-style `:scheme`/`:path` |
+| H1 WebSocket 101 → H2 | Extended CONNECT when supported | Copying H1 `101`/`Connection: Upgrade` |
+| H1 chunked → H2 DATA | Intact content bytes | Chunk-size markers mixed into content |
+| H2 DATA → H1 chunked | Construct valid H1 framing | Copying H2 frames as raw H1 bytes |
+| H1 CL 5 / body `hello` → H2 | Consistent content length | Changing to 4 or 6 bytes |
+| H1 CL/TE conflict | Reject/normalize per HTTP security rules | Request smuggling |
+| H1 `Connection: X-Hop` | Drop nominated field and Connection | Leaking hop-local field into H2 |
+| H1 `Content-Encoding: gzip` | Representation coding/bytes when untransformed | Dropping gzip thinking it was chunked |
+| H1 mixed-case headers → H2 | Lowercase names, preserve values | Lowercasing bearer tokens |
+| H1 chunked trailers → H2 | Trailing fields/semantics when supported | Merging trailers into body |
+| H2 gRPC → H1 | RPC/streaming/trailers contract if transcoding designed | Losing `grpc-status` |
+| H1 100 Continue → H2 | Interim vs final response semantics | Treating 100 as final success |
+| H1 103 Early Hints → H2 | Interim metadata per support policy | Turning 103 into 200 |
+| H1 HEAD/204/304 → H2 | No response body | Emitting fake DATA to "match length" |
+| H2 :authority differs from regular Host | Validate authority/route | Tenant confusion |
+| Oversized H2/H3 field block | Header list/field section limits | Checking only compressed bytes |
+| H2 RST_STREAM | Stream error vs HTTP status | Labeling RST_STREAM as 502 |
+| H3 QUIC connection close | Transport vs HTTP error | Assigning 504 with no status |
+| H3 client → H2 CDN upstream | Independent per-hop versions | Assuming origin received H3 |
+| H2 upstream connection full | Bounded queues, stream concurrency | Unbounded queues |
+| SSE H1 → H2/H3 | Incremental events, stream completion | Full response buffering |
+| CDN cache hit | Proper HTTP caching | Using cache hits to prove upstream translation |
+| Forwarded origin 503 | Origin is response producer | Blaming CDN |
+| Retrying timed-out POST | Idempotency/business outcome | Uncontrolled payment replay |
+| `Via: 3 edge, 2 gw` | Received version semantics | Reading `2 gw` as outbound H2 |
 
-### 18.2. Hai chiều kiểm chứng không thể bỏ
+### 18.2. Never skip verifying both directions
 
-**Request path:** từ client method/target/headers/body đến origin request thực tế.
+**Request path:** from client method/target/headers/body to actual origin request.
 
-**Response path:** từ origin status/interim headers/body/trailers đến client response cuối, kể cả stream reset hoặc cache. Một H1→H2 request chuẩn vẫn có thể trả một H2 response lỗi khi H1 origin chunked body malformed.
+**Response path:** from origin status/interim headers/body/trailers to final client response, including stream resets or caches. A clean H1→H2 request can still produce a broken H2 response if the H1 origin sends malformed chunked bodies.
 
-### 18.3. Khi một field không có ở backend
+### 18.3. When a field is missing at the backend
 
-Hỏi:
+Ask:
 
-- Nó có phải H1 hop-by-hop field bị loại hợp lệ không?
-- Nó là pseudo-header đã được chuyển thành H1 start-line/Host?
-- Nó là trailer bị policy không hỗ trợ?
-- Nó là authorization field bị gateway xử lý theo hợp đồng?
-- Nó bị một transform/content negotiation/cache policy đổi?
+- Was it a valid stripped H1 hop-by-hop field?
+- Was it a pseudo-header translated into H1 start-line/`Host`?
+- Was it an unsupported trailer dropped per policy?
+- Was it an authorization field consumed by the gateway per contract?
+- Was it altered by a transform, content negotiation, or cache policy?
 
-**Không tự coi “missing header = bug”** khi field vốn chỉ thuộc một hop; nhưng cũng không tự coi “Authorization mất = bình thường vì H2” nếu hệ thống dựa trên nó để xác thực.
+**Never assume "missing header = bug"** when a field belonged to a single hop; equally, never assume "missing Authorization = normal because of H2" if the backend relies on it for authentication.
 
-### 18.4. Khi response 502/504 chỉ xuất hiện với H2 hoặc H3
+### 18.4. When 502/504 appears only on H2 or H3
 
-Điều tra theo thứ tự:
+Investigate in order:
 
-1. Có actual HTTP status không, hay TLS/QUIC/stream reset?
-2. Client-facing ALPN/QUIC connection có thực dùng version yêu cầu không?
-3. CDN/gateway inbound có parse field/pseudo-headers đúng không?
-4. Outbound protocol/route, SNI và peer certificate có phù hợp?
-5. Content framing/trailers có thay đổi đúng không?
-6. Connection pool, max streams, GOAWAY/cancellation và response-header/body timeouts có bị ảnh hưởng?
-7. Origin có thật sự nhận request và tạo valid response không?
-8. Cache hit/redirect có làm request đi đường khác không?
+1. Was an actual HTTP status received, or a TLS/QUIC/stream reset?
+2. Did the client-facing ALPN/QUIC connection actually use the expected version?
+3. Did CDN/gateway inbound parsing handle fields/pseudo-headers properly?
+4. Do outbound protocol/route, SNI, and peer certificates align?
+5. Were content framing and trailers converted accurately?
+6. Were connection pools, max streams, GOAWAY/cancellations, or response-header/body timeouts hit?
+7. Did the origin actually receive the request and emit a valid response?
+8. Did a cache hit or redirect send the request along another path?
 
-Thay từng giả thuyết bằng **bằng chứng hop/phase**, không tăng mọi timeout hoặc tắt TLS validation để che lỗi.
+Replace every guess with **hop/phase evidence** instead of cranking up all timeouts or disabling TLS validation.
 
-### 18.5. Quy trình kiểm chứng tối thiểu với công cụ chuyên dụng
+### 18.5. Minimum verification workflow with proper tools
 
-Trong môi trường kiểm thử được phép:
+In authorized test environments:
 
-- **Client:** ghi protocol negotiated, HTTP status (nếu có), response headers, time-to-first-body và stream errors.
-- **Edge:** ghi received/outbound version, cache hit, route, upstream attempts và error phase.
-- **Gateway:** ghi field conversion outcome, valid authority, request/response byte counts, trailers, ALPN/SNI và response source.
-- **Origin:** ghi inbound HTTP version, target, method, request received, bytes, response status, trailers và commit state.
-- **Application:** kiểm chứng nghiệp vụ, đặc biệt idempotency, authentication, cache isolation và streaming latency.
+- **Client:** record negotiated protocol, HTTP status (if any), response headers, time-to-first-body, and stream errors.
+- **Edge:** record received/outbound versions, cache hit, route, upstream attempts, and error phase.
+- **Gateway:** record field conversion outcome, validated authority, request/response byte counts, trailers, ALPN/SNI, and response source.
+- **Origin:** record inbound HTTP version, target, method, request received, bytes, response status, trailers, and commit state.
+- **Application:** verify business invariants—idempotency, authentication, cache isolation, and streaming latency.
 
-Các metrics phải dùng IDs đã sanitize, không log raw bearer tokens/passwords/cookies hoặc payload cá nhân.
+Use sanitized IDs in metrics; never log raw bearer tokens, passwords, cookies, or personal payloads.
 
-## 19. Bài tập tình huống có lời giải
+## 19. Worked scenario exercises
 
-### Bài A — HTTP version nằm ở chặng nào?
+### Exercise A — Which hop owns the HTTP version?
 
 ~~~text
 Browser --H3--> CDN --H2--> Gateway --H1--> Origin
 ~~~
 
-**Hỏi:** Browser dùng H3 có bắt buộc origin hỗ trợ QUIC/H3 không?
+**Question:** Does the browser using H3 force the origin to support QUIC/H3?
 
-**Lời giải:** Không. CDN và gateway kết thúc từng hop và phát request outbound qua version khác. Browser–CDN dùng H3; CDN–gateway dùng H2; gateway–origin dùng H1. Origin chỉ phải xử lý đúng HTTP/1.1 trên connection mà nó thực nhận.
+**Solution:** No. CDN and gateway terminate each hop and issue outbound requests over different versions. Browser–CDN uses H3; CDN–gateway uses H2; gateway–origin uses H1. The origin only needs to speak HTTP/1.1 properly on its actual connection.
 
-### Bài B — HTTPS có phải H2?
+### Exercise B — Is HTTPS always H2?
 
-Client gọi `https://api.example/orders`.
+Client calls `https://api.example/orders`.
 
-**Hỏi:** Chỉ từ URL, có thể kết luận protocol trên public connection là H2 không?
+**Question:** Solely from the URL, can you conclude the public connection uses H2?
 
-**Lời giải:** Không. `https` nêu scheme HTTPS. H1/H2 có thể dùng TLS/TCP; H3 dùng QUIC/TLS. Cần ALPN/QUIC connection observation hoặc client telemetry để biết version.
+**Solution:** No. `https` states the HTTPS scheme. H1/H2 run over TLS/TCP; H3 runs over QUIC/TLS. Check ALPN/QUIC observations or client telemetry for the version.
 
-### Bài C — H1 origin-form sang H2
+### Exercise C — H1 origin-form to H2
 
 ~~~http
 GET /orders/42?include=items HTTP/1.1
@@ -1650,9 +1650,9 @@ Accept: application/json
 
 ~~~
 
-**Hỏi:** Viết H2 request ở mức field semantics.
+**Question:** Write the H2 request at the level of field semantics.
 
-**Lời giải:** Nếu inbound scheme đã xác minh là `https`, field block logic:
+**Solution:** Assuming the verified inbound scheme is `https`, the logical field block is:
 
 ~~~text
 :method: GET
@@ -1662,9 +1662,9 @@ Accept: application/json
 accept: application/json
 ~~~
 
-Đây là decoded field representation, **không phải H2 wire text**. Path phải giữ query; host không được lấy từ một spoofable custom header.
+This is the decoded field representation, **not H2 wire text**. Path must keep the query; host must never come from a spoofable custom header.
 
-### Bài D — H1 absolute-form tới forward proxy
+### Exercise D — H1 absolute-form to a forward proxy
 
 ~~~http
 GET http://catalog.example:8080/items?q=java HTTP/1.1
@@ -1672,11 +1672,11 @@ Host: catalog.example:8080
 
 ~~~
 
-**Hỏi:** Khi proxy forward H1 tới origin, request-target thường là gì?
+**Question:** When the proxy forwards H1 to the origin, what is the usual request-target?
 
-**Lời giải:** Origin-form `/items?q=java` với `Host: catalog.example:8080` tương ứng, nếu route không rewrite. Proxy phải xử lý authority của **absolute URI** đúng quy tắc, không tùy tiện chọn Host mâu thuẫn.
+**Solution:** Origin-form `/items?q=java` with matching `Host: catalog.example:8080`, absent route rewrites. The proxy must resolve authority from the **absolute URI** per rules rather than trusting a conflicting Host.
 
-### Bài E — OPTIONS asterisk-form
+### Exercise E — OPTIONS asterisk-form
 
 ~~~http
 OPTIONS * HTTP/1.1
@@ -1684,13 +1684,13 @@ Host: api.example
 
 ~~~
 
-**Hỏi:** Có được tự đổi H2 `:path` thành `/` không?
+**Question:** May H2 `:path` be turned into `/`?
 
-**Lời giải:** Không. Với semantics của server-wide OPTIONS, `:path: *` là biểu diễn đúng trong tình huống tương ứng. `*` khác `/`.
+**Solution:** No. Under server-wide OPTIONS semantics, `:path: *` is the accurate representation where applicable. `*` differs from `/`.
 
-### Bài F — H1 chunked sang H2 DATA
+### Exercise F — H1 chunked to H2 DATA
 
-Origin H1 gửi:
+H1 origin sends:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1704,19 +1704,19 @@ llo
 
 ~~~
 
-**Hỏi:** Body content thực khi gateway phát H2 là gì?
+**Question:** What is the real body content when the gateway emits H2?
 
-**Lời giải:** Chỉ 5 byte `hello`. Các chunk-size lines `2`, `3`, `0` và CRLF thuộc transfer framing H1, không được đưa thành content trong H2 DATA. Gateway có thể chia `hello` thành một hoặc nhiều DATA frames.
+**Solution:** Only the 5 bytes `hello`. Chunk-size lines `2`, `3`, `0` and CRLFs belong to H1 transfer framing and must never enter H2 DATA content. The gateway can pack `hello` into one or multiple DATA frames.
 
-### Bài G — Content-Length không đồng nghĩa full buffering
+### Exercise G — Content-Length does not mean full buffering
 
-Response H1 có `Content-Length: 1000000`.
+An H1 response has `Content-Length: 1000000`.
 
-**Hỏi:** Gateway có bắt buộc chờ đủ một triệu byte rồi mới chuyển bất kỳ DATA nào sang H2 không?
+**Question:** Must the gateway wait for all one million bytes before forwarding any DATA over H2?
 
-**Lời giải:** Không. Nếu implementation/policy cho phép, có thể stream content từng phần với tổng byte cuối đúng độ dài. `Content-Length` mô tả content length, không tự yêu cầu full buffering.
+**Solution:** No. If implementation/policy allows, it can stream content incrementally as long as the final byte total matches the length. `Content-Length` describes content length, not mandatory full buffering.
 
-### Bài H — CL/TE conflict
+### Exercise H — CL/TE conflict
 
 ~~~http
 POST /upload HTTP/1.1
@@ -1726,11 +1726,11 @@ Transfer-Encoding: chunked
 
 ~~~
 
-**Hỏi:** Gateway có nên giữ CL=100 rồi bỏ TE và forward H2 theo suy đoán không?
+**Question:** Should the gateway keep CL=100, drop TE, and forward H2 on a guess?
 
-**Lời giải:** Không. Sender H1 không được phát cả hai indications; một gateway phải thực hiện strict HTTP parsing/validation và security policy. Chọn tùy tiện có thể làm frontend/backend xác định message boundaries khác nhau, dẫn tới request smuggling.
+**Solution:** No. H1 senders must never emit both indicators; gateways must enforce strict HTTP parsing/validation and security policies. Guessing arbitrarily risks frontend/backend disagreement on message boundaries, causing request smuggling.
 
-### Bài I — Connection option không nổi tiếng
+### Exercise I — Unfamiliar Connection option
 
 ~~~http
 GET / HTTP/1.1
@@ -1741,13 +1741,13 @@ Accept: application/json
 
 ~~~
 
-**Hỏi:** Những field nào không được forward vào H2 block?
+**Question:** Which fields must not be forwarded into the H2 block?
 
-**Lời giải:** `Connection` và `X-Hop-Debug` vì được nêu trong Connection options; các hop-by-hop fields khác như `Keep-Alive` nếu có cũng không được forward. `Accept` còn ngữ nghĩa request nên có thể giữ. Không chỉ loại những tên trong danh sách hardcoded rồi bỏ sót option tùy biến.
+**Solution:** `Connection` and `X-Hop-Debug` because it is nominated in Connection options, along with other hop-by-hop fields like `Keep-Alive` if present. `Accept` retains request semantics and can be kept. Do not strip only a hardcoded list and miss custom nominated options.
 
-### Bài J — Content-Encoding gzip
+### Exercise J — Content-Encoding gzip
 
-Response H1:
+H1 response:
 
 ~~~http
 Content-Encoding: gzip
@@ -1755,11 +1755,11 @@ Transfer-Encoding: chunked
 Vary: Accept-Encoding
 ~~~
 
-**Hỏi:** Khi dechunk và chuyển sang H2, có phải giải nén gzip rồi xóa `Vary`?
+**Question:** When dechunking and translating to H2, must gzip be decompressed and `Vary` deleted?
 
-**Lời giải:** Không. `Transfer-Encoding: chunked` là H1 transfer coding; `Content-Encoding: gzip` là representation coding. Nếu chỉ dechunk, có thể giữ compressed content và `Content-Encoding`/`Vary` đúng nghĩa. Nếu thật sự decompress/transform thì phải cập nhật metadata, validators/ranges/cache conditions khi liên quan.
+**Solution:** No. `Transfer-Encoding: chunked` is H1 transfer coding; `Content-Encoding: gzip` is representation coding. When merely dechunking, keep the compressed content and `Content-Encoding`/`Vary` intact. Only if actually decompressing/transforming must metadata, validators/ranges, and cache conditions be updated.
 
-### Bài K — H2 field names và token
+### Exercise K — H2 field names and tokens
 
 Inbound H1:
 
@@ -1769,13 +1769,13 @@ Content-Type: application/json
 
 ~~~
 
-**Hỏi:** Outbound H2 phải lower-case cả bearer token thành `abcdef123` không?
+**Question:** Must outbound H2 lowercase the bearer token into `abcdef123` too?
 
-**Lời giải:** Không. Field names lowercase (`authorization`, `content-type`); **values phải giữ ngữ nghĩa và bytes hợp lệ**, bao gồm case của credentials. Tự lower-case token có thể phá authentication.
+**Solution:** No. Field names are lowercased (`authorization`, `content-type`); **values must retain their exact semantics and bytes**, including credential casing. Lowercasing tokens breaks authentication.
 
-### Bài L — Response 201 sang H3
+### Exercise L — 201 response to H3
 
-Origin H1 trả:
+H1 origin returns:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1784,126 +1784,126 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** CDN H3 cần có reason phrase `Created` không?
+**Question:** Does H3 at the CDN need the reason phrase `Created`?
 
-**Lời giải:** Không. H3 dùng `:status: 201`. `Location` vẫn mang ý nghĩa redirect/location theo response semantics và body rỗng trong ví dụ; reason phrase của H1 không cần được tái tạo trên H3.
+**Solution:** No. H3 uses `:status: 201`. `Location` retains its location semantics and the body stays empty here; H1's reason phrase need not be reproduced in H3.
 
-### Bài M — HEAD và 304
+### Exercise M — HEAD and 304
 
-Origin trả metadata của tài nguyên khi client dùng `HEAD`; một request khác dùng `If-None-Match` và nhận `304 Not Modified`.
+Origin returns resource metadata for `HEAD`; another request sends `If-None-Match` and receives `304 Not Modified`.
 
-**Hỏi:** Gateway có thể tạo response content từ Content-Length metadata vì H2 cần DATA frame không?
+**Question:** May a gateway fabricate response content from `Content-Length` metadata thinking H2 needs a DATA frame?
 
-**Lời giải:** Không. HEAD không mang response content; 304 cũng không mang content thông thường. H2/H3 có thể kết thúc message/stream theo protocol mà không tạo DATA content giả.
+**Solution:** No. HEAD carries no response content; 304 likewise carries no ordinary body. H2/H3 end the message/stream per protocol without creating fake DATA content.
 
-### Bài N — Trailers và gRPC
+### Exercise N — Trailers and gRPC
 
-gRPC H2 response có `:status: 200`, DATA messages và trailing `grpc-status: 7`.
+An H2 gRPC response has `:status: 200`, DATA messages, and trailing `grpc-status: 7`.
 
-**Hỏi:** Một gateway bỏ trailers, chỉ chuyển HTTP 200 sang H1, có bảo toàn RPC semantics không?
+**Question:** Does a gateway that drops trailers and forwards only HTTP 200 to H1 preserve RPC semantics?
 
-**Lời giải:** Không. HTTP status 200 không tự biểu thị gRPC application status; `grpc-status: 7` có ý nghĩa lỗi RPC. Cần gRPC-aware translation hoặc giữ protocol hỗ trợ trailers tương thích, không tự coi RPC thành công.
+**Solution:** No. HTTP status 200 does not convey gRPC application status; `grpc-status: 7` signals an RPC error. Use gRPC-aware translation or keep a trailer-capable protocol rather than falsely treating the RPC as successful.
 
-### Bài O — 100 Continue
+### Exercise O — 100 Continue
 
-H1 client gửi `Expect: 100-continue` và nhận `100 Continue`.
+An H1 client sends `Expect: 100-continue` and receives `100 Continue`.
 
-**Hỏi:** Gateway có thể coi `100` là final 2xx và kết thúc H2 response không?
+**Question:** Can the gateway treat `100` as a final 2xx and end the H2 response?
 
-**Lời giải:** Không. `100` là interim informational response. Sau đó request body và final response như `201` hoặc `413` vẫn có thể diễn ra; translation phải giữ đúng thứ tự/semantics.
+**Solution:** No. `100` is an interim informational response. Request body and a final response like `201` or `413` follow; translation must preserve sequence and semantics.
 
-### Bài P — WebSocket H1 sang H2
+### Exercise P — H1 WebSocket to H2
 
-Client dùng H1 `Upgrade: websocket` và nhận `101 Switching Protocols` khi server chấp nhận.
+Client uses H1 `Upgrade: websocket` and gets `101 Switching Protocols` when accepted.
 
-**Hỏi:** Có được copy `Connection: Upgrade` và đổi H2 thành `:status: 101`?
+**Question:** May a proxy copy `Connection: Upgrade` and emit H2 `:status: 101`?
 
-**Lời giải:** Không. H2 cấm H1 connection-specific fields; WebSocket trên H2 dùng extended CONNECT theo RFC 8441 khi được hỗ trợ. Gateway phải thực hiện mapping protocol-aware, bao gồm handshake và stream/tunnel lifecycle.
+**Solution:** No. H2 forbids H1 connection-specific fields; WebSocket over H2 uses extended CONNECT per RFC 8441 when supported. The gateway must perform protocol-aware mapping covering handshake and stream/tunnel lifecycle.
 
-### Bài Q — Standard CONNECT và pseudo-headers
+### Exercise Q — Standard CONNECT and pseudo-headers
 
-H1 forward proxy nhận `CONNECT api.example:443 HTTP/1.1`.
+An H1 forward proxy receives `CONNECT api.example:443 HTTP/1.1`.
 
-**Hỏi:** H2 standard CONNECT có cần thêm `:path: /` và `:scheme: https` như GET không?
+**Question:** Does H2 standard CONNECT add `:path: /` and `:scheme: https` like GET?
 
-**Lời giải:** Không. Standard CONNECT có pseudo-header rules đặc biệt, với `:method: CONNECT` và `:authority: api.example:443`; không tự thêm `:scheme`/`:path` như một GET thông thường. Sau successful tunnel, inner bytes không tự là HTTP message để proxy đổi version.
+**Solution:** No. Standard CONNECT has special pseudo-header rules using `:method: CONNECT` and `:authority: api.example:443`; do not add `:scheme`/`:path` like a regular GET. Once the tunnel succeeds, inner bytes are not HTTP messages for the proxy to translate.
 
-### Bài R — ALPN và Alt-Svc
+### Exercise R — ALPN and Alt-Svc
 
-H1 response có:
+H1 response carries:
 
 ~~~http
 Alt-Svc: h3=":443"; ma=86400
 ~~~
 
-**Hỏi:** Response H1 hiện tại có biến thành HTTP/3 ngay không?
+**Question:** Does the current H1 response immediately turn into HTTP/3?
 
-**Lời giải:** Không. `Alt-Svc` quảng bá alternative service để client có thể dùng sau đó theo capability/policy, không đổi wire format của response đang truyền. H3 cần QUIC connection, không phải một H1 header tên “HTTP3=true”.
+**Solution:** No. `Alt-Svc` advertises an alternative service for potential future use per capability/policy, without changing the wire format of the response in flight. H3 requires a QUIC connection, not an H1 header named "HTTP3=true."
 
-### Bài S — Via nhận H3, gateway gửi H1
+### Exercise S — Via received H3, gateway sent H1
 
 ~~~text
 Client --H3--> Edge --H2--> Gateway --H1--> Origin
 Via: 3 edge-a, 2 gateway-b
 ~~~
 
-**Hỏi:** `2 gateway-b` có chứng minh gateway gửi HTTP/2 tới origin không?
+**Question:** Does `2 gateway-b` prove the gateway sent HTTP/2 to the origin?
 
-**Lời giải:** Không. `Via` entry mô tả received protocol của gateway (H2). Gateway→origin đang dùng H1 theo mô hình. Cần outbound connection telemetry để xác minh.
+**Solution:** No. That `Via` entry describes the gateway's received protocol (H2). Gateway→origin is using H1 per the diagram. Verify with outbound connection telemetry.
 
-### Bài T — `Forwarded: proto=https`
+### Exercise T — `Forwarded: proto=https`
 
-Backend nhận H1 cleartext từ gateway và request có:
+Backend receives cleartext H1 from the gateway with:
 
 ~~~http
 Forwarded: for=198.51.100.77;proto=https;host=api.example
 ~~~
 
-**Hỏi:** Có thể từ đó kết luận browser dùng H2 không?
+**Question:** Can you conclude from this that the browser used H2?
 
-**Lời giải:** Không. `proto=https` chỉ public/prior scheme do proxy khai. Browser có thể dùng H1/H2/H3 trên HTTPS. Field còn cần trusted boundary nếu dùng cho redirect/security.
+**Solution:** No. `proto=https` indicates only the proxy-reported public/prior scheme. The browser could use H1, H2, or H3 over HTTPS. The field also needs a trust boundary before guiding redirects or security.
 
-### Bài U — H2 421 và authority
+### Exercise U — H2 421 and authority
 
-H2 request có `:authority: billing.example` nhưng gateway dùng một connection upstream chỉ phục vụ origin khác.
+An H2 request carries `:authority: billing.example`, yet the gateway uses an upstream connection valid only for a different origin.
 
-**Hỏi:** Có thể nhận `421` không, và nên sửa gì?
+**Question:** Could `421` occur, and what should be fixed?
 
-**Lời giải:** `421 Misdirected Request` có thể phù hợp khi server không thể phục vụ target origin trên connection. Kiểm tra pool key, certificate/SNI, coalescing và `:authority`, không tự tăng body timeout hoặc thay request method.
+**Solution:** `421 Misdirected Request` fits when a server cannot serve the target origin on that connection. Check pool keys, certificate/SNI, coalescing, and `:authority`, rather than raising body timeouts or altering the method.
 
-### Bài V — H3 response stream reset sau 200
+### Exercise V — H3 response stream reset after 200
 
-Client đã nhận H3 final `:status: 200` và một phần content; upstream gateway bị reset.
+Client received H3 final `:status: 200` and partial content; upstream gateway resets.
 
-**Hỏi:** CDN có thể gửi một final `:status: 502` khác trên cùng HTTP response để sửa trạng thái không?
+**Question:** Can the CDN emit a second final `:status: 502` on the same HTTP response to fix the state?
 
-**Lời giải:** Không. Final response đã commit. CDN phải xử lý theo stream/connection error semantics; client cần coi body incomplete khi không nhận đầy đủ. Status 502 mới không thể thay status đã gửi.
+**Solution:** No. The final response already committed. The CDN must handle it via stream/connection error semantics; the client treats the body as incomplete. A new 502 status cannot overwrite a sent status.
 
-### Bài W — Stream concurrency và 503
+### Exercise W — Stream concurrency and 503
 
-Gateway nhận 100 H2 streams nhưng chỉ có 10 H1 upstream connections và queue đã đầy.
+Gateway accepts 100 H2 streams yet has only 10 H1 upstream connections and a full queue.
 
-**Hỏi:** Vì inbound là H2, có phải backend H1 tự nhiên xử lý 100 requests đồng thời trên một connection?
+**Question:** Since inbound is H2, can the H1 backend naturally process 100 concurrent requests on one connection?
 
-**Lời giải:** Không. Gateway phải điều tiết nhiều H2 streams qua pool H1, áp bounded queue/backpressure/admission control. Queue/pool saturation có thể dẫn tới local 503 theo policy; không có nghĩa H2 binary frames sai.
+**Solution:** No. The gateway must multiplex-to-pool pace those H2 streams onto the H1 pool using bounded queues, backpressure, and admission control. Queue/pool saturation can yield local `503` per policy, not meaning H2 binary frames are broken.
 
-### Bài X — Tổng hợp request, response, cache và bảo mật
+### Exercise X — End-to-end synthesis of request, response, cache, and security
 
-Kiến trúc:
+Architecture:
 
 ~~~text
 Browser --H3--> CDN --H2--> Gateway --H1--> Origin
 ~~~
 
-Client gửi:
+Client sends:
 
 ~~~text
 GET https://api.example/orders/42
 Accept: application/json
-X-Forwarded-Host: admin.internal     (client tự khai)
+X-Forwarded-Host: admin.internal     (client-supplied)
 ~~~
 
-Origin H1 trả:
+H1 origin returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1914,76 +1914,76 @@ Content-Length: 9
 {"id":42}
 ~~~
 
-**Hỏi:** Hãy mô tả các bất biến và quyết định đúng ở các intermediary.
+**Question:** Describe the invariants and correct intermediary decisions.
 
-**Lời giải:**
+**Solution:**
 
-1. CDN nhận H3 nhưng **không bắt buộc gateway/origin dùng H3**; nó phát H2 upstream theo model.
-2. Gateway nhận H2 và có thể phát H1 origin-form với `Host` được chọn từ **target đã validate và route hợp lệ**, không tin `X-Forwarded-Host: admin.internal` do client tự khai.
-3. H1 response body có 9 byte `{"id":42}`, nên khi H1→H2→H3 phải đưa đúng content bytes vào DATA/stream end, không copy H1 start-line/framing.
-4. Status `200` và `Content-Type: application/json` giữ semantics; `Content-Length: 9` có thể giữ nếu outbound bytes vẫn là 9.
-5. `Cache-Control: private, no-store` phải được tôn trọng theo HTTP caching, không tự biến thành public cache entry chỉ vì CDN có H3.
-6. Nếu gateway hoặc CDN transform representation, phải cập nhật lengths/validators/encoding/cache metadata phù hợp.
-7. Nếu response stream bị cắt sau khi `200` đã commit, client có thể thấy incomplete/stream reset chứ không được “đổi status thành 502” trên cùng response.
+1. CDN receives H3 yet **does not force gateway/origin to speak H3**; it speaks H2 upstream per model.
+2. Gateway receives H2 and can emit H1 origin-form with `Host` taken from the **validated target and valid route**, ignoring client-supplied `X-Forwarded-Host: admin.internal`.
+3. H1 response body has 9 bytes `{"id":42}`, so translating H1→H2→H3 puts the exact content bytes into DATA/stream end without copying H1 start-line or framing.
+4. Status `200` and `Content-Type: application/json` keep their semantics; `Content-Length: 9` may be preserved if outbound bytes remain 9.
+5. `Cache-Control: private, no-store` must be respected per HTTP caching, never turned into a public cache entry just because the CDN speaks H3.
+6. If gateway or CDN transforms the representation, update lengths, validators, encoding, and cache metadata accordingly.
+7. If the response stream cuts off after `200` committed, the client sees incomplete/stream reset rather than "swapping status to 502" on the same response.
 
-**Bài học chung:** Việc đổi HTTP version thay **cách biểu diễn và điều phối message trên mỗi hop**, không cấp quyền bỏ qua target authority, security boundary, representation integrity hoặc cache semantics.
+**General lesson:** Changing HTTP versions changes **how messages are serialized and paced on each hop**, without granting permission to bypass target authority, security boundaries, representation integrity, or cache semantics.
 
-## 20. Checklist triển khai, cách tư duy và nguồn quy phạm
+## 20. Implementation checklists, mental model, and normative sources
 
-### 20.1. Checklist cho client
+### 20.1. Checklist for clients
 
-1. Ghi rõ **scheme của URL**, protocol negotiated trên **connection client→edge** và HTTP status/stream error thực nhận.
-2. Không suy origin dùng H3 chỉ vì client dùng H3 tới CDN.
-3. Xử lý `Alt-Svc`/H3 fallback theo capabilities và security policy, không bỏ TLS verification.
-4. Với upload, biết request body có replayable không; xử lý `100 Continue` nhưng không coi nó là final success.
-5. Với response, xử lý body đến khi kết thúc hợp lệ; kiểm tra length, trailers và stream reset nếu protocol/app yêu cầu.
-6. Với SSE, dùng streaming reader, không đợi nguyên response body; kiểm tra thời gian nhận event đầu và interval.
-7. Với gRPC, kiểm tra gRPC status/trailers, deadline/cancellation, không chỉ HTTP `:status: 200`.
-8. Retry theo method/idempotency và remaining deadline; `502`/`504` sau POST có thể là outcome unknown.
+1. Record **URL scheme**, protocol negotiated on **client→edge**, and actual HTTP status or stream error received.
+2. Never assume the origin speaks H3 just because the client speaks H3 to the CDN.
+3. Handle `Alt-Svc`/H3 fallback per capabilities and security policy without skipping TLS verification.
+4. For uploads, know whether request bodies are replayable; handle `100 Continue` without mistaking it for final success.
+5. For responses, read bodies until valid completion; verify lengths, trailers, and stream resets where protocol/app require.
+6. For SSE, use a streaming reader rather than waiting for full response body; measure time-to-first-event and intervals.
+7. For gRPC, inspect gRPC status/trailers and deadlines/cancellation, not HTTP `:status: 200` alone.
+8. Retry strictly by method/idempotency and remaining deadline; `502`/`504` after POST can mean an unknown outcome.
 
-### 20.2. Checklist cho CDN và public edge
+### 20.2. Checklist for CDN and public edge
 
-1. Ghi nhận **received HTTP version** và **outbound upstream HTTP version** riêng.
-2. Xác thực public target authority, TLS/ALPN/QUIC/Alt-Svc discovery và connection routing.
-3. Hỗ trợ H1/H2/H3 parsing và body framing bằng **protocol library phù hợp**, không tự nối raw frames.
-4. Loại connection-specific fields khi chuyển H1 sang H2/H3; xử lý `Connection` options đúng.
-5. Giới hạn request-target/header fields (sau HPACK/QPACK decoding), body bytes và decoded payload.
-6. Cấu hình response buffering phù hợp SSE/gRPC/WebSocket; hỗ trợ backpressure/flow control, không queue vô hạn.
-7. Phân biệt cache hit với request được forward thật; tuân thủ `Cache-Control`, `Vary`, `Authorization` và private data isolation.
-8. Thống nhất timeout, retry, error mapping, correlation ID và log response producer/translation phase.
-9. Bảo vệ `Forwarded`/`X-Forwarded-*`, không tin input tự khai để bypass route/auth/WAF.
+1. Log **received HTTP version** and **outbound upstream HTTP version** separately.
+2. Validate public target authority, TLS/ALPN/QUIC/`Alt-Svc` discovery, and connection routing.
+3. Implement H1/H2/H3 parsing and body framing using **compliant protocol libraries**, never assembling raw frames manually.
+4. Strip connection-specific fields when translating H1 to H2/H3; process `Connection` options properly.
+5. Bound request-targets and header fields (after HPACK/QPACK decoding), body bytes, and decoded payloads.
+6. Configure response buffering suitably for SSE/gRPC/WebSocket; enforce backpressure/flow control without unbounded queues.
+7. Distinguish cache hits from forwarded upstream requests; obey `Cache-Control`, `Vary`, `Authorization`, and private isolation.
+8. Standardize timeouts, retries, error mappings, correlation IDs, and logs of response producer/translation phase.
+9. Lock down `Forwarded`/`X-Forwarded-*`; ignore self-declared inputs trying to bypass routes/auth/WAF.
 
-### 20.3. Checklist cho API gateway và service mesh
+### 20.3. Checklist for API gateway and service mesh
 
-1. Xử lý inbound H1 origin/absolute/authority/asterisk request-target theo đúng method và mục đích proxy.
-2. Tạo `:method`/`:scheme`/`:authority`/`:path` của H2/H3 đúng ngữ nghĩa; khi phát H1 phải tạo request-line và `Host` tương ứng.
-3. Revalidate authority/Host/SNI, routing policy và connection coalescing để tránh `421`, host confusion và cross-tenant access.
-4. Tách H1 chunk framing khỏi content; nếu phát H1 phải tạo framing mới, không copy H2/H3 DATA framing bytes.
-5. Kiểm tra `Content-Length`/`Transfer-Encoding` mâu thuẫn và body length nhất quán; phòng request smuggling.
-6. Xử lý interim 1xx, no-body statuses/HEAD, trailers, end-of-stream và response commit state.
-7. Tách standard CONNECT, H1 WebSocket Upgrade và extended CONNECT H2/H3; chỉ bật khi implementation hỗ trợ.
-8. Khi dùng gRPC, kiểm tra hợp đồng H2, framing, trailers và `grpc-status`; không downgrade tùy tiện sang H1.
-9. Tách connection pools khỏi stream limits, active requests, bounded queues, deadlines và backpressure.
-10. Ghi **upstream protocol**, **downstream protocol**, route, attempts, response source và error phase; không log secrets.
-11. Không tự retry POST có side effects khi upstream đã nhận request; dùng idempotency contract.
-12. Khi response đã commit, xử lý stream reset/close, không tạo final status thứ hai.
+1. Handle inbound H1 origin/absolute/authority/asterisk request-targets per method and proxy role.
+2. Emit H2/H3 `:method`/`:scheme`/`:authority`/`:path` accurately; when emitting H1, construct matching request-line and `Host`.
+3. Revalidate authority/Host/SNI, routing policy, and connection coalescing to prevent `421`, host confusion, and cross-tenant access.
+4. Separate H1 chunk framing from content; when emitting H1, build fresh framing rather than copying H2/H3 DATA framing bytes.
+5. Reject conflicting `Content-Length`/`Transfer-Encoding` and enforce consistent body lengths to prevent request smuggling.
+6. Handle interim 1xx, no-body statuses/HEAD, trailers, end-of-stream, and response commit state properly.
+7. Separate standard CONNECT, H1 WebSocket Upgrade, and H2/H3 extended CONNECT; enable only what implementations support.
+8. For gRPC, enforce H2 contracts, framing, trailers, and `grpc-status`; never blindly downgrade to H1.
+9. Separate connection pools from stream limits, active requests, bounded queues, deadlines, and backpressure.
+10. Log **upstream protocol**, **downstream protocol**, route, attempts, response source, and error phase without logging secrets.
+11. Never auto-retry side-effectful POSTs once upstream received the request; use idempotency contracts.
+12. Once a response commits, handle failures via stream reset/close rather than emitting a second final status.
 
-### 20.4. Checklist cho origin/backend
+### 20.4. Checklist for origin/backend
 
-1. Hiểu phiên bản **backend thực nhận**, không suy từ public URL hoặc `Via`.
-2. Với H1, phát status-line, header fields, `Content-Length`/chunked/body đúng framing.
-3. Với H2/H3, tuân thủ pseudo-header validation, field names lowercase, end-stream/trailers và không phát H1 hop-by-hop fields.
-4. Không tin `Forwarded`/`X-Forwarded-Proto` như chứng cứ TLS/identity khi proxy peer chưa được xác thực.
-5. Nếu tạo redirects hoặc cookies, dùng public scheme/host từ hợp đồng trusted ingress thay vì hardcode internal authority.
-6. Giữ đúng cache metadata/ETag/`Vary` khi response được nén/chuyển representation ở một intermediary.
-7. Hỗ trợ cancellation, stream deadlines, bounded body processing và kiểm soát tài nguyên với client đọc chậm.
-8. Ghi request received, body bytes, response status, stream completion và transaction commit riêng để đối chiếu khi gateway lỗi.
+1. Know which version **the backend actually receives**, rather than guessing from public URLs or `Via`.
+2. For H1, emit valid status-lines, header fields, and `Content-Length`/chunked/body framing.
+3. For H2/H3, obey pseudo-header rules, lowercase field names, end-stream/trailers, and never emit H1 hop-by-hop fields.
+4. Never trust `Forwarded`/`X-Forwarded-Proto` as TLS/identity proof unless the proxy peer is authenticated.
+5. When generating redirects or cookies, use public scheme/host from a trusted ingress contract instead of hardcoding internal authority.
+6. Preserve cache metadata/ETags/`Vary` when intermediaries compress or transform representations.
+7. Support cancellation, stream deadlines, bounded body handling, and slow-consumer resource controls.
+8. Log request received, body bytes, response status, stream completion, and transaction commit separately for gateway error reconciliation.
 
-### 20.5. Một quy trình phân tích kết nối điển hình
+### 20.5. Typical connection-analysis workflow
 
 ~~~mermaid
 flowchart TD
-    A["Request public URL"] --> B["Xác định client-edge protocol H1/H2/H3"]
+    A["Request public URL"] --> B["Identify client-edge protocol H1/H2/H3"]
     B --> C["Edge: parser + authority validation"]
     C --> D["Edge outbound protocol + target route"]
     D --> E["Gateway: inbound semantic message"]
@@ -1995,47 +1995,41 @@ flowchart TD
     J --> K["Client status, body completion, stream errors"]
 ~~~
 
-Ở mỗi ô, hãy hỏi **“đã parse thông điệp hợp lệ chưa?”**, **“phiên bản inbound và outbound nào?”**, **“target authority nào thực sự được dùng?”** và **“content bytes có bị biến đổi hay chỉ framing đổi?”**. Nếu lỗi xảy ra, ghi thêm **response producer**, **error phase**, **upstream attempts** và **response đã commit chưa**.
+At every box, ask **"was the message parsed validly?"**, **"what are inbound and outbound versions?"**, **"which target authority was actually used?"**, and **"did content bytes change or only framing?"**. When failures strike, also log **response producer**, **error phase**, **upstream attempts**, and **whether the response already committed**.
 
-### 20.6. Mười điểm cần nhớ lâu
+### 20.6. Ten key rules to remember
 
-1. **HTTP version thuộc từng hop**, không thuộc duy nhất URL.
-2. **H1 start-line + Host** khác **H2/H3 pseudo-headers**.
-3. **H1 chunked framing** không nằm trong H2/H3 DATA content.
-4. **Content-Encoding** là representation coding, không phải H1 `Transfer-Encoding`.
-5. **Connection/Keep-Alive/Upgrade** của H1 không được copy như regular H2/H3 fields.
-6. **Trailers/1xx/HEAD/204/304/CONNECT** có special semantics và cần translation đúng.
-7. **H2/H3 multiplexing** khác H1 persistent connection; gateway cần flow control/backpressure và bounded queue.
-8. **ALPN/Alt-Svc/Via/Forwarded** trả lời những câu hỏi khác nhau, không thay được connection telemetry.
-9. **Đổi protocol không cấp phép sửa auth/cache/redirect/target tùy tiện**, và không làm request smuggling tự biến mất.
-10. **Chẩn đoán theo hai chiều, từng hop và từng phase**, không suy từ status cuối rằng origin đã nhận, xử lý hay trả lỗi.
+1. **HTTP version belongs to each hop**, not solely to the URL.
+2. **H1 start-line + Host** differs from **H2/H3 pseudo-headers**.
+3. **H1 chunked framing** never belongs inside H2/H3 DATA content.
+4. **Content-Encoding** is representation coding, not H1 `Transfer-Encoding`.
+5. H1 **`Connection`/`Keep-Alive`/`Upgrade`** must never be copied as regular H2/H3 fields.
+6. **Trailers/1xx/HEAD/204/304/CONNECT** have special semantics requiring accurate translation.
+7. **H2/H3 multiplexing** differs from H1 persistent connections; gateways need flow control/backpressure and bounded queues.
+8. **ALPN/Alt-Svc/Via/Forwarded** answer different questions and never replace connection telemetry.
+9. **Protocol translation never permits bypassing auth/cache/redirect/target rules**, nor makes request smuggling vanish.
+10. **Diagnose bidirectionally, per hop, and per phase** without assuming from a final status that the origin received, processed, or returned the error.
 
-**Kết luận:** Chuyển đổi HTTP/1.1, HTTP/2 và HTTP/3 giữa các trung gian là việc **diễn giải đúng thông điệp inbound và tái mã hóa đúng thông điệp outbound**, giữ HTTP semantics nhưng thay đổi framing, pseudo-headers, connection state và stream lifecycle theo protocol đích. Để hệ thống an toàn và dễ debug, phải tách rõ **public request target, trusted connection context, intermediary route, representation bytes, cache/auth policy và response completion**. Một gateway tốt không chỉ “nói được H1/H2/H3” mà còn chứng minh được **message nào đã tới hop nào, đúng authority nào và đã hoàn tất hay thất bại ở pha nào**.
+**Conclusion:** Translating HTTP/1.1, HTTP/2, and HTTP/3 across intermediaries means **interpreting the inbound message accurately and re-encoding the outbound message accurately**, preserving HTTP semantics while adapting framing, pseudo-headers, connection state, and stream lifecycles to the target protocol. Keeping systems secure and debuggable requires separating **public request target, trusted connection context, intermediary route, representation bytes, cache/auth policies, and response completion**. A sound gateway does not merely "speak H1/H2/H3"—it can prove **which message reached which hop, under which authority, and in which phase it succeeded or failed**.
 
-### 20.7. Nguồn quy phạm và đọc thêm
+### 20.7. Normative sources and further reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request methods, target URIs, intermediaries, HTTP fields, `Via`, status semantics, `CONNECT`, content negotiation, caching-related fields.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): start-line, request-target forms, `Host`, message body length, `Transfer-Encoding: chunked`, connection management và request smuggling concerns.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, HPACK, streams/DATA, flow control, connection-specific field restrictions, trailers, resets/GOAWAY.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP fields/frames trên QUIC, request/response streams, H3 connection management và protocol requirements.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connection/stream flow control, resets, transport errors.
-- [RFC 9204 — QPACK: Field Compression for HTTP/3](https://www.rfc-editor.org/rfc/rfc9204.html): nén field sections cho H3.
-- [RFC 7541 — HPACK: Header Compression for HTTP/2](https://www.rfc-editor.org/rfc/rfc7541.html): nén field blocks của H2.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache correctness, `Vary`, validators, freshness, shared/private responses.
-- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838.html): `Alt-Svc` và quảng bá alternative services.
-- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html): extended CONNECT cho WebSocket trong H2 khi được hỗ trợ.
-- [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): WebSocket trên H3 với extended CONNECT.
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket H1 handshake, `101` và frames.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request methods, target URIs, intermediaries, HTTP fields, `Via`, status semantics, `CONNECT`, content negotiation, and caching-related fields.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): start-lines, request-target forms, `Host`, message body length, `Transfer-Encoding: chunked`, connection management, and request smuggling concerns.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, HPACK, streams/DATA, flow control, connection-specific field restrictions, trailers, and resets/GOAWAY.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP fields/frames over QUIC, request/response streams, H3 connection management, and protocol requirements.
+- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connection/stream flow control, resets, and transport errors.
+- [RFC 9204 — QPACK: Field Compression for HTTP/3](https://www.rfc-editor.org/rfc/rfc9204.html): field section compression for H3.
+- [RFC 7541 — HPACK: Header Compression for HTTP/2](https://www.rfc-editor.org/rfc/rfc7541.html): field block compression for H2.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache correctness, `Vary`, validators, freshness, and shared/private responses.
+- [RFC 7838 — HTTP Alternative Services](https://www.rfc-editor.org/rfc/rfc7838.html): `Alt-Svc` and advertising alternative services.
+- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html): extended CONNECT for WebSockets in H2 when supported.
+- [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): WebSockets over H3 with extended CONNECT.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket H1 handshakes, `101`, and frames.
 - [RFC 8297 — An HTTP Status Code for Indicating Hints](https://www.rfc-editor.org/rfc/rfc8297.html): `103 Early Hints`.
-- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html): `425 Too Early` và kiểm soát early data/replay risk.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `Forwarded`, prior scheme/host/node qua proxy và trust implications.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshake, peer identity và security per hop.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` giúp correlation, không phải authentication.
-- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): message framing, trailers/`grpc-status` và gRPC semantics.
-- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): ví dụ HTTP client/version choice; bài mô phỏng Java ở trên **không gọi mạng** và không thay HTTP parser thật.
-
-
-
-
-
-
+- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html): `425 Too Early` and controlling early-data/replay risk.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `Forwarded`, prior scheme/host/node across proxies, and trust implications.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshakes, peer identity, and per-hop security.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` for correlation, not authentication.
+- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): message framing, trailers/`grpc-status`, and gRPC semantics.
+- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client/version selection example; the Java simulation above **makes no network calls** and does not replace a real HTTP parser.

@@ -1,13 +1,13 @@
-# Nhận bằng MessageListener và vòng đời consumer
+# Receiving with MessageListener and Consumer Lifecycle
 
-> **Chương:** Consumer  
-> **Phạm vi:** Lập trình Java/JMS trên Apache ActiveMQ Classic và ActiveMQ Artemis. Bài này đi sâu vào **consumer nhận bất đồng bộ**, cách provider gọi `MessageListener.onMessage()`, trạng thái của `Connection`/`Session`/`MessageConsumer` và cách dừng một consumer mà không vô tình xác nhận hoặc bỏ dở message.
+> **Chapter:** Consumer  
+> **Scope:** Java/JMS programming on Apache ActiveMQ Classic and ActiveMQ Artemis. This article dives into **asynchronous consumers**, how the provider invokes `MessageListener.onMessage()`, the states of `Connection`/`Session`/`MessageConsumer`, and how to stop a consumer without accidentally acknowledging or abandoning a message mid-flight.
 
-Khi dùng `consumer.receive(timeout)`, thread ứng dụng chủ động chờ message. Khi dùng **`MessageListener`**, ứng dụng đăng ký một callback; JMS provider điều phối việc nhận và gọi `onMessage()` khi connection được phép phân phối. Đây là mô hình phù hợp cho dịch vụ xử lý liên tục, nhưng người viết handler phải hiểu **ai sở hữu thread, lúc nào delivery bắt đầu, và chuyện gì xảy ra khi worker dừng giữa một message**.
+When using `consumer.receive(timeout)`, the application thread actively waits for a message. When using **`MessageListener`**, the application registers a callback; the JMS provider coordinates receiving and invokes `onMessage()` when the connection is permitted to deliver. This is a suitable model for continuously processing services, but handler authors must understand **who owns the thread, when delivery starts, and what happens when a worker stops in the middle of a message**.
 
-Một lỗi rất phổ biến là tạo consumer, đăng ký listener rồi cho `main()` kết thúc, khiến toàn bộ connection đóng trước khi có message. Lỗi khác là đóng connection ngay trong `onMessage()` hoặc chia một `Session` cho nhiều thread, dẫn đến kẹt callback và trạng thái acknowledgment khó xác định. Phần dưới tập trung giải quyết chính xác những tình huống này.
+A very common mistake is creating a consumer, registering a listener, and letting `main()` exit, causing the entire connection to close before any message arrives. Another mistake is closing the connection inside `onMessage()` or sharing a `Session` across multiple threads, leading to stalled callbacks and indeterminate acknowledgment states. The sections below focus on solving these exact scenarios.
 
-## 1. Mô hình dispatch khi dùng `MessageListener`
+## 1. Dispatch Model When Using `MessageListener`
 
 ```mermaid
 sequenceDiagram
@@ -20,165 +20,165 @@ sequenceDiagram
     App->>Session: createSession(ackMode)
     App->>Consumer: session.createConsumer(queue)
     App->>Consumer: setMessageListener(listener)
-    Note over Consumer: Listener đã đăng ký,<br/>chưa có delivery nếu connection chưa start
+    Note over Consumer: Listener registered,<br/>no delivery if connection not started
     App->>Conn: start()
     Broker-->>Consumer: Message M1
-    Session->>Consumer: Điều phối delivery
-    Consumer->>App: onMessage(M1) trên thread provider
-    App-->>Session: Xử lý xong + ack/commit phù hợp
-    Note over App,Conn: Thread quản lý có thể gọi stop()<br/>để chờ callback hoàn tất
+    Session->>Consumer: Coordinate delivery
+    Consumer->>App: onMessage(M1) on provider thread
+    App-->>Session: Processing complete + appropriate ack/commit
+    Note over App,Conn: Management thread can call stop()<br/>to wait for callback completion
     App->>Conn: stop()
     App->>Consumer: close()
     App->>Session: close()
     App->>Conn: close()
 ```
 
-**Các vai trò trong sơ đồ:**
+**Roles in the diagram:**
 
-- `Connection` đại diện đường kết nối JMS tới broker; có trạng thái **started/stopped** đối với delivery.
-- `Session` là ngữ cảnh nhận/gửi và acknowledgment hoặc transaction. JMS `Session` tuân theo mô hình **single-threaded context**; đừng dùng cùng một session để thao tác JMS đồng thời từ nhiều application thread.
-- `MessageConsumer` gắn với một destination (và selector nếu có); nó có thể nhận bằng `receive()` hoặc callback `setMessageListener()`.
-- `MessageListener` là code ứng dụng được gọi bởi luồng dispatch do provider quản lý. **Không** giả định `onMessage()` chạy trên thread gọi `connection.start()`.
-- Broker giữ trạng thái message pending/in-flight, prefetch/credit và ack theo provider/config; việc callback được gọi không đồng nghĩa nghiệp vụ đã commit thành công.
+- `Connection` represents the JMS connection to the broker; it has **started/stopped** states for delivery.
+- `Session` is the context for receiving/sending and acknowledgment or transactions. A JMS `Session` follows a **single-threaded context** model; do not use the same session for concurrent JMS operations from multiple application threads.
+- `MessageConsumer` is bound to a destination (and a selector, if any); it can receive via `receive()` or the `setMessageListener()` callback.
+- `MessageListener` is application code invoked by a dispatch thread managed by the provider. **Do not** assume `onMessage()` runs on the thread that called `connection.start()`.
+- The Broker tracks pending/in-flight message state, prefetch/credits, and acks per provider/config; callback invocation does not mean the business operation has committed successfully.
 
-Trong API JMS truyền thống:
+In the classic JMS API:
 
 ```java
 MessageConsumer consumer = session.createConsumer(queue);
 consumer.setMessageListener(message -> {
-    // Được gọi khi JMS provider dispatch một message tới consumer.
+    // Invoked when the JMS provider dispatches a message to the consumer.
     handle(message);
 });
-connection.start(); // Cho phép delivery bắt đầu.
+connection.start(); // Allow delivery to begin.
 ```
 
-`handle(message)` ở đây là hàm nghiệp vụ giả định. **Đăng ký callback trước `start()`** là trình tự dễ kiểm soát: không có race giữa việc broker giao message và lúc ứng dụng hoàn tất cấu hình listener.
+`handle(message)` here is a placeholder business function. **Registering the callback before `start()`** is a controllable sequence: there is no race between the broker delivering a message and the application finishing listener setup.
 
-## 2. State machine: vòng đời connection và consumer
+## 2. State Machine: Connection and Consumer Lifecycle
 
-Không có một API `consumer.start()` độc lập trong JMS truyền thống. Việc delivery bắt đầu/tạm dừng được quản lý ở **`Connection`**; consumer phải được tạo trên session còn hiệu lực và được đóng khi không cần.
+There is no independent `consumer.start()` API in classic JMS. Starting and pausing delivery is managed on the **`Connection`**; the consumer must be created on a valid session and closed when no longer needed.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created: createConnection()
     Created --> Configured: createSession() / createConsumer() / setMessageListener()
     Configured --> Running: connection.start()
-    Running --> Paused: connection.stop() từ thread quản lý
+    Running --> Paused: connection.stop() from management thread
     Paused --> Running: connection.start()
     Configured --> Closed: close resources
-    Running --> Closed: stop/close theo quy trình
+    Running --> Closed: stop/close per procedure
     Paused --> Closed: close resources
     Closed --> [*]
 ```
 
-| Thao tác | Tác động chính | Điều **không** xảy ra |
+| Operation | Primary effect | What **does not** happen |
 |---|---|---|
-| `session.createConsumer(queue)` | Tạo consumer thuộc session, đăng ký quan hệ nhận với broker/provider. | Không tự kích hoạt message delivery nếu connection chưa started. |
-| `consumer.setMessageListener(listener)` | Chọn callback bất đồng bộ cho consumer. | Không tạo thread ứng dụng mới do bạn điều khiển; không thay thế `connection.start()`. |
-| `connection.start()` | Cho phép provider bắt đầu hoặc tiếp tục giao message đến các consumer của connection. | Không có nghĩa hàng đợi đã có message hay handler đã xử lý thành công. |
-| `connection.stop()` | Tạm dừng delivery đến connection; theo JMS, thao tác đồng bộ chờ các message listener đang được thực thi hoàn tất trước khi trả về. | Không xóa consumer/subscription, không commit message đang chờ, không đóng TCP connection. |
-| `consumer.close()` | Đóng consumer, ngăn tiếp tục sử dụng đối tượng nhận này. | Không tự xóa queue thường hoặc durable subscription. |
-| `session.close()` | Kết thúc session và những tài nguyên phụ thuộc. | Không phải cách “ack tất cả” an toàn cho công việc chưa hoàn tất. |
-| `connection.close()` | Đóng connection và các session/consumer trực thuộc theo quy tắc provider; không thể `start()` lại connection đã đóng. | Không xóa các message persistent chưa được xác nhận theo đúng chính sách broker. |
+| `session.createConsumer(queue)` | Creates a consumer under the session and registers receiving interest with the broker/provider. | Does not automatically trigger message delivery if the connection is not started. |
+| `consumer.setMessageListener(listener)` | Selects an asynchronous callback for the consumer. | Does not create a new application-controlled thread; does not replace `connection.start()`. |
+| `connection.start()` | Allows the provider to start or resume delivering messages to the connection's consumers. | Does not mean the queue already has messages or that handlers have succeeded. |
+| `connection.stop()` | Pauses delivery to the connection; per JMS, a synchronous operation that waits for currently executing message listeners to finish before returning. | Does not delete consumers/subscriptions, does not commit pending messages, does not close the TCP connection. |
+| `consumer.close()` | Closes the consumer, preventing further use of this receiver object. | Does not automatically delete a normal queue or a durable subscription. |
+| `session.close()` | Terminates the session and its dependent resources. | Not a safe "ack everything" shortcut for unfinished work. |
+| `connection.close()` | Closes the connection and its child sessions/consumers per provider rules; a closed connection cannot be `start()`ed again. | Does not delete unacknowledged persistent messages under proper broker policy. |
 
-`start()`/`stop()` có thể được dùng theo cặp để tạm dừng rồi chạy tiếp **khi connection vẫn còn mở**. Trong trạng thái stopped, producer vẫn có thể gửi bằng API thích hợp; điều bị tạm dừng là việc **delivery tới consumer** trên connection. Đừng hiểu `stop()` như một hình thức rollback, drain queue hoặc disconnect.
+`start()`/`stop()` can be used in pairs to pause and resume **while the connection remains open**. In the stopped state, producers can still send via the appropriate API; what is paused is **delivery to consumers** on that connection. Do not treat `stop()` as a rollback, queue drain, or disconnect.
 
-### 2.1. Timeline có và không có `connection.start()`
+### 2.1. Timeline With and Without `connection.start()`
 
 ```text
 T0  createConnection()
 T1  createSession()
 T2  createConsumer()
 T3  setMessageListener(...)
-T4  Producer gửi M1; broker có message phù hợp
-T5  connection.start()  ---> callback onMessage(M1) có thể bắt đầu
-T6  connection.stop()   ---> chờ callback đang chạy trả về, dừng delivery mới
-T7  connection.start()  ---> tiếp tục giao message còn pending
-T8  consumer/session/connection.close() từ thread quản lý
+T4  Producer sends M1; broker has matching message
+T5  connection.start()  ---> onMessage(M1) callback can begin
+T6  connection.stop()   ---> waits for running callback to return, stops new deliveries
+T7  connection.start()  ---> resumes delivering remaining pending messages
+T8  consumer/session/connection.close() from management thread
 ```
 
-Ở thời điểm T4, có thể có message đã được broker chấp nhận, thậm chí được provider prefetch theo cấu hình, nhưng **callback ứng dụng không được thực thi trước khi connection started**. Vì vậy khi debug “producer gửi rồi mà listener im lặng”, hãy kiểm tra `start()` trước khi nghi queue routing hay selector.
+At T4, a message may already be accepted by the broker and even prefetched by the provider per configuration, yet **the application callback will not execute before the connection is started**. Thus, when debugging "producer sent messages but listener is silent", check `start()` before suspecting queue routing or selectors.
 
-### 2.2. Khi dừng đột ngột giữa callback
+### 2.2. Stopping Abruptly Mid-Callback
 
-Giả sử handler đang ghi vào database thì process chết trước ack:
+Suppose a handler is writing to the database and the process dies before acking:
 
 ```text
 Broker -> dispatch M1 -> onMessage(M1) -> database commit OK
                                          |
-                                         +-- process crash, JMS ack chưa hoàn tất
-Broker khôi phục/redeliver M1 -> consumer mới có thể nhận lại
+                                         +-- process crash, JMS ack incomplete
+Broker recovers/redelivers M1 -> new consumer may receive it again
 ```
 
-Điều này khiến **idempotency theo khóa nghiệp vụ** trở thành điều kiện cần cho worker đáng tin cậy. Gọi `close()` không giải quyết khoảng bất định giữa side effect bên ngoài JMS và acknowledgment; cần thiết kế boundary hoặc lưu dấu idempotent.
+This makes **idempotency by business key** a prerequisite for reliable workers. Calling `close()` does not eliminate the uncertainty window between external side effects outside JMS and acknowledgment; you must design transaction boundaries or record idempotency markers.
 
-## 3. Quy tắc thread: callback chạy ở đâu và có song song không?
+## 3. Threading Rules: Where Do Callbacks Run and Are They Parallel?
 
-JMS provider quyết định thread gọi `onMessage()`. Ứng dụng không được dựa vào tên thread, số thread hay thứ tự scheduling cụ thể. Trong phạm vi **một `Session`**, mô hình JMS bảo đảm delivery listener được tuần tự hóa theo ngữ cảnh session, nên không lập trình như thể mỗi message tự động có một worker thread riêng.
+The JMS provider decides which thread invokes `onMessage()`. Applications must not rely on specific thread names, thread counts, or scheduling order. Within the scope of **one `Session`**, the JMS model guarantees that listener deliveries are serialized by the session context, so do not code as if every message automatically gets its own worker thread.
 
-| Cách tổ chức | Hành vi nên dự kiến | Khi nào dùng |
+| Organization | Expected behavior | When to use |
 |---|---|---|
-| 1 connection, 1 session, 1 consumer | Một luồng xử lý callback theo session; đơn giản và dễ kiểm chứng ack/transaction. | Bắt đầu lab, handler không mất nhiều thời gian. |
-| 1 connection, 1 session, **nhiều consumer** | Các callback chia cùng session; **không** nên coi đây là nhiều worker song song. | Khi cần nhiều destination nhưng muốn tuần tự hóa cùng ngữ cảnh. |
-| 1 connection, **N session**, mỗi session 1 consumer | Có thể có nhiều delivery/handler chạy đồng thời vì mỗi session độc lập. | Scale trong cùng process, mỗi session có ack/transaction riêng. |
-| N connection, mỗi connection có session/consumer riêng | Tách failure/flow-control hoặc áp giới hạn theo instance. | Các worker độc lập hoặc nhiều process/pod. |
+| 1 connection, 1 session, 1 consumer | Single flow executing callbacks per session; simple and easy to verify ack/transactions. | Starting labs, fast handlers. |
+| 1 connection, 1 session, **multiple consumers** | Callbacks share the same session; **should not** be treated as parallel workers. | When multiple destinations are needed but serialized under one context. |
+| 1 connection, **N sessions**, 1 consumer each | Multiple deliveries/handlers can run concurrently because each session is independent. | In-process scaling where each session has its own ack/transaction. |
+| N connections, each with its own session/consumer | Isolates failures/flow-control or applies per-instance limits. | Independent workers or multiple processes/pods. |
 
-**Không làm các thao tác sau:**
+**Do not perform the following actions:**
 
-- Đưa chính đối tượng `Session` đang chạy listener sang thread pool rồi gọi `commit()`/`rollback()` từ nhiều task.
-- Bắt đầu nhiều task async xử lý message nhưng **ack ngay trong callback** trước khi task hoàn tất; message được đánh dấu xong khi công việc thực sự vẫn đang chạy.
-- Gọi `connection.stop()` hoặc `connection.close()` trực tiếp trong `onMessage()`. Các thao tác dừng/đóng phải chờ delivery callback hiện tại kết thúc nên có nguy cơ tự chờ chính callback đó, gây kẹt hoặc bị provider từ chối.
-- Tạo không giới hạn `Session`/consumer để “thêm thread”; concurrency tăng đồng thời làm tăng in-flight, chiếm kết nối và tạo tải phụ thuộc phía sau.
+- Pass the `Session` running the listener into a thread pool and call `commit()`/`rollback()` from multiple tasks.
+- Start multiple async tasks to process messages while **acking immediately inside the callback** before tasks finish; messages get marked complete while actual work is still running.
+- Call `connection.stop()` or `connection.close()` directly inside `onMessage()`. Stop/close operations must wait for the active delivery callback to finish, risking waiting on itself, deadlocking, or being rejected by the provider.
+- Create unlimited `Session`/consumers to "add more threads"; higher concurrency increases in-flight messages, consumes connections, and puts pressure on downstream dependencies.
 
-Một handler chậm (ví dụ REST call đợi 60 giây) có thể làm **các delivery tiếp theo trên session đó** không được callback thực thi dù broker đang có hàng nghìn message. Phải đo thời gian xử lý và đặt timeout phía ứng dụng; không cho rằng tăng `prefetch` sẽ chữa được một callback bị blocking.
+A slow handler (for instance, a REST call blocking for 60 seconds) can prevent **subsequent deliveries on that session** from invoking callbacks even if thousands of messages sit in the broker. Measure processing times and configure application-level timeouts; do not assume increasing `prefetch` will cure a blocking callback.
 
-## 4. Acknowledgment trong asynchronous listener: thời điểm nào là đã xong?
+## 4. Acknowledgment in Asynchronous Listeners: When Is It Actually Done?
 
-Chế độ xác nhận quyết định khi nào broker có thể xem message được xử lý hoàn tất. Với `MessageListener`, điểm quan trọng là **callback kết thúc như thế nào** và **ai điều khiển transaction/ack**.
+The acknowledgment mode determines when the broker can consider a message completely processed. With `MessageListener`, what matters is **how the callback exits** and **who controls the transaction/ack**.
 
-| Chế độ session | Ý nghĩa trong `onMessage()` | Lỗi cần tránh |
+| Session mode | Meaning in `onMessage()` | Mistakes to avoid |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Với asynchronous consumer, provider thông thường tự ack khi `onMessage()` **trả về thành công** theo ngữ nghĩa JMS. | Bắt lỗi nghiệp vụ, chỉ log rồi return bình thường; ứng dụng có thể vô tình xác nhận message chưa xử lý. |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` **sau** khi công việc xử lý thành công. | Lệnh acknowledge theo JMS có thể xác nhận **mọi message đã được tiêu thụ trong cùng session** đến thời điểm gọi, không chỉ object hiện tại. |
-| `DUPS_OK_ACKNOWLEDGE` | Provider có thể trì hoãn/đánh dấu ack theo lô; ưu tiên hiệu suất và cho phép tăng khả năng nhận trùng khi lỗi. | Chọn mode này cho nghiệp vụ không chịu được duplicate. |
-| **Transacted session** | `session.commit()` xác nhận nhận/gửi JMS trong transaction; `session.rollback()` dẫn đến khả năng message được giao lại. | Tưởng `acknowledge()` điều khiển transacted session hoặc tưởng JMS commit tự commit database ngoài. |
+| `AUTO_ACKNOWLEDGE` | For asynchronous consumers, the provider normally auto-acks when `onMessage()` **returns normally** per JMS semantics. | Catching business errors, merely logging, and returning normally; the application may inadvertently acknowledge an unprocessed message. |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` **after** business work succeeds. | Per JMS, acknowledge can confirm **all messages consumed in the same session** up to the call, not just the current object. |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may defer/batch acks; favors throughput and allows higher chance of duplicates on failure. | Choosing this mode for business logic that cannot tolerate duplicates. |
+| **Transacted session** | `session.commit()` confirms JMS receives/sends in the transaction; `session.rollback()` makes messages eligible for redelivery. | Thinking `acknowledge()` controls a transacted session or thinking JMS commit automatically commits an external database. |
 
-### 4.1. Lỗi nuốt exception rồi tự xác nhận
+### 4.1. Mistake: Swallowing Exceptions and Auto-Acknowledging
 
 ```java
-// Ví dụ MINH HỌA LỖI: asynchronous AUTO_ACKNOWLEDGE.
+// BUGGY EXAMPLE: asynchronous AUTO_ACKNOWLEDGE.
 consumer.setMessageListener(message -> {
     try {
         callPaymentGateway(message);
     } catch (Exception failure) {
         System.err.println("Payment failed: " + failure);
-        // Trả về bình thường: provider có thể xem delivery đã hoàn tất.
+        // Normal return: provider may treat delivery as complete.
     }
 });
 ```
 
-`callPaymentGateway` là hàm nghiệp vụ giả định. Log lỗi **không gửi tín hiệu rollback tới broker**. Để kiểm soát redelivery rõ ràng, dùng acknowledgment mode/transaction phù hợp và tránh catch-all làm callback kết thúc như thành công.
+`callPaymentGateway` is a placeholder business function. Logging an error **does not send a rollback signal to the broker**. To explicitly control redelivery, use an appropriate acknowledgment mode/transaction and avoid catch-all blocks that let the callback return normally.
 
-### 4.2. Hai chiến lược kiểm soát kết thúc
+### 4.2. Two Completion Control Strategies
 
-**Chiến lược A – một session `CLIENT_ACKNOWLEDGE`, xử lý tuần tự:**
+**Strategy A – single `CLIENT_ACKNOWLEDGE` session, sequential processing:**
 
 ```java
 consumer.setMessageListener(message -> {
     try {
         applyBusinessChange(message);
-        message.acknowledge();  // Chỉ sau khi xử lý xong.
+        message.acknowledge();  // Only after processing succeeds.
     } catch (JMSException | RuntimeException problem) {
         signalUnhealthy(problem);
-        // Không acknowledge; supervisor đóng/recreate session.
-        // Cần policy retry/DLQ để tránh poison message lặp vô hạn.
+        // Do not acknowledge; supervisor closes/recreates session.
+        // Requires retry/DLQ policy to avoid infinite poison message loops.
     }
 });
 ```
 
-Ví dụ chỉ minh họa quyết định ack và tín hiệu dừng; `applyBusinessChange`, `signalUnhealthy` do ứng dụng cung cấp. Không gọi `Session.recover()` từ một thread khác đang dùng chung session; điều phối việc phục hồi theo ownership của session và ngữ nghĩa JMS.
+This example only illustrates the ack decision and stop signal; `applyBusinessChange` and `signalUnhealthy` are application-provided. Do not call `Session.recover()` from another thread sharing the session; coordinate recovery per session ownership and JMS semantics.
 
-**Chiến lược B – transacted session:**
+**Strategy B – transacted session:**
 
 ```java
 Session session = connection.createSession(
@@ -187,75 +187,75 @@ MessageConsumer consumer = session.createConsumer(queue);
 consumer.setMessageListener(message -> {
     try {
         applyBusinessChange(message);
-        session.commit();           // JMS transaction thành công.
+        session.commit();           // JMS transaction succeeds.
     } catch (RetryableBusinessException temporary) {
         try {
-            session.rollback();     // Có thể redeliver theo broker policy.
+            session.rollback();     // Can be redelivered per broker policy.
         } catch (JMSException rollbackFailure) {
             signalUnhealthy(rollbackFailure);
         }
     } catch (JMSException jmsFailure) {
-        // Commit/transport có thể đã đổi trạng thái trước khi lỗi trả về.
+        // Commit/transport may have changed state before error returned.
         signalUnhealthy(jmsFailure);
     }
 });
 ```
 
-Các method/type nghiệp vụ trong đoạn B là pseudocode Java để minh họa ranh giới transaction; ví dụ **đầy đủ có thể chạy** ở mục 7 dùng `CLIENT_ACKNOWLEDGE` cho vòng đời consumer. `Session.commit()` có thể ném `JMSException` sau khi broker đã commit nhưng phản hồi bị mất: trạng thái lúc đó **chưa xác định**, không được tự kết luận broker chưa làm gì. Xử lý redelivery và side effect cần idempotency.
+The business methods/types in snippet B are Java pseudocode illustrating transaction boundaries; the **complete runnable example** in Section 7 uses `CLIENT_ACKNOWLEDGE` for consumer lifecycle. `Session.commit()` may throw `JMSException` after the broker has already committed if the response is lost: the state is then **indeterminate**, and you must not assume the broker did nothing. Handling redeliveries and side effects requires idempotency.
 
-### 4.3. Một session khác không thể ack thay
+### 4.3. Another Session Cannot Ack on Behalf of This One
 
-Khi tăng concurrency, mỗi session có transaction/acknowledgment scope riêng. Không gửi `Message` lấy từ session A sang một consumer ở session B rồi mong gọi `acknowledge()` ở B là hoạt động nhận của A được xác nhận. Nên gắn việc xử lý và xác nhận với cùng session/consumer ownership.
+When scaling concurrency, each session has its own transaction/acknowledgment scope. Do not pass a `Message` received from session A to a consumer on session B and expect calling `acknowledge()` on B to confirm A's receipt. Keep processing and acknowledgment bound to the same session/consumer ownership.
 
-## 5. Thiết kế shutdown: dừng nhận trước, giải phóng sau
+## 5. Designing Shutdown: Stop Receiving First, Release Resources After
 
-Một consumer service thường không kết thúc sau khi đăng ký listener. Thread chính cần duy trì vòng đời service và có cơ chế **tắt có kiểm soát**. Trình tự phù hợp với JMS standalone:
+A consumer service normally must not exit right after registering a listener. The main thread needs to sustain the service lifecycle and provide a **controlled shutdown** mechanism. A suitable sequence for standalone JMS is:
 
-1. Nhận tín hiệu dừng từ người vận hành/container hoặc từ `ExceptionListener`; chuyển readiness thành **not ready**.
-2. Từ **thread quản lý**, gọi `connection.stop()` để ngừng delivery mới và đợi các `onMessage()` đang chạy hoàn tất theo ngữ nghĩa JMS. Đặt timeout cho I/O nghiệp vụ để callback không treo vô hạn.
-3. Đóng `MessageConsumer`, `Session`, cuối cùng `Connection`; ghi lại những lỗi cleanup mà không đánh dấu message “đã xử lý”.
-4. Chỉ sau khi tài nguyên cũ được xử lý mới tạo connection/session/consumer mới nếu cần khởi động lại.
+1. Receive a stop signal from the operator/container or `ExceptionListener`; transition readiness to **not ready**.
+2. From the **management thread**, call `connection.stop()` to halt new deliveries and wait for running `onMessage()` invocations to finish per JMS semantics. Set timeouts on business I/O so callbacks cannot hang indefinitely.
+3. Close `MessageConsumer`, `Session`, and finally `Connection`; log cleanup errors without marking messages "processed".
+4. Only after old resources are handled should you create new connection/session/consumer objects if restarting.
 
 ```mermaid
 flowchart TD
-    R["RUNNING<br/>đang nhận message"] -->|"SIGTERM / quản trị yêu cầu dừng"| P["NOT READY<br/>không nhận tác vụ mới ở tầng service"]
-    P --> S["Supervisor gọi connection.stop()"]
-    S --> W["Chờ callback đang chạy trả về"]
-    W --> X["Đóng consumer → session → connection"]
+    R["RUNNING<br/>receiving messages"] -->|"SIGTERM / admin stop request"| P["NOT READY<br/>stop accepting new service work"]
+    P --> S["Supervisor calls connection.stop()"]
+    S --> W["Wait for running callbacks to return"]
+    W --> X["Close consumer → session → connection"]
     X --> D["STOPPED"]
-    R -->|"ExceptionListener báo lỗi connection"| U["UNHEALTHY"]
+    R -->|"ExceptionListener reports connection error"| U["UNHEALTHY"]
     U --> X
-    D -->|"Recovery có backoff, nếu được yêu cầu"| N["Tạo tài nguyên mới"]
+    D -->|"Recovery with backoff, if requested"| N["Create new resources"]
     N --> R
 ```
 
-**Giới hạn:** `Connection.stop()` không phải “drain toàn bộ backlog ở broker”. Nó chỉ đợi các listener callback hiện đang thực thi, không đợi xử lý tất cả message còn pending. Nếu callback spawn một tác vụ khác rồi trả về trước khi tác vụ hoàn tất, `stop()` cũng **không biết** để đợi tác vụ đó. Cần theo dõi chính các `Future`/worker ngoài JMS nếu thiết kế cho phép offload.
+**Limitation:** `Connection.stop()` does not mean "drain the entire broker backlog". It only waits for listener callbacks currently executing, not for all pending messages to be processed. If a callback spawns another async task and returns before that task finishes, `stop()` **has no way of knowing** to wait for that task. You must track external `Future`/workers yourself if the design offloads work.
 
-**Không gọi `stop()` từ bên trong `onMessage()`** để tự tắt worker: đây là đường đi có nguy cơ deadlock do `stop()` cần chờ listener hiện tại trả về. Callback nên phát tín hiệu qua `CountDownLatch` hoặc hàng đợi điều khiển, để thread sở hữu lifecycle thực hiện shutdown.
+**Do not call `stop()` from inside `onMessage()`** to self-terminate the worker: this risks deadlock because `stop()` waits for the active listener to return. Callbacks should signal via a `CountDownLatch` or control queue so the lifecycle-owning thread executes shutdown.
 
-### 5.1. `ExceptionListener` và lifecycle
+### 5.1. `ExceptionListener` and Lifecycle
 
-`Connection.setExceptionListener(...)` báo một số lỗi connection nghiêm trọng được provider phát hiện **bất đồng bộ**. Callback này không nhận mọi lỗi nghiệp vụ hay mọi `JMSException` từ lời gọi đồng bộ. Một mẫu đơn giản:
+`Connection.setExceptionListener(...)` reports certain severe connection errors detected **asynchronously** by the provider. This callback does not receive all business errors or all `JMSException`s thrown by synchronous calls. A simple pattern:
 
 ```java
 CountDownLatch stopSignal = new CountDownLatch(1);
 connection.setExceptionListener(error -> {
     System.err.println("Connection error: " + error.getMessage());
-    stopSignal.countDown();    // Không chạm vào Session tại đây.
+    stopSignal.countDown();    // Do not touch Session here.
 });
 ```
 
-Thread quản lý sẽ thức dậy, đánh dấu worker unhealthy và quyết định đóng/tạo lại tài nguyên. Nếu dùng failover transport của Classic hoặc cơ chế reconnect của Artemis client, cần phối hợp với **chính sách khôi phục của provider**, tránh tự tạo vòng reconnect mới mỗi khi nhận một callback mà chưa hiểu trạng thái connection. Kết quả của `send()`/`commit()` lúc kết nối lỗi cũng có thể chưa xác định; recovery không thay thế idempotency.
+The management thread wakes up, marks the worker unhealthy, and decides whether to close/recreate resources. If using Classic's failover transport or Artemis client reconnect mechanisms, coordinate with the **provider's recovery policy**, avoiding creating a custom reconnect loop on every callback without understanding connection state. The outcome of `send()`/`commit()` during a connection failure can also be indeterminate; recovery does not replace idempotency.
 
-### 5.2. Shutdown của một durable topic subscriber
+### 5.2. Shutdown of a Durable Topic Subscriber
 
-Nếu `MessageConsumer` đang đọc **durable subscription** của topic, `consumer.close()` chỉ kết thúc consumer đang hoạt động; subscription còn tồn tại để tiếp tục giữ backlog phù hợp theo chính sách. Lệnh hủy subscription là thao tác riêng (ví dụ `Session.unsubscribe(subscriptionName)` ở JMS classic API khi điều kiện cho phép). Không gọi `unsubscribe` trong luồng shutdown thông thường nếu muốn nhận lại message phát lúc consumer offline.
+If a `MessageConsumer` is reading a topic **durable subscription**, `consumer.close()` only terminates the active consumer; the subscription remains to continue retaining eligible backlog per policy. Canceling a subscription is a separate operation (e.g., `Session.unsubscribe(subscriptionName)` in the classic JMS API when conditions allow). Do not call `unsubscribe` during normal shutdown if you want to receive messages published while the consumer is offline.
 
-Ngược lại, một topic subscriber **non-durable** thường không có backlog dành riêng cho thời gian offline. Điều đó do loại subscription, **không phải** do thứ tự đóng consumer/session/connection.
+Conversely, a **non-durable** topic subscriber typically has no dedicated backlog retained for offline periods. That comes from the subscription type, **not** from the closing order of consumer/session/connection.
 
-## 6. Thực hành Java: producer và asynchronous consumer có vòng đời rõ ràng
+## 6. Hands-On Java: Producer and Asynchronous Consumer with Explicit Lifecycle
 
-Ví dụ chạy trên **Apache ActiveMQ Classic 5.x**, OpenWire tại `tcp://127.0.0.1:61616`. Mục tiêu là xem trọn vẹn:
+This example runs on **Apache ActiveMQ Classic 5.x**, OpenWire at `tcp://127.0.0.1:61616`. The goal is to observe the full flow:
 
 ```text
 createConnection → createSession → createConsumer → setMessageListener
@@ -263,11 +263,11 @@ createConnection → createSession → createConsumer → setMessageListener
                → connection.stop → consumer/session/connection.close
 ```
 
-Ứng dụng dùng một queue dành riêng cho lab `lab.consumer.lifecycle`, một consumer trên một session, `CLIENT_ACKNOWLEDGE` và một thread quản lý chờ tối đa 60 giây. Demo có hai mode: `listen` và `publish`. Không cần Spring để thấy rõ JMS API.
+The application uses a dedicated lab queue `lab.consumer.lifecycle`, one consumer on one session, `CLIENT_ACKNOWLEDGE`, and a management thread waiting up to 60 seconds. The demo has two modes: `listen` and `publish`. No Spring is needed to see the JMS API clearly.
 
 ### 6.1. Maven
 
-Tạo `pom.xml` trong một dự án Maven riêng:
+Create `pom.xml` in a separate Maven project:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -309,11 +309,11 @@ Tạo `pom.xml` trong một dự án Maven riêng:
 </project>
 ```
 
-`5.18.4` là version minh họa cho Classic client dùng package `javax.jms`; không được coi đây là khẳng định phiên bản mới nhất. Khi dùng Artemis/Jakarta Messaging cần dependency và import khác, xem mục 9.
+`5.18.4` is an illustrative version for the Classic client using the `javax.jms` package; do not treat it as an assertion of the latest release. When using Artemis/Jakarta Messaging, different dependencies and imports are required—see Section 9.
 
-### 6.2. Mã nguồn đầy đủ
+### 6.2. Complete Source Code
 
-Tạo `src/main/java/lab/ConsumerLifecycleLab.java`:
+Create `src/main/java/lab/ConsumerLifecycleLab.java`:
 
 ```java
 package lab;
@@ -341,7 +341,7 @@ public final class ConsumerLifecycleLab {
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             throw new IllegalArgumentException(
-                "Dùng: listen | publish [ORDER:101]");
+                "Usage: listen | publish [ORDER:101]");
         }
         String url = System.getenv("ACTIVEMQ_BROKER_URL");
         if (url == null || url.trim().isEmpty()) {
@@ -359,7 +359,7 @@ public final class ConsumerLifecycleLab {
                 publish(factory, value);
                 break;
             default:
-                throw new IllegalArgumentException("Mode không hợp lệ");
+                throw new IllegalArgumentException("Invalid mode");
         }
     }
 
@@ -390,7 +390,7 @@ public final class ConsumerLifecycleLab {
             producer.send(message);
             System.out.println("SENT: " + payload
                     + " | id=" + message.getJMSMessageID());
-            // Không cần connection.start() chỉ để producer.send().
+            // connection.start() is not needed just for producer.send().
         } finally {
             closeQuietly(producer);
             closeQuietly(session);
@@ -410,7 +410,7 @@ public final class ConsumerLifecycleLab {
                 System.err.println("ASYNC_CONNECTION_FAILURE: "
                         + problem.getMessage());
                 unhealthy.set(true);
-                stopSignal.countDown(); // Chỉ phát tín hiệu.
+                stopSignal.countDown(); // Signal only.
             });
 
             session = connection.createSession(
@@ -422,44 +422,44 @@ public final class ConsumerLifecycleLab {
                 try {
                     if (!(message instanceof TextMessage)) {
                         throw new IllegalArgumentException(
-                            "Chỉ hỗ trợ TextMessage trong lab");
+                            "Only TextMessage supported in lab");
                     }
                     String payload = ((TextMessage) message).getText();
                     if (payload == null || !payload.startsWith("ORDER:")) {
                         throw new IllegalArgumentException(
-                            "Payload sai định dạng: " + payload);
+                            "Malformed payload: " + payload);
                     }
-                    // Mô phỏng nghiệp vụ đã hoàn tất tại đây.
+                    // Simulate business completion here.
                     System.out.println("HANDLED " + payload
                             + " | id=" + message.getJMSMessageID());
 
-                    // Đặt sau xử lý thành công.
+                    // Placed after successful processing.
                     message.acknowledge();
                     System.out.println("ACKED " + payload);
                 } catch (JMSException | RuntimeException problem) {
                     System.err.println("HANDLER_FAILURE: " + problem);
                     unhealthy.set(true);
                     stopSignal.countDown();
-                    // Không ack và không tự đóng Connection ở callback.
+                    // Do not ack and do not close Connection in callback.
                 }
             });
 
             connection.start();
-            System.out.println("LISTENER_READY; nhận tối đa 60 giây.");
+            System.out.println("LISTENER_READY; receiving for up to 60 seconds.");
 
             boolean stoppedByError =
                     stopSignal.await(60, TimeUnit.SECONDS);
             if (stoppedByError && unhealthy.get()) {
                 System.err.println(
-                    "UNHEALTHY; supervisor bắt đầu shutdown");
+                    "UNHEALTHY; supervisor starting shutdown");
             } else {
                 System.out.println(
-                    "LISTEN_WINDOW_COMPLETE; dừng có kiểm soát");
+                    "LISTEN_WINDOW_COMPLETE; controlled stop");
             }
         } finally {
-            // Thread hiện tại là thread quản lý; không gọi từ onMessage().
+            // Current thread is management thread; not called from onMessage().
             try {
-                connection.stop(); // Đợi callback đang thực thi trả về.
+                connection.stop(); // Waits for executing callbacks to return.
             } catch (JMSException problem) {
                 System.err.println("STOP_FAILURE: "
                         + problem.getMessage());
@@ -512,102 +512,102 @@ public final class ConsumerLifecycleLab {
 }
 ```
 
-### 6.3. Phần nào trong ví dụ là cơ chế lifecycle?
+### 6.3. Which Parts of the Example Represent Lifecycle Mechanics?
 
-**`listen` giữ thread quản lý sống bằng `CountDownLatch.await()`:** `setMessageListener()` chỉ đăng ký callback, không giữ JVM chạy vô hạn khi main kết thúc. Bài lab dùng cửa sổ 60 giây để dễ quan sát và tự đóng; service thật cần cơ chế stop signal từ container/process.
+**`listen` keeps the management thread alive via `CountDownLatch.await()`:** `setMessageListener()` only registers the callback; it does not keep the JVM running indefinitely once main exits. The lab uses a 60-second window for easy observation and automatic exit; real services need a stop signal from the container/process.
 
-**`connection.start()` là cổng bật delivery:** trước đó listener đã được gắn. Producer có thể gửi message từ một process khác trước khi listener start; khi delivery được bật, message còn pending có thể được dispatch.
+**`connection.start()` is the gate enabling delivery:** before this, the listener is already attached. A producer can send messages from another process before the listener starts; once delivery is enabled, pending messages can be dispatched.
 
-**`stopSignal` cho phép callback báo lỗi mà không đóng tài nguyên:** callback `ExceptionListener` hoặc `onMessage` chỉ đánh dấu unhealthy. Thread quản lý đi vào `finally`, gọi `stop()` và thực hiện cleanup theo ownership.
+**`stopSignal` allows callbacks to report errors without closing resources:** `ExceptionListener` or `onMessage` callbacks only mark unhealthy. The management thread enters `finally`, calls `stop()`, and performs cleanup according to ownership.
 
-**`CLIENT_ACKNOWLEDGE` chỉ được gọi sau thành công:** nếu handler gặp lỗi trước ack, message còn có khả năng được giao lại sau khi session/connection kết thúc, phụ thuộc chính sách và tình trạng broker. Vì ví dụ có **một consumer trên một session và callback tuần tự**, phạm vi ack dễ quan sát. Trong ứng dụng có nhiều message/session, cần hiểu chính xác quy tắc ack cộng dồn của mode này.
+**`CLIENT_ACKNOWLEDGE` is called only after success:** if the handler fails before ack, the message remains eligible for redelivery after session/connection termination, depending on broker policy and state. Because the example has **one consumer on one session with sequential callbacks**, the ack scope is straightforward to observe. In applications with multiple messages/sessions, you must understand the cumulative ack rules of this mode.
 
-**Dọn dẹp không làm biến mất lỗi:** mỗi lỗi từ `close()` được ghi nhận, nhưng không được lấy việc đóng connection làm bằng chứng message đã commit. Đây là chương trình lab; production cần đảm bảo handler không block quá lâu và phải phối hợp shutdown với container/SIGTERM.
+**Cleanup does not erase errors:** every error from `close()` is logged, and closing the connection must not be treated as proof that messages committed. This is a lab program; production systems must ensure handlers do not block indefinitely and coordinate shutdown with container/SIGTERM signals.
 
-## 7. Chạy lab và quan sát vòng đời
+## 7. Running the Lab and Observing the Lifecycle
 
-Mở một broker Classic standalone tại `tcp://127.0.0.1:61616` hoặc đặt biến `ACTIVEMQ_BROKER_URL` tương ứng. Khi broker có authentication, đặt `ACTIVEMQ_USER` và `ACTIVEMQ_PASSWORD` trên terminal lab. Không dùng queue chung của dịch vụ khác để thực hành và không purge dữ liệu không thuộc lab.
+Start a standalone Classic broker at `tcp://127.0.0.1:61616` or set `ACTIVEMQ_BROKER_URL` accordingly. If the broker enforces authentication, set `ACTIVEMQ_USER` and `ACTIVEMQ_PASSWORD` in the lab terminal. Do not use shared queues from other services for practice, and do not purge data not belonging to the lab.
 
-### 7.1. Bắt đầu nghe, rồi mới gửi message
+### 7.1. Start Listening First, Then Send Messages
 
-**Terminal A**, từ thư mục Maven chứa `pom.xml`:
+**Terminal A**, from the Maven directory containing `pom.xml`:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ConsumerLifecycleLab" "-Dexec.args=listen"
 ```
 
-Đợi log:
+Wait for the log:
 
 ```text
-LISTENER_READY; nhận tối đa 60 giây.
+LISTENER_READY; receiving for up to 60 seconds.
 ```
 
-**Terminal B** trong cửa sổ 60 giây:
+**Terminal B** within the 60-second window:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ConsumerLifecycleLab" "-Dexec.args=publish ORDER:101"
 mvn -q compile exec:java "-Dexec.mainClass=lab.ConsumerLifecycleLab" "-Dexec.args=publish ORDER:102"
 ```
 
-Log terminal A có dạng:
+Terminal A logs something like:
 
 ```text
 HANDLED ORDER:101 | id=ID:...
 ACKED ORDER:101
 HANDLED ORDER:102 | id=ID:...
 ACKED ORDER:102
-LISTEN_WINDOW_COMPLETE; dừng có kiểm soát
+LISTEN_WINDOW_COMPLETE; controlled stop
 ```
 
-Hai lời gọi `onMessage()` được dispatch bất đồng bộ; thread chính vẫn đang ở `await()`. Sau 60 giây, thread chính gọi `connection.stop()`, đóng consumer/session/connection và chương trình kết thúc. Không cần đặt vòng `while(true) { receive(...) }` song song với listener.
+The two `onMessage()` invocations are dispatched asynchronously while the main thread stays in `await()`. After 60 seconds, the main thread calls `connection.stop()`, closes consumer/session/connection, and exits. There is no need to place a `while(true) { receive(...) }` loop alongside the listener.
 
-**Giới hạn quan sát:** nếu hai process sender chạy quá chậm và cửa sổ nghe đã kết thúc, message vẫn có thể chờ trong queue theo persistence/policy. Chạy `listen` lần nữa để nhận backlog còn pending; điều này khác với subscription non-durable của topic.
+**Observation caveat:** if the two sender processes run too slowly and the listen window expires, messages may still wait in the queue per persistence/policy. Run `listen` again to receive remaining pending backlog; this differs from non-durable topic subscriptions.
 
-### 7.2. Gửi trước rồi mới start listener
+### 7.2. Send First, Then Start the Listener
 
-Trong khi không có `listen` nào chạy, gọi:
+While no `listen` process is running, invoke:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ConsumerLifecycleLab" "-Dexec.args=publish ORDER:103"
 ```
 
-Sau đó mới chạy `listen`. Vì `lab.consumer.lifecycle` là **queue**, message còn pending có thể được giao khi connection bắt đầu delivery. Đây là phép kiểm chứng **consumer chưa online không đồng nghĩa message bị mất**, nhưng chỉ đúng trong giới hạn trạng thái broker, expiry, store và các consumer khác.
+Then run `listen`. Because `lab.consumer.lifecycle` is a **queue**, pending messages can be delivered when the connection starts delivery. This verifies that **an offline consumer does not mean the message is lost**, subject to broker state, expiry, storage, and other consumers.
 
-Nếu queue có consumer khác cùng nhận, không bảo đảm consumer mới chính là tiến trình nhận `ORDER:103`; các consumer của cùng queue **cạnh tranh** nhận message.
+If other consumers are reading the same queue, there is no guarantee the new consumer will be the one to receive `ORDER:103`; consumers on the same queue **compete** for messages.
 
-### 7.3. Tạo lỗi handler có kiểm soát
+### 7.3. Trigger a Controlled Handler Failure
 
-Trên queue lab không dùng chung, gọi:
+On the unshared lab queue, run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ConsumerLifecycleLab" "-Dexec.args=publish BAD_PAYLOAD"
 ```
 
-Trong `listen`, handler phát hiện sai định dạng, **không ack** và phát tín hiệu cho supervisor. Theo thiết kế demo, supervisor sẽ stop/close connection. Message có thể được giao lại ở lần chạy tiếp theo; việc này nhắc rằng **lỗi payload vĩnh viễn không nên retry vô hạn**. Trong hệ thống thật, cần nhánh quarantine/DLQ với điều kiện kết thúc rõ ràng. Sau thí nghiệm, quản lý riêng message lỗi trên queue lab, không xóa nhầm message của ứng dụng khác.
+In `listen`, the handler detects the invalid format, **does not ack**, and signals the supervisor. By demo design, the supervisor stops/closes the connection. The message may be redelivered on the next run; this serves as a reminder that **permanent payload errors must not be retried indefinitely**. Real systems need a quarantine/DLQ path with clear termination conditions. After the experiment, manage failed messages separately on the lab queue without accidentally deleting messages from other applications.
 
-### 7.4. Tạm dừng rồi tiếp tục một connection đang sống
+### 7.4. Pausing and Resuming a Live Connection
 
-Trong một service có thread quản lý riêng, chuỗi lệnh minh họa là:
+In a service with a dedicated management thread, an illustrative sequence is:
 
 ```java
-// Thread supervisor, không phải thread onMessage().
+// Supervisor thread, not the onMessage() thread.
 connection.stop();
-System.out.println("Delivery tạm dừng; consumer vẫn còn tồn tại.");
+System.out.println("Delivery paused; consumer still exists.");
 
-// Các producer khác có thể tiếp tục gửi vào queue ở broker.
-// Chạy tiếp nếu chưa đóng connection:
+// Other producers can continue sending to the queue on the broker.
+// Resume if connection has not been closed:
 connection.start();
-System.out.println("Delivery được tiếp tục.");
+System.out.println("Delivery resumed.");
 ```
 
-Khác `close()`, gọi `stop()` không phá hủy consumer. Trong môi trường prefetch, provider có thể đã nhận/buffer một số message trước khi dừng; **không lấy số message “đang pending ở broker” làm bằng chứng chắc chắn không có message in-flight**. Quan sát cả delivering/in-flight và các callback đang thực thi khi đánh giá shutdown.
+Unlike `close()`, calling `stop()` does not destroy the consumer. In prefetched environments, the provider may have already received/buffered some messages before stopping; **do not treat "pending count on broker" as conclusive proof there are no in-flight messages**. Inspect both delivering/in-flight counts and currently executing callbacks when evaluating shutdown.
 
-## 8. Tăng concurrency đúng cách
+## 8. Scaling Concurrency Properly
 
-Một listener chạy chậm có thể giới hạn throughput dù queue còn nhiều message. Cách mở rộng chính xác là thêm **session/consumer độc lập**, không ép nhiều thread truy cập chung session. Ví dụ minh họa:
+A slow listener can bottleneck throughput even when the queue holds many messages. The proper way to scale is adding **independent sessions/consumers**, not forcing multiple threads to access a shared session. Illustrative example:
 
 ```java
-// connection đã được tạo, nhưng chưa start.
+// connection has been created, but not yet started.
 int concurrency = 3;
 Session[] sessions = new Session[concurrency];
 MessageConsumer[] consumers = new MessageConsumer[concurrency];
@@ -622,10 +622,10 @@ for (int i = 0; i < concurrency; i++) {
     consumer.setMessageListener(message -> {
         try {
             processOrder(workerId, message);
-            message.acknowledge(); // Trong session riêng của worker này.
+            message.acknowledge(); // Within this worker's dedicated session.
         } catch (JMSException | RuntimeException failure) {
             reportWorkerFailure(workerId, failure);
-            // Supervisor quyết định đóng/recreate session theo policy.
+            // Supervisor decides whether to close/recreate session per policy.
         }
     });
     sessions[i] = session;
@@ -633,58 +633,58 @@ for (int i = 0; i < concurrency; i++) {
 }
 
 connection.start();
-// Khi shutdown: từ thread quản lý, stop connection trước,
-// đóng từng consumer/session rồi đóng connection.
+// On shutdown: from management thread, stop connection first,
+// close each consumer/session, then close connection.
 ```
 
-`processOrder` và `reportWorkerFailure` là các hàm ứng dụng giả định; đoạn mã tập trung mô hình phân bổ **một session cho mỗi callback chain**. Trong production phải triển khai timeout, retry/quarantine, đếm in-flight và shutdown đầy đủ.
+`processOrder` and `reportWorkerFailure` are placeholder application functions; the snippet focuses on the pattern of allocating **one session per callback chain**. Production systems must implement timeouts, retry/quarantine, in-flight tracking, and full shutdown.
 
-Với queue, ba consumer trên ba session thường **chia nhau các message**. Không được suy rằng mỗi message được cả ba worker xử lý. Nếu một message chưa ack và bị redeliver, worker khác có thể nhận lại nó. Thứ tự **hoàn thành nghiệp vụ** có thể khác thứ tự producer gửi vì các handler chạy song song.
+With a queue, three consumers on three sessions normally **split messages among themselves**. Do not assume each message is processed by all three workers. If an unacked message is redelivered, another worker may pick it up. **Business completion order** can differ from producer send order because handlers execute concurrently.
 
-### 8.1. Chọn số worker và prefetch
+### 8.1. Choosing Worker Count and Prefetch
 
-| Tham số | Tác động | Cảnh báo |
+| Parameter | Impact | Warning |
 |---|---|---|
-| **Số session/consumer** | Tăng số callback có thể làm việc đồng thời. | Cũng tăng số connection/session resource, DB/HTTP concurrency và in-flight. |
-| **Prefetch/consumer credit** | Provider có thể giữ trước các message để giảm round-trip. | Có thể làm tải lệch giữa consumer, hoặc khiến số pending ở broker khác số message chưa được app xử lý. |
-| **Thời gian xử lý callback** | Handler nhanh giúp nhận message tiếp theo trên session. | Blocking quá lâu làm shutdown chậm và giảm throughput. |
-| **Ack/transaction boundary** | Quyết định khi nào message được xem là hoàn tất. | Ack trước khi side effect xong gây mất khả năng retry khi process chết. |
-| **Message group / ordering policy** | Có thể hỗ trợ giữ luồng xử lý cho một khóa nếu broker hỗ trợ và cấu hình đúng. | Không mặc định tổng thứ tự còn nguyên khi scale nhiều consumer. |
+| **Session/consumer count** | Increases the number of callbacks able to work concurrently. | Also increases connection/session resources, DB/HTTP concurrency, and in-flight count. |
+| **Prefetch/consumer credits** | Provider can pre-hold messages to reduce round-trips. | Can skew load between consumers, or cause broker pending counts to differ from unprocessed app messages. |
+| **Callback processing duration** | Fast handlers allow receiving the next message on the session sooner. | Blocking too long slows shutdown and degrades throughput. |
+| **Ack/transaction boundary** | Determines when a message is considered complete. | Acking before side effects finish loses retry capability on process crash. |
+| **Message group / ordering policy** | Can help preserve a processing stream per key if broker-supported and configured properly. | Do not assume global ordering holds when scaling multiple consumers. |
 
-Không tăng `prefetch` vô hạn để che việc callback blocking. Khi worker xử lý chậm, đặt giới hạn tài nguyên bên dưới (HTTP pool, DB connections) và đo backlog, latency, redelivery; mở rộng worker vừa đủ khả năng downstream.
+Do not raise `prefetch` indefinitely to mask a blocking callback. When workers process slowly, cap downstream resources (HTTP pools, DB connections) and measure backlog, latency, and redeliveries; scale workers only to match downstream capacity.
 
-### 8.2. Không trộn `receive()` và `setMessageListener()` của cùng consumer
+### 8.2. Do Not Mix `receive()` and `setMessageListener()` on the Same Consumer
 
-Hai kiểu nhận là các mô hình khác nhau. Đừng vừa đăng ký listener cho `MessageConsumer`, vừa có thread khác gọi `consumer.receive()` trên cùng đối tượng. Điều này dẫn đến tranh chấp cách nhận và hành vi không portable. Nếu thật sự cần đồng bộ và bất đồng bộ trong cùng ứng dụng, dùng **consumer/session độc lập**, mỗi consumer chọn một chế độ và có ownership rõ ràng.
+The two receive styles are distinct models. Do not register a listener on a `MessageConsumer` while another thread calls `consumer.receive()` on the same object. Doing so causes receive contention and non-portable behavior. If you genuinely need both synchronous and asynchronous receiving in the same application, use **independent consumers/sessions**, each choosing one mode with clear ownership.
 
-### 8.3. Queue consumer và topic subscriber khác gì khi đóng?
+### 8.3. How Queue Consumers and Topic Subscribers Differ When Closed
 
-| Đối tượng listener | Khi `consumer.close()` | Khi tạo lại consumer |
+| Listener target | On `consumer.close()` | When recreating consumer |
 |---|---|---|
-| Queue consumer | Queue vẫn có thể giữ message chưa ack/pending theo policy. | Consumer khác có thể nhận message còn pending. |
-| Non-durable topic subscriber | Subscription ngắn hạn chấm dứt; không có backlog riêng cho thời gian offline. | Consumer mới thường chỉ nhận các event phù hợp kể từ khi đăng ký/hoạt động. |
-| Durable topic subscriber | Consumer đóng nhưng **durable subscription** vẫn tồn tại khi không bị unsubscribe. | Dùng lại đúng identity subscription để nhận backlog còn phù hợp. |
+| Queue consumer | Queue may retain unacked/pending messages per policy. | Another consumer can receive remaining pending messages. |
+| Non-durable topic subscriber | Short-lived subscription ends; no dedicated offline backlog. | New consumer typically only receives eligible events from when it registers/activates. |
+| Durable topic subscriber | Consumer closes but the **durable subscription** persists unless unsubscribed. | Reuse the exact subscription identity to receive eligible backlog. |
 
-`MessageListener` chỉ là **cách nhận trong ứng dụng**; queue/topic và durable subscription mới xác định mô hình phân phối/backlog ở broker.
+`MessageListener` is merely the **application-side receiving mechanism**; queues/topics and durable subscriptions determine the broker's distribution and backlog model.
 
-## 9. Áp dụng trên ActiveMQ Artemis
+## 9. Applying on ActiveMQ Artemis
 
-Ý nghĩa `MessageConsumer.setMessageListener()`, `Connection.start()/stop()` và các acknowledgment mode đến từ API JMS nên vẫn áp dụng trên **Artemis**. Tuy nhiên, không được đổi mỗi URL rồi dùng nhầm thư viện của ActiveMQ Classic. Với Artemis hiện đại dùng Jakarta Messaging:
+The semantics of `MessageConsumer.setMessageListener()`, `Connection.start()/stop()`, and acknowledgment modes come from the JMS API and still apply on **Artemis**. However, do not merely swap the URL while mistakenly keeping the ActiveMQ Classic client library. For modern Artemis using Jakarta Messaging:
 
-| Thành phần | ActiveMQ Classic 5.x trong lab | Artemis Jakarta client |
+| Component | ActiveMQ Classic 5.x in lab | Artemis Jakarta client |
 |---|---|---|
-| Package JMS | `javax.jms.*` | `jakarta.jms.*` |
+| JMS package | `javax.jms.*` | `jakarta.jms.*` |
 | Connection factory | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
-| Dependency minh họa | `activemq-client:5.18.4` | `artemis-jakarta-client:2.38.0` |
-| Cách nhận | `consumer.setMessageListener(...)` | Cùng API `consumer.setMessageListener(...)` |
-| Queue ở broker | Queue destination do Classic quản lý. | Queue binding trên address với routing type phù hợp, thường **ANYCAST** cho JMS queue. |
-| Tối ưu giao nhận | Prefetch, redelivery policy theo Classic client/broker config. | Consumer credit/window, redelivery và DLQ theo Artemis client/broker config. |
+| Illustrative dependency | `activemq-client:5.18.4` | `artemis-jakarta-client:2.38.0` |
+| Receive API | `consumer.setMessageListener(...)` | Same `consumer.setMessageListener(...)` API |
+| Queue on broker | Queue destination managed by Classic. | Queue binding on an address with appropriate routing type, typically **ANYCAST** for a JMS queue. |
+| Delivery tuning | Prefetch, redelivery policy per Classic client/broker config. | Consumer credits/window, redelivery, and DLQ per Artemis client/broker config. |
 
-Đây là các phiên bản ví dụ tương thích với cách viết API minh họa, không phải khẳng định phiên bản mới nhất. Chọn client/broker/JDK phù hợp với hệ thống thực tế.
+These are example versions compatible with the illustrated API usage, not assertions of the latest release. Choose client/broker/JDK versions suitable for your actual system.
 
-### 9.1. Cấu hình queue trong Artemis
+### 9.1. Configuring the Queue in Artemis
 
-Để chắc chắn client không vô tình dùng một queue tự tạo sai kiểu, có thể khai báo trong phần `<addresses>` của **`<artemis-instance>/etc/broker.xml`**:
+To ensure the client does not accidentally auto-create a queue with the wrong routing type, declare it inside the `<addresses>` section of **`<artemis-instance>/etc/broker.xml`**:
 
 ```xml
 <address name="lab.consumer.lifecycle">
@@ -694,11 +694,11 @@ Hai kiểu nhận là các mô hình khác nhau. Đừng vừa đăng ký listen
 </address>
 ```
 
-Đây là **đoạn con**, không phải toàn bộ `broker.xml`. Phải dùng đúng instance và kiểm tra phần tử address/queue chưa được khai báo trùng. Tính năng auto-create address/queue và quyền truy cập phụ thuộc cấu hình broker. Việc một `MessageConsumer` được tạo ở phía Java không chứng minh queue server-side đã tồn tại và route đúng nếu broker không cho phép auto-create.
+This is a **fragment**, not the full `broker.xml`. Apply it to the right instance and check that the address/queue elements are not duplicated. Address/queue auto-creation and access permissions depend on broker configuration. Creating a `MessageConsumer` on the Java side does not prove the server-side queue exists and routes properly if the broker disallows auto-creation.
 
-### 9.2. Đổi client mà giữ vòng đời tương đương
+### 9.2. Swapping the Client While Keeping Equivalent Lifecycle
 
-Thay dependency bằng:
+Replace the dependency with:
 
 ```xml
 <dependency>
@@ -708,7 +708,7 @@ Thay dependency bằng:
 </dependency>
 ```
 
-Ví dụ phần khởi tạo:
+Initialization example:
 
 ```java
 import jakarta.jms.Connection;
@@ -717,7 +717,7 @@ import jakarta.jms.Queue;
 import jakarta.jms.Session;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Broker Artemis lab có acceptor JMS phù hợp trên endpoint này.
+// Lab Artemis broker has an appropriate JMS acceptor on this endpoint.
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 Connection connection =
@@ -731,68 +731,68 @@ Queue queue = session.createQueue("lab.consumer.lifecycle");
 MessageConsumer consumer = session.createConsumer(queue);
 consumer.setMessageListener(message -> {
     try {
-        // Xử lý thành công, rồi ack trong phạm vi session này.
+        // Process successfully, then ack within this session's scope.
         System.out.println("Received: " + message.getJMSMessageID());
         message.acknowledge();
     } catch (jakarta.jms.JMSException failure) {
-        // Báo cho supervisor, không đóng Connection trong callback.
+        // Notify supervisor; do not close Connection inside callback.
         System.err.println("Handler JMS error: " + failure);
     }
 });
 connection.start();
-// Giữ service sống ở thread quản lý; dừng và đóng từ thread quản lý.
+// Keep service alive on management thread; stop and close from management thread.
 ```
 
-Đoạn trên là **trích đoạn API** để đối chiếu, cần đặt trong method có `throws jakarta.jms.JMSException` và bổ sung shutdown/supervisor như bản Classic. Khi broker cho phép không xác thực, có thể dùng `factory.createConnection()`; nếu bật authentication, truyền thông tin hợp lệ. **Không trộn `javax.jms` với `jakarta.jms` trong cùng chương trình**.
+This is an **API snippet** for comparison; place it in a method with `throws jakarta.jms.JMSException` and add shutdown/supervisor logic like the Classic version. When the broker permits unauthenticated access, `factory.createConnection()` can be used; if authentication is enabled, pass valid credentials. **Do not mix `javax.jms` and `jakarta.jms` in the same program**.
 
-Ở Artemis, một consumer async vẫn có thể thấy message thuộc queue do **ANYCAST** route. Nếu cùng address có nhiều queue hoặc cả `ANYCAST` và `MULTICAST`, phải kiểm tra message thực sự được route đến queue nào; listener không quyết định routing type. Khi `onMessage()` thất bại, redelivery/DLQ phụ thuộc `address-settings` và chính sách client/broker, không phụ thuộc việc bạn dùng callback hay `receive()`.
+In Artemis, an async consumer can still see messages belonging to a queue routed via **ANYCAST**. If an address has multiple queues or both `ANYCAST` and `MULTICAST`, verify which queue actually receives the messages; the listener does not determine routing type. When `onMessage()` fails, redelivery/DLQ depends on `address-settings` and client/broker policy, regardless of whether you use callbacks or `receive()`.
 
-## 10. Chẩn đoán consumer listener không hoạt động
+## 10. Troubleshooting an Inactive Consumer Listener
 
-| Hiện tượng | Kiểm tra đầu tiên | Giải thích thường gặp |
+| Symptom | First check | Common explanation |
 |---|---|---|
-| Đã `setMessageListener` nhưng không có callback | Đã `connection.start()` chưa? | Consumer đăng ký xong nhưng connection vẫn stopped. |
-| Có log `LISTENER_READY` nhưng không nhận | Đúng queue, quyền consume, selector, có message phù hợp không? | Không phải mọi message gửi tới broker đều thuộc consumer này. |
-| Một message chỉ được một trong nhiều consumer nhận | Các consumer cùng đọc một queue? | Competing consumers chia nhau message; không phải fan-out. |
-| Callback chỉ xử lý một message rất lâu | Thread đang block trong handler/REST/DB? | Các delivery tiếp theo trên cùng session bị tuần tự hóa. |
-| Consumer ngừng khi main kết thúc | Main đã đóng connection hoặc process kết thúc? | `setMessageListener` không tự giữ process sống. |
-| Sau restart thấy xử lý trùng | Message đã xử lý side effect nhưng chưa ack/commit? | Redelivery là hành vi cần dự kiến và xử lý idempotent. |
-| `stop()` dường như bị treo | Có callback đang chạy hoặc bị block? Có gọi stop bên trong callback không? | Stop cần đợi listener đang chạy; có nguy cơ deadlock nếu gọi sai thread. |
-| Browser thấy message nhưng listener không nhận | Selector, routing, message có đang in-flight cho consumer khác không? | Browse và dispatch có trạng thái/điều kiện khác nhau. |
-| Thêm 5 consumer nhưng throughput vẫn không tăng | Có dùng chung một `Session` hay downstream bị nghẽn? | Chia session độc lập; đo latency và tài nguyên. |
-| Handler báo lỗi nhưng message “biến mất” | Mode `AUTO_ACKNOWLEDGE` và nhánh catch có return bình thường? | Provider có thể coi callback đã thành công. |
-| Khi broker lỗi, callback không được gọi ngay | Timeout/network detection/failover config thế nào? | `ExceptionListener` không phải health probe tức thời cho mọi lỗi. |
+| `setMessageListener` called, no callbacks | Has `connection.start()` been called? | Consumer registered, but connection is still stopped. |
+| `LISTENER_READY` logged, nothing received | Correct queue, consume permission, selector, matching messages? | Not every message sent to the broker belongs to this consumer. |
+| A message is only received by one of several consumers | Are the consumers reading the same queue? | Competing consumers split messages; it is not fan-out. |
+| Callback takes very long per message | Is the thread blocked in handler/REST/DB? | Subsequent deliveries on the same session are serialized. |
+| Consumer stops right as main exits | Did main close the connection or exit the process? | `setMessageListener` does not keep the process alive on its own. |
+| Duplicate processing observed after restart | Message executed side effects before ack/commit? | Redelivery is expected behavior and requires idempotency. |
+| `stop()` appears to hang | Is a callback running or blocked? Was stop called inside callback? | Stop waits for active listeners; calling from the wrong thread risks deadlock. |
+| Browser sees messages, listener receives none | Selector, routing, or messages in-flight to another consumer? | Browsing and dispatch have different states/conditions. |
+| Added 5 consumers but throughput did not increase | Sharing a single `Session` or downstream bottleneck? | Split into independent sessions; measure latency and resources. |
+| Handler errors out, yet message "disappears" | `AUTO_ACKNOWLEDGE` mode with catch returning normally? | Provider may consider the callback successful. |
+| Callback not notified immediately on broker failure | What are timeout/network detection/failover settings? | `ExceptionListener` is not an instant health probe for all failures. |
 
-### 10.1. Các metric theo vòng đời
+### 10.1. Lifecycle Metrics
 
-Một consumer service nên ghi nhận các số liệu giúp giải thích trạng thái:
+A consumer service should record metrics that explain its state:
 
-1. **Readiness / connection state:** đang running, stopped, unhealthy, reconnecting; thời điểm đổi trạng thái.
-2. **Consumer/session count:** bao nhiêu session và consumer thực sự đang tồn tại.
-3. **Active callback count và processing latency:** callback nào đang bận quá lâu, bao nhiêu message đã hoàn tất nghiệp vụ.
-4. **Ack/commit success, rollback, redelivery, DLQ/quarantine:** phân biệt delivery khỏi hoàn tất.
-5. **Queue pending, delivering/in-flight và age:** broker còn backlog hay provider đã dispatch cho consumer nhưng ứng dụng chưa xử lý?
+1. **Readiness / connection state:** running, stopped, unhealthy, reconnecting; state transition timestamps.
+2. **Consumer/session count:** how many sessions and consumers actually exist.
+3. **Active callback count and processing latency:** which callbacks are stuck too long, how many messages completed business logic.
+4. **Ack/commit success, rollback, redelivery, DLQ/quarantine:** separate delivery from completion.
+5. **Queue pending, delivering/in-flight, and age:** does the broker have a backlog, or has the provider dispatched to consumers that haven't finished processing?
 
-Ví dụ **consumer count = 1** không có nghĩa xử lý tiến triển; callback có thể treo trong một HTTP call. **Pending count = 0** cũng chưa chắc mọi message đã xử lý xong nếu broker/provider đang giữ các message in-flight.
+For example, **consumer count = 1** does not mean processing is progressing; the callback might be stuck in an HTTP call. **Pending count = 0** also does not guarantee all messages are done if the broker/provider holds in-flight messages.
 
-## 11. Bài tập thực hành và câu hỏi đánh giá
+## 11. Practice Exercises and Review Questions
 
-**Bài 1 — Sửa thiếu `start()`.** Một chương trình tạo connection, session, consumer, gắn listener rồi ngủ 30 giây, không gọi `connection.start()`. Producer gửi hai message nhưng callback không chạy. Hãy bổ sung `connection.start()` **sau khi đăng ký listener**, trước khi thread quản lý bắt đầu chờ, rồi thử lại. Queue có thể vẫn giữ message trong lúc connection stopped.
+**Exercise 1 — Fixing a missing `start()`.** A program creates a connection, session, consumer, attaches a listener, and sleeps 30 seconds without calling `connection.start()`. A producer sends two messages, but the callback never runs. Add `connection.start()` **after registering the listener** and before the management thread begins waiting, then retest. The queue can retain messages while the connection is stopped.
 
-**Bài 2 — Xác nhận phạm vi của `CLIENT_ACKNOWLEDGE`.** Một session có hai consumer và nhận M1 rồi M2. Nếu M1 chưa xử lý xong nhưng ứng dụng gọi `M2.acknowledge()`, rủi ro là gì? **Đáp án:** JMS CLIENT_ACKNOWLEDGE có thể xác nhận toàn bộ message đã tiêu thụ trên session, kể cả M1. Cần thiết kế ranh giới session, xử lý tuần tự hoặc transaction phù hợp.
+**Exercise 2 — Confirming the scope of `CLIENT_ACKNOWLEDGE`.** A session has two consumers and receives M1 then M2. If M1 has not finished processing yet the application calls `M2.acknowledge()`, what is the risk? **Answer:** JMS `CLIENT_ACKNOWLEDGE` can acknowledge all messages consumed on the session, including M1. Design proper session boundaries, sequential processing, or transactions.
 
-**Bài 3 — Shutdown đang có callback chậm.** Handler đang gọi REST API và bị block, thread quản lý gọi `connection.stop()`. Điều gì quyết định thời gian stop? **Đáp án:** Stop chờ callback đang chạy hoàn tất; timeout/cancellation của nghiệp vụ quyết định callback có trả về kịp không. Không gọi stop trực tiếp từ callback, không mong stop hủy ngay thao tác I/O đang block.
+**Exercise 3 — Shutdown with a slow callback.** A handler is making a REST API call and blocks; the management thread calls `connection.stop()`. What determines how long stop takes? **Answer:** Stop waits for executing callbacks to complete; business timeouts/cancellations determine whether the callback returns promptly. Do not call stop directly from the callback, and do not expect stop to immediately abort blocking I/O.
 
-**Bài 4 — Tăng concurrency.** Một session có ba consumers nhưng throughput chưa tăng. Hãy chuyển sang ba session/consumer độc lập và đo active callbacks. **Đáp án kỳ vọng:** Provider có thể xử lý đồng thời các session; ranh giới ack/transaction tách biệt. Thứ tự xử lý hoàn tất có thể thay đổi nên vẫn cần idempotency.
+**Exercise 4 — Scaling concurrency.** One session has three consumers, yet throughput hasn't improved. Switch to three independent sessions/consumers and measure active callbacks. **Expected answer:** The provider can process sessions concurrently; ack/transaction boundaries are isolated. Business completion order may vary, so idempotency remains necessary.
 
-**Bài 5 — Sai loại lỗi.** `onMessage()` gọi database và nhận lỗi validation của payload. Có nên đợi `ExceptionListener` để phục hồi không? **Đáp án:** Không. `ExceptionListener` liên quan đến lỗi connection bất đồng bộ; validation là lỗi nghiệp vụ trong handler. Phải có nhánh xử lý/rejection riêng.
+**Exercise 5 — Wrong error category.** `onMessage()` calls the database and hits a payload validation error. Should you wait for `ExceptionListener` to recover? **Answer:** No. `ExceptionListener` relates to asynchronous connection failures; validation is a business error inside the handler. You need dedicated error handling/rejection paths.
 
-**Bài 6 — Queue và durable topic khi shutdown.** Đóng listener trên một durable topic subscription rồi khởi động lại với cùng client ID/name. Có cần tạo subscription mới không? **Đáp án:** Có thể dùng lại durable subscription đã đăng ký; đóng consumer không đồng nghĩa unsubscribe. Nếu thay identity hoặc đã xóa subscription, backlog cũ không tự chuyển sang danh tính mới.
+**Exercise 6 — Queue vs. durable topic on shutdown.** Close a listener on a durable topic subscription and restart with the same client ID/name. Do you need to recreate a new subscription? **Answer:** You can reuse the already registered durable subscription; closing the consumer is not unsubscribing. If you change the identity or delete the subscription, old backlog does not automatically transfer to the new identity.
 
-**Bài 7 — Giới hạn demo.** Gửi `BAD_PAYLOAD` vào queue lab, handler phát tín hiệu dừng và không ack. Chạy lại listener, message có thể đến lần nữa. **Giải pháp thiết kế:** phân biệt lỗi tạm thời với lỗi vĩnh viễn; dùng retry có giới hạn, DLQ/quarantine và xử lý thủ công. Không coi việc tự khởi động lại worker là cách sửa payload sai.
+**Exercise 7 — Demo limitation.** Send `BAD_PAYLOAD` to the lab queue; the handler signals stop and does not ack. Restart the listener, and the message may arrive again. **Design solution:** distinguish transient errors from permanent ones; use bounded retries, DLQ/quarantine, and manual remediation. Do not treat restarting the worker as a fix for bad payloads.
 
-## 12. Ghi nhớ áp dụng
+## 12. Key Takeaways
 
-Với **`MessageListener`**, consumer nhận bất đồng bộ nhưng **vòng đời do ứng dụng quản lý**: tạo connection/session/consumer → gắn callback → `start()` → xử lý và ack/commit có chủ đích → `stop()` từ thread quản lý → đóng consumer/session/connection. Không gọi các thao tác dừng/đóng connection từ `onMessage()` và không chia `Session` cho các thread thực thi JMS đồng thời.
+With **`MessageListener`**, the consumer receives asynchronously while **the application manages the lifecycle**: create connection/session/consumer → attach callback → `start()` → process and ack/commit intentionally → `stop()` from management thread → close consumer/session/connection. Do not call connection stop/close operations from `onMessage()`, and do not share a `Session` across threads performing concurrent JMS operations.
 
-Muốn tăng throughput, tăng **số session/consumer độc lập** và đo khả năng của downstream. Muốn không mất hoặc xử lý trùng nghiệp vụ, cần acknowledgment/transaction phù hợp và idempotency. Khi chuyển giữa **ActiveMQ Classic** và **Artemis**, cùng mô hình callback/lifecycle của JMS vẫn hữu ích, nhưng phải đồng bộ dependency, namespace `javax.jms`/`jakarta.jms`, cấu hình queue/routing và chính sách redelivery của broker tương ứng.
+To increase throughput, increase **the number of independent sessions/consumers** and measure downstream capacity. To prevent lost or duplicated business work, use proper acknowledgment/transactions and idempotency. When moving between **ActiveMQ Classic** and **Artemis**, the same JMS callback/lifecycle model still applies, but you must align dependencies, `javax.jms`/`jakarta.jms` namespaces, queue/routing configuration, and broker redelivery policies.

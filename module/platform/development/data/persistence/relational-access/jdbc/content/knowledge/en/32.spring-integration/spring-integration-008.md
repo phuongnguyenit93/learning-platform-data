@@ -1,16 +1,16 @@
-# Chuyển SQLException thành hệ thống ngoại lệ truy cập dữ liệu trong Spring
+# Translating SQLException into Spring's Data Access Exception Hierarchy
 
-Trong JDBC thuần, phần lớn lỗi truy cập cơ sở dữ liệu được báo qua ngoại lệ kiểm tra **`java.sql.SQLException`**. Khi viết DAO, ứng dụng phải quyết định: nên truyền nguyên ngoại lệ này lên service, tự đọc `SQLState`/mã lỗi của DBMS, hay chuyển thành một dạng lỗi có ý nghĩa nhất quán hơn? Nếu mỗi DAO tự xử lý theo chuỗi thông báo của driver, mã sẽ khó bảo trì và đổi hệ quản trị cơ sở dữ liệu rất dễ phát sinh lỗi.
+In plain JDBC, most database access errors are reported via the checked exception **`java.sql.SQLException`**. When writing a DAO, the application must decide: propagate this exception directly to the service, inspect `SQLState`/DBMS error codes manually, or convert it into a more consistent error representation? If every DAO parses driver-specific message strings on its own, code becomes brittle and switching databases easily introduces bugs.
 
-**Spring JDBC** giải quyết một phần vấn đề bằng cơ chế **exception translation**: chuyển các `SQLException` từ thao tác JDBC thành những ngoại lệ thuộc họ **`org.springframework.dao.DataAccessException`**. Nhờ đó, tầng gọi có thể xử lý theo nhóm lỗi như vi phạm ràng buộc dữ liệu, cú pháp SQL, mất kết nối, xung đột khóa hoặc timeout mà không phải hiểu mọi mã lỗi riêng của PostgreSQL, MySQL, SQL Server hay Oracle.
+**Spring JDBC** addresses part of this problem with **exception translation**: converting `SQLException`s from JDBC operations into exceptions belonging to the **`org.springframework.dao.DataAccessException`** hierarchy. Callers can then handle error categories such as constraint violations, SQL syntax mistakes, lost connections, lock conflicts, or timeouts without knowing every vendor-specific code of PostgreSQL, MySQL, SQL Server, or Oracle.
 
-Bài này thuộc chương **Tích hợp Spring** trong module **JDBC**. Ta sẽ tìm hiểu mối liên hệ giữa `SQLException` và `DataAccessException`; cách `JdbcTemplate`, `NamedParameterJdbcTemplate` và `SQLExceptionTranslator` hoạt động; cách đặt ranh giới `@Transactional`; cách xử lý và kiểm thử ngoại lệ mà không che mất lỗi thực tế.
+This lesson belongs to the **Spring Integration** chapter of the **JDBC** module. We will explore the relationship between `SQLException` and `DataAccessException`; how `JdbcTemplate`, `NamedParameterJdbcTemplate`, and `SQLExceptionTranslator` work; how to set `@Transactional` boundaries; and how to handle and test exceptions without masking real failures.
 
-> **Nguyên tắc cốt lõi:** Spring giúp **phân loại và truyền lỗi** theo một API nhất quán hơn, nhưng **không sửa SQL sai, không tự rollback mọi giao dịch nếu transaction chưa được cấu hình, và không bảo đảm một mã lỗi của mọi driver luôn được dịch thành cùng một lớp con**. Luôn kiểm chứng hành vi với DBMS/driver thực tế.
+> **Core principle:** Spring helps **classify and propagate errors** through a consistent API, yet **does not fix invalid SQL, does not roll back transactions if transaction management is unconfigured, and does not guarantee a given driver error code always maps to the exact same subclass**. Always verify behavior against your actual DBMS and driver.
 
-## 1. Bài toán với SQLException trong JDBC thuần
+## 1. The Problem with SQLException in Plain JDBC
 
-Giả sử cơ sở dữ liệu có bảng sản phẩm:
+Suppose the database has a product table:
 
 ```sql
 CREATE TABLE product (
@@ -22,7 +22,7 @@ CREATE TABLE product (
 );
 ```
 
-Khi chèn một `sku` đã tồn tại, DBMS sẽ từ chối thao tác vì ràng buộc `UNIQUE`. Trong JDBC thuần, có thể nhận `SQLIntegrityConstraintViolationException`, một `SQLException` khác với `SQLState` hoặc vendor error code tương ứng, tùy driver và tình huống.
+When inserting a `sku` that already exists, the DBMS rejects the operation due to the `UNIQUE` constraint. In plain JDBC, you might receive `SQLIntegrityConstraintViolationException` or another `SQLException` carrying a `SQLState` or vendor error code, depending on the driver and scenario.
 
 ```java
 import java.sql.Connection;
@@ -57,11 +57,11 @@ public final class RawProductDao {
 }
 ```
 
-Tầng gọi có thể kiểm tra:
+Callers can inspect:
 
 ```java
 try {
-    rawDao.insert(101L, "BOOK-A", "Sách JDBC");
+    rawDao.insert(101L, "BOOK-A", "JDBC Book");
 } catch (SQLException ex) {
     System.out.println("SQLState: " + ex.getSQLState());
     System.out.println("Vendor code: " + ex.getErrorCode());
@@ -69,126 +69,126 @@ try {
 }
 ```
 
-Các thuộc tính này hữu ích để chẩn đoán, nhưng **không phải hợp đồng nghiệp vụ ổn định** cho mọi DBMS. Cùng loại vi phạm `UNIQUE` có thể có mã vendor khác nhau; cùng một SQLState lớp `23` có thể đại diện cho nhiều dạng vi phạm ràng buộc, không chỉ khóa trùng.
+These attributes help diagnostics, yet **are not a stable business contract** across all DBMSs. The same `UNIQUE` violation can have different vendor codes; the same `SQLState` class `23` covers several integrity violations, not exclusively duplicate keys.
 
-**Không nên** suy luận lỗi bằng cách tìm chuỗi như `"duplicate"`, `"unique"` hoặc tên index trong `ex.getMessage()`. Thông điệp có thể thay đổi theo driver, phiên bản, ngôn ngữ và cách DBMS xây lỗi.
+**Never** infer errors by searching substrings like `"duplicate"`, `"unique"`, or index names inside `ex.getMessage()`. Messages change across drivers, versions, locales, and DBMS formatting.
 
-## 2. DataAccessException là gì?
+## 2. What Is DataAccessException?
 
-`DataAccessException` là **lớp cơ sở** của hệ thống ngoại lệ truy cập dữ liệu trong Spring. Đây là **runtime exception** (*unchecked exception*), không bắt buộc phải khai báo `throws` trong chữ ký phương thức Java.
+`DataAccessException` is the **base class** of Spring's data access exception hierarchy. It is a **runtime exception** (*unchecked exception*), not requiring `throws` declarations in Java method signatures.
 
-Các lớp con mô tả những nhóm lỗi phổ biến:
+Subclasses describe common error categories:
 
-| Nhóm / lớp Spring | Ví dụ tình huống | Lưu ý |
+| Spring Group / Class | Example Situation | Notes |
 |---|---|---|
-| `DataIntegrityViolationException` | Vi phạm `UNIQUE`, `FOREIGN KEY`, `CHECK` hoặc `NOT NULL`. | Nhóm tương đối rộng; không có nghĩa cứ thuộc nhóm này là khóa trùng. |
-| `DuplicateKeyException` | Khóa chính hoặc ràng buộc duy nhất bị trùng **khi translator nhận diện được**. | Là một lớp con của `DataIntegrityViolationException`. |
-| `BadSqlGrammarException` | Cú pháp SQL hoặc đối tượng SQL sai theo kết quả phân loại của Spring. | Tên lớp có thể bao trùm cả lỗi dùng đối tượng SQL; không chỉ thiếu dấu phẩy. |
-| `DataAccessResourceFailureException` | Nguồn truy cập dữ liệu không khả dụng. | Nguyên nhân có thể là DBMS, mạng, xác thực hoặc cấu hình. |
-| `CannotGetJdbcConnectionException` | Không lấy được kết nối JDBC trong một số đường đi của Spring. | Không đồng nghĩa truy vấn đã chạy rồi bị timeout. |
-| `CannotAcquireLockException` | Không lấy được khóa trong tình huống được driver/Spring nhận diện. | Cần hiểu trạng thái transaction trước khi retry. |
-| `CannotSerializeTransactionException` | Transaction không thể được serialize theo ngữ nghĩa DBMS. | Có thể cần chạy lại toàn bộ transaction. |
-| `QueryTimeoutException` | Thao tác truy cập dữ liệu vượt timeout và được translator phân loại. | Không bảo đảm mọi query timeout của mọi driver đều thành lớp này. |
-| `UncategorizedSQLException` | Spring không phân loại được một `SQLException` theo các nhóm đã biết. | Lỗi gốc vẫn cần được giữ để chẩn đoán. |
+| `DataIntegrityViolationException` | `UNIQUE`, `FOREIGN KEY`, `CHECK`, or `NOT NULL` violation | Relatively broad group; membership does not guarantee a duplicate key |
+| `DuplicateKeyException` | Primary key or unique constraint collision **when recognized by translator** | A subclass of `DataIntegrityViolationException` |
+| `BadSqlGrammarException` | Invalid SQL syntax or missing/invalid SQL object per Spring classification | May cover bad SQL object references, not just missing commas |
+| `DataAccessResourceFailureException` | Data access resource unavailable | Root cause may be DBMS, network, auth, or configuration |
+| `CannotGetJdbcConnectionException` | Failed to obtain JDBC connection in Spring code paths | Does not mean a query ran and timed out |
+| `CannotAcquireLockException` | Failed to acquire a lock when recognized by driver/Spring | Check transaction state before retrying |
+| `CannotSerializeTransactionException` | Transaction could not serialize per DBMS semantics | May require rerunning the entire transaction |
+| `QueryTimeoutException` | Data access operation timed out when classified by translator | Not guaranteed that every driver query timeout maps here |
+| `UncategorizedSQLException` | Spring could not classify an `SQLException` into known categories | Original error must still be preserved for diagnostics |
 
-Ví dụ quan hệ thừa kế ở một phần của hệ thống:
+Example inheritance across part of the hierarchy:
 
 ```text
 RuntimeException
   └─ org.springframework.dao.DataAccessException
        ├─ TransientDataAccessException
-       │    ├─ CannotAcquireLockException (qua nhóm concurrency)
+       │    ├─ CannotAcquireLockException (via concurrency group)
        │    └─ QueryTimeoutException
        ├─ NonTransientDataAccessException
        │    ├─ DataIntegrityViolationException
        │    │    └─ DuplicateKeyException
-       │    ├─ BadSqlGrammarException (qua nhóm invalid resource usage)
+       │    ├─ BadSqlGrammarException (via invalid resource usage group)
        │    └─ DataAccessResourceFailureException
        ├─ RecoverableDataAccessException
        └─ UncategorizedDataAccessException
             └─ UncategorizedSQLException
 ```
 
-Đây là **sơ đồ khái quát**, lược bỏ một số lớp trung gian và nhiều lớp con khác; không dùng nó làm tài liệu liệt kê đầy đủ hệ phân cấp Spring ở mọi phiên bản.
+This is a **conceptual overview**, omitting several intermediate classes and many subclasses; do not treat it as an exhaustive reference of Spring's hierarchy across all versions.
 
-### “Transient” có phải luôn retry được không?
+### Is “Transient” Always Safe to Retry?
 
-Không. Spring dùng các nhóm:
+No. Spring groups errors into:
 
-- **`TransientDataAccessException`:** lỗi được phân loại là có khả năng thành công nếu thử lại **sau một điều kiện thay đổi**, chẳng hạn tranh chấp tài nguyên.
-- **`NonTransientDataAccessException`:** thường cần sửa dữ liệu, SQL, schema hoặc cấu hình thay vì lặp lại y nguyên thao tác.
-- **`RecoverableDataAccessException`:** có khả năng phục hồi nếu ứng dụng thực hiện **bước khôi phục bổ sung**.
-- **`UncategorizedDataAccessException`:** Spring không xác định được nhóm cụ thể.
+- **`TransientDataAccessException`:** errors classified as potentially succeeding if retried **after a transient condition clears**, such as resource contention.
+- **`NonTransientDataAccessException`:** generally requires fixing data, SQL, schema, or configuration rather than repeating the exact same operation.
+- **`RecoverableDataAccessException`:** potentially recoverable if the application performs an **additional recovery step**.
+- **`UncategorizedDataAccessException`:** Spring could not identify a specific category.
 
-Đây là **tín hiệu để xây chính sách**, không phải cam kết retry an toàn. Đặc biệt, một câu `INSERT` có thể đã tạo tác động trước khi mất kết nối hoặc phản hồi `commit()` bị mất. Quyết định retry còn cần idempotency, trạng thái transaction và deadline.
+These are **signals for designing policies**, not guarantees of safe retries. Notably, an `INSERT` might already have taken effect before a connection drop or lost `commit()` response. Retry decisions also require idempotency, transaction state, and deadlines.
 
-## 3. Luồng dịch lỗi của Spring JDBC
+## 3. Spring JDBC's Error Translation Flow
 
-Với `JdbcTemplate`, ứng dụng giao việc quản lý statement/connection và thực thi câu SQL cho Spring. Khi một thao tác JDBC tạo `SQLException`, Spring dùng một **`SQLExceptionTranslator`** để chuyển sang một `DataAccessException` phù hợp trước khi ngoại lệ thoát ra tầng gọi.
+With `JdbcTemplate`, the application delegates connection/statement management and SQL execution to Spring. Whenever a JDBC call raises `SQLException`, Spring uses a **`SQLExceptionTranslator`** to convert it into an appropriate `DataAccessException` before the exception reaches the caller.
 
 ```mermaid
 flowchart TD
-    A["Service gọi JdbcTemplate.update / query"] --> B["JdbcTemplate mượn Connection và tạo Statement"]
-    B --> C["JDBC driver chạy SQL"]
-    C --> D{"Kết quả?"}
-    D -->|Thành công| E["Trả dữ liệu hoặc update count"]
+    A["Service calls JdbcTemplate.update / query"] --> B["JdbcTemplate borrows Connection and creates Statement"]
+    B --> C["JDBC driver executes SQL"]
+    C --> D{"Outcome?"}
+    D -->|Success| E["Returns data or update count"]
     D -->|SQLException| F["SQLExceptionTranslator"]
-    F --> G["Phân loại theo subclass / vendor code / SQLState"]
-    G --> H["DataAccessException và các lớp con"]
+    F --> G["Classifies by subclass / vendor code / SQLState"]
+    G --> H["DataAccessException and subclasses"]
     H --> I["Service, @Transactional, API layer"]
-    I --> J["Rollback / thông báo nghiệp vụ / ghi log / retry có kiểm soát"]
+    I --> J["Rollback / business error / logging / controlled retry"]
 ```
 
-**Điều được chuẩn hóa:** service có thể xử lý nhóm ngoại lệ Spring mà không tự phân tích mọi chuỗi thông báo của driver.
+**What is standardized:** the service can handle Spring exception categories without parsing every driver's message strings manually.
 
-**Điều chưa được chuẩn hóa hoàn toàn:** mã lỗi DBMS, khả năng phân loại một lỗi đặc thù, cách DBMS xử lý transaction sau lỗi và hành vi khi mất kết nối đúng lúc `commit()`.
+**What is not completely standardized:** DBMS error codes, whether a specialized failure is recognized, how the DBMS treats the transaction after an error, and behavior when connectivity drops during `commit()`.
 
-### Vì sao DataAccessException là unchecked?
+### Why Is DataAccessException Unchecked?
 
-Với JDBC thuần:
+In plain JDBC:
 
 ```java
 Product findById(long id) throws SQLException;
 ```
 
-Với Spring `JdbcTemplate`, Repository có thể khai báo:
+With Spring `JdbcTemplate`, a Repository can declare:
 
 ```java
 Product findById(long id);
 ```
 
-Khi dữ liệu không tồn tại, phải thiết kế kết quả vắng mặt rõ ràng; khi DB có lỗi, phương thức có thể ném `DataAccessException` dù không khai báo `throws`.
+When data does not exist, model the absent result explicitly; when the DB fails, the method can throw `DataAccessException` without declaring `throws`.
 
-Ưu điểm là tầng service không phải truyền `SQLException` qua mọi giao diện. Nhưng unchecked exception **không có nghĩa được phép bỏ qua**. Nếu xử lý lỗi ở ranh giới API hoặc transaction, vẫn phải phân loại, rollback và phản hồi phù hợp.
+The advantage is avoiding `throws SQLException` pollution across every service interface. Still, unchecked exceptions **never mean errors can be ignored**. When handling errors at API or transaction boundaries, you must still classify, roll back, and respond appropriately.
 
-## 4. Spring JDBC không xóa vai trò của JDBC chuẩn
+## 4. Spring JDBC Does Not Eliminate Standard JDBC's Role
 
-`JdbcTemplate` xây dựng trên các API JDBC. Nó vẫn thực hiện những công việc cơ bản:
+`JdbcTemplate` builds on JDBC APIs. It still performs the core steps:
 
-1. Lấy `Connection` từ `DataSource`, theo cơ chế quản lý tài nguyên/transaction của Spring.
-2. Tạo `PreparedStatement` khi có tham số.
-3. Bind giá trị vào `?`.
-4. Gọi `executeQuery()` hoặc `executeUpdate()`.
-5. Dùng `ResultSet` để ánh xạ giá trị thành đối tượng Java.
-6. Đóng `ResultSet`, `Statement` và trả/giải phóng connection đúng ngữ cảnh.
-7. Chuyển những `SQLException` thích hợp thành `DataAccessException`.
+1. Acquires a `Connection` from `DataSource` via Spring's resource/transaction management.
+2. Creates a `PreparedStatement` when parameters are present.
+3. Binds values to `?`.
+4. Calls `executeQuery()` or `executeUpdate()`.
+5. Reads `ResultSet` to map rows into Java objects.
+6. Closes `ResultSet`, `Statement`, and releases the connection properly by context.
+7. Translates eligible `SQLException`s into `DataAccessException`.
 
-| JDBC thuần | Spring JDBC |
+| Plain JDBC | Spring JDBC |
 |---|---|
-| `Connection connection = dataSource.getConnection()` | `JdbcTemplate` lấy/giải phóng kết nối qua hạ tầng Spring. |
-| `PreparedStatement ps = connection.prepareStatement(sql)` | `jdbcTemplate.query/update(...)` tạo và dùng statement. |
-| `ps.setString(1, sku)` | `jdbcTemplate.query(sql, rowMapper, sku)` bind tham số. |
-| `ResultSet rs = ps.executeQuery()` | `RowMapper<T>` đọc hàng hiện tại. |
-| `try-with-resources` đóng cursor/connection | Template quản lý tài nguyên trong callback/operation. |
-| `catch (SQLException ex)` | Ngoại lệ thường được chuyển thành `DataAccessException`. |
+| `Connection connection = dataSource.getConnection()` | `JdbcTemplate` acquires/releases connections through Spring infrastructure. |
+| `PreparedStatement ps = connection.prepareStatement(sql)` | `jdbcTemplate.query/update(...)` creates and manages statements. |
+| `ps.setString(1, sku)` | `jdbcTemplate.query(sql, rowMapper, sku)` binds parameters. |
+| `ResultSet rs = ps.executeQuery()` | `RowMapper<T>` reads the current row. |
+| `try-with-resources` closes cursor/connection | Template manages resources within callbacks/operations. |
+| `catch (SQLException ex)` | Exceptions are typically translated to `DataAccessException`. |
 
-Không nên hiểu rằng `JdbcTemplate` “tự động tối ưu mọi SQL”. Projection, chỉ mục, thứ tự placeholder, fetch size, batching, transaction và tính đúng đắn của dữ liệu vẫn là trách nhiệm của thiết kế ứng dụng.
+Never assume `JdbcTemplate` “automatically optimizes all SQL.” Projections, indexes, placeholder order, fetch sizes, batching, transactions, and data correctness remain application design responsibilities.
 
-## 5. Ví dụ Spring JDBC với JdbcTemplate
+## 5. Spring JDBC Example with JdbcTemplate
 
-Để dùng ví dụ này, dự án cần Spring JDBC cùng JDBC driver thích hợp và một `DataSource` đã được cấu hình. Trong Spring Boot, `spring-boot-starter-jdbc` thường cung cấp các thành phần liên quan và auto-configuration khi đủ điều kiện. Với Spring Framework thuần, ứng dụng phải đăng ký bean, DataSource và transaction manager theo nhu cầu.
+To run this example, the project needs Spring JDBC, a matching JDBC driver, and a configured `DataSource`. In Spring Boot, `spring-boot-starter-jdbc` provides the relevant components and auto-configuration when conditions are met. In plain Spring Framework, register beans, `DataSource`, and a transaction manager manually.
 
-Giả sử bảng `product` ở phần 1 và dữ liệu có `sku` duy nhất. Mô hình Java dùng cho ví dụ:
+Assume the `product` table from section 1 with unique `sku` values. Java model for the example:
 
 ```java
 import java.math.BigDecimal;
@@ -219,9 +219,9 @@ public final class Product {
 }
 ```
 
-Trong ứng dụng thật, thêm validation của nghiệp vụ và giới hạn giá trị phù hợp với schema. Việc chuyển SQLException không thay thế kiểm tra giá không âm hoặc độ dài SKU trước khi ghi.
+In real applications, add business validation and range checks matching the schema. `SQLException` translation does not replace checking non-negative prices or SKU lengths before writing.
 
-### Repository dùng JdbcTemplate
+### Repository Using JdbcTemplate
 
 ```java
 import java.math.BigDecimal;
@@ -280,7 +280,7 @@ public final class JdbcProductRepository {
 
         if (changed != 1) {
             throw new IllegalStateException(
-                    "INSERT không tác động đúng một hàng");
+                    "INSERT did not affect exactly one row");
         }
     }
 
@@ -294,34 +294,34 @@ public final class JdbcProductRepository {
 }
 ```
 
-Code dùng `@Repository` để khai báo thành phần thuộc tầng truy cập dữ liệu. Với Spring, `RowMapper` là interface thuộc `org.springframework.jdbc.core.RowMapper<T>`; nó nhận hàng hiện tại và số thứ tự hàng, rồi tạo đối tượng. `JdbcTemplate` sở hữu việc gọi `rs.next()`, đóng tài nguyên và dịch ngoại lệ JDBC.
+The code uses `@Repository` to mark the data-access bean. In Spring, `RowMapper` is `org.springframework.jdbc.core.RowMapper<T>`; it receives the current row and row number to instantiate an object. `JdbcTemplate` owns calling `rs.next()`, closing resources, and translating JDBC errors.
 
-**Lưu ý:** `findById` dùng `jdbc.query(...)` để trường hợp không có bản ghi trả `Optional.empty()`. Nếu dùng `queryForObject(...)`, Spring thường ném `EmptyResultDataAccessException` khi không có hàng; đây là ngoại lệ về **kỳ vọng số hàng**, không phải chứng cứ DBMS hỏng. Hãy chọn cách thể hiện “không tìm thấy” phù hợp với hợp đồng repository.
+**Note:** `findById` uses `jdbc.query(...)` so missing records return `Optional.empty()`. Using `queryForObject(...)` throws `EmptyResultDataAccessException` when no row matches—that is a **row-count expectation** error, not proof of DBMS failure. Pick the representation matching your repository contract.
 
-### Khi xảy ra lỗi UNIQUE
+### When a UNIQUE Violation Occurs
 
-Nếu hai `Product` có cùng `sku`, lời gọi `jdbc.update(...)` có thể ném:
+If two `Product`s share the same `sku`, `jdbc.update(...)` may throw:
 
-- `DuplicateKeyException` khi translator phân biệt được lỗi khóa trùng.
-- Hoặc `DataIntegrityViolationException` rộng hơn khi driver/translator chỉ xác định được vi phạm ràng buộc.
-- Trong trường hợp không phân loại được, có thể là `UncategorizedSQLException` hoặc một `DataAccessException` khác.
+- `DuplicateKeyException` when the translator recognizes duplicate-key failures.
+- Or the broader `DataIntegrityViolationException` when the driver/translator identifies only a constraint violation.
+- If unclassified, `UncategorizedSQLException` or another `DataAccessException`.
 
-Vì `DuplicateKeyException extends DataIntegrityViolationException`, mã nghiệp vụ có thể bắt nhóm rộng nếu chỉ cần nói “dữ liệu vi phạm ràng buộc”. **Không nên viết test portable bắt buộc mọi driver phải ném riêng `DuplicateKeyException`.**
+Since `DuplicateKeyException extends DataIntegrityViolationException`, business code can catch the broader parent if it simply needs “data constraint violated.” **Never write portable tests demanding every driver throw specifically `DuplicateKeyException`.**
 
-### Query lỗi cú pháp
+### Syntax Error Queries
 
-Một câu SQL như:
+An SQL statement such as:
 
 ```java
 jdbc.query("SELEC product_id FROM product",
         (rs, rowNum) -> rs.getLong(1));
 ```
 
-có thể gây `BadSqlGrammarException`, vì cú pháp `SELEC` sai. Spring vẫn giữ nguyên `SQLException` gốc làm nguyên nhân để phục vụ debug. Không sử dụng thông điệp chi tiết của DB làm câu trả lời trực tiếp cho người dùng cuối vì có thể lộ tên bảng, cột, query hoặc dữ liệu nội bộ.
+may trigger `BadSqlGrammarException` because `SELEC` is invalid syntax. Spring preserves the original `SQLException` as the cause for debugging. Never return detailed DB error messages directly to end users, as they can leak table names, column names, queries, or internal data.
 
-## 6. Cấu hình JdbcTemplate và NamedParameterJdbcTemplate
+## 6. Configuring JdbcTemplate and NamedParameterJdbcTemplate
 
-Trong cấu hình Spring Framework thuần, một bean `JdbcTemplate` có thể được tạo từ `DataSource`:
+In plain Spring Framework configuration, a `JdbcTemplate` bean can be created from `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -347,9 +347,9 @@ public class JdbcConfig {
 }
 ```
 
-Đoạn này **giả định DataSource đã có bean**. Với Spring Boot đã tự tạo `JdbcTemplate` và `NamedParameterJdbcTemplate`, thường không cần thêm hai bean trùng chức năng; kiểm tra auto-configuration của dự án trước khi viết cấu hình thủ công.
+This snippet **assumes a `DataSource` bean already exists**. When Spring Boot already auto-creates `JdbcTemplate` and `NamedParameterJdbcTemplate`, you usually do not add duplicate beans; check your project's auto-configuration before writing manual config.
 
-`NamedParameterJdbcTemplate` cho phép đặt tên tham số thay cho index:
+`NamedParameterJdbcTemplate` lets you name parameters instead of using positional indices:
 
 ```java
 import java.math.BigDecimal;
@@ -373,17 +373,17 @@ public static int updatePrice(
 }
 ```
 
-`NamedParameterJdbcTemplate` chuyển tên `:price`/`:id` thành tham số JDBC phù hợp và dựa vào hạ tầng `JdbcTemplate` để thực thi. Do đó, **cơ chế dịch `SQLException` thành `DataAccessException` cũng áp dụng**. Named parameters vẫn là **giá trị**, không thể dùng để tự thay tên bảng, cột hoặc cú pháp SQL tùy ý.
+`NamedParameterJdbcTemplate` translates `:price`/`:id` into positional JDBC parameters and delegates execution to `JdbcTemplate`. Therefore, **the same `SQLException`-to-`DataAccessException` translation applies**. Named parameters still represent **values** only—they cannot substitute table names, column names, or arbitrary SQL syntax.
 
-## 7. SQLExceptionTranslator: thành phần chịu trách nhiệm phân loại
+## 7. SQLExceptionTranslator: The Component Responsible for Classification
 
-Spring cung cấp interface:
+Spring provides the interface:
 
 ```java
 org.springframework.jdbc.support.SQLExceptionTranslator
 ```
 
-Ý tưởng chính của hợp đồng:
+Core contract:
 
 ```java
 DataAccessException translate(
@@ -393,39 +393,39 @@ DataAccessException translate(
 );
 ```
 
-`task` mô tả thao tác đang làm, `sql` là câu SQL liên quan, còn `exception` là lỗi JDBC gốc. Một translator **có thể trả `null`** khi nó không nhận diện được lỗi và muốn nhường cho translator khác trong chuỗi; khi gọi translator thủ công, phải có fallback phù hợp.
+`task` describes the operation, `sql` is the related SQL string, and `exception` is the original JDBC failure. A translator **may return `null`** when it does not recognize the error and wants to defer to another translator in a chain; when invoking a translator manually, always provide a fallback.
 
-Các chiến lược phổ biến trong Spring JDBC:
+Common strategies in Spring JDBC:
 
-| Translator | Cơ sở phân loại | Khi hữu ích? |
+| Translator | Classification Basis | When Useful? |
 |---|---|---|
-| `SQLExceptionSubclassTranslator` | Phân loại theo những lớp con chuẩn của `SQLException` và fallback khi cần. | Driver cung cấp đúng loại SQLException chuẩn JDBC. |
-| `SQLErrorCodeSQLExceptionTranslator` | Dùng mã lỗi **riêng của DBMS** và cấu hình mã lỗi tương ứng; có fallback. | Cần nhận diện các mã đặc thù như lỗi unique/deadlock của DBMS. |
-| `SQLStateSQLExceptionTranslator` | Dùng các ký tự lớp của `SQLState` theo quy tắc SQLState. | Fallback khi không có mã vendor hoặc subclass đủ đặc trưng. |
+| `SQLExceptionSubclassTranslator` | Classifies using standard `SQLException` subclasses with fallbacks as needed. | Driver throws accurate standard JDBC `SQLException` subclasses. |
+| `SQLErrorCodeSQLExceptionTranslator` | Uses **DBMS-specific vendor error codes** and configured code mappings, with fallback. | Needs recognition of DBMS-specific codes like unique/deadlock errors. |
+| `SQLStateSQLExceptionTranslator` | Inspects `SQLState` class prefixes per SQLState conventions. | Fallback when vendor codes or subclasses are insufficiently specific. |
 
-**Đừng cố ghi nhớ một thứ tự cố định cho mọi phiên bản Spring.** Các bản Spring Framework có thay đổi cách chọn translator mặc định; `JdbcTemplate` có thể dùng chiến lược dựa trên `SQLException` subclass, vendor error codes hoặc cấu hình translator được cung cấp. Muốn biết kết quả chắc chắn, kiểm tra cấu hình **của phiên bản Spring đang chạy**, driver và DBMS của ứng dụng.
+**Do not memorize a single fixed order across every Spring version.** Spring Framework versions have evolved default translator selection; `JdbcTemplate` may use strategies based on `SQLException` subclasses, vendor error codes, or a configured translator. To know the exact outcome, verify against **your running Spring version**, driver, and DBMS.
 
-### Mã SQLState và vendor code là nguồn dữ liệu, không phải hợp đồng API business
+### SQLState and Vendor Codes Are Diagnostic Data, Not a Business API Contract
 
-Các nhóm SQLState thường gặp:
+Common SQLState groups:
 
-| Tiền tố SQLState (khái quát) | Loại vấn đề |
+| SQLState Prefix (General) | Issue Category |
 |---|---|
-| `08` | Lỗi kết nối. |
-| `22` | Lỗi giá trị dữ liệu/ép kiểu. |
-| `23` | Vi phạm ràng buộc toàn vẹn. |
-| `40` | Transaction rollback/concurrency theo quy ước SQLState. |
-| `42` | Cú pháp SQL hoặc quy tắc truy cập đối tượng. |
+| `08` | Connection exception. |
+| `22` | Data value / cast exception. |
+| `23` | Integrity constraint violation. |
+| `40` | Transaction rollback / concurrency per SQLState convention. |
+| `42` | SQL syntax error or object access rule violation. |
 
-Driver có thể dùng mã SQLState cụ thể hoặc mã vendor riêng; một số lỗi xảy ra ngoài giai đoạn SQL nên không có SQLState hữu ích. **Không viết logic “`SQLState` bắt đầu `23` thì chắc chắn là duplicate key”**: còn nhiều ràng buộc khác như khóa ngoại, `CHECK` và `NOT NULL`.
+Drivers may supply specific SQLStates or proprietary vendor codes; errors outside the SQL phase may lack useful SQLStates. **Never write logic assuming “`SQLState` starting with `23` must be a duplicate key”**: that class covers foreign keys, `CHECK`, and `NOT NULL` constraints too.
 
-Khi cần chẩn đoán, Spring vẫn giữ ngoại lệ gốc. Có thể xem `DataAccessException.getCause()` hoặc `getMostSpecificCause()`, nhưng lớp ngoại lệ đã dịch mới nên là cơ sở điều khiển luồng ở phần lớn tầng ứng dụng.
+For diagnostics, Spring retains the original exception. You can inspect `DataAccessException.getCause()` or `getMostSpecificCause()`, while application control flow should rely primarily on the translated exception classes.
 
-## 8. Khi vẫn dùng JDBC thuần: dịch SQLException thủ công
+## 8. When Still Using Plain JDBC: Manual SQLException Translation
 
-Một ứng dụng có thể chưa thể chuyển toàn bộ DAO sang `JdbcTemplate`, nhưng vẫn muốn thống nhất hệ thống lỗi truy cập dữ liệu với Spring. Khi đó, có thể gọi `SQLExceptionTranslator` **trong adapter JDBC**.
+An application might not yet migrate every DAO to `JdbcTemplate`, yet still want uniform Spring data-access exceptions. In that case, call `SQLExceptionTranslator` **inside the JDBC adapter**.
 
-Ví dụ sau dùng `SQLExceptionSubclassTranslator` và fallback `UncategorizedSQLException`. Đây là một lựa chọn rõ ràng để minh họa API, không hàm ý nó là translator mặc định của mọi phiên bản Spring.
+The example below uses `SQLExceptionSubclassTranslator` with `UncategorizedSQLException` fallback. This explicit choice illustrates the API and does not imply it is the default translator across all Spring versions.
 
 ```java
 import java.math.BigDecimal;
@@ -480,16 +480,16 @@ public final class TranslatingProductDao {
 }
 ```
 
-Đoạn mã này cho thấy **hai lớp trách nhiệm**:
+This code highlights **two layers of responsibility**:
 
-- JDBC thuần vẫn yêu cầu `try-with-resources` để đóng `PreparedStatement` và `Connection`.
-- Translator thay đổi **hình thức ngoại lệ chuyển ra ngoài**, không thay thế transaction, constraint, phân loại nghiệp vụ hoặc quản lý vòng đời JDBC.
+- Plain JDBC still requires `try-with-resources` to close `PreparedStatement` and `Connection`.
+- The translator changes **the exception shape thrown outward**; it does not replace transactions, constraints, business classification, or JDBC lifecycle management.
 
-**Lưu ý đặc biệt khi có `@Transactional`:** nếu tự gọi `dataSource.getConnection()` trong mã thuần, bạn có thể nhận một kết nối **không tham gia transaction do Spring đang liên kết với thread**, tùy cấu hình. Khi cần dùng JDBC thủ công trong transaction Spring, hãy hiểu cách `DataSourceUtils.getConnection(...)`/`releaseConnection(...)` hoạt động hoặc dùng `JdbcTemplate` để được Spring quản lý kết nối đúng ngữ cảnh.
+**Special note for `@Transactional`:** calling `dataSource.getConnection()` in plain code may acquire a connection **not enrolled in Spring's thread-bound transaction**, depending on configuration. When manual JDBC must run inside a Spring transaction, use `DataSourceUtils.getConnection(...)`/`releaseConnection(...)` or prefer `JdbcTemplate` so Spring manages the connection appropriately.
 
-### Translator dựa trên vendor codes
+### Vendor-Code-Based Translator
 
-Khi cần nhận diện mã lỗi của DBMS:
+When DBMS vendor error codes must be recognized:
 
 ```java
 import javax.sql.DataSource;
@@ -500,44 +500,44 @@ SQLExceptionTranslator translator =
         new SQLErrorCodeSQLExceptionTranslator(dataSource);
 ```
 
-Đoạn trên minh họa việc tạo translator bằng `DataSource`; **chỉ riêng việc khởi tạo không đồng nghĩa mọi mã vendor đã được cấu hình đúng**. Hãy thử lỗi thực tế của DBMS, kiểm tra cách Spring nhận diện tên sản phẩm và fallback. Đừng phụ thuộc vào mã lỗi đã hardcode từ một DBMS khác.
+This illustrates instantiating the translator with a `DataSource`; **construction alone does not guarantee all vendor codes are mapped**. Test real DBMS errors, verify how Spring detects the database product name and fallback behavior, and never hardcode vendor codes from another DBMS.
 
-## 9. @Repository có tự dịch mọi SQLException không?
+## 9. Does @Repository Automatically Translate Every SQLException?
 
-**Không nên hiểu `@Repository` là “đặt annotation rồi mọi SQLException được dịch”.** `@Repository` chủ yếu là stereotype đánh dấu bean truy cập dữ liệu, phục vụ component scanning và những cơ chế hạ tầng có thể gắn trên repository.
+**Do not assume `@Repository` means “add the annotation and every SQLException is translated.”** `@Repository` is primarily a data-access bean stereotype used for component scanning and eligible infrastructure hooks.
 
-Spring còn có `PersistenceExceptionTranslationPostProcessor`, có thể tạo advice để dịch ngoại lệ tại các bean repository khi có **`PersistenceExceptionTranslator`** phù hợp. Nhưng:
+Spring provides `PersistenceExceptionTranslationPostProcessor`, which can advise repository beans when a matching **`PersistenceExceptionTranslator`** is registered. However:
 
-1. Cơ chế AOP cần được cấu hình/kích hoạt phù hợp với môi trường Spring.
-2. Đường đi dịch ngoại lệ phụ thuộc translator nào được đăng ký và loại ngoại lệ được ném ra.
-3. Không được mặc định một `SQLException` do mã JDBC thuần tự ném ra sẽ được chuyển đúng kiểu chỉ nhờ annotation.
-4. `JdbcTemplate` **tự dịch lỗi JDBC trong các thao tác của nó** dù không đặt `@Repository` trên class gọi nó.
+1. The AOP post-processor must be configured/active in your Spring environment.
+2. Translation depends on which translators are registered and what exceptions are thrown.
+3. Never assume a raw `SQLException` thrown by plain JDBC code is automatically converted solely by the annotation.
+4. `JdbcTemplate` **translates JDBC errors in its own operations automatically**, even without `@Repository` on the caller class.
 
-Vì vậy, với Spring JDBC, cách chắc chắn và dễ hiểu nhất là **dùng `JdbcTemplate`/`NamedParameterJdbcTemplate` cho thao tác SQL**, hoặc **dịch thủ công qua `SQLExceptionTranslator`** khi vẫn thực thi JDBC trực tiếp.
+Thus, for Spring JDBC, the cleanest, most reliable path is **using `JdbcTemplate`/`NamedParameterJdbcTemplate` for SQL operations**, or **translating explicitly via `SQLExceptionTranslator`** when executing raw JDBC directly.
 
-### Đừng bắt rồi bỏ qua ngoại lệ ở DAO
+### Never Catch and Ignore Exceptions in a DAO
 
-Sai:
+Wrong:
 
 ```java
 try {
     jdbc.update(sql, args);
 } catch (DataAccessException ex) {
-    return false; // Không phân biệt lỗi DB, timeout hay trùng khóa.
+    return false; // Fails to distinguish DB outage, timeout, or duplicate key.
 }
 ```
 
-Tình huống không tìm thấy hàng có thể được xác định bằng **update count 0**, không phải bằng cách coi mọi lỗi DB là `false`. Nếu cần xử lý một nhóm lỗi nghiệp vụ, bắt lớp cụ thể và chuyển thành domain exception rõ ràng; những lỗi còn lại phải được truyền/ghi nhận phù hợp.
+“Row not found” should be detected via **update count `0`**, not by treating all DB errors as `false`. If you must handle a specific business error category, catch that specific subclass and translate it into a clear domain exception; let all remaining failures propagate and be recorded properly.
 
-## 10. Phối hợp @Transactional với DataAccessException
+## 10. Coordinating @Transactional with DataAccessException
 
-Đây là lợi ích thực tế quan trọng của việc Spring dùng unchecked exception. Với transaction được Spring quản lý, `@Transactional` **mặc định rollback khi phương thức ném `RuntimeException` hoặc `Error`**, còn ngoại lệ kiểm tra `Exception` như `SQLException` không mặc định kích hoạt rollback trừ khi cấu hình khác.
+This is a major practical benefit of Spring using unchecked exceptions. Under Spring-managed transactions, `@Transactional` **rolls back by default when a `RuntimeException` or `Error` escapes**, whereas checked `Exception`s such as `SQLException` do not trigger rollback by default unless configured otherwise.
 
-`DataAccessException extends RuntimeException` nên thường kích hoạt **rollback mặc định** khi nó thoát khỏi phương thức có `@Transactional` đang được quản lý đúng cách.
+Because `DataAccessException extends RuntimeException`, it triggers **default rollback** whenever it propagates out of a properly managed `@Transactional` method.
 
-### Hai câu SQL phải cùng thành công
+### Two SQL Statements Must Succeed Together
 
-Giả sử thêm bảng:
+Assume an additional table:
 
 ```sql
 CREATE TABLE stock_reservation (
@@ -549,7 +549,7 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Một repository chuyên trách:
+A dedicated repository:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -571,10 +571,10 @@ public final class JdbcReservationRepository {
 }
 ```
 
-Một lệnh giảm tồn kho nguyên tử:
+An atomic stock deduction method:
 
 ```java
-// Thêm vào JdbcProductRepository ở phần 5.
+// Add to JdbcProductRepository from section 5.
 public boolean decreaseStock(long productId, int quantity) {
     String sql = "UPDATE product "
             + "SET stock = stock - ? "
@@ -584,7 +584,7 @@ public boolean decreaseStock(long productId, int quantity) {
 }
 ```
 
-Service quản lý transaction cho cả hai thao tác:
+Service managing the transaction across both operations:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -606,11 +606,11 @@ public class ReservationService {
     @Transactional
     public void reserve(long reservationId, long productId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
 
         if (!products.decreaseStock(productId, quantity)) {
-            throw new InsufficientStockException("Không đủ hàng");
+            throw new InsufficientStockException("Insufficient stock");
         }
 
         int inserted =
@@ -618,7 +618,7 @@ public class ReservationService {
 
         if (inserted != 1) {
             throw new IllegalStateException(
-                    "Không thể tạo reservation");
+                    "Unable to create reservation");
         }
     }
 
@@ -631,43 +631,43 @@ public class ReservationService {
 }
 ```
 
-Ở đây:
+Here:
 
-- Cả hai repository dùng `JdbcTemplate` và cùng **`DataSource`/transaction manager** được Spring cấu hình đúng.
-- `@Transactional` đặt ranh giới cho toàn bộ lời gọi service.
-- `JdbcTemplate` dùng kết nối tham gia transaction Spring, không tự commit riêng từng câu SQL trong transaction đó.
-- Nếu `INSERT` bị từ chối do trùng `reservation_id`, `DataAccessException` lan ra và **transaction được rollback mặc định**.
-- Nếu không đủ tồn, service ném `InsufficientStockException` là runtime exception, cũng dẫn đến rollback. Không phải mọi kết quả nghiệp vụ không thành công đều cần dùng `DataAccessException`.
-- Nếu phương thức trả về bình thường sau khi đã sửa dữ liệu, Spring có thể tiến hành commit; không tự cho rằng đã rollback chỉ vì service từng bắt một ngoại lệ trong nội bộ.
+- Both repositories use `JdbcTemplate` and share **the same Spring-configured `DataSource`/transaction manager**.
+- `@Transactional` wraps the entire service invocation.
+- `JdbcTemplate` uses the Spring transaction-bound connection rather than auto-committing individual SQL calls inside that transaction.
+- If `INSERT` fails due to a duplicate `reservation_id`, `DataAccessException` propagates out and **the transaction rolls back by default**.
+- If stock is insufficient, the service throws `InsufficientStockException` (a runtime exception), also triggering rollback. Not every business failure needs to be a `DataAccessException`.
+- If the method returns normally after modifying data, Spring may commit; never assume a rollback happened merely because the service caught an exception internally.
 
-**Điều kiện bắt buộc:** Ứng dụng đã bật và cấu hình transaction management; lời gọi đi qua **Spring-managed proxy/transaction interceptor**; một transaction manager thích hợp như `JdbcTransactionManager` hoặc `DataSourceTransactionManager` được gắn với `DataSource`. Đừng kỳ vọng `@Transactional` tự có tác dụng trên một đối tượng được tạo bằng `new` ngoài Spring.
+**Mandatory prerequisites:** Transaction management must be enabled and configured; the call must pass through **a Spring-managed proxy/transaction interceptor**; and an appropriate transaction manager like `JdbcTransactionManager` or `DataSourceTransactionManager` must be wired to the `DataSource`. Never expect `@Transactional` to work on an instance created manually with `new`.
 
-### Lỗi self-invocation
+### Self-Invocation Pitfall
 
-Trong chế độ proxy phổ biến, một phương thức cùng lớp tự gọi:
+In common proxy mode, a method in the same class calling:
 
 ```java
 this.reserve(reservationId, productId, quantity);
 ```
 
-có thể **bỏ qua transaction proxy**, vì lời gọi không đi qua bean proxy do Spring quản lý. Hãy tổ chức ranh giới transaction ở một service bean mà caller bên ngoài đi qua, hoặc dùng phương án điều phối transaction khác đã được cấu hình rõ.
+can **bypass the transaction proxy**, since the call does not route through the Spring-managed bean proxy. Place transaction boundaries on a service bean entered from external callers, or use another explicitly configured transaction coordination mechanism.
 
-### Mã JDBC thuần ném checked SQLException thì sao?
+### What If Plain JDBC Throws Checked SQLException?
 
-Nếu một service `@Transactional` gọi code **không dịch** `SQLException` thành runtime exception, chính sách rollback mặc định của Spring đối với checked exception có thể không phù hợp. Có thể khai báo:
+If a `@Transactional` service calls code that **does not translate** `SQLException` into a runtime exception, Spring's default rollback rule for checked exceptions may not apply. Declare:
 
 ```java
 @Transactional(rollbackFor = java.sql.SQLException.class)
 public void runLegacyJdbcWorkflow() throws java.sql.SQLException {
-    // Thực thi JDBC thuần với Connection tham gia đúng transaction.
+    // Executes plain JDBC on a Connection joining the right transaction.
 }
 ```
 
-Tuy nhiên, annotation này **không tự đảm bảo Connection JDBC thuần được lấy đúng ngữ cảnh transaction**. Cần phối hợp với `DataSourceUtils` hoặc cơ chế hạ tầng phù hợp. Nếu có thể, ưu tiên `JdbcTemplate` để thống nhất việc lấy kết nối và dịch lỗi.
+However, this annotation **does not automatically ensure a plain-JDBC `Connection` is acquired in the right transaction context**. Pair it with `DataSourceUtils` or proper infrastructure. Whenever possible, prefer `JdbcTemplate` to unify connection management and error translation.
 
-## 11. Bắt lỗi ở đâu để không vô tình commit?
+## 11. Where to Catch Errors Without Accidentally Committing?
 
-Một sai lầm thường gặp là bắt ngoại lệ của Spring **bên trong** phương thức `@Transactional`, ghi log rồi trả thành công:
+A common mistake is catching Spring exceptions **inside** a `@Transactional` method, logging them, and returning normally:
 
 ```java
 @Transactional
@@ -675,28 +675,28 @@ public void reserveSilently(...) {
     try {
         // update stock; insert reservation
     } catch (DataAccessException ex) {
-        // Chỉ log rồi bỏ qua; không ném lại.
+        // Only logs and ignores; does not rethrow.
     }
 }
 ```
 
-Đoạn trên là **phản ví dụ minh họa**, không phải method biên dịch độc lập. Khi method trả về bình thường, transaction interceptor có thể tiến tới `commit()`, trừ khi transaction đã được đánh dấu rollback-only hoặc DBMS tự đặt transaction vào trạng thái lỗi. Kết quả có thể là **commit một phần**, `UnexpectedRollbackException`, hoặc lỗi khác tùy môi trường.
+This is an **illustrative anti-pattern**, not a standalone compilable method. When the method returns normally, the transaction interceptor may proceed to `commit()`, unless the transaction was already marked rollback-only or the DBMS aborted the transaction. Outcomes can include **partial commits**, `UnexpectedRollbackException`, or environment-dependent failures.
 
-Các phương án an toàn hơn:
+Safer alternatives:
 
-1. **Cho ngoại lệ tiếp tục lan ra** khỏi ranh giới `@Transactional` để Spring quyết định rollback theo quy tắc mặc định.
-2. **Chuyển thành domain runtime exception** có ý nghĩa nhưng giữ `cause` gốc; transaction vẫn rollback.
-3. Khi thật sự cần bắt và xử lý bên trong transaction, **đánh dấu rollback-only** một cách có chủ đích và hiểu trạng thái DBMS, hoặc dùng cấu trúc transaction khác.
-4. Nếu cần retry sau deadlock/serialization failure, **retry toàn transaction mới**, không tiếp tục dùng một transaction có thể đã bị DBMS hủy.
+1. **Let the exception propagate** past the `@Transactional` boundary so Spring triggers rollback by default rules.
+2. **Convert into a meaningful domain runtime exception** preserving the original `cause`; the transaction still rolls back.
+3. When catching inside a transaction is genuinely required, **explicitly mark rollback-only** while understanding DBMS transaction state, or restructure transaction boundaries.
+4. When retrying after deadlock/serialization failures, **retry an entirely new transaction**, never continuing on a transaction the DBMS may have aborted.
 
-### Chuyển lỗi kỹ thuật sang lỗi nghiệp vụ
+### Translating Technical Errors into Business Errors
 
-Ví dụ khi API chèn SKU đã tồn tại, có thể muốn trả HTTP 409 thay vì để tầng controller thấy `DuplicateKeyException`. Một service có thể chuyển loại lỗi đã nhận diện:
+For example, when an API inserts an existing SKU, you may want HTTP 409 rather than leaking `DuplicateKeyException` to the controller. A service can translate recognized failures:
 
 ```java
 public final class SkuAlreadyExistsException extends RuntimeException {
     public SkuAlreadyExistsException(String sku, Throwable cause) {
-        super("SKU đã tồn tại: " + sku, cause);
+        super("SKU already exists: " + sku, cause);
     }
 }
 ```
@@ -713,86 +713,86 @@ public void createProduct(Product product) {
 }
 ```
 
-Đây là ví dụ **chỉ phù hợp nếu database/translator đã xác nhận lỗi unique được dịch thành `DuplicateKeyException`**, và mã đang bắt đúng ngữ cảnh nghiệp vụ. Nếu ứng dụng yêu cầu chạy đa DBMS, có thể phải kiểm tra ràng buộc hoặc xử lý `DataIntegrityViolationException` rộng hơn, nhưng **không đánh đồng mọi vi phạm FK/CHECK/NOT NULL với SKU trùng**.
+This example is **only valid when the database/translator reliably translates the unique violation to `DuplicateKeyException`** and code catches it in the exact right business context. For multi-DBMS applications, inspect constraints or catch the broader `DataIntegrityViolationException`, while **never equating every FK/CHECK/NOT NULL violation with a duplicate SKU**.
 
-Khi dùng `@Transactional`, domain exception nên là runtime exception hoặc cấu hình rollback phù hợp. Đừng đưa nguyên câu SQL hoặc thông điệp database ra response cho người dùng; thông điệp domain nên trung tính, tránh tiết lộ dữ liệu không được phép.
+With `@Transactional`, domain exceptions should be runtime exceptions or covered by `rollbackFor`. Never return raw SQL or database error messages in user responses; keep domain messages neutral to avoid leaking unauthorized metadata.
 
-## 12. Xử lý lỗi bằng cấp độ cụ thể hợp lý
+## 12. Handling Errors at the Right Level of Specificity
 
-Không nhất thiết mọi nơi đều cần `catch (DataAccessException)`. Hãy quyết định dựa trên mục tiêu tầng gọi:
+Not every layer needs `catch (DataAccessException)`. Decide based on each layer's role:
 
-| Tầng | Xử lý phù hợp | Không nên làm |
+| Layer | Appropriate Handling | Avoid |
 |---|---|---|
-| JDBC adapter / DAO | Để `JdbcTemplate` dịch lỗi; bổ sung ngữ cảnh nếu cần. | Bắt rồi trả `null` cho cả lỗi mạng và không có hàng. |
-| Repository | Quy ước `Optional.empty()`/update count 0 cho kết quả bình thường. | Trộn lỗi DB với “không tìm thấy dữ liệu”. |
-| Service | Chuyển lỗi đã biết sang domain exception; quyết định retry/transaction. | Retry mọi runtime exception hoặc nuốt lỗi trong transaction. |
-| API/controller boundary | Ánh xạ domain lỗi sang HTTP status thông dụng; ẩn thông tin SQL. | Trả `getMessage()` chứa SQL/metadata nội bộ. |
-| Observability | Ghi mã SQLState, vendor error code, nguyên nhân, trace ID. | Log payload, secret và stack trace trùng nhiều tầng. |
+| JDBC adapter / DAO | Let `JdbcTemplate` translate errors; add context if needed. | Catching and returning `null` for both network outages and empty rows. |
+| Repository | Return `Optional.empty()` / update count `0` for normal absence. | Mixing DB failures with “record not found.” |
+| Service | Translate recognized failures to domain exceptions; decide retries/transactions. | Retrying every runtime exception or swallowing errors mid-transaction. |
+| API/controller boundary | Map domain errors to standard HTTP statuses; hide SQL details. | Returning `getMessage()` containing internal SQL/metadata. |
+| Observability | Log SQLState, vendor error code, root cause, trace ID. | Logging payloads, secrets, and duplicate stack traces across layers. |
 
-Ví dụ hướng xử lý ở API:
+Example API mapping guidelines:
 
-- `SkuAlreadyExistsException` → có thể trả **409 Conflict** nếu hợp đồng API quy định.
-- `InsufficientStockException` → có thể trả **409 Conflict** hoặc mã nghiệp vụ tương ứng.
-- `BadSqlGrammarException` → lỗi máy chủ/bug triển khai, không nên coi là dữ liệu người dùng không hợp lệ.
-- `CannotGetJdbcConnectionException` → sự cố hạ tầng; API có thể trả 503 hoặc mã vận hành phù hợp.
-- `DataAccessException` còn lại → không gắn một mã HTTP cố định cho mọi trường hợp; dùng chiến lược lỗi của hệ thống.
+- `SkuAlreadyExistsException` → may map to **409 Conflict** per API contract.
+- `InsufficientStockException` → may map to **409 Conflict** or an appropriate business code.
+- `BadSqlGrammarException` → server/deployment bug, never treat as invalid user input.
+- `CannotGetJdbcConnectionException` → infrastructure outage; return 503 or operational failure code.
+- Remaining `DataAccessException` → avoid hardcoding a single HTTP status for all cases; follow system-wide error handling.
 
-**Thứ tự bắt ngoại lệ quan trọng:** `DuplicateKeyException` là lớp con của `DataIntegrityViolationException`, nên nếu cần hai nhánh, bắt **lớp cụ thể trước**. Java sẽ không cho phép bắt một lớp con sau khi lớp cha đã được bắt ở phía trước trong cùng chuỗi `catch`.
+**Catch ordering matters:** `DuplicateKeyException` subclasses `DataIntegrityViolationException`, so if catching both, catch **the more specific subclass first**. Java rejects catching a subclass after its parent in the same `catch` chain.
 
-## 13. Phân biệt ngoại lệ Spring JDBC và ngoại lệ JDBC gốc
+## 13. Distinguishing Spring JDBC Exceptions from Raw JDBC Exceptions
 
-| JDBC | Spring | Điểm cần nhớ |
+| JDBC | Spring | Key Points |
 |---|---|---|
-| `SQLException` | `DataAccessException` và lớp con | Spring dịch lỗi từ thao tác JDBC khi sử dụng hạ tầng dịch lỗi phù hợp. |
-| `SQLIntegrityConstraintViolationException` | Thường thuộc nhóm `DataIntegrityViolationException`, có thể `DuplicateKeyException` | Tùy thông tin của driver, translator và mã vendor. |
-| `SQLSyntaxErrorException` | Thường `BadSqlGrammarException` | Có thể khác với từng DBMS/cách Spring dịch. |
-| `SQLTimeoutException` | Có thể `QueryTimeoutException` | Không bảo đảm mọi timeout có đúng lớp con này. |
-| SQL transaction rollback / lock error | Có thể `CannotAcquireLockException` hoặc `CannotSerializeTransactionException` | Cần thiết kế retry toàn transaction khi thích hợp. |
-| Lỗi không phân loại | `UncategorizedSQLException` | Vẫn cần giữ `SQLException` để chẩn đoán. |
+| `SQLException` | `DataAccessException` and subclasses | Spring translates JDBC operation errors when using its translation infrastructure. |
+| `SQLIntegrityConstraintViolationException` | Typically `DataIntegrityViolationException`, possibly `DuplicateKeyException` | Depends on driver details, translator, and vendor code. |
+| `SQLSyntaxErrorException` | Typically `BadSqlGrammarException` | Can vary by DBMS and Spring translation rules. |
+| `SQLTimeoutException` | Possibly `QueryTimeoutException` | Not guaranteed every timeout maps to this exact subclass. |
+| SQL transaction rollback / lock error | Possibly `CannotAcquireLockException` or `CannotSerializeTransactionException` | Design full-transaction retries when appropriate. |
+| Unclassified error | `UncategorizedSQLException` | Still preserves underlying `SQLException` for diagnosis. |
 
-`DataAccessException` không che giấu toàn bộ dữ liệu gốc: các lớp con của Spring thường giữ **cause**, và `UncategorizedSQLException` còn cung cấp khả năng lấy `SQLException` liên quan theo API của lớp đó. Tuy nhiên, code tầng nghiệp vụ nên **ưu tiên ngoại lệ đã dịch**, chỉ dùng SQLState/vendor code ở nơi thật sự cần chi tiết DBMS.
+`DataAccessException` does not hide original details: Spring subclasses normally preserve **`cause`**, and `UncategorizedSQLException` exposes the associated `SQLException` via its API. Still, business code should **prefer translated exceptions**, inspecting SQLState/vendor codes only where DBMS specifics are genuinely required.
 
-### Cần nhớ SQLException có thể có chuỗi nextException
+### Remember SQLException Can Chain via nextException
 
-`SQLException` hỗ trợ `getNextException()` để chứa thêm lỗi JDBC, đặc biệt hữu ích trong các thao tác batch. Khi xử lý `BatchUpdateException`, ngoài cause còn có thể có `getUpdateCounts()` hoặc chuỗi lỗi bổ sung.
+`SQLException` supports `getNextException()` for chained JDBC errors, particularly useful in batch operations. When handling `BatchUpdateException`, besides `cause`, `getUpdateCounts()` and chained exceptions may also be present.
 
-Spring translation giúp phân loại lỗi chính, nhưng **không đồng nghĩa mọi chi tiết batch được tự khôi phục thành kết quả nghiệp vụ**. Nếu batch phải thành công nguyên tử, vẫn cần transaction và kiểm tra kết quả trong ngữ cảnh thực thi.
+Spring translation classifies the primary failure, yet **does not automatically recover batch partial states into business outcomes**. If a batch must be atomic, wrap it in a transaction and verify results within the execution context.
 
-## 14. Retry: lỗi transient không đồng nghĩa thao tác idempotent
+## 14. Retries: Transient Errors Do Not Mean Idempotent Operations
 
-Một thiết kế retry cần phân biệt ít nhất ba tình huống:
+Retry designs must distinguish at least three scenarios:
 
-1. **Lỗi cấu trúc hoặc ràng buộc:** SQL sai, thiếu bảng, `NOT NULL` hay `UNIQUE` bị vi phạm. Retry ngay cùng dữ liệu thường chỉ tạo thêm tải và log.
-2. **Lỗi cạnh tranh tạm thời:** deadlock, không lấy được lock, serialization conflict. Có thể retry **toàn bộ transaction** nếu nghiệp vụ an toàn, với số lần hữu hạn và backoff.
-3. **Lỗi kết nối/commit không chắc chắn:** có thể không biết DBMS đã commit hay chưa. **Không retry thao tác ghi mù**; cần idempotency key, kiểm tra trạng thái thực hoặc đối soát.
+1. **Structural or constraint errors:** invalid SQL, missing table, `NOT NULL` or `UNIQUE` violations. Retrying immediately with identical data just adds load and log noise.
+2. **Transient contention errors:** deadlocks, lock-acquisition failures, serialization conflicts. May retry **the entire transaction** if business logic is safe, with bounded attempts and backoff.
+3. **Uncertain connection/commit errors:** unknown whether the DBMS committed. **Never blindly retry writes**; use idempotency keys, inspect real state, or reconcile.
 
-Với Spring, nếu dùng retry framework, lưu ý **ranh giới retry phải bắt đầu một transaction mới cho mỗi lần thử**. Nếu bọc retry **bên trong** một phương thức `@Transactional` đang giữ cùng transaction, các lần thử tiếp theo có thể tiếp tục trên một transaction đã lỗi, không hợp lệ.
+In Spring, if using a retry framework, ensure **the retry boundary starts a fresh transaction for each attempt**. Wrapping retries **inside** an existing `@Transactional` method holding the same transaction can cause subsequent attempts to run on an aborted, invalid transaction.
 
-Quy trình mong muốn:
+Desired flow:
 
 ```mermaid
 flowchart TD
-    A["Gọi nghiệp vụ"] --> B["Bắt đầu transaction mới"]
-    B --> C["JdbcTemplate chạy SQL"]
-    C --> D{"Kết quả?"}
-    D -->|Thành công| E["Commit"]
-    E --> F["Hoàn tất"]
-    D -->|Transient được phép retry| G["Rollback transaction"]
-    G --> H{"Còn số lần và ngân sách?"}
-    H -->|Có| I["Backoff có giới hạn"] --> B
-    H -->|Không| J["Báo lỗi"]
-    D -->|Non-transient hoặc trạng thái commit không rõ| K["Báo lỗi/đối soát, không retry mù"]
+    A["Invoke business operation"] --> B["Start fresh transaction"]
+    B --> C["JdbcTemplate runs SQL"]
+    C --> D{"Outcome?"}
+    D -->|Success| E["Commit"]
+    E --> F["Done"]
+    D -->|Retryable transient error| G["Roll back transaction"]
+    G --> H{"Attempts and budget left?"}
+    H -->|Yes| I["Bounded backoff"] --> B
+    H -->|No| J["Report failure"]
+    D -->|Non-transient or ambiguous commit| K["Report error / reconcile, no blind retry"]
 ```
 
-Đây là **mô hình khái niệm**, chưa phải mã cấu hình thứ tự Spring Retry/AOP cụ thể. Với nhiều proxy/annotation, cần kiểm tra thứ tự interceptor, transaction manager và ranh giới thực tế bằng integration test.
+This is a **conceptual flow**, not specific Spring Retry/AOP ordering configuration. When combining multiple proxies/annotations, verify interceptor ordering, transaction manager behavior, and real boundaries via integration tests.
 
-## 15. Kiểm thử exception translation trên cơ sở dữ liệu thật
+## 15. Testing Exception Translation Against a Real Database
 
-Hãy dùng **database test có schema và dữ liệu xác định**. Kiểm thử nên tập trung vào lỗi thực do DBMS trả về thay vì mock luôn `SQLExceptionTranslator` rồi kết luận toàn bộ JDBC chạy đúng.
+Use a **test database with known schemas and data**. Tests should target actual errors raised by the DBMS rather than mocking `SQLExceptionTranslator` and assuming everything works.
 
-### Test 1 — UNIQUE và DataIntegrityViolationException
+### Test 1 — UNIQUE and DataIntegrityViolationException
 
-Với JUnit 5/Spring test context và `JdbcProductRepository` dùng `JdbcTemplate`:
+With JUnit 5/Spring test context and `JdbcProductRepository` using `JdbcTemplate`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -803,17 +803,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
 class JdbcProductRepositoryTest {
-    // repository và schema test do fixture/test setup cung cấp.
+    // repository and test schema supplied by fixture/test setup.
     private JdbcProductRepository repository;
 
     @Test
     void duplicateSkuViolatesConstraint() {
         Product first = new Product(
-                101L, "BOOK-A", "Sách 1",
+                101L, "BOOK-A", "Book 1",
                 new BigDecimal("129.90"), 3);
 
         Product second = new Product(
-                102L, "BOOK-A", "Sách 2",
+                102L, "BOOK-A", "Book 2",
                 new BigDecimal("99.90"), 4);
 
         repository.insert(first);
@@ -826,9 +826,9 @@ class JdbcProductRepositoryTest {
 }
 ```
 
-Đây là **mảnh lớp test minh họa**, không phải file test tự chạy độc lập vì repository chưa được inject và schema/fixture chưa được dựng ở đoạn code này. Hãy dùng `@JdbcTest`, cấu hình Spring test hoặc cách khởi tạo bean/DB phù hợp với dự án.
+This is an **illustrative test class fragment**, not a standalone runnable test file because `repository` is not injected and schemas/fixtures are not set up here. Use `@JdbcTest`, Spring test configuration, or your project's bean/DB setup.
 
-**Vì sao assert lớp cha?** Khi DBMS/translator không phân biệt được mã duplicate key, `DataIntegrityViolationException` vẫn có thể là lớp đúng. Nếu muốn assert riêng `DuplicateKeyException`, hãy chỉ làm như vậy trong một **bài test tương thích với DBMS/driver đã xác định**.
+**Why assert the parent class?** When a DBMS/translator does not isolate duplicate-key codes, `DataIntegrityViolationException` remains valid. Assert `DuplicateKeyException` specifically only inside **tests scoped to a verified DBMS/driver**.
 
 ### Test 2 — BadSqlGrammarException
 
@@ -847,135 +847,135 @@ void malformedSqlIsTranslated() {
 }
 ```
 
-Đoạn code giả định `jdbcTemplate` đã sẵn có trong test class. Nó cần chạy trên một DBMS/driver mà Spring phân loại lỗi cú pháp tương ứng thành `BadSqlGrammarException`. Không thay test tích hợp bằng việc tự ném `BadSqlGrammarException` rồi chỉ kiểm tra Java bắt được nó.
+This snippet assumes `jdbcTemplate` is available in the test class. Run it against a DBMS/driver where Spring maps the syntax error to `BadSqlGrammarException`. Never replace integration tests by throwing `BadSqlGrammarException` manually and checking that Java catches it.
 
-### Test 3 — @Transactional rollback khi INSERT lỗi
+### Test 3 — @Transactional Rollback When INSERT Fails
 
-1. Tạo một `product` có tồn kho 5 và một `stock_reservation` sử dụng ID đã tồn tại để gây lỗi khóa trùng.
-2. Gọi service `reserve(reservationId, productId, quantity)` qua **Spring bean proxy**.
-3. Xác nhận lời gọi ném `DataAccessException` thuộc nhóm vi phạm ràng buộc.
-4. Mở một connection/transaction đọc mới sau khi lời gọi kết thúc; `stock` vẫn bằng 5.
-5. Xác nhận không có reservation mới bị commit.
+1. Seed a `product` with stock 5 and a `stock_reservation` using an existing ID to trigger a duplicate-key failure.
+2. Invoke `service.reserve(reservationId, productId, quantity)` through the **Spring bean proxy**.
+3. Verify the call throws a constraint-violation `DataAccessException`.
+4. Open a fresh read connection/transaction after the call finishes; verify `stock` is still 5.
+5. Verify no new reservation was committed.
 
-Nếu test method được đánh dấu `@Transactional` và framework tự rollback test, cần phân biệt **rollback của transaction test** với **rollback thực sự của service**. Khi cần chứng minh commit/rollback của service, có thể dùng bài test không tự bọc toàn phương thức trong một transaction hoặc kiểm soát propagation rõ ràng.
+If the test method itself carries `@Transactional` and the framework auto-rolls back, distinguish **test-transaction rollback** from **real service rollback**. To prove service commit/rollback directly, run tests without an outer test transaction or configure propagation explicitly.
 
-### Test 4 — Translator riêng và khả năng fallback
+### Test 4 — Custom Translator and Fallback
 
-Trong môi trường thử nghiệm, gọi `SQLExceptionTranslator.translate(...)` với một `SQLException` được xây có SQLState/error code tương ứng. Ghi nhận lớp `DataAccessException` nhận được; nếu translator không xác định được và trả `null`, áp dụng fallback. Đây là **unit test của translator**, khác với integration test chứng minh DBMS thật phát lỗi đó.
+In a test harness, invoke `SQLExceptionTranslator.translate(...)` with a constructed `SQLException` carrying specific SQLState/error codes. Record the resulting `DataAccessException` class; if the translator returns `null`, verify fallback behavior. This is a **translator unit test**, distinct from integration tests proving a real DBMS emits that error.
 
-### Test 5 — Lỗi không do SQLException
+### Test 5 — Non-SQLException Errors
 
-Thử một `RowMapper` cố ý ném `IllegalArgumentException` trong code Java. Không nên mặc định mọi runtime exception được `JdbcTemplate` chuyển thành `DataAccessException`; translation tập trung vào `SQLException` từ thao tác JDBC, còn ngoại lệ ứng dụng thường lan ra theo chính kiểu của nó.
+Have a `RowMapper` intentionally throw `IllegalArgumentException` in Java code. Do not assume every runtime exception is wrapped into `DataAccessException` by `JdbcTemplate`; translation targets `SQLException`s from JDBC operations, while application exceptions usually propagate as their original types.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Vấn đề | Cách làm đúng |
+| Misconception | Problem | Correct Practice |
 |---|---|---|
-| `@Repository` tự dịch mọi SQLException của JDBC thuần | Translation AOP phụ thuộc cấu hình và translator; không bảo đảm mọi đường đi. | Dùng `JdbcTemplate` hoặc `SQLExceptionTranslator` tường minh. |
-| Spring luôn biến duplicate key thành `DuplicateKeyException` | Vendor code/SQLState và cấu hình translator có thể khác. | Test trên driver thật, bắt nhóm `DataIntegrityViolationException` khi cần portable. |
-| `DataAccessException` là checked exception | Đây là runtime exception. | Hiểu tác động tới `@Transactional` và chính sách rollback. |
-| Gặp lỗi SQL thì trả `Optional.empty()` | Trộn lỗi hệ thống với kết quả không có dữ liệu. | Chỉ trả rỗng khi truy vấn đã thành công và không có hàng. |
-| `SQLState=23` chắc chắn là trùng khóa | Lớp này gồm nhiều vi phạm toàn vẹn. | Chỉ kết luận duplicate key khi có phân loại đáng tin. |
-| Spring exception translation tự rollback transaction | Translation chỉ đổi ngoại lệ; rollback do transaction manager/rule quyết định. | Cấu hình `@Transactional` đúng và kiểm tra rollback. |
-| Bắt `DataAccessException` trong transaction rồi bỏ qua | Phương thức có thể return bình thường và dẫn tới commit/rollback-only bất ngờ. | Rethrow, chuyển domain runtime exception hoặc đánh dấu rollback. |
-| Retry mọi `TransientDataAccessException` ngay | Có thể lặp tác dụng phụ hoặc vượt deadline. | Retry bounded toàn transaction mới, dùng idempotency/đối soát. |
-| Ném `SQLException` từ JDBC thuần dưới `@Transactional` thì mặc định rollback | Checked exception không mặc định kích hoạt rollback. | Dịch lỗi, hoặc cấu hình `rollbackFor` với connection tham gia đúng transaction. |
-| Chỉ cần `setAutoCommit(false)` trong JdbcTemplate | Spring transaction manager có quyền sở hữu transaction và connection. | Để transaction manager điều phối hoặc dùng JDBC thuần có ranh giới riêng. |
-| `NamedParameterJdbcTemplate` có hệ ngoại lệ khác hẳn | Nó dựa trên hạ tầng Spring JDBC. | Vẫn xử lý qua `DataAccessException`. |
-| Dùng `SQLException.getMessage()` để quyết định HTTP 409 | Thông điệp DB không ổn định và có thể lộ dữ liệu. | Dùng lỗi domain và phân loại có căn cứ. |
-| Test translation chỉ bằng mock `SQLException` | Không chứng minh lỗi SQL của DBMS thật được dịch như kỳ vọng. | Thêm integration test với schema và driver mục tiêu. |
+| `@Repository` translates every raw-JDBC `SQLException` | AOP translation depends on config and translators; not guaranteed on every path. | Use `JdbcTemplate` or explicit `SQLExceptionTranslator`. |
+| Spring always turns duplicate keys into `DuplicateKeyException` | Vendor codes/SQLStates and translator configs vary. | Test on real driver; catch `DataIntegrityViolationException` for portability. |
+| `DataAccessException` is a checked exception | It is a runtime exception. | Understand its effect on `@Transactional` and rollback rules. |
+| Return `Optional.empty()` on SQL errors | Conflates system failures with empty query results. | Return empty only when the query succeeds with zero rows. |
+| `SQLState=23` definitely means duplicate key | Class `23` covers multiple integrity constraints. | Conclude duplicate key only with reliable classification. |
+| Spring exception translation rolls back transactions itself | Translation only converts exceptions; transaction manager/rules control rollback. | Configure `@Transactional` properly and test rollbacks. |
+| Catch `DataAccessException` in a transaction and ignore it | Method may return normally, causing unexpected commit or `rollback-only`. | Rethrow, convert to domain runtime exception, or mark rollback. |
+| Immediately retry every `TransientDataAccessException` | May duplicate side effects or blow deadlines. | Bounded retry across fresh transactions, with idempotency/reconciliation. |
+| Throwing checked `SQLException` under `@Transactional` rolls back by default | Checked exceptions do not trigger default rollback. | Translate errors or set `rollbackFor` with proper transaction-bound connections. |
+| Simply call `setAutoCommit(false)` inside `JdbcTemplate` | Spring's transaction manager owns transactions and connections. | Let the transaction manager coordinate, or keep plain JDBC cleanly isolated. |
+| `NamedParameterJdbcTemplate` has a completely different exception hierarchy | It builds on Spring JDBC infrastructure. | Still handle via `DataAccessException`. |
+| Inspect `SQLException.getMessage()` to return HTTP 409 | DB messages are unstable and can leak data. | Use domain exceptions and grounded classification. |
+| Test translation solely with mocked `SQLException` | Does not prove real DBMS errors translate as expected. | Add integration tests with target schema and driver. |
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Thay JDBC thuần bằng JdbcTemplate
+### Exercise 1 — Replacing Plain JDBC with JdbcTemplate
 
-Từ `RawProductDao`, viết `JdbcProductRepository` với `JdbcTemplate.update(...)` và `query(...)`. Giữ nguyên schema `product` và SQL có tham số. Thử chèn một `sku` trùng; ghi nhận khác biệt giữa `SQLException` ở DAO thuần và `DataAccessException` tại Repository dùng Spring.
+Starting from `RawProductDao`, implement `JdbcProductRepository` using `JdbcTemplate.update(...)` and `query(...)`. Keep the `product` schema and parameterized SQL intact. Attempt inserting a duplicate `sku`; compare `SQLException` in the plain DAO with `DataAccessException` in the Spring repository.
 
-### Bài 2 — Kiểm tra ba nhóm lỗi
+### Exercise 2 — Inspecting Three Error Categories
 
-Tạo các lỗi có kiểm soát trong database test:
+Trigger controlled errors in a test database:
 
-1. Vi phạm `UNIQUE(sku)`.
-2. Câu SQL sai cú pháp.
-3. Lỗi lấy kết nối bằng cấu hình hạ tầng thử nghiệm không khả dụng.
+1. `UNIQUE(sku)` violation.
+2. Malformed SQL syntax.
+3. Connection acquisition failure in an unavailable test setup.
 
-Với mỗi trường hợp, ghi lớp lỗi Spring, `SQLState`/vendor code ở cause nếu có, và quyết định tầng nào nên xử lý. Không chạy thử lỗi kết nối trên DB sản xuất.
+For each case, record the Spring exception class, cause `SQLState`/vendor code if present, and decide which layer handles it. Never test connection outages on a production DB.
 
-### Bài 3 — SQLExceptionTranslator thủ công
+### Exercise 3 — Manual SQLExceptionTranslator
 
-Dùng `SQLExceptionSubclassTranslator` và `SQLErrorCodeSQLExceptionTranslator` trong các bài thử độc lập. Truyền `SQLException` có subclass, SQLState hoặc vendor code đã biết; so sánh kết quả. Giải thích vì sao `getQueryTimeout()`/driver và cơ chế báo lỗi thực tế có thể ảnh hưởng lớp được dịch.
+Exercise `SQLExceptionSubclassTranslator` and `SQLErrorCodeSQLExceptionTranslator` in standalone tests. Pass `SQLException` instances with known subclasses, SQLStates, or vendor codes and compare results. Explain why `getQueryTimeout()`/driver and real error reporting affect the translated class.
 
-### Bài 4 — Rollback hai bước
+### Exercise 4 — Two-Step Rollback
 
-Dùng `ReservationService.reserve(...)`, tạo `reservation_id` trùng để câu `INSERT` thứ hai thất bại sau khi giảm tồn kho. Kiểm tra stock trở lại giá trị ban đầu sau transaction rollback. Thử bắt rồi bỏ qua ngoại lệ trong môi trường test riêng, so sánh kết quả để thấy tầm quan trọng của ranh giới `@Transactional`.
+Using `ReservationService.reserve(...)`, force a duplicate `reservation_id` so the second `INSERT` fails after deducting stock. Verify stock returns to its initial value after transaction rollback. In a separate test, catch and ignore the exception, then compare outcomes to see why `@Transactional` boundaries matter.
 
-### Bài 5 — Bắt lớp cha và lớp con
+### Exercise 5 — Catching Parent and Subclass
 
-Viết handler riêng cho `DuplicateKeyException` và `DataIntegrityViolationException`, sắp xếp thứ tự bắt lớp con trước. Thử lỗi `FOREIGN KEY` và `UNIQUE`; kiểm tra không nhầm mọi ràng buộc với SKU bị trùng.
+Write distinct handlers for `DuplicateKeyException` and `DataIntegrityViolationException`, placing the subclass catch block first. Trigger both `FOREIGN KEY` and `UNIQUE` errors; verify you do not mistake every constraint violation for a duplicate SKU.
 
-### Bài 6 — Retry một transaction hoàn chỉnh
+### Exercise 6 — Retrying a Complete Transaction
 
-Tạo một tình huống lock contention hoặc serialization conflict trong DB test. Thiết kế retry **ngoài** transaction để mỗi lần thử dùng một transaction mới, giới hạn số lần và backoff. Không retry nếu kết quả commit không rõ; bổ sung idempotency key hoặc đối soát trước khi thử lại thao tác ghi.
+Create lock contention or a serialization conflict in a test DB. Design retries **outside** the transaction so every attempt opens a fresh transaction, with bounded attempts and backoff. Never retry when commit state is uncertain; add idempotency keys or reconciliation before replaying writes.
 
-### Bài 7 — SQL chứa named parameters
+### Exercise 7 — SQL with Named Parameters
 
-Dùng `NamedParameterJdbcTemplate` để chuyển câu `UPDATE product SET unit_price = ? WHERE product_id = ?` thành `:price` và `:id`. Truyền `MapSqlParameterSource`, kiểm tra affected rows và thử một lỗi constraint. Xác nhận ngoại lệ vẫn thuộc họ `DataAccessException`.
+Use `NamedParameterJdbcTemplate` to convert `UPDATE product SET unit_price = ? WHERE product_id = ?` into `:price` and `:id`. Pass `MapSqlParameterSource`, verify affected rows, and trigger a constraint failure. Confirm the thrown exception still belongs to `DataAccessException`.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. DataAccessException là ngoại lệ checked hay unchecked?**
+**1. Is DataAccessException a checked or unchecked exception?**
 
-Là **unchecked/runtime exception**. Nó không cần `throws`, và mặc định có thể kích hoạt rollback khi thoát khỏi một method `@Transactional` được quản lý đúng.
+It is an **unchecked/runtime exception**. It requires no `throws` declaration and triggers rollback by default when escaping a properly managed `@Transactional` method.
 
-**2. Vì sao dùng JdbcTemplate giúp giảm code JDBC lặp lại?**
+**2. Why does JdbcTemplate reduce repetitive JDBC code?**
 
-Vì nó điều phối kết nối/statement/result set, tham số hóa, ánh xạ qua callback và dịch `SQLException`; tầng repository tập trung vào SQL và hợp đồng truy cập dữ liệu.
+It coordinates connections/statements/result sets, parameter binding, callback mapping, and `SQLException` translation, letting the repository focus on SQL and data-access contracts.
 
-**3. @Repository có tự động dịch mọi SQLException không?**
+**3. Does @Repository automatically translate every SQLException?**
 
-Không thể mặc định như vậy. AOP exception translation phụ thuộc hạ tầng và translator; `JdbcTemplate` mới là đường đi dịch lỗi JDBC rõ ràng cho các operation mà nó thực thi.
+Do not assume so. AOP exception translation depends on infrastructure and registered translators; `JdbcTemplate` is the explicit JDBC error-translation path for operations it runs.
 
-**4. DuplicateKeyException và DataIntegrityViolationException quan hệ thế nào?**
+**4. How are DuplicateKeyException and DataIntegrityViolationException related?**
 
-`DuplicateKeyException` là **lớp con** của `DataIntegrityViolationException`. Khi translator không nhận diện riêng lỗi trùng khóa, ứng dụng có thể chỉ nhận nhóm toàn vẹn rộng hơn.
+`DuplicateKeyException` is a **subclass** of `DataIntegrityViolationException`. When a translator does not isolate duplicate-key failures, applications may receive the broader integrity-violation class.
 
-**5. Tại sao SQLState bắt đầu bằng 23 chưa đủ để kết luận duplicate key?**
+**5. Why is an SQLState starting with 23 insufficient to conclude a duplicate key?**
 
-Vì SQLState class `23` còn bao gồm khóa ngoại, `NOT NULL`, `CHECK` và các ràng buộc khác.
+Because SQLState class `23` also covers foreign keys, `NOT NULL`, `CHECK`, and other integrity constraints.
 
-**6. Nếu một method @Transactional bắt DataAccessException rồi return bình thường, Spring chắc chắn rollback không?**
+**6. If a @Transactional method catches DataAccessException and returns normally, is Spring guaranteed to roll back?**
 
-Không. Transaction interceptor có thể thấy phương thức thành công và cố commit, trừ khi transaction đã bị đánh dấu rollback-only hoặc DBMS ở trạng thái lỗi; kết quả phụ thuộc cấu hình và ngữ cảnh.
+No. The transaction interceptor may treat the method as successful and attempt to commit, unless the transaction was marked rollback-only or the DBMS aborted it; outcomes depend on configuration and context.
 
-**7. Nếu DAO vẫn ném checked SQLException, @Transactional có rollback mặc định không?**
+**7. If a DAO throws checked SQLException, does @Transactional roll back by default?**
 
-Thông thường **không** theo rule mặc định đối với checked exception. Có thể dùng `rollbackFor=SQLException.class`, nhưng còn phải bảo đảm DAO tham gia đúng transaction.
+Normally **no** under default checked-exception rules. You can use `rollbackFor=SQLException.class`, while also ensuring the DAO participates in the right transaction.
 
-**8. Khi nào nên retry CannotAcquireLockException?**
+**8. When should CannotAcquireLockException be retried?**
 
-Chỉ khi lỗi được nhận diện đúng, có chính sách retry giới hạn, transaction trước đã kết thúc/rollback và toàn bộ nghiệp vụ an toàn để thực hiện lại. Không retry mù trong transaction cũ.
+Only when the error is properly classified, bounded retry policies exist, the prior transaction has ended/rolled back, and the entire operation is safe to replay. Never retry blindly inside the broken transaction.
 
-**9. Spring exception translation có ngăn SQL injection không?**
+**9. Does Spring exception translation prevent SQL injection?**
 
-Không. Nó chỉ phân loại lỗi. SQL injection cần phòng bằng `PreparedStatement`, bind giá trị và allowlist với định danh SQL động.
+No. It only classifies errors. Prevent SQL injection with `PreparedStatement`, value binding, and allowlists for dynamic SQL identifiers.
 
-**10. Spring có thể giữ SQLException gốc để chẩn đoán không?**
+**10. Does Spring preserve the original SQLException for diagnostics?**
 
-Có. Ngoại lệ `DataAccessException` thường giữ cause; có thể xem nguyên nhân, SQLState và vendor error code ở tầng xử lý lỗi thích hợp, nhưng không để lộ SQL/chi tiết DB ở API.
+Yes. `DataAccessException` typically preserves `cause`; you can inspect the cause, SQLState, and vendor code in an appropriate error-handling layer without leaking SQL or DB internals through APIs.
 
-## 19. Checklist áp dụng trong dự án Spring JDBC
+## 19. Adoption Checklist for Spring JDBC Projects
 
-- Có phân biệt **SQL exception của driver** với **ngoại lệ `DataAccessException` của Spring**, không nhầm sự kiện lỗi với kết quả truy vấn rỗng?
-- `JdbcTemplate`/`NamedParameterJdbcTemplate` đã được tạo từ **DataSource đúng** và mọi bean Repository/Service dùng cùng hạ tầng transaction khi cần?
-- Có hiểu `@Repository` chỉ là stereotype, không phụ thuộc mù vào AOP để dịch mọi SQLException của JDBC thuần?
-- Nếu dùng JDBC trực tiếp, có quản lý `Connection/PreparedStatement/ResultSet` và sử dụng `SQLExceptionTranslator`/fallback một cách rõ ràng?
-- Có xử lý những lỗi cụ thể như `DataIntegrityViolationException`, `DuplicateKeyException`, `BadSqlGrammarException`, lock/timeout mà không giả định translation giống hệt mọi DBMS?
-- Có giữ nguyên nhân gốc và dữ liệu chẩn đoán phù hợp, nhưng không trả SQL, credential, stack trace hay nội dung nhạy cảm cho client?
-- `@Transactional` có hoạt động qua Spring-managed bean/proxy, với transaction manager phù hợp, và ngoại lệ runtime được lan ra để rollback đúng?
-- Nếu dùng checked `SQLException` trong transaction Spring, đã định nghĩa `rollbackFor` khi cần và bảo đảm connection thật sự tham gia giao dịch?
-- Có tránh bắt rồi nuốt `DataAccessException` trong transaction đang thay đổi dữ liệu?
-- Với lỗi transient, có retry bounded trên **transaction mới**, backoff, deadline, idempotency và đối soát khi kết quả commit không rõ?
-- Có integration test trên **DBMS/driver mục tiêu** cho unique/FK/SQL syntax/rollback, không chỉ mock SQLExceptionTranslator?
-- Có tách lỗi domain như “hết hàng” hoặc “SKU đã tồn tại” khỏi lỗi hạ tầng mà vẫn giữ cause/transaction semantics?
+- Do you distinguish **driver SQL exceptions** from **Spring `DataAccessException`**, avoiding conflating error conditions with empty query results?
+- Are `JdbcTemplate`/`NamedParameterJdbcTemplate` built from **the right `DataSource`**, with all Repository/Service beans sharing the transaction infrastructure as needed?
+- Do you recognize `@Repository` is merely a stereotype rather than relying blindly on AOP to translate raw-JDBC `SQLException`s?
+- When using direct JDBC, are `Connection/PreparedStatement/ResultSet` managed cleanly with explicit `SQLExceptionTranslator`/fallbacks?
+- Are specific errors like `DataIntegrityViolationException`, `DuplicateKeyException`, `BadSqlGrammarException`, locks, and timeouts handled without assuming identical translation across all DBMSs?
+- Are root causes and diagnostic metadata preserved in logs without returning SQL, credentials, stack traces, or sensitive details to clients?
+- Does `@Transactional` run via Spring-managed beans/proxies with the right transaction manager so runtime exceptions propagate and trigger rollback?
+- When using checked `SQLException` inside Spring transactions, is `rollbackFor` declared where needed and do connections participate in the active transaction?
+- Do you avoid catching and swallowing `DataAccessException` inside write transactions?
+- For transient errors, do you have bounded retries over **fresh transactions**, backoff, deadlines, idempotency, and reconciliation for uncertain commits?
+- Do integration tests run against **target DBMS/drivers** for unique/FK/syntax/rollback behavior rather than relying solely on mocked `SQLExceptionTranslator`?
+- Are domain errors like “out of stock” or “SKU already exists” separated from infrastructure errors while preserving causes and transaction semantics?
 
-**Ghi nhớ:** `JdbcTemplate` và `NamedParameterJdbcTemplate` giúp chuyển các `SQLException` phát sinh khi thao tác JDBC thành họ ngoại lệ **`DataAccessException`** để tầng ứng dụng xử lý nhất quán hơn. `SQLExceptionTranslator` phân loại theo các thông tin như subclass của `SQLException`, mã lỗi DBMS và `SQLState`; kết quả cụ thể phụ thuộc Spring, driver và hệ quản trị. `@Transactional` chịu trách nhiệm kết thúc giao dịch, **không phải bản thân exception translation**. Kết hợp đúng ba phần — **SQL tham số hóa, dịch lỗi có căn cứ và transaction boundary rõ ràng** — sẽ giúp hệ thống JDBC tích hợp Spring dễ bảo trì, dễ kiểm thử và an toàn trước lỗi dữ liệu hoặc hạ tầng.
+**Takeaway:** `JdbcTemplate` and `NamedParameterJdbcTemplate` translate `SQLException`s raised during JDBC operations into the **`DataAccessException`** hierarchy so applications can handle errors more uniformly. `SQLExceptionTranslator` classifies failures using `SQLException` subclasses, DBMS vendor error codes, and `SQLState`; exact mapping depends on Spring, the driver, and the DBMS. `@Transactional`—not exception translation itself—controls transaction completion. Combining **parameterized SQL, grounded error translation, and clear transaction boundaries** makes Spring-integrated JDBC systems maintainable, testable, and resilient to data and infrastructure failures.

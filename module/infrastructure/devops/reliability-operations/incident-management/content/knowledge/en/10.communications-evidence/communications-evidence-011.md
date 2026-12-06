@@ -1,151 +1,151 @@
-# Ghi phần chưa biết và thông tin cần bổ sung sau khi phục hồi
+# Documenting Unknowns and Follow-Up Information After Recovery
 
-Trong một sự cố dịch vụ, Incident Commander (IC) có thể quyết định rollback hoặc chuyển sang chế độ dự phòng khi **chưa biết chính xác nguyên nhân gốc**. Hệ thống sau đó phục hồi, tỷ lệ lỗi giảm và người dùng lại hoàn thành được giao dịch. Tuy nhiên, đội vẫn có thể chưa biết có bao nhiêu đơn hàng bị xử lý trùng, phiên bản nào thực sự nhận lưu lượng trong vài phút đầu, liệu log có bị mất trong lúc node được thay thế, hay vì sao canary không phát hiện vấn đề. Nếu tài liệu sự cố chỉ ghi “đã khôi phục, kết thúc”, các câu hỏi này rất dễ biến mất giữa lúc bàn giao ca và chuyển sang công việc khác.
+During a service incident, the Incident Commander (IC) may decide to roll back or fail over before **knowing the exact root cause**. The system recovers, error rates drop, and users complete transactions again. Yet the team may still not know how many orders were processed twice, which version actually received traffic during the first few minutes, whether logs were lost when nodes were replaced, or why the canary failed to catch the bug. If the incident document simply says `"recovered, closed,"` those questions easily vanish during shift handoffs and task switches.
 
-Ở chiều ngược lại, một nhóm có thể cố điều tra tất cả câu hỏi để có “root cause chắc chắn” rồi mới cho phép xử lý sự cố. Khi khách hàng còn chịu ảnh hưởng, cách tiếp cận đó có thể kéo dài thời gian gián đoạn không cần thiết. **Phục hồi an toàn không luôn đòi hỏi hiểu biết hoàn toàn về nguyên nhân, nhưng mọi khoảng trống quan trọng phải được nhận diện, theo dõi và xử lý có trách nhiệm.**
+Conversely, a team might try investigating every question to achieve `"guaranteed root cause"` before mitigating. While customers suffer impact, that approach unnecessarily prolongs downtime. **Safe recovery does not always require complete knowledge of cause, yet every critical gap must be identified, tracked, and addressed responsibly.**
 
-Bài học thuộc chương **Thông tin và bằng chứng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khi khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm ở đây là **ghi những điều chưa biết và thông tin cần bổ sung sau khi dịch vụ phục hồi**, để đội có thể ra quyết định kịp thời, nói đúng mức độ chắc chắn và không đánh rơi công việc hậu kiểm.
+This lesson belongs to the **Communications and Evidence** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command to investigation, mitigation, and recovery verification—alongside emergency communications, blameless postmortems, runbook improvements, and response drills. Here the focus is **documenting unknowns and follow-up information needed after service recovery**, enabling teams to decide promptly, communicate accurate certainty levels, and never drop post-incident work.
 
-> **Nguyên tắc:** “Chưa biết” là một trạng thái bằng chứng hợp lệ, không phải một thiếu sót cần che giấu. Mỗi khoảng trống đủ quan trọng nên có **câu hỏi cụ thể, lý do nó quan trọng, bằng chứng hiện có, bằng chứng còn cần, owner, ưu tiên, mốc rà soát và tiêu chí đóng**. Không biến giả thuyết thành sự thật chỉ để làm tài liệu trông hoàn chỉnh.
+> **Principle:** `"Unknown"` is a valid evidentiary state, not a flaw to hide. Every sufficiently important gap should have **a concrete question, why it matters, current evidence, needed evidence, an owner, priority, review milestone, and closure criteria**. Never turn hypotheses into facts just to make a document look complete.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt dữ kiện đã xác minh, quan sát có giới hạn, giả thuyết, dữ liệu mâu thuẫn, thông tin chưa biết và thông tin không thể xác định từ nguồn hiện có.
-2. Ghi *Unknowns & Follow-ups Register* với ID, câu hỏi rõ, ảnh hưởng tới quyết định, bằng chứng cần bổ sung, owner, độ ưu tiên và trạng thái.
-3. Xác định phần chưa biết nào **phải được làm rõ trước khi xác nhận khôi phục** và phần nào có thể chuyển sang hậu kiểm sau khi tác động đã được giảm thiểu.
-4. Tìm nguồn chứng cứ còn khả dụng hoặc sắp hết retention sau rollback, restart, failover, thay node hay thay cấu hình.
-5. Liên kết Unknown ID với Incident ID, Evidence ID, timeline, hypothesis, decision, action và postmortem/action items.
-6. Tổ chức bàn giao giữa ca trực, nhóm kỹ thuật, đội nghiệp vụ, Security/Privacy và owner hậu kiểm mà không để câu hỏi “chưa có người làm”.
-7. Viết cập nhật cho stakeholder với mức độ chắc chắn đúng: đã phục hồi về mặt SLI, đang đối soát tác động, root cause chưa xác nhận.
-8. Đóng một khoảng trống bằng bằng chứng, hoặc ghi *accepted uncertainty* có người có thẩm quyền và lý do; không xóa câu hỏi do không tìm được dữ liệu.
-9. Dùng khoảng trống kiến thức để cải tiến telemetry, SLO, runbook và diễn tập, thay vì đổ lỗi cho người trực.
+1. Distinguish verified facts, bounded observations, hypotheses, conflicting data, unknowns, and unrecoverable gaps given current sources.
+2. Maintain an *Unknowns & Follow-ups Register* with IDs, clear questions, decision impact, needed evidence, owners, priorities, and statuses.
+3. Identify which unknowns **must be clarified before confirming recovery** vs. which can move to post-incident review after impact is mitigated.
+4. Locate surviving evidence sources or those nearing retention expiry after rollbacks, restarts, failovers, node replacements, or config edits.
+5. Link Unknown IDs with Incident IDs, Evidence IDs, timelines, hypotheses, decisions, actions, and postmortem/action items.
+6. Coordinate handoffs across on-call shifts, technical teams, business owners, Security/Privacy, and postmortem owners without unowned questions.
+7. Write stakeholder updates with accurate certainty: SLI recovery achieved, impact reconciliation ongoing, root cause unconfirmed.
+8. Close gaps with evidence, or log *accepted uncertainty* with an authorized owner and rationale—never deleting questions simply because data is missing.
+9. Turn knowledge gaps into telemetry, SLO, runbook, and drill improvements rather than blaming responders.
 
-## 2. Tại sao cần một danh sách “phần chưa biết”?
+## 2. Why Maintain an Explicit "Unknowns" Register?
 
-Incident document thường có các mục **Status**, **Timeline**, **Evidence**, **Decisions** và **Actions**. Chúng trả lời điều đã diễn ra, điều được quan sát và điều đội lựa chọn. Nhưng các câu hỏi chưa giải quyết thường nằm rải rác trong chat, một comment hoặc trí nhớ của người điều tra.
+Incident documents usually have **Status**, **Timeline**, **Evidence**, **Decisions**, and **Actions** sections. They answer what happened, what was observed, and what the team chose. Yet unresolved questions often stay scattered across chat messages, comments, or investigators' heads.
 
-Một danh sách tập trung giúp:
+A centralized register helps:
 
-- **Ra quyết định minh bạch:** IC biết rủi ro chưa xác minh khi chốt rollback, failover, chuyển `MONITORING` hoặc xác nhận `RESOLVED`.
-- **Phân công đúng người:** Câu hỏi về tính nhất quán giao dịch tới Payments SME; câu hỏi về clock skew tới SRE/Platform; câu hỏi về dữ liệu cá nhân tới Privacy/Security.
-- **Chống mất dữ kiện:** Một số log/trace chỉ giữ ngắn hạn; biết sớm câu hỏi nào cần snapshot trước TTL.
-- **Giảm tranh luận lặp lại:** Ca sau đọc được câu hỏi đã kiểm tra bằng nguồn nào, kết quả ra sao và vì sao chưa kết luận.
-- **Tạo postmortem có căn cứ:** Root cause có thể chưa biết trong lúc xử lý; hậu kiểm giữ cả giả thuyết ủng hộ và bằng chứng phản bác.
-- **Giao tiếp trung thực:** “Đã xác nhận checkout hoạt động trở lại, việc đối soát giao dịch chưa hoàn tất” là hữu ích hơn tuyên bố “mọi thứ đã hoàn toàn bình thường” khi thiếu bằng chứng.
-- **Cải tiến có thể đo:** Nếu nguồn telemetry thiếu, tạo action item cụ thể có owner và tiêu chí nghiệm thu.
+- **Transparent decisions:** IC sees unverified risks when locking rollback, failover, `MONITORING`, or `RESOLVED`.
+- **Rightful assignment:** transaction consistency goes to Payments SME; clock skew goes to SRE/Platform; personal data goes to Privacy/Security.
+- **Preventing data loss:** some logs/traces expire quickly; early tracking identifies which questions need pre-TTL snapshots.
+- **Reducing duplicate debate:** incoming shifts see which sources already checked a question, what was found, and why it remains open.
+- **Grounded postmortems:** root cause may remain unknown during response; post-incident review retains both supporting hypotheses and refuting evidence.
+- **Honest communication:** `"Checkout confirmed operational again; transaction reconciliation still ongoing"` beats declaring `"everything is 100% back to normal"` without evidence.
+- **Measurable improvements:** missing telemetry spawns concrete action items with owners and acceptance criteria.
 
-### 2.1. Không phải mọi câu hỏi đều đáng thành một mục riêng
+### 2.1. Not Every Question Deserves Its Own Entry
 
-Một danh sách hiệu quả không phải kho mọi suy nghĩ xuất hiện trong war room. Nên ghi một câu hỏi khi nó ảnh hưởng ít nhất một trong các yếu tố:
+An effective register is not a dump of every passing war-room thought. Add a question when it impacts at least one of these areas:
 
-| Yếu tố | Câu hỏi minh họa |
+| Factor | Illustrative question |
 | --- | --- |
-| **An toàn người dùng/dữ liệu** | Có giao dịch trùng, mất, hỏng hoặc sai trạng thái không? |
-| **Phạm vi và mức độ ảnh hưởng** | Những region, tenant, cohort nào thực sự chịu lỗi? |
-| **Quyết định giảm thiểu/rollback** | Biện pháp đã áp dụng đủ instance và có rủi ro tái phát ngay không? |
-| **Tiêu chí phục hồi** | Luồng thanh toán và backlog đã thực sự ổn định chưa? |
-| **Sự thật cần truyền thông** | Tác động bắt đầu trong khoảng nào; có thể khẳng định điều gì với khách hàng? |
-| **Nguyên nhân và ngăn tái diễn** | Thay đổi nào góp phần gây lỗi; guardrail nào thiếu? |
-| **Chất lượng chứng cứ** | Log/traces còn đủ không; thời gian/nhãn version có đáng tin? |
-| **Bảo mật và tuân thủ** | Có dữ liệu nhạy cảm bị ghi/chia sẻ sai quyền cần đánh giá không? |
+| **User / data safety** | Are any transactions duplicated, lost, corrupted, or stuck in inconsistent states? |
+| **Impact scope & severity** | Which regions, tenants, or cohorts actually experienced errors? |
+| **Mitigation / rollback decision** | Did the measure reach all instances, and is there immediate recurrence risk? |
+| **Recovery criteria** | Have payment flows and backlogs truly stabilized? |
+| **Facts needed for comms** | Within what window did impact start; what can safely be stated to customers? |
+| **Cause & recurrence prevention** | Which changes contributed; which guardrails were missing? |
+| **Evidence quality** | Are logs/traces complete; are timestamps and version labels trustworthy? |
+| **Security & compliance** | Was sensitive data exposed or mis-shared requiring assessment? |
 
-Các ý tưởng rất xa triệu chứng, không có tác động đáng kể hoặc đã nằm trong backlog chung có thể ghi gọn ở mục “không theo đuổi” với lý do. Không để danh sách mở vô hạn làm loãng các câu hỏi an toàn quan trọng.
+Tangential ideas unrelated to symptoms, lacking material impact, or already in general backlogs can be noted briefly under `"not pursuing"` with rationale. Never let an unbounded list drown out critical safety questions.
 
-## 3. Ngôn ngữ trạng thái: biết, nghi ngờ, chưa xác minh và không thể biết
+## 3. Status Language: Known, Suspected, Unverified, and Unknowable
 
-Sai lầm thường gặp là đặt chung mọi thứ dưới nhãn “TBD” hoặc “đang điều tra”. Điều đó khiến người nhận không phân biệt **chưa ai tra** với **đã tra nhưng nguồn mâu thuẫn**, và **không thể kiểm chứng vì dữ liệu đã mất**.
+A common error is dumping everything under `"TBD"` or `"investigating."` That stops readers from separating **nobody checked yet** from **checked but sources conflict**, and **unverifiable because data vanished**.
 
-| Nhãn làm việc | Ý nghĩa | Ví dụ diễn đạt đúng |
+| Working label | Meaning | Proper phrasing example |
 | --- | --- | --- |
-| **CONFIRMED_OBSERVATION** | Quan sát đã kiểm tra trong phạm vi nguồn và khoảng thời gian nêu | “5xx checkout tại prod/sg tăng trong bucket 10:04–10:05 UTC, theo E04” |
-| **PARTIALLY_VERIFIED** | Một phần phạm vi đã kiểm tra; phần còn lại chưa | “Synthetic checkout đạt ở sg; chưa có kết quả cho eu” |
-| **HYPOTHESIS** | Giải thích cần phép thử; chưa phải nguyên nhân | “H02: timeout tăng do config revision mới” |
-| **UNVERIFIED_REPORT** | Có lời báo hoặc log tham chiếu nhưng chưa kiểm chứng độc lập | “Support báo một khách hàng gặp hai lần charge; chờ đối soát” |
-| **UNKNOWN** | Chưa đủ dữ liệu để trả lời câu hỏi | “Chưa biết có request nào chạy image cũ sau cutover” |
-| **CONFLICTING_EVIDENCE** | Nguồn có kết quả không khớp và cần đối chiếu | “CD complete 10:03 nhưng runtime telemetry còn pod cũ lúc 10:06” |
-| **NOT_OBSERVED** | Đã tìm trong một nguồn/phạm vi mà không thấy sự kiện | “Không thấy lỗi 5xx trong sampled traces E12”; không có nghĩa lỗi không tồn tại |
-| **NOT_COLLECTED** | Không thu dữ liệu tại thời điểm có thể thu | “Không có thread dump trước restart do ưu tiên phục hồi” |
-| **UNRECOVERABLE_GAP** | Dữ liệu cụ thể không còn khả năng lấy từ nguồn hợp lệ đã kiểm tra | “Previous container log không còn sau pod replacement và log backend không ingest được” |
-| **NOT_APPLICABLE** | Câu hỏi không áp dụng, có lý do cụ thể | “Schema rollback không liên quan vì không có migration trong release này, theo manifest E08” |
+| **CONFIRMED_OBSERVATION** | Checked observation within stated source scope and window | "Checkout 5xx in prod/sg rose in 10:04–10:05 UTC bucket, per E04" |
+| **PARTIALLY_VERIFIED** | Part of scope checked; remainder unverified | "Synthetic checkout passed in sg; no results yet for eu" |
+| **HYPOTHESIS** | Explanation needing test; not yet a cause | "H02: timeouts rose due to new config revision" |
+| **UNVERIFIED_REPORT** | Human report or log reference lacking independent check | "Support reports a customer saw double charge; awaiting reconciliation" |
+| **UNKNOWN** | Insufficient data to answer yet | "Unknown whether any requests hit old image post-cutover" |
+| **CONFLICTING_EVIDENCE** | Sources disagree and need reconciliation | "CD complete 10:03 yet runtime telemetry shows old pod at 10:06" |
+| **NOT_OBSERVED** | Searched a source/scope without finding the event | "No 5xx seen in sampled traces E12"; does not mean zero errors existed |
+| **NOT_COLLECTED** | Data was not captured when available | "No pre-restart thread dump due to recovery priority" |
+| **UNRECOVERABLE_GAP** | Specific data can no longer be obtained from valid checked sources | "Previous container logs gone post-pod replacement and un-ingested by log backend" |
+| **NOT_APPLICABLE** | Question inapplicable, with concrete reason | "Schema rollback N/A since release had no migration per manifest E08" |
 
-Các nhãn này là **quy ước bài học**, không phải chuẩn bắt buộc của một phần mềm. Một tổ chức có thể chọn tên khác, nhưng nên giữ tính phân biệt về nội hàm.
+These labels are **lesson conventions**, not mandatory software standards. Organizations may choose different names while preserving these semantic distinctions.
 
-### 3.1. Không biết khác với không có vấn đề
+### 3.1. Unknown Differs from No Problem
 
-- **“Chưa thấy giao dịch trùng”**: có thể hệ thống chỉ kiểm tra một mẫu hoặc queue chưa xử lý xong.
-- **“Chưa thể xác định có giao dịch trùng”**: việc đối soát chưa hoàn tất hoặc thiếu dữ liệu; không được suy là có/không.
-- **“Không có giao dịch trùng trong tập đã đối soát”**: là nhận định có phạm vi; cần ghi tập dữ liệu, khoảng thời gian và phép đối chiếu.
-- **“Đã kiểm tra đầy đủ tập giao dịch trong phạm vi ảnh hưởng, không phát hiện bản ghi trùng theo quy tắc đối soát X”**: có độ tin cậy cao hơn, nhưng vẫn cần định nghĩa “đầy đủ” và nguồn.
+- **"No duplicate transactions seen yet"**: maybe only a sample was checked or queues haven't drained.
+- **"Unable to determine yet whether duplicates exist"**: reconciliation hasn't finished or data is missing; never infer yes or no.
+- **"Zero duplicates found in reconciled set"**: a scoped claim; record dataset, window, and matching rule.
+- **"Checked full transaction set in impact scope, zero duplicates found per reconciliation rule X"**: higher confidence, still requires defining `"full"` and source.
 
-Tương tự, “không có log lỗi” có thể do telemetry không được bật, sampling, collector lag, clock skew hoặc log retention; không tự chuyển thành “không có lỗi”.
+Similarly, `"no error logs"` may reflect disabled telemetry, sampling, collector lag, clock skew, or retention—never automatically `"zero errors."`
 
-### 3.2. Một giả thuyết có thể tồn tại sau khi hệ thống phục hồi
+### 3.2. A Hypothesis Can Survive After Service Recovery
 
-Ví dụ, nhóm tắt feature flag và lỗi giảm. Điều đó là **bằng chứng thao tác giảm tác động**, chưa đủ chứng minh flag chính là root cause; có thể nhánh code phía sau flag lỗi, dependency hồi phục đồng thời hoặc routing thay đổi. Nên giữ:
+For example, the team disables a feature flag and errors fall. That is **evidence the action reduced impact**, insufficient alone to prove the flag itself was root cause; code behind the flag might have failed, a dependency might have recovered concurrently, or routing changed. Keep:
 
-> “H02: nhánh new-payment-routing liên quan tới timeout. Bằng chứng ủng hộ: E12 trace của nhóm flag-on, E17 metric sau khi tắt. Bằng chứng hạn chế: nhóm flag-on có traffic khác; chưa tái lập được trong môi trường kiểm soát. Trạng thái: OPEN_FOR_POSTMORTEM.”
+> "H02: `new-payment-routing` branch relates to timeouts. Supporting: E12 flag-on traces, E17 post-disable metrics. Limits: flag-on cohort carried different traffic; not yet reproduced in controlled environment. Status: OPEN_FOR_POSTMORTEM."
 
-Không phải lúc nào cũng cần tìm một **nguyên nhân duy nhất**. Postmortem có thể xác nhận nhiều điều kiện góp phần và một số điểm còn bất định.
+There isn't always a **single root cause**. A postmortem can confirm multiple contributing conditions alongside remaining uncertainties.
 
-## 4. Xây dựng Unknowns & Follow-ups Register
+## 4. Building an Unknowns & Follow-Ups Register
 
-Đây là nơi ghi những câu hỏi ảnh hưởng quyết định và thông tin cần bổ sung. Nên nằm trong **tài liệu sự cố chuẩn** hoặc được liên kết rõ tới bảng công việc theo dõi của tổ chức. Một câu hỏi phải đủ hẹp để ai nhận cũng biết phải kiểm tra gì.
+This holds decision-relevant questions and follow-up information. It should live inside the **canonical incident document** or link clearly to the organization's tracking board. Each question must be narrow enough that whoever takes it knows what to check.
 
-### 4.1. Các trường cốt lõi
+### 4.1. Core Fields
 
-| Trường | Cần ghi | Tại sao |
+| Field | What to record | Why |
 | --- | --- | --- |
-| `incident_id` / `unknown_id` | Mã ổn định, ví dụ `INC-20261014-093` / `U03` | Không mất liên kết khi câu hỏi được chuyển vào ticket |
-| `question` | Một câu hỏi có thể kiểm chứng | Tránh “kiểm tra thêm hệ thống” mơ hồ |
-| `why_it_matters` | Liên quan an toàn, phạm vi, recovery, thông báo hay root cause | Hỗ trợ IC ưu tiên |
-| `current_status` | UNKNOWN, PARTIALLY_VERIFIED, CONFLICTING… | Nhận diện mức độ tiến triển |
-| `known_facts` | Điều đã xác minh kèm Evidence IDs và phạm vi | Không bắt người nhận làm lại |
-| `hypotheses_or_options` | Các lời giải khả dĩ, đánh dấu rõ chỉ là giả thuyết | Tránh thiên lệch điều tra |
-| `evidence_needed` | Nguồn, truy vấn, phương pháp hoặc phép kiểm tra cần thêm | Chuyển câu hỏi thành công việc |
-| `collection_risk_and_ttl` | Dữ liệu sắp mất, thao tác có rủi ro hoặc cần quyền | Không bỏ lỡ chứng cứ |
-| `priority` | P0/P1/P2 theo ngữ cảnh và tác động | Tập trung tài nguyên |
-| `owner` | Một người/vai trò chịu trách nhiệm chính | Không để việc vô chủ |
-| `review_at_utc` | Mốc rà soát/cập nhật tiếp, không phải ETA chắc chắn | Tạo nhịp phối hợp |
-| `closure_criteria` | Điều kiện xác minh hoặc cách chấp nhận giới hạn | Ngăn đóng vì “có vẻ ổn” |
-| `linked_ids` | Evidence, Timeline, Decision, Action, Hypothesis, Ticket | Giữ chuỗi truy vết |
-| `updated_at_utc` / `resolution` | Lịch sử thay đổi và kết quả với nguồn | Bảo toàn bối cảnh hậu kiểm |
+| `incident_id` / `unknown_id` | Stable ID, e.g., `INC-20261014-093` / `U03` | Preserves linkage if moved to external tickets |
+| `question` | One verifiable question | Avoids vague `"check system more"` |
+| `why_it_matters` | Ties to safety, scope, recovery, comms, or root cause | Helps IC prioritize |
+| `current_status` | UNKNOWN, PARTIALLY_VERIFIED, CONFLICTING… | Shows progress level |
+| `known_facts` | Verified facts with Evidence IDs and scope | Prevents incoming owners from repeating work |
+| `hypotheses_or_options` | Possible answers, clearly tagged as hypotheses | Prevents investigation bias |
+| `evidence_needed` | Sources, queries, methods, or extra checks needed | Converts questions into concrete tasks |
+| `collection_risk_and_ttl` | Expiring data, risky actions, or needed permissions | Prevents missing evidence |
+| `priority` | P0/P1/P2 by context and impact | Focuses resources |
+| `owner` | One primary accountable person/role | Prevents unowned items |
+| `review_at_utc` | Next review/update milestone, not a guaranteed ETA | Sets coordination cadence |
+| `closure_criteria` | Verification conditions or how limits are accepted | Stops premature closure on `"looks fine"` |
+| `linked_ids` | Evidence, Timeline, Decision, Action, Hypothesis, Ticket | Maintains full audit trail |
+| `updated_at_utc` / `resolution` | Change history and sourced outcome | Preserves postmortem context |
 
-Không nhất thiết mọi mục đều có một ngày kết thúc dự đoán. Nếu phụ thuộc bên ngoài, ghi **mốc rà soát tiếp** và điều kiện cần để tiến hành. Việc ép ETA không có căn cứ dễ tạo các lời hứa sai và thúc đẩy đóng câu hỏi quá sớm.
+Not every item needs a predicted finish date. For external dependencies, set a **next review milestone** and prerequisites to proceed. Forcing ungrounded ETAs breeds false promises and premature closures.
 
-### 4.2. Bảng rút gọn dùng ngay trong war room
+### 4.2. Compact Table for Immediate War-Room Use
 
-| ID | Câu hỏi chưa giải quyết | Vì sao quan trọng | Trạng thái / bằng chứng hiện có | Việc tiếp theo / owner | Review |
+| ID | Unresolved question | Why it matters | Status / current evidence | Next step / owner | Review |
 | --- | --- | --- | --- | --- | --- |
-| U01 | Có giao dịch checkout bị tạo hai lần trong 10:04–10:24? | Tính toàn vẹn dữ liệu; có thể cần khắc phục người dùng | UNKNOWN; E04 lỗi tăng, chưa có đối soát | Payments SME đối soát ledger/queue; 11:30Z | 11:30Z |
-| U02 | Phiên bản nào nhận request lỗi đầu tiên? | Giới hạn giả thuyết về release | PARTIALLY_VERIFIED; E06 xác nhận 80% traffic trên v2, thiếu 20% | Deployment Owner truy runtime logs; 11:15Z | 11:15Z |
-| U03 | Có log container bị mất khi node thay? | Độ đầy đủ chứng cứ | NOT_COLLECTED; pod UID E08, log backend chưa kiểm tra | SRE kiểm tra ingestion/retention; 12:00Z | 12:00Z |
-| U04 | Vì sao canary không cảnh báo trước? | Ngăn tái diễn | UNKNOWN; E10 có canary gate nhưng không đủ context | Reliability Lead review guardrail sau recovery; hôm sau | 2026-10-15 |
+| U01 | Were any checkout transactions double-created in 10:04–10:24? | Data integrity; may require customer remediation | UNKNOWN; E04 elevated errors, unreconciled | Payments SME reconciles ledger/queue; 11:30Z | 11:30Z |
+| U02 | Which version received first failing requests? | Bounds release hypotheses | PARTIALLY_VERIFIED; E06 confirms 80% on v2, missing 20% | Deployment Owner checks runtime logs; 11:15Z | 11:15Z |
+| U03 | Were container logs lost during node replacement? | Evidence completeness | NOT_COLLECTED; pod UID E08, log backend unchecked | SRE checks ingestion/retention; 12:00Z | 12:00Z |
+| U04 | Why didn't canary alert earlier? | Prevent recurrence | UNKNOWN; E10 had canary gate lacking context | Reliability Lead reviews guardrails post-recovery; next day | 2026-10-15 |
 
-Mốc thời gian ở bảng là **giả định**. Mỗi tổ chức chọn cadence dựa vào severity, rủi ro, lịch làm việc và chính sách. Với U01, nếu có nguy cơ dữ liệu tiếp tục sai hoặc mất tiền, IC có thể phải nâng thành **điều kiện chặn việc xác nhận hoàn tất** thay vì chờ tới postmortem.
+Timestamps in this table are **hypothetical**. Organizations set cadences by severity, risk, shift schedules, and policy. For U01, if ongoing data corruption or financial loss risks remain, the IC may promote it to a **blocker on confirming resolution** rather than deferring to postmortem.
 
-### 4.3. Mẫu YAML của một unknown record
+### 4.3. YAML Example of an Unknown Record
 
 ~~~yaml
 incident_id: INC-20261014-093
 unknown_id: U01
-question: "Co giao dich checkout nao bi xu ly trung trong cua so anh huong?"
+question: "Were any checkout transactions processed twice during the impact window?"
 why_it_matters:
   - "DATA_INTEGRITY"
   - "CUSTOMER_IMPACT"
 current_status: UNKNOWN
 known_facts:
-  - "E04: 5xx checkout tang trong 10:04-10:24Z"
-  - "E09: error-rate da ve nguong theo runbook"
+  - "E04: checkout 5xx elevated in 10:04-10:24Z"
+  - "E09: error rate returned within runbook threshold"
 working_hypotheses:
   - id: H03
-    statement: "Retry co the tao ban ghi trung neu idempotency khong on dinh"
+    statement: "Retries could create duplicate records if idempotency was unstable"
     status: UNVERIFIED
 evidence_needed:
-  - "Ledger reconciliation theo payment idempotency key"
-  - "Queue retries/dead-letter trong cua so co tac dong"
-  - "So sanh request IDs va ket qua giao dich"
+  - "Ledger reconciliation by payment idempotency key"
+  - "Queue retries/dead-letter in impact window"
+  - "Cross-check request IDs and transaction outcomes"
 scope:
   service: checkout-api
   environment: prod
@@ -157,11 +157,11 @@ priority: P0
 owner_role: Payments SME
 review_at_utc: "2026-10-14T11:30:00Z"
 collection_constraints:
-  security: "Raw financial data chi xem trong kho duoc cap quyen"
-  retention: "Kiem tra theo policy tung source, khong tu xuat raw"
+  security: "Raw financial data viewable only in authorized storage"
+  retention: "Check per-source policy; do not export raw ad hoc"
 closure_criteria:
-  - "Cac giao dich trong scope duoc doi soat theo quy tac da duyet"
-  - "Sai lech duoc ghi nhan, co owner va phuong an xu ly"
+  - "Transactions in scope reconciled per approved rules"
+  - "Discrepancies logged with owner and remediation plan"
 linked:
   evidence_ids: [E04, E09]
   decision_ids: [D05]
@@ -170,251 +170,251 @@ linked:
 updated_at_utc: "2026-10-14T10:40:00Z"
 ~~~
 
-Đây là **dữ liệu minh họa** và có sử dụng ASCII không dấu trong một số chuỗi nhằm dễ đưa vào hệ thống kỹ thuật. Không suy từ `priority: P0` rằng mọi tổ chức bắt buộc dùng quy tắc P0/P1/P2 như nhau. Quan trọng là mức ưu tiên được giải thích bằng **rủi ro và tác động**.
+This is **illustrative data**. Never assume from `priority: P0` that every organization mandates the exact same P0/P1/P2 definitions. What matters is explaining priority by **risk and impact**.
 
-## 5. Ưu tiên điều tra: điều gì phải biết ngay, điều gì có thể chờ?
+## 5. Prioritizing Investigation: Must Know Now vs. Can Wait
 
-Một sự cố SEV cao có thể sinh hàng chục câu hỏi. Phân loại theo thời điểm cần giải quyết giúp đội không biến điều tra thành nút thắt phục hồi và không bỏ qua rủi ro sau khi dịch vụ xanh.
+A high-SEV incident can spawn dozens of questions. Classifying by when answers are needed stops investigation from bottlenecking recovery while catching risks after dashboards turn green.
 
-### 5.1. Ma trận ưu tiên theo nhu cầu quyết định
+### 5.1. Priority Matrix by Decision Need
 
-| Mức làm việc | Đặc điểm | Ví dụ | Hướng xử lý |
+| Working level | Characteristics | Example | Handling |
 | --- | --- | --- | --- |
-| **P0 — an toàn/khôi phục** | Chưa biết có thể ảnh hưởng trực tiếp đến quyết định an toàn, mất dữ liệu, tiếp tục tác động người dùng hoặc bảo mật nghiêm trọng | Giao dịch trùng, lỗi đang lan sang region khác, rollback có tương thích schema không | IC phân công ngay, theo dõi trong war room; có thể là điều kiện ngăn đóng incident |
-| **P1 — xác minh quan trọng** | Cần để mô tả tác động/phục hồi trung thực hoặc hoàn tất bước tiếp theo, nhưng không nhất thiết chặn giảm thiểu an toàn | Phạm vi tenant bị ảnh hưởng, queue đã drain hết chưa, phần lớn traffic ở version nào | Owner và mốc rà soát rõ, có thể chạy song song và tiếp tục sau giảm tác động |
-| **P2 — phân tích hậu kiểm** | Chủ yếu phục vụ root cause, prevention hoặc chất lượng observability khi dịch vụ đã ổn định | Vì sao canary gate bỏ lỡ tín hiệu, vì sao alert trễ hai phút | Chuyển sang postmortem/action tracker với điều kiện hoàn tất |
-| **OUT_OF_SCOPE / DEFERRED** | Không ảnh hưởng sự cố cụ thể hoặc chi phí điều tra không tương xứng | Ý tưởng tối ưu latency unrelated to symptom | Ghi lý do, chuyển backlog chung khi có ích |
+| **P0 — safety / recovery** | Unknown directly impacts safety decisions, data loss, ongoing user harm, or severe security | Duplicate transactions, errors spreading to other regions, rollback schema compatibility | IC assigns immediately, tracks in war room; may block incident closure |
+| **P1 — key verification** | Needed to describe impact/recovery honestly or complete next steps, without blocking safe mitigation | Affected tenant scope, whether queues drained, which version carries most traffic | Clear owner and review milestone; runs in parallel and continues post-mitigation |
+| **P2 — post-incident analysis** | Primarily serves root cause, prevention, or observability quality once service stabilizes | Why canary gate missed signal, why alert lagged two minutes | Moves to postmortem/action tracker with completion criteria |
+| **OUT_OF_SCOPE / DEFERRED** | Unrelated to this incident or investigation cost disproportionate | Latency optimization idea unrelated to symptom | Record reason; move to general backlog if useful |
 
-**P0/P1/P2 chỉ là nhãn minh họa.** Nếu hệ thống thanh toán có báo cáo tác động nghiêm trọng chưa xác minh, một mục từng là P2 có thể nâng thành P0. Mức ưu tiên cần **cập nhật theo bằng chứng và tác động**, không cố định theo người đặt câu hỏi.
+**P0/P1/P2 are illustrative labels.** If payments receive unverified severe impact reports, an item formerly P2 may escalate to P0. Priorities **update with evidence and impact**, never stay fixed by who asked.
 
-### 5.2. Quy tắc “không để unknown nguy hiểm thành việc hậu kiểm”
+### 5.2. Rule: "Never Defer Dangerous Unknowns Into Postmortem"
 
-Các câu hỏi về dữ liệu, bảo mật hoặc phục hồi có thể **chặn** xác nhận `RESOLVED` hoặc yêu cầu duy trì chế độ theo dõi đặc biệt:
+Questions touching data, security, or recovery can **block** confirming `RESOLVED` or demand dedicated monitoring:
 
-- Có khả năng **giao dịch bị xử lý lặp** hoặc ledger không nhất quán?
-- Một vùng/cohort chưa được kiểm chứng vẫn chịu ảnh hưởng?
-- Failover đã khôi phục luồng chính nhưng làm mất khả năng xử lý queue/backlog?
-- Biện pháp giảm thiểu tạo rủi ro khác cần owner trực theo dõi?
-- Chưa biết credential bị lộ có còn hiệu lực hoặc ai có quyền truy cập?
-- SLI “đẹp” vì traffic đã bị chuyển nơi khác hoặc request count giảm gần về 0?
+- Could **transactions have been duplicated** or ledgers left inconsistent?
+- Is an unchecked region/cohort still suffering impact?
+- Did failover restore the primary path while stranding queues/backlogs?
+- Did mitigation introduce a new risk needing an active on-call owner?
+- Is it unknown whether exposed credentials remain live or who accessed them?
+- Do SLIs look `"clean"` only because traffic shifted away or request count dropped near zero?
 
-IC cần xem tiêu chí recovery đã được phê duyệt và mức chấp nhận rủi ro của tổ chức. Không phải mọi câu hỏi chưa trả lời đều chặn `RESOLVED`: ví dụ, một giả thuyết root cause chưa phân biệt được hoàn toàn có thể được tiếp tục trong postmortem, miễn recovery và dữ liệu người dùng đã được kiểm chứng theo yêu cầu.
+The IC must check approved recovery criteria and organizational risk appetite. Not every open question blocks `RESOLVED`: for instance, an unresolved root-cause nuance can move into the postmortem once recovery and customer data integrity pass verification.
 
-### 5.3. Điều tra có chi phí và rủi ro
+### 5.3. Investigations Carry Cost and Risk
 
-Một unknown có thể cần memory dump, truy vấn database, chạy replay hoặc thay cấu hình production. **Không thực hiện thao tác rủi ro trên production chỉ để xóa nhãn UNKNOWN.** Phải có owner, đánh giá tác động, quyền, phương án an toàn và phê duyệt tương ứng. Nếu chỉ có thể kiểm tra trong staging hoặc sau giờ cao điểm, ghi giới hạn và mốc follow-up, không ép thực thi ngay.
+Answering an unknown might require memory dumps, database queries, replays, or production config edits. **Never execute risky production actions merely to clear an UNKNOWN label.** Require an owner, impact evaluation, authorization, safety plan, and sign-off. If a check is safe only in staging or off-peak, record the limit and follow-up milestone instead of forcing execution now.
 
-## 6. Phân biệt điều kiện giảm tác động, phục hồi, đóng incident và kết luận root cause
+## 6. Separating Mitigation, Recovery, Incident Closure, and Root Cause Conclusion
 
-Các mốc dưới đây là **trạng thái khác nhau**. Một đội có thể hoàn thành một mốc khi vài câu hỏi về nguyên nhân vẫn mở, nhưng không thể bỏ qua các điều kiện phục hồi thiết yếu.
+These milestones are **different states**. A team can complete one while root-cause questions stay open, yet cannot skip essential recovery conditions.
 
 ~~~mermaid
 flowchart TD
-    A["Triệu chứng được phát hiện"] --> B["IC xác nhận tác động và chọn biện pháp"]
-    B --> C["Giảm thiểu: rollback/failover/flag/traffic control"]
-    C --> D["Theo dõi SLI, synthetic, dữ liệu, backlog"]
-    D --> E{"Tiêu chí khôi phục và rủi ro chấp nhận được?"}
-    E -- "Chưa" --> F["Tiếp tục ứng phó, cập nhật P0 unknowns"]
+    A["Symptom detected"] --> B["IC confirms impact and picks measure"]
+    B --> C["Mitigation: rollback/failover/flag/traffic control"]
+    C --> D["Monitor SLIs, synthetics, data, backlog"]
+    D --> E{"Recovery criteria and risk acceptable?"}
+    E -- "No" --> F["Continue response, update P0 unknowns"]
     F --> B
-    E -- "Có" --> G["IC ghi recovery decision và chuyển monitoring/resolve theo policy"]
-    G --> H["Hậu kiểm: bổ sung chứng cứ, phân tích nguyên nhân"]
+    E -- "Yes" --> G["IC logs recovery decision and moves to monitoring/resolved per policy"]
+    G --> H["Post-incident: backfill evidence, analyze cause"]
     H --> I["Postmortem, action items, close unknowns/accepted gaps"]
 ~~~
 
-### 6.1. Bốn câu không nên thay thế cho nhau
+### 6.1. Four Statements Never to Substitute for One Another
 
-| Câu | Điều nó khẳng định | Điều nó **không** khẳng định |
+| Statement | What it asserts | What it does **not** assert |
 | --- | --- | --- |
-| “Đã triển khai biện pháp giảm thiểu” | Action được thực hiện trong một phạm vi, có log hoàn tất | Biện pháp đã làm lỗi biến mất |
-| “SLI đã về mức yêu cầu” | Metric có scope và cửa sổ đo đạt tiêu chí đã định | Mọi giao dịch, dữ liệu hoặc cohort đều tốt |
-| “IC xác nhận phục hồi” | Tiêu chí recovery được kiểm chứng và chấp nhận theo thẩm quyền | Root cause đã biết hoàn toàn |
-| “Root cause đã xác nhận” | Có kết luận kỹ thuật được hỗ trợ bằng bằng chứng | Mọi follow-up/action item đã hoàn thành |
+| "Mitigation deployed" | Action ran within a scope, job completed | Measure eliminated errors |
+| "SLIs back to target" | Metric in measured scope and window met defined criteria | All transactions, data, and cohorts are healthy |
+| "IC confirmed recovery" | Recovery criteria verified and accepted under authority | Root cause completely known |
+| "Root cause confirmed" | Technical conclusion backed by evidence | All follow-up action items finished |
 
-Một incident có thể ở `MONITORING` dù khả năng phục vụ đã cải thiện, vì còn cần quan sát cửa sổ ổn định và đối soát backlog. Khi `RESOLVED`, phần lớn điều tra sâu có thể chuyển sang postmortem nhưng những rủi ro dữ liệu/khách hàng cần được theo dõi trong quy trình đúng, có owner và trạng thái rõ.
+An incident can sit in `MONITORING` even after service capacity improves, while stability windows and backlogs are verified. Once `RESOLVED`, deep investigation moves to postmortem while customer/data risks remain tracked through proper workflows with explicit owners and statuses.
 
-### 6.2. Recovery acceptance checklist có unknowns
+### 6.2. Recovery Acceptance Checklist Including Unknowns
 
-Trong quyết định chuyển trạng thái, IC có thể yêu cầu:
+During status transitions, the IC can require:
 
-1. **SLI:** error rate/latency/availability trong cửa sổ theo runbook, có lưu traffic count và phạm vi.
-2. **Synthetic/business flow:** người dùng có thể hoàn tất hành trình chính, không chỉ pod/health endpoint trả 200.
-3. **Backlog/retries:** queue, job, retry và dead-letter ở trạng thái được chấp nhận, người phụ trách các phần tồn đọng.
-4. **Dữ liệu:** các kiểm tra toàn vẹn/idempotency/transaction reconciliation cần thiết đã đạt hoặc được quản lý như rủi ro có thẩm quyền.
-5. **Rollout/config:** runtime thật sự ở phiên bản/flag/routing dự kiến; tránh nhìn CD job `SUCCESS` thay cho traffic.
-6. **Phạm vi:** các region/tenant/cohort quan trọng đã được xác minh; nơi chưa có bằng chứng phải ghi rõ.
-7. **Rủi ro còn mở:** unknowns P0 nào còn, ai chốt việc chuyển trạng thái nếu có ngoại lệ, hoạt động theo dõi bổ sung là gì?
-8. **Thông báo:** Communications Lead chỉ được dùng những mốc/phạm vi đã có căn cứ; lịch cập nhật tiếp được xác định.
+1. **SLIs:** error rate/latency/availability within runbook window, retaining traffic count and scope.
+2. **Synthetics / business flow:** users complete primary journeys—not just pod/health endpoints returning 200.
+3. **Backlog / retries:** queues, jobs, retries, and dead-letter queues healthy, with owners for any remainder.
+4. **Data:** required integrity/idempotency/transaction reconciliation checks passed or accepted under authorized risk governance.
+5. **Rollout / config:** runtime genuinely on target version/flag/routing; avoid mistaking CD `SUCCESS` for traffic state.
+6. **Scope:** key regions/tenants/cohorts verified; unverified spots explicitly noted.
+7. **Open risks:** remaining P0 unknowns, who signed off on exceptions, what supplemental monitoring runs.
+8. **Communications:** Communications Lead uses only grounded timestamps/scope; next update scheduled.
 
-Không tự tạo “thời gian chờ 10 phút” làm tiêu chuẩn chung. Hệ thống thực phải dùng SLO, error budget, tính chất giao dịch và runbook được phê duyệt.
+Never invent a `"10-minute wait"` as a universal standard. Real systems apply approved SLOs, error budgets, transaction criticality, and runbooks.
 
-## 7. Tìm và bảo toàn bằng chứng sau khi dịch vụ đã phục hồi
+## 7. Finding and Preserving Evidence After Service Recovery
 
-Sau rollback, restart hoặc node replacement, một số nguồn có thể **không còn**. Vì vậy, nên đánh dấu câu hỏi cần dữ liệu dễ mất **ngay trong incident**, rồi thu thập có kiểm soát khi an toàn. Nhưng khi incident đã khôi phục, vẫn có nhiều nguồn để bổ sung.
+After rollback, restart, or node replacement, some sources may be **gone**. Hence flag questions needing volatile data **during the incident** and capture safely when feasible. Even after recovery, many sources remain available to backfill.
 
-### 7.1. Bảng nguồn và câu hỏi hậu kiểm
+### 7.1. Post-Incident Source and Question Table
 
-| Câu hỏi | Nguồn có thể sử dụng | Cảnh báo |
+| Question | Usable sources | Caveats |
 | --- | --- | --- |
-| Lỗi bắt đầu ở đâu? | Metric trước/trong/sau, log/trace theo request, synthetic | Metric bucket chỉ cho cửa sổ, trace sampling, clock skew |
-| Bản nào thực sự chạy? | CI/CD, artifact digest, pod/imageID, ingress traffic split, app version labels | Tag/release job không chứng minh actual serving |
-| Có thay đổi cấu hình? | Feature flag/config audit, runtime revision, IaC apply, cloud events | Publish khác effective; một số audit có TTL |
-| Có mất log khi pod bị thay? | Centralized logs, container runtime events, node/pod UID, collector error metrics | Log chưa ingest có thể không khôi phục được |
-| Ai hoặc cohort nào bị tác động? | Business metrics, service logs, support tickets có phân quyền | PII, sampling và cohort lệch nhau |
-| Có giao dịch trùng/mất? | Ledger, idempotency records, queue retries, reconciliation jobs | Cần owner nghiệp vụ và quy trình an toàn; không dump dữ liệu nhạy cảm |
-| Vì sao canary không cảnh báo? | Gate config, canary event/audit, metric labels, traffic volume | Có thể do denominator nhỏ, selector hoặc threshold |
-| Đã phục hồi từ khi nào? | SLI/cửa sổ ổn định, synthetic, confirmation của owner nghiệp vụ | Mốc alert cleared không tự là impact end |
-| Có rủi ro bảo mật? | Access audit, credentials usage, Security case | Quy trình hạn chế; không đưa raw secrets vào incident doc |
-| Vì sao triage chậm? | Alert/delivery/ack timestamps, decision log, on-call routing, war room | Tránh quy lỗi cá nhân khi xem quy trình |
+| Where did errors start? | Pre/during/post metrics, request logs/traces, synthetics | Metric buckets give windows only; trace sampling; clock skew |
+| Which version actually ran? | CI/CD, artifact digests, pod/`imageID`, ingress traffic split, app version labels | Tags/release jobs do not prove actual serving |
+| Were there config changes? | Feature flag/config audits, runtime revisions, IaC applies, cloud events | Publish differs from effective; some audits carry TTLs |
+| Were logs lost on pod replacement? | Centralized logs, container runtime events, node/pod UIDs, collector error metrics | Un-ingested logs may be unrecoverable |
+| Who or which cohort was impacted? | Business metrics, service logs, permissioned support tickets | PII, sampling, and cohort skew |
+| Were transactions duplicated/lost? | Ledgers, idempotency records, queue retries, reconciliation jobs | Needs business owner and safe workflow; never dump sensitive data |
+| Why didn't canary alert? | Gate config, canary events/audits, metric labels, traffic volume | Could stem from tiny denominator, selector, or threshold |
+| When did it recover? | SLIs/stability windows, synthetics, business owner confirmation | Alert cleared is not automatically impact end |
+| Are there security risks? | Access audits, credential usage, Security cases | Restricted workflow; keep raw secrets out of incident doc |
+| Why was triage slow? | Alert/delivery/ack timestamps, decision logs, on-call routing, war room | Avoid individual blame when examining workflows |
 
-### 7.2. Bằng chứng có thời hạn lưu: ưu tiên trước khi mất
+### 7.2. Expiring Evidence: Prioritize Before It Vanishes
 
-Một số nguồn log/trace chỉ được giữ trong kho ngắn hạn, hoặc có độ phân giải bị downsample. Unknown register nên có trường:
+Some log/trace backends hold short hot retention or downsample resolution. Unknown registers should include:
 
-- `data_source`: hệ đang giữ bằng chứng.
-- `earliest_relevant_time_utc` / `latest_relevant_time_utc`: cửa sổ cần giữ.
-- `retention_policy_ref` và **thời điểm dự kiến hết hạn**, nếu được xác nhận từ chính sách.
-- `collection_owner` và trạng thái quyền truy cập.
-- `safe_export_or_snapshot_needed`: có thật sự cần bản sao không?
-- `preservation_approval`: người có quyền chấp thuận trong trường hợp cần.
-- `data_sensitivity` và kho lưu được phép.
-- `limits_if_missing`: nếu nguồn mất, kết luận nào không thể kiểm chứng?
+- `data_source`: system holding the evidence.
+- `earliest_relevant_time_utc` / `latest_relevant_time_utc`: window to preserve.
+- `retention_policy_ref` and **expected expiry time**, if confirmed from policy.
+- `collection_owner` and access status.
+- `safe_export_or_snapshot_needed`: is a copy genuinely needed?
+- `preservation_approval`: authorized approver when required.
+- `data_sensitivity` and permitted storage location.
+- `limits_if_missing`: if source expires, which conclusions cannot be verified?
 
-Không tự xuất hàng GB raw logs ra folder cá nhân chỉ vì muốn “giữ hết cho chắc”. Cần xác định mục đích, lọc phạm vi, che dữ liệu nhạy cảm và đặt retention riêng cho bản xuất theo chính sách. Với data source không còn, ghi `UNRECOVERABLE_GAP` sau khi kiểm tra hợp lệ; không bịa số liệu từ trí nhớ.
+Never dump gigabytes of raw logs to personal folders `"to be safe."` Define purpose, narrow scope, strip sensitive data, and set separate copy retention per policy. When sources are gone after valid checks, mark `UNRECOVERABLE_GAP`—never invent numbers from memory.
 
-### 7.3. Cẩn trọng khi chạy điều tra sau recovery
+### 7.3. Caution When Investigating Post-Recovery
 
-Hậu kiểm không có nghĩa production trở thành phòng thí nghiệm không giới hạn. Những thao tác như replay giao dịch, thử lại một webhook, chỉnh feature flag để tái hiện lỗi hoặc khởi động database migration có thể tác động người dùng. Nên:
+Post-incident review does not turn production into an unrestricted lab. Actions like replaying transactions, retrying webhooks, toggling feature flags to reproduce errors, or running database migrations can impact users. Therefore:
 
-- Ưu tiên phân tích read-only, nguồn quan trắc hoặc môi trường staging/sandbox với dữ liệu phù hợp.
-- Đảm bảo mọi replay có kiểm soát idempotency và không gửi giao dịch/tin nhắn thật khi chưa được duyệt.
-- Ghi hypothesis, phép thử, điều kiện dừng và owner.
-- Nếu cần thao tác production, theo change management/Incident Command hoặc quy trình có thẩm quyền, không hành động chỉ vì “cần hoàn tất postmortem”.
-- Phân biệt kết quả mô phỏng với sự kiện đã xảy ra trong production; tái hiện được một lỗi tương tự chưa chắc chứng minh toàn bộ incident có cùng nguyên nhân.
+- Prefer read-only analysis, observability stores, or staging/sandbox with appropriate data.
+- Ensure any replay enforces idempotency and sends zero live transactions/messages without approval.
+- Log hypothesis, test, stop conditions, and owner.
+- If production actions are needed, follow change management/Incident Command or authorized workflows—never act merely `"to finish the postmortem."`
+- Separate simulation findings from production events; reproducing a similar bug does not automatically prove the entire outage shared that exact cause.
 
-## 8. Ghi đủ độ chắc chắn của dữ kiện, không phát minh số liệu
+## 8. Recording Exact Certainty Levels Without Inventing Numbers
 
-Một unknown có thể được hỏi ở dạng định lượng: “Mất bao nhiêu request?”, “Có bao nhiêu khách hàng?” hoặc “Hệ thống ngừng hoạt động trong bao lâu?”. Câu trả lời phải phản ánh **định nghĩa phép đo, độ bao phủ và sai số**.
+An unknown often takes quantitative form: `"How many requests failed?"`, `"How many customers?"`, or `"How long was it down?"` Answers must reflect **measurement definitions, coverage, and error margins**.
 
-### 8.1. Ví dụ với số lượng giao dịch bị ảnh hưởng
+### 8.1. Affected Transaction Count Example
 
-Giả sử log cho thấy 120 request checkout lỗi trong cửa sổ nghi vấn, nhưng hệ có retry và một khách hàng có thể gửi nhiều request.
+Suppose logs show 120 failed checkout requests in the suspect window, yet the system retries and one customer may send multiple requests.
 
-- **Đã biết:** 120 HTTP requests trả lỗi trong bộ lọc query Q01.
-- **Chưa biết:** có bao nhiêu giao dịch riêng biệt, bao nhiêu khách hàng, liệu retry có thành công sau đó không.
-- **Không được suy:** “120 khách hàng mất tiền” hoặc “120 giao dịch thất bại cuối cùng”.
+- **Known:** 120 HTTP requests returned errors under query Q01 filters.
+- **Unknown:** how many distinct transactions, how many customers, whether retries eventually succeeded.
+- **Must not infer:** `"120 customers lost money"` or `"120 transactions permanently failed."`
 
-Phép kiểm tra tiếp theo có thể đối chiếu request ID → payment idempotency key → transaction outcome trong nguồn nghiệp vụ được phân quyền. Sau khi kiểm tra, ghi rõ **phạm vi tập dữ liệu**, cách loại trùng và các record còn thiếu.
+Next check correlates request IDs → payment idempotency keys → transaction outcomes in permissioned business sources. Afterwards, record **dataset scope**, deduplication logic, and missing records.
 
-### 8.2. Ví dụ với thời gian ảnh hưởng
+### 8.2. Impact Duration Example
 
-Giả sử metric bucket đầu tiên 5xx tăng là `10:04–10:05Z`, synthetic đã thành công trong `10:26–10:27Z`, và chưa biết chính xác ranh giới sự kiện trong mỗi bucket. Khi đó không nên khẳng định downtime chính xác tới giây.
+Suppose the first elevated 5xx metric bucket is `10:04–10:05Z`, synthetics passed in `10:26–10:27Z`, and exact intra-bucket boundaries are unknown. Do not assert second-level downtime.
 
-Có thể ghi:
+Write instead:
 
-> “Theo metric E01 và synthetic E12, thời gian bắt đầu tác động nằm trong hoặc gần bucket 10:04–10:05 UTC; tiêu chí phục hồi được quan sát trong bucket 10:26–10:27 UTC. Khoảng duration ước tính theo các ranh giới bucket là khoảng **21–23 phút** nếu giả định tín hiệu đầu/cuối đại diện đầy đủ phạm vi ảnh hưởng; mốc chính xác còn chưa xác minh.”
+> "Per metric E01 and synthetic E12, impact onset falls within or near bucket 10:04–10:05 UTC; recovery criteria observed in bucket 10:26–10:27 UTC. Estimated duration from bucket bounds is roughly **21–23 minutes**, assuming boundary signals represent full impact scope; exact timestamps remain unverified."
 
-Tính từ ranh giới: tối thiểu `10:26 − 10:05 = 21 phút` và tối đa `10:27 − 10:04 = 23 phút`. Đây chỉ là **mô hình theo bucket**, không phải phép chứng minh downtime nếu alert, traffic hoặc telemetry thiếu. Cần ghi rõ các giả định và clock-skew/aggregation nếu có.
+Boundary math: minimum `10:26 − 10:05 = 21 minutes` and maximum `10:27 − 10:04 = 23 minutes`. This is purely a **bucket-based model**, not hard downtime proof if alerts, traffic, or telemetry have gaps. Explicitly note assumptions and any clock-skew/aggregation caveats.
 
-### 8.3. Bằng chứng trái nhau cần được lưu
+### 8.3. Conflicting Evidence Must Be Preserved
 
-Ví dụ:
+Example:
 
-- Dashboard A báo tỷ lệ lỗi đã về dưới ngưỡng lúc 10:21 UTC.
-- Dashboard B cho thấy gateway retry còn cao đến 10:27 UTC.
-- Support vẫn nhận ticket khách hàng đến 10:35 UTC.
+- Dashboard A shows error rate back under threshold at 10:21 UTC.
+- Dashboard B shows gateway retries still elevated until 10:27 UTC.
+- Support receives customer tickets until 10:35 UTC.
 
-Không tự chọn mốc thuận lợi. Có thể các nguồn đo **những đối tượng khác nhau**: HTTP 5xx, retry rate và thời điểm người dùng gửi phản hồi. Unknown U05 đặt câu hỏi: “Tiêu chí recovery nào cần đủ để xác nhận impact end và cohort nào đang được đại diện?”. Technical Lead, Verification Owner và IC cùng xử lý, với nguồn và mốc rõ.
+Never cherry-pick whichever milestone looks prettiest. Sources may measure **different things**: HTTP 5xx, retry rate, and customer ticket submission lag. Unknown U05 asks: `"Which recovery criteria suffice to lock impact end and which cohorts are represented?"` Technical Lead, Verification Owner, and IC resolve it together with explicit sources and timestamps.
 
-## 9. Quy trình xử lý unknown sau khi khôi phục
+## 9. Post-Recovery Workflow for Unknowns
 
-Một câu hỏi cần có **vòng đời rõ**. Nếu tất cả mục đều ở trạng thái “OPEN” cho tới khi ai đó xóa chúng khỏi bảng, đội không thể biết việc nào đã được kiểm tra, việc nào đang chờ quyền và việc nào không thể tiếp tục vì thiếu dữ liệu.
+Questions need a **clear lifecycle**. If all items sit in `"OPEN"` until someone deletes them from a table, nobody knows what was checked, what is waiting on permissions, or what cannot proceed due to missing data.
 
-### 9.1. Trạng thái công việc khác với trạng thái tri thức
+### 9.1. Workflow Status Differs from Knowledge Status
 
-Nên tách hai chiều:
+Separate two axes:
 
-**Trạng thái tri thức** cho biết đội biết gì: `UNKNOWN`, `PARTIALLY_VERIFIED`, `CONFLICTING_EVIDENCE`, `CONFIRMED_OBSERVATION`, `UNRECOVERABLE_GAP`.
+**Knowledge status** states what the team knows: `UNKNOWN`, `PARTIALLY_VERIFIED`, `CONFLICTING_EVIDENCE`, `CONFIRMED_OBSERVATION`, `UNRECOVERABLE_GAP`.
 
-**Trạng thái công việc** cho biết đang xử lý tới đâu:
+**Workflow status** states processing progress:
 
-| Workflow status | Khi nào dùng | Điều kiện chuyển tiếp |
+| Workflow status | When used | Transition condition |
 | --- | --- | --- |
-| **OPEN** | Câu hỏi mới được ghi, chưa có người xử lý thực tế | Xác định ưu tiên, owner và phép kiểm tra |
-| **IN_PROGRESS** | Owner đang đối chiếu hoặc chạy kiểm tra đã được duyệt | Thêm Evidence ID/kết quả và updated_at |
-| **BLOCKED** | Thiếu quyền, nguồn, approval hoặc điều kiện an toàn | Ghi blocker cụ thể, escalation owner và mốc rà soát |
-| **AWAITING_EXTERNAL** | Chờ provider, khách hàng hoặc nhóm nghiệp vụ | Ghi đã hỏi ai, request ID, mốc follow-up; không bịa ETA |
-| **READY_FOR_REVIEW** | Có kết quả và bằng chứng, cần chuyên trách xác nhận | Reviewer kiểm tra nguồn, scope, giả định và kết luận |
-| **CLOSED_VERIFIED** | Câu hỏi có câu trả lời đủ theo tiêu chí đóng và nguồn | Ghi resolution, Evidence IDs, người xác nhận, thời gian |
-| **CLOSED_ACCEPTED_LIMITATION** | Không thể/không nên điều tra tiếp và rủi ro còn lại được người có thẩm quyền chấp nhận | Ghi lý do, dữ liệu mất, tác động, người quyết định và biện pháp bù |
-| **CLOSED_NOT_APPLICABLE** | Câu hỏi không còn phù hợp vì có căn cứ cụ thể | Ghi căn cứ và ai kiểm tra |
+| **OPEN** | Newly logged question, no active owner yet | Assign priority, owner, and verification check |
+| **IN_PROGRESS** | Owner actively reconciling or running approved check | Add Evidence IDs/findings and `updated_at` |
+| **BLOCKED** | Missing permission, source, approval, or safety precondition | Log exact blocker, escalation owner, and review milestone |
+| **AWAITING_EXTERNAL** | Waiting on provider, customer, or business team | Record who was asked, request ID, follow-up milestone; no fake ETA |
+| **READY_FOR_REVIEW** | Findings and evidence ready for specialist verification | Reviewer checks sources, scope, assumptions, and conclusion |
+| **CLOSED_VERIFIED** | Answered sufficiently per closure criteria and sources | Log resolution, Evidence IDs, confirmer, timestamp |
+| **CLOSED_ACCEPTED_LIMITATION** | Cannot/should not investigate further and residual risk accepted by authority | Record reason, lost data, impact, approver, and compensating controls |
+| **CLOSED_NOT_APPLICABLE** | Question no longer relevant on concrete grounds | Record basis and verifier |
 
-Không nên có nút “DONE” trống chỉ để đẹp dashboard. Nếu nguồn log đã mất, **không phải `CLOSED_VERIFIED`**; có thể là `CLOSED_ACCEPTED_LIMITATION` nếu rủi ro được cân nhắc đầy đủ và có owner có quyền chấp thuận. Một câu hỏi đã đóng có thể **mở lại** khi xuất hiện bằng chứng mới, với lịch sử chỉnh sửa rõ ràng.
+Never have an empty `"DONE"` button just to tidy a dashboard. If logs vanished, it is **not `CLOSED_VERIFIED`**; it may be `CLOSED_ACCEPTED_LIMITATION` once risks are weighed and signed off by authority. Closed questions can **reopen** with new evidence, keeping clear edit history.
 
-### 9.2. Chu trình hoạt động
+### 9.2. Lifecycle Flow
 
 ~~~mermaid
 flowchart TD
-    A["Ghi câu hỏi và lý do ảnh hưởng"] --> B["Gán owner, priority, evidence needed, review time"]
-    B --> C{"Có rủi ro ảnh hưởng phục hồi ngay?"}
-    C -- "Có" --> D["IC xử lý như P0, không chuyển bừa sang hậu kiểm"]
-    C -- "Không" --> E["Chuyển owner hậu kiểm hoặc monitoring"]
-    D --> F["Thu thập/đối chiếu bằng chứng an toàn"]
+    A["Log question and impact reason"] --> B["Assign owner, priority, needed evidence, review time"]
+    B --> C{"Immediate risk to current recovery?"}
+    C -- "Yes" --> D["IC handles as P0; do not blindly defer"]
+    C -- "No" --> E["Hand off to postmortem or monitoring owner"]
+    D --> F["Safely collect/reconcile evidence"]
     E --> F
-    F --> G{"Đủ chứng cứ theo closure criteria?"}
-    G -- "Có" --> H["Reviewer xác minh, CLOSED_VERIFIED"]
-    G -- "Chưa: còn cách làm" --> I["BLOCKED / IN_PROGRESS; review lại"]
+    F --> G{"Meets closure criteria with evidence?"}
+    G -- "Yes" --> H["Reviewer verifies, CLOSED_VERIFIED"]
+    G -- "No: paths remain" --> I["BLOCKED / IN_PROGRESS; re-review"]
     I --> F
-    G -- "Không thể hoặc không đáng theo đuổi" --> J["Đánh giá rủi ro và mức bất định"]
-    J --> K{"Người có thẩm quyền chấp nhận?"}
-    K -- "Có" --> L["CLOSED_ACCEPTED_LIMITATION có lý do và biện pháp bù"]
-    K -- "Không" --> I
-    H --> M["Cập nhật incident/postmortem/action item"]
+    G -- "Impossible or not worth pursuing" --> J["Assess risk and uncertainty"]
+    J --> K{"Authorized role accepts?"}
+    K -- "Yes" --> L["CLOSED_ACCEPTED_LIMITATION with rationale and controls"]
+    K -- "No" --> I
+    H --> M["Update incident/postmortem/action items"]
     L --> M
 ~~~
 
-Mục `IN_PROGRESS` cần có tiến triển thực: nguồn được kiểm tra, query, kết quả hoặc blocker. Việc di chuyển ticket sang cột “đang làm” không tự chứng minh đã có bằng chứng.
+`IN_PROGRESS` requires real progress: sources checked, queries, findings, or blockers. Dragging a card into `"In Progress"` proves no evidence by itself.
 
-### 9.3. Một unknown có thể sinh nhiều loại hành động
+### 9.3. One Unknown Can Spawn Multiple Action Types
 
-| Kết quả điều tra | Chuyển thành công việc nào? | Ví dụ |
+| Investigation outcome | Converts into what task? | Example |
 | --- | --- | --- |
-| Cần **trả lời một lần** | Investigation task | Đối soát 500 transaction trong scope incident |
-| Cần **khắc phục hậu quả** | Remediation task | Hoàn trả/điều chỉnh giao dịch sai theo quy trình nghiệp vụ |
-| Cần **sửa hệ thống lâu dài** | Corrective/preventive action | Thêm idempotency guard và test retry failure |
-| Thiếu telemetry | Observability improvement | Gắn version/flag cohort vào request metric/trace |
-| Quy trình ứng phó thiếu bước | Runbook/drill action | Thêm bước snapshot before restart và diễn tập rollback |
-| Rủi ro còn chấp nhận | Risk acceptance/monitoring record | Giữ giám sát ở một cohort tới kỳ đánh giá tiếp |
+| Needs **one-time answer** | Investigation task | Reconcile 500 transactions inside incident scope |
+| Needs **fallout remediation** | Remediation task | Refund/adjust failed transactions per business workflow |
+| Needs **permanent system fix** | Corrective/preventive action | Add idempotency guard and retry-failure tests |
+| Missing telemetry | Observability improvement | Attach version/flag cohort labels to metrics/traces |
+| Missing response step | Runbook/drill action | Add pre-restart snapshot step and drill rollback |
+| Acceptable residual risk | Risk acceptance / monitoring record | Keep cohort monitoring until next review cycle |
 
-Không dùng một ticket “Điều tra root cause” để che khuất các hành động cụ thể. Một unknown U01 có thể đã đóng ở mức **phạm vi tác động được xác minh**, trong khi action item “bổ sung idempotency test” vẫn OPEN tới khi triển khai và kiểm thử. Hai việc có tiêu chí đóng khác nhau.
+Never hide concrete work behind one generic `"Investigate root cause"` ticket. Unknown U01 can close once **impact scope is verified**, while action item `"add idempotency tests"` stays OPEN until built and tested. The two carry different closure criteria.
 
-### 9.4. Tiêu chí đóng phải kiểm chứng được
+### 9.4. Closure Criteria Must Be Verifiable
 
-Câu hỏi:
+Question:
 
-> “Có giao dịch thanh toán bị trùng không?”
+> "Were any payment transactions duplicated?"
 
-Không nên có closure criteria kiểu “team thấy ổn”. Một tiêu chí rõ hơn:
+Avoid closure criteria like `"team feels okay."` Better criteria:
 
-> “Payments SME đã đối chiếu tập giao dịch thuộc cohort/timestamp ảnh hưởng bằng transaction ID và idempotency key với ledger chính, đối chiếu trạng thái settlement/void/refund theo quy trình, ghi số lượng được kiểm tra, sai lệch, các trường hợp chưa kết luận và mã evidence; người có thẩm quyền chấp nhận rủi ro còn lại.”
+> "Payments SME reconciled transactions in the affected cohort/window via transaction ID and idempotency key against primary ledger, verified settlement/void/refund states per procedure, recorded checked counts, discrepancies, unresolved items, and evidence IDs; authorized owner accepts residual risk."
 
-Nếu chưa có cách đối chiếu toàn bộ tập nhưng có một mẫu đủ phục vụ quyết định, cần ghi độ bao phủ và lý do. Không tự đổi “kiểm tra 10 mẫu” thành “không có giao dịch trùng trong toàn incident”.
+If full reconciliation isn't possible yet a sample suffices for decisions, log coverage and rationale. Never turn `"checked 10 samples"` into `"zero duplicates across the entire incident."`
 
-## 10. Tổ chức buổi rà soát ngay sau recovery
+## 10. Running an Immediate Post-Recovery Sync
 
-Sau khi impact đã giảm và IC xác nhận điều kiện phù hợp, nhóm nên dành một vòng rà soát ngắn để **khóa lại những điều đang biết và chưa biết** trước khi giải tán war room. Đây không phải postmortem hoàn chỉnh, mà là **bước chuyển giao giữa ứng phó và học hỏi**.
+Once impact subsides and the IC confirms appropriate criteria, hold a brief sync to **lock down what is known and unknown** before disbanding the war room. This is not a full postmortem, but the **handoff bridge between response and learning**.
 
-### 10.1. Họp/đồng bộ ngắn cần trả lời gì?
+### 10.1. What the Brief Sync Must Answer
 
-1. **Đã phục hồi theo tiêu chí nào?** SLI, synthetic, business validation, backlog và phạm vi.
-2. **Các P0 còn mở?** Có dữ liệu khách hàng, bảo mật hoặc nhánh traffic nào có rủi ro tức thời?
-3. **Câu hỏi nào cần nguồn sắp hết TTL?** Ai có quyền lấy và nơi lưu đúng policy?
-4. **Những giả thuyết nào đã thử và kết quả ra sao?** Ghi cả phản bác, thao tác không hiệu quả.
-5. **Ai nhận trách nhiệm mỗi unknown?** Ghi một accountable owner, collaborator và reviewer khi cần.
-6. **Cần thông báo gì về bất định?** Mốc tác động, số người dùng, mức chắc chắn root cause.
-7. **Khi nào rà soát lại?** Theo severity/nguồn/nhóm, không hứa ETA vô căn cứ.
-8. **Hồ sơ chuẩn là gì?** Incident document, unknown register, action tracker và bản postmortem.
+1. **By what criteria did we recover?** SLIs, synthetics, business validation, backlogs, and scope.
+2. **Which P0s remain open?** Any customer data, security, or traffic branches with immediate risk?
+3. **Which questions rely on expiring TTL sources?** Who can capture them and where do they store per policy?
+4. **Which hypotheses were tested and with what outcomes?** Include refuting evidence and ineffective actions.
+5. **Who owns each unknown?** Assign one accountable owner, collaborators, and reviewers if needed.
+6. **What uncertainties must be communicated?** Impact window, user counts, root-cause confidence.
+7. **When is the next review?** Tailored to severity/source/team, without unfounded ETAs.
+8. **What are the canonical records?** Incident doc, unknown register, action tracker, and postmortem.
 
-### 10.2. Mẫu handoff sau recovery
+### 10.2. Post-Recovery Handoff Template
 
 ~~~markdown
 ## Recovery-to-follow-up handoff — INC-20261014-093
@@ -445,140 +445,140 @@ Remaining active risks: <P0 items or explicit "none identified within checked sc
 - Next on-call or business owner acceptance: ...
 ~~~
 
-Mẫu trên không cần chứa PII/secret. Nếu một U ID liên quan dữ liệu nhạy cảm, tài liệu chung chỉ mô tả **loại rủi ro và Evidence ID hạn chế**, không chép raw account/transaction list.
+This template needs no PII/secrets. If a U ID involves sensitive data, general docs state only **risk category and restricted Evidence ID**, never copying raw account/transaction lists.
 
-### 10.3. “Không có owner” là một blocker thực sự
+### 10.3. "No Owner" Is a Real Blocker
 
-Ví dụ, sự cố kéo dài qua ca đêm; Scribe ghi “cần đối soát queue” nhưng chưa giao ai, người trực mới không biết có thể query nguồn nào. Khi đó U01 phải ở trạng thái `BLOCKED: OWNER_NOT_ASSIGNED` và được IC hoặc nhóm chịu trách nhiệm điều phối xử lý ngay, không coi là một mẩu ghi chú nhỏ.
+For example, an incident spans overnight; Scribe writes `"need to reconcile queue"` with nobody assigned, and the morning responder doesn't know which source to query. U01 must sit in `BLOCKED: OWNER_NOT_ASSIGNED` and be escalated immediately by the IC or coordinating team, not left as a casual footnote.
 
-Nếu owner nghỉ phép hoặc chuyển ca, không chỉ nhắc tên người cũ trong bảng. Cần **bàn giao rõ** người mới đã chấp nhận, quyền truy cập còn hợp lệ, phạm vi công việc và điểm kiểm tra tiếp theo. Đội không nên dùng account cá nhân của người cũ để mở dữ liệu.
+If an owner goes on leave or rotates off shift, do not leave the old name in the table. Perform an **explicit handoff** confirming the new owner accepted, still holds valid permissions, knows the scope, and sees the next checkpoint. Never use the departing person's personal account to read data.
 
-## 11. Phân vai giữa đội ứng phó, hậu kiểm và bên liên quan
+## 11. Role Responsibilities Across Response, Review, and Stakeholders
 
-| Vai trò | Việc họ chịu trách nhiệm với unknowns |
+| Role | Responsibilities regarding unknowns |
 | --- | --- |
-| **Incident Commander** | Ưu tiên P0, quyết định rủi ro nào ảnh hưởng recovery/closure, phân giao owner và xác nhận handoff theo thẩm quyền |
-| **Scribe** | Ghi U IDs, nguồn, timestamp UTC, trạng thái, liên kết với E/D/A/H, lịch sử đính chính; không tự kết luận chuyên môn |
-| **Technical Lead** | Chuyển câu hỏi kỹ thuật thành giả thuyết có dự đoán, phép kiểm chứng, nguồn và điều kiện an toàn |
-| **On-call SRE/Observability Owner** | Truy xuất log/metric/trace, kiểm tra nguồn/clock/sampling, cảnh báo TTL và khoảng trống telemetry |
-| **Service/Deployment Owner** | Đối chiếu commit/build/artifact/runtime/config/flag, xác định thay đổi có hiệu lực |
-| **Business/Data/Payments SME** | Đối soát số giao dịch, dữ liệu, tác động người dùng và tình trạng tồn đọng |
-| **Verification Owner** | Xác nhận SLI/synthetic và các điều kiện recovery chưa rõ; không đồng nhất “job xanh” với “dịch vụ xanh” |
-| **Communications Lead** | Viết cập nhật phù hợp người nhận, phân biệt điều biết và điều chưa xác nhận, giữ lịch sử nội dung đã phát |
-| **Security/Privacy Owner khi có liên quan** | Xử lý unknown về truy cập/dữ liệu nhạy cảm theo kênh chuyên trách, không phát tán raw evidence |
-| **Postmortem Owner** | Tổng hợp các U ID còn mở, phân tích điều kiện góp phần, quyết định nơi theo dõi action items dài hạn |
-| **Action Owner/Reviewer** | Hoàn thành việc bổ sung evidence, nhận review, cập nhật kết quả và cảnh báo khi không thể đạt closure criteria |
+| **Incident Commander** | Prioritizes P0s, decides which risks affect recovery/closure, assigns owners, confirms handoff within authority |
+| **Scribe** | Records U IDs, sources, UTC timestamps, statuses, links to E/D/A/H, correction history; avoids making specialist conclusions |
+| **Technical Lead** | Translates technical questions into hypotheses with predictions, checks, sources, and safety conditions |
+| **On-call SRE / Observability Owner** | Pulls logs/metrics/traces, verifies clocks/sampling, flags TTLs and telemetry gaps |
+| **Service / Deployment Owner** | Cross-checks commits/builds/artifacts/runtime/configs/flags; confirms effective changes |
+| **Business / Data / Payments SME** | Reconciles transactions, data, user impact, and backlog states |
+| **Verification Owner** | Confirms unclear SLI/synthetic recovery criteria; never equates `"job green"` with `"service green"` |
+| **Communications Lead** | Drafts audience-appropriate updates, separating knowns from unconfirmed claims, logging sent history |
+| **Security / Privacy Owner when relevant** | Handles access/sensitive-data unknowns via dedicated channels without broadcasting raw evidence |
+| **Postmortem Owner** | Aggregates open U IDs, analyzes contributing conditions, determines where long-term action items live |
+| **Action Owner / Reviewer** | Completes evidence gathering, undergoes review, updates outcomes, alerts if closure criteria are unreachable |
 
-Một người có thể kiêm nhiều vai trò, nhưng mỗi unknown phải có **một đầu mối chịu trách nhiệm**. Nếu một câu hỏi phụ thuộc provider ngoài tổ chức, owner nội bộ vẫn chịu trách nhiệm theo dõi yêu cầu, đánh giá câu trả lời và báo giới hạn; không chuyển toàn bộ trách nhiệm sang một đối tác chưa nhận việc.
+Roles can overlap, yet every unknown needs **one single-point accountable owner**. If a question depends on an external vendor, an internal owner still tracks the request, evaluates the vendor's reply, and flags limits—never offloading accountability onto an external partner who hasn't accepted it.
 
-### 11.1. Khi ownership chuyển từ IC sang postmortem
+### 11.1. When Ownership Shifts from IC to Postmortem
 
-Trong phase active, IC là người chốt ưu tiên và người thực hiện cần phản hồi theo cadence incident. Khi incident đã đóng theo quy trình, Postmortem Owner hoặc Service Owner thường quản lý backlog điều tra, nhưng IC vẫn cần bảo đảm **handoff rõ**. Không chờ tới buổi postmortem mới hỏi “ai đang giữ log?” nếu retention có thể hết trước buổi đó.
+During active response, the IC sets priorities and executors respond on incident cadence. Once the incident closes per process, the Postmortem Owner or Service Owner usually manages the investigation backlog, yet the IC must still verify a **clean handoff**. Never wait until the postmortem meeting to ask `"who saved the logs?"` if retention expires before that meeting.
 
-Unknown U05 về chính sách data retention có thể cần Records Owner, trong khi U06 về root cause nằm ở Technical Lead. Nên tránh một người nhận toàn bộ câu hỏi chỉ vì họ là Scribe.
+Unknown U05 on retention policy may go to Records Owner, while U06 on root cause goes to Technical Lead. Avoid dumping all questions onto one person simply because they acted as Scribe.
 
-## 12. Truyền thông điều đã biết, chưa biết và mốc cập nhật
+## 12. Communicating Knowns, Unknowns, and Update Schedules
 
-Truyền thông trong incident không chỉ có “đang xử lý” và “đã xong”. Khi xác nhận recovery, stakeholder thường muốn biết: **phạm vi tác động, có hậu quả tồn đọng không, nguyên nhân đã rõ chưa và sẽ nhận cập nhật tiếp lúc nào**. Một câu trả lời tốt thừa nhận bất định nhưng không biến nó thành lời xin lỗi mơ hồ.
+Incident communication goes beyond `"investigating"` and `"resolved."` Upon confirming recovery, stakeholders want to know: **impact scope, whether fallout remains, whether cause is clear, and when the next update arrives**. A strong update acknowledges uncertainty without turning into a vague apology.
 
-### 12.1. Ngôn ngữ theo cấp độ bằng chứng
+### 12.1. Phrasing Matched to Evidence Level
 
-| Khả năng xác nhận | Cách diễn đạt nên dùng | Cách diễn đạt cần tránh |
+| Confirmation level | Recommended phrasing | Phrasing to avoid |
 | --- | --- | --- |
-| Đã đo được một SLI trong scope | “Tỷ lệ lỗi checkout ở prod/sg đã xuống dưới ngưỡng trong cửa sổ theo dõi E17” | “Tất cả người dùng trên toàn cầu đã bình thường” |
-| Đã chạy synthetic một hành trình | “Synthetic checkout được kiểm tra thành công ở cohort A” | “Mọi giao dịch và mọi tài khoản đã an toàn” |
-| Chưa xác định impact start | “Dấu hiệu đầu tiên trong telemetry thuộc cửa sổ 10:04–10:05 UTC; mốc chính xác đang được rà soát” | “Sự cố bắt đầu chính xác 10:04:00.000 UTC” |
-| Chưa kết luận root cause | “Chúng tôi đang kiểm tra các yếu tố góp phần, chưa có kết luận cuối” | “Chắc chắn do deploy mới” |
-| Còn đối soát giao dịch | “Dịch vụ đang xử lý được giao dịch; đối soát các yêu cầu trong cửa sổ ảnh hưởng đang tiếp tục” | “Không có dữ liệu bị ảnh hưởng” khi chưa kiểm tra |
-| Nguồn bị mất | “Một phần log từ node đã thay không còn, đội đang dùng telemetry tập trung và kiểm thử bổ sung” | “Không có dấu vết vì hệ thống không lỗi” |
-| Có phụ thuộc bên ngoài | “Đang chờ xác minh từ nhà cung cấp; cập nhật tiến độ tại mốc…” | “Sẽ có kết quả chính xác sau 15 phút” khi không có cơ sở |
+| Measured one SLI in scope | "Checkout error rate in prod/sg fell below threshold in monitoring window E17" | "All users globally are back to normal" |
+| Ran synthetics on one flow | "Synthetic checkout passed checks in cohort A" | "Every transaction and every account is safe" |
+| Impact start undetermined | "First telemetry signal falls in 10:04–10:05 UTC bucket; exact onset under review" | "Incident began at exactly 10:04:00.000 UTC" |
+| Root cause unconcluded | "We are examining contributing factors; no final conclusion yet" | "Definitely caused by the new deploy" |
+| Transaction reconciliation ongoing | "Service is processing transactions; reconciliation of requests in impact window continues" | "Zero data affected" before checking |
+| Source data lost | "Partial logs from replaced nodes unavailable; team using central telemetry and supplemental checks" | "No logs because system had no errors" |
+| External dependency | "Awaiting verification from provider; next progress update at…" | "Will have exact answer in 15 minutes" without basis |
 
-### 12.2. Cập nhật nội bộ mẫu sau khi lỗi giảm
+### 12.2. Sample Internal Update After Errors Subside
 
-> “10:42 UTC — Error rate và synthetic checkout tại vùng sg đã đạt tiêu chí theo dõi sơ bộ sau khi chuyển traffic về đường thanh toán cũ. IC duy trì trạng thái `MONITORING` trong lúc Payments SME đối soát các giao dịch retry, SRE kiểm tra phiên bản thực tế và nguồn log có retention ngắn. Chưa có kết luận cuối về nguyên nhân gốc. Unknowns U01 (toàn vẹn giao dịch) và U03 (log thiếu) có owner và thời điểm rà soát; các kết quả xác minh sẽ được bổ sung vào tài liệu incident.”
+> "10:42 UTC — Error rates and synthetic checkout in sg met initial monitoring criteria after shifting traffic back to the prior payment path. IC maintains `MONITORING` status while Payments SME reconciles retry transactions, SRE verifies live versions and short-TTL log sources. No final root cause conclusion yet. Unknowns U01 (transaction integrity) and U03 (missing logs) have assigned owners and review milestones; verification outcomes will be added to the incident record."
 
-Mẫu này nói **điều đã đạt**, **việc chưa hoàn tất** và **ai làm tiếp**. Không cần công khai mã tài khoản hoặc raw log để stakeholder hiểu tình hình.
+This states **what was achieved**, **what remains unfinished**, and **who acts next**. No customer account IDs or raw logs are needed for stakeholders to understand the picture.
 
-### 12.3. Bản cập nhật bên ngoài sau xác nhận khôi phục
+### 12.3. External Update After Recovery Confirmation
 
-> “Dịch vụ thanh toán đã hoạt động trở lại trong phạm vi được giám sát và chúng tôi tiếp tục theo dõi độ ổn định. Chúng tôi đang rà soát các giao dịch phát sinh trong khoảng thời gian bị ảnh hưởng để xác định liệu có trường hợp nào cần xử lý bổ sung. Chúng tôi sẽ cung cấp thông tin tiếp theo qua kênh trạng thái chính thức khi có kết quả được xác minh.”
+> "Payment service has resumed normal operation within monitored scope and we continue observing stability. We are reviewing transactions occurring during the affected window to identify whether any require follow-up handling. We will share further updates via official status channels once verified findings are available."
 
-Thông báo cụ thể cần điều chỉnh theo phạm vi tác động, policy và phê duyệt thực tế. **Không nói “không có giao dịch sai” khi vẫn đang đối soát**. Nếu có tác động cần thông báo riêng tới khách hàng hoặc yêu cầu pháp lý, Communications Lead và đơn vị có thẩm quyền phải xử lý qua quy trình phù hợp.
+Tailor exact notices to actual impact scope, policy, and approvals. **Never say `"zero corrupted transactions"` while reconciliation is still running.** If individual customer outreach or regulatory notice is triggered, Communications Lead and authorized units handle it through proper workflows.
 
-### 12.4. Mốc cập nhật khác ETA kết luận
+### 12.4. Update Schedules Differ from Conclusion ETAs
 
-Một câu hỏi có thể chưa có ước lượng thời gian hoàn tất đáng tin, nhất là khi phụ thuộc bên ngoài hoặc mất log. Có thể cam kết **thời điểm đội sẽ báo tiến độ tiếp**, không cam kết kết luận khi thiếu cơ sở:
+A question may lack a reliable completion estimate, especially with external dependencies or lost logs. Commit to **when the team will next report progress**, not a promised conclusion without basis:
 
-- Hợp lý: “Chúng tôi rà soát lại U04 vào 15:00 UTC và sẽ cập nhật kết quả/tình trạng.”
-- Không đủ căn cứ: “Chắc chắn xác định root cause lúc 15:00 UTC.”
+- Grounded: "We will review U04 at 15:00 UTC and share status/findings."
+- Ungrounded: "Root cause will definitely be identified by 15:00 UTC."
 
-Trong báo cáo, nếu một U ID chưa có tiến triển, hãy nói blocker và bước tiếp theo; không bỏ trống vì “không có gì mới”.
+In reports, if a U ID sees zero progress, state the blocker and next step—never leave it blank because `"nothing new."`
 
-## 13. Tình huống xuyên suốt: checkout phục hồi nhưng còn nhiều khoảng trống
+## 13. End-to-End Scenario: Checkout Recovers Yet Multiple Gaps Remain
 
-Tình huống sau là **giả định để học**, không mô tả hệ thống thật. Ngày 14/10/2026, `checkout-api` vùng Singapore xảy ra HTTP 5xx tăng. Incident ID `INC-20261014-093`. Một feature flag được bật gần thời điểm ảnh hưởng, rollout ứng dụng hoàn tất và một node tự thay trong lúc đội khắc phục.
+The following scenario is **hypothetical for learning**, depicting no real system. On 2026-10-14, `checkout-api` in Singapore suffers elevated HTTP 5xx. Incident ID `INC-20261014-093`. A feature flag was enabled near onset, an app rollout finished, and a node auto-replaced during mitigation.
 
-### 13.1. Các mốc và dữ kiện đã kiểm tra
+### 13.1. Milestones and Checked Facts
 
-| UTC ngày 14/10/2026 | Sự kiện | Mã | Mức độ chắc chắn |
+| UTC 2026-10-14 | Event | ID | Certainty level |
 | --- | --- | --- | --- |
-| 09:54 | CD job deploy checkout v2.7.1 báo hoàn tất | E01 | Job complete, **không** mặc định 100% traffic nhận code |
-| 10:01 | Audit ghi rule `new-payment-routing` được publish | E02 | Publish time, cần kiểm tra actual variant |
-| 10:04–10:05 | 5xx tăng tại `POST /checkout` vùng sg | E03 | Quan sát trong metric bucket, impact start chính xác chưa biết |
-| 10:07 | Alert fired; on-call nhận | E04 | Mốc phát hiện theo monitoring |
-| 10:09 | IC khai báo SEV-2 tạm, phân công Scribe, Technical Lead | D01 | Đã tổ chức điều phối |
-| 10:12 | SRE xác minh phần lớn traffic dùng v2.7.1 | E05 | Scope đã đo; vài instance còn chưa đối chiếu |
-| 10:16 | Trace mẫu nhóm flag-on có timeout ở payment dependency | E06 | Quan sát có sampling, chưa phải root cause |
-| 10:18 | Platform báo node cũ đã được thay, previous container log không còn | E07 | Có khoảng trống trạng thái local |
-| 10:20 | IC phê duyệt tắt flag có điều kiện sau khi Payments SME kiểm tra rủi ro giao dịch đang xử lý | D02 | Quyết định giảm tác động; chưa kết luận nguyên nhân |
-| 10:22 | Audit và telemetry xác nhận nhánh mới đã tắt trong scope được kiểm tra | E08 | Effective variant trong vùng/cửa sổ quan sát |
-| 10:35 | SLI 5xx/latency đạt tiêu chí runbook mô phỏng trong cửa sổ theo dõi | E09 | Chỉ số dịch vụ phục hồi trong phạm vi đã đo |
-| 10:40 | Synthetic checkout và health của dependency đạt | E10 | Luồng kiểm thử đã thành công |
-| 10:50 | Backlog retries giảm và ledger reconciliation bắt đầu | E11 | Chưa có kết quả toàn vẹn giao dịch đầy đủ |
-| 11:00 | IC chuyển sang monitoring, yêu cầu rà soát P0 | D03 | Không đồng nhất monitoring với resolved |
-| 11:20 | Payments SME xác nhận không phát hiện double settlement trong tập đã đối soát; 4 giao dịch pending có owner và cơ chế kiểm soát rủi ro được duyệt. IC quyết định resolved theo runbook giả định | E12, D04 | Còn follow-up nghiệp vụ và root cause; quyết định resolved chỉ hợp lệ nếu tiêu chí recovery và thẩm quyền cho phép |
+| 09:54 | CD deploy job checkout v2.7.1 reports complete | E01 | Job complete; **does not** assume 100% traffic uses new code |
+| 10:01 | Audit records rule `new-payment-routing` published | E02 | Publish time; must verify actual variant |
+| 10:04–10:05 | 5xx rises on `POST /checkout` in sg | E03 | Metric bucket observation; exact impact start unknown |
+| 10:07 | Alert fires; on-call acknowledges | E04 | Monitoring detection milestone |
+| 10:09 | IC declares provisional SEV-2, assigns Scribe, Technical Lead | D01 | Coordination established |
+| 10:12 | SRE verifies most traffic runs v2.7.1 | E05 | Measured scope; a few instances unverified |
+| 10:16 | Sample flag-on traces show timeouts at payment dependency | E06 | Sampled observation; not yet root cause |
+| 10:18 | Platform reports old node replaced; previous container logs gone | E07 | Local state gap present |
+| 10:20 | IC conditionally approves disabling flag after Payments SME checks in-flight transaction risk | D02 | Impact-reduction decision; cause unconcluded |
+| 10:22 | Audit and telemetry confirm new branch disabled in checked scope | E08 | Effective variant in monitored region/window |
+| 10:35 | 5xx/latency SLIs meet simulation runbook criteria across observation window | E09 | Service metrics recovered in measured scope |
+| 10:40 | Synthetic checkout and dependency health pass | E10 | Test flow succeeded |
+| 10:50 | Retry backlog shrinks and ledger reconciliation starts | E11 | Full transaction integrity unverified yet |
+| 11:00 | IC moves to monitoring, mandates P0 review | D03 | Does not equate monitoring with resolved |
+| 11:20 | Payments SME confirms zero double settlements in reconciled set; 4 pending transactions have owners and approved risk controls. IC decides resolved per hypothetical runbook | E12, D04 | Business and root-cause follow-ups remain; resolved decision valid only if recovery criteria and authority permit |
 
-Trong ví dụ, các tiêu chí và khoảng thời gian là **giả định**, không phải quy tắc chung cho mọi dịch vụ thanh toán.
+Criteria and durations in this example are **hypothetical**, not universal rules for all payment services.
 
-### 13.2. Unknown register tại 10:40 UTC
+### 13.2. Unknown Register at 10:40 UTC
 
-| ID | Câu hỏi | Trạng thái tại 10:40 | Ưu tiên | Owner và bước tiếp theo |
+| ID | Question | Status at 10:40 | Priority | Owner and next step |
 | --- | --- | --- | --- | --- |
-| **U01** | Có giao dịch nào trùng/không nhất quán trong cửa sổ lỗi? | UNKNOWN; E11 chưa có kết quả đối soát | P0 | Payments SME kiểm tra ledger/queue, làm rõ trước chốt resolved |
-| **U02** | Lỗi bắt đầu chính xác khi nào và ảnh hưởng bao nhiêu khách? | PARTIALLY_VERIFIED; chỉ có bucket và request count | P1 | Data Analyst + SRE dùng metrics và cohort analysis |
-| **U03** | Request lỗi đầu tiên có chạy v2.7.1 và flag-on không? | PARTIALLY_VERIFIED; E05/E06 chỉ đại diện một phần | P1 | Deployment Owner + Technical Lead so version/variant theo request |
-| **U04** | Vì sao tắt flag làm 5xx giảm? | HYPOTHESIS; E06/E08/E09 hỗ trợ nhưng chưa xác nhận cơ chế | P2 | Technical Lead kiểm tra timeout/retry, so dependency state |
-| **U05** | Log container trước khi node thay có còn nguồn hợp lệ nào? | NOT_COLLECTED; E07 ghi local log mất | P1 | Platform SRE kiểm tra collector/central logs, giới hạn retention |
-| **U06** | Tại sao canary không phát hiện tín hiệu? | UNKNOWN | P2 | Reliability Lead review threshold/sampling/traffic |
-| **U07** | Có credential/PII nào trong bản trace export để war room không? | UNVERIFIED_REPORT | P0 nếu có dấu hiệu chia sẻ sai | Security/Privacy Owner rà soát link/ACL, không phát raw vào chat |
+| **U01** | Were any transactions duplicated or inconsistent during error window? | UNKNOWN; E11 awaiting reconciliation results | P0 | Payments SME checks ledger/queues; clarify before locking resolved |
+| **U02** | Exactly when did errors start and how many customers were affected? | PARTIALLY_VERIFIED; buckets and request counts only | P1 | Data Analyst + SRE analyze metrics and cohorts |
+| **U03** | Did the first failing requests run v2.7.1 and flag-on? | PARTIALLY_VERIFIED; E05/E06 cover subset only | P1 | Deployment Owner + Technical Lead check version/variant per request |
+| **U04** | Why did disabling the flag reduce 5xx? | HYPOTHESIS; E06/E08/E09 support yet mechanism unconfirmed | P2 | Technical Lead checks timeouts/retries and dependency state |
+| **U05** | Do any valid sources retain container logs from before node replacement? | NOT_COLLECTED; E07 logs local loss | P1 | Platform SRE checks collectors/central logs and retention limits |
+| **U06** | Why did canary miss the signal? | UNKNOWN | P2 | Reliability Lead reviews thresholds/sampling/traffic |
+| **U07** | Did war-room trace exports contain credentials or PII? | UNVERIFIED_REPORT | P0 if mis-sharing signs appear | Security/Privacy Owner reviews links/ACLs; never paste raw into chat |
 
-Những ID này độc lập. Không nên “đóng hết” chỉ vì E09 cho thấy error rate giảm. Câu hỏi U04 về root cause có thể chuyển hậu kiểm; U01 về dữ liệu giao dịch có thể ảnh hưởng trực tiếp tới chấp nhận recovery. U07 nếu có dấu hiệu lộ dữ liệu là một luồng rủi ro riêng cần escalation chuyên trách.
+These IDs are independent. Never `"close all"` merely because E09 shows errors dropped. Root-cause question U04 can move to postmortem; transaction-data question U01 can directly gate recovery sign-off. U07, if showing leak signs, triggers a dedicated escalation track.
 
-### 13.3. Cập nhật sau 11:20 UTC
+### 13.3. Updates After 11:20 UTC
 
-Giả sử nhóm nhận được những kết quả **giả định** sau:
+Suppose the team receives the following **hypothetical** results:
 
-- **U01:** Payments SME đối soát 4.200 payment attempts trong cửa sổ đã xác định; có 32 retry attempts tương ứng 18 transaction IDs, nhưng **không tìm thấy double settlement** trong tập đã đối soát theo quy tắc R-01. Có 4 giao dịch đang ở trạng thái pending cần theo dõi; việc xử lý pending được giao ticket riêng có owner và tiêu chí hoàn thành.
-- **U02:** Data Analyst ước tính cohort bị ảnh hưởng từ metric và transaction store; do user-ID telemetry thiếu một phần, chỉ báo **khoảng ước tính**, không kết luận số khách chính xác.
-- **U03:** Application log theo version/flag chỉ bao phủ một phần request, không tái tạo được first-serving chính xác; ghi kết luận hạn chế, cần cải tiến instrumentation.
-- **U04:** Root cause chưa được xác nhận; dependency có timeout nhưng chưa xác định vì sao nhánh flag-on bị ảnh hưởng. Chuyển postmortem với H02/H03 cạnh tranh.
-- **U05:** Central log backend còn dữ liệu chung và một số pod logs, nhưng không có previous container log trước khi node bị thay; ghi gap và tác động lên kết luận.
-- **U06:** Canaries dùng traffic quá ít cho tuyến payment đang gặp vấn đề; đây là **giả thuyết cần xác minh** bằng cấu hình và số request, không kết luận ngay.
-- **U07:** Nếu Security xác nhận không có share sai trong đúng phạm vi audit đã xem, đóng bằng kết quả có scope; nếu chưa có dữ liệu đủ, giữ OPEN và owner/next review.
+- **U01:** Payments SME reconciles 4,200 payment attempts in the defined window; 32 retry attempts across 18 transaction IDs, yet **zero double settlements found** within reconciled scope per rule R-01. Four pending transactions require tracking; pending resolution is tracked via a dedicated ticket with owner and completion criteria.
+- **U02:** Data Analyst estimates impacted cohort from metrics and transaction store; because user-ID telemetry was partially missing, reports **an estimated range** rather than an exact customer count.
+- **U03:** App logs by version/flag covered only partial requests, unable to reconstruct exact first-serving; logs limited conclusion and instrumentation improvement item.
+- **U04:** Root cause unconcluded; dependency timed out yet why flag-on traffic suffered remains unverified. Moves to postmortem with competing H02/H03.
+- **U05:** Central log backend keeps general data and some pod logs, yet lacks previous container logs prior to node replacement; logs gap and impact on conclusions.
+- **U06:** Canaries carried too little traffic for the failing payment route; logged as **hypothesis needing verification** via config and request counts, not immediate conclusion.
+- **U07:** If Security confirms no mis-sharing within the audited scope, close with scoped finding; if data is insufficient, keep OPEN with owner and next review.
 
-Ở U01, không được diễn đạt “không có giao dịch nào bị ảnh hưởng” vì còn 4 pending và các giả định của phép đối soát. Chuyển action xử lý pending sang hệ ticket có owner; U01 chỉ được đóng khi tiêu chí của chính câu hỏi được đáp ứng hoặc rủi ro còn lại được chấp nhận có thẩm quyền.
+For U01, never write `"no transactions were affected"` since 4 stay pending and reconciliation carries assumptions. Move pending handling to a ticket with an owner; U01 closes only when its own closure criteria pass or residual risk is accepted by authority.
 
-### 13.4. Một record chưa đóng dù đã có bằng chứng
+### 13.4. An Entry Still Open Despite Partial Evidence
 
 ~~~yaml
 incident_id: INC-20261014-093
 unknown_id: U01
-question: "Co giao dich nao bi xu ly trung hoac khong nhat quan?"
+question: "Were any transactions duplicated or left inconsistent?"
 workflow_status: IN_PROGRESS
 knowledge_status: PARTIALLY_VERIFIED
 resolution:
-  verified_scope: "Payment attempts trong prod/sg, cua so 10:04-10:24Z"
-  method: "Doi soat idempotency key, ledger va settlement theo quy tac R-01"
+  verified_scope: "Payment attempts in prod/sg, window 10:04-10:24Z"
+  method: "Reconciled idempotency key, ledger, and settlement per rule R-01"
   checked_attempts: 4200
   retry_attempts: 32
   retry_transaction_ids: 18
@@ -586,209 +586,209 @@ resolution:
   pending_transactions: 4
   residual_action: "PAYMENTS-TICKET-EXAMPLE-4"
   limitations:
-    - "Khong suy ket qua nay sang cac region/period khac"
-    - "Pending transactions van co owner va se duoc doi soat tiep"
+    - "Do not extrapolate result to other regions or periods"
+    - "Pending transactions retain an owner for continued reconciliation"
 evidence_ids: [E12, E13]
 reviewed_by_role: Payments SME
 reviewed_at_utc: "2026-10-14T11:18:00Z"
 recorded_at_utc: "2026-10-14T11:20:00Z"
 ~~~
 
-Bản trên **cố ý không kết luận mọi thứ tuyệt đối**: phép đối soát xác nhận một kết quả hẹp trong tập được kiểm tra nhưng còn 4 giao dịch pending. Vì câu hỏi U01 ban đầu bao gồm cả tính nhất quán, U01 tiếp tục ở trạng thái `IN_PROGRESS / PARTIALLY_VERIFIED` tới khi tiêu chí đóng được đáp ứng hoặc rủi ro còn lại được chấp nhận bởi người có thẩm quyền. Có thể tách U01a về double settlement và U01b về các giao dịch pending, nhưng phải giữ liên kết, lịch sử và owner; **không thu hẹp câu hỏi sau khi xem kết quả chỉ để đánh dấu hoàn tất**. Quyết định incident đã resolved là một quyết định về mức độ phục hồi dịch vụ, không tự động đóng công việc đối soát còn mở.
+This record **intentionally stops short of absolute claims**: reconciliation confirmed a narrow result within checked attempts while 4 pending transactions remain. Since U01 asked about consistency broadly, U01 stays `IN_PROGRESS / PARTIALLY_VERIFIED` until closure criteria finish or authorized roles accept remaining risk. You can split U01a for double settlements and U01b for pending items while keeping links, history, and owners—**never narrow the question after seeing the results just to mark it done**. Marking an incident resolved is a service-recovery decision, not an automatic closure of open reconciliation work.
 
-### 13.5. Cách viết phần kết luận hiện tại cho postmortem
+### 13.5. Writing the Current Conclusion for a Postmortem
 
-> “Biện pháp tắt `new-payment-routing` trùng với thời điểm error rate giảm trong vùng được giám sát, và telemetry cho thấy nhóm flag-on có timeout cao hơn ở một số request. Đây là những quan sát hỗ trợ giả thuyết nhánh routing mới có liên quan, nhưng bằng chứng hiện có chưa đủ khẳng định nguyên nhân gốc duy nhất. Chúng tôi tiếp tục kiểm tra dependency timeout/retry và guardrail rollout; dữ kiện local của node bị thay không thể tái tạo đầy đủ. Đối soát giao dịch được xử lý trong quy trình nghiệp vụ với owner riêng cho các trường hợp còn pending.”
+> "Disabling `new-payment-routing` coincided with error rates falling in the monitored region, and telemetry showed higher timeouts in flag-on requests. These observations support the hypothesis that the new routing branch was involved, yet current evidence cannot confirm a single root cause. We continue examining dependency timeouts/retries and rollout guardrails; local state from the replaced node cannot be fully reconstructed. Transaction reconciliation continues via business workflows with dedicated owners for remaining pending cases."
 
-Cách viết này không đổ lỗi cho cá nhân đã bật flag. Nó mô tả **tác động, dữ kiện, giới hạn, hành động an toàn và hướng cải tiến**.
+This wording avoids blaming whoever enabled the flag. It documents **impact, facts, limits, safe actions, and improvement direction**.
 
-## 14. Khi dữ liệu không còn hoặc kết luận cuối vẫn bất định
+## 14. When Data Is Gone or Final Conclusions Remain Uncertain
 
-Đôi khi một unknown không thể được giải quyết hoàn toàn: log đã bị rotate, trace sampled không bắt đúng request, đồng hồ nguồn bị lệch mà không có lịch sử sync, provider không lưu event chi tiết, hoặc tái hiện lỗi trên production quá rủi ro.
+Sometimes an unknown cannot be fully resolved: logs rotated out, sampled traces missed the request, source clocks skewed without sync history, vendors kept no detailed events, or production reproduction is too risky.
 
-### 14.1. Điều nên ghi thay cho “không điều tra được”
+### 14.1. What to Write Instead of "Could Not Investigate"
 
-Một mục `CLOSED_ACCEPTED_LIMITATION` cần có:
+A `CLOSED_ACCEPTED_LIMITATION` entry needs:
 
-1. **Điều chưa biết:** câu hỏi hẹp, ảnh hưởng tới kết luận nào.
-2. **Những nguồn đã kiểm tra:** Evidence IDs, query/time range, công cụ và kết quả âm tính nếu có.
-3. **Vì sao không thể tiếp tục:** dữ liệu đã hết TTL, không có permission hợp lệ, rủi ro tái tạo không được chấp nhận hoặc chi phí quá lớn so với giá trị.
-4. **Rủi ro còn lại:** khả năng tái diễn, hậu quả nếu giả thuyết sai, phạm vi người dùng.
-5. **Biện pháp bù:** monitoring bổ sung, guardrail, hạn chế rollout, runbook, cảnh báo hoặc test ở môi trường an toàn.
-6. **Người có quyền chấp nhận:** tên vai trò và decision ref, thời điểm UTC.
-7. **Điều kiện mở lại:** có bằng chứng mới, sự cố tái diễn hoặc rủi ro tăng.
-8. **Lịch đánh giá lại** nếu cần.
+1. **What remains unknown:** narrow question and which conclusions it affects.
+2. **Which sources were checked:** Evidence IDs, queries/time ranges, tools, and negative results if any.
+3. **Why work cannot continue:** data past TTL, no valid permission, unacceptable reproduction risk, or disproportionate cost.
+4. **Residual risk:** recurrence likelihood, consequence if hypothesis is wrong, user scope.
+5. **Compensating controls:** extra monitoring, guardrails, rollout limits, runbooks, alerts, or safe staging tests.
+6. **Accepting authority:** role name, decision ref, UTC timestamp.
+7. **Reopen triggers:** new evidence, recurring incident, or rising risk.
+8. **Review schedule** if appropriate.
 
-Không xóa unknown khỏi lịch sử. Một khoảng trống được ghi tốt có thể quan trọng hơn một root cause thiếu chứng cứ; nó cho biết **đội cần instrument gì cho lần tiếp theo**.
+Never delete unknowns from history. A well-documented gap can matter more than an evidence-free root cause: it tells **the team what to instrument next time**.
 
-### 14.2. Không dùng “probable root cause” như danh hiệu đóng việc
+### 14.2. Never Use "Probable Root Cause" as a Closure Trophy
 
-Khi nhiều giả thuyết đều còn khả dĩ, có thể ghi:
+When multiple hypotheses remain plausible, write:
 
-| Giả thuyết | Ủng hộ | Phản bác/thiếu | Tình trạng |
+| Hypothesis | Supporting | Refuting / missing | Status |
 | --- | --- | --- | --- |
-| H01: Code v2.7.1 gây timeout | Lỗi tăng sau rollout, một số trace từ version mới | Chưa phân nhóm đầy đủ, có thay đổi flag đồng thời | Chưa kết luận |
-| H02: Rule flag bật đường thanh toán mới không chịu được timeout | Lỗi tập trung hơn ở flag-on; giảm sau disable | Cohort khác nhau; dependency cũng biến động | Đang kiểm tra |
-| H03: Dependency bên ngoài suy giảm độc lập với release | Traces có dependency timeout | Chưa xem caller không đổi code; provider report chưa có | Chờ bằng chứng |
-| H04: Node pressure gây lỗi chung | Node replacement xảy ra cùng cửa sổ | Lỗi chỉ trên một số request, log node cũ mất | Không đủ bằng chứng hiện có |
+| H01: Code v2.7.1 caused timeouts | Errors rose after rollout; some traces from new version | Incomplete cohort split; concurrent flag edit | Unconcluded |
+| H02: Flag rule enabled payment path intolerant of timeouts | Higher errors in flag-on; dropped after disable | Cohorts differ; dependency also fluctuated | Testing |
+| H03: External dependency degraded independently of release | Traces show dependency timeouts | Unchecked callers with unchanged code; no vendor report yet | Awaiting evidence |
+| H04: Node pressure caused general errors | Node replacement happened in same window | Errors hit subset of requests; old node logs lost | Insufficient current evidence |
 
-Postmortem có thể nêu mức tin cậy định tính và điều kiện góp phần, nhưng **không suy xác suất phần trăm** nếu không có mô hình và dữ liệu tương ứng. Mục tiêu là khả năng cải tiến quyết định/thiết kế, không phải gán một nhãn root cause đẹp mắt.
+Postmortems can note qualitative confidence and contributing conditions, yet **never invent percentages** without matching models and data. The goal is upgrading decisions and designs, not pinning a neat root-cause badge.
 
-### 14.3. Bảo toàn an toàn và dữ liệu nhạy cảm
+### 14.3. Protecting Safety and Sensitive Data
 
-Nếu unknown hỏi “Có tài khoản nào bị trùng giao dịch?”, raw ledger hoặc trace có thể chứa dữ liệu khách hàng. Chỉ chia sẻ mã record, số tổng hợp và kết luận theo scope trong incident document. Raw list ở nguồn phân quyền theo policy; không copy sang war room công khai. Unknown về credential exposure cần security workflow riêng; không đặt raw secret trong phần câu hỏi.
+If an unknown asks `"Which accounts saw duplicate transactions?"`, raw ledgers or traces hold customer data. Put only record IDs, aggregates, and scoped conclusions into the incident document. Raw lists stay in policy-restricted storage—never paste into open war rooms. Credential-exposure unknowns follow dedicated security workflows; never put raw secrets inside the question field.
 
-Không kéo dài retention trái chính sách chỉ vì một unknown chưa đóng. Nếu cần giữ chứng cứ cho investigation, nhờ Records/Security/Data Owner phê duyệt scope, mục đích, kho và thời hạn; nếu không được, ghi giới hạn và sử dụng nguồn hợp lệ còn lại.
+Never extend retention against policy just because an unknown remains open. If evidence must stay for investigation, ask Records/Security/Data Owner to approve scope, purpose, storage, and duration; otherwise document limits and rely on valid surviving sources.
 
-## 15. Những lỗi thường gặp và cách khắc phục
+## 15. Common Pitfalls and Fixes
 
-| Sai lầm | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| “Incident đã xanh nên không cần theo dõi unknowns” | Mất việc đối soát, khó học từ sự cố | Recovery-to-follow-up handoff, owner và review times |
-| Ghi “TBD root cause” không có câu hỏi cụ thể | Không ai biết cần kiểm tra nguồn nào | Viết giả thuyết, dự đoán, evidence needed và reviewer |
-| Biến giả thuyết thành fact | Rollback sai, thông báo sai hoặc postmortem thiên lệch | Gắn nhãn HYPOTHESIS, nguồn ủng hộ/phản bác |
-| Xóa unknown khi log hết hạn | Che giấu thiếu chứng cứ và không cải tiến telemetry | UNRECOVERABLE_GAP + tác động và action item |
-| Đánh dấu DONE vì đã tạo ticket | Ticket chưa được xử lý; câu hỏi chưa có câu trả lời | Theo dõi ticket, owner, closure criteria và evidence |
-| Gán một owner cho cả hàng chục câu hỏi khác ngành | Nghẽn xử lý, bỏ sót rủi ro | Phân công theo service/business/security và một accountable owner/mục |
-| Không có mốc rà soát | Việc bị quên sau chuyển ca | Review_at UTC và escalation khi quá hạn |
-| Hứa ETA kết luận không có căn cứ | Truyền thông kém tin cậy | Hẹn cập nhật tiến độ, ghi dependency/blocker |
-| Đóng incident khi chưa kiểm tra business flow | Có thể còn tác động người dùng hoặc dữ liệu sai | Recovery acceptance criteria và P0 unknown review |
-| Ngược lại, chờ root cause hoàn hảo mới giảm thiểu | Kéo dài gián đoạn | Cứu dịch vụ an toàn, giữ giả thuyết cho hậu kiểm |
-| Chỉ xem 5xx sau failover nhưng không xem traffic | Báo recovery sai khi nguồn không còn request | RPS, target region, synthetic, backlog |
-| Nói “120 users lỗi” từ 120 requests | Đánh giá sai tác động và thông báo | Loại trùng/idempotency và ghi scope |
-| Dùng timestamp trong metric bucket như một giây chính xác | Dựng sai timeline/MTTR | Ghi interval và clock/instrumentation limits |
-| Chỉ lưu bằng chứng ủng hộ lời giải đầu tiên | Confirmation bias | Ghi negative evidence và giả thuyết cạnh tranh |
-| Quên TTL của trace/log | Dữ liệu cần thiết bị xóa trước hậu kiểm | Preservation priority, approved snapshot/retention |
-| Dump toàn bộ raw log để tránh hết TTL | Lộ PII, tăng rủi ro và chi phí | Export tối thiểu, ACL, policy/approval |
-| Thử replay giao dịch thật để xác minh root cause | Có thể tạo tác động production mới | Kiểm thử an toàn, sandbox và phê duyệt cần thiết |
-| Bàn giao miệng, không gắn U ID | Người nhận ca phải hỏi lại và lặp điều tra | Register tập trung, linked evidence, acceptance |
-| Không tách action item ngăn tái diễn với task điều tra | Hoàn thành một thứ bị hiểu nhầm hoàn thành tất cả | Task types và tiêu chí đóng riêng |
-| “Không thể xác định” không ghi lý do | Đội không biết có nên điều tra lại | Sources checked, constraints, risk acceptance và reopen condition |
-| Phát thông báo “không có dữ liệu bị ảnh hưởng” quá sớm | Sai sự thật, mất niềm tin | Nêu trạng thái đối soát và giới hạn đã xác minh |
+| `"Incident is green so no need to track unknowns"` | Drops reconciliation, hinders learning | Recovery-to-follow-up handoff, owners, and review times |
+| Writing `"TBD root cause"` without concrete question | Nobody knows what source to check | Write hypothesis, prediction, needed evidence, and reviewer |
+| Turning hypotheses into facts | Wrong rollback, wrong comms, or biased postmortem | Tag HYPOTHESIS with supporting/refuting sources |
+| Deleting unknown when logs expire | Hides missing evidence and skips telemetry fixes | `UNRECOVERABLE_GAP` + impact and action item |
+| Marking DONE just because a ticket was filed | Ticket sits untouched; question unanswered | Track ticket, owner, closure criteria, and evidence |
+| Assigning one owner to dozens of cross-domain questions | Bottleneck, missed risks | Route by service/business/security with one accountable owner per item |
+| Missing review milestones | Items forgotten after shift handoff | `review_at` UTC and overdue escalation |
+| Promising ungrounded conclusion ETAs | Untrustworthy comms | Promise progress updates; log dependencies/blockers |
+| Closing incident without checking business flows | Lingering user harm or bad data | Recovery acceptance criteria and P0 unknown review |
+| Conversely, waiting for perfect root cause before mitigating | Prolongs downtime | Restore service safely; keep hypotheses for postmortem |
+| Checking only 5xx post-failover without traffic volume | False recovery when source lost traffic | Check RPS, target region, synthetics, backlog |
+| Saying `"120 users failed"` from 120 requests | Misjudges impact and messaging | Deduplicate/check idempotency and state scope |
+| Treating metric bucket timestamp as exact second | Broken timeline/MTTR | Record intervals and clock/instrumentation limits |
+| Saving only evidence backing the first guess | Confirmation bias | Log negative evidence and competing hypotheses |
+| Forgetting trace/log TTLs | Vital data purged before postmortem | Preservation priorities, approved snapshots/retention |
+| Dumping all raw logs to beat TTL | Leaks PII, adds risk and cost | Minimum export, ACLs, policy/approval |
+| Replaying live transactions to verify root cause | Risks creating new production outage | Safe testing, sandbox, and proper approvals |
+| Verbal handoffs without U IDs | Incoming shift re-asks and repeats work | Central register, linked evidence, acceptance |
+| Mixing preventive action items with investigation tasks | Finishing one misread as finishing all | Separate task types and closure criteria |
+| `"Cannot determine"` without rationale | Team unsure whether to reinvestigate | Log checked sources, constraints, risk acceptance, reopen triggers |
+| Announcing `"zero data impacted"` prematurely | Untrue, damages trust | State reconciliation status and verified limits |
 
-## 16. Bài tập thực hành: lập danh sách phần chưa biết sau khôi phục
+## 16. Hands-On Exercise: Building a Post-Recovery Unknowns Register
 
-### 16.1. Tình huống
+### 16.1. Scenario
 
-Bạn là Scribe trong một incident đăng nhập tại vùng Singapore. Các dữ kiện sau là **giả định**:
+You are the Scribe during a login incident in the Singapore region. The facts below are **hypothetical**:
 
 ~~~text
-09:00 UTC | Git/CI: auth-api image v3.4.1 được build.
-09:04 UTC | CD: rollout job báo thành công ở prod/sg.
-09:06 UTC | Feature service: bật new-auth-flow cho cohort 30%.
-09:08-09:09 UTC | Monitoring: 5xx /login tăng trong bucket một phút.
-09:10 UTC | Alert fired, on-call được gọi.
-09:12 UTC | IC khai báo incident SEV-2, giao Auth TL điều tra.
-09:15 UTC | Trace mẫu flag-on: timeout ở identity dependency.
-09:18 UTC | Pod lỗi bị platform thay; previous container log không còn.
-09:20 UTC | IC cho phép tắt flag theo runbook sau kiểm tra session fallback.
-09:22 UTC | Flag audit báo publish OFF; actual evaluation chưa kiểm tra.
-09:30 UTC | 5xx tổng quan giảm, nhưng RPS cũng giảm 40%.
-09:35 UTC | Synthetic login thành công 3 lần từ điểm kiểm thử sg.
-09:40 UTC | IC chuyển MONITORING, chưa xác nhận RESOLVED.
-09:45 UTC | Support báo có người dùng vẫn phải đăng nhập lại nhiều lần.
-10:00 UTC | Auth SME đề xuất đóng incident vì "dashboard xanh".
+09:00 UTC | Git/CI: auth-api image v3.4.1 built.
+09:04 UTC | CD: rollout job reports success in prod/sg.
+09:06 UTC | Feature service: enabled new-auth-flow for 30% cohort.
+09:08-09:09 UTC | Monitoring: /login 5xx increased in 1-minute bucket.
+09:10 UTC | Alert fired, on-call paged.
+09:12 UTC | IC declared SEV-2, assigned Auth TL to investigate.
+09:15 UTC | Sample flag-on trace: timeout at identity dependency.
+09:18 UTC | Failing pod replaced by platform; previous container logs gone.
+09:20 UTC | IC approved disabling flag per runbook after checking session fallback.
+09:22 UTC | Flag audit reports publish OFF; actual evaluation unchecked.
+09:30 UTC | Overall 5xx fell, yet RPS also dropped 40%.
+09:35 UTC | Synthetic login passed 3 runs from sg probe.
+09:40 UTC | IC moved to MONITORING, did not confirm RESOLVED.
+09:45 UTC | Support reports users still forced to re-login repeatedly.
+10:00 UTC | Auth SME proposes closing incident since "dashboard is green."
 ~~~
 
-### 16.2. Nhiệm vụ
+### 16.2. Tasks
 
-1. Tạo ít nhất **sáu Unknown IDs** và phân loại P0/P1/P2 theo tác động. Bao gồm flag effective, actual runtime image, số người dùng ảnh hưởng, session consistency, logs bị mất và nguyên nhân root.
-2. Chọn những unknown nào **phải kiểm tra trước khi IC xác nhận resolved** theo tiêu chí an toàn/session của hệ đăng nhập. Phân biệt chúng với câu hỏi nghiên cứu trong postmortem.
-3. Viết một bảng `Unknowns & Follow-ups Register` có question, current facts/E IDs, evidence needed, owner, review time và closure criteria.
-4. Nêu ba phép kiểm tra an toàn cho triệu chứng **5xx giảm nhưng RPS cũng giảm**; tránh kết luận người dùng đã phục hồi chỉ từ tỷ lệ lỗi.
-5. Soạn một cập nhật nội bộ năm câu, nêu rõ điều đã biết, điều chưa biết, hành động, owner và mốc cập nhật tiếp.
-6. Giả sử log node cũ không thể khôi phục: viết một `UNRECOVERABLE_GAP` entry và action item cải tiến để lần sau không mất chứng cứ.
-7. Chỉ ra những điểm có thể tạo **thiên lệch suy luận** khi các timestamp/canary cohorts chưa được đối chiếu.
+1. Create at least **six Unknown IDs** and classify P0/P1/P2 by impact—covering flag effectiveness, actual runtime image, affected user count, session consistency, lost logs, and root cause.
+2. Identify which unknowns **must be checked before IC confirms resolved** per login safety/session criteria. Separate them from postmortem research questions.
+3. Build an `Unknowns & Follow-ups Register` table with question, current facts/E IDs, needed evidence, owner, review time, and closure criteria.
+4. Give three safe checks for the symptom **5xx fell yet RPS also dropped 40%**; avoid concluding users recovered from error rate alone.
+5. Draft a five-sentence internal update stating knowns, unknowns, actions, owners, and next update time.
+6. Assuming old node logs are unrecoverable: write an `UNRECOVERABLE_GAP` entry and an improvement action item so evidence isn't lost next time.
+7. Point out potential **inference biases** when timestamps/canary cohorts remain unverified.
 
-### 16.3. Đáp án gợi ý: unknown register
+### 16.3. Suggested Answer Key: Unknown Register
 
-| U ID | Câu hỏi | Priority | Bằng chứng cần | Owner và closure |
+| U ID | Question | Priority | Evidence needed | Owner and closure |
 | --- | --- | --- | --- | --- |
-| **U01** | Có phải actual flag evaluations tại prod/sg đã chuyển về OFF toàn bộ cohort mục tiêu? | P0 | Audit rule revision + telemetry actual variant ở các instances; error rate theo variant | Feature Owner; closure khi variant mục tiêu được xác nhận và fallback an toàn |
-| **U02** | Có session nào bị mất nhất quán hoặc phải đăng nhập lại liên tục sau rollback flag? | P0 | Session/auth metrics, synthetic qua nhiều session, ticket cohort, data owner confirmation | Auth SME; closure theo session correctness criteria |
-| **U03** | Tại sao 5xx giảm khi RPS giảm 40%? Có traffic bị rơi/chuyển hướng? | P0/P1 tùy scope | Ingress request count, client success, region split, conversion/login funnel | SRE/Verification Owner; closure khi biết traffic và user success |
-| **U04** | Request lỗi đầu tiên chạy image/config/flag nào? | P1 | Runtime imageID, trace/version, deploy audit, cohort; historical clock uncertainty | Deployment Owner; closure theo mức bao phủ được ghi |
-| **U05** | Bao nhiêu user/account bị ảnh hưởng thực sự? | P1 | Request IDs phân biệt user, business metrics, support data có quyền | Data Analyst; nêu phương pháp/độ bất định |
-| **U06** | Có thể tái tạo previous container log của pod đã thay không? | P1 | Central log backend, collector health, pod UID, retention | Platform SRE; nếu không, gap và action |
-| **U07** | Vì sao new-auth-flow gây nhiều timeout trong mẫu? | P2 | Trace, dependency latency, retry config, canary setup | Auth TL; postmortem |
-| **U08** | Vì sao canary/alert không phát hiện trước khi 30% traffic nhận flag? | P2 | Rollout event, canary metric volume, rule threshold | Reliability Lead; improvement action |
+| **U01** | Have actual flag evaluations in prod/sg reverted to OFF across the entire target cohort? | P0 | Rule revision audit + runtime actual-variant telemetry across instances; error rate by variant | Feature Owner; closes when target variant confirmed and fallback safe |
+| **U02** | Did any sessions lose consistency or enter re-login loops after flag rollback? | P0 | Session/auth metrics, multi-session synthetics, ticket cohorts, data owner sign-off | Auth SME; closes per session correctness criteria |
+| **U03** | Why did 5xx drop while RPS fell 40%? Was traffic dropped or rerouted? | P0/P1 by scope | Ingress request counts, client success, region splits, login conversion funnel | SRE/Verification Owner; closes once traffic and user success known |
+| **U04** | Which image/config/flag ran on the first failing requests? | P1 | Runtime `imageID`, trace/version, deploy audit, cohorts; historical clock uncertainty | Deployment Owner; closes per documented coverage level |
+| **U05** | How many real users/accounts were affected? | P1 | Request IDs mapped to users, business metrics, permissioned support data | Data Analyst; state method/uncertainty |
+| **U06** | Can previous container logs of the replaced pod be recovered? | P1 | Central log backend, collector health, pod UID, retention | Platform SRE; if not, gap and action |
+| **U07** | Why did `new-auth-flow` time out heavily in samples? | P2 | Traces, dependency latency, retry config, canary setup | Auth TL; postmortem |
+| **U08** | Why didn't canary/alerts catch this before 30% traffic received the flag? | P2 | Rollout events, canary metric volume, rule thresholds | Reliability Lead; improvement action |
 
-Nếu E04/E05 chưa có nguồn kiểm chứng trong đề, người học cần **đặt Evidence IDs mới dự kiến** nhưng không viết như thể đã thu được dữ liệu thật. Tương tự, việc tính P0/P1 tùy rủi ro ứng dụng cần được nêu rõ.
+Where E04/E05 lack verified sources in the prompt, learners should **assign provisional new Evidence IDs** without pretending real data was already collected. Similarly, note clearly why P0 vs. P1 depends on application risk.
 
-### 16.4. Đáp án gợi ý: recovery acceptance
+### 16.4. Suggested Answer Key: Recovery Acceptance
 
-Dữ kiện “tỷ lệ 5xx giảm” cùng “RPS giảm 40%” chưa đủ kết luận. Verification Owner cần kiểm tra ít nhất:
+`"5xx rate fell"` alongside `"RPS fell 40%"` is insufficient to conclude recovery. Verification Owner must inspect at least:
 
-- Tỷ lệ thành công **và số lượng request thực**, 4xx/5xx, login attempts và successful sessions.
-- Traffic có chuyển region/route, bị rate limit, gateway drop hoặc người dùng ngừng thử lại?
-- Synthetic login từ nhiều điều kiện phù hợp, không chỉ ba lần tại một điểm.
-- Actual flag evaluation OFF trên các instance/cohort, không chỉ trạng thái publish.
-- Session correctness, refresh token/reauth loop, support ticket trend và khả năng login end-to-end.
-- Backlog/retry và dấu hiệu ảnh hưởng kéo dài sau thao tác.
+- Success rate **and actual request counts**, 4xx/5xx, login attempts, and successful sessions.
+- Did traffic shift regions/routes, hit rate limits, drop at gateway, or did users give up retrying?
+- Synthetic logins across diverse realistic conditions, not just three runs from one probe.
+- Actual flag evaluation OFF across instances/cohorts, not just publish status.
+- Session correctness, refresh-token/reauth loops, support ticket trends, and end-to-end login ability.
+- Backlogs/retries and signs of lingering post-action impact.
 
-Nếu còn nhóm người dùng bị reauthentication loop, IC không nên tự đóng incident chỉ vì lỗi 5xx đã giảm. Có thể cần tiếp tục monitoring/điều tra, thay đổi severity theo tác động hoặc xử lý một nhánh sự cố con theo quy trình. Quyết định này phải được **phê duyệt và ghi có căn cứ**.
+If a cohort still suffers reauthentication loops, the IC must not close the incident solely because 5xx dropped. Continued monitoring/investigation, impact-based severity adjustments, or spawning a sub-incident workflow may be required. Decisions must be **approved and recorded with basis**.
 
-### 16.5. Bản cập nhật nội bộ mẫu
+### 16.5. Sample Internal Update
 
-> “09:45 UTC — 5xx tổng quan của auth-api ở prod/sg đã giảm sau khi publish flag OFF, nhưng RPS đồng thời giảm khoảng 40% nên chưa thể khẳng định mức độ khôi phục người dùng. Synthetic login thành công tại một điểm kiểm thử; Support vẫn có báo cáo reauthentication lặp lại đang được Auth SME kiểm chứng. Feature Owner đang xác nhận actual flag evaluations ở runtime, SRE kiểm tra traffic split và business success theo cohort. Pod cũ đã bị thay nên một phần local log không còn; Platform SRE rà soát log backend và ghi giới hạn chứng cứ. IC duy trì monitoring và rà soát U01–U03 tại mốc đã phân công trước khi quyết định trạng thái tiếp theo.”
+> "09:45 UTC — Overall auth-api 5xx in prod/sg dropped after publishing the flag OFF, yet RPS fell ~40% concurrently so user recovery cannot yet be confirmed. Synthetic logins passed at one test probe; Support still reports recurring reauthentication loops currently being verified by Auth SME. Feature Owner is confirming runtime actual flag evaluations while SRE checks traffic splits and cohort business success. The old pod was replaced so part of local logs vanished; Platform SRE is reviewing central logs and documenting evidence limits. IC maintains monitoring and reviews U01–U03 at assigned milestones before deciding next status."
 
-Nội dung không suy từ `publish OFF` rằng flag đã hiệu lực ở 100% request; cũng không khẳng định root cause là rollout.
+This avoids assuming `publish OFF` took effect on 100% of requests, and avoids calling the rollout root cause.
 
-### 16.6. Mẫu gap khi log không còn
+### 16.6. Sample Gap When Logs Are Gone
 
 ~~~yaml
 incident_id: INC-EXERCISE-AUTH
 unknown_id: U06
-question: "Co tai tao duoc previous container logs cua pod da bi thay?"
+question: "Can previous container logs of the replaced pod be recovered?"
 knowledge_status: UNRECOVERABLE_GAP
 workflow_status: READY_FOR_REVIEW
 sources_checked:
   - "Centralized logs filter by old pod UID and absolute UTC window"
   - "Collector status/ingestion lag"
   - "Kubernetes pod/event history within accessible retention"
-finding: "Local previous logs khong con, nguon tap trung chua day du"
+finding: "Local previous logs gone, central source incomplete"
 limitations:
-  - "Khong the xac minh exception path cua request cu trong pod nay"
-  - "Khong suy tu viec thieu log rang request khong bi loi"
+  - "Cannot verify exception path of older requests in this pod"
+  - "Do not infer from missing logs that requests had no errors"
 compensating_sources:
   - "Aggregated metrics and surviving distributed traces"
 action_item:
   type: OBSERVABILITY_IMPROVEMENT
-  description: "Kiem tra va cai thien log forwarding truoc pod replacement"
+  description: "Review and improve log forwarding prior to pod replacement"
   owner_role: Platform SRE
-  acceptance: "Drill cho thay log/event toi backend truoc termination trong scope test"
+  acceptance: "Drill shows logs/events reach backend before termination in test scope"
 reviewer_role: Reliability Lead
 next_review_at_utc: "2026-10-15T10:00:00Z"
 ~~~
 
-Nếu các nguồn chưa được kiểm tra thật, **không** gắn `UNRECOVERABLE_GAP`; dùng `NOT_COLLECTED / IN_PROGRESS` cho tới khi owner xác minh không còn đường lấy hợp lệ.
+If sources haven't actually been checked yet, **never** mark `UNRECOVERABLE_GAP`; keep `NOT_COLLECTED / IN_PROGRESS` until an owner verifies no valid retrieval path remains.
 
-### 16.7. Tiêu chí tự đánh giá
+### 16.7. Self-Assessment Criteria
 
-Bài làm đạt khi:
+The solution meets standards when:
 
-- Unknowns có câu hỏi hẹp, ý nghĩa với recovery, ưu tiên và owner.
-- Chưa biết không bị đánh đồng với không xảy ra.
-- Có mốc rà soát, nguồn, phép kiểm tra và closure criteria.
-- Không để root cause chưa biết chặn mọi phục hồi an toàn, nhưng cũng không bỏ qua session correctness.
-- Không báo “đã phục hồi 100%” dựa trên ba synthetic checks hoặc error rate giảm khi traffic giảm.
-- Có bằng chứng khác nhau cho flag publish, actual evaluation và người dùng thành công.
-- Ghi log gap trung thực, phân quyền/retention hợp lệ và action item cải tiến rõ.
-- Nội dung truyền thông nêu mức chắc chắn đúng, không đổ lỗi cá nhân.
+- Unknowns carry narrow questions, recovery relevance, priority, and owners.
+- Unknown is never equated with did-not-occur.
+- Review milestones, sources, verification checks, and closure criteria exist.
+- Unconfirmed root cause never blocks safe recovery, yet session correctness is never skipped.
+- Never declares `"100% recovered"` from three synthetic checks or falling error rates during a traffic drop.
+- Keeps separate evidence for flag publish, actual evaluation, and user success.
+- Logs gaps honestly with valid access/retention and clear improvement actions.
+- Communications convey accurate certainty without blaming individuals.
 
-## 17. Runbook mẫu và checklist cuối bài
+## 17. Sample Runbook and End-of-Lesson Checklist
 
-### 17.1. Mẫu runbook “Unknowns after recovery”
+### 17.1. "Unknowns After Recovery" Runbook Template
 
 ~~~markdown
 ## Unknowns and follow-ups — <INCIDENT_ID>
 
-### A. Trạng thái phục hồi hiện tại
-- Impact scope/severity và thời gian UTC đã xác minh:
-- Decision giảm thiểu (D IDs), action hoàn tất (A IDs):
+### A. Current recovery state
+- Verified impact scope/severity and UTC timestamps:
+- Mitigation decisions (D IDs), completed actions (A IDs):
 - SLI/synthetic/business/backlog verification evidence (E IDs):
-- IC recovery decision, status và time:
-- P0 risks còn lại và cách đang kiểm soát:
+- IC recovery decision, status, and timestamp:
+- Remaining P0 risks and active controls:
 
 ### B. Unknown register
 | U ID | Question | Knowledge status | Priority | Owner | Evidence needed | Review |
@@ -796,44 +796,43 @@ Bài làm đạt khi:
 | U01 | ... | UNKNOWN | P0 | ... | ... | ... |
 | U02 | ... | PARTIALLY_VERIFIED | P1 | ... | ... | ... |
 
-### C. Gắn nguồn
-- Observations đã xác minh, evidence IDs, query/time range:
-- Hypotheses + predicted tests, bằng chứng phản bác:
-- Conflicting evidence và clock/sampling limitations:
-- Volatile/expiring evidence, retention owner, approved snapshot:
-- Privacy/security restrictions và kho raw:
+### C. Source linkage
+- Verified observations, Evidence IDs, queries/time ranges:
+- Hypotheses + predicted tests, refuting evidence:
+- Conflicting evidence and clock/sampling limitations:
+- Volatile/expiring evidence, retention owner, approved snapshots:
+- Privacy/security restrictions and raw store:
 
-### D. Điều kiện đóng mỗi câu hỏi
+### D. Closure conditions per question
 - Closure criteria / reviewer:
 - CLOSED_VERIFIED -> resolution, scope, evidence:
-- CLOSED_ACCEPTED_LIMITATION -> rủi ro, authority, compensating controls:
+- CLOSED_ACCEPTED_LIMITATION -> risk, authority, compensating controls:
 - BLOCKED -> blocker, escalation, review_at:
-- Reopen triggers nếu có dữ kiện mới:
+- Reopen triggers if new facts emerge:
 
-### E. Handoff và hậu kiểm
-- On-call successor đã chấp nhận các P0:
-- Postmortem owner và ticket/action links:
+### E. Handoff and postmortem
+- Incoming on-call accepted P0s:
+- Postmortem owner and ticket/action links:
 - Customer-impact / data-reconciliation owner:
-- Stakeholder update wording và thời điểm cập nhật:
-- Action items cho telemetry, runbook và diễn tập:
+- Stakeholder update wording and update time:
+- Action items for telemetry, runbooks, and drills:
 ~~~
 
-### 17.2. Checklist khi chuẩn bị rời war room
+### 17.2. Checklist Before Leaving the War Room
 
-- **Tác động:** Có thể mô tả phạm vi và trạng thái hiện tại mà không suy từ một dashboard?
-- **Recovery:** IC đã ghi tiêu chí kiểm chứng, traffic count, synthetic, backlog và rủi ro còn lại?
-- **Unknowns:** Các câu hỏi quan trọng có ID ổn định và câu chữ kiểm chứng được?
-- **Trạng thái:** Phân biệt UNKNOWN, PARTIALLY_VERIFIED, HYPOTHESIS, CONFLICTING và UNRECOVERABLE_GAP?
-- **Ưu tiên:** Các mục an toàn, dữ liệu, bảo mật và phục hồi còn ảnh hưởng hiện tại đã được phân công/P0?
-- **Owner:** Mỗi mục có một người/vai trò chịu trách nhiệm, người nhận ca đã chấp nhận?
-- **Bằng chứng:** Đã gắn E/D/A/H refs, nguồn, UTC, query và giới hạn sampling/clock/coverage?
-- **TTL:** Có biết dữ liệu sắp hết retention, owner và quy trình lưu hợp lệ nếu cần?
-- **Thao tác:** Những phép kiểm tra rủi ro production được đánh giá/chấp thuận, không replay bừa bãi?
-- **Mốc rà soát:** Có next review cho blocker/phụ thuộc bên ngoài, không hứa ETA kết luận giả?
-- **Đóng:** Có closure criteria/verification, hoặc rủi ro chấp nhận có thẩm quyền và reopen trigger?
-- **Postmortem:** Có cả chứng cứ ủng hộ/phản bác, yếu tố hệ thống, không quy lỗi con người?
-- **Truyền thông:** Bản cập nhật phản ánh đúng điều biết/chưa biết và không tiết lộ PII/secret?
-- **Cải tiến:** Unknown do thiếu telemetry có chuyển thành action item đo được, có owner và tiêu chí nghiệm thu?
+- **Impact:** Can we describe scope and current state without inferring from one dashboard?
+- **Recovery:** Did IC log verification criteria, traffic counts, synthetics, backlog, and remaining risks?
+- **Unknowns:** Do critical questions have stable IDs and verifiable phrasing?
+- **Status:** Separated `UNKNOWN`, `PARTIALLY_VERIFIED`, `HYPOTHESIS`, `CONFLICTING`, and `UNRECOVERABLE_GAP`?
+- **Priority:** Are active safety, data, security, and recovery items assigned/P0?
+- **Owners:** Does each item have one accountable person/role accepted by incoming shifts?
+- **Evidence:** Attached E/D/A/H refs, sources, UTC, queries, and sampling/clock/coverage limits?
+- **TTL:** Identified expiring data, owners, and valid preservation steps where needed?
+- **Operations:** Are risky production checks evaluated/approved, avoiding ad-hoc replays?
+- **Review milestones:** Next reviews scheduled for blockers/external dependencies without fake conclusion ETAs?
+- **Closure:** Closure criteria/verification defined, or authorized risk acceptance with reopen triggers?
+- **Postmortem:** Preserved both supporting/refuting evidence and system factors without blaming humans?
+- **Communications:** Updates accurately reflect knowns/unknowns without leaking PII/secrets?
+- **Improvements:** Converted telemetry-gap unknowns into measurable action items with owners and acceptance criteria?
 
-**Ghi nhớ:** Một incident có thể **được phục hồi an toàn trước khi nguyên nhân gốc được xác nhận**, nhưng không nên được “đóng về mặt kiến thức” bằng cách im lặng trước những điều chưa biết. Unknown register với câu hỏi rõ, nguồn, owner, ưu tiên, mốc rà soát và tiêu chí đóng cho phép đội ứng phó tiếp tục cứu dịch vụ, bảo vệ người dùng, giữ lời trong truyền thông, bàn giao có trách nhiệm và tiến hành postmortem không đổ lỗi. Khi chứng cứ không còn, ghi giới hạn trung thực và cải tiến khả năng quan sát/runbook cho lần sau — đó cũng là một kết quả học tập có giá trị của quản lý sự cố.
-
+**Remember:** an incident can be **safely recovered before root cause is confirmed**, yet must never be `"intellectually closed"` by staying silent about unknowns. An unknowns register with clear questions, sources, owners, priorities, review milestones, and closure criteria lets responders restore service, protect users, keep communication promises, hand off responsibly, and run blameless postmortems. When evidence is gone, recording honest limitations and upgrading observability/runbooks for next time is itself a valuable incident management outcome.

@@ -1,148 +1,148 @@
-# Phân biệt sao chép trực tiếp với phát lại lưu lượng đã ghi
+# Distinguishing Live Mirroring from Recorded Traffic Replay
 
-**Chương: Sao chép lưu lượng**
+**Chapter: Traffic Mirroring**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Khi kiểm tra phiên bản mới trước khi chuyển traffic production, nhóm vận hành có thể đưa request thật đến phiên bản thử nghiệm theo hai cách: sao chép request ngay khi chúng đang đi qua hệ thống (live traffic mirroring/shadowing) hoặc lưu request rồi phát lại sau (recorded traffic replay).
+This lesson belongs to module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. When testing a new version before shifting production traffic, operations teams can feed real requests to a test version in two ways: copying requests live as they pass through the system (live traffic mirroring/shadowing) or recording requests and replaying them later (recorded traffic replay).
 
-Hai kỹ thuật đều giúp kiểm tra phiên bản mới bằng dữ liệu gần với hành vi thật, nhưng khác nhau về thời điểm, khả năng lặp lại, trạng thái phụ thuộc, mức độ đại diện và cách kiểm soát side effect. Sao chép trực tiếp cho thấy ứng dụng phản ứng với traffic đang diễn ra; replay giúp chạy lại một tập request có thể kiểm soát và lặp lại. Cần chọn đúng kỹ thuật theo câu hỏi kiểm thử và bảo vệ hệ thống production khỏi tải hoặc thao tác bị nhân đôi.
+Both techniques help test a new version with data close to real behavior, yet they differ in timing, repeatability, dependency state, representativeness, and side-effect controls. Live mirroring shows how the application reacts to ongoing traffic; replay runs a controllable and repeatable set of requests. Choose the right technique for the testing question and protect production from doubled load or duplicated actions.
 
-## 1. Hai kỹ thuật hoạt động như thế nào?
+## 1. How do the two techniques work?
 
-### Sao chép trực tiếp (live traffic mirroring)
+### Live traffic mirroring
 
-Proxy, gateway hoặc service mesh tạo một bản sao của request đang đi qua hệ thống và gửi bản sao đó đến backend thử nghiệm. Request gốc vẫn đi đến backend đang phục vụ người dùng; response từ backend thử nghiệm thường bị bỏ qua và không được trả về client.
+A proxy, gateway, or service mesh creates a copy of a request passing through the system and sends that copy to a test backend. The original request still goes to the backend serving users; the response from the test backend is typically discarded and not returned to the client.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart TD
     C["Client"] --> G["Gateway / Service Mesh"]
-    G -->|Request gốc| S["Stable đang phục vụ"]
-    G -.->|Bản sao gần thời gian thực| N["Shadow / Candidate"]
-    S -->|Response chính thức| G
-    G -->|Response chính thức| C
-    N -.->|Kết quả chỉ dùng phân tích| O["Logs / Metrics / Traces"]
+    G -->|Original request| S["Serving Stable"]
+    G -.->|Near real-time copy| N["Shadow / Candidate"]
+    S -->|Official response| G
+    G -->|Official response| C
+    N -.->|Results for analysis only| O["Logs / Metrics / Traces"]
 ~~~
 
-Điểm quan trọng: nếu mirror 20% request, hệ thống vẫn gửi request gốc đến Stable theo route bình thường và tạo thêm bản sao cho khoảng 20% request phù hợp. Đây không phải là chia traffic 80% Stable, 20% Candidate như Canary. Candidate nhận thêm bản sao, còn Stable vẫn nhận request gốc.
+Key point: if 20% of requests are mirrored, the system still routes original requests to Stable normally and generates extra copies for roughly 20% of eligible requests. This is not an 80% Stable / 20% Candidate traffic split like Canary. Candidate receives additional copies while Stable continues receiving original requests.
 
-Nếu mirror 100%, Candidate có thể nhận gần bằng toàn bộ lưu lượng khớp route bên cạnh lưu lượng Stable đang xử lý. Tải backend tổng thể vì vậy có thể tăng đáng kể.
+If 100% is mirrored, Candidate may receive nearly the entire route-matched traffic alongside Stable's live load. Overall backend load can therefore rise significantly.
 
-### Phát lại traffic đã ghi (recorded traffic replay)
+### Recorded traffic replay
 
-Hệ thống ghi lại request hoặc event theo một định dạng có thể phát lại. Sau đó, một công cụ replay đọc tập dữ liệu đã lưu và gửi request đến môi trường đích theo tốc độ, thứ tự hoặc lịch đã chọn.
+The system records requests or events in a replayable format. Later, a replay tool reads the stored dataset and sends requests to a target environment at a chosen rate, order, or schedule.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart TD
-    C["Client production"] --> G["Gateway / Capture"]
-    G --> S["Stable phục vụ request gốc"]
-    G --> R["Kho bản ghi đã lọc và bảo vệ dữ liệu"]
+    C["Production client"] --> G["Gateway / Capture"]
+    G --> S["Stable serves original request"]
+    G --> R["Filtered and data-protected recording store"]
     R --> P["Replay controller / Load generator"]
     P --> N["Candidate / Test environment"]
-    N --> O["Kết quả, logs, metrics và traces"]
+    N --> O["Results, logs, metrics, and traces"]
 ~~~
 
-Replay có thể chạy sau vài phút, vài giờ hoặc trong môi trường staging tách biệt. Người vận hành có thể phát lại cùng một tập request nhiều lần, thay đổi tốc độ, lọc theo route hoặc chọn một khoảng thời gian cụ thể.
+Replay can run minutes or hours later, or in an isolated staging environment. Operators can replay the same request set repeatedly, vary speed, filter by route, or select a specific time window.
 
-Một bản ghi replay thường là dữ liệu ở tầng ứng dụng như method, path, header được cho phép, body đã xử lý và timestamp. Nó không nhất thiết là bản sao đầy đủ của gói tin TCP/IP, TLS session, trạng thái socket hoặc mọi lời gọi phụ thuộc phía server.
+A replay record is typically application-layer data such as method, path, allowed headers, sanitized body, and timestamp. It is not necessarily a full capture of TCP/IP packets, TLS sessions, socket state, or all server-side dependency calls.
 
-## 2. So sánh trực tiếp và replay
+## 2. Comparing live mirroring and replay
 
-| Tiêu chí | Sao chép trực tiếp | Phát lại traffic đã ghi |
+| Criterion | Live traffic mirroring | Recorded traffic replay |
 |---|---|---|
-| Thời điểm | Gần như đồng thời với request production | Sau khi request đã được ghi |
-| Nguồn dữ liệu | Request đang đi qua proxy/gateway | Bản ghi request hoặc event đã lưu |
-| Tính đại diện | Phản ánh traffic hiện tại và phân bố thực tế tại thời điểm chạy | Phản ánh tập dữ liệu đã thu thập; có thể cũ hoặc thiếu luồng |
-| Khả năng lặp lại | Khó tái tạo chính xác cùng chuỗi request và trạng thái | Có thể phát lại cùng tập dữ liệu nhiều lần |
-| Điều khiển tốc độ | Thường theo tốc độ traffic nguồn và tỷ lệ mirror | Có thể đặt tốc độ, concurrency, thứ tự và thời điểm |
-| Trạng thái phụ thuộc | Dùng trạng thái production hiện tại nếu cấu hình trỏ vào đó | Phụ thuộc snapshot, dữ liệu và môi trường replay |
-| Side effect | Có nguy cơ thực hiện thao tác ghi lần thứ hai ngay khi mirror | Có nguy cơ lặp side effect mỗi lần replay |
-| Độ trễ | Quan sát hành vi gần thời gian thực; response shadow không đại diện response client | Đo theo môi trường replay, không phải latency production nguyên bản |
-| Bảo mật dữ liệu | Bản sao có thể chứa dữ liệu thật đang truyền | Dữ liệu được lưu lâu hơn, cần quản lý, lọc và kiểm soát truy cập |
-| Chi phí | Tăng tải Candidate trong lúc production đang chạy | Chi phí lưu trữ và tài nguyên replay; có thể chạy ngoài giờ |
-| Phù hợp | Tương thích request, hành vi dưới traffic hiện tại, lỗi chỉ xuất hiện với dữ liệu thật | Regression, tái hiện lỗi, so sánh phiên bản trên cùng tập request, load test có kiểm soát |
+| Timing | Nearly simultaneous with production requests | After requests have been recorded |
+| Data source | Live requests passing through proxy/gateway | Stored request or event recordings |
+| Representativeness | Reflects current traffic and live distribution at runtime | Reflects collected dataset; may be stale or miss flows |
+| Repeatability | Hard to reproduce exact same request sequence and state | Can replay the same dataset multiple times |
+| Rate control | Driven by source traffic rate and mirror percentage | Can set rate, concurrency, order, and schedule |
+| Dependency state | Uses current production state if pointed there | Depends on snapshots, seeded data, and replay environment |
+| Side effects | Risk of executing writes a second time during mirroring | Risk of repeating side effects on every replay run |
+| Latency | Observes near real-time behavior; shadow responses do not reflect client latency | Measured in replay environment, not raw production latency |
+| Data security | Copies may hold live sensitive data in transit | Data stored longer; requires governance, sanitization, and access control |
+| Cost | Adds Candidate load while production runs | Storage cost and replay compute; can run off-hours |
+| Best suited for | Request compatibility, behavior under live traffic, data-specific bugs | Regressions, bug reproduction, comparing versions on identical inputs, controlled load tests |
 
-Không kỹ thuật nào tự bảo đảm tính đúng đắn. Mirror có thể không nhận được toàn bộ request do sampling hoặc giới hạn proxy; replay có thể thiếu trạng thái database và chuỗi sự kiện xảy ra trước request. Kết quả phải được diễn giải theo phạm vi dữ liệu thực sự đã kiểm tra.
+Neither technique guarantees correctness on its own. Mirroring may miss requests due to sampling or proxy limits; replay may lack prior database state and preceding event sequences. Interpret results within the scope of data actually tested.
 
-## 3. Live mirroring không phải Canary
+## 3. Live mirroring is not Canary
 
-Cả mirroring và Canary đều có thể gửi request đến phiên bản mới, nhưng mục đích và tác động đến người dùng khác nhau.
+Both mirroring and Canary can send requests to a new version, yet their purpose and user impact differ.
 
-| Đặc điểm | Mirroring | Canary |
+| Characteristic | Mirroring | Canary |
 |---|---|---|
-| Request gốc | Tiếp tục đến Stable | Một phần request gốc được gửi đến Candidate |
-| Response Candidate | Thường bị bỏ qua | Được trả cho người dùng được chọn vào Canary |
-| Người dùng chịu ảnh hưởng từ response mới | Không theo luồng mirror thông thường | Có |
-| Tải Candidate | Nhận thêm bản sao ngoài tải Stable | Nhận phần traffic được phân bổ |
-| Mục tiêu | Kiểm tra hành vi và so sánh mà không đổi response người dùng | Đánh giá phiên bản mới trên một phần người dùng thật |
-| Quyết định sau thử nghiệm | Có thể dùng kết quả để quyết định có bắt đầu Canary hay không | Có thể tăng weight, giữ nguyên hoặc rollback |
+| Original requests | Continue going to Stable | A slice of original requests shifts to Candidate |
+| Candidate responses | Normally discarded | Returned to users selected into Canary |
+| Users affected by new responses | No under normal mirror flow | Yes |
+| Candidate load | Receives extra copies alongside Stable load | Receives allocated traffic slice |
+| Goal | Test behavior and compare without changing user responses | Evaluate the new version on a slice of real users |
+| Post-test decision | Results inform whether to begin Canary | Can raise weight, hold, or roll back |
 
-Ví dụ: router đặt Canary weight 10% thì khoảng 10% request gốc được phục vụ bởi Candidate và response Candidate đi về client. Router mirror 10% thì request gốc vẫn được phục vụ bởi Stable; một bản sao bổ sung được gửi đến Candidate và response của bản sao không được dùng làm response chính thức.
+For example: setting Canary weight to 10% routes roughly 10% of original requests to Candidate and returns Candidate responses to clients. Setting mirror to 10% keeps original requests served by Stable, sends extra copies to Candidate, and never uses copy responses as official responses.
 
-Vì vậy, mirroring là một cách kiểm tra trước khi chuyển traffic, còn Canary là một chiến lược chuyển traffic tăng dần. Một hệ thống có thể dùng mirroring trước rồi mới bắt đầu Canary.
+Thus, mirroring is a pre-traffic-shift validation technique, whereas Canary is an incremental traffic-shifting strategy. A system can run mirroring first and only then start Canary.
 
-## 4. Khi nào nên dùng sao chép trực tiếp?
+## 4. When to use live traffic mirroring?
 
-Live mirroring phù hợp khi cần quan sát Candidate dưới dạng request đang thực sự đến production:
+Live mirroring works well when you need to observe Candidate under requests actually hitting production right now:
 
-- Kiểm tra ứng dụng mới có parse đúng request, header và payload thật không.
-- Phát hiện khác biệt về response schema hoặc logic xử lý.
-- Đánh giá Candidate khi traffic có phân bố tự nhiên theo giờ, route, tenant và vùng.
-- Kiểm tra lỗi chỉ xuất hiện với dữ liệu hoặc tổ hợp tham số hiếm.
-- Quan sát mức sử dụng CPU, memory, connection pool và dependency khi nhận traffic tương tự production.
+- Check whether the new application parses real requests, headers, and payloads properly.
+- Detect differences in response schemas or processing logic.
+- Evaluate Candidate when traffic varies naturally by hour, route, tenant, and region.
+- Catch bugs triggered only by rare production data or parameter combinations.
+- Observe CPU, memory, connection pool, and dependency usage under production-like traffic.
 
-Ví dụ, phiên bản mới của `catalog-api` thay đổi logic lọc sản phẩm. Nhóm vận hành route request gốc đến Stable, đồng thời mirror 10% request đọc đến Candidate. Candidate ghi response đã chuẩn hóa và các chỉ số xử lý để so sánh với Stable. Người dùng vẫn nhận response từ Stable.
+For example, a new version of `catalog-api` changes product filtering logic. Operations routes original requests to Stable while mirroring 10% of read requests to Candidate. Candidate logs normalized responses and processing metrics for comparison against Stable. Users continue receiving responses from Stable.
 
-Mirroring đặc biệt hữu ích với request đọc hoặc xử lý không có side effect. Với request ghi, cần có thiết kế cách ly trước khi bật mirror.
+Mirroring is especially suited for read requests or side-effect-free processing. For write requests, isolation must be designed before enabling mirroring.
 
-## 5. Khi nào nên dùng phát lại traffic đã ghi?
+## 5. When to use recorded traffic replay?
 
-Replay phù hợp khi cần khả năng lặp lại và kiểm soát:
+Replay works well when repeatability and control are required:
 
-- Tái hiện một request hoặc chuỗi request gây lỗi.
-- So sánh hai phiên bản trên cùng một tập request.
-- Kiểm tra regression sau khi sửa bug.
-- Thử các tốc độ hoặc mức concurrency khác nhau.
-- Tạo tải trong staging mà không phụ thuộc traffic production đang diễn ra.
-- Kiểm tra hành vi qua các khung thời gian hoặc nhóm route đã ghi nhận.
+- Reproducing a specific failing request or request sequence.
+- Comparing two versions against the exact same set of requests.
+- Regression testing after bug fixes.
+- Testing varying rates or concurrency levels.
+- Generating load in staging independent of live production traffic.
+- Inspecting behavior across specific historical time windows or route groups.
 
-Ví dụ, một lỗi chỉ xuất hiện khi người dùng cập nhật giỏ hàng sau khi thay đổi địa chỉ giao hàng. Nhóm vận hành có thể chọn chuỗi request liên quan, loại bỏ thông tin nhạy cảm, chuẩn bị dữ liệu tương ứng trong staging và phát lại theo đúng thứ tự. Candidate có thể được kiểm tra lặp lại sau mỗi lần sửa mà không cần chờ người dùng tạo lại tình huống đó.
+For example, a bug triggers only when users update their cart after changing a shipping address. Operations selects the relevant request sequence, strips sensitive data, prepares matching state in staging, and replays it in order. Candidate can be re-tested repeatedly after each fix without waiting for users to trigger that scenario again.
 
-Replay cũng hữu ích cho kiểm thử hiệu năng, nhưng tốc độ phát lại phải được điều khiển. Phát lại toàn bộ request lịch sử quá nhanh có thể tạo tải cao hơn production và làm kết quả không còn đại diện.
+Replay also helps performance testing, provided replay speed is controlled. Replaying historical requests too fast can create higher load than production and make results unrepresentative.
 
-## 6. Rủi ro side effect: điểm cần kiểm soát trước tiên
+## 6. Side-effect risk: the first thing to control
 
-Một request không chỉ đọc dữ liệu. Nó có thể tạo đơn hàng, trừ tiền, gửi email, phát message, cập nhật tồn kho, tạo job hoặc gọi webhook. Nếu request được mirror hoặc replay mà Candidate dùng chung các dependency production, side effect có thể xảy ra hai lần.
+Requests do more than read data. They can create orders, charge money, send emails, publish messages, update inventory, enqueue jobs, or trigger webhooks. If mirrored or replayed requests hit shared production dependencies, side effects happen twice (or more).
 
-Ví dụ:
+Example:
 
 ~~~text
-Request tạo đơn hàng
+Order creation request
        |
-       +--> Stable: tạo đơn hàng thật
+       +--> Stable: creates real order
        |
-       +--> Candidate mirror: có thể tạo đơn hàng thứ hai
+       +--> Candidate mirror: may create duplicate order
 ~~~
 
-Response Candidate bị bỏ qua không có nghĩa các thao tác bên trong Candidate bị hoàn tác. Proxy chỉ bỏ response shadow; nó không tự rollback database, message hoặc dịch vụ bên ngoài.
+Discarding Candidate's response does not undo operations inside Candidate. Proxies only drop shadow responses; they do not automatically roll back databases, messages, or external calls.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-1. **Tách database:** Candidate ghi vào database riêng hoặc bản sao dữ liệu đã chuẩn bị cho thử nghiệm.
-2. **Tách message broker:** Dùng topic/queue riêng và consumer thử nghiệm.
-3. **Chặn external side effect:** Vô hiệu hóa email, SMS, thanh toán, webhook và API ghi ở bên ngoài; thay bằng stub hoặc sandbox.
-4. **Dùng read-only identity:** Cấp quyền đọc cho Candidate nếu mục tiêu chỉ là so sánh xử lý request đọc.
-5. **Idempotency:** Dùng khóa idempotency phù hợp ở hệ thống đích khi cần thử thao tác ghi.
-6. **Cách ly scheduler và worker:** Không để Candidate chạy cron, consumer hoặc background worker trùng với Stable.
-7. **Gắn nhãn request:** Đặt `shadow` hoặc `replay` trong metadata nội bộ để ứng dụng nhận biết và áp dụng chính sách an toàn.
+1. **Separate databases:** Candidate writes to a dedicated database or prepared test data copy.
+2. **Separate message brokers:** use dedicated topics/queues and test consumers.
+3. **Block external side effects:** disable real emails, SMS, payments, webhooks, and outbound write APIs; substitute stubs or sandboxes.
+4. **Use read-only identities:** grant read-only rights to Candidate when only comparing read processing.
+5. **Idempotency:** use proper idempotency keys on target systems when write paths must be tested.
+6. **Isolate schedulers and workers:** prevent Candidate from running duplicate crons, consumers, or background workers alongside Stable.
+7. **Tag requests:** set `shadow` or `replay` in internal metadata so the application recognizes them and enforces safe policies.
 
-Không dựa vào việc kiểm tra một header đơn giản do client có thể gửi. Proxy nội bộ nên xóa giá trị giả từ bên ngoài và tự gắn metadata đã xác thực. Backend cần kiểm tra nguồn request và áp dụng chính sách cách ly tương ứng.
+Do not rely on checking a simple header that clients could spoof. Internal proxies should strip external forged values and attach authenticated metadata themselves. Backends must verify request origin and apply isolation policies accordingly.
 
-## 7. Live mirroring trên Kubernetes với Istio
+## 7. Live mirroring on Kubernetes with Istio
 
-Istio VirtualService hỗ trợ route request gốc đến backend chính và mirror một tỷ lệ request đến subset khác. Ví dụ sau gửi toàn bộ request gốc đến Stable và mirror 20% request phù hợp đến Candidate:
+Istio `VirtualService` supports routing original requests to the primary backend and mirroring a percentage to another subset. The example below sends all original requests to Stable and mirrors 20% of matching requests to Candidate:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1
@@ -181,15 +181,15 @@ spec:
         value: 20
 ~~~
 
-Các điểm cần hiểu:
+Key takeaways:
 
-- Route gốc có weight 100 đến Stable.
-- Mirror percentage 20 có nghĩa khoảng 20% request phù hợp được sao chép đến Candidate theo chính sách của Istio.
-- Candidate nhận bản sao bổ sung; cấu hình này không phải chia 80/20.
-- Response của request mirror không được dùng để trả về client.
-- Hành vi cụ thể còn phụ thuộc phiên bản Istio, gateway, retry và cấu hình routing; cần kiểm chứng trong môi trường staging trước.
+- Primary route has weight 100 to Stable.
+- Mirror percentage 20 means roughly 20% of matching requests are copied to Candidate per Istio policy.
+- Candidate receives extra copies; this is not an 80/20 split.
+- Mirrored request responses are not returned to clients.
+- Exact behavior depends on Istio version, gateways, retries, and routing configs; verify in staging first.
 
-Hai Deployment cần có label khớp subset:
+Both Deployments need labels matching the subsets:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -217,9 +217,9 @@ spec:
             - containerPort: 8080
 ~~~
 
-Stable cần có Pod label `app: catalog-api` và `track: stable`. Service `catalog-api` phải chọn cả hai nhóm để Istio có thể phân giải subset; cách khai báo Service và port cần khớp cấu hình cluster hiện tại.
+Stable needs Pod labels `app: catalog-api` and `track: stable`. Service `catalog-api` must select both groups so Istio can resolve subsets; Service and port declarations must match the active cluster configuration.
 
-Áp dụng và kiểm tra trong staging:
+Apply and verify in staging:
 
 ~~~bash
 kubectl apply -f catalog-api-mirror.yaml
@@ -229,13 +229,13 @@ kubectl get pods -n production -l app=catalog-api -L track,version
 kubectl get endpointslice -n production -l kubernetes.io/service-name=catalog-api
 ~~~
 
-Các lệnh kiểm tra cấu hình và endpoint; chúng không chứng minh số request mirror thực tế. Cần xác minh bằng access logs, metrics hoặc traces ở Candidate, có nhãn `traffic_type=shadow`.
+These commands verify configs and endpoints; they do not prove actual mirrored request counts. Confirm via access logs, metrics, or traces on Candidate carrying `traffic_type=shadow`.
 
-## 8. Ghi và chuẩn bị dữ liệu để replay
+## 8. Recording and preparing data for replay
 
-Một tập replay nên lưu request ở tầng ứng dụng theo schema có version. Không nên mặc định ghi toàn bộ packet hoặc mọi header vì dữ liệu có thể chứa credential và thông tin cá nhân.
+A replay dataset should store application-layer requests using a versioned schema. Avoid capturing raw packets or all headers by default, as data may contain credentials and personal details.
 
-Ví dụ một record đã được làm sạch:
+Example sanitized record:
 
 ~~~json
 {
@@ -259,32 +259,32 @@ Ví dụ một record đã được làm sạch:
 }
 ~~~
 
-Các bước chuẩn bị:
+Preparation steps:
 
-1. Xác định mục tiêu kiểm thử và chọn route/request phù hợp.
-2. Chỉ thu thập các trường cần thiết; loại bỏ Authorization, cookie, API key và secret.
-3. Che hoặc giả danh thông tin cá nhân, địa chỉ, số điện thoại, email và dữ liệu nhạy cảm.
-4. Kiểm tra dữ liệu được phép lưu theo chính sách tổ chức và thời hạn retention.
-5. Lưu timestamp, thứ tự hoặc correlation ID nếu cần tái tạo chuỗi request.
-6. Version hóa schema capture để công cụ replay hiểu được định dạng.
-7. Chuẩn bị dữ liệu và dependency tương ứng ở môi trường replay.
-8. Xác minh tập dữ liệu không chứa thao tác có thể gây side effect ngoài ý muốn.
+1. Define testing goals and choose target routes/requests.
+2. Capture only necessary fields; strip `Authorization`, cookies, API keys, and secrets.
+3. Mask or pseudonymize personal info, addresses, phone numbers, emails, and sensitive data.
+4. Check whether stored data complies with organizational policies and retention limits.
+5. Save timestamps, sequence order, or correlation IDs if request chains must be reproduced.
+6. Version the capture schema so replay tools parse formats reliably.
+7. Prepare matching data and dependencies in the replay environment.
+8. Verify the dataset contains no operations capable of causing unintended side effects.
 
-Nếu một request phụ thuộc vào session, giỏ hàng hoặc trạng thái trước đó, chỉ lưu riêng request cuối cùng có thể không tái hiện được lỗi. Cần ghi lại chuỗi request liên quan hoặc dựng trạng thái đầu vào tương đương trong môi trường thử nghiệm.
+If a request depends on prior session, cart, or entity state, capturing only the final request may fail to reproduce bugs. Record the related request sequence or seed equivalent initial state in the test environment.
 
-## 9. Phát lại có kiểm soát
+## 9. Controlled replay
 
-Replay controller nên có khả năng:
+A replay controller should support:
 
-- Chọn tập record theo thời gian, route, loại request hoặc nhóm lỗi.
-- Giới hạn request/giây và concurrency.
-- Giữ thứ tự trong cùng một session khi logic phụ thuộc thứ tự.
-- Giữ khoảng cách thời gian tương đối hoặc tăng tốc có chủ đích.
-- Gắn replay run ID và record ID vào log/trace.
-- Dừng hoặc tiếp tục từ checkpoint mà không tạo side effect ngoài dự kiến.
-- Ghi nhận record thành công, lỗi, timeout hoặc bị bỏ qua.
+- Selecting records by time, route, request type, or error group.
+- Capping requests/second and concurrency.
+- Preserving order within a session when logic is order-dependent.
+- Maintaining relative time intervals or accelerating intentionally.
+- Attaching replay run IDs and record IDs to logs/traces.
+- Stopping or resuming from checkpoints without unexpected side effects.
+- Recording succeeded, failed, timed-out, or skipped records.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 for record in selected_records:
@@ -304,223 +304,223 @@ for record in selected_records:
     )
 ~~~
 
-Đây là logic khái niệm; triển khai thực tế phải dùng công cụ replay/load test phù hợp và không gửi header nội bộ có thể bị client giả mạo vào production. Replay chỉ nên nhắm đến môi trường được chỉ định và có chính sách side effect rõ ràng.
+This is conceptual logic; real implementations must use proper replay/load-test tooling and never inject client-spoofable internal headers into production. Replay should target only designated environments with explicit side-effect policies.
 
-### Các chế độ tốc độ
+### Pacing modes
 
-| Chế độ | Mô tả | Dùng khi |
+| Mode | Description | When to use |
 |---|---|---|
-| Original pacing | Giữ khoảng cách thời gian gần bản ghi gốc | Quan sát hành vi theo nhịp traffic lịch sử |
-| Fixed rate | Gửi theo request/giây đặt trước | So sánh hai phiên bản ở cùng tốc độ |
-| Accelerated | Tăng tốc theo hệ số, ví dụ 2x hoặc 5x | Kiểm tra capacity trong môi trường thử nghiệm |
-| Burst | Gửi một lượng request đồng thời trong khoảng ngắn | Kiểm tra giới hạn concurrency và khả năng chịu đột biến |
-| Sequential | Phát từng request sau khi request trước hoàn tất | Tái hiện luồng phụ thuộc thứ tự, không đại diện tải song song |
+| Original pacing | Preserves relative timing from original capture | Observing behavior under historical traffic cadence |
+| Fixed rate | Sends at a predetermined requests/second | Comparing two versions at identical throughput |
+| Accelerated | Speeds up by a factor, e.g., 2x or 5x | Capacity testing in test environments |
+| Burst | Sends a batch of concurrent requests in a short window | Testing concurrency limits and spike resilience |
+| Sequential | Sends each request after the previous completes | Reproducing order-dependent flows; not representative of parallel load |
 
-Không tăng tốc tùy tiện nếu Candidate dùng chung database hoặc dependency có capacity giới hạn. Theo dõi CPU, memory, connection pool, queue lag và latency downstream; dừng replay khi hệ thống thử nghiệm hoặc dependency vượt ngưỡng.
+Do not accelerate arbitrarily if Candidate shares databases or capacity-limited dependencies. Monitor CPU, memory, connection pools, queue lag, and downstream latency; halt replay if the test system or dependencies breach thresholds.
 
-## 10. So sánh kết quả giữa Stable và Candidate
+## 10. Comparing results between Stable and Candidate
 
-Mục tiêu không chỉ là biết request có trả HTTP 200 hay không. Cần so sánh kết quả ở cùng một đầu vào và hiểu những khác biệt hợp lệ.
+The goal goes beyond checking whether requests return HTTP 200. Compare outputs on identical inputs and understand valid differences.
 
-| Hạng mục | Cách so sánh | Lưu ý |
+| Item | How to compare | Notes |
 |---|---|---|
-| HTTP status | So status code giữa Stable và Candidate | Một số endpoint có thể thay đổi status theo contract mới |
-| Response schema | So field bắt buộc, kiểu dữ liệu và cấu trúc | Bỏ qua field biến động hợp lệ như timestamp |
-| Business result | So tổng tiền, trạng thái, danh sách hoặc kết quả tính toán | Cần quy tắc so sánh theo nghiệp vụ |
-| Error | So lỗi mới, lỗi mất đi và loại exception | Phân biệt lỗi đầu vào với lỗi phiên bản |
-| Latency | So p50/p95/p99 trong cùng điều kiện tải | Mirror bất đồng bộ không cho latency client của Candidate |
-| Resource | So CPU, memory, connection và queue | Tải mirror làm Candidate nhận thêm request |
-| Side effect | Kiểm tra không có giao dịch hoặc event production bị tạo trùng | Đối chiếu database và message sandbox |
+| HTTP status | Compare status codes between Stable and Candidate | Some endpoints may alter statuses under a new contract |
+| Response schema | Compare required fields, data types, and structure | Ignore validly dynamic fields such as timestamps |
+| Business result | Compare totals, statuses, lists, or computed values | Requires business-aware comparison rules |
+| Errors | Compare new errors, resolved errors, and exception types | Separate bad inputs from version regressions |
+| Latency | Compare p50/p95/p99 under matching load | Asynchronous mirroring yields no client latency for Candidate |
+| Resources | Compare CPU, memory, connections, and queues | Mirror load gives Candidate additional requests |
+| Side effects | Verify no duplicate production transactions or events | Cross-check databases and sandbox brokers |
 
-Với live mirroring, response Candidate thường không quay lại gateway như response người dùng. Để so sánh, Candidate cần ghi kết quả đã chuẩn hóa hoặc phát metric/log có liên kết với request ID. Không thể suy ra latency người dùng từ thời gian xử lý shadow nếu proxy không đo hoặc ghi riêng.
+With live mirroring, Candidate responses typically do not return to the gateway as user responses. To compare, Candidate must log normalized outcomes or emit metrics/logs linked by request ID. You cannot infer user latency from shadow processing time unless proxies measure or record separately.
 
-Với replay, cùng một record có thể chạy trên Stable và Candidate trong hai lượt riêng biệt. Cần giữ dữ liệu đầu vào và trạng thái môi trường tương đương; nếu lượt đầu làm thay đổi database mà lượt sau dùng dữ liệu đã thay đổi, kết quả so sánh không công bằng. Dùng snapshot/reset, fixture hoặc môi trường cô lập để giữ điều kiện đầu vào.
+With replay, identical records can run against Stable and Candidate in separate passes. Keep input data and environment state equivalent; if the first pass mutates the database and the second reads modified data, comparison is invalid. Use snapshot/resets, fixtures, or isolated environments to hold initial state constant.
 
-Có thể chuẩn hóa các trường không ổn định trước khi diff:
+Unstable fields can be normalized before diffing:
 
-- Timestamp tạo mới.
-- ID ngẫu nhiên.
-- Trace ID hoặc request ID.
-- Thứ tự phần tử không có ý nghĩa nghiệp vụ.
-- Trường được phép khác theo môi trường.
+- Newly generated timestamps.
+- Random IDs.
+- Trace IDs or request IDs.
+- Business-irrelevant element ordering.
+- Environment-permitted field differences.
 
-Không loại bỏ khác biệt có ý nghĩa như giá trị tính toán, quyền truy cập, trạng thái giao dịch hoặc dữ liệu bị thiếu chỉ để làm kết quả diff trông giống nhau.
+Never strip meaningful discrepancies such as calculated amounts, access decisions, transaction statuses, or missing data merely to make diffs look clean.
 
-## 11. Bảo vệ dữ liệu và quyền riêng tư
+## 11. Protecting data and privacy
 
-Traffic mirroring và replay có thể sao chép payload chứa thông tin nhạy cảm. Replay làm tăng rủi ro vì dữ liệu được lưu lại và có thể tồn tại lâu hơn request gốc.
+Both traffic mirroring and replay can copy payloads containing sensitive info. Replay raises risk further because data is persisted and outlives the original request.
 
-Các yêu cầu cần có:
+Required controls:
 
-- Thu thập tối thiểu trường dữ liệu cần thiết.
-- Redact hoặc tokenize credential, cookie, token và dữ liệu cá nhân trước khi lưu.
-- Mã hóa dữ liệu capture khi truyền và khi lưu.
-- Hạn chế quyền đọc/ghi theo vai trò và ghi audit access.
-- Đặt retention và quy trình xóa theo chính sách dữ liệu.
-- Không dùng dữ liệu production cho staging nếu chưa được phép.
-- Không ghi body hoặc header nhạy cảm vào logs chỉ để thuận tiện debug.
-- Dùng dữ liệu giả lập khi có thể tái hiện tình huống mà không cần dữ liệu thật.
+- Minimize collected fields to only what is necessary.
+- Redact or tokenize credentials, cookies, tokens, and personal data before storage.
+- Encrypt captured data in transit and at rest.
+- Enforce role-based read/write permissions and log audit accesses.
+- Set retention and deletion workflows per data policy.
+- Never use production data in staging without proper authorization.
+- Never log sensitive bodies or headers simply for debugging convenience.
+- Use synthetic data whenever scenarios can be reproduced without real data.
 
-Với live mirroring, Candidate cũng phải được bảo vệ như một hệ thống có thể tiếp xúc dữ liệu production. Nếu Candidate nằm trong network hoặc account kém tin cậy hơn, cần giới hạn payload, quyền truy cập và đường đi đến dependency.
+With live mirroring, Candidate must also be secured as a system exposed to production data. If Candidate sits in a less trusted network or account, restrict payloads, permissions, and dependency paths.
 
-## 12. Giới hạn và nguyên nhân kết quả có thể sai lệch
+## 12. Limitations and causes of skewed results
 
 ### Live mirroring
 
-- Proxy có thể không mirror mọi request nếu cấu hình sampling hoặc giới hạn tài nguyên.
-- Request copy có thể đến Candidate chậm hơn request gốc.
-- Proxy có thể thay đổi một số header hoặc metadata theo implementation.
-- Candidate không nhất thiết nhận được cùng trạng thái session hoặc transaction.
-- Request mirror có thể làm tăng tải backend và downstream.
-- Side effect có thể bị nhân đôi nếu không cách ly.
-- Response shadow bị bỏ qua nên không đại diện trải nghiệm client.
+- Proxies may skip mirroring some requests due to sampling or resource caps.
+- Copied requests may reach Candidate later than original requests.
+- Proxies may alter certain headers or metadata depending on implementation.
+- Candidate does not necessarily share identical session or transaction state.
+- Mirrored requests can increase backend and downstream load.
+- Side effects can duplicate if unisolated.
+- Shadow responses are discarded and do not represent client experience.
 
 ### Recorded replay
 
-- Capture có thể bỏ thiếu header, body, sequence hoặc context.
-- Dữ liệu lịch sử có thể không còn khớp schema, database hoặc dependency hiện tại.
-- Replay nhanh có thể làm thay đổi concurrency và thứ tự.
-- Dữ liệu đã ẩn danh có thể làm mất một số đặc tính gây ra lỗi.
-- Một request riêng lẻ có thể không tái hiện được trạng thái trước đó.
-- Replay có thể tạo lại side effect mỗi lần chạy.
-- Latency trong staging không thể thay thế số đo production.
+- Captures may omit headers, bodies, sequences, or context.
+- Historical data may no longer match current schemas, databases, or dependencies.
+- Fast replay alters concurrency and ordering.
+- Anonymized data may lose properties that triggered bugs.
+- A single isolated request may fail to reconstruct prior state.
+- Replay can recreate side effects on every run.
+- Staging latency cannot substitute for production measurements.
 
-Khi không tái hiện được lỗi, cần kiểm tra tính đầy đủ của capture, trạng thái ban đầu, thứ tự request, clock, dependency, feature flag và dữ liệu người dùng đã được giả danh.
+When a bug fails to reproduce, check capture completeness, initial state, request order, clocks, dependencies, feature flags, and pseudonymized user data.
 
-## 13. Quy trình lựa chọn và vận hành
+## 13. Selection and operational workflow
 
-| Câu hỏi | Chọn live mirroring khi… | Chọn replay khi… |
+| Question | Choose live mirroring when… | Choose replay when… |
 |---|---|---|
-| Cần kiểm tra traffic đang diễn ra? | Có | Không bắt buộc |
-| Cần tái hiện chính xác cùng tập input nhiều lần? | Khó | Có |
-| Cần kiểm tra luồng hiếm đã xảy ra trong quá khứ? | Chờ luồng xuất hiện lại | Có thể chọn record đã lưu |
-| Cần kiểm tra dưới tải tự nhiên? | Có | Chỉ khi replay được pacing phù hợp |
-| Cần kiểm soát tốc độ và concurrency? | Bị giới hạn bởi traffic nguồn và mirror policy | Có thể điều khiển trực tiếp |
-| Cần chạy trong staging tách biệt? | Có thể, nếu mirror route đến staging | Phù hợp |
-| Có request ghi dữ liệu? | Phải cách ly side effect | Phải cách ly side effect và reset dữ liệu |
+| Need to test ongoing live traffic? | Yes | Not mandatory |
+| Need to repeat exact same inputs multiple times? | Difficult | Yes |
+| Need to test rare flows from the past? | Wait for recurrence | Can select saved records |
+| Need to test under natural load? | Yes | Only with properly paced replay |
+| Need direct control over speed and concurrency? | Constrained by source traffic and mirror policy | Directly controllable |
+| Need to run in isolated staging? | Possible if mirror routes to staging | Well suited |
+| Are there write requests? | Must isolate side effects | Must isolate side effects and reset data |
 
-Runbook đề xuất:
+Recommended runbook:
 
-**Bước 1 – Xác định câu hỏi kiểm thử**
+**Step 1 – Define the test question**
 
-- Cần kiểm tra request production đang đến hay tái hiện một lỗi đã ghi?
-- Đang kiểm tra tương thích, regression, capacity hay correctness?
-- Định nghĩa metric và tiêu chí pass/fail trước khi chạy.
+- Testing incoming production requests or reproducing a recorded bug?
+- Checking compatibility, regression, capacity, or correctness?
+- Define metrics and pass/fail criteria before running.
 
-**Bước 2 – Phân loại request và side effect**
+**Step 2 – Classify requests and side effects**
 
-- Tách request đọc, request ghi và tác vụ nền.
-- Xác định database, queue, payment, email, webhook và dependency bên ngoài.
-- Chọn cách ly hoặc giả lập cho Candidate.
+- Separate read requests, write requests, and background tasks.
+- Identify databases, queues, payments, emails, webhooks, and external dependencies.
+- Choose isolation or mocking for Candidate.
 
-**Bước 3 – Chuẩn bị Candidate**
+**Step 3 – Prepare Candidate**
 
-- Dùng image digest và release ID rõ ràng.
-- Đồng bộ cấu hình cần thiết.
-- Giới hạn quyền và network access.
-- Tách metrics, logs và traces theo traffic type.
+- Use explicit image digests and release IDs.
+- Sync required configurations.
+- Restrict permissions and network access.
+- Separate metrics, logs, and traces by traffic type.
 
-**Bước 4 – Chọn kỹ thuật**
+**Step 4 – Choose the technique**
 
-- Dùng live mirroring nếu muốn quan sát request hiện tại.
-- Dùng replay nếu cần cùng input, lặp lại và kiểm soát tốc độ.
-- Có thể kết hợp: mirror để phát hiện tình huống thực tế, capture có chọn lọc rồi replay để tái hiện và sửa lỗi.
+- Use live mirroring to observe current requests.
+- Use replay when identical inputs, repeatability, and rate control are needed.
+- Combine both: mirror to discover real scenarios, selectively capture, then replay to reproduce and fix bugs.
 
-**Bước 5 – Chạy thử với giới hạn**
+**Step 5 – Run bounded trials**
 
-- Bắt đầu bằng tỷ lệ mirror hoặc replay rate thấp.
-- Theo dõi tải Candidate và dependency.
-- Kiểm tra request không tạo side effect production.
-- Dừng ngay khi phát hiện route sai, dữ liệu rò rỉ hoặc hệ thống vượt ngưỡng.
+- Start with a low mirror rate or replay rate.
+- Monitor Candidate and dependency load.
+- Verify requests cause zero production side effects.
+- Stop immediately on misrouting, data leaks, or threshold breaches.
 
-**Bước 6 – Đánh giá và dọn dẹp**
+**Step 6 – Evaluate and clean up**
 
-- So sánh response, business result, errors và latency.
-- Xác nhận mọi request được gắn đúng traffic type.
-- Lưu kết quả theo release ID và replay run ID.
-- Tắt mirror/replay, thu hồi credential thử nghiệm và dọn tài nguyên tạm.
-- Chỉ dùng kết quả đạt yêu cầu làm một phần bằng chứng trước khi Canary hoặc cutover.
+- Compare responses, business outcomes, errors, and latencies.
+- Confirm every request carries the right traffic type tag.
+- Store results by release ID and replay run ID.
+- Disable mirroring/replay, revoke test credentials, and clean up temporary resources.
+- Use passing results only as partial evidence before Canary or cutover.
 
-## 14. Bài thực hành: so sánh live mirroring với replay
+## 14. Practice: comparing live mirroring with replay
 
-Thực hiện trong lab hoặc staging có Candidate riêng, database thử nghiệm và telemetry theo version. Không mirror request ghi vào production hoặc replay dữ liệu có side effect trực tiếp.
+Run in a lab or staging with dedicated Candidate, test database, and versioned telemetry. Never mirror live writes into production or replay side-effecting data directly.
 
-**Bước 1 – Chuẩn bị hai phiên bản**
+**Step 1 – Prepare two versions**
 
-- Triển khai Stable và Candidate với image digest khác nhau.
-- Gắn `service_version`, `release_id` và `traffic_type`.
-- Tạo Candidate database hoặc fixture riêng.
-- Vô hiệu hóa payment, email, webhook và worker thật.
+- Deploy Stable and Candidate with distinct image digests.
+- Attach `service_version`, `release_id`, and `traffic_type`.
+- Provision a dedicated Candidate database or fixture.
+- Disable real payments, emails, webhooks, and workers.
 
-**Bước 2 – Thử live mirroring**
+**Step 2 – Test live mirroring**
 
-- Cấu hình mirror một tỷ lệ nhỏ request đọc đến Candidate.
-- Giữ route gốc 100% đến Stable.
-- Gửi traffic đại diện qua gateway.
-- Xác nhận Stable trả response cho client.
-- Xác nhận Candidate nhận bản sao và response shadow không quay về client.
-- Đo request count, error, latency và resource của Candidate.
+- Configure mirroring for a small percentage of read requests to Candidate.
+- Keep original routing at 100% to Stable.
+- Send representative traffic through the gateway.
+- Confirm Stable returns responses to clients.
+- Confirm Candidate receives copies and shadow responses never return to clients.
+- Measure Candidate request counts, errors, latency, and resources.
 
-**Bước 3 – Capture tập request**
+**Step 3 – Capture a request batch**
 
-- Chọn một khoảng thời gian hoặc route cụ thể.
-- Lưu method, path, trường header được phép, body đã làm sạch và timestamp.
-- Loại bỏ token, cookie và dữ liệu cá nhân.
-- Gắn record ID và schema version.
-- Kiểm tra chuỗi request có đủ context để tái hiện luồng.
+- Select a specific time window or route.
+- Save method, path, allowed headers, sanitized body, and timestamp.
+- Strip tokens, cookies, and personal data.
+- Attach record IDs and schema versions.
+- Verify request chains include enough context to reproduce flows.
 
-**Bước 4 – Replay cùng tập dữ liệu**
+**Step 4 – Replay the same dataset**
 
-- Chuẩn bị fixture hoặc snapshot ban đầu.
-- Phát lại ở tốc độ gốc, sau đó thử một tốc độ cố định cao hơn trong giới hạn lab.
-- Lưu replay run ID và kết quả từng record.
-- Reset dữ liệu giữa các lượt nếu request có thay đổi state.
-- So sánh output Stable và Candidate trên cùng input.
+- Prepare initial fixtures or snapshots.
+- Replay at original pacing, then try a higher fixed rate within lab limits.
+- Store replay run IDs and per-record results.
+- Reset data between runs if requests mutate state.
+- Compare Stable and Candidate outputs on identical inputs.
 
-**Bước 5 – Tạo lỗi có kiểm soát**
+**Step 5 – Induce a controlled failure**
 
-- Chọn một request gây khác biệt có thể tái hiện.
-- Xác nhận live mirror phát hiện khác biệt khi request xuất hiện.
-- Lưu record đã làm sạch.
-- Replay record để tái hiện lỗi sau khi sửa Candidate.
-- Xác nhận kết quả mới đã đạt tiêu chí.
+- Pick a reproducible discrepancy-inducing request.
+- Confirm live mirroring detects the discrepancy when the request occurs.
+- Save the sanitized record.
+- Replay the record to verify reproduction after fixing Candidate.
+- Confirm new outputs pass criteria.
 
-**Bước 6 – Kết thúc**
+**Step 6 – Conclude**
 
-- Tắt mirror rule hoặc replay job.
-- Kiểm tra Candidate không còn nhận request thử.
-- Xác nhận không có side effect hoặc dữ liệu thử lọt sang production.
-- Lưu báo cáo và bằng chứng theo release ID.
+- Disable mirror rules or replay jobs.
+- Verify Candidate no longer receives test requests.
+- Confirm zero side effects or test data leaked to production.
+- Save reports and evidence by release ID.
 
-### Phiếu ghi nhận
+### Record log sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Kỹ thuật | Live mirroring / Recorded replay |
-| Nguồn | Route, capture window hoặc record set |
+| Technique | Live mirroring / Recorded replay |
+| Source | Route, capture window, or record set |
 | Candidate | Version, image digest, release ID |
-| Tỷ lệ / tốc độ | Mirror percentage, replay rate và concurrency |
-| Tính đầy đủ | Header/body/context và thứ tự request |
-| Side effect | Dependency được cách ly và kết quả xác minh |
-| Bảo mật | Trường đã redact, quyền truy cập và retention |
-| Kết quả | Status, response diff, business diff, errors |
-| Hiệu năng | Latency, CPU, memory, queue và downstream load |
-| Giới hạn | Request hoặc trạng thái không tái hiện được |
-| Kết luận | Pass / Fail / Inconclusive và bước tiếp theo |
+| Rate / speed | Mirror percentage, replay rate, and concurrency |
+| Completeness | Headers/body/context and request ordering |
+| Side effects | Isolated dependencies and verification outcome |
+| Security | Redacted fields, access controls, and retention |
+| Outcomes | Status, response diff, business diff, errors |
+| Performance | Latency, CPU, memory, queues, and downstream load |
+| Limitations | Unreproducible requests or state |
+| Conclusion | Pass / Fail / Inconclusive and next steps |
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion criteria
 
-Một thử nghiệm traffic mirroring hoặc replay có thể kiểm chứng khi nhóm vận hành chứng minh được:
+A traffic mirroring or replay test is verifiable when the operations team proves:
 
-- Đã chọn kỹ thuật phù hợp với mục tiêu và hiểu rõ request gốc được xử lý như thế nào.
-- Live mirror không làm response Candidate thay đổi response chính thức của người dùng.
-- Replay sử dụng tập dữ liệu có schema, nguồn gốc và thời gian rõ ràng.
-- Request được gắn nhãn để tách user, shadow và replay traffic.
-- Side effect và dependency production được cách ly hoặc kiểm soát.
-- Candidate có đủ cấu hình và trạng thái đầu vào cần thiết cho mục tiêu thử nghiệm.
-- Tỷ lệ mirror hoặc tốc độ replay nằm trong giới hạn tài nguyên.
-- Response và business result được so sánh theo quy tắc rõ ràng.
-- Dữ liệu capture được làm sạch, bảo vệ và xóa theo retention.
-- Có thể dừng thử nghiệm, xác minh không còn traffic thử và lưu bằng chứng theo release ID.
+- The chosen technique fits the goal and original request handling is clearly understood.
+- Live mirroring never lets Candidate responses alter official user responses.
+- Replay uses a dataset with clear schema, provenance, and timestamps.
+- Requests are tagged to separate user, shadow, and replay traffic.
+- Side effects and production dependencies are isolated or controlled.
+- Candidate has required configurations and initial input state for the test objective.
+- Mirror percentages or replay rates stay within resource budgets.
+- Responses and business results are compared under clear rules.
+- Captured data is sanitized, protected, and deleted per retention.
+- Testing can be stopped, zero remaining test traffic verified, and evidence archived by release ID.
 
-Live mirroring cung cấp request gần với thực tế đang diễn ra; replay cung cấp cùng một tập input để kiểm tra có kiểm soát và lặp lại. Khi hiểu rõ sự khác biệt về trạng thái, thời gian, side effect và dữ liệu, nhóm vận hành có thể dùng cả hai để đánh giá Candidate trước khi quyết định chuyển traffic production.
+Live mirroring provides near-real ongoing requests; replay provides identical inputs for controlled, repeatable testing. Understanding their differences in state, timing, side effects, and data lets operations teams apply both to evaluate Candidates before shifting production traffic.

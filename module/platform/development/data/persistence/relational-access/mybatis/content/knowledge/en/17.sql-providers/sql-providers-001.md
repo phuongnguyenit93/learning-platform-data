@@ -1,50 +1,50 @@
-# Vai trò lớp cung cấp SQL cho Mapper
+# Role of SQL Provider Classes for Mappers
 
-SQL Provider là một lớp Java cung cấp câu SQL cho phương thức mapper. Thay vì đặt toàn bộ SQL trong `@Select`, `@Update` hoặc một script annotation dài, mapper tham chiếu tới một phương thức provider; phương thức đó trả về SQL phù hợp với đầu vào hiện tại.
+An SQL Provider is a Java class that supplies the SQL statement for a mapper method. Instead of placing the entire SQL inside `@Select`, `@Update`, or a long script annotation, the mapper references a provider method; that method returns the SQL appropriate for the current input.
 
-Provider phụ trách tạo nội dung câu lệnh. MyBatis vẫn phụ trách bind tham số, gọi JDBC, quản lý quá trình ánh xạ kết quả và phối hợp với session, giao dịch đang được ứng dụng sử dụng.
+The provider is responsible for generating the statement content. MyBatis remains responsible for binding parameters, invoking JDBC, managing result mapping, and coordinating with the session and transaction used by the application.
 
-## 1. Vì sao cần tách lớp cung cấp SQL?
+## 1. Why separate an SQL provider class?
 
-Một truy vấn đơn giản có thể được khai báo ngay tại mapper:
+A simple query can be declared directly on the mapper:
 
 ```java
 @Select("SELECT display_name FROM product WHERE id = #{id}")
 String findDisplayNameById(@Param("id") long id);
 ```
 
-Khi truy vấn có nhiều bộ lọc hoặc nhiều nhánh lựa chọn, annotation có thể trở nên dài và khó đọc. Nếu logic sinh SQL phù hợp với các cấu trúc Java như `if`, `switch`, vòng lặp hoặc những hàm hỗ trợ riêng, một provider cho phép tách logic đó thành lớp có trách nhiệm rõ ràng.
+When a query has many filters or multiple conditional branches, the annotation can become long and hard to read. If the SQL generation logic fits Java constructs such as `if`, `switch`, loops, or dedicated helper methods, a provider lets you separate that logic into a class with a clear responsibility.
 
-Sự phân công khi đó là:
+The division of responsibilities is then:
 
-| Thành phần | Câu hỏi mà thành phần trả lời |
+| Component | Question the component answers |
 | --- | --- |
-| Phương thức mapper | Ứng dụng gọi thao tác gì, truyền những tham số nào và nhận kiểu kết quả nào? |
-| SQL Provider | Với đầu vào này, câu SQL nào cần được sử dụng? |
-| MyBatis và TypeHandler | Giá trị được bind, đọc và chuyển kiểu giữa JDBC với Java như thế nào? |
-| Tầng dịch vụ và giao dịch | Thao tác có ý nghĩa nghiệp vụ gì và nằm trong ranh giới giao dịch nào? |
+| Mapper method | What operation does the application call, which parameters does it pass, and what result type does it expect? |
+| SQL Provider | Given this input, which SQL statement should be used? |
+| MyBatis and TypeHandler | How are values bound, read, and converted between JDBC and Java? |
+| Service and transaction layer | What business meaning does the operation have, and which transaction boundary does it belong to? |
 
-Provider không phải lớp thực thi mapper do developer tự viết. Mapper vẫn là interface được MyBatis tạo proxy như thông thường.
+A provider is not a mapper implementation written by the developer. The mapper remains an interface for which MyBatis creates a proxy as usual.
 
-## 2. Luồng xử lý khi dùng provider
+## 2. Processing flow when using a provider
 
 ```text
-Ứng dụng gọi mapper
-    -> MyBatis xác định phương thức provider
-    -> Provider đọc đầu vào và trả SQL
-    -> MyBatis xử lý placeholder, tạo BoundSql
-    -> Bind tham số vào JDBC
-    -> Thực thi SQL trong session hiện tại
-    -> Ánh xạ kết quả theo hợp đồng mapper
+Application calls mapper
+    -> MyBatis resolves provider method
+    -> Provider reads input and returns SQL
+    -> MyBatis processes placeholders and builds BoundSql
+    -> Bind parameters into JDBC
+    -> Execute SQL in the current session
+    -> Map results according to the mapper contract
 ```
 
-Ví dụ một lời gọi:
+Example call:
 
 ```java
 mapper.search(10L, new BigDecimal("100000"));
 ```
 
-Provider có thể tạo SQL:
+The provider can generate SQL:
 
 ```sql
 SELECT id,
@@ -57,15 +57,15 @@ WHERE 1 = 1
 ORDER BY id
 ```
 
-Provider trả chuỗi còn chứa `#{categoryId}` và `#{minPrice}`. Nó không cần chèn `10` hoặc `100000` trực tiếp vào SQL. Bước sau của MyBatis chuyển các placeholder thành `?` và bind những giá trị tương ứng.
+The provider returns a string that still contains `#{categoryId}` and `#{minPrice}`. It does not need to insert `10` or `100000` directly into the SQL. The next step in MyBatis converts the placeholders into `?` and binds the corresponding values.
 
-Ranh giới này rất quan trọng: provider chọn cấu trúc truy vấn, còn dữ liệu vẫn đi qua cơ chế tham số của MyBatis.
+This boundary is very important: the provider chooses the query structure, while data still flows through MyBatis's parameter mechanism.
 
-## 3. Ví dụ đầy đủ với @SelectProvider
+## 3. Full example with @SelectProvider
 
-### Đối tượng nhận kết quả
+### Result object
 
-Giả sử bảng `product` có các cột `id`, `category_id`, `display_name`, `unit_price`. JavaBean nhận kết quả:
+Suppose the `product` table has columns `id`, `category_id`, `display_name`, `unit_price`. JavaBean receiving the result:
 
 ```java
 package example.model;
@@ -106,7 +106,7 @@ public class ProductView {
 }
 ```
 
-### Mapper khai báo hợp đồng
+### Mapper declaring the contract
 
 ```java
 package example.persistence;
@@ -126,9 +126,9 @@ public interface ProductMapper {
 }
 ```
 
-`type` chỉ lớp cung cấp SQL. `method` chỉ tên phương thức cung cấp SQL trong lớp đó. Cách khai báo tường minh này giúp đọc mapper là biết ngay nơi định nghĩa câu lệnh.
+`type` specifies the class providing the SQL. `method` specifies the name of the SQL-providing method in that class. This explicit declaration makes it immediately clear where the statement is defined when reading the mapper.
 
-### Provider tạo SQL
+### Provider generating SQL
 
 ```java
 package example.persistence;
@@ -161,51 +161,51 @@ public final class ProductSqlProvider {
 }
 ```
 
-Provider dùng một phương thức `public static`, nên MyBatis không cần tạo instance của lớp này để gọi phương thức. Constructor private ngăn việc tạo instance không cần thiết từ mã ứng dụng.
+The provider uses a `public static` method, so MyBatis does not need to instantiate this class to call the method. A private constructor prevents unnecessary instantiation from application code.
 
-Các tham số mapper đã được đặt tên bằng `@Param`. Provider đọc các tên đó từ map tham số. Chuỗi placeholder mà provider trả về cũng dùng đúng các tên ấy.
+The mapper parameters are already named with `@Param`. The provider reads those names from the parameter map. The placeholder string returned by the provider also uses those exact names.
 
-Alias `displayName`, `unitPrice` trong projection khớp thuộc tính của `ProductView`; ví dụ không phụ thuộc vào việc có bật `mapUnderscoreToCamelCase` hay không.
+The aliases `displayName` and `unitPrice` in the projection match the properties of `ProductView`; the example does not depend on whether `mapUnderscoreToCamelCase` is enabled.
 
-## 4. Điều gì xảy ra với từng đầu vào?
+## 4. What happens with each input?
 
-| `categoryId` | `minPrice` | Cấu trúc điều kiện được thêm |
+| `categoryId` | `minPrice` | Condition structure added |
 | --- | --- | --- |
-| `null` | `null` | Không thêm bộ lọc ngoài `1 = 1` |
-| `10` | `null` | Lọc theo nhóm |
-| `null` | `100000` | Lọc theo giá tối thiểu |
-| `10` | `100000` | Lọc đồng thời theo nhóm và giá |
+| `null` | `null` | No filters added beyond `1 = 1` |
+| `10` | `null` | Filter by category |
+| `null` | `100000` | Filter by minimum price |
+| `10` | `100000` | Filter by both category and price |
 
-`minPrice = 0` vẫn tạo điều kiện, vì provider kiểm tra sự hiện diện bằng `!= null`, không loại giá trị số không.
+`minPrice = 0` still creates the condition, because the provider checks presence using `!= null`, without excluding zero.
 
-`WHERE 1 = 1` ở đây là cách đơn giản để các điều kiện sau đều có thể bắt đầu bằng `AND`. Nó không phải yêu cầu của SQL Provider. Có thể dùng một danh sách điều kiện hoặc SQL builder để tránh phải quản lý từ nối theo cách này.
+`WHERE 1 = 1` here is a simple way so subsequent conditions can all start with `AND`. It is not a requirement of SQL Provider. A list of conditions or an SQL builder can be used to avoid managing conjunctions this way.
 
-Nếu cả hai đầu vào đều null, truy vấn trả toàn bộ sản phẩm. API cần quyết định có cho phép tình huống đó hay không và có giới hạn tập kết quả hay không. Provider không tự thêm phân trang chỉ vì phương thức trả `List`.
+If both inputs are null, the query returns all products. The API needs to decide whether that scenario is allowed and whether to limit the result set. The provider does not automatically add pagination just because the method returns `List`.
 
-## 5. Provider tạo SQL, không thực thi nghiệp vụ
+## 5. A provider generates SQL, not business execution
 
-Một phương thức provider tốt thường có đặc điểm:
+A good provider method typically has these characteristics:
 
-- Đọc đầu vào cần thiết để chọn cấu trúc SQL.
-- Dùng bảng, cột và các mảnh cú pháp được ứng dụng kiểm soát.
-- Trả về một câu lệnh hoàn chỉnh hoặc một script được language driver phù hợp xử lý.
-- Không giữ trạng thái của một lời gọi cho lời gọi khác.
+- Reads the input needed to choose the SQL structure.
+- Uses tables, columns, and syntax fragments controlled by the application.
+- Returns a complete statement or a script handled by the appropriate language driver.
+- Does not retain state from one call to another.
 
-Không đặt các thao tác sau vào provider chỉ vì nó nằm gần dữ liệu:
+Do not place the following operations into a provider just because it sits close to data:
 
-| Thao tác | Nơi thường phù hợp hơn |
+| Operation | More appropriate place |
 | --- | --- |
-| Mở `SqlSession` hoặc lấy kết nối để chạy chính câu SQL đang xây | Cơ chế thực thi của MyBatis |
-| Commit hoặc rollback nghiệp vụ | Tầng quản lý giao dịch |
-| Gửi thông báo sau khi cập nhật | Tầng dịch vụ hoặc cơ chế sự kiện phù hợp |
-| Chuyển dòng kết quả thành DTO | Result mapping và TypeHandler |
-| Quyết định người dùng có quyền thực hiện nghiệp vụ hay không | Luồng xác thực và phân quyền của ứng dụng |
+| Opening `SqlSession` or acquiring a connection to run the SQL being built | MyBatis execution mechanism |
+| Committing or rolling back business work | Transaction management layer |
+| Sending notifications after an update | Service layer or an appropriate event mechanism |
+| Converting result rows into DTOs | Result mapping and TypeHandler |
+| Deciding whether a user has permission to perform the business action | Application authentication and authorization flow |
 
-Provider có thể thể hiện các điều kiện bắt buộc của truy vấn, nhưng nó không nên trở thành một tầng dịch vụ thứ hai. Việc tạo SQL cũng không phải vị trí phù hợp để gây tác dụng phụ như thay đổi dữ liệu ngoài câu lệnh được mapper quản lý.
+A provider can express mandatory query conditions, but it should not become a second service layer. SQL generation is also not the right place for side effects such as modifying data outside the statement managed by the mapper.
 
-## 6. Bind tham số vẫn là trách nhiệm phối hợp với mapper
+## 6. Parameter binding remains a coordinated responsibility with the mapper
 
-Ở ví dụ đầu, ba chỗ phải thống nhất:
+In the initial example, three places must agree:
 
 ```text
 @Param("categoryId")
@@ -213,21 +213,21 @@ Provider có thể thể hiện các điều kiện bắt buộc của truy vấ
     -> #{categoryId}
 ```
 
-Nếu provider đọc nhầm `parameters.get("category")`, map tham số do MyBatis tạo từ `@Param` có thể báo lỗi vì tên đó không tồn tại; không nên xem tên sai là một đầu vào null hợp lệ. Nếu SQL trả về dùng `#{category}` nhưng mapper chỉ có tên `categoryId`, MyBatis có thể báo lỗi bind tham số.
+If the provider mistakenly reads `parameters.get("category")`, the parameter map created by MyBatis from `@Param` may throw an error because that name does not exist; a misspelled name should not be treated as a valid null input. If the returned SQL uses `#{category}` while the mapper only has `categoryId`, MyBatis may fail parameter binding.
 
-Tên trong provider không tự trở thành tham số chỉ vì một biến Java cùng tên đã được tạo:
+A name inside the provider does not automatically become a parameter just because a Java variable with that name was created:
 
 ```java
 String pattern = "%keyboard%";
 ```
 
-Việc có biến cục bộ `pattern` không có nghĩa SQL `#{pattern}` sẽ tự tìm thấy nó trong ngữ cảnh tham số của mapper. Nếu cần giá trị mới để bind, phải thiết kế cách cung cấp giá trị đó đúng với tham số và language driver sử dụng, chẳng hạn chuẩn bị trong đối tượng điều kiện hoặc dùng `<bind>` trong script phù hợp.
+Having a local variable `pattern` does not mean SQL `#{pattern}` will automatically find it in the mapper's parameter context. If a new value needs to be bound, design how that value is provided in line with the parameters and language driver used, such as preparing it in the criteria object or using `<bind>` in an appropriate script.
 
-Trong bài này, provider chỉ quyết định có đưa vào các placeholder đã tồn tại trong hợp đồng mapper hay không. Đây là cách dễ kiểm tra khi bắt đầu sử dụng SQL Provider.
+In this lesson, the provider only decides whether to include placeholders that already exist in the mapper contract. This is an easy-to-verify approach when starting to use SQL Providers.
 
-## 7. Không nối giá trị đầu vào vào cú pháp SQL
+## 7. Do not concatenate input values into SQL syntax
 
-Provider là mã Java nên có thể nối chuỗi rất dễ dàng. Tuy nhiên, không nên làm theo dạng:
+Because a provider is Java code, string concatenation is very easy. However, do not write code like:
 
 ```java
 sql.append("AND display_name = '")
@@ -235,19 +235,19 @@ sql.append("AND display_name = '")
    .append("' ");
 ```
 
-Giá trị chứa dấu nháy có thể làm hỏng cú pháp; dữ liệu không được kiểm soát còn có thể làm thay đổi cấu trúc SQL. Thay vào đó, câu lệnh nên chứa:
+Values containing quotes can break syntax; uncontrolled data can also alter the SQL structure. Instead, the statement should contain:
 
 ```java
 sql.append("AND display_name = #{displayName} ");
 ```
 
-với tham số `displayName` đã được khai báo phù hợp ở mapper.
+with the `displayName` parameter declared appropriately on the mapper.
 
-Việc dùng `StringBuilder`, text block hay `org.apache.ibatis.jdbc.SQL` không tự làm câu lệnh an toàn. Điều quyết định là dữ liệu được bind hay bị nối trực tiếp thành SQL.
+Using `StringBuilder`, text blocks, or `org.apache.ibatis.jdbc.SQL` does not make a statement safe by itself. What matters is whether data is bound or concatenated directly into SQL.
 
-Tên bảng, tên cột và hướng sắp xếp không phải giá trị bind thông thường. Nếu API cần lựa chọn cách sắp xếp, provider nên chọn từ các mảnh SQL cố định đã được cho phép, thay vì chèn nguyên chuỗi do request cung cấp.
+Table names, column names, and sort directions are not regular bind values. If an API needs sorting choices, the provider should select from fixed, allowed SQL fragments instead of inserting raw strings supplied by the request.
 
-Ví dụ ý tưởng lựa chọn cấu trúc:
+Conceptual example of structural selection:
 
 ```java
 String orderBy;
@@ -260,11 +260,11 @@ if ("PRICE_ASC".equals(sortKey)) {
 }
 ```
 
-Đây là phần logic minh họa cho một provider mở rộng đã có đầu vào `sortKey`. Những mảnh SQL cuối cùng vẫn do developer định nghĩa, không phải nguyên văn một tên cột tùy ý từ người gọi.
+This illustrates logic for an extended provider that already has a `sortKey` input. The final SQL fragments are still defined by the developer, not an arbitrary column name verbatim from the caller.
 
-## 8. Có thể dùng SQL builder trong provider
+## 8. You can use an SQL builder inside a provider
 
-Thay vì ghép chuỗi thủ công, có thể dùng builder `org.apache.ibatis.jdbc.SQL`. Đây là một cách cài đặt thay thế cho phương thức `search`, không phải một phương thức overload cần thêm bên cạnh bản trước:
+Instead of manual string concatenation, you can use the `org.apache.ibatis.jdbc.SQL` builder. This is an alternative implementation of the `search` method, not an overload to be added alongside the previous version:
 
 ```java
 package example.persistence;
@@ -295,45 +295,45 @@ public final class ProductSqlProvider {
 }
 ```
 
-Builder giúp tổ chức các mệnh đề và từ nối, giảm lỗi thiếu khoảng trắng hoặc thêm `WHERE` sai chỗ. Nó không biết schema thật, không tự chọn chỉ mục và không suy luận điều kiện nghiệp vụ.
+The builder helps organize clauses and conjunctions, reducing missing-space bugs or misplaced `WHERE` clauses. It does not know the real schema, does not automatically choose indexes, and does not infer business conditions.
 
-Các chuỗi truyền vào `SELECT`, `FROM`, `WHERE`, `ORDER_BY` vẫn là mảnh SQL. Tiếp tục dùng placeholder cho giá trị và chỉ tạo cấu trúc từ nguồn được kiểm soát.
+The strings passed to `SELECT`, `FROM`, `WHERE`, and `ORDER_BY` are still SQL fragments. Continue using placeholders for values and only build structure from controlled sources.
 
-## 9. Các loại annotation provider
+## 9. Types of provider annotations
 
-| Annotation | Mục đích thông thường |
+| Annotation | Typical purpose |
 | --- | --- |
-| `@SelectProvider` | Cung cấp SQL đọc dữ liệu |
-| `@InsertProvider` | Cung cấp SQL thêm dữ liệu |
-| `@UpdateProvider` | Cung cấp SQL cập nhật |
-| `@DeleteProvider` | Cung cấp SQL xóa |
+| `@SelectProvider` | Provides SQL for reading data |
+| `@InsertProvider` | Provides SQL for inserting data |
+| `@UpdateProvider` | Provides SQL for updating data |
+| `@DeleteProvider` | Provides SQL for deleting data |
 
-Cả bốn cùng thể hiện ý tưởng tách nơi tạo SQL khỏi hợp đồng mapper. Tuy vậy, khai báo một provider cho thao tác ghi vẫn cần cấu hình và kiểm tra đúng ngữ nghĩa thao tác, số dòng bị tác động, khóa sinh tự động nếu có và giao dịch của nghiệp vụ.
+All four share the idea of separating SQL generation from the mapper contract. However, declaring a provider for a write operation still requires configuring and verifying the proper operation semantics, affected row count, generated keys if any, and business transaction.
 
-Một provider cho cập nhật các trường tùy chọn phải xử lý trường hợp không có phép gán nào. Một provider cho xóa theo bộ lọc phải xác định rõ điều gì xảy ra khi bộ lọc vắng mặt. MyBatis không tự thêm điều kiện bảo vệ chỉ vì SQL được sinh bởi một lớp Java.
+A provider for updating optional fields must handle the case where there are no assignments. A provider for deleting by filters must clearly define what happens when filters are absent. MyBatis does not automatically add safety conditions just because SQL is generated by a Java class.
 
-## 10. So sánh với các nơi khai báo SQL khác
+## 10. Comparison with other places to declare SQL
 
-| Hình thức | Phù hợp khi | Điểm cần cân nhắc |
+| Approach | Best suited when | Considerations |
 | --- | --- | --- |
-| SQL tĩnh trong annotation | Câu lệnh ngắn, ít nhánh | Đọc trực tiếp cùng phương thức, nhưng chuỗi dài có thể khó bảo trì |
-| `<script>` trong annotation | Có các điều kiện động ngắn, dễ thể hiện bằng tag | Có thêm lớp cú pháp Java và XML |
-| XML mapper | SQL dài, nhiều fragment hoặc result map cần tổ chức | Tách khỏi interface, cần giữ định danh đồng bộ |
-| SQL Provider | Logic sinh SQL phù hợp với Java và cần tách thành lớp | Cần kiểm soát chuỗi, tham số và các nhánh tạo SQL |
+| Static SQL in annotation | Short statement, few branches | Read directly alongside the method, though long strings can be hard to maintain |
+| `<script>` in annotation | Short dynamic conditions easily expressed with tags | Adds a mix of Java and XML syntax |
+| XML mapper | Long SQL, many fragments, or result maps to organize | Separate from the interface; identifiers must stay in sync |
+| SQL Provider | SQL generation logic suits Java and needs separation into a class | Must control strings, parameters, and SQL generation branches |
 
-Không có yêu cầu mọi câu SQL trong một dự án phải dùng provider. Một truy vấn tìm theo khóa ngắn có thể rõ nhất khi đặt ngay trong `@Select`, trong khi một bộ truy vấn có nhiều nhánh được tổ chức tốt hơn bằng provider hoặc XML.
+There is no requirement that every SQL statement in a project must use a provider. A short lookup by key may be clearest directly in `@Select`, while a set of queries with many branches is better organized using a provider or XML.
 
-Cùng một SQL và cùng tham số không trở nên nhanh hơn chỉ vì chuyển từ XML sang provider. Tối ưu vẫn cần xem truy vấn thật, dữ liệu, chỉ mục, kế hoạch thực thi và lượng kết quả.
+The same SQL with the same parameters does not become faster just by moving from XML to a provider. Optimization still requires looking at the actual query, data, indexes, execution plan, and result size.
 
-Provider là một cách tổ chức mã tạo SQL, không phải một ORM tự suy luận mọi truy vấn từ mô hình Java.
+A provider is a way to organize SQL-generating code, not an ORM that infers every query from a Java model.
 
-## 11. Đăng ký mapper và vòng đời provider
+## 11. Mapper registration and provider lifecycle
 
-Ứng dụng vẫn đăng ký mapper như bình thường: dùng `Configuration.addMapper(ProductMapper.class)` khi cấu hình MyBatis trực tiếp, hoặc mapper scanning trong tích hợp Spring.
+The application still registers the mapper normally: using `Configuration.addMapper(ProductMapper.class)` when configuring MyBatis directly, or via mapper scanning in Spring integration.
 
-Không phải đăng ký `ProductSqlProvider` như một mapper riêng. MyBatis tìm nó thông qua thuộc tính `type` của annotation.
+You do not register `ProductSqlProvider` as a separate mapper. MyBatis locates it via the annotation's `type` attribute.
 
-Ví dụ sử dụng khi đã có `SqlSessionFactory`:
+Usage example once you have a `SqlSessionFactory`:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
@@ -347,17 +347,17 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
 }
 ```
 
-Trong ứng dụng Spring đã inject mapper, thành phần tích hợp quản lý session theo cấu hình. Không cần tạo một session khác bên trong provider.
+In a Spring application with an injected mapper, the integration component manages sessions according to configuration. There is no need to create another session inside the provider.
 
-Provider có thể dùng phương thức instance ở những cấu hình phù hợp, nhưng cần đáp ứng cách MyBatis khởi tạo lớp. Không mặc định một provider được tham chiếu bằng class trong annotation sẽ trở thành bean Spring có dependency injection như service thông thường. Ví dụ dùng static method để tránh phụ thuộc vào giả định vòng đời đó.
+A provider can use instance methods in suitable configurations, provided it meets how MyBatis instantiates the class. Do not assume that a provider referenced by class in an annotation becomes a Spring bean with dependency injection like a regular service. The example uses a static method to avoid depending on that lifecycle assumption.
 
-Không lưu `StringBuilder`, danh sách điều kiện hoặc map tham số vào biến static mutable. Mỗi lời gọi nên có dữ liệu dựng SQL riêng để các request không làm lẫn điều kiện của nhau.
+Do not store `StringBuilder`, condition lists, or parameter maps in mutable static variables. Each call should have its own SQL construction data so requests do not mix each other's conditions.
 
-## 12. Kiểm thử provider ở hai mức
+## 12. Testing a provider at two levels
 
-### Kiểm tra logic tạo SQL
+### Testing SQL generation logic
 
-Với static method trong ví dụ, có thể gọi provider trực tiếp:
+With the static method in the example, the provider can be called directly:
 
 ```java
 java.util.Map<String, Object> parameters = new java.util.HashMap<>();
@@ -367,51 +367,51 @@ parameters.put("minPrice", null);
 String sql = ProductSqlProvider.search(parameters);
 ```
 
-Cần kiểm tra SQL có điều kiện nhóm, không có điều kiện giá và vẫn chứa placeholder `#{categoryId}`. Dùng `HashMap` khi đầu vào có null; các factory map bất biến thông dụng như `Map.of` không chấp nhận giá trị null.
+Verify that the SQL contains the category condition, does not contain the price condition, and still contains the placeholder `#{categoryId}`. Use `HashMap` when inputs contain null; common immutable map factories such as `Map.of` do not accept null values.
 
-Các nhánh đáng kiểm tra:
+Branches worth testing:
 
-| Đầu vào | Điều cần xác nhận |
+| Input | What to verify |
 | --- | --- |
-| Không có bộ lọc | SQL vẫn hoàn chỉnh và phạm vi đúng chính sách |
-| Chỉ có nhóm | Thêm đúng điều kiện nhóm |
-| Chỉ có giá tối thiểu | Thêm đúng điều kiện giá |
-| Có cả hai | Các điều kiện kết hợp đúng và không thiếu từ nối |
-| Giá tối thiểu bằng 0 | Không bỏ bộ lọc hợp lệ |
+| No filters | SQL remains complete and scope matches policy |
+| Category only | Adds the category condition properly |
+| Minimum price only | Adds the price condition properly |
+| Both present | Conditions combine properly with no missing conjunctions |
+| Minimum price equals 0 | Does not drop a valid filter |
 
-Không nên buộc test phụ thuộc từng ký tự xuống dòng nếu định dạng không phải hợp đồng cần bảo vệ. Tập trung vào cấu trúc có ý nghĩa hoặc chuẩn hóa khoảng trắng trước khi so sánh phù hợp.
+Do not force tests to depend on exact newline characters if formatting is not a contract to protect. Focus on meaningful structure or normalize whitespace before making appropriate comparisons.
 
-### Kiểm tra tích hợp mapper
+### Mapper integration testing
 
-Gọi provider trực tiếp chưa chứng minh MyBatis tìm được đúng method, truyền đúng tham số, bind được placeholder và ánh xạ được `ProductView`.
+Calling the provider directly does not prove that MyBatis locates the right method, passes the right parameters, binds placeholders, and maps `ProductView`.
 
-Kiểm thử tích hợp cần đi qua mapper thật, với dữ liệu có chủ đích để xác nhận:
+Integration tests need to go through the real mapper with intentional test data to verify:
 
-- Mỗi bộ lọc thực sự thay đổi tập kết quả theo mong muốn.
-- Các giá trị được bind đúng tên, đúng kiểu.
-- Alias hoặc result map đưa dữ liệu vào đúng thuộc tính.
-- Kết quả rỗng và các giá trị SQL `NULL` được xử lý đúng hợp đồng.
+- Each filter actually changes the result set as intended.
+- Values are bound with the right names and types.
+- Aliases or result maps populate the right properties.
+- Empty results and SQL `NULL` values are handled according to the contract.
 
-Với provider cho thao tác ghi, cần kiểm tra cả số dòng và trạng thái dữ liệu trong ranh giới giao dịch của bài kiểm thử.
+For write-operation providers, also verify affected row counts and data state within the test's transaction boundary.
 
-## 13. Những lỗi dễ gặp khi bắt đầu
+## 13. Common mistakes when getting started
 
-| Lỗi hoặc biểu hiện | Nguyên nhân cần xem |
+| Error or symptom | Cause to check |
 | --- | --- |
-| MyBatis không xác định được provider method | Sai `type`, sai `method` hoặc chữ ký method không phù hợp |
-| Lỗi truy cập hoặc khởi tạo provider | Method không public hoặc cấu hình instance không đáp ứng cách khởi tạo |
-| Lỗi tham số hoặc thiếu bộ lọc | Tên trong map không khớp hợp đồng hoặc kiểm tra điều kiện sai |
-| Không bind được placeholder | Tên trong SQL không tồn tại trong tham số mapper |
-| SQL có lỗi ghép chuỗi | Thiếu khoảng trắng, từ nối, dấu ngoặc hoặc mệnh đề cần thiết |
-| Một số request dùng lẫn điều kiện | Provider dùng trạng thái mutable dùng chung |
-| SQL chạy nhưng DTO thiếu dữ liệu | Alias, result mapping hoặc kiểu đích chưa khớp |
+| MyBatis cannot resolve provider method | Wrong `type`, wrong `method`, or incompatible method signature |
+| Provider access or instantiation error | Method is not public or instance configuration does not match instantiation |
+| Parameter error or missing filter | Map key does not match contract or condition check is wrong |
+| Cannot bind placeholder | Name in SQL does not exist in mapper parameters |
+| SQL string-concatenation error | Missing spaces, conjunctions, parentheses, or required clauses |
+| Some requests mix up conditions | Provider uses shared mutable state |
+| SQL runs but DTO is missing data | Aliases, result mapping, or target types do not match |
 
-Tên phương thức provider là một chuỗi trong annotation, nên đổi tên Java bằng thao tác thủ công cần cập nhật cả annotation. Cũng nên tránh overload nhiều provider method cùng tên nếu việc đó làm MyBatis không thể xác định duy nhất method cần gọi.
+Because the provider method name is a string in the annotation, manually renaming the Java method requires updating the annotation as well. Also avoid overloading multiple provider methods with the same name if doing so prevents MyBatis from uniquely identifying the method to call.
 
-Khi có lỗi, tách ba câu hỏi để kiểm tra: provider có được gọi đúng không, SQL trả về có đúng không và SQL đó có được bind/ánh xạ đúng không. Cách này giúp tìm nguyên nhân tại đúng lớp trách nhiệm.
+When an error occurs, separate three questions to investigate: was the provider called properly, is the returned SQL valid, and was that SQL bound/mapped properly? This helps locate the root cause in the right responsibility layer.
 
-## 14. Dùng provider với một trách nhiệm rõ
+## 14. Using a provider with a single clear responsibility
 
-Một lớp như `ProductSqlProvider` nên tập trung vào các câu SQL liên quan tới sản phẩm hoặc một nhóm projection có mục đích rõ. Nếu provider tích lũy nhiều quy tắc truy vấn không liên quan, nó có thể trở thành một khối khó kiểm tra tương tự một file annotation quá dài.
+A class like `ProductSqlProvider` should focus on SQL statements related to products or a well-defined group of projections. If a provider accumulates unrelated query rules, it can become a block as hard to test as an overly long annotation file.
 
-Giữ đầu vào nhỏ và có tên rõ; tạo SQL theo các nhánh được kiểm soát; để placeholder đại diện cho dữ liệu; để mapper tiếp tục thể hiện kiểu kết quả. Với ranh giới đó, SQL Provider giúp tổ chức phần tạo truy vấn bằng Java mà vẫn giữ đúng cách MyBatis phối hợp SQL, JDBC và đối tượng ứng dụng.
+Keep inputs small and clearly named; build SQL along controlled branches; let placeholders represent data; and let the mapper continue expressing the result type. Within those boundaries, SQL Provider helps organize query generation in Java while preserving how MyBatis coordinates SQL, JDBC, and application objects.

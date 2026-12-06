@@ -1,18 +1,18 @@
-# Xử lý input thiếu và giá trị không chuyển kiểu được trong Spring Web Flow
+# Handling missing inputs and unconvertible values in Spring Web Flow
 
-Trong một biểu mẫu nhiều bước, lỗi không chỉ là “người dùng nhập sai”. Một request có thể **không gửi trường cần thiết**, gửi **chuỗi rỗng** cho trường bắt buộc, hoặc gửi **giá trị không thể chuyển thành kiểu Java**. Ba trường hợp trông tương tự trên giao diện nhưng có nguyên nhân, thời điểm phát hiện và cách khắc phục khác nhau.
+In a multi-step form, errors are not only "the user typed something wrong." A request can **omit a required field**, submit an **empty string** for a required field, or submit a **value that cannot be converted into a Java type**. These three cases look similar in the UI, yet they have different causes, detection points, and fixes.
 
-Bài học thuộc chương **Ánh xạ dữ liệu** của module **SPRING_WEB_FLOW**. Spring Web Flow mô hình hóa hành trình web bằng **state, event, transition và subflow**, giữ dữ liệu qua các màn hình bằng scope, tích hợp với Spring MVC để thực hiện **form binding, validation** và phục hồi khi người dùng nhập sai hoặc gửi request không hợp lệ. Mục tiêu là thiết kế một luồng có thể thông báo chính xác lỗi, giữ nguyên dữ liệu hợp lệ và không chuyển state khi thông tin còn sai.
+This lesson belongs to the **Data Binding** chapter of the **SPRING_WEB_FLOW** module. Spring Web Flow models web journeys using **states, events, transitions, and subflows**, preserves data across screens using scopes, and integrates with Spring MVC to perform **form binding, validation**, and recovery when users enter invalid data or send malformed requests. The goal is to design a flow that reports errors accurately, preserves valid inputs, and does not advance states while data remains invalid.
 
-## 1. Input đi từ HTTP vào model như thế nào?
+## 1. How does input flow from HTTP into the model?
 
-Giả sử người dùng đặt hàng theo ba bước:
+Suppose a user places an order in three steps:
 
-1. **contact**: họ tên và email.
-2. **quantity**: nhập số lượng và ngày nhận dự kiến.
-3. **review**: xem lại, quay về chỉnh sửa rồi xác nhận.
+1. **contact**: full name and email.
+2. **quantity**: quantity and requested delivery date.
+3. **review**: review details, go back to edit, then confirm.
 
-Ở bước `quantity`, form gửi:
+At the `quantity` step, the form submits:
 
 ```http
 POST /orders/new?execution=<execution-key>
@@ -21,66 +21,66 @@ Content-Type: application/x-www-form-urlencoded
 _eventId_next=&itemCount=3&requestedDate=2027-01-15
 ```
 
-SWF dùng tên event `next` để tìm transition và dùng binder của view-state để đưa các trường biểu mẫu vào đối tượng model. Đường đi khái niệm:
+SWF uses the event name `next` to locate a transition and uses the view-state's binder to populate form fields into the model object. Conceptual path:
 
 ```mermaid
 flowchart TD
-    A["HTTP request\nparameters + event"] --> B{"Event có cần binding?"}
-    B -->|"Không: back/cancel"| N["Chuyển state theo cấu hình"]
-    B -->|"Có"| C["Tìm property được phép bind"]
-    C --> D{"Có giá trị trong request?"}
-    D -->|"Thiếu field bắt buộc của binder"| E["Binding message"]
-    D -->|"Có"| F["Chuyển String sang kiểu Java"]
-    F -->|"Thất bại"| E
-    F -->|"Thành công"| G["Cập nhật form model"]
-    G --> H["Validation theo state"]
-    H -->|"Vi phạm"| I["Validation message"]
-    H -->|"Hợp lệ"| J["Transition tới state đích"]
-    E --> K["Ở lại view và hiển thị lỗi"]
+    A["HTTP request\nparameters + event"] --> B{"Does event need binding?"}
+    B -->|"No: back/cancel"| N["Transition per configuration"]
+    B -->|"Yes"| C["Find bindable properties"]
+    C --> D{"Value present in request?"}
+    D -->|"Missing binder-required field"| E["Binding message"]
+    D -->|"Present"| F["Convert String to Java type"]
+    F -->|"Failed"| E
+    F -->|"Succeeded"| G["Update form model"]
+    G --> H["State validation"]
+    H -->|"Violation"| I["Validation message"]
+    H -->|"Valid"| J["Transition to target state"]
+    E --> K["Stay on view and display errors"]
     I --> K
 ```
 
-**Cần phân biệt ba tầng:**
+**Three layers must be distinguished:**
 
-- **Binding** xác định trường nào được phép cập nhật, lấy dữ liệu request và chuyển sang property tương ứng.
-- **Conversion** là một phần của quá trình binding: giá trị từ request (thường là chuỗi) phải chuyển thành `Integer`, `LocalDate`, `BigDecimal`, `enum` hoặc kiểu khác.
-- **Validation** xác nhận giá trị đã chuyển kiểu thỏa mãn ràng buộc như “số lượng tối thiểu là 1”, “ngày nhận phải trong tương lai”, “email không được rỗng”.
+- **Binding** determines which fields are allowed to be updated, reads request data, and maps it to the corresponding property.
+- **Conversion** is part of binding: values from the request (usually strings) must be converted into `Integer`, `LocalDate`, `BigDecimal`, `enum`, or another type.
+- **Validation** verifies that converted values satisfy constraints such as "minimum quantity is 1", "requested date must be in the future", or "email cannot be blank".
 
-Một request có thể vượt qua conversion nhưng thất bại validation. Ví dụ `itemCount=-2` chuyển thành số nguyên được, nhưng không đáp ứng quy tắc số lượng dương.
+A request can pass conversion yet fail validation. For example, `itemCount=-2` converts cleanly into an integer, but violates a positive-quantity rule.
 
-## 2. Phân loại tình huống: thiếu, rỗng, không hợp lệ
+## 2. Classifying scenarios: missing, empty, invalid
 
-Bảng này giúp tránh dùng một thông báo chung cho mọi lỗi:
+This table helps avoid showing one generic error message for every failure:
 
-| Dữ liệu HTTP | Tình trạng | Ví dụ | Điều cần kiểm tra |
+| HTTP data | Condition | Example | What to check |
 |---|---|---|---|
-| Không có tham số | **Missing** | Request không có `itemCount` | Binder có yêu cầu tham số xuất hiện không? |
-| Tham số tồn tại nhưng rỗng | **Empty** | `itemCount=` | Converter xử lý rỗng thành null hay báo lỗi? Validation có yêu cầu giá trị? |
-| Chỉ có khoảng trắng | **Blank** | `fullName=%20%20` | Có trim/normalize và `@NotBlank` không? |
-| Sai định dạng | **Conversion failure** | `itemCount=abc` | Converter không tạo được `Integer` |
-| Ngoài phạm vi kiểu dữ liệu | **Conversion failure** | Số quá lớn với `Integer` | Bộ chuyển kiểu hoặc giới hạn kiểu từ chối |
-| Chuyển kiểu được nhưng trái quy tắc | **Validation failure** | `itemCount=0` | `@Min(1)` hoặc validator nghiệp vụ |
-| Property không được phép bind | **Disallowed input** | Request tự gửi `approved=true` | Binder whitelist và kiểm tra quyền |
-| Không có tham số vì HTML tự bỏ qua | **Expected omission** | Checkbox không tick | Định nghĩa rõ giá trị mặc định và cách xử lý |
+| Parameter absent | **Missing** | Request has no `itemCount` | Does the binder require the parameter to be present? |
+| Parameter present but empty | **Empty** | `itemCount=` | Does the converter treat empty as null or fail? Does validation require a value? |
+| Whitespace only | **Blank** | `fullName=%20%20` | Is trimming/normalization and `@NotBlank` applied? |
+| Wrong format | **Conversion failure** | `itemCount=abc` | Converter cannot produce an `Integer` |
+| Out of type range | **Conversion failure** | Number too large for `Integer` | Converter or type bounds reject it |
+| Convertible but violates rule | **Validation failure** | `itemCount=0` | `@Min(1)` or business validator |
+| Property not allowed to bind | **Disallowed input** | Request injects `approved=true` | Binder whitelist and authorization checks |
+| Parameter absent because HTML omits it | **Expected omission** | Unchecked checkbox | Define clear default values and handling |
 
-Đặc biệt, **missing** khác **empty**:
+In particular, **missing** differs from **empty**:
 
 ```text
-# Không gửi trường itemCount
+# itemCount field not sent at all
 _eventId_next=
 
-# Có gửi trường, nhưng giá trị là chuỗi rỗng
+# Field sent, but value is an empty string
 _eventId_next=&itemCount=
 
-# Có gửi trường với giá trị không chuyển thành số
+# Field sent with a value that cannot be parsed as a number
 _eventId_next=&itemCount=abc
 ```
 
-Không thể dựa vào ảnh chụp form để biết chắc request thuộc trường hợp nào. Khi chẩn đoán, hãy xem **request parameter thực tế** bằng network inspector hoặc test HTTP, đồng thời tránh ghi dữ liệu nhạy cảm vào log.
+You cannot tell which case a request falls into from a form screenshot alone. When diagnosing, inspect the **actual request parameters** using a network inspector or HTTP test, while avoiding logging sensitive data.
 
-## 3. Tạo JavaBean dùng xuyên suốt flow
+## 3. Creating a JavaBean used across the flow
 
-Một model đơn giản cho ví dụ đặt hàng:
+A simple model for the order example:
 
 ```java
 package com.example.orders;
@@ -121,15 +121,15 @@ public class OrderDraft implements Serializable {
 }
 ```
 
-**Tại sao chọn `Integer` thay vì `int`?** Vì `Integer` có thể là `null`, qua đó biểu diễn trạng thái “chưa có số lượng” một cách rõ ràng. Với `int`, giá trị mặc định là `0`, dễ làm ta nhầm “người dùng chưa nhập” với “người dùng cố ý nhập 0”. Chọn wrapper type không tự xử lý lỗi: vẫn cần binding và validation.
+**Why choose `Integer` over `int`?** Because `Integer` can be `null`, clearly representing "quantity not yet provided." With `int`, the default is `0`, making it easy to confuse "the user hasn't entered anything" with "the user intentionally entered 0." Choosing a wrapper type does not handle errors automatically: you still need binding and validation.
 
-**Với `LocalDate`**, việc chuyển chuỗi ngày phụ thuộc conversion service và format/locale của ứng dụng. Không nên mặc định mọi phiên bản Spring Web Flow tự hiểu một định dạng ngày tùy ý, chẳng hạn `15/01/2027`. Cần định nghĩa format và conversion theo stack đang dùng.
+**For `LocalDate`**, parsing date strings depends on the conversion service and the application's format/locale settings. Do not assume every version of Spring Web Flow automatically understands an arbitrary date format such as `15/01/2027`. Define formats and conversions according to your active stack.
 
-Đối tượng này là **draft của một flow execution**; không nên chứa các Spring service, connection hoặc entity nghiệp vụ nhạy cảm. Khi cần khôi phục execution từ snapshot/session, mô hình còn phải tương thích cơ chế lưu trạng thái của repository.
+This object is a **draft for a flow execution**; it should not hold Spring services, connections, or sensitive business entities. When restoring an execution from snapshots or sessions, the model must also be compatible with the repository's state-storage mechanism.
 
-## 4. Cấu hình binder whitelist và trường bắt buộc
+## 4. Configuring a binder whitelist and required fields
 
-Ví dụ cấu hình XML ở cấp flow:
+Example XML configuration at the flow level:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -181,95 +181,95 @@ Ví dụ cấu hình XML ở cấp flow:
 </flow>
 ```
 
-Từ cấu hình này:
+From this configuration:
 
-- Khi người dùng đang ở `contact`, binder chỉ chấp nhận `fullName` và `email`.
-- Ở `quantity`, binder chỉ chấp nhận `itemCount` và `requestedDate`.
-- `required="true"` đánh dấu **binding bắt buộc**: trường cần có giá trị đầu vào khi request thực hiện binding theo cấu hình; lỗi thiếu trường được xử lý ở tầng binding.
-- Event `back` và `cancel` có `bind="false" validate="false"` để người dùng có thể rời bước ngay cả khi form chưa hoàn tất.
-- `model="draft"` trỏ đến đối tượng đã có trong flow, không tạo draft mới trên mỗi request.
+- When the user is at `contact`, the binder only accepts `fullName` and `email`.
+- At `quantity`, the binder only accepts `itemCount` and `requestedDate`.
+- `required="true"` marks **required binding**: the field must have an input value when the request runs binding per configuration; missing-field errors are handled at the binding layer.
+- Events `back` and `cancel` set `bind="false" validate="false"` so the user can leave a step even if the form is incomplete.
+- `model="draft"` points to the existing object in the flow, rather than creating a new draft on every request.
 
-**Giới hạn quan trọng:** `required="true"` ở binder **không thay thế** ràng buộc nội dung. Ví dụ `fullName=` có gửi tham số nhưng vẫn là chuỗi rỗng; cần `@NotBlank` hoặc logic validation tương ứng. Đối với trường số, chuỗi rỗng có thể được chuyển thành `null` hoặc dẫn đến lỗi conversion tùy converter. Sau đó `@NotNull` và `@Min` vẫn cần nếu nghiệp vụ bắt buộc số lượng hợp lệ.
+**Important limitation:** `required="true"` on a binder **does not replace** content constraints. For instance, `fullName=` sends the parameter yet is still an empty string; you need `@NotBlank` or equivalent validation logic. For numeric fields, an empty string may become `null` or trigger a conversion error depending on the converter. Afterward, `@NotNull` and `@Min` are still needed if the business requires a valid positive count.
 
-Đồng thời, **binder whitelist không phải biện pháp bảo mật duy nhất**. Service phải kiểm tra phân quyền, giá trị nghiệp vụ và dữ liệu mới nhất trước khi lưu.
+At the same time, **a binder whitelist is not the sole security measure**. The service must still verify authorization, business values, and up-to-date data before saving.
 
-## 5. Xử lý input thiếu: đừng coi mọi trường không gửi là lỗi
+## 5. Handling missing inputs: don't treat every omitted field as an error
 
-HTTP form tuân theo quy tắc của trình duyệt: không phải mọi input nhìn thấy trên màn hình đều luôn xuất hiện trong request.
+HTTP forms follow browser rules: not every input visible on screen always appears in the request.
 
-### 5.1. Khi input thực sự bắt buộc
+### 5.1. When an input is truly required
 
-Nếu người dùng bấm `next` mà request thiếu `itemCount`, trong khi binder khai báo `required="true"`, ứng dụng cần ở lại state hiện tại và thông báo lỗi theo cơ chế binding của SWF.
+If the user clicks `next` and the request omits `itemCount` while the binder declares `required="true"`, the application must remain in the current state and report the error via SWF's binding mechanism.
 
-Ví dụ:
+Example:
 
 ```text
 _eventId_next=&requestedDate=2027-01-15
-# itemCount hoàn toàn không xuất hiện
+# itemCount does not appear at all
 ```
 
-Khi đó cần kiểm tra xem **frontend có gửi đúng tên field hay không**. Một lỗi đánh máy `itemsCount` (có thêm chữ s) khiến binder không thấy property `itemCount`, dù người dùng đã nhập số.
+In this situation, check whether the **frontend sent the exact field name**. A typo like `itemsCount` (with an extra `s`) prevents the binder from matching property `itemCount`, even though the user typed a number.
 
-### 5.2. Khi trường có thể bị bỏ qua có chủ đích
+### 5.2. When a field may be omitted intentionally
 
-Ví dụ checkbox:
+For example, a checkbox:
 
 ```html
 <label>
   <input type="checkbox" name="giftWrap" value="true">
-  Gói quà
+  Gift wrap
 </label>
 ```
 
-Theo hành vi form HTML thông thường, checkbox không được tick sẽ **không gửi** tham số `giftWrap`. Nếu binder coi mọi lần thiếu `giftWrap` là lỗi, thao tác không chọn gói quà sẽ không thể thực hiện.
+Per standard HTML form behavior, an unchecked checkbox **does not send** the `giftWrap` parameter. If the binder treats every missing `giftWrap` as an error, leaving gift wrap unchecked becomes impossible.
 
-Các hướng thiết kế:
+Design approaches:
 
-1. Cho phép field tùy chọn không xuất hiện và xác định giá trị mặc định rõ ràng.
-2. Dùng hỗ trợ checkbox/field-marker của framework hoặc một hidden input **được cấu hình đúng** để biểu diễn trạng thái không chọn.
-3. Khi form có nhiều hành động, phân biệt submit “lưu nháp” với “tiếp tục” để không yêu cầu tất cả trường cùng lúc.
-4. Không dựa vào checkbox để thể hiện quyền: mọi flag có tác dụng nghiệp vụ phải được kiểm tra phía server.
+1. Allow optional fields to be omitted and define an explicit default value.
+2. Use the framework's checkbox/field-marker support or a **properly configured** hidden input to represent the unchecked state.
+3. When a form supports multiple actions, distinguish "save draft" from "continue" so not all fields are required simultaneously.
+4. Never rely on checkboxes to represent privileges: every flag with business impact must be verified on the server.
 
-**Lưu ý:** `<input disabled>` không được gửi cùng form HTML. Nếu một trường cần hiển thị nhưng vẫn phải gửi, nên thiết kế rõ việc dữ liệu đó lấy từ đâu; hidden input cũng có thể bị sửa nên không thể là nguồn đáng tin cậy cho quyền, giá hoặc định danh người dùng.
+**Note:** `<input disabled>` is not submitted with an HTML form. If a field must be displayed yet still submitted, explicitly design where that data comes from; hidden inputs can also be tampered with, so they cannot be a trusted source for privileges, prices, or user identity.
 
-### 5.3. Missing parameter không luôn có nghĩa xóa giá trị cũ
+### 5.3. A missing parameter does not always mean clearing the old value
 
-Trong flow nhiều bước, `draft` có thể đã có `itemCount=3` từ request trước. Nếu request hiện tại không gửi lại `itemCount`, việc giữ giá trị cũ hay báo thiếu phụ thuộc **binding configuration**, yêu cầu nghiệp vụ và event hiện tại.
+In a multi-step flow, `draft` might already hold `itemCount=3` from a previous request. If the current request does not re-send `itemCount`, whether to retain the old value or report it as missing depends on the **binding configuration**, business requirements, and current event.
 
-Một lỗi nguy hiểm là hiểu “trường không có trong request” thành “người dùng muốn xóa trường” rồi tự gán `null` cho toàn bộ property. Đừng tự động làm vậy với mọi request, nhất là AJAX partial submit và event `back`. Hãy phân biệt rõ:
+A dangerous mistake is interpreting "field absent from request" as "the user wants to clear the field" and blindly setting every property to `null`. Never do this automatically for all requests, especially partial AJAX submits and `back` events. Distinguish clearly:
 
-- **Không có tham số**: cần xem policy binding và event.
-- **Có tham số rỗng**: người dùng/HTML thực sự gửi một giá trị rỗng.
-- **Lệnh xóa rõ ràng**: ứng dụng có thể cần một event hoặc field marker có ngữ nghĩa riêng.
+- **Parameter absent**: check the binding policy and event.
+- **Empty parameter present**: the user/HTML actually submitted an empty value.
+- **Explicit clear command**: the application may need a dedicated event or field marker with explicit semantics.
 
-### 5.4. Trường chỉ bắt buộc có điều kiện
+### 5.4. Conditionally required fields
 
-Giả sử `deliveryMode=DELIVERY` thì cần địa chỉ, còn `PICKUP` thì không. Không nên đặt `required="true"` cho `address.street` ở mọi trường hợp và mọi bước. Thay vào đó:
+Suppose `deliveryMode=DELIVERY` requires an address, whereas `PICKUP` does not. Do not put `required="true"` on `address.street` unconditionally across all cases and steps. Instead:
 
-- Binder cho phép property được gửi theo view thích hợp.
-- Validator kiểm tra mối quan hệ giữa `deliveryMode` và địa chỉ.
-- Nếu thiếu địa chỉ trong trường hợp DELIVERY, tạo lỗi gắn với `address.street`.
-- Nếu PICKUP, không báo thiếu trường địa chỉ không cần dùng.
+- Let the binder allow the property on the appropriate view.
+- Have the validator check the relationship between `deliveryMode` and the address.
+- If the address is missing under `DELIVERY`, attach an error to `address.street`.
+- Under `PICKUP`, do not complain about an unused address field being absent.
 
-**Binding requirement** và **business requirement** là hai lớp khác nhau; điều kiện phụ thuộc dữ liệu thường nên thuộc validation.
+**Binding requirements** and **business requirements** are two separate layers; conditional cross-field rules generally belong in validation.
 
-## 6. Khi không chuyển kiểu được: từ String sang Java type
+## 6. When conversion fails: from String to Java type
 
-Các giá trị gửi qua HTML form thường đến server dưới dạng chuỗi. Bộ chuyển kiểu sẽ cố biến chúng thành kiểu property của JavaBean.
+Values submitted through HTML forms usually arrive at the server as strings. The converter attempts to turn them into the JavaBean property's type.
 
-Ví dụ với `Integer itemCount`:
+Example with `Integer itemCount`:
 
-| Input | Kết quả chuyển kiểu thường gặp | Kiểm tra tiếp theo |
+| Input | Common conversion outcome | Next check |
 |---|---|---|
-| `3` | `Integer.valueOf(3)` | Kiểm tra `@Min(1)` nếu có |
-| `0` | Chuyển thành số 0 được | Validation có thể từ chối |
-| `-5` | Chuyển thành số -5 được | Validation có thể từ chối |
-| `abc` | Không thể chuyển sang `Integer` | Binding/conversion error |
-| `3.5` | Thường không phù hợp số nguyên | Binding/conversion error |
-| Chuỗi rất dài | Có thể vượt giới hạn kiểu | Binding/conversion error |
-| Chuỗi rỗng | Phụ thuộc converter: `null` hoặc lỗi | Xử lý rõ `@NotNull`/message |
+| `3` | `Integer.valueOf(3)` | Check `@Min(1)` if configured |
+| `0` | Converts to integer `0` | Validation may reject it |
+| `-5` | Converts to integer `-5` | Validation may reject it |
+| `abc` | Cannot convert to `Integer` | Binding/conversion error |
+| `3.5` | Usually invalid for an integer | Binding/conversion error |
+| Very long string | May exceed type bounds | Binding/conversion error |
+| Empty string | Depends on converter: `null` or error | Handle `@NotNull`/messages explicitly |
 
-Ví dụ request lỗi:
+Example failing request:
 
 ```http
 POST /orders/new?execution=<execution-key>
@@ -278,64 +278,64 @@ Content-Type: application/x-www-form-urlencoded
 _eventId_next=&itemCount=three&requestedDate=2027-01-15
 ```
 
-Lỗi ở `itemCount` không phải vì `@Min(1)` thất bại: **số lượng chưa được chuyển thành `Integer`** để ràng buộc đó được đánh giá trên giá trị vừa gửi. SWF cần giữ người dùng ở view hiện tại và cung cấp thông báo binding, thay vì chuyển tiếp bằng giá trị cũ hoặc mặc định.
+The failure on `itemCount` is not because `@Min(1)` failed: **the quantity was never converted to `Integer`** so that constraint could be evaluated on the submitted value. SWF should keep the user on the current view and provide a binding message, rather than proceeding with the old or default value.
 
-### 6.1. Đừng nuốt lỗi rồi mặc định thành 0
+### 6.1. Never swallow errors and default to 0
 
-Một cách xử lý sai:
+An incorrect approach:
 
 ```java
 int count;
 try {
     count = Integer.parseInt(requestValue);
 } catch (NumberFormatException ex) {
-    count = 0; // Làm mất nguyên nhân lỗi
+    count = 0; // Hides the root cause
 }
 ```
 
-Khi đó người dùng nhập `three` lại nhận thông báo “số lượng phải lớn hơn 0” hoặc bị lưu giá trị 0, dù lỗi gốc là **định dạng**. Giải pháp tốt hơn là để binder/conversion service báo lỗi rõ ràng và không coi dữ liệu vừa nhập đã hợp lệ.
+Then a user who typed `three` sees "quantity must be greater than 0" or gets `0` saved, even though the original error was a **format error**. A better approach is to let the binder/conversion service report the failure clearly and not treat the submitted data as valid.
 
-Một converter có thể chuẩn hóa dữ liệu hợp lệ, nhưng không nên biến giá trị không phân giải được thành một kết quả “hợp lệ” tùy ý để che đi lỗi.
+A converter may normalize valid input, but it should never turn an unparseable value into an arbitrary "valid" result just to mask an error.
 
-### 6.2. Khi conversion thất bại, model đang có giá trị gì?
+### 6.2. When conversion fails, what value does the model hold?
 
-Nếu `draft.itemCount` trước đó là `3`, sau đó người dùng gửi `itemCount=abc`, không thể kết luận từ việc `draft.itemCount` vẫn hiển thị `3` rằng request mới đã thành công. Bộ binding có thể giữ giá trị model cũ trong lúc ghi nhận lỗi chuyển kiểu.
+If `draft.itemCount` was previously `3` and the user then submits `itemCount=abc`, you cannot conclude from `draft.itemCount` still holding `3` that the new request succeeded. The binder may leave the previous model value intact while recording a type conversion error.
 
-Điều cần xác minh ở test:
+What to verify in tests:
 
-- Event `next` **không chuyển sang state tiếp theo**.
-- Có lỗi binding gắn với property `itemCount`.
-- UI cho người dùng biết input vừa gửi không chuyển kiểu được.
-- Trường nhập hiển thị giá trị phù hợp theo khả năng của view binding, để người dùng sửa mà không vô tình mất các trường hợp lệ.
-- Service chưa được gọi để ghi giao dịch.
+- The `next` event **does not transition to the next state**.
+- A binding error is recorded against property `itemCount`.
+- The UI informs the user that the submitted input could not be converted.
+- The input field displays the appropriate value supported by view binding so the user can fix it without accidentally losing valid fields.
+- The service has not been called to persist any transaction.
 
-Không dùng giá trị model cũ như bằng chứng rằng input mới hợp lệ.
+Never use the old model value as proof that the new input was valid.
 
-## 7. Conversion service, định dạng ngày và locale
+## 7. Conversion service, date formats, and locale
 
-Kiểu `Integer` khá đơn giản; ngày, số thập phân và enum có nhiều lựa chọn về định dạng.
+`Integer` is straightforward; dates, decimals, and enums have many formatting choices.
 
-### 7.1. LocalDate phải có quy tắc định dạng thống nhất
+### 7.1. `LocalDate` requires consistent formatting rules
 
-Giả sử người dùng nhập:
+Suppose a user types:
 
 ```text
 requestedDate=15/01/2027
 ```
 
-nhưng conversion service chỉ chấp nhận dạng ISO:
+while the conversion service only accepts ISO format:
 
 ```text
 requestedDate=2027-01-15
 ```
 
-Khi đó cùng một ngày hợp lệ về mặt nghiệp vụ lại thất bại **do khác định dạng**. Cần quy định rõ UI chấp nhận định dạng nào và cấu hình converter/formatter tương ứng trong phiên bản SWF đang dùng.
+Then a date that is completely valid in business terms fails **due to a format mismatch**. Clearly define which format the UI accepts and configure the matching converter/formatter for your SWF version.
 
-Không nên suy luận rằng `@DateTimeFormat` của Spring MVC được áp dụng tự động trong mọi cấu hình Spring Web Flow. SWF có hệ thống binding/conversion riêng và khả năng tích hợp Spring ConversionService tùy phiên bản/cấu hình. Hãy kiểm thử bằng chính form và converter mà flow sử dụng.
+Do not assume Spring MVC's `@DateTimeFormat` is automatically applied in every Spring Web Flow setup. SWF has its own binding/conversion system and integrates with Spring's `ConversionService` depending on version and configuration. Test with the exact form and converter used by the flow.
 
-### 7.2. Số thập phân và dấu phân cách
+### 7.2. Decimals and separators
 
-Tùy locale, người dùng có thể nhập:
+Depending on locale, users may type:
 
 ```text
 1,5
@@ -344,45 +344,45 @@ Tùy locale, người dùng có thể nhập:
 1,000.50
 ```
 
-Không phải chuỗi nào cũng có cùng ý nghĩa ở mọi locale. Dùng `BigDecimal` cho số tiền, converter/formatter theo chính sách ứng dụng, rồi validate phạm vi giá trị. Không dùng `double` và tự parse tiền tệ bằng cách xóa mọi dấu phẩy/dấu chấm.
+Not every string means the same thing across locales. Use `BigDecimal` for monetary amounts, apply converters/formatters aligned with application policy, and validate value ranges. Never use `double` and manually parse currency by stripping all commas and dots.
 
-**Giá tiền, tổng đơn và mức giảm giá** phải do backend tính hoặc xác minh; conversion thành công từ một hidden field không chứng minh dữ liệu đáng tin cậy.
+**Prices, order totals, and discounts** must be computed or verified by the backend; successful conversion from a hidden field does not prove the value is trustworthy.
 
-### 7.3. Enum và giá trị chưa biết
+### 7.3. Enums and unknown values
 
-Ví dụ model có `DeliveryMode { PICKUP, DELIVERY }`. Request `deliveryMode=UNKNOWN` có thể không được chuyển thành enum. Đây là lỗi binding, khác với việc enum hợp lệ nhưng không được người dùng hiện tại phép chọn.
+Suppose a model has `DeliveryMode { PICKUP, DELIVERY }`. A request with `deliveryMode=UNKNOWN` may fail to convert to the enum. This is a binding error, distinct from a valid enum value that the current user is not permitted to select.
 
-Khi thiết kế UI, nên gửi **mã máy ổn định** (`PICKUP`, `DELIVERY`) và dịch tên hiển thị theo locale. Không dùng trực tiếp label tiếng Việt “Nhận tại quầy” làm enum code nếu backend không có converter rõ ràng.
+When designing the UI, submit **stable machine codes** (`PICKUP`, `DELIVERY`) and localize display labels. Do not use a localized label like `"Nhận tại quầy"` directly as the enum code unless the backend has an explicit converter for it.
 
-### 7.4. Khi cần converter riêng
+### 7.4. When a custom converter is needed
 
-Khi kiểu dữ liệu miền nghiệp vụ là `ProductCode`, `TimeSlotId` hoặc một mã phức hợp, có thể cần converter/formatter tùy biến. Quy tắc:
+When a domain type is `ProductCode`, `TimeSlotId`, or a composite code, you may need a custom converter/formatter. Rules:
 
-1. Converter chỉ chuyển đổi cú pháp/giá trị vào kiểu dữ liệu cần thiết.
-2. Giá trị không hợp lệ phải được báo là không thể chuyển; đừng im lặng thay bằng mặc định.
-3. Validator/service tiếp tục xác nhận mã có tồn tại, thuộc quyền người dùng hoặc còn khả dụng.
-4. Đăng ký converter trong **conversion service thực sự được binder của SWF sử dụng**, không chỉ trong một bean độc lập mà flow không tham chiếu.
-5. Kiểm thử đầu vào hợp lệ, rỗng, lỗi và từng locale cần hỗ trợ.
+1. A converter only parses syntax/values into the target type.
+2. Invalid values must be reported as unconvertible; never silently substitute a default.
+3. Validators/services further verify whether the code exists, belongs to the user, or is still available.
+4. Register the converter in the **conversion service actually used by SWF's binder**, not only in a standalone bean that the flow never references.
+5. Test valid, empty, invalid, and locale-specific inputs.
 
-## 8. Giữ hành trình đúng khi binding hoặc validation thất bại
+## 8. Keeping the journey intact when binding or validation fails
 
-Các transition không nhất thiết xử lý binding giống nhau:
+Not all transitions need to handle binding the same way:
 
-| Event | Ý nghĩa | Cấu hình thường phù hợp |
+| Event | Meaning | Typically appropriate configuration |
 |---|---|---|
-| `next` | Hoàn tất bước để tiến tiếp | Cho binding và validation |
-| `back` | Quay lại sửa thông tin ở bước trước | Có thể `bind="false" validate="false"` |
-| `cancel` | Hủy toàn bộ hành trình | Thường bỏ binding/validation |
-| `saveDraft` | Lưu bản nháp chưa hoàn tất | Cần hợp đồng riêng: cho phép thiếu field nào? |
-| `confirm` | Ghi nghiệp vụ cuối cùng | Bắt buộc kiểm tra toàn bộ dữ liệu và quyền, dù bind của view tắt |
+| `next` | Complete the step and move forward | Enable binding and validation |
+| `back` | Return to edit the previous step | Often `bind="false" validate="false"` |
+| `cancel` | Cancel the entire journey | Usually skip binding/validation |
+| `saveDraft` | Save an incomplete draft | Needs an explicit contract: which fields may be omitted? |
+| `confirm` | Final business commit | Must validate all data and permissions, even if view binding is off |
 
-Nếu người dùng đang ở `quantity` với input `itemCount=abc`, rồi nhấn `back`, sẽ không hợp lý nếu họ bị bắt sửa trường số trước khi được quay về màn hình liên hệ. Đó là lý do để xem xét tắt binding và validation cho event điều hướng thuần.
+If the user is on `quantity` with `itemCount=abc` and clicks `back`, it makes no sense to force them to fix the numeric field before returning to the contact screen. That is why disabling binding and validation on purely navigational events is appropriate.
 
-Ngược lại, nhấn `next` phải chạy đủ kiểm tra để không đưa draft sai định dạng sang `review`. Khi có binding error, giữ nguyên flow execution và hiển thị lại view hiện tại cùng message; không tạo một flow mới chỉ để thông báo lỗi.
+Conversely, clicking `next` must run full checks so a malformed draft never reaches `review`. When binding errors occur, keep the same flow execution and re-render the current view with messages; do not start a new flow just to show errors.
 
-### 8.1. Vấn đề nhiều nút submit và tên event
+### 8.1. Multiple submit buttons and event names
 
-Một JSP dùng Spring MVC form tags có thể trông như sau:
+A JSP using Spring MVC form tags might look like this:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -392,59 +392,59 @@ Một JSP dùng Spring MVC form tags có thể trông như sau:
            action="${flowExecutionUrl}"
            modelAttribute="draft">
 
-    <label for="itemCount">Số lượng</label>
+    <label for="itemCount">Quantity</label>
     <form:input id="itemCount" path="itemCount"/>
     <form:errors path="itemCount"
                  cssClass="field-error"/>
 
-    <label for="requestedDate">Ngày nhận</label>
+    <label for="requestedDate">Requested date</label>
     <form:input id="requestedDate" path="requestedDate"/>
     <form:errors path="requestedDate"
                  cssClass="field-error"/>
 
-    <button type="submit" name="_eventId_back">Quay lại</button>
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_back">Back</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form:form>
 ```
 
-Ở đây form action phải là **execution URL do SWF cung cấp**. Tên `_eventId_next` hoặc `_eventId_back` quyết định event được kích hoạt theo quy ước của view integration. Nếu HTML gửi sai tên event hoặc dùng execution key cũ, đó là lỗi **điều hướng HTTP**, không nên nhầm với lỗi converter.
+Here the form action must be the **execution URL provided by SWF**. The name `_eventId_next` or `_eventId_back` determines which event fires per the view integration convention. If the HTML sends the wrong event name or uses a stale execution key, that is an **HTTP navigation** issue and should not be mistaken for a converter bug.
 
-**Lưu ý tích hợp:** `<form:errors>` chỉ hiển thị đúng khi các lỗi từ SWF được đưa đến cơ chế view mà Spring MVC form tags đọc được. Cần kiểm thử integration với renderer thực tế; không phải mọi template engine tự đọc `MessageContext`.
+**Integration note:** `<form:errors>` only renders properly when SWF errors are bridged to the view mechanism that Spring MVC form tags read. Test integration with the actual renderer; not every template engine reads `MessageContext` automatically.
 
-### 8.2. Vì sao input không được khôi phục sau lỗi?
+### 8.2. Why is input not preserved after an error?
 
-Một số lỗi hay gặp:
+Several common mistakes:
 
-- Controller hoặc action tự tạo `new OrderDraft()` mỗi lần render lại view.
-- Form trỏ sang execution mới thay vì tiếp tục execution hiện tại.
-- UI lấy giá trị trực tiếp từ model đã chuyển kiểu thay vì kết quả binding/giá trị bị từ chối mà renderer hỗ trợ.
-- Lỗi thiếu property path nên không hiển thị cạnh input.
-- Dùng primitive `int` làm model nên trạng thái “chưa nhập” biến thành `0`.
+- A controller or action creates `new OrderDraft()` on every view re-render.
+- The form points to a new execution instead of resuming the current one.
+- The UI reads directly from the converted model instead of the binding result / rejected value supported by the renderer.
+- Errors lack a property path so they do not appear next to the input.
+- A primitive `int` is used on the model, turning "not entered" into `0`.
 
-Sửa lỗi theo **vòng đời model, cơ chế binding và view integration**, không phải chỉ thêm một dòng JavaScript cho trường hợp nhìn thấy trên màn hình.
+Fix the root cause across **model lifecycle, binding mechanism, and view integration**, rather than patching visible symptoms with a line of JavaScript.
 
-## 9. Hiển thị lỗi đúng trường và đúng ngôn ngữ
+## 9. Displaying errors on the right field and in the right language
 
-Spring Web Flow cung cấp cơ chế thông báo như `MessageContext`, `MessageBuilder` và các lỗi từ binding/validation để view phản hồi cho người dùng.
+Spring Web Flow provides messaging tools such as `MessageContext`, `MessageBuilder`, and binding/validation errors so views can respond to the user.
 
-Một thông báo theo trường cần ba thành phần:
+A field-level message needs three parts:
 
-1. **Nguồn lỗi**: property path, ví dụ `itemCount` hoặc `address.city`.
-2. **Loại lỗi**: binding/conversion, required, validation hay nghiệp vụ.
-3. **Văn bản hướng dẫn**: câu cụ thể, có thể tra `MessageSource` theo `Locale`.
+1. **Error source**: property path, e.g., `itemCount` or `address.city`.
+2. **Error category**: binding/conversion, required, validation, or business rule.
+3. **Guidance text**: clear wording, optionally resolved via `MessageSource` by `Locale`.
 
-Bảng gợi ý nội dung:
+Suggested message table:
 
-| Lỗi | Thông báo hữu ích | Nơi hiển thị |
+| Error | Helpful message | Where to display |
 |---|---|---|
-| Không gửi `itemCount` khi bắt buộc | “Vui lòng nhập số lượng.” | Cạnh ô số lượng |
-| `itemCount=abc` | “Số lượng phải là số nguyên.” | Cạnh ô số lượng |
-| `itemCount=0` | “Số lượng phải từ 1 trở lên.” | Cạnh ô số lượng |
-| `requestedDate` sai định dạng | “Ngày nhận phải theo định dạng ngày được hỗ trợ.” | Cạnh ô ngày |
-| Dịch vụ lưu đơn đang bận | “Chưa thể lưu đơn. Vui lòng thử lại.” | Banner chung của màn hình |
-| Session hết hạn | “Phiên nhập liệu đã hết hạn. Hãy bắt đầu lại.” | Trang/khối thông báo chung |
+| `itemCount` omitted when required | "Please enter a quantity." | Next to quantity field |
+| `itemCount=abc` | "Quantity must be a whole number." | Next to quantity field |
+| `itemCount=0` | "Quantity must be at least 1." | Next to quantity field |
+| `requestedDate` invalid format | "Requested date must follow a supported date format." | Next to date field |
+| Order save service unavailable | "Unable to save order right now. Please try again." | Page-level banner |
+| Session expired | "Your input session has expired. Please start again." | General message page/block |
 
-Nếu tự thêm message từ validator, có thể dùng:
+If adding a message manually from a validator, you can use:
 
 ```java
 messageContext.addMessage(
@@ -452,16 +452,16 @@ messageContext.addMessage(
         .error()
         .source("itemCount")
         .code("orders.itemCount.min")
-        .defaultText("Số lượng phải từ 1 trở lên.")
+        .defaultText("Quantity must be at least 1.")
         .build()
 );
 ```
 
-Đoạn trên **minh họa message của validation**, không phải lời khuyên bắt `NumberFormatException` ở mọi controller rồi tự tạo message. Lỗi conversion của binder cần được xử lý bởi binding infrastructure và được trình bày nhất quán trong view. Nếu cần tùy biến thông báo conversion, hãy dùng cơ chế thông báo/resolver tương thích với phiên bản SWF và binder của dự án.
+This snippet **illustrates a validation message**, not advice to catch `NumberFormatException` in every controller and build messages manually. Binder conversion errors should be handled by the binding infrastructure and presented consistently in the view. If you need to customize conversion messages, use the message codes/resolvers compatible with your project's SWF version and binder.
 
-### 9.1. Message code và fallback
+### 9.1. Message codes and fallback
 
-Ví dụ bundle:
+Example bundles:
 
 ```properties
 # messages_vi.properties
@@ -479,20 +479,20 @@ orders.itemCount.min=Quantity must be at least 1.
 orders.requestedDate.invalid=Please enter a valid date.
 ```
 
-`orders.itemCount.invalidNumber` là **mã do ứng dụng định nghĩa**; nó không phải bảo đảm rằng binder mặc định của SWF tự phát mã này. Với lỗi binding mặc định, hãy kiểm tra mã/message source thực tế ở phiên bản SWF đang dùng rồi cấu hình cách giải quyết mã phù hợp.
+`orders.itemCount.invalidNumber` is an **application-defined code**; it does not mean SWF's default binder automatically emits that exact code. For default binding errors, inspect the actual codes/message sources emitted by your SWF version and configure resolution accordingly.
 
 ### 9.2. Accessibility
 
-- Đặt thông báo cạnh input có label rõ ràng.
-- Liên kết ô sai với vùng mô tả lỗi bằng `aria-describedby`.
-- Đặt `aria-invalid="true"` khi có lỗi và cập nhật đúng sau khi sửa.
-- Không chỉ dùng màu đỏ; cần có câu chữ hướng dẫn.
-- Với nhiều lỗi, có thể thêm summary đầu form nhưng tránh lặp thông báo không cần thiết.
-- Không hiển thị token, thông tin kỹ thuật nội bộ hoặc dữ liệu nhạy cảm trong message.
+- Place error messages next to clearly labeled inputs.
+- Link invalid inputs to their error description elements using `aria-describedby`.
+- Set `aria-invalid="true"` when an error is present and clear it once fixed.
+- Do not rely on red color alone; include clear instructional text.
+- For multiple errors, consider a summary at the top of the form without excessive duplication.
+- Never expose tokens, internal technical details, or sensitive data in messages.
 
-## 10. Validation sau khi binding thành công
+## 10. Validation after binding succeeds
 
-Annotation trong JavaBean có thể định nghĩa quy tắc **sau conversion**:
+Annotations on the JavaBean can define **post-conversion** rules:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -512,26 +512,26 @@ public class OrderDraft {
     @Min(1)
     private Integer itemCount;
 
-    // Các field, getters và setters khác ...
+    // Other fields, getters, and setters ...
 }
 ```
 
-Ví dụ sử dụng `jakarta.validation.*`, phù hợp với hệ Spring/Jakarta tương ứng. Với các phiên bản cũ có thể phải dùng `javax.validation.*`; không trộn hai API không tương thích.
+The example uses `jakarta.validation.*`, matching a Spring/Jakarta stack. Older versions may require `javax.validation.*`; do not mix the two incompatible APIs.
 
-**Chú ý về từng annotation:**
+**Notes on each annotation:**
 
-- `@NotBlank`: kiểm tra chuỗi có nội dung thực sự, không chỉ là khoảng trắng.
-- `@NotNull`: đảm bảo object không null, phù hợp trường kiểu `Integer`.
-- `@Min(1)`: kiểm tra số đã chuyển kiểu không nhỏ hơn 1.
-- `@Email`: kiểm tra định dạng email theo provider, không xác nhận hộp thư tồn tại.
+- `@NotBlank`: ensures the string has non-whitespace content.
+- `@NotNull`: ensures the object is non-null, suitable for `Integer` fields.
+- `@Min(1)`: checks that the converted number is at least 1.
+- `@Email`: checks email syntax per the provider; does not verify that the mailbox exists.
 
-**Quan trọng:** SWF **không tự chạy mọi Bean Validation annotation** chỉ vì chúng xuất hiện trong model. Validation phải được cấu hình hoặc gọi qua cơ chế model/validator tương thích, theo từng view-state hay action thích hợp. Khi flow có nhiều bước, nên dùng **state-specific validation hoặc groups** để `contact` chưa bị chặn bởi `itemCount` của `quantity`.
+**Important:** SWF **does not automatically run all Bean Validation annotations** merely because they exist on the model. Validation must be configured or invoked through a compatible model/validator mechanism for the appropriate view-state or action. When a flow has multiple steps, use **state-specific validation or validation groups** so `contact` is not blocked by `quantity`'s `itemCount`.
 
-Ở bước cuối, service nghiệp vụ vẫn phải kiểm tra toàn bộ draft và quyền thực hiện, kể cả khi người dùng đã đi qua mọi màn hình. Dữ liệu trong request có thể bị sửa hoặc hệ thống có thể thay đổi sau bước validation trước đó.
+At the final step, the business service must still re-validate the entire draft and permissions, even after the user has passed every screen. Request data can be tampered with or backend state can change after an earlier validation step.
 
-## 11. Dữ liệu lồng nhau và collection: trường có thể thiếu ở nhiều cấp
+## 11. Nested data and collections: fields can be missing at many levels
 
-Nếu model mở rộng thành:
+If the model expands to:
 
 ```text
 OrderDraft
@@ -540,7 +540,7 @@ OrderDraft
 └── lines[0].quantity
 ```
 
-binder nhận property path tương ứng khi form gửi, ví dụ:
+the binder receives matching property paths when the form is submitted, for example:
 
 ```text
 contact.email=lan@example.test
@@ -548,80 +548,80 @@ delivery.address.city=Hanoi
 lines[0].quantity=two
 ```
 
-Trường hợp lỗi:
+Failure cases:
 
-- `contact.email` không được gửi: kiểm tra required binding theo view và validation.
-- `delivery.address` là `null`: binder không thể đi tới `city` nếu object graph chưa được khởi tạo hoặc không hỗ trợ auto-grow phù hợp.
-- `lines[0].quantity=two`: conversion thất bại ở property lồng nhau.
-- Client gửi `lines[999999].quantity=5`: có thể gây vấn đề tài nguyên/binding nếu danh sách không được giới hạn.
+- `contact.email` is not sent: check required binding for the view and validation.
+- `delivery.address` is `null`: the binder cannot traverse to `city` if the object graph is uninitialized or lacks appropriate auto-grow support.
+- `lines[0].quantity=two`: conversion fails on a nested property.
+- Client submits `lines[999999].quantity=5`: can cause resource/binding issues if the list size is unbounded.
 
-Với model nhiều bước, nên chủ động tạo các object con cần thiết, dùng binder whitelist cho từng bước, giới hạn số phần tử và kiểm tra property path của message. **Đường dẫn của lỗi phải khớp tên field** trong view, ví dụ `lines[0].quantity`, để thông báo xuất hiện gần đúng ô nhập.
+For multi-step models, proactively initialize required child objects, use per-step binder whitelists, bound collection sizes, and verify error property paths. **The error path must match the field name** in the view, such as `lines[0].quantity`, so the message renders next to the right input box.
 
-Đừng dùng entity JPA phức tạp làm form model trực tiếp nếu nó chứa field hoặc quan hệ người dùng không được phép sửa.
+Avoid using complex JPA entities directly as form models if they contain fields or associations users must not modify.
 
-## 12. Khi nào lỗi không phải lỗi binding?
+## 12. When an error is not a binding error
 
-Không ít lỗi hiển thị “không thể tiếp tục” nhưng hoàn toàn không đến từ conversion.
+Many errors look like "cannot continue" yet have nothing to do with conversion.
 
-| Biểu hiện | Cách nhận biết | Hướng chẩn đoán |
+| Symptom | How to recognize | Diagnostic direction |
 |---|---|---|
-| GET bắt đầu flow trả 404 | Chưa vào được view-state | Flow ID, `FlowHandlerMapping`, registry, URL |
-| POST với execution key cũ | Flow không thể resume đúng execution | Session, action URL, execution repository |
-| POST trả 403 | Request bị chặn bởi Security/CSRF | Token, quyền, filter chain |
-| POST ở lại state, có lỗi field | Binding hoặc validation từ view-state | Request parameter, conversion, message |
-| POST ở lại state, không có lỗi field | Event sai, guard hoặc logic điều hướng | Tên nút submit, transition, logging |
-| POST vào review nhưng save fail | Lỗi nghiệp vụ hoặc transaction | Service, dữ liệu mới nhất, nhánh recovery |
-| 500 khi render view | Không tìm thấy template hoặc lỗi view | View resolver, model, JSP/Thymeleaf |
+| Flow launch GET returns 404 | Never enters a view-state | Flow ID, `FlowHandlerMapping`, registry, URL |
+| POST with stale execution key | Flow cannot resume the execution | Session, action URL, execution repository |
+| POST returns 403 | Request blocked by Security/CSRF | Token, permissions, filter chain |
+| POST stays on state with field errors | Binding or validation from view-state | Request parameters, conversion, messages |
+| POST stays on state without field errors | Wrong event, guard, or navigation logic | Submit button name, transitions, logging |
+| POST enters review but save fails | Business or transaction error | Service, latest data, recovery branch |
+| 500 while rendering view | Template missing or view error | View resolver, model, JSP/Thymeleaf |
 
-Tránh sửa `FlowHandlerMapping` chỉ vì `itemCount=abc` không chuyển kiểu được; request đã vào đúng flow thì phải chẩn đoán tại binder/conversion. Ngược lại, nếu URL không được map, thay đổi annotation `@Min` cũng không giúp flow mở được.
+Avoid tweaking `FlowHandlerMapping` just because `itemCount=abc` failed to convert; once the request enters the flow, diagnose inside binder/conversion. Conversely, if the URL is unmapped, changing `@Min` will not make the flow launch.
 
-## 13. Kiểm thử theo ma trận missing/empty/invalid/valid
+## 13. Testing against a missing/empty/invalid/valid matrix
 
-Một bộ test có ý nghĩa cần **phân biệt các loại input** thay vì chỉ có hai nhóm “đúng” và “sai”.
+A meaningful test suite should **distinguish input categories** instead of having only "valid" and "invalid" buckets.
 
-| ID | Input ở bước quantity | Kỳ vọng |
+| ID | Input at quantity step | Expectation |
 |---|---|---|
-| B01 | Không gửi `itemCount`, required binding bật | Ở lại `quantity`, báo thiếu field |
-| B02 | Gửi `itemCount=` | Ở lại, báo rỗng/không hợp lệ theo converter và validation đã cấu hình |
-| B03 | `itemCount=abc` | Lỗi conversion tại `itemCount`, không chuyển state |
-| B04 | `itemCount=999999999999999999999` | Không vượt qua conversion của `Integer` |
-| B05 | `itemCount=0` | Conversion thành công, `@Min(1)` từ chối |
-| B06 | `itemCount=3`, ngày hợp lệ | Chuyển sang `review` |
-| B07 | Ngày `15/01/2027`, chỉ chấp nhận ISO | Lỗi conversion ngày với thông báo phù hợp |
-| B08 | `back` khi `itemCount=abc` | Quay lại `contact` nếu event tắt binding/validation |
-| B09 | `cancel` khi thiếu mọi field | Kết thúc flow theo cấu hình, không bị binding cản |
-| B10 | Gửi thêm `approved=true` | Field ngoài whitelist không được cập nhật |
-| B11 | Thiếu checkbox tùy chọn | Không báo lỗi bắt buộc ngoài ý muốn |
-| B12 | Hai request của hai execution | Không lẫn draft trong cùng session |
-| B13 | Gửi lại form với key hết hạn | Phản hồi hết hạn có kiểm soát, không âm thầm tạo draft mới |
-| B14 | Confirm khi dữ liệu không còn hợp lệ ở service | Service từ chối an toàn, không ghi sai |
-| B15 | Lỗi nested `lines[0].quantity=abc` | Lỗi có path chính xác, không áp dụng nhầm cho phần tử khác |
+| B01 | Omit `itemCount`, required binding enabled | Stay on `quantity`, report missing field |
+| B02 | Send `itemCount=` | Stay on view, report empty/invalid per configured converter and validation |
+| B03 | `itemCount=abc` | Conversion error on `itemCount`, no state transition |
+| B04 | `itemCount=999999999999999999999` | Fails `Integer` conversion |
+| B05 | `itemCount=0` | Conversion succeeds, `@Min(1)` rejects |
+| B06 | `itemCount=3`, valid date | Transitions to `review` |
+| B07 | Date `15/01/2027`, only ISO accepted | Date conversion error with clear message |
+| B08 | `back` while `itemCount=abc` | Returns to `contact` if event disables binding/validation |
+| B09 | `cancel` with all fields missing | Ends flow per configuration, not blocked by binding |
+| B10 | Extra `approved=true` sent | Unlisted field is not updated |
+| B11 | Optional checkbox omitted | No unintended required error |
+| B12 | Two requests from two executions | Drafts stay isolated even in the same session |
+| B13 | Resubmit form with expired key | Controlled expiration handling, does not silently create a new draft |
+| B14 | Confirm when data is no longer valid in service | Service rejects safely without corrupt writes |
+| B15 | Nested error `lines[0].quantity=abc` | Error has exact path, does not bleed onto other items |
 
 ### 13.1. Flow execution test
 
-SWF có các lớp hỗ trợ kiểm thử flow như `AbstractXmlFlowExecutionTests` (tùy phiên bản). Một phép thử dạng flow engine có thể:
+SWF provides test helpers such as `AbstractXmlFlowExecutionTests` (depending on version). A flow-engine test can:
 
-1. Bắt đầu flow và assert state `quantity` sau bước contact.
-2. Tạo `MockExternalContext` với request parameter `itemCount=abc`.
-3. Phát event `next` qua test harness với external context đó.
-4. Kiểm tra state vẫn là `quantity` và có binding message cho `itemCount`.
-5. Thay bằng `itemCount=3` và ngày hợp lệ, sau đó kiểm tra transition.
+1. Start the flow and assert state `quantity` after the contact step.
+2. Create a `MockExternalContext` with request parameter `itemCount=abc`.
+3. Signal the `next` event through the test harness with that external context.
+4. Assert the state remains `quantity` and a binding message exists for `itemCount`.
+5. Replace with `itemCount=3` and a valid date, then assert the transition.
 
-**Không gán trực tiếp `draft.itemCount = 3` rồi kết luận form binding đã PASS.** Test gán model trực tiếp chỉ chứng minh state/transition dùng được model, không chứng minh HTTP input được chuyển kiểu đúng.
+**Do not directly set `draft.itemCount = 3` and conclude form binding passes.** A test that mutates the model directly only proves states/transitions can read the model, not that HTTP inputs convert properly.
 
 ### 13.2. HTTP integration test
 
-Với `MockMvc` hoặc môi trường servlet tương đương:
+With `MockMvc` or an equivalent servlet environment:
 
 ```java
-// Mã minh họa cấu trúc test, không phải lớp chạy độc lập.
-// application context phải có MVC + SWF + view + security phù hợp.
+// Illustrative test structure, not a standalone runnable class.
+// Application context must include matching MVC + SWF + view + security setup.
 
 MvcResult start = mvc.perform(get("/orders/new"))
         .andReturn();
 
-// Helper test trích form action/execution URL và session
-// từ phản hồi thực tế của ứng dụng.
+// Test helpers extract the form action/execution URL and session
+// from the application's actual response.
 String action = extractFormAction(start);
 MockHttpSession session = sessionOf(start);
 
@@ -634,35 +634,35 @@ MvcResult invalid = mvc.perform(
             .param("requestedDate", "2027-01-15"))
         .andReturn();
 
-// Theo redirect/forward nếu có; kiểm tra view vẫn ở bước
-// quantity và lỗi gắn với itemCount, không chỉ HTTP status.
+// Follow redirect/forward if any; verify the view remains on
+// quantity and the error is attached to itemCount, not just HTTP status.
 ```
 
-Ở đây `extractFormAction` và `sessionOf` là **helper cần triển khai** theo view/template thật; `.with(csrf())` chỉ áp dụng khi ứng dụng có Spring Security Test phù hợp và chính sách yêu cầu CSRF. Flow execution URL phải lấy từ phản hồi, không hardcode `execution=e1s1`.
+Here `extractFormAction` and `sessionOf` are **helpers you must implement** for your real views/templates; `.with(csrf())` applies only when the application uses Spring Security Test with CSRF enabled. The flow execution URL must be extracted from the response, not hardcoded as `execution=e1s1`.
 
-Với JSP, `MockMvc` có thể chỉ mô phỏng forward mà không render JSP thành HTML hoàn chỉnh; nếu cần assert thông báo hiển thị đúng trên trang thật, hãy dùng môi trường servlet integration hoặc browser test phù hợp.
+With JSP, `MockMvc` may only simulate a forward without rendering JSP to full HTML; if you need to assert messages rendered on the actual page, use a real servlet integration or browser test environment.
 
-### 13.3. Kiểm tra cả thông báo và dữ liệu được giữ
+### 13.3. Asserting both messages and preserved data
 
-Mỗi test input lỗi nên assert:
+Every invalid-input test should assert:
 
-- **State**: vẫn ở view cần sửa.
-- **Message**: lỗi có source đúng, ví dụ `itemCount`, nội dung hoặc message code phù hợp.
-- **Model**: các field hợp lệ trước đó vẫn còn và không bị reset.
-- **Transition**: action ghi nghiệp vụ chưa chạy khi dữ liệu chưa hợp lệ.
-- **HTTP**: nếu thuộc tầng tích hợp, form execution URL và session được sử dụng đúng.
+- **State**: remains on the view to fix.
+- **Message**: error has the right source, e.g., `itemCount`, and appropriate text or message code.
+- **Model**: previously entered valid fields remain intact and are not reset.
+- **Transition**: persistence action does not run while data is invalid.
+- **HTTP**: at integration level, the form execution URL and session are used properly.
 
-Như vậy test phản ánh trải nghiệm người dùng, không chỉ xác nhận “có exception”.
+That way tests reflect real user experience rather than merely checking "an exception happened."
 
-## 14. Bài tập thực hành: form đặt lịch
+## 14. Practice exercise: appointment booking form
 
-Tạo flow ba bước:
+Build a three-step flow:
 
 ```text
 contact → schedule → review → completed
 ```
 
-Model `AppointmentDraft` gồm:
+Model `AppointmentDraft`:
 
 ```java
 private String email;
@@ -671,49 +671,48 @@ private LocalDate appointmentDate;
 private Boolean online;
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Ở `contact`, chỉ cho bind `email`; kiểm tra email không rỗng và có định dạng hợp lệ.
-2. Ở `schedule`, cho bind `participants` và `appointmentDate`; dùng `required="true"` cho những field luôn phải được gửi ở event `next`.
-3. `participants` phải là số nguyên từ 1 đến 20. Thử các input: thiếu tham số, chuỗi rỗng, `abc`, `0`, `21`, `3`.
-4. Chọn một định dạng ngày và cấu hình converter/formatter tương thích; thử thêm một định dạng không được chấp nhận.
-5. Thêm `online` dưới dạng checkbox; xử lý có chủ ý trường hợp không tick nên HTTP không gửi tham số.
-6. Các event `back` và `cancel` không bị chặn vì validation của trường đang để trống.
-7. Khi lỗi conversion xảy ra, giữ form ở bước `schedule`, không reset email và không gọi service lưu.
-8. Dùng field message đúng property path; có bundle tiếng Việt và tiếng Anh.
-9. Dùng binder whitelist để request từ `schedule` không sửa field như `approvalStatus`.
-10. Kiểm tra lại dữ liệu, thời gian khả dụng và quyền khi `review` xác nhận; xử lý lặp request an toàn.
+1. In `contact`, only allow binding `email`; validate that email is non-blank and validly formatted.
+2. In `schedule`, allow binding `participants` and `appointmentDate`; use `required="true"` for fields that must always be submitted on event `next`.
+3. `participants` must be an integer from 1 to 20. Test inputs: missing parameter, empty string, `abc`, `0`, `21`, `3`.
+4. Pick a date format and configure a compatible converter/formatter; also test an unsupported format.
+5. Add `online` as a checkbox; intentionally handle the unchecked case where HTTP omits the parameter.
+6. Events `back` and `cancel` must not be blocked by validation on blank fields.
+7. When a conversion error occurs, stay on `schedule`, preserve `email`, and do not call the save service.
+8. Use field messages with exact property paths; provide Vietnamese and English message bundles.
+9. Use a binder whitelist so requests from `schedule` cannot modify a field like `approvalStatus`.
+10. Re-validate data, slot availability, and permissions when `review` confirms; handle duplicate requests safely.
 
-**Tự đánh giá:**
+**Self-check:**
 
-**1. `itemCount=` và không có tham số `itemCount` có giống nhau không?** Không. Một trường được gửi rỗng, trường kia hoàn toàn vắng mặt; required binding và converter/validation có thể xử lý chúng khác nhau.
+**1. Are `itemCount=` and omitting the `itemCount` parameter identical?** No. One submits an empty value while the other is completely absent; required binding and converters/validators may handle them differently.
 
-**2. Vì sao `itemCount=0` thường là validation error chứ không phải conversion error?** Vì `0` chuyển thành `Integer` được, nhưng vi phạm điều kiện `@Min(1)`.
+**2. Why is `itemCount=0` usually a validation error rather than a conversion error?** Because `0` converts to `Integer` cleanly, yet violates `@Min(1)`.
 
-**3. Nếu checkbox không tick thì thiếu tham số có phải lỗi?** Không nhất thiết. Đó là hành vi HTML thường gặp; ứng dụng phải định nghĩa giá trị mặc định/field marker hoặc cách binding phù hợp.
+**3. If a checkbox is unchecked, is the missing parameter an error?** Not necessarily. That is normal HTML behavior; the application must define a default value, field marker, or appropriate binding strategy.
 
-**4. Vì sao `@NotNull` cần thiết dù đã khai báo `required="true"`?** Vì required binding giải quyết yêu cầu của quá trình nhận input, còn validation xác nhận property Java có giá trị hợp lệ; hai cơ chế không thay thế nhau.
+**4. Why is `@NotNull` still needed even when `required="true"` is declared?** Because required binding enforces input presence during binding, whereas validation verifies the Java property holds a valid value; the two mechanisms do not replace each other.
 
-**5. Khi nhấn `back` trong lúc input số sai, nên xảy ra điều gì?** Nếu event `back` được cấu hình `bind="false" validate="false"`, người dùng quay về state trước mà không bị lỗi input đó ngăn lại.
+**5. What should happen when clicking `back` while a numeric input is invalid?** If `back` is configured with `bind="false" validate="false"`, the user returns to the previous state without being blocked by that input error.
 
-**6. Nếu test gọi `signalEvent("next")` trên model đã điền bằng setter, đã kiểm thử conversion chưa?** Chưa. Cần gửi request parameter qua binding hoặc kiểm thử tích hợp HTTP.
+**6. If a test calls `signalEvent("next")` on a model populated via setters, has it tested conversion?** No. You must pass request parameters through binding or run HTTP integration tests.
 
-## 15. Checklist trước khi đưa form nhiều bước vào sử dụng
+## 15. Pre-release checklist for multi-step forms
 
-- [ ] Đã phân biệt input **missing**, **empty**, **blank**, **invalid format**, **out-of-range**.
-- [ ] `<binder>` chỉ cho phép field cần thiết của từng view-state.
-- [ ] `required="true"` chỉ dùng nơi thực sự cần field xuất hiện trong binding.
-- [ ] Dùng wrapper type (`Integer`, `Boolean`, ...) khi cần biểu diễn trạng thái chưa có giá trị.
-- [ ] Các ràng buộc nội dung (`@NotBlank`, `@NotNull`, `@Min`, ...) được áp dụng đúng lúc.
-- [ ] Conversion service/formatter khớp kiểu Java và định dạng/locale của giao diện.
-- [ ] Không âm thầm chuyển input sai thành số 0, ngày mặc định hoặc enum tùy ý.
-- [ ] Lỗi binding/conversion giữ người dùng ở đúng view với message rõ ràng.
-- [ ] Đường dẫn `source` của lỗi trùng tên property trong form, kể cả object lồng nhau.
-- [ ] Event `back`/`cancel` không bị binding/validation không cần thiết chặn.
-- [ ] Input checkbox, disabled field và partial submit được xử lý có chủ đích.
-- [ ] Không mất draft/giá trị hợp lệ khi render lại do lỗi.
-- [ ] Các field nhạy cảm và nghiệp vụ được kiểm tra lại phía service trước khi lưu.
-- [ ] Có flow test và HTTP test cho trường hợp thiếu, rỗng, sai kiểu, hợp lệ và hết hạn execution.
+- [ ] Distinguished **missing**, **empty**, **blank**, **invalid format**, and **out-of-range** inputs.
+- [ ] `<binder>` allows only the fields needed by each view-state.
+- [ ] `required="true"` is used only where field presence is truly required during binding.
+- [ ] Wrapper types (`Integer`, `Boolean`, ...) are used when representing an unset state.
+- [ ] Content constraints (`@NotBlank`, `@NotNull`, `@Min`, ...) are applied at the right time.
+- [ ] Conversion service/formatters match Java types and UI formats/locales.
+- [ ] Invalid inputs are never silently converted to 0, a default date, or an arbitrary enum.
+- [ ] Binding/conversion errors keep the user on the right view with clear messages.
+- [ ] Error `source` paths match form property names, including nested objects.
+- [ ] `back`/`cancel` events are not blocked by unnecessary binding/validation.
+- [ ] Checkboxes, disabled fields, and partial submits are handled intentionally.
+- [ ] Drafts and valid fields are preserved when re-rendering after errors.
+- [ ] Sensitive fields and business rules are re-checked in the service before saving.
+- [ ] Flow tests and HTTP tests cover missing, empty, wrong-type, valid, and expired-execution cases.
 
-**Ghi nhớ:** **Thiếu input** là chuyện của hợp đồng request/binder; **không chuyển kiểu được** là chuyện của conversion; còn **giá trị đã chuyển kiểu nhưng vi phạm quy tắc** là chuyện của validation. Tách rõ ba tầng này, gắn thông báo đúng property và giữ nguyên flow execution khi có lỗi sẽ giúp hành trình Spring Web Flow nhiều bước đáng tin cậy và dễ sửa hơn.
-
+**Remember:** **Missing input** belongs to the request/binder contract; **unconvertible input** belongs to conversion; and **a converted value that breaks a rule** belongs to validation. Separating these three layers cleanly, attaching messages to exact properties, and preserving the flow execution on errors make multi-step Spring Web Flow journeys reliable and easy to troubleshoot.

@@ -1,71 +1,71 @@
-# Liên kết sự cố với dashboard, log, trace và lịch sử triển khai
+# Linking Incidents with Dashboards, Logs, Traces, and Deployment History
 
-Khi một sự cố bắt đầu, đội ứng cứu thường phải mở nhiều công cụ để trả lời những câu hỏi cơ bản: lỗi xuất hiện từ lúc nào, người dùng/hành trình nào bị ảnh hưởng, request nào thất bại, dependency nào chậm, trace nào thể hiện đường đi của request và thay đổi nào vừa được triển khai. Nếu incident record chỉ chứa một dòng mô tả và vài link chung, người trực phải tự dựng lại phạm vi và mốc thời gian. Nếu link không có filter, hết hạn hoặc trỏ sai môi trường, đội mất thời gian tìm lại bằng tay và có thể đưa ra quyết định từ dữ liệu không liên quan.
+When an incident starts, the response team often has to open multiple tools to answer basic questions: when did the error start, which users/journeys are affected, which requests are failing, which dependency is slow, which trace shows the request path, and what changes were just deployed. If an incident record contains only a one-line description and a few generic links, the on-call responder must manually reconstruct the scope and timeline. If links lack filters, expire, or point to the wrong environment, the team wastes time searching manually and risks making decisions based on irrelevant data.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn thiết kế cách liên kết incident với dashboard, logs, traces và deployment/change history để người ứng cứu chuyển từ triệu chứng sang bằng chứng có thể kiểm chứng. Trọng tâm là correlation ID, thời gian chuẩn, service/environment/region, stable links, OpenTelemetry context, release metadata, timeline, evidence snapshot, quyền truy cập, redaction và automation.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides how to design links between incidents and dashboards, logs, traces, and deployment/change history so responders can move from symptoms to verifiable evidence. The focus is on correlation IDs, standardized time, service/environment/region, stable links, OpenTelemetry context, release metadata, timelines, evidence snapshots, access permissions, redaction, and automation.
 
-> **Nguyên tắc:** Một evidence link tốt mở đúng dịch vụ, đúng môi trường, đúng khoảng thời gian và đúng phạm vi liên quan. Một trace ID, log query hoặc deployment record chỉ là manh mối cho tới khi nguồn, thời điểm, completeness và ý nghĩa của nó được xác minh. Incident record phải giúp người khác tái tạo được cách đội đi từ tín hiệu đến kết luận.
+> **Principle:** A good evidence link opens the right service, the right environment, the right time window, and the right scope. A trace ID, log query, or deployment record is only a clue until its source, timestamp, completeness, and meaning are verified. The incident record must enable others to reproduce how the team moved from signals to conclusions.
 
-Tên hệ thống, query, field và link trong bài là ví dụ đào tạo, không phải cấu hình production. Grafana, Prometheus, Loki, Tempo, Jaeger, Elastic, Datadog, OpenTelemetry và CI/CD platforms có cách biểu diễn link/API khác nhau. Hãy dùng schema, quyền truy cập, retention và integration đã được tổ chức phê duyệt.
+System names, queries, fields, and links in this lesson are training examples, not production configurations. Grafana, Prometheus, Loki, Tempo, Jaeger, Elastic, Datadog, OpenTelemetry, and CI/CD platforms represent links and APIs differently. Use the schemas, access controls, retention policies, and integrations approved by your organization.
 
-## 1. Evidence context: incident cần liên kết điều gì?
+## 1. Evidence Context: What Should an Incident Link To?
 
-Một incident cần một tập context có thể trả lời bốn nhóm câu hỏi:
+An incident needs a context set capable of answering four groups of questions:
 
-| Nhóm | Câu hỏi | Evidence thường dùng |
+| Group | Question | Commonly used evidence |
 |---|---|---|
-| **Impact** | Người dùng, journey, tenant, region nào bị ảnh hưởng? | SLI dashboard, synthetic checks, support signals |
-| **Behavior** | Request, service, dependency và data path đã hoạt động ra sao? | Logs, traces, metrics, service map |
-| **Change** | Có deployment, config, feature flag, schema hoặc infrastructure change nào gần thời điểm bắt đầu? | Release/change history, rollout events, Git/CI references |
-| **Decision** | Đội đã thấy gì, làm gì, quyết định gì và kết quả ra sao? | Incident timeline, evidence references, command/audit log |
+| **Impact** | Which users, journeys, tenants, or regions are affected? | SLI dashboards, synthetic checks, support signals |
+| **Behavior** | How did requests, services, dependencies, and data paths behave? | Logs, traces, metrics, service maps |
+| **Change** | Were there deployments, configs, feature flags, schema, or infrastructure changes near the start time? | Release/change history, rollout events, Git/CI references |
+| **Decision** | What did the team observe, do, decide, and what was the outcome? | Incident timeline, evidence references, command/audit logs |
 
-Mỗi link nên có context đủ để người nhận không phải đoán:
+Each link should carry enough context so the recipient does not have to guess:
 
-- Incident ID và correlation key;
+- Incident ID and correlation key;
 - Service, environment, region/cluster;
-- Thời gian bắt đầu/kết thúc và timezone;
-- Query/filter hoặc resource identity;
-- Nguồn tạo link và thời điểm tạo;
+- Start/end time and timezone;
+- Query/filter or resource identity;
+- Source that generated the link and creation timestamp;
 - Dashboard/query/trace/deployment reference;
-- Người hoặc automation tạo link;
-- Quyền truy cập và thời hạn lưu evidence.
+- Human or automation that created the link;
+- Access permissions and evidence retention period.
 
-Không cần đính kèm mọi log vào incident. Ưu tiên link có filter hẹp, giữ nguồn gốc và có thể mở lại theo quyền.
+There is no need to attach every log to the incident. Prefer narrowly filtered links that preserve provenance and can be reopened according to permissions.
 
-## 2. Chuẩn hóa thời gian trước khi liên kết evidence
+## 2. Standardizing Time Before Linking Evidence
 
-### 2.1. Một incident có nhiều loại timestamp
+### 2.1. One Incident Has Multiple Timestamp Types
 
-Phân biệt:
+Distinguish between:
 
-- **occurred_at:** thời điểm nguồn cho rằng sự kiện xảy ra;
-- **observed_at:** thời điểm monitoring/agent quan sát;
-- **ingested_at:** thời điểm telemetry backend nhận;
-- **recorded_at:** thời điểm incident system lưu;
-- **deployed_at:** thời điểm rollout hoặc change bắt đầu;
-- **effective_at:** thời điểm thay đổi thực sự ảnh hưởng traffic;
-- **resolved_at:** thời điểm symptom ngừng hoặc alert chuyển resolved.
+- **occurred_at:** when the source claims the event occurred;
+- **observed_at:** when monitoring/agent observed it;
+- **ingested_at:** when the telemetry backend received it;
+- **recorded_at:** when the incident system stored it;
+- **deployed_at:** when the rollout or change started;
+- **effective_at:** when the change actually affected traffic;
+- **resolved_at:** when symptoms stopped or the alert transitioned to resolved.
 
-Các timestamp có thể lệch do clock skew, buffer, sampling, queue delay hoặc rollout theo từng region. Không dùng timestamp incident record làm đại diện cho mọi nguồn.
+Timestamps can skew due to clock drift, buffering, sampling, queue delays, or per-region rollouts. Do not use the incident record timestamp as a proxy for every source.
 
-### 2.2. Lập canonical incident time window
+### 2.2. Establishing a Canonical Incident Time Window
 
-Một time window ban đầu có thể gồm:
+An initial time window may include:
 
-- **T-early:** khoảng đệm trước first observed để tìm baseline và change gần nhất;
-- **T-start:** first known symptom hoặc earliest credible evidence;
-- **T-impact:** khoảng tác động được xác minh;
-- **T-mitigation:** từng hành động/rollout/rollback;
-- **T-recovery:** thời điểm các SLI/journeys trở lại ngưỡng;
-- **T-late:** khoảng đệm sau recovery để kiểm tra tái phát.
+- **T-early:** a buffer before `first_observed` to establish a baseline and find recent changes;
+- **T-start:** first known symptom or earliest credible evidence;
+- **T-impact:** verified impact interval;
+- **T-mitigation:** each action/rollout/rollback;
+- **T-recovery:** when SLIs/journeys return within thresholds;
+- **T-late:** a post-recovery buffer to monitor for recurrence.
 
-Lưu start/end theo UTC, giữ timezone gốc trong timeline nếu cần. Đặt một khoảng rộng ban đầu, sau đó thu hẹp theo bằng chứng. Tránh dùng một cửa sổ duy nhất cho tất cả region nếu rollout hoặc impact xảy ra lệch thời gian.
+Store start/end in UTC, keeping the original timezone in the timeline if needed. Start with a broad window, then narrow it based on evidence. Avoid using a single window across all regions if rollout or impact occurred at staggered times.
 
-### 2.3. Độ chính xác của thời gian
+### 2.3. Timestamp Accuracy
 
-Nếu clock của host không đồng bộ, hãy ghi nhận sai số ước tính và nguồn timestamp. Trace span có thể phản ánh đồng hồ khác với log collector; deployment system có thể ghi job start trong khi traffic thực tế chuyển sang version mới muộn hơn. Khi thứ tự sự kiện quan trọng, dùng sequence, offset, deployment phase hoặc server-side event ID cùng timestamp.
+If host clocks are unsynchronized, record the estimated skew and timestamp source. Trace spans may reflect a different clock than log collectors; deployment systems may record job start while actual traffic shifts to the new version later. When event order matters, use sequence numbers, offsets, deployment phases, or server-side event IDs alongside timestamps.
 
-### 2.4. Ví dụ time window trong incident
+### 2.4. Example Time Window in an Incident
 
 ```yaml
 incident_id: INC-EXAMPLE-042
@@ -77,82 +77,82 @@ time_context:
   recovery_observed_at: "2026-12-01T10:48:00Z"
   validation_end_at: "2026-12-01T11:18:00Z"
   clock_confidence: medium
-  notes: "Rollout theo region; effective time cần xác minh riêng"
+  notes: "Regional rollout; effective time requires separate verification"
 ```
 
-Các giá trị chỉ minh họa. Không thay đổi timestamp gốc của nguồn; nếu cần chuẩn hóa, lưu cả original timestamp và normalized timestamp.
+Values are illustrative only. Do not alter the source's original timestamp; if normalization is required, store both the original timestamp and the normalized timestamp.
 
-## 3. Dashboard links: mở đúng tín hiệu và phạm vi
+## 3. Dashboard Links: Opening the Right Signal and Scope
 
-### 3.1. Dashboard tổng quan và dashboard điều tra
+### 3.1. Overview Dashboards and Investigation Dashboards
 
-Nên có các tầng dashboard:
+Maintain layered dashboards:
 
-- **Service overview:** availability, latency, error rate, saturation, traffic và SLO;
-- **Journey/business view:** checkout, login, payment, upload, order hoặc hành trình quan trọng;
-- **Dependency view:** database, cache, queue, DNS, identity, payment provider và downstream;
-- **Region/tenant view:** phân tách blast radius theo vùng và nhóm khách hàng;
-- **Data integrity/recovery view:** replication lag, backup status, CDC lag, DLQ, reconciliation mismatch;
-- **Change overlay:** deployment, config, feature flag và infrastructure changes.
+- **Service overview:** availability, latency, error rate, saturation, traffic, and SLO;
+- **Journey/business view:** checkout, login, payment, upload, order, or critical journeys;
+- **Dependency view:** database, cache, queue, DNS, identity, payment provider, and downstream services;
+- **Region/tenant view:** isolates blast radius by region and customer segment;
+- **Data integrity/recovery view:** replication lag, backup status, CDC lag, DLQ, reconciliation mismatches;
+- **Change overlay:** deployment, config, feature flag, and infrastructure changes.
 
-Một dashboard chỉ có CPU/memory không đủ để xác định tác động người dùng. Incident cần link đến dashboard gần nhất với triệu chứng và hành trình.
+A dashboard with only CPU/memory is insufficient to determine user impact. Incidents need links to dashboards closest to the symptom and user journey.
 
-### 3.2. Deep link có filter cụ thể
+### 3.2. Deep Links with Specific Filters
 
-Một dashboard link nên mang hoặc tham chiếu:
+A dashboard link should carry or reference:
 
-- Dashboard UID/ID ổn định;
+- Stable dashboard UID/ID;
 - Time range start/end;
 - Service/environment/region;
-- Tenant tier hoặc journey nếu được phép;
-- Variables/filter đã chọn;
-- Refresh mode và timezone;
-- Panel/query liên quan nếu nền tảng hỗ trợ.
+- Tenant tier or journey if permitted;
+- Selected variables/filters;
+- Refresh mode and timezone;
+- Relevant panel/query if supported by the platform.
 
-Tránh link tới trang home chung. Tránh lưu token, password hoặc session secret trong URL. Nếu nền tảng không hỗ trợ deep link ổn định, lưu dashboard ID cùng bộ filter/query để người nhận tái tạo.
+Avoid linking to a generic home page. Avoid storing tokens, passwords, or session secrets in URLs. If the platform does not support stable deep links, store the dashboard ID alongside the filters/queries so recipients can reproduce it.
 
-### 3.3. Giữ link có thể dùng lại
+### 3.3. Keeping Links Reusable
 
-Dashboard title có thể đổi, folder có thể di chuyển và query có thể được refactor. Dùng UID/reference ổn định, service catalog mapping hoặc redirect layer được quản lý. Khi link bị xóa/hết hạn, incident record nên có mô tả nguồn và query/filter để khôi phục bằng chứng.
+Dashboard titles can change, folders can be moved, and queries can be refactored. Use stable UIDs/references, service catalog mappings, or managed redirect layers. When a link is deleted or expires, the incident record should preserve the source description and query/filters to reconstruct the evidence.
 
-### 3.4. Dashboard phải thể hiện data freshness
+### 3.4. Dashboards Must Show Data Freshness
 
-Một panel có thể hiển thị giá trị cũ khi datasource hoặc collector ngừng cập nhật. Nêu rõ last sample, scrape freshness, ingestion delay và khoảng dữ liệu thiếu. Đường biểu đồ phẳng không nhất thiết là service ổn định; có thể là telemetry bị mất.
+A panel can display stale values when a datasource or collector stops updating. Clearly display last sample time, scrape freshness, ingestion delay, and missing data intervals. A flat graph line does not necessarily mean a stable service; telemetry may be lost.
 
-## 4. Logs: từ triệu chứng tới sự kiện có thể truy vết
+## 4. Logs: From Symptoms to Traceable Events
 
-### 4.1. Log fields cần chuẩn hóa
+### 4.1. Log Fields to Standardize
 
-Log cấu trúc nên có các field phù hợp:
+Structured logs should include appropriate fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **timestamp** | Thời điểm event |
-| **observed_timestamp** | Thời điểm collector quan sát nếu khác |
+| **timestamp** | Event time |
+| **observed_timestamp** | Time observed by collector if different |
 | **service.name** | Service identity |
 | **service.version** | Build/release version |
 | **deployment.environment** | Environment |
-| **cloud.region / k8s.cluster.name** | Phạm vi hạ tầng |
-| **severity_text** | Mức log |
-| **trace_id / span_id** | Liên kết distributed trace |
+| **cloud.region / k8s.cluster.name** | Infrastructure scope |
+| **severity_text** | Log level |
+| **trace_id / span_id** | Distributed trace link |
 | **request_id** | Request correlation |
-| **incident_id** | Gắn incident nếu đã biết |
-| **event.name** | Loại sự kiện ổn định |
-| **error.type** | Loại lỗi có thể nhóm |
+| **incident_id** | Attached incident if already known |
+| **event.name** | Stable event type |
+| **error.type** | Groupable error category |
 | **resource.id** | Resource identity |
-| **tenant.id** | Chỉ dùng khi được phép và đã bảo vệ dữ liệu |
+| **tenant.id** | Only used when permitted and data-protected |
 
-Tên field nên tuân theo semantic conventions hoặc schema nội bộ thống nhất. Không tạo nhiều cách viết cho cùng ý nghĩa như service, app, svc_name trong các pipeline khác nhau mà không có mapping.
+Field names should follow semantic conventions or a unified internal schema. Do not create multiple names for the same concept such as `service`, `app`, and `svc_name` across different pipelines without mapping.
 
-### 4.2. Structured logs tốt hơn tìm chuỗi tự do
+### 4.2. Structured Logs Beat Free-Text Search
 
-Log dạng key-value giúp filter theo service/version/trace/error type. Tránh chỉ ghi một chuỗi dài như “request failed” không có request ID, error class hoặc context. Đồng thời không log payload nhạy cảm chỉ để tăng khả năng tìm kiếm.
+Key-value logs enable filtering by service/version/trace/error type. Avoid logging only a long string like "request failed" without a request ID, error class, or context. At the same time, do not log sensitive payloads merely to improve searchability.
 
-### 4.3. Query log cần có giới hạn
+### 4.3. Log Queries Must Be Bounded
 
-Một query điều tra nên xác định time range, service, environment, region, error class và correlation ID. Giới hạn kết quả, tránh truy vấn toàn bộ production hoặc tải payload lớn trong lúc hệ thống đang quá tải.
+An investigation query should specify time range, service, environment, region, error class, and correlation ID. Limit results and avoid scanning all of production or pulling large payloads while the system is overloaded.
 
-Ví dụ truy vấn LogQL minh họa:
+Illustrative LogQL query example:
 
 ```logql
 {service_name="checkout-api", environment="production"}
@@ -161,43 +161,43 @@ Ví dụ truy vấn LogQL minh họa:
   | trace_id != ""
 ```
 
-Tên label và cú pháp phụ thuộc pipeline. Query cần được kiểm thử trên datasource thật và không giả định mọi log đều có trace_id.
+Label names and syntax depend on the pipeline. Queries must be tested against real datasources and must not assume every log has a `trace_id`.
 
-### 4.4. Log links cần bảo toàn query
+### 4.4. Log Links Must Preserve the Query
 
-Lưu query text hoặc query reference, time range, datasource, environment và link đã được encode an toàn. Không chỉ lưu URL có thể hết hạn nếu query quan trọng cho postmortem. Với evidence trọng yếu, giữ query và kết quả snapshot theo retention policy.
+Store the query text or query reference, time range, datasource, environment, and a safely encoded link. Do not store only an expiring URL if the query is important for a postmortem. For critical evidence, retain the query and a result snapshot per retention policy.
 
-## 5. Distributed traces: nối request qua nhiều service
+## 5. Distributed Traces: Connecting Requests Across Services
 
-### 5.1. Trace, span và context
+### 5.1. Trace, Span, and Context
 
-Một trace đại diện cho hành trình request qua nhiều service; mỗi span ghi một operation và thời lượng. Trace context cho phép service downstream liên kết span với trace cha. Khi propagation bị đứt, một request có thể bị chia thành nhiều trace không liên quan.
+A trace represents a request's journey across multiple services; each span records an operation and duration. Trace context enables downstream services to link spans to the parent trace. When propagation breaks, a single request can split into unrelated traces.
 
-Cần phân biệt:
+Distinguish:
 
-- **trace_id:** định danh toàn bộ trace;
-- **span_id:** định danh một operation;
-- **parent_span_id:** liên kết span với operation cha;
-- **trace flags/sampling state:** thông tin điều khiển/diễn giải trace;
-- **baggage:** context bổ sung được propagate, cần giới hạn dữ liệu.
+- **trace_id:** identifies the entire trace;
+- **span_id:** identifies a single operation;
+- **parent_span_id:** links a span to its parent operation;
+- **trace flags/sampling state:** control/interpretation metadata for the trace;
+- **baggage:** additional propagated context, which must be data-limited.
 
-### 5.2. W3C Trace Context và OpenTelemetry
+### 5.2. W3C Trace Context and OpenTelemetry
 
-Với hệ thống hỗ trợ, propagate trace context qua HTTP/gRPC/message headers theo chuẩn đã chọn. OpenTelemetry SDK/collector giúp instrument service, exporter và backend. Giữ cùng trace context qua async boundaries khi có thể; nếu không, ghi link/correlation giữa producer và consumer span.
+For supported systems, propagate trace context via HTTP/gRPC/message headers according to the chosen standard. OpenTelemetry SDKs/collectors help instrument services, exporters, and backends. Preserve the same trace context across async boundaries when possible; otherwise, record links/correlations between producer and consumer spans.
 
-Không tự nhét PII, token, email hoặc nội dung request vào baggage. Baggage được truyền qua nhiều service và có thể mở rộng blast radius dữ liệu.
+Do not inject PII, tokens, emails, or request bodies into baggage. Baggage is propagated across multiple services and can widen the data blast radius.
 
-### 5.3. Trace sampling có thể làm thiếu bằng chứng
+### 5.3. Trace Sampling Can Cause Missing Evidence
 
-Head sampling có thể loại trace ngay từ đầu; tail sampling có thể phụ thuộc collector và chính sách. Trace không tìm thấy không chứng minh request không xảy ra. Ghi sampling rate/policy, retention và telemetry gaps khi diễn giải.
+Head sampling may drop traces at the start; tail sampling may depend on collectors and policies. Not finding a trace does not prove a request did not happen. Document the sampling rate/policy, retention, and telemetry gaps when interpreting results.
 
-### 5.4. Dùng exemplar và trace links
+### 5.4. Using Exemplars and Trace Links
 
-Nếu metrics backend hỗ trợ exemplar, một điểm bất thường trên histogram có thể liên kết tới trace đại diện. Từ incident dashboard, người trực nên mở được trace có lỗi hoặc latency cao trong đúng time window, sau đó đi tới logs theo trace_id/span_id.
+If the metrics backend supports exemplars, an anomaly on a histogram can link directly to a representative trace. From the incident dashboard, on-call responders should be able to open an error or high-latency trace within the exact time window, and then pivot to logs by `trace_id`/`span_id`.
 
-### 5.5. Trace query cần tiêu chí
+### 5.5. Trace Queries Require Criteria
 
-Ví dụ truy vấn khái niệm:
+Conceptual query example:
 
 ```text
 service.name = "checkout-api"
@@ -207,81 +207,81 @@ AND start_time within incident_time_window
 AND duration > latency_threshold
 ```
 
-Cú pháp cụ thể tùy Tempo, Jaeger, Elastic APM hoặc backend khác. Ghi query/filter cùng time range để người nhận tái lập.
+Exact syntax depends on Tempo, Jaeger, Elastic APM, or other backends. Record the query/filters along with the time range so recipients can reproduce it.
 
-## 6. Correlation IDs và context propagation
+## 6. Correlation IDs and Context Propagation
 
-### 6.1. Không nhầm các loại ID
+### 6.1. Do Not Confuse Different ID Types
 
-| ID | Phạm vi |
+| ID | Scope |
 |---|---|
 | **incident_id** | Incident response record |
-| **event_id** | Một alert/log/event được phát |
-| **alert_fingerprint** | Nhóm tín hiệu lặp |
-| **trace_id** | Một distributed request trace |
-| **span_id** | Một operation trong trace |
-| **request_id** | Một request/application interaction |
-| **business_transaction_id** | Một giao dịch nghiệp vụ |
-| **deployment_id/change_id** | Một lần thay đổi |
-| **correlation_key** | Khóa gom các evidence liên quan |
+| **event_id** | A single emitted alert/log/event |
+| **alert_fingerprint** | Group of recurring signals |
+| **trace_id** | One distributed request trace |
+| **span_id** | One operation within a trace |
+| **request_id** | One request/application interaction |
+| **business_transaction_id** | One business transaction |
+| **deployment_id/change_id** | One change event |
+| **correlation_key** | Key grouping related evidence |
 
-Không thay trace_id bằng incident_id. Một incident có thể có hàng triệu trace; một trace có thể được tạo trước khi incident được khai báo.
+Do not replace `trace_id` with `incident_id`. One incident can have millions of traces; a trace can be generated before the incident is declared.
 
-### 6.2. Context propagation qua async boundaries
+### 6.2. Context Propagation Across Async Boundaries
 
-Với queue/event bus, producer nên ghi trace context và message identity vào metadata/header được cho phép. Consumer tạo span mới và link với context producer. Nếu hệ thống không thể giữ trace context xuyên suốt, dùng business transaction ID và event ID làm liên kết bổ sung.
+For queues/event buses, the producer should write trace context and message identity into permitted metadata/headers. The consumer creates a new span and links it to the producer context. If a system cannot maintain trace context end-to-end, use a business transaction ID and event ID as supplementary links.
 
-### 6.3. Incident context không nên bị nhúng cứng vào mọi request
+### 6.3. Incident Context Should Not Be Hard-Injected Into Every Request
 
-Không nhất thiết phải truyền incident_id vào mọi request production. Có thể liên kết sau bằng time window, service, deployment, trace exemplars và event correlation. Nếu inject incident ID bằng feature flag/header để điều tra, cần kiểm soát scope, expiry và privacy.
+It is not necessary to pass `incident_id` into every production request. Correlation can be established afterward via time window, service, deployment, trace exemplars, and event correlation. If injecting an incident ID via a feature flag/header for investigation, control its scope, expiry, and privacy.
 
-## 7. Deployment và change history: nối triệu chứng với thay đổi
+## 7. Deployment and Change History: Connecting Symptoms to Changes
 
-### 7.1. Các loại change cần thu thập
+### 7.1. Types of Changes to Collect
 
 - Application release/build/version;
 - Config/secret reference rotation;
-- Feature flag change;
-- Database migration/schema change;
-- Infrastructure/IaC change;
-- Network, DNS, certificate hoặc routing change;
-- Autoscaling/capacity policy;
-- Dependency/provider change;
+- Feature flag changes;
+- Database migrations/schema changes;
+- Infrastructure/IaC changes;
+- Network, DNS, certificate, or routing changes;
+- Autoscaling/capacity policies;
+- Dependency/provider changes;
 - Scheduled maintenance;
-- Manual operation và rollback.
+- Manual operations and rollbacks.
 
-Không chỉ tìm deployment code. Một thay đổi config hoặc feature flag có thể gây impact dù binary không đổi.
+Do not look solely for code deployments. A config or feature flag change can cause impact even when the binary has not changed.
 
-### 7.2. Metadata tối thiểu cho change event
+### 7.2. Minimum Metadata for Change Events
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| **change_id** | ID duy nhất |
-| **service/environment/region** | Phạm vi |
+| **change_id** | Unique ID |
+| **service/environment/region** | Scope |
 | **artifact_version** | Build/image/package |
 | **source_revision** | Commit/tag |
 | **pipeline_run_id** | CI/CD execution |
-| **started_at/completed_at** | Thời điểm rollout |
-| **effective_at** | Khi traffic thực sự dùng change |
-| **actor/approver** | Người hoặc automation chịu trách nhiệm |
+| **started_at/completed_at** | Rollout timestamps |
+| **effective_at** | When traffic actually uses the change |
+| **actor/approver** | Responsible human or automation |
 | **change_type** | Deploy/config/flag/schema/infra |
 | **rollout_strategy** | Canary/blue-green/rolling |
 | **rollout_state** | Pending/in progress/succeeded/failed/rolled back |
-| **rollback_ref** | Liên kết rollback nếu có |
+| **rollback_ref** | Rollback link if applicable |
 
-Giữ cả pipeline timestamps và runtime evidence như pod version, config revision hoặc feature flag evaluation. Pipeline success không chứng minh mọi instance đã nhận version mới.
+Keep both pipeline timestamps and runtime evidence such as pod version, config revision, or feature flag evaluation. Pipeline success does not prove every instance received the new version.
 
-### 7.3. Change correlation không chứng minh causality
+### 7.3. Change Correlation Does Not Prove Causality
 
-Một deployment xảy ra trước incident là tương quan thời gian, chưa phải nguyên nhân. Kiểm tra phiên bản mới có mặt ở instance/region bị ảnh hưởng không; symptom bắt đầu theo rollout wave nào; instance không nhận change có bị ảnh hưởng không; rollback/canary có làm symptom thay đổi không; dependency/config/traffic cũng thay đổi cùng lúc không; có evidence độc lập ủng hộ cơ chế lỗi không.
+A deployment occurring before an incident is temporal correlation, not yet a root cause. Check whether the new version is running on affected instances/regions; which rollout wave coincided with the start of symptoms; whether unaffected instances received the change; whether rollback/canary alters symptoms; whether dependencies/configs/traffic changed simultaneously; and whether independent evidence supports the failure mechanism.
 
-Ghi giả thuyết và độ tin cậy, không kết luận “deployment gây incident” chỉ vì hai mốc gần nhau.
+Record hypotheses and confidence levels; do not conclude "the deployment caused the incident" solely because two timestamps are close.
 
-## 8. Service map và dependency context
+## 8. Service Map and Dependency Context
 
-### 8.1. Bản đồ luồng request
+### 8.1. Request Flow Map
 
-Một incident có thể bắt đầu ở gateway nhưng nguyên nhân nằm ở identity, database, queue hoặc provider. Service map giúp xác định upstream/downstream và blast radius.
+An incident may manifest at the gateway while the root cause lies in identity, database, queue, or an external provider. A service map helps identify upstream/downstream paths and blast radius.
 
 ```mermaid
 flowchart LR
@@ -296,87 +296,87 @@ flowchart LR
     P --> X["External payment provider"]
 ```
 
-Sơ đồ cần phản ánh version và environment thực tế. Dependency tĩnh trong catalog có thể khác traffic path thực tế; dùng trace/service graph để kiểm chứng.
+The diagram must reflect the actual version and environment. Static dependencies in a catalog may differ from live traffic paths; verify using traces/service graphs.
 
-### 8.2. Link từ incident tới dependency evidence
+### 8.2. Linking from Incidents to Dependency Evidence
 
-Với mỗi dependency quan trọng, cung cấp health/SLI dashboard; error/latency log query; trace/service graph; change history; owner/on-call; runbook/fallback; region/cluster scope.
+For each critical dependency, provide: health/SLI dashboard; error/latency log query; trace/service graph; change history; owner/on-call; runbook/fallback; and region/cluster scope.
 
-Khi dependency không có telemetry, ghi rõ visibility gap thay vì coi dependency khỏe.
+When a dependency lacks telemetry, explicitly record the visibility gap rather than assuming the dependency is healthy.
 
-### 8.3. Phân biệt symptom owner và cause owner
+### 8.3. Distinguishing Symptom Owner from Cause Owner
 
-Service báo lỗi có thể chỉ là nơi nhận tác động. Incident record nên có affected service, suspected dependency và confirmed cause riêng. Không chuyển ownership của incident chỉ vì trace cho thấy một downstream span lỗi.
+The service reporting errors may simply be receiving the impact. The incident record should separate `affected_service`, `suspected_dependency`, and `confirmed_cause`. Do not transfer incident ownership solely because a trace shows a downstream span erroring.
 
-## 9. Timeline liên kết dashboard, logs, traces và changes
+## 9. Timeline Linking Dashboards, Logs, Traces, and Changes
 
-### 9.1. Mỗi mốc nên có evidence reference
+### 9.1. Every Milestone Should Have an Evidence Reference
 
-Timeline không chỉ ghi “latency tăng” mà nên có timestamp và timezone; observation/action/decision type; actor/source; service/environment/region; query/dashboard/trace/deployment reference; correlation IDs; confidence hoặc trạng thái xác minh; kết quả và next action.
+A timeline should not simply write "latency increased"; it should include: timestamp and timezone; observation/action/decision type; actor/source; service/environment/region; query/dashboard/trace/deployment reference; correlation IDs; confidence or verification state; outcome; and next action.
 
-### 9.2. Ví dụ timeline
+### 9.2. Timeline Example
 
 ```yaml
 timeline:
   - at: "2026-12-01T10:14:22Z"
     type: observation
-    summary: "Checkout 5xx vượt ngưỡng"
+    summary: "Checkout 5xx exceeded threshold"
     source: "alert:evt-7b21"
     evidence:
       dashboard_ref: "dash:checkout-overview"
       log_query_ref: "query:checkout-5xx"
   - at: "2026-12-01T10:16:10Z"
     type: observation
-    summary: "Trace cho thấy payment dependency tăng latency"
+    summary: "Trace shows elevated latency in payment dependency"
     source: "responder"
     evidence:
       trace_ref: "trace:4bf92f3577b34da6a3ce929d0e0e4736"
       service_graph_ref: "graph:checkout-production"
   - at: "2026-12-01T10:20:00Z"
     type: hypothesis
-    summary: "Kiểm tra rollout payment adapter"
+    summary: "Check payment adapter rollout"
     source: "incident-commander"
     evidence:
       change_ref: "change:deploy-2026-12-01-1040"
     confidence: "unconfirmed"
 ```
 
-Đây là dữ liệu giả lập. Không dùng trace ID hoặc change reference mẫu để truy cập hệ thống thật.
+This is simulated data. Do not use sample trace IDs or change references to access real systems.
 
-### 9.3. Ghi rõ hypothesis và conclusion
+### 9.3. Explicitly Recording Hypotheses and Conclusions
 
-Dùng state như unconfirmed, supported, rejected, confirmed hoặc taxonomy nội bộ. Ghi evidence nào đã hỗ trợ/loại bỏ giả thuyết. Khi kết luận thay đổi, giữ lịch sử thay vì ghi đè nhận định cũ.
+Use states such as `unconfirmed`, `supported`, `rejected`, `confirmed`, or an internal taxonomy. Record which evidence supported or refuted each hypothesis. When conclusions change, preserve the history rather than overwriting prior assessments.
 
-## 10. Tạo evidence bundle khi khai báo incident
+## 10. Creating an Evidence Bundle on Incident Declaration
 
-### 10.1. Bundle ban đầu
+### 10.1. Initial Bundle
 
-Khi tạo incident, tự động đính kèm các link có độ tin cậy cao:
+When creating an incident, automatically attach high-confidence links:
 
 1. Service overview dashboard;
 2. Journey-specific dashboard;
-3. Error/latency log query trong time window;
-4. Representative trace hoặc trace search;
+3. Error/latency log query within the time window;
+4. Representative trace or trace search;
 5. Service map/dependency view;
-6. Recent deployments/config/feature flags;
+6. Recent deployments/configs/feature flags;
 7. Alert payload/fingerprint;
-8. Runbook và owner/on-call reference.
+8. Runbook and owner/on-call reference.
 
-Không nên tự động đính kèm hàng trăm trace hoặc hàng GB log. Chọn representative examples và giữ truy vấn có thể mở rộng.
+Do not automatically attach hundreds of traces or gigabytes of logs. Select representative examples and keep queries expandable.
 
-### 10.2. Bundle phải được cập nhật khi scope thay đổi
+### 10.2. The Bundle Must Be Updated When Scope Changes
 
-Khi incident mở rộng region/service/tenant, thêm evidence phù hợp và ghi thời điểm. Khi mitigation hoặc rollback diễn ra, thêm dashboard before/after, change record và trace sample. Khi incident chuyển monitoring, tạo evidence link cho validation window.
+When the incident expands across regions/services/tenants, add relevant evidence and record the timestamp. When mitigation or rollback occurs, add before/after dashboards, change records, and trace samples. When the incident enters monitoring, create evidence links for the validation window.
 
-### 10.3. Evidence bundle không thay thế source of truth
+### 10.3. The Evidence Bundle Does Not Replace the Source of Truth
 
-Incident system lưu reference và timeline; telemetry backend vẫn là nguồn log/trace/metric gốc. Nếu cần bảo toàn evidence cho postmortem/audit, snapshot/export phải theo retention và legal/security policy, có checksum/metadata và quyền truy cập.
+The incident system stores references and timelines; the telemetry backend remains the authoritative source of raw logs/traces/metrics. If evidence must be preserved for postmortem/audit, snapshots/exports must follow retention and legal/security policies, with checksums/metadata and access controls.
 
-## 11. Thiết kế deep links có thể tái lập
+## 11. Designing Reproducible Deep Links
 
-### 11.1. Dashboard link template
+### 11.1. Dashboard Link Template
 
-Một template khái niệm có thể chứa:
+A conceptual template may contain:
 
 ```text
 dashboard_ref
@@ -390,27 +390,27 @@ dashboard_ref
   + timezone
 ```
 
-Lưu các tham số riêng bên cạnh URL. Khi dashboard platform thay đổi, có thể tái tạo link.
+Store individual parameters alongside the URL. When the dashboard platform changes, links can be regenerated.
 
-### 11.2. Log query reference
+### 11.2. Log Query Reference
 
-Lưu datasource/index/tenant scope; query text hoặc query ID; start/end time; service/version/region filters; result limit/sort order; redaction policy; query author/source và timestamp.
+Store datasource/index/tenant scope; query text or query ID; start/end time; service/version/region filters; result limit/sort order; redaction policy; query author/source; and timestamp.
 
-Nếu query chứa user identifier, hạn chế access và tránh đặt trực tiếp trong URL có thể bị lưu ở browser history/referrer.
+If a query contains user identifiers, restrict access and avoid placing them directly in URLs where they could be saved in browser history or referrers.
 
-### 11.3. Trace reference
+### 11.3. Trace Reference
 
-Lưu trace backend, trace ID, time range, service filters, span status, sampling context và link tới logs. Trace có thể hết retention; với incident nghiêm trọng, cân nhắc evidence snapshot theo policy.
+Store trace backend, trace ID, time range, service filters, span status, sampling context, and link to logs. Traces can expire due to retention; for severe incidents, consider taking an evidence snapshot per policy.
 
-### 11.4. Deployment reference
+### 11.4. Deployment Reference
 
-Lưu change ID, pipeline run, artifact digest, commit SHA, environment/region, rollout phase, effective time và rollback. Không chỉ lưu link tới trang release tổng hợp không thể phân biệt instance nào đã nhận artifact.
+Store change ID, pipeline run, artifact digest, commit SHA, environment/region, rollout phase, effective time, and rollback. Do not store only a link to an aggregate release page that cannot distinguish which instances received the artifact.
 
-## 12. Query mẫu cho điều tra
+## 12. Sample Investigation Queries
 
-Các query dưới đây minh họa cách thu hẹp dữ liệu. Field và syntax phải điều chỉnh theo backend thật.
+The queries below illustrate how to narrow data. Fields and syntax must be adapted to your actual backend.
 
-### 12.1. PromQL: error ratio theo service
+### 12.1. PromQL: Error Ratio by Service
 
 ```promql
 sum(rate(http_server_requests_total{service="checkout-api",status=~"5.."}[5m]))
@@ -418,9 +418,9 @@ sum(rate(http_server_requests_total{service="checkout-api",status=~"5.."}[5m]))
 sum(rate(http_server_requests_total{service="checkout-api"}[5m]))
 ```
 
-Query cần lọc environment/region và xử lý trường hợp denominator bằng 0. Metric names/labels phải theo instrumentation của tổ chức.
+Queries must filter environment/region and handle division by zero. Metric names/labels must match your organization's instrumentation.
 
-### 12.2. LogQL: lỗi theo trace
+### 12.2. LogQL: Errors by Trace
 
 ```logql
 {service_name="checkout-api", environment="production"}
@@ -429,9 +429,9 @@ Query cần lọc environment/region và xử lý trường hợp denominator b�
   | trace_id != ""
 ```
 
-Dùng time range và limit. Nếu log không có trace context, điều tra propagation gap và request correlation.
+Apply a time range and limit. If logs lack trace context, investigate propagation gaps and request correlation.
 
-### 12.3. SQL: change history gần thời điểm incident
+### 12.3. SQL: Change History Near Incident Time
 
 ```sql
 SELECT
@@ -453,49 +453,49 @@ WHERE service_name = :service_name
 ORDER BY effective_at;
 ```
 
-Đây là query đọc trên change catalog giả định. Cần xác minh effective_at phản ánh rollout thực tế và timezone thống nhất; không dùng SQL này để thay đổi deployment state.
+This is a read query against a hypothetical change catalog. Verify that `effective_at` reflects actual rollout and uses a consistent timezone; never use this SQL to mutate deployment state.
 
-## 13. Bảo toàn evidence và retention
+## 13. Evidence Preservation and Retention
 
-### 13.1. Link sống và snapshot có mục đích khác nhau
+### 13.1. Live Links and Snapshots Serve Different Purposes
 
-Link tới dashboard/log/trace giúp điều tra tương tác; snapshot giữ một bản evidence tại thời điểm incident. Snapshot hữu ích khi telemetry có retention ngắn; query/dashboard có thể thay đổi; incident liên quan audit/compliance; cần so sánh trước/sau mitigation; nguồn có nguy cơ bị ghi đè hoặc mất.
+Links to dashboards/logs/traces support interactive investigation; snapshots preserve a point-in-time copy of evidence during an incident. Snapshots are useful when telemetry has short retention; queries/dashboards may change; the incident involves audit/compliance; before/after mitigation comparison is needed; or the source risks being overwritten or lost.
 
-Không snapshot mọi dữ liệu mặc định. Chỉ lưu phần cần thiết theo policy, giảm thiểu dữ liệu nhạy cảm.
+Do not snapshot everything by default. Only store what is required by policy, minimizing sensitive data.
 
-### 13.2. Evidence manifest
+### 13.2. Evidence Manifest
 
-Một manifest nên ghi evidence ID, source system, reference/URI, query/filter, time range, captured_at, checksum nếu có, content/schema version, retention class, classification, access policy, creator và incident ID.
+A manifest should record evidence ID, source system, reference/URI, query/filter, time range, `captured_at`, checksum if available, content/schema version, retention class, classification, access policy, creator, and incident ID.
 
-### 13.3. Immutability và chain of custody
+### 13.3. Immutability and Chain of Custody
 
-Với evidence có ý nghĩa pháp lý/security, giữ bản gốc hoặc snapshot trong kho kiểm soát, hạn chế sửa/xóa, ghi mọi access/export và xác minh checksum. Phân biệt bản gốc, bản đã redacted và bản phân tích. Không chỉnh sửa evidence gốc để “làm sạch” trước khi lưu.
+For legally or security-significant evidence, keep the original or snapshot in a controlled store, restrict modification/deletion, log every access/export, and verify checksums. Distinguish original copies, redacted copies, and analytical copies. Do not edit original evidence to "clean it up" before saving.
 
-### 13.4. Retention và expiry
+### 13.4. Retention and Expiry
 
-Link có thể hết hạn do backend retention hoặc permission. Incident record nên thể hiện link health/expiry, retention class và evidence owner. Khi incident kéo dài hơn telemetry retention, cần snapshot đúng policy trước khi nguồn tự xóa.
+Links may expire due to backend retention or permissions. Incident records should display link health/expiry, retention class, and evidence owner. When an incident lasts longer than telemetry retention, snapshot according to policy before the source auto-deletes.
 
-## 14. Security, privacy và access control
+## 14. Security, Privacy, and Access Control
 
-### 14.1. Least privilege và audience
+### 14.1. Least Privilege and Audience
 
-Incident responders cần truy cập nhanh, nhưng không phải ai trong bridge cũng được đọc mọi log/trace. Áp dụng role theo incident role, service/domain, data classification và environment. Có break-glass access theo quy trình, thời hạn và audit.
+Incident responders need fast access, but not everyone in the bridge should read every log/trace. Enforce roles by incident role, service/domain, data classification, and environment. Provide break-glass access with process, expiry, and auditing.
 
-### 14.2. PII và secret redaction
+### 14.2. PII and Secret Redaction
 
-Trước khi đưa evidence vào incident record, redact access token, cookie, password, API key; hạn chế email, phone, address, customer payload; dùng pseudonymous tenant/customer reference khi đủ; tránh query URL chứa thông tin nhạy cảm; kiểm tra trace attributes và baggage; giới hạn export/download và retention.
+Before placing evidence into an incident record, redact access tokens, cookies, passwords, and API keys; restrict emails, phones, addresses, and customer payloads; use pseudonymous tenant/customer references when sufficient; avoid query URLs containing sensitive data; inspect trace attributes and baggage; and limit exports/downloads and retention.
 
-### 14.3. Link validation
+### 14.3. Link Validation
 
-Không tự động mở URL từ alert payload mà chưa xác thực domain/allowlist. Chặn link giả mạo, redirect ra ngoài hoặc link chứa credential. Ưu tiên internal resource ID được resolver đáng tin cậy chuyển thành URL.
+Do not automatically open URLs from alert payloads without verifying the domain/allowlist. Block spoofed links, external redirects, or links containing credentials. Prefer internal resource IDs resolved into URLs by a trusted resolver.
 
-### 14.4. Audit access
+### 14.4. Access Auditing
 
-Ghi actor, incident ID, evidence ID, action (view/export/share), timestamp, purpose và result theo policy. Việc mở evidence trong incident không nên tạo quyền truy cập vĩnh viễn.
+Log actor, incident ID, evidence ID, action (view/export/share), timestamp, purpose, and result per policy. Viewing evidence during an incident should not grant permanent access.
 
-## 15. Automation workflow: enrich incident với evidence
+## 15. Automation Workflow: Enriching Incidents with Evidence
 
-### 15.1. Luồng enrichment
+### 15.1. Enrichment Flow
 
 ```mermaid
 sequenceDiagram
@@ -514,73 +514,73 @@ sequenceDiagram
     I->>I: Record source, timestamp and access class
 ```
 
-Enrichment có thể chạy sau incident creation để tránh chặn paging. Nếu enrichment lỗi, incident vẫn phải được tạo và người trực phải thấy trạng thái evidence_enrichment_pending.
+Enrichment can run after incident creation to avoid blocking paging. If enrichment fails, the incident must still be created and responders must see the `evidence_enrichment_pending` status.
 
-### 15.2. Idempotency và refresh
+### 15.2. Idempotency and Refresh
 
-Dùng incident ID + evidence type + query fingerprint + time window làm khóa cập nhật phù hợp. Refresh link khi scope/time window đổi; không tạo link duplicate mỗi lần alert lặp. Giữ lịch sử bundle và timestamp cập nhật.
+Use `incident ID + evidence type + query fingerprint + time window` as an appropriate update key. Refresh links when scope/time window changes; do not create duplicate links on repeated alerts. Preserve bundle history and update timestamps.
 
-### 15.3. Không để enrichment làm nghẽn paging
+### 15.3. Do Not Let Enrichment Block Paging
 
-Paging là critical path; dashboard/log/trace enrichment thường có thể chạy async. Đặt timeout cho từng connector, concurrency limit và circuit breaker. Nếu telemetry backend chậm, vẫn dispatch page với context tối thiểu và báo link enrichment pending.
+Paging is the critical path; dashboard/log/trace enrichment can usually run asynchronously. Set per-connector timeouts, concurrency limits, and circuit breakers. If the telemetry backend is slow, still dispatch the page with minimal context and report link enrichment as pending.
 
-## 16. Failure modes khi liên kết evidence
+## 16. Failure Modes When Linking Evidence
 
-| Failure | Triệu chứng | Cách xử lý |
+| Failure | Symptom | Handling |
 |---|---|---|
-| Clock skew | Log/trace/change lệch thứ tự | Ghi source timestamp, ingestion time, clock confidence |
-| Missing trace context | Không nối được service spans | Kiểm tra propagation, tạo request/business correlation |
-| Sampling gap | Không tìm thấy trace lỗi | Ghi sampling policy; dùng logs/metrics khác |
-| Stale dashboard | Panel phẳng hoặc chậm | Hiển thị last sample/ingestion freshness |
-| Link expiry | 404/permission denied | Lưu stable reference/query và evidence snapshot theo policy |
-| Wrong environment | Link mở staging thay vì production | Validate service/environment/region labels |
-| High-cardinality query | Query quá chậm hoặc tốn tài nguyên | Narrow scope, limit, pre-aggregate |
-| Deployment timestamp ambiguity | Change time không khớp effective rollout | Lấy runtime version/rollout phase |
-| Access denied | Responder không xem được evidence | Role-based resolver và break-glass audit |
-| Sensitive payload | PII/secret lộ trong URL/log | Redaction, link to controlled store, revoke/rotate nếu cần |
-| Enrichment backend outage | Incident thiếu evidence links | Async retry, fallback context và visible pending state |
+| Clock skew | Logs/traces/changes out of order | Record source timestamp, ingestion time, clock confidence |
+| Missing trace context | Cannot connect service spans | Check propagation, create request/business correlation |
+| Sampling gap | Error traces not found | Document sampling policy; use other logs/metrics |
+| Stale dashboard | Flat or delayed panels | Display last sample/ingestion freshness |
+| Link expiry | 404/permission denied | Store stable reference/query and evidence snapshot per policy |
+| Wrong environment | Link opens staging instead of production | Validate service/environment/region labels |
+| High-cardinality query | Query too slow or resource-heavy | Narrow scope, limit, pre-aggregate |
+| Deployment timestamp ambiguity | Change time does not match effective rollout | Capture runtime version/rollout phase |
+| Access denied | Responder cannot view evidence | Role-based resolver and break-glass audit |
+| Sensitive payload | PII/secrets exposed in URL/log | Redaction, link to controlled store, revoke/rotate if needed |
+| Enrichment backend outage | Incident lacks evidence links | Async retry, fallback context, and visible pending state |
 
-Không biến evidence enrichment failure thành incident creation failure. Nhưng nếu evidence cần thiết cho security/data incident, phải có escalation để khôi phục khả năng truy cập.
+Do not turn an evidence enrichment failure into an incident creation failure. However, if evidence is essential for a security/data incident, escalate to restore access.
 
-## 17. Đánh giá chất lượng evidence
+## 17. Evaluating Evidence Quality
 
-### 17.1. Sáu thuộc tính
+### 17.1. Six Attributes
 
-- **Relevant:** liên quan đúng service, symptom và hypothesis;
-- **Time-aligned:** nằm trong time window và timezone đã xác định;
-- **Traceable:** có source, ID, creator và timestamp;
-- **Reproducible:** query/filter đủ để mở lại hoặc tái tạo;
-- **Fresh/complete enough:** telemetry có coverage và freshness được hiểu;
-- **Protected:** quyền, redaction, retention và audit phù hợp.
+- **Relevant:** matches the right service, symptom, and hypothesis;
+- **Time-aligned:** falls within the defined time window and timezone;
+- **Traceable:** has source, ID, creator, and timestamp;
+- **Reproducible:** query/filters are sufficient to reopen or regenerate;
+- **Fresh/complete enough:** telemetry coverage and freshness are understood;
+- **Protected:** appropriate permissions, redaction, retention, and audit.
 
-### 17.2. Confidence không đến từ số lượng link
+### 17.2. Confidence Does Not Come from Link Quantity
 
-Mười dashboard không liên quan không tốt hơn một dashboard đúng scope. Một trace mẫu có thể hữu ích nhưng không đại diện cho toàn bộ traffic nếu sampling bias. Một deployment link gần thời điểm incident chỉ hỗ trợ giả thuyết, không tự chứng minh causality.
+Ten irrelevant dashboards are worse than one properly scoped dashboard. A sample trace can be helpful, but it may not represent all traffic if sampling bias exists. A deployment link near the incident start only supports a hypothesis; it does not prove causality on its own.
 
-### 17.3. Evidence gap cần được ghi thành công việc
+### 17.3. Evidence Gaps Must Be Recorded as Action Items
 
-Nếu thiếu trace context, service owner, change history hoặc log retention, tạo action có owner và deadline. Không lấp gap bằng suy đoán.
+If trace context, service owner, change history, or log retention is missing, create an action item with an owner and deadline. Do not fill gaps with guesswork.
 
-## 18. Chỉ số vận hành cho evidence correlation
+## 18. Operational Metrics for Evidence Correlation
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| **Evidence bundle coverage** | Tỷ lệ incident có đủ loại evidence bắt buộc | Theo severity/service tier |
-| **Link open success** | Link mở đúng resource và filter | Phân biệt lỗi auth với link sai |
-| **Context enrichment latency** | Thời gian thêm context vào incident | Không làm chậm paging critical path |
-| **Trace correlation coverage** | Tỷ lệ request quan trọng có trace context | Theo service/journey |
-| **Log correlation coverage** | Tỷ lệ error log có trace/request/service fields | Phát hiện instrumentation gaps |
-| **Change attribution coverage** | Tỷ lệ service có deployment/config history liên kết | Bao gồm config/flag/schema/infra |
-| **Evidence freshness** | Độ trễ từ event tới telemetry queryable | Phân biệt ingest delay với service recovery |
-| **Expired evidence rate** | Link hết hạn khi incident/postmortem cần dùng | Cải thiện retention/snapshot policy |
-| **Sensitive data findings** | Evidence có PII/secret ngoài policy | Theo dõi redaction controls |
-| **Time-to-first-useful-context** | Thời gian responder mở được evidence có ích đầu tiên | Đánh giá trải nghiệm điều tra |
+| **Evidence bundle coverage** | Percentage of incidents with required evidence types | Segmented by severity/service tier |
+| **Link open success** | Links open the correct resource and filters | Distinguish auth errors from broken links |
+| **Context enrichment latency** | Time to attach context to an incident | Must not slow down paging critical path |
+| **Trace correlation coverage** | Percentage of key requests with trace context | By service/journey |
+| **Log correlation coverage** | Percentage of error logs with trace/request/service fields | Identify instrumentation gaps |
+| **Change attribution coverage** | Percentage of services with linked deployment/config history | Includes config/flag/schema/infra |
+| **Evidence freshness** | Delay from event to queryable telemetry | Distinguish ingest delay from service recovery |
+| **Expired evidence rate** | Links expired when needed for incident/postmortem | Improve retention/snapshot policies |
+| **Sensitive data findings** | Evidence containing PII/secrets outside policy | Monitor redaction controls |
+| **Time-to-first-useful-context** | Time until responder opens first useful evidence | Evaluate investigation experience |
 
-Không tối ưu coverage bằng cách tạo link rỗng hoặc gắn dashboard chung. Chất lượng link và khả năng sử dụng mới là mục tiêu.
+Do not optimize coverage by generating empty links or attaching generic dashboards. Link quality and usability are the real goals.
 
-## 19. Mẫu evidence bundle cho incident
+## 19. Sample Evidence Bundle for an Incident
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 incident_id: INC-EXAMPLE-042
@@ -637,9 +637,9 @@ evidence_owner: incident-scribe
 last_refreshed_at: "2026-12-01T10:25:00Z"
 ```
 
-Trong hồ sơ thật, reference phải resolve được, filter phải tương ứng nguồn, thời gian phải có timezone và access class phải được enforcement.
+In a real record, references must be resolvable, filters must match the source, timestamps must include timezones, and access classes must be enforced.
 
-## 20. Mã giả tạo evidence links
+## 20. Pseudocode for Generating Evidence Links
 
 ```text
 incident = load_incident(incident_id)
@@ -663,113 +663,113 @@ for ref in dashboard_refs + log_refs + trace_refs + change_refs:
 record_enrichment_status_and_source_versions(incident)
 ```
 
-Mã giả mô tả logic, không phải code production. Mỗi connector cần timeout, retry, idempotency, permission check, audit và fallback.
+The pseudocode illustrates logic, not production code. Each connector needs timeouts, retries, idempotency, permission checks, auditing, and fallbacks.
 
-## 21. Tám tình huống luyện tập
+## 21. Eight Practice Scenarios
 
-### Tình huống A — Dashboard link mở sai region
+### Scenario A — Dashboard Link Opens Wrong Region
 
-**Quan sát:** Incident ở ap-southeast nhưng link mặc định mở dashboard us-east.
+**Observation:** Incident is in `ap-southeast`, but the default link opens the `us-east` dashboard.
 
-**Xử lý:** Kiểm tra filter/variable, service identity và region mapping; sửa evidence reference có audit; giữ link cũ trong timeline nếu đã được dùng để đưa ra quyết định.
+**Handling:** Inspect filters/variables, service identity, and region mapping; update the evidence reference with auditing; preserve the old link in the timeline if it was used to make decisions.
 
-### Tình huống B — Log có lỗi nhưng không có trace ID
+### Scenario B — Logs Show Errors Without Trace ID
 
-**Quan sát:** Error logs có request ID nhưng trace backend không tìm thấy trace.
+**Observation:** Error logs contain a request ID, but the trace backend finds no trace.
 
-**Xử lý:** Xác minh sampling và propagation; tìm bằng request/business ID; ghi instrumentation gap thay vì kết luận request không tồn tại.
+**Handling:** Verify sampling and propagation; search using request/business ID; log an instrumentation gap instead of concluding the request did not exist.
 
-### Tình huống C — Trace cho thấy downstream chậm
+### Scenario C — Trace Shows Downstream Slowness
 
-**Quan sát:** Checkout span chờ payment dependency, nhưng không rõ deployment nào liên quan.
+**Observation:** Checkout span is waiting on the payment dependency, but it is unclear which deployment is related.
 
-**Xử lý:** Mở trace/service graph, so effective rollout theo region, kiểm tra version runtime và provider metrics. Ghi deployment là hypothesis tới khi có bằng chứng cơ chế.
+**Handling:** Open trace/service graph, compare effective rollout by region, and inspect runtime version and provider metrics. Record the deployment as a hypothesis until mechanism evidence is found.
 
-### Tình huống D — Link telemetry hết hạn giữa incident
+### Scenario D — Telemetry Link Expires Mid-Incident
 
-**Quan sát:** Incident kéo dài qua thời gian retention của trace backend.
+**Observation:** Incident outlasts the trace backend retention window.
 
-**Xử lý:** Snapshot evidence cần thiết theo policy, giữ manifest/checksum/access metadata; không tải toàn bộ trace store.
+**Handling:** Snapshot required evidence per policy, keeping manifest/checksum/access metadata; do not export the entire trace store.
 
-### Tình huống E — Enrichment làm chậm paging
+### Scenario E — Enrichment Slows Down Paging
 
-**Quan sát:** Incident creation chờ dashboard và release catalog trả lời, khiến page trễ.
+**Observation:** Incident creation waits for dashboard and release catalog responses, delaying the page.
 
-**Xử lý:** Dispatch page bằng context tối thiểu; chạy enrichment async; hiển thị pending và retry theo timeout.
+**Handling:** Dispatch the page with minimal context; run enrichment asynchronously; display `pending` and retry within timeouts.
 
-### Tình huống F — Alert payload chứa PII
+### Scenario F — Alert Payload Contains PII
 
-**Quan sát:** URL query chứa email và customer token được copy vào incident record.
+**Observation:** URL query containing an email and customer token is copied into the incident record.
 
-**Xử lý:** Redact, hạn chế access, đánh giá exposure theo security policy, revoke/rotate credential nếu cần; cập nhật gateway filter.
+**Handling:** Redact, restrict access, assess exposure per security policy, revoke/rotate credentials if needed; update gateway filters.
 
-### Tình huống G — Deployment gần incident nhưng không phải nguyên nhân
+### Scenario G — Deployment Near Incident Time Is Not the Cause
 
-**Quan sát:** Rollout vừa xong; trace cho thấy lỗi DNS ở dependency khác.
+**Observation:** Rollout just completed; traces show DNS errors in another dependency.
 
-**Xử lý:** Ghi giả thuyết deployment đã bị bác bỏ bằng evidence; liên kết DNS change/telemetry; không quy kết theo thời gian đơn thuần.
+**Handling:** Record the deployment hypothesis as refuted by evidence; link DNS changes/telemetry; do not attribute causality by timing alone.
 
-### Tình huống H — Dashboard phẳng vì telemetry ngừng ingest
+### Scenario H — Dashboard Flatlines Because Telemetry Stopped Ingesting
 
-**Quan sát:** Error graph về 0 đồng thời last sample đã cũ.
+**Observation:** Error graph drops to zero while the last sample timestamp is stale.
 
-**Xử lý:** Kiểm tra ingestion health, monitor-of-monitoring và raw source; đánh dấu dashboard stale; không dùng graph phẳng làm bằng chứng recovery.
+**Handling:** Check ingestion health, monitor-of-monitoring, and raw sources; mark the dashboard stale; do not use a flat graph as evidence of recovery.
 
-## 22. Diễn tập và postmortem
+## 22. Drills and Postmortems
 
-### 22.1. Sáu bài tabletop
+### 22.1. Six Tabletop Exercises
 
-**Bài tập A — Incident thiếu time window.** Nhóm nhận log, trace và deployment timestamp không đồng bộ; phải lập canonical timeline và ghi clock confidence.
+**Exercise A — Incident missing a time window.** The team receives unsynchronized log, trace, and deployment timestamps; they must build a canonical timeline and record clock confidence.
 
-**Bài tập B — Một incident có nhiều region.** Nhóm tạo dashboard/log/trace links riêng theo region, giữ một incident ID và xác định thời điểm rollout thực tế.
+**Exercise B — Multi-region incident.** The team creates separate dashboard/log/trace links per region while maintaining one incident ID and determining actual rollout times.
 
-**Bài tập C — Trace sampling bỏ mất lỗi.** Nhóm dùng logs, metrics và request IDs để điều tra; ghi rõ sampling gap.
+**Exercise C — Trace sampling misses errors.** The team uses logs, metrics, and request IDs to investigate; clearly documents the sampling gap.
 
-**Bài tập D — Deployment gần incident.** Nhóm kiểm tra runtime version, rollout phase, unaffected instances và rollback outcome trước khi kết luận causality.
+**Exercise D — Deployment near incident start.** The team checks runtime versions, rollout phases, unaffected instances, and rollback outcomes before concluding causality.
 
-**Bài tập E — Evidence link chứa PII.** Nhóm redaction, access control, audit và cách giữ evidence an toàn.
+**Exercise E — Evidence link contains PII.** The team handles redaction, access control, auditing, and safe evidence retention.
 
-**Bài tập F — Telemetry backend unavailable.** Nhóm tiếp tục paging/incident creation với context tối thiểu, buffer enrichment và tạo evidence gap action.
+**Exercise F — Telemetry backend unavailable.** The team continues paging/incident creation with minimal context, buffers enrichment, and creates an evidence gap action item.
 
-### 22.2. Câu hỏi postmortem
+### 22.2. Postmortem Questions
 
-- Incident record có canonical time window và timezone không?
-- Dashboard links có đúng service/environment/region và filter không?
-- Logs có service/version/trace/request fields ổn định không?
-- Trace context có propagate qua HTTP và async boundaries?
-- Sampling policy có làm thiếu evidence đại diện?
-- Deployment history có config/flag/schema/infra changes và effective time?
-- Correlation link có bị hiểu nhầm là causality?
-- Evidence bundle có source, creator, timestamp, query và access class?
-- Telemetry freshness/retention có được thể hiện?
-- PII/secrets có bị lộ qua query, baggage hoặc incident ticket?
-- Enrichment có làm chậm page critical path?
-- Link expiry và evidence snapshot có được xử lý trước khi postmortem?
+- Did the incident record have a canonical time window and timezone?
+- Did dashboard links point to the right service/environment/region and filters?
+- Did logs have stable service/version/trace/request fields?
+- Did trace context propagate across HTTP and async boundaries?
+- Did sampling policies cause missing representative evidence?
+- Did deployment history include config/flag/schema/infra changes and effective times?
+- Were correlation links mistaken for causality?
+- Did the evidence bundle include source, creator, timestamp, query, and access class?
+- Was telemetry freshness/retention clearly indicated?
+- Were PII/secrets exposed via queries, baggage, or incident tickets?
+- Did enrichment slow down the paging critical path?
+- Were link expiry and evidence snapshots handled before the postmortem?
 
-Hành động cải tiến nên có owner, deadline và tiêu chí nghiệm thu: semantic conventions, trace propagation, service catalog/change catalog, dashboard deep links, incident evidence API, query templates, retention/snapshot policy, redaction/access controls và test failure injection. Tập trung cải thiện hệ thống và khả năng quan sát, không quy lỗi cho cá nhân.
+Improvement actions should have an owner, deadline, and acceptance criteria: semantic conventions, trace propagation, service/change catalogs, dashboard deep links, incident evidence APIs, query templates, retention/snapshot policies, redaction/access controls, and failure-injection tests. Focus on improving systems and observability, not blaming individuals.
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- [ ] Incident có canonical time window, timezone và source timestamps.
-- [ ] Mỗi evidence link có service, environment, region, filter và time range.
-- [ ] Dashboard bao phủ service, user journey, dependency, data và change context.
-- [ ] Dashboard thể hiện last sample/ingestion freshness.
-- [ ] Logs có structured fields, service version, request/trace correlation và redaction.
-- [ ] Query logs có scope, limit, datasource và time range.
-- [ ] Trace context propagate qua sync/async boundaries theo policy.
-- [ ] Trace sampling/retention được hiểu và ghi trong evidence.
-- [ ] Deployment history gồm code, config, feature flag, schema và infrastructure changes.
-- [ ] Runtime effective time được xác minh; pipeline success không thay thế runtime evidence.
-- [ ] Correlation ID được phân biệt với causality.
-- [ ] Timeline tách observation, action, decision và outcome.
-- [ ] Evidence bundle có source, reference, query, captured_at, access class và owner.
-- [ ] Evidence snapshot/manifest/checksum được lưu theo retention/legal policy.
-- [ ] Link được validate domain, scope, permission và expiry.
-- [ ] PII/secrets được redacted; trace baggage không chứa dữ liệu nhạy cảm.
-- [ ] Enrichment chạy async và không chặn paging critical path.
-- [ ] Connector có timeout, retry, idempotency, circuit breaker và fallback.
-- [ ] Evidence gaps có owner, deadline và escalation.
-- [ ] Dashboard, log, trace và deployment links được thử trong tabletop/canary.
-- [ ] Postmortem dùng evidence có thể tái lập và giữ lại giả thuyết đã bị bác bỏ.
+- [ ] Incident has a canonical time window, timezone, and source timestamps.
+- [ ] Every evidence link includes service, environment, region, filters, and time range.
+- [ ] Dashboards cover service, user journey, dependency, data, and change contexts.
+- [ ] Dashboards display last sample/ingestion freshness.
+- [ ] Logs include structured fields, service version, request/trace correlation, and redaction.
+- [ ] Log queries have scope, limits, datasource, and time range.
+- [ ] Trace context propagates across sync/async boundaries per policy.
+- [ ] Trace sampling/retention is understood and documented in evidence.
+- [ ] Deployment history covers code, config, feature flags, schemas, and infrastructure changes.
+- [ ] Runtime effective time is verified; pipeline success does not replace runtime evidence.
+- [ ] Correlation IDs are distinguished from causality.
+- [ ] Timeline separates observation, action, decision, and outcome.
+- [ ] Evidence bundle includes source, reference, query, `captured_at`, access class, and owner.
+- [ ] Evidence snapshots/manifests/checksums are stored per retention/legal policy.
+- [ ] Links are validated for domain, scope, permissions, and expiry.
+- [ ] PII/secrets are redacted; trace baggage contains no sensitive data.
+- [ ] Enrichment runs asynchronously and does not block the paging critical path.
+- [ ] Connectors have timeouts, retries, idempotency, circuit breakers, and fallbacks.
+- [ ] Evidence gaps have owners, deadlines, and escalation paths.
+- [ ] Dashboard, log, trace, and deployment links are tested in tabletop/canary runs.
+- [ ] Postmortems use reproducible evidence and preserve refuted hypotheses.
 
-**Ghi nhớ:** Liên kết incident với dashboard, logs, traces và deployment history là tạo một đường đi có thể kiểm chứng từ **triệu chứng → phạm vi → hành vi request → thay đổi → quyết định → kết quả**. Chuẩn hóa thời gian và context, giữ link đúng scope, ghi rõ sampling/freshness, bảo vệ dữ liệu và bảo toàn evidence. Link tốt giúp responder điều tra nhanh; evidence có nguồn gốc, giới hạn và lịch sử mới giúp tổ chức học được điều gì thực sự đã xảy ra.
+**Remember:** Linking incidents with dashboards, logs, traces, and deployment history creates a verifiable path from **symptom → scope → request behavior → change → decision → outcome**. Standardize time and context, keep links properly scoped, document sampling/freshness, protect data, and preserve evidence. Good links help responders investigate quickly; evidence with provenance, known limits, and history is what enables an organization to learn what truly happened.

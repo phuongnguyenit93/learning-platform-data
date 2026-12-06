@@ -1,21 +1,21 @@
-# Đánh giá giải pháp bằng kiểm thử, dashboard và runbook
+# Evaluating Solutions with Tests, Dashboards, and Runbooks
 
-Một hệ thống Kafka chỉ được xem là sẵn sàng khi vừa xử lý đúng dữ liệu, vừa đáp ứng mục tiêu hiệu năng và có thể vận hành khi xảy ra sự cố. Bài thực hành này hướng dẫn đánh giá một luồng event streaming từ producer đến consumer bằng bộ kiểm thử có thể lặp lại, dashboard quan sát broker và ứng dụng, cùng runbook xử lý các tình huống thường gặp.
+A Kafka system is considered production-ready only when it both processes data accurately and meets performance targets while remaining operable during incidents. This hands-on lab guides you through evaluating an event streaming pipeline from producer to consumer using repeatable tests, broker and application observability dashboards, and runbooks for common operational scenarios.
 
-Người học sẽ xây dựng một bộ tiêu chí đo lường, chạy tải chuẩn, kiểm tra tính đúng đắn và khả năng phục hồi, đọc các chỉ số trên dashboard, sau đó diễn tập một số cảnh báo. Các ngưỡng trong bài là ví dụ để tổ chức thí nghiệm; khi triển khai thực tế, nhóm phải xác định ngưỡng theo SLO, tải dự kiến, cấu hình cụm và mức độ quan trọng của nghiệp vụ.
+You will define a measurement criteria suite, run baseline load tests, verify data correctness and resilience, interpret dashboard metrics, and rehearse several alerts. Thresholds in this guide are illustrative for structuring experiments; in real deployments, teams must set thresholds based on SLOs, expected load, cluster configuration, and business criticality.
 
-## 1. Mục tiêu và kiến trúc đánh giá
+## 1. Objectives and Evaluation Architecture
 
-Sau bài thực hành, người học có thể:
+After completing this lab, you will be able to:
 
-- Viết test plan có đầu vào, điều kiện chạy, phép đo và tiêu chí đạt rõ ràng.
-- Đo throughput, latency, consumer lag, tỷ lệ lỗi và tính đúng đắn của dữ liệu.
-- Phân biệt chỉ số của producer, broker, consumer và ứng dụng nghiệp vụ.
-- Tạo dashboard theo dõi sức khỏe cụm, tiến độ xử lý và chất lượng dịch vụ.
-- Định nghĩa cảnh báo có hành động tiếp theo và viết runbook cho từng tình huống.
-- Đánh giá kết quả trước/sau khi thay đổi partition, batch, compression hoặc concurrency.
+- Write a test plan with clear inputs, test conditions, measurements, and pass criteria.
+- Measure throughput, latency, consumer lag, error rates, and data correctness.
+- Distinguish producer, broker, consumer, and business application metrics.
+- Build dashboards tracking cluster health, processing progress, and service quality.
+- Define actionable alerts and write runbooks for each failure scenario.
+- Evaluate before/after outcomes when changing partitions, batching, compression, or concurrency.
 
-Luồng mẫu dùng topic `orders-evaluation`, producer phát sự kiện đơn hàng, consumer group `order-projection-v1` cập nhật read model và hệ thống giám sát thu thập metric từ Kafka cùng ứng dụng.
+The sample stream uses topic `orders-evaluation`, a producer emitting order events, consumer group `order-projection-v1` updating a read model, and a monitoring stack collecting metrics from Kafka and the application.
 
 ```mermaid
 flowchart LR
@@ -30,21 +30,21 @@ flowchart LR
     A --> R[Runbook / On-call]
 ```
 
-Các lớp cần đánh giá:
+Layers to evaluate:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ phép đo |
+| Layer | Question to answer | Example measurements |
 | --- | --- | --- |
-| Producer | Có gửi đủ sự kiện, đúng tốc độ và đúng độ tin cậy không? | Records/s, request latency, retry, error rate |
-| Broker/topic | Cụm có nhận và lưu dữ liệu ổn định không? | Bytes in/out, request handler idle, under-replicated partitions |
-| Consumer | Group có theo kịp luồng sự kiện không? | Records consumed/s, lag, rebalance, commit latency |
-| Ứng dụng đích | Sự kiện có được xử lý đúng và kịp thời không? | End-to-end latency, lỗi nghiệp vụ, thời gian ghi DB |
-| Vận hành | Có phát hiện và phục hồi sự cố trong mục tiêu không? | Alert duration, thời gian nhận biết, thời gian khôi phục |
+| Producer | Is it sending enough events at the target rate and reliability? | Records/s, request latency, retries, error rate |
+| Broker/topic | Is the cluster accepting and storing data steadily? | Bytes in/out, request handler idle, under-replicated partitions |
+| Consumer | Is the group keeping up with the event stream? | Records consumed/s, lag, rebalances, commit latency |
+| Target application | Are events processed accurately and promptly? | End-to-end latency, business errors, DB write duration |
+| Operations | Are incidents detected and recovered within targets? | Alert duration, time to detect, time to recover |
 
-## 2. Chuẩn bị môi trường và dữ liệu thử
+## 2. Prepare the Environment and Test Data
 
-Sử dụng một Kafka cluster dành riêng cho thực hành. Có thể dùng môi trường local một broker để chạy kiểm thử chức năng và tải cơ bản. Các bài thử replication/failover cần cụm nhiều broker; không thể kết luận khả năng chịu lỗi replication từ một broker duy nhất.
+Use a Kafka cluster dedicated to practice. A single-broker local environment suffices for functional and basic load testing. Replication/failover tests require a multi-broker cluster; replication fault tolerance cannot be concluded from a single broker.
 
-Tạo topic với sáu partition:
+Create a topic with six partitions:
 
 ```bash
 bin/kafka-topics.sh \
@@ -55,43 +55,43 @@ bin/kafka-topics.sh \
   --replication-factor 1
 ```
 
-Với cụm ba broker, có thể tạo topic kiểm thử replication riêng với replication factor `3`. Nếu cấu hình `min.insync.replicas=2`, producer dùng `acks=all` chỉ nhận ghi thành công khi đủ số replica trong ISR theo điều kiện của broker. Hãy xác nhận cấu hình thực tế bằng `kafka-configs --describe` và `kafka-topics --describe`; không áp dụng cấu hình chịu lỗi của cụm nhiều broker vào local một broker.
+With a three-broker cluster, you can create a separate replication test topic with replication factor `3`. With `min.insync.replicas=2`, producers using `acks=all` succeed only when enough replicas remain in the ISR per broker conditions. Verify actual settings via `kafka-configs --describe` and `kafka-topics --describe`; do not apply multi-broker fault-tolerance configurations to a single local broker.
 
-Chọn một group ID cố định cho toàn bộ lần đo, ví dụ `order-projection-v1`. Ghi lại phiên bản Kafka broker/client, số broker, số partition, replication factor, `min.insync.replicas`, cấu hình producer/consumer, kích thước message, số lượng key, cấu hình máy và trạng thái hệ thống đích. Nếu các lần chạy dùng môi trường hoặc cấu hình khác nhau, kết quả sẽ khó so sánh.
+Pick a fixed group ID across all test runs, such as `order-projection-v1`. Record the Kafka broker/client versions, broker count, partition count, replication factor, `min.insync.replicas`, producer/consumer configs, message size, key count, machine specs, and target system state. If runs differ in environment or settings, results become hard to compare.
 
-Nên tạo dữ liệu thử có ID duy nhất và phân bố key đại diện cho thực tế. Nếu mọi bản ghi dùng cùng một key, tất cả bản ghi có thể tập trung vào một partition và làm sai lệch kết quả song song. Nếu nghiệp vụ cần ordering theo đơn hàng, dùng `orderId` làm key và xác minh thứ tự trong từng key.
+Generate test data with unique IDs and a realistic key distribution. If every record uses the same key, all records may land on a single partition and skew parallelism results. If business logic requires per-order ordering, use `orderId` as the key and verify ordering per key.
 
-## 3. Xây dựng test plan và tiêu chí đạt
+## 3. Build a Test Plan and Pass Criteria
 
-Trước khi chạy tải, ghi rõ giả thuyết cần kiểm tra. Ví dụ: với sáu partition và ba consumer instance, hệ thống xử lý được ít nhất mức tải mục tiêu trong khi p95 end-to-end latency, lag và tỷ lệ lỗi vẫn nằm trong SLO.
+Before running load, state the hypothesis to test. For example: with six partitions and three consumer instances, the system sustains at least the target throughput while p95 end-to-end latency, lag, and error rates stay within SLOs.
 
-Mỗi lần thử cần có các thông tin sau:
+Each test run must capture:
 
-1. **Mục tiêu:** kiểm tra throughput, latency, độ tin cậy, scale-out hay phục hồi.
-2. **Điều kiện:** phiên bản, cấu hình, dữ liệu, thời gian warm-up và thời gian đo.
-3. **Tải:** số message, kích thước message, tốc độ phát, phân bố key và thời gian chạy.
-4. **Quan sát:** metric producer, broker, consumer, ứng dụng và hệ thống đích.
-5. **Kết quả:** số lượng gửi/nhận, p50/p95/p99, lag, lỗi, rebalance và tài nguyên.
-6. **Kết luận:** đạt/không đạt, nguyên nhân, giới hạn và thay đổi tiếp theo.
+1. **Objective:** testing throughput, latency, reliability, scale-out, or recovery.
+2. **Conditions:** versions, configs, dataset, warm-up period, and measurement window.
+3. **Load:** message count, message size, send rate, key distribution, and run duration.
+4. **Observations:** producer, broker, consumer, application, and target system metrics.
+5. **Results:** sent/received counts, p50/p95/p99, lag, errors, rebalances, and resource usage.
+6. **Conclusion:** pass/fail, root causes, bottlenecks, and next adjustments.
 
-Ví dụ bảng tiêu chí. Thay các con số minh họa bằng SLO của dịch vụ trước khi dùng cho production.
+Example criteria table. Replace illustrative figures with your service SLOs before using in production.
 
-| Chỉ tiêu | Mục tiêu minh họa | Cách xác minh |
+| Criterion | Illustrative target | How to verify |
 | --- | --- | --- |
-| Tính đầy đủ | Số event duy nhất được xử lý bằng số event hợp lệ đã phát | Đối chiếu ID nguồn với read model hoặc kết quả audit |
-| Tính lặp | Không tạo tác động nghiệp vụ trùng khi chạy lại event | Kiểm tra unique key/idempotency và bản ghi trùng |
-| Ordering | Event cùng key giữ thứ tự yêu cầu | So sánh sequence number theo key |
-| Throughput | Đạt tải mục tiêu liên tục trong thời gian đo | Producer/consumer records per second |
-| End-to-end latency | p95 và p99 dưới ngưỡng SLO | Timestamp phát và timestamp hoàn tất xử lý |
-| Consumer lag | Không tăng liên tục; trở về mức bình thường sau đợt tải | Lag theo partition và tốc độ giảm lag |
-| Độ tin cậy | Không có lỗi ghi/đọc ngoài mức cho phép | Producer errors, consumer exceptions, DLT |
-| Sức khỏe cụm | Không có offline partition; ISR ổn định | Broker/replica metrics và mô tả topic |
+| Completeness | Unique events processed equal valid events emitted | Cross-check source IDs against read model or audit logs |
+| Deduplication | No duplicate business effects when re-running events | Check unique keys/idempotency and duplicate rows |
+| Ordering | Events with the same key maintain required order | Compare sequence numbers per key |
+| Throughput | Sustains target load over the measurement window | Producer/consumer records per second |
+| End-to-end latency | p95 and p99 below SLO thresholds | Emission timestamp vs. processing completion timestamp |
+| Consumer lag | Does not climb continuously; returns to normal after bursts | Per-partition lag and lag drain rate |
+| Reliability | No write/read errors beyond allowed thresholds | Producer errors, consumer exceptions, DLT |
+| Cluster health | Zero offline partitions; stable ISR | Broker/replica metrics and topic descriptions |
 
-Không lấy một lần chạy làm kết luận. Chạy warm-up, đo ít nhất ba lượt với cùng cấu hình và so sánh median cùng độ phân tán. Ghi nhận cả kết quả xấu nhất nếu nó có ý nghĩa đối với SLO.
+Never draw conclusions from a single run. Warm up first, measure at least three runs under the same configuration, and compare median and variance. Record the worst-case run as well if it is significant to your SLOs.
 
-## 4. Kiểm thử throughput và latency của producer
+## 4. Test Producer Throughput and Latency
 
-Kafka cung cấp `kafka-producer-perf-test.sh` để tạo tải và in các thống kê hiệu năng. Ví dụ sau gửi 100.000 record, mỗi record 512 byte. Điều chỉnh số lượng, kích thước và tốc độ cho phù hợp với môi trường thử.
+Kafka ships `kafka-producer-perf-test.sh` to generate load and print performance stats. The example below sends 100,000 records of 512 bytes each. Adjust counts, sizes, and rates to fit your test environment.
 
 ```bash
 bin/kafka-producer-perf-test.sh \
@@ -108,23 +108,23 @@ bin/kafka-producer-perf-test.sh \
   --print-metrics
 ```
 
-Ghi lại records/sec, MB/sec và các percentile latency mà công cụ báo cáo. Lặp lại với `compression.type=none`, `gzip`, `snappy` hoặc `zstd` nếu client/broker hỗ trợ. Không đổi nhiều tham số cùng lúc; mỗi lần chỉ thay một yếu tố để hiểu nguyên nhân của thay đổi.
+Record records/sec, MB/sec, and the latency percentiles reported by the tool. Repeat with `compression.type=none`, `gzip`, `snappy`, or `zstd` if supported by client/broker. Do not change multiple parameters simultaneously; change one factor at a time to isolate the cause of any difference.
 
-Để kiểm tra tải có giới hạn, đặt `--throughput` thành số record mỗi giây thay vì `-1`. Tăng dần tốc độ cho đến khi thấy latency, lỗi hoặc tài nguyên vượt ngưỡng. Tải tối đa trong một lần chạy ngắn không phải throughput bền vững; cần đo trong khoảng thời gian đủ dài để phát hiện queue tích tụ, GC và tác động của hệ thống đích.
+To test bounded load, set `--throughput` to a target records-per-second rate instead of `-1`. Ramp the rate up gradually until latency, errors, or resource usage exceed thresholds. Peak burst throughput in a short run is not sustainable throughput; measure over a long enough interval to surface queue buildup, GC pauses, and target system backpressure.
 
-Các yếu tố nên thử riêng:
+Factors to test individually:
 
-- `acks=all` và cấu hình replication phù hợp để đánh giá độ tin cậy khi ghi.
-- `linger.ms` và `batch.size` để xem batching ảnh hưởng throughput và latency thế nào.
-- Compression để so sánh băng thông, CPU và kích thước dữ liệu lưu trữ.
-- Phân bố key để xác định có partition nóng hay không.
-- Kích thước record và số lượng record trong batch gần với dữ liệu thực tế.
+- `acks=all` paired with appropriate replication settings to evaluate write durability overhead.
+- `linger.ms` and `batch.size` to observe how batching trades off throughput and latency.
+- Compression to compare bandwidth, CPU, and storage footprint.
+- Key distribution to detect hot partitions.
+- Record sizes and batch counts matching realistic payloads.
 
-Perf test của producer đo đường gửi đến Kafka. Nó không chứng minh consumer đã xử lý xong dữ liệu hoặc ứng dụng đích đã ghi thành công. Cần kết hợp với consumer test và kiểm tra kết quả nghiệp vụ ở các bước sau.
+The producer perf test measures the send path to Kafka. It does not prove consumers finished processing or that the target application persisted data successfully. Combine it with consumer tests and business verification in subsequent steps.
 
-## 5. Kiểm thử consumer và tính đúng đắn của dữ liệu
+## 5. Test Consumer Throughput and Data Correctness
 
-Có thể dùng `kafka-consumer-perf-test.sh` để đo tốc độ đọc:
+You can use `kafka-consumer-perf-test.sh` to measure read speed:
 
 ```bash
 bin/kafka-consumer-perf-test.sh \
@@ -134,19 +134,19 @@ bin/kafka-consumer-perf-test.sh \
   --group order-projection-perf
 ```
 
-Nếu phiên bản Kafka có các tùy chọn báo cáo chi tiết, dùng `--show-detailed-stats` và đặt reporting interval để thu thập tốc độ theo từng khoảng. Consumer perf test giúp đo khả năng đọc của client, nhưng không mô phỏng đầy đủ logic deserialize, gọi database, retry hay transaction của ứng dụng.
+If your Kafka version supports detailed reporting options, use `--show-detailed-stats` and specify a reporting interval to capture throughput per interval. The consumer perf test measures raw client read capacity, but does not fully simulate deserialization logic, database calls, retries, or application transactions.
 
-Với kiểm thử end-to-end, consumer nghiệp vụ cần ghi nhận tối thiểu `eventId`, key, partition, offset, thời điểm phát và thời điểm hoàn tất xử lý. Sau mỗi lượt thử, đối chiếu:
+For end-to-end testing, the business consumer should log at least `eventId`, key, partition, offset, emission timestamp, and processing completion timestamp. After each run, reconcile:
 
-- Tổng event hợp lệ đã phát với tổng event đã xử lý thành công.
-- Số `eventId` duy nhất với số bản ghi nghiệp vụ duy nhất ở hệ thống đích.
-- Số event lỗi, retry và dead-letter với danh sách lỗi dự kiến.
-- Sequence theo key để xác minh ordering ở phạm vi yêu cầu.
-- Thời gian từ lúc phát đến khi nghiệp vụ hoàn tất, không chỉ thời gian consumer poll được record.
+- Total valid events emitted against total events processed successfully.
+- Unique `eventId` count against unique business records in the target system.
+- Error, retry, and dead-letter counts against expected failure lists.
+- Per-key sequences to confirm ordering within the required scope.
+- Elapsed time from emission to business completion, not merely when the consumer polled the record.
 
-Nếu consumer xử lý at-least-once, event có thể được đọc lại khi process lỗi sau khi ghi DB nhưng trước khi commit offset. Bài test phải xác minh idempotency của handler hoặc transaction boundary phù hợp. Không kết luận mất dữ liệu chỉ từ việc số lần delivery lớn hơn số event duy nhất; cần phân biệt retry hợp lệ với duplicate side effect.
+When a consumer uses at-least-once processing, an event can be re-read if the process fails after writing to the DB but before committing its offset. Tests must verify handler idempotency or appropriate transaction boundaries. Never conclude data loss solely because delivery count exceeds unique event count; distinguish valid retries from duplicate side effects.
 
-Kiểm tra lag trong khi chạy:
+Check lag during the run:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -155,79 +155,79 @@ bin/kafka-consumer-groups.sh \
   --group order-projection-v1
 ```
 
-Đọc lag theo từng partition. Lag tăng trong một đợt tải ngắn có thể chấp nhận nếu consumer bắt kịp sau đó; lag tăng liên tục hoặc không giảm khi producer ngừng là dấu hiệu consumer không theo kịp hoặc đang gặp lỗi.
+Inspect lag per partition. Temporary lag growth during a short spike may be acceptable if the consumer catches up afterward; continuously climbing lag or lag failing to drain after the producer stops indicates the consumer cannot keep up or is hitting errors.
 
-## 6. Kiểm thử rebalance và khả năng phục hồi
+## 6. Test Rebalance and Resilience
 
-Thực hiện các tình huống sau trong môi trường riêng:
+Execute the following scenarios in a dedicated environment:
 
-| Tình huống | Thao tác | Kết quả cần quan sát |
+| Scenario | Action | Expected observation |
 | --- | --- | --- |
-| Consumer scale-out | Tăng số instance trong cùng group | Assignment mới, thời gian rebalance và lag trong lúc chuyển giao |
-| Consumer scale-in | Dừng một instance có kiểm soát | Partition được giao lại, không mất committed progress |
-| Consumer crash | Dừng process đột ngột | Broker phát hiện member mất kết nối; consumer khác nhận partition sau timeout/rebalance |
-| Downstream chậm | Tạo độ trễ có kiểm soát ở bước ghi DB | Lag tăng, thời gian xử lý tăng; sau khi phục hồi, lag giảm |
-| Broker restart | Khởi động lại một broker trong cụm thử nghiệm | Producer/consumer retry, leader/replica phục hồi và ISR ổn định |
-| Replica unavailable | Trong cụm RF=3, dừng một broker theo kịch bản | Với `acks=all` và `min.insync.replicas=2`, ghi có thể tiếp tục nếu ISR vẫn đủ |
-| ISR không đủ | Trong môi trường thử nghiệm, làm số replica trong ISR thấp hơn min ISR | Producer nhận lỗi ghi thay vì xác nhận một bản ghi không đạt điều kiện durability đã đặt |
+| Consumer scale-out | Increase instances in the same group | New assignment, rebalance duration, and lag during handoff |
+| Consumer scale-in | Gracefully stop one instance | Partitions reassigned, no loss of committed progress |
+| Consumer crash | Forcefully kill process | Broker detects lost member; another consumer takes partitions after timeout/rebalance |
+| Slow downstream | Inject controlled delay into DB write step | Lag increases, processing latency rises; after recovery, lag drains |
+| Broker restart | Restart one broker in test cluster | Producer/consumer retry, leader/replicas recover, and ISR stabilizes |
+| Replica unavailable | In an RF=3 cluster, stop one broker per scenario | With `acks=all` and `min.insync.replicas=2`, writes continue while ISR suffices |
+| Insufficient ISR | In test environment, drop ISR count below min ISR | Producer receives write failure instead of acknowledging a record below durability guarantee |
 
-Không dừng broker production để thử nghiệm. Với cụm một broker, restart broker chỉ kiểm tra quy trình reconnect; nó không chứng minh khả năng failover. Khi diễn tập lỗi, ghi thời điểm bắt đầu/kết thúc, số event phát, số event xử lý, thời gian gián đoạn, số lần retry và thời gian phục hồi.
+Never stop production brokers for testing. On a single-broker cluster, restarting the broker tests client reconnection only; it does not prove failover capability. During failure drills, record start/end timestamps, emitted event count, processed event count, outage duration, retry counts, and recovery duration.
 
-Sau mỗi tình huống, xác minh group state, partition leader, ISR, under-replicated partitions, producer error rate, consumer lag và kết quả dữ liệu. Chỉ đánh dấu phục hồi khi các chỉ số trở về trạng thái ổn định và đối chiếu dữ liệu không phát hiện thiếu hoặc sai nghiệp vụ.
+After each scenario, verify group state, partition leaders, ISR, under-replicated partitions, producer error rate, consumer lag, and data accuracy. Mark recovery complete only after metrics return to steady state and data reconciliation confirms no missing or corrupted business records.
 
-## 7. Thu thập metric cho dashboard
+## 7. Collect Metrics for Dashboards
 
-Kafka broker cung cấp metric qua JMX. Có thể dùng JMX Exporter để chuyển metric thành Prometheus format; ứng dụng Java/Spring có thể xuất metric qua Micrometer/Actuator. Consumer lag có thể lấy qua exporter chuyên dụng hoặc hệ thống giám sát group mà tổ chức đang sử dụng.
+Kafka brokers expose metrics via JMX. You can use JMX Exporter to translate metrics into Prometheus format; Java/Spring applications can export metrics via Micrometer/Actuator. Consumer lag can be collected via dedicated exporters or your organization's group monitoring tools.
 
-Tên metric sau khi export phụ thuộc JMX Exporter rules, phiên bản client và cách chuẩn hóa tên. Hãy mở endpoint `/metrics` của exporter để xác nhận tên metric và label thực tế trước khi viết PromQL. Các tên JMX gốc dưới đây là nhóm metric cần tìm, không phải cam kết về tên Prometheus sau chuyển đổi.
+Exported metric names depend on JMX Exporter rules, client versions, and naming normalization. Inspect the exporter's `/metrics` endpoint to verify actual metric names and labels before writing PromQL. The raw JMX names below indicate what to look for, not guaranteed Prometheus metric names after conversion.
 
-| Thành phần | Metric cần theo dõi | Ý nghĩa vận hành |
+| Component | Metrics to track | Operational meaning |
 | --- | --- | --- |
-| Broker | `MessagesInPerSec`, `BytesInPerSec`, `BytesOutPerSec` | Tốc độ nhận và truyền dữ liệu |
-| Broker/replica | `UnderReplicatedPartitions`, `OfflinePartitionsCount` | Replica chưa theo kịp hoặc partition không khả dụng |
-| Broker/request | `RequestHandlerAvgIdlePercent`, `NetworkProcessorAvgIdlePercent` | Mức nhàn rỗi của thread xử lý request và network |
-| Producer | `record-send-rate`, `record-error-rate`, `request-latency-avg`, `batch-size-avg`, `buffer-available-bytes` | Tốc độ gửi, lỗi, độ trễ request và tình trạng buffer |
-| Consumer | `records-consumed-rate`, `records-lag-max`, `fetch-latency-avg`, `commit-latency-avg`, `heartbeat-response-time-max` | Tốc độ đọc, lag, fetch, commit và heartbeat |
-| JVM | Heap used/max, GC pause/count, thread count | Áp lực bộ nhớ và garbage collection |
-| Ứng dụng | Event processing duration, error count, retry, DLT count | Chất lượng xử lý nghiệp vụ end-to-end |
-| Consumer group | Lag theo group/topic/partition, số member, trạng thái group | Khả năng theo kịp và ổn định membership |
+| Broker | `MessagesInPerSec`, `BytesInPerSec`, `BytesOutPerSec` | Ingest and egress data rates |
+| Broker/replica | `UnderReplicatedPartitions`, `OfflinePartitionsCount` | Replicas falling behind or unavailable partitions |
+| Broker/request | `RequestHandlerAvgIdlePercent`, `NetworkProcessorAvgIdlePercent` | Headroom of request-handling and network threads |
+| Producer | `record-send-rate`, `record-error-rate`, `request-latency-avg`, `batch-size-avg`, `buffer-available-bytes` | Send throughput, errors, request latency, and buffer pressure |
+| Consumer | `records-consumed-rate`, `records-lag-max`, `fetch-latency-avg`, `commit-latency-avg`, `heartbeat-response-time-max` | Consumption rate, lag, fetch, commit, and heartbeat health |
+| JVM | Heap used/max, GC pause/count, thread count | Memory pressure and garbage collection |
+| Application | Event processing duration, error count, retry, DLT count | End-to-end business processing quality |
+| Consumer group | Lag by group/topic/partition, member count, group state | Catch-up ability and membership stability |
 
-Không chỉ theo dõi tổng lag. Một partition nóng có thể bị che khuất bởi tổng lag thấp. Dashboard cần hiển thị max lag, lag theo partition và xu hướng lag theo thời gian. Nếu có thể, bổ sung tuổi của event chưa xử lý lâu nhất vì số offset lag không phản ánh chính xác thời gian chờ khi tốc độ phát thay đổi.
+Do not watch total lag alone. One hot partition can be masked by low aggregate lag. Dashboards should show max lag, per-partition lag, and lag trends over time. Where possible, add the age of the oldest unprocessed event because offset lag does not accurately reflect wait time when publish rates fluctuate.
 
-## 8. Thiết kế dashboard Grafana
+## 8. Design the Grafana Dashboard
 
-Tạo dashboard có biến chọn `cluster`, `topic` và `consumer group`. Chia thành các hàng để người trực ca có thể đi từ tình trạng tổng quan đến nguyên nhân.
+Create a dashboard with template variables for `cluster`, `topic`, and `consumer group`. Organize rows so on-call engineers can drill down from high-level service health to root causes.
 
-**Hàng 1 — Service overview**
+**Row 1 — Service overview**
 
-- Producer records/s và consumer records/s.
-- End-to-end p50, p95, p99 latency.
-- Tổng lag và max lag theo partition.
-- Tỷ lệ xử lý thành công, lỗi, retry và DLT.
+- Producer records/s and consumer records/s.
+- End-to-end p50, p95, and p99 latency.
+- Total lag and max lag across partitions.
+- Success, error, retry, and DLT rates.
 
-**Hàng 2 — Broker health**
+**Row 2 — Broker health**
 
-- Bytes in/out và messages in theo broker.
-- Offline partition và under-replicated partition.
-- Request handler/network processor idle percent.
-- CPU, heap, GC, disk usage, disk I/O và network.
-- Leader/ISR distribution để phát hiện broker hoặc partition mất cân bằng.
+- Bytes in/out and messages in per broker.
+- Offline partitions and under-replicated partitions.
+- Request handler/network processor idle percentages.
+- CPU, heap, GC, disk usage, disk I/O, and network.
+- Leader/ISR distribution to spot unbalanced brokers or partitions.
 
-**Hàng 3 — Producer and consumer**
+**Row 3 — Producer and consumer**
 
-- Producer request latency, error rate, retry rate, batch size và buffer available.
-- Consumer records consumed rate, max lag, fetch latency và commit latency.
-- Số lần rebalance, số member, poll interval và lỗi deserialize.
-- Thời gian ghi hệ thống đích và số lượng connection/pool đang sử dụng.
+- Producer request latency, error rate, retry rate, batch size, and available buffer.
+- Consumer records consumed rate, max lag, fetch latency, and commit latency.
+- Rebalance counts, member counts, poll intervals, and deserialization errors.
+- Target system write latency and active connection/pool counts.
 
-**Hàng 4 — Data correctness and operations**
+**Row 4 — Data correctness and operations**
 
-- Event phát so với event xử lý thành công.
-- Duplicate event ID và lỗi idempotency.
+- Events emitted vs. events processed successfully.
+- Duplicate event IDs and idempotency errors.
 - Retry topic/DLT rate.
-- Lịch sử alert, deployment và thay đổi cấu hình gần thời điểm có sự cố.
+- Alert history, deployments, and configuration changes near incident timestamps.
 
-Ví dụ PromQL cho exporter `kafka_exporter` có metric `kafka_consumergroup_lag` và label `consumergroup`, `topic`. Kiểm tra label thực tế ở Prometheus trước khi sử dụng:
+Example PromQL for `kafka_exporter` providing metric `kafka_consumergroup_lag` with `consumergroup` and `topic` labels. Check actual labels in Prometheus before use:
 
 ```promql
 sum by (consumergroup, topic) (
@@ -235,7 +235,7 @@ sum by (consumergroup, topic) (
 )
 ```
 
-Lag lớn nhất theo partition:
+Maximum lag across partitions:
 
 ```promql
 max by (consumergroup, topic) (
@@ -243,34 +243,34 @@ max by (consumergroup, topic) (
 )
 ```
 
-Tốc độ tăng lag trong 10 phút, nếu exporter cung cấp gauge được scrape ổn định:
+Lag delta over 10 minutes, if the exporter provides a steadily scraped gauge:
 
 ```promql
 delta(kafka_consumergroup_lag{consumergroup="order-projection-v1"}[10m])
 ```
 
-`delta()` biểu diễn chênh lệch gauge trong khoảng thời gian, không phải tốc độ event/giây. Dùng `deriv()` hoặc tính slope phù hợp khi cần xu hướng; luôn diễn giải cùng tốc độ producer và consumer. Nếu metric hoặc label khác với ví dụ, thay biểu thức theo schema exporter thực tế.
+`delta()` expresses the gauge change over the interval, not events/second rate. Use `deriv()` or slope calculations when a trend rate is needed; always interpret alongside producer and consumer rates. If your metric or label names differ from the example, adapt expressions to your actual exporter schema.
 
-Dashboard phải có đơn vị rõ ràng, legend chứa broker/topic/partition hoặc group cần thiết, khoảng thời gian mặc định hợp lý và link đến runbook. Tránh đặt mọi panel ở chế độ tổng hợp khiến người trực ca không thể xác định broker hoặc partition gây vấn đề.
+Dashboards must display clear units, legends identifying the relevant broker/topic/partition or group, sensible default time ranges, and links to runbooks. Avoid aggregating every panel so heavily that on-call engineers cannot pinpoint which broker or partition is degraded.
 
-## 9. Thiết kế cảnh báo có thể hành động
+## 9. Design Actionable Alerts
 
-Cảnh báo cần chỉ ra triệu chứng, mức độ, đối tượng bị ảnh hưởng và bước điều tra đầu tiên. Tránh cảnh báo chỉ vì một giá trị tức thời vượt ngưỡng trong vài giây nếu hệ thống có dao động bình thường.
+Alerts should specify the symptom, severity, affected target, and first diagnostic step. Avoid paging solely on a transient multi-second spike if normal traffic fluctuates.
 
-Ví dụ ma trận cảnh báo:
+Example alert matrix:
 
-| Alert | Điều kiện minh họa | Mức độ | Hành động đầu tiên |
+| Alert | Illustrative condition | Severity | First action |
 | --- | --- | --- | --- |
-| Offline partition | `OfflinePartitionsCount > 0` | Critical | Kiểm tra broker, controller, leader election và khả năng đọc/ghi topic |
-| Under-replicated partition | Giá trị lớn hơn 0 kéo dài 5 phút | Warning/Critical theo phạm vi | Kiểm tra broker mất kết nối, disk, network và ISR |
-| Consumer lag tăng | Lag vượt ngưỡng SLO và tăng liên tục 10 phút | Warning | So sánh producer rate, consumer rate, partition nóng và lỗi downstream |
-| Consumer không tiến triển | Lag cao và offset không tăng trong cửa sổ giám sát | Critical nếu dịch vụ bị đình trệ | Kiểm tra member, poll, exception, rebalance và dependency |
-| Producer error rate | Tỷ lệ lỗi vượt SLO trong cửa sổ liên tục | Critical theo nghiệp vụ | Kiểm tra broker availability, authorization, timeout, quota và ISR |
-| End-to-end latency | p99 vượt SLO trong thời gian quy định | Warning/Critical | Xác định độ trễ nằm ở Kafka hay xử lý downstream |
-| DLT/retry tăng | Tỷ lệ lỗi nghiệp vụ vượt ngưỡng | Warning | Phân loại exception, schema, poison message và dependency |
-| Disk capacity | Dung lượng dự báo chạm ngưỡng an toàn | Warning | Kiểm tra retention, log segment, volume và kế hoạch mở rộng |
+| Offline partition | `OfflinePartitionsCount > 0` | Critical | Check brokers, controller, leader election, and topic read/write availability |
+| Under-replicated partition | Value greater than 0 sustained for 5 minutes | Warning/Critical by scope | Check disconnected brokers, disk, network, and ISR |
+| Consumer lag rising | Lag above SLO threshold and rising continuously for 10 minutes | Warning | Compare producer rate, consumer rate, hot partitions, and downstream errors |
+| Consumer stalled | High lag and offset unchanged within monitoring window | Critical if service is stuck | Check members, polls, exceptions, rebalances, and dependencies |
+| Producer error rate | Error rate exceeds SLO over continuous window | Critical by business impact | Check broker availability, authorization, timeouts, quotas, and ISR |
+| End-to-end latency | p99 exceeds SLO for defined duration | Warning/Critical | Isolate whether delay is in Kafka or downstream processing |
+| DLT/retry spike | Business error rate exceeds threshold | Warning | Group exceptions, schemas, poison messages, and dependencies |
+| Disk capacity | Projected usage hits safety threshold | Warning | Check retention, log segments, volumes, and expansion plan |
 
-Ví dụ Prometheus alert rule cho metric exporter đã được ánh xạ thành `kafka_server_replicamanager_underreplicatedpartitions`. Tên metric thực tế phải xác nhận từ endpoint Prometheus/JMX Exporter:
+Example Prometheus alert rule for an exporter metric mapped to `kafka_server_replicamanager_underreplicatedpartitions`. Confirm exact metric names from your Prometheus/JMX Exporter endpoint:
 
 ```yaml
 groups:
@@ -282,105 +282,105 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: Kafka có partition chưa đồng bộ đủ replica
-          description: Kiểm tra broker, ISR, disk và network; xem runbook Kafka replication.
+          summary: Kafka has partitions without full replica synchronization
+          description: Inspect brokers, ISR, disk, and network; consult the Kafka replication runbook.
 ```
 
-Đây là mẫu cấu trúc rule. Nếu exporter dùng tên khác, sửa `expr` theo metric thực tế. Với `OfflinePartitionsCount`, nên đặt mức critical và thời gian giữ ngắn phù hợp với khả năng chịu gián đoạn của dịch vụ. Cảnh báo lag nên kết hợp điều kiện lag cao với tốc độ lag tăng hoặc event age vượt SLO; lag cao nhưng đang giảm sau một đợt tải không nhất thiết cần page ngay.
+This is a rule template. If your exporter uses different names, update `expr` to match actual metrics. For `OfflinePartitionsCount`, assign critical severity and a short hold duration matching your service's outage tolerance. Lag alerts should combine high lag with positive lag growth or event age exceeding SLO; high lag that is actively draining after a burst does not necessarily warrant an immediate page.
 
-## 10. Viết runbook xử lý sự cố
+## 10. Write Incident Response Runbooks
 
-Runbook là hướng dẫn cho người trực ca thực hiện nhất quán. Mỗi mục cần nêu triệu chứng, tác động, bước kiểm tra, biện pháp an toàn, điều kiện phục hồi và khi nào cần chuyển cấp.
+A runbook guides on-call responders toward consistent execution. Each entry should state symptoms, impact, diagnostic steps, safe mitigations, recovery verification criteria, and escalation triggers.
 
-### 10.1 Consumer lag tăng liên tục
+### 10.1 Continuously Rising Consumer Lag
 
-**Triệu chứng:** lag hoặc tuổi event chưa xử lý tăng, end-to-end latency vượt SLO.
+**Symptoms:** lag or unprocessed event age rising, end-to-end latency exceeding SLO.
 
-**Kiểm tra:**
+**Checks:**
 
-1. Xác nhận đúng cluster, topic và group; kiểm tra group state, member và assignment bằng `kafka-consumer-groups --describe --group ... --members --verbose` nếu phiên bản hỗ trợ.
-2. So sánh producer records/s với consumer records/s; xem lag theo partition để tìm partition nóng.
-3. Kiểm tra log consumer, retry, DLT, lỗi deserialize, thời gian xử lý handler và độ trễ database/API downstream.
-4. Kiểm tra rebalance thường xuyên, `max.poll.interval.ms`, heartbeat, GC pause và tài nguyên CPU/memory.
+1. Verify cluster, topic, and group; inspect group state, members, and assignments via `kafka-consumer-groups --describe --group ... --members --verbose` if supported.
+2. Compare producer records/s against consumer records/s; check per-partition lag to find hot partitions.
+3. Inspect consumer logs, retries, DLT, deserialization errors, handler durations, and downstream database/API latency.
+4. Check for frequent rebalances, `max.poll.interval.ms`, heartbeats, GC pauses, and CPU/memory pressure.
 
-**Xử lý:** khắc phục dependency chậm hoặc exception trước; scale consumer chỉ khi có partition đủ để phân phối và hệ thống đích còn năng lực. Nếu partition là nút thắt, đánh giá tăng partition như một thay đổi kiến trúc có kế hoạch vì nó ảnh hưởng key ordering và phân phối dữ liệu. Không reset offset để làm lag hiển thị thấp hơn.
+**Mitigation:** fix slow dependencies or exceptions first; scale consumers only when unassigned partitions are available and downstream systems have headroom. If partition count is the bottleneck, plan a partition increase as an architectural change because it impacts key ordering and data distribution. Never reset offsets merely to make displayed lag drop.
 
-**Xác nhận phục hồi:** consumer rate lớn hơn producer rate trong giai đoạn bắt kịp, lag giảm đều, event age trở lại SLO và số event xử lý thành công khớp với audit.
+**Verify recovery:** consumer rate exceeds producer rate during catch-up, lag declines steadily, event age returns within SLO, and successful processing counts match audits.
 
-### 10.2 Under-replicated hoặc offline partition
+### 10.2 Under-Replicated or Offline Partitions
 
-**Triệu chứng:** `UnderReplicatedPartitions` lớn hơn 0 hoặc `OfflinePartitionsCount` lớn hơn 0; có thể kèm producer timeout và lỗi metadata.
+**Symptoms:** `UnderReplicatedPartitions` > 0 or `OfflinePartitionsCount` > 0; possibly accompanied by producer timeouts and metadata errors.
 
-**Kiểm tra:**
+**Checks:**
 
-1. Dùng `kafka-topics --describe --topic ...` để xem leader, replicas và ISR.
-2. Xác định broker mất kết nối hoặc broker có disk/network bất thường; kiểm tra log broker, dung lượng đĩa và controller health.
-3. Xem liệu replica có đang bắt kịp hay ISR liên tục co lại; đối chiếu thời điểm deploy hoặc thay đổi hạ tầng.
+1. Run `kafka-topics --describe --topic ...` to inspect leader, replicas, and ISR.
+2. Identify disconnected brokers or brokers with disk/network anomalies; inspect broker logs, disk free space, and controller health.
+3. Check whether replicas are catching up or ISR is repeatedly shrinking; correlate with recent deployments or infrastructure changes.
 
-**Xử lý:** khôi phục broker hoặc hạ tầng theo quy trình của đội nền tảng; giữ đủ replica và tránh thao tác reassignment thủ công khi chưa đánh giá tác động. Nếu producer dùng `acks=all`, kiểm tra `min.insync.replicas` và thông báo rõ khi cụm không đủ điều kiện ghi. Không hạ min ISR trong production chỉ để làm producer hết lỗi nếu chưa đánh giá rủi ro mất dữ liệu.
+**Mitigation:** restore the broker or underlying infrastructure following platform team procedures; preserve enough replicas and avoid manual partition reassignments without assessing impact. If producers use `acks=all`, check `min.insync.replicas` and communicate clearly when the cluster cannot satisfy write durability rules. Never lower min ISR in production solely to clear producer errors without evaluating data-loss risk.
 
-**Xác nhận phục hồi:** partition có leader hợp lệ, ISR đạt yêu cầu, offline partition bằng 0, under-replicated partition trở về 0 và producer error rate bình thường.
+**Verify recovery:** partitions have valid leaders, ISR satisfies requirements, offline partitions equal 0, under-replicated partitions return to 0, and producer error rates normalize.
 
-### 10.3 Producer lỗi hoặc latency tăng
+### 10.3 Producer Errors or Elevated Latency
 
-**Kiểm tra:** phân biệt lỗi timeout, not leader, authorization, quota, serialization và lỗi do ISR không đủ. Kiểm tra request latency, retry rate, buffer available, batch size, broker request queue và network.
+**Checks:** distinguish timeouts, not-leader errors, authorization, quotas, serialization failures, and insufficient ISR errors. Inspect request latency, retry rate, available buffer, batch size, broker request queues, and network.
 
-**Xử lý:** xác minh broker và quyền trước khi thay timeout; kiểm tra schema/serializer nếu lỗi chỉ xảy ra với một loại payload. Khi buffer đầy, kiểm tra broker có chậm nhận request hay callback xử lý quá lâu. Không tăng retry vô hạn vì có thể kéo dài sự cố và làm tích tụ bộ nhớ.
+**Mitigation:** verify broker health and permissions before adjusting timeouts; inspect schemas/serializers if errors affect only one payload type. When buffers fill up, check whether brokers are slow to accept requests or callbacks block too long. Never set infinite retries recklessly, as it can prolong incidents and exhaust memory.
 
-**Xác nhận phục hồi:** error rate và request latency trở về mục tiêu, số event được xác nhận gửi phù hợp với audit, không có backlog bất thường ở producer.
+**Verify recovery:** error rates and request latencies return to target, acknowledged send counts match audits, and producer buffers show no abnormal backlog.
 
-### 10.4 Consumer rebalance liên tục
+### 10.4 Frequent Consumer Rebalances
 
-**Kiểm tra:** xem log revoked/assigned, group state, member count, heartbeat, `session.timeout.ms`, `max.poll.interval.ms`, GC pause và thời gian xử lý giữa hai lần poll.
+**Checks:** inspect revoked/assigned logs, group state, member counts, heartbeats, `session.timeout.ms`, `max.poll.interval.ms`, GC pauses, and processing duration between polls.
 
-**Xử lý:** giảm thời gian xử lý mỗi poll hoặc điều chỉnh `max.poll.records` nếu batch quá lớn; đưa tác vụ chậm sang worker pool có kiểm soát nhưng phải giữ cơ chế commit/ordering đúng. Kiểm tra network và deployment restart loop. Chỉ đổi assignor khi đã kiểm tra tương thích client/broker và kế hoạch rollout.
+**Mitigation:** reduce per-poll processing time or lower `max.poll.records` if batches are too large; offload slow work to bounded worker pools only while preserving proper commit/ordering semantics. Check network stability and deployment crash/restart loops. Switch assignors only after verifying client/broker compatibility and a rollout plan.
 
-**Xác nhận phục hồi:** rebalance rate trở lại bình thường, assignment ổn định, lag giảm và không có duplicate side effect ngoài chính sách của ứng dụng.
+**Verify recovery:** rebalance rate returns to baseline, assignments stabilize, lag shrinks, and no duplicate side effects occur beyond application policy.
 
-### 10.5 Retry hoặc dead-letter tăng
+### 10.5 Rising Retries or Dead-Letter Volume
 
-**Kiểm tra:** phân nhóm lỗi theo exception, topic, schema version và dependency. Xác định lỗi tạm thời hay poison message không thể xử lý.
+**Checks:** group errors by exception, topic, schema version, and dependency. Distinguish transient faults from unprocessable poison messages.
 
-**Xử lý:** sửa lỗi gốc trước khi replay; giữ lại event gốc, key, headers, exception và correlation ID. Replay theo batch có giới hạn và theo dõi duplicate/idempotency. Không xóa DLT hoặc bỏ qua message chỉ để dashboard trở về màu xanh.
+**Mitigation:** resolve root causes before replaying; preserve original events, keys, headers, exceptions, and correlation IDs. Replay in bounded batches while monitoring duplicates/idempotency. Never purge the DLT or ignore messages simply to turn a dashboard green.
 
-**Xác nhận phục hồi:** tỷ lệ lỗi giảm, DLT được xử lý theo quyết định nghiệp vụ, số event thành công được đối chiếu và không phát sinh side effect trùng.
+**Verify recovery:** error rates drop, DLT records are handled per business decision, successful event counts are reconciled, and no duplicate side effects occur.
 
-## 11. Diễn tập runbook và đo thời gian phục hồi
+## 11. Rehearse Runbooks and Measure Recovery Time
 
-Chọn ít nhất hai tình huống trong môi trường thực hành: consumer crash và downstream chậm. Một người tạo sự cố theo kịch bản, một người trực dashboard và làm theo runbook. Ghi lại:
+Pick at least two scenarios in the test environment: consumer crash and slow downstream. One participant injects the scripted fault while another monitors the dashboard and executes the runbook. Record:
 
-- `T_detect`: thời điểm cảnh báo được kích hoạt.
-- `T_ack`: thời điểm người trực xác nhận cảnh báo.
-- `T_mitigate`: thời điểm tác động đến dịch vụ được chặn hoặc giảm.
-- `T_recover`: thời điểm các chỉ số và kiểm tra nghiệp vụ trở lại bình thường.
+- `T_detect`: when the alert fires.
+- `T_ack`: when the on-call engineer acknowledges the alert.
+- `T_mitigate`: when service impact is contained or reduced.
+- `T_recover`: when metrics and business verification checks return to normal.
 
-Từ đó tính thời gian nhận biết (MTTD), thời gian khôi phục (MTTR) theo định nghĩa của nhóm. Không chỉ đo thời gian dashboard hết cảnh báo; cần xác nhận luồng event và dữ liệu đích đã đúng. Sau diễn tập, ghi lại bước runbook còn thiếu, cảnh báo nhiễu, metric chưa có và quyền truy cập cần bổ sung.
+From these timestamps, compute Mean Time to Detect (MTTD) and Mean Time to Recover (MTTR) per your team's definitions. Do not measure only when dashboard alerts clear; verify that event flow and target data are accurate. After the drill, document missing runbook steps, noisy alerts, missing metrics, and needed access permissions.
 
-## 12. So sánh cấu hình và đưa ra quyết định
+## 12. Compare Configurations and Make Decisions
 
-Tạo một bảng so sánh baseline với từng phương án thay đổi. Ví dụ:
+Build a comparison table pitting the baseline against single-variable changes. For example:
 
-| Lần chạy | Thay đổi duy nhất | Throughput | p95 latency | Max lag | Error rate | CPU/heap |
+| Run | Single change | Throughput | p95 latency | Max lag | Error rate | CPU/heap |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Baseline | Cấu hình hiện tại | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| A | Tăng `linger.ms` | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| B | Bật compression | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| C | Tăng consumer concurrency | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
-| D | Thay đổi số partition trong môi trường thử | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả | Ghi kết quả |
+| Baseline | Current configuration | Record result | Record result | Record result | Record result | Record result |
+| A | Increase `linger.ms` | Record result | Record result | Record result | Record result | Record result |
+| B | Enable compression | Record result | Record result | Record result | Record result | Record result |
+| C | Increase consumer concurrency | Record result | Record result | Record result | Record result | Record result |
+| D | Change partition count in test env | Record result | Record result | Record result | Record result | Record result |
 
-Đánh giá trade-off thay vì chỉ chọn cấu hình có throughput cao nhất. Ví dụ, compression có thể giảm network/disk nhưng tăng CPU; batching có thể tăng throughput nhưng làm tăng latency khi tải thấp; tăng concurrency có thể không giúp nếu số partition ít hoặc database đã bão hòa. Mọi thay đổi cần qua kiểm thử correctness và failure scenario tương ứng.
+Evaluate trade-offs instead of blindly picking the configuration with peak throughput. For instance, compression saves network/disk bandwidth at the expense of CPU; batching boosts throughput while raising low-load latency; increasing concurrency does not help if partitions are scarce or the database is already saturated. Every change must pass corresponding correctness and failure tests.
 
-## 13. Checklist và kết quả cần nộp
+## 13. Checklist and Deliverables
 
-- [ ] Có test plan ghi rõ mục tiêu, tải, cấu hình, thời gian warm-up, thời gian đo và tiêu chí đạt.
-- [ ] Đã chạy producer perf test ít nhất ba lượt và lưu throughput/latency.
-- [ ] Đã chạy consumer perf test và đo consumer lag theo partition.
-- [ ] Đã đối chiếu số event duy nhất, duplicate, ordering và kết quả ở hệ thống đích.
-- [ ] Đã kiểm thử ít nhất một tình huống scale/rebalance và một tình huống lỗi/phục hồi.
-- [ ] Dashboard có producer, broker, consumer, application, JVM và consumer group metrics.
-- [ ] Có cảnh báo cho offline partition, under-replicated partition, lag tăng và lỗi ứng dụng.
-- [ ] Runbook nêu rõ bước kiểm tra, hành động an toàn và điều kiện xác nhận phục hồi.
-- [ ] Đã diễn tập runbook, ghi MTTD/MTTR và cập nhật các bước còn thiếu.
-- [ ] Đã so sánh baseline với các thay đổi cấu hình bằng cùng điều kiện đo.
+- [ ] Test plan specifying objectives, load, configuration, warm-up window, measurement window, and pass criteria.
+- [ ] Executed producer perf tests at least three times and recorded throughput/latency.
+- [ ] Executed consumer perf tests and measured per-partition consumer lag.
+- [ ] Reconciled unique event counts, duplicates, ordering, and target system outcomes.
+- [ ] Tested at least one scale/rebalance scenario and one failure/recovery scenario.
+- [ ] Dashboard includes producer, broker, consumer, application, JVM, and consumer group metrics.
+- [ ] Alerts configured for offline partitions, under-replicated partitions, rising lag, and application errors.
+- [ ] Runbooks detail diagnostic checks, safe mitigations, and recovery verification criteria.
+- [ ] Rehearsed runbooks, recorded MTTD/MTTR, and updated missing steps.
+- [ ] Compared baseline against configuration changes under identical measurement conditions.
 
-Bộ bàn giao gồm test plan, log/kết quả đo, ảnh dashboard, cấu hình alert, runbook và bảng quyết định cấu hình. Kết luận phải chỉ ra hệ thống đạt SLO nào, còn giới hạn ở đâu, điều kiện nào đã được kiểm thử và tình huống nào chưa được diễn tập. Một giải pháp Kafka chỉ có thể được đánh giá đáng tin cậy khi số liệu hiệu năng đi cùng bằng chứng dữ liệu đúng và quy trình phục hồi đã được thực hành.
+Deliverables include the test plan, measurement logs/results, dashboard screenshots, alert definitions, runbooks, and configuration decision matrix. Conclusions must state which SLOs the system meets, remaining limitations, tested conditions, and untested scenarios. A Kafka solution can only be deemed reliable when performance numbers are paired with data-correctness evidence and rehearsed recovery procedures.

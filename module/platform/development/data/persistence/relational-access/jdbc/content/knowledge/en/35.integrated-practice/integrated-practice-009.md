@@ -1,59 +1,59 @@
-# Gọi thủ tục có tham số IN, OUT và nhiều kết quả
+# Calling Stored Procedures with IN, OUT, and Multiple Results
 
-Khi một nghiệp vụ cần **gửi dữ liệu vào cơ sở dữ liệu, nhận giá trị tính toán trở lại và đọc nhiều tập kết quả**, câu lệnh `SELECT` thông thường chưa chắc là giao diện phù hợp nhất. Một stored procedure có thể nhận tham số **IN**, trả tham số **OUT**, thực hiện `INSERT`/`UPDATE`, đồng thời gửi một hoặc nhiều `ResultSet` về ứng dụng. Trong **JDBC**, API trung tâm cho trường hợp này là `java.sql.CallableStatement`.
+When a business operation needs to **send inputs into the database, receive computed scalar outputs back, and read multiple result sets**, a plain `SELECT` statement is not always the best interface. A stored procedure can accept **IN** parameters, return **OUT** parameters, perform `INSERT`/`UPDATE` statements, and send one or more `ResultSet`s back to the application. In **JDBC**, the central API for this is `java.sql.CallableStatement`.
 
-Chủ đề này thuộc chương **Thực hành tổng hợp** của module **JDBC**: sử dụng driver và `DataSource` để có `Connection`; bind tham số SQL an toàn; xử lý kết quả qua `ResultSet`; quản lý CRUD, transaction và nhiều kết quả; xử lý lỗi/timeout và giải phóng tài nguyên theo các API chuẩn. Điểm khó nhất thường không phải câu lệnh `CALL` mà là **hiểu đúng chuỗi kết quả**: lần gọi đầu tiên có thể trả một result set, một update count hoặc không có kết quả; các kết quả tiếp theo phải được lấy bằng `getMoreResults()`; tham số `OUT` có thể chỉ sẵn sàng sau khi đã tiêu thụ hết các kết quả.
+This topic belongs to the **Integrated Practice** chapter of the **JDBC** module: using drivers and `DataSource` to acquire a `Connection`; binding SQL parameters safely; reading results via `ResultSet`; managing CRUD, transactions, and multiple results; handling errors/timeouts; and releasing resources using standard APIs. The hardest part is usually not writing `{call ...}`, but **draining the result sequence properly**: the first result may be a result set, an update count, or nothing at all; subsequent results must be retrieved with `getMoreResults()`; and `OUT` parameters may become available only after all results have been consumed.
 
-Bài dùng một bài thực hành xuyên suốt trên **Microsoft SQL Server** (T-SQL và Microsoft JDBC Driver). Các API Java như `CallableStatement`, `Types`, `Statement` và `ResultSet` là API JDBC chuẩn, nhưng **cú pháp tạo thủ tục, cách truyền `OUT`, thứ tự và số lượng kết quả, cũng như hỗ trợ nhiều result sets phụ thuộc DB/driver/phiên bản**. Không sao chép nguyên SQL Server DDL để chạy trên PostgreSQL, Oracle hay MySQL mà không điều chỉnh.
+This lesson uses an end-to-end lab on **Microsoft SQL Server** (T-SQL and the Microsoft JDBC Driver). Java APIs such as `CallableStatement`, `Types`, `Statement`, and `ResultSet` are standard JDBC, yet **procedure creation syntax, `OUT` parameter syntax, result ordering and counts, and multi-result-set support depend on the specific DB, driver, and version**. Do not copy SQL Server DDL verbatim onto PostgreSQL, Oracle, or MySQL without adapting it.
 
-## 1. Kết quả cần đạt sau bài thực hành
+## 1. Expected outcomes after this lab
 
-Sau khi hoàn thành, bạn có thể:
+Once finished, you will be able to:
 
-1. Phân biệt tham số `IN`, `OUT` và `INOUT` với result set, update count và return status của procedure.
-2. Viết `CallableStatement` có cú pháp JDBC escape `{call ...}`, bind tham số bằng `setXxx()` và khai báo `OUT` bằng `registerOutParameter()`.
-3. Dùng `execute()` để lấy kết quả đầu, rồi luân phiên `getResultSet()`, `getUpdateCount()` và `getMoreResults()` cho đến khi kết thúc.
-4. Đọc một hoặc nhiều `ResultSet` với mapper riêng, kiểm tra số lượng/khuôn dạng cột, xử lý `NULL` và đóng ngay từng kết quả.
-5. Đọc tham số `OUT` **sau khi tất cả kết quả đã được xử lý**, kiểm tra `wasNull()` và giữ statement còn mở.
-6. Đặt toàn bộ lời gọi trong ranh giới transaction rõ ràng, `commit()/rollback()` phù hợp và `try-with-resources` cho `Connection`, `CallableStatement`, `ResultSet`.
-7. Phân loại những failure mode thường gặp: không hỗ trợ stored procedure, sai vị trí/thứ tự tham số, sai kiểu OUT, bất ngờ có thêm kết quả, lỗi khi fetch, timeout hoặc commit không rõ kết quả.
+1. Distinguish `IN`, `OUT`, and `INOUT` parameters from result sets, update counts, and procedure return statuses.
+2. Write a `CallableStatement` using JDBC escape syntax `{call ...}`, bind inputs with `setXxx()`, and declare `OUT`s with `registerOutParameter()`.
+3. Use `execute()` to fetch the first result, then loop with `getResultSet()`, `getUpdateCount()`, and `getMoreResults()` until exhausted.
+4. Read one or more `ResultSet`s with dedicated mappers, validate column counts/shapes, handle `NULL`, and close each result immediately.
+5. Read `OUT` parameters **after all results have been consumed**, check `wasNull()`, and keep the statement open until then.
+6. Wrap the call in clear transaction boundaries with proper `commit()/rollback()` and `try-with-resources` for `Connection`, `CallableStatement`, and `ResultSet`.
+7. Classify common failure modes: unsupported stored procedures, wrong parameter position/order, mismatched OUT type, unexpected extra result sets, fetch errors, timeouts, or ambiguous commit outcomes.
 
-**Đầu ra bài tập:** một Java method trả về record `CustomerReport` thuần Java chứa danh sách đơn hàng, tổng hợp theo trạng thái, số đơn thỏa điều kiện từ tham số `OUT` và các update count được driver báo. Sau khi method trả về, không còn `ResultSet` hoặc `Connection` nào thuộc lời gọi bị giữ mở.
+**Lab deliverable:** a Java method returning a pure Java `CustomerReport` record containing the list of orders, status summaries, matched order count from an `OUT` parameter, and driver-reported update counts. Once the method returns, zero `ResultSet`s or `Connection`s from the call remain open.
 
-## 2. Năm khái niệm rất dễ bị nhầm
+## 2. Five concepts that are easily confused
 
-| Khái niệm | Mục đích | JDBC API tương ứng |
+| Concept | Purpose | Corresponding JDBC API |
 | --- | --- | --- |
-| `IN` | Gửi giá trị Java vào thủ tục | `setLong(index, value)`, `setBigDecimal(...)`, `setString(...)` |
-| `OUT` | Nhận một giá trị scalar/SQL type mà thủ tục ghi ra | `registerOutParameter(index, Types.X)` rồi `getXxx(index)` |
-| `INOUT` | Một vị trí vừa nhận giá trị ban đầu vừa trả giá trị mới | **Cùng một chỉ số**: `setXxx()` và `registerOutParameter()` |
-| `ResultSet` | Một bảng kết quả gồm nhiều hàng/cột mà thủ tục trả ra | `execute()`, `getResultSet()`, `ResultSet.next()/getXxx()` |
-| **Update count** | Số hàng bị ảnh hưởng được driver báo sau một lệnh DML | `getUpdateCount()` hoặc `getLargeUpdateCount()` |
+| `IN` | Pass a Java value into the procedure | `setLong(index, value)`, `setBigDecimal(...)`, `setString(...)` |
+| `OUT` | Receive a scalar/SQL-typed value written by the procedure | `registerOutParameter(index, Types.X)` then `getXxx(index)` |
+| `INOUT` | Single position both supplies initial input and returns new output | **Same index**: `setXxx()` and `registerOutParameter()` |
+| `ResultSet` | Tabular set of rows/columns returned by the procedure | `execute()`, `getResultSet()`, `ResultSet.next()/getXxx()` |
+| **Update count** | Affected row count reported by the driver after a DML statement | `getUpdateCount()` or `getLargeUpdateCount()` |
 
-Ngoài ra, **giá trị trả về của function** hoặc **return status code của một procedure** (trong một số DB) không phải tham số `OUT` có tên của procedure. Cú pháp escape cho function thường có dạng:
+Additionally, a **function return value** or a **procedure return status code** (in some DBs) is not a named procedure `OUT` parameter. Escape syntax for a function typically looks like:
 
 ```java
-// Function trả một giá trị; dấu ? đầu tiên là vị trí return.
+// Function returning one value; the first ? is the return position.
 String functionCall = "{? = call calculate_tax(?)}";
 
-// Procedure có 3 vị trí tham số; không có dấu ? return đứng đầu.
+// Procedure with 3 parameter positions; no leading ? return.
 String procedureCall = "{call dbo.usp_customer_report(?, ?, ?)}";
 ```
 
-Đối với SQL Server, cú pháp nhận **return status** của stored procedure cũng có thể dùng dạng có `? = call ...`, nhưng đó là **hợp đồng riêng với return status**, không phải ví dụ của `OUT` trong bài. Không gộp ba loại giá trị này thành một và tăng/giảm chỉ số tham số sai.
+In SQL Server, receiving a stored procedure's **return status** can also use `? = call ...`, yet that is a **separate return-status contract**, not the `OUT` parameter example in this lesson. Never conflate these three mechanisms and misnumber parameter indexes.
 
-## 3. Kịch bản thực hành: báo cáo đơn hàng của khách
+## 3. Lab scenario: customer order report
 
-Ứng dụng cần lấy báo cáo các đơn hàng của một khách có tổng tiền tối thiểu:
+The application needs a report of orders for a given customer meeting a minimum total:
 
-- **IN #1 — `customer_id`:** mã khách, kiểu `BIGINT`.
-- **IN #2 — `min_total`:** ngưỡng tổng tiền, kiểu `DECIMAL(18,2)`.
-- **OUT #3 — `matched_count`:** tổng số đơn thỏa điều kiện, kiểu `BIGINT`.
-- **Result set thứ nhất:** chi tiết những đơn thỏa điều kiện.
-- **Update count:** thủ tục ghi một dòng vào bảng `report_requests` để minh họa DML trong thủ tục.
-- **Result set thứ hai:** tổng hợp số đơn và tổng tiền theo `status`.
+- **IN #1 — `customer_id`:** customer ID, `BIGINT`.
+- **IN #2 — `min_total`:** minimum total threshold, `DECIMAL(18,2)`.
+- **OUT #3 — `matched_count`:** total matching orders, `BIGINT`.
+- **First result set:** details of matching orders.
+- **Update count:** the procedure inserts a row into `report_requests` to demonstrate DML inside a procedure.
+- **Second result set:** order count and total amount grouped by `status`.
 
-Sơ đồ dữ liệu và luồng:
+Data and flow diagram:
 
 ```mermaid
 flowchart LR
@@ -70,11 +70,11 @@ flowchart LR
     CS --> DTO[CustomerReport record]
 ```
 
-**Điểm thực tế:** việc ghi một `report_requests` ở đây nhằm minh họa update count. Một hệ thống chỉ đọc báo cáo có thể không cần tác động ghi này; trường hợp đó thủ tục chỉ trả các result sets và `OUT`. Ở môi trường production, một bản ghi audit/báo cáo ghi trong DB cần được thiết kế theo quyền truy cập, retention và idempotency phù hợp.
+**Practical note:** inserting into `report_requests` here illustrates update counts. A read-only reporting system might skip this write step, returning only result sets and `OUT`s. In production, any DB-logged audit/report request must be designed with appropriate access control, retention, and idempotency.
 
-## 4. Chuẩn bị schema và dữ liệu trên SQL Server
+## 4. Preparing schema and data on SQL Server
 
-Các câu sau là **T-SQL dành cho SQL Server**, không phải SQL có thể di chuyển nguyên văn. Chạy trên database **thử nghiệm**, với role có quyền tạo bảng và thủ tục.
+The statements below are **T-SQL for SQL Server**, not portable SQL. Run them on a **test** database under a role authorized to create tables and procedures.
 
 ```sql
 CREATE TABLE dbo.customers (
@@ -106,7 +106,7 @@ CREATE TABLE dbo.report_requests (
 );
 
 INSERT INTO dbo.customers (customer_id, full_name)
-VALUES (101, N'Khách thử nghiệm'), (102, N'Khách khác');
+VALUES (101, N'Test customer'), (102, N'Other customer');
 
 INSERT INTO dbo.orders
         (order_id, customer_id, total_amount, status)
@@ -117,13 +117,13 @@ VALUES
         (1004, 102, 500.00, 'PAID');
 ```
 
-Để test với khách `101` và ngưỡng `100.00`, dự kiến **hai đơn thỏa điều kiện** (`1001` và `1002`); tổng hợp gồm hai trạng thái `PAID` và `PENDING`. Không dùng dữ liệu người thật trong log hay fixture kiểm thử.
+Testing customer `101` with threshold `100.00` should return **two matching orders** (`1001` and `1002`), grouped across two statuses (`PAID` and `PENDING`). Never place real customer data in logs or test fixtures.
 
-Tên bảng/cột và ràng buộc được giữ đơn giản để tập trung vào JDBC. Trong hệ thống thực tế, có thể cần index khác, chính sách phân quyền, chọn isolation level và cách xử lý dữ liệu thay đổi giữa các truy vấn.
+Table/column names and constraints are kept minimal to stay focused on JDBC. Real systems may require extra indexes, authorization checks, chosen isolation levels, and handling for data modified between queries.
 
-## 5. Tạo stored procedure có IN, OUT và nhiều kết quả
+## 5. Creating the stored procedure with IN, OUT, and multiple results
 
-Thủ tục minh họa:
+Illustrative procedure:
 
 ```sql
 CREATE OR ALTER PROCEDURE dbo.usp_customer_report
@@ -132,7 +132,7 @@ CREATE OR ALTER PROCEDURE dbo.usp_customer_report
     @matched_count BIGINT OUTPUT
 AS
 BEGIN
-    SET NOCOUNT OFF; -- Minh họa update count cho INSERT.
+    SET NOCOUNT OFF; -- Demonstrate update count for INSERT.
 
     IF @min_total < 0
         THROW 50001, 'min_total must be nonnegative', 1;
@@ -142,18 +142,18 @@ BEGIN
     )
         THROW 50002, 'customer not found', 1;
 
-    -- ResultSet #1: danh sách đơn hàng.
+    -- ResultSet #1: list of orders.
     SELECT order_id, total_amount, status
     FROM dbo.orders
     WHERE customer_id = @customer_id
       AND total_amount >= @min_total
     ORDER BY order_id;
 
-    -- Tác động ghi: có thể tạo một update count.
+    -- Write side effect: can produce an update count.
     INSERT INTO dbo.report_requests (customer_id)
     VALUES (@customer_id);
 
-    -- ResultSet #2: tổng hợp theo trạng thái.
+    -- ResultSet #2: totals grouped by status.
     SELECT status,
            COUNT_BIG(*) AS order_count,
            SUM(total_amount) AS total_by_status
@@ -163,7 +163,7 @@ BEGIN
     GROUP BY status
     ORDER BY status;
 
-    -- OUT parameter (không tạo thêm SELECT result set).
+    -- OUT parameter (does not produce an extra SELECT result set).
     SELECT @matched_count = COUNT_BIG(*)
     FROM dbo.orders
     WHERE customer_id = @customer_id
@@ -171,19 +171,19 @@ BEGIN
 END;
 ```
 
-Trong SQL Server Management Studio hoặc công cụ hỗ trợ T-SQL batches, có thể cần đặt `GO` **trên một dòng riêng trước và/hoặc sau `CREATE OR ALTER PROCEDURE`**. `GO` là dấu phân tách batch ở công cụ SQL Server, **không phải lệnh T-SQL gửi trực tiếp qua `PreparedStatement`**. Khi chạy migration, dùng cú pháp batch mà công cụ migration hỗ trợ.
+In SQL Server Management Studio or T-SQL batch tools, you may need `GO` **on its own line before and/or after `CREATE OR ALTER PROCEDURE`**. `GO` is a batch separator for SQL Server client tools, **not a T-SQL command sent directly through `PreparedStatement`**. For migrations, use the batch syntax your migration tool expects.
 
-Các điểm cần quan sát:
+Key details to note:
 
-- Hai câu `SELECT` trả về **hai result sets**; câu `SELECT @matched_count = ...` chỉ gán biến, không cố ý trả một result set thứ ba.
-- `INSERT` có thể tạo một **update count**, vì `SET NOCOUNT OFF`. Số lượng/vị trí update counts được JDBC thấy có thể phụ thuộc **driver và cấu hình**, vì vậy Java **không được giả định luôn có đúng một update count nằm giữa hai result sets**.
-- `@matched_count BIGINT OUTPUT` có kiểu `BIGINT`; JDBC phải gọi `registerOutParameter(3, Types.BIGINT)` trước khi `execute()`.
-- Câu `THROW` báo lỗi cho trường hợp đầu vào không hợp lệ hoặc khách không tồn tại; ứng dụng không được chuyển lỗi này thành “không có đơn hàng” một cách tùy tiện.
-- Báo cáo thực hiện nhiều câu `SELECT`. Dưới isolation mặc định, các câu có thể quan sát trạng thái dữ liệu khác nhau nếu giao dịch khác đang ghi. Nếu cần **snapshot nhất quán tuyệt đối**, phải thiết kế isolation/snapshot phù hợp với SQL Server và kiểm thử thật.
+- The two `SELECT` statements return **two result sets**; `SELECT @matched_count = ...` assigns a variable and does not return a third result set.
+- `INSERT` may generate an **update count** because `SET NOCOUNT OFF` is set. The number and placement of update counts observed by JDBC can vary by **driver and configuration**, so Java **must never assume there is always exactly one update count sitting between the two result sets**.
+- `@matched_count BIGINT OUTPUT` is `BIGINT`; JDBC must call `registerOutParameter(3, Types.BIGINT)` before `execute()`.
+- `THROW` raises errors for invalid inputs or missing customers; the application must never silently turn those errors into “no orders found.”
+- The report runs multiple `SELECT` statements. Under default isolation, those queries can see different data states if another transaction commits concurrently. If a **strict consistent snapshot** is needed, design appropriate SQL Server isolation/snapshot settings and test thoroughly.
 
-## 6. Cú pháp JDBC CALL và thứ tự bind tham số
+## 6. JDBC CALL syntax and parameter binding order
 
-`Connection.prepareCall(...)` tạo `CallableStatement`:
+`Connection.prepareCall(...)` creates a `CallableStatement`:
 
 ```java
 import java.sql.CallableStatement;
@@ -200,50 +200,50 @@ try (CallableStatement call = con.prepareCall(callSql)) {
     call.setQueryTimeout(30);
 
     boolean firstIsResultSet = call.execute();
-    // Phải xử lý toàn bộ result set/update count; không đọc OUT vội.
+    // Must drain all result sets/update counts; do not read OUT prematurely.
 }
 ```
 
-Ví dụ được đặt trong một scope đã có `Connection con` hợp lệ và transaction owner sẽ quản lý connection. Đừng chỉ chạy phần trên rồi bỏ qua xử lý kết quả nếu thủ tục trả nhiều kết quả.
+This assumes an enclosing scope with a valid `Connection con` managed by a transaction owner. Do not run just the snippet above and skip draining results when a procedure returns multiple results.
 
-**Chỉ số JDBC bắt đầu từ 1**, không phải 0. Nếu thêm return status dạng `{? = call ...}`, chỉ số các tham số còn lại sẽ thay đổi. Cũng không thể dùng dấu `?` để bind **tên thủ tục**; tên procedure phải được lấy từ allowlist/configuration đáng tin cậy, không nối trực tiếp input người dùng vào SQL.
+**JDBC parameter indexes start at 1**, not 0. Adding a return status via `{? = call ...}` shifts every subsequent parameter index. Nor can `?` bind the **procedure name**; procedure names must come from a trusted allowlist/configuration, never concatenated from user input.
 
-Các lưu ý về kiểu:
+Type considerations:
 
-- `setBigDecimal()` phù hợp tiền tệ/`DECIMAL` hơn `setDouble()` vì không dựa trên biểu diễn nhị phân xấp xỉ.
-- Kiểu của tham số `OUT` khi register phải tương thích kiểu SQL thật; ví dụ `Types.BIGINT`, `Types.INTEGER`, `Types.DECIMAL`, `Types.VARCHAR`, `Types.TIMESTAMP`.
-- Với `OUT DECIMAL` có scale, một số driver cần overload `registerOutParameter(index, sqlType, scale)`; kiểm tra hợp đồng driver.
-- `setNull(index, Types.X)` phù hợp cho `IN` có giá trị SQL `NULL`; dùng `null` trực tiếp với một số overload hoặc truyền kiểu sai có thể không được driver chấp nhận.
-- Một tham số `INOUT` cần **vừa bind đầu vào vừa register đầu ra ở cùng vị trí**. Không tạo hai dấu `?` riêng chỉ vì nó có hai chiều.
+- Prefer `setBigDecimal()` over `setDouble()` for money/`DECIMAL` to avoid binary floating-point approximation.
+- The registered `OUT` type must match the SQL type—e.g., `Types.BIGINT`, `Types.INTEGER`, `Types.DECIMAL`, `Types.VARCHAR`, `Types.TIMESTAMP`.
+- For `OUT DECIMAL` with scale, some drivers require `registerOutParameter(index, sqlType, scale)`; check driver docs.
+- `setNull(index, Types.X)` suits SQL `NULL` inputs; passing raw `null` to some overloads or wrong SQL types may be rejected by drivers.
+- An `INOUT` parameter requires **both binding input and registering output at the same index**. Never add two separate `?` placeholders just because it is bidirectional.
 
-## 7. Tại sao dùng execute(), không chỉ executeQuery()?
+## 7. Why use `execute()` instead of only `executeQuery()`?
 
-`CallableStatement` kế thừa `PreparedStatement` và `Statement`. Khi thủ tục có **nhiều kết quả**, phương thức tổng quát phù hợp nhất là `execute()`:
+`CallableStatement` extends `PreparedStatement` and `Statement`. When a procedure returns **multiple results**, the right general method is `execute()`:
 
 ```java
 boolean hasResultSet = call.execute();
 ```
 
-Giá trị trả về:
+Return value:
 
-- `true`: **kết quả đầu tiên** là một `ResultSet`; gọi `call.getResultSet()`.
-- `false`: kết quả đầu tiên **không phải `ResultSet`**. Có thể đó là **update count** hoặc **không có kết quả**; gọi `call.getUpdateCount()` để phân biệt.
+- `true`: **the first result** is a `ResultSet`; retrieve it with `call.getResultSet()`.
+- `false`: the first result is **not a `ResultSet`**. It may be an **update count** or **no result at all**; call `call.getUpdateCount()` to distinguish.
 
-Không được viết:
+Never write:
 
 ```java
 if (!call.execute()) {
-    throw new SQLException("Thủ tục thất bại"); // SAI.
+    throw new SQLException("Procedure failed"); // WRONG.
 }
 ```
 
-`execute() == false` không phải dấu hiệu lỗi. Nó chỉ nói kết quả đầu tiên không phải result set. Một procedure hợp lệ có thể bắt đầu bằng `INSERT`/`UPDATE` hoặc chỉ trả tham số `OUT`.
+`execute() == false` is not an error signal. It simply means the first result is not a result set. A valid procedure might begin with `INSERT`/`UPDATE` or only set `OUT` parameters.
 
-Tương tự, `executeQuery()` thường phù hợp với một truy vấn dự kiến trả **một** result set; `executeUpdate()` phù hợp khi chỉ quan tâm update count. Với một procedure có **nhiều result sets, update counts và OUT** như bài này, `execute()` và vòng lặp duyệt kết quả là cách rõ ràng hơn, tránh phụ thuộc vào việc driver chọn kết quả nào làm kết quả đầu.
+Likewise, `executeQuery()` fits queries expected to return **one** result set, and `executeUpdate()` fits DML returning only an update count. For a procedure yielding **multiple result sets, update counts, and OUT parameters**, `execute()` plus a result-draining loop is far cleaner and avoids guessing which result the driver surfaces first.
 
-## 8. Thuật toán duyệt toàn bộ các kết quả
+## 8. Algorithm to drain all results
 
-Thuật toán JDBC tổng quát:
+General JDBC loop:
 
 ```text
 hasResultSet = callable.execute()
@@ -251,51 +251,51 @@ hasResultSet = callable.execute()
 loop:
     if hasResultSet:
         rs = callable.getResultSet()
-        consume rs completely (hoặc dừng có chủ đích và close rs)
+        consume rs completely (or stop deliberately and close rs)
     else:
         updateCount = callable.getUpdateCount()
         if updateCount == -1:
-            break      // Không còn result set và không còn update count.
+            break      // No more result sets and no more update counts.
         record(updateCount)
 
     hasResultSet = callable.getMoreResults(CLOSE_CURRENT_RESULT)
 
-// Sau khi duyệt hết kết quả và giữ CallableStatement mở:
+// After draining all results while CallableStatement stays open:
 outValue = callable.getLong(outIndex)
-if callable.wasNull(): xử lý SQL NULL
+if callable.wasNull(): handle SQL NULL
 ```
 
-Sơ đồ quyết định:
+Decision flowchart:
 
 ```mermaid
 flowchart TD
-    A[CallableStatement.execute] --> B{Trả ResultSet?}
-    B -->|Có| C[getResultSet, đọc và đóng]
-    B -->|Không| D[getUpdateCount]
+    A[CallableStatement.execute] --> B{Returns ResultSet?}
+    B -->|Yes| C[getResultSet, read and close]
+    B -->|No| D[getUpdateCount]
     D --> E{count == -1?}
-    E -->|Có| OUT[Đọc OUT khi đã drain]
-    E -->|Không| F[Ghi nhận update count]
+    E -->|Yes| OUT[Read OUT once drained]
+    E -->|No| F[Record update count]
     C --> G[getMoreResults CLOSE_CURRENT_RESULT]
     F --> G
     G --> B
-    OUT --> H[Đóng CallableStatement]
+    OUT --> H[Close CallableStatement]
 ```
 
-**Điểm mấu chốt:** `getMoreResults()` trả `false` **chưa chứng minh đã hết tất cả kết quả**. Sau `false` vẫn phải gọi `getUpdateCount()`; nếu trả một số không âm, đó là một update count, và sau nó vẫn có thể còn result set khác. Điều kiện dừng là **không có result set và `getUpdateCount() == -1`**.
+**Crucial point:** `getMoreResults()` returning `false` **does not prove all results are finished**. After `false`, always check `getUpdateCount()`; if non-negative, it is an update count, and further result sets may follow. Stop only when **there is no current result set AND `getUpdateCount() == -1`**.
 
-`Statement.CLOSE_CURRENT_RESULT` yêu cầu đóng result set hiện tại trước khi chuyển sang kết quả tiếp theo (nếu driver hỗ trợ). `getMoreResults()` không tham số cũng có ngữ nghĩa đóng current result theo hợp đồng JDBC. `KEEP_CURRENT_RESULT` dành cho trường hợp phải giữ nhiều result sets mở đồng thời nhưng không phải driver nào cũng hỗ trợ và có thể giữ nhiều tài nguyên DB; phần lớn ứng dụng nên **đọc và đóng từng result set ngay**.
+`Statement.CLOSE_CURRENT_RESULT` asks the driver to close the current result set before advancing (where supported). Zero-argument `getMoreResults()` also closes the current result per the JDBC spec. `KEEP_CURRENT_RESULT` exists when multiple result sets must stay open simultaneously, though not all drivers support it and it holds extra DB resources; most apps should **read and close each result set immediately**.
 
-## 9. Mẫu Java hoàn chỉnh: gọi thủ tục và trả DTO thuần
+## 9. Complete Java pattern: calling the procedure and returning pure DTOs
 
-Đây là lớp Java 17+ chứa một lời gọi dùng `DataSource`, `CallableStatement`, mapper và transaction. Nó:
+This Java 17+ class wraps the call using `DataSource`, `CallableStatement`, mappers, and a transaction. It:
 
-- Validate đầu vào **trước** khi mượn connection.
-- Bind cả hai tham số `IN` và register `OUT`.
-- Duyệt hai result sets và các update counts **không giả định update count ở vị trí cố định**.
-- Đóng từng `ResultSet` bằng `try-with-resources` trước khi chuyển kết quả.
-- Đọc `OUT` **sau khi đã duyệt hết**, nhưng **trước khi đóng callable**.
-- Commit khi toàn bộ xử lý thành công; rollback khi thất bại; bảo toàn lỗi cleanup.
-- Trả các record/list Java độc lập với connection.
+- Validates inputs **before** borrowing a connection.
+- Binds both `IN` parameters and registers `OUT`.
+- Drains both result sets and any update counts **without assuming update counts appear at a fixed position**.
+- Closes each `ResultSet` with `try-with-resources` before advancing.
+- Reads `OUT` **after draining all results**, yet **before closing the callable**.
+- Commits when everything succeeds; rolls back on failure; preserves cleanup errors.
+- Returns pure Java records/lists detached from the connection.
 
 ```java
 import java.math.BigDecimal;
@@ -329,7 +329,7 @@ public final class CustomerReportDao {
     public static final class CommitOutcomeUnknown
             extends RuntimeException {
         public CommitOutcomeUnknown(SQLException cause) {
-            super("Không xác định kết quả commit của procedure", cause);
+            super("Procedure commit outcome is unknown", cause);
         }
     }
 
@@ -345,7 +345,7 @@ public final class CustomerReportDao {
         Objects.requireNonNull(minTotal, "minTotal");
         if (customerId <= 0 || minTotal.signum() < 0) {
             throw new IllegalArgumentException(
-                    "customerId phải dương, minTotal phải không âm");
+                    "customerId must be positive and minTotal non-negative");
         }
 
         try (Connection con = source.getConnection()) {
@@ -372,7 +372,7 @@ public final class CustomerReportDao {
                     con.commit();
                     txEnded = true;
                 } catch (SQLException commitFailure) {
-                    // Commit có thể đã hoàn thành ở server.
+                    // Commit may already have completed on the server.
                     throw new CommitOutcomeUnknown(commitFailure);
                 }
                 return report;
@@ -391,7 +391,7 @@ public final class CustomerReportDao {
                 }
                 throw failure;
             } finally {
-                // Không tự bật autoCommit=true nếu rollback thất bại.
+                // Never force autoCommit=true if rollback failed.
                 if (txStarted && txEnded) {
                     try {
                         con.setAutoCommit(oldAutoCommit);
@@ -424,7 +424,7 @@ public final class CustomerReportDao {
                 ResultSet current = call.getResultSet();
                 if (current == null) {
                     throw new SQLException(
-                            "Driver báo ResultSet nhưng không cung cấp nó");
+                            "Driver signaled ResultSet but returned null");
                 }
 
                 try (ResultSet rs = current) {
@@ -432,7 +432,7 @@ public final class CustomerReportDao {
                         case 0 -> readOrderLines(rs, orders);
                         case 1 -> readStatusTotals(rs, totals);
                         default -> throw new SQLException(
-                                "Procedure trả thêm ResultSet ngoài hợp đồng");
+                                "Procedure returned extra ResultSet beyond contract");
                     }
                 }
                 resultSetIndex++;
@@ -450,16 +450,16 @@ public final class CustomerReportDao {
 
         if (resultSetIndex != 2) {
             throw new SQLException(
-                    "Cần đúng hai ResultSet; nhận " + resultSetIndex);
+                    "Expected exactly two ResultSets; got " + resultSetIndex);
         }
 
-        // SQL Server: đọc OUT sau khi đã duyệt đủ các kết quả.
+        // SQL Server: read OUT after draining all results.
         long matchedCount = call.getLong(3);
         if (call.wasNull()) {
-            throw new SQLException("matched_count OUT bất ngờ là NULL");
+            throw new SQLException("matched_count OUT was unexpectedly NULL");
         }
         if (matchedCount < 0) {
-            throw new SQLException("matched_count OUT không hợp lệ");
+            throw new SQLException("Invalid matched_count OUT");
         }
         return new CustomerReport(
                 List.copyOf(orders),
@@ -473,12 +473,12 @@ public final class CustomerReportDao {
         while (rs.next()) {
             long id = rs.getLong("order_id");
             if (rs.wasNull()) {
-                throw new SQLException("order_id bất ngờ NULL");
+                throw new SQLException("order_id unexpectedly NULL");
             }
             BigDecimal amount = rs.getBigDecimal("total_amount");
             String status = rs.getString("status");
             if (amount == null || status == null) {
-                throw new SQLException("Đơn hàng thiếu cột NOT NULL");
+                throw new SQLException("Order row missing NOT NULL column");
             }
             target.add(new OrderLine(id, amount, status));
         }
@@ -490,11 +490,11 @@ public final class CustomerReportDao {
             String status = rs.getString("status");
             long count = rs.getLong("order_count");
             if (rs.wasNull()) {
-                throw new SQLException("order_count bất ngờ NULL");
+                throw new SQLException("order_count unexpectedly NULL");
             }
             BigDecimal amount = rs.getBigDecimal("total_by_status");
             if (status == null || amount == null) {
-                throw new SQLException("Tổng hợp theo status thiếu dữ liệu");
+                throw new SQLException("Status summary missing data");
             }
             target.add(new StatusTotal(status, count, amount));
         }
@@ -502,7 +502,7 @@ public final class CustomerReportDao {
 }
 ```
 
-### Sử dụng từ tầng service
+### Calling from the service layer
 
 ```java
 import java.math.BigDecimal;
@@ -512,45 +512,45 @@ CustomerReportDao.CustomerReport report =
         dao.run(101L, new BigDecimal("100.00"));
 
 System.out.println("OUT matchedCount = " + report.matchedCount());
-System.out.println("Số dòng orders = " + report.orders().size());
-System.out.println("Số nhóm status = " + report.byStatus().size());
-System.out.println("Số update counts được báo = "
+System.out.println("Order count = " + report.orders().size());
+System.out.println("Status group count = " + report.byStatus().size());
+System.out.println("Reported update counts = "
         + report.updateCounts().size());
 ```
 
-`dataSource` là `javax.sql.DataSource` đã được cấu hình và truyền từ application bootstrap/DI, không phải một pool được tạo trong mỗi lời gọi. Với dữ liệu mẫu ổn định ở mục 4, `matchedCount = 2`, `orders.size() = 2`, `byStatus.size() = 2`; số update counts ghi nhận **không được cứng mã hóa** vì có thể thay đổi theo driver/cấu hình.
+`dataSource` is a configured `javax.sql.DataSource` passed from application bootstrap/DI, not a pool instantiated per call. With the stable sample data from Section 4, `matchedCount = 2`, `orders.size() = 2`, and `byStatus.size() = 2`; never hardcode the number of `updateCounts`, as drivers and settings affect it.
 
-Đây là mẫu giảng dạy tập trung vào JDBC. Với báo cáo cực lớn, việc tạo `List` chứa mọi đơn vẫn có nguy cơ tốn bộ nhớ; cân nhắc phân trang, callback streaming đồng bộ trong scope JDBC hoặc dữ liệu tổng hợp phía server, nhưng giữ nguyên quy tắc đóng từng result set.
+This teaching pattern collects rows into `List`s. For huge reports with millions of orders, loading all rows into memory still risks high heap usage; consider pagination, synchronous streaming callbacks inside JDBC scope, or server-side aggregation while keeping the same per-result-set closing rules.
 
-## 10. Diễn giải vòng lặp trong readAllResults
+## 10. Walking through the loop in `readAllResults`
 
-Điểm thường gây lỗi nhất nằm ở vài dòng:
+The most error-prone lines are these:
 
 ```java
 boolean hasResultSet = call.execute();
 while (true) {
     if (hasResultSet) {
         try (ResultSet rs = call.getResultSet()) {
-            // Consume ResultSet theo đúng schema.
+            // Consume ResultSet per schema.
         }
     } else {
         int count = call.getUpdateCount();
         if (count == -1) {
             break;
         }
-        // count là số hàng được driver báo, có thể bằng 0.
+        // count is driver-reported affected rows; may be 0.
     }
     hasResultSet = call.getMoreResults(Statement.CLOSE_CURRENT_RESULT);
 }
 ```
 
-**Ba chi tiết phải giữ nguyên:**
+**Three invariants to keep:**
 
-1. **Update count bằng 0 vẫn là một kết quả hợp lệ.** Không viết `if (count <= 0) break;`. Chỉ `-1` (khi không có result set hiện tại) báo đã hết chuỗi kết quả.
-2. `getMoreResults() == false` **không đủ để dừng**; có thể kết quả kế tiếp là một update count. Cần quay lại vòng lặp để gọi `getUpdateCount()`.
-3. `call.getResultSet()` trả tài nguyên JDBC phải được đóng. Chỉ đóng một result set **sau khi đã xử lý xong** (hoặc chấp nhận dừng sớm và bỏ phần dữ liệu còn lại theo chính sách). Không gọi `getMoreResults()` rồi cố tiếp tục `next()` trên result set đã đóng.
+1. **An update count of `0` is still a valid result.** Never write `if (count <= 0) break;`. Only `-1` (when no current result set exists) marks the end of the result stream.
+2. `getMoreResults() == false` **is not enough to stop**; the next result might be an update count. Loop back to inspect `getUpdateCount()`.
+3. `call.getResultSet()` returns a JDBC resource that must be closed. Close a result set only **after finishing reading it** (or intentionally aborting and discarding remaining rows). Never call `getMoreResults()` and then try calling `next()` on the now-closed previous result set.
 
-Ví dụ chuỗi kết quả mà caller có thể thấy:
+Example result sequence a caller might observe:
 
 ```text
 execute()                      -> true   -> ResultSet #1
@@ -560,11 +560,11 @@ getMoreResults()               -> false  -> getUpdateCount() = -1
 getLong(OUT index 3)           -> matched_count = 2
 ```
 
-**Đây là một chuỗi minh họa**, không phải thứ tự bắt buộc của mọi driver. SQL Server có thể gửi thêm hoặc lọc update counts tùy cấu hình; ứng dụng không nên suy số thứ tự result set từ tổng số kết quả (vì update counts cũng xen vào).
+**This is one illustrative sequence**, not a guaranteed order across all drivers. SQL Server can emit extra update counts or suppress them depending on configuration; never index into result sets by counting total results (since update counts appear in between).
 
-## 11. OUT, SQL NULL và thời điểm đọc giá trị
+## 11. OUT parameters, SQL NULL, and when to read values
 
-Trong JDBC, việc register tham số `OUT` là bắt buộc đối với các giá trị đầu ra theo vị trí:
+In JDBC, registering `OUT` parameters is required for positional output values:
 
 ```java
 call.registerOutParameter(3, Types.BIGINT);
@@ -574,15 +574,15 @@ long matchedCount = call.getLong(3);
 boolean outWasNull = call.wasNull();
 ```
 
-`getLong()` trả kiểu nguyên thủy `long`; khi giá trị SQL là `NULL` nó có thể trả 0, do đó **phải gọi `wasNull()` ngay sau getter** nếu cần phân biệt `NULL` và giá trị 0 hợp lệ. Với `OUT VARCHAR`, `getString()` có thể trả `null` trực tiếp; với `DECIMAL`, `getBigDecimal()` trả `BigDecimal` hoặc `null`.
+`getLong()` returns primitive `long`; when SQL produces `NULL` it can return 0, so **call `wasNull()` immediately after the getter** whenever you need to distinguish `NULL` from a valid 0. For `OUT VARCHAR`, `getString()` returns `null` directly; for `DECIMAL`, `getBigDecimal()` returns `BigDecimal` or `null`.
 
-Một số driver/procedure yêu cầu caller **đọc hết mọi result sets và update counts trước khi lấy OUT parameters**. Ví dụ này tuân theo nguyên tắc đó để tránh gián đoạn kết quả hoặc lỗi driver, thay vì dựa vào việc một driver cụ thể có thể trả OUT sớm. **Giữ `CallableStatement` mở** tới lúc gọi `getLong(3)`, sau đó mới đóng bằng `try-with-resources`.
+Some drivers and procedures require callers to **consume every result set and update count before fetching OUT parameters**. This example follows that rule to avoid truncating results or hitting driver errors rather than relying on a specific driver allowing early OUT reads. **Keep `CallableStatement` open** until `getLong(3)` runs, then close it via `try-with-resources`.
 
-Nếu thủ tục được sửa để `@matched_count` không được gán, chính sách cần nêu rõ kết quả `NULL` có hợp lệ hay không. Trong ví dụ số lượng thỏa điều kiện luôn phải có giá trị không âm nên mapper ném lỗi khi `OUT IS NULL`. Không tự đổi `NULL` thành 0 cho mọi trường hợp mà chưa hiểu ngữ nghĩa.
+If a procedure might leave `@matched_count` unassigned, specify explicitly whether `NULL` is valid. Here, the matched count must always be non-negative, so the mapper throws when `OUT IS NULL`. Never silently coerce `NULL` to 0 without verifying the business semantics.
 
-## 12. INOUT: một tham số đi và về cùng một vị trí
+## 12. INOUT: one parameter going in and coming back at the same index
 
-Ngoài `IN` và `OUT`, nhiều hệ quản trị hỗ trợ tham số **INOUT**. Ví dụ riêng trên SQL Server: truyền một số tiền và nhận lại số tiền sau giảm 10%.
+Besides `IN` and `OUT`, many DBMSs support **INOUT** parameters. Separate SQL Server example: pass an amount and receive back the amount after a 10% discount.
 
 ```sql
 CREATE OR ALTER PROCEDURE dbo.usp_apply_discount
@@ -596,7 +596,7 @@ BEGIN
 END;
 ```
 
-Với cú pháp của SQL Server, tham số khai báo `OUTPUT` có thể được sử dụng làm **giá trị đầu vào ban đầu và đầu ra** khi caller truyền biến và dùng `OUTPUT`. JDBC:
+In SQL Server syntax, a parameter declared `OUTPUT` can act as **both initial input and output** when the caller passes a variable using `OUTPUT`. JDBC:
 
 ```java
 import java.math.BigDecimal;
@@ -609,65 +609,65 @@ try (Connection con = dataSource.getConnection();
              con.prepareCall("{call dbo.usp_apply_discount(?)}")) {
 
     call.setBigDecimal(1, new BigDecimal("150.00"));  // IN
-    call.registerOutParameter(1, Types.DECIMAL, 2);  // OUT cùng index
+    call.registerOutParameter(1, Types.DECIMAL, 2);  // OUT same index
     call.execute();
 
     BigDecimal discounted = call.getBigDecimal(1);
     if (discounted == null) {
-        throw new SQLException("amount INOUT bất ngờ NULL");
+        throw new SQLException("amount INOUT unexpectedly NULL");
     }
-    System.out.println(discounted); // 135.00 với dữ liệu minh họa.
+    System.out.println(discounted); // 135.00 for sample input.
 }
 ```
 
-Đoạn code cần thêm import `java.sql.SQLException` tương ứng. Thủ tục trên **không cố ý trả nhiều result sets**; với procedure có kết quả bổ sung, cần tiếp tục duyệt `getMoreResults()/getUpdateCount()` trước khi lấy OUT như bài chính.
+Add `import java.sql.SQLException;` as needed. This procedure **does not intentionally return multiple result sets**; for procedures emitting additional results, keep looping with `getMoreResults()/getUpdateCount()` before reading OUT as in the main lab.
 
-**Phân biệt:** hai chiều của `INOUT` là cùng **vị trí tham số**, không phải “IN #1 và OUT #2”. Một số DB dùng cú pháp `IN OUT` trong phần khai báo procedure, một số dùng tham số `OUTPUT`; thay đổi SQL theo vendor chứ không thay đổi nguyên tắc JDBC `setXxx + registerOutParameter`.
+**Distinction:** both directions of `INOUT` share the **same parameter index**, never “IN #1 and OUT #2.” Some DBs declare `IN OUT` in SQL while others use `OUTPUT`; adjust SQL per vendor while keeping the JDBC rule `setXxx + registerOutParameter`.
 
-## 13. Transaction: thao tác đọc nhiều kết quả có thể vẫn ghi dữ liệu
+## 13. Transactions: a multi-result read may still write data
 
-Vì thủ tục `usp_customer_report` thực hiện `INSERT report_requests`, lời gọi **không thuần đọc**, dù hai kết quả chính là các `SELECT`.
+Because `usp_customer_report` runs `INSERT report_requests`, the call is **not read-only**, even though its two main outputs are `SELECT`s.
 
-Nếu chạy ở `autoCommit=true` theo cấu hình driver/DB, không nên dựa vào giả định “nếu Java đọc result set thứ hai lỗi thì mọi câu lệnh trước đó tự rollback”. Trong mẫu ở mục 9, caller:
+If run under driver/DB default `autoCommit=true`, never assume “if Java fails reading the second result set, earlier statements automatically roll back.” In Section 9, the caller:
 
-1. Mượn một `Connection` từ `DataSource`.
-2. Chuyển `autoCommit=false` và giữ nguyên một transaction cho toàn lời gọi.
-3. Gọi thủ tục, đọc các result sets, update counts và tham số `OUT`.
-4. Đóng `CallableStatement`; sau khi toàn bộ việc xử lý thành công mới gọi `commit()`.
-5. Nếu thất bại trước khi commit hoàn tất, thử `rollback()`, sau đó dọn và trả logical connection về pool.
+1. Borrows a `Connection` from `DataSource`.
+2. Sets `autoCommit=false` and holds one transaction across the entire call.
+3. Executes the procedure and reads all result sets, update counts, and `OUT` parameters.
+4. Closes `CallableStatement`, calling `commit()` only after everything succeeds.
+5. On failure before commit completes, attempts `rollback()`, cleans up, and returns the logical connection to the pool.
 
-Nếu `commit()` ném lỗi mất kết nối, **kết quả transaction có thể không xác định**: database có thể đã commit nhưng client chưa nhận xác nhận. Mã mẫu báo `CommitOutcomeUnknown` để caller không tự động retry và ghi thêm bản ghi `report_requests`. Một thiết kế cần retry an toàn nên có **request ID/idempotency key ổn định**, có constraint phù hợp và đường đối soát kết quả.
+If `commit()` throws a disconnect error, **the transaction outcome may be unknown**: the database may have committed without the client receiving confirmation. The sample throws `CommitOutcomeUnknown` so callers do not blindly retry and insert duplicate `report_requests` rows. Any safely retryable design needs a **stable request ID / idempotency key**, matching constraints, and a reconciliation path.
 
-### Giới hạn cần hiểu của transaction helper trong ví dụ
+### Limitations of the transaction helper in this example
 
-- Nếu `rollback()` thất bại, không bật lại `autoCommit=true` vì hành vi này có thể tác động tới transaction chưa được kết thúc an toàn. Connection pool cần kiểm chứng cơ chế loại bỏ physical connection nghi hỏng.
-- Nếu `setAutoCommit(false)` thất bại sau khi driver đã thay đổi một phần trạng thái, `txStarted` có thể chưa bật dù connection không hoàn toàn lành; trường hợp này cần chính sách của pool/driver và thử nghiệm thật.
-- Nếu `commit()` thành công nhưng `setAutoCommit(oldAutoCommit)` hoặc `Connection.close()` thất bại, caller vẫn có thể nhận ngoại lệ dù dữ liệu đã commit. Không suy luận “exception = database chắc chắn chưa ghi”.
-- `try-with-resources` bảo đảm Java thử đóng các tài nguyên đã khởi tạo. Nó không chứng minh DB đã giải phóng mọi cursor ngay lập tức hoặc session hoàn toàn khỏe sau lỗi mạng.
-- Mẫu có thể được thay bằng transaction manager của framework, **nhưng các adapter phải cùng dùng connection được gắn với transaction**, không tự borrow hai connection khác nhau cho một nghiệp vụ nguyên tử.
+- If `rollback()` fails, never re-enable `autoCommit=true`, as doing so can affect an unfinished transaction. Configure and test pool eviction of suspect physical connections.
+- If `setAutoCommit(false)` fails mid-way after the driver altered partial state, `txStarted` might still be false on a tainted connection; rely on pool/driver policies and test under faults.
+- If `commit()` succeeded yet `setAutoCommit(oldAutoCommit)` or `Connection.close()` fails, the caller still sees an exception despite committed data. Never equate “exception thrown = DB definitely did not write.”
+- `try-with-resources` ensures Java attempts to close initialized resources. It does not guarantee the DB frees every cursor instantaneously or that the session remains healthy after a network drop.
+- A framework transaction manager can replace this manual block, **provided all adapters share the transaction-bound connection** rather than borrowing separate connections for one atomic operation.
 
-## 14. Khi kết quả không đúng hợp đồng
+## 14. When results deviate from the contract
 
-Thủ tục là một **giao diện** giữa tầng Java và DB. Để tránh lỗi âm thầm, cần kiểm tra:
+A stored procedure is an **interface** between Java and the DB. Guard against silent drift:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Handling |
 | --- | --- | --- |
-| Không có ResultSet #1 | Procedure thay đổi, driver không hỗ trợ hoặc SQL bên trong không chạy nhánh tương ứng | Đánh dấu lỗi hợp đồng, không trả danh sách rỗng giả |
-| Có ResultSet #3 bất ngờ | Ai đó thêm `SELECT` phục vụ debug trong procedure | Kiểm tra lại interface và test hồi quy |
-| ResultSet #1 thiếu `order_id` | Thay tên cột/alias hoặc projection | Gắn contract test theo `ResultSetMetaData` |
-| `getUpdateCount() == 0` | DML hợp lệ nhưng không tác động hàng | Không coi 0 là kết thúc chuỗi |
-| `getUpdateCount() == -1` và không có ResultSet | Hết kết quả ở thời điểm này | Mới được thoát vòng lặp |
-| `getMoreResults() == false` | Có thể là update count tiếp theo | Luôn kiểm tra `getUpdateCount()` |
-| `OUT` trả SQL NULL | Procedure không gán đầu ra hoặc cho phép NULL | Dùng `wasNull()`; xử lý theo hợp đồng |
-| Kiểu OUT không tương thích | `registerOutParameter` sai `Types`, thay DDL | Đồng bộ mã Java/SQL và test driver |
-| `SQLException` khi đang fetch | Network/cursor/query/DB error | Dọn tài nguyên, rollback nếu cần, giữ lỗi |
-| Thủ tục ghi DML rồi trả lỗi ở kết quả sau | Transaction đang có thay đổi chưa commit | Xử lý rollback/đối soát, không nuốt lỗi |
+| Missing ResultSet #1 | Procedure changed, driver unsupported, or SQL branch skipped | Flag contract error; never return a fake empty list |
+| Unexpected ResultSet #3 | Someone left a debug `SELECT` inside the procedure | Inspect interface and add regression tests |
+| ResultSet #1 lacks `order_id` | Renamed column/alias or altered projection | Add contract check with `ResultSetMetaData` |
+| `getUpdateCount() == 0` | Valid DML affecting 0 rows | Never treat 0 as end-of-results |
+| `getUpdateCount() == -1` and no ResultSet | End of results reached | Now exit the loop |
+| `getMoreResults() == false` | Next item may be an update count | Always inspect `getUpdateCount()` |
+| `OUT` returns SQL NULL | Procedure left output unassigned or permits NULL | Call `wasNull()`; handle per contract |
+| Incompatible OUT type | Wrong `Types` in `registerOutParameter`, or DDL changed | Sync Java/SQL and test driver |
+| `SQLException` mid-fetch | Network/cursor/query/DB failure | Close resources, roll back if needed, propagate error |
+| Procedure wrote DML then failed in later result | Transaction holds uncommitted writes | Roll back/reconcile; never swallow error |
 
-**Không đặt `SELECT 'debug' AS message` trong procedure production** mà không cập nhật hợp đồng. Với `CallableStatement` đọc theo thứ tự result set, một câu `SELECT` thêm vào có thể khiến Java map nhầm bảng chi tiết thành bảng tổng hợp. Nếu phải thay đổi interface, nên version hóa procedure hoặc giữ backward compatibility và có test phát hiện drift.
+**Never leave `SELECT 'debug' AS message` in a production procedure** without updating the contract. Since `CallableStatement` reads result sets positionally, an extra `SELECT` shifts indexes and can cause Java to map details as summaries. When interfaces must evolve, version procedures or preserve backward compatibility with drift-detection tests.
 
-### Dùng ResultSetMetaData để bảo vệ contract
+### Using `ResultSetMetaData` to guard the contract
 
-`ResultSetMetaData` cho biết số cột, tên nhãn/kiểu và các đặc tính khác:
+`ResultSetMetaData` exposes column count, labels/types, and other attributes:
 
 ```java
 import java.sql.ResultSet;
@@ -687,46 +687,46 @@ public static void requireColumns(
         if (!available.contains(
                 label.toLowerCase(java.util.Locale.ROOT))) {
             throw new SQLException(
-                    "ResultSet thiếu cột bắt buộc của hợp đồng");
+                    "ResultSet missing required contract column");
         }
     }
 }
 ```
 
-Đặt helper vào một utility class có phương thức `static`; gọi trước `readOrderLines(...)` hoặc `readStatusTotals(...)` để phát hiện thay đổi projection sớm. Đoạn code kiểm tra **tên cột**, chưa kiểm tra kiểu SQL, nullability hay thứ tự; nếu cần contract nghiêm ngặt, mở rộng test theo `meta.getColumnType(i)` và dữ liệu mẫu.
+Place this helper as a `static` method in a utility class and call it before `readOrderLines(...)` or `readStatusTotals(...)` to catch projection drift early. This checks **column names**, not SQL types, nullability, or order; for stricter contracts, extend checks using `meta.getColumnType(i)` and sample data.
 
-Không nên log nguyên tất cả tên bảng/cột do hệ thống DB trả khi chúng có thể được xem là metadata nhạy cảm. Ứng dụng cần ghi query ID và thông tin “schema contract failed” để điều tra.
+Avoid logging raw table/column names returned by the DB when schema metadata may be sensitive. Log the query ID and “schema contract failed” for investigation.
 
-## 15. Cập nhật dữ liệu qua procedure: tránh coi update count là commit
+## 15. Updating data via procedures: don't equate update counts with commits
 
-Trong vòng lặp, `getUpdateCount()` trả số hàng tác động mà driver đang báo cho **một kết quả DML**. Có thể gặp các trường hợp:
+Inside the loop, `getUpdateCount()` returns the affected rows reported by the driver for **one DML result**. Possible values:
 
-- `0`: một DML đã chạy nhưng không thay đổi hàng nào.
-- Số dương: số hàng tác động theo thông tin driver.
-- `-1`: không có update count đang chờ nếu kết quả hiện tại không là result set.
-- Với quy mô rất lớn, có thể dùng `getLargeUpdateCount()` để tránh giới hạn `int`, nếu driver/phiên bản hỗ trợ đầy đủ.
+- `0`: a DML statement ran and modified zero rows.
+- Positive integer: affected row count per driver.
+- `-1`: no pending update count when the current item is not a result set.
+- For very large counts, use `getLargeUpdateCount()` to avoid `int` overflow if supported by your driver/version.
 
-Đừng cộng mọi update count rồi khẳng định đây là số hàng “đã commit”. Một procedure có thể gồm nhiều `INSERT/UPDATE/DELETE` trên các bảng khác nhau, trả những count từ trigger, bị cấu hình `NOCOUNT` che đi, hoặc bị rollback sau đó. Tập `updateCounts` trong `CustomerReport` là **thông tin chẩn đoán**, không phải một chứng thư bảo đảm trạng thái dữ liệu.
+Never sum every update count claiming that is the number of “committed rows.” A procedure can execute multiple `INSERT/UPDATE/DELETE`s across tables, emit trigger counts, hide counts via `NOCOUNT`, or roll back afterward. `updateCounts` in `CustomerReport` is **diagnostic information**, not proof of committed data state.
 
-Nếu nghiệp vụ cần biết chính xác một lệnh đã tác động bao nhiêu hàng, đáng tin cậy hơn là định nghĩa một **tham số `OUT` riêng** cho count đó hoặc một result set có schema cố định, đồng thời xác nhận transaction thành công. Đừng dựa vào “update count thứ hai” vì driver có thể thay cách hiển thị các kết quả phụ.
+If business logic needs to know the exact count affected by a specific statement, define a dedicated **`OUT` parameter** for that count or return a fixed-schema result set, and confirm the transaction commits. Never rely on “the second update count,” because drivers may alter which auxiliary counts appear.
 
-## 16. Timeout, cancellation và tài nguyên dài hạn
+## 16. Timeouts, cancellation, and long-lived resources
 
-Các lời gọi stored procedure có thể chạy lâu, thậm chí trả các result sets khổng lồ:
+Stored procedure calls can run slowly or return huge result sets:
 
-- `call.setQueryTimeout(30)` đặt timeout thực thi ở đơn vị **giây** theo hỗ trợ của driver. Không mặc định thời gian này bao trùm mọi lần fetch `rs.next()`, callback xử lý hàng và serialize response.
-- `Statement.cancel()` là lời yêu cầu hủy statement; nó không bảo đảm SQL dừng ngay hoặc transaction tự rollback. Trong thiết kế có luồng hủy độc lập, xác định owner của `Connection` và `CallableStatement` trước khi cho phép gọi `cancel()`.
-- `call.setFetchSize(n)` là hint cho driver; không bảo đảm chỉ tải đúng `n` hàng hoặc tự giới hạn kết quả trên server.
-- `Connection.setNetworkTimeout(...)` và các socket timeout của driver có phạm vi khác query timeout; cần cấu hình theo driver/pool và trả lại trạng thái connection đúng khi dùng pool.
-- Nếu dữ liệu lớn và caller chỉ cần một phần, thay đổi **hợp đồng procedure**: nhận giới hạn hoặc checkpoint ở `IN` và dùng truy vấn phân trang trong DB. Đọc 10 hàng rồi `break` ở Java có thể để driver/DB đã tính hoặc đệm nhiều hàng khác.
+- `call.setQueryTimeout(30)` sets execution timeout in **seconds** per driver support. Never assume it caps all `rs.next()` fetches, row callbacks, and response serialization.
+- `Statement.cancel()` requests cancellation; it does not guarantee SQL stops instantly or that the transaction auto-rolls back. In designs with a separate cancellation thread, establish clear ownership of `Connection` and `CallableStatement` before permitting `cancel()`.
+- `call.setFetchSize(n)` is a driver hint; it does not guarantee only `n` rows are fetched or limit server-side result sets.
+- `Connection.setNetworkTimeout(...)` and driver socket timeouts cover different layers than query timeout; configure per driver/pool and restore state cleanly when pooled.
+- For large datasets where callers need only a slice, change the **procedure contract**: pass a limit or keyset checkpoint as `IN` and paginate inside the DB. Reading 10 rows and `break`ing in Java can still leave the driver/DB computing or buffering many more rows.
 
-Khi trả bản ghi cho HTTP stream, không giữ result set trong một object sống ngoài scope JDBC. Nếu client ngắt kết nối, worker cần biết để dừng đọc và đóng `ResultSet`/`CallableStatement`/`Connection`; không chỉ dừng viết ra network mà tiếp tục lấy dữ liệu vô hạn.
+When streaming records to HTTP, never stash a result set inside an object outliving the JDBC scope. If the client disconnects, the worker must stop reading and close `ResultSet`/`CallableStatement`/`Connection` rather than halting network writes while continuing to drain rows endlessly.
 
-Trong ví dụ mục 9, kết quả được gom vào `List` nên phù hợp với **bài thực hành và lượng dữ liệu giới hạn**. Trong ứng dụng sản xuất với hàng triệu đơn, đo memory và thời gian giữ connection, cân nhắc phân trang hoặc callback visitor theo từng result set, đồng thời giữ đúng ranh giới transaction.
+In Section 9, results accumulate in `List`s, fitting **this lab and bounded result sizes**. In production with millions of orders, measure memory and connection hold times; consider pagination or a synchronous visitor callback per result set while maintaining transaction boundaries.
 
-## 17. Cảnh báo và lỗi: lấy mã kỹ thuật nhưng không rò rỉ dữ liệu
+## 17. Warnings and errors: capturing diagnostic codes without leaking data
 
-JDBC cung cấp `SQLWarning`, `SQLException`, `getSQLState()`, `getErrorCode()`, `getNextException()` và `getSuppressed()`. Khi thủ tục thất bại, những thông tin này thường giúp phân biệt lỗi kiểu dữ liệu, lỗi connection, constraint hoặc timeout.
+JDBC exposes `SQLWarning`, `SQLException`, `getSQLState()`, `getErrorCode()`, `getNextException()`, and `getSuppressed()`. When a procedure fails, these help distinguish type errors, connection drops, constraint violations, and timeouts.
 
 ```java
 import java.sql.SQLException;
@@ -746,25 +746,25 @@ public static void recordError(
 }
 ```
 
-Ví dụ đặt trong class utility; `queryId` phải là hằng số từ code, ví dụ `customer-report.v1`, **không phải SQL hay input tự do của người dùng**. Không tự động ghi `CallableStatement.toString()`, raw `SQLException.getMessage()` hoặc toàn bộ chain exception vào log công khai: một số driver có thể đưa giá trị tham số và dữ liệu nhạy cảm vào đó.
+Put this in a utility class; `queryId` should be a code constant like `customer-report.v1`, **never raw SQL or free-form user input**. Never automatically write `CallableStatement.toString()`, raw `SQLException.getMessage()`, or full exception chains to public logs: some drivers include bound parameter values and sensitive data in them.
 
-Phải giữ nguyên exception trong control flow để transaction owner xử lý rollback và để tầng chẩn đoán có quyền kiểm tra `getNextException()`, cause và suppressed. **Đã log lỗi không đồng nghĩa có thể nuốt lỗi rồi trả báo cáo rỗng.**
+Keep the exception flowing in control flow so the transaction owner rolls back and authorized diagnostics can inspect `getNextException()`, causes, and suppressed errors. **Logging an error never justifies swallowing it and returning an empty report.**
 
-Với warning, đọc `call.getWarnings()` khi statement còn mở, dùng `getNextWarning()`/`getNextException()` theo hợp đồng và duyệt có giới hạn. Warning không mặc định làm procedure thất bại, nhưng cũng có thể chỉ ra dữ liệu bị biến đổi hoặc tính năng driver bị hạ cấp. **Thu thập đúng lúc**, vì warning có thể bị xóa khi thực hiện lệnh tiếp theo hoặc khi đóng statement.
+For warnings, read `call.getWarnings()` while the statement is open, iterate with `getNextWarning()`/`getNextException()` with a loop cap. Warnings do not automatically fail procedures, yet can reveal data truncation or downgraded driver features. **Collect them promptly**, as subsequent commands or closing the statement can clear warnings.
 
-## 18. Tính di động giữa các hệ quản trị
+## 18. Portability across DBMSs
 
-API `CallableStatement` là chung, nhưng stored procedure không có hành vi hoàn toàn đồng nhất:
+The `CallableStatement` API is standard, yet stored procedures vary substantially across engines:
 
-| Hệ quản trị | Điểm cần xác minh |
+| DBMS | Details to verify |
 | --- | --- |
-| **SQL Server** | T-SQL `OUTPUT`, `SET NOCOUNT`, nhiều `SELECT`/DML counts, return status và driver property có thể ảnh hưởng update counts |
-| **PostgreSQL** | `CALL`, procedure/function và tham số đầu ra có semantics khác; refcursor và result set cần tuân theo khả năng phiên bản PostgreSQL JDBC driver |
-| **Oracle** | PL/SQL procedure, `OUT` và `REF CURSOR`, implicit results qua cơ chế riêng; có thể dùng `Types.REF_CURSOR` khi driver hỗ trợ |
-| **MySQL/MariaDB** | `CALL`, `IN/OUT/INOUT`, nhiều result sets và cú pháp/kết quả phụ thuộc driver/configuration |
-| **H2 hoặc DB nhúng** | Tốt để test một phần API nhưng không chứng minh contract nhiều kết quả và OUT giống production DB |
+| **SQL Server** | T-SQL `OUTPUT`, `SET NOCOUNT`, multiple `SELECT`/DML counts, return statuses, and driver properties affecting update counts |
+| **PostgreSQL** | `CALL`, procedures vs. functions and output parameters have distinct semantics; refcursors and result sets depend on PostgreSQL JDBC driver version capabilities |
+| **Oracle** | PL/SQL procedures, `OUT` and `REF CURSOR`, implicit results via vendor mechanisms; `Types.REF_CURSOR` when supported by driver |
+| **MySQL / MariaDB** | `CALL`, `IN/OUT/INOUT`, multiple result sets, and syntax/results depend on driver/config |
+| **H2 or embedded DBs** | Useful for testing parts of the API, but do not prove multi-result and OUT contracts match production DBs |
 
-`DatabaseMetaData` có một số phép kiểm tra khả năng:
+`DatabaseMetaData` offers capability checks:
 
 ```java
 import java.sql.Connection;
@@ -775,61 +775,61 @@ try (Connection con = dataSource.getConnection()) {
     boolean supportsProcs = meta.supportsStoredProcedures();
     boolean supportsMultiple = meta.supportsMultipleResultSets();
     boolean supportsKeptOpen = meta.supportsMultipleOpenResults();
-    // Ghi cấu hình/capability cho hệ thống; không suy ra mọi thủ tục đều chạy.
+    // Record capabilities/config; does not guarantee every procedure works.
 }
 ```
 
-Các flags này là **tín hiệu**, không bảo đảm driver hỗ trợ mọi kiểu `OUT`/result set/return status hoặc cùng cú pháp `CALL`. Kiểm thử một thủ tục tối thiểu **trên đúng DB và driver sẽ triển khai** vẫn là yêu cầu quan trọng.
+These flags are **hints**, not guarantees that the driver supports every `OUT` type, result set, return status, or `CALL` syntax. Testing a minimal procedure **against the exact target DB and driver** remains essential.
 
-### REF_CURSOR khác với hai result sets tuần tự
+### `REF_CURSOR` differs from two sequential result sets
 
-Một `OUT REF_CURSOR` (khi DB/driver hỗ trợ) là **tham số đầu ra chứa handle/giá trị cursor**. Nó khác với việc procedure tự phát hai `SELECT` mà `getMoreResults()` duyệt. Mẫu có tính minh họa:
+An `OUT REF_CURSOR` (when supported by DB/driver) is an **output parameter returning a cursor handle/value**. It differs from a procedure emitting two `SELECT`s consumed via `getMoreResults()`. Illustrative pattern:
 
 ```java
-// Chỉ áp dụng khi DB/driver hỗ trợ REF_CURSOR theo JDBC.
+// Applicable only when DB/driver supports JDBC REF_CURSOR.
 call.registerOutParameter(2, Types.REF_CURSOR);
 call.execute();
-// Xử lý những kết quả thông thường trước nếu thủ tục có trả thêm.
+// Consume ordinary results first if the procedure emits any.
 Object cursor = call.getObject(2);
 if (cursor instanceof ResultSet rs) {
     try (rs) {
         while (rs.next()) {
-            // Đọc cursor theo contract của vendor.
+            // Read cursor per vendor contract.
         }
     }
 }
 ```
 
-Đừng dùng `Types.REF` thay `Types.REF_CURSOR`: SQL `REF` là tham chiếu tới đối tượng có cấu trúc, không phải cursor. Một số driver/DB cần cách đăng ký/lấy cursor riêng và connection phải còn mở trong khi tiêu thụ cursor. **Không coi đoạn code này là ví dụ chạy được trên mọi DB**.
+Never substitute `Types.REF` for `Types.REF_CURSOR`: SQL `REF` refers to a structured UDT reference, not a cursor. Some drivers/DBs require specific registration/retrieval calls, and the connection must stay open while consuming the cursor. **Do not treat this snippet as runnable on every DB.**
 
-## 19. Kiểm thử tích hợp từng trạng thái của procedure
+## 19. Integration testing each procedure state
 
-Đối với thủ tục nhiều kết quả, **unit test với mock không đủ** để chứng minh thứ tự kết quả hoặc hành vi `OUT` của driver. Nên chạy integration test với SQL Server thử nghiệm, Microsoft JDBC Driver và `DataSource`/pool cấu hình như môi trường thật.
+For multi-result procedures, **mocked unit tests cannot** verify result ordering or driver `OUT` behavior. Run integration tests against a test SQL Server instance, Microsoft JDBC Driver, and production-like `DataSource`/pool settings.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected behavior |
 | --- | --- |
-| Khách `101`, ngưỡng `100.00` | Có hai OrderLine, hai nhóm status, `OUT matchedCount=2` |
-| Khách `101`, ngưỡng `9999` | ResultSet #1 rỗng, #2 rỗng, `OUT=0`; **vẫn nhận đúng hai ResultSet** |
-| Khách không tồn tại | Procedure ném lỗi, Java rollback và không trả báo cáo giả |
-| `minTotal < 0` | Java validate sớm, không mượn connection; DB cũng chặn qua THROW nếu gọi trực tiếp |
-| `OUT` trả `NULL` hoặc sai kiểu qua procedure test riêng | Mapper phát hiện, không lẫn `NULL` với số 0 |
-| Procedure thay đổi thêm `SELECT` thứ ba | Contract test báo lỗi, không map nhầm |
-| `SET NOCOUNT OFF` | Quan sát update counts mà driver thực sự báo; không giả định cố định |
-| `SET NOCOUNT ON` ở biến thể test | Đọc hai result sets và OUT vẫn đúng dù thiếu DML counts |
-| Lỗi khi đọc ResultSet thứ hai | ResultSet/statement/connection đóng, transaction rollback theo policy |
-| Lỗi `CallableStatement.close()` | Không commit phần tác động ghi; lỗi cleanup được báo |
-| `commit()` ném lỗi sau khi server đã xử lý | Báo outcome không chắc chắn; không retry `INSERT` mù |
-| Hai request cùng chạy thủ tục | Mỗi request có `CallableStatement`/connection riêng, kết quả đúng theo isolation |
-| Pool chạm giới hạn khi nhiều call lỗi | Connection được trả/loại đúng, không cạn pool sau lỗi |
-| Driver nâng cấp | Vẫn nhận đúng contract của IN/OUT/multiple resultsets, cập nhật benchmark |
+| Customer `101`, threshold `100.00` | Two `OrderLine`s, two status groups, `OUT matchedCount=2` |
+| Customer `101`, threshold `9999` | Empty ResultSet #1, empty #2, `OUT=0`; **still receives both ResultSets** |
+| Missing customer | Procedure throws; Java rolls back and returns no fake report |
+| `minTotal < 0` | Java fails fast without borrowing connection; DB also blocks via THROW if called directly |
+| `OUT` returns `NULL` or wrong type in test proc | Mapper catches it; never confuses `NULL` with 0 |
+| Procedure altered to add a 3rd `SELECT` | Contract test fails instead of mis-mapping |
+| `SET NOCOUNT OFF` | Observe actual driver update counts; never hardcode count |
+| `SET NOCOUNT ON` test variant | Both result sets and OUT still read properly despite missing DML counts |
+| Error reading second ResultSet | ResultSet/statement/connection close; transaction rolls back per policy |
+| `CallableStatement.close()` error | Writes are not committed; cleanup failure preserved |
+| `commit()` fails after server processed | Reports unknown outcome; never blindly retries `INSERT` |
+| Two concurrent calls | Each request has its own `CallableStatement`/connection; isolated properly |
+| Pool hits limit under failing calls | Connections returned/evicted cleanly; pool does not exhaust |
+| Driver upgrade | `IN/OUT`/multi-resultset contract still passes; benchmarks refreshed |
 
-### Kiểm thử sự thay đổi theo NOCOUNT
+### Testing sensitivity to `NOCOUNT`
 
-Trên SQL Server, thử đặt `SET NOCOUNT ON` trong biến thể thủ tục test. Khi đó nhiều count từ statement DML không còn xuất hiện như trước. Nếu Java vô tình dừng vòng lặp ngay khi `getMoreResults() == false`, nó có thể bỏ result set thứ hai ở cấu hình `NOCOUNT OFF` hoặc xử lý sai khi thay đổi. Ngược lại, code đúng ở mục 9 đọc các result sets theo thứ tự mà không gắn kỳ vọng với số update counts.
+On SQL Server, test setting `SET NOCOUNT ON` in a test procedure variant. Many DML counts disappear. If Java mistakenly stopped looping as soon as `getMoreResults() == false`, it would drop the second result set under `NOCOUNT OFF` or break when settings change. By contrast, the proper loop in Section 9 reads result sets in sequence independently of update count emissions.
 
-**Không test bằng cách cố ý làm hỏng production database**. Dùng schema/DB tách biệt, data fixture giả, transaction được rollback sau test hoặc reset dữ liệu giữa các ca. Vì thủ tục có `INSERT report_requests`, các test cần cô lập/kiểm tra số dòng tăng và không để trạng thái của test trước ảnh hưởng test sau.
+**Never test by breaking a production database.** Use an isolated test schema/DB, synthetic fixtures, rolled-back test transactions, or per-case resets. Because the procedure inserts into `report_requests`, isolate or check row increments so prior tests do not pollute later tests.
 
-### Test contract tối thiểu bằng JUnit 5
+### Minimum contract test with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -851,73 +851,73 @@ class CustomerReportDaoIT {
         assertEquals(1001L, report.orders().get(0).orderId());
         assertEquals(new BigDecimal("150.00"),
                 report.orders().get(0).totalAmount());
-        // Không assert đúng số update counts: phụ thuộc driver.
+        // Do not assert exact update count size: driver-dependent.
     }
 }
 ```
 
-`TestDataSources.sqlServer()` là **fixture placeholder do dự án test phải triển khai**, không phải lớp có sẵn trong JDK. Test cần chạy trên DB SQL Server đã nạp schema/dữ liệu mục 4, có procedure mục 5 và được cô lập dữ liệu/transaction. Ví dụ này thể hiện các assertion cần có; không phải mã độc lập có thể chạy khi chưa cấu hình test infrastructure.
+`TestDataSources.sqlServer()` is a **fixture placeholder your test project must implement**, not a JDK class. The test requires a SQL Server test DB seeded with Section 4's schema/data and Section 5's procedure, with proper test isolation. This illustrates required assertions—not standalone runnable code before configuring test infrastructure.
 
-Để kiểm tra resource cleanup, thêm test với datasource/pool thực: sau khi gọi DAO hoặc cố tình gây SQL lỗi, quan sát số connection đang được borrow giảm và vẫn có thể mượn connection khác. Với lỗi `ResultSet.next()`/`close()` khó gây trên DB thật, bổ sung unit test bằng mock/proxy để xác nhận `try-with-resources` vẫn thử đóng tất cả tài nguyên, giữ primary/suppressed exceptions.
+To verify resource cleanup, add tests with a real pooled datasource: after DAO calls or intentional SQL faults, observe borrowed connection counts dropping and verify new connections can still be borrowed. For hard-to-reproduce `ResultSet.next()`/`close()` failures, complement with mock/proxy unit tests confirming `try-with-resources` closes all resources and preserves primary/suppressed exceptions.
 
-## 20. Những phản mẫu dễ xuất hiện khi gọi thủ tục
+## 20. Common anti-patterns when calling procedures
 
-| Phản mẫu | Vì sao sai hoặc rủi ro | Cách sửa |
+| Anti-pattern | Why wrong or risky | Fix |
 | --- | --- | --- |
-| Gọi `executeQuery()` cho procedure có nhiều result sets và DML | Có thể chỉ thấy một kết quả hoặc lỗi theo driver | Dùng `execute()` và duyệt toàn bộ |
-| `if (!call.execute()) throw ...` | `false` có thể là update count, không phải thất bại | Kiểm tra `getUpdateCount()` |
-| `getMoreResults() == false` thì break luôn | Có thể còn update count rồi đến result set khác | Chỉ dừng khi `getUpdateCount() == -1` |
-| Bỏ qua update count bằng 0 | 0 vẫn là một kết quả DML hợp lệ | Phân biệt 0 với -1 |
-| Gọi `getLong(OUT)` trước khi drain | Một số driver cần hoàn tất result streams trước | Lấy OUT sau vòng lặp |
-| Quên `registerOutParameter()` | Driver không biết kiểu/chiều của OUT | Register trước `execute` |
-| Dùng chỉ số 0 hoặc nhầm vị trí return status | JDBC index bắt đầu 1; return có thể chiếm thêm vị trí | Kiểm tra call signature |
-| Coi `OUT=0` là `NULL` | Getter primitive có thể trả 0 khi SQL NULL | Gọi `wasNull()` |
-| Tạo một DTO chứa ResultSet để trả service | Cursor sống quá scope, dễ leak connection | Map thành record/list thuần Java |
-| Không đóng từng ResultSet | Giữ cursor/server resources không cần thiết | `try-with-resources` cho mọi ResultSet |
-| Giả định update counts cố định bất kể NOCOUNT/driver | Nhầm index và số lượng kết quả | Xem counts là dữ liệu tùy hỗ trợ |
-| Thêm `SELECT` debug trong procedure | Phá contract nhiều ResultSet | Log server an toàn, version hóa interface |
-| Để DAO tự dùng nhiều connection cho một procedure logic | Mất atomicity | Một connection/transaction owner |
-| Retry sau `commit()` timeout | Có thể tạo thêm bản ghi audit/trùng nghiệp vụ | Idempotency key và đối soát |
-| Dùng SQL Server syntax như SQL chung | DB khác có CALL/OUT/REF_CURSOR khác | Viết adapter/test riêng theo DB |
-| Log SQL đầy đủ, `call.toString()` hoặc dữ liệu đầu vào | Có thể lộ PII/secret | Query ID, SQLState, duration |
-| Dùng `KEEP_CURRENT_RESULT` không cần thiết | Giữ nhiều cursor, tăng áp lực pool/memory | Đọc và đóng từng result set |
+| Calling `executeQuery()` on multi-result + DML proc | May see only one result or error depending on driver | Use `execute()` and drain all results |
+| `if (!call.execute()) throw ...` | `false` can mean an update count, not failure | Inspect `getUpdateCount()` |
+| Breaking when `getMoreResults() == false` | More update counts or result sets may follow | Stop only when `getUpdateCount() == -1` |
+| Ignoring update count `0` | `0` is a valid DML result | Distinguish `0` from `-1` |
+| Calling `getLong(OUT)` before draining | Some drivers require draining result streams first | Read OUT after the loop |
+| Forgetting `registerOutParameter()` | Driver lacks OUT type/direction metadata | Register before `execute()` |
+| Using index 0 or miscounting return status | JDBC indexes are 1-based; return status takes position 1 | Verify call signature |
+| Treating `OUT=0` as `NULL` | Primitive getters return 0 on SQL NULL | Call `wasNull()` |
+| Returning a `ResultSet` inside a DTO | Cursor outlives scope; leaks connections | Map into pure Java records/lists |
+| Not closing each `ResultSet` | Holds server cursors/resources unnecessarily | Wrap every `ResultSet` in `try-with-resources` |
+| Assuming fixed update counts regardless of NOCOUNT/driver | Breaks indexing and counts | Treat counts as driver-dependent diagnostics |
+| Leaving debug `SELECT`s in procedures | Breaks positional ResultSet contracts | Log safely on server, version interfaces |
+| Letting DAO open multiple connections per procedure | Loses atomicity | Single connection/transaction owner |
+| Retrying after `commit()` timeout | Can duplicate audit rows/side effects | Idempotency key and reconciliation |
+| Treating SQL Server syntax as portable SQL | Other DBs differ on CALL/OUT/REF_CURSOR | Write DB-specific adapters and tests |
+| Logging full SQL, `call.toString()`, or inputs | Can leak PII/secrets | Log query ID, SQLState, duration |
+| Using `KEEP_CURRENT_RESULT` needlessly | Holds multiple open cursors, straining pool/memory | Read and close each result set sequentially |
 
-## 21. Bài tập thực hành mở rộng
+## 21. Extended practice exercises
 
-**Bài 1 — Điền vòng lặp còn thiếu.** Cho một procedure trả: update count 0 → ResultSet A → update count 2 → ResultSet B → OUT. Viết đầy đủ vòng lặp `execute/getUpdateCount/getMoreResults`; chỉ ra vì sao cả lần `false` đầu và update count 0 đều chưa được phép kết thúc.
+**Exercise 1 — Complete the missing loop.** A procedure returns: update count 0 → ResultSet A → update count 2 → ResultSet B → OUT. Write the full `execute/getUpdateCount/getMoreResults` loop; explain why neither the initial `false` nor update count `0` may stop the loop.
 
-**Bài 2 — IN, OUT, INOUT.** Viết một stored procedure nhận `@product_id` (IN), `@discount_percent` (INOUT) và `@final_price` (OUT). Trong JDBC, đăng ký/đặt tham số ở đúng index và xử lý `NULL` với getter tương ứng.
+**Exercise 2 — IN, OUT, INOUT.** Write a stored procedure accepting `@product_id` (IN), `@discount_percent` (INOUT), and `@final_price` (OUT). In JDBC, register/bind parameters at the right indexes and handle `NULL` with the appropriate getters.
 
-**Bài 3 — Đổi schema result set.** Chỉnh procedure báo cáo để trả thêm `currency` hoặc đổi alias `total_by_status`. Viết contract test dùng `ResultSetMetaData` phát hiện thay đổi. Thảo luận cách version hóa procedure để không phá caller cũ.
+**Exercise 3 — Changing ResultSet schema.** Modify the report procedure to add `currency` or rename `total_by_status`. Write a contract test with `ResultSetMetaData` that catches the change. Discuss procedure versioning to avoid breaking old callers.
 
-**Bài 4 — Lỗi ở result set thứ hai.** Giả lập `rs.next()` ném `SQLException` sau khi đã đọc xong result set đầu và `INSERT` đã chạy. Chứng minh transaction rollback, mọi resource đóng; nếu `close()` cũng lỗi thì exception nào là primary và exception nào bị suppressed?
+**Exercise 4 — Failure in the second ResultSet.** Simulate `rs.next()` throwing `SQLException` after reading the first result set and executing `INSERT`. Prove the transaction rolls back and all resources close; if `close()` also throws, which exception is primary and which is suppressed?
 
-**Bài 5 — NOCOUNT và update count.** Trên SQL Server test, thử `SET NOCOUNT ON`/`OFF` trong procedure, ghi nhận updateCounts. Giải thích vì sao không nên dùng `updateCounts.get(0)` làm số bản ghi nghiệp vụ chính xác của mọi driver.
+**Exercise 5 — NOCOUNT and update counts.** On test SQL Server, toggle `SET NOCOUNT ON`/`OFF` in the procedure and observe `updateCounts`. Explain why `updateCounts.get(0)` must never be used as an authoritative business row count across drivers.
 
-**Bài 6 — Ref cursor.** Trên DB/driver hỗ trợ `Types.REF_CURSOR`, xây dựng một thủ tục OUT cursor và đọc `ResultSet` của cursor. So sánh việc mở/đóng cursor OUT với việc lấy hai result sets tuần tự bằng `getMoreResults()`.
+**Exercise 6 — Ref cursor.** On a DB/driver supporting `Types.REF_CURSOR`, build a procedure with an OUT cursor and read its `ResultSet`. Compare opening/closing an OUT cursor against consuming two sequential result sets via `getMoreResults()`.
 
-**Bài 7 — Timeout và idempotency.** Một client gửi procedure ghi audit, `commit()` trả lỗi kết nối. Thiết kế request ID duy nhất ở DB và API tra cứu kết quả; không retry bằng request ID mới. Xác định log/metrics không chứa bind parameters.
+**Exercise 7 — Timeout and idempotency.** A client invokes an audit-writing procedure and `commit()` throws a connection error. Design a unique DB request ID and result lookup API; never retry with a new request ID. Ensure logs/metrics omit bind parameters.
 
-**Bài 8 — Hiệu năng.** Tạo nhiều đơn trên DB thử nghiệm rồi đo thời gian thực thi procedure, thời gian tiêu thụ từng result set, connection usage duration, memory và số result sets. Đề xuất phân trang/aggregate cho tình huống một khách có hàng triệu đơn.
+**Exercise 8 — Performance.** Seed many orders on a test DB and measure procedure execution time, per-result-set consumption time, connection hold duration, memory, and result set counts. Propose pagination/server aggregation for customers with millions of orders.
 
-## 22. Checklist trước khi dùng CallableStatement trong production
+## 22. Pre-production checklist for `CallableStatement`
 
-- [ ] Đã xác nhận chính xác DB, driver/phiên bản, syntax procedure và thứ tự IN/OUT/INOUT?
-- [ ] Dùng `{call ...}` hoặc cú pháp driver hỗ trợ; không trộn return status với OUT parameter?
-- [ ] Bind IN bằng `setXxx()` và register OUT bằng `registerOutParameter()` **trước `execute()`**?
-- [ ] Nếu có INOUT, dùng cùng một index cho cả set và register?
-- [ ] Có nhiều kết quả thì dùng `execute()`, không coi `false` là lỗi?
-- [ ] Duyệt `getResultSet()/getUpdateCount()/getMoreResults()` cho đến khi **không còn cả ResultSet lẫn update count**?
-- [ ] Phân biệt `getUpdateCount() == 0` với `-1`; không dựa vào số lượng update counts cố định?
-- [ ] Đóng từng ResultSet trước khi chuyển tiếp; giữ CallableStatement mở tới lúc lấy OUT?
-- [ ] Dùng `getXxx(OUT)` đúng kiểu và `wasNull()` khi getter primitive có thể che SQL NULL?
-- [ ] Có mapper/schema contract test cho **từng** ResultSet, đặc biệt khi procedure thay đổi projection?
-- [ ] Mọi statement/result set/connection được quản lý bằng `try-with-resources` theo ownership rõ?
-- [ ] Thủ tục có DML thì có transaction boundary, commit/rollback và xử lý commit không rõ kết quả?
-- [ ] Không tự động retry procedure ghi khi thiếu idempotency key/đối soát?
-- [ ] Có query timeout, hủy có kiểm soát và chiến lược phân trang/streaming cho kết quả lớn?
-- [ ] Không log giá trị bind/PII, `CallableStatement.toString()` hoặc raw exception message?
-- [ ] Đã thử với DB/driver thật, cả kết quả rỗng, nhiều result sets, NOCOUNT, OUT NULL, lỗi/timeout?
-- [ ] Pool được ứng dụng/container sở hữu, không tự shutdown pool trong từng DAO?
+- [ ] Confirmed exact DB, driver/version, procedure syntax, and `IN/OUT/INOUT` parameter order?
+- [ ] Using `{call ...}` or driver-supported syntax without confusing return status with OUT parameters?
+- [ ] Binding `IN` with `setXxx()` and registering `OUT` with `registerOutParameter()` **before `execute()`**?
+- [ ] For `INOUT`, using the same index for both set and register?
+- [ ] Using `execute()` for multi-result procedures, never treating `false` as failure?
+- [ ] Looping over `getResultSet()/getUpdateCount()/getMoreResults()` until **neither ResultSets nor update counts remain**?
+- [ ] Distinguishing `getUpdateCount() == 0` from `-1` without relying on a fixed update-count count?
+- [ ] Closing each `ResultSet` before advancing while keeping `CallableStatement` open until `OUT` is read?
+- [ ] Calling typed `getXxx(OUT)` and `wasNull()` whenever primitive getters could hide SQL NULL?
+- [ ] Enforcing mapper/schema contract tests for **each** `ResultSet`, especially against projection changes?
+- [ ] Managing every statement, result set, and connection with `try-with-resources` under clear ownership?
+- [ ] Wrapping DML-emitting procedures in transaction boundaries with commit/rollback and ambiguous-commit handling?
+- [ ] Never automatically retrying write procedures without idempotency keys and reconciliation?
+- [ ] Applying query timeouts, safe cancellation, and pagination/streaming strategies for large results?
+- [ ] Keeping bind values/PII, `CallableStatement.toString()`, and raw exception messages out of logs?
+- [ ] Tested against real DB/driver including empty results, multiple result sets, NOCOUNT, NULL OUTs, errors, and timeouts?
+- [ ] Pool owned by the application/container rather than shut down inside individual DAOs?
 
-**Kết luận:** `CallableStatement` cho phép Java giao tiếp với stored procedure bằng tham số `IN`, `OUT` và `INOUT`, đồng thời nhận **nhiều result sets và update counts**. Khác biệt quyết định của bài thực hành là **không dừng khi `execute()` hoặc `getMoreResults()` trả `false`**, mà kiểm tra `getUpdateCount()` và chỉ kết thúc khi chuỗi kết quả thực sự cạn. Sau đó mới lấy `OUT`, xác nhận `NULL`, quản lý commit/rollback và đóng toàn bộ JDBC resources. Khi kèm contract test theo DB/driver thật, phần tích hợp sẽ đáng tin cậy ngay cả khi thủ tục ngày càng phức tạp.
+**Conclusion:** `CallableStatement` lets Java interact with stored procedures via `IN`, `OUT`, and `INOUT` parameters while consuming **multiple result sets and update counts**. The decisive lesson of this lab is **never to stop when `execute()` or `getMoreResults()` returns `false`**, but instead inspect `getUpdateCount()` and terminate only once the result stream is truly exhausted. Only then read `OUT` parameters, check `NULL`, commit or roll back, and close all JDBC resources. Paired with contract tests against the real DB and driver, stored procedure integrations stay reliable even as procedures grow complex.

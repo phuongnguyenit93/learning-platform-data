@@ -1,127 +1,127 @@
-# Độ chọn lọc và phân bố giá trị
+# Selectivity and Value Distribution
 
-Trong chương **Chỉ mục** của **DATA_PERSISTENCE_FUNDAMENTALS**, hiểu độ chọn lọc (*selectivity*) là bước quan trọng để quyết định chỉ mục nào thực sự giúp truy vấn nhanh hơn. Hai cột có cùng kiểu dữ liệu, cùng số giá trị khác nhau, thậm chí cùng một chỉ mục B-tree, vẫn có thể tạo ra các kế hoạch truy vấn rất khác nhau vì **giá trị xuất hiện với tần suất khác nhau**.
+In the **Indexes** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, understanding *selectivity* is a critical step in deciding which index actually speeds up queries. Two columns with the same data type, the same number of distinct values, and even the same B-tree index can still produce completely different query plans because **values occur with different frequencies**.
 
-Ở tầng persistence của ứng dụng Java, quyết định tạo chỉ mục cần dựa trên câu lệnh SQL thực tế, số hàng mà điều kiện lọc trả về, phân bố dữ liệu theo từng nhóm người dùng và chi phí đọc/ghi. Bài này tập trung vào cách hiểu các yếu tố đó, cách trình tối ưu truy vấn (*query optimizer*) ước lượng chúng và cách kiểm chứng bằng dữ liệu.
+At the Java application persistence layer, the decision to create an index must rest on actual SQL statements, how many rows a filter predicate returns, data distribution across user segments, and read/write costs. This lesson focuses on how to understand those factors, how the *query optimizer* estimates them, and how to verify them with data.
 
-## 1. Các khái niệm dễ bị nhầm lẫn
+## 1. Easily Confused Concepts
 
-Giả sử bảng `orders` có tổng cộng \(N\) hàng và điều kiện lọc \(P\) khớp \(M\) hàng. Trong bài này, **độ chọn lọc của điều kiện** được định nghĩa là:
+Suppose the `orders` table has \(N\) total rows and a filter predicate \(P\) matches \(M\) rows. In this lesson, **predicate selectivity** is defined as:
 
 \[
 S(P) = \frac{M}{N}, \qquad 0 \leq S(P) \leq 1.
 \]
 
-Theo định nghĩa này, **tỷ lệ càng nhỏ thì điều kiện càng chọn lọc**: `WHERE id = 123` có thể chọn đúng một hàng, trong khi `WHERE status = 'SHIPPED'` có thể chọn phần lớn bảng. Nếu nói “điều kiện có độ chọn lọc cao”, cần kiểm tra người viết đang dùng quy ước nào; trong tài liệu kỹ thuật, cách diễn đạt này đôi khi chỉ điều kiện lọc mạnh mặc dù tỷ lệ \(M/N\) nhỏ.
+Under this definition, **the smaller the ratio, the more selective the predicate**: `WHERE id = 123` may select exactly one row, whereas `WHERE status = 'SHIPPED'` may select most of the table. When someone says "a highly selective predicate," check which convention the author is using; in technical literature, that phrase refers to strong filtering even though the ratio \(M/N\) is small.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ với 1.000.000 đơn hàng |
+| Term | Meaning | Example with 1,000,000 orders |
 | --- | --- | --- |
-| **Số giá trị phân biệt** (*NDV*, *number of distinct values*) | Có bao nhiêu giá trị khác nhau trong một cột | `status` có 4 giá trị |
-| **Cardinality** | Có thể chỉ số hàng của tập kết quả hoặc NDV của cột, tùy ngữ cảnh | Bảng có 1.000.000 hàng; kết quả có 5.000 hàng |
-| **Độ chọn lọc của điều kiện** \(S(P)\) | Tỷ lệ hàng thỏa điều kiện so với toàn bảng | `status = 'CANCELLED'` khớp 5.000 hàng, \(S=0{,}005\) |
-| **Tỷ lệ phân biệt** (*distinctness ratio*) | NDV chia tổng số hàng | `status`: \(4/10^6\) |
-| **Phân bố giá trị** | Mỗi giá trị chiếm bao nhiêu hàng và các giá trị phụ thuộc nhau ra sao | `'SHIPPED'` nhiều hơn `'CANCELLED'` rất nhiều |
+| **Number of distinct values** (*NDV*) | How many different values exist in a column | `status` has 4 values |
+| **Cardinality** | Can refer to the row count of a result set or a column's NDV, depending on context | Table has 1,000,000 rows; result has 5,000 rows |
+| **Predicate selectivity** \(S(P)\) | Fraction of rows matching the predicate relative to the whole table | `status = 'CANCELLED'` matches 5,000 rows, \(S=0.005\) |
+| **Distinctness ratio** | NDV divided by total rows | `status`: \(4/10^6\) |
+| **Value distribution** | How many rows each value accounts for and how values depend on one another | `'SHIPPED'` is far more common than `'CANCELLED'` |
 
-Một số tài liệu gọi **“index selectivity”** là tỷ lệ `NDV / tổng số hàng`; theo quy ước đó, **tỷ lệ càng lớn thì cột càng phân biệt tốt**. Đây là đại lượng khác với \(S(P)\) đang dùng để phân tích một điều kiện `WHERE`. Không nên dùng hai tỷ lệ thay thế cho nhau.
+Some sources define **"index selectivity"** as `NDV / total rows`; under that convention, **a larger ratio means the column discriminates better**. That is a different quantity from \(S(P)\) used here to analyze a `WHERE` predicate. Do not use the two ratios interchangeably.
 
-## 2. Cùng một cột, mỗi giá trị có thể có độ chọn lọc khác nhau
+## 2. Within the Same Column, Different Values Can Have Different Selectivity
 
-Xét tập dữ liệu minh họa gồm **1.000.000** đơn hàng:
+Consider an illustrative dataset of **1,000,000** orders:
 
-| `status` | Số hàng | Tỷ lệ \(S(\text{status}=v)\) |
+| `status` | Row count | Ratio \(S(\text{status}=v)\) |
 | --- | ---: | ---: |
-| `SHIPPED` | 900.000 | 90% |
-| `PENDING` | 50.000 | 5% |
-| `FAILED` | 45.000 | 4,5% |
-| `CANCELLED` | 5.000 | 0,5% |
-| **Tổng** | **1.000.000** | **100%** |
+| `SHIPPED` | 900,000 | 90% |
+| `PENDING` | 50,000 | 5% |
+| `FAILED` | 45,000 | 4.5% |
+| `CANCELLED` | 5,000 | 0.5% |
+| **Total** | **1,000,000** | **100%** |
 
-Nếu chỉ biết `status` có bốn giá trị và **giả định phân bố đều**, ta có thể ước lượng mỗi giá trị chiếm 25% bảng. Nhưng dữ liệu thực tế lệch mạnh: tìm `SHIPPED` cần đọc phần lớn bảng, còn tìm `CANCELLED` chỉ cần tìm một phần rất nhỏ. Một chỉ mục trên `status` có thể hữu ích với truy vấn thứ hai nhưng không mang lại lợi ích tương ứng cho truy vấn thứ nhất.
+If you only knew `status` had four values and **assumed a uniform distribution**, you might estimate each value accounts for 25% of the table. Yet real data is heavily skewed: searching for `SHIPPED` requires reading most of the table, while searching for `CANCELLED` requires reading only a tiny fraction. An index on `status` may help the second query while offering no corresponding benefit to the first.
 
-Ví dụ:
+Example:
 
 ```sql
--- Điều kiện ít chọn lọc theo tỷ lệ M/N: khớp khoảng 900.000 hàng.
+-- Low selectivity by M/N ratio: matches roughly 900,000 rows.
 SELECT id, tenant_id, created_at
 FROM orders
 WHERE status = 'SHIPPED';
 
--- Điều kiện chọn lọc hơn: khớp khoảng 5.000 hàng.
+-- More selective predicate: matches roughly 5,000 rows.
 SELECT id, tenant_id, created_at
 FROM orders
 WHERE status = 'CANCELLED';
 ```
 
-Với truy vấn đầu, trình tối ưu có thể chọn quét tuần tự bảng (*sequential scan*) vì sử dụng chỉ mục để tìm rất nhiều hàng rồi truy cập các trang dữ liệu tương ứng có thể tốn kém hơn. Với truy vấn sau, truy cập qua chỉ mục có thể rẻ hơn. Đây là **khả năng lựa chọn**, không phải một quy tắc cố định: kích thước hàng, số trang đĩa, dữ liệu đã nằm trong bộ nhớ đệm, `SELECT` những cột nào, khả năng *index-only scan*, `ORDER BY` và `LIMIT` đều ảnh hưởng đến chi phí.
+For the first query, the optimizer may pick a *sequential scan* because using an index to locate huge numbers of rows and then accessing their data pages can cost more. For the second query, index access can be cheaper. This is a **choice**, not a fixed rule: row size, disk page count, cached data, which columns are in `SELECT`, *index-only scan* eligibility, `ORDER BY`, and `LIMIT` all influence cost.
 
-Vì vậy, kết luận “cột chỉ có bốn giá trị nên tuyệt đối không tạo chỉ mục” là sai. Điều quan trọng là **truy vấn tìm giá trị nào, trong phạm vi nào, và cần lấy bao nhiêu hàng**.
+Therefore, concluding "this column has only four values so never index it" is wrong. What matters is **which values queries search for, within what scope, and how many rows need to be retrieved**.
 
-## 3. Các dạng phân bố giá trị và tác động đến chỉ mục
+## 3. Common Value Distributions and Their Impact on Indexes
 
-### 3.1. Phân bố đều
+### 3.1. Uniform Distribution
 
-Nếu 100.000 khách hàng có số đơn gần tương đương, điều kiện `customer_id = ?` thường khớp một lượng hàng khá ổn định. Ước lượng đơn giản \(1/\mathrm{NDV}\) có thể là điểm khởi đầu chấp nhận được cho bộ tối ưu, mặc dù vẫn cần kiểm tra trên dữ liệu thật.
+If 100,000 customers have roughly similar order counts, `customer_id = ?` usually matches a fairly consistent number of rows. The simple estimate \(1/\mathrm{NDV}\) can be an acceptable starting point for the optimizer, though it still needs verification on real data.
 
-### 3.2. Phân bố lệch (*skew*) và đuôi dài
+### 3.2. Skewed Distribution (*Skew*) and Long Tail
 
-Trong hệ thống đa khách thuê (*multi-tenant*), một số `tenant_id` có thể sở hữu phần lớn đơn hàng, còn đa số tenant chỉ có vài trăm đơn. Truy vấn theo tenant lớn và tenant nhỏ có cùng cấu trúc SQL nhưng chi phí rất khác nhau. Một giá trị phổ biến có thể phù hợp với quét bảng hoặc một chiến lược khác, trong khi giá trị hiếm có thể được phục vụ rất tốt bằng chỉ mục.
+In a *multi-tenant* system, a handful of `tenant_id` values may own most orders, while most tenants have only a few hundred orders. Queries for a large tenant and a small tenant share identical SQL structure yet have vastly different costs. A common value may suit a table scan or another strategy, whereas a rare value can be served very effectively by an index.
 
-Các trường hợp thường gặp là sản phẩm “bán chạy” chiếm phần lớn giao dịch, một số người dùng tạo nhiều sự kiện, một trạng thái chiếm ưu thế hoặc một vài khóa ngoại tập trung rất nhiều hàng. **NDV cao không bảo đảm phân bố đều**.
+Common real-world patterns include "bestselling" products driving most transactions, a few users generating many events, one dominant status, or a few foreign keys concentrating huge numbers of rows. **High NDV does not guarantee uniform distribution.**
 
-### 3.3. Phân bố thay đổi theo thời gian
+### 3.3. Time-Varying Distribution
 
-Dữ liệu sự kiện thường tập trung ở những ngày gần đây. Điều kiện `created_at >= ...` trong 24 giờ có thể trả ít hàng ở giai đoạn đầu vận hành nhưng trả hàng triệu hàng khi hệ thống lớn lên. Một điều kiện lọc có “khoảng thời gian ngắn” không mặc nhiên chọn lọc nếu phần lớn dữ liệu nằm trong khoảng đó.
+Event data often clusters in recent days. A predicate `created_at >= ...` over 24 hours may return few rows early in a system's life yet return millions of rows once the system scales. A filter with a "short time window" is not automatically selective if most of the data falls inside that window.
 
-### 3.4. Giá trị `NULL`
+### 3.4. `NULL` Values
 
-Một cột có thể có NDV lớn nhưng 80% hàng mang `NULL`. Khi đó `WHERE attribute IS NULL` ít chọn lọc, trong khi `WHERE attribute = 'một_giá_trị_hiếm'` có thể rất chọn lọc. Thống kê về tỷ lệ `NULL` cần được xét riêng, thay vì suy ra từ NDV.
+A column can have high NDV while 80% of rows hold `NULL`. Then `WHERE attribute IS NULL` has low selectivity, whereas `WHERE attribute = 'a_rare_value'` can be very selective. Statistics on `NULL` fraction must be examined separately rather than inferred from NDV.
 
-### 3.5. Tương quan giữa các cột
+### 3.5. Correlation Between Columns
 
-Hai điều kiện lọc hiếm khi hoàn toàn độc lập. Giả sử:
+Two filter conditions are rarely completely independent. Suppose:
 
-- Toàn bảng có 1.000.000 đơn; `CANCELLED` chiếm 0,5% (5.000 đơn).
-- Tenant `42` có 10.000 đơn (1% toàn bảng).
-- Riêng tenant `42`, có 1.500 đơn `CANCELLED` (15% của tenant này).
+- The whole table has 1,000,000 orders; `CANCELLED` accounts for 0.5% (5,000 orders).
+- Tenant `42` has 10,000 orders (1% of the table).
+- Within tenant `42`, there are 1,500 `CANCELLED` orders (15% of this tenant).
 
-Nếu **giả định độc lập**, số hàng khớp cả hai điều kiện sẽ là:
+If **independence is assumed**, the estimated rows matching both predicates would be:
 
 \[
-1.000.000 \times 0{,}01 \times 0{,}005 = 50 \text{ hàng}.
+1,000,000 \times 0.01 \times 0.005 = 50 \text{ rows}.
 \]
 
-Thực tế là **1.500 hàng**, cao gấp 30 lần. Công thức đúng là:
+Actual reality is **1,500 rows**, 30 times higher. The accurate formula is:
 
 \[
 P(A \cap B) = P(A) \times P(B \mid A).
 \]
 
-Ở đây, \(A\) là `tenant_id = 42`, \(B\) là `status = 'CANCELLED'`. Khi các cột có quan hệ phụ thuộc, lấy độ chọn lọc riêng lẻ rồi nhân với nhau có thể gây sai lệch lớn. Sai số ước lượng số hàng (*row estimate*) ảnh hưởng tới thứ tự join, loại scan và lựa chọn chỉ mục.
+Here, \(A\) is `tenant_id = 42` and \(B\) is `status = 'CANCELLED'`. When columns are correlated, multiplying individual selectivities can introduce huge estimation errors. Row estimate errors affect join order, scan type, and index choice.
 
-## 4. Trình tối ưu truy vấn biết gì về phân bố dữ liệu?
+## 4. What Does the Query Optimizer Know About Data Distribution?
 
-Hệ quản trị cơ sở dữ liệu thường không đếm chính xác toàn bộ hàng cho từng điều kiện trước mỗi lần chạy truy vấn; thay vào đó, nó dựa trên **thống kê** đã thu thập. Tùy hệ quản trị và phiên bản, thống kê có thể gồm:
+The DBMS typically does not count all rows precisely for every predicate before each query execution; instead, it relies on collected **statistics**. Depending on DBMS and version, statistics may include:
 
-| Loại thống kê | Dùng để làm gì | Giới hạn cần nhớ |
+| Statistic type | What it is used for | Limitations to remember |
 | --- | --- | --- |
-| Tổng số hàng, số trang | Ước lượng chi phí quét bảng | Có thể lạc hậu khi dữ liệu tăng nhanh |
-| NDV của cột | Ước lượng điều kiện bằng (`=`) trên nhiều giá trị | Không biểu diễn hết dữ liệu bị lệch |
-| Giá trị phổ biến nhất (*MCV*, *most common values*) cùng tần suất | Ước lượng tốt hơn cho những giá trị xuất hiện nhiều | Không nhất thiết ghi nhận mọi giá trị hiếm |
-| Histogram / ranh giới các khoảng | Ước lượng điều kiện so sánh, khoảng và ngày tháng | Chịu ảnh hưởng của lấy mẫu và độ phân giải |
-| Tỷ lệ `NULL` | Ước lượng `IS NULL` / `IS NOT NULL` | Không mô tả tương quan với cột khác |
-| Thống kê nhiều cột (*extended statistics*, nếu được hỗ trợ) | Cải thiện một số ước lượng khi các cột phụ thuộc nhau | Mỗi hệ quản trị hỗ trợ các dạng và trường hợp khác nhau |
+| Total rows, page count | Estimating table scan cost | Can become stale when data grows rapidly |
+| Column NDV | Estimating equality (`=`) across many values | Does not fully capture skewed data |
+| Most common values (*MCV*) and frequencies | Better estimates for frequently occurring values | Does not necessarily record every rare value |
+| Histogram / bucket bounds | Estimating comparisons, ranges, and dates | Affected by sampling and resolution |
+| `NULL` fraction | Estimating `IS NULL` / `IS NOT NULL` | Does not describe correlation with other columns |
+| Multi-column statistics (*extended statistics*, if supported) | Improves certain estimates when columns are dependent | Each DBMS supports different types and cases |
 
-**Thống kê chỉ giúp ước lượng; bản thân nó không bảo đảm dùng chỉ mục.** Trình tối ưu còn cân nhắc chi phí truy cập trang bảng, cách sắp xếp vật lý của dữ liệu, số hàng cần trả, thao tác sắp xếp/join và chi phí ngẫu nhiên so với tuần tự. Cũng không có ngưỡng phổ quát kiểu “lọc dưới 10% thì phải dùng index”.
+**Statistics only guide estimates; they do not guarantee index usage.** The optimizer also weighs table page fetch cost, physical ordering of data, number of rows returned, sort/join operations, and random versus sequential I/O cost. Nor is there a universal threshold like "under 10% must use an index."
 
-Thống kê có thể lạc hậu sau khi nhập dữ liệu hàng loạt, xóa nhiều bản ghi hoặc thay đổi mạnh cơ cấu trạng thái. Một histogram được tạo lúc `CANCELLED` chỉ chiếm 0,5% sẽ không còn đại diện tốt nếu sau sự cố, tỷ lệ này tăng lên 30%.
+Statistics can become outdated after bulk imports, large deletes, or major shifts in status ratios. A histogram built when `CANCELLED` was only 0.5% will no longer represent reality well if an incident raises that share to 30%.
 
-## 5. Thực hành đo đạc trên PostgreSQL
+## 5. Practical Measurement in PostgreSQL
 
-Phần này dùng **PostgreSQL** làm ví dụ cụ thể. Các con số trong mục 2 và 3 là **dữ liệu minh họa**, không phải kết quả đo từ một bảng có sẵn. Cú pháp xem thống kê và hiển thị kế hoạch của MySQL, SQL Server hay Oracle khác PostgreSQL; nguyên tắc phân tích vẫn tương tự.
+This section uses **PostgreSQL** as a concrete example. Numbers in sections 2 and 3 are **illustrative data**, not measurements from a real table. Syntax for inspecting statistics and plans in MySQL, SQL Server, or Oracle differs from PostgreSQL; the analytical principles remain similar.
 
-### 5.1. Xác định truy vấn và phân bố hiện tại
+### 5.1. Identifying Queries and Current Distribution
 
-Giả sử ứng dụng có bảng sau:
+Suppose the application has the following table:
 
 ```sql
 CREATE TABLE orders (
@@ -133,7 +133,7 @@ CREATE TABLE orders (
 );
 ```
 
-Sau khi nạp dữ liệu đại diện cho tải thực tế, đếm số hàng cho từng trạng thái:
+After loading data representative of real traffic, count rows per status:
 
 ```sql
 SELECT status,
@@ -144,9 +144,9 @@ GROUP BY status
 ORDER BY row_count DESC;
 ```
 
-Truy vấn này cho biết **tỷ lệ thực tế trên toàn bảng**, không phải NDV đơn thuần. Với bảng lớn, thao tác đếm có thể tốn tài nguyên; nên thực hiện trên môi trường thử nghiệm hoặc bản sao dữ liệu phù hợp khi cần phân tích đầy đủ.
+This query shows **actual table-wide ratios**, not mere NDV. On large tables, counting can be resource-intensive; run full analyses on a test environment or appropriate replica when needed.
 
-Để xem tenant nào có nhiều đơn và tỷ lệ hủy của từng tenant, có thể dùng:
+To inspect which tenants have many orders and each tenant's cancellation rate:
 
 ```sql
 SELECT tenant_id,
@@ -162,9 +162,9 @@ ORDER BY total_orders DESC
 LIMIT 20;
 ```
 
-Chỉ xem 20 tenant nhiều đơn nhất **không chứng minh** mọi tenant đều có phân bố như vậy. Nếu ứng dụng có tenant đặc biệt quan trọng, cần kiểm tra đúng các tenant đó.
+Looking only at the top 20 tenants by order count **does not prove** every tenant shares that distribution. If the application has particularly critical tenants, inspect those specific tenants directly.
 
-### 5.2. Đọc thống kê mà PostgreSQL đã thu thập
+### 5.2. Reading Statistics Collected by PostgreSQL
 
 ```sql
 ANALYZE orders;
@@ -181,11 +181,11 @@ WHERE schemaname = 'public'
   AND attname IN ('tenant_id', 'status', 'created_at');
 ```
 
-`n_distinct` cho biết ước lượng số giá trị phân biệt; trong PostgreSQL, giá trị âm mang ý nghĩa tỷ lệ giá trị phân biệt so với số hàng (được biểu diễn theo quy ước riêng của PostgreSQL), không phải số âm thật của NDV. `most_common_vals` và `most_common_freqs` giúp nhận ra các giá trị phổ biến; `histogram_bounds` phục vụ ước lượng khoảng cho phần phân bố tương ứng. Các trường có thể để trống khi không phù hợp hoặc thống kê chưa đủ.
+`n_distinct` reports the estimated number of distinct values; in PostgreSQL, a negative value denotes a fraction of distinct values relative to total rows (encoded per PostgreSQL's own convention), not a literal negative NDV. `most_common_vals` and `most_common_freqs` identify frequent values; `histogram_bounds` supports range estimates for the remainder of the distribution. Fields may be empty when inapplicable or when statistics are insufficient.
 
-PostgreSQL tự động thu thập thống kê nhờ autovacuum/autoanalyze trong nhiều cấu hình thông dụng. `ANALYZE` thủ công phù hợp khi vừa nạp hoặc biến đổi dữ liệu đáng kể và cần kiểm tra lại kế hoạch; trên bảng lớn vẫn có chi phí vận hành.
+PostgreSQL automatically gathers statistics via autovacuum/autoanalyze in many common setups. Manual `ANALYZE` is appropriate right after loading or significantly transforming data when plans need verification; on large tables it still carries operational cost.
 
-Nếu có tương quan quan trọng giữa `tenant_id` và `status`, PostgreSQL hỗ trợ tạo thống kê nhiều cột:
+If an important correlation exists between `tenant_id` and `status`, PostgreSQL supports creating multi-column statistics:
 
 ```sql
 CREATE STATISTICS stats_orders_tenant_status (dependencies, mcv)
@@ -195,9 +195,9 @@ CREATE STATISTICS stats_orders_tenant_status (dependencies, mcv)
 ANALYZE orders;
 ```
 
-Thống kê mở rộng có thể giúp ước lượng một số điều kiện kết hợp, nhưng **không thay cho chỉ mục** và không xử lý được mọi loại tương quan hay mọi dạng truy vấn. Cần kiểm tra lại `EXPLAIN` sau khi thu thập thống kê.
+Extended statistics can improve estimates for certain combined predicates, yet **they do not replace indexes** and cannot address every kind of correlation or every query pattern. Re-check `EXPLAIN` after collecting statistics.
 
-### 5.3. So sánh số hàng ước lượng và số hàng thực tế
+### 5.3. Comparing Estimated Rows vs. Actual Rows
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -206,20 +206,20 @@ FROM orders
 WHERE status = 'CANCELLED';
 ```
 
-Khi đọc kế hoạch, hãy tìm các thông tin sau:
+When reading the plan, look for:
 
-1. **Loại truy cập:** `Seq Scan`, `Index Scan`, `Index Only Scan` hoặc `Bitmap Heap Scan` (có thể đi kèm `Bitmap Index Scan`).
-2. **`rows` ước lượng** so với **`actual rows`** ở nút tương ứng. Nếu chênh lệch lớn, cần kiểm tra phân bố, dữ liệu lệch, tương quan và độ mới của thống kê.
-3. **`Buffers`** và thời gian thực thi, để đánh giá lượng trang được đọc/đụng tới thay vì chỉ nhìn tổng thời gian một lần chạy.
-4. **Điều kiện thực sự được áp dụng tại đâu:** `Index Cond` và `Filter` không luôn tương đương về lượng công việc.
+1. **Access type:** `Seq Scan`, `Index Scan`, `Index Only Scan`, or `Bitmap Heap Scan` (possibly paired with `Bitmap Index Scan`).
+2. **Estimated `rows`** versus **`actual rows`** on the corresponding node. If they diverge sharply, check distribution, data skew, correlation, and statistics freshness.
+3. **`Buffers`** and execution time, to assess pages read/touched rather than looking only at total time of one execution.
+4. **Where predicates are actually applied:** `Index Cond` and `Filter` do not always represent equivalent amounts of work.
 
-`EXPLAIN (ANALYZE, BUFFERS)` **thực sự thực thi** câu SQL để đo số liệu. Với ví dụ `SELECT` ở trên điều này phù hợp, nhưng không nên dùng tùy tiện với câu lệnh ghi dữ liệu trong môi trường sản xuất. Kết quả thời gian có thể thay đổi theo cache, đồng thời và tải hệ thống.
+`EXPLAIN (ANALYZE, BUFFERS)` **actually executes** the SQL statement to measure metrics. For the `SELECT` example above this is safe, but avoid running it indiscriminately on write statements in production. Timings can vary with cache state, concurrency, and system load.
 
-## 6. Chọn chỉ mục theo điều kiện kết hợp và cách truy vấn dữ liệu
+## 6. Choosing Indexes by Combined Conditions and Access Patterns
 
-Độ chọn lọc của một cột riêng lẻ chưa đủ để thiết kế chỉ mục. Cần bắt đầu từ **mẫu truy vấn được thực thi nhiều**, nhất là tổ hợp `WHERE`, `ORDER BY` và `LIMIT`.
+Selectivity of a single column alone is insufficient for designing an index. Start from **frequently executed query patterns**, especially the combination of `WHERE`, `ORDER BY`, and `LIMIT`.
 
-Ví dụ, màn hình quản lý đơn của từng tenant thường lấy 50 đơn bị hủy mới nhất:
+For example, a tenant order management screen routinely fetches the 50 newest cancelled orders:
 
 ```sql
 SELECT id, status, created_at, total_amount
@@ -230,16 +230,16 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Một **chỉ mục ứng viên** là:
+A **candidate index** is:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_created
     ON orders (tenant_id, status, created_at DESC);
 ```
 
-Hai cột đầu hỗ trợ tra cứu bằng giá trị chính xác; phần `created_at DESC` hỗ trợ lấy các bản ghi gần nhất theo đúng thứ tự trong phạm vi `tenant_id` và `status` đã chọn. Khi chỉ cần 50 hàng, cơ sở dữ liệu có cơ hội dừng sớm. Dẫu vậy, quyết định sử dụng chỉ mục vẫn tùy dữ liệu và kế hoạch thực tế.
+The first two columns support exact-value lookup; `created_at DESC` supports retrieving the most recent records in order within the chosen `tenant_id` and `status`. When only 50 rows are needed, the database has a chance to stop early. Even so, index usage still depends on the data and actual execution plan.
 
-Chỉ mục trên không nhất thiết tối ưu cho truy vấn **chỉ lọc tenant rồi sắp xếp theo ngày**, vì `status` nằm giữa `tenant_id` và `created_at`. Nếu truy vấn sau được dùng thường xuyên, `(tenant_id, created_at DESC)` là một ứng viên khác cần cân nhắc:
+That index is not necessarily optimal for a query that **filters only by tenant and sorts by date**, because `status` sits between `tenant_id` and `created_at`. If the following query is run frequently, `(tenant_id, created_at DESC)` is another candidate to consider:
 
 ```sql
 SELECT id, created_at
@@ -249,7 +249,7 @@ ORDER BY created_at DESC
 LIMIT 50;
 ```
 
-Với nhu cầu đặc biệt thường xuyên chỉ xem những đơn bị hủy, PostgreSQL còn hỗ trợ **partial index**:
+When there is a particularly frequent need to view only cancelled orders, PostgreSQL also supports a **partial index**:
 
 ```sql
 CREATE INDEX idx_orders_cancelled_by_tenant_date
@@ -257,21 +257,21 @@ CREATE INDEX idx_orders_cancelled_by_tenant_date
     WHERE status = 'CANCELLED';
 ```
 
-Chỉ mục này chứa các hàng thỏa điều kiện `CANCELLED`, nên có thể nhỏ hơn một chỉ mục đầy đủ nếu trạng thái đó hiếm. Nhưng nó chỉ phù hợp khi bộ tối ưu chứng minh được điều kiện truy vấn bao hàm điều kiện của partial index. Với prepared statement có `status = ?`, đặc biệt khi cơ sở dữ liệu dùng **generic plan**, không thể mặc định chỉ mục riêng cho `CANCELLED` sẽ luôn được sử dụng.
+This index holds rows matching `status = 'CANCELLED'`, so it can be smaller than a full index if that status is rare. However, it applies only when the optimizer can prove the query condition implies the partial index predicate. With a prepared statement containing `status = ?`, especially when the database picks a **generic plan**, you cannot assume the `CANCELLED`-only index will always be chosen.
 
-**Không nên tạo đồng loạt cả ba chỉ mục chỉ vì chúng xuất hiện trong ví dụ.** Mỗi chỉ mục chiếm dung lượng, làm tăng chi phí `INSERT`, `UPDATE`, `DELETE` và cần được bảo trì. Hãy chọn tập chỉ mục nhỏ nhất đáp ứng các truy vấn quan trọng đã đo đạc.
+**Do not create all three indexes at once merely because they appear in examples.** Every index consumes space, raises `INSERT`, `UPDATE`, and `DELETE` costs, and needs maintenance. Select the smallest set of indexes that covers measured critical queries.
 
-| Mẫu truy vấn | Dữ liệu cần kiểm tra | Hướng đánh giá |
+| Query pattern | Data to inspect | Evaluation direction |
 | --- | --- | --- |
-| `status = 'SHIPPED'` | Chiếm phần lớn bảng hay không | Quét tuần tự có thể hợp lý hơn tra chỉ mục rồi lấy rất nhiều hàng |
-| `status = 'CANCELLED'` | Tỷ lệ hủy và số hàng trả về | Chỉ mục đơn cột hoặc partial index có thể đáng thử |
-| `tenant_id = ? AND status = ?` | Mức lệch giữa các tenant; tương quan hai cột | Kiểm tra chỉ mục ghép, thống kê nhiều cột và `EXPLAIN` cho nhiều giá trị tham số |
-| `tenant_id = ? ORDER BY created_at DESC LIMIT 50` | Số đơn mỗi tenant; thứ tự dữ liệu | Cân nhắc `(tenant_id, created_at DESC)` để lọc và lấy hàng theo thứ tự |
-| `created_at >= ? AND created_at < ?` | Phần trăm dữ liệu trong khoảng cần tìm | Kiểm tra thống kê khoảng và lợi ích của chỉ mục theo thời gian |
+| `status = 'SHIPPED'` | Whether it makes up most of the table | Sequential scan may be more sensible than probing an index and fetching very many rows |
+| `status = 'CANCELLED'` | Cancellation ratio and returned row count | Single-column index or partial index may be worth testing |
+| `tenant_id = ? AND status = ?` | Skew across tenants; correlation between both columns | Inspect composite index, multi-column statistics, and `EXPLAIN` across multiple parameter values |
+| `tenant_id = ? ORDER BY created_at DESC LIMIT 50` | Orders per tenant; data ordering | Consider `(tenant_id, created_at DESC)` to filter and fetch rows in order |
+| `created_at >= ? AND created_at < ?` | Percentage of data in the target range | Inspect range statistics and benefit of a time-based index |
 
-## 7. Liên hệ với lớp persistence trong Java
+## 7. Connecting to the Persistence Layer in Java
 
-Một repository dùng JDBC có thể truyền cùng một câu SQL cho tenant lớn và tenant nhỏ, hoặc cho `SHIPPED` và `CANCELLED`:
+A repository using JDBC may pass the exact same SQL for a large tenant and a small tenant, or for `SHIPPED` and `CANCELLED`:
 
 ```java
 String sql = """
@@ -296,47 +296,47 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Tham số hóa giúp truyền giá trị an toàn và cho phép tái sử dụng câu lệnh. Tuy nhiên, **cùng một SQL không có nghĩa là mọi tham số đều có độ chọn lọc như nhau**. Tùy hệ quản trị và cơ chế cache kế hoạch, truy vấn tham số hóa có thể dùng kế hoạch riêng theo giá trị hoặc kế hoạch chung. Vì thế, khi phát hiện độ trễ chênh lệch lớn giữa các tenant/trạng thái, hãy thử phân tích kế hoạch với **giá trị phổ biến, giá trị hiếm và các tenant nhiều dữ liệu**, thay vì chỉ thử một bộ tham số “điển hình”.
+Parameterization passes values safely and enables statement reuse. However, **the same SQL does not mean every parameter value has the same selectivity**. Depending on the DBMS and plan-caching mechanism, a parameterized query may use a custom plan per value or a generic plan. Therefore, when observing large latency variance across tenants or statuses, analyze the plan using **common values, rare values, and high-volume tenants**, rather than testing only one "typical" parameter set.
 
-ORM cũng không thay đổi nguyên tắc này: cần xem SQL thực tế do ORM phát ra, bao gồm join, điều kiện lọc, sắp xếp, phân trang và các điều kiện được thêm tự động cho tenant hoặc bảo mật dữ liệu.
+ORMs do not change this principle: inspect the actual SQL emitted by the ORM, including joins, filter conditions, sorting, pagination, and conditions injected automatically for tenants or data security.
 
-Một chi tiết liên quan là **khả năng sử dụng chỉ mục của biểu thức lọc**. Chẳng hạn:
+A related detail is **index usability of filter expressions**. For example:
 
 ```sql
--- Có thể khó tận dụng chỉ mục B-tree thông thường trên created_at
--- khi cột được biến đổi bởi hàm:
+-- Can make it hard to use a standard B-tree index on created_at
+-- when the column is transformed by a function:
 SELECT id FROM orders WHERE DATE(created_at) = DATE '2026-11-22';
 
--- Thường dễ tận dụng điều kiện phạm vi trên created_at hơn:
+-- Usually easier to leverage a range condition on created_at:
 SELECT id
 FROM orders
 WHERE created_at >= TIMESTAMPTZ '2026-11-22 00:00:00+07'
   AND created_at <  TIMESTAMPTZ '2026-11-23 00:00:00+07';
 ```
 
-Hai cách viết chỉ tương đương khi cách hiểu **múi giờ của `DATE(created_at)`** trùng với khoảng `+07` mong muốn; nếu phiên làm việc dùng múi giờ khác, cần điều chỉnh rõ ràng. Ví dụ này cho thấy đánh giá độ chọn lọc cũng phải đi cùng cách biểu diễn điều kiện SQL.
+The two forms are equivalent only when the **time zone interpretation of `DATE(created_at)`** matches the intended `+07` range; if the session uses a different time zone, adjust explicitly. This example shows that evaluating selectivity must go hand in hand with how SQL predicates are expressed.
 
-## 8. Quy trình đánh giá trước khi thêm chỉ mục
+## 8. Evaluation Workflow Before Adding an Index
 
-1. **Ghi lại truy vấn thực tế** và mục tiêu độ trễ: SQL, bộ tham số thường gặp, `ORDER BY`, `LIMIT`, số hàng kết quả và tần suất gọi.
-2. **Đo phân bố dữ liệu** trên môi trường đại diện: tổng số hàng, NDV, tần suất giá trị phổ biến/hiếm, tỷ lệ `NULL`, dữ liệu theo tenant và theo thời gian.
-3. **Đọc kế hoạch hiện tại** bằng `EXPLAIN`; khi an toàn và phù hợp thì dùng `EXPLAIN ANALYZE` để so sánh số hàng ước lượng với thực tế.
-4. **Kiểm tra thống kê** trước khi kết luận thiếu chỉ mục. Nếu thống kê quá cũ, làm mới rồi đánh giá kế hoạch lại.
-5. **Thử chỉ mục ứng viên** trên dữ liệu và tải đại diện, so sánh cả thời gian truy vấn, số trang truy cập, chi phí ghi và dung lượng tăng thêm.
-6. **Kiểm tra nhiều phân khúc**: tenant lớn/nhỏ, trạng thái phổ biến/hiếm, khoảng thời gian nóng/lạnh. Theo dõi lại khi dữ liệu tăng hoặc phân bố thay đổi.
+1. **Capture real queries** and latency targets: SQL, common parameter sets, `ORDER BY`, `LIMIT`, returned row counts, and call frequency.
+2. **Measure data distribution** on a representative environment: total rows, NDV, frequency of common/rare values, `NULL` fraction, per-tenant and over-time data.
+3. **Read the current plan** with `EXPLAIN`; when safe and appropriate, use `EXPLAIN ANALYZE` to compare estimated vs. actual rows.
+4. **Check statistics** before concluding an index is missing. If statistics are stale, refresh them and re-evaluate the plan.
+5. **Test candidate indexes** on representative data and load, comparing query duration, pages accessed, write cost, and added storage.
+6. **Test across multiple segments**: large/small tenants, common/rare statuses, hot/cold time windows. Re-monitor as data grows or distributions shift.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu hỏi 1.** Cột `status` có NDV = 4. Có đủ cơ sở để khẳng định chỉ mục trên cột này vô ích không?
+**Question 1.** The `status` column has NDV = 4. Is that sufficient grounds to declare an index on this column useless?
 
-**Gợi ý trả lời:** Không. Nếu một trạng thái hiếm và thường xuyên được truy vấn, chỉ mục vẫn có thể hữu ích; còn `ORDER BY`, `LIMIT`, số cột lấy ra và chi phí truy cập bảng cũng ảnh hưởng đến quyết định.
+**Answer hint:** No. If one status is rare and frequently queried, an index can still be useful; `ORDER BY`, `LIMIT`, selected column count, and table access cost also factor into the decision.
 
-**Câu hỏi 2.** Bộ tối ưu dự đoán 50 hàng cho `tenant_id = 42 AND status = 'CANCELLED'`, nhưng thực tế là 1.500. Nguyên nhân có thể là gì?
+**Question 2.** The optimizer predicts 50 rows for `tenant_id = 42 AND status = 'CANCELLED'`, whereas actual rows are 1,500. What could cause this?
 
-**Gợi ý trả lời:** Hai điều kiện có tương quan: tenant `42` có tỷ lệ hủy cao hơn trung bình. Hãy xem phân bố theo tenant, độ mới của thống kê và khả năng dùng thống kê nhiều cột; sau đó đo lại kế hoạch.
+**Answer hint:** The two predicates are correlated: tenant `42` has an above-average cancellation rate. Check per-tenant distribution, statistics freshness, and multi-column statistics options; then re-measure the plan.
 
-**Câu hỏi 3.** Tại sao không nên tạo chỉ mục cho mọi cột xuất hiện trong `WHERE`?
+**Question 3.** Why should we avoid indexing every column that appears in `WHERE`?
 
-**Gợi ý trả lời:** Các chỉ mục làm tăng chi phí ghi và dung lượng; nhiều truy vấn cần chỉ mục ghép để vừa lọc vừa sắp xếp; một điều kiện trả phần lớn bảng có thể vẫn được xử lý tốt hơn bằng quét tuần tự. Phải dựa trên phân bố và truy vấn thực tế.
+**Answer hint:** Indexes raise write and storage costs; many queries need composite indexes to both filter and sort; and a predicate returning most of the table may still be served better by a sequential scan. Decisions must rest on actual distribution and queries.
 
-**Điểm cần ghi nhớ:** Độ chọn lọc là đặc tính của **điều kiện trên phân bố dữ liệu hiện tại**, không phải nhãn cố định gắn cho tên cột. Hiểu phân bố, đo sai lệch giữa số hàng ước lượng và thực tế, rồi xác nhận bằng kế hoạch truy vấn là cách đưa ra quyết định chỉ mục có cơ sở cho tầng persistence.
+**Key takeaway:** Selectivity is a property of **a predicate over the current data distribution**, not a fixed label attached to a column name. Understanding distributions, measuring gaps between estimated and actual rows, and confirming with query plans are how to make sound indexing decisions for the persistence layer.

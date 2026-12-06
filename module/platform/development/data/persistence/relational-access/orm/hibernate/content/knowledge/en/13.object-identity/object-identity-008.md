@@ -1,34 +1,34 @@
-# Giới hạn của `equals`, `hashCode` hoặc `toString` được sinh tự động trên quan hệ trong Hibernate
+# Limitations of Auto-Generated `equals`, `hashCode`, or `toString` on Associations in Hibernate
 
-Trong Java, IDE, Lombok và một số công cụ sinh mã có thể tạo `equals()`, `hashCode()` hoặc `toString()` chỉ bằng một thao tác hay vài annotation. Điều này thường tiện lợi với **DTO** hoặc **value object**. Nhưng với entity Hibernate/JPA, việc sinh tự động những phương thức đó dựa trên **mọi field**, nhất là các field quan hệ, có thể gây lỗi logic, tải dữ liệu ngoài ý muốn hoặc đệ quy vô hạn.
+In Java, IDEs, Lombok, and several code-generation tools can create `equals()`, `hashCode()`, or `toString()` with a single action or a few annotations. This is often convenient for **DTOs** or **value objects**. Yet for Hibernate/JPA entities, auto-generating those methods based on **all fields**—especially association fields—can cause logic bugs, unintended data loading, or infinite recursion.
 
-Lý do nằm ở đặc điểm của entity ORM:
+The reason lies in the nature of ORM entities:
 
-- Entity có **danh tính bền vững** (*persistent identity*), liên quan đến khóa chính trong database và trạng thái vòng đời.
-- Một quan hệ có thể được biểu diễn bằng **proxy** hoặc **persistent collection** chưa được tải.
-- Đồ thị có thể có **cạnh hai chiều**: `Customer.orders` trỏ đến các `PurchaseOrder`, còn mỗi `PurchaseOrder.customer` trỏ ngược về `Customer`.
-- Entity được theo dõi và thay đổi trạng thái qua transaction; khóa sinh bởi database có thể chưa có khi object được tạo.
-- Các getter tưởng như vô hại có thể khiến Hibernate thực hiện SQL nếu đụng đến quan hệ lazy.
+- An entity has **persistent identity**, tied to its database primary key and lifecycle state.
+- An association may be represented by an unloaded **proxy** or **persistent collection**.
+- The graph can have **bidirectional edges**: `Customer.orders` points to `PurchaseOrder`s, and each `PurchaseOrder.customer` points back to `Customer`.
+- Entities are tracked and mutated across transactions; a database-generated key may not exist yet when the object is instantiated.
+- Seemingly harmless getters can cause Hibernate to execute SQL if they touch a lazy association.
 
-Do đó, **không nên tự động đưa các association vào `equals`, `hashCode` hay `toString` của entity**. Bài này giải thích vì sao, cho thấy các anti-pattern phổ biến với Lombok và trình bày cách xây dựng những phương thức an toàn hơn theo chính sách danh tính của domain.
+Therefore, **you should not automatically include associations in an entity's `equals`, `hashCode`, or `toString`**. This article explains why, demonstrates common anti-patterns with Lombok, and shows how to build safer methods aligned with your domain's identity policy.
 
-## 1. Phân biệt ba phương thức và trách nhiệm của chúng
+## 1. Distinguishing the Three Methods and Their Responsibilities
 
-Trước hết, cần biết mỗi phương thức trả lời một câu hỏi riêng.
+First, understand that each method answers a distinct question.
 
-| Phương thức | Ý nghĩa Java | Điều cần đặc biệt lưu ý với Hibernate entity |
+| Method | Java Meaning | Special Consideration for Hibernate Entities |
 |---|---|---|
-| `equals(Object)` | Hai đối tượng có được xem là bằng nhau về mặt logic không? | Có phản ánh đúng danh tính của entity, qua các Session và proxy không? |
-| `hashCode()` | Phân phối object vào các cấu trúc băm như `HashSet`, `HashMap` | Có ổn định khi entity chuyển từ transient sang persistent không? |
-| `toString()` | Tạo biểu diễn văn bản để log/debug | Có vô tình duyệt association, gây SQL, vòng lặp hoặc lộ dữ liệu không? |
+| `equals(Object)` | Are two objects considered logically equal? | Does it accurately reflect entity identity across Sessions and proxies? |
+| `hashCode()` | Distributes objects into hash structures like `HashSet`, `HashMap` | Does it stay stable as the entity transitions from transient to persistent? |
+| `toString()` | Produces a textual representation for logging/debugging | Does it accidentally traverse associations, trigger SQL, loop, or leak data? |
 
-Một quy tắc của Java: **nếu hai object bằng nhau theo `equals`, chúng phải có cùng `hashCode`**. Ngoài ra, hash code của một object dùng làm phần tử `HashSet` hoặc khóa `HashMap` nên ổn định khi object còn nằm trong cấu trúc đó. `toString` không tham gia quy tắc equality nhưng thường được gọi trong logging, debug hoặc thông báo lỗi, khiến những side effect của nó khó đoán.
+A core Java rule: **if two objects are equal under `equals`, they must have the same `hashCode`**. In addition, the hash code of an object used as a `HashSet` element or `HashMap` key should stay stable while the object remains in that structure. `toString` does not participate in equality rules, yet it is frequently called during logging, debugging, or error formatting, making its side effects hard to predict.
 
-Đối với entity Hibernate, ba phương thức có mối liên hệ với object graph nhưng **không nên coi toàn bộ graph là một phần danh tính**.
+For Hibernate entities, all three methods interact with the object graph, yet **should never treat the entire graph as part of identity**.
 
-## 2. Ví dụ về một đồ thị quan hệ hai chiều
+## 2. Example of a Bidirectional Relationship Graph
 
-Xét hai entity đơn giản:
+Consider two simple entities:
 
 ```java
 import jakarta.persistence.*;
@@ -88,7 +88,7 @@ public class PurchaseOrder {
 }
 ```
 
-Quan hệ hai chiều có dạng:
+The bidirectional relationship looks like:
 
 ```mermaid
 flowchart LR
@@ -98,22 +98,22 @@ flowchart LR
     O2 -->|"customer: @ManyToOne"| C
 ```
 
-Trong SQL, bảng `purchase_order` có `customer_id` trỏ về `customer.id`. Nhưng trong Java, object graph có các cạnh **đi và về**. Đây là nguồn gốc của nhiều lỗi khi dùng phương thức sinh tự động.
+In SQL, the `purchase_order` table has `customer_id` pointing to `customer.id`. In Java, however, the object graph has **outgoing and incoming** edges. That is the root of many bugs when using auto-generated methods.
 
-Nếu `Customer.equals()` so sánh `orders`, sau đó `PurchaseOrder.equals()` lại so sánh `customer`, việc so sánh sẽ quay lại đối tượng ban đầu. Nếu `toString()` in toàn bộ field của cả hai lớp, quá trình in cũng có thể lặp tương tự.
+If `Customer.equals()` compares `orders`, and then `PurchaseOrder.equals()` compares `customer`, the comparison loops back to the starting object. If `toString()` prints all fields of both classes, printing loops in the exact same way.
 
-Đây không phải lỗi riêng của Hibernate; vòng tham chiếu là đặc tính của graph Java. Hibernate làm rủi ro tăng thêm vì association có thể lazy, được tải bằng SQL và chứa rất nhiều phần tử.
+This is not a Hibernate-specific flaw; reference cycles are an inherent property of Java graphs. Hibernate amplifies the risk because associations can be lazy, loaded via SQL, and contain huge numbers of elements.
 
-## 3. Vì sao `@Data` của Lombok nguy hiểm trên entity?
+## 3. Why Is Lombok's `@Data` Dangerous on Entities?
 
-Lombok `@Data` là annotation tiện lợi, thường tổng hợp hành vi của:
+Lombok `@Data` is a convenient annotation that typically bundles the behavior of:
 
-- `@Getter` và `@Setter` cho các field phù hợp.
+- `@Getter` and `@Setter` for eligible fields.
 - `@ToString`.
 - `@EqualsAndHashCode`.
-- `@RequiredArgsConstructor` theo quy tắc Lombok.
+- `@RequiredArgsConstructor` per Lombok rules.
 
-Ví dụ tưởng như ngắn gọn:
+A seemingly concise example:
 
 ```java
 import lombok.Data;
@@ -136,24 +136,24 @@ public class Customer {
 }
 ```
 
-Vấn đề không phải Lombok “không biết Hibernate”. Vấn đề là **một policy sinh method dùng chung cho các Java field không đủ để quyết định semantic identity và fetch behavior của entity**.
+The problem is not that Lombok "doesn't know Hibernate." The problem is that **a generic method-generation policy over Java fields is insufficient to decide entity identity semantics and fetch behavior**.
 
-Nếu các field như `orders` được đưa vào phương thức sinh tự động, có thể xảy ra:
+If fields like `orders` are included in auto-generated methods, the following can occur:
 
-1. `toString()` truy cập lazy collection chỉ để in log.
-2. `equals()` duyệt toàn bộ collection và những entity liên quan.
-3. `hashCode()` phụ thuộc vào số lượng/nội dung đơn hàng; thêm một order làm hash thay đổi.
-4. Quan hệ hai chiều gây đệ quy liên tục qua hai phía.
-5. So sánh hoặc hash entity có thể kích hoạt hàng loạt truy vấn và gây `LazyInitializationException` ngoài Session.
-6. Các field mutable như `name` hoặc `status` thay đổi khiến kết quả equality/hash không ổn định.
+1. `toString()` accesses the lazy collection just to write a log entry.
+2. `equals()` traverses the entire collection and related entities.
+3. `hashCode()` depends on the count/contents of orders; adding an order changes the hash.
+4. Bidirectional relationships cause endless recursion back and forth across both sides.
+5. Comparing or hashing entities can trigger a cascade of queries and throw `LazyInitializationException` outside a Session.
+6. Mutable fields like `name` or `status` change, making equality/hashes unstable.
 
-**Khuyến nghị mặc định:** tránh `@Data` trên JPA entity. Chọn riêng những phương thức/annotation cần dùng, đồng thời chủ động viết quy tắc equality và biểu diễn log.
+**Default recommendation:** avoid `@Data` on JPA entities. Choose only the specific methods/annotations you need, while deliberately writing equality rules and log representations.
 
-`@Data` vẫn có thể hữu ích với DTO phẳng không gắn persistence context, chẳng hạn request/response chỉ chứa các giá trị cơ bản.
+`@Data` can still be useful for flat DTOs not tied to a persistence context, such as request/response objects holding plain values.
 
-## 4. Rủi ro thứ nhất: `toString` tạo vòng tham chiếu
+## 4. First Risk: `toString` Creates Reference Cycles
 
-Giả sử cả hai entity đều dùng Lombok:
+Suppose both entities use Lombok:
 
 ```java
 @Data
@@ -177,13 +177,13 @@ public class PurchaseOrder {
 }
 ```
 
-Ứng dụng ghi log:
+The application logs:
 
 ```java
 log.debug("Loaded customer: {}", customer);
 ```
 
-Nếu phương thức `toString` sinh tự động in tất cả field quan hệ, luồng gọi có thể trở thành:
+If the auto-generated `toString` prints all association fields, the call chain can become:
 
 ```text
 Customer.toString()
@@ -195,22 +195,22 @@ Customer.toString()
                  -> ...
 ```
 
-Kết quả có thể là `StackOverflowError` hoặc quá trình biểu diễn object cực tốn kém. Thậm chí khi collection ban đầu chưa tải, việc cố in collection có thể kích hoạt query trước khi tiến tới vòng lặp.
+The result can be a `StackOverflowError` or an extraordinarily expensive object rendering. Even when the collection was initially unloaded, trying to print the collection can trigger a query right before entering the cycle.
 
-### 4.1. Không chỉ xảy ra với `@OneToMany`
+### 4.1. Not Limited to `@OneToMany`
 
-Rủi ro tương tự có thể phát sinh với:
+The same risk arises with:
 
-- `@OneToOne` hai chiều: `User.profile` và `Profile.user`.
-- `@ManyToMany` hai chiều: `Student.courses` và `Course.students`.
-- Quan hệ cây: `Category.parent` và `Category.children`.
-- Các graph có nhiều node và cạnh vòng, kể cả không có quan hệ đối ứng trực tiếp.
+- Bidirectional `@OneToOne`: `User.profile` and `Profile.user`.
+- Bidirectional `@ManyToMany`: `Student.courses` and `Course.students`.
+- Tree relationships: `Category.parent` and `Category.children`.
+- Graphs with many nodes and cycles, even without direct inverse mappings.
 
-Một graph không có vòng vẫn có thể rất lớn. In toàn bộ `Customer.orders.lines.product.tags` sẽ tạo chuỗi dài và làm tốn thời gian/bộ nhớ dù không có đệ quy vô hạn.
+An acyclic graph can still be massive. Printing the entire `Customer.orders.lines.product.tags` chain creates huge strings and wastes CPU/memory even without infinite recursion.
 
-### 4.2. `toString` an toàn nên in gì?
+### 4.2. What Should a Safe `toString` Print?
 
-Với entity, một biểu diễn log tối thiểu thường đủ:
+For an entity, a minimal log representation is usually enough:
 
 ```java
 @Override
@@ -219,7 +219,7 @@ public String toString() {
 }
 ```
 
-Nếu cần thêm thông tin, chỉ đưa vào những thuộc tính cơ bản đã được xem là an toàn, có dung lượng nhỏ và không chứa dữ liệu nhạy cảm:
+If more information is needed, include only basic attributes known to be safe, small, and free of sensitive data:
 
 ```java
 @Override
@@ -229,19 +229,19 @@ public String toString() {
 }
 ```
 
-Không in `customer`, `orders` hoặc `lines`. Cũng không mặc định in toàn bộ email, số điện thoại, token, nội dung thanh toán hoặc thông tin cá nhân trong log.
+Do not print `customer`, `orders`, or `lines`. Nor should you default to printing full emails, phone numbers, tokens, payment details, or personal information in logs.
 
-`toString` nên là phương thức **rẻ, dự đoán được, không làm thay đổi mức tải dữ liệu**.
+`toString` should be **cheap, predictable, and never alter data-loading behavior**.
 
-## 5. Rủi ro thứ hai: `toString` khởi tạo lazy association
+## 5. Second Risk: `toString` Initializes Lazy Associations
 
-Giả sử `Customer.orders` có `fetch = FetchType.LAZY`:
+Suppose `Customer.orders` has `fetch = FetchType.LAZY`:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 ```
 
-Việc lấy customer không nhất thiết tải `orders`. Nhưng một `toString` như sau có thể làm điều ngược lại:
+Fetching the customer does not necessarily load `orders`. Yet a `toString` like this can undo that:
 
 ```java
 @Override
@@ -250,53 +250,53 @@ public String toString() {
 }
 ```
 
-Dù field `orders` không được gọi qua getter, thao tác nối chuỗi với persistent collection có thể khiến wrapper phải biểu diễn các phần tử, dẫn tới khởi tạo collection.
+Even though `orders` was not accessed through its getter, string concatenation on the persistent collection forces the wrapper to render its elements, triggering collection initialization.
 
-Trong transaction đang hoạt động, hậu quả có thể là:
+Inside an active transaction, consequences can include:
 
-- Một query bổ sung đọc hàng trăm hoặc hàng nghìn order.
-- Từ từng order, `toString` tiếp tục truy cập customer, order lines hoặc product.
-- Hiệu năng đột ngột chậm vì logging được bật ở mức DEBUG.
-- N+1 và tải dữ liệu không cần thiết chỉ để ghi thông tin chẩn đoán.
+- An extra query reading hundreds or thousands of orders.
+- From each order, `toString` continues accessing customer, order lines, or products.
+- Performance suddenly degrades simply because logging was set to DEBUG.
+- N+1 queries and unnecessary data loading just to emit diagnostic text.
 
-Ngoài Session, việc truy cập một collection lazy chưa được khởi tạo có thể ném:
+Outside a Session, accessing an uninitialized lazy collection can throw:
 
 ```text
 org.hibernate.LazyInitializationException
 ```
 
-Do đó, lỗi xuất hiện ở dòng `log.debug(...)` không nhất thiết do truy vấn nghiệp vụ phía trước sai; nguyên nhân có thể là `toString` tự tải quan hệ.
+Thus, an error surfacing on a `log.debug(...)` line does not necessarily mean the preceding business query was wrong; the culprit can be `toString` loading the association itself.
 
-### 5.1. Logging với placeholder không phải bảo đảm không gọi `toString`
+### 5.1. Logging With Placeholders Does Not Guarantee Avoiding `toString`
 
 ```java
 log.info("Customer = {}", customer);
 ```
 
-Với đa số logging framework, việc định dạng argument có thể gọi `customer.toString()` khi thông điệp được thực sự dựng. Placeholder giúp tránh nối chuỗi thủ công trong vài tình huống, nhưng **không làm một `toString` nguy hiểm trở nên an toàn**.
+In most logging frameworks, formatting the argument still calls `customer.toString()` when the message is actually built. Placeholders avoid manual string concatenation in some disabled-level cases, yet **do not make a dangerous `toString` safe**.
 
-Một cách rõ ràng hơn:
+A clearer approach:
 
 ```java
 log.info("Customer loaded, id={}", customer.getId());
 ```
 
-Khi dùng proxy Hibernate, truy cập identifier thường được hỗ trợ mà không cần khởi tạo toàn bộ entity trong những cấu hình phổ biến; tuy nhiên hành vi tùy loại proxy và access strategy. Nếu logging đòi tuyệt đối không chạm ORM, hãy lấy ID từ DTO hoặc biến primitive đã có trước đó.
+When using Hibernate proxies, accessing the identifier is often supported without initializing the entire entity in common configurations; however, exact behavior depends on proxy type and access strategy. If logging must strictly avoid touching ORM state, take the ID from a DTO or a previously extracted primitive.
 
-### 5.2. Debugger cũng có thể gọi `toString`
+### 5.2. Debuggers Can Also Call `toString`
 
-IDE có thể hiển thị object bằng cách đánh giá `toString()`. Nếu phương thức này truy cập quan hệ, thao tác mở biến trong debugger cũng có thể:
+IDEs can display objects by evaluating `toString()`. If this method accesses associations, simply expanding a variable in the debugger can also:
 
-- Phát sinh SQL.
-- Làm thay đổi thời điểm association được khởi tạo.
-- Gây lỗi do Session đã đóng.
-- Khiến thời gian quan sát và hành vi chương trình khác nhau.
+- Emit SQL.
+- Change when an association gets initialized.
+- Throw errors because the Session is already closed.
+- Cause observed behavior under debugging to differ from normal execution.
 
-Vì vậy không chỉ logger mà cả debugger là lý do nên giữ `toString` đơn giản.
+Thus, both loggers and debuggers are reasons to keep `toString` simple.
 
-## 6. Rủi ro thứ ba: `equals` sinh tự động so sánh toàn bộ graph
+## 6. Third Risk: Auto-Generated `equals` Compares the Whole Graph
 
-Một đoạn mã Lombok thường gặp:
+A commonly seen Lombok snippet:
 
 ```java
 @EqualsAndHashCode
@@ -312,23 +312,23 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu Lombok dùng các field tương ứng làm thành phần equality, việc gọi:
+If Lombok uses those fields in equality, calling:
 
 ```java
 orderA.equals(orderB);
 ```
 
-không chỉ so sánh `id`. Nó có thể còn so sánh:
+does not compare only `id`. It can also compare:
 
-- `status`: thuộc tính có thể thay đổi theo nghiệp vụ.
-- `customer`: association có thể là proxy hoặc entity khác phiên làm việc.
-- Với entity khác, các collection liên quan của `customer`.
+- `status`: an attribute that changes with business state.
+- `customer`: an association that may be a proxy or an entity from a different session.
+- For other entities, `customer`'s related collections.
 
-Như vậy, hai object đại diện **cùng một hàng `purchase_order`** nhưng được load ở hai thời điểm khác nhau có thể bị xem là khác nhau chỉ vì `status` đổi; hoặc phép so sánh có thể chạm database để so sánh `customer`.
+As a result, two objects representing **the same `purchase_order` row** loaded at two different times can be treated as unequal merely because `status` changed; or the comparison can hit the database to compare `customer`.
 
-### 6.1. Entity identity khác value equality
+### 6.1. Entity Identity Differs From Value Equality
 
-Một DTO như:
+A DTO like:
 
 ```java
 public record OrderSummary(
@@ -338,29 +338,29 @@ public record OrderSummary(
 ) {}
 ```
 
-thường được so sánh theo **toàn bộ giá trị** của ba thành phần; đây là ngữ nghĩa hợp lý với record.
+is normally compared by **all values** of its three components; that semantics makes sense for a record.
 
-Entity `PurchaseOrder` lại biểu diễn **một bản ghi có identity**. Nếu order `#101` đổi trạng thái từ `CREATED` sang `PAID`, đó vẫn là cùng order về danh tính.
+The `PurchaseOrder` entity, however, represents **an identified record**. If order `#101` changes status from `CREATED` to `PAID`, it is still the same order by identity.
 
-Do đó, `status` thường không nên là thành phần của `equals/hashCode` entity. Tương tự, danh sách dòng hàng hoặc khách hàng liên quan không nên tự động tham gia tính danh tính đơn hàng.
+Therefore, `status` should generally not be part of entity `equals/hashCode`. Similarly, line item lists or associated customers should not automatically participate in determining order identity.
 
-### 6.2. `equals` chạy trên quan hệ có thể tốn tài nguyên
+### 6.2. `equals` Traversing Associations Can Be Resource-Intensive
 
-Ví dụ:
+Example:
 
 ```java
 boolean equal = customerA.equals(customerB);
 ```
 
-Nếu phép so sánh tự động xét `orders`, Hibernate có thể phải tải hai collection rồi so sánh theo cơ chế của `List.equals` hoặc `Set.equals`. Với 10.000 order, một phép kiểm tra equality đơn giản đã trở thành thao tác lớn, thậm chí tạo nhiều query lồng nhau.
+If comparison automatically checks `orders`, Hibernate may have to load both collections and compare them using `List.equals` or `Set.equals`. With 10,000 orders, a simple equality check becomes a massive operation, even spawning nested queries.
 
-Không sử dụng mức độ đầy đủ của graph để đo “hai customer là một” nếu domain đã có identifier ổn định.
+Do not measure "are these two customers the same?" by comparing the entire object graph when the domain already has a stable identifier.
 
-## 7. Rủi ro thứ tư: `hashCode` thay đổi trong `HashSet` hoặc `HashMap`
+## 7. Fourth Risk: `hashCode` Mutates Inside `HashSet` or `HashMap`
 
-Cấu trúc băm của Java đặt phần tử vào bucket dựa trên `hashCode`. Nếu giá trị hash thay đổi trong khi phần tử vẫn nằm trong `HashSet`, một lần tìm kiếm có thể không còn tìm thấy phần tử ở bucket ban đầu.
+Java hash structures place elements into buckets using `hashCode`. If the hash value changes while the element remains in a `HashSet`, a subsequent lookup may no longer find the element in its original bucket.
 
-### 7.1. Vấn đề khi hash theo thuộc tính mutable
+### 7.1. Problem When Hashing on a Mutable Attribute
 
 ```java
 Customer customer = new Customer("Lan");
@@ -368,17 +368,17 @@ Set<Customer> set = new HashSet<>();
 
 set.add(customer);
 
-// Nếu hashCode dựa vào name:
+// If hashCode depends on name:
 customer.rename("Lan Nguyen");
 
-boolean found = set.contains(customer); // Có thể là false.
+boolean found = set.contains(customer); // May be false.
 ```
 
-Đoạn code minh họa phương thức `rename` thuộc domain; điều quan trọng là giá trị dùng tính hash đã thay đổi sau `add`.
+The snippet illustrates a domain `rename` method; what matters is that the value used to compute the hash changed after `add`.
 
-### 7.2. Vấn đề khi hash theo khóa được sinh sau `persist`
+### 7.2. Problem When Hashing on a Key Generated After `persist`
 
-Ngay cả khi chọn chỉ trường `id`, entity dùng `@GeneratedValue` thường có `id == null` ở trạng thái mới tạo:
+Even if you select only the `id` field, an entity using `@GeneratedValue` typically has `id == null` when newly created:
 
 ```java
 Customer customer = new Customer("Lan"); // id == null
@@ -386,19 +386,19 @@ Customer customer = new Customer("Lan"); // id == null
 Set<Customer> set = new HashSet<>();
 set.add(customer);
 
-// Persist có thể làm Hibernate gán id.
+// Persist may cause Hibernate to assign id.
 entityManager.persist(customer);
 entityManager.flush();
 
-// Nếu hashCode dùng id, hash có thể đã thay đổi.
+// If hashCode uses id, the hash may have changed.
 boolean found = set.contains(customer);
 ```
 
-Nếu `hashCode` ban đầu dựa trên `null` rồi sau đó dựa trên `42L`, `HashSet` có thể không tìm thấy object mặc dù chính nó đang nằm trong tập hợp.
+If `hashCode` initially computed from `null` and later from `42L`, `HashSet` may fail to find the object even though that exact object sits inside the set.
 
-Thời điểm Hibernate gán ID phụ thuộc chiến lược sinh khóa và transaction; với một số generator ID có thể xuất hiện ngay ở `persist`, với số khác cần SQL sớm hoặc flush. Nhưng **rủi ro thay đổi hash khi ID được gán** vẫn là điều cần xem xét.
+When Hibernate assigns the ID depends on the key-generation strategy and transaction; some generators produce an ID immediately on `persist`, while others require early SQL or a flush. Either way, **the risk of the hash changing when the ID is assigned** must be accounted for.
 
-### 7.3. Hash theo collection càng nguy hiểm
+### 7.3. Hashing on a Collection Is Even Riskier
 
 ```java
 @EqualsAndHashCode
@@ -412,18 +412,18 @@ public class Customer {
 }
 ```
 
-Nếu `hashCode` bao gồm `orders`:
+If `hashCode` includes `orders`:
 
-1. Gọi `customer.hashCode()` có thể tải collection lazy.
-2. Thêm một order có thể làm hash của customer thay đổi.
-3. Tính hash mỗi phần tử `PurchaseOrder` có thể đi ngược về `customer`.
-4. Quan hệ hai chiều có thể tạo vòng lặp hash cho đến `StackOverflowError`.
+1. Calling `customer.hashCode()` can load a lazy collection.
+2. Adding an order changes the customer's hash.
+3. Computing the hash of each `PurchaseOrder` element can traverse back to `customer`.
+4. Bidirectional relationships can cause recursive hashing until `StackOverflowError`.
 
-Với entity ORM, **không đưa quan hệ đa trị vào `hashCode`**, dù là `List` hay `Set`.
+For ORM entities, **never include multi-valued associations in `hashCode`**, whether `List` or `Set`.
 
-## 8. Cảnh báo đặc biệt: Lombok `@EqualsAndHashCode(onlyExplicitlyIncluded = true)` chỉ theo ID chưa chắc đủ
+## 8. Special Warning: Lombok `@EqualsAndHashCode(onlyExplicitlyIncluded = true)` on ID Alone May Still Fall Short
 
-Một cách sửa thường được nghĩ đến:
+A commonly considered fix:
 
 ```java
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
@@ -437,36 +437,36 @@ public class Customer {
 }
 ```
 
-Cách này loại quan hệ khỏi equality, nhưng vẫn còn **hai vấn đề**.
+This keeps associations out of equality, yet **two problems** remain.
 
-**Vấn đề 1 — ID chưa được gán.** Tùy mã Lombok được sinh, hai entity mới tạo đều có `id == null` có thể được xem là bằng nhau nếu tất cả thành phần được so sánh đều null:
+**Problem 1 — Unassigned ID.** Depending on the generated Lombok code, two newly instantiated entities both with `id == null` can be treated as equal if all compared fields are null:
 
 ```java
 Customer a = new Customer();
 Customer b = new Customer();
 
-// Không muốn hai object mới, chưa có identity DB,
-// bị xem là cùng một customer.
+// We do not want two new objects, with no DB identity yet,
+// to be considered the same customer.
 ```
 
-**Vấn đề 2 — Hash thay đổi khi ID được gán.** Nếu hash code phụ thuộc giá trị `id`, nó có thể thay đổi sau `persist`/`flush`, làm hỏng hành vi `HashSet`/`HashMap` như mục 7.
+**Problem 2 — Hash changes when ID is assigned.** If the hash code depends on `id`'s value, it can change after `persist`/`flush`, breaking `HashSet`/`HashMap` behavior as in Section 7.
 
-Ngoài ra, entity với Hibernate proxy có thể có `getClass()` khác nhau giữa object thực và proxy; phương thức equality sinh tự động cần được đánh giá theo cả loại proxy và quy tắc inheritance.
+Furthermore, an entity with a Hibernate proxy can have a different `getClass()` between the real object and the proxy; auto-generated equality methods must be evaluated against both proxy type and inheritance rules.
 
-Vì thế, **“chỉ dùng ID” là hướng đi phù hợp về danh tính, nhưng không được hiểu là chỉ cần một annotation Lombok mà mọi trạng thái vòng đời đều an toàn**.
+Hence, **"use only ID" is the right direction for identity, yet it does not mean a single Lombok annotation makes every lifecycle state safe**.
 
-## 9. Entity đi qua các trạng thái vòng đời
+## 9. Entities Pass Through Lifecycle States
 
-Một entity có thể ở các trạng thái chính:
+An entity can exist in several primary states:
 
-| Trạng thái | Diễn giải | Ý nghĩa đối với equality |
+| State | Description | Implication for Equality |
 |---|---|---|
-| Transient/new | Object Java mới, chưa được quản lý; ID sinh có thể null | Chưa có persistent identity đã xác lập |
-| Managed/persistent | Được theo dõi trong persistence context, thường có ID | Cùng PK trong cùng persistence context thường là cùng Java object |
-| Detached | Đã có ID nhưng không còn được Session quản lý | Một row có thể có nhiều Java instance ở các Session khác nhau |
-| Removed | Được đánh dấu xóa trong unit of work | Object Java vẫn tồn tại, ID thường còn; chính sách equality vẫn phải rõ ràng |
+| Transient/new | New Java object, unmanaged; generated ID may be null | No established persistent identity yet |
+| Managed/persistent | Tracked inside a persistence context, usually has an ID | Same PK in one persistence context usually yields the same Java object |
+| Detached | Already has an ID, no longer managed by a Session | One row can have multiple Java instances across different Sessions |
+| Removed | Marked for deletion in a unit of work | Java object still exists and ID usually remains; equality policy must stay clear |
 
-Trong cùng một persistence context, Hibernate thường bảo đảm một entity identity tương ứng một managed instance. Nhưng hai phiên làm việc khác nhau có thể tạo ra hai object Java đại diện cùng hàng:
+Within a single persistence context, Hibernate usually ensures one entity identity maps to one managed instance. Yet two different sessions can produce two Java objects representing the same row:
 
 ```java
 Customer first;
@@ -480,27 +480,27 @@ try (Session session2 = sessionFactory.openSession()) {
     second = session2.find(Customer.class, 42L);
 }
 
-// first == second thường là false:
-// hai object được tải từ hai Session khác nhau.
+// first == second is usually false:
+// two objects loaded from two different Sessions.
 ```
 
-Nếu domain cần nhận biết “hai object này cùng khách hàng trong database”, equality chỉ dựa Java reference (mặc định `Object.equals`) không làm được điều đó. Nhưng override equality cũng phải tính đến trạng thái transient và proxy.
+If the domain needs to recognize "these two objects are the same customer in the database," Java reference equality alone (default `Object.equals`) cannot do that. Yet overriding equality must also account for transient state and proxies.
 
-Không có một triển khai `equals/hashCode` duy nhất tối ưu cho **mọi loại entity** và mọi domain; điều cần thiết là định nghĩa **chính sách nhất quán** cho loại entity đang viết.
+There is no single `equals/hashCode` implementation optimal for **every entity type** and every domain; what is needed is defining a **consistent policy** for the entity being written.
 
-## 10. Cách tiếp cận entity có ID sinh: chỉ bằng nhau khi đã có ID hợp lệ
+## 10. Generated-ID Entity Approach: Equal Only When a Valid ID Exists
 
-Với entity có surrogate ID sinh bởi database, một chính sách phổ biến là:
+For an entity with a database-generated surrogate ID, a common policy is:
 
-1. Nếu là **cùng Java object**, `equals` trả `true`.
-2. Hai object khác nhau đều **chưa có ID** thì không được tự coi bằng nhau.
-3. Nếu cả hai cùng loại entity thực và có **ID khác null, bằng nhau**, có thể coi chúng đại diện cùng persistent identity.
-4. `hashCode` giữ ổn định khi ID chuyển từ null sang có giá trị.
-5. Không chạm các field quan hệ, collection, tên hay trạng thái nghiệp vụ.
+1. If it is the **same Java object**, `equals` returns `true`.
+2. Two different objects both **without IDs yet** are never automatically considered equal.
+3. If both have the same real entity type and **non-null, equal IDs**, they can be treated as representing the same persistent identity.
+4. `hashCode` remains stable as the ID transitions from null to a value.
+5. Never touch association fields, collections, names, or business status.
 
-### 10.1. Ví dụ triển khai có xét Hibernate proxy
+### 10.1. Example Implementation Accounting for Hibernate Proxies
 
-Ví dụ dưới đây thể hiện một policy dành riêng cho Hibernate (không tuyên bố là công thức bắt buộc cho mọi entity). Dùng `HibernateProxy` để nhận diện lớp entity thực mà không dựa trực tiếp vào `getClass()` của proxy:
+The example below shows a Hibernate-specific policy (without claiming to be a mandatory template for every entity). It uses `HibernateProxy` to recognize the real entity class rather than relying directly on the proxy's `getClass()`:
 
 ```java
 import jakarta.persistence.*;
@@ -565,45 +565,45 @@ public class Customer {
 }
 ```
 
-Điểm chính:
+Key points:
 
-- `this == other` bảo đảm object luôn bằng chính nó, kể cả khi ID còn null.
-- `getId() != null` ngăn hai instance transient với ID null bị so sánh bằng nhau.
-- So sánh lớp entity thực tránh lỗi phổ biến khi một phía là subclass proxy.
-- `hashCode()` dựa trên **lớp entity ổn định**, không dựa trên ID mới được sinh, nên không đổi chỉ vì `persist`.
-- `orders` hoặc các association khác không xuất hiện trong equality, hash hay biểu diễn log.
-- `getId()` được dùng thay vì truy cập trực tiếp field `id` trong `equals`; với Hibernate proxy, getter identifier thường có xử lý chuyên biệt.
+- `this == other` ensures an object always equals itself, even when ID is still null.
+- `getId() != null` prevents two transient instances with null IDs from comparing equal.
+- Comparing the real entity class avoids the common bug when one side is a proxy subclass.
+- `hashCode()` is based on the **stable entity class**, not the newly generated ID, so it does not change merely due to `persist`.
+- `orders` or other associations never appear in equality, hashing, or log output.
+- `getId()` is used instead of reading the `id` field directly inside `equals`; on Hibernate proxies, the identifier getter often has dedicated handling.
 
-Phương thức `persistentClass` dùng API nội bộ Hibernate theo nghĩa nhà cung cấp, nên **không di động sang một JPA provider khác**. Việc dùng `final` trên những method equality ảnh hưởng đến cách proxy/enhancement có thể can thiệp, nên khi áp dụng thực tế cần thử với đúng chiến lược proxy, version Hibernate và inheritance mapping của dự án. Mục tiêu của ví dụ là nêu rõ policy, không che giấu sự phức tạp của proxy.
+`persistentClass` uses an internal/vendor Hibernate API, so it is **not portable to another JPA provider**. Marking equality methods `final` affects how proxies/bytecode enhancement interact, so in practice test with your exact proxy strategy, Hibernate version, and inheritance mapping. The example's goal is to make the policy explicit without hiding proxy complexity.
 
-### 10.2. Đánh đổi của hash theo lớp
+### 10.2. Trade-Off of Class-Based Hashing
 
-Mọi `Customer` có cùng hash code vì cùng lớp. Về mặt contract Java, điều này hợp lệ: **các object khác nhau được phép có hash code trùng nhau**. Nhưng một `HashSet` chứa rất nhiều customer có thể có nhiều collision, giảm hiệu năng tra cứu.
+Every `Customer` shares the same hash code because they share the same class. Under Java's contract, this is valid: **unequal objects are allowed to share hash codes**. However, a `HashSet` holding very many customers can experience frequent collisions, degrading lookup performance.
 
-Đây là đánh đổi chủ động để giữ hash ổn định từ trước đến sau khi ID được gán. Nếu ứng dụng cần một cấu trúc băm rất lớn, hãy cân nhắc:
+This is a deliberate trade-off to keep hashes stable from before to after ID assignment. If the application needs a very large hashed structure, consider:
 
-- Dùng `Map<Long, Customer>` với khóa ID đã tồn tại và ổn định.
-- Chỉ đưa entity vào `HashSet` sau khi identity đã được cấp và không còn thay đổi, nếu chọn policy khác.
-- Dùng business key thật sự bất biến, nếu domain có khóa như vậy.
+- Using `Map<Long, Customer>` keyed by an existing, stable ID.
+- Adding entities to `HashSet` only after identity has been assigned and no longer changes, if choosing a different policy.
+- Using a genuinely immutable business key, if the domain has one.
 
-Không chọn một triển khai hash chỉ vì nó “tạo ít collision”, rồi đánh đổi tính đúng đắn khi object đổi ID.
+Never choose a hash implementation just because it "produces fewer collisions" at the expense of correctness when an object changes its ID.
 
-### 10.3. Có nên luôn override `equals/hashCode` cho entity?
+### 10.3. Should You Always Override `equals/hashCode` on Entities?
 
-Không bắt buộc mọi entity JPA phải override hai phương thức này. Nếu ứng dụng chỉ so sánh reference trong một persistence context và không dùng entity làm khóa trong collection theo ngữ nghĩa xuyên Session, cách mặc định của `Object` có thể đủ.
+Not every JPA entity must override these two methods. If the application only compares references inside one persistence context and does not use entities as keys in collections needing cross-Session semantics, `Object`'s default may suffice.
 
-Nhưng khi entity được đưa vào `Set`, dùng trong domain logic hoặc cần so sánh giữa các persistence context, phải quyết định rõ equality. Không nên để IDE/Lombok chọn chính sách ngầm thay cho kiến trúc.
+However, when entities are placed into `Set`s, used in domain logic, or compared across persistence contexts, decide equality explicitly. Never let an IDE or Lombok pick an implicit policy in place of architectural intent.
 
-## 11. Proxy Hibernate và giới hạn của `getClass()`, `instanceof`
+## 11. Hibernate Proxies and the Limits of `getClass()` and `instanceof`
 
-Hibernate thường sử dụng proxy để trì hoãn tải một association. Một object có thể là instance của subclass proxy thay vì đúng lớp entity ban đầu:
+Hibernate frequently uses proxies to defer loading an association. An object may be an instance of a proxy subclass rather than the original entity class:
 
 ```text
 Customer (entity class)
 └── Customer$HibernateProxy$... (runtime proxy subtype)
 ```
 
-Do đó, phép kiểm tra trực tiếp:
+Thus, a direct check:
 
 ```java
 if (getClass() != other.getClass()) {
@@ -611,9 +611,9 @@ if (getClass() != other.getClass()) {
 }
 ```
 
-có thể trả false giữa một object `Customer` thực và một proxy đại diện cùng hàng, nếu proxy là subclass được sinh.
+can return false between a real `Customer` object and a proxy representing the same row, if the proxy is a generated subclass.
 
-Ngược lại, chỉ dùng:
+Conversely, using only:
 
 ```java
 if (!(other instanceof Customer)) {
@@ -621,28 +621,28 @@ if (!(other instanceof Customer)) {
 }
 ```
 
-thường cho phép proxy qua kiểm tra type, nhưng với **entity inheritance**, nó có thể mở rộng equality quá mức giữa các loại entity con khác nhau nếu không kiểm soát.
+usually lets proxies pass the type check, yet with **entity inheritance**, it can over-broaden equality across different child entity types if uncontrolled.
 
-### 11.1. `Hibernate.getClass` và khởi tạo proxy
+### 11.1. `Hibernate.getClass` and Proxy Initialization
 
-Hibernate cung cấp API để tìm lớp thực liên quan tới proxy. Một số cách gọi `Hibernate.getClass(proxy)` có thể khởi tạo proxy tùy phiên bản/API; không nên đưa một lời gọi chưa hiểu hành vi tải dữ liệu vào `equals/hashCode` rồi mặc định nó luôn rẻ.
+Hibernate provides APIs to resolve the real class associated with a proxy. Some ways of calling `Hibernate.getClass(proxy)` can initialize the proxy depending on version/API; do not drop a call into `equals/hashCode` without understanding its data-loading behavior and assuming it is always cheap.
 
-Trong ví dụ ở mục 10, `HibernateProxy.getHibernateLazyInitializer().getPersistentClass()` được dùng để lấy metadata lớp qua lazy initializer. Dự án nên kiểm tra với phiên bản Hibernate đang chạy và các kiểu proxy/enhancement thực tế.
+In the Section 10 example, `HibernateProxy.getHibernateLazyInitializer().getPersistentClass()` is used to obtain class metadata from the lazy initializer. Projects should verify behavior on their running Hibernate version and actual proxy/enhancement setup.
 
-### 11.2. Inheritance làm chính sách equality khó hơn
+### 11.2. Inheritance Makes Equality Policy Harder
 
-Nếu `PremiumCustomer extends Customer` và cả hai là entity trong inheritance hierarchy, câu hỏi “cùng ID nhưng khác lớp có được coi bằng nhau không?” phụ thuộc cách Hibernate tổ chức identity và ý nghĩa domain.
+If `PremiumCustomer extends Customer` and both are entities in an inheritance hierarchy, the question "should same ID but different class be treated as equal?" depends on how Hibernate organizes identity and domain semantics.
 
-Chính sách kiểm tra lớp thực là một lựa chọn bảo thủ. Với mô hình inheritance, cần xác định phạm vi định danh và bảo đảm `equals` **đối xứng** và **bắc cầu**:
+Comparing the actual persistent class is a conservative choice. With inheritance models, define the identity scope and verify `equals` is **symmetric** and **transitive**:
 
-- Nếu `a.equals(b)` thì `b.equals(a)` cũng phải đúng.
-- Nếu `a.equals(b)` và `b.equals(c)` thì `a.equals(c)` phải đúng.
+- If `a.equals(b)` then `b.equals(a)` must also be true.
+- If `a.equals(b)` and `b.equals(c)` then `a.equals(c)` must be true.
 
-Không dùng một triển khai ở superclass rồi tùy tiện mở rộng field equality trong subclass, vì dễ phá vỡ contract.
+Do not put one implementation in the superclass and arbitrarily extend field equality in a subclass, as doing so easily breaks the contract.
 
-## 12. So sánh theo business key bất biến: một lựa chọn khác
+## 12. Immutable Business-Key Equality: Another Option
 
-Một số entity có business key tồn tại **trước khi persist** và được bảo đảm là duy nhất, bất biến trong cả vòng đời. Ví dụ `Country` được định danh bằng mã ISO đã được domain quy định:
+Some entities have a business key that exists **before persisting** and is guaranteed unique and immutable throughout their lifetime. For example, `Country` identified by a domain-mandated ISO code:
 
 ```java
 @Entity
@@ -673,47 +673,47 @@ public class Country {
 }
 ```
 
-Nếu mọi `Country` có mã ISO được chuẩn hóa, không thay đổi và được bảo vệ bằng `UNIQUE` ở database, có thể xây dựng equality theo mã đó. Nhưng trước khi làm, hãy hỏi:
+If every `Country` has a normalized, immutable ISO code protected by `UNIQUE` in the database, equality can be built around that code. Before doing so, ask:
 
-1. Mã có **thật sự duy nhất** và được DB bảo vệ không?
-2. Mã có được cấp **trước** khi object vào `HashSet` không?
-3. Mã có thể bị đổi vì nghiệp vụ, rebranding hoặc migration không?
-4. Quy tắc so sánh chữ hoa/chữ thường ở Java có nhất quán với DB không?
-5. Entity con/inheritance có cần thêm thành phần định danh không?
+1. Is the code **truly unique** and enforced by the DB?
+2. Is the code assigned **before** the object enters a `HashSet`?
+3. Can the code ever change due to business changes, rebranding, or migrations?
+4. Do Java case-comparison rules match the DB?
+5. Do child entities/inheritance require additional identity components?
 
-`@NaturalId` là metadata hữu ích của Hibernate nhưng không tự tạo chính sách `equals/hashCode`. Đặc biệt, `@NaturalId(mutable = true)` không phải tín hiệu rằng khóa an toàn để dùng trong hash. Nếu business key mutable, hash theo key vẫn có nguy cơ thay đổi.
+`@NaturalId` is useful Hibernate metadata, yet it does not generate an `equals/hashCode` policy by itself. In particular, `@NaturalId(mutable = true)` is not a signal that the key is safe to hash. If a business key is mutable, hashing on it still risks changing.
 
-### 12.1. Không so sánh theo tên hiển thị
+### 12.1. Do Not Compare by Display Name
 
-`Customer.name`, `Product.title` hoặc `User.displayName` thường:
+`Customer.name`, `Product.title`, or `User.displayName` are typically:
 
-- Không duy nhất.
-- Có thể đổi.
-- Phụ thuộc ngôn ngữ/định dạng.
-- Không phải định danh thực sự của bản ghi.
+- Not unique.
+- Mutable.
+- Dependent on language/formatting.
+- Not the true identifier of the record.
 
-Vì vậy, tránh đưa các trường này vào entity equality chỉ vì “nhìn có vẻ là danh tính” đối với người dùng.
+Avoid putting these fields into entity equality just because they "look like identity" to users.
 
-### 12.2. Entity khác với value object
+### 12.2. Entities Differ From Value Objects
 
-Một `Money` có `amount` và `currency` thường phù hợp với equality theo giá trị:
+A `Money` with `amount` and `currency` naturally suits value-based equality:
 
 ```java
 public record Money(BigDecimal amount, String currency) {}
 ```
 
-Nhưng một `Invoice` có `amount` và `currency` giống hệt invoice khác vẫn có thể là **hai hóa đơn riêng**, do đó không nên tự coi bằng nhau dựa vào hai field đó.
+Yet an `Invoice` with the exact same `amount` and `currency` as another invoice can still be **two separate invoices**, so they should never be treated as equal based on those two fields.
 
-Lombok/record generation rất thuận tiện với value object; dùng nguyên xi policy đó cho entity là nhầm lẫn giữa **equality theo giá trị** và **identity theo bản ghi**.
+Lombok/record generation is very convenient for value objects; applying that same policy verbatim to entities confuses **value equality** with **record identity**.
 
-## 13. Với `@EmbeddedId` hoặc `@IdClass`, quy tắc khác ở đâu?
+## 13. With `@EmbeddedId` or `@IdClass`, Where Do Rules Differ?
 
-Khóa ghép tạo ra hai loại object cần phân biệt:
+Composite keys introduce two kinds of objects to distinguish:
 
-1. **Lớp khóa** như `OrderLineId`: là value object chứa các thành phần định danh.
-2. **Entity** như `OrderLine`: có vòng đời persistent, dùng lớp khóa làm identifier.
+1. **The key class** such as `OrderLineId`: a value object holding the identifying components.
+2. **The entity** such as `OrderLine`: has a persistent lifecycle and uses the key class as its identifier.
 
-Lớp khóa phù hợp với `equals/hashCode` theo **tất cả thành phần khóa**:
+The key class suits `equals/hashCode` over **all key components**:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -752,22 +752,22 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Ở lớp khóa:
+In the key class:
 
-- `orderId` và `lineNo` chính là những thành phần của identity.
-- Các thành phần này nên được xem là **bất biến về nghiệp vụ** sau khi tạo.
-- Không cần đưa entity `PurchaseOrder` hay collection `lines` vào `equals/hashCode` của key.
-- Equality theo giá trị là cần thiết để hai key instance chứa cùng cặp ID biểu diễn cùng khóa logic.
+- `orderId` and `lineNo` are the very components of identity.
+- These components should be treated as **business-immutable** after creation.
+- There is no need to put the `PurchaseOrder` entity or `lines` collection into the key's `equals/hashCode`.
+- Value equality is required so two key instances holding the same ID pair represent the same logical key.
 
-Entity `OrderLine` dùng `@EmbeddedId` có thể chọn policy equality theo `id` hợp lệ. Tuy nhiên, nếu embedded key chưa được tạo hoặc các trường trong nó còn null, cần định nghĩa hành vi đối với entity transient. Việc hash theo object key thay đổi vẫn gặp rủi ro khi khóa được gán hoặc sửa sau khi entity vào `HashSet`.
+The `OrderLine` entity using `@EmbeddedId` can choose an equality policy based on a valid `id`. However, if the embedded key has not been constructed yet or fields inside it are null, define the behavior for transient entities. Hashing on a mutating key object still risks breaking if the key is assigned or edited after the entity enters a `HashSet`.
 
-Đối với `@IdClass`, key class cũng cần equality/hash theo các thành phần ID, trong khi entity có quy tắc riêng tùy domain.
+For `@IdClass`, the key class also needs equality/hashing over its ID components, while the entity has its own rule depending on the domain.
 
-**Không suy ra rằng có thể sinh `equals/hashCode` của entity bằng cách so sánh tất cả association chỉ vì key của entity là composite.** Key class và entity không cùng một vai trò.
+**Do not infer that you can generate an entity's `equals/hashCode` by comparing all associations just because the entity's key is composite.** The key class and the entity do not play the same role.
 
-## 14. Các quan hệ tập hợp `Set` làm sai lầm equality dễ lộ hơn
+## 14. `Set` Collection Associations Expose Equality Mistakes Faster
 
-Với `@ManyToMany`:
+With `@ManyToMany`:
 
 ```java
 @Entity
@@ -781,9 +781,9 @@ public class Student {
 }
 ```
 
-Một `Set` dựa trên `equals/hashCode` của phần tử để tránh trùng và hỗ trợ `contains/remove`. Nếu `Course.hashCode` phụ thuộc vào `Course.students`, việc thêm sinh viên vào course có thể làm hash thay đổi và tạo hành vi collection bất thường.
+A `Set` relies on elements' `equals/hashCode` to prevent duplicates and support `contains/remove`. If `Course.hashCode` depends on `Course.students`, adding a student to a course changes its hash and causes abnormal collection behavior.
 
-Ví dụ về vòng phụ thuộc:
+Example dependency cycle:
 
 ```text
 Student.hashCode()
@@ -794,11 +794,11 @@ Student.hashCode()
              -> ...
 ```
 
-Với collection được Hibernate quản lý, những thay đổi như vậy còn có thể ảnh hưởng đến cách framework phát hiện phần tử được thêm/xóa, đặc biệt nếu kiểu collection dựa trên hash. Không dùng collection association làm thành phần equality của entity.
+For Hibernate-managed collections, such mutations can also disrupt how the framework detects added/removed elements, especially with hash-backed collections. Never use collection associations as components of entity equality.
 
-### 14.1. Helper method hai chiều cũng cần cẩn thận
+### 14.1. Bidirectional Helpers Must Also Be Careful
 
-Ví dụ helper:
+Example helper:
 
 ```java
 public void enroll(Course course) {
@@ -807,21 +807,21 @@ public void enroll(Course course) {
 }
 ```
 
-Nếu `courses` và `students` là `Set`, việc gọi `add` có thể cần tính hash của `Course`/`Student`. Nếu hash lại duyệt các Set liên quan, thao tác quản lý quan hệ đã bị đệ quy ngay cả trước khi flush.
+If `courses` and `students` are `Set`s, calling `add` may need to compute hashes of `Course`/`Student`. If hashing traverses the related Sets, relationship management already recurses even before flushing.
 
-Điều cần sửa là **chính sách equality của entity**, không phải mặc định chuyển `Set` thành `List` để giấu lỗi. Chọn collection type theo semantics nghiệp vụ; thiết kế equality ổn định để hỗ trợ collection type đã chọn.
+What needs fixing is the **entity equality policy**, not blindly changing `Set` to `List` to hide the bug. Pick the collection type for business semantics, and design stable equality to support the chosen collection type.
 
-### 14.2. Xóa entity khỏi `Set` sau khi ID được sinh
+### 14.2. Removing an Entity From a `Set` After ID Generation
 
-Nếu object được thêm vào Set lúc ID còn null, sau đó persist làm ID được gán, hash theo ID có thể đổi và `remove` thất bại. Đây là vấn đề Java collection thuần, không cần SQL hay Hibernate bug để tái hiện.
+If an object is added to a Set while its ID is null, and persisting assigns the ID, an ID-based hash can change and `remove` can fail. This is a pure Java collection problem, requiring no SQL or Hibernate bug to reproduce.
 
-Một chiến lược thực dụng là không dùng managed entity mutable làm khóa của các collection dùng lâu dài; dùng identifier hoặc value object khóa khi có thể. Với domain collection phải lưu entity trong `Set`, chọn và kiểm thử equality/hash qua các trạng thái vòng đời.
+A pragmatic strategy is avoiding mutable managed entities as keys of long-lived collections; use identifiers or key value objects when possible. For domain collections that must hold entities in a `Set`, design and test equality/hashing across all lifecycle states.
 
-## 15. Những giới hạn cụ thể của các annotation Lombok
+## 15. Specific Capabilities and Limits of Lombok Annotations
 
-Lombok vẫn có thể được dùng với entity nếu phạm vi được kiểm soát.
+Lombok can still be used with entities when its scope is controlled.
 
-### 15.1. `@Getter`, `@Setter`: tương đối độc lập với equality
+### 15.1. `@Getter`, `@Setter`: Relatively Independent of Equality
 
 ```java
 @Getter
@@ -835,9 +835,9 @@ public class Customer {
 }
 ```
 
-Sinh getter/setter không tự động sinh `equals/hashCode/toString`. Nhưng phải cân nhắc **setter cho identifier** và các association: không phải field nào cũng nên được thay đổi tự do. Nhiều dự án chỉ dùng `@Getter` và các method domain để thay đổi trạng thái hợp lệ.
+Generating getters/setters does not auto-generate `equals/hashCode/toString`. Yet evaluate **setters for identifiers** and associations: not every field should be freely mutable. Many projects use only `@Getter` and explicit domain methods for valid state transitions.
 
-### 15.2. `@ToString.Exclude` để loại quan hệ
+### 15.2. `@ToString.Exclude` to Omit Associations
 
 ```java
 import lombok.ToString;
@@ -857,9 +857,9 @@ public class Customer {
 }
 ```
 
-`@ToString.Exclude` giúp loại riêng field `orders` khỏi `toString`. Nhưng nếu mai sau thêm association mới mà quên exclude, rủi ro quay lại. Ngoài ra, một field cơ bản nhưng chứa dữ liệu nhạy cảm vẫn có thể bị in.
+`@ToString.Exclude` excludes `orders` from `toString`. However, if someone later adds a new association and forgets to exclude it, the risk returns. In addition, a basic field holding sensitive data can still be printed.
 
-**Giải pháp kiểm soát tốt hơn:** chỉ khai báo những trường được phép đưa vào string representation.
+**A better-controlled solution:** explicitly whitelist which fields are allowed in the string representation.
 
 ### 15.3. `@ToString(onlyExplicitlyIncluded = true)`
 
@@ -886,11 +886,11 @@ public class PurchaseOrder {
 }
 ```
 
-Chỉ `id` và `orderCode` được in; hai association không được đưa vào `toString` theo cấu hình này.
+Only `id` and `orderCode` are printed; the two associations are omitted from `toString` under this configuration.
 
-Tuy vậy, Lombok có thể sử dụng getter khi tạo method tùy cấu hình. Nếu getter của một field được include có logic phức tạp hoặc lazy, việc in vẫn có side effect. Do đó hãy **chỉ include các field cơ bản an toàn** và biết cơ chế sinh mã thực tế.
+Note that Lombok may invoke getters when generating methods depending on configuration. If the getter of an included field has complex or lazy logic, printing still has side effects. Therefore **include only safe basic fields** and know how code generation works in practice.
 
-### 15.4. `@EqualsAndHashCode.Exclude` không tự giải quyết ID lifecycle
+### 15.4. `@EqualsAndHashCode.Exclude` Does Not Solve the ID Lifecycle
 
 ```java
 @EqualsAndHashCode
@@ -908,11 +908,11 @@ public class PurchaseOrder {
 }
 ```
 
-Exclude `customer` giúp tránh một nguy cơ, nhưng `status` vẫn có thể được đưa vào equality/hash, và `id` vẫn có thể chuyển từ null sang có giá trị. Vì vậy **loại association là điều kiện cần chứ chưa đủ** để entity equality đúng.
+Excluding `customer` avoids one hazard, yet `status` can still be included in equality/hashing, and `id` can still transition from null to a value. Thus **excluding associations is necessary but not sufficient** for sound entity equality.
 
-### 15.5. `@NoArgsConstructor` cho JPA
+### 15.5. `@NoArgsConstructor` for JPA
 
-JPA thường yêu cầu constructor không tham số có mức truy cập phù hợp (thường `public` hoặc `protected`). Nếu dùng Lombok:
+JPA typically requires a no-arg constructor with appropriate visibility (usually `public` or `protected`). With Lombok:
 
 ```java
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -922,17 +922,17 @@ public class Customer {
 }
 ```
 
-Annotation constructor không giải quyết các vấn đề equality hoặc lazy loading. Đừng dùng `@Data` chỉ để có constructor/getter; chọn từng annotation theo nhu cầu thật.
+Constructor annotations do not solve equality or lazy-loading issues. Do not use `@Data` just to get constructors/getters; pick individual annotations per actual need.
 
-### 15.6. `@Builder` có thể tạo entity với graph chưa đồng bộ
+### 15.6. `@Builder` Can Create Entities With Unsynchronized Graphs
 
-Builder không trực tiếp sinh `equals/hashCode/toString`, nhưng nếu sử dụng chung với `@Data` hoặc các collection quan hệ, cần đảm bảo builder khởi tạo giá trị mặc định và không tạo object graph hai chiều thiếu liên kết. Domain constructor/factory thường là nơi rõ ràng hơn để bảo vệ invariant.
+Builders do not directly generate `equals/hashCode/toString`, yet if combined with `@Data` or association collections, ensure the builder initializes default values and does not create bidirectional graphs with missing inverse links. Domain constructors/factories are usually clearer places to enforce invariants.
 
-## 16. Sinh mã bằng IDE cũng có các rủi ro tương tự
+## 16. IDE Code Generation Carries the Same Risks
 
-Ngay cả khi không dùng Lombok, lệnh **Generate equals()/hashCode()** hoặc **Generate toString()** của IDE có thể cho phép chọn tất cả field.
+Even without Lombok, an IDE's **Generate equals()/hashCode()** or **Generate toString()** wizard may let you select all fields.
 
-Nếu vô tình chọn `orders`, `customer`, `lines`, code Java sinh ra vẫn có thể tải quan hệ hoặc đệ quy. Ví dụ:
+If you accidentally select `orders`, `customer`, `lines`, the generated Java code can still load associations or recurse. Example:
 
 ```java
 @Override
@@ -941,32 +941,32 @@ public int hashCode() {
 }
 ```
 
-Đây là anti-pattern vì:
+This is an anti-pattern because:
 
-- `name` có thể thay đổi.
-- `orders` có thể lazy hoặc bị thay đổi.
-- `orders.hashCode()` có thể chạm tới `PurchaseOrder.hashCode()`.
-- Vòng quan hệ hai chiều có thể dẫn đến đệ quy hoặc tải dữ liệu bất ngờ.
+- `name` can change.
+- `orders` may be lazy or mutated.
+- `orders.hashCode()` can invoke `PurchaseOrder.hashCode()`.
+- Bidirectional cycles can lead to recursion or unexpected data loading.
 
-Sinh mã tự động không thay thế quyết định thiết kế. Chỉ sau khi xác định chính sách identity/logging, mới chọn field và công cụ hỗ trợ.
+Automated code generation does not replace design decisions. Only after defining your identity/logging policy should you pick fields and tooling.
 
-## 17. `toString` không phải phương thức tạo DTO hay JSON
+## 17. `toString` Is Not a DTO or JSON Serialization Method
 
-Một cách xử lý không nên dùng:
+An approach to avoid:
 
 ```java
 String responseBody = customer.toString();
 ```
 
-`toString` là biểu diễn phục vụ con người/debug, **không phải hợp đồng dữ liệu API**. Không nên dùng nó để:
+`toString` is a representation for humans/debugging, **not an API data contract**. Do not use it to:
 
-- Trả HTTP response với JSON hoặc text có cấu trúc cố định.
-- Tạo khóa cache hoặc key trong message queue.
-- Làm dữ liệu audit bắt buộc ổn định.
-- Serialize object graph qua nhiều phiên bản ứng dụng.
-- In thông tin bảo mật hoặc dữ liệu cá nhân vào log.
+- Return HTTP responses with JSON or structured fixed text.
+- Build cache keys or message queue keys.
+- Serve as audit data required to be stable.
+- Serialize object graphs across application versions.
+- Log secrets or personal data.
 
-Nếu cần JSON, hãy tạo DTO/record theo nhu cầu:
+If JSON is needed, build a DTO/record tailored to the requirement:
 
 ```java
 public record CustomerSummary(
@@ -976,23 +976,23 @@ public record CustomerSummary(
 ) {}
 ```
 
-Sau đó lấy `orderCount` bằng query `COUNT` hoặc projection, thay vì gọi `customer.getOrders().size()` chỉ để xây dựng DTO. Điều này đồng thời tránh mở rộng đồ thị entity và tránh phụ thuộc vào `toString`.
+Then retrieve `orderCount` via a `COUNT` query or projection instead of calling `customer.getOrders().size()` just to assemble the DTO. This simultaneously avoids expanding the entity graph and avoids relying on `toString`.
 
-### 17.1. JSON serialization và `toString` là hai cơ chế khác nhau
+### 17.1. JSON Serialization and `toString` Are Two Different Mechanisms
 
-Jackson hoặc serializer tương tự thường truy cập field/getter để tạo JSON; nó không mặc định sử dụng `toString` của toàn bộ entity cho mọi object. Tuy nhiên, cả hai có chung rủi ro **đi qua association**:
+Jackson or similar serializers typically access fields/getters to build JSON; they do not use the entity's `toString` for every object by default. However, both share the risk of **traversing associations**:
 
-- In toàn bộ quan hệ hai chiều có thể gây vòng lặp.
-- Truy cập lazy field có thể kích hoạt SQL.
-- Tạo output rất lớn hoặc rò rỉ dữ liệu.
+- Printing full bidirectional relationships can cause cycles.
+- Accessing lazy fields can trigger SQL.
+- Produces huge output or leaks data.
 
-Không nên đánh đồng việc thêm `@ToString.Exclude` với việc đã kiểm soát JSON serialization. Cần thiết kế DTO hoặc cấu hình serialization riêng.
+Do not equate adding `@ToString.Exclude` with having controlled JSON serialization. Design dedicated DTOs or configure serialization separately.
 
-## 18. Equality và dirty checking là hai trách nhiệm khác nhau
+## 18. Equality and Dirty Checking Are Two Different Responsibilities
 
-Hibernate theo dõi thay đổi của entity thông qua persistence context và cơ chế dirty checking. Điều đó **không đồng nghĩa** Hibernate sẽ dùng entity `equals()` để quyết định mọi thay đổi của các field.
+Hibernate tracks entity changes via the persistence context and dirty checking. That **does not mean** Hibernate uses entity `equals()` to detect every field change.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = entityManager.find(
@@ -1001,44 +1001,44 @@ PurchaseOrder order = entityManager.find(
 order.changeStatus("PAID");
 ```
 
-Nếu entity đang được quản lý trong transaction phù hợp, Hibernate có thể kiểm tra snapshot và đồng bộ thay đổi `status` khi flush. Không cần đưa `status` vào entity `equals/hashCode` để Hibernate biết nó thay đổi.
+If the entity is managed inside an appropriate transaction, Hibernate can inspect its snapshot and synchronize the `status` change on flush. You do not need to put `status` into entity `equals/hashCode` for Hibernate to know it changed.
 
-Với collection như `Set`, cơ chế Java equality/hash của **phần tử** có thể ảnh hưởng việc thêm/xóa và cách framework theo dõi collection. Đây là lý do entity equality đúng đặc biệt quan trọng cho collection-valued associations, không phải lý do để đưa toàn bộ collection vào entity equality.
+With collections like `Set`, the Java equality/hash mechanics of **elements** can affect adding/removing and how the framework tracks collections. That is why proper entity equality matters especially for collection-valued associations—not a reason to put entire collections into entity equality.
 
-### 18.1. Không dùng `equals` để kiểm tra “dữ liệu hiện tại có giống snapshot DB không?”
+### 18.1. Do Not Use `equals` to Check "Does Current Data Match the DB Snapshot?"
 
-Hai entity có cùng `@Id` có thể `equals() == true` ngay cả khi một bản trong bộ nhớ có thay đổi chưa flush. Điều đó **đúng nếu equality định nghĩa theo identity**, nhưng không nói rằng nội dung mọi field giống nhau.
+Two entities with the same `@Id` can have `equals() == true` even when one in-memory copy has unflushed changes. That is **correct if equality is defined by identity**, yet it says nothing about all field contents matching.
 
-Nếu cần so sánh dữ liệu nghiệp vụ, hãy định nghĩa phương thức chuyên biệt hoặc snapshot DTO/value object:
+If you need to compare business content, define a dedicated method or snapshot DTO/value object:
 
 ```java
 public boolean sameBusinessContent(OrderSnapshot other) {
-    // So sánh đúng những field nghiệp vụ cần thiết.
+    // Compare only the required business fields.
 }
 ```
 
-Tách khỏi `equals` giúp tránh mâu thuẫn giữa “cùng entity” và “cùng nội dung hiện tại”.
+Separating this from `equals` avoids conflict between "same entity" and "same current contents."
 
-## 19. Những trường hợp kiểm thử cần thiết cho equality/hash
+## 19. Necessary Test Cases for Equality/Hashing
 
-Một policy chỉ có ý nghĩa khi hoạt động qua các trường hợp quan trọng của JPA/Hibernate. Ví dụ với entity có generated ID và equals theo persistent identity:
+A policy is meaningful only when it holds across key JPA/Hibernate scenarios. For example, for an entity with a generated ID and persistent-identity `equals`:
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Expected Behavior |
 |---|---|
-| Một entity transient so với chính nó | `true` |
-| Hai entity transient khác nhau, đều có `id == null` | `false` |
-| Hai managed reference cùng identity trong một Session | `true` |
-| Entity detached và entity được tải lại cùng PK, cùng entity type | `true` theo policy ID-based |
-| Hai entity có PK khác nhau | `false` |
-| Entity thực và proxy biểu diễn cùng hàng | Kết quả đối xứng, phù hợp policy |
-| `hashCode` trước/sau khi ID sinh | Không làm hỏng `HashSet` nếu có dùng object qua giai đoạn đó |
-| Equality/hash trên entity có quan hệ LAZY chưa khởi tạo | Không chủ động tải collection chỉ để so sánh |
-| `toString` trên entity có graph hai chiều | Không đệ quy, không tải quan hệ |
-| So sánh subtype trong inheritance | Không vi phạm tính đối xứng/bắc cầu |
+| A transient entity compared to itself | `true` |
+| Two different transient entities, both with `id == null` | `false` |
+| Two managed references with the same identity in one Session | `true` |
+| A detached entity and a reloaded entity with same PK, same entity type | `true` under ID-based policy |
+| Two entities with different PKs | `false` |
+| Real entity and proxy representing the same row | Symmetric result matching the policy |
+| `hashCode` before/after ID generation | Does not break `HashSet` if object spans that transition |
+| Equality/hash on an entity with uninitialized LAZY associations | Does not proactively load collections just to compare |
+| `toString` on an entity with a bidirectional graph | No recursion, does not load associations |
+| Subtype comparison in inheritance | Does not violate symmetry/transitivity |
 
-### 19.1. Kiểm thử hai entity transient
+### 19.1. Testing Two Transient Entities
 
-Ví dụ JUnit minh họa:
+Illustrative JUnit example:
 
 ```java
 @Test
@@ -1051,9 +1051,9 @@ void twoNewCustomersMustNotBeEqualByNullId() {
 }
 ```
 
-Đây là trường hợp có thể phát hiện lỗi của equality sinh tự động khi hai khóa null bị coi bằng nhau.
+This case catches auto-generated equality bugs where two null keys are treated as equal.
 
-### 19.2. Kiểm thử tính ổn định của hash qua persist
+### 19.2. Testing Hash Stability Across Persist
 
 ```java
 @Test
@@ -1070,11 +1070,11 @@ void setMustStillContainEntityAfterIdIsAssigned() {
 }
 ```
 
-Test này cần chạy trong transaction/test infrastructure phù hợp với `EntityManager`. Nếu `hashCode` phụ thuộc vào generated ID, test có thể phát hiện hash thay đổi làm `contains` sai.
+This test must run within a transaction/test infrastructure suitable for `EntityManager`. If `hashCode` depends on a generated ID, this test can catch hash changes breaking `contains`.
 
-### 19.3. Kiểm thử `toString` không khởi tạo lazy collection
+### 19.3. Testing `toString` Does Not Initialize Lazy Collections
 
-Trong integration test có Hibernate thật, có thể dùng API:
+In an integration test with real Hibernate, you can use the API:
 
 ```java
 Customer customer = entityManager.find(Customer.class, id);
@@ -1088,56 +1088,56 @@ assertFalse(after);
 assertTrue(debugText.contains("Customer"));
 ```
 
-Đoạn này giả định collection chưa được khởi tạo khi bắt đầu test. `Hibernate.isInitialized` thuộc `org.hibernate.Hibernate` và phục vụ việc quan sát trạng thái lazy; không nên biến nó thành điều kiện nghiệp vụ cho ứng dụng.
+This assumes the collection starts uninitialized in the test. `Hibernate.isInitialized` belongs to `org.hibernate.Hibernate` and serves to inspect lazy state; do not turn it into a business condition in application logic.
 
-Nếu `toString` an toàn chỉ in ID/trường cơ bản, test này giúp phát hiện vô tình thêm association vào method sau lần refactor sau.
+With a safe `toString` printing only ID/basic fields, this test catches regressions if someone accidentally adds an association to the method during a future refactor.
 
-### 19.4. Kiểm thử proxy khi persistence context khác nhau
+### 19.4. Testing Proxies Across Different Persistence Contexts
 
-Một integration test có thể:
+An integration test can:
 
-1. Lấy `Customer` bằng `find` trong một persistence context.
-2. Lấy reference hoặc proxy cùng ID trong một context khác.
-3. Kiểm tra `a.equals(b)` và `b.equals(a)` có cùng kết quả.
-4. Quan sát xem test có khởi tạo proxy hoặc gây `LazyInitializationException` không ngoài mong đợi.
+1. Fetch `Customer` with `find` in one persistence context.
+2. Fetch a reference or proxy with the same ID in another context.
+3. Verify `a.equals(b)` and `b.equals(a)` yield the same result.
+4. Observe whether the test unexpectedly initializes the proxy or throws `LazyInitializationException`.
 
-Không khẳng định mọi triển khai `equals` hoạt động đúng với proxy chỉ bằng unit test tạo `new Customer()` thông thường. Đây là tình huống phải thử với Hibernate runtime thực tế nếu policy có liên quan proxy.
+Never claim an `equals` implementation works with proxies solely from a unit test calling `new Customer()`. This must be tested against the real Hibernate runtime if your policy involves proxies.
 
-## 20. Mẫu thiết kế thực hành: tách domain identity, value object và log
+## 20. Practical Design Pattern: Separating Domain Identity, Value Objects, and Logs
 
-Một mô hình dễ bảo trì thường chia rõ trách nhiệm:
+A maintainable model clearly separates responsibilities:
 
 ```text
 PurchaseOrder (@Entity)
   - id: Long                         # persistent identity
   - status: OrderStatus              # mutable state
-  - customer: Customer               # association, không xét equality
-  - lines: List<OrderLine>           # collection, không xét equality
+  - customer: Customer               # association, excluded from equality
+  - lines: List<OrderLine>           # collection, excluded from equality
 
 OrderLineId (@Embeddable)
   - orderId: Long                     # identity component
   - lineNo: Integer                   # identity component
-  - equals/hashCode theo hai giá trị
+  - equals/hashCode over both values
 
 OrderSummary (DTO/record)
   - id: Long
   - status: String
   - customerName: String
-  - equals/hashCode theo toàn bộ giá trị DTO nếu cần
+  - equals/hashCode over all DTO values if needed
 
 Log:
-  "orderId=101, status=PAID"          # thông tin chọn lọc
+  "orderId=101, status=PAID"          # selective info
 ```
 
-Theo mô hình này:
+Under this model:
 
-- Entity dùng identity policy độc lập với quan hệ.
-- Embeddable key và value object dùng equality theo giá trị.
-- DTO có thể dùng record hoặc Lombok `@Value` khi phù hợp.
-- `toString` của entity không phải nơi mở rộng graph.
-- Tầng truy vấn quyết định những association cần tải; logging không làm việc đó.
+- Entities use an identity policy independent of associations.
+- Embeddable keys and value objects use value-based equality.
+- DTOs can use records or Lombok `@Value` when appropriate.
+- An entity's `toString` is not a place to expand the graph.
+- The query layer decides which associations to load; logging never does.
 
-### 20.1. Ví dụ entity dùng Lombok có chọn lọc
+### 20.1. Example Entity Using Lombok Selectively
 
 ```java
 import jakarta.persistence.*;
@@ -1178,16 +1178,16 @@ public class PurchaseOrder {
         this.status = nextStatus;
     }
 
-    // equals/hashCode được quyết định riêng theo chính sách
-    // identity của dự án; không sinh tự động trên mọi field.
+    // equals/hashCode decided separately per the project's
+    // identity policy; not auto-generated over all fields.
 }
 ```
 
-Mẫu này giảm nguy cơ in quan hệ. Việc chưa override equality là **một quyết định độc lập**: sử dụng identity của `Object` cho tới khi domain yêu cầu quy tắc khác. Nếu domain cần so sánh giữa các Session, thêm triển khai thủ công phù hợp, thay vì bật `@Data` cho toàn bộ entity.
+This pattern reduces the risk of printing associations. Leaving equality un-overridden is **an independent decision**: using `Object`'s identity until the domain requires another rule. If the domain needs cross-Session comparison, add an appropriate manual implementation instead of turning on `@Data` for the whole entity.
 
-### 20.2. Quản lý association không đồng nghĩa đưa nó vào identity
+### 20.2. Managing Associations Does Not Mean Putting Them in Identity
 
-Khi domain cần liên kết order với customer, có thể có method:
+When the domain needs to link an order to a customer, it can expose a method:
 
 ```java
 public void assignCustomer(Customer customer) {
@@ -1195,30 +1195,30 @@ public void assignCustomer(Customer customer) {
 }
 ```
 
-Một helper cập nhật quan hệ hai chiều có thể giữ `Customer.orders` và `PurchaseOrder.customer` nhất quán trong bộ nhớ, nhưng dù quan hệ thay đổi, identity của order theo ID vẫn không đổi.
+A helper updating a bidirectional association can keep `Customer.orders` and `PurchaseOrder.customer` consistent in memory, yet even when the association changes, the order's ID-based identity stays unchanged.
 
-Đừng dùng `equals/hashCode` như cơ chế đồng bộ hai chiều giữa các association. Đó là trách nhiệm của domain methods và mapping owning/inverse side.
+Never use `equals/hashCode` as a mechanism for bidirectional association synchronization. That is the job of domain methods and owning/inverse-side mapping.
 
-## 21. Chẩn đoán lỗi do sinh tự động phương thức
+## 21. Diagnosing Bugs From Auto-Generated Methods
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check/Fix |
 |---|---|---|
-| `StackOverflowError` khi log entity | `toString` đi qua quan hệ hai chiều | Loại quan hệ khỏi `toString`, dùng ID/trường cơ bản |
-| `StackOverflowError` khi thêm vào `Set` | `hashCode` lặp qua quan hệ `Set` hai chiều | Định nghĩa hash không phụ thuộc association |
-| `LazyInitializationException` tại logging | `toString`/`equals`/`hashCode` đọc lazy collection sau khi đóng Session | Không chạm quan hệ trong các method này; log chọn lọc |
-| N+1 chỉ xuất hiện khi bật DEBUG | Logger hoặc debugger format toàn bộ entity | Kiểm tra `toString` và fields được include |
-| Hai entity mới bị xem là bằng nhau | Equality sinh theo ID null | Xử lý transient identity, không đồng nhất mọi ID null |
-| `HashSet.contains` trả false sau `persist` | Hash theo ID được gán sau khi thêm vào Set | Dùng hash ổn định hoặc thay collection design |
-| Hash thay đổi khi đổi tên/trạng thái | `equals/hashCode` gồm mutable fields | Loại mutable state khỏi entity identity |
-| Một entity và proxy của nó không bằng nhau | So sánh class bằng `getClass()` thuần túy | Thiết kế proxy-aware policy và kiểm thử |
-| `equals(a,b)` khác `equals(b,a)` | Kế thừa/proxy/type checks không đối xứng | Sửa chính sách equality, test cả hai hướng |
-| So sánh hai entity gây truy vấn rất chậm | Equality xét association hoặc collection lớn | Chỉ so sánh các thành phần identity phù hợp |
-| Log chứa dữ liệu nhạy cảm | `toString` in toàn bộ field | Whitelist field an toàn, masking và DTO logging |
-| `Set` trong `@ManyToMany` có phần tử bất thường | Equality/hash của entity thay đổi theo quan hệ | Xem lại identity policy và thời điểm thêm phần tử |
+| `StackOverflowError` when logging an entity | `toString` traverses bidirectional associations | Remove associations from `toString`; use ID/basic fields |
+| `StackOverflowError` when adding to a `Set` | `hashCode` loops through bidirectional `Set` associations | Define hashing independently of associations |
+| `LazyInitializationException` in logging | `toString`/`equals`/`hashCode` reads lazy collections after Session close | Do not touch associations in these methods; log selectively |
+| N+1 queries appear only when DEBUG is enabled | Logger or debugger formats the entire entity | Inspect `toString` and included fields |
+| Two new entities are treated as equal | Generated equality compares null IDs | Handle transient identity; do not equate all null IDs |
+| `HashSet.contains` returns false after `persist` | Hash based on ID assigned after adding to Set | Use a stable hash or change collection design |
+| Hash changes when renaming/changing status | `equals/hashCode` includes mutable fields | Remove mutable state from entity identity |
+| An entity and its proxy are unequal | Class comparison via raw `getClass()` | Design a proxy-aware policy and test it |
+| `equals(a,b)` differs from `equals(b,a)` | Asymmetric inheritance/proxy/type checks | Fix equality policy and test both directions |
+| Comparing two entities runs very slow queries | Equality checks associations or large collections | Compare only appropriate identity components |
+| Logs contain sensitive data | `toString` prints all fields | Whitelist safe fields, mask data, and use DTO logging |
+| `Set` in `@ManyToMany` behaves strangely | Entity equality/hash mutates with associations | Review identity policy and when elements are added |
 
-### 21.1. Cách tìm mã sinh ra bởi Lombok
+### 21.1. How to Spot Lombok-Generated Code
 
-Nếu stack trace có các khung:
+If a stack trace contains frames like:
 
 ```text
 Customer.toString(...)
@@ -1228,9 +1228,9 @@ PurchaseOrder.toString(...)
 ...
 ```
 
-hãy xem annotation `@ToString`/`@Data` và quan hệ giữa các entity.
+inspect `@ToString`/`@Data` annotations and the relationships between entities.
 
-Nếu stack trace có:
+If a stack trace contains:
 
 ```text
 Customer.hashCode(...)
@@ -1240,13 +1240,13 @@ Customer.hashCode(...)
 ...
 ```
 
-hãy kiểm tra `@EqualsAndHashCode` và field collection. Có thể xem mã đã được *delombok* hoặc khả năng hiển thị code được Lombok sinh trong IDE/build tool để biết chính xác field nào đang được dùng. Không phải mọi dự án dùng cùng phiên bản/config Lombok đều sinh method với cùng lựa chọn khi có inheritance và custom method.
+inspect `@EqualsAndHashCode` and collection fields. You can view the *delomboked* code or use IDE/build-tool support to inspect Lombok-generated code and see exactly which fields are used. Not every project with different Lombok versions/configs generates methods identically when inheritance and custom methods are involved.
 
-Không nên sửa bằng cách xóa annotation `@OneToMany` hay đổi fetch thành EAGER: vấn đề gốc thường là **method tiện ích đã đi vào association mà nó không nên xét**.
+Do not fix it by deleting `@OneToMany` or changing fetch to EAGER: the root cause is usually **utility methods traversing associations they never should have inspected**.
 
-## 22. Bài thực hành: làm an toàn một entity có Lombok `@Data`
+## 22. Practice Exercise: Making a Lombok `@Data` Entity Safe
 
-Cho hai entity ban đầu:
+Given two initial entities:
 
 ```java
 @Data
@@ -1281,18 +1281,18 @@ public class Author {
 }
 ```
 
-### Yêu cầu
+### Tasks
 
-1. Nêu hai đường đi có thể gây vòng lặp nếu `toString` in toàn bộ quan hệ.
-2. Giải thích vì sao không nên đưa `title` vào `equals/hashCode` của `BlogPost` nếu title đổi được.
-3. Giải thích vì sao chỉ include `id` bằng Lombok chưa chắc giải quyết vấn đề hai object transient có `id == null`.
-4. Đề xuất một `toString` an toàn cho `BlogPost`.
-5. Nếu dùng `HashSet<BlogPost>` trước/sau persist, cần kiểm tra điều gì?
-6. Nếu API cần trả tên author và số comment, nên lấy dữ liệu thế nào mà không serialize toàn bộ graph?
+1. Identify two paths that can cause infinite loops if `toString` prints all associations.
+2. Explain why `title` should not be included in `BlogPost`'s `equals/hashCode` if the title can be edited.
+3. Explain why including only `id` with Lombok does not necessarily solve the issue of two transient objects with `id == null`.
+4. Propose a safe `toString` for `BlogPost`.
+5. If using `HashSet<BlogPost>` before/after `persist`, what must be checked?
+6. If an API needs to return the author's name and comment count, how should data be fetched without serializing the entire graph?
 
-### 22.1. Đáp án gợi ý
+### 22.1. Suggested Answers
 
-**Câu 1.** Các vòng điển hình:
+**Question 1.** Typical cycles:
 
 ```text
 Author.toString()
@@ -1308,13 +1308,13 @@ BlogPost.toString()
            -> ...
 ```
 
-Vòng thứ hai giả định `Comment` cũng có association `post` và method sinh tự động in field đó.
+The second cycle assumes `Comment` also has a `post` association and an auto-generated method printing that field.
 
-**Câu 2.** `title` là dữ liệu nghiệp vụ có thể thay đổi. Hai instance của cùng blog post vẫn phải là cùng một entity về identity sau khi sửa title, nếu chính sách equality theo persistent identity.
+**Question 2.** `title` is mutable business data. Two instances of the same blog post must still be the same entity by identity after editing the title, if the equality policy is persistent identity.
 
-**Câu 3.** Hai entity mới có cùng `id == null` có thể bị equals theo generated ID đánh giá sai; hash theo ID cũng có thể thay đổi khi ID được cấp.
+**Question 3.** Two new entities both with `id == null` can be misjudged by generated-ID equality; an ID-based hash can also change when the ID is assigned.
 
-**Câu 4.** Ví dụ:
+**Question 4.** Example:
 
 ```java
 @Override
@@ -1323,11 +1323,11 @@ public String toString() {
 }
 ```
 
-Hoặc dùng `@ToString(onlyExplicitlyIncluded = true)` và chỉ include `id`, sau khi kiểm tra cách getter/proxy hoạt động trong dự án. Không include `author` hoặc `comments`.
+Or use `@ToString(onlyExplicitlyIncluded = true)` and include only `id`, after verifying how getters/proxies work in the project. Do not include `author` or `comments`.
 
-**Câu 5.** Kiểm tra `set.contains(post)` sau `persist`/`flush`, độ ổn định `hashCode`, equality của hai object cùng ID từ hai Session và proxy. Không tự động cho `HashSet` chứa entity mutable mà không xác định policy.
+**Question 5.** Check `set.contains(post)` after `persist`/`flush`, `hashCode` stability, equality of two objects with the same ID across two Sessions, and proxies. Do not blindly put mutable entities into a `HashSet` without defining a policy.
 
-**Câu 6.** Tạo DTO:
+**Question 6.** Create a DTO:
 
 ```java
 public record BlogPostSummary(
@@ -1338,41 +1338,41 @@ public record BlogPostSummary(
 ) {}
 ```
 
-Dùng projection/query lấy các cột cần thiết và `COUNT` comment hoặc truy vấn tổng hợp phù hợp. Không gọi `post.getComments().size()` cho một tập hợp lớn rồi đưa `post.getAuthor()` và `post.getComments()` trực tiếp vào serializer.
+Use a projection/query selecting the needed columns and `COUNT` of comments or an appropriate aggregate query. Do not call `post.getComments().size()` across large sets or pass `post.getAuthor()` and `post.getComments()` straight into a serializer.
 
-## 23. Câu hỏi kiểm tra kiến thức
+## 23. Knowledge Check Questions
 
-**Câu hỏi 1.** Một entity `Invoice` có ID `42` và `status` thay đổi từ `DRAFT` sang `PAID`. Nếu policy equality theo identity, `equals` của cùng invoice trước và sau thay đổi cần phản ánh điều gì?
+**Question 1.** An `Invoice` entity has ID `42` and its `status` changes from `DRAFT` to `PAID`. If the equality policy is identity-based, what should `equals` between the invoice before and after the change reflect?
 
-**Trả lời:** Invoice vẫn là cùng entity; thay đổi trạng thái không tự làm danh tính khác đi.
+**Answer:** `Invoice` is still the same entity; changing status does not alter its identity.
 
-**Câu hỏi 2.** Vì sao `@ToString.Exclude` trên một field `orders` chưa đủ nếu entity còn field `paymentDetails` chứa thông tin nhạy cảm?
+**Question 2.** Why is `@ToString.Exclude` on an `orders` field insufficient if the entity also has a `paymentDetails` field containing sensitive information?
 
-**Trả lời:** Exclude chỉ xử lý field `orders`; `toString` sinh mặc định vẫn có thể in các field khác. Tốt hơn nên whitelist trường được phép log.
+**Answer:** Excluding only handles `orders`; default generated `toString` can still print other fields. It is safer to whitelist fields allowed in logs.
 
-**Câu hỏi 3.** Một Hibernate proxy và entity thật cùng đại diện PK `42` nhưng `getClass()` khác nhau. Điều đó chứng minh chúng là hai bản ghi khác nhau hay không?
+**Question 3.** A Hibernate proxy and a real entity both represent PK `42`, yet `getClass()` differs. Does that prove they are two different records?
 
-**Trả lời:** Không. Proxy có thể là subclass runtime. Equality phải phân biệt kiểu thực và identity theo chính sách của dự án.
+**Answer:** No. The proxy can be a runtime subclass. Equality must distinguish real type and identity per project policy.
 
-**Câu hỏi 4.** Có nên thêm `@EqualsAndHashCode.Exclude` cho tất cả association rồi giữ nguyên mọi field scalar còn lại?
+**Question 4.** Should you add `@EqualsAndHashCode.Exclude` to all associations and keep all remaining scalar fields?
 
-**Trả lời:** Chưa chắc. Scalar mutable, ID sinh trễ hoặc các trường không duy nhất cũng có thể làm equality/hash sai. Cần policy danh tính tổng thể.
+**Answer:** Not necessarily. Mutable scalars, late-generated IDs, or non-unique fields can still break equality/hashing. An overall identity policy is needed.
 
-**Câu hỏi 5.** Vì sao `equals` của `OrderLineId` thường so sánh toàn bộ cặp khóa, còn `equals` của `OrderLine` không nên so sánh collection `product.tags`?
+**Question 5.** Why does `OrderLineId`'s `equals` usually compare the entire key pair, whereas `OrderLine`'s `equals` should not compare the `product.tags` collection?
 
-**Trả lời:** `OrderLineId` là value object của identity, gồm các thành phần khóa; `OrderLine` là entity có vòng đời, quan hệ không cấu thành danh tính và có thể lazy/mutable.
+**Answer:** `OrderLineId` is an identifying value object composed of key components; `OrderLine` is an entity with a lifecycle, where associations do not constitute identity and can be lazy/mutable.
 
-## 24. Nguyên tắc cần ghi nhớ
+## 24. Principles to Remember
 
-1. **Entity Hibernate không phải DTO hoặc value object.** Không tự động áp dụng equality theo tất cả field.
-2. **Tránh `@Data` trên entity.** Dùng annotation Lombok có chọn lọc, không để công cụ tự quyết định danh tính.
-3. **Không đưa association vào `equals/hashCode/toString`** nếu không có lý do domain đặc biệt được kiểm soát; đặc biệt nguy hiểm với quan hệ hai chiều.
-4. **`toString` phải ngắn, an toàn, không tải graph.** Chỉ in ID hoặc các field cơ bản đã được cho phép; không in dữ liệu nhạy cảm.
-5. **`equals` phải phản ánh một policy identity rõ ràng.** Phân biệt hai transient object, managed/detached object, inheritance và Hibernate proxy.
-6. **`hashCode` phải phù hợp với `equals` và ổn định khi object nằm trong cấu trúc băm.** Generated ID và mutable state là hai nguồn rủi ro lớn.
-7. **Khóa ghép/value object có thể dùng equality theo thành phần giá trị**, nhưng entity vẫn cần chính sách identity riêng.
-8. **Đừng dùng lazy loading hay fetch type để che lỗi utility method.** Sửa phương thức đang đi qua association không cần thiết.
-9. **Kiểm thử với Session/proxy/HashSet thật** nếu chức năng phụ thuộc equality xuyên transaction.
-10. **Dùng DTO/projection cho API và báo cáo**, thay vì dùng entity `toString` hoặc serialize nguyên graph.
+1. **Hibernate entities are not DTOs or value objects.** Do not automatically apply all-field equality.
+2. **Avoid `@Data` on entities.** Use Lombok annotations selectively; do not let tools decide identity automatically.
+3. **Do not include associations in `equals/hashCode/toString`** without a special, tightly controlled domain reason; especially dangerous with bidirectional relationships.
+4. **`toString` must be short, safe, and never load the graph.** Print only ID or explicitly permitted basic fields; never print sensitive data.
+5. **`equals` must reflect a clear identity policy.** Account for two transient objects, managed/detached objects, inheritance, and Hibernate proxies.
+6. **`hashCode` must align with `equals` and stay stable while the object sits in hash structures.** Generated IDs and mutable state are the two biggest sources of risk.
+7. **Composite keys/value objects can use component-value equality**, yet entities still need their own identity policy.
+8. **Do not tweak lazy loading or fetch types to hide utility-method bugs.** Fix the methods that needlessly traverse associations.
+9. **Test with real Sessions/proxies/`HashSet`s** if functionality relies on equality across transactions.
+10. **Use DTOs/projections for APIs and reports**, rather than entity `toString` or serializing whole graphs.
 
-Khi một công cụ sinh mã đề nghị đưa tất cả field vào `equals`, `hashCode` hoặc `toString`, hãy đặt câu hỏi: **field đó có thực sự xác định danh tính của entity không, có thay đổi trong vòng đời không, và việc truy cập nó có thể tải một quan hệ Hibernate không?** Nếu không trả lời rõ cả ba câu hỏi, nên loại field ấy khỏi các phương thức này. Điều đó giữ danh tính entity ổn định, tránh chi phí truy vấn bất ngờ và làm object graph hai chiều an toàn hơn.
+Whenever a code-generation tool offers to put every field into `equals`, `hashCode`, or `toString`, ask: **does that field truly identify the entity, can it change during the lifecycle, and could accessing it load a Hibernate association?** If you cannot answer all three cleanly, exclude that field from these methods. Doing so keeps entity identity stable, prevents unexpected query costs, and keeps bidirectional object graphs safe.

@@ -1,89 +1,89 @@
-# Secrets engine và vị trí gắn kết (mount path) trong HashiCorp Vault
+# Secrets engines and mount paths in HashiCorp Vault
 
-Trong HashiCorp Vault, **secrets engine** là thành phần cung cấp một nhóm chức năng liên quan đến bí mật: lưu và đọc dữ liệu, cấp thông tin đăng nhập có thời hạn, mã hóa dữ liệu, phát hành chứng chỉ... Mỗi engine được **gắn (mount)** vào một đường dẫn riêng trong Vault. Đường dẫn đó là **mount path**: điểm bắt đầu mà ứng dụng hoặc lệnh CLI sử dụng để gọi engine.
+In HashiCorp Vault, a **secrets engine** is the component that provides a group of secret-related capabilities: storing and reading data, issuing time-bound credentials, encrypting data, issuing certificates, and more. Each engine is **mounted** at its own path in Vault. That path is the **mount path**: the starting point that applications or CLI commands use to call the engine.
 
-Đây là kiến thức nền tảng khi sử dụng **Spring Vault**: muốn `VaultTemplate` đọc đúng bí mật, ứng dụng phải biết engine nào đang được bật, engine được gắn ở đâu, phiên bản API nào được sử dụng và token có quyền gì trên đường dẫn tương ứng.
+This is foundational knowledge when using **Spring Vault**: for `VaultTemplate` to read the right secret, the application must know which engine is enabled, where it is mounted, which API version is used, and what permissions the token has on the corresponding path.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **loại secrets engine**, **mount path** và **đường dẫn của tài nguyên bên trong engine**.
-- Liệt kê, bật và sử dụng một engine tại mount path do mình chọn.
-- Giải thích tại sao KV v1 và KV v2 có đường dẫn HTTP API khác nhau dù cùng lưu dữ liệu dạng key–value.
-- Liên hệ mount path với Vault policy và cách Spring Vault gọi `VaultTemplate`.
-- Nhận diện những nhầm lẫn thường dẫn đến lỗi `403`, `404` hoặc đọc nhầm engine.
+- Distinguish between **secrets engine type**, **mount path**, and **the resource path inside the engine**.
+- List, enable, and use an engine at a mount path of your choice.
+- Explain why KV v1 and KV v2 have different HTTP API paths even though both store key–value data.
+- Relate mount paths to Vault policies and how Spring Vault calls `VaultTemplate`.
+- Recognize common misunderstandings that lead to `403`, `404`, or reading from the wrong engine.
 
-## 2. Secrets engine thực sự là gì?
+## 2. What is a secrets engine really?
 
-Vault cung cấp nhiều secrets engine, mỗi loại có giao diện API và quy tắc vòng đời riêng:
+Vault provides multiple secrets engines, each with its own API surface and lifecycle rules:
 
-| Engine | Công dụng điển hình | Tài nguyên thường gặp |
+| Engine | Typical use case | Common resources |
 |---|---|---|
-| **KV (Key/Value)** | Lưu bí mật do ứng dụng hoặc người vận hành cung cấp | Đường dẫn dữ liệu, phiên bản, metadata |
-| **Database** | Cấp tài khoản cơ sở dữ liệu động theo role | `creds/<role>`, lease của credential |
-| **Transit** | Mã hóa/giải mã, ký hoặc kiểm tra chữ ký mà không trả khóa mã hóa cho ứng dụng | `keys/<key>`, `encrypt/<key>`, `decrypt/<key>` |
-| **PKI** | Cấp và quản lý chứng chỉ X.509 | `issue/<role>`, CA, CRL |
-| **Cloud credentials** | Cấp thông tin xác thực hoặc quyền truy cập nhà cung cấp đám mây theo cấu hình | Role, credentials, lease tùy engine |
+| **KV (Key/Value)** | Store secrets supplied by applications or operators | Data paths, versions, metadata |
+| **Database** | Issue dynamic database accounts by role | `creds/<role>`, credential lease |
+| **Transit** | Encrypt/decrypt, sign, or verify signatures without returning encryption keys to the application | `keys/<key>`, `encrypt/<key>`, `decrypt/<key>` |
+| **PKI** | Issue and manage X.509 certificates | `issue/<role>`, CA, CRL |
+| **Cloud credentials** | Issue cloud provider credentials or access according to configuration | Roles, credentials, leases depending on the engine |
 
-**Secrets engine không đồng nghĩa với kho chứa một tập tin.** Nó là một dịch vụ có các API và quy tắc kiểm soát truy cập. KV chủ yếu quản lý dữ liệu tĩnh, trong khi một số engine như Database có thể **tạo bí mật động** và phát hành lease để thu hồi khi hết hạn.
+**A secrets engine is not just a flat file store.** It is a service with APIs and access control rules. KV mainly manages static data, whereas engines such as Database can **generate dynamic secrets** and issue leases to revoke them upon expiration.
 
-Một Vault có thể bật **nhiều instance của cùng một loại engine**. Chẳng hạn, cả `team-a/kv/` và `team-b/kv/` đều có thể là KV v2, nhưng dữ liệu và cấu hình của hai mount được tách biệt.
+A single Vault instance can enable **multiple instances of the same engine type**. For example, both `team-a/kv/` and `team-b/kv/` can be KV v2, while keeping the data and configuration of the two mounts separate.
 
-### Secrets engine khác authentication method
+### Secrets engine vs. authentication method
 
-Authentication method (ví dụ AppRole, Kubernetes, JWT) giúp workload **đăng nhập và nhận token**. Secrets engine sử dụng token đó để **thực hiện thao tác trên bí mật**. Phân biệt hai loại mount:
+An authentication method (for example, AppRole, Kubernetes, JWT) helps a workload **log in and obtain a token**. A secrets engine uses that token to **perform operations on secrets**. Distinguish the two mount types:
 
-| Loại mount | Ví dụ đường dẫn | Chức năng |
+| Mount type | Example path | Function |
 |---|---|---|
-| Auth method | `auth/kubernetes/`, `auth/approle/` | Xác thực workload, phát hành token |
-| Secrets engine | `team-a/kv/`, `crypto/`, `pki/` | Lưu, cấp phát hoặc xử lý bí mật |
+| Auth method | `auth/kubernetes/`, `auth/approle/` | Authenticate workloads, issue tokens |
+| Secrets engine | `team-a/kv/`, `crypto/`, `pki/` | Store, issue, or process secrets |
 
-Token được phát hành sau xác thực vẫn phải có **policy cho phép** truy cập từng API của secrets engine. Đăng nhập thành công không tự động cho phép đọc mọi bí mật.
+A token issued after authentication still needs a **policy allowing** access to each secrets engine API. Logging in successfully does not automatically allow reading all secrets.
 
-## 3. Mount path: tiền tố định tuyến API
+## 3. Mount path: the API routing prefix
 
-Khi bật một secrets engine, Vault đăng ký nó dưới một **đường dẫn gắn kết duy nhất**. Chẳng hạn:
+When enabling a secrets engine, Vault registers it under a **unique mount path**. For example:
 
 ```text
 Mount path: team-a/kv/
 Engine:     kv, version 2
 Secret:     apps/catalog
 
-Đường dẫn logic của secret = mount path + đường dẫn bên trong engine
-                         = team-a/kv/ + apps/catalog
+Logical secret path = mount path + path inside engine
+                    = team-a/kv/ + apps/catalog
 ```
 
-Mount path **không phải** đường dẫn thư mục trong hệ điều hành và cũng **không phải** URL của máy chủ Vault. Đó là tiền tố bên trong không gian API của Vault. Địa chỉ máy chủ có thể là `https://vault.example.internal:8200`, còn đường dẫn API thường bắt đầu bằng `/v1/`.
+A mount path is **not** an OS directory path and **not** the Vault server URL. It is a prefix within Vault's API space. The server address might be `https://vault.example.internal:8200`, while API paths typically begin with `/v1/`.
 
-Vault xác định engine từ mount path, sau đó chuyển phần đường dẫn còn lại cho engine xử lý:
+Vault identifies the engine from the mount path, then forwards the remaining path to the engine for handling:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java / Vault CLI"] --> B["Vault HTTP API"]
+    A["Java Application / Vault CLI"] --> B["Vault HTTP API"]
     B --> C{"Mount path"}
     C -->|"team-a/kv/"| D["KV v2"]
     C -->|"crypto/"| E["Transit"]
     C -->|"certs/"| F["PKI"]
-    D --> G["Dữ liệu và version"]
-    E --> H["Mã hóa / giải mã"]
-    F --> I["Chứng chỉ"]
+    D --> G["Data and versions"]
+    E --> H["Encrypt / decrypt"]
+    F --> I["Certificates"]
 ```
 
-**Ví dụ:** `crypto/` là mount path của Transit, còn `encrypt/payment-key` là hành động và khóa bên trong engine. Hai phần kết hợp thành `crypto/encrypt/payment-key`.
+**Example:** `crypto/` is the Transit mount path, while `encrypt/payment-key` is the action and key inside the engine. Combined, they form `crypto/encrypt/payment-key`.
 
-Một số lưu ý về mount path:
+A few notes about mount paths:
 
-1. Tên như `secret/`, `kv/`, `crypto/` chỉ là **quy ước**, không phải tên bắt buộc. Không nên mặc định mọi môi trường đều có mount `secret/`.
-2. Mount path có thể gồm nhiều đoạn, ví dụ `apps/prod/kv/`; không được chồng lấn với mount đã tồn tại theo cách gây xung đột định tuyến.
-3. Đổi tên, tắt hoặc thay thế một mount tác động đến các URL API, policy và ứng dụng phụ thuộc vào nó; cần quản lý như thay đổi hạ tầng có rủi ro.
-4. Trong môi trường dùng Vault namespaces, mount path được phân giải **trong namespace được chọn**. Namespace và mount path là hai khái niệm khác nhau.
+1. Names such as `secret/`, `kv/`, and `crypto/` are only **conventions**, not mandatory names. Do not assume every environment has a `secret/` mount.
+2. A mount path can have multiple segments, such as `apps/prod/kv/`; it must not overlap with an existing mount in a way that causes routing conflicts.
+3. Renaming, disabling, or replacing a mount affects the API URLs, policies, and applications that depend on it; manage it as a risky infrastructure change.
+4. In environments using Vault namespaces, the mount path is resolved **within the selected namespace**. Namespace and mount path are two distinct concepts.
 
-## 4. Kiểm tra và bật một secrets engine
+## 4. Inspecting and enabling a secrets engine
 
-Thực hành sau giả định bạn có Vault CLI, một Vault thử nghiệm đang chạy và token đủ quyền quản trị mount. **Không chạy thao tác bật/tắt engine trên môi trường dùng chung hoặc production khi chưa có quy trình thay đổi.**
+The following practice assumes you have the Vault CLI, a running test Vault instance, and a token with sufficient privileges to manage mounts. **Do not run engine enable/disable operations on shared or production environments without a change process.**
 
-Kiểm tra trạng thái Vault và những engine hiện có:
+Check Vault status and existing engines:
 
 ```bash
 vault status
@@ -91,63 +91,63 @@ vault secrets list
 vault secrets list -detailed
 ```
 
-`vault secrets list` hiển thị mount path và loại engine, còn `-detailed` cung cấp thêm thông tin cấu hình. Với KV, phần cấu hình có thể cho biết `version=2`.
+`vault secrets list` shows the mount path and engine type, while `-detailed` provides additional configuration details. For KV, the configuration section may indicate `version=2`.
 
-Bật một KV v2 tại mount path do nhóm lựa chọn:
+Enable a KV v2 engine at a mount path chosen by your team:
 
 ```bash
 vault secrets enable -path=team-a/kv -version=2 kv
 ```
 
-Ở đây:
+Here:
 
-- `kv` cuối lệnh là **loại engine**.
-- `-path=team-a/kv` là **mount path**, nơi Vault nhận các yêu cầu dành cho instance này.
-- `-version=2` chọn KV **v2**, hỗ trợ version/metadata và các thao tác soft delete, undelete, destroy.
+- The trailing `kv` is the **engine type**.
+- `-path=team-a/kv` is the **mount path**, where Vault receives requests for this instance.
+- `-version=2` selects KV **v2**, supporting versions/metadata as well as soft delete, undelete, and destroy operations.
 
-Có thể bật một instance Transit độc lập:
+You can enable an independent Transit instance:
 
 ```bash
 vault secrets enable -path=crypto transit
 ```
 
-Lúc này `team-a/kv/` và `crypto/` là hai mount khác nhau, phục vụ mục đích khác nhau. Nếu mount đã tồn tại, hãy kiểm tra loại và cấu hình trước khi thay đổi; không bật lại cùng đường dẫn.
+At this point, `team-a/kv/` and `crypto/` are two different mounts serving different purposes. If a mount already exists, inspect its type and configuration before changing anything; do not re-enable at the same path.
 
-Lệnh `vault secrets disable <mount>` **vô hiệu hóa mount và có thể khiến dữ liệu do engine quản lý không còn truy cập được**. Không sử dụng lệnh này như một thao tác dọn dẹp thông thường trên môi trường đang có dữ liệu cần giữ.
+The command `vault secrets disable <mount>` **disables the mount and can make data managed by the engine inaccessible**. Do not use this command as a routine cleanup step on environments containing data you need to keep.
 
-## 5. Đường dẫn KV v1 và KV v2
+## 5. KV v1 and KV v2 paths
 
-Đây là điểm dễ nhầm nhất khi ứng dụng Java truy cập Vault.
+This is one of the easiest points to confuse when a Java application accesses Vault.
 
 ### 5.1. KV v1
 
-KV v1 cung cấp các thao tác đọc, ghi, xóa đơn giản. Nếu mount tại `legacy/` và secret có đường dẫn logic `apps/catalog`, API đọc là:
+KV v1 provides simple read, write, and delete operations. If mounted at `legacy/` and the secret has logical path `apps/catalog`, the read API is:
 
 ```http
 GET /v1/legacy/apps/catalog
 ```
 
-KV v1 không cung cấp cơ chế quản lý các **phiên bản secret** như KV v2.
+KV v1 does not provide a mechanism for managing **secret versions** like KV v2 does.
 
 ### 5.2. KV v2
 
-KV v2 có thêm lớp API để phân biệt dữ liệu, metadata và thao tác với phiên bản:
+KV v2 adds an API layer to separate data, metadata, and version operations:
 
-| Mục đích | Đường dẫn API dưới mount `team-a/kv/` | Ghi chú |
+| Purpose | API path under mount `team-a/kv/` | Notes |
 |---|---|---|
-| Đọc/ghi dữ liệu | `team-a/kv/data/apps/catalog` | API có phân đoạn `data/` |
-| Xem metadata hoặc liệt kê key | `team-a/kv/metadata/apps/catalog` hoặc tiền tố tương ứng | Quyền metadata và quyền đọc data độc lập |
-| Soft delete phiên bản | `team-a/kv/delete/apps/catalog` | Có thể khôi phục nếu chưa destroy |
-| Khôi phục phiên bản | `team-a/kv/undelete/apps/catalog` | Phụ thuộc phiên bản còn tồn tại |
-| Xóa vĩnh viễn phiên bản | `team-a/kv/destroy/apps/catalog` | Không thể khôi phục phiên bản đã destroy |
+| Read/write data | `team-a/kv/data/apps/catalog` | API includes the `data/` segment |
+| View metadata or list keys | `team-a/kv/metadata/apps/catalog` or corresponding prefix | Metadata permissions and data read permissions are independent |
+| Soft delete version | `team-a/kv/delete/apps/catalog` | Can be recovered if not yet destroyed |
+| Undelete version | `team-a/kv/undelete/apps/catalog` | Depends on the version still existing |
+| Permanently delete version | `team-a/kv/destroy/apps/catalog` | Destroyed versions cannot be recovered |
 
-Đối với KV v2:
+For KV v2:
 
 ```http
 GET /v1/team-a/kv/data/apps/catalog
 ```
 
-Đối với API đọc dữ liệu KV v2, body phản hồi có lớp `data` chứa dữ liệu secret và lớp `metadata` mô tả phiên bản:
+For the KV v2 data read API, the response body has a `data` layer containing the secret data and a `metadata` layer describing the version:
 
 ```json
 {
@@ -163,9 +163,9 @@ GET /v1/team-a/kv/data/apps/catalog
 }
 ```
 
-Đoạn trên chỉ minh họa các field liên quan; phản hồi thực tế có thêm metadata và các trường bao ngoài khác.
+The snippet above only illustrates the relevant fields; actual responses include additional metadata and outer wrapper fields.
 
-Sử dụng Vault CLI theo đường dẫn logic, để CLI xử lý cách gọi API theo phiên bản KV:
+Use the Vault CLI with the logical path so the CLI handles calling the API according to the KV version:
 
 ```bash
 vault kv put -mount=team-a/kv apps/catalog username=demo-user password=EXAMPLE_ONLY
@@ -173,15 +173,15 @@ vault kv get -mount=team-a/kv apps/catalog
 vault kv metadata get -mount=team-a/kv apps/catalog
 ```
 
-Giá trị `EXAMPLE_ONLY` là dữ liệu giả dùng trong môi trường thử nghiệm. Không nhập bí mật thực vào lệnh có thể lưu lại trong lịch sử shell hoặc bản ghi thao tác; với dữ liệu thực, dùng phương thức nạp bí mật an toàn được tổ chức phê duyệt.
+The value `EXAMPLE_ONLY` is dummy data for a test environment. Do not enter real secrets into commands that may be recorded in shell history or operation logs; for real data, use a secure secret-loading method approved by your organization.
 
-**Phân biệt hai cách gọi:** CLI `vault kv get -mount=team-a/kv apps/catalog` nhận đường dẫn logic `apps/catalog`. Ngược lại, HTTP API thuần của KV v2 cần phân đoạn `data/` trong URL. Nếu tự thêm `data/` khi một thư viện đã xử lý KV v2, yêu cầu có thể đọc **sai tên secret** hoặc trả `404`.
+**Distinguish the two ways of calling:** The CLI `vault kv get -mount=team-a/kv apps/catalog` takes the logical path `apps/catalog`. By contrast, the raw KV v2 HTTP API requires the `data/` segment in the URL. If you manually add `data/` when a library already handles KV v2, the request can read the **wrong secret name** or return `404`.
 
-## 6. Mount path liên quan trực tiếp đến policy
+## 6. Mount paths relate directly to policies
 
-Vault đánh giá quyền trên **đường dẫn API thực**, không chỉ trên tên secret nhìn thấy trong CLI. Vì vậy KV v2 cần policy phù hợp với `data/` và `metadata/`.
+Vault evaluates permissions on the **actual API path**, not just on the secret name seen in the CLI. Therefore, KV v2 requires policies tailored to `data/` and `metadata/`.
 
-Ví dụ policy chỉ cho phép đọc secret của ứng dụng Catalog:
+Example policy that only allows reading the Catalog application's secret:
 
 ```hcl
 path "team-a/kv/data/apps/catalog" {
@@ -189,7 +189,7 @@ path "team-a/kv/data/apps/catalog" {
 }
 ```
 
-Nếu cần cho phép **liệt kê** các key trong nhóm `apps/`, cấp quyền riêng cho API metadata tương ứng:
+If you need to allow **listing** keys under `apps/`, grant separate permissions on the corresponding metadata API:
 
 ```hcl
 path "team-a/kv/metadata/apps" {
@@ -201,28 +201,28 @@ path "team-a/kv/metadata/apps/*" {
 }
 ```
 
-Quyền `read` trên `data/apps/catalog` không đồng nghĩa có quyền `list` các key khác; tương tự, quyền `list` metadata không tự cho phép đọc giá trị secret. Trên đường dẫn KV v2, các thao tác `put`, xóa, khôi phục và destroy có yêu cầu capability khác nhau: `create`/`update`, `delete` hoặc `update` tùy API cụ thể.
+Having `read` on `data/apps/catalog` does not imply `list` permission on other keys; likewise, `list` permission on metadata does not automatically allow reading secret values. On KV v2 paths, `put`, delete, undelete, and destroy operations require different capabilities: `create`/`update`, `delete`, or `update` depending on the specific API.
 
-Kiểm tra capability mà token hiện tại có trên đường dẫn cần dùng:
+Check the capabilities the current token has on the required paths:
 
 ```bash
 vault token capabilities team-a/kv/data/apps/catalog
 vault token capabilities team-a/kv/metadata/apps
 ```
 
-Trong thực tế, token của Spring Vault thường đến từ cơ chế xác thực workload như Kubernetes hoặc AppRole. Luồng hợp lý là:
+In practice, Spring Vault's token usually comes from a workload authentication mechanism such as Kubernetes or AppRole. A sound flow is:
 
-1. Workload xác thực, Vault phát hành token với policy đã gán.
-2. `VaultTemplate` gửi token khi gọi API tại mount path.
-3. Vault kiểm tra policy cho **đúng endpoint** rồi mới cho engine thực hiện thao tác.
+1. The workload authenticates, and Vault issues a token with assigned policies.
+2. `VaultTemplate` sends the token when calling the API at the mount path.
+3. Vault checks the policy for the **exact endpoint** before letting the engine perform the operation.
 
-Chọn quyền tối thiểu theo nhu cầu sử dụng: dịch vụ chỉ cần đọc cấu hình thì không nên có quyền `destroy`, `delete` hoặc quản trị `sys/mounts`.
+Choose least-privilege permissions matching actual usage: a service that only reads configuration should not have `destroy`, `delete`, or `sys/mounts` administrative permissions.
 
-## 7. Tích hợp mount path với Spring Vault
+## 7. Integrating mount paths with Spring Vault
 
-**Spring Vault** là thư viện Java cung cấp `VaultTemplate` và các operations để làm việc với Vault API. Trong ví dụ bên dưới, Vault đã có KV v2 tại `team-a/kv/` và secret logic `apps/catalog`.
+**Spring Vault** is a Java library that provides `VaultTemplate` and operations for working with the Vault API. In the example below, Vault already has KV v2 at `team-a/kv/` and the logical secret `apps/catalog`.
 
-### 7.1. Cấu hình client tối giản cho môi trường thử nghiệm
+### 7.1. Minimal client configuration for a test environment
 
 ```java
 import java.net.URI;
@@ -245,16 +245,16 @@ public class DemoVaultConfig extends AbstractVaultConfiguration {
     public ClientAuthentication clientAuthentication() {
         String token = System.getenv("VAULT_TOKEN");
         if (token == null || token.isBlank()) {
-            throw new IllegalStateException("Thiếu VAULT_TOKEN cho môi trường demo");
+            throw new IllegalStateException("Missing VAULT_TOKEN for the demo environment");
         }
         return new TokenAuthentication(token);
     }
 }
 ```
 
-Ví dụ sử dụng token có sẵn để dễ quan sát quan hệ giữa client, policy và mount path. **Trong production**, ứng dụng nên tích hợp xác thực phù hợp với workload, có TLS, cơ chế quản lý token/lease và chính sách phân quyền tối thiểu; không đưa token vào mã nguồn hoặc file cấu hình được commit.
+The example uses a pre-existing token to make the relationship between client, policy, and mount path easy to observe. **In production**, the application should integrate workload-appropriate authentication with TLS, token/lease lifecycle management, and least-privilege policies; do not put tokens in source code or committed configuration files.
 
-### 7.2. Đọc KV v2 bằng operations chuyên biệt
+### 7.2. Reading KV v2 with dedicated operations
 
 ```java
 import org.springframework.stereotype.Service;
@@ -275,54 +275,54 @@ public class CatalogSecretReader {
     public String readUsername() {
         VaultResponse response = kv.get("apps/catalog");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy secret apps/catalog");
+            throw new IllegalStateException("Secret apps/catalog not found");
         }
 
         Object username = response.getData().get("username");
         if (!(username instanceof String)) {
-            throw new IllegalStateException("Secret thiếu trường username hợp lệ");
+            throw new IllegalStateException("Secret is missing a valid username field");
         }
         return (String) username;
     }
 }
 ```
 
-Giải thích ba phần cần khớp nhau:
+Explanation of the three parts that must align:
 
-| Thành phần | Giá trị trong ví dụ | Ý nghĩa |
+| Component | Value in example | Meaning |
 |---|---|---|
-| Vault server | `http://127.0.0.1:8200` | Địa chỉ dịch vụ Vault trong môi trường demo |
-| Mount path | `team-a/kv` | Truyền cho `opsForKeyValue(...)` |
-| Secret path | `apps/catalog` | Truyền cho `get(...)`, tương đối so với mount |
+| Vault server | `http://127.0.0.1:8200` | Vault service address in the demo environment |
+| Mount path | `team-a/kv` | Passed to `opsForKeyValue(...)` |
+| Secret path | `apps/catalog` | Passed to `get(...)`, relative to the mount |
 
-`KeyValueBackend.KV_2` cho Spring Vault biết cần sử dụng API KV v2. Operations này xử lý phân đoạn `data/` và bóc lớp response tương ứng, vì vậy ứng dụng **không** truyền `team-a/kv/data/apps/catalog` vào `kv.get(...)`.
+`KeyValueBackend.KV_2` tells Spring Vault to use the KV v2 API. This operations interface handles the `data/` segment and unwraps the corresponding response layer, so the application **does not** pass `team-a/kv/data/apps/catalog` to `kv.get(...)`.
 
-Với KV v1, sử dụng `KeyValueBackend.KV_1` và mount tương ứng. Không thể khắc phục khác biệt KV v1/v2 chỉ bằng việc đổi tên mount path.
+For KV v1, use `KeyValueBackend.KV_1` and the corresponding mount. You cannot fix a KV v1/v2 mismatch simply by renaming the mount path.
 
-### 7.3. Khi gọi API qua `VaultTemplate.read(...)`
+### 7.3. When calling the API via `VaultTemplate.read(...)`
 
-Các thao tác mức thấp như `VaultTemplate.read(String path)` làm việc với **đường dẫn API** do bạn cung cấp. Vì vậy, nếu đọc KV v2 bằng API mức thấp, đường dẫn sẽ là:
+Low-level operations such as `VaultTemplate.read(String path)` work directly with the **API path** you supply. Therefore, if you read KV v2 using the low-level API, the path is:
 
 ```java
 VaultResponse raw = vaultTemplate.read("team-a/kv/data/apps/catalog");
 ```
 
-Phản hồi mức thấp có lớp `data` lồng nhau theo cấu trúc HTTP API của KV v2. Với ứng dụng cần đọc/ghi KV thông thường, `opsForKeyValue` là lựa chọn rõ nghĩa hơn và giúp tránh tự ghép sai đường dẫn.
+The low-level response has nested `data` layers matching the KV v2 HTTP API structure. For applications performing standard KV reads/writes, `opsForKeyValue` is a clearer choice and helps avoid constructing the wrong path manually.
 
-**Phân biệt Spring Vault với Spring Cloud Vault:** Spring Cloud Vault có cơ chế tự tải cấu hình vào Spring Environment. Bài này dùng trực tiếp Spring Vault và `VaultTemplate`; chỉ cấu hình `spring.cloud.vault.*` không tự động thay thế cho thiết lập một client Spring Vault độc lập.
+**Distinguish Spring Vault from Spring Cloud Vault:** Spring Cloud Vault includes a mechanism to automatically load configuration into the Spring Environment. This lesson uses Spring Vault and `VaultTemplate` directly; configuring `spring.cloud.vault.*` alone does not automatically replace setting up a standalone Spring Vault client.
 
-## 8. Mount path của Transit, PKI và secrets động
+## 8. Mount paths for Transit, PKI, and dynamic secrets
 
-Quy tắc mount path còn áp dụng cho engine khác, nhưng phần đường dẫn **sau mount** do từng engine quy định.
+Mount path rules also apply to other engines, though the path **after the mount** is defined by each engine.
 
-| Engine được mount | API mẫu (không gồm `/v1/`) | Ý nghĩa |
+| Mounted engine | Sample API (excluding `/v1/`) | Meaning |
 |---|---|---|
-| Transit ở `crypto/` | `crypto/encrypt/payment-key` | Mã hóa bằng khóa `payment-key` được Vault quản lý |
-| Transit ở `crypto/` | `crypto/decrypt/payment-key` | Giải mã ciphertext hợp lệ của khóa |
-| PKI ở `certs/` | `certs/issue/service-role` | Yêu cầu phát hành chứng chỉ theo role |
-| Database ở `db/` | `db/creds/reporting` | Yêu cầu credential động theo role `reporting` |
+| Transit at `crypto/` | `crypto/encrypt/payment-key` | Encrypt using the Vault-managed key `payment-key` |
+| Transit at `crypto/` | `crypto/decrypt/payment-key` | Decrypt valid ciphertext for the key |
+| PKI at `certs/` | `certs/issue/service-role` | Request certificate issuance by role |
+| Database at `db/` | `db/creds/reporting` | Request dynamic credentials for role `reporting` |
 
-Ví dụ, một policy chỉ cho phép ứng dụng dùng thao tác mã hóa Transit:
+For example, a policy that only allows an application to use the Transit encrypt operation:
 
 ```hcl
 path "crypto/encrypt/payment-key" {
@@ -330,64 +330,64 @@ path "crypto/encrypt/payment-key" {
 }
 ```
 
-Quyền thực hiện `encrypt` không tự đồng nghĩa với quyền `decrypt`, quản lý key hoặc cấp certificate. Với PKI và Database, role của engine định nghĩa loại chứng chỉ hoặc tài khoản có thể cấp; policy vẫn quyết định client được gọi API nào.
+Permission to perform `encrypt` does not automatically imply permission to `decrypt`, manage keys, or issue certificates. With PKI and Database, the engine role defines what kind of certificate or account can be issued; policies still determine which APIs the client may call.
 
-Các engine phát hành bí mật động thường trả thêm **lease ID**, thời hạn (**TTL**) và thông tin có thể gia hạn/thu hồi. Ngược lại, **secret KV v2 không tự trở thành credential có lease chỉ vì token đọc nó có TTL**. Phải phân biệt:
+Engines that issue dynamic secrets typically also return a **lease ID**, a duration (**TTL**), and information on whether it can be renewed or revoked. Conversely, **a KV v2 secret does not automatically become a leased credential just because the token reading it has a TTL**. You must distinguish:
 
-- **Token TTL:** thời hạn token xác thực của workload.
-- **Secret lease TTL:** thời hạn một secret động do engine phát hành; có thể cần gia hạn hoặc revoke.
-- **KV version:** phiên bản nội dung của một key trong KV v2; không phải lease.
+- **Token TTL:** the lifetime of the workload's authentication token.
+- **Secret lease TTL:** the lifetime of a dynamic secret issued by an engine; it may need renewal or revocation.
+- **KV version:** the content version of a key in KV v2; not a lease.
 
-Phân biệt này giúp tránh lỗi thiết kế như tưởng rằng token hết hạn sẽ tự xóa mật khẩu tĩnh đã đọc khỏi bộ nhớ ứng dụng.
+Making this distinction helps avoid design mistakes such as assuming that token expiration will automatically clear static passwords already read into application memory.
 
-## 9. Tổ chức mount path trong một hệ thống nhiều dịch vụ
+## 9. Organizing mount paths in a multi-service system
 
-Một sơ đồ mang tính minh họa:
+An illustrative layout:
 
 ```text
-Vault namespace / môi trường đã chọn
-├── platform/kv/         (KV v2: bí mật dùng chung có giới hạn)
-├── catalog/kv/          (KV v2: cấu hình bí mật của Catalog)
-├── billing/kv/          (KV v2: cấu hình bí mật của Billing)
-├── crypto/              (Transit: khóa mã hóa qua API)
-├── certs/               (PKI: chứng chỉ dịch vụ)
-└── db/                  (Database: credential động)
+Selected Vault namespace / environment
+├── platform/kv/         (KV v2: restricted shared secrets)
+├── catalog/kv/          (KV v2: Catalog secret configuration)
+├── billing/kv/          (KV v2: Billing secret configuration)
+├── crypto/              (Transit: encryption keys via API)
+├── certs/               (PKI: service certificates)
+└── db/                  (Database: dynamic credentials)
 ```
 
-Cấu trúc thực tế phải đi theo ranh giới sở hữu, môi trường và policy của tổ chức. Một số nguyên tắc:
+An actual structure should follow the organization's ownership boundaries, environments, and policies. A few principles:
 
-1. **Tên mount có chủ đích.** Ví dụ `catalog/kv/` cho biết đơn vị sở hữu; ứng dụng vẫn phải lấy mount path từ cấu hình triển khai thay vì hardcode khắp mã nguồn.
-2. **Tách quyền theo workload.** Token của Catalog không nên có quyền đọc bí mật Billing chỉ vì cùng Vault server.
-3. **Không nhầm namespace, mount và secret key.** Đây là ba tầng tổ chức khác nhau; một đường dẫn giống nhau ở namespace khác có thể trỏ đến dữ liệu khác.
-4. **Kiểm soát thay đổi mount.** Khi chuyển từ `secret/` sang `catalog/kv/`, cần cập nhật đồng bộ policy, cấu hình ứng dụng, thao tác vận hành và kiểm thử.
-5. **Theo dõi truy cập mà không lộ bí mật.** Audit log, metric lỗi và cảnh báo nên phản ánh đường dẫn API, trạng thái phản hồi và danh tính phù hợp; tránh ghi token, plaintext hay toàn bộ response chứa secret.
+1. **Intentional mount names.** For example, `catalog/kv/` identifies the owning unit; applications should still obtain the mount path from deployment configuration rather than hardcoding it throughout source code.
+2. **Isolate permissions by workload.** Catalog's token should not have permission to read Billing secrets just because they share a Vault server.
+3. **Do not confuse namespace, mount, and secret key.** These are three different organizational layers; the same path in another namespace can point to different data.
+4. **Control mount changes.** When migrating from `secret/` to `catalog/kv/`, coordinate updates to policies, application configuration, operational procedures, and tests.
+5. **Monitor access without exposing secrets.** Audit logs, error metrics, and alerts should reflect API paths, response statuses, and appropriate identities; avoid logging tokens, plaintext, or full responses containing secrets.
 
-## 10. Gỡ lỗi sai mount path và quyền truy cập
+## 10. Troubleshooting wrong mount paths and access permissions
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 |---|---|---|
-| `404` khi đọc KV | Mount không tồn tại, tên key sai, dùng API KV v1 cho KV v2, hoặc version đã bị xóa | Xem `vault secrets list -detailed`; kiểm tra mount, version và key; thử `vault kv get -mount=...` |
-| `403` permission denied | Token thiếu capability trên đường dẫn API thực | Kiểm tra policy, `vault token capabilities` và đường dẫn `data/`/`metadata/` |
-| Đọc được secret nhưng không liệt kê được | Có quyền `read` trên `data/` nhưng thiếu `list` trên `metadata/` | Cấp quyền `list` đúng phạm vi cần dùng |
-| Lệnh KV CLI chạy nhưng `VaultTemplate.read(...)` không có dữ liệu mong đợi | CLI tự chuyển đường dẫn KV v2, còn API mức thấp yêu cầu đường dẫn đầy đủ | Dùng `opsForKeyValue` đúng backend hoặc dùng `/data/` khi gọi API mức thấp |
-| Cùng key nhưng hai môi trường trả dữ liệu khác nhau | Nhầm Vault server, namespace hoặc mount path | Kiểm tra endpoint, namespace và cấu hình deploy của workload |
-| Token hợp lệ nhưng không dùng được Transit/PKI | Policy chỉ cấp quyền trên KV hoặc cấp sai endpoint engine | Kiểm tra quyền trên `encrypt/`, `decrypt/`, `issue/`... theo API thực |
+| `404` when reading KV | Mount does not exist, wrong key name, using KV v1 API on KV v2, or version deleted | Run `vault secrets list -detailed`; check mount, version, and key; test `vault kv get -mount=...` |
+| `403` permission denied | Token lacks capability on the actual API path | Check policy, `vault token capabilities`, and `data/`/`metadata/` paths |
+| Can read secret but cannot list keys | Has `read` on `data/` but lacks `list` on `metadata/` | Grant `list` permission within the required scope |
+| KV CLI command works, but `VaultTemplate.read(...)` does not return expected data | CLI automatically translates KV v2 paths, while the low-level API requires the full path | Use `opsForKeyValue` with the right backend, or include `/data/` when calling the low-level API |
+| Same key returns different data across two environments | Wrong Vault server, namespace, or mount path | Check endpoint, namespace, and workload deployment configuration |
+| Token is valid, but Transit/PKI calls fail | Policy only grants KV permissions or targets the wrong engine endpoint | Check permissions on `encrypt/`, `decrypt/`, `issue/`, etc., matching the actual API |
 
-**Trình tự chẩn đoán ngắn:** (1) xác nhận Vault server và namespace, (2) xác nhận mount path và loại/phiên bản engine, (3) xác nhận đường dẫn tài nguyên, (4) kiểm tra capability token trên đường dẫn API, (5) xác nhận thư viện đang dùng API đúng loại. Khi đã kiểm tra đủ, mới xem log hoặc audit event đã được lọc dữ liệu nhạy cảm để tìm nguyên nhân sâu hơn.
+**Short diagnostic sequence:** (1) confirm Vault server and namespace, (2) confirm mount path and engine type/version, (3) confirm resource path, (4) check token capabilities on the API path, (5) confirm the library is using the right API type. Only after verifying those should you inspect logs or audit events (with sensitive data redacted) to investigate deeper causes.
 
-## 11. Thực hành có kiểm chứng
+## 11. Verified practice
 
-Trong Vault **thử nghiệm** với token phù hợp:
+In a **test** Vault instance with an appropriate token:
 
-1. Chạy `vault secrets list -detailed`; chọn mount KV v2 sẵn có hoặc bật `lab/kv` bằng `vault secrets enable -path=lab/kv -version=2 kv`.
-2. Ghi dữ liệu mẫu: `vault kv put -mount=lab/kv demo/service username=lab-user`.
-3. Đọc lại: `vault kv get -mount=lab/kv demo/service`. Xác nhận CLI hiển thị giá trị `lab-user` và metadata của version.
-4. Dự đoán endpoint HTTP đúng: `GET /v1/lab/kv/data/demo/service`. Giải thích tại sao `GET /v1/lab/kv/demo/service` không phải endpoint đọc dữ liệu KV v2.
-5. Tạo policy chỉ đọc `lab/kv/data/demo/service`, gắn vào token thử nghiệm có quyền giới hạn rồi kiểm tra đọc thành công nhưng không có quyền ghi hoặc đọc key khác.
-6. Trong Spring Vault, cấu hình `opsForKeyValue("lab/kv", KeyValueBackend.KV_2)` và gọi `get("demo/service")`. Xác nhận kết quả ứng với bước 3; thử sai backend trong **môi trường lab** để quan sát khác biệt đường dẫn.
+1. Run `vault secrets list -detailed`; choose an existing KV v2 mount or enable `lab/kv` with `vault secrets enable -path=lab/kv -version=2 kv`.
+2. Write sample data: `vault kv put -mount=lab/kv demo/service username=lab-user`.
+3. Read it back: `vault kv get -mount=lab/kv demo/service`. Verify the CLI displays the value `lab-user` and version metadata.
+4. Predict the correct HTTP endpoint: `GET /v1/lab/kv/data/demo/service`. Explain why `GET /v1/lab/kv/demo/service` is not the KV v2 data read endpoint.
+5. Create a read-only policy for `lab/kv/data/demo/service`, attach it to a restricted test token, and verify that reading succeeds while writing or reading other keys fails.
+6. In Spring Vault, configure `opsForKeyValue("lab/kv", KeyValueBackend.KV_2)` and call `get("demo/service")`. Confirm the result matches step 3; try using the wrong backend in a **lab environment** to observe the path difference.
 
-Kết quả đạt yêu cầu là bạn xác định đúng **engine**, **mount path**, **secret path**, **API path** và **capability** cho từng thao tác, đồng thời giải thích được vai trò của `VaultTemplate` trong việc gọi API tương ứng.
+Success means you can accurately identify the **engine**, **mount path**, **secret path**, **API path**, and **capability** for each operation, and explain `VaultTemplate`'s role in calling the corresponding API.
 
-## 12. Ghi nhớ
+## 12. Key takeaway
 
-**Secrets engine quyết định thao tác nào có thể thực hiện; mount path quyết định gọi instance nào; đường dẫn phía sau mount xác định tài nguyên hoặc hành động cụ thể.** Vault policy áp dụng lên đường dẫn API và token của workload, còn Spring Vault giúp ứng dụng Java gọi API theo cơ chế phù hợp với engine. Với KV v2, luôn nhớ sự khác biệt giữa **secret path logic** (`apps/catalog`) và **API path** (`team-a/kv/data/apps/catalog`).
+**The secrets engine determines which operations can be performed; the mount path determines which instance is called; the path after the mount identifies the specific resource or action.** Vault policies apply to API paths and the workload's token, while Spring Vault lets Java applications invoke APIs in the manner suited to each engine. With KV v2, always remember the difference between the **logical secret path** (`apps/catalog`) and the **API path** (`team-a/kv/data/apps/catalog`).

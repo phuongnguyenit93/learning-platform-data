@@ -1,51 +1,51 @@
-# `contentType`, `contentEncoding` và thống nhất định dạng dữ liệu
+# `contentType`, `contentEncoding`, and Agreeing on Data Formats
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, publisher có thể gửi một chuỗi JSON, một chuỗi văn bản thuần, một bản tin Protobuf hoặc một tệp nhị phân. Ở mức AMQP 0-9-1, **phần thân của message vẫn chỉ là dãy byte**. RabbitMQ nhận, định tuyến qua exchange, binding và queue, rồi chuyển những byte đó cho consumer; broker không tự biết ứng dụng muốn diễn giải chúng thành đối tượng Java nào.
+In asynchronous messaging systems with RabbitMQ, a publisher may send a JSON string, plain text, a Protobuf message, or a binary file. At the AMQP 0-9-1 level, **the body of a message is still just a sequence of bytes**. RabbitMQ receives it, routes it through exchanges, bindings, and queues, and delivers those bytes to a consumer; the broker does not automatically know which Java object the application intends to interpret them as.
 
-Vì vậy, một message có thể được định tuyến chính xác mà consumer vẫn xử lý sai: publisher ghi JSON bằng UTF-8, consumer đọc theo encoding khác; producer gửi dữ liệu nén nhưng consumer đọc thẳng thành chuỗi; hoặc hai dịch vụ hiểu cùng một trường JSON theo hai kiểu dữ liệu khác nhau. Hai thuộc tính **`contentType`** và **`contentEncoding`** giúp mô tả cách hiểu payload, nhưng chỉ có tác dụng khi hai phía **cùng tuân thủ hợp đồng dữ liệu**.
+Consequently, a message can be routed accurately yet still be mishandled by the consumer: the publisher writes JSON in UTF-8 while the consumer reads with another encoding; the producer sends compressed data while the consumer reads it straight as a string; or two services interpret the same JSON field as different data types. The **`contentType`** and **`contentEncoding`** properties describe how to interpret the payload, but they only work when both sides **follow the same data contract**.
 
-Bài học thuộc chương **Cấu trúc thông điệp** của module RabbitMQ. Sau bài này, bạn sẽ biết cách khai báo và kiểm tra metadata của message, thiết kế hợp đồng payload nhất quán cho Java/Spring AMQP, phân biệt mã hóa ký tự với nén dữ liệu, và xử lý các sự cố về chuyển đổi dữ liệu mà không gây vòng lặp retry vô hạn.
+This lesson belongs to the **Message Structure** chapter of the RabbitMQ module. After this lesson, you will know how to declare and verify message metadata, design a consistent payload contract for Java/Spring AMQP, distinguish character encoding from data compression, and handle conversion failures without causing infinite retry loops.
 
-## 1. Message AMQP gồm những lớp thông tin nào?
+## 1. What Information Layers Make Up an AMQP Message?
 
-Một message AMQP 0-9-1 có thể được hình dung thành ba phần logic:
+An AMQP 0-9-1 message can be viewed in three logical parts:
 
 ```mermaid
 flowchart LR
-    A["Publisher: đối tượng nghiệp vụ"] --> B["Serialize thành byte[]"]
+    A["Publisher: business object"] --> B["Serialize to byte[]"]
     B --> C["Message: properties + headers + body bytes"]
     C --> D["Exchange + routing key"]
-    D --> E["Binding đến queue"]
-    E --> F["Consumer: kiểm tra metadata, decode, validate"]
-    F --> G["Xử lý nghiệp vụ và acknowledgement"]
+    D --> E["Binding to queue"]
+    E --> F["Consumer: check metadata, decode, validate"]
+    F --> G["Business processing and acknowledgement"]
 ```
 
-| Thành phần | Ví dụ | Mục đích |
+| Component | Example | Purpose |
 | --- | --- | --- |
-| **Body** | Dãy byte UTF-8 của `{"orderId":"O-1001"}` | Chứa dữ liệu nghiệp vụ đã được serialize |
-| **Basic properties** | `contentType`, `contentEncoding`, `messageId`, `correlationId`, `deliveryMode`, `type` | Mô tả message và một số ngữ nghĩa giao thức |
-| **Application headers** | `schema-version: 1`, `producer: order-service` | Metadata do ứng dụng quy ước, có thể phục vụ kiểm tra schema hoặc xử lý nghiệp vụ |
-| **Thông tin định tuyến của lần publish** | Exchange `orders.events`, routing key `orders.created` | Cho broker lựa chọn queue thông qua bindings |
+| **Body** | UTF-8 byte sequence of `{"orderId":"O-1001"}` | Contains serialized business data |
+| **Basic properties** | `contentType`, `contentEncoding`, `messageId`, `correlationId`, `deliveryMode`, `type` | Describes the message and certain protocol semantics |
+| **Application headers** | `schema-version: 1`, `producer: order-service` | Application-defined metadata, usable for schema checks or business handling |
+| **Publish routing info** | Exchange `orders.events`, routing key `orders.created` | Lets the broker select queues via bindings |
 
-**Điểm phân biệt:** exchange và routing key thuộc lệnh publish; không phải các trường JSON trong body. Các basic properties và application headers cũng không phải một thứ: `contentType` là basic property chuẩn, còn `schema-version` là header do ứng dụng tự định nghĩa. Header exchange có thể dùng application headers để route theo binding, nhưng broker không tự đọc trường `orderId` trong body rồi quyết định queue.
+**Key distinction:** the exchange and routing key belong to the publish command; they are not JSON fields inside the body. Basic properties and application headers are also distinct: `contentType` is a standard basic property, whereas `schema-version` is an application-defined header. A headers exchange can use application headers to route via bindings, but the broker does not inspect `orderId` inside the body to pick a queue.
 
-Ở tầng giao thức, body có thể được truyền qua một hoặc nhiều content-body frame. Số frame không thay đổi cách người lập trình nhận payload: RabbitMQ Java Client và Spring AMQP thường cung cấp **`byte[]`** hoặc đối tượng đã được message converter chuyển đổi từ byte. Không nên coi ranh giới frame là ranh giới message nghiệp vụ.
+At the protocol layer, the body may travel across one or more content-body frames. The frame count does not alter how programmers receive the payload: RabbitMQ Java Client and Spring AMQP typically supply **`byte[]`** or an object converted from bytes by a message converter. Do not treat frame boundaries as business message boundaries.
 
-## 2. `contentType`: payload thuộc định dạng gì?
+## 2. `contentType`: What Format Is the Payload?
 
-`contentType` là **basic property** biểu diễn MIME media type của body. Nó nói với consumer rằng dãy byte nên được diễn giải theo định dạng nào, chẳng hạn JSON, plain text hoặc binary. Cần chọn một giá trị rõ ràng và sử dụng nhất quán ở cả hai phía.
+`contentType` is a **basic property** representing the MIME media type of the body. It tells the consumer what format the byte sequence should be interpreted as, such as JSON, plain text, or binary. Choose an explicit value and use it consistently on both sides.
 
-| `contentType` minh họa | Ý nghĩa dự kiến | Hành động của consumer |
+| Example `contentType` | Intended Meaning | Consumer Action |
 | --- | --- | --- |
-| `application/json` | Tài liệu JSON | Giải mã byte theo encoding đã thống nhất, parse JSON và validate schema |
-| `text/plain` | Văn bản | Giải mã ký tự theo charset đã thống nhất |
-| `application/octet-stream` | Dữ liệu nhị phân chưa được mô tả chi tiết | Đọc byte trực tiếp theo contract của ứng dụng |
-| `application/x-protobuf` | Ví dụ convention cho payload Protocol Buffers | Dùng schema/message type đã thống nhất để giải mã |
-| `application/vnd.example.order-created+json` | Ví dụ media type riêng mô tả event JSON | Consumer cần hiểu định dạng riêng và cấu hình converter phù hợp |
+| `application/json` | JSON document | Decode bytes per agreed encoding, parse JSON, and validate schema |
+| `text/plain` | Plain text | Decode characters per agreed charset |
+| `application/octet-stream` | Unspecified binary data | Read bytes directly per the application contract |
+| `application/x-protobuf` | Example convention for Protocol Buffers payload | Decode using agreed schema/message type |
+| `application/vnd.example.order-created+json` | Example custom media type for an event JSON | Consumer must understand the custom type and configure a matching converter |
 
-Các MIME type tùy biến là **quy ước giữa các hệ thống**, không phải giá trị được RabbitMQ tự sinh hay tự kiểm chứng. Với Spring AMQP, một converter có thể chỉ hỗ trợ một số media type; nếu dùng kiểu tùy biến, phải xác minh converter của **đúng phiên bản thư viện** nhận biết và xử lý kiểu đó. Một chuỗi giống MIME hợp lệ nhưng không được consumer hỗ trợ vẫn sẽ dẫn đến lỗi giải mã.
+Custom MIME types are **conventions between systems**, not values auto-generated or verified by RabbitMQ. In Spring AMQP, a converter may support only specific media types; if you use a custom type, verify that the converter in your **exact library version** recognizes and handles it. A valid-looking MIME string unsupported by the consumer will still fail decoding.
 
-Ví dụ, publisher gửi:
+For example, the publisher sends:
 
 ```text
 exchange        = orders.events
@@ -55,71 +55,71 @@ contentEncoding = UTF-8
 body            = {"orderId":"O-1001","totalMinor":259900}
 ```
 
-Consumer có thể kiểm tra `contentType == application/json` trước khi parse body. Tuy nhiên, **RabbitMQ không tự chuyển chuỗi JSON thành object Java**, không xác nhận rằng body là JSON hợp lệ và cũng không biến message thành binary Protobuf khi chỉ đổi `contentType`.
+The consumer can check `contentType == application/json` before parsing the body. However, **RabbitMQ does not convert JSON strings into Java objects**, does not verify that the body is valid JSON, and does not turn a message into binary Protobuf just by changing `contentType`.
 
-### `contentType` không quyết định độ bền hoặc routing
+### `contentType` Does Not Determine Durability or Routing
 
-Một message có `contentType=application/json` không vì thế mà được lưu bền vững, có publisher confirm hoặc đi vào queue tên `json`. Routing thông thường phụ thuộc exchange type, routing key và binding; khả năng lưu bền vững phụ thuộc cấu hình queue, message properties phù hợp và cơ chế xác nhận. Các thuộc tính về nội dung giải quyết **vấn đề diễn giải dữ liệu**.
+A message with `contentType=application/json` does not thereby become persistent, receive publisher confirms, or go to a queue named `json`. Standard routing depends on exchange type, routing key, and bindings; durability depends on queue configuration, appropriate message properties, and confirmation mechanisms. Content properties address **data interpretation**.
 
-## 3. `contentEncoding`: byte đã được biểu diễn như thế nào?
+## 3. `contentEncoding`: How Were the Bytes Encoded?
 
-`contentEncoding` cũng là **basic property**. Trong AMQP 0-9-1, nó là chuỗi mô tả cách biểu diễn/mã hóa nội dung theo convention giữa các bên. Thực tế có **hai cách dùng dễ gây nhầm**:
+`contentEncoding` is also a **basic property**. In AMQP 0-9-1, it is a string describing how content is represented/encoded by convention between parties. In practice, there are **two easily confused usages**:
 
-1. **Mã hóa ký tự:** Với message văn bản, Spring AMQP và nhiều ứng dụng Java thường dùng `contentEncoding=UTF-8` để nói rằng chuỗi được chuyển thành byte theo UTF-8.
-2. **Mã hóa nội dung/nén:** Một hệ thống khác có thể dùng `contentEncoding=gzip` để thông báo body là dữ liệu đã nén GZIP, cần giải nén trước khi parse.
+1. **Character encoding:** For text-based messages, Spring AMQP and many Java applications commonly use `contentEncoding=UTF-8` to state that the string was converted to bytes using UTF-8.
+2. **Content encoding/compression:** Another system might use `contentEncoding=gzip` to signal that the body is GZIP-compressed data requiring decompression before parsing.
 
-Trường metadata này không thực hiện nén, giải nén hay chuyển đổi charset. **Chính publisher phải tạo byte đúng và consumer phải diễn giải đúng.** Đồng thời, vì chỉ có một giá trị `contentEncoding`, hợp đồng phải nói rõ giá trị đó biểu diễn **charset hay thuật toán nén**, và nếu có nén thì charset của nội dung sau khi giải nén được xác định ở đâu. Tránh để hai nhóm phát triển dùng cùng property theo hai nghĩa khác nhau mà không trao đổi.
+This metadata field does not perform compression, decompression, or charset conversion. **The publisher must produce the right bytes and the consumer must interpret them properly.** Moreover, because there is only one `contentEncoding` value, the contract must clarify whether it denotes a **charset or a compression algorithm**, and if compressed, how the post-decompression charset is determined. Avoid letting two teams use the same property with conflicting meanings without alignment.
 
-### Ví dụ A — JSON UTF-8 không nén
+### Example A — Uncompressed UTF-8 JSON
 
 ```text
 contentType     = application/json
 contentEncoding = UTF-8
-body            = byte[] của {"message":"Đã tạo đơn hàng"} theo UTF-8
+body            = byte[] of {"message":"Đã tạo đơn hàng"} in UTF-8
 ```
 
-Trong hợp đồng này, `UTF-8` chỉ mã hóa ký tự. Sau khi nhận body, consumer dùng UTF-8 để đọc JSON. UTF-8 phù hợp cho JSON trao đổi giữa các hệ thống; khi có tiếng Việt, không được dựa vào charset mặc định của hệ điều hành/JVM.
+In this contract, `UTF-8` specifies character encoding. After receiving the body, the consumer reads JSON as UTF-8. UTF-8 suits cross-system JSON exchange; when handling Vietnamese text, never rely on the OS/JVM default charset.
 
-### Ví dụ B — JSON UTF-8 được nén GZIP
+### Example B — GZIP-Compressed UTF-8 JSON
 
 ```text
 contentType     = application/json
 contentEncoding = gzip
-body            = gzip(byte[] JSON theo UTF-8)
+body            = gzip(UTF-8 JSON byte[])
 ```
 
-Hợp đồng B phải nói rõ **giải nén GZIP rồi đọc UTF-8**, ví dụ thông qua version của message contract hoặc metadata được thống nhất. Một consumer chỉ biết `contentType=application/json` mà gọi JSON parser trực tiếp lên body sẽ thất bại, bởi body chứa byte nén. Đừng đặt `contentEncoding=UTF-8` trong khi body thực tế là GZIP chỉ để giữ một convention cũ.
+Contract B must clearly specify **GZIP decompression followed by UTF-8 reading**, e.g., through the message contract version or agreed metadata. A consumer that only inspects `contentType=application/json` and calls a JSON parser directly on the body will fail because the body holds compressed bytes. Do not set `contentEncoding=UTF-8` when the body is actually GZIP merely to preserve an old convention.
 
-> **Lưu ý về tương thích:** Giá trị `contentEncoding` được AMQP chuyển đi như một chuỗi; thư viện/converter cụ thể có thể diễn giải nó khác nhau. Cách dùng `UTF-8` của Spring AMQP không đồng nghĩa mọi client hoặc giao thức khác sẽ hiểu thuộc tính này là charset. Nếu cần tương tác đa ngôn ngữ hoặc nhiều protocol, hãy ghi rõ quy tắc encoding và compression trong hợp đồng liên dịch vụ, kiểm thử với chính các client đang dùng.
+> **Compatibility note:** The `contentEncoding` value is transmitted by AMQP as a string; specific libraries/converters may interpret it differently. Spring AMQP's convention of `UTF-8` does not mean every client or other protocol treats this property as a charset. For multi-language or multi-protocol interoperability, document encoding and compression rules explicitly in the inter-service contract and test against your actual clients.
 
-### Bảng quyết định giải mã
+### Decoding Decision Table
 
-| Metadata thực nhận | Body thực tế | Consumer nên làm gì? |
+| Received Metadata | Actual Body | What Should the Consumer Do? |
 | --- | --- | --- |
-| JSON + UTF-8 | JSON UTF-8 | Decode UTF-8, parse và validate JSON |
-| JSON + gzip (theo contract) | GZIP của JSON UTF-8 | Giới hạn kích thước, giải nén, parse JSON UTF-8 |
-| JSON + UTF-8 | Dữ liệu GZIP | Từ chối vì metadata sai hoặc báo lỗi contract; không đoán mò |
-| `text/plain` + UTF-8 | Văn bản UTF-8 | Chuyển thành chuỗi với UTF-8 và xử lý như text |
-| `application/octet-stream` | Bản tin binary | Dùng binary decoder do hợp đồng quy định |
-| Content type/encoding không được hỗ trợ | Bất kỳ | Xử lý như message không tương thích, có chính sách reject/DLQ rõ ràng |
+| JSON + UTF-8 | UTF-8 JSON | Decode UTF-8, parse, and validate JSON |
+| JSON + gzip (per contract) | GZIP of UTF-8 JSON | Enforce size limit, decompress, parse UTF-8 JSON |
+| JSON + UTF-8 | GZIP data | Reject for mismatched metadata or report contract error; do not guess |
+| `text/plain` + UTF-8 | UTF-8 text | Convert to string with UTF-8 and process as text |
+| `application/octet-stream` | Binary payload | Use the binary decoder defined by the contract |
+| Unsupported content type/encoding | Any | Handle as incompatible message with an explicit reject/DLQ policy |
 
-## 4. Định dạng dữ liệu là hợp đồng, không chỉ là metadata
+## 4. Data Format Is a Contract, Not Just Metadata
 
-Hai dịch vụ có thể cùng gửi `application/json` và `UTF-8` nhưng vẫn **không tương thích schema**. Ví dụ, publisher gửi `totalMinor` là số nguyên biểu thị đơn vị tiền nhỏ nhất, còn consumer lại hiểu là số tiền theo đơn vị chính. Sự cố này không biểu hiện dưới dạng lỗi charset, nhưng có thể gây sai lệch nghiệp vụ nghiêm trọng.
+Two services can both send `application/json` and `UTF-8` yet still be **schema-incompatible**. For example, the publisher sends `totalMinor` as an integer in the smallest currency unit, while the consumer interprets it as major currency units. This bug does not surface as a charset error, yet can cause severe business discrepancies.
 
-Một hợp đồng tối thiểu cho event `orders.created` nên thống nhất:
+A minimal contract for the `orders.created` event should agree on:
 
-- **Tên sự kiện và trách nhiệm:** ai sở hữu `orders.created`, khi nào phát, ý nghĩa của một bản tin.
-- **Body format:** JSON UTF-8 không nén; quy tắc đặt tên field và kiểu dữ liệu cụ thể.
-- **Schema version:** một phiên bản ở header hoặc body, có quy tắc tăng phiên bản và tương thích ngược.
-- **Định danh:** `eventId` bất biến khi retry để consumer phát hiện trùng lặp; `orderId` là định danh nghiệp vụ.
-- **Thời gian:** định dạng RFC 3339/ISO 8601 có múi giờ, ưu tiên UTC và xác định rõ độ chính xác.
-- **Giá trị số:** tiền bằng minor units (`totalMinor`), `currency` theo mã tiền tệ đã quy ước; tránh số thực nhị phân cho tiền.
-- **Trường thiếu/null/không biết:** field nào bắt buộc, default ra sao, consumer có chấp nhận field mới không.
-- **Quyền truy cập và dữ liệu nhạy cảm:** không nhúng mật khẩu, token hoặc thông tin cá nhân không cần thiết vào message.
-- **Giới hạn kích thước:** giới hạn byte của message, JSON nesting và payload sau giải nén.
+- **Event name and ownership:** who owns `orders.created`, when it is emitted, and the meaning of each message.
+- **Body format:** uncompressed UTF-8 JSON; field naming conventions and concrete data types.
+- **Schema version:** a version in the header or body, with rules for bumping versions and backward compatibility.
+- **Identifiers:** an immutable `eventId` across retries so consumers detect duplicates; `orderId` as the business identifier.
+- **Timestamps:** RFC 3339/ISO 8601 format with timezone, preferring UTC and defining precision clearly.
+- **Numeric values:** money in minor units (`totalMinor`), `currency` using standard currency codes; avoid binary floating point for money.
+- **Missing/null/unknown fields:** which fields are required, defaults, and whether consumers accept new fields.
+- **Access control and sensitive data:** do not embed passwords, tokens, or unnecessary personal information in messages.
+- **Size limits:** limits on message bytes, JSON nesting depth, and decompressed payload size.
 
-Ví dụ JSON event:
+Example event JSON:
 
 ```json
 {
@@ -135,11 +135,11 @@ Ví dụ JSON event:
 }
 ```
 
-Trong ví dụ này, schema version được lưu **trong body**. Nếu hệ thống còn đặt `schema-version` ở application header, cả hai phải nhất quán; lý tưởng là chỉ có **một nguồn sự thật** cho phiên bản hoặc có quy tắc kiểm tra sự khớp. `eventType` mô tả ý nghĩa nghiệp vụ, còn AMQP `type` hoặc routing key là metadata giao thức/định tuyến; nếu dùng cả ba, phải quy ước quan hệ giữa chúng.
+In this example, the schema version is stored **in the body**. If the system also places `schema-version` in an application header, both must match; ideally there is **a single source of truth** for the version or a rule verifying they match. `eventType` describes business meaning, whereas AMQP `type` or the routing key is protocol/routing metadata; if all three are used, define their relationship explicitly.
 
-## 5. Publisher Java Client: serialize trước, gán properties sau
+## 5. Java Client Publisher: Serialize First, Attach Properties After
 
-Ví dụ gửi JSON UTF-8 qua RabbitMQ Java Client; giả sử exchange `orders.events` và queue/binding đích đã được cấu hình đúng. Trong ứng dụng thật, nên dùng thư viện JSON như Jackson để serialize object; ở đây dùng một JSON mẫu để làm rõ các byte được gửi.
+Example sending UTF-8 JSON via RabbitMQ Java Client; assume exchange `orders.events` and the target queue/binding are already configured properly. In real applications, use a JSON library such as Jackson to serialize objects; here a sample JSON string clarifies the bytes sent.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -159,14 +159,14 @@ public class JsonPublisher {
         AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
                 .contentType("application/json")
                 .contentEncoding("UTF-8")
-                .deliveryMode(2) // persistent message; còn phụ thuộc queue/persistence.
+                .deliveryMode(2) // persistent message; also depends on queue/persistence.
                 .messageId(UUID.randomUUID().toString())
                 .type("orders.created")
                 .headers(Map.of("schema-version", 1))
                 .build();
 
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("localhost"); // Cấu hình credentials/TLS theo môi trường.
+        factory.setHost("localhost"); // Configure credentials/TLS per environment.
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
@@ -178,17 +178,17 @@ public class JsonPublisher {
 }
 ```
 
-**Cần nhớ khi áp dụng ví dụ:**
+**Keep in mind when applying this example:**
 
-1. `contentType("application/json")` và `contentEncoding("UTF-8")` **không tạo ra JSON hay UTF-8**; việc chuyển đổi thực tế xảy ra tại `getBytes(StandardCharsets.UTF_8)` hoặc JSON serializer.
-2. `deliveryMode(2)` yêu cầu xử lý message bền vững theo ngữ nghĩa của broker/queue, nhưng không thay thế **durable queue**, replication phù hợp và publisher confirms.
-3. Ví dụ dùng `mandatory=true`, nên ứng dụng thực tế cần **đăng ký và xử lý `basic.return`** để biết message không được route. Publisher confirm đơn lẻ không chứng minh có queue đích nhận message.
-4. `messageId` cần là ID ổn định của cùng event trong các lần retry có thể xảy ra. Code trên chỉ tạo một ID cho một lần chạy; trong hệ thống thực, hãy lấy event ID từ dữ liệu nghiệp vụ hoặc outbox để **giữ nguyên qua retry**.
-5. Nếu chưa có exchange `orders.events`, broker có thể đóng channel với `404 NOT_FOUND`; lỗi định tuyến hoặc lỗi quyền khác hoàn toàn với lỗi payload encoding.
+1. `contentType("application/json")` and `contentEncoding("UTF-8")` **do not produce JSON or UTF-8**; actual conversion occurs in `getBytes(StandardCharsets.UTF_8)` or the JSON serializer.
+2. `deliveryMode(2)` requests durable message handling per broker/queue semantics, but does not replace a **durable queue**, appropriate replication, and publisher confirms.
+3. The example sets `mandatory=true`, so real applications must **register and handle `basic.return`** to detect unroutable messages. A publisher confirm alone does not prove a destination queue received the message.
+4. `messageId` should be a stable ID for the same event across possible retries. The code above generates an ID per execution; in real systems, source the event ID from business data or an outbox so it **remains constant across retries**.
+5. If exchange `orders.events` does not exist, the broker may close the channel with `404 NOT_FOUND`; routing or permission errors are completely different from payload encoding errors.
 
-## 6. Consumer Java: không đoán định dạng từ `byte[]`
+## 6. Java Consumer: Never Guess Format from `byte[]`
 
-Java cung cấp nhiều cách chuyển đổi `byte[]` thành `String`. **Tránh `new String(bytes)`** vì nó phụ thuộc charset mặc định của môi trường. Với JSON theo hợp đồng UTF-8, hãy kiểm tra properties trước và giải mã bằng UTF-8 một cách rõ ràng.
+Java offers several ways to convert `byte[]` into `String`. **Avoid `new String(bytes)`** because it depends on the environment's default charset. For JSON under a UTF-8 contract, check properties first and decode explicitly as UTF-8.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -215,22 +215,22 @@ public final class PayloadDecoder {
 }
 ```
 
-Decoder này dùng `CodingErrorAction.REPORT` để **báo lỗi khi byte UTF-8 không hợp lệ**. Một số cách chuyển đổi chuỗi mặc định có thể thay byte lỗi bằng ký tự thay thế (`�`), che khuất sự cố từ publisher. Sau bước decode, consumer vẫn phải parse JSON bằng thư viện, validate schema, kiểm tra ID trùng và thực hiện nghiệp vụ.
+This decoder uses `CodingErrorAction.REPORT` to **fail on invalid UTF-8 bytes**. Some default string conversions replace bad bytes with a replacement character (`�`), masking publisher defects. After decoding, the consumer must still parse JSON with a library, validate the schema, check duplicate IDs, and execute business logic.
 
-Đây là decoder của **hợp đồng JSON UTF-8 không nén**. Nếu payload có GZIP thì cần giải nén có giới hạn trước rồi mới decode. Nếu `contentEncoding` không có, có thể chọn quy tắc mặc định chỉ khi hợp đồng đã **quy định rõ**; không nên lặng lẽ thử nhiều charset cho tới khi có vẻ đọc được.
+This decoder is for an **uncompressed UTF-8 JSON contract**. If the payload uses GZIP, bounded decompression must run before decoding. If `contentEncoding` is absent, a default rule may be applied only if the contract **explicitly specifies it**; never silently try multiple charsets until output looks readable.
 
-## 7. Spring AMQP: khi nào converter diễn giải dữ liệu?
+## 7. Spring AMQP: When Does a Converter Interpret Data?
 
-Spring AMQP thường dùng `RabbitTemplate`, listener container và **`MessageConverter`**. Một converter phù hợp có thể serialize/deserialize payload và thiết lập hoặc đọc các message properties. Các converter khác nhau xử lý byte array, `String`, Java object, JSON type metadata và charset theo cách khác nhau; hành vi chính xác còn phụ thuộc phiên bản Spring AMQP và cấu hình converter.
+Spring AMQP commonly uses `RabbitTemplate`, listener containers, and **`MessageConverter`**. An appropriate converter can serialize/deserialize payloads and populate or read message properties. Different converters handle byte arrays, `String`, Java objects, JSON type metadata, and charsets differently; exact behavior also depends on the Spring AMQP version and converter setup.
 
-Điều quan trọng là phân biệt:
+It is important to distinguish:
 
-- **`convertAndSend(...)`:** chuyển Java object thành message bằng converter đã cấu hình rồi publish. Kết quả body/properties phụ thuộc converter.
-- **`send(...)`:** gửi một `org.springframework.amqp.core.Message` đã có body và properties; phù hợp khi muốn kiểm soát chính xác `contentType`, `contentEncoding` và byte.
-- **`@RabbitListener` nhận `Message`:** code nhận body và properties để tự kiểm tra hợp đồng.
-- **`@RabbitListener` nhận một DTO:** framework thường cần converter phù hợp để biến body thành DTO; đừng giả định cứ `contentType=application/json` là tự sinh object đúng kiểu.
+- **`convertAndSend(...)`:** converts a Java object into a message using the configured converter and publishes it. Resulting body and properties depend on the converter.
+- **`send(...)`:** sends an `org.springframework.amqp.core.Message` that already has a body and properties; suitable when you want exact control over `contentType`, `contentEncoding`, and bytes.
+- **`@RabbitListener` receiving `Message`:** your code receives raw body and properties to validate the contract directly.
+- **`@RabbitListener` receiving a DTO:** the framework generally needs an appropriate converter to turn the body into the DTO; never assume `contentType=application/json` alone creates the right object type automatically.
 
-### Publisher Spring AMQP với định dạng rõ ràng
+### Spring AMQP Publisher with Explicit Format
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -263,9 +263,9 @@ public class OrderEventSender {
 }
 ```
 
-Đoạn code xây dựng message với body, type, encoding và schema version đồng nhất. Bên gọi chịu trách nhiệm cung cấp JSON đã được serialize/validate và `eventId` ổn định. `send()` thành công về mặt lời gọi **không đồng nghĩa consumer đã xử lý xong**; với yêu cầu độ tin cậy, cần cấu hình publisher confirms, mandatory returns và outbox/retry phù hợp.
+This snippet builds a message with consistent body, type, encoding, and schema version. The caller is responsible for supplying serialized/validated JSON and a stable `eventId`. A successful `send()` call **does not mean the consumer has finished processing**; for high reliability, configure publisher confirms, mandatory returns, and appropriate outbox/retry mechanisms.
 
-### Consumer Spring AMQP kiểm tra contract
+### Spring AMQP Consumer Validating the Contract
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -305,114 +305,114 @@ public class OrderEventListener {
             throw new AmqpRejectAndDontRequeueException("Invalid event schema");
         }
 
-        // Tiếp theo: xác thực schemaVersion, giới hạn dữ liệu,
-        // kiểm tra eventId trùng và commit nghiệp vụ một cách idempotent.
+        // Next: validate schemaVersion, enforce data bounds,
+        // check duplicate eventId, and commit business logic idempotently.
     }
 }
 ```
 
-Ví dụ sử dụng listener container theo acknowledgement mặc định thường gặp là **`AcknowledgeMode.AUTO`**: container ack khi listener hoàn thành thành công và có thể reject/nack khi listener ném lỗi theo cấu hình. `AmqpRejectAndDontRequeueException` biểu thị lỗi cần reject mà không requeue trong cơ chế xử lý lỗi phù hợp; message chỉ vào **dead-letter queue** nếu topology đã có dead-letter exchange/binding tương ứng. Nếu không có, nó có thể bị loại bỏ.
+This example uses the common default listener container acknowledgement mode **`AcknowledgeMode.AUTO`**: the container acks when the listener completes normally and can reject/nack when the listener throws according to configuration. `AmqpRejectAndDontRequeueException` signals an error that should be rejected without requeueing under appropriate error handling; the message only enters a **dead-letter queue** if the topology has a corresponding dead-letter exchange/binding. Otherwise, it may be discarded.
 
-Đây là mẫu mô tả ranh giới kiểm tra định dạng, **chưa phải consumer production hoàn chỉnh**: code thực tế phải validate schema sâu hơn (kiểu dữ liệu, trường bắt buộc), kiểm soát giới hạn payload và xử lý lỗi nghiệp vụ tạm thời tách khỏi lỗi định dạng. Ví dụ cũng chưa cho thấy xử lý charset khi parse JSON bằng Jackson; Jackson đọc byte JSON theo cơ chế của nó, còn hợp đồng hai phía vẫn là JSON UTF-8. Nếu bắt buộc từ chối byte UTF-8 sai một cách nghiêm ngặt, có thể dùng decoder ở phần trước trước khi parse.
+This pattern illustrates the format validation boundary, **not a complete production consumer**: real code must validate the schema deeper (data types, required fields), enforce payload size limits, and separate transient business errors from format errors. The example also does not show explicit charset checking before Jackson parses; Jackson reads JSON bytes via its own mechanism, while the mutual contract remains UTF-8 JSON. If invalid UTF-8 bytes must be strictly rejected, apply the decoder from the previous section before parsing.
 
-## 8. Thay đổi schema mà không làm hỏng consumer cũ
+## 8. Evolving Schemas Without Breaking Older Consumers
 
-`contentType=application/json` không mô tả đầy đủ **cấu trúc và phiên bản** của bản tin. Đặc biệt trong kiến trúc nhiều service, publisher và consumer có thể deploy vào các thời điểm khác nhau. Thiết kế schema evolution giúp hai bên cùng hoạt động trong giai đoạn chuyển đổi.
+`contentType=application/json` does not fully describe a message's **structure and version**. Especially in multi-service architectures, publishers and consumers may be deployed at different times. Designing for schema evolution lets both sides keep operating during transitions.
 
-| Thay đổi dữ liệu | Mức rủi ro | Cách triển khai an toàn hơn |
+| Data Change | Risk Level | Safer Deployment Approach |
 | --- | --- | --- |
-| Thêm field **tùy chọn** với default rõ ràng | Thường thấp hơn | Consumer cũ bỏ qua field chưa biết; consumer mới xử lý khi thiếu field |
-| Đổi tên/xóa field đang bắt buộc | Cao | Thêm field mới, giữ field cũ trong giai đoạn chuyển đổi, chỉ loại bỏ sau migration |
-| Đổi kiểu `totalMinor` từ số nguyên sang chuỗi | Cao | Tạo schema version mới và kiểm thử đầy đủ cả producer/consumer |
-| Đổi ý nghĩa của field nhưng giữ nguyên tên/kiểu | Rất cao | Tạo field/event mới với contract rõ nghĩa, tránh thay đổi ngầm |
-| Đổi từ JSON sang Protobuf | Cao | Thống nhất content type, schema, codec và thời điểm deploy tương thích |
-| Bật GZIP cho cùng event | Cao nếu consumer cũ chưa biết nén | Chỉ bật khi tất cả consumer đích hiểu `contentEncoding` và giải nén an toàn |
+| Add an **optional** field with a clear default | Usually lower | Old consumer ignores unknown fields; new consumer handles missing field |
+| Rename/remove a currently required field | High | Add new field, keep old field during transition, remove only after migration |
+| Change type of `totalMinor` from integer to string | High | Create a new schema version and test both producer and consumer thoroughly |
+| Change field meaning while keeping same name/type | Very high | Create a new field/event with an unambiguous contract; avoid silent changes |
+| Switch from JSON to Protobuf | High | Align content type, schema, codec, and compatible deployment timing |
+| Enable GZIP for an existing event | High if old consumers lack decompression | Enable only once all target consumers understand `contentEncoding` and decompress safely |
 
-Một chiến lược triển khai thường là **consumer hỗ trợ cả phiên bản cũ và mới trước**, sau đó publisher mới phát định dạng mới, rồi bỏ hỗ trợ cũ khi đã hết message tồn đọng và hoàn tất rollout. Điều này đặc biệt cần thiết khi queue có **backlog**, retry trễ, dead-letter replay hoặc nhiều nhóm consumer với chu kỳ phát hành khác nhau.
+A common rollout strategy is to **upgrade consumers to support both old and new versions first**, then have the publisher emit the new format, and remove legacy support only after backlog drains and rollout completes. This is especially vital when queues hold **backlogs**, delayed retries, dead-letter replays, or multiple consumer groups on separate release cycles.
 
-Schema có thể được mô tả bằng JSON Schema, Protobuf, Avro hoặc tài liệu contract riêng. Nếu dùng Schema Registry, cần thống nhất cách nhúng schema ID/version và chiến lược khi registry không khả dụng. RabbitMQ **không cung cấp kiểm tra schema JSON tự động chỉ nhờ `contentType`**; việc kiểm tra thường thuộc producer, consumer hoặc công cụ tích hợp chuyên biệt.
+Schemas can be documented with JSON Schema, Protobuf, Avro, or dedicated contract docs. If using a Schema Registry, agree on how schema ID/version is embedded and what happens if the registry is unavailable. RabbitMQ **does not provide automatic JSON schema validation just from `contentType`**; validation belongs to the producer, consumer, or dedicated integration tooling.
 
-## 9. Sai định dạng có nên retry không?
+## 9. Should Format Errors Be Retried?
 
-Không phải mọi lỗi consumer đều là lỗi tạm thời. Thông thường, **JSON sai cú pháp, sai charset, schema không tương thích hoặc codec không được hỗ trợ** sẽ thất bại mỗi lần đọc lại cùng byte. Requeue ngay vô hạn chỉ khiến queue nóng, tăng CPU, chiếm prefetch và làm ảnh hưởng các message hợp lệ.
+Not every consumer error is transient. Typically, **syntactically invalid JSON, bad charsets, incompatible schemas, or unsupported codecs** will fail every single time the same bytes are read. Immediate infinite requeue only creates a hot queue loop, spikes CPU, occupies prefetch slots, and starves valid messages.
 
-Nên phân loại rõ:
+Classify errors clearly:
 
-| Lỗi | Thường là | Hướng xử lý |
+| Error | Usually Is | Handling Approach |
 | --- | --- | --- |
-| Body không phải JSON dù khai báo JSON | Lỗi contract cố định | Reject không requeue, DLQ hoặc kho cách ly kèm lý do |
-| UTF-8 bị hỏng hoặc encoding không hỗ trợ | Lỗi contract cố định | Không tự “đoán” charset; ghi nhận metadata và cảnh báo publisher |
-| Schema version chưa hỗ trợ | Không tương thích triển khai | Đưa về queue cách ly/đợi nâng consumer theo chính sách; tránh vòng lặp nóng |
-| GZIP body bị hỏng | Lỗi payload cố định | Reject/cách ly, hạn chế dữ liệu log và phân tích nguồn gửi |
-| Database tạm ngừng hoạt động | Lỗi hạ tầng tạm thời | Retry có backoff, giới hạn số lần và theo dõi |
-| API downstream timeout | Có thể tạm thời hoặc không rõ kết quả | Retry có kiểm soát và idempotency; tránh thực hiện nghiệp vụ trùng |
+| Body is not JSON despite declaring JSON | Permanent contract error | Reject without requeue; DLQ or quarantine with reason |
+| Corrupted UTF-8 or unsupported encoding | Permanent contract error | Do not "guess" charset; record metadata and alert publisher |
+| Unsupported schema version | Deployment incompatibility | Route to quarantine/wait for consumer upgrade per policy; avoid tight loops |
+| Corrupted GZIP body | Permanent payload error | Reject/quarantine, limit logged data, inspect sender |
+| Database temporarily down | Transient infrastructure error | Bounded retry with backoff and monitoring |
+| Downstream API timeout | Possibly transient or indeterminate | Controlled retry with idempotency; avoid duplicate business actions |
 
-Trong RabbitMQ, việc **dead-letter** thường được cấu hình bằng queue policy/arguments và dead-letter exchange cùng binding. Cần kiểm tra đường đi đến queue lỗi, số lần retry và khả năng quan sát message bị loại. Với **quorum queue**, cơ chế giới hạn lần giao có thể hỗ trợ tránh poison message lặp vô hạn theo cấu hình/phiên bản; không thay thế việc phân biệt lỗi schema với lỗi nghiệp vụ.
+In RabbitMQ, **dead-lettering** is commonly configured via queue policies/arguments plus a dead-letter exchange and binding. Verify the path to the error queue, retry counts, and observability of rejected messages. With **quorum queues**, delivery-limit mechanisms can help curb infinite poison-message loops depending on configuration/version; they do not replace distinguishing schema errors from business errors.
 
-### Publisher confirm và consumer acknowledgement không kiểm tra schema
+### Publisher Confirms and Consumer Acknowledgements Do Not Validate Schemas
 
-Publisher confirm xác nhận trạng thái publish ở broker theo ngữ nghĩa giao thức, **không nói rằng JSON hợp lệ** hay consumer hiểu version. Consumer acknowledgement cho broker biết delivery đã được xử lý theo cơ chế ACK, **không tự chứng minh nội dung được xử lý đúng nghiệp vụ**. Nếu consumer ack trước khi parse, validate và commit, dữ liệu sai có thể bị xem như đã xử lý xong. Với message chưa ack khi connection lỗi, RabbitMQ có thể giao lại; thiết kế consumer vẫn cần **idempotency**.
+A publisher confirm acknowledges publish status at the broker per protocol semantics—it **does not state that the JSON is valid** or that the consumer understands the version. A consumer acknowledgement informs the broker that the delivery was handled per ACK semantics—it **does not prove the payload was processed validly in business logic**. If a consumer acks before parsing, validating, and committing, malformed data may be treated as completed. For unacked messages when a connection drops, RabbitMQ may redeliver them; consumer design still requires **idempotency**.
 
-## 10. Kiểm tra encoding và định dạng khi vận hành
+## 10. Inspecting Encoding and Formats in Operations
 
-Một quy trình chẩn đoán thực dụng khi “consumer không đọc được message”:
+A practical diagnostic workflow when "the consumer cannot read the message":
 
-1. **Xác định message đích:** exchange, routing key, queue, vhost và thời điểm publisher gửi. Đừng nhầm lỗi routing `404/return` với lỗi deserialize.
-2. **Đọc properties và headers:** `contentType`, `contentEncoding`, `type`, `messageId`, `schema-version`; so sánh với contract đã công bố.
-3. **Quan sát body an toàn:** ghi log **kích thước byte, hash, eventId và một phần nội dung đã che dữ liệu nhạy cảm**; tránh in toàn bộ body chưa tin cậy hoặc chứa thông tin cá nhân.
-4. **Giải mã theo đúng thuật toán:** nếu nén thì kiểm tra và giới hạn kích thước sau giải nén; nếu text thì kiểm tra charset; sau đó parse format.
-5. **Validate schema:** kiểm tra version, trường bắt buộc, kiểu, giới hạn chuỗi/số và ý nghĩa nghiệp vụ.
-6. **Phân loại lỗi:** format cố định → reject/DLQ; phụ thuộc tạm thời → retry có giới hạn. Theo dõi số message `ready`, `unacknowledged`, redelivery, dead-letter và lỗi listener.
-7. **Xác minh nhà phát hành:** thử lại trên staging với bản payload/metadata tương đương; test cả message cũ trong backlog hoặc DLQ trước rollout.
+1. **Identify the target message:** exchange, routing key, queue, vhost, and publish timestamp. Do not confuse `404/return` routing failures with deserialization errors.
+2. **Read properties and headers:** `contentType`, `contentEncoding`, `type`, `messageId`, `schema-version`; compare against the published contract.
+3. **Inspect the body safely:** log **byte size, hash, eventId, and a redacted preview**; avoid printing full untrusted bodies or personal data.
+4. **Decode in the right order:** if compressed, check and enforce decompressed size limits; if text, verify charset; then parse format.
+5. **Validate schema:** verify version, required fields, types, string/number bounds, and business semantics.
+6. **Classify errors:** permanent format errors → reject/DLQ; transient dependencies → bounded retry. Watch `ready`, `unacknowledged`, redeliveries, dead-letters, and listener errors.
+7. **Verify with the publisher:** reproduce in staging with equivalent payload/metadata; also test old messages in backlog or DLQ before rollout.
 
-Các lệnh CLI có thể hỗ trợ kiểm tra tình trạng queue, dù **không thể suy ra encoding đúng chỉ từ queue depth**:
+CLI commands can help check queue health, though **you cannot deduce the right encoding from queue depth alone**:
 
 ```bash
-# Broker / node có hoạt động không?
+# Is the broker / node healthy?
 rabbitmq-diagnostics status
 
-# Backlog, delivery chưa ack, consumer trong vhost mặc định.
+# Backlog, unacked deliveries, consumers in the default vhost.
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 
-# Kiểm tra topology (không xác thực schema nội dung).
+# Inspect topology (does not validate content schemas).
 rabbitmqctl list_exchanges -p / name type
 rabbitmqctl list_bindings -p / source_name destination_name routing_key
 ```
 
-RabbitMQ Management UI/HTTP API (nếu được bật) có thể hỗ trợ kiểm tra properties và payload của một số message để chẩn đoán, nhưng thao tác lấy message từ queue có thể ảnh hưởng trạng thái/ack/requeue nếu dùng sai tùy chọn. Thực hành trên queue thử nghiệm hoặc dùng quy trình kiểm tra an toàn, bảo vệ payload và không coi giao diện Management là schema validator.
+RabbitMQ Management UI/HTTP API (if enabled) can help inspect properties and payloads of sample messages for diagnostics, though fetching messages from a queue can affect state/ack/requeue if the wrong option is chosen. Practice on test queues or use safe inspection procedures that protect payloads and never treat the Management UI as a schema validator.
 
-## 11. Những lỗi thường gặp khi các service không thống nhất contract
+## 11. Common Mistakes When Services Disagree on Contracts
 
-| Biểu hiện | Nguyên nhân có thể | Cách sửa đúng lớp |
+| Symptom | Possible Cause | Fix at the Right Layer |
 | --- | --- | --- |
-| Tiếng Việt thành ký tự lạ | Producer/consumer dùng charset khác nhau hoặc decode theo charset mặc định | Chốt UTF-8, kiểm tra byte, dùng charset rõ ràng ở mọi client |
-| `JsonParseException` ngay byte đầu | Body thực ra là binary/GZIP hoặc JSON không hợp lệ | Kiểm tra `contentType`, `contentEncoding`, dump byte an toàn, dùng đúng decoder |
-| Parse JSON được nhưng `ClassCastException` | Field khác kiểu hoặc DTO/converter không phù hợp | Thống nhất schema, kiểm tra version và mapping |
-| Chỉ consumer cũ lỗi sau khi release publisher | Publisher thay đổi schema không tương thích | Consumer-first rollout, hỗ trợ hai phiên bản, migration event/queue |
-| Message vào DLQ liên tục | Reject do lỗi format hoặc validate | Xem lý do DLQ, test body/metadata, sửa producer/consumer rồi replay có kiểm soát |
-| JSON lớn làm consumer hết bộ nhớ | Payload quá lớn hoặc nén có tỉ lệ giãn nở cao | Giới hạn kích thước trước/sau giải nén, tách payload lớn sang storage, gửi tham chiếu |
-| Message duplicate sau retry | Consumer đã commit nhưng ACK mất hoặc publisher retry khi thiếu confirm | Sử dụng `eventId` ổn định, consumer idempotent, outbox/inbox |
-| Đổi `contentType` nhưng dữ liệu vẫn cũ | Chỉ sửa property, không serialize lại body | Sửa serializer/codec thực tế và cập nhật contract |
+| Vietnamese text turns into garbled characters | Producer/consumer use different charsets or decode with default charset | Standardize on UTF-8, inspect bytes, specify explicit charset in all clients |
+| `JsonParseException` on the very first byte | Body is actually binary/GZIP or invalid JSON | Check `contentType`, `contentEncoding`, safely dump bytes, use right decoder |
+| JSON parses but throws `ClassCastException` | Field has different type or mismatched DTO/converter | Align schema, verify version and type mapping |
+| Only old consumers fail after a publisher release | Publisher made a breaking schema change | Consumer-first rollout, support two versions, migrate events/queues |
+| Messages continuously enter DLQ | Rejected due to format or validation failure | Inspect DLQ reason, test body/metadata, fix producer/consumer, replay safely |
+| Large JSON causes consumer OOM | Oversized payload or high compression expansion ratio | Bound compressed/decompressed size, offload large payloads to storage, send reference |
+| Duplicate messages after retry | Consumer committed before ACK was lost, or publisher retried after missing confirm | Use stable `eventId`, idempotent consumer, outbox/inbox |
+| Changed `contentType` yet data remains old | Only changed property without re-serializing body | Fix actual serializer/codec and update contract |
 
-## 12. Bài tập tư duy và câu hỏi tự kiểm tra
+## 12. Thought Exercises and Self-Check Questions
 
-**Tình huống A — Định tuyến đúng, deserialize lỗi:** Order Service publish vào exchange `orders.events`, queue `billing.orders` nhận message. Management cho thấy `contentType=application/json`, nhưng body bắt đầu bằng byte của gzip. Bạn sẽ kiểm tra/sửa gì ở publisher và consumer? Có nên requeue vô hạn không?
+**Scenario A — Routed properly, deserialization failed:** Order Service publishes to `orders.events`, and queue `billing.orders` receives the message. Management shows `contentType=application/json`, yet the body begins with gzip bytes. What will you check/fix on the publisher and consumer? Should it be requeued indefinitely?
 
-**Tình huống B — JSON đúng nhưng tiền sai:** Hai service cùng parse JSON UTF-8, nhưng `total=259900` được hiểu lần lượt là đồng và đơn vị nhỏ nhất khác. Thuộc tính `contentType` có phát hiện được sai lệch này không? Hợp đồng dữ liệu cần thêm gì?
+**Scenario B — Valid JSON, wrong money:** Two services both parse UTF-8 JSON, yet `total=259900` is interpreted as VND by one and a different minor unit by the other. Does `contentType` catch this mismatch? What should the data contract add?
 
-**Tình huống C — Rolling deployment:** Publisher bắt đầu gửi `schemaVersion=2` với field bắt buộc mới, còn consumer phiên bản cũ chưa được nâng cấp. Thiết kế rollout và xử lý backlog như thế nào để tránh mất hoặc xử lý sai message?
+**Scenario C — Rolling deployment:** The publisher starts sending `schemaVersion=2` with a new required field while old consumers are not yet upgraded. How do you design the rollout and backlog handling to avoid losing or misprocessing messages?
 
-**Tình huống D — Consumer dùng converter mặc định:** Publisher Java tạo `byte[]` Protobuf nhưng vẫn gán `contentType=application/json`. Spring `@RabbitListener` nhận DTO và báo lỗi. Phải sửa body, metadata hay converter? Tại sao chỉ đổi property thành JSON không giải quyết được?
+**Scenario D — Consumer using default converter:** A Java publisher creates Protobuf `byte[]` yet still sets `contentType=application/json`. Spring `@RabbitListener` expects a DTO and fails. Must you fix the body, metadata, or converter? Why won't merely changing the property to JSON solve it?
 
-**Câu hỏi nhanh:**
+**Quick questions:**
 
-1. `contentType` và `contentEncoding` nằm ở basic properties hay trong body? Broker có tự validate JSON từ hai trường này không?
-2. Sự khác nhau giữa mã hóa ký tự UTF-8 và nén GZIP là gì? Nếu cùng cần dùng cả hai, bạn sẽ viết contract như thế nào?
-3. Vì sao dùng `new String(bytes)` có thể gây lỗi khi publisher và consumer chạy trên môi trường khác nhau?
-4. Khi nào dùng `RabbitTemplate.send(...)` thay vì `convertAndSend(...)` để kiểm soát metadata?
-5. Tại sao không nên retry ngay mãi với JSON sai schema? Cần chuẩn bị DLQ và khả năng replay như thế nào?
-6. Publisher confirm thành công có bảo đảm `@RabbitListener` parse được JSON và commit database không?
+1. Do `contentType` and `contentEncoding` reside in basic properties or in the body? Does the broker automatically validate JSON based on these two fields?
+2. What is the difference between UTF-8 character encoding and GZIP compression? If both are needed, how would you write the contract?
+3. Why can `new String(bytes)` fail when publisher and consumer run in different environments?
+4. When should you use `RabbitTemplate.send(...)` instead of `convertAndSend(...)` to control metadata?
+5. Why shouldn't schema-invalid JSON be retried immediately forever? How should DLQ and replay capability be prepared?
+6. Does a successful publisher confirm guarantee `@RabbitListener` can parse the JSON and commit to the database?
 
-## 13. Ghi nhớ và nguyên tắc triển khai
+## 13. Key Takeaways and Implementation Principles
 
-**`contentType` nói body thuộc dạng dữ liệu nào; `contentEncoding` mô tả cách biểu diễn/giải mã body theo quy ước; body là những byte thực tế được publisher tạo ra.** RabbitMQ chuyển thông điệp giữa exchange, queue và consumer mà không thay bạn chuyển đổi hay kiểm chứng ý nghĩa nghiệp vụ của payload. Để các dịch vụ Java/Spring AMQP tương tác bền vững, hãy chốt một contract có format, charset, compression, schema version, định danh và quy tắc lỗi rõ ràng; kiểm tra ngay tại consumer; xử lý sai định dạng bằng DLQ/cách ly phù hợp và dùng publisher confirm, acknowledgement, retry có giới hạn cùng idempotency cho các tình huống giao nhận bất đồng bộ.
+**`contentType` states what kind of data the body holds; `contentEncoding` describes how the body is represented/decoded by convention; the body is the actual bytes produced by the publisher.** RabbitMQ moves messages across exchanges, queues, and consumers without converting or validating business meaning on your behalf. For Java/Spring AMQP services to interoperate reliably, lock down a contract specifying format, charset, compression, schema version, identifiers, and error rules; validate immediately at the consumer; handle malformed data with appropriate DLQs/quarantine; and combine publisher confirms, acknowledgements, bounded retries, and idempotency for asynchronous delivery guarantees.

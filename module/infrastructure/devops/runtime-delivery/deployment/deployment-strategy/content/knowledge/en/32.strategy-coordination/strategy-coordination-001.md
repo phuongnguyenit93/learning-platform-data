@@ -1,15 +1,15 @@
-# Kết hợp Blue-Green với Canary trước khi chuyển toàn bộ lưu lượng
+# Combining Blue-Green with Canary Before Full Traffic Cutover
 
-> **Phạm vi bài học:** Phối hợp chiến lược triển khai trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn dùng Blue-Green để chuẩn bị hai môi trường độc lập và dùng Canary để chuyển traffic từng phần sang môi trường Green trước khi cutover hoàn toàn. Người học thực hành chuẩn bị candidate, kiểm tra riêng, định tuyến theo tỷ lệ, quan sát health/business metrics, tăng traffic theo gate, giữ Blue làm đường quay lui và xử lý rollback/roll-forward an toàn trên Kubernetes hoặc cloud.
+> **Lesson scope:** Deployment strategy coordination in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson guides using Blue-Green to prepare two independent environments and using Canary to shift traffic incrementally to the Green environment before a full cutover. Learners practice preparing a candidate, running isolated checks, routing by percentage, observing health/business metrics, ramping traffic by gates, keeping Blue as a fallback path, and executing safe rollback/roll-forward on Kubernetes or cloud.
 
-## 1. Vì sao kết hợp Blue-Green với Canary?
+## 1. Why combine Blue-Green with Canary?
 
-Blue-Green và Canary giải quyết hai khía cạnh khác nhau của một lần phát hành:
+Blue-Green and Canary solve two different aspects of a release:
 
-- **Blue-Green** tổ chức hai môi trường hoặc hai pool có thể phục vụ cùng một ứng dụng. Blue là bản ổn định hiện tại; Green là bản mới được chuẩn bị song song.
-- **Canary** quy định cách đưa bản mới tiếp xúc với production traffic theo từng bước nhỏ, quan sát kết quả rồi mới tăng tỷ lệ.
+- **Blue-Green** organizes two environments or two pools capable of serving the same application. Blue is the current stable version; Green is the new version prepared in parallel.
+- **Canary** defines how to expose the new version to production traffic in small steps, observe the results, and only then increase the percentage.
 
-Khi kết hợp, Green được triển khai và kiểm tra trước trong khi Blue tiếp tục phục vụ. Sau đó routing layer gửi một tỷ lệ nhỏ request đến Green, ví dụ 5%. Nếu các gate đạt, tỷ lệ tăng dần 10%, 25%, 50% và cuối cùng 100%. Blue vẫn được giữ trong rollback window để có thể nhận lại traffic nếu Green phát sinh regression.
+When combined, Green is deployed and tested first while Blue continues serving. Then the routing layer sends a small percentage of requests to Green, for example 5%. If the gates pass, the percentage increases gradually to 10%, 25%, 50%, and finally 100%. Blue is still retained during the rollback window so it can receive traffic again if Green exhibits a regression.
 
 ~~~text
                     Production traffic
@@ -33,59 +33,59 @@ Khi kết hợp, Green được triển khai và kiểm tra trước trong khi B
                   Hold / Promote / Roll back
 ~~~
 
-Kết hợp hai chiến lược giúp giảm blast radius trong giai đoạn đầu, đồng thời giữ sẵn một môi trường ổn định để failback. Đổi lại, tổ chức phải vận hành hai pool song song, quản lý routing có chủ đích và bảo đảm dữ liệu tương thích giữa các phiên bản.
+Combining both strategies reduces the blast radius in the initial phase while keeping a stable environment ready for failback. In return, the organization must operate two pools in parallel, manage routing intentionally, and ensure data compatibility between versions.
 
-## 2. Phân biệt topology Blue-Green và policy Canary
+## 2. Distinguishing Blue-Green topology and Canary policy
 
-Không nên coi Blue-Green và Canary là hai tên gọi cho cùng một kỹ thuật.
+Blue-Green and Canary should not be treated as two names for the same technique.
 
-| Khía cạnh | Blue-Green | Canary |
+| Aspect | Blue-Green | Canary |
 | --- | --- | --- |
-| Câu hỏi chính | Có những môi trường nào sẵn sàng phục vụ? | Bản mới nhận bao nhiêu traffic và tăng khi nào? |
-| Thành phần | Blue pool và Green pool | Stable và candidate traffic share |
-| Thời điểm kiểm thử | Green có thể được test riêng trước production traffic | Candidate được quan sát khi nhận một phần traffic |
-| Routing | Cutover giữa hai pool | Weighted routing theo từng nấc |
-| Rollback | Route về pool Blue còn giữ lại | Giảm candidate weight về 0 hoặc mức an toàn |
-| Chi phí | Có thể cần hai môi trường cùng tồn tại | Phụ thuộc cách bố trí candidate và capacity |
-| Rủi ro chính | Hai môi trường không tương thích state/config | Candidate sample nhỏ hoặc routing không đại diện |
+| Primary question | Which environments are ready to serve? | How much traffic does the new version receive, and when does it increase? |
+| Components | Blue pool and Green pool | Stable and candidate traffic share |
+| Testing timing | Green can be tested separately before production traffic | Candidate is observed while receiving a portion of traffic |
+| Routing | Cutover between two pools | Stepwise weighted routing |
+| Rollback | Route back to the retained Blue pool | Reduce candidate weight to 0 or a safe level |
+| Cost | May require two environments coexisting | Depends on candidate placement and capacity |
+| Primary risk | Two environments incompatible in state/config | Small candidate sample or unrepresentative routing |
 
-Blue-Green có thể dùng cutover một lần từ Blue sang Green. Canary có thể dùng cùng một pool và routing policy mà không cần hai môi trường đầy đủ. Khi kết hợp, Blue-Green cung cấp hai pool; Canary là cách chuyển traffic từ Blue sang Green.
+Blue-Green can use a single cutover from Blue to Green. Canary can use the same pool and a routing policy without needing two full environments. When combined, Blue-Green provides the two pools; Canary is the method for shifting traffic from Blue to Green.
 
-Để đặt lựa chọn này trong toàn bộ nhóm chiến lược triển khai:
+To place this choice within the full set of deployment strategies:
 
-| Chiến lược | Downtime | Tài nguyên | Blast radius và rollback |
+| Strategy | Downtime | Resources | Blast radius and rollback |
 | --- | --- | --- | --- |
-| Recreate | Có thể có downtime trong lúc thay toàn bộ instance | Thấp hơn vì không cần giữ hai pool ứng dụng | Đơn giản nhưng thời gian phục hồi phụ thuộc khởi động lại; rollback có thể cần triển khai lại bản cũ |
-| Rolling Update | Thường giảm downtime nếu còn đủ replica healthy | Cần surge/headroom trong lúc hai version cùng tồn tại | Thay theo batch; rollback qua rollout revision, cần mixed-version compatibility |
-| Blue-Green cutover | Thấp nếu Green đã sẵn sàng và routing chuyển nhanh | Cao hơn do chuẩn bị hai môi trường | Cutover nhanh, Blue có thể giữ làm failback target; blast radius lớn hơn nếu chuyển 100% ngay |
-| Blue-Green + Canary | Giảm rủi ro ban đầu bằng cách tăng traffic từng nấc | Cao do hai pool và thời gian overlap/rollback | Candidate chỉ nhận một phần traffic lúc đầu; cần routing, metrics và rollback window rõ |
+| Recreate | May incur downtime while replacing all instances | Lower because two application pools are not kept | Simple, but recovery time depends on restart; rollback may require redeploying the old version |
+| Rolling Update | Often reduces downtime if enough healthy replicas remain | Requires surge/headroom while two versions coexist | Replaced in batches; rollback via rollout revision, requires mixed-version compatibility |
+| Blue-Green cutover | Low if Green is ready and routing switches quickly | Higher due to preparing two environments | Fast cutover, Blue can be kept as a failback target; larger blast radius if switching 100% immediately |
+| Blue-Green + Canary | Reduces initial risk by increasing traffic in increments | High due to two pools and overlap/rollback window | Candidate receives only a portion of traffic initially; requires clear routing, metrics, and rollback window |
 
-### 2.1. Trình tự khái niệm
+### 2.1. Conceptual sequence
 
-1. Blue tiếp tục nhận toàn bộ traffic.
-2. Provision Green từ artifact/config mới.
-3. Kiểm tra Green qua private route, tagged URL hoặc test endpoint.
-4. Chuyển một phần traffic production sang Green.
-5. Quan sát và tăng weight theo quality gate.
-6. Chuyển 100% traffic sang Green.
-7. Giữ Blue trong rollback window.
-8. Retire Blue khi điều kiện kết thúc đã đạt.
+1. Blue continues receiving all traffic.
+2. Provision Green from the new artifact/config.
+3. Verify Green via a private route, tagged URL, or test endpoint.
+4. Shift a portion of production traffic to Green.
+5. Observe and increase weight according to quality gates.
+6. Shift 100% of traffic to Green.
+7. Keep Blue during the rollback window.
+8. Retire Blue when completion criteria are met.
 
-### 2.2. Khi nào không cần kết hợp?
+### 2.2. When is combining not necessary?
 
-Nếu release rất nhỏ, ít rủi ro và rollback đơn giản, một Rolling Update hoặc Blue-Green cutover có thể đủ. Nếu không thể duy trì hai pool do chi phí/capacity, có thể dùng Canary trên một fleet với surge capacity hoặc routing theo version. Chọn phương án theo availability, blast radius, dữ liệu, RTO và năng lực quan sát.
+If a release is very small, low-risk, and easy to roll back, a Rolling Update or Blue-Green cutover may suffice. If two pools cannot be maintained due to cost/capacity, Canary on a single fleet with surge capacity or version-based routing can be used. Choose the approach based on availability, blast radius, data, RTO, and observability capabilities.
 
-## 3. Mô hình hai môi trường và luồng traffic
+## 3. Dual-environment model and traffic flow
 
-Một thiết kế cơ bản có các thành phần:
+A basic design has the following components:
 
-- **Blue:** phiên bản đang phục vụ, có health và baseline metrics.
-- **Green:** candidate được provision từ artifact bất biến.
-- **Routing layer:** Load Balancer, API Gateway, service mesh hoặc edge proxy.
-- **Release controller/pipeline:** đặt traffic weight và kiểm tra gate.
-- **Observability:** phân biệt request do Blue và Green xử lý.
-- **Shared state:** database, cache, queue, object storage và external services.
-- **Rollback plan:** điều kiện đưa traffic về Blue và cách xử lý state đã phát sinh.
+- **Blue:** currently serving version, with health and baseline metrics.
+- **Green:** candidate provisioned from an immutable artifact.
+- **Routing layer:** Load Balancer, API Gateway, service mesh, or edge proxy.
+- **Release controller/pipeline:** sets traffic weight and checks gates.
+- **Observability:** distinguishes requests handled by Blue versus Green.
+- **Shared state:** database, cache, queue, object storage, and external services.
+- **Rollback plan:** conditions for returning traffic to Blue and how to handle generated state.
 
 ~~~text
                          Release pipeline
@@ -109,59 +109,59 @@ Client ---> Gateway / Load Balancer <--- Metrics
            Events / audit / side effects
 ~~~
 
-Hai pool có thể dùng chung database hoặc dùng state riêng với replication. Dùng chung giúp tránh nhân đôi stateful infrastructure nhưng đòi hỏi schema/event compatibility. Tách riêng tăng isolation nhưng tạo thêm vấn đề đồng bộ, consistency, write ownership và chi phí.
+The two pools can share a database or use separate state with replication. Sharing avoids duplicating stateful infrastructure but requires schema/event compatibility. Separating increases isolation but introduces synchronization, consistency, write ownership, and cost challenges.
 
-### 3.1. Xác định ownership của từng thành phần
+### 3.1. Define ownership for each component
 
-Trước release, ghi rõ:
+Before release, document clearly:
 
-- Ai quản lý Blue/Green resource?
-- Routing weight được điều khiển ở gateway, service mesh hay provider?
-- Pipeline nào có quyền thay weight?
-- Database migration do job riêng hay application startup thực hiện?
-- Worker/queue consumer nào đang active?
-- Ai có quyền quyết định promote, hold hoặc rollback?
-- Ai xác nhận đủ điều kiện retire Blue?
+- Who manages Blue/Green resources?
+- Is routing weight controlled at the gateway, service mesh, or provider?
+- Which pipeline has permission to change weight?
+- Is database migration executed by a separate job or at application startup?
+- Which workers/queue consumers are active?
+- Who has authority to decide promote, hold, or roll back?
+- Who confirms the conditions to retire Blue are met?
 
-Không để hai pipeline hoặc operator cùng thay traffic weight của một service mà không có concurrency control.
+Do not allow two pipelines or operators to change the traffic weight of the same service concurrently without concurrency control.
 
-## 4. Quy trình release kết hợp từ đầu đến cuối
+## 4. End-to-end combined release process
 
-Một release thường chia thành các giai đoạn:
+A release is typically divided into phases:
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-- Khóa commit và build artifact.
-- Scan/test, ghi image digest hoặc package checksum.
-- Chuẩn bị config revision và secret reference.
-- Kiểm tra schema, event và cache compatibility.
-- Xác định traffic steps, sample size, observation window và stop conditions.
-- Xác nhận capacity, quota và rollback target.
+- Lock the commit and build the artifact.
+- Scan/test, record the image digest or package checksum.
+- Prepare config revisions and secret references.
+- Verify schema, event, and cache compatibility.
+- Define traffic steps, sample size, observation window, and stop conditions.
+- Confirm capacity, quota, and rollback target.
 
-### Giai đoạn B — Tạo Green
+### Phase B — Create Green
 
-- Provision pool Green.
-- Bootstrap runtime và agent.
-- Deploy đúng artifact digest.
-- Chạy preflight, readiness và warm-up.
-- Kiểm tra dependency và synthetic transaction an toàn.
-- Xác nhận Green có thể nhận traffic dự kiến.
+- Provision the Green pool.
+- Bootstrap runtime and agents.
+- Deploy the exact artifact digest.
+- Run preflight, readiness, and warm-up.
+- Verify dependencies and safe synthetic transactions.
+- Confirm Green can handle the expected traffic.
 
-### Giai đoạn C — Canary
+### Phase C — Canary
 
-- Đặt weight ban đầu nhỏ.
-- Theo dõi candidate so với Blue.
-- Giữ tỷ lệ nếu thiếu thời gian hoặc sample.
-- Tăng weight khi operational và business gates đạt.
-- Dừng ngay khi safety guardrail fail.
+- Set a small initial weight.
+- Monitor candidate compared to Blue.
+- Hold the percentage if time or sample size is insufficient.
+- Increase weight when operational and business gates pass.
+- Stop immediately when a safety guardrail fails.
 
-### Giai đoạn D — Cutover và giữ rollback
+### Phase D — Cutover and rollback retention
 
-- Đặt Green 100%, Blue 0% traffic mới.
-- Chờ connection/request cũ drain theo policy.
-- Xác minh request mới đi vào Green.
-- Giữ Blue theo rollback window.
-- Chỉ retire Blue sau khi đủ evidence và approval.
+- Set Green to 100%, Blue to 0% for new traffic.
+- Wait for old connections/requests to drain per policy.
+- Verify new requests are routed to Green.
+- Keep Blue for the duration of the rollback window.
+- Retire Blue only after sufficient evidence and approval.
 
 ~~~text
 Build / scan / approve
@@ -196,36 +196,36 @@ Blue 100% / Green 0%       Increase weight
                          Retire after window
 ~~~
 
-Các tỷ lệ chỉ là ví dụ. Một service thanh toán có thể cần bước nhỏ và gate nghiêm ngặt; một service ít state có thể tăng nhanh hơn sau khi có đủ bằng chứng.
+Percentages are illustrative examples. A payment service may require smaller steps and stricter gates; a mostly stateless service may ramp faster once sufficient evidence is gathered.
 
-## 5. Chọn traffic routing layer
+## 5. Choosing the traffic routing layer
 
-Traffic có thể được chia ở nhiều lớp. Phải xác định chính xác lớp nào đang quyết định request đi vào Blue hay Green.
+Traffic can be split at multiple layers. You must identify the exact layer deciding whether a request goes to Blue or Green.
 
-| Lớp | Cách triển khai | Điều cần kiểm tra |
+| Layer | Implementation | What to verify |
 | --- | --- | --- |
-| Cloud Load Balancer | Weighted target groups/backends | Weight semantics, health check, connection draining |
-| API Gateway | Stage/route canary hoặc integration weight | Tỷ lệ request, retry, auth và cache |
-| Service mesh | Weighted route giữa subset/version | Sidecar, subset labels, mTLS và telemetry |
-| Kubernetes Gateway/Ingress | Controller-specific traffic policy | Tính năng phụ thuộc implementation |
-| DNS | Weighted records | DNS cache/TTL, resolver behavior, không phù hợp cutover tức thì |
-| Application router | Header/cookie/cohort routing | Session affinity, trust boundary và fallback |
+| Cloud Load Balancer | Weighted target groups/backends | Weight semantics, health checks, connection draining |
+| API Gateway | Stage/route canary or integration weight | Request ratio, retries, auth, and caching |
+| Service mesh | Weighted route between subsets/versions | Sidecar, subset labels, mTLS, and telemetry |
+| Kubernetes Gateway/Ingress | Controller-specific traffic policy | Capabilities depend on implementation |
+| DNS | Weighted records | DNS cache/TTL, resolver behavior; unsuitable for instant cutover |
+| Application router | Header/cookie/cohort routing | Session affinity, trust boundary, and fallback |
 
-Không giả định Kubernetes Service tiêu chuẩn tự hỗ trợ weighted traffic giữa hai Deployment. Service selector thông thường chọn tập Pod theo label; chia tỷ lệ theo version cần controller/gateway/service mesh hỗ trợ hoặc một routing layer riêng.
+Do not assume a standard Kubernetes Service natively supports weighted traffic between two Deployments. A standard Service selector matches a set of Pods by label; splitting traffic by version requires controller/gateway/service mesh support or a separate routing layer.
 
-### 5.1. Chọn một lớp điều khiển chính
+### 5.1. Choose a primary control layer
 
-Nếu API Gateway chia 10% traffic sang Green và service mesh bên trong lại chia 10% sang một subset khác, tỷ lệ thực tế có thể không như người vận hành tưởng. Vẽ toàn bộ đường đi và ghi weight tại từng lớp.
+If the API Gateway splits 10% of traffic to Green and the internal service mesh splits another 10% to a different subset, the actual ratio may not be what operators expect. Diagram the full path and record weights at each layer.
 
-### 5.2. Routing theo request hay connection?
+### 5.2. Request-based or connection-based routing?
 
-Một số hệ thống áp dụng weight cho mỗi HTTP request; một số quyết định ở cấp connection, session hoặc backend selection. Với WebSocket, gRPC stream và long-lived connection, thay weight có thể chỉ ảnh hưởng kết nối mới. Cần drain connection cũ và kiểm tra thời gian propagation trước khi đánh giá traffic split.
+Some systems apply weights per HTTP request; others decide at the connection, session, or backend selection level. For WebSocket, gRPC streams, and long-lived connections, changing weight may only affect new connections. Drain old connections and check propagation time before evaluating the traffic split.
 
-## 6. Ví dụ weighted routing trên Kubernetes với Istio
+## 6. Weighted routing example on Kubernetes with Istio
 
-Ví dụ dưới đây giả định cluster đã cài Istio, workload có sidecar phù hợp và một Kubernetes Service chung tên checkout chọn Pod của cả Blue và Green. Label track phân biệt hai subset.
+The example below assumes the cluster has Istio installed, workloads have appropriate sidecars, and a shared Kubernetes Service named `checkout` selects Pods from both Blue and Green. The `track` label distinguishes the two subsets.
 
-DestinationRule khai báo hai subset:
+DestinationRule declares the two subsets:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1beta1
@@ -244,7 +244,7 @@ spec:
         track: green
 ~~~
 
-VirtualService bắt đầu với Blue 95% và Green 5%:
+VirtualService starts with Blue 95% and Green 5%:
 
 ~~~yaml
 apiVersion: networking.istio.io/v1beta1
@@ -273,120 +273,120 @@ spec:
           weight: 5
 ~~~
 
-Pod template của Deployment Blue cần label track: blue; Green cần track: green. Kubernetes Service chọn cả hai pool bằng label app: checkout. Istio dùng DestinationRule subset để chọn version. Cấu hình Gateway, host, port, namespace và mTLS phải khớp với cluster thực tế.
+The Pod template of the Blue Deployment needs label `track: blue`; Green needs `track: green`. The Kubernetes Service selects both pools using label `app: checkout`. Istio uses DestinationRule subsets to select the version. Gateway, host, port, namespace, and mTLS configuration must match the actual cluster.
 
-### 6.1. Tăng weight
+### 6.1. Increasing weight
 
-Khi gate đạt, cập nhật VirtualService theo các nấc:
+When gates pass, update the VirtualService in increments:
 
-| Giai đoạn | Blue | Green |
+| Phase | Blue | Green |
 | --- | ---: | ---: |
-| Candidate test riêng | 100% | 0% |
+| Isolated candidate testing | 100% | 0% |
 | Canary 1 | 95% | 5% |
 | Canary 2 | 90% | 10% |
 | Canary 3 | 75% | 25% |
 | Canary 4 | 50% | 50% |
 | Cutover | 0% | 100% |
 
-Mỗi lần cập nhật cần đọc lại trạng thái routing đã được controller áp dụng và đối chiếu request thực tế theo version. Không chỉ dựa vào file YAML đã commit.
+After each update, read back the routing state applied by the controller and verify actual requests per version. Do not rely solely on the committed YAML file.
 
-### 6.2. Giới hạn của ví dụ
+### 6.2. Limitations of the example
 
-Istio là một lựa chọn minh họa. Nếu dùng Gateway API, Ingress controller, cloud load balancer hoặc service mesh khác, cấu hình và semantics có thể khác. Cần kiểm tra tài liệu của implementation và test routing behavior trước production. Kubernetes Service không tự hiểu các weight trên.
+Istio is one illustrative option. If using Gateway API, an Ingress controller, a cloud load balancer, or another service mesh, configuration and semantics may differ. Check the implementation documentation and test routing behavior before production. A Kubernetes Service does not natively understand the weights above.
 
-## 7. Chuẩn bị Green trước khi nhận production traffic
+## 7. Preparing Green before receiving production traffic
 
-Green phải được triển khai như một candidate có thể kiểm chứng độc lập:
+Green must be deployed as an independently verifiable candidate:
 
-- Artifact digest/version đúng với release record.
-- Config và secret reference đúng environment.
-- IAM/workload identity chỉ có quyền cần thiết.
-- Network, DNS, TLS và dependency hoạt động.
-- Database/event/cache contract tương thích với Blue.
-- Startup, readiness và warm-up hoàn tất.
-- Synthetic test không gây side effect thật đạt.
-- Metrics/logs/traces có release và track metadata.
-- Capacity đủ cho traffic sẽ nhận ở nấc tiếp theo.
+- Artifact digest/version matches the release record.
+- Config and secret references match the environment.
+- IAM/workload identity has only necessary permissions.
+- Network, DNS, TLS, and dependencies work properly.
+- Database/event/cache contracts are compatible with Blue.
+- Startup, readiness, and warm-up are complete.
+- Synthetic tests without real side effects pass.
+- Metrics/logs/traces include release and track metadata.
+- Capacity is sufficient for the traffic expected in the next step.
 
-Không đưa Green vào routing chỉ vì process đã mở port. Readiness cần phản ánh khả năng phục vụ request thật.
+Do not place Green into routing merely because the process opened a port. Readiness must reflect the ability to serve real requests.
 
-### 7.1. Kiểm tra candidate bằng private route
+### 7.1. Testing the candidate via a private route
 
-Trước production canary, có thể dùng internal hostname, tagged revision URL hoặc route chỉ dành cho test. Chạy smoke test qua cùng network path và auth policy mà production sẽ dùng, nhưng không để test request tạo đơn hàng/payment thật.
+Before production canary, you can use an internal hostname, tagged revision URL, or test-only route. Run smoke tests across the same network path and auth policy that production will use, but do not allow test requests to create real orders or payments.
 
-### 7.2. Warm-up và cold start
+### 7.2. Warm-up and cold start
 
-Nếu Green scale từ zero hoặc vừa tạo, request đầu có thể chậm do image pull, runtime initialization, cache và connection pool. Warm-up trước canary hoặc giữ một mức min capacity phù hợp. Tính cả chi phí warm instance và quota.
+If Green scales from zero or was just created, initial requests may be slow due to image pull, runtime initialization, caches, and connection pools. Warm up before canary or maintain an appropriate minimum capacity. Account for warm instance cost and quota.
 
-## 8. Chọn traffic steps và observation window
+## 8. Choosing traffic steps and observation windows
 
-Tỷ lệ traffic nhỏ giảm blast radius nhưng sample tích lũy chậm. Tỷ lệ lớn thu thập bằng chứng nhanh hơn nhưng tăng impact nếu candidate lỗi.
+Small traffic percentages reduce blast radius, but samples accumulate slowly. Larger percentages gather evidence faster but increase impact if the candidate fails.
 
-Ví dụ service nhận 10.000 request mỗi giờ:
+Example of a service receiving 10,000 requests per hour:
 
-| Green weight | Request kỳ vọng mỗi giờ |
+| Green weight | Expected requests per hour |
 | ---: | ---: |
 | 1% | 100 |
 | 5% | 500 |
-| 10% | 1.000 |
-| 25% | 2.500 |
-| 50% | 5.000 |
+| 10% | 1,000 |
+| 25% | 2,500 |
+| 50% | 5,000 |
 
-Đây là kỳ vọng, không phải số request chính xác. Traffic thay đổi theo route, region, giờ cao điểm và connection reuse.
+These are expectations, not exact request counts. Traffic varies by route, region, peak hours, and connection reuse.
 
-### 8.1. Hai điều kiện trước khi promote
+### 8.1. Two conditions before promoting
 
-- **Minimum observation time:** đủ thời gian bao phủ startup, cache warm-up, traffic peak, batch/cron hoặc hành trình nghiệp vụ cần kiểm tra.
-- **Minimum sample size:** đủ số request/transaction hợp lệ để đánh giá error, latency và business outcome.
+- **Minimum observation time:** long enough to cover startup, cache warm-up, traffic peaks, batch/cron jobs, or business journeys that must be verified.
+- **Minimum sample size:** enough valid requests/transactions to evaluate errors, latency, and business outcomes.
 
-Không promote chỉ vì đã chờ đủ 10 phút nếu Green mới nhận 15 request. Không promote chỉ vì sample lớn nếu chưa qua chu kỳ batch cần thiết.
+Do not promote simply because 10 minutes have passed if Green has only received 15 requests. Do not promote simply because the sample is large if the required batch cycle has not yet occurred.
 
-### 8.2. Chọn bước theo mức rủi ro
+### 8.2. Choosing steps by risk level
 
-- Thay đổi stateless, ít behavior change: có thể dùng bước lớn hơn sau preflight.
-- Auth/payment/data path: bắt đầu nhỏ, guardrail nghiêm ngặt.
-- Traffic thấp: giữ canary lâu hơn hoặc dùng synthetic/load test bổ sung.
-- Request nặng: đánh giá concurrency và downstream load, không chỉ tỷ lệ request.
-- Multi-region: có thể canary theo cell/region rồi mới mở rộng.
+- Stateless changes with minimal behavior change: larger steps may be used after preflight.
+- Auth/payment/data path: start small with strict guardrails.
+- Low traffic: hold canary longer or supplement with synthetic/load tests.
+- Heavy requests: evaluate concurrency and downstream load, not just request percentage.
+- Multi-region: can canary per cell/region before expanding further.
 
-### 8.3. Không có sample không có nghĩa là không có lỗi
+### 8.3. Zero samples does not mean zero errors
 
-Nếu Green chưa nhận request, metric error bằng 0 không phải bằng chứng PASS. Trạng thái cần là no-data/inconclusive. Giữ weight, tạo traffic test phù hợp hoặc chờ sample đủ.
+If Green has not received requests, an error metric of 0 is not a PASS. The status must be no-data/inconclusive. Hold the weight, generate appropriate test traffic, or wait for sufficient samples.
 
-## 9. Quality gate so sánh Green với Blue
+## 9. Quality gates comparing Green to Blue
 
-Đặt gate trước khi release để tránh quyết định theo cảm tính.
+Define gates before release to avoid subjective decisions.
 
-| Tín hiệu | Cách so sánh | Hành động khi regression |
+| Signal | Comparison method | Action on regression |
 | --- | --- | --- |
-| HTTP 5xx/error ratio | Green so với Blue và baseline | Hold hoặc đưa Green về 0% |
-| p95/p99 latency | Cùng route, region và time window | Dừng tăng weight |
-| Timeout/retry | Theo version và dependency | Điều tra retry amplification |
-| CPU/memory/concurrency | Theo từng pool | Scale hoặc giảm traffic |
-| Database errors/pool | Theo version và tổng DB load | Dừng nếu ảnh hưởng dependency |
-| Queue lag/DLQ | Theo consumer version | Pause consumer hoặc rollback theo contract |
-| Authentication/authorization | Theo route và version | Stop ngay nếu có bypass |
-| Business success | Checkout/order/payment outcome | Stop nếu invariant bị vi phạm |
-| Duplicate side effect | Order, payment, reservation, event | Stop ngay và đối soát |
-| Security signal | Detection/advisory relevant | Escalate theo incident policy |
+| HTTP 5xx/error ratio | Green vs. Blue and baseline | Hold or set Green to 0% |
+| p95/p99 latency | Same route, region, and time window | Stop increasing weight |
+| Timeout/retry | By version and dependency | Investigate retry amplification |
+| CPU/memory/concurrency | Per pool | Scale or reduce traffic |
+| Database errors/pool | By version and total DB load | Stop if impacting dependency |
+| Queue lag/DLQ | By consumer version | Pause consumer or roll back per contract |
+| Authentication/authorization | By route and version | Stop immediately on any bypass |
+| Business success | Checkout/order/payment outcome | Stop if invariant is violated |
+| Duplicate side effects | Order, payment, reservation, event | Stop immediately and reconcile |
+| Security signal | Relevant detection/advisory | Escalate per incident policy |
 
-### 9.1. So sánh candidate với stable cùng thời điểm
+### 9.1. Compare candidate with stable in the same time window
 
-Không so Green ở giờ thấp điểm với Blue ở giờ cao điểm. Dùng cùng time window, route, region, request mix và client type. Phân biệt thay đổi do traffic composition với regression của version.
+Do not compare Green during off-peak hours with Blue during peak hours. Use the same time window, route, region, request mix, and client type. Distinguish changes caused by traffic composition from version regressions.
 
-### 9.2. Dùng numerator và denominator
+### 9.2. Use numerator and denominator
 
-Dashboard cần hiển thị số request và số lỗi cùng tỷ lệ. 0% lỗi trên 20 request không có cùng ý nghĩa với 0% trên 20.000 request. Với business metric, dùng đúng đơn vị phân tích như order, payment intent hoặc tenant.
+Dashboards must show request counts and error counts alongside rates. 0% errors across 20 requests does not carry the same meaning as 0% across 20,000 requests. For business metrics, use the proper unit of analysis such as order, payment intent, or tenant.
 
-### 9.3. Safety guardrail có quyền dừng ngay
+### 9.3. Safety guardrails have authority to stop immediately
 
-Duplicate payment, authorization bypass, data corruption hoặc lộ dữ liệu cần dừng canary ngay. Không chờ đủ sample hoặc observation window khi đã có bằng chứng sự cố nghiêm trọng.
+Duplicate payments, authorization bypass, data corruption, or data exposure require stopping the canary immediately. Do not wait for sufficient samples or observation windows when there is evidence of a severe incident.
 
-## 10. Quan sát đúng pool và version
+## 10. Observing the right pool and version
 
-Mỗi log/metric/trace cần cho biết request được xử lý bởi Blue hay Green.
+Every log/metric/trace must indicate whether the request was handled by Blue or Green.
 
-Metadata gợi ý:
+Suggested metadata:
 
 - service;
 - release ID;
@@ -396,170 +396,170 @@ Metadata gợi ý:
 - environment;
 - region/cell;
 - route/operation;
-- tenant cohort hoặc experiment variant khi phù hợp.
+- tenant cohort or experiment variant when appropriate.
 
-Metric cần theo dõi:
+Metrics to monitor:
 
-- request count theo track;
-- error/timeout/retry;
+- request count per track;
+- errors/timeouts/retries;
 - p50/p95/p99 latency;
 - CPU/memory/network/disk;
-- active connections và concurrency;
+- active connections and concurrency;
 - database pool usage;
 - cache hit/miss;
 - queue lag/retry/DLQ;
 - business success/failure;
-- cost theo pool.
+- cost per pool.
 
-Không dùng user ID, session ID, request ID hoặc trace ID làm metric label cardinality cao. Định danh chi tiết để trong log/trace theo policy.
+Do not use user ID, session ID, request ID, or trace ID as high-cardinality metric labels. Keep detailed identifiers in logs/traces per policy.
 
-### 10.1. Tránh aggregate metric che lỗi Green
+### 10.1. Avoid aggregate metrics hiding Green errors
 
-Nếu Blue chiếm 95% traffic và ổn định, tổng error rate có thể vẫn đẹp dù Green đang lỗi nặng. Dashboard cần tách theo track và hiển thị stable/candidate song song. Cảnh báo cần dựa trên metric candidate cùng safety threshold.
+If Blue takes 95% of traffic and is stable, the overall error rate may still look good even while Green is failing heavily. Dashboards need to split by track and display stable/candidate side by side. Alerts must be based on candidate metrics alongside safety thresholds.
 
-### 10.2. Theo dõi routing thực tế
+### 10.2. Monitor actual routing
 
-Đối chiếu cấu hình weight với số request thực tế. Nếu cấu hình 5% nhưng Green nhận 20%, kiểm tra connection affinity, route rule chồng lấn, retry, traffic source và cách provider định nghĩa weight.
+Compare configured weights with actual request counts. If configured at 5% but Green receives 20%, check connection affinity, overlapping route rules, retries, traffic sources, and how the provider defines weights.
 
-## 11. Capacity planning và chi phí hai pool
+## 11. Capacity planning and dual-pool cost
 
-Blue-Green kết hợp Canary cần tính capacity cho cả hai pool. Green phải đủ sức chịu traffic ở nấc hiện tại và có kế hoạch scale đến 100% khi promote.
+Blue-Green combined with Canary requires calculating capacity for both pools. Green must be able to handle the current step's traffic and have a plan to scale to 100% upon promotion.
 
-Trước khi bắt đầu, kiểm tra:
+Before starting, verify:
 
-- Blue đang chịu tải production hiện tại.
-- Green có capacity tối thiểu để nhận canary.
-- Green có thể scale đến full traffic khi cutover.
-- Database/cache/queue chịu được tổng tải của hai version.
-- Max replicas/instances, quota và IP capacity đủ.
-- Có headroom cho retry, burst và failback.
-- Autoscaling policy không tạo cold-start/scale lag vượt RTO.
+- Blue is handling current production load.
+- Green has minimum capacity to receive canary traffic.
+- Green can scale to full traffic at cutover.
+- Database/cache/queue can withstand the combined load of both versions.
+- Max replicas/instances, quota, and IP capacity are sufficient.
+- There is headroom for retries, bursts, and failback.
+- Autoscaling policies do not introduce cold-start/scale lag exceeding RTO.
 
-### 11.1. Không suy ra CPU từ traffic weight
+### 11.1. Do not infer CPU from traffic weight
 
-5% request không nhất thiết là 5% CPU. Green có thể xử lý route nặng hoặc tạo nhiều downstream calls hơn. Theo dõi request mix, duration, payload, concurrency và dependency amplification.
+5% of requests does not necessarily mean 5% CPU. Green may handle heavier routes or generate more downstream calls. Monitor request mix, duration, payload, concurrency, and dependency amplification.
 
-### 11.2. Blue sau cutover
+### 11.2. Blue after cutover
 
-Sau khi Green đạt 100%, Blue có thể:
+After Green reaches 100%, Blue can be kept as:
 
-- **Hot reserve:** giữ gần/full capacity để failback nhanh.
-- **Warm reserve:** giữ một phần capacity và chứng minh scale-up đáp ứng RTO.
-- **Cold reserve:** giữ artifact/config/data cần thiết, compute scale về 0; RTO dài hơn.
+- **Hot reserve:** maintain near/full capacity for fast failback.
+- **Warm reserve:** maintain partial capacity and prove scale-up meets RTO.
+- **Cold reserve:** retain necessary artifacts/config/data while compute scales to 0; longer RTO.
 
-Chọn theo RTO, quota, cold-start, warm-up và chi phí. Không retire Blue ngay sau cutover nếu rollback window chưa kết thúc.
+Choose based on RTO, quota, cold-start, warm-up, and cost. Do not retire Blue immediately after cutover if the rollback window has not ended.
 
-### 11.3. Tính chi phí theo giai đoạn
+### 11.3. Calculate cost by phase
 
-Chi phí tăng thêm đến từ Green trong overlap, Blue reserve sau cutover, routing, telemetry, network, database headroom và stateful dependency. Không mặc định mọi thành phần tăng gấp đôi; phân biệt shared resource và duplicated resource.
+Incremental cost comes from Green during overlap, Blue reserve after cutover, routing, telemetry, network, database headroom, and stateful dependencies. Do not assume every component doubles; distinguish shared resources from duplicated resources.
 
-## 12. Database compatibility khi hai pool cùng chạy
+## 12. Database compatibility when two pools run concurrently
 
-Trong Canary, Blue và Green cùng phục vụ request và có thể cùng đọc/ghi database. Nếu Green thay đổi schema không tương thích, việc route traffic về Blue có thể khiến phiên bản cũ lỗi.
+During Canary, both Blue and Green serve requests and may read/write the database simultaneously. If Green introduces incompatible schema changes, routing traffic back to Blue may cause the old version to fail.
 
-Dùng chiến lược Expand–Migrate–Contract:
+Use the Expand–Migrate–Contract strategy:
 
-1. **Expand:** thêm cột/bảng/index mới theo hướng backward-compatible.
-2. **Deploy compatible code:** Blue và Green đều có thể đọc trạng thái schema chuyển tiếp.
-3. **Migrate/backfill:** chuyển dữ liệu theo batch có checkpoint.
-4. **Switch behavior:** Green dùng schema/field mới sau khi đã kiểm tra.
-5. **Observe:** xác minh dữ liệu và query.
-6. **Contract:** chỉ xóa field cũ sau khi Blue không còn là rollback target và retention window kết thúc.
+1. **Expand:** add new columns/tables/indexes in a backward-compatible manner.
+2. **Deploy compatible code:** both Blue and Green can read the transitional schema state.
+3. **Migrate/backfill:** migrate data in checkpointed batches.
+4. **Switch behavior:** Green uses the new schema/fields after verification.
+5. **Observe:** verify data and queries.
+6. **Contract:** drop old fields only after Blue is no longer a rollback target and the retention window has closed.
 
-Không thực hiện destructive migration trước khi xác nhận không còn version cũ cần truy cập dữ liệu.
+Do not run destructive migrations before confirming no old version still needs to access the data.
 
-### 12.1. Blue-Green không tự tạo database isolation
+### 12.1. Blue-Green does not automatically create database isolation
 
-Hai application pool có thể cùng dùng một database. Nếu cần database riêng, phải thiết kế replication, write ownership, consistency, conflict resolution và cutover. Không giả định có thể merge hai tập write độc lập.
+Two application pools can share one database. If separate databases are needed, you must design replication, write ownership, consistency, conflict resolution, and cutover. Do not assume two independent write sets can be merged.
 
-### 12.2. Rollback ứng dụng khác rollback dữ liệu
+### 12.2. Application rollback is not data rollback
 
-Chuyển traffic về Blue không xóa record Green đã ghi. Không chạy down migration mù quáng. Đối soát data, event và external side effect trước khi quyết định compensation hoặc forward migration.
+Shifting traffic back to Blue does not delete records written by Green. Do not run down migrations blindly. Reconcile data, events, and external side effects before deciding on compensation or forward migration.
 
-## 13. Queue, background job và external side effect
+## 13. Queues, background jobs, and external side effects
 
-HTTP routing có thể đưa Green về 0% nhưng worker Green vẫn chạy queue hoặc cron job. Cần quản lý riêng:
+HTTP routing can set Green to 0%, yet Green workers may still run queues or cron jobs. Manage separately:
 
-- Consumer group và worker version.
+- Consumer groups and worker versions.
 - Event schema backward compatibility.
-- Idempotency key và inbox/deduplication.
-- Outbox event ID và replay behavior.
-- Job ownership/lease.
-- Scheduled job leader hoặc singleton lock.
-- Retry/DLQ và message visibility timeout.
-- Payment, email, webhook và provisioning side effects.
+- Idempotency keys and inbox/deduplication.
+- Outbox event IDs and replay behavior.
+- Job ownership/leases.
+- Scheduled job leader or singleton locks.
+- Retry/DLQ and message visibility timeouts.
+- Payment, email, webhook, and provisioning side effects.
 
-Nếu Blue và Green cùng consume một queue, phải xác định đây là active-active có chủ đích hay chỉ một pool được phép consume. Khi rollback, pause/drain consumer Green theo policy và bảo đảm Blue có thể đọc event đã phát sinh.
+If Blue and Green consume from the same queue, determine whether this is intentional active-active or if only one pool is allowed to consume. On rollback, pause/drain Green consumers per policy and ensure Blue can read events already emitted.
 
-### 13.1. Idempotency xuyên version
+### 13.1. Cross-version idempotency
 
-Request đầu có thể được xử lý bởi Green, retry lại đi vào Blue. Cả hai version cần dùng cùng business operation ID và idempotency store/contract. Không gắn color/version vào key theo cách khiến cùng một thao tác thành hai key khác nhau.
+An initial request may be handled by Green, while its retry goes to Blue. Both versions need to use the same business operation ID and idempotency store/contract. Do not embed color/version into keys in a way that turns the same operation into two distinct keys.
 
-### 13.2. Không rollback side effect bằng cách đổi route
+### 13.2. Do not roll back side effects by changing routes
 
-Một payment đã capture hoặc webhook đã gửi không biến mất khi Green về 0%. Reconcile với provider/consumer và dùng compensation có audit nếu cần.
+A captured payment or sent webhook does not disappear when Green goes to 0%. Reconcile with providers/consumers and use audited compensation if necessary.
 
-## 14. Session affinity và long-lived connection
+## 14. Session affinity and long-lived connections
 
-Weighted routing có thể phân phối theo request hoặc connection. Nếu user gửi nhiều request, họ có thể đi qua cả Blue và Green. Điều này ảnh hưởng:
+Weighted routing may distribute by request or by connection. If a user sends multiple requests, they may hit both Blue and Green. This affects:
 
-- Session lưu trong memory local.
-- Cache format.
-- Token/cookie schema.
-- WebSocket/gRPC stream.
-- Multipart upload và long-running request.
-- Stateful workflow nhiều bước.
+- Sessions stored in local memory.
+- Cache formats.
+- Token/cookie schemas.
+- WebSocket/gRPC streams.
+- Multipart uploads and long-running requests.
+- Multi-step stateful workflows.
 
-Ưu tiên shared session store và format backward-compatible. Nếu cần sticky routing, xác định assignment unit, TTL, failover behavior và nguy cơ phân phối không đều. Sticky session không thay thế compatibility.
+Prefer a shared session store and backward-compatible formats. If sticky routing is needed, define the assignment unit, TTL, failover behavior, and risk of uneven distribution. Sticky sessions do not replace compatibility.
 
-Khi cutover hoặc rollback, dùng connection draining để request đang chạy hoàn tất trong grace period. Theo dõi connection reset và request bị retry.
+During cutover or rollback, use connection draining so in-flight requests complete within a grace period. Monitor connection resets and retried requests.
 
-## 15. Rollback từ Green về Blue
+## 15. Rolling back from Green to Blue
 
-Rollback traffic là hành động route request mới về pool ổn định. Quy trình cơ bản:
+Traffic rollback is the action of routing new requests back to the stable pool. Basic procedure:
 
-1. Dừng tăng weight và giữ nguyên release evidence.
-2. Xác nhận Blue vẫn healthy và có capacity.
-3. Đặt Green weight về 0%, Blue về 100% theo routing policy.
-4. Đọc lại trạng thái routing tại provider/controller.
-5. Xác minh request mới đến Blue.
-6. Drain connection/in-flight request ở Green.
-7. Pause worker/cron Green nếu chúng tạo side effect.
-8. Đối soát database, queue và external operations.
-9. Giữ Green để điều tra; không xóa evidence.
-10. Mở incident/change record và quyết định forward fix.
+1. Stop increasing weights and preserve release evidence.
+2. Confirm Blue is still healthy and has capacity.
+3. Set Green weight to 0% and Blue to 100% per routing policy.
+4. Read back routing state at the provider/controller.
+5. Verify new requests reach Blue.
+6. Drain connections/in-flight requests on Green.
+7. Pause Green workers/cron jobs if they create side effects.
+8. Reconcile database, queues, and external operations.
+9. Keep Green for investigation; do not delete evidence.
+10. Open an incident/change record and decide on a forward fix.
 
-### 15.1. Thời gian rollback
+### 15.1. Rollback time
 
-RTO cần tính cả phát hiện, quyết định, cập nhật route, propagation, connection drain và xác minh business flow. Nếu Blue đã scale down, thêm scale-up, startup và warm-up.
+RTO must include detection, decision, route update, propagation, connection drain, and business flow verification. If Blue was scaled down, add scale-up, startup, and warm-up time.
 
-### 15.2. Khi không thể route về Blue
+### 15.2. When routing back to Blue is not possible
 
-Không route về Blue nếu:
+Do not route back to Blue if:
 
-- Blue có lỗ hổng bảo mật chưa được giảm thiểu.
-- Green đã ghi schema/event mà Blue không đọc được.
-- Blue config/secret/certificate đã hết hiệu lực.
-- Blue capacity không đủ và không thể scale trong RTO.
-- Blue có regression hoặc dependency lỗi tương tự.
+- Blue has an unmitigated security vulnerability.
+- Green has written schemas/events that Blue cannot read.
+- Blue config/secrets/certificates have expired.
+- Blue capacity is insufficient and cannot scale within RTO.
+- Blue has a similar regression or failing dependency.
 
-Khi đó, giữ traffic ở path an toàn, disable feature, triển khai forward fix hoặc adapter. Không chọn rollback chỉ vì thao tác routing dễ thực hiện.
+In that case, keep traffic on a safe path, disable features, deploy a forward fix, or apply an adapter. Do not choose rollback merely because the routing operation is easy to execute.
 
-## 16. RTO, RPO và rollback window
+## 16. RTO, RPO, and rollback window
 
-Đặt mục tiêu phục hồi rõ:
+Set clear recovery objectives:
 
-- **RTO:** thời gian tối đa để đưa service về trạng thái phục vụ an toàn, gồm phát hiện, quyết định, route/scale, warm-up, drain và verify.
-- **RPO:** mức mất dữ liệu nghiệp vụ có thể chấp nhận. Với write đã commit, ưu tiên giữ và reconcile thay vì xóa.
-- **Rollback window:** thời gian giữ Blue sau cutover để phát hiện lỗi trễ và còn khả năng failback.
+- **RTO:** maximum time to return the service to a safe serving state, including detection, decision, routing/scaling, warm-up, draining, and verification.
+- **RPO:** acceptable business data loss. For committed writes, prefer retaining and reconciling rather than deleting.
+- **Rollback window:** duration Blue is kept after cutover to detect delayed failures and retain failback capability.
 
-Rollback window cần bao phủ peak traffic, batch/cron, queue processing, billing/reconciliation và business journey liên quan. Kết hợp minimum observation time với minimum sample size.
+The rollback window must cover peak traffic, batch/cron jobs, queue processing, billing/reconciliation, and relevant business journeys. Combine minimum observation time with minimum sample size.
 
-Nếu Green đã nhận 100% nhưng chỉ mới qua 5 phút và chưa qua batch job đêm, chưa chắc đủ điều kiện retire Blue. Nếu service stateless, sample lớn và đã qua peak, window có thể ngắn hơn theo policy.
+If Green has received 100% for only 5 minutes and has not yet passed the nightly batch job, it may not yet qualify to retire Blue. If the service is stateless, samples are large, and peak has passed, the window can be shorter per policy.
 
-## 17. Tự động hóa traffic progression
+## 17. Automating traffic progression
 
-Release controller có thể điều khiển các bước weight:
+A release controller can drive the weight steps:
 
 ~~~text
 weights = [5, 10, 25, 50, 100]
@@ -586,179 +586,179 @@ for each weight:
         stop_release()
 ~~~
 
-Đây là pseudocode minh họa. Tích hợp thật cần xử lý provider API timeout, eventual consistency, operation ID, retry và trạng thái UNKNOWN.
+This is illustrative pseudocode. Real integration must handle provider API timeouts, eventual consistency, operation IDs, retries, and the `UNKNOWN` state.
 
-### 17.1. Đặt weight tuyệt đối
+### 17.1. Set absolute weights
 
-Dùng lệnh “Green = 10%” thay vì “tăng thêm 5%”. Nếu pipeline retry, set tuyệt đối dễ idempotent và tránh tăng weight nhiều lần ngoài ý muốn.
+Use commands like "Green = 10%" rather than "increase by 5%". If the pipeline retries, setting absolute values is easily idempotent and avoids unintentionally increasing weight multiple times.
 
-### 17.2. Serialize release
+### 17.2. Serialize releases
 
-Chỉ một release controller được quyền điều khiển weight của cùng service/environment tại một thời điểm. Dùng concurrency lock/lease và ghi release ID. Nếu runner mất kết nối, reconcile routing state trước khi continuation.
+Only one release controller may control weights for the same service/environment at a time. Use a concurrency lock/lease and record the release ID. If the runner loses connection, reconcile routing state before continuing.
 
 ### 17.3. Pause/resume
 
-Có thể pause tại một weight khi thiếu sample hoặc chờ approval. Resume cần xác minh candidate digest, config revision, approval, Blue health, routing state và concurrency lock trước khi tăng tiếp.
+You can pause at a weight when samples are insufficient or awaiting approval. Resuming must verify candidate digest, config revision, approval, Blue health, routing state, and the concurrency lock before increasing further.
 
-## 18. Bảo mật và quyền truy cập trong hai môi trường
+## 18. Security and access control across two environments
 
-Blue và Green cần kiểm soát identity/config rõ ràng:
+Blue and Green require clear identity/config controls:
 
-- Workload identity và IAM role có quyền tối thiểu.
-- Secret reference đúng môi trường và có rotation policy.
-- Không copy production secret vào test pool nếu không cần.
-- Network policy và firewall giới hạn đường truy cập.
-- Green có cùng security baseline với Blue.
-- Artifact digest/signature/provenance được xác minh.
-- Management endpoint và debug route không public.
-- Audit ai thay routing weight, promote, rollback hoặc retire pool.
-- Không để Green truy cập dữ liệu production vượt quyền cần thiết.
+- Workload identity and IAM roles with least privilege.
+- Environment-specific secret references with a rotation policy.
+- Do not copy production secrets into a test pool unnecessarily.
+- Network policies and firewalls restrict access paths.
+- Green has the same security baseline as Blue.
+- Artifact digest/signature/provenance are verified.
+- Management endpoints and debug routes are not public.
+- Audit who changes routing weights, promotes, rolls back, or retires a pool.
+- Do not let Green access production data beyond required permissions.
 
-Trong giai đoạn dual-run, cả hai version có thể tạo side effect. Áp dụng idempotency, audit và data access policy giống nhau.
+During dual-run, both versions can create side effects. Apply the same idempotency, audit, and data access policies.
 
-## 19. Multi-region và nhiều cell
+## 19. Multi-region and multi-cell
 
-Với hệ thống nhiều region/cell, không nhất thiết bật canary toàn cầu cùng lúc. Có thể:
+For multi-region/cell systems, you do not need to enable canary globally all at once. You can:
 
-1. Deploy Green trong một cell/region ít rủi ro.
-2. Kiểm tra candidate bằng private route.
-3. Canary một phần traffic tại cell đó.
-4. Quan sát dependency và cross-region behavior.
-5. Mở rộng sang cell tiếp theo.
-6. Cuối cùng mới tăng traffic ở các region còn lại.
+1. Deploy Green in a low-risk cell/region.
+2. Verify the candidate via a private route.
+3. Canary a portion of traffic in that cell.
+4. Observe dependencies and cross-region behavior.
+5. Expand to the next cell.
+6. Finally, increase traffic in remaining regions.
 
-Cần xác định database replication, session routing, regional quota, data residency và failover. Một Green healthy ở region A chưa chứng minh nó hoạt động tốt ở region B có network/dependency khác.
+Determine database replication, session routing, regional quotas, data residency, and failover. A healthy Green in region A does not prove it works properly in region B with different networks/dependencies.
 
-Nếu một region lỗi, routing về Blue cùng region hay chuyển sang Blue ở region khác phải được định nghĩa trước. Không giả định Blue-Green trong một region tự cung cấp disaster recovery đa vùng.
+If a region fails, whether to route back to Blue in the same region or shift to Blue in another region must be defined upfront. Do not assume Blue-Green within one region automatically provides multi-region disaster recovery.
 
-## 20. Runbook phối hợp Blue-Green và Canary
+## 20. Combined Blue-Green and Canary runbook
 
-### Trước release
+### Before release
 
-- Chốt release ID, commit, artifact digest và config revision.
-- Xác định Blue stable và Green candidate.
-- Kiểm tra database/event/cache/session compatibility.
-- Chọn routing layer và xác minh weight semantics.
-- Định nghĩa traffic steps, minimum time/sample và guardrails.
-- Xác nhận Green capacity và Blue rollback reserve.
-- Kiểm tra quota, connection limit và downstream capacity.
-- Xác nhận worker/cron ownership.
-- Ghi rollback/forward plan, RTO/RPO và owner.
+- Lock release ID, commit, artifact digest, and config revision.
+- Identify stable Blue and candidate Green.
+- Verify database/event/cache/session compatibility.
+- Select the routing layer and verify weight semantics.
+- Define traffic steps, minimum time/sample, and guardrails.
+- Confirm Green capacity and Blue rollback reserve.
+- Check quotas, connection limits, and downstream capacity.
+- Confirm worker/cron ownership.
+- Document rollback/forward plan, RTO/RPO, and owner.
 
-### Trong candidate preparation
+### During candidate preparation
 
 1. Provision Green.
-2. Bootstrap và deploy artifact.
-3. Preflight config, secret, network và dependency.
-4. Warm-up cache, pool và runtime.
-5. Chạy smoke/synthetic test qua private route.
-6. Xác nhận target health ổn định.
-7. Kiểm tra telemetry theo release/track.
+2. Bootstrap and deploy artifact.
+3. Preflight config, secrets, network, and dependencies.
+4. Warm up caches, pools, and runtime.
+5. Run smoke/synthetic tests via private route.
+6. Confirm target health is stable.
+7. Verify telemetry by release/track.
 
-### Trong Canary
+### During Canary
 
-1. Đặt Green weight đầu tiên.
-2. Xác minh routing đã áp dụng.
-3. Theo dõi Blue và Green riêng.
-4. Kiểm tra numerator/denominator, sample và business metric.
-5. Hold khi thiếu bằng chứng.
-6. Stop ngay khi safety guardrail fail.
-7. Promote theo nấc đã duyệt.
+1. Set the initial Green weight.
+2. Verify routing has been applied.
+3. Monitor Blue and Green separately.
+4. Check numerator/denominator, samples, and business metrics.
+5. Hold when evidence is insufficient.
+6. Stop immediately when a safety guardrail fails.
+7. Promote according to approved increments.
 
-### Sau cutover
+### After cutover
 
-- Đặt Green 100%, Blue 0% traffic mới.
-- Drain connection và in-flight request.
-- Theo dõi async worker/event path.
-- Giữ Blue theo rollback window.
-- Xác minh SLI, business invariant và data reconciliation.
-- Retire Blue khi đủ gate và owner approval.
+- Set Green to 100%, Blue to 0% for new traffic.
+- Drain connections and in-flight requests.
+- Monitor async worker/event paths.
+- Keep Blue for the rollback window.
+- Verify SLIs, business invariants, and data reconciliation.
+- Retire Blue once gates and owner approval are met.
 
-### Khi rollback
+### On rollback
 
-- Dừng traffic progression.
-- Kiểm tra Blue health/capacity/compatibility.
-- Đặt Blue 100%, Green 0%.
-- Verify route và request thực tế.
-- Drain Green và xử lý background work.
-- Reconcile side effect/data.
-- Giữ Green evidence để điều tra.
-- Chọn forward fix nếu Blue không còn an toàn.
+- Stop traffic progression.
+- Verify Blue health/capacity/compatibility.
+- Set Blue to 100%, Green to 0%.
+- Verify routes and actual requests.
+- Drain Green and handle background work.
+- Reconcile side effects/data.
+- Preserve Green evidence for investigation.
+- Choose a forward fix if Blue is no longer safe.
 
-## 21. Bài thực hành: Canary trên Green trước khi cutover hoàn toàn
+## 21. Lab exercise: Canary on Green before full cutover
 
-### Mục tiêu
+### Objectives
 
-- Tạo Blue stable và Green candidate.
-- Kiểm tra Green riêng trước production traffic.
-- Chia traffic theo weight.
-- So sánh metrics theo version.
-- Tăng weight khi quality gate đạt.
-- Rollback traffic và kiểm tra side effect.
-- Xác định khi nào được retire Blue.
+- Create stable Blue and candidate Green.
+- Verify Green separately before production traffic.
+- Split traffic by weight.
+- Compare metrics by version.
+- Increase weight when quality gates pass.
+- Roll back traffic and check side effects.
+- Determine when Blue can be retired.
 
-### Điều kiện lab
+### Lab prerequisites
 
-- Kubernetes sandbox có Istio hoặc cloud Load Balancer hỗ trợ weighted routing.
-- Hai Deployment checkout Blue và Green.
-- Service/gateway route đến cả hai pool.
-- Database/cache/queue sandbox có schema tương thích.
-- Dashboard metric/log theo track.
-- Synthetic test có thể tạo request an toàn.
-- Không dùng production credential hoặc dữ liệu khách hàng thật.
+- Kubernetes sandbox with Istio or a cloud Load Balancer supporting weighted routing.
+- Two `checkout` Deployments: Blue and Green.
+- Service/gateway routing to both pools.
+- Sandbox database/cache/queue with compatible schema.
+- Metrics/logs dashboard broken down by track.
+- Synthetic tests capable of generating safe requests.
+- Do not use production credentials or real customer data.
 
-### Thực hành A — Chuẩn bị hai pool
+### Lab A — Prepare both pools
 
-1. Deploy Blue từ release ổn định.
-2. Ghi artifact digest, config revision và Pod/instance count.
-3. Deploy Green từ candidate digest.
-4. Kiểm tra readiness, dependency và warm-up.
-5. Chạy smoke test qua private route.
-6. Xác nhận Green chưa nhận production traffic.
-7. Kiểm tra capacity Green có thể scale đến mức dự kiến.
+1. Deploy Blue from the stable release.
+2. Record artifact digest, config revision, and Pod/instance count.
+3. Deploy Green from the candidate digest.
+4. Check readiness, dependencies, and warm-up.
+5. Run smoke tests via private route.
+6. Confirm Green is not yet receiving production traffic.
+7. Verify Green capacity can scale to expected levels.
 
-### Thực hành B — Canary 5%
+### Lab B — Canary 5%
 
-1. Đặt Blue 95%, Green 5%.
-2. Gửi traffic đại diện theo route/region.
-3. Quan sát request count, error, p95/p99 và resource.
-4. So sánh Green với Blue trong cùng time window.
-5. Xác minh sample size và business success.
-6. Nếu thiếu mẫu, giữ weight; không promote.
+1. Set Blue 95%, Green 5%.
+2. Send representative traffic by route/region.
+3. Observe request counts, errors, p95/p99, and resources.
+4. Compare Green against Blue in the same time window.
+5. Verify sample size and business success.
+6. If samples are insufficient, hold weight; do not promote.
 
-### Thực hành C — Promote theo gate
+### Lab C — Promote by gates
 
-1. Tăng Green lên 10%.
-2. Chờ observation window và kiểm tra gate.
-3. Tăng 25%, sau đó 50% khi đạt.
-4. Xác minh routing state và traffic thực tế ở từng bước.
-5. Tăng 100% sau khi gate cuối đạt.
-6. Giữ Blue ở reserve theo rollback window.
+1. Increase Green to 10%.
+2. Wait out the observation window and check gates.
+3. Increase to 25%, then 50% when passing.
+4. Verify routing state and actual traffic at each step.
+5. Increase to 100% after final gates pass.
+6. Keep Blue in reserve for the rollback window.
 
-### Thực hành D — Rollback drill
+### Lab D — Rollback drill
 
-1. Đang ở Green 25%, mô phỏng latency hoặc error vượt ngưỡng.
-2. Kích hoạt stop condition.
-3. Đặt Green 0%, Blue 100%.
-4. Xác minh request mới về Blue.
+1. While at Green 25%, simulate latency or errors exceeding thresholds.
+2. Trigger the stop condition.
+3. Set Green 0%, Blue 100%.
+4. Verify new requests return to Blue.
 5. Drain Green connections.
-6. Pause worker Green nếu có.
-7. Đối soát database, event và side effect.
-8. Ghi thời gian từ alert đến phục hồi.
+6. Pause Green workers if present.
+7. Reconcile database, events, and side effects.
+8. Record time from alert to recovery.
 
-### Thực hành E — Data compatibility và retire
+### Lab E — Data compatibility and retirement
 
-1. Cho Green ghi một record tương thích với Blue.
-2. Route retry về Blue và xác minh Blue đọc được record.
-3. Mô phỏng schema change không tương thích trong lab.
-4. Xác nhận rollback không được thực hiện mù quáng.
-5. Áp dụng adapter/forward fix hoặc migration tương thích.
-6. Kiểm tra batch/queue và business metric.
-7. Chỉ retire Blue sau khi rollback window và approval đạt.
+1. Have Green write a record compatible with Blue.
+2. Route retries to Blue and verify Blue can read the record.
+3. Simulate an incompatible schema change in the lab.
+4. Confirm rollback is not performed blindly.
+5. Apply an adapter/forward fix or compatible migration.
+6. Check batch/queue and business metrics.
+7. Retire Blue only after rollback window and approval pass.
 
-### Nhật ký lab
+### Lab log
 
-| Giai đoạn | Blue weight | Green weight | Gate | Quyết định |
+| Phase | Blue weight | Green weight | Gate | Decision |
 | --- | ---: | ---: | --- | --- |
 | Candidate test | 100% | 0% | Preflight/smoke | Ready |
 | Canary 1 | 95% | 5% | Sample + health | Hold/continue |
@@ -769,49 +769,49 @@ Nếu một region lỗi, routing về Blue cùng region hay chuyển sang Blue 
 | Rollback drill | 100% | 0% | Recovery verification | Stable |
 | Retire | 0% | 100% | Window + approval | Remove Blue |
 
-Các tỷ lệ và kết quả trong bảng là ví dụ. Ghi release ID, digest, config revision, routing config, request counts, metric window, provider/controller operation ID và timestamp.
+Percentages and outcomes in the table are examples. Record release ID, digest, config revision, routing config, request counts, metric window, provider/controller operation ID, and timestamp.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi Blue-Green và Canary là cùng một khái niệm | Không xác định rõ topology và traffic policy | Tách môi trường khỏi chiến lược exposure |
-| Cho Green nhận traffic trước preflight | Lỗi startup/config ảnh hưởng người dùng | Private smoke, readiness và warm-up |
-| Dùng Kubernetes Service mặc định để chia weight | Routing không thực hiện như kỳ vọng | Dùng controller/gateway/mesh hỗ trợ weighted routing |
-| Không xác định routing layer chính | Nhiều lớp weight tạo tỷ lệ khó đoán | Vẽ request path và đo từng lớp |
-| Chỉ nhìn aggregate metrics | Blue che lỗi Green | Phân đoạn theo track/version |
-| Promote khi sample quá nhỏ | Kết luận thiếu bằng chứng | Minimum time và sample gates |
-| 5% traffic nhưng candidate thiếu capacity | Throttle/latency và downstream overload | Capacity plan theo request mix |
-| Route 100% rồi xóa Blue ngay | Mất đường failback | Giữ Blue trong rollback window |
-| Blue không đọc được dữ liệu Green ghi | Rollback ứng dụng gây lỗi dữ liệu | Expand–Migrate–Contract và compatibility test |
-| HTTP traffic về 0 nhưng worker Green vẫn chạy | Side effect tiếp tục sau rollback | Pause/drain consumer, cron và job |
-| Sticky session giữ traffic lâu ở Green | Canary weight không phản ánh request thực tế | Kiểm tra affinity và connection semantics |
-| Hai pipeline cùng thay weight | Release ghi đè routing | Concurrency lock và set weight tuyệt đối |
-| Coi 0 error khi không có traffic là PASS | False confidence | No-data/inconclusive state |
-| Không tính quota/connection limit | Green hoặc Blue không scale kịp | Preflight quota và dependency headroom |
-| Retire Blue trước batch/queue window | Bỏ lỡ lỗi trễ hoặc mất consumer | Rollback window theo chu kỳ nghiệp vụ |
-| Rollback về Blue dù Blue không còn an toàn | Khôi phục vulnerability hoặc config lỗi | Forward fix/containment khi cần |
+| Treating Blue-Green and Canary as the same concept | Fails to clearly define topology and traffic policy | Separate environments from exposure strategy |
+| Sending traffic to Green before preflight | Startup/config errors impact users | Private smoke, readiness, and warm-up |
+| Using default Kubernetes Service to split weights | Routing does not behave as expected | Use a controller/gateway/mesh supporting weighted routing |
+| Not identifying the primary routing layer | Multiple weight layers produce unpredictable ratios | Map the request path and measure at each layer |
+| Looking only at aggregate metrics | Blue hides Green errors | Segment by track/version |
+| Promoting with too small a sample | Conclusions lack evidence | Minimum time and sample gates |
+| 5% traffic but candidate lacks capacity | Throttling/latency and downstream overload | Capacity plan based on request mix |
+| Routing 100% and deleting Blue immediately | Loss of failback path | Keep Blue during rollback window |
+| Blue cannot read data written by Green | Application rollback causes data errors | Expand–Migrate–Contract and compatibility tests |
+| HTTP traffic at 0% but Green workers keep running | Side effects continue after rollback | Pause/drain consumers, cron, and jobs |
+| Sticky sessions keep traffic on Green longer | Canary weight does not reflect actual requests | Verify affinity and connection semantics |
+| Two pipelines changing weight simultaneously | Releases overwrite routing | Concurrency lock and absolute weight setting |
+| Treating 0 errors with no traffic as PASS | False confidence | No-data/inconclusive state |
+| Ignoring quotas/connection limits | Green or Blue fails to scale in time | Preflight quotas and dependency headroom |
+| Retiring Blue before the batch/queue window | Misses delayed errors or loses consumers | Rollback window aligned with business cycles |
+| Rolling back to Blue even when Blue is no longer safe | Reintroduces vulnerability or bad config | Forward fix/containment when needed |
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge self-check
 
-1. Blue-Green và Canary giải quyết hai khía cạnh nào khác nhau?
-2. Vì sao Green cần được provision và kiểm tra trước khi nhận production traffic?
-3. Traffic split phải được thực hiện ở lớp nào và cần xác minh điều gì?
-4. Vì sao Kubernetes Service mặc định không tự cung cấp weighted routing?
-5. Minimum observation time khác minimum sample size như thế nào?
-6. Vì sao phải phân đoạn metrics theo Blue/Green?
-7. Tại sao 5% traffic không đồng nghĩa 5% CPU hoặc capacity?
-8. Vì sao Blue cần được giữ trong rollback window sau khi Green đạt 100%?
-9. Điều gì có thể xảy ra nếu Green ghi schema mà Blue không đọc được?
-10. Vì sao route Green về 0% không dừng worker hoặc queue consumer?
-11. Session affinity và long-lived connection ảnh hưởng Canary ra sao?
-12. Những điều kiện nào khiến không thể rollback về Blue?
-13. RTO cần tính những bước nào trong failback?
-14. Khi nào được retire Blue?
-15. Vì sao cần concurrency lock khi tự động tăng traffic weight?
+1. Which two different aspects do Blue-Green and Canary solve?
+2. Why does Green need to be provisioned and checked before receiving production traffic?
+3. At which layer must traffic splitting be implemented, and what needs to be verified?
+4. Why does a default Kubernetes Service not automatically provide weighted routing?
+5. How does minimum observation time differ from minimum sample size?
+6. Why must metrics be segmented by Blue/Green?
+7. Why does 5% traffic not equal 5% CPU or capacity?
+8. Why does Blue need to be retained during a rollback window after Green reaches 100%?
+9. What can happen if Green writes a schema that Blue cannot read?
+10. Why does routing Green to 0% not stop workers or queue consumers?
+11. How do session affinity and long-lived connections affect Canary?
+12. What conditions make rolling back to Blue impossible?
+13. What steps must RTO include during failback?
+14. When is it safe to retire Blue?
+15. Why is a concurrency lock needed when automatically increasing traffic weights?
 
-**Gợi ý đối chiếu:** (1) Blue-Green là topology hai môi trường, Canary là policy tăng dần exposure; (2) phát hiện config/dependency/startup lỗi trước user traffic; (3) LB/gateway/mesh/provider hỗ trợ weighted routing và phải kiểm tra semantics/actual traffic; (4) Service selector chọn Pod theo label, không có weight theo version; (5) một là thời gian quan sát, một là số mẫu hợp lệ; (6) aggregate có thể che regression ở candidate; (7) request mix, duration và downstream calls khác nhau; (8) cần đường failback khi phát hiện lỗi trễ; (9) Blue có thể không đọc được state và rollback sẽ gây lỗi; (10) worker/event path độc lập với HTTP route; (11) request cùng user có thể bị phân phối khác version hoặc connection cũ không đổi weight; (12) Blue vulnerable, incompatible data/config, hết secret hoặc thiếu capacity; (13) detect, decide, route/scale, startup/warm-up, drain và verify; (14) hết rollback window, đủ sample/time, data/queue reconciled và owner approval; (15) tránh hai release controller ghi đè routing state.
+**Reference answers:** (1) Blue-Green is a dual-environment topology, Canary is an incremental exposure policy; (2) to catch config/dependency/startup errors before user traffic; (3) LB/gateway/mesh/provider supporting weighted routing, verifying semantics and actual traffic; (4) Service selectors pick Pods by label and lack per-version weights; (5) one is observation duration, the other is valid sample count; (6) aggregates can mask regressions in the candidate; (7) request mix, duration, and downstream calls differ; (8) a failback path is needed when delayed errors appear; (9) Blue may fail to read state and rollback will break; (10) worker/event paths are independent of HTTP routing; (11) requests from the same user may split across versions or old connections retain old weights; (12) vulnerable Blue, incompatible data/config, expired secrets, or insufficient capacity; (13) detect, decide, route/scale, startup/warm-up, drain, and verify; (14) rollback window elapsed, sufficient sample/time, data/queues reconciled, and owner approval; (15) to avoid two release controllers overwriting routing state.
 
 ---
 
-**Nguyên tắc vận hành:** dùng Blue-Green để giữ sẵn môi trường ổn định và Green candidate; dùng Canary để giới hạn rồi tăng dần traffic đến Green theo bằng chứng. Chỉ promote khi health, business, capacity và data compatibility đạt; giữ Blue theo RTO/rollback window; và chỉ retire khi đã xác minh toàn bộ request, worker, dữ liệu và side effect cần thiết.
+**Operational principle:** use Blue-Green to keep a stable environment and a Green candidate ready; use Canary to limit and gradually ramp traffic to Green based on evidence. Only promote when health, business, capacity, and data compatibility gates pass; keep Blue according to RTO/rollback window; and retire only after verifying all required requests, workers, data, and side effects.

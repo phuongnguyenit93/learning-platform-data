@@ -1,29 +1,29 @@
-# Thiết kế bộ kiểm thử hợp đồng cho các triển khai truy cập dữ liệu
+# Designing Contract Test Suites for Data Access Implementations
 
-Khi ứng dụng Java sử dụng **DAO (Data Access Object)** hoặc **Repository**, tầng nghiệp vụ nên làm việc với **hợp đồng truy cập dữ liệu**, không cần biết dữ liệu được lưu bằng `JDBC`, một adapter khác hay một fake trong bộ nhớ. Nhưng việc hai lớp cùng triển khai một interface Java **không bảo đảm chúng hành xử giống nhau**: một triển khai có thể trả `null` thay vì `Optional.empty()`, quên lọc theo chủ sở hữu, thay đổi thứ tự kết quả hoặc xử lý bản ghi trùng khóa khác với triển khai còn lại.
+When a Java application uses a **DAO (Data Access Object)** or **Repository**, the business layer should depend on a **data access contract**, without caring whether data is stored via `JDBC`, another adapter, or an in-memory fake. However, two classes implementing the same Java interface **do not automatically behave identically**: one implementation might return `null` instead of `Optional.empty()`, forget to filter by owner, alter result ordering, or handle duplicate keys differently from the other.
 
-**Bộ kiểm thử hợp đồng** (*contract test suite*) định nghĩa **những hành vi phải đúng với mọi implementation** rồi chạy cùng các test đó trên từng implementation. Với JDBC, bộ test này thường chạy trên cơ sở dữ liệu thật để kiểm chứng `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, ràng buộc SQL và cách ánh xạ bản ghi; với triển khai in-memory, nó xác nhận fake không ngầm cung cấp ngữ nghĩa khác biệt khiến unit test nghiệp vụ có kết quả sai.
+A **contract test suite** defines **the behaviors every implementation must satisfy** and runs those exact tests against each implementation. With JDBC, this suite usually runs against a real database to verify `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, SQL constraints, and row mapping; with an in-memory implementation, it ensures the fake does not silently deviate in semantics and give business unit tests false confidence.
 
-Bài học thuộc chương **DAO và Repository** của module **JDBC**, tập trung vào thiết kế giao diện, kiểm thử CRUD, dữ liệu thiếu, tính nhất quán, phạm vi truy cập, giao dịch và các ranh giới thực thi.
+This lesson belongs to the **DAO and Repository** chapter of the **JDBC** module, focusing on interface design, testing CRUD, missing data, consistency, access scoping, transactions, and execution boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **contract test**, **unit test**, **integration test** và **test bằng mock**.
-2. Chuyển mô tả nghiệp vụ thành các quy tắc quan sát được của một `Repository`.
-3. Tạo một **abstract JUnit 5 test class** và cơ chế fixture để chạy lại trên các implementation.
-4. Viết các test chung cho tạo, đọc, sửa, xóa, tìm kiếm, phân trang và trường hợp không tồn tại.
-5. Kiểm tra tách dữ liệu theo `ownerId`/tenant, validation và xử lý lỗi giống nhau giữa các adapter.
-6. Thử cả `JdbcNoteRepository` và `InMemoryNoteRepository` bằng cùng bộ test.
-7. Thiết kế test database độc lập, setup/teardown không che mất commit thật.
-8. Biết hợp đồng giao dịch nào thuộc repository, hợp đồng nào thuộc tầng service/Unit of Work.
-9. Nhận diện hạn chế của fake: không tự mô phỏng khóa, isolation, constraint và transaction thật.
-10. Đưa bộ contract test vào CI để phát hiện sai khác khi đổi SQL, driver, DBMS hoặc cách lưu dữ liệu.
+1. Distinguish **contract tests**, **unit tests**, **integration tests**, and **mock-based tests**.
+2. Translate business specifications into observable rules for a `Repository`.
+3. Create an **abstract JUnit 5 test class** and fixture mechanism reusable across implementations.
+4. Write shared tests for create, read, update, delete, search, pagination, and missing-row cases.
+5. Verify `ownerId`/tenant scoping, validation, and error handling consistently across adapters.
+6. Run both `JdbcNoteRepository` and `InMemoryNoteRepository` against the same test suite.
+7. Design isolated test databases whose setup/teardown never masks real commits.
+8. Identify which transaction contracts belong to a repository versus the service/Unit of Work layer.
+9. Recognize fake limitations: fakes do not natively simulate real locks, isolation, constraints, or transactions.
+10. Integrate contract suites into CI to catch regressions when changing SQL, drivers, DBMSs, or storage backends.
 
-## 2. Contract test kiểm tra điều gì?
+## 2. What does a contract test verify?
 
-Giả sử interface:
+Consider this interface:
 
 ~~~java
 public interface NoteRepository {
@@ -35,7 +35,7 @@ public interface NoteRepository {
 }
 ~~~
 
-Có ít nhất hai implementation:
+There are at least two implementations:
 
 ~~~text
                   NoteRepository
@@ -50,79 +50,79 @@ Có ít nhất hai implementation:
         Database
 ~~~
 
-Cùng có các method không có nghĩa hai implementation tự động tương đương. Contract test phải mô tả hành vi theo góc nhìn của **người gọi**:
+Having matching method signatures does not make two implementations behaviorally equivalent. Contract tests must specify behavior from the **caller's perspective**:
 
-| Lời gọi | Hợp đồng quan sát được |
+| Call | Observable Contract |
 | --- | --- |
-| `create(note)` | Note mới được lưu và đọc lại đúng trường; note có ID trùng bị từ chối |
-| `findById(owner, id)` | Trả `Optional.of(note)` khi thấy đúng owner; trả `Optional.empty()` khi thiếu |
-| `rename(owner, id, title)` | Trả `true` nếu bản ghi thuộc owner tồn tại và được cập nhật; `false` nếu không |
-| `delete(owner, id)` | Lần xóa bản ghi đang tồn tại trả `true`; xóa lại trả `false` |
-| `listByOwner(owner, limit)` | Chỉ chứa dữ liệu thuộc owner, sắp xếp theo ID tăng và có tối đa `limit` dòng |
-| Input không hợp lệ | Báo `IllegalArgumentException` (hoặc `NullPointerException` với object null theo contract) |
-| Lỗi truy cập dữ liệu | Báo exception ở tầng repository, không trá hình thành “không tìm thấy” |
-| Các thao tác thành công liên tiếp | Thao tác được quan sát trong các lời gọi tiếp theo theo mô hình nhất quán đã công bố |
+| `create(note)` | New note is stored and read back with matching fields; duplicate ID is rejected |
+| `findById(owner, id)` | Returns `Optional.of(note)` when found for that owner; `Optional.empty()` when missing |
+| `rename(owner, id, title)` | Returns `true` if record owned by `owner` exists and updates; `false` otherwise |
+| `delete(owner, id)` | First deletion of existing record returns `true`; deleting again returns `false` |
+| `listByOwner(owner, limit)` | Contains only records belonging to `owner`, sorted by ascending ID, up to `limit` items |
+| Invalid inputs | Throws `IllegalArgumentException` (or `NullPointerException` for null objects per contract) |
+| Data access failure | Throws repository-layer exception; never disguises errors as "not found" |
+| Sequential successful operations | Subsequent calls observe prior changes per the documented consistency model |
 
-**Contract test không cần biết SQL được xây như thế nào**, không xác nhận `prepareStatement` được gọi mấy lần, và không buộc implementation dùng cùng schema hoặc cùng collection. Nó bảo vệ **ngữ nghĩa công khai**.
+**Contract tests do not care how SQL is constructed**, do not verify how many times `prepareStatement` was called, and do not force implementations to use identical schemas or collections. They protect **publicly observable semantics**.
 
-### Sự khác nhau giữa các cấp kiểm thử
+### Differences across test tiers
 
-| Loại test | Chủ yếu kiểm tra | Ví dụ |
+| Test Type | Primarily Verifies | Example |
 | --- | --- | --- |
-| Unit test có mock | Logic của một service, tương tác được kỳ vọng | Service gọi repository khi điều kiện hợp lệ |
-| Contract test chung | Mọi implementation cùng tuân thủ quy tắc API | `delete` lần hai phải trả `false` |
-| JDBC integration test | Mapping JDBC, schema/constraint/SQL thật | `create` rồi `findById` trên database test |
-| Transaction integration test | Commit/rollback, isolation và lỗi SQL thật | Hai thao tác phải rollback cùng nhau |
-| Performance/chaos test | Bộ nhớ, latency, pool, mạng, tải đồng thời | Đọc nhiều dòng, DB mất kết nối |
+| Unit test with mocks | Service logic and expected interactions | Service calls repository when preconditions hold |
+| Shared contract test | All implementations honor identical API rules | Second `delete` must return `false` |
+| JDBC integration test | Real JDBC mapping, schema/constraints/SQL | `create` followed by `findById` against test database |
+| Transaction integration test | Real commit/rollback, isolation, SQL failures | Two operations must roll back together |
+| Performance/chaos test | Memory, latency, pools, network drops, concurrency | Large reads, DB disconnects |
 
-Một **contract test có thể đồng thời là integration test** khi được chạy trên JDBC thật. Hai khái niệm này mô tả hai trục khác nhau: *ta kiểm tra hành vi nào* và *ta chạy test ở mức tích hợp nào*.
+A **contract test can simultaneously be an integration test** when executed over real JDBC. Those two labels describe orthogonal axes: *what behavior we verify* and *what level of integration we run against*.
 
-## 3. Viết hợp đồng trước khi viết test
+## 3. Specify the contract before writing tests
 
-Một hợp đồng tốt phải đủ cụ thể để khi test thất bại, ta biết đó là lỗi implementation hay thiếu quy định nghiệp vụ.
+A good contract is specific enough that when a test fails, you immediately know whether the implementation is buggy or the specification is incomplete.
 
-Ở ví dụ này, ta quyết định:
+In this example, we specify:
 
-- ID của note là **duy nhất toàn hệ thống**, là số nguyên dương.
-- `ownerId` là số nguyên dương, do tầng đã xác thực/ủy quyền xác định.
-- `title` không được `null`, không được toàn khoảng trắng và dài tối đa **100 ký tự Java**.
-- `findById` trả `Optional.empty()` nếu thiếu hoặc thuộc owner khác; không bao giờ trả `null`.
-- `create` không được ghi đè note có ID đã tồn tại; nó phải ném `RepositoryFailure`.
-- `rename` và `delete` phải kiểm tra cả `ownerId` và ID; chỉ sửa/xóa nếu có quyền sở hữu theo phạm vi được truyền.
-- `rename` giữ nguyên ID và owner.
-- `delete` trả `true` khi thực sự xóa một dòng; `false` khi không tìm thấy.
-- `listByOwner` trả tối đa `limit` dòng, `limit` thuộc khoảng **1..100**, thứ tự ID tăng.
-- Kết quả trả về là dữ liệu **bất biến ở phía người gọi**: sửa đối tượng Java sau khi đọc không được âm thầm sửa trạng thái lưu trữ.
-- Các thao tác đơn lẻ trong ví dụ là **tự hoàn tất**: caller không phải giữ connection hay gọi `commit()` sau từng thao tác.
-- Contract chưa tuyên bố tính nguyên tử cho **nhiều lời gọi repository ghép lại**; nếu nghiệp vụ cần, phải có Unit of Work/transaction boundary riêng.
+- Note IDs are **globally unique** positive integers.
+- `ownerId` is a positive integer supplied by an authenticated/authorized layer.
+- `title` must be non-`null`, not blank/whitespace-only, and at most **100 Java characters**.
+- `findById` returns `Optional.empty()` when missing or belonging to another owner; never `null`.
+- `create` must never overwrite an existing note ID; it must throw `RepositoryFailure`.
+- `rename` and `delete` must enforce both `ownerId` and ID, mutating only when the supplied owner matches.
+- `rename` preserves ID and owner.
+- `delete` returns `true` when deleting an existing row; `false` when not found.
+- `listByOwner` returns at most `limit` rows (`limit` in **1..100**) sorted by ascending ID.
+- Returned data is **caller-immutable**: modifying Java objects after reading must never silently mutate stored state.
+- Single operations in this example are **self-completing**: callers need not hold connections or call `commit()` after each call.
+- The contract does not promise atomicity across **multiple combined repository calls**; multi-step atomicity requires a separate Unit of Work/transaction boundary.
 
-Nếu thay đổi các quy tắc trên (ví dụ muốn upsert hoặc list theo ngày tạo), hãy sửa contract và các test có chủ đích, thay vì sửa riêng một implementation để làm test xanh.
+When those rules change (for instance, supporting upserts or sorting by creation time), intentionally update both the contract and shared tests rather than patching one implementation to pass.
 
-### Hợp đồng là cam kết, không phải chi tiết cài đặt
+### Contracts verify commitments, not implementation details
 
-Tránh các assertion như:
+Avoid assertions like:
 
 ~~~java
-verify(preparedStatement).setString(3, "Tiêu đề");
+verify(preparedStatement).setString(3, "Title");
 verify(connection).close();
 ~~~
 
-Đây có thể là **unit test của adapter JDBC**, nhưng không phải hợp đồng chung cho `InMemoryNoteRepository`. Contract nên hỏi:
+Those can belong in **JDBC adapter unit tests**, not a contract shared with `InMemoryNoteRepository`. Contracts ask:
 
 ~~~java
-repository.create(new Note(101L, 7L, "Tiêu đề"));
+repository.create(new Note(101L, 7L, "Title"));
 
 Note actual = repository.findById(7L, 101L).get();
-assertEquals("Tiêu đề", actual.title());
+assertEquals("Title", actual.title());
 ~~~
 
-Câu hỏi đúng là “dữ liệu quan sát được có phù hợp không?”, không phải “implementation dùng một phương thức nội bộ cụ thể chưa?”.
+The right question is "does observable data match?" rather than "did the implementation call a particular internal method?"
 
-## 4. Mô hình dữ liệu và interface dùng chung
+## 4. Shared data model and interface
 
-Các khối mã tiếp theo trình bày theo từng lớp; khi đưa vào dự án Java, hãy đặt mỗi `public class`/`public interface` vào file Java tương ứng. Mã minh họa sử dụng **Java 8+**; test sử dụng **JUnit Jupiter (JUnit 5)**.
+The code blocks below show one class/interface per block; in a real Java project, put each `public class`/`public interface` in its own matching `.java` file. Examples target **Java 8+** and **JUnit Jupiter (JUnit 5)**.
 
-### 4.1. Đối tượng `Note` bất biến
+### 4.1. Immutable `Note` object
 
 ~~~java
 public final class Note {
@@ -151,7 +151,7 @@ public final class Note {
     public static long requirePositive(long value, String field) {
         if (value <= 0) {
             throw new IllegalArgumentException(
-                    field + " phải là số dương");
+                    field + " must be positive");
         }
         return value;
     }
@@ -159,7 +159,7 @@ public final class Note {
     public static int requireLimit(int value) {
         if (value < 1 || value > 100) {
             throw new IllegalArgumentException(
-                    "limit phải trong khoảng 1..100");
+                    "limit must be within 1..100");
         }
         return value;
     }
@@ -169,16 +169,16 @@ public final class Note {
                 || value.trim().isEmpty()
                 || value.length() > 100) {
             throw new IllegalArgumentException(
-                    "title không hợp lệ");
+                    "invalid title");
         }
         return value;
     }
 }
 ~~~
 
-`Note` không có setter. Sau khi đọc note, caller không thể thay đổi thuộc tính bên trong object này để sửa dữ liệu lưu trữ ngoài ý muốn. `String` cũng là immutable. Quy tắc độ dài 100 trong ví dụ được tính bằng `String.length()` (UTF-16 code units); giới hạn kích thước thực của một cột `VARCHAR(100)` có thể khác tùy DBMS và cách xử lý Unicode. Nếu nghiệp vụ cần 100 *code point* thay vì 100 UTF-16 code units, phải định nghĩa và test riêng.
+`Note` has no setters. Once loaded, callers cannot mutate fields to silently alter stored state. `String` is also immutable. The 100-character limit here uses `String.length()` (UTF-16 code units); actual `VARCHAR(100)` storage limits vary by DBMS and Unicode encoding. If business rules demand 100 *code points* instead of UTF-16 code units, specify and test that explicitly.
 
-### 4.2. Exception của tầng truy cập dữ liệu
+### 4.2. Data access layer exception
 
 ~~~java
 public final class RepositoryFailure extends RuntimeException {
@@ -192,9 +192,9 @@ public final class RepositoryFailure extends RuntimeException {
 }
 ~~~
 
-Trong ví dụ, `RepositoryFailure` dùng cho lỗi lưu trữ như trùng khóa hoặc `SQLException`. Nó **khác** với `IllegalArgumentException` do input không đạt contract. Một hệ thống production có thể phân loại sâu hơn thành `DuplicateKey`, `ConcurrencyConflict`, `Unavailable`… nhưng không nên áp dụng mapping SQLState/vendor code chung mà chưa kiểm chứng.
+Here `RepositoryFailure` covers storage errors such as duplicate keys or `SQLException`. It is **distinct** from `IllegalArgumentException` for contract-invalid inputs. Production systems can specialize further into `DuplicateKey`, `ConcurrencyConflict`, `Unavailable`, etc., though never adopt generic SQLState/vendor-code mappings without verification.
 
-### 4.3. Giao diện Repository
+### 4.3. Repository interface
 
 ~~~java
 import java.util.List;
@@ -213,13 +213,13 @@ public interface NoteRepository {
 }
 ~~~
 
-**Quan trọng:** Mỗi method nhận đúng các đối số cần thiết. Không nhận tùy ý tên bảng, tên cột hoặc SQL fragment từ caller. Trong ứng dụng đa tenant, `ownerId` phải được lấy từ ngữ cảnh xác thực được kiểm tra ở service; chỉ bind giá trị an toàn bằng `PreparedStatement` chưa đồng nghĩa người dùng được phép chọn owner tùy ý.
+**Important:** Each method takes only its explicit domain arguments—never arbitrary table names, column names, or SQL fragments from callers. In multi-tenant apps, `ownerId` must come from a service-verified auth context; safely binding values with `PreparedStatement` does not substitute for preventing users from spoofing `ownerId`.
 
-## 5. Bộ contract test trừu tượng với JUnit 5
+## 5. Abstract contract test suite with JUnit 5
 
-Ý tưởng là viết test **một lần** và dùng nó cho mọi implementation. Mỗi test có fixture **mới** để không phụ thuộc thứ tự và không chia sẻ dữ liệu.
+The idea is writing tests **once** and running them against every implementation. Each test receives a **fresh** fixture so tests remain order-independent and never share data.
 
-### 5.1. Fixture nắm quyền sở hữu tài nguyên
+### 5.1. Fixture owning resources
 
 ~~~java
 public interface NoteFixture extends AutoCloseable {
@@ -230,15 +230,15 @@ public interface NoteFixture extends AutoCloseable {
 }
 ~~~
 
-Fixture có trách nhiệm:
+The fixture is responsible for:
 
-- Cấp một repository trỏ đến **vùng dữ liệu riêng của test**.
-- Bảo đảm vùng dữ liệu bắt đầu sạch, hoặc dùng ID/schema được phân vùng độc lập.
-- Đóng pool/database test hay dọn fixture sau test.
-- Không nuốt lỗi cleanup.
-- Không tạo transaction test bao quanh các method nhằm che việc JDBC chưa commit.
+- Providing a repository backed by **test-isolated storage**.
+- Ensuring storage starts clean or uses isolated IDs/schemas.
+- Closing test pools/databases or cleaning up the fixture afterward.
+- Never swallowing cleanup errors.
+- Never wrapping tests in an outer rollback transaction that masks missing JDBC commits.
 
-Với in-memory, fixture chỉ tạo một `Map` mới. Với JDBC, fixture phải dùng một schema/database test riêng hoặc ID/namespace riêng; tuyệt đối không `DELETE FROM`/`TRUNCATE` bừa bãi trên một database dùng chung.
+For in-memory, the fixture simply instantiates a fresh `Map`. For JDBC, it must use an isolated test schema/database or namespace—never indiscriminately running `DELETE FROM`/`TRUNCATE` against a shared database.
 
 ### 5.2. Abstract contract suite
 
@@ -272,7 +272,7 @@ public abstract class NoteRepositoryContractTest {
 
     @Test
     void createAndReadRoundTripPreservesData() {
-        Note note = new Note(101L, 7L, "Ghi chú tiếng Việt");
+        Note note = new Note(101L, 7L, "Vietnamese Note");
 
         repository.create(note);
 
@@ -282,7 +282,7 @@ public abstract class NoteRepositoryContractTest {
         assertTrue(loaded.isPresent());
         assertEquals(101L, loaded.get().id());
         assertEquals(7L, loaded.get().ownerId());
-        assertEquals("Ghi chú tiếng Việt",
+        assertEquals("Vietnamese Note",
                 loaded.get().title());
     }
 
@@ -297,39 +297,39 @@ public abstract class NoteRepositoryContractTest {
 
     @Test
     void createRejectsDuplicateAndDoesNotOverwrite() {
-        repository.create(new Note(201L, 7L, "Bản gốc"));
+        repository.create(new Note(201L, 7L, "Original"));
 
         assertThrows(RepositoryFailure.class,
                 () -> repository.create(
-                        new Note(201L, 7L, "Bản thay thế")));
+                        new Note(201L, 7L, "Replacement")));
 
-        assertEquals("Bản gốc",
+        assertEquals("Original",
                 repository.findById(7L, 201L)
                           .get().title());
     }
 
     @Test
     void renameReturnsTrueAndChangesOnlyTitle() {
-        repository.create(new Note(301L, 7L, "Trước"));
+        repository.create(new Note(301L, 7L, "Before"));
 
-        assertTrue(repository.rename(7L, 301L, "Sau"));
+        assertTrue(repository.rename(7L, 301L, "After"));
 
         Note loaded = repository.findById(7L, 301L).get();
 
         assertEquals(301L, loaded.id());
         assertEquals(7L, loaded.ownerId());
-        assertEquals("Sau", loaded.title());
+        assertEquals("After", loaded.title());
     }
 
     @Test
     void renameAndDeleteMissingRowsReturnFalse() {
-        assertFalse(repository.rename(7L, 444L, "Không có"));
+        assertFalse(repository.rename(7L, 444L, "Missing"));
         assertFalse(repository.delete(7L, 444L));
     }
 
     @Test
     void deleteRemovesRowAndSecondDeleteIsFalse() {
-        repository.create(new Note(501L, 7L, "Sẽ xóa"));
+        repository.create(new Note(501L, 7L, "To Delete"));
 
         assertTrue(repository.delete(7L, 501L));
         assertFalse(repository.findById(7L, 501L).isPresent());
@@ -338,24 +338,24 @@ public abstract class NoteRepositoryContractTest {
 
     @Test
     void ownerScopeIsEnforcedForAllOperations() {
-        repository.create(new Note(601L, 7L, "Của owner A"));
+        repository.create(new Note(601L, 7L, "Owner A's note"));
 
         assertFalse(repository.findById(8L, 601L).isPresent());
-        assertFalse(repository.rename(8L, 601L, "Cố sửa"));
+        assertFalse(repository.rename(8L, 601L, "Tamper attempt"));
         assertFalse(repository.delete(8L, 601L));
         assertTrue(repository.listByOwner(8L, 100).isEmpty());
 
-        assertEquals("Của owner A",
+        assertEquals("Owner A's note",
                 repository.findById(7L, 601L)
                           .get().title());
     }
 
     @Test
     void listIsOwnerScopedOrderedAndLimited() {
-        repository.create(new Note(30L, 7L, "Ba mươi"));
-        repository.create(new Note(10L, 7L, "Mười"));
-        repository.create(new Note(20L, 7L, "Hai mươi"));
-        repository.create(new Note(15L, 8L, "Owner khác"));
+        repository.create(new Note(30L, 7L, "Thirty"));
+        repository.create(new Note(10L, 7L, "Ten"));
+        repository.create(new Note(20L, 7L, "Twenty"));
+        repository.create(new Note(15L, 8L, "Other owner"));
 
         List<Note> page = repository.listByOwner(7L, 2);
 
@@ -369,9 +369,9 @@ public abstract class NoteRepositoryContractTest {
     @Test
     void invalidInputIsRejectedConsistently() {
         assertThrows(IllegalArgumentException.class,
-                () -> new Note(0L, 7L, "Sai ID"));
+                () -> new Note(0L, 7L, "Bad ID"));
         assertThrows(IllegalArgumentException.class,
-                () -> new Note(1L, -1L, "Sai owner"));
+                () -> new Note(1L, -1L, "Bad owner"));
         assertThrows(IllegalArgumentException.class,
                 () -> new Note(1L, 7L, null));
         assertThrows(IllegalArgumentException.class,
@@ -389,23 +389,23 @@ public abstract class NoteRepositoryContractTest {
 }
 ~~~
 
-Các method test chỉ gọi **API công khai** của repository. Không một test nào biết repository dùng SQL hay `Map`.
+These test methods use only the repository's **public API**. None know whether the implementation uses SQL or a `Map`.
 
-### Giải thích những điểm ít dễ thấy
+### Explaining subtle details
 
-- **Thiếu bản ghi trả `Optional.empty()`**, không trả `null`, không ném SQL exception cho kết quả “không thấy”.
-- **Duplicate key:** test vừa assert loại exception vừa đọc lại bản gốc, bảo vệ nguyên tắc “không ghi đè”.
-- **Phạm vi owner:** test dùng cùng ID nhưng sai owner để xác nhận cả `findById`, `rename`, `delete` và `listByOwner` không lộ hoặc sửa dữ liệu ngoài phạm vi.
-- **Thứ tự:** note được insert theo `30, 10, 20`, nhưng list phải trả `10, 20`. Một in-memory `HashMap` không được giả vờ có thứ tự; implementation phải tự sort.
-- **Giới hạn:** `limit=2` phải trả tối đa hai bản ghi, không được lấy tất cả rồi cho caller tưởng là một trang.
-- **Input sai:** quy tắc validation phải **giống nhau** kể cả khi DBMS vốn chấp nhận một chuỗi trắng hoặc một cột nullable.
-- **Mỗi test có fixture riêng:** test commit hoặc delete của một ca không được làm hỏng test kế tiếp.
+- **Missing records return `Optional.empty()`**, never `null`, and never throw SQL exceptions for "not found."
+- **Duplicate key:** the test asserts both the exception type and re-reads the original record, protecting the "no overwrite" rule.
+- **Owner scoping:** tests reuse an existing ID with another owner to confirm `findById`, `rename`, `delete`, and `listByOwner` neither expose nor mutate out-of-scope data.
+- **Ordering:** notes are inserted as `30, 10, 20`, yet listing must return `10, 20`. An in-memory `HashMap` cannot rely on arbitrary iteration order; implementations must explicitly sort.
+- **Limit:** `limit=2` must cap output at two records rather than returning everything.
+- **Invalid inputs:** validation rules must be **identical** even when a DBMS might otherwise accept blank strings or nullable columns.
+- **Per-test fixture:** commits or deletes in one test must never leak into the next.
 
-Lưu ý: JUnit 5 mặc định chạy các method `@Test` được kế thừa từ lớp cha, nếu không bị override/ẩn theo quy tắc JUnit. Do đó các lớp con chỉ cần cung cấp `newFixture()`, không copy-paste toàn bộ test.
+Note: JUnit 5 automatically executes `@Test` methods inherited from a superclass unless overridden or hidden per JUnit rules. Subclasses only need to supply `newFixture()` without copying tests.
 
-## 6. Triển khai thứ nhất: Repository trong bộ nhớ
+## 6. First implementation: In-memory repository
 
-In-memory adapter phù hợp cho unit test nhanh của service. Nhưng nó phải tôn trọng hợp đồng, không được tạo ra một “fake quá dễ dãi”.
+An in-memory adapter enables fast service unit tests. Still, it must respect the contract rather than becoming an overly permissive fake.
 
 ~~~java
 import java.util.ArrayList;
@@ -427,7 +427,7 @@ public final class InMemoryNoteRepository
             throw new NullPointerException("note");
         }
         if (byId.containsKey(note.id())) {
-            throw new RepositoryFailure("Note ID đã tồn tại");
+            throw new RepositoryFailure("Note ID already exists");
         }
         byId.put(note.id(), note);
     }
@@ -494,16 +494,16 @@ public final class InMemoryNoteRepository
 }
 ~~~
 
-Đặc điểm:
+Key properties:
 
-- `byId` được tạo mới cho mỗi fixture nên không chia sẻ dữ liệu giữa test.
-- ID bị trùng được từ chối, không `put` đè bản cũ.
-- Tất cả thao tác đọc/ghi kiểm tra owner; riêng `create` nhận owner từ `Note` đã validate.
-- `rename` tạo **đối tượng Note mới** để giữ tính bất biến.
-- `listByOwner` luôn sort ID tăng trước khi limit, không phụ thuộc thứ tự duyệt `HashMap`.
-- `synchronized` giúp một số thao tác trên map diễn ra tuần tự, nhưng **không khiến fake có isolation/locking giống một DBMS**.
+- `byId` is freshly allocated per fixture so tests stay isolated.
+- Duplicate IDs are rejected rather than overwritten via `put`.
+- Every read/write enforces owner checks; `create` relies on the validated `Note`.
+- `rename` allocates a **new Note instance** preserving immutability.
+- `listByOwner` always sorts by ascending ID before applying `limit`, independent of `HashMap` order.
+- `synchronized` serializes map accesses, yet **does not give the fake real DBMS isolation or locking semantics**.
 
-### Lớp chạy contract test trên in-memory
+### Running the contract suite against the in-memory implementation
 
 ~~~java
 public final class InMemoryNoteRepositoryContractTest
@@ -521,18 +521,18 @@ public final class InMemoryNoteRepositoryContractTest
 
             @Override
             public void close() {
-                // Mỗi test sở hữu một Map riêng, không cần cleanup DB.
+                // Each test owns its own Map, no DB cleanup needed.
             }
         };
     }
 }
 ~~~
 
-Chạy JUnit sẽ sử dụng lại toàn bộ test ở `NoteRepositoryContractTest`. Nếu in-memory fake sai thứ tự hoặc không kiểm tra owner, **chính test chung** phát hiện sai khác, không cần tạo một bộ assertion riêng.
+Running JUnit executes all tests inherited from `NoteRepositoryContractTest`. If the in-memory fake breaks sorting or owner checks, **the shared suite itself** catches the discrepancy with no separate assertions needed.
 
-## 7. Triển khai thứ hai: Repository dùng JDBC thật
+## 7. Second implementation: Real JDBC repository
 
-Để chạy cùng contract test với JDBC, cần một implementation dùng `DataSource` và SQL thực. Ví dụ bảng:
+Running the same contract suite over JDBC requires an implementation backed by `DataSource` and real SQL. Example table:
 
 ~~~sql
 CREATE TABLE repository_note (
@@ -542,16 +542,16 @@ CREATE TABLE repository_note (
 );
 ~~~
 
-Có thể tạo thêm index hỗ trợ `listByOwner`:
+Add an index supporting `listByOwner`:
 
 ~~~sql
 CREATE INDEX idx_repository_note_owner_id
     ON repository_note (owner_id, note_id);
 ~~~
 
-DDL được thực hiện qua migration/test setup **trước test**, không thực hiện tùy tiện trong mỗi method repository. Các câu SQL dưới đây chỉ dùng kiểu và cú pháp phổ biến, còn cách tạo schema/index và ràng buộc độ dài Unicode cần kiểm thử trên DBMS thực tế.
+DDL runs via migrations/test setup **before tests execute**, never ad hoc inside repository methods. The SQL below uses common types and syntax; verify schema/index syntax and Unicode length constraints on your actual DBMS.
 
-### 7.1. JDBC adapter đầy đủ
+### 7.1. Complete JDBC adapter
 
 ~~~java
 import java.sql.Connection;
@@ -575,19 +575,19 @@ public final class JdbcNoteRepository
 
     private static RepositoryFailure failure(
             String operation, SQLException cause) {
-        // Không đưa dữ liệu tham số hoặc message driver
-        // trực tiếp ra API công khai.
+        // Never expose bound values or raw driver messages
+        // directly on public APIs.
         return new RepositoryFailure(
-                "Không thể thực hiện " + operation, cause);
+                "Unable to perform " + operation, cause);
     }
 
     private static void requireAutoCommit(Connection c)
             throws SQLException {
-        // Contract ví dụ: mỗi lời gọi là một thao tác DB
-        // độc lập, được commit ở cấp statement.
+        // Example contract: each call is an independent DB operation
+        // committed at statement level.
         if (!c.getAutoCommit()) {
             throw new RepositoryFailure(
-                    "DataSource phải cung cấp autoCommit=true");
+                    "DataSource must supply autoCommit=true");
         }
     }
 
@@ -608,7 +608,7 @@ public final class JdbcNoteRepository
 
                 if (ps.executeUpdate() != 1) {
                     throw new RepositoryFailure(
-                            "INSERT không tác động đúng một dòng");
+                            "INSERT did not affect exactly one row");
                 }
             }
         } catch (SQLException ex) {
@@ -703,8 +703,8 @@ public final class JdbcNoteRepository
             try (PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setLong(1, ownerId);
 
-                // Giới hạn số dòng trả về theo JDBC.
-                // Driver có thể không tối ưu ở phía server.
+                // Limits returned rows via JDBC.
+                // Driver may not optimize server-side.
                 ps.setMaxRows(limit);
 
                 List<Note> result = new ArrayList<>(limit);
@@ -725,17 +725,17 @@ public final class JdbcNoteRepository
             throws SQLException {
         long id = rs.getLong("note_id");
         if (rs.wasNull()) {
-            throw new SQLException("note_id là NULL");
+            throw new SQLException("note_id is NULL");
         }
 
         long ownerId = rs.getLong("owner_id");
         if (rs.wasNull()) {
-            throw new SQLException("owner_id là NULL");
+            throw new SQLException("owner_id is NULL");
         }
 
         String title = rs.getString("title");
         if (title == null) {
-            throw new SQLException("title là NULL");
+            throw new SQLException("title is NULL");
         }
 
         return new Note(id, ownerId, title);
@@ -743,30 +743,30 @@ public final class JdbcNoteRepository
 }
 ~~~
 
-Ở đây:
+Notable details:
 
-- **Các giá trị** đều được bind qua `?`, không ghép ID/title vào SQL.
-- `WHERE owner_id = ? AND note_id = ?` bảo vệ phạm vi theo owner ở ngay câu SQL, không chỉ lọc sau khi đọc.
-- `getLong` đi kèm `wasNull()` để không nhầm SQL `NULL` với số 0.
-- `getBigDecimal`, batching hay cursor không cần cho ví dụ vì domain đơn giản; những quy tắc mapping phức tạp cần test riêng theo schema.
-- `try-with-resources` đóng connection/statement/result set khi lỗi, kể cả exception từ mapper.
-- `ps.setMaxRows(limit)` giới hạn số dòng JDBC trả về. **Nó không bảo đảm DBMS chỉ duyệt tối đa `limit` dòng ở server**. Với truy vấn lớn, nên thay bằng `LIMIT ?`/`FETCH FIRST` theo dialect đã kiểm thử và index phù hợp.
-- Adapter này sử dụng **một statement tự commit cho mỗi lời gọi**. Nó đòi hỏi `DataSource` cung cấp `autoCommit=true`; thay vì âm thầm chuyển từ `false` sang `true` khi có transaction đang mở, nó báo lỗi cấu hình.
-- `RepositoryFailure` bọc `SQLException` để caller không phụ thuộc trực tiếp vào vendor exception. Hệ thống lớn có thể phân loại lỗi (duplicate key, timeout, deadlock) rõ hơn qua adapter theo driver/SQLState.
+- **All values** are bound with `?`, never concatenated into SQL.
+- `WHERE owner_id = ? AND note_id = ?` enforces owner scoping inside SQL, not just post-read filtering.
+- `getLong` pairs with `wasNull()` so SQL `NULL` is never confused with `0`.
+- `getBigDecimal`, batching, and cursors are omitted since this domain is simple; complex mappings need dedicated schema tests.
+- `try-with-resources` closes connections, statements, and result sets on failure, including mapper exceptions.
+- `ps.setMaxRows(limit)` caps JDBC-returned rows. **It does not guarantee the DBMS scans only `limit` rows server-side**. For large queries, switch to tested `LIMIT ?`/`FETCH FIRST` syntax with proper indexes.
+- This adapter uses **one auto-committed statement per call**. It requires `DataSource` connections to have `autoCommit=true`; rather than silently flipping `false` to `true` inside an open transaction, it fails configuration fast.
+- `RepositoryFailure` wraps `SQLException` so callers do not depend directly on vendor exceptions. Larger systems can classify errors (duplicate key, timeout, deadlock) via driver/SQLState adapters.
 
-### Về lỗi duplicate key
+### About duplicate-key errors
 
-Trong schema này, `note_id` là primary key. `create` lần hai trên cùng ID phải thất bại và không ghi đè bản gốc. JDBC adapter bọc lỗi constraint vào `RepositoryFailure`; fake ném chính kiểu exception này.
+In this schema, `note_id` is the primary key. A second `create` with the same ID must fail without overwriting the original. The JDBC adapter wraps the constraint violation into `RepositoryFailure`; the fake throws that exact exception type.
 
-**Không đồng nhất mọi SQLState bắt đầu bằng `23` với lỗi duplicate key** khi thiết kế exception riêng. SQLState class 23 là *integrity constraint violation* và có thể bao gồm nhiều loại ràng buộc. Nếu contract muốn `DuplicateNoteException` riêng, cần mapper chính xác theo DBMS/driver và test thêm nguyên nhân.
+**Never treat every SQLState starting with `23` as a duplicate key** when designing specialized exceptions. SQLState class 23 covers *integrity constraint violations* broadly. If a contract demands a dedicated `DuplicateNoteException`, build an accurate DBMS/driver mapper and test the cause specifically.
 
-### Cẩn thận với update count
+### Be careful with update counts
 
-Ví dụ `rename` trả `ps.executeUpdate() == 1`. Hợp đồng giả định cập nhật một dòng tồn tại được tính là một dòng bị ảnh hưởng, kể cả khi title mới bằng title cũ. Một số DBMS/driver có cấu hình phân biệt **matched rows** và **changed rows**. Nếu ứng dụng hỗ trợ những môi trường đó, phải kiểm thử trường hợp đổi sang **cùng giá trị** và xác định rõ semantics: “có bản ghi” hay “giá trị thực sự thay đổi”. Có thể phải đổi cách xác nhận hoặc thiết kế API khác, không dùng update count một cách vô điều kiện.
+`rename` checks `ps.executeUpdate() == 1`. This contract assumes updating an existing row counts as one affected row even if the new title equals the old title. Some DBMS/driver settings distinguish **matched rows** from **changed rows**. If supporting such environments, test renaming to the **exact same value** and decide the semantics ("row exists" vs. "value actually changed") instead of relying blindly on update counts.
 
-## 8. Chạy lại bộ contract test trên JDBC
+## 8. Re-running the contract suite over JDBC
 
-Lớp con không cần tự viết lại các assertion. Nó chỉ cung cấp một fixture dùng database thật.
+The subclass writes no duplicated assertions—only a fixture backed by a real database.
 
 ~~~java
 import javax.sql.DataSource;
@@ -776,9 +776,9 @@ public final class JdbcNoteRepositoryContractTest
 
     @Override
     protected NoteFixture newFixture() throws Exception {
-        // HẠ TẦNG DỰ ÁN PHẢI CUNG CẤP:
-        // Tạo database/schema test riêng, apply migration
-        // tạo repository_note, trả về DataSource autoCommit=true.
+        // PROJECT INFRASTRUCTURE MUST SUPPLY:
+        // Provision isolated test DB/schema, apply migration
+        // creating repository_note, return DataSource with autoCommit=true.
         TestDatabaseContext database =
                 TestDatabase.createIsolatedNoteDatabase();
 
@@ -800,66 +800,66 @@ public final class JdbcNoteRepositoryContractTest
 }
 ~~~
 
-`TestDatabase` và `TestDatabaseContext` là **test harness do dự án triển khai**, không thuộc JDBC/JUnit. Có thể dùng Testcontainers, schema riêng, database tạm hoặc môi trường CI dành cho test. Chúng phải:
+`TestDatabase` and `TestDatabaseContext` are **project-implemented test harnesses**, not built into JDBC or JUnit. They may use Testcontainers, isolated schemas, temporary databases, or CI test DBs. They must:
 
-1. Tạo nguồn dữ liệu **độc lập** cho mỗi test (hoặc phân vùng ID/tenant không đụng nhau).
-2. Áp dụng migration tạo bảng và index **trước khi chạy contract test**.
-3. Cấu hình `DataSource` cung cấp connection với `autoCommit=true` cho adapter trên.
-4. Không dùng `@Transactional` bao toàn bộ test rồi rollback ở cuối, nếu mục tiêu là quan sát commit của từng method.
-5. Đóng pool/session và dọn namespace khi `close()` được gọi, không ảnh hưởng database khác.
-6. Báo lỗi setup/cleanup ra test runner thay vì bỏ qua.
+1. Provision an **isolated** data store per test (or non-overlapping ID/tenant partitions).
+2. Apply migrations creating tables and indexes **before running contract tests**.
+3. Configure `DataSource` to supply connections with `autoCommit=true` for the adapter above.
+4. Avoid wrapping the entire test in `@Transactional` and rolling back at the end if the goal is observing per-method commits.
+5. Close pools/sessions and clean up namespaces on `close()` without affecting other databases.
+6. Surface setup/cleanup errors to the test runner instead of ignoring them.
 
-**Lớp test ở trên là ví dụ tích hợp cần nối với hạ tầng database thật.** Không thể chạy chỉ với JDK vì `DataSource` là interface và JDK không cung cấp một DBMS mặc định. Bộ in-memory có thể chạy ngay khi đã cấu hình JUnit; bộ JDBC cần driver, schema và test database.
+**This test class is an integration example requiring real database infrastructure.** It cannot execute on bare JDK alone because `DataSource` is an interface and the JDK ships no default DBMS. The in-memory suite runs immediately once JUnit is configured; the JDBC suite needs a driver, schema, and test database.
 
-### Vì sao fixture phải thật sự cô lập?
+### Why must fixtures be genuinely isolated?
 
-Nếu hai test dùng `note_id=101` trên cùng bảng, test thứ hai có thể thất bại vì bản ghi từ test trước còn tồn tại, dù repository không sai. Nếu test dọn bằng `DELETE FROM repository_note` trên database dùng chung, nó có thể xóa dữ liệu của một test khác đang chạy.
+If two tests both insert `note_id=101` into the same table, the second fails due to leftover rows even though the repository works properly. If one test runs `DELETE FROM repository_note` on a shared DB, it wipes out another concurrent test's data.
 
-Một số chiến lược:
+Isolation strategies:
 
-| Chiến lược | Ưu điểm | Điều kiện/rủi ro |
+| Strategy | Pros | Caveats / Risks |
 | --- | --- | --- |
-| DB/container mới cho mỗi test class | Mạnh về cô lập, dễ reset | Chi phí khởi động cao hơn |
-| Schema riêng cho mỗi test | Cô lập rõ, nhanh hơn tùy DBMS | Cần hỗ trợ schema và migration |
-| Tenant/ID namespace riêng | Tận dụng DB chung | Không được cleanup toàn bảng; cần khóa/ID thật sự không trùng |
-| Transaction của test tự rollback | Cleanup nhanh | Có thể **che commit thật** và tạo dương tính giả |
-| Test tuần tự cùng schema + cleanup | Thiết lập đơn giản | Chậm, dễ nhiễm bẩn dữ liệu nếu cleanup lỗi |
+| Fresh DB/container per test class | Strong isolation, clean reset | Higher startup overhead |
+| Dedicated schema per test | Clean isolation, faster per DBMS | Requires schema and migration support |
+| Dedicated tenant/ID namespace | Reuses shared DB | Must never truncate whole tables; requires strictly disjoint keys |
+| Test-scoped auto-rollback transaction | Fast cleanup | Can **mask real commit failures** and cause false positives |
+| Sequential tests on shared schema + cleanup | Simple setup | Slow; prone to data pollution on cleanup bugs |
 
-Đối với bài này, chọn **database/schema độc lập** làm tiền đề dễ hiểu nhất. Sau đó mới tối ưu tốc độ suite nếu số lượng test lớn.
+For this lesson, **an isolated database/schema** is the clearest starting point. Optimize suite runtime later once test volume grows.
 
-## 9. Các thuộc tính hợp đồng dễ bị bỏ sót
+## 9. Contract properties easily overlooked
 
-### 9.1. Không tìm thấy khác với lỗi truy cập
+### 9.1. Not found differs from access errors
 
-`findById` trả `Optional.empty()` khi một note không tồn tại hoặc thuộc owner khác. Nếu DBMS mất kết nối, hết connection hoặc SQL sai, phải báo lỗi lưu trữ như `RepositoryFailure`. **Không** bắt mọi `SQLException` rồi trả empty:
+`findById` returns `Optional.empty()` when a note is absent or owned by someone else. If the DBMS drops connectivity, exhausts the pool, or rejects invalid SQL, throw a storage exception like `RepositoryFailure`. **Never** catch all `SQLException`s and return empty:
 
 ~~~java
 try {
-    // Query JDBC...
+    // JDBC query...
 } catch (SQLException failure) {
-    return Optional.empty(); // Sai hợp đồng.
+    return Optional.empty(); // Contract violation.
 }
 ~~~
 
-Điều này khiến service hiểu lỗi hệ thống là “không có dữ liệu”, che sự cố và tạo quyết định nghiệp vụ sai.
+That makes the service mistake a system outage for "absent data," hiding failures and causing wrong business actions.
 
-### 9.2. Phạm vi owner là một phần của contract, nhưng chưa phải authorization
+### 9.2. Owner scoping is part of the contract, yet is not full authorization
 
-Test `ownerScopeIsEnforcedForAllOperations` kiểm tra dữ liệu owner khác không được trả ra hay sửa/xóa khi truyền sai owner. Tuy nhiên caller vẫn có thể truyền **ownerId tùy ý**. Service phải lấy scope từ identity đã xác thực và kiểm tra quyền trước khi gọi repository.
+`ownerScopeIsEnforcedForAllOperations` verifies another owner's records cannot be read, renamed, or deleted when a different `ownerId` is passed. Still, callers could pass **an arbitrary `ownerId`**. The service must derive scope from verified authentication identity and enforce permissions before calling the repository.
 
-Một test tầng service bổ sung nên chứng minh API **không cho client giả mạo ownerId**. Contract test repository không thể tự thay thế authorization test của endpoint.
+Add service-level tests proving APIs **do not allow clients to spoof `ownerId`**. Repository contract tests cannot replace endpoint authorization tests.
 
-### 9.3. Thứ tự và phân trang
+### 9.3. Ordering and pagination
 
-Nếu contract nói danh sách trả thứ tự ID tăng, mọi implementation phải đưa ra kết quả xác định. Test cố ý tạo note theo thứ tự ngược để không phụ thuộc vào thứ tự insert.
+If the contract specifies ascending-ID ordering, every implementation must yield deterministic results. Tests intentionally insert notes out of order so implementations cannot rely on insertion order.
 
-Với trang lớn hoặc sử dụng `OFFSET`, cần thêm contract cho offset, thứ tự tie-breaker và giới hạn kết quả. `listByOwner(owner, limit)` ở đây chỉ trả **N bản ghi đầu**, không phải API phân trang đầy đủ. Không gọi nó là hỗ trợ “đọc hết hàng triệu dòng” khi chưa có cursor/checkpoint.
+For large pages or `OFFSET`, specify offset contracts, tie-breaker ordering, and page limits explicitly. `listByOwner(owner, limit)` here simply returns **the first N records**, not a full pagination API. Never claim it supports "scanning millions of rows" without cursors/checkpoints.
 
-### 9.4. Null, Unicode và giới hạn độ dài
+### 9.4. Nulls, Unicode, and length bounds
 
-Một DBMS có thể coi chuỗi rỗng, chuỗi toàn khoảng trắng hoặc Unicode khác với fake. Nếu contract yêu cầu từ chối input toàn khoảng trắng, cả hai adapter phải thực hiện validation trước SQL.
+A DBMS may treat empty strings, whitespace-only strings, or Unicode differently from a fake. When the contract forbids blank inputs, both adapters must validate before running SQL.
 
-Test nên thêm trường hợp:
+Tests should cover:
 
 ~~~java
 @Test
@@ -873,30 +873,30 @@ void unicodeAndQuotedTextRoundTrip() {
 }
 ~~~
 
-Đây là test **dữ liệu được bind và trả đúng**, không cần truyền payload phá hoại để thử SQL injection. Với Unicode nâng cao (emoji, ký tự tổ hợp), contract phải quyết định giới hạn “100 ký tự” theo code units, code points hay byte, rồi test đúng quy tắc đó.
+This tests **round-trip binding and retrieval of valid data**, without needing destructive injection payloads. For extended Unicode (emojis, combining marks), the contract must specify whether the "100-character" limit measures UTF-16 code units, code points, or bytes, and test accordingly.
 
-### 9.5. Đối tượng trả về không được là tham chiếu trạng thái có thể sửa
+### 9.5. Returned objects must not expose mutable internal state
 
-`Note` bất biến nên fake có thể trả thẳng reference mà không sợ caller sửa trường. Nếu domain dùng DTO mutable hoặc trả một `List` nội bộ có thể chỉnh sửa, contract cần thêm test phòng ngừa:
+Because `Note` is immutable, the fake can safely return references without risking caller-side field mutation. If a domain uses mutable DTOs or returns internal mutable `List`s, add defensive contract tests:
 
-- Sửa đối tượng đã đọc không được tự ghi DB nếu chưa gọi update.
-- Sửa `List` trả về không làm thay đổi dữ liệu lưu trữ hoặc phá cấu trúc cache.
-- Đọc lại phải phản ánh repository state, không phải cùng một object mutable đã bị sửa ở bên ngoài.
+- Mutating a returned object must not auto-persist to the DB without an explicit update call.
+- Mutating a returned `List` must not alter stored data or corrupt internal caches.
+- Re-reading must reflect repository state rather than externally mutated objects.
 
-Trong hệ thống có ORM và persistence context, một object “đang được quản lý” có thể tự phát sinh update khi flush; lúc đó hợp đồng phải khác, không được áp dụng máy móc giả định của một repository JDBC trả DTO bất biến.
+In ORM systems with a persistence context, "managed" entities can auto-flush changes; their contracts differ and must not blindly copy assumptions from immutable-DTO JDBC repositories.
 
-## 10. Giao dịch nhiều bước: một hợp đồng khác cần kiểm thử riêng
+## 10. Multi-step transactions: a separate contract requiring separate tests
 
-Bộ `NoteRepository` ví dụ có **các method độc lập**, mỗi method tự mượn connection và hoàn tất một câu SQL. Vì vậy:
+Our `NoteRepository` has **standalone methods**, each borrowing a connection for one SQL statement. Therefore:
 
 ~~~java
 repository.create(noteA);
 repository.create(noteB);
 ~~~
 
-**không bảo đảm hai lệnh tạo này nằm trong cùng transaction.** Nếu lần thứ hai thất bại, lần thứ nhất có thể đã commit. Đây không phải lỗi của contract đã định nghĩa; đó là **một yêu cầu nghiệp vụ mới**.
+**does not guarantee both creations share a transaction.** If the second fails, the first may already have committed. That is not a flaw in the single-method contract; it is **a new business requirement**.
 
-Nếu muốn tạo hai note nguyên tử, hãy thiết kế API Unit of Work hoặc service transaction rõ:
+To create two notes atomically, design an explicit Unit of Work or service transaction API:
 
 ~~~java
 public interface NoteUnitOfWork {
@@ -904,97 +904,97 @@ public interface NoteUnitOfWork {
 }
 ~~~
 
-Hợp đồng cho `createBoth`:
+Contract for `createBoth`:
 
-- Khi cả hai hợp lệ, **cả hai** xuất hiện sau khi method trả thành công.
-- Khi thao tác thứ hai thất bại, **không có note nào** được commit.
-- Không được trả thành công nếu chỉ một bản ghi được lưu.
-- Nếu commit thất bại vì mất kết nối, cần chính sách **outcome bất định**, không retry mù.
-- Hai thao tác JDBC phải dùng **cùng `Connection`**, với `autoCommit=false`, `commit()` một lần hoặc `rollback()` khi lỗi; một số DAO con nhận connection do service sở hữu.
+- When both are valid, **both** appear after the method returns normally.
+- When the second operation fails, **neither note** commits.
+- Must never return success if only one record persisted.
+- If commit fails due to connection loss, apply an **unknown-outcome** policy instead of blind retries.
+- Both JDBC calls must share **the same `Connection`** with `autoCommit=false`, one `commit()`, or `rollback()` on failure; sub-DAOs receive caller-owned connections.
 
-Bộ test riêng có thể dùng:
+A dedicated test can assert:
 
 ~~~java
 @Test
 void failedSecondInsertRollsBackFirst() {
-    // Tạo sẵn note ID 902 trong fixture đã commit.
-    repository.create(new Note(902L, 7L, "Đã tồn tại"));
+    // Seed existing committed note ID 902 in fixture.
+    repository.create(new Note(902L, 7L, "Already exists"));
 
-    Note first = new Note(901L, 7L, "Mới A");
-    Note duplicate = new Note(902L, 7L, "Mới B");
+    Note first = new Note(901L, 7L, "New A");
+    Note duplicate = new Note(902L, 7L, "New B");
 
     assertThrows(RepositoryFailure.class,
             () -> unitOfWork.createBoth(first, duplicate));
 
-    // Quan sát SAU khi method kết thúc transaction.
+    // Observe AFTER transaction method completes.
     assertFalse(repository.findById(7L, 901L).isPresent());
-    assertEquals("Đã tồn tại",
+    assertEquals("Already exists",
             repository.findById(7L, 902L).get().title());
 }
 ~~~
 
-`unitOfWork` là một implementation/service **khác** với `NoteRepository` đã minh họa. Đoạn test này chỉ chạy khi test fixture cung cấp `NoteUnitOfWork` được triển khai thật; nó không được đưa vào suite cơ bản nếu repository không hứa hỗ trợ transaction nhiều bước.
+`unitOfWork` is a **different** service/implementation from `NoteRepository` above. This test applies only when the fixture provides a real `NoteUnitOfWork` implementation; do not include it in the basic suite if the repository promises no multi-step transactions.
 
-### Savepoint trong hợp đồng transaction
+### Savepoints in transaction contracts
 
-Nếu nghiệp vụ có bước bắt buộc A và bước tùy chọn B, có thể quy định:
+When a workflow has a mandatory step A and an optional step B, you can specify:
 
 ~~~text
 BEGIN
-  A: cập nhật bắt buộc
+  A: mandatory update
   SAVEPOINT optional
-  B: thêm thông tin phụ
-  Nếu B lỗi và lỗi cho phép phục hồi: ROLLBACK TO SAVEPOINT
+  B: optional secondary write
+  If B fails with a recoverable error: ROLLBACK TO SAVEPOINT
 COMMIT A
 ~~~
 
-Contract test cần xác nhận: A được commit, B không; còn nếu transaction ngoài rollback, **cả A lẫn B đều không được commit**. `Savepoint` không phải transaction độc lập. Trên PostgreSQL, MySQL InnoDB, SQL Server hay Oracle, việc phục hồi sau SQL error phụ thuộc loại lỗi và DBMS; test phải chạy với database mục tiêu.
+Contract tests must verify: A commits while B does not; yet if the outer transaction rolls back, **neither A nor B commits**. `Savepoint`s are not independent transactions. Across PostgreSQL, MySQL InnoDB, SQL Server, and Oracle, post-error recovery depends on error type and DBMS; run tests against your target database.
 
-### Không dùng mock để chứng minh transaction thật
+### Do not use mocks to prove real transactions
 
 ~~~java
 verify(connection).commit();
 verify(connection).rollback();
 ~~~
 
-Các assertion này hữu ích để kiểm tra điều phối API ở unit test, nhưng phải thêm **integration test** sử dụng transaction thật và **connection quan sát độc lập** để xác nhận kết quả lưu trữ.
+These assertions verify API orchestration in unit tests, yet still require **integration tests** with real transactions and an **independent observer connection** to confirm persisted state.
 
-## 11. Fake, cache và eventual consistency
+## 11. Fakes, caches, and eventual consistency
 
-Không phải mọi triển khai truy cập dữ liệu đều có cùng mức nhất quán mặc định. Ví dụ:
+Not all data access implementations share identical default consistency semantics:
 
-- **In-memory fake** thường thấy dữ liệu ngay sau khi gọi `create`.
-- **JDBC một statement auto-commit** thường cho lời gọi sau thấy dữ liệu đã commit, với điều kiện không có replica/cache gây trễ.
-- **Cached repository** có thể giữ dữ liệu cũ nếu không invalidation đúng.
-- **Read replica** có thể có độ trễ và không đảm bảo *read-after-write* lập tức.
-- **Eventually consistent store** có thể cần thời gian lan truyền.
+- **In-memory fakes** usually reflect updates immediately after `create`.
+- **Single-statement auto-commit JDBC** normally makes committed writes visible immediately to subsequent calls, absent replica/cache lag.
+- **Cached repositories** can serve stale reads without proper invalidation.
+- **Read replicas** can lag behind writes, breaking immediate *read-after-write*.
+- **Eventually consistent stores** need propagation time.
 
-Nếu contract nói “đọc ngay sau tạo phải thấy note”, thì một adapter đọc từ replica trễ có thể **không phù hợp contract hiện tại**. Có hai lựa chọn đúng:
+If the contract promises "reading right after creating sees the note," an adapter reading from a lagging replica **violates that contract**. Two clean choices exist:
 
-1. Thay thiết kế adapter để bảo đảm read-your-writes theo hợp đồng.
-2. Định nghĩa một contract **khác** với consistency model rõ ràng và test bất đồng bộ có timeout/quy tắc chấp nhận.
+1. Redesign the adapter to enforce contract-required read-your-writes.
+2. Define a **separate contract** with explicit consistency semantics and bounded async polling/acceptance tests.
 
-Không nên làm các test cơ bản ngẫu nhiên `Thread.sleep(1000)` rồi gọi đó là hợp đồng. Nếu nghiệp vụ chấp nhận eventual consistency, hãy định nghĩa thời hạn/điều kiện quan sát và dùng cơ chế polling có giới hạn rõ ràng.
+Never stick random `Thread.sleep(1000)` calls into baseline tests and call it a contract. Where eventual consistency applies, specify explicit visibility windows and use bounded polling.
 
-### Test cache không phải chỉ test repository nguồn
+### Test caches, not just the backing repository
 
-Một caching decorator có thể vượt qua test `findById` ban đầu nhưng vẫn sai khi update/delete:
+A caching decorator can pass initial `findById` tests yet fail after mutations:
 
 ~~~text
 create(note)
-findById(...)     -> cache note
-rename(...)       -> database đã đổi
-findById(...)     -> cache vẫn trả title cũ  (FAIL)
+findById(...)     -> caches note
+rename(...)       -> database updated
+findById(...)     -> cache still returns old title  (FAIL)
 ~~~
 
-Bộ contract test chung bắt được sai khác nếu test assert đọc lại **sau mutation**. Với cache nhiều instance hoặc TTL, cần thêm test riêng theo chính sách invalidation và consistency đã công bố.
+Shared contract tests catch this whenever tests re-read **after mutations**. For multi-instance caches or TTLs, add dedicated tests covering invalidation and documented consistency guarantees.
 
-## 12. Không để test framework che mất commit
+## 12. Never let the test framework mask commits
 
-Một lỗi phổ biến là bọc toàn bộ JUnit test trong transaction do framework tạo, rồi rollback tự động sau test:
+A common mistake is wrapping an entire JUnit test in a framework-managed transaction that rolls back after the test:
 
 ~~~java
-// Minh họa nguy cơ trong framework có @Transactional:
+// Illustrates risk in frameworks with @Transactional:
 @Transactional
 @Test
 void createWorks() {
@@ -1003,106 +1003,106 @@ void createWorks() {
 }
 ~~~
 
-Nếu service tham gia transaction của test, kết quả `findById` có thể chỉ là *read-your-writes* của dữ liệu **chưa commit**. Test pass nhưng không chứng minh production đã commit. Đối với contract ở bài này:
+If the service joins the test's transaction, `findById` may simply observe *uncommitted* read-your-writes. The test passes without proving production commits work. For this lesson's contract:
 
-- JDBC method hoạt động theo hợp đồng tự hoàn tất; observer ở lời gọi sau phải nhìn thấy dữ liệu đã lưu.
-- Fixture test DB được setup và cleanup độc lập, không phụ thuộc vào một transaction ẩn bao toàn bộ test.
-- Nếu có transaction service phức tạp, phải kiểm thử riêng với đúng transaction manager và propagation thực.
-- Không thay `rollback()` tường minh bằng `Connection.close()` rồi giả định mọi driver/pool đều rollback giống nhau.
+- Each JDBC method self-completes; observers on subsequent calls must see committed data.
+- Test DB fixtures use independent setup and cleanup rather than a hidden test-wide transaction.
+- Complex service transactions must be tested separately with the real transaction manager and propagation settings.
+- Never replace explicit `rollback()` with `Connection.close()` assuming every driver/pool rolls back identically.
 
-Trường hợp cần test một service trên Spring, hãy xác định rõ **transaction boundary**, có thể dùng một test **không chạy bên trong transaction mặc định** để xác minh trạng thái đã commit qua connection khác.
+When testing Spring services, check **transaction boundaries** carefully—including tests running **outside a default test transaction** to verify committed state over a separate connection.
 
-## 13. Kiểm thử SQL và dữ liệu thực mà fake khó mô phỏng
+## 13. Testing real SQL and data constraints that fakes cannot simulate
 
-Bộ contract chung nên được bổ sung **các test đặc thù JDBC** khi có rủi ro implementation riêng:
+Supplement shared contract tests with **JDBC-specific tests** for adapter-specific risks:
 
-| Rủi ro | Test JDBC riêng |
+| Risk | JDBC-Specific Test |
 | --- | --- |
-| Constraint PK/unique | Trùng `note_id` thật sự bị DBMS từ chối |
-| Column NOT NULL | Không có dữ liệu null ngoài hợp đồng |
-| Độ dài cột và Unicode | Test độ dài 100, 101; emoji hoặc dấu kết hợp nếu yêu cầu |
-| SQLState/vendor error | Mapper chuyển lỗi đúng loại; không làm lộ giá trị nhạy cảm |
-| Connection pool | Không rò connection khi mapper/SQL ném lỗi |
-| Transaction nhiều bước | Commit/rollback bằng một connection, observer mới |
-| Isolation/locking | Test hai connection, thời gian chờ và outcome cụ thể |
-| Timeout/cancel | Resource cleanup khi `SQLException`/network timeout |
-| Ordering/pagination | `ORDER BY` ổn định và index phù hợp |
-| Batching | Xử lý số dòng cập nhật, rollback khi một batch lỗi |
-| NULL và kiểu dữ liệu | `wasNull()`, `BigDecimal`, ngày giờ/UTC theo schema |
-| Dữ liệu lớn | Tránh nạp toàn bộ `ResultSet` thành `List` không giới hạn |
+| PK/unique constraints | Duplicate `note_id` is genuinely rejected by DBMS |
+| `NOT NULL` columns | No unexpected nulls bypass schema |
+| Column length and Unicode | Test lengths 100, 101; emojis or combining marks if required |
+| SQLState/vendor errors | Mapper translates errors properly without leaking sensitive values |
+| Connection pool | Zero leaked connections when mappers/SQL throw |
+| Multi-step transactions | Commit/rollback on one connection verified via fresh observer |
+| Isolation/locking | Two-connection concurrency tests checking waits and outcomes |
+| Timeouts/cancellation | Resource cleanup on `SQLException`/network timeout |
+| Ordering/pagination | Deterministic `ORDER BY` backed by suitable indexes |
+| Batching | Verify update counts and rollback when one batch entry fails |
+| `NULL` and data types | `wasNull()`, `BigDecimal`, date/time/UTC per schema |
+| Large results | Avoid materializing huge `ResultSet`s into unbounded `List`s |
 
-Những test này **không nên ép fake phải giả lập toàn bộ engine SQL**. Fake chỉ cần giữ contract hành vi chung; các đặc tính driver, transaction và hiệu năng phải được xác minh ở mức tích hợp với database.
+Never force fakes to simulate an entire SQL engine. Fakes enforce the shared behavioral contract; driver quirks, transactions, and performance belong in database integration tests.
 
-## 14. Test matrix và quản lý vòng đời fixture
+## 14. Test matrix and fixture lifecycle management
 
-### Ma trận đề xuất
+### Recommended matrix
 
-| Hành vi | In-memory | JDBC | Cache/adapter khác |
+| Behavior | In-memory | JDBC | Cache / Other Adapter |
 | --- | --- | --- | --- |
-| Create → find round-trip | Bắt buộc | Bắt buộc | Bắt buộc theo consistency contract |
-| Missing → Optional.empty | Bắt buộc | Bắt buộc | Bắt buộc |
-| Duplicate không ghi đè | Bắt buộc | Bắt buộc | Bắt buộc |
-| Rename/delete đúng owner | Bắt buộc | Bắt buộc | Bắt buộc |
-| Sort, limit và dữ liệu owner khác | Bắt buộc | Bắt buộc | Bắt buộc |
-| Input validation | Bắt buộc | Bắt buộc | Bắt buộc |
-| SQL constraints thực | Không áp dụng | Bắt buộc | Theo backend |
-| Rollback/savepoint | Không áp dụng nếu contract không hứa | Test riêng | Theo transaction semantics |
-| Connection leak/timeout | Không áp dụng | Test riêng | Theo hạ tầng |
-| Eventual consistency | Không áp dụng nếu synchronous | Nếu dùng replica thì test riêng | Theo hợp đồng |
+| Create → find round-trip | Required | Required | Required per consistency contract |
+| Missing → `Optional.empty` | Required | Required | Required |
+| Duplicate does not overwrite | Required | Required | Required |
+| Owner-scoped rename/delete | Required | Required | Required |
+| Sort, limit, cross-owner isolation | Required | Required | Required |
+| Input validation | Required | Required | Required |
+| Real SQL constraints | N/A | Required | Per backend |
+| Rollback/savepoints | N/A unless promised | Separate tests | Per transaction semantics |
+| Connection leaks/timeouts | N/A | Separate tests | Per infrastructure |
+| Eventual consistency | N/A if synchronous | Separate tests if replica used | Per contract |
 
-### Quy tắc fixture trong CI
+### CI fixture rules
 
-- **Không dùng production DB.** Chọn database test được cấp quyền rõ ràng.
-- **Tạo schema qua migration** và kiểm tra cấu hình driver thật.
-- **Không dùng cùng ID/schema cho các test chạy song song**, trừ khi có cơ chế cô lập khác.
-- **Đóng tài nguyên** qua `try-with-resources` và `NoteFixture.close()`.
-- **Cleanup không được xóa dữ liệu ngoài phạm vi**, chẳng hạn `TRUNCATE` toàn bộ bảng được các worker khác dùng.
-- **Không phụ thuộc thứ tự test**; mỗi `@Test` chạy được riêng lẻ.
-- **Không làm test “xanh” bằng cách bắt exception rồi bỏ qua**.
-- **Bảo vệ lỗi gốc**: nếu cleanup thất bại sau assertion failure, ghi nhận cả hai, có thể gắn cleanup exception dưới dạng suppressed trong fixture manager.
-- **Gắn version DBMS/driver vào kết quả CI** để biết test failure do thay đổi hạ tầng hay do code.
-- **Test đúng ranh giới nghiệp vụ**: hợp đồng quan sát từ API, không copy-paste assertion SQL riêng cho từng implementation.
+- **Never use production DBs.** Use dedicated test databases with explicit privileges.
+- **Create schemas via migrations** and test against real driver configurations.
+- **Never share IDs/schemas across parallel tests**, unless otherwise isolated.
+- **Close resources** via `try-with-resources` and `NoteFixture.close()`.
+- **Cleanup must stay scoped**—never `TRUNCATE` tables shared across parallel workers.
+- **Maintain test order independence**; every `@Test` must pass standalone.
+- **Never turn tests green by catching and ignoring exceptions.**
+- **Preserve primary failures:** if cleanup fails after an assertion error, record both (e.g., as suppressed exceptions in the fixture manager).
+- **Record DBMS/driver versions in CI results** to tell infrastructure shifts apart from code changes.
+- **Test at the right boundary:** verify public API contracts rather than copy-pasting per-implementation SQL assertions.
 
-Với test DB dùng chung, các thao tác setup/teardown phải có transaction rõ và sử dụng ID/schema do test sở hữu. Với container riêng, đóng container/pool sau khi tất cả connection đã được trả về.
+With shared test DBs, setup/teardown must use explicit transactions and test-owned IDs/schemas. With dedicated containers, shut down containers/pools only after all connections return.
 
-## 15. Những sai lầm thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai lầm | Hệ quả | Sửa thế nào |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ mock `Repository` ở service test | Không phát hiện fake và JDBC khác nhau | Chạy contract suite trên từng implementation |
-| Test riêng hoàn toàn cho mỗi adapter | Các assertion trôi lệch khi yêu cầu thay đổi | Tái sử dụng abstract JUnit contract |
-| Chỉ kiểm tra method trả về, không đọc lại | Bỏ sót lỗi commit hoặc SQL `WHERE` sai | Kiểm tra trạng thái quan sát được |
-| Trả `null` khi không tìm thấy ở một adapter | Service có thể bị `NullPointerException` | Contract `Optional.empty()` thống nhất |
-| Fake dùng `Map.put` ghi đè ID trùng | Unit test cho phép hành vi DB không cho phép | Duplicate phải bị từ chối và giữ bản cũ |
-| Fake trả theo thứ tự `HashMap` | Thứ tự không ổn định, test flaky | Sort theo contract trước khi limit |
-| JDBC query không lọc owner | Có thể lộ/sửa dữ liệu tenant khác | `WHERE owner_id = ?` ở mọi thao tác |
-| Bắt mọi `SQLException` rồi trả empty | Che lỗi hệ thống thành “not found” | Phân biệt lỗi dữ liệu thiếu và lỗi DB |
-| `@Transactional` bao test commit | Đọc dữ liệu chưa commit vẫn thấy, dương tính giả | Test commit ngoài transaction test |
-| JDBC method mở connection riêng nhưng service giả định cùng transaction | Dễ partial commit | Thiết kế Unit of Work riêng |
-| Dùng H2 pass rồi kết luận production tương đương | Khác biệt dialect/constraint/locking | Chạy integration trên DBMS đích |
-| Fixture cleanup toàn bảng dùng chung | Phá dữ liệu test khác | Namespace/schema riêng và cleanup đúng phạm vi |
-| Caching adapter không invalidation | Đọc ra dữ liệu cũ sau rename/delete | Áp cùng contract + test cache riêng |
-| Contract kiểm tra `PreparedStatement` cụ thể | Không thể chạy trên in-memory | Chỉ kiểm tra hành vi công khai |
+| Only mocking `Repository` in service tests | Never catches divergence between fake and JDBC | Run contract suite against every implementation |
+| Writing completely separate tests per adapter | Assertions drift apart as requirements evolve | Reuse abstract JUnit contract class |
+| Checking only return values without re-reading | Misses broken commits or flawed `WHERE` clauses | Verify observable persisted state |
+| Returning `null` when missing in one adapter | Service hits `NullPointerException` | Enforce uniform `Optional.empty()` contract |
+| Fake uses `Map.put` overwriting duplicate IDs | Unit tests allow writes the DB rejects | Reject duplicates and preserve original |
+| Fake returns `HashMap` iteration order | Non-deterministic order, flaky tests | Sort per contract before applying limit |
+| JDBC query omits owner predicate | Leaks or modifies another tenant's data | Enforce `WHERE owner_id = ?` everywhere |
+| Catching every `SQLException` to return empty | Hides outages as "not found" | Separate missing-data results from DB errors |
+| Wrapping commit tests in `@Transactional` | Uncommitted reads pass, creating false positives | Verify commits outside test transactions |
+| JDBC methods open own connections while service assumes one transaction | Partial commits on failures | Design explicit Unit of Work |
+| Passing H2 tests and assuming production equivalence | Dialect, constraint, and locking differences | Run integration tests on target DBMS |
+| Fixture truncates shared tables | Breaks concurrent tests | Isolate schemas/namespaces and scope cleanup |
+| Caching adapter skips invalidation | Serves stale titles after rename/delete | Apply shared contract + cache tests |
+| Contract tests assert `PreparedStatement` calls | Cannot run on in-memory fake | Assert only publicly observable behavior |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Nhận diện contract hay implementation detail
+### Exercise 1 — Distinguish contract vs. implementation detail
 
-Cho các assertion:
+Given these assertions:
 
 ~~~text
-A. create(note) rồi findById trả title đúng.
-B. PreparedStatement.setLong(1, 7) được gọi một lần.
-C. delete lần hai trả false.
-D. getConnection() được gọi đúng hai lần.
-E. listByOwner trả ID tăng dần.
+A. create(note) then findById returns matching title.
+B. PreparedStatement.setLong(1, 7) was called once.
+C. Second delete returns false.
+D. getConnection() was called exactly twice.
+E. listByOwner returns ascending IDs.
 ~~~
 
-**Hỏi:** Assertion nào thuộc contract chung?
+**Question:** Which assertions belong in the shared contract?
 
-**Gợi ý:** A, C, E. B và D phụ thuộc cách implementation tổ chức JDBC, không áp dụng cho fake hoặc adapter khác.
+**Hint:** A, C, E. B and D depend on internal JDBC mechanics and do not apply to fakes or other adapters.
 
-### Bài 2 — Fake vi phạm hợp đồng
+### Exercise 2 — Contract-violating fake
 
 ~~~java
 void create(Note note) {
@@ -1110,11 +1110,11 @@ void create(Note note) {
 }
 ~~~
 
-**Hỏi:** Vấn đề là gì? Contract test nào phát hiện?
+**Question:** What is the bug? Which contract test catches it?
 
-**Gợi ý:** `Map.put` ghi đè dữ liệu khi trùng ID. Test duplicate cần assert exception và đọc lại bản gốc để xác nhận không bị thay thế.
+**Hint:** `Map.put` overwrites existing entries on duplicate IDs. The duplicate test must assert an exception and re-read the original record to verify it was untouched.
 
-### Bài 3 — Lỗ hổng phân quyền
+### Exercise 3 — Authorization gap
 
 JDBC adapter:
 
@@ -1124,68 +1124,68 @@ FROM repository_note
 WHERE note_id = ?;
 ~~~
 
-**Hỏi:** Vì sao câu SQL này có thể vi phạm contract?
+**Question:** Why can this SQL violate the contract?
 
-**Gợi ý:** Thiếu điều kiện `owner_id = ?`. Người dùng của owner khác có thể đọc ID nếu biết khóa note; contract test phải dùng cùng ID với owner không được phép và mong `Optional.empty()`.
+**Hint:** It omits `owner_id = ?`. Users from another owner can read the note if they know its ID; contract tests must query an existing ID under an unauthorized owner and expect `Optional.empty()`.
 
-### Bài 4 — Thứ tự và giới hạn
+### Exercise 4 — Ordering and limits
 
-Fake dùng `HashMap.values()` rồi lấy hai phần tử đầu. JDBC có `ORDER BY note_id ASC`. Test tạo ID 30, 10, 20 theo thứ tự bất kỳ.
+A fake iterates `HashMap.values()` and takes the first two items. JDBC uses `ORDER BY note_id ASC`. A test inserts IDs 30, 10, and 20 in arbitrary order.
 
-**Hỏi:** Lợi ích của việc test cả thứ tự lẫn limit là gì?
+**Question:** Why test both ordering and limit together?
 
-**Gợi ý:** Có thể cùng số dòng nhưng khác nội dung trang. Contract phải xác định ID 10, 20 trước khi cắt giới hạn 2.
+**Hint:** Two implementations could return the same count (2) yet different pages. The contract requires selecting IDs 10 and 20 before capping at 2.
 
-### Bài 5 — Transaction bị hiểu nhầm
+### Exercise 5 — Misunderstood transactions
 
-Service gọi hai lần `repository.create(...)`, trong khi mỗi method tự mở connection và auto-commit. Lần thứ hai gặp duplicate key.
+A service calls `repository.create(...)` twice while each method opens an auto-commit connection. The second call hits a duplicate key.
 
-**Hỏi:** Có thể mong lần thứ nhất tự rollback không? Phải đổi hợp đồng ra sao?
+**Question:** Can you expect the first call to roll back automatically? How must the contract change?
 
-**Gợi ý:** Không. Cần Unit of Work/service transaction cho cả hai thao tác, dùng cùng connection hoặc transaction manager, và test rollback qua connection khác.
+**Hint:** No. You need a Unit of Work/service transaction covering both calls on a shared connection or transaction manager, tested for rollback via a separate connection.
 
-### Bài 6 — Lỗi bị che thành dữ liệu thiếu
+### Exercise 6 — Hiding failures as missing data
 
-JDBC adapter bắt mọi `SQLException` rồi trả `Optional.empty()`.
+A JDBC adapter catches every `SQLException` and returns `Optional.empty()`.
 
-**Hỏi:** Vì sao nguy hiểm? Contract nên quy định gì?
+**Question:** Why is that dangerous? What should the contract specify?
 
-**Gợi ý:** Mất DB bị hiểu là bản ghi không tồn tại. Contract cần phân biệt thiếu bản ghi với lỗi hạ tầng, chẳng hạn ném `RepositoryFailure` khi SQL thất bại.
+**Hint:** A DB outage looks like a missing record. Contracts must distinguish missing data from infrastructure errors—for example, throwing `RepositoryFailure` on SQL failure.
 
-### Bài 7 — Khi nào fake không còn đủ?
+### Exercise 7 — When fakes are no longer enough
 
-Một service bị deadlock, cần retry transaction trên SQLState phù hợp và không tạo dữ liệu trùng.
+A service encounters deadlocks, needs transaction retries on specific SQLStates, and must avoid duplicate records.
 
-**Hỏi:** Chỉ chạy contract suite trên `InMemoryNoteRepository` có đủ không?
+**Question:** Is running the contract suite on `InMemoryNoteRepository` sufficient?
 
-**Gợi ý:** Không. Cần integration/fault-injection test trên DBMS/driver thật vì fake không mô phỏng transaction isolation, locks, deadlock hoặc commit không chắc chắn.
+**Hint:** No. You need integration and fault-injection tests on the real DBMS/driver because fakes do not simulate transaction isolation, locks, deadlocks, or uncertain commits.
 
-### Bài 8 — Thiết kế CI có hai worker
+### Exercise 8 — CI with two parallel workers
 
-Hai test JDBC dùng chung bảng `repository_note`, cùng tạo ID 101, rồi mỗi test cleanup bằng `DELETE FROM repository_note`.
+Two JDBC tests share `repository_note`, both insert ID 101, and each cleans up with `DELETE FROM repository_note`.
 
-**Hỏi:** Chuyện gì có thể xảy ra và bạn chọn cách cô lập nào?
+**Question:** What can go wrong, and how would you isolate them?
 
-**Gợi ý:** Unique conflict, đọc nhầm hoặc xóa dữ liệu của test khác. Dùng schema/database riêng cho từng test, hoặc namespace ID/tenant riêng với cleanup đúng phạm vi.
+**Hint:** Unique conflicts, dirty reads, or deleting another test's data. Give each test its own schema/database, or isolated ID/tenant namespaces with scoped cleanup.
 
 ---
 
-## 17. Checklist trước khi áp dụng contract suite
+## 17. Checklist before adopting a contract test suite
 
-- [ ] Có **hợp đồng hành vi viết rõ**: found/missing, duplicate, update/delete, ordering, limit, null và lỗi.
-- [ ] Contract test chỉ gọi API công khai của repository, không phụ thuộc `PreparedStatement` cụ thể.
-- [ ] Mỗi implementation chạy **cùng** abstract suite, không copy test rồi chỉnh assertion tùy adapter.
-- [ ] Mỗi test có fixture tách biệt và cleanup đúng phạm vi.
-- [ ] JDBC suite chạy trên DBMS/driver mục tiêu, có migration và `DataSource` cấu hình đúng.
-- [ ] Dữ liệu tạo bởi một lời gọi đã hoàn tất được quan sát từ lời gọi/connection sau theo consistency contract.
-- [ ] Có test cho dữ liệu owner/tenant khác, không chỉ các trường hợp đúng owner.
-- [ ] Duplicate ID không ghi đè; lỗi truy cập không biến thành `Optional.empty()`.
-- [ ] Sort được định nghĩa và limit có giới hạn, kể cả khi backend dùng `Map`.
-- [ ] Input validation nhất quán trên các implementation; độ dài Unicode được quy định rõ.
-- [ ] Các transaction nhiều bước có **contract riêng**, không suy ra từ các method auto-commit đơn lẻ.
-- [ ] Không dùng `@Transactional` bao test làm che kết quả commit cần kiểm chứng.
-- [ ] Có integration test bổ sung cho constraint, rollback/savepoint, lock, timeout và resource cleanup.
-- [ ] Không log dữ liệu nhạy cảm hoặc chi tiết lỗi driver ra kênh công khai.
-- [ ] Bộ test chạy riêng lẻ, song song và trong CI mà không tác động dữ liệu ngoài phạm vi.
+- [ ] Is there an **explicit behavioral contract**: found/missing, duplicates, updates/deletes, ordering, limits, nulls, and errors?
+- [ ] Do contract tests call only public repository APIs without depending on `PreparedStatement` specifics?
+- [ ] Does every implementation run **the same** abstract suite rather than copying tests and tweaking assertions per adapter?
+- [ ] Does each test use an isolated fixture with scoped cleanup?
+- [ ] Does the JDBC suite run on the target DBMS/driver with real migrations and properly configured `DataSource`s?
+- [ ] Are writes from completed calls visible to subsequent calls/connections per the consistency contract?
+- [ ] Are cross-owner/tenant cases tested, not just happy-path owner cases?
+- [ ] Do duplicate IDs fail without overwriting, and do access errors never collapse into `Optional.empty()`?
+- [ ] Are sorting and limits enforced across all backends, including `Map`-based fakes?
+- [ ] Is input validation consistent across implementations, with Unicode length semantics specified?
+- [ ] Do multi-step transactions have their **own contract**, never inferred from standalone auto-commit methods?
+- [ ] Do you avoid wrapping commit tests in `@Transactional` that masks real commit verification?
+- [ ] Are supplementary integration tests in place for constraints, rollbacks/savepoints, locks, timeouts, and resource cleanup?
+- [ ] Do logs and public error channels avoid leaking sensitive data or raw driver details?
+- [ ] Does the suite pass standalone, in parallel, and in CI without touching external data?
 
-**Kết luận:** Thiết kế bộ kiểm thử hợp đồng cho **DAO và Repository** là xác định **ngữ nghĩa mà caller có thể quan sát**, rồi chạy lại **một bộ JUnit test chung** trên mọi triển khai, từ in-memory đến JDBC thật. Nhờ vậy, các khác biệt về thiếu dữ liệu, duplicate, thứ tự, owner, giới hạn và cách xử lý lỗi được phát hiện sớm. Đồng thời phải giữ ranh giới rõ: contract test chung không thay thế integration test cho **transaction, SQL constraint, isolation, connection và driver**. Khi kết hợp hai lớp kiểm thử với fixture cô lập và assertion trên trạng thái đã commit, tầng truy cập dữ liệu sẽ đáng tin cậy hơn và dễ thay đổi implementation mà không phá vỡ tầng nghiệp vụ.
+**Conclusion:** Designing contract test suites for **DAOs and Repositories** means defining **caller-observable semantics** and running **one shared JUnit suite** across every implementation, from in-memory fakes to real JDBC. Doing so catches discrepancies in missing records, duplicates, ordering, owner scoping, limits, and error handling early. At the same time, keep boundaries clear: shared contract tests never replace integration tests for **transactions, SQL constraints, isolation, connections, and drivers**. Combining both test layers with isolated fixtures and post-commit state assertions makes your data access layer reliable and safely swappable without breaking business logic.

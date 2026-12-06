@@ -1,66 +1,66 @@
-# Phân biệt tương thích cấu trúc với thay đổi ý nghĩa nghiệp vụ
+# Distinguishing Structural Compatibility from Business Semantic Changes
 
-Một schema có thể vẫn hợp lệ sau khi thay đổi mà ứng dụng tiêu thụ dữ liệu lại hiểu sai nghiệp vụ. Ngược lại, một thay đổi chỉ đổi tên field nhưng giữ nguyên ý nghĩa có thể làm consumer cũ không giải mã được payload. Vì vậy, khi quản lý data contract cho Kafka, cần kiểm tra hai lớp riêng biệt: **tương thích cấu trúc** (structural compatibility) và **tương thích ý nghĩa nghiệp vụ** (semantic compatibility).
+A schema can remain valid after a change while the consuming application misinterprets the business logic. Conversely, a change that merely renames a field while keeping the same meaning can prevent old consumers from decoding payloads. Therefore, when managing Kafka data contracts, two separate layers must be verified: **structural compatibility** and **semantic compatibility**.
 
-Schema Registry và các quy tắc schema evolution giúp kiểm tra hình dạng dữ liệu giữa các phiên bản. Chúng không tự hiểu rằng amount đã đổi từ đồng sang xu, PAID đã đổi nghĩa từ “đã xác nhận thanh toán” sang “đã thu tiền”, hay eventTime đã đổi từ thời điểm phát sinh sang thời điểm xử lý. Những điều đó cần được mô tả, review và kiểm thử ở cấp hợp đồng nghiệp vụ.
+Schema Registry and schema evolution rules verify data shape across versions. They do not know that `amount` changed from VND to cents, `PAID` changed meaning from "payment authorized" to "funds captured", or `eventTime` changed from occurrence time to processing time. Those details must be documented, reviewed, and tested at the business contract level.
 
-## 1. Hai lớp tương thích giải quyết hai câu hỏi khác nhau
+## 1. Two Compatibility Layers Answer Different Questions
 
-**Tương thích cấu trúc** trả lời: consumer dùng schema phiên bản này có thể deserialize dữ liệu được ghi bằng schema phiên bản kia không? Các yếu tố thường được kiểm tra gồm tên field, kiểu dữ liệu, field bắt buộc/tùy chọn, default, enum symbol, union, field number của Protobuf và các quy tắc riêng của format.
+**Structural compatibility** answers: can a consumer using one schema version deserialize data written with another schema version? Typical checks cover field names, data types, required/optional fields, defaults, enum symbols, unions, Protobuf field numbers, and format-specific rules.
 
-**Tương thích ý nghĩa nghiệp vụ** trả lời: sau khi giải mã thành công, consumer có còn hiểu đúng giá trị, đơn vị, trạng thái, thời điểm, định danh và quy tắc xử lý hay không? Lớp này gồm ý nghĩa field, invariant, miền giá trị, state transition, ordering, null semantics, key semantics và các cam kết nghiệp vụ khác.
+**Semantic compatibility** answers: after successful decoding, does the consumer still interpret values, units, states, timestamps, identifiers, and processing rules accurately? This layer includes field meanings, invariants, value domains, state transitions, ordering, null semantics, key semantics, and other business commitments.
 
-| Lớp | Câu hỏi | Ví dụ kiểm tra |
+| Layer | Question | Example Check |
 |---|---|---|
-| Structural | Payload có đọc được theo schema khác phiên bản không? | Field amount vẫn là long; field mới có default; enum symbol có được hỗ trợ |
-| Semantic | Giá trị sau deserialize còn mang cùng ý nghĩa không? | amount vẫn tính bằng minor unit; PAID vẫn có cùng định nghĩa; timestamp vẫn là thời điểm tạo event |
+| Structural | Can payloads be read under a different schema version? | `amount` remains `long`; new fields have defaults; enum symbols are supported |
+| Semantic | Do decoded values carry the same meaning? | `amount` is still in minor units; `PAID` retains its definition; timestamp remains event creation time |
 
-Một lần kiểm tra Schema Registry thành công chỉ là bằng chứng về lớp cấu trúc theo policy và format đang dùng. Nó không chứng minh consumer sẽ cho ra cùng kết quả nghiệp vụ.
+A passing Schema Registry check is evidence only for the structural layer under the active policy and format. It does not prove consumers will produce the right business results.
 
-## 2. Ma trận bốn trường hợp
+## 2. Four-Case Matrix
 
-Hai lớp tương thích độc lập với nhau. Có bốn trường hợp cần nhận diện:
+The two compatibility layers are independent. Recognize four cases:
 
-| Cấu trúc | Ý nghĩa nghiệp vụ | Ví dụ | Kết quả |
+| Structure | Business Semantics | Example | Outcome |
 |---|---|---|---|
-| Tương thích | Tương thích | Thêm field tùy chọn campaignId; field cũ giữ nguyên ý nghĩa | Thường có thể rollout an toàn nếu consumer bỏ qua field mới |
-| Tương thích | Không tương thích | Giữ amount: long nhưng đổi đơn vị từ cents sang dollars | Deserialize thành công nhưng tính toán sai |
-| Không tương thích | Tương thích | Đổi tên customerId thành clientId dù cùng một định danh | Ý nghĩa không đổi nhưng consumer cũ có thể không đọc được |
-| Không tương thích | Không tương thích | Xóa field bắt buộc và đổi status từ trạng thái thanh toán sang trạng thái giao hàng | Cả parser lẫn logic nghiệp vụ đều có thể hỏng |
+| Compatible | Compatible | Add optional `campaignId`; existing fields keep their meanings | Usually safe to roll out if consumers ignore unknown fields |
+| Compatible | Incompatible | Keep `amount: long` but change unit from cents to dollars | Deserializes cleanly yet computes wrong results |
+| Incompatible | Compatible | Rename `customerId` to `clientId` for the same identifier | Meaning is unchanged yet old consumers may fail to read |
+| Incompatible | Incompatible | Remove required field and switch `status` from payment status to shipping status | Both parsers and business logic can break |
 
-Không nên dùng kết quả “schema compatible” làm tiêu chí duy nhất để duyệt một thay đổi data contract. Review cần có cả câu hỏi kỹ thuật về deserialize và câu hỏi nghiệp vụ về ý nghĩa.
+Never treat "schema compatible" as the sole approval criterion for a data contract change. Reviews must ask both technical deserialization questions and business meaning questions.
 
-## 3. Schema Registry kiểm tra gì và không kiểm tra gì?
+## 3. What Does Schema Registry Check and Not Check?
 
-Với Avro, Protobuf hoặc JSON Schema, Schema Registry lưu schema theo subject và version, rồi áp dụng compatibility policy khi đăng ký schema mới. Policy xác định quan hệ đọc/ghi giữa schema mới và schema trước đó.
+For Avro, Protobuf, or JSON Schema, Schema Registry stores schemas by subject and version, then applies a compatibility policy when registering new schemas. The policy defines the read/write relationship between new and prior schemas.
 
-Các hướng phổ biến:
+Common directions:
 
-| Policy | Ý nghĩa khái quát khi schema thay đổi từ v1 sang v2 |
+| Policy | General Meaning When Evolving from v1 to v2 |
 |---|---|
-| BACKWARD | Consumer dùng schema mới có thể đọc dữ liệu được ghi bằng schema cũ |
-| FORWARD | Consumer dùng schema cũ có thể đọc dữ liệu được ghi bằng schema mới |
-| FULL | Hỗ trợ cả hai hướng backward và forward |
-| BACKWARD_TRANSITIVE | Kiểm tra backward với các phiên bản trước trong lịch sử subject |
-| FORWARD_TRANSITIVE | Kiểm tra forward với các phiên bản trước trong lịch sử subject |
-| FULL_TRANSITIVE | Kiểm tra cả hai hướng với các phiên bản trước trong lịch sử subject |
+| BACKWARD | Consumers using the new schema can read data written with the old schema |
+| FORWARD | Consumers using the old schema can read data written with the new schema |
+| FULL | Supports both backward and forward directions |
+| BACKWARD_TRANSITIVE | Checks backward compatibility across prior versions in subject history |
+| FORWARD_TRANSITIVE | Checks forward compatibility across prior versions in subject history |
+| FULL_TRANSITIVE | Checks both directions across prior versions in subject history |
 
-Các policy không giống nhau về mọi chi tiết giữa format và phiên bản Registry. Cần kiểm tra quy tắc cụ thể của serializer, schema format và Registry đang dùng. Đặc biệt, policy không transitive thường tập trung vào phiên bản gần nhất; transitive mở rộng kiểm tra với lịch sử subject.
+Policies are not identical in every detail across formats and Registry versions. Check the exact rules of your serializer, schema format, and Registry. In particular, non-transitive policies typically focus on the latest version; transitive policies extend checks across subject history.
 
-Schema Registry có thể phát hiện một số thay đổi như xóa field bắt buộc, thay đổi kiểu không đọc được, enum/union không tương thích hoặc tái sử dụng field number theo quy tắc format. Nhưng Registry không biết:
+Schema Registry can catch changes such as removing required fields, unreadable type changes, incompatible enums/unions, or reusing field numbers per format rules. However, the Registry does not know:
 
-- amount đang tính theo VND, USD, cent hay micro-unit.
-- createdAt là thời điểm nghiệp vụ xảy ra hay thời điểm producer gửi event.
-- status=PAID có nghĩa đã authorize, đã capture hay đã đối soát.
-- customerId là ID nội bộ, ID CRM hay mã định danh toàn cục.
-- Một mảng rỗng có nghĩa “không có phần tử”, “chưa biết” hay “không áp dụng”.
-- Event có được phép đến trễ, lặp hoặc sai thứ tự hay không.
+- Whether `amount` is denominated in VND, USD, cents, or micro-units.
+- Whether `createdAt` is when the business event occurred or when the producer published it.
+- Whether `status=PAID` means authorized, captured, or settled.
+- Whether `customerId` is an internal ID, CRM ID, or global identifier.
+- Whether an empty array means "no elements", "unknown", or "not applicable".
+- Whether events may arrive late, duplicated, or out of order.
 
-Vì vậy, một schema có thể đăng ký thành công nhưng vẫn tạo ra breaking change về nghiệp vụ.
+Thus, a schema can register cleanly yet still introduce a business-level breaking change.
 
-## 4. Ví dụ: giữ nguyên kiểu dữ liệu nhưng đổi đơn vị
+## 4. Example: Keeping the Same Data Type While Changing Units
 
-Giả sử phiên bản đầu tiên định nghĩa:
+Suppose the first version defines:
 
     {
       "type": "record",
@@ -72,7 +72,7 @@ Giả sử phiên bản đầu tiên định nghĩa:
       ]
     }
 
-Producer v1 gửi:
+Producer v1 sends:
 
     {
       "paymentId": "pay-42",
@@ -80,9 +80,9 @@ Producer v1 gửi:
       "currency": "USD"
     }
 
-Consumer hiểu amount là số dollar. Sau đó producer v2 vẫn giữ kiểu long, nhưng đổi cách biểu diễn thành minor unit và gửi 125000 cent (tương đương 1250 USD). Schema vẫn có cùng tên field và kiểu dữ liệu; Registry có thể không phát hiện thay đổi này. Consumer cũ vẫn deserialize được 125000 nhưng có thể hiểu thành 125000 USD, sai một hệ số 100.
+The consumer interprets `amount` as dollars. Later, producer v2 keeps type `long`, yet switches representation to minor units and sends `125000` cents (equivalent to 1250 USD). The schema retains the same field name and type; the Registry may not flag this change. Old consumers still deserialize `125000` yet interpret it as 125000 USD—off by a factor of 100.
 
-Hợp đồng nên nói rõ đơn vị và độ chính xác, ví dụ:
+Contracts should specify units and precision clearly, for example:
 
     {
       "paymentId": "pay-42",
@@ -90,128 +90,128 @@ Hợp đồng nên nói rõ đơn vị và độ chính xác, ví dụ:
       "currency": "USD"
     }
 
-Tên amountMinor vẫn chưa đủ nếu không có quy ước về exponent theo currency. Cần mô tả amountMinor là integer theo minor unit ISO 4217, nêu rõ cách xử lý currency không có hai chữ số thập phân và giới hạn giá trị. Nếu đổi cách biểu diễn, nên thêm field mới hoặc phát event version mới; không âm thầm đổi ý nghĩa field cũ.
+Even the name `amountMinor` is insufficient without conventions on currency exponents. Document `amountMinor` as an integer in ISO 4217 minor units, explicitly covering currencies without two decimal places and value bounds. If representation changes, add a new field or publish a new event version; never silently change the meaning of an existing field.
 
-## 5. Ví dụ: giữ nguyên enum nhưng đổi nghĩa trạng thái
+## 5. Example: Keeping the Same Enum While Changing State Meaning
 
-Một event OrderStatusChanged có thể giữ nguyên schema:
+An `OrderStatusChanged` event might keep the exact same schema:
 
     {
       "orderId": "order-42",
       "status": "PAID"
     }
 
-Ở hợp đồng cũ, PAID nghĩa là payment provider đã authorize khoản tiền. Ở hợp đồng mới, producer dùng PAID để nói rằng tiền đã capture và quyết toán. Field và enum symbol không đổi, nhưng consumer có thể bắt đầu giao hàng sớm hơn hoặc ghi nhận doanh thu trước thời điểm phù hợp.
+In the old contract, `PAID` meant the payment provider had authorized the amount. In the new contract, the producer uses `PAID` to mean funds were captured and settled. Field names and enum symbols are unchanged, yet consumers might ship goods prematurely or recognize revenue too early.
 
-Enum chỉ định danh một symbol. Nó không mô tả đầy đủ state machine. Hợp đồng cần quy định:
+An enum merely names a symbol; it does not fully describe a state machine. Contracts must define:
 
-- Ý nghĩa chính xác của từng trạng thái.
-- Điều kiện để chuyển sang trạng thái đó.
-- Trạng thái nào là terminal, trạng thái nào có thể tiếp tục thay đổi.
-- Có trạng thái trung gian như AUTHORIZED, CAPTURED, SETTLED, REFUNDED hay không.
-- Event biểu diễn trạng thái hiện tại hay một transition vừa xảy ra.
-- Consumer có thể nhận event lặp hoặc đến sai thứ tự hay không.
+- The exact meaning of each state.
+- Preconditions to transition into that state.
+- Which states are terminal and which can transition further.
+- Whether intermediate states such as `AUTHORIZED`, `CAPTURED`, `SETTLED`, or `REFUNDED` exist.
+- Whether the event represents current state or a transition that just occurred.
+- Whether consumers may receive duplicate or out-of-order events.
 
-Nếu hai khái niệm nghiệp vụ khác nhau, hãy dùng trạng thái hoặc event type khác nhau thay vì tái sử dụng một enum symbol với nghĩa mới.
+If two business concepts differ, use distinct statuses or event types rather than reusing an enum symbol with a new meaning.
 
-## 6. Ví dụ: null, field vắng mặt và giá trị rỗng
+## 6. Example: Null, Absent Field, and Empty Values
 
-Các biểu diễn sau có thể deserialize được nhưng không nhất thiết có cùng ý nghĩa:
+The following representations may deserialize fine yet carry different meanings:
 
-| Biểu diễn | Ý nghĩa có thể có | Câu hỏi hợp đồng cần trả lời |
+| Representation | Possible Meaning | Contract Question to Answer |
 |---|---|---|
-| Field không xuất hiện | Producer cũ chưa biết field hoặc field không áp dụng | Consumer có được dùng default không? |
-| Field có giá trị null | Giá trị chưa biết, bị xóa hoặc không được cung cấp | Null biểu thị điều gì? |
-| Chuỗi rỗng | Chuỗi rỗng hợp lệ | Có khác với null không? |
-| Mảng [] | Biết chắc hiện không có phần tử | Có khác với “chưa tải dữ liệu” không? |
-| 0 | Giá trị bằng không | Có được dùng làm sentinel cho unknown không? |
+| Field absent | Old producer does not know the field or it does not apply | May the consumer apply a default? |
+| Field set to `null` | Value unknown, cleared, or not provided | What does `null` signify? |
+| Empty string | Valid empty string | Does it differ from `null`? |
+| Empty array `[]` | Confirmed zero elements currently | Does it differ from "not yet loaded"? |
+| `0` | Zero value | Is it ever used as a sentinel for unknown? |
 
-Ví dụ, phone=null có thể nghĩa là người dùng chưa cung cấp số điện thoại; một field phone bị bỏ qua có thể nghĩa là producer không cập nhật field đó trong patch event. Nếu consumer coi cả hai là “xóa số điện thoại”, dữ liệu sẽ bị xóa ngoài ý muốn.
+For instance, `phone=null` might mean the user has not provided a phone number, whereas omitting `phone` in a patch event might mean the producer did not update that field. If a consumer treats both as "delete phone number", data will be wiped unintentionally.
 
-Với event dạng patch, cần quy định riêng:
+For patch-style events, define separately:
 
-- Field vắng mặt: giữ nguyên giá trị cũ.
-- Field có giá trị: thay bằng giá trị mới.
-- Field null: xóa giá trị, nếu contract định nghĩa như vậy.
+- Field absent: keep existing value.
+- Field populated: replace with new value.
+- Field null: clear value, if defined by the contract.
 
-Với event dạng snapshot, semantics có thể khác: field vắng mặt hoặc null có thể biểu thị trạng thái không biết. Không áp dụng một quy tắc null chung cho mọi topic.
+For snapshot-style events, semantics may differ: absent or null fields may signify an unknown state. Do not apply one blanket null rule to every topic.
 
-## 7. Ví dụ: đổi ý nghĩa timestamp mà không đổi kiểu
+## 7. Example: Changing Timestamp Meaning Without Changing Type
 
-Hai field sau đều có thể dùng kiểu long hoặc timestamp logical type:
+Both of the following fields can use `long` or a timestamp logical type:
 
-- occurredAt: thời điểm nghiệp vụ thực sự xảy ra tại nguồn.
-- publishedAt: thời điểm producer gửi event vào Kafka.
+- `occurredAt`: when the business event actually happened at the source.
+- `publishedAt`: when the producer sent the event to Kafka.
 
-Nếu producer giữ tên eventTime nhưng chuyển từ thời điểm xảy ra nghiệp vụ sang thời điểm publish, schema có thể không đổi. Tuy nhiên, consumer tính SLA, độ trễ thanh toán hoặc thứ tự nghiệp vụ sẽ nhận kết quả khác.
+If a producer keeps the name `eventTime` yet switches from business occurrence time to publish time, the schema stays identical. However, consumers computing SLAs, payment latency, or business ordering will get different answers.
 
-Hợp đồng timestamp nên xác định:
+Timestamp contracts should specify:
 
-- Mốc thời gian biểu diễn: occurrence, creation, publication, ingestion hay processing.
-- Timezone và định dạng: khuyến nghị UTC/Instant cho thời điểm tuyệt đối.
-- Độ chính xác: milliseconds, microseconds hay nanoseconds.
-- Clock source và mức sai lệch có thể chấp nhận.
-- Event có thể đến muộn bao lâu và consumer nên xử lý late arrival thế nào.
+- Which point in time is represented: occurrence, creation, publication, ingestion, or processing.
+- Timezone and format: UTC/`Instant` recommended for absolute instants.
+- Precision: milliseconds, microseconds, or nanoseconds.
+- Clock source and acceptable clock skew.
+- How late events may arrive and how consumers handle late arrivals.
 
-Không đổi nghĩa createdAt thành processedAt chỉ vì cả hai đều là timestamp. Nếu cần thêm mốc mới, hãy thêm field mới với định nghĩa rõ ràng.
+Never change the meaning of `createdAt` to `processedAt` just because both are timestamps. If a new milestone is needed, add a new field with a clear definition.
 
-## 8. Ví dụ: thay đổi key làm đổi partition, ordering và compaction
+## 8. Example: Changing Keys Alters Partitions, Ordering, and Compaction
 
-Kafka key thường quyết định partition theo partitioner. Với compacted topic, key còn xác định nhóm record mà log cleaner giữ trạng thái mới nhất. Thay đổi ý nghĩa key có thể gây thay đổi lớn dù schema key vẫn là string.
+Kafka keys typically determine partitions via the partitioner. For compacted topics, keys also identify the record groups for which the log cleaner keeps the latest state. Changing key meaning can have major consequences even when the key schema remains `string`.
 
-Ví dụ v1 dùng customerId làm key:
+For example, v1 uses `customerId` as the key:
 
     key = customer-42
 
-Consumer nhận mọi event của cùng customer theo cùng partition, giúp giữ thứ tự theo customer. Nếu v2 đổi key sang orderId nhưng vẫn dùng cùng topic, event của một customer có thể phân tán sang nhiều partition. Ordering theo customer không còn được bảo đảm bởi cùng một partition. Với compacted topic, record mới theo orderId cũng không còn ghi đè trạng thái theo customerId.
+Consumers receive all events for the same customer in the same partition, preserving per-customer order. If v2 switches the key to `orderId` on the same topic, a single customer's events scatter across multiple partitions. Per-customer ordering is no longer guaranteed by a single partition. On a compacted topic, new records keyed by `orderId` also stop overwriting state keyed by `customerId`.
 
-Key contract phải mô tả:
+Key contracts must specify:
 
-- Danh tính logic mà key đại diện.
-- Quy tắc canonicalization, casing và namespace.
-- Key có ổn định qua vòng đời entity không.
-- Partitioning có dựa vào key không và ordering cần ở cấp nào.
-- Topic có dùng compaction không; key có là khóa của snapshot không.
-- Null key có được phép và có ý nghĩa gì.
+- The logical identity the key represents.
+- Canonicalization, casing, and namespace rules.
+- Whether the key stays stable across the entity's lifecycle.
+- Whether partitioning relies on the key and at what level ordering is required.
+- Whether the topic uses compaction and whether the key is a snapshot key.
+- Whether null keys are allowed and what they mean.
 
-Đổi key semantics thường là một thay đổi contract lớn. Có thể cần topic mới hoặc migration có giai đoạn, không nên triển khai như một thay đổi serializer đơn giản.
+Changing key semantics is usually a major contract change. It may require a new topic or phased migration rather than a simple serializer tweak.
 
-## 9. Thay đổi cấu trúc nhưng giữ nguyên ý nghĩa
+## 9. Changing Structure While Preserving Meaning
 
-Một số thay đổi có thể giữ nguyên ý nghĩa nghiệp vụ nhưng vẫn làm hỏng consumer cũ nếu schema không hỗ trợ tương thích.
+Some changes preserve business meaning yet still break old consumers if the schema lacks compatibility support.
 
-Ví dụ:
+Examples:
 
-- Đổi tên field customerId thành clientId.
-- Chuyển int thành một kiểu không tương thích với reader cũ.
-- Xóa field mà reader cũ yêu cầu và không có default.
-- Đổi field number trong Protobuf hoặc tái sử dụng number đã xóa.
-- Thay đổi enum theo cách reader cũ không thể xử lý symbol mới.
+- Renaming `customerId` to `clientId`.
+- Changing `int` to a type incompatible with old readers.
+- Deleting a field required by old readers without a default.
+- Changing Protobuf field numbers or reusing deleted numbers.
+- Changing an enum in ways old readers cannot handle.
 
-Nếu tên cũ và tên mới thực sự cùng nghĩa, có thể giữ field cũ trong giai đoạn chuyển tiếp, thêm field mới, dual-read/dual-write theo chính sách rõ ràng, rồi loại field cũ sau khi toàn bộ consumer đã migrate. Với Protobuf, không tái sử dụng field number hoặc tên đã xóa; dùng reserved để ngăn tái sử dụng ngoài ý muốn.
+If old and new names truly mean the same thing, keep the old field during a transition window, add the new field, dual-read/dual-write under an explicit policy, and remove the old field once all consumers have migrated. In Protobuf, never reuse deleted field numbers or names; use `reserved` to prevent accidental reuse.
 
-Tương thích cấu trúc là điều kiện để rollout an toàn, ngay cả khi ý nghĩa nghiệp vụ không đổi.
+Structural compatibility is required for safe rollouts even when business semantics remain unchanged.
 
-## 10. Mô tả ý nghĩa nghiệp vụ ngay trong data contract
+## 10. Documenting Business Semantics Directly in the Data Contract
 
-Schema nên đi cùng một mô tả contract có thể review và kiểm thử. Tối thiểu, mỗi event/field quan trọng nên có:
+Schemas should be paired with a reviewable and testable contract specification. At minimum, every key event/field should document:
 
-| Thuộc tính contract | Nội dung cần mô tả |
+| Contract Property | What to Document |
 |---|---|
-| Event identity | eventType, domain, producer/owner và phiên bản contract |
-| Field meaning | Định nghĩa nghiệp vụ ngắn, rõ, tránh tên mơ hồ |
-| Type and unit | Kiểu dữ liệu, đơn vị, precision, currency hoặc timezone |
-| Required/nullability | Bắt buộc, tùy chọn, null có nghĩa gì, default có áp dụng không |
-| Domain/range | Miền giá trị, min/max, enum symbols và ý nghĩa |
-| Invariants | Quy tắc luôn phải đúng giữa các field |
-| State transitions | Trạng thái hợp lệ và điều kiện chuyển trạng thái |
-| Identity/key | Ý nghĩa key, partitioning, ordering và compaction |
-| Time semantics | Occurrence time, publish time, timezone và precision |
-| Delivery behavior | Duplicate, ordering, late arrival, replay và idempotency |
-| Privacy/classification | PII, retention, masking và quyền truy cập |
-| Evolution policy | Structural compatibility policy và quy trình semantic versioning |
+| Event identity | `eventType`, domain, producer/owner, and contract version |
+| Field meaning | Concise, clear business definition; avoid ambiguous names |
+| Type and unit | Data type, unit, precision, currency, or timezone |
+| Required/nullability | Required, optional, meaning of null, whether defaults apply |
+| Domain/range | Value domain, min/max, enum symbols, and definitions |
+| Invariants | Rules that must always hold across fields |
+| State transitions | Valid states and transition conditions |
+| Identity/key | Key meaning, partitioning, ordering, and compaction |
+| Time semantics | Occurrence time, publish time, timezone, and precision |
+| Delivery behavior | Duplicates, ordering, late arrival, replay, and idempotency |
+| Privacy/classification | PII, retention, masking, and access control |
+| Evolution policy | Structural compatibility policy and semantic versioning workflow |
 
-Ví dụ contract rút gọn cho event thanh toán:
+Condensed contract example for a payment event:
 
     eventType: com.example.payment.captured
     contractVersion: 2
@@ -244,91 +244,91 @@ Ví dụ contract rút gọn cho event thanh toán:
       duplicates: possible
       consumerMustBeIdempotent: true
 
-Đây là ví dụ mô tả hợp đồng, không phải một chuẩn YAML bắt buộc của Kafka. Mục tiêu là làm cho semantics có thể đọc, review và chuyển thành kiểm thử.
+This is an illustrative contract description, not a mandatory Kafka YAML standard. The goal is to make semantics readable, reviewable, and translatable into tests.
 
-## 11. Quy tắc thay đổi: không tái sử dụng ý nghĩa cũ
+## 11. Change Rule: Never Reuse Old Meanings
 
-Khi thay đổi contract, nên phân loại trước:
+When modifying a contract, classify the change first:
 
-**Thêm thông tin không đổi nghĩa cũ.** Có thể thêm field tùy chọn/default nếu format và policy cho phép. Consumer cũ cần bỏ qua field mới; consumer mới phải có default phù hợp khi đọc record cũ.
+**Adding information without changing old meanings.** Optional/default fields can be added if format and policy permit. Old consumers must ignore new fields; new consumers need suitable defaults when reading old records.
 
-**Sửa mô tả nhưng không đổi hành vi.** Làm rõ documentation, đơn vị hoặc ví dụ nếu semantics vốn đã như vậy. Nếu phát hiện producer cũ đang gửi sai nghĩa, cần xử lý migration dữ liệu thay vì chỉ sửa mô tả.
+**Clarifying descriptions without changing behavior.** Clarify documentation, units, or examples if semantics were already that way. If old producers are found sending the wrong meaning, perform data migration rather than only editing docs.
 
-**Đổi đơn vị, miền giá trị hoặc state semantics.** Đây thường là breaking change nghiệp vụ dù schema giữ nguyên. Thêm field mới, tạo event type/version mới hoặc topic mới theo phạm vi ảnh hưởng; không âm thầm đổi nghĩa field đang được consumer sử dụng.
+**Changing units, value domains, or state semantics.** This is usually a business breaking change even if the schema stays unchanged. Add a new field, create a new event type/version, or create a new topic depending on blast radius; never silently alter the meaning of a field in active use by consumers.
 
-**Đổi identity/key hoặc ordering.** Đánh giá ảnh hưởng partitioning, state store, compaction, ordering và consumer lag. Thường cần migration riêng hoặc topic mới.
+**Changing identity/key or ordering.** Evaluate impacts on partitioning, state stores, compaction, ordering, and consumer lag. Usually requires a dedicated migration or new topic.
 
-**Xóa/đổi field hoặc kiểu dữ liệu.** Kiểm tra backward/forward compatibility theo consumer rollout và format; dùng giai đoạn expand-contract nếu có thể.
+**Removing/changing fields or data types.** Check backward/forward compatibility per consumer rollout and format; use an expand-contract phase when possible.
 
-Một nguyên tắc an toàn là: **không tái sử dụng tên field, enum symbol, event type hoặc key với một ý nghĩa nghiệp vụ khác**. Nếu ý nghĩa đã thay đổi, biểu diễn sự thay đổi đó bằng contract mới có thể nhận diện.
+A safe rule of thumb is: **never reuse a field name, enum symbol, event type, or key with a different business meaning**. If semantics changed, represent the change with a clearly distinguishable new contract.
 
-## 12. Structural compatibility và rollout producer/consumer
+## 12. Structural Compatibility and Producer/Consumer Rollout
 
-Compatibility policy cần được chọn theo cách deploy:
+Compatibility policies must be chosen based on deployment order:
 
-| Tình huống triển khai | Câu hỏi cần kiểm tra |
+| Deployment Scenario | Question to Verify |
 |---|---|
-| Deploy consumer mới trước producer | Consumer mới có đọc được record cũ không? Đây là yêu cầu backward phổ biến |
-| Deploy producer mới trước consumer | Consumer cũ có đọc được record mới không? Đây là yêu cầu forward phổ biến |
-| Nhiều phiên bản cùng tồn tại lâu | Các phiên bản cũ hơn một bước có còn được hỗ trợ không? Cân nhắc transitive |
-| Replay dữ liệu lịch sử | Consumer hiện tại có đọc được toàn bộ schema version còn trong retention không? |
-| Dùng compacted topic | Consumer bootstrap có hiểu các record còn lại và tombstone qua các version không? |
+| Deploy new consumers before producers | Can new consumers read old records? Common `BACKWARD` requirement |
+| Deploy new producers before consumers | Can old consumers read new records? Common `FORWARD` requirement |
+| Multiple versions coexist long-term | Are versions older than one step still supported? Consider transitive |
+| Replaying historical data | Can current consumers read every schema version still within retention? |
+| Compacted topic usage | Do bootstrapping consumers understand remaining records and tombstones across versions? |
 
-Quy trình expand-contract thường dùng:
+Typical expand-contract workflow:
 
-1. **Expand schema:** thêm field mới theo cách tương thích, giữ field cũ.
-2. **Deploy consumer:** consumer mới đọc cả field cũ và mới, có fallback rõ ràng.
-3. **Deploy producer:** producer bắt đầu ghi field mới; nếu cần, dual-write trong giai đoạn chuyển tiếp.
-4. **Observe:** kiểm tra tỷ lệ producer/consumer version và dữ liệu thực tế.
-5. **Migrate:** xác nhận mọi consumer đã dùng field mới và dữ liệu lịch sử được xử lý.
-6. **Contract:** chỉ xóa field cũ khi không còn consumer phụ thuộc và compatibility policy cho phép.
+1. **Expand schema:** add new fields compatibly, keeping old fields.
+2. **Deploy consumers:** new consumers read both old and new fields with explicit fallbacks.
+3. **Deploy producers:** producers begin writing new fields; dual-write during transition if needed.
+4. **Observe:** inspect producer/consumer version ratios and actual data.
+5. **Migrate:** confirm all consumers use new fields and historical data is handled.
+6. **Contract:** remove old fields only when no consumers depend on them and compatibility policies permit.
 
-Expand-contract chỉ giải quyết rollout cấu trúc. Nếu field mới có semantics khác, cần thêm migration nghiệp vụ, mapping và kiểm thử để bảo đảm consumer không trộn hai ý nghĩa.
+Expand-contract addresses structural rollout only. If a new field has different semantics, add business migration, mapping, and tests to ensure consumers do not mix two meanings.
 
-## 13. Version schema và version hợp đồng nghiệp vụ
+## 13. Schema Version vs. Business Contract Version
 
-Schema Registry version thường tăng mỗi khi đăng ký schema mới trong subject. Version đó phản ánh lịch sử schema của subject, không nhất thiết là phiên bản nghiệp vụ mà domain owner muốn công bố.
+Schema Registry versions typically increment every time a new schema is registered in a subject. That version reflects the subject's schema history, not necessarily the business version a domain owner wishes to publish.
 
-Nên phân biệt:
+Distinguish:
 
-- **Schema version:** version do Registry quản lý cho một subject.
-- **Event/contract version:** version nghiệp vụ được producer và consumer hiểu theo quy ước của domain.
-- **Application version:** phiên bản triển khai của service; không tự động là version event.
+- **Schema version:** version managed by the Registry for a subject.
+- **Event/contract version:** business version understood by producers and consumers per domain convention.
+- **Application version:** deployed service version; not automatically the event version.
 
-Không cần tăng semantic contract version cho mọi thay đổi cấu trúc tương thích và không đổi nghĩa. Ngược lại, thay đổi semantics có thể cần contract version mới ngay cả khi schema không thay đổi một byte.
+Do not bump the semantic contract version for every compatible structural addition that preserves meaning. Conversely, semantic changes may require a new contract version even if not a single byte of the schema changes.
 
-Một số chiến lược:
+Strategies:
 
-- Thêm field tương thích, giữ nghĩa cũ: giữ cùng event type/contract major nếu chính sách domain cho phép.
-- Thay đổi semantics breaking: tạo event type/version mới hoặc topic mới theo khả năng coexist và migration.
-- Cần chạy hai luồng song song: producer có thể phát cả event v1 và v2 trong giai đoạn chuyển đổi, nhưng phải xác định nguồn dữ liệu chuẩn và tránh side effect hai lần.
+- Compatible field addition keeping old meaning: retain the same event type/contract major version if domain policy permits.
+- Breaking semantic change: create a new event type/version or new topic depending on coexistence and migration needs.
+- Running two streams in parallel: producers may emit both v1 and v2 events during transition, while designating a canonical data source and avoiding duplicate side effects.
 
-Không dựa vào một field version chung nếu không định nghĩa rõ version đó áp dụng cho envelope, schema hay semantics.
+Do not rely on a generic `version` field without clearly defining whether it applies to the envelope, schema, or semantics.
 
-## 14. Kiểm thử hai lớp hợp đồng
+## 14. Testing Both Contract Layers
 
-Một pipeline CI nên có ít nhất hai nhóm kiểm thử riêng.
+A CI pipeline should include at least two separate test suites.
 
-### Structural compatibility tests
+### Structural Compatibility Tests
 
-- Đăng ký schema candidate lên subject test hoặc dùng Registry compatibility API.
-- Kiểm tra đúng subject naming strategy cho key/value.
-- Kiểm tra backward/forward/full/transitive theo rollout thực tế.
-- Dùng fixture record từ các schema version cũ để deserialize bằng consumer mới.
-- Kiểm tra unknown fields, defaults, nullability, enum và field numbering theo format.
-- Kiểm tra serializer/deserializer thực tế của Java/Spring Kafka, không chỉ parse schema file.
+- Register candidate schemas in a test subject or call the Registry compatibility API.
+- Verify the right subject naming strategy for keys/values.
+- Check backward/forward/full/transitive per actual rollout.
+- Deserialize fixture records from older schema versions using new consumers.
+- Test unknown fields, defaults, nullability, enums, and field numbering per format.
+- Test actual Java/Spring Kafka serializers/deserializers, not just schema file parsing.
 
-### Semantic contract tests
+### Semantic Contract Tests
 
-- Kiểm tra đơn vị, currency, precision và range.
-- Kiểm tra null/absent/empty semantics.
-- Kiểm tra enum meaning và state transition hợp lệ.
-- Kiểm tra timestamp meaning, timezone và late-arrival behavior.
-- Kiểm tra key identity, partitioning, ordering và compaction assumptions.
-- Kiểm tra duplicate/replay có tạo side effect lặp hay không.
-- Kiểm tra invariant giữa các field và hành vi với dữ liệu biên.
+- Verify units, currencies, precision, and ranges.
+- Verify null/absent/empty semantics.
+- Verify enum meanings and valid state transitions.
+- Verify timestamp meanings, timezones, and late-arrival behavior.
+- Verify key identity, partitioning, ordering, and compaction assumptions.
+- Verify duplicates/replays do not trigger duplicate side effects.
+- Verify cross-field invariants and boundary data behavior.
 
-Ví dụ test semantic cho amount:
+Example semantic test for `amount`:
 
     @Test
     void amountMinorMustBeNonNegativeAndPairedWithCurrency() {
@@ -339,58 +339,58 @@ Ví dụ test semantic cho amount:
         assertThat(Currency.getInstance(event.currency())).isNotNull();
     }
 
-Đây chỉ là kiểm tra đầu vào cơ bản. Contract thực tế cần kiểm tra quy tắc exponent/precision theo currency và giới hạn domain, không chỉ kiểm tra currency code tồn tại.
+This is only basic input validation. Real contracts must verify currency-specific exponent/precision rules and domain bounds, not just whether a currency code exists.
 
-### Consumer-driven contract tests
+### Consumer-Driven Contract Tests
 
-Consumer có thể công bố các giả định mà nó phụ thuộc, ví dụ:
+Consumers can publish assumptions they depend on, for example:
 
-- status=CAPTURED là điều kiện được phép phát hành hàng.
-- amountMinor luôn là số nguyên theo currency minor unit.
-- customerId là định danh ổn định trong toàn bộ vòng đời customer.
-- Một event có thể lặp và consumer phải deduplicate theo eventId.
+- `status=CAPTURED` is the condition authorizing shipment release.
+- `amountMinor` is always an integer in the currency's minor unit.
+- `customerId` is a stable identifier across the entire customer lifecycle.
+- An event may repeat and the consumer must deduplicate by `eventId`.
 
-Producer chạy contract tests để xác nhận dữ liệu phát ra đáp ứng các giả định đó. Điều này bổ sung cho Schema Registry; nó không thay thế schema compatibility check.
+Producers run contract tests verifying emitted data satisfies those assumptions. This complements Schema Registry; it does not replace schema compatibility checks.
 
-## 15. Quản trị thay đổi và ownership
+## 15. Change Governance and Ownership
 
-Mỗi topic quan trọng nên có producer owner và consumer owner. Khi đề xuất thay đổi, pull request hoặc change request cần nêu:
+Each critical topic should have a producer owner and consumer owners. When proposing a change, a pull request or change request should state:
 
-1. Schema diff và kết quả Registry compatibility check.
-2. Field/event/key semantics thay đổi hay giữ nguyên.
-3. Consumer nào bị ảnh hưởng và rollout order.
-4. Fixture cũ/mới và kết quả structural + semantic tests.
-5. Kế hoạch dual-read/dual-write, migration và rollback.
-6. Cách xử lý dữ liệu đã nằm trong Kafka trước khi deploy.
-7. Cách giám sát producer version, consumer version, lỗi deserialize và lỗi nghiệp vụ.
+1. Schema diff and Registry compatibility check results.
+2. Whether field/event/key semantics change or stay the same.
+3. Which consumers are affected and the rollout order.
+4. Old/new fixtures and results of structural + semantic tests.
+5. Dual-read/dual-write, migration, and rollback plans.
+6. Handling for data already in Kafka before deployment.
+7. Monitoring for producer versions, consumer versions, deserialization errors, and business errors.
 
-Schema Registry không phải nơi duy nhất lưu hợp đồng. Hãy quản lý mô tả nghiệp vụ, ví dụ payload, invariant, ownership và lifecycle trong tài liệu contract có version control. Mọi thay đổi semantics cần được domain owner review.
+Schema Registry is not the sole home of a contract. Manage business descriptions, payload examples, invariants, ownership, and lifecycles in version-controlled contract documentation. Any semantic change must be reviewed by domain owners.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-- **“Schema Registry báo compatible nghĩa là không breaking.”** Nó chỉ đánh giá structural compatibility theo format và policy; semantics vẫn có thể thay đổi.
-- **“Giữ nguyên kiểu long thì có thể đổi đơn vị.”** Consumer vẫn deserialize nhưng kết quả nghiệp vụ có thể sai.
-- **“Thêm enum symbol luôn an toàn.”** Consumer cũ có thể không hiểu symbol mới; còn ý nghĩa state cần được review riêng.
-- **“Field nullable có nghĩa là tùy chọn nên không cần mô tả.”** Null, absent và empty có thể mang ba ý nghĩa khác nhau.
-- **“Đổi key chỉ ảnh hưởng serializer.”** Key có thể thay đổi partition, ordering, compaction và cách dựng state.
-- **“Schema version chính là contract version.”** Registry version và business version phục vụ hai mục đích khác nhau.
-- **“Backward compatible là đủ cho mọi rollout.”** Cần xem consumer-first/producer-first, replay lịch sử và thời gian coexist.
-- **“Tài liệu field là đủ.”** Invariant, state machine, duplicate, ordering và operational behavior cũng là một phần hợp đồng.
+- **"Schema Registry says compatible, so it is non-breaking."** It only evaluates structural compatibility under format and policy; semantics can still change.
+- **"Keeping type `long` means units can change."** Consumers still deserialize, yet business outputs can be wrong.
+- **"Adding an enum symbol is always safe."** Old consumers may not understand the new symbol; state semantics also require separate review.
+- **"A nullable field is optional and needs no description."** Null, absent, and empty can carry three different meanings.
+- **"Changing keys only affects serializers."** Keys can alter partitions, ordering, compaction, and state construction.
+- **"Schema version is the contract version."** Registry versions and business versions serve two different purposes.
+- **"Backward compatible is enough for every rollout."** Consider consumer-first/producer-first, history replay, and coexistence duration.
+- **"Documenting fields is enough."** Invariants, state machines, duplicates, ordering, and operational behavior are also part of the contract.
 
-## 17. Checklist review data contract
+## 17. Data Contract Review Checklist
 
-- [ ] Đã kiểm tra structural compatibility theo format, subject và rollout direction.
-- [ ] Đã xác định policy có cần transitive để hỗ trợ replay lịch sử không.
-- [ ] Không tái sử dụng field, enum symbol, event type hoặc key với ý nghĩa mới.
-- [ ] Mọi amount có đơn vị, currency và precision rõ ràng.
-- [ ] Mọi timestamp có định nghĩa occurrence/creation/publication/processing và timezone.
-- [ ] Null, absent, empty và default có semantics được mô tả.
-- [ ] Enum/state machine có định nghĩa và transition hợp lệ.
-- [ ] Key semantics, partitioning, ordering và compaction được đánh giá.
-- [ ] Invariant và miền giá trị có semantic contract tests.
-- [ ] Consumer có fixture test với schema version cũ; producer có test payload mới.
-- [ ] Rollout expand-contract có thứ tự, quan sát và rollback plan.
-- [ ] Contract version được phân biệt với schema version và application version.
-- [ ] Producer/consumer owner đã review thay đổi nghiệp vụ.
+- [ ] Verified structural compatibility by format, subject, and rollout direction.
+- [ ] Determined whether transitive policies are needed for historical replay.
+- [ ] No field, enum symbol, event type, or key reused with a new meaning.
+- [ ] Every amount specifies clear unit, currency, and precision.
+- [ ] Every timestamp defines occurrence/creation/publication/processing meaning and timezone.
+- [ ] Semantics for null, absent, empty, and default are documented.
+- [ ] Enums/state machines define meanings and valid transitions.
+- [ ] Key semantics, partitioning, ordering, and compaction are evaluated.
+- [ ] Invariants and value domains have semantic contract tests.
+- [ ] Consumers have fixture tests with older schema versions; producers test new payloads.
+- [ ] Expand-contract rollout has an order, observability, and rollback plan.
+- [ ] Contract version is distinguished from schema version and application version.
+- [ ] Producer/consumer owners reviewed the business change.
 
-Tương thích cấu trúc bảo đảm dữ liệu có thể được giải mã theo những schema version được hỗ trợ; tương thích ý nghĩa bảo đảm ứng dụng vẫn hiểu đúng giá trị và quy tắc nghiệp vụ. Hai lớp phải được review và kiểm thử riêng. Schema Registry là một hàng rào quan trọng cho schema evolution, còn data contract đầy đủ phải mô tả thêm đơn vị, trạng thái, thời gian, key, invariant, ordering và hành vi retry/replay để một thay đổi “đọc được” cũng thực sự “hiểu đúng”.
+Structural compatibility ensures data can be decoded across supported schema versions; semantic compatibility ensures applications still interpret values and business rules accurately. Both layers must be reviewed and tested separately. Schema Registry serves as an important guardrail for schema evolution, while a complete data contract also documents units, states, time, keys, invariants, ordering, and retry/replay behavior so that a change that is "readable" is also genuinely "understood".

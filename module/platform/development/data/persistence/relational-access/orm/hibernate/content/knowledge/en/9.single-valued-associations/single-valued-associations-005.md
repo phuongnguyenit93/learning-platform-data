@@ -1,21 +1,21 @@
-# Tham chiếu trì hoãn và điều kiện để tránh tải thực thể ngay trong Hibernate ORM
+# Deferred references and conditions to avoid eager entity loading in Hibernate ORM
 
-Trong ứng dụng Java, một entity thường giữ tham chiếu đến entity khác, chẳng hạn `Order.customer`, `Invoice.account` hoặc `User.profile`. Đó là **quan hệ đơn trị** (*to-one association*): thuộc tính tham chiếu tối đa một đối tượng, thường được ánh xạ bằng `@ManyToOne` hoặc `@OneToOne`.
+In Java applications, an entity often holds a reference to another entity, such as `Order.customer`, `Invoice.account`, or `User.profile`. That is a **single-valued association** (*to-one association*): a property referencing at most one object, typically mapped with `@ManyToOne` or `@OneToOne`.
 
-Điểm dễ nhầm là: **tải một entity không nhất thiết phải tải toàn bộ entity mà nó tham chiếu đến**, nhưng việc khai báo `fetch = FetchType.LAZY` cũng **không tự bảo đảm** Hibernate sẽ tránh mọi truy vấn hay tránh tải đối tượng đích trong tất cả tình huống.
+A common point of confusion is that **loading an entity does not necessarily require loading every entity it references**, yet declaring `fetch = FetchType.LAZY` **does not by itself guarantee** Hibernate will avoid every extra query or avoid loading the target object in all situations.
 
-Hibernate có thể trì hoãn việc tải entity liên quan bằng **proxy**, bằng **bytecode enhancement**, hoặc bằng một chiến lược fetching thích hợp với ánh xạ và phiên bản framework. Quyết định đó phụ thuộc vào việc Hibernate có biết định danh của entity đích hay không, có phải kiểm tra sự tồn tại của quan hệ không, lớp entity có đáp ứng điều kiện tạo proxy không và mã ứng dụng truy cập thuộc tính như thế nào.
+Hibernate can defer loading the related entity using a **proxy**, **bytecode enhancement**, or a fetching strategy appropriate for the mapping and framework version. That decision depends on whether Hibernate already knows the target entity's identifier, whether it must check if the relationship exists, whether the entity class satisfies proxy creation conditions, and how application code accesses properties.
 
-Bài học giải thích cơ chế này, các ngoại lệ quan trọng và cách thiết kế truy vấn để đạt hành vi dự đoán được.
+This lesson explains that mechanism, key exceptions, and how to design queries for predictable behavior.
 
-## 1. Quan hệ đơn trị là gì?
+## 1. What is a single-valued association?
 
-Hibernate ORM có hai ánh xạ quan hệ đơn trị phổ biến:
+Hibernate ORM provides two common single-valued association mappings:
 
-- **`@ManyToOne`**: nhiều entity cùng tham chiếu đến một entity. Ví dụ mỗi đơn hàng thuộc một khách hàng.
-- **`@OneToOne`**: một entity có tối đa một entity liên quan, được thể hiện bằng khóa ngoại có ràng buộc unique, khóa chính dùng chung hoặc chiến lược ánh xạ tương đương.
+- **`@ManyToOne`**: multiple entities reference a single entity. For example, each order belongs to one customer.
+- **`@OneToOne`**: an entity has at most one related entity, represented by a foreign key with a unique constraint, a shared primary key, or an equivalent mapping strategy.
 
-Ví dụ hai entity:
+Example of two entities:
 
 ```java
 import jakarta.persistence.*;
@@ -56,7 +56,7 @@ public class PurchaseOrder {
 }
 ```
 
-Trong database, một cách lưu thông thường:
+In the database, a typical storage layout:
 
 ```sql
 CREATE TABLE customers (
@@ -70,50 +70,50 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Trong Java, `order.getCustomer()` là một tham chiếu đối tượng. Trong bảng `purchase_orders`, Hibernate chỉ cần giá trị khóa ngoại `customer_id` để biết đơn hàng liên quan đến khách hàng nào.
+In Java, `order.getCustomer()` is an object reference. In the `purchase_orders` table, Hibernate only needs the foreign key value `customer_id` to know which customer the order relates to.
 
-**Câu hỏi của lazy loading:** khi truy vấn đơn hàng, Hibernate có phải thực hiện thêm `SELECT` để tải `Customer` ngay lập tức không?
+**The lazy loading question:** when querying an order, does Hibernate have to execute an extra `SELECT` to load `Customer` right away?
 
-## 2. EAGER và LAZY khác nhau ở đâu?
+## 2. How do EAGER and LAZY differ?
 
-Jakarta Persistence có hai giá trị của `FetchType`:
+Jakarta Persistence defines two values for `FetchType`:
 
-- **`EAGER`**: yêu cầu provider lấy sẵn trạng thái của association theo hợp đồng fetch eager.
-- **`LAZY`**: cho phép provider trì hoãn fetch; theo đặc tả, đây là **gợi ý** cho provider nên nạp khi cần.
+- **`EAGER`**: requires the provider to eagerly fetch the association's state per eager fetch contracts.
+- **`LAZY`**: allows the provider to defer fetching; according to the specification, it is a **hint** to the provider to load on demand.
 
-Với `@ManyToOne` và `@OneToOne`, **mặc định của Jakarta Persistence là EAGER** nếu không khai báo `fetch`.
+For `@ManyToOne` and `@OneToOne`, the **Jakarta Persistence default is EAGER** if `fetch` is omitted.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne
-private Customer customer; // Mặc định EAGER.
+private Customer customer; // Defaults to EAGER.
 
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer lazyCustomer;
 ```
 
-Để chủ động tránh nạp đối tượng liên quan khi không cần, cần khai báo `LAZY` rõ ràng ở những quan hệ phù hợp. Nhưng cần hiểu giới hạn:
+To actively avoid loading related objects when unnecessary, explicitly declare `LAZY` on suitable relationships. However, understand its limits:
 
-> `FetchType.LAZY` thể hiện ý định trì hoãn; Hibernate vẫn có thể cần tải entity liên quan hoặc chạy SQL bổ sung vì cấu trúc mapping, kế hoạch truy vấn, yêu cầu xác định `null` hoặc hành vi cụ thể của provider.
+> `FetchType.LAZY` expresses the intent to defer; Hibernate may still need to load the related entity or run additional SQL due to mapping structure, query plans, `null`-determination requirements, or provider-specific behavior.
 
-Không nên đồng nhất `LAZY` với “không bao giờ truy vấn đối tượng đích” hoặc “getter chắc chắn không bao giờ tạo SQL”.
+Do not equate `LAZY` with "never queries the target object" or "getters will never trigger SQL."
 
-### Phân biệt ba tình huống dễ bị gộp thành một
+### Distinguishing three scenarios often conflated into one
 
-| Hành vi | Điều gì xảy ra? | Ý nghĩa |
+| Behavior | What happens? | Meaning |
 |---|---|---|
-| **Eager fetch** | Đối tượng liên quan được nạp cùng quá trình lấy entity chính | Có thể dùng join hoặc truy vấn thứ cấp; không phải lúc nào cũng là một câu SQL |
-| **Lazy proxy** | Hibernate đặt một đối tượng đại diện ở thuộc tính quan hệ; dữ liệu thật được tải khi cần | Có thể đọc tham chiếu mà chưa tải mọi cột của entity đích |
-| **Lazy attribute bằng enhancement** | Hibernate trì hoãn truy cập thuộc tính/association thông qua bytecode được tăng cường | Không nhất thiết phải dùng proxy kiểu subclass; phụ thuộc cấu hình và mapping |
+| **Eager fetch** | The related object is loaded as part of fetching the main entity | May use a join or a secondary query; not always a single SQL statement |
+| **Lazy proxy** | Hibernate puts a stand-in object in the association property; real data loads when needed | Can hold the reference without loading every column of the target entity |
+| **Lazy attribute via enhancement** | Hibernate intercepts property/association access via enhanced bytecode | Does not necessarily rely on subclass proxies; depends on config and mapping |
 
-Vì vậy, cần hỏi **Hibernate đã tải dữ liệu entity đích chưa?** chứ không chỉ hỏi **Java field có khác `null` chưa?**
+Therefore, ask **has Hibernate loaded the target entity's data yet?** rather than only asking **is the Java field non-`null`?**
 
-## 3. Cách Hibernate dùng proxy cho `@ManyToOne`
+## 3. How Hibernate uses proxies for `@ManyToOne`
 
-Với `@ManyToOne` ở phía có khóa ngoại, Hibernate thường đã đọc được `customer_id` khi nạp hàng đơn hàng. Nếu `customer_id = 15`, framework đã biết **identifier của Customer đích** mà chưa cần biết tên, địa chỉ hay các thuộc tính khác của khách hàng.
+With `@ManyToOne` on the side holding the foreign key, Hibernate has usually already read `customer_id` when loading the order row. If `customer_id = 15`, the framework already knows the **identifier of the target Customer** without knowing its name, address, or other attributes.
 
-Giả sử:
+Suppose:
 
 ```text
 purchase_orders
@@ -127,11 +127,11 @@ customers
 +----+----------+
 | id | name     |
 +----+----------+
-| 15 | Ngọc An  |
+| 15 | Ngoc An  |
 +----+----------+
 ```
 
-Nếu mapping cho phép lazy proxy:
+If the mapping allows a lazy proxy:
 
 ```text
 SELECT id, customer_id
@@ -143,7 +143,7 @@ PurchaseOrder { id=101 }
         |
         +--> customer: Hibernate proxy
                       { identifier=15 }
-                      [name chưa được tải]
+                      [name not yet loaded]
                |
                | order.getCustomer().getName()
                v
@@ -152,12 +152,12 @@ FROM customers
 WHERE id = 15
                |
                v
-Customer được khởi tạo dữ liệu
+Customer data is initialized
 ```
 
-Nội dung quan trọng: Hibernate **không cần đọc toàn bộ Customer chỉ để dựng tham chiếu theo khóa ngoại đã biết**. Proxy chứa đủ thông tin nhận dạng để trì hoãn truy vấn dữ liệu đích.
+Key takeaway: Hibernate **does not need to read the entire Customer just to build a reference from a known foreign key**. The proxy holds enough identifying info to defer querying the target data.
 
-### Ví dụ theo dõi thực thi
+### Execution trace example
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -165,42 +165,42 @@ try {
     PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
 
     Customer customer = order.getCustomer();
-    // Nếu proxy lazy hoạt động, chưa nhất thiết cần SELECT customers.
+    // If lazy proxy is active, SELECT customers is not necessarily needed yet.
 
     String name = customer.getName();
-    // Khi dữ liệu name chưa có, Hibernate có thể SELECT customers ở đây.
+    // When name data is absent, Hibernate may SELECT customers here.
 } finally {
     em.close();
 }
 ```
 
-Ví dụ giả định entity `PurchaseOrder` có ánh xạ ở phần trước và môi trường không có fetch plan buộc eager load. Với code thực tế, thao tác đọc nên đặt trong transaction phù hợp để đảm bảo phạm vi nhất quán cần thiết. Một số đường load và cache có thể khiến không có SQL thứ cấp dù association vẫn được cấu hình lazy.
+This example assumes the `PurchaseOrder` entity has the mapping from earlier and no fetch plan forces an eager load. In real code, read operations should be placed inside an appropriate transaction to maintain required consistency scope. Some load paths and caches may result in no secondary SQL even though the association is configured lazy.
 
-### Gọi getter của association không nhất thiết là tải entity đích
+### Calling an association getter does not always load the target entity
 
 ```java
 Customer customer = order.getCustomer();
 ```
 
-Trong proxy-based lazy loading, câu lệnh trên thường chỉ trả về proxy. Đến khi truy cập dữ liệu thật của `Customer`, proxy mới phải khởi tạo.
+With proxy-based lazy loading, the statement above usually just returns a proxy. Only when accessing actual `Customer` data must the proxy initialize.
 
-Tuy nhiên:
+However:
 
-- Chỉ có thể đưa ra kết luận này khi mapping và bytecode/proxy thực tế hỗ trợ.
-- Phương thức gọi trên proxy có thể kích hoạt initialization tùy nội dung phương thức.
-- Một số kiểu truy cập identifier được Hibernate xử lý mà không cần khởi tạo proxy; cách hành xử chính xác phụ thuộc mapping và phiên bản.
+- You can only rely on this when the mapping and bytecode/proxy setup actually support it.
+- Methods called on the proxy may trigger initialization depending on the method body.
+- Some identifier access patterns are handled by Hibernate without initializing the proxy; exact behavior depends on mapping and version.
 
-Không nên dùng hành vi của một getter đơn lẻ làm giả định chung cho mọi cấu hình Hibernate.
+Do not generalize the behavior of a single getter across every Hibernate configuration.
 
-## 4. Điều kiện để quan hệ đơn trị thật sự được trì hoãn
+## 4. Conditions for a single-valued association to actually be deferred
 
-Việc `@ManyToOne(fetch = LAZY)` có tác dụng như kỳ vọng thường dựa vào các điều kiện sau.
+Whether `@ManyToOne(fetch = LAZY)` works as expected generally depends on the following conditions.
 
-### 4.1. Hibernate biết identifier của đích
+### 4.1. Hibernate knows the target's identifier
 
-Ở phía sở hữu `@ManyToOne`, khóa ngoại trong hàng nguồn thường cho Hibernate biết ID của entity đích. Nếu cột `customer_id` khác null, Hibernate có thể dựng proxy của `Customer(id=15)` mà chưa cần truy vấn `customers`.
+On the `@ManyToOne` owning side, the foreign key in the source row typically gives Hibernate the target entity's ID. If `customer_id` is non-null, Hibernate can construct a proxy for `Customer(id=15)` without querying `customers`.
 
-Nếu khóa ngoại là null và association cho phép null, Hibernate có thể trả về `null` ngay:
+If the foreign key is null and the association is nullable, Hibernate can return `null` immediately:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
@@ -208,13 +208,13 @@ Nếu khóa ngoại là null và association cho phép null, Hibernate có thể
 private User reviewer;
 ```
 
-Với hàng có `reviewer_id IS NULL`, không cần tạo proxy để biểu diễn một reviewer không tồn tại.
+For a row with `reviewer_id IS NULL`, no proxy is needed to represent a non-existent reviewer.
 
-### 4.2. Mapping không buộc fetch trước
+### 4.2. The mapping does not force eager fetching
 
-Nếu annotation mặc định `EAGER`, một entity graph yêu cầu tải association hoặc truy vấn có `JOIN FETCH`, Hibernate có thể lấy entity đích ngay trong quá trình tải nguồn.
+If the annotation defaults to `EAGER`, an entity graph requests loading the association, or a query uses `JOIN FETCH`, Hibernate can retrieve the target entity right when loading the source.
 
-Ví dụ chủ động fetch:
+Proactive fetch example:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -227,18 +227,18 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 ```
 
-Khi query yêu cầu `JOIN FETCH`, mặc dù mapping là `LAZY`, kết quả truy vấn vẫn được nạp association theo fetch plan.
+When a query requests `JOIN FETCH`, even if the mapping is `LAZY`, the query result loads the association according to the fetch plan.
 
-### 4.3. Entity đích có thể được đại diện bằng proxy, hoặc Hibernate dùng enhancement phù hợp
+### 4.3. The target entity can be proxied, or Hibernate uses suitable enhancement
 
-Với cơ chế proxy truyền thống, Hibernate cần khả năng tạo lớp proxy đại diện entity. Những thiết kế có thể gây trở ngại:
+With traditional proxies, Hibernate needs to generate a proxy class representing the entity. Designs that can interfere include:
 
-- Lớp entity `final` hoặc cấu trúc không cho phép sinh subclass proxy thích hợp.
-- Constructor không tham số không thể được provider/proxy tiếp cận theo cách cần thiết.
-- Các phương thức cần được proxy intercept bị khai báo `final` hoặc giới hạn phù hợp khác.
-- Entity và bytecode được đóng gói theo cách khiến cơ chế proxy/enhancement không tương thích.
+- A `final` entity class or structure that prevents generating an appropriate proxy subclass.
+- A no-arg constructor that the provider/proxy cannot access as required.
+- Methods needing proxy interception declared `final` or otherwise restricted.
+- Entities and bytecode packaged in ways incompatible with the proxy/enhancement mechanism.
 
-Ví dụ đơn giản nên dùng một entity Java bình thường:
+As a simple rule, use a normal Java entity:
 
 ```java
 @Entity
@@ -252,47 +252,47 @@ public class Customer {
 }
 ```
 
-Jakarta Persistence yêu cầu constructor không tham số phù hợp cho entity, thường là `public` hoặc `protected`. Đồng thời, việc tạo proxy còn tùy cơ chế kỹ thuật của Hibernate. **Không phải mọi entity không proxy được đều khiến toàn bộ ORM thất bại**, nhưng ý định lazy có thể cần một cơ chế thay thế hoặc không đạt như mong đợi.
+Jakarta Persistence requires an appropriate no-arg constructor for entities, typically `public` or `protected`. Proxy generation also depends on Hibernate's technical implementation. **Not every unproxyable entity breaks the whole ORM**, though lazy intent may require an alternative mechanism or fail to defer as expected.
 
-**Bytecode enhancement** cho phép Hibernate can thiệp ở mức truy cập thuộc tính và có thể hỗ trợ những dạng lazy loading không dựa hoàn toàn vào proxy subclass. Khả năng áp dụng cụ thể phụ thuộc phiên bản Hibernate và cấu hình build/runtime; không nên giả định chỉ khai báo `LAZY` là đã bật enhancement.
+**Bytecode enhancement** lets Hibernate intercept at the property-access level and can support forms of lazy loading not relying solely on subclass proxies. Specific applicability depends on Hibernate version and build/runtime configuration; do not assume merely declaring `LAZY` enables enhancement.
 
-### 4.4. Trạng thái Session và persistence context cho phép tải về sau
+### 4.4. Session and persistence context state allow later loading
 
-Hibernate cần một Session/persistence context hợp lệ để tải dữ liệu khi lazy association bị truy cập.
+Hibernate needs a valid Session/persistence context to load data when a lazy association is accessed.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order;
 try (Session session = sessionFactory.openSession()) {
     order = session.find(PurchaseOrder.class, 101L);
 }
-// session đã đóng.
+// session is closed.
 
 String name = order.getCustomer().getName();
-// Nếu Customer chưa initialized, có thể ném LazyInitializationException.
+// If Customer is uninitialized, this may throw LazyInitializationException.
 ```
 
-`LAZY` không kéo dài vòng đời Session. Khi mã ứng dụng muốn sử dụng thông tin của entity đích, cần truy cập trong phạm vi quản lý thích hợp hoặc truy vấn trước dữ liệu cần trả về.
+`LAZY` does not extend the Session's lifecycle. When application code needs information from the target entity, access it within the proper managed scope or query the needed return data upfront.
 
-### 4.5. Mã ứng dụng chưa vô tình khởi tạo association
+### 4.5. Application code does not accidentally initialize the association
 
-Ngay cả khi Hibernate dựng proxy thành công, mã gọi sau đây có thể kích hoạt tải:
+Even if Hibernate builds a proxy cleanly, calling code can trigger loading by:
 
-- Gọi getter của dữ liệu đích, ví dụ `order.getCustomer().getName()`.
-- Ghi log toàn bộ entity nếu `toString()` đi sâu qua association.
-- Serialize entity trực tiếp thành JSON và serializer đi vào nested object.
-- So sánh `equals()`/`hashCode()` khi implementation truy cập thuộc tính lazy.
-- Dùng debugger hiển thị tất cả properties hoặc gọi `toString()` tự động.
-- Dùng mapper chuyển toàn bộ object graph sang DTO dù màn hình chỉ cần vài trường.
+- Calling a getter for target data, e.g., `order.getCustomer().getName()`.
+- Logging the entire entity if `toString()` traverses associations.
+- Serializing the entity directly to JSON where the serializer walks into nested objects.
+- Comparing `equals()`/`hashCode()` when implementations access lazy properties.
+- Using a debugger that renders all properties or automatically calls `toString()`.
+- Using a mapper that copies the entire object graph into a DTO even when the UI needs only a few fields.
 
-Vì vậy, **khả năng trì hoãn của Hibernate** và **việc ứng dụng có thực sự để dữ liệu ở trạng thái chưa tải** là hai vấn đề riêng.
+Thus, **Hibernate's ability to defer** and **whether the application actually leaves data unloaded** are two separate concerns.
 
-## 5. `@OneToOne`: quan hệ đơn trị khó lazy hơn ở phía ngược
+## 5. `@OneToOne`: a single-valued association harder to make lazy on the inverse side
 
-`@OneToOne` có trường hợp rất khác với `@ManyToOne`, nhất là khi quan hệ **hai chiều** và khóa ngoại nằm ở bảng entity kia.
+`@OneToOne` behaves very differently from `@ManyToOne`, especially when **bidirectional** and the foreign key sits in the other entity's table.
 
-Giả sử một tài khoản có thể có một hồ sơ chi tiết.
+Suppose an account may have a detailed profile.
 
 ```sql
 CREATE TABLE accounts (
@@ -307,7 +307,7 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Entity phía sở hữu khóa ngoại:
+Entity on the foreign-key-owning side:
 
 ```java
 import jakarta.persistence.*;
@@ -329,7 +329,7 @@ public class AccountProfile {
 }
 ```
 
-Entity phía ngược:
+Entity on the inverse side:
 
 ```java
 import jakarta.persistence.*;
@@ -352,43 +352,43 @@ public class Account {
 }
 ```
 
-Quan sát khác biệt:
+Observe the difference:
 
-- Khi tải `AccountProfile`, cột `account_id` nằm ngay trong hàng nguồn. Hibernate biết ID của `Account` đích và có thể dùng proxy.
-- Khi tải `Account`, hàng `accounts` **không chứa `account_profile.id` hay một cột cho biết profile có tồn tại**. Để trả về `null` khi không có profile hoặc một reference hợp lệ khi có profile, Hibernate có thể phải truy vấn bảng `account_profiles`.
+- When loading `AccountProfile`, the `account_id` column sits right in the source row. Hibernate knows the target `Account`'s ID and can use a proxy.
+- When loading `Account`, the `accounts` row **does not contain `account_profile.id` or a column indicating whether a profile exists**. To return `null` when absent or a valid reference when present, Hibernate may have to query `account_profiles`.
 
-Với phía ngược của `@OneToOne` kiểu khóa ngoại riêng và **nullable/optional**, chỉ nhìn hàng `accounts` thường không biết có profile hay không:
+On the inverse side of a separate-foreign-key **nullable/optional** `@OneToOne`, inspecting the `accounts` row alone usually cannot tell if a profile exists:
 
 ```text
 accounts:
   id = 10
-  [không có cột profile_id]
+  [no profile_id column]
 
 account_profiles:
   id = 90, account_id = 10
-  hoặc không có row nào cho account 10
+  or no row at all for account 10
 
-Khi tải Account(10), Hibernate cần phân biệt:
+When loading Account(10), Hibernate must distinguish:
   profile == null
-  hay
+  vs.
   profile -> AccountProfile(...)
 ```
 
-Đây là một trong những lý do thực tế khiến khai báo `fetch = LAZY` ở phía ngược của `@OneToOne` có thể **không tránh được truy vấn bổ sung**.
+This is one practical reason declaring `fetch = LAZY` on the inverse side of `@OneToOne` can **fail to prevent extra queries**.
 
-### `optional = false` có tự giải quyết được không?
+### Does `optional = false` solve this automatically?
 
-`optional = false` thông báo quan hệ bắt buộc theo metadata mapping, giúp Hibernate suy luận trong một số trường hợp. Tuy vậy:
+`optional = false` declares the relationship required in mapping metadata, helping Hibernate reason in certain cases. However:
 
-- Nó chỉ hợp lý nếu database và quy tắc nghiệp vụ thật sự bảo đảm đối tượng đích tồn tại.
-- Ở phía ngược, nếu ID của entity đích không thể suy ra từ ID của entity nguồn, việc biết quan hệ là bắt buộc chưa chắc đã đủ để dựng reference đúng mà không truy vấn.
-- Behavior lazy của inverse one-to-one khác nhau theo phiên bản Hibernate, proxy/enhancement và cấu trúc khóa.
+- It is only valid if the database and business rules truly guarantee the target object exists.
+- On the inverse side, if the target entity's ID cannot be derived from the source entity's ID, knowing the relationship is required may still not suffice to build the right reference without querying.
+- Inverse one-to-one lazy behavior varies across Hibernate versions, proxy/enhancement setups, and key structures.
 
-Vì thế **không nên coi `optional = false` là một “công tắc” chắc chắn bỏ mọi SQL phụ**. Nó là một điều kiện semantics của mapping, không thay thế thiết kế khóa và khả năng tham chiếu.
+Therefore, **do not treat `optional = false` as a guaranteed "switch" to eliminate all secondary SQL**. It is a semantic mapping constraint, not a substitute for key design and referenceability.
 
-## 6. Shared primary key và `@MapsId` giúp ích thế nào?
+## 6. How do shared primary keys and `@MapsId` help?
 
-Một biến thể thường gặp của `@OneToOne` là **dùng chung khóa chính** (*shared primary key*): khóa chính của profile đồng thời là khóa ngoại tới account.
+A common `@OneToOne` variant is a **shared primary key**: the profile's primary key is also the foreign key to the account.
 
 ```sql
 CREATE TABLE accounts (
@@ -402,7 +402,7 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Mapping phía profile:
+Profile-side mapping:
 
 ```java
 import jakarta.persistence.*;
@@ -424,7 +424,7 @@ public class AccountProfile {
 }
 ```
 
-Mapping phía account:
+Account-side mapping:
 
 ```java
 import jakarta.persistence.*;
@@ -444,28 +444,28 @@ public class Account {
 }
 ```
 
-Với shared primary key, nếu `Account.id = 10` thì `AccountProfile`, **nếu tồn tại**, cũng có ID 10. Hibernate có thể biết ID của profile mà không cần đọc một khóa ngoại riêng từ bảng đích.
+With a shared primary key, if `Account.id = 10`, then `AccountProfile`, **if it exists**, also has ID 10. Hibernate can know the profile's ID without reading a separate foreign key from the target table.
 
-Tuy nhiên, vẫn phải phân biệt:
+Still, we must distinguish:
 
-1. **Biết ID có thể có của profile.**
-2. **Biết profile có tồn tại hay không.**
+1. **Knowing the profile's potential ID.**
+2. **Knowing whether the profile actually exists.**
 
-Nếu profile là tùy chọn và có thể chưa được tạo, chỉ biết ID tiềm năng **không chứng minh row tồn tại**. Hibernate có thể cần kiểm tra tồn tại, hoặc dùng enhancement/chiến lược khác để hoãn kiểm tra đến khi thuộc tính được truy cập.
+If the profile is optional and might not be created yet, knowing the potential ID **does not prove the row exists**. Hibernate may need to verify existence, or use enhancement/another strategy to defer checking until a property is accessed.
 
-Nếu quan hệ được bảo đảm bắt buộc bằng thiết kế và các invariant thực tế, Hibernate có thêm cơ sở để tránh truy vấn sớm. Nhưng cơ chế cụ thể vẫn phụ thuộc mapping/version và tình trạng dữ liệu; dùng `optional = false` cho quan hệ thực sự tùy chọn chỉ để giảm SQL là không đúng semantics.
+If the relationship is guaranteed required by design and actual invariants, Hibernate has more basis to avoid eager queries. Yet the exact mechanism still depends on mapping/version and data state; setting `optional = false` on a genuinely optional relationship just to reduce SQL violates semantics.
 
-### Một chiều thường đơn giản hơn khi không cần đi ngược
+### Unidirectional is often simpler when reverse traversal is unneeded
 
-Nếu use case chỉ cần đi từ `AccountProfile` đến `Account`, không bắt buộc khai báo thêm `Account.profile`. Quan hệ một chiều chỉ ở phía giữ khóa ngoại thường đơn giản và ít phát sinh yêu cầu kiểm tra sự tồn tại ngược.
+If the use case only needs to navigate from `AccountProfile` to `Account`, declaring `Account.profile` is not mandatory. A unidirectional relationship solely on the FK-holding side is usually simpler and produces fewer reverse existence-check requirements.
 
-Chỉ thêm navigation ngược khi có nhu cầu nghiệp vụ; mapping hai chiều không phải mặc định “tốt hơn” một chiều.
+Only add reverse navigation when a business need demands it; bidirectional mapping is not inherently "better" than unidirectional.
 
-## 7. Proxy là gì và đọc gì mà chưa tải đích?
+## 7. What is a proxy and what can be read without loading the target?
 
-**Hibernate proxy** là đối tượng thay mặt entity đích. Nó thường giữ định danh và có thể được khởi tạo sau, khi mã cần trạng thái thật.
+A **Hibernate proxy** is an object standing in for a target entity. It typically holds the identifier and can be initialized later when code needs real state.
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
@@ -473,23 +473,23 @@ PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
 Customer customer = order.getCustomer();
 ```
 
-Tại thời điểm này, nếu proxy lazy được tạo thành công, biến `customer` **không phải null** nhưng vẫn có thể chứa dữ liệu chưa được tải.
+At this point, if a lazy proxy was successfully created, `customer` is **non-null** yet may still hold unloaded data.
 
-### Truy cập identifier có luôn không truy vấn?
+### Is accessing the identifier always query-free?
 
-Trong nhiều trường hợp Hibernate proxy có thể cung cấp ID mà không cần initialize toàn bộ entity:
+In many cases, a Hibernate proxy can supply its ID without initializing the full entity:
 
 ```java
 Long id = order.getCustomer().getId();
 ```
 
-Nhưng không nên nâng đó thành lời hứa tổng quát rằng “mọi getter tên `getId()` đều miễn phí”. Hành vi phụ thuộc cách Hibernate nhận diện identifier getter, chế độ truy cập property/field, bytecode enhancement, kiểu proxy và một số cấu hình compliance.
+However, do not elevate that into a universal promise that "any getter named `getId()` is always free." Behavior depends on how Hibernate identifies the identifier getter, property/field access mode, bytecode enhancement, proxy type, and certain compliance settings.
 
-Nếu chỉ cần ID quan hệ, cách **rõ ràng về chi phí** là lập kế hoạch truy vấn DTO hoặc ánh xạ giá trị khóa ngoại riêng theo thiết kế có kiểm soát. Tránh suy đoán hành vi proxy trong một endpoint tải hàng chục nghìn bản ghi.
+If you only need the related ID, an approach with **predictable cost** is planning a DTO query or mapping the foreign key column separately in a controlled design. Avoid guessing proxy behavior in an endpoint loading tens of thousands of records.
 
-### Kiểm tra proxy đã khởi tạo chưa
+### Checking whether a proxy is initialized
 
-Hibernate cung cấp API kiểm tra trạng thái initialized:
+Hibernate provides an API to inspect initialization state:
 
 ```java
 import org.hibernate.Hibernate;
@@ -499,32 +499,32 @@ Customer customer = order.getCustomer();
 boolean initialized = Hibernate.isInitialized(customer);
 ```
 
-`Hibernate.isInitialized(...)` giúp quan sát trạng thái liên quan đến lazy loading trong ứng dụng Hibernate. Với entity đã được tải từ persistence context/cache, kết quả có thể đã là initialized trước khi getter được gọi; việc đó không trái với khai báo `LAZY`.
+`Hibernate.isInitialized(...)` helps observe lazy loading state in Hibernate applications. For entities already loaded in the persistence context/cache, the result may already be initialized before the getter is called; that does not contradict a `LAZY` declaration.
 
-Để yêu cầu tải dữ liệu trong Session hợp lệ:
+To force loading data inside a valid Session:
 
 ```java
 Hibernate.initialize(customer);
 ```
 
-Lệnh này nhằm initialize giá trị đang lazy; nó **không sửa vòng đời tài nguyên**. Nếu Session cần thiết đã đóng và dữ liệu chưa nạp, việc initialize có thể thất bại.
+This call initializes a lazy value; it **does not fix resource lifecycles**. If the required Session is already closed and data is unloaded, initialization can fail.
 
-### `getReference()` khác `find()`
+### `getReference()` vs. `find()`
 
-`EntityManager.find(...)` thông thường nhằm tìm và nạp entity:
+`EntityManager.find(...)` normally searches for and loads the entity:
 
 ```java
 Customer customer = em.find(Customer.class, 15L);
 ```
 
-`EntityManager.getReference(...)` yêu cầu một tham chiếu có thể trì hoãn truy cập dữ liệu:
+`EntityManager.getReference(...)` requests a reference that can defer data access:
 
 ```java
 Customer customerReference =
     em.getReference(Customer.class, 15L);
 ```
 
-Trong Hibernate, lời gọi `getReference` thường có thể trả proxy mà không thực hiện `SELECT` ngay. Nó hữu ích khi cần **gán quan hệ qua ID đã biết**:
+In Hibernate, `getReference` can often return a proxy without executing `SELECT` immediately. It is useful when **assigning an association by a known ID**:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -532,57 +532,57 @@ order.setCustomer(em.getReference(Customer.class, customerId));
 em.persist(order);
 ```
 
-Ví dụ giả định entity có constructor và setter thích hợp, đang ở transaction hợp lệ. Không cần fetch toàn bộ Customer chỉ để đặt khóa ngoại của order.
+This example assumes the entity has suitable constructors and setters and runs inside a valid transaction. There is no need to fetch the whole Customer just to set the order's foreign key.
 
-**Lưu ý:** `getReference` không có nghĩa kiểm chứng ngay rằng hàng khách hàng thực sự tồn tại. Nếu ID không tồn tại, lỗi có thể chỉ xuất hiện khi proxy được sử dụng hoặc khi ràng buộc khóa ngoại bị kiểm tra; behavior tùy provider và database. Khi nghiệp vụ đòi hỏi xác nhận Customer tồn tại và người dùng có quyền tham chiếu, cần kiểm tra thích hợp.
+**Note:** `getReference` does not immediately verify that the customer row actually exists. If the ID does not exist, an error may appear only when the proxy is used or when the foreign key constraint is checked; behavior varies by provider and database. When business rules require confirming the Customer exists and the user has permission to reference it, perform appropriate checks.
 
-## 8. Bytecode enhancement và lazy loading không cần proxy truyền thống
+## 8. Bytecode enhancement and lazy loading without traditional proxies
 
-Proxy subclass là một cơ chế trì hoãn phổ biến, nhưng không phải cơ chế duy nhất. **Hibernate bytecode enhancement** thay đổi bytecode của entity để hỗ trợ những khả năng như:
+Subclass proxies are a common deferral mechanism, though not the only one. **Hibernate bytecode enhancement** modifies entity bytecode to support capabilities such as:
 
-- Intercept truy cập thuộc tính để trì hoãn tải dữ liệu.
-- Theo dõi thay đổi thuộc tính trong một số cấu hình.
-- Cung cấp một số chiến lược lazy initialization cho to-one association mà cơ chế proxy thông thường khó thực hiện.
+- Intercepting property access to defer data loading.
+- Dirty tracking of properties in certain configurations.
+- Providing lazy initialization strategies for to-one associations that regular proxies struggle with.
 
-Với enhanced entity, Hibernate có thể trì hoãn việc truy cập một association theo cách khác, thay vì buộc field phải chứa một proxy subclass ngay từ đầu.
+With enhanced entities, Hibernate can defer accessing an association differently instead of having to place a subclass proxy in the field from the start.
 
-### Bật enhancement thế nào?
+### How is enhancement enabled?
 
-Cơ chế thực tế tùy Hibernate version và công cụ build. Một số dự án dùng Hibernate Gradle/Maven plugin để enhance entity khi build; một số môi trường dùng runtime enhancement nếu được hỗ trợ.
+The exact mechanism depends on Hibernate version and build tools. Some projects use the Hibernate Gradle/Maven plugin to enhance entities at build time; some environments use runtime enhancement if supported.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration flow:
 
 ```text
 Java entity source
         |
         v
-Build / runtime enhancement (khi được cấu hình)
+Build / runtime enhancement (when configured)
         |
         v
 Enhanced entity bytecode
         |
         v
-Hibernate intercept attribute access
+Hibernate intercepts attribute access
         |
         v
-Fetch dữ liệu khi cần theo mapping
+Fetch data on demand per mapping
 ```
 
-Không nên sao chép nguyên một cấu hình plugin từ tài liệu Hibernate đời khác mà không đối chiếu version đang dùng. Các annotation riêng từng có vai trò điều khiển lazy to-one, chẳng hạn những dạng cấu hình `@LazyToOne` trong phiên bản cũ, có thể được thay đổi hoặc không còn cần thiết trong phiên bản mới.
+Do not copy a plugin configuration verbatim from documentation of another Hibernate generation without checking the version you use. Specific annotations that previously controlled lazy to-one behavior, such as older `@LazyToOne` configurations, may have changed or become unnecessary in newer versions.
 
-**Điểm phải hiểu:** enhancement mở rộng khả năng trì hoãn, nhất là đối với inverse `@OneToOne` hoặc các mô hình khó proxy, nhưng **không biến mọi association thành lazy tuyệt đối** và không loại bỏ yêu cầu transaction/Session khi truy cập dữ liệu chưa tải.
+**Key takeaway:** enhancement expands deferral capabilities—especially for inverse `@OneToOne` or hard-to-proxy models—yet **does not make every association unconditionally lazy** and does not eliminate the need for a transaction/Session when accessing unloaded data.
 
-### Khi nào enhancement không phải câu trả lời duy nhất?
+### When is enhancement not the sole answer?
 
-Nếu một màn hình chắc chắn cần tên khách hàng của mọi đơn hàng, trì hoãn từng customer rồi truy cập tuần tự có thể dẫn đến N+1. Trong trường hợp ấy, truy vấn fetch join/projection được thiết kế theo use case thường hiệu quả hơn việc cố tối đa hóa laziness.
+If a screen definitely needs the customer's name for every order, deferring each customer and then accessing them sequentially can trigger N+1. In that case, a fetch join/projection query tailored to the use case is usually far more effective than trying to maximize laziness.
 
-Enhancement là **cơ chế thực hiện fetch plan**, còn lựa chọn dữ liệu cần tải là **quyết định truy vấn** của ứng dụng.
+Enhancement is an **execution mechanism for fetch plans**, whereas choosing which data to load is an application **querying decision**.
 
-## 9. Lazy to-one và N+1 query
+## 9. Lazy to-one and N+1 queries
 
-Lazy loading giúp bỏ qua dữ liệu không cần thiết, nhưng khi truy cập cùng association cho nhiều entity, có thể phát sinh **N+1 queries**.
+Lazy loading helps skip unneeded data, but accessing the same association across many entities can cause **N+1 queries**.
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -596,21 +596,21 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Giả sử có 100 đơn hàng thuộc nhiều khách hàng riêng biệt và các customer chưa tồn tại trong persistence context/cache:
+Suppose there are 100 orders belonging to many distinct customers not yet in the persistence context/cache:
 
 ```text
-1 truy vấn lấy 100 purchase_orders
+1 query fetching 100 purchase_orders
 +
-tới 100 truy vấn bổ sung lấy từng customers
+up to 100 extra queries fetching individual customers
 =
-có thể gần 101 truy vấn
+potentially close to 101 queries
 ```
 
-Nếu nhiều đơn hàng cùng trỏ tới một customer, identity map cấp Session hoặc cache có thể làm giảm số truy vấn. Vì vậy “N+1” là mô hình rủi ro, không nhất thiết đúng chính xác mọi lần.
+If many orders point to the same customer, the Session-level identity map or cache can reduce the query count. Hence "N+1" is a risk pattern, not necessarily an exact count every time.
 
-### Giải pháp khi use case cần dữ liệu liên quan
+### Solution when the use case needs related data
 
-Dùng fetch join trên JPQL:
+Use a fetch join in JPQL:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -621,9 +621,9 @@ List<PurchaseOrder> orders = em.createQuery("""
     """, PurchaseOrder.class).getResultList();
 ```
 
-Khi cần cả order và customer, `join fetch` yêu cầu Hibernate lấy luôn Customer theo truy vấn, tránh kiểu nạp một customer mỗi lần truy cập về sau.
+When both order and customer are needed, `join fetch` instructs Hibernate to fetch Customer along with the query, avoiding loading one customer per subsequent access.
 
-Nếu association có thể null và vẫn muốn giữ các order không có customer, cân nhắc `left join fetch`:
+If the association can be null and you still want orders without a customer, consider `left join fetch`:
 
 ```java
 select o
@@ -631,11 +631,11 @@ from PurchaseOrder o
 left join fetch o.customer
 ```
 
-Chọn inner hay left join theo semantics nullability. `join fetch` không nên được thêm cho mọi association: fetch thừa có thể tăng dữ liệu truyền, độ phức tạp SQL và bộ nhớ.
+Choose inner or left join based on nullability semantics. `join fetch` should not be added to every association: over-fetching increases data transfer, SQL complexity, and memory usage.
 
-### Entity graph cũng là lựa chọn
+### Entity graphs are also an option
 
-Khi cần tùy biến fetch plan nhưng không muốn nhúng nhiều join vào JPQL:
+When you need to customize a fetch plan without embedding many joins in JPQL:
 
 ```java
 import jakarta.persistence.EntityGraph;
@@ -653,11 +653,11 @@ List<PurchaseOrder> orders = em.createQuery("""
     .getResultList();
 ```
 
-Entity graph cho phép chỉ định association cần eager-load cho một truy vấn. Cách Hibernate thực thi có thể là join hoặc truy vấn bổ sung thích hợp; **entity graph quyết định dữ liệu cần tải**, không phải cam kết hình dạng SQL duy nhất.
+Entity graphs let you specify associations to eager-load for a single query. How Hibernate executes it may be a join or appropriate secondary queries; **an entity graph specifies what data to load**, not a guarantee of a single SQL shape.
 
-### DTO projection: chỉ đọc giá trị cần hiển thị
+### DTO projections: reading only values needed for display
 
-Nếu màn hình chỉ cần mã đơn hàng và tên khách hàng, DTO projection có thể hiệu quả và rõ nghĩa hơn tải entity:
+If a screen only needs the order code and customer name, a DTO projection can be more efficient and clearer than loading entities:
 
 ```java
 List<OrderRow> rows = em.createQuery("""
@@ -670,20 +670,20 @@ List<OrderRow> rows = em.createQuery("""
     .getResultList();
 ```
 
-Ví dụ giả định `PurchaseOrder` có thuộc tính `referenceCode` và `OrderRow` là DTO có constructor tương ứng. Truy vấn đọc dữ liệu cần thiết mà không buộc code đi qua proxy để lấy từng tên khách hàng.
+This example assumes `PurchaseOrder` has a `referenceCode` property and `OrderRow` is a DTO with a matching constructor. The query reads the required data without forcing code to go through proxies to fetch each customer name.
 
-## 10. EAGER không đồng nghĩa một JOIN duy nhất
+## 10. EAGER does not mean a single JOIN
 
-Một hiểu lầm thường gặp là `EAGER` chắc chắn lấy mọi association bằng join trong cùng một SQL. Trên thực tế, Hibernate có thể thực hiện **secondary select** để thỏa yêu cầu eager fetch khi truy vấn chính không fetch join.
+A common misconception is that `EAGER` always retrieves every association via a join in the same SQL query. In reality, Hibernate can execute **secondary selects** to satisfy eager fetching when the primary query does not fetch-join.
 
-Ví dụ:
+Example:
 
 ```java
-@ManyToOne // EAGER mặc định
+@ManyToOne // EAGER by default
 private Customer customer;
 ```
 
-Truy vấn:
+Query:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -692,17 +692,17 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Có thể phát sinh SQL lấy orders, sau đó các SQL lấy Customer để bảo đảm eager association được khởi tạo trước khi trả kết quả. Điều này cũng có thể tạo N+1.
+This can generate SQL to fetch orders followed by SQL statements to fetch Customers so that eager associations are initialized before returning results. That can also cause N+1.
 
-Khi cần kiểm soát hiệu năng, đừng dựa vào một annotation eager/lazy đơn lẻ. Hãy xác định dữ liệu thực sự cần cho **mỗi truy vấn** rồi chọn join fetch, entity graph, projection hoặc batch fetching phù hợp.
+When controlling performance, do not rely on a single eager/lazy annotation. Identify the data actually needed for **each query**, then choose an appropriate join fetch, entity graph, projection, or batch fetching strategy.
 
-## 11. Bytecode, proxy và việc truy cập thực thể trong debugger/log
+## 11. Bytecode, proxies, and entity access in debuggers/logs
 
-Một entity có thể được tải lười thành công nhưng SQL phát sinh ngay sau đó vì những hành vi vô tình.
+An entity may load lazily just fine, only for SQL to fire immediately afterward due to unintended actions.
 
-### 11.1. `toString()` truy cập association
+### 11.1. `toString()` accessing associations
 
-Ví dụ nguy hiểm:
+Risky example:
 
 ```java
 @Override
@@ -712,13 +712,13 @@ public String toString() {
 }
 ```
 
-Mỗi lần log `order` có thể truy cập name và khiến proxy initialize. Nếu toString hai entity gọi qua lại, còn có thể gây recursion.
+Every time `order` is logged, it may access `name` and initialize the proxy. If two entities' `toString()` methods call each other, recursion can also occur.
 
-Đối với entity, nên viết `toString()` tập trung vào các trường đơn giản thật sự cần thiết; tránh duyệt toàn bộ object graph.
+For entities, write `toString()` focusing on truly necessary simple fields; avoid traversing the entire object graph.
 
-### 11.2. Lombok trên entity
+### 11.2. Lombok on entities
 
-Ví dụ:
+Example:
 
 ```java
 @Data
@@ -732,13 +732,13 @@ public class PurchaseOrder {
 }
 ```
 
-Lombok `@Data` có thể sinh `toString()`, `equals()` và `hashCode()` dựa trên field, dẫn tới việc truy cập association lazy, vòng tham chiếu hoặc thay đổi equality theo trạng thái. Không nên tự động đưa quan hệ lazy vào các phương thức này.
+Lombok's `@Data` can generate `toString()`, `equals()`, and `hashCode()` based on fields, causing lazy association access, reference cycles, or state-dependent equality changes. Do not automatically include lazy relationships in these methods.
 
-Có thể dùng những annotation Lombok chuyên biệt và loại trừ association khi cần, hoặc tự viết các phương thức phù hợp với domain.
+You can use specialized Lombok annotations and exclude associations as needed, or write methods suited to your domain yourself.
 
 ### 11.3. JSON serialization
 
-Nếu controller trả trực tiếp entity:
+If a controller returns an entity directly:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -747,25 +747,25 @@ public PurchaseOrder get(@PathVariable Long id) {
 }
 ```
 
-Serializer có thể gọi `getCustomer()` rồi đi vào các getter của Customer. Điều này có thể:
+The serializer can call `getCustomer()` and walk into Customer's getters. This can:
 
-- Phát sinh truy vấn ngoài ý muốn.
-- Gặp `LazyInitializationException` sau khi Session đã đóng.
-- Xuất dữ liệu nhạy cảm hoặc tạo vòng object graph khi association hai chiều.
+- Trigger unintended queries.
+- Hit `LazyInitializationException` after the Session closes.
+- Expose sensitive data or create object graph cycles in bidirectional associations.
 
-Đối với REST API, thường nên trả DTO được tạo trong service/transaction với dữ liệu xác định rõ. Không nên chỉ bật eager toàn bộ quan hệ để “sửa” lỗi serializer.
+For REST APIs, it is usually better to return DTOs built inside the service/transaction with clearly defined data. Do not just switch every relationship to eager to "fix" serializer errors.
 
-### 11.4. Debugger và logging
+### 11.4. Debuggers and logging
 
-Một số IDE có chế độ tự đánh giá property, `toString()` hoặc biểu thức trong cửa sổ debugger. Khi xem entity lazy, thao tác quan sát đó có thể thực sự gọi Java method và kích hoạt SQL.
+Some IDEs automatically evaluate properties, `toString()`, or expressions in the debugger window. When inspecting a lazy entity, that inspection can actually invoke Java methods and trigger SQL.
 
-Nếu đo số truy vấn, cần kiểm soát các thao tác debug/log. “Chỉ xem biến” không phải lúc nào cũng là hoạt động không có tác dụng phụ.
+When counting queries, keep debug/logging actions under control. "Just viewing a variable" is not always side-effect-free.
 
-## 12. Session, transaction và `LazyInitializationException`
+## 12. Session, transactions, and `LazyInitializationException`
 
-Một association lazy thường được tải khi có yêu cầu truy cập trạng thái thật. Để Hibernate thực hiện việc đó, dữ liệu phải được lấy trong ngữ cảnh persistence thích hợp.
+A lazy association normally loads when its real state is requested. For Hibernate to do that, data must be accessed within an appropriate persistence context.
 
-Ví dụ phương thức đóng Session quá sớm:
+Example of a method closing the Session too early:
 
 ```java
 public PurchaseOrder findOrder(Long id) {
@@ -777,13 +777,13 @@ public PurchaseOrder findOrder(Long id) {
 public String customerName(Long id) {
     PurchaseOrder order = findOrder(id);
     return order.getCustomer().getName();
-    // Nếu association còn lazy, có thể gặp LazyInitializationException.
+    // If the association is still lazy, LazyInitializationException may be thrown.
 }
 ```
 
-Vấn đề nằm ở ranh giới tài nguyên: `findOrder` trả entity đã tách khỏi Session, nhưng caller vẫn kỳ vọng ORM đi truy vấn khi truy cập customer.
+The problem lies in resource boundaries: `findOrder` returns an entity detached from its Session, yet the caller still expects the ORM to query when accessing `customer`.
 
-Một cách rõ ràng hơn là lấy đúng dữ liệu trong transaction:
+A cleaner approach is fetching the needed data within the transaction:
 
 ```java
 @Transactional(readOnly = true)
@@ -803,40 +803,40 @@ public OrderView findOrderView(Long id) {
 }
 ```
 
-Ví dụ trên giả định một framework như Spring thực sự xử lý `@Transactional`, entity `PurchaseOrder`/`Customer` có getters tương ứng và `OrderView` là DTO. Với API trả về một bản ghi có thể không tồn tại, cần thêm cách xử lý `NoResultException` hoặc API tương ứng.
+The example above assumes a framework like Spring handles `@Transactional`, `PurchaseOrder`/`Customer` have corresponding getters, and `OrderView` is a DTO. For APIs returning a record that may not exist, add handling for `NoResultException` or use an equivalent API.
 
-**Không nên kéo dài vòng đời Session chỉ vì muốn serializer tự truy vấn tùy ý**. Thiết kế fetch theo response rõ ràng thường dễ kiểm soát hiệu năng và dữ liệu.
+**Do not extend Session lifetimes just to let serializers query arbitrarily**. Designing explicit fetches for responses generally makes performance and data easier to control.
 
 ### Open Session in View (OSIV)
 
-OSIV cho phép Session/persistence context còn hoạt động trong giai đoạn xử lý view hoặc serialization, giúp một số lazy access không lập tức lỗi. Tuy nhiên, đó là lựa chọn kiến trúc có đánh đổi:
+OSIV keeps the Session/persistence context active during view rendering or serialization, preventing some lazy accesses from failing immediately. However, it is an architectural choice with trade-offs:
 
-- Truy vấn có thể phát sinh ở tầng controller/view, ngoài nơi được thiết kế transaction nghiệp vụ.
-- Khó kiểm soát tổng số SQL và N+1.
-- Ranh giới consistency giữa các lần truy vấn có thể không đúng kỳ vọng.
+- Queries can fire in the controller/view layer, outside designed business transaction boundaries.
+- Total SQL count and N+1 issues become harder to control.
+- Consistency boundaries across separate queries may not match expectations.
 
-OSIV không phải điều kiện bắt buộc cho Hibernate lazy loading. Một ứng dụng có thể tắt OSIV và dùng projection/fetch plan trong transaction để trả dữ liệu đầy đủ.
+OSIV is not a requirement for Hibernate lazy loading. An application can disable OSIV and use projections/fetch plans inside transactions to return complete data.
 
-## 13. Các yếu tố khiến LAZY không đạt kết quả như dự kiến
+## 13. Factors causing LAZY not to behave as expected
 
-| Tình huống | Vì sao có thể tải hoặc truy vấn sớm? | Hướng xử lý |
+| Situation | Why might it load or query early? | How to handle |
 |---|---|---|
-| Quên `fetch = LAZY` trên to-one | Mặc định JPA của `@ManyToOne`/`@OneToOne` là EAGER | Khai báo LAZY khi phù hợp và kiểm chứng SQL |
-| `@OneToOne(mappedBy=...)` tùy chọn | Hàng nguồn không có FK, cần xác định entity đích có tồn tại | Cân nhắc shared PK, cấu trúc ownership, enhancement hoặc bỏ navigation ngược |
-| Target entity khó proxy | `final`/constructor/method có thể hạn chế subclass proxy | Dùng entity phù hợp, enhancement khi được hỗ trợ |
-| Truy vấn dùng `JOIN FETCH`/entity graph | Fetch plan ghi đè mong muốn trì hoãn của mapping | Chỉ fetch các quan hệ use case thực sự cần |
-| `toString`/serializer/mapper đi sâu vào quan hệ | Getter trên proxy bị gọi | Dùng DTO, hạn chế đọc association trong utility methods |
-| Lấy nhiều source rồi đọc từng association | N+1 | Fetch join, projection, graph hoặc batch fetching |
-| Session đóng trước khi truy cập | Hibernate không còn ngữ cảnh để initialize | Đọc dữ liệu cần thiết trong transaction và trả DTO |
-| Mapping sử dụng chiến lược bỏ qua FK bị hỏng như `@NotFound` | Hibernate có thể phải kiểm tra tồn tại đích, khiến association được fetch eager | Giữ toàn vẹn FK và xem hệ quả fetch của annotation riêng |
-| Chính sách eager trong mapping liên quan | Nạp target kéo theo những quan hệ eager khác | Kiểm soát fetch graph và giảm eager chain |
-| Cache đã có entity đích | Không thấy SQL dù thuộc tính chưa truy cập | Đừng kết luận LAZY/EAGER chỉ qua một lần chạy nóng cache |
+| Forgetting `fetch = LAZY` on to-one | JPA default for `@ManyToOne`/`@OneToOne` is EAGER | Declare LAZY where appropriate and verify SQL |
+| Optional `@OneToOne(mappedBy=...)` | Source row lacks FK; must check if target entity exists | Consider shared PK, ownership direction, enhancement, or dropping reverse navigation |
+| Unproxyable target entity | `final`/constructor/method may restrict subclass proxies | Use proxy-friendly entities, or enhancement when supported |
+| Query uses `JOIN FETCH`/entity graph | Fetch plan overrides the mapping's deferral intent | Only fetch relationships the use case actually needs |
+| `toString`/serializer/mapper walks relation | Proxy getters are invoked | Use DTOs; avoid reading associations in utility methods |
+| Fetching many sources then reading each relation | N+1 | Fetch join, projection, graph, or batch fetching |
+| Session closes before access | Hibernate lacks context to initialize | Read needed data within transaction and return DTO |
+| Mapping uses broken-FK ignore strategies like `@NotFound` | Hibernate may need to check target existence, forcing eager fetch | Maintain FK integrity and note fetch impact of custom annotations |
+| Eager policies on related mappings | Loading target pulls in other eager relationships | Control fetch graphs and minimize eager chains |
+| Cache already holds target entity | No SQL observed even before property access | Do not judge LAZY/EAGER from a single warm-cache run |
 
-Với Hibernate-specific `@NotFound`, cơ chế xử lý tham chiếu đến hàng không tồn tại thường có hệ quả **fetch eager** đối với association liên quan. Đây là lý do tốt để ưu tiên khóa ngoại thật và tính toàn vẹn dữ liệu thay vì cố “chấp nhận” mọi tham chiếu bị hỏng trong mapping.
+With Hibernate-specific `@NotFound`, handling references to non-existent rows typically has the side effect of **eagerly fetching** the associated relation. This is a good reason to favor real foreign keys and data integrity over trying to "tolerate" broken references in mappings.
 
-## 14. Trì hoãn tham chiếu khác với trì hoãn trường dữ liệu cơ bản
+## 14. Deferring a reference vs. deferring a basic field
 
-`@ManyToOne(fetch = LAZY)` và `@OneToOne(fetch = LAZY)` điều khiển **association**. Một cột cơ bản như `String description` hoặc `byte[] attachment` lại thuộc nhóm lazy basic attribute:
+`@ManyToOne(fetch = LAZY)` and `@OneToOne(fetch = LAZY)` control **associations**. A basic column like `String description` or `byte[] attachment` belongs to lazy basic attributes:
 
 ```java
 @Basic(fetch = FetchType.LAZY)
@@ -844,30 +844,30 @@ Với Hibernate-specific `@NotFound`, cơ chế xử lý tham chiếu đến hà
 private byte[] attachment;
 ```
 
-Việc nạp lazy trường basic có thể yêu cầu bytecode enhancement và có semantics riêng. Điều kiện để trì hoãn một quan hệ to-one qua proxy **không áp dụng nguyên vẹn** cho một trường `byte[]`. Bởi vậy cần phân biệt:
+Lazy loading basic fields may require bytecode enhancement and has different semantics. Conditions for deferring a to-one association via proxy **do not apply directly** to a `byte[]` field. Thus distinguish:
 
-- Lazy association: trì hoãn tải **entity liên quan**.
-- Lazy basic attribute: trì hoãn tải **một số thuộc tính thuộc chính entity**.
-- Lazy collection: trì hoãn tải một **tập hợp** liên quan, có cách quản lý khác to-one.
+- Lazy association: defers loading a **related entity**.
+- Lazy basic attribute: defers loading **certain properties of the entity itself**.
+- Lazy collection: defers loading a related **collection**, managed differently from to-one.
 
-Trong bài này, trọng tâm là khả năng dựng tham chiếu tới **một entity khác** mà chưa phải nạp đầy đủ trạng thái entity ấy.
+In this lesson, the focus is on constructing a reference to **another entity** without immediately loading that entity's full state.
 
-## 15. Có nên để mọi `@ManyToOne` là LAZY?
+## 15. Should every `@ManyToOne` be LAZY?
 
-Khai báo `LAZY` là lựa chọn phổ biến để tránh tải thừa dữ liệu theo mặc định. Nhưng chiến lược thực tế phụ thuộc cách sử dụng:
+Declaring `LAZY` is a common choice to avoid unnecessary data loading by default. Yet the actual strategy depends on usage:
 
-- Khi chỉ hiển thị thông tin đơn hàng, thường không cần lấy toàn bộ khách hàng.
-- Khi hiển thị đơn hàng **kèm tên khách hàng**, nên fetch đúng dữ liệu trong truy vấn.
-- Khi màn hình danh sách chỉ cần ID của customer, có thể chọn projection chỉ lấy cột khóa ngoại hoặc ánh xạ thích hợp.
-- Khi một object graph phục vụ nghiệp vụ luôn cần association cụ thể, có thể thiết kế fetch plan tương ứng ở repository.
+- When only displaying order details, you usually do not need the entire customer.
+- When displaying orders **with customer names**, fetch that exact data in the query.
+- When a list view only needs the customer ID, choose a projection selecting only the FK column or an appropriate mapping.
+- When a business object graph always needs a specific association, design a corresponding fetch plan in the repository.
 
-Tối ưu không phải là “không bao giờ fetch customer”; tối ưu là **chỉ fetch đúng dữ liệu cần ở đúng thời điểm, với số truy vấn chấp nhận được**.
+Optimization is not "never fetch customer"; optimization is **fetching only the needed data at the right time, with an acceptable number of queries**.
 
-### Batch fetching khi cần nhiều to-one lazy
+### Batch fetching when many lazy to-ones are needed
 
-Hibernate có cơ chế batch fetching cho proxy/entity chưa initialized. Khi truy cập một proxy, Hibernate có thể tải nhiều proxy cùng loại trong một truy vấn theo batch-size được cấu hình, giảm số query so với N+1 thuần túy.
+Hibernate has a batch fetching mechanism for uninitialized proxies/entities. When accessing one proxy, Hibernate can load multiple proxies of the same type in one query up to the configured batch size, reducing queries compared to naive N+1.
 
-Ví dụ annotation riêng Hibernate:
+Hibernate-specific annotation example:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -884,26 +884,26 @@ public class Customer {
 }
 ```
 
-Batch fetching **không đồng nghĩa** tải toàn bộ graph luôn trong một query và không thay thế fetch join/projection ở mọi trường hợp. Hiệu quả còn phụ thuộc số proxy chưa initialized, cấu hình và query thực tế.
+Batch fetching **does not mean** always loading the entire graph in one query, nor does it replace fetch joins/projections in all cases. Effectiveness also depends on how many uninitialized proxies exist, configuration, and actual queries.
 
-### Fetch join và phân trang
+### Fetch join and pagination
 
-Fetch join một to-one association thường ít gây nhân bản hàng kết quả hơn fetch join collection, nên có thể phù hợp khi phân trang danh sách order kèm customer. Tuy nhiên, nếu fetch nhiều quan hệ, ghép query phức tạp hoặc thay đổi cardinality, vẫn cần kiểm tra SQL và pagination trên DB thật.
+Fetch-joining a to-one association generally causes less result-row multiplication than fetch-joining a collection, making it more suitable when paginating an order list with customers. Still, if fetching multiple relationships, joining complex queries, or altering cardinality, inspect the SQL and pagination on a real DB.
 
-Nếu fetch join collection đồng thời với pagination, rủi ro phình dữ liệu và xử lý phân trang trong bộ nhớ lớn hơn nhiều. Không nên khái quát lời khuyên từ to-one sang mọi association.
+If fetch-joining collections alongside pagination, the risk of data bloat and in-memory pagination is much higher. Do not generalize to-one advice to all associations.
 
-## 16. Thiết kế ánh xạ `@OneToOne` có chủ đích
+## 16. Purposeful `@OneToOne` mapping design
 
-Khi mô hình domain chứa một cặp thực thể 1–1, trước khi quyết định để association lazy hãy trả lời:
+When a domain model includes a 1–1 entity pair, answer these questions before assuming an association will be lazy:
 
-1. **Bảng nào giữ khóa ngoại?** Phía sở hữu có thể đọc ID đích từ hàng nguồn dễ hơn.
-2. **Quan hệ có tùy chọn không?** Nếu có thể không tồn tại, phía ngược có thể cần kiểm tra `null`.
-3. **Có thể dùng shared primary key không?** Shared PK giúp biết ID liên quan, nhưng vẫn phải giải quyết bài toán tồn tại.
-4. **Có thật sự cần điều hướng hai chiều không?** Nếu không, giảm một mapping có thể làm mô hình đơn giản hơn.
-5. **Hibernate version và enhancement được cấu hình thế nào?** Lazy inverse one-to-one không nên dự đoán chỉ qua annotation.
-6. **Use case sẽ truy cập entity đích khi nào?** Nếu luôn truy cập, fetch sớm có thể phù hợp hơn trì hoãn rồi tạo secondary select.
+1. **Which table holds the foreign key?** The owning side can read the target ID from the source row more easily.
+2. **Is the relationship optional?** If it may be absent, the inverse side might need to check for `null`.
+3. **Can a shared primary key be used?** A shared PK supplies the related ID, though existence still needs to be addressed.
+4. **Is bidirectional navigation truly necessary?** If not, dropping one mapping simplifies the model.
+5. **How are Hibernate version and enhancement configured?** Do not predict lazy inverse one-to-one behavior from annotations alone.
+6. **When will the use case access the target entity?** If always accessed, eager fetching may suit better than deferring and causing a secondary select.
 
-Ví dụ một hệ thống có entity `User` và `UserSettings`. Nếu phần lớn thao tác chỉ cần user, có thể tách cài đặt thành entity riêng và **không đặt `User.settings`**. Truy vấn lấy settings khi cần:
+For example, a system has `User` and `UserSettings` entities. If most operations only need the user, keep settings as a separate entity and **omit `User.settings`**. Query settings when needed:
 
 ```java
 UserSettings settings = em.createQuery("""
@@ -915,18 +915,18 @@ UserSettings settings = em.createQuery("""
     .getSingleResult();
 ```
 
-Thiết kế này làm việc truy cập settings trở thành một **hành động truy vấn rõ ràng**, tránh phụ thuộc vào khả năng Hibernate suy ra trạng thái của inverse one-to-one.
+This design turns accessing settings into an **explicit query action**, avoiding reliance on Hibernate deducing inverse one-to-one state.
 
-Nếu settings bắt buộc được tạo cùng user và dùng shared primary key, navigation hai chiều có thể phù hợp; khi ấy nên chọn mapping và fetch strategy dựa trên invariants thực tế.
+If settings must be created together with the user and use a shared primary key, bidirectional navigation may fit; in that case, choose the mapping and fetch strategy based on real invariants.
 
-## 17. Cascade và orphan removal không quyết định lazy loading
+## 17. Cascade and orphan removal do not govern lazy loading
 
-Một hiểu nhầm khác là `cascade = CascadeType.ALL` sẽ khiến association eager hoặc bảo đảm Hibernate tự fetch nó. **Cascade** và **fetch** giải quyết hai vấn đề khác nhau:
+Another misconception is that `cascade = CascadeType.ALL` makes an association eager or guarantees Hibernate auto-fetches it. **Cascade** and **fetch** solve two different problems:
 
-- **Cascade**: một số thao tác persistence như `PERSIST`, `MERGE`, `REMOVE` có lan sang entity liên quan không.
-- **Fetch**: khi truy xuất entity nguồn, dữ liệu liên quan được tải khi nào.
+- **Cascade**: whether persistence operations like `PERSIST`, `MERGE`, `REMOVE` propagate to the related entity.
+- **Fetch**: when retrieving the source entity, when is the related data loaded.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToOne(
@@ -938,45 +938,45 @@ Ví dụ:
 private AccountProfile profile;
 ```
 
-Ở đây:
+Here:
 
-- `fetch = LAZY` yêu cầu trì hoãn việc tải profile khi có thể.
-- `cascade = ALL` quyết định lan các thao tác lifecycle tương ứng.
-- `orphanRemoval = true` quy định hành vi xóa child khi quan hệ bị ngắt theo semantics mapping.
+- `fetch = LAZY` requests deferring profile loading when possible.
+- `cascade = ALL` determines propagation of corresponding lifecycle operations.
+- `orphanRemoval = true` defines child deletion behavior when the relationship is broken per mapping semantics.
 
-Không suy luận rằng do có cascade nên Hibernate bắt buộc luôn load profile vào lúc đọc Account. Ngược lại, khi thực hiện thao tác lifecycle cụ thể, Hibernate có thể cần xử lý hoặc truy vấn liên quan đến child để bảo đảm semantics; đó là hành vi của thao tác được yêu cầu, không phải định nghĩa của fetch mode.
+Do not infer that having cascade forces Hibernate to always load `profile` when reading `Account`. Conversely, when performing specific lifecycle operations, Hibernate may need to process or query the child to uphold semantics; that is behavior of the requested operation, not the definition of fetch mode.
 
-## 18. Cách quan sát hành vi lazy to-one một cách có ý nghĩa
+## 18. Observing lazy to-one behavior meaningfully
 
-Để hiểu mapping trong ứng dụng, có thể quan sát ở một transaction với cache đã được kiểm soát.
+To understand a mapping in an application, observe it in a transaction with controlled caching.
 
-### Trường hợp 1: chỉ cần order
+### Case 1: needing only the order
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
 Long id = order.getId();
 ```
 
-Kỳ vọng đối với mapping `@ManyToOne(fetch = LAZY)` thông thường: không cần nạp Customer chỉ để đọc ID của Order.
+Expected behavior for a typical `@ManyToOne(fetch = LAZY)` mapping: no need to load Customer just to read Order's ID.
 
-### Trường hợp 2: lấy tham chiếu customer
+### Case 2: getting the customer reference
 
 ```java
 Customer customer = order.getCustomer();
 boolean initialized = Hibernate.isInitialized(customer);
 ```
 
-Nếu proxy lazy được dùng và Customer chưa có trong persistence context/cache, `initialized` có thể là `false`. Nhưng không phải mọi mapping hoặc fetch plan đều làm như vậy.
+If a lazy proxy is used and Customer is not yet in the persistence context/cache, `initialized` can be `false`. However, not every mapping or fetch plan behaves this way.
 
-### Trường hợp 3: truy cập dữ liệu thật
+### Case 3: accessing real data
 
 ```java
 String customerName = customer.getName();
 ```
 
-Nếu Customer chưa nạp, Hibernate có thể thực hiện SQL bổ sung. Cần phân biệt truy vấn do truy cập association với truy vấn thứ cấp do eager fetch hoặc do inverse one-to-one phải kiểm tra tồn tại.
+If Customer is unloaded, Hibernate may run additional SQL. Distinguish queries triggered by accessing the association from secondary selects caused by eager fetch or inverse one-to-one existence checks.
 
-### Trường hợp 4: lấy danh sách
+### Case 4: fetching a list
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -985,62 +985,62 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Nếu tiếp tục lặp qua `order.getCustomer().getName()`, quan sát tổng số SQL và cân nhắc fetch join/projection để tránh N+1.
+If you continue looping through `order.getCustomer().getName()`, observe total SQL count and consider fetch joins/projections to avoid N+1.
 
-**Lưu ý:** SQL log không nhất thiết hiển thị rõ việc query có đến từ cache hoặc prepared statement reuse; quan sát thực tế nên tính đến cơ chế cache của Hibernate và database. Một lần không thấy SQL không đủ chứng minh association luôn lazy; một lần có SQL cũng chưa nói rõ SQL đó đến từ bước nào nếu không xem call path.
+**Note:** SQL logs do not necessarily show clearly whether queries hit caches or reuse prepared statements; real observations should account for Hibernate and database caching. One run with no SQL is insufficient proof that an association is always lazy; one SQL query also does not tell you which step triggered it without checking the call path.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-**“`@ManyToOne` mặc định lazy giống `@OneToMany`.”**  
-Không đúng theo Jakarta Persistence: to-one mặc định `EAGER`. Muốn trì hoãn, khai báo `fetch = LAZY` có chủ đích.
+**"`@ManyToOne` is lazy by default like `@OneToMany`."**  
+Incorrect per Jakarta Persistence: to-one defaults to `EAGER`. To defer, declare `fetch = LAZY` intentionally.
 
-**“`fetch = LAZY` bảo đảm không có `SELECT` thứ cấp.”**  
-Không đúng. Có thể cần SQL do inverse one-to-one, thiếu proxy/enhancement, truy cập association hoặc fetch plan khác.
+**"`fetch = LAZY` guarantees no secondary `SELECT`."**  
+Incorrect. SQL may still be needed due to inverse one-to-one, lack of proxy/enhancement, accessing the association, or another fetch plan.
 
-**“Một proxy khác null nghĩa là entity đã được tải hết.”**  
-Không đúng. Proxy có thể chỉ biết ID, còn thuộc tính thật chưa loaded.
+**"A non-null proxy means the entire entity is loaded."**  
+Incorrect. A proxy may know only the ID while real properties remain unloaded.
 
-**“Gọi `getCustomer()` luôn truy vấn database.”**  
-Không đúng với proxy-based lazy loading thông dụng: có thể chỉ trả proxy. Nhưng getter tiếp theo hoặc logic tùy biến có thể initialize proxy.
+**"Calling `getCustomer()` always queries the database."**  
+Incorrect for common proxy-based lazy loading: it can simply return a proxy. Subsequent getters or custom logic can initialize the proxy.
 
-**“`optional = false` khiến inverse `@OneToOne` chắc chắn lazy.”**  
-Không có bảo đảm như vậy. Nó cung cấp thông tin về tính bắt buộc; Hibernate vẫn cần đủ thông tin để xác định đích và có thể phụ thuộc enhancement/kiểu khóa.
+**"`optional = false` guarantees inverse `@OneToOne` is lazy."**  
+There is no such guarantee. It provides requiredness metadata; Hibernate still needs enough info to identify the target and may rely on enhancement/key structure.
 
-**“`@MapsId` tự bảo đảm đối tượng đích tồn tại.”**  
-Không đúng. Shared ID giúp suy ra identifier nhưng không tự chứng minh row liên quan tồn tại khi quan hệ là tùy chọn.
+**"`@MapsId` itself guarantees the target object exists."**  
+Incorrect. A shared ID allows deriving the identifier, yet does not prove the related row exists when the relationship is optional.
 
-**“Nếu tránh `LazyInitializationException` bằng OSIV thì hiệu năng đã ổn.”**  
-Không. OSIV có thể khiến lazy SQL chạy ở tầng view và che N+1. Cần chọn fetch plan theo nhu cầu thực tế.
+**"If you avoid `LazyInitializationException` with OSIV, performance is fine."**  
+No. OSIV can let lazy SQL run in the view layer and mask N+1 issues. Choose fetch plans according to real needs.
 
-**“Đặt `@NotFound` cho khóa ngoại hỏng sẽ giữ được lazy.”**  
-Hibernate thường cần kiểm tra tham chiếu và có thể ép eager fetch. Điều này cũng không thay thế ràng buộc toàn vẹn trong database.
+**"Adding `@NotFound` for broken foreign keys keeps it lazy."**  
+Hibernate typically needs to verify the reference and may force eager fetching. This also does not replace database integrity constraints.
 
-**“Mọi entity quan hệ đơn trị nên được eager để giảm truy vấn.”**  
-Không đúng. Eager có thể tải dư dữ liệu hoặc sinh secondary select. Lazy cùng truy vấn được thiết kế cho từng use case thường kiểm soát chi phí tốt hơn.
+**"Every single-valued entity relationship should be eager to reduce queries."**  
+Incorrect. Eager fetching can load excess data or generate secondary selects. Lazy combined with use-case-designed queries generally controls cost better.
 
-## 20. Quy trình lựa chọn cho từng quan hệ đơn trị
+## 20. Selection workflow for each single-valued association
 
-Khi thêm một association mới, có thể tiến hành theo trình tự:
+When adding a new association, proceed in order:
 
-1. **Xác định cardinality và ownership.** Đây là `@ManyToOne` hay `@OneToOne`? Bảng nào chứa FK?
-2. **Xác định nullability thực tế.** Cột có thể null không? Quan hệ 1–1 phía ngược có thật sự luôn tồn tại?
-3. **Khai báo fetch phù hợp.** Với association không luôn cần, bắt đầu bằng `LAZY` và đánh giá khả năng provider thực hiện.
-4. **Xem entity có proxy/enhancement phù hợp không.** Tránh cấu trúc class cản trở lazy mechanism; xác nhận version nếu cần enhancement.
-5. **Xác định dữ liệu từng use case thực sự dùng.** Viết fetch join/entity graph hoặc DTO projection khi chắc chắn cần target.
-6. **Giữ ranh giới transaction/Session rõ ràng.** Không trả entity chưa chuẩn bị dữ liệu cần thiết cho serializer truy cập ngoài context.
-7. **Quan sát SQL và số lượt truy vấn.** Chú ý N+1, secondary select, inverse one-to-one và ảnh hưởng cache.
-8. **Tách navigation không cần thiết.** Đôi khi query trực tiếp entity liên quan đơn giản hơn cố ép inverse one-to-one lazy.
+1. **Determine cardinality and ownership.** Is it `@ManyToOne` or `@OneToOne`? Which table holds the FK?
+2. **Determine actual nullability.** Can the column be null? Does a 1–1 reverse relationship genuinely always exist?
+3. **Declare appropriate fetch mode.** For associations not always needed, start with `LAZY` and evaluate the provider's ability to fulfill it.
+4. **Check if the entity supports proxies/enhancement.** Avoid class structures that block lazy mechanisms; verify version if enhancement is needed.
+5. **Identify what data each use case actually uses.** Write fetch joins/entity graphs or DTO projections when the target is definitely needed.
+6. **Keep transaction/Session boundaries clear.** Do not return entities without required data prepared for serializers to access outside context.
+7. **Observe SQL and query counts.** Watch for N+1, secondary selects, inverse one-to-one behavior, and cache effects.
+8. **Drop unnecessary navigation.** Sometimes querying the related entity directly is simpler than forcing lazy inverse one-to-one.
 
-### Bảng ghi nhớ
+### Summary table
 
-| Mapping/tình huống | Có sẵn ID của target từ hàng nguồn? | Khả năng trì hoãn thường gặp |
+| Mapping/scenario | Target ID available from source row? | Typical deferral capability |
 |---|---|---|
-| `@ManyToOne` ở phía giữ FK khác null | Có | Có thể tạo proxy/đại diện lazy khi cấu hình hỗ trợ |
-| `@ManyToOne` với FK null | Không có target | Trả `null`, không cần tải entity đích |
-| `@OneToOne` phía sở hữu FK | Thường có khi FK khác null | Tương tự to-one owning side; phụ thuộc proxy/enhancement |
-| `@OneToOne` phía ngược, optional, FK ở bảng đích | Thường không | Có thể cần SELECT xác định tồn tại/ID; khó lazy hơn |
-| `@OneToOne` shared primary key | Có thể suy ra ID từ PK nguồn | Giúp trì hoãn, nhưng vẫn phải xử lý trường hợp target không tồn tại |
-| `JOIN FETCH`/fetch graph yêu cầu tải | Không phụ thuộc proxy | Association được fetch theo query |
-| Lazy association sau khi Session đóng | Proxy có thể còn nhưng thiếu khả năng nạp | Truy cập dữ liệu chưa loaded có thể lỗi |
+| `@ManyToOne` on side holding non-null FK | Yes | Can create lazy proxy/reference when config supports it |
+| `@ManyToOne` with null FK | No target | Returns `null`, no target entity loading needed |
+| `@OneToOne` FK-owning side | Usually yes when FK is non-null | Similar to to-one owning side; depends on proxy/enhancement |
+| `@OneToOne` inverse side, optional, FK on target table | Usually no | May need SELECT to check existence/ID; harder to make lazy |
+| `@OneToOne` shared primary key | ID derivable from source PK | Helps defer, yet must still handle non-existent target cases |
+| `JOIN FETCH`/fetch graph requesting load | Independent of proxy | Association is fetched per query |
+| Lazy association after Session closes | Proxy may remain, yet lacks loading capability | Accessing unloaded data can fail |
 
-**Kết luận:** tham chiếu trì hoãn trong Hibernate là sự phối hợp giữa **metadata quan hệ, định danh biết trước, cơ chế proxy/bytecode enhancement, fetch plan và vòng đời Session**. Với `@ManyToOne` hoặc phía sở hữu `@OneToOne`, khóa ngoại có sẵn thường tạo điều kiện để giữ một tham chiếu nhẹ mà chưa tải entity đích. Với phía ngược của `@OneToOne`, đặc biệt khi quan hệ tùy chọn, Hibernate có thể phải kiểm tra liệu target có tồn tại hay không. Muốn tránh tải thừa và tránh N+1, cần kết hợp ánh xạ `LAZY` với truy vấn đúng nhu cầu, thay vì chỉ dựa vào một annotation.
+**Conclusion:** deferred references in Hibernate are a coordination between **relationship metadata, known identifiers, proxy/bytecode enhancement mechanisms, fetch plans, and Session lifecycles**. With `@ManyToOne` or the owning side of `@OneToOne`, an available foreign key usually enables holding a lightweight reference without loading the target entity. On the inverse side of `@OneToOne`, particularly when optional, Hibernate may have to check whether the target exists. To avoid over-fetching and N+1 issues, pair `LAZY` mappings with queries tailored to each need instead of relying on an annotation alone.

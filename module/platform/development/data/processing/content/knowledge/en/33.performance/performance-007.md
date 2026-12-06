@@ -1,157 +1,157 @@
-# Chọn kích thước lô và mức song song qua phép đo
+# Choosing Batch Size and Parallelism Through Measurement
 
-## 1. Bài toán tối ưu hiệu năng trong pipeline dữ liệu
+## 1. The performance tuning problem in data pipelines
 
-Trong chương **Hiệu năng** của module **DATA_PROCESSING**, pipeline có thể đọc, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu bằng Java Collections và Stream API. Khi tải tăng, hai tham số thường được điều chỉnh đầu tiên là **kích thước lô** (*batch size*) và **mức song song** (*parallelism/concurrency*).
+In the **Performance** chapter of the **DATA_PROCESSING** module, pipelines may read, normalize, filter, transform, group, join, and aggregate data using Java Collections and the Stream API. As load rises, two parameters are usually tuned first: **batch size** (*batch size*) and **parallelism** (*parallelism/concurrency*).
 
-Ví dụ hệ thống nhận 200.000 giao dịch, chuẩn hóa danh mục, lọc bản ghi không hợp lệ, join dữ liệu khách hàng rồi ghi kết quả. Có nhiều cấu hình:
+For instance, a system ingests 200,000 transactions, normalizes categories, filters out invalid records, joins customer data, and writes results. Several configurations exist:
 
-- Đọc và xử lý từng bản ghi, một worker.
-- Gom 500 bản ghi thành một lô, dùng bốn worker.
-- Gom 10.000 bản ghi thành một lô, dùng tám worker.
-- Đọc theo lô lớn nhưng giới hạn riêng số truy vấn join và số lần ghi đang thực hiện.
+- Read and process record by record with one worker.
+- Group 500 records per batch across four workers.
+- Group 10,000 records per batch across eight workers.
+- Read in large batches while separately capping concurrent join queries and active writes.
 
-Cấu hình nào tốt nhất? **Không thể kết luận chỉ từ số luồng hoặc kích thước lô.** Lô quá nhỏ có thể làm overhead lịch trình, transaction và network tăng. Lô quá lớn có thể làm tăng thời gian chờ, bộ nhớ đệm và thời gian retry. Tăng worker có thể tận dụng CPU/I/O, nhưng đến một ngưỡng sẽ gây contention, bão hòa connection hoặc tăng lỗi.
+Which configuration is best? **You cannot decide from thread count or batch size alone.** Batches that are too small inflate scheduling, transaction, and network overhead. Batches that are too large raise wait latency, buffer memory, and retry blast radius. Adding workers can utilize CPU/I/O, yet past a threshold it triggers contention, connection saturation, or rising errors.
 
-Bài học này hướng dẫn **chọn thông số bằng phép đo có kiểm soát**, sau đó xác nhận cấu hình mới vẫn đúng về dữ liệu, chịu được tải và ổn định khi vận hành batch, streaming hoặc xử lý phân tán.
+This lesson walks through **selecting parameters via controlled measurement**, then verifying that the chosen configuration preserves data correctness, absorbs load, and runs stably across batch, streaming, and distributed workloads.
 
-## 2. Định nghĩa đúng hai tham số đang đo
+## 2. Properly defining the two measured parameters
 
-### 2.1. Kích thước lô `B`
+### 2.1. Batch size `B`
 
-`B` là số **đơn vị đầu vào** tối đa được gom trong một lần xử lý theo hợp đồng của một công đoạn. Đơn vị có thể là bản ghi, message, hàng cập nhật DB hoặc nhóm payload, nhưng cần ghi rõ.
+`B` is the maximum number of **input units** grouped into one processing unit under a stage's contract. Units may be records, messages, DB update rows, or payload groups, and must be stated explicitly.
 
-Ví dụ `B=1.000` nghĩa là xử lý tối đa 1.000 sự kiện trong một task chuẩn hóa. Điều đó **không tự động** có nghĩa một transaction DB chứa 1.000 dòng: kích thước lô xử lý, lô ghi và fetch size của database có thể là những tham số khác nhau.
+For example, `B=1,000` means processing up to 1,000 events in one normalization task. That does **not automatically** mean one DB transaction holds 1,000 rows: processing batch size, write batch size, and database fetch size can be distinct parameters.
 
-Với `N` bản ghi, số lô xấp xỉ:
+With `N` records, approximate batch count is:
 
 ```text
-số lô = ceil(N / B)
+batches = ceil(N / B)
 ```
 
-Đây là số lô logic, chưa tính các lần thử lại. Nếu `N=10.500` và `B=1.000`, sẽ có 11 lô, trong đó lô cuối có 500 bản ghi.
+This is logical batch count, excluding retries. With `N=10,500` and `B=1,000`, there are 11 batches, with the final batch holding 500 records.
 
-Khi tăng `B`, chi phí cố định cho mỗi lô có thể được chia cho nhiều bản ghi hơn. Nhưng chi phí chờ **lô đủ dữ liệu** có thể tăng ở nguồn thưa; một lô lớn cũng có thể chiếm nhiều bộ nhớ và tăng phạm vi phải retry khi gặp lỗi.
+Increasing `B` amortizes fixed per-batch overhead over more records. However, waiting for a **full batch** can raise latency on sparse streams; large batches also occupy more memory and widen the scope retried upon failure.
 
-### 2.2. Mức song song `C`
+### 2.2. Concurrency `C`
 
-`C` ở bài này là số **lô/tác vụ đang thực thi đồng thời tối đa** tại một công đoạn. Với CPU-bound, mức song song thực tế bị chi phối bởi số lõi khả dụng và contention. Với I/O-bound, nhiều tác vụ có thể ở trạng thái chờ cùng lúc; giới hạn thường là connection, rate limit, queue hoặc downstream capacity.
+`C` in this lesson is the maximum number of **concurrently executing batches/tasks** at a stage. For CPU-bound work, effective parallelism is governed by available cores and contention. For I/O-bound work, many tasks can wait concurrently; limits typically lie in connections, rate limits, queues, or downstream capacity.
 
-`C=8` không có nghĩa chắc chắn có tám tác vụ chạy trên tám lõi vật lý. Nếu chỉ có hai lô đang chờ, mức đồng thời thực tế không vượt quá hai. Nếu có tám tác vụ đang chờ JDBC, điều đó cũng không đồng nghĩa có tám lõi đang tính toán.
+`C=8` does not guarantee eight tasks run on eight physical cores. If only two batches are pending, actual concurrency never exceeds two. Having eight tasks waiting on JDBC likewise does not mean eight CPU cores are computing.
 
-**Phân biệt ba tham số** thường gặp:
+**Distinguish three common parameters:**
 
-| Tham số | Kiểm soát điều gì? | Ví dụ |
+| Parameter | What it controls | Example |
 | --- | --- | --- |
-| `batchSize` | Số phần tử trong một task/lô | 512 bản ghi/lô |
-| `workerCount` | Số worker xử lý đồng thời | Bốn worker CPU |
-| `maxInFlight` | Số công việc đã nhận nhưng chưa hoàn tất, gồm chạy và chờ | Tối đa 16 lô đang ở hệ thống |
+| `batchSize` | Elements inside one task/batch | 512 records/batch |
+| `workerCount` | Concurrent processing workers | Four CPU workers |
+| `maxInFlight` | Accepted but unfinished work, both running and queued | At most 16 batches in the system |
 
-Một `ExecutorService` cố định có thể giới hạn số luồng nhưng vẫn có hàng đợi **không giới hạn**. Chỉ cấu hình `newFixedThreadPool(4)` không bảo đảm backlog hay bộ nhớ được điều tiết. Trong production cần chính sách queue/backpressure, giới hạn số tác vụ đã phát ra và cách phản ứng khi quá tải.
+A fixed `ExecutorService` bounds thread count yet can still hold an **unbounded** queue. Calling `newFixedThreadPool(4)` alone guarantees neither bounded backlog nor bounded memory. Production needs queue/backpressure policies, in-flight caps, and explicit overload responses.
 
-## 3. Quan hệ giữa kích thước lô, số worker và tài nguyên
+## 3. Relationship among batch size, worker count, and resources
 
 ```mermaid
 flowchart LR
-    A["Nguồn đầu vào"] --> B["Gom lô: B bản ghi"]
-    B --> C["Hàng đợi có giới hạn"]
+    A["Input source"] --> B["Batching: B records"]
+    B --> C["Bounded queue"]
     C --> D1["Worker 1"]
     C --> D2["Worker 2"]
     C --> D3["Worker ... C"]
     D1 --> E["Sink / downstream"]
     D2 --> E
     D3 --> E
-    E --> F["Ack, số đếm, kết quả"]
-    G["Metric: queue, CPU, heap, p95, lỗi"] -.-> C
+    E --> F["Ack, counts, results"]
+    G["Metrics: queue, CPU, heap, p95, errors"] -.-> C
     G -.-> E
 ```
 
-Nếu mỗi phần tử trung bình dùng `S` byte dữ liệu đệm và có tối đa `K` lô cùng nằm trong bộ nhớ, riêng payload có thể chiếm khoảng `B × S × K` byte, **chưa tính** object overhead, đối tượng trung gian, kết quả join và GC. Đây chỉ là ước tính gần đúng: việc dùng `subList` tham chiếu bộ nhớ gốc khác với việc sao chép payload vào từng batch.
+If each element averages `S` bytes of buffered data and up to `K` batches reside in memory simultaneously, payloads alone occupy roughly `B × S × K` bytes, **excluding** object overhead, intermediates, join outputs, and GC. This is only a rough estimate: `subList` views referencing original memory behave differently from copying payloads per batch.
 
-Hiệu năng không tăng tuyến tính theo worker vì phải trả các chi phí phân chia, điều phối, truyền dữ liệu, cạnh tranh tài nguyên và gộp kết quả. Với tác vụ CPU có phần bắt buộc tuần tự, định luật Amdahl cho thấy tốc độ tối đa bị giới hạn bởi phần tuần tự:
+Performance does not scale linearly with workers due to splitting, coordination, data transfer, resource contention, and result merging costs. For CPU tasks with an inherently sequential fraction, Amdahl's Law shows maximum speedup is bounded by the serial portion:
 
 \[
 S(C) \leq \frac{1}{s + \frac{1-s}{C}}
 \]
 
-Trong đó `s` là tỷ lệ công việc buộc phải tuần tự, `C` là số đơn vị thực thi song song lý tưởng. Công thức không dự đoán chính xác hệ thống có I/O, queue, GC và contention; nó chỉ giải thích vì sao tăng `C` không thể mãi nhân đôi tốc độ.
+Where `s` is the strictly sequential fraction of work and `C` is ideal parallel execution units. This formula does not precisely model systems with I/O, queues, GC, and contention; it explains why raising `C` cannot keep doubling speed indefinitely.
 
-Trong hệ thống ổn định, định luật Little liên hệ số đơn vị đang tồn tại trong hệ thống, tốc độ hoàn tất và thời gian lưu lại:
+In stable systems, Little's Law relates average in-system units, completion rate, and residence time:
 
 \[
 L = \lambda W
 \]
 
-Với `L` là số công việc trung bình đang trong hệ thống, `\lambda` là tốc độ hoàn tất trung bình và `W` là thời gian trung bình từ lúc vào đến lúc ra. Đây không phải công thức chọn `C` một cách máy móc: phải cùng đơn vị công việc, cùng ranh giới đo và hệ thống có trạng thái ổn định. Khi queue tăng không ngừng, không nên dùng số đo ngắn hạn để suy ra mức đồng thời tối ưu.
+Where `L` is average items in the system, `\lambda` is average completion throughput, and `W` is average time from entry to exit. This is not a formula to blindly pick `C`: units, measurement boundaries, and steady-state assumptions must hold. When queues grow continuously, do not use short-term snapshots to infer optimal concurrency.
 
-## 4. Đo gì để chọn cấu hình?
+## 4. What to measure when selecting a configuration?
 
-Một cấu hình không chỉ được đánh giá bằng `records/second`. Cần nhiều chỉ số cùng một lúc:
+A configuration cannot be judged by `records/second` alone. Track multiple metrics together:
 
-| Chỉ số | Cách hiểu | Khi nào cần chú ý? |
+| Metric | Meaning | When to pay attention? |
 | --- | --- | --- |
-| **Throughput thành công** | Bản ghi hoặc lô **hoàn tất thành công** mỗi giây; phân biệt input và output sau grouping/join | Mức xử lý thực sự, tránh đếm attempt retry như kết quả mới |
-| **End-to-end latency** | Thời gian từ lúc tiếp nhận đến lúc sink xác nhận, tính cả chờ gom lô và queue | Trải nghiệm downstream và tính kịp thời dữ liệu |
-| **p50 / p95 / p99 latency** | Phân vị độ trễ, phản ánh phần đuôi chậm | Cấu hình throughput cao nhưng gây trễ dữ liệu ở đuôi |
-| **Queue wait / backlog** | Thời gian chờ trước worker, số việc tồn đọng | Nhận biết bão hòa hoặc cấp việc quá nhanh |
-| **Batch execution time** | Thời gian thực thi một lô, tách khỏi queue wait | Tìm kích thước lô có chi phí thao tác tốt |
-| **CPU usage, GC, heap peak** | Lượng CPU, cấp phát, bộ nhớ và thời gian GC | Nhận biết giảm hiệu quả do contention/bộ nhớ |
-| **I/O saturation** | Connection đang dùng, pool wait, số request đang hoạt động, rate limit | Bottleneck ở DB, HTTP, broker hoặc sink |
-| **Error/timeout/retry rate** | Tỷ lệ lỗi theo số công việc và lần thử | Cấu hình trông nhanh vì bỏ sót hoặc thất bại công việc |
-| **Cost / resource** | CPU core-second, memory, connection, phí hạ tầng theo output thành công | Chọn cấu hình bền vững, không chỉ nhanh nhất |
+| **Successful throughput** | Records or batches **successfully completed** per second; separate input vs. output after grouping/join | True capacity, avoiding counting retries as new results |
+| **End-to-end latency** | Time from ingestion to sink ack, including batch assembly and queueing | Downstream experience and data timeliness |
+| **p50 / p95 / p99 latency** | Latency percentiles reflecting the slow tail | High-throughput setups that penalize tail latency |
+| **Queue wait / backlog** | Time waiting before a worker, pending work count | Detecting saturation or over-eager submission |
+| **Batch execution time** | Time running one batch, separated from queue wait | Finding batch sizes with favorable per-op overhead |
+| **CPU usage, GC, heap peak** | CPU load, allocation, memory, and GC time | Spotting diminishing returns from contention/memory |
+| **I/O saturation** | Active connections, pool waits, active requests, rate limits | Bottlenecks in DB, HTTP, brokers, or sinks |
+| **Error/timeout/retry rate** | Failure rates by task and attempt | Fast-looking configs that drop or fail tasks |
+| **Cost / resource** | CPU core-seconds, memory, connections, infra cost per valid output | Picking sustainable configs, not merely the fastest |
 
-Đối với một batch hữu hạn, tính throughput theo **số bản ghi đầu vào xử lý xong** chia cho thời gian đo, nhưng cần báo thêm số bản ghi loại bỏ, cách ly và đầu ra công bố. Sau phép `groupingBy` hoặc `join`, `outputCount` có thể khác `inputCount`. Chỉ so throughput giữa các lần chạy khi cùng điều kiện và quy tắc nghiệp vụ.
+For finite batches, compute throughput as **completed input records** divided by elapsed time, while also reporting dropped, quarantined, and published output counts. After `groupingBy` or `join`, `outputCount` may differ from `inputCount`. Compare throughput across runs only under identical conditions and business rules.
 
-Ví dụ công thức:
+Example formulas:
 
 ```text
 throughput = successfulInputRecords / elapsedSeconds
 errorRate = failedAttempts / totalAttempts
-p95 = phân vị 95% của latency trên từng đơn vị được đo
+p95 = 95th percentile of latency across measured units
 ```
 
-Nếu báo `p95` theo lô, phải ghi đó là **p95 thời gian lô**, không gọi là p95 độ trễ bản ghi. Đối với streaming, thời gian chờ gom lô có thể chiếm phần đáng kể của latency bản ghi; phép đo chỉ bắt đầu khi worker chạy sẽ bỏ sót khoản chờ này.
+If reporting `p95` per batch, label it **batch duration p95**, never per-record latency. In streaming, batch assembly wait can dominate per-record latency; timers starting only when a worker runs miss that wait completely.
 
-## 5. Thiết kế một thí nghiệm hai chiều
+## 5. Designing a two-dimensional experiment
 
-Đừng thay một tham số rồi mặc định tham số kia luôn tối ưu. Hãy thử ma trận `batchSize × workerCount` trong phạm vi tài nguyên cho phép.
+Never change one parameter while assuming the other is already optimal. Sweep a `batchSize × workerCount` matrix within resource limits.
 
-Ví dụ một ma trận khởi đầu **mang tính minh họa**:
+Example **illustrative** starter matrix:
 
-| Batch size `B` | Worker `C` cần thử | Mục đích |
+| Batch size `B` | Workers `C` to test | Purpose |
 | ---: | --- | --- |
-| 64 | 1, 2, 4, 8 | Phơi bày chi phí chia/schedule lô nhỏ |
-| 512 | 1, 2, 4, 8 | So sánh lô vừa với nhiều mức đồng thời |
-| 4.096 | 1, 2, 4, 8 | Đo tác động giảm số task, tăng xử lý mỗi task |
-| 16.384 | 1, 2, 4, 8 | Kiểm tra lô lớn, bộ nhớ và số lô còn đủ cho worker |
+| 64 | 1, 2, 4, 8 | Expose small-batch splitting/scheduling overhead |
+| 512 | 1, 2, 4, 8 | Compare medium batches across concurrency levels |
+| 4,096 | 1, 2, 4, 8 | Measure lower task count and heavier per-task work |
+| 16,384 | 1, 2, 4, 8 | Check large batches, memory, and whether enough batches exist for workers |
 
-Các số trên là **điểm thử**, không phải giá trị khuyên dùng cho mọi pipeline. Nếu nguồn chỉ có 1.000 bản ghi, `B=16.384` tạo một lô, nên tăng `C` không giúp tạo thêm song song. Nếu sink chỉ cho phép bốn connection, thử `C=8` có thể giúp thấy tác động contention, nhưng không nên xem kết quả này là cấu hình vận hành tốt.
+These numbers are **probe points**, not universal recommendations for every pipeline. If the source has only 1,000 records, `B=16,384` yields a single batch, so raising `C` adds zero parallelism. If a sink allows only four connections, testing `C=8` exposes contention effects, yet should not be treated as a healthy production config.
 
-Trình tự thực nghiệm:
+Experimental procedure:
 
-1. **Chốt workload:** cùng dữ liệu, số bản ghi, phân bố kích thước, khóa nóng (*hot key*), tỷ lệ invalid, tần suất join và tốc độ nguồn. Với DB/HTTP, chốt dataset và trạng thái cache hoặc ghi rõ chênh lệch.
-2. **Chốt môi trường:** phiên bản JDK, giới hạn CPU/memory của container, heap, GC, số connection, mạng, mức tải downstream và chính sách retry.
-3. **Đo baseline:** cách chạy tuần tự hoặc cấu hình đang vận hành; lưu throughput, p95/p99, CPU, memory và số liệu đúng/sai.
-4. **Khởi động JVM và hệ thống:** chạy warm-up để JIT, class loading, connection pool và cache đạt trạng thái phù hợp với mục tiêu đo. Không tính lần warm-up vào kết luận.
-5. **Thử các cặp `(B,C)`:** chạy nhiều lần, thay đổi thứ tự cấu hình giữa các vòng nếu có thể; kiểm tra kết quả đúng trước khi ghi nhận hiệu năng.
-6. **Tổng hợp phân bố:** báo median/thay đổi giữa lần chạy, p95/p99 khi đủ dữ liệu, confidence interval nếu cần; không dựa vào một lần chạy nhanh nhất.
-7. **Tìm điểm bão hòa và cấu hình đạt SLO:** loại cấu hình lỗi, backlog tăng không bền hoặc vượt ngân sách tài nguyên; ưu tiên cấu hình ổn định và có dư địa vận hành.
-8. **Xác nhận lại:** thử trên workload biến thiên, lỗi downstream và tải đồng thời; theo dõi sau khi đưa vào môi trường gần sản xuất.
+1. **Lock the workload:** identical dataset, record count, size distribution, *hot keys*, invalid rate, join frequency, and source rate. For DB/HTTP, fix dataset and cache warmth or document differences.
+2. **Lock the environment:** JDK version, container CPU/memory limits, heap, GC, connection limits, network, downstream load, and retry policy.
+3. **Measure baseline:** sequential execution or current production config; save throughput, p95/p99, CPU, memory, and accuracy counts.
+4. **Warm up JVM and system:** run warm-up rounds so JIT, class loading, connection pools, and caches reach the target measurement state. Exclude warm-up from conclusions.
+5. **Sweep `(B,C)` pairs:** run multiple iterations, randomizing configuration order across rounds when feasible; check result correctness before recording timings.
+6. **Aggregate distributions:** report medians/inter-run variance, p95/p99 with enough data, and confidence intervals if needed; never rely on a single fastest run.
+7. **Find saturation and SLO-compliant configs:** eliminate configs with errors, runaway backlogs, or resource overruns; prefer stable configs with operational headroom.
+8. **Re-verify:** test under varying loads, downstream errors, and concurrent workloads; monitor after rollout to staging/production.
 
-Ví dụ một SLO **giả định để thực hành**: cần xử lý ít nhất 5.000 bản ghi thành công/giây, p95 độ trễ bản ghi dưới 300 ms, retry rate dưới 0,5% và heap peak dưới 1 GiB. Chọn cấu hình thỏa **tất cả** ràng buộc, rồi xét tài nguyên sử dụng và độ ổn định. Không tự suy ra rằng `B=4.096,C=8` đạt SLO chỉ vì các thông số đó trông lớn.
+Example **hypothetical SLO for practice**: at least 5,000 successful records/second, per-record p95 latency under 300 ms, retry rate under 0.5%, and peak heap under 1 GiB. Pick a configuration satisfying **all** constraints, then weigh resource efficiency and stability. Never assume `B=4,096,C=8` meets the SLO merely because the numbers look big.
 
-## 6. Ví dụ Java 17: thử nhiều cấu hình với kết quả được đối chiếu
+## 6. Java 17 example: testing configurations with verified results
 
-Ví dụ dưới đây xử lý dữ liệu bán hàng trong bộ nhớ. Mỗi bản ghi có danh mục và số tiền tính bằng **cent nguyên**; pipeline lọc số tiền không dương, chuẩn hóa danh mục, sau đó tổng hợp `count` và `totalCents` theo khóa. Chương trình:
+The example below processes in-memory sales data. Each record carries a category and an amount in **integer cents**; the pipeline filters non-positive amounts, normalizes categories, then aggregates `count` and `totalCents` per key. The program:
 
-- Tạo baseline bằng vòng `for` tuần tự.
-- Chia input thành những phần tối đa `B` bản ghi.
-- Dùng `ExecutorService` với tối đa `C` worker thực thi các phần.
-- Giới hạn số task chưa hoàn tất bằng **cửa sổ `2 × C`** để không xếp hàng toàn bộ dữ liệu cùng lúc.
-- Gộp các kết quả cục bộ; so bằng `Map.equals` với baseline trước khi dùng thời gian đo.
-- Warm-up và đo nhiều vòng; in median thời gian/throughput của từng cấu hình.
+- Builds a baseline using a sequential `for` loop.
+- Splits input into slices of at most `B` records.
+- Runs slices on an `ExecutorService` with up to `C` workers.
+- Caps in-flight tasks via a **`2 × C` window** to avoid queuing the whole dataset at once.
+- Merges partial results; asserts `Map.equals` against baseline before trusting timings.
+- Runs warm-up and multiple measured rounds; prints median duration and throughput per config.
 
-Đây là **harness trình diễn**, không phải benchmark JMH chuẩn mực hay phép đo I/O thật. Kết quả máy chạy sẽ khác nhau. Chỉ dùng số in ra để tập phân tích kết quả trong phạm vi mô hình xử lý CPU và scheduling này.
+This is a **demonstration harness**, not a full JMH benchmark or real I/O test. Host timings will vary. Use printed outputs only to practice analyzing results within this CPU/scheduling model.
 
 ```java
 import java.util.ArrayList;
@@ -185,7 +185,7 @@ public class BatchParallelExperiment {
         return event.category().strip().toUpperCase(Locale.ROOT);
     }
 
-    // Oracle tuần tự dùng hai Map, tách với reducer của lô.
+    // Sequential oracle using two Maps, independent of batch reducer.
     static Map<String, Stats> baseline(List<Event> input) {
         Map<String, Long> counts = new HashMap<>();
         Map<String, Long> totals = new HashMap<>();
@@ -203,7 +203,7 @@ public class BatchParallelExperiment {
         return result;
     }
 
-    // Trạng thái riêng của từng lô: không sửa Map dùng chung.
+    // Per-batch isolated state: never mutates a shared Map.
     static Map<String, Stats> summarize(List<Event> batch) {
         Map<String, Stats> local = new HashMap<>();
         for (Event event : batch) {
@@ -233,7 +233,7 @@ public class BatchParallelExperiment {
             List<Future<Map<String, Stats>>> pending =
                 new ArrayList<>();
 
-            // Giới hạn task đã gửi nhưng chưa thu kết quả.
+            // Cap submitted but uncollected tasks.
             for (int i = 0;
                     i < 2 * workers && next < input.size(); i++) {
                 int from = next;
@@ -244,7 +244,7 @@ public class BatchParallelExperiment {
                     () -> summarize(input.subList(from, to))));
             }
 
-            // Thu và gộp trên luồng gọi: không có shared mutable Map.
+            // Collect and merge on caller thread: no shared mutable Map.
             for (Future<Map<String, Stats>> task : pending) {
                 mergeInto(merged, task.get());
             }
@@ -268,11 +268,11 @@ public class BatchParallelExperiment {
 
     static long median(long[] samples) {
         Arrays.sort(samples);
-        return samples[samples.length / 2]; // 5 mẫu: vị trí giữa.
+        return samples[samples.length / 2]; // 5 samples: middle element.
     }
 
     public static void main(String[] args) throws Exception {
-        // Oracle cố định để tránh hai cách tính cùng sai.
+        // Fixed oracle prevents both implementations sharing a bug.
         List<Event> fixture = List.of(
             new Event(" food ", 1_000),
             new Event("FOOD", 250),
@@ -299,7 +299,7 @@ public class BatchParallelExperiment {
                 configs.add(new Config(batchSize, workers));
             }
         }
-        // Tránh luôn thử B nhỏ/C nhỏ ở đầu; seed tái hiện được.
+        // Avoid always testing small B/small C first; reproducible seed.
         Collections.shuffle(configs, new Random(20261129L));
 
         System.out.println("B,C,median_ms,throughput_records_per_sec");
@@ -307,7 +307,7 @@ public class BatchParallelExperiment {
             ExecutorService pool =
                 Executors.newFixedThreadPool(cfg.workers());
             try {
-                // Warm-up, không đưa thời gian vào bảng.
+                // Warm-up, excluded from output table.
                 for (int i = 0; i < 2; i++) {
                     if (!process(input, cfg.batchSize(),
                             cfg.workers(), pool).equals(expected)) {
@@ -348,96 +348,95 @@ public class BatchParallelExperiment {
 }
 ```
 
-Để chạy, lưu lớp thành `BatchParallelExperiment.java` trong môi trường thực hành Java 17+ rồi biên dịch và chạy bằng `javac BatchParallelExperiment.java` và `java BatchParallelExperiment`. Đầu ra gồm 16 dòng số đo, mỗi dòng là một cặp `(B,C)`. **Không có bảng số đo cố định** vì CPU, JDK, hệ điều hành, nhiệt độ máy, JIT và tải nền ảnh hưởng thời gian. Nếu dữ liệu được đối chiếu đúng, dòng cuối là:
+To run, save as `BatchParallelExperiment.java` in a Java 17+ environment, then compile and execute with `javac BatchParallelExperiment.java` and `java BatchParallelExperiment`. Output consists of 16 measurement rows, one per `(B,C)` pair. **There is no fixed result table** because CPU, JDK, OS, thermal throttling, JIT, and background load all affect timings. When data reconciles properly, the final line is:
 
 ```text
 PASS: all measured results match baseline
 ```
 
-### 6.1. Cách đọc kết quả
+### 6.1. How to interpret results
 
-Nếu tăng `B` từ 64 lên 512 làm throughput cao hơn, một giả thuyết là overhead tạo và lập lịch task đã giảm. Nếu tiếp tục tăng lên 16.384 nhưng tốc độ giảm, có thể số lô không đủ để tận dụng worker, thời gian xử lý từng lô dài hơn hoặc bộ nhớ/cache bị ảnh hưởng. **Cần profile và phép đo bổ sung để phân biệt các nguyên nhân.**
+If increasing `B` from 64 to 512 raises throughput, one hypothesis is lower task-creation and scheduling overhead. If increasing further to 16,384 drops speed, there may be too few batches to keep workers busy, longer per-batch runtimes, or cache/memory effects. **Additional profiling and measurements are required to distinguish causes.**
 
-Tương tự, nếu `C=4` nhanh hơn `C=1` nhưng `C=8` chậm hơn, không vội kết luận Java Stream hoặc executor có lỗi: workload có thể bị giới hạn CPU, memory bandwidth, GC, chi phí merge hoặc tài nguyên được cấp ít lõi hơn số worker.
+Similarly, if `C=4` beats `C=1` yet `C=8` runs slower, do not rush to blame Java Streams or executors: the workload may be hitting CPU core limits, memory bandwidth, GC, merge overhead, or running with fewer allocated cores than workers.
 
-Trong code, `2*C` giới hạn các task đang chờ gộp trong mỗi cửa sổ. Điều này chỉ minh họa **bounded in-flight** và có thể gây chờ khi một task hoàn tất chậm hơn task đứng trước; dùng `CompletionService` hoặc thiết kế nhận kết quả theo thời điểm hoàn tất có thể giảm nghẽn đầu hàng tùy nghiệp vụ. Không sao chép nguyên harness vào production như một hàng đợi streaming hoàn chỉnh.
+In the code, `2*C` caps pending tasks per window. This merely illustrates **bounded in-flight** and can suffer head-of-line blocking if one task finishes slower than others; `CompletionService` or completion-ordered collection can reduce head-of-line stalls depending on requirements. Do not copy this harness verbatim into production as a complete streaming queue.
 
-### 6.2. Những giới hạn của ví dụ
+### 6.2. Limitations of the example
 
-- `System.nanoTime()` bao quanh quá trình gửi task, xử lý và merge **trong bộ nhớ**; không đo thời gian nhận sự kiện, chờ gom batch, queue ngoài, ghi DB, broker ack hoặc latency của từng bản ghi.
-- Chỉ có năm lần lấy mẫu và một lần xáo trộn thứ tự cấu hình. Con số này phục vụ minh họa, **chưa đủ để khẳng định khác biệt nhỏ có ý nghĩa thống kê**.
-- `List.copyOf` giữ input không đổi; `subList` chỉ tạo view lên list gốc, khác với batching thực sự copy payload qua mạng hoặc chuẩn bị JDBC batch.
-- Pool được tạo trước các vòng warm-up, nên thời gian tạo pool không nằm trong phép đo. Trong dịch vụ thật, vòng đời pool dài hơn nhiều request.
-- Hai phương án dùng cùng chính sách chuẩn hóa và lọc, nhưng vẫn cần fixture/oracle nghiệp vụ để không bỏ sót lỗi chung. Chương trình có kiểm tra một fixture cố định; thực tế cần thêm dữ liệu lỗi, null, số biên và bản ghi trùng.
+- `System.nanoTime()` wraps in-memory submission, processing, and merging; it does not measure event ingestion, batch-assembly waits, external queues, DB writes, broker acks, or per-record latency.
+- Only five samples and one config shuffle are run. That is illustrative and **insufficient to establish statistical significance for small differences**.
+- `List.copyOf` keeps input immutable and `subList` creates views over the backing list, unlike real batching that copies payloads across networks or builds JDBC batches.
+- The pool is created before warm-up loops, so pool startup is excluded. In real services, pool lifetimes span many requests.
+- Both variants share normalization and filtering logic, so an external business oracle/fixture is still needed to catch shared bugs. The program checks one small fixture; real tests must add malformed rows, nulls, boundary numbers, and duplicates.
 
-Nếu muốn đo chính xác một đoạn CPU rất nhỏ, dùng **JMH** với warm-up, fork, chế độ tiêu thụ kết quả và thống kê phù hợp. Nếu muốn chọn `batchSize`/`concurrency` cho một dịch vụ hoàn chỉnh, nên dùng **load test đầu cuối** trên workload và downstream giống thực tế, kết hợp JFR, profiler và metric của DB/HTTP/broker.
+To precisely measure tiny CPU segments, use **JMH** with warm-up, forks, result consumption, and proper statistics. To select `batchSize`/`concurrency` for a complete service, run **end-to-end load tests** against realistic workloads and downstreams alongside JFR, profilers, and DB/HTTP/broker metrics.
 
-## 7. Mở rộng thí nghiệm sang I/O và streaming
+## 7. Extending experiments to I/O and streaming
 
-Trong pipeline có JDBC, HTTP hoặc broker, batch size có thể chi phối số round-trip, độ lớn payload và phạm vi transaction. Số worker lại tác động lên **số yêu cầu đang mở** và tài nguyên downstream.
+In pipelines with JDBC, HTTP, or brokers, batch size governs round-trips, payload size, and transaction scope. Worker count drives **concurrent open requests** and downstream load.
 
-Ví dụ một sink DB:
+Example DB sink:
 
 ```text
 input -> buffer B rows -> executeBatch()
       -> wait for commit/ack -> update published counter
 ```
 
-Phải đo **từ lúc bản ghi được nhận cho đến lúc commit được xác nhận**, đồng thời tách thời gian chờ buffer đủ lô, queue, chuẩn bị statement, thực thi DB và commit. Nếu chỉ đo riêng `executeBatch()`, có thể chọn lô lớn nhưng khiến bản ghi đến đầu lô chờ quá lâu.
+Measure **from record receipt to confirmed commit**, separating batch-fill wait, queue wait, statement prep, DB execution, and commit. Measuring only `executeBatch()` can lure you into huge batches that keep the first record in each batch waiting far too long.
 
-Một số điểm cần kiểm tra:
+Points to check:
 
-- Batch JDBC tối ưu không nhất thiết trùng kích thước chunk xử lý CPU. Một công đoạn lọc còn có thể làm giảm số dòng thực sự đưa tới sink.
-- Nếu `C` vượt số connection hữu dụng, thêm worker có thể chỉ làm tăng `pool.acquireWait`. Theo dõi connection pool wait, timeout và số giao dịch hoạt động.
-- Với REST/HTTP, cần giới hạn số request đang thực hiện và xem HTTP client là blocking hay non-blocking. `CompletableFuture.supplyAsync` chạy blocking I/O trên worker vẫn chiếm luồng trong thời gian chờ.
-- Với streaming, một **max batch size** thường đi cùng **max wait time** để không giữ bản ghi mãi khi nguồn thưa. Ví dụ flush khi đủ 500 bản ghi **hoặc** sau 100 ms; đây chỉ là hai giá trị minh họa cần đo.
-- Với Kafka hoặc broker tương tự, fetch size, poll size, producer batching và số consumer có hợp đồng khác với batch của application; không gộp các khái niệm thành một tham số duy nhất.
-- Với xử lý phân tán, partition count, skew của khóa, chi phí shuffle và tốc độ mạng ảnh hưởng hiệu quả song song. Tăng worker sẽ ít ích nếu một hot key chiếm phần lớn công việc.
+- Optimal JDBC batch size need not equal CPU processing chunk size. Filtering may also reduce rows actually reaching the sink.
+- If `C` exceeds useful connections, extra workers merely inflate `pool.acquireWait`. Monitor pool waits, timeouts, and active transactions.
+- With REST/HTTP, cap in-flight requests and check whether the HTTP client is blocking or non-blocking. `CompletableFuture.supplyAsync` running blocking I/O still ties up a worker thread while waiting.
+- In streaming, a **max batch size** usually pairs with a **max wait time** so sparse streams do not stall records indefinitely—e.g., flush at 500 records **or** after 100 ms (both illustrative numbers requiring measurement).
+- With Kafka or similar brokers, fetch size, poll size, producer batching, and consumer count follow different contracts from application batching; never collapse them into one setting.
+- In distributed engines, partition counts, key skew, shuffle cost, and network speed limit scaling gains. Adding workers helps little if one hot key dominates work.
 
-Một pipeline có backpressure cần đo ở **điểm bắt đầu chặn hoặc từ chối đầu vào**, không chỉ tại worker. Nếu arrival rate lâu dài vượt processing rate, backlog sẽ tăng dù lúc đầu throughput trông đẹp. Khi đó cần giảm tốc độ nhận, giới hạn in-flight, thay đổi tài nguyên hoặc tối ưu nút thắt; tăng buffer vô hạn chỉ trì hoãn sự cố.
+A pipeline with backpressure must be measured at the **point where input begins blocking or rejecting**, not only inside workers. If arrival rate persistently exceeds service rate, backlog grows even when initial throughput looks strong. Throttle intake, cap in-flight work, adjust resources, or fix the bottleneck; enlarging buffers indefinitely only delays failure.
 
-## 8. Chọn cấu hình theo mục tiêu và ngưỡng ràng buộc
+## 8. Choosing configurations under competing targets and constraints
 
-Đôi khi hai cấu hình không thể so bằng một chỉ số duy nhất:
+Often two configurations cannot be ranked by one number alone:
 
-| Cấu hình giả định | Throughput | p95 end-to-end | CPU | Nhận xét |
+| Hypothetical config | Throughput | p95 end-to-end | CPU | Notes |
 | --- | --- | --- | --- | --- |
-| A | Đủ SLO | Thấp | Vừa | Ứng viên cân bằng |
-| B | Cao hơn A | Vượt SLO | Cao | Không phù hợp nếu độ trễ là ràng buộc cứng |
-| C | Gần A | Thấp hơn A | Thấp hơn A | Cần thử lại dưới tải biến thiên |
+| A | Meets SLO | Low | Moderate | Balanced candidate |
+| B | Higher than A | Violates SLO | High | Disqualified if latency is a hard constraint |
+| C | Near A | Lower than A | Lower than A | Re-test under varying load |
 
-Bảng là **tình huống định tính giả định**, không phải số liệu thực nghiệm. Trước khi chọn, loại các cấu hình không đạt tiêu chí đúng dữ liệu, p95/p99, error rate hoặc giới hạn bộ nhớ/connection. Trong các cấu hình còn lại, có thể so mức tài nguyên cho mỗi bản ghi thành công, độ biến thiên giữa các lần chạy và khoảng dư với SLO. Đây là một cách tiếp cận theo **tập phương án không bị phương án khác vượt trội trên mọi tiêu chí** (*Pareto frontier*).
+This table shows **hypothetical qualitative scenarios**, not empirical measurements. First eliminate configs violating correctness, p95/p99, error rate, or memory/connection budgets. Among remaining candidates, compare resource cost per valid record, inter-run variance, and SLO headroom. This follows the **Pareto frontier** approach—identifying options not strictly dominated across all criteria.
 
-Không chỉ thử tại tải trung bình. Kiểm tra ít nhất tải tăng đột ngột, đầu vào có nhiều khóa nóng, tỷ lệ bản ghi không hợp lệ thay đổi, downstream chậm, timeout và restart worker. Cấu hình xử lý êm ở 50% tải có thể tạo hàng đợi không ổn định khi chạm 90% khả năng của sink.
+Never test only at average load. Test sudden bursts, hot-key skew, shifting invalid-record ratios, slow downstreams, timeouts, and worker restarts. A config running smoothly at 50% load can build unstable queues at 90% sink capacity.
 
-## 9. Các sai lầm đo lường thường gặp
+## 9. Common measurement mistakes
 
-| Sai lầm | Vì sao làm kết luận sai | Cách xử lý |
+| Mistake | Why it misleads | Remedy |
 | --- | --- | --- |
-| So một lần chạy duy nhất | JIT, cache, GC, tải nền làm nhiễu | Warm-up, lặp lại và báo phân bố |
-| Chỉ tính số bản ghi đã nhận | Retry hoặc thất bại vẫn làm số đếm cao | Tách accepted, processed, published, attempts |
-| Chỉ đo thời gian tác vụ, bỏ qua queue | Không thấy p95 end-to-end tăng | Đo cả điểm vào, gom batch, queue, xử lý và ack |
-| Đổi `B` và `C` cùng lúc rồi đoán nguyên nhân | Không phân biệt hiệu ứng từng tham số | Dùng ma trận/thiết kế thí nghiệm và profiling |
-| Bỏ qua kết quả đầu ra | Cấu hình nhanh hơn vì lọc sai hoặc mất dữ liệu | So checksum, số đếm, multiset, kết quả nghiệp vụ |
-| Chỉ chạy tập dữ liệu nhỏ đã nóng cache | Khác phân bố production | Dùng tập dữ liệu và nguồn tải đại diện |
-| Tăng worker nhưng không theo dõi downstream | Connection bão hòa, timeout | Giám sát pool, rate limit, queue và sink latency |
-| Trộn batch size với fetch size/transaction size | Khó giải thích kết quả | Đặt tên riêng cho từng tầng và ghi cấu hình |
-| Chọn cấu hình sát ngưỡng khả năng cực đại | Thiếu khoảng dư khi tải biến thiên | Chọn mức ổn định với giới hạn lỗi/tài nguyên |
-| Kết luận từ throughput cao nhưng p99 rất xấu | Một nhóm bản ghi bị chờ lâu | Dùng cả latency distribution và fairness |
+| Comparing a single run | JIT, caches, GC, and background load skew results | Warm up, repeat runs, and report distributions |
+| Counting only received records | Retries or failures keep counters high | Separate accepted, processed, published, attempts |
+| Measuring task runtime without queues | Hides rising p95 end-to-end latency | Measure ingress, batch assembly, queue, execution, ack |
+| Changing `B` and `C` together then guessing | Cannot isolate each parameter's effect | Use experimental matrices and profiling |
+| Ignoring output correctness | Config is faster because it drops data or filters wrong | Reconcile checksums, counts, multisets, business totals |
+| Running only tiny cache-warm datasets | Mismatches production distributions | Use representative datasets and traffic patterns |
+| Adding workers without watching downstream | Connection saturation, timeouts | Monitor pools, rate limits, queues, sink latency |
+| Confusing batch size with fetch/transaction size | Hard to interpret outcomes | Name each layer's parameter separately and record configs |
+| Running right at max capacity limits | Zero headroom under load swings | Choose stable operating points with error/resource margin |
+| Relying on high throughput despite terrible p99 | Subset of records stalls severely | Track full latency distributions and fairness |
 
-Với dữ liệu có trạng thái theo khóa, việc tăng parallelism có thể làm thay đổi thứ tự sự kiện. Kiểm thử phải chứng minh kết quả hợp nhất vẫn đúng, hoặc giới hạn song song theo khóa phù hợp. Tối ưu hiệu năng **không được** đổi semantics của filter/join/window, làm mất bản ghi hoặc vi phạm idempotency.
+For keyed stateful pipelines, raising parallelism can alter event order. Tests must prove merged results remain valid or restrict per-key concurrency appropriately. Performance tuning **must never** change filter/join/window semantics, lose records, or break idempotency.
 
-## 10. Bài thực hành
+## 10. Practice exercises
 
-**Bài tập A — Khảo sát hai tham số:** chạy `BatchParallelExperiment` với nhiều kích thước đầu vào. Lưu `B`, `C`, median time và throughput vào bảng riêng. Tìm cấu hình nhanh nhất trong môi trường thử, nhưng kèm nhận xét về độ biến thiên và hạn chế phép đo.
+**Exercise A — Sweeping two parameters:** run `BatchParallelExperiment` across several input sizes. Log `B`, `C`, median duration, and throughput into a separate table. Identify the fastest config in your test environment along with variance observations and measurement caveats.
 
-**Bài tập B — Đúng dữ liệu trước tốc độ:** bổ sung một trường `eventId` và tăng số trường hợp trùng, lỗi và null theo hợp đồng. Viết oracle cho tổng, số bản ghi được nhận, số loại bỏ và sự kiện đã công bố. Chứng minh thay đổi `B,C` không làm thay đổi kết quả logic hoặc làm đếm trùng retry.
+**Exercise B — Correctness before speed:** add an `eventId` field and increase duplicates, malformed rows, and nulls per contract. Write an oracle for totals, accepted counts, rejected counts, and published events. Prove changing `B,C` never alters logical results or double-counts retries.
 
-**Bài tập C — Batch có timeout:** mô phỏng nguồn đến 20 bản ghi/giây; so `B=100` không có deadline và `B=100` flush sau 200 ms. Đo **độ trễ từng bản ghi** từ thời điểm nhận đến thời điểm được xử lý, không chỉ thời gian xử lý lô.
+**Exercise C — Timeout-bounded batching:** simulate a source arriving at 20 records/second; compare `B=100` without a deadline against `B=100` with a 200 ms flush timeout. Measure **per-record latency** from arrival to processing, not just batch execution time.
 
-**Bài tập D — Downstream bão hòa:** mô phỏng sink giới hạn bốn lời gọi đồng thời. Tăng worker từ 1, 2, 4, 8, 16 và đo throughput, queue wait, timeout. Giải thích vì sao `C=16` có thể không cải thiện dù số worker tăng.
+**Exercise D — Downstream saturation:** simulate a sink capped at four concurrent calls. Sweep workers across 1, 2, 4, 8, and 16 while measuring throughput, queue wait, and timeouts. Explain why `C=16` may bring no gains despite more workers.
 
-**Bài tập E — Streaming và hot key:** tạo phân bố sự kiện lệch mạnh về một `customerId`, so hiệu năng khi chia theo khóa với chia ngẫu nhiên. Giữ đúng semantics trạng thái/window; đề xuất cách theo dõi backlog theo partition và cách phát hiện hot key.
+**Exercise E — Streaming and hot keys:** generate an event distribution heavily skewed toward one `customerId`, comparing keyed partitioning against round-robin/random partitioning. Preserve state/window semantics; propose per-partition backlog monitoring and hot-key detection.
 
-**Tiêu chí đạt:** nêu được đơn vị của `B` và `C`, xây dựng ma trận thử nghiệm có baseline, đo throughput cùng latency và tài nguyên, xác minh kết quả nghiệp vụ không đổi, giải thích được các điểm bão hòa và chọn cấu hình đáp ứng các ràng buộc vận hành. Hiệu năng tốt của DATA_PROCESSING là **khối lượng dữ liệu đúng được xử lý ổn định trong ngân sách tài nguyên và thời gian yêu cầu**, được chứng minh bằng phép đo có thể tái hiện.
-
+**Pass criteria:** clearly state units of `B` and `C`, build a baseline-backed test matrix, measure throughput alongside latency and resources, verify invariant business outputs, explain saturation points, and select a configuration meeting operational constraints. Strong performance in DATA_PROCESSING means **reliably processing accurate data volume within required resource and time budgets**, proven by reproducible measurements.

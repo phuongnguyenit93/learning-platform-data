@@ -1,20 +1,20 @@
-# Đọc thay đổi về truy vấn, hệ kiểu và cách sinh SQL trước khi nâng cấp
+# Reading Query, Type System, and SQL Generation Changes Before Upgrading
 
-Nâng cấp Hibernate không chỉ là đổi dependency rồi chạy lại ứng dụng. Một thay đổi trong HQL parser, semantic query model, hệ kiểu Java/JDBC hoặc SQL generation có thể khiến query cũ không còn được chấp nhận, trả về kiểu dữ liệu khác, sinh JOIN khác hoặc thực thi với query plan khác. Source code có thể gần như giữ nguyên nhưng behavior trong production đã đổi.
+Upgrading Hibernate is not just swapping a dependency and restarting the application. A change in the HQL parser, semantic query model, Java/JDBC type system, or SQL generation can cause an old query to be rejected, return a different data type, generate different `JOIN`s, or execute with a different query plan. Source code can stay nearly unchanged while production behavior shifts.
 
-Ví dụ, một query báo cáo lâu năm dựa vào implicit type conversion của Hibernate cũ. Sau nâng cấp, Hibernate kiểm tra kiểu biểu thức chặt hơn và từ chối phép so sánh không tương thích. Một native query vẫn chạy nhưng enum được bind với JDBC type khác. Một query fetch collection cùng pagination vẫn trả kết quả nhưng đọc nhiều rows hơn và chậm đáng kể.
+For example, a long-standing reporting query relied on implicit type conversion in an older Hibernate version. After upgrading, Hibernate checks expression types more strictly and rejects incompatible comparisons. A native query still runs, yet an enum binds with a different JDBC type. A query fetching a collection alongside pagination still returns results, yet reads far more rows and becomes noticeably slower.
 
-Trước khi nâng cấp, cần đọc migration guide/release notes theo đúng phiên bản đích, rồi kiểm chứng ba lớp:
+Before upgrading, read the migration guide and release notes for the exact target version, then verify three layers:
 
-1. **Query language và semantics:** HQL/JPQL/Criteria có được parse, type-check và diễn giải đúng không?
-2. **Type system và parameter/result mapping:** Java types, Hibernate types và JDBC types có còn tương thích với mapping, functions và driver không?
-3. **SQL generation:** SQL mới có đúng với database, schema, indexes, constraints, locking và performance expectations không?
+1. **Query language and semantics:** Are HQL/JPQL/Criteria parsed, type-checked, and interpreted correctly?
+2. **Type system and parameter/result mapping:** Are Java types, Hibernate types, and JDBC types still compatible with mappings, functions, and the driver?
+3. **SQL generation:** Does the new SQL match the database, schema, indexes, constraints, locking, and performance expectations?
 
-Bài học thuộc chương **Nâng cấp và tương thích** của module *Data Persistence Relational Access ORM Hibernate*. Các ví dụ tập trung vào chuyển Hibernate ORM 5.x lên 6.x vì đây là bước chuyển lớn, nhưng quy trình đọc thay đổi áp dụng cho mọi lần nâng cấp. Chi tiết API phải được đối chiếu với minor version thực tế; không suy rộng ghi chú của 6.0 cho mọi bản 6.x hoặc các phiên bản sau.
+This lesson belongs to the **Upgrade and Compatibility** chapter of the *Data Persistence Relational Access ORM Hibernate* module. Examples focus on migrating Hibernate ORM 5.x to 6.x because that is a major transition, though the process of reading changes applies to every upgrade. Exact API details must be verified against your actual minor version; do not generalize 6.0 notes to all 6.x or later releases.
 
-## 1. Vì sao phải đọc thay đổi trước khi đổi dependency?
+## 1. Why Must You Read Changes Before Changing Dependencies?
 
-Một truy vấn đi qua nhiều lớp:
+A query passes through multiple layers:
 
 ~~~mermaid
 flowchart TD
@@ -26,103 +26,103 @@ flowchart TD
     F --> G["Result extraction and Java values"]
 ~~~
 
-Một query thành công cần tương thích với cả pipeline. Dấu hiệu lỗi theo từng lớp:
+A successful query must be compatible across the entire pipeline. Failure signals by layer:
 
-| Lớp | Dấu hiệu sau nâng cấp | Ví dụ rủi ro |
+| Layer | Post-upgrade symptom | Risk example |
 | --- | --- | --- |
-| Query grammar | Parse error | Cú pháp extension cũ không còn được chấp nhận |
-| Semantic/type checking | Query validation error | Hai expressions không tương thích kiểu |
-| Result typing | Cast/DTO construction error | Result type khác kỳ vọng |
-| Parameter binding | JDBC binding error hoặc kết quả sai | Enum, UUID, temporal, null parameter |
-| SQL generation | SQL syntax/column error | Dialect hoặc identifier quoting đổi |
-| Query plan | Chạy chậm dù kết quả đúng | Join, cast hoặc parameter type ảnh hưởng index |
-| Result extraction | Sai precision/temporal value | JDBC type và Java mapping khác |
+| Query grammar | Parse error | Old extension syntax no longer accepted |
+| Semantic/type checking | Query validation error | Two expressions have incompatible types |
+| Result typing | Cast/DTO construction error | Result type differs from expectation |
+| Parameter binding | JDBC binding error or wrong result | Enum, UUID, temporal, null parameter |
+| SQL generation | SQL syntax/column error | Dialect or identifier quoting changed |
+| Query plan | Runs slowly despite right results | Join, cast, or parameter type affects index |
+| Result extraction | Wrong precision/temporal value | JDBC type and Java mapping differ |
 
-Một bản nâng cấp có thể làm query cũ fail sớm hơn. Điều đó đôi khi là tốt vì query trước đó vốn mơ hồ hoặc dựa vào conversion không portable. Cần nhận diện trước để sửa có chủ đích.
+An upgrade may cause an old query to fail earlier. Sometimes that is beneficial because the query was previously ambiguous or relied on non-portable conversions. Identify these upfront to fix them intentionally.
 
-### 1.1. Đừng chỉ đọc danh sách API bị xóa
+### 1.1. Do Not Read Only the Removed API List
 
-Behavior change có thể nằm ở:
+Behavioral changes can reside in:
 
-- HQL parser và grammar.
-- Type inference và semantic validation.
-- Implicit joins và path navigation.
+- HQL parser and grammar.
+- Type inference and semantic validation.
+- Implicit joins and path navigation.
 - Function registration/return types.
 - Parameter type inference.
 - Java-to-JDBC type mapping.
-- Dialect defaults và SQL rendering.
-- Multi-table UPDATE/DELETE strategy.
-- Fetching, pagination và query cache behavior.
-- SQL logging và diagnostics.
+- Dialect defaults and SQL rendering.
+- Multi-table `UPDATE`/`DELETE` strategies.
+- Fetching, pagination, and query cache behavior.
+- SQL logging and diagnostics.
 
-Đọc release notes để tìm behavior changes, không chỉ compile errors.
+Read release notes for behavioral changes, not only compile errors.
 
-## 2. Đọc tài liệu nâng cấp theo đúng phiên bản
+## 2. Read Upgrade Documentation for the Exact Version
 
-Trước khi sửa code, ghi lại chính xác stack:
+Before editing code, record the exact stack:
 
 ~~~text
-Hibernate hiện tại: 5.x.y.Final
-Hibernate mục tiêu: 6.x.y.Final
-Jakarta Persistence API: phiên bản target hỗ trợ
-Database: DBMS và major version
-JDBC driver: artifact và version
+Current Hibernate: 5.x.y.Final
+Target Hibernate: 6.x.y.Final
+Jakarta Persistence API: target-supported version
+Database: DBMS and major version
+JDBC driver: artifact and version
 JDK: compile/runtime version
 Framework: Spring Boot/Spring Framework version
 ~~~
 
-Không lấy ví dụ từ một minor release rồi giả định mọi version đều có cùng behavior.
+Do not take an example from one minor release and assume every version behaves the same.
 
-### 2.1. Thứ tự tài liệu nên đọc
+### 2.1. Order of Documentation to Read
 
-1. Migration guide từ major version hiện tại đến major version đích.
-2. Release notes của từng minor version có liên quan.
-3. User Guide của đúng target version, đặc biệt Query Language, Basic Types, Custom Types, Dialects và fetching.
-4. Jakarta Persistence specification mà target implement.
-5. Javadocs của API đang dùng và API thay thế.
-6. Release notes của Spring Boot/framework BOM, JDBC driver và DBMS.
-7. Issue/release note cụ thể nếu ứng dụng dùng extension hoặc API nội bộ.
+1. Migration guide from the current major version to the target major version.
+2. Release notes for each relevant minor version.
+3. User Guide of the exact target version, especially Query Language, Basic Types, Custom Types, Dialects, and fetching.
+4. The Jakarta Persistence specification implemented by the target.
+5. Javadocs for the APIs in use and their replacements.
+6. Release notes of Spring Boot/framework BOM, JDBC driver, and DBMS.
+7. Specific issues/release notes if the application uses extensions or internal APIs.
 
-### 2.2. Lập inventory truy vấn
+### 2.2. Build a Query Inventory
 
-Tập hợp query từ:
+Collect queries from:
 
-- HQL/JPQL trong repositories và services.
-- Criteria API và Specifications.
-- Named queries trên entities/XML.
-- Native SQL và stored procedure calls.
+- HQL/JPQL in repositories and services.
+- Criteria API and Specifications.
+- Named queries on entities/XML.
+- Native SQL and stored procedure calls.
 - Dynamic query builders.
 - Report/analytics queries.
-- Bulk UPDATE/DELETE.
-- Query do framework hoặc third-party library tạo.
-- Custom functions, custom types và custom Dialect.
-- Queries chỉ chạy trong scheduled jobs hoặc production features.
+- Bulk `UPDATE`/`DELETE`.
+- Queries generated by frameworks or third-party libraries.
+- Custom functions, custom types, and custom `Dialect`.
+- Queries that run only in scheduled jobs or production features.
 
-Với mỗi query, lưu source, mục đích, expected result type, DBMS, tần suất, kích thước dữ liệu và mức độ quan trọng.
+For each query, record source, purpose, expected result type, DBMS, frequency, data size, and criticality.
 
-### 2.3. Ưu tiên vùng rủi ro
+### 2.3. Prioritize High-Risk Areas
 
-| Mức ưu tiên | Query shape | Vì sao cần chú ý |
+| Priority | Query shape | Why it needs attention |
 | --- | --- | --- |
-| Cao | Native SQL, stored procedures, custom Dialect | Phụ thuộc DBMS và JDBC mapping |
-| Cao | HQL có implicit joins, functions, subqueries phức tạp | Parser/type inference/SQL AST có thể đổi |
-| Cao | Bulk mutation và versioned entities | Mutation strategy và lifecycle khác |
-| Cao | Fetch joins + pagination | Có thể tạo nhiều rows hoặc pagination behavior khác |
-| Cao | Enum, UUID, JSON, custom UserType | Java/JDBC type mapping |
-| Trung bình | DTO constructor projections | Constructor/type compatibility |
-| Trung bình | Aggregates, CASE, COALESCE | Return type inference |
-| Trung bình | Named/positional parameters | Type inference và binding |
-| Trung bình | Simple entity lookup | Ít query-language complexity hơn |
+| High | Native SQL, stored procedures, custom `Dialect` | Depends on DBMS and JDBC mapping |
+| High | HQL with implicit joins, functions, complex subqueries | Parser/type inference/SQL AST may change |
+| High | Bulk mutations and versioned entities | Mutation strategy and lifecycle differ |
+| High | Fetch joins + pagination | Can multiply rows or alter pagination behavior |
+| High | Enum, UUID, JSON, custom `UserType` | Java/JDBC type mapping |
+| Medium | DTO constructor projections | Constructor/type compatibility |
+| Medium | Aggregates, `CASE`, `COALESCE` | Return type inference |
+| Medium | Named/positional parameters | Type inference and binding |
+| Medium | Simple entity lookup | Lower query-language complexity |
 
-Mức thấp hơn không có nghĩa bỏ qua; nó giúp sắp xếp thứ tự review.
+Lower priority does not mean ignore; it helps order the review.
 
-## 3. HQL và semantic query model
+## 3. HQL and the Semantic Query Model
 
-HQL là query language của Hibernate, gần JPQL nhưng có extensions riêng. Qua Hibernate 6, query engine được tổ chức lại đáng kể: query được parse và xây semantic representation trước khi chuyển thành SQL AST và SQL theo Dialect.
+HQL is Hibernate's query language, close to JPQL but with its own extensions. In Hibernate 6, the query engine was significantly reorganized: queries are parsed and built into a semantic representation before translating into an SQL AST and Dialect-specific SQL.
 
-Vì vậy một query từng được chấp nhận nhờ cách diễn giải linh hoạt có thể bị kiểm tra chặt hơn.
+Consequently, a query previously accepted due to lenient interpretation may now be checked more strictly.
 
-### 3.1. Cú pháp hợp lệ chưa chắc semantics hợp lệ
+### 3.1. Valid Syntax Does Not Guarantee Valid Semantics
 
 ~~~java
 List<Order> rows = session.createQuery(
@@ -133,17 +133,17 @@ List<Order> rows = session.createQuery(
     .getResultList();
 ~~~
 
-Nếu totalAmount là BigDecimal, bind BigDecimal phù hợp. Đừng truyền String rồi dựa vào implicit conversion của database hoặc Hibernate cũ.
+If `totalAmount` is `BigDecimal`, bind a matching `BigDecimal`. Do not pass a `String` and rely on implicit conversion by the database or legacy Hibernate.
 
-Query có thể parse nhưng fail ở semantic validation do:
+A query can parse yet fail semantic validation due to:
 
-- So sánh expressions không tương thích.
-- Function không được đăng ký hoặc return type không phù hợp.
-- Path không tồn tại hoặc không hợp lệ.
-- Constructor projection không khớp argument types.
-- Kết hợp enum, numeric, temporal hoặc entity expressions không rõ semantics.
+- Comparing incompatible expressions.
+- Unregistered function or incompatible return type.
+- Non-existent or invalid path.
+- Constructor projection mismatching argument types.
+- Combining enum, numeric, temporal, or entity expressions with unclear semantics.
 
-### 3.2. Path navigation và implicit joins
+### 3.2. Path Navigation and Implicit Joins
 
 ~~~java
 select o
@@ -151,9 +151,9 @@ from PurchaseOrder o
 where o.customer.address.city = :city
 ~~~
 
-Path navigation qua associations có thể làm Hibernate sinh implicit joins. Sau nâng cấp, SQL aliases, join order/type hoặc cách query được tối ưu có thể khác dù HQL giữ nguyên.
+Path navigation across associations causes Hibernate to generate implicit joins. After upgrading, SQL aliases, join order/type, or how the query is optimized may differ even though the HQL is unchanged.
 
-Khi giúp làm rõ semantics, viết JOIN tường minh:
+When it clarifies semantics, write an explicit `JOIN`:
 
 ~~~java
 select o
@@ -163,11 +163,11 @@ join c.address a
 where a.city = :city
 ~~~
 
-Không thêm JOIN chỉ để ép SQL giống hệt bản cũ; mục tiêu là đúng semantics và plan phù hợp.
+Do not add `JOIN`s solely to force SQL to look identical to the old version; the goal is correct semantics and an appropriate plan.
 
-### 3.3. Optional associations
+### 3.3. Optional Associations
 
-Nếu association là optional, path navigation có thể làm thay đổi tập root rows tùy expression/join semantics. Xác định có cần giữ root entity khi association null không. Nếu cần, viết LEFT JOIN và đặt predicate đúng vị trí:
+If an association is optional, path navigation can change the set of root rows depending on expression/join semantics. Determine whether root entities must be preserved when the association is null. If so, write `LEFT JOIN` and place the predicate appropriately:
 
 ~~~java
 select o
@@ -176,19 +176,19 @@ left join o.customer c
 where c is null or c.status = :status
 ~~~
 
-Test cả trường hợp association không tồn tại; đừng chỉ dùng fixtures luôn có đầy đủ related rows.
+Test the case where the association does not exist; do not use fixtures that always have complete related rows.
 
-### 3.4. JPQL compliance và Hibernate extensions
+### 3.4. JPQL Compliance and Hibernate Extensions
 
-HQL có nhiều khả năng vượt JPQL. Nếu ứng dụng bật JPQL compliance hoặc dùng extensions Hibernate, kiểm tra target behavior theo cấu hình thật.
+HQL offers capabilities beyond JPQL. If the application enables JPQL compliance or uses Hibernate extensions, verify target behavior under the actual configuration.
 
-CTE, window functions, derived roots, lateral joins hoặc cú pháp function đặc thù phụ thuộc version và Dialect. Không dùng tài liệu mới nhất để suy ra một version cũ đã hỗ trợ cùng cú pháp.
+CTEs, window functions, derived roots, lateral joins, or special function syntax depend on version and `Dialect`. Do not use the latest docs to assume an older version supports the same syntax.
 
-## 4. Kiểm tra kiểu kết quả truy vấn
+## 4. Checking Query Result Types
 
-Result type là hợp đồng giữa query, Java code và API trả về. Query có thể chạy nhưng trả kiểu khác, gây cast, DTO construction hoặc serialization error.
+The result type is the contract between the query, Java code, and returned API. A query can run yet return a different type, causing cast, DTO construction, or serialization errors.
 
-### 4.1. Single selection và typed query
+### 4.1. Single Selection and Typed Queries
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -208,11 +208,11 @@ List<BigDecimal> totals = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Khai báo result class phù hợp giúp compiler/provider kiểm tra rõ hơn. Tránh khai báo kiểu quá rộng rồi cast ở nhiều nơi.
+Declaring the appropriate result class helps the compiler/provider validate clearly. Avoid declaring overly broad types and casting in many places.
 
-### 4.2. Multiple selections
+### 4.2. Multiple Selections
 
-Khi query chọn nhiều expressions, định nghĩa result shape rõ:
+When a query selects multiple expressions, define the result shape clearly:
 
 ~~~java
 List<Object[]> rows = entityManager.createQuery(
@@ -222,7 +222,7 @@ List<Object[]> rows = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Hoặc dùng DTO constructor expression:
+Or use a DTO constructor expression:
 
 ~~~java
 public record OrderSummary(
@@ -245,11 +245,11 @@ List<OrderSummary> summaries = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Constructor cần đúng thứ tự và kiểu tham số tương thích. Kiểm tra wrapper/primitive, numeric widening, enum và nullability.
+The constructor must have the right parameter order and compatible types. Check wrappers/primitives, numeric widening, enums, and nullability.
 
-### 4.3. Tuple projection
+### 4.3. Tuple Projection
 
-Nếu muốn truy cập theo alias thay vì index:
+If you want to access fields by alias rather than index:
 
 ~~~java
 List<Tuple> rows = entityManager.createQuery(
@@ -269,11 +269,11 @@ for (Tuple row : rows) {
 }
 ~~~
 
-Alias là một phần của result contract. Test alias nếu code đọc theo tên.
+Aliases are part of the result contract. Test aliases if code reads by name.
 
-### 4.4. Aggregate return types
+### 4.4. Aggregate Return Types
 
-Aggregate có quy tắc kiểu riêng. COUNT thường trả Long; SUM phụ thuộc kiểu numeric expression theo query-language rules. Không mặc định kết quả luôn có kiểu của field đầu vào.
+Aggregates have specific typing rules. `COUNT` typically returns `Long`; `SUM` depends on the numeric expression type per query-language rules. Do not assume the result always matches the input field type.
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -291,24 +291,24 @@ BigDecimal total = entityManager.createQuery(
     .getSingleResult();
 ~~~
 
-Kiểm tra empty results: SUM/AVG có thể trả NULL trong khi COUNT trả 0. DTO và primitive mapping phải xử lý đúng.
+Check empty results: `SUM`/`AVG` can return `NULL` whereas `COUNT` returns `0`. DTOs and primitive mappings must handle this properly.
 
-### 4.5. CASE, COALESCE và NULL
+### 4.5. CASE, COALESCE, and NULL
 
 ~~~java
 select coalesce(o.discountAmount, 0)
 from PurchaseOrder o
 ~~~
 
-Literal số nguyên có kiểu riêng. Nếu expression kết hợp BigDecimal, integer, long hoặc function DB-specific, type inference cần được kiểm tra. Dùng literal/parameter đúng kiểu domain khi cần.
+Integer literals have their own type. When an expression mixes `BigDecimal`, integer, long, or DB-specific functions, type inference must be checked. Use literals/parameters matching the domain type when needed.
 
-Không chuyển NULL thành zero nếu nghiệp vụ phân biệt “không có dữ liệu” với “giá trị bằng 0”.
+Do not convert `NULL` to zero if business logic distinguishes "no data" from "value zero".
 
-## 5. Parameter binding và type inference
+## 5. Parameter Binding and Type Inference
 
-Parameters là nơi Hibernate type system gặp JDBC binding.
+Parameters are where the Hibernate type system meets JDBC binding.
 
-### 5.1. Named parameters
+### 5.1. Named Parameters
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -324,56 +324,56 @@ List<PurchaseOrder> orders = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Parameter Java type phải phù hợp với mapped attribute. Với temporal values, xác định rõ Instant, LocalDate, LocalDateTime, timezone semantics và database column type.
+The parameter's Java type must match the mapped attribute. For temporal values, clarify `Instant`, `LocalDate`, `LocalDateTime`, timezone semantics, and the database column type.
 
-### 5.2. Null parameter có thể mơ hồ
+### 5.2. Null Parameters Can Be Ambiguous
 
 ~~~java
 query.setParameter("status", null);
 ~~~
 
-Null không mang runtime Java type rõ ràng. Provider có thể suy ra kiểu từ query expression; trong native SQL hoặc query phức tạp, việc suy luận có thể không đủ thông tin.
+`null` carries no runtime Java type. The provider may infer the type from the query expression; in native SQL or complex queries, inference may lack sufficient information.
 
-Nếu query cần null parameter, khai báo type qua API phù hợp với Hibernate/JPA version hoặc viết predicate rõ:
+If a query needs a null parameter, declare the type using the appropriate Hibernate/JPA version API or write an explicit predicate:
 
 ~~~java
 where (:status is null or o.status = :status)
 ~~~
 
-Cách này vẫn cần kiểm tra type inference và query plan; không áp dụng máy móc nếu DB planner không tối ưu tốt.
+This pattern still needs type-inference and query-plan checking; do not apply it mechanically if the DB planner does not optimize it well.
 
-### 5.3. Positional parameters
+### 5.3. Positional Parameters
 
-JPQL dùng ordinal parameters dạng `?1`, `?2` theo specification. Native SQL và các API Hibernate có quy tắc binding riêng tùy loại query/API. Không thay thế hàng loạt dấu hỏi bằng ordinal syntax mà không xác định query là JPQL, HQL hay native SQL.
+JPQL uses ordinal parameters like `?1`, `?2` per the specification. Native SQL and Hibernate APIs have their own binding rules depending on the query/API type. Do not batch-replace question marks with ordinal syntax without verifying whether a query is JPQL, HQL, or native SQL.
 
-Named parameters thường dễ review và ít nhầm thứ tự hơn trong query dài.
+Named parameters are usually easier to review and less prone to ordering mistakes in long queries.
 
-### 5.4. Enum parameters
+### 5.4. Enum Parameters
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ~~~
 
-Bind enum Java value:
+Bind the Java enum value:
 
 ~~~java
 query.setParameter("status", OrderStatus.PAID);
 ~~~
 
-Không bind String rồi dựa vào DB cast nếu expression được định nghĩa là enum. Đổi STRING sang ORDINAL là thay đổi schema/data contract, không phải một tối ưu query đơn giản.
+Do not bind a `String` relying on DB casts if the expression is defined as an enum. Changing `STRING` to `ORDINAL` is a schema/data contract change, not a simple query optimization.
 
-## 6. Function registry và return type
+## 6. Function Registry and Return Types
 
-HQL có thể gọi database functions và functions do Hibernate đăng ký. Một function cần xác định:
+HQL can call database functions and functions registered by Hibernate. For a function, determine:
 
-- Tên và cú pháp.
-- Số lượng/kiểu arguments.
+- Name and syntax.
+- Argument count/types.
 - Return type.
-- SQL rendering theo Dialect.
-- Null semantics nếu ảnh hưởng expression.
+- SQL rendering per `Dialect`.
+- Null semantics if it affects the expression.
 
-Ví dụ:
+Example:
 
 ~~~java
 select lower(c.email)
@@ -381,21 +381,21 @@ from Customer c
 where lower(c.email) = :email
 ~~~
 
-Nếu ứng dụng có custom function, kiểm tra API đăng ký trong phiên bản đích. Extension APIs của function registry thay đổi qua major releases; không mang code custom cũ sang mà không đọc migration guide.
+If the application has custom functions, check the registration API in the target version. Function registry extension APIs change across major releases; do not carry over old custom code without reading the migration guide.
 
-### 6.1. Kiểm tra return type
+### 6.1. Check Return Types
 
-Function trả string, numeric, boolean hay temporal? Nếu Hibernate không biết return type, query composition hoặc DTO projection có thể lỗi semantic/JDBC extraction.
+Does the function return string, numeric, boolean, or temporal? If Hibernate does not know the return type, query composition or DTO projection may fail semantic checking or JDBC extraction.
 
-Với custom functions, khai báo return type rõ theo API target và integration-test trên từng Dialect.
+For custom functions, declare the return type explicitly via the target API and integration-test on each `Dialect`.
 
-### 6.2. Function portability
+### 6.2. Function Portability
 
-Một function cùng tên ở hai DBMS không đảm bảo semantics giống nhau. Collation, timezone, string length, rounding và NULL behavior có thể khác. Ứng dụng hỗ trợ nhiều DBMS cần test từng Dialect hoặc cung cấp implementation riêng.
+A function with the same name in two DBMSs is not guaranteed to have identical semantics. Collation, timezone, string length, rounding, and `NULL` behavior may differ. Applications supporting multiple DBMSs must test each `Dialect` or provide separate implementations.
 
-## 7. Hệ kiểu Hibernate: Java type, Hibernate type và JDBC type
+## 7. Hibernate Type System: Java Type, Hibernate Type, and JDBC Type
 
-Một giá trị đi qua nhiều lớp:
+A value passes through multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -406,138 +406,138 @@ flowchart LR
     E --> F["Java value"]
 ~~~
 
-Không coi Java type và database column type là một khái niệm.
+Do not treat a Java type and a database column type as the same concept.
 
-Ví dụ UUID trong Java có thể lưu dạng native UUID, binary hoặc character tùy DBMS/configuration. Boolean có thể map thành BOOLEAN, BIT, numeric hoặc representation khác. Instant và LocalDateTime có timezone semantics khác nhau. Một thay đổi trong Hibernate type system hoặc Dialect có thể làm SQL bind/extract khác.
+For example, a `UUID` in Java can be stored as native UUID, binary, or character depending on the DBMS/configuration. A `Boolean` can map to `BOOLEAN`, `BIT`, numeric, or another representation. `Instant` and `LocalDateTime` have different timezone semantics. A change in Hibernate's type system or `Dialect` can alter SQL binding/extraction.
 
-### 7.1. JavaType và JdbcType
+### 7.1. JavaType and JdbcType
 
-Hibernate 6 tổ chức type system thành các phần có trách nhiệm rõ hơn, bao gồm Java-side representation và JDBC-side SQL type/binding. Khi nâng custom type code, đọc migration guide về:
+Hibernate 6 organizes the type system into parts with clearer responsibilities, including Java-side representation and JDBC-side SQL types/binding. When upgrading custom type code, read the migration guide on:
 
-- BasicType và type registries.
-- JavaType descriptors.
-- JdbcType descriptors.
+- `BasicType` and type registries.
+- `JavaType` descriptors.
+- `JdbcType` descriptors.
 - Value binders/extractors.
 - Mutability plans.
 - Type contributors.
-- UserType API.
-- SQL type codes và Dialect support.
+- `UserType` API.
+- SQL type codes and `Dialect` support.
 
-Không chỉ sửa imports để code compile. Phải xác minh dữ liệu bind/extract đúng với schema và driver.
+Do not just fix imports so the code compiles. Verify that data binds/extracts properly against the schema and driver.
 
 ### 7.2. Custom UserType
 
-Nếu ứng dụng có custom UserType hoặc type contributor, kiểm tra API signatures và semantics ở target version. Type APIs cũ có thể đã được thay đổi hoặc tách trách nhiệm. Custom type compile được nhưng binder/extractor sai vẫn có thể lưu dữ liệu sai.
+If the application has a custom `UserType` or type contributor, inspect API signatures and semantics in the target version. Legacy type APIs may have been altered or split in responsibility. A custom type that compiles yet has a wrong binder/extractor can still persist corrupted data.
 
-Test custom types với:
-- Persist rồi load lại.
+Test custom types with:
+- Persist then reload.
 - Query parameter binding.
 - Criteria predicates.
 - Null values.
 - Dirty checking/mutability.
-- Cache serialization nếu bật.
-- Schema type thực tế.
-- Round-trip qua JDBC driver production.
+- Cache serialization if enabled.
+- Actual schema type.
+- Round-trip through the production JDBC driver.
 
-### 7.3. @JdbcTypeCode và @JavaType
+### 7.3. @JdbcTypeCode and @JavaType
 
-Hibernate cung cấp mapping APIs/annotations để chỉ định JDBC/Java type trong trường hợp cần thiết. Trước khi dùng, kiểm tra API của phiên bản đích và xem mapping mặc định đã đáp ứng chưa.
+Hibernate provides mapping APIs/annotations to specify JDBC/Java types when necessary. Before using them, check the API of your target version and verify whether the default mapping already suffices.
 
-Không thêm type override chỉ để query compile nếu chưa hiểu cột database và dữ liệu hiện có.
+Do not add type overrides solely to make a query compile without understanding the database column and existing data.
 
-## 8. Những kiểu dữ liệu cần kiểm tra đặc biệt
+## 8. Data Types Requiring Special Inspection
 
 ### 8.1. UUID
 
-Xác định UUID được lưu native, binary hay text. Kiểm tra DDL, JDBC binding type, native query parameter type, index/equality comparisons, migration/backfill và interoperability với các ứng dụng khác.
+Verify whether UUIDs are stored as native, binary, or text. Check DDL, JDBC binding type, native query parameter type, index/equality comparisons, migration/backfill, and interoperability with other applications.
 
-Không đổi UUID storage representation trong cùng lần nâng ORM mà thiếu migration/data compatibility plan.
+Do not change UUID storage representation in the same ORM upgrade without a migration/data compatibility plan.
 
 ### 8.2. Enum
 
-Với EnumType.STRING, column thường chứa tên enum; với ORDINAL, column chứa số thứ tự. Nếu thứ tự enum thay đổi, dữ liệu ordinal cũ có thể được diễn giải thành giá trị khác. Test query parameters và schema values, không chỉ test Java serialization.
+With `EnumType.STRING`, the column typically stores enum names; with `ORDINAL`, the column stores ordinal numbers. If enum order changes, old ordinal data may be interpreted as different values. Test query parameters and schema values, not only Java serialization.
 
-### 8.3. BigDecimal và numeric precision
+### 8.3. BigDecimal and Numeric Precision
 
-Kiểm tra precision/scale trong DDL, JDBC extraction, aggregate result types và rounding. Đừng chỉ dùng double trong test monetary values.
+Check precision/scale in DDL, JDBC extraction, aggregate result types, and rounding. Do not use `double` in tests for monetary values.
 
-### 8.4. Temporal values
+### 8.4. Temporal Values
 
-Phân biệt LocalDate, LocalDateTime, Instant và OffsetDateTime. Kiểm tra timezone JVM, JDBC driver, database session và column type. Query range có thể đổi kết quả nếu conversion timezone hoặc precision khác.
+Distinguish `LocalDate`, `LocalDateTime`, `Instant`, and `OffsetDateTime`. Check JVM timezone, JDBC driver, database session, and column type. Range queries can shift results if timezone conversion or precision differs.
 
-### 8.5. JSON, arrays và vendor-specific types
+### 8.5. JSON, Arrays, and Vendor-Specific Types
 
-JSON/JSONB, arrays, spatial types và custom DB types phụ thuộc Dialect/driver. Kiểm tra DDL, binding, extraction, query operators và index usage. Đừng giả định HQL function/Criteria expression portable.
+JSON/JSONB, arrays, spatial types, and custom DB types depend on `Dialect`/driver. Check DDL, binding, extraction, query operators, and index usage. Do not assume HQL functions/Criteria expressions are portable.
 
-## 9. SQL generation và Dialect
+## 9. SQL Generation and Dialect
 
-Hibernate chuyển query semantics thành SQL phù hợp với Dialect, mapping, table/column metadata và database capabilities. SQL có thể đổi ở:
+Hibernate translates query semantics into SQL matching the `Dialect`, mappings, table/column metadata, and database capabilities. SQL can change in:
 
-- Alias và alias numbering.
+- Aliases and alias numbering.
 - Join order/type.
 - Subquery rendering.
 - Parameter marker positions.
 - Identifier quoting.
 - Pagination syntax.
 - Lock clauses.
-- Casts và JDBC types.
+- Casts and JDBC types.
 - Sequence/identity retrieval.
-- Multi-table UPDATE/DELETE strategy.
+- Multi-table `UPDATE`/`DELETE` strategies.
 - CTE/temp-table usage.
 - Function rendering.
 
-### 9.1. Đừng snapshot toàn bộ SQL làm contract
+### 9.1. Do Not Snapshot Full SQL as a Contract
 
-SQL generated có thể thay alias, whitespace hoặc thứ tự biểu thức mà không đổi semantics. Test chỉ so sánh nguyên văn SQL có thể fail vô ích sau upgrade.
+Generated SQL can change aliases, whitespace, or expression order without altering semantics. Tests comparing exact verbatim SQL can fail unnecessarily after an upgrade.
 
-Thay vào đó, test:
-- Kết quả và kiểu dữ liệu.
-- Rows bị đọc/ghi.
+Instead, test:
+- Results and data types.
+- Rows read/written.
 - Tenant/security predicates.
-- Số statements/round trips nếu có yêu cầu.
+- Number of statements/round trips if required.
 - Locking semantics.
 - Execution plan/performance.
 - Schema compatibility.
 
-Snapshot SQL hữu ích cho query quan trọng nhưng cần tách phần không ổn định như aliases và formatting.
+SQL snapshots can be useful for critical queries, but strip unstable parts such as aliases and formatting.
 
 ### 9.2. Custom Dialect
 
-Nếu dự án subclass Dialect hoặc override SQL rendering, đây là vùng rủi ro cao. APIs có thể thay đổi lớn giữa major versions; không mang subclass cũ sang rồi chỉ sửa compile errors.
+If the project subclasses `Dialect` or overrides SQL rendering, this is a high-risk area. APIs can change substantially across major versions; do not bring over an old subclass and only fix compile errors.
 
-Kiểm tra:
-- Có thật sự cần custom Dialect không?
-- Built-in Dialect target đã hỗ trợ DB version chưa?
-- Custom functions có thể dùng function contributor?
-- Custom SQL types có thể dùng JdbcType/TypeContributor?
-- Pagination/locking/sequence overrides còn cần không?
-- Dialect mới đã hỗ trợ native feature chưa?
+Check:
+- Is a custom `Dialect` truly needed?
+- Does the target's built-in `Dialect` already support the DB version?
+- Can custom functions use a function contributor?
+- Can custom SQL types use `JdbcType`/`TypeContributor`?
+- Are pagination/locking/sequence overrides still needed?
+- Does the new `Dialect` already support the native feature?
 
-Ưu tiên extension points công khai của target version và test trên DBMS thật.
+Prefer the target version's public extension points and test on a real DBMS.
 
-## 10. Identifier quoting, naming và aliases
+## 10. Identifier Quoting, Naming, and Aliases
 
-Tên bảng/cột có thể trùng reserved words hoặc bị quote khác theo Dialect. Native SQL hardcode quoted names có thể không chạy khi schema/naming strategy thay đổi.
+Table/column names can collide with reserved words or be quoted differently by `Dialect`. Native SQL hardcoding quoted names may fail if the schema or naming strategy changes.
 
-Kiểm tra:
+Check:
 
 - Implicit naming strategy.
 - Physical naming strategy.
-- Quoted identifiers và reserved words.
+- Quoted identifiers and reserved words.
 - Case sensitivity.
 - Schema/catalog qualification.
 - Generated aliases.
-- Join table và foreign key names.
+- Join table and foreign key names.
 
-Không dùng alias Hibernate sinh ra trong code ngoài ứng dụng; alias thường là implementation detail.
+Do not rely on Hibernate-generated aliases outside the application; aliases are normally an implementation detail.
 
-### 10.1. Native SQL cần inventory riêng
+### 10.1. Native SQL Needs a Separate Inventory
 
-Native SQL tham chiếu table/column thật. Nếu naming strategy hoặc DDL đổi, HQL có thể vẫn đúng trong khi native SQL fail. Kiểm tất cả native queries trên schema target sau migration.
+Native SQL references real table/column names. If the naming strategy or DDL changes, HQL may still work while native SQL fails. Test all native queries against the target schema after migration.
 
-## 11. Pagination, sorting và fetch joins
+## 11. Pagination, Sorting, and Fetch Joins
 
-Một query fetch collection:
+A query fetching a collection:
 
 ~~~java
 select distinct o
@@ -546,43 +546,43 @@ left join fetch o.lines
 order by o.createdAt desc
 ~~~
 
-Nếu kết hợp setFirstResult/setMaxResults, SQL rows do join tạo ra có thể nhiều hơn số root entities. Hibernate có thể phải xử lý pagination ở application side trong một số trường hợp, dẫn tới đọc quá nhiều rows.
+When combined with `setFirstResult`/`setMaxResults`, the SQL rows produced by the join can outnumber the root entities. Hibernate may have to paginate on the application side in some cases, reading too many rows.
 
-### 11.1. Kiểm tra warning và SQL
+### 11.1. Check Warnings and SQL
 
-Dùng cấu hình fail-fast phù hợp target version, ví dụ `hibernate.query.fail_on_pagination_over_collection_fetch` nếu được hỗ trợ. Đọc logs để phát hiện pagination over collection fetch.
+Use fail-fast configuration appropriate to the target version, such as `hibernate.query.fail_on_pagination_over_collection_fetch` where supported. Read logs to detect pagination over collection fetches.
 
-### 11.2. Tách query IDs và fetch graph
+### 11.2. Split ID Queries and Fetch Graphs
 
-Một pattern có thể phù hợp:
+A pattern that can fit:
 
-1. Query page of root IDs với điều kiện/order ổn định.
-2. Query fetch graph cho đúng IDs của page.
-3. Khôi phục thứ tự page nếu cần.
+1. Query a page of root IDs with stable criteria/ordering.
+2. Query the fetch graph for those exact page IDs.
+3. Restore page order if needed.
 
-Cần xử lý tenant scope, deleted rows và concurrent changes giữa hai queries. Nếu snapshot consistency quan trọng, chọn isolation/transaction phù hợp.
+Handle tenant scope, deleted rows, and concurrent changes between the two queries. If snapshot consistency matters, pick appropriate isolation/transactions.
 
-### 11.3. Keyset pagination
+### 11.3. Keyset Pagination
 
-Với dataset lớn, keyset pagination thường tránh OFFSET sâu. Query cần sort keys ổn định và unique tie-breaker. Khi nâng Hibernate, kiểm cú pháp pagination và SQL do Dialect sinh ra.
+For large datasets, keyset pagination often avoids deep `OFFSET`s. Queries need stable sort keys and a unique tie-breaker. When upgrading Hibernate, check pagination syntax and SQL generated by the `Dialect`.
 
-## 12. Bulk mutation và SQL strategy
+## 12. Bulk Mutations and SQL Strategy
 
-HQL bulk UPDATE/DELETE không tương đương entity-by-entity operations. Với inheritance mappings hoặc mutation tác động nhiều tables, Hibernate có thể cần nhiều statements hoặc chiến lược temporary table/CTE tùy Dialect và provider version.
+HQL bulk `UPDATE`/`DELETE` is not equivalent to entity-by-entity operations. With inheritance mappings or mutations affecting multiple tables, Hibernate may require multiple statements or temporary table/CTE strategies depending on the `Dialect` and provider version.
 
-Kiểm tra:
-- Rows thực sự bị ảnh hưởng.
+Check:
+- Rows actually affected.
 - FK/cascade constraints.
 - Version increments/optimistic checks.
-- Persistence Context stale state.
+- Stale Persistence Context state.
 - L2/query cache cleanup.
 - Audit events.
 - Transaction rollback.
-- SQL plan và locking.
+- SQL plan and locking.
 
-Query compile thành công chưa chứng minh nó còn cập nhật đúng số rows hoặc giữ đúng transaction semantics.
+A query compiling cleanly does not prove it still updates the right number of rows or preserves transaction semantics.
 
-### 12.1. L1 state sau bulk DML
+### 12.1. L1 State After Bulk DML
 
 ~~~java
 entityManager.flush();
@@ -601,134 +601,134 @@ int changed = entityManager.createQuery(
 entityManager.clear();
 ~~~
 
-`clear()` detach toàn bộ Persistence Context; flush pending changes trước nếu cần giữ chúng. Không coi clear là invalidation cho mọi application cache.
+`clear()` detaches the entire Persistence Context; flush pending changes first if you need to keep them. Do not treat `clear` as invalidation for all application caches.
 
-## 13. Kiểm tra behavior, không chỉ query compilation
+## 13. Test Behavior, Not Only Query Compilation
 
-| Nhóm test | Điều cần xác nhận |
+| Test group | What to verify |
 | --- | --- |
-| Entity selection | Entity, associations và tenant đúng |
-| Scalar projection | Java result type và NULL handling |
-| DTO constructor | Argument order và type |
-| Aggregate | COUNT/SUM/AVG return type và empty result |
+| Entity selection | Entities, associations, and tenant are correct |
+| Scalar projection | Java result type and `NULL` handling |
+| DTO constructor | Argument order and types |
+| Aggregate | `COUNT`/`SUM`/`AVG` return types and empty results |
 | Parameters | Named/positional, null, enum, temporal |
-| Functions | SQL rendering và return type |
-| Joins | Optional association và cardinality |
-| Pagination | Root row count và order ổn định |
-| Bulk DML | Affected count, L1, version và audit |
-| Native SQL | Schema names, JDBC types và syntax |
-| Locking | Lock clauses, timeout và transaction outcome |
-| Multi-tenant | Không đọc/ghi chéo tenant |
+| Functions | SQL rendering and return type |
+| Joins | Optional associations and cardinality |
+| Pagination | Root row count and stable ordering |
+| Bulk DML | Affected count, L1, version, and audit |
+| Native SQL | Schema names, JDBC types, and syntax |
+| Locking | Lock clauses, timeout, and transaction outcome |
+| Multi-tenant | No cross-tenant reads/writes |
 
-### 13.1. Dữ liệu biên
+### 13.1. Boundary Data
 
-Bổ sung fixtures cho:
-- Không có rows và chỉ một row.
-- Nhiều rows cùng sort key.
-- NULL ở optional attributes.
-- Association không tồn tại.
-- Numeric boundary/precision.
+Add fixtures for:
+- Zero rows and a single row.
+- Multiple rows sharing the same sort key.
+- `NULL` in optional attributes.
+- Non-existent associations.
+- Numeric boundaries/precision.
 - Unicode/case/collation.
-- Temporal boundary/timezone.
-- Enum values cũ/mới.
+- Temporal boundaries/timezones.
+- Old/new enum values.
 - UUID/binary values.
-- Tenant có cùng local identifiers.
-- Batch lớn và page cuối.
+- Tenants sharing local identifiers.
+- Large batches and final pages.
 
-## 14. So sánh SQL trước và sau upgrade
+## 14. Comparing SQL Before and After Upgrade
 
-Trong môi trường test/dev có thể bật:
+In test/dev environments you can enable:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-Để xem bind values, Hibernate 6 có logging category cho JDBC bind, thường là `org.hibernate.orm.jdbc.bind` ở TRACE. Xác nhận logger theo đúng target version; bind logs có thể chứa dữ liệu nhạy cảm nên chỉ bật có kiểm soát.
+To see bind values, Hibernate 6 has a logging category for JDBC binding, typically `org.hibernate.orm.jdbc.bind` at `TRACE`. Verify the logger for your exact target version; bind logs can contain sensitive data, so enable them only under control.
 
-Thu thập:
-- SQL trước và sau.
-- Bind parameter types/values an toàn.
-- Execution plan trên cùng DBMS và dữ liệu tương đương.
-- Rows đọc/ghi.
-- Latency và DB resource metrics.
+Collect:
+- Before and after SQL.
+- Safe bind parameter types/values.
+- Execution plans on the same DBMS and comparable data.
+- Rows read/written.
+- Latency and DB resource metrics.
 
-### 14.1. SQL khác không đồng nghĩa query sai
+### 14.1. Different SQL Does Not Mean a Wrong Query
 
-Alias khác hoặc join order khác có thể vẫn đúng. Ngược lại, SQL gần giống chưa chắc behavior giống nếu JDBC type binding hoặc transaction semantics đổi.
+Different aliases or join orders can still be correct. Conversely, nearly identical SQL does not guarantee identical behavior if JDBC type binding or transaction semantics changed.
 
-Đánh giá correctness và performance độc lập:
+Evaluate correctness and performance independently:
 
-- **Correctness:** query trả/ghi đúng dữ liệu và giữ invariants.
-- **Performance:** query plan, rows scanned, locks, round trips và latency chấp nhận được.
+- **Correctness:** the query reads/writes the right data and preserves invariants.
+- **Performance:** query plans, rows scanned, locks, round trips, and latency are acceptable.
 
-## 15. Query plan có thể đổi dù SQL trông tương tự
+## 15. Query Plans Can Change Even When SQL Looks Similar
 
-Database optimizer chọn plan dựa trên SQL, parameter types, statistics, indexes, cardinality và DB configuration. Type binding khác có thể làm DB chọn plan khác hoặc không dùng index như trước.
+The database optimizer picks a plan based on SQL, parameter types, statistics, indexes, cardinality, and DB configuration. Different type binding can cause the DB to pick a different plan or stop using an index as before.
 
-Kiểm tra:
-- EXPLAIN/execution plan theo DBMS.
+Check:
+- `EXPLAIN`/execution plans per DBMS.
 - Index scan vs sequential/table scan.
 - Join algorithms.
 - Estimated vs actual row counts.
-- Sort/hash memory và temporary spills.
+- Sort/hash memory and temporary spills.
 - Lock waits.
 - Parameter-sensitive plans.
-- Latency ở cardinalities đại diện.
+- Latency at representative cardinalities.
 
-Không tối ưu dựa trên dataset quá nhỏ; dùng dữ liệu và statistics gần production.
+Do not optimize based on overly small datasets; use production-like data and statistics.
 
-## 16. Các vùng đáng chú ý khi chuyển Hibernate 5 sang 6
+## 16. Notable Areas When Migrating Hibernate 5 to 6
 
-Đây là bản đồ những vùng thường phải đọc trong migration guide, không phải danh sách đầy đủ mọi thay đổi của mọi bản 6.x.
+This is a map of areas commonly needing review in the migration guide, not an exhaustive list of every change in every 6.x release.
 
-### 16.1. Jakarta Persistence namespace
+### 16.1. Jakarta Persistence Namespace
 
-Hibernate 6 chuyển sang hệ Jakarta Persistence. Imports `javax.persistence.*` cần chuyển sang `jakarta.persistence.*` cùng dependencies/framework tương thích.
+Hibernate 6 moved to the Jakarta Persistence ecosystem. `javax.persistence.*` imports must migrate to `jakarta.persistence.*` alongside compatible dependencies/frameworks.
 
-Đây là thay đổi source/binary ecosystem, không chỉ query syntax. Kiểm annotations, converters, entity listeners, Criteria, metamodel, validation integration và third-party libraries.
+This is a source/binary ecosystem change, not just query syntax. Check annotations, converters, entity listeners, Criteria, metamodels, validation integration, and third-party libraries.
 
 ### 16.2. Query API
 
-Các APIs cũ và overloads có thể thay đổi hoặc bị loại bỏ. Inventory việc dùng:
-- Session.createQuery.
-- Session.createSQLQuery và native query APIs.
-- org.hibernate.Query cũ so với org.hibernate.query.Query.
-- createSelectionQuery/createMutationQuery ở phiên bản hỗ trợ.
-- Query result typing và typed overloads.
-- Query hints và parameter binding APIs.
+Legacy APIs and overloads may change or be removed. Inventory usages of:
+- `Session.createQuery`.
+- `Session.createSQLQuery` and native query APIs.
+- Legacy `org.hibernate.Query` vs `org.hibernate.query.Query`.
+- `createSelectionQuery`/`createMutationQuery` in supporting versions.
+- Query result typing and typed overloads.
+- Query hints and parameter binding APIs.
 
-Sửa theo migration guide thay vì rename hàng loạt rồi giả định semantics giữ nguyên.
+Update per the migration guide instead of batch-renaming and assuming semantics remain identical.
 
-### 16.3. HQL engine và semantic checking
+### 16.3. HQL Engine and Semantic Checking
 
-Hibernate 6 tổ chức lại query engine với semantic query model và SQL AST. Query cũ dựa vào parse/type inference linh hoạt có thể cần sửa. Ưu tiên query rõ kiểu, explicit joins và parameter types chính xác.
+Hibernate 6 reorganized the query engine with a semantic query model and SQL AST. Legacy queries relying on lenient parsing/type inference may need updates. Prefer strongly typed queries, explicit joins, and precise parameter types.
 
-### 16.4. Type system và custom types
+### 16.4. Type System and Custom Types
 
-Các extension type APIs thay đổi đáng kể. Kiểm UserType, BasicType, JavaType, JdbcType, type contributors, binder/extractor và SQL type codes. Test round-trip và query binding; compile thành công chưa đủ.
+Type extension APIs changed significantly. Check `UserType`, `BasicType`, `JavaType`, `JdbcType`, type contributors, binders/extractors, and SQL type codes. Test round-trips and query binding; successful compilation is insufficient.
 
-### 16.5. Dialect và SQL generation
+### 16.5. Dialect and SQL Generation
 
-Dialect APIs thay đổi; built-in Dialects và SQL rendering có thể khác. Nếu có custom Dialect, function registration hoặc custom SQL type, review riêng. Không copy subclass cũ một cách máy móc.
+Dialect APIs changed; built-in Dialects and SQL rendering may differ. If you have a custom `Dialect`, function registration, or custom SQL type, review them separately. Do not mechanically copy old subclasses.
 
-### 16.6. SQL aliases và bind logging
+### 16.6. SQL Aliases and Bind Logging
 
-Alias/formatting có thể đổi. Điều chỉnh SQL snapshot tests nếu chúng so sánh chi tiết không ổn định. Kiểm logger categories và bind behavior theo version mới.
+Aliases/formatting may change. Adjust SQL snapshot tests if they compare unstable details. Check logger categories and bind behavior for the new version.
 
-## 17. Minor upgrades cũng có thể đổi behavior
+## 17. Minor Upgrades Can Also Change Behavior
 
-Không chỉ major upgrades mới có behavior changes. Một bug fix trong minor release có thể thay đổi:
+Not only major upgrades introduce behavioral changes. A bug fix in a minor release can alter:
 - Query edge-case handling.
-- SQL rendering cho một Dialect.
-- Locking hoặc pagination.
-- Type inference cho expression/function.
+- SQL rendering for a `Dialect`.
+- Locking or pagination.
+- Type inference for an expression/function.
 - Cache invalidation.
 - Parameter binding.
 - Schema tooling.
 
-Khi đọc release notes, tìm theo query pattern, DBMS/Dialect và issue IDs. Đừng bỏ qua các minor releases giữa current và target.
+When reading release notes, search by query pattern, DBMS/`Dialect`, and issue IDs. Do not skip minor releases between current and target.
 
-## 18. Quy trình nâng cấp có kiểm soát
+## 18. Controlled Upgrade Process
 
 ~~~mermaid
 flowchart TD
@@ -744,53 +744,53 @@ flowchart TD
     I --> J["Deploy gradually and monitor"]
 ~~~
 
-### 18.1. Chuẩn bị
+### 18.1. Preparation
 
-- Pin Hibernate, JPA, Spring Boot, JDK và JDBC driver versions.
-- Đọc migration guide và release notes liên quan.
-- Inventory queries, native SQL, functions và custom types.
-- Lưu baseline results/SQL/plans cho query quan trọng.
-- Chuẩn bị DB test giống production.
+- Pin Hibernate, JPA, Spring Boot, JDK, and JDBC driver versions.
+- Read relevant migration guides and release notes.
+- Inventory queries, native SQL, functions, and custom types.
+- Save baseline results/SQL/plans for critical queries.
+- Prepare a production-like test DB.
 
-### 18.2. API migration
+### 18.2. API Migration
 
-- Cập nhật Jakarta namespace nếu target yêu cầu.
-- Sửa Query APIs bị thay đổi.
-- Chuyển custom types và Dialect extensions.
-- Kiểm framework BOM để tránh trộn Hibernate versions.
-- Không nâng nhiều dependencies độc lập nếu chưa biết compatibility matrix.
+- Update the Jakarta namespace if required by the target.
+- Fix changed Query APIs.
+- Migrate custom types and `Dialect` extensions.
+- Check framework BOM to avoid mixing Hibernate versions.
+- Do not upgrade multiple dependencies independently without knowing the compatibility matrix.
 
-### 18.3. Query correctness
+### 18.3. Query Correctness
 
-Với mỗi query trọng yếu:
-1. Parse/execute trên target Hibernate.
-2. Xác nhận result type.
-3. Xác nhận parameters và null handling.
-4. Kiểm joins, subqueries và functions.
-5. Kiểm tenant/security predicates.
-6. Kiểm affected rows cho mutations.
-7. Kiểm persistence context và cache.
-8. Verify trên DBMS thật.
+For each critical query:
+1. Parse/execute on target Hibernate.
+2. Verify result type.
+3. Verify parameters and null handling.
+4. Check joins, subqueries, and functions.
+5. Check tenant/security predicates.
+6. Check affected rows for mutations.
+7. Check persistence context and cache.
+8. Verify on a real DBMS.
 
-### 18.4. SQL/performance
+### 18.4. SQL/Performance
 
-- Capture SQL và bind types.
-- So sánh execution plans.
-- Kiểm index usage và row counts.
-- Kiểm pagination/fetch behavior.
-- Kiểm locking/transaction duration.
-- Chạy workload với cardinality gần production.
-- Ghi query regression và phương án rollback.
+- Capture SQL and bind types.
+- Compare execution plans.
+- Check index usage and row counts.
+- Check pagination/fetch behavior.
+- Check locking/transaction duration.
+- Run workloads at production-like cardinalities.
+- Document query regressions and rollback approaches.
 
 ### 18.5. Rollout
 
-Nếu hệ thống lớn, nâng cấp theo môi trường/canary. Theo dõi query latency, DB CPU, connection pool, error rates, deadlocks, timeouts và slow query logs. Có rollback plan phù hợp schema/data migrations; không giả định revert dependency là đủ nếu mapping/schema đã thay đổi.
+For large systems, upgrade by environment/canary. Monitor query latency, DB CPU, connection pools, error rates, deadlocks, timeouts, and slow query logs. Have a rollback plan compatible with schema/data migrations; do not assume reverting a dependency is enough if mappings/schemas changed.
 
-## 19. Viết test bền vững qua nâng cấp
+## 19. Writing Tests Resilient Across Upgrades
 
-Một test tốt kiểm contract ứng dụng cần, không khóa chặt implementation detail không ổn định.
+A good test verifies the contract the application needs, rather than locking onto unstable implementation details.
 
-### 19.1. Ưu tiên behavior assertions
+### 19.1. Prefer Behavior Assertions
 
 ~~~java
 assertEquals(expectedIds, actual.stream()
@@ -798,135 +798,135 @@ assertEquals(expectedIds, actual.stream()
         .toList());
 ~~~
 
-SQL snapshot test có thể hữu ích cho query critical, nhưng nên normalize alias/whitespace và tách assertion semantics khỏi formatting.
+SQL snapshot tests can be useful for critical queries, but normalize aliases/whitespace and separate semantic assertions from formatting.
 
-### 19.2. Assert result types rõ
+### 19.2. Assert Result Types Clearly
 
 ~~~java
 BigDecimal total = query.getSingleResult();
 assertEquals(new BigDecimal("125.50"), total);
 ~~~
 
-Tránh chuyển monetary values sang double nếu domain yêu cầu decimal precision. Định nghĩa scale/rounding policy rõ.
+Avoid converting monetary values to `double` if the domain requires decimal precision. Define scale/rounding policy clearly.
 
-### 19.3. Kiểm NULL và empty results
+### 19.3. Check NULL and Empty Results
 
-Một query có thể trả empty list, NULL aggregate hoặc NoResultException tùy API/method. Test riêng để không biến behavior khác nhau thành bug ở service layer.
+A query can return an empty list, a `NULL` aggregate, or `NoResultException` depending on the API/method. Test separately so differing behaviors do not become service-layer bugs.
 
-### 19.4. Test mọi DBMS được hỗ trợ
+### 19.4. Test Every Supported DBMS
 
-Nếu ứng dụng chạy PostgreSQL và Oracle, không test một Dialect rồi suy ra Dialect kia. Native SQL, function rendering, pagination và type mapping cần integration tests riêng.
+If the application runs on PostgreSQL and Oracle, do not test one `Dialect` and extrapolate to the other. Native SQL, function rendering, pagination, and type mapping need separate integration tests.
 
-## 20. Checklist đọc release notes cho query/type/SQL
+## 20. Release-Notes Reading Checklist for Query/Type/SQL
 
-| Chủ đề | Câu hỏi |
+| Topic | Question |
 | --- | --- |
-| HQL grammar | Cú pháp đang dùng có đổi hoặc bị loại bỏ không? |
-| JPQL compliance | Strictness/setting có ảnh hưởng không? |
-| Semantic typing | So sánh, CASE, COALESCE, function expressions có đổi không? |
-| Result typing | Typed query, Tuple, DTO, aggregates có đổi không? |
-| Parameters | Null, enum, temporal, UUID, positional/named binding có đổi không? |
-| Custom functions | Function registry API/return type có đổi không? |
-| Custom types | UserType/JavaType/JdbcType/binder/extractor có đổi không? |
-| Dialect | Built-in/custom Dialect có API hoặc SQL behavior đổi không? |
-| SQL generation | Joins, aliases, casts, quoting, pagination, locks có đổi không? |
-| Bulk mutation | Multi-table UPDATE/DELETE strategy có đổi không? |
-| Fetching | Fetch join, batch fetching, pagination có đổi không? |
-| Caching | L1/L2/query cache cleanup và query spaces có đổi không? |
-| Schema | DDL, sequence, identity, column types có đổi không? |
-| Diagnostics | Logger categories, exception types, SQL comments có đổi không? |
+| HQL grammar | Did any syntax in use change or get removed? |
+| JPQL compliance | Does strictness/setting affect anything? |
+| Semantic typing | Did comparisons, `CASE`, `COALESCE`, or function expressions change? |
+| Result typing | Did typed queries, `Tuple`, DTOs, or aggregates change? |
+| Parameters | Did null, enum, temporal, UUID, or positional/named binding change? |
+| Custom functions | Did the function registry API/return type change? |
+| Custom types | Did `UserType`/`JavaType`/`JdbcType`/binder/extractor change? |
+| Dialect | Did built-in/custom `Dialect` APIs or SQL behavior change? |
+| SQL generation | Did joins, aliases, casts, quoting, pagination, or locks change? |
+| Bulk mutation | Did multi-table `UPDATE`/`DELETE` strategies change? |
+| Fetching | Did fetch joins, batch fetching, or pagination change? |
+| Caching | Did L1/L2/query cache cleanup and query spaces change? |
+| Schema | Did DDL, sequences, identity, or column types change? |
+| Diagnostics | Did logger categories, exception types, or SQL comments change? |
 
-## 21. Lỗi thường gặp khi nâng cấp
+## 21. Common Errors When Upgrading
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 | --- | --- | --- |
-| HQL cũ parse fail | Grammar/semantic checking đổi | Đọc migration guide, viết query rõ hơn |
-| DTO projection cast fail | Constructor/selection type mismatch | Typed DTO/Tuple và test |
-| Null parameter binding fail | Không suy ra type | Khai báo type hoặc sửa predicate |
-| Enum query không match | Mapping/binding không thống nhất | Bind enum đúng Java type, kiểm column |
-| UUID native query lỗi | JDBC type/storage khác | Kiểm schema, driver và type mapping |
-| Date range lệch | Temporal type/timezone/precision | Xác định Java/DB timezone contract |
-| Function không chạy | Function registry/return type đổi | Đăng ký theo API target và test Dialect |
-| SQL syntax error | Dialect rendering/custom Dialect cũ | Kiểm SQL sinh ra và Dialect |
-| Query chậm hơn | Plan, parameter type, join hoặc index đổi | EXPLAIN trên dữ liệu gần production |
-| Pagination sai | Collection fetch join | Tách ID page và fetch graph |
-| Bulk DML sai rows | Mutation/tenant/version assumptions | Kiểm affected count và SQL |
-| Native mapping sai | JDBC type/result extraction | Kiểm scalar/entity mapping |
-| SQL snapshot tests fail | Alias/formatting đổi | Assert behavior, normalize SQL |
-| Custom type compile fail | Type SPI đổi | Port theo JavaType/JdbcType/UserType docs |
+| Old HQL fails to parse | Grammar/semantic checking changed | Read migration guide, write clearer queries |
+| DTO projection cast fails | Constructor/selection type mismatch | Typed DTO/`Tuple` and tests |
+| Null parameter binding fails | Type could not be inferred | Declare type or refine predicate |
+| Enum query does not match | Inconsistent mapping/binding | Bind enum with right Java type, check column |
+| UUID native query error | Different JDBC type/storage | Check schema, driver, and type mapping |
+| Date range shifted | Temporal type/timezone/precision | Clarify Java/DB timezone contract |
+| Function fails to run | Function registry/return type changed | Register per target API and test `Dialect` |
+| SQL syntax error | Dialect rendering/old custom `Dialect` | Inspect generated SQL and `Dialect` |
+| Query slower | Plan, parameter type, join, or index changed | `EXPLAIN` on production-like data |
+| Wrong pagination | Collection fetch join | Split ID page and fetch graph |
+| Bulk DML hits wrong rows | Mutation/tenant/version assumptions | Check affected count and SQL |
+| Native mapping wrong | JDBC type/result extraction | Check scalar/entity mapping |
+| SQL snapshot tests fail | Aliases/formatting changed | Assert behavior, normalize SQL |
+| Custom type fails to compile | Type SPI changed | Port per `JavaType`/`JdbcType`/`UserType` docs |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — Query inventory
+### Exercise 1 — Query Inventory
 
-Ứng dụng có 150 repository methods, 20 native queries, 5 custom functions và 3 custom UserTypes. Hãy lập thứ tự ưu tiên review trước major upgrade.
+An application has 150 repository methods, 20 native queries, 5 custom functions, and 3 custom `UserType`s. Establish a review priority order before a major upgrade.
 
-### Bài 2 — Typed query
+### Exercise 2 — Typed Query
 
-Một query chọn id và status nhưng code cast từ Object. Hãy sửa thành DTO projection hoặc Tuple và nêu assertions.
+A query selects `id` and `status`, yet the code casts from `Object`. Refactor it to a DTO projection or `Tuple` and state the assertions.
 
-### Bài 3 — Parameter inference
+### Exercise 3 — Parameter Inference
 
-Native query bind null vào parameter trong predicate. Vì sao type có thể mơ hồ? Nêu hai cách xử lý.
+A native query binds `null` to a parameter in a predicate. Why might the type be ambiguous? Give two ways to handle it.
 
-### Bài 4 — Temporal mapping
+### Exercise 4 — Temporal Mapping
 
-Query lọc createdAt lệch một giờ sau upgrade. Những Java types, timezone settings, JDBC types và DB column definitions nào cần kiểm tra?
+A query filtering `createdAt` is shifted by one hour after upgrading. Which Java types, timezone settings, JDBC types, and DB column definitions should you inspect?
 
-### Bài 5 — Function registration
+### Exercise 5 — Function Registration
 
-Ứng dụng có custom HQL function trả BigDecimal. Hãy liệt kê function descriptor cần khai báo và tests trên từng Dialect.
+An application has a custom HQL function returning `BigDecimal`. List the function descriptor metadata to declare and tests on each `Dialect`.
 
-### Bài 6 — Implicit join
+### Exercise 6 — Implicit Join
 
-Một HQL path đi qua association optional. Vì sao SQL join semantics ảnh hưởng kết quả? Viết lại bằng LEFT JOIN nếu cần giữ root rows.
+An HQL path traverses an optional association. Why does SQL join semantics affect results? Rewrite using `LEFT JOIN` if root rows must be kept.
 
-### Bài 7 — Fetch join pagination
+### Exercise 7 — Fetch Join Pagination
 
-Query fetch collection rồi setMaxResults. Vì sao cần kiểm SQL row count và pagination strategy? Nêu cách tách ID page và fetch query.
+A query fetches a collection and calls `setMaxResults`. Why must you check SQL row counts and pagination strategy? Describe how to split the ID page and fetch query.
 
-### Bài 8 — SQL aliases
+### Exercise 8 — SQL Aliases
 
-Sau upgrade, SQL snapshot fail vì alias khác nhưng result giống. Khi nào nên cập nhật snapshot, khi nào nên test behavior?
+After upgrading, SQL snapshots fail because aliases changed while results stayed identical. When should you update snapshots, and when should you test behavior?
 
-### Bài 9 — Custom UserType
+### Exercise 9 — Custom UserType
 
-Custom type compile nhưng dữ liệu load lại khác giá trị persist. Hãy kiểm binder, extractor, mutability, null handling và JDBC type.
+A custom type compiles, yet reloaded data differs from the persisted value. Check binder, extractor, mutability, null handling, and JDBC type.
 
-### Bài 10 — Dialect
+### Exercise 10 — Dialect
 
-Ứng dụng subclass Dialect cũ để render pagination và function. Vì sao không nên chỉ sửa compile errors? Nêu tests trên DBMS thật.
+An application subclasses an old `Dialect` to render pagination and functions. Why should you not merely fix compile errors? List tests on a real DBMS.
 
-### Bài 11 — Bulk mutation
+### Exercise 11 — Bulk Mutation
 
-Bulk UPDATE thay đổi entity có @Version và Envers. Vì sao compile/execute thành công không chứng minh versioning/audit semantics còn đúng?
+A bulk `UPDATE` modifies entities with `@Version` and Envers. Why does compiling/executing successfully not prove versioning/audit semantics remain valid?
 
-### Bài 12 — Query plan regression
+### Exercise 12 — Query Plan Regression
 
-SQL sau upgrade gần giống cũ nhưng chậm hơn 10 lần. Những yếu tố parameter type, statistics, indexes, join plan và bind values nào cần thu thập?
+Post-upgrade SQL looks nearly identical to the old SQL yet runs 10x slower. Which parameter types, statistics, indexes, join plans, and bind values should you collect?
 
-### Bài 13 — Native SQL compatibility
+### Exercise 13 — Native SQL Compatibility
 
-Native query hardcode table/column names. Naming strategy hoặc schema migration thay đổi. Hãy đề xuất cách quản lý query và integration tests.
+A native query hardcodes table/column names. The naming strategy or schema migration changed. Propose how to manage queries and integration tests.
 
-### Bài 14 — Multi-DBMS
+### Exercise 14 — Multi-DBMS
 
-Ứng dụng hỗ trợ PostgreSQL và Oracle, dùng functions, pagination và UUID. Hãy thiết kế test matrix theo Hibernate Dialect và JDBC driver.
+An application supports PostgreSQL and Oracle, using functions, pagination, and UUIDs. Design a test matrix by Hibernate `Dialect` and JDBC driver.
 
-### Bài 15 — Rollout
+### Exercise 15 — Rollout
 
-Xây dựng kế hoạch canary upgrade với query metrics, SQL errors, deadlocks, connection pool, rollback và schema compatibility.
+Build a canary upgrade plan covering query metrics, SQL errors, deadlocks, connection pool, rollback, and schema compatibility.
 
-**Gợi ý:** (1) ưu tiên native/custom types/functions/bulk/fetch joins; (2) DTO/Tuple typed; (3) explicit type hoặc predicate rõ; (4) Instant/LocalDateTime/timezone/precision; (5) arguments, rendering, return type; (6) optional association semantics; (7) page IDs trước; (8) không khóa alias không ổn định; (9) bind/extract round-trip; (10) Dialect SPI và SQL behavior; (11) bulk bypass per-entity lifecycle; (12) execution plan và parameter types; (13) inventory native SQL; (14) test từng DBMS; (15) rollout theo môi trường và monitor.
+**Hints:** (1) prioritize native/custom types/functions/bulk/fetch joins; (2) typed DTO/`Tuple`; (3) explicit type or explicit predicate; (4) `Instant`/`LocalDateTime`/timezone/precision; (5) arguments, rendering, return type; (6) optional association semantics; (7) page IDs first; (8) do not lock unstable aliases; (9) bind/extract round-trip; (10) `Dialect` SPI and SQL behavior; (11) bulk bypasses per-entity lifecycle; (12) execution plan and parameter types; (13) native SQL inventory; (14) test each DBMS; (15) staged rollout and monitoring.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Hibernate ORM 6.6 Migration Guide](https://docs.hibernate.org/orm/6.6/migration-guide/): thay đổi khi chuyển sang Hibernate 6.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Query Language, basic types, custom types, fetching, caching và Dialects.
-- [Hibernate Query Language Reference](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): grammar, expressions, joins, functions, subqueries và mutations.
-- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): query APIs, type system, Dialect và extension points.
-- [Jakarta Persistence Specifications](https://jakarta.ee/specifications/persistence/): JPQL, Criteria, typed queries, parameter binding và result semantics.
-- [Spring Boot Reference — Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): dependency management và persistence integration.
-- [PostgreSQL EXPLAIN Documentation](https://www.postgresql.org/docs/current/using-explain.html): đọc query plan trên PostgreSQL.
+- [Hibernate ORM 6.6 Migration Guide](https://docs.hibernate.org/orm/6.6/migration-guide/): changes when migrating to Hibernate 6.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Query Language, basic types, custom types, fetching, caching, and Dialects.
+- [Hibernate Query Language Reference](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): grammar, expressions, joins, functions, subqueries, and mutations.
+- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): query APIs, type system, `Dialect`, and extension points.
+- [Jakarta Persistence Specifications](https://jakarta.ee/specifications/persistence/): JPQL, Criteria, typed queries, parameter binding, and result semantics.
+- [Spring Boot Reference — Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): dependency management and persistence integration.
+- [PostgreSQL EXPLAIN Documentation](https://www.postgresql.org/docs/current/using-explain.html): reading query plans on PostgreSQL.
 
-**Kết luận:** trước khi nâng Hibernate, hãy đọc migration guide và release notes theo đúng version, inventory HQL/JPQL/Criteria/native queries, custom functions, custom types và Dialect extensions. Kiểm tra query grammar, semantic typing, result types, parameter binding và Java/JDBC/database mappings; sau đó so sánh SQL sinh ra và execution plans trên DBMS thật. Một query compile không chứng minh result mapping, tenant scope, locking, bulk semantics hay performance vẫn đúng. Ưu tiên typed queries, explicit joins, parameter types rõ ràng và integration tests cho các query quan trọng. Chỉ tiếp tục rollout khi correctness lẫn performance contract đều được xác nhận.
+**Conclusion:** before upgrading Hibernate, read the migration guide and release notes for your exact version, inventory HQL/JPQL/Criteria/native queries, custom functions, custom types, and `Dialect` extensions. Verify query grammar, semantic typing, result types, parameter binding, and Java/JDBC/database mappings; then compare generated SQL and execution plans on a real DBMS. A compiling query does not prove result mapping, tenant scope, locking, bulk semantics, or performance remain intact. Prefer typed queries, explicit joins, explicit parameter types, and integration tests for critical queries. Proceed with rollout only after both correctness and performance contracts are confirmed.

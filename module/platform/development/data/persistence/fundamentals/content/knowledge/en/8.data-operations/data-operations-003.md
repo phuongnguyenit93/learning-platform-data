@@ -1,18 +1,18 @@
-# Cập nhật một phần hoặc thay thế toàn bộ bản ghi
+# Partial Update vs. Full Record Replacement
 
-Một người dùng mở trang chỉnh sửa hồ sơ khách hàng. Ban đầu hồ sơ có tên hiển thị, email, số điện thoại và tùy chọn giao diện. Người dùng chỉ thay đổi số điện thoại. Ứng dụng nên gửi và lưu **riêng trường vừa đổi**, hay gửi **toàn bộ hồ sơ sau khi chỉnh sửa**?
+A user opens the customer profile edit page. Initially, the profile has a display name, email, phone number, and UI preferences. The user changes only the phone number. Should the application send and save **only the changed field**, or send **the entire edited profile**?
 
-Hai cách đều có thể đúng, nhưng chúng mang ngữ nghĩa khác nhau:
+Both approaches can be valid, but they carry different semantics:
 
-- **Cập nhật một phần (partial update):** chỉ những trường hoặc thao tác được chỉ định mới thay đổi; các trường không được nhắc tới giữ nguyên theo hợp đồng API và cơ chế lưu trữ.
-- **Thay thế toàn bộ bản ghi (full replacement):** nội dung mới được xem là trạng thái thay thế của phần dữ liệu mà người gửi có quyền sở hữu. Trường bị bỏ qua phải có quy tắc xử lý rõ: bị loại bỏ, lấy mặc định, hoặc bị từ chối vì thiếu.
-- **Lệnh nghiệp vụ (domain command):** một yêu cầu như “đặt thêm 2 vé” hoặc “trừ 1 đơn vị tồn kho” diễn tả phép biến đổi có điều kiện. Nó không nên bị đánh đồng với việc gán trực tiếp một số lượng mới từ client.
+- **Partial update:** only the specified fields or operations change; unmentioned fields remain untouched according to the API contract and storage mechanism.
+- **Full record replacement:** the new content is treated as the replacement state for the portion of data the sender owns. Omitted fields must follow an explicit rule: removed, defaulted, or rejected as missing.
+- **Domain command:** a request such as "reserve 2 more tickets" or "decrement inventory by 1" expresses a conditional transformation. It should not be equated with directly assigning a new quantity from the client.
 
-Bài học nằm trong chương **Thao tác dữ liệu** thuộc mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là thiết kế cập nhật dữ liệu bền vững cho Java, từ hợp đồng API, lược đồ và truy vấn, tới transaction, kiểm soát đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+This lesson is in the **Data Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The focus is designing durable data updates in Java, spanning API contracts, schemas and queries, transactions, concurrency control, connection errors, schema evolution, security, backups, and performance.
 
-## 1. Hình dung sự khác nhau qua một bản ghi
+## 1. Visualizing the difference with a record
 
-Giả sử trạng thái hiện tại:
+Suppose the current state is:
 
 ~~~json
 {
@@ -28,9 +28,9 @@ Giả sử trạng thái hiện tại:
 }
 ~~~
 
-Người dùng chỉ muốn xóa số điện thoại.
+The user only wants to delete the phone number.
 
-**Cập nhật một phần**, theo một hợp đồng mà giá trị null nghĩa là xóa trường:
+**Partial update**, under a contract where `null` means clear the field:
 
 ~~~json
 {
@@ -38,9 +38,9 @@ Người dùng chỉ muốn xóa số điện thoại.
 }
 ~~~
 
-Kết quả mong muốn: **displayName**, **email**, **settings** giữ nguyên; **phone** bị xóa hoặc chuyển về trạng thái null; **version** tăng theo quy tắc kiểm soát đồng thời.
+Expected result: **displayName**, **email**, and **settings** stay unchanged; **phone** is cleared or set to null; **version** increments per concurrency-control rules.
 
-**Thay thế toàn bộ phần hồ sơ có thể chỉnh sửa**, khi API yêu cầu cung cấp đủ mọi trường:
+**Full replacement of the editable profile portion**, when the API requires all editable fields:
 
 ~~~json
 {
@@ -54,27 +54,27 @@ Kết quả mong muốn: **displayName**, **email**, **settings** giữ nguyên;
 }
 ~~~
 
-Kết quả có thể tương tự, nhưng rủi ro khác nhau. Nếu client lưu một bản hồ sơ cũ và gửi lại toàn bộ, những thay đổi do phiên làm việc khác thực hiện có thể bị ghi đè nếu không có cơ chế kiểm soát phiên bản.
+The outcome may look similar, but the risks differ. If a client holds a stale profile copy and sends the whole object, changes made by another session can be overwritten unless version checking is enforced.
 
-### Bảng so sánh nhanh
+### Quick comparison table
 
-| Tiêu chí | Cập nhật một phần | Thay thế toàn bộ |
+| Criterion | Partial update | Full replacement |
 |---|---|---|
-| Dữ liệu đầu vào | Những trường thay đổi hoặc danh sách thao tác | Trạng thái đầy đủ của phần được phép thay thế |
-| Trường vắng mặt | Thường giữ nguyên | Phải được định nghĩa: bỏ/xóa, mặc định hoặc báo thiếu |
-| Cập nhật trường độc lập | Phù hợp, giảm nhu cầu truyền lại dữ liệu cũ | Dễ ghi đè thay đổi từ bản sao cũ |
-| Kiểm tra hợp lệ | Kiểm tra field được sửa và bất biến của trạng thái cuối | Kiểm tra toàn bộ trạng thái thay thế |
-| Tranh chấp đồng thời | Vẫn có thể lost update, nhất là khi cùng sửa một field | Nguy cơ ghi đè nhiều field nếu thiếu điều kiện phiên bản |
-| Payload | Thường nhỏ hơn | Thường lớn hơn |
-| Truy cập DB | Có thể UPDATE một số cột hoặc phép thay đổi tại server | Có thể UPDATE tất cả cột được sở hữu hoặc replace document |
-| Tiến hóa schema | Ít yêu cầu client cũ biết trường mới hơn | Client cũ có thể làm mất trường mới khi gửi bản thay thế cũ |
-| Bất biến nghiệp vụ | Vẫn cần kiểm tra dữ liệu cuối cùng | Vẫn cần kiểm tra dữ liệu cuối cùng |
+| Input data | Changed fields or a list of operations | Full state of the replaceable portion |
+| Omitted fields | Usually preserved | Must be defined: cleared/removed, defaulted, or rejected as missing |
+| Independent field updates | Suitable; avoids resending unchanged data | Easy to overwrite changes from a stale copy |
+| Validation | Validates modified fields and final-state invariants | Validates the entire replacement state |
+| Concurrent contention | Lost updates are still possible, especially on the same field | High risk of overwriting multiple fields without version checks |
+| Payload | Usually smaller | Usually larger |
+| DB access | May UPDATE specific columns or apply server-side transforms | May UPDATE all owned columns or replace the document |
+| Schema evolution | Less need for older clients to know newer fields | Older clients may drop newer fields when sending old full copies |
+| Business invariants | Final state must still be validated | Final state must still be validated |
 
-**Điểm cốt lõi:** “Cập nhật một phần” là ngữ nghĩa dữ liệu được phép thay đổi. Nó **không bảo đảm** rằng DB chỉ ghi vài byte trên đĩa. Ví dụ PostgreSQL dùng MVCC và thường tạo phiên bản hàng mới khi UPDATE, kể cả khi chỉ sửa một cột.
+**Core point:** "Partial update" is a semantic contract over which data is allowed to change. It **does not guarantee** the DB writes only a few bytes on disk. For instance, PostgreSQL uses MVCC and typically creates a new row version on `UPDATE`, even when modifying a single column.
 
-## 2. Phân biệt trường không có, null và giá trị rỗng
+## 2. Distinguishing omitted fields, null, and empty values
 
-Đây là nguồn lỗi phổ biến nhất khi thiết kế PATCH:
+This is the most common source of bugs when designing PATCH:
 
 ~~~json
 {}
@@ -88,67 +88,67 @@ Kết quả có thể tương tự, nhưng rủi ro khác nhau. Nếu client lư
 {"phone": ""}
 ~~~
 
-Ba payload có thể mang ba ý nghĩa khác nhau:
+The three payloads can carry three distinct meanings:
 
-1. **Không có phone:** không đề nghị thay đổi số điện thoại.
-2. **phone = null:** yêu cầu xóa/đặt trạng thái không có số điện thoại, nếu contract cho phép.
-3. **phone = chuỗi rỗng:** cung cấp giá trị rỗng; ứng dụng có thể từ chối, giữ nguyên chuỗi rỗng hoặc chuẩn hóa thành null theo chính sách công khai.
+1. **Phone omitted:** no change requested for the phone number.
+2. **phone = null:** request to delete/clear the phone number, if permitted by the contract.
+3. **phone = empty string:** an empty string value was supplied; the application may reject it, store the empty string, or normalize it to null according to published policy.
 
-Không thể dùng phép kiểm tra đơn giản “giá trị khác null thì cập nhật” để phân biệt trường vắng mặt và trường hiện diện với giá trị null. Tương tự, giá trị **false**, **0** và mảng rỗng **[]** có thể là giá trị hợp lệ cần lưu, không phải tín hiệu “không thay đổi”.
+You cannot use a naive "update if value is non-null" check to distinguish an omitted field from a field present with `null`. Likewise, **false**, **0**, and empty array **[]** can be valid values to persist, not signals meaning "no change."
 
-### Ví dụ thay đổi danh sách
+### Example of modifying a list
 
-Với **settings.languages = ["vi", "en"]**, cập nhật:
+With **settings.languages = ["vi", "en"]**, an update:
 
 ~~~json
 {"settings": {"languages": []}}
 ~~~
 
-có thể có nghĩa “xóa hết các ngôn ngữ đã chọn” hoặc “thay thế riêng mảng languages bằng mảng rỗng”, tùy kiểu patch. Nó không có nghĩa “bỏ qua vì mảng không có phần tử”.
+can mean "clear all selected languages" or "replace the languages array with an empty array," depending on the patch format. It does not mean "ignore because the array has no elements."
 
-Một hợp đồng PATCH tốt luôn nêu rõ cách diễn giải **vắng mặt / null / rỗng** và cách cập nhật object lồng nhau hoặc mảng. Nếu cần phân biệt **đặt JSON null** với **xóa thuộc tính**, kiểu patch phải hỗ trợ hai thao tác riêng.
+A good PATCH contract always specifies how **absent / null / empty** are interpreted and how nested objects or arrays are updated. If you must distinguish **setting JSON null** from **removing a property**, the patch format must support two distinct operations.
 
-## 3. Ngữ nghĩa HTTP: PUT và PATCH
+## 3. HTTP semantics: PUT and PATCH
 
-HTTP cung cấp các phương thức có ý nghĩa phổ biến:
+HTTP defines methods with standard semantics:
 
-- **PUT:** yêu cầu tạo hoặc thay thế trạng thái của resource đích theo representation được gửi, trong phạm vi hợp đồng mà server công bố. Nó thường phù hợp khi client gửi **toàn bộ trạng thái có thể chỉnh sửa**.
-- **PATCH:** gửi một tập hướng dẫn thay đổi đối với resource. Cách diễn giải phụ thuộc **Content-Type** của tài liệu patch.
-- **POST:** thường dùng tạo tài nguyên hoặc thực hiện lệnh nghiệp vụ có ngữ nghĩa riêng. Không phải mọi phép tăng/giảm số lượng nên được biến thành PUT/PATCH một trường số.
+- **PUT:** requests creating or replacing the target resource's state with the sent representation, within the contract published by the server. It fits well when the client sends **the full editable state**.
+- **PATCH:** sends a set of change instructions for a resource. Interpretation depends on the patch document's **Content-Type**.
+- **POST:** commonly used to create resources or execute domain commands with custom semantics. Not every numeric increment/decrement should be turned into a PUT/PATCH of a number field.
 
-**Không có quy tắc rằng cứ PATCH là an toàn với race condition và cứ PUT là nguy hiểm.** Mỗi request vẫn cần điều kiện phiên bản, transaction và validation khi nghiệp vụ yêu cầu.
+**There is no rule that PATCH is automatically race-safe and PUT is dangerous.** Every request still needs version checks, transactions, and validation when required by business rules.
 
 ### Idempotency
 
-Một phương thức được xem là **idempotent** khi gửi cùng yêu cầu nhiều lần có **hiệu ứng mong muốn lên trạng thái tài nguyên tương đương** với gửi một lần. PUT được định nghĩa có tính idempotent ở mức ngữ nghĩa HTTP; PATCH có thể idempotent hoặc không, tùy thao tác.
+A method is considered **idempotent** when sending the same request multiple times has **an equivalent intended effect on resource state** as sending it once. PUT is defined as idempotent at the HTTP semantics level; PATCH may or may not be idempotent depending on the operation.
 
 ~~~text
 PUT /profiles/C88
-Body: trạng thái hồ sơ đã chỉnh sửa
-=> Gửi lại cùng representation thường vẫn nhằm cùng trạng thái.
+Body: edited profile state
+=> Resending the same representation still targets the same state.
 
 PATCH /profiles/C88
-Body: đặt phone = "090..."
-=> Gửi lại có thể vẫn tạo cùng giá trị phone.
+Body: set phone = "090..."
+=> Resending may still produce the same phone value.
 
 PATCH /counters/A
-Body: tăng 1
-=> Gửi hai lần sẽ tăng 2 nếu không có chống lặp.
+Body: increment by 1
+=> Sending twice increments by 2 without deduplication.
 ~~~
 
-Một lần cập nhật có thể vẫn làm thay đổi metadata như thời điểm sửa hoặc phiên bản nội bộ; khi thiết kế retry, cần xét hiệu ứng thực tế của service. **Idempotent về giá trị cuối** không có nghĩa mọi request được gửi lại đều thành công: nếu dùng điều kiện phiên bản, lần gửi lại có thể nhận lỗi do phiên bản cũ.
+An update can still change metadata such as modification timestamps or internal versions; when designing retries, consider the service's actual effects. **Idempotency of final value** does not mean every retry succeeds: when using version checks, a retry can fail due to a stale version.
 
-### Không đồng nhất HTTP verb với lệnh SQL
+### Do not equate HTTP verbs with SQL statements
 
-Một API PUT có thể dùng câu SQL UPDATE để thực hiện thay thế logic; API PATCH cũng có thể phải đọc bản ghi, kiểm tra và ghi lại nhiều cột trong một transaction. Tên HTTP method không quy định cấu trúc vật lý của DB.
+A PUT API might run a SQL `UPDATE` to perform a logical replacement; a PATCH API might need to read the record, validate it, and write multiple columns inside a transaction. The HTTP method name does not dictate physical DB structure.
 
-## 4. Hai định dạng PATCH thường gặp
+## 4. Two common PATCH formats
 
 ### JSON Merge Patch
 
-Theo ngữ nghĩa **application/merge-patch+json**, một object patch cập nhật các thuộc tính được nhắc tới; thuộc tính **null** thường có ý nghĩa *xóa thuộc tính*; các thuộc tính vắng mặt giữ nguyên. Một object lồng nhau được xử lý đệ quy theo quy tắc merge; **mảng được thay như một giá trị**, không tự ghép từng phần tử.
+Under **application/merge-patch+json** semantics, a patch object updates the mentioned properties; a **null** property normally means *delete the property*; omitted properties remain unchanged. Nested objects are processed recursively under merge rules; **arrays are replaced as a single value**, not merged element-by-element.
 
-Trạng thái:
+State:
 
 ~~~json
 {
@@ -167,7 +167,7 @@ Merge patch:
 }
 ~~~
 
-Kết quả logic:
+Logical result:
 
 ~~~json
 {
@@ -176,11 +176,11 @@ Kết quả logic:
 }
 ~~~
 
-Nếu cần lưu một thuộc tính JSON có giá trị **null** thật sự và phân biệt nó với thuộc tính không tồn tại, JSON Merge Patch không phù hợp trực tiếp cho trường hợp đó vì null mang ý nghĩa xóa. Cần chọn định dạng patch khác hoặc quy ước API khác được định nghĩa rõ.
+If you need to store an actual JSON **null** property and distinguish it from a nonexistent property, JSON Merge Patch is not directly suitable because `null` means removal. Choose a different patch format or a clearly defined API convention.
 
 ### JSON Patch
 
-Theo **application/json-patch+json**, request chứa danh sách thao tác có thứ tự, ví dụ **add**, **remove**, **replace**, **move**, **copy**, **test**.
+Under **application/json-patch+json**, the request contains an ordered list of operations such as **add**, **remove**, **replace**, **move**, **copy**, and **test**.
 
 ~~~json
 [
@@ -190,27 +190,27 @@ Theo **application/json-patch+json**, request chứa danh sách thao tác có th
 ]
 ~~~
 
-**test** có thể kiểm tra điều kiện trước khi đổi; **remove** diễn đạt xóa một cách tường minh. Đường dẫn theo **JSON Pointer**; khi chứa ký tự đặc biệt phải được escape theo quy tắc của định dạng (ví dụ dấu **~** và **/**). Mọi thao tác phải tuân theo thứ tự; nếu một thao tác lỗi, hệ thống cần xử lý sao cho không để resource bị áp dụng dở dang trái với hợp đồng. Khi persistence ở nhiều bản ghi hoặc dịch vụ, phải tự tổ chức transaction hoặc cơ chế nhất quán thích hợp.
+**test** checks a precondition before modifying; **remove** expresses deletion explicitly. Paths follow **JSON Pointer**; special characters must be escaped per the specification (e.g., **~** and **/**). All operations run in order; if one fails, the system must prevent leaving the resource partially applied in violation of the contract. When persistence spans multiple records or services, you must organize appropriate transactions or consistency mechanisms.
 
-JSON Patch có thể thay phần tử mảng theo vị trí, nhưng vị trí có thể thay đổi giữa hai lần đọc. Nếu dựa vào index mảng, cần kiểm tra phiên bản hoặc điều kiện trước khi cập nhật để tránh sửa nhầm phần tử.
+JSON Patch can replace array elements by index, though positions can change between reads. If relying on array indexes, check versions or preconditions before updating to avoid editing the wrong element.
 
-**Ví dụ không phải JSON Patch:** request tự chế như **{"increment": 1}** có thể là một API domain command hợp lệ, nhưng không được gọi là JSON Patch tiêu chuẩn chỉ vì sử dụng HTTP PATCH.
+**Non-JSON-Patch example:** a custom request like **{"increment": 1}** can be a valid domain command API, but it should not be called standard JSON Patch merely because it uses HTTP PATCH.
 
-## 5. Xác định phạm vi “toàn bộ” của replacement
+## 5. Defining the "full" scope of a replacement
 
-Một câu hỏi khó: **thay thế toàn bộ bản ghi là toàn bộ phần nào?** Trong DB một bản ghi có thể gồm:
+A hard question: **full record replacement replaces the full what?** In the DB, a record may contain:
 
-- **ID, tenant ID**: định danh và phạm vi bảo mật.
-- **created_at, created_by**: metadata được server quản lý.
-- **version, updated_at**: metadata kiểm soát đồng thời.
-- **display_name, phone, settings**: phần client có thể chỉnh sửa.
-- **status, credit_limit**: trường chỉ lệnh nghiệp vụ hoặc người có quyền đặc biệt mới được đổi.
+- **ID, tenant ID**: identity and security scope.
+- **created_at, created_by**: server-managed metadata.
+- **version, updated_at**: concurrency-control metadata.
+- **display_name, phone, settings**: fields editable by the client.
+- **status, credit_limit**: fields mutable only by domain commands or privileged actors.
 
-Không nên cho một request PUT của người dùng thay thế tùy ý **id**, **tenant_id**, **created_at** hay các trường mà họ không có quyền sửa. Một hợp đồng thường xác định “representation đầy đủ của **phần hồ sơ người dùng có quyền chỉnh sửa**” rồi để server bảo tồn các trường thuộc trách nhiệm của server.
+A user's PUT request should not arbitrarily replace **id**, **tenant_id**, **created_at**, or fields they lack permission to edit. Contracts typically define "a complete representation of **the user-editable portion of the profile**" while letting the server preserve server-owned fields.
 
-Nếu API nhận thiếu một trường bắt buộc trong phần được thay thế, nên **từ chối bằng lỗi validation** hoặc có quy tắc mặc định nhất quán; đừng âm thầm giữ một giá trị cũ nếu hợp đồng tuyên bố đây là thay thế toàn bộ.
+If the API receives a request missing a required field within the replaceable portion, it should **reject with a validation error** or apply a consistent default rule; do not silently preserve an old value if the contract declares full replacement.
 
-Ví dụ: biểu diễn PUT đầy đủ của phần hồ sơ:
+Example: full PUT representation of the profile portion:
 
 ~~~json
 {
@@ -221,11 +221,11 @@ Ví dụ: biểu diễn PUT đầy đủ của phần hồ sơ:
 }
 ~~~
 
-Không có **id**, **tenantId**, **version** bên trong payload vì chúng được quản lý qua đường dẫn, ngữ cảnh xác thực và điều kiện sửa (ví dụ If-Match). Đây là **một thiết kế hợp đồng**, không phải yêu cầu bắt buộc cho mọi API.
+**id**, **tenantId**, and **version** are absent from the payload because they are handled via the URL path, authentication context, and update preconditions (e.g., `If-Match`). This is **one contract design**, not a mandatory rule for all APIs.
 
-## 6. Cơ sở dữ liệu quan hệ: cập nhật cột cụ thể
+## 6. Relational databases: updating specific columns
 
-Giả sử hệ thống quản lý hồ sơ khách hàng theo tenant bằng PostgreSQL:
+Suppose a system manages customer profiles per tenant in PostgreSQL:
 
 ~~~sql
 CREATE TABLE customer_profiles (
@@ -245,9 +245,9 @@ CREATE TABLE customer_profiles (
 );
 ~~~
 
-Schema này bảo vệ ID, tenant, tên không rỗng, hình dạng cơ bản của settings và email duy nhất trong tenant. Việc email đã được chuẩn hóa, xác minh hay được cấp quyền sửa vẫn cần quy tắc ở ứng dụng và/hoặc constraint bổ sung.
+This schema protects ID, tenant, non-blank display name, basic settings shape, and email uniqueness within the tenant. Whether the email is normalized, verified, or authorized to change still requires application rules and/or additional constraints.
 
-### Cập nhật một trường
+### Updating a single field
 
 ~~~sql
 UPDATE customer_profiles
@@ -260,17 +260,17 @@ WHERE tenant_id = $1
 RETURNING version;
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **$1, $2** xác định bản ghi trong tenant đúng.
-- **$3** có thể là giá trị điện thoại mới hoặc SQL NULL nếu muốn xóa số điện thoại.
-- **$4** là phiên bản client đã đọc.
-- **RETURNING version** cung cấp phiên bản mới khi cập nhật thành công.
-- Không có hàng nào được trả về nghĩa là **bản ghi không tồn tại trong phạm vi đó hoặc phiên bản không còn khớp**; không nên tự khẳng định một nguyên nhân khi chưa kiểm tra.
+- **$1, $2** locate the record within the right tenant.
+- **$3** can be the new phone value or SQL NULL to clear the phone number.
+- **$4** is the version the client read.
+- **RETURNING version** provides the new version when the update succeeds.
+- Zero rows returned means **the record does not exist in that scope or the version no longer matches**; do not assert a single cause without checking.
 
-Ở PostgreSQL, UPDATE một cột thường vẫn tạo phiên bản hàng mới do MVCC và có thể ảnh hưởng đến chỉ mục/WAL tùy cách hệ thống thực thi. Lợi ích chính của câu lệnh này là **ngữ nghĩa chỉ thay phone** và giảm rủi ro ghi đè trường khác, không phải cam kết ghi vật lý đúng số byte của phone.
+In PostgreSQL, a single-column UPDATE still typically creates a new row version under MVCC and can affect indexes/WAL depending on execution details. Its primary benefit is **the semantics of changing only phone** and reducing the risk of overwriting other fields, not a promise to physically write only the bytes of `phone`.
 
-### Thay thế toàn bộ nhóm trường có thể chỉnh sửa
+### Replacing the entire editable group of fields
 
 ~~~sql
 UPDATE customer_profiles
@@ -286,11 +286,11 @@ WHERE tenant_id = $1
 RETURNING version;
 ~~~
 
-Ứng dụng phải tạo đủ **display_name**, **email**, **phone**, **settings** theo hợp đồng. Những trường server quản lý như **id**, **tenant_id**, **created_at** không bị thay thế. DB vẫn kiểm tra **CHECK**, **NOT NULL**, **UNIQUE**. Nếu email mới trùng, giao dịch ghi bị từ chối và bản ghi cũ không bị thay thế một phần do câu UPDATE này.
+The application must supply **display_name**, **email**, **phone**, and **settings** per the contract. Server-managed fields like **id**, **tenant_id**, and **created_at** are not replaced. The DB still checks **CHECK**, **NOT NULL**, and **UNIQUE**. If the new email collides, the write transaction is rejected and the old record is not partially replaced by this UPDATE.
 
-### JSONB lồng nhau: thay thuộc tính hay thay object?
+### Nested JSONB: replace a property or replace the object?
 
-Khi chỉ muốn đổi **settings.theme**, có thể dùng:
+When you only want to change **settings.theme**, you can use:
 
 ~~~sql
 UPDATE customer_profiles
@@ -301,9 +301,9 @@ WHERE tenant_id = $1 AND id = $2 AND version = $4
 RETURNING version;
 ~~~
 
-Câu lệnh chỉ thay thuộc tính **theme** ở cấp cao nhất của JSON object; các thuộc tính còn lại như **language** giữ nguyên. Với đường dẫn lồng sâu, **jsonb_set** không tự tạo mọi object cha còn thiếu: cần thiết kế xử lý khi cấu trúc trung gian không tồn tại.
+This statement modifies only the top-level **theme** property in the JSON object; remaining properties such as **language** stay intact. With deeply nested paths, **jsonb_set** does not automatically create missing parent objects: you must handle cases where intermediate structures do not exist.
 
-Nếu muốn loại thuộc tính thay vì gán một giá trị null:
+To remove a property instead of assigning a null value:
 
 ~~~sql
 UPDATE customer_profiles
@@ -314,21 +314,21 @@ WHERE tenant_id = $1 AND id = $2 AND version = $3
 RETURNING version;
 ~~~
 
-Toán tử **-** trong ví dụ dùng cho khóa ở cấp cao nhất của JSONB. **JSON null**, **SQL NULL** và **khóa JSON không tồn tại** là ba trạng thái cần phân biệt cẩn thận trong serialization, câu truy vấn và API.
+The **-** operator here targets a top-level key in JSONB. **JSON null**, **SQL NULL**, and **absent JSON key** are three states that must be carefully distinguished in serialization, queries, and APIs.
 
-## 7. Cập nhật tương đối và lệnh nghiệp vụ
+## 7. Relative updates and domain commands
 
-Một số yêu cầu là **phép biến đổi**, không phải gán một giá trị mới. Ví dụ hàng tồn kho:
+Some requests are **transformations**, not assignments of a new value. Consider inventory:
 
 ~~~text
-Hiện có 5 sản phẩm.
-Đơn A mua 3.
-Đơn B mua 3 cùng lúc.
+Currently 5 items in stock.
+Order A buys 3.
+Order B buys 3 concurrently.
 ~~~
 
-Nếu mỗi request đọc **available = 5** rồi gửi **available = 2**, hệ thống có thể ghi sai vì cả hai dựa vào trạng thái cũ.
+If each request reads **available = 5** and sends **available = 2**, the system can write wrong data because both relied on stale state.
 
-Một lệnh cập nhật tại nơi lưu an toàn hơn:
+An in-place conditional update at the store is safer:
 
 ~~~sql
 UPDATE inventory
@@ -340,15 +340,15 @@ WHERE tenant_id = $1
 RETURNING available;
 ~~~
 
-Chỉ khi trả về một hàng thì việc trừ số lượng mới được thực hiện. PostgreSQL phối hợp các UPDATE đồng thời trên cùng hàng theo cơ chế lock/MVCC; điều kiện được kiểm tra theo mức isolation thực tế. Cần lưu trữ idempotency key hoặc định danh lệnh nếu khách hàng có thể retry sau timeout để tránh trừ hàng hai lần.
+Only when a row is returned did the deduction actually occur. PostgreSQL coordinates concurrent UPDATEs on the same row via locking/MVCC; predicates are checked under the active isolation level. Store an idempotency key or command identifier if clients can retry after timeouts to avoid deducting stock twice.
 
-**Không nên cho phép client PATCH trực tiếp available = 2** khi yêu cầu thật sự là “mua 3 sản phẩm”. Số lượng còn lại là trạng thái do nghiệp vụ và cơ sở dữ liệu quản lý; lệnh mua cần xác thực, kiểm tra quyền, tồn kho và transaction cùng các thay đổi đơn hàng.
+**Never allow clients to PATCH `available = 2` directly** when the real request is "buy 3 items." Remaining quantity is state governed by business rules and the database; a purchase command must authenticate, authorize, check stock, and execute atomically with order changes.
 
-## 8. Document database: replace và update là hai thao tác khác nhau
+## 8. Document databases: replace and update are distinct operations
 
-Ở một document database như MongoDB, cùng một ý tưởng biểu diễn khá trực tiếp.
+In a document database such as MongoDB, the same ideas map quite directly.
 
-Document hiện tại:
+Current document:
 
 ~~~json
 {
@@ -361,7 +361,7 @@ Document hiện tại:
 }
 ~~~
 
-**Cập nhật một phần** bằng toán tử của MongoDB:
+**Partial update** using MongoDB operators:
 
 ~~~javascript
 db.profiles.updateOne(
@@ -374,9 +374,9 @@ db.profiles.updateOne(
 );
 ~~~
 
-Tại mức document, thao tác update thường được thực hiện nguyên tử theo bảo đảm của backend. Kết quả **matchedCount = 0** cho thấy khóa/tenant/version không khớp, không đủ để phân biệt mất bản ghi với conflict nếu chưa kiểm tra thêm.
+At the document level, the update is typically atomic per backend guarantees. A result of **matchedCount = 0** indicates the key/tenant/version did not match, which cannot distinguish a missing record from a version conflict without further inspection.
 
-**Thay thế toàn bộ document** bằng **replaceOne**:
+**Full document replacement** using **replaceOne**:
 
 ~~~javascript
 db.profiles.replaceOne(
@@ -392,64 +392,64 @@ db.profiles.replaceOne(
 );
 ~~~
 
-Các trường có trong document cũ nhưng **không có trong replacement** sẽ không được giữ như trước, trừ những quy tắc đặc biệt của backend (ví dụ định danh bất biến). Trong ví dụ này không có tùy chọn **upsert**, vì nghiệp vụ đang sửa hồ sơ đã tồn tại chứ không chủ đích tạo hồ sơ mới khi key không khớp.
+Fields present in the old document but **absent from the replacement** are not retained, aside from backend-specific rules (such as immutable identifiers). No **upsert** option is used here because the operation intends to edit an existing profile rather than create one if the key does not match.
 
-Đoạn MongoDB là ví dụ riêng của công nghệ này: không suy ra rằng mọi document database đều dùng đúng các toán tử, hay mọi thao tác nhiều document đều nguyên tử. Nếu cần cập nhật các document liên quan, phải kiểm tra khả năng transaction và mức consistency của backend.
+This MongoDB snippet is specific to that technology: do not assume every document database uses the exact same operators, or that multi-document operations are atomic. When multiple related documents must be updated, check backend transaction capabilities and consistency guarantees.
 
-### Vì sao replacement dễ làm mất trường mới?
+### Why replacement easily loses new fields
 
-Giả sử server đã bổ sung **marketingConsent** vào document, nhưng client cũ chỉ biết ba trường trước đây. Nếu client cũ thực hiện replaceOne với cấu trúc cũ, nó có thể **xóa marketingConsent**. Cập nhật riêng **phone** bằng $set sẽ không đụng vào trường mới.
+Suppose the server adds **marketingConsent** to the document, while an older client only knows the previous three fields. If that older client runs `replaceOne` with its old shape, it can **delete `marketingConsent`**. Updating only **phone** via `$set` leaves the new field untouched.
 
-Đó là một trong các lý do API thường tách rõ những trường client sở hữu và những trường server quản lý, đồng thời dùng version hoặc chiến lược tương thích trong quá trình nâng cấp.
+That is one reason APIs separate client-owned fields from server-managed fields and use versioning or compatibility strategies during upgrades.
 
-## 9. Lost update và kiểm soát đồng thời
+## 9. Lost updates and concurrency control
 
-Vấn đề không chỉ nằm ở PUT hay PATCH; nó nằm ở việc hai tác vụ cùng ghi dựa trên trạng thái nào.
+The issue is not merely PUT versus PATCH; it is which state two concurrent writers base their updates on.
 
 ~~~text
-Bản ghi ban đầu version=10:
+Initial record version=10:
 displayName="An", phone="0901"
 
-Thời điểm   Client A                       Client B
+Time        Client A                       Client B
 t1          GET version=10                GET version=10
-t2          Sửa phone="0902"              Sửa displayName="An Nguyen"
-t3          PUT toàn bộ version=10        -
-t4          -                              PUT toàn bộ dữ liệu cũ version=10
+t2          Edit phone="0902"             Edit displayName="An Nguyen"
+t3          Full PUT version=10           -
+t4          -                             Full PUT stale data version=10
 
-Nếu không kiểm tra version:
-  bản ghi cuối có thể displayName="An Nguyen", phone="0901".
-  Thay đổi phone của A đã bị mất.
+Without version checking:
+  final record may be displayName="An Nguyen", phone="0901".
+  Client A's phone change was lost.
 ~~~
 
-### Optimistic locking bằng version
+### Optimistic locking with version
 
-Mỗi lần ghi thành công, phiên bản tăng. Câu UPDATE kiểm tra **version = phiên bản đã đọc**. Với lịch trình trên:
+On every successful write, the version increments. The UPDATE checks **version = read version**. Under the schedule above:
 
-1. A cập nhật từ version 10 sang 11 thành công.
-2. B gửi update có điều kiện version 10.
-3. DB trả về **0 hàng cập nhật** do phiên bản đã khác.
-4. B đọc trạng thái mới và quyết định hợp nhất hoặc báo conflict.
+1. A updates from version 10 to 11 successfully.
+2. B sends an update requiring version 10.
+3. The DB returns **0 rows updated** because the version has changed.
+4. B reads the new state and decides whether to merge or report a conflict.
 
-Đối với API HTTP, server có thể xuất **ETag** đại diện phiên bản resource và yêu cầu header **If-Match** từ client. Khi điều kiện không đạt, phản hồi điển hình là **412 Precondition Failed**; nếu API báo conflict không dùng precondition, **409 Conflict** có thể phù hợp theo hợp đồng. Cần phân biệt **404/403** và **mismatch phiên bản** mà không rò rỉ sự tồn tại của dữ liệu khác tenant.
+For HTTP APIs, the server can emit an **ETag** representing the resource version and require an **If-Match** header from the client. When the precondition fails, the typical response is **412 Precondition Failed**; if an API reports conflicts without preconditions, **409 Conflict** may fit the contract. Distinguish **404/403** from **version mismatch** without leaking the existence of another tenant's data.
 
-**Tránh giả định “version luôn đủ”:** nếu một transaction cập nhật nhiều bảng, phải đảm bảo tất cả thao tác cần thiết nằm trong cùng transaction hoặc cơ chế phối hợp phù hợp. Việc tăng version trên một hàng không tự bảo vệ toàn bộ hệ thống khỏi write skew hoặc lỗi ở service bên ngoài.
+**Avoid assuming "version is always enough":** if a transaction updates multiple tables, ensure all required operations share the transaction or an appropriate coordination mechanism. Incrementing a version on one row does not protect the whole system from write skew or failures in external services.
 
-### PATCH trên các trường khác nhau có phải xung đột?
+### Do PATCHes on different fields conflict?
 
-Nếu A chỉ UPDATE phone còn B chỉ UPDATE display_name, DB có thể áp dụng cả hai mà không mất thay đổi ở các cột còn lại. Tuy nhiên:
+If A only updates `phone` while B only updates `display_name`, the DB can apply both without losing changes on the remaining columns. However:
 
-- Nếu cả hai sửa **cùng field**, vẫn cần quyết định ai thắng.
-- Nếu có **bất biến liên trường** (ví dụ ngày bắt đầu phải trước ngày kết thúc), hai patch trên hai field khác nhau có thể khiến trạng thái cuối không hợp lệ nếu thiếu validation/transaction.
-- Nếu ứng dụng đòi toàn bộ hồ sơ được sửa theo một phiên bản nhất quán, optimistic locking toàn bản ghi có thể là lựa chọn đúng dù nhiều xung đột hơn.
-- Nếu cho cập nhật độc lập, có thể dùng thao tác field-level an toàn, nhưng phải quy định rõ ranh giới aggregate và các bất biến cần bảo vệ.
+- If both edit **the same field**, you still must decide who wins.
+- If there are **cross-field invariants** (e.g., start date must precede end date), two patches on separate fields can produce an invalid combined state without proper validation/transactions.
+- If the application requires the whole profile to be edited against a consistent snapshot, whole-record optimistic locking may be right even if conflicts occur more often.
+- If independent updates are allowed, safe field-level operations can be used, provided aggregate boundaries and protected invariants are clearly defined.
 
-Không chọn cách “chấp nhận mọi PATCH vì chỉ sửa một trường” mà bỏ qua kiểm soát đồng thời.
+Never adopt "accept every PATCH because it only touches one field" while ignoring concurrency control.
 
-## 10. Java: biểu diễn rõ ba trạng thái cho một field
+## 10. Java: explicitly representing three states for a field
 
-Một DTO Java thông thường với trường **String phone** có thể biến cả “không gửi phone” lẫn “phone: null” thành cùng giá trị **null** sau khi bind JSON. Vì vậy cần cấu trúc giữ cả **trường có được cung cấp hay không**.
+A plain Java DTO with a **String phone** field can collapse both "phone omitted" and "phone: null" into the same **null** value after JSON binding. You need a structure that preserves **whether the field was supplied**.
 
-Một kiểu nhỏ bằng Java 17:
+A small Java 17 representation:
 
 ~~~java
 record FieldPatch<T>(boolean supplied, T value) {
@@ -468,15 +468,15 @@ record ProfilePatch(
 ) {}
 ~~~
 
-Ba trạng thái:
+Three states:
 
 ~~~java
-FieldPatch<String> a = FieldPatch.omitted();      // Không đổi
-FieldPatch<String> b = FieldPatch.provided(null); // Xóa/clear nếu cho phép
-FieldPatch<String> c = FieldPatch.provided("0902"); // Đặt giá trị mới
+FieldPatch<String> a = FieldPatch.omitted();      // Unchanged
+FieldPatch<String> b = FieldPatch.provided(null); // Clear/delete if permitted
+FieldPatch<String> c = FieldPatch.provided("0902"); // Set new value
 ~~~
 
-Tầng HTTP phải chủ động parse JSON để điền đúng **supplied**. Ví dụ với Jackson **JsonNode**:
+The HTTP layer must explicitly parse JSON to populate **supplied** correctly. Example using Jackson **JsonNode**:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -484,7 +484,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 static FieldPatch<String> parsePhone(JsonNode request) {
     JsonNode node = request.get("phone");
     if (node == null) {
-        return FieldPatch.omitted();           // Property vắng mặt
+        return FieldPatch.omitted();           // Property absent
     }
     if (node.isNull()) {
         return FieldPatch.provided(null);     // JSON null
@@ -496,11 +496,11 @@ static FieldPatch<String> parsePhone(JsonNode request) {
 }
 ~~~
 
-Đây là mô tả một phần của lớp parsing, **chưa phải triển khai HTTP hoàn chỉnh**. Một endpoint thực tế phải giới hạn danh sách field được thay đổi, từ chối payload lạ nếu hợp đồng yêu cầu và chạy validation trên trạng thái cuối cùng. Kiểm tra **null** cho **displayName** phải khác **phone**, vì schema không cho display_name là NULL.
+This illustrates part of the parsing layer, **not a complete HTTP implementation**. A real endpoint must restrict the allowlist of editable fields, reject unknown fields if required by contract, and validate the final state. Null checks for **displayName** must differ from **phone**, because the schema forbids `display_name` from being NULL.
 
-### Không mất thông tin khi map DTO
+### Do not lose information when mapping DTOs
 
-Ví dụ sai thường gặp:
+Common erroneous pattern:
 
 ~~~java
 if (request.phone() != null) {
@@ -508,11 +508,11 @@ if (request.phone() != null) {
 }
 ~~~
 
-Nếu user cố ý xóa phone bằng JSON null, nhánh này sẽ bỏ qua. Một lỗi khác là copy mọi property của DTO vào entity mà không phân biệt field vắng mặt: các giá trị không được gửi có thể bị ghi đè thành null. Khi dùng reflection mapper hoặc BeanUtils, cần hiểu chính xác cách mapper xử lý null và missing.
+If a user intentionally clears `phone` with JSON `null`, this branch skips it. Another bug is copying every DTO property into an entity without distinguishing absent fields: unsent values can overwrite existing fields with `null`. When using reflection mappers or BeanUtils, understand exactly how the mapper treats `null` versus missing fields.
 
-## 11. Java JDBC: partial update có điều kiện theo version
+## 11. Java JDBC: conditional partial update by version
 
-Ví dụ repository thay số điện thoại trong PostgreSQL. **null** được phép với phone, nhưng không được phép với display_name theo schema:
+Repository example replacing a phone number in PostgreSQL. **null** is permitted for `phone`, whereas it is forbidden for `display_name` by the schema:
 
 ~~~java
 import java.sql.Connection;
@@ -568,13 +568,13 @@ final class JdbcProfileRepository {
 }
 ~~~
 
-**Ý nghĩa:** phương thức này đã thể hiện lệnh “đặt phone thành giá trị X” nên nó được gọi **chỉ khi client thực sự cung cấp field phone**. Nếu field vắng mặt, service không nên tự gọi **setPhone(..., null)**. Đầu vào bắt buộc được lấy tenant từ ngữ cảnh xác thực đáng tin cậy. Trong ví dụ này, một câu UPDATE là một thao tác nguyên tử tại DB; khi có nhiều thao tác cùng cần commit, đặt chúng trong transaction đúng ranh giới nghiệp vụ.
+**Meaning:** this method already represents the command "set phone to value X," so it is called **only when the client actually supplied the `phone` field**. If the field was omitted, the service must not call **setPhone(..., null)**. Required inputs must pull the tenant from a trusted authentication context. Here, a single UPDATE is an atomic DB operation; when multiple operations must commit together, place them in a transaction with the proper business boundary.
 
-**OptionalLong.empty()** không có nghĩa chắc chắn bản ghi không tồn tại: cũng có thể phiên bản không khớp. Service cần quyết định mapping theo API và chính sách tránh tiết lộ dữ liệu của tenant khác.
+**OptionalLong.empty()** does not prove the record does not exist: the version may simply not match. The service must map the outcome according to the API contract and policies preventing cross-tenant disclosure.
 
-### Full replacement trong Java
+### Full replacement in Java
 
-Với PUT, DTO nên yêu cầu đủ những trường client sở hữu:
+For PUT, the DTO should require all client-owned fields:
 
 ~~~java
 record ReplaceProfile(
@@ -597,31 +597,31 @@ record ReplaceProfile(
 }
 ~~~
 
-Sau đó repository dùng câu UPDATE thay thế nhóm field như mục 6 cùng điều kiện **WHERE ... version = expectedVersion**. Trong ứng dụng thật, cần parse và validate **settings** thành cấu trúc dữ liệu được phép, chuẩn hóa email và kiểm tra quyền đối với field, không chỉ chấp nhận một JSON string bất kỳ.
+Then the repository runs the full-field-group UPDATE from Section 6 with **WHERE ... version = expectedVersion**. In a real application, parse and validate **settings** into an allowed structure, normalize email, and check field permissions rather than accepting an arbitrary JSON string.
 
-Nếu sử dụng ORM/JPA, việc sửa một object đã load và gọi save có thể sinh SQL UPDATE của nhiều cột tùy dirty checking và cấu hình ORM. Cần xem SQL thực tế, version field (ví dụ cơ chế optimistic locking tương ứng), cách merge detached entity và transaction. Một detached DTO cũ không nên được merge như một entity đầy đủ khi yêu cầu chỉ sửa một field.
+When using ORM/JPA, mutating a loaded object and calling save can generate SQL UPDATEs for multiple columns depending on dirty checking and ORM configuration. Inspect the generated SQL, version field (e.g., matching optimistic locking mechanism), detached entity merge behavior, and transactions. A stale detached DTO must not be merged as a full entity when the request only intended to change one field.
 
-## 12. Lỗi, retry và tính bền vững
+## 12. Failures, retries, and durability
 
-Các kết quả ghi cần được phân loại rõ:
+Write outcomes should be classified clearly:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 |---|---|
-| Field không hợp lệ hoặc thiếu trong PUT | Trả lỗi validation có thông tin trường |
-| PATCH thay field không có quyền | Từ chối theo chính sách authorization/field allowlist |
-| Vi phạm NOT NULL, CHECK, UNIQUE, FK | DB từ chối; ánh xạ lỗi constraint sang lỗi nghiệp vụ hoặc lỗi triển khai thích hợp |
-| Phiên bản cũ, UPDATE không khớp | Conflict/precondition failed theo contract; có thể đọc lại để hợp nhất |
-| Bản ghi không tồn tại trong tenant | Phản hồi phù hợp 404 hoặc chính sách bảo mật |
-| SQL timeout hoặc mất kết nối khi ghi | Có thể chưa biết thao tác đã commit hay chưa |
-| Lỗi deadlock hoặc serialization | Có thể retry toàn transaction có giới hạn nếu thao tác và backend cho phép |
+| Invalid or missing field in PUT | Return field-level validation error |
+| PATCH attempts to edit unauthorized field | Reject per authorization / field allowlist policy |
+| Violation of NOT NULL, CHECK, UNIQUE, FK | DB rejects; map constraint failure to domain or implementation error |
+| Stale version, UPDATE matched 0 rows | Conflict/precondition failed per contract; may re-read to merge |
+| Record does not exist within tenant | Respond with 404 or appropriate security policy |
+| SQL timeout or connection drop on write | Commit status may be unknown |
+| Deadlock or serialization failure | May retry the entire transaction within bounds if safe and supported |
 
-Một lần client nhận timeout **không khẳng định server chưa ghi**. Nếu gửi lại PUT có điều kiện phiên bản cũ, server có thể trả precondition failed vì lần trước đã ghi thành công. Cần cách truy xuất lại trạng thái hoặc lưu **idempotency key** cho lệnh tạo tác động nghiệp vụ. Với PATCH dạng tăng/giảm, việc retry không kiểm soát có thể lặp tác động.
+A client-side timeout **does not prove the server failed to write**. Resending a version-guarded PUT with the old version may return precondition failed because the earlier attempt already succeeded. You need a way to inspect current state or store an **idempotency key** for commands with business side effects. With increment/decrement PATCHes, uncontrolled retries can duplicate the effect.
 
-Với PostgreSQL, một số SQLSTATE đáng biết: **23505** (unique violation), **23502** (not-null violation), **23514** (check violation), **40001** (serialization failure) và **40P01** (deadlock detected). Không nên trả raw database exception chứa giá trị nhạy cảm cho người dùng. Cần log request ID, tenant trong phạm vi cho phép, constraint name và thời điểm lỗi để chẩn đoán.
+In PostgreSQL, notable SQLSTATEs include: **23505** (unique violation), **23502** (not-null violation), **23514** (check violation), **40001** (serialization failure), and **40P01** (deadlock detected). Never return raw database exceptions containing sensitive values to users. Log request ID, authorized tenant scope, constraint name, and failure timestamp for diagnosis.
 
-### Transaction nhiều bản ghi
+### Multi-record transactions
 
-Giả sử cập nhật thông tin giao hàng đồng thời cập nhật lịch sử thay đổi. Nếu yêu cầu “hai bước cùng thành công hoặc cùng thất bại”, nên đặt UPDATE và INSERT lịch sử trong **một transaction** nếu cùng DB hỗ trợ:
+Suppose updating contact info also records a change log entry. If the requirement is "both steps succeed or both fail," place the UPDATE and history INSERT in **one transaction** if hosted in the same transactional DB:
 
 ~~~sql
 BEGIN;
@@ -633,7 +633,7 @@ SET phone = $3,
 WHERE tenant_id = $1 AND id = $2 AND version = $4
 RETURNING version;
 
--- Chỉ ghi audit log nếu UPDATE đã sửa đúng một hàng.
+-- Only write audit log if UPDATE modified exactly one row.
 INSERT INTO profile_change_log
     (tenant_id, profile_id, changed_field, changed_at)
 VALUES ($1, $2, 'phone', now());
@@ -641,107 +641,107 @@ VALUES ($1, $2, 'phone', now());
 COMMIT;
 ~~~
 
-Đây là **phác thảo trình tự**, chưa phải script có điều kiện đầy đủ: ứng dụng phải kiểm tra kết quả UPDATE trước khi INSERT; nếu UPDATE không khớp, rollback. Cấu trúc bảng log cần được tạo và quản lý riêng trong một hệ thống thật. Nếu log nằm ở dịch vụ khác, DB transaction không tự bao trùm được nó; có thể dùng **transactional outbox** cùng luồng phát sự kiện đáng tin cậy.
+This is a **sequence outline**, not a complete conditional script: the application must check the UPDATE result before running INSERT; if UPDATE fails to match, roll back. The log table must be created and managed separately in a real system. If the log lives in another service, a DB transaction cannot span it; use a **transactional outbox** with a reliable event-publishing flow.
 
-## 13. Bảo mật và quyền cập nhật theo trường
+## 13. Security and field-level update permissions
 
-Một PATCH nhỏ chưa chắc an toàn hơn PUT. Nếu endpoint chấp nhận mọi field trong JSON và tự ánh xạ vào entity, người dùng có thể cố gắng thay **tenantId**, **role**, **accountStatus** hoặc **creditLimit** dù UI không hiển thị những trường đó. Đây là dạng rủi ro **mass assignment / over-posting**.
+A small PATCH is not automatically safer than a PUT. If an endpoint accepts arbitrary JSON fields and binds them directly onto an entity, a user could try altering **tenantId**, **role**, **accountStatus**, or **creditLimit** even when hidden in the UI. This is **mass assignment / over-posting**.
 
-Cần thiết kế rõ:
+Enforce explicitly:
 
-- **Field allowlist** cho từng command/endpoint; chỉ những trường công bố mới có thể cập nhật.
-- **Authentication và authorization** trước khi truy cập bản ghi, lấy tenant từ ngữ cảnh tin cậy.
-- **Ràng buộc tại DB** cho các bất biến cốt lõi, ví dụ UNIQUE theo tenant, FK ghép tenant, CHECK và NOT NULL.
-- **Truy vấn có tham số**; không ghép giá trị JSON vào SQL string hoặc dùng tên cột tùy ý từ client.
-- **Kiểm soát dữ liệu nhạy cảm** trong audit log, message, snapshot và bản sao lưu; patch document có thể chứa thông tin cá nhân.
-- **ETag và cache**: chỉ dùng validator phù hợp với representation; thông tin version không phải bí mật thay thế quyền truy cập.
+- **Field allowlists** per command/endpoint; only published fields may be modified.
+- **Authentication and authorization** before touching records, deriving the tenant from a trusted context.
+- **Database constraints** for core invariants, such as per-tenant UNIQUE, tenant-composite FKs, CHECK, and NOT NULL.
+- **Parameterized queries**; never interpolate JSON values into SQL strings or accept arbitrary client-supplied column names.
+- **Sensitive data controls** in audit logs, messages, snapshots, and backups; patch documents can contain personal data.
+- **ETags and caching**: use validators matching the representation; version numbers are not secrets that replace access control.
 
-Khi dữ liệu được chia sẻ qua nhiều endpoint, nên thiết kế một ranh giới nghiệp vụ thống nhất cho việc thay đổi trạng thái để tránh “endpoint A cấm sửa, endpoint B vẫn ghi được”.
+When data is shared across multiple endpoints, enforce state transitions through a unified business boundary to avoid "endpoint A forbids modifying X, while endpoint B lets it through."
 
-## 14. Tiến hóa schema và tương thích với client cũ
+## 14. Schema evolution and compatibility with older clients
 
-Giả sử phiên bản 1 của hồ sơ có **displayName**, **email**, **phone**. Phiên bản 2 bổ sung **preferredLanguage**.
+Suppose version 1 of a profile has **displayName**, **email**, and **phone**. Version 2 adds **preferredLanguage**.
 
-**Với partial update:** client cũ gửi **{"phone": "0902"}**, trường **preferredLanguage** có thể được giữ nguyên mà không cần client biết đến nó.
+**With partial updates:** an older client sending **{"phone": "0902"}** leaves **preferredLanguage** intact without needing to know it exists.
 
-**Với full replacement:** client cũ không gửi **preferredLanguage**. Nếu server xem thiếu nghĩa là xóa hoặc đặt mặc định, một trường mới có thể bị mất. Có một số chiến lược:
+**With full replacement:** the older client omits **preferredLanguage**. If the server treats missing fields as removals or defaults, the new field can be wiped out. Strategies include:
 
-1. **Version hợp đồng API:** client và server thống nhất cấu trúc đầy đủ theo phiên bản; ngăn client cũ vô tình phá dữ liệu mới.
-2. **Tách field server sở hữu:** không đưa field mới vào phạm vi replacement của client cũ; công bố rõ ranh giới.
-3. **Từ chối representation thiếu** khi cần toàn bộ trạng thái; hướng client cập nhật.
-4. **Cơ chế chuyển đổi schema có kiểm soát:** đọc phiên bản cũ, áp quy tắc chuyển đổi, nhưng không tự đoán dữ liệu nghiệp vụ chưa có.
-5. **Chuyển sang patch cho use case sửa từng trường**, khi nghiệp vụ không cần client thay thế toàn bộ.
+1. **Versioned API contracts:** client and server agree on the full shape per version, preventing older clients from clobbering newer data.
+2. **Isolating server-owned fields:** exclude the new field from the older client's replacement scope and publish clear boundaries.
+3. **Rejecting incomplete representations** when full state is required, prompting clients to upgrade.
+4. **Controlled schema transformation:** read older payloads and apply deterministic conversion rules without guessing missing business data.
+5. **Using patch for single-field edit use cases**, when business needs do not require clients to replace the whole resource.
 
-### Migration dữ liệu cũ
+### Migrating legacy data
 
-Khi bổ sung **NOT NULL** hoặc đổi kiểu cột, cần kiểm kê dữ liệu hiện hữu, backfill, triển khai nhiều phiên bản tương thích và xác minh constraint. Không gán một giá trị mặc định chỉ để migration chạy được nếu nó làm sai nghĩa lịch sử.
+When adding **NOT NULL** or changing column types, inventory existing data, backfill, deploy backward-compatible code across versions, and validate constraints. Never invent a dummy default just to pass a migration if it falsifies historical meaning.
 
-Với document database, reader có thể cần hỗ trợ nhiều **schemaVersion** và writer cần ghi định dạng mới. Một lần replace toàn document từ client cũ có thể đưa cấu trúc cũ trở lại; cần kiểm soát version và đường ghi của các ứng dụng liên quan.
+In document databases, readers may need to support multiple **schemaVersion** values while writers emit the new format. A full-document replacement from an old client can revert a document to an older shape; govern versions and write paths across all participating apps.
 
-## 15. Hiệu năng: đo theo đường cập nhật thực tế
+## 15. Performance: measure the actual update path
 
-Thay vì kết luận “PATCH luôn nhanh hơn PUT”, hãy xem các chi phí chính:
+Rather than concluding "PATCH is always faster than PUT," examine the main costs:
 
-| Yếu tố | Partial update | Full replacement |
+| Factor | Partial update | Full replacement |
 |---|---|---|
-| Payload qua mạng | Có thể rất nhỏ | Thường gửi nhiều trường hơn |
-| Serialization / parse | Xử lý subset và logic merge | Parse representation đầy đủ |
-| DB write | Có thể tránh tác động cột không liên quan | Có thể ảnh hưởng thêm index/WAL/replication |
-| Read trước write | Có thể không cần nếu thao tác SQL đủ điều kiện | Có thể không cần nếu có đủ payload và version |
-| Kiểm tra invariants | Có thể phải đọc trạng thái cuối sau merge | Thường kiểm tra trực tiếp trạng thái mới |
-| Xung đột | Tùy version guard, thao tác atomic và phạm vi field | Thường dễ ghi đè nếu dùng snapshot cũ |
-| Số request | Một patch có thể gộp nhiều thay đổi; nhiều patch nhỏ gây nhiều round trip | Có thể thay toàn bộ bằng một request |
-| Cache / projection | Cần làm mới dữ liệu phụ thuộc đúng cách | Cũng cần làm mới dữ liệu phụ thuộc |
+| Network payload | Can be very small | Often sends more fields |
+| Serialization / parsing | Handles subsets and merge logic | Parses full representation |
+| DB writes | May avoid touching unrelated columns | Can impact more indexes/WAL/replication |
+| Read before write | May be avoided if SQL predicate is sufficient | May be avoided if full payload and version are supplied |
+| Invariant checks | May require reading final merged state | Often validates new state directly |
+| Contention | Depends on version guards, atomic ops, and field scope | Easily overwrites if using stale snapshots |
+| Request count | One patch can bundle changes; many tiny patches increase round trips | Replaces everything in a single request |
+| Caches / projections | Must refresh dependent views properly | Must also refresh dependent views properly |
 
-Ở PostgreSQL, MVCC và HOT update (khi đủ điều kiện) làm chi phí phụ thuộc cột nào được sửa, chỉ mục, kích thước hàng và còn không gian trên trang hay không. Ở document store, ghi một đường dẫn lồng nhau **không đảm bảo** động cơ lưu trữ chỉ sửa vài byte vật lý.
+In PostgreSQL, MVCC and HOT updates (when eligible) make cost depend on which columns change, index coverage, row size, and free page space. In document stores, writing a nested path **does not guarantee** the storage engine modifies only a few physical bytes.
 
-Các chỉ số nên đo: **p50/p95/p99 latency của PUT/PATCH**, kích thước request, số query/round trip, số conflict phiên bản, tỷ lệ retry, số timeout, WAL/replication lag, CPU của validation và dung lượng/index của những trường thường đổi. Kiểm thử với **tỷ lệ đọc/ghi và kích thước bản ghi gần thực tế**.
+Metrics to measure: **p50/p95/p99 latency of PUT/PATCH**, request size, query/round-trip count, version conflicts, retry rates, timeouts, WAL/replication lag, validation CPU, and storage/index overhead for frequently modified fields. Benchmark with **realistic read/write ratios and record sizes**.
 
-## 16. Lựa chọn chiến lược theo tình huống
+## 16. Choosing a strategy by scenario
 
-| Nhu cầu | Hướng thiết kế |
+| Need | Design approach |
 |---|---|
-| Người dùng chỉ đổi số điện thoại | PATCH field phone; phân biệt omitted và null |
-| Form chỉnh sửa toàn bộ nhóm cấu hình thuộc user | PUT phần cấu hình đầy đủ, có validation và If-Match/version |
-| Trừ một đơn vị tồn kho | Command nghiệp vụ + UPDATE có điều kiện tại DB + idempotency |
-| Sửa địa chỉ giao hàng đã có nhiều dữ liệu con | Chọn PATCH hay replacement theo ownership và phạm vi atomicity |
-| Thay toàn bộ tài liệu trong document store | replace có version guard; bảo vệ field server sở hữu |
-| Đổi một thuộc tính JSONB | jsonb_set hoặc toán tử tương ứng; không ghi đè object ngoài ý muốn |
-| Cập nhật nhiều bảng phải nhất quán | Transaction với điều kiện ghi và xử lý lỗi phù hợp |
-| Client cũ chưa biết field mới | Kiểm soát full replacement bằng version/schema hoặc dùng patch phù hợp |
+| User changes only phone number | PATCH `phone`; distinguish omitted vs null |
+| Form edits an entire user-owned settings group | PUT full settings section with validation and `If-Match`/version |
+| Decrement one unit of inventory | Domain command + conditional DB UPDATE + idempotency |
+| Edit shipping address with child items | Choose PATCH or replacement by ownership and atomicity boundaries |
+| Replace entire document in a document store | `replace` with version guard; protect server-owned fields |
+| Change one JSONB property | `jsonb_set` or equivalent operator; avoid unintended object overwrites |
+| Update multiple tables consistently | Transaction with conditional writes and proper error handling |
+| Older clients unaware of new fields | Version/schema-guard full replacement or use targeted patches |
 
-Một quy trình ra quyết định có thể bắt đầu từ câu hỏi: **người dùng muốn thay một giá trị, thay một phần tài nguyên do họ sở hữu hay thực hiện một phép biến đổi nghiệp vụ?** Từ đó chọn representation và cơ chế lưu trữ, rồi thiết kế concurrency control phù hợp.
+A decision process can start by asking: **does the user intend to change one value, update a portion of a resource they own, or execute a domain transformation?** From there, choose the representation and storage mechanism, then design appropriate concurrency control.
 
-## 17. Bài thực hành: sửa hồ sơ khách hàng trong hệ thống Java
+## 17. Hands-on exercise: editing customer profiles in a Java system
 
-Một dịch vụ Java phục vụ nhiều tenant lưu hồ sơ với **id**, **tenantId**, **displayName**, **email**, **phone**, **settings** và **version**. Người dùng được đổi tên, điện thoại và một số tùy chọn; email cần quy trình xác minh riêng. Hai thiết bị có thể mở cùng hồ sơ và gửi cập nhật gần như đồng thời.
+A multi-tenant Java service stores profiles with **id**, **tenantId**, **displayName**, **email**, **phone**, **settings**, and **version**. Users may edit their name, phone, and certain preferences; email requires a separate verification flow. Two devices can open the same profile and submit updates almost simultaneously.
 
-**Yêu cầu thiết kế:**
+**Design tasks:**
 
-1. Định nghĩa contract PATCH cho **displayName**, **phone**, **settings.theme**; diễn giải rõ **missing**, **null**, chuỗi rỗng và mảng rỗng.
-2. Định nghĩa contract PUT cho toàn bộ nhóm field mà người dùng được thay thế; quyết định cách xử lý field bắt buộc bị bỏ qua và field do server sở hữu.
-3. Viết câu PostgreSQL UPDATE chỉ thay phone cùng điều kiện **version**, trả về version mới.
-4. Viết câu UPDATE thay toàn bộ nhóm field client sở hữu; chứng minh rằng **id** và **tenantId** không bị thay.
-5. Minh họa hai thiết bị cùng đọc version 7 và cập nhật; phân tích lost update khi thiếu version guard, và kết quả khi có.
-6. Thiết kế parsing DTO Java phân biệt field không gửi và field JSON null.
-7. Với yêu cầu “cộng 1 điểm thưởng”, giải thích vì sao gửi giá trị mới lấy từ bản sao cũ dễ sai; đề xuất lệnh cập nhật nguyên tử và xử lý retry.
-8. Xác định field allowlist và phân quyền; kiểm tra tenant trước khi ghi.
-9. Lập kế hoạch nâng schema thêm trường **preferredLanguage** mà client cũ vẫn dùng được.
-10. Đề xuất kiểm thử tích hợp/concurrency và các chỉ số cần theo dõi trong production.
+1. Define the PATCH contract for **displayName**, **phone**, and **settings.theme**; specify **missing**, **null**, empty strings, and empty arrays clearly.
+2. Define the PUT contract for the full group of user-replaceable fields; decide how omitted required fields and server-owned fields are handled.
+3. Write the PostgreSQL UPDATE changing only `phone` with a **version** condition, returning the new version.
+4. Write the UPDATE replacing all client-owned fields; demonstrate that **id** and **tenantId** cannot be altered.
+5. Illustrate two devices both reading version 7 and updating; analyze the lost update without a version guard, and the outcome with one.
+6. Design a Java DTO parser distinguishing omitted fields from JSON `null`.
+7. For a "add 1 loyalty point" request, explain why sending a new total computed from a stale copy is error-prone; propose an atomic update command and retry handling.
+8. Define field allowlists and authorization; verify tenant scope before writing.
+9. Plan a schema upgrade adding **preferredLanguage** without breaking older clients.
+10. Propose integration/concurrency tests and production monitoring metrics.
 
-**Gợi ý giải:** dùng PATCH cho thao tác đặt/xóa từng field với mô hình ba trạng thái, còn PUT yêu cầu đủ toàn bộ nhóm thuộc quyền chỉnh sửa. Đặt điều kiện **WHERE tenant_id = ? AND id = ? AND version = ?** và tăng version khi ghi thành công. Không cho phép sửa ID, tenant hay email chưa qua quy trình riêng. Các lệnh tăng/giảm điểm hoặc tồn kho nên là phép cập nhật nguyên tử có điều kiện, kèm idempotency khi có khả năng retry. Trường mới cần được bảo vệ khỏi replacement từ client cũ qua hợp đồng có version hoặc phạm vi sở hữu rõ ràng.
+**Solution hints:** use PATCH for setting/clearing individual fields with a tri-state model, and PUT requiring the full editable group. Enforce **WHERE tenant_id = ? AND id = ? AND version = ?** and increment version on successful write. Disallow modifying ID, tenant, or unverified email outside dedicated flows. Increments/decrements for points or inventory should be conditional atomic updates with idempotency for retries. New fields must be protected from older clients' full replacements via versioned contracts or explicit ownership boundaries.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- **Trường vắng mặt**, **trường bằng null** và **trường là chuỗi rỗng** khác nhau thế nào khi PATCH?
-- Vì sao một lệnh SQL UPDATE chỉ sửa một cột vẫn có thể tạo phiên bản hàng mới ở PostgreSQL?
-- Khi PUT đầy đủ nhưng payload thiếu field server mới thêm, nguy cơ gì xuất hiện?
-- Vì sao hai PATCH vào hai trường khác nhau không tự bảo đảm an toàn cho mọi bất biến nghiệp vụ?
-- Khi UPDATE ... WHERE version = ? không trả về hàng nào, có thể kết luận chính xác nguyên nhân chưa?
-- Tại sao phép “trừ 1 đơn vị tồn kho” không nên được hiện thực bằng cách gửi một giá trị available cố định?
-- Một PATCH đặt phone về null có thể bị mất tác dụng thế nào khi dùng DTO Java thông thường?
-- Nếu commit bị timeout, vì sao không nên lập tức gửi lại một phép tăng số?
-- PUT có thể là idempotent về trạng thái đích mà lần retry với If-Match vẫn nhận lỗi không?
-- Khi nào dùng snapshot đầy đủ, khi nào dùng patch, và bất biến nào phải được kiểm tra tại nơi lưu?
+- How do an **omitted field**, a **null field**, and an **empty-string field** differ in PATCH?
+- Why can a SQL UPDATE changing only one column still create a new row version in PostgreSQL?
+- What risk arises when a full PUT payload lacks a newly added server field?
+- Why do two PATCHes touching different fields not automatically guarantee all business invariants hold?
+- When `UPDATE ... WHERE version = ?` returns zero rows, can you determine the exact cause immediately?
+- Why shouldn't "decrement inventory by 1" be implemented by sending a fixed `available` value?
+- How can a PATCH setting `phone` to `null` be silently ignored by a typical Java DTO?
+- If a commit times out, why should you not immediately resend an increment operation?
+- Can PUT be idempotent in target state while a retry with `If-Match` still receives an error?
+- When should you use a full snapshot versus a patch, and which invariants must be enforced at the store?
 
-Kết thúc bài học, người học phải diễn đạt được ngữ nghĩa của **cập nhật một phần** và **thay thế toàn bộ bản ghi**, xử lý đúng missing/null, triển khai cập nhật có điều kiện theo version trong Java, bảo vệ các ràng buộc khi nhiều tác vụ ghi đồng thời và lựa chọn chiến lược phù hợp với vòng đời, bảo mật và yêu cầu vận hành của dữ liệu.
+By the end of this lesson, learners should be able to articulate the semantics of **partial update** and **full record replacement**, handle missing/null accurately, implement version-conditional updates in Java, protect constraints under concurrent writes, and choose strategies matching data lifecycle, security, and operational needs.

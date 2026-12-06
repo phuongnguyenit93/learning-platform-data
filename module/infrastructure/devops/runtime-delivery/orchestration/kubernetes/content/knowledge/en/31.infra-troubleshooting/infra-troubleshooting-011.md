@@ -1,80 +1,80 @@
-# Phân biệt lỗi workload với lỗi add-on hoặc dịch vụ hạ tầng bên dưới
+# Distinguishing Workload Errors from Underlying Add-on or Infrastructure Service Errors
 
-> **Chương:** Chẩn đoán hạ tầng  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Bối cảnh:** Tìm nguyên nhân khi Pod, Deployment, StatefulSet, Service, Ingress/Gateway hoặc Job hoạt động bất thường; phân biệt lỗi cấu hình/mã ứng dụng với lỗi add-on Kubernetes, control plane, node, storage, network hoặc dịch vụ bên ngoài. Thực hành quan sát và khắc phục theo trạng thái mong muốn, theo nguyên tắc thay đổi tối thiểu và vận hành an toàn.
+> **Chapter:** Infrastructure Troubleshooting  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Context:** Find root causes when Pods, Deployments, StatefulSets, Services, Ingress/Gateways, or Jobs behave abnormally; distinguish application config/code errors from Kubernetes add-on, control plane, node, storage, network, or external service failures. Practice observing and remediating around desired state, minimal changes, and safe operations.
 
-Một Deployment vừa cập nhật có thể gặp `CrashLoopBackOff` vì biến môi trường cấu hình sai. Nhưng cùng thông báo này cũng có thể xuất hiện khi ứng dụng không kết nối được database dùng chung do lỗi DNS hoặc network. Một HTTP 503 từ Ingress có thể do ứng dụng không Ready, Service không có EndpointSlice phù hợp, gateway controller lỗi, certificate hoặc upstream connection thất bại. Một Pod `Pending` có thể do request CPU quá lớn, node affinity sai, PVC chưa bind, quota/admission từ chối từ trước khi tạo Pod, hoặc hạ tầng node pool chưa có capacity.
+A newly updated Deployment may hit `CrashLoopBackOff` due to a misconfigured environment variable. Yet the exact same symptom can also occur when the application cannot reach a shared database due to DNS or network errors. An HTTP 503 from Ingress may stem from unready application Pods, a Service lacking valid EndpointSlices, a broken gateway controller, certificate failures, or upstream connection failures. A `Pending` Pod may stem from oversized CPU requests, wrong node affinity, an unbound PVC, quota/admission rejecting Pod creation upfront, or a node pool lacking capacity.
 
-Điểm mấu chốt: **triệu chứng nhìn thấy ở workload không tự chứng minh lỗi nằm trong workload**; ngược lại, một sự cố có vẻ “toàn cluster” không tự chứng minh control plane hỏng. Cần khoanh vùng từng đường phụ thuộc bằng chứng từ Kubernetes API, Events, trạng thái controller, logs được phép, telemetry, lịch sử thay đổi và phép thử đối chứng có kiểm soát.
+The key takeaway: **a symptom observed on a workload does not prove the fault lies inside that workload**; conversely, an apparently "cluster-wide" incident does not prove the control plane is broken. You must isolate each dependency path using evidence from the Kubernetes API, Events, controller status, authorized logs, telemetry, change history, and controlled control-group tests.
 
-Tài liệu này không yêu cầu cluster-admin và không đề xuất “thử” bằng cách xóa CoreDNS, restart kubelet, tắt CNI, patch admission webhook hoặc đổi node taints trên cluster dùng chung. Phần thực hành chính là **phân tích tình huống và lệnh đọc**, chỉ thực hiện trên môi trường và namespace được phép.
+This document does not require cluster-admin and never suggests "testing" by deleting CoreDNS, restarting kubelet, disabling CNI, patching admission webhooks, or changing node taints on shared clusters. The hands-on portion consists of **scenario analysis and read-only commands**, executed solely in authorized environments and namespaces.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả ranh giới giữa **workload**, **Kubernetes add-on**, **control plane**, **node** và **dịch vụ bên ngoài cluster**.
-2. Đi từ triệu chứng đến giả thuyết theo **phạm vi ảnh hưởng, thời điểm, tầng phụ thuộc và bằng chứng phản chứng**.
-3. Phân biệt Pod **không được API tạo**, Pod **chưa schedule**, Pod **đã bind nhưng chưa khởi chạy**, container **restart**, Pod **không Ready** và request **thất bại trên data path**.
-4. Dùng `kubectl get/describe/logs/events` trong namespace để đọc trạng thái mà không thay đổi resource.
-5. Đọc đúng ý nghĩa `Pending`, `ImagePullBackOff`, `CreateContainerConfigError`, `CrashLoopBackOff`, `FailedMount`, `FailedScheduling` và lỗi admission; không coi chúng là nguyên nhân gốc cuối cùng.
-6. Chẩn đoán sự khác biệt giữa Service selector/EndpointSlice/probe cấu hình sai và lỗi **CNI, kube-proxy/eBPF, CoreDNS, Ingress/Gateway**.
-7. Xác định dấu hiệu hỏng **CSI/storage backend**, container registry, image pull secrets, node/kubelet/container runtime, metrics-server, admission webhook hoặc API server.
-8. Phân biệt lỗi **ứng dụng thiếu tài nguyên** với node pressure, quotas, autoscaler/node pool hoặc backend chung.
-9. Kiểm tra mối liên hệ giữa Deployment rollout, ConfigMap/Secret, ServiceAccount/RBAC, NetworkPolicy và sự cố sau thay đổi.
-10. Lập **ma trận bằng chứng** và runbook ưu tiên phép đo ít rủi ro, trước khi thực hiện rollback/mitigation.
-11. Trình bày cách phối hợp application, platform, network, storage, security và external provider owners khi nguyên nhân có nhiều lớp.
-12. Giải các tình huống thực tế mà không nhầm tương quan với quan hệ nhân quả.
+1. Describe the boundaries between **workloads**, **Kubernetes add-ons**, the **control plane**, **nodes**, and **services outside the cluster**.
+2. Move from symptoms to hypotheses using **blast radius, timing, dependency layers, and counterevidence**.
+3. Distinguish Pods **not created by the API**, Pods **not yet scheduled**, Pods **bound yet not started**, **restarting** containers, Pods **not Ready**, and requests **failing on the data path**.
+4. Use `kubectl get/describe/logs/events` inside a namespace to inspect state without mutating resources.
+5. Interpret `Pending`, `ImagePullBackOff`, `CreateContainerConfigError`, `CrashLoopBackOff`, `FailedMount`, `FailedScheduling`, and admission errors accurately without mistaking them for final root causes.
+6. Diagnose the difference between misconfigured Service selectors/EndpointSlices/probes and failures in **CNI, kube-proxy/eBPF, CoreDNS, or Ingress/Gateway**.
+7. Identify signs of failures in **CSI/storage backends**, container registries, image pull secrets, nodes/kubelet/container runtime, `metrics-server`, admission webhooks, or the API server.
+8. Distinguish **application resource exhaustion** from node pressure, quotas, autoscalers/node pools, or shared backends.
+9. Trace relationships among Deployment rollouts, ConfigMaps/Secrets, ServiceAccounts/RBAC, NetworkPolicies, and post-change incidents.
+10. Build an **evidence matrix** and runbook prioritizing low-risk measurements before executing rollbacks or mitigations.
+11. Coordinate effectively across application, platform, network, storage, security, and external provider owners when root causes span multiple layers.
+12. Solve realistic scenarios without confusing correlation with causation.
 
-## 1. Đặt ranh giới trách nhiệm trước khi chẩn đoán
+## 1. Establish Ownership Boundaries Before Diagnosing
 
-### 1.1. Workload và add-on là những gì?
+### 1.1. What are workloads and add-ons?
 
-**Workload** là những tài nguyên và tiến trình phục vụ mục tiêu ứng dụng:
+**Workloads** are resources and processes serving application goals:
 
-- Deployment/ReplicaSet/Pod của API hoặc frontend.
-- StatefulSet của database/cache, với PVC nếu cần.
-- Job/CronJob của tác vụ theo lô.
-- ConfigMap/Secret, ServiceAccount, readiness/liveness/startup probes, resource requests/limits, Service/Ingress/Gateway routing do nhóm ứng dụng quản lý.
-- Thư viện app, runtime trong container, image, connection pools và client logic.
+- Deployments/ReplicaSets/Pods for APIs or frontends.
+- StatefulSets for databases/caches, with PVCs where needed.
+- Jobs/CronJobs for batch tasks.
+- ConfigMaps/Secrets, ServiceAccounts, readiness/liveness/startup probes, resource requests/limits, and Service/Ingress/Gateway routing managed by the application team.
+- App libraries, container runtime inside the image, connection pools, and client logic.
 
-**Add-on hoặc dịch vụ hạ tầng** là thành phần hỗ trợ nhiều workloads:
+**Add-ons or infrastructure services** are shared components supporting multiple workloads:
 
-- **CNI/network dataplane:** tạo Pod networking, IP/routing/policy; có thể dùng eBPF.
-- **Service dataplane:** kube-proxy, hoặc thành phần thay thế do CNI/proxyless implementation.
-- **CoreDNS/NodeLocal DNSCache:** phân giải tên dịch vụ.
-- **CSI drivers/controllers:** provision, attach, mount, resize volume.
-- **Ingress/Gateway controllers và load balancer:** đưa traffic từ ngoài vào.
-- **metrics-server và metrics/custom metrics adapters:** cung cấp một phần dữ liệu cho `kubectl top` hoặc HPA.
-- **Admission controllers/webhooks/policy engines:** kiểm tra/mutate API requests trước persist.
-- **Autoscaling, certificate/external-secrets, service mesh, logging/monitoring agents:** tùy kiến trúc.
-- **Control plane cốt lõi:** API server, scheduler, controller manager, etcd.
-- **Node components:** kubelet, CRI/container runtime, host kernel, filesystem và network.
+- **CNI/network dataplane:** provides Pod networking, IPs/routing/policies; may use eBPF.
+- **Service dataplane:** `kube-proxy`, or a CNI/proxyless replacement.
+- **CoreDNS/NodeLocal DNSCache:** service name resolution.
+- **CSI drivers/controllers:** provision, attach, mount, and resize volumes.
+- **Ingress/Gateway controllers and load balancers:** route external traffic into the cluster.
+- **metrics-server and metrics/custom metrics adapters:** supply portions of metrics for `kubectl top` or HPA.
+- **Admission controllers/webhooks/policy engines:** validate/mutate API requests before persistence.
+- **Autoscaling, certificate/external-secrets, service mesh, logging/monitoring agents:** architecture-dependent.
+- **Core control plane:** API server, scheduler, controller manager, etcd.
+- **Node components:** kubelet, CRI/container runtime, host kernel, filesystems, and networking.
 
-Một add-on thường cũng là **Deployment/DaemonSet/Pod trên Kubernetes**. Vì vậy “Pod của CoreDNS CrashLoopBackOff” có thể là sự cố **workload add-on CoreDNS**, nhưng từ góc nhìn ứng dụng, đó lại là **hạ tầng dùng chung**. Phân loại theo **vai trò và phạm vi ảnh hưởng**, không chỉ theo Kind của resource.
+An add-on is often itself a **Kubernetes Deployment/DaemonSet/Pod**. Hence "CoreDNS Pod in CrashLoopBackOff" may be an **add-on workload incident for CoreDNS**, yet from an application perspective it is **shared underlying infrastructure**. Classify by **role and blast radius**, not solely by resource Kind.
 
-### 1.2. Có thể một vấn đề có hai nguyên nhân
+### 1.2. One incident can have two contributing causes
 
-Ví dụ checkout API có:
+For example, a checkout API exhibits:
 
 ~~~text
 Checkout app:
-  connection timeout quá ngắn
+  connection timeout too short
       ↓
 Cloud database:
-  tăng latency trong 10 phút
+  latency spike lasting 10 minutes
       ↓
-App lập tức restart khi DB timeout
+App restarts immediately on DB timeout
       ↓
-Service mất endpoints
+Service loses endpoints
       ↓
-Ingress trả 503
+Ingress returns 503
 ~~~
 
-**Nguồn kích hoạt** là DB latency; **khuếch đại** là readiness/liveness/restart logic của app; **triệu chứng khách hàng** là 503. Đổ hết cho “lỗi app” hoặc “lỗi cloud” bỏ sót một nửa hướng khắc phục.
+The **trigger** is DB latency; the **amplifier** is app readiness/liveness/restart behavior; the **customer symptom** is 503. Blaming only "app bug" or "cloud outage" misses half the remediation.
 
-### 1.3. Mô hình đường phụ thuộc
+### 1.3. Dependency path model
 
 ~~~mermaid
 flowchart LR
@@ -90,236 +90,236 @@ flowchart LR
     CSI["CSI / storage backend"] --> POD
 ~~~
 
-Khi người dùng báo lỗi `POST /checkout`, cần xem **request có đi đến container chưa**. Nếu chưa, code app có thể chưa được chạy. Nếu đã đến và trả 500, vẫn có thể do backend chung. Nếu Pod chưa tạo được, hướng điều tra nằm ở admission/scheduling/runtime, không phải HTTP handler.
+When users report `POST /checkout` failures, verify **whether requests even reach the container**. If not, application code may not be running yet. If they arrive and return 500, a shared backend may still be responsible. If the Pod hasn't been created, investigate admission/scheduling/runtime rather than HTTP handlers.
 
-### 1.4. Dùng “blast radius” như một gợi ý, không phải bằng chứng duy nhất
+### 1.4. Use "blast radius" as a hint, not sole proof
 
-| Phạm vi | Khả năng cần kiểm tra | Phản ví dụ cần nhớ |
+| Scope | Possibilities to Check | Counterexamples to Remember |
 | --- | --- | --- |
-| Một Pod đơn lẻ | Container crash, node cụ thể, PVC mount của Pod | Cùng lỗi hạ tầng có thể chỉ tác động node đó |
-| Một Deployment/release | Image/tag, env, probes, ConfigMap, Secret, SA | Add-on NetworkPolicy hoặc webhook có scope chọn riêng app |
-| Một namespace | Quota, namespace policy, RBAC, DNS egress | CNI issue có thể chỉ match namespace này |
-| Nhiều namespaces cùng node | Node NIC/disk/kubelet/CNI, node-local DNS | Cùng image/config lỗi được deploy trên node đó |
-| Nhiều services cùng zone | Zone network/storage/LB/backend | Cùng rollout config hoặc dependency cũng có thể là nguyên nhân |
-| Toàn cluster | Control plane, DNS, shared gateway, cloud dependency | Một global application config change cũng ảnh hưởng mọi workloads |
+| Single Pod | Container crash, specific node, Pod's PVC mount | Same infra bug might happen to hit only that node |
+| One Deployment/release | Image/tag, env, probes, ConfigMap, Secret, SA | Add-on NetworkPolicy or webhook scoped specifically to that app |
+| One namespace | Quotas, namespace policies, RBAC, DNS egress | CNI issue may happen to match only this namespace |
+| Multiple namespaces on same node | Node NIC/disk/kubelet/CNI, node-local DNS | Same broken image/config deployed onto that node |
+| Multiple services in same zone | Zone network/storage/LB/backend | Same config rollout or shared dependency could also explain it |
+| Cluster-wide | Control plane, DNS, shared gateway, cloud dependency | A global application config change also hits all workloads |
 
-Kết luận cần thêm **thời điểm, đường đi, events và phép đo đối chứng**. Không nói “nhiều namespace lỗi nên chắc CNI hỏng” nếu chưa kiểm tra CNI và shared dependency thực.
+Conclusions require **timestamps, paths, events, and control-group checks**. Never say "multiple namespaces are failing so CNI must be broken" without inspecting CNI and shared dependencies directly.
 
-### 1.5. Đừng nhầm “không thấy object” với “object đang Pending”
+### 1.5. Do not confuse "object missing" with "object Pending"
 
-Hai tình huống khác hẳn:
+Two completely different scenarios:
 
 ~~~text
-A. Admission/Quota từ chối create Pod
-   → API server không persist Pod mới
-   → kubectl get pod tên dự kiến: NotFound
-   → ReplicaSet/Job events có thể có FailedCreate
+A. Admission/Quota rejects Pod creation
+   → API server never persists the new Pod
+   → kubectl get pod <expected-name>: NotFound
+   → ReplicaSet/Job events may show FailedCreate
 
-B. Pod được tạo, nhưng scheduler chưa bind node
-   → object tồn tại, thường STATUS Pending
+B. Pod is created, yet scheduler has not bound a node
+   → object exists, usually STATUS Pending
    → describe Pod: PodScheduled=False, FailedScheduling
 ~~~
 
-Tìm Pod không tồn tại rồi kết luận “scheduler không chạy” là sai ở trường hợp A. **Quay về controller và API error response** để biết create có bị từ chối.
+Looking for a nonexistent Pod and concluding "the scheduler isn't running" is wrong in case A. **Check the controller and API error response** to see whether creation was rejected.
 
-## 2. Quy trình giả thuyết – bằng chứng – phản chứng
+## 2. Hypothesis – Evidence – Counterevidence Workflow
 
-### 2.1. Sáu câu hỏi ban đầu
+### 2.1. Six initial questions
 
-1. **Ai bị ảnh hưởng?** Client, request path, service, namespace, node, zone, cluster?
-2. **Từ khi nào?** Timestamp, timezone, deployment/scale/node/config/policy changes?
-3. **Điểm thất bại đầu tiên?** Admission, scheduling, image, mount, process start, readiness, Service, DNS, gateway, external backend?
-4. **Cái gì vẫn khỏe?** Service/Pod/namespace/node/zone đối chứng trong cùng đường đi?
-5. **Bằng chứng trực tiếp?** API error, condition, Events, logs/metrics/traces, EndpointSlices, backend telemetry?
-6. **Thử nghiệm ít rủi ro nhất?** Read-only inspection, đối chiếu config, synthetic check trong sandbox, không thay đổi cluster rộng?
+1. **Who is impacted?** Clients, request paths, services, namespaces, nodes, zones, or cluster?
+2. **Since when?** Timestamp, timezone, deployment/scale/node/config/policy changes?
+3. **First point of failure?** Admission, scheduling, image, mount, process start, readiness, Service, DNS, gateway, or external backend?
+4. **What is still healthy?** Control Services/Pods/namespaces/nodes/zones along the same path?
+5. **Direct evidence?** API errors, conditions, Events, logs/metrics/traces, EndpointSlices, backend telemetry?
+6. **Lowest-risk test?** Read-only inspection, config comparison, synthetic checks in sandbox—no wide cluster mutations?
 
-### 2.2. Bảng phân biệt ba khái niệm
+### 2.2. Distinguishing key terms
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Symptom** | `Ingress 503` | Client nhìn thấy thất bại |
-| **Hypothesis** | “EndpointSlice không có endpoints Ready vì readiness probe sai” | Giải thích có thể đúng, phải kiểm chứng |
-| **Evidence** | EndpointSlice không có endpoint Ready; Pod process listening port khác probe | Xác nhận một bước trong chuỗi nguyên nhân |
-| **Counterevidence** | Pod khác cùng Service Ready, direct in-cluster access OK | Giới hạn phạm vi hoặc bác giả thuyết |
-| **Root cause** | Release đổi probe port 8080→9090 nhưng app vẫn nghe 8080 | Thay đổi thực tạo ra sự cố |
-| **Contributing factor** | maxUnavailable quá lớn khiến mọi endpoints biến mất khi rollout | Làm sự cố nặng hơn |
+| **Symptom** | `Ingress 503` | Failure observed by clients |
+| **Hypothesis** | "EndpointSlice has no Ready endpoints due to wrong readiness probe" | Plausible explanation requiring verification |
+| **Evidence** | EndpointSlice has no Ready endpoints; Pod listens on a different port than probe | Confirms a link in the causal chain |
+| **Counterevidence** | Other Pods in the same Service are Ready; direct in-cluster access works | Narrows scope or refutes hypothesis |
+| **Root cause** | Release changed probe port 8080→9090 while app still listens on 8080 | Actual change that introduced the fault |
+| **Contributing factor** | `maxUnavailable` too high caused all endpoints to disappear during rollout | Worsened incident impact |
 
-Một `Event: BackOff` là evidence container restart, **không phải lý do container đã exit**. Cần xem `lastState.terminated.reason/exitCode` và application logs trước.
+An `Event: BackOff` is evidence of container restarts—**not why the container exited**. Always check `lastState.terminated.reason/exitCode` and application logs first.
 
-### 2.3. So sánh “ca lỗi” với đối chứng lành
+### 2.3. Comparing a "failing case" against a healthy control
 
-Ví dụ:
+Example:
 
 ~~~text
-Pod A (checkout) trên node-1: DNS fail
-Pod B (payments) trên node-1: DNS fail
-Pod C (checkout) trên node-2: DNS OK
+Pod A (checkout) on node-1: DNS fail
+Pod B (payments) on node-1: DNS fail
+Pod C (checkout) on node-2: DNS OK
 CoreDNS server Pods Ready
 ~~~
 
-Giả thuyết node-local network hoặc NodeLocal DNSCache trên node-1 mạnh hơn giả thuyết “CoreDNS deployment toàn cluster chết”. Nhưng vẫn phải kiểm tra chính sách, runtime DNS config của Pods và actual query path.
+The hypothesis of node-local networking or NodeLocal DNSCache on `node-1` is stronger than "cluster-wide CoreDNS outage". Still, verify policies, Pod DNS configs, and actual query paths.
 
-**Đối chứng tốt** cần giống nhau ở đường đi: cùng hostname, protocol, network policy, node/zone phù hợp, thời điểm gần nhau. So sánh một Pod dùng TCP DNS bypass với Pod dùng UDP DNS rồi coi là tương đương có thể gây sai.
+A **good control** must share the same path characteristics: same hostname, protocol, network policies, comparable node/zone, and close timing. Comparing a Pod bypassing via TCP DNS against one using UDP DNS as equivalent can mislead.
 
-### 2.4. Chỉ hỏi “What changed?” nhưng không chỉ dừng ở đó
+### 2.4. Ask "What changed?" without stopping there
 
-Các loại thay đổi:
+Categories of changes:
 
 ~~~text
 Workload:
-  image digest / chart / manifests / env / probes / replica count
+  image digest / charts / manifests / env / probes / replica count
 
 Cluster:
   node upgrade / CNI rollout / CoreDNS config / CSI / gateway
 
 Security:
-  NetworkPolicy / PSA / admission webhook / RBAC / certificates
+  NetworkPolicy / PSA / admission webhooks / RBAC / certificates
 
 External:
-  DB maintenance / registry throttling / cloud IAM / DNS upstream
+  DB maintenance / registry throttling / cloud IAM / upstream DNS
 
 Traffic:
   load spike / retries / client rollout / batch jobs
 ~~~
 
-Thay đổi gần nhất **không luôn là nguyên nhân**; đồng thời không có commit ứng dụng mới **không loại trừ lỗi ứng dụng** do certificate hết hạn, runtime config drift hoặc dependency thay đổi.
+The most recent change **is not always the root cause**; equally, having no new application commit **does not rule out application failures** caused by expired certificates, runtime config drift, or dependency changes.
 
-## 3. Khám bệnh theo giai đoạn vòng đời Pod
+## 3. Diagnosing by Pod Lifecycle Stage
 
-### 3.1. Sơ đồ phân nhánh trước khi đi vào từng add-on
+### 3.1. Branching diagram before diving into individual add-ons
 
 ~~~mermaid
 flowchart TD
-    A["Không tạo được workload / traffic thất bại"] --> B{"Pod object đã tồn tại?"}
-    B -->|Không| C["Admission, quota, RBAC, webhook, controller FailedCreate"]
-    B -->|Có| D{"Pod đã được bind vào Node?"}
-    D -->|Chưa| E["FailedScheduling, requests, affinity, taints, PVC/topology"]
-    D -->|Rồi| F{"Sandbox/image/volume được khởi tạo?"}
-    F -->|Chưa| G["kubelet, runtime, CNI, registry, secrets, CSI"]
-    F -->|Rồi| H{"Container chạy ổn định?"}
-    H -->|Không| I["ExitCode, logs, config, liveness, app dependency"]
-    H -->|Có| J{"Pod Ready và Service có endpoints?"}
-    J -->|Không| K["Readiness, selectors, ports, EndpointSlices"]
-    J -->|Có| L{"Request từ caller tới app được?"}
-    L -->|Không| M["DNS, CNI/service dataplane, NetworkPolicy, gateway"]
-    L -->|Có| N{"App trả đúng và backend khỏe?"}
-    N -->|Không| O["Application error, DB/queue/external dependency"]
-    N -->|Có| P["Kiểm tra client-side, timing và quan sát khác"]
+    A["Workload fails to create / traffic fails"] --> B{"Does Pod object exist?"}
+    B -->|No| C["Admission, quota, RBAC, webhook, controller FailedCreate"]
+    B -->|Yes| D{"Is Pod bound to a Node?"}
+    D -->|No| E["FailedScheduling, requests, affinity, taints, PVC/topology"]
+    D -->|Yes| F{"Were sandbox/image/volumes initialized?"}
+    F -->|No| G["kubelet, runtime, CNI, registry, secrets, CSI"]
+    F -->|Yes| H{"Is container running steadily?"}
+    H -->|No| I["ExitCode, logs, config, liveness, app dependencies"]
+    H -->|Yes| J{"Is Pod Ready and Service has endpoints?"}
+    J -->|No| K["Readiness, selectors, ports, EndpointSlices"]
+    J -->|Yes| L{"Do caller requests reach the app?"}
+    L -->|No| M["DNS, CNI/service dataplane, NetworkPolicy, gateway"]
+    L -->|Yes| N{"Does app reply properly and backend stay healthy?"}
+    N -->|No| O["Application error, DB/queue/external dependency"]
+    N -->|Yes| P["Check client-side, timing, and other telemetry"]
 ~~~
 
-**Đây là đường suy luận, không phải ánh xạ 1–1 sang root cause**: lỗi CSI có thể tạo mount failure, nhưng PVC cũng có thể hỏng vì spec hoặc RBAC; lỗi app có thể chặn readiness, nhưng cũng có thể lỗi DNS khiến readiness handler fail.
+**This is a reasoning path, not a 1-to-1 mapping to root cause**: a CSI bug can cause mount failures, yet a PVC can also fail due to spec or RBAC; an app bug can block readiness, yet DNS errors can also make a readiness handler fail.
 
-### 3.2. Lệnh baseline đọc trong namespace
+### 3.2. Baseline read-only commands in a namespace
 
-Trước mọi chẩn đoán:
+Before any diagnosis:
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get deployments,statefulsets,daemonsets,jobs
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get services
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get deployments,statefulsets,daemonsets,jobs
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get services
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Thay `TEN_NAMESPACE` bằng namespace thực **được cấp quyền đọc**. Một số resource kinds có thể không được RBAC cho phép; khi đó kiểm tra riêng tài nguyên mình sở hữu, không xin cluster-admin chỉ để liệt kê toàn bộ môi trường. `Events` có TTL/aggregation, không đảm bảo giữ đủ lịch sử.
+Replace `NAMESPACE_NAME` with an actual namespace **you are authorized to read**. Certain resource kinds may be restricted by RBAC; inspect only resources you own rather than requesting cluster-admin just to list the whole environment. `Events` have TTLs/aggregation and do not guarantee complete history.
 
-### 3.3. Giai đoạn 0 — Kubernetes API create/admission
+### 3.3. Stage 0 — Kubernetes API create/admission
 
-Đầu tiên hỏi: **Pod object có tồn tại chưa?**
+First ask: **does the Pod object exist yet?**
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pods
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get replicasets
-kubectl -n TEN_NAMESPACE describe replicaset TEN_REPLICASET
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get pods
+kubectl -n NAMESPACE_NAME describe deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get replicasets
+kubectl -n NAMESPACE_NAME describe replicaset REPLICASET_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu controller có `FailedCreate`, các nguyên nhân có thể:
+If the controller shows `FailedCreate`, possible causes include:
 
-- `exceeded quota` do ResourceQuota CPU/memory/pods/objects.
-- RBAC `Forbidden` hoặc ServiceAccount identity không có quyền tạo resource cần thiết.
-- Validating webhook/policy engine từ chối Pod vì Pod Security/organization rules.
-- Webhook timeout, certificate/Service endpoint lỗi; `failurePolicy` quyết định một số loại failure.
-- API schema invalid, request không phù hợp constraints của admission/defaulting.
-- Hệ thống API server/etcd lỗi, timeout hoặc overload.
+- `exceeded quota` from ResourceQuota on CPU/memory/pods/objects.
+- RBAC `Forbidden` or ServiceAccount lacking permission to create required resources.
+- Validating webhook/policy engine rejecting the Pod due to Pod Security/organizational rules.
+- Webhook timeout, certificate/Service endpoint failure; `failurePolicy` governs certain failure modes.
+- Invalid API schema or request violating admission/defaulting constraints.
+- API server/etcd error, timeout, or overload.
 
-**Không phải mọi `Forbidden` đều là RBAC**; cần đọc error message: có thể do admission policy, Pod Security Admission hoặc quota. Nếu Pod chưa tồn tại, `kubectl describe pod TEN_POD` sẽ không cho lý do tạo Pod thất bại.
+**Not every `Forbidden` is RBAC**; read the exact error message: it may come from admission policies, Pod Security Admission, or quotas. If the Pod does not exist yet, `kubectl describe pod POD_NAME` will not explain why creation failed.
 
-### 3.4. Giai đoạn 1 — Scheduler và `Pending` trước bind
+### 3.4. Stage 1 — Scheduler and `Pending` before binding
 
-Quan sát:
+Observe:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o wide
-kubectl -n TEN_NAMESPACE get pvc
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o wide
+kubectl -n NAMESPACE_NAME get pvc
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Trong `describe`, tìm `PodScheduled` condition, `Node` và `Events`. Nếu chưa bind:
+In `describe`, check the `PodScheduled` condition, `Node`, and `Events`. If unbound:
 
-| Message hoặc dấu hiệu | Giả thuyết | Cách kiểm chứng |
+| Message or Sign | Hypothesis | How to Verify |
 | --- | --- | --- |
-| `Insufficient cpu/memory` | Requests quá cao so với node allocatable/available scheduling | Sum requests, Pod spec, node capacity theo quyền |
-| `didn't match Pod's node affinity/selector` | Placement constraint quá hẹp hoặc labels sai | Pod nodeSelector/affinity, node labels do platform xác nhận |
-| `had untolerated taint` | Pod thiếu toleration, pool bảo vệ | Taints và Pod tolerations |
-| `volume node affinity conflict` | PV topology/zone không khớp node | PVC/PV/StorageClass topology, nodes |
-| `unbound immediate PersistentVolumeClaims` | PVC chưa bind và StorageClass/binding timing | PVC Events, StorageClass, CSI state |
-| `Too many pods` | Node pod capacity limit | Pod allocatable/topology |
-| Preemption not helpful | Không tìm được node phù hợp kể cả xét preemption | Constraints, resource distribution, priority |
+| `Insufficient cpu/memory` | Requests exceed allocatable/available node capacity | Sum requests, Pod spec, node capacity per permissions |
+| `didn't match Pod's node affinity/selector` | Placement constraints too narrow or wrong labels | Pod nodeSelector/affinity, platform-confirmed node labels |
+| `had untolerated taint` | Pod lacks toleration for protected pool | Taints and Pod tolerations |
+| `volume node affinity conflict` | PV topology/zone incompatible with nodes | PVC/PV/StorageClass topology, nodes |
+| `unbound immediate PersistentVolumeClaims` | PVC unbound and StorageClass/binding timing | PVC Events, StorageClass, CSI state |
+| `Too many pods` | Node pod capacity limit reached | Pod allocatable/topology |
+| Preemption not helpful | No eligible node found even considering preemption | Constraints, resource distribution, priority |
 
-**FailedScheduling có thể có nhiều lý do đồng thời.** Dòng “0/n nodes are available” là kết quả lọc scheduler, chưa chứng minh scheduler bị hỏng. Điều chỉnh request/affinity/taint hoặc cấp capacity cần review, không đổi node labels mù.
+**FailedScheduling can combine multiple simultaneous reasons.** "0/n nodes are available" is the scheduler's filtering output—it does not prove the scheduler is broken. Adjusting requests/affinity/taints or adding capacity requires review; never edit node labels blindly.
 
-### 3.5. Giai đoạn 2 — Đã bind Node, chưa có container chạy
+### 3.5. Stage 2 — Node bound, container not yet running
 
-Khi Pod đã có `spec.nodeName` nhưng vẫn `Pending/ContainerCreating`, tập trung vào kubelet và dependencies:
+When a Pod has `spec.nodeName` set yet stays `Pending/ContainerCreating`, focus on kubelet and dependencies:
 
-| Dấu hiệu | Có thể do workload | Có thể do hạ tầng |
+| Sign | Possibly Workload | Possibly Infrastructure |
 | --- | --- | --- |
-| `ImagePullBackOff` / `ErrImagePull` | Sai registry/image/tag/digest; pull secret không hợp lệ; imagePolicy | Registry/DNS/network outage, rate limit, node proxy config |
-| `FailedMount` / `FailedAttachVolume` | PVC/volumeMount sai, Secret/ConfigMap thiếu, access mode conflict | CSI controller/node plugin, storage service/zone, attach quota |
-| `FailedCreatePodSandBox` | Pod security/network spec không hợp lệ theo runtime | CRI, CNI binary/config, IPAM exhaustion, node filesystem |
-| `CreateContainerConfigError` | Secret/ConfigMap key thiếu, envFrom sai, volume spec | API/add-on issues hiếm hơn; dựa Events |
-| `CreateContainerError` | Entrypoint/container setup error, permissions | Runtime/containerd, seccomp/runtime class misconfiguration |
+| `ImagePullBackOff` / `ErrImagePull` | Wrong registry/image/tag/digest; invalid pull secret; imagePolicy | Registry/DNS/network outage, rate limits, node proxy config |
+| `FailedMount` / `FailedAttachVolume` | Wrong PVC/volumeMount, missing Secret/ConfigMap, access mode conflict | CSI controller/node plugin, storage service/zone, attach quota |
+| `FailedCreatePodSandBox` | Pod security/network spec invalid for runtime | CRI, CNI binary/config, IPAM exhaustion, node filesystem |
+| `CreateContainerConfigError` | Missing Secret/ConfigMap key, bad `envFrom`, volume spec | API/add-on issues rarer; rely on Events |
+| `CreateContainerError` | Entrypoint/container setup error, permissions | Runtime/`containerd`, seccomp/RuntimeClass misconfiguration |
 
-**Tên trạng thái không đủ**: một pod `ImagePullBackOff` có thể do typo image, nhưng nếu hàng chục images từ nhiều teams đột nhiên không pull được trên cùng node pool, phải xét registry/network/node. Kiểm tra danh tính registry và thời điểm trước khi quy trách nhiệm.
+**Status names alone are insufficient**: a single `ImagePullBackOff` may be an image typo, whereas dozens of images across teams suddenly failing to pull on the same node pool point toward registry/network/node issues. Check registry identity and timing before assigning blame.
 
-### 3.6. Giai đoạn 3 — Container chạy rồi restart
-
-~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE logs TEN_POD -c TEN_CONTAINER --tail=100
-kubectl -n TEN_NAMESPACE logs TEN_POD -c TEN_CONTAINER --previous --tail=100
-~~~
-
-`--previous` đọc instance container đã kết thúc **nếu kubelet/runtime còn lưu logs instance trước**; không đảm bảo có logs khi nhiều restart/GC/node failure. Chỉ đọc logs được phân quyền, **không copy credentials, tokens, PII ra ticket/chat**.
-
-Phân biệt:
-
-- `OOMKilled` + memory usage/limit: có thể ứng dụng leak, limit đặt quá thấp hoặc sidecar/traffic spike; node pressure có thể liên quan.
-- Exit code khác 0 + stack trace config: nghi app/image/env/permission.
-- Exit code 0 với `restartPolicy: Always`: process kết thúc dù workload mong service chạy lâu; xem entrypoint, job logic, không mặc định lỗi kernel.
-- `Liveness probe failed`: có thể probe path/port/threshold sai, app deadlock, dependency chậm, node/network pressure.
-- `Startup probe failed`: app startup lâu, image init/migrations chậm hoặc threshold không đủ.
-- Container có thể tự thoát do external DB timeout dù app code đúng trong điều kiện bình thường.
-
-**CrashLoopBackOff** là **backoff giữa các lần restart**, không phải loại exception cụ thể. Cần `lastState.terminated`, application logs, config diff, dependency health và timeline.
-
-### 3.7. Giai đoạn 4 — Running nhưng không Ready
-
-`Running` chỉ nói Pod đang chạy ở một mức nào đó; **không đảm bảo sẵn sàng nhận traffic**.
+### 3.6. Stage 3 — Container starts then restarts
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pod TEN_POD
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=TEN_SERVICE
+kubectl -n NAMESPACE_NAME get pod POD_NAME -o yaml
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME logs POD_NAME -c CONTAINER_NAME --tail=100
+kubectl -n NAMESPACE_NAME logs POD_NAME -c CONTAINER_NAME --previous --tail=100
 ~~~
 
-Với ứng dụng HTTP:
+`--previous` reads logs from the terminated container instance **only if kubelet/runtime still retains the prior instance's logs**; availability is not guaranteed after repeated restarts/GC/node loss. Read only authorized logs, and **never copy credentials, tokens, or PII into tickets/chats**.
+
+Distinguish:
+
+- `OOMKilled` + memory usage/limit: possible memory leak, overly tight limit, or sidecar/traffic spike; node pressure can also factor in.
+- Non-zero exit code + config stack trace: suspect app/image/env/permissions.
+- Exit code 0 with `restartPolicy: Always`: process exited even though the workload expects a long-running service; inspect entrypoint and job logic rather than assuming kernel failure.
+- `Liveness probe failed`: wrong probe path/port/thresholds, app deadlock, slow dependency, or node/network pressure.
+- `Startup probe failed`: slow app startup, slow image init/migrations, or insufficient threshold.
+- Container may self-exit on external DB timeouts even when app code works under normal conditions.
+
+**CrashLoopBackOff** is the **backoff delay between restarts**, not a specific exception type. Inspect `lastState.terminated`, application logs, config diffs, dependency health, and timelines.
+
+### 3.7. Stage 4 — Running yet not Ready
+
+`Running` only means the Pod is running at some level; **it does not guarantee readiness to serve traffic**.
+
+~~~bash
+kubectl -n NAMESPACE_NAME get pod POD_NAME
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get endpointslices \
+  -l kubernetes.io/service-name=SERVICE_NAME
+~~~
+
+For an HTTP application:
 
 ~~~text
 Container process running
@@ -333,75 +333,75 @@ Ingress has no healthy upstream
 Client sees HTTP 503
 ~~~
 
-Nhưng probe có thể fail vì **sai path/port** (lỗi workload) hoặc **DB shared outage** (lỗi dependency); cần xem response, trace và dependency monitoring. Probe cũng có tác động đến rollout, HPA và availability; không xóa readiness để “tạo EndpointSlice Ready” khi app thật chưa sẵn sàng.
+Yet probes can fail due to **wrong path/port** (workload error) or a **shared DB outage** (dependency error); inspect responses, traces, and dependency monitoring. Probes also affect rollouts, HPA, and availability; never remove readiness just to "turn EndpointSlices Ready" while the app is truly unready.
 
-### 3.8. Giai đoạn 5 — Pod Ready, traffic thất bại
+### 3.8. Stage 5 — Pod Ready, traffic fails
 
-Kiểm tra từ trong ra ngoài:
+Inspect from inside out:
 
-1. Process có nghe đúng port/address trong container không?
-2. `Service.spec.selector` có chọn đúng Pod labels không?
-3. EndpointSlices có các endpoints/ports phù hợp; conditions `ready/serving/terminating` có được hiểu đúng không?
-4. Service port/targetPort, protocol, containerPort (containerPort là metadata), named port mapping có phù hợp không?
-5. Caller có phân giải FQDN Service đúng namespace/cluster domain không?
-6. NetworkPolicy, CNI routes, service dataplane (kube-proxy hoặc eBPF replacement) có cho traffic này không?
-7. Ingress/Gateway routing/TLS/LB/external DNS có route tới Service đúng không?
-8. Backend DB/queue/external APIs có đang trả lỗi không?
+1. Is the process listening on the right port/address inside the container?
+2. Does `Service.spec.selector` match the current Pod labels?
+3. Do EndpointSlices hold valid endpoints/ports, and are `ready/serving/terminating` conditions interpreted properly?
+4. Do Service port/targetPort, protocol, containerPort (metadata), and named port mappings align?
+5. Does the caller resolve the Service FQDN with the right namespace/cluster domain?
+6. Do NetworkPolicy, CNI routes, and service dataplane (`kube-proxy` or eBPF replacement) permit this traffic?
+7. Do Ingress/Gateway routing/TLS/LB/external DNS route to the Service properly?
+8. Are backend DBs/queues/external APIs returning errors?
 
-Một **Service có EndpointSlices Ready** chứng minh một phần discovery/health, **chưa chứng minh network dataplane thông hoặc app trả đúng**.
+A **Service with Ready EndpointSlices** proves part of discovery/health—**it does not prove the network dataplane passes traffic or the app replies correctly**.
 
-### 3.9. Một bảng “lỗi có thể tới từ đâu” theo trạng thái
+### 3.9. Lookup table of "where errors might originate" by state
 
-| Quan sát | Ưu tiên đọc | Đừng kết luận sớm |
+| Observation | Priority to Read | Do Not Conclude Early |
 | --- | --- | --- |
-| Không có Pod mới | Controller Events, quota/admission errors | “Pod đang Pending” |
-| Pod Pending chưa Node | Pod conditions/Events, PVC, node constraints | “Image bị lỗi” |
-| Pod có Node, ContainerCreating | kubelet-related Events, CSI/CNI/image pulls | “Scheduler chết” |
-| ImagePullBackOff | image reference/auth, registry + node network | “Registry chắc chắn outage” |
-| CrashLoopBackOff | previous logs, exit code/probes/dependency | “App bug chắc chắn” |
-| Running NotReady | readiness condition/probe/port/backend | “CNI chết” |
-| Ready nhưng Service timeout | selector, EndpointSlices, DNS/network policy/dataplane | “Pod khỏe nên app đúng” |
-| Chỉ Ingress 503 | gateway upstream/cert/routing + Service endpoints | “HTTP 503 do code app” |
-| PVC Pending | claim/spec/class/capacity/topology/CSI events | “Storage backend mất” |
-| `kubectl top` không có dữ liệu | metrics-server, API aggregation, permissions | “Ứng dụng mất metrics nên app chết” |
+| No new Pods | Controller Events, quota/admission errors | "Pods are Pending" |
+| Pod Pending, no Node | Pod conditions/Events, PVC, node constraints | "Image is broken" |
+| Pod has Node, ContainerCreating | kubelet-related Events, CSI/CNI/image pulls | "Scheduler is dead" |
+| ImagePullBackOff | image ref/auth, registry + node network | "Registry is definitely down" |
+| CrashLoopBackOff | previous logs, exit codes/probes/dependencies | "Definitely an app bug" |
+| Running NotReady | readiness condition/probe/port/backend | "CNI is dead" |
+| Ready yet Service times out | selector, EndpointSlices, DNS/network policy/dataplane | "Pod is healthy so app is right" |
+| Only Ingress 503 | gateway upstream/cert/routing + Service endpoints | "HTTP 503 from app code" |
+| PVC Pending | claim/spec/class/capacity/topology/CSI events | "Storage backend is gone" |
+| `kubectl top` has no data | metrics-server, API aggregation, permissions | "App lost metrics so app is dead" |
 
-## 4. Phân biệt lỗi Service, DNS, CNI và dataplane
+## 4. Distinguishing Service, DNS, CNI, and Dataplane Errors
 
-### 4.1. Một request nội bộ đi qua nhiều tầng
+### 4.1. An internal request traverses multiple layers
 
-Với request từ Pod frontend tới `http://orders-api.orders.svc.cluster.local:8080`:
+For a request from a frontend Pod to `http://orders-api.orders.svc.cluster.local:8080`:
 
 ~~~text
 App client / resolver
   → Pod DNS settings + CoreDNS/NodeLocal DNSCache
-  → Service ClusterIP được phân giải
-  → Service routing (kube-proxy iptables/IPVS hoặc CNI/eBPF implementation)
+  → Resolved Service ClusterIP
+  → Service routing (kube-proxy iptables/IPVS or CNI/eBPF implementation)
   → endpoint IP/port
   → CNI networking / NetworkPolicy
-  → orders-api container lắng nghe và xử lý
-  → DB/queue/external API (nếu cần)
+  → orders-api container listening and processing
+  → DB/queue/external API (if required)
 ~~~
 
-**Service object là control-plane abstraction**; nó không tự chạy một proxy Pod cho mọi Service. Cách lưu lượng được đưa tới endpoints phụ thuộc dataplane đang triển khai.
+**The Service object is a control-plane abstraction**; it does not run a dedicated proxy Pod per Service. How traffic reaches endpoints depends on the active dataplane.
 
-### 4.2. Kiểm tra Service selector trước khi đổ lỗi networking
+### 4.2. Check Service selector before blaming networking
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get service TEN_SERVICE -o yaml
-kubectl -n TEN_NAMESPACE get pods --show-labels
-kubectl -n TEN_NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=TEN_SERVICE -o yaml
+kubectl -n NAMESPACE_NAME get service SERVICE_NAME -o yaml
+kubectl -n NAMESPACE_NAME get pods --show-labels
+kubectl -n NAMESPACE_NAME get endpointslices \
+  -l kubernetes.io/service-name=SERVICE_NAME -o yaml
 ~~~
 
-Kiểm tra:
+Inspect:
 
-- `spec.selector` có match Pod labels hiện tại không?
-- Service có selector hay được quản lý EndpointSlice thủ công/external service?
-- Port/targetPort/named port có khớp container process không?
-- EndpointSlice endpoints có `addresses`, `conditions`, `ports` hợp lệ không?
-- Deployment rollout có thay labels/ports nhưng quên sửa Service không?
+- Does `spec.selector` match current Pod labels?
+- Does the Service use a selector, or manually managed EndpointSlices / external service?
+- Do port/targetPort/named ports match the container process?
+- Do EndpointSlice endpoints have valid `addresses`, `conditions`, and `ports`?
+- Did a Deployment rollout change labels/ports while forgetting to update the Service?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -418,94 +418,94 @@ spec:
       targetPort: http
 ~~~
 
-Nếu Pod template đổi `app: orders-v2` hoặc không có named container port `http`, Service có thể không route đúng. Đây là **cấu hình workload/Service**, chưa cần giả định lỗi kube-proxy.
+If the Pod template changed to `app: orders-v2` or lacks a named container port `http`, the Service will not route properly. That is **workload/Service configuration**, with no need yet to suspect `kube-proxy`.
 
-### 4.3. EndpointSlice không rỗng nhưng lưu lượng vẫn fail
+### 4.3. Non-empty EndpointSlice yet traffic still fails
 
-Có endpoints không đảm bảo:
+Having endpoints does not guarantee:
 
-- Caller DNS trả đúng Service IP.
-- CNI route thông giữa nodes.
-- NetworkPolicy cho phép cả hai chiều/đường yêu cầu.
-- Service dataplane sync đúng IPVS/iptables/eBPF maps.
-- Container đang nghe đúng IP/port.
-- App xử lý request thành công.
+- Caller DNS returns the right Service IP.
+- CNI routes work across nodes.
+- NetworkPolicy allows both directions/required paths.
+- Service dataplane synced IPVS/iptables/eBPF maps properly.
+- Container listens on the right IP/port.
+- App handles requests successfully.
 
-Kiểm tra theo cặp đường đi có đối chứng:
+Test path pairs with controls:
 
 ~~~text
 Caller A → Service DNS name: FAIL
 Caller A → Service ClusterIP: OK
 ~~~
 
-Gợi ý tập trung DNS/search domain hoặc split-horizon DNS, không phải chắc chắn CNI. Nhưng cần xác minh hai phép thử dùng **cùng port/protocol và cùng endpoint path**.
+Suggests focusing on DNS/search domains or split-horizon DNS rather than CNI. Still confirm both tests use the **exact same port/protocol and endpoint path**.
 
 ~~~text
 Caller A → Service ClusterIP: FAIL
-Caller A → Pod IP cụ thể: OK
+Caller A → specific Pod IP: OK
 ~~~
 
-Gợi ý Service dataplane/EndpointSlice/ClusterIP routing. Tuy nhiên truy cập trực tiếp Pod IP bypass một số network policies, proxies hoặc load balancing, nên **không phải phép thử đồng nhất hoàn toàn**. Không được dùng Pod IP bypass làm phương án production.
+Suggests Service dataplane/EndpointSlice/ClusterIP routing. However, calling a Pod IP directly bypasses some network policies, proxies, or load balancing, so it is **not a fully equivalent test**. Never use Pod IP bypasses as a production workaround.
 
 ~~~text
 Caller A → Pod IP: FAIL
-Caller B cùng namespace/node → Pod IP: OK
+Caller B in same namespace/node → Pod IP: OK
 ~~~
 
-Gợi ý source-specific NetworkPolicy/route/CNI/node issue; vẫn phải kiểm tra app listener, mTLS và auth.
+Suggests source-specific NetworkPolicy/route/CNI/node issues; still verify app listeners, mTLS, and auth.
 
-### 4.4. CoreDNS có Pod Ready vẫn có thể có DNS failure
+### 4.4. CoreDNS Pods Ready can still experience DNS failures
 
-CoreDNS Pods Ready không đảm bảo:
+Ready CoreDNS Pods do not guarantee:
 
-- Queries đến được Service `kube-dns`/NodeLocal DNSCache.
-- Upstream DNS khỏe cho domain ngoài cluster.
-- CNI cho phép UDP/TCP 53 từ Pod bị ảnh hưởng.
-- Pod `dnsPolicy` hoặc `dnsConfig` hợp lệ.
-- Số lượng queries/latency nằm trong capacity.
-- Cache stale/negative caching không ảnh hưởng hành vi.
+- Queries reach the `kube-dns` Service or NodeLocal DNSCache.
+- Upstream DNS is healthy for external domains.
+- CNI permits UDP/TCP 53 from affected Pods.
+- Pod `dnsPolicy` or `dnsConfig` is valid.
+- Query rates/latency stay within capacity.
+- Stale/negative caching isn't affecting behavior.
 
-Nếu app báo:
+If the app logs:
 
 ~~~text
 lookup orders-api.orders.svc.cluster.local:
 no such host
 ~~~
 
-cần phân biệt `NXDOMAIN` do tên sai/namespace sai với `SERVFAIL` do recursive lookup/backend lỗi hoặc timeout do network. Thông điệp client library có thể không phản ánh rạch ròi DNS response code; muốn chắc phải dựa resolver telemetry/dns query output đúng bối cảnh.
+distinguish `NXDOMAIN` (wrong name/namespace) from `SERVFAIL` (recursive/backend error) or network timeout. Client library messages may obscure exact DNS response codes; rely on resolver telemetry/contextual DNS query output to be certain.
 
-### 4.5. Dấu hiệu nguồn gốc lỗi DNS
+### 4.5. Signals of DNS failure origin
 
-| Quan sát | Khả năng | Bằng chứng bổ sung |
+| Observation | Possibility | Additional Evidence |
 | --- | --- | --- |
-| Chỉ một app dùng hostname sai | FQDN/search domain sai | App config/namespace, `dnsPolicy` |
-| Tất cả Pods trên một node fail DNS | NodeLocal DNSCache/CNI node-specific | So sánh Pods node khác, DNS daemon health |
-| Nhiều namespaces fail query nội bộ | CoreDNS/service routing/cluster network | CoreDNS readiness/QPS/errors, Service endpoints |
-| Chỉ domain external fail | Upstream resolver/egress/firewall | Internal FQDN success, external queries failure |
-| DNS trả IP nhưng TCP timeout | Connectivity/policy/app listener | Same-source TCP path tới IP/port |
-| DNS fail sau NetworkPolicy change | Egress DNS rule thiếu/NodeLocal IP khác | Policy diff, CNI implementation |
+| Only one app uses wrong hostname | Wrong FQDN/search domain | App config/namespace, `dnsPolicy` |
+| All Pods on one node fail DNS | NodeLocal DNSCache/node-specific CNI | Compare Pods on other nodes, DNS daemon health |
+| Multiple namespaces fail internal queries | CoreDNS/service routing/cluster network | CoreDNS readiness/QPS/errors, Service endpoints |
+| Only external domains fail | Upstream resolver/egress/firewall | Internal FQDN succeeds, external queries fail |
+| DNS returns IP yet TCP times out | Connectivity/policy/app listener | Same-source TCP path to IP/port |
+| DNS fails after NetworkPolicy edit | Missing egress DNS rule / different NodeLocal IP | Policy diff, CNI implementation |
 
-**NetworkPolicy có thể không bảo vệ DNS như bạn tưởng** nếu path đi qua hostNetwork/NodeLocal cache hoặc CNI-specific behavior. Phải test trong cluster CNI thực và có platform owner tham gia.
+**NetworkPolicy may not protect DNS the way you expect** if traffic passes through `hostNetwork`/NodeLocal cache or CNI-specific paths. Test in a real CNI cluster with platform owner participation.
 
-### 4.6. CNI khác Service dataplane
+### 4.6. CNI vs. Service dataplane
 
-**CNI** thiết lập network cho Pod: IP allocation/IPAM, network namespace/veth/routing/policy tùy plugin. **Service dataplane** định tuyến Service virtual IP tới endpoints. Có cluster dùng kube-proxy, có cluster dùng eBPF service replacement.
+**CNI** sets up Pod networking: IP allocation/IPAM, network namespaces/veth/routing/policies depending on plugin. **Service dataplane** routes Service virtual IPs to endpoints. Some clusters use `kube-proxy`, while others use eBPF service replacements.
 
-Ví dụ phân biệt:
+Distinguishing examples:
 
-- `FailedCreatePodSandBox` với `failed to setup network for sandbox` có thể liên quan CNI lúc Pod mới tạo.
-- Pod đã Running/Ready nhưng ClusterIP requests time out trong khi Pod IP reachable có thể liên quan Service dataplane/EndpointSlice hoặc policy.
-- Pod IP-to-Pod IP cùng node OK, khác node fail có thể do node-to-node routing, encapsulation, MTU, firewall.
-- Service traffic có thể fail chỉ với UDP/TCP family hoặc IPv6/dual-stack khác do cấu hình cụ thể.
+- `FailedCreatePodSandBox` with `failed to setup network for sandbox` points to CNI during Pod startup.
+- Pods Running/Ready yet ClusterIP requests time out while Pod IPs are reachable points to Service dataplane/EndpointSlices or policy.
+- Pod IP-to-Pod IP works same-node and fails cross-node points to node-to-node routing, encapsulation, MTU, or firewalls.
+- Service traffic may fail only for a specific UDP/TCP family or IPv6/dual-stack due to specific settings.
 
-**Không kết luận kube-proxy lỗi ở cluster thực sự không dùng kube-proxy**. Kiểm tra platform architecture trước khi xác định owner.
+**Do not conclude `kube-proxy` is broken in a cluster that does not even run `kube-proxy`.** Check platform architecture before assigning an owner.
 
-### 4.7. NetworkPolicy là lời giải thích cạnh tranh
+### 4.7. NetworkPolicy is a competing explanation
 
-Ví dụ NetworkPolicy mới bật default-deny egress trong namespace caller nhưng chưa cho DNS/DB:
+Example: a new NetworkPolicy turns on default-deny egress in the caller namespace without permitting DNS/DB:
 
 ~~~yaml
-# Mẫu phân tích; KHÔNG apply vào namespace đang hoạt động.
+# Analysis sample; DO NOT apply to an active namespace.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -516,80 +516,80 @@ spec:
   policyTypes: ["Egress"]
 ~~~
 
-Lúc đó:
+Then:
 
 ~~~text
-Pod checkout Running, Ready có thể vẫn True nếu probe local
+Pod checkout Running, Ready may stay True if probe is local
 CoreDNS service healthy
 orders-api healthy
-Client checkout DNS/TCP timeout
+Client checkout DNS/TCP times out
 ~~~
 
-Đây có thể là **cấu hình NetworkPolicy trong workload namespace**, chứ không phải CNI controller down. Nếu policy intended đúng nhưng CNI không thực thi, mới xét CNI. Không sửa bằng cách xóa toàn bộ default-deny; thêm allow rules chính xác sau review.
+This is **NetworkPolicy configuration in the workload namespace**, not a CNI controller outage. Only if the intended policy is valid yet the CNI fails to enforce it should you investigate the CNI. Do not fix by deleting default-deny entirely; add targeted allow rules after review.
 
-### 4.8. MTU, conntrack, SNAT và egress tạo lỗi từng phần
+### 4.8. MTU, conntrack, SNAT, and egress creating partial failures
 
-Một số dấu hiệu hạ tầng network khó thấy:
+Subtle network infrastructure symptoms:
 
-- Request nhỏ thành công, response lớn treo → MTU/path-MTU discovery, fragmentation, proxy/network path.
-- Nhiều short-lived TCP connections → conntrack/NAT port exhaustion, drops.
-- Chỉ egress Internet fail, pod-to-pod internal OK → NAT gateway/cloud firewall/route/upstream.
-- Chỉ một node pool bị lỗi → NIC, network agent DaemonSet, eBPF, firewall rules hoặc node OS config.
-- Chỉ traffic HTTP/2/mTLS fail → sidecar proxy/cert/ALPN/config, không phải mọi network.
+- Small requests succeed, large responses hang → MTU/path-MTU discovery, fragmentation, proxy/network paths.
+- Many short-lived TCP connections → conntrack/NAT port exhaustion, drops.
+- Only Internet egress fails while internal pod-to-pod succeeds → NAT gateway/cloud firewall/routes/upstream.
+- Only one node pool fails → NICs, network agent DaemonSet, eBPF, firewall rules, or node OS config.
+- Only HTTP/2/mTLS traffic fails → sidecar proxy/certs/ALPN/config, not all networking.
 
-Chẩn đoán này thường cần metrics node/CNI/cloud/network team; **không chạy packet flood, thay sysctl hoặc sửa iptables/eBPF maps thủ công** trên production để “thử”.
+Diagnosing these usually requires node/CNI/cloud/network team metrics; **never run packet floods, tweak sysctls, or manually edit iptables/eBPF maps** in production to "test".
 
-### 4.9. Lệnh an toàn cho người sở hữu namespace
+### 4.9. Safe commands for namespace owners
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get networkpolicies
-kubectl -n TEN_NAMESPACE get services
-kubectl -n TEN_NAMESPACE get endpointslices
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get networkpolicies
+kubectl -n NAMESPACE_NAME get services
+kubectl -n NAMESPACE_NAME get endpointslices
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu muốn truy cập một container để kiểm tra DNS/TCP bằng `kubectl exec`, cần **được cấp quyền, biết lệnh không thay đổi state và tác động tới app**; kiểm thử nên dùng **Pod lab riêng đã phê duyệt**. Không tự thêm ephemeral debug container có đặc quyền hoặc port-forward tới database production chỉ vì đang troubleshoot.
+If you need to exec into a container to test DNS/TCP, ensure you **are authorized, use non-mutating commands, and understand app impact**; run experiments using **approved isolated lab Pods**. Do not spin up privileged ephemeral debug containers or port-forward to production databases just to troubleshoot.
 
-## 5. Ingress/Gateway và lớp ngoài cluster
+## 5. Ingress/Gateway and Layers Outside the Cluster
 
-### 5.1. HTTP 503 có thể sinh ra ở nhiều vị trí
+### 5.1. HTTP 503 can originate from multiple places
 
 ~~~text
 Client → external DNS/LB → Ingress/Gateway → Service → Pod → backend
 
-503 có thể do:
-  - Gateway không tìm thấy healthy upstream
-  - Gateway controller/data plane lỗi
-  - Service không có EndpointSlice Ready
-  - Request đến app và app tự trả 503
-  - App trả 503 khi database/external API không sẵn
+503 can come from:
+  - Gateway finding no healthy upstream
+  - Gateway controller/data plane error
+  - Service having no Ready EndpointSlices
+  - Request reaching the app and app returning 503 itself
+  - App returning 503 when database/external API is unavailable
 ~~~
 
-Trước khi sửa config, xác định **ai tạo response** qua request ID, logs ở ingress/gateway, headers/traces được phép và app logs. HTTP status code **không mang tên root cause**.
+Before editing config, identify **who generated the response** via request IDs, ingress/gateway logs, authorized headers/traces, and app logs. An HTTP status code **does not name the root cause**.
 
-### 5.2. Phân biệt config route với controller outage
+### 5.2. Distinguish route config from controller outage
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get ingress
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
-kubectl -n TEN_NAMESPACE get services
-kubectl -n TEN_NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=TEN_SERVICE
+kubectl -n NAMESPACE_NAME get ingress
+kubectl -n NAMESPACE_NAME describe ingress INGRESS_NAME
+kubectl -n NAMESPACE_NAME get services
+kubectl -n NAMESPACE_NAME get endpointslices \
+  -l kubernetes.io/service-name=SERVICE_NAME
 ~~~
 
-Nếu dùng Gateway API và cluster đã cài CRDs:
+If using Gateway API and CRDs are installed:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get httproutes
-kubectl -n TEN_NAMESPACE describe httproute TEN_ROUTE
+kubectl -n NAMESPACE_NAME get httproutes
+kubectl -n NAMESPACE_NAME describe httproute ROUTE_NAME
 ~~~
 
-Không phải cluster nào cũng cài Gateway API. `kubectl get httproutes` báo “the server doesn't have a resource type” có thể chỉ là **không có CRD**, không phải sự cố Gateway controller. Nếu có HTTPRoute, xem parentRefs, backends, conditions như `Accepted`, `ResolvedRefs` theo implementation/version.
+Not every cluster has Gateway API installed. `kubectl get httproutes` reporting "the server doesn't have a resource type" may simply mean **CRDs are absent**, not a Gateway controller outage. When HTTPRoutes exist, check `parentRefs`, backends, and conditions like `Accepted` and `ResolvedRefs` per implementation/version.
 
-### 5.3. Một route sai trông giống Ingress hỏng
+### 5.3. One wrong route looks like a broken Ingress
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -611,66 +611,66 @@ spec:
                   number: 80
 ~~~
 
-Nếu Service đổi tên hoặc port khác, chỉ route này có thể trả gateway 502/503/404 tùy controller. Nếu **mọi host/route** trên cùng gateway lỗi và backend Pods khỏe, khả năng hỏng gateway/add-on/LB tăng lên.
+If the Service was renamed or changed port, only this route returns gateway 502/503/404 depending on the controller. If **all hosts/routes** on the same gateway fail while backend Pods are healthy, gateway/add-on/LB failure becomes more likely.
 
-### 5.4. TLS lỗi và “app down” là hai vấn đề khác
+### 5.4. TLS errors and "app down" are separate issues
 
-Nếu client báo:
+If clients report:
 
 ~~~text
 x509: certificate has expired or is not yet valid
 ~~~
 
-cần xem certificate trên **đúng kết nối TLS**: edge LB, Ingress Gateway, service mesh mTLS hoặc backend, và clock/client trust store. Lỗi cert có thể do Secret rotation chưa đồng bộ, external-secrets/cert-manager issue hoặc app config certificate pinning. Không giải quyết bằng cách vô hiệu hóa TLS verification trên ứng dụng production.
+inspect the certificate on the **exact TLS connection**: edge LB, Ingress Gateway, service mesh mTLS, or backend, as well as clocks/client trust stores. Cert errors can stem from unsynced Secret rotation, `external-secrets`/`cert-manager` issues, or app certificate pinning. Never fix by disabling TLS verification in production apps.
 
-### 5.5. External DNS và cloud load balancer
+### 5.5. External DNS and cloud load balancers
 
-Khi access từ Internet fail nhưng truy cập nội bộ qua Service thành công:
+When Internet access fails while internal Service access works:
 
-- DNS public record có trỏ tới đúng LB/hostname không?
-- TLS certificate/SNI/host/path routing chính xác không?
-- LB health checks, firewall/security groups, listener/proxy protocol?
-- IP allowlist/WAF/rate limiting có thay đổi?
-- Ingress controller Pods/network/external IP provisioning khỏe không?
-- Cloud provider quota/zone incident có tác động không?
+- Does the public DNS record point to the right LB/hostname?
+- Are TLS certificate/SNI/host/path routing accurate?
+- What about LB health checks, firewalls/security groups, listeners/proxy protocol?
+- Did IP allowlists/WAF/rate limiting change?
+- Are Ingress controller Pods/network/external IP provisioning healthy?
+- Is a cloud provider quota/zone incident occurring?
 
-Ở đây **Service ClusterIP nội bộ thành công không chứng minh public entry path khỏe**. Ngược lại public DNS fail không chứng minh app container crash.
+Here **internal Service ClusterIP success does not prove the public entry path is healthy**. Conversely, public DNS failure does not mean app containers crashed.
 
-### 5.6. Service mesh là add-on khác cần tách đường đi
+### 5.6. Service mesh is another add-on path to isolate
 
-Trong mesh, traffic có thể qua sidecar/ambient dataplane:
+In a mesh, traffic may pass through sidecar/ambient dataplanes:
 
 ~~~text
 Client app → proxy/mTLS policy → Service/endpoint → proxy → server app
 ~~~
 
-Lỗi có thể đến từ:
+Failures can arise from:
 
 - Proxy certificate/trust rotation.
 - AuthorizationPolicy/service identity mismatch.
-- Sidecar injection missing hoặc version skew.
-- Outlier detection/circuit breaking/timeouts ở proxy.
-- Mesh control plane config distribution delay.
+- Missing sidecar injection or version skew.
+- Proxy outlier detection/circuit breaking/timeouts.
+- Mesh control plane config distribution lag.
 
-Một app `curl localhost` thành công nhưng request qua mesh fail có thể chỉ ra vấn đề trên proxy/path. Không tự chặn sidecar hoặc disable mTLS chỉ để đo; dùng telemetry và runbook của mesh đã triển khai.
+An app succeeding via `curl localhost` while failing across the mesh points to proxy/path issues. Never bypass sidecars or disable mTLS just to measure; use the deployed mesh's telemetry and runbooks.
 
-### 5.7. Kiểm tra HTTP response theo đường đi
+### 5.7. Checking HTTP responses along the path
 
-Với endpoint health/status được phép kiểm tra:
+Against authorized health/status endpoints:
 
-| Nơi test | Nếu thành công | Nếu thất bại |
+| Where Tested | If It Succeeds | If It Fails |
 | --- | --- | --- |
-| Trong Pod, tới localhost:port | Process lắng nghe và route local chạy | Process/port/handler |
-| Từ caller Pod, tới Pod IP:port | Một đường Pod-to-Pod thông | CNI, NetworkPolicy, listener, mTLS |
-| Từ caller, tới Service ClusterIP:port | Service routing và endpoint path thông trong test | Service/EndpointSlice/dataplane/policy |
-| Từ caller, qua Service FQDN | DNS và path Service chạy trong test | Resolver/DNS/path liên quan |
-| Từ ngoài, qua host/LB/Gateway | Public entry path chạy trong test | DNS/TLS/LB/Gateway/WAF/upstream |
+| Inside Pod, to `localhost:port` | Process is listening and local route works | Process/port/handler |
+| From caller Pod, to `Pod IP:port` | One Pod-to-Pod path is open | CNI, NetworkPolicy, listener, mTLS |
+| From caller, to `Service ClusterIP:port` | Service routing and endpoint path work in test | Service/EndpointSlice/dataplane/policy |
+| From caller, via Service FQDN | DNS and Service path work in test | Resolver/DNS/related path |
+| External, via host/LB/Gateway | Public entry path works in test | DNS/TLS/LB/Gateway/WAF/upstream |
 
-**Bảng không chứng minh 100% availability**: một request đơn lẻ không phát hiện lỗi gián đoạn, chỉ một node, IPv6 family, sticky session hay request payload lớn. Dùng health check cho phép, sampling an toàn và telemetry để xác nhận tỷ lệ lỗi, không tạo tải tổng hợp vào production.
+**This table does not prove 100% availability**: a single request misses intermittent errors, single-node bugs, IPv6 families, sticky sessions, or large-payload failures. Use authorized health checks, safe sampling, and telemetry to confirm error rates rather than generating synthetic load against production.
 
-## 6. Storage/PVC/CSI: phân biệt spec sai, topology và sự cố backend
+## 6. Storage/PVC/CSI: Distinguishing Wrong Specs, Topology, and Backend Failures
 
-### 6.1. Chuỗi phụ thuộc của volume
+### 6.1. Volume dependency chain
 
 ~~~mermaid
 flowchart LR
@@ -683,86 +683,86 @@ flowchart LR
     APP --> DATA["Storage backend / disk/network"]
 ~~~
 
-Pod dùng PVC không tự chứng minh storage hoạt động: nó phụ thuộc **provisioning, binding, topology, attach/mount, filesystem permissions và backend I/O**.
+A Pod referencing a PVC does not guarantee storage works: it depends on **provisioning, binding, topology, attach/mount, filesystem permissions, and backend I/O**.
 
-### 6.2. PVC Pending: claim hay CSI?
+### 6.2. PVC Pending: claim or CSI?
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pvc
-kubectl -n TEN_NAMESPACE describe pvc TEN_PVC
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get pvc
+kubectl -n NAMESPACE_NAME describe pvc PVC_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 kubectl get storageclasses
 ~~~
 
-`kubectl get storageclasses` là cluster-scoped read và có thể bị RBAC từ chối. Nếu không được phép, dùng `storageClassName` trong PVC và nhờ platform owner xác nhận.
+`kubectl get storageclasses` is a cluster-scoped read and may be denied by RBAC. If unauthorized, inspect `storageClassName` in the PVC and ask the platform owner to confirm.
 
-| Dấu hiệu | Kiểm tra workload | Kiểm tra infrastructure |
+| Sign | Check Workload | Check Infrastructure |
 | --- | --- | --- |
-| StorageClass name không tồn tại | `spec.storageClassName` typo/default sai | StorageClass provisioning policy |
-| `WaitForFirstConsumer` | Pod scheduling/affinity constraints | Zone/topology và CSI provisioning |
-| `ProvisioningFailed` | PVC size/access mode/parameters có được hỗ trợ không | CSI controller, cloud API quota, backend availability |
+| StorageClass name does not exist | `spec.storageClassName` typo/wrong default | StorageClass provisioning policy |
+| `WaitForFirstConsumer` | Pod scheduling/affinity constraints | Zone/topology and CSI provisioning |
+| `ProvisioningFailed` | Are PVC size/access mode/parameters supported? | CSI controller, cloud API quotas, backend availability |
 | PV node affinity conflict | Pod selector/taints topology mismatch | PV zone/CSI driver topology |
-| Bound nhưng Pod `FailedMount` | VolumeMount/Secret refs, permissions, mount path | CSI node plugin, kubelet, attach service |
-| Volume mount OK nhưng app I/O timeout | Filesystem/application connection usage | Storage backend latency/IOPS/network |
+| Bound yet Pod `FailedMount` | VolumeMount/Secret refs, permissions, mount path | CSI node plugin, kubelet, attach service |
+| Volume mounts OK yet app I/O times out | Filesystem/application connection usage | Storage backend latency/IOPS/network |
 
-**StorageClass `volumeBindingMode: WaitForFirstConsumer`** có thể để PVC chưa bind cho tới khi có consumer Pod phù hợp; riêng `Pending` trong trường hợp này không đủ chứng minh CSI hỏng.
+**StorageClass `volumeBindingMode: WaitForFirstConsumer`** keeps PVCs unbound until an eligible consumer Pod exists; `Pending` alone in this case does not prove CSI is broken.
 
-### 6.3. Shared evidence mạnh hơn một PVC đơn
+### 6.3. Shared evidence outweighs a single PVC
 
-Ví dụ:
+Example:
 
 ~~~text
-PVC team-A ở zone-a: FailedProvisioning
-PVC team-B ở zone-a: FailedProvisioning
-PVC team-C ở zone-b: Bound bình thường
+PVC team-A in zone-a: FailedProvisioning
+PVC team-B in zone-a: FailedProvisioning
+PVC team-C in zone-b: Bound normally
 Cloud storage service zone-a: increased API errors
 ~~~
 
-Giả thuyết CSI/backend/zone-a mạnh lên, nhưng phải kiểm tra PVC specs và cùng StorageClass có thật sự tương đương. Nếu chỉ một namespace lỗi với `Forbidden` trên cloud credentials do service account mapping, có thể là **quyền workload hoặc controller config**, không phải storage outage chung.
+The CSI/backend/zone-a hypothesis grows stronger, though you must still verify PVC specs and StorageClasses are truly comparable. If only one namespace fails with `Forbidden` on cloud credentials due to service account mapping, it may be **workload permissions or controller config** rather than a general storage outage.
 
-### 6.4. Pod đã chạy lâu bỗng I/O chậm
+### 6.4. Long-running Pod suddenly hits slow I/O
 
-Nếu PVC Bound và volume mounted nhưng p99 DB query latency tăng:
+If the PVC is Bound and mounted yet DB query p99 latency spikes:
 
-- Kiểm tra read/write latency, queue depth, throttling, IOPS ở backend.
-- Kiểm tra node disk pressure, log I/O, network path tới storage.
-- Kiểm tra database locks/slow queries và request traffic.
-- Đối chiếu tenants cùng storage backend.
-- Kiểm tra snapshot/backup/volume migration hoạt động đồng thời.
+- Check read/write latency, queue depth, throttling, and IOPS on the backend.
+- Check node disk pressure, log I/O, and network path to storage.
+- Check database locks/slow queries and request traffic.
+- Cross-check other tenants sharing the storage backend.
+- Check concurrent snapshots, backups, or volume migrations.
 
-Tăng `requests.storage` hoặc `memory limit` **không tự tăng IOPS**. Tách lỗi storage latency khỏi lỗi SQL lock hay app connection pool bằng telemetry phù hợp.
+Increasing `requests.storage` or `memory limit` **does not automatically increase IOPS**. Separate storage latency from SQL locks or app connection pools using appropriate telemetry.
 
-### 6.5. Cleanup và an toàn dữ liệu
+### 6.5. Cleanup and data safety
 
-**Không xóa PVC/PV để thử giải quyết `FailedMount` hoặc `Pending`**: có thể xóa volume thật theo `reclaimPolicy`, gây mất dữ liệu không thể phục hồi. Không thay `volumeAttachment`/CSI CRDs thủ công nếu không có runbook, change owner và kế hoạch khôi phục. Khi hỗ trợ incident, ưu tiên đọc Events, CSI health metrics và xác định backend owner.
+**Never delete PVCs/PVs to try fixing `FailedMount` or `Pending`**: depending on `reclaimPolicy`, that can destroy the underlying volume and cause irreversible data loss. Never manually alter `volumeAttachment`/CSI CRDs without a runbook, change owner, and recovery plan. When supporting incidents, prioritize reading Events, CSI health metrics, and identifying the backend owner.
 
-## 7. Node/kubelet/container runtime: lỗi hạ tầng khu trú trên node
+## 7. Node/Kubelet/Container Runtime: Infrastructure Errors Localized to a Node
 
-### 7.1. Node Ready chỉ là một tín hiệu
+### 7.1. Node Ready is only one signal
 
-`Node.status.conditions` cung cấp những trạng thái như `Ready`, `MemoryPressure`, `DiskPressure`, `PIDPressure`, `NetworkUnavailable` (tùy cluster) và thông tin node. Một Node `Ready=True` **không cam kết**:
+`Node.status.conditions` reports conditions such as `Ready`, `MemoryPressure`, `DiskPressure`, `PIDPressure`, `NetworkUnavailable` (cluster-dependent), and node info. A `Ready=True` Node **does not guarantee**:
 
-- Registry có thể pull mọi image.
-- Disk IOPS hoặc network NIC đáp ứng p99.
-- CSI mounts hoạt động cho mọi StorageClass.
-- CNI data path tới từng zone/Pod IP không lỗi.
-- kubelet chưa có resource pressure không phản ánh đủ trong conditions.
+- The registry can pull every image.
+- Disk IOPS or network NICs meet p99 requirements.
+- CSI mounts work for every StorageClass.
+- CNI data paths to every zone/Pod IP are error-free.
+- Kubelet isn't experiencing resource strain not yet reflected in conditions.
 
-Ngược lại, Node `Ready=Unknown` có thể do kubelet không gửi heartbeat vì network/API connectivity chứ chưa chắc máy vật lý tắt.
+Conversely, a Node showing `Ready=Unknown` may mean kubelet stopped sending heartbeats due to network/API connectivity rather than the physical machine shutting down.
 
-### 7.2. Đối chiếu Pods theo node
+### 7.2. Cross-checking Pods by node
 
-Lệnh đọc cần quyền node-scoped do platform cấp:
+Read-only commands require node-scoped permissions granted by platform:
 
 ~~~bash
 kubectl get nodes
-kubectl describe node TEN_NODE
-kubectl -n TEN_NAMESPACE get pods -o wide
+kubectl describe node NODE_NAME
+kubectl -n NAMESPACE_NAME get pods -o wide
 ~~~
 
-Nếu workload owner không được xem nodes, cung cấp **nodeName** của Pods bị ảnh hưởng và timestamp cho platform. Không tự thêm `nodes/get` vào Role/ClusterRole đang dùng.
+If workload owners lack permission to view nodes, provide the affected Pods' **nodeName** and timestamps to platform. Never add `nodes/get` to your own Roles/ClusterRoles.
 
-Một ma trận:
+A diagnostic matrix:
 
 | Pod | Node | Image pull | DNS | Mount | App Ready |
 | --- | --- | --- | --- | --- | --- |
@@ -771,22 +771,22 @@ Một ma trận:
 | orders-c | worker-2 | OK | OK | OK | Yes |
 | payments-d | worker-2 | OK | OK | OK | Yes |
 
-Khi hai teams trên cùng worker-1 cùng DNS lỗi, điều tra node-local DNS/CNI/node network có cơ sở hơn sửa hai applications độc lập. **Vẫn phải xác minh** policies và query route giữa các Pods là tương đương.
+When two teams on `worker-1` both fail DNS, investigating node-local DNS/CNI/node networking is better supported than debugging two applications independently. **Still verify** that policies and query paths across the Pods are equivalent.
 
-### 7.3. `ContainerCreating` không nhất thiết do runtime container
+### 7.3. `ContainerCreating` is not necessarily the container runtime
 
-Kubelet đang chuẩn bị:
+Kubelet is preparing:
 
-- Pod sandbox/netns và CNI IP allocation.
-- Image pull và unpack image layers.
-- ConfigMap/Secret volume projection, volume attach/mount.
-- Container creation theo security context/RuntimeClass.
+- Pod sandbox/netns and CNI IP allocation.
+- Image pull and layer unpacking.
+- ConfigMap/Secret volume projection and volume attach/mount.
+- Container creation per security context/RuntimeClass.
 
-ContainerCreating chỉ là trạng thái tổng quát; **Events mới cho biết giai đoạn cụ thể**. Không restart containerd khi Event nói “Secret X not found”; cũng không sửa deployment image khi Event nói CNI IPAM exhausted.
+`ContainerCreating` is only a high-level summary; **Events reveal the exact stage**. Do not restart `containerd` when Events say "Secret X not found"; do not change the deployment image when Events say CNI IPAM is exhausted.
 
-### 7.4. `FailedCreatePodSandBox` và node networking
+### 7.4. `FailedCreatePodSandBox` and node networking
 
-Ví dụ Event:
+Example Event:
 
 ~~~text
 FailedCreatePodSandBox
@@ -794,216 +794,216 @@ FailedCreatePodSandBox
   plugin type=... failed ...
 ~~~
 
-Khả năng:
+Possibilities:
 
-- CNI binary/config/plugin lỗi hoặc không đủ quyền/compatibility.
-- IPAM pool cạn, subnet/node Pod CIDR hết IP.
-- Node network interface/MTU/route bất thường.
-- Runtime/kubelet không gọi được CNI.
-- Pod sandbox/RuntimeClass config không tương thích.
+- CNI binary/config/plugin error or missing permissions/compatibility.
+- IPAM pool exhausted; subnet/node Pod CIDR out of IPs.
+- Abnormal node network interface/MTU/routes.
+- Runtime/kubelet unable to invoke CNI.
+- Incompatible Pod sandbox/RuntimeClass config.
 
-Đừng suy “CNI hỏng toàn cluster” từ một node. Kiểm tra **tỷ lệ Pod mới** bị lỗi theo node/zone và health của CNI DaemonSet; Pod cũ đang chạy có thể chưa gặp lỗi sandbox creation.
+Never infer "cluster-wide CNI failure" from one node. Check the **failure rate of newly created Pods** per node/zone and CNI DaemonSet health; older running Pods may not have triggered sandbox creation yet.
 
-### 7.5. Disk pressure và image garbage collection
+### 7.5. Disk pressure and image garbage collection
 
-Node filesystem đầy có thể gây:
+A full node filesystem can cause:
 
 - Evicted Pods.
-- Kubelet/container runtime ghi logs hoặc writable layers không được.
-- Image pull/unpack chậm/thất bại.
-- Log agent queue và CSI mount operations bị ảnh hưởng.
+- Kubelet/container runtime unable to write logs or writable layers.
+- Slow or failing image pulls/unpacks.
+- Stalled log agent queues and CSI mount operations.
 
-Nhưng `DiskPressure=True` không nói chính xác Pod nào đã dùng hết disk. Cần node filesystem telemetry, local ephemeral usage, log churn và volume layout. Không xóa `/var/lib/containerd`, kubelet directories hoặc container logs bằng thao tác thủ công khi chưa có runbook: có thể phá runtime state và điều tra.
+Yet `DiskPressure=True` does not name which Pod consumed the disk. Inspect node filesystem telemetry, local ephemeral usage, log churn, and volume layout. Never manually delete `/var/lib/containerd`, kubelet directories, or container logs without a runbook: doing so can corrupt runtime state and destroy evidence.
 
-### 7.6. OOMKilled vs node memory pressure
+### 7.6. OOMKilled vs. node memory pressure
 
-| Dấu hiệu | Có thể do | Cần xem |
+| Sign | Possible Cause | What to Inspect |
 | --- | --- | --- |
-| Container `OOMKilled` | Memory limit quá thấp, leak, spikes | Last state, memory usage/working set, app heap |
-| Nhiều Pods `Evicted` do memory pressure | Node overcommit, system daemons, kubelet eviction | Node conditions, allocatable/requests, eviction Events |
-| App tăng latency nhưng không OOM | CPU throttling, GC, DB latency, I/O | App CPU/GC/trace, dependencies |
-| Container startup lỗi trên một node | Runtime/kernel/security profile | Node runtime logs theo platform, RuntimeClass, seccomp |
+| Container `OOMKilled` | Memory limit too low, leak, spikes | Last state, memory usage/working set, app heap |
+| Multiple Pods `Evicted` on memory pressure | Node overcommit, system daemons, kubelet eviction | Node conditions, allocatable/requests, eviction Events |
+| App latency spikes without OOM | CPU throttling, GC, DB latency, I/O | App CPU/GC/traces, dependencies |
+| Container startup fails on one node | Runtime/kernel/security profile | Platform node runtime logs, RuntimeClass, seccomp |
 
-Lỗi có thể **tương tác**: Pod memory limit không hợp lý là lỗi cấu hình workload, nhưng node memory pressure vì logging DaemonSet dùng quá nhiều RAM là hạ tầng chung. Cả hai cần được xử lý đúng owner.
+Failures can **interact**: an unreasonable Pod memory limit is a workload configuration bug, whereas node memory pressure caused by a logging DaemonSet leaking RAM is shared infrastructure. Both require the right owner.
 
-### 7.7. Một node có nhiều Pods khỏe không loại trừ lỗi node
+### 7.7. Many healthy Pods on a node do not rule out a node bug
 
-Một node có thể chỉ hỏng:
+A node can fail selectively on:
 
-- Network path đến storage zone.
-- Một IPv6 stack.
-- GPU driver device plugin.
-- DNS forwarding cho một upstream.
-- Một mountpoint/volume.
-- Một image architecture mismatch (e.g. ARM vs AMD64).
+- Network path to a storage zone.
+- An IPv6 stack.
+- A GPU driver device plugin.
+- DNS forwarding for one upstream.
+- One mountpoint/volume.
+- An image architecture mismatch (e.g., ARM vs. AMD64).
 
-Do đó khi so sánh Pods cùng node, phải kiểm tra **dependency path cùng loại**, không chỉ Ready status.
+Therefore, when comparing Pods on the same node, verify **same-type dependency paths**, not just Ready status.
 
-## 8. Admission webhook, quota, RBAC, control plane và autoscaler
+## 8. Admission Webhooks, Quotas, RBAC, Control Plane, and Autoscalers
 
-### 8.1. API server có thể khỏe khi một admission webhook lỗi
+### 8.1. The API server can be healthy while an admission webhook fails
 
-Ví dụ Kubernetes API `get pods` vẫn hoạt động, nhưng `create Pod` bị:
+For example, Kubernetes API `get pods` works, yet `create Pod` fails with:
 
 ~~~text
 failed calling webhook "validation.example.invalid":
   context deadline exceeded
 ~~~
 
-Khi đó:
+Here:
 
-- API server vẫn có thể nhận và trả lời requests read.
-- Một validating/mutating webhook match Pod creation gây timeout.
-- Các Deployment/Jobs cần tạo Pod mới có thể bị `FailedCreate`.
-- Existing Running Pods có thể vẫn tiếp tục phục vụ.
+- The API server still receives and answers read requests.
+- A validating/mutating webhook matching Pod creation is timing out.
+- Deployments/Jobs needing new Pods hit `FailedCreate`.
+- Existing Running Pods may keep serving traffic.
 
-Đây là **sự cố đường admission tạo workload**, không đồng nghĩa API server toàn bộ hỏng hay container app đã chết.
+This is an **admission-path failure on workload creation**, not a full API server outage or dead app containers.
 
-### 8.2. Chặn do policy vs không gọi được webhook
+### 8.2. Policy denial vs. unreachable webhook
 
-| Dạng | Ví dụ | Khả năng |
+| Type | Example | Likelihood |
 | --- | --- | --- |
-| Validation deny có reason rõ | `violates PodSecurity restricted` | Pod spec không tuân thủ policy, cần sửa hoặc quy trình exception |
-| Webhook explicit rejection | `denied by policy X` | Policy engine đang thực thi, có thể scope/rule quá nghiêm |
-| Webhook timeout/TLS error | `failed calling webhook` | Webhook service/cert/network/HA, admission config |
-| API `Forbidden` | `User ... cannot create ...` | RBAC, ServiceAccount hoặc impersonation |
-| Quota deny | `exceeded quota` | Namespace ResourceQuota hard đã đạt |
-| HTTP 429/API throttling | `Too Many Requests` | API load/APF/client rate limiting, không nhất thiết RBAC |
+| Explicit validation denial with clear reason | `violates PodSecurity restricted` | Pod spec violates policy; fix spec or seek scoped exception |
+| Explicit webhook rejection | `denied by policy X` | Policy engine is enforcing; scope/rule may be too strict |
+| Webhook timeout/TLS error | `failed calling webhook` | Webhook Service/cert/network/HA, admission config |
+| API `Forbidden` | `User ... cannot create ...` | RBAC, ServiceAccount, or impersonation |
+| Quota denial | `exceeded quota` | Namespace ResourceQuota hard limit reached |
+| HTTP 429 / API throttling | `Too Many Requests` | API load/APF/client rate limiting, not necessarily RBAC |
 
-**Failure policy** của validating webhook có thể cho phép một số request tiếp tục khi webhook không reachable hoặc từ chối chúng. Không tự đổi `failurePolicy: Ignore` để làm release pass; có thể bỏ qua security controls.
+A validating webhook's `failurePolicy` determines whether unreachable webhooks pass or reject requests. Never flip `failurePolicy: Ignore` just to make a release pass; doing so bypasses security controls.
 
-### 8.3. Một Pod không tồn tại khiến ứng dụng “mất endpoint”
+### 8.3. Missing Pods making an app "lose endpoints"
 
-Ví dụ:
+Example:
 
 ~~~text
 Deployment spec.replicas=6
 Current Ready Pods=2
 ReplicaSet new Pod attempts denied by policy
 No new Pods persisted
-Service EndpointSlice có 2 Ready endpoints
-HPA desired=6 nhưng capacity không tăng
+Service EndpointSlice has 2 Ready endpoints
+HPA desired=6 yet capacity does not grow
 ~~~
 
-Root cause có thể là **image/Pod spec mới vi phạm policy**, hoặc admission engine unavailable. Phải kiểm tra messages; tăng `maxReplicas` hoặc node pool không giúp cho Pod creation denied.
+Root cause may be a **new image/Pod spec violating policy** or an unavailable admission engine. Read the messages; raising `maxReplicas` or scaling node pools will not overcome Pod creation denials.
 
-### 8.4. RBAC khi controller ứng dụng tạo child resources
+### 8.4. RBAC when an application controller creates child resources
 
-Một Operator custom resource tạo Deployment/Secret/PVC có thể lỗi vì ServiceAccount thiếu quyền. Operator Pod vẫn `Ready=True` nhưng reconcile logs:
+An Operator custom resource creating Deployments/Secrets/PVCs may fail because its ServiceAccount lacks permissions. The Operator Pod stays `Ready=True`, while reconciliation logs show:
 
 ~~~text
 forbidden: serviceaccount X cannot create persistentvolumeclaims
 ~~~
 
-Đây là **authorization/configuration của workload/controller**, không tự chứng minh CSI hỏng. Đối với creator của objects, role/verb/resource/namespace phải được kiểm tra có kiểm soát. Không gán `cluster-admin` để chẩn đoán nhanh; cấp đúng quyền qua review.
+This is **workload/controller authorization/configuration**, not proof that CSI is broken. Inspect role/verb/resource/namespace for the object creator carefully. Never bind `cluster-admin` for quick troubleshooting; grant exact permissions via review.
 
-### 8.5. HPA `unknown`, metrics-server lỗi và app traffic
+### 8.5. `unknown` HPA, broken `metrics-server`, and app traffic
 
-HPA sử dụng các metrics APIs theo loại metric: resource metrics thường do metrics-server cung cấp, còn custom/external metrics dùng adapters riêng. Nếu `kubectl top pods` báo lỗi:
+HPA uses different metrics APIs by metric type: resource metrics usually come from `metrics-server`, while custom/external metrics use dedicated adapters. If `kubectl top pods` fails:
 
-- metrics-server/API aggregation hoặc permission có thể bị vấn đề.
-- HPA resource metrics có thể không tính được desired replicas, tùy cấu hình/metrics khác.
-- **Ứng dụng có thể vẫn phục vụ request bình thường**, nếu Pod/Service/backend khỏe.
-- Không kết luận metrics-server lỗi từ việc CPU HPA không scale: có thể metrics-server khỏe nhưng Pod thiếu CPU requests, metrics unavailable cho một số Pods, scale policy/limits ràng buộc.
+- `metrics-server`, API aggregation, or permissions may have an issue.
+- Resource-metric HPAs may fail to compute desired replicas, depending on config/other metrics.
+- **The application may still serve requests normally** if Pods/Services/backends are healthy.
+- Do not conclude `metrics-server` is broken just because CPU HPA isn't scaling: `metrics-server` may be fine while Pods lack CPU requests, metrics are missing for some Pods, or scale policies/limits constrain scaling.
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get hpa
-kubectl -n TEN_NAMESPACE describe hpa TEN_HPA
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE top pods
+kubectl -n NAMESPACE_NAME get hpa
+kubectl -n NAMESPACE_NAME describe hpa HPA_NAME
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME top pods
 ~~~
 
-`kubectl top` phụ thuộc môi trường và RBAC. Không thay thế monitoring SLO/service health bằng một lệnh top.
+`kubectl top` depends on environment and RBAC. Never substitute a `top` command for real service SLO monitoring.
 
-### 8.6. Node autoscaler không tự khắc phục mọi Pending
+### 8.6. Node autoscalers do not cure every Pending Pod
 
-Nếu Pods Pending:
+If Pods stay Pending:
 
-- Không có node capacity/đúng instance type và autoscaler có thể scale pool → xem autoscaler events/budgets/quota.
-- Pod affinity quá hẹp, taint không toleration, PV topology conflict → thêm nodes sai type có thể **không giải quyết**.
-- Admission quota reject → Pod không tồn tại để autoscaler xử lý Pending.
-- Registry/CSI startup failure sau bind → thêm nodes có thể nhân số lỗi.
-- Cluster autoscaler max node count/cloud quotas → Pending kéo dài dù scheduling constraints hợp lệ.
+- Insufficient capacity/matching instance type and autoscaler can grow the pool → check autoscaler events/budgets/quotas.
+- Overly narrow Pod affinity, missing toleration, or PV topology conflict → adding the wrong node types **will not solve it**.
+- Admission/quota rejection → no Pod exists for the autoscaler to treat as Pending.
+- Post-bind registry/CSI startup failures → adding nodes may multiply failures.
+- Cluster autoscaler max node limits / cloud quotas → Pending persists despite valid scheduling constraints.
 
-**Đừng đổi nodepool max vô hạn**; cần capacity plan, cost guardrails và nguyên nhân FailedScheduling cụ thể.
+**Never set nodepool max limits to infinite**; apply capacity planning, cost guardrails, and inspect exact `FailedScheduling` reasons.
 
-### 8.7. Control plane outage có ảnh hưởng chọn lọc
+### 8.7. Control plane outages have selective impact
 
-Khi API server/etcd/scheduler/controllers xảy ra sự cố:
+When API server/etcd/scheduler/controllers experience an outage:
 
-- Existing Pods có thể tiếp tục chạy/trả traffic qua dataplane nếu dependency còn hoạt động.
-- `kubectl` và controllers không cập nhật desired state, rollout/scale/scheduling kẹt.
-- Node leases/heartbeats có thể ngắt, gây conditions thay đổi sau timeout.
-- Một số add-on phụ thuộc API watches có thể chậm cập nhật endpoints/policies.
+- Existing Pods can continue running and serving traffic over the dataplane if dependencies stay healthy.
+- `kubectl` and controllers cannot update desired state; rollouts/scaling/scheduling stall.
+- Node leases/heartbeats may drop, triggering condition changes after timeouts.
+- Add-ons relying on API watches may lag in updating endpoints/policies.
 
-Không quan sát được `kubectl get pods` **không đồng nghĩa mọi container đã dừng**. Cần có service-level blackbox probes, gateway/backend telemetry và nguồn metrics độc lập để phân biệt API control plane với data plane.
+Being unable to run `kubectl get pods` **does not mean every container stopped**. Maintain service-level blackbox probes, gateway/backend telemetry, and independent metrics to separate API control plane issues from data plane health.
 
-### 8.8. API Priority and Fairness (APF), audit và noisy controllers
+### 8.8. API Priority and Fairness (APF), audits, and noisy controllers
 
-Một controller tự viết poll `LIST` tất cả Pods liên tục có thể làm API server quá tải; `429` tăng, GitOps/other controllers reconcile chậm. Platform có thể dùng **API Priority and Fairness** và client backoff để giảm tác động, nhưng:
+A custom controller polling `LIST` across all Pods continuously can overload the API server; `429` rates climb and GitOps/other controllers reconcile slowly. Platform can use **API Priority and Fairness** and client backoff to limit blast radius, yet:
 
-- APF không cấp CPU/DB quota cho workload app.
-- Thay `FlowSchema`/`PriorityLevelConfiguration` tác động cluster-wide.
-- Không phải mọi `429` đều do APF; có thể là upstream gateway/client throttle.
-- Cần phân loại request actor/user-agent, verb/resource, latency/queues.
+- APF does not grant CPU/DB quota to application workloads.
+- Editing `FlowSchema`/`PriorityLevelConfiguration` has cluster-wide impact.
+- Not every `429` comes from APF; it can come from upstream gateways or client throttling.
+- Classify requests by actor/user-agent, verb/resource, and latency/queues.
 
-Workload owner có thể **sửa polling, retry/backoff, dùng informers/cache** mà không thay control plane. Platform owner mới điều chỉnh API fairness/etcd/capacity theo change process.
+Workload owners can **fix polling, add retry/backoff, and use informers/caches** without touching the control plane. Platform owners adjust API fairness/etcd/capacity through formal change control.
 
-## 9. Registry, Secret, cloud IAM và backend: “hạ tầng bên dưới” không chỉ là Kubernetes
+## 9. Registry, Secrets, Cloud IAM, and Backends: "Underlying Infrastructure" Extends Beyond Kubernetes
 
-### 9.1. Lỗi image pull có thể do bốn lớp
+### 9.1. Image pull errors span four layers
 
 ~~~text
 Pod image reference
    → ServiceAccount/imagePullSecrets
-   → DNS/egress/proxy của node
+   → Node DNS/egress/proxy
    → Container registry auth/rate/capacity
-   → CRI pull / unpack local layers
+   → Local CRI pull / layer unpack
 ~~~
 
-| Bằng chứng | Khả năng cần xét |
+| Evidence | Possibilities to Evaluate |
 | --- | --- |
-| `manifest unknown` / image/tag not found | Tag/digest sai, image chưa được push, repository path |
-| `401 Unauthorized` / `pull access denied` | Credential/registry auth, imagePullSecret không khớp |
-| `429 Too Many Requests` | Registry rate limit, shared account/pull storm |
-| DNS timeout tới registry | Node resolver/egress/proxy, external DNS |
-| `i/o timeout` một nodepool | Node network/NAT/firewall/registry path |
+| `manifest unknown` / image/tag not found | Wrong tag/digest, image never pushed, wrong repo path |
+| `401 Unauthorized` / `pull access denied` | Registry credentials/auth, mismatched `imagePullSecret` |
+| `429 Too Many Requests` | Registry rate limits, shared pull account / pull storm |
+| DNS timeout to registry | Node resolver/egress/proxy, external DNS |
+| `i/o timeout` in one nodepool | Node networking/NAT/firewalls/path to registry |
 | `no space left on device` | Node filesystem/container runtime disk pressure |
-| `exec format error` sau pull/start | Image architecture/entrypoint mismatch, không nhất thiết registry |
+| `exec format error` after pull/start | Image architecture/entrypoint mismatch, not necessarily registry |
 
-Đối chiếu cùng image digest từ **nodes khác nhau** và những images khác trên **cùng node**, nhưng tránh tự tạo hàng trăm Pods chỉ để test registry. Đừng sửa imagePullSecret trong production bằng credential cá nhân hoặc in secret ra log/ticket.
+Compare the same image digest across **different nodes** and other images on the **same node**, while avoiding launching hundreds of Pods just to test the registry. Never put personal credentials into production `imagePullSecrets` or print secrets in logs/tickets.
 
-### 9.2. Secret/ConfigMap thiếu không đồng nghĩa API server lỗi
+### 9.2. Missing Secret/ConfigMap does not mean the API server is broken
 
-Ví dụ app `CreateContainerConfigError`:
+Example `CreateContainerConfigError`:
 
 ~~~text
 Error: couldn't find key DB_HOST in Secret checkout-db-config
 ~~~
 
-Nguyên nhân có thể do:
+Possible causes:
 
-- Secret tồn tại nhưng thiếu key, sai tên hoặc namespace.
-- ConfigMap/Secret đã bị xóa/thay trong rollout.
-- External Secrets controller không reconcile hoặc cloud secret backend unavailable.
-- ServiceAccount/cloud IAM không được phép đọc/generate secret trong connector.
-- App env/volume mount cấu hình sai.
+- Secret exists yet lacks the key, or has wrong name/namespace.
+- ConfigMap/Secret was deleted or replaced during rollout.
+- External Secrets controller failed to reconcile or the cloud secret backend is unavailable.
+- ServiceAccount/cloud IAM lacks permission to read/generate secrets in the connector.
+- Wrong app env/volume mount config.
 
-Kiểm tra **tên, existence, conditions/events và owner references** mà không in plaintext values:
+Verify **names, existence, conditions/events, and owner references** without printing plaintext values:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get configmaps
-kubectl -n TEN_NAMESPACE get secrets
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get configmaps
+kubectl -n NAMESPACE_NAME get secrets
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-`kubectl get secrets` cần quyền được cấp và vẫn bộc lộ **metadata/names** có thể nhạy cảm; chỉ dùng khi được phép. **Không dùng `kubectl get secret -o yaml` hoặc decode base64** để debug khi không cần, vì có thể lộ credentials. Nhờ owner kiểm chứng key/value qua quy trình bảo mật.
+`kubectl get secrets` requires permission and still exposes potentially sensitive **metadata/names**; use only when authorized. **Never run `kubectl get secret -o yaml` or base64-decode secrets** casually while debugging, as that leaks credentials. Have the owner verify keys/values through secure channels.
 
-### 9.3. Cloud IAM và Workload Identity
+### 9.3. Cloud IAM and Workload Identity
 
-App chạy trong Pod, nhưng dùng cloud object storage/database:
+App runs inside a Pod while calling cloud object storage or databases:
 
 ~~~text
 Pod ServiceAccount → workload identity federation → cloud role
@@ -1011,89 +1011,89 @@ Pod ServiceAccount → workload identity federation → cloud role
                     S3/GCS/Azure Storage API
 ~~~
 
-HTTP 403 từ cloud API có thể do:
+HTTP 403 from a cloud API can result from:
 
-- IAM role trust/binding sai.
-- ServiceAccount annotation/audience/token projection sai.
-- Cloud resource policy/bucket ACL chặn.
-- Credential hết hạn/rotation lỗi.
-- Cloud service quota/throttling (một số provider dùng 429/503).
+- Wrong IAM role trust/binding.
+- Wrong ServiceAccount annotation/audience/token projection.
+- Blocking cloud resource policy/bucket ACL.
+- Expired credentials or broken rotation.
+- Cloud service quota/throttling (some providers use 429/503).
 
-**Kubernetes RBAC cho `get pods` không cấp quyền đọc cloud object storage.** Hai lớp authorization độc lập; không giải quyết 403 cloud bằng ClusterRoleBinding cluster-admin.
+**Kubernetes RBAC granting `get pods` does not grant permission to read cloud object storage.** The two authorization layers are independent; never try to fix a cloud 403 by creating a `cluster-admin` `ClusterRoleBinding`.
 
-### 9.4. DB/queue/backend failure phản ánh vào probes
+### 9.4. DB/queue/backend failures surfacing in probes
 
-Một readiness endpoint gọi DB trực tiếp và trả 503 khi DB chậm:
+A readiness endpoint directly queries the DB and returns 503 when the DB slows down:
 
 ~~~text
-DB latency tăng do maintenance
+DB latency rises during maintenance
   ↓
-Tất cả Pod readiness=false
+All Pods turn readiness=false
   ↓
-Service không còn healthy endpoints
+Service has no remaining healthy endpoints
   ↓
-Gateway 503
+Gateway returns 503
 ~~~
 
-Trong tình huống này:
+In this situation:
 
-- DB latency là shared external dependency.
-- Readiness design quyết định app có rút khỏi traffic hay không.
-- Liveness nếu cũng phụ thuộc DB có thể restart mọi Pod, khuếch đại sự cố.
-- Autoscaling frontend không tạo thêm DB capacity.
+- DB latency is the shared external dependency.
+- Readiness design decides whether the app pulls itself out of traffic.
+- Liveness, if also tied to the DB, can restart every Pod and amplify the outage.
+- Autoscaling the frontend creates zero extra DB capacity.
 
-Thực hành tốt là phân biệt **liveness (process không bị kẹt)**, **readiness (có nên nhận traffic)** và **startup**. Không có một công thức duy nhất: readiness có cần phụ thuộc DB hay không tùy khả năng app xử lý degraded mode; liveness thường không nên khiến transient external outage biến thành restart storm.
+Good practice separates **liveness (process isn't deadlocked)**, **readiness (should it receive traffic)**, and **startup**. There is no single formula: whether readiness should depend on the DB depends on whether the app supports degraded mode; liveness generally should not turn transient external outages into restart storms.
 
-### 9.5. Chứng minh lỗi backend bằng telemetry có ý nghĩa
+### 9.5. Proving backend errors with meaningful telemetry
 
-| Triệu chứng workload | Shared backend evidence | Phân biệt |
+| Workload Symptom | Shared Backend Evidence | Distinction |
 | --- | --- | --- |
-| App HTTP 500/503 kèm timeout SQL | DB connection wait/latency/locks tăng ở nhiều clients | Backend bottleneck hoặc pool design |
-| Consumer lag tăng | Broker disk/network/quota errors | Queue service phụ thuộc |
-| Upload trả 403 | Cloud IAM/bucket policy | Authorization/config, không phải CNI mặc định |
-| Upload trả 429/503 | Cloud service rate/availability | Throttling/capacity, retry budget |
-| ImagePullBackOff hàng loạt | Registry auth/throttle/network | Hạ tầng cung cấp images |
-| Webhook TLS x509 error | Certificate/CA/service chain | Admission add-on hoặc config trust |
+| App HTTP 500/503 with SQL timeouts | DB connection waits/latency/locks rise across multiple clients | Backend bottleneck or pool design |
+| Rising consumer lag | Broker disk/network/quota errors | Dependent queue service |
+| Upload returns 403 | Cloud IAM/bucket policy | Authorization/config, not default CNI |
+| Upload returns 429/503 | Cloud service rate/availability | Throttling/capacity, retry budget |
+| Mass `ImagePullBackOff` | Registry auth/throttling/network | Image delivery infrastructure |
+| Webhook TLS x509 error | Certificate/CA/service chain | Admission add-on or trust config |
 
-**Không thử truy vấn dữ liệu thực hoặc ghi object mới trên backend production** để chứng minh nó lỗi. Dùng health endpoints được phê duyệt, metrics backend và log/traces được phân quyền.
+**Never query live business data or write test objects to production backends** just to prove they are failing. Use approved health endpoints, backend metrics, and authorized logs/traces.
 
-### 9.6. Một thay đổi ứng dụng có thể làm hỏng hạ tầng chung
+### 9.6. An application change can break shared infrastructure
 
-Không phải lúc nào add-on lỗi cũng là “trách nhiệm platform độc lập”. Ví dụ release ứng dụng thêm polling `LIST` API quá thường xuyên, làm API server/APF queues dài; hay thêm metric `request_id` làm Prometheus OOM. Nguồn gây tải có thể ở workload, **nạn nhân** lại là hạ tầng và nhiều teams.
+Not every add-on incident is solely "platform's fault". For instance, an app release adds tight `LIST` API polling, backing up API server/APF queues; or adds a high-cardinality `request_id` metric label, OOM-killing Prometheus. The load generator may be a workload, while the **victims** are shared infrastructure and multiple teams.
 
-Phải phân biệt:
+Separate:
 
-1. **Nguồn kích hoạt** (workload change/traffic).
-2. **Thành phần bị bão hòa** (API/observability/DB/network).
-3. **Biện pháp giảm tải ngắn hạn**.
-4. **Ranh giới/quotas cần có dài hạn** để giảm blast radius.
+1. **Trigger** (workload change/traffic).
+2. **Saturated component** (API/observability/DB/network).
+3. **Short-term load shedding**.
+4. **Long-term boundaries/quotas** to shrink blast radius.
 
-Đó là lý do RCA cần nhiều owners cùng tham gia, không tranh luận “app hay infra” chỉ dựa nơi hiện thông báo lỗi.
+That is why RCA requires multiple owners collaborating rather than arguing "app vs. infra" based merely on where errors surface.
 
-## 10. Quan sát và bằng chứng: số liệu nào đủ để quy trách nhiệm?
+## 10. Observability and Evidence: Which Data Is Enough to Assign Ownership?
 
-### 10.1. Golden signals theo hai lớp
+### 10.1. Golden signals across two layers
 
-Với workload:
+For workloads:
 
-- **Latency:** p50/p95/p99 end-to-end, latency từng dependency.
+- **Latency:** end-to-end p50/p95/p99, per-dependency latency.
 - **Traffic:** request rate, queue depth, throughput.
-- **Errors:** HTTP 5xx/4xx đúng ngữ cảnh, exception counts, retry failures.
+- **Errors:** contextual HTTP 5xx/4xx, exception counts, retry failures.
 - **Saturation:** CPU throttling, memory, worker threads, DB pool wait.
 
-Với platform:
+For platform:
 
-- **API:** request latency/429, scheduler queue, admission webhook errors.
+- **API:** request latency/429, scheduler queues, admission webhook errors.
 - **Nodes:** conditions, kubelet/runtime health, NIC/disk pressure.
 - **Networking:** CoreDNS QPS/servfail, CNI drops/flows, Service dataplane health, gateway upstream errors.
-- **Storage:** CSI provision/attach/mount latency, PVC/backend IOPS/queue.
+- **Storage:** CSI provision/attach/mount latency, PVC/backend IOPS/queues.
 - **Add-ons:** controller reconciliation success/lag, Deployment/DaemonSet Available/Desired, certificate expiry.
 
-**Không có một dashboard duy nhất bao trùm mọi loại cluster**. Nguồn metrics và tên exporter thay đổi theo CNI/CSI/Gateway/Prometheus distribution; xác minh dữ liệu hiện có trước khi trích tên metric cụ thể.
+**No single dashboard fits every cluster.** Metric sources and exporter names vary across CNI/CSI/Gateway/Prometheus distributions; verify available data before citing specific metric names.
 
-### 10.2. Kubernetes Events hữu ích nhưng có giới hạn
+### 10.2. Kubernetes Events are helpful yet limited
 
-Events trả lời được:
+Events answer questions like:
 
 ~~~text
 FailedScheduling: node affinity conflict
@@ -1102,38 +1102,38 @@ BackOff: restarting failed container
 FailedCreate: admission denied
 ~~~
 
-Nhưng:
+However:
 
-- Có TTL ngắn và có thể gộp repeated events.
-- Event timestamp không luôn đủ thứ tự mili-giây để khẳng định nhân quả.
-- Có thể thiếu khi API server/add-on ngắt.
-- Không mang đầy đủ app stack trace hoặc cloud backend error.
+- They have short TTLs and aggregate repeated occurrences.
+- Event timestamps do not always provide millisecond ordering to prove causality.
+- They can be missing when the API server/add-on is down.
+- They do not carry full app stack traces or cloud backend errors.
 
-**Đừng dùng “không có Event” làm bằng chứng không có sự cố**. Kết hợp status, controllers, logs/traces/metrics.
+**Never treat "no Events" as proof of no incident.** Combine status, controllers, logs/traces/metrics.
 
-### 10.3. Application logs là bằng chứng, nhưng phải đặt trong context
+### 10.3. Application logs are evidence, yet require context
 
-Log:
+Log line:
 
 ~~~text
 database connection refused
 ~~~
 
-có thể do:
+could mean:
 
-- DB process down.
-- Wrong host/port trong ConfigMap.
+- DB process is down.
+- Wrong host/port in ConfigMap.
 - NetworkPolicy egress deny.
 - Proxy/sidecar mTLS failure.
 - Connection pool exhausted.
 - Node NAT/conntrack issue.
-- DB credentials/permissions (thường lỗi auth khác, nhưng client wrapper có thể gộp).
+- DB credentials/permissions (usually a distinct auth error, though client wrappers can mask it).
 
-Cần đối chiếu status code, errno, hostname, network path, timestamp và DB-side logs/metrics. Không suy chắc “DB hỏng” chỉ từ một dòng ứng dụng.
+Correlate status codes, errno, hostnames, network paths, timestamps, and DB-side logs/metrics. Do not declare "DB is down" from one application log line.
 
-### 10.4. Tracing giúp xác định hop bị chậm
+### 10.4. Tracing helps identify the slow hop
 
-Ví dụ trace:
+Example trace:
 
 ~~~text
 client (total 2.1s)
@@ -1143,29 +1143,29 @@ client (total 2.1s)
       inventory-db (1.9s)
 ~~~
 
-Giả thuyết DB query/connection wait mạnh hơn gateway routing. Nhưng traces có thể được sampling và thiếu spans; **không dùng một trace đơn lẻ làm bằng chứng tỉ lệ lỗi toàn hệ**. SLO metrics/error rate và backend latency distributions bổ sung.
+The DB query/connection wait hypothesis is stronger than gateway routing. Yet traces can be sampled and drop spans; **never rely on a single trace as proof of system-wide error rates**. Pair with SLO metrics/error rates and backend latency distributions.
 
-### 10.5. Dòng thời gian RCA
+### 10.5. RCA timeline
 
-| Giờ (UTC giả định) | Sự kiện | Nguồn | Mức tin cậy |
+| Time (sample UTC) | Event | Source | Confidence |
 | --- | --- | --- | --- |
-| 07:00 | Release checkout v2 bắt đầu | GitOps/deploy history | Cao nếu GitOps reconciled |
-| 07:02 | Readiness failures bắt đầu | Pod Events/probe metrics | Cao về triệu chứng |
-| 07:03 | EndpointSlice Ready giảm | Kubernetes API observation | Cao về thời điểm quan sát |
-| 07:04 | Gateway 503 tăng | Ingress telemetry | Cao về downstream |
-| 07:06 | DB connection errors tăng | App logs | Trung bình về root cause |
-| 07:08 | DB backend metrics bình thường | Backend monitoring | Có giá trị phản chứng, còn tùy coverage |
+| 07:00 | Checkout v2 release started | GitOps/deploy history | High if GitOps reconciled |
+| 07:02 | Readiness failures started | Pod Events/probe metrics | High for symptom |
+| 07:03 | EndpointSlice Ready dropped | Kubernetes API observation | High for observation time |
+| 07:04 | Gateway 503 spiked | Ingress telemetry | High for downstream |
+| 07:06 | DB connection errors rose | App logs | Medium for root cause |
+| 07:08 | DB backend metrics normal | Backend monitoring | Valuable counterevidence, coverage-dependent |
 
-Chuỗi này gợi lỗi config/probe của release, nhưng cần so sánh Pod cũ/mới, Service route và DB connection string. **Thời điểm đồng thời không tự chứng minh causal link**; đồng hồ nodes/app cũng có thể lệch, cần xác nhận NTP/timezone.
+This sequence suggests a release config/probe error, yet you still compare old/new Pods, Service routes, and DB connection strings. **Coinciding timestamps alone do not prove causal links**; node/app clocks can drift too, so verify NTP/time zones.
 
-### 10.6. Ma trận chứng cứ chuẩn khi chuyển ticket
+### 10.6. Standard evidence matrix when escalating tickets
 
-Một incident ticket hữu ích:
+A useful incident ticket:
 
 ~~~text
 Impact:
-  checkout p99 > SLO trong 12 phút
-  40% requests 503 qua gateway A
+  checkout p99 > SLO for 12 minutes
+  40% requests returning 503 via gateway A
 
 Scope:
   namespace=checkout
@@ -1181,36 +1181,36 @@ Evidence:
   Gateway 503 correlates with Ready endpoints drop
 
 Hypothesis:
-  Helm chart changed readinessProbe.path but app route unchanged
+  Helm chart changed readinessProbe.path while app route stayed unchanged
 
 Next safe step:
-  rollback reviewed template/path in Git and canary
+  roll back reviewed template/path in Git and canary
 Owner:
   app team + release operator
 ~~~
 
-Cấu trúc này ít tranh cãi hơn “Kubernetes hỏng”. Không chụp raw Secret, cookie, access token, request payload PII trong ticket.
+This structure creates far less friction than "Kubernetes is broken". Never include raw Secrets, cookies, access tokens, or PII request payloads in tickets.
 
-### 10.7. Quyền đọc và nguồn evidence khác nhau
+### 10.7. Read permissions and evidence sources differ by role
 
-- Application owner thường có thể xem Pod/Deployment/Service/PVC/Events namespace.
-- Platform SRE có thể xem node health, CNI/CSI/CoreDNS/Ingress add-ons.
-- Security team có thể xem API audit/admission policies và sensitive records.
-- Cloud/DB owner có thể xem provider quotas, LB, disks, database performance.
+- Application owners typically view namespace Pods/Deployments/Services/PVCs/Events.
+- Platform SREs view node health and CNI/CSI/CoreDNS/Ingress add-ons.
+- Security teams view API audit/admission policies and sensitive logs.
+- Cloud/DB owners view provider quotas, LBs, disks, and database performance.
 
-Khi thiếu quyền, **ghi rõ data gap** và đề nghị owner lấy bằng chứng cụ thể. Không tự nâng quyền hoặc mở dashboard cross-tenant chỉ để chẩn đoán nhanh.
+When lacking access, **explicitly document the data gap** and ask the owner for the specific evidence. Never escalate privileges or open cross-tenant dashboards just to troubleshoot faster.
 
-## 11. Runbook 10 bước: từ triệu chứng tới hành động có thể kiểm chứng
+## 11. 10-Step Runbook: From Symptom to Verifiable Action
 
-### 11.1. Bước 1 — Xác nhận môi trường, mức độ ảnh hưởng
+### 11.1. Step 1 — Confirm environment and blast radius
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get deployments
-kubectl -n TEN_NAMESPACE get pods -o wide
+kubectl -n NAMESPACE_NAME get deployments
+kubectl -n NAMESPACE_NAME get pods -o wide
 ~~~
 
-Ghi:
+Record:
 
 ~~~text
 Incident ID/time (UTC):
@@ -1223,163 +1223,163 @@ Known recent changes:
 Current owner/on-call:
 ~~~
 
-Không dùng tên context quen thuộc làm bằng chứng đủ; nhiều môi trường có tên tương tự. **Tuyệt đối không apply/patch/delete trước khi xác minh cluster/context/namespace và approval**.
+Never treat a familiar context name as proof enough; environments often carry similar names. **Strictly never apply/patch/delete before verifying cluster/context/namespace and approval**.
 
-### 11.2. Bước 2 — Phân biệt “resource không được tạo” với “resource không khỏe”
+### 11.2. Step 2 — Distinguish "resource not created" from "resource unhealthy"
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT -o wide
-kubectl -n TEN_NAMESPACE describe deployment TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get replicasets
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME -o wide
+kubectl -n NAMESPACE_NAME describe deployment DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get replicasets
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu **không có Pod mới**, xem ReplicaSet/Job controller `FailedCreate`. Nếu **Pod đã tồn tại**, nhìn conditions, `Node` và trạng thái containers để chọn nhánh đúng. Không hỏi logs của Pod không tồn tại.
+If **no new Pod exists**, inspect ReplicaSet/Job controller `FailedCreate`. If **the Pod exists**, inspect conditions, `Node`, and container states to pick the right branch. Do not ask for logs of a Pod that does not exist.
 
-### 11.3. Bước 3 — Phân loại Pod phase/state theo Events
+### 11.3. Step 3 — Classify Pod phase/state via Events
 
 ~~~text
 No Pod       → admission/quota/RBAC/controller
 Pending      → PodScheduled, node constraints, PVC binding
 Creating     → kubelet, CRI, CNI, image pull, CSI mount
-CrashLoop    → last termination, previous logs, probes, dependency
-Running      → readiness, service discovery, network, app response
-Succeeded    → Job completion expected? controller/cron schedule?
+CrashLoop    → last termination, previous logs, probes, dependencies
+Running      → readiness, service discovery, network, app responses
+Succeeded    → Expected Job completion? controller/cron schedule?
 Failed       → Pod/container exit, eviction, node loss, job semantics
 ~~~
 
-`STATUS` của `kubectl get pods` là dạng hiển thị tóm tắt, không đồng nghĩa `Pod.status.phase`; ví dụ `CrashLoopBackOff` là container waiting reason, không phải Pod phase. Đọc `describe`/YAML để tránh suy sai.
+`STATUS` in `kubectl get pods` is a summary display column, not equivalent to `Pod.status.phase`; for example, `CrashLoopBackOff` is a container waiting reason, not a Pod phase. Read `describe`/YAML to avoid misinterpretation.
 
-### 11.4. Bước 4 — Kiểm tra rollout và bản tốt/bản lỗi
-
-~~~bash
-kubectl -n TEN_NAMESPACE rollout status deployment/TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE rollout history deployment/TEN_DEPLOYMENT
-kubectl -n TEN_NAMESPACE get replicasets -o wide
-kubectl -n TEN_NAMESPACE get pods --show-labels
-~~~
-
-`rollout status` là lệnh quan sát nhưng có thể **chờ lâu** nếu không đặt timeout; dùng `kubectl rollout status deployment/TEN_DEPLOYMENT --timeout=10s` trong workflow nhanh khi cần. `rollout history` có thể thiếu change-cause nếu chart/GitOps không ghi metadata; so sánh actual Pod template/image digest, probe, env refs, SA và resource requests.
-
-Nếu chỉ Pods revision mới lỗi, điều tra rollout config/code/dependency compatibility trước. Nếu Pods cả revision cũ cũng lỗi cùng thời điểm, shared infrastructure/backend có khả năng hơn. **Không suy tất cả lỗi sau deploy đều do deploy**.
-
-### 11.5. Bước 5 — Service/EndpointSlice/Readiness
+### 11.4. Step 4 — Check rollout and good vs. bad revisions
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get service TEN_SERVICE -o yaml
-kubectl -n TEN_NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=TEN_SERVICE -o yaml
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
+kubectl -n NAMESPACE_NAME rollout status deployment/DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME rollout history deployment/DEPLOYMENT_NAME
+kubectl -n NAMESPACE_NAME get replicasets -o wide
+kubectl -n NAMESPACE_NAME get pods --show-labels
 ~~~
 
-Nếu Service không có endpoints Ready:
+`rollout status` is read-only yet can **block for a long time** without a timeout; use `kubectl rollout status deployment/DEPLOYMENT_NAME --timeout=10s` in quick checks where needed. `rollout history` may lack change-cause annotations if charts/GitOps omit them; compare actual Pod templates/image digests, probes, env refs, SAs, and resource requests.
 
-- Pod labels có match Service selector?
-- Pod `Ready=False` do probe path/port hay dependency?
-- Pod còn chưa được tạo vì quota/admission?
-- EndpointSlice controller/add-on có đồng bộ không?
-- Service dùng selector hay manual EndpointSlice, external name?
+If only new-revision Pods fail, investigate rollout config/code/dependency compatibility first. If old-revision Pods also fail at the same time, shared infrastructure/backend is more likely. **Do not assume every failure after a deploy was caused by the deploy.**
 
-Nếu endpoints Ready nhưng caller timeout: tiếp tục DNS/network/dataplane/gateway thay vì tự sửa Service selector.
-
-### 11.6. Bước 6 — DNS và network theo đối chứng
-
-Người có quyền chỉ đọc có thể xem:
+### 11.5. Step 5 — Service/EndpointSlice/Readiness
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get networkpolicies
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get services,endpointslices
+kubectl -n NAMESPACE_NAME get service SERVICE_NAME -o yaml
+kubectl -n NAMESPACE_NAME get endpointslices \
+  -l kubernetes.io/service-name=SERVICE_NAME -o yaml
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
 ~~~
 
-Nếu cần thực tế kiểm tra DNS/HTTP/TCP, dùng **probe/test workload được phê duyệt** đã tồn tại trong sandbox, không tự chạy privileged `kubectl debug node`. Kết quả nên đối chiếu:
+If the Service has no Ready endpoints:
 
-| So sánh | Ý nghĩa gợi ý |
+- Do Pod labels match the Service selector?
+- Is Pod `Ready=False` due to probe path/port or dependency?
+- Is Pod creation still blocked by quota/admission?
+- Is the EndpointSlice controller/add-on syncing?
+- Does the Service use a selector, manual EndpointSlice, or `ExternalName`?
+
+If endpoints are Ready yet callers time out: move to DNS/network/dataplane/gateway instead of editing the Service selector.
+
+### 11.6. Step 6 — DNS and networking with controls
+
+Read-only users can inspect:
+
+~~~bash
+kubectl -n NAMESPACE_NAME get networkpolicies
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME get services,endpointslices
+~~~
+
+If live DNS/HTTP/TCP tests are needed, use an **approved probe/test workload** already present in the sandbox rather than running privileged `kubectl debug node`. Compare results:
+
+| Comparison | Suggested Meaning |
 | --- | --- |
-| Same host, same route, old/new Pod | App/config change |
-| Same image/service, node A vs B | Node/CNI/zone difference |
-| Internal FQDN vs external FQDN | CoreDNS internal vs upstream/egress |
-| Service IP vs Pod IP | Service dataplane/selector vs Pod direct path |
-| Inside-cluster vs public LB | Gateway/LB/external DNS |
-| Namespace A vs B, same destination | NetworkPolicy/identity/scope |
+| Same host, same route, old vs. new Pod | App/config change |
+| Same image/service, node A vs. B | Node/CNI/zone difference |
+| Internal FQDN vs. external FQDN | CoreDNS internal vs. upstream/egress |
+| Service IP vs. Pod IP | Service dataplane/selector vs. Pod direct path |
+| In-cluster vs. public LB | Gateway/LB/external DNS |
+| Namespace A vs. B, same destination | NetworkPolicy/identity/scope |
 
-Không được coi các tests khác port, protocol, source identity hoặc TLS/SNI là đồng nhất.
+Tests differing in port, protocol, source identity, or TLS/SNI must not be treated as identical.
 
-### 11.7. Bước 7 — Volume và storage dependency
+### 11.7. Step 7 — Volume and storage dependencies
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pvc
-kubectl -n TEN_NAMESPACE describe pvc TEN_PVC
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
+kubectl -n NAMESPACE_NAME get pvc
+kubectl -n NAMESPACE_NAME describe pvc PVC_NAME
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Phân biệt PVC chưa bind, attach/mount, filesystem permission, CSI/backend capacity và **I/O sau khi mount**. Không xóa PVC/PV, force detach hoặc đổi StorageClass để thử khi chưa có data recovery plan.
+Distinguish unbound PVC, attach/mount, filesystem permissions, CSI/backend capacity, and **post-mount I/O**. Never delete PVCs/PVs, force-detach, or swap StorageClasses to test without a data recovery plan.
 
-### 11.8. Bước 8 — Node/add-on/underlying services
+### 11.8. Step 8 — Node/add-ons/underlying services
 
-Khi evidence gợi node/CNI/CSI/CoreDNS/metrics-server/gateway:
+When evidence points to node/CNI/CSI/CoreDNS/metrics-server/gateway:
 
-1. Chuyển evidence tới platform owner theo quyền.
-2. Đối chiếu add-on Deployment/DaemonSet Available và Events.
-3. Kiểm tra health, changes, versions, zone/pool distribution.
-4. Xem telemetry API/control plane, network, storage, registry/cloud nếu cần.
-5. Thử so sánh với thành phần tương đương **không thay đổi node/add-on**.
-6. Xác định có sự cố external provider hoặc cloud IAM riêng không.
+1. Escalate evidence to the authorized platform owner.
+2. Check add-on Deployment/DaemonSet Available counts and Events.
+3. Inspect health, recent changes, versions, and zone/pool distribution.
+4. Check API/control plane, network, storage, and registry/cloud telemetry if needed.
+5. Compare against equivalent components **without node/add-on changes**.
+6. Check for isolated external provider or cloud IAM incidents.
 
-Người chỉ có namespace Role **không nên tự liệt kê cluster-wide Secrets, audit logs, node CNI settings hoặc Admission webhooks**. Không biết add-on namespace cũng không phải lý do quét tất cả namespaces với quyền rộng.
+Users with only a namespace Role **should not attempt to list cluster-wide Secrets, audit logs, node CNI settings, or Admission webhooks**. Not knowing the add-on namespace is also no excuse to scan every namespace broadly.
 
-### 11.9. Bước 9 — Chọn biện pháp thay đổi ít nhất
+### 11.9. Step 9 — Select the minimal remediation
 
-| Root cause đã có bằng chứng | Mitigation có thể cân nhắc | Ràng buộc |
+| Evidence-Backed Root Cause | Mitigation to Consider | Constraints |
 | --- | --- | --- |
-| Probe path sai trong release | Sửa Pod template/rollback revision | GitOps + app owner approval, test readiness |
-| Quota quá nhỏ cho rollout surge | Điều chỉnh surge/capacity/quota | Platform capacity, SLO, không xóa quota bừa |
-| Missing Secret key | Khôi phục key/config đúng source | Bảo mật credential, không in Secret |
-| NetworkPolicy thiếu DNS allow | Thêm allow rule hẹp | Security review, CNI test |
-| CoreDNS/node-local outage | Platform restore add-on/route | Cluster-level change + rollback plan |
-| CSI backend unavailable | Storage owner khôi phục/dời theo plan | Không delete volume, backup/data integrity |
-| DB pool exhausted | App limit concurrency/pool, DB capacity | Không scale frontend bừa |
-| Registry throttling | Rollout waves/cache/mirror hợp lệ | Supply-chain/image digest controls |
-| Webhook timeout | Platform HA/cert/network fix | Không fail-open security mù |
-| Node network/firewall issue | Platform node remediation | Không sửa iptables/CNI config thủ công |
+| Wrong probe path in release | Fix Pod template / roll back revision | GitOps + app owner approval, test readiness |
+| Quota too small for rollout surge | Adjust surge/capacity/quota | Platform capacity, SLOs, never strip quotas blindly |
+| Missing Secret key | Restore key/config from valid source | Credential security, never print Secrets |
+| NetworkPolicy missing DNS allow | Add narrow allow rule | Security review, CNI tests |
+| CoreDNS/node-local outage | Platform restores add-on/routes | Cluster-level change + rollback plan |
+| CSI backend unavailable | Storage owner recovers/migrates per plan | Never delete volumes; data integrity/backups |
+| DB pool exhausted | App caps concurrency/pool, DB capacity | Do not scale frontend blindly |
+| Registry throttling | Rollout waves/approved cache/mirror | Supply-chain/image digest controls |
+| Webhook timeout | Platform HA/cert/network fix | Never blindly fail-open security |
+| Node network/firewall issue | Platform node remediation | Never manually edit iptables/CNI configs |
 
-**Không dùng “restart mọi thứ” làm chuẩn chẩn đoán**: restart có thể xóa evidence, tạo thundering herd/image pulls và làm mất các Pods đang khỏe.
+**Never use "restart everything" as standard troubleshooting**: restarts destroy evidence, trigger thundering herds/image pulls, and take down healthy Pods.
 
-### 11.10. Bước 10 — Xác minh phục hồi theo hai chiều
+### 11.10. Step 10 — Verify recovery in both directions
 
-Không chỉ kiểm tra `Pod Running`:
+Do not stop at `Pod Running`:
 
-- Workload desired/ready/available replicas hội tụ.
-- API create/scheduling và các Pod replacements mới hoạt động.
-- Service endpoints chính xác và requests thành công theo **đường client thực**.
-- Gateway HTTP errors/latency/SLO phục hồi, không chỉ health check.
-- Backend DB/storage/network/registry tiếp tục khỏe.
-- Add-on metrics/Events không còn lỗi; không giấu lỗi bằng restart loop.
-- Những namespaces khác không bị regression.
-- Config đã được GitOps reconcile, không còn drift/patch tay.
-- Có rollback condition và postmortem/owner rõ.
+- Workload desired/ready/available replicas converge.
+- New API creation/scheduling and Pod replacements succeed.
+- Service endpoints are accurate and requests succeed over the **real client path**.
+- Gateway HTTP errors/latency/SLOs recover, not just health checks.
+- Backend DB/storage/network/registry remain healthy.
+- Add-on metrics/Events show no errors; errors are not hidden by restart loops.
+- Other namespaces suffer no regressions.
+- Config is reconciled via GitOps with no manual drift/patches remaining.
+- Rollback conditions, postmortem, and ownership are clearly documented.
 
-**Một mitigation chỉ có giá trị khi nguyên nhân lẫn tác động người dùng đã giảm**, không phải khi command trả exit code 0.
+**A mitigation only counts when both the cause and user impact drop**, not simply when a command returns exit code 0.
 
-## 12. Lab phân tích offline: tìm lỗi thật qua năm bộ bằng chứng
+## 12. Offline Analysis Lab: Finding Real Faults Across Five Evidence Bundles
 
-### 12.1. Phạm vi an toàn
+### 12.1. Safe scope
 
-Lab sử dụng **số liệu mô phỏng dưới đây**. Không cần cluster thực, không tạo resource, không gọi backend production. Nếu được cấp sandbox riêng, có thể **chỉ đọc** trạng thái theo các lệnh ở phần trước. Không cố tình gây DNS outage, làm CrashLoopBackOff, rút PVC, scale CoreDNS xuống 0, chặn CNI hoặc thay webhook.
+This lab uses **simulated figures below**. No live cluster, resource creation, or production backend calls are required. If given a dedicated sandbox, use **read-only** inspection commands from earlier sections. Never intentionally cause DNS outages, CrashLoopBackOffs, detach PVCs, scale CoreDNS to 0, block CNIs, or alter webhooks.
 
-Mỗi case có:
+For each case, provide:
 
-1. **Triệu chứng**.
-2. **Bằng chứng**.
-3. **Một giả thuyết mạnh nhất**.
-4. **Một phản chứng cần tìm**.
-5. **Bước tiếp theo ít rủi ro nhất**.
-6. **Owner/nhánh chuyển giao**.
+1. **Symptom**.
+2. **Evidence**.
+3. **Strongest hypothesis**.
+4. **One counterevidence check to look for**.
+5. **Lowest-risk next step**.
+6. **Owner/escalation branch**.
 
-### 12.2. Bộ chứng cứ A — Tạo Pod bị từ chối
+### 12.2. Evidence Bundle A — Pod creation rejected
 
 ~~~text
 Deployment orders-api spec.replicas=5
@@ -1387,42 +1387,42 @@ Ready Pods=2
 ReplicaSet events:
   FailedCreate: exceeded quota: orders-budget
   requested: pods=1, used: pods=20, limited: pods=20
-kubectl get pods chỉ thấy 20 Pod active
-Node resources vẫn còn
+kubectl get pods shows only 20 active Pods
+Node resources still available
 ~~~
 
-**Kết luận gợi ý:** Điểm chặn là **ResourceQuota admission**, không phải scheduler thiếu node hoặc CNI. Cần kiểm tra HPA/rollout maxSurge, số Pod terminal và quota hard, đề xuất capacity/budget change nếu được phê duyệt. **Không xóa quota** để test. Phản chứng: nếu Events lại báo FailedScheduling trên Pod đã tồn tại, còn một vấn đề scheduler khác cần điều tra.
+**Suggested conclusion:** the blocker is **ResourceQuota admission**, not scheduler node shortage or CNI. Inspect HPA/rollout `maxSurge`, terminal Pods, and hard quotas; propose capacity/budget updates if approved. **Never delete quotas** to test. Counterevidence: if Events show `FailedScheduling` on existing Pods, a separate scheduler constraint also exists.
 
-### 12.3. Bộ chứng cứ B — DNS chỉ hỏng trên một node
+### 12.3. Evidence Bundle B — DNS fails on only one node
 
 ~~~text
 Same FQDN: payments.payments.svc.cluster.local
-Pods trên worker-17:
+Pods on worker-17:
   A lookup timeout
   B lookup timeout
-Pods trên worker-23:
+Pods on worker-23:
   C lookup success
   D lookup success
 CoreDNS deployment Ready 3/3
 Recent NodeLocal DNSCache DaemonSet rollout on worker-17
 ~~~
 
-**Kết luận gợi ý:** Có cơ sở ưu tiên **node-local DNS/CNI/node path hoặc rollout add-on** trên worker-17. CoreDNS Ready không chứng minh DNS path tới worker-17. Phản chứng: nếu cả A/B có egress NetworkPolicy riêng khác C/D, phải xét policy. Nhờ platform xác minh cache DaemonSet/network metrics, không sửa CoreDNS global.
+**Suggested conclusion:** strong basis to prioritize **node-local DNS/CNI/node path or add-on rollout** on `worker-17`. Ready CoreDNS does not guarantee the DNS path to `worker-17`. Counterevidence: if A/B carry distinct egress NetworkPolicies absent from C/D, evaluate policies too. Have platform inspect cache DaemonSet/network metrics instead of editing CoreDNS globally.
 
-### 12.4. Bộ chứng cứ C — Probe sai sau release
+### 12.4. Evidence Bundle C — Wrong probe after release
 
 ~~~text
 Image checkout:v2 on 3 new Pods
 All containers Running
 Readiness probe GET :8080/ready returns 404
 Old checkout:v1 uses GET :8080/health/ready → 200
-EndpointSlice Ready count giảm từ 3 còn 1
-Gateway 503 tăng đúng trong rolling update
+EndpointSlice Ready count drops from 3 to 1
+Gateway 503 rises right during rolling update
 ~~~
 
-**Kết luận gợi ý:** New Pod template đổi **probe path** nhưng app không có endpoint tương ứng. Đây là cấu hình rollout/workload, không đủ bằng chứng CNI/Gateway lỗi. Phản chứng: nếu cả old và new readiness fail đồng thời, có thể shared dependency. Sửa probe hoặc rollback approved revision, test response/Ready/traffic.
+**Suggested conclusion:** the new Pod template changed **probe path** while the app lacks that endpoint. This is a rollout/workload config error, with no evidence blaming CNI/Gateway. Counterevidence: if both old and new readiness probes fail together, suspect a shared dependency. Fix the probe or roll back to an approved revision, then test response/Ready/traffic.
 
-### 12.5. Bộ chứng cứ D — CSI không provision ở zone
+### 12.5. Evidence Bundle D — CSI fails provisioning in one zone
 
 ~~~text
 PVC team-a/db-data:
@@ -1435,9 +1435,9 @@ PVC team-c/tmp-data:
 CSI controller logs: cloud create-volume API 503 for zone-b
 ~~~
 
-**Kết luận gợi ý:** Có cơ sở nghi **cloud volume service/CSI provisioning zone-b**; không khẳng định mọi StorageClass/zone hỏng. Phản chứng: fast PVC ở zone-b vẫn provision ngay thì cần xét PVC specs/policy khác. Storage owner điều tra CSI/cloud error, không delete PVC đang chứa dữ liệu.
+**Suggested conclusion:** strong basis to suspect **cloud volume service/CSI provisioning in `zone-b`**; do not claim all StorageClasses/zones are broken. Counterevidence: if another `fast` PVC in `zone-b` provisions immediately, inspect specific PVC specs/policies. Storage owner investigates the CSI/cloud error; never delete PVCs holding data.
 
-### 12.6. Bộ chứng cứ E — App lỗi với database chứ không phải Service
+### 12.6. Evidence Bundle E — App failing on database, not Service
 
 ~~~text
 orders-api Pod Ready True, endpoints match
@@ -1448,25 +1448,25 @@ DB backend reports max_connections reached
 Other DB consumers have latency too
 ~~~
 
-**Kết luận gợi ý:** **DB capacity/connection pool** đang nghẽn, app có thể khuếch đại qua retries/connection counts. 503 đến từ app chứ không phải gateway không có upstream. Phản chứng: nếu DB backend khỏe và error do wrong DB host chỉ ở new revision, ưu tiên workload config. Xác minh DB budget, giảm concurrency/retry storm có owner.
+**Suggested conclusion:** **DB capacity/connection pool** is saturated, potentially amplified by app retries/connection counts. The 503 comes from the app itself rather than the gateway lacking upstreams. Counterevidence: if the DB backend is healthy and errors stem from a wrong DB host only in the new revision, prioritize workload config. Verify DB budget and curb concurrency/retry storms with the owner.
 
-### 12.7. Bảng chấm phân tích lab
+### 12.7. Lab analysis grading rubric
 
-| Case | Tầng nghi lỗi | Vì sao không phải nhánh khác? | Evidence còn thiếu |
+| Case | Suspected Layer | Why Not Another Branch? | Remaining Missing Evidence |
 | --- | --- | --- | --- |
-| A | Quota/admission | Pod mới chưa persist; node còn tài nguyên | Quota usage, rollout surge |
-| B | NodeLocal DNS/CNI node-specific | Cùng FQDN khác node OK | Policy, cache health, DNS path |
-| C | Probe/template của app | Chỉ revision mới readiness 404 | Git diff, app endpoint route |
-| D | CSI/cloud storage zone | Hai tenants cùng class/zone fail | CSI/cloud status, topology |
-| E | DB backend/pool | App reachable, trace DB wait | DB metrics, app pool config |
+| A | Quota/admission | New Pods never persisted; nodes have capacity | Quota usage, rollout surge |
+| B | NodeLocal DNS/node-specific CNI | Same FQDN succeeds on another node | Policies, cache health, DNS path |
+| C | App probe/template | Only new revision gets readiness 404 | Git diff, app endpoint routes |
+| D | CSI/cloud storage zone | Two tenants in same class/zone fail | CSI/cloud status, topology |
+| E | DB backend/pool | App reachable, trace shows DB wait | DB metrics, app pool config |
 
-Không có dữ liệu thực thì viết **“giả thuyết phù hợp nhất với dữ kiện đã cho”**, không viết “chắc chắn tuyệt đối”.
+Without live data, state **"the hypothesis best supported by the given facts"** rather than "100% certain".
 
-## 13. Case study xuyên tầng: cùng lúc có rollout app và CNI upgrade
+## 13. Cross-Layer Case Study: Simultaneous App Rollout and CNI Upgrade
 
-### 13.1. Bối cảnh và biểu hiện
+### 13.1. Context and symptoms
 
-Cluster multi-tenant chạy ba service:
+A multi-tenant cluster runs three services:
 
 ~~~text
 namespace checkout:
@@ -1483,52 +1483,52 @@ Shared platform:
   Cloud SQL shared for checkout/inventory
 ~~~
 
-09:00 đội checkout rollout chart mới. 09:02 platform bắt đầu canary CNI DaemonSet upgrade trên một nodepool. 09:05 khách hàng phản ánh checkout 503 và inventory cũng đôi lúc timeout.
+At 09:00 the checkout team rolls out a new chart. At 09:02 platform starts a canary CNI DaemonSet upgrade on one nodepool. At 09:05 customers report checkout 503s and inventory intermittent timeouts.
 
-Nhìn bề ngoài, **hai thay đổi gần nhau** và có vẻ “ứng dụng vừa deploy, Kubernetes vừa upgrade”. Không thể kết luận nguyên nhân chỉ từ thứ tự.
+Superficially, **two changes sit side by side** and look like "the app just deployed while Kubernetes upgraded". You cannot infer causality from ordering alone.
 
-### 13.2. Timeline giả định
+### 13.2. Simulated timeline
 
-| Thời điểm | Quan sát | Chưa thể kết luận |
+| Time | Observation | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| 09:00 | Checkout Deployment v2 bắt đầu | Release có thể gây lỗi app |
-| 09:02 | CNI upgrade worker-pool-canary | Network có thể lỗi trên nodes canary |
-| 09:04 | Checkout new Pods trên worker-canary-1 Ready=False | Probe hay network? |
-| 09:05 | Inventory Pods cùng node bắt đầu DNS timeout | Nghi node-local issue |
-| 09:06 | Checkout old Pods trên worker-general-2 Ready=True | Đối chứng có ích |
-| 09:07 | Gateway 503 chỉ khi traffic đến endpoints bị rút | Hậu quả downstream |
-| 09:08 | App logs new checkout v2 báo DB timeout | Có thể do network hoặc app config |
-| 09:10 | DNS request từ inventory trên worker-canary-1 timeout, từ worker-general-2 OK | Nghi hạ tầng theo node |
-| 09:12 | New checkout v2 trên worker-general-2 vẫn lỗi vì readiness path trả 404 | Có lỗi app độc lập |
+| 09:00 | Checkout Deployment v2 starts | Release might introduce app bug |
+| 09:02 | CNI upgrades `worker-pool-canary` | Network might break on canary nodes |
+| 09:04 | New Checkout v2 Pods on `worker-canary-1` Ready=False | Probe or network? |
+| 09:05 | Inventory Pods on same node start DNS timeouts | Suspect node-local issue |
+| 09:06 | Old Checkout Pods on `worker-general-2` Ready=True | Useful healthy control |
+| 09:07 | Gateway 503 only when traffic hits removed endpoints | Downstream consequence |
+| 09:08 | New checkout v2 app logs report DB timeouts | Could be network or app config |
+| 09:10 | DNS requests from inventory on `worker-canary-1` time out; `worker-general-2` OK | Suspect node-scoped infrastructure |
+| 09:12 | New checkout v2 on `worker-general-2` still fails with readiness path 404 | Independent app bug exists |
 
-Kết quả: **hai lỗi cùng tồn tại**: CNI/NodeLocal DNS path bị vấn đề trên nodepool canary và probe path của checkout v2 sai. Một mitigation chỉ giải quyết một lỗi sẽ chưa khôi phục toàn bộ SLO.
+Outcome: **two concurrent failures**: the CNI/NodeLocal DNS path broke on the canary nodepool, and checkout v2's probe path is wrong. Fixing only one will not fully restore SLOs.
 
-### 13.3. Vì sao một “bằng chứng” không đủ?
+### 13.3. Why one piece of "evidence" isn't enough
 
-Nếu chỉ xem checkout new Pods:
+Looking only at new checkout Pods:
 
 ~~~text
 Checkout new Pod NotReady
-  → có thể đổ cho app rollout
+  → might blame app rollout alone
 ~~~
 
-Nếu chỉ xem inventory DNS:
+Looking only at inventory DNS:
 
 ~~~text
 Inventory DNS timeout
-  → có thể đổ cho CNI toàn cluster
+  → might blame cluster-wide CNI
 ~~~
 
-Nhưng:
+However:
 
-- Inventory không đổi app, chỉ bị trên nodepool canary → chứng cứ của issue node-local.
-- Checkout v2 ngoài nodepool canary vẫn readiness 404 → chứng cứ của issue template.
-- CNI upgrade không tự giải thích HTTP 404 trên readiness handler của app.
-- Probe path sai không tự giải thích DNS timeout của inventory trên cùng node.
+- Inventory made no app changes and fails only on the canary nodepool → evidence of a node-local issue.
+- Checkout v2 outside the canary nodepool still hits readiness 404 → evidence of a template issue.
+- The CNI upgrade cannot explain HTTP 404 on the app's readiness handler.
+- A wrong probe path cannot explain inventory's DNS timeouts on the same node.
 
-**RCA đúng có thể có nhiều root causes và contributing factors**. Tránh chọn “một thủ phạm” khi dữ liệu chỉ ra hai đường lỗi riêng.
+**An accurate RCA can have multiple root causes and contributing factors.** Avoid picking "one culprit" when facts point to two separate failure chains.
 
-### 13.4. Quy trình xác minh không gây thêm lỗi
+### 13.4. Non-disruptive verification workflow
 
 **Application team:**
 
@@ -1536,519 +1536,519 @@ Nhưng:
 kubectl -n checkout get pods -o wide
 kubectl -n checkout describe deployment checkout-api
 kubectl -n checkout get replicasets -o wide
-kubectl -n checkout describe pod TEN_POD_MOI
+kubectl -n checkout describe pod NEW_POD_NAME
 kubectl -n checkout rollout history deployment/checkout-api
 kubectl -n checkout get endpointslices \
   -l kubernetes.io/service-name=checkout-api
 ~~~
 
-Tìm probe path diff giữa v1/v2, tỷ lệ readiness fail và Node assignments, không cần tạo Pods mới để gây tải.
+Diff the probe path between v1/v2, readiness failure rate, and Node assignments without spinning up extra load-inducing Pods.
 
-**Platform team:** dựa node labels/add-on telemetry và CNI canary rollout status; kiểm tra NodeLocal DNSCache/Pod sandbox/network flows theo quyền, so sánh canary vs non-canary. Không đề nghị app team chạy `iptables -F` hoặc restart kubelet trên node để thử.
+**Platform team:** inspect node labels, add-on telemetry, and CNI canary rollout status; check NodeLocal DNSCache/Pod sandboxes/network flows per permissions, comparing canary vs. non-canary. Never ask the app team to run `iptables -F` or restart kubelet on nodes to test.
 
-### 13.5. Phục hồi theo hai nhánh được phê duyệt
+### 13.5. Recovery along two approved tracks
 
-**Nhánh app:** rollback/sửa chart readiness path v2 qua GitOps, canary kiểm tra readiness và endpoint. **Nhánh platform:** dừng rollout CNI canary, điều tra/rollback phiên bản nodepool bị ảnh hưởng theo runbook CNI và xác minh mạng/DNS sau khi hệ thống hội tụ.
+**App track:** roll back/fix v2 chart readiness path via GitOps, verify readiness and endpoints via canary. **Platform track:** pause the CNI canary rollout, investigate/roll back the affected nodepool version per CNI runbook, and verify networking/DNS once converged.
 
-Không tắt probe vĩnh viễn để có EndpointSlice; không gỡ NetworkPolicy global, không đổi kube-proxy khi cluster dùng eBPF replacement. Hai nhóm giữ evidence và có lịch xử lý rõ.
+Never permanently disable probes just to get EndpointSlices; never drop global NetworkPolicies or tweak `kube-proxy` when the cluster uses an eBPF replacement. Both teams preserve evidence and maintain clear execution timelines.
 
-### 13.6. Tiêu chí kết thúc sự cố
+### 13.6. Incident closure criteria
 
-1. Checkout v2 hoặc revision được phê duyệt có Pods Ready/Available đủ.
-2. Inventory DNS success/latency trên mọi nodepool về baseline.
-3. Requests qua gateway đạt SLO checkout/inventory, không còn 503 do no healthy upstream.
-4. New Pod creation/Sandbox trên canary nodes hoạt động.
-5. Application rollback/GitOps và platform CNI desired version không còn drift.
-6. Monitoring và alert phân biệt app readiness 404 với DNS timeout.
-7. Không ảnh hưởng billing và các namespaces không tham gia.
+1. Checkout v2 or approved revision has full Ready/Available Pods.
+2. Inventory DNS success/latency across all nodepools returns to baseline.
+3. Gateway requests meet checkout/inventory SLOs with zero 503s from "no healthy upstream".
+4. New Pod creation/sandboxes on canary nodes succeed.
+5. Application GitOps rollback and platform CNI desired version have zero drift.
+6. Monitoring and alerts distinguish app readiness 404 from DNS timeouts.
+7. Zero impact on billing and uninvolved namespaces.
 
-### 13.7. Postmortem: cải tiến bền vững
+### 13.7. Postmortem: sustainable improvements
 
-| Vấn đề | Cải tiến |
+| Issue | Improvement |
 | --- | --- |
-| App rollout và CNI canary trùng window | Change calendar, blast-radius controls, dependency notice |
-| Chart probe path sai | Readiness endpoint test trong CI và chart-render test |
-| CNI canary ảnh hưởng Pod nhiều namespace | Nodepool/zone canary nhỏ, network synthetic checks |
-| Không có correlated node DNS dashboard | NodeLocal DNS/CNI telemetry theo node |
-| Gateway 503 không chỉ rõ upstream | Structured gateway logs/trace ID và endpoints dashboards |
-| Nhóm đổ lỗi qua lại | Evidence template và ownership/escalation runbook |
+| App rollout and CNI canary overlapped | Change calendar, blast-radius controls, dependency notices |
+| Chart had wrong probe path | Readiness endpoint tests in CI and chart-render checks |
+| CNI canary affected multi-namespace Pods | Smaller nodepool/zone canaries, synthetic network checks |
+| Missing correlated node DNS dashboard | Per-node NodeLocal DNS/CNI telemetry |
+| Gateway 503 hid upstream cause | Structured gateway logs/trace IDs and endpoint dashboards |
+| Teams pointed fingers | Evidence templates and ownership/escalation runbooks |
 
-**Case study giả định** không mô tả một lỗi cụ thể của CNI hay chart version nào. Học kỹ thuật phân biệt bằng chứng và phạm vi ảnh hưởng, không học thuộc một công cụ/nhà cung cấp.
+This **hypothetical case study** does not describe a specific CNI or chart bug. Focus on the technique of isolating evidence and blast radius rather than memorizing a single tool/vendor.
 
-## 14. Những hiểu nhầm phổ biến khi phân biệt lỗi workload và hạ tầng
+## 14. Common Misconceptions When Separating Workload vs. Infrastructure Errors
 
-**“`CrashLoopBackOff` nghĩa là bug code.”** Không chắc. Container đang restart; app config, external dependency, liveness, node/runtime đều có thể đóng vai trò.
+**"`CrashLoopBackOff` means a code bug."** Not necessarily. Containers are restarting; app config, external dependencies, liveness probes, or node/runtime issues can all contribute.
 
-**“`Pending` là scheduler chết.”** Sai. Có thể do requests, affinity, taints, PVC, node capacity; nếu admission deny, Pod thậm chí không tồn tại.
+**"`Pending` means the scheduler is dead."** False. Could be requests, affinity, taints, PVCs, or node capacity; on admission denial, the Pod does not even exist.
 
-**“`ImagePullBackOff` nghĩa registry down.”** Sai. Image typo, Secret/auth hoặc node disk/network cũng có thể gây lỗi.
+**"`ImagePullBackOff` means the registry is down."** False. Image typos, Secrets/auth, or node disk/networking can also cause it.
 
-**“`FailedMount` là CSI bug.”** Không chắc. PVC, Secret/ConfigMap, volumeMount, permissions và backend/topology đều cần kiểm tra.
+**"`FailedMount` is a CSI bug."** Not necessarily. PVCs, Secrets/ConfigMaps, `volumeMounts`, permissions, and backend/topology all need checking.
 
-**“PVC Bound nghĩa storage performance tốt.”** Sai. Bound không bảo đảm IOPS/latency.
+**"A Bound PVC means good storage performance."** False. Bound does not guarantee IOPS or latency.
 
-**“`ContainerCreating` nghĩa app code bị treo.”** Sai. App process có thể chưa bắt đầu; kubelet, CNI, image và CSI có thể đang xử lý.
+**"`ContainerCreating` means app code is hung."** False. The app process may not have started yet; kubelet, CNI, image pull, and CSI may still be running.
 
-**“Pod `Running` nghĩa Service phải route được.”** Sai. Pod có thể NotReady, selector/port sai, DNS/CNI/policy lỗi.
+**"Pod `Running` means the Service must route."** False. The Pod may be NotReady, selector/ports wrong, or DNS/CNI/policy broken.
 
-**“Pod Ready nghĩa application response mọi request thành công.”** Sai. Readiness chỉ là tín hiệu được thiết kế; backend paths khác có thể lỗi.
+**"Pod Ready means the application answers all requests successfully."** False. Readiness is only a designed signal; other backend paths can still fail.
 
-**“Service có EndpointSlice nghĩa traffic chắc thông.”** Sai. Data path/network/auth/targetPort vẫn có thể sai.
+**"Service having an EndpointSlice means traffic definitely flows."** False. Data paths/network/auth/`targetPort` can still be broken.
 
-**“Service không có endpoints nghĩa CNI mất.”** Sai. Selector/Readiness/Pod create failure có thể giải thích.
+**"Service having no endpoints means CNI is down."** False. Selectors, readiness, or Pod creation failures can explain it.
 
-**“CoreDNS Pods Ready nghĩa không có lỗi DNS.”** Sai. NodeLocal DNSCache, network policy, upstream và query load có thể lỗi.
+**"Ready CoreDNS Pods mean there are no DNS errors."** False. NodeLocal DNSCache, network policies, upstream DNS, and query load can fail.
 
-**“DNS trả IP đúng nghĩa HTTP sẽ thành công.”** Sai. TCP/TLS/app/backend còn có thể fail.
+**"DNS returning the right IP means HTTP will succeed."** False. TCP/TLS/app/backend can still fail.
 
-**“ClusterIP fail nhưng Pod IP OK chắc kube-proxy lỗi.”** Không chắc. EndpointSlice/Service port/policy và CNI/eBPF replacement cần xét.
+**"ClusterIP fails while Pod IP succeeds means `kube-proxy` is dead."** Not certain. EndpointSlices, Service ports, policies, and CNI/eBPF replacements must be evaluated.
 
-**“Mọi Kubernetes cluster đều có kube-proxy.”** Sai. Một số dùng eBPF/service dataplane thay thế.
+**"Every Kubernetes cluster runs `kube-proxy`."** False. Some use eBPF/service dataplane replacements.
 
-**“NetworkPolicy chỉ có thể gây lỗi nếu CNI Pod down.”** Sai. Policy mới có thể chặn traffic ngay khi CNI khỏe.
+**"NetworkPolicy can only break things if CNI Pods are down."** False. A new policy can block traffic immediately while the CNI is completely healthy.
 
-**“Tắt default-deny để thử là biện pháp an toàn.”** Không. Có thể mở connectivity cross-tenant; dùng review và rule hẹp.
+**"Turning off default-deny to test is safe."** No. It can open cross-tenant connectivity; use reviews and narrow rules.
 
-**“Chỉ một node lỗi thì chắc ứng dụng.”** Sai. Node-local DNS, runtime, disk, NIC, CSI plugin có thể ảnh hưởng tập Pods.
+**"If only one node fails, it must be the application."** False. Node-local DNS, runtime, disk, NICs, or CSI plugins can impact a subset of Pods.
 
-**“Node Ready nghĩa không thể có lỗi runtime/network/disk latency.”** Sai. Conditions không đo hết mọi dependency.
+**"Node Ready means there cannot be runtime/network/disk latency errors."** False. Conditions do not measure every dependency.
 
-**“Node NotReady nghĩa server vật lý tắt.”** Không chắc. Heartbeat/API network/kubelet lỗi cũng có thể tạo trạng thái này.
+**"Node NotReady means the physical server is powered off."** Not certain. Heartbeats/API paths/kubelet bugs can produce the same status.
 
-**“OOMKilled luôn do node thiếu RAM.”** Không. Container memory limit/app leak có thể gây OOM độc lập với node pressure.
+**"`OOMKilled` always means the node is out of RAM."** No. Container memory limits or app leaks can trigger OOM independently of node pressure.
 
-**“PDB ngăn mọi eviction và node failure.”** Sai. PDB chủ yếu hạn chế voluntary disruptions.
+**"PDBs prevent all evictions and node failures."** False. PDBs mainly limit voluntary disruptions.
 
-**“HTTP 503 luôn do Ingress.”** Sai. Gateway không có upstream hoặc chính app/backend trả 503 đều có thể xảy ra.
+**"HTTP 503 always comes from Ingress."** False. Gateways lacking upstreams or apps/backends themselves returning 503 both occur.
 
-**“Public DNS fail nghĩa app container chết.”** Sai. Có thể external DNS/LB/WAF/TLS, nội bộ vẫn khỏe.
+**"Public DNS failing means app containers crashed."** False. External DNS/LB/WAF/TLS can fail while internals stay healthy.
 
-**“TLS x509 lỗi có thể bỏ qua bằng insecure mode trong production.”** Không nên. Cần sửa trust chain/cert rotation, không giảm kiểm tra bảo mật.
+**"TLS x509 errors can be bypassed with insecure mode in production."** Never. Fix trust chains/cert rotation rather than weakening security checks.
 
-**“`kubectl top` hỏng chứng minh ứng dụng mất CPU.”** Sai. metrics-server/API aggregation/permissions có thể lỗi riêng.
+**"`kubectl top` failing proves the app lost CPU."** False. `metrics-server`, API aggregation, or permissions can fail independently.
 
-**“HPA desired cao nhưng Available thấp chắc do thiếu node.”** Sai. Có thể quota/admission deny, image pull, mount, readiness hoặc backend.
+**"HPA desired high yet Available low means node shortage."** False. Quota/admission denials, image pulls, mounts, readiness, or backends can block scaling.
 
-**“Tăng maxReplicas giải quyết DB timeout.”** Không chắc. Có thể nhân connection storm tới DB.
+**"Raising `maxReplicas` solves DB timeouts."** Doubtful. It can multiply connection storms against the DB.
 
-**“Admission webhook timeout nghĩa app process crash.”** Sai. Pod creation request bị chặn trước khi chạy app.
+**"Admission webhook timeout means the app process crashed."** False. The Pod creation request was blocked before the app ever started.
 
-**“Mọi `Forbidden` đều là RBAC.”** Sai. Admission policies/quotas cũng có thể trả lỗi từ chối.
+**"Every `Forbidden` error is RBAC."** False. Admission policies and quotas can also return rejections.
 
-**“Có policy exception ở engine khác thì PSA deny cũng bị override.”** Sai. Các admission controls có thể độc lập từ chối request.
+**"A policy exception in another engine overrides PSA denials too."** False. Admission controls can independently reject requests.
 
-**“Không có Events nghĩa không có lỗi.”** Sai. Events TTL ngắn, có thể thiếu/gộp; cần logs/metrics/traces.
+**"No Events means no errors."** False. Events have short TTLs and can drop/aggregate; rely on logs/metrics/traces.
 
-**“Một dòng log connection refused chứng minh DB down.”** Không chắc. Host/port/policy/proxy có thể sai.
+**"One `connection refused` log proves the DB is down."** Not certain. Host/port/policy/proxy could be wrong.
 
-**“Một trace chậm chứng minh toàn service p99 chậm.”** Sai. Cần metrics distribution và sampling context.
+**"One slow trace proves the whole service p99 is slow."** False. You need metric distributions and sampling context.
 
-**“Sự cố bắt đầu sau release thì chắc release gây lỗi.”** Không chắc. Có thể trùng node/cloud incident; cần so sánh có phản chứng.
+**"Incident started after a release so the release must have caused it."** Not certain. It could coincide with a node/cloud incident; validate with counterevidence.
 
-**“Nhiều namespaces lỗi đồng nghĩa control plane toàn cluster lỗi.”** Sai. Có thể cùng DB, gateway, registry, external DNS hoặc nodepool.
+**"Multiple namespaces failing means the cluster control plane is down."** False. They may share a DB, gateway, registry, external DNS, or nodepool.
 
-**“Không truy cập API server được nghĩa tất cả Pods đã dừng.”** Sai. Existing data plane có thể tiếp tục chạy.
+**"API server unreachable means all Pods stopped."** False. Existing data planes can keep running.
 
-**“Restart CoreDNS/CNI/CSI rồi xem có hết lỗi là debug chuẩn.”** Không. Có thể lan sự cố, xóa evidence và gây outage; thay đổi cần review.
+**"Restarting CoreDNS/CNI/CSI to see if it clears is standard debugging."** No. It can spread incidents, destroy evidence, and trigger outages; changes require review.
 
-**“Xóa PVC để thử mount lại luôn an toàn.”** Sai. Có thể mất dữ liệu tùy reclaimPolicy.
+**"Deleting a PVC to retry mounting is always safe."** False. It can destroy data depending on `reclaimPolicy`.
 
-**“Đổi StorageClass trực tiếp sẽ sửa PVC đang Bound.”** Không chắc và có rủi ro; cần migration plan.
+**"Editing `StorageClass` directly fixes a Bound PVC."** Unlikely and risky; you need a migration plan.
 
-**“Cloud 403 nghĩa Kubernetes ServiceAccount không được create Pods.”** Sai. Cloud IAM và Kubernetes RBAC là lớp khác nhau.
+**"Cloud 403 means Kubernetes ServiceAccount cannot create Pods."** False. Cloud IAM and Kubernetes RBAC are separate layers.
 
-**“Tăng quyền cluster-admin giúp xác định mọi lỗi nhanh hơn.”** Không phù hợp. Least privilege, ghi data gap và owner escalation an toàn hơn.
+**"Granting `cluster-admin` speeds up every diagnosis."** Inappropriate. Least privilege, documenting data gaps, and escalating to owners are safer.
 
-**“Sửa trực tiếp resource live mà GitOps quản lý là rollback đã xong.”** Không. GitOps có thể reconcile lại và cần source-of-truth change.
+**"Editing a live GitOps-managed resource completes a rollback."** No. GitOps can reconcile it back; update the source of truth.
 
-**“Cứ thấy cùng thời điểm là đủ chứng minh nhân quả.”** Sai. Cần evidence dependency, baseline và thử nghiệm/phản chứng hợp lý.
+**"Matching timestamps alone prove causality."** False. You need dependency evidence, baselines, and valid tests/counterevidence.
 
-## 15. Bài tập nhận diện tầng lỗi và đáp án gợi ý
+## 15. Layer-Identification Exercises and Guided Answers
 
-### Bài tập 1 — Pod chưa được tạo
+### Exercise 1 — Pod never created
 
-Deployment desired=4, chỉ có 2 Pod hiện hữu. ReplicaSet Events báo `exceeded quota: pods`. Đây là lỗi scheduler hay admission?
+Deployment `desired=4`, only 2 Pods exist. ReplicaSet Events report `exceeded quota: pods`. Is this a scheduler or admission error?
 
-**Gợi ý đáp án:** Admission/quota chặn tạo Pod mới trước persist. Kiểm tra ResourceQuota used/hard, Pod counts, HPA/rollout surge; không tìm Pod Pending không tồn tại.
+**Guided answer:** Admission/quota blocked new Pod creation before persistence. Check ResourceQuota used/hard, Pod counts, and HPA/rollout surge; do not hunt for nonexistent Pending Pods.
 
-### Bài tập 2 — `Pending` không có node
+### Exercise 2 — `Pending` with no node
 
-Pod tồn tại, `PodScheduled=False`, `0/5 nodes match required node affinity`. Điều gì có khả năng sai?
+Pod exists, `PodScheduled=False`, `0/5 nodes match required node affinity`. What is likely wrong?
 
-**Gợi ý đáp án:** Required node affinity/labels/node pools không phù hợp; không suy CNI/registry bị lỗi. Kiểm tra Pod constraints và node labels qua platform.
+**Guided answer:** Required node affinity/labels/node pools mismatch; do not blame CNI/registry. Check Pod constraints and node labels with platform.
 
-### Bài tập 3 — Không toleration
+### Exercise 3 — Missing toleration
 
-Pod cần node dedicated `gpu` nhưng thiếu toleration cho taint `dedicated=gpu:NoSchedule`. Tăng CPU quota giúp gì?
+Pod needs a dedicated `gpu` node yet lacks toleration for taint `dedicated=gpu:NoSchedule`. Will raising CPU quota help?
 
-**Gợi ý đáp án:** Không xử lý scheduling filter. Cần placement/taint/toleration được phê duyệt và capacity.
+**Guided answer:** It will not resolve the scheduling filter. Approved placement/taint/toleration updates and capacity are required.
 
-### Bài tập 4 — PVC trước first consumer
+### Exercise 4 — PVC before first consumer
 
-PVC `Pending`, StorageClass dùng `WaitForFirstConsumer`, chưa có Pod phù hợp. Có thể kết luận CSI backend down không?
+PVC is `Pending`, StorageClass uses `WaitForFirstConsumer`, and no eligible Pod exists yet. Can you conclude the CSI backend is down?
 
-**Gợi ý đáp án:** Không. Binding có thể chờ scheduling consumer. Xem PVC Events/Pod topology và StorageClass config.
+**Guided answer:** No. Binding may wait for consumer scheduling. Inspect PVC Events/Pod topology and StorageClass config.
 
-### Bài tập 5 — Pod có Node, lỗi network sandbox
+### Exercise 5 — Pod has Node, network sandbox fails
 
-Pod đã bind node, Events báo `FailedCreatePodSandBox: plugin failed to assign IP`. Đây là lỗi HTTP handler?
+Pod is bound to a node; Events report `FailedCreatePodSandBox: plugin failed to assign IP`. Is this an HTTP handler bug?
 
-**Gợi ý đáp án:** Chưa. App có thể chưa khởi chạy; kiểm tra CNI/IPAM/node pool, node resources và so sánh Pods mới trên các nodes.
+**Guided answer:** No. The app has not started yet; check CNI/IPAM/node pools, node resources, and compare new Pods across nodes.
 
-### Bài tập 6 — ImagePullBackOff chỉ một image
+### Exercise 6 — `ImagePullBackOff` on one image
 
-Image `registry.example.invalid/app:missing` báo `manifest unknown`, image khác pull tốt cùng node. Khả năng?
+Image `registry.example.invalid/app:missing` reports `manifest unknown`, while other images pull cleanly on the same node. Likely cause?
 
-**Gợi ý đáp án:** Image path/tag/digest sai hoặc image chưa push; kiểm tra CI release/registry artifact trước khi quy network outage.
+**Guided answer:** Wrong image path/tag/digest or unpushed image; check CI release/registry artifacts before blaming a network outage.
 
-### Bài tập 7 — ImagePullBackOff nhiều namespaces
+### Exercise 7 — `ImagePullBackOff` across namespaces
 
-Nhiều images từ cùng registry 429 trên một cluster trong giờ scale-out. Hướng điều tra?
+Multiple images from the same registry hit 429 across a cluster during scale-out. Investigation direction?
 
-**Gợi ý đáp án:** Registry rate limit/shared pull account hoặc network/proxy, rollout concurrency/image cache; CPU limit của app không chặn pull request rate.
+**Guided answer:** Registry rate limit/shared pull account or network/proxy, rollout concurrency/image caching; app CPU limits do not throttle pull rates.
 
-### Bài tập 8 — Secret key bị thiếu
+### Exercise 8 — Missing Secret key
 
-Pod `CreateContainerConfigError`, Events báo `couldn't find key API_URL in Secret app-config`. Có cần restart CoreDNS không?
+Pod shows `CreateContainerConfigError`, Events report `couldn't find key API_URL in Secret app-config`. Should you restart CoreDNS?
 
-**Gợi ý đáp án:** Không. Cần owner xác minh tồn tại và key theo Secret/config source; không dump credential values, kiểm tra external-secrets reconcile nếu dùng.
+**Guided answer:** No. Have the owner verify Secret existence and keys in the config source; never dump credential values, and check `external-secrets` reconciliation if used.
 
-### Bài tập 9 — CrashLoopBackOff với exit 1
+### Exercise 9 — `CrashLoopBackOff` with exit 1
 
-Pod app restart, previous logs `invalid database URL`. Khả năng ưu tiên?
+App Pod restarts; previous logs show `invalid database URL`. Priority suspect?
 
-**Gợi ý đáp án:** Workload config/env/Secret parsing, kiểm tra rollout diff và backend URL format; chưa có bằng chứng database service bị lỗi.
+**Guided answer:** Workload config/env/Secret parsing; inspect rollout diff and backend URL format; no evidence yet that the database service failed.
 
-### Bài tập 10 — CrashLoopBackOff với liveness
+### Exercise 10 — `CrashLoopBackOff` on liveness
 
-Liveness probe timeout vào lúc external API chậm, app process vẫn phản hồi locally nhưng restart mỗi 30 giây. Vấn đề thuộc đâu?
+Liveness probe times out whenever an external API slows down; the app process still responds locally yet restarts every 30 seconds. Where does the issue sit?
 
-**Gợi ý đáp án:** External dependency là trigger, liveness design làm khuếch đại. Sửa probe semantics/threshold và resiliency, không chỉ tăng replicas.
+**Guided answer:** External dependency is the trigger, and liveness design amplifies it. Fix probe semantics/thresholds and resiliency rather than merely adding replicas.
 
-### Bài tập 11 — OOMKilled
+### Exercise 11 — `OOMKilled`
 
-Một container OOMKilled với `limits.memory=256Mi`, node không có `MemoryPressure`. Có nên kết luận node hết RAM không?
+A container is `OOMKilled` with `limits.memory=256Mi`, and the node has no `MemoryPressure`. Should you conclude the node is out of RAM?
 
-**Gợi ý đáp án:** Không. Container hit cgroup limit, có thể do app heap/leak/limit thấp. Xem usage, lastState, requests/limits và app patterns.
+**Guided answer:** No. The container hit its cgroup limit, likely from app heap growth/leaks/low limit. Inspect usage, `lastState`, requests/limits, and app behavior.
 
-### Bài tập 12 — `Running` NotReady
+### Exercise 12 — `Running` NotReady
 
-Container `Running`, readiness HTTP GET `/ready` trả 404. Bước đầu?
+Container `Running`, readiness HTTP GET `/ready` returns 404. First step?
 
-**Gợi ý đáp án:** Kiểm tra đúng probe path/port, app route và release diff; không tự giả định kube-proxy hỏng.
+**Guided answer:** Verify probe path/port, app routes, and release diff; do not assume `kube-proxy` broke.
 
-### Bài tập 13 — EndpointSlice trống
+### Exercise 13 — Empty EndpointSlice
 
-Service selector `app=payment`, Pods mới có `app=payments-v2`, tất cả Ready=True. Vì sao Service không route?
+Service selector `app=payment`, new Pods carry `app=payments-v2`, all `Ready=True`. Why isn't the Service routing?
 
-**Gợi ý đáp án:** Selector không match labels, không có endpoints phù hợp; sửa labels/selector theo release được review, không cần sửa CNI.
+**Guided answer:** Selector does not match Pod labels, leaving no eligible endpoints; fix labels/selector via reviewed release rather than touching CNI.
 
-### Bài tập 14 — Pod IP OK, ClusterIP fail
+### Exercise 14 — Pod IP OK, ClusterIP fails
 
-Từ một caller, request trực tiếp Pod IP thành công nhưng Service ClusterIP fail. Có đủ chứng minh kube-proxy đã chết không?
+From one caller, direct Pod IP requests succeed while Service ClusterIP fails. Is that enough to prove `kube-proxy` is dead?
 
-**Gợi ý đáp án:** Không. Kiểm tra EndpointSlices, Service port/targetPort, policy và service dataplane đúng loại (kube-proxy hoặc eBPF). Direct Pod path không hoàn toàn tương đương.
+**Guided answer:** No. Check EndpointSlices, Service port/targetPort, policies, and the actual service dataplane (`kube-proxy` or eBPF). Direct Pod paths are not completely equivalent.
 
-### Bài tập 15 — Tên FQDN sai
+### Exercise 15 — Wrong FQDN
 
-Ứng dụng namespace `checkout` gọi `orders-api` nhưng Service nằm namespace `orders`. DNS query ngắn có thể làm gì?
+An app in namespace `checkout` calls `orders-api` while the Service sits in namespace `orders`. What will the short DNS query do?
 
-**Gợi ý đáp án:** Nó thường resolve theo search domain namespace caller, không tự tìm tất cả namespaces. Dùng đúng `orders-api.orders.svc.cluster.local` (cluster domain tùy cluster) hoặc FQDN phù hợp.
+**Guided answer:** It typically resolves against the caller namespace's search domain rather than searching all namespaces. Use `orders-api.orders.svc.cluster.local` (depending on cluster domain) or the proper FQDN.
 
-### Bài tập 16 — DNS theo node
+### Exercise 16 — Per-node DNS
 
-Pods trên node A fail DNS nội bộ, node B OK, CoreDNS Pods Ready. Nhận định?
+Pods on node A fail internal DNS, node B succeeds, CoreDNS Pods are Ready. Assessment?
 
-**Gợi ý đáp án:** Nghi NodeLocal DNSCache/CNI/node network/policy trên node A hơn CoreDNS toàn cluster, cần đối chứng cùng query/identity.
+**Guided answer:** Suspect NodeLocal DNSCache/CNI/node networking/policy on node A over cluster-wide CoreDNS; compare using identical queries and identities.
 
-### Bài tập 17 — Chỉ external DNS lỗi
+### Exercise 17 — Only external DNS fails
 
-Service nội bộ resolves, domain external timeout. Hướng điều tra?
+Internal Services resolve, external domains time out. Investigation direction?
 
-**Gợi ý đáp án:** Upstream DNS/egress/NAT/firewall/proxy, CoreDNS forwarding hoặc NodeLocal cache, không chỉ sửa app Deployment.
+**Guided answer:** Upstream DNS/egress/NAT/firewalls/proxies, CoreDNS forwarding, or NodeLocal cache—not merely redeploying the app.
 
-### Bài tập 18 — NetworkPolicy sau rollout
+### Exercise 18 — NetworkPolicy after rollout
 
-Sau default-deny egress, app mất DNS nhưng CoreDNS vẫn khỏe. Nên xóa default deny luôn không?
+After default-deny egress, the app loses DNS while CoreDNS stays healthy. Should you delete default-deny permanently?
 
-**Gợi ý đáp án:** Không. Phân tích allow rules theo DNS path/CNI thực, thêm rule hẹp được security review, xác minh bằng sandbox.
+**Guided answer:** No. Analyze allow rules for the real DNS path/CNI, add a narrow security-reviewed allow rule, and verify in a sandbox.
 
-### Bài tập 19 — Request nhỏ OK, lớn treo
+### Exercise 19 — Small requests OK, large ones hang
 
-Một API response 1KiB thành công nhưng payload 1MiB treo qua node-to-node path; app và DB log không có lỗi. Nêu một nhóm giả thuyết.
+A 1 KiB API response succeeds while a 1 MiB payload hangs across a node-to-node path; app and DB logs show no errors. Name one hypothesis group.
 
-**Gợi ý đáp án:** MTU/path-MTU/fragmentation, proxy limits, network dataplane; cần network telemetry và đối chứng size/protocol, không kết luận chắc CNI.
+**Guided answer:** MTU/path-MTU/fragmentation, proxy limits, or network dataplane; gather network telemetry and test by size/protocol rather than assuming CNI outright.
 
-### Bài tập 20 — Lỗi HTTP 503
+### Exercise 20 — HTTP 503 error
 
-Gateway trả 503, application logs không có request tương ứng, EndpointSlice không có endpoints Ready. Ai cần kiểm tra gì?
+Gateway returns 503, app logs show no matching requests, and EndpointSlice has zero Ready endpoints. Who checks what?
 
-**Gợi ý đáp án:** App owner kiểm tra Pod/readiness/selector/controller FailedCreate; gateway owner xác minh no healthy upstream. Không mặc định app handler trả 503.
+**Guided answer:** App owner checks Pods/readiness/selectors/controller `FailedCreate`; gateway owner verifies "no healthy upstream". Do not assume the app handler returned 503.
 
-### Bài tập 21 — Public DNS fail
+### Exercise 21 — Public DNS failure
 
-Ứng dụng qua Service ClusterIP khỏe nhưng người dùng Internet báo `DNS_PROBE_FINISHED_NXDOMAIN` cho host public. Kết luận sơ bộ?
+In-cluster Service ClusterIP is healthy, yet Internet users report `DNS_PROBE_FINISHED_NXDOMAIN` for the public host. Preliminary conclusion?
 
-**Gợi ý đáp án:** External DNS record/delegation/propagation hoặc host config chưa đúng; không chứng minh Pod/app down. Kiểm tra public DNS/LB với platform/DNS owner.
+**Guided answer:** Public DNS record/delegation/propagation or host config is wrong; does not prove Pods/app are down. Check public DNS/LB with platform/DNS owners.
 
-### Bài tập 22 — Ingress route sai
+### Exercise 22 — Wrong Ingress route
 
-Ingress backend trỏ `checkout-api` port 8080, Service chỉ khai báo port 80/targetPort 8080. Vấn đề ở đâu?
+Ingress backend points to `checkout-api` port 8080, while Service exposes port 80/`targetPort` 8080. Where is the fault?
 
-**Gợi ý đáp án:** Ingress tham chiếu **Service port** 8080 không tồn tại; backend port phải là Service port 80 (nếu config đúng). Đây là routing config, không nhất thiết CNI outage.
+**Guided answer:** Ingress references nonexistent **Service port** 8080; backend port must be Service port 80 (assuming valid config). This is routing config, not necessarily a CNI outage.
 
-### Bài tập 23 — Gateway API CRD không có
+### Exercise 23 — Missing Gateway API CRDs
 
-`kubectl get httproutes` báo unknown resource type. Có đủ bằng chứng Gateway controller bị hỏng không?
+`kubectl get httproutes` reports unknown resource type. Is that proof the Gateway controller is broken?
 
-**Gợi ý đáp án:** Không. Cluster có thể chỉ dùng Ingress hoặc Gateway API CRD chưa được cài; xác định actual architecture trước.
+**Guided answer:** No. The cluster may use Ingress only or lack Gateway API CRDs; verify actual architecture first.
 
-### Bài tập 24 — mTLS certificate
+### Exercise 24 — mTLS certificate
 
-Pod-to-Pod TCP kết nối được nhưng request qua service mesh báo TLS unknown CA. Nên tắt mTLS để debug không?
+Pod-to-Pod TCP connects, yet service mesh requests fail with TLS unknown CA. Should you disable mTLS to debug?
 
-**Gợi ý đáp án:** Không. Kiểm tra certificate rotation, trust bundle, identity/sidecar versions và mesh controller health bằng quyền phù hợp, giữ security policy.
+**Guided answer:** No. Inspect certificate rotation, trust bundles, identity/sidecar versions, and mesh controller health using authorized access while preserving security policies.
 
-### Bài tập 25 — FailedMount một PVC
+### Exercise 25 — Single PVC `FailedMount`
 
-Pod mount failure; PVC Bound, Events `permission denied` sau khi image đổi UID. CSI controller khỏe. Hướng nào?
+Pod mount fails; PVC is Bound, Events say `permission denied` after the image changed UID. CSI controller is healthy. Direction?
 
-**Gợi ý đáp án:** Kiểm tra securityContext `runAsUser/fsGroup`, filesystem ownership/access mode và volume mount permissions; chưa đủ bằng chứng backend CSI outage.
+**Guided answer:** Inspect `securityContext` `runAsUser`/`fsGroup`, filesystem ownership/access modes, and volume mount permissions; insufficient evidence of a CSI backend outage.
 
-### Bài tập 26 — CSI outage theo zone
+### Exercise 26 — Zonal CSI outage
 
-Nhiều tenants cùng StorageClass/zone có `ProvisioningFailed` với cloud API 503; zone khác bình thường. Nên làm gì?
+Multiple tenants sharing a StorageClass/zone report `ProvisioningFailed` with cloud API 503; other zones work normally. What to do?
 
-**Gợi ý đáp án:** Storage/platform owner kiểm tra CSI/cloud regional status/quota và topology; không xóa PVC/PV, không tự chuyển production DB zone.
+**Guided answer:** Storage/platform owner checks CSI/cloud regional status/quotas and topology; never delete PVCs/PVs or blindly move production DB zones.
 
-### Bài tập 27 — `kubectl top` lỗi
+### Exercise 27 — `kubectl top` failure
 
-`kubectl top pods` trả lỗi Metrics API nhưng app HTTP SLO vẫn khỏe. Có nhất thiết scale app xuống không?
+`kubectl top pods` fails on the Metrics API while app HTTP SLOs remain healthy. Must you scale the app down?
 
-**Gợi ý đáp án:** Không. Kiểm tra metrics-server/API aggregation/permissions, HPA resource metrics nếu cần; app data path có thể hoàn toàn khỏe.
+**Guided answer:** No. Check `metrics-server`/API aggregation/permissions and HPA resource metrics if needed; the app data path can be completely healthy.
 
-### Bài tập 28 — HPA không scale
+### Exercise 28 — HPA not scaling
 
-HPA CPU utilization unknown, Pods thiếu CPU requests, metrics-server healthy. Lỗi ưu tiên?
+HPA CPU utilization is `unknown`, Pods lack CPU requests, and `metrics-server` is healthy. Priority fault?
 
-**Gợi ý đáp án:** Workload resources spec/CPU metric availability; HPA CPU utilization thường cần requests hợp lệ, không tự kết luận metrics-server hỏng.
+**Guided answer:** Workload resource specs / CPU metric availability; CPU-based HPA normally requires valid requests, so do not blame `metrics-server`.
 
-### Bài tập 29 — Webhook timeout
+### Exercise 29 — Webhook timeout
 
-`kubectl get pods` vẫn chạy, nhưng ReplicaSet không tạo được Pod vì `failed calling webhook` timeout. API server down toàn bộ không?
+`kubectl get pods` still works, yet ReplicaSet cannot create Pods due to `failed calling webhook` timeout. Is the whole API server down?
 
-**Gợi ý đáp án:** Không. Có thể validating/mutating webhook Service/cert/network/availability lỗi ở admission create path; platform owner điều tra. Không đổi failurePolicy sang Ignore mù.
+**Guided answer:** No. A validating/mutating webhook Service/cert/network/availability likely broke on the admission create path; platform owner investigates. Never flip `failurePolicy` to `Ignore` blindly.
 
-### Bài tập 30 — Policy explicit deny
+### Exercise 30 — Explicit policy denial
 
-Admission trả `violates PodSecurity restricted: privileged`. Cách xử lý?
+Admission returns `violates PodSecurity restricted: privileged`. How to handle?
 
-**Gợi ý đáp án:** Sửa Pod securityContext/image theo policy hoặc exception được review và scoped. Đây là deny hợp lệ nếu policy áp đúng, không phải lỗi scheduler/CNI.
+**Guided answer:** Fix Pod `securityContext`/image per policy or obtain a reviewed, scoped exception. This is a valid denial if the policy is intentional, not a scheduler/CNI bug.
 
-### Bài tập 31 — Operator RBAC
+### Exercise 31 — Operator RBAC
 
-Operator Pod Ready nhưng reconcile logs báo `cannot create deployments in namespace team-a`. Có cần khởi động lại CSI không?
+Operator Pod is Ready yet reconcile logs report `cannot create deployments in namespace team-a`. Do you need to restart CSI?
 
-**Gợi ý đáp án:** Không. Kiểm tra Role/RoleBinding/ServiceAccount/namespace theo ít quyền nhất và approval; một operator khỏe process vẫn thiếu quyền tạo child object.
+**Guided answer:** No. Inspect Role/RoleBinding/ServiceAccount/namespace under least privilege and approval; a healthy operator process can still lack permission to create child objects.
 
-### Bài tập 32 — Control plane và data plane
+### Exercise 32 — Control plane vs. data plane
 
-Khi API server tạm không reachable, external gateway tiếp tục phục vụ requests của Pods cũ. Điều đó có mâu thuẫn không?
+While the API server is temporarily unreachable, the external gateway keeps serving traffic to existing Pods. Is that contradictory?
 
-**Gợi ý đáp án:** Không. Existing dataplane có thể tiếp tục; API write/scheduler/controllers/HPA/reconciliation có thể bị gián đoạn. Kiểm tra blackbox SLO riêng với kubectl availability.
+**Guided answer:** No. Existing dataplanes can keep running while API writes/scheduler/controllers/HPA/reconciliation pause. Monitor blackbox SLOs separately from `kubectl` availability.
 
-### Bài tập 33 — Node NotReady
+### Exercise 33 — Node NotReady
 
-Node `Ready=Unknown` sau mất kết nối API, nhưng cloud VM power on. Có thể khẳng định node vật lý đã chết?
+Node shows `Ready=Unknown` after losing API connectivity while the cloud VM remains powered on. Can you state the physical node is dead?
 
-**Gợi ý đáp án:** Không. Heartbeats/API path/kubelet lỗi cũng gây Unknown; platform kiểm tra node status/lease/cloud telemetry.
+**Guided answer:** No. Heartbeat/API path/kubelet issues also trigger `Unknown`; platform inspects node status/leases/cloud telemetry.
 
-### Bài tập 34 — Node-local disk pressure
+### Exercise 34 — Node-local disk pressure
 
-Hai teams cùng node bị eviction khi log agent ghi nhiều và disk đầy. Đây chỉ là lỗi hai ứng dụng sao?
+Two teams on the same node get evicted when the log agent writes heavily and fills the disk. Is this purely two separate app bugs?
 
-**Gợi ý đáp án:** Không. Node disk pressure/observability pipeline là shared infrastructure bottleneck; cần kiểm tra logs, ephemeral usage, kubelet eviction policy và quota/rate logging ở nguồn.
+**Guided answer:** No. Node disk pressure / observability pipeline is a shared infrastructure bottleneck; inspect logs, ephemeral usage, kubelet eviction policy, and logging quotas/rates at the source.
 
-### Bài tập 35 — Backend 403
+### Exercise 35 — Backend 403
 
-Ứng dụng đọc cloud bucket trả 403, Kubernetes Pod/SA vẫn Ready và RBAC được phép get ConfigMaps. ClusterRoleBinding cluster-admin có sửa được cloud 403 chắc chắn không?
+App reading a cloud bucket receives 403 while its Kubernetes Pod/SA is Ready and RBAC permits `get ConfigMaps`. Will a `cluster-admin` `ClusterRoleBinding` definitely fix cloud 403?
 
-**Gợi ý đáp án:** Không. Cloud IAM trust/bucket policy/credential riêng; Kubernetes RBAC khác cloud authorization. Sửa đúng identity qua security/cloud owner.
+**Guided answer:** No. Cloud IAM trust/bucket policies/credentials are separate; Kubernetes RBAC differs from cloud authorization. Fix the right identity through security/cloud owners.
 
-### Bài tập 36 — Database connection storm
+### Exercise 36 — Database connection storm
 
-HPA scale app từ 3 lên 12, mỗi Pod DB pool 30, DB max connections 250; sau đó HTTP 503 tăng. Nêu một vấn đề có thể xảy ra.
+HPA scales an app from 3 to 12 Pods, each with a DB pool of 30, against DB `max_connections` 250; HTTP 503s spike. Name one likely issue.
 
-**Gợi ý đáp án:** Trần theo app `12×30=360>250` connections, có thể cạn pool/backend; cần concurrency/pool/HPA budget và database telemetry, không kết luận chắc chỉ từ số cấu hình.
+**Guided answer:** App theoretical cap `12×30=360>250` connections can exhaust pools/backend; inspect concurrency/pool/HPA budgets and DB telemetry rather than concluding solely from config math.
 
-### Bài tập 37 — No Event
+### Exercise 37 — No Events
 
-Pod không còn Events cũ sau 10 ngày. Có thể kết luận sự cố FailedMount trước đó không xảy ra?
+A Pod has no old Events remaining after 10 days. Can you conclude a previous `FailedMount` never happened?
 
-**Gợi ý đáp án:** Không. Kubernetes Events có TTL/aggregation; cần archived events/logs/monitoring/audit phù hợp.
+**Guided answer:** No. Kubernetes Events have TTLs and aggregation; rely on archived events/logs/monitoring/audits.
 
-### Bài tập 38 — Hai sự cố cùng lúc
+### Exercise 38 — Two simultaneous incidents
 
-CNI upgrade làm DNS timeout trên nodepool canary; app release cùng lúc đổi readiness path từ `/ready` sang `/health` sai. Nên chọn một thủ phạm duy nhất không?
+A CNI upgrade causes DNS timeouts on a canary nodepool while an app release simultaneously changes its readiness path from `/ready` to the wrong `/health`. Should you pick a single culprit?
 
-**Gợi ý đáp án:** Không. Có hai chuỗi chứng cứ độc lập; xử lý CNI/node path và app probe config riêng, xác minh mọi SLO.
+**Guided answer:** No. There are two independent evidence chains; fix the CNI/node path and app probe config separately, verifying all SLOs.
 
-### Bài tập 39 — Restart làm mất evidence
+### Exercise 39 — Restarts destroy evidence
 
-Không rõ tại sao Pod restart; một người đề xuất xóa toàn bộ Pods và restart CoreDNS trước khi đọc logs. Rủi ro?
+Unknown why Pods restart; someone suggests deleting all Pods and restarting CoreDNS before reading logs. Risks?
 
-**Gợi ý đáp án:** Mất `--previous` logs/Events, tạo image pull/restart storms, lan outage. Ưu tiên thu thập read-only status/logs/metrics rồi mitigation có owner.
+**Guided answer:** Destroys `--previous` logs/Events, triggers image pull/restart storms, and spreads outages. Collect read-only status/logs/metrics first, then mitigate with owners.
 
-### Bài tập 40 — Tình huống tổng hợp
+### Exercise 40 — Comprehensive scenario
 
-Sau rollout, `payment-api` từ 4 Ready xuống 1. Pod mới `ContainerCreating`, một số `FailedMount` do CSI, một số `ImagePullBackOff` 429 registry; Service endpoints còn 1. Đồng thời gateway trả 503 và HPA desired=8. Hãy phân tích.
+After a rollout, `payment-api` drops from 4 Ready to 1. New Pods sit in `ContainerCreating`, some hit `FailedMount` from CSI, others hit `ImagePullBackOff` 429 from registry; Service endpoints drop to 1. Meanwhile the gateway returns 503 and HPA `desired=8`. Analyze.
 
-**Gợi ý đáp án:** Không quy mọi 503 cho gateway hay application handler; có ít nhất **hai failure modes trước container startup** (CSI mount và registry throttling), giảm số Ready endpoints và HPA desired không tạo capacity. Ghi số Pods theo reason/node/zone, PVC/StorageClass, image digests, registry quota và change timeline; storage/platform/registry owners điều tra song song, app owner xác minh Deployment readiness/rollout surge. Không xóa PVC hoặc tăng HPA vô hạn; phục hồi từng dependency có approval, kiểm tra new Pods Ready và Gateway SLO sau đó.
+**Guided answer:** Do not blame all 503s on the gateway or app handler; there are at least **two pre-startup failure modes** (CSI mount and registry throttling) shrinking Ready endpoints, while high HPA desired adds no capacity. Record Pod counts by reason/node/zone, PVCs/StorageClasses, image digests, registry quotas, and change timeline; storage/platform/registry owners investigate in parallel while app owner checks Deployment readiness/rollout surge. Never delete PVCs or raise HPA infinitely; restore each dependency with approval, then verify new Pods Ready and Gateway SLOs.
 
-## 16. Checklist on-call: kiểm chứng nhánh workload hay hạ tầng
+## 16. On-Call Checklist: Verifying Workload vs. Infrastructure Branch
 
-### 16.1. Trước khi truy cập cluster
+### 16.1. Before accessing the cluster
 
-- [ ] Đã xác nhận cluster/context/environment/namespace chính xác.
-- [ ] Đã ghi incident ID, timestamp UTC và tác động người dùng/SLO.
-- [ ] Đã biết quyền mình có; không yêu cầu cluster-admin cho mọi công việc.
-- [ ] Có danh sách resource owner và on-call của platform/network/storage/DB/security.
-- [ ] Đã chọn bước **đọc trước, thay đổi sau** theo mức an toàn.
-- [ ] Không có lệnh xóa/restart/patch node/CSI/CNI/admission chưa được phê duyệt.
-- [ ] Không đưa Secret values, access token, PII, kubeconfig vào chat/ticket.
+- [ ] Verified exact cluster/context/environment/namespace.
+- [ ] Recorded incident ID, UTC timestamp, and user/SLO impact.
+- [ ] Confirmed current permissions; never demand `cluster-admin` for everything.
+- [ ] Identified resource owners and on-call contacts for platform/network/storage/DB/security.
+- [ ] Chose **read first, mutate later** per safety rules.
+- [ ] No unapproved delete/restart/patch commands against nodes/CSI/CNI/admission.
+- [ ] No Secret values, access tokens, PII, or kubeconfigs pasted into chat/tickets.
 
-### 16.2. Nhận diện bước hỏng của Pod
+### 16.2. Identify Pod failure stage
 
-- [ ] Pod object **có tồn tại** hay controller bị `FailedCreate`?
-- [ ] `PodScheduled` condition và nodeName nói gì?
-- [ ] Events có `FailedScheduling`/quota/admission/taint/PVC topology?
-- [ ] Pod đã tạo sandbox/network/image pull/volume mount chưa?
-- [ ] `ImagePullBackOff` là image typo/auth/registry/network/node disk loại nào?
-- [ ] `FailedMount` đến từ PVC spec/Secret/access mode/CSI/backend?
-- [ ] Container `lastState.terminated.reason/exitCode` nói gì?
-- [ ] Có logs `--previous` được phép trước khi GC/restart không?
-- [ ] Readiness/liveness/startup probes có đúng endpoint/threshold?
-- [ ] Pod `Running` và `Ready` có bị nhầm với “request khỏe” không?
-- [ ] Có khác biệt old/new ReplicaSet trong rollout?
+- [ ] Does the Pod object **exist**, or did the controller hit `FailedCreate`?
+- [ ] What do `PodScheduled` condition and `nodeName` show?
+- [ ] Do Events report `FailedScheduling`/quota/admission/taints/PVC topology?
+- [ ] Has the Pod completed sandbox/network/image pull/volume mount?
+- [ ] Is `ImagePullBackOff` an image typo, auth, registry, network, or node disk issue?
+- [ ] Does `FailedMount` come from PVC spec, Secrets, access mode, CSI, or backend?
+- [ ] What does container `lastState.terminated.reason/exitCode` report?
+- [ ] Are authorized `--previous` logs captured before GC/restarts?
+- [ ] Do readiness/liveness/startup probes target the right endpoint/thresholds?
+- [ ] Is Pod `Running` and `Ready` being confused with "healthy requests"?
+- [ ] Are there differences between old and new ReplicaSets in a rollout?
 
-### 16.3. Kiểm tra Service và network
+### 16.3. Check Service and networking
 
-- [ ] Service selector khớp Pod labels/version?
-- [ ] EndpointSlices có đúng addresses, ports, readiness/serving conditions?
-- [ ] Service port và targetPort/named port chính xác?
-- [ ] Caller có dùng đúng namespace/FQDN/cluster domain?
-- [ ] Có NetworkPolicy egress/ingress hoặc CNI-specific policy mới?
-- [ ] CoreDNS/NodeLocal DNSCache health, upstream DNS và node distribution được đối chiếu?
-- [ ] Biết cluster dùng kube-proxy hay eBPF service dataplane replacement?
-- [ ] Same-source path đến Pod IP, ClusterIP và DNS name có khác nhau không?
-- [ ] Có khác biệt cùng node vs khác node, cùng zone vs khác zone?
-- [ ] Có metric MTU/conntrack/NAT/NIC drops nếu lỗi theo tải/size?
-- [ ] Không chạy packet flood hoặc bypass policy production để test.
+- [ ] Does Service selector match Pod labels/version?
+- [ ] Do EndpointSlices hold the right addresses, ports, and ready/serving conditions?
+- [ ] Are Service port and `targetPort`/named port accurate?
+- [ ] Does the caller use the right namespace/FQDN/cluster domain?
+- [ ] Are there new egress/ingress NetworkPolicies or CNI-specific policies?
+- [ ] Were CoreDNS/NodeLocal DNSCache health, upstream DNS, and node distribution compared?
+- [ ] Do you know whether the cluster uses `kube-proxy` or an eBPF service dataplane replacement?
+- [ ] Do same-source paths to Pod IP, ClusterIP, and DNS name behave differently?
+- [ ] Is there a difference between same-node vs. cross-node, or same-zone vs. cross-zone?
+- [ ] Are MTU/conntrack/NAT/NIC drop metrics checked if failures correlate with load/size?
+- [ ] No packet floods or production policy bypasses used for testing.
 
-### 16.4. Kiểm tra gateway và external dependencies
+### 16.4. Check gateway and external dependencies
 
-- [ ] Phân biệt response do gateway tạo hay app/backend tạo.
-- [ ] Ingress class/Gateway API/controller/route thực đang sử dụng được xác minh.
-- [ ] Host/path/TLS SNI/backend refs/Service port đã kiểm tra.
-- [ ] External DNS/LB/WAF/firewall/health check có thay đổi?
-- [ ] Mesh sidecar/ambient mTLS/cert/policy có tồn tại không?
-- [ ] Database/queue/cache/external API latency, errors, quotas được kiểm tra?
-- [ ] Cloud IAM/Workload Identity khác Kubernetes RBAC đã được phân biệt?
-- [ ] Không tắt TLS verification, mesh auth hoặc egress controls để “làm request qua”.
-- [ ] Không dùng credential thật hoặc ghi dữ liệu thật vào backend để test.
+- [ ] Distinguished gateway-generated responses from app/backend responses.
+- [ ] Verified actual Ingress class/Gateway API/controller/routes in use.
+- [ ] Verified host/path/TLS SNI/backend refs/Service ports.
+- [ ] Checked for external DNS/LB/WAF/firewall/health check changes.
+- [ ] Checked whether mesh sidecar/ambient mTLS/certs/policies are present.
+- [ ] Checked database/queue/cache/external API latency, errors, and quotas.
+- [ ] Separated Cloud IAM/Workload Identity from Kubernetes RBAC.
+- [ ] Never disabled TLS verification, mesh auth, or egress controls just to "make requests pass".
+- [ ] Never used real credentials or wrote real data to backends for testing.
 
-### 16.5. Kiểm tra node và add-ons
+### 16.5. Check nodes and add-ons
 
-- [ ] Có nhóm Pods hỏng cùng node/nodepool/zone không?
-- [ ] Node Ready/pressure/allocatable và kubelet/runtime evidence có phù hợp?
-- [ ] CNI DaemonSet/IPAM/Pod sandbox errors có xảy ra với Pods mới?
-- [ ] CoreDNS/NodeLocal DNSCache có bị node-specific outage?
-- [ ] CSI provision/attach/mount đã phân biệt với PVC spec và backend IOPS?
-- [ ] Registry pull failures có phân theo image/node/credential không?
-- [ ] Admission webhook lỗi timeout/TLS khác explicit policy deny?
-- [ ] metrics-server/HPA data availability khác app serving health?
-- [ ] Control plane/API request errors khác existing dataplane traffic?
-- [ ] APF/controller request storm có bằng chứng trước khi đổi priority?
-- [ ] Mọi điều tra cluster-scoped do owner được cấp quyền thực hiện.
+- [ ] Are failing Pods clustered on a specific node/nodepool/zone?
+- [ ] Do Node Ready/pressure/allocatable and kubelet/runtime evidence align?
+- [ ] Do CNI DaemonSet/IPAM/Pod sandbox errors affect newly created Pods?
+- [ ] Is CoreDNS/NodeLocal DNSCache experiencing a node-specific outage?
+- [ ] Have CSI provision/attach/mount issues been separated from PVC specs and backend IOPS?
+- [ ] Are registry pull failures grouped by image/node/credential?
+- [ ] Have admission webhook timeout/TLS failures been separated from explicit policy denials?
+- [ ] Has `metrics-server`/HPA data availability been separated from app serving health?
+- [ ] Have control plane/API request errors been separated from existing dataplane traffic?
+- [ ] Is there evidence of APF/controller request storms before altering priorities?
+- [ ] All cluster-scoped investigations performed by authorized owners.
 
-### 16.6. Phân biệt và xác minh nguyên nhân
+### 16.6. Distinguish and verify root cause
 
-- [ ] Có ít nhất một **giả thuyết thay thế** cho nguyên nhân ban đầu?
-- [ ] Phạm vi ảnh hưởng đã xác định bằng namespaces/nodes/zones/dependencies?
-- [ ] Có healthy control đúng thời điểm/đường đi để so sánh?
-- [ ] Các thay đổi app/infra/security/external được lập timeline?
-- [ ] Một log/Event đơn lẻ chưa bị nâng thành bằng chứng nhân quả tuyệt đối?
-- [ ] Biết rõ điểm tạo lỗi đầu tiên: API, scheduler, kubelet, readiness, gateway, backend?
-- [ ] Có thể có **hai lỗi đồng thời**, đã tách các nhánh chưa?
-- [ ] Bằng chứng thiếu được ghi và chuyển đúng owner, không tự nâng quyền.
-- [ ] Root cause, contributing factors và customer impact được ghi riêng.
+- [ ] Documented at least one **alternative hypothesis** to the initial guess?
+- [ ] Confirmed blast radius across namespaces/nodes/zones/dependencies?
+- [ ] Established a healthy control matching time/path for comparison?
+- [ ] Built a timeline across app/infra/security/external changes?
+- [ ] Avoided elevating a single log/Event into absolute causal proof?
+- [ ] Pinpointed first point of failure: API, scheduler, kubelet, readiness, gateway, or backend?
+- [ ] Checked for **two concurrent failures** and separated branches?
+- [ ] Logged missing evidence and escalated to the right owner rather than escalating privileges?
+- [ ] Separated root causes, contributing factors, and customer impact?
 
-### 16.7. Trước khi thực hiện mitigation/rollback
+### 16.7. Before executing mitigation/rollback
 
-- [ ] Đã xác nhận action tác động ở scope nhỏ nhất cần thiết.
-- [ ] Có người phê duyệt/change ticket/incident commander theo quy trình.
-- [ ] Đã lưu logs, status, Events, metrics cần thiết trước restart.
-- [ ] Có rollback target và điều kiện dừng nếu tác động xấu.
-- [ ] Không xóa PVC/PV/Secret hoặc cluster-level resource để thử nếu rủi ro dữ liệu.
-- [ ] Không đổi webhook failurePolicy thành Ignore chỉ để bypass security.
-- [ ] Không tắt NetworkPolicy/mTLS/TLS verification toàn cluster.
-- [ ] Không tăng ResourceQuota/HPA/nodes vô hạn khi backend vẫn nghẽn.
-- [ ] Biện pháp có người theo dõi SLO và các tenants khác.
-- [ ] Chỉnh source-of-truth GitOps, không chỉ patch tay rồi để drift.
+- [ ] Confirmed action impacts the smallest necessary scope.
+- [ ] Obtained approver/change ticket/incident commander sign-off per process.
+- [ ] Saved necessary logs, status, Events, and metrics prior to restarts.
+- [ ] Defined rollback target and abort criteria if impact worsens.
+- [ ] Avoided deleting PVCs/PVs/Secrets or cluster-level resources when data risk exists.
+- [ ] Avoided switching webhook `failurePolicy` to `Ignore` just to bypass security.
+- [ ] Avoided disabling NetworkPolicies/mTLS/TLS verification cluster-wide.
+- [ ] Avoided raising ResourceQuotas/HPA/nodes infinitely while backends remain saturated.
+- [ ] Assigned someone to watch SLOs and other tenants during mitigation.
+- [ ] Updated GitOps source-of-truth rather than leaving manual live patches to drift.
 
-### 16.8. Sau khi phục hồi
+### 16.8. After recovery
 
-- [ ] New Pods được tạo/schedule/start/Ready bình thường.
-- [ ] Deployment/StatefulSet/DaemonSet/Job desired state hội tụ đúng.
-- [ ] Service EndpointSlices đúng và request qua caller path thực thành công.
-- [ ] Gateway/TLS/external DNS/network/backend SLO đã hồi phục.
-- [ ] Không còn admission/quota/scheduling/CSI/CNI errors bất thường.
-- [ ] HPA/metrics-server và platform add-ons cần thiết phục hồi theo scope.
-- [ ] Không che mất cảnh báo bằng cách disable probes hoặc tắt logging.
-- [ ] Đã kiểm tra side effects trên tenants khác/nodes/zones khác.
-- [ ] Rollback/change đã được reconcile trong GitOps.
-- [ ] Timeline, root cause, phản chứng, chủ sở hữu và preventive actions được ghi.
+- [ ] New Pods create/schedule/start/Ready normally.
+- [ ] Deployment/StatefulSet/DaemonSet/Job desired state converged cleanly.
+- [ ] Service EndpointSlices are accurate and live requests over real caller paths succeed.
+- [ ] Gateway/TLS/external DNS/network/backend SLOs recovered.
+- [ ] No abnormal admission/quota/scheduling/CSI/CNI errors remain.
+- [ ] HPA/`metrics-server` and required platform add-ons recovered per scope.
+- [ ] Alerts are not masked by disabling probes or logging.
+- [ ] Checked for side effects on other tenants/nodes/zones.
+- [ ] Rollback/change reconciled cleanly in GitOps.
+- [ ] Timeline, root causes, counterevidence, owners, and preventive actions documented.
 
-## 17. Tổng kết: chẩn đoán theo đường phụ thuộc, không theo nhãn lỗi
+## 17. Summary: Diagnose Along Dependency Paths, Not Error Labels
 
-### 17.1. Bảng quyết định nhanh
+### 17.1. Quick decision table
 
-| Triệu chứng đầu tiên | Lớp cần tìm bằng chứng | Một sai lầm hay gặp |
+| First Symptom | Layer to Gather Evidence | Common Mistake |
 | --- | --- | --- |
-| Controller không tạo được Pod | Admission/RBAC/ResourceQuota/webhook | Đi tìm scheduler issue khi Pod chưa tồn tại |
-| Pod tồn tại, chưa bind Node | Requests/affinity/taints/PVC topology/capacity | Xóa Pod liên tục thay vì đọc FailedScheduling |
-| Pod bind Node, chưa start | Image pull, CNI sandbox, CSI mount, runtime | Đổ cho application HTTP code |
-| Container restart | Exit code, previous logs, OOM, probes, dependencies | Gọi CrashLoopBackOff là root cause |
-| Container Running/NotReady | Readiness path/port, dependency, mesh | Xem Running là sẵn sàng |
-| Pod Ready, Service no endpoints | Selector/EndpointSlices/ports/conditions | Quy CNI outage ngay |
-| DNS lookup fail | FQDN, CoreDNS, NodeLocal, egress policy | CoreDNS Ready nên kết luận DNS tốt |
-| ClusterIP fail, Pod IP OK | Service dataplane, EndpointSlices, policy | Khẳng định kube-proxy chết ở cluster eBPF |
-| Chỉ public endpoint fail | External DNS/LB/Ingress/Gateway/TLS | Restart toàn bộ app Pods |
-| PVC Pending/FailedMount | Claim, StorageClass, CSI/backend, topology | Xóa PV/PVC thử |
-| HPA unknown | Metrics API/adapters, requests/permissions | Xem app chắc chắn down |
-| Nhiều teams cùng dependency chậm | DB/registry/network/storage/observability | Gán lỗi cho mọi app độc lập |
-| API server read khỏe, create timeout | Admission webhook/quota/API writes | Kết luận control plane hoàn toàn down |
+| Controller fails to create Pods | Admission/RBAC/ResourceQuota/webhooks | Hunting scheduler bugs when no Pod exists |
+| Pod exists, not bound to Node | Requests/affinity/taints/PVC topology/capacity | Repeatedly deleting Pods instead of reading `FailedScheduling` |
+| Pod bound to Node, hasn't started | Image pull, CNI sandbox, CSI mount, runtime | Blaming application HTTP code |
+| Container restarts | Exit code, previous logs, OOM, probes, dependencies | Calling `CrashLoopBackOff` a root cause |
+| Container Running/NotReady | Readiness path/port, dependencies, mesh | Treating `Running` as ready |
+| Pod Ready, Service has no endpoints | Selector/EndpointSlices/ports/conditions | Immediately claiming a CNI outage |
+| DNS lookup fails | FQDN, CoreDNS, NodeLocal, egress policy | Assuming Ready CoreDNS means healthy DNS |
+| ClusterIP fails, Pod IP OK | Service dataplane, EndpointSlices, policy | Claiming `kube-proxy` died on an eBPF cluster |
+| Only public endpoint fails | External DNS/LB/Ingress/Gateway/TLS | Restarting all app Pods |
+| PVC Pending/FailedMount | Claim, StorageClass, CSI/backend, topology | Deleting PV/PVC to "retry" |
+| HPA `unknown` | Metrics API/adapters, requests/permissions | Assuming the app is down |
+| Multiple teams hit slow dependency | DB/registry/network/storage/observability | Blaming every app independently |
+| API server reads healthy, create times out | Admission webhooks/quotas/API writes | Concluding the entire control plane is down |
 
-### 17.2. Công thức vận hành bốn bước
+### 17.2. Four-step operational formula
 
 ~~~text
-1. Xác định TÁC ĐỘNG
-   - người dùng/SLO, namespace/service, khi nào, ở đâu
+1. Identify IMPACT
+   - users/SLOs, namespace/service, when, where
 
-2. Tìm ĐIỂM THẤT BẠI ĐẦU TIÊN
+2. Find FIRST FAILURE POINT
    - admission → scheduler → runtime → probes → Service
    → DNS/CNI/Gateway → backend
 
-3. Thu BẰNG CHỨNG VÀ PHẢN CHỨNG
+3. Gather EVIDENCE AND COUNTEREVIDENCE
    - Events, conditions, logs/traces/metrics, healthy controls
-   - timeline của code/config/add-on/cloud changes
+   - timeline of code/config/add-on/cloud changes
 
-4. SỬA HẸP VÀ XÁC MINH
-   - đúng owner, approval, GitOps, rollback
-   - Pod lifecycle lẫn request SLO, không làm hại tenants khác
+4. NARROW FIX AND VERIFY
+   - right owner, approval, GitOps, rollback
+   - both Pod lifecycle and request SLOs, harming no other tenants
 ~~~
 
-### 17.3. Vòng lặp trạng thái mong muốn và quan sát thực tế
+### 17.3. Desired-state and actual-observation loop
 
 ~~~mermaid
 flowchart TD
@@ -2065,23 +2065,12 @@ flowchart TD
     FIX --> GIT
 ~~~
 
-**Desired state** nói Kubernetes đang cố đạt điều gì; **actual state** nói các controllers, nodes và workloads đã đạt đến đâu; **observability** nói người dùng thật có nhận được dịch vụ đúng chất lượng không. Một rollout chỉ “Available=True” nhưng DB/Ingress bị lỗi vẫn chưa phải phục hồi hoàn chỉnh.
+**Desired state** describes what Kubernetes tries to achieve; **actual state** shows how far controllers, nodes, and workloads have converged; **observability** tells whether real users receive expected service quality. A rollout showing `Available=True` while the DB or Ingress fails is not yet a complete recovery.
 
-### 17.4. Kết luận
+### 17.4. Conclusion
 
-Phân biệt lỗi workload với lỗi add-on hoặc dịch vụ hạ tầng bên dưới đòi hỏi hiểu **các lớp Kubernetes phối hợp như thế nào**, thay vì ghi nhớ một bảng “status → nguyên nhân”. ResourceQuota và admission có thể ngăn Pod ra đời; scheduler và node constraints ảnh hưởng Pod placement; kubelet/CRI/CNI/CSI quyết định sandbox, image và volume; process/probes quyết định container startup/Ready; Service/EndpointSlice, DNS, network dataplane và gateway quyết định request có tới ứng dụng hay không; database, registry, cloud IAM, storage hoặc service mesh có thể làm request thất bại ngay cả khi Pods Ready.
+Distinguishing workload failures from underlying add-on or infrastructure failures requires understanding **how Kubernetes layers collaborate**, rather than memorizing a "status → cause" table. ResourceQuotas and admission can stop Pods before creation; schedulers and node constraints govern Pod placement; kubelet/CRI/CNI/CSI handle sandboxes, images, and volumes; processes/probes decide container startup/readiness; Service/EndpointSlices, DNS, network dataplanes, and gateways decide whether requests reach the app; and databases, registries, cloud IAM, storage, or service meshes can fail requests even when Pods are Ready.
 
-Triệu chứng như `Pending`, `CrashLoopBackOff`, `ImagePullBackOff`, `FailedMount` hoặc HTTP 503 phải được giải thích bằng **bằng chứng ở điểm thất bại đầu tiên** và một đối chứng lành phù hợp. Có thể đồng thời có lỗi app lẫn lỗi CNI/CSI/DB; một sự cố hạ tầng có thể do thay đổi workload khuếch đại. **Phạm vi ảnh hưởng và thời điểm thay đổi chỉ là gợi ý, không phải bằng chứng nhân quả tự thân**.
+Symptoms such as `Pending`, `CrashLoopBackOff`, `ImagePullBackOff`, `FailedMount`, or HTTP 503 must be explained through **evidence at the first failure point** paired with an appropriate healthy control. App errors and CNI/CSI/DB errors can happen simultaneously; an infrastructure glitch can be amplified by a workload change. **Blast radius and change timestamps are clues only—never standalone proof of causation.**
 
-Trong thực hành vận hành Kubernetes, hãy ưu tiên đọc trước thay đổi, giữ nguyên evidence, thực hiện phép thử ít rủi ro, bảo vệ RBAC/Secret/NetworkPolicy/PVC, chuyển vấn đề cho owner đúng tầng, và xác minh phục hồi bằng cả **Pod desired-state convergence lẫn SLO thực tế qua request path**. Đó là cách khắc phục sự cố chính xác, nhanh, có thể kiểm chứng mà không làm hạ tầng dùng chung kém an toàn hơn.
-
-
-
-
-
-
-
-
-
-
-
+In Kubernetes operations, always read before mutating, preserve evidence, run low-risk checks, safeguard RBAC/Secrets/NetworkPolicies/PVCs, route issues to the owner at the right layer, and verify recovery via both **Pod desired-state convergence and live request-path SLOs**. That is how to troubleshoot accurately, swiftly, and verifiably without making shared infrastructure less safe.

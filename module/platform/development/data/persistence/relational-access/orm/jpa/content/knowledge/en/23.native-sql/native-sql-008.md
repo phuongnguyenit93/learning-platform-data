@@ -1,10 +1,10 @@
-# Phân biệt ánh xạ entity được quản lý và dữ liệu kết quả độc lập
+# Distinguishing Managed Entity Mapping from Standalone Result Data
 
-## 1. Vì sao cùng một câu SQL có thể tạo ra hai loại kết quả khác nhau?
+## 1. Why Can the Same SQL Statement Produce Two Different Kinds of Results?
 
-Trong Jakarta Persistence (JPA), **Native SQL** cho phép thực thi câu SQL viết theo bảng, cột và cú pháp của hệ quản trị cơ sở dữ liệu. Tuy nhiên, **việc viết SQL là một chuyện; JPA diễn giải kết quả SQL thành loại object nào lại là chuyện khác**.
+In Jakarta Persistence (JPA), **Native SQL** lets you execute SQL written using database tables, columns, and dialect syntax. However, **writing the SQL is one thing; what kind of Java objects JPA interprets the SQL results as is another**.
 
-Xem hai lời gọi:
+Compare two calls:
 
 ```java
 Query mappedQuery = em.createNativeQuery(
@@ -17,12 +17,12 @@ Query rawQuery = em.createNativeQuery(
 );
 ```
 
-Cả hai đều đọc từ bảng `products`, nhưng kết quả có ý nghĩa khác biệt:
+Both read from the `products` table, yet their results carry different semantics:
 
-- Với `Product.class`, JPA được yêu cầu **ánh xạ một hàng SQL thành entity `Product`**. Entity được trả về thuộc **persistence context** và có thể được quản lý (*managed*).
-- Không khai báo ánh xạ entity, câu thứ hai thường trả **giá trị scalar** hoặc **`Object[]`** cho mỗi hàng. Chúng chỉ là dữ liệu độc lập, không trở thành một `Product` đang được JPA theo dõi.
+- With `Product.class`, JPA is instructed to **map each SQL row into a `Product` entity**. The returned entity belongs to the **persistence context** and can be *managed*.
+- Without an entity mapping declaration, the second query typically returns **scalar values** or **`Object[]`** per row. Those are merely standalone data, not a `Product` tracked by JPA.
 
-Sự khác biệt rất lớn trong ứng dụng:
+This distinction has major consequences in an application:
 
 ```text
                        SQL result set
@@ -30,26 +30,26 @@ Sự khác biệt rất lớn trong ứng dụng:
                +-------------+--------------+
                |                            |
                v                            v
-     Có khai báo Entity mapping?      Scalar / DTO projection?
+     Entity mapping declared?        Scalar / DTO projection?
                |                            |
                v                            v
-         Managed entity                 Dữ liệu độc lập
-         trong persistence context      String / Number / Object[]
+         Managed entity                 Standalone data
+         in persistence context         String / Number / Object[]
                |                        record / DTO
                v                            |
       dirty checking, identity map          v
-      lifecycle, flush/refresh          Không có entity lifecycle
+      lifecycle, flush/refresh          No entity lifecycle
 ```
 
-Một câu `SELECT` có thể trả nhiều cột, nhưng **không có nghĩa JPA tự biết đó là một entity**. Ngược lại, kết quả native SQL đã được ánh xạ thành entity **không phải một DTO vô trạng thái chỉ vì xuất phát từ SQL tự viết**.
+A `SELECT` query may return multiple columns, but **that does not mean JPA automatically treats it as an entity**. Conversely, a native SQL result mapped as an entity **is not a stateless DTO just because it came from hand-written SQL**.
 
-Bài này giải thích cách quyết định và nhận biết hai loại kết quả, cách dùng `createNativeQuery` và `@SqlResultSetMapping`, các hệ quả về persistence context, dirty checking, dữ liệu stale, transaction và cách thiết kế lớp đọc dữ liệu.
+This lesson explains how to choose between and distinguish the two result forms, how to use `createNativeQuery` and `@SqlResultSetMapping`, the implications for the persistence context, dirty checking, stale data, transactions, and how to design the data-reading layer.
 
-## 2. Nền tảng: managed entity và dữ liệu kết quả độc lập
+## 2. Fundamentals: Managed Entities vs. Standalone Result Data
 
-### 2.1. Managed entity là gì?
+### 2.1. What Is a Managed Entity?
 
-Một entity đang **managed** khi **chính instance Java đó** được một persistence context của `EntityManager` theo dõi.
+An entity is **managed** when **that exact Java instance** is tracked by an `EntityManager`'s persistence context.
 
 ```java
 Product product = em.find(Product.class, 10L);
@@ -59,19 +59,19 @@ if (product != null) {
 }
 ```
 
-Khi entity managed, provider JPA thường có trách nhiệm:
+When an entity is managed, the JPA provider is generally responsible for:
 
-- Duy trì **identity map**: cùng entity identity trong cùng context tương ứng với một managed instance.
-- Theo dõi trạng thái thay đổi (*dirty checking*) theo cơ chế của provider.
-- Đồng bộ những thay đổi hợp lệ với database khi `flush` hoặc commit trong transaction phù hợp.
-- Hỗ trợ các thao tác vòng đời như `refresh`, `detach`, `remove`.
-- Áp dụng optimistic locking khi mapping có `@Version` và thao tác cần thiết.
+- Maintaining an **identity map**: the same entity identity within the same context resolves to the same managed instance.
+- Tracking state changes (*dirty checking*) according to the provider's mechanism.
+- Synchronizing valid changes to the database upon `flush` or commit within an active transaction.
+- Supporting lifecycle operations such as `refresh`, `detach`, and `remove`.
+- Applying optimistic locking when the mapping includes `@Version` and the operation requires it.
 
-Managed **không** đồng nghĩa database vừa được truy vấn ở lần truy cập cuối, cũng **không** đồng nghĩa dữ liệu đã commit.
+Being managed does **not** mean the database was queried on the latest access, nor does it mean the data is committed.
 
-### 2.2. Dữ liệu kết quả độc lập là gì?
+### 2.2. What Is Standalone Result Data?
 
-Kết quả độc lập có thể là:
+Standalone results can take forms such as:
 
 ```java
 String sku = "KB-001";
@@ -82,29 +82,29 @@ ProductSummary summary = new ProductSummary(
 );
 ```
 
-Trong bốn ví dụ này, các giá trị **không phải managed entity `Product`**. Chúng có thể được tạo từ câu SQL nhưng JPA không tự đăng ký chúng trong identity map, không dirty-check chúng và không ghi những thay đổi trên DTO trở lại bảng.
+In these four examples, the values are **not managed `Product` entities**. They may originate from an SQL query, yet JPA does not register them in the identity map, does not dirty-check them, and does not write DTO modifications back to the table.
 
-Một `record` hay một DTO chứa `id`, `sku` và `name` đầy đủ **vẫn là DTO**. Tên field giống entity không biến nó thành entity.
+A `record` or DTO holding `id`, `sku`, and `name` **is still a DTO**. Having field names identical to an entity does not make it an entity.
 
-### 2.3. Phân biệt bằng bảng
+### 2.3. Comparison Table
 
-| Tiêu chí | Entity được ánh xạ và managed | Scalar/DTO độc lập |
+| Criterion | Mapped and Managed Entity | Standalone Scalar/DTO |
 |---|---|---|
-| Ví dụ | `Product` từ native query có `Product.class` | `String`, `Number`, `Object[]`, `ProductSummary` |
-| Có trong persistence context? | Có, nếu query được thực thi hợp lệ trong context đó | Không, trừ khi bên trong cấu trúc kết quả có chứa riêng một managed entity |
-| `em.contains(value)` | Có thể trả `true` với entity managed | Không áp dụng cho DTO/scalar; không dùng để kiểm tra |
-| Dirty checking | Có cho field được quản lý | Không |
-| Thay đổi field rồi commit | Có thể tạo UPDATE khi đúng transaction | Không tự tạo UPDATE |
-| Identity map | Cùng khóa/entity trong context nhận cùng instance | Mỗi lần truy vấn có thể tạo object mới, không có identity guarantee |
-| `refresh` | Dùng được với managed entity hợp lệ | Không dùng cho DTO/scalar |
-| Phù hợp | Cần thao tác domain/lifecycle trên entity | Báo cáo, dashboard, xuất dữ liệu, API read model |
-| Mức phụ thuộc mapping | Cần đủ dữ liệu để tái tạo entity đúng mapping | Chỉ cần những cột/biểu thức đầu ra |
+| Examples | `Product` from a native query with `Product.class` | `String`, `Number`, `Object[]`, `ProductSummary` |
+| Present in persistence context? | Yes, when the query runs validly within that context | No, unless the result structure separately contains a managed entity |
+| `em.contains(value)` | Can return `true` for a managed entity | Not applicable to DTO/scalar; do not use for checking |
+| Dirty checking | Yes, for managed fields | No |
+| Modifying fields then committing | Can emit an UPDATE inside a valid transaction | Does not emit an UPDATE automatically |
+| Identity map | Same key/entity in context receives the same instance | Each query may instantiate new objects; no identity guarantee |
+| `refresh` | Works on valid managed entities | Not usable on DTO/scalar |
+| Best suited for | Domain/lifecycle operations on entities | Reports, dashboards, data exports, API read models |
+| Mapping coupling | Requires enough columns to reconstruct the mapped entity | Needs only the output columns/expressions |
 
-**Điểm mấu chốt:** cách JPA **ánh xạ result set** mới quyết định vòng đời của kết quả, không phải việc câu SQL có chữ `SELECT` hay trả tên cột giống entity.
+**Key takeaway:** It is how JPA **maps the result set** that governs the lifecycle of the result, not whether the SQL starts with `SELECT` or returns column names matching an entity.
 
-## 3. Entity mẫu và schema dùng trong bài
+## 3. Sample Entity and Schema Used in This Lesson
 
-### 3.1. Entity `Product`
+### 3.1. `Product` Entity
 
 ```java
 package com.example.catalog.domain;
@@ -173,29 +173,29 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.name = newName;
     }
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
         this.unitPrice = newPrice;
     }
 }
 ```
 
-Entity có:
+The entity includes:
 
-- Khóa chính `id`.
-- Các thuộc tính được ánh xạ tới tên cột SQL.
-- `@Version` để JPA thực hiện optimistic locking.
-- Constructor không tham số cho JPA.
-- Hai thao tác domain `rename` và `changePrice`.
+- Primary key `id`.
+- Properties mapped to SQL column names.
+- `@Version` for JPA optimistic locking.
+- A no-argument constructor for JPA.
+- Two domain operations: `rename` and `changePrice`.
 
-### 3.2. Schema PostgreSQL minh họa
+### 3.2. Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE products (
@@ -217,21 +217,21 @@ CREATE INDEX ix_order_lines_product_id
     ON order_lines(product_id);
 ```
 
-Bảng `order_lines` phục vụ ví dụ báo cáo số lần sản phẩm xuất hiện trong đơn hàng. Ở bài này, không cần khai báo một entity `OrderLine` để thực thi câu native SQL đọc trực tiếp bảng `order_lines`.
+The `order_lines` table supports examples reporting how many times a product appears in orders. In this lesson, there is no need to declare an `OrderLine` entity to execute native SQL reading directly from `order_lines`.
 
-Dữ liệu giả định:
+Sample data:
 
 | ID | SKU | product_name | unit_price | row_version |
 |---:|---|---|---:|---:|
-| 10 | KB-001 | Bàn phím cơ | 890000.00 | 2 |
-| 11 | MS-002 | Chuột không dây | 390000.00 | 0 |
+| 10 | KB-001 | Mechanical Keyboard | 890000.00 | 2 |
+| 11 | MS-002 | Wireless Mouse | 390000.00 | 0 |
 | 12 | USB-003 | USB 64GB | 160000.00 | 4 |
 
-Vì `unitPrice` là `BigDecimal`, phép so sánh tiền tệ trong Java nên dùng `compareTo` hoặc quy tắc chuẩn hóa scale phù hợp, không suy ra `BigDecimal.equals` luôn cho true khi scale khác nhau.
+Because `unitPrice` is a `BigDecimal`, monetary comparisons in Java should use `compareTo` or consistent scale normalization rules, rather than assuming `BigDecimal.equals` returns true across different scales.
 
-## 4. Native SQL khác JPQL ở đâu?
+## 4. Where Does Native SQL Differ from JPQL?
 
-### 4.1. Câu JPQL
+### 4.1. JPQL Query
 
 ```jpql
 SELECT p
@@ -239,9 +239,9 @@ FROM Product p
 WHERE p.id = :id
 ```
 
-Đây là truy vấn **entity `Product`**, viết theo tên entity và thuộc tính Java. Provider thường trả một managed entity.
+This queries the **`Product` entity**, written in terms of entity names and Java properties. The provider normally returns a managed entity.
 
-### 4.2. Câu Native SQL ánh xạ entity
+### 4.2. Entity-Mapped Native SQL Query
 
 ```java
 Query query = em.createNativeQuery(
@@ -250,9 +250,9 @@ Query query = em.createNativeQuery(
 );
 ```
 
-Câu SQL dùng **tên bảng `products`** và cột **`id`**. Đối số `Product.class` yêu cầu JPA ánh xạ kết quả thành `Product`.
+The SQL uses **table name `products`** and column **`id`**. The `Product.class` argument asks JPA to map the result into `Product`.
 
-### 4.3. Câu Native SQL chỉ lấy các cột
+### 4.3. Column-Only Native SQL Query
 
 ```java
 Query query = em.createNativeQuery(
@@ -261,11 +261,11 @@ Query query = em.createNativeQuery(
 );
 ```
 
-Không có entity result mapping; các cột được trả như giá trị độc lập. Chúng **không được tự lắp lại thành managed `Product`**.
+There is no entity result mapping; the columns are returned as standalone values. They are **not automatically assembled into a managed `Product`**.
 
-### 4.4. Cách dùng `Query`
+### 4.4. Using `Query`
 
-API JPA chuẩn:
+Standard JPA API:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -281,11 +281,11 @@ nativeQuery.setParameter(1, 10L);
 Product product = (Product) nativeQuery.getSingleResult();
 ```
 
-Cần lưu ý `createNativeQuery(...)` có các overload trả về `Query`, nên cast kết quả phù hợp với mapping. Không tự giả định mọi phương thức native query trả `TypedQuery<Product>` giống `em.createQuery(jpql, Product.class)`.
+Note that `createNativeQuery(...)` overloads return `Query`, so cast the result according to the mapping. Do not assume all native query methods return `TypedQuery<Product>` like `em.createQuery(jpql, Product.class)`.
 
-## 5. Cách 1: `createNativeQuery(sql, Product.class)` trả managed entity
+## 5. Approach 1: `createNativeQuery(sql, Product.class)` Returns a Managed Entity
 
-### 5.1. Ví dụ tải Product
+### 5.1. Example Loading Product
 
 ```java
 Query query = em.createNativeQuery(
@@ -302,7 +302,7 @@ System.out.println(product.getUnitPrice()); // 890000.00
 System.out.println(em.contains(product));   // true
 ```
 
-Ví dụ này dùng named parameter trong native query như khả năng thường được các provider hỗ trợ. **Để đảm bảo portability theo JPA đối với native SQL, ưu tiên positional parameter** nếu không muốn phụ thuộc cách provider xử lý named native parameters:
+This example uses a named parameter in a native query, a capability often supported by providers. **To ensure portability under JPA for native SQL, prefer positional parameters** if you want to avoid relying on how a provider handles named native parameters:
 
 ```java
 Query query = em.createNativeQuery(
@@ -312,23 +312,23 @@ Query query = em.createNativeQuery(
 query.setParameter(1, 10L);
 ```
 
-Khi không tìm thấy bản ghi, `getSingleResult()` có thể ném `NoResultException`; nếu query bất ngờ có nhiều kết quả, có thể ném `NonUniqueResultException`. Đối với khóa chính đơn, kết quả thường là 0 hoặc 1 hàng nếu dữ liệu hợp lệ.
+When no record is found, `getSingleResult()` can throw `NoResultException`; if the query unexpectedly returns multiple rows, it can throw `NonUniqueResultException`. For a single primary key, the result is normally 0 or 1 row when data is valid.
 
-### 5.2. Vì sao entity trả về managed?
+### 5.2. Why Is the Returned Entity Managed?
 
-Vì truy vấn đã yêu cầu ánh xạ tới **loại entity được JPA biết**. Provider dùng metadata của `Product`:
+Because the query explicitly requested mapping to **an entity type known to JPA**. The provider applies `Product` metadata:
 
-- `@Entity`/`@Table` xác định loại và bảng.
-- `@Id` xác định persistent identity.
-- `@Column` xác định trường tương ứng các cột.
-- `@Version` xác định version dùng cho optimistic locking.
-- Các association, inheritance và converter liên quan cũng thuộc mapping entity.
+- `@Entity`/`@Table` identifies the type and table.
+- `@Id` identifies persistent identity.
+- `@Column` maps fields to columns.
+- `@Version` identifies the version field for optimistic locking.
+- Associations, inheritance, and converters also belong to the entity mapping.
 
-Kết quả được hòa vào persistence context hiện tại. Nếu trong context đã có Product ID 10, provider phải duy trì tính nhất quán về entity identity, thay vì tự tạo thêm một managed object khác cho cùng persistent identity.
+The result is integrated into the current persistence context. If `Product` ID 10 is already present in that context, the provider must maintain entity identity consistency rather than creating a second managed object for the same persistent identity.
 
-### 5.3. Native entity vẫn được dirty checking
+### 5.3. Native Entities Still Receive Dirty Checking
 
-Giả sử đang chạy một transaction `RESOURCE_LOCAL` hợp lệ:
+Suppose a valid `RESOURCE_LOCAL` transaction is active:
 
 ```java
 em.getTransaction().begin();
@@ -341,9 +341,9 @@ try {
         .setParameter(1, 10L)
         .getSingleResult();
 
-    product.rename("Bàn phím cơ phiên bản mới");
+    product.rename("Mechanical Keyboard New Edition");
 
-    // Không cần em.merge(product) vì product đã managed.
+    // No need for em.merge(product) because product is already managed.
     em.flush();
 
     em.getTransaction().commit();
@@ -355,11 +355,11 @@ try {
 }
 ```
 
-Thay đổi trên `product` có thể dẫn tới SQL `UPDATE` do dirty checking tại flush/commit.
+Modifying `product` can generate an SQL `UPDATE` through dirty checking on flush/commit.
 
-**Đây là khác biệt quan trọng nhất với DTO:** `Product` từ native entity mapping có vòng đời JPA như entity tải bằng `find` hoặc JPQL entity query. Nó không phải một “bản chụp chỉ đọc” chỉ vì dùng native SQL.
+**This is the crucial difference from a DTO:** a `Product` returned via native entity mapping has the same JPA lifecycle as an entity loaded via `find` or a JPQL entity query. It is not a “read-only snapshot” simply because native SQL was used.
 
-### 5.4. Không cần persist/merge lại managed entity
+### 5.4. Do Not Persist or Merge a Managed Entity Again
 
 ```java
 Product product = (Product) em.createNativeQuery(
@@ -374,13 +374,13 @@ if (em.contains(product)) {
 }
 ```
 
-Đừng gọi `em.persist(product)` với ý định “lưu lại bản tải từ SQL”; entity đã managed. `em.merge(product)` cũng không cần thiết chỉ để cập nhật thuộc tính của managed entity.
+Do not call `em.persist(product)` thinking you need to “save the instance loaded from SQL”; the entity is already managed. `em.merge(product)` is also unnecessary merely to update properties of a managed entity.
 
-Nếu muốn cập nhật theo một command nghiệp vụ, tải managed entity trong transaction và gọi method domain phù hợp, kết hợp validation/authorization.
+To perform a business update, load the managed entity inside a transaction and invoke the appropriate domain method along with validation and authorization.
 
-## 6. Identity map: cùng ID có thể là cùng một Java object
+## 6. Identity Map: The Same ID Can Be the Exact Same Java Object
 
-### 6.1. So sánh `find` và native entity query
+### 6.1. Comparing `find` and a Native Entity Query
 
 ```java
 Product byFind = em.find(Product.class, 10L);
@@ -396,16 +396,16 @@ System.out.println(byFind == byNative);         // true
 System.out.println(em.contains(byNative));      // true
 ```
 
-Trong cùng persistence context, hai đường tải entity cùng persistent identity được liên kết với **cùng managed instance**. Đây không phải hai bản độc lập để đem so sánh trạng thái database.
+Within the same persistence context, both loading paths for the same persistent identity resolve to the **same managed instance**. They are not two independent copies for comparing database state.
 
-### 6.2. Vì sao một SELECT native mới vẫn có thể trả field cũ?
+### 6.2. Why Might a Fresh Native SELECT Still Return the Old Field Value?
 
-Giả sử:
+Suppose:
 
 ```java
 Product product = em.find(Product.class, 10L);
 
-product.rename("Tên mới đang ở trong bộ nhớ");
+product.rename("New in-memory name");
 
 Product again = (Product) em.createNativeQuery(
         "SELECT p.* FROM products p WHERE p.id = ?1",
@@ -415,36 +415,36 @@ Product again = (Product) em.createNativeQuery(
     .getSingleResult();
 
 System.out.println(product == again); // true
-System.out.println(again.getName());  // Có thể vẫn là tên trong context.
+System.out.println(again.getName());  // May still be the name in the context.
 ```
 
-Dù SQL có được thực thi để xác định hàng, **native entity mapping không nên được dùng như cam kết tự động refresh mọi thuộc tính** của entity đã managed. Provider phải giữ identity map và có thể không ghi đè giá trị in-memory bằng dữ liệu nhận từ result set.
+Even though the SQL runs to locate the row, **native entity mapping should not be relied upon to automatically refresh every property** of an already-managed entity. The provider must preserve the identity map and may avoid overwriting in-memory values with values from the result set.
 
-Cũng có thể câu query gây flush trước khi chạy, tùy flush mode, provider và các điều kiện đồng bộ. Vì thế, thấy tên mới sau query không chứng minh một SELECT độc lập vừa xác nhận được dữ liệu tại database.
+Running the query might also trigger a flush beforehand, depending on flush mode, provider, and synchronization conditions. Thus, observing the new name after the query does not prove an independent SELECT just verified committed database state.
 
-### 6.3. Cần giá trị database mới nhất thì làm gì?
+### 6.3. What to Do When You Need the Latest Database Values
 
-Nếu `product` đang managed, có thể cân nhắc:
+If `product` is managed, you can consider:
 
 ```java
-em.flush();             // Đồng bộ pending changes trước nếu cần.
-em.refresh(product);    // Đọc lại trạng thái DB cho managed entity.
+em.flush();             // Synchronize pending changes first if needed.
+em.refresh(product);    // Reload DB state into the managed entity.
 ```
 
-Hoặc sau transaction commit thành công:
+Or after a successful transaction commit:
 
-1. Đóng hoặc kết thúc context đang quản lý entity.
-2. Mở `EntityManager` và transaction đọc mới.
-3. Truy vấn lại với cache policy phù hợp.
-4. Nếu cần kiểm tra trực tiếp bảng nguồn, đọc scalar SQL/JDBC.
+1. Close or end the context managing the entity.
+2. Open a new `EntityManager` and read transaction.
+3. Re-query with an appropriate cache policy.
+4. If you need to inspect the source table directly, read scalar SQL/JDBC.
 
-**`refresh` chỉ phản ánh dữ liệu mà transaction hiện tại nhìn thấy**; nó chưa chứng minh commit. `clear` hoặc `detach` loại entity khỏi L1 nhưng có thể làm mất pending changes chưa flush; shared L2 cache vẫn cần cân nhắc.
+**`refresh` only reflects data visible to the current transaction**; it does not prove commit. `clear` or `detach` removes entities from L1, but can discard pending unflushed changes; shared L2 cache must also be considered.
 
-## 7. Khi ánh xạ entity, nên SELECT đủ dữ liệu
+## 7. When Mapping Entities, SELECT Sufficient Columns
 
-### 7.1. Không nhầm projection thiếu cột với một entity hoàn chỉnh
+### 7.1. Do Not Mistake a Partial Column Projection for a Full Entity
 
-Câu SQL:
+The SQL:
 
 ```sql
 SELECT id, sku
@@ -452,7 +452,7 @@ FROM products
 WHERE id = 10;
 ```
 
-có thể hợp lệ về SQL, nhưng:
+may be valid SQL, yet:
 
 ```java
 em.createNativeQuery(
@@ -461,13 +461,13 @@ em.createNativeQuery(
 );
 ```
 
-**không phải cách portable để yêu cầu JPA tạo managed `Product`** khi entity còn có `name`, `unitPrice` và `version`.
+is **not a portable way to ask JPA to materialize a managed `Product`** when the entity also maps `name`, `unitPrice`, and `version`.
 
-Khi ánh xạ entity, provider cần những cột thích hợp cho metadata của loại entity. Thiếu cột có thể gây exception, tạo object không đầy đủ hoặc hành vi phụ thuộc provider. Những field `@Version`, discriminator của inheritance, khóa ngoại và giá trị cần thiết cho mapping càng khiến partial entity projection khó tin cậy.
+When mapping an entity, the provider needs the columns required by the entity's metadata. Missing columns can cause exceptions, incomplete objects, or provider-dependent behavior. `@Version` fields, inheritance discriminators, foreign keys, and required mapping columns make partial entity projections even less reliable.
 
-### 7.2. Lựa chọn rõ nghĩa
+### 7.2. Clear Choices
 
-Nếu cần entity managed:
+If you need a managed entity:
 
 ```sql
 SELECT p.*
@@ -475,7 +475,7 @@ FROM products p
 WHERE p.id = ?
 ```
 
-Nếu chỉ cần hai cột:
+If you only need two columns:
 
 ```sql
 SELECT p.id, p.sku
@@ -483,23 +483,23 @@ FROM products p
 WHERE p.id = ?
 ```
 
-và ánh xạ kết quả vào DTO/scalar.
+and map the result into a DTO or scalars.
 
-### 7.3. `SELECT *` có ưu và nhược điểm
+### 7.3. Pros and Cons of `SELECT *`
 
-`SELECT p.*` tiện khi truy vấn chỉ một bảng có cấu trúc khớp entity, nhưng cần chú ý:
+`SELECT p.*` is convenient when querying a single table whose structure matches the entity, but note:
 
-- Join nhiều bảng và `SELECT *` có thể tạo **tên cột trùng** (`id`, `name`), gây mơ hồ khi ORM ánh xạ.
-- Chỉ nên chọn **cột của entity cần map**, ví dụ `p.*` thay vì `*` qua nhiều bảng.
-- Database thay đổi schema có thể thêm cột mới; metadata JPA cũng cần được quản lý nhất quán.
-- Với query native nhiều entity, có thể cần alias/`@FieldResult` cụ thể.
-- Với báo cáo chỉ cần vài cột, `SELECT *` truyền dữ liệu thừa và không thể hiện output contract rõ ràng.
+- Joining multiple tables with `SELECT *` can produce **duplicate column names** (`id`, `name`), creating ambiguity during ORM mapping.
+- Select only the **columns of the entity being mapped**, e.g., `p.*` rather than `*` across multiple tables.
+- Schema migrations can add new columns; JPA metadata also needs consistent management.
+- With multi-entity native queries, specific aliases or `@FieldResult` entries may be necessary.
+- For reports needing only a few columns, `SELECT *` transfers unnecessary data and obscures the output contract.
 
-Không có quy tắc “mọi native entity query bắt buộc viết `*`”. Điều cần thiết là **result set chứa các cột và alias phù hợp với entity mapping**.
+There is no rule requiring every native entity query to use `*`. What is required is that **the result set contains the columns and aliases expected by the entity mapping**.
 
-## 8. Cách 2: Native SQL không khai báo entity mapping trả dữ liệu thô
+## 8. Approach 2: Native SQL Without Entity Mapping Returns Raw Data
 
-### 8.1. Một cột scalar
+### 8.1. Single Scalar Column
 
 ```java
 Object raw = em.createNativeQuery(
@@ -511,9 +511,9 @@ Object raw = em.createNativeQuery(
 String name = (String) raw;
 ```
 
-Query chỉ trả một cột `product_name`, nên giá trị kết quả thường là một `String`. Nó **không phải một `Product`**. Thay đổi biến `name` không có nghĩa JPA sẽ cập nhật bảng `products`.
+The query returns a single `product_name` column, so the result value is typically a `String`. It is **not a `Product`**. Reassigning the `name` variable does not cause JPA to update the `products` table.
 
-### 8.2. Nhiều cột: `Object[]`
+### 8.2. Multiple Columns: `Object[]`
 
 ```java
 Object raw = em.createNativeQuery(
@@ -532,16 +532,16 @@ String sku = (String) row[1];
 BigDecimal price = (BigDecimal) row[2];
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `row[0]` tương ứng `p.id`.
-- `row[1]` tương ứng `p.sku`.
-- `row[2]` tương ứng `p.unit_price`.
-- Thứ tự được lấy từ **thứ tự các cột trong SELECT**, không phải tên field của `Product`.
+- `row[0]` corresponds to `p.id`.
+- `row[1]` corresponds to `p.sku`.
+- `row[2]` corresponds to `p.unit_price`.
+- Ordering follows the **column order in SELECT**, not field names on `Product`.
 
-Với raw native query, kiểu số cụ thể có thể tùy JDBC driver/provider và SQL expression. Ví dụ khóa kiểu BIGINT thường có thể được trả dưới dạng `Long`, nhưng khi muốn xử lý các dạng numeric khác nhau nên cân nhắc đọc qua `Number` thay vì ép mọi trường hợp thành `Long`.
+For raw native queries, specific numeric types can vary by JDBC driver/provider and SQL expression. For instance, a `BIGINT` key may come back as `Long`, but to handle varying numeric types safely, consider reading through `Number` instead of assuming everything casts directly to `Long`.
 
-### 8.3. Truy vấn nhiều hàng
+### 8.3. Multi-Row Query
 
 ```java
 @SuppressWarnings("unchecked")
@@ -563,11 +563,11 @@ for (Object[] row : rows) {
 }
 ```
 
-Dạng `Object[]` nhanh để thử hoặc xử lý dữ liệu nội bộ đơn giản, nhưng dễ nhầm vị trí và kiểu nếu query thay đổi.
+Using `Object[]` is quick for prototyping or simple internal handling, but error-prone regarding positions and types when the query changes.
 
-### 8.4. Một cột và nhiều cột có shape khác nhau
+### 8.4. Single Column and Multiple Columns Have Different Shapes
 
-Không nên giả định mọi native result row đều là `Object[]`:
+Do not assume every native result row is an `Object[]`:
 
 ```java
 Object oneColumn =
@@ -582,9 +582,9 @@ Object manyColumns =
     .getSingleResult();
 ```
 
-Một cột thường trả scalar, nhiều cột thường trả `Object[]`. Với result-set mapping tường minh hoặc extension của provider, shape có thể khác theo mapping được cấu hình.
+One column typically yields a scalar, whereas multiple columns typically yield an `Object[]`. With explicit result-set mappings or provider extensions, the shape depends on the configured mapping.
 
-### 8.5. `COUNT(*)` và kiểu numeric
+### 8.5. `COUNT(*)` and Numeric Types
 
 ```java
 Object rawCount = em.createNativeQuery(
@@ -594,13 +594,13 @@ Object rawCount = em.createNativeQuery(
 long count = ((Number) rawCount).longValue();
 ```
 
-Một số môi trường có thể trả `Long`, một số trả loại `Number` khác. Không ép cứng thành `Integer` rồi ngầm giả định mọi driver ánh xạ giống nhau.
+Some environments return `Long`, while others return a different `Number` subtype. Do not hard-cast to `Integer` assuming all drivers map identically.
 
-Nếu báo cáo cần độ chính xác rất lớn hoặc aggregate DECIMAL, dùng kiểu phù hợp và xem xét `@ColumnResult(type=...)` khi có mapping tường minh.
+If a report needs very large precision or `DECIMAL` aggregates, choose an appropriate type and consider `@ColumnResult(type=...)` when using an explicit mapping.
 
-## 9. Vì sao dữ liệu thô không được dirty checking?
+## 9. Why Does Raw Data Not Receive Dirty Checking?
 
-### 9.1. Object[] chỉ giữ giá trị
+### 9.1. `Object[]` Only Holds Values
 
 ```java
 Object[] row = (Object[]) em.createNativeQuery(
@@ -610,12 +610,12 @@ Object[] row = (Object[]) em.createNativeQuery(
     .setParameter(1, 10L)
     .getSingleResult();
 
-row[1] = "Tên mới trong Object[]";
+row[1] = "New name inside Object[]";
 ```
 
-Đây là thao tác thay phần tử mảng Java. Không có mapped entity `Product` nào được cập nhật, vì vậy `flush`/commit **không tự sinh UPDATE** từ thay đổi này.
+This simply replaces an element in a Java array. No mapped `Product` entity is modified, so `flush`/commit **will not emit an UPDATE** from this change.
 
-### 9.2. DTO cũng không khác
+### 9.2. DTOs Are No Different
 
 ```java
 public record ProductSummary(
@@ -626,38 +626,38 @@ public record ProductSummary(
 ) {}
 ```
 
-`ProductSummary` là data carrier. Dù DTO có đủ các trường và ID giống `Product`, JPA **không quản lý nó như entity**.
+`ProductSummary` is a data carrier. Even if the DTO contains the same fields and ID as `Product`, JPA **does not manage it as an entity**.
 
-Nếu muốn cập nhật Product từ dữ liệu DTO, service nên tải Product managed theo ID và áp dụng thay đổi có kiểm soát:
+To update a `Product` from DTO data, the service should load the managed `Product` by ID and apply controlled changes:
 
 ```java
 Product managed = em.find(Product.class, summary.id());
 
 if (managed == null) {
-    throw new IllegalArgumentException("Product không tồn tại");
+    throw new IllegalArgumentException("Product does not exist");
 }
 
 managed.rename(summary.name());
 ```
 
-Ví dụ phải nằm trong transaction phù hợp, và cần kiểm tra quyền/validation. Đừng cố `em.merge(summary)`: `merge` nhận entity, không phải DTO tự do.
+This must run inside an appropriate transaction, with proper authorization and validation checks. Do not attempt `em.merge(summary)`: `merge` expects an entity, not an arbitrary DTO.
 
-### 9.3. DTO là lựa chọn tốt cho read model
+### 9.3. DTOs Are Ideal for Read Models
 
-Đối với truy vấn chỉ đọc phục vụ:
+For read-only queries serving:
 
-- Danh sách sản phẩm cho frontend.
-- Báo cáo tổng doanh thu.
-- Dashboard có aggregate.
-- Xuất CSV/JSON.
-- Truy vấn dùng window function, CTE, cột tính toán.
-- Kết hợp dữ liệu từ nhiều bảng mà không tương ứng một entity đơn lẻ.
+- Product lists for a frontend.
+- Total revenue reports.
+- Aggregate dashboards.
+- CSV/JSON exports.
+- Queries using window functions, CTEs, or computed columns.
+- Combined data across multiple tables that does not match a single entity.
 
-thì dữ liệu độc lập thường **phù hợp hơn** việc cố ép output vào một managed entity.
+standalone data is usually **a better fit** than forcing the output into a managed entity.
 
-## 10. Chuyển Object[] thành DTO ở tầng Java
+## 10. Converting `Object[]` to a DTO in the Java Layer
 
-### 10.1. Record read model
+### 10.1. Read Model Record
 
 ```java
 package com.example.catalog.readmodel;
@@ -672,7 +672,7 @@ public record ProductSummary(
 ) {}
 ```
 
-### 10.2. Chuyển thủ công
+### 10.2. Manual Conversion
 
 ```java
 List<ProductSummary> results = new ArrayList<>();
@@ -700,52 +700,52 @@ for (Object[] row : rows) {
 }
 ```
 
-Cần import `java.util.List` và `java.util.ArrayList`. Đây là cách rõ ràng nhưng dễ bị lỗi nếu thay đổi thứ tự cột của SELECT mà quên sửa index.
+Requires importing `java.util.List` and `java.util.ArrayList`. This is explicit, though brittle if SELECT columns are reordered without updating array indices.
 
-### 10.3. Ưu và nhược điểm
+### 10.3. Pros and Cons
 
-Ưu điểm:
+Pros:
 
-- Không phụ thuộc toàn bộ mapping entity.
-- Có thể đọc đúng những cột cần dùng.
-- DTO được thiết kế cho response và không chịu dirty checking.
-- Không lo sửa DTO làm JPA tự ghi thay đổi.
+- No dependency on the entire entity mapping.
+- Reads only the columns needed.
+- DTO is tailored for the response and immune to dirty checking.
+- No risk of accidental JPA writes when modifying the DTO.
 
-Nhược điểm:
+Cons:
 
-- Mapping bằng vị trí `row[n]` khó bảo trì.
-- Cần xử lý kiểu numeric/date/null của JDBC.
-- Có thể sinh lỗi runtime nếu ép kiểu sai.
-- Dễ lặp code mapping ở nhiều nơi.
+- Positional mapping via `row[n]` is hard to maintain.
+- Requires handling JDBC numeric/date/null types.
+- Incorrect casts cause runtime errors.
+- Mapping code is easily duplicated across call sites.
 
-Khi số query tăng, cân nhắc `@SqlResultSetMapping` với `@ConstructorResult` hoặc một mapper được quản lý rõ ràng.
+As the number of queries grows, consider `@SqlResultSetMapping` with `@ConstructorResult` or a well-structured mapper.
 
-## 11. `@SqlResultSetMapping`: khai báo cách diễn giải kết quả native SQL
+## 11. `@SqlResultSetMapping`: Declaring How Native SQL Results Are Interpreted
 
-### 11.1. Vì sao cần result-set mapping?
+### 11.1. Why Result-Set Mapping Is Needed
 
-Native query có thể trả:
+A native query can return:
 
-- Một entity.
-- Một tập cột scalar.
-- Một DTO.
-- Kết hợp một entity với các cột tính toán.
+- An entity.
+- A set of scalar columns.
+- A DTO.
+- A combination of an entity and computed columns.
 
-JPA cho phép khai báo **`@SqlResultSetMapping`** để mô tả cách đưa các cột SQL vào đối tượng Java.
+JPA lets you declare **`@SqlResultSetMapping`** to describe how SQL columns are mapped to Java objects.
 
-Các thành phần chính:
+Main elements:
 
-| Thành phần | Công dụng |
+| Component | Purpose |
 |---|---|
-| `@EntityResult` | Ánh xạ cột SQL thành entity JPA |
-| `@FieldResult` | Gắn tên thuộc tính entity với alias cột cụ thể |
-| `@ColumnResult` | Ánh xạ một cột/biểu thức scalar |
-| `@ConstructorResult` | Gọi constructor của một lớp DTO từ tập cột |
-| `@SqlResultSetMapping` | Đặt tên cho một cách mapping result set |
+| `@EntityResult` | Maps SQL columns into a JPA entity |
+| `@FieldResult` | Binds an entity property name to a specific column alias |
+| `@ColumnResult` | Maps a scalar column or expression |
+| `@ConstructorResult` | Invokes a DTO class constructor from a set of columns |
+| `@SqlResultSetMapping` | Names a result-set mapping configuration |
 
-Các mapping thường được khai báo ở lớp entity hoặc một lớp được JPA quét như metadata của persistence unit. Ví dụ sau giả định annotation được **đặt trên `Product`**.
+Mappings are typically declared on an entity class or a class scanned by JPA as persistence unit metadata. The examples below assume the annotations are **placed on `Product`**.
 
-### 11.2. Đặt tên mapping và sử dụng
+### 11.2. Naming and Using a Mapping
 
 ```java
 @SqlResultSetMapping(
@@ -758,11 +758,11 @@ Các mapping thường được khai báo ở lớp entity hoặc một lớp đ
 @Entity
 @Table(name = "products")
 public class Product {
-    // ... các trường/method đã trình bày ...
+    // ... fields/methods as shown previously ...
 }
 ```
 
-Gọi:
+Invocation:
 
 ```java
 Query query = em.createNativeQuery(
@@ -778,15 +778,15 @@ String sku = (String) columns[0];
 String name = (String) columns[1];
 ```
 
-Mapping `ProductNameColumns` chỉ khai báo **hai ColumnResult**. Dù annotation được đặt trên `Product`, kết quả **không trở thành managed `Product`**: nó vẫn là hai giá trị scalar.
+The `ProductNameColumns` mapping declares only **two ColumnResult entries**. Even though the annotation sits on `Product`, the result **does not become a managed `Product`**: it remains two scalar values.
 
-**Đặt annotation mapping trên entity không đồng nghĩa mapping đó trả entity.** Cần xem **thành phần `entities`, `columns` hay `classes`** của mapping.
+**Placing a mapping annotation on an entity does not mean that mapping returns entities.** Inspect whether the mapping defines `entities`, `columns`, or `classes`.
 
-## 12. `@EntityResult`: ánh xạ bằng entity metadata
+## 12. `@EntityResult`: Mapping Using Entity Metadata
 
-### 12.1. Khi SQL dùng tên cột chuẩn
+### 12.1. When SQL Uses Standard Column Names
 
-Nếu câu native query trả các cột đúng với metadata `Product`, có thể dùng:
+If the native query returns columns matching `Product`'s metadata, you can write:
 
 ```java
 @SqlResultSetMapping(
@@ -795,7 +795,7 @@ Nếu câu native query trả các cột đúng với metadata `Product`, có th
 )
 ```
 
-Thực thi:
+Execution:
 
 ```java
 Product product = (Product) em.createNativeQuery(
@@ -808,11 +808,11 @@ Product product = (Product) em.createNativeQuery(
 System.out.println(em.contains(product)); // true
 ```
 
-Mapping khai báo `EntityResult`, do đó entity tham gia persistence context giống trường hợp `createNativeQuery(sql, Product.class)`.
+The mapping declares an `EntityResult`, so the entity enters the persistence context just as with `createNativeQuery(sql, Product.class)`.
 
-### 12.2. Khi SQL đặt alias khác tên cột trong mapping
+### 12.2. When SQL Aliases Differ from Mapped Column Names
 
-Giả sử báo cáo SQL yêu cầu đổi alias:
+Suppose a SQL query renames the aliases:
 
 ```sql
 SELECT
@@ -825,7 +825,7 @@ FROM products p
 WHERE p.id = ?;
 ```
 
-Cần chỉ ra alias tương ứng với thuộc tính entity:
+You must map each alias to the corresponding entity property:
 
 ```java
 @SqlResultSetMapping(
@@ -843,9 +843,9 @@ Cần chỉ ra alias tương ứng với thuộc tính entity:
 )
 ```
 
-`@FieldResult.name` sử dụng **tên thuộc tính Java**, còn `@FieldResult.column` sử dụng **alias trong SQL result set**.
+`@FieldResult.name` uses the **Java property name**, whereas `@FieldResult.column` uses the **alias in the SQL result set**.
 
-Để chạy:
+Running it:
 
 ```java
 Product product = (Product) em.createNativeQuery(
@@ -860,15 +860,15 @@ Product product = (Product) em.createNativeQuery(
     .getSingleResult();
 ```
 
-**Không hiểu `FieldResult` là nơi khai báo getter mới**. Nó chỉ mô tả ánh xạ giữa tên field của entity đã được cấu hình và alias của cột SQL.
+**Do not think of `FieldResult` as defining new getters.** It merely maps already-configured entity fields to SQL column aliases.
 
-### 12.3. EntityResult vẫn là managed entity
+### 12.3. EntityResult Still Produces Managed Entities
 
-Ngay cả khi `FieldResult` dùng nhiều alias, kết quả vẫn là `Product` thuộc persistence context. Có thể có dirty checking, optimistic locking và identity map. Không nên dùng `EntityResult` chỉ để “dễ ánh xạ cột” nếu thực ra cần read-only DTO độc lập.
+Even when `FieldResult` uses custom aliases, the result is still a `Product` inside the persistence context, with dirty checking, optimistic locking, and identity map semantics. Do not use `EntityResult` just to “map columns conveniently” when you actually want a standalone read-only DTO.
 
-### 12.4. Multiple result mappings
+### 12.4. Multiple Result Mappings
 
-Một entity có thể khai báo nhiều named mapping bằng container `@SqlResultSetMappings`:
+An entity can declare multiple named mappings via the `@SqlResultSetMappings` container:
 
 ```java
 @SqlResultSetMappings({
@@ -890,13 +890,13 @@ public class Product {
 }
 ```
 
-Ví dụ này cho thấy cách tổ chức khi có nhiều mapping; không áp dụng nguyên văn `@Entity` hai lần nếu đang thêm annotation vào lớp Product đã được khai báo ở phần trước.
+This shows how multiple mappings are organized; do not declare `@Entity` twice on `Product` if you are adding annotations to the existing `Product` class from earlier.
 
-## 13. `@ConstructorResult`: tạo DTO độc lập
+## 13. `@ConstructorResult`: Creating Standalone DTOs
 
-### 13.1. DTO cho báo cáo số dòng bán
+### 13.1. DTO for a Sales-Line Count Report
 
-Giả sử muốn trả mã SKU và **số dòng OrderLine** tham chiếu sản phẩm.
+Suppose we want to return SKU and the **count of `OrderLine` rows** referencing each product.
 
 ```java
 package com.example.catalog.readmodel;
@@ -907,11 +907,11 @@ public record ProductSalesSummary(
 ) {}
 ```
 
-DTO không được đánh dấu `@Entity`.
+The DTO is not annotated with `@Entity`.
 
-### 13.2. Khai báo mapping
+### 13.2. Declaring the Mapping
 
-Trên entity được JPA nhận diện, khai báo:
+On an entity recognized by JPA, declare:
 
 ```java
 @SqlResultSetMapping(
@@ -926,15 +926,15 @@ Trên entity được JPA nhận diện, khai báo:
 )
 ```
 
-Thứ tự các `@ColumnResult` **phải khớp thứ tự constructor** của record:
+The order of `@ColumnResult` entries **must match the record's constructor parameter order**:
 
 ```java
 ProductSalesSummary(String sku, Long orderLineCount)
 ```
 
-Tên alias phải khớp với các cột SELECT được trả, không phải tự suy ra từ tên thành viên Java.
+Alias names must match the SELECT columns returned, rather than being inferred from Java member names.
 
-### 13.3. Truy vấn native tương ứng
+### 13.3. Corresponding Native Query
 
 ```java
 @SuppressWarnings("unchecked")
@@ -951,34 +951,34 @@ List<ProductSalesSummary> reports = em.createNativeQuery(
 
 for (ProductSalesSummary report : reports) {
     System.out.printf(
-        "%s: %d dòng%n",
+        "%s: %d lines%n",
         report.sku(),
         report.orderLineCount()
     );
 }
 ```
 
-Mỗi hàng là một `ProductSalesSummary` độc lập. Không có một `Product` managed được tạo chỉ vì SQL truy vấn bảng products.
+Each row is a standalone `ProductSalesSummary`. No managed `Product` is instantiated just because the SQL queries the `products` table.
 
-### 13.4. Vì sao dùng COUNT thay vì SUM cho ví dụ đơn giản?
+### 13.4. Why Use COUNT Instead of SUM in the Simple Example?
 
-`COUNT(ol.id)` đếm số dòng order line, và type `Long` là một lựa chọn thường phù hợp khi chỉ định `@ColumnResult(type=Long.class)`.
+`COUNT(ol.id)` counts order-line rows, and `Long` is a commonly suitable type for `@ColumnResult(type=Long.class)`.
 
-Nếu nghiệp vụ muốn **tổng số lượng sản phẩm bán được**, cần dùng `SUM(ol.quantity)`, chú ý kiểu numeric trả về, giá trị null ở sản phẩm không có OrderLine và việc dùng `COALESCE` phù hợp. Số dòng đơn hàng và tổng số lượng là **hai đại lượng khác nhau**.
+If the business requirement wants **total units sold**, use `SUM(ol.quantity)`, keeping in mind the returned numeric type, null values when a product has no `OrderLine`, and appropriate `COALESCE` handling. Order-line count and total quantity are **two distinct quantities**.
 
-### 13.5. ConstructorResult không có dirty checking
+### 13.5. ConstructorResult Has No Dirty Checking
 
 ```java
 ProductSalesSummary report = reports.get(0);
 ```
 
-Đây là một record immutable do constructor tạo ra. Không có setter để sửa, và kể cả dùng DTO mutable thì JPA cũng không theo dõi biến đổi của DTO.
+This is an immutable record instantiated by its constructor. It has no setters, and even with a mutable DTO, JPA does not track DTO mutations.
 
-Khi `@ConstructorResult.targetClass` trỏ tới **một entity class** thay vì DTO, chuẩn JPA có quy tắc trạng thái riêng (new hoặc detached tùy có khóa định danh trong constructor result). Không nên coi constructor mapping entity là cách thay thế an toàn cho `@EntityResult` để lấy managed entity. **Với read model, dùng class/record không phải entity sẽ rõ ràng hơn.**
+When `@ConstructorResult.targetClass` points to **an entity class** rather than a DTO, the JPA specification defines specific state rules (new or detached depending on whether identifier fields are populated in the constructor result). Do not treat constructor mapping of an entity as a safe substitute for `@EntityResult` to get managed entities. **For read models, using a non-entity class or record is clearer.**
 
-## 14. `@ColumnResult`: khi chỉ cần scalar có tên/kiểu rõ ràng
+## 14. `@ColumnResult`: When Only Explicitly Typed/Named Scalars Are Needed
 
-### 14.1. Một scalar
+### 14.1. Single Scalar
 
 ```java
 @SqlResultSetMapping(
@@ -990,7 +990,7 @@ Khi `@ConstructorResult.targetClass` trỏ tới **một entity class** thay vì
 )
 ```
 
-Truy vấn:
+Query:
 
 ```java
 Number countValue = (Number) em.createNativeQuery(
@@ -1002,9 +1002,9 @@ Number countValue = (Number) em.createNativeQuery(
 long count = countValue.longValue();
 ```
 
-Một `ColumnResult` thường tạo một giá trị scalar, không có entity lifecycle.
+A single `ColumnResult` normally produces a scalar value with no entity lifecycle.
 
-### 14.2. Nhiều scalar
+### 14.2. Multiple Scalars
 
 ```java
 @SqlResultSetMapping(
@@ -1026,24 +1026,24 @@ Object[] values = (Object[]) em.createNativeQuery(
     .getSingleResult();
 ```
 
-Không phải cứ dùng `@SqlResultSetMapping` thì JPA sẽ tạo entity; **`ColumnResult` chỉ mang giá trị của cột hoặc biểu thức SQL**.
+Using `@SqlResultSetMapping` does not automatically cause JPA to create entities; **`ColumnResult` only carries the value of an SQL column or expression**.
 
-### 14.3. SQL aggregate và kiểu đầu ra
+### 14.3. SQL Aggregates and Output Types
 
-Khi dùng các biểu thức như `COUNT(*)`, `AVG(...)`, `SUM(...)`, `ROW_NUMBER()` hoặc `CAST(...)`, kiểu do database/driver trả về có thể khác kiểu của thuộc tính entity gốc.
+When using expressions like `COUNT(*)`, `AVG(...)`, `SUM(...)`, `ROW_NUMBER()`, or `CAST(...)`, the type returned by the database/driver can differ from the underlying entity attribute type.
 
-`@ColumnResult(type=...)` giúp chỉ định kiểu mong muốn theo cơ chế mapping JPA, nhưng phải dùng một kiểu **phù hợp với giá trị SQL và khả năng chuyển đổi của provider**. Không thể mong ép một chuỗi tùy ý thành `Long` chỉ bằng một annotation mà không có quy tắc chuyển đổi hợp lệ.
+`@ColumnResult(type=...)` specifies the desired Java type via JPA's mapping mechanism, but it must be a type **compatible with the SQL value and the provider's conversion support**. You cannot force an arbitrary string into a `Long` with an annotation alone when no valid conversion rule exists.
 
-## 15. Kết hợp entity managed với scalar trong cùng một hàng
+## 15. Combining Managed Entities and Scalars in the Same Row
 
-### 15.1. Nhu cầu thực tế
+### 15.1. Practical Requirement
 
-Một màn hình có thể cần:
+A screen might need:
 
-- Entity `Product` để thao tác nghiệp vụ.
-- Số dòng `OrderLine` liên quan để hiển thị.
+- The `Product` entity for domain operations.
+- The related `OrderLine` count for display.
 
-Thay vì hai query riêng, có thể dùng mapping kết hợp:
+Instead of two separate queries, you can use a combined mapping:
 
 ```java
 @SqlResultSetMapping(
@@ -1056,7 +1056,7 @@ Thay vì hai query riêng, có thể dùng mapping kết hợp:
 )
 ```
 
-### 15.2. SQL và kết quả
+### 15.2. SQL and Results
 
 ```java
 @SuppressWarnings("unchecked")
@@ -1079,34 +1079,34 @@ for (Object[] row : rows) {
 }
 ```
 
-Đây là kiểu kết quả **hỗn hợp**:
+This is a **mixed** result shape:
 
 ```text
 Object[] row
    |
    +--- [0] Product              ---> managed entity
    |
-   +--- [1] Long lineCount       ---> scalar độc lập
+   +--- [1] Long lineCount       ---> standalone scalar
 ```
 
-Không được nói rằng **toàn bộ `Object[]` là managed**, cũng không được nói rằng **Product bên trong `Object[]` không managed**. Mỗi thành phần mang semantics riêng theo `@EntityResult` và `@ColumnResult`.
+It is incorrect to say **the entire `Object[]` is managed**, and equally incorrect to say **the `Product` inside `Object[]` is not managed**. Each component follows the semantics of `@EntityResult` or `@ColumnResult`.
 
-### 15.3. Khi nào nên tách thành DTO hoàn toàn?
+### 15.3. When Should It Be Split into a Pure DTO Instead?
 
-Nếu màn hình chỉ đọc `sku`, `name` và `lineCount`, việc trả Product managed có thể không cần thiết. Một `ProductWithCount` record được tạo bằng `ConstructorResult` sẽ đơn giản hơn:
+If the screen only reads `sku`, `name`, and `lineCount`, returning a managed `Product` may be unnecessary. A `ProductWithCount` record populated via `ConstructorResult` is simpler:
 
-- Chỉ tải đúng cột cần hiển thị.
-- Không làm tăng số entity managed trong context.
-- Tránh vô tình sửa entity trong tầng trình bày.
-- Output contract dễ chuyển sang JSON.
+- Loads only the columns needed for display.
+- Avoids inflating the number of managed entities in the context.
+- Prevents accidental entity edits in the presentation layer.
+- Produces an output contract that serializes easily to JSON.
 
-Ngược lại, nếu service tiếp tục thực hiện logic thay đổi Product **trong cùng transaction**, việc có managed entity có thể phù hợp. Chọn theo mục đích, không theo thói quen mapping.
+Conversely, if the service continues executing logic that mutates `Product` **within the same transaction**, having a managed entity can be appropriate. Choose by purpose, not mapping habit.
 
-## 16. Native JOIN nhiều entity và alias trùng nhau
+## 16. Joining Multiple Entities in Native SQL and Duplicate Aliases
 
-### 16.1. Lỗi thường gặp với SELECT *
+### 16.1. Common Mistake with `SELECT *`
 
-Giả sử hai bảng cùng có `id` và `name`:
+Suppose two tables both have `id` and `name`:
 
 ```sql
 SELECT *
@@ -1114,9 +1114,9 @@ FROM products p
 JOIN categories c ON c.id = p.category_id;
 ```
 
-Result set có thể có hai cột `id`, hai cột `name` và các alias không đủ phân biệt. Nếu yêu cầu ánh xạ entity bằng native query, provider có thể báo lỗi alias trùng hoặc nhận sai metadata.
+The result set will contain two `id` columns, two `name` columns, and indistinguishable aliases. If asked to map entities from this native query, the provider may fail on duplicate aliases or pick up the wrong metadata.
 
-Cách tiếp cận:
+Better approach:
 
 ```sql
 SELECT p.*
@@ -1125,17 +1125,17 @@ JOIN categories c ON c.id = p.category_id
 WHERE c.enabled = TRUE;
 ```
 
-Nếu chỉ muốn trả **Product**, vẫn có thể dùng JOIN để **lọc** nhưng chỉ chọn các cột `p.*` để ánh xạ Product.
+If you only want to return **`Product`**, you can still use the JOIN for **filtering** while selecting only `p.*` columns to map `Product`.
 
-### 16.2. Hai entity cùng nằm trong một hàng kết quả
+### 16.2. Two Entities in the Same Result Row
 
-Khi thực sự cần cả Product và Category, có thể xây result-set mapping gồm **hai `EntityResult`**, với alias/`FieldResult` tách biệt cho các cột hai loại entity.
+When you genuinely need both `Product` and `Category`, you can define a result-set mapping with **two `EntityResult` entries**, using distinct aliases / `@FieldResult` mappings for each entity's columns.
 
-Khi đó, mỗi hàng có thể là `Object[]` gồm hai entity managed, nhưng số hàng phụ thuộc multiplicity của JOIN. Cần ánh xạ đầy đủ các cột định danh và các field quan trọng của cả hai entity, đặc biệt nếu có association, version hoặc inheritance.
+Each row then typically becomes an `Object[]` containing two managed entities, though the row count follows the JOIN multiplicity. All identifier columns and essential fields for both entities must be mapped properly, especially when associations, versions, or inheritance are involved.
 
-Vì mapping nhiều entity dễ phức tạp và phụ thuộc provider/schema, nếu chỉ phục vụ read model, một DTO kết hợp cột cần dùng thường dễ duy trì hơn.
+Because multi-entity mappings quickly become complex and sensitive to schema/provider details, a combined DTO is usually easier to maintain when serving a read model.
 
-### 16.3. JOIN 1-n có thể nhân bản entity ở result list
+### 16.3. 1-to-N JOINs Can Duplicate Entities in the Result List
 
 ```sql
 SELECT p.*
@@ -1143,9 +1143,9 @@ FROM products p
 JOIN order_lines ol ON ol.product_id = p.id;
 ```
 
-Nếu Product ID 10 xuất hiện ở ba OrderLine, result set SQL có ba hàng tương ứng Product đó. Khi ánh xạ bằng `Product.class`, persistence context vẫn giữ **cùng managed Product instance cho ID 10**, nhưng danh sách kết quả có thể chứa tham chiếu lặp theo các hàng SQL.
+If `Product` ID 10 appears in three `OrderLine` rows, the SQL result set contains three rows for that product. When mapped with `Product.class`, the persistence context holds **the same managed `Product` instance for ID 10**, yet the returned list can contain repeated references corresponding to the SQL rows.
 
-Không mặc định rằng `List<Product>` tự loại trùng theo ID. Nếu cần Product không lặp, hãy chọn SQL `DISTINCT` hoặc thiết kế `EXISTS`:
+Do not assume `List<Product>` automatically deduplicates by ID. If you need unique `Product` entries, use SQL `DISTINCT` or rewrite with `EXISTS`:
 
 ```sql
 SELECT p.*
@@ -1157,22 +1157,22 @@ WHERE EXISTS (
 );
 ```
 
-**Identity map giải quyết duy nhất instance managed, không đồng nghĩa khử trùng các hàng logic của câu query.**
+**The identity map ensures a single managed instance per identity, not logical deduplication of query rows.**
 
-## 17. Native SQL trên object đã có trong persistence context
+## 17. Native SQL on Objects Already Present in the Persistence Context
 
-### 17.1. Managed entity có thể giữ state cũ
+### 17.1. A Managed Entity Can Hold Stale State
 
-Giả sử:
+Suppose:
 
 ```java
 Product product = em.find(Product.class, 10L);
 String before = product.getName();
 ```
 
-Sau đó một SQL khác cập nhật hàng trực tiếp (có thể do ứng dụng khác, trigger hoặc một native UPDATE). `product` vẫn là một instance managed, nhưng provider **không chắc tự biết** có thay đổi ngoài đường dirty checking.
+Then another SQL statement updates the row directly (from another application, a trigger, or a native UPDATE). `product` remains a managed instance, but the provider **is not guaranteed to know** about changes made outside ORM dirty checking.
 
-Khi gọi native entity SELECT:
+When executing a native entity SELECT:
 
 ```java
 Product again = (Product) em.createNativeQuery(
@@ -1183,11 +1183,11 @@ Product again = (Product) em.createNativeQuery(
     .getSingleResult();
 ```
 
-`again` có thể vẫn là `product`. Native entity query không phải cam kết reload một snapshot mới, bởi context cần bảo vệ entity identity và trạng thái đã được quản lý.
+`again` may still be `product`. A native entity query is not guaranteed to reload a fresh snapshot because the context must protect entity identity and already-managed state.
 
-### 17.2. Native scalar SELECT tách khỏi entity state
+### 17.2. Native Scalar SELECT Is Separate from Entity State
 
-Nếu muốn hỏi chính giá trị cột theo góc nhìn của transaction hiện tại:
+If you want to inspect the column value visible to the current transaction:
 
 ```java
 String dbName = (String) em.createNativeQuery(
@@ -1200,25 +1200,25 @@ System.out.println("Managed: " + product.getName());
 System.out.println("SQL scalar: " + dbName);
 ```
 
-Scalar query không ánh xạ về `Product` managed, nên có thể cho biết database trả gì ở thời điểm query, theo **transaction, isolation và nguồn dữ liệu đang dùng**.
+A scalar query does not map to a managed `Product`, so it shows what the database returns at query time under the current **transaction, isolation level, and data source**.
 
-Tuy nhiên:
+However:
 
-- Nó chưa chứng minh transaction đã commit.
-- Nếu có pending changes, provider có thể flush trước query tùy flush mode/cơ chế.
-- Nếu transaction đang dùng snapshot cũ, query SQL cũng có thể thấy dữ liệu cũ từ transaction khác.
-- Nếu đang đọc replica, có thể gặp replication lag.
+- It does not prove a transaction has committed.
+- If pending changes exist, the provider may flush before running the query depending on flush mode and mechanisms.
+- If the transaction holds an older snapshot, the SQL query can also observe older state relative to another transaction.
+- If reading from a replica, replication lag may occur.
 
-**Dữ liệu độc lập tránh identity map của entity, nhưng không tránh được mọi quy tắc nhất quán của database.**
+**Standalone data bypasses the entity identity map, but it does not bypass database consistency rules.**
 
-### 17.3. `refresh` và `clear` có vai trò riêng
+### 17.3. `refresh` and `clear` Serve Distinct Roles
 
 ```java
 em.flush();
 em.refresh(product);
 ```
 
-`refresh` yêu cầu cập nhật state của **managed Product** từ database. Ngược lại:
+`refresh` reloads the state of a **managed `Product`** from the database. By contrast:
 
 ```java
 em.flush();
@@ -1226,13 +1226,13 @@ em.clear();
 Product reloaded = em.find(Product.class, 10L);
 ```
 
-`clear` tách toàn bộ entity khỏi L1 trước khi tải lại. `clear` có thể làm mất pending changes nếu gọi trước `flush`.
+`clear` detaches all entities from the L1 cache before reloading. Calling `clear` before `flush` discards pending changes.
 
-Với cache L2/shared cache, `clear` không luôn đủ để ép SELECT trực tiếp từ bảng. Khi cần bằng chứng vật lý, có thể dùng một native scalar/JDBC query sau commit tại database nguồn hoặc cache bypass phù hợp.
+With L2/shared caches, `clear` is not always enough to force a direct table SELECT. When physical verification is required, use a native scalar/JDBC query after commit against the source database or apply an appropriate cache bypass.
 
-## 18. Native UPDATE/DELETE không giống dirty checking
+## 18. Native UPDATE/DELETE Does Not Behave Like Dirty Checking
 
-### 18.1. Native UPDATE thay đổi database trực tiếp
+### 18.1. Native UPDATE Modifies the Database Directly
 
 ```java
 em.getTransaction().begin();
@@ -1242,16 +1242,16 @@ int changed = em.createNativeQuery(
         "SET product_name = ?1 " +
         "WHERE id = ?2"
     )
-    .setParameter(1, "Tên đổi bằng SQL")
+    .setParameter(1, "Name updated by SQL")
     .setParameter(2, 10L)
     .executeUpdate();
 
 em.getTransaction().commit();
 ```
 
-`executeUpdate()` thực thi DML, thường trả số hàng bị ảnh hưởng theo semantics của driver/provider. Nó **không tự tạo một managed Product mới**.
+`executeUpdate()` executes DML and typically returns the affected row count according to driver/provider semantics. It **does not instantiate a new managed `Product`**.
 
-### 18.2. Context stale sau UPDATE
+### 18.2. Stale Context After UPDATE
 
 ```java
 Product managed = em.find(Product.class, 10L);
@@ -1264,16 +1264,16 @@ em.createNativeQuery(
     .executeUpdate();
 
 System.out.println(managed.getName());
-// Có thể vẫn là tên cũ.
+// May still hold the old name.
 ```
 
-Khi native SQL thay đổi database, provider không nhất thiết cập nhật field của managed instances đang có. **Đừng dùng getter của managed entity để kiểm chứng trực tiếp câu SQL DML** nếu chưa xử lý sự bất đồng bộ.
+When native SQL modifies the database, the provider does not automatically update fields on existing managed instances. **Do not use a managed entity's getters to verify native SQL DML directly** without handling the synchronization gap.
 
-### 18.3. Không tự tăng version nếu muốn giữ optimistic locking
+### 18.3. Optimistic Locking Versions Are Not Incremented Automatically
 
-Native SQL tự viết không mặc nhiên tuân thủ toàn bộ protocol `@Version` mà ORM dùng khi UPDATE một managed entity.
+Hand-written native SQL does not automatically follow the full `@Version` protocol that the ORM uses when updating a managed entity.
 
-Ví dụ ORM-managed update thường dựa trên version cũ trong điều kiện và tăng version khi ghi. Native SQL:
+ORM-managed updates typically filter by the old version and increment it on write. Native SQL like:
 
 ```sql
 UPDATE products
@@ -1281,9 +1281,9 @@ SET product_name = ?
 WHERE id = ?;
 ```
 
-**không có điều kiện version** và cũng không tăng `row_version`. Nó có thể làm hỏng giả định optimistic concurrency nếu đồng thời dùng ORM để cập nhật cùng bảng.
+**has no version predicate** and does not increment `row_version`. It can break optimistic concurrency assumptions if the ORM also updates the same table concurrently.
 
-Nếu thực sự cần native DML, phải thiết kế một protocol đồng thời rõ ràng:
+If native DML is truly required, design an explicit concurrency protocol:
 
 ```sql
 UPDATE products
@@ -1293,28 +1293,28 @@ WHERE id = ?
   AND row_version = ?;
 ```
 
-Sau đó kiểm tra số hàng bị ảnh hưởng và xử lý conflict; đồng thời dọn/refresh state ORM phù hợp. Đây là ví dụ logic, cần thống nhất với cách provider quản lý version và policy transaction toàn ứng dụng.
+Then check the affected row count, handle conflicts, and refresh/clear ORM state appropriately. This illustrates the logic; align it with how your provider manages versions and application-wide transaction policies.
 
-### 18.4. Lifecycle callbacks và cascade không được giả định
+### 18.4. Lifecycle Callbacks and Cascades Cannot Be Assumed
 
-Native `UPDATE`/`DELETE` hoạt động ở tầng SQL, **không phải lần lượt gọi setters, `@PreUpdate`, `@PreRemove` hoặc cascade REMOVE trên từng entity**. Constraint database, trigger và FK vẫn được áp dụng theo schema.
+Native `UPDATE`/`DELETE` operates at the SQL level, **not by invoking setters, `@PreUpdate`, `@PreRemove`, or cascading REMOVE across individual entities**. Database constraints, triggers, and FKs still apply per the schema.
 
-Nếu business logic phụ thuộc JPA lifecycle callbacks hoặc association cascade, cần cân nhắc dùng thao tác entity-managed hoặc tự chịu trách nhiệm tương ứng ở đường native DML.
+If business logic relies on JPA lifecycle callbacks or association cascades, use entity-managed operations or handle equivalent invariants explicitly in the native DML path.
 
-### 18.5. Flush trước native DML và làm sạch context sau đó
+### 18.5. Flushing Before Native DML and Cleaning Up Context Afterward
 
-Một quy trình thận trọng khi kết hợp native DML với managed entities:
+A careful workflow when mixing native DML with managed entities:
 
-1. Xác định các thay đổi pending trong persistence context.
-2. `flush` trước nếu muốn SQL native nhìn thấy các thay đổi ORM trong transaction.
-3. Thực thi native DML.
-4. Cân nhắc `refresh` entity liên quan hoặc `clear`/`detach` khi phù hợp.
-5. Commit hoặc rollback transaction đúng cách.
-6. Không tiếp tục dùng reference stale như thể nó mới được cập nhật.
+1. Identify pending changes in the persistence context.
+2. Call `flush` beforehand if native SQL must observe ORM changes made in the same transaction.
+3. Execute the native DML.
+4. Consider `refresh` on affected entities, or `clear`/`detach` where appropriate.
+5. Commit or roll back the transaction properly.
+6. Do not continue using stale references as if they were freshly updated.
 
-Các bước phải phù hợp use case. `clear` tách **mọi entity**, nên không nên dùng một cách mù quáng giữa service lớn. Nếu native SQL làm thay đổi version hoặc FK, rủi ro stale state và lỗi flush sau đó càng cần được xử lý chủ động.
+Choose steps to fit the use case. `clear` detaches **every entity**, so do not invoke it blindly inside a large service method. When native SQL modifies versions or FKs, the risk of stale state and subsequent flush errors needs proactive handling.
 
-## 19. `executeUpdate` khác `getResultList`
+## 19. `executeUpdate` vs. `getResultList`
 
 ### 19.1. SELECT
 
@@ -1324,7 +1324,7 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-Đây là native SELECT trả dữ liệu.
+This is a native SELECT returning data.
 
 ### 19.2. UPDATE/DELETE
 
@@ -1336,17 +1336,17 @@ int affected = em.createNativeQuery(
     .executeUpdate();
 ```
 
-DML dùng `executeUpdate()`, không phải `getResultList()`. Phải có transaction phù hợp cho cập nhật/xóa theo JPA.
+DML uses `executeUpdate()`, not `getResultList()`. An appropriate transaction is required for updates/deletes under JPA.
 
-### 19.3. SQL RETURNING và tính portable
+### 19.3. SQL RETURNING and Portability
 
-Một số database như PostgreSQL có `INSERT ... RETURNING` hoặc `UPDATE ... RETURNING`. Không nên mặc định mọi JPA provider và database đều hỗ trợ cùng cách đưa DML có RETURNING vào `getResultList()` hay ánh xạ entity.
+Some databases like PostgreSQL support `INSERT ... RETURNING` or `UPDATE ... RETURNING`. Do not assume every JPA provider and database supports running DML with `RETURNING` via `getResultList()` or entity mapping in the same way.
 
-Nếu use case phụ thuộc RETURNING, CTE, stored procedure hoặc upsert native, cần xác định **database dialect, JDBC/JPA provider và contract kết quả**. Có thể dùng JDBC hoặc API đặc thù một cách có chủ đích.
+If a use case relies on `RETURNING`, CTEs, stored procedures, or native upserts, verify **database dialect, JDBC/JPA provider behavior, and the result contract**. Dedicated JDBC or vendor-specific APIs can be chosen intentionally when needed.
 
-## 20. Hai EntityManager và transaction độc lập
+## 20. Two `EntityManager` Instances and Independent Transactions
 
-### 20.1. Cùng một hàng, hai managed instance trong hai context
+### 20.1. Same Row, Two Managed Instances in Separate Contexts
 
 ```java
 EntityManager em1 = emf.createEntityManager();
@@ -1367,7 +1367,7 @@ try {
         .setParameter(1, 10L)
         .getSingleResult();
 
-    System.out.println(p1 == p2);       // false trong context riêng.
+    System.out.println(p1 == p2);       // false in separate contexts.
     System.out.println(em1.contains(p1)); // true
     System.out.println(em2.contains(p2)); // true
     System.out.println(em1.contains(p2)); // false
@@ -1377,9 +1377,9 @@ try {
 }
 ```
 
-Giả định là hai `EntityManager` application-managed với persistence context riêng. Cùng giá trị ID không khiến một instance tự managed trong context khác.
+This assumes two application-managed `EntityManager` instances with separate persistence contexts. Having the same ID does not make an instance managed in another context.
 
-### 20.2. Ra khỏi context: entity có thể detached
+### 20.2. Outside the Context: Entities Become Detached
 
 ```java
 Product product;
@@ -1396,19 +1396,19 @@ try {
     em.close();
 }
 
-// Lúc này product vẫn là object Java, nhưng không còn
-// được persistence context vừa đóng theo dõi.
+// At this point product is still a Java object, but it is no longer
+// tracked by the closed persistence context.
 ```
 
-Không nên kết luận “native entity luôn managed vĩnh viễn”. Managed state chỉ tồn tại **trong phạm vi persistence context**. Khi đóng context, entity thường chuyển thành detached. Thay đổi nó ở một request khác không tự được flush về database.
+Do not conclude that a “native entity is permanently managed”. Managed state exists only **within the persistence context's scope**. Once the context closes, the entity becomes detached. Modifying it in another request will not automatically flush to the database.
 
-### 20.3. DTO không “detached” theo nghĩa JPA entity lifecycle
+### 20.3. DTOs Are Not “Detached” in the JPA Entity Lifecycle Sense
 
-Nếu một `ProductSummary` được trả ra khỏi service, nó vẫn là một object Java bình thường. Không cần gọi `detach`, và cũng không có trạng thái new/managed/removed theo lifecycle của entity. Thuật ngữ “detached” dành cho **entity instance từng được quản lý**, không phải mọi DTO đi qua ranh giới transaction.
+When a `ProductSummary` is returned from a service, it remains an ordinary Java object. There is no need to call `detach`, and it has no new/managed/removed states in an entity lifecycle. The term “detached” applies to **entity instances that were once managed**, not every DTO crossing a transaction boundary.
 
-## 21. `getSingleResult`, số hàng và xử lý lỗi
+## 21. `getSingleResult`, Row Counts, and Error Handling
 
-### 21.1. Một hàng hay không có hàng
+### 21.1. One Row vs. No Row
 
 ```java
 Product product = (Product) em.createNativeQuery(
@@ -1419,9 +1419,9 @@ Product product = (Product) em.createNativeQuery(
     .getSingleResult();
 ```
 
-Nếu không có hàng, JPA có thể ném `NoResultException`. Nếu có nhiều hàng do SQL/JOIN hoặc dữ liệu không đúng giả định, `NonUniqueResultException` có thể xuất hiện.
+If there are no rows, JPA can throw `NoResultException`. If there are multiple rows due to SQL/JOIN logic or invalid assumptions, `NonUniqueResultException` may occur.
 
-Một phiên bản muốn xử lý “không có sản phẩm” rõ ràng:
+A variant that handles “product not found” explicitly:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -1436,11 +1436,11 @@ List<Product> products = em.createNativeQuery(
 Product product = products.isEmpty() ? null : products.get(0);
 ```
 
-`setMaxResults(1)` cố ý chỉ lấy một kết quả; nó **không chứng minh** rằng SQL vốn có nhiều hay một hàng. Với `WHERE id = ?` trên PK hợp lệ, số hàng được xác định bởi constraint PK.
+`setMaxResults(1)` intentionally caps results at one; it **does not prove** whether the SQL intrinsically returns one or many rows. With `WHERE id = ?` on a valid PK, row cardinality is enforced by the PK constraint.
 
-### 21.2. Đúng kiểu output
+### 21.2. Matching the Expected Output Shape
 
-Lỗi thường thấy:
+Common mistake:
 
 ```java
 Product product = (Product) em.createNativeQuery(
@@ -1448,9 +1448,9 @@ Product product = (Product) em.createNativeQuery(
 ).getSingleResult();
 ```
 
-Không có entity mapping; cast từ `Object[]` sang `Product` sẽ không hợp lệ.
+There is no entity mapping; casting `Object[]` to `Product` fails.
 
-Một lỗi khác:
+Another mistake:
 
 ```java
 Object[] row = (Object[]) em.createNativeQuery(
@@ -1458,13 +1458,13 @@ Object[] row = (Object[]) em.createNativeQuery(
 ).setParameter(1, 10L).getSingleResult();
 ```
 
-Chỉ một cột nên kết quả thường là `String`, không phải `Object[]`.
+Only one column is selected, so the result is typically `String`, not `Object[]`.
 
-Cách sửa không phải ép kiểu mạnh hơn mà là **đọc đúng contract của query và mapping**.
+The fix is not stronger casting, but **aligning with the query's actual mapping contract**.
 
-### 21.3. Null trong cột scalar
+### 21.3. Nulls in Scalar Columns
 
-Nếu truy vấn trả `NULL`:
+If a query returns `NULL`:
 
 ```java
 Object value = em.createNativeQuery(
@@ -1472,13 +1472,13 @@ Object value = em.createNativeQuery(
 ).setParameter(1, id).getSingleResult();
 ```
 
-`value` có thể null. Nếu dùng constructor mapping, kiểu tham số DTO phải cho phép null hoặc có chính sách `COALESCE`/normalization. Đừng cast null thành primitive hoặc gọi method trên giá trị null mà không kiểm tra.
+`value` can be null. With constructor mapping, DTO parameter types must permit null or apply `COALESCE`/normalization. Do not cast null to a primitive or invoke methods on potentially null values without checks.
 
-## 22. Mẫu tổ chức repository theo mục tiêu trả về
+## 22. Organizing Repository Methods by Return Target
 
-### 22.1. Hai phương thức có tên rõ ràng
+### 22.1. Two Clearly Named Methods
 
-Một repository dùng EntityManager có thể cung cấp:
+A repository using `EntityManager` can provide:
 
 ```java
 public final class ProductNativeRepository {
@@ -1525,51 +1525,51 @@ public final class ProductNativeRepository {
 }
 ```
 
-Ví dụ giả định `ProductSummary` là record ở mục trước. Cần import `jakarta.persistence.EntityManager`, `java.util.List`, `java.math.BigDecimal`.
+This assumes `ProductSummary` is the record from the earlier section, and imports `jakarta.persistence.EntityManager`, `java.util.List`, and `java.math.BigDecimal`.
 
-Sự khác nhau nằm ngay ở tên method:
+The difference is explicit in the method names:
 
-- `findManagedEntity`: caller nhận entity có thể tham gia lifecycle JPA nếu context còn mở.
-- `findSummary`: caller nhận **bản dữ liệu độc lập** chỉ phục vụ đọc.
+- `findManagedEntity`: caller receives an entity capable of participating in the JPA lifecycle while the context remains open.
+- `findSummary`: caller receives a **standalone data snapshot** strictly for reading.
 
-Không nên dùng một method tên chung `queryProduct` mà lúc trả managed entity, lúc trả Object[] tùy điều kiện. Contract không rõ sẽ dẫn đến lỗi update ngoài ý định hoặc ClassCastException.
+Avoid a generic `queryProduct` method that returns a managed entity in one branch and `Object[]` in another. An unclear contract invites unintended updates or `ClassCastException`.
 
-### 22.2. Khi nào chọn managed entity?
+### 22.2. When to Choose a Managed Entity
 
-Phù hợp khi service cần:
+Suitable when the service needs to:
 
-- Thực hiện thao tác nghiệp vụ trên entity trong transaction.
-- Sửa state và để JPA dirty checking đồng bộ.
-- Dùng association hoặc entity graph đã ánh xạ.
-- Áp dụng `@Version` và các quy tắc lifecycle.
-- Chuyển tiếp một instance managed tới những thao tác ORM khác trong cùng context.
+- Execute domain operations on the entity inside a transaction.
+- Mutate state and let JPA dirty checking synchronize changes.
+- Use mapped associations or entity graphs.
+- Enforce `@Version` and lifecycle rules.
+- Pass the managed instance to other ORM operations in the same context.
 
-Nếu chỉ đọc theo khóa chính mà không cần SQL đặc thù, **`em.find(Product.class, id)` có thể đơn giản hơn native SQL**.
+If reading by primary key without specialized SQL, **`em.find(Product.class, id)` can be simpler than native SQL**.
 
-### 22.3. Khi nào chọn DTO/scalar?
+### 22.3. When to Choose a DTO/Scalar
 
-Phù hợp khi:
+Suitable when:
 
-- Chỉ hiển thị vài cột.
-- Query có aggregate, window function, union hoặc CTE.
-- Dữ liệu là tổng hợp nhiều bảng không có entity tương ứng.
-- Muốn tránh để đối tượng read model bị thay đổi và tự dirty-check.
-- Kết quả cần ổn định như một response contract cho API.
-- Chỉ cần ID, tên, thống kê, không cần mở entity graph.
+- Displaying only a subset of columns.
+- Queries use aggregates, window functions, unions, or CTEs.
+- Data combines multiple tables without a corresponding single entity.
+- You want to ensure read models cannot be mutated and dirty-checked.
+- Results require a stable API response contract.
+- Only IDs, names, or statistics are needed without initializing an entity graph.
 
-**Không phải DTO luôn nhanh hơn entity trong mọi trường hợp**, nhưng DTO giúp kiểm soát cột được lấy và tránh chi phí quản lý entity khi chỉ cần dữ liệu đọc.
+**DTOs are not always faster than entities in every scenario**, though DTOs give you control over selected columns and avoid entity management overhead when only read data is needed.
 
-## 23. Caching, query hints và tính nhất quán
+## 23. Caching, Query Hints, and Consistency
 
-### 23.1. L1 cache: persistence context
+### 23.1. L1 Cache: Persistence Context
 
-Khi native SQL trả `Product` managed, JPA phải duy trì identity trong context. Nếu Product ID 10 đã được tải, query có thể trả chính instance cũ. Điều này có thể khiến dữ liệu Java khác với giá trị mới trong database do update trực tiếp.
+When native SQL returns a managed `Product`, JPA must preserve identity within the context. If `Product` ID 10 is already loaded, the query may return the existing instance, causing Java state to diverge from newer database values modified directly.
 
-### 23.2. L2 cache: shared cache
+### 23.2. L2 Cache: Shared Cache
 
-Một số provider bật shared second-level cache. Mở EntityManager mới tránh L1 cũ nhưng không tự chứng minh đã đọc bảng thực tế nếu provider có thể dùng L2.
+Some providers enable a shared second-level cache. Opening a new `EntityManager` avoids the old L1 cache, yet does not prove the underlying table was hit if the provider reads from L2.
 
-Ví dụ hint chuẩn dùng để bỏ qua shared cache khi phù hợp:
+Standard hint example to bypass the shared cache when appropriate:
 
 ```java
 import jakarta.persistence.CacheRetrieveMode;
@@ -1584,17 +1584,17 @@ Product product = em.find(
 );
 ```
 
-Cần import `java.util.Map`. Hint này nhắm tới **shared cache retrieval**, không biến lần `find` trên entity đã managed trong L1 thành một lượt SELECT mới. Với native query, cách áp dụng hint/cache policy cũng cần xét provider và query cụ thể.
+Requires importing `java.util.Map`. This hint targets **shared cache retrieval**; it does not force an entity already managed in L1 to execute a fresh SELECT on `find`. For native queries, how hints and cache policies apply also depends on the provider and query.
 
-### 23.3. Native SQL scalar làm rõ góc nhìn database
+### 23.3. Native SQL Scalars Clarify the Database View
 
-Một native `SELECT product_name ...` trả scalar có thể tránh việc đọc getter của entity cũ. Nhưng kết quả vẫn chịu **transaction isolation**, snapshot và source DB.
+A native `SELECT product_name ...` returning a scalar avoids reading stale getters from a cached entity. Still, results remain governed by **transaction isolation**, snapshots, and the target DB source.
 
-Nếu ứng dụng ghi vào primary nhưng đọc từ replica, một scalar SQL trên replica có thể thấy dữ liệu cũ do replication lag. Vì vậy cần xác định đang muốn kiểm tra **in-memory state**, **flushed SQL state** hay **committed state trên đúng nguồn**.
+If the application writes to a primary and reads from a replica, a scalar SQL query on the replica can observe stale data due to replication lag. Be clear whether you are checking **in-memory state**, **flushed SQL state**, or **committed state on the authoritative source**.
 
-### 23.4. Khi đã có entity managed nhưng muốn read-only response
+### 23.4. When You Already Have a Managed Entity and Need a Read-Only Response
 
-Có thể chuyển managed entity sang DTO:
+You can map the managed entity to a DTO:
 
 ```java
 Product managed = em.find(Product.class, id);
@@ -1607,49 +1607,49 @@ ProductSummary summary = new ProductSummary(
 );
 ```
 
-Bản DTO độc lập, nhưng **nguồn dữ liệu** của nó vẫn có thể là entity đang stale trong L1. DTO không tự làm dữ liệu mới hơn.
+The DTO itself is standalone, yet its **data source** can still be a stale entity in L1. Creating a DTO does not make the underlying data fresher.
 
-Muốn truy vấn báo cáo độc lập khỏi identity map, có thể viết projection SQL scalar/ConstructorResult trực tiếp. Muốn xác minh committed state, đọc sau commit bằng transaction và kết nối phù hợp.
+To query reports independently of the identity map, write a scalar/ConstructorResult SQL projection directly. To verify committed state, read after commit using an appropriate transaction and connection.
 
-## 24. Native SQL và tính portable
+## 24. Native SQL and Portability
 
-### 24.1. Ngôn ngữ SQL phụ thuộc database
+### 24.1. SQL Dialect Depends on the Database
 
-Native query cho phép:
+Native queries unlock:
 
-- Window functions như `ROW_NUMBER()`.
-- CTE bằng `WITH`.
-- JSON operators và aggregate đặc thù.
-- Vendor-specific pagination/locking.
-- DML nâng cao theo database.
+- Window functions like `ROW_NUMBER()`.
+- CTEs using `WITH`.
+- Database-specific JSON operators and aggregates.
+- Vendor-specific pagination/locking clauses.
+- Database-specific advanced DML.
 
-Nhưng chúng **không nhất thiết portable** giữa PostgreSQL, MySQL, SQL Server, Oracle và các hệ quản trị khác.
+However, these are **not necessarily portable** across PostgreSQL, MySQL, SQL Server, Oracle, and other RDBMSs.
 
-### 24.2. Result-set mapping là contract riêng
+### 24.2. Result-Set Mapping Is Its Own Contract
 
-Ngay cả khi câu SQL chạy trên database mới, các alias và kiểu cột phải khớp mapping:
+Even if an SQL query runs on a new database, column aliases and types must match the mapping:
 
 ```java
 @ColumnResult(name = "line_count", type = Long.class)
 ```
 
-Nếu SQL đổi:
+If the SQL changes to:
 
 ```sql
 COUNT(ol.id) AS total_lines
 ```
 
-nhưng mapping vẫn đòi `line_count`, provider có thể không tìm thấy cột. Phải cập nhật SQL và mapping cùng nhau.
+while the mapping still expects `line_count`, the provider can fail to find the column. Keep SQL and mapping updated together.
 
-### 24.3. Named parameter trong native SQL có thể kém portable hơn positional
+### 24.3. Named Parameters in Native SQL Can Be Less Portable Than Positional Parameters
 
-JPA hỗ trợ `setParameter`, nhưng **native SQL named parameters** không phải đặc điểm được đảm bảo giống nhau trên mọi provider ở mọi thế hệ chuẩn. Khi ưu tiên portability, dùng positional parameter `?1` hoặc cơ chế provider hỗ trợ đã được xác định rõ.
+JPA provides `setParameter`, yet **named parameters in native SQL** are not guaranteed uniformly across every provider and specification generation. When portability is a priority, use positional parameters (`?1`) or a provider-supported mechanism that has been explicitly verified.
 
-Không tự đặt dấu `?` trong SQL rồi trông chờ mọi cách binding tương thích nếu nhà cung cấp dùng quy tắc riêng; hãy dùng cú pháp phù hợp phiên bản JPA/provider và database của dự án.
+Do not place `?` placeholders randomly in SQL expecting identical binding behavior if a provider imposes specific rules; follow the syntax supported by your JPA version, provider, and database.
 
-### 24.4. Không bind identifier như giá trị
+### 24.4. Do Not Bind Identifiers as Values
 
-Parameter binding được thiết kế cho **giá trị**:
+Parameter binding is meant for **values**:
 
 ```java
 em.createNativeQuery(
@@ -1658,19 +1658,19 @@ em.createNativeQuery(
 ).setParameter(1, sku);
 ```
 
-Không thể dùng parameter để thay tên bảng/cột theo kiểu:
+You cannot use parameters to substitute table or column names such as:
 
 ```sql
 SELECT * FROM ?1 ORDER BY ?2
 ```
 
-Nếu ứng dụng cần chọn động cột sort hoặc bảng theo chế độ báo cáo, phải dùng **whitelist tên identifier hợp lệ** do ứng dụng kiểm soát, không nối raw input không tin cậy vào SQL. Native SQL không miễn trừ nguy cơ SQL injection.
+If the application needs dynamic sort columns or table selection for reporting modes, use an **application-controlled whitelist of valid identifiers**, never concatenating untrusted raw input into SQL. Native SQL is not immune to SQL injection.
 
-## 25. Transaction và dữ liệu đọc độc lập
+## 25. Transactions and Standalone Read Data
 
-### 25.1. Entity managed cần transaction để ghi
+### 25.1. Managed Entities Need a Transaction for Writes
 
-Một native entity SELECT có thể được thực hiện để đọc, nhưng muốn thay đổi entity được flush/commit đúng cách thì phải có ranh giới transaction phù hợp.
+A native entity SELECT can be executed to read data, but persisting changes cleanly via flush/commit requires an active transaction boundary.
 
 ```java
 em.getTransaction().begin();
@@ -1694,50 +1694,50 @@ try {
 }
 ```
 
-Trong Spring/Jakarta EE, transaction có thể được quản lý bởi framework/container; không trộn mô hình RESOURCE_LOCAL với JTA khi triển khai.
+In Spring or Jakarta EE, transactions are typically managed by the framework/container; do not mix `RESOURCE_LOCAL` and `JTA` transaction models.
 
-### 25.2. DTO độc lập không cần dirty checking
+### 25.2. Standalone DTOs Do Not Need Dirty Checking
 
-Nếu native query trả DTO, có thể đọc trong transaction read-only phù hợp, nhưng thay đổi DTO không được tự lưu.
+When a native query returns DTOs, it can run inside an appropriate read-only transaction, and modifying the DTO will not persist changes automatically.
 
 ```java
 ProductSummary summary = repository.findSummary(10L);
 
-// Muốn cập nhật dữ liệu, gọi một command/use case riêng,
-// không kỳ vọng thay đổi summary sẽ tạo UPDATE.
+// To update data, invoke a separate command/use case;
+// do not expect mutating summary to emit an UPDATE.
 ```
 
-Tầng HTTP/controller thường an toàn hơn khi chỉ nhận DTO vì không lộ semantics quản lý entity qua nhiều request.
+HTTP/controller layers are generally safer when receiving only DTOs because entity-management semantics do not leak across requests.
 
-### 25.3. Xác minh sau commit bằng context mới
+### 25.3. Post-Commit Verification Using a Fresh Context
 
-Một quy trình integration test có chủ đích:
+An intentional integration-testing flow:
 
 ```text
 Writer EntityManager
   |
   +-- begin transaction
-  +-- native entity SELECT -> Product managed
-  +-- sửa Product qua domain method
+  +-- native entity SELECT -> managed Product
+  +-- modify Product via domain method
   +-- flush
-  +-- commit thành công
+  +-- commit succeeds
   +-- close
 
-Reader EntityManager mới
+Fresh Reader EntityManager
   |
-  +-- bắt đầu transaction đọc phù hợp
-  +-- native scalar SELECT/DTO query
-  +-- so sánh giá trị từ DB source
+  +-- start appropriate read transaction
+  +-- native scalar SELECT / DTO query
+  +-- compare values from DB source
   +-- end transaction / close
 ```
 
-Chỉ gọi lại `createNativeQuery(sql, Product.class)` trên writer chưa đóng **không phải kiểm tra đọc độc lập**, vì identity map có thể trả lại cùng Product instance.
+Calling `createNativeQuery(sql, Product.class)` again on the still-open writer **is not an independent read check**, because the identity map can return the exact same `Product` instance.
 
-## 26. Kiểm thử hai dạng kết quả
+## 26. Testing Both Result Forms
 
-### 26.1. Test entity mapping và trạng thái managed
+### 26.1. Testing Entity Mapping and Managed State
 
-Giả sử test đã chuẩn bị Product ID 10 trong database thử nghiệm:
+Assuming test setup seeded `Product` ID 10 in the test database:
 
 ```java
 @Test
@@ -1756,9 +1756,9 @@ void nativeEntityResultIsManaged() {
 }
 ```
 
-Hai assert này xác nhận semantics của entity result trong context hiện tại. Chúng **không chứng minh transaction đã commit**.
+These assertions confirm entity result semantics within the current context. They **do not prove the transaction committed**.
 
-### 26.2. Test scalar không phải entity
+### 26.2. Testing That a Scalar Is Not an Entity
 
 ```java
 @Test
@@ -1774,9 +1774,9 @@ void nativeScalarResultIsIndependentValue() {
 }
 ```
 
-`assertInstanceOf` dùng JUnit 5 phiên bản hỗ trợ API này; với phiên bản khác có thể dùng `assertTrue(value instanceof String)`. Không gọi `em.contains(value)` cho `String`, bởi nó không phải entity.
+`assertInstanceOf` requires a JUnit 5 version supporting this API; on older versions, use `assertTrue(value instanceof String)`. Do not call `em.contains(value)` on a `String`, since it is not an entity.
 
-### 26.3. Test DTO result không bị dirty checking
+### 26.3. Testing That DTO Results Are Not Dirty-Checked
 
 ```java
 @Test
@@ -1795,13 +1795,13 @@ void nativeDtoDoesNotBecomeManagedEntity() {
             .getSingleResult();
 
     assertEquals("KB-001", result.sku());
-    // ProductSalesSummary là DTO/record, không có lifecycle entity.
+    // ProductSalesSummary is a DTO/record with no entity lifecycle.
 }
 ```
 
-Trong test thực tế, dữ liệu mẫu phải được seed và `ProductSalesSummaryMapping` phải được đăng ký trong persistence unit.
+In real tests, sample data must be seeded and `ProductSalesSummaryMapping` must be registered in the persistence unit.
 
-### 26.4. Test đọc lại sau native UPDATE
+### 26.4. Testing Read-Back After Native UPDATE
 
 ```java
 @Test
@@ -1812,7 +1812,7 @@ void nativeUpdateDoesNotRefreshExistingManagedState() {
     em.createNativeQuery(
             "UPDATE products SET product_name = ?1 WHERE id = ?2"
         )
-        .setParameter(1, "Tên từ native SQL")
+        .setParameter(1, "Name from native SQL")
         .setParameter(2, 10L)
         .executeUpdate();
 
@@ -1822,61 +1822,61 @@ void nativeUpdateDoesNotRefreshExistingManagedState() {
         .setParameter(1, 10L)
         .getSingleResult();
 
-    assertEquals("Tên từ native SQL", sqlValue);
-    // product.getName() có thể vẫn giữ giá trị cũ.
-    // Không dùng assertEquals(before, product.getName()) như một
-    // cam kết portable trong mọi cấu hình, hãy xác minh semantics cần.
+    assertEquals("Name from native SQL", sqlValue);
+    // product.getName() may still retain the old value.
+    // Do not treat assertEquals(before, product.getName()) as a portable
+    // guarantee across all setups; verify the required semantics explicitly.
 }
 ```
 
-Test phải được thực thi trong transaction ghi phù hợp và rollback/cleanup dữ liệu sau thử nghiệm. Nếu muốn kết luận dữ liệu **đã commit**, cần tạo transaction đọc mới sau khi writer commit thành công.
+Tests must run inside an appropriate write transaction with proper rollback/cleanup afterward. To conclude data **is committed**, open a new read transaction after the writer commits.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “Native SQL luôn trả object độc lập, không managed.” | Native entity mapping bằng `Product.class` hoặc `EntityResult` trả entity managed trong context. |
-| “Trả đủ cột entity thì JPA tự tạo entity.” | Không khai báo mapping, query thường trả scalar/`Object[]`. |
-| “Có `@SqlResultSetMapping` là entity managed.” | Phải xem mapping dùng `EntityResult`, `ColumnResult` hay `ConstructorResult`. |
-| “`Object[]` chứa Product thì cả mảng là managed.” | Chỉ phần tử Product được ánh xạ entity mới managed; scalar khác vẫn độc lập. |
-| “DTO có ID nên có thể merge vào JPA.” | DTO không phải entity; áp dụng dữ liệu vào managed entity có kiểm soát. |
-| “Gọi native SELECT lần nữa luôn refresh entity.” | Identity map có thể trả cùng instance đã quản lý; dùng refresh/readback riêng. |
-| “Ánh xạ entity chỉ cần id và name.” | Native entity query cần result set đủ cho metadata entity, bao gồm version/mapping liên quan. |
-| “Native query dùng JOIN luôn tránh duplicate.” | JOIN 1-n có thể nhân bản hàng; identity map không đồng nghĩa result list khử trùng. |
-| “Dùng `COUNT(*)` luôn nhận Integer.” | Driver/provider có thể trả dạng Number khác; dùng kiểu phù hợp. |
-| “ConstructorResult làm DTO managed.” | ConstructorResult tạo object kết quả, không tự tạo managed entity DTO. |
-| “Đổi `row[1]` trong Object[] sẽ tự UPDATE.” | Mảng giá trị không có dirty checking. |
-| “Native UPDATE tự cập nhật mọi entity đang managed.” | Direct SQL có thể làm persistence context stale. |
-| “Native DML tự thực hiện `@PreUpdate`/`@PreRemove`.” | Nó không gọi lifecycle callbacks từng entity như thao tác ORM-managed. |
-| “Native UPDATE mặc nhiên tuân thủ `@Version`.” | Phải tự thiết kế version check/update nếu dùng SQL thủ công. |
-| “`clear()` cũng xóa mọi shared cache.” | Clear chỉ tách entities khỏi context L1; L2 có cơ chế riêng. |
-| “Native scalar sau flush chứng minh commit.” | Scalar đọc theo transaction hiện tại; flush khác commit. |
-| “Mở EntityManager mới luôn đọc bảng gốc.” | Shared cache, replica và isolation còn ảnh hưởng. |
-| “Native SQL cho phép bind tên bảng bằng `?1`.” | Tham số bind giá trị; tên identifier cần whitelist nếu động. |
-| “Query DTO luôn nhanh hơn query entity.” | Phụ thuộc số cột, query plan, cache và workload; không có bảo đảm tuyệt đối. |
-| “`createNativeQuery` trả TypedQuery<Product>.” | API thường trả `Query`; cast phần tử theo mapping đã khai báo. |
+| “Native SQL always returns standalone, unmanaged objects.” | Native entity mapping via `Product.class` or `EntityResult` returns managed entities in the context. |
+| “Returning all entity columns causes JPA to build an entity automatically.” | Without a mapping declaration, queries normally return scalars/`Object[]`. |
+| “Having `@SqlResultSetMapping` means the result is a managed entity.” | Check whether the mapping uses `EntityResult`, `ColumnResult`, or `ConstructorResult`. |
+| “If `Object[]` contains a `Product`, the whole array is managed.” | Only the entity-mapped `Product` element is managed; other scalars remain standalone. |
+| “A DTO has an ID, so it can be passed to `merge` in JPA.” | A DTO is not an entity; apply its data onto a managed entity in a controlled manner. |
+| “Calling a native SELECT again always refreshes the entity.” | The identity map may return the existing managed instance; use `refresh` or a separate read-back. |
+| “Mapping an entity only needs `id` and `name`.” | Native entity queries need a result set complete enough for the entity's metadata, including `@Version`/mapped fields. |
+| “Native JOIN queries always avoid duplicates.” | 1-to-N JOINs can multiply rows; the identity map does not deduplicate the result list. |
+| “`COUNT(*)` always returns `Integer`.” | Drivers/providers can return another `Number` type; handle numeric types properly. |
+| “`ConstructorResult` makes DTOs managed.” | `ConstructorResult` instantiates result objects; it does not turn DTOs into managed entities. |
+| “Changing `row[1]` in `Object[]` triggers an UPDATE.” | Value arrays have no dirty checking. |
+| “Native UPDATE refreshes all managed entities.” | Direct SQL can leave the persistence context stale. |
+| “Native DML triggers `@PreUpdate`/`@PreRemove`.” | It bypasses per-entity lifecycle callbacks unlike ORM-managed operations. |
+| “Native UPDATE automatically honors `@Version`.” | You must implement version checks/increments yourself in manual SQL. |
+| “`clear()` also wipes all shared caches.” | `clear()` only detaches entities from L1; L2 has its own mechanisms. |
+| “A native scalar after `flush` proves commit.” | Scalars read within the current transaction; `flush` is not `commit`. |
+| “Opening a new `EntityManager` always reads the primary table.” | Shared cache, read replicas, and transaction isolation still apply. |
+| “Native SQL lets you bind a table name with `?1`.” | Parameters bind values; dynamic identifiers require whitelisting. |
+| “DTO queries are always faster than entity queries.” | Performance depends on columns, query plans, caching, and workload; there is no absolute guarantee. |
+| “`createNativeQuery` returns `TypedQuery<Product>`.” | The API typically returns `Query`; cast elements according to the declared mapping. |
 
-## 28. Bảng chọn chiến lược ánh xạ
+## 28. Mapping Strategy Decision Table
 
-| Mục tiêu của use case | Cách bắt đầu | Vì sao |
+| Use case goal | Starting choice | Why |
 |---|---|---|
-| Tải Product để thay đổi trong transaction | `em.find`, JPQL entity query hoặc `createNativeQuery(sql, Product.class)` | Cần managed entity và dirty checking |
-| Tải Product bằng SQL đặc thù nhưng vẫn cần managed | `createNativeQuery(sql, Product.class)` hoặc `@EntityResult` | Ánh xạ theo entity metadata |
-| Trả SKU/tên cho API | Native scalar projection hoặc DTO | Không cần entity lifecycle |
-| Trả số Product đang có | `COUNT(*)` scalar với `Number` | Không tạo entity vô ích |
-| Báo cáo OrderLine theo Product | `@ConstructorResult` DTO hoặc Object[] mapper | Kết quả là aggregate, không phải Product entity đơn |
-| SQL có alias không trùng entity mapping | `@FieldResult` trong `@EntityResult` | Liên kết alias với thuộc tính Java |
-| Một Product kèm một số đếm | Mapping kết hợp `EntityResult` + `ColumnResult` | Phần tử entity managed; scalar độc lập |
-| Muốn immutable read model | Record/DTO | Tránh vô tình sửa entity managed |
-| Cần UPDATE qua SQL tối ưu hàng loạt | Native `executeUpdate` với version/cache/transaction policy rõ | DML không tự theo dõi entity lifecycle |
-| Cần xác minh SQL từ database nguồn sau commit | Native scalar/JDBC trong reader mới | Không chỉ đọc lại object từ L1 |
-| Query native kết hợp nhiều bảng, tên cột trùng | Alias rõ, `FieldResult` hoặc DTO | Tránh mơ hồ result mapping |
+| Load `Product` to modify in a transaction | `em.find`, JPQL entity query, or `createNativeQuery(sql, Product.class)` | Needs a managed entity and dirty checking |
+| Load `Product` using vendor SQL while keeping it managed | `createNativeQuery(sql, Product.class)` or `@EntityResult` | Maps via entity metadata |
+| Return SKU/name for an API | Native scalar projection or DTO | No entity lifecycle needed |
+| Return total number of `Product` rows | Scalar `COUNT(*)` via `Number` | Avoids pointless entity instantiation |
+| Report `OrderLine` metrics per `Product` | `@ConstructorResult` DTO or `Object[]` mapper | Result is an aggregate, not a single `Product` entity |
+| SQL uses aliases differing from entity column names | `@FieldResult` inside `@EntityResult` | Maps aliases to Java properties |
+| One `Product` paired with a count | Combined `EntityResult` + `ColumnResult` mapping | Entity element is managed; scalar is standalone |
+| Immutable read model | Record/DTO | Prevents accidental mutation of managed entities |
+| Bulk optimized SQL UPDATE | Native `executeUpdate` with clear version/cache/transaction policy | DML does not automatically track entity lifecycle |
+| Verify committed SQL state on source DB | Native scalar/JDBC in a fresh reader | Does not merely read objects from L1 |
+| Multi-table native query with colliding column names | Clear aliases, `FieldResult`, or DTO | Avoids ambiguous result mapping |
 
-## 29. Bài thực hành
+## 29. Practice Exercises
 
-### Bài 1 — Cùng SQL nhưng hai cách trả kết quả
+### Exercise 1 — Same SQL Table, Two Result Forms
 
-Với Product ID 10, chạy:
+For `Product` ID 10, run:
 
 ```java
 em.createNativeQuery(
@@ -1885,7 +1885,7 @@ em.createNativeQuery(
 );
 ```
 
-và:
+and:
 
 ```java
 em.createNativeQuery(
@@ -1894,111 +1894,111 @@ em.createNativeQuery(
 );
 ```
 
-Quan sát kiểu Java trả về, kết quả `em.contains` với entity và việc raw query trả `Object[]`. Giải thích vì sao cùng bảng không có nghĩa cùng lifecycle.
+Observe the returned Java types, `em.contains` behavior on the entity, and how the raw query returns `Object[]`. Explain why querying the same table does not imply the same lifecycle.
 
-### Bài 2 — Kiểm tra managed identity
+### Exercise 2 — Checking Managed Identity
 
-Tải Product ID 10 bằng `em.find` rồi bằng native query `Product.class` trong cùng EntityManager. So sánh hai reference với `==` và `em.contains`.
+Load `Product` ID 10 using `em.find` and then via a native `Product.class` query within the same `EntityManager`. Compare the two references using `==` and `em.contains`.
 
-Sau đó mở một EntityManager khác, tải cùng Product và phân biệt persistent identity với Java object identity.
+Then open a second `EntityManager`, load the same `Product`, and distinguish persistent identity from Java object identity.
 
-### Bài 3 — Dirty checking của native entity
+### Exercise 3 — Dirty Checking on a Native Entity
 
-Trong transaction, tải Product bằng native entity query, gọi `rename`, `flush` rồi commit. Mở reader context mới đọc lại cột `product_name`.
+Inside a transaction, load a `Product` with a native entity query, call `rename`, `flush`, and commit. Open a fresh reader context and read the `product_name` column.
 
-So sánh với việc đổi một phần tử trong `Object[]` hoặc sửa một DTO mutable rồi commit. Vì sao chỉ một trong những cách đó có thể tạo UPDATE tự động?
+Compare this with mutating an element in `Object[]` or modifying a mutable DTO and committing. Why does only one of those emit an automatic `UPDATE`?
 
-### Bài 4 — Thiếu cột khi ánh xạ entity
+### Exercise 4 — Missing Columns in Entity Mapping
 
-Thử `createNativeQuery("SELECT id, sku FROM products", Product.class)` và quan sát phản ứng provider. Xem metadata của `Product` gồm `unitPrice` và `@Version`.
+Try `createNativeQuery("SELECT id, sku FROM products", Product.class)` and observe how the provider responds. Review `Product`'s metadata including `unitPrice` and `@Version`.
 
-Giải thích tại sao partial projection nên là DTO thay vì yêu cầu managed entity không đầy đủ.
+Explain why partial projections should use DTOs rather than requesting incomplete managed entities.
 
-### Bài 5 — ColumnResult và ConstructorResult
+### Exercise 5 — `ColumnResult` and `ConstructorResult`
 
-Tạo hai mapping:
+Create two mappings:
 
-1. `@SqlResultSetMapping` gồm hai `ColumnResult`.
-2. `@SqlResultSetMapping` gồm một `ConstructorResult` tới record `ProductSalesSummary`.
+1. An `@SqlResultSetMapping` with two `ColumnResult` entries.
+2. An `@SqlResultSetMapping` with one `ConstructorResult` targeting the `ProductSalesSummary` record.
 
-Viết câu SQL với alias khớp annotation, quan sát shape của `getResultList()` và chứng minh DTO không có dirty checking.
+Write SQL queries with aliases matching the annotations, inspect the shape of `getResultList()`, and verify that the DTO has no dirty checking.
 
-### Bài 6 — EntityResult và FieldResult
+### Exercise 6 — `EntityResult` and `FieldResult`
 
-Đổi alias các cột Product thành `pid`, `psku`, `pname`, `price_value`, `version_value`. Khai báo `@FieldResult` tương ứng để map về Product.
+Alias the `Product` columns to `pid`, `psku`, `pname`, `price_value`, and `version_value`. Declare the matching `@FieldResult` annotations to map back to `Product`.
 
-So sánh với việc chỉ cast `Object[]` thành Product: vì sao JPA cần metadata result mapping?
+Compare this with casting `Object[]` to `Product`: why does JPA need result mapping metadata?
 
-### Bài 7 — Kết quả hỗn hợp
+### Exercise 7 — Mixed Results
 
-Truy vấn `ProductAndOrderLineCount` trả `Object[]`, trong đó phần tử đầu là `Product` managed và phần tử sau là `Long` scalar.
+Query `ProductAndOrderLineCount` returning `Object[]`, where the first element is a managed `Product` and the second is a scalar `Long`.
 
-Kiểm tra identity của Product với `em.find` và phân tích tại sao số đếm không phải thuộc tính được dirty-check của Product.
+Verify the `Product` identity against `em.find` and analyze why the count is not a dirty-checked property of `Product`.
 
-### Bài 8 — JOIN nhân bản hàng
+### Exercise 8 — JOIN Duplicating Rows
 
-Tạo Product có ba OrderLine. Chạy native SQL `SELECT p.* FROM products p JOIN order_lines ol ...` và quan sát result list.
+Create a `Product` with three `OrderLine` rows. Run native SQL `SELECT p.* FROM products p JOIN order_lines ol ...` and observe the result list.
 
-Viết lại bằng `WHERE EXISTS` hoặc `DISTINCT` để chỉ lấy Product duy nhất. Giải thích vì sao persistence context quản lý một instance không tự bảo đảm danh sách không lặp.
+Rewrite the query using `WHERE EXISTS` or `DISTINCT` to fetch each `Product` once. Explain why the persistence context managing a single instance does not guarantee a duplicate-free list.
 
-### Bài 9 — Native UPDATE làm context stale
+### Exercise 9 — Native UPDATE Causing a Stale Context
 
-Tải Product bằng `find`, sau đó chạy native `UPDATE products SET product_name = ...` trong cùng transaction. So sánh:
+Load a `Product` via `find`, then run a native `UPDATE products SET product_name = ...` in the same transaction. Compare:
 
 - `product.getName()`.
 - Native scalar `SELECT product_name`.
-- `em.refresh(product)` rồi đọc getter.
+- `em.refresh(product)` followed by reading the getter.
 
-Giải thích những giá trị nào phản ánh DB trong transaction và tại sao vẫn chưa chứng minh commit.
+Explain which values reflect the DB inside the transaction and why that still does not prove commit.
 
-### Bài 10 — Optimistic locking với native SQL
+### Exercise 10 — Optimistic Locking with Native SQL
 
-Thêm hai transaction cùng cập nhật Product có `@Version`. So sánh cách ORM-managed update dùng version với native UPDATE chỉ có `WHERE id = ?`.
+Simulate two transactions updating a `@Version`-enabled `Product`. Compare how ORM-managed updates use the version column against a native UPDATE with only `WHERE id = ?`.
 
-Thiết kế native UPDATE có `WHERE id = ? AND row_version = ?`, tăng version và kiểm tra số hàng ảnh hưởng. Đánh giá việc refresh/clear context sau DML.
+Design a native UPDATE with `WHERE id = ? AND row_version = ?`, incrementing version and checking the affected row count. Evaluate refreshing or clearing the context after DML.
 
-### Bài 11 — DTO API và command cập nhật
+### Exercise 11 — DTO API and Update Command
 
-Tạo endpoint chỉ đọc trả `ProductSummary` record. Thiết kế endpoint cập nhật nhận `ProductUpdateCommand`, tìm Product managed theo ID và áp dụng thay đổi có phân quyền/validation.
+Build a read-only endpoint returning a `ProductSummary` record. Design an update endpoint accepting a `ProductUpdateCommand`, finding the managed `Product` by ID, and applying changes with authorization and validation.
 
-Tại sao không nên deserialize DTO rồi gửi trực tiếp vào `em.merge` như một entity?
+Why should you not deserialize a DTO and pass it directly to `em.merge` as an entity?
 
-### Bài 12 — Test sau commit
+### Exercise 12 — Post-Commit Integration Test
 
-Viết integration test:
+Write an integration test:
 
-1. Writer transaction tải native Product entity, sửa giá, flush và commit.
-2. Reader transaction/context mới chạy native scalar SELECT trên database nguồn.
-3. So sánh giá với BigDecimal theo chính sách scale.
-4. Kiểm tra việc rollback ở một test khác không để lại committed change.
+1. Writer transaction loads a native `Product` entity, updates its price, flushes, and commits.
+2. A fresh reader transaction/context executes a native scalar SELECT against the source database.
+3. Compare prices with `BigDecimal` using an explicit scale policy.
+4. Verify in another test that rolling back leaves no committed changes.
 
-Tách kết luận “managed trong context” khỏi “đã commit và reader độc lập đọc thấy”.
+Separate the conclusions “managed in context” from “committed and observed by an independent reader”.
 
-### Bài 13 — Tối ưu độ rộng kết quả
+### Exercise 13 — Optimizing Result Width
 
-So sánh hai query với dữ liệu nhiều Product:
+Compare two queries over a large number of `Product` rows:
 
-- `SELECT p.*` ánh xạ entity.
-- `SELECT p.sku, p.product_name` ánh xạ DTO.
+- `SELECT p.*` mapped to entities.
+- `SELECT p.sku, p.product_name` mapped to DTOs.
 
-Quan sát SQL, kích thước dữ liệu truyền, thời gian và memory/persistence context. Không kết luận một cách luôn nhanh hơn mà không có số đo.
+Observe the SQL, payload size transferred, execution time, and memory/persistence-context footprint. Do not claim one is always faster without measurements.
 
-### Bài 14 — Portability của alias và kiểu dữ liệu
+### Exercise 14 — Portability of Aliases and Data Types
 
-Chạy `COUNT(*)` và một aggregate numeric qua raw native query trên database/provider đang dùng. Ghi nhận kiểu Java nhận được rồi dùng `ColumnResult(type=...)` phù hợp.
+Run `COUNT(*)` and a numeric aggregate through a raw native query on your target database and provider. Record the observed Java types and apply matching `ColumnResult(type=...)` annotations.
 
-Thử đổi alias SQL mà không đổi mapping để hiểu vì sao `SqlResultSetMapping` là một contract cần đồng bộ với câu SELECT.
+Experiment with renaming an SQL alias without updating the mapping to see why `SqlResultSetMapping` is a contract that must stay in sync with the SELECT clause.
 
-## 30. Ghi nhớ cốt lõi
+## 30. Core Takeaways
 
-**Native SQL không quyết định entity được quản lý hay dữ liệu độc lập chỉ dựa trên câu SQL.** Quyết định quan trọng là **cách ánh xạ result set**:
+**Native SQL does not determine whether a result is a managed entity or standalone data based on the SQL text alone.** The decisive factor is **how the result set is mapped**:
 
-- `createNativeQuery(sql, Product.class)` hoặc `@EntityResult` trả **entity managed** trong persistence context tương ứng.
-- `createNativeQuery(sql)` không ánh xạ entity thường trả **scalar/`Object[]`**.
-- `@ColumnResult` trả **giá trị cột**.
-- `@ConstructorResult` tạo **DTO/read model độc lập** khi target class không phải entity.
-- Mapping kết hợp có thể trả `Object[]` chứa **cả managed entity và scalar**, với semantics riêng cho từng phần tử.
+- `createNativeQuery(sql, Product.class)` or `@EntityResult` returns **managed entities** inside the corresponding persistence context.
+- `createNativeQuery(sql)` without an entity mapping typically returns **scalars/`Object[]`**.
+- `@ColumnResult` returns **column values**.
+- `@ConstructorResult` creates **standalone DTO/read models** when the target class is not an entity.
+- Combined mappings can return `Object[]` containing **both managed entities and scalars**, each carrying its own lifecycle semantics.
 
-Managed entity có identity map, dirty checking và vòng đời JPA; DTO/scalar chỉ chứa dữ liệu và **không tự được flush** khi sửa. Native SELECT ánh xạ entity cũng **không nhất thiết làm mới** instance đã managed. Native UPDATE/DELETE lại có thể khiến persistence context stale và không tự thực hiện các callback, cascade hay kiểm tra `@Version` như thao tác entity-managed.
+Managed entities participate in the identity map, dirty checking, and JPA lifecycle; DTOs/scalars only carry data and are **not automatically flushed** when edited. Similarly, entity-mapped native SELECTs do **not automatically refresh** already-managed instances, and native UPDATE/DELETE statements can leave the persistence context stale while bypassing ORM callbacks, cascades, and `@Version` checks.
 
-Vì vậy, hãy bắt đầu từ mục đích: **cần chỉnh sửa một entity trong transaction hay chỉ cần trả dữ liệu cho API/báo cáo?** Sau đó chọn entity mapping hoặc scalar/DTO projection, quản lý alias/kiểu kết quả rõ ràng, xác định transaction/cache và dùng lượt đọc độc lập khi cần xác minh dữ liệu tại database.
+Always start from intent: **do you need to modify an entity inside a transaction, or simply return data for an API or report?** From there, choose either entity mapping or scalar/DTO projection, keep aliases and result types consistent, define transaction and caching behavior clearly, and use an independent read when verifying persisted database state.

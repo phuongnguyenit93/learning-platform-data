@@ -1,35 +1,35 @@
-# Mô hình hóa tài nguyên hạ tầng bằng Resource trong Backstage
+# Modeling Infrastructure Resources with Resource in Backstage
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một dịch vụ phần mềm thường phụ thuộc vào nhiều tài nguyên hạ tầng: cơ sở dữ liệu, object storage, hàng đợi sự kiện, cache, mạng riêng, cụm Kubernetes hoặc CDN. Khi các tài nguyên này chỉ được ghi trong Terraform, manifest triển khai hoặc tài liệu vận hành rời rạc, người phát triển khó trả lời nhanh các câu hỏi: dịch vụ đang dùng hạ tầng nào, ai chịu trách nhiệm, tài nguyên thuộc hệ thống nào và nếu một tài nguyên gặp sự cố thì những thành phần nào có thể bị ảnh hưởng?
+A software service typically depends on multiple infrastructure resources: databases, object storage, event queues, caches, private networks, Kubernetes clusters, or CDNs. When these resources are recorded only in Terraform, deployment manifests, or scattered operational docs, developers struggle to answer quickly: which infrastructure is a service using, who is responsible, which system does a resource belong to, and if a resource fails, which components could be affected?
 
-Trong **Backstage Software Catalog**, entity kind **Resource** biểu diễn hạ tầng vật lý hoặc ảo mà một Component cần để vận hành. Đưa Resource vào cùng Catalog với Component, API và System giúp hình thành mô hình quan hệ để khám phá dấu chân hạ tầng và xây dựng công cụ vận hành. Đây là một phần của module `DEVOPS_BACKSTAGE`, hướng đến trải nghiệm tự phục vụ với metadata sở hữu, Software Templates, TechDocs, plugin DevOps và tích hợp hệ thống.
+In the **Backstage Software Catalog**, the **Resource** entity kind represents physical or virtual infrastructure that a Component requires to operate. Bringing Resources into the same Catalog alongside Components, APIs, and Systems creates a relational model to discover the infrastructure footprint and build operational tooling. This is part of the `DEVOPS_BACKSTAGE` module, aiming for a self-service experience with ownership metadata, Software Templates, TechDocs, DevOps plugins, and system integrations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Resource với Component, API và System.
-2. Tạo Resource descriptor bằng `catalog-info.yaml` và khai báo đúng các trường bắt buộc.
-3. Gắn owner, system, type và metadata phục vụ tra cứu hoặc liên kết công cụ hạ tầng.
-4. Mô tả quan hệ `dependsOn` / `dependencyOf` giữa Component và Resource.
-5. Xây dựng danh mục tài nguyên có quy ước tên, loại, owner và vòng đời cập nhật rõ ràng.
-6. Xác định dữ liệu nào nên nằm trong Catalog, dữ liệu nào tiếp tục thuộc Terraform, cloud provider hoặc plugin vận hành.
+1. Distinguish Resource from Component, API, and System.
+2. Create a Resource descriptor with `catalog-info.yaml` and declare required fields correctly.
+3. Attach owner, system, type, and metadata for discovery or linking infrastructure tools.
+4. Describe `dependsOn` / `dependencyOf` relations between Components and Resources.
+5. Build a resource catalog with clear naming, type, owner, and update lifecycle conventions.
+6. Determine which data belongs in the Catalog and which data remains in Terraform, cloud providers, or operational plugins.
 
-## 2. Resource nằm ở đâu trong mô hình hệ thống?
+## 2. Where Does Resource Fit in the System Model?
 
-Backstage mô hình hóa hệ sinh thái phần mềm bằng các entity có quan hệ với nhau:
+Backstage models the software ecosystem using interrelated entities:
 
-| Entity | Đại diện cho | Ví dụ |
+| Entity | Represents | Examples |
 | --- | --- | --- |
-| **Component** | Một đơn vị phần mềm được phát triển hoặc vận hành | `payment-api`, website, thư viện, data pipeline |
-| **API** | Hợp đồng hoặc giao diện mà Component cung cấp/tiêu thụ | REST API, GraphQL schema, event contract |
-| **Resource** | Hạ tầng vật lý hoặc ảo cần để Component hoạt động | PostgreSQL database, S3 bucket, Pub/Sub topic, CDN, Kubernetes cluster |
-| **System** | Nhóm Component và Resource phối hợp để cung cấp một chức năng | `commerce`, `identity`, `observability` |
-| **Domain** | Nhóm System theo ngữ cảnh nghiệp vụ | `payments`, `customer-experience` |
+| **Component** | A unit of software being developed or operated | `payment-api`, website, library, data pipeline |
+| **API** | Contract or interface provided/consumed by a Component | REST API, GraphQL schema, event contract |
+| **Resource** | Physical or virtual infrastructure needed for a Component to operate | PostgreSQL database, S3 bucket, Pub/Sub topic, CDN, Kubernetes cluster |
+| **System** | Group of Components and Resources collaborating to deliver a function | `commerce`, `identity`, `observability` |
+| **Domain** | Group of Systems by business context | `payments`, `customer-experience` |
 
-Resource giúp trả lời câu hỏi **“Phần mềm này cần hạ tầng nào để hoạt động?”**. Ví dụ, `payment-api` sử dụng một database để lưu giao dịch, một topic để phát sự kiện và một secret store để lấy thông tin xác thực. Những tài nguyên này có thể được mô hình hóa thành các Resource riêng và liên kết với Component.
+Resources help answer the question **“What infrastructure does this software need to operate?”**. For example, `payment-api` uses a database to store transactions, a topic to publish events, and a secret store to retrieve credentials. These resources can be modeled as separate Resources and linked to the Component.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ```mermaid
 flowchart TD
@@ -43,57 +43,57 @@ flowchart TD
     R1 -->|"dependsOn"| R3
 ```
 
-Sơ đồ thể hiện các quan hệ logic trong Catalog. Nó không phải sơ đồ triển khai theo thời gian thực và không khẳng định mọi resource đều nằm trên cùng một hạ tầng vật lý.
+The diagram shows logical relations in the Catalog. It is not a real-time deployment diagram and does not assert that all resources reside on the same physical infrastructure.
 
-### 2.1. Resource khác Component như thế nào?
+### 2.1. How Is a Resource Different from a Component?
 
-`Component` là phần mềm mà nhóm xây dựng hoặc duy trì, ví dụ `payment-api`. `Resource` là hạ tầng mà phần mềm cần dùng, ví dụ database `payments-db`. Một database có thể phục vụ nhiều Component; vì vậy mô hình hóa nó thành entity riêng giúp các nhóm thấy được những thành phần cùng phụ thuộc vào một tài nguyên.
+A `Component` is software that a team builds or maintains, such as `payment-api`. A `Resource` is infrastructure that the software needs to use, such as database `payments-db`. One database may serve multiple Components; therefore, modeling it as a separate entity lets teams see which components depend on the same resource.
 
-Không nên dùng Resource để mô tả mọi thứ xuất hiện trong cloud account. Hãy ưu tiên các tài nguyên có ý nghĩa vận hành hoặc kiến trúc đối với nhóm phát triển: tài nguyên có owner, có thể ảnh hưởng đến dịch vụ, cần theo dõi hoặc cần liên kết với runbook và công cụ quản trị. Các đối tượng tạm thời, chi tiết nội bộ quá nhỏ hoặc thay đổi liên tục có thể tiếp tục được quản lý trong hệ thống chuyên trách.
+Do not use Resource to describe everything appearing in a cloud account. Prioritize resources with operational or architectural significance to development teams: resources that have an owner, can impact services, require monitoring, or need links to runbooks and management tools. Ephemeral objects, overly granular internal details, or constantly changing items can continue to be managed in specialized systems.
 
-### 2.2. Resource khác System như thế nào?
+### 2.2. How Is a Resource Different from a System?
 
-`System` là ranh giới nhóm các Component và Resource cùng phối hợp để cung cấp một chức năng. `Resource` là một thành phần hạ tầng cụ thể trong ranh giới đó. Trường `spec.system` của Resource liên kết nó với entity System; quan hệ Catalog được biểu diễn bằng `partOf` và chiều ngược `hasPart`.
+A `System` is a boundary grouping Components and Resources that collaborate to provide a function. A `Resource` is a specific infrastructure element within that boundary. The Resource's `spec.system` field links it to the System entity; the Catalog relation is represented by `partOf` and its inverse `hasPart`.
 
-### 2.3. Resource không phải API
+### 2.3. A Resource Is Not an API
 
-API mô tả hợp đồng giao tiếp giữa các thành phần, chẳng hạn REST endpoint hoặc schema sự kiện. Resource mô tả hạ tầng hỗ trợ hoạt động, chẳng hạn message broker hoặc database. Một dịch vụ có thể vừa `consumesApi` từ Component khác, vừa `dependsOn` Resource như database và queue.
+An API describes a communication contract between components, such as REST endpoints or event schemas. A Resource describes infrastructure supporting operations, such as a message broker or database. A service can both `consumesApi` from another Component and `dependsOn` Resources like databases and queues.
 
-## 3. Cấu trúc Resource entity
+## 3. Resource Entity Structure
 
-### 3.1. Envelope và các trường bắt buộc
+### 3.1. Envelope and Required Fields
 
-Descriptor của Resource có cùng envelope cơ bản với các entity Catalog khác:
+A Resource descriptor shares the same basic envelope as other Catalog entities:
 
-- `apiVersion`: phiên bản định dạng descriptor, thường dùng `backstage.io/v1alpha1`.
-- `kind`: phải là `Resource`.
-- `metadata`: định danh và thông tin mô tả entity.
-- `spec`: các thuộc tính mô hình hóa Resource.
+- `apiVersion`: descriptor format version, commonly `backstage.io/v1alpha1`.
+- `kind`: must be `Resource`.
+- `metadata`: entity identification and descriptive information.
+- `spec`: properties modeling the Resource.
 
-Trong Resource spec mặc định, các trường sau có ý nghĩa:
+In the default Resource spec, the following fields are meaningful:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 | --- | --- | --- |
-| `spec.type` | Có | Phân loại tài nguyên, ví dụ `database`, `s3-bucket`, `kubernetes-cluster` |
-| `spec.owner` | Có | Entity reference của User hoặc Group chịu trách nhiệm cuối cùng |
-| `spec.system` | Không | Entity reference đến System mà Resource thuộc về |
-| `spec.dependsOn` | Không | Danh sách Component hoặc Resource mà Resource này cần |
-| `spec.dependencyOf` | Không | Danh sách Component hoặc Resource cần Resource này |
+| `spec.type` | Yes | Resource classification, e.g., `database`, `s3-bucket`, `kubernetes-cluster` |
+| `spec.owner` | Yes | Entity reference of the User or Group holding ultimate responsibility |
+| `spec.system` | No | Entity reference to the System to which the Resource belongs |
+| `spec.dependsOn` | No | List of Components or Resources that this Resource needs |
+| `spec.dependencyOf` | No | List of Components or Resources that need this Resource |
 
-Backstage không áp đặt một enum cố định cho `spec.type`. Tổ chức cần thống nhất bộ từ vựng để các nhóm khai báo nhất quán và plugin có thể lọc hoặc hiển thị theo loại. `spec.owner` là trường bắt buộc; owner nên trỏ đến entity Group hoặc User đã được đăng ký trong Catalog.
+Backstage does not enforce a fixed enum for `spec.type`. The organization needs to agree on a shared vocabulary so teams declare types consistently and plugins can filter or display by type. `spec.owner` is required; owner should point to a Group or User entity registered in the Catalog.
 
-Resource mặc định **không có** các trường `spec.lifecycle`, `spec.environment` hay `spec.region` trong schema cốt lõi. Nếu cần biểu diễn môi trường, vùng cloud hoặc phân loại bổ sung, có thể thống nhất quy ước metadata labels/annotations hoặc mở rộng schema theo nhu cầu. Không tự thêm các trường `spec` tùy ý vào descriptor mà không có schema/plugin xử lý chúng.
+By default, Resource **does not have** `spec.lifecycle`, `spec.environment`, or `spec.region` fields in the core schema. If you need to represent environment, cloud region, or additional classifications, you can standardize metadata label/annotation conventions or extend the schema as needed. Do not add arbitrary `spec` fields to descriptors without a schema/plugin handling them.
 
-### 3.2. Ví dụ Resource cho database
+### 3.2. Example Resource for a Database
 
-Giả sử hệ thống thương mại có database PostgreSQL dùng bởi dịch vụ thanh toán. File `catalog-info.yaml` của tài nguyên có thể như sau:
+Suppose a commerce system has a PostgreSQL database used by the payment service. The resource's `catalog-info.yaml` file might look like this:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-db
-  description: PostgreSQL database lưu dữ liệu giao dịch thanh toán
+  description: PostgreSQL database storing payment transactions
   tags:
     - postgresql
     - database
@@ -113,32 +113,32 @@ spec:
   system: commerce
 ```
 
-Giải thích:
+Explanation:
 
-- `metadata.name` là tên ổn định dùng để tham chiếu entity, ở đây là `payments-db`.
-- `metadata.description` giải thích mục đích của tài nguyên.
-- `metadata.tags` giúp người dùng tìm và nhận diện công nghệ.
-- `metadata.labels` lưu nhãn theo quy ước của tổ chức; ví dụ này dùng môi trường và vùng cloud.
-- `metadata.annotations` gắn thông tin để công cụ hoặc plugin có thể tra cứu repository hạ tầng và workspace Terraform.
-- `metadata.links` cung cấp đường dẫn đến runbook.
-- `spec.type` phân loại Resource là `database`.
-- `spec.owner` trỏ đến nhóm `payments-platform`, là đầu mối chịu trách nhiệm tài nguyên.
-- `spec.system` gắn Resource vào System `commerce`.
+- `metadata.name` is the stable name used to reference the entity, here `payments-db`.
+- `metadata.description` explains the purpose of the resource.
+- `metadata.tags` helps users search and identify technologies.
+- `metadata.labels` stores labels per organizational conventions; this example uses environment and cloud region.
+- `metadata.annotations` attaches metadata so tools or plugins can look up the infrastructure repository and Terraform workspace.
+- `metadata.links` provides a link to the runbook.
+- `spec.type` classifies the Resource as `database`.
+- `spec.owner` points to group `payments-platform`, the accountable contact for the resource.
+- `spec.system` attaches the Resource to System `commerce`.
 
-`payments-platform` và `commerce` phải là entity hợp lệ trong Catalog để các quan hệ owner/system được phân giải. Ví dụ chỉ minh họa metadata; URL, repository, tên nhóm và vùng cloud cần thay bằng giá trị thực của tổ chức.
+`payments-platform` and `commerce` must be valid entities in the Catalog for owner/system relations to resolve. The example only illustrates metadata; URLs, repositories, group names, and cloud regions must be replaced with the organization's actual values.
 
-Quan hệ `ownedBy` giúp người xem biết ai chịu trách nhiệm và liên hệ với nhóm nào khi cần hỗ trợ. Theo mô hình Catalog, owner là metadata phục vụ nhận diện trách nhiệm; nó **không tự cấp quyền** truy cập database, cloud console hoặc hệ thống runtime. Quyền thực tế vẫn do IAM, cloud policy và permission policy của từng hệ thống quyết định.
+The `ownedBy` relation helps viewers know who is responsible and which team to contact for support. In the Catalog model, owner is metadata for responsibility identification; it **does not automatically grant permissions** to access databases, cloud consoles, or runtime systems. Actual permissions are still governed by IAM, cloud policies, and each system's permission policies.
 
-### 3.3. Ví dụ Resource cho object storage và message broker
+### 3.3. Example Resources for Object Storage and Message Broker
 
-Có thể dùng cùng cấu trúc để mô hình hóa các loại tài nguyên khác:
+The same structure can be used to model other resource types:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payment-receipts
-  description: Object storage lưu biên nhận thanh toán
+  description: Object storage for payment receipts
   tags: [object-storage, s3]
   labels:
     example.com/environment: production
@@ -153,7 +153,7 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payment-events
-  description: Topic phát sự kiện trạng thái thanh toán
+  description: Topic publishing payment status events
   tags: [messaging, events]
   labels:
     example.com/environment: production
@@ -163,20 +163,20 @@ spec:
   system: commerce
 ```
 
-`s3-bucket` và `message-broker-topic` là giá trị type do tổ chức lựa chọn. Backstage không tự tạo bucket hoặc topic khi đọc descriptor; những thao tác provision vẫn do Terraform, Pulumi, cloud API hoặc quy trình hạ tầng thực hiện.
+`s3-bucket` and `message-broker-topic` are type values chosen by the organization. Backstage does not automatically create buckets or topics when reading descriptors; provisioning operations are still performed by Terraform, Pulumi, cloud APIs, or infrastructure workflows.
 
-## 4. Kết nối Resource với Component và System
+## 4. Connecting Resources with Components and Systems
 
-### 4.1. Khai báo phụ thuộc từ Component
+### 4.1. Declaring Dependencies from a Component
 
-Một Component có thể khai báo các Resource nó cần thông qua `spec.dependsOn`. Ví dụ `payment-api` phụ thuộc database và topic sự kiện:
+A Component can declare the Resources it needs through `spec.dependsOn`. For example, `payment-api` depends on a database and event topic:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý giao dịch thanh toán
+  description: Payment transaction processing API
 spec:
   type: service
   lifecycle: production
@@ -188,21 +188,21 @@ spec:
     - resource:default/payment-receipts
 ```
 
-Entity reference có dạng `kind:namespace/name`. Khi bỏ qua namespace trong ví dụ đơn giản, Catalog thường sử dụng namespace `default`; viết đầy đủ như trên giúp descriptor dễ đọc và giảm nhầm lẫn khi tổ chức có nhiều namespace.
+Entity references have the form `kind:namespace/name`. When namespace is omitted in simple examples, the Catalog typically uses the `default` namespace; writing it out in full as above makes descriptors easier to read and reduces confusion when an organization has multiple namespaces.
 
-### 4.2. Quan hệ hai chiều
+### 4.2. Bidirectional Relations
 
-Từ `spec.dependsOn` của Component, Catalog tạo quan hệ `dependsOn` hướng từ Component đến Resource và quan hệ ngược `dependencyOf` khi truy vấn Resource. Nhờ vậy, từ trang `payments-db`, người dùng có thể lần ra các Component đang phụ thuộc vào database.
+From the Component's `spec.dependsOn`, the Catalog generates a `dependsOn` relation directed from the Component to the Resource and an inverse `dependencyOf` relation when querying the Resource. As a result, from the `payments-db` page, users can trace back which Components depend on the database.
 
-| Entity nguồn | Khai báo | Quan hệ được tạo |
+| Source Entity | Declaration | Generated Relation |
 | --- | --- | --- |
 | `Component:payment-api` | `dependsOn: [resource:default/payments-db]` | Component `dependsOn` Resource |
-| `Resource:payments-db` | Quan hệ ngược được Catalog suy ra | Resource `dependencyOf` Component |
-| `Resource:payments-db` | `dependsOn: [resource:default/private-network]` | Resource phụ thuộc Resource khác |
+| `Resource:payments-db` | Inverse relation inferred by Catalog | Resource `dependencyOf` Component |
+| `Resource:payments-db` | `dependsOn: [resource:default/private-network]` | Resource depends on another Resource |
 
-Resource cũng có thể dùng `spec.dependsOn` để biểu diễn một tài nguyên cần tài nguyên hạ tầng khác, ví dụ database cần private network. Trường `spec.dependencyOf` có thể dùng khi nguồn khai báo muốn mô tả những Component/Resource đang cần chính Resource đó. Với mô hình thông thường, hãy khai báo quan hệ từ phía entity phụ thuộc và để Catalog tạo chiều ngược; tránh duy trì hai bản khai báo mâu thuẫn.
+A Resource can also use `spec.dependsOn` to express that a resource requires another infrastructure resource, such as a database requiring a private network. The `spec.dependencyOf` field can be used when the declaring source wants to describe which Components/Resources need that Resource itself. In typical modeling, declare the relation from the dependent entity's side and let the Catalog generate the inverse direction; avoid maintaining two conflicting declarations.
 
-Ví dụ, bổ sung quan hệ phụ thuộc vào Resource `payments-db`:
+For example, adding a dependency relation to Resource `payments-db`:
 
 ```yaml
 spec:
@@ -213,99 +213,99 @@ spec:
     - resource:default/private-network
 ```
 
-Đây là phần `spec` của descriptor Resource; `private-network` phải được đăng ký trong Catalog và có owner/type hợp lệ.
+This is the `spec` section of a Resource descriptor; `private-network` must be registered in the Catalog with a valid owner/type.
 
-### 4.3. Liên kết với System
+### 4.3. Linking with a System
 
-Trường `spec.system` của Component và Resource giúp nhóm chúng vào cùng một System:
+The `spec.system` field of Components and Resources groups them into the same System:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: commerce
-  description: Hệ thống xử lý hoạt động thương mại
+  description: System handling commerce operations
 spec:
   owner: group:default/commerce-platform
 ```
 
-Group `commerce-platform` phải tồn tại trong Catalog. Trong mô hình này, `payment-api`, `payments-db`, `payment-events` và `payment-receipts` đều thuộc System `commerce`. Trang System cho phép nhìn tổng quan phần mềm và hạ tầng cùng phục vụ một chức năng. Các Component vẫn có thể có owner riêng, còn System có owner chịu trách nhiệm ở cấp hệ thống.
+Group `commerce-platform` must exist in the Catalog. In this model, `payment-api`, `payments-db`, `payment-events`, and `payment-receipts` all belong to System `commerce`. The System page provides an overview of the software and infrastructure serving a function together. Individual Components can still have their own owners, while the System has an owner responsible at the system level.
 
-## 5. Thiết kế taxonomy, tên và metadata cho Resource
+## 5. Designing Taxonomy, Naming, and Metadata for Resources
 
-### 5.1. Chuẩn hóa spec.type
+### 5.1. Standardizing `spec.type`
 
-Vì `spec.type` không bị giới hạn bởi enum cốt lõi, tổ chức cần định nghĩa từ vựng chung. Ví dụ:
+Because `spec.type` is not constrained by a core enum, the organization needs to define a shared vocabulary. For example:
 
-| Nhóm | Type gợi ý | Ví dụ |
+| Category | Suggested Type | Examples |
 | --- | --- | --- |
-| Cơ sở dữ liệu | `database`, `relational-database`, `document-database` | PostgreSQL, MongoDB |
-| Lưu trữ | `s3-bucket`, `object-storage`, `file-storage` | S3 bucket, Blob container |
+| Databases | `database`, `relational-database`, `document-database` | PostgreSQL, MongoDB |
+| Storage | `s3-bucket`, `object-storage`, `file-storage` | S3 bucket, Blob container |
 | Messaging | `message-broker-topic`, `message-broker-queue` | Kafka topic, Pub/Sub topic |
 | Cache | `cache`, `distributed-cache` | Redis cluster |
-| Mạng | `network`, `private-network`, `load-balancer` | VPC, subnet, load balancer |
+| Networking | `network`, `private-network`, `load-balancer` | VPC, subnet, load balancer |
 | Compute | `kubernetes-cluster`, `compute-instance` | Cluster, VM |
 | Edge | `cdn`, `dns-zone` | CDN distribution, DNS zone |
 | Security | `secrets-store`, `key-management` | Secret manager, KMS key |
 
-Không nên để mỗi nhóm tự nghĩ một tên cho cùng loại tài nguyên, ví dụ `postgres`, `postgres-db`, `database-postgres` và `rdbms` cùng xuất hiện mà không có quy ước. Type ổn định giúp lọc Catalog, thống kê tài nguyên và phát triển plugin nhất quán.
+Do not let each team invent a different name for the same resource type, such as `postgres`, `postgres-db`, `database-postgres`, and `rdbms` all appearing without convention. Stable types enable consistent Catalog filtering, resource reporting, and plugin development.
 
-### 5.2. Chọn tên entity ổn định
+### 5.2. Choosing Stable Entity Names
 
-Tên Resource nên phản ánh mục đích nghiệp vụ hoặc chức năng, chẳng hạn `payments-db`, `payment-events` hoặc `customer-profile-storage`. Tránh đưa thông tin thường xuyên thay đổi như IP, hostname tạm thời hoặc instance ID vào tên nếu điều đó làm entity phải đổi tên liên tục.
+Resource names should reflect business or functional purpose, such as `payments-db`, `payment-events`, or `customer-profile-storage`. Avoid putting frequently changing information such as IP addresses, temporary hostnames, or instance IDs into the name if it forces continuous entity renames.
 
-Nếu tổ chức cần phân biệt tài nguyên theo môi trường, có thể:
+If the organization needs to distinguish resources by environment, you can:
 
-- Dùng `metadata.labels` với quy ước như `example.com/environment: production`.
-- Dùng namespace riêng nếu tổ chức thật sự cần phân vùng entity theo namespace của Catalog.
-- Dùng tên entity có hậu tố môi trường khi đó là một phần của danh tính tài nguyên và cách tham chiếu cần rõ ràng.
+- Use `metadata.labels` with conventions such as `example.com/environment: production`.
+- Use separate namespaces if the organization genuinely needs to partition entities by Catalog namespace.
+- Use entity names with an environment suffix when that is part of the resource's identity and referencing needs to be explicit.
 
-Không dùng `metadata.namespace` như một trường thay thế tùy tiện cho cloud region hoặc environment; namespace của Catalog là một phần của entity reference.
+Do not use `metadata.namespace` as an arbitrary substitute for cloud region or environment; Catalog namespace is part of the entity reference.
 
-### 5.3. Metadata, labels và annotations
+### 5.3. Metadata, Labels, and Annotations
 
-Các trường metadata phục vụ mục đích khác nhau:
+Metadata fields serve different purposes:
 
-- `description`: mô tả bằng ngôn ngữ con người.
-- `tags`: từ khóa tìm kiếm, ví dụ `postgresql`, `production`, `critical`.
-- `labels`: nhãn có cấu trúc để phân loại, lọc hoặc dùng trong công cụ nội bộ.
-- `annotations`: cặp key/value để tích hợp plugin hoặc trỏ tới hệ thống ngoài, ví dụ mã định danh Terraform workspace.
-- `links`: URL để người dùng mở dashboard, runbook hoặc trang quản trị.
+- `description`: human-readable description.
+- `tags`: search keywords, e.g., `postgresql`, `production`, `critical`.
+- `labels`: structured labels for categorization, filtering, or internal tools.
+- `annotations`: key/value pairs for plugin integration or pointing to external systems, e.g., Terraform workspace identifier.
+- `links`: URLs for users to open dashboards, runbooks, or admin pages.
 
-Nên đặt key label/annotation theo namespace của tổ chức, chẳng hạn `platform.example.com/iac-repository`, để tránh xung đột với key do Backstage hoặc plugin định nghĩa. Chỉ lưu metadata cần cho khám phá hoặc tích hợp; không ghi mật khẩu, access token, private key hay thông tin xác thực vào descriptor.
+Namespace label/annotation keys under the organization's domain, such as `platform.example.com/iac-repository`, to avoid collisions with keys defined by Backstage or plugins. Store only metadata needed for discovery or integration; do not write passwords, access tokens, private keys, or authentication credentials into descriptors.
 
-## 6. Resource trong vòng đời hạ tầng
+## 6. Resources in the Infrastructure Lifecycle
 
-### 6.1. Catalog mô tả; công cụ hạ tầng thực thi
+### 6.1. Catalog Describes; Infrastructure Tools Execute
 
-Resource entity là mô hình metadata về hạ tầng có ý nghĩa đối với phần mềm. Nó không thay thế công cụ provisioning hoặc hệ thống cloud:
+A Resource entity is a metadata model of infrastructure meaningful to software. It does not replace provisioning tools or cloud platforms:
 
-| Công việc | Hệ thống phù hợp |
+| Task | Appropriate System |
 | --- | --- |
-| Khai báo, tạo và thay đổi hạ tầng | Terraform, Pulumi, CloudFormation hoặc API của nhà cung cấp |
-| Lưu trạng thái provisioning và drift | Terraform state, hệ thống quản lý hạ tầng |
-| Mô tả tài nguyên, owner và quan hệ với phần mềm | Backstage Resource trong Software Catalog |
-| Hiển thị metric, trạng thái runtime và sự kiện triển khai | Monitoring, cloud API và plugin Backstage tương ứng |
-| Hướng dẫn xử lý sự cố | TechDocs, runbook và hệ thống quản lý sự cố |
+| Declare, create, and modify infrastructure | Terraform, Pulumi, CloudFormation, or provider APIs |
+| Store provisioning state and drift | Terraform state, infrastructure management systems |
+| Describe resources, owners, and relations to software | Backstage Resource in Software Catalog |
+| Display metrics, runtime status, and deployment events | Monitoring, cloud APIs, and corresponding Backstage plugins |
+| Incident response guides | TechDocs, runbooks, and incident management systems |
 
-Backstage Catalog xây dựng graph từ descriptor và quan hệ. Nó phù hợp để hiểu hệ sinh thái, khám phá owner và phụ thuộc; không nên coi Catalog là nguồn chân lý duy nhất cho trạng thái runtime thay đổi liên tục. Có thể dùng annotation để plugin kết nối Resource với công cụ bên ngoài và hiển thị trạng thái mới nhất.
+The Backstage Catalog builds a graph from descriptors and relations. It is suited for understanding the ecosystem, discovering owners and dependencies; the Catalog should not be treated as the single source of truth for continuously changing runtime state. Annotations can be used so plugins connect Resources to external tools and display the latest status.
 
-### 6.2. Luồng quản lý điển hình
+### 6.2. Typical Management Flow
 
-1. Platform team hoặc nhóm sở hữu xác định tài nguyên có ý nghĩa vận hành cần đưa vào Catalog.
-2. Nhóm khai báo Resource trong `catalog-info.yaml`, chỉ định type, owner, system và metadata cần thiết.
-3. Đăng ký descriptor vào Catalog qua Location, provider hoặc quy trình nhập entity đã cấu hình.
-4. Component khai báo `spec.dependsOn` đến Resource mà nó sử dụng.
-5. Catalog xử lý descriptor và tạo quan hệ để người dùng điều hướng giữa Component, Resource, System và owner.
-6. Plugin hoặc liên kết mở rộng đưa người dùng đến IaC repository, cloud console, monitoring hoặc runbook.
-7. Khi tài nguyên đổi owner, hệ thống hoặc trạng thái quản lý, nhóm cập nhật metadata nguồn và để Catalog đồng bộ lại.
-8. Khi tài nguyên bị ngừng sử dụng, nhóm gỡ quan hệ khỏi Component, xác nhận không còn phụ thuộc, rồi loại Resource khỏi nguồn đăng ký theo quy trình quản lý tài sản.
+1. The platform team or owning team identifies operationally meaningful resources to include in the Catalog.
+2. The team declares the Resource in `catalog-info.yaml`, specifying type, owner, system, and necessary metadata.
+3. Register the descriptor in the Catalog via a Location, provider, or configured entity ingestion process.
+4. Components declare `spec.dependsOn` pointing to the Resources they use.
+5. The Catalog processes descriptors and creates relations so users can navigate between Component, Resource, System, and owner.
+6. Plugins or extended links direct users to the IaC repository, cloud console, monitoring, or runbook.
+7. When a resource changes owner, system, or management status, the team updates the source metadata and lets the Catalog resync.
+8. When a resource is decommissioned, the team removes relations from Components, confirms no dependencies remain, and then removes the Resource from the registration source according to asset management procedures.
 
-Descriptor nên được quản lý như mã nguồn: thay đổi qua pull request, có review của owner, và lưu trong repository phù hợp. Nếu một provider tự động phát hiện tài nguyên, cần quyết định rõ metadata nào do provider quản lý và metadata nào do nhóm phần mềm duy trì để tránh ghi đè lẫn nhau.
+Descriptors should be managed as code: changed via pull requests, reviewed by owners, and stored in appropriate repositories. If a provider automatically discovers resources, clearly decide which metadata is managed by the provider and which is maintained by software teams to avoid overwriting each other.
 
-### 6.3. Kết nối công cụ DevOps
+### 6.3. Connecting DevOps Tools
 
-Annotations và links giúp gắn Resource với hệ thống chuyên trách. Ví dụ:
+Annotations and links connect Resources with specialized systems. For example:
 
 ```yaml
 metadata:
@@ -319,69 +319,69 @@ metadata:
       type: admin-dashboard
 ```
 
-Đây là key tùy biến do tổ chức đặt ra; Backstage không tự hiểu các key này nếu chưa có plugin hoặc code đọc chúng. Plugin có thể lấy annotation để gọi API ngoài, xác thực bằng backend credentials và hiển thị metric hoặc trạng thái. Không nhúng token hay credential vào annotation URL.
+These are custom keys defined by the organization; Backstage does not automatically understand these keys without a plugin or code reading them. A plugin can read annotations to call external APIs, authenticate using backend credentials, and display metrics or status. Do not embed tokens or credentials inside annotation URLs.
 
-## 7. Quy trình thực hành: mô hình hóa hạ tầng của payment-api
+## 7. Practical Workflow: Modeling Infrastructure for `payment-api`
 
-Giả sử dịch vụ thanh toán sử dụng PostgreSQL, topic sự kiện và S3 bucket. Mục tiêu là tạo graph để người vận hành nhìn được cả phần mềm lẫn tài nguyên liên quan.
+Suppose the payment service uses PostgreSQL, an event topic, and an S3 bucket. The goal is to build a graph so operators can see both software and related resources.
 
-**Bước 1 — Xác định các entity.** Cần có Group `payments-platform`, Group `payments-team`, System `commerce`, Component `payment-api` và ba Resource `payments-db`, `payment-events`, `payment-receipts`. Các entity Group/System phải được Catalog nhận diện trước hoặc trong cùng quá trình nhập.
+**Step 1 — Identify entities.** You need Group `payments-platform`, Group `payments-team`, System `commerce`, Component `payment-api`, and three Resources `payments-db`, `payment-events`, and `payment-receipts`. Group/System entities must be recognized by the Catalog beforehand or during the same ingestion process.
 
-**Bước 2 — Khai báo từng Resource.** Mỗi Resource có descriptor riêng hoặc được đặt trong nguồn descriptor mà Catalog hỗ trợ. Bảo đảm `spec.type` và `spec.owner` có giá trị hợp lệ; dùng `spec.system` để liên kết System.
+**Step 2 — Declare each Resource.** Each Resource has its own descriptor or is placed in a descriptor source supported by the Catalog. Ensure `spec.type` and `spec.owner` have valid values; use `spec.system` to link to the System.
 
-**Bước 3 — Khai báo Component.** Trong descriptor `payment-api`, thêm danh sách `spec.dependsOn` chứa đầy đủ entity reference của ba Resource.
+**Step 3 — Declare the Component.** In the `payment-api` descriptor, add a `spec.dependsOn` list containing full entity references for the three Resources.
 
-**Bước 4 — Đưa descriptor vào Catalog.** Đăng ký location/repository hoặc dùng provider đã cấu hình. Theo dõi trạng thái xử lý entity để phát hiện YAML lỗi, owner/system không tồn tại hoặc tham chiếu sai.
+**Step 4 — Ingest descriptors into the Catalog.** Register the location/repository or use a configured provider. Monitor entity processing status to catch YAML errors, non-existent owners/systems, or incorrect references.
 
-**Bước 5 — Kiểm tra quan hệ.** Mở trang Catalog của `payment-api` và xác nhận các Resource xuất hiện trong quan hệ phụ thuộc. Mở `payments-db` và kiểm tra quan hệ ngược `dependencyOf` đến Component.
+**Step 5 — Verify relations.** Open the Catalog page of `payment-api` and confirm the Resources appear in dependency relations. Open `payments-db` and check the inverse `dependencyOf` relation back to the Component.
 
-**Bước 6 — Bổ sung liên kết vận hành.** Thêm link runbook, annotation tới repository IaC và dashboard monitoring. Nếu cần dữ liệu live, cấu hình plugin phù hợp để truy vấn nguồn ngoài.
+**Step 6 — Add operational links.** Add runbook links, annotations pointing to the IaC repository, and monitoring dashboards. If live data is needed, configure the appropriate plugin to query external sources.
 
-Kết quả mong đợi: thành viên nhóm có thể từ `payment-api` tìm ra database, queue, bucket, đội sở hữu và runbook liên quan; từ Resource có thể truy ngược các Component bị ảnh hưởng khi tài nguyên gặp vấn đề.
+Expected outcome: team members can navigate from `payment-api` to find the database, queue, bucket, owning team, and related runbooks; from a Resource, they can trace back impacted Components when a resource encounters issues.
 
-## 8. Kiểm tra chất lượng mô hình và lỗi thường gặp
+## 8. Model Quality Checks and Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Resource không xuất hiện trong Catalog | Descriptor chưa được đăng ký, provider không thu thập hoặc file YAML lỗi | Kiểm tra Location/provider và processing status |
-| Catalog báo thiếu `spec.owner` | Resource không khai báo owner | Thêm entity reference đến Group/User hợp lệ |
-| Resource có owner nhưng không hiện quan hệ owner | Group/User tham chiếu chưa tồn tại hoặc sai namespace/name | Kiểm tra entity reference và nguồn đăng ký Group/User |
-| Resource không thuộc System mong muốn | `spec.system` thiếu hoặc tham chiếu sai | Khai báo đúng System entity reference |
-| Component không hiện Resource trong dependencies | `spec.dependsOn` sai kind, namespace hoặc name | Dùng `resource:default/<name>` và xác nhận Resource đã được đăng ký |
-| Mọi nhóm dùng type khác nhau cho cùng tài nguyên | Chưa có taxonomy chung | Ban hành từ điển `spec.type`, chuẩn hóa qua review |
-| Plugin không tìm được dashboard hoặc IaC workspace | Annotation key không khớp quy ước plugin | Kiểm tra key, URL, quyền backend và API ngoài |
-| Dashboard có dữ liệu cũ | Descriptor tĩnh bị hiểu nhầm là nguồn trạng thái runtime | Lấy trạng thái mới qua plugin/API của hệ thống vận hành |
-| Metadata chứa credential | Dùng Catalog như kho bí mật | Xóa secret khỏi descriptor, xử lý rotation và dùng secret manager |
-| Resource cũ vẫn được tham chiếu sau khi ngừng | Chưa cập nhật dependency và nguồn descriptor | Gỡ quan hệ, kiểm tra tác động rồi loại entity theo quy trình |
+| Resource does not appear in Catalog | Descriptor not registered, provider not collecting, or invalid YAML file | Check Location/provider and processing status |
+| Catalog reports missing `spec.owner` | Resource does not declare an owner | Add an entity reference to a valid Group/User |
+| Resource has an owner but no owner relation appears | Referenced Group/User does not exist yet or wrong namespace/name | Check entity reference and Group/User registration source |
+| Resource does not belong to expected System | `spec.system` missing or incorrect reference | Declare the exact System entity reference |
+| Component does not show Resource in dependencies | `spec.dependsOn` has wrong kind, namespace, or name | Use `resource:default/<name>` and confirm the Resource is registered |
+| Teams use different types for the same resource | No shared taxonomy exists | Publish a `spec.type` dictionary and standardize via review |
+| Plugin cannot find dashboard or IaC workspace | Annotation key does not match plugin convention | Check key, URL, backend permissions, and external API |
+| Dashboard shows stale data | Static descriptor mistaken for live runtime state source | Fetch fresh status via plugins/APIs of operational systems |
+| Metadata contains credentials | Using Catalog as a secret store | Remove secrets from descriptors, rotate credentials, and use a secret manager |
+| Retired Resource is still referenced | Dependencies and descriptor sources not updated | Remove relations, verify impact, then remove the entity per process |
 
-### Checklist review Resource
+### Resource Review Checklist
 
-- [ ] `apiVersion` và `kind: Resource` đúng định dạng.
-- [ ] `metadata.name` ổn định, dễ hiểu và không trùng trong namespace.
-- [ ] `spec.type` thuộc taxonomy đã thống nhất.
-- [ ] `spec.owner` trỏ đến Group/User tồn tại.
-- [ ] `spec.system` (nếu có) trỏ đến System tồn tại.
-- [ ] `spec.dependsOn` / `spec.dependencyOf` dùng đúng entity reference.
-- [ ] Labels và annotations dùng namespace riêng, có ý nghĩa rõ ràng.
-- [ ] Link runbook/dashboard/IaC không chứa credential.
-- [ ] Component phụ thuộc đã khai báo Resource tương ứng.
-- [ ] Có quy trình cập nhật và ngừng quản lý Resource.
+- [ ] `apiVersion` and `kind: Resource` are properly formatted.
+- [ ] `metadata.name` is stable, clear, and unique within its namespace.
+- [ ] `spec.type` follows the agreed taxonomy.
+- [ ] `spec.owner` points to an existing Group/User.
+- [ ] `spec.system` (if present) points to an existing System.
+- [ ] `spec.dependsOn` / `spec.dependencyOf` use proper entity references.
+- [ ] Labels and annotations use a custom namespace and have clear meaning.
+- [ ] Runbook/dashboard/IaC links do not contain credentials.
+- [ ] Dependent Components declare the corresponding Resource.
+- [ ] Procedures exist for updating and decommissioning Resources.
 
-## 9. Bài tập củng cố
+## 9. Reinforcement Exercise
 
-Một nhóm platform vận hành `customer-api`, phụ thuộc vào Redis cache, PostgreSQL database và Kubernetes cluster. Hãy:
+A platform team operates `customer-api`, which depends on a Redis cache, a PostgreSQL database, and a Kubernetes cluster. Do the following:
 
-1. Chọn `spec.type` nhất quán cho ba Resource.
-2. Tạo ba descriptor Resource với owner `group:default/customer-platform` và System `customer-experience`.
-3. Viết phần `spec.dependsOn` trong Component `customer-api`.
-4. Thêm metadata label để phân biệt môi trường staging/production.
-5. Thêm annotation trỏ đến repository IaC và link đến runbook.
-6. Vẽ graph cho thấy Component, Resource, System và owner liên hệ với nhau.
-7. Giải thích vì sao trạng thái CPU/memory của Kubernetes cluster cần lấy từ plugin hoặc API runtime thay vì hard-code trong `catalog-info.yaml`.
+1. Choose consistent `spec.type` values for the three Resources.
+2. Create three Resource descriptors with owner `group:default/customer-platform` and System `customer-experience`.
+3. Write the `spec.dependsOn` section in Component `customer-api`.
+4. Add a metadata label to distinguish staging/production environments.
+5. Add an annotation pointing to the IaC repository and a link to a runbook.
+6. Draw a graph showing how Component, Resource, System, and owner relate to one another.
+7. Explain why CPU/memory status of the Kubernetes cluster should be fetched from a plugin or runtime API rather than hard-coded in `catalog-info.yaml`.
 
-**Tiêu chí đạt:** descriptor có đúng các trường bắt buộc, tham chiếu entity hợp lệ, quan hệ phụ thuộc có hướng rõ ràng, type nhất quán và phân biệt được metadata Catalog với trạng thái hạ tầng trực tiếp.
+**Completion criteria:** descriptors contain the required fields, entity references are valid, dependency relations have clear direction, types are consistent, and Catalog metadata is distinguished from live infrastructure status.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – System Model](https://backstage.io/docs/features/software-catalog/system-model/)
 - [Backstage – Descriptor Format: Kind Resource](https://backstage.io/docs/features/software-catalog/descriptor-format/)

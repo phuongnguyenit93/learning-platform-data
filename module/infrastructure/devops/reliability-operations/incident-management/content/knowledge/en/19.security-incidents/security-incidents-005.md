@@ -1,149 +1,149 @@
-# Quản lý thay thế thông tin xác thực và nguy cơ gián đoạn liên quan
+# Managing Credential Replacement and Related Disruption Risks
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Quản lý vòng đời thay thế thông tin xác thực (*credential replacement/rotation*) trong vận hành dịch vụ: từ nhận diện danh tính, phụ thuộc và nguy cơ lộ lọt đến cấp mới, phân phối, chuyển đổi, vô hiệu hóa credential cũ và xác nhận không gián đoạn ngoài dự kiến. Bài học đặt các thao tác này trong ngữ cảnh **Incident Command, Security Incident Response, bảo toàn chứng cứ, giảm thiểu tác động người dùng, truyền thông, postmortem không đổ lỗi và diễn tập**.
+> **Focus:** Manage the lifecycle of *credential replacement/rotation* in service operations: from identifying identities, dependencies, and exposure risks to issuing, distributing, cutting over, revoking old credentials, and verifying zero unexpected disruption. This lesson places these steps inside **Incident Command, Security Incident Response, evidence preservation, user-impact mitigation, communications, blameless postmortems, and drills**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **credential, secret, identity, token, session, certificate, private key**, cùng các hành động **renew, replace, rotate, reissue, revoke, disable, expire** theo đúng ngữ cảnh.
-2. Giải thích vì sao **cấp credential mới thành công** không đồng nghĩa **tất cả service đã dùng credential mới**, và **xóa secret cũ trong vault** không bảo đảm mọi phiên, token hay bản sao cũ đã bị vô hiệu.
-3. Kiểm kê **người sở hữu, hệ thống tiêu thụ, đường cấp phát, cache, connection pool, thời hạn, quyền và blast radius** trước thay đổi.
-4. Chọn quy trình có kế hoạch (*planned rotation*) hoặc quy trình ứng phó khẩn (*emergency revocation and replacement*) dựa trên rủi ro bảo mật, khả năng gián đoạn và thời gian còn lại.
-5. Thiết kế chuyển đổi **có hoặc không có giai đoạn hai credential cùng được chấp nhận**; hiểu tại sao *overlap* hữu ích khi bảo trì nhưng có thể không an toàn khi credential bị nghi lộ.
-6. Điều phối giữa Security Incident Lead, IAM/PKI/Secrets Owner, SRE, application/data owner, đối tác và Incident Commander khi một credential liên quan nhiều dịch vụ.
-7. Bảo toàn **bằng chứng audit**, giới hạn quyền và thời gian tồn tại của credential cũ, không sao chép secret qua kênh incident.
-8. Theo dõi **authentication failure, authorization failure, connection errors, handshake/certificate errors, request success, queue lag, data correctness** và kết quả người dùng sau thay đổi.
-9. Đặt điều kiện hoàn tất rotation: tất cả consumer được kiểm chứng, credential cũ không còn khả năng gây hại theo chính sách và đường giám sát hoạt động.
-10. Xây dựng runbook, case study, bài thực hành và diễn tập để giảm rủi ro gián đoạn do chính hoạt động xử lý sự cố gây ra.
+1. Distinguish **credential, secret, identity, token, session, certificate, and private key**, alongside actions **renew, replace, rotate, reissue, revoke, disable, and expire** in context.
+2. Explain why **successfully issuing a new credential** does not mean **all services use the new credential**, and **deleting an old secret in a vault** does not guarantee all old sessions, tokens, or copies are invalidated.
+3. Inventory **owners, consumers, distribution paths, caches, connection pools, lifetimes, permissions, and blast radius** before making changes.
+4. Choose between *planned rotation* and *emergency revocation and replacement* based on security risk, disruption potential, and remaining time.
+5. Design cutovers **with or without a dual-active overlap window**; understand why *overlap* helps maintenance yet can be unsafe during suspected compromise.
+6. Coordinate Security Incident Lead, IAM/PKI/Secrets Owner, SRE, application/data owners, partners, and Incident Commander when a credential spans multiple services.
+7. Preserve **audit evidence**, limit old-credential scope and lifetime, and never copy secrets through incident channels.
+8. Monitor **authentication failures, authorization failures, connection errors, handshake/certificate errors, request success, queue lag, data correctness**, and user outcomes post-change.
+9. Set rotation completion criteria: all consumers verified, old credential neutralized per policy, and monitoring paths active.
+10. Build runbooks, case studies, exercises, and drills to reduce disruptions caused by incident response actions themselves.
 
-## 2. Tình huống mở đầu: vô hiệu một khóa, làm hỏng ba dịch vụ
+## 2. Opening Scenario: Disabling One Key Breaks Three Services
 
-Một tài khoản tự động hóa dùng chung API key để gọi đối tác thanh toán, chạy đối soát cuối ngày và kiểm tra webhook. Security nhận được bằng chứng key đã xuất hiện trong một hệ thống không được phép. Đội trực lập tức xóa key trong secret manager và tạo key khác.
+An automation account shares an API key to call a payment partner, run end-of-day reconciliation, and verify webhooks. Security receives evidence that the key appeared on an unauthorized system. On-call immediately deletes the key in the secret manager and creates another.
 
-Một số pod đã tải key cũ vào bộ nhớ và **không tự reload**. Một integration dùng key được đặt trong secret của CI runner riêng. Một batch đang giữ connection/session đã xác thực. Nhà cung cấp bắt đầu từ chối một số request ngay sau khi key cũ bị vô hiệu.
+Some pods loaded the old key into memory and **do not auto-reload**. One integration uses a copy placed in a private CI runner secret. A batch job holds an already-authenticated connection/session. The provider starts rejecting requests right after the old key is disabled.
 
-Hệ quả có thể gồm:
+Consequences may include:
 
-- Checkout vẫn trả `202 Accepted` nhưng callback không được xác nhận.
-- Webhook retry tăng và tạo backlog.
-- Reconciliation job thất bại, số liệu tài chính đến trễ.
-- Metrics server cho thấy CPU và pod `Ready` bình thường.
-- Người dùng có thể thanh toán lại và tạo rủi ro trùng giao dịch.
-- Đội bảo mật tưởng đã hoàn tất vì key cũ “deleted” trên một giao diện, nhưng chưa kiểm tra các token/credential liên quan.
+- Checkout still returns `202 Accepted`, yet callbacks fail authentication.
+- Webhook retries spike and build backlogs.
+- Reconciliation jobs fail, delaying financial figures.
+- Server metrics show normal CPU and `Ready` pods.
+- Users may retry payment, risking duplicate transactions.
+- Security thinks they are done because the old key says "deleted" in one UI, without checking related tokens/credentials.
 
-**Bài toán thực sự không chỉ là tạo key mới.** Đó là thay thế **một khả năng truy cập phân tán**, bảo vệ khỏi rủi ro tiếp diễn và xác nhận **mọi hành trình bị ảnh hưởng vẫn đúng**.
+**The real problem is not simply minting a new key.** It is replacing **a distributed access capability**, protecting against ongoing risk, and confirming **every affected journey stays accurate**.
 
-### 2.1. Ba câu hỏi không được nhập làm một
+### 2.1. Three Questions That Must Not Be Merged
 
-| Câu hỏi | Chủ sở hữu thường gặp | Cách xác nhận |
+| Question | Typical Owner | How to Confirm |
 | --- | --- | --- |
-| Credential cũ có còn cho phép truy cập trái phép không? | Security/IAM/provider owner | Trạng thái hiệu lực, session/token, access audit và phép thử an toàn |
-| Các consumer hợp lệ đã chuyển sang cơ chế mới chưa? | SRE/application/platform owner | Version/deployment state, logs không lộ secret, synthetic và audit truy cập hợp lệ |
-| Kết quả người dùng và dữ liệu đã phục hồi chưa? | Service/data/partner owner | SLI end-to-end, queue/reconciliation, correctness, support reports |
+| Does the old credential still permit unauthorized access? | Security/IAM/provider owner | Validity state, sessions/tokens, access audits, and safe probes |
+| Have legitimate consumers switched to the new mechanism? | SRE/application/platform owner | Version/deployment state, secret-free logs, synthetics, valid access audits |
+| Have user outcomes and data recovered? | Service/data/partner owner | E2E SLIs, queues/reconciliation, correctness, support reports |
 
-Tạo secret mới chỉ là một bước trong **quá trình thay thế có thể kiểm chứng**.
+Creating a new secret is only one step in a **verifiable replacement process**.
 
-## 3. Từ vựng về danh tính và thông tin xác thực
+## 3. Identity and Credential Vocabulary
 
-### 3.1. Các đối tượng thường gặp
+### 3.1. Common Objects
 
-| Đối tượng | Chức năng | Rủi ro cần hiểu |
+| Object | Function | Risks to Understand |
 | --- | --- | --- |
-| **Identity/principal** | Đại diện người dùng, workload hoặc service trong hệ phân quyền | Identity có thể sở hữu nhiều credential/role |
-| **Password/passphrase** | Bí mật dùng chứng minh quyền sở hữu một identity | Có thể lưu ở config, client hoặc người dùng |
-| **API key / client secret** | Khóa hoặc secret để ứng dụng gọi API | Có thể nằm ở runner, app, proxy, integration |
-| **Access token** | Chứng cứ cấp quyền theo thời hạn/scope | Cơ chế thu hồi tùy issuer, kiểu token và verifier |
-| **Refresh token** | Được dùng để xin access token mới theo chính sách | Thu hồi refresh token không tự làm mọi access token còn hạn mất hiệu lực |
-| **Session** | Trạng thái truy cập đã xác thực ở client/server | Thay password không luôn làm tất cả session kết thúc |
-| **Private key** | Khóa riêng dùng ký/giải mã/chứng minh danh tính | Bị lộ có thể đòi hỏi thay cặp khóa và rà phạm vi tin cậy |
-| **TLS certificate** | Ràng buộc danh tính public key với chủ thể trong PKI | Renew cert không nhất thiết rotate private key; trust chain và reload quan trọng |
-| **SSH key** | Cơ chế xác thực theo khóa | Phải rà `authorized_keys`, agent, thiết bị và trust/CA nếu có |
-| **Database credential** | Bí mật/identity dùng vào DB | Pool kết nối, long-lived session và quyền ghi dữ liệu |
-| **Workload identity** | Danh tính được cấp cho pod/VM/CI job qua cơ chế trust | Giảm nhu cầu long-lived secret nhưng issuer/role binding vẫn cần quản lý |
-| **Signing key** | Dùng ký artifact, token, webhook hoặc dữ liệu | Rotation có thể ảnh hưởng người xác minh chữ ký cũ |
+| **Identity/principal** | Represents a user, workload, or service in authorization | An identity may own multiple credentials/roles |
+| **Password/passphrase** | Secret proving ownership of an identity | May reside in configs, clients, or user stores |
+| **API key / client secret** | Key or secret for apps calling APIs | May reside in runners, apps, proxies, integrations |
+| **Access token** | Time- and scope-bounded authorization proof | Revocation mechanics depend on issuer, token type, and verifier |
+| **Refresh token** | Used to request new access tokens per policy | Revoking refresh tokens does not auto-invalidate live access tokens |
+| **Session** | Authenticated access state on client/server | Password changes do not always terminate active sessions |
+| **Private key** | Asymmetric key for signing/decryption/identity proof | Exposure may require rotating keypairs and reviewing trust scope |
+| **TLS certificate** | Binds public key identity to a subject in PKI | Renewing a cert does not always rotate the private key; trust chains and reloads matter |
+| **SSH key** | Key-based authentication mechanism | Must check `authorized_keys`, agents, devices, and CAs if any |
+| **Database credential** | Secret/identity for DB access | Connection pools, long-lived sessions, and write permissions |
+| **Workload identity** | Identity issued to pods/VMs/CI jobs via trust | Reduces long-lived secrets, yet issuers/role bindings still require governance |
+| **Signing key** | Signs artifacts, tokens, webhooks, or data | Rotation can break verifiers checking older signatures |
 
-Không phải mọi “key” đều là một secret. Public key hoặc chứng chỉ công khai có thể không nhạy cảm, trong khi **private key**, token và shared secret là thông tin cần bảo vệ. Phân loại trước khi thu thập hay chia sẻ chứng cứ.
+Not every "key" is a secret. Public keys or public certificates may be non-sensitive, whereas **private keys**, tokens, and shared secrets require protection. Classify before collecting or sharing evidence.
 
-### 3.2. Các động từ phải dùng chính xác
+### 3.2. Verbs That Must Be Used Precisely
 
-- **Renew:** gia hạn hiệu lực hoặc cấp mới theo vòng đời sản phẩm, có thể giữ cùng khóa hoặc thay khóa.
-- **Rotate/replace:** chuyển từ credential cũ sang credential mới; thường bao gồm cập nhật consumer và decommission bản cũ.
-- **Reissue:** cấp lại tài liệu/credential, có thể theo một khóa/cấu hình mới tùy hệ.
-- **Revoke:** khiến credential/certificate/token không còn được tin cậy theo **cơ chế của hệ phát hành và nơi xác minh**.
-- **Disable:** vô hiệu một account/key/policy ở control plane; cần xác minh hiệu lực và các phiên còn tồn.
-- **Expire:** hết hạn theo thời gian; không bảo đảm mọi verifier tuân thủ tức thời hoặc không có cache.
-- **Re-encrypt:** thay mã hóa dữ liệu/khóa bảo vệ; có thể độc lập với authentication secret rotation.
+- **Renew:** extend validity or reissue per product lifecycle, possibly keeping or rotating the key.
+- **Rotate/replace:** transition from old credential to new credential; normally includes updating consumers and decommissioning the old one.
+- **Reissue:** generate a new credential/document, potentially under a new key/config depending on the system.
+- **Revoke:** make a credential/certificate/token untrusted under **issuer and verifier mechanics**.
+- **Disable:** deactivate an account/key/policy in the control plane; verify enforcement and lingering sessions.
+- **Expire:** end validity by time; does not guarantee instant enforcement or absence of verifier caching.
+- **Re-encrypt:** change data encryption or wrapping keys; can be independent of authentication secret rotation.
 
-**Đừng tuyên bố “đã rotate” chỉ vì đã cập nhật một giá trị trong secret manager.** Rotation hoàn tất khi các consumer đã chuyển, quyền cũ được xử lý và kết quả được kiểm chứng theo chính sách.
+**Never declare "rotated" merely because a value changed in the secret manager.** Rotation finishes when consumers switch over, old permissions are neutralized, and outcomes are verified per policy.
 
-## 4. Vòng đời an toàn của một credential
+## 4. Safe Lifecycle of a Credential
 
-Một thiết kế tốt quản lý toàn chu kỳ:
+Good design manages the full cycle:
 
 ```mermaid
 flowchart LR
-    A[Đề xuất identity và quyền cần thiết] --> B[Phê duyệt + cấp credential]
-    B --> C[Lưu trữ và phân phối bảo mật]
-    C --> D[Consumer xác thực + audit]
-    D --> E[Giám sát usage, hạn và bất thường]
-    E --> F{Rotation theo kế hoạch hay khẩn?}
-    F -- Theo kế hoạch --> G[Cấp mới + chuyển đổi có kiểm soát]
-    F -- Khẩn --> H[Security triage + containment có thẩm quyền]
-    G --> I[Kiểm chứng consumer và dữ liệu]
+    A[Propose identity and needed permissions] --> B[Approve + issue credential]
+    B --> C[Secure storage and distribution]
+    C --> D[Consumer authenticates + audits]
+    D --> E[Monitor usage, expiry, anomalies]
+    E --> F{Planned or emergency rotation?}
+    F -- Planned --> G[Issue new + controlled cutover]
+    F -- Emergency --> H[Security triage + authorized containment]
+    G --> I[Verify consumers and data]
     H --> I
-    I --> J[Thu hồi/vô hiệu bản cũ theo chính sách]
-    J --> K[Xác nhận access cũ không còn hiệu lực]
-    K --> L[Đóng change, cập nhật inventory/runbook]
+    I --> J[Revoke/disable old per policy]
+    J --> K[Confirm old access no longer works]
+    K --> L[Close change, update inventory/runbook]
     L --> E
 ```
 
-Sơ đồ chỉ mô tả mục tiêu; thứ tự **cấp mới trước revoke** có thể không an toàn với credential bị xác nhận đang bị lạm dụng. Khi đó containment khẩn theo playbook có thể ưu tiên, đồng thời đội vận hành chuẩn bị phương án thay thế và chấp nhận outage được quản trị.
+This diagram shows the target flow; **issuing new before revoking** may be unsafe when a credential is confirmed actively abused. In that case, emergency containment per playbook takes priority while operations prepares replacements and manages controlled outages.
 
-### 4.1. Credential “còn hiệu lực” có nhiều nghĩa
+### 4.1. "Still Valid" Has Multiple Meanings
 
-Một key có thể:
+A key can:
 
-1. Có trạng thái active trong hệ phát hành.
-2. Tồn tại trong vault/config, còn ứng dụng đọc được.
-3. Được một consumer cache trong RAM.
-4. Đã được dùng để tạo token hoặc session còn hiệu lực.
-5. Có quyền trong chính sách resource/IAM qua đường khác.
-6. Xuất hiện trong bản build, log, file cấu hình, backup hoặc snapshot.
-7. Được một bên thứ ba chấp nhận vì hệ thống chưa đồng bộ cấu hình.
+1. Show active status in the issuing system.
+2. Exist in a vault/config still readable by apps.
+3. Be cached in RAM by a consumer.
+4. Have minted still-valid tokens or sessions.
+5. Retain permissions via another IAM/resource policy path.
+6. Appear in builds, logs, config files, backups, or snapshots.
+7. Still be accepted by a third party due to unsynced configuration.
 
-Đánh giá rủi ro cần cả **trạng thái credential, quyền hiệu lực và hành vi thực tế**; xóa một bản sao không có nghĩa xóa mọi khả năng truy cập.
+Risk evaluation requires **credential state, effective permissions, and observed behavior**; deleting one copy does not eliminate every access capability.
 
-## 5. Kiểm kê trước thay thế: credential dependency graph
+## 5. Pre-Replacement Inventory: Credential Dependency Graph
 
-### 5.1. Mỗi credential cần có hồ sơ sở hữu
+### 5.1. Every Credential Needs an Ownership Record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| `credential_ref` | Mã tham chiếu không chứa secret |
+| `credential_ref` | Secret-free reference ID |
 | `type` | API key, secret, private key, cert, DB password, token... |
 | `issuer_or_provider` | Identity provider, cloud, vault, partner, CA |
-| `principal` | Danh tính chịu quyền |
-| `owner` | Team chịu trách nhiệm, on-call |
-| `environment` | Production/staging và vùng |
-| `scope` | Các hành động, tài nguyên và điều kiện được phép |
-| `consumers` | Service, pod, job, mobile/server, partner, CI runner |
-| `distribution` | Secret manager, workload identity, mount, env, CI config |
-| `reload_model` | Đọc mỗi request, watch/reload, startup only, connection pool |
-| `lifetime` | Thời điểm cấp, hết hạn, rotation window, policy |
-| `revocation_semantics` | Provider áp dụng revoke ra sao, xử lý token/session thế nào |
-| `evidence_refs` | Audit nguồn, log tham chiếu, change/approval |
-| `recovery_owner` | Ai kiểm chứng use case và hậu quả tồn |
+| `principal` | Identity holding permissions |
+| `owner` | Accountable team, on-call |
+| `environment` | Production/staging and regions |
+| `scope` | Permitted actions, resources, and conditions |
+| `consumers` | Services, pods, jobs, mobile/server, partners, CI runners |
+| `distribution` | Secret manager, workload identity, mounts, env vars, CI config |
+| `reload_model` | Per-request read, watch/reload, startup-only, connection pool |
+| `lifetime` | Issued time, expiry, rotation window, policy |
+| `revocation_semantics` | How provider enforces revoke, session/token handling |
+| `evidence_refs` | Source audits, log references, changes/approvals |
+| `recovery_owner` | Who verifies use cases and residuals |
 
-**Không đưa giá trị secret vào CMDB, bảng kê hoặc incident card.** Chỉ lưu reference, quyền, metadata và liên kết hệ quản lý đã được phê duyệt.
+**Never put raw secret values into CMDBs, inventories, or incident cards.** Store only references, permissions, metadata, and links to approved management systems.
 
-### 5.2. Vẽ đồ thị phụ thuộc
+### 5.2. Mapping the Dependency Graph
 
 ```mermaid
 flowchart TD
-    A[API credential của provider thanh toán] --> B[Checkout callback worker]
+    A[Payment provider API credential] --> B[Checkout callback worker]
     A --> C[Refund service]
     A --> D[Daily reconciliation job]
     A --> E[CI release smoke test]
@@ -151,105 +151,105 @@ flowchart TD
     C --> G[Refund correctness]
     D --> H[Ledger freshness]
     E --> I[Deployment gate]
-    A --> J[Secret manager bản hiện hành]
-    J --> K[Pods đọc khi startup]
-    J --> L[Job đọc theo lần chạy]
+    A --> J[Current Secret Manager version]
+    J --> K[Pods reading at startup]
+    J --> L[Jobs reading per run]
 ```
 
-Một credential có thể phục vụ nhiều hành trình, nhưng không nhất thiết **tất cả** đều cần quyền giống nhau. Sự cố rotation là dịp phát hiện coupling và tạo action item **tách danh tính/least privilege** sau khi khẩn cấp đã được xử lý.
+One credential may serve many journeys, yet **not all** require identical permissions. Rotation incidents reveal coupling and generate action items to **split identities and enforce least privilege** once the emergency passes.
 
-### 5.3. Phân biệt consumer đã biết và consumer có thể tồn tại
+### 5.3. Distinguishing Known from Potential Consumers
 
-- **Known consumers:** hiển thị trong deployment/IaC, logs, owner inventory.
-- **Observed consumers:** có audit xác thực hoặc request thực tới provider.
-- **Potential consumers:** bản sao config, job theo lịch, DR environment hoặc external integration chưa chạy trong cửa sổ quan sát.
-- **Unknown consumers:** thiếu owner, thiếu audit hoặc công cụ không bao phủ.
+- **Known consumers:** visible in deployments/IaC, logs, owner inventories.
+- **Observed consumers:** present in auth audits or live requests to the provider.
+- **Potential consumers:** config copies, scheduled jobs, DR environments, or external integrations that did not run inside the observation window.
+- **Unknown consumers:** lacking owners, audits, or tooling coverage.
 
-Một rotation thành công trong một giờ test không chứng minh job cuối tháng hoạt động. Kế hoạch xác minh phải xét **chu kỳ tiêu thụ thật**, lịch chạy và kịch bản DR.
+A rotation passing a one-hour test does not prove monthly batch jobs work. Verification plans must cover **real consumption cycles**, schedules, and DR scenarios.
 
-## 6. Planned rotation và emergency replacement khác nhau ở quyết định nào?
+## 6. How Do Planned Rotation and Emergency Replacement Differ in Decisions?
 
-| Khía cạnh | Rotation có kế hoạch | Thay thế/thu hồi do nghi sự cố |
+| Aspect | Planned Rotation | Replacement/Revocation for Suspected Incident |
 | --- | --- | --- |
-| **Lý do** | Hết hạn, tuân thủ, giảm tuổi secret, thay nhà cung cấp | Secret bị nghi lộ, truy cập trái phép hoặc quyền không còn tin cậy |
-| **Dữ kiện ban đầu** | Inventory, thỏa thuận và cửa sổ bảo trì đã biết | Phạm vi có thể chưa rõ, audit có thể thiếu |
-| **Tốc độ** | Có thời gian staging, canary và thông báo | Có thể cần containment ngay theo severity |
-| **Overlap cũ–mới** | Có thể hợp lý nếu provider hỗ trợ, có thời hạn | Có thể kéo dài cơ hội lạm dụng; cần Security phê duyệt |
-| **Phê duyệt** | Change management theo mức rủi ro | Security Incident Lead + emergency change authority nếu cần |
-| **Evidence** | Audit/change logs thông thường | Thêm preservation/chain of custody nếu điều tra |
-| **Roll back** | Có thể dùng credential cũ trong thời gian overlap đã duyệt | **Không** mặc định khôi phục credential nghi bị lộ |
-| **Tiêu chí kết thúc** | Dịch vụ đúng, consumer đã chuyển, key cũ vô hiệu | Cộng thêm kiểm chứng containment, session/path khác và phạm vi exposure |
+| **Trigger** | Expiry, compliance, secret-age reduction, provider change | Suspected exposure, unauthorized access, or untrusted permissions |
+| **Starting facts** | Inventory, agreements, and maintenance windows known | Scope may be unclear; audits may be missing |
+| **Speed** | Time for staging, canary, and advance notice | May require immediate containment based on severity |
+| **Old–new overlap** | Often sensible if provider supports it, time-bounded | Can extend abuse window; requires Security approval |
+| **Approval** | Risk-based change management | Security Incident Lead + emergency change authority if needed |
+| **Evidence** | Standard audit/change logs | Adds preservation/chain of custody if investigated |
+| **Rollback** | Can revert to old credential inside approved overlap | **Never** auto-revert to a suspected compromised credential |
+| **Closure criteria** | Services healthy, consumers migrated, old key disabled | Plus containment checks, alternate paths/sessions, exposure scope |
 
-### 6.1. Hai trình tự minh họa
+### 6.1. Two Illustrative Sequences
 
-**Theo kế hoạch, khi credential cũ vẫn tin cậy:**
+**Planned, while old credential remains trusted:**
 
-1. Kiểm kê consumers, baseline và quyền.
-2. Cấp credential mới với scope tối thiểu.
-3. Phân phối mới qua hệ bảo mật, kiểm thử một consumer.
-4. Chuyển rollout theo đợt, quan sát ứng dụng và provider.
-5. Chứng minh tất cả consumers đã chuyển, kể cả batch theo lịch.
-6. Vô hiệu credential cũ theo timebox/approval.
-7. Kiểm chứng old deny, new allow, user outcomes và audit.
+1. Inventory consumers, baselines, and permissions.
+2. Issue new credential with minimal scope.
+3. Distribute via secure channel, test one consumer.
+4. Roll out in waves, monitoring app and provider.
+5. Prove all consumers migrated, including scheduled batches.
+6. Disable old credential per timebox/approval.
+7. Verify old deny, new allow, user outcomes, and audits.
 
-**Trong security incident, khi credential cũ có thể đang bị lạm dụng:**
+**During security incident, when old credential may be actively abused:**
 
-1. Security xác định độ khẩn, quyền/hoạt động còn diễn ra và hậu quả nếu chờ.
-2. Ghi/giữ chứng cứ có thể thu an toàn; gọi Incident Commander và service owners.
-3. Áp dụng containment/revoke **theo thẩm quyền** nếu không thể chờ an toàn.
-4. Tạo credential mới từ **identity/issuer và đường cấp phát đủ tin cậy**, thu hẹp quyền.
-5. Phân phối tới consumers theo kế hoạch khôi phục, không dùng bản sao bí mật cũ.
-6. Kiểm tra truy cập cũ không còn hiệu lực trong scope và các phiên/đường tương đương.
-7. Xác nhận SLI, correctness, dữ liệu tồn, audit và phạm vi điều tra.
+1. Security assesses urgency, active privileges/activity, and cost of waiting.
+2. Capture/record safely collectible evidence; engage Incident Commander and service owners.
+3. Apply containment/revocation **under authority** if waiting is unsafe.
+4. Issue new credential from a **trusted identity/issuer and distribution path**, narrowing permissions.
+5. Distribute to consumers per recovery plan without reusing old secret copies.
+6. Confirm old access fails across scope and equivalent sessions/paths.
+7. Confirm SLIs, correctness, pending data, audits, and investigative scope.
 
-Trình tự không cố định giữa mọi nhà cung cấp. **Nếu quyền khẩn yêu cầu revoke trước khi có key thay thế, việc gián đoạn có thể là đánh đổi phải chấp nhận** để bảo vệ người dùng và dữ liệu.
+Sequences vary across providers. **If emergency authority mandates revoking before a replacement is ready, temporary disruption may be an unavoidable trade-off** to protect users and data.
 
-## 7. Điều phối Incident Command: thẩm quyền và trách nhiệm
+## 7. Incident Command Coordination: Authority and Accountability
 
-Một rotation production có tác động bảo mật không nên là việc một người vừa quyết định vừa đổi key, vừa xác nhận hệ ổn mà không có bằng chứng độc lập.
+A security-sensitive production rotation should never rely on one person deciding, swapping keys, and declaring stability without independent proof.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander (IC)** | Điều phối mục tiêu, severity, quyết định xuyên nhóm, nhịp cập nhật và trách nhiệm hậu quả |
-| **Security Incident Lead (SIL)** | Đánh giá nguy cơ lộ/lạm dụng, containment, scope, điều kiện thu hồi và clearance |
-| **IAM/Secrets/PKI Owner** | Cơ chế issuer, tạo/revoke, policy, session, quản lý phân phối và audit |
-| **SRE/Ops Lead** | Đường dependency, cấu hình runtime, rollout/reload, SLO, failover và giám sát |
-| **Service Owner** | Xác minh logic dùng credential, hành trình end-to-end và phương án lỗi |
-| **Data/Domain Owner** | Giao dịch tồn, tính đúng đắn, khả năng replay/idempotency và deadline |
-| **Forensics/Evidence Lead** | Nguồn chứng cứ cần giữ, provenance và lịch sử truy cập nếu có điều tra |
-| **Privacy/Legal/Compliance** | Tham gia khi rủi ro liên quan dữ liệu/hợp đồng/nghĩa vụ |
-| **Comms/Support/Partner Liaison** | Thông điệp đã duyệt, cập nhật đối tác và hướng dẫn người dùng |
-| **Scribe/Timeline Owner** | Ghi nguồn, mốc, quyết định, người phê duyệt, kết quả và phần chưa biết |
+| **Incident Commander (IC)** | Coordinates objectives, severity, cross-team decisions, cadence, and consequence ownership |
+| **Security Incident Lead (SIL)** | Evaluates exposure/abuse risk, containment, scope, revocation terms, and clearance |
+| **IAM/Secrets/PKI Owner** | Issuer mechanics, create/revoke, policies, sessions, distribution management, and audits |
+| **SRE/Ops Lead** | Dependencies, runtime configs, rollout/reload, SLOs, failover, and monitoring |
+| **Service Owner** | Verifies credential-using logic, E2E journeys, and failure handling |
+| **Data/Domain Owner** | Pending transactions, correctness, replay/idempotency capability, and deadlines |
+| **Forensics/Evidence Lead** | Evidence to preserve, provenance, and access history if investigated |
+| **Privacy/Legal/Compliance** | Participates when risk touches regulated data/contracts/obligations |
+| **Comms/Support/Partner Liaison** | Approved messaging, partner updates, and user guidance |
+| **Scribe/Timeline Owner** | Logs sources, timestamps, decisions, approvers, outcomes, and unknowns |
 
-### 7.1. Ma trận trách nhiệm rút gọn
+### 7.1. Condensed Responsibility Matrix
 
-| Quyết định / bước | IC | Security | IAM/PKI | SRE/Service | Data Owner |
+| Decision / Step | IC | Security | IAM/PKI | SRE/Service | Data Owner |
 | --- | --- | --- | --- | --- | --- |
-| Đánh giá nghi vấn credential lộ | C | **A/R** | C | C | I |
-| Kiểm kê phụ thuộc và SLO | C | C | R | **A/R** | C |
-| Chọn containment khẩn | C/A điều phối | **A** theo policy | R/C | C | C |
-| Phát hành credential mới | I | C/A về security | **R/A** theo quyền phát hành | C | I |
-| Chuyển consumer và restart/reload | A/C điều phối | C | C | **A/R** | C |
-| Kiểm chứng key cũ không hiệu lực | I | **A** | **R** | C | I |
-| Xác minh user outcome & residual | C | C | I | **R** | **A/R** cho dữ liệu |
-| Cho phép nới quyền/hết containment | A/C | **A** | R | C | C |
-| Kết thúc incident | **A** theo policy | Đồng ý security gates | C | Đồng ý service gates | C |
+| Assess suspected credential exposure | C | **A/R** | C | C | I |
+| Inventory dependencies and SLOs | C | C | R | **A/R** | C |
+| Select emergency containment | C/A coordination | **A** per policy | R/C | C | C |
+| Issue new credential | I | C/A security | **R/A** per issuing rights | C | I |
+| Migrate consumers and restart/reload | A/C coordination | C | C | **A/R** | C |
+| Verify old key ineffective | I | **A** | **R** | C | I |
+| Verify user outcomes & residuals | C | C | I | **R** | **A/R** for data |
+| Allow relaxing restrictions/containment | A/C | **A** | R | C | C |
+| Close incident | **A** per policy | Concurs security gates | C | Concurs service gates | C |
 
-R = thực hiện, A = trách nhiệm quyết định, C = tham vấn, I = thông báo. Nhiều ô A thuộc các **lĩnh vực thẩm quyền khác nhau**; cần xác định cơ chế giải quyết bất đồng trước khi sự cố xảy ra.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. Multiple A's represent **distinct authority domains**; clarify conflict resolution before incidents happen.
 
-### 7.2. Quy tắc an toàn
+### 7.2. Safety Rules
 
-- Không gửi secret thô trong chat/pager/ticket.
-- Không tạo quyền admin lâu dài chỉ để làm nhanh rotation.
-- Không tự rollback sang key bị nghi compromise.
-- Không kết luận revoke thành công chỉ từ HTTP 200 của API quản trị.
-- Không tuyên bố khôi phục nếu queue, ledger hoặc người dùng còn hậu quả tồn.
-- Không đổ lỗi cho người trực khi thiết kế hệ thống không hỗ trợ dual key hoặc reload tự động; đưa vào action items.
+- Never post raw secrets in chat/pagers/tickets.
+- Never mint permanent admin permissions just to speed up rotation.
+- Never auto-roll back to a suspected compromised key.
+- Never declare revocation successful solely from an admin API's HTTP 200.
+- Never declare recovery while queues, ledgers, or users still have residual impacts.
+- Never blame on-call engineers when system design lacks dual-key or auto-reload support; file action items instead.
 
-## 8. Phiếu thay thế credential: đủ chi tiết nhưng không chứa bí mật
+## 8. Credential Replacement Record: Detailed Yet Secret-Free
 
 ```yaml
-# Mẫu kế hoạch học tập; KHÔNG phải API thực tế.
+# Educational planning template; NOT a real API.
 rotation_id: "SEC-ROT-2026-042"
 incident_id: "SEC-2026-018"
 mode: "emergency"
@@ -262,8 +262,8 @@ credential:
   issuer: "provider-b"
   scope: ["callback.read", "transaction.status"]
 reason:
-  observed: "Có bằng chứng credential xuất hiện ngoài kênh được phép"
-  suspected: "Credential có thể bị dùng ngoài mục đích"
+  observed: "Evidence credential appeared outside approved channels"
+  suspected: "Credential may be used outside intended purpose"
   confidence: "investigation_in_progress"
 dependencies:
   - "checkout-callback-worker"
@@ -288,67 +288,67 @@ review_at_utc: "2026-12-01T03:00:00Z"
 reopen_old_credential: "prohibited_until_security_clearance"
 ```
 
-Mọi URI trong mẫu chỉ là **tham chiếu giả định**, không chứa credential thật. Có thể chưa biết `new_ref` khi mới lập phiếu: ghi `pending` và bổ sung qua audit thay vì bịa giá trị.
+All URIs in the template are **hypothetical references**, containing no real credentials. `new_ref` may be unknown when opening the record: mark `pending` and update via audits rather than inventing values.
 
-## 9. Cấp credential mới: ít quyền, đường tạo đáng tin và phân phối an toàn
+## 9. Issuing New Credentials: Least Privilege, Trusted Path, Safe Distribution
 
-### 9.1. Điều kiện trước khi cấp
+### 9.1. Preconditions Before Issuance
 
-- Issuer/IAM/PKI có nằm trong phạm vi nghi bị xâm nhập không?
-- Danh tính cần thay có thể tách khỏi identity dùng chung?
-- Quyền mới có thể thu hẹp theo action/resource/tenant/environment không?
-- Đường phát hành có audit, approval, khả năng xác thực người tạo và bảo vệ khóa riêng?
-- Secret sẽ được lưu ở đâu, mã hóa/kiểm soát quyền/retention thế nào?
-- Consumer sẽ nhận dữ liệu bằng API identity/secret manager hay bị chép thủ công?
-- Có cần cập nhật allowlist, trust store, certificate chain hoặc đối tác không?
-- Có giới hạn số credential active, rate limit hoặc thời gian propagation của issuer?
+- Are the issuer/IAM/PKI inside suspected compromise scope?
+- Can the replacement identity be split out from shared identities?
+- Can new permissions be narrowed by action/resource/tenant/environment?
+- Does the issuing path enforce auditing, approval, creator authentication, and private-key protection?
+- Where will secrets live, with what encryption/access controls/retention?
+- Will consumers fetch via identity/secret-manager APIs or manual copying?
+- Must allowlists, trust stores, certificate chains, or partners be updated?
+- Are there active-credential limits, rate limits, or issuer propagation delays?
 
-### 9.2. Phân phối tối thiểu
+### 9.2. Minimal Distribution
 
-Ưu tiên giải pháp do tổ chức phê duyệt như managed secrets, workload identity, short-lived credentials hoặc key management phù hợp. Tránh:
+Prefer organization-approved solutions such as managed secrets, workload identities, short-lived credentials, or KMS/key management. Avoid:
 
-- Đưa token vào repository, CI logs, Docker build args có thể ghi trong history, manifest công khai.
-- Gửi private key qua email/chat.
-- In credential trong exception stack trace, metrics label hoặc annotation.
-- Copy secret sang máy cá nhân để “đối chiếu”.
-- Ghi trực tiếp secret vào incident tracker/CMDB.
-- Dùng một tài khoản chung không thể audit ai đã đọc/đổi secret.
+- Putting tokens in repositories, CI logs, Docker build args persisted in image history, or public manifests.
+- Sending private keys via email/chat.
+- Printing credentials in exception stack traces, metric labels, or annotations.
+- Copying secrets onto personal laptops to "compare."
+- Storing raw secrets directly in incident trackers/CMDBs.
+- Using shared accounts where no audit distinguishes who read/edited the secret.
 
-Nếu một hệ legacy buộc dùng phương pháp ít an toàn hơn, Security và owner cần ghi **kiểm soát bù, thời hạn khắc phục và người chịu trách nhiệm**, không mặc định xem đó là chấp nhận lâu dài.
+If a legacy system forces less secure handling, Security and owners must log **compensating controls, remediation deadlines, and accountable owners** rather than accepting it indefinitely.
 
-### 9.3. Nên có hai lớp kiểm tra
+### 9.3. Two Layers of Checks Are Needed
 
-1. **Access-control check:** credential mới chỉ có quyền tối thiểu và không thể làm những hành động ngoài mục đích.
-2. **Business-flow check:** với quyền mới, consumer vẫn hoàn tất hành trình cuối như checkout → callback → order confirmed, không chỉ xác thực “login OK”.
+1. **Access-control check:** new credential holds only minimal permissions and fails out-of-purpose actions.
+2. **Business-flow check:** under the new permissions, consumers still finish E2E journeys like checkout → callback → order confirmed, not merely "login OK."
 
-## 10. Phân phối không đồng nghĩa consumer đã nạp bản mới
+## 10. Distribution Does Not Mean Consumers Loaded the New Version
 
-Một secret mới được cập nhật trong vault không bảo đảm tiến trình dùng ngay. Các mô hình thường gặp:
+Updating a secret in a vault does not guarantee running processes immediately switch. Common patterns:
 
-| Cách tiêu thụ | Hành vi cần dự kiến | Rủi ro rotation |
+| Consumption Pattern | Expected Behavior | Rotation Risk |
 | --- | --- | --- |
-| Đọc secret **mỗi request** | Có thể cập nhật nhanh, tùy cache/throttle | Throttle, lỗi secret manager gây outage |
-| Đọc lúc **startup** | Chỉ thay khi process/pod reload hoặc restart | Phiên bản cũ tiếp tục dùng bí mật đã revoke |
-| Sidecar/agent đồng bộ file | Secret file đổi theo chu kỳ | Ứng dụng có thể không watch/reopen file |
-| Env variable | Thường cố định với process đã chạy | Update Kubernetes Secret không tự thay env của pod đang chạy |
-| Client pool/DB connection | Session cũ có thể tồn tại | Revoke làm connection mới lỗi; session cũ có thể sống tiếp |
-| Serverless/concurrency pool | Một số invocation/container vẫn dùng bản cache | Phiên bản cũ–mới cùng chạy trong một thời gian |
-| Scheduled job | Không chạy trong đợt canary | Lỗi chỉ xuất hiện cuối ngày/tháng |
-| Edge/mobile application | Client do người dùng kiểm soát, cập nhật chậm | Không thể đặt long-lived server secret vào client |
-| Integration bên thứ ba | Có quy trình xác nhận và propagation riêng | Provider có thể chỉ cho một key active, thời gian đổi khó dự đoán |
+| Read secret **per request** | Updates fast, subject to caches/throttling | Secret manager throttling or outages cause downtime |
+| Read at **startup** | Changes only on process/pod reload or restart | Old instances keep using revoked secret |
+| Sidecar/agent file sync | Secret file updates periodically | App may not watch/reopen the file |
+| Env variable | Fixed for running process lifetime | Updating a Kubernetes Secret does not update env vars in running pods |
+| Client pool/DB connection | Existing sessions stay open | Revoke breaks new connections while old sessions live on |
+| Serverless/concurrency pool | Warm invocations/containers keep cached value | Old and new versions run concurrently for a period |
+| Scheduled job | Skipped during canary window | Errors surface only at end of day/month |
+| Edge/mobile application | User-controlled clients update slowly | Cannot embed long-lived server secrets in clients |
+| Third-party integration | Independent validation and propagation | Provider may allow only one active key, unpredictable switchover lag |
 
-### 10.1. Kubernetes: hai ngữ nghĩa không được lẫn
+### 10.1. Kubernetes: Two Semantics That Must Not Be Confused
 
-- **Secret được nạp qua biến môi trường:** container đang chạy thường không nhận giá trị mới chỉ vì Secret object được cập nhật; cần cơ chế rollout/recreate có kiểm soát.
-- **Secret được mount dạng volume:** nội dung có thể được cập nhật sau độ trễ theo cơ chế kubelet, **nhưng ứng dụng phải thực sự đọc lại file**; mount bằng `subPath` có hạn chế cập nhật đặc thù.
-- **External secrets/CSI:** behavior phụ thuộc controller/driver, secret store, cache và cấu hình.
+- **Secrets injected as environment variables:** running containers generally do not pick up changes when the Secret object updates; controlled rollout/recreation is required.
+- **Secrets mounted as volumes:** contents may update after kubelet sync delay, **yet the application must actively re-read the file**; `subPath` mounts carry specific update limitations.
+- **External secrets/CSI:** behavior depends on controller/driver, secret store, caching, and configuration.
 
-Bởi vậy, phải **kiểm chứng consumer thực tế đã đổi phiên bản tham chiếu**, không suy từ lệnh cập nhật Secret thành công.
+Therefore, **verify consumers actually switched referenced versions**, never assuming success from an updated Secret command.
 
-### 10.2. Ví dụ triển khai config có tham chiếu version, không để lộ secret
+### 10.2. Example Version-Referenced Config Without Exposing Secrets
 
 ```yaml
-# Ví dụ cấu hình tham chiếu phiên bản, không chứa khóa thật.
+# Example version-referenced config containing no real keys.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -376,234 +376,234 @@ spec:
                   key: api-key
 ```
 
-**Không triển khai nguyên văn.** Tên registry, image và reference là placeholder. Annotation version có thể giúp trigger rollout nếu thay đổi pod template, nhưng **không chứng minh** secret của mọi pod đúng hoặc key đã được issuer chấp nhận. Production cần image digest thực đã kiểm tra, rollout strategy, readiness dựa vào kết quả phù hợp, quyền namespace, và cách xác minh end-to-end.
+**Do not deploy verbatim.** Registry names, images, and references are placeholders. Version annotations can trigger rollouts when changing the pod template, yet **do not prove** every pod holds the right secret or the issuer accepted the key. Production requires verified real image digests, rollout strategies, outcome-based readiness, namespace permissions, and end-to-end verification.
 
-## 11. Overlap hai credential: công cụ bảo trì, không phải quy luật bắt buộc
+## 11. Dual-Credential Overlap: A Maintenance Tool, Not a Mandatory Rule
 
-Trong planned rotation, hệ có thể chấp nhận **old và new key đồng thời trong một khoảng ngắn**, cho phép consumer chuyển dần. Nhưng khi old key có khả năng bị chiếm, overlap kéo dài **cửa sổ lạm dụng**.
+In planned rotation, systems may accept **old and new keys concurrently for a brief window**, letting consumers roll over gradually. Yet when the old key may be compromised, overlap widens the **abuse window**.
 
-### 11.1. So sánh ba chiến lược
+### 11.1. Comparing Three Strategies
 
-| Chiến lược | Ưu điểm | Rủi ro | Khi cân nhắc |
+| Strategy | Pros | Risks | When to Consider |
 | --- | --- | --- | --- |
-| **Revoke old trước, rồi cấp/chuyển new** | Ngăn old nhanh nếu revoke thực sự có hiệu lực | Có thể gây gián đoạn ngay | Credential nghi bị dùng trái phép và nguy cơ chờ lớn |
-| **Tạo new, chuyển consumer, sau đó revoke old** | Dễ canary, giảm downtime | Old tiếp tục active trong overlap | Rotation được lên lịch, old còn được tin cậy |
-| **Contain quyền/phạm vi old, triển khai new, rồi revoke hoàn toàn** | Có thể cân bằng access risk và continuity | Cần kiểm chứng hạn chế đã ngăn đúng hành vi | Rủi ro có thể khoanh ở action/resource và có Security approval |
+| **Revoke old first, then issue/switch new** | Stops old fast if revocation enforces immediately | Can cause immediate outage | Suspected active abuse where cost of waiting is high |
+| **Create new, migrate consumers, then revoke old** | Easy canary, minimizes downtime | Old stays active during overlap | Scheduled rotation while old remains trusted |
+| **Contain old permissions/scope, deploy new, then fully revoke** | Balances access risk and continuity | Must verify restrictions blocked the right behavior | Risk can be scoped by action/resource with Security approval |
 
-Không phải provider nào cũng cho phép hai key active hoặc thay scope riêng của key. Có nơi rotate một key sẽ vô hiệu old ngay; có nơi cấp new song song nhưng thực thi revoke qua cơ chế khác. **Luôn xác nhận semantics và thử trên môi trường an toàn trước**.
+Not every provider permits two active keys or per-key scoping. Some revoke the old key upon generating a new one; others issue concurrently yet enforce revocation separately. **Always confirm semantics and test in a safe environment beforehand.**
 
-### 11.2. Không biến grace period thành quyền “quay lại” khi có lộ lọt
+### 11.2. Never Turn a Grace Period Into a "Revert Right" During Exposure
 
-Một grace period có thể hữu ích cho việc nâng cấp client, nhưng nếu old bị nghi lộ và có quyền dữ liệu nhạy cảm, Security IR phải quyết định liệu rủi ro overlap có chấp nhận được không. Nếu không, chọn containment ngay và **quản lý outage như một tác động cần giảm thiểu**, không giữ key hoạt động chỉ để KPI availability đẹp.
+A grace period aids client upgrades, yet if the old key is suspected exposed with sensitive data permissions, Security IR must decide whether overlap risk is tolerable. If not, choose immediate containment and **manage the outage as a mitigated impact**, rather than keeping an exposed key live just for clean availability KPIs.
 
-## 12. Token, session và cache: thời gian vô hiệu thực sự
+## 12. Tokens, Sessions, and Caches: True Invalidation Timing
 
-Một số giả định dễ sai:
+Common flawed assumptions:
 
-- “Đổi mật khẩu sẽ đăng xuất mọi thiết bị.”
-- “Thu hồi refresh token sẽ hủy ngay mọi access token.”
-- “Delete API key trong vault sẽ ngăn issuer chấp nhận nó.”
-- “Rotate private key mới khiến chữ ký đã tạo trước không còn kiểm chứng.”
-- “Một token `exp` còn hạn luôn có thể revoke ngay từ phía server.”
+- "Changing the password signs out all devices."
+- "Revoking the refresh token instantly cancels all access tokens."
+- "Deleting the API key in the vault stops the issuer from accepting it."
+- "Rotating to a new private key stops verification of previously signed tokens."
+- "An unexpired token (`exp`) can always be instantly revoked server-side."
 
-Thực tế phụ thuộc **kiểu token, hệ issuer, verifier, revocation list/introspection, session store, cache và TTL**.
+Reality depends on **token type, issuer, verifier, revocation lists/introspection, session stores, caches, and TTLs**.
 
-### 12.1. Hai kiểu kiểm tra token phổ biến
+### 12.1. Two Common Token-Check Models
 
-1. **Stateful/online validation:** verifier hỏi session/issuer hoặc revocation state; có thể nhận biết revoke theo propagation/caching.
-2. **Offline/stateless validation:** verifier kiểm tra chữ ký và claims; token đã cấp có thể còn dùng được tới hết hạn nếu không có cơ chế invalidation bổ sung.
+1. **Stateful/online validation:** verifier queries session/issuer or revocation state; detects revocation subject to propagation/caching.
+2. **Offline/stateless validation:** verifier checks signature and claims; issued tokens can remain valid until expiry unless extra invalidation mechanisms exist.
 
-Ví dụ nếu access token tối đa 15 phút, credential bị lộ lúc 09:00 và refresh token bị thu hồi lúc 09:02, **không được mặc định mọi access token hết hiệu lực lúc 09:02**. Security phải đánh giá session/issuer semantics, token audience, scope và khả năng cắt phiên theo chính sách.
+For example, if access tokens live up to 15 minutes, a credential leaked at 09:00, and the refresh token was revoked at 09:02, **never assume all access tokens expired at 09:02**. Security must assess session/issuer semantics, token audiences, scopes, and session-cutting options per policy.
 
-### 12.2. Xác nhận theo nhiều cấp
+### 12.2. Multi-Level Confirmation
 
-| Cấp | Câu hỏi | Điều chứng minh |
+| Level | Question | Proof |
 | --- | --- | --- |
-| Issuer | Credential cũ có được cấp token mới nữa không? | Hành vi phát hành/refresh sau revoke |
-| Verifier | Một request thử an toàn với credential cũ bị từ chối? | Effective deny trong phạm vi kiểm thử |
-| Session store | Các phiên/tokens liên quan đã bị xử lý? | State và audit theo cơ chế cụ thể |
-| Resource policy | Có đường truy cập qua role/key khác? | Effective permissions/trust graph |
-| Data plane | Hoạt động nghi vấn có tiếp diễn? | Logs độc lập có độ mới, source coverage |
-| Business flow | Key mới có giúp giao dịch đúng/đủ không? | Synthetic, ledger, domain outcomes |
+| Issuer | Can the old credential still mint new tokens? | Issuance/refresh behavior post-revoke |
+| Verifier | Is a safe probe with the old credential denied? | Effective deny in test scope |
+| Session store | Were related sessions/tokens handled? | Mechanism-specific state and audits |
+| Resource policy | Are alternate paths open via other roles/keys? | Effective permissions/trust graph |
+| Data plane | Does suspect activity continue? | Fresh independent logs with full source coverage |
+| Business flow | Does the new key keep transactions accurate/complete? | Synthetics, ledgers, domain outcomes |
 
-Nếu không thể thử old key một cách an toàn và hợp pháp, dùng công cụ chính thức đánh giá status/effective policy cùng audit; ghi giới hạn, không tạo request phá hủy hay phát tán credential.
+If the old key cannot be safely and lawfully tested, use official status/effective-policy tools alongside audits; note limitations rather than sending destructive requests or spreading credentials.
 
-## 13. TLS certificate và private key: khác với đổi API key
+## 13. TLS Certificates and Private Keys: Different from Swapping API Keys
 
-Rotation TLS có thêm yêu cầu **PKI trust, tên miền, expiry, chain và reload**.
+TLS rotation adds **PKI trust, hostnames, expiry, chains, and reloads**.
 
-### 13.1. Những loại tình huống
+### 13.1. Scenario Types
 
-- **Certificate sắp hết hạn:** planned renewal có thể gia hạn certificate, nhưng cần quyết định có thay private key hay không theo policy.
-- **Private key nghi bị lộ:** chỉ gia hạn certificate trên cùng private key **không xử lý nguy cơ khóa riêng bị lộ**; cần thay khóa và xử lý trust/revocation theo PKI.
-- **Certificate chain/CA thay đổi:** consumer/client có thể thiếu trust root/intermediate.
-- **Mutual TLS:** cả hai phía có thể phải chấp nhận/đổi identity hoặc trust bundle, chú ý thời gian rollout.
-- **Signing certificate/key:** có thể cần hỗ trợ kiểm chứng chữ ký lịch sử hoặc token còn hạn theo policy, tránh cắt mọi verify một cách không cần thiết.
+- **Expiring certificate:** planned renewal extends validity, though policy dictates whether the private key rotates too.
+- **Suspected private key compromise:** renewing a cert on the same private key **does not fix key exposure**; rotate the key and manage trust/revocation per PKI.
+- **Certificate chain/CA change:** consumers/clients may lack the root/intermediate trust.
+- **Mutual TLS:** both sides may need to accept/rotate identities or trust bundles, minding rollout timing.
+- **Signing certificates/keys:** may need to verify historical signatures or unexpired tokens per policy without unnecessarily breaking verification.
 
-### 13.2. Kiểm tra trước cutover
+### 13.2. Pre-Cutover Checks
 
-| Mục | Phép kiểm tra |
+| Item | Verification Check |
 | --- | --- |
-| Subject/SAN | Tên host/service đúng |
-| Validity | `notBefore`/`notAfter` và đồng hồ client đúng |
-| Trust chain | Intermediate/root được client liên quan chấp nhận |
-| Private key | Quyền truy cập tối thiểu; key mới nếu yêu cầu, không lộ trong logs |
-| Termination points | LB, reverse proxy, ingress, service mesh, application endpoint |
-| Reload | Config mới được thực sự nạp trên mọi replica |
-| Client cohorts | Mobile/legacy/partner có trust store khác nhau? |
-| Revocation semantics | OCSP/CRL hoặc cơ chế provider có hành vi và độ trễ cụ thể |
-| Synthetic | Handshake, hostname check và luồng nghiệp vụ end-to-end |
-| Audit/expiry monitoring | Cert inventory, source và alerts còn hoạt động |
+| Subject/SAN | Host/service names accurate |
+| Validity | `notBefore`/`notAfter` and client clocks aligned |
+| Trust chain | Intermediate/root accepted by relevant clients |
+| Private key | Minimal access permissions; fresh key if required, absent from logs |
+| Termination points | LB, reverse proxy, ingress, service mesh, app endpoints |
+| Reload | New config genuinely loaded across every replica |
+| Client cohorts | Do mobile/legacy/partner cohorts hold different trust stores? |
+| Revocation semantics | Specific behavior and lag of OCSP/CRL or provider mechanisms |
+| Synthetic | Handshake, hostname validation, and E2E business flows |
+| Audit/expiry monitoring | Cert inventory, sources, and expiry alerts working |
 
-Đừng chỉ nhìn trình duyệt của kỹ sư mở được website: hệ thống có thể có **nhiều client/region/mTLS peers** và trust khác nhau.
+Never look solely at an engineer's browser loading the site: systems serve **diverse clients/regions/mTLS peers** with differing trust stores.
 
-### 13.3. Quản lý thời gian trước hạn
+### 13.3. Managing Lead Time Before Expiry
 
-Một cảnh báo còn 30 ngày chỉ có ích nếu có đủ thời gian phê duyệt, cấp/chuyển cert, kiểm tra đối tác và dự phòng rollback. Không dùng mốc cứng cho tất cả cert; xác định **lead time** theo nhà cung cấp, phụ thuộc và độ phức tạp của change.
+A 30-day alert helps only if enough time remains for approvals, issuance/deployment, partner checks, and rollback prep. Avoid a single hardcoded lead time for all certs; size **lead time** to provider, dependencies, and change complexity.
 
-## 14. Database credentials: connection pool và dữ liệu đang xử lý
+## 14. Database Credentials: Connection Pools and In-Flight Data
 
-Khi đổi mật khẩu DB hoặc thông tin xác thực của một service, có thể xảy ra:
+Rotating a DB password or service credential can trigger:
 
-- Connection cũ vẫn sống theo cơ chế server/session.
-- New connection bắt đầu bị từ chối vì app cache giá trị cũ.
-- Pool retry liên tục làm tăng tải DB.
-- Transaction đang chạy bị rollback hoặc timeout.
-- Worker nhận lỗi sau khi đã ghi một phần side effect vào hệ khác.
-- Job batch không chạy trong window thử, nên lỗi xuất hiện muộn.
+- Old connections staying alive per server/session semantics.
+- New connections failing immediately because apps cache old values.
+- Pool retry loops driving up DB load.
+- In-flight transactions rolling back or timing out.
+- Workers erroring after writing partial side effects to external systems.
+- Batch jobs missing the test window and failing hours later.
 
-### 14.1. Kế hoạch chuyển đổi
+### 14.1. Cutover Plan
 
-1. Kiểm tra DB role, quyền, consumer và cách auth thực tế.
-2. Đánh giá rủi ro credential cũ (theo kế hoạch hay nghi lộ).
-3. Kiểm tra schema và transaction semantics; không gọi revoke “không gián đoạn” khi chưa biết pool behavior.
-4. Cấp identity/credential mới đúng least privilege và phương án an toàn của DB/provider.
-5. Chuyển consumer theo đợt với health check thật, test read/write hợp lệ bằng dữ liệu thử.
-6. Theo dõi login failures, connection churn, pool saturation, transaction rollback và query latency.
-7. Thu hồi cũ theo policy và kiểm tra session cũ/role tương đương.
-8. Đối soát pending jobs, idempotency và tính đúng đắn dữ liệu sau cutover.
+1. Inspect DB roles, permissions, consumers, and actual auth mechanics.
+2. Assess old-credential risk (planned versus suspected compromise).
+3. Check schemas and transaction semantics; never call revocation "zero-disruption" without knowing pool behavior.
+4. Issue new least-privilege identity/credential via safe DB/provider practices.
+5. Roll consumers in waves with real health checks, testing valid reads/writes with test data.
+6. Watch login failures, connection churn, pool saturation, transaction rollbacks, and query latency.
+7. Revoke old per policy and check lingering sessions/equivalent roles.
+8. Reconcile pending jobs, idempotency, and data accuracy post-cutover.
 
-**Không đưa lệnh thay mật khẩu sản xuất trực tiếp vào tài liệu học để người dùng chạy không có ngữ cảnh.** Cần runbook chính thức cho engine và topology cụ thể, nhất là replication/failover.
+**Never paste live production password-change commands into learning materials for uncontextualized execution.** Follow official runbooks tailored to the engine and topology, especially replication/failover.
 
-## 15. CI/CD, cloud IAM và workload identity
+## 15. CI/CD, Cloud IAM, and Workload Identity
 
-### 15.1. Khi CI token/runner credential bị nghi lộ
+### 15.1. When CI Tokens/Runner Credentials Are Suspected Exposed
 
-- Tạm dừng hoặc giới hạn **đường phát hành liên quan** theo Security decision.
-- Xác định source/build/runner/artifact/registry/provenance đã bị ảnh hưởng đến đâu.
-- Không tạo credential mới bằng **chính runner không đáng tin** rồi giả định an toàn.
-- Dùng kênh phát hành khẩn đã kiểm soát nếu cần vá nóng.
-- Kiểm tra mọi consumer của credential cũ: publish artifact, deploy, IaC, secret retrieval, signing.
-- Xác minh credential mới bị giới hạn quyền và artifact đang chạy khớp nguồn phê duyệt.
+- Pause or restrict the **affected release path** per Security decision.
+- Scope how far source/build/runners/artifacts/registries/provenance are affected.
+- Never mint new credentials using the **same untrusted runner** and assume safety.
+- Use a controlled emergency release path if hotfixes are needed.
+- Inspect every consumer of the old credential: artifact publishing, deploys, IaC, secret retrieval, signing.
+- Verify new credentials are permission-scoped and running artifacts match approved sources.
 
-### 15.2. Cloud IAM role và temporary sessions
+### 15.2. Cloud IAM Roles and Temporary Sessions
 
-Một IAM principal có thể giả định nhiều role hoặc tạo sessions/tokens. Hạn chế một access key có thể không đủ nếu:
+An IAM principal can assume multiple roles or mint sessions/tokens. Restricting one access key is insufficient if:
 
-- Principal đã tạo key khác.
-- Trust policy cho phép một identity liên quan.
-- Session đã cấp còn hiệu lực theo cơ chế nhà cung cấp.
-- Resource policy cho phép đường truy cập khác.
-- Control plane có độ trễ propagation.
+- The principal created another key.
+- Trust policies allow a related identity.
+- Issued sessions remain valid under provider rules.
+- Resource policies grant another access path.
+- Control-plane propagation lags.
 
-Vì vậy, quyết định security cần xét **khả năng gây hại đang tồn tại**, không chỉ số key đã revoke. SRE cần kiểm tra hậu quả của thay đổi quyền trên các service và đường recovery.
+Security decisions must therefore evaluate **remaining harm capability**, not just counts of revoked keys. SRE must assess impact of permission changes on services and recovery paths.
 
-### 15.3. Workload identity giúp giảm bí mật lâu dài, không xóa trách nhiệm
+### 15.3. Workload Identity Reduces Long-Lived Secrets, Not Responsibility
 
-Managed/workload identity có thể tránh phát long-lived key vào pod/runner, nhưng vẫn cần:
+Managed/workload identities avoid baking static keys into pods/runners, yet still require:
 
-- Quản lý issuer/trust configuration.
-- Giới hạn role, audience và resource.
-- Audit token issuance và sử dụng.
-- Giám sát quyền được mở rộng ngoài mục đích.
-- Thay trust/credential khi issuer hoặc signing key có rủi ro.
-- Kiểm tra service không vô tình phụ thuộc vào static secret cũ.
+- Managing issuer/trust configurations.
+- Scoping roles, audiences, and resources.
+- Auditing token issuance and usage.
+- Monitoring for out-of-purpose privilege expansion.
+- Rotating trusts/credentials if issuers or signing keys face risk.
+- Ensuring services do not silently fall back to legacy static secrets.
 
-Đây là hướng cải tiến kiến trúc sau incident, không nhất thiết thực hiện toàn bộ trong lúc đang giảm thiểu khẩn cấp.
+These are post-incident architectural improvements, not mandatory steps during emergency mitigation.
 
-## 16. Ký số, webhook và giai đoạn chấp nhận chữ ký cũ
+## 16. Signing, Webhooks, and Legacy Signature Verification Windows
 
-Hệ thống webhook hoặc message signing đôi khi dùng shared secret để ký/kiểm tra chữ ký. Một đổi key đơn giản có thể dẫn tới:
+Webhook or message-signing setups often rely on shared secrets. A naive key swap can cause:
 
-- Receiver từ chối webhook hợp lệ ký bằng key cũ đang transit.
-- Provider và consumer cutover không cùng lúc.
-- Event retry mang chữ ký/cách ký không khớp.
-- Signature verification middleware dùng cache.
-- Replay/idempotency bị xử lý sai, gây sự kiện trùng.
+- Receivers rejecting valid in-transit webhooks signed with the old key.
+- Provider and consumer cutting over out of sync.
+- Retried events carrying mismatched signatures/formats.
+- Signature middleware caching keys.
+- Replay/idempotency mishandling creating duplicate events.
 
-### 16.1. Phân biệt rotation verifier và signer
+### 16.1. Separating Verifier and Signer Rotation
 
-Nếu secret cũ **chưa bị lộ**, một hệ có thể có giai đoạn kiểm tra chữ ký với hai key trong một khoảng bounded để xử lý event transit, nhưng Security và owner phải đánh giá liệu đây có phải kiến trúc được phép không.
+If the old secret **is not compromised**, systems may support a bounded dual-key verification window for in-transit events—subject to Security and owner architectural sign-off.
 
-Nếu **secret đã lộ**, tiếp tục chấp nhận chữ ký bằng secret đó kéo dài khả năng kẻ không được phép tạo event trông hợp lệ. Có thể phải **chặn chữ ký cũ ngay** và xử lý event pending qua reconciliation/re-delivery được xác minh, không tiếp tục tin old signature vì convenience.
+If **the secret is compromised**, continuing to accept signatures under it lets unauthorized actors forge valid-looking events. You may need to **block old signatures immediately** and handle pending events via verified reconciliation/redelivery rather than trusting old signatures for convenience.
 
-### 16.2. Điều kiện đúng đắn
+### 16.2. Correctness Conditions
 
-- Event ID và idempotency không bị đổi nghĩa sau rotation.
-- Cutoff rõ: event trước/sau thời điểm nào được xử lý theo chế độ nào.
-- Có nguồn đối soát trạng thái cuối từ provider/hệ nghiệp vụ.
-- Không tự lấy HTTP 200 trả webhook làm bằng chứng đã hoàn tất payment/booking.
-- Nếu phải chặn event cũ, xác định queue/DLQ và trách nhiệm retry lại an toàn.
-- Chỉ kiểm tra với fixture/test event được phê duyệt, không tạo thanh toán thật để thử secret.
+- Event IDs and idempotency semantics stay intact across rotation.
+- Clear cutoffs define which pre/post timestamps follow which verification mode.
+- Authoritative final-state reconciliation exists from provider/business systems.
+- Never treat webhook HTTP 200 alone as proof a payment/booking completed.
+- When blocking old events, assign queues/DLQs and safe retry ownership.
+- Test only with approved fixtures/test events; never trigger live payments to test secrets.
 
-## 17. Giảm nguy cơ gián đoạn bằng rollout có kiểm soát
+## 17. Reducing Disruption Risk With Controlled Rollouts
 
-Với **planned rotation** hoặc security-approved overlap, một rollout theo wave có thể giảm rủi ro:
+For **planned rotation** or security-approved overlap, wave rollouts cut risk:
 
-| Wave | Mục tiêu | Gate trước chuyển tiếp |
+| Wave | Goal | Gate Before Advancing |
 | --- | --- | --- |
-| **W0 — Inventory/baseline** | Biết các consumer, độ trễ, SLI, logs, provider contract | Owner và đường phản ứng khẩn rõ |
-| **W1 — Non-production** | Xác minh cấp phát, auth, quyền và reload | Deny/allow test, synthetic hợp lệ |
-| **W2 — Canary hạn chế** | Một replica/region/job test chuyển sang key mới | Auth success, user outcome, audit mới đủ |
-| **W3 — Production expansion** | Các nhóm còn lại theo failure domain | Không tăng lỗi, latency/backlog và correctness |
-| **W4 — Low-frequency consumers** | Batch, scheduled job, DR/partner flows | Đã thực thi thật hoặc có kiểm chứng theo hợp đồng |
-| **W5 — Old decommission** | Vô hiệu bản cũ và đường tương đương | Security approval, effective deny và no legacy usage |
-| **W6 — Post-change verification** | Xác nhận business/recovery và residual | SLI/SLO, đối soát, security audit và closure |
+| **W0 — Inventory/baseline** | Know consumers, lag, SLIs, logs, provider contracts | Clear owners and emergency response path |
+| **W1 — Non-production** | Verify issuance, auth, permissions, and reloads | Deny/allow tests, valid synthetics |
+| **W2 — Limited canary** | Shift one replica/region/test job to new key | Auth success, user outcomes, fresh audits |
+| **W3 — Production expansion** | Remaining cohorts by failure domain | No error spikes, normal latency/backlog, correctness |
+| **W4 — Low-frequency consumers** | Batches, scheduled jobs, DR/partner flows | Executed live or contract-verified |
+| **W5 — Old decommission** | Disable old key and equivalent paths | Security sign-off, effective deny, zero legacy usage |
+| **W6 — Post-change verification** | Confirm business/recovery and residuals | SLIs/SLOs, reconciliation, security audit, closure |
 
-**Trong emergency compromise, W1–W4 không phải điều kiện trì hoãn việc revoke.** Security có thể yêu cầu containment trước, rồi sử dụng các wave để khôi phục an toàn dưới thời gian và rủi ro bị kiểm soát.
+**In emergency compromise, W1–W4 must not delay revocation.** Security may require containment first, using waves afterward for safe, time- and risk-bounded recovery.
 
-### 17.1. Các gate chặn mở rộng
+### 17.1. Rollout Halt Gates
 
-Dừng hoặc hạn chế mở rộng rollout khi:
+Pause or narrow rollout expansion when:
 
-- Auth failure mới tăng ở consumer đã chuyển.
-- Provider phản hồi signature/key invalid không giải thích được.
-- SLI journey không hoàn tất dù HTTP gateway OK.
-- Queue age/backlog vượt deadline nghiệp vụ.
-- Audit hoặc notification missing làm mất khả năng quan sát.
-- Một service không thể reload credential mà không gây data loss.
-- Phát hiện principal/session cũ vẫn sử dụng key ngoài phạm vi cho phép.
+- New auth failures rise on migrated consumers.
+- Providers return unexplained signature/key invalid errors.
+- Journey SLIs fail despite healthy HTTP gateways.
+- Queue age/backlogs breach business deadlines.
+- Missing audits or notifications blind observability.
+- A service cannot reload credentials without data loss.
+- Old principals/sessions still use the key out of scope.
 
-Một số tình huống yêu cầu **tiếp tục containment nhưng tạm dừng recovery rollout**, không “rollback” sang credential nguy hiểm.
+Some cases call for **maintaining containment while pausing recovery rollout**—never "rolling back" to a dangerous credential.
 
-## 18. Phân biệt tín hiệu lỗi xác thực, phân quyền và hệ thống
+## 18. Distinguishing Authentication, Authorization, and System Error Signals
 
-### 18.1. Authentication khác authorization
+### 18.1. Authentication Differs from Authorization
 
-- **Authentication (401 hoặc lỗi tương đương):** hệ không chấp nhận chứng cứ danh tính; nhưng giao thức/provider có thể dùng mã khác.
-- **Authorization (403 hoặc lỗi tương đương):** danh tính có thể được nhận diện nhưng không đủ quyền; tuy nhiên không suy từ HTTP code đơn lẻ với mọi API.
-- **Provider throttling/5xx/timeout:** có thể xảy ra đúng lúc rotation nhưng không phải lỗi credential.
-- **TLS handshake/certificate error:** có thể do trust chain, hostname, private key/cert pair, client policy hoặc clock.
-- **Application/domain failure:** đã xác thực nhưng thao tác không hoàn tất đúng hạn hoặc tạo dữ liệu sai.
+- **Authentication (401 or equivalent):** identity proof rejected; protocols/providers may use other codes.
+- **Authorization (403 or equivalent):** identity recognized, yet lacks permission; never infer solely from HTTP status across all APIs.
+- **Provider throttling/5xx/timeouts:** can coincide with rotation without being credential bugs.
+- **TLS handshake/certificate errors:** may stem from trust chains, hostnames, key/cert pairs, client policies, or clocks.
+- **Application/domain failures:** authenticated, yet business operation misses deadlines or corrupts data.
 
-Giữ các trường `error_class`, `operation`, `provider`, `credential_version_ref` (không phải secret), `environment` và `region` ở cardinality hợp lý để điều tra; tránh tạo metric label chứa token, session ID hay request ID động.
+Keep `error_class`, `operation`, `provider`, `credential_version_ref` (not the secret), `environment`, and `region` at bounded cardinality for triage; avoid putting tokens, session IDs, or dynamic request IDs into metric labels.
 
-### 18.2. Bảng tín hiệu quan sát
+### 18.2. Observed Signals Table
 
-| Tín hiệu | Có thể chỉ ra | Cần đối chiếu |
+| Signal | Could Indicate | What to Cross-Check |
 | --- | --- | --- |
-| 401 tăng sau cutover | Consumer còn dùng key cũ, issuer không chấp nhận new, clock issue | Phiên bản cấu hình thực, logs, audit provider |
-| 403 tăng | Quyền new quá hẹp hoặc resource policy/trust đổi | Effective policy và use cases hợp lệ |
-| TLS handshake fail | Trust chain/cert reload/hostname, client version | Synthetic từ các peer và SAN/chain |
-| Queue lag tăng | Authentication làm worker không hoàn tất job | Broker, callback, domain completion, retry |
-| SLI toàn cục vẫn xanh | Có thể chỉ cohort nhỏ/low traffic bị lỗi | SLI theo provider/version/region và sample size |
-| Secret manager trả 200 | Credential được ghi/đọc thành công ở store | Consumer thực dùng new? Issuer có chấp nhận? |
-| No audit events | Không có hành vi mới **hoặc** nguồn thu bị hỏng | Presence, freshness, expected source coverage |
-| Old key usage xuất hiện | Consumer chưa chuyển hoặc truy cập nghi vấn tiếp diễn | Principal, source và quyền, không phát tán key |
+| 401 spike post-cutover | Consumer still sending old key, issuer rejects new, clock skew | Live config versions, logs, provider audits |
+| 403 spike | New permissions too narrow or resource policy/trust changed | Effective policies and valid use cases |
+| TLS handshake fails | Trust chain/cert reload/hostname, client version | Synthetics across peers, SAN/chain |
+| Queue lag rises | Auth issues stalling workers from finishing jobs | Brokers, callbacks, domain completion, retries |
+| Global SLI green | Only small/low-traffic cohort failing | SLIs segmented by provider/version/region and sample size |
+| Secret manager 200 | Secret written/read at store | Did consumers adopt new? Does issuer accept it? |
+| No audit events | Zero new activity **or** broken collection pipeline | Presence, freshness, expected source coverage |
+| Old key usage appears | Unmigrated consumer or ongoing suspect access | Principal, source, permissions; never expose key |
 
-### 18.3. PromQL minh họa: lỗi xác thực sau cutover
+### 18.3. Illustrative PromQL: Post-Cutover Auth Failures
 
-Giả sử metric có counter `outbound_requests_total{service,provider,result}`, trong đó `result` phân loại hữu hạn:
+Suppose metric counter `outbound_requests_total{service,provider,result}` has bounded `result` values:
 
 ```promql
 sum by (service, provider) (
@@ -620,9 +620,9 @@ sum by (service, provider) (
 )
 ```
 
-Cần xử lý mẫu số bằng 0, counter chưa khởi tạo, series `authentication_failed` vắng mặt, low traffic, sampling và metric missing. Biểu thức chỉ minh họa cách theo dõi **tỷ lệ lỗi**; production alert phải dùng SLI/end-to-end outcomes, số mẫu và nguồn độc lập, không coi “không trả series” là 0 lỗi.
+Handle zero denominators, uninitialized counters, absent `authentication_failed` series, low traffic, sampling, and missing metrics. This expression only illustrates tracking **error ratios**; production alerts must pair E2E SLIs/outcomes, sample counts, and independent sources—never reading "empty series" as zero errors.
 
-### 18.4. PromQL minh họa: mất dữ liệu từ một collector
+### 18.4. Illustrative PromQL: Collector Data Loss
 
 ```promql
 absent_over_time(
@@ -633,289 +633,289 @@ absent_over_time(
 )
 ```
 
-Nếu một vài region còn metric, selector chung vẫn có thể có dữ liệu và **không phát hiện thiếu một vùng**. Cần expected inventory theo từng nguồn/account/region và kiểm tra freshness, completeness, delivery đến người trực.
+If some regions still emit metrics, a broad selector returns samples and **misses one dark region**. Maintain expected inventory per source/account/region and verify freshness, completeness, and paging delivery.
 
-## 19. Đếm số consumer thực sự đã chuyển
+## 19. Counting Consumers That Actually Switched
 
-Đừng chỉ nhìn số pod `Ready`. Có thể xây dựng **tỷ lệ chuyển đổi có kiểm chứng** trên inventory:
+Do not watch only `Ready` pods. Track **verified migration coverage** against inventory:
 
 \[
 \mathrm{migration\ coverage} =
-\frac{\text{số consumer thuộc inventory đã xác minh dùng new}}
-{\text{số consumer kỳ vọng thuộc phạm vi}}.
+\frac{\text{inventory consumers verified using new}}
+{\text{expected consumers in scope}}.
 \]
 
-Ví dụ inventory có 20 consumer:
+Example with 20 inventory consumers:
 
-- 16 pod/service đã được xác minh chạy với bản mới.
-- 2 batch theo lịch đã hoàn thành thành công với new.
-- 1 integration DR chưa được thử.
-- 1 webhook consumer bên thứ ba chưa xác nhận.
+- 16 pods/services verified running with the new credential.
+- 2 scheduled batches completed successfully with new.
+- 1 DR integration not yet tested.
+- 1 third-party webhook consumer unconfirmed.
 
-Khi đó có **18/20 = 90% coverage** theo cách đếm consumer của inventory; không có nghĩa 90% request an toàn hoặc 10% người dùng bị lỗi. Hai consumer chưa kiểm chứng có thể là đường quan trọng nhất và không thể bỏ qua.
+That yields **18/20 = 90% coverage** by inventory consumer count; it does not mean 90% of requests are safe or 10% of users fail. Those two unverified consumers may be the highest-impact paths and cannot be ignored.
 
-### 19.1. Tránh coverage giả
+### 19.1. Avoiding False Coverage
 
-- Consumer chỉ được deploy chưa chắc đã **xác thực thành công** với new.
-- Đếm replica có thể nhân đôi một logic consumer hoặc bỏ sót batch/DR.
-- Có thể có consumer ẩn ngoài inventory.
-- Một key cũ có thể vẫn dùng bởi một workload không quan sát được do logs mất.
-- Cùng service ở nhiều region có thể nhận bản config khác nhau.
+- Deployed consumers have not necessarily **authenticated successfully** with new.
+- Counting replicas can double-count one logical consumer or omit batches/DR.
+- Hidden consumers may sit outside inventory.
+- Old keys may still run in unlogged workloads when logs are missing.
+- Identical services across regions may receive config differently.
 
-Hãy giữ **mẫu số và cách xác minh** rõ, đồng thời báo danh sách unknown thay vì làm tròn 100% để đóng change.
+Keep **denominators and verification criteria** explicit, listing unknowns instead of rounding to 100% to close changes.
 
-## 20. Bảo toàn chứng cứ khi credential bị nghi lộ
+## 20. Preserving Evidence When Credential Exposure Is Suspected
 
-Một security incident có thể cần xác định:
+A security incident may require determining:
 
-- Credential bị tạo/phát hành khi nào, ai truy cập store?
-- Secret có xuất hiện ngoài đường được phép không?
-- Những identity/role/session nào đã dùng nó?
-- Các hành động đọc/sửa/xóa nào thực sự thành công?
-- Credential liên quan có quyền cấp key mới hay sửa audit không?
-- Khoảng thời gian, vùng hoặc account nào mất logs?
-- Có dữ liệu nhạy cảm bị tiếp cận hoặc hậu quả integrity không?
+- When the credential was created/issued, and who accessed the store?
+- Did the secret appear outside approved channels?
+- Which identities/roles/sessions used it?
+- Which read/modify/delete actions actually succeeded?
+- Could the credential mint new keys or alter audits?
+- Which time windows, regions, or accounts lost logs?
+- Was sensitive data accessed or integrity impacted?
 
-### 20.1. Những gì nên giữ
+### 20.1. What to Retain
 
-| Loại chứng cứ | Nội dung cần giữ | Tránh |
+| Evidence Type | What to Keep | Avoid |
 | --- | --- | --- |
-| Identity/issuer audit | Event tạo, dùng, thay đổi quyền, revoke, nguồn và giờ | Dán token/raw secret vào incident |
-| Secret store audit | Ai đọc/sửa và phiên bản tham chiếu | Xuất secret value chỉ để đối chiếu |
-| Cloud/IAM audit | Action/resource/role/trust/session liên quan | Xóa role/event trước khi ghi record |
-| CI/CD provenance | Commit, runner, build, artifact, approval | Xóa runner chưa đánh giá forensic |
-| Application logs | Lỗi auth/permission, timestamp, operation class | Log headers chứa Authorization |
-| Partner reports | Mốc usage, key identifier an toàn, trạng thái revoke | Gửi secret thật qua email |
-| Domain events | Giao dịch pending/confirmed/refund và idempotency | Xóa DLQ/retry state làm mất dấu |
+| Identity/issuer audit | Creation, usage, permission edits, revocation, sources, timestamps | Pasting tokens/raw secrets into incidents |
+| Secret store audit | Who read/edited and referenced versions | Exporting raw secret values just to compare |
+| Cloud/IAM audit | Related actions/resources/roles/trusts/sessions | Deleting roles/events before recording |
+| CI/CD provenance | Commits, runners, builds, artifacts, approvals | Deleting runners before forensic evaluation |
+| Application logs | Auth/permission errors, timestamps, operation classes | Logging headers with `Authorization` |
+| Partner reports | Usage timestamps, safe key identifiers, revocation status | Emailing real secrets |
+| Domain events | Pending/confirmed/refunded transactions and idempotency | Clearing DLQs/retry state and erasing traces |
 
-Chứng cứ cần provenance, thời gian, quyền truy cập, retention và chain of custody theo quy trình. **Nếu rủi ro đang tiếp diễn cần thu hồi ngay**, không trì hoãn containment chỉ để thu đủ logs; ghi những gì có thể mất và lý do quyết định.
+Evidence requires provenance, timestamps, access controls, retention, and chain of custody per process. **If ongoing risk demands immediate revocation**, never stall containment waiting for complete logs; record potential losses and decision rationale.
 
-### 20.2. Timeline không chỉnh lại mốc phát hiện
+### 20.2. Timeline Without Backdating Detection
 
 ```text
 02:07Z OBSERVED:
-  Secret-store audit ghi credential được đọc bởi principal lạ.
-  Chưa có kết luận dữ liệu đã bị lộ.
+  Secret-store audit logged credential read by unfamiliar principal.
+  Data exposure not yet concluded.
 
 02:10Z DETECTED:
-  Security on-call nhận tín hiệu có thể hành động; candidate opened.
+  Security on-call received actionable signal; candidate opened.
 
 02:12Z DECISION:
-  SIL đánh giá risk cao, yêu cầu emergency revoke theo policy.
+  SIL assessed high risk, requested emergency revocation per policy.
 
 02:15Z ACTION:
-  Issuer xác nhận đã nhận lệnh vô hiệu credential cũ.
+  Issuer acknowledged command to disable old credential.
 
 02:18Z SECURITY_CHECK:
-  Kiểm tra khả năng dùng cũ và các session theo cơ chế provider;
-  còn một nguồn audit đang delay, ghi UNKNOWN.
+  Checking old usage and sessions per provider mechanics;
+  one audit source lagging, marked UNKNOWN.
 
 02:25Z RECOVERY:
-  Service owner đưa new credential vào pool đáng tin.
+  Service owner rolled new credential into trusted pool.
 
 02:40Z BUSINESS_CHECK:
-  Checkout mới hoàn tất; callback backlog vẫn tồn.
+  New checkouts completing; callback backlog remains.
 
 03:05Z RECONCILED:
-  Xử lý pending đúng theo idempotency, không charge trùng trong
-  phạm vi đã kiểm chứng.
+  Pending items cleared via idempotency, zero double charges in
+  verified scope.
 
 04:10Z RECONSTRUCTED:
-  Audit đến muộn cho thấy activity sớm hơn tại 02:02Z.
-  Cập nhật activity estimate, không viết lại detected_at=02:10Z.
+  Late audit reveals earlier activity at 02:02Z.
+  Updated activity estimate; did not rewrite detected_at=02:10Z.
 ```
 
-Đây là các mốc học tập. Trong thực tế, status “Issuer nhận lệnh” khác “revoke hiệu lực”, và status “không thấy key usage” cần có độ tin cậy của audit source.
+These are training milestones. In practice, "Issuer acknowledged command" differs from "revocation effective," and "no observed key usage" depends on audit-source reliability.
 
-## 21. Lựa chọn thu hồi khi có nghi vấn lộ bí mật
+## 21. Revocation Options During Suspected Secret Exposure
 
-### 21.1. Mô hình quyết định
+### 21.1. Decision Model
 
 ```mermaid
 flowchart TD
-    A[Credential nghi lộ / hết hạn / yêu cầu rotation] --> B{Có bằng chứng/rủi ro dùng trái phép đang diễn ra?}
-    B -- Có hoặc hậu quả lớn --> C[Security IR đánh giá containment khẩn]
-    B -- Không và còn tin cậy --> D[Planned rotation: test + canary + overlap có kiểm soát]
-    C --> E{Có thể giới hạn năng lực gây hại đủ hiệu lực, nhanh và có kiểm chứng?}
-    E -- Có --> F[Restriction hẹp + phát hành/thay thế new]
-    E -- Không hoặc không đủ chắc --> G[Revoke/disable khẩn theo authority; chấp nhận service impact]
-    D --> H[Migrate consumers theo wave + test]
+    A[Credential suspected exposed / expiring / rotation needed] --> B{Evidence/risk of ongoing unauthorized use?}
+    B -- Yes or high consequence --> C[Security IR evaluates emergency containment]
+    B -- No and still trusted --> D[Planned rotation: test + canary + controlled overlap]
+    C --> E{Can harmful capability be restricted effectively, fast, and verifiably?}
+    E -- Yes --> F[Narrow restriction + issue/replace new]
+    E -- No or uncertain --> G[Emergency revoke/disable per authority; accept service impact]
+    D --> H[Migrate consumers in waves + test]
     F --> H
-    G --> I[Recovery plan từ identity/issuer tin cậy]
-    I --> J[Kiểm chứng old denied + new allowed + business outcomes]
+    G --> I[Recover from trusted identity/issuer]
+    I --> J[Verify old denied + new allowed + business outcomes]
     H --> J
-    J --> K{Security and service gates đạt?}
-    K -- Chưa --> L[Escalation / containment bổ sung / điều tra khoảng mù]
+    J --> K{Security and service gates met?}
+    K -- No --> L[Escalate / extra containment / investigate blind spots]
     L --> J
-    K -- Có --> M[Decommission old, điều tra/residual có owner, đóng theo policy]
+    K -- Yes --> M[Decommission old, assign investigation/residuals, close per policy]
 ```
 
-**Không phải lúc nào cũng có thời gian, phương án overlap hoặc khả năng issuer cho thu hồi từng phiên.** Nếu không có, đó là **giới hạn kỹ thuật phải ghi**, không được làm như tính năng ấy tồn tại.
+**Time, overlap support, or per-session issuer revocation are not always available.** When absent, record them as **technical limitations**, never pretending such features exist.
 
-### 21.2. Khi issuer hoặc secret store cũng bị nghi không tin cậy
+### 21.2. When the Issuer or Secret Store Is Also Suspected Untrusted
 
-Phát hành key mới từ một hệ đã bị nghi xâm nhập có thể chỉ tạo thêm credential mà adversary tiếp cận được. Security/IAM cần đánh giá trust boundary; có thể phải chuyển qua **đường cấp phát/phê duyệt dự phòng được kiểm soát** và xác minh danh tính người thực hiện ngoài băng.
+Issuing new keys from a suspected compromised system may simply hand adversaries fresh credentials. Security/IAM must assess trust boundaries; you may need a **controlled backup issuing/approval path** with out-of-band identity verification.
 
-Không tự tạo tài khoản admin tạm không kiểm toán hoặc bỏ qua kiểm soát nguồn tạo key.
+Never spin up unaudited temp admin accounts or bypass key-generation source controls.
 
-## 22. Recovery gates: bảo mật, độ tin cậy và dữ liệu
+## 22. Recovery Gates: Security, Reliability, and Data
 
-| Gate | Điều kiện nghiệm thu | Chủ sở hữu |
+| Gate | Acceptance Condition | Owner |
 | --- | --- | --- |
-| **G1 — Issuer trust** | Nguồn phát hành, quyền và audit đủ tin cậy | Security/IAM |
-| **G2 — New scope** | Credential mới chỉ có quyền cần, không thêm privilege ngoài mục đích | IAM/Security |
-| **G3 — Consumer migration** | Consumer trong inventory đã xác thực bằng new hoặc có phương án xử lý/owner | Service/SRE |
-| **G4 — Old containment** | Credential cũ/related sessions bị xử lý và hành vi gây hại bị chặn trong scope | SIL/IAM |
-| **G5 — Business availability** | Synthetic E2E, SLI/SLO theo provider/region/cohort đạt điều kiện | SRE/Service owner |
-| **G6 — Data correctness** | Không thiếu/trùng thao tác, pending và DLQ có kết quả/owner | Data/Domain owner |
-| **G7 — Observability** | Audit, metrics, logs, notification đủ presence/freshness/coverage | Security/Observability |
-| **G8 — Evidence and obligations** | Evidence, timeline, trách nhiệm thông tin và giới hạn còn lại được quản lý | Forensics/Privacy/IC |
-| **G9 — Residual and follow-up** | Batch/DR/low-frequency consumer, temporary access và action items có owner | IC/Service owners |
+| **G1 — Issuer trust** | Issuing path, permissions, and audits sufficiently trusted | Security/IAM |
+| **G2 — New scope** | New credential holds only needed rights, no excess privilege | IAM/Security |
+| **G3 — Consumer migration** | Inventory consumers authenticated with new or owned follow-up plan | Service/SRE |
+| **G4 — Old containment** | Old credentials/related sessions handled and harmful behavior blocked in scope | SIL/IAM |
+| **G5 — Business availability** | E2E synthetics and SLIs/SLOs per provider/region/cohort meet criteria | SRE/Service owner |
+| **G6 — Data correctness** | No missing/duplicate operations; pending and DLQs have outcomes/owners | Data/Domain owner |
+| **G7 — Observability** | Audits, metrics, logs, notifications meet presence/freshness/coverage | Security/Observability |
+| **G8 — Evidence and obligations** | Evidence, timeline, disclosure duties, and remaining limits managed | Forensics/Privacy/IC |
+| **G9 — Residual and follow-up** | Batch/DR/low-frequency consumers, temporary access, and action items owned | IC/Service owners |
 
-Một gate có thể được **chuyển sang trách nhiệm điều tra dài hạn theo policy**, nhưng không được tự xóa vì dashboard xanh. Nếu mở lại traffic khi có unknown quan trọng, IC phải ghi risk acceptance có thẩm quyền và giám sát bù.
+A gate may be **transitioned to long-term investigation responsibility per policy**, never deleted merely because dashboards turned green. Reopening traffic with major unknowns requires IC-logged authorized risk acceptance and compensating monitoring.
 
-### 22.1. Các mốc khác nhau
+### 22.1. Distinct Timestamps
 
-- `credential_replacement_requested_at`: khi có yêu cầu.
-- `new_credential_issued_at`: khi issuer cấp mới.
-- `new_credential_first_accepted_at`: khi lần xác thực mới thành công theo audit.
-- `consumer_migration_verified_at`: khi phạm vi consumer đã được chứng minh.
-- `old_credential_revoked_at`: khi issuer xử lý lệnh thu hồi.
-- `old_credential_effectively_denied_at`: khi phạm vi kiểm chứng không còn chấp nhận.
-- `security_contained_at`: khi đường rủi ro liên quan bị kiểm soát theo Security.
-- `service_impact_ended_at`: khi hành trình người dùng hết lỗi mới.
-- `residual_cleared_at`: khi pending và job tồn được xử lý.
-- `incident_closed_at`: quyết định theo policy.
+- `credential_replacement_requested_at`: when requested.
+- `new_credential_issued_at`: when issuer minted the new credential.
+- `new_credential_first_accepted_at`: first successful auth with new per audit.
+- `consumer_migration_verified_at`: when consumer scope was proven migrated.
+- `old_credential_revoked_at`: when issuer processed revocation.
+- `old_credential_effectively_denied_at`: when verified scope stopped accepting old.
+- `security_contained_at`: when related risk paths were controlled per Security.
+- `service_impact_ended_at`: when user journeys stopped seeing new errors.
+- `residual_cleared_at`: when pending items and backlogged jobs finished.
+- `incident_closed_at`: closure decision per policy.
 
-Trình tự có thể khác nhau giữa planned và emergency; đừng lấy một mốc `done` thay tất cả.
+Order differs between planned and emergency rotations; never replace all of them with one `done` timestamp.
 
-## 23. Case study A: key thanh toán lộ và checkout vẫn xanh
+## 23. Case Study A: Exposed Payment Key While Checkout Stays Green
 
-### 23.1. Bối cảnh giả định
+### 23.1. Hypothetical Background
 
-Một nền tảng thương mại điện tử tích hợp provider P. Server trả `202` sau khi chấp nhận yêu cầu; callback và reconciliation mới tạo ra kết quả cuối. Một API key có quyền đọc trạng thái giao dịch và xác nhận webhook bị phát hiện nằm trong kho tạm không được phép. Các thời điểm và số liệu sau **đều giả định để đào tạo**.
+An e-commerce platform integrates provider P. Servers return `202` on request acceptance; callbacks and reconciliation produce final outcomes. An API key able to read transaction status and verify webhooks is found in an unauthorized temporary store. All timestamps and numbers below **are hypothetical for training**.
 
-| Mốc UTC | Tín hiệu | Quyết định và phép kiểm chứng |
+| UTC Milestone | Signal | Decision and Verification |
 | --- | --- | --- |
-| **08:00** | Checkout gateway SLI xanh, callback completion bình thường | Baseline theo provider |
-| **08:05** | Security nhận cảnh báo key xuất hiện ngoài secret store được duyệt | Suspected exposure, ghi reference |
-| **08:07** | Audit usage cho thấy cùng key có request từ runtime lạ | Củng cố nghi vấn; cần kiểm tra provider logs |
-| **08:09** | SIL và Payments on-call ACK, IC được kích hoạt | Phân vai và đánh giá nguy cơ đang diễn ra |
-| **08:11** | Owner xác nhận 3 consumer và một batch cuối ngày dùng key | Dependency graph chưa hoàn toàn được chứng minh |
-| **08:13** | SIL quyết định revoke khẩn do mức rủi ro, không đợi batch | Ghi risk/authority, bằng chứng có thể mất |
-| **08:15** | Provider nhận thao tác revoke; key cũ bắt đầu bị từ chối theo kiểm chứng | Phân biệt issuer acknowledgement và effective deny |
-| **08:17** | Một callback worker tiếp tục gửi key cũ trong cache và nhận auth failure | App chưa chuyển; không rollback dùng old |
-| **08:20** | Credential mới cấp từ kênh đáng tin, scope được thu hẹp | Không để credential trong ticket/chat |
-| **08:24** | Một worker canary dùng new thành công; synthetic checkout hoàn tất | Khả năng auth + domain outcome |
-| **08:30** | Các worker còn lại chuyển sang new; provider status API ổn | Đếm consumer coverage và region |
-| **08:38** | Pending callback giảm; một batch reconciliation vẫn chưa chạy | Chưa xác nhận full migration |
-| **08:55** | Đối soát callback tồn, không charge trùng trong phạm vi kiểm tra | Data integrity được xác minh |
-| **09:20** | Partner xác nhận old denied và không thấy usage mới qua nguồn audit đủ mới | Security validation với giới hạn scope |
-| **Sau đó** | Security rà soát phiên, nhật ký và tác động dữ liệu; batch có owner test | Điều tra và residual follow-up |
+| **08:00** | Checkout gateway SLIs green, callback completion normal | Provider baseline |
+| **08:05** | Security alerted that key appeared outside approved secret store | Suspected exposure; log reference |
+| **08:07** | Usage audit shows same key making requests from unfamiliar runtime | Reinforces suspicion; check provider logs |
+| **08:09** | SIL and Payments on-call ACK; IC activated | Assign roles and assess ongoing risk |
+| **08:11** | Owner confirms 3 consumers and 1 end-of-day batch use key | Dependency graph not yet fully proven |
+| **08:13** | SIL mandates emergency revocation due to risk without waiting for batch | Log risk/authority and potential evidence loss |
+| **08:15** | Provider processes revoke; old key begins failing checks | Distinguish issuer ACK from effective deny |
+| **08:17** | One callback worker sends cached old key and hits auth failures | App not yet switched; do not roll back to old |
+| **08:20** | New credential issued from trusted path with narrowed scope | Keep credential out of tickets/chats |
+| **08:24** | One canary worker succeeds with new; synthetic checkout completes | Auth capability + domain outcome |
+| **08:30** | Remaining workers switch to new; provider status API stabilizes | Count consumer coverage and regions |
+| **08:38** | Pending callbacks drop; one reconciliation batch has not run yet | Do not claim full migration yet |
+| **08:55** | Pending callbacks reconciled; zero double charges in verified scope | Data integrity verified |
+| **09:20** | Partner confirms old denied and zero new usage across fresh audits | Security validation noting scope limits |
+| **Later** | Security reviews sessions, logs, and data impact; batch gets test owner | Ongoing investigation and residual follow-up |
 
-### 23.2. Vì sao SLI gateway xanh không đủ?
+### 23.2. Why Are Green Gateway SLIs Insufficient?
 
-Nếu API trả 202 trước khi xử lý xong, chỉ số HTTP success không đo **giao dịch hoàn tất**. Một key bị revoke có thể làm callback thất bại trong khi ingress vẫn thành công. SLI nên phản ánh outcome đã đến hạn, ví dụ:
+When APIs return 202 before completion, HTTP success does not measure **completed transactions**. A revoked key breaks callbacks while ingress looks fine. SLIs must reflect due outcomes, e.g.:
 
 \[
 \text{completion success rate} =
-\frac{\text{giao dịch hợp lệ hoàn tất đúng hạn}}
-{\text{tổng giao dịch hợp lệ đã đến hạn}}.
+\frac{\text{valid transactions completed on time}}
+{\text{total valid transactions due}}.
 \]
 
-Mẫu số phải được định nghĩa rõ, loại thao tác chưa tới deadline và tính đến idempotency. Không tuyên bố đã phục hồi chỉ vì ingress 2xx.
+Define the denominator clearly, excluding operations not yet due and accounting for idempotency. Never claim recovery solely from 2xx ingress.
 
-### 23.3. Đánh đổi có chủ đích
+### 23.3. Deliberate Trade-Off
 
-Nếu đợi 25 phút để mọi consumer chuyển trước revoke, key nghi lộ có thể tiếp tục được dùng. Nếu revoke ngay, có thể mất một phần checkout trong khoảng ngắn. **SIL và IC phải ghi rõ** vì sao chấp nhận outage tạm, owner xử lý giao dịch tồn và nhịp thông báo cho support/đối tác.
+Waiting 25 minutes for all consumers to migrate before revoking lets a suspected leaked key stay live. Revoking immediately causes brief checkout impact. **SIL and IC must explicitly document** why temporary outage is accepted, who owns pending transactions, and update cadence for support/partners.
 
-### 23.4. Hành động hậu kiểm
+### 23.4. Post-Incident Actions
 
-- Tách key theo consumer và scope (callback/refund/report).
-- Không dùng long-lived key tại nơi có thể dùng identity ngắn hạn.
-- Tự động hóa rotation có kiểm soát, version inventory và canary.
-- Bổ sung completion SLI, provider auth errors và queue watermark.
-- Thử recovery khi revoke xảy ra **trước khi mọi pod reload**.
-- Bảo vệ secret khỏi pipeline logs, staging artifacts và file tạm.
-- Giao owner cho batch low-frequency/DR.
-- Postmortem không đổ lỗi tập trung vào hệ thống thay vì cá nhân.
+- Split keys per consumer and scope (callback/refund/report).
+- Replace long-lived keys with short-lived identities where feasible.
+- Automate controlled rotation, version inventories, and canaries.
+- Add completion SLIs, provider auth error alerts, and queue watermarks.
+- Test recovery when revocation occurs **before all pods reload**.
+- Keep secrets out of pipeline logs, staging artifacts, and temp files.
+- Assign owners to low-frequency/DR batches.
+- Conduct blameless postmortems focused on systems rather than individuals.
 
-## 24. Case study B: thay DB password gây lỗi chậm sau khi deploy
+## 24. Case Study B: DB Password Swap Causes Delayed Post-Deploy Errors
 
-### 24.1. Bối cảnh giả định
+### 24.1. Hypothetical Background
 
-Một doanh nghiệp quay vòng mật khẩu DB theo lịch. Database cho phép một tài khoản ứng dụng có nhiều phiên hoạt động; application pool giữ connection lâu. Phần lớn request qua connection cũ vẫn hoạt động, làm dashboard ban đầu xanh. Sau một đợt scale-out, replica mới khởi tạo connection bằng password cũ và báo lỗi.
+A company performs scheduled DB password rotation. The database allows multiple active sessions per app account; app pools hold long-lived connections. Most traffic over existing connections succeeds, keeping dashboards green initially. During scale-out, new replicas open connections with the old password and fail.
 
-| Mốc | Quan sát | Bài học |
+| Milestone | Observation | Lesson |
 | --- | --- | --- |
-| **10:00** | DB credential mới được cấp và config store đổi tham chiếu | Mới có issuer/store state |
-| **10:05** | Một replica được restart, auth bằng new thành công | Canary được kiểm chứng hẹp |
-| **10:10** | Các replica cũ dùng connection pool cũ nên vẫn khỏe | Không chứng minh đã reload |
-| **10:20** | Password cũ bị revoke theo lịch | Có thể lộ consumer chưa chuyển |
-| **10:28** | Autoscaler tạo replica, kết nối DB thất bại | Kiểm thử thiếu scale-out |
-| **10:30** | API error rate tăng ở một cohort, SRE phát hiện | Thêm event vào timeline |
-| **10:35** | SRE xác định env config còn tham chiếu old và image chưa reload đúng | Cần sửa distribution/restart policy |
-| **10:42** | Rollout từ new secret và connection tests hoàn tất | Không tự khôi phục old nếu Security không cho phép |
-| **10:50** | API SLI và DB pool metrics ổn, batch được kiểm tra | Recovery theo cohort |
-| **11:10** | Job cuối giờ chạy thành công, audit không còn old usage | Migration coverage cao hơn |
+| **10:00** | New DB credential issued and config store reference updated | Only issuer/store state changed so far |
+| **10:05** | One replica restarted; auth with new succeeds | Narrow canary verified |
+| **10:10** | Old replicas keep using pooled connections so stay healthy | Does not prove reload occurred |
+| **10:20** | Old password revoked on schedule | Exposes unmigrated consumers |
+| **10:28** | Autoscaler spawns replicas; DB connections fail | Testing missed scale-out |
+| **10:30** | API error rate spikes in one cohort; SRE detects | Add event to timeline |
+| **10:35** | SRE finds env config still references old and image did not reload properly | Fix distribution/restart policy |
+| **10:42** | Rollout with new secret and connection tests complete | Never restore old unless Security permits |
+| **10:50** | API SLIs and DB pool metrics stabilize; batches checked | Recovery by cohort |
+| **11:10** | Hourly job succeeds; audits show zero old usage | Higher migration coverage |
 
-Đây là ví dụ **planned rotation**, không có kết luận credential đã bị lộ. Biện pháp tránh tái diễn: canary **new connections**, thử scale-up, kiểm tra mọi replica có version đúng, pool reset/drain có kiểm soát và scheduled job.
+This is a **planned rotation** example with no conclusion of compromise. Prevention measures: canary **new connections**, test scale-ups, verify all replicas carry right versions, perform controlled pool resets/drains, and verify scheduled jobs.
 
-### 24.2. Thứ tự khôi phục an toàn
+### 24.2. Safe Recovery Order
 
-Vì old credential chưa bị nghi compromise trong tình huống này, rollback **có thể** là lựa chọn theo change policy và provider semantics. Tuy nhiên, nếu security đã tuyên bố key cũ không an toàn, không được tái mở chỉ để giảm 5xx. Chọn phương án phát hành/áp dụng new đúng hơn, đánh giá service impact và truyền thông phù hợp.
+Because the old credential was not suspected compromised here, rollback **may** be an option under change policy and provider semantics. However, if Security declared the old key unsafe, never re-enable it just to cut 5xxs. Fix issuance/rollout of the new key, manage service impact, and communicate appropriately.
 
-## 25. Case study C: đổi certificate đúng hạn nhưng một client cũ lỗi
+## 25. Case Study C: Timely Certificate Swap Breaks Legacy Clients
 
-### 25.1. Bối cảnh giả định
+### 25.1. Hypothetical Background
 
-Một edge proxy đã cài chứng chỉ TLS mới, có SAN đúng và thời hạn hợp lệ. Web desktop thành công; một số client legacy và partner dùng trust store cũ nên handshake fail.
+An edge proxy installed a new TLS certificate with accurate SANs and valid dates. Desktop browsers connect cleanly; some legacy clients and partners hold older trust stores and fail handshakes.
 
-| Điều quan sát | Giải thích có thể | Phép kiểm chứng |
+| Observation | Possible Explanation | Verification Check |
 | --- | --- | --- |
-| Desktop browser vào được | Browser tin chain mới | Chưa đại diện mobile/partner |
-| Legacy client handshake fail | Thiếu intermediate/root hoặc policy TLS khác | Client cohort, trust chain, error class |
-| Một region vẫn dùng certificate cũ | Rollout/cache giữa các termination points lệch | Kiểm tra từng LB/ingress |
-| Server báo cert mới đúng | Config ở một điểm đã đổi | Xác minh tất cả endpoint thực |
-| Synthetic HTTP 200 | Probe dùng trust store khác client thật | Synthetic đa loại client đã phê duyệt |
-| Cert cũ gần hết hạn | Cần hoàn tất cutover trước deadline | Owner, provider SLA và rollback guard |
+| Desktop browsers succeed | Browsers trust the new chain | Does not represent mobile/partners |
+| Legacy clients fail handshake | Missing intermediate/root or TLS policy mismatch | Client cohort, trust chain, error class |
+| One region still serves old cert | Rollout/cache drift across termination points | Check every LB/ingress |
+| Server reports new cert active | One node config changed | Verify all live endpoints |
+| Synthetic HTTP 200 | Probe uses different trust store than real clients | Multi-client approved synthetics |
+| Old cert nears expiry | Must complete cutover before deadline | Owners, provider SLA, rollback guard |
 
-Giải pháp không phải mặc định **bật chấp nhận TLS yếu** hoặc tắt kiểm tra certificate. Cần đánh giá trust chain, client compatibility, đường nâng cấp hoặc điều chỉnh rollout được Security/PKI phê duyệt.
+The fix is not blindly **enabling weak TLS** or disabling certificate checks. Evaluate trust chains, client compatibility, upgrade paths, or rollout adjustments approved by Security/PKI.
 
-## 26. Định lượng tác động và thời gian cửa sổ rủi ro
+## 26. Quantifying Impact and Risk Windows
 
-### 26.1. Tính downtime của một cohort
+### 26.1. Calculating Cohort Downtime
 
-Giả sử một provider có 1.200 giao dịch hợp lệ/10 phút. Trong 4 phút sau revoke, chỉ 30% luồng callback hoàn tất đúng hạn và không có fallback; các giả định tốc độ đều cho ta:
+Suppose a provider handles 1,200 valid transactions per 10 minutes. During 4 minutes post-revocation, only 30% of callbacks finish on time with no fallback; steady-rate assumptions give:
 
 \[
-120\ \text{giao dịch/phút}\times4\text{ phút}=480
+120\ \text{transactions/minute}\times4\text{ minutes}=480
 \]
 
-Nếu 30% hoàn tất, số chưa hoàn tất đúng hạn trong cửa sổ xấp xỉ:
+If 30% complete, roughly this many fail to complete on time in the window:
 
 \[
 480\times(1-0.30)=336.
 \]
 
-**336 là số ước lượng thao tác không hoàn tất đúng hạn**, không có nghĩa 336 đã mất dữ liệu, bị thu tiền trùng hay còn pending tại thời điểm kiểm tra. Cần đối soát theo operation ID và kết quả cuối thực tế.
+**336 is an estimate of operations missing timely completion**, not 336 lost records, double charges, or still-pending items at inspection time. Reconcile by operation ID and actual final outcomes.
 
-### 26.2. Cửa sổ old key còn chấp nhận
+### 26.2. Window Where Old Key Remains Accepted
 
-Ví dụ planned rotation:
+Planned rotation example:
 
 - New issued 09:00.
-- Canary pass 09:10.
-- Consumer cuối chuyển 09:40.
-- Old revoke effective 09:45.
+- Canary passes 09:10.
+- Last consumer migrates 09:40.
+- Old revocation effective 09:45.
 
-Khoảng new/old cùng có thể được chấp nhận có thể kéo dài **45 phút** kể từ 09:00 trong giả định issuer cho overlap từ lúc cấp new; đây là **một khoảng quản trị rủi ro**, không phải bằng chứng đã có lạm dụng 45 phút.
+Both new and old may be acceptable for **45 minutes** starting 09:00 assuming the issuer allows overlap from issuance; this is a **risk-management window**, not proof of 45 minutes of abuse.
 
-Trong emergency, mục tiêu có thể là cắt old sớm nhất **đủ an toàn theo severity**. Không đánh đổi một “số phút overlap đẹp” với nguy cơ lộ dữ liệu đang tiếp diễn.
+In emergencies, the goal may be cutting old as early as **safely required by severity**. Never trade a "nice overlap window" against ongoing data exposure risk.
 
-### 26.3. Lập ngân sách thời gian cho rotation
+### 26.3. Time Budgeting for Rotation
 
-Tổng thời gian từ quyết định đến kiểm chứng có thể xấp xỉ:
+Total time from decision to verification approximates:
 
 \[
 T_{\mathrm{total}} =
@@ -924,15 +924,15 @@ T_{\mathrm{distribution}} + T_{\mathrm{rollout}} +
 T_{\mathrm{verification}}.
 \]
 
-Đây là mô hình kế hoạch **các bước nối tiếp**; nếu một số công việc chạy song song, không cộng tuyến tính. Với planned rotation, phải bắt đầu đủ sớm so với expiry; với emergency, rủi ro có thể buộc bỏ bước overlap/rollout thông thường để containment trước, rồi thực hiện recovery.
+This models **sequential steps**; parallel execution reduces linear addition. For planned rotation, start well ahead of expiry; for emergencies, risk may force skipping standard overlap/rollout to contain first, then recover.
 
-## 27. Truyền thông khi thay credential gây tác động người dùng
+## 27. Communicating When Credential Changes Impact Users
 
-### 27.1. Mẫu cập nhật nội bộ cho IC
+### 27.1. Internal IC Update Template
 
 ```text
 Incident: SEC-... / INC-...
-Detected at: [UTC] qua [nguồn + reference]
+Detected at: [UTC] via [source + reference]
 State:
   Security: [suspected / containment active / investigation ongoing]
   Credential: [old risk, new issued, effective revoke status]
@@ -940,224 +940,224 @@ State:
   Evidence: [secured / gaps]
 
 Observed:
-- [Issuer/IdP audit, principal, action và kết quả]
-- [Consumer/region đang dùng credential version nào]
-- [User-facing SLI, callback completion, backlog]
+- [Issuer/IdP audit, principal, action, and outcome]
+- [Which consumers/regions use which credential version]
+- [User-facing SLIs, callback completion, backlog]
 
 Unknown:
-- [Credential/session khác còn hiệu lực?]
-- [Consumer DR/batch chưa chạy?]
-- [Audit thiếu nguồn nào?]
+- [Other credentials/sessions still active?]
+- [DR/batch consumers not yet run?]
+- [Which audit sources are missing?]
 
 Decisions:
-- [Người phê duyệt, emergency revoke/overlap, scope, mốc]
-- [Phương án service recovery, owner và điều kiện mở rộng]
+- [Approver, emergency revoke/overlap, scope, timestamps]
+- [Service recovery plan, owner, and expansion gates]
 
 Next:
-- Security: [verify old deny, scope và audit]
+- Security: [verify old deny, scope, and audits]
 - SRE: [new allow, rollout, user outcomes]
 - Data: [reconcile pending/duplicates]
 Next update: [UTC/offset]
 ```
 
-### 27.2. Hướng dẫn khách hàng và đối tác
+### 27.2. Customer and Partner Guidance
 
-Thông báo cần phân biệt:
+Updates must separate:
 
-- **Tác động đã xác minh:** ví dụ xác nhận thanh toán đến trễ.
-- **Công việc đang thực hiện:** đội đang kiểm tra kết quả giao dịch và kênh tích hợp.
-- **Hành động người dùng:** chẳng hạn không thanh toán lại giao dịch pending khi chưa kiểm tra.
-- **Khi nào cập nhật:** mốc thời gian và timezone.
-- **Phần còn đang điều tra:** không khẳng định có rò rỉ dữ liệu chỉ vì thay credential.
+- **Verified impact:** e.g., delayed payment confirmations.
+- **Ongoing work:** team verifying transaction outcomes and integration channels.
+- **User actions:** e.g., do not re-submit pending payments before checking status.
+- **Next update:** timestamp and timezone.
+- **Under investigation:** never assert a data breach solely because a credential rotated.
 
-Nội dung bảo mật/đối tác do Security, Privacy/Legal khi phù hợp, communications và owner liên quan duyệt. Không tiết lộ secret, chi tiết issuer nội bộ, dữ liệu khách hàng hay lỗ hổng chưa được kiểm soát.
+Security, Privacy/Legal as needed, communications, and relevant owners approve security/partner wording. Never disclose secrets, internal issuer details, customer data, or uncontained vulnerabilities.
 
-## 28. Những anti-pattern cần tránh
+## 28. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-Pattern | Why It Is Dangerous | Replace With |
 | --- | --- | --- |
-| “Đã tạo key mới nên xong” | Consumer chưa nạp; old có thể còn active | Coverage, new allow, old deny, audit |
-| Đổi secret trong vault và chờ pod tự cập nhật | Env/startup cache không tự reload | Reload/rollout strategy đã thử |
-| Thu hồi rộng không có dependency map khi còn thời gian đánh giá | Outage, mất backup, CI và telemetry | Scope rõ; emergency authority nếu nguy cơ cần |
-| Giữ key bị nghi lộ đến khi mọi batch xong | Kéo dài khả năng lạm dụng | SIL đánh giá revoke/containment ưu tiên |
-| Tự rollback về old key bị compromise | Mở lại đường rủi ro | New/trusted identity và recovery plan |
-| Dùng key mới quyền admin cho “chắc chạy” | Mở rộng blast radius | Least privilege, owner và policy tests |
-| Đẩy token vào chat/CI logs để “test nhanh” | Tạo thêm lộ lọt | Reference và cơ chế secret delivery được duyệt |
-| Chỉ thử một request `/health` | Không đo domain outcome/partner callback | Synthetic end-to-end, data reconciliation |
-| Không rà access/refresh tokens và sessions | Revoke không hoàn chỉnh | Provider-specific revocation validation |
-| Không kiểm tra client legacy/trust chain | TLS lỗi cục bộ | Multi-client/region validation |
-| Bỏ scheduled job/DR khỏi inventory | Lỗi xuất hiện nhiều ngày sau | Low-frequency consumer plan |
-| Dùng silence rộng để che 401/403 sau rollout | Mất cảnh báo security và outage | Alert có context, owner, expiry hẹp |
-| Dùng “không còn audit event” làm bằng chứng | Collector có thể hỏng | Expected-source health và nguồn độc lập |
-| Nới quyền để phục hồi mà không phê duyệt | Tái mở rủi ro | Security clearance + change control |
-| Không lưu quyết định và trade-off | Khó điều tra, trách nhiệm mơ hồ | Timeline, decision log, postmortem không đổ lỗi |
+| "New key minted, so we're done" | Consumers haven't loaded it; old may stay active | Coverage, new allow, old deny, audits |
+| Swap secret in vault and expect pods to auto-update | Env/startup caches do not auto-reload | Tested reload/rollout strategy |
+| Broad revoke with no dependency map when time allowed assessment | Outage, broken backups, CI, and telemetry | Clear scope; emergency authority if risk demands |
+| Keep suspected leaked key until all batches finish | Extends abuse capability | SIL evaluates priority revoke/containment |
+| Auto-roll back to compromised old key | Reopens risk path | New/trusted identity and recovery plan |
+| Give new key admin permissions "so it works" | Expands blast radius | Least privilege, owner, and policy tests |
+| Paste tokens in chat/CI logs to "quick-test" | Creates extra exposure | References and approved secret delivery |
+| Test only one `/health` request | Misses domain outcomes/partner callbacks | E2E synthetics, data reconciliation |
+| Skip checking access/refresh tokens and sessions | Incomplete revocation | Provider-specific revocation validation |
+| Skip checking legacy clients/trust chains | Localized TLS failures | Multi-client/region validation |
+| Omit scheduled jobs/DR from inventory | Failures emerge days later | Low-frequency consumer plan |
+| Broadly silence 401/403 post-rollout | Blinds security and outage alerts | Context-aware alerts, owner, narrow expiry |
+| Treat "no audit events" as proof | Collector might be broken | Expected-source health and independent sources |
+| Relax permissions to recover without approval | Reopens threat | Security clearance + change control |
+| Skip logging decisions and trade-offs | Hard investigation, unclear accountability | Timeline, decision log, blameless postmortem |
 
-## 29. Bài thực hành: rotation khẩn của service account dùng chung
+## 29. Exercise: Emergency Rotation of a Shared Service Account
 
-### 29.1. Đề bài
+### 29.1. Prompt
 
-Một tổ chức có ba dịch vụ production `checkout`, `refund`, `reporting` dùng credential `integrations-prod` của đối tác. Lúc 13:00 UTC:
+An organization runs three production services—`checkout`, `refund`, `reporting`—sharing partner credential `integrations-prod`. At 13:00 UTC:
 
-| ID | Bằng chứng | Giới hạn |
+| ID | Evidence | Limitations |
 | --- | --- | --- |
-| **A** | Secret-store audit: credential bị truy cập từ một principal không có change ticket | Có thể là một job khẩn chưa ghi nhận |
-| **B** | Provider audit: old key có request từ runtime chưa thuộc inventory | Chưa xác nhận actor trái phép |
-| **C** | Checkout gateway 2xx bình thường nhưng callback completion giảm 8% | Có tác động domain cần xác minh |
-| **D** | Refund job chỉ chạy mỗi 4 giờ, lần tới 15:00 | Không thể chứng minh hoàn tất trong canary 10 phút |
-| **E** | Reporting batch 600 record đang pending, deadline 13:30 | Revoke ngay có thể làm trễ |
-| **F** | Provider cho phép 2 API key active, nhưng chưa xác nhận revoke làm gì với session hiện tại | Semantics còn unknown |
-| **G** | SRE xác nhận 6/8 replicas đọc secret lúc startup | Hai consumer khác có reload behavior riêng |
-| **H** | Audit collector region-b đến chậm 12 phút | Không thể kết luận không có usage mới chỉ từ log trống |
-| **I** | Security on-call nhận alert lúc 13:00, SRE ACK 13:03, IC declare 13:06 | Các mốc cần ghi riêng |
+| **A** | Secret-store audit: credential read by principal lacking change ticket | Could be an unlogged emergency job |
+| **B** | Provider audit: old key sent requests from out-of-inventory runtime | Unauthorized actor not yet confirmed |
+| **C** | Checkout gateway 2xx normal, yet callback completion down 8% | Domain impact needing verification |
+| **D** | Refund job runs only every 4 hours, next at 15:00 | Cannot prove completion inside 10-min canary |
+| **E** | Reporting batch of 600 records pending, deadline 13:30 | Immediate revocation risks delay |
+| **F** | Provider allows 2 active API keys, yet revocation effect on live sessions is unconfirmed | Semantics remain unknown |
+| **G** | SRE confirms 6/8 replicas read secrets at startup | Two other consumers have separate reload behavior |
+| **H** | Region-b audit collector lags 12 minutes | Cannot conclude zero new usage from empty logs |
+| **I** | Security on-call alerted 13:00, SRE ACK 13:03, IC declared 13:06 | Timestamps must stay distinct |
 
-Security Incident Lead đánh giá có khả năng rủi ro lộ secret đang diễn ra. Có hai đề xuất:
+Security Incident Lead assesses likely ongoing secret exposure risk. Two proposals emerge:
 
-- **A:** Giữ old active 30 phút để mọi consumer chuyển.
-- **B:** Thu hồi ngay theo emergency policy, chấp nhận service impact và khôi phục bằng new/trusted identity.
+- **A:** Keep old active for 30 minutes so all consumers migrate.
+- **B:** Revoke immediately under emergency policy, accept service impact, and recover via new/trusted identity.
 
-**Yêu cầu thực hành:**
+**Exercise Tasks:**
 
-1. Liệt kê observed, suspected, unknown và tác động user/data đã có bằng chứng.
-2. Vẽ dependency graph hoặc bảng consumer, gồm batch low-frequency và vùng thiếu audit.
-3. Nêu điều kiện nào khiến A bị bác bỏ, hoặc B trở thành ưu tiên.
-4. Lập kế hoạch cấp new, phân phối, reload và kiểm thử theo thứ tự có thẩm quyền.
-5. Viết các phép kiểm tra `old denied`, `new allowed`, token/session và trust path tương đương.
-6. Lập recovery gates cho callback, refund, reporting và dữ liệu tồn.
-7. Ước tính số thao tác có nguy cơ khi callback completion giảm với tốc độ 500 thao tác/10 phút trong 20 phút, giả định tỷ lệ 8% áp dụng đều.
-8. Nêu cách thu chứng cứ mà không chậm containment nguy hiểm.
-9. Soạn handoff 90 giây cho IC.
-10. Đề xuất ít nhất bốn action items và một tabletop drill.
+1. List observed, suspected, unknown, and evidence-backed user/data impacts.
+2. Draw the dependency graph or consumer table, including low-frequency batches and lagging audit regions.
+3. State conditions that disqualify A or prioritize B.
+4. Build an authorized sequence for issuing new, distributing, reloading, and testing.
+5. Write `old denied`, `new allowed`, token/session, and equivalent trust-path tests.
+6. Define recovery gates for callbacks, refunds, reporting, and pending data.
+7. Estimate operations at risk if callback completion drops 8% at 500 ops/10 min over 20 minutes under steady rate.
+8. Explain how to capture evidence without dangerously delaying containment.
+9. Draft a 90-second handoff for IC.
+10. Propose at least four action items and one tabletop drill.
 
-### 29.2. Gợi ý lời giải
+### 29.2. Suggested Solutions
 
-**Câu 1:** A, B là sự kiện audit đáng nghi; C là tác động domain có thể đang diễn ra, không chỉ availability. D–H là dependency/unknown: refund batch chưa chạy, provider session semantics chưa xác minh, replicas dùng startup cache, region-b collector trễ. Chưa có bằng chứng xác nhận toàn bộ key bị compromise hoặc dữ liệu đã bị lộ; rủi ro vẫn đủ để security triage khẩn.
+**Question 1:** A and B are suspicious audit events; C is likely ongoing domain impact beyond availability. D–H are dependencies/unknowns: unrun refund batch, unverified provider session semantics, startup caches, `region-b` collector lag. Full key compromise or data exfiltration is unconfirmed, yet risk warrants urgent security triage.
 
-**Câu 2:** Bảng consumer ít nhất gồm checkout callback workers (đủ replicas/regions), refund scheduled job, reporting batch, CI test/DR nếu inventory cho thấy có. Mỗi dòng phải có version, reload mechanism, auth test, business outcome, owner, deadline và trạng thái confirmed/unknown.
+**Question 2:** Consumer table includes checkout callback workers (all replicas/regions), refund scheduled job, reporting batch, and CI/DR tests if inventory lists them. Each row tracks version, reload model, auth test, business outcome, owner, deadline, and confirmed/unknown status.
 
-**Câu 3:** Nếu old key có khả năng đang bị sử dụng trái phép để đọc/sửa dữ liệu, **30 phút overlap có thể không được phép**. SIL có thể chọn B ngay theo policy dù gián đoạn. A chỉ cân nhắc nếu Security xác minh rủi ro chờ có thể chấp nhận và provider hỗ trợ thời gian overlap với giới hạn; không chọn chỉ vì mục tiêu SLO.
+**Question 3:** If the old key may be actively abused to read/modify data, **a 30-minute overlap may be impermissible**. SIL may select B immediately per policy despite disruption. Consider A only if Security verifies waiting risk is acceptable and the provider supports bounded overlap—never solely for SLO targets.
 
-**Câu 4:** IC điều phối; SIL phê duyệt containment; IAM/partner owner cấp key mới qua đường tin cậy; SRE đưa new reference vào apps và rollout kiểm soát; service/data owner kiểm chứng callback/refund/reporting. Nếu B, thực hiện revoke có thẩm quyền trước/đồng thời với recovery, không cho rollback old.
+**Question 4:** IC coordinates; SIL approves containment; IAM/partner owner mints new key via trusted path; SRE rolls new reference across apps per reload model; service/data owners check callbacks/refunds/reporting. Under B, execute authorized revocation before/concurrently with recovery, banning rollback to old.
 
-**Câu 5:** Kiểm tra revoke status, thử auth được cho phép trong môi trường test/fixture, theo dõi provider audit; rà cached tokens, sessions, key khác/role tương đương. Old key bị từ chối theo phương pháp an toàn, new key thực thi đúng các hành động tối thiểu; nguồn audit phải còn mới và đủ vùng.
+**Question 5:** Check revoke status, run permitted auth probes in test/fixture environments, monitor provider audits; check cached tokens, sessions, and equivalent keys/roles. Old key fails safely, new key executes minimal valid actions; audits remain fresh across regions.
 
-**Câu 6:** Checkout end-to-end completion và no duplicate; refund correctness sau scheduled run hoặc test có kiểm soát; reporting cutoff, job pending và deadline; SLI/queue, audit health, security gates. Nếu refund chưa thể test theo lịch, ghi owner và điều kiện verify theo policy, không giả định đã đủ 100% migration.
+**Question 6:** E2E checkout completion and zero duplicates; refund correctness post-scheduled run or controlled test; reporting cutoff, pending jobs, and deadline; SLIs/queues, audit health, security gates. If refund cannot test until schedule, log owner and verification terms per policy rather than claiming 100% migration.
 
-**Câu 7:** 500 thao tác/10 phút tương ứng 50/phút. Trong 20 phút có 1.000 thao tác đủ điều kiện theo giả định tốc độ đều; 8% không hoàn tất đúng hạn ≈ **80 thao tác**. Không suy 80 giao dịch mất tiền hoặc charge trùng; cần đối soát kết quả thực tế.
+**Question 7:** 500 ops/10 min equals 50/min. Over 20 minutes, 1,000 eligible ops under steady rate; 8% missing timely completion ≈ **80 operations**. Do not assume 80 lost payments or double charges; reconcile actual outcomes.
 
-**Câu 8:** Thu references và logs/issuer audit, secret read records, principal, time, action, source, provider statement theo playbook; giữ bản gốc/metadata và phân quyền. Nếu risk cao đang diễn ra, không trì hoãn revoke chỉ để hoàn tất forensic; ghi evidence gap.
+**Question 8:** Capture references and issuer audits, secret read logs, principals, timestamps, actions, sources, and provider statements per playbook; store originals/metadata with access controls. Under high ongoing risk, never delay revocation for full forensics; record evidence gaps.
 
-**Câu 9 — handoff mẫu:**
+**Question 9 — Sample Handoff:**
 
 ```text
 Incident candidate: integrations-prod credential suspected exposure.
-Detected 13:00Z qua security alert; Ops ACK 13:03Z, IC 13:06Z.
-Observed: secret-store access ngoài change; provider usage từ runtime lạ;
-checkout callback completion giảm ở cohort cần xác minh.
+Detected 13:00Z via security alert; Ops ACK 13:03Z, IC 13:06Z.
+Observed: out-of-change secret-store read; provider usage from unfamiliar
+runtime; checkout callback completion dropped in cohort needing check.
 Unknown: actor, session revocation semantics, region-b audit delay,
-scheduled refund job và toàn bộ consumers.
-Security decision: SIL đang/đã phê duyệt containment theo policy.
-Ops plan: new least-privilege credential; rollout theo reload semantics;
-không rollback old khi bị nghi lộ.
+scheduled refund job, and full consumer list.
+Security decision: SIL approving/approved containment per policy.
+Ops plan: new least-privilege credential; rollout per reload semantics;
+no rollback to suspected compromised old key.
 Verification: old effectively denied; new allowed; payment/refund/report
-outcomes, pending/duplicates và audit coverage.
+outcomes, pending/duplicates, and audit coverage.
 Next update: [UTC, owner].
 ```
 
-**Câu 10:** Tách key theo consumer, tự động inventory/version/reload, hỗ trợ emergency revoke/clean recovery, tăng monitoring domain completion, kiểm tra audit freshness, test low-frequency jobs và diễn tập callback pending khi revoke xảy ra sớm hơn dự kiến.
+**Question 10:** Split keys per consumer, automate inventory/version/reload tracking, support emergency revoke/clean recovery, monitor domain completion, verify audit freshness, test low-frequency jobs, and drill pending callbacks when revocation happens earlier than planned.
 
-### 29.3. Tiêu chí đánh giá bài thực hành
+### 29.3. Exercise Evaluation Rubric
 
-| Khía cạnh | Chưa đạt | Đạt |
+| Dimension | Needs Improvement | Meets Expectations |
 | --- | --- | --- |
-| Security priority | Giữ old chỉ vì sợ outage | So sánh rủi ro exposure, issuer/session và chính sách |
-| Ownership | Một kỹ sư tự làm mọi bước | SIL/IC/IAM/SRE/Data owner rõ quyền |
-| Consumers | Chỉ thấy pod đang chạy | Thêm batch/DR/partner và unknown |
-| Effectiveness | Chỉ nhìn secret store update | Old deny, new allow, token/session, audit |
-| Correctness | Chỉ nhìn HTTP gateway 2xx | Domain completion, idempotency, reconciliation |
-| Evidence | Gửi key vào chat hoặc xóa audit | Tham chiếu, provenance, bảo toàn theo playbook |
-| Recovery | Tự rollback key cũ | Trusted credential, least privilege, security clearance |
-| Communication | Khẳng định breach hoặc an toàn thiếu dữ kiện | Observed/suspected/unknown, nhịp cập nhật |
+| Security priority | Keep old just to avoid outage | Weighs exposure risk, issuer/session mechanics, and policy |
+| Ownership | One engineer runs every step | Clear SIL/IC/IAM/SRE/Data owner authorities |
+| Consumers | Sees only running pods | Covers batches/DR/partners and unknowns |
+| Effectiveness | Checks only secret store edit | Old deny, new allow, tokens/sessions, audits |
+| Correctness | Checks only HTTP 2xx gateway | Domain completion, idempotency, reconciliation |
+| Evidence | Pastes key in chat or wipes audit | References, provenance, preservation per playbook |
+| Recovery | Auto-rolls back old key | Trusted credential, least privilege, security clearance |
+| Communication | Claims breach or safety without data | Observed/suspected/unknown, update cadence |
 
-## 30. Runbook: thay thế credential có kiểm soát và ứng phó gián đoạn
+## 30. Runbook: Controlled Credential Replacement and Disruption Response
 
 ```text
 TRIGGER
-- Key/token/secret/cert bị nghi lộ, dùng trái phép hoặc sắp hết hạn.
-- Security IR yêu cầu revoke/rotate khi production có phụ thuộc.
-- Auth failures/handshake errors tăng sau thay credential.
-- Một credential dùng chung liên quan nhiều service/partner.
+- Key/token/secret/cert suspected exposed, abused, or nearing expiry.
+- Security IR requires revoke/rotate where production has dependencies.
+- Auth failures/handshake errors spike after credential swap.
+- Shared credential spans multiple services/partners.
 
 INTAKE
-1. Ghi nguồn, event/received/detected_at UTC, actor/action/resource.
-2. Phân loại planned vs emergency; observed/suspected/unknown.
-3. Xác định owner, issuer, principal, scope và các consumer.
-4. Kiểm tra audit health và bằng chứng cần giữ theo playbook.
-5. Gọi SIL/IC/IAM/SRE/Data/Partner khi phù hợp.
+1. Log source, UTC event/received/detected_at, actor/action/resource.
+2. Classify planned vs emergency; observed/suspected/unknown.
+3. Identify owner, issuer, principal, scope, and consumers.
+4. Check audit health and evidence to preserve per playbook.
+5. Page SIL/IC/IAM/SRE/Data/Partner as appropriate.
 
 ASSESS
-6. Hành vi rủi ro còn tiếp diễn? Hậu quả nếu chờ revoke?
-7. Provider hỗ trợ revoke, overlap và phiên hiện có như thế nào?
+6. Is risky behavior ongoing? What is the cost of delaying revocation?
+7. How does the provider handle revoke, overlap, and active sessions?
 8. Inventory: pods, jobs, DB pools, CI, DR, regional/legacy clients.
-9. SLI, end-to-end completion, batch deadline, queue và correctness?
-10. Có trusted issuer/secret distribution path và rollback an toàn?
+9. SLIs, E2E completion, batch deadlines, queues, and correctness?
+10. Do trusted issuer/distribution paths and safe rollback exist?
 
 DECIDE
-11. Security phê duyệt revoke/containment/overlap theo mức rủi ro.
-12. IC thống nhất mục tiêu, trách nhiệm, nhịp cập nhật và trade-off.
-13. IAM/PKI owner cấp credential mới với least privilege.
-14. Ops đưa phương án rollout/reload và phép thử hợp lệ.
-15. Nếu khẩn: containment sớm theo thẩm quyền, chấp nhận impact.
+11. Security approves revoke/containment/overlap by risk level.
+12. IC aligns goals, accountability, cadence, and trade-offs.
+13. IAM/PKI owner issues new credential with least privilege.
+14. Ops defines rollout/reload plan and valid tests.
+15. If urgent: early containment per authority, accept impact.
 
 EXECUTE
-16. Không gửi raw secret vào ticket/chat/CI log.
-17. Thay reference qua secret system được duyệt.
-18. Cập nhật consumers theo cơ chế reload thật; có canary nếu an toàn.
-19. Xác minh issuer accepted, auth mới thành công, business flows đúng.
-20. Revoke old theo Security decision; không hồi sinh compromised key.
+16. Never send raw secrets in tickets/chats/CI logs.
+17. Swap references through approved secrets system.
+18. Update consumers per true reload model; canary if safe.
+19. Verify issuer accepts new, auth succeeds, business flows pass.
+20. Revoke old per Security decision; never resurrect compromised keys.
 
 VERIFY
-21. Kiểm tra old effectively denied, related sessions/tokens và trust.
-22. Rà consumer coverage gồm low-frequency, partner và DR.
-23. Kiểm tra 401/403, TLS errors, latency, SLI, synthetic và queue.
-24. Đối soát pending/duplicate/missing business operations.
-25. Xác minh logs, audit source coverage và notification không bị mất.
-26. Ghi mốc issuer/revoke/effective denial/user recovery riêng.
+21. Verify old effectively denied, plus related sessions/tokens and trusts.
+22. Audit consumer coverage including low-frequency, partner, and DR.
+23. Monitor 401/403, TLS errors, latency, SLIs, synthetics, and queues.
+24. Reconcile pending/duplicate/missing business operations.
+25. Confirm logs, audit source coverage, and notifications remain intact.
+26. Record issuer/revoke/effective denial/user recovery milestones separately.
 
 CLOSE / LEARN
-27. SIL xác nhận containment; Service/Data xác nhận recovery.
-28. Tồn đọng có owner, risk acceptance/pháp lý theo policy.
-29. Cập nhật inventory, expiry alerts, runbook và change records.
-30. Postmortem không đổ lỗi; diễn tập emergency revoke và batch/DR.
+27. SIL confirms containment; Service/Data confirm recovery.
+28. Residuals owned; risk acceptance/legal handled per policy.
+29. Update inventories, expiry alerts, runbooks, and change records.
+30. Blameless postmortem; drill emergency revoke and batches/DR.
 ```
 
-## 31. Checklist sẵn sàng vận hành
+## 31. Operational Readiness Checklist
 
-- [ ] Có inventory credential theo principal, issuer, owner, scope, environment và consumers.
-- [ ] Có danh sách low-frequency consumers, scheduled jobs, DR và external partners.
-- [ ] Ghi rõ loại secret/token/certificate, expiry và provider-specific revoke semantics.
-- [ ] Có nguồn audit cấp phát, sử dụng, đọc secret, session và revoke có đủ coverage.
-- [ ] Có escalation Security IR/IC/SRE/IAM/PKI/Service/Data với người dự phòng.
-- [ ] Có cơ chế phê duyệt planned/emergency rõ, không trì hoãn containment nguy hiểm.
-- [ ] Phân biệt overlap an toàn của planned rotation và nguy cơ exposure của emergency.
-- [ ] Có phương án phát hành new từ issuer/đường phân phối đáng tin.
-- [ ] New credential có quyền tối thiểu; không tạo admin/key dùng chung vô hạn.
-- [ ] Không có secret thực trong source code, chat, ticket, metric, log và Docker layers.
-- [ ] Biết consumer đọc key lúc startup, lúc request hay qua cache/sidecar/volume.
-- [ ] Đã thử reload/rollout, scale-out, pool reconnect và cách consumer nhận new.
-- [ ] Có phương án xử lý session, access/refresh tokens, role/trust tương đương.
-- [ ] Với TLS, kiểm tra SAN/chain/private key, reload mọi termination point và client cohorts.
-- [ ] Với DB, kiểm tra connection pools, transactions, batch và failover.
-- [ ] Với webhook/payment, có idempotency, reconciliation và cutoff an toàn.
-- [ ] Có phép thử **old denied + new allowed** không gây tác động phá hủy.
-- [ ] Có SLI end-to-end theo provider/region/cohort, không chỉ gateway 2xx.
-- [ ] Có monitoring 401/403/handshake failure, queue lag và business completion.
-- [ ] Có nguồn audit health/expected inventory và fallback khi telemetry mất.
-- [ ] Có recovery gates: security, consumer coverage, correctness, observability và residual.
-- [ ] Không tự rollback sang credential bị nghi compromised khi service lỗi.
-- [ ] Có kịch bản diễn tập revoke sớm, version lệch giữa pods, batch chưa chạy.
-- [ ] Change/incident timeline ghi người duyệt, issuer, thời điểm hiệu lực, tác động và kết quả.
-- [ ] Postmortem giao action items với owner, deadline và bài kiểm thử nghiệm thu.
+- [ ] Credential inventory tracks principal, issuer, owner, scope, environment, and consumers.
+- [ ] List exists for low-frequency consumers, scheduled jobs, DR, and external partners.
+- [ ] Secret/token/cert types, expiries, and provider-specific revocation semantics documented.
+- [ ] Issuance, usage, secret reads, sessions, and revocation audits have full coverage.
+- [ ] Escalation paths cover Security IR/IC/SRE/IAM/PKI/Service/Data with backups.
+- [ ] Clear planned/emergency approval paths avoid dangerous containment delays.
+- [ ] Safe planned-rotation overlap distinguished from emergency exposure risk.
+- [ ] Trusted issuer/distribution paths ready for minting new credentials.
+- [ ] New credentials enforce least privilege; avoid shared unbounded admin keys.
+- [ ] No real secrets in source code, chats, tickets, metrics, logs, or Docker layers.
+- [ ] Reload behavior mapped for every consumer (startup, per-request, cache, sidecar, volume).
+- [ ] Tested reload/rollout, scale-out, pool reconnect, and consumer adoption.
+- [ ] Handling defined for sessions, access/refresh tokens, and equivalent roles/trusts.
+- [ ] For TLS: SAN/chain/private key, multi-termination-point reload, and client cohorts tested.
+- [ ] For DB: connection pools, transactions, batches, and failover tested.
+- [ ] For webhooks/payments: idempotency, reconciliation, and safe cutoffs defined.
+- [ ] Non-destructive **old denied + new allowed** verification tests exist.
+- [ ] E2E SLIs tracked per provider/region/cohort, not just 2xx gateways.
+- [ ] Monitoring tracks 401/403/handshake failures, queue lag, and business completion.
+- [ ] Audit health/expected inventory and fallback checks exist for telemetry loss.
+- [ ] Recovery gates span security, consumer coverage, correctness, observability, and residuals.
+- [ ] Never auto-roll back to a suspected compromised credential on service errors.
+- [ ] Drilled early revocation, version skew across pods, and unrun batches.
+- [ ] Change/incident timeline logs approver, issuer, effective time, impact, and outcome.
+- [ ] Postmortem action items carry owners, deadlines, and acceptance tests.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Thay thông tin xác thực là thay một năng lực truy cập đang được nhiều hệ thống sử dụng, không chỉ thay chuỗi bí mật trong kho lưu trữ.** Trước khi quyết định, phải biết danh tính, quyền, session, consumers, phương thức reload, dependency và hậu quả nghiệp vụ. Trong rotation có kế hoạch, có thể chuyển đổi theo đợt với khoảng chấp nhận song song đã duyệt; trong sự cố nghi lộ credential, việc giữ bản cũ hoạt động có thể không chấp nhận được và **Security IR có thể yêu cầu containment ngay**, dù dịch vụ chịu gián đoạn tạm thời. Incident Commander điều phối trách nhiệm; IAM/PKI kiểm soát issuer và trạng thái quyền; SRE/Service Owner kiểm chứng bản mới được dùng thật; Data Owner đối soát những thao tác chưa hoàn tất; Forensics bảo toàn chứng cứ. Chỉ hoàn thành khi **credential cũ không còn gây hại trong phạm vi được xác minh, credential mới có quyền vừa đủ, các consumer và hành trình người dùng hoạt động đúng, audit còn tin cậy và hậu quả tồn đã có chủ sở hữu**. Qua postmortem không đổ lỗi và diễn tập, tổ chức cải thiện cả an toàn lẫn khả năng vận hành liên tục.
+**Replacing credentials means replacing a distributed access capability used across systems, not merely swapping a secret string in storage.** Before deciding, map identities, permissions, sessions, consumers, reload mechanics, dependencies, and business consequences. In planned rotation, phased cutovers with approved overlap windows work well; during suspected exposure, keeping the old key alive may be unacceptable and **Security IR may require immediate revocation**, even at the cost of temporary disruption. Incident Command aligns accountability; IAM/PKI governs issuers and permission state; SRE/Service Owners verify live consumer adoption; Data Owners reconcile incomplete operations; Forensics preserves evidence. Finish only when **old credentials can no longer cause harm in verified scope, new credentials hold least privilege, consumers and user journeys work accurately, audits remain trustworthy, and residual impacts have owners**. Through blameless postmortems and drills, organizations strengthen both security and operational continuity.

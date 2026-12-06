@@ -1,35 +1,35 @@
-# Những lỗi timeout, TLS, proxy cần kiểm thử thêm qua transport thật
+# Timeout, TLS, and Proxy Errors Requiring Additional Real-Transport Testing
 
-## 1. Bối cảnh: SOAP client chạy tốt trong test nhưng lỗi khi ra mạng thật
+## 1. Context: The SOAP Client Passes Tests Yet Fails on a Real Network
 
-Một ứng dụng Spring Web Services gọi hệ thống đối tác bằng `WebServiceTemplate`. Unit test dùng mock response và endpoint test nội bộ đều pass. Khi triển khai staging, request lại thất bại:
+A Spring Web Services application calls a partner system using `WebServiceTemplate`. Unit tests using mock responses and internal test endpoints all pass. Upon deploying to staging, requests fail:
 
-- DNS của hostname đối tác chập chờn hoặc trả về IP khác nhau.
-- TCP connection không thiết lập được trước deadline.
-- Server nhận request nhưng không gửi response đủ nhanh.
-- TLS handshake lỗi do trust chain, hostname, SNI hoặc certificate hết hạn.
-- Đối tác yêu cầu mutual TLS (mTLS) nhưng client không gửi đúng certificate.
-- Proxy enterprise chỉ cho phép CONNECT tới một số host/port hoặc yêu cầu proxy authentication.
-- Retry sau timeout tạo đơn hàng trùng vì server đã commit nhưng response bị mất.
+- DNS for the partner hostname is flaky or resolves to different IPs.
+- TCP connections fail to establish before the deadline.
+- The server receives the request yet fails to send the response quickly enough.
+- TLS handshakes fail due to trust chains, hostnames, SNI, or expired certificates.
+- The partner requires mutual TLS (mTLS), yet the client does not present the right certificate.
+- The enterprise proxy only permits `CONNECT` to specific hosts/ports or requires proxy authentication.
+- Retries after timeouts create duplicate orders because the server committed before the response was lost.
 
-Những lỗi này nằm ở **transport path**: DNS, TCP, TLS, proxy, HTTP và thời gian chờ. Test chỉ mock `WebServiceTemplate`, `WebServiceMessageSender` hoặc SOAP response không đi qua đủ các lớp đó nên không thể chứng minh cấu hình mạng đang hoạt động.
+These failures reside in the **transport path**: DNS, TCP, TLS, proxies, HTTP, and timeouts. Tests that only mock `WebServiceTemplate`, `WebServiceMessageSender`, or SOAP responses never traverse those layers and therefore cannot prove network configuration works.
 
-Đây là đề mục **“Những lỗi timeout, TLS, proxy cần kiểm thử thêm qua transport thật”**, thuộc chương **Kiểm thử máy khách** của module **SPRING_WEB_SERVICES**. Module phát triển SOAP contract-first với XSD/WSDL, JAXB, endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích.
+This is **"Timeout, TLS, and Proxy Errors Requiring Additional Real-Transport Testing"**, part of the **Client Testing** chapter of the **SPRING_WEB_SERVICES** module. The module covers contract-first SOAP development with XSD/WSDL, JAXB, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt connect timeout, read/response timeout, connection-pool wait timeout và overall deadline.
-- Thiết kế integration tests cho DNS, TCP, TLS và mTLS.
-- Kiểm tra trust chain, hostname, SAN, SNI, certificate expiry và rotation.
-- Kiểm tra HTTP proxy, CONNECT tunnel, proxy authentication và bypass rules.
-- Xác minh HTTP status, Content-Type, SOAP Fault và transport exception.
-- Thiết kế retry có giới hạn với backoff, jitter và idempotency.
-- Dựng local test infrastructure có TLS/proxy thật nhưng không phụ thuộc hệ thống đối tác production.
-- Chẩn đoán lỗi từ phase, exception, handshake log và correlation ID.
+- Distinguish connect timeouts, read/response timeouts, connection-pool wait timeouts, and overall deadlines.
+- Design integration tests for DNS, TCP, TLS, and mTLS.
+- Verify trust chains, hostnames, SANs, SNI, certificate expiry, and rotation.
+- Test HTTP proxies, `CONNECT` tunnels, proxy authentication, and bypass rules.
+- Verify HTTP statuses, `Content-Type`, SOAP Faults, and transport exceptions.
+- Design bounded retries with backoff, jitter, and idempotency.
+- Stand up local test infrastructure with real TLS/proxies without depending on production partner systems.
+- Diagnose failures by phase, exception, handshake logs, and correlation IDs.
 
-## 2. Mock test và transport integration test chứng minh điều gì?
+## 2. What Do Mock Tests and Transport Integration Tests Prove?
 
-### 2.1. Các lớp trong một SOAP client call
+### 2.1. Layers in a SOAP Client Call
 
 ```mermaid
 flowchart TD
@@ -47,116 +47,116 @@ flowchart TD
     L --> M["Unmarshal / fault handling"]
 ```
 
-Một mock ở tầng B hoặc C có thể kiểm tra SOAP payload và mapper, nhưng không đi qua F–I. Mock transport sender có thể giả response HTTP nhưng không chứng minh socket, certificate hay proxy thực hoạt động. Vì vậy test strategy cần nhiều tầng.
+A mock at layer B or C verifies the SOAP payload and mappers, yet never passes through F–I. A mock transport sender can fake HTTP responses, yet cannot prove real sockets, certificates, or proxies work. Thus the test strategy needs multiple layers.
 
-### 2.2. Phạm vi test và bằng chứng
+### 2.2. Test Scope and Evidence
 
-| Loại test | Thành phần được kiểm tra | Không thể tự chứng minh |
+| Test Type | Components Verified | Cannot Prove Alone |
 |---|---|---|
-| Unit test mapper | JAXB/domain mapping | HTTP, TLS, DNS |
-| Mock SOAP client/server support | Request payload, response mapping | TCP/TLS/proxy |
-| Embedded local HTTP server | HTTP method, headers, status, body | TLS nếu server HTTP thuần |
-| Local HTTPS integration | TLS handshake, hostname, trust, HTTP | Proxy thực nếu đi thẳng |
-| Local proxy integration | CONNECT, routing, proxy auth | Proxy production policy |
-| Staging/partner sandbox | Interoperability gần thực tế | Mọi tình huống hiếm và mọi network path |
+| Mapper unit tests | JAXB/domain mapping | HTTP, TLS, DNS |
+| Mock SOAP client/server support | Request payloads, response mapping | TCP/TLS/proxy |
+| Embedded local HTTP server | HTTP method, headers, status, body | TLS if plain HTTP server |
+| Local HTTPS integration | TLS handshake, hostname, trust, HTTP | Real proxy if connected directly |
+| Local proxy integration | `CONNECT`, routing, proxy auth | Production proxy policies |
+| Staging/partner sandbox | Near-production interoperability | Every rare failure and network path |
 
-**Mock vẫn có giá trị cho logic SOAP**, nhưng timeout/TLS/proxy cần test có socket và handshake thật. Hãy chọn test theo bằng chứng cần thu thập thay vì coi một loại test có thể thay thế mọi loại khác.
+**Mocks remain valuable for SOAP logic**, while timeouts, TLS, and proxies require tests with real sockets and handshakes. Choose tests according to the evidence needed rather than assuming one test type replaces all others.
 
-### 2.3. Test transport không cần gọi hệ thống production
+### 2.3. Testing Transport Without Calling Production Systems
 
-Có thể dựng fixture local:
+You can stand up local fixtures:
 
-- HTTP server local nhận request và giữ socket để test read timeout.
-- HTTPS server với test CA, server certificate và client certificate.
-- Proxy local chỉ cho phép hoặc từ chối CONNECT.
-- Test DNS bằng hostname loopback được resolve có kiểm soát hoặc custom resolver.
-- Một endpoint delayed/faulting để mô phỏng response chậm, reset connection hoặc HTTP error.
+- A local HTTP server accepting requests and holding sockets open to test read timeouts.
+- An HTTPS server with a test CA, server certificate, and client certificate.
+- A local proxy selectively allowing or denying `CONNECT`.
+- DNS tests using controlled loopback hostname resolution or a custom resolver.
+- A delayed/faulting endpoint simulating slow responses, connection resets, or HTTP errors.
 
-Fixture dùng certificate/test key riêng, không dùng private key production. Mỗi test phải cleanup socket, executor, proxy process và temporary files để tránh flaky suite.
+Fixtures use dedicated test keys/certificates, never production private keys. Every test must clean up sockets, executors, proxy processes, and temporary files to prevent flaky suites.
 
-## 3. Timeout: phải kiểm tra từng phase
+## 3. Timeouts: Must Be Tested per Phase
 
-“Timeout 5 giây” không nhất thiết có nghĩa toàn bộ SOAP call dừng sau 5 giây. Client thường có nhiều timeout riêng.
+A "5-second timeout" does not automatically mean the entire SOAP call stops after 5 seconds. Clients typically have multiple distinct timeouts.
 
-### 3.1. Connect timeout
+### 3.1. Connect Timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối TCP tới destination. Có thể hết hạn khi:
+Connect timeout bounds the time spent establishing the TCP connection to the destination. It can expire when:
 
-- Host không reachable hoặc route bị drop.
-- Firewall silently drops SYN.
-- Proxy không accept TCP connection.
-- DNS đã resolve nhưng IP không thể kết nối.
+- The host is unreachable or routes are dropped.
+- A firewall silently drops `SYN`.
+- The proxy refuses/drops TCP connections.
+- DNS resolved, yet the IP is unreachable.
 
-Kết quả thường là `ConnectTimeoutException`, `SocketTimeoutException` ở phase connect, hoặc exception từ HTTP client cụ thể. Tên exception phụ thuộc transport implementation.
+The result is typically `ConnectTimeoutException`, `SocketTimeoutException` during connect, or an HTTP-client-specific exception. Exact exception names depend on the transport implementation.
 
-### 3.2. Read/response timeout
+### 3.2. Read/Response Timeout
 
-Read timeout giới hạn thời gian chờ dữ liệu trên socket sau khi connection đã được thiết lập. Server có thể:
+Read timeout bounds the wait time for socket data after the connection is established. The server might:
 
-- Nhận request và trì hoãn response.
-- Gửi một phần response rồi dừng.
-- Giữ connection mở nhưng không có byte mới.
-- Xử lý SOAP lâu hơn deadline client.
+- Receive the request and delay the response.
+- Send a partial response and stall.
+- Hold the connection open with no further bytes.
+- Process SOAP longer than the client's deadline.
 
-Một read timeout **không chứng minh server chưa xử lý nghiệp vụ**. Request có thể đã commit ở provider rồi response mới bị chậm/mất.
+A read timeout **does not prove the server did not execute business work**. The request may have committed at the provider before the response was delayed or lost.
 
-### 3.3. Connection-pool acquisition timeout
+### 3.3. Connection-Pool Acquisition Timeout
 
-HTTP client có thể dùng connection pool. Khi pool hết connection khả dụng, call đợi một slot trước khi gửi request. Đây là phase khác TCP connect và read:
+HTTP clients often use a connection pool. When the pool has no available connections, a call waits for a slot before sending the request. This phase is separate from TCP connect and read:
 
-- Pool acquisition timeout: chờ lấy connection.
-- Connect timeout: kết nối socket.
-- TLS handshake timeout: chờ hoàn tất negotiation/certificate exchange (có thể chịu ảnh hưởng các timeout socket).
-- Read timeout: chờ response data.
+- Pool acquisition timeout: waiting to lease a connection.
+- Connect timeout: opening the socket.
+- TLS handshake timeout: waiting for negotiation/certificate exchange to finish (often governed by socket timeouts).
+- Read timeout: waiting for response data.
 
-Không nhầm pool saturation với đối tác chậm. Quan sát pool leased/available/pending, acquire latency và request concurrency.
+Never confuse pool saturation with a slow partner. Observe pool leased/available/pending counts, acquire latency, and request concurrency.
 
-### 3.4. Overall deadline
+### 3.4. Overall Deadline
 
-Một operation có thể gồm nhiều lần thử và nhiều phase. Nếu mỗi retry đều có connect/read timeout 5 giây, tổng call có thể vượt 5 giây đáng kể.
+An operation may span multiple attempts and multiple phases. If each retry has a 5-second connect/read timeout, total call duration can far exceed 5 seconds.
 
-Ví dụ:
+Example:
 
 ```text
 Overall deadline: 8 s
 Attempt 1: connect 1 s + read 3 s
 Backoff: 200 ms
-Attempt 2: connect 1 s + read còn lại đến deadline
+Attempt 2: connect 1 s + remaining read until deadline
 ```
 
-Trong ứng dụng có SLA, cần truyền một deadline từ tầng application xuống client/retry policy. Không chỉ cài hai timeout độc lập rồi giả định tổng thời gian đã bị giới hạn.
+In SLA-bound applications, propagate a deadline from the application layer down to the client/retry policy. Never configure two independent timeouts and assume total duration is bounded.
 
-### 3.5. Timeout matrix
+### 3.5. Timeout Matrix
 
-| Phase | Cấu hình thường gặp | Failure cần mô phỏng |
+| Phase | Common Configuration | Failure to Simulate |
 |---|---|---|
-| DNS | Resolver/system policy | Host không resolve hoặc resolve chậm |
-| Pool wait | Connection request timeout | Pool bị giữ hết slot |
-| TCP connect | Connect timeout | Port drop/không accept |
-| TLS handshake | Socket/handshake timeout | Peer không hoàn tất handshake |
-| HTTP write | Write timeout hoặc deadline | Peer không đọc request |
-| HTTP read | Socket/read timeout | Peer không gửi response |
-| Overall call | Application deadline | Nhiều phase/retry cộng lại vượt SLA |
+| DNS | Resolver/system policy | Host fails to resolve or resolves slowly |
+| Pool wait | Connection request timeout | Pool slots exhausted |
+| TCP connect | Connect timeout | Port drops/does not accept |
+| TLS handshake | Socket/handshake timeout | Peer fails to complete handshake |
+| HTTP write | Write timeout or deadline | Peer stops reading request |
+| HTTP read | Socket/read timeout | Peer sends no response |
+| Overall call | Application deadline | Sum of phases/retries exceeds SLA |
 
-Không phải mọi Java HTTP transport có một cấu hình độc lập cho từng dòng. Kiểm tra API của sender/client đang sử dụng và test behavior thực tế của phiên bản dependency.
+Not every Java HTTP transport exposes an independent setting for each row. Check your sender/client API and test the actual behavior of your pinned dependency version.
 
-## 4. Cấu hình timeout cho Spring-WS client
+## 4. Configuring Timeouts for a Spring-WS Client
 
-`WebServiceTemplate` dùng `WebServiceMessageSender` để gửi message. Timeout thường được đặt tại transport sender hoặc HTTP client underlying, không phải ở JAXB marshaller.
+`WebServiceTemplate` uses `WebServiceMessageSender` to transmit messages. Timeouts are normally configured on the transport sender or underlying HTTP client, not on the JAXB marshaller.
 
-### 4.1. Lựa chọn transport
+### 4.1. Choosing a Transport
 
-Spring-WS có thể dùng các sender khác nhau, ví dụ:
+Spring-WS supports various senders, such as:
 
-- `HttpUrlConnectionMessageSender`: dựa trên JDK `HttpURLConnection`.
-- `HttpComponentsMessageSender`: tích hợp Apache HttpComponents.
-- Sender tùy chỉnh: khi cần TLS/proxy/pool policies đặc thù.
+- `HttpUrlConnectionMessageSender`: based on JDK `HttpURLConnection`.
+- `HttpComponentsMessageSender`: Apache HttpComponents integration.
+- Custom senders: when specialized TLS/proxy/pool policies are required.
 
-Các constructor, setter và version support khác nhau theo Spring-WS/HttpComponents release. **Đừng copy timeout property của HttpComponents 4 sang HttpComponents 5** hoặc ngược lại.
+Constructors, setters, and version support differ across Spring-WS/HttpComponents releases. **Do not copy HttpComponents 4 timeout properties to HttpComponents 5** or vice versa.
 
-### 4.2. Ví dụ cấu hình sender và template
+### 4.2. Example Sender and Template Configuration
 
-Đoạn sau minh họa mô hình cấu hình với Apache HttpComponents 4 và Spring-WS version có hỗ trợ constructor/setter tương ứng:
+The snippet below illustrates a configuration pattern with Apache HttpComponents 4 and a Spring-WS version supporting those setters:
 
 ```java
 @Bean
@@ -181,82 +181,82 @@ WebServiceTemplate ordersWebServiceTemplate(
 }
 ```
 
-Đây là cấu hình minh họa; kiểm tra đúng API và lifecycle của Spring-WS/HttpComponents đang khóa. `connectionTimeout` và `readTimeout` là hai giới hạn khác nhau. Nếu dùng pool, cấu hình thêm connection-request/acquisition timeout ở underlying client.
+This is an illustrative configuration; verify the exact API and lifecycle of your pinned Spring-WS/HttpComponents versions. `connectionTimeout` and `readTimeout` are two separate limits. When using a pool, also configure connection-request/acquisition timeout on the underlying client.
 
-### 4.3. Test phải xác nhận timeout được áp dụng
+### 4.3. Tests Must Prove Timeouts Take Effect
 
-Một test cấu hình bean nhưng không tạo delayed server không chứng minh timeout hoạt động. Hãy:
+A test that wires beans without standing up a delayed server does not prove timeouts work. Instead:
 
-1. Dùng local server ghi nhận request đã đến.
-2. Cho server giữ response lâu hơn read timeout.
-3. Gọi `WebServiceTemplate`.
-4. Assert call fail trong khoảng thời gian có giới hạn.
-5. Assert server đã nhận request, chứng minh đó là read timeout chứ không phải connect failure.
-6. Cleanup server và connection.
+1. Use a local server recording that the request arrived.
+2. Have the server hold the response longer than the read timeout.
+3. Call `WebServiceTemplate`.
+4. Assert the call fails within a bounded elapsed time.
+5. Assert the server received the request, proving a read timeout rather than a connect failure.
+6. Clean up server and connections.
 
-Để test connect timeout, fixture cần destination không accept/drop kết nối. Tránh dựa vào một IP ngoài Internet có thể bất ngờ reachable, vì kết quả không ổn định.
+To test connect timeouts, the fixture needs a destination that drops or delays accepting connections. Avoid relying on an arbitrary public Internet IP that might unexpectedly become reachable and destabilize tests.
 
-## 5. Kiểm thử TLS: trust, hostname và handshake
+## 5. Testing TLS: Trust, Hostname, and Handshakes
 
-TLS handshake xác thực server, thương lượng thuật toán/session key và có thể xác thực client nếu server yêu cầu mTLS. Một test SOAP payload pass không chứng minh những việc này thành công.
+A TLS handshake authenticates the server, negotiates ciphers/session keys, and may authenticate the client if the server requires mTLS. A passing SOAP payload test proves none of these.
 
-### 5.1. Phân biệt encryption, trust và hostname verification
+### 5.1. Distinguishing Encryption, Trust, and Hostname Verification
 
-Ba điều kiện khác nhau:
+Three distinct requirements:
 
-1. **Encryption:** dữ liệu đi qua connection được mã hóa.
-2. **Trust chain:** certificate server được ký bởi CA mà client tin cậy, hoặc được trust theo policy.
-3. **Hostname verification:** tên host client gọi khớp với SAN phù hợp trong certificate server.
+1. **Encryption:** data traversing the connection is encrypted.
+2. **Trust chain:** the server certificate is signed by a CA trusted by the client, or trusted per policy.
+3. **Hostname verification:** the hostname the client dials matches an appropriate SAN in the server certificate.
 
-Một certificate tự ký có thể mã hóa connection nhưng không được trust. Một certificate có chain tin cậy vẫn có thể không hợp lệ cho hostname đích. Tắt hostname verification để làm test pass sẽ che lỗi cấu hình thật.
+A self-signed certificate encrypts the connection yet is untrusted. A certificate with a trusted chain can still be invalid for the target hostname. Disabling hostname verification to make tests pass hides real configuration errors.
 
 ### 5.2. Subject Alternative Name (SAN)
 
-Client gọi:
+The client calls:
 
 ```text
 https://soap.partner.example.test/services/orders
 ```
 
-Certificate cần có SAN DNS tương ứng, ví dụ:
+The certificate must include a matching DNS SAN, e.g.:
 
 ```text
 DNS:soap.partner.example.test
 ```
 
-Modern hostname verification dựa trên SAN. Không thiết kế test chỉ dựa vào Common Name. Negative tests nên dùng certificate hợp lệ về CA nhưng SAN sai host để chứng minh hostname verification thực sự bật.
+Modern hostname verification relies on SANs. Do not design tests relying on the Common Name alone. Negative tests should use a CA-valid certificate with a mismatched SAN to prove hostname verification is truly enabled.
 
 ### 5.3. SNI (Server Name Indication)
 
-Một server có thể phục vụ nhiều certificate/virtual host trên cùng IP. Client gửi hostname qua SNI trong TLS ClientHello để server chọn đúng certificate.
+A single server IP can host multiple certificates/virtual hosts. The client sends the hostname via SNI in the TLS `ClientHello` so the server picks the right certificate.
 
-Test SNI:
+Testing SNI:
 
-- Dùng local TLS server/fixture có nhiều virtual hosts nếu stack hỗ trợ.
-- Gọi bằng hostname A và hostname B, xác nhận peer trình certificate tương ứng.
-- Test trường hợp SNI absent/khác nếu hệ thống phải xử lý các client cũ.
-- Ghi nhận hostname/SNI đã dùng mà không ghi private material.
+- Use a local TLS server/fixture with multiple virtual hosts if supported by your stack.
+- Call using hostname A and hostname B, confirming the peer presents each corresponding certificate.
+- Test absent/differing SNI if the system must handle legacy clients.
+- Log the hostname/SNI used without logging private material.
 
-Gọi bằng `127.0.0.1` có thể không gửi SNI như khi gọi DNS hostname; hãy map test hostname tới loopback bằng hosts/custom resolver hoặc dùng transport test support phù hợp.
+Calling `127.0.0.1` directly may not send SNI the way a DNS hostname does; map test hostnames to loopback via hosts/custom resolver or appropriate test transport routing.
 
-### 5.4. Truststore và certificate chain
+### 5.4. Truststores and Certificate Chains
 
-Server chain có thể gồm leaf certificate và intermediate CA; client thường trust root CA trong truststore. Các lỗi thường gặp:
+A server chain may contain a leaf certificate and intermediate CAs; clients typically trust a root CA in their truststore. Common failures:
 
-- Thiếu intermediate certificate trên server.
-- CA mới chưa được phân phối vào client truststore.
-- Certificate hết hạn hoặc chưa tới thời điểm `NotBefore`.
-- Truststore dùng nhầm alias/certificate.
-- Chain không phù hợp algorithm/policy của runtime.
-- Certificate bị revoke nhưng client không có/không bật revocation checking theo policy.
+- Missing intermediate certificate on the server.
+- New CA not yet distributed to the client truststore.
+- Expired certificate or `NotBefore` still in the future.
+- Wrong alias/certificate selected in truststore.
+- Chain violating runtime algorithm/policy constraints.
+- Revoked certificate when the client lacks or disables policy-mandated revocation checking.
 
-Test cần có positive chain và negative chain. Đừng chỉ thêm leaf certificate vào truststore để “fix” test nếu production policy yêu cầu trust CA; pinning leaf và CA trust là hai mô hình khác nhau.
+Tests need both positive and negative chains. Do not simply add the leaf certificate to the truststore to "fix" a test if production policy requires CA trust; leaf pinning and CA trust are different models.
 
-### 5.5. Cấu hình truststore theo transport
+### 5.5. Configuring Truststores per Transport
 
-Tùy HTTP client, trust material có thể được gắn qua `SSLContext`, TLS strategy/connection manager hoặc JDK default SSLContext. Nên cấu hình riêng theo client/partner thay vì sửa JVM-wide truststore nếu ứng dụng gọi nhiều đối tác với trust policy khác nhau.
+Depending on the HTTP client, trust material can be wired via `SSLContext`, a TLS strategy/connection manager, or the JDK default `SSLContext`. Configure per client/partner instead of mutating the JVM-wide truststore when an application calls multiple partners with differing trust policies.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -270,41 +270,41 @@ flowchart TD
     H --> I["Client keystore"]
 ```
 
-### 5.6. Không tắt kiểm tra TLS trong test
+### 5.6. Never Disable TLS Checks in Tests
 
-Tránh cấu hình trust-all `X509TrustManager`, `NoopHostnameVerifier` hoặc accept mọi certificate chain. Những cấu hình này chỉ chứng minh server có thể bắt tay khi mọi hàng rào bảo mật đã bị vô hiệu hóa. Test positive nên dùng test CA được trust có chủ đích; negative tests chứng minh certificate sai bị reject.
+Avoid trust-all `X509TrustManager`s, `NoopHostnameVerifier`, or accepting arbitrary certificate chains. Those setups only prove the server can handshake once all security barriers are turned off. Positive tests should intentionally trust a test CA; negative tests prove invalid certificates are rejected.
 
-## 6. Kiểm thử mTLS (mutual TLS)
+## 6. Testing mTLS (Mutual TLS)
 
-Trong mTLS, client xác thực server và server cũng yêu cầu/kiểm tra certificate của client. mTLS thường được dùng để xác định workload/partner ở tầng transport, có thể kết hợp với WS-Security để bảo vệ message-level identity/integrity.
+In mTLS, the client authenticates the server and the server also requires and verifies the client's certificate. mTLS is commonly used to identify workloads/partners at the transport layer, often combined with WS-Security for message-level identity and integrity.
 
-### 6.1. Phân biệt client certificate và WS-Security token
+### 6.1. Distinguishing Client Certificates from WS-Security Tokens
 
-| Thành phần | TLS client certificate | WS-Security token/signature |
+| Aspect | TLS Client Certificate | WS-Security Token/Signature |
 |---|---|---|
 | Layer | TLS handshake | SOAP message |
-| Thời điểm | Trước HTTP/SOAP exchange | Sau khi tạo SOAP message |
+| Timing | Before HTTP/SOAP exchange | After creating SOAP message |
 | Identity | Client/workload/certificate subject | Message signer/username/token |
-| Phạm vi | Connection | Message hoặc SOAP parts |
-| Qua intermediary | TLS termination có thể kết thúc mTLS | Signature có thể được giữ theo message |
+| Scope | Connection | Message or SOAP parts |
+| Across intermediaries | TLS termination can end mTLS | Signatures can travel end-to-end with the message |
 | Rotation | Keystore/cert lifecycle | Token/key/credential policy |
 
-Một client có mTLS không có nghĩa SOAP body đã được ký. Một SOAP message được ký WS-Security cũng không có nghĩa TLS peer được xác thực.
+Having mTLS does not mean the SOAP body is signed. Having a WS-Security signed SOAP message does not mean the TLS peer was authenticated.
 
-### 6.2. Ma trận test mTLS
+### 6.2. mTLS Test Matrix
 
-| Client credential | Server policy | Kết quả kỳ vọng |
+| Client Credential | Server Policy | Expected Result |
 |---|---|---|
-| Cert hợp lệ, CA được trust | Yêu cầu mTLS | Handshake thành công |
-| Không có client cert | Yêu cầu mTLS | Handshake bị từ chối |
-| Cert hết hạn | Yêu cầu mTLS | Handshake bị từ chối |
-| Cert ký bởi CA không trust | Yêu cầu mTLS | Handshake bị từ chối |
-| Cert hợp lệ nhưng EKU/key usage sai policy | Yêu cầu mTLS | Bị từ chối theo policy |
-| Cert hợp lệ, server chỉ yêu cầu TLS thường | Không bắt buộc client cert | Kết nối theo chính sách server |
+| Valid cert, trusted CA | Requires mTLS | Handshake succeeds |
+| No client cert | Requires mTLS | Handshake rejected |
+| Expired cert | Requires mTLS | Handshake rejected |
+| Cert signed by untrusted CA | Requires mTLS | Handshake rejected |
+| Valid cert, wrong EKU/key usage | Requires mTLS | Rejected per policy |
+| Valid cert, server requires standard TLS only | Client cert optional | Connects per server policy |
 
-### 6.3. Ví dụ tạo SSLContext với client key và truststore
+### 6.3. Example Creating an SSLContext with Client Key and Truststore
 
-Đoạn Java sau minh họa JDK TLS primitives; nó không tự cấu hình Spring-WS sender:
+The following Java illustrates JDK TLS primitives; it does not configure a Spring-WS sender by itself:
 
 ```java
 KeyStore trustStore = KeyStore.getInstance("PKCS12");
@@ -334,57 +334,57 @@ sslContext.init(
         new SecureRandom());
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Truststore chứa CA/anchor mà client tin.
-- Client keystore chứa private key và certificate chain client.
-- Key password có thể khác store password.
-- Password/key material phải lấy từ secret provider trong production; test dùng fixture riêng.
+- The truststore holds the CAs/anchors trusted by the client.
+- The client keystore holds the client's private key and certificate chain.
+- Key password may differ from store password.
+- Production passwords/key material must come from a secret provider; tests use dedicated fixtures.
 
-Phần gắn `SSLContext` vào HTTP client phụ thuộc Apache HttpClient/JDK transport version. Không đặt password thật trong source, logs hoặc command line.
+Wiring `SSLContext` into the HTTP client depends on your Apache HttpClient/JDK transport version. Never put real passwords in source code, logs, or command lines.
 
-### 6.4. Test alias selection và certificate rotation
+### 6.4. Testing Alias Selection and Certificate Rotation
 
-Nếu keystore có nhiều key entries, client có thể chọn certificate không đúng partner policy. Test cần xác minh certificate thực tế được server nhận, không chỉ kiểm tra file keystore tồn tại.
+If a keystore holds multiple key entries, the client might select a certificate that violates partner policy. Tests must verify the actual certificate received by the server, not merely that the keystore file exists.
 
-Với rotation:
+For rotation:
 
-1. Server trust cả CA/certificate cũ và mới trong overlap period.
-2. Client chuyển certificate mới.
-3. Quan sát handshake và server identity mapping.
-4. Xác nhận client cũ không còn dùng sau cutoff.
-5. Thu hồi trust cũ theo lịch.
+1. Server trusts both old and new CAs/certificates during an overlap period.
+2. Client switches to the new certificate.
+3. Observe handshakes and server identity mapping.
+4. Confirm old clients are no longer active after cutoff.
+5. Revoke trust for the old cert on schedule.
 
-Không xóa trust cũ trước khi mọi instance/partner đã chuyển certificate.
+Never remove old trust before every instance/partner has rotated certificates.
 
-## 7. Certificate negative tests và lỗi handshake
+## 7. Negative Certificate Tests and Handshake Failures
 
-Một suite TLS cần cả positive và negative handshake cases:
+A TLS suite requires both positive and negative handshake cases:
 
-- Trust chain không hợp lệ.
-- SAN không khớp hostname.
-- Expired/not-yet-valid certificate.
-- Server yêu cầu mTLS nhưng client không đưa certificate.
-- Client đưa certificate không được trust.
-- TLS protocol/cipher không giao nhau.
-- Certificate rotation với CA cũ/mới.
-- SNI trỏ tới virtual host khác.
+- Untrusted chain.
+- SAN mismatching hostname.
+- Expired or not-yet-valid certificate.
+- Server requires mTLS, client sends no certificate.
+- Client sends an untrusted certificate.
+- Non-overlapping TLS protocol/ciphers.
+- Certificate rotation across old/new CAs.
+- SNI pointing to a different virtual host.
 
-Handshake failure có thể xảy ra trước khi HTTP request được gửi. Khi đó không có HTTP status hoặc SOAP Fault để assert; test phải bắt transport/TLS exception và xác minh endpoint không nhận SOAP operation.
+Handshake failures typically happen before any HTTP request is sent. In that case, there is no HTTP status or SOAP Fault to assert; tests must catch the transport/TLS exception and verify the endpoint never received the SOAP operation.
 
-### 7.1. Dựng local HTTPS fixture
+### 7.1. Building a Local HTTPS Fixture
 
-Một local HTTPS server có test certificate cho phép kiểm thử thật mà không gọi đối tác production. Có thể dùng JDK `HttpsServer`, Netty, Jetty hoặc test server phù hợp.
+A local HTTPS server with test certificates enables real testing without calling production partners. You can use JDK `HttpsServer`, Netty, Jetty, or another suitable test server.
 
-Ví dụ khởi tạo ý tưởng bằng JDK:
+Conceptual initialization with JDK:
 
 ```java
 HttpsServer server = HttpsServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
 server.setHttpsConfigurator(new HttpsConfigurator(serverSslContext));
 server.createContext("/soap/orders", exchange -> {
-    // Đọc request SOAP và ghi lại request count.
-    // Trả response SOAP fixture hoặc cố tình delay.
+    // Read SOAP request and record request count.
+    // Return SOAP fixture response or delay intentionally.
 });
 server.start();
 
@@ -393,34 +393,34 @@ URI endpoint = URI.create(
                 + "/soap/orders");
 ```
 
-Đây là skeleton minh họa. Hostname dùng trong URL cần resolve về loopback nhưng vẫn khớp SAN của server certificate. Có thể dùng test hosts entry, custom resolver hoặc test transport routing; nếu gọi trực tiếp IP, hostname verification/SNI sẽ kiểm tra IP SAN thay vì DNS SAN.
+This is an illustrative skeleton. The hostname in the URL must resolve to loopback while still matching the server certificate's SAN. Use a test hosts entry, custom resolver, or test transport routing; dialing an IP directly causes hostname verification/SNI to check IP SANs instead of DNS SANs.
 
-### 7.2. Chứng minh certificate sai bị reject
+### 7.2. Proving Invalid Certificates Are Rejected
 
-Một test negative nên:
+A negative test should:
 
-1. Dựng HTTPS server với certificate ký bởi CA test không có trong truststore client.
-2. Gửi SOAP request bằng `WebServiceTemplate`.
-3. Assert TLS/SSL exception trong cause chain.
-4. Assert handler phía server chưa nhận HTTP request (nếu handshake fail trước HTTP).
-5. Không nới truststore/hostname verification để biến negative test thành pass giả.
+1. Start an HTTPS server with a certificate signed by a test CA absent from the client truststore.
+2. Send a SOAP request with `WebServiceTemplate`.
+3. Assert a TLS/SSL exception in the cause chain.
+4. Assert the server handler received zero HTTP requests (when handshake fails before HTTP).
+5. Never relax truststores or hostname verification to turn a negative test into a fake pass.
 
-### 7.3. Kiểm tra hostname mismatch riêng
+### 7.3. Testing Hostname Mismatch Separately
 
-Dùng một CA test đã được trust nhưng phát hành certificate cho hostname khác. Client gọi URL có DNS name không nằm trong SAN; expected là handshake fail vì hostname verification.
+Use a trusted test CA that issues a certificate for a different hostname. The client dials a URL whose DNS name is absent from the SAN; the handshake must fail on hostname verification.
 
-Điều này phân biệt:
+This separates:
 
-- Trust failure: chain không được trust.
-- Hostname failure: chain có thể trust nhưng identity không khớp.
+- Trust failure: the chain is untrusted.
+- Hostname failure: the chain may be trusted, yet identity does not match.
 
-Hai ca phải có fixture riêng để diagnostics rõ ràng.
+Give these two cases separate fixtures for clear diagnostics.
 
-## 8. Kiểm thử HTTP proxy và CONNECT tunnel
+## 8. Testing HTTP Proxies and CONNECT Tunnels
 
-Ứng dụng enterprise thường truy cập đối tác qua forward proxy. HTTPS thường dùng HTTP CONNECT để yêu cầu proxy tạo tunnel TCP tới host:port đích; TLS handshake sau đó diễn ra giữa client và server qua tunnel (trừ khi có TLS interception).
+Enterprise applications frequently reach partners via a forward proxy. HTTPS typically uses HTTP `CONNECT` to ask the proxy for a TCP tunnel to the target `host:port`; the TLS handshake then runs end-to-end between client and server through the tunnel (unless TLS interception is used).
 
-### 8.1. Các bước của HTTPS qua proxy
+### 8.1. Steps of HTTPS Through a Proxy
 
 ```mermaid
 sequenceDiagram
@@ -438,145 +438,145 @@ sequenceDiagram
     S-->>C: HTTPS SOAP response
 ```
 
-Proxy chỉ tạo đường hầm trong trường hợp CONNECT thông thường; nó không đọc SOAP body nếu không có TLS interception. Với TLS interception, client có thể thấy certificate do enterprise proxy CA cấp và cần trust policy riêng được phê duyệt.
+In standard `CONNECT` tunneling, the proxy only relays bytes and cannot read the SOAP body without TLS interception. With TLS interception, the client sees a certificate issued by the enterprise proxy CA and needs an approved trust policy.
 
-### 8.2. Proxy test cases
+### 8.2. Proxy Test Cases
 
-| Case | Fixture behavior | Expected |
+| Case | Fixture Behavior | Expected |
 |---|---|---|
-| Proxy reachable | Accept TCP, nhận CONNECT | Client tiếp tục TLS |
-| Proxy connection refused | Không accept socket | Connect/proxy exception |
-| CONNECT denied | Trả 403/405 | Client không gửi SOAP request tới origin |
-| Destination denied | Proxy từ chối host/port | Error có destination rõ |
-| Proxy auth required | Trả 407 | Client xử lý auth theo policy |
-| Proxy credentials valid | Chấp nhận Proxy-Authorization | Tunnel được thiết lập |
-| Proxy credentials invalid | Tiếp tục trả 407 | Call fail, không retry vô hạn |
-| Bypass host | Client không đi qua proxy | Proxy không nhận CONNECT |
+| Proxy reachable | Accepts TCP and `CONNECT` | Client proceeds to TLS |
+| Proxy connection refused | Socket refuses connection | Connect/proxy exception |
+| `CONNECT` denied | Returns 403/405 | Client sends no SOAP request to origin |
+| Destination denied | Proxy blocks host/port | Error identifies destination clearly |
+| Proxy auth required | Returns 407 | Client authenticates per policy |
+| Valid proxy credentials | Accepts `Proxy-Authorization` | Tunnel established |
+| Invalid proxy credentials | Keeps returning 407 | Call fails without infinite retries |
+| Bypassed host | Client skips proxy | Proxy receives no `CONNECT` |
 
-### 8.3. Phân biệt proxy authentication và origin authentication
+### 8.3. Distinguishing Proxy Authentication from Origin Authentication
 
-HTTP 407 Proxy Authentication Required yêu cầu client xác thực với proxy. HTTP 401 Unauthorized đến từ origin service (trong trường hợp proxy tunnel có thể truyền response từ origin). Hai loại credential thuộc hai trust boundary khác nhau:
+HTTP `407 Proxy Authentication Required` asks the client to authenticate to the proxy. HTTP `401 Unauthorized` comes from the origin service (through the tunnel, or from a reverse proxy/origin). These two credentials belong to distinct trust boundaries:
 
-- Proxy credentials: xác thực người dùng/workload với proxy.
-- Origin credentials: HTTP Basic/Bearer hoặc credential khác cho SOAP service.
-- TLS client certificate: xác thực client ở TLS handshake khi dùng mTLS.
-- WS-Security: bảo vệ/xác thực SOAP message.
+- Proxy credentials: authenticate the user/workload to the proxy.
+- Origin credentials: HTTP Basic/Bearer or other credentials for the SOAP service.
+- TLS client certificate: authenticates the client during TLS handshake under mTLS.
+- WS-Security: protects/authenticates the SOAP message.
 
-Không gửi proxy password thành Authorization của origin hoặc log bất kỳ credential nào.
+Never send proxy passwords as origin `Authorization`, and never log any credentials.
 
-### 8.4. Proxy selection và bypass rules
+### 8.4. Proxy Selection and Bypass Rules
 
-Test cần xác nhận đúng proxy được chọn cho từng destination:
+Tests must verify the right proxy is selected per destination:
 
-- Host/port cần proxy.
-- Host nội bộ được bypass.
-- Bypass theo domain suffix hoặc exact host.
-- Proxy HTTP và HTTPS khác nhau (nếu policy có).
-- Proxy fallback/failover khi primary không khả dụng.
-- Biến môi trường/JVM proxy properties có ảnh hưởng ngoài dự kiến không.
+- Target host/port requiring a proxy.
+- Internal hosts bypassed.
+- Bypass by domain suffix or exact host.
+- Separate HTTP vs. HTTPS proxies (if policy defines both).
+- Proxy fallback/failover if primary is unavailable.
+- Unexpected impact of environment variables or JVM proxy properties.
 
-JDK `ProxySelector`, Apache HttpClient route planner và cấu hình sender riêng có behavior khác nhau. Hãy kiểm tra transport cụ thể, không giả định mọi sender đọc https_proxy hoặc JVM properties giống nhau.
+JDK `ProxySelector`, Apache HttpClient route planners, and custom sender configurations behave differently. Verify your specific transport rather than assuming every sender reads `https_proxy` or JVM properties identically.
 
-### 8.5. Local recording proxy
+### 8.5. Local Recording Proxy
 
-Local proxy test nên ghi lại metadata cần thiết:
+Local proxy tests should record essential metadata:
 
-- CONNECT authority (host:port).
-- Proxy-Authorization có/không, không ghi giá trị credential.
-- Proxy status và thời gian phản hồi.
-- Destination cuối có nhận request SOAP hay không.
-- Client có direct-connect bypass hay không.
+- `CONNECT` authority (`host:port`).
+- Whether `Proxy-Authorization` was sent (never log credential values).
+- Proxy status and response timing.
+- Whether the final destination received the SOAP request.
+- Whether the client bypassed directly.
 
-Proxy fixture không cần giải mã TLS. Có thể dùng một server TLS origin local phía sau proxy để test đường hầm thực tế.
+The proxy fixture does not need to decrypt TLS. You can run a local TLS origin server behind the proxy to test true tunneling.
 
-## 9. HTTP response, transport exception và SOAP Fault
+## 9. HTTP Responses, Transport Exceptions, and SOAP Faults
 
-Một SOAP operation có thể thất bại ở nhiều lớp. Client test cần phân biệt failure đến từ HTTP transport, SOAP protocol hay business contract.
+A SOAP operation can fail at multiple layers. Client tests must distinguish failures from HTTP transport, SOAP protocol, and business contract.
 
-### 9.1. Các nhóm lỗi
+### 9.1. Failure Categories
 
-| Tình huống | Tầng | Dấu hiệu thường gặp |
+| Scenario | Layer | Typical Indicator |
 |---|---|---|
-| DNS lookup fail | Naming/network | `UnknownHostException` hoặc resolver exception |
+| DNS lookup fails | Naming/network | `UnknownHostException` or resolver exception |
 | TCP refused/reset | Socket | `ConnectException`, `SocketException` |
-| Connect/read timeout | Socket | `SocketTimeoutException` hoặc transport-specific timeout |
-| TLS handshake fail | TLS | `SSLHandshakeException`, `SSLPeerUnverifiedException` |
+| Connect/read timeout | Socket | `SocketTimeoutException` or transport-specific timeout |
+| TLS handshake fails | TLS | `SSLHandshakeException`, `SSLPeerUnverifiedException` |
 | Proxy auth required | HTTP proxy | HTTP 407 |
 | HTTP unauthorized | Origin HTTP | HTTP 401 |
 | HTTP forbidden | Origin HTTP | HTTP 403 |
 | Unsupported media type | HTTP | HTTP 415 |
-| SOAP Fault | SOAP protocol/application | `SoapFaultClientException` hoặc fault resolver |
-| XML unmarshal fail | JAXB/XML | `UnmarshallingFailureException`/parser cause |
+| SOAP Fault | SOAP protocol/application | `SoapFaultClientException` or fault resolver |
+| XML unmarshal fails | JAXB/XML | `UnmarshallingFailureException`/parser cause |
 
-Tên exception cụ thể tùy sender và HTTP client. Test nên assert nhóm/cause và observable behavior cần thiết, không hard-code toàn bộ message text vốn thay đổi theo JDK/version.
+Exact exception names depend on the sender and HTTP client. Tests should assert on the error category/cause and required observable behavior rather than hard-coding full message strings that change across JDK/library versions.
 
-### 9.2. HTTP error không đồng nghĩa SOAP Fault
+### 9.2. HTTP Errors Do Not Automatically Equal SOAP Faults
 
-Server/proxy có thể trả HTTP 502/503/504 cùng HTML/plain text, không phải SOAP Envelope. Khi đó JAXB unmarshaller không nên được giả định luôn nhận SOAP payload. Ngược lại, provider có thể trả SOAP Fault theo binding/status được công bố.
+Servers or proxies can return HTTP 502/503/504 with HTML or plain text rather than a SOAP Envelope. Never assume the JAXB unmarshaller always receives a SOAP payload. Conversely, providers can return SOAP Faults per their published binding/status.
 
-Test cần có:
+Tests must include:
 
-- HTTP 200 + SOAP response hợp lệ.
-- HTTP status có SOAP Fault hợp lệ theo SOAP binding.
-- HTTP 401/403/407/429/502/503/504 với body không phải SOAP.
-- HTTP 200 nhưng XML malformed hoặc payload QName sai.
-- HTTP 200 + SOAP Fault nếu contract/client stack cho phép/đang xử lý dạng response đó.
+- HTTP 200 + valid SOAP response.
+- HTTP status carrying a valid SOAP Fault per SOAP binding.
+- HTTP 401/403/407/429/502/503/504 with non-SOAP bodies.
+- HTTP 200 with malformed XML or wrong payload QName.
+- HTTP 200 + SOAP Fault if permitted/handled by the contract or client stack.
 
-### 9.3. Phản hồi lỗi từ proxy và origin
+### 9.3. Error Responses from Proxies vs. Origins
 
-HTTP 502/504 từ proxy có thể trông giống gateway error từ API gateway/origin. Log an toàn cần cho biết destination, proxy route và response metadata để phân loại, nhưng không log Authorization headers hoặc SOAP body chứa dữ liệu nhạy cảm.
+HTTP 502/504 from a proxy can look like a gateway error from an API gateway or origin. Safe logs should record destination, proxy route, and response metadata for classification, while never logging `Authorization` headers or SOAP bodies containing sensitive data.
 
-### 9.4. Test status và content type độc lập
+### 9.4. Testing Status and Content-Type Independently
 
-`WebServiceTemplate` chủ yếu trả kết quả SOAP hoặc ném exception qua sender/fault resolver; nếu cần assert chính xác raw HTTP status/header, đặt test ở lớp HTTP integration với transport server/proxy có thể quan sát request/response.
+`WebServiceTemplate` primarily returns SOAP results or throws exceptions via the sender/fault resolver; when you need to assert exact raw HTTP statuses or headers, test at the HTTP integration layer with a transport server/proxy that observes requests and responses.
 
-Không thay SOAP endpoint response bằng mock response ở tầng template rồi kết luận Content-Type hoặc HTTP status được xử lý đúng.
+Never replace a SOAP endpoint response with a template-level mock response and conclude `Content-Type` or HTTP status handling works.
 
-### 9.5. Content-Type và SOAP version
+### 9.5. Content-Type and SOAP Version
 
-Thông thường SOAP 1.1 HTTP binding dùng `text/xml`, SOAP 1.2 dùng `application/soap+xml`; SOAPAction/action parameter cũng phụ thuộc binding. Test cần kiểm tra request thật đi ra transport và response thật đi vào client:
+Typically SOAP 1.1 HTTP binding uses `text/xml`, and SOAP 1.2 uses `application/soap+xml`; `SOAPAction` or the `action` parameter also depends on binding. Tests must check real outbound requests and real inbound responses:
 
-- HTTP method POST đúng endpoint.
-- Content-Type phù hợp SOAP version.
-- Charset có thể decode XML contract.
-- SOAPAction hoặc action parameter đúng theo WSDL.
-- Response content type được client chấp nhận.
-- HTTP status/fault mapping đúng transport implementation.
+- HTTP `POST` method to the right endpoint.
+- `Content-Type` matching the SOAP version.
+- Charset able to decode the contract XML.
+- `SOAPAction` or `action` parameter matching the WSDL.
+- Response `Content-Type` accepted by the client.
+- HTTP status/fault mapping matching the transport implementation.
 
-Một XML body hợp lệ với SOAP 1.2 có thể vẫn bị peer reject nếu client gửi SOAP 1.1 Content-Type/action.
+A valid SOAP 1.2 XML body can still be rejected by a peer if the client sends SOAP 1.1 `Content-Type`/action.
 
-## 10. Retry, timeout và idempotency
+## 10. Retries, Timeouts, and Idempotency
 
-Timeout là tình huống **kết quả nghiệp vụ có thể chưa biết**. Client đã gửi toàn bộ request; provider có thể đã xử lý và commit, nhưng response không về trước deadline. Retry khi đó có thể thực hiện operation lần thứ hai.
+A timeout is a scenario where **the business outcome may be unknown**. The client sent the full request; the provider may have processed and committed it, yet the response did not return before the deadline. Retrying then can execute the operation a second time.
 
-### 10.1. Ba trạng thái sau timeout
+### 10.1. Three States After a Timeout
 
-1. Request chưa tới provider: retry có thể là lần thực hiện đầu tiên.
-2. Provider nhận nhưng chưa commit: retry phụ thuộc transaction/operation semantics.
-3. Provider đã commit nhưng response thất lạc: retry không có idempotency có thể tạo side effect trùng.
+1. Request never reached the provider: retry may be the first execution.
+2. Provider received it but hasn't committed: retry depends on transaction/operation semantics.
+3. Provider committed, yet response was lost: retrying without idempotency creates duplicate side effects.
 
-Client thường không thể suy ra trạng thái nghiệp vụ chỉ từ `SocketTimeoutException`.
+Clients usually cannot deduce business state from `SocketTimeoutException` alone.
 
-### 10.2. Chỉ retry lỗi được phép
+### 10.2. Only Retry Permitted Failures
 
-Một policy có thể cân nhắc retry có giới hạn đối với:
+A policy may consider bounded retries for:
 
-- Một số lỗi connection trước khi request được gửi.
-- Read timeout khi operation idempotent và có deduplication.
-- HTTP 429/503/504 theo hợp đồng retry và `Retry-After`.
-- Proxy tạm thời unavailable nếu lỗi được xác định retryable.
+- Certain connection failures prior to sending the request.
+- Read timeouts when the operation is idempotent and deduplicated.
+- HTTP 429/503/504 per retry contract and `Retry-After`.
+- Transient proxy unavailability if classified as retryable.
 
-Không tự động retry:
+Never auto-retry:
 
-- SOAP Fault nghiệp vụ như validation/not found/conflict.
-- HTTP 400/401/403/404 trừ khi có cơ chế refresh credential được thiết kế riêng.
-- TLS trust/hostname/certificate failure.
-- XML parse/schema/unmarshal failure.
-- Các operation tạo side effect không có idempotency guarantee.
+- Business SOAP Faults such as validation, not found, or conflict.
+- HTTP 400/401/403/404 unless a dedicated credential-refresh mechanism exists.
+- TLS trust/hostname/certificate failures.
+- XML parse/schema/unmarshal failures.
+- Side-effecting operations lacking an idempotency guarantee.
 
-### 10.3. Exponential backoff và jitter
+### 10.3. Exponential Backoff and Jitter
 
-Ví dụ lịch retry:
+Example retry schedule:
 
 ```text
 Attempt 1: immediate
@@ -585,53 +585,53 @@ Attempt 3: larger exponential delay + random jitter
 Stop: max attempts or overall deadline
 ```
 
-Backoff giảm tải khi partner đang quá tải; jitter tránh nhiều client retry đồng thời tạo thundering herd. Giới hạn số attempt, tổng deadline và concurrency; không đặt retry vô hạn.
+Backoff eases load when a partner is overloaded; jitter prevents synchronized client retries from creating a thundering herd. Bound attempt counts, total deadlines, and concurrency; never configure infinite retries.
 
-### 10.4. Idempotency key trong SOAP request
+### 10.4. Idempotency Keys in SOAP Requests
 
-Nếu business operation tạo đơn, có thể đưa `clientRequestId`/idempotency key vào contract. Provider cần:
+When business operations create records, include `clientRequestId`/an idempotency key in the contract. The provider must:
 
-- Scope uniqueness được định nghĩa (partner/tenant/operation).
-- Lưu key và kết quả đủ lâu để phủ retry window.
-- Cùng key/cùng payload trả lại kết quả tương ứng, không thực thi side effect lần nữa.
-- Cùng key/khác payload bị từ chối theo policy.
-- Có cách tra cứu/reconcile khi client không biết request đã commit hay chưa.
+- Enforce a well-defined uniqueness scope (partner/tenant/operation).
+- Retain keys and outcomes long enough to cover the retry window.
+- Return the stored outcome for the same key/same payload without re-running side effects.
+- Reject the same key with a different payload per policy.
+- Provide status lookup/reconciliation when clients don't know if a request committed.
 
-Một custom SOAP header có thể dùng để truyền correlation/idempotency metadata nếu contract quy định. Header chỉ hữu ích khi provider thực sự enforce semantics; chỉ thêm XML field không tự tạo idempotency.
+A custom SOAP header can carry correlation/idempotency metadata if defined by contract. Headers only help if the provider actually enforces the semantics; adding an XML field alone does not create idempotency.
 
-### 10.5. Test timeout sau commit
+### 10.5. Testing Timeouts After Commit
 
-Đây là test quan trọng nhất để chứng minh retry an toàn:
+This is the single most important test proving safe retries:
 
-1. Server nhận request với idempotency key K.
-2. Server ghi side effect một lần.
-3. Server giữ response cho tới khi client timeout hoặc chủ động đóng connection.
-4. Client retry cùng key K.
-5. Server trả lại kết quả đã lưu, không tạo side effect thứ hai.
-6. Assert số order/database mutation chỉ bằng một.
+1. Server receives request with idempotency key `K`.
+2. Server records the side effect once.
+3. Server holds the response until the client times out or deliberately closes the connection.
+4. Client retries with the same key `K`.
+5. Server returns the stored outcome without creating a second side effect.
+6. Assert the order/database mutation count equals exactly one.
 
-Không chỉ assert client cuối cùng nhận response; phải assert business state và count side effects.
+Do not assert only that the client eventually got a response; assert business state and side-effect counts.
 
-### 10.6. Không retry bằng key mới sau timeout
+### 10.6. Never Retry with a New Key After a Timeout
 
-Nếu client tạo idempotency key mới cho mỗi attempt, provider sẽ coi retry là operation mới. Key phải được tạo một lần cho logical operation và giữ nguyên qua toàn bộ attempts.
+If the client generates a fresh idempotency key on every attempt, the provider treats retries as new operations. Generate the key once per logical operation and keep it identical across all attempts.
 
-### 10.7. Retry budget và circuit breaker
+### 10.7. Retry Budgets and Circuit Breakers
 
-Với nhiều client instances, tổng retry có thể làm hệ thống partner quá tải. Có thể kết hợp:
+With many client instances, aggregate retries can overwhelm partner systems. Combine:
 
-- Retry budget để giới hạn số request retry theo thời gian.
-- Circuit breaker để tạm ngừng calls khi failure rate vượt ngưỡng.
-- Concurrency limit/bulkhead để giới hạn requests đang chờ.
-- Deadline propagation để không gửi request khi caller đã hết thời gian.
+- Retry budgets limiting retry volume over time.
+- Circuit breakers pausing calls when failure rates cross thresholds.
+- Concurrency limits/bulkheads capping in-flight requests.
+- Deadline propagation preventing requests when callers have already timed out.
 
-Test circuit breaker cần xác minh open/half-open/closed transitions, không chỉ assert một call thất bại.
+Circuit breaker tests must verify open/half-open/closed transitions, not merely assert a single call failed.
 
-## 11. Ví dụ integration test cho response timeout
+## 11. Example Integration Test for Response Timeouts
 
-Một local server có thể nhận request rồi cố ý chờ quá read timeout. Điều quan trọng là xác nhận server đã nhận request trước khi client timeout.
+A local server can accept a request and intentionally stall past the read timeout. Crucially, verify the server actually received the request before the client timed out.
 
-### 11.1. Delayed HTTP fixture bằng JDK HttpServer
+### 11.1. Delayed HTTP Fixture Using JDK HttpServer
 
 ```java
 AtomicInteger requestCount = new AtomicInteger();
@@ -658,7 +658,7 @@ server.createContext("/soap/orders", exchange -> {
 server.start();
 ```
 
-Test có thể gọi client đã cấu hình read timeout ngắn hơn 1.500 ms:
+The test invokes a client configured with a read timeout shorter than 1,500 ms:
 
 ```java
 try {
@@ -672,59 +672,59 @@ try {
 }
 ```
 
-Đây là skeleton minh họa; exception cuối cùng có thể là transport-specific subclass/wrapper. Nên assert root cause/phase, không khóa bài test vào một exception message. Dùng executor có lifecycle rõ, đảm bảo server được stop trong `@AfterEach` hoặc try/finally và không để thread tồn tại sau test.
+This is an illustrative skeleton; the final exception may be a transport-specific subclass or wrapper. Assert on root cause/phase rather than locking tests to an exception message string. Use managed lifecycles, stop servers in `@AfterEach` or `try/finally`, and leave no stray threads after tests.
 
-### 11.2. Phân biệt read timeout với connect timeout
+### 11.2. Distinguishing Read Timeouts from Connect Timeouts
 
-Trong delayed server trên, latch `requestReceived` xác nhận HTTP request đã tới server, nên lỗi phát sinh sau connect. Với connect timeout test:
+In the delayed server above, the `requestReceived` latch confirms the HTTP request reached the server, so the failure happened after connecting. For connect timeout tests:
 
-- Dùng local fixture đóng port hoặc firewall/network namespace kiểm soát.
-- Với refused connection, expected thường là connection refused nhanh, không phải timeout.
-- Để kiểm tra timeout thật, cần route/fixture drop packet hoặc TCP server accept rất chậm theo cách có thể tái lập.
-- Không dùng một địa chỉ Internet ngẫu nhiên làm endpoint timeout test.
+- Use a local fixture closing the port or a controlled firewall/network namespace.
+- Against a refused connection, expect fast connection refused rather than a timeout.
+- To test true connect timeouts, use a route/fixture that drops packets or accepts TCP connections very slowly in a reproducible way.
+- Never use a random public Internet IP as a timeout test endpoint.
 
-### 11.3. Kiểm tra overall deadline khi retry
+### 11.3. Verifying Overall Deadlines During Retries
 
-Fake clock/timer cho unit test retry policy giúp kiểm tra phép tính backoff. Transport integration test nên dùng timeout ngắn có biên độ đủ rộng, đo elapsed time và xác nhận:
+A fake clock/timer in retry policy unit tests verifies backoff math. Transport integration tests should use short timeouts with sufficient margin, measure elapsed time, and confirm:
 
-- Tổng thời gian không vượt deadline cộng tolerance hợp lý.
-- Không bắt đầu attempt tiếp theo nếu deadline đã hết.
-- Mỗi attempt dùng cùng logical request ID/idempotency key.
-- Cancellation dừng retry và giải phóng connection.
+- Total elapsed time does not exceed deadline plus reasonable tolerance.
+- No further attempt starts once the deadline expires.
+- Every attempt reuses the same logical request ID/idempotency key.
+- Cancellation halts retries and releases connections.
 
-Không dùng sleep dài trong suite. Delayed fixture nên được điều khiển bằng latch/barrier và delay vừa đủ cho timeout cần kiểm tra.
+Avoid long sleeps in test suites. Control delayed fixtures with latches/barriers and delays just long enough to trigger the timeout under test.
 
-## 12. Ma trận transport integration test
+## 12. Transport Integration Test Matrix
 
-Một ma trận gọn có thể bao phủ những rủi ro quan trọng nhất:
+A concise matrix covering the highest-impact risks:
 
-| Nhóm | Positive case | Negative case | Bằng chứng |
+| Category | Positive Case | Negative Case | Evidence |
 |---|---|---|---|
-| DNS | Hostname test resolve đúng | Unknown host | Request tới đúng server hoặc resolver fail |
-| TCP | Server nhận connection | Refused/reset/drop | Connect behavior/exception |
-| Connect timeout | Connect trước deadline | Route không hoàn thành trước deadline | Elapsed time bounded |
-| Read timeout | Response nhanh | Server nhận request nhưng delay | Request count + timeout |
-| Pool | Pool có slot | Pool bị giữ hết connection | Pending/acquire timeout |
-| TLS trust | CA test được trust | CA lạ/chain thiếu | Handshake result |
-| Hostname | SAN khớp | SAN mismatch | Hostname verification result |
-| SNI | Virtual host đúng | SNI sai/absent | Server chọn certificate |
-| mTLS | Client cert hợp lệ | Missing/expired/untrusted cert | Server handshake identity |
-| Rotation | Cert cũ/mới trong overlap | Trust cũ đã hết hạn | Kết quả theo giai đoạn |
-| Proxy | CONNECT thành công | 403/407/refused | Proxy log + origin request count |
-| Bypass | Direct route đúng | Bypass rule sai | Proxy không/được sử dụng như mong đợi |
-| HTTP | 200 SOAP hợp lệ | 401/403/429/502/503/504 | Status/header/error mapping |
-| Retry | Tạm lỗi rồi thành công | Hết attempts/deadline | Attempt count/backoff |
-| Idempotency | Cùng key sau timeout | Same key/different payload | Side effect chỉ một lần hoặc reject |
+| DNS | Test hostname resolves properly | Unknown host | Request reaches right server or resolver fails |
+| TCP | Server accepts connection | Refused/reset/drop | Connect behavior/exception |
+| Connect timeout | Connects before deadline | Route stalls past deadline | Bounded elapsed time |
+| Read timeout | Fast response | Server receives request then delays | Request count + timeout |
+| Pool | Slot available | Pool connections held busy | Pending/acquire timeout |
+| TLS trust | Test CA trusted | Unknown CA/incomplete chain | Handshake result |
+| Hostname | SAN matches | SAN mismatch | Hostname verification result |
+| SNI | Right virtual host | Wrong/absent SNI | Server selects certificate |
+| mTLS | Valid client cert | Missing/expired/untrusted cert | Server handshake identity |
+| Rotation | Old/new certs during overlap | Expired old trust | Per-phase outcomes |
+| Proxy | `CONNECT` succeeds | 403/407/refused | Proxy log + origin request count |
+| Bypass | Direct route works | Misconfigured bypass rule | Proxy skipped/used as expected |
+| HTTP | 200 valid SOAP | 401/403/429/502/503/504 | Status/header/error mapping |
+| Retry | Transient failure then success | Exhausts attempts/deadline | Attempt count/backoff |
+| Idempotency | Same key after timeout | Same key/different payload | Single side effect or rejection |
 
-Không nhất thiết chạy toàn bộ ma trận trên mỗi pull request. Chia test:
+You do not need to run the full matrix on every pull request. Split suites:
 
-- **PR suite:** deterministic local HTTP/TLS, XPath/contract, timeout ngắn, proxy giả lập đơn giản.
-- **Nightly suite:** pool saturation, mTLS rotation, proxy authentication/failover, retry/circuit breaker concurrency.
-- **Staging suite:** partner sandbox, corporate proxy route, production-like CA chain và network policy.
+- **PR suite:** deterministic local HTTP/TLS, XPath/contract, short timeouts, simple local proxy.
+- **Nightly suite:** pool saturation, mTLS rotation, proxy auth/failover, retry/circuit breaker concurrency.
+- **Staging suite:** partner sandbox, corporate proxy route, production-like CA chains and network policies.
 
-## 13. Tổ chức test TLS/proxy fixtures
+## 13. Organizing TLS/Proxy Test Fixtures
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 src/test/
@@ -746,170 +746,170 @@ src/test/
       untrusted-root.p12
 ```
 
-Các file `.p12` là test fixtures được tạo riêng, chỉ chứa test key/certificate, không chứa credential production. Không commit private key production hoặc password thật. Nếu pipeline có thể sinh key pair khi test setup, ưu tiên ephemeral material theo run và cleanup.
+These `.p12` files are dedicated test fixtures containing only test keys/certificates, never production credentials. Never commit production private keys or real passwords. If CI pipelines can generate key pairs during test setup, prefer ephemeral per-run material with cleanup.
 
-### 13.1. Quản lý certificate fixture
+### 13.1. Managing Certificate Fixtures
 
-- Dùng SAN rõ cho hostname trong test.
-- Ghi nhận ngày hết hạn và algorithm/key size của fixture.
-- Test expired cert cần fixture có validity đã qua một cách deterministic; không phụ thuộc chờ thời gian thực.
-- Không đặt test certificate vào truststore default của JVM.
-- Mỗi test chỉ trust CA cần thiết để tránh vô tình trust-all.
-- Tự động kiểm tra fixture sắp hết hạn để tránh suite đột nhiên fail theo lịch.
+- Use explicit SANs for test hostnames.
+- Track fixture expiration dates and algorithms/key sizes.
+- Expired-cert tests need fixtures whose validity deterministically lies in the past; never depend on waiting for wall-clock expiry.
+- Never install test certificates into the JVM default truststore.
+- Each test should trust only the required CAs to avoid accidental trust-all behavior.
+- Automatically check for expiring fixtures so suites do not suddenly fail on a future date.
 
-### 13.2. Fixture proxy phải xác định
+### 13.2. Proxy Fixtures Must Be Deterministic
 
-Local proxy nên điều khiển được:
+Local proxies should be controllable for:
 
-- Status của CONNECT.
-- Delay trước response proxy.
-- Auth challenge 407.
-- Allowed/denied target host.
+- `CONNECT` status codes.
+- Delays before proxy responses.
+- `407` auth challenges.
+- Allowed/denied target hosts.
 - Connection close/reset.
-- Recording request count và CONNECT authority.
+- Recording request counts and `CONNECT` authorities.
 
-Reset trạng thái fixture giữa test để một test không làm ảnh hưởng test kế tiếp.
+Reset fixture state between tests so one test cannot affect the next.
 
-## 14. Chẩn đoán timeout, TLS và proxy
+## 14. Diagnosing Timeouts, TLS, and Proxies
 
-| Triệu chứng | Khả năng | Kiểm tra tiếp |
+| Symptom | Likely Cause | Next Check |
 |---|---|---|
-| UnknownHostException | DNS/search domain/resolver | Hostname, DNS config, split-horizon |
-| ConnectException: refused | Port không listen hoặc firewall REJECT | Destination/port, proxy endpoint |
-| Connect timeout | SYN/route bị drop | Network ACL, route, proxy reachability |
-| Read timeout sau khi server nhận request | Xử lý chậm hoặc response bị drop | Server trace, downstream latency, commit status |
-| Pool timeout | Connection pool hết slot/leak | Leased/available/pending, connection release |
-| PKIX path building failed | CA/intermediate không trust | Certificate chain và truststore thực tế |
-| No subject alternative DNS name | SAN không match host | URL hostname, certificate SAN |
-| SSLHandshakeException | Protocol/cipher/cert/client auth | TLS debug an toàn, peer alert |
-| Server báo no client certificate | mTLS key manager/alias | Keystore, key entry, key password |
-| TLS fail chỉ qua proxy | CONNECT route/TLS interception | Proxy CA, CONNECT status, SNI |
+| `UnknownHostException` | DNS/search domain/resolver | Hostname, DNS config, split-horizon |
+| `ConnectException: refused` | Port not listening or firewall `REJECT` | Destination/port, proxy endpoint |
+| Connect timeout | `SYN`/route dropped | Network ACLs, routes, proxy reachability |
+| Read timeout after server receives request | Slow processing or dropped response | Server traces, downstream latency, commit status |
+| Pool timeout | Connection pool exhausted/leaked | Leased/available/pending metrics, connection release |
+| PKIX path building failed | Untrusted CA/intermediate | Actual certificate chain and truststore |
+| No subject alternative DNS name | SAN mismatching host | URL hostname, certificate SAN |
+| `SSLHandshakeException` | Protocol/cipher/cert/client auth | Safe TLS debug, peer alert |
+| Server reports no client certificate | mTLS key manager/alias | Keystore, key entry, key password |
+| TLS fails only via proxy | `CONNECT` route/TLS interception | Proxy CA, `CONNECT` status, SNI |
 | HTTP 407 | Proxy authentication | Proxy credentials/scheme/policy |
-| HTTP 401 | Origin authentication | Authorization của SOAP service |
-| HTTP 502/504 | Proxy/gateway/upstream error | Response headers, proxy route, correlation |
-| SOAP Fault thay vì HTTP exception | Peer đã parse SOAP và trả protocol fault | Fault QName/detail và HTTP binding |
-| Request chạy hai lần sau timeout | Retry không idempotent | Key stability, provider deduplication, commit timing |
-| Lỗi chỉ ở CI | Clock, CA fixture, proxy env, parallel tests | Clock, system properties, port collisions, cleanup |
+| HTTP 401 | Origin authentication | SOAP service authorization |
+| HTTP 502/504 | Proxy/gateway/upstream failure | Response headers, proxy route, correlation |
+| SOAP Fault instead of HTTP exception | Peer parsed SOAP and returned protocol fault | Fault QName/detail and HTTP binding |
+| Request runs twice after timeout | Non-idempotent retry | Key stability, provider deduplication, commit timing |
+| Failure only in CI | Clock, CA fixtures, proxy env, parallel tests | Clock, system properties, port collisions, cleanup |
 
-### 14.1. Thu thập evidence mà không lộ secrets
+### 14.1. Gathering Evidence Without Leaking Secrets
 
-Nên ghi:
+Log:
 
-- Hostname/destination port và proxy route (không ghi proxy password).
-- Phase thất bại, elapsed time và timeout setting.
-- Exception class/cause chain đã loại bỏ thông tin nhạy cảm.
-- TLS protocol/cipher và certificate fingerprint/issuer theo policy.
-- HTTP status, response Content-Type và correlation ID.
-- Attempt number và idempotency key đã hash/mask nếu có dữ liệu nhạy cảm.
+- Hostname/destination port and proxy route (never log proxy passwords).
+- Failed phase, elapsed time, and timeout settings.
+- Sanitized exception class/cause chain.
+- TLS protocol/cipher and certificate fingerprint/issuer per policy.
+- HTTP status, response `Content-Type`, and correlation ID.
+- Attempt number and hashed/masked idempotency key if sensitive.
 
-Không ghi:
+Never log:
 
-- Private key, keystore password hoặc truststore password.
-- Authorization/Proxy-Authorization raw value.
-- Full SOAP body chứa PII, token hoặc thông tin thanh toán.
-- Session key hoặc TLS secrets.
+- Private keys, keystore passwords, or truststore passwords.
+- Raw `Authorization`/`Proxy-Authorization` values.
+- Full SOAP bodies containing PII, tokens, or payment info.
+- Session keys or TLS secrets.
 
-### 14.2. TLS debug chỉ dùng có kiểm soát
+### 14.2. Controlled Use of TLS Debug Logging
 
-JVM TLS debug có thể cung cấp thông tin handshake hữu ích nhưng log rất lớn và có thể chứa metadata nhạy cảm. Bật trong một test/process cô lập, thu thập ngắn hạn và bảo vệ artifact. Không bật toàn cục ở production chỉ để chẩn đoán một request.
+JVM TLS debug logging reveals helpful handshake details, yet produces huge logs containing potentially sensitive metadata. Enable it only inside an isolated test/process, collect briefly, and protect the artifact. Never enable it globally in production just to diagnose one request.
 
-## 15. Checklist release cho SOAP client transport
+## 15. Release Checklist for SOAP Client Transport
 
-### Timeout và retry
+### Timeouts and Retries
 
-- [ ] Connect/read/pool timeout được cấu hình theo SLA.
-- [ ] Overall deadline bao gồm mọi attempts và backoff.
-- [ ] Read timeout được test sau khi request thực sự tới server.
-- [ ] Retry giới hạn attempt, backoff/jitter và retryable conditions.
-- [ ] Side-effect operation có idempotency/reconciliation strategy.
-- [ ] Cancellation giải phóng connection và dừng retry.
+- [ ] Connect/read/pool timeouts configured per SLA.
+- [ ] Overall deadline covers all attempts and backoff.
+- [ ] Read timeout tested after requests truly reach the server.
+- [ ] Retries bound attempts, backoff/jitter, and retryable conditions.
+- [ ] Side-effecting operations have idempotency/reconciliation strategies.
+- [ ] Cancellation releases connections and halts retries.
 
-### TLS và mTLS
+### TLS and mTLS
 
-- [ ] Truststore chứa CA/chain đúng policy.
-- [ ] Hostname/SAN verification vẫn bật.
-- [ ] SNI được test nếu server dùng virtual hosts.
-- [ ] mTLS dùng đúng client cert/alias/key usage.
-- [ ] Positive/negative handshake cases có fixture độc lập.
-- [ ] Certificate rotation có overlap/cutoff/rollback plan.
-- [ ] Không có trust-all/hostname verifier tắt trong configuration.
+- [ ] Truststore holds policy-compliant CAs/chains.
+- [ ] Hostname/SAN verification remains enabled.
+- [ ] SNI tested if servers use virtual hosts.
+- [ ] mTLS uses the right client cert/alias/key usage.
+- [ ] Positive/negative handshake cases have independent fixtures.
+- [ ] Certificate rotation has an overlap/cutoff/rollback plan.
+- [ ] No trust-all or disabled hostname verifiers exist in configuration.
 
-### Proxy và HTTP
+### Proxy and HTTP
 
-- [ ] Proxy route và bypass rules đã được xác minh.
-- [ ] CONNECT status và proxy authentication đã được test.
-- [ ] Proxy credentials tách biệt origin credentials.
-- [ ] HTTP 401/403/407/429/502/503/504 được xử lý đúng.
-- [ ] SOAP Content-Type/action đúng SOAP binding.
-- [ ] Logs không chứa credential hoặc SOAP payload nhạy cảm.
+- [ ] Proxy routes and bypass rules are verified.
+- [ ] `CONNECT` status and proxy authentication are tested.
+- [ ] Proxy credentials are isolated from origin credentials.
+- [ ] HTTP 401/403/407/429/502/503/504 are handled properly.
+- [ ] SOAP `Content-Type`/action match the SOAP binding.
+- [ ] Logs contain no credentials or sensitive SOAP payloads.
 
-### CI và vận hành
+### CI and Operations
 
-- [ ] Local TLS/proxy fixtures không cần Internet hoặc hệ thống production.
-- [ ] Test cleanup server/socket/thread/certificate temp files.
-- [ ] Test song song không tranh port hoặc dùng chung mutable SSL properties.
-- [ ] Test clock/expiry deterministic.
-- [ ] Nightly/staging suite bao phủ network policy thực tế.
-- [ ] Metrics phân biệt DNS/connect/TLS/proxy/read/fault/retry phases.
+- [ ] Local TLS/proxy fixtures need no Internet or production systems.
+- [ ] Tests clean up servers, sockets, threads, and temporary cert files.
+- [ ] Parallel tests never collide on ports or share mutable SSL properties.
+- [ ] Test clocks/expirations are deterministic.
+- [ ] Nightly/staging suites cover real network policies.
+- [ ] Metrics distinguish DNS/connect/TLS/proxy/read/fault/retry phases.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài tập 1 — Read timeout
+### Exercise 1 — Read Timeout
 
-Dựng local HTTP server nhận SOAP request, ghi request count rồi delay response dài hơn read timeout. Xác nhận client fail, server đã nhận đúng một request và test không nhầm với connect timeout.
+Start a local HTTP server accepting SOAP requests, increment request count, and delay the response past read timeout. Confirm the client fails, the server received exactly one request, and the test does not confuse it with a connect timeout.
 
-### Bài tập 2 — Connect timeout và refused connection
+### Exercise 2 — Connect Timeout and Refused Connection
 
-Tạo một server dừng lắng nghe để nhận connection refused. So sánh với một fixture network drop có thể tái lập. Ghi lại exception và elapsed time; giải thích vì sao hai tình huống khác nhau.
+Stop a server from listening to observe connection refused. Compare with a reproducible network-drop fixture. Record exceptions and elapsed times; explain why the two scenarios differ.
 
-### Bài tập 3 — Pool acquisition timeout
+### Exercise 3 — Pool Acquisition Timeout
 
-Tạo pool tối đa một connection và giữ connection đầu tiên chưa release. Gọi request thứ hai, kiểm tra acquisition timeout và xác nhận metric pending/leased đúng.
+Create a pool with max 1 connection and hold the first connection unreleased. Dispatch a second request, verify acquisition timeout, and check pending/leased metrics.
 
-### Bài tập 4 — Trust chain
+### Exercise 4 — Trust Chain
 
-Dựng HTTPS local với certificate do test CA ký. Chạy hai lần: client trust CA và client không trust CA. Chứng minh chỉ cấu hình đầu thành công.
+Start local HTTPS with a certificate signed by a test CA. Run twice: client trusts CA vs. client does not trust CA. Prove only the first succeeds.
 
-### Bài tập 5 — Hostname/SAN
+### Exercise 5 — Hostname/SAN
 
-Dùng CA đã trust nhưng certificate SAN cho hostname khác. Gọi bằng hostname không khớp và xác nhận hostname verification fail. Không dùng `NoopHostnameVerifier`.
+Use a trusted CA but a certificate SAN for a different hostname. Call with a mismatched hostname and verify hostname verification fails. Never use `NoopHostnameVerifier`.
 
-### Bài tập 6 — mTLS
+### Exercise 6 — mTLS
 
-Dựng server yêu cầu client certificate. Test cert hợp lệ, thiếu cert và cert từ CA không trust. Đếm request HTTP ở server để phân biệt handshake failure với HTTP authorization failure.
+Start a server requiring client certificates. Test valid cert, missing cert, and cert from an untrusted CA. Count HTTP requests on the server to separate handshake failures from HTTP authorization failures.
 
-### Bài tập 7 — SNI và rotation
+### Exercise 7 — SNI and Rotation
 
-Dựng hai virtual hosts có certificate khác nhau. Kiểm tra client gửi SNI đúng; mô phỏng giai đoạn trust cả cert cũ/mới rồi chuyển client sang cert mới.
+Set up two virtual hosts with distinct certificates. Verify the client sends the right SNI; simulate an overlap phase trusting both old and new certs, then switch the client to the new cert.
 
-### Bài tập 8 — Proxy CONNECT
+### Exercise 8 — Proxy CONNECT
 
-Dựng proxy local ghi lại CONNECT authority. Test thành công, bị trả 403, bị trả 407 và proxy connection refused. Đảm bảo không log credential.
+Run a local proxy recording `CONNECT` authorities. Test success, 403, 407, and proxy connection refused. Ensure credentials are never logged.
 
-### Bài tập 9 — Proxy bypass
+### Exercise 9 — Proxy Bypass
 
-Cấu hình host A phải đi qua proxy và host B bypass. Kiểm tra proxy recording count và origin server request count để xác định route thực tế.
+Configure host A to go through the proxy and host B to bypass. Check proxy recording counts and origin server request counts to prove actual routing.
 
-### Bài tập 10 — HTTP error và SOAP Fault
+### Exercise 10 — HTTP Errors and SOAP Faults
 
-Tạo endpoint trả HTTP 503 với body plain text, HTTP 401, và SOAP Fault có typed detail. Xác minh client phân loại đúng transport exception và `SoapFaultClientException`.
+Create an endpoint returning HTTP 503 with plain-text body, HTTP 401, and a SOAP Fault with typed detail. Verify the client properly distinguishes transport exceptions from `SoapFaultClientException`.
 
-### Bài tập 11 — Retry với idempotency
+### Exercise 11 — Retries with Idempotency
 
-Provider lưu order theo idempotency key, nhưng cố ý delay response sau commit để client timeout. Cho client retry cùng key; xác minh có một order và response lần sau trả kết quả đã lưu.
+Have the provider persist orders by idempotency key while intentionally delaying the first response past client timeout. Have the client retry with the same key; verify one order exists and the retry returns the stored outcome.
 
-### Bài tập 12 — Overall deadline
+### Exercise 12 — Overall Deadline
 
-Thiết lập hai attempts và backoff. Kiểm tra không attempt mới khi deadline hết, tổng elapsed time nằm trong tolerance và retry key không đổi.
+Configure two attempts and backoff. Verify no new attempt starts once the deadline expires, total elapsed time stays within tolerance, and the retry key remains unchanged.
 
-### Bài tập 13 — CI transport suite
+### Exercise 13 — CI Transport Suite
 
-Tổ chức PR/nightly/staging test groups. Chạy parallel test và chứng minh không có port collision, certificate fixture race hoặc leaked executor. Ghi lại phase timings mà không log SOAP secrets.
+Organize PR/nightly/staging test groups. Run tests in parallel and confirm zero port collisions, certificate fixture races, or leaked executors. Record phase timings without logging SOAP secrets.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Timeout, TLS và proxy là thuộc tính của đường truyền, vì vậy cần kiểm thử bằng transport có socket và handshake thực.** Mock SOAP payload vẫn cần cho unit/contract tests, nhưng không chứng minh DNS, TCP, certificate, hostname verification, mTLS, proxy CONNECT hay connection pool hoạt động đúng.
+**Timeouts, TLS, and proxies are properties of the transport path, so they must be tested with real sockets and handshakes.** Mock SOAP payloads remain essential for unit/contract tests, yet cannot prove DNS, TCP, certificates, hostname verification, mTLS, proxy `CONNECT`, or connection pools work properly.
 
-Một client ổn định phân biệt connect, read, pool và overall deadline; xác minh trust chain, SAN, SNI và client certificate; kiểm tra proxy route/bypass/authentication; phân loại HTTP error, SOAP Fault và XML failure. Timeout sau khi gửi request tạo ra trạng thái nghiệp vụ không chắc chắn, nên retry phải có giới hạn, deadline, backoff/jitter và idempotency key ổn định.
+A resilient client distinguishes connect, read, pool, and overall deadlines; verifies trust chains, SANs, SNI, and client certificates; tests proxy routing, bypasses, and authentication; and classifies HTTP errors, SOAP Faults, and XML failures. Post-send timeouts create uncertain business states, so retries must enforce bounded attempts, deadlines, backoff/jitter, and stable idempotency keys.
 
-Trong Spring-WS, cấu hình timeout/TLS/proxy phụ thuộc `WebServiceMessageSender` và HTTP client cụ thể. Khóa phiên bản transport, dựng local HTTPS/proxy fixtures, dùng certificate test riêng, chạy positive/negative cases và xác minh side effects. Khi release, phải có metrics phân biệt phase, không log secrets và có kế hoạch certificate rotation. Cách tiếp cận đó giúp SOAP client được kiểm chứng ở cả tầng message lẫn transport, gần với điều kiện tích hợp doanh nghiệp thực tế.
+In Spring-WS, timeout/TLS/proxy settings depend on the specific `WebServiceMessageSender` and HTTP client. Pin transport versions, build local HTTPS/proxy fixtures, use dedicated test certificates, run positive/negative cases, and assert side effects. At release time, ensure metrics distinguish phases, logs omit secrets, and a certificate rotation plan exists. This approach verifies your SOAP client across both message and transport layers under conditions closely matching enterprise integration.

@@ -1,56 +1,56 @@
-# Dùng TransitionExecutingFlowExecutionExceptionHandler khi phù hợp
+# Using `TransitionExecutingFlowExecutionExceptionHandler` Appropriately
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một service được gọi từ action có thể ném exception khi thao tác nghiệp vụ thất bại. Ví dụ, phòng vừa được khách khác đặt, cổng thanh toán tạm thời không phản hồi hoặc dữ liệu tham chiếu không còn tồn tại. Flow cần đưa người dùng tới một state có thể giải thích tình huống và cho phép họ chọn bước tiếp theo.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a service invoked from an action may throw an exception when a business operation fails. For instance, a room was just booked by another guest, a payment gateway is temporarily unresponsive, or reference data no longer exists. The flow must take the user to a state that explains the situation and lets them choose the next step.
 
-Với lỗi nghiệp vụ đã dự kiến, cách thường dùng là bắt exception trong action, thêm message rồi trả về event để flow đi theo transition thông thường. Khi cần định tuyến một exception chưa được xử lý trong state hiện tại tới state phục hồi riêng, Spring Web Flow cung cấp **`TransitionExecutingFlowExecutionExceptionHandler`**. Handler này ánh xạ kiểu exception sang ID của state đích và thực hiện chuyển state trong flow execution.
+For anticipated business errors, the usual pattern is catching the exception in the action, adding a message, and returning an event so the flow follows a standard transition. When you need to route an exception left unhandled in the current state to a dedicated recovery state, Spring Web Flow provides **`TransitionExecutingFlowExecutionExceptionHandler`**. This handler maps an exception type to a target state ID and executes a state transition inside the flow execution.
 
-Bài thuộc chương **Ngoại lệ và phục hồi** giải thích cách cấu hình handler, cách đọc exception và nguyên nhân gốc, cách chọn state phục hồi, và các trường hợp nên dùng hoặc nên tránh. Ví dụ dùng Spring Web Flow XML cùng Java configuration; API được đối chiếu với dòng 2.5.x và 3.0.x.
+This lesson in the **Exceptions and Recovery** chapter explains how to configure the handler, how to inspect the exception and root cause, how to choose recovery states, and when to use or avoid it. Examples use Spring Web Flow XML with Java configuration; APIs align with the 2.5.x and 3.0.x lines.
 
-## 1. Khi một action ném exception, flow cần xử lý điều gì?
+## 1. When an Action Throws an Exception, What Must the Flow Handle?
 
-Giả sử flow đặt phòng đang ở state `confirmBooking`. Khi action gọi service, một trong hai tình huống có thể xảy ra:
+Suppose a room-booking flow is at state `confirmBooking`. When the action calls the service, one of two things can happen:
 
-- Service xác nhận thành công và trả về thông tin đặt phòng.
-- Service ném exception vì phòng không còn trống hoặc hệ thống thanh toán đang gián đoạn.
+- The service confirms successfully and returns booking details.
+- The service throws an exception because the room is no longer available or the payment system is interrupted.
 
-Nếu không có cơ chế xử lý phù hợp, exception được bọc trong `FlowExecutionException` và flow execution có thể không tiếp tục được theo đường đi bình thường. Handler có nhiệm vụ quyết định exception nào có thể xử lý và state nào sẽ nhận quyền điều khiển tiếp theo.
+Without an appropriate handling mechanism, the exception is wrapped in `FlowExecutionException` and the flow execution may be unable to proceed along the normal path. The handler is responsible for deciding which exceptions it can process and which state takes control next.
 
 ```mermaid
 flowchart TD
-    A["Flow vào action-state confirmBooking"] --> B["Gọi bookingService.confirm"]
-    B --> C{"Service trả kết quả hay ném exception?"}
-    C -->|Thành công| D["Event success"]
-    D --> E["Transition tới bookingConfirmed"]
+    A["Flow enters action-state confirmBooking"] --> B["Call bookingService.confirm"]
+    B --> C{"Service returns result or throws?"}
+    C -->|Success| D["Event success"]
+    D --> E["Transition to bookingConfirmed"]
     C -->|Exception| F["FlowExecutionException"]
-    F --> G{"Handler có mapping cho exception?"}
-    G -->|Có| H["TransitionExecutingFlowExecutionExceptionHandler"]
-    H --> I["Chuyển tới state phục hồi tương ứng"]
-    G -->|Không| J["Exception tiếp tục tới tầng xử lý bên ngoài"]
-    I --> K["Hiển thị thông báo an toàn / cho phép xử lý tiếp"]
+    F --> G{"Handler has mapping for exception?"}
+    G -->|Yes| H["TransitionExecutingFlowExecutionExceptionHandler"]
+    H --> I["Transition to corresponding recovery state"]
+    G -->|No| J["Exception continues to outer handling layer"]
+    I --> K["Show safe message / allow next steps"]
 ```
 
-Điều quan trọng là handler **điều khiển flow state**. Nó không tự sửa dữ liệu, khôi phục giao dịch database, hoàn tiền hoặc làm cho service thất bại trở thành thành công. Các việc đó thuộc service, transaction và chính sách phục hồi của ứng dụng.
+Crucially, the handler **controls flow state**. It does not automatically fix data, restore database transactions, issue refunds, or make a failed service succeed. Those belong to the application's services, transactions, and recovery policies.
 
-## 2. TransitionExecutingFlowExecutionExceptionHandler là gì?
+## 2. What Is `TransitionExecutingFlowExecutionExceptionHandler`?
 
-Lớp này nằm trong package:
+This class resides in package:
 
 ```java
 org.springframework.webflow.engine.support
 ```
 
-Nó triển khai interface `FlowExecutionExceptionHandler` và ánh xạ một kiểu exception cụ thể sang một state mới. API chính:
+It implements `FlowExecutionExceptionHandler` and maps a specific exception type to a new state. Primary APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| Constructor không tham số | Tạo handler ban đầu chưa có mapping |
-| `add(Class<? extends Throwable>, String targetStateId)` | Ánh xạ kiểu exception sang ID state đích |
-| `add(Class<? extends Throwable>, TargetStateResolver)` | Dùng resolver để xác định state đích theo exception |
-| `canHandle(FlowExecutionException)` | Kiểm tra handler có mapping phù hợp hay không |
-| `handle(FlowExecutionException, RequestControlContext)` | Thực hiện xử lý exception trong request hiện tại |
-| `getActionList()` | Truy cập danh sách action được thực hiện khi handler xử lý exception |
+| No-arg constructor | Creates an initial handler with no mappings |
+| `add(Class<? extends Throwable>, String targetStateId)` | Maps an exception type to a target state ID |
+| `add(Class<? extends Throwable>, TargetStateResolver)` | Uses a resolver to determine the target state from the exception |
+| `canHandle(FlowExecutionException)` | Checks whether the handler has a matching mapping |
+| `handle(FlowExecutionException, RequestControlContext)` | Executes exception handling in the current request |
+| `getActionList()` | Accesses the list of actions executed when the handler handles an exception |
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 TransitionExecutingFlowExecutionExceptionHandler handler =
@@ -59,13 +59,13 @@ TransitionExecutingFlowExecutionExceptionHandler handler =
 handler.add(RoomNotAvailableException.class, "roomUnavailable");
 ```
 
-Nếu exception phù hợp với `RoomNotAvailableException`, handler sẽ chuyển flow tới state có ID `roomUnavailable`. State đó phải được khai báo trong flow đang xử lý exception.
+If the exception matches `RoomNotAvailableException`, the handler transitions the flow to the state with ID `roomUnavailable`. That state must be declared in the flow handling the exception.
 
-`add(...)` trả về chính handler, nên có thể nối nhiều mapping trong một biểu thức. Cách này phù hợp khi một state cần định tuyến vài loại lỗi đã biết tới các màn hình phục hồi khác nhau.
+`add(...)` returns the handler itself, allowing multiple mappings to be chained in one expression. This works well when a state needs to route a few known error types to distinct recovery screens.
 
-## 3. Đăng ký handler thành Spring bean
+## 3. Register the Handler as a Spring Bean
 
-Flow XML tham chiếu handler bằng tên bean. Có thể tạo bean bằng Java configuration:
+Flow XML references the handler by bean name. You can create the bean via Java configuration:
 
 ```java
 package com.example.booking.config;
@@ -91,14 +91,14 @@ public class BookingFlowExceptionConfiguration {
 }
 ```
 
-Bean có hai mapping:
+The bean has two mappings:
 
-- `RoomNotAvailableException` dẫn tới `roomUnavailable`.
-- `PaymentGatewayUnavailableException` dẫn tới `paymentUnavailable`.
+- `RoomNotAvailableException` leads to `roomUnavailable`.
+- `PaymentGatewayUnavailableException` leads to `paymentUnavailable`.
 
-Configuration class phải được component scan hoặc import vào Spring application context đang được Web Flow sử dụng. Nếu bean không nằm trong context mà flow builder nhìn thấy, thuộc tính `bean` của phần tử `exception-handler` sẽ không phân giải được.
+The configuration class must be component-scanned or imported into the Spring application context used by Web Flow. If the bean is not in the context visible to the flow builder, the `bean` attribute of `<exception-handler>` will fail to resolve.
 
-Nếu ứng dụng chủ yếu dùng XML, có thể đăng ký một class con của handler và thêm các mapping trong constructor:
+If the application primarily uses XML, you can register a subclass of the handler and add mappings in its constructor:
 
 ```java
 package com.example.booking;
@@ -116,20 +116,20 @@ public class BookingFlowExceptionHandler
 }
 ```
 
-Sau đó khai báo bean:
+Then declare the bean:
 
 ```xml
 <bean id="bookingExceptionHandler"
       class="com.example.booking.BookingFlowExceptionHandler" />
 ```
 
-Chọn một cách cấu hình phù hợp với cách tổ chức application context của dự án. Các mapping nên được thiết lập khi khởi tạo bean, không thay đổi theo từng request.
+Pick the configuration style matching your project's application context layout. Mappings should be established at bean initialization rather than mutated per request.
 
-## 4. Gắn handler vào state bằng exception-handler
+## 4. Attach the Handler to a State with `exception-handler`
 
-Flow Definition Language cho phép thêm phần tử `<exception-handler>` vào một state. Thuộc tính `bean` tham chiếu bean triển khai `FlowExecutionExceptionHandler`.
+The Flow Definition Language allows adding an `<exception-handler>` child element to a state. Its `bean` attribute references a bean implementing `FlowExecutionExceptionHandler`.
 
-Ví dụ:
+Example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -161,18 +161,18 @@ Ví dụ:
 </flow>
 ```
 
-Khi action trong `confirmBooking` ném một exception có mapping, handler được gắn vào state đó sẽ xử lý exception và chuyển flow tới state tương ứng. Nếu service trả kết quả thành công, action-state vẫn đi theo transition `on="success"` bình thường.
+When the action in `confirmBooking` throws a mapped exception, the handler attached to that state handles the exception and transitions the flow to the corresponding state. If the service returns a normal result, the `action-state` follows the `on="success"` transition as usual.
 
-Một handler có thể được gắn vào nhiều state. Hãy xác nhận mọi state đích trong mapping đều tồn tại và có ý nghĩa trong flow nơi handler được sử dụng. Nếu hai flow có tập state khác nhau, đừng dùng chung một mapping bean chỉ vì tên exception giống nhau.
+One handler can be attached to multiple states. Confirm that every target state in the mapping exists and makes sense in every flow where the handler is used. If two flows have different state sets, do not share a single mapping bean merely because exception names match.
 
-## 5. Mapping exception sang state đích
+## 5. Mapping Exceptions to Target States
 
-`add(exceptionClass, targetStateId)` định nghĩa một cặp:
+`add(exceptionClass, targetStateId)` defines a pair:
 
-- Kiểu exception cần xử lý.
-- ID state mà flow sẽ chuyển tới khi exception đó xảy ra.
+- The exception type to handle.
+- The state ID the flow will transition to when that exception occurs.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -188,7 +188,7 @@ public TransitionExecutingFlowExecutionExceptionHandler
 }
 ```
 
-Flow phải khai báo đủ các state đích:
+The flow must declare all target states:
 
 ```xml
 <view-state id="chooseAnotherRoom"
@@ -201,17 +201,17 @@ Flow phải khai báo đủ các state đích:
             view="booking/complete-profile" />
 ```
 
-Không dùng tên class exception làm state ID theo suy đoán. State đích là ID của state trong flow definition, phải khớp chính xác với chuỗi truyền vào `add`.
+Do not guess state IDs from exception class names. The target state is the state's ID in the flow definition, which must match the exact string passed to `add`.
 
-Nếu state đích không tồn tại, flow không thể thực hiện transition hợp lệ. Hãy kiểm tra các mapping cùng flow definition khi khởi tạo và trong integration test.
+If a target state does not exist, the flow cannot execute a valid transition. Verify mappings against flow definitions at startup and in integration tests.
 
-## 6. Handler tìm exception trong cause chain
+## 6. The Handler Searches for Exceptions in the Cause Chain
 
-Trong thực tế, exception gốc thường bị bọc bởi các lớp trung gian. Ví dụ service ném `RoomNotAvailableException`, sau đó Web Flow bọc nó trong `FlowExecutionException`. Một adapter hoặc lớp truy cập dữ liệu cũng có thể bọc exception sâu hơn.
+In practice, root exceptions are often wrapped by intermediate layers. For example, a service throws `RoomNotAvailableException`, and Web Flow wraps it in `FlowExecutionException`. An adapter or data-access layer may wrap the exception even deeper.
 
-`TransitionExecutingFlowExecutionExceptionHandler` tìm mapping qua **chuỗi cause** của exception. API `getTargetStateResolver(Throwable)` mô tả việc thử các exception trong cause chain để tìm resolver phù hợp.
+`TransitionExecutingFlowExecutionExceptionHandler` searches for mappings across the exception's **cause chain**. The `getTargetStateResolver(Throwable)` API describes checking exceptions along the cause chain to find a matching resolver.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -222,9 +222,9 @@ try {
 }
 ```
 
-Nếu `BookingOperationException` không có mapping nhưng cause chain chứa `RoomNotAvailableException` đã được đăng ký, handler có thể tìm mapping của exception gốc.
+If `BookingOperationException` has no mapping yet the cause chain contains a registered `RoomNotAvailableException`, the handler can match the root exception's mapping.
 
-Khi kiểm tra lỗi, hãy xem toàn bộ chuỗi `Caused by`:
+When inspecting failures, check the full `Caused by` chain:
 
 ```text
 FlowExecutionException
@@ -232,18 +232,18 @@ FlowExecutionException
     caused by RoomNotAvailableException
 ```
 
-Nếu code tạo exception mới mà không giữ nguyên cause, thông tin exception gốc sẽ mất và handler không thể tìm mapping dựa trên cause đó. Hãy dùng constructor có tham số `cause` hoặc cơ chế tương đương khi bọc exception.
+If code creates a new exception without preserving the cause, the original exception info is lost and the handler cannot match based on that cause. Use constructors accepting a `cause` parameter or equivalent mechanisms when wrapping exceptions.
 
-## 7. Handler đưa exception vào flash scope
+## 7. The Handler Places Exception Attributes in Flash Scope
 
-Khi xử lý exception, handler đưa hai đối tượng vào flash scope:
+When handling an exception, the handler places two objects into flash scope:
 
-| Tên attribute | Giá trị |
+| Attribute Name | Value |
 | --- | --- |
-| `flowExecutionException` | Đối tượng `FlowExecutionException` đã được xử lý |
-| `rootCauseException` | Exception gốc tìm được trong cause chain; có thể null |
+| `flowExecutionException` | The `FlowExecutionException` object that was handled |
+| `rootCauseException` | The root exception found in the cause chain; may be null |
 
-Tên hai attribute này tương ứng với các hằng:
+These two attribute names correspond to constants:
 
 ```java
 TransitionExecutingFlowExecutionExceptionHandler
@@ -253,22 +253,22 @@ TransitionExecutingFlowExecutionExceptionHandler
         .ROOT_CAUSE_EXCEPTION_ATTRIBUTE
 ```
 
-Trong flow EL, có thể truy cập bằng:
+In Flow EL, they can be accessed via:
 
 ```text
 flashScope.flowExecutionException
 flashScope.rootCauseException
 ```
 
-Flash scope được giữ đến lần render view tiếp theo rồi bị xóa. Vì vậy, state phục hồi có thể dùng dữ liệu exception trong lần render kế tiếp để phục vụ chẩn đoán hoặc ghi log có kiểm soát.
+Flash scope persists until the next view render and is then cleared. Therefore, the recovery state can use the exception data on the immediate next render for diagnostics or controlled logging.
 
-**Không hiển thị trực tiếp stack trace, tên class nội bộ hoặc message của exception cho người dùng.** Những nội dung đó có thể tiết lộ cấu trúc hệ thống, câu truy vấn, đường dẫn hoặc dữ liệu nhạy cảm. Hãy hiển thị thông báo nghiệp vụ thân thiện và giữ chi tiết kỹ thuật trong log được bảo vệ.
+**Never display raw stack traces, internal class names, or exception messages directly to users.** Those contents can expose system architecture, queries, paths, or sensitive data. Display a friendly business message and keep technical details in protected logs.
 
-## 8. Thiết kế state phục hồi cho người dùng
+## 8. Designing Recovery States for Users
 
-State đích nên trả lời câu hỏi: người dùng có thể làm gì tiếp theo sau lỗi?
+The target state should answer: what can the user do next after the error?
 
-Ví dụ phòng không còn trống:
+Example when a room is no longer available:
 
 ```xml
 <view-state id="roomUnavailable"
@@ -280,40 +280,40 @@ Ví dụ phòng không còn trống:
 </view-state>
 ```
 
-View `booking/room-unavailable` có thể thông báo:
+The `booking/room-unavailable` view can inform the user:
 
-- Phòng vừa chọn không còn khả dụng.
-- Dữ liệu đặt phòng vẫn được giữ nếu flow có thể tiếp tục an toàn.
-- Người dùng có thể chọn phòng khác hoặc hủy quy trình.
+- The chosen room is no longer available.
+- Booking details are preserved if the flow can safely continue.
+- The user can select another room or cancel the process.
 
-State phục hồi không nên tự động lặp lại thao tác thất bại khi người dùng chưa yêu cầu. Đặc biệt, với thanh toán hoặc gửi lệnh tới hệ thống ngoài, kết quả có thể chưa rõ ràng: timeout không luôn có nghĩa giao dịch đã thất bại. Hãy tra cứu trạng thái giao dịch hoặc dùng idempotency key trước khi cho phép thử lại.
+A recovery state should not automatically repeat the failed operation without user intent. Especially with payments or calls to external systems, outcomes may be unclear: a timeout does not always mean the transaction failed. Query transaction status or use an idempotency key before allowing retries.
 
-## 9. Dùng TargetStateResolver khi state đích cần tính động
+## 9. Using `TargetStateResolver` When Target States Must Be Dynamic
 
-Ngoài overload nhận `targetStateId`, handler còn có overload:
+Besides the overload taking `targetStateId`, the handler provides an overload:
 
 ```java
 add(Class<? extends Throwable> exceptionClass,
     TargetStateResolver targetStateResolver)
 ```
 
-`TargetStateResolver` cho phép xác định state đích bằng logic tùy chỉnh thay vì một chuỗi cố định. Có thể dùng khi cùng một loại exception cần dẫn tới các state khác nhau theo ngữ cảnh flow.
+`TargetStateResolver` lets you determine the target state with custom logic instead of a fixed string. It can be used when the same exception type must route to different states depending on flow context.
 
-Ví dụ về ý tưởng:
+Conceptual examples:
 
-- Lỗi tồn kho ở bước chọn phòng dẫn tới `chooseAnotherRoom`.
-- Cùng lỗi tồn kho ở bước xác nhận cuối dẫn tới `reviewBooking`.
-- Lỗi thanh toán trong một flow đặc biệt dẫn tới state hỗ trợ riêng.
+- An inventory error during room selection routes to `chooseAnotherRoom`.
+- The same inventory error during final confirmation routes to `reviewBooking`.
+- A payment error in a specialized flow routes to a dedicated support state.
 
-Đây là trường hợp nâng cao. Chỉ dùng resolver động khi quy tắc chọn state thực sự phụ thuộc ngữ cảnh. Nếu mapping tĩnh đủ rõ, `add(ExceptionType.class, "stateId")` dễ đọc và dễ kiểm thử hơn.
+This is an advanced case. Use a dynamic resolver only when state selection rules genuinely depend on context. When static mappings are clear enough, `add(ExceptionType.class, "stateId")` is easier to read and test.
 
-Khi viết resolver, phải bảo đảm state ID trả về tồn tại trong flow hiện tại và có thể được kích hoạt trong ngữ cảnh lỗi. Không trả state tùy ý từ dữ liệu client.
+When writing a resolver, ensure the returned state ID exists in the current flow and can be entered in an error context. Never return arbitrary states derived from client data.
 
-## 10. Phân biệt exception handler với bắt lỗi trong action
+## 10. Distinguishing Exception Handlers from Catching Errors in Actions
 
-Spring Web Flow Reference Guide khuyến nghị nói chung nên bắt các exception nghiệp vụ trong action và trả về event kết quả để flow xử lý bằng transition chuẩn. `TransitionExecutingFlowExecutionExceptionHandler` là lựa chọn nâng cao khi muốn định tuyến exception chưa được xử lý trong state.
+The Spring Web Flow Reference Guide generally recommends catching business exceptions in actions and returning result events so the flow handles them via standard transitions. `TransitionExecutingFlowExecutionExceptionHandler` is an advanced option when routing exceptions left unhandled by the state.
 
-**Cách A — bắt exception trong POJO action:**
+**Approach A — Catch exception in a POJO action:**
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -334,7 +334,7 @@ public String confirmBooking(
         context.getMessageContext().addMessage(
                 new MessageBuilder()
                         .error()
-                        .defaultText("Phòng vừa được khách khác đặt.")
+                        .defaultText("This room was just booked by another guest.")
                         .build());
 
         return "roomUnavailable";
@@ -352,9 +352,9 @@ Flow:
 </action-state>
 ```
 
-Ở đây exception được chuyển thành event `roomUnavailable`. Flow dùng transition thông thường để chọn state.
+Here, the exception is converted into the `roomUnavailable` event. The flow uses a normal transition to pick the state.
 
-**Cách B — để exception truyền ra khỏi action và dùng handler:**
+**Approach B — Let the exception propagate out of the action and use a handler:**
 
 ```java
 public BookingConfirmation confirmBooking(Booking booking) {
@@ -373,156 +373,156 @@ Flow:
 </action-state>
 ```
 
-Ở đây exception được xử lý bởi exception handler gắn vào state. Không có event nghiệp vụ riêng được trả từ action.
+Here, the exception is handled by the exception handler attached to the state. No dedicated business event is returned from the action.
 
-| Tiêu chí | Bắt exception trong action | TransitionExecutingFlowExecutionExceptionHandler |
+| Criterion | Catch Exception in Action | `TransitionExecutingFlowExecutionExceptionHandler` |
 | --- | --- | --- |
-| Điểm xử lý | Trong method action | Exception handler của state |
-| Kết quả | Event như `roomUnavailable` | Mapping exception class tới state ID |
-| Thêm message nghiệp vụ | Action chủ động ghi vào MessageContext | State phục hồi hiển thị nội dung an toàn; handler đưa exception vào flash scope |
-| Phạm vi | Quy tắc xử lý gắn với action cụ thể | Exception đã đăng ký mapping tại state có handler |
-| Khi phù hợp | Lỗi nghiệp vụ dự kiến, cần message và nhánh rõ | Exception chưa được action xử lý nhưng có state phục hồi phù hợp |
+| Handling point | Inside action method | State's exception handler |
+| Result | Event like `roomUnavailable` | Maps exception class to state ID |
+| Adding business messages | Action actively writes to `MessageContext` | Recovery state displays safe content; handler puts exception in flash scope |
+| Scope | Handling rules tied to a specific action | Exceptions with registered mappings on states carrying the handler |
+| When appropriate | Expected business errors needing messages and clear branches | Exceptions unhandled by actions that have matching recovery states |
 
-Không nên dùng handler chỉ để tránh viết một `try/catch` đơn giản. Chọn cách thể hiện rõ nhất hợp đồng nghiệp vụ và đường phục hồi.
+Do not use a handler merely to avoid writing a simple `try/catch`. Pick whichever expresses the business contract and recovery path most clearly.
 
-## 11. Phân biệt handler với on-exception transition
+## 11. Distinguishing Handlers from `on-exception` Transitions
 
-Flow definition có thể biểu diễn nhiều dạng điều khiển ngoại lệ. Cần phân biệt:
+Flow definitions can express exception control in multiple forms. Distinguish:
 
-- `on-exception` trên transition là tiêu chí để một transition khớp exception theo flow definition.
-- `<exception-handler bean="..."/>` tham chiếu một bean triển khai `FlowExecutionExceptionHandler` để xử lý exception theo logic handler.
-- `TransitionExecutingFlowExecutionExceptionHandler` dùng mapping trong Java để chuyển exception class sang state đích.
+- `on-exception` on a transition is a criterion for a transition to match an exception in the flow definition.
+- `<exception-handler bean="..."/>` references a bean implementing `FlowExecutionExceptionHandler` to handle exceptions via handler logic.
+- `TransitionExecutingFlowExecutionExceptionHandler` uses mappings in Java to translate exception classes to target states.
 
-Không khai báo đồng thời nhiều cơ chế cho cùng một exception mà không xác định rõ thứ tự và phạm vi. Khi có nhiều handler, hãy kiểm tra handler nào được gắn vào state, handler nào được gắn ở flow level nếu ứng dụng cấu hình, và handler nào có thể xử lý exception cụ thể.
+Do not declare multiple mechanisms simultaneously for the same exception without verifying exact precedence and scope. When multiple handlers exist, inspect which handlers are attached to the state, which are attached at the flow level if configured, and which can handle the specific exception.
 
-Với bài toán đơn giản, chọn một cơ chế duy nhất cho mỗi lỗi để tránh việc cùng một exception bị xử lý hai lần hoặc đi vào nhánh không mong muốn.
+For straightforward workflows, pick a single mechanism per error so the same exception is never handled twice or routed down an unintended branch.
 
-## 12. Những exception không nên chuyển thành state nghiệp vụ
+## 12. Exceptions That Should Not Be Routed to Business States
 
-Không phải exception nào cũng nên được đưa tới một màn hình phục hồi nghiệp vụ.
+Not every exception belongs on a business recovery screen.
 
-Ví dụ không nên map rộng:
+For example, avoid broad mappings:
 
 ```java
 .add(Exception.class, "genericError")
 ```
 
-Mapping quá rộng có thể che giấu lỗi lập trình, lỗi cấu hình hoặc sự cố hạ tầng nghiêm trọng. Người vận hành sẽ khó nhận ra lỗi thật vì flow cứ chuyển sang một trang chung.
+Overly broad mappings mask programming bugs, configuration mistakes, or severe infrastructure failures. Operators struggle to notice real failures because the flow keeps silently jumping to a generic page.
 
-Nên ưu tiên mapping những loại exception có ý nghĩa rõ:
+Prefer mapping only exception types with clear semantics:
 
-- `RoomNotAvailableException`: người dùng có thể chọn phòng khác.
-- `PaymentGatewayUnavailableException`: người dùng có thể kiểm tra trạng thái thanh toán hoặc quay lại sau.
-- `CustomerProfileMissingException`: người dùng có thể bổ sung hồ sơ.
+- `RoomNotAvailableException`: the user can select another room.
+- `PaymentGatewayUnavailableException`: the user can check payment status or return later.
+- `CustomerProfileMissingException`: the user can complete their profile.
 
-Các lỗi như `NullPointerException`, lỗi invariant hoặc lỗi cấu hình không nên bị chuyển thành state nghiệp vụ chỉ để che màn hình lỗi. Hãy để chúng đi qua logging và exception handling chung của ứng dụng để được điều tra.
+Errors like `NullPointerException`, invariant violations, or configuration errors should never be routed to a business state just to hide error screens. Let them flow through application logging and general exception handling for investigation.
 
-## 13. Transaction và tác dụng phụ không tự được rollback bởi handler
+## 13. Transactions and Side Effects Are Not Automatically Rolled Back by Handlers
 
-Handler chuyển flow sang state khác, nhưng điều đó không đồng nghĩa transaction database tự rollback.
+The handler transitions the flow to another state, but that does not mean database transactions automatically roll back.
 
-Giả sử service thực hiện:
+Suppose the service performs:
 
-1. Ghi một phần dữ liệu đặt phòng.
-2. Gọi cổng thanh toán.
-3. Cổng thanh toán timeout.
-4. Ném `PaymentGatewayUnavailableException`.
+1. Writes partial booking data.
+2. Calls the payment gateway.
+3. Payment gateway times out.
+4. Throws `PaymentGatewayUnavailableException`.
 
-Handler có thể chuyển flow sang `paymentUnavailable`. Nhưng trạng thái database và giao dịch bên cổng thanh toán phải được xử lý theo transaction/service policy riêng.
+The handler can move the flow to `paymentUnavailable`. Yet database state and the payment gateway transaction must be governed by separate transaction/service policies.
 
-Cần xác định:
+Verify:
 
-- Transaction boundary nằm ở service nào.
-- Exception có khiến transaction rollback theo cấu hình hay không.
-- Checked exception có cần khai báo `rollbackFor` hay không.
-- Thao tác với hệ thống ngoài có cơ chế idempotency/reconciliation không.
-- Retry có thể tạo đơn hoặc trừ tiền hai lần không.
+- Which service owns the transaction boundary.
+- Whether the exception triggers transaction rollback per configuration.
+- Whether a checked exception requires declaring `rollbackFor`.
+- Whether external system calls have idempotency/reconciliation mechanisms.
+- Whether a retry could create duplicate orders or double charges.
 
-Ví dụ nếu exception là checked exception và chính sách nghiệp vụ yêu cầu rollback:
+For example, if the exception is checked and business policy requires rollback:
 
 ```java
 @Transactional(rollbackFor = PaymentGatewayUnavailableException.class)
 public PaymentResult charge(PaymentRequest request) {
-    // Thực hiện thao tác thanh toán theo transaction policy.
+    // Perform payment operation under transaction policy.
 }
 ```
 
-Đoạn này chỉ minh họa cấu hình transaction; transaction database không thể tự hoàn tác một lệnh đã được hệ thống thanh toán bên ngoài chấp nhận. Với hệ thống phân tán, cần cơ chế kiểm tra trạng thái hoặc compensation phù hợp.
+This snippet illustrates transaction configuration only; a database transaction cannot undo a command already accepted by an external payment system. For distributed systems, status-checking or compensating mechanisms are needed.
 
-## 14. Lỗi xảy ra trong lúc khởi tạo flow và handler tùy chỉnh
+## 14. Errors During Flow Initialization and Custom Handlers
 
-`FlowExecutionExceptionHandler` là API điều khiển flow, không chỉ là callback để ghi log. Phương thức `handle` phải đưa flow execution về một state hợp lệ bằng cách thực hiện transition thông qua `RequestControlContext`.
+`FlowExecutionExceptionHandler` is a flow-control API, not merely a logging callback. The `handle` method must leave the flow execution in a valid state by executing a transition through `RequestControlContext`.
 
-Nếu tự viết handler sai, flow execution có thể ở trạng thái không hợp lệ hoặc không thể tiếp tục. Tài liệu API nêu rõ trường hợp exception xảy ra khi flow session khởi động: handler tùy chỉnh phải chịu trách nhiệm đưa flow về trạng thái nhất quán, cụ thể là transition về start state; không được chỉ return khi chưa có current state.
+If a custom handler is implemented incorrectly, the flow execution can end up in an invalid or stuck state. API documentation specifically highlights exceptions during flow session startup: a custom handler is responsible for restoring the flow to a consistent state, specifically transitioning to the start state; it must not simply return without a current state.
 
-Vì vậy:
+Therefore:
 
-- Ưu tiên dùng built-in `TransitionExecutingFlowExecutionExceptionHandler` nếu mapping class → state là đủ.
-- Chỉ tự implement `FlowExecutionExceptionHandler` khi có yêu cầu mà built-in không đáp ứng.
-- Nếu viết custom handler, hiểu rõ `canHandle`, `handle` và cách `RequestControlContext.execute(Transition)` hoạt động.
-- Kiểm thử exception ở cả state đang hoạt động và thời điểm khởi tạo flow.
-- Không để handler nuốt exception rồi bỏ flow ở trạng thái chưa xác định.
+- Prefer the built-in `TransitionExecutingFlowExecutionExceptionHandler` whenever class → state mapping suffices.
+- Implement a custom `FlowExecutionExceptionHandler` only when requirements exceed what built-in handlers support.
+- If writing a custom handler, thoroughly understand `canHandle`, `handle`, and how `RequestControlContext.execute(Transition)` works.
+- Test exceptions both in active states and during flow initialization.
+- Never let a handler swallow an exception and abandon the flow in an undefined state.
 
-## 15. Chẩn đoán khi handler không được gọi hoặc không chuyển state
+## 15. Diagnosing When the Handler Is Not Invoked or Does Not Transition
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Exception vẫn thoát ra ngoài | Bean chưa gắn vào state hoặc bean không phân giải được | Kiểm tra `<exception-handler bean="..."/>` và application context |
-| Handler không nhận exception | Không có mapping phù hợp với exception/cause chain | Đọc toàn bộ `Caused by` và kiểu exception thực tế |
-| Handler được gọi nhưng state không tồn tại | `targetStateId` gõ sai hoặc state không nằm trong flow | Đối chiếu mapping với ID state |
-| Chuyển sang sai màn hình | Mapping exception quá rộng hoặc resolver chọn sai state | Rà mapping cụ thể và logic resolver |
-| Root cause null | Exception không có cause hoặc wrapper không giữ cause | Kiểm tra cách bọc exception |
-| Trang lỗi hiển thị message kỹ thuật | View đọc và hiển thị trực tiếp exception | Thay bằng thông báo an toàn; giữ chi tiết trong log |
-| Flash attribute không còn | View đã render và flash scope bị xóa | Đọc attribute trong lần render kế tiếp |
-| Lỗi bị xử lý hai lần | Nhiều cơ chế handler/transition cùng nhắm tới exception | Rà handler gắn tại state và flow |
-| Retry tạo giao dịch trùng | Service không idempotent hoặc trạng thái giao dịch chưa rõ | Kiểm tra trạng thái trước khi retry |
-| Flow không thể tiếp tục sau exception lúc start | Custom handler không chuyển flow về state hợp lệ | Xem lại contract của FlowExecutionExceptionHandler |
+| Exception still escapes | Bean not attached to state or fails to resolve | Check `<exception-handler bean="..."/>` and application context |
+| Handler ignores exception | No mapping matches exception/cause chain | Inspect full `Caused by` chain and actual exception types |
+| Handler runs but target state missing | Typo in `targetStateId` or state absent from flow | Cross-check mappings against flow state IDs |
+| Routes to wrong screen | Overly broad exception mapping or flawed resolver logic | Audit specific mappings and resolver code |
+| Root cause is null | Exception has no cause or wrapper dropped cause | Inspect how exceptions are wrapped |
+| Error page shows technical messages | View reads and prints exception directly | Replace with safe messaging; keep details in logs |
+| Flash attribute disappeared | View already rendered and flash scope cleared | Read attributes during the immediate next render |
+| Error handled twice | Multiple handlers/transitions target the same exception | Audit handlers attached at state and flow levels |
+| Retry creates duplicate transactions | Service not idempotent or transaction status unclear | Query status before retrying |
+| Flow stuck after startup exception | Custom handler failed to move flow to a valid state | Review `FlowExecutionExceptionHandler` contract |
 
-Log nên ghi nhận flow ID, state ID, kiểu exception, root cause class, target state được chọn và correlation ID. Không ghi stack trace hoặc dữ liệu nhạy cảm vào log công khai.
+Logs should record flow ID, state ID, exception type, root cause class, selected target state, and correlation ID. Do not write stack traces or sensitive data to public logs.
 
-Có thể bật log Web Flow trong môi trường phát triển:
+Web Flow logging can be enabled in development:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Tên logger và lượng log có thể thay đổi theo phiên bản. Không nên bật debug log chi tiết trong production lâu hơn thời gian cần điều tra.
+Logger names and verbosity vary by version. Do not leave verbose debug logging enabled in production longer than needed for investigation.
 
-## 16. Kiểm thử mapping exception và state phục hồi
+## 16. Testing Exception Mappings and Recovery States
 
-Integration test nên chứng minh cả việc nhận diện exception và transition tới state đích.
+Integration tests should prove both exception recognition and transitions to target states.
 
-| Kịch bản | Exception | Kết quả mong đợi |
+| Scenario | Exception | Expected Result |
 | --- | --- | --- |
-| Phòng vừa được đặt | `RoomNotAvailableException` | State `roomUnavailable` |
-| Cổng thanh toán tạm ngừng | `PaymentGatewayUnavailableException` | State `paymentUnavailable` |
-| Exception bị bọc | `BookingOperationException` có cause là `RoomNotAvailableException` | State `roomUnavailable` nếu cause chain được giữ |
-| Exception không có mapping | `UnexpectedSystemException` | Không bị handler này nuốt; chuyển tới tầng xử lý lỗi ngoài |
-| State đích sai ID | Exception đã map | Test phát hiện lỗi flow definition |
-| Root cause có mặt | Exception có cause | Flash scope chứa `rootCauseException` |
-| Không có root cause | Exception không có cause | Không giả định attribute root cause luôn khác null |
-| Retry thanh toán | Gateway timeout | Không tạo giao dịch trùng |
-| Exception trong state khác | Exception xảy ra ngoài state có handler | Xác nhận handler có phạm vi đúng như cấu hình |
-| Lỗi khi khởi động flow | Exception ở startup | Xác nhận flow execution vẫn ở trạng thái hợp lệ theo handler được dùng |
+| Room just booked | `RoomNotAvailableException` | State `roomUnavailable` |
+| Payment gateway paused | `PaymentGatewayUnavailableException` | State `paymentUnavailable` |
+| Wrapped exception | `BookingOperationException` with `RoomNotAvailableException` cause | State `roomUnavailable` if cause chain preserved |
+| Unmapped exception | `UnexpectedSystemException` | Not swallowed by this handler; propagates to outer error layer |
+| Invalid target state ID | Mapped exception | Test catches broken flow definition |
+| Root cause present | Exception with cause | Flash scope holds `rootCauseException` |
+| No root cause | Exception without cause | Do not assume root cause attribute is always non-null |
+| Payment retry | Gateway timeout | No duplicate transaction created |
+| Exception in another state | Exception outside handler-configured state | Verify handler scope matches configuration |
+| Error on flow startup | Exception at startup | Verify flow execution stays in valid state per handler |
 
-Trong flow test, có thể dùng các assertion của Web Flow test framework để xác nhận state hiện tại, ví dụ:
+In flow tests, you can use Web Flow test framework assertions to verify the current state, for example:
 
 ```java
 assertCurrentStateEquals("roomUnavailable");
 ```
 
-Ngoài state đích, hãy xác nhận:
+Beyond the target state, verify:
 
-- Handler có thực sự được gọi cho exception đã đăng ký không.
-- Exception bọc có giữ cause chain không.
-- Flash scope có các attribute mong đợi trước khi view render không.
-- View phục hồi hiển thị thông báo an toàn.
-- Flow có thể tiếp tục hoặc kết thúc đúng chính sách.
-- Database và hệ thống ngoài không bị tác dụng phụ trùng lặp.
+- The handler was actually invoked for the registered exception.
+- Wrapped exceptions preserve the cause chain.
+- Flash scope contains expected attributes before view rendering.
+- Recovery view displays safe messages.
+- Flow can continue or end per policy.
+- Database and external systems suffer no duplicate side effects.
 
-Unit test cho service chỉ xác nhận exception được ném; nó không chứng minh Web Flow chọn đúng state.
+Unit testing the service only proves an exception is thrown; it does not prove Web Flow transitions to the right state.
 
-## 17. Bài thực hành: phân biệt lỗi nghiệp vụ với exception cần handler
+## 17. Practice Exercise: Separate Business Errors from Handler-Managed Exceptions
 
 Flow:
 
@@ -543,7 +543,7 @@ Flow:
 <end-state id="orderConfirmed" />
 ```
 
-Bean handler:
+Handler bean:
 
 ```java
 @Bean
@@ -557,29 +557,29 @@ public TransitionExecutingFlowExecutionExceptionHandler
 }
 ```
 
-Service có thể ném một trong hai exception trên. Ngoài ra, action có thể bắt một exception nghiệp vụ khác và trả event `invalidOrder` để xử lý bằng transition thông thường.
+The service may throw either exception above. In addition, the action can catch another business exception and return an `invalidOrder` event handled by a standard transition.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Khi service ném `StockUnavailableException`, state nào được chọn?
-2. Nếu exception bị bọc trong `OrderConfirmationException` và cause chain còn nguyên, handler có thể tìm mapping nào?
-3. Hai attribute nào được handler đưa vào flash scope?
-4. Vì sao không nên map `Exception.class` tới một state lỗi chung?
-5. Khi nào nên bắt exception trong action và trả event thay vì dùng handler?
-6. Nếu payment gateway timeout, tại sao không nên cho người dùng bấm thử lại ngay mà không kiểm tra trạng thái giao dịch?
+1. When the service throws `StockUnavailableException`, which state is selected?
+2. If the exception is wrapped in `OrderConfirmationException` with its cause chain intact, which mapping can the handler find?
+3. Which two attributes does the handler place into flash scope?
+4. Why should you not map `Exception.class` to a generic error state?
+5. When should you catch an exception in the action and return an event instead of using a handler?
+6. If the payment gateway times out, why should the user not immediately click retry without checking transaction status?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- `StockUnavailableException` được map tới `stockUnavailable`.
-- Nếu cause chain còn `StockUnavailableException`, handler có thể tìm mapping theo exception gốc.
-- Flash scope có `flowExecutionException` và `rootCauseException`.
-- Mapping quá rộng che lỗi lập trình/hạ tầng và khiến flow xử lý mọi lỗi như lỗi nghiệp vụ.
-- Bắt exception trong action phù hợp với lỗi nghiệp vụ dự kiến, cần message và event riêng. Handler phù hợp với exception chưa được action xử lý nhưng có mapping tới state phục hồi.
-- Timeout không chứng minh giao dịch chưa được chấp nhận; phải tra trạng thái hoặc dùng idempotency để tránh trừ tiền/tạo đơn hai lần.
+- `StockUnavailableException` maps to `stockUnavailable`.
+- If the cause chain retains `StockUnavailableException`, the handler can resolve the mapping via the root exception.
+- Flash scope contains `flowExecutionException` and `rootCauseException`.
+- Overly broad mappings mask programming/infrastructure bugs and treat every failure as a business error.
+- Catching in the action suits anticipated business errors needing custom messages and dedicated events. Handlers suit exceptions left unhandled by actions that map to recovery states.
+- A timeout does not prove the transaction was rejected; check status or use idempotency to avoid double charges or duplicate orders.
 
-**Điểm cần nhớ:** `TransitionExecutingFlowExecutionExceptionHandler` ánh xạ exception type sang state ID, thực hiện transition và đưa exception cùng root cause vào flash scope. Hãy dùng nó khi một exception chưa được xử lý cần đưa flow tới state phục hồi đã thiết kế. Với lỗi nghiệp vụ dự kiến, bắt lỗi trong action và trả event thường dễ hiểu hơn. Dù dùng cách nào, state phục hồi, transaction, retry và bảo mật thông tin lỗi phải được thiết kế cùng nhau.
+**Key takeaway:** `TransitionExecutingFlowExecutionExceptionHandler` maps exception types to state IDs, executes transitions, and places the exception and root cause into flash scope. Use it when an unhandled exception needs to route the flow to a designed recovery state. For expected business errors, catching in the action and returning an event is usually clearer. Either way, recovery states, transactions, retries, and error-info security must be designed together.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Web Flow 2.5.x Reference Guide — Using an exception-handler Element](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/actions.html)
 - [TransitionExecutingFlowExecutionExceptionHandler API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/engine/support/TransitionExecutingFlowExecutionExceptionHandler.html)
@@ -587,4 +587,4 @@ Service có thể ném một trong hai exception trên. Ngoài ra, action có th
 - [FlowExecutionExceptionHandler API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html)
 - [State API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/State.html)
 
-Đối chiếu tài liệu của đúng phiên bản Web Flow đang dùng, đặc biệt khi ứng dụng có custom exception handler, flow-level exception handling hoặc tích hợp transaction riêng.
+Cross-check documentation for your exact Web Flow version, especially when the application uses custom exception handlers, flow-level exception handling, or custom transaction integration.

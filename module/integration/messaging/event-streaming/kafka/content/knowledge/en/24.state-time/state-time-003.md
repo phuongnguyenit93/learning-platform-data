@@ -1,27 +1,27 @@
-# Standby replica, warmup và thời gian phục hồi ứng dụng
+# Standby Replicas, Warmup, and Application Recovery Time
 
-## Mục tiêu
+## Objectives
 
-Kafka Streams có thể duy trì state store cục bộ để phục vụ aggregation, join và truy vấn. Khi instance đang giữ active task bị dừng hoặc phải chuyển task sang instance khác, ứng dụng cần khôi phục state trước khi tiếp tục xử lý đầy đủ. Nếu state store lớn, thời gian restore từ changelog có thể làm tăng thời gian gián đoạn.
+Kafka Streams can maintain local state stores for aggregations, joins, and queries. When an instance holding an active task stops or must move tasks to another instance, the application needs to restore state before resuming full processing. If the state store is large, restore time from the changelog can increase downtime.
 
-Kafka Streams cung cấp **standby replica** để duy trì bản sao state store trên instance khác và **warmup replica** để chuẩn bị state trước khi chuyển active task. Hai cơ chế giúp giảm thời gian phục hồi, nhưng có chi phí CPU, disk, network và dung lượng broker. Cần hiểu cách chúng hoạt động, giới hạn và metric để chọn số replica phù hợp với RTO của ứng dụng.
+Kafka Streams provides **standby replicas** to maintain copies of state stores on other instances and **warmup replicas** to prepare state before transferring active tasks. Both mechanisms reduce recovery time, but they incur CPU, disk, network, and broker capacity costs. You need to understand how they work, their limitations, and metrics to choose the right replica count for your application's RTO.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt active task, standby task và warmup task.
-- Giải thích state store được phục hồi từ changelog topic như thế nào.
-- Cấu hình `num.standby.replicas`, `acceptable.recovery.lag`, `max.warmup.replicas` và `probing.rebalance.interval.ms`.
-- Hiểu task promotion, probing rebalance và điều kiện một replica đủ gần để trở thành active.
-- Ước lượng thời gian phục hồi và chi phí của standby/warmup.
-- Thiết kế state store có changelog, replication factor và state directory phù hợp.
-- Kiểm thử failover, rebalance và restore lag.
-- Giám sát thời gian restore, lag của standby và sức khỏe task.
+- Distinguish between active tasks, standby tasks, and warmup tasks.
+- Explain how state stores are restored from changelog topics.
+- Configure `num.standby.replicas`, `acceptable.recovery.lag`, `max.warmup.replicas`, and `probing.rebalance.interval.ms`.
+- Understand task promotion, probing rebalances, and conditions for a replica to be close enough to become active.
+- Estimate recovery time and the costs of standby/warmup replicas.
+- Design state stores with appropriate changelogs, replication factors, and state directories.
+- Test failovers, rebalances, and restore lag.
+- Monitor restore duration, standby lag, and task health.
 
-## 1. Active task và state store
+## 1. Active Tasks and State Stores
 
-Kafka Streams chia topology thành các task dựa trên input partitions. Task là đơn vị xử lý nhỏ nhất được gán cho một stream thread/instance. Với topology stateful, task có thể sở hữu state store để lưu kết quả aggregation, join hoặc dữ liệu tra cứu.
+Kafka Streams divides a topology into tasks based on input partitions. A task is the smallest unit of processing assigned to a stream thread/instance. For stateful topologies, a task can own state stores to persist aggregation results, joins, or lookup data.
 
-Ví dụ topology đếm số đơn hàng theo customer:
+Example topology counting orders by customer:
 
 ```java
 KStream<String, OrderCreated> orders = builder.stream("orders.created");
@@ -31,11 +31,11 @@ orders
     .count(Materialized.as("orders-by-customer"));
 ```
 
-State store `orders-by-customer` được chia theo task/partition. Mỗi active task cập nhật phần state tương ứng với input partition mà nó xử lý. Khi ứng dụng khởi động lại hoặc task được gán sang instance khác, Kafka Streams cần khôi phục phần state đó.
+The `orders-by-customer` state store is partitioned by task/partition. Each active task updates the portion of state corresponding to the input partitions it processes. When the application restarts or a task is reassigned to another instance, Kafka Streams must restore that state slice.
 
-### 1.1. Changelog topic
+### 1.1. Changelog Topics
 
-Với state store được bật logging (mặc định đối với các store được materialize thông thường), Kafka Streams ghi thay đổi state vào internal changelog topic. Changelog là nguồn để tái tạo local state store khi process mất dữ liệu cục bộ.
+For state stores with logging enabled (the default for standard materialized stores), Kafka Streams writes state changes to an internal changelog topic. The changelog is the source used to recreate local state stores when a process loses local data.
 
 ```mermaid
 flowchart LR
@@ -48,11 +48,11 @@ flowchart LR
     G --> H[Recovered local store]
 ```
 
-Changelog thường được Kafka Streams tạo và quản lý cùng application ID. Với key-value store, changelog thường dùng compaction để giữ giá trị mới nhất theo key; một số store như window/session store có thêm retention và cấu hình cleanup phù hợp. Không nên tự sửa hoặc xóa internal changelog topic khi ứng dụng đang chạy.
+Changelogs are typically created and managed by Kafka Streams alongside the application ID. For key-value stores, changelogs normally use compaction to keep the latest value per key; some stores like window/session stores include retention and appropriate cleanup settings. Do not manually modify or delete internal changelog topics while the application is running.
 
-### 1.2. Khi nào state store có thể phục hồi?
+### 1.2. When Is a State Store Recoverable?
 
-State store cần một nguồn khôi phục đáng tin cậy. Với store có changelog, task có thể restore từ local state còn hợp lệ và/hoặc đọc phần changelog còn thiếu. Nếu tắt logging cho store, Kafka Streams không có changelog tương ứng để tái tạo state sau khi local state mất; standby replica cũng không thể được duy trì từ changelog đó.
+A state store needs a reliable recovery source. With a changelog-backed store, a task can restore from valid local state and/or read the missing changelog portion. If logging is disabled for a store, Kafka Streams has no corresponding changelog to recreate state after local state is lost; standby replicas cannot be maintained from that changelog either.
 
 ```java
 StoreBuilder<KeyValueStore<String, Long>> store =
@@ -61,10 +61,10 @@ StoreBuilder<KeyValueStore<String, Long>> store =
         Serdes.String(),
         Serdes.Long());
 
-builder.addStateStore(store); // Logging bật theo mặc định
+builder.addStateStore(store); // Logging enabled by default
 ```
 
-Nếu chủ động tắt logging:
+If intentionally disabling logging:
 
 ```java
 StoreBuilder<KeyValueStore<String, Long>> localOnlyStore =
@@ -75,46 +75,46 @@ StoreBuilder<KeyValueStore<String, Long>> localOnlyStore =
     .withLoggingDisabled();
 ```
 
-Store `temporary-cache` không có changelog để khôi phục từ Kafka. Chỉ tắt logging khi dữ liệu có thể tái tạo từ nguồn khác hoặc việc mất state được chấp nhận. Nếu yêu cầu failover nhanh, hãy bảo đảm state store quan trọng có changelog và internal topic có replication factor phù hợp.
+The `temporary-cache` store has no changelog to recover from Kafka. Only disable logging when data can be recreated from another source or state loss is acceptable. If fast failover is required, ensure critical state stores have changelogs and internal topics have appropriate replication factors.
 
-## 2. Active replica, standby replica và warmup replica
+## 2. Active Replicas, Standby Replicas, and Warmup Replicas
 
-Ba khái niệm này có vai trò khác nhau trong vòng đời task:
+These three concepts serve distinct roles in the task lifecycle:
 
-| Loại | Có xử lý input records? | Có duy trì state? | Mục đích |
+| Type | Processes input records? | Maintains state? | Purpose |
 |---|---|---|---|
-| Active task | Có | Có, phục vụ xử lý hiện tại | Thực hiện topology và tạo output |
-| Standby task | Không xử lý input như active task | Có, cập nhật state từ changelog | Sẵn sàng tiếp quản nếu active task chuyển đi hoặc instance lỗi |
-| Warmup task | Chưa xử lý input như active task | Có, restore/catch up state từ changelog | Chuẩn bị một bản state gần bắt kịp trước khi chuyển active task |
+| Active task | Yes | Yes, for current processing | Executes the topology and produces output |
+| Standby task | Does not process input like an active task | Yes, updates state from changelog | Ready to take over if active task moves or instance fails |
+| Warmup task | Does not yet process input like an active task | Yes, restores/catches up state from changelog | Prepares a nearly caught-up state copy before moving the active task |
 
-Standby replica là bản sao được duy trì liên tục trên instance khác. Warmup replica là bản sao bổ sung được tạo trong quá trình tái phân bổ task khi cần chuẩn bị state ở nơi nhận mới. Warmup task không phải một active consumer thứ hai cùng xử lý input business.
+A standby replica is a copy maintained continuously on another instance. A warmup replica is an additional copy created during task reassignment when state needs to be prepared at the new destination. A warmup task is not a second active consumer processing business inputs simultaneously.
 
-### 2.1. Standby replica
+### 2.1. Standby Replicas
 
-`num.standby.replicas` chỉ định số standby replica Kafka Streams cố gắng duy trì cho mỗi task. Standby task đọc changelog partition tương ứng để giữ local state gần với active task. Khi cần chuyển task, một standby đã theo kịp có thể được nâng thành active với lượng state cần phục hồi nhỏ hơn nhiều so với restore toàn bộ.
+`num.standby.replicas` specifies the number of standby replicas Kafka Streams attempts to maintain per task. Standby tasks read the corresponding changelog partition to keep local state close to the active task. When a task needs to move, a caught-up standby can be promoted to active with much less state needing restoration compared to a full restore.
 
-Ví dụ:
+Example:
 
 ```properties
 application.id=orders-streams
 num.standby.replicas=1
 ```
 
-Với `num.standby.replicas=1`, Kafka Streams cố gắng giữ một standby cho mỗi task trên một instance khác. Cần đủ instance và tài nguyên để phân bổ; nếu chỉ có một instance, không thể đặt standby ở một nơi độc lập. Standby không phải bản sao đồng bộ từng byte: nó có thể có một lượng changelog lag và cần thời gian catch up khi được promote.
+With `num.standby.replicas=1`, Kafka Streams tries to maintain one standby per task on a different instance. Sufficient instances and resources are needed for placement; if only one instance exists, a standby cannot be placed on an independent host. A standby is not a byte-for-byte synchronous replica: it can have some changelog lag and require catch-up time upon promotion.
 
-### 2.2. Warmup replica
+### 2.2. Warmup Replicas
 
-Khi rebalance yêu cầu chuyển một task sang instance khác nhưng instance đích chưa có standby đủ gần, Kafka Streams có thể tạo warmup replica. Warmup task khôi phục state từ changelog trong khi active task cũ tiếp tục xử lý. Khi warmup đã đạt recovery lag cho phép, Kafka Streams thực hiện probing rebalance để chuyển active task sang instance đã warm up.
+When a rebalance requires moving a task to another instance that does not yet have a sufficiently caught-up standby, Kafka Streams can create a warmup replica. The warmup task restores state from the changelog while the old active task continues processing. Once the warmup reaches the acceptable recovery lag, Kafka Streams triggers a probing rebalance to move the active task to the warmed-up instance.
 
-Warmup replica giảm nguy cơ chuyển task tới một instance phải restore toàn bộ state trong lúc đang nhận trách nhiệm xử lý. Nó hữu ích khi task cần di chuyển do rebalance, scale-out hoặc thay đổi assignment. Warmup có thể tạm thời tiêu thụ thêm tài nguyên và số lượng được giới hạn bởi `max.warmup.replicas`.
+Warmup replicas reduce the risk of moving a task to an instance that must restore full state while already responsible for processing. They are useful when tasks must migrate due to rebalances, scale-out, or assignment changes. Warmups temporarily consume extra resources, and their concurrency is bounded by `max.warmup.replicas`.
 
-### 2.3. Không phải mọi lần restart đều cần warmup
+### 2.3. Not Every Restart Requires Warmup
 
-Nếu instance khởi động lại với local state store còn nguyên vẹn và hợp lệ, Kafka Streams có thể tái sử dụng state cục bộ rồi đọc phần changelog còn thiếu. Nếu instance khác đang giữ standby đủ gần, task có thể được promote từ standby. Nếu không có state local/standby phù hợp, task cần restore từ changelog; warmup replica chủ yếu hỗ trợ quá trình chuyển task có chuẩn bị, không thay thế changelog hoặc cơ chế recovery.
+If an instance restarts with an intact, valid local state store, Kafka Streams can reuse local state and read only the missing changelog records. If another instance holds a sufficiently close standby, the task can be promoted from the standby. If no suitable local/standby state exists, the task must restore from the changelog; warmup replicas primarily assist planned task migrations rather than replacing changelogs or core recovery mechanisms.
 
-## 3. Cách standby replica được duy trì
+## 3. How Standby Replicas Are Maintained
 
-Khi active task cập nhật state store, Kafka Streams ghi các thay đổi vào changelog topic. Standby task trên instance khác đọc changelog partition và áp dụng thay đổi vào local standby store. Standby không đọc input topic để chạy processor topology như active task.
+When an active task updates a state store, Kafka Streams writes changes to the changelog topic. A standby task on another instance reads the changelog partition and applies updates to its local standby store. The standby does not read input topics to run the processor topology like an active task.
 
 ```mermaid
 sequenceDiagram
@@ -127,34 +127,34 @@ sequenceDiagram
     A->>C: Write state change
     C-->>S: Read changelog record
     S->>S: Update standby state store
-    Note over A,S: Standby state theo sau active state
+    Note over A,S: Standby state follows active state
 ```
 
-Changelog replication factor bảo vệ dữ liệu state trên Kafka broker; standby replica bảo vệ bằng một bản local state store trên Kafka Streams instance khác. Hai cơ chế bổ sung cho nhau:
+The changelog replication factor protects state data on Kafka brokers; standby replicas protect via a local state store copy on another Kafka Streams instance. These two mechanisms complement each other:
 
-- Changelog là nguồn durable để restore khi local store bị mất.
-- Standby là bản local đã được cập nhật gần đây để rút ngắn thời gian promotion.
-- Kafka topic replication factor không tự tạo standby task.
-- Standby task không thay thế broker replication hoặc backup.
+- The changelog is the durable source to restore from when a local store is lost.
+- A standby is a recently updated local copy that shortens promotion time.
+- Kafka topic replication factors do not automatically create standby tasks.
+- Standby tasks do not replace broker replication or backups.
 
-Nếu changelog topic có replication factor 1 và broker chứa partition bị mất, khả năng restore có thể bị ảnh hưởng dù ứng dụng có standby local. Production thường đặt replication factor của internal topics phù hợp với cluster (ví dụ 3 khi cluster có đủ broker) và theo dõi ISR/under-replicated partitions.
+If a changelog topic has a replication factor of 1 and the broker holding a partition fails, restore capability can be affected even if the application has local standbys. Production deployments typically set the replication factor of internal topics to match cluster standards (for example, 3 when the cluster has enough brokers) and monitor ISR/under-replicated partitions.
 
-## 4. Cấu hình số standby replica
+## 4. Configuring Standby Replicas
 
-Các cấu hình chính liên quan tới standby và warmup:
+Main configurations related to standby and warmup replicas:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định thường gặp |
+| Property | Meaning | Common Default |
 |---|---|---:|
-| `num.standby.replicas` | Số standby replica cho mỗi task | `0` |
-| `acceptable.recovery.lag` | Lag tối đa để một replica được xem là đủ gần cho promotion | `10000` records |
-| `max.warmup.replicas` | Giới hạn số warmup replica được tạo đồng thời trong quá trình chuyển task | `2` |
-| `probing.rebalance.interval.ms` | Khoảng thời gian tối đa giữa các lần probing rebalance để kiểm tra warmup replica đã catch up | `600000` ms |
-| `replication.factor` | Replication factor cho internal topics do Kafka Streams tạo | `1` |
-| `state.dir` | Thư mục lưu state store local | `/tmp/kafka-streams` trên nhiều môi trường mặc định |
+| `num.standby.replicas` | Number of standby replicas per task | `0` |
+| `acceptable.recovery.lag` | Maximum lag for a replica to be considered caught up enough for promotion | `10000` records |
+| `max.warmup.replicas` | Limit on concurrent warmup replicas created during task migration | `2` |
+| `probing.rebalance.interval.ms` | Maximum interval between probing rebalances checking whether warmup replicas have caught up | `600000` ms |
+| `replication.factor` | Replication factor for internal topics created by Kafka Streams | `1` |
+| `state.dir` | Directory storing local state stores | `/tmp/kafka-streams` on many default setups |
 
-Giá trị mặc định và hành vi có thể thay đổi theo phiên bản Kafka Streams. Hãy kiểm tra `StreamsConfig`/reference của đúng dependency đang triển khai trước khi chốt production config.
+Default values and behaviors may vary across Kafka Streams versions. Check `StreamsConfig`/reference docs for your exact deployed dependency before finalizing production configs.
 
-### 4.1. Cấu hình Java
+### 4.1. Java Configuration
 
 ```java
 Properties props = new Properties();
@@ -172,9 +172,9 @@ KafkaStreams streams = new KafkaStreams(topology, props);
 streams.start();
 ```
 
-Đây là cấu hình minh họa; cluster phải có đủ broker để tạo internal topics replication factor 3. `acceptable.recovery.lag` là ngưỡng theo số record lag trong changelog, không phải byte hoặc mili giây. Chọn ngưỡng thấp giúp yêu cầu replica gần bắt kịp hơn nhưng có thể kéo dài thời gian warmup; ngưỡng cao giúp promotion sớm hơn nhưng task có thể cần catch up thêm sau khi nhận active assignment.
+This is an illustrative configuration; the cluster must have enough brokers to create internal topics with replication factor 3. `acceptable.recovery.lag` is a threshold measured in changelog record lag, not bytes or milliseconds. Choosing a low threshold requires the replica to stay closer to caught up, potentially lengthening warmup; a higher threshold allows earlier promotion, though the task may need to catch up more records after receiving active assignment.
 
-### 4.2. Cấu hình bằng properties
+### 4.2. Properties Configuration
 
 ```properties
 application.id=orders-streams
@@ -188,122 +188,122 @@ replication.factor=3
 state.dir=/var/lib/orders-streams
 ```
 
-Tất cả instance của cùng một logical Kafka Streams application phải dùng cùng `application.id` và các cấu hình topology/serdes tương thích. `state.dir` là đường dẫn local; mỗi process trên cùng host cần thư mục riêng hoặc cách tổ chức state directory không xung đột. Không chia sẻ cùng một state directory cho nhiều process đang chạy.
+All instances of the same logical Kafka Streams application must use the same `application.id` and compatible topology/Serde configurations. `state.dir` is a local path; each process on the same host needs its own directory or non-conflicting state directory layout. Never share a single state directory across multiple running processes.
 
-## 5. `acceptable.recovery.lag` và điều kiện promotion
+## 5. `acceptable.recovery.lag` and Promotion Conditions
 
-Standby/warmup replica không cần nhất thiết có offset bằng active task ở mọi thời điểm. Kafka Streams dùng `acceptable.recovery.lag` để xác định một replica đã đủ gần với end offset của changelog partition hay chưa.
+Standby/warmup replicas do not necessarily have to match the active task's offset at every moment. Kafka Streams uses `acceptable.recovery.lag` to determine whether a replica is close enough to the changelog partition's end offset.
 
-Ví dụ:
+Example:
 
-| Replica | Lag changelog | Ngưỡng `acceptable.recovery.lag` | Có thể được xem là caught up? |
+| Replica | Changelog Lag | `acceptable.recovery.lag` Threshold | Considered Caught Up? |
 |---|---:|---:|---|
-| Standby A | 0 | 1.000 | Có |
-| Standby B | 800 | 1.000 | Có |
-| Warmup C | 4.500 | 1.000 | Chưa |
+| Standby A | 0 | 1,000 | Yes |
+| Standby B | 800 | 1,000 | Yes |
+| Warmup C | 4,500 | 1,000 | Not yet |
 
-Đây là ví dụ số học, không phải số đo từ cluster. Khi replica đạt ngưỡng, nó đủ điều kiện tham gia assignment/promotion theo cơ chế rebalance của Kafka Streams. Điều này không đồng nghĩa task đã sẵn sàng tức thì trong mọi tình huống: rebalance, task initialization, local store open và phần catch-up còn lại vẫn có thể mất thời gian.
+This is an arithmetic example, not cluster measurements. Once a replica meets the threshold, it becomes eligible for assignment/promotion under Kafka Streams' rebalancing mechanism. This does not mean the task is instantaneously ready in all situations: rebalancing, task initialization, opening local stores, and remaining catch-up can still take time.
 
-### 5.1. Chọn ngưỡng theo tốc độ cập nhật state
+### 5.1. Choosing the Threshold Based on State Update Rate
 
-Ngưỡng cần cân bằng giữa thời gian chờ warmup và lượng catch-up còn lại sau promotion:
+The threshold must balance warmup waiting time against remaining catch-up after promotion:
 
-- Ngưỡng nhỏ: replica phải gần sát active changelog hơn; giảm phần việc còn lại sau promotion nhưng warmup có thể lâu.
-- Ngưỡng lớn: replica được xem là đủ gần sớm hơn; promotion nhanh hơn nhưng task có thể phải xử lý nhiều changelog còn thiếu.
-- Ngưỡng bằng 0: yêu cầu replica bắt kịp tới end offset quan sát được; với luồng liên tục có thể khó đạt nếu state luôn thay đổi.
+- Small threshold: replica must stay closer to the active changelog; reduces remaining work after promotion, but warmup may take longer.
+- Large threshold: replica qualifies as caught up sooner; faster promotion, but the task may have to process more missing changelog records.
+- Zero threshold: requires the replica to reach the observed end offset; under continuous streams, this can be hard to achieve if state is constantly changing.
 
-Đo tốc độ phát sinh changelog, tốc độ restore và thời gian rebalance trong môi trường gần production. Không chọn ngưỡng chỉ dựa trên một con số mặc định.
+Measure changelog generation rate, restore throughput, and rebalance duration in a production-like environment. Do not pick thresholds based solely on default numbers.
 
-### 5.2. Lag không phải dung lượng state
+### 5.2. Lag Is Not State Size
 
-Recovery lag là số record changelog còn phía sau, không trực tiếp cho biết số byte hoặc thời gian restore. Một record có thể rất nhỏ hoặc chứa value lớn. Hai task có cùng lag 1.000 record có thể có thời gian restore rất khác nhau.
+Recovery lag is the count of changelog records behind, not directly the byte count or restore duration. A single record could be tiny or hold a large value. Two tasks with the same lag of 1,000 records can have vastly different restore times.
 
-Khi đánh giá readiness, kết hợp record lag với:
+When evaluating readiness, combine record lag with:
 
-- Restore records/second và bytes/second nếu có metric phù hợp.
-- Kích thước state store trên disk.
-- Compaction và số record thực sự cần replay.
-- CPU, disk I/O, network và broker throughput.
-- Thời gian từ khi task được gán tới khi state store sẵn sàng.
+- Restore records/second and bytes/second where metrics are available.
+- State store size on disk.
+- Compaction and actual number of records needing replay.
+- CPU, disk I/O, network, and broker throughput.
+- Time from task assignment until the state store is ready.
 
-## 6. Probing rebalance và warmup lifecycle
+## 6. Probing Rebalance and Warmup Lifecycle
 
-Warmup replica thường xuất hiện khi assignment cần chuyển task nhưng chưa có bản standby đủ gần ở instance đích. Thay vì lập tức bỏ active task cũ và bắt đầu restore toàn bộ ở instance mới, Kafka Streams có thể duy trì active task cũ, đồng thời giao warmup task cho instance đích.
+Warmup replicas typically appear when an assignment needs to migrate a task, yet no sufficiently caught-up standby exists on the target instance. Rather than immediately dropping the old active task and starting a full restore on the new instance, Kafka Streams can keep the old active task running while assigning a warmup task to the target instance.
 
 ```mermaid
 flowchart TD
-    A[Rebalance yêu cầu chuyển task] --> B{Có standby đủ gần ở instance đích?}
-    B -- Có --> C[Promote standby thành active]
-    B -- Không --> D[Tạo warmup replica]
-    D --> E[Restore state từ changelog]
+    A[Rebalance requests task move] --> B{Caught-up standby on target instance?}
+    B -- Yes --> C[Promote standby to active]
+    B -- No --> D[Create warmup replica]
+    D --> E[Restore state from changelog]
     E --> F{Lag <= acceptable.recovery.lag?}
-    F -- Chưa --> G[Tiếp tục warmup]
+    F -- Not yet --> G[Continue warmup]
     G --> E
-    F -- Đạt --> H[Probing rebalance]
-    H --> I[Chuyển active task sang instance đích]
-    C --> J[Tiếp tục xử lý topology]
+    F -- Reached --> H[Probing rebalance]
+    H --> I[Move active task to target instance]
+    C --> J[Continue processing topology]
     I --> J
 ```
 
-`probing.rebalance.interval.ms` đặt khoảng thời gian tối đa giữa các lần rebalance dùng để probe xem warmup replica đã đủ gần để nhận task chưa. Nếu khoảng này quá lớn, warmup có thể đã sẵn sàng nhưng việc chuyển task phải chờ lần probe tiếp theo. Nếu đặt quá nhỏ, rebalance có thể xảy ra thường xuyên hơn, tạo thêm overhead.
+`probing.rebalance.interval.ms` sets the maximum time between rebalances used to probe whether warmup replicas are close enough to take over tasks. If this interval is too long, a warmup may already be ready while task handoff waits for the next probe. If set too small, rebalances may happen too frequently, adding overhead.
 
 ### 6.1. `max.warmup.replicas`
 
-`max.warmup.replicas` giới hạn số warmup replica được tạo đồng thời trong quá trình tái phân bổ. Giới hạn này tránh việc một lần rebalance tạo quá nhiều bản state restore cùng lúc, gây áp lực lên broker, disk và network.
+`max.warmup.replicas` limits the number of warmup replicas created simultaneously during reassignment. This limit prevents a single rebalance from triggering too many concurrent state restores, which would strain brokers, disks, and networks.
 
-Giá trị cao có thể rút ngắn tổng thời gian di chuyển nhiều task nếu cluster còn tài nguyên. Giá trị thấp giới hạn mức tiêu thụ tài nguyên nhưng các task có thể phải warmup theo nhiều đợt. Hãy chọn dựa trên số task, kích thước state và năng lực restore.
+A higher value can shorten total migration time across many tasks if the cluster has spare capacity. A lower value bounds resource consumption, though tasks may have to warm up in multiple waves. Choose based on task count, state size, and restore capacity.
 
-### 6.2. Rebalance không phải failover tức thời
+### 6.2. Rebalancing Is Not Instant Failover
 
-Kafka Streams cần phát hiện instance lỗi, phối hợp group membership, tính lại assignment và khởi động task. Standby giúp giảm thời gian restore state; nó không loại bỏ thời gian phát hiện lỗi, rebalance hoặc initialization. Trong một số sự cố đồng thời (nhiều instance/broker lỗi), standby có thể không còn đủ bản sao hoặc cũng bị lag.
+Kafka Streams must detect failed instances, coordinate group membership, recompute assignments, and start tasks. Standbys reduce state restoration time; they do not eliminate failure detection, rebalancing, or initialization time. During correlated failures (multiple instances/brokers failing), standbys may lack sufficient copies or also lag behind.
 
-## 7. Ước lượng thời gian phục hồi
+## 7. Estimating Recovery Time
 
-Thời gian phục hồi ứng dụng (RTO) phụ thuộc vào nhiều thành phần:
+Application recovery time (RTO) depends on several components:
 
 \[
 T_{recovery} = T_{detect} + T_{rebalance} + T_{promote} + T_{catchup} + T_{resume}
 \]
 
-Đây là mô hình phân rã để lập kế hoạch; một số giai đoạn có thể chồng lấp. Khi warmup chạy trước probing rebalance, phần lớn `T_catchup` diễn ra trước thời điểm chuyển active task. Khi promote standby còn lag, phần catch-up có thể diễn ra sau promotion. Khi đo RTO, thống nhất mốc bắt đầu (ví dụ lần xử lý thành công cuối cùng) và mốc kết thúc (ví dụ output ổn định trở lại).
+This is a decomposition model for planning; some phases may overlap. When warmup runs prior to a probing rebalance, most of `T_catchup` occurs before active task handoff. When promoting a lagging standby, catch-up may occur after promotion. When measuring RTO, standardize the start marker (e.g., last successful processing) and end marker (e.g., stable output resumed).
 
-Trong đó:
+Where:
 
-- `T_detect`: thời gian phát hiện process/instance mất kết nối.
-- `T_rebalance`: thời gian group coordination và phân bổ task mới.
-- `T_promote`: thời gian mở/khởi tạo state store và đưa replica thành active.
-- `T_catchup`: thời gian áp dụng changelog còn thiếu.
-- `T_resume`: thời gian để throughput trở về mức ổn định.
+- `T_detect`: time to detect process/instance disconnection.
+- `T_rebalance`: time for group coordination and computing new task assignments.
+- `T_promote`: time to open/initialize state stores and transition the replica to active.
+- `T_catchup`: time to apply missing changelog records.
+- `T_resume`: time for throughput to return to steady state.
 
-Với standby đã bắt kịp, `T_catchup` thường nhỏ hơn restore toàn bộ state. Nếu không có standby phù hợp, task phải khôi phục từ local state còn hợp lệ hoặc đọc changelog nhiều hơn; thời gian có thể tăng theo kích thước state và throughput restore.
+With a caught-up standby, `T_catchup` is typically much smaller than a full state restore. Without a suitable standby, the task must recover from valid local state or read more of the changelog; duration grows with state size and restore throughput.
 
-### 7.1. Ví dụ tính thời gian restore
+### 7.1. Example Restore Time Calculation
 
-Giả sử một task có 12 triệu changelog records cần restore, tốc độ restore đo được là 80.000 records/giây và phần khởi tạo/rebalance mất 8 giây:
-
-\[
-T_{restore} \approx \frac{12.000.000}{80.000} + 8 = 158\text{ giây}
-\]
-
-Nếu standby chỉ còn lag 24.000 records:
+Suppose a task has 12 million changelog records to restore, measured restore throughput is 80,000 records/second, and initialization/rebalance takes 8 seconds:
 
 \[
-T_{catchup} \approx \frac{24.000}{80.000} = 0,3\text{ giây}
+T_{restore} \approx \frac{12,000,000}{80,000} + 8 = 158\text{ seconds}
 \]
 
-Phép tính chỉ minh họa. Restore thực tế bị ảnh hưởng bởi compaction, record size, RocksDB flush/compaction, disk throughput, network, CPU, rebalance và tốc độ tạo changelog mới. Đo từ metrics và failover drill thay vì dùng công thức như cam kết SLO.
+If a standby only lags by 24,000 records:
 
-### 7.2. RTO và RPO
+\[
+T_{catchup} \approx \frac{24,000}{80,000} = 0.3\text{ seconds}
+\]
 
-Standby replica chủ yếu giảm RTO bằng cách giữ state gần bắt kịp. Standby local không phải nguồn durability độc lập: khả năng khôi phục state và RPO phụ thuộc vào changelog đã được ghi bền vững, producer/transaction semantics và replication của Kafka internal topics. Nếu changelog replication factor thấp hoặc broker mất dữ liệu, standby không thay thế được bản sao durable trên broker.
+These calculations are purely illustrative. Real restoration is affected by compaction, record size, RocksDB flush/compaction, disk throughput, network, CPU, rebalances, and the rate of new changelog generation. Measure from metrics and failover drills rather than treating formulas as SLO commitments.
 
-Với `processing.guarantee=exactly_once_v2`, Kafka Streams phối hợp input offsets, changelog và output records trong Kafka transaction theo topology; điều này giúp bảo đảm nhất quán Kafka-to-Kafka. Nó không làm database hoặc API ngoài Kafka tham gia transaction.
+### 7.2. RTO and RPO
 
-## 8. Số instance và failure domain
+Standby replicas primarily reduce RTO by keeping state nearly caught up. Local standbys are not an independent durability source: state recoverability and RPO depend on durably written changelogs, producer/transaction semantics, and replication of Kafka internal topics. If the changelog replication factor is low or brokers lose data, standbys cannot replace durable replicas on brokers.
 
-Đặt `num.standby.replicas=1` không có nghĩa tự động có HA nếu chỉ chạy một instance hoặc tất cả instance nằm trên cùng một host. Standby cần được đặt trên instance khác với active task để chịu được lỗi instance.
+With `processing.guarantee=exactly_once_v2`, Kafka Streams coordinates input offsets, changelogs, and output records inside Kafka transactions per topology; this ensures Kafka-to-Kafka consistency. It does not enlist external databases or APIs into the transaction.
 
-Ví dụ với một task:
+## 8. Instance Count and Failure Domains
+
+Setting `num.standby.replicas=1` does not automatically grant HA if only one instance runs or all instances reside on the same host. Standbys must be placed on a different instance than the active task to survive instance failures.
+
+Example with one task:
 
 ```mermaid
 flowchart TB
@@ -317,178 +317,178 @@ flowchart TB
     C --> B
 ```
 
-Nếu Host A lỗi, task có thể được chuyển sang B sau khi group phát hiện lỗi và rebalance. Nếu A và B cùng nằm trên một VM/host, lỗi host có thể làm mất cả active lẫn standby.
+If Host A fails, the task can move to B after the group detects the failure and rebalances. If A and B reside on the same VM/host, a host failure can wipe out both active and standby copies.
 
-### 8.1. Quy tắc sizing cơ bản
+### 8.1. Basic Sizing Guidelines
 
-Với `N` active task và `S` standby replica/task, tổng số bản task logic cần được đặt xấp xỉ `N × (1 + S)`. Đây là nhu cầu placement, không phải công thức số instance chính xác: một instance có thể chứa nhiều task, còn số instance cần thiết phụ thuộc assignment, concurrency, CPU/RAM/disk và failure domain.
+With `N` active tasks and `S` standby replicas per task, the total logical task instances to place is approximately `N × (1 + S)`. This represents placement demand, not an exact instance count formula: one instance can host multiple tasks, while required instance count depends on assignment, concurrency, CPU/RAM/disk, and failure domains.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Muốn có một standby độc lập, cần ít nhất hai instance có thể nhận task.
-- Muốn chịu lỗi nhiều instance hơn, cần nhiều standby và đủ instance còn sống để nhận chúng.
-- Tách instance theo host/rack/zone nếu mục tiêu là chịu lỗi failure domain đó.
-- Dự phòng CPU, RAM, disk và network để instance còn lại có thể chạy active task sau failover.
-- Không đặt số standby cao hơn khả năng lưu trữ và duy trì changelog của cluster.
+- To maintain one independent standby, at least two instances capable of hosting tasks are required.
+- To tolerate multiple instance failures, more standbys and enough surviving instances to host them are needed.
+- Spread instances across hosts/racks/zones if tolerating those failure domains is required.
+- Provision headroom in CPU, RAM, disk, and network so remaining instances can run active tasks after failover.
+- Do not set standby counts higher than the cluster's capacity to store and serve changelogs.
 
-### 8.2. Standby có chi phí
+### 8.2. Standbys Have Costs
 
-Standby replica không chạy processor topology trên input nhưng vẫn tiêu thụ tài nguyên:
+Standby replicas do not run the processor topology on inputs, but they still consume resources:
 
-- Broker phải lưu changelog và phục vụ thêm consumer reads.
-- Instance phải giữ local state store và cập nhật liên tục.
-- Network tăng do standby đọc changelog.
-- Disk tăng theo số state replica.
-- CPU tăng do deserialize và áp dụng changelog.
-- Rebalance/restore có thể tạo thêm tải tạm thời.
+- Brokers must store changelogs and serve additional consumer reads.
+- Instances must hold local state stores and continuously apply updates.
+- Network traffic increases from standbys reading changelogs.
+- Disk usage scales with the number of state replicas.
+- CPU usage increases from deserializing and applying changelogs.
+- Rebalances/restores can create temporary load spikes.
 
-Tăng standby từ 0 lên 1 thường là thay đổi lớn về resilience; tăng từ 1 lên 2 có thể tăng đáng kể chi phí. Hãy đo state size và failure scenario trước khi tăng số lượng.
+Going from 0 to 1 standby is typically a major jump in resilience; going from 1 to 2 can significantly raise costs. Measure state sizes and failure scenarios before increasing counts.
 
-## 9. State store, changelog và replication factor
+## 9. State Stores, Changelogs, and Replication Factor
 
-Standby chỉ hữu ích khi có thể phục hồi state. Cần kiểm tra cấu hình state store và internal topics:
+Standbys are only useful when state can be recovered. Inspect state store and internal topic configurations:
 
-| Thành phần | Vai trò | Kiểm tra |
+| Component | Role | Checks |
 |---|---|---|
-| Persistent state store | Lưu state cục bộ | Disk capacity, state directory, permissions |
-| Changelog topic | Nguồn phục hồi state | Replication factor, ISR, retention/compaction |
-| Standby task | Bản state trên instance khác | Lag, assignment, disk và restore health |
-| Input topic | Nguồn record nghiệp vụ | Retention, partition count và replication |
-| Repartition topic | Phục vụ repartition trong topology | Replication và throughput nếu topology tạo topic này |
+| Persistent state store | Stores local state | Disk capacity, state directory, permissions |
+| Changelog topic | State recovery source | Replication factor, ISR, retention/compaction |
+| Standby task | State copy on another instance | Lag, assignment, disk, and restore health |
+| Input topic | Business record source | Retention, partition count, and replication |
+| Repartition topic | Supports repartitioning in topology | Replication and throughput if created by topology |
 
-`replication.factor` trong Kafka Streams cấu hình replication factor cho internal topics do Streams tạo, như repartition/changelog topics. Nếu cluster chưa có đủ broker theo replication factor yêu cầu, tạo internal topic có thể thất bại. Với production, đặt giá trị phù hợp số broker và policy cluster; ví dụ `3` khi có ít nhất ba broker đủ điều kiện.
+`replication.factor` in Kafka Streams configures the replication factor for Streams-created internal topics such as repartition/changelog topics. If the cluster lacks enough brokers for the requested replication factor, internal topic creation can fail. In production, set a value matching broker count and cluster policy—for example, `3` when at least three eligible brokers exist.
 
-Không nhầm replication factor của changelog với `num.standby.replicas`: một bên là bản sao log trên broker, bên kia là bản sao state store trên Streams instance.
+Do not confuse changelog replication factor with `num.standby.replicas`: one is log replication on brokers, while the other is task state replication across Streams instances.
 
-### 9.1. Compaction và restore
+### 9.1. Compaction and Restoration
 
-Changelog key-value store thường được compact để giữ bản cập nhật mới nhất cho mỗi key. Vì vậy restore không nhất thiết đọc toàn bộ lịch sử thay đổi từ khi ứng dụng bắt đầu; nó đọc dữ liệu còn lại theo semantics của topic và có thể tận dụng local state/checkpoint.
+Key-value store changelogs are typically compacted to retain the latest update per key. Thus, restoration does not necessarily read the entire history of changes since the application started; it reads remaining data per topic semantics and can leverage local state/checkpoints.
 
-Không tự đặt retention ngắn cho changelog nếu không hiểu store semantics. Window/session stores có thể cần retention theo thời gian; tombstone và compaction cũng có vai trò trong việc xóa key khỏi state. Thay đổi cleanup policy hoặc xóa changelog có thể làm state restore sai hoặc không thể phục hồi.
+Do not manually set short retention on changelogs without understanding store semantics. Window/session stores may require time-based retention; tombstones and compaction also play a role in deleting keys from state. Altering cleanup policies or deleting changelogs can cause incorrect state restoration or make recovery impossible.
 
-### 9.2. Global store
+### 9.2. Global Stores
 
-`GlobalKTable`/global state store được sao chép tới mọi Kafka Streams instance theo thiết kế riêng. Nó không được quản lý như standby replica của một task partitioned thông thường. Global store có chi phí nhân bản toàn bộ state trên mọi instance; đừng dùng `num.standby.replicas` như cách điều khiển số bản sao global store.
+`GlobalKTable`/global state stores are replicated to every Kafka Streams instance by their own design. They are not managed like standby replicas of a normal partitioned task. Global stores incur the cost of replicating the entire state on every instance; do not use `num.standby.replicas` expecting to control global store replica counts.
 
-## 10. Local state directory và triển khai container
+## 10. Local State Directories and Container Deployments
 
-`state.dir` xác định nơi Kafka Streams lưu local state. Với container/Kubernetes, cần quyết định state directory nằm trên ephemeral disk hay persistent volume.
+`state.dir` defines where Kafka Streams stores local state. In container/Kubernetes environments, decide whether state directories live on ephemeral disks or persistent volumes.
 
-| Lựa chọn | Ưu điểm | Hạn chế |
+| Option | Advantages | Limitations |
 |---|---|---|
-| Ephemeral local disk | Đơn giản, instance mới có thể restore từ changelog | Restart trên node khác thường phải restore nhiều state hơn |
-| Persistent volume | Có thể tái sử dụng local state sau restart/reschedule phù hợp | Cần xử lý attach/mount, locking và locality; không thay standby ở failure domain khác |
-| Local SSD/NVMe | Restore và state access nhanh | Dữ liệu có thể mất khi node lỗi; cần changelog/standby |
+| Ephemeral local disk | Simple; new instances can restore from changelog | Restarts on another node usually require restoring more state |
+| Persistent volume | Can reuse local state after suitable restarts/reschedules | Requires handling attach/mount, locking, and locality; does not replace standbys in another failure domain |
+| Local SSD/NVMe | Fast restoration and state access | Data can be lost on node failure; needs changelog/standby |
 
-Không mount cùng một state directory cho nhiều process Kafka Streams cùng `application.id` nếu không có cơ chế isolation phù hợp. Mỗi instance cần local state path có quyền truy cập và lock đúng. Persistent volume có thể giúp restart nhanh nhưng nếu volume không attach kịp, local state không sẵn sàng thì task vẫn cần restore.
+Do not mount the same state directory across multiple Kafka Streams processes with the same `application.id` without proper isolation. Each instance needs a local state path with correct access permissions and locking. Persistent volumes can speed up restarts, but if a volume fails to attach in time and local state is unavailable, tasks still need to restore.
 
-Trong Kubernetes, anti-affinity/topology spread có thể giúp đặt pod trên node/zone khác nhau. Hãy xác minh assignment thực tế của standby và failure domain; cấu hình scheduler không tự bảo đảm Kafka Streams đặt standby theo rack/zone nếu assignment strategy không hỗ trợ hoặc không nhận được metadata cần thiết.
+In Kubernetes, anti-affinity/topology spread can help place pods across different nodes/zones. Verify actual standby assignments and failure domains; scheduler rules alone do not guarantee Kafka Streams places standbys across racks/zones if the assignment strategy lacks support or necessary metadata.
 
-## 11. Rebalance và cooperative task movement
+## 11. Rebalancing and Cooperative Task Movement
 
-Kafka Streams cần thay đổi assignment khi instance tham gia/rời group, số stream thread thay đổi hoặc metadata topology/partition thay đổi. Rebalance có thể đóng/mở task và làm state restore phát sinh.
+Kafka Streams must alter assignments when instances join/leave the group, stream thread counts change, or topology/partition metadata changes. Rebalances can close/open tasks and trigger state restoration.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- Thời gian phát hiện process mất kết nối (`session.timeout.ms`, heartbeat và group protocol).
-- Số task/partition và độ phức tạp topology.
-- Standby assignment có sẵn và recovery lag.
-- Warmup replica count và probing interval.
-- Thời gian restore/catch-up.
-- Tải broker và instance khi nhiều task restore đồng thời.
+- Process disconnect detection time (`session.timeout.ms`, heartbeats, and group protocol).
+- Number of tasks/partitions and topology complexity.
+- Available standby assignments and recovery lag.
+- Warmup replica count and probing interval.
+- Restoration/catch-up duration.
+- Broker and instance load when many tasks restore concurrently.
 
-Cooperative rebalancing giúp giảm việc dừng toàn bộ assignment không cần thiết bằng cách chuyển partition/task theo từng bước trong các cơ chế hỗ trợ. Tuy vậy, task đang di chuyển vẫn có thể cần suspend/close và state catch-up; không nên kỳ vọng không có pause hoặc latency spike.
+Cooperative rebalancing reduces unnecessary full-assignment pauses by transferring partitions/tasks incrementally in supported mechanisms. Nevertheless, migrating tasks may still need to suspend/close and catch up state; do not expect zero pauses or zero latency spikes.
 
-Khi rolling deployment, tránh restart toàn bộ instance cùng lúc. Rolling one-at-a-time, đủ capacity dự phòng và standby replicas giúp duy trì khả năng xử lý trong khi từng instance được nâng cấp.
+During rolling deployments, avoid restarting all instances simultaneously. Rolling one-at-a-time with adequate spare capacity and standby replicas helps preserve processing capability while each instance upgrades.
 
-## 12. Quy trình failover khi active instance lỗi
+## 12. Failover Workflow When an Active Instance Fails
 
-Giả sử instance A đang chạy active task cho partition 0 và instance B duy trì standby task tương ứng:
+Suppose instance A runs the active task for partition 0 and instance B maintains the corresponding standby task:
 
-1. Instance A dừng hoặc mất kết nối.
-2. Kafka Streams group phát hiện membership thay đổi.
-3. Group rebalance và xác định instance B có standby phù hợp.
-4. Standby task được promote thành active task theo assignment mới.
-5. Task hoàn tất phần initialization/catch-up cần thiết.
-6. Input processing tiếp tục trên B.
-7. Instance mới hoặc instance đã hồi phục có thể nhận standby/warmup task theo assignment.
+1. Instance A stops or disconnects.
+2. The Kafka Streams group detects the membership change.
+3. The group rebalances and identifies that instance B holds a suitable standby.
+4. The standby task is promoted to active under the new assignment.
+5. The task completes required initialization/catch-up.
+6. Input processing resumes on B.
+7. A new or recovered instance can receive a standby/warmup task under assignment.
 
-Thời gian gián đoạn còn phụ thuộc phát hiện lỗi và rebalance. Nếu standby bị lag, B phải catch up phần changelog còn thiếu. Nếu standby cũng lỗi hoặc không có bản sao phù hợp, task phải restore từ changelog.
+Outage duration still depends on failure detection and rebalancing. If the standby lagged behind, B must catch up the missing changelog records. If the standby also failed or no suitable copy exists, the task must restore from the changelog.
 
-### 12.1. Hai instance cùng lỗi
+### 12.1. Two Instances Failing Simultaneously
 
-Nếu active và standby cùng nằm trong failure domain bị mất (ví dụ cùng node/zone), lợi ích standby không còn. Task phải restore từ changelog trên broker và chờ một instance khác nhận assignment. Vì vậy cần thiết kế placement theo failure domain mà ứng dụng muốn chịu được.
+If active and standby reside in the same failed failure domain (e.g., same node/zone), the standby's benefit is lost. The task must restore from the changelog on brokers and wait for another instance to accept assignment. Therefore, design placement around the failure domains your application must survive.
 
-### 12.2. Broker/changelog lỗi
+### 12.2. Broker/Changelog Failures
 
-Nếu Streams instance còn sống nhưng changelog partition không khả dụng do broker failure, standby có thể ngừng catch up. Nếu replication factor và ISR không đủ, nguồn phục hồi cũng có thể bị ảnh hưởng. Standby local không phải bản backup độc lập khỏi lỗi đồng thời của các instance và broker.
+If Streams instances remain healthy while a changelog partition becomes unavailable due to broker failures, standbys may stop catching up. If replication factor and ISR are insufficient, the recovery source itself can be impacted. Local standbys are not an independent backup isolated from simultaneous instance and broker failures.
 
-## 13. Rolling deployment và warmup
+## 13. Rolling Deployments and Warmup
 
-Khi triển khai version mới, task có thể được chuyển giữa instance cũ và mới. Nếu state store lớn, warmup replica cho phép instance mới khôi phục state trước khi nhận active task, giảm thời gian gián đoạn trong lúc migration.
+When deploying a new version, tasks may move between old and new instances. If state stores are large, warmup replicas allow new instances to restore state before taking over active tasks, reducing downtime during migration.
 
-Quy trình triển khai khuyến nghị:
+Recommended deployment workflow:
 
-1. Xác minh version mới tương thích với state store/schema và internal topic hiện tại.
-2. Bảo đảm còn đủ instance cũ hoạt động trong khi instance mới warmup.
-3. Cấu hình `max.warmup.replicas` để giới hạn tải restore đồng thời.
-4. Theo dõi warmup lag và probing rebalance.
-5. Chờ task mới đạt `acceptable.recovery.lag` trước khi kỳ vọng promotion.
-6. Kiểm tra active task đã chuyển và output/lag ổn định.
-7. Tiếp tục rolling instance tiếp theo.
+1. Verify the new version is compatible with existing state stores/schemas and internal topics.
+2. Ensure enough old instances remain running while new instances warm up.
+3. Configure `max.warmup.replicas` to bound concurrent restoration load.
+4. Monitor warmup lag and probing rebalances.
+5. Wait for new tasks to reach `acceptable.recovery.lag` before expecting promotion.
+6. Verify active tasks have migrated and output/lag have stabilized.
+7. Proceed with rolling the next instance.
 
-Không thay đổi store name, serde hoặc topology state incompatibly trong rolling deployment nếu chưa có migration strategy. Kafka Streams có thể cần reset/rebuild state hoặc nâng cấp theo quy trình tương thích version cụ thể.
+Do not change store names, Serdes, or stateful topology incompatibly during a rolling deployment without a migration strategy. Kafka Streams may require resetting/rebuilding state or following version-specific upgrade procedures.
 
-## 14. Giám sát standby, warmup và state restore
+## 14. Monitoring Standbys, Warmup, and State Restoration
 
-Không chỉ nhìn trạng thái process `RUNNING`. Cần biết task nào active/standby/warmup, lag của standby và tốc độ restore.
+Do not watch only the `RUNNING` process status. You must know which tasks are active/standby/warmup, standby lag, and restoration rates.
 
-| Metric/quan sát | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric/Observation | Meaning | Signals to Investigate |
 |---|---|---|
-| `standby-records-lag` | Số record standby còn sau changelog end offset | Tăng liên tục hoặc không giảm khi tải bình thường |
-| `standby-records-lag-max` | Lag lớn nhất trong các standby task | Một task bị tụt xa so với các task khác |
-| `restore-records-rate` / `restore-records-total` | Tốc độ và tổng record restore | Restore rate thấp bất thường |
-| `restore-latency-avg` / `restore-latency-max` | Độ trễ restore | Tăng mạnh khi restart/rolling deploy |
-| `rebalance-total` / `rebalance-latency-avg` | Số lần và thời gian rebalance | Rebalance lặp lại hoặc kéo dài |
-| Active/standby task count | Số task theo trạng thái | Thiếu standby so với cấu hình mong muốn |
-| Changelog under-replicated partitions | Độ an toàn của nguồn state | ISR thấp hoặc partition offline |
-| Local state size/disk usage | Dung lượng state replica | Disk gần đầy, I/O wait tăng |
+| `standby-records-lag` | Records the standby is behind the changelog end offset | Steadily growing or failing to drop under normal load |
+| `standby-records-lag-max` | Maximum lag across standby tasks | One task falling far behind others |
+| `restore-records-rate` / `restore-records-total` | Restoration rate and total restored records | Unusually low restore rate |
+| `restore-latency-avg` / `restore-latency-max` | Restoration latency | Sharp spike during restarts/rolling deploys |
+| `rebalance-total` / `rebalance-latency-avg` | Rebalance count and duration | Repeated or prolonged rebalances |
+| Active/standby task count | Task counts by state | Fewer standbys than configured target |
+| Changelog under-replicated partitions | Health of state recovery source | Low ISR or offline partitions |
+| Local state size/disk usage | Size of state replicas | Disk nearing full, rising I/O wait |
 
-Tên metric, group, tag và mức sẵn có thay đổi theo phiên bản Kafka Streams. Xác nhận JMX/metrics thực tế của version đang chạy và tránh viết dashboard phụ thuộc vào tên metric chưa được kiểm tra.
+Metric names, groups, tags, and availability vary across Kafka Streams versions. Verify actual JMX/metrics on your running version and avoid building dashboards against unverified metric names.
 
-### 14.1. Cảnh báo nên có
+### 14.1. Recommended Alerts
 
-- Standby lag vượt ngưỡng trong thời gian dài.
-- Không đủ standby task sau rebalance.
-- Warmup task tồn tại quá lâu hoặc restore rate gần bằng 0.
-- Probing rebalance liên tục nhưng task không được promote.
-- Restore latency vượt recovery SLO.
-- Changelog topic có under-replicated/offline partition.
-- State directory hoặc disk gần đầy.
-- Rebalance count tăng đột biến hoặc instance liên tục rời group.
+- Standby lag exceeds threshold for an extended period.
+- Insufficient standby tasks after a rebalance.
+- Warmup task persists too long or restore rate is near zero.
+- Continuous probing rebalances without tasks being promoted.
+- Restore latency exceeds recovery SLO.
+- Changelog topic has under-replicated/offline partitions.
+- State directory or disk nearly full.
+- Rebalance count spikes or instances repeatedly leave the group.
 
 ## 15. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có standby task dù `num.standby.replicas=1` | Không đủ instance, task không có changelog, assignment/capacity không phù hợp | Kiểm tra instance count, state store logging, task assignment và log |
-| Standby lag tăng liên tục | Broker/network chậm, standby CPU/disk thiếu, changelog write rate cao | Đo restore/read throughput, tăng capacity hoặc giảm tải state update |
-| Warmup không được promote | Lag chưa đạt ngưỡng, probing interval dài, rebalance lỗi | Kiểm tra `acceptable.recovery.lag`, probing metric và group logs |
-| Rebalance kéo dài | Nhiều task restore, group instability hoặc state lớn | Kiểm tra membership, restore throughput và warmup limit |
-| Restart luôn restore toàn bộ state | Local state mất/không hợp lệ, state.dir ephemeral, changelog/local state không tương thích | Kiểm tra volume, permissions, application ID và restore logs |
-| Changelog topic không được tạo | Replication factor lớn hơn số broker phù hợp hoặc ACL/quota lỗi | Kiểm tra `replication.factor`, broker count, ACL và broker logs |
-| Standby không catch up khi broker lỗi | Changelog partition unavailable hoặc ISR không đủ | Khôi phục broker/ISR và kiểm tra replication factor |
-| Disk tăng gấp đôi sau bật standby | Mỗi standby giữ một bản local state | Dự trù disk theo số replica và task placement |
-| Rolling deploy gây downtime dài | Instance cũ dừng trước khi warmup đủ | Rolling chậm hơn, giữ capacity và theo dõi lag trước promotion |
-| Task promotion xong nhưng throughput thấp | Catch-up còn lại, cache/store warmup hoặc downstream chậm | Đo task processing, restore và output latency sau promotion |
+| No standby tasks despite `num.standby.replicas=1` | Insufficient instances, task lacks changelog, unsuitable assignment/capacity | Check instance count, state store logging, task assignment, and logs |
+| Standby lag growing continuously | Slow broker/network, insufficient standby CPU/disk, high changelog write rate | Measure restore/read throughput, add capacity, or reduce state update load |
+| Warmup not promoted | Lag has not met threshold, long probing interval, rebalance errors | Check `acceptable.recovery.lag`, probing metrics, and group logs |
+| Prolonged rebalances | Many tasks restoring, group instability, or large state | Inspect membership, restore throughput, and warmup limits |
+| Restarts always restore full state | Local state lost/invalid, ephemeral `state.dir`, incompatible changelog/local state | Check volumes, permissions, application ID, and restore logs |
+| Changelog topic fails to create | Replication factor exceeds eligible brokers or ACL/quota errors | Check `replication.factor`, broker count, ACLs, and broker logs |
+| Standby stops catching up on broker failure | Changelog partition unavailable or insufficient ISR | Restore brokers/ISR and verify replication factor |
+| Disk doubles after enabling standbys | Each standby keeps a local state copy | Provision disk for replica counts and task placement |
+| Rolling deploy causes long downtime | Old instances stopped before warmup completed | Roll more slowly, keep spare capacity, and watch lag before promotion |
+| Task promoted but throughput is low | Remaining catch-up, cache/store warmup, or slow downstream | Measure task processing, restoration, and output latency after promotion |
 
-Khi điều tra, ghi lại application ID, instance ID, task ID, input partition, changelog partition, active/standby state, lag và thời điểm rebalance. So sánh các instance để xác định bottleneck là broker, network, disk hay processor.
+When investigating, record application ID, instance ID, task ID, input partition, changelog partition, active/standby state, lag, and rebalance timestamps. Compare instances to identify whether the bottleneck is broker, network, disk, or processor.
 
-## 16. Thực hành: đo thời gian phục hồi với standby replica
+## 16. Hands-On: Measuring Recovery Time with Standby Replicas
 
-Lab cần một Kafka cluster có ít nhất ba broker và hai Kafka Streams instance chạy cùng `application.id`. Dùng persistent key-value store hoặc aggregation để tạo state đủ lớn để quan sát restore.
+The lab requires a Kafka cluster with at least three brokers and two Kafka Streams instances running the same `application.id`. Use a persistent key-value store or aggregation to generate enough state to observe restoration.
 
-### 16.1. Tạo topology stateful
+### 16.1. Create a Stateful Topology
 
 ```java
 StreamsBuilder builder = new StreamsBuilder();
@@ -505,11 +505,11 @@ orders
     .to("orders.counts", Produced.with(Serdes.String(), Serdes.Long()));
 ```
 
-Gửi nhiều event với nhiều customer key để tạo state. Xác nhận changelog topic được tạo cho store và có replication factor mong muốn.
+Send many events across numerous customer keys to build state. Verify the changelog topic is created for the store with the desired replication factor.
 
-### 16.2. Chạy hai instance
+### 16.2. Run Two Instances
 
-Cấu hình chung:
+Shared configuration:
 
 ```properties
 application.id=orders-state-lab
@@ -521,82 +521,82 @@ probing.rebalance.interval.ms=30000
 replication.factor=3
 ```
 
-Chạy hai process trên hai host/container khác nhau. Dùng cùng application ID, nhưng `state.dir` riêng cho mỗi process. Xác nhận một task active và một standby được duy trì trên instance còn lại.
+Run two processes on two different hosts/containers. Use the same application ID, but separate `state.dir` paths per process. Confirm one task is active and one standby is maintained on the other instance.
 
-### 16.3. Đo failover
+### 16.3. Measure Failover
 
-1. Gửi event liên tục để changelog tiếp tục tăng.
-2. Ghi lại standby lag và processing throughput.
-3. Dừng đột ngột instance đang giữ active task.
-4. Đo thời gian từ lúc dừng đến lúc instance còn lại tiếp tục xử lý ổn định.
-5. Xác nhận task được promote và không có side effect duplicate ngoài chính sách.
-6. Khởi động lại instance đã dừng và quan sát assignment standby/warmup mới.
+1. Continuously send events so the changelog keeps growing.
+2. Record standby lag and processing throughput.
+3. Abruptly stop the instance holding the active task.
+4. Measure the time from stopping until the remaining instance resumes steady processing.
+5. Verify the task is promoted and no out-of-policy duplicate side effects occur.
+6. Restart the stopped instance and observe the new standby/warmup assignment.
 
-Lặp lại khi `num.standby.replicas=0` để so sánh thời gian restore từ changelog với promotion từ standby. Không thay đổi hai biến cùng lúc nếu muốn đo ảnh hưởng riêng của standby.
+Repeat with `num.standby.replicas=0` to compare full changelog restoration time against standby promotion. Do not change two variables at once if you want to isolate the impact of standbys.
 
-### 16.4. Thử warmup replica
+### 16.4. Test Warmup Replicas
 
-1. Tạo state đủ lớn và chạy nhiều task trên các instance.
-2. Scale thêm một instance hoặc tạo tình huống assignment cần chuyển task.
-3. Theo dõi warmup task và restore lag.
-4. Đặt `probing.rebalance.interval.ms` ngắn hơn trong môi trường lab để quan sát lần probe.
-5. Xác nhận task chỉ chuyển active sau khi đạt recovery lag theo policy.
-6. Tăng/giảm `max.warmup.replicas` và so sánh thời gian hoàn tất với CPU/network/disk.
+1. Build substantial state and run multiple tasks across instances.
+2. Scale out an additional instance or trigger a scenario where assignment needs to migrate tasks.
+3. Observe warmup tasks and restore lag.
+4. Set a shorter `probing.rebalance.interval.ms` in the lab environment to observe probes.
+5. Confirm tasks only switch active after meeting the recovery lag policy.
+6. Increase/decrease `max.warmup.replicas` and compare completion time against CPU/network/disk usage.
 
-Không dùng giá trị probing quá thấp trong production nếu chưa đo overhead rebalance.
+Do not use overly low probing intervals in production without measuring rebalance overhead.
 
-### 16.5. Bảng kết quả
+### 16.5. Results Table
 
-| Kịch bản | Standby lag trước lỗi | Thời gian phát hiện | Thời gian rebalance/promotion | Tổng RTO |
+| Scenario | Standby lag before failure | Detection time | Rebalance/promotion time | Total RTO |
 |---|---:|---:|---:|---:|
-| Không có standby | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo |
-| Một standby gần bắt kịp | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo |
-| Standby lag cao | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo |
-| Warmup khi scale-out | Ghi số đo | Không áp dụng lỗi process | Ghi số đo | Ghi thời gian chuyển task |
+| No standby | Record measurement | Record measurement | Record measurement | Record measurement |
+| One nearly caught-up standby | Record measurement | Record measurement | Record measurement | Record measurement |
+| High standby lag | Record measurement | Record measurement | Record measurement | Record measurement |
+| Warmup during scale-out | Record measurement | Process failure N/A | Record measurement | Record task handoff time |
 
-Đừng điền số giả định vào kết quả lab. Ghi số đo thực tế, cấu hình, kích thước state và version Kafka Streams để kết quả có thể lặp lại.
+Do not fill lab results with fabricated numbers. Record actual measurements, configurations, state sizes, and the Kafka Streams version so results are reproducible.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Stateful store quan trọng có changelog logging bật.
-- [ ] `num.standby.replicas` phù hợp RTO và capacity.
-- [ ] Standby được phân bố trên instance/failure domain độc lập với active task.
-- [ ] Số instance sống còn đủ để nhận active và standby tasks khi một instance lỗi.
-- [ ] Internal topic `replication.factor` phù hợp số broker và policy durability.
-- [ ] `acceptable.recovery.lag` được chọn theo đo đạc restore và tốc độ changelog.
-- [ ] `max.warmup.replicas` không tạo quá nhiều tải restore đồng thời.
-- [ ] `probing.rebalance.interval.ms` cân bằng giữa thời gian chuyển task và overhead rebalance.
-- [ ] `state.dir` có dung lượng, quyền truy cập và isolation cho từng process.
-- [ ] Local disk/persistent volume có chiến lược khi node bị mất.
-- [ ] Changelog topic compaction/retention không bị thay đổi tùy tiện.
-- [ ] Theo dõi standby lag, warmup progress, restore latency, rebalance và disk.
-- [ ] Đã kiểm thử active instance failure, standby lag, broker failure và rolling deployment.
-- [ ] Đã đo RTO từ failover drill và có capacity headroom.
-- [ ] Có kế hoạch rebuild state khi changelog/local state không còn khả dụng.
+- [ ] Critical stateful stores have changelog logging enabled.
+- [ ] `num.standby.replicas` fits RTO and capacity.
+- [ ] Standbys are distributed on instances/failure domains independent of active tasks.
+- [ ] Surviving instances are sufficient to take over active and standby tasks when one instance fails.
+- [ ] Internal topic `replication.factor` matches broker count and durability policy.
+- [ ] `acceptable.recovery.lag` is chosen based on measured restoration and changelog rates.
+- [ ] `max.warmup.replicas` does not induce excessive concurrent restoration load.
+- [ ] `probing.rebalance.interval.ms` balances task handoff speed and rebalance overhead.
+- [ ] `state.dir` has sufficient capacity, permissions, and per-process isolation.
+- [ ] Local disk/persistent volume has a strategy for node loss.
+- [ ] Changelog topic compaction/retention are not altered arbitrarily.
+- [ ] Standby lag, warmup progress, restore latency, rebalances, and disk are monitored.
+- [ ] Active instance failures, standby lag, broker failures, and rolling deployments have been tested.
+- [ ] RTO has been measured via failover drills with capacity headroom.
+- [ ] A plan exists to rebuild state if changelogs/local state become unavailable.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Active task khác standby task ở quyền xử lý input records như thế nào?
-2. Changelog topic phục vụ mục đích gì đối với state store?
-3. Vì sao standby replica không thay thế replication factor của changelog topic?
-4. `num.standby.replicas=1` cần điều kiện placement nào để có HA thực sự?
-5. Warmup replica khác standby replica ở thời điểm và mục đích tạo ra như thế nào?
-6. `acceptable.recovery.lag` đo bằng đơn vị nào và ảnh hưởng promotion ra sao?
-7. `probing.rebalance.interval.ms` và `max.warmup.replicas` giải quyết hai vấn đề gì?
-8. Vì sao standby lag bằng 0 vẫn không đồng nghĩa failover tức thì?
-9. Tại sao store tắt changelog logging không thể phục hồi từ changelog?
-10. Những thành phần nào tạo nên RTO khi active instance bị lỗi?
-11. Vì sao cần đặt standby trên failure domain khác?
-12. Metric nào giúp phát hiện warmup task không catch up?
-13. Khi nào persistent volume giúp restart nhanh và khi nào vẫn cần restore?
-14. Làm sao kiểm thử lợi ích thực tế của standby replica?
+1. How do active tasks differ from standby tasks in permission to process input records?
+2. What purpose do changelog topics serve for state stores?
+3. Why do standby replicas not replace the changelog topic replication factor?
+4. What placement conditions does `num.standby.replicas=1` require for true HA?
+5. How do warmup replicas differ from standby replicas in creation timing and purpose?
+6. In what unit is `acceptable.recovery.lag` measured, and how does it affect promotion?
+7. What two problems do `probing.rebalance.interval.ms` and `max.warmup.replicas` solve?
+8. Why does zero standby lag still not guarantee instantaneous failover?
+9. Why can a store with changelog logging disabled not recover from a changelog?
+10. What components make up RTO when an active instance fails?
+11. Why should standbys be placed in a different failure domain?
+12. Which metrics help detect when a warmup task is failing to catch up?
+13. When do persistent volumes enable fast restarts and when is restoration still needed?
+14. How do you test the real-world benefit of standby replicas?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Streams — Configuring a Streams Application](https://kafka.apache.org/documentation/streams/developer-guide/config-streams.html): cấu hình `num.standby.replicas`, warmup, recovery lag, state directory và internal topics.
-- [Apache Kafka Streams — Fault Tolerance](https://kafka.apache.org/documentation/streams/architecture.html#streams_architecture_fault_tolerance): state store changelog, standby replicas và phục hồi task.
-- [Apache Kafka Streams — State Stores](https://kafka.apache.org/documentation/streams/developer-guide/processor-api.html#state-stores): persistent state store, logging và local state.
-- [Apache Kafka Streams — Monitoring](https://kafka.apache.org/documentation/streams/monitoring.html): task, restore, rebalance và client metrics.
-- [Apache Kafka — Topic Configurations](https://kafka.apache.org/documentation/#topicconfigs): `cleanup.policy`, compaction và retention.
+- [Apache Kafka Streams — Configuring a Streams Application](https://kafka.apache.org/documentation/streams/developer-guide/config-streams.html): configuring `num.standby.replicas`, warmup, recovery lag, state directory, and internal topics.
+- [Apache Kafka Streams — Fault Tolerance](https://kafka.apache.org/documentation/streams/architecture.html#streams_architecture_fault_tolerance): state store changelogs, standby replicas, and task recovery.
+- [Apache Kafka Streams — State Stores](https://kafka.apache.org/documentation/streams/developer-guide/processor-api.html#state-stores): persistent state stores, logging, and local state.
+- [Apache Kafka Streams — Monitoring](https://kafka.apache.org/documentation/streams/monitoring.html): task, restore, rebalance, and client metrics.
+- [Apache Kafka — Topic Configurations](https://kafka.apache.org/documentation/#topicconfigs): `cleanup.policy`, compaction, and retention.
 
-> Standby replica giữ state gần bắt kịp trên instance khác; warmup replica chuẩn bị state trước khi chuyển task. Changelog vẫn là nguồn phục hồi bền vững, còn thời gian phục hồi thực tế phải được đo qua failover drill với đúng kích thước state và failure domain của production.
+> Standby replicas keep state nearly caught up on another instance; warmup replicas prepare state prior to moving tasks. Changelogs remain the durable recovery source, while real recovery times must be measured through failover drills using production state sizes and failure domains.

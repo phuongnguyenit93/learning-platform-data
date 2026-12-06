@@ -1,32 +1,32 @@
-# Theo dõi trạng thái dịch vụ và các endpoint kiểm tra sẵn sàng
+# Monitoring Service Status and Readiness Endpoints
 
-> **Chương:** Quan sát hệ thống  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** System Observability  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build and release pipeline; including hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt process/port liveness, read readiness, write readiness và trạng thái health checks của Nexus.
-2. Chọn đúng status endpoint theo phiên bản Nexus Repository đang chạy.
-3. Viết probe kiểm tra endpoint có timeout, phân loại HTTP status và tránh tạo tải không cần thiết.
-4. Phân biệt trạng thái nội bộ Nexus với sức khỏe máy chủ, filesystem, database, reverse proxy và upstream.
-5. Kết hợp endpoint status, Prometheus metrics, logs và synthetic package requests.
-6. Thiết kế monitoring/alert để phát hiện read-only/frozen mode, lỗi repository và suy giảm dịch vụ.
-7. Bảo vệ endpoint metrics/status, tránh rò rỉ thông tin và tránh health check gây false positive/false negative.
+After this lesson, you can:
+1. Distinguish between process/port liveness, read readiness, write readiness, and internal health check status in Nexus.
+2. Select the right status endpoint for the Nexus Repository version being run.
+3. Write endpoint probe checks with timeouts, HTTP status classification, and minimal unnecessary load.
+4. Distinguish internal Nexus status from host, filesystem, database, reverse proxy, and upstream health.
+5. Combine status endpoints, Prometheus metrics, logs, and synthetic package requests.
+6. Design monitoring/alerting to detect read-only/frozen mode, repository errors, and service degradation.
+7. Protect metrics/status endpoints, prevent information leakage, and avoid health check false positives/false negatives.
 
-## 1. Ba câu hỏi khác nhau khi kiểm tra sức khỏe
+## 1. Three Different Questions When Checking Health
 
-Một HTTP `200 OK` từ Nexus không trả lời tất cả câu hỏi về khả năng phục vụ artifact. Nên tách ít nhất ba lớp:
+An HTTP `200 OK` from Nexus does not answer every question about its ability to serve artifacts. You should separate at least three layers:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check layer | Question | Example |
 | --- | --- | --- |
-| Liveness | Tiến trình/HTTP connector còn phản hồi không? | Port mở, metrics ping |
-| Read readiness | Nexus có thể phục vụ request đọc không? | `/service/rest/v1/status` |
-| Write readiness | Nexus có thể phục vụ đọc và ghi, không ở trạng thái read-only/frozen không? | `/service/rest/v1/status/writable` |
-| Internal health checks | Các kiểm tra trạng thái nội bộ được đăng ký có healthy không? | `/service/rest/v1/status/check` |
-| End-to-end availability | Consumer thực sự resolve/download artifact qua endpoint công bố được không? | Synthetic Maven/npm/Docker download |
+| Liveness | Is the process/HTTP connector still responding? | Open port, metrics ping |
+| Read readiness | Can Nexus serve read requests? | `/service/rest/v1/status` |
+| Write readiness | Can Nexus serve both reads and writes, and is it not in read-only/frozen state? | `/service/rest/v1/status/writable` |
+| Internal health checks | Are the registered internal status checks healthy? | `/service/rest/v1/status/check` |
+| End-to-end availability | Can a real consumer resolve/download an artifact via the published endpoint? | Synthetic Maven/npm/Docker download |
 
-Không dùng một endpoint thay thế mọi probe. Instance có thể read-ready nhưng write chưa sẵn sàng; HTTP connector có thể sống trong khi repository không phục vụ được; nội bộ Nexus có thể healthy nhưng reverse proxy hoặc DNS của consumer đang lỗi.
+Do not use a single endpoint to replace every probe. An instance may be read-ready while not write-ready; the HTTP connector may be alive while a repository fails to serve; internal Nexus checks may be healthy while the consumer's reverse proxy or DNS is failing.
 
 ~~~mermaid
 flowchart TD
@@ -44,17 +44,17 @@ flowchart TD
     G --> H
 ~~~
 
-## 2. Các status endpoint của Nexus Repository
+## 2. Nexus Repository Status Endpoints
 
-Với Nexus Repository 3, các status endpoint phổ biến gồm:
+For Nexus Repository 3, common status endpoints include:
 
-| Endpoint | Ý nghĩa | Authentication | HTTP response |
+| Endpoint | Meaning | Authentication | HTTP response |
 | --- | --- | --- | --- |
-| `GET /service/rest/v1/status` | Sẵn sàng phục vụ read request | Không yêu cầu theo tài liệu endpoint | `200` khi read-ready; `503` nếu không |
-| `GET /service/rest/v1/status/writable` | Sẵn sàng phục vụ read và write, không ở trạng thái read-only | Không yêu cầu theo tài liệu endpoint | `200` khi writable; `503` nếu không |
-| `GET /service/rest/v1/status/check` | Trả kết quả các system status checks đã đăng ký | Cần quyền phù hợp; thường admin hoặc privilege metrics/status được tài liệu chỉ định | Đọc body để đánh giá từng check; không chỉ dựa status code |
+| `GET /service/rest/v1/status` | Ready to serve read requests | Not required per endpoint documentation | `200` when read-ready; `503` otherwise |
+| `GET /service/rest/v1/status/writable` | Ready to serve reads and writes, not in read-only state | Not required per endpoint documentation | `200` when writable; `503` otherwise |
+| `GET /service/rest/v1/status/check` | Returns results of registered system status checks | Requires appropriate permission; typically admin or documented metrics/status privilege | Read body to evaluate each check; do not rely solely on status code |
 
-Ví dụ:
+Examples:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -66,34 +66,34 @@ curl --fail --silent --show-error \
   https://nexus.example.com/service/rest/v1/status/writable
 ~~~
 
-Base URL có thể chứa context path/reverse proxy prefix theo triển khai. Sử dụng hostname mà consumer thực sự gọi khi kiểm tra end-to-end; health probe nội bộ có thể dùng endpoint trực tiếp theo kiến trúc được phê duyệt.
+The base URL may contain a context path or reverse proxy prefix depending on deployment. Use the hostname that consumers actually call when running end-to-end checks; internal health probes may use direct endpoints per approved architecture.
 
-## 3. Đọc đúng ý nghĩa của status code
+## 3. Reading the Exact Meaning of Status Codes
 
 ### 3.1. Read status
 
-`/service/rest/v1/status` kiểm tra khả năng Nexus trả lời read request. `200` cho biết instance đang read-ready theo kiểm tra này; `503` cho biết không sẵn sàng.
+`/service/rest/v1/status` checks whether Nexus can respond to read requests. `200` indicates the instance is read-ready according to this check; `503` indicates it is not ready.
 
-Endpoint này phù hợp để xác định một instance có thể tiếp tục phục vụ read traffic hay không. Tuy nhiên, nó không chứng minh mọi repository, package format hoặc upstream proxy đều hoạt động.
+This endpoint is suitable for determining whether an instance can continue serving read traffic. However, it does not prove that every repository, package format, or upstream proxy is working.
 
 ### 3.2. Writable status
 
-`/service/rest/v1/status/writable` kiểm tra khả năng phục vụ read và write, bao gồm trạng thái instance không bị freeze/read-only. Một instance có thể vẫn cho phép download nhưng từ chối publish.
+`/service/rest/v1/status/writable` checks readiness to serve reads and writes, including confirming the instance is not frozen/read-only. An instance may still allow downloads while rejecting publishes.
 
-Với hệ thống có release pipeline, cần cảnh báo riêng khi:
-- Read status vẫn `200` nhưng writable status là `503`.
-- Publisher job lỗi trong khi consumer download vẫn thành công.
-- Instance được chủ động chuyển sang read-only để bảo trì.
+For systems with release pipelines, configure separate alerts when:
+- Read status remains `200` while writable status is `503`.
+- Publisher jobs fail while consumer downloads still succeed.
+- The instance is intentionally placed into read-only mode for maintenance.
 
-Không gửi alert kiểu “Nexus down” cho mọi trường hợp read-only nếu vận hành đang chủ động maintenance. Dùng trạng thái maintenance và routing policy để phân loại.
+Do not send a generic "Nexus down" alert for every read-only event if operations is performing planned maintenance. Use maintenance states and routing policies to classify properly.
 
 ### 3.3. Status check
 
-`/service/rest/v1/status/check` trả danh sách kết quả health check nội bộ, thường gồm `healthy`, `message`, `error`, `details`, `duration` hoặc timestamp tùy check/version.
+`/service/rest/v1/status/check` returns a list of internal health check results, typically including `healthy`, `message`, `error`, `details`, `duration`, or timestamps depending on the check/version.
 
-Endpoint này cần xác thực. Một phản hồi HTTP thành công có thể vẫn chứa một hoặc nhiều check `healthy: false`; monitoring phải parse nội dung JSON và đánh giá từng check theo policy. Không xem HTTP `200` là tất cả checks đều pass.
+This endpoint requires authentication. A successful HTTP response may still contain one or more checks with `healthy: false`; monitoring must parse the JSON body and evaluate each check per policy. Do not treat HTTP `200` as meaning all checks passed.
 
-Ví dụ truy vấn có xác thực (credential lấy từ secret store, không hard-code):
+Example authenticated query (retrieve credentials from a secret store, do not hardcode):
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -102,44 +102,44 @@ curl --fail --silent --show-error \
   https://nexus.example.com/service/rest/v1/status/check
 ~~~
 
-Trên phiên bản/cấu hình hiện hành, quyền cần thiết có thể là admin hoặc privilege metrics/status được Sonatype chỉ định. Cấp quyền tối thiểu theo API reference của chính instance; không dùng tài khoản admin trong monitoring thường trực nếu có thể dùng metrics reader.
+On current versions/configurations, the required permission may be admin or a metrics/status privilege specified by Sonatype. Grant least privilege according to the instance's own API reference; do not use an admin account in routine monitoring if a metrics reader role can be used.
 
-## 4. Status checks không thay thế health của hạ tầng
+## 4. Status Checks Do Not Replace Infrastructure Health Monitoring
 
-Status endpoint báo trạng thái mà Nexus có thể quan sát từ bên trong. Theo tài liệu Sonatype, các status checks không phải hardware checks và không xác minh toàn bộ tình trạng external database, filesystem/disk access hoặc mọi dependency ngoài ứng dụng. Các thành phần này cần monitoring riêng.
+Status endpoints report the state Nexus can observe internally. According to Sonatype documentation, status checks are not hardware checks and do not verify the full state of external databases, filesystem/disk access, or every external dependency. Those components require separate monitoring.
 
-Vì vậy, cần theo dõi thêm:
+Therefore, also monitor:
 
-| Thành phần | Chỉ số/kiểm tra cần có | Vì sao |
+| Component | Metrics/checks needed | Why |
 | --- | --- | --- |
-| Host/VM/container | CPU, memory, process, restart, file descriptors | Phát hiện thiếu tài nguyên và crash loop |
-| Filesystem/blob store | Free bytes/inodes, I/O latency, quota, object storage errors | Disk full hoặc storage chậm có thể làm upload/download lỗi |
-| Database | Connection, latency, availability, pool saturation | Status nội bộ không thay thế giám sát database độc lập |
-| Network/DNS | DNS resolution, TCP/TLS connect, packet loss | Consumer có thể không tới được Nexus |
-| Reverse proxy/load balancer | 4xx/5xx, upstream latency, connection reset | Endpoint public có thể lỗi dù Nexus trực tiếp khỏe |
-| Upstream repositories | Proxy connection/error, response time | Proxy repository có thể không tải được dependency mới |
-| Backup/restore | Job result, age of last successful backup, restore test | Availability không đồng nghĩa khả năng phục hồi |
+| Host/VM/container | CPU, memory, process, restarts, file descriptors | Detect resource exhaustion and crash loops |
+| Filesystem/blob store | Free bytes/inodes, I/O latency, quota, object storage errors | Full disk or slow storage can cause upload/download failures |
+| Database | Connections, latency, availability, pool saturation | Internal status does not replace independent DB monitoring |
+| Network/DNS | DNS resolution, TCP/TLS connect, packet loss | Consumers may be unable to reach Nexus |
+| Reverse proxy/load balancer | 4xx/5xx, upstream latency, connection resets | Public endpoint may fail even when direct Nexus is healthy |
+| Upstream repositories | Proxy connections/errors, response time | Proxy repositories may fail to fetch new dependencies |
+| Backup/restore | Job result, age of last successful backup, restore test | Availability does not equal recoverability |
 
-## 5. Kiểm tra connector và metrics endpoint
+## 5. Checking Connectors and Metrics Endpoints
 
-Nexus cung cấp metrics endpoint để giám sát sâu hơn. Với Nexus Repository 3.81.0 trở lên, các endpoint metrics dùng prefix `/service/rest/metrics/`; trước 3.81.0, prefix lịch sử là `/service/metrics/`.
+Nexus provides metrics endpoints for deeper monitoring. Starting in Nexus Repository 3.81.0, metrics endpoints use the `/service/rest/metrics/` prefix; prior to 3.81.0, the historical prefix was `/service/metrics/`.
 
-| Mục đích | Nexus 3.81.0 trở lên | Trước 3.81.0 |
+| Purpose | Nexus 3.81.0 and later | Before 3.81.0 |
 | --- | --- | --- |
 | JSON metric data | `/service/rest/metrics/data` | `/service/metrics/data` |
 | HTTP connector ping | `/service/rest/metrics/ping` | `/service/metrics/ping` |
 | Thread dump | `/service/rest/metrics/threads` | `/service/metrics/threads` |
 | Prometheus exposition | `/service/rest/metrics/prometheus` | `/service/metrics/prometheus` |
 
-Metrics endpoints cần authentication và privilege metrics phù hợp, thường được Sonatype ghi là `nx-metrics-all` trên tài liệu Prometheus/API hoặc quyền metrics tương ứng theo phiên bản. Kiểm tra privilege trên instance; không expose endpoint metrics công khai.
+Metrics endpoints require authentication and the appropriate metrics privilege, typically documented by Sonatype as `nx-metrics-all` on Prometheus/API docs or the corresponding metrics permission per version. Verify privileges on the instance; do not expose metrics endpoints publicly.
 
-**Thread dump** có thể chứa thông tin nhạy cảm về request, thread và application state. Chỉ lấy khi điều tra, hạn chế quyền, bảo vệ file và không scrape định kỳ.
+**Thread dumps** may contain sensitive information about requests, threads, and application state. Collect only during investigations, restrict permissions, protect files, and do not scrape periodically.
 
-## 6. Tích hợp Prometheus
+## 6. Prometheus Integration
 
-Với Nexus 3.81.0 trở lên, Prometheus scrape path mới là `/service/rest/metrics/prometheus`; các bản trước dùng `/service/metrics/prometheus`.
+In Nexus 3.81.0 and later, the new Prometheus scrape path is `/service/rest/metrics/prometheus`; earlier versions use `/service/metrics/prometheus`.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ~~~yaml
 scrape_configs:
@@ -156,34 +156,34 @@ scrape_configs:
       password_file: /etc/prometheus/secrets/nexus-password
 ~~~
 
-Đây là ví dụ cấu hình; kiểm tra cú pháp Prometheus version đang dùng và CA trust của Prometheus. Nếu Prometheus đặt sau network boundary khác, bảo đảm endpoint metrics chỉ cho monitoring network truy cập.
+This is an example configuration; verify syntax for your Prometheus version and Prometheus CA trust. If Prometheus sits across a different network boundary, ensure the metrics endpoint is accessible only from the monitoring network.
 
-### 6.1. Alert theo triệu chứng
+### 6.1. Symptom-based alerting
 
-Thiết kế alert gắn với tác động consumer:
+Design alerts tied to consumer impact:
 
-- Read status fail liên tục vượt ngưỡng → Nexus không phục vụ download.
-- Writable status fail ngoài maintenance window → release/publish bị gián đoạn.
-- Một internal status check unhealthy kéo dài → xem check name/message và runbook tương ứng.
-- Metrics scrape fail nhưng read probe vẫn khỏe → kiểm tra auth/privilege/network/metrics endpoint.
-- Storage free space thấp hoặc quota gần đầy → cảnh báo trước khi upload thất bại.
-- Upstream proxy error tăng → dependency mới có thể không resolve được.
-- Latency/error rate tăng theo repository format → điều tra route/format/storage.
+- Repeated read status failures exceeding threshold → Nexus cannot serve downloads.
+- Writable status failure outside a maintenance window → release/publish is disrupted.
+- Prolonged unhealthy internal status check → inspect check name/message and corresponding runbook.
+- Metrics scrape fails while read probe stays healthy → check auth/privilege/network/metrics endpoint.
+- Low storage free space or quota nearly full → warn before uploads fail.
+- Rising upstream proxy errors → new dependencies may fail to resolve.
+- Latency/error rate rising by repository format → investigate route/format/storage.
 
-Không alert chỉ vì một lần probe timeout. Dùng threshold, consecutive failures, duration và maintenance window để giảm false positive.
+Do not alert on a single probe timeout. Use thresholds, consecutive failures, duration, and maintenance windows to reduce false positives.
 
-## 7. Liveness, readiness và Kubernetes probes
+## 7. Liveness, Readiness, and Kubernetes Probes
 
-Khi Nexus chạy trong Kubernetes hoặc nền tảng container, không dùng cùng một probe cho mọi hành vi:
+When Nexus runs in Kubernetes or container platforms, do not use the same probe for every behavior:
 
-| Probe | Mục tiêu | Cân nhắc |
+| Probe | Objective | Considerations |
 | --- | --- | --- |
-| Startup probe | Cho phép Nexus đủ thời gian khởi động | Nexus có thể cần thời gian phục hồi index/database/storage |
-| Liveness probe | Phát hiện process/HTTP connector không phản hồi | Không restart chỉ vì một check dependency tạm thời fail |
-| Readiness probe | Ngừng gửi read traffic tới instance chưa read-ready | Có thể dùng read status endpoint |
-| Write readiness | Phục vụ quyết định routing publisher | Không nhất thiết làm pod unready cho toàn bộ read traffic |
+| Startup probe | Allow Nexus sufficient time to start | Nexus may need time to recover indexes/database/storage |
+| Liveness probe | Detect unresponsive process/HTTP connector | Do not restart solely because a dependency check temporarily fails |
+| Readiness probe | Stop sending read traffic to an instance not yet read-ready | Can use the read status endpoint |
+| Write readiness | Inform publisher routing decisions | Does not necessarily need to mark the pod unready for all read traffic |
 
-Ví dụ minh họa Kubernetes:
+Illustrative Kubernetes example:
 
 ~~~yaml
 startupProbe:
@@ -209,22 +209,22 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Đây chỉ là cấu hình minh họa; cần điều chỉnh port/context path, startup duration và deployment mode. TCP liveness chỉ chứng minh port chấp nhận kết nối, không chứng minh Nexus xử lý được request. Ngược lại, dùng status check nặng hoặc phụ thuộc database làm liveness có thể gây restart loop khi một dependency bị chậm.
+This is only an illustrative configuration; adjust port/context path, startup duration, and deployment mode. TCP liveness only proves the port accepts connections, not that Nexus can process requests. Conversely, using a heavy status check or database-dependent check as liveness can trigger a restart loop when a dependency slows down.
 
-### 7.1. Không đưa write check vào readiness chung một cách máy móc
+### 7.1. Do not mechanically put write checks into general readiness
 
-Nếu instance đang read-only trong maintenance, read consumer vẫn có thể tải artifact. Nếu readiness chung dùng `/status/writable`, load balancer có thể loại instance khỏi cả read traffic dù read đang hoạt động.
+If an instance is read-only during maintenance, read consumers can still download artifacts. If general readiness uses `/status/writable`, the load balancer may remove the instance from all read traffic even though reads are working.
 
-Hãy chọn semantics theo workload:
-- Read-serving pool: readiness dựa trên read status.
-- Publisher routing: kiểm tra writable status riêng hoặc trạng thái maintenance.
-- Liveness: kiểm tra process/connector còn đáp ứng, không phụ thuộc mọi backend.
+Choose semantics by workload:
+- Read-serving pool: readiness based on read status.
+- Publisher routing: check writable status separately or use maintenance state.
+- Liveness: check that the process/connector responds without depending on every backend.
 
-## 8. Synthetic transaction: kiểm tra bằng package client thật
+## 8. Synthetic Transactions: Testing with Real Package Clients
 
-Status endpoint không kiểm tra từng repository. Một synthetic test nên dùng package thử nghiệm và read-only identity để xác minh đường đi của consumer.
+Status endpoints do not test individual repositories. A synthetic test should use a test package and a read-only identity to verify the consumer path.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 mvn -B -U dependency:get \
@@ -232,174 +232,174 @@ mvn -B -U dependency:get \
   -DremoteRepositories=nexus::default::https://nexus.example.com/repository/maven-public/
 ~~~
 
-Ví dụ npm:
+npm example:
 
 ~~~bash
 npm view @example/health-probe version \
   --registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-Ví dụ Raw:
+Raw example:
 
 ~~~bash
 curl --fail --silent --show-error --max-time 10 \
   https://nexus.example.com/repository/health-probes/nexus-probe.txt
 ~~~
 
-Chỉ dùng một package/artifact nhỏ do tổ chức sở hữu. Pin version/path và digest; synthetic request không nên publish, xóa hoặc thay đổi artifact.
+Use only a small package/artifact owned by the organization. Pin the version/path and digest; synthetic requests should not publish, delete, or modify artifacts.
 
-## 9. Theo dõi repository và upstream riêng
+## 9. Monitoring Individual Repositories and Upstreams
 
-Instance status xanh không bảo đảm mọi repository đều có thể phục vụ yêu cầu:
+Green instance status does not guarantee every repository can serve requests:
 
-- Hosted có thể gặp lỗi permission, blob store hoặc thiếu asset.
-- Proxy có thể fail upstream dù Nexus read endpoint bình thường.
-- Group có thể thiếu member hoặc sai thứ tự member.
-- Một format có thể có connector, token challenge hoặc metadata endpoint riêng.
-- Client có thể gặp TLS/auth/path issue ở reverse proxy dù local status endpoint trả `200`.
+- Hosted repositories may have permission errors, blob store errors, or missing assets.
+- Proxy repositories may fail upstream even though the Nexus read endpoint is normal.
+- Group repositories may have missing members or wrong member order.
+- A format may have its own connector, token challenge, or metadata endpoint.
+- Clients may hit TLS/auth/path issues at the reverse proxy even though the local status endpoint returns `200`.
 
-Thiết kế monitor theo critical repositories:
+Design monitors around critical repositories:
 
 | Repository role | Synthetic check |
 | --- | --- |
-| Maven group | Resolve một dependency đã pin |
-| npm group | Đọc metadata và tarball nhỏ |
-| Docker registry/group | `/v2/` challenge và pull image theo digest |
-| NuGet group | Restore package thử nghiệm |
-| PyPI group | Lấy metadata/download wheel thử nghiệm |
-| Raw releases | Download file versioned và verify hash |
+| Maven group | Resolve a pinned dependency |
+| npm group | Read metadata and a small tarball |
+| Docker registry/group | `/v2/` challenge and pull an image by digest |
+| NuGet group | Restore a test package |
+| PyPI group | Fetch metadata/download a test wheel |
+| Raw releases | Download a versioned file and verify hash |
 
-Với proxy, có thể thêm kiểm tra upstream bằng package/version được chọn. Không liên tục force-cache-miss để tạo traffic lớn; chọn probe interval vừa phải và quan sát request overhead.
+For proxies, you can add an upstream check using a selected package/version. Do not continuously force cache misses that generate heavy traffic; choose a moderate probe interval and monitor request overhead.
 
-## 10. Bảo vệ endpoint status và metrics
+## 10. Protecting Status and Metrics Endpoints
 
-Một số status endpoint read/writable được thiết kế để phục vụ probe mà không cần authentication. Điều đó không đồng nghĩa mọi API trạng thái và metrics có thể expose rộng rãi.
+Some read/writable status endpoints are designed to serve probes without authentication. That does not mean every status and metrics API can be broadly exposed.
 
 Controls:
-1. Chỉ mở status endpoint cần thiết cho load balancer/orchestrator và monitoring network.
-2. Yêu cầu authentication cho status check/metrics endpoint theo tài liệu phiên bản.
-3. Tạo metrics reader identity/role tối thiểu; không sử dụng `nx-admin` mặc định.
-4. Chặn endpoint thread dump khỏi truy cập công khai và lấy theo quy trình incident.
-5. Không log password, Basic Authorization header hoặc token.
-6. Dùng HTTPS và kiểm tra certificate giữa monitoring system và Nexus.
-7. Giới hạn scrape rate/concurrency và bảo vệ credential bằng secret store.
+1. Open only the necessary status endpoints to load balancers/orchestrators and the monitoring network.
+2. Require authentication for status check/metrics endpoints per version documentation.
+3. Create a least-privilege metrics reader identity/role; do not use the default `nx-admin`.
+4. Block public access to the thread dump endpoint and collect only via incident procedure.
+5. Do not log passwords, Basic Authorization headers, or tokens.
+6. Use HTTPS and verify certificates between the monitoring system and Nexus.
+7. Limit scrape rate/concurrency and protect credentials in a secret store.
 
-Status check message/details có thể tiết lộ thông tin cấu hình hoặc lỗi nội bộ. Hạn chế quyền đọc và bảo vệ monitoring dashboards/logs theo cùng mức nhạy cảm.
+Status check messages/details can disclose configuration information or internal errors. Restrict read access and protect monitoring dashboards/logs at the same sensitivity level.
 
-## 11. Phân biệt Nexus status với Repository Health Check
+## 11. Distinguishing Nexus Status from Repository Health Check
 
-Không nhầm **System Status Checks** với **Repository Health Check (RHC)**:
+Do not confuse **System Status Checks** with **Repository Health Check (RHC)**:
 
-| Tính năng | Mục đích |
+| Feature | Purpose |
 | --- | --- |
-| System status endpoints | Kiểm tra instance và các health checks nội bộ |
-| Prometheus metrics | Quan sát metric hoạt động/tài nguyên của instance |
-| Repository Health Check | Phân tích component trong proxy repositories về lỗ hổng và cảnh báo license theo khả năng sản phẩm |
+| System status endpoints | Inspect instance and internal health checks |
+| Prometheus metrics | Observe instance operational/resource metrics |
+| Repository Health Check | Analyze components in proxy repositories for vulnerabilities and license warnings per product capabilities |
 
-RHC là chức năng phân tích rủi ro open-source components, không phải endpoint liveness/readiness. Kết quả RHC có thể giúp đánh giá rủi ro dependency nhưng không thay thế monitoring khả dụng của Nexus.
+RHC is an open-source component risk analysis feature, not a liveness/readiness endpoint. RHC results help assess dependency risk but do not replace Nexus availability monitoring.
 
-## 12. Troubleshooting và runbook
+## 12. Troubleshooting and Runbooks
 
-| Triệu chứng | Khả năng | Hướng điều tra |
+| Symptom | Possibility | Investigation steps |
 | --- | --- | --- |
-| `/status` trả 503 | Nexus chưa read-ready hoặc đang khởi động/phục hồi | Kiểm tra status checks, server log, database/storage/network |
-| `/status` 200 nhưng download thất bại | Repository, auth, proxy hoặc consumer path lỗi | Synthetic test theo format và kiểm tra reverse proxy |
-| `/status` 200 nhưng `/writable` 503 | Read-only/frozen state hoặc write path chưa sẵn sàng | Kiểm tra maintenance/freeze, storage và publisher error |
-| `/status/check` HTTP 200 nhưng có `healthy=false` | Một hoặc nhiều internal checks không healthy | Parse từng check; mở message/error và đối chiếu runbook |
-| Prometheus scrape 401/403 | Credentials hoặc metrics privilege thiếu | Kiểm tra reader role và endpoint version |
-| Prometheus scrape 404 | Dùng path metrics cũ/mới không đúng version | Kiểm tra Nexus trước/sau 3.81.0 |
-| Prometheus scrape timeout | Nexus/metrics endpoint quá tải hoặc network/proxy chậm | Kiểm tra scrape interval, timeout và instance metrics |
-| Metrics ping sống nhưng repository unavailable | Ping chỉ kiểm tra HTTP connector | Dùng read status và synthetic consumer test |
-| Kubernetes restart loop | Liveness probe quá nhạy hoặc dùng dependency check nặng | Tách startup/liveness/readiness và tăng threshold hợp lý |
-| Status xanh nhưng disk đầy | Status checks không phải hardware/storage monitor toàn diện | Kiểm tra filesystem/blob store quota và I/O riêng |
+| `/status` returns 503 | Nexus is not read-ready or is starting/recovering | Check status checks, server log, database/storage/network |
+| `/status` 200 but downloads fail | Repository, auth, proxy, or consumer path error | Format-specific synthetic test and check reverse proxy |
+| `/status` 200 but `/writable` 503 | Read-only/frozen state or write path not ready | Check maintenance/freeze state, storage, and publisher errors |
+| `/status/check` HTTP 200 but `healthy=false` | One or more internal checks unhealthy | Parse each check; inspect message/error and match runbook |
+| Prometheus scrape 401/403 | Missing credentials or metrics privilege | Check reader role and endpoint version |
+| Prometheus scrape 404 | Using old/new metrics path mismatched with version | Check whether Nexus is before or after 3.81.0 |
+| Prometheus scrape timeout | Nexus/metrics endpoint overloaded or slow network/proxy | Check scrape interval, timeout, and instance metrics |
+| Metrics ping alive but repository unavailable | Ping only checks the HTTP connector | Use read status and synthetic consumer tests |
+| Kubernetes restart loop | Liveness probe too aggressive or using heavy dependency check | Separate startup/liveness/readiness and raise thresholds appropriately |
+| Status green but disk full | Status checks are not comprehensive hardware/storage monitors | Monitor filesystem/blob store quota and I/O separately |
 
-### 12.1. Trình tự điều tra
+### 12.1. Investigation sequence
 
-1. Xác định phạm vi: toàn instance, read-only, write-only, một repository, một format hay một network zone.
-2. Gọi `/status` và `/status/writable` từ cả internal network lẫn consumer network nếu phù hợp.
-3. Đọc `/status/check` bằng identity được cấp phép; kiểm tra từng entry `healthy` và message.
-4. Kiểm tra metrics scrape và host/storage/database/reverse proxy dashboards.
-5. Chạy synthetic request bằng đúng package manager và endpoint công bố.
-6. Đối chiếu Nexus logs, reverse proxy logs và upstream errors theo timestamp/correlation.
-7. Xác định maintenance/frozen state trước khi restart hoặc thay đổi routing.
-8. Sau khắc phục, xác minh read, write và consumer transaction riêng biệt.
+1. Determine scope: whole instance, read-only, write-only, a single repository, a single format, or a single network zone.
+2. Query `/status` and `/status/writable` from both the internal network and the consumer network where applicable.
+3. Read `/status/check` with an authorized identity; inspect each `healthy` entry and message.
+4. Check metrics scrapes and host/storage/database/reverse proxy dashboards.
+5. Run synthetic requests using the exact package manager and published endpoint.
+6. Correlate Nexus logs, reverse proxy logs, and upstream errors by timestamp/correlation.
+7. Check maintenance/frozen state before restarting or changing routing.
+8. After remediation, verify read, write, and consumer transactions separately.
 
-Không restart Nexus chỉ vì một internal check fail nếu chưa xác định nguyên nhân; restart có thể kéo dài outage hoặc làm mất bằng chứng điều tra.
+Do not restart Nexus solely because an internal check fails before identifying the cause; restarting can prolong an outage or destroy investigation evidence.
 
-## 13. Bài thực hành: dựng bộ probe cho Nexus
+## 13. Hands-On Exercise: Building a Probe Suite for Nexus
 
-**Bối cảnh:** Một Nexus instance cung cấp Maven group và npm group. Monitoring hiện chỉ kiểm tra port 8081 nên dashboard xanh dù Maven consumer không tải được dependency.
+**Scenario:** A Nexus instance provides Maven group and npm group repositories. Monitoring currently checks only port 8081, so the dashboard stays green even when Maven consumers cannot download dependencies.
 
-### Nhiệm vụ A — status probes
-1. Gọi `/service/rest/v1/status` và ghi HTTP status/latency.
-2. Gọi `/service/rest/v1/status/writable` và ghi riêng kết quả.
-3. Gọi `/service/rest/v1/status/check` bằng metrics reader identity.
-4. Parse JSON và ghi từng check name, healthy, message, duration.
-5. Mô phỏng read-only state trong lab và quan sát sự khác nhau giữa read/writable.
+### Task A — status probes
+1. Query `/service/rest/v1/status` and record HTTP status/latency.
+2. Query `/service/rest/v1/status/writable` and record the result separately.
+3. Query `/service/rest/v1/status/check` using a metrics reader identity.
+4. Parse the JSON and record each check name, `healthy`, message, and duration.
+5. Simulate a read-only state in the lab and observe the difference between read and writable.
 
-### Nhiệm vụ B — metrics
-1. Xác định Nexus version.
-2. Chọn Prometheus path đúng: trước 3.81.0 dùng `/service/metrics/prometheus`; 3.81.0+ dùng `/service/rest/metrics/prometheus`.
-3. Tạo metrics reader với privilege tối thiểu.
-4. Cấu hình scrape có TLS, authentication, interval và timeout.
-5. Xác nhận target up và dashboard nhận metric.
+### Task B — metrics
+1. Identify the Nexus version.
+2. Choose the correct Prometheus path: before 3.81.0 use `/service/metrics/prometheus`; 3.81.0+ use `/service/rest/metrics/prometheus`.
+3. Create a metrics reader with least privilege.
+4. Configure scraping with TLS, authentication, interval, and timeout.
+5. Confirm the target is UP and the dashboard receives metrics.
 
-### Nhiệm vụ C — synthetic consumer checks
-1. Tạo package Maven nhỏ đã pin trong hosted và expose qua group.
-2. Tạo npm probe package/version tương tự.
-3. Thử resolve metadata và tải artifact bằng đúng CLI.
-4. Tính hash/download verification cho artifact probe.
-5. Mô phỏng lỗi group membership, token, proxy upstream và TLS trong lab.
+### Task C — synthetic consumer checks
+1. Create a small pinned Maven package in hosted and expose it through the group.
+2. Create a similar npm probe package/version.
+3. Attempt to resolve metadata and download artifacts using the exact CLIs.
+4. Compute hash/download verification for the probe artifacts.
+5. Simulate group membership, token, proxy upstream, and TLS failures in the lab.
 
-### Nhiệm vụ D — alert và runbook
-1. Tạo alert riêng cho read status, writable status, internal check failure và metrics scrape failure.
-2. Thêm maintenance window để tránh báo động khi read-only có chủ đích.
-3. Theo dõi storage/database/reverse proxy bằng monitor riêng.
-4. Ghi runbook phân loại liveness, readiness, writable và synthetic failure.
-5. Kiểm tra notification chứa thông tin đủ để xử lý mà không lộ secret.
+### Task D — alerts and runbook
+1. Create separate alerts for read status, writable status, internal check failure, and metrics scrape failure.
+2. Add a maintenance window to avoid paging during intentional read-only periods.
+3. Monitor storage/database/reverse proxy with separate monitors.
+4. Write a runbook classifying liveness, readiness, writable, and synthetic failures.
+5. Verify notifications contain enough information to act without leaking secrets.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
-| Base URL | Host/context path và network zone |
+| Nexus version/edition | Actual version |
+| Base URL | Host/context path and network zone |
 | Read probe | Endpoint, interval, timeout, status |
 | Write probe | Endpoint, maintenance handling, status |
 | Status checks | Auth identity, privilege, unhealthy check list |
-| Metrics | Path theo version, scrape result |
+| Metrics | Version-appropriate path, scrape result |
 | Synthetic checks | Format, repository, package/version, digest |
 | Infra monitoring | Host, disk/blob store, DB, proxy, DNS |
 | Alerts | Threshold, duration, suppression/maintenance |
 | Security | Credential scope, TLS, log redaction |
-| Runbook | Owner, escalation và recovery steps |
+| Runbook | Owner, escalation, and recovery steps |
 
-### Câu hỏi tự đánh giá
-1. Liveness khác read readiness như thế nào?
-2. Vì sao read status có thể 200 trong khi writable status là 503?
-3. Vì sao `/status/check` cần parse JSON thay vì chỉ xem HTTP code?
-4. Những endpoint nào không yêu cầu authentication và endpoint nào cần credential?
-5. Vì sao status checks không thay thế monitoring filesystem/database?
-6. Prometheus metrics path thay đổi từ Nexus 3.81.0 như thế nào?
-7. Vì sao thread dump không nên scrape định kỳ?
-8. Readiness probe khác write readiness ra sao?
-9. Vì sao TCP port check không chứng minh Maven/npm download được?
-10. Synthetic check nên pin version/digest và giới hạn tần suất thế nào?
-11. System Status Checks khác Repository Health Check ra sao?
-12. Khi status xanh nhưng consumer lỗi, thứ tự điều tra nên bắt đầu từ đâu?
+### Self-Assessment Questions
+1. How does liveness differ from read readiness?
+2. Why can read status be 200 while writable status is 503?
+3. Why must `/status/check` parse JSON rather than just checking the HTTP code?
+4. Which endpoints require no authentication and which require credentials?
+5. Why do status checks not replace filesystem/database monitoring?
+6. How did the Prometheus metrics path change starting in Nexus 3.81.0?
+7. Why should thread dumps not be scraped periodically?
+8. How does a readiness probe differ from write readiness?
+9. Why does a TCP port check not prove Maven/npm downloads work?
+10. How should synthetic checks pin versions/digests and limit frequency?
+11. How do System Status Checks differ from Repository Health Check?
+12. When status is green but consumers fail, where should the investigation start?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Tách **liveness**, **read readiness**, **write readiness**, **internal status checks** và **end-to-end consumer availability**.
-- `/service/rest/v1/status` kiểm tra read readiness; `/status/writable` kiểm tra read/write readiness; `200` là sẵn sàng và `503` là chưa sẵn sàng theo các endpoint này.
-- `/service/rest/v1/status/check` trả kết quả từng check và cần xác thực; HTTP success không có nghĩa mọi check đều healthy.
-- Status checks không phải hardware checks và không thay thế monitoring database, filesystem, blob store, DNS, reverse proxy hoặc upstream.
-- Nexus 3.81.0+ dùng `/service/rest/metrics/prometheus`; bản trước dùng `/service/metrics/prometheus`. Metrics endpoint cần privilege/auth phù hợp.
-- Dùng read readiness cho read traffic, writable status cho publisher routing và liveness probe nhẹ để tránh restart loop.
-- Bổ sung synthetic Maven/npm/Docker/NuGet request theo đúng client; pin artifact và hạn chế tần suất.
-- Bảo vệ metrics/status details, thread dump và credential; dùng alert có threshold, maintenance window và runbook.
+- Separate **liveness**, **read readiness**, **write readiness**, **internal status checks**, and **end-to-end consumer availability**.
+- `/service/rest/v1/status` checks read readiness; `/status/writable` checks read/write readiness; `200` is ready and `503` is not ready per these endpoints.
+- `/service/rest/v1/status/check` returns individual check results and requires authentication; HTTP success does not mean every check is healthy.
+- Status checks are not hardware checks and do not replace monitoring databases, filesystems, blob stores, DNS, reverse proxies, or upstreams.
+- Nexus 3.81.0+ uses `/service/rest/metrics/prometheus`; earlier versions use `/service/metrics/prometheus`. Metrics endpoints require appropriate privileges/auth.
+- Use read readiness for read traffic, writable status for publisher routing, and lightweight liveness probes to avoid restart loops.
+- Add synthetic Maven/npm/Docker/NuGet requests using the real clients; pin artifacts and limit frequency.
+- Protect metrics/status details, thread dumps, and credentials; configure alerts with thresholds, maintenance windows, and runbooks.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Status API](https://help.sonatype.com/en/status-api.html)
 - [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html)

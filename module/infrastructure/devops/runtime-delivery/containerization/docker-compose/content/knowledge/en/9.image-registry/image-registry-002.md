@@ -1,8 +1,8 @@
-# Phân biệt tên image cục bộ với địa chỉ image trong registry
+# Distinguishing Local Image Names from Registry Image Addresses
 
-## 1. Vì sao cần phân biệt?
+## 1. Why Distinguish Them?
 
-Trong Docker Compose, mỗi service thường chỉ định image cần chạy qua trường `image:`. Ví dụ:
+In Docker Compose, each service typically specifies the image to run via the `image:` field. For example:
 
 ```yaml
 services:
@@ -12,95 +12,95 @@ services:
     image: postgres:16
 ```
 
-Tuy nhiên, nhìn vào một dòng `image:` chưa đủ để biết image đó **đã có trên máy**, **được tải từ registry nào**, hay **đã được publish để máy khác tải**. Một image có thể được build tại máy lập trình viên với tag `inventory-api:dev`. Cũng image ấy có thể được gắn thêm tag `registry.example.com/team/inventory-api:1.4.0` trên máy mà **chưa từng push** lên registry. Ngược lại, image `postgres:16` thường lấy từ Docker Hub nhưng sau khi pull, image cũng nằm trong kho image **cục bộ** của Docker Engine.
+However, looking at an `image:` line alone is not enough to know whether that image is **already on the machine**, **which registry it was pulled from**, or **whether it has been published for other machines to pull**. An image can be built on a developer's machine with the tag `inventory-api:dev`. That same image can be given an additional tag `registry.example.com/team/inventory-api:1.4.0` locally without **ever being pushed** to the registry. Conversely, `postgres:16` is usually fetched from Docker Hub, yet after pulling, the image also resides in the Docker Engine's **local** image store.
 
-Hiểu đúng sự khác nhau giúp bạn:
+Understanding the distinction helps you:
 
-- Chạy stack phát triển nhanh bằng image build tại máy, tránh vô tình kéo một image cùng tên từ registry.
-- Đảm bảo job kiểm thử tích hợp dùng đúng image được build từ commit cần kiểm tra.
-- Triển khai một máy chủ từ image đã phát hành và xác định được phiên bản.
-- Chẩn đoán lỗi `pull access denied`, `manifest unknown`, `no such image`, sai registry hoặc thiếu quyền xác thực.
-- Quản lý tag/digest, secrets và dữ liệu bền vững mà không nhầm **phân phối image** với **lưu dữ liệu bằng volume**.
+- Run a fast development stack using locally built images while avoiding accidentally pulling an image with the same name from a registry.
+- Ensure integration test jobs use the exact image built from the commit under test.
+- Deploy a server from a released image and identify its version.
+- Diagnose errors such as `pull access denied`, `manifest unknown`, `no such image`, wrong registry, or missing authentication permissions.
+- Manage tags/digests, secrets, and persistent data without confusing **image distribution** with **storing data in volumes**.
 
-Đây là bài thuộc chương **Image và registry** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm không phải chỉ học tên lệnh `pull` hay `push`, mà là biết **một tham chiếu image đang trỏ đến tên gì và Docker/Compose sẽ tìm image ấy ở đâu**.
+This lesson belongs to the **Images and Registries** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The focus is not merely memorizing `pull` or `push`, but knowing **what an image reference points to and where Docker/Compose will look for that image**.
 
-> **Nguyên tắc cốt lõi:** *Tên image* là một tham chiếu; *image cục bộ* là dữ liệu đã nằm trong image store của một Docker Engine; *registry* là nơi phân phối image từ xa hoặc qua một dịch vụ registry. Việc đặt tên có chứa registry **không chứng minh** image đã được tải lên registry.
+> **Core principle:** An *image name* is a reference; a *local image* is data already stored in a Docker Engine's image store; a *registry* is a remote place or registry service for distributing images. Having a registry in the name **does not prove** the image has been uploaded to that registry.
 
-## 2. Ba khái niệm: image, image reference và registry
+## 2. Three Concepts: Image, Image Reference, and Registry
 
-### 2.1. Image là nội dung chạy được, tag là tên trỏ đến nội dung
+### 2.1. An Image Is Executable Content; a Tag Is a Name Pointing to That Content
 
-Docker image bao gồm metadata và các layer phục vụ tạo container. Khi xây dựng hoặc kéo image, Docker Engine lưu nội dung image trong kho cục bộ của engine/context đang sử dụng.
+A Docker image consists of metadata and layers used to create containers. When building or pulling an image, Docker Engine stores the image contents in the local store of the active engine/context.
 
-Một image có thể được truy cập qua **nhiều tag**:
+One image can be accessed via **multiple tags**:
 
 ```text
 inventory-api:dev                          ─┐
-inventory-api:review-42                    ─┼──> cùng một image ID (trên Engine này)
+inventory-api:review-42                    ─┼──> same image ID (on this Engine)
 registry.example.com/team/inventory-api:v1 ─┘
 ```
 
-Sơ đồ trên chỉ mô tả **một tình huống có thể xảy ra**: ba tag cục bộ cùng trỏ tới một image ID. Nó không có nghĩa rằng registry đã có phiên bản `v1`. Tag có thể được thêm bằng `docker image tag` mà không có hoạt động mạng nào.
+The diagram above illustrates **one possible scenario**: three local tags pointing to the same image ID. It does not mean the registry already has version `v1`. Tags can be added with `docker image tag` without any network activity.
 
-Image ID (`docker image inspect --format '{{.Id}}' ...`) giúp nhận diện image trong Docker Engine. Tag là một tên tham chiếu và **có thể được gán lại** cho image khác. Vì vậy tag đơn lẻ, đặc biệt `latest`, không bảo đảm nội dung bất biến.
+The image ID (`docker image inspect --format '{{.Id}}' ...`) identifies an image inside Docker Engine. A tag is a reference name and **can be reassigned** to another image. Therefore, a tag alone—especially `latest`—does not guarantee immutable content.
 
-### 2.2. Registry là nơi lưu và phân phối image
+### 2.2. A Registry Stores and Distributes Images
 
-Registry phục vụ các thao tác như:
+A registry serves operations such as:
 
-- **Pull:** tải image từ registry về image store cục bộ.
-- **Push:** tải nội dung image/tag từ image store cục bộ lên registry khi có quyền.
-- **Resolve:** tìm manifest tương ứng tag hoặc digest.
-- **Xác thực và phân quyền:** kiểm soát ai được đọc/ghi repository.
+- **Pull:** download an image from the registry to the local image store.
+- **Push:** upload image/tag contents from the local image store to the registry when authorized.
+- **Resolve:** look up the manifest matching a tag or digest.
+- **Authentication and authorization:** control who can read/write a repository.
 
-Docker Hub là registry mặc định cho nhiều tên image không ghi rõ host. Registry riêng có thể là registry nội bộ doanh nghiệp hoặc dịch vụ hosted, ví dụ `registry.example.com` hay `localhost:5000`.
+Docker Hub is the default registry for many image names without an explicit host. A private registry can be an organization's internal registry or a hosted service, such as `registry.example.com` or `localhost:5000`.
 
-**Registry không phải volume của container.** Registry phân phối **image**; named volume và bind mount quản lý **dữ liệu runtime**. Nếu PostgreSQL ghi database vào volume, push image PostgreSQL không mang theo dữ liệu database.
+**A registry is not a container volume.** A registry distributes **images**; named volumes and bind mounts manage **runtime data**. If PostgreSQL writes its database to a volume, pushing the PostgreSQL image does not carry the database data with it.
 
-### 2.3. Local hay remote là trạng thái của một Engine và registry cụ thể
+### 2.3. Local or Remote Is a State Relative to a Specific Engine and Registry
 
-Trong ngữ cảnh một Docker Engine:
+In the context of a Docker Engine:
 
-- `docker image ls` cho biết các image/tag đang có **cục bộ**.
-- `docker pull <reference>` có thể làm một image từ registry xuất hiện cục bộ.
-- `docker image tag <source> <target>` thêm/đổi **tham chiếu cục bộ**.
-- `docker push <reference>` cố gắng publish image lên registry tương ứng.
+- `docker image ls` shows the images/tags present **locally**.
+- `docker pull <reference>` can bring an image from a registry into the local store.
+- `docker image tag <source> <target>` adds/changes a **local reference**.
+- `docker push <reference>` attempts to publish an image to the corresponding registry.
 
-Vì vậy **“tên image cục bộ”** thường chỉ một tag bạn tạo hoặc đang dùng trên Engine, như `inventory-api:dev`. **“Địa chỉ image trong registry”** là một image reference có đủ thông tin định vị repository ở một registry, như `registry.example.com/team/inventory-api:1.4.0`. Nhưng cả hai đều có thể được dùng làm **tag của image cục bộ**.
+Thus, a **"local image name"** usually refers to a tag you created or use on the Engine, such as `inventory-api:dev`. A **"registry image address"** is an image reference containing enough information to locate a repository in a registry, such as `registry.example.com/team/inventory-api:1.4.0`. However, both can be used as **tags on a local image**.
 
-## 3. Cấu trúc tên image và cách Docker chọn registry
+## 3. Image Name Structure and How Docker Selects a Registry
 
-Mẫu tham chiếu thông dụng:
+Common reference pattern:
 
 ```text
 [REGISTRY_HOST[:PORT]/][NAMESPACE/]REPOSITORY[:TAG][@DIGEST]
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `REGISTRY_HOST[:PORT]` | Địa chỉ registry; có thể kèm cổng | `registry.example.com`, `localhost:5000` |
-| `NAMESPACE` | Tổ chức, tài khoản hoặc đường dẫn trong registry | `team`, `platform/backend` |
-| `REPOSITORY` | Tên repository image | `api`, `inventory-api` |
-| `TAG` | Nhãn phiên bản; có thể thay đổi nội dung đích theo thời gian | `dev`, `1.4.0`, `main-a12bc34` |
-| `DIGEST` | Tham chiếu nội dung bằng digest của manifest | `sha256:<giá-trị-digest-thật>` |
+| `REGISTRY_HOST[:PORT]` | Registry address; may include a port | `registry.example.com`, `localhost:5000` |
+| `NAMESPACE` | Organization, account, or path within the registry | `team`, `platform/backend` |
+| `REPOSITORY` | Image repository name | `api`, `inventory-api` |
+| `TAG` | Version label; target content can change over time | `dev`, `1.4.0`, `main-a12bc34` |
+| `DIGEST` | Content reference by manifest digest | `sha256:<actual-digest-value>` |
 
-Giữa `TAG` và `DIGEST`, hãy dùng **digest thật do registry cung cấp** khi cần cố định nội dung. Cụm `<giá-trị-digest-thật>` ở bảng là ký hiệu giải thích, không phải chuỗi chạy được.
+Between `TAG` and `DIGEST`, use a **real digest provided by the registry** when content pinning is required. The `<actual-digest-value>` in the table is explanatory notation, not a runnable string.
 
-### 3.1. Tên không có host registry rõ ràng
+### 3.1. Names Without an Explicit Registry Host
 
-| Reference gõ vào lệnh | Cách hiểu khi phải pull từ registry mặc định |
+| Reference typed in command | How it is interpreted when pulling from the default registry |
 | --- | --- |
 | `nginx` | `docker.io/library/nginx:latest` |
 | `nginx:stable-alpine` | `docker.io/library/nginx:stable-alpine` |
 | `redis:7-alpine` | `docker.io/library/redis:7-alpine` |
 | `team/inventory-api:1.4.0` | `docker.io/team/inventory-api:1.4.0` |
-| `inventory-api:dev` | Nếu cần pull mà không có cấu hình khác, tên này cũng được hiểu trong ngữ cảnh registry mặc định |
+| `inventory-api:dev` | If pulling is required with no other configuration, this name is also interpreted in the context of the default registry |
 
-**Điểm dễ nhầm:** dấu `/` không tự chứng minh tên đứng trước nó là **registry host**. `team/inventory-api` có thể là repository trong namespace `team` trên Docker Hub. Để chỉ một registry riêng, phần đầu thường là **hostname có dấu chấm**, **hostname có cổng** hoặc tên đặc biệt `localhost`.
+**Common pitfall:** a `/` does not by itself prove the part before it is a **registry host**. `team/inventory-api` can be a repository in the `team` namespace on Docker Hub. To specify a private registry, the first segment is typically a **hostname with a dot**, a **hostname with a port**, or the special name `localhost`.
 
-### 3.2. Tên có host registry rõ ràng
+### 3.2. Names With an Explicit Registry Host
 
 ```text
 registry.example.com/team/inventory-api:1.4.0
@@ -109,82 +109,82 @@ localhost:5000/demo-api:dev
 127.0.0.1:5000/team/api:review
 ```
 
-Ở các ví dụ này, phần đầu được hiểu là host registry. `registry.example.com` chỉ là **địa chỉ minh họa** trong tài liệu: không có nghĩa dịch vụ đó tồn tại, có image cần tải hoặc bạn đã có quyền.
+In these examples, the first segment is interpreted as the registry host. `registry.example.com` is only an **illustrative address** in documentation: it does not imply that such a service exists, has the image, or that you have permissions.
 
-Khi khai báo `image:`, hãy dùng **image reference**, không viết URL trang web hoặc endpoint API:
+When declaring `image:`, use an **image reference**, not a web page URL or API endpoint:
 
 ```yaml
 services:
   api:
-    # ĐÚNG: tham chiếu image cho registry giả định
+    # CORRECT: image reference for an example registry
     image: registry.example.com/team/inventory-api:1.4.0
 ```
 
 ```yaml
 services:
   api:
-    # SAI: image reference không bắt đầu bằng https://
+    # WRONG: image reference does not start with https://
     image: https://registry.example.com/team/inventory-api:1.4.0
 ```
 
-Docker client giao tiếp với registry bằng giao thức tương ứng ở cấp công cụ; cú pháp `image:` **không** chứa `https://` hay đường dẫn API `/v2/`.
+The Docker client communicates with the registry using the appropriate protocol at the tool level; the `image:` syntax does **not** include `https://` or API paths like `/v2/`.
 
-### 3.3. Quy tắc định danh cần chú ý
+### 3.3. Naming Rules to Keep in Mind
 
-Tên repository Docker thường dùng **chữ thường**, các đoạn đường dẫn và ký tự hợp lệ theo quy tắc image reference. Tag có quy tắc riêng và có thể chứa ký tự khác repository. Tên registry có thể cần cấu hình chứng chỉ TLS, DNS, xác thực hoặc chính sách mạng phù hợp. Việc hợp lệ về **cú pháp** không đồng nghĩa registry sẽ chấp nhận **kết nối**.
+Docker repository names typically use **lowercase letters**, path segments, and characters valid under image reference rules. Tags have separate rules and may contain characters different from repositories. Registry names may require appropriate TLS certificates, DNS, authentication, or network policy configuration. Being **syntactically** valid does not mean the registry will accept the **connection**.
 
-## 4. Tag, image ID và registry digest khác nhau thế nào?
+## 4. How Do Tags, Image IDs, and Registry Digests Differ?
 
-| Khái niệm | Ví dụ | Đặc tính cần nhớ |
+| Concept | Example | Key property to remember |
 | --- | --- | --- |
-| Image tag cục bộ | `inventory-api:dev` | Tên tham chiếu trong image store; có thể gắn lại |
-| Tag có registry | `registry.example.com/team/api:1.4.0` | Chỉ rõ nơi pull/push theo tên; có thể tồn tại cục bộ trước khi push |
-| Docker image ID | `sha256:...` trong `docker image inspect` | Định danh image cục bộ; không đồng nhất mặc nhiên với digest manifest trên registry |
-| Registry digest | `repo@sha256:<manifest-digest>` | Chỉ định manifest bằng digest; thích hợp khi cần tham chiếu ổn định |
-| `latest` | `nginx:latest` | Là tag thông thường với tên đặc biệt; **không đảm bảo** luôn là bản mới hoặc an toàn nhất |
+| Local image tag | `inventory-api:dev` | Reference name in the local image store; can be reassigned |
+| Registry-qualified tag | `registry.example.com/team/api:1.4.0` | Specifies where to pull/push by name; can exist locally before pushing |
+| Docker image ID | `sha256:...` in `docker image inspect` | Local image identifier; not identical by default to the registry manifest digest |
+| Registry digest | `repo@sha256:<manifest-digest>` | Specifies a manifest by digest; suitable when a stable reference is needed |
+| `latest` | `nginx:latest` | A regular tag with a special name; **not guaranteed** to be the newest or safest version |
 
-Ví dụ một phát hành:
+Example of a release:
 
 ```text
 registry.example.com/team/api:1.4.0
-registry.example.com/team/api@sha256:<digest-do-registry-cung-cap>
+registry.example.com/team/api@sha256:<digest-provided-by-registry>
 ```
 
-Với pull theo **tag**, giá trị mà tag chỉ đến có thể được cập nhật trên registry, khiến hai máy pull ở thời điểm khác nhau nhận nội dung khác nhau. Với pull theo **digest**, client yêu cầu manifest cụ thể; đó là cách tăng tính tái lập của bản triển khai. Digest có thể mô tả manifest cho một nền tảng cụ thể hoặc manifest index đa kiến trúc; việc so sánh image ID cục bộ với registry digest cần phân biệt hai loại đối tượng này.
+When pulling by **tag**, what the tag points to can be updated on the registry, causing two machines pulling at different times to receive different content. When pulling by **digest**, the client requests a specific manifest, which improves deployment reproducibility. A digest may describe a single-platform manifest or a multi-architecture manifest index; comparing a local image ID with a registry digest requires distinguishing these two object types.
 
-Đừng tự tạo chuỗi digest giả rồi mong Docker chấp nhận. Hãy lấy digest đã xuất bản từ nguồn registry hoặc công cụ kiểm tra manifest đáng tin cậy.
+Do not invent a fake digest string and expect Docker to accept it. Obtain published digests from the registry or a reliable manifest inspection tool.
 
-## 5. Thực hành nhỏ: một image, nhiều tên cục bộ
+## 5. Mini Practice: One Image, Multiple Local Names
 
-Chỉ cần Docker Engine hoạt động và có thể pull image Nginx:
+You only need a running Docker Engine able to pull the Nginx image:
 
 ```bash
-# Tải image có tham chiếu đầy đủ từ Docker Hub
+# Pull an image with a full Docker Hub reference
 docker pull docker.io/library/nginx:stable-alpine
 
-# Gắn thêm một tên phù hợp cho môi trường phát triển
+# Add a tag suited for the development environment
 docker image tag docker.io/library/nginx:stable-alpine demo-nginx:dev
 
-# Xem hai tag đang có trên Engine
+# View both tags present on the Engine
 docker image ls nginx
 docker image ls demo-nginx
 
-# So sánh ID của hai tên
+# Compare the IDs of both names
 docker image inspect --format '{{.Id}}' docker.io/library/nginx:stable-alpine
 docker image inspect --format '{{.Id}}' demo-nginx:dev
 ```
 
-Hai lệnh inspect cuối thường trả **cùng image ID**, vì `docker image tag` vừa gắn thêm tên cho image Nginx đã tải. Từ đó rút ra:
+The last two inspect commands usually return the **same image ID**, because `docker image tag` just added another name for the downloaded Nginx image. From this, note:
 
-1. `demo-nginx:dev` là **tên image có sẵn cục bộ** sau thao tác tag.
-2. Bạn chưa build image mới; `tag` không tạo ứng dụng mới hoặc biến đổi layer.
-3. Bạn **chưa push** `demo-nginx:dev` lên bất kỳ registry nào.
-4. Việc pull Nginx từ Docker Hub làm Nginx hiện diện **cục bộ**; “được tải từ registry” và “đang có trên máy” không loại trừ nhau.
+1. `demo-nginx:dev` is a **locally available image name** after the tag operation.
+2. You did not build a new image; `tag` does not create a new app or alter layers.
+3. You have **not pushed** `demo-nginx:dev` to any registry.
+4. Pulling Nginx from Docker Hub makes Nginx present **locally**; "pulled from a registry" and "present on the machine" are not mutually exclusive.
 
-### 5.1. Gắn tên chứa registry mà không push
+### 5.1. Tagging with a Registry Name Without Pushing
 
 ```bash
-# Chỉ tạo thêm alias cục bộ trông như địa chỉ registry
+# Only creates an extra local alias that looks like a registry address
 docker image tag demo-nginx:dev \
   registry.example.com/training/demo-nginx:1.0.0
 
@@ -193,13 +193,13 @@ docker image inspect --format '{{.Id}}' \
   registry.example.com/training/demo-nginx:1.0.0
 ```
 
-Tag mới cũng thường trỏ đến **cùng image ID**. Nhưng registry `registry.example.com` ở ví dụ này chưa nhận dữ liệu: không có lệnh `push` nào chạy và địa chỉ chỉ mang tính minh họa.
+The new tag also typically points to the **same image ID**. Yet `registry.example.com` in this example has received no data: no `push` ran, and the address is illustrative only.
 
-> **Bẫy quan trọng:** Thấy `registry.example.com/team/api:1.0` trong `docker image ls` chứng minh **Engine đang có tag đó**, không chứng minh registry hiện có repository/tag tương ứng. Một máy khác sẽ không thể pull chỉ dựa vào việc bạn đã tạo tag trên máy mình.
+> **Important trap:** Seeing `registry.example.com/team/api:1.0` in `docker image ls` proves **the Engine has that tag**, not that the registry currently holds that repository/tag. Another machine will not be able to pull it merely because you tagged it on your machine.
 
-## 6. Compose dùng `image:` để tìm nguồn chạy service
+## 6. How Compose Uses `image:` to Locate Service Images
 
-Trong Compose, cấu hình:
+In Compose, the configuration:
 
 ```yaml
 services:
@@ -207,25 +207,25 @@ services:
     image: demo-api:dev
 ```
 
-có nghĩa service `api` cần image có reference `demo-api:dev`. Compose và Docker Engine sẽ tìm hoặc chuẩn bị image đó theo trạng thái cục bộ, cách khai báo `build:` và chính sách pull. **Tên ngắn không phải một chỉ thị “chỉ được dùng local”**: nếu image thiếu và chính sách cho phép, Docker có thể cố kéo reference đó từ registry mặc định.
+means the `api` service needs the image referenced as `demo-api:dev`. Compose and Docker Engine will look for or prepare that image based on local state, any `build:` declaration, and the pull policy. **A short name is not a "local-only" directive**: if the image is missing and policy permits, Docker may attempt to pull that reference from the default registry.
 
-Để tránh mơ hồ, hiểu ba cơ chế:
+To avoid ambiguity, understand these mechanisms:
 
-| Thuộc tính / lệnh | Vai trò | Trường hợp sử dụng |
+| Attribute / command | Role | Use case |
 | --- | --- | --- |
-| `image:` | Đặt tên/tham chiếu image service cần dùng | Local alias hoặc registry-qualified reference |
-| `build:` | Mô tả cách tạo image từ nguồn/Dockerfile | Phát triển, build ứng dụng riêng |
-| `pull_policy: never` | Không tự pull image cho service; yêu cầu image đã có cục bộ | Lab/offline/local image đã tạo |
-| `pull_policy: missing` | Dùng image cục bộ nếu có; nếu thiếu thì thử pull theo reference | Image được cache và có trên registry |
-| `pull_policy: always` | Yêu cầu pull từ registry khi khởi chạy theo chính sách | Muốn kiểm tra/tag từ registry cho lần chạy |
-| `pull_policy: build` | Yêu cầu build image; phải có khai báo `build:` phù hợp | Muốn build từ source đã thay đổi |
-| `docker compose pull` | Pull image của các service từ registry theo cấu hình/lựa chọn lệnh | Chuẩn bị image trước `up` |
-| `docker compose build` | Build các service có `build:` | Tạo image ứng dụng từ mã nguồn |
-| `docker compose up` | Tạo/chạy hoặc cập nhật container theo cấu hình và image có hiệu lực | Áp dụng stack sau pull/build |
+| `image:` | Sets the image name/reference needed by the service | Local alias or registry-qualified reference |
+| `build:` | Describes how to build the image from source/Dockerfile | Development, building custom apps |
+| `pull_policy: never` | Never pull the image for the service; requires local image | Lab/offline/pre-built local images |
+| `pull_policy: missing` | Use local image if present; otherwise try pulling by reference | Cached images also hosted on a registry |
+| `pull_policy: always` | Require pulling from the registry at startup per policy | Wanting to check/pull the tag from the registry on run |
+| `pull_policy: build` | Require building the image; must have an appropriate `build:` | Wanting to build from changed source |
+| `docker compose pull` | Pull service images from the registry per config/CLI options | Preparing images before `up` |
+| `docker compose build` | Build services that define `build:` | Creating app images from source code |
+| `docker compose up` | Create/start or update containers using the effective config and image | Applying the stack after pull/build |
 
-Các phiên bản Compose có thể bổ sung biến thể `pull_policy`, nhưng bốn giá trị trong bảng đủ để phân biệt tình huống cục bộ, registry và build. **Đừng thêm `pull_policy: build` vào service chỉ có `image:` mà không có `build:`**, vì không có nguồn Dockerfile để Compose tự build.
+Compose versions may support additional `pull_policy` variants, but the four values in the table are enough to distinguish local, registry, and build scenarios. **Do not add `pull_policy: build` to a service that only has `image:` without `build:`**, since there is no Dockerfile source for Compose to build from.
 
-### 6.1. Image chỉ có `image:`
+### 6.1. Image-Only Services
 
 ```yaml
 services:
@@ -234,11 +234,11 @@ services:
     pull_policy: never
 ```
 
-Cấu hình này yêu cầu `demo-nginx:dev` đã có trong image store của Engine hiện tại. Nếu chạy trên runner CI mới chưa có image đó, Compose sẽ không tự tìm nó ở registry. Bạn phải build, load hoặc pull image bằng một bước phù hợp trước khi chạy.
+This configuration requires `demo-nginx:dev` to already exist in the current Engine's image store. On a fresh CI runner lacking that image, Compose will not try to look it up on a registry. You must build, load, or pull the image in an earlier step before running.
 
-### 6.2. Build tại chỗ nhưng vẫn đặt tên image
+### 6.2. Building Locally While Naming the Image
 
-Giả sử dự án có Dockerfile hợp lệ trong thư mục `./api`:
+Suppose the project has a valid Dockerfile in `./api`:
 
 ```yaml
 services:
@@ -249,11 +249,11 @@ services:
     pull_policy: build
 ```
 
-Trong ví dụ này, `image: inventory-api:dev` là **tên tag cho image được build**, còn `build.context` mới cho biết nguồn xây dựng. `pull_policy: build` diễn đạt ý định ưu tiên build từ mã nguồn của project.
+In this example, `image: inventory-api:dev` is the **tag name for the built image**, while `build.context` specifies the build source. `pull_policy: build` expresses the intent to prioritize building from the project's source code.
 
-Nếu khai báo đồng thời `build` và `image` nhưng không đặt `pull_policy`, hành vi lựa chọn pull/build tuân theo quy tắc Build Specification của Compose và có thể thử tìm image từ registry trước khi build nếu không tìm thấy. Khi cần kết quả build từ commit hiện tại, hãy dùng chính sách build rõ ràng hoặc lệnh build có chủ đích, sau đó kiểm tra image ID.
+If both `build` and `image` are declared without `pull_policy`, pull vs. build selection follows the Compose Build Specification and may try looking for the image in the registry first before building if not found. When you need the build result from the current commit, use an explicit build policy or an explicit build command, then verify the image ID.
 
-### 6.3. Image đã phát hành trong registry
+### 6.3. Images Published in a Registry
 
 ```yaml
 services:
@@ -262,32 +262,32 @@ services:
     pull_policy: missing
 ```
 
-Ở môi trường cần phân phối image cho nhiều host, reference có host registry rõ ràng giúp mọi máy biết nơi tìm image. Nhưng `pull_policy: missing` vẫn có thể dùng **tag đang cache** trên Engine mà không hỏi registry, ngay cả khi ai đó đã ghi đè tag từ xa. Muốn triển khai một nội dung chính xác, dùng version/digest được kiểm soát, quy trình pull rõ ràng và kiểm tra artifact phát hành.
+In environments distributing images across multiple hosts, a reference with an explicit registry host tells every machine where to find the image. However, `pull_policy: missing` can still use a **cached tag** on the Engine without consulting the registry, even if someone overwrote the remote tag. To deploy exact content, use controlled versions/digests, explicit pull workflows, and verify released artifacts.
 
-### 6.4. `pull` chưa đồng nghĩa container được cập nhật
+### 6.4. `pull` Does Not Automatically Update Containers
 
-Giả sử service `api` đang chạy. Bạn thực hiện:
+Suppose the `api` service is running. You execute:
 
 ```bash
 docker compose pull api
 docker compose up -d api
 ```
 
-`pull` chuẩn bị image; `up` mới so sánh và có thể tạo lại container để áp dụng image hoặc cấu hình khác. Chỉ chạy `docker compose pull` **không thay thế** container hiện đang chạy.
+`pull` prepares the image; `up` compares state and can recreate the container to apply a different image or config. Running `docker compose pull` alone **does not replace** the currently running container.
 
-Tương tự, việc sửa tag image trong YAML mà chỉ chạy `docker compose restart` không bảo đảm container nhận image mới; cần `up` để Compose xét lại cấu hình.
+Similarly, changing an image tag in YAML and running only `docker compose restart` does not guarantee the container gets the new image; `up` is required for Compose to re-evaluate configuration.
 
-## 7. Lab Compose hai service: local alias và image từ Docker Hub
+## 7. Two-Service Compose Lab: Local Alias and Docker Hub Image
 
-Ta sẽ dùng đúng local alias `demo-nginx:dev` đã tạo ở phần 5 làm service web và một image Redis từ Docker Hub làm service lưu dữ liệu thử nghiệm. Lab minh họa đồng thời image, service, network, volume, biến môi trường, healthcheck và cách quan sát stack.
+We will use the exact local alias `demo-nginx:dev` created in section 5 as the web service and a Redis image from Docker Hub as a test data service. The lab demonstrates images, services, networks, volumes, environment variables, healthchecks, and stack inspection together.
 
-### 7.1. Điều kiện
+### 7.1. Prerequisites
 
-- Docker Engine và Docker Compose V2 hoạt động.
-- Đã chạy `docker pull docker.io/library/nginx:stable-alpine` và `docker image tag ... demo-nginx:dev` theo phần 5 **trên đúng Docker Engine/context** sẽ chạy Compose.
-- Máy có thể pull `docker.io/library/redis:7-alpine`.
-- Cổng `127.0.0.1:8088` chưa bị ứng dụng khác sử dụng.
-- Tạo thư mục riêng, ví dụ `image-registry-lab/`, và lưu file `compose.yaml` bên dưới.
+- Docker Engine and Docker Compose V2 operational.
+- Already ran `docker pull docker.io/library/nginx:stable-alpine` and `docker image tag ... demo-nginx:dev` as in section 5 **on the exact Docker Engine/context** where Compose will run.
+- Host can pull `docker.io/library/redis:7-alpine`.
+- Port `127.0.0.1:8088` is not used by another application.
+- Create a dedicated directory, e.g., `image-registry-lab/`, and save the `compose.yaml` below.
 
 ```yaml
 name: image-registry-lab
@@ -330,49 +330,49 @@ volumes:
   cache_data:
 ```
 
-**Điều cần nhận biết:**
+**Key points to note:**
 
-1. `web` dùng **tag cục bộ** `demo-nginx:dev` với `pull_policy: never`. Nếu tag không tồn tại trong Engine, lệnh `up` phải thất bại thay vì âm thầm tải tag cùng tên từ Docker Hub.
-2. `cache` dùng **reference chỉ rõ Docker Hub**, và chính sách `missing` cho phép tải image nếu Engine chưa có.
-3. Tên service (`web`, `cache`) độc lập với tên image (`demo-nginx`, `redis`). Các service nằm trong network `internal` và có thể phân giải nhau theo tên service.
-4. Redis lưu dữ liệu trong named volume `cache_data`. Thay image hoặc tạo lại container theo `up` không tự xóa named volume.
-5. Healthcheck xác minh Nginx trả HTTP và Redis trả `PONG`. Hai healthcheck giúp quan sát readiness cơ bản; không thay thế kiểm thử ứng dụng thực tế.
-6. `LAB_ENV` là biến môi trường minh họa cho service Redis. Nó **không thay đổi địa chỉ registry** và không tự tạo tag image mới.
+1. `web` uses the **local tag** `demo-nginx:dev` with `pull_policy: never`. If the tag does not exist on the Engine, `up` must fail rather than silently pulling an image of the same name from Docker Hub.
+2. `cache` uses an **explicit Docker Hub reference**, and `missing` allows pulling the image if the Engine does not already have it.
+3. Service names (`web`, `cache`) are independent of image names (`demo-nginx`, `redis`). The services share the `internal` network and can resolve each other by service name.
+4. Redis stores data in named volume `cache_data`. Changing images or recreating containers via `up` does not automatically delete named volumes.
+5. Healthchecks verify Nginx returns HTTP and Redis returns `PONG`. These two healthchecks observe basic readiness; they do not replace real application testing.
+6. `LAB_ENV` is an illustrative environment variable for the Redis service. It **does not change the registry address** and does not create a new image tag.
 
-### 7.2. Chạy và kiểm tra
+### 7.2. Run and Inspect
 
 ```bash
-# Kiểm tra YAML đã nội suy trước khi chạy
+# Validate interpolated YAML before running
 docker compose -p image-ref-lab config --quiet
 
-# Dựng stack, chờ running/healthy
+# Bring up the stack, wait until running/healthy
 docker compose -p image-ref-lab up -d --wait
 
-# Xem container và image thực tế của project
+# View project containers and actual images
 docker compose -p image-ref-lab ps
 docker compose -p image-ref-lab images
 
-# Gọi web trên loopback của host
+# Query web on the host loopback
 curl -sS http://127.0.0.1:8088/
 
-# Đọc và ghi một dữ liệu thử nghiệm của Redis
+# Write and read a test key in Redis
 docker compose -p image-ref-lab exec -T cache redis-cli SET tutorial:key persisted
 docker compose -p image-ref-lab exec -T cache redis-cli GET tutorial:key
 ```
 
-Trên Windows PowerShell cũ, `curl` có thể là alias của `Invoke-WebRequest`; sử dụng `curl.exe` nếu cần output giống CLI curl.
+On older Windows PowerShell, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` if you want standard curl CLI output.
 
-Kết quả mong đợi: `web` trả trang Nginx mặc định, Redis trả `OK` rồi `persisted`. `docker compose images` hiển thị image dùng bởi các container của project; `docker image ls` liệt kê tag cục bộ của toàn Engine. **Hai lệnh này không phải truy vấn danh mục image đang tồn tại trên registry từ xa**.
+Expected results: `web` returns the default Nginx page, and Redis returns `OK` then `persisted`. `docker compose images` displays images used by the project's containers; `docker image ls` lists local tags across the entire Engine. **Neither command queries the catalog of images residing on a remote registry.**
 
-### 7.3. Thay tag cục bộ thành tên có registry mà không push
+### 7.3. Switching the Local Tag to a Registry-Qualified Name Without Pushing
 
-Ở phần 5.1, bạn đã tạo local alias:
+In section 5.1, you created the local alias:
 
 ```text
 registry.example.com/training/demo-nginx:1.0.0
 ```
 
-Để so sánh, tạo thêm `compose.registry-ref.yaml`:
+To compare, create an additional file `compose.registry-ref.yaml`:
 
 ```yaml
 services:
@@ -381,7 +381,7 @@ services:
     pull_policy: never
 ```
 
-Chạy với **cả hai file**:
+Run with **both files**:
 
 ```bash
 docker compose -p image-ref-lab \
@@ -398,9 +398,9 @@ docker image inspect --format '{{.Id}}' \
   registry.example.com/training/demo-nginx:1.0.0
 ```
 
-Hai reference vẫn có cùng image ID trong lab. Vì `pull_policy: never`, Compose **không cần kết nối** `registry.example.com` để chạy `web`: nó chỉ sử dụng tag cục bộ được tạo trước đó. Cấu hình `image` của `web` đã thay đổi nên Compose có thể tạo lại container, dù nội dung image giống nhau. Đây là bằng chứng thực nghiệm rằng **“địa chỉ chứa registry” chưa đồng nghĩa “vừa pull từ registry”**.
+Both references still have the same image ID in the lab. Because of `pull_policy: never`, Compose **does not need to contact** `registry.example.com` to run `web`: it simply uses the previously created local tag. Since the `image` setting on `web` changed, Compose may recreate the container even though the image content is identical. This provides experimental proof that **"an address containing a registry" does not mean "just pulled from a registry"**.
 
-Lúc này project chạy với cấu hình đã ghép. Khi kiểm tra log hoặc thực hiện `down`, tiếp tục cung cấp đúng `-p` và bộ `-f`:
+At this point the project is running with the merged configuration. When inspecting logs or running `down`, keep supplying the exact `-p` and `-f` set:
 
 ```bash
 docker compose -p image-ref-lab \
@@ -410,85 +410,85 @@ docker compose -p image-ref-lab \
   -f compose.yaml -f compose.registry-ref.yaml down
 ```
 
-`down` mặc định giữ named volume. Chỉ nếu muốn **xóa hoàn toàn dữ liệu lab**, chạy `down --volumes` với đúng project và bộ file; không dùng thao tác đó cho dữ liệu phát triển quan trọng hoặc production.
+`down` preserves named volumes by default. Only if you want to **completely delete the lab data**, run `down --volumes` with the exact project and files; do not use that operation on important development or production data.
 
-### 7.4. Nếu tag cục bộ thiếu thì sao?
+### 7.4. What If the Local Tag Is Missing?
 
-Không cần thực sự xóa image để hiểu kết quả. Hãy hình dung chạy file `compose.yaml` trên một Engine **chưa** có `demo-nginx:dev`:
+You do not need to delete an image to understand the outcome. Imagine running `compose.yaml` on an Engine that **does not yet** have `demo-nginx:dev`:
 
-| Cấu hình | Engine có image? | Hành vi mong đợi |
+| Configuration | Image on Engine? | Expected behavior |
 | --- | --- | --- |
-| `image: demo-nginx:dev`, `pull_policy: never` | Có | Dùng image cục bộ |
-| `image: demo-nginx:dev`, `pull_policy: never` | Không | Báo không tìm thấy image cục bộ; **không pull** |
-| `image: redis:7-alpine`, `pull_policy: missing` | Có | Thường dùng image đã cache |
-| `image: redis:7-alpine`, `pull_policy: missing` | Không | Thử pull từ Docker Hub |
-| `image: registry.example.com/team/api:1.0`, `pull_policy: always` | Bất kỳ | Thử lấy image từ registry được chỉ định; có thể thất bại nếu thiếu quyền/tên/registry |
-| Có `build:` và `pull_policy: build` | Không cần image đã có | Build từ source được khai báo |
+| `image: demo-nginx:dev`, `pull_policy: never` | Yes | Uses local image |
+| `image: demo-nginx:dev`, `pull_policy: never` | No | Reports local image not found; **does not pull** |
+| `image: redis:7-alpine`, `pull_policy: missing` | Yes | Typically uses cached image |
+| `image: redis:7-alpine`, `pull_policy: missing` | No | Attempts to pull from Docker Hub |
+| `image: registry.example.com/team/api:1.0`, `pull_policy: always` | Any | Attempts to fetch image from the specified registry; may fail if permissions/name/registry are missing |
+| Has `build:` and `pull_policy: build` | No pre-existing image needed | Builds from the declared source |
 
-Không xóa image đang được project khác sử dụng chỉ để làm thí nghiệm. Nếu muốn kiểm tra trường hợp image thiếu, hãy dùng Engine hoặc môi trường lab độc lập và một tên image thử nghiệm riêng.
+Do not delete images used by other projects just to experiment. If you want to test a missing image case, use an isolated Engine or lab environment and a dedicated test image name.
 
-## 8. Từ máy phát triển đến registry: tag không phải push
+## 8. From Developer Machine to Registry: Tagging Is Not Pushing
 
-Giả sử image ứng dụng được build từ Dockerfile:
+Suppose an application image is built from a Dockerfile:
 
 ```bash
-# Minh họa: chỉ chạy trong thư mục thực sự có Dockerfile
+# Illustrative: only run in a directory that actually has a Dockerfile
 docker build -t inventory-api:dev .
 
-# Gắn tag đích cho registry của tổ chức
+# Tag for the organization's registry
 docker image tag inventory-api:dev \
   registry.example.com/team/inventory-api:1.4.0
 
-# Xác nhận local tag tồn tại
+# Confirm local tags exist
 docker image ls inventory-api
 docker image ls registry.example.com/team/inventory-api
 ```
 
-Đến đây image **vẫn chỉ có trên Engine nơi bạn build**, trừ khi bạn đã thực hiện push ở một bước khác. Để publish, phải thay `registry.example.com` bằng registry thật, có đường mạng và quyền ghi thích hợp:
+At this point the image **still exists only on the Engine where you built it**, unless you pushed it in another step. To publish, replace `registry.example.com` with a real registry that has network connectivity and appropriate write permissions:
 
 ```bash
-# Ví dụ quy trình với registry thật đã được cấu hình
+# Example workflow with a real configured registry
 docker login registry.example.com
 docker push registry.example.com/team/inventory-api:1.4.0
 ```
 
-**Các lệnh có host `registry.example.com` ở trên chỉ mô tả quy trình**, không nên chạy nguyên văn với một registry không tồn tại. Khi làm việc thực tế, Docker client/CI cần nguồn credentials có quyền tối thiểu phù hợp; ưu tiên cơ chế đăng nhập an toàn như token qua input bảo mật thay vì đưa mật khẩu vào command line, Git hoặc log.
+**Commands using `registry.example.com` above illustrate the workflow only** and should not be run verbatim against a non-existent registry. In practice, Docker client/CI needs least-privilege credentials; prefer secure login mechanisms like tokens via secure input rather than passing passwords on the command line, in Git, or in logs.
 
-Máy triển khai có thể lấy image **sau khi push thành công**:
+Deployment machines can retrieve the image **after a successful push**:
 
 ```bash
 docker pull registry.example.com/team/inventory-api:1.4.0
 ```
 
-Luồng phân phối:
+Distribution flow:
 
 ```mermaid
 flowchart LR
-    SRC["Mã nguồn + Dockerfile"] --> BUILD["docker build<br/>inventory-api:dev"]
-    BUILD --> STORE["Image store cục bộ"]
+    SRC["Source code + Dockerfile"] --> BUILD["docker build<br/>inventory-api:dev"]
+    BUILD --> STORE["Local image store"]
     STORE --> TAG["docker image tag<br/>registry.example.com/team/api:1.4"]
-    TAG --> LOCAL["Tag mới vẫn nằm cục bộ"]
+    TAG --> LOCAL["New tag still local"]
     LOCAL --> PUSH["docker push"]
-    PUSH --> REG["Registry thật"]
-    REG --> PULL["docker pull từ host khác"]
-    PULL --> HOST["Image store trên host đích"]
+    PUSH --> REG["Real registry"]
+    REG --> PULL["docker pull from another host"]
+    PULL --> HOST["Image store on target host"]
     HOST --> UP["docker compose up"]
 ```
 
-**Tách rõ ba bước:** `tag` đặt tên đích; `push` xuất bản; `pull` đưa nội dung từ registry về Engine khác. `docker compose up` tạo/chạy **container** từ image đã được lựa chọn theo chính sách.
+**Keep the three steps separate:** `tag` sets the target name; `push` publishes; `pull` brings content from a registry to another Engine. `docker compose up` creates/runs **containers** from the image selected by policy.
 
-## 9. Chọn chiến lược image theo môi trường Compose
+## 9. Choosing an Image Strategy by Compose Environment
 
-| Bối cảnh | Reference tiêu biểu | Cách chuẩn bị | Điều cần bảo đảm |
+| Context | Typical reference | How prepared | What to ensure |
 | --- | --- | --- | --- |
-| Phát triển cục bộ | `inventory-api:dev` | `build:` hoặc `docker compose build` | Đúng source/Dockerfile, không vô tình lấy image cùng tên từ registry |
-| Kiểm thử tích hợp trên CI | `registry.example.com/team/api:commit-a12bc34` hoặc image build trong job | Build từ commit, test, dùng đúng image ID/tag của lượt chạy | Kết quả tái tạo được, project name riêng, database/volume thử nghiệm riêng |
-| Triển khai một máy chủ | `registry.example.com/team/api:1.4.0` hoặc reference theo digest | Pull artifact đã kiểm thử, `up -d` | Có kế hoạch rollout/rollback, secrets, backup và healthcheck |
-| Môi trường không có mạng registry | Image đã `load`/build trước, `pull_policy: never` | Chuẩn bị image trên đúng Engine | Không phụ thuộc pull tại thời điểm khởi tạo |
+| Local development | `inventory-api:dev` | `build:` or `docker compose build` | Correct source/Dockerfile, no accidental pull of a same-named image from a registry |
+| CI integration testing | `registry.example.com/team/api:commit-a12bc34` or job-built image | Build from commit, test, use the exact run's image ID/tag | Reproducible results, isolated project name, isolated test database/volumes |
+| Single-host deployment | `registry.example.com/team/api:1.4.0` or digest reference | Pull tested artifact, `up -d` | Rollout/rollback plan, secrets, backups, and healthchecks |
+| Environments without registry network | Pre-loaded/built image, `pull_policy: never` | Prepare image on the exact Engine | No pull dependency at startup time |
 
-### 9.1. Phát triển
+### 9.1. Development
 
-Để lặp lại vòng sửa mã → build → chạy, có thể khai báo:
+For a rapid edit-code → build → run loop, you can declare:
 
 ```yaml
 services:
@@ -501,27 +501,27 @@ services:
       APP_ENV: development
 ```
 
-Image có tag cục bộ rõ ràng, Compose build từ mã nguồn. Khi chỉnh Dockerfile hoặc dependency, lệnh build lại giúp tránh chạy nhầm nội dung cũ. Bind mount/hot reload là cơ chế phát triển độc lập với cách chọn image, tùy ứng dụng.
+The image has a clear local tag and Compose builds from source. When editing the Dockerfile or dependencies, rebuilding prevents running stale contents. Bind mounts / hot reload are development mechanisms independent of image selection, depending on the application.
 
-### 9.2. Kiểm thử tích hợp
+### 9.2. Integration Testing
 
-CI nên giữ **mối liên hệ giữa commit, image và kết quả test**. Một cách là build image từ commit, chạy integration test bằng Compose, rồi chỉ publish artifact đã được kiểm thử. Nếu runner khác cần pull image, publish bằng tag bất biến theo quy ước tổ chức hoặc digest; đừng dựa riêng vào `latest`.
+CI should preserve the **link between commit, image, and test results**. One approach is building the image from the commit, running integration tests with Compose, and only publishing the tested artifact. If another runner must pull the image, publish with an immutable tag per organization convention or a digest; do not rely solely on `latest`.
 
-Đồng thời:
+At the same time:
 
-- Dùng `-p` riêng cho mỗi job để cô lập container/network/volume.
-- Tránh `container_name` và host port cố định khi nhiều job chạy song song.
-- Đợi service phụ thuộc bằng healthcheck và kiểm soát kết quả test qua exit code.
-- Dọn đúng volume **thử nghiệm** sau khi lưu log/báo cáo; tránh dùng chung dữ liệu production.
+- Use a separate `-p` for each job to isolate containers/networks/volumes.
+- Avoid fixed `container_name` and host ports when multiple jobs run concurrently.
+- Wait for dependent services using healthchecks and verify test outcomes via exit codes.
+- Clean up only **test** volumes after saving logs/reports; avoid sharing production data.
 
-### 9.3. Triển khai một máy chủ
+### 9.3. Single-Host Deployment
 
-Ở host triển khai, cấu hình có thể nhận image reference qua biến môi trường:
+On a deployment host, the configuration can accept an image reference via an environment variable:
 
 ```yaml
 services:
   api:
-    image: ${APP_IMAGE:?Can_cung_cap_APP_IMAGE}
+    image: ${APP_IMAGE:?Must_provide_APP_IMAGE}
     restart: unless-stopped
     environment:
       APP_ENV: production
@@ -532,88 +532,88 @@ services:
       retries: 5
 ```
 
-Đây là **mẫu minh họa**: image API thật phải có executable `/app/healthcheck` hoặc bạn phải thay lệnh test phù hợp. `APP_IMAGE` phải được cấp bằng tag hoặc digest hợp lệ của artifact đã phát hành, không phải giá trị ví dụ không tồn tại.
+This is an **illustrative template**: a real API image must contain the `/app/healthcheck` executable or you must replace the test command appropriately. `APP_IMAGE` must be supplied with a valid tag or digest of a released artifact, not a non-existent example value.
 
-Quy trình triển khai thường gồm:
+A typical deployment workflow includes:
 
-1. Xác nhận image reference, quyền registry và bản phát hành cần triển khai.
-2. `docker compose config --quiet` để kiểm tra biến nội suy; tránh công khai `config` nếu có secrets.
-3. `docker compose pull` nếu image được lấy từ registry, sau đó `docker compose up -d --wait` để áp dụng.
-4. Kiểm tra log, healthcheck và smoke test từ đường truy cập thật.
-5. Có backup/restore dữ liệu volume, phương án rollback image và đánh giá tương thích migration.
+1. Confirm the image reference, registry permissions, and release to deploy.
+2. `docker compose config --quiet` to validate variable interpolation; avoid exposing full `config` output if it contains secrets.
+3. `docker compose pull` if the image comes from a registry, then `docker compose up -d --wait` to apply.
+4. Check logs, healthchecks, and smoke tests via real access paths.
+5. Maintain volume data backups/restores, an image rollback plan, and migration compatibility checks.
 
-Việc pin image không tự đảm bảo **high availability**: trên một host, sự cố host vẫn có thể làm toàn bộ stack dừng. Image và registry giải quyết phân phối artifact; volumes, secrets, healthcheck và kế hoạch khôi phục giải quyết những mối quan tâm vận hành khác.
+Pinning an image does not by itself provide **high availability**: on a single host, a host failure can still bring down the entire stack. Images and registries solve artifact distribution; volumes, secrets, healthchecks, and recovery plans address other operational concerns.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định / hiện tượng | Phân tích đúng | Cách xử lý |
+| Claim / symptom | Correct analysis | How to handle |
 | --- | --- | --- |
-| “Tên `my-api:dev` chắc chắn chỉ ở local.” | Tên ngắn có thể được tìm ở registry mặc định khi chính sách cho phép và image không có cục bộ. | Dùng `pull_policy: never` khi cần bắt buộc local; chuẩn bị image trước. |
-| “Có `registry.example.com/...` trong `docker image ls` nghĩa là đã push.” | `docker image tag` tự tạo tên có registry trên Engine mà không upload. | Xác thực push thành công và quyền truy cập từ host khác. |
-| “`docker image ls` hiển thị toàn bộ tag trên registry.” | Lệnh này liệt kê image/tag trong image store cục bộ của Docker Engine. | Sử dụng registry API/UI/công cụ manifest nếu cần kiểm tra repository từ xa. |
-| “Đổi tên tag làm image code thay đổi.” | `docker image tag` chỉ gắn thêm tên cho image hiện có. | Build lại từ source khi nội dung cần thay đổi. |
-| “`latest` luôn mới nhất.” | `latest` là một tag có thể trỏ đến bất kỳ phiên bản nào. | Dùng version/tag kiểm soát hoặc digest cho môi trường cần tái lập. |
-| “Image ID và digest registry luôn giống nhau.” | Image ID và manifest digest có thể đại diện cho đối tượng khác nhau. | So sánh đúng loại digest/manifest, platform và image metadata. |
-| “Chạy `docker compose pull` là đã update app.” | Pull chỉ chuẩn bị image; container hiện có vẫn chạy image trước khi được tạo lại. | Dùng `up -d` sau pull và xác minh container/ứng dụng. |
-| “Compose lỗi `pull access denied` nghĩa là Dockerfile sai.” | Có thể sai tên namespace, registry, credentials hoặc tag không tồn tại. | Kiểm tra reference, `docker login`, quyền đọc repository và chính sách pull/build. |
-| “`docker compose build` có thể build mọi service.” | Chỉ service khai báo `build:` phù hợp mới có nguồn để build. | Thêm Dockerfile/context hoặc dùng image từ registry. |
-| “Hai image khác tag sẽ có dữ liệu database riêng.” | Tag image không phân chia dữ liệu runtime; volume do cấu hình quyết định. | Dùng project/volume riêng, backup và kiểm soát `down --volumes`. |
-| “Dùng địa chỉ registry là đủ để bảo mật image.” | Cần xác thực, TLS, quyền truy cập, kiểm tra provenance/signature và quản lý secrets theo yêu cầu. | Thiết kế chính sách registry, không ghi credentials thật vào YAML/Git. |
+| "The name `my-api:dev` is definitely local-only." | A short name may be looked up on the default registry if policy allows and the image is missing locally. | Use `pull_policy: never` when local-only is required; prepare the image beforehand. |
+| "Seeing `registry.example.com/...` in `docker image ls` means it was pushed." | `docker image tag` creates a registry-named tag locally without uploading anything. | Verify a successful push and read access from another host. |
+| "`docker image ls` shows all tags in the registry." | That command lists images/tags in the Docker Engine's local image store. | Use the registry API/UI/manifest tools to inspect a remote repository. |
+| "Renaming a tag changes the image code." | `docker image tag` only adds a name to an existing image. | Rebuild from source when contents need to change. |
+| "`latest` is always the newest." | `latest` is just a tag that can point to any version. | Use controlled versions/tags or digests for reproducible environments. |
+| "Image ID and registry digest are always identical." | Image ID and manifest digest can represent different objects. | Compare matching digest/manifest types, platforms, and image metadata. |
+| "Running `docker compose pull` already updated the app." | Pull only prepares the image; existing containers still run the prior image until recreated. | Use `up -d` after pulling and verify the container/application. |
+| "Compose `pull access denied` means the Dockerfile is wrong." | It may be a wrong namespace, registry, credentials, or non-existent tag. | Check reference, `docker login`, repository read permissions, and pull/build policy. |
+| "`docker compose build` can build every service." | Only services with an appropriate `build:` declaration have build sources. | Add a Dockerfile/context or use an image from a registry. |
+| "Two images with different tags have separate database data." | Image tags do not partition runtime data; volumes are determined by configuration. | Use separate projects/volumes, back up, and control `down --volumes`. |
+| "Using a registry address is enough to secure an image." | Authentication, TLS, access control, provenance/signature verification, and secret management are required as applicable. | Design registry policies; never put real credentials in YAML/Git. |
 
-## 11. Quy trình chẩn đoán khi Compose không tìm thấy image
+## 11. Diagnostic Workflow When Compose Cannot Find an Image
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. **Xem reference hiệu lực:** giá trị `image:` sau nội suy và ghép file là gì? Có nhầm registry, namespace, tag hoặc digest không?
-2. **Kiểm tra Engine/context:** bạn build/pull trên cùng Docker Engine đang chạy Compose chưa? Đổi Docker context có thể khiến image cục bộ “biến mất” khỏi góc nhìn của lệnh.
-3. **Xem image cục bộ:** dùng `docker image ls` hoặc `docker image inspect <reference>`. Tag có thật không?
-4. **Xem chính sách:** `pull_policy: never` đòi image có sẵn; `missing` có thể pull; `always` yêu cầu truy cập registry; `build` cần Dockerfile/context.
-5. **Xem quyền registry:** DNS, TLS, authentication, quyền pull và tag có tồn tại không?
-6. **Quan sát container:** nếu pull/build thành công nhưng service vẫn lỗi, vấn đề có thể nằm ở command, environment, healthcheck, network, secret hoặc volume.
+1. **Check the effective reference:** What is the `image:` value after interpolation and file merging? Is there a typo in the registry, namespace, tag, or digest?
+2. **Check the Engine/context:** Did you build/pull on the same Docker Engine running Compose? Switching Docker contexts can make local images "disappear" from the command's perspective.
+3. **Check local images:** Use `docker image ls` or `docker image inspect <reference>`. Does the tag actually exist?
+4. **Check the policy:** `pull_policy: never` requires a pre-existing image; `missing` may pull; `always` requires registry access; `build` requires a Dockerfile/context.
+5. **Check registry access:** DNS, TLS, authentication, pull permissions, and whether the tag exists.
+6. **Inspect containers:** If pull/build succeeded but the service still fails, the issue may be in command, environment, healthcheck, network, secret, or volume.
 
-Các lệnh hỗ trợ:
+Helpful commands:
 
 ```bash
-# Lệnh chạy trong thư mục có compose.yaml
+# Commands run in the directory containing compose.yaml
 docker compose -p image-ref-lab config
 docker compose -p image-ref-lab images
 docker compose -p image-ref-lab ps -a
 docker compose -p image-ref-lab logs --tail=100 web
 
-# Kho image cục bộ trên Engine hiện tại
+# Local image store on the current Engine
 docker image ls
 docker image inspect demo-nginx:dev
 
-# Xem Docker client đang hướng tới Engine/context nào
+# See which Engine/context the Docker client targets
 docker context show
 ```
 
-`config` có thể in giá trị biến đã được nội suy; không chia sẻ output chứa password hoặc token. `docker compose images` chỉ hữu ích khi project đã có container tương ứng; nếu không thấy image trong lệnh này, không tự kết luận registry không có image.
+`config` can print interpolated variable values; do not share output containing passwords or tokens. `docker compose images` is only useful once the project has containers; if an image does not appear there, do not assume the registry lacks the image.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài 1. Local tag hay registry?
+### Exercise 1. Local Tag or Registry?
 
-Một developer chạy:
+A developer runs:
 
 ```bash
 docker build -t billing-api:dev .
 docker image tag billing-api:dev registry.example.com/team/billing-api:2.0.0
 ```
 
-Họ nói: “Image đã nằm trên registry vì tên có `registry.example.com`.” Nhận định này đúng không?
+They say: "The image is already on the registry because the name has `registry.example.com`." Is this statement accurate?
 
-**Gợi ý đáp án:** Sai. Hai thao tác trên chỉ build và tag **cục bộ**. Cần đăng nhập registry thật nếu yêu cầu, rồi `docker push registry.example.com/team/billing-api:2.0.0` và xác minh kết quả; host khác chỉ pull được khi registry đã có image và có quyền đọc.
+**Suggested answer:** No. Those two operations only build and tag **locally**. You need to log in to a real registry if required, run `docker push registry.example.com/team/billing-api:2.0.0`, and verify the result; other hosts can only pull once the registry holds the image and read permissions exist.
 
-### Bài 2. Hai reference cùng image ID
+### Exercise 2. Two References, Same Image ID
 
-`docker image inspect` của `demo-nginx:dev` và `registry.example.com/training/demo-nginx:1.0.0` trả cùng image ID. Điều đó chứng minh gì và **không chứng minh** điều gì?
+`docker image inspect` on `demo-nginx:dev` and `registry.example.com/training/demo-nginx:1.0.0` returns the same image ID. What does that prove, and what does it **not prove**?
 
-**Gợi ý đáp án:** Chứng minh hai reference hiện trỏ đến cùng image trong **image store cục bộ đang kiểm tra**. Không chứng minh image đã push hoặc hai tag trên registry từ xa đang trỏ đến cùng manifest.
+**Suggested answer:** It proves both references currently point to the same image in the **inspected local image store**. It does not prove the image has been pushed or that the two tags on a remote registry point to the same manifest.
 
-### Bài 3. Vì sao CI báo không tìm thấy image?
+### Exercise 3. Why Does CI Report Missing Image?
 
-Máy developer có `inventory-api:dev` nên `docker compose up` chạy thành công. CI runner mới dùng:
+A developer's laptop has `inventory-api:dev`, so `docker compose up` succeeds. A new CI runner uses:
 
 ```yaml
 services:
@@ -622,51 +622,51 @@ services:
     pull_policy: never
 ```
 
-Nhưng CI báo image không tồn tại. Hãy nêu hai cách xử lý.
+Yet CI reports the image does not exist. Name two ways to resolve this.
 
-**Gợi ý đáp án:** Runner là Engine khác, không có image cục bộ. Có thể (1) build image từ Dockerfile trong chính job CI và dùng `build:`/`pull_policy: build`; hoặc (2) pull/load image đã được xuất bản hoặc chuyển giao trước đó, dùng reference phù hợp và quyền registry, rồi chạy Compose.
+**Suggested answer:** The runner is a different Engine without that local image. You can (1) build the image from the Dockerfile inside the CI job itself and use `build:`/`pull_policy: build`; or (2) pull/load a previously published or transferred image using an appropriate reference and registry credentials, then run Compose.
 
-### Bài 4. Một tên thiếu registry
+### Exercise 4. A Name Missing the Registry
 
-Hai reference `team/api:1.0` và `registry.internal.example/team/api:1.0` có cùng ý nghĩa không?
+Do `team/api:1.0` and `registry.internal.example/team/api:1.0` mean the same thing?
 
-**Gợi ý đáp án:** Không. Khi cần pull, `team/api:1.0` thường được hiểu là repository `team/api` tại Docker Hub mặc định. Reference thứ hai chỉ rõ registry host `registry.internal.example`. Tên và nguồn phân phối khác nhau dù repository/tag giống ở phần sau.
+**Suggested answer:** No. When pulling is needed, `team/api:1.0` is typically interpreted as repository `team/api` on the default Docker Hub registry. The second reference explicitly specifies the `registry.internal.example` host. The names and distribution sources differ despite sharing the trailing repository/tag.
 
-### Bài 5. Tag và digest
+### Exercise 5. Tag vs. Digest
 
-Hai máy triển khai lần lượt pull `registry.example.com/team/api:latest` vào thứ Hai và thứ Sáu. Có bảo đảm nhận nội dung giống nhau không? Nếu cần định danh artifact ổn định, nên làm gì?
+Two deployment hosts pull `registry.example.com/team/api:latest` on Monday and Friday, respectively. Are they guaranteed to receive identical content? If you need a stable artifact identifier, what should you do?
 
-**Gợi ý đáp án:** Không, tag có thể được cập nhật giữa hai thời điểm. Sử dụng tag phát hành được quản trị chặt hoặc digest manifest đã xác minh; lưu dấu artifact/commit và kiểm tra image sau pull.
+**Suggested answer:** No, the tag could be updated between the two pulls. Use strictly governed release tags or verified manifest digests; keep artifact/commit records and inspect the image after pulling.
 
-### Bài 6. Image và volume
+### Exercise 6. Images and Volumes
 
-Nhóm cập nhật `postgres:16` sang một tag PostgreSQL khác trong Compose, sau đó muốn dùng `down --volumes` để “làm sạch image cũ”. Hãy chỉ ra rủi ro.
+A team updates `postgres:16` to another PostgreSQL tag in Compose, then wants to run `down --volumes` to "clean up the old image." Point out the risk.
 
-**Gợi ý đáp án:** `down --volumes` ảnh hưởng **volume dữ liệu runtime**, không phải cách xóa image cũ; có thể gây mất database. Nâng cấp PostgreSQL còn cần quy trình tương thích dữ liệu/migration/backup. Dọn image và dữ liệu phải là hai quyết định riêng.
+**Suggested answer:** `down --volumes` affects **runtime data volumes**, not old images; it can cause database data loss. Upgrading PostgreSQL also requires data compatibility, migration, and backup procedures. Image cleanup and data management must remain separate decisions.
 
-### Bài 7. Chọn `pull_policy`
+### Exercise 7. Choosing `pull_policy`
 
-Chọn một chính sách hợp lý cho từng yêu cầu:
+Choose a reasonable policy for each requirement:
 
-1. Lab offline đã tạo image bằng `docker image tag` và muốn chắc chắn không truy cập registry.
-2. Service phụ thuộc Redis có thể sử dụng image cục bộ, nếu thiếu thì tải từ Docker Hub.
-3. Service ứng dụng có `build: ./api` và luôn muốn build từ mã nguồn hiện tại.
-4. Host cần yêu cầu kiểm tra/pull image từ registry ở lần triển khai.
+1. An offline lab where images were created with `docker image tag` and must never contact a registry.
+2. A Redis dependency service that can use a local image, pulling from Docker Hub if missing.
+3. An application service with `build: ./api` that should always build from the current source code.
+4. A host that should request checking/pulling an image from the registry at deployment time.
 
-**Gợi ý đáp án:** (1) `never`; (2) `missing`; (3) `build`; (4) `always` kết hợp reference/version/digest và quy trình phát hành phù hợp. Trong mọi trường hợp, thử nghiệm thực tế và xem image ID/healthcheck để xác minh nội dung đã chạy.
+**Suggested answer:** (1) `never`; (2) `missing`; (3) `build`; (4) `always` combined with an appropriate reference/version/digest and release workflow. In every case, test directly and check the image ID/healthcheck to verify what actually ran.
 
-## 13. Checklist trước khi dùng image trong Compose
+## 13. Pre-Use Image Checklist in Compose
 
-- [ ] Tôi phân biệt **image local đã có trên Engine** với **tham chiếu đến repository trong registry**.
-- [ ] Tôi biết khi nào reference thiếu host sẽ được hiểu theo registry mặc định.
-- [ ] Tôi không viết `https://` vào trường `image:`.
-- [ ] Tôi hiểu `docker image tag` chỉ tạo tên cục bộ; `push` mới publish và `pull` mới tải từ registry.
-- [ ] Tôi chọn `image:`, `build:` và `pull_policy` đúng theo môi trường phát triển, CI hoặc triển khai.
-- [ ] Tôi kiểm tra Docker context và image/tag cục bộ khi Compose báo không tìm thấy image.
-- [ ] Tôi không đánh đồng image ID với manifest digest hoặc coi tag `latest` là bất biến.
-- [ ] Tôi giữ tag/commit/digest artifact đã được kiểm thử để có thể tái tạo và rollback.
-- [ ] Tôi bảo vệ thông tin đăng nhập registry, biến môi trường và secrets khỏi Git, log và output công khai.
-- [ ] Tôi hiểu cập nhật image không tự xóa/migrate dữ liệu volume; đã có backup và kế hoạch phục hồi khi dữ liệu quan trọng.
-- [ ] Tôi dùng cùng project name/bộ file Compose khi `up`, `ps`, `logs` và `down` để không thao tác nhầm stack.
+- [ ] I distinguish **local images present on an Engine** from **references to a repository in a registry**.
+- [ ] I know when a reference without a host is interpreted against the default registry.
+- [ ] I do not write `https://` in the `image:` field.
+- [ ] I understand `docker image tag` only creates a local name; `push` publishes and `pull` fetches from a registry.
+- [ ] I choose `image:`, `build:`, and `pull_policy` appropriately for development, CI, or deployment.
+- [ ] I inspect the Docker context and local images/tags when Compose reports a missing image.
+- [ ] I do not equate an image ID with a manifest digest or treat `latest` as immutable.
+- [ ] I keep tested artifact tags/commits/digests for reproducibility and rollback.
+- [ ] I protect registry credentials, environment variables, and secrets from Git, logs, and public output.
+- [ ] I understand updating an image does not automatically delete or migrate volume data; backups and recovery plans are in place for critical data.
+- [ ] I use the same project name and Compose file set across `up`, `ps`, `logs`, and `down` to avoid operating on the wrong stack.
 
-**Ghi nhớ:** `inventory-api:dev` và `registry.example.com/team/inventory-api:1.4.0` đều là **image reference**. Tên có registry cho biết nơi Docker sẽ tìm repository khi phải trao đổi với registry; nó **không bảo đảm** image đã được push. Muốn biết image có trên máy, kiểm tra image store; muốn phân phối, dùng build/tag/push/pull đúng quy trình; muốn Compose chạy image đúng, kiểm soát `image`, `build`, `pull_policy` và phiên bản/digest. Những phân biệt này giúp stack đa container tái tạo được ở máy phát triển, CI và máy chủ triển khai.
+**Remember:** `inventory-api:dev` and `registry.example.com/team/inventory-api:1.4.0` are both **image references**. A name containing a registry indicates where Docker will look for the repository when communicating with a registry; it **does not guarantee** the image has been pushed. To know if an image is on the machine, check the image store; to distribute it, follow proper build/tag/push/pull workflows; to make Compose run the right image, control `image`, `build`, `pull_policy`, and version/digest. These distinctions keep multi-container stacks reproducible across developer machines, CI, and deployment hosts.

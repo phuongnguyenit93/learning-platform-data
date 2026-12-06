@@ -1,119 +1,119 @@
-# Network partition và đánh đổi giữa nhất quán, khả dụng
+# Network Partitions and the Trade-Off Between Consistency and Availability
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một RabbitMQ cluster có nhiều node không đương nhiên xử lý mọi yêu cầu liên tục khi mạng giữa các node bị gián đoạn. **Network partition** xảy ra khi những node còn đang chạy nhưng không liên lạc được với một số node khác. Trường hợp này đặc biệt nguy hiểm vì từng phía có thể vẫn tiếp nhận kết nối AMQP từ publisher/consumer, trong khi không còn đủ thành viên để xác nhận trạng thái phân tán.
+A multi-node RabbitMQ cluster cannot automatically serve every request seamlessly when network links between nodes break. A **network partition** occurs when nodes remain running yet cannot reach some other nodes. This is especially hazardous because each side may still accept AMQP connections from publishers/consumers while lacking enough members to commit distributed state.
 
-Bài thuộc chương **Cụm và tính sẵn sàng** của module RabbitMQ, tiếp nối kiến thức exchange, queue, binding, routing, publisher confirms, consumer acknowledgements và quorum queues. Sau bài này, bạn có thể:
+This lesson belongs to the **Clustering and Availability** chapter of the RabbitMQ module, building on exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, and quorum queues. After this lesson, you will be able to:
 
-1. Phân biệt lỗi mạng giữa **các broker node**, lỗi kết nối **client → broker**, node chết và cả cluster ngừng hoạt động.
-2. Giải thích đánh đổi giữa **tính nhất quán (consistency)** và **khả dụng (availability)** trong một partition theo mô hình CAP.
-3. Tính **đa số (quorum/majority)** cho Raft, phân biệt quorum của **metadata Khepri** với quorum của **từng quorum queue/stream**.
-4. Dự đoán hành vi khi leader hoặc follower bị cô lập: leader election, publish, confirms, consumer delivery và redelivery.
-5. Nhận biết thay đổi quan trọng từ **RabbitMQ 4.3+: Khepri bắt buộc, các chế độ xử lý partition thời Mnesia đã bị loại bỏ**.
-6. Thiết kế producer/consumer có reconnect, deadline, outbox, publisher confirms và idempotency.
-7. Phát hiện, giám sát, thử nghiệm phân vùng mạng bằng cụm lab ít nhất 3 node và phục hồi an toàn.
-8. Lựa chọn topology, replica placement, failure-domain và SLO phù hợp thay vì đánh đổi độ an toàn dữ liệu một cách vô thức.
+1. Distinguish inter-node network faults between **broker nodes**, **client → broker** connection errors, crashed nodes, and whole-cluster outages.
+2. Explain the trade-off between **consistency** and **availability** during a partition under the CAP theorem.
+3. Calculate **quorum majority** for Raft and distinguish **Khepri metadata** quorum from each **quorum queue/stream**'s quorum.
+4. Predict behavior when a leader or follower is isolated: leader election, publishing, confirms, consumer delivery, and redelivery.
+5. Recognize the major change from **RabbitMQ 4.3+: Khepri is mandatory, and legacy Mnesia partition-handling modes were removed**.
+6. Design producers/consumers with reconnects, deadlines, outboxes, publisher confirms, and idempotency.
+7. Detect, monitor, simulate network partitions on a lab cluster of at least 3 nodes, and recover safely.
+8. Select appropriate topologies, replica placements, failure domains, and SLOs instead of blindly sacrificing data safety.
 
-> **Phạm vi:** RabbitMQ cluster AMQP 0-9-1 với quorum queues và các thành phần Raft; các ghi chú cho classic queues/Streams được nêu để so sánh. Cơ chế và lệnh quản trị phụ thuộc **phiên bản RabbitMQ**. Bài phân biệt rõ RabbitMQ **4.3 trở lên** với những cụm **Mnesia ở 4.2 trở xuống**, không áp hướng dẫn recovery legacy vào Khepri.
+> **Scope:** RabbitMQ AMQP 0-9-1 clusters with quorum queues and Raft components; notes on classic queues/Streams are included for comparison. Exact mechanisms and admin commands depend on **RabbitMQ version**. This lesson clearly separates RabbitMQ **4.3+** from **4.2 and earlier Mnesia** clusters—never apply legacy recovery steps to Khepri.
 
-## 1. Network partition là gì?
+## 1. What Is a Network Partition?
 
-Giả sử cụm có 3 broker:
+Suppose a cluster has three brokers:
 
 ```text
-          Trước sự cố:
+          Before failure:
        rabbit@node-a
            /   \
           /     \
  rabbit@node-b -- rabbit@node-c
 
-          Sau sự cố:
+          After failure:
  rabbit@node-a       rabbit@node-b -- rabbit@node-c
-   (1 node)                   (2 node)
+   (1 node)                   (2 nodes)
       |                           |
  publisher A                publisher B
-   vẫn TCP được              vẫn TCP được
+   TCP still works            TCP still works
       X ------ inter-node link ------ X
 ```
 
-Ở trạng thái sau sự cố, **node-a không giao tiếp được với node-b/node-c**. Các ứng dụng kết nối trực tiếp tới node-a vẫn có thể mở TCP socket và đôi khi nhìn thấy process RabbitMQ đang chạy. Nhưng nếu node-a không có **đa số thành viên Raft** cho thành phần cần truy cập, thao tác phụ thuộc đồng thuận không thể hoàn tất trên node-a.
+After the fault, **node-a cannot communicate with node-b/node-c**. Applications connecting directly to node-a can still open TCP sockets and observe the RabbitMQ process running. Yet if node-a lacks a **majority of Raft members** for the target resource, consensus-dependent operations cannot complete on node-a.
 
-Điều này khác hoàn toàn với một consumer mất mạng tới broker nhưng **các broker vẫn liên lạc bình thường**.
+This differs completely from a consumer losing network access to the broker while **brokers communicate normally**.
 
-| Tình huống | Đường liên lạc bị hỏng | Hậu quả chính | Cách kiểm tra |
+| Scenario | Broken link | Main consequence | How to inspect |
 | --- | --- | --- | --- |
-| Client mất TCP | Ứng dụng ↔ broker | Client timeout/reconnect, có thể mất confirm hoặc ACK | App logs, connection metrics, client heartbeat |
-| Broker network partition | Broker A ↔ broker B/C | Raft leader election, mất quorum ở một số phân nhóm | `cluster_status` từ nhiều node, Raft logs và queue members |
-| Broker process chết | Một node ngừng chạy | Phần còn lại có thể giữ majority | Node readiness, cluster_status, queue quorum |
-| Broker bị suspend / VM pause | Node tạm không tham gia liên lạc | Có thể được phát hiện như một partition | Host/hypervisor events, Raft election logs |
-| Toàn bộ cluster mất điện | Mọi node ngừng hoạt động | Không phục vụ giao dịch đến khi đủ node khởi động | Recovery runbook, disk/metadata health |
-| Kết nối một chiều/chậm nhiều | Liên lạc không đối xứng hoặc quá trễ | Timeouts, false suspicion, election churn | TCP/network telemetry, packet loss, latency |
+| Client loses TCP | App ↔ broker | Client timeouts/reconnects; confirm or ACK may be lost | App logs, connection metrics, client heartbeats |
+| Broker network partition | Broker A ↔ broker B/C | Raft leader election, lost quorum in some subgroups | `cluster_status` from multiple nodes, Raft logs, queue members |
+| Broker process dies | One node stops | Remaining side may keep majority | Node readiness, `cluster_status`, queue quorum |
+| Broker suspended / VM paused | Node temporarily stops communicating | May be detected as a partition | Host/hypervisor events, Raft election logs |
+| Full cluster power outage | All nodes stop | No transaction service until enough nodes boot | Recovery runbook, disk/metadata health |
+| Asymmetric / slow link | One-way or high-latency comms | Timeouts, false suspicion, election churn | TCP/network telemetry, packet loss, latency |
 
-Một client có thể kết nối tới **node không chứa leader của queue**; broker sẽ chuyển tiếp các thao tác đến leader nếu đường liên lạc và Raft state cho phép. Vì thế việc `isOpen()` của AMQP connection trả `true` **không bảo đảm** một queue cụ thể đang sẵn sàng.
+A client can connect to **a node not holding the queue leader**; the broker forwards operations to the leader if connectivity and Raft state permit. Thus an AMQP connection's `isOpen()` returning `true` **does not guarantee** a specific queue is available.
 
-## 2. Đánh đổi CAP: không thể duy trì mọi thao tác khả dụng ở cả hai phía
+## 2. CAP Trade-Off: Both Sides Cannot Stay Fully Available for Everything
 
-CAP phát biểu rằng khi tồn tại một **network partition** thực sự, hệ thống phân tán không thể đồng thời bảo đảm:
+CAP states that during a genuine **network partition**, a distributed system cannot simultaneously guarantee:
 
-- **Consistency (C):** các thao tác được quan sát theo một lịch sử nhất quán (trong ngữ cảnh Raft/Khepri/quorum queue, các cập nhật cần đồng thuận để giữ một lịch sử được chấp nhận).
-- **Availability (A):** mọi yêu cầu phù hợp nhận được phản hồi thành công cuối cùng từ một node còn sống, kể cả node ở phía bị cô lập.
-- **Partition tolerance (P):** hệ thống phải đối diện tình trạng node không liên lạc được với nhau.
+- **Consistency (C):** operations observe a single consistent history (in Raft/Khepri/quorum queues, updates require consensus to maintain an accepted history).
+- **Availability (A):** every valid request receives a non-error response from any surviving node, even an isolated one.
+- **Partition tolerance (P):** the system must cope with nodes becoming unreachable from one another.
 
-Trong thực tế, không thể “tắt P” chỉ bằng một cấu hình broker. Nếu đường mạng đã chia cắt, RabbitMQ phải lựa chọn cách hành xử với những thao tác không thể xác nhận bằng quorum.
+In practice, you cannot "turn off P" via a broker flag. Once the network splits, RabbitMQ must choose how to handle operations that cannot be confirmed by quorum.
 
-**Raft ưu tiên không cho hai phía cùng commit những lịch sử mâu thuẫn**, chấp nhận rằng phía không đủ majority có thể tạm ngừng khả năng publish/ack hoặc cập nhật metadata. Đây là đánh đổi **giảm availability của một số thao tác để giữ consistency/data safety**, không có nghĩa toàn bộ process RabbitMQ lập tức tắt.
+**Raft prevents both sides from committing conflicting histories**, accepting that any side lacking a majority may pause publishing/acking or metadata updates. This trades **reduced availability for certain operations to preserve consistency and data safety**, not shutting down the entire RabbitMQ process immediately.
 
 ```mermaid
 flowchart TD
-    A["Network partition xuất hiện"] --> B{"Thành phần Raft có<br/>majority reachable?"}
-    B -->|"Có"| C["Leader có thể được bầu / duy trì"]
-    C --> D["Publish/ACK/metadata updates<br/>có thể tiếp tục theo điều kiện queue"]
-    B -->|"Không"| E["Không đủ phiếu để commit"]
-    E --> F["Chờ, timeout, NACK hoặc lỗi<br/>tùy loại thao tác và client"]
-    F --> G["Không giả vờ ghi thành công"]
+    A["Network partition occurs"] --> B{"Does Raft component have<br/>a reachable majority?"}
+    B -->|"Yes"| C["Leader can be elected / retained"]
+    C --> D["Publish/ACK/metadata updates<br/>can continue per queue conditions"]
+    B -->|"No"| E["Insufficient votes to commit"]
+    E --> F["Wait, timeout, NACK, or error<br/>depending on operation and client"]
+    F --> G["Do not pretend write succeeded"]
 ```
 
-### CAP không phải bảng công tắc cho mọi RabbitMQ operation
+### CAP Is Not a Single On/Off Switch for Every RabbitMQ Operation
 
-Đừng gộp tất cả thành một nhãn “cluster là CP” rồi suy ra **mọi API** đều ngừng ở phía thiểu số. Trong RabbitMQ 4.3+, **Khepri metadata**, **quorum queue** và **stream coordinators** đều dùng Raft nhưng có **nhóm thành viên và luồng đọc/ghi khác nhau**:
+Do not lump everything under "cluster is CP" assuming **every API** freezes on the minority side. In RabbitMQ 4.3+, **Khepri metadata**, **quorum queues**, and **stream coordinators** all use Raft yet have **distinct member groups and read/write paths**:
 
-- Một số đọc metadata Khepri có thể được phục vụ từ **cache cục bộ** (không nhất thiết là đọc tuyến tính/latest), trong khi metadata updates cần majority.
-- Quorum queue delivery đi qua **leader**; khi không có leader reachable, consumer không nhận delivery mới.
-- Stream có thể cho consumer đọc dữ liệu **đã nhân bản tại replica reachable** trong những điều kiện nhất định ngay cả khi leader đang được bầu.
-- Các **classic queue** không có cơ chế majority replication như quorum queue; không dùng trạng thái của Khepri để suy ra tất cả message classic được replicated.
+- Some Khepri metadata reads can be served from **local cache** (not necessarily linearizable/latest), whereas metadata updates require majority.
+- Quorum queue deliveries go through the **leader**; without a reachable leader, consumers receive no new deliveries.
+- Streams may allow consumers to read **already-replicated data on a reachable replica** under certain conditions even during leader election.
+- **Classic queues** lack quorum-style majority replication; never infer from Khepri's state that classic messages are replicated.
 
-Khi thiết kế SLO, phải hỏi **API nào**, **queue type nào**, **tập thành viên nào**, và **định nghĩa “thành công” là broker confirm hay nghiệp vụ consumer đã commit**.
+When designing SLAs, ask **which API**, **which queue type**, **which member set**, and whether **"success" means broker confirm or committed consumer business processing**.
 
-## 3. Majority và tại sao 3 thành viên phổ biến hơn 2
+## 3. Majority and Why 3 Members Is Better Than 2
 
-Raft chỉ có thể commit tiến độ khi đạt **đa số tuyệt đối** thành viên của nhóm:
+Raft commits progress only with an **absolute majority** of group members:
 
 \[
 \operatorname{majority}(N)=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-| Số Raft members `N` | Majority cần có | Số member có thể mất mà nhóm vẫn còn majority | Ví dụ partition |
+| Raft members `N` | Majority required | Lost members tolerated while keeping majority | Partition example |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Một node hỏng → không có service |
-| 2 | 2 | 0 | 1–1 → **cả hai phía không commit** |
-| 3 | 2 | 1 | 2–1 → phía 2 có thể tiếp tục |
-| 4 | 3 | 1 | 2–2 → cả hai phía thiếu majority |
-| 5 | 3 | 2 | 3–2 → phía 3 có thể tiếp tục |
-| 7 | 4 | 3 | 4–3 → phía 4 có thể tiếp tục |
+| 1 | 1 | 0 | One node down → no service |
+| 2 | 2 | 0 | 1–1 → **neither side can commit** |
+| 3 | 2 | 1 | 2–1 → side of 2 can continue |
+| 4 | 3 | 1 | 2–2 → neither side has majority |
+| 5 | 3 | 2 | 3–2 → side of 3 can continue |
+| 7 | 4 | 3 | 4–3 → side of 4 can continue |
 
-Số thành viên **lẻ** thường tối ưu hơn số chẵn sát bên cạnh: thêm từ 3 lên 4 không tăng số member có thể hỏng mà vẫn đạt majority; thêm từ 3 lên 5 tăng mức chịu lỗi từ 1 lên 2 nhưng tăng lưu lượng replication và chi phí lưu trữ.
+**Odd** member counts are generally better than the next even count: growing from 3 to 4 adds no failure tolerance; growing from 3 to 5 raises tolerated failures from 1 to 2 at the price of extra replication traffic and storage.
 
-**Quan trọng:** một RabbitMQ cluster có 5 node **không có nghĩa mọi quorum queue có 5 replicas**. Quorum queue có **member set** riêng; ví dụ cluster A–E nhưng queue `orders.critical.q` chỉ có các members A/C/E, majority của queue vẫn là **2/3**, không phải **3/5**.
+**Important:** a 5-node RabbitMQ cluster **does not mean every quorum queue has 5 replicas**. Each quorum queue has its own **member set**; e.g., in cluster A–E, if `orders.critical.q` only has members A/C/E, that queue's majority is **2/3**, not **3/5**.
 
-### Hai cấp Raft quorum độc lập
+### Two Independent Raft Quorum Layers
 
-Trong RabbitMQ 4.3+:
+In RabbitMQ 4.3+:
 
-1. **Khepri metadata store:** sao chép metadata về users, vhosts, queues, exchanges, bindings, policies và cluster membership; dựa trên majority của **RabbitMQ cluster members**.
-2. **Mỗi quorum queue:** lưu các message/state của chính queue trên một tập **quorum queue members**; majority tính theo nhóm đó, có thể chỉ là một tập con của cluster.
+1. **Khepri metadata store:** replicates users, vhosts, queues, exchanges, bindings, policies, and cluster membership using majority across **RabbitMQ cluster members**.
+2. **Each quorum queue:** stores its own messages/state across a set of **quorum queue members**; majority is computed over that set, which may be a subset of the cluster.
 
-Ví dụ cluster có 5 node:
+Example in a 5-node cluster:
 
 ```text
 Cluster: A B C D E
@@ -126,56 +126,56 @@ Network split:
   side 1 = A B C (3 nodes)
   side 2 = D E   (2 nodes)
 
-Khepri: side 1 đạt majority (3/5).
-Queue: side 1 chỉ thấy A (1/3);
-       side 2 thấy D E (2/3).
+Khepri: side 1 reaches majority (3/5).
+Queue: side 1 only sees A (1/3);
+       side 2 sees D E (2/3).
 
-=> Metadata updates có thể thực hiện ở side 1.
-=> Quorum queue có thể tiếp tục ở side 2
-   nếu đường truy cập, leader và các điều kiện khác cho phép.
-=> Không suy rằng "cluster majority" = "queue majority".
+=> Metadata updates can succeed on side 1.
+=> Quorum queue can continue on side 2
+   if client access, leader, and other conditions allow.
+=> Never equate "cluster majority" with "queue majority."
 ```
 
-Do vậy dashboard “3/5 cluster nodes còn sống” chưa đủ để nói tất cả queue quan trọng đều sẵn sàng. Phải đo **member availability và leader của từng quorum queue**.
+Therefore a dashboard reading "3/5 cluster nodes alive" is not enough to prove critical queues are available. Measure **member availability and leader status for each quorum queue**.
 
-## 4. Phân biệt RabbitMQ 4.3+ và cụm Mnesia cũ
+## 4. Comparing RabbitMQ 4.3+ with Legacy Mnesia Clusters
 
-Đây là khác biệt phiên bản đặc biệt quan trọng. Nhiều bài viết RabbitMQ cũ còn hướng dẫn:
+This is an especially important version difference. Many older RabbitMQ articles still advise:
 
 ```ini
-# CHỈ LÀ CẤU HÌNH LEGACY, KHÔNG DÙNG ĐỂ BẢO VỆ RABBITMQ 4.3+.
+# LEGACY CONFIG ONLY; DO NOT USE TO PROTECT RABBITMQ 4.3+.
 cluster_partition_handling = pause_minority
-# hoặc:
+# or:
 cluster_partition_handling = autoheal
-# hoặc:
+# or:
 cluster_partition_handling = pause_if_all_down
 ```
 
-Từ **RabbitMQ 4.3.0**, Mnesia **đã bị loại bỏ**, Khepri là metadata store duy nhất, và các partition handling strategies trên **đã bị loại bỏ**. Những khóa `cluster_partition_handling` cũ có thể vẫn được parser chấp nhận vì tương thích cấu hình, nhưng **không còn tác dụng** trên RabbitMQ 4.3+. Không thêm chúng vào runbook mới rồi tuyên bố đã cấu hình an toàn partition.
+As of **RabbitMQ 4.3.0**, Mnesia **has been removed**, Khepri is the sole metadata store, and those partition-handling strategies **have been removed**. Old `cluster_partition_handling` keys may still parse for config compatibility, yet **have zero effect** in RabbitMQ 4.3+. Never add them to new runbooks claiming partition safety is configured.
 
-| Đặc điểm | RabbitMQ 4.2 trở xuống khi còn Mnesia | RabbitMQ 4.3+ |
+| Characteristic | RabbitMQ 4.2 or earlier with Mnesia | RabbitMQ 4.3+ |
 | --- | --- | --- |
-| Metadata store | Mnesia; ở một số bản còn có Khepri tùy cluster/version | **Khepri duy nhất** |
-| Xử lý phân vùng metadata | Mnesia có các chiến lược `ignore`, `pause_minority`, `autoheal`, `pause_if_all_down` | Khepri dùng **Raft majority** và tự đồng bộ log sau recovery |
-| `cluster_partition_handling` | Có ý nghĩa **nếu thực sự dùng Mnesia** | **Không có hiệu lực**; nên loại khỏi cấu hình |
-| Metadata conflict recovery | Có thể cần xác định “trusted partition” và recovery thủ công theo hướng dẫn Mnesia | Raft không cho hai minority/majority cùng commit lịch sử xung đột |
-| Quorum queue | Đã dùng Raft từ trước, bất kể Mnesia | Tiếp tục dùng Raft |
-| Khuyến nghị tra cứu | Tài liệu **đúng nhánh RabbitMQ đang chạy** | Tài liệu `/docs/partitions` và Khepri hiện hành |
+| Metadata store | Mnesia; Khepri optionally available depending on cluster/version | **Khepri only** |
+| Metadata partition handling | Mnesia strategies `ignore`, `pause_minority`, `autoheal`, `pause_if_all_down` | Khepri uses **Raft majority** and catches up logs upon recovery |
+| `cluster_partition_handling` | Meaningful **only when actually running Mnesia** | **No effect**; remove from config |
+| Metadata conflict recovery | Might require picking a "trusted partition" and manual Mnesia recovery | Raft prevents conflicting histories from committing on both sides |
+| Quorum queues | Already used Raft regardless of Mnesia | Continues using Raft |
+| Docs to consult | Documentation for **your exact RabbitMQ branch** | Current `/docs/partitions` and Khepri docs |
 
-### Những chiến lược legacy từng giải quyết gì?
+### What Did Legacy Strategies Solve?
 
-- `ignore`: Mnesia cluster không tự dừng node khi phân vùng; rủi ro metadata split-brain và đối soát khó.
-- `pause_minority`: dừng phía thiểu số nhằm giảm split-brain khi network chia đôi; giảm availability tại phía đó.
-- `autoheal`: chọn một partition “thắng” khi mạng hồi phục rồi restart phía khác; đánh đổi, có thể mất các thay đổi trên partition không được chọn.
-- `pause_if_all_down`: tạm dừng khi không tới được nhóm node chỉ định; phụ thuộc thiết kế topology và config danh sách node.
+- `ignore`: Mnesia cluster takes no automatic shutdown action on partition; risks metadata split-brain and tough reconciliation.
+- `pause_minority`: pauses the minority side to curb split-brain during a split; reduces availability there.
+- `autoheal`: picks a "winning" partition upon healing and restarts the other side; risks losing changes on the losing side.
+- `pause_if_all_down`: pauses when specified nodes become unreachable; depends on topology and node list config.
 
-Các chế độ này liên quan **Mnesia-era metadata partition recovery**. Chúng **không biến classic queues thành replicated queues** và không thay thế Raft majority của quorum queues. Với cụm RabbitMQ 4.3+ hoặc 4.4, hướng đúng là hiểu **Khepri + quorum queue Raft**, không chọn `autoheal` như một “chế độ ưu tiên availability” mới.
+These modes targeted **Mnesia-era metadata partition recovery**. They **never replicated classic queues** and do not replace Raft majority for quorum queues. For RabbitMQ 4.3+ or 4.4, focus on **Khepri + quorum queue Raft**, rather than hunting for `autoheal` as an "availability mode."
 
-**Chú ý khi nâng cấp:** tài liệu upgrade RabbitMQ nêu rõ đường nâng cấp hợp lệ theo nhánh; với 4.3, cần đi từ **4.2** và chuẩn bị metadata/Khepri đúng quy trình. Đừng thay mỗi image version ở môi trường đang dùng Mnesia rồi tự xử lý bằng `reset` khi gặp lỗi startup.
+**Upgrade note:** RabbitMQ upgrade docs specify valid upgrade paths per branch; reaching 4.3 requires upgrading from **4.2** and preparing metadata/Khepri properly. Never swap just the image version on an active Mnesia cluster and run `reset` when startup fails.
 
-## 5. Khi leader của một quorum queue bị cô lập
+## 5. When a Quorum Queue's Leader Is Isolated
 
-Giả sử quorum queue `orders.critical.q` có members A, B, C, leader ban đầu ở A. Mạng chia A và (B,C):
+Suppose quorum queue `orders.critical.q` has members A, B, C, initial leader on A. The network splits A from (B,C):
 
 ```mermaid
 sequenceDiagram
@@ -187,92 +187,92 @@ sequenceDiagram
     participant U as Consumer
     Note over A,C: Network split A | B,C
     P->>A: Publish eventId=E42
-    Note over A: Không đạt quorum, không thể confirm thành công
-    B->>C: B/C phát hiện leader cũ mất
+    Note over A: Lacks quorum, cannot confirm success
+    B->>C: B/C detect old leader lost
     B->>C: Raft leader election
-    Note over B,C: New leader trên phía 2/3
-    P->>B: Reconnect / publish có kiểm soát
+    Note over B,C: New leader on 2/3 side
+    P->>B: Reconnect / controlled publish
     B->>C: Replicate Raft log
     C-->>B: Majority ACK
     B-->>P: Publisher confirm ACK
-    B-->>U: Deliver / redeliver khi cần
+    B-->>U: Deliver / redeliver as needed
 ```
 
-### Điều cần biết
+### Key Facts
 
-1. Trong thời gian chưa có leader mới, publish/delivery/ack có thể **chờ, timeout hoặc NACK**. Tài liệu RabbitMQ 4.3+ nêu nhiều publish trong giai đoạn chuyển leader có thể được giữ và chuyển cho leader mới, nhưng không bảo đảm mọi trường hợp đều thành công.
-2. Phía **B,C** có majority của queue, có thể bầu leader và tiếp tục theo các điều kiện vận hành.
-3. Phía **A** không đủ majority, **không được commit một lịch sử mới mâu thuẫn** cho cùng quorum queue.
-4. Khi A nối lại, Raft follower nhận các log entries còn thiếu từ leader; không phải hai “queue độc lập” được ghép thủ công bằng cách chọn dữ liệu tùy ý.
-5. Những delivery đã gửi nhưng consumer chưa ACK khi leader thay đổi có thể **redeliver**. Vì vậy một nghiệp vụ có thể chạy lại dù broker đã xử lý partition đúng.
+1. While no new leader exists, publishes/deliveries/acks may **wait, time out, or NACK**. RabbitMQ 4.3+ docs note that many in-flight publishes during leader transitions can be queued and forwarded to the new leader, though success is not guaranteed in every timing case.
+2. Side **B,C** holds the queue's majority and can elect a leader and proceed under operational conditions.
+3. Side **A** lacks majority and **cannot commit a conflicting new history** for the queue.
+4. When A reconnects, the Raft follower receives missing log entries from the leader; this is not a manual merge of two "independent queues" by picking winners.
+5. Unacked deliveries already sent to consumers during leader change may **redeliver**. Business logic can run again even when the broker handled the partition cleanly.
 
-**Không giả định:** publisher nhận exception/timeout nghĩa là event E42 chắc chắn chưa tồn tại. Broker có thể đã commit nhưng confirm bị mất trên mạng. Đây là lý do producer cần **outbox + event ID ổn định** và consumer cần **idempotency**.
+**Never assume:** getting an exception/timeout at the publisher means event E42 definitely never entered the broker. The broker may have committed it while the confirm was lost on the network. That is why producers need **outbox + stable event IDs** and consumers need **idempotency**.
 
-## 6. Khi follower bị cô lập hoặc node không phải queue member bị mất
+## 6. When a Follower Is Isolated or a Non-Member Node Fails
 
-### Follower bị cô lập
+### Isolated Follower
 
-Giả sử leader A và follower B còn liên lạc, follower C bị cô lập:
+Suppose leader A and follower B communicate while follower C is isolated:
 
 ```text
 A (leader) <----> B (follower)      C (isolated follower)
     \________ 2/3 quorum ________/
 ```
 
-- A/B vẫn đủ majority để **replicate và confirm** các publish.
-- C không thể phục vụ những thao tác cần leader reachable; khi liên lạc trở lại, C **catch up** các log còn thiếu.
-- Trạng thái của queue trên C có thể chậm hơn A/B trong partition; **không dùng dữ liệu ở follower bị cô lập làm nguồn sự thật để ghi đè leader**.
-- Trong khoảng C chưa catch up, leader thường chưa nên chuyển sang C cho đến khi đồng bộ đầy đủ.
+- A/B still have majority to **replicate and confirm** publishes.
+- C cannot serve operations requiring a reachable leader; when connectivity returns, C **catches up** missing logs.
+- Queue state on C lags behind A/B during the partition; **never treat an isolated follower's data as truth to overwrite the leader**.
+- While C hasn't caught up, leadership normally shouldn't shift to C until fully synchronized.
 
-### Node không chứa member của queue
+### Node Holding No Member of the Queue
 
-Nếu cụm có 5 node nhưng queue chỉ có member A/B/C, node E bị cô lập thì availability của **queue đó** có thể không đổi nếu A/B/C vẫn khỏe. Tuy nhiên:
+In a 5-node cluster where a queue only has members A/B/C, isolating node E may leave **that queue's** availability untouched if A/B/C stay healthy. However:
 
-- Client đang kết nối E có thể phải **reconnect** đến node khác.
-- Tổng công suất cluster giảm và metadata store Khepri vẫn cần xét **majority toàn cluster**.
-- Nếu node E đang chứa member của **queue khác**, những queue đó có thể bị ảnh hưởng.
+- Clients connected to E may need to **reconnect** to another node.
+- Overall cluster capacity shrinks and Khepri still needs **cluster-wide majority**.
+- If node E hosts members of **other queues**, those queues may be impacted.
 
-Đừng áp cùng một kết luận “cluster UP/DOWN” cho tất cả queues.
+Never apply a single blanket "cluster UP/DOWN" label to every queue.
 
-## 7. Khepri metadata và sự khác nhau giữa đọc, ghi
+## 7. Khepri Metadata and the Difference Between Reads and Writes
 
-Từ RabbitMQ 4.3+, **Khepri** lưu và replicate metadata gồm vhosts, exchange, queue definitions, bindings, users, policies và thông tin cluster. Khepri dùng Raft trên **cluster nodes**.
+From RabbitMQ 4.3+, **Khepri** stores and replicates metadata including vhosts, exchanges, queue definitions, bindings, users, policies, and cluster state using Raft across **cluster nodes**.
 
-Khi chỉ còn minority:
+When only a minority remains:
 
-- Tạo/xóa exchange hoặc queue, khai báo binding, đổi policies và membership **có thể bị treo đến timeout hoặc thất bại**, vì metadata update cần majority.
-- Một số API đọc metadata được trả từ **local cache** và có thể chưa phản ánh thay đổi mới nhất.
-- Client handshake/authentication và các thao tác phụ thuộc metadata có thể bị ảnh hưởng khác nhau theo cache/path/version.
-- Một queue có majority riêng vẫn không nên được vận hành với giả định mọi thao tác liên quan **topology metadata** đều sẽ thành công khi Khepri thiếu majority.
+- Creating/deleting exchanges or queues, declaring bindings, or modifying policies and membership **may hang until timeout or fail**, because metadata updates need majority.
+- Some metadata read APIs return from **local cache** and may not reflect the very latest updates.
+- Client handshakes/authentication and metadata-dependent operations can be affected differently depending on cache/path/version.
+- A queue holding its own majority should still not be operated assuming all **topology metadata** operations will succeed while Khepri lacks majority.
 
 ```mermaid
 flowchart TD
-    A["RPC tới RabbitMQ node"] --> B{"Loại thao tác"}
-    B -->|"Khai báo exchange / binding / policy"| K["Khepri Raft<br/>majority của cluster"]
-    B -->|"Publish / consume quorum queue"| Q["Queue Raft<br/>majority của queue members"]
-    B -->|"Đọc metadata cache"| R["Có thể phục vụ local cached read<br/>theo consistency path"]
-    K --> O["Commit hoặc timeout"]
-    Q --> P["Confirm / delivery / ACK hoặc chờ lỗi"]
+    A["RPC to RabbitMQ node"] --> B{"Operation type"}
+    B -->|"Declare exchange / binding / policy"| K["Khepri Raft<br/>cluster majority"]
+    B -->|"Publish / consume quorum queue"| Q["Queue Raft<br/>queue-member majority"]
+    B -->|"Read metadata cache"| R["May serve local cached read<br/>per consistency path"]
+    K --> O["Commit or timeout"]
+    Q --> P["Confirm / delivery / ACK or stall/error"]
 ```
 
-**Ghi nhớ:** “Quorum của queue có đủ” và “Khepri majority đủ” là **hai điều kiện khác nhau**. Thiết kế production phải kiểm tra cả hai khi workflow có thêm declare/redeclare, create consumer dynamic queue, change binding hoặc add/remove cluster member.
+**Remember:** "Queue has quorum" and "Khepri has majority" are **two distinct conditions**. Production designs must account for both whenever workflows dynamically declare/redeclare queues, create consumer queues, alter bindings, or add/remove cluster members.
 
-## 8. Classic queues, quorum queues và Streams khác nhau ra sao?
+## 8. How Classic Queues, Quorum Queues, and Streams Differ
 
-| Kiểu dữ liệu | Khả năng replication | Hành vi dưới network partition | Phù hợp với |
+| Data type | Replication capability | Behavior under network partition | Best suited for |
 | --- | --- | --- | --- |
-| **Classic queue** (RabbitMQ 4.x) | Không còn **classic mirrored queue**; queue classic không được replicate như quorum | Queue tồn tại trên node chủ; nếu node không reachable, không thể mặc định failover sang replica khác | Queue tạm hoặc workload không cần replicated data safety |
-| **Quorum queue** | Raft trên tập queue members | Phía có majority tiếp tục sau leader election; minority không commit state mới | Đơn hàng, thanh toán, task quan trọng cần durability |
-| **Streams** | Dữ liệu replicated trong stream, phối hợp với Raft/stream coordinators | Producer và consumer có mô hình leader/replica riêng; consumer có thể đọc dữ liệu đã replicated từ một số replica reachable | Event log, replay, retention dài, throughput |
-| **Khepri metadata** | Raft trên cluster nodes | Metadata updates cần majority; một số cached reads có thể tiếp tục | Quản lý queue/exchange/binding/permissions |
+| **Classic queue** (RabbitMQ 4.x) | No **classic mirrored queues**; classic queues do not replicate like quorum | Queue lives on its owning node; if unreachable, cannot automatically fail over to a replica | Temporary queues or workloads not needing replicated data safety |
+| **Quorum queue** | Raft across queue members | Majority side continues after leader election; minority commits no new state | Orders, payments, critical tasks needing durability |
+| **Streams** | Replicated stream data coordinated with Raft/stream coordinators | Separate leader/replica models for producers and consumers; consumers can read replicated data from reachable replicas | Event logs, replay, long retention, throughput |
+| **Khepri metadata** | Raft across cluster nodes | Metadata updates need majority; some cached reads may continue | Managing queues/exchanges/bindings/permissions |
 
-**RabbitMQ 4.0 đã loại bỏ classic queue mirroring.** Nếu còn tài liệu cũ hướng dẫn `ha-mode` / mirror classic queue để “chữa” network partition, đó là cơ chế legacy, không phải phương án replicated queue hiện đại.
+**RabbitMQ 4.0 removed classic queue mirroring.** Old articles recommending `ha-mode` / mirrored classic queues to "solve" network partitions describe legacy mechanics, not modern replicated queues.
 
-Đối với dữ liệu nghiệp vụ quan trọng, RabbitMQ khuyến nghị dùng quorum queue. Tuy nhiên quorum queue tăng chi phí disk/network/latency và không phù hợp cho mọi queue tạm hoặc backlog cực lớn. Chọn queue type dựa trên dữ liệu, throughput, retention và mục tiêu khôi phục.
+For critical business data, RabbitMQ recommends quorum queues. However, quorum queues add disk/network/latency overhead and do not fit ephemeral queues or massive backlogs. Pick queue types based on data criticality, throughput, retention, and recovery objectives.
 
-## 9. Publisher: thông báo thành công chỉ khi có confirms phù hợp
+## 9. Publishers: Report Success Only After Appropriate Confirms
 
-Mất kết nối trong lúc publish có ít nhất ba tình huống:
+Losing connectivity during a publish yields at least three scenarios:
 
 ```mermaid
 sequenceDiagram
@@ -282,39 +282,39 @@ sequenceDiagram
     participant Q as Quorum queue
     P->>N: basic.publish(E1001)
     N->>Q: Forward to leader / replicate
-    alt Confirm ACK đến publisher
+    alt Confirm ACK reaches publisher
         Q-->>N: Raft quorum accepted
         N-->>P: basic.ack
         Note over P: CONFIRMED
     else Broker NACK
         N-->>P: basic.nack
         Note over P: NACKED / retry policy
-    else ACK bị mất vì partition hoặc timeout
-        Q-->>N: Có thể đã commit hoặc chưa
-        N--xP: confirm response không tới
-        Note over P: UNKNOWN, không xóa outbox
+    else ACK lost due to partition or timeout
+        Q-->>N: May or may not have committed
+        N--xP: confirm response never arrives
+        Note over P: UNKNOWN, do not delete outbox
     end
 ```
 
-Đối với **quorum queue**, publisher confirm ACK chỉ được phát khi publish đã được replicate tới majority của queue và được xem là an toàn theo semantics queue, với điều kiện không mất vĩnh viễn majority cần thiết. Điều đó **không** bảo đảm consumer xử lý xong, và khi một message route tới nhiều queue, phải xét phạm vi của các queue đích và returns.
+For **quorum queues**, a publisher confirm ACK fires only once the publish is replicated to the queue's majority and considered safe per queue semantics, assuming the required majority is not permanently lost. That **does not** mean the consumer finished processing, and when a message routes to multiple queues, consider all target queues and returns.
 
-**Publisher returns** vẫn cần thiết nếu producer đặt `mandatory=true`: một publish không route được tới queue có thể nhận `basic.return` và sau đó `basic.ack`. ACK không có nghĩa route đúng queue nghiệp vụ.
+**Publisher returns** remain essential when `mandatory=true`: an unroutable publish can trigger `basic.return` followed by `basic.ack`. ACK alone does not prove it reached the intended business queue.
 
-### Trạng thái producer nên lưu
+### States Producers Should Persist
 
-| Confirm | Return | Quyết định | Hành động |
+| Confirm | Return | Decision | Action |
 | --- | --- | --- | --- |
-| ACK | Không return | `CONFIRMED` theo routing contract | Đánh dấu outbox hoàn tất |
-| ACK | Có return | `UNROUTABLE` | Sửa routing/binding, giữ event để điều tra |
-| NACK | Bất kỳ | `NACKED` | Retry với backoff nếu nguyên nhân tạm thời |
-| Timeout / connection loss trước confirm | Chưa chắc | `UNKNOWN` | Giữ outbox, đối soát và retry cùng `eventId` |
-| Exchange không tồn tại / permission failure | Không phải return thông thường | `CONFIG_ERROR` hoặc không chắc tùy lỗi | Dừng retry nóng, điều tra topology/ACL |
+| ACK | No return | `CONFIRMED` per routing contract | Mark outbox entry complete |
+| ACK | Return received | `UNROUTABLE` | Fix routing/bindings; retain event for investigation |
+| NACK | Any | `NACKED` | Retry with backoff if cause is transient |
+| Timeout / connection drop before confirm | Uncertain | `UNKNOWN` | Keep in outbox, reconcile, and retry with same `eventId` |
+| Missing exchange / permission failure | Not a normal return | `CONFIG_ERROR` or uncertain depending on error | Stop hot retries; inspect topology/ACL |
 
-**Độ bền của confirmed messages có giả thiết:** queue type/replication được cấu hình đúng, majority không bị mất vĩnh viễn và cluster có thể phục hồi. Đừng hứa “zero loss trong mọi sự cố” hoặc xem publisher ACK là bằng chứng xử lý exactly-once.
+**Confirmed-message durability carries assumptions:** queue type/replication configured properly, majority not permanently lost, and cluster able to recover. Never promise "zero loss in every failure" or treat publisher ACK as proof of exactly-once processing.
 
-### Spring Boot publisher: confirmed, returned và timeout
+### Spring Boot Publisher: Confirmed, Returned, and Timeout
 
-Với Spring Boot **3.x/4.0–4.1**, dùng starter `spring-boot-starter-amqp`; với Spring Boot **4.2+**, dùng `spring-boot-starter-rabbitmq` cho RabbitMQ AMQP 0-9-1.
+For Spring Boot **3.x/4.0–4.1**, use `spring-boot-starter-amqp`; for Spring Boot **4.2+**, use `spring-boot-starter-rabbitmq` for RabbitMQ AMQP 0-9-1.
 
 ```yaml
 spring:
@@ -329,9 +329,9 @@ spring:
       mandatory: true
 ```
 
-`addresses` là các địa chỉ client có thể kết nối; vẫn cần hostname/TLS/credentials đúng môi trường. Với URI AMQPS hoặc cấu hình HTTPS/TLS khác, xem tài liệu Spring Boot về precedence `addresses`, username/password, TLS và những property tương ứng. Không đưa password thật vào YAML hoặc log.
+`addresses` lists candidate client endpoints; environment-appropriate hostnames/TLS/credentials are still needed. With AMQPS URIs or other TLS setups, check Spring Boot docs on precedence of `addresses`, username/password, TLS, and related properties. Never commit real passwords in YAML or print them in logs.
 
-Ví dụ xử lý từng publish attempt:
+Example handling a single publish attempt:
 
 ```java
 package com.example.orders;
@@ -393,21 +393,21 @@ public class PartitionAwarePublisher {
             return Result.UNKNOWN;
         }
         catch (Exception e) {
-            // Network/channel exception có thể xảy ra sau khi
-            // broker đã ghi message. Phân loại bảo thủ.
+            // Network/channel exceptions can happen after the broker
+            // already wrote the message. Classify conservatively.
             return Result.UNKNOWN;
         }
     }
 }
 ```
 
-Đây là ví dụ **đồng bộ để học cơ chế**, không phải publisher worker thông lượng cao. Code cần được bao trong **transactional outbox**, ghi state attempt và xử lý callback đến muộn; không cập nhật database trong luồng callback chặn dài. Retry cùng **business event ID**, nhưng dùng `CorrelationData` mới cho mỗi attempt.
+This is a **synchronous educational example**, not a high-throughput publisher worker. Production code should wrap this in a **transactional outbox**, persist attempt states, handle late callbacks, and avoid blocking long DB operations inside callback threads. Retry with the same **business event ID**, using a fresh `CorrelationData` per attempt.
 
-Nếu timeout trước confirm, broker vẫn có thể đã ghi message. Retry có thể tạo duplicate vật lý; consumer phải dùng **inbox/idempotency**. Đặc biệt khi network partition làm thay leader, producer không được coi “chưa thấy ACK” là “chắc chắn thất bại”.
+If a timeout occurs before confirm, the broker may still have written the message. Retrying can create physical duplicates; consumers need **inbox/idempotency**. Especially when a partition changes leaders, producers must never treat "no ACK seen" as "definitely failed."
 
-## 10. Consumer: leader failover và redelivery không đồng nghĩa exactly-once
+## 10. Consumers: Leader Failover and Redelivery Are Not Exactly-Once
 
-Quorum queue có thể redeliver message chưa được ACK khi leader thay đổi hoặc channel kết nối bị mất. Ví dụ:
+A quorum queue can redeliver unacked messages when leadership shifts or consumer channels drop. For example:
 
 ```mermaid
 sequenceDiagram
@@ -417,25 +417,25 @@ sequenceDiagram
     participant DB as Billing DB
     Q->>C: OrderCreated(eventId=E1001)
     C->>DB: Commit invoice + inbox(E1001)
-    C--xQ: ACK mất vì network partition
+    C--xQ: ACK lost due to network partition
     Note over Q: Leader election / redelivery
-    Q->>C: E1001 lần nữa
-    C->>DB: Inbox đã có E1001 -> không ghi trùng
-    C->>Q: ACK delivery mới
+    Q->>C: E1001 again
+    C->>DB: Inbox already contains E1001 -> skip duplicate write
+    C->>Q: ACK new delivery
 ```
 
-**Kết quả đúng** không phải “handler chỉ chạy đúng một lần”, mà là “cùng event ID không gây side effect trùng”. Cần:
+**Correctness** is not "the handler ran only once," but "the same event ID causes no duplicate side effects." You need:
 
-1. `eventId` ổn định giữa các lần retry publish.
-2. Inbox table có unique constraint trên `eventId` hoặc business idempotency key.
-3. Lưu inbox + side effect trong **cùng database transaction**.
-4. Chỉ ACK **sau** khi transaction nghiệp vụ hoàn thành.
-5. Khi consumer nhận lại event ID đã xử lý, trả thành công/idempotent rồi ACK delivery mới.
-6. Có retry giới hạn, DLQ và quan sát `redelivered` / `delivery-limit` với poison messages; tránh requeue loop.
+1. A stable `eventId` preserved across publish retries.
+2. An inbox table with a unique constraint on `eventId` or business idempotency key.
+3. Saving the inbox record + side effect inside **the same database transaction**.
+4. ACKing only **after** the business transaction commits.
+5. Returning cleanly/idempotently on duplicate `eventId` and ACKing the new delivery.
+6. Bounded retries, DLQs, and monitoring of `redelivered` / `delivery-limit` for poison messages; avoid infinite requeue loops.
 
-Một delivery tag chỉ thuộc **channel AMQP consumer**, không phải event ID. Sau reconnect hoặc leader election, tag mới không đồng nghĩa một sự kiện mới.
+A delivery tag is bound to an **AMQP consumer channel**, not an event ID. After reconnect or leader election, a new tag does not signify a new event.
 
-### Spring AMQP listener và transaction boundary
+### Spring AMQP Listener and Transaction Boundary
 
 ```java
 package com.example.billing;
@@ -453,107 +453,107 @@ public class BillingListener {
 
     @RabbitListener(queues = "orders.critical.q")
     public void onOrderCreated(String payload) {
-        // service.processOnce() phải dùng DB transaction và
-        // idempotency key, rồi mới trả về thành công.
+        // service.processOnce() must use a DB transaction and
+        // idempotency key before returning cleanly.
         service.processOnce(payload);
-        // Spring container ở ACK mode AUTO (mặc định)
-        // sẽ xác nhận sau khi handler hoàn thành.
+        // Spring container in AUTO ACK mode (default)
+        // sends ACK once the handler completes cleanly.
     }
 }
 ```
 
-`BillingService` là bean nghiệp vụ cần được hiện thực. Nếu dùng `@Transactional` trên service, transaction phải thật sự được kích hoạt qua Spring proxy. Không bắt exception rồi return như thể xử lý thành công khi DB chưa commit. Consumer ACK không chứng minh publisher đã nhận reply hay một API bên ngoài đã chạy exactly-once.
+`BillingService` is an application business bean to implement. If using `@Transactional` on the service, ensure transactions actually engage via Spring proxying. Never swallow exceptions and return normally when the DB didn't commit. Consumer ACK does not prove a publisher received a reply or an external API ran exactly once.
 
-## 11. Phát hiện partition: không dựa chỉ vào “node đang sống”
+## 11. Detecting Partitions: Do Not Rely Only on "Node Is Alive"
 
-Các lệnh sau chạy bằng **CLI của một broker node**, theo quyền vận hành phù hợp:
+Run these commands via a **broker node CLI** with appropriate privileges:
 
 ```bash
-# Tổng quan cluster và các running nodes reachable.
+# Cluster overview and reachable running nodes.
 rabbitmq-diagnostics cluster_status
 
-# Tình trạng leader/follower/replica của quorum queue.
+# Leader/follower/replica status of a quorum queue.
 rabbitmq-queues quorum_status -p /orders orders.critical.q
 
-# Kiểm tra trước khi dừng một node quan trọng.
+# Pre-check before stopping a critical node.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Trạng thái RabbitMQ app và phiên bản node.
+# RabbitMQ app status and node version.
 rabbitmq-diagnostics status
 ```
 
-Khi cần truy vấn node cụ thể từ máy có Erlang cookie và quyền hợp lệ, nhiều CLI RabbitMQ hỗ trợ tùy chọn `-n rabbit@node-name`. Không dùng command trên một node đơn rồi kết luận toàn cụm khỏe: phải nhìn **các phía của partition** và so sánh góc nhìn từng node.
+To query a specific node from a host holding valid Erlang cookie and access, many RabbitMQ CLIs support `-n rabbit@node-name`. Never inspect just one node and assume the whole cluster agrees: inspect **all sides of a partition** and compare views across nodes.
 
-**Ý nghĩa của các tín hiệu:**
+**What signals mean:**
 
-| Tín hiệu | Điều nó chứng minh | Điều nó chưa chứng minh |
+| Signal | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| `cluster_status` có 3 running nodes | Node đang nhìn thấy peer nhất định | Mọi quorum queue đều đủ majority |
-| `quorum_status` có leader và majority reachable | Queue có khả năng tiến độ theo Raft | Consumer đã xử lý hết backlog |
-| `check_if_node_is_quorum_critical` cảnh báo | Dừng node này có thể làm một quorum queue/stream mất majority | Cả cluster sẽ chết hoặc mọi queue cùng mất |
-| TCP port 5672 mở | Có listener socket trên node | Quorum queue publish/ACK luôn hoàn tất |
-| Management UI mở | Management API có thể trả lời | Metadata writes hoặc Raft commits đang khỏe |
-| Publisher confirm latency tăng | Producer đang chờ broker lâu hơn | Tất cả message cuối cùng sẽ thất bại |
-| Nhiều `redelivered` | Có repeated deliveries | Producer đã gửi duplicate từ đầu |
+| `cluster_status` shows 3 running nodes | That node sees certain peers | All quorum queues have majority |
+| `quorum_status` shows leader and reachable majority | That queue can make Raft progress | Consumers cleared all backlogs |
+| `check_if_node_is_quorum_critical` warns | Stopping this node risks dropping a quorum queue/stream below majority | Entire cluster will die or all queues fail |
+| TCP port 5672 open | Listener socket exists on node | Quorum queue publish/ACK will always succeed |
+| Management UI opens | Management API responds | Metadata writes or Raft commits are healthy |
+| Publisher confirm latency climbs | Producer waits longer on broker | All messages will ultimately fail |
+| High `redelivered` count | Repeated deliveries occurring | Producer originally sent duplicates |
 
-### Dashboard nên có
+### Recommended Dashboards
 
-- Node-to-node connectivity; leader elections và Raft timeouts.
-- **Từng quorum queue**: leader/member health, online majority, ready/unacked, publish/confirm rates.
-- **Khepri**: khả năng metadata updates, cluster membership và Raft errors.
-- Client-side connections/reconnects, publish attempt timeout, NACK và returns.
-- Outbox `UNKNOWN`/pending backlog, tuổi sự kiện lâu nhất, retry rate.
-- Consumer redelivery, DLQ, idempotency hit rate, processing latency và backlog drain time.
-- Disk/memory alarms và network saturation, vì chúng cũng gây chậm confirm dù không có partition.
+- Node-to-node connectivity; leader elections and Raft timeouts.
+- **Per quorum queue**: leader/member health, online majority, ready/unacked, publish/confirm rates.
+- **Khepri**: metadata update ability, cluster membership, and Raft errors.
+- Client connections/reconnects, publish timeouts, NACKs, and returns.
+- Outbox `UNKNOWN`/pending backlog, oldest pending age, retry rate.
+- Consumer redeliveries, DLQs, idempotency hit rate, processing latency, and backlog drain time.
+- Disk/memory alarms and network saturation, which also stall confirms even without partitions.
 
-Ưu tiên alert dựa trên **ảnh hưởng đến nghiệp vụ và majority của queue quan trọng**, không chỉ một alert “một node mất ping” hoặc “process vẫn chạy”.
+Prioritize alerts around **business impact and critical queue majorities**, rather than just "node missed ping" or "process running."
 
-## 12. Runbook khi xảy ra network partition
+## 12. Runbook When a Network Partition Occurs
 
-Mục tiêu xử lý sự cố là **giữ an toàn dữ liệu** trước, xác định **tập majority đang có thể phục vụ**, sau đó phục hồi kết nối và cho các thành viên Raft catch up. Không cố biến phía thiểu số thành một cluster mới chỉ để cho client publish tạm thời.
+Incident response aims first to **protect data safety**, identify **the serving majority**, then restore connectivity and allow Raft members to catch up. Never convert a minority side into an isolated new cluster just to let clients keep publishing temporarily.
 
-### Giai đoạn A — Nhận diện và giới hạn tác động
+### Phase A — Identify and Limit Blast Radius
 
-1. Xác định node/availability zone/rack nào mất đường liên lạc; xem network telemetry, logs và `cluster_status` **từ nhiều node**.
-2. Kiểm tra phiên bản RabbitMQ: **4.3+ Khepri** hay cụm **Mnesia legacy**. Không dùng runbook cũ nếu metadata store khác.
-3. Kiểm tra quorum của Khepri và quorum của **từng queue nghiệp vụ trọng yếu**, không chỉ đếm số node đang chạy.
-4. Kiểm tra producer: có confirms NACK/timeout/UNKNOWN hay không; có message `basic.return` do topology không?
-5. Kiểm tra consumer: leader election, pause delivery, redelivery và DLQ.
-6. Thông báo khả năng degraded; tạm **giảm nhịp publish/retry** để không gây retry storm hoặc tăng backlog vô hạn.
+1. Determine which nodes/AZs/racks lost connectivity; check network telemetry, logs, and `cluster_status` **across multiple nodes**.
+2. Verify RabbitMQ version: **4.3+ Khepri** vs. **legacy Mnesia**. Never follow legacy runbooks on the wrong metadata store.
+3. Check Khepri quorum and **each critical business queue**'s quorum rather than counting running nodes.
+4. Check producers: are confirms NACKing/timing out/`UNKNOWN`? Are `basic.return` topology errors firing?
+5. Check consumers: leader elections, stalled deliveries, redeliveries, and DLQs.
+6. Communicate degraded state; temporarily **throttle publish/retry rates** to avoid retry storms or unbounded backlog growth.
 
-### Giai đoạn B — Ổn định phía majority
+### Phase B — Stabilize the Majority Side
 
-- Định tuyến kết nối client tới **reachable nodes** (danh sách hosts, load balancer có health check phù hợp).
-- **Không mở song song hai nguồn “master/leader” bằng can thiệp thủ công** để ép phía minority nhận writes.
-- Giữ source events trong outbox; đừng xóa record `UNKNOWN`.
-- Tránh thay đổi queue type, xóa bindings hoặc tạo topology mới trong khi metadata Raft chưa ổn định.
-- Giám sát disk/memory alarms; một cluster còn majority vẫn có thể bị chặn publish vì tài nguyên.
+- Route client connections to **reachable nodes** (host list, health-checked load balancer).
+- **Never manually create dual active "masters/leaders"** forcing the minority side to accept writes.
+- Keep source events in the outbox; never delete `UNKNOWN` records.
+- Avoid changing queue types, deleting bindings, or creating new topology while metadata Raft is unstable.
+- Watch disk/memory alarms; even a majority cluster blocks publishes when resources exhaust.
 
-### Giai đoạn C — Khôi phục mạng và kiểm tra dữ liệu
+### Phase C — Restore Networking and Verify Data
 
-1. Khôi phục inter-node connectivity và DNS/name resolution/port rules.
-2. Quan sát Raft members tự nhận leader, catch up logs; theo tài liệu 4.3+, thành viên quay lại sẽ nhận những log entries còn thiếu, không cần chọn “winning Mnesia partition”.
-3. Kiểm tra `quorum_status`, publisher confirms và consumer deliveries thật sự hoạt động trở lại.
-4. Đối soát **business event IDs** ở outbox/inbox, không suy theo số packet hoặc số confirms nhận được.
-5. Nếu producer retry sau timeout, dự liệu **physical duplicate deliveries**; xác nhận side effect idempotent.
-6. Xử lý các error queue/DLQ/poison messages theo runbook riêng; kiểm tra queue lag và SLO sau recovery.
-7. Ghi nhận root cause, khoảng thời gian partition, leadership changes, số event UNKNOWN và chi phí backlog drain.
+1. Restore inter-node connectivity, DNS/name resolution, and port rules.
+2. Observe Raft members recognizing the leader and catching up logs; per 4.3+ docs, returning members receive missing log entries without picking a "winning Mnesia partition."
+3. Verify `quorum_status`, publisher confirms, and consumer deliveries genuinely resume.
+4. Reconcile **business event IDs** across outbox/inbox instead of guessing from packet or confirm counts.
+5. Where producers retried after timeouts, expect **physical duplicate deliveries**; confirm idempotent side effects.
+6. Handle error queues/DLQs/poison messages per separate runbooks; verify queue lag and SLOs post-recovery.
+7. Document root cause, partition duration, leadership transitions, UNKNOWN event counts, and backlog drain cost.
 
-### Những thao tác tuyệt đối không làm “cho nhanh”
+### Actions NEVER to Perform "As a Quick Fix"
 
-- Không chạy `rabbitmqctl reset`, `force_reset`, `forget_cluster_node` hoặc xóa queue trong sự cố chưa rõ hậu quả dữ liệu. Các lệnh này có thể làm mất state và đòi hỏi runbook chuyên biệt.
-- Không chọn “node có nhiều messages trong UI” làm nguồn sự thật để ghi đè Raft majority.
-- Không nâng cấp, thay metadata backend hoặc sửa cookie thủ công giữa lúc đang partition.
-- Không thử cấu hình `autoheal`/`pause_minority` để xử lý cluster 4.3+; khóa đó không còn tác dụng.
-- Không đồng nhất client reconnect thành công với việc mọi queue đang available hoặc đã hoàn tất xử lý.
+- Never run `rabbitmqctl reset`, `force_reset`, `forget_cluster_node`, or delete queues during an incident with unknown data impact. These can wipe state and require dedicated runbooks.
+- Never pick "the node with more messages in the UI" as truth to override Raft majority.
+- Never upgrade, swap metadata backends, or manually edit cookies mid-partition.
+- Never add `autoheal`/`pause_minority` to fix a 4.3+ cluster; those keys have no effect.
+- Never equate client reconnection with all queues being available or finished processing.
 
-Trong một số sự cố hỏng vĩnh viễn nhiều replica làm mất quorum không thể khôi phục, tài liệu RabbitMQ đưa ra các phương án phục hồi đặc biệt. Những thao tác đó có thể mất dữ liệu, cần **quyết định vận hành có trách nhiệm, backup và đối soát**, không tự động hóa chúng như một nhánh xử lý lỗi thường ngày.
+In severe incidents where multiple replicas are permanently destroyed leaving an unrecoverable quorum loss, RabbitMQ documents specialized recovery steps. Those procedures can lose data and require **accountable operational approval, backups, and reconciliation**—never automate them as a routine error branch.
 
-## 13. Thiết kế tính sẵn sàng trước khi partition xảy ra
+## 13. Designing Availability Before a Partition Strikes
 
-### 13.1. Đặt replicas theo failure domain
+### 13.1. Place Replicas Across Failure Domains
 
-Trong môi trường ba availability zone (AZ), một thiết kế thường gặp:
+In a three-availability-zone (AZ) environment, a common design is:
 
 ```text
 AZ-1: rabbit@node-a (quorum member A)
@@ -561,24 +561,24 @@ AZ-2: rabbit@node-b (quorum member B)
 AZ-3: rabbit@node-c (quorum member C)
 
 Quorum queue N=3, majority=2.
-Một AZ bị mất -> hai AZ còn lại có thể tiếp tục.
+One AZ lost -> the other two AZs can continue.
 ```
 
-Nếu cả hai replicas trên cùng rack/AZ, việc có 3 replicas danh nghĩa không giúp chịu lỗi mất rack/AZ như mong muốn. Phải kiểm tra **quorum queue member placement**, không chỉ node placement.
+If two replicas share a rack/AZ, having 3 nominal replicas will not survive losing that rack/AZ as intended. Inspect **quorum queue member placement**, not only node placement.
 
-Khi chạy **hai AZ** mà cụm 3 node chia thành 2+1, nếu AZ có **2 node** gặp sự cố thì mất majority, dù AZ 1-node vẫn còn sống. Nếu muốn chống mất bất kỳ AZ nào, cần thiết kế thêm failure domain/địa điểm thứ ba hoặc đánh giá kiến trúc khác; không có phép màu từ `load balancer`.
+With **two AZs** and a 3-node cluster split 2+1, losing the **2-node** AZ loses majority even though the 1-node AZ remains up. Tolerating any single AZ outage requires a third failure domain/site or a different architecture—a `load balancer` provides no magic workaround.
 
-### 13.2. Đừng dùng cluster xuyên WAN để thay thế replication liên vùng
+### 13.2. Never Stretch a Cluster Across WAN as Cross-Region Replication
 
-RabbitMQ clustering cần **kết nối inter-node đáng tin và độ trễ đủ thấp**. Đặt một cluster phân tán qua WAN hoặc internet thường làm tăng khả năng partition, leader churn và latency confirms.
+RabbitMQ clustering assumes **reliable inter-node links with low LAN-like latency**. Stretching a cluster over WAN or the public Internet increases partition risk, leader churn, and confirm latency.
 
-Nếu muốn chuyển sự kiện giữa các vùng mạng độc lập, hãy cân nhắc **Federation** hoặc **Shovel**, với queue/outbox, idempotency và eventual consistency giữa các cụm. Federation/Shovel không mang lại một “một Raft quorum xuyên hai region” với mọi guarantees; đó là một pattern tích hợp cần quản lý duplicate và delay riêng.
+To move events across distant regions, consider **Federation** or **Shovel** alongside queues/outboxes, idempotency, and eventual consistency across clusters. Federation/Shovel do not create "one cross-region Raft quorum" with synchronous guarantees; they are integration patterns with their own duplicate and lag handling.
 
-### 13.3. Client phải biết hơn một endpoint
+### 13.3. Clients Must Know More Than One Endpoint
 
-RabbitMQ cluster không phải một IP ảo được broker tự biến thành highly available cho tất cả client. Client Java/Spring nên có **nhiều broker addresses** hoặc một load balancer với health check thực tế và cấu hình failover phù hợp.
+A RabbitMQ cluster is not a virtual IP automatically made HA for all clients by the broker. Java/Spring clients need **multiple broker addresses** or a load balancer with meaningful health checks and failover config.
 
-Java Client minh họa:
+Java Client illustration:
 
 ```java
 package com.example.orders;
@@ -603,36 +603,36 @@ public final class MultiNodeConnectionExample {
 }
 ```
 
-Ví dụ trả về `Connection` và **caller phải đóng nó** khi không còn sử dụng; trong production, connection factory/connection pool và recovery phải được quản lý ở tầng ứng dụng. Khi chạy qua TLS, cần cấu hình truststore/hostname verification phù hợp; không lưu password trong code.
+The example returns a `Connection` that **the caller must close** when done; in production, manage connection factories/pools and recovery at the application tier. Over TLS, configure truststores and hostname verification properly; never hardcode passwords.
 
-**Reconnect không đồng nghĩa replay message tự động.** Nếu publish chưa được confirm và connection đứt, application phải quyết định retry dựa trên outbox/attempt state; tự động connection recovery không chứng minh những publish in-flight được gửi đúng một lần.
+**Reconnect is not automatic message replay.** If a publish lacked confirm before the connection dropped, the app must drive retries from outbox/attempt state; automatic connection recovery does not ensure in-flight publishes happened exactly once.
 
-### 13.4. Backpressure và timeout
+### 13.4. Backpressure and Timeouts
 
-Nếu majority không sẵn sàng, gửi tiếp với tốc độ tối đa rồi retry nóng sẽ dẫn tới CPU/memory exhaustion. Cần:
+When majority is down, firing publishes at full rate with tight retries exhausts CPU/memory. Enforce:
 
-- Giới hạn số publish đang chờ confirm và độ dài outbox backlog.
-- Deadline có ý nghĩa cho request/publish nhưng **không coi timeout là “chưa gửi”**.
-- Exponential backoff có jitter, giới hạn số attempt/số concurrent publishers.
-- Circuit breaker theo nhóm queue/operation, không chỉ theo ping broker.
-- Cảnh báo khi outbox oldest age hoặc SLO lag vượt ngưỡng.
-- Giới hạn consumer prefetch và concurrency để không ôm nhiều delivery unacked trong failover.
+- Caps on unconfirmed in-flight publishes and outbox backlog depth.
+- Meaningful deadlines on requests/publishes without **treating timeouts as "not sent."**
+- Exponential backoff with jitter, bounded attempts, and bounded concurrent publishers.
+- Circuit breakers scoped per queue/operation group rather than broker ping alone.
+- Alerts when oldest outbox age or SLO lag crosses thresholds.
+- Bounded consumer prefetch and concurrency so fewer unacked deliveries hang during failover.
 
-## 14. Thực hành: tạo network partition trong cụm 3 node
+## 14. Hands-On: Simulating a Network Partition in a 3-Node Cluster
 
-> **Chỉ chạy trong môi trường lab** có broker/volume riêng, không chạy fault injection trên production. Bài này dùng hướng dẫn kịch bản thay vì lệnh firewall chung áp vào host: một lệnh chặn inter-node sai interface có thể ảnh hưởng ứng dụng hoặc hạ tầng không thuộc bài test.
+> **Run only in a lab** with dedicated brokers/volumes; never run fault injection in production. This section describes scenario steps rather than blanket host firewall rules: blocking the wrong interface can disrupt unrelated apps or infrastructure.
 
-### 14.1. Chuẩn bị cluster lab
+### 14.1. Preparing the Lab Cluster
 
-1. Tạo **3 RabbitMQ nodes cùng version, cùng Erlang cookie**, DNS/node names ổn định và network để chúng giao tiếp được.
-2. Dùng RabbitMQ 4.3+ cho kịch bản Khepri; với 4.2 legacy, ghi rõ metadata backend và chính sách partition handling thực tế.
-3. Hình thành cluster bằng peer discovery hoặc `rabbitmqctl join_cluster` theo hướng dẫn đúng version. Với RabbitMQ mới, không cần `reset` chỉ để join một node theo workflow mặc định.
-4. Kiểm tra `rabbitmq-diagnostics cluster_status` từ A/B/C, bảo đảm cả 3 nhìn thấy các peers.
-5. Tạo exchange/queue/binding riêng trong **vhost lab**; không dùng vhost của ứng dụng khác.
-6. Tạo queue **quorum** với members A/B/C, xác minh bằng `rabbitmq-queues quorum_status`; không suy từ số node trong cluster.
-7. Cấu hình publisher confirms, consumer manual/managed acknowledgements và eventId/idempotency.
+1. Create **3 RabbitMQ nodes with identical version and Erlang cookie**, stable DNS/node names, and working inter-node networking.
+2. Use RabbitMQ 4.3+ for Khepri scenarios; on legacy 4.2, explicitly record metadata backend and actual partition-handling policy.
+3. Form the cluster via peer discovery or `rabbitmqctl join_cluster` per your version's docs. On newer RabbitMQ, `reset` is not needed just to join under default workflows.
+4. Check `rabbitmq-diagnostics cluster_status` from A/B/C ensuring all 3 see peers.
+5. Create dedicated exchanges/queues/bindings in a **lab vhost**; never touch another app's vhost.
+6. Create a **quorum** queue with members A/B/C, verified via `rabbitmq-queues quorum_status`; never guess from cluster node count.
+7. Configure publisher confirms, manual/managed consumer acknowledgements, and eventId/idempotency.
 
-Ví dụ Spring AMQP khai báo quorum queue:
+Spring AMQP quorum queue declaration example:
 
 ```java
 package com.example.orders;
@@ -670,11 +670,11 @@ public class PartitionLabTopology {
 }
 ```
 
-**Lưu ý quan trọng:** `x-quorum-initial-group-size=3` chỉ có ý nghĩa tại thời điểm tạo queue, yêu cầu đủ node hợp lệ trong cluster, và **không phải một nút bấm tự bổ sung replica vào queue đã tồn tại**. Nếu queue đã được tạo với số member khác, phải xem quorum membership management và không cố redeclare để đổi loại/replicas.
+**Important note:** `x-quorum-initial-group-size=3` applies only at queue creation time, requires enough eligible cluster nodes, and **is not a button that adds replicas to an existing queue**. If a queue already exists with another member count, use quorum membership management—never try redeclaring to change type/replicas.
 
-### 14.2. Mô phỏng phân vùng A | B,C
+### 14.2. Simulating Partition A | B,C
 
-Sử dụng **Docker network rules / Toxiproxy inter-node / công cụ network emulation trong lab** để chặn traffic **broker ↔ broker** giữa A và B/C, nhưng vẫn để B↔C liên lạc. Cần kiểm tra đúng các đường RabbitMQ inter-node (Erlang distribution và cluster-related ports) và bảo đảm test thực sự phân tách **node-to-node**, không chỉ chặn cổng AMQP 5672 của publisher.
+Use **Docker network rules / inter-node Toxiproxy / lab network emulation tools** to drop **broker ↔ broker** traffic between A and B/C while keeping B↔C open. Target RabbitMQ's inter-node ports (Erlang distribution and cluster ports) and verify the test genuinely splits **node-to-node** traffic rather than merely blocking the publisher's AMQP port 5672.
 
 ```text
                  FAULT INJECTION
@@ -682,32 +682,32 @@ Sử dụng **Docker network rules / Toxiproxy inter-node / công cụ network e
          |                             |
        client A                     client B/C
 
-Kỳ vọng nếu queue members = A/B/C:
-  - B,C có majority (2/3): leader được duy trì/bầu.
-  - A thiểu số (1/3): không xác nhận writes mới của queue.
-  - Publish nối tới A có thể timeout/NACK/lỗi; không assert
-    một loại exception duy nhất cho mọi timing.
-  - Publish được gửi tới phía B/C có thể được ACK khi Raft commit.
+Expected when queue members = A/B/C:
+  - B,C hold majority (2/3): leader retained/elected.
+  - A is minority (1/3): cannot confirm new writes for the queue.
+  - Publishes to A may time out/NACK/error; never assert
+    one single exception type across all timings.
+  - Publishes to B/C can receive ACKs upon Raft commit.
 ```
 
-### 14.3. Bộ test có điều kiện và kết quả mong đợi
+### 14.3. Conditional Test Suite and Expected Outcomes
 
-| Test | Fault injection | Điều cần assert | Không nên assert |
+| Test | Fault injection | What to assert | What NOT to assert |
 | --- | --- | --- | --- |
-| A | Không có partition | Publisher confirm ACK, consumer nhận E1 | Việc cả ba replica trả lời như một |
-| B | Mất follower C | A/B còn quorum, confirmed message E2 có thể tiếp tục | Confirm latency không thay đổi |
-| C | Cô lập leader A | B/C bầu leader, E3 được publish sau failover | Election diễn ra đúng một thời điểm cố định |
-| D | Publish trên phía A minority | Không có **successful quorum confirmation** mới cho queue | `basicPublish` bắt buộc ném exception ngay |
-| E | Mất kết nối sau publish | Outbox giữ E4 `UNKNOWN` nếu thiếu confirm | E4 chắc chắn chưa vào broker |
-| F | Consumer đã DB commit nhưng ACK mất | Redelivery có thể xảy ra; không tạo duplicate side effect | Consumer handler không bao giờ chạy lại |
-| G | Khôi phục network | A catch up Raft logs, quorum_status lành mạnh | Có thể sửa thủ công log trên A |
-| H | Partition 1–1–1 | Không phía nào có 2/3 majority cho queue | Bất kỳ node riêng lẻ vẫn commit được |
-| I | Cụm 5 node, queue 3 replicas | Kiểm tra độc lập quorum metadata và queue | Đếm 3/5 là đủ cho mọi queue |
-| J | Quorum critical node check | CLI cảnh báo chính xác node không nên dừng | Lệnh này dự đoán mọi loại sự cố mạng |
+| A | No partition | Publisher confirm ACK, consumer receives E1 | All three replicas respond identically |
+| B | Lose follower C | A/B hold quorum; confirmed E2 can continue | Confirm latency unchanged |
+| C | Isolate leader A | B/C elect leader; E3 published after failover | Election finishes in an exact fixed ms |
+| D | Publish to minority side A | No new **successful quorum confirmation** for the queue | `basicPublish` throws immediately |
+| E | Connection lost after publish | Outbox keeps E4 `UNKNOWN` without confirm | E4 definitely never reached broker |
+| F | Consumer commits DB then loses ACK | Redelivery may occur; zero duplicate side effects | Consumer handler never runs twice |
+| G | Heal network | A catches up Raft logs; `quorum_status` healthy | Manual log edits needed on A |
+| H | 1–1–1 partition | Neither node holds 2/3 queue majority | Any single node still commits |
+| I | 5-node cluster, 3-replica queue | Independently verify metadata and queue quorums | Assuming 3/5 suffices for every queue |
+| J | Quorum-critical node check | CLI accurately warns on unsafe node shutdown | Command predicts all network faults |
 
-### 14.4. Một ví dụ đánh giá outcome bằng state machine
+### 14.4. State-Machine Unit Test for Outcomes
 
-Sử dụng JUnit để kiểm tra logic **không làm mất event khi confirm chưa đến**, thay vì ép network fault phải xảy ra đúng mili giây:
+Use JUnit to verify logic **never discards an event when confirm hasn't arrived**, rather than trying to time a network fault to the millisecond:
 
 ```java
 package com.example.orders;
@@ -737,75 +737,75 @@ class PublishDecisionTest {
 }
 ```
 
-Test **unit** ở trên xác minh decision logic có tính quyết định. Để kiểm thử **broker behavior**, cần một **cluster thật nhiều node** với fault injection và quan sát quorum, không được coi ba container đơn độc chưa join cluster là một RabbitMQ cluster 3 node.
+This **unit** test verifies deterministic decision logic. Testing **broker behavior** requires a **real multi-node cluster** with fault injection and quorum inspection—never treat three unclustered standalone containers as a 3-node RabbitMQ cluster.
 
-### 14.5. Khôi phục lab an toàn
+### 14.5. Safe Lab Recovery
 
-1. Gỡ toàn bộ fault injection inter-node, kiểm tra ping/DNS và reachability.
-2. Chờ leader/member catch up bằng polling có deadline và `quorum_status`.
-3. Dừng phát tải test hoặc giới hạn backoff khi hệ thống chưa ổn định.
-4. Kiểm tra số event IDs **distinct** đã được xử lý, số retry và duplicate phát sinh; không chỉ kiểm đếm số delivered messages.
-5. Xác minh application vẫn publish/consume được một **event mới** sau recovery.
-6. Dọn tài nguyên test và lưu log/duration để phân tích; không reset dữ liệu thật.
+1. Remove all inter-node fault injection; verify pings, DNS, and reachability.
+2. Wait for leader/member catch-up via bounded polling and `quorum_status`.
+3. Pause test load or throttle backoff while stabilizing.
+4. Check **distinct** processed event IDs, retries, and duplicates—not merely total delivered counts.
+5. Verify the application can publish/consume a **new event** post-recovery.
+6. Clean up test resources and archive logs/timings; never reset real data.
 
-## 15. Bảng sự cố thường gặp
+## 15. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra / xử lý |
+| Symptom | Likely cause | Inspection / action |
 | --- | --- | --- |
-| Node nhận TCP nhưng publish treo | Node ở minority của quorum queue, không tới leader | `quorum_status`, reconnect sang reachable node, không tăng retry nóng |
-| Mất metadata write dù “3 node còn sống” | Khepri leader/majority không reachable theo góc nhìn caller | `cluster_status` nhiều node, Khepri logs, network path |
-| Cụm có 5 node healthy nhưng một queue unavailable | Queue chỉ có 3 members, 2 đang mất | Kiểm tra **queue member set**, không dùng cluster size |
-| Publisher timeout ngay lúc failover | Confirm trễ hoặc response bị mất | Giữ outbox `UNKNOWN`, retry có idempotency |
-| Consumer xử lý lại message sau leader change | Unacked delivery được requeue/redeliver | Inbox unique eventId, ACK sau DB commit |
-| Có lỗi routing nhưng producer nhận ACK | Mandatory return xảy ra cùng confirm ACK | Kiểm tra `CorrelationData.getReturn()` / routing contract |
-| Có log “split brain” từ bài cũ | Dùng cách đọc metadata Mnesia cho 4.3 Khepri | Kiểm tra version và nguồn tài liệu đúng nhánh |
-| `cluster_partition_handling=pause_minority` không có tác dụng | RabbitMQ 4.3+ đã loại bỏ legacy modes | Xóa key cũ, theo Raft/Khepri docs |
-| 2-node queue không chịu được lỗi 1 node | Majority của 2 là 2 | Chuyển thiết kế 3 members ở failure domains phù hợp |
-| Queue cũ không replica sau thêm node | Thêm cluster member không tự tăng quorum queue members theo mọi tình huống | Quorum membership management, xác minh danh sách members |
-| Nhiều NACK khi queue đầy | Overflow/reject-publish, disk/memory alarms | Kiểm tra queue policies/alerts, backpressure/outbox |
-| Đang partition mà chạy `reset` gây mất dữ liệu | Thao tác phá hủy state để ép node rejoin | Dừng can thiệp, khôi phục theo runbook/backup có thẩm quyền |
-| Broker qua WAN chập chờn, leader thay liên tục | RTT cao, packet loss, unstable inter-node links | Cải thiện mạng hoặc tách cluster + Federation/Shovel |
-| Kết nối mới tốt nhưng requests vẫn timeout | Client reconnect sang node không reach leader hoặc Khepri quorum thiếu | Queue availability và metadata checks, không chỉ AMQP connection state |
+| Node accepts TCP yet publishes hang | Node is on minority side of quorum queue, cannot reach leader | `quorum_status`, reconnect to reachable node, avoid hot retries |
+| Metadata writes fail despite "3 nodes up" | Khepri leader/majority unreachable from caller's view | `cluster_status` from multiple nodes, Khepri logs, network paths |
+| 5-node healthy cluster, yet one queue unavailable | Queue has only 3 members and 2 are down | Check **queue member set**, not cluster size |
+| Publisher timeouts during failover | Delayed confirm or lost response | Keep outbox `UNKNOWN`; retry with idempotency |
+| Consumer reprocesses message after leader change | Unacked delivery requeued/redelivered | Unique `eventId` inbox; ACK after DB commit |
+| Routing error yet producer gets ACK | Mandatory return paired with confirm ACK | Inspect `CorrelationData.getReturn()` / routing contract |
+| Seeing legacy "split-brain" Mnesia articles | Applying Mnesia concepts to 4.3 Khepri | Verify version and read branch-matched docs |
+| `cluster_partition_handling=pause_minority` has no effect | RabbitMQ 4.3+ removed legacy modes | Remove old key; follow Raft/Khepri docs |
+| 2-node queue fails on single node outage | Majority of 2 is 2 | Move to 3 members across proper failure domains |
+| Old queue lacks replica after adding node | Adding cluster members doesn't auto-expand every queue | Quorum membership management; verify member list |
+| Many NACKs when queue fills | Overflow/reject-publish, disk/memory alarms | Check queue policies/alerts, backpressure/outbox |
+| Running `reset` mid-partition loses data | Destructive state wipe to force rejoin | Stop intervention; recover per authorized runbook/backups |
+| Broker over WAN flaps, leaders churn | High RTT, packet loss, unstable inter-node links | Fix network or split into separate clusters + Federation/Shovel |
+| New connection succeeds yet requests time out | Client reconnected to node isolated from leader or lacking Khepri quorum | Check queue availability and metadata, not just AMQP socket |
 
-## 16. Checklist triển khai production
+## 16. Production Deployment Checklist
 
-- [ ] Xác định đúng nhánh RabbitMQ: **4.3+ Khepri**, hoặc legacy 4.2/Mnesia; không trộn runbook.
-- [ ] Không dựa vào `cluster_partition_handling` trên RabbitMQ 4.3+.
-- [ ] Các queue quan trọng dùng quorum queue với **member count và placement** chịu được failure domains đã định nghĩa.
-- [ ] Không đánh đồng majority của cluster/Khepri với majority của **từng quorum queue**.
-- [ ] Kiểm tra independent leader/member health của từng queue quan trọng.
-- [ ] Producer dùng correlated publisher confirms, mandatory returns và outbox bền vững.
-- [ ] Timeout mất confirm là **UNKNOWN**; retry giữ eventId nhưng tạo attemptId mới.
-- [ ] Consumer ACK sau xử lý; inbox/idempotency tránh duplicate side effect khi redelivery.
-- [ ] Client có nhiều endpoint hoặc LB đúng health check; SSL, credentials và vhost an toàn.
-- [ ] Có exponential backoff/jitter, bounded in-flight, circuit breaker và cảnh báo outbox lag.
-- [ ] Theo dõi Khepri Raft logs, leader election, quorum queue status, disk/memory alarm.
-- [ ] Không tự động reset/force_reset/delete queue trong sự cố thiếu quorum.
-- [ ] Có runbook network recovery theo version và process đối soát sau partition.
-- [ ] Test thật A | B,C, mất leader, thiếu quorum, reconnect và redelivery trên cluster lab.
-- [ ] Phân biệt test một broker đơn node với test network partition trên nhiều broker đã join cluster.
-- [ ] Ghi nhận RTO/RPO, thời gian failover, thời gian drain backlog, duplicate rate và SLO nghiệp vụ.
+- [ ] Identify exact RabbitMQ branch: **4.3+ Khepri**, or legacy 4.2/Mnesia; never mix runbooks.
+- [ ] Do not rely on `cluster_partition_handling` in RabbitMQ 4.3+.
+- [ ] Critical queues use quorum queues with **member counts and placement** surviving defined failure domains.
+- [ ] Never equate cluster/Khepri majority with **individual quorum queue** majority.
+- [ ] Monitor independent leader/member health for each critical queue.
+- [ ] Producers use correlated publisher confirms, mandatory returns, and durable outboxes.
+- [ ] Confirm timeouts map to **UNKNOWN**; retries keep eventId while using a fresh attemptId.
+- [ ] Consumers ACK after processing; inbox/idempotency prevents duplicate side effects on redelivery.
+- [ ] Clients use multiple endpoints or properly health-checked LBs; secure SSL, credentials, and vhosts.
+- [ ] Implement exponential backoff/jitter, bounded in-flight, circuit breakers, and outbox-lag alerts.
+- [ ] Monitor Khepri Raft logs, leader elections, quorum queue status, and disk/memory alarms.
+- [ ] Never automatically reset/force_reset/delete queues during lost-quorum incidents.
+- [ ] Maintain version-specific network recovery runbooks and post-partition reconciliation steps.
+- [ ] Test real A | B,C splits, leader loss, lost quorum, reconnects, and redeliveries in a lab cluster.
+- [ ] Distinguish single-broker tests from network partition tests across joined cluster nodes.
+- [ ] Record RTO/RPO, failover time, backlog drain time, duplicate rates, and business SLOs.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Network partition giữa các broker khác gì việc một publisher mất TCP tới broker?
-2. Vì sao client AMQP kết nối được tới node-a không chứng minh nó có thể publish thành công tới quorum queue?
-3. Với ba Raft members A/B/C, khi A bị cô lập, phía nào có thể tiến hành commit và tại sao?
-4. Majority của queue có 2, 3, 4, 5 members lần lượt là bao nhiêu?
-5. Trong cluster 5 node có queue replicas A/D/E, partition ABC | DE khiến Khepri và queue quorum khác nhau thế nào?
-6. CAP nói điều gì về consistency và availability trong partition? Vì sao không có tùy chọn để “bật cả C và A” cho mọi thao tác?
-7. RabbitMQ 4.3 đã thay đổi gì về metadata store và `cluster_partition_handling`?
-8. Vì sao không dùng `autoheal`/`pause_minority` của Mnesia để “sửa” cluster RabbitMQ 4.3+?
-9. Chuyện gì xảy ra với publish trong thời gian Raft leader election? Publisher timeout có nghĩa broker chưa nhận message không?
-10. Quorum queue publisher confirms chứng minh điều gì? Có chứng minh consumer đã hoàn tất nghiệp vụ không?
-11. Vì sao consumer có thể nhận lại event sau khi leader failover dù nó đã commit database?
-12. Vì sao một cluster có 5 node “healthy” vẫn có thể có một quorum queue unavailable?
-13. Câu lệnh nào dùng để xem cluster nodes, quorum status và quorum-critical node?
-14. Việc kết nối inter-node bị chặn khác gì việc chỉ chặn cổng TCP 5672 của client trong bài test?
-15. Vì sao `rabbitmqctl reset`/`force_reset` không phải bước chữa partition an toàn mặc định?
-16. Khi nào nên dùng nhiều cluster và Federation/Shovel thay vì trải một RabbitMQ cluster qua WAN?
+1. How does a network partition between brokers differ from a publisher losing TCP to a broker?
+2. Why does an AMQP client connecting to node-a not prove it can publish to a quorum queue?
+3. With three Raft members A/B/C, when A is isolated, which side can commit and why?
+4. What are the majorities for queues with 2, 3, 4, and 5 members?
+5. In a 5-node cluster with queue replicas A/D/E, how do Khepri and queue quorums differ under an ABC | DE partition?
+6. What does CAP say about consistency and availability under a partition? Why is there no switch to "enable both C and A" for every operation?
+7. What did RabbitMQ 4.3 change regarding the metadata store and `cluster_partition_handling`?
+8. Why shouldn't Mnesia's `autoheal`/`pause_minority` be used to "fix" a RabbitMQ 4.3+ cluster?
+9. What happens to publishes during a Raft leader election? Does a publisher timeout mean the broker didn't receive the message?
+10. What do quorum queue publisher confirms prove? Do they prove the consumer finished business work?
+11. Why might a consumer receive an event again after leader failover even though it already committed the database?
+12. Why can a cluster with 5 "healthy" nodes still have an unavailable quorum queue?
+13. Which commands inspect cluster nodes, quorum status, and quorum-critical nodes?
+14. How does blocking inter-node connectivity differ from blocking only client TCP port 5672 in a test?
+15. Why aren't `rabbitmqctl reset`/`force_reset` safe default partition remedies?
+16. When should you use multiple clusters with Federation/Shovel instead of stretching one RabbitMQ cluster across a WAN?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Clustering and Network Partitions (4.3+)](https://www.rabbitmq.com/docs/partitions)
 - [RabbitMQ — Network Partitions (4.2 legacy Mnesia scenarios)](https://www.rabbitmq.com/docs/4.2/partitions)

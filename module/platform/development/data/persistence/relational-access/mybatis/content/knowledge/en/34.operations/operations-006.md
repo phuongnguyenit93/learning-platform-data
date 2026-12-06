@@ -1,118 +1,118 @@
-# Quản lý tương thích giữa Mapper, lược đồ và phiên bản ứng dụng
+# Managing Compatibility Across Mappers, Schemas, and Application Versions
 
-Một mapper chạy đúng ở máy phát triển chưa chắc chạy đúng trong một đợt triển khai. Trong rolling deployment, nhiều phiên bản ứng dụng có thể cùng truy cập một database, còn migration lược đồ thường có hiệu lực chung cho tất cả phiên bản đó.
+A mapper that works on a developer's machine is not guaranteed to work during a deployment. In a rolling deployment, multiple application versions may access a single database concurrently, while schema migrations usually take effect across all of those versions at once.
 
-Vì MyBatis cho phép chủ động viết SQL, ứng dụng cũng phải chủ động quản lý hợp đồng giữa SQL, lược đồ và mô hình Java. MyBatis không tự chuyển một câu SQL cũ sang tên cột mới, cũng không tự làm một `TypeHandler` cũ hiểu mọi giá trị dữ liệu mới.
+Because MyBatis lets you write SQL explicitly, the application must also explicitly manage the contract between SQL, schema, and the Java model. MyBatis neither rewrites old SQL to new column names automatically nor makes an old `TypeHandler` understand every new data value.
 
-Bài học thuộc chương **Vận hành** của **MYBATIS**, trình bày cách lập ma trận tương thích, triển khai theo các bước mở rộng và thu hẹp lược đồ, kiểm soát migration dữ liệu và xác định giới hạn rollback. Các ví dụ hướng đến việc giữ mapper, tham số, kết quả và transaction nhất quán khi có nhiều phiên bản cùng hoạt động.
+This lesson belongs to the **Operations** chapter of **MYBATIS**, presenting how to build a compatibility matrix, roll out via expand-and-contract schema phases, control data migrations, and define rollback boundaries. Examples focus on keeping mappers, parameters, results, and transactions consistent while multiple versions run together.
 
-## 1. Có ba hợp đồng cần giữ đồng thời
+## 1. Three Contracts Must Be Maintained Simultaneously
 
 ```mermaid
 flowchart LR
-    A[Phiên bản ứng dụng] --> B[Mapper Java và SQL XML hoặc annotation]
-    B --> C[Lược đồ và dữ liệu database]
-    C --> D[ResultSet và metadata JDBC]
-    D --> E[ResultMap, TypeHandler và mô hình Java]
+    A[Application version] --> B[Java Mapper and XML or annotation SQL]
+    B --> C[Database schema and data]
+    C --> D[JDBC ResultSet and metadata]
+    D --> E[ResultMap, TypeHandler, and Java model]
     E --> A
 ```
 
-Ba hợp đồng chính:
+The three core contracts:
 
-| Hợp đồng | Nội dung cần tương thích |
+| Contract | Content Requiring Compatibility |
 |---|---|
-| Java gọi mapper | Tên statement, tên tham số, kiểu đối số, kiểu trả về và số lượng kết quả |
-| SQL làm việc với database | Bảng, cột, kiểu, constraint, default, sequence, quyền và dialect |
-| Database trả dữ liệu về Java | Alias, kiểu giá trị, null, constructor, thuộc tính và TypeHandler |
+| Java calling mapper | Statement name, parameter names, argument types, return type, and result cardinality |
+| SQL interacting with database | Tables, columns, types, constraints, defaults, sequences, privileges, and dialect |
+| Database returning data to Java | Aliases, value types, nulls, constructors, properties, and TypeHandlers |
 
-Một đợt triển khai có thể không thay chữ ký mapper nhưng vẫn phá hợp đồng thứ ba. Ví dụ database bắt đầu có một trạng thái enum mới mà handler cũ không đọc được.
+A deployment might not alter any mapper signature yet still break the third contract. For example, the database starts containing a new enum state that an old handler cannot read.
 
-Ngược lại, mapper XML có thể đổi cách truyền tham số từ `#{status}` sang `#{filter.status}` dù schema hoàn toàn không đổi. Nếu XML và mapper interface không đi cùng phiên bản, lỗi xuất hiện ngay trong ứng dụng.
+Conversely, XML mappers might change parameter binding from `#{status}` to `#{filter.status}` even when the schema has not changed at all. If XML and the mapper interface are out of sync in version, errors surface immediately inside the application.
 
-## 2. Phiên bản ứng dụng không đồng nghĩa phiên bản schema
+## 2. Application Version Does Not Equal Schema Version
 
-Không nên áp dụng quy tắc đơn giản rằng ứng dụng phiên bản 12 chỉ được chạy với schema phiên bản 12. Một triển khai an toàn thường cần một schema hỗ trợ cả phiên bản đang chạy và phiên bản sắp triển khai.
+Do not enforce a simplistic rule that application version 12 can only run against schema version 12. A safe deployment typically needs a schema supporting both the currently running version and the incoming version.
 
-Nên mô tả bằng khả năng hoặc phạm vi hỗ trợ:
+Describe compatibility in terms of capabilities or support ranges:
 
 ```text
-Release A cần các bảng và cột cũ.
-Release B cần schema đã được mở rộng, nhưng vẫn giữ hành vi tương thích cũ.
-Release C chuyển sang đọc dữ liệu mới sau khi migration dữ liệu hoàn tất.
-Schema thu hẹp chỉ được áp dụng khi không còn phiên bản cần cấu trúc cũ.
+Release A requires the old tables and columns.
+Release B requires the expanded schema, while still maintaining old-compatible behavior.
+Release C switches to reading the new data after data migration completes.
+Schema contraction is applied only when no version needs the old structure.
 ```
 
-Một số migration chỉ thêm index hoặc tối ưu dữ liệu và không đòi hỏi mọi ứng dụng tăng phiên bản đồng thời. Ngược lại, một migration đổi tên cột có thể làm nhiều release cũ ngừng hoạt động ngay lập tức.
+Some migrations only add indexes or optimize data and do not require all applications to bump versions simultaneously. Conversely, a migration renaming a column can break multiple older releases immediately.
 
-Cần ghi rõ điều kiện chạy và điều kiện rollback của từng release thay vì suy ra từ số thứ tự.
+Document the running conditions and rollback conditions for each release rather than inferring them from sequence numbers.
 
-## 3. Phân loại thay đổi trước khi triển khai
+## 3. Classifying Changes Before Deployment
 
-| Thay đổi | Có thể ảnh hưởng gì? | Điều kiện cần kiểm tra |
+| Change | Potential Impact | Conditions to Check |
 |---|---|---|
-| Thêm cột nullable | Insert cũ, SELECT *, mapping tự động | Câu SQL có danh sách cột rõ và model có chịu được metadata mới không? |
-| Thêm cột NOT NULL | Mọi writer cũ | Writer cũ có bỏ cột để dùng default hay truyền null? Dữ liệu cũ đã hợp lệ chưa? |
-| Đổi tên hoặc xóa cột | SQL cũ | Có còn phiên bản hoặc job tham chiếu tên cũ không? |
-| Mở rộng miền số | Java cũ và handler | Giá trị mới có vượt miền kiểu Java cũ không? |
-| Đổi kiểu ngày giờ | Driver, handler và ý nghĩa dữ liệu | Múi giờ, độ chính xác và chuyển đổi có còn đúng không? |
-| Thêm giá trị enum | Reader cũ | Handler và logic nghiệp vụ cũ xử lý giá trị mới thế nào? |
-| Thêm unique constraint | Dữ liệu hiện có và writer cạnh tranh | Đã xử lý dữ liệu trùng và lỗi ghi tương ứng chưa? |
-| Đổi sequence hoặc khóa sinh tự động | Insert và gán generated keys | Mapper, quyền và driver có phù hợp không? |
-| Đổi resultMap hoặc constructor model | Kết quả Java | Alias, kiểu và cách khởi tạo có khớp SQL thật không? |
+| Add nullable column | Old inserts, SELECT *, auto-mapping | Do SQL statements list columns explicitly and can models tolerate new metadata? |
+| Add NOT NULL column | All old writers | Do old writers omit the column to use default or pass null? Is existing data valid? |
+| Rename or drop column | Old SQL | Are any versions or jobs still referencing the old name? |
+| Widen numeric range | Old Java and handlers | Could new values overflow the old Java type range? |
+| Change date/time type | Driver, handler, and data semantics | Are timezone, precision, and conversions still accurate? |
+| Add enum value | Old readers | How do old handlers and business logic handle the new value? |
+| Add unique constraint | Existing data and concurrent writers | Are duplicates cleaned up and write errors handled properly? |
+| Change sequence or auto-generated key | Inserts and generated-key assignment | Are mappers, privileges, and drivers compatible? |
+| Change resultMap or model constructor | Java results | Do aliases, types, and instantiation match the actual SQL? |
 
-“Thay đổi bổ sung” chỉ là một phân loại ban đầu, không tự bảo đảm an toàn. Ví dụ thêm một cột vẫn làm `INSERT INTO table VALUES (...)` không nêu danh sách cột bị sai số lượng giá trị.
+"Additive change" is only an initial classification and does not guarantee safety by itself. For instance, adding a column will still break an `INSERT INTO table VALUES (...)` that omits column names due to a value-count mismatch.
 
-## 4. Giữ mapper Java và tài nguyên SQL trong cùng artifact
+## 4. Keep Java Mappers and SQL Resources in the Same Artifact
 
-Một release nên chứa đồng bộ:
+A release should package together:
 
-- Mapper interface.
-- XML mapper hoặc annotation/provider tương ứng.
-- DTO, model và `resultMap` liên quan.
-- `TypeHandler`, alias và plugin mà mapper cần.
-- Cấu hình tạo factory và nạp tài nguyên.
+- Mapper interfaces.
+- Corresponding XML mappers or annotations/providers.
+- Related DTOs, models, and `resultMap` definitions.
+- `TypeHandler`s, aliases, and plugins needed by mappers.
+- Factory creation and resource loading configuration.
 
-Không sửa XML trực tiếp trên một instance rồi xem đó là trạng thái chung của release. Khi có nhiều replica, mỗi instance có thể đang dùng tài nguyên khác nhau; một lần restart cũng có thể làm mất thay đổi.
+Do not edit XML directly on one instance and treat that as the shared state of the release. With multiple replicas, each instance may be running different resources; a restart can also wipe out the edit.
 
-### 4.1 Xác nhận tài nguyên trong artifact đã đóng gói
+### 4.1 Verify Resources Inside the Packaged Artifact
 
-Kiểm thử cần sử dụng cả mapper XML được đóng gói, không chỉ class Java trong môi trường IDE. Những lỗi dễ gặp:
+Tests should run against the packaged mapper XML, not just Java classes in an IDE. Common pitfalls:
 
-- XML không được copy vào artifact.
-- Đường dẫn `mapper-locations` chỉ đúng trong thư mục nguồn.
-- Class Java mới đi với XML cũ.
-- Có hai tài nguyên cùng định nghĩa một statement ID.
-- Mapper được gắn vào factory khác với factory đã nạp XML.
+- XML not copied into the artifact.
+- `mapper-locations` paths valid only in the source directory.
+- New Java classes paired with old XML.
+- Two resources defining the same statement ID.
+- Mapper attached to a different factory than the one loading the XML.
 
-Một `SqlSessionFactory` khởi tạo thành công xác nhận được một phần cấu hình, nhưng không chứng minh mọi SQL đã được prepare hoặc execute trên schema đích. Nhiều lỗi tên cột chỉ xuất hiện khi statement thực sự chạy.
+A `SqlSessionFactory` initializing successfully confirms part of the configuration, but does not prove every SQL statement has been prepared or executed against the target schema. Many column-name errors only appear when the statement actually runs.
 
-## 5. Dùng expand, migrate, contract
+## 5. Use Expand, Migrate, Contract
 
-Ba giai đoạn:
+Three phases:
 
 ```mermaid
 flowchart LR
-    A[Expand: thêm khả năng mới và giữ cấu trúc cũ] --> B[Migrate: chuyển dữ liệu và chuyển cách đọc ghi]
-    B --> C[Contract: bỏ cấu trúc cũ khi không còn phụ thuộc]
+    A[Expand: add new capability while keeping old structure] --> B[Migrate: backfill data and transition reads and writes]
+    B --> C[Contract: remove old structure when no dependencies remain]
 ```
 
 ### Expand
 
-Thêm cột, bảng hoặc khả năng mới theo cách phiên bản cũ vẫn hoạt động. Không đổi ngay một tên mà phiên bản cũ đang dùng.
+Add new columns, tables, or capabilities in a way that lets the old version keep functioning. Do not immediately rename anything the old version still uses.
 
 ### Migrate
 
-Triển khai mã tương thích, chuyển dữ liệu cũ, kiểm tra tính nhất quán và chuyển reader/writer theo thứ tự đã thiết kế.
+Deploy compatible code, backfill old data, verify consistency, and switch readers/writers in the designed order.
 
 ### Contract
 
-Chỉ xóa cấu trúc cũ sau khi mọi ứng dụng, job, batch và mục tiêu rollback được hỗ trợ không còn cần nó.
+Drop old structures only after all applications, jobs, batches, and supported rollback targets no longer need them.
 
-Quy trình này tách việc “schema đã có chỗ cho dữ liệu mới” khỏi việc “mọi dữ liệu và mọi writer đã chuyển sang hợp đồng mới”. Hai điều đó thường không hoàn tất cùng lúc.
+This workflow separates "the schema has room for the new data" from "all data and all writers have switched to the new contract." Those two states rarely complete at the same time.
 
-## 6. Ví dụ đổi full_name thành display_name
+## 6. Example: Renaming full_name to display_name
 
-Giả sử schema ban đầu:
+Suppose the initial schema is:
 
 ```text
 customer
@@ -120,26 +120,26 @@ customer
   full_name
 ```
 
-Ứng dụng muốn dùng cột `display_name`. Đổi tên trực tiếp sẽ làm SQL của phiên bản cũ tham chiếu `full_name` thất bại.
+The application wants to use column `display_name`. Renaming directly will break old versions' SQL referencing `full_name`.
 
-### 6.1 Mở rộng schema
+### 6.1 Expand the Schema
 
-Ví dụ DDL PostgreSQL:
+Example PostgreSQL DDL:
 
 ```sql
 ALTER TABLE customer
 ADD COLUMN display_name VARCHAR(200);
 ```
 
-Đây chỉ là ví dụ cú pháp. Thời gian thực thi, mức khóa và tác động của DDL cần được đánh giá trên hệ quản trị, phiên bản và kích thước bảng thực tế.
+This is a syntax example only. Execution time, lock level, and DDL impact must be evaluated for the actual database engine, version, and table size.
 
-Sau bước này, ứng dụng cũ vẫn đọc và ghi `full_name`. Việc cột mới tồn tại chưa có nghĩa dữ liệu của nó đã đầy đủ hoặc mới nhất.
+After this step, the old application still reads and writes `full_name`. That the new column exists does not mean its data is complete or up to date.
 
-### 6.2 Release tương thích đọc nguồn cũ và ghi cả hai cột
+### 6.2 Compatible Release Reads Old Source and Writes Both Columns
 
-Gọi phiên bản cũ là A0, phiên bản tương thích là A1. Trong lúc A0 và A1 cùng chạy, chọn `full_name` làm nguồn có thẩm quyền.
+Call the old version A0 and the compatible version A1. While A0 and A1 run concurrently, designate `full_name` as the authoritative source.
 
-A1 có thể dùng model Java mới nhưng vẫn đọc cột cũ qua alias:
+A1 can use the new Java model while still reading the old column via an alias:
 
 ```xml
 <resultMap id="customerViewMap" type="example.api.CustomerView">
@@ -155,9 +155,9 @@ A1 có thể dùng model Java mới nhưng vẫn đọc cột cũ qua alias:
 </select>
 ```
 
-Phép alias giúp tách tên thuộc tính Java mới khỏi tên cột vật lý cũ. Nó không làm một ứng dụng A0 tự hiểu tên cột mới nếu cột cũ bị xóa.
+Aliasing decouples the new Java property name from the old physical column name. It does not make an A0 application understand the new column name if the old column is dropped.
 
-A1 ghi cả hai trong cùng thao tác:
+A1 writes both in the same operation:
 
 ```xml
 <update id="rename">
@@ -168,27 +168,27 @@ A1 ghi cả hai trong cùng thao tác:
 </update>
 ```
 
-Các insert của A1 cũng cần chuẩn bị giá trị cho cả hai cột nếu đó là chiến lược chuyển đổi đã chọn.
+A1's inserts must also populate both columns if that is the chosen transition strategy.
 
-A0 chỉ ghi cột cũ nên `display_name` vẫn có thể cũ trong giai đoạn đồng tồn tại. Điều đó được chấp nhận ở đây vì mọi reader còn đọc `full_name` làm nguồn chính.
+A0 writes only the old column, so `display_name` may remain stale during coexistence. That is acceptable here because all readers still treat `full_name` as the primary source.
 
-### 6.3 Không dùng COALESCE như một phép đồng bộ tự động
+### 6.3 Do Not Use COALESCE as Automatic Synchronization
 
-Biểu thức:
+The expression:
 
 ```sql
 COALESCE(display_name, full_name)
 ```
 
-chỉ chọn giá trị đầu tiên khác null. Nếu `display_name` đã được điền rồi A0 tiếp tục sửa `full_name`, biểu thức vẫn có thể trả giá trị cũ ở `display_name`.
+only picks the first non-null value. If `display_name` was populated and then A0 updates `full_name`, the expression can still return the stale value in `display_name`.
 
-Fallback khi null không giải quyết được việc hai cột đã khác nhau. Chiến lược đọc phải dựa trên nguồn có thẩm quyền và cách mọi writer cập nhật, không chỉ dựa trên cột nào hiện có giá trị.
+Null fallback does not reconcile two columns that have diverged. The read strategy must rely on the authoritative source and how every writer updates, not simply which column currently holds a value.
 
-### 6.4 Hoàn tất dữ liệu sau khi dừng writer A0
+### 6.4 Complete Data After Stopping A0 Writers
 
-Có thể backfill theo từng phần trong khi triển khai, nhưng phải kiểm tra lại sau khi mọi writer chỉ ghi cột cũ đã dừng.
+You can backfill incrementally during rollout, but you must re-check after all writers touching only the old column have stopped.
 
-Một câu đồng bộ minh họa trong PostgreSQL:
+An illustrative synchronization statement in PostgreSQL:
 
 ```sql
 UPDATE customer
@@ -196,113 +196,113 @@ SET display_name = full_name
 WHERE display_name IS DISTINCT FROM full_name;
 ```
 
-Với bảng lớn, thực hiện theo phạm vi khóa hoặc cơ chế chia phần phù hợp, quản lý transaction và tiến độ thay vì mặc định chạy một transaction rất lớn.
+For large tables, execute by key ranges or an appropriate chunking mechanism, managing transactions and progress rather than running one massive transaction by default.
 
-`IS DISTINCT FROM` ở ví dụ so sánh cả trường hợp null. Nếu database khác, dùng biểu thức tương đương theo dialect.
+`IS DISTINCT FROM` in the example compares null cases too. On other databases, use the equivalent dialect expression.
 
-Không chỉ backfill những dòng `display_name IS NULL` nếu các dòng đã có giá trị cũng có thể bị writer cũ làm lệch. Cần xác nhận invariant thực sự: hai cột tương ứng theo quy tắc chuyển đổi.
+Do not backfill only `display_name IS NULL` rows if non-null rows could also have been skewed by old writers. Verify the true invariant: both columns match according to the conversion rule.
 
-### 6.5 Chuyển reader và cuối cùng bỏ writer cũ
+### 6.5 Switch Readers and Finally Drop Old Writers
 
-Gọi A2 là phiên bản đọc `display_name` nhưng vẫn ghi cả hai; A3 là phiên bản chỉ đọc và ghi `display_name`.
+Call A2 the version that reads `display_name` while still writing both, and A3 the version that only reads and writes `display_name`.
 
-Một chuỗi triển khai có thể là:
+A deployment sequence might be:
 
-| Giai đoạn | Phiên bản được cùng chạy | Nguồn reader sử dụng | Điều kiện |
+| Phase | Coexisting Versions | Source Used by Readers | Condition |
 |---|---|---|---|
-| Mở rộng | A0 và A1 | `full_name` | Chưa bỏ cột cũ |
-| Hoàn tất đồng bộ | A1 | `full_name` | Không còn writer A0; dữ liệu được đồng bộ |
-| Chuyển reader | A1 và A2 | Cũ hoặc mới | Cả hai phiên bản đều ghi cả hai; invariant được giữ |
-| Chuyển writer | A2 và A3 | `display_name` | Không còn reader dựa vào `full_name` |
-| Thu hẹp | A3 | `display_name` | Không còn writer hoặc mục tiêu rollback cần cột cũ |
+| Expand | A0 and A1 | `full_name` | Old column not yet dropped |
+| Complete sync | A1 | `full_name` | No A0 writers left; data synchronized |
+| Switch readers | A1 and A2 | Old or new | Both versions write both columns; invariant maintained |
+| Switch writers | A2 and A3 | `display_name` | No readers left relying on `full_name` |
+| Contract | A3 | `display_name` | No writers or rollback targets need the old column |
 
-Sau khi A3 bắt đầu chỉ cập nhật cột mới, cột cũ có thể không còn mới nhất. Do đó rollback về A1, vốn đọc cột cũ, không còn an toàn chỉ vì cột đó vẫn tồn tại.
+Once A3 begins updating only the new column, the old column may no longer stay current. Thus rolling back to A1, which reads the old column, is no longer safe merely because the column still exists.
 
-Chỉ khi mọi phiên bản còn được hỗ trợ không tham chiếu `full_name`, mới xem xét xóa cột:
+Only when no supported version references `full_name` should you consider dropping the column:
 
 ```sql
 ALTER TABLE customer
 DROP COLUMN full_name;
 ```
 
-Ví dụ nhiều bước này cho thấy tính tương thích không chỉ là câu SQL có chạy được hay không; còn phải bảo đảm các phiên bản cùng nhìn một ý nghĩa dữ liệu.
+This multi-step example shows that compatibility is not just whether SQL executes cleanly; it also ensures versions see the same data semantics.
 
-## 7. Xác định toàn bộ writer, không chỉ các pod HTTP
+## 7. Identify All Writers, Not Only HTTP Pods
 
-Trước khi chuyển nguồn dữ liệu hoặc xóa cột, liệt kê:
+Before switching data sources or dropping columns, inventory:
 
-- Các phiên bản ứng dụng đang phục vụ request.
-- Worker đọc queue và thông điệp có thể được retry.
-- Scheduled job, import và batch chạy lâu.
-- Script vận hành và tích hợp ngoài ứng dụng.
-- Ứng dụng khác cùng database.
-- Stored procedure hoặc trigger có liên quan.
-- Các release còn được phép rollback.
+- Application instances serving requests.
+- Queue workers and messages that may be retried.
+- Long-running scheduled jobs, imports, and batches.
+- Operational scripts and external integrations.
+- Other applications sharing the database.
+- Related stored procedures or triggers.
+- Releases still permitted as rollback targets.
 
-Một job đã khởi động từ trước có thể vẫn giữ mapper và SQL cũ dù toàn bộ deployment HTTP đã lên phiên bản mới. Với batch, còn phải xét lệnh đã xếp hàng nhưng chưa flush.
+A previously started job may still hold old mappers and SQL even after all HTTP deployments have moved to the new version. With batches, also account for statements queued but not yet flushed.
 
-Tiêu chí “không còn phụ thuộc cũ” cần dựa trên vòng đời thực tế của mọi writer và reader, không chỉ trên số replica mới đã sẵn sàng.
+The "no old dependencies remaining" criterion must rest on the actual lifecycle of all writers and readers, not merely the count of ready new replicas.
 
-## 8. Thay đổi dữ liệu có thể phá reader dù DDL tương thích
+## 8. Data Changes Can Break Readers Despite Compatible DDL
 
-### 8.1 Giá trị enum mới
+### 8.1 New Enum Values
 
-Giả sử Java cũ chỉ hiểu:
+Suppose old Java understands only:
 
 ```text
 NEW, ACTIVE, CLOSED
 ```
 
-Ứng dụng mới ghi thêm `SUSPENDED`. Cột database vẫn là `VARCHAR`, nhưng reader cũ có thể không chuyển được giá trị mới sang enum hoặc không có logic nghiệp vụ phù hợp.
+The new application begins writing `SUSPENDED`. The database column remains `VARCHAR`, yet old readers may fail to map the new value to an enum or lack appropriate business logic.
 
-Cần quyết định:
+Decide:
 
-- Triển khai reader hiểu giá trị mới trước khi bật writer tạo giá trị đó.
-- Dùng feature flag hoặc một bước kích hoạt sau khi đủ reader tương thích.
-- Thiết kế hành vi giá trị chưa biết khi miền nghiệp vụ cho phép.
+- Deploy readers that understand the new value before enabling writers to produce it.
+- Use a feature flag or activation step once enough compatible readers are live.
+- Design unknown-value handling when the business domain allows.
 
-Không ánh xạ mọi giá trị chưa biết thành một trạng thái được phép hoạt động nếu điều đó làm sai quy tắc. Hành vi fallback phải là một phần của thiết kế domain.
+Do not map every unknown value into an active/permitted state if doing so violates rules. Fallback behavior must be part of the domain design.
 
-### 8.2 Cột số rộng hơn chưa chắc Java cũ đọc được
+### 8.2 Wider Numeric Columns May Overflow Old Java Readers
 
-Đổi cột từ miền nhỏ sang miền lớn có thể không làm SQL cũ sai ngay. Nhưng khi dữ liệu mới vượt miền `Integer` mà model cũ sử dụng, lỗi chuyển đổi mới xuất hiện.
+Changing a column from a smaller range to a larger range may not immediately break old SQL. However, once new values exceed the `Integer` range used by the old model, conversion errors emerge.
 
-Khả năng đọc kiểu và miền giá trị cần được kiểm thử bằng dữ liệu biên, không chỉ bằng một giá trị nhỏ tồn tại từ trước migration.
+Type readability and value ranges must be tested with boundary values, not only small pre-migration values.
 
-### 8.3 Null và default
+### 8.3 Nulls and Defaults
 
-Thêm một default vào schema không có nghĩa mọi writer cũ đều dùng default đó. Một insert bỏ cột và một insert truyền null tường minh có ý nghĩa khác nhau.
+Adding a default to the schema does not mean all old writers use that default. An insert omitting the column and an insert explicitly passing null behave differently.
 
-Trước khi thêm `NOT NULL`, cần bảo đảm:
+Before adding `NOT NULL`, ensure:
 
-1. Dữ liệu hiện có thỏa ràng buộc.
-2. Mọi writer còn được hỗ trợ không tiếp tục tạo null.
-3. Mapper bind kiểu phù hợp nếu null vẫn hợp lệ ở các cột khác.
-4. Lỗi đầu vào được xử lý theo hợp đồng, không chỉ phụ thuộc exception database.
+1. Existing data satisfies the constraint.
+2. No supported writers continue producing null.
+3. Mappers bind the right types if null remains valid in other columns.
+4. Input errors are handled per contract rather than relying solely on database exceptions.
 
-## 9. Viết mapper để giảm phụ thuộc không cần thiết
+## 9. Writing Mappers to Reduce Unnecessary Coupling
 
-### 9.1 Dùng danh sách cột rõ ràng
+### 9.1 Use Explicit Column Lists
 
 ```sql
 SELECT id, display_name, status
 FROM customer;
 ```
 
-và:
+and:
 
 ```sql
 INSERT INTO customer (display_name, status)
 VALUES (?, ?);
 ```
 
-thể hiện hợp đồng tốt hơn các câu phụ thuộc vào toàn bộ cấu trúc hoặc thứ tự cột.
+express the contract better than statements depending on the entire structure or column order.
 
-`SELECT *` không phải lúc nào cũng làm MyBatis lỗi ngay khi thêm cột, nhưng nó làm tập dữ liệu và metadata thay đổi ngoài ý định. Với constructor mapping, custom handler hoặc chế độ kiểm tra mapping nghiêm ngặt, ảnh hưởng có thể rõ hơn.
+`SELECT *` does not always make MyBatis fail immediately when a column is added, yet it alters the result set and metadata unintentionally. With constructor mapping, custom handlers, or strict mapping checks, the impact can be sharper.
 
-### 9.2 Tách model ghi theo thao tác
+### 9.2 Separate Write Models by Operation
 
-Một update sửa tên không nên vô tình ghi lại mọi thuộc tính của một entity cũ mà request đã đọc trước đó:
+An update changing a name should not inadvertently rewrite every property of a stale entity read earlier in the request:
 
 ```xml
 <update id="rename">
@@ -312,134 +312,134 @@ Một update sửa tên không nên vô tình ghi lại mọi thuộc tính củ
 </update>
 ```
 
-Nếu một phiên bản cũ thực hiện update toàn bộ hàng, nó có thể ghi đè những giá trị mà phiên bản mới vừa cập nhật, đặc biệt khi hai phiên bản có hiểu biết khác nhau về trường dữ liệu.
+If an old version executes full-row updates, it can overwrite values just updated by the new version, especially when the two versions understand different sets of fields.
 
-Dùng update theo ý định và cơ chế kiểm soát cạnh tranh khi cần. Sự tồn tại của hai cột hoặc hai phiên bản làm nguy cơ này dễ thấy hơn, nhưng nguyên nhân là hợp đồng ghi không đủ rõ.
+Use intent-based updates and concurrency controls when needed. Having two columns or two versions makes this risk more visible, but the root cause is an insufficiently narrow write contract.
 
-### 9.3 Giữ resultMap khớp nhãn cột
+### 9.3 Keep resultMap Aligned with Column Labels
 
-Alias SQL là một công cụ chuyển tiếp hữu ích, nhưng mọi `column`, `property`, constructor argument và `TypeHandler` vẫn phải khớp.
+SQL aliases are a useful transition tool, yet every `column`, `property`, constructor argument, and `TypeHandler` must still align.
 
-Một thuộc tính bị null sau release có thể là sai alias chứ không phải dữ liệu database bị mất. Kiểm thử phải kiểm tra giá trị, không chỉ xác nhận mapper không ném exception.
+A property becoming null after a release may be a mismatched alias rather than missing database data. Tests must assert values, not just confirm the mapper throws no exception.
 
-## 10. Migration cần được quản lý như một thay đổi có thứ tự
+## 10. Migrations Must Be Managed as Ordered Changes
 
-Một quy trình migration nên có:
+A migration workflow should have:
 
-- Định danh và thứ tự áp dụng rõ ràng.
-- Trạng thái hoặc lịch sử cho biết migration nào đã hoàn tất.
-- Cách ngăn nhiều tiến trình áp dụng cùng thay đổi không có điều phối.
-- Điều kiện trước và sau đối với dữ liệu.
-- Cách theo dõi backfill dài và tiếp tục sau lỗi.
-- Đánh giá khóa, I/O và thời gian trên dữ liệu đại diện.
+- Clear identifiers and application order.
+- State or history showing which migrations completed.
+- A way to prevent multiple processes from applying the same change uncoordinated.
+- Preconditions and postconditions on data.
+- Tracking for long backfills and resumption after errors.
+- Evaluation of locks, I/O, and duration on representative data.
 
-Không để từng replica tự thực hiện các câu DDL tùy ý mà không có cơ chế quản lý migration phù hợp.
+Do not let individual replicas execute arbitrary DDL statements without an appropriate migration management mechanism.
 
-### Backfill theo phần
+### Chunked Backfills
 
-Với một backfill có thể chạy lại, nên xác định khóa chia phần, checkpoint sau commit và điều kiện cập nhật có ý nghĩa khi lặp lại. Giữ rõ transaction nào đã hoàn tất.
+For a re-runnable backfill, define partitioning keys, post-commit checkpoints, and meaningful update conditions on repeats. Track clearly which transactions have committed.
 
-Trong ví dụ đổi tên cột, việc backfill đang chạy không cho phép chuyển reader sang cột mới ngay. Cần có điều kiện hoàn tất và xác minh invariant trước khi bật cách đọc mới.
+In the column-rename example, an in-progress backfill does not permit switching readers to the new column immediately. Completion criteria and invariant checks are required before flipping reads.
 
-Một lệnh DDL thành công không chứng minh backfill dữ liệu đã hoàn tất. Đây là hai trạng thái vận hành khác nhau.
+A successful DDL command does not prove data backfill is complete. Those are two separate operational states.
 
-## 11. Lập ma trận kiểm thử tương thích
+## 11. Building a Compatibility Test Matrix
 
-Với mỗi release, xác định các cặp app/schema được hỗ trợ và lịch đồng tồn tại. Ví dụ từ bài toán đổi tên:
+For each release, define supported app/schema pairs and coexistence schedules. Example from the rename scenario:
 
-| Phiên bản | Schema cũ chưa có cột mới | Schema mở rộng | Schema đã xóa cột cũ |
+| Version | Old schema without new column | Expanded schema | Schema with old column dropped |
 |---|---|---|---|
-| A0 đọc/ghi cũ | Hoạt động theo hợp đồng cũ | Có thể hoạt động nhưng chỉ thuộc giai đoạn tương thích ban đầu | Không hỗ trợ |
-| A1 đọc cũ, ghi cả hai | Không hỗ trợ đường ghi cần cột mới | Hỗ trợ theo invariant giai đoạn | Không hỗ trợ |
-| A2 đọc mới, ghi cả hai | Không hỗ trợ | Hỗ trợ sau khi dữ liệu mới sẵn sàng | Không hỗ trợ |
-| A3 chỉ đọc/ghi mới | Không hỗ trợ | Hỗ trợ khi không còn reader cũ cần dữ liệu được đồng bộ | Hỗ trợ |
+| A0 reads/writes old | Works per old contract | Can work, but only during initial compatibility phase | Not supported |
+| A1 reads old, writes both | Not supported on write paths needing new column | Supported per phase invariant | Not supported |
+| A2 reads new, writes both | Not supported | Supported once new data is ready | Not supported |
+| A3 reads/writes new only | Not supported | Supported once no old readers need synced data | Supported |
 
-Ma trận này không có nghĩa mọi cặp “schema mở rộng” đều được chạy đồng thời. Điều kiện giai đoạn trong bảng triển khai vẫn phải được giữ.
+This matrix does not imply all "expanded schema" rows can run together simultaneously. The phase conditions in the rollout table must still hold.
 
-### Những kiểm thử cần thực thi
+### Tests to Execute
 
-1. Bản đang chạy tiếp tục đọc và ghi sau migration mở rộng.
-2. Bản tương thích đọc đúng dữ liệu cũ và ghi đúng các trường chuyển tiếp.
-3. Các phiên bản được phép đồng tồn tại không làm lệch invariant dữ liệu.
-4. Dữ liệu null, enum mới và giá trị biên được xử lý đúng.
-5. `resultMap`, generated keys và handler hoạt động với driver đích.
-6. Batch hoặc job dài hoàn tất theo schema được phép sử dụng.
-7. Rollback về release được hỗ trợ vẫn đọc và ghi đúng, không chỉ khởi động được.
-8. Artifact đóng gói thực sự nạp đúng XML và statement.
+1. The currently running version continues reading and writing after the expand migration.
+2. The compatibility version reads old data accurately and writes transition fields properly.
+3. Versions allowed to coexist do not break data invariants.
+4. Nulls, new enums, and boundary values are handled properly.
+5. `resultMap`, generated keys, and handlers work with the target driver.
+6. Batches or long jobs complete under the permitted schema.
+7. Rollback to supported releases still reads and writes properly, not merely starts up.
+8. Packaged artifacts actually load the right XML and statements.
 
-Dùng database có dialect và khả năng tương ứng với môi trường triển khai. Database nhúng không chứng minh hành vi khóa DDL, kiểu đặc thù hoặc generated keys của driver sản phẩm.
+Use a database with the dialect and capabilities matching the deployment environment. Embedded databases do not prove DDL locking behavior, vendor-specific types, or generated keys of the production driver.
 
-## 12. Kiểm tra khả năng schema khi ứng dụng khởi động
+## 12. Checking Schema Capabilities at Application Startup
 
-Có thể kiểm tra ứng dụng đang kết nối đúng database và có các khả năng cần thiết thông qua lịch sử migration, metadata hoặc các kiểm tra có kiểm soát.
+You can verify the application connects to the right database and has required capabilities via migration history, metadata, or controlled checks.
 
-Điều cần tránh là chỉ kiểm tra “kết nối được” rồi xem đó là bằng chứng mọi mapper tương thích. Một connection thành công không xác nhận các cột, quyền và dữ liệu mà release cần đã sẵn sàng.
+Avoid checking only "can connect" and treating that as proof all mappers are compatible. A successful connection does not confirm that columns, privileges, and data required by the release are ready.
 
-Cũng không nên buộc số phiên bản schema bằng đúng số release nếu thiết kế cho phép nhiều release cùng chạy trên một schema mở rộng.
+Nor should you force the schema version number to equal the release number if the design allows multiple releases to run on one expanded schema.
 
-Nếu một tính năng mới được bật sau migration dữ liệu, kiểm tra khả năng thực thi và trạng thái backfill trước khi cho đường gọi đó phục vụ. Một feature flag chỉ có ích nếu mọi đường truy cập liên quan thực sự tuân theo nó.
+If a new feature is enabled after data migration, verify executability and backfill state before serving that path. A feature flag helps only if every relevant access path honors it.
 
-Khi ứng dụng không đáp ứng điều kiện hỗ trợ, cần thể hiện lỗi hoặc trạng thái vận hành rõ ràng theo thiết kế triển khai, thay vì phục vụ rồi trả lỗi SQL ngẫu nhiên cho người dùng.
+When the application does not meet support conditions, surface a clear error or operational state per deployment design instead of serving traffic and returning random SQL errors to users.
 
-## 13. Cache và session cũng mang theo hợp đồng phiên bản
+## 13. Caches and Sessions Also Carry Version Contracts
 
-Migration chạy ngoài mapper không tự kích hoạt invalidation cache MyBatis theo các statement ghi.
+Migrations executed outside mappers do not automatically trigger MyBatis cache invalidation via write statements.
 
-Các tình huống cần kiểm tra:
+Scenarios to check:
 
-- Kết quả cache còn chứa dữ liệu trước backfill.
-- DTO được serialization thay đổi giữa các release.
-- Provider cache dùng chung giữa các instance lưu đối tượng không tương thích lớp mới.
-- Cùng statement ID và SQL nhưng result mapping hoặc ý nghĩa dữ liệu đã thay đổi.
-- Session hoặc transaction dài vẫn sử dụng mô hình và SQL của release cũ.
+- Cached results still hold pre-backfill data.
+- Serialized DTOs change between releases.
+- Shared cache providers across instances store objects incompatible with new classes.
+- Same statement ID and SQL, yet result mapping or data semantics changed.
+- Long-lived sessions or transactions still use models and SQL from an older release.
 
-Cache key không tự có một nhãn phiên bản domain hoặc schema theo mọi thay đổi của ứng dụng. Khi dùng cache dùng chung xuyên release, cần có chính sách phiên bản, chuyển đổi hoặc invalidation phù hợp với provider.
+Cache keys do not automatically carry a domain or schema version tag across every application change. When sharing caches across releases, implement versioning, conversion, or invalidation policies suited to the provider.
 
-Không coi việc xóa cache là cách thay thế cho migration dữ liệu. Xóa cache chỉ làm dữ liệu được đọc lại; nếu schema hoặc dữ liệu vẫn không đáp ứng model mới, lỗi sẽ tái hiện.
+Do not treat clearing the cache as a substitute for data migration. Clearing the cache only forces re-reading; if the schema or data still fails to satisfy the new model, errors will recur.
 
-## 14. Rollback ứng dụng và rollback schema là hai quyết định khác nhau
+## 14. Application Rollback and Schema Rollback Are Separate Decisions
 
-Một migration mở rộng thường có thể được giữ lại khi rollback ứng dụng: cột mới chưa dùng không nhất thiết phải bị xóa ngay.
+An expand migration can often remain in place during an application rollback: unused new columns do not necessarily have to be dropped immediately.
 
-Ngược lại, sau khi dữ liệu mới được ghi hoặc cấu trúc cũ bị loại bỏ, rollback về mã cũ có thể không còn an toàn. Những lý do gồm:
+Conversely, once new data is written or old structures are dropped, rolling back to old code may no longer be safe. Reasons include:
 
-- Mã cũ không hiểu giá trị enum mới.
-- Cột cũ còn tồn tại nhưng đã không được cập nhật.
-- Mã cũ cần một cột đã bị xóa.
-- Dữ liệu được chuyển đổi theo cách không đảo ngược đầy đủ.
-- Writer cũ sẽ làm hỏng invariant mà reader mới đang dựa vào.
+- Old code does not understand new enum values.
+- Old columns still exist but are no longer updated.
+- Old code needs a column that was dropped.
+- Data was transformed in a non-reversible way.
+- Old writers will corrupt invariants that new readers rely on.
 
-Do đó, mỗi bước cần xác định mục tiêu rollback còn được hỗ trợ. Không tự chạy một migration ngược phá dữ liệu chỉ vì ứng dụng mới gặp lỗi.
+Therefore, define valid rollback targets at each step. Do not automatically run a destructive down-migration just because the new application hit a bug.
 
-Có trường hợp cần sửa tiếp về phía trước bằng một release tương thích thay vì quay lại release cũ. Quyết định đó phải dựa trên trạng thái schema, dữ liệu và các writer hiện còn hoạt động.
+Sometimes rolling forward with a compatible fix release is necessary rather than reverting to an older release. That decision must rest on schema state, data state, and active writers.
 
-## 15. Theo dõi rollout bằng bằng chứng có thể đối chiếu
+## 15. Monitoring Rollouts with Cross-Checkable Evidence
 
-Các dữ kiện vận hành hữu ích:
+Useful operational facts:
 
-| Dữ kiện | Mục đích |
+| Fact | Purpose |
 |---|---|
-| Release/build ID của instance | Biết mapper và model nào đang xử lý request |
-| Trạng thái migration và backfill | Phân biệt đã có cột với đã có dữ liệu đúng |
-| Số instance và job theo phiên bản | Xác nhận còn phụ thuộc cũ hay không |
-| Statement ID và loại lỗi | Khoanh vùng SQL cũ, mapping hoặc dữ liệu mới |
-| Tỷ lệ null hoặc giá trị không hợp lệ sau mapping | Phát hiện lỗi im lặng ngoài exception |
-| Tiến độ và invariant chuyển đổi | Quyết định khi nào được chuyển reader |
-| Latency, lock wait và pool | Phát hiện tác động của migration lên workload |
+| Instance release/build ID | Know which mappers and models are handling requests |
+| Migration and backfill status | Distinguish column presence from valid data |
+| Instance and job counts by version | Confirm whether old dependencies remain |
+| Statement ID and error type | Isolate old SQL, mapping, or new data issues |
+| Null rate or invalid values after mapping | Catch silent failures beyond exceptions |
+| Conversion progress and invariants | Decide when readers can switch |
+| Latency, lock waits, and pool metrics | Detect migration impact on workload |
 
-Khi xuất hiện lỗi “column not found”, cần đối chiếu statement của release nào với schema nào. Khi xuất hiện lỗi enum hoặc chuyển đổi số, cần xem dữ liệu đã mở rộng miền giá trị ở thời điểm nào.
+When "column not found" appears, compare which release's statement hit which schema. When enum or numeric conversion errors appear, check when data entered the expanded value range.
 
-Một tên exception riêng lẻ thường không đủ để nhận biết đây là bug SQL mới hay một cặp phiên bản không được phép cùng tồn tại.
+A lone exception name rarely suffices to tell whether it is a new SQL bug or a disallowed pair of coexisting versions.
 
-## 16. Quy trình thực hành cho một thay đổi mapper có migration
+## 16. Practical Workflow for a Mapper Change with Migration
 
-1. Mô tả hợp đồng cũ, hợp đồng mới và các writer/reader liên quan.
-2. Phân loại thay đổi schema và miền dữ liệu có thể phá phiên bản cũ.
-3. Thiết kế bước mở rộng giữ được đường gọi cũ.
-4. Xây release chuyển tiếp cùng mapper XML, model và handler đồng bộ.
-5. Backfill và xác nhận invariant dữ liệu theo nguồn có thẩm quyền.
-6. Chuyển reader/writer theo ma trận đồng tồn tại đã kiểm thử.
-7. Ghi rõ mục tiêu rollback còn hợp lệ sau mỗi bước.
-8. Chỉ thu hẹp schema sau khi mọi phụ thuộc cũ đã được loại bỏ.
+1. Describe the old contract, new contract, and involved writers/readers.
+2. Classify schema and data-range changes that could break old versions.
+3. Design an expand step that preserves old call paths.
+4. Build a transition release with synchronized mapper XML, models, and handlers.
+5. Backfill and verify data invariants against the authoritative source.
+6. Switch readers/writers according to the tested coexistence matrix.
+7. Document valid rollback targets after each step.
+8. Contract the schema only after all old dependencies are gone.
 
-Tính tương thích cần được quản lý theo cả cấu trúc và ý nghĩa dữ liệu. Khi mapper, schema và các phiên bản ứng dụng có một lộ trình chuyển đổi rõ ràng, MyBatis tiếp tục giữ vai trò viết SQL tường minh mà không buộc việc triển khai phải đổi mọi thành phần trong cùng một thời điểm.
+Compatibility must be managed in both structure and data semantics. When mappers, schemas, and application versions follow a clear transition path, MyBatis keeps its explicit SQL strengths without forcing deployments to swap every component at the exact same instant.

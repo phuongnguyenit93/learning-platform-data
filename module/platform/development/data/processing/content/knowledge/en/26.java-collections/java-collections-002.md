@@ -1,117 +1,117 @@
-# Duyệt bằng vòng lặp, Iterator và Iterable
+# Traversing with Loops, Iterator, and Iterable
 
-> **Chương:** Collections trong Java  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; sử dụng Java Collections và Stream API. Người học phân biệt batch, streaming, xử lý phân tán, đồng thời làm việc với trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Collections in Java  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **vòng lặp theo chỉ số** (`for`), **enhanced for** (`for-each`), `Iterator<E>` và `Iterable<E>` theo trách nhiệm, mức kiểm soát và điều kiện sử dụng.
-2. Giải thích hợp đồng `hasNext()`, `next()`, `remove()`, `forEachRemaining()` và vì sao `next()` phải báo `NoSuchElementException` khi hết phần tử.
-3. Chọn cách duyệt phù hợp với `ArrayList`, `LinkedList`, `Set` và các *view* của `Map`; không giả định mọi collection có chỉ số hoặc thứ tự ổn định.
-4. Biết khi nào có thể **xóa phần tử bằng chính Iterator**, khi nào `UnsupportedOperationException` hoặc `ConcurrentModificationException` có thể xuất hiện.
-5. Tự cài đặt `Iterable<Payment>` với iterator lọc lười (*lazy filtering*), bảo đảm hai lần gọi `hasNext()` liên tiếp không bỏ phần tử và mỗi lần `iterator()` có thể bắt đầu lượt duyệt mới khi nguồn hỗ trợ.
-6. Viết ví dụ Java 17 so `SUM/COUNT` theo khách hàng qua `for` chỉ số, enhanced for, `Iterator`, custom `Iterable` và Stream API; đối chiếu kết quả thay vì chỉ so tốc độ.
-7. Nhận diện ranh giới giữa **duyệt trong bộ nhớ**, đọc dữ liệu theo chunk, đọc stream liên tục và xử lý phân tán: thứ tự, bộ nhớ, backpressure, checkpoint, retry và đóng tài nguyên.
-8. Thiết kế kiểm thử cho tập rỗng, null, mutation, iterator hết phần tử, dữ liệu sai, thứ tự, iterator dùng một lần và các sai lệch tổng hợp.
+1. Distinguish **index-based loops** (`for`), **enhanced for** (`for-each`), `Iterator<E>`, and `Iterable<E>` by responsibility, level of control, and preconditions.
+2. Explain the contracts of `hasNext()`, `next()`, `remove()`, and `forEachRemaining()`, and why `next()` must throw `NoSuchElementException` when exhausted.
+3. Choose appropriate traversal approaches for `ArrayList`, `LinkedList`, `Set`, and `Map` views; never assume every collection is indexed or stably ordered.
+4. Know when elements can be **removed via the Iterator itself**, and when `UnsupportedOperationException` or `ConcurrentModificationException` may arise.
+5. Implement `Iterable<Payment>` with a *lazy filtering* iterator, ensuring consecutive `hasNext()` calls do not skip elements and each `iterator()` call can start a fresh traversal when the source supports it.
+6. Write a Java 17 example comparing `SUM/COUNT` per customer across indexed `for`, enhanced for, `Iterator`, custom `Iterable`, and the Stream API; reconcile results rather than comparing speed alone.
+7. Identify boundaries between **in-memory traversal**, chunked data reading, continuous stream reading, and distributed processing: ordering, memory, backpressure, checkpoints, retries, and resource closing.
+8. Design tests for empty sets, nulls, mutation, exhausted iterators, malformed data, ordering, single-use iterators, and aggregation mismatches.
 
-## 2. “Duyệt” là một hợp đồng truy cập dữ liệu, không chỉ là cú pháp vòng lặp
+## 2. “Traversal” Is a Data-Access Contract, Not Just Loop Syntax
 
-Trong pipeline `DATA_PROCESSING`, một tập thanh toán có thể trải qua:
+In a `DATA_PROCESSING` pipeline, a payment dataset may flow through:
 
 ```text
 source → validate → filter(PAID) → normalize(amount)
        → groupBy(customerId) → SUM / COUNT → output
 ```
 
-Ở từng bước, cần trả lời:
+At each step, you must answer:
 
-- Dữ liệu hiện là **List trong RAM**, một `Set`, một `Map` hay kết quả đọc theo lô?
-- Có cần **vị trí chỉ số** để gắn `sourceOrdinal`/đối soát, hay chỉ cần từng phần tử?
-- Dữ liệu có thể bị **xóa/sửa trong lúc duyệt** không?
-- Mỗi phần tử có thể được đọc **nhiều lượt** hay chỉ một lượt?
-- Có cần tạm dừng, hủy, đóng file/network cursor hoặc lưu checkpoint khi lỗi?
-- Thứ tự duyệt có ảnh hưởng kết quả, ví dụ `first/last`, top K hay `SUM/COUNT` theo khóa?
+- Is the data currently an **in-RAM List**, a `Set`, a `Map`, or a chunked read result?
+- Do you need **index positions** to attach `sourceOrdinal`/reconciliation metadata, or just each element?
+- Might elements be **removed or modified during traversal**?
+- Can each element be read **multiple passes** or only a single pass?
+- Do you need to pause, cancel, close a file/network cursor, or save a checkpoint on failure?
+- Does traversal order affect results, such as `first/last`, top K, or keyed `SUM/COUNT`?
 
-Hai đoạn Java cùng trả tổng đúng trên một `ArrayList` nhỏ vẫn có thể khác biệt lớn khi đổi sang `LinkedList`, `HashSet` hoặc một nguồn lazy không thể duyệt lại.
+Two Java snippets that both return the right sum on a small `ArrayList` can behave very differently when switched to a `LinkedList`, a `HashSet`, or a lazy non-replayable source.
 
-### Bốn cách diễn đạt thường gặp
+### Four Common Expressions
 
 ```java
 List<String> ids = List.of("p-01", "p-02", "p-03");
 
-// 1. Chỉ số (List có get(index)).
+// 1. Index-based (List with get(index)).
 for (int i = 0; i < ids.size(); i++) {
     System.out.println(i + ": " + ids.get(i));
 }
 
-// 2. Enhanced for, không cần chỉ số.
+// 2. Enhanced for, no index needed.
 for (String id : ids) {
     System.out.println(id);
 }
 
-// 3. Iterator điều khiển thủ công bước tiến.
+// 3. Iterator manually controlling advancement.
 Iterator<String> it = ids.iterator();
 while (it.hasNext()) {
     System.out.println(it.next());
 }
 
-// 4. Iterable là đối tượng CUNG CẤP Iterator cho for-each.
+// 4. Iterable is an object PROVIDING an Iterator for for-each.
 Iterable<String> iterable = ids;
 for (String id : iterable) {
     System.out.println(id);
 }
 ```
 
-Đây là các đoạn minh họa cần `import java.util.List;` và `import java.util.Iterator;`. Ở ví dụ cuối, `Iterable` **không** phải cú pháp thứ tư để di chuyển con trỏ: nó là **giao diện của nguồn có thể cung cấp iterator**.
+These illustrative snippets require `import java.util.List;` and `import java.util.Iterator;`. In the last example, `Iterable` is **not** a fourth syntax for moving a cursor: it is the **interface of a source capable of providing an iterator**.
 
-## 3. Bản đồ quan hệ giữa các API
+## 3. API Relationship Map
 
 ```mermaid
 flowchart TD
-    I["Iterable<E>"] -->|iterator()| T["Iterator<E>"]
+    I["Iterable&lt;E&gt;"] -->|iterator()| T["Iterator&lt;E&gt;"]
     T --> H["hasNext()"]
     T --> N["next()"]
-    T --> R["remove() (tùy hỗ trợ)"]
+    T --> R["remove() (if supported)"]
     T --> F["forEachRemaining()"]
-    I --> C["Collection<E>"]
-    C --> L["List<E>"]
-    C --> S["Set<E>"]
-    C --> Q["Queue<E>"]
-    M["Map<K,V> không extends Iterable"] --> K["keySet()"]
+    I --> C["Collection&lt;E&gt;"]
+    C --> L["List&lt;E&gt;"]
+    C --> S["Set&lt;E&gt;"]
+    C --> Q["Queue&lt;E&gt;"]
+    M["Map&lt;K,V&gt; does not extend Iterable"] --> K["keySet()"]
     M --> V["values()"]
     M --> E["entrySet()"]
     K --> I
     V --> I
     E --> I
-    L --> LI["listIterator() → ListIterator<E>"]
+    L --> LI["listIterator() → ListIterator&lt;E&gt;"]
 ```
 
-Mô hình trên thể hiện quan hệ quan trọng:
+The model above highlights key relationships:
 
-- `Iterable<T>` là interface có phương thức chính `Iterator<T> iterator()`. Nó cũng có các phương thức mặc định như `forEach` và `spliterator`.
-- `Iterator<T>` giữ **trạng thái của một lượt duyệt**. Nó biết phần tử kế tiếp, cho phép `hasNext` và `next`; `remove` chỉ hoạt động nếu implementation hỗ trợ.
-- `Collection<T>` kế thừa `Iterable<T>`; `List`, `Set`, `Queue` là các interface con của Collection.
-- `Map<K,V>` **không phải `Collection` hay `Iterable`**. Muốn duyệt phải chọn `keySet()`, `values()` hoặc `entrySet()`.
-- `ListIterator<T>` mở rộng Iterator với khả năng duyệt ngược, quản lý vị trí con trỏ và một số thao tác chỉnh sửa List có điều kiện.
+- `Iterable<T>` is an interface whose primary method is `Iterator<T> iterator()`. It also provides default methods such as `forEach` and `spliterator`.
+- `Iterator<T>` holds the **state of a single traversal pass**. It knows the next element and supports `hasNext` and `next`; `remove` works only if the implementation supports it.
+- `Collection<T>` extends `Iterable<T>`; `List`, `Set`, and `Queue` are sub-interfaces of Collection.
+- `Map<K,V>` is **neither a `Collection` nor an `Iterable`**. To traverse it, you must pick `keySet()`, `values()`, or `entrySet()`.
+- `ListIterator<T>` extends Iterator with backward traversal, cursor position management, and conditional List modification operations.
 
-Vì vậy:
+Therefore:
 
 ```java
-// Hợp lệ nếu iterable cung cấp Iterator:
+// Valid when iterable provides an Iterator:
 for (String id : List.of("p-01", "p-02")) { /* ... */ }
 
-// Không hợp lệ: Iterator không tự là Iterable:
+// Invalid: an Iterator is not itself Iterable:
 // for (String id : List.of("p-01").iterator()) { /* ... */ }
 
-// Không hợp lệ: Map không trực tiếp là Iterable:
+// Invalid: Map is not directly Iterable:
 // for (var entry : Map.of("c-01", 1)) { /* ... */ }
 ```
 
-**Ngoại lệ về cú pháp for-each:** enhanced `for` còn dùng trực tiếp được với **mảng** (`String[]`, `int[]`) dù mảng không implement `Iterable`. Đối với mảng, Java có cơ chế duyệt riêng; không giả định compiler luôn gọi `iterator()`.
+**Syntax exception for for-each:** enhanced `for` also works directly on **arrays** (`String[]`, `int[]`) even though arrays do not implement `Iterable`. For arrays, Java uses a dedicated traversal mechanism; do not assume the compiler always calls `iterator()`.
 
-## 4. Vòng lặp chỉ số: khi cần vị trí và truy cập ngẫu nhiên
+## 4. Index-Based Loops: When Positions and Random Access Are Needed
 
 ```java
 List<String> ids = List.of("p-01", "p-02", "p-03");
@@ -121,39 +121,39 @@ for (int i = 0; i < ids.size(); i++) {
 }
 ```
 
-### Phù hợp khi nào?
+### When Is It Appropriate?
 
-- Đầu vào là `List` có truy cập theo chỉ số hiệu quả, như `ArrayList`.
-- Cần so sánh phần tử `i` và `i+1`, duyệt theo bước nhảy, giữ hoặc in chỉ số nguồn.
-- Cần xử lý một dải `[fromInclusive,toExclusive)` đã định nghĩa rõ để chia chunk batch.
-- Muốn duyệt ngược theo chỉ số trên `ArrayList`.
+- The input is a `List` with efficient indexed access, such as `ArrayList`.
+- You need to compare element `i` and `i+1`, step by a stride, or retain/print source indices.
+- You need to process a well-defined `[fromInclusive,toExclusive)` range to slice batch chunks.
+- You want backward indexed traversal on an `ArrayList`.
 
-### Vấn đề hiệu năng của LinkedList
+### Performance Issue with LinkedList
 
-Với `ArrayList`, `get(i)` thường có chi phí `O(1)`, nên duyệt N phần tử theo chỉ số là `O(N)`.
+On `ArrayList`, `get(i)` is typically `O(1)`, so traversing N elements by index is `O(N)`.
 
-Với `LinkedList`, `get(i)` phải tìm vị trí từ đầu hoặc cuối danh sách, có thể tốn `O(N)` mỗi lần. Khi lặp toàn bộ chỉ số 0…N−1, tổng chi phí có thể thành **`O(N²)`**.
+On `LinkedList`, `get(i)` must walk from the head or tail of the list, potentially taking `O(N)` per call. Looping across indices 0…N−1 can turn total cost into **`O(N²)`**.
 
 ```java
 List<String> linked = new LinkedList<>();
-// ... nạp nhiều phần tử ...
+// ... populate many elements ...
 
-// Không nên chọn dạng này cho LinkedList lớn:
+// Avoid this pattern on large LinkedLists:
 for (int i = 0; i < linked.size(); i++) {
     use(linked.get(i));
 }
 
-// Duyệt tuần tự bằng Iterator/enhanced for phù hợp hơn:
+// Sequential traversal via Iterator/enhanced for fits better:
 for (String item : linked) {
     use(item);
 }
 ```
 
-Đây là pseudocode: `use` phải là hàm được khai báo trong ứng dụng, cần import `List` và `LinkedList`.
+This is pseudocode: `use` must be a declared method in the application, and `List` and `LinkedList` must be imported.
 
-**Không kết luận “for chỉ số luôn nhanh hơn for-each”.** Độ phức tạp của cấu trúc dữ liệu và chi phí xử lý bên trong thường quan trọng hơn cú pháp.
+**Do not conclude “indexed for is always faster than for-each.”** Data structure complexity and inner processing cost usually matter far more than loop syntax.
 
-### Lỗi chỉ số khi xóa phần tử
+### Index Shift Bug When Removing Elements
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -166,9 +166,9 @@ for (int i = 0; i < ids.size(); i++) {
 }
 ```
 
-Sau khi xóa ở vị trí i, phần tử phía sau **dịch về i**, nhưng vòng lặp lại tăng i, nên có thể bỏ qua phần tử kế tiếp. Dùng `Iterator.remove()`, `removeIf()` hoặc giải pháp chỉ số được kiểm soát nếu thực sự cần mutate.
+After removing at index i, subsequent elements **shift back to i**, yet the loop still increments i, which can skip the next element. Use `Iterator.remove()`, `removeIf()`, or carefully controlled index adjustments if in-place mutation is truly required.
 
-## 5. Enhanced for: cú pháp đơn giản cho Iterable và mảng
+## 5. Enhanced for: Simple Syntax for Iterable and Arrays
 
 ```java
 List<String> ids = List.of("p-01", "p-02");
@@ -177,33 +177,33 @@ for (String id : ids) {
 }
 ```
 
-Khi biểu thức sau dấu `:` có kiểu `Iterable`, trình biên dịch về mặt ngữ nghĩa sử dụng một `Iterator` để lấy các phần tử. Điều đó mang lại:
+When the expression after `:` has type `Iterable`, the compiler semantically uses an `Iterator` to fetch elements. This gives:
 
-- Không phải quản lý biến `i`, `hasNext` hay `next`.
-- Hoạt động cho `List`, `Set`, collection view của `Map` và custom `Iterable`.
-- Rất hợp với thao tác chỉ **đọc/validate/tổng hợp** theo từng phần tử.
-- Không cho truy cập trực tiếp iterator đang được dùng để gọi `remove` an toàn.
+- No need to manage `i`, `hasNext`, or `next`.
+- Works for `List`, `Set`, `Map` collection views, and custom `Iterable`s.
+- Ideal for **read/validate/aggregate** operations element by element.
+- Does not expose the active iterator to call `remove` safely.
 
-### Biến lặp không phải vị trí sửa phần tử trong Collection
+### The Loop Variable Is Not an Element Slot in the Collection
 
 ```java
 List<String> ids = new ArrayList<>(
     List.of("p-01", "p-02"));
 for (String id : ids) {
-    id = id.toUpperCase(); // Chỉ gán lại biến id.
+    id = id.toUpperCase(); // Only reassigns the local variable id.
 }
-// Danh sách ids vẫn chứa "p-01", "p-02".
+// The ids list still contains "p-01", "p-02".
 ```
 
-Với object mutable, gọi `id.setSomething(...)` có thể sửa trạng thái object, nhưng việc đó **khác** gán lại biến tham chiếu. Trong pipeline dữ liệu nên ưu tiên tạo record/DTO bất biến mới thay vì sửa object shared đang được các worker khác đọc.
+With mutable objects, calling `id.setSomething(...)` can mutate the object's state, which is **different** from reassigning the reference variable. In data pipelines, prefer creating new immutable records/DTOs rather than mutating shared objects being read by other workers.
 
-### Không xóa trực tiếp khỏi danh sách bằng for-each
+### Do Not Remove Directly from a List Inside for-each
 
 ```java
 List<String> ids = new ArrayList<>(
     List.of("p-01", "drop", "p-02"));
 
-// KHÔNG NÊN: sửa cấu trúc List từ ngoài Iterator của for-each.
+// AVOID: structurally modifying the List outside the for-each Iterator.
 for (String id : ids) {
     if ("drop".equals(id)) {
         ids.remove(id);
@@ -211,13 +211,13 @@ for (String id : ids) {
 }
 ```
 
-Với `ArrayList`, điều này **có thể ném `ConcurrentModificationException`**, nhưng không phải mọi trường hợp đều ném một cách chắc chắn hoặc ngay lập tức. Đừng dựa vào việc ví dụ nhỏ “chạy qua không lỗi” để coi cách sửa này hợp lệ.
+With `ArrayList`, this **may throw `ConcurrentModificationException`**, though it is not guaranteed to throw deterministically or immediately in every case. Do not rely on a small example “running without error” to deem such mutation valid.
 
-**Nguyên tắc:** enhanced for khi chỉ duyệt; muốn xóa có kiểm soát thì dùng explicit `Iterator` hoặc `removeIf` trên collection hỗ trợ.
+**Rule:** use enhanced for when only traversing; if controlled deletion is needed, use an explicit `Iterator` or `removeIf` on a supporting collection.
 
-## 6. Iterator: đối tượng quản lý một lượt duyệt
+## 6. Iterator: An Object Managing a Single Traversal Pass
 
-Hợp đồng cốt lõi:
+Core contract:
 
 ```java
 Iterator<String> it = List.of("a", "b").iterator();
@@ -227,30 +227,30 @@ while (it.hasNext()) {
 }
 ```
 
-| Phương thức | Vai trò | Chú ý |
+| Method | Role | Notes |
 |---|---|---|
-| `hasNext()` | Báo có phần tử kế tiếp hay không | Không tiêu thụ phần tử trong iterator thông thường; nhiều lần gọi liên tiếp không nên bỏ qua phần tử |
-| `next()` | Trả phần tử tiếp theo và di chuyển con trỏ | Ném `NoSuchElementException` khi không còn |
-| `remove()` | Xóa khỏi collection gốc phần tử cuối cùng do `next()` trả, nếu được hỗ trợ | Không phải mọi iterator cho phép; chỉ gọi theo state machine của nó |
-| `forEachRemaining(action)` | Tiếp tục duyệt các phần tử còn lại với `Consumer` | Dùng chính iterator và tiêu thụ những phần tử còn lại; callback có thể ném lỗi |
+| `hasNext()` | Reports whether a next element exists | Does not consume an element in normal iterators; repeated consecutive calls must not skip elements |
+| `next()` | Returns the next element and advances the cursor | Throws `NoSuchElementException` when none remain |
+| `remove()` | Removes from the underlying collection the last element returned by `next()`, if supported | Not every iterator allows this; call only per its state machine |
+| `forEachRemaining(action)` | Continues traversing remaining elements with a `Consumer` | Uses the same iterator and consumes remaining elements; callback may throw |
 
-### Chuyển trạng thái của Iterator
+### Iterator State Transitions
 
 ```text
-Iterator mới tạo: đứng trước phần tử đầu
+Newly created Iterator: positioned before the first element
     hasNext() ──► true / false
-    next()    ──► lấy phần tử và tiến một bước
-    remove()  ──► xóa phần tử vừa lấy (nếu hỗ trợ)
-    next()    ──► tiếp tục tới phần tử sau
+    next()    ──► retrieves element and advances one step
+    remove()  ──► removes the just-retrieved element (if supported)
+    next()    ──► advances to the following element
     ...
     hasNext() ──► false
     next()    ──► NoSuchElementException
 ```
 
-**Không gọi `next()` hai lần cho cùng một điều kiện**:
+**Do not call `next()` twice for the same condition**:
 
 ```java
-// SAI Ý ĐỊNH: tiêu thụ tới hai phần tử trong mỗi vòng.
+// WRONG INTENT: consumes up to two elements per iteration.
 while (it.hasNext()) {
     if (matches(it.next())) {
         process(it.next());
@@ -258,7 +258,7 @@ while (it.hasNext()) {
 }
 ```
 
-Đây là pseudocode với `matches` và `process` giả định đã khai báo. Mỗi lần `next()` là **một bước tiến**; phần tử kiểm tra có thể khác phần tử xử lý. Đúng hơn:
+This is pseudocode assuming `matches` and `process` are declared. Every `next()` call is **one step forward**; the checked element differs from the processed element. Better:
 
 ```java
 while (it.hasNext()) {
@@ -269,13 +269,13 @@ while (it.hasNext()) {
 }
 ```
 
-### Kết thúc iterator không tự bắt đầu lại
+### An Exhausted Iterator Does Not Reset Automatically
 
-`Iterator` đại diện cho **một lượt duyệt**; sau khi hết, muốn duyệt lại một List thông thường phải gọi `list.iterator()` để lấy iterator mới. Tự giữ iterator cũ rồi gọi `next()` lần nữa không reset vị trí.
+An `Iterator` represents **one traversal pass**; once exhausted, to traverse an ordinary List again you must call `list.iterator()` to obtain a fresh iterator. Holding onto the old iterator and calling `next()` again does not rewind its position.
 
-## 7. Iterator.remove: xóa có kiểm soát khỏi Collection mutable
+## 7. Iterator.remove: Controlled Removal from a Mutable Collection
 
-Ví dụ loại các giao dịch không thuộc tập tính doanh thu:
+Example excluding transactions that do not count toward revenue:
 
 ```java
 List<Payment> paidOnly = new ArrayList<>(source);
@@ -289,18 +289,18 @@ while (it.hasNext()) {
 }
 ```
 
-Đây là pseudocode vì `Payment`, `Status` và `source` cần được định nghĩa (bản hoàn chỉnh ở mục 12).
+This is pseudocode because `Payment`, `Status`, and `source` need definitions (complete version in section 12).
 
-**Điều kiện quan trọng:**
+**Key conditions:**
 
-- `Iterator.remove()` mặc định có thể ném `UnsupportedOperationException`; implementation phải hỗ trợ thay đổi cấu trúc.
-- `List.of(...)` tạo List không sửa được; gọi `remove` qua iterator của nó không được cho phép.
-- Trong ví dụ dùng `new ArrayList<>(source)` vì muốn thay đổi **bản sao**, giữ nguồn gốc để đối soát.
-- Không gọi `remove()` trước `next()`; không gọi hai lần `remove()` liên tiếp nếu không có `next()` ở giữa: sẽ gặp `IllegalStateException` nếu `remove` được hỗ trợ.
-- Xóa bằng `it.remove()` thay đổi collection đang duyệt theo cách iterator cho phép; xóa cùng lúc từ một đường khác thì không có bảo đảm đó.
-- Iterator không bảo đảm an toàn đa luồng chỉ vì nó có `remove()`.
+- `Iterator.remove()` throws `UnsupportedOperationException` by default; the implementation must support structural modification.
+- `List.of(...)` creates an unmodifiable List; calling `remove` via its iterator is disallowed.
+- The example uses `new ArrayList<>(source)` because it intends to mutate a **copy**, preserving the original source for reconciliation.
+- Do not call `remove()` before `next()`, and do not call `remove()` twice consecutively without an intervening `next()`: this yields `IllegalStateException` when `remove` is supported.
+- Deleting via `it.remove()` modifies the traversed collection in the manner allowed by the iterator; concurrent deletion through another path has no such guarantee.
+- An Iterator does not guarantee thread safety merely because it has `remove()`.
 
-### Khi chỉ muốn lọc đơn giản
+### When Simple Filtering Is All You Need
 
 ```java
 List<String> working = new ArrayList<>(
@@ -309,22 +309,22 @@ working.removeIf("drop"::equals);
 // working = ["ok-1", "ok-2"]
 ```
 
-`removeIf` có ngữ nghĩa xóa in-place và phải được collection hỗ trợ. Nếu muốn **giữ nguồn bất biến** và tạo một tập mới, dùng `stream().filter(...).toList()` hoặc tạo List riêng qua vòng lặp; không sửa input chỉ để tiết kiệm vài dòng code.
+`removeIf` has in-place removal semantics and must be supported by the collection. If you want to **keep the source immutable** and produce a new collection, use `stream().filter(...).toList()` or build a separate List in a loop; do not mutate inputs just to save a few lines of code.
 
-## 8. Iterable: nguồn cung cấp Iterator, không phải Iterator
+## 8. Iterable: Provider of Iterators, Not an Iterator Itself
 
-`Iterable<T>` khai báo:
+`Iterable<T>` declares:
 
 ```java
 public interface Iterable<T> {
     Iterator<T> iterator();
-    // forEach(...) và spliterator(...) có implementation mặc định.
+    // forEach(...) and spliterator(...) have default implementations.
 }
 ```
 
-Đoạn trên là hình thức rút gọn để giải thích interface tiêu chuẩn; không tạo lại interface `java.lang.Iterable` trong ứng dụng.
+The snippet above is an abbreviated representation to explain the standard interface; do not recreate `java.lang.Iterable` in application code.
 
-Một class custom có thể implement `Iterable` mà không cần implement toàn bộ `Collection`:
+A custom class can implement `Iterable` without implementing all of `Collection`:
 
 ```java
 final class ThreeIds implements Iterable<String> {
@@ -339,27 +339,27 @@ for (String id : new ThreeIds()) {
 }
 ```
 
-Ở đây `iterator()` tạo một iterator mới mỗi lần, nên hai lượt for-each đều đọc ba ID. Nhưng **giao diện `Iterable` không tự hứa rằng mọi nguồn đều có thể phát lại**: nếu implementation bọc socket, cursor một lần hoặc hàng đợi tiêu thụ, việc gọi `iterator()` hai lần có thể không hợp lệ hoặc không trả cùng dữ liệu.
+Here `iterator()` creates a new iterator each time, so two for-each passes both read three IDs. However, **the `Iterable` interface does not automatically promise that every source is replayable**: if an implementation wraps a socket, a one-shot cursor, or a consuming queue, calling `iterator()` twice may be invalid or return different data.
 
-### Thiết kế một Iterable dùng được nhiều lần
+### Designing a Reusable Iterable
 
-Nếu muốn contract “duyệt lại được”, cần:
+If you want a “re-iterable” contract, you need:
 
-1. Nguồn nền ổn định (ví dụ snapshot/List bất biến).
-2. Mỗi `iterator()` tạo trạng thái duyệt riêng, không chia sẻ biến con trỏ tiến độ.
-3. Quy tắc lọc/biến đổi có thể tái hiện hoặc được chốt version.
-4. Không phụ thuộc vào trạng thái network/cursor đã bị tiêu thụ.
+1. A stable backing source (such as an immutable snapshot/List).
+2. Each `iterator()` call creates its own traversal state without sharing progress cursor fields.
+3. Filtering/transformation rules that are reproducible or version-pinned.
+4. No dependency on consumed network/cursor state.
 
-Ngược lại, nếu chỉ một lượt, phải **nêu rõ** “single-use” trong API và xác định ai sở hữu tài nguyên/đóng cursor.
+Conversely, if it supports only one pass, **explicitly document** “single-use” in the API and clarify who owns the resource/cursor closing.
 
-## 9. Iterator lọc lười: hasNext phải giữ lại phần tử đã tìm
+## 9. Lazy Filtering Iterator: hasNext Must Retain the Found Element
 
-Muốn trả về chỉ các payment `PAID` mà không tạo sẵn một `List` mới, ta có thể xây một `Iterable<Payment>` lọc lười. Đây là cách hiểu sâu về quan hệ giữa Iterable và Iterator.
+To return only `PAID` payments without pre-building a new `List`, we can build a lazy-filtering `Iterable<Payment>`. This deepens understanding of the relationship between Iterable and Iterator.
 
-### Sai lầm phổ biến
+### Common Mistake
 
 ```java
-// PSEUDOCODE SAI: hasNext() tiêu thụ phần tử nhưng không lưu lại.
+// WRONG PSEUDOCODE: hasNext() consumes elements without saving them.
 boolean hasNext() {
     while (source.hasNext()) {
         if (isPaid(source.next())) {
@@ -370,53 +370,53 @@ boolean hasNext() {
 }
 
 Payment next() {
-    return source.next(); // Đây có thể là phần tử SAU payment PAID!
+    return source.next(); // This may be the element AFTER the PAID payment!
 }
 ```
 
-Nếu `hasNext()` đã gọi `source.next()` để tìm payment hợp lệ, phương thức `next()` của iterator lọc phải **trả lại chính phần tử đã tìm**, không lấy thêm một phần tử mới.
+If `hasNext()` has already called `source.next()` to find a qualifying payment, the filtering iterator's `next()` method must **return that exact found element**, not pull another new element.
 
-### Bất biến của bộ đệm một phần tử
+### One-Element Buffer Invariant
 
 ```text
 hasNext():
-  nếu đã có buffered → true
-  nếu chưa: tìm payment PAID, lưu buffered và đánh dấu ready
-  nếu hết → false
+  if already buffered → true
+  otherwise: search for PAID payment, save in buffered and mark ready
+  if exhausted → false
 
 next():
-  gọi hasNext() để chắc còn phần tử
-  lấy buffered làm kết quả
-  xóa trạng thái buffered/ready
-  trả payment đã tìm
+  call hasNext() to ensure an element remains
+  take buffered as result
+  clear buffered/ready state
+  return the found payment
 ```
 
-Do đó:
+Thus:
 
 ```text
-it.hasNext() → true  (tìm e-01, lưu)
-it.hasNext() → true  (không tìm thêm)
-it.next()    → e-01  (đúng phần tử đã lưu)
-it.hasNext() → ...   (tìm tiếp)
+it.hasNext() → true  (finds e-01, stores it)
+it.hasNext() → true  (does not search further)
+it.next()    → e-01  (returns exact stored element)
+it.hasNext() → ...   (continues searching)
 ```
 
-Mẫu code hoàn chỉnh có `PaidIterable` nằm ở mục 12. Bộ đệm thêm là **`O(1)` phần tử**, không phải một bản sao của toàn bộ tập đã lọc. Nhưng nguồn List trong RAM vẫn đã giữ tất cả phần tử; “lazy filtering” **không tự làm tổng RAM của nguồn bằng O(1)**.
+Complete code containing `PaidIterable` is in section 12. The extra buffer is **`O(1)` elements**, not a copy of the whole filtered set. Yet the in-RAM source List still holds all elements; “lazy filtering” **does not automatically make total source RAM O(1)**.
 
-## 10. Duyệt các cấu trúc Collection theo đặc tính thực tế
+## 10. Traversing Collection Structures by Practical Characteristics
 
-| Cấu trúc | Có chỉ số? | Thứ tự thường dùng | Cách duyệt phù hợp |
+| Structure | Indexed? | Typical Order | Suitable Traversal |
 |---|---|---|---|
-| `ArrayList<E>` | Có; `get(i)` hiệu quả | Encounter order theo vị trí List | Indexed for, enhanced for, Iterator |
-| `LinkedList<E>` | Có qua List nhưng `get(i)` tốn tìm vị trí | Thứ tự List | Enhanced for, Iterator hoặc ListIterator |
-| `HashSet<E>` | Không | **Không cam kết thứ tự ổn định** | Enhanced for, Iterator |
-| `LinkedHashSet<E>` | Không | Thứ tự chèn (đối với dùng thông thường) | Enhanced for, Iterator |
-| `TreeSet<E>` | Không | Theo comparator/natural order | Enhanced for, Iterator |
-| `ArrayDeque<E>` | Không có `get(i)` | Duyệt theo thứ tự deque định nghĩa | Iterator; dùng `poll` khi muốn **tiêu thụ hàng đợi** |
-| `HashMap<K,V>` | Không; Map không Iterable | **Không cam kết thứ tự** | `entrySet()`, `keySet()`, `values()` |
-| `LinkedHashMap<K,V>` | Không | Insertion order hoặc access order theo cấu hình | `entrySet()` |
-| `TreeMap<K,V>` | Không | Theo comparator/natural order của key | `entrySet()` |
+| `ArrayList<E>` | Yes; `get(i)` efficient | Encounter order by List position | Indexed for, enhanced for, Iterator |
+| `LinkedList<E>` | Yes via List, but `get(i)` walks for position | List order | Enhanced for, Iterator, or ListIterator |
+| `HashSet<E>` | No | **No stable order guaranteed** | Enhanced for, Iterator |
+| `LinkedHashSet<E>` | No | Insertion order (for normal usage) | Enhanced for, Iterator |
+| `TreeSet<E>` | No | Comparator/natural order | Enhanced for, Iterator |
+| `ArrayDeque<E>` | No `get(i)` | Iterates in deque-defined order | Iterator; use `poll` when **consuming the queue** |
+| `HashMap<K,V>` | No; Map is not Iterable | **No order guaranteed** | `entrySet()`, `keySet()`, `values()` |
+| `LinkedHashMap<K,V>` | No | Insertion order or access order per config | `entrySet()` |
+| `TreeMap<K,V>` | No | Key comparator/natural order | `entrySet()` |
 
-### Map cần chọn dữ liệu đang duyệt
+### Map Requires Choosing Which View to Traverse
 
 ```java
 Map<String, BigDecimal> totals = Map.of(
@@ -428,54 +428,54 @@ for (Map.Entry<String, BigDecimal> entry : totals.entrySet()) {
 }
 ```
 
-Muốn dùng cả key và value, `entrySet()` thường phù hợp hơn việc lặp `keySet()` rồi `get(key)` lần nữa; đặc biệt khi cấu trúc Map có chi phí lookup đáng kể. Không gắn ý nghĩa “giao dịch đầu tiên” cho phần tử đầu một `HashMap`.
+When you need both key and value, `entrySet()` is usually preferable to iterating `keySet()` and calling `get(key)` repeatedly—especially when Map lookups carry noticeable cost. Never attach “first transaction” meaning to the first element of a `HashMap`.
 
-### Order là một phần của hợp đồng kết quả
+### Order Is Part of the Result Contract
 
-`SUM` và `COUNT` với `BigDecimal` chính xác có thể không phụ thuộc thứ tự duyệt. Nhưng `first`, `last`, chọn latest revision, top K với tie-break, window event time và serialization snapshot **có thể phụ thuộc thứ tự**. Nếu cần file đầu ra ổn định, hãy sort theo comparator được quy định:
+`SUM` and `COUNT` with exact `BigDecimal` may not depend on traversal order. However, `first`, `last`, selecting the latest revision, top K with tie-breaking, event-time windows, and snapshot serialization **can depend on order**. If a stable output file is required, sort using a specified comparator:
 
 ```java
 new TreeMap<>(totals).forEach((key, amount) ->
     System.out.println(key + "=" + amount));
 ```
 
-`TreeMap` sắp theo key cho output, không tự chọn quy tắc “event đầu tiên” của nguồn.
+`TreeMap` sorts by key for output; it does not determine the source's “first event” rule.
 
-## 11. Độ phức tạp: chọn cách duyệt theo cả nguồn và thao tác
+## 11. Complexity: Choosing Traversal by Both Source and Operation
 
-Gọi N là số phần tử cần duyệt; bảng dưới giả định không có callback nặng, không có I/O hay mutation:
+Let N be the number of elements to traverse; the table below assumes no heavy callbacks, I/O, or mutation:
 
-| Phương án | Cấu trúc ví dụ | Chi phí tổng thường gặp | Bộ nhớ phụ |
+| Approach | Example Structure | Typical Total Cost | Extra Memory |
 |---|---|---|---|
 | `for (i) + get(i)` | `ArrayList` | `O(N)` | `O(1)` |
-| `for (i) + get(i)` | `LinkedList` | Có thể `O(N²)` | `O(1)` |
-| Enhanced for / Iterator | `ArrayList/LinkedList` | `O(N)` | `O(1)` cho iterator |
-| Enhanced for / Iterator | `HashSet` | Phụ thuộc cấu trúc và kích thước bảng băm; không gán cứng O(N) theo số entry khi capacity rất lớn | `O(1)` iterator |
-| `entrySet()` | `HashMap` | Duyệt theo bảng băm; không có thứ tự | `O(1)` iterator |
-| Iterator lọc lười | List nguồn + predicate O(1) | `O(N)` | `O(1)` bộ đệm |
-| `stream().filter(...).toList()` | List nguồn | `O(N)` cho filter | `O(K)` cho K phần tử kết quả |
-| `removeIf` trên `ArrayList` | Mutable ArrayList | Thường hiệu quả một lượt duyệt + nén | Phụ thuộc implementation |
+| `for (i) + get(i)` | `LinkedList` | Can be `O(N²)` | `O(1)` |
+| Enhanced for / Iterator | `ArrayList/LinkedList` | `O(N)` | `O(1)` for iterator |
+| Enhanced for / Iterator | `HashSet` | Depends on structure and hash table size; do not hard-claim O(N) on entries when capacity is huge | `O(1)` iterator |
+| `entrySet()` | `HashMap` | Traverses hash table; unordered | `O(1)` iterator |
+| Lazy filtering iterator | Source List + O(1) predicate | `O(N)` | `O(1)` buffer |
+| `stream().filter(...).toList()` | Source List | `O(N)` for filter | `O(K)` for K result elements |
+| `removeIf` on `ArrayList` | Mutable ArrayList | Typically efficient single-pass scan + compaction | Implementation-dependent |
 
-**Lưu ý:** bảng nói về duyệt trong RAM. Nếu mỗi `process(payment)` gọi HTTP mất 100 ms, chi phí I/O thường áp đảo khác biệt giữa `for` và `Iterator`. Với `groupBy`, bộ nhớ cho map trạng thái phụ thuộc số khóa, **không phải** bộ nhớ bản thân iterator.
+**Note:** the table describes in-RAM traversal. If each `process(payment)` makes a 100 ms HTTP call, I/O cost typically dwarfs any difference between `for` and `Iterator`. With `groupBy`, state map memory depends on the number of keys, **not** the iterator's own memory.
 
-### Thế nào là “một lượt qua dữ liệu”?
+### What Is a “Single Pass Over the Data”?
 
-Một lượt duyệt chỉ cho phép xử lý từng phần tử nếu toàn bộ thông tin cần thiết có thể cập nhật tăng dần, ví dụ `SUM/COUNT`. Muốn xác định top K, median, join hoặc dedup chính xác có thể cần giữ trạng thái phụ; bản thân đổi `for` sang `Iterator` **không xóa chi phí thuật toán**.
+A single pass lets you process elements one at a time only if all required information can be updated incrementally, such as `SUM/COUNT`. Determining top K, median, joins, or exact deduplication may still require auxiliary state; merely swapping `for` for `Iterator` **does not erase algorithmic cost**.
 
-## 12. Java 17 hoàn chỉnh: năm con đường duyệt, một kết quả SUM/COUNT
+## 12. Complete Java 17: Five Traversal Paths, One SUM/COUNT Result
 
-Ví dụ này dùng tám giao dịch đã chuẩn hóa; chỉ giao dịch `PAID` mới đóng góp vào báo cáo theo `customerId`.
+This example uses eight normalized transactions; only `PAID` transactions contribute to the per-`customerId` report.
 
-**Dữ liệu đầu vào và hợp đồng:**
+**Input Data and Contract:**
 
-- Tám `Payment` với `paymentId` riêng biệt, amount USD không âm và có đúng hai chữ số thập phân.
-- Hai payment `PENDING` được validate nhưng **không** tính vào doanh thu.
-- Sáu payment `PAID` có tổng `150.00 USD`, mỗi khách `c-01`, `c-02` và `c-03` có hai payment.
-- Nguồn `List.of(...)` bất biến; các bản ghi `record` cũng bất biến.
-- Các cách duyệt phải đưa ra **cùng `Map<String,Stats>`**, không được phụ thuộc thứ tự task/Map. Dùng Java Stream làm một phép đối chiếu và có thêm đáp án tính tay.
-- Ví dụ `Iterator.remove` chỉ sửa `new ArrayList<>(source)`, không sửa nguồn chuẩn.
+- Eight `Payment` records with distinct `paymentId`s, non-negative USD amounts, and exactly two decimal places.
+- Two `PENDING` payments are validated but **not** counted toward revenue.
+- Six `PAID` payments total `150.00 USD`, with customers `c-01`, `c-02`, and `c-03` each having two payments.
+- The `List.of(...)` source is immutable; the `record` entries are also immutable.
+- All traversal approaches must yield the **exact same `Map<String,Stats>`**, independent of task/Map order. Java Stream serves as one comparison oracle alongside hand-calculated expected values.
+- The `Iterator.remove` example mutates only `new ArrayList<>(source)`, leaving the canonical source untouched.
 
-Lưu thành `CollectionTraversalExample.java` và chạy bằng Java 17:
+Save as `CollectionTraversalExample.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -541,7 +541,7 @@ public class CollectionTraversalExample {
         }
     }
 
-    // 1. Indexed for trên List; phù hợp ArrayList.
+    // 1. Indexed for on List; suitable for ArrayList.
     static Summary indexedFor(List<Payment> rows) {
         Accumulator a = new Accumulator();
         for (int i = 0; i < rows.size(); i++) {
@@ -552,7 +552,7 @@ public class CollectionTraversalExample {
         return a.snapshot();
     }
 
-    // 2. Enhanced for dựa vào Iterable.
+    // 2. Enhanced for relying on Iterable.
     static Summary enhancedFor(Iterable<Payment> rows) {
         Accumulator a = new Accumulator();
         for (Payment p : rows) {
@@ -567,15 +567,15 @@ public class CollectionTraversalExample {
         Accumulator a = new Accumulator();
         Iterator<Payment> it = rows.iterator();
         while (it.hasNext()) {
-            Payment p = it.next(); // Đúng một lần mỗi vòng.
+            Payment p = it.next(); // Exactly once per loop.
             validate(p);
             a.acceptPaid(p);
         }
         return a.snapshot();
     }
 
-    // 4. Custom Iterable lọc PAID lười;
-    // mỗi iterator() tạo một trạng thái duyệt độc lập.
+    // 4. Custom Iterable lazily filtering PAID;
+    // each iterator() creates independent traversal state.
     static final class PaidIterable implements Iterable<Payment> {
         private final List<Payment> source;
 
@@ -618,12 +618,12 @@ public class CollectionTraversalExample {
                     ready = false;
                     return result;
                 }
-                // remove() không override: mặc định không hỗ trợ.
+                // remove() not overridden: unsupported by default.
             };
         }
     }
 
-    // 5. Stream API làm oracle độc lập về cách duyệt.
+    // 5. Stream API as an independent oracle for traversal.
     static Summary streamReference(List<Payment> rows) {
         Map<String, Stats> result = rows.stream()
             .peek(CollectionTraversalExample::validate)
@@ -664,7 +664,7 @@ public class CollectionTraversalExample {
         Summary secondPass = enhancedFor(paidView);
         Summary oracle = streamReference(source);
 
-        // Lọc in-place trên BẢN SAO bằng Iterator.remove().
+        // In-place filtering on a COPY using Iterator.remove().
         List<Payment> mutable = new ArrayList<>(source);
         Iterator<Payment> it = mutable.iterator();
         while (it.hasNext()) {
@@ -676,7 +676,7 @@ public class CollectionTraversalExample {
         }
         Summary afterRemoval = enhancedFor(mutable);
 
-        // Kiểm tra hasNext() gọi hai lần không nuốt phần tử.
+        // Verify calling hasNext() twice does not swallow an element.
         Iterator<Payment> check = paidView.iterator();
         if (!check.hasNext() || !check.hasNext()
                 || !"p-01".equals(check.next().paymentId())) {
@@ -725,7 +725,7 @@ public class CollectionTraversalExample {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Input=8 Paid=6 Filtered=2
@@ -738,19 +738,19 @@ Paid total=150.00
 Reconciled=true
 ```
 
-Trong ví dụ này, “năm con đường” gồm `indexedFor`, `enhancedFor`, `iteratorWhile`, `PaidIterable` và `streamReference`; còn lượt thứ hai qua `PaidIterable` và bản lọc bằng `Iterator.remove` là các phép kiểm tra bổ sung.
-## 13. Giải thích ví dụ: một kết quả nhưng các cơ chế duyệt khác nhau
+In this example, the “five paths” are `indexedFor`, `enhancedFor`, `iteratorWhile`, `PaidIterable`, and `streamReference`; the second pass over `PaidIterable` and filtering via `Iterator.remove` are additional checks.
+## 13. Explaining the Example: One Result, Different Traversal Mechanisms
 
-| Cách duyệt | Cơ chế | Có sửa nguồn không? |
+| Traversal | Mechanism | Mutates Source? |
 |---|---|---|
-| `indexedFor` | `rows.get(i)` với chỉ số | Không |
-| `enhancedFor` | Iterator được tạo từ Iterable | Không |
-| `iteratorWhile` | Gọi `hasNext()` và `next()` trực tiếp | Không |
-| `PaidIterable` | Iterator lọc lười có buffer riêng | Không |
-| `streamReference` | Stream `filter` rồi `Collectors.toMap` | Không |
-| `Iterator.remove` | Xóa từ `ArrayList` bản sao | **Có**, nhưng chỉ trong bản sao |
+| `indexedFor` | `rows.get(i)` by index | No |
+| `enhancedFor` | Iterator obtained from Iterable | No |
+| `iteratorWhile` | Direct `hasNext()` and `next()` calls | No |
+| `PaidIterable` | Lazy-filtering Iterator with its own buffer | No |
+| `streamReference` | Stream `filter` then `Collectors.toMap` | No |
+| `Iterator.remove` | Removes from a copy `ArrayList` | **Yes**, but only in the copy |
 
-Trong ví dụ:
+In the example:
 
 \[
 \mathrm{recordsRead}=8=\mathrm{recordsPaid}(6)+\mathrm{recordsPending}(2).
@@ -761,33 +761,33 @@ Trong ví dụ:
 \sum_k\mathrm{groupSum}[k]=115+25+10=150.00.
 \]
 
-Một lỗi bỏ sót payment c-01 và cộng trùng payment c-02 có thể không đổi tổng tiền chung nếu hai amount bằng nhau. Vì thế phải so **tập khóa và `SUM/COUNT` từng khách**, không chỉ toàn bộ `SUM`.
+A bug dropping a c-01 payment and double-counting a c-02 payment might leave the grand total unchanged if both amounts match. Therefore you must compare **key sets and per-customer `SUM/COUNT`**, not just the overall `SUM`.
 
-### Đọc lại được nhờ tạo iterator mới
+### Re-Iterable by Creating a New Iterator
 
-`PaidIterable.iterator()` tạo `Iterator<Payment> base` mới ngay trong mỗi lần gọi. Hai lượt `enhancedFor(paidView)` do đó không chia sẻ vị trí con trỏ. Nếu lưu duy nhất một iterator trong field rồi trả lại nó cho mọi lời gọi `iterator()`, lượt thứ hai có thể không trả dữ liệu nào.
+`PaidIterable.iterator()` creates a fresh `Iterator<Payment> base` on every call. Two `enhancedFor(paidView)` passes therefore do not share cursor position. Storing a single iterator in a field and returning it for every `iterator()` call would cause the second pass to yield no data.
 
-### Vì sao `hasNext()` phải giữ bộ đệm?
+### Why Must `hasNext()` Maintain a Buffer?
 
-Khi `hasNext()` gặp phần tử PAID, nó đặt vào `buffered` và đánh dấu `ready`. Lần `hasNext()` tiếp theo trả true **mà không gọi thêm `base.next()`**; `next()` lấy ra chính phần tử buffer. Sau `next()`, biến `ready` chuyển false và vòng duyệt mới tìm phần tử tiếp theo. Đó là điều kiện để không nuốt phần tử chỉ vì client kiểm tra `hasNext()` nhiều lần.
+When `hasNext()` finds a PAID element, it places it into `buffered` and sets `ready`. The next `hasNext()` call returns true **without calling `base.next()` again**; `next()` retrieves that exact buffered element. After `next()`, `ready` becomes false and the next cycle searches for the next element. This ensures elements are never swallowed simply because a client checks `hasNext()` multiple times.
 
-### Điều các phép kiểm tra không chứng minh
+### What the Checks Do Not Prove
 
-- Đây là nguồn `List.of` bất biến, không phải cursor mạng. Một iterator đọc file hay HTTP có thể phát sinh I/O ngay trong `hasNext()`.
-- `List.copyOf(source)` tạo bản sao danh sách không sửa được, nhưng **không deep-copy** object mutable bên trong; dữ liệu mẫu dùng record chứa giá trị bất biến.
-- Các cách duyệt đều validate mọi payment; nếu chuyển `validate` sau `filter`, có thể âm thầm không kiểm tra PENDING sai schema. Đây là thay đổi hợp đồng xử lý.
-- `PaidIterable` không hỗ trợ `remove()`; iterator mặc định ném `UnsupportedOperationException`.
-- `Map.copyOf` không đảm bảo thứ tự iterator; vì vậy xuất báo cáo dùng `TreeMap` để có key order ổn định.
+- This is an immutable `List.of` source, not a network cursor. An iterator reading files or HTTP may perform I/O right inside `hasNext()`.
+- `List.copyOf(source)` makes an unmodifiable list copy, yet **does not deep-copy** mutable objects inside; sample data uses records holding immutable values.
+- All traversal paths validate every payment; moving `validate` after `filter` could silently skip invalid schemas on PENDING rows. That would change the processing contract.
+- `PaidIterable` does not support `remove()`; its default iterator throws `UnsupportedOperationException`.
+- `Map.copyOf` does not guarantee iteration order; therefore reporting uses `TreeMap` for stable key ordering.
 
-## 14. ListIterator: đi ngược và chỉnh danh sách có điều kiện
+## 14. ListIterator: Moving Backward and Conditionally Editing Lists
 
-`ListIterator<E>` mở rộng `Iterator<E>` dành riêng cho `List`, có:
+`ListIterator<E>` extends `Iterator<E>` specifically for `List`, providing:
 
-- `hasPrevious()` và `previous()` để duyệt ngược.
-- `nextIndex()` và `previousIndex()` để biết vị trí con trỏ.
-- `set(E)` để thay phần tử vừa truy cập, nếu implementation hỗ trợ.
-- `add(E)` để chèn tại vị trí con trỏ khi cho phép.
-- `remove()` để xóa phần tử vừa truy cập theo state machine của iterator.
+- `hasPrevious()` and `previous()` for backward traversal.
+- `nextIndex()` and `previousIndex()` to inspect cursor position.
+- `set(E)` to replace the last accessed element, if supported by the implementation.
+- `add(E)` to insert at the cursor position when permitted.
+- `remove()` to remove the last accessed element per the iterator state machine.
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -806,15 +806,15 @@ while (cursor.hasPrevious()) {
 // p-03, p-02-reviewed, p-01
 ```
 
-Cần import `List`, `ArrayList` và `ListIterator`. Với `List.of` bất biến, `set`/`add`/`remove` không được hỗ trợ.
+Requires importing `List`, `ArrayList`, and `ListIterator`. On an immutable `List.of`, `set`/`add`/`remove` are unsupported.
 
-`set` chỉ hợp lệ sau một lần `next` hoặc `previous` phù hợp, chưa bị vô hiệu hóa bởi `add` hay `remove`. Không thể gọi `remove` hai lần cho cùng phần tử. Khi chỉ muốn map tất cả phần tử sang bản mới, dùng `stream().map(...).toList()` hoặc tạo List mới thay vì sửa collection trong khi duyệt.
+`set` is valid only after a matching `next` or `previous` call that has not been invalidated by `add` or `remove`. `remove` cannot be called twice for the same element. When simply mapping all elements into a new collection, use `stream().map(...).toList()` or build a new List rather than mutating the collection mid-traversal.
 
-**Không dùng ListIterator chỉ vì kỳ vọng nó luôn nhanh hơn enhanced for**; lợi ích của nó nằm ở quyền di chuyển hai chiều và chỉnh một List mutable có kiểm soát.
+**Do not use ListIterator expecting it to always be faster than enhanced for**; its value lies in bidirectional movement and controlled editing of a mutable List.
 
-## 15. Duyệt Map: keySet, values, entrySet và tính đúng của khóa
+## 15. Traversing Map: keySet, values, entrySet, and Key Correctness
 
-`Map<K,V>` không implement `Iterable`. Ba collection view có thể dùng trong enhanced for:
+`Map<K,V>` does not implement `Iterable`. Three collection views can be used in enhanced for:
 
 ```java
 Map<String, Integer> counts = new HashMap<>();
@@ -832,13 +832,13 @@ for (Map.Entry<String, Integer> entry : counts.entrySet()) {
 }
 ```
 
-Với `HashMap` mutable, `keySet()`, `values()` và `entrySet()` là view liên kết với Map nền. Xóa entry bằng iterator của view có thể xóa entry tương ứng khỏi Map khi được hỗ trợ. `Map.Entry.setValue` cũng có thể cập nhật value tùy implementation, **không** được mặc định làm với `Map.of` bất biến.
+With a mutable `HashMap`, `keySet()`, `values()`, and `entrySet()` are views backed by the underlying Map. Removing an entry via a view's iterator removes the corresponding entry from the Map when supported. `Map.Entry.setValue` can also update the value depending on the implementation—do **not** assume this works on an immutable `Map.of`.
 
-Khi cần cả key và value, ưu tiên `entrySet()`. Đừng tách key và value sang hai danh sách rồi sort độc lập và ghép theo vị trí: thứ tự hai danh sách có thể không còn tương ứng.
+When both key and value are needed, prefer `entrySet()`. Do not extract keys and values into two separate lists, sort them independently, and pair them by index: the two lists' orders may no longer correspond.
 
-### Không đoán thứ tự của HashMap
+### Do Not Guess HashMap Order
 
-`HashMap` không cam kết iteration order. Nếu báo cáo phải có key order xác định, viết:
+`HashMap` makes no guarantee of iteration order. If a report requires deterministic key order, write:
 
 ```java
 for (Map.Entry<String, Integer> entry
@@ -847,11 +847,11 @@ for (Map.Entry<String, Integer> entry
 }
 ```
 
-`LinkedHashMap` có thể giữ insertion order hoặc access order theo cách cấu hình; `TreeMap` sắp theo comparator/natural order. Ngay cả khi đã sort key, đó chưa phải quy tắc “event đầu tiên” hay “revision cuối” theo nghiệp vụ.
+`LinkedHashMap` can preserve insertion order or access order as configured; `TreeMap` sorts by comparator/natural order. Even when keys are sorted, that is not the same as a business “first event” or “latest revision” rule.
 
-## 16. Structural modification và ConcurrentModificationException
+## 16. Structural Modification and ConcurrentModificationException
 
-**Structural modification** thường là thêm/xóa entry hoặc thay đổi cấu trúc collection, khác với sửa trạng thái nội bộ của object.
+**Structural modification** typically means adding/removing entries or altering the collection's structure, distinct from mutating an object's internal state.
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -859,33 +859,33 @@ List<String> ids = new ArrayList<>(
 Iterator<String> iterator = ids.iterator();
 
 iterator.next();
-ids.add("p-04"); // Sửa List bên ngoài Iterator.
-iterator.next();  // Có thể ném ConcurrentModificationException.
+ids.add("p-04"); // Modifies List outside the Iterator.
+iterator.next();  // May throw ConcurrentModificationException.
 ```
 
-Nhiều iterator của `ArrayList`/`HashMap` hoạt động kiểu **fail-fast best-effort**: chúng *có thể* phát hiện structural modification không hợp lệ và ném `ConcurrentModificationException`. Đây **không phải** cơ chế đồng bộ hoặc bảo đảm phát hiện mọi race.
+Many iterators of `ArrayList`/`HashMap` operate on a **best-effort fail-fast** basis: they *may* detect invalid structural modification and throw `ConcurrentModificationException`. This is **not** a synchronization mechanism or a guarantee to catch every race.
 
-Không được bắt rồi bỏ qua lỗi này để tiếp tục công bố số liệu như đã duyệt đủ. Một iterator dừng giữa chừng có thể bỏ mất payment trong báo cáo.
+Never catch and ignore this exception to keep publishing metrics as if traversal completed. An iterator that stops partway can drop payments from the report.
 
-| Cấu trúc/tình huống | Cần nhớ |
+| Structure / Scenario | What to Remember |
 |---|---|
-| `Iterator.remove` của `ArrayList` mutable | Hỗ trợ xóa phần tử vừa đọc theo contract |
-| `list.remove` khi đang enhanced for | Có nguy cơ CME; không dùng như thao tác xóa hợp lệ |
-| `List.of`, `Map.of` | Không hỗ trợ thao tác sửa cấu trúc |
-| `Arrays.asList(array)` | Kích thước cố định; `set` thường hỗ trợ, `add/remove` không |
-| `Collections.unmodifiableList(mutable)` | Không cho sửa qua wrapper; backing mutable có thể vẫn thay đổi từ tham chiếu khác |
-| `List.copyOf(mutable)` | Tạo List không sửa được, nhưng không deep-copy phần tử |
-| `CopyOnWriteArrayList` | Iterator quan sát snapshot tại lúc tạo, không hỗ trợ `Iterator.remove`; nhiều write gây chi phí copy |
-| `ConcurrentHashMap` | Iterator weakly consistent; không phải snapshot nguyên tử hoặc sorted order |
-| `Collections.synchronizedList` | Cần cùng khóa ngoài khi duyệt; wrapper không làm nguyên cả vòng lặp trở thành atomic |
+| `Iterator.remove` on mutable `ArrayList` | Supports removing the just-read element per contract |
+| `list.remove` inside enhanced for | Risk of CME; do not use as valid removal |
+| `List.of`, `Map.of` | Structural modification operations unsupported |
+| `Arrays.asList(array)` | Fixed size; `set` usually supported, `add/remove` are not |
+| `Collections.unmodifiableList(mutable)` | Disallows modification through wrapper; backing mutable may still change via another reference |
+| `List.copyOf(mutable)` | Creates unmodifiable List, but does not deep-copy elements |
+| `CopyOnWriteArrayList` | Iterator observes snapshot at creation time, does not support `Iterator.remove`; many writes incur copy cost |
+| `ConcurrentHashMap` | Weakly consistent iterator; not an atomic snapshot or sorted order |
+| `Collections.synchronizedList` | Requires same external lock during traversal; wrapper does not make the whole loop atomic |
 
-### Ví dụ đồng bộ khi duyệt synchronizedList
+### Synchronization Example When Traversing synchronizedList
 
 ```java
 List<String> synchronizedIds =
     Collections.synchronizedList(new ArrayList<>());
 
-// Mọi đường truy cập khác phải tuân thủ cùng giao thức khóa.
+// Every other access path must follow the same locking protocol.
 synchronized (synchronizedIds) {
     for (String id : synchronizedIds) {
         System.out.println(id);
@@ -893,9 +893,9 @@ synchronized (synchronizedIds) {
 }
 ```
 
-Cần import `Collections`, `List`, `ArrayList`. Nếu nơi khác giữ tham chiếu backing list và sửa mà không dùng cùng khóa, ví dụ không đủ an toàn. Không giữ khóa dài qua HTTP I/O nếu có thể tránh; thay bằng snapshot bất biến, queue hoặc một cấu trúc concurrent phù hợp.
+Requires importing `Collections`, `List`, and `ArrayList`. If another site holds the backing list reference and mutates it without using the same lock, the example is unsafe. Avoid holding long locks across HTTP I/O when possible; prefer immutable snapshots, queues, or an appropriate concurrent structure.
 
-## 17. Iterable.forEach, Iterator.forEachRemaining và Stream.forEach
+## 17. Iterable.forEach, Iterator.forEachRemaining, and Stream.forEach
 
 ```java
 List<String> ids = List.of("p-01", "p-02", "p-03");
@@ -903,43 +903,43 @@ List<String> ids = List.of("p-01", "p-02", "p-03");
 ids.forEach(System.out::println);
 
 Iterator<String> it = ids.iterator();
-it.next(); // Đã lấy p-01.
+it.next(); // Consumed p-01.
 it.forEachRemaining(System.out::println); // p-02, p-03.
 
 ids.stream().forEach(System.out::println);
 ```
 
-Khác biệt:
+Differences:
 
-- `Iterable.forEach` theo mặc định dùng iterator của Iterable; implementation có thể override.
-- `Iterator.forEachRemaining` tiêu thụ **phần còn lại của đúng iterator đang dùng**; nó không khởi động lại lượt duyệt.
-- `Stream.forEach` là **terminal operation** của Stream. Không reuse Stream sau terminal operation.
-- Với `parallelStream()`, `forEach` không bảo đảm encounter order. Nếu Stream có encounter order và cần giữ nó, `forEachOrdered` có thể phù hợp hơn nhưng ảnh hưởng khả năng song song.
-- Không đưa side effect như tăng một shared `long`, sửa `HashMap` không đồng bộ hay append file vào `parallelStream().forEach` rồi giả định kết quả an toàn.
+- `Iterable.forEach` defaults to using the Iterable's iterator; implementations may override it.
+- `Iterator.forEachRemaining` consumes **the remaining part of that exact active iterator**; it does not restart the pass.
+- `Stream.forEach` is a **terminal operation** on Stream. Do not reuse a Stream after a terminal operation.
+- With `parallelStream()`, `forEach` does not guarantee encounter order. If the Stream has an encounter order that must be preserved, `forEachOrdered` may fit better at the cost of parallelism.
+- Never put side effects like incrementing a shared `long`, mutating an unsynchronized `HashMap`, or appending to a file inside `parallelStream().forEach` assuming safety.
 
-`Stream` dùng các intermediate operation lười như `filter`/`map` và terminal operation như `collect`, `count`. `Iterator` lại cung cấp cơ chế lấy từng phần tử qua `next`. `Collection` có thể tạo được cả iterator lẫn stream, nhưng hai abstraction không đồng nhất.
+`Stream` uses lazy intermediate operations such as `filter`/`map` and terminal operations such as `collect` and `count`. `Iterator`, meanwhile, provides element-by-element pulling via `next`. A `Collection` can produce both an iterator and a stream, yet the two abstractions are not identical.
 
 ```java
 Stream<String> stream = ids.stream().filter(x -> !x.isBlank());
 long count = stream.count();
-// stream.forEach(...); // Sai: Stream đã tiêu thụ.
+// stream.forEach(...); // Wrong: Stream has already been consumed.
 ```
 
-Cần import `java.util.stream.Stream`. Khi muốn tính lại từ List ổn định, tạo `ids.stream()` mới.
+Requires importing `java.util.stream.Stream`. To recompute from a stable List, create a new `ids.stream()`.
 
-## 18. Iterable single-use và vòng đời của tài nguyên
+## 18. Single-Use Iterable and Resource Lifecycle
 
-Một List trong RAM thường có thể tạo iterator mới. Nhưng một Iterable được viết để bọc file reader, database cursor, HTTP pagination, broker consumer hoặc queue tiêu thụ **có thể chỉ hỗ trợ một lượt duyệt**.
+An in-RAM List can usually create fresh iterators repeatedly. Yet an Iterable wrapping a file reader, database cursor, HTTP pagination, broker consumer, or consuming queue **may support only one pass**.
 
-Nếu nguồn chỉ dùng một lần, API phải mô tả điều đó và quyết định rõ lời gọi `iterator()` thứ hai làm gì (ví dụ từ chối với `IllegalStateException`), thay vì âm thầm trả lại iterator đã hết và khiến báo cáo đếm thành 0.
+If a source is single-use, the API must document it and explicitly specify what a second `iterator()` call does (e.g., rejecting with `IllegalStateException`), rather than silently returning an exhausted iterator and making reports count 0.
 
-### Iterator không tự đóng tài nguyên
+### Iterator Does Not Automatically Close Resources
 
-`java.util.Iterator` **không kế thừa `AutoCloseable`**. Enhanced for không tự biết đóng HTTP connection/file cursor của một implementation tùy biến. Cần quyền sở hữu tài nguyên rõ ràng:
+`java.util.Iterator` **does not extend `AutoCloseable`**. Enhanced for does not know how to close an HTTP connection or file cursor inside a custom implementation. Clear resource ownership is required:
 
 ```java
-// Pseudocode: cursor do repository.openCursor() trả
-// được thiết kế implement AutoCloseable + hasNext/next.
+// Pseudocode: the cursor returned by repository.openCursor()
+// is designed to implement AutoCloseable + hasNext/next.
 try (var cursor = repository.openCursor(snapshotId)) {
     while (cursor.hasNext()) {
         Payment payment = cursor.next();
@@ -948,122 +948,122 @@ try (var cursor = repository.openCursor(snapshotId)) {
 }
 ```
 
-Trong code thực, `repository`, `snapshotId` và `process` phải được khai báo. Một cursor ở xa có thể tốn I/O ngay trong `hasNext()`; cần timeout, cancellation, bounded buffer, quyền truy cập và xử lý lỗi.
+In real code, `repository`, `snapshotId`, and `process` must be declared. A remote cursor may incur I/O right inside `hasNext()`; timeouts, cancellation, bounded buffers, permissions, and error handling are necessary.
 
-### Tái hiện được sau retry không?
+### Is It Reproducible After a Retry?
 
-Nếu iterator đọc trang API, page token không gắn snapshot hoặc kết quả API thay đổi giữa hai lượt, gọi `iterator()` lần nữa có thể trả tập bản ghi khác. Muốn chạy lại để đối soát, giữ `sourceSnapshotId`, cursor/page version hoặc key-based pagination với hợp đồng ổn định; không đồng nhất “có iterator mới” với “cùng tập dữ liệu cũ”.
+If an iterator reads API pages whose page tokens are unpinned to a snapshot or whose API results change between passes, calling `iterator()` again may return a different record set. To rerun for reconciliation, retain `sourceSnapshotId`, cursor/page versions, or key-based pagination with a stable contract; do not equate “having a new iterator” with “having the same dataset.”
 
-## 19. Batch theo chunk: iterator chỉ giải quyết việc duyệt trong một phạm vi
+## 19. Chunked Batching: Iterator Solves Traversal Only Within One Scope
 
 ```text
 Immutable source snapshot
       ↓
-Reader chia bounded chunk theo rows và bytes
+Reader splits bounded chunks by rows and bytes
       ↓
-Iterable<Payment> của từng chunk
+Iterable<Payment> for each chunk
       ↓
 for-each/Iterator: validate → filter → SUM/COUNT
       ↓
 Partial result + source range + checksum
       ↓
-Merge đủ chunk → đối soát → publish report version
+Merge all chunks → reconcile → publish report version
 ```
 
-Iterator có thể duyệt đúng một chunk nhưng **không** tự bảo đảm các chunk:
+An Iterator can traverse one chunk correctly, yet **cannot** by itself guarantee that chunks:
 
-1. Bao phủ input không có gap hoặc overlap.
-2. Cùng source snapshot, schema/rule/reference version.
-3. Không được merge hai lần do task retry/speculative attempt.
-4. Không bị publish khi còn một chunk chưa xong.
-5. Có checksum/record count đủ để đối soát.
+1. Cover the input with no gaps or overlaps.
+2. Share the same source snapshot and schema/rule/reference versions.
+3. Are not merged twice due to task retries or speculative attempts.
+4. Are not published while a chunk remains unfinished.
+5. Carry checksums/record counts sufficient for reconciliation.
 
-### Chỉ số trong List không phải byte offset của nguồn
+### List Index Is Not Source Byte Offset
 
-Sau khi filter, `index=3` của một `List` mới không đủ để chỉ ra record gốc. Nếu cần ghi lỗi chính xác, hãy mang provenance:
+After filtering, `index=3` in a new `List` does not identify the original record. To log errors accurately, carry provenance:
 
 ```text
 sourceId, sourceVersion, sourceRecordOrdinal
-chunkId, byteOffset/physicalLine (nếu parser hỗ trợ)
+chunkId, byteOffset/physicalLine (if parser supports)
 paymentId, ruleVersion, stageId
 ```
 
-CSV quoted multiline có logical record index khác physical line; ký tự UTF-8 có số byte khác với `String.length()` (đơn vị UTF-16). Không suy byte offset từ index trên List sau normalize/filter.
+Quoted multiline CSV has logical record indices different from physical line numbers; UTF-8 characters have byte lengths different from `String.length()` (UTF-16 code units). Never infer byte offsets from a List index after normalization/filtering.
 
-### Giới hạn bộ nhớ vẫn phụ thuộc phép toán
+### Memory Bounds Still Depend on the Operation
 
-Iterator lọc lười có thể chỉ thêm bộ đệm O(1) phần tử, nhưng nếu nguồn đã là `List` trong RAM hoặc `groupBy` phải giữ `U` khóa, tổng bộ nhớ không trở thành O(1):
+A lazy-filtering iterator may add only an O(1) element buffer, yet if the source is already an in-RAM `List` or `groupBy` holds `U` keys, total memory does not become O(1):
 
 \[
 \mathrm{memory}\approx\mathrm{chunkBuffer}
 +\mathrm{groupState}(U)+\mathrm{pendingOutput}.
 \]
 
-Nếu khóa nhiều hoặc dữ liệu không vừa RAM, cân nhắc partial aggregate, spill, giới hạn chunk hoặc phân tán; chỉ đổi `for` sang Iterator không giải quyết thiết kế đó.
-## 20. Streaming: vòng lặp có thể không kết thúc và không tự cấp checkpoint
+If keys are numerous or data does not fit in RAM, consider partial aggregation, spilling, chunk limits, or distributed processing; merely swapping `for` for Iterator does not solve that design.
+## 20. Streaming: Loops May Never Terminate and Do Not Checkpoint Themselves
 
-Một stream sự kiện có thể **không có điểm kết thúc**. Nếu custom Iterable bọc broker consumer hoặc socket, `hasNext()` có thể chờ bản ghi mới và enhanced for có thể chạy liên tục:
+An event stream can be **unbounded**. If a custom Iterable wraps a broker consumer or socket, `hasNext()` may block waiting for new records and enhanced for can run indefinitely:
 
 ```java
-// Pseudocode: liveEvents là nguồn có thể chờ vô hạn.
+// Pseudocode: liveEvents is a source that may wait indefinitely.
 for (Payment payment : liveEvents) {
     process(payment);
 }
 ```
 
-**Duyệt tới phần tử kế tiếp không đồng nghĩa hoàn tất xử lý ở sink.** Cần chốt:
+**Advancing to the next element does not mean sink processing is complete.** You must decide:
 
-- Vòng lặp bị hủy/shutdown bằng cách nào; ai đóng consumer/cursor?
-- Khi downstream chậm hơn upstream, có bounded queue/backpressure không?
-- Error sau `next()` có giữ được khả năng replay record không?
-- Khi nào ACK/checkpoint: sau xử lý trong RAM hay sau sink commit an toàn?
-- Sự kiện thuộc cửa sổ nào theo `eventTime`, và làm gì nếu đến muộn?
-- Có phải giữ thứ tự trên từng payment/key cho `UPSERT/DELETE` không?
+- How the loop is cancelled/shut down, and who closes the consumer/cursor?
+- When downstream is slower than upstream, are there bounded queues/backpressure?
+- Does a failure after `next()` preserve the ability to replay the record?
+- When to ACK/checkpoint: after in-RAM processing or after safe sink commit?
+- Which window does an event belong to by `eventTime`, and what happens if it arrives late?
+- Must per-payment/key ordering be preserved for `UPSERT/DELETE`?
 
-### Thứ tự đọc không phải thứ tự event time
+### Read Order Is Not Event-Time Order
 
 ```text
-Offset nguồn 10 → eventTime=10:04
-Offset nguồn 11 → eventTime=10:01
-Offset nguồn 12 → eventTime=10:07
+Source offset 10 → eventTime=10:04
+Source offset 11 → eventTime=10:01
+Source offset 12 → eventTime=10:07
 ```
 
-Iterator có thể giữ thứ tự **do nguồn trả**, nhưng không tự sort theo event time. Với tumbling window 5 phút `[10:00,10:05)`, hai sự kiện đầu thuộc cùng window dù offset 11 được nhận sau offset 10. Không dùng `Instant.now()` làm thời gian nghiệp vụ chỉ vì callback đến muộn.
+An Iterator can preserve **source delivery order**, yet it does not sort by event time. With a 5-minute tumbling window `[10:00,10:05)`, the first two events belong to the same window even though offset 11 arrived after offset 10. Never use `Instant.now()` as business time merely because a callback arrived late.
 
-### Hãy phân biệt ba loại tiến độ
+### Distinguish Three Kinds of Progress
 
-1. **Java iterator position:** trạng thái trong RAM của `next()`.
-2. **Source offset/checkpoint:** tiến độ nguồn có thể dùng để phục hồi/replay.
-3. **Sink effective commit:** bản ghi đã tạo một đóng góp có hiệu lực theo giao thức.
+1. **Java iterator position:** in-RAM state of `next()`.
+2. **Source offset/checkpoint:** source progress usable for recovery/replay.
+3. **Sink effective commit:** the record has produced an effective contribution per protocol.
 
-Nếu worker bị crash sau sink commit trước ACK, offset có thể được phát lại. Nếu chỉ tăng `SUM += amount` mà không có idempotency, báo cáo cộng trùng. Nếu ACK sớm trước khi output bền vững, có thể mất dữ liệu. Giao diện `Iterator` không cung cấp lời giải cho các vấn đề đó.
+If a worker crashes after sink commit before ACK, the offset may be replayed. If code just increments `SUM += amount` without idempotency, reports double-count. If it ACKs early before durable output, data can be lost. The `Iterator` interface provides no solution for those problems.
 
-## 21. Đồng thời và phân tán: không chia sẻ iterator thường giữa nhiều worker
+## 21. Concurrency and Distribution: Do Not Share a Plain Iterator Across Workers
 
-Iterator của `ArrayList` không có hợp đồng thread-safe khi hai thread cùng gọi `hasNext/next` hay một thread sửa collection trong khi thread kia đang duyệt. Một chương trình “cho hai task cùng lấy một iterator” không tự biến thành một scheduler đúng:
+`ArrayList` iterators have no thread-safe contract when two threads concurrently call `hasNext/next` or when one thread mutates the collection while another traverses it. Letting “two tasks pull from one iterator” does not magically turn into a correct scheduler:
 
 ```java
-// Pseudocode KHÔNG NÊN dùng để chia tải:
+// Pseudocode NOT to use for load sharing:
 Iterator<Payment> shared = source.iterator();
 executor.submit(() -> consume(shared));
 executor.submit(() -> consume(shared));
 ```
 
-Trong đoạn trên `source`, `executor` và `consume` là biến/hàm giả định. Kể cả khi khóa bao quanh `next()`, còn phải quản lý kết quả đang xử lý, lỗi, checkpoint, ordering và quyền sở hữu công việc.
+In this snippet `source`, `executor`, and `consume` are assumed variables/functions. Even if a lock wraps `next()`, you still must manage in-flight results, errors, checkpoints, ordering, and work ownership.
 
-### Chọn theo phạm vi
+### Choose by Scope
 
-| Mục tiêu | Cách tổ chức |
+| Goal | Organization |
 |---|---|
-| List nhỏ, xử lý tuần tự | Enhanced for hoặc Iterator |
-| Batch nhiều chunk độc lập | Một iterator/nguồn chunk cho mỗi worker; không chia sẻ cùng cursor |
-| Producer/consumer trong JVM | `BlockingQueue` có dung lượng; signal kết thúc và lỗi rõ |
-| CPU-bound nhiều lõi | Partition dữ liệu, local `SUM/COUNT`, merge partial |
-| I/O-bound tra cứu dịch vụ | Giới hạn in-flight, rate và timeout, không tạo queue vô hạn |
-| Stateful stream theo key | Một owner phù hợp, version/ordering, checkpoint |
-| Cụm nhiều node | Task ID/attempt ID, source/shuffle partition và một kết quả hiệu lực được commit |
+| Small List, sequential processing | Enhanced for or Iterator |
+| Batch with multiple independent chunks | One iterator/chunk source per worker; never share the same cursor |
+| In-JVM producer/consumer | Bounded `BlockingQueue`; explicit completion and error signals |
+| Multi-core CPU-bound | Partition data, local `SUM/COUNT`, merge partials |
+| I/O-bound service lookups | Bound in-flight calls, rate, and timeout; no unbounded queues |
+| Stateful keyed stream | Appropriate single owner, versioning/ordering, checkpoint |
+| Multi-node cluster | Task ID/attempt ID, source/shuffle partitions, one committed effective result |
 
-### Parallel Stream không thay thế sink protocol
+### Parallel Stream Does Not Replace a Sink Protocol
 
 ```java
 long paid = source.parallelStream()
@@ -1071,26 +1071,26 @@ long paid = source.parallelStream()
     .count();
 ```
 
-Java có thể phân chia công việc theo `Spliterator` và thực thi song song, nhưng `parallelStream()` không bảo đảm quota API, output order, idempotent sink, retry hay checkpoint. Không sửa `HashMap` dùng chung bên trong `parallelStream().forEach` nếu chưa có giao thức đồng bộ hoặc collector phù hợp.
+Java can split work via `Spliterator` and execute in parallel, yet `parallelStream()` does not guarantee API quotas, output order, idempotent sinks, retries, or checkpoints. Do not mutate a shared `HashMap` inside `parallelStream().forEach` without a proper synchronization protocol or collector.
 
-**Phân phối công việc lệch** cũng cần được tính: nếu một key nóng chiếm phần lớn payment, tăng số worker không tự phân tán state theo cùng key. Đây là vấn đề partitioning/aggregation độc lập với cú pháp iterator.
+**Skewed work distribution** must also be accounted for: if one hot key holds most payments, adding workers does not distribute state for that same key. This is a partitioning/aggregation problem independent of iterator syntax.
 
-## 22. Kiểm chứng kết quả: đúng traversal chưa đủ đúng nghiệp vụ
+## 22. Result Verification: Correct Traversal Is Not Enough for Business Correctness
 
-Đối với một pipeline `validate → filter → groupBy → SUM/COUNT`, cần kiểm tra nhiều tầng:
+For a `validate → filter → groupBy → SUM/COUNT` pipeline, multiple layers must be verified:
 
-1. **Coverage:** mỗi record của snapshot được xét; xác định duplicate logic và record bị reject.
-2. **Validation:** nguồn `PENDING` vẫn được validate nếu hợp đồng yêu cầu, không lọc trước khi kiểm tra schema.
-3. **Filter:** chỉ payment `PAID` đóng góp; không biến dữ liệu lỗi thành amount 0.
-4. **Grouping:** `customerId` được normalize và dùng cùng khóa ở mọi cách duyệt.
-5. **Numeric:** `BigDecimal` với scale/currency nhất quán; count có kiểm soát overflow.
-6. **Order:** `first/last`, latest revision, top K và output snapshot phải có quy tắc encounter/source order rõ.
-7. **Mutation:** không sửa cấu trúc collection ngoài Iterator đang duyệt; tránh shared mutable input.
-8. **Retry:** mỗi event/chunk có hiệu lực đúng một lần sau crash.
-9. **Resources:** bounded memory, đóng cursor và điều tiết downstream.
-10. **Publication:** nguồn/nhóm/checkpoint/manifest và phiên bản rule đủ để tái hiện.
+1. **Coverage:** every record in the snapshot is accounted for; identify logical duplicates and rejected records.
+2. **Validation:** `PENDING` rows are still validated if the contract requires it, rather than filtering before schema checks.
+3. **Filter:** only `PAID` payments contribute; do not turn bad records into 0 amount.
+4. **Grouping:** `customerId` is normalized and uses the same key across all traversal paths.
+5. **Numeric:** `BigDecimal` with consistent scale/currency; counts guarded against overflow.
+6. **Order:** `first/last`, latest revision, top K, and output snapshots must have explicit encounter/source order rules.
+7. **Mutation:** no structural modification outside the active Iterator; avoid shared mutable input.
+8. **Retry:** each event/chunk takes effect exactly once after crash recovery.
+9. **Resources:** bounded memory, closed cursors, and downstream throttling.
+10. **Publication:** source/group/checkpoint/manifest and rule versions suffice for reproducibility.
 
-### Bất biến của ví dụ Java 17
+### Invariants of the Java 17 Example
 
 ```text
 recordsRead       = 8
@@ -1108,91 +1108,91 @@ SUM(c-03)         =  10.00 USD
 overall SUM       = 150.00 USD
 ```
 
-Phải so tập `customerId`, `SUM/COUNT` theo từng khóa và các ID đã tính. Một record có thể bị bỏ còn record khác bị cộng trùng với cùng amount, làm tổng chung **vẫn khớp nhưng kết quả sai**.
+You must compare the `customerId` key set, per-key `SUM/COUNT`, and included IDs. One record could be dropped while another of equal amount is double-counted, leaving the overall sum **still matching yet the result wrong**.
 
-## 23. Ma trận kiểm thử Iterator và Iterable
+## 23. Iterator and Iterable Test Matrix
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected |
 |---|---|---|
-| Nguồn rỗng | `List.of()` | `hasNext=false`, `next` ném `NoSuchElementException` |
-| Một payment PAID | Một phần tử | `next` trả một lần, sau đó hết |
-| Toàn PENDING | Nhiều record không thuộc filter | `PaidIterable` trả rỗng, vẫn validate tất cả |
-| Payment hợp lệ ở cuối | `PENDING,PENDING,PAID` | Iterator tìm đến phần tử cuối |
-| Payment bị lọc ở cuối | `PAID,PENDING` | Không trả phần tử rác |
-| Gọi nhiều `hasNext` | Ba lần trước `next` | Không bỏ phần tử đã buffer |
-| `next` sau khi hết | Không còn phần tử | `NoSuchElementException` |
-| Hai lượt qua Iterable | Cùng List snapshot | Kết quả giống nhau, iterator độc lập |
-| Hai iterator xen kẽ | `itA,itB` từ PaidIterable | Mỗi con trỏ giữ vị trí riêng |
-| `remove` trước `next` | ArrayList iterator mutable | `IllegalStateException` |
-| `remove` hai lần | Không có `next` ở giữa | `IllegalStateException` |
-| `remove` trên `List.of`/PaidIterable | Không hỗ trợ | `UnsupportedOperationException` |
-| `Iterator.remove` trên bản sao | Hai PENDING liên tiếp | Xóa đủ, giữ nguyên List gốc |
-| Xóa trực tiếp trong for-each | `ArrayList` mutable | Không coi là hợp lệ, có thể CME |
-| Duyệt LinkedList bằng chỉ số | List lớn | Phát hiện nguy cơ `O(N²)` |
-| HashMap output order | Không sort | Không cam kết thứ tự |
-| Sorted output | `TreeMap` | Có thứ tự theo comparator |
-| Payment null | List cho phép null | Validation fail theo contract |
-| Amount sai scale | `10.0` thay `10.00` | `INVALID_PAYMENT` theo demo |
-| Trùng paymentId | Hai message cùng event | Cần dedup nghiệp vụ, iterator không tự xử lý |
-| Source bị mutate đồng thời | Writer và reader ArrayList | Không dựa vào fail-fast để bảo đảm tính đúng |
-| CopyOnWriteArrayList thay đổi | Iterator tạo trước write | Quan sát snapshot theo contract |
-| Đọc file/API rồi lỗi | Cursor dở dang | Đóng tài nguyên và có đường replay |
-| Chunk retry hai lần | Hai attempt cùng chunk | Chỉ một partial/chunk được commit |
-| Event time đến lệch thứ tự | Offset không cùng eventTime | Bucket theo eventTime và late policy |
+| Empty source | `List.of()` | `hasNext=false`, `next` throws `NoSuchElementException` |
+| One PAID payment | Single element | `next` returns once, then exhausted |
+| All PENDING | Multiple non-matching records | `PaidIterable` yields empty, still validates all |
+| Valid payment at end | `PENDING,PENDING,PAID` | Iterator advances to final element |
+| Filtered payment at end | `PAID,PENDING` | Does not emit stray element |
+| Multiple `hasNext` calls | Three calls before `next` | Does not skip buffered element |
+| `next` after exhaustion | No elements left | `NoSuchElementException` |
+| Two passes over Iterable | Same List snapshot | Identical results, independent iterators |
+| Two interleaved iterators | `itA,itB` from PaidIterable | Each cursor maintains its own position |
+| `remove` before `next` | Mutable ArrayList iterator | `IllegalStateException` |
+| `remove` twice | No `next` in between | `IllegalStateException` |
+| `remove` on `List.of`/PaidIterable | Unsupported | `UnsupportedOperationException` |
+| `Iterator.remove` on copy | Two consecutive PENDING | Removes both, leaves original List intact |
+| Direct removal in for-each | Mutable `ArrayList` | Invalid; may throw CME |
+| Indexed LinkedList traversal | Large List | Exposes `O(N²)` risk |
+| HashMap output order | Unsorted | No guaranteed order |
+| Sorted output | `TreeMap` | Ordered by comparator |
+| Null payment | Nullable List | Validation fails per contract |
+| Wrong amount scale | `10.0` instead of `10.00` | `INVALID_PAYMENT` per demo |
+| Duplicate paymentId | Two messages for same event | Requires business dedup; iterator does not handle it |
+| Concurrent source mutation | Writer and reader on ArrayList | Do not rely on fail-fast for correctness |
+| Mutated CopyOnWriteArrayList | Iterator created before write | Observes snapshot per contract |
+| Failure reading file/API | Mid-stream cursor | Closes resources and provides replay path |
+| Chunk retried twice | Two attempts of same chunk | Only one partial/chunk committed |
+| Out-of-order event time | Offset order differs from eventTime | Bucketed by eventTime and lateness policy |
 
-### Từ unit test đến integration test
+### From Unit Tests to Integration Tests
 
-**Unit test Iterator:** kiểm `hasNext/next`, end-of-stream, remove, re-iterability và hai iterator xen kẽ.
+**Iterator unit tests:** verify `hasNext/next`, end-of-stream, remove, re-iterability, and two interleaved iterators.
 
-**Property test:** sinh List thanh toán khác nhau, đối chiếu `indexedFor`, `enhancedFor`, `iteratorWhile`, `PaidIterable` và Stream oracle; với `SUM/COUNT` đúng quy tắc, đổi thứ tự input không thay kết quả theo key.
+**Property tests:** generate diverse payment Lists and compare `indexedFor`, `enhancedFor`, `iteratorWhile`, `PaidIterable`, and the Stream oracle; for well-behaved `SUM/COUNT`, permuting input order does not alter per-key results.
 
-**Integration test:** nguồn/chunk có replay, sink idempotent, fault injection crash sau sink commit trước ACK, kiểm `SUM/COUNT`, manifest và checkpoint. Iterator đúng chưa đủ để chứng minh công bố kết quả đúng.
+**Integration tests:** sources/chunks with replay, idempotent sinks, fault injection crashing after sink commit before ACK, checking `SUM/COUNT`, manifest, and checkpoints. A correct Iterator alone does not prove correct result publication.
 
-## 24. Quy trình chọn cách duyệt cho một công đoạn
+## 24. Step-by-Step Process for Choosing Traversal in a Stage
 
-1. **Nhận diện nguồn:** ArrayList, LinkedList, Set, Map view, mảng, cursor hoặc stream vô hạn.
-2. **Chốt quyền sở hữu:** List có được sửa không; có worker khác đang đọc/ghi không?
-3. **Có cần vị trí không?** Nếu cần source ordinal, giữ metadata gốc; chỉ dùng index của List khi nó đúng đơn vị vị trí cần thiết.
-4. **Chọn theo độ phức tạp:** tránh indexed get trên LinkedList lớn; tránh copy vô hạn dữ liệu.
-5. **Không sửa khi không cần:** enhanced for cho chỉ đọc, Iterator.remove/removeIf cho xóa hợp lệ, tạo List mới khi muốn giữ input.
-6. **Custom Iterable:** mỗi iterator có con trỏ riêng, `hasNext` không nuốt phần tử, `next` phải ném đúng lỗi ở cuối.
-7. **Nguồn I/O:** có timeout, close/cancel, source locator, bounded queue và retry budget.
-8. **Bài toán nhiều worker:** chia chunk/key partition độc lập, không chia sẻ iterator thường một cách tùy tiện.
-9. **Ngữ nghĩa dữ liệu:** validation/filter/order/grouping/precision được giữ như hợp đồng.
-10. **Bảo đảm tiến độ:** ACK/checkpoint sau durable handoff hoặc effect theo giao thức, không chỉ sau `next()`.
-11. **Kiểm tra biên:** tập rỗng, một phần tử, PENDING đầu/cuối, null, lỗi schema, iterator dùng lại, concurrent mutation.
-12. **Đối soát:** so tập ID, nhóm, `SUM/COUNT` và số record qua từng stage trên cùng snapshot.
+1. **Identify the source:** ArrayList, LinkedList, Set, Map view, array, cursor, or unbounded stream.
+2. **Lock down ownership:** May the List be mutated? Are other workers reading/writing?
+3. **Is position needed?** If source ordinal is needed, retain source metadata; use List indices only when they represent the actual required positional unit.
+4. **Choose by complexity:** avoid indexed get on large LinkedLists; avoid unbounded data copies.
+5. **Avoid mutating unnecessarily:** enhanced for for read-only, Iterator.remove/removeIf for valid removals, new List when preserving input.
+6. **Custom Iterable:** each iterator holds its own cursor, `hasNext` never swallows elements, `next` throws properly at the end.
+7. **I/O sources:** enforce timeouts, close/cancel, source locators, bounded queues, and retry budgets.
+8. **Multi-worker tasks:** split independent chunks/key partitions; never share a plain iterator arbitrarily.
+9. **Data semantics:** validation/filter/order/grouping/precision preserved per contract.
+10. **Progress guarantees:** ACK/checkpoint after durable handoff or protocol effect, not merely after `next()`.
+11. **Boundary checks:** empty set, single element, leading/trailing PENDING, nulls, schema errors, reused iterators, concurrent mutation.
+12. **Reconciliation:** compare ID sets, groups, `SUM/COUNT`, and record counts across every stage on the same snapshot.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-**Bài 1 — Chọn abstraction.** Có `ArrayList` một triệu payment, `LinkedList` một triệu ID, `HashSet` mã khách và `HashMap<String,Stats>`. Chọn indexed for, enhanced for, Iterator hoặc `entrySet` cho từng cấu trúc. Giải thích tại sao index loop có thể O(N²) với LinkedList.
+**Exercise 1 — Choosing abstractions.** Given an `ArrayList` of one million payments, a `LinkedList` of one million IDs, a `HashSet` of customer codes, and a `HashMap<String,Stats>`, choose indexed for, enhanced for, Iterator, or `entrySet` for each. Explain why an indexed loop can be O(N²) on LinkedList.
 
-**Bài 2 — Sai lầm gọi `next` hai lần.** Với `["a","b","c","d"]`, cố tình viết một `while(it.hasNext())` gọi `it.next()` trong cả điều kiện `if` và nhánh xử lý. Chỉ ra phần tử nào bị mất rồi sửa bằng biến local.
+**Exercise 2 — Double `next` mistake.** With `["a","b","c","d"]`, intentionally write a `while(it.hasNext())` calling `it.next()` inside both the `if` condition and the processing branch. Identify which elements are dropped, then fix using a local variable.
 
-**Bài 3 — Xóa phần tử.** Dùng `ArrayList` `["x","drop","drop","y"]`, xóa hai phần tử `drop` bằng `Iterator.remove`. So với indexed for xóa trực tiếp để quan sát lỗi dịch vị trí; thử `remove` trước `next` và hai lần liên tiếp.
+**Exercise 3 — Removing elements.** Using an `ArrayList` `["x","drop","drop","y"]`, remove both `drop` elements with `Iterator.remove`. Compare against an indexed for loop removing directly to observe the index-shift bug; test calling `remove` before `next` and twice consecutively.
 
-**Bài 4 — Iterable lọc lười.** Cài `Iterable<Integer>` chỉ trả số chẵn từ `List.of(1,2,3,4,5,6)`, có buffer. Gọi `hasNext` ba lần trước mỗi `next`; test hai iterator xen kẽ và exception khi kết thúc.
+**Exercise 4 — Lazy filtering Iterable.** Implement `Iterable<Integer>` returning only even numbers from `List.of(1,2,3,4,5,6)` with buffering. Call `hasNext` three times before each `next`; test two interleaved iterators and the end-of-stream exception.
 
-**Bài 5 — Mở rộng Java 17.** Chạy `CollectionTraversalExample`, thêm hai payment c-02 PAID `4.00` và `6.00`, cập nhật oracle và tổng kỳ vọng. Đổi thứ tự List mà giữ kết quả theo khách, trừ khi hợp đồng kinh doanh yêu cầu ordering.
+**Exercise 5 — Extending Java 17.** Run `CollectionTraversalExample`, add two c-02 PAID payments of `4.00` and `6.00`, and update the oracle and expected totals. Permute the List order while verifying per-customer results remain identical, unless business contracts dictate ordering.
 
-**Bài 6 — ListIterator.** Dùng `ArrayList` các trạng thái `NEW,REVIEW,PAID`; thay `REVIEW` bằng `CHECKED` qua `ListIterator.set` và duyệt ngược. Giải thích lỗi khi gọi `set` trên `List.of`.
+**Exercise 6 — ListIterator.** Using an `ArrayList` of statuses `NEW,REVIEW,PAID`, replace `REVIEW` with `CHECKED` via `ListIterator.set` and traverse backward. Explain the error when calling `set` on `List.of`.
 
-**Bài 7 — Map view.** Tạo doanh thu theo khách bằng `Map.merge` rồi duyệt `entrySet` và `TreeMap` để xuất CSV ổn định. Nêu rủi ro nếu sort riêng keys và values trước khi ghép.
+**Exercise 7 — Map views.** Build per-customer revenue using `Map.merge`, then traverse `entrySet` and `TreeMap` to export a stable CSV. Explain the risk of sorting keys and values separately before pairing them.
 
-**Bài 8 — Race khi duyệt.** Hai thread đọc/sửa cùng ArrayList. Vì sao `ConcurrentModificationException` không phải lock? Đề xuất snapshot bất biến, `CopyOnWriteArrayList` hoặc queue với trade-off cụ thể.
+**Exercise 8 — Traversal race.** Two threads read/modify the same ArrayList. Why is `ConcurrentModificationException` not a lock? Propose immutable snapshots, `CopyOnWriteArrayList`, or queues with concrete trade-offs.
 
-**Bài 9 — CSV và provenance.** File UTF-8 có quoted multiline; dữ liệu sau filter được đưa vào List. Tại sao index trong List không đủ nhận diện dòng nguồn? Thiết kế `RecordEnvelope` chứa source version và logical/physical position phù hợp.
+**Exercise 9 — CSV and provenance.** A UTF-8 file has quoted multilines; filtered data goes into a List. Why is the List index insufficient to identify the source line? Design a `RecordEnvelope` holding source version and appropriate logical/physical positions.
 
-**Bài 10 — Iterable single-use.** Adapter API phân trang chỉ cho phép cursor một lượt. Thiết kế trạng thái `iterator()` lần hai, timeout, close, snapshot và retry; vì sao hai lời gọi `enhancedFor(liveIterable)` có thể khác nhau?
+**Exercise 10 — Single-use Iterable.** A paginated API adapter allows only a single cursor pass. Design the behavior of a second `iterator()` call, timeouts, closing, snapshots, and retries; why can two calls to `enhancedFor(liveIterable)` differ?
 
-**Bài 11 — Streaming checkpoint.** Partition có offset 100, 101, 102; 100 và 102 đã sink commit nhưng 101 còn pending. `nextOffset` an toàn bằng bao nhiêu? Sau 101 commit là bao nhiêu? Nêu vai trò idempotent sink khi 102 bị replay.
+**Exercise 11 — Streaming checkpoint.** A partition has offsets 100, 101, 102; 100 and 102 committed at the sink while 101 is still pending. What is the safe `nextOffset`? What is it once 101 commits? State the role of an idempotent sink when 102 is replayed.
 
-**Bài 12 — Chia chunk và đối soát.** Batch 10.000 record có 100 lỗi validation, 200 duplicate sau validation và 900 PENDING trong tập unique. Tính số PAID, viết `sum(groupCount)` dự kiến. Nếu chunk được retry hai lần, vì sao iterator đúng không ngăn total bị cộng trùng?
+**Exercise 12 — Chunking and reconciliation.** A 10,000-record batch has 100 validation errors, 200 post-validation duplicates, and 900 PENDING in the unique set. Calculate the PAID count and write the expected `sum(groupCount)`. If a chunk is retried twice, why doesn't a correct iterator prevent totals from being double-counted?
 
-**Bài 13 — Stream so với Iterator.** Viết `SUM/COUNT` bằng explicit Iterator + `Map.merge` và bằng `Stream.collect`. Thử gọi `parallelStream().forEach` ghi vào shared HashMap không đồng bộ rồi giải thích nguy cơ race.
+**Exercise 13 — Stream vs. Iterator.** Write `SUM/COUNT` with explicit Iterator + `Map.merge` and with `Stream.collect`. Try `parallelStream().forEach` writing to an unsynchronized shared HashMap and explain the race risk.
 
-**Bài 14 — Kiểm thử hợp đồng.** Lập bộ test gồm `hasNext` nhiều lần, `next` ở cuối, `remove` không được hỗ trợ, nguồn thay đổi khi duyệt và exception lúc đọc trang tiếp. Phân biệt lỗi vi phạm Iterator contract với lỗi nguồn hay logic pipeline.
+**Exercise 14 — Contract tests.** Build a test suite covering repeated `hasNext`, `next` at end, unsupported `remove`, source mutation during traversal, and exceptions while fetching the next page. Distinguish Iterator contract violations from source failures or pipeline logic bugs.
 
-### Ghi nhớ
+### Key Takeaways
 
-**`for`, enhanced `for`, `Iterator` và `Iterable` khác nhau ở cách truy cập, trạng thái con trỏ và quyền thao tác dữ liệu.** Indexed for phù hợp List truy cập ngẫu nhiên khi cần chỉ số; enhanced for đơn giản cho lượt đọc; Iterator cho phép điều khiển `hasNext/next` và xóa bằng `remove` khi hỗ trợ; Iterable mô tả cách tạo iterator chứ không tự bảo đảm nguồn được duyệt lại. Trong `DATA_PROCESSING`, phải giữ danh tính bản ghi, không sửa collection sai cách, chọn thứ tự phù hợp, quản lý I/O/backpressure/checkpoint ở tầng cần thiết và đối soát `SUM/COUNT` theo khóa. **Duyệt đúng là điều kiện cần, không thay thế tính đúng của toàn pipeline và bước công bố kết quả.**
+**`for`, enhanced `for`, `Iterator`, and `Iterable` differ in access method, cursor state, and data manipulation rights.** Indexed for fits random-access Lists when indices are needed; enhanced for simplifies read passes; Iterator controls `hasNext/next` and supported `remove` deletions; Iterable describes how to obtain an iterator without automatically guaranteeing replayability. In `DATA_PROCESSING`, you must preserve record identity, avoid improper collection mutation, enforce appropriate ordering, manage I/O/backpressure/checkpoints at the right layers, and reconcile `SUM/COUNT` by key. **Correct traversal is a necessary condition, not a substitute for full pipeline and publication correctness.**

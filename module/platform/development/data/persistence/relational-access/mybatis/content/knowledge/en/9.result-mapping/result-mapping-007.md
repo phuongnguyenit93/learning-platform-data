@@ -1,52 +1,52 @@
-# Kiểm soát hành vi tự động ánh xạ
+# Controlling Auto-Mapping Behavior
 
-Ánh xạ tự động giúp MyBatis điền dữ liệu vào đối tượng Java khi nhãn cột và thuộc tính có thể đối chiếu theo quy ước. Cơ chế này làm các truy vấn đơn giản gọn hơn, nhưng cũng tạo ra sự phụ thuộc giữa hình dạng SQL, thiết lập toàn cục và cấu trúc lớp Java.
+Auto-mapping allows MyBatis to populate Java objects when column labels and properties can be matched by convention. This mechanism makes simple queries shorter, but also creates a dependency between SQL shape, global settings, and Java class structure.
 
-Trong chương **Ánh xạ kết quả** của MYBATIS, kiểm soát tự động ánh xạ có nghĩa là xác định rõ nơi nào được phép dựa vào quy ước, nơi nào phải khai báo từng cặp cột–thuộc tính, và lỗi nào cần được phát hiện sớm. Điều này phù hợp với cách dùng MyBatis để chủ động viết SQL, đồng thời giữ quá trình chuyển kết quả JDBC về đối tượng Java nhất quán.
+In the **Result Mapping** chapter of MYBATIS, controlling auto-mapping means clearly defining where relying on convention is permitted, where each column–property pair must be declared, and which mismatches need early detection. This fits the approach of writing SQL explicitly with MyBatis while keeping JDBC-to-Java object conversion consistent.
 
-Bài học dùng ví dụ một DTO khách hàng, sau đó mở rộng sang kết quả join có đối tượng lồng nhau. Các đoạn cấu hình là XML MyBatis; những cài đặt toàn cục cần đặt trong phần `<settings>` của cấu hình ứng dụng đang dùng.
+This lesson uses a customer DTO example and then expands to join results with nested objects. Configuration snippets are MyBatis XML; global settings belong in the `<settings>` section of the active application configuration.
 
-## 1. Tự động ánh xạ đang tự động làm việc gì?
+## 1. What Does Auto-Mapping Do Automatically?
 
-Với SQL:
+With SQL:
 
 ```sql
 SELECT customer_id AS id, email
 FROM customer;
 ```
 
-và một bean có thuộc tính `id`, `email`, MyBatis có thể tìm đích gán mà không cần khai báo hai phần tử `<result>`.
+and a bean having properties `id` and `email`, MyBatis can locate the assignment targets without declaring two `<result>` elements.
 
-Quá trình này dựa trên:
+This process relies on:
 
-- Nhãn hoặc tên cột mà JDBC cung cấp.
-- Các thuộc tính có thể nhận giá trị trên lớp đích.
-- Quy tắc đối chiếu tên, gồm thiết lập bỏ dấu gạch dưới nếu được bật.
-- Kiểu dữ liệu và `TypeHandler` có thể đọc giá trị phù hợp.
-- Chính sách tự động ánh xạ của cấu hình và `resultMap` đang được dùng.
+- Column labels or names provided by JDBC.
+- Writable properties on the target class.
+- Name-matching rules, including underscore removal if enabled.
+- Data types and `TypeHandler`s able to read compatible values.
+- The auto-mapping policy of the active configuration and `resultMap`.
 
-Nó không tự suy ra mọi quan hệ nghiệp vụ. Ví dụ `full_name` có thể tương ứng hình thức với `fullName`, nhưng không tự trở thành `displayName` nếu không có alias hoặc mapping chỉ rõ.
+It does not automatically infer every domain relationship. For example, `full_name` may formally correspond to `fullName`, but it does not automatically become `displayName` without an alias or explicit mapping.
 
-Cơ chế cũng không tự tạo một mô hình quan hệ từ câu join. Một bộ cột phẳng cần cấu hình phù hợp nếu muốn tạo đối tượng cha, đối tượng con hoặc collection.
+Nor does the mechanism automatically build a relational model from a join query. A flat set of columns requires appropriate configuration if you want to construct parent objects, child objects, or collections.
 
-## 2. Những cài đặt chính và giá trị mặc định
+## 2. Key Settings and Default Values
 
-| Cài đặt | Vai trò | Giá trị mặc định |
+| Setting | Role | Default value |
 |---|---|---|
-| `autoMappingBehavior` | Chọn phạm vi áp dụng ánh xạ tự động | `PARTIAL` |
-| `mapUnderscoreToCamelCase` | Đối chiếu tên như `credit_limit` với `creditLimit` | `false` |
-| `useColumnLabel` | Dùng nhãn cột JDBC, thường là alias của truy vấn | `true` |
-| `autoMappingUnknownColumnBehavior` | Xử lý cột chưa biết hoặc đích kiểu không phù hợp trong quá trình tự động ánh xạ | `NONE` |
-| `callSettersOnNulls` | Có gọi setter hoặc đưa entry vào Map khi giá trị là NULL hay không | `false` |
-| `returnInstanceForEmptyRow` | Có trả một đối tượng rỗng khi toàn bộ giá trị của hàng là NULL hay không | `false` |
+| `autoMappingBehavior` | Selects the scope where auto-mapping applies | `PARTIAL` |
+| `mapUnderscoreToCamelCase` | Matches names like `credit_limit` to `creditLimit` | `false` |
+| `useColumnLabel` | Uses JDBC column labels, typically query aliases | `true` |
+| `autoMappingUnknownColumnBehavior` | Handles unknown columns or incompatible target types during auto-mapping | `NONE` |
+| `callSettersOnNulls` | Whether to call setters or add Map entries when values are `NULL` | `false` |
+| `returnInstanceForEmptyRow` | Whether to return an empty instance when all row values are `NULL` | `false` |
 
-Các cài đặt này không thay thế lẫn nhau. Bật quy tắc camelCase không làm MyBatis tự động ánh xạ ở nơi chính sách đã tắt cơ chế đó. Bật gọi setter cho NULL không sửa một tên cột đang trỏ sai thuộc tính.
+These settings do not replace one another. Enabling camelCase rules does not force MyBatis to auto-map where the policy has disabled it. Enabling setters on `NULL` does not fix a column name pointing to the wrong property.
 
-Với một `resultMap` cụ thể, thuộc tính `autoMapping="true"` hoặc `autoMapping="false"` còn cho phép chỉ định hành vi cục bộ.
+On a specific `resultMap`, the `autoMapping="true"` or `autoMapping="false"` attribute also allows specifying local behavior.
 
-## 3. NONE, PARTIAL và FULL
+## 3. `NONE`, `PARTIAL`, and `FULL`
 
-### 3.1. NONE: không tự tìm các cặp cột–thuộc tính
+### 3.1. `NONE`: do not auto-discover column–property pairs
 
 ```xml
 <settings>
@@ -54,13 +54,13 @@ Với một `resultMap` cụ thể, thuộc tính `autoMapping="true"` hoặc `a
 </settings>
 ```
 
-Các mapping tường minh trong `resultMap` vẫn hoạt động. Cài đặt này tắt phần tự tìm mapping, không vô hiệu hóa mọi khả năng đọc kết quả của MyBatis.
+Explicit mappings inside a `resultMap` still work. This setting turns off automatic mapping discovery; it does not disable MyBatis's ability to read results.
 
-Với một bean chỉ khai báo `resultType` và không có mapping cụ thể, không nên mong các thuộc tính tự được điền khi `NONE` có hiệu lực. Tùy hình dạng kết quả và cấu hình tạo đối tượng, có thể không nhận được đối tượng có dữ liệu như kỳ vọng.
+With a bean declaring only `resultType` and no explicit mapping, do not expect properties to be populated automatically when `NONE` is in effect. Depending on result shape and object construction settings, you may not get an object with the expected data.
 
-Kiểu kết quả đơn có `TypeHandler`, chẳng hạn một giá trị `Long` từ `COUNT(*)`, không nên bị đánh đồng với quá trình tự động tìm nhiều thuộc tính trên bean.
+Single-value result types with a `TypeHandler`, such as a `Long` from `COUNT(*)`, should not be conflated with auto-discovering multiple properties on a bean.
 
-### 3.2. PARTIAL: tự động cho kết quả không có mapping lồng nhau
+### 3.2. `PARTIAL`: auto-map results without nested mappings
 
 ```xml
 <settings>
@@ -68,11 +68,11 @@ Kiểu kết quả đơn có `TypeHandler`, chẳng hạn một giá trị `Long
 </settings>
 ```
 
-Đây là chế độ mặc định. Nó cho phép dùng quy ước với những kết quả không có nested result mapping, đồng thời hạn chế tự động ánh xạ khi kết quả có cấu trúc lồng nhau.
+This is the default mode. It allows relying on conventions for results without nested result mappings, while restricting auto-mapping when results have nested structures.
 
-Một DTO phẳng có nhãn cột trùng thuộc tính thường là tình huống phù hợp để hiểu hành vi này. Một `resultMap` có `association` hoặc `collection` dùng nested result mapping cần được xem xét riêng, không nên suy ra hành vi từ ví dụ một bean phẳng.
+A flat DTO whose column labels match properties is a good case for understanding this behavior. A `resultMap` with `association` or `collection` using nested result mappings must be evaluated separately rather than generalizing behavior from a flat bean example.
 
-### 3.3. FULL: áp dụng tự động cả với kết quả có mapping lồng nhau
+### 3.3. `FULL`: apply auto-mapping even with nested mappings
 
 ```xml
 <settings>
@@ -80,19 +80,19 @@ Một DTO phẳng có nhãn cột trùng thuộc tính thường là tình huố
 </settings>
 ```
 
-`FULL` mở rộng phạm vi tự động ánh xạ sang các kết quả lồng nhau. Điều đó cũng mở rộng khả năng một cột của đối tượng cha bị nhận vào thuộc tính cùng tên của đối tượng con nếu không gian tên cột không rõ ràng.
+`FULL` extends auto-mapping scope to nested results. That also widens the risk that a parent object's column gets assigned into a same-named property on a child object if column namespaces are unclear.
 
-Không hiểu `FULL` là “độ chính xác cao nhất” hoặc một chế độ tự sửa mọi thuộc tính bị thiếu. Nó chỉ thay đổi phạm vi cho phép MyBatis tự tìm mapping.
+Do not view `FULL` as "highest accuracy" or a mode that automatically fixes missing properties. It only changes the scope within which MyBatis is allowed to auto-discover mappings.
 
-| Chế độ | Ý nghĩa chính | Điểm cần kiểm soát |
+| Mode | Core meaning | What to control |
 |---|---|---|
-| `NONE` | Không dựa vào việc tự tìm mapping | Phải cung cấp các mapping cần thiết |
-| `PARTIAL` | Tự động ở kết quả không có nested result mapping | Không suy rộng sang cấu trúc join lồng nhau |
-| `FULL` | Tự động cả ở kết quả lồng nhau | Cần tránh nhãn cột có thể khớp nhầm nhiều đối tượng |
+| `NONE` | Do not rely on auto-discovering mappings | Must provide all required mappings |
+| `PARTIAL` | Auto-map results without nested result mappings | Do not extrapolate to nested join structures |
+| `FULL` | Auto-map nested results as well | Avoid column labels that can accidentally match multiple objects |
 
-## 4. Ví dụ một resultMap trộn mapping rõ ràng và tự động
+## 4. Example of a `resultMap` Mixing Explicit and Auto-Mapping
 
-### 4.1. Bảng thực hành
+### 4.1. Practice table
 
 ```sql
 CREATE TABLE customer (
@@ -111,7 +111,7 @@ VALUES (
 );
 ```
 
-### 4.2. Lớp Java
+### 4.2. Java class
 
 ```java
 package example.customers;
@@ -167,7 +167,7 @@ public class CustomerView {
 }
 ```
 
-### 4.3. Cấu hình quy ước tên
+### 4.3. Naming convention configuration
 
 ```xml
 <settings>
@@ -177,9 +177,9 @@ public class CustomerView {
 </settings>
 ```
 
-`credit_limit` có thể đối chiếu với `creditLimit`. `customer_id` và `full_name` vẫn cần mapping rõ vì lớp dùng `id` và `displayName`.
+`credit_limit` can match `creditLimit`. `customer_id` and `full_name` still need explicit mappings because the class uses `id` and `displayName`.
 
-### 4.4. Mapper cục bộ bật tự động ánh xạ
+### 4.4. Local Mapper enabling auto-mapping
 
 Interface:
 
@@ -214,37 +214,37 @@ XML:
 </mapper>
 ```
 
-Trong ví dụ:
+In the example:
 
-| Thuộc tính | Cách được điền |
+| Property | How it is populated |
 |---|---|
-| `id` | Mapping tường minh từ `customer_id` |
-| `displayName` | Mapping tường minh từ `full_name` |
-| `email` | Tự động theo tên trùng nhau |
-| `creditLimit` | Tự động theo quy tắc dấu gạch dưới |
-| `active` | Tự động theo tên trùng nhau |
+| `id` | Explicit mapping from `customer_id` |
+| `displayName` | Explicit mapping from `full_name` |
+| `email` | Auto-mapped by matching name |
+| `creditLimit` | Auto-mapped by underscore rule |
+| `active` | Auto-mapped by matching name |
 
-Các thuộc tính đã khai báo mapping tường minh không cần một mapping tự động thứ hai. Cách trộn này hữu ích khi phần lớn tên đã theo quy ước, chỉ vài trường có tên khác ý nghĩa.
+Properties with explicit mappings declared do not need a second auto-mapping. This mixed approach is useful when most names follow convention and only a few fields have different domain names.
 
-## 5. Thuộc tính autoMapping cục bộ có ưu tiên riêng
+## 5. Local `autoMapping` Attribute Has Its Own Precedence
 
-Với `autoMapping="true"`, resultMap đó chủ động cho phép phần tự động ngay cả khi thiết lập toàn cục là `NONE`.
+With `autoMapping="true"`, that `resultMap` actively enables auto-mapping even if the global setting is `NONE`.
 
-Ngược lại, `autoMapping="false"` tắt phần tự động trên resultMap đó ngay cả khi toàn cục là `FULL`.
+Conversely, `autoMapping="false"` disables auto-mapping on that `resultMap` even if the global setting is `FULL`.
 
-| Toàn cục | Cục bộ trên resultMap | Hành vi tại resultMap đó |
+| Global | Local on `resultMap` | Behavior on that `resultMap` |
 |---|---|---|
-| `NONE` | Không khai báo | Không tự động |
-| `NONE` | `true` | Cho phép tự động |
-| `PARTIAL` | `false` | Không tự động |
-| `FULL` | `false` | Không tự động |
-| Bất kỳ | Không khai báo | Dựa vào chính sách toàn cục và ngữ cảnh mapping |
+| `NONE` | Not specified | No auto-mapping |
+| `NONE` | `true` | Auto-mapping allowed |
+| `PARTIAL` | `false` | No auto-mapping |
+| `FULL` | `false` | No auto-mapping |
+| Any | Not specified | Follows global policy and mapping context |
 
-Phạm vi cục bộ cần được đọc ở đúng resultMap đang áp dụng. Nếu đối tượng con dùng một resultMap riêng, hãy kiểm tra chính cấu hình của resultMap con. Không giả định một thuộc tính ở cha mô tả đầy đủ mọi ánh xạ con.
+Local scope must be checked on the exact `resultMap` being applied. If a child object uses a separate `resultMap`, inspect the child `resultMap`'s own configuration. Do not assume an attribute on the parent fully dictates every child mapping.
 
-### Một resultMap chỉ nhận các cột đã khai báo
+### A `resultMap` receiving only declared columns
 
-Thêm phần sau bên trong mapper của ví dụ:
+Add the following inside the example's mapper:
 
 ```xml
 <resultMap id="customerExplicitMap"
@@ -264,40 +264,40 @@ Thêm phần sau bên trong mapper của ví dụ:
 </select>
 ```
 
-Phương án này không cần `mapUnderscoreToCamelCase` để điền `creditLimit`, vì cặp `credit_limit`–`creditLimit` đã được chỉ rõ.
+This option does not need `mapUnderscoreToCamelCase` to populate `creditLimit`, because the pair `credit_limit`–`creditLimit` is explicitly specified.
 
-Nếu chỉ đổi `autoMapping` của `customerMixedMap` thành `false` nhưng vẫn giữ hai mapping ban đầu, chỉ `id` và `displayName` được khai báo để nhận dữ liệu. Những thuộc tính còn lại không tự được bổ sung chỉ vì lớp có setter.
+If you merely change `autoMapping` on `customerMixedMap` to `false` while keeping only the original two mappings, only `id` and `displayName` are declared to receive data. The remaining properties are not automatically filled just because the class has setters.
 
-## 6. Kiểm soát nhãn cột và quy tắc camelCase
+## 6. Controlling Column Labels and the camelCase Rule
 
-Một nguồn nhầm lẫn thường gặp là sửa SQL và cấu hình riêng rẽ.
+A common source of confusion is editing SQL and configuration independently.
 
 ```sql
 SELECT customer_id AS id, full_name AS display_name
 FROM customer;
 ```
 
-Với nhãn cột được sử dụng:
+With the resulting column labels:
 
-- `id` có thể khớp `id`.
-- `display_name` có thể khớp `displayName` nếu bật quy tắc dấu gạch dưới.
-- Một `resultMap` còn khai báo `column="full_name"` không còn mô tả đúng nhãn đã chọn.
+- `id` can match `id`.
+- `display_name` can match `displayName` if the underscore rule is enabled.
+- A `resultMap` still declaring `column="full_name"` no longer describes the chosen label accurately.
 
-Alias và `resultMap.column` là hai phía của cùng hợp đồng kết quả. Nếu đổi alias, cần xem lại mọi mapping sử dụng truy vấn đó.
+Aliases and `resultMap.column` are two sides of the same result contract. If an alias changes, review every mapping using that query.
 
-`mapUnderscoreToCamelCase` chỉ là quy tắc đối chiếu tên. Nó không:
+`mapUnderscoreToCamelCase` is strictly a name-matching rule. It does not:
 
-- Bật tự động ánh xạ khi nơi đó đã tắt.
-- Đổi `full_name` thành một tên nghiệp vụ bất kỳ.
-- Chuyển mọi khóa `Map` thành camelCase.
-- Tạo cấu trúc đối tượng con từ một tên cột có dấu gạch dưới.
-- Sửa một kiểu dữ liệu không có cách chuyển đổi phù hợp.
+- Turn auto-mapping on where it is disabled.
+- Convert `full_name` into an arbitrary domain name.
+- Convert all `Map` keys to camelCase.
+- Create child object structures from an underscore-separated column name.
+- Fix a data type that lacks an appropriate conversion path.
 
-Tên thuộc tính Java cần chính xác theo mô hình. Một lớp không có đường gán thích hợp hoặc một constructor cần mapping riêng vẫn phải được thiết kế theo cơ chế tương ứng.
+Java property names must match the model accurately. A class lacking an appropriate assignment path or a constructor needing dedicated mapping must still be designed with the corresponding mechanism.
 
-## 7. Phát hiện cột chưa biết: NONE, WARNING và FAILING
+## 7. Detecting Unknown Columns: `NONE`, `WARNING`, and `FAILING`
 
-Thiết lập `autoMappingUnknownColumnBehavior` tác động khi MyBatis đang xét tự động ánh xạ và gặp cột không tìm được đích phù hợp, hoặc trường hợp không có cách xử lý kiểu thích hợp cho đích đó.
+The `autoMappingUnknownColumnBehavior` setting takes effect when MyBatis evaluates auto-mapping and encounters a column with no matching target, or cases lacking an appropriate type handler for that target.
 
 ```xml
 <settings>
@@ -305,19 +305,19 @@ Thiết lập `autoMappingUnknownColumnBehavior` tác động khi MyBatis đang 
 </settings>
 ```
 
-Các lựa chọn:
+Options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `NONE` | Không có hành động bổ sung theo cơ chế phát hiện cột chưa biết |
-| `WARNING` | Ghi cảnh báo |
-| `FAILING` | Ném ngoại lệ |
+| `NONE` | No additional action from unknown-column detection |
+| `WARNING` | Logs a warning |
+| `FAILING` | Throws an exception |
 
-`NONE` ở đây là giá trị của **chính sách cột chưa biết**, khác với `NONE` của **phạm vi tự động ánh xạ**. Tên giống nhau nhưng vai trò khác nhau.
+`NONE` here is a value of the **unknown-column policy**, distinct from `NONE` in the **auto-mapping scope**. The name is the same, but the role is different.
 
-### Ví dụ cột thừa trong kết quả
+### Extra column example in a result
 
-Giữ `customerMixedMap` với `autoMapping="true"`, rồi chọn thêm:
+Keep `customerMixedMap` with `autoMapping="true"`, then select an extra column:
 
 ```sql
 SELECT
@@ -331,39 +331,39 @@ FROM customer
 WHERE customer_id = ?;
 ```
 
-Lớp `CustomerView` không có thuộc tính tương ứng `migration_tag` hoặc `migrationTag`.
+The `CustomerView` class has no property matching `migration_tag` or `migrationTag`.
 
-- Với `NONE`, cột này không được điền và không có cảnh báo từ chính sách đó.
-- Với `WARNING`, có thể quan sát cảnh báo nếu cấu hình logging cho phép hiển thị.
-- Với `FAILING`, quá trình ánh xạ thất bại thay vì âm thầm bỏ qua.
+- With `NONE`, this column is unpopulated and produces no warning from that policy.
+- With `WARNING`, a warning can be observed if logging configuration allows displaying it.
+- With `FAILING`, mapping fails instead of silently skipping.
 
-Nếu dùng `WARNING`, cần bảo đảm logger liên quan thực sự hiển thị mức cảnh báo. Một thiết lập có khả năng ghi log nhưng log bị lọc vẫn không cung cấp tín hiệu mà người vận hành mong muốn.
+If using `WARNING`, ensure the relevant logger actually displays warning-level messages. A configuration capable of logging whose logs are filtered out still fails to deliver the signal operators expect.
 
-### Chính sách này không kiểm tra mọi loại thiếu dữ liệu
+### This policy does not catch every kind of missing data
 
-Nó không phải một bộ kiểm tra schema tổng quát. Cần phân biệt:
+It is not a general schema validator. Distinguish carefully:
 
-| Tình huống | Có thể trông cậy chính sách cột chưa biết không? |
+| Situation | Can you rely on the unknown-column policy? |
 |---|---|
-| SQL trả một cột không tìm được đích trong quá trình tự động ánh xạ | Đây là trường hợp chính sách có thể phát hiện |
-| DTO có một thuộc tính nhưng SQL không chọn cột nào cho nó | Không tự bảo đảm phát hiện |
-| `autoMapping="false"` và truy vấn có thêm một cột không được khai báo | Không có bước tự động tương ứng để chính sách này kiểm tra |
-| Alias thay đổi làm một mapping tường minh không còn đúng | Không thay thế việc xác minh hợp đồng mapping |
-| Kết quả là Map nhận các khóa linh hoạt | Không tạo ra hợp đồng thuộc tính cố định như một bean |
-| Giá trị thực tế lỗi chuyển đổi kiểu | Còn phụ thuộc lỗi đọc dữ liệu và TypeHandler, không chỉ chính sách cột chưa biết |
+| SQL returns a column with no target during auto-mapping | This is the case the policy can detect |
+| DTO has a property, but SQL selects no column for it | Detection is not guaranteed |
+| `autoMapping="false"` and query adds an undeclared column | There is no corresponding auto-mapping step for this policy to check |
+| Alias change breaks an explicit mapping | Does not replace verifying the mapping contract |
+| Result is a Map accepting flexible keys | Does not create a fixed property contract like a bean |
+| Actual value fails type conversion | Also depends on data reading errors and `TypeHandler`, not just unknown-column policy |
 
-Bật `FAILING` không chứng minh rằng mọi thuộc tính bắt buộc đã được điền. Vẫn cần xác minh các giá trị mà nghiệp vụ thực sự sử dụng.
+Enabling `FAILING` does not prove all required properties were populated. You still need to verify values actually used by business logic.
 
-## 8. Vì sao FULL dễ gây nhầm trong kết quả join?
+## 8. Why Is `FULL` Error-Prone in Join Results?
 
-Giả sử có hai lớp:
+Suppose there are two classes:
 
 ```text
 PostView:   id, title, author
 AuthorView: id, name
 ```
 
-Một truy vấn chọn:
+A query selects:
 
 ```sql
 SELECT
@@ -375,7 +375,7 @@ FROM post p
 LEFT JOIN author a ON a.id = p.author_id;
 ```
 
-Mapping chưa đầy đủ:
+Incomplete mapping:
 
 ```xml
 <resultMap id="postLooseMap" type="example.posts.PostView">
@@ -389,22 +389,22 @@ Mapping chưa đầy đủ:
 </resultMap>
 ```
 
-`AuthorView` có thuộc tính `id` nhưng chưa có mapping tường minh cho `author_id`. Với chế độ `FULL`, cột kết quả có nhãn `id` của bài viết có thể được tự động điền vào `author.id` vì tên thuộc tính khớp.
+`AuthorView` has an `id` property, yet lacks an explicit mapping for `author_id`. Under `FULL` mode, the post's result column labeled `id` can be auto-mapped into `author.id` because the property name matches.
 
-Ví dụ bài viết có ID `20`, tác giả có ID `7`, đối tượng có thể nhận nhầm:
+For example, if the post has ID `20` and the author has ID `7`, the object may wrongly receive:
 
 ```text
 post.id        = 20
-post.author.id = 20  // Giá trị thuộc bài viết đã đi vào tác giả.
+post.author.id = 20  // Value belonging to the post went into the author.
 ```
 
-Đây là lỗi nguy hiểm vì kiểu dữ liệu vẫn hợp lệ. Không có một lỗi chuyển số sang chuỗi để buộc chương trình dừng.
+This is a dangerous bug because the data type is still valid. There is no number-to-string conversion error to halt the program.
 
-Nếu bật chính sách cột chưa biết nghiêm ngặt, `FULL` còn có thể sinh cảnh báo hoặc lỗi ở các cột không thuộc đối tượng đang được xét. Cần đọc các tín hiệu trong ngữ cảnh mapping lồng nhau, thay vì coi mọi cột của một hàng join đều phải đi vào mọi lớp.
+If strict unknown-column policy is enabled, `FULL` may also generate warnings or errors on columns not belonging to the object currently under inspection. Interpret signals in the context of nested mapping rather than expecting every column of a joined row to belong to every class.
 
-## 9. Làm rõ join bằng alias, prefix và mapping tường minh
+## 9. Clarifying Joins with Aliases, Prefixes, and Explicit Mapping
 
-Có thể đặt nhãn riêng cho từng phía:
+You can assign separate labels for each side:
 
 ```sql
 SELECT
@@ -416,7 +416,7 @@ FROM post p
 LEFT JOIN author a ON a.id = p.author_id;
 ```
 
-Cấu hình phần tác giả:
+Author mapping configuration:
 
 ```xml
 <resultMap id="authorMap"
@@ -427,7 +427,7 @@ Cấu hình phần tác giả:
 </resultMap>
 ```
 
-Cấu hình bài viết:
+Post mapping configuration:
 
 ```xml
 <resultMap id="postMap"
@@ -443,61 +443,61 @@ Cấu hình bài viết:
 </resultMap>
 ```
 
-Trong `authorMap`, các tên `id`, `name` được sử dụng với prefix `author_`, nên tương ứng các nhãn `author_id`, `author_name` của truy vấn này. `notNullColumn="id"` cũng được xét với prefix, giúp thể hiện điều kiện tồn tại của phía tác giả theo cột `author_id`.
+Inside `authorMap`, the names `id` and `name` are used with prefix `author_`, thus matching labels `author_id` and `author_name` from this query. `notNullColumn="id"` is also evaluated with the prefix, expressing the author's existence condition via column `author_id`.
 
-Cách này làm rõ ba việc:
+This clarifies three things:
 
-- Bài viết nhận giá trị từ các cột `post_...` đã chỉ định.
-- Tác giả nhận giá trị trong không gian cột `author_...`.
-- Không dựa vào việc tự động tìm các thuộc tính còn thiếu ở cả hai resultMap.
+- The post receives values from the specified `post_...` columns.
+- The author receives values within the `author_...` column namespace.
+- Neither `resultMap` relies on auto-discovering missing properties.
 
-`columnPrefix` giúp tái sử dụng một cấu hình con khi nhiều truy vấn đặt prefix khác nhau. Nó không thay thế alias trong SQL: các nhãn cột thực tế vẫn phải khớp với prefix và tên cột đã khai báo.
+`columnPrefix` lets you reuse a child configuration when multiple queries apply different prefixes. It does not replace aliases in SQL: actual column labels must still match the declared prefix and column names.
 
-Các lớp `PostView` và `AuthorView` trong phần này là mô hình minh họa cho cấu trúc join; khi triển khai cần khai báo bean có các thuộc tính và đường gán tương ứng. Điểm cần kiểm soát là nguồn của từng thuộc tính, đặc biệt các tên phổ biến như `id`, `name`, `status`.
+The `PostView` and `AuthorView` classes here illustrate the join structure; when implementing, declare beans with matching properties and assignment paths. What must be controlled is the source of every property, especially common names like `id`, `name`, and `status`.
 
-## 10. NULL và hàng rỗng là hai lớp hành vi khác
+## 10. `NULL` and Empty Rows Are Two Separate Behavior Classes
 
-### 10.1. callSettersOnNulls không quyết định cột nào khớp
+### 10.1. `callSettersOnNulls` does not decide which columns match
 
-Nếu `email` đã khớp đúng thuộc tính nhưng giá trị SQL là NULL:
+If `email` already matches the right property but the SQL value is `NULL`:
 
-- Với cấu hình thông thường, setter không nhất thiết được gọi với `null`.
-- Nếu bean có một giá trị khởi tạo riêng, giá trị đó có thể vẫn còn.
-- Khi bật `callSettersOnNulls`, MyBatis có thể gọi setter cho giá trị NULL ở thuộc tính có kiểu tham chiếu; không thể gán NULL cho primitive.
+- Under typical configuration, the setter is not necessarily called with `null`.
+- If the bean has a custom initializer value, that value may remain.
+- When `callSettersOnNulls` is enabled, MyBatis can call setters for `NULL` values on reference-type properties; `NULL` cannot be assigned to primitives.
 
-Với map, thiết lập này còn liên quan đến việc entry có giá trị `null` có được thêm vào hay không.
+For maps, this setting also governs whether an entry with value `null` is inserted.
 
-Không dùng một giá trị khởi tạo Java để kết luận SQL đã trả giá trị đó. Ví dụ `active = false` trong đối tượng không tự chứng minh cột SQL là `FALSE` nếu thuộc tính chưa được gán.
+Do not use a Java initial value to conclude SQL returned that value. For example, `active = false` in an object does not prove the SQL column was `FALSE` if the property was never assigned.
 
-### 10.2. returnInstanceForEmptyRow không tạo dữ liệu bị thiếu
+### 10.2. `returnInstanceForEmptyRow` does not fabricate missing data
 
-Khi mọi cột của một hàng đều là NULL, cấu hình mặc định có thể khiến MyBatis không trả một đối tượng rỗng cho hàng đó. `returnInstanceForEmptyRow` điều khiển hành vi liên quan.
+When all columns of a row are `NULL`, default configuration may prevent MyBatis from returning an empty object for that row. `returnInstanceForEmptyRow` controls the related behavior.
 
-Bật nó không làm một cột chưa chọn xuất hiện trong kết quả, không sửa một mapping sai và không chứng minh rằng một đối tượng con của left join thật sự tồn tại.
+Enabling it does not make an unselected column appear in the result, does not fix a broken mapping, and does not prove a left-joined child object actually exists.
 
-Với quan hệ tùy chọn, hãy thiết kế rõ cột định danh phía con, các alias, mapping và điều kiện như `notNullColumn` khi cần. Đừng thay toàn bộ logic tồn tại của quan hệ bằng một thiết lập tạo đối tượng rỗng toàn cục.
+For optional relationships, explicitly design the child identifier column, aliases, mappings, and conditions like `notNullColumn` when needed. Do not replace relationship existence logic with a global empty-row instantiation setting.
 
-## 11. Chọn phạm vi quy ước có chủ đích
+## 11. Choosing Convention Scope Intentionally
 
-Có thể dựa vào các nguyên tắc sau khi thiết kế mapper:
+You can rely on these guidelines when designing mappers:
 
-| Loại truy vấn | Cách giữ hợp đồng rõ ràng |
+| Query type | How to keep the contract clear |
 |---|---|
-| Một bean phẳng, tên cột thống nhất | `resultType` với alias hoặc quy ước đặt tên đã xác định |
-| Một vài tên khác quy ước | Mapping tường minh cho các tên khác, phần còn lại tự động theo chính sách được chọn |
-| DTO có hợp đồng cần giới hạn chặt | `resultMap autoMapping="false"` với danh sách mapping rõ ràng |
-| Join tạo nhiều đối tượng lồng nhau | Alias không mơ hồ, prefix khi thích hợp, mapping định danh và thuộc tính đầy đủ |
-| Cần phát hiện cột phát sinh ngoài ý muốn | Dùng chính sách cột chưa biết ở nơi có tự động ánh xạ và hiểu giới hạn của nó |
+| Flat bean, consistent column names | `resultType` with aliases or an established naming convention |
+| A few names outside convention | Explicit mapping for differing names, remaining fields auto-mapped per chosen policy |
+| DTO with a tightly constrained contract | `resultMap autoMapping="false"` with explicit mapping list |
+| Join creating nested objects | Unambiguous aliases, prefixes where appropriate, complete identity and property mappings |
+| Need to detect unexpected columns | Use unknown-column policy where auto-mapping applies and understand its limits |
 
-Không chuyển sang `FULL` chỉ vì một trường lồng nhau chưa được điền. Trước hết cần xác định cột nguồn, nhãn kết quả, resultMap con và thuộc tính đích. Một mapping còn thiếu thường nên được làm rõ tại chính quan hệ đó.
+Do not switch to `FULL` just because a nested field is unpopulated. First trace the source column, result label, child `resultMap`, and target property. A missing mapping should generally be made explicit right on that relationship.
 
-Cũng không cần tắt tự động trên toàn ứng dụng chỉ vì một truy vấn join phức tạp. Cấu hình cục bộ cho phép giới hạn chính sách tại nơi cần, miễn là phạm vi này được ghi nhận và kiểm chứng nhất quán.
+Nor should you disable auto-mapping application-wide just for one complex join query. Local configuration lets you bound the policy where needed, provided that scope is consistently documented and tested.
 
-Dù chọn cách nào, nên liệt kê cột cần thiết thay vì dùng `SELECT *` trong các hợp đồng ổn định. Thêm một cột vào bảng có thể vô tình làm thay đổi kết quả tự động nếu lớp Java cũng có thuộc tính trùng tên.
+Whichever approach you choose, list required columns instead of using `SELECT *` in stable contracts. Adding a column to a table can inadvertently alter auto-mapped results if the Java class happens to have a matching property name.
 
-## 12. Xác minh hành vi tại điểm gọi mapper
+## 12. Verifying Behavior at the Mapper Call Site
 
-Đoạn mã sau dùng mapper khách hàng của ví dụ, với `SqlSessionFactory sqlSessionFactory` đã cấu hình:
+The following snippet uses the example customer mapper with a configured `SqlSessionFactory sqlSessionFactory`:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -512,30 +512,30 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Với các cấu hình đã trình bày và dữ liệu mẫu, cả hai đều nhận được hạn mức. Nhưng nguồn bảo đảm khác nhau:
+With the presented configurations and sample data, both receive the credit limit. Yet their guarantees come from different sources:
 
 ```text
 mixed.creditLimit
-    → phụ thuộc phần tự động và quy tắc credit_limit → creditLimit
+    → relies on auto-mapping and the rule credit_limit → creditLimit
 
 explicit.creditLimit
-    → phụ thuộc cặp column="credit_limit", property="creditLimit"
+    → relies on the pair column="credit_limit", property="creditLimit"
 ```
 
-Nếu tắt quy tắc camelCase, mapping tường minh vẫn mô tả đúng quan hệ tên. Với mapping trộn, kết quả của phần tự động có thể thay đổi hoặc phát sinh cảnh báo/lỗi theo chính sách cột chưa biết.
+If the camelCase rule is turned off, the explicit mapping still accurately describes the name relationship. With the mixed mapping, the auto-mapped portion's outcome may change or trigger warnings/errors depending on the unknown-column policy.
 
-Không chỉ kiểm tra rằng phương thức trả một đối tượng khác NULL. Cần quan sát từng trường bắt buộc, định danh của đối tượng con và trường hợp không có quan hệ để phát hiện các lỗi ánh xạ vẫn tạo ra đối tượng trông hợp lệ.
+Do not only verify that the method returns a non-NULL object. Inspect every required field, child object identities, and absent-relationship cases to catch mapping bugs that still produce seemingly valid objects.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Thực hiện các thay đổi cấu hình trong từng lượt thực hành riêng để biết rõ yếu tố nào tạo ra hành vi:
+Perform the configuration changes in separate practice runs to see clearly which factor drives each behavior:
 
-1. Đọc `CustomerView` bằng mapping trộn và mapping tường minh; đối chiếu năm thuộc tính.
-2. Tắt `mapUnderscoreToCamelCase` và quan sát `creditLimit` ở hai phương án.
-3. Đặt toàn cục là `NONE`, giữ `autoMapping="true"` ở mapping trộn, rồi giải thích vì sao cấu hình cục bộ vẫn có tác dụng.
-4. Đổi mapping trộn sang `autoMapping="false"` nhưng chưa thêm các phần tử còn thiếu; xác định thuộc tính nào không còn được điền.
-5. Thêm cột `migration_tag` trong kết quả và quan sát khác biệt giữa chính sách `NONE`, `WARNING`, `FAILING` khi tự động ánh xạ đang chạy.
-6. Phân tích ví dụ bài viết–tác giả: chỉ ra cột `id` có thể đi nhầm vào đâu khi dùng `FULL`, rồi đối chiếu phương án có prefix.
-7. Thử dữ liệu có cột NULL và phân biệt lỗi tên mapping với chính sách gọi setter cho NULL.
+1. Read `CustomerView` using mixed mapping and explicit mapping; compare all five properties.
+2. Disable `mapUnderscoreToCamelCase` and observe `creditLimit` under both options.
+3. Set the global setting to `NONE` while keeping `autoMapping="true"` on the mixed mapping, then explain why the local setting still takes effect.
+4. Change the mixed mapping to `autoMapping="false"` without adding the missing elements; identify which properties stop getting populated.
+5. Add a `migration_tag` column to the result and observe the difference among `NONE`, `WARNING`, and `FAILING` policies while auto-mapping runs.
+6. Analyze the post–author example: pinpoint where the `id` column can go wrong under `FULL`, then compare with the prefixed version.
+7. Test data containing `NULL` columns and distinguish mapping name errors from the setter-calling policy on `NULL`.
 
-Một cấu hình tự động ánh xạ có thể kiểm soát được khi người đọc chỉ ra được phạm vi tự động, quy tắc tên, chính sách cột chưa biết và các mapping cục bộ có ưu tiên. Khi có join hoặc thay đổi schema, cần đối chiếu lại hợp đồng này với SQL và mô hình Java đang thực sự được sử dụng.
+An auto-mapping configuration is under control when readers can point out the auto-mapping scope, naming rules, unknown-column policy, and local mappings that take precedence. Whenever joins or schema changes occur, re-verify this contract against the SQL and Java model actually in use.

@@ -1,39 +1,39 @@
-# Phân biệt `close()`, `abort()` và mất kết nối ngoài ý muốn trong JDBC
+# Distinguishing `close()`, `abort()`, and Unexpected Connection Loss in JDBC
 
-## 1. Vì sao ba trạng thái này không giống nhau?
+## 1. Why Are These Three States Not the Same?
 
-Trong **JDBC (Java Database Connectivity)**, một `java.sql.Connection` đại diện cho phiên làm việc mà mã Java dùng để truy cập cơ sở dữ liệu quan hệ. Trong quá trình thực thi, connection có thể được kết thúc chủ động bằng `close()`, bị yêu cầu chấm dứt khẩn cấp bằng `abort(Executor)`, hoặc mất khả năng trao đổi dữ liệu khi ứng dụng chưa hề gọi hai phương thức đó.
+In **JDBC (Java Database Connectivity)**, a `java.sql.Connection` represents the session Java code uses to access a relational database. During execution, a connection can be ended proactively via `close()`, ordered to terminate urgently via `abort(Executor)`, or lose its ability to exchange data without the application ever calling either method.
 
-Ba trường hợp có nguyên nhân, biểu hiện và cách xử lý khác nhau:
+The three scenarios differ in cause, symptoms, and proper handling:
 
-| Tình huống | Ai khởi phát? | Ý định | Hành động phù hợp |
+| Scenario | Who Initiates It? | Intent | Appropriate Action |
 | --- | --- | --- | --- |
-| Gọi `connection.close()` | Mã ứng dụng hoặc khối `try-with-resources` | Giải phóng kết nối khi đã hoàn thành công việc | Đóng bình thường sau khi đã hoàn tất hoặc xử lý giao dịch |
-| Gọi `connection.abort(executor)` | Mã quản lý hạ tầng/ứng dụng | Yêu cầu chấm dứt kết nối khi không thể dựa vào đóng bình thường | Chỉ dùng khi có lý do cần ngắt khẩn cấp; kiểm tra hỗ trợ của driver và pool |
-| Kết nối mất ngoài ý muốn | Sự cố mạng, máy chủ, proxy, timeout, driver hoặc thiết bị trung gian | Không phải quyết định đóng của ứng dụng | Nhận diện lỗi, loại bỏ kết nối hỏng và quyết định phục hồi/retry an toàn |
+| Calling `connection.close()` | Application code or `try-with-resources` block | Release the connection once work is finished | Normal closure after completing or handling the transaction |
+| Calling `connection.abort(executor)` | Infrastructure/application management code | Request terminating a connection when normal closing cannot be relied upon | Use only when urgent termination is needed; check driver and pool support |
+| Unexpected connection loss | Network outage, server, proxy, timeout, driver, or intermediary failure | Not an application decision to close | Detect error, discard broken connection, and decide safe recovery/retry |
 
-Điểm dễ nhầm: **một `Connection` không bị đóng bởi mã Java vẫn có thể đã mất liên lạc với máy chủ**. Ngược lại, `close()` được gọi thành công không nhất thiết có nghĩa socket vật lý đã bị đóng ngay, nếu ứng dụng sử dụng connection pool.
+Common misconception: **a `Connection` not closed by Java code may still have lost communication with the server**. Conversely, a successful `close()` call does not necessarily mean the physical socket closed immediately if the application uses a connection pool.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng lấy Connection] --> B{Điều gì xảy ra?}
-    B -->|Kết thúc công việc bình thường| C[commit/rollback nếu cần]
+    A[Application acquires Connection] --> B{What happens?}
+    B -->|Normal completion of work| C[commit/rollback if needed]
     C --> D[close / try-with-resources]
-    B -->|Cần ngắt khẩn cấp| E[abort với Executor phù hợp]
-    B -->|Mạng hoặc DB gặp sự cố| F[SQLException / kiểm tra kết nối]
-    F --> G[Loại bỏ kết nối không tin cậy]
-    D --> H[Không dùng lại handle đã đóng]
+    B -->|Urgent termination needed| E[abort with suitable Executor]
+    B -->|Network or DB failure| F[SQLException / connection check]
+    F --> G[Discard untrusted connection]
+    D --> H[Do not reuse closed handle]
     E --> H
-    G --> I[Chỉ lấy kết nối mới và retry khi an toàn]
+    G --> I[Only acquire new connection and retry when safe]
 ```
 
-Bài học tập trung vào vòng đời `Connection`, cách xử lý lỗi và những hệ quả của giao dịch. Nó không phụ thuộc một driver cụ thể; các ví dụ sử dụng `javax.sql.DataSource` đã được ứng dụng cấu hình.
+This lesson focuses on `Connection` lifecycle, error handling, and transaction consequences. It does not depend on a specific driver; examples use a `javax.sql.DataSource` configured by the application.
 
-## 2. `close()`: kết thúc phạm vi sử dụng một cách bình thường
+## 2. `close()`: Ending Usage Scope Normally
 
-`Connection.close()` là phương thức JDBC để **giải phóng ngay khi không còn cần sử dụng connection**. Với kết nối trực tiếp, driver giải phóng tài nguyên của connection; với connection pool, `close()` trên **connection logic** thường trả đối tượng về pool để một tác vụ khác có thể mượn sau này.
+`Connection.close()` is the JDBC method to **release immediately when the connection is no longer needed**. With direct connections, the driver releases the connection's resources; with a connection pool, calling `close()` on the **logical connection** usually returns the object to the pool so another task can borrow it later.
 
-Mẫu sử dụng thông dụng nhất là `try-with-resources`:
+The most common usage pattern is `try-with-resources`:
 
 ```java
 import java.sql.Connection;
@@ -58,66 +58,66 @@ public final class UserLookup {
                         ? rs.getString("full_name")
                         : null;
             }
-        } // Đóng ResultSet, PreparedStatement, Connection.
+        } // Closes ResultSet, PreparedStatement, Connection.
     }
 }
 ```
 
-Giả sử `DataSource` kết nối đến cơ sở dữ liệu có bảng `app_user(id, full_name)`. Khi phương thức kết thúc, `try-with-resources` tự gọi `close()` cho các tài nguyên đã được khởi tạo thành công, **kể cả khi một lệnh SQL ném `SQLException` hoặc có `return` trong khối**.
+Assume `DataSource` connects to a database containing table `app_user(id, full_name)`. When the method exits, `try-with-resources` automatically calls `close()` on all successfully initialized resources, **even if an SQL command throws `SQLException` or a `return` occurs inside the block**.
 
-### Đóng tài nguyên theo đúng phạm vi
+### Closing Resources in the Proper Scope
 
-| Tài nguyên | Tạo từ đâu? | Khi nào đóng? |
+| Resource | Created From | When to Close? |
 | --- | --- | --- |
-| `Connection` | `DataSource.getConnection()` hoặc `DriverManager.getConnection(...)` | Sau khi hoàn tất giao dịch và không còn thao tác JDBC trong phạm vi đó |
-| `PreparedStatement` | `connection.prepareStatement(sql)` | Sau khi không cần thực thi lại statement |
-| `ResultSet` | `statement.executeQuery()` hoặc API JDBC trả result set | Sau khi đọc hết dữ liệu cần thiết hoặc ngừng xử lý |
+| `Connection` | `DataSource.getConnection()` or `DriverManager.getConnection(...)` | After finishing the transaction and when no further JDBC work remains in that scope |
+| `PreparedStatement` | `connection.prepareStatement(sql)` | When the statement no longer needs to be executed again |
+| `ResultSet` | `statement.executeQuery()` or JDBC API returning a result set | After reading all needed data or stopping processing |
 
-Thứ tự giải phóng nên đi **từ đối tượng phụ thuộc bên trong ra đối tượng bao ngoài**: đóng `ResultSet` trước, rồi `Statement`, cuối cùng `Connection`. Đóng statement thường cũng đóng result set hiện tại do nó tạo; vẫn nên quản lý result set rõ ràng để trả tài nguyên sớm và tránh nhầm phạm vi.
+Release order should go **from inner dependent objects outward**: close `ResultSet` first, then `Statement`, and finally `Connection`. Closing a statement usually closes its current result set as well; still, manage result sets explicitly to release resources early and avoid scope confusion.
 
-`Connection.close()` **không biến `ResultSet` thành một danh sách Java độc lập**. Không được trả `ResultSet` từ một hàm đã đóng connection và sau đó mới đọc nó. Hãy đọc dữ liệu vào DTO, record hoặc danh sách khi tài nguyên còn mở.
+`Connection.close()` **does not convert a `ResultSet` into an independent Java list**. Never return a `ResultSet` from a method that already closed the connection and read it later. Read data into DTOs, records, or lists while the resources remain open.
 
-### Đóng trong lúc còn transaction chưa hoàn tất
+### Closing While a Transaction Is Incomplete
 
-Khi `autoCommit = false`, **không được dựa vào `close()` để tự quyết định commit hay rollback**. JDBC không quy định một kết quả giao dịch thống nhất khi gọi `close()` trong lúc vẫn còn transaction đang hoạt động; hành vi có thể phụ thuộc driver, pool và hệ quản trị.
+When `autoCommit = false`, **never rely on `close()` to decide commit or rollback**. JDBC does not mandate a uniform transaction outcome when calling `close()` while an active transaction remains; behavior can depend on the driver, pool, and DBMS.
 
-Vì vậy:
+Therefore:
 
-1. `commit()` sau khi toàn bộ lệnh nghiệp vụ thành công.
-2. `rollback()` khi xử lý giao dịch thất bại và connection còn sử dụng được.
-3. Gọi `close()` (hoặc để `try-with-resources` đóng) sau khi hoàn tất việc xử lý transaction.
+1. `commit()` after all business statements succeed.
+2. `rollback()` when transaction processing fails and the connection is still usable.
+3. Call `close()` (or let `try-with-resources` close) after transaction handling finishes.
 
-Trong môi trường có transaction manager, thành phần quản lý giao dịch của ứng dụng sẽ điều phối commit/rollback; repository không được tùy tiện thay đổi `autoCommit` hoặc tự đóng một connection do transaction manager đang sở hữu.
+In environments with a transaction manager, the application's transaction management component coordinates commit/rollback; repositories must not arbitrarily change `autoCommit` or manually close a connection owned by the transaction manager.
 
-### `close()` và connection pool
+### `close()` and Connection Pools
 
-Với pool, tài nguyên mà ứng dụng nhận thường là một **handle logic**. Gọi `close()` lên handle:
+With a pool, the resource the application receives is typically a **logical handle**. Calling `close()` on the handle:
 
-- Đánh dấu handle đó đã hết phạm vi sử dụng; ứng dụng không được tiếp tục dùng lại.
-- Cho phép pool thu hồi connection vật lý hoặc trả nó về hàng đợi, tùy trạng thái và chính sách.
-- Có thể kích hoạt dọn dẹp trạng thái hoặc phát hiện lỗi trước khi pool tái sử dụng connection.
+- Marks that handle's usage scope as ended; the application must not keep using it.
+- Allows the pool to reclaim the physical connection or return it to the queue, depending on state and policy.
+- May trigger state cleanup or fault detection before the pool reuses the connection.
 
-Do đó, **`close()` không có nghĩa luôn gửi lệnh ngắt socket vật lý đến database**. Đây là lý do nên đóng connection sau mỗi đơn vị công việc ngắn, thay vì giữ connection đến hết vòng đời ứng dụng.
+Thus, **`close()` does not mean always sending a physical socket disconnect to the database**. That is why connections should be closed after each short unit of work, rather than held for the entire application lifetime.
 
-## 3. `abort(Executor)`: yêu cầu chấm dứt kết nối khi cần ngắt khẩn cấp
+## 3. `abort(Executor)`: Requesting Urgent Connection Termination
 
-Từ JDBC 4.1 (Java 7), `Connection` có phương thức:
+Since JDBC 4.1 (Java 7), `Connection` provides the method:
 
 ```java
 void abort(java.util.concurrent.Executor executor) throws SQLException;
 ```
 
-Mục đích là **chấm dứt một connection đang mở và đánh dấu nó đóng**, đồng thời sử dụng `Executor` do bên gọi cung cấp để thực hiện phần dọn dẹp có thể phải chạy riêng. API này hữu ích khi tài nguyên bị lỗi nặng hoặc đường đóng bình thường có nguy cơ mắc kẹt vì mạng/driver không phản hồi.
+Its purpose is to **terminate an open connection and mark it closed**, using the caller-provided `Executor` to run cleanup work that may need to execute separately. This API is useful when a resource is severely broken or normal closing risks hanging due to an unresponsive network/driver.
 
-Điểm cần hiểu về `abort`:
+Key points about `abort`:
 
-- Đây là **một yêu cầu ngắt kết nối**, không phải phiên bản thay thế thường xuyên cho `close()`.
-- Driver xử lý công việc chấm dứt bằng `Executor` được cung cấp; kết quả không nên được hiểu như sự bảo đảm rằng máy chủ đã kịp hủy mọi thao tác tại đúng thời điểm hàm trở về.
-- Khi connection đã đóng, lời gọi `abort` tiếp theo thường không còn công việc để làm theo contract JDBC.
-- Driver có thể ném `SQLException` hoặc báo không hỗ trợ tính năng; không nên giả định mọi phiên bản driver đều triển khai giống nhau.
-- Nếu dùng pool/container, gọi trực tiếp `abort` lên handle có thể không đi theo chính sách vô hiệu hóa connection của pool. Với ứng dụng quản lý bởi pool, ưu tiên **API đánh dấu/loại bỏ connection hỏng do pool cung cấp**, khi có.
+- It is **a request to terminate a connection**, not a routine replacement for `close()`.
+- The driver performs termination work via the supplied `Executor`; returning from the call must not be interpreted as a guarantee that the server has already cancelled every operation at that exact instant.
+- Once a connection is already closed, subsequent `abort` calls normally have no work left per the JDBC contract.
+- Drivers may throw `SQLException` or report lack of support; do not assume every driver version implements it identically.
+- When using a pool/container, calling `abort` directly on a handle may bypass the pool's connection-invalidation policy. In pool-managed applications, prefer **the pool's own API for marking/evicting broken connections**, when available.
 
-### Ví dụ minh họa lời gọi `abort`
+### Illustrative Example Calling `abort`
 
 ```java
 import java.sql.Connection;
@@ -130,98 +130,98 @@ public final class EmergencyAbortExample {
     public static void abortIfNecessary(DataSource dataSource)
             throws SQLException {
 
-        // Ví dụ kỹ thuật trên kết nối do lời gọi này tự sở hữu.
-        // Trong ứng dụng dùng pool, tuân theo API quản lý của pool.
+        // Technical example on a connection owned by this caller itself.
+        // In pooled applications, follow the pool's management API.
         ExecutorService cleanupExecutor =
                 Executors.newSingleThreadExecutor();
 
         try (Connection connection = dataSource.getConnection()) {
-            // Trong tình huống thật, chỉ gọi khi cần chấm dứt
-            // connection đang gặp sự cố nghiêm trọng.
+            // In real scenarios, call only when needing to terminate
+            // a connection experiencing a severe failure.
             connection.abort(cleanupExecutor);
         } finally {
-            // shutdown() không đợi các tác vụ đã nhận hoàn thành.
-            // Nó cho phép tác vụ đã gửi chạy hết trước khi executor dừng.
+            // shutdown() does not wait for submitted tasks to finish.
+            // It allows already-submitted tasks to complete before the executor stops.
             cleanupExecutor.shutdown();
         }
     }
 }
 ```
 
-**Đây là ví dụ cú pháp, không phải mã nên chạy trên mỗi request.** Trong đoạn mã, kết nối được abort ngay sau khi lấy chỉ để minh họa API. Ở ứng dụng thực, `abort` chỉ xuất hiện trong nhánh xử lý sự cố có chủ đích. Phải có executor đủ khả năng thực thi tác vụ dọn dẹp; không nên truyền executor đã bị tắt hoặc trì hoãn vô hạn. Hành vi cụ thể của driver cần được kiểm tra trên môi trường mục tiêu.
+**This is a syntax example, not code to run on every request.** In this snippet, the connection is aborted right after acquisition solely to illustrate the API. In real applications, `abort` appears only in deliberate incident-handling paths. An executor capable of executing cleanup tasks must be provided; never pass a shut-down or indefinitely stalled executor. Exact driver behavior must be tested on the target environment.
 
-Nếu ứng dụng đang giữ một transaction và phải abort connection, **không coi `abort` là một lời xác nhận rằng giao dịch chắc chắn đã rollback trên máy chủ**. Khi kết nối bị hỏng hoặc không thể liên lạc, thời điểm máy chủ kết thúc giao dịch có thể không quan sát được trực tiếp. Phải xử lý trạng thái nghiệp vụ một cách thận trọng, đặc biệt khi thao tác cuối có thể đã được commit trước lúc lỗi xuất hiện.
+If the application is inside a transaction and must abort the connection, **do not treat `abort` as confirmation that the transaction definitely rolled back on the server**. When a connection is broken or unreachable, when the server ended the transaction cannot be directly observed. Handle business state carefully, especially when the final operation may have committed right before the failure appeared.
 
-### Không nhầm `abort` với `Statement.cancel()`
+### Do Not Confuse `abort` with `Statement.cancel()`
 
-| Phương thức | Đối tượng tác động | Ý định |
+| Method | Target Affected | Intent |
 | --- | --- | --- |
-| `Statement.cancel()` | Một thao tác SQL đang thực thi, theo hỗ trợ của driver | Yêu cầu hủy hoạt động hiện tại của statement |
-| `Connection.abort(executor)` | Toàn bộ connection | Chấm dứt kết nối khi cần thiết |
-| `Connection.close()` | Phạm vi sử dụng connection | Giải phóng tài nguyên theo đường bình thường |
+| `Statement.cancel()` | One currently executing SQL operation, as supported by the driver | Requests cancelling the statement's active operation |
+| `Connection.abort(executor)` | The entire connection | Terminates the connection when necessary |
+| `Connection.close()` | Connection usage scope | Releases resources via the normal path |
 
-Nếu chỉ muốn giới hạn thời gian một truy vấn, trước hết xem `statement.setQueryTimeout(seconds)` và cơ chế timeout của driver; không dùng `abort()` như bộ đếm thời gian cho mọi câu SQL.
+If you only want to bound a query's execution time, first look at `statement.setQueryTimeout(seconds)` and driver timeout mechanisms; do not use `abort()` as a timer for every SQL statement.
 
-## 4. Mất kết nối ngoài ý muốn: ứng dụng chưa đóng nhưng đường truyền đã hỏng
+## 4. Unexpected Connection Loss: Application Did Not Close, Yet Communication Broke
 
-Một kết nối có thể không còn sử dụng được dù ứng dụng chưa gọi `close()` hoặc `abort()`. Một số nguyên nhân điển hình:
+A connection can become unusable even though the application never called `close()` or `abort()`. Typical causes include:
 
-- Cơ sở dữ liệu khởi động lại, failover sang nút khác hoặc tiến trình máy chủ gặp sự cố.
-- Đứt mạng, đổi địa chỉ IP, lỗi DNS, kết nối TCP bị firewall/NAT/load balancer ngắt sau thời gian nhàn rỗi.
-- Một proxy đặt giới hạn thời gian sống tối đa cho connection.
-- Network timeout hoặc socket timeout của driver xảy ra giữa chừng.
-- Connection quá cũ trong pool, hoặc đã bị database đóng mà pool chưa phát hiện.
-- Lỗi giao thức, lỗi driver hoặc sự cố tài nguyên máy chủ khiến kết nối không tiếp tục dùng được.
+- Database restart, failover to another node, or server process crash.
+- Network drop, IP change, DNS failure, or TCP connection severed by firewall/NAT/load balancer after idle periods.
+- A proxy enforcing a maximum connection lifetime.
+- Driver network timeout or socket timeout occurring mid-operation.
+- Connection aged out in the pool, or closed by the database before the pool noticed.
+- Protocol error, driver error, or server resource failure rendering the connection unusable.
 
-**Khi đường truyền bị hỏng, đối tượng `Connection` Java vẫn có thể còn tồn tại trong bộ nhớ.** Kết nối đứt không buộc đối tượng Java ngay lập tức biết rằng remote endpoint đã biến mất. Lỗi thường chỉ lộ ra khi thực thi SQL, gửi dữ liệu hoặc kiểm tra tính hợp lệ.
+**When the link breaks, the Java `Connection` object can still exist in memory.** A dropped connection does not immediately notify the Java object that the remote endpoint vanished. The failure typically surfaces only when executing SQL, sending data, or validating.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Conn as Connection/Driver
-    participant Net as Mạng/Proxy
+    participant Net as Network/Proxy
     participant DB as Database
     App->>Conn: getConnection()
-    Conn->>DB: Thiết lập kết nối thành công
-    DB-->>Conn: Kết nối sẵn sàng
-    Note over Net,DB: Mạng ngắt hoặc server restart
+    Conn->>DB: Connection established
+    DB-->>Conn: Connection ready
+    Note over Net,DB: Network drops or server restarts
     App->>Conn: isClosed()?
-    Conn-->>App: Có thể vẫn là false
+    Conn-->>App: May still be false
     App->>Conn: executeQuery()
-    Conn->>Net: Gửi yêu cầu
-    Net--xConn: Không thể giao tiếp
-    Conn-->>App: SQLException hoặc lỗi kết nối
+    Conn->>Net: Send request
+    Net--xConn: Unable to communicate
+    Conn-->>App: SQLException or connection error
 ```
 
-Sơ đồ mô tả **một tình huống có thể xảy ra**, không khẳng định mọi lần lỗi mạng đều lập tức ném exception. Nếu socket đang chờ dữ liệu mà không có timeout phù hợp, thread có thể tiếp tục chờ đến khi tầng mạng/driver phát hiện lỗi.
+The diagram depicts **one possible scenario**, not a claim that every network failure immediately throws an exception. If a socket is waiting for data without a suitable timeout, the thread may keep waiting until the network/driver layer detects the failure.
 
-## 5. `isClosed()` có chứng minh connection còn sống không?
+## 5. Does `isClosed()` Prove a Connection Is Still Alive?
 
-**Không.** `Connection.isClosed()` chủ yếu cho biết connection đã được đóng theo trạng thái mà JDBC/driver ghi nhận. Nó **không thực hiện một phép xác thực toàn diện rằng đường truyền đến máy chủ đang hoạt động và câu SQL tiếp theo chắc chắn chạy được**.
+**No.** `Connection.isClosed()` mainly indicates whether the connection has been closed according to state recorded by JDBC/the driver. It **does not perform a comprehensive verification that the network path to the server is working and the next SQL statement will succeed**.
 
-Ví dụ dưới đây là một kiểm tra **không đủ**:
+The example below is an **insufficient** check:
 
 ```java
 if (!connection.isClosed()) {
-    // SAI nếu suy luận: "chắc chắn database còn kết nối".
-    // Đường truyền có thể vừa bị mất.
+    // WRONG if inferring: "the database is definitely still connected."
+    // The network link may have just dropped.
     runNextQuery(connection);
 }
 ```
 
-Trong đó `runNextQuery(...)` chỉ là tên minh họa. Kể cả khi `isClosed()` trả `false`, kết nối vẫn có thể đã bị đứt ở tầng mạng hoặc bị đóng từ phía máy chủ.
+Here `runNextQuery(...)` is just an illustrative name. Even when `isClosed()` returns `false`, the connection may already be broken at the network layer or closed on the server side.
 
-### `isValid(timeout)` giúp gì?
+### How Does `isValid(timeout)` Help?
 
-JDBC cung cấp:
+JDBC provides:
 
 ```java
 boolean isValid(int timeout) throws SQLException;
 ```
 
-`isValid(timeout)` yêu cầu driver đánh giá kết nối có hợp lệ hay không; `timeout` tính bằng **giây**. Phương thức có thể dùng cơ chế ping/kiểm tra riêng của driver. Nó trả `false` khi kết nối không hợp lệ, có thể ném `SQLException` nếu có lỗi truy cập cơ sở dữ liệu, và thời gian/độ chính xác phụ thuộc triển khai. Giá trị âm không hợp lệ; `0` biểu thị không đặt giới hạn thời gian theo đối số của phương thức.
+`isValid(timeout)` asks the driver to evaluate whether the connection is valid; `timeout` is in **seconds**. The method may use a driver-specific ping/check mechanism. It returns `false` when the connection is invalid, may throw `SQLException` on database access errors, and timing/accuracy depends on the implementation. Negative values are invalid; `0` indicates no timeout limit via this argument.
 
-Ví dụ:
+Example:
 
 ```java
 import java.sql.Connection;
@@ -242,67 +242,67 @@ public final class ConnectionHealth {
 }
 ```
 
-Kết quả `true` cho biết connection đã vượt qua **phép kiểm tra tại thời điểm đó**; không bảo đảm query tiếp theo không gặp lỗi (có một khoảng thời gian giữa kiểm tra và sử dụng). Phần lớn connection pool đã có cơ chế kiểm tra và loại bỏ connection hỏng; ứng dụng không cần chạy `isValid()` trước **mọi** câu SQL một cách máy móc.
+A `true` result means the connection passed **the check at that moment**; it does not guarantee the next query will not fail (there is a window between check and use). Most connection pools already validate and discard broken connections; applications do not need to mechanically run `isValid()` before **every** SQL statement.
 
-### Bảng phân biệt nhanh
+### Quick Comparison Table
 
-| Kiểm tra | Trả lời đúng câu hỏi nào? | Không chứng minh điều gì? |
+| Check | Which Question Does It Answer? | What Does It Not Prove? |
 | --- | --- | --- |
-| `isClosed()` | Connection có được ghi nhận là đã đóng không? | Máy chủ còn phản hồi |
-| `isValid(timeout)` | Connection có vượt qua phép xác minh của driver lúc kiểm tra không? | Mọi query sau này đều thành công |
-| `executeQuery()/executeUpdate()` | Lệnh SQL cụ thể chạy thành công hoặc báo lỗi như thế nào? | Kết nối sẽ không lỗi ở lệnh kế tiếp |
-| Pool validation/eviction | Pool có nhận diện/loại bỏ connection hỏng theo chính sách không? | Không có lỗi mạng nào xảy ra giữa hai bước sử dụng |
+| `isClosed()` | Is the connection recorded as closed? | That the server is still responding |
+| `isValid(timeout)` | Did the connection pass driver validation at check time? | That all future queries will succeed |
+| `executeQuery()/executeUpdate()` | Did this specific SQL command succeed or fail? | That the connection will not fail on the next command |
+| Pool validation/eviction | Does the pool detect/remove broken connections per policy? | That no network error occurs between two usage steps |
 
-## 6. Cách đọc lỗi khi kết nối bị gián đoạn
+## 6. Reading Errors When a Connection Is Interrupted
 
-JDBC truyền lỗi liên quan cơ sở dữ liệu qua `SQLException` và các lớp con. Khi chẩn đoán, có thể đọc:
+JDBC communicates database-related errors through `SQLException` and its subclasses. When diagnosing, you can inspect:
 
 ```java
 catch (SQLException error) {
     System.err.println("SQLState: " + error.getSQLState());
     System.err.println("Vendor code: " + error.getErrorCode());
     System.err.println("Exception: " + error.getClass().getName());
-    // Ghi log nội bộ theo chính sách bảo mật ứng dụng.
+    // Log internally per application security policy.
     throw error;
 }
 ```
 
-Đây là đoạn minh họa phần `catch` cho một khối `try` có thao tác JDBC; không phải một method độc lập.
+This snippet illustrates the `catch` part of a `try` block containing JDBC operations; it is not a standalone method.
 
-Các thông tin hữu ích:
+Useful indicators:
 
-| Dấu hiệu | Ý nghĩa thường gặp | Giới hạn cần nhớ |
+| Indicator | Common Meaning | Limitations to Remember |
 | --- | --- | --- |
-| SQLState bắt đầu bằng `08` | Nhóm lỗi **connection exception** theo phân lớp SQLState | Nội dung và cách ánh xạ có thể khác theo driver |
-| `SQLTransientConnectionException` | Lỗi liên quan connection có thể mang tính tạm thời | Không mặc định lặp lại toàn bộ giao dịch là an toàn |
-| `SQLNonTransientConnectionException` | Lỗi kết nối mà thử lại ngay không chắc giải quyết được | Cần kiểm tra cấu hình và nguyên nhân gốc |
-| `SQLRecoverableException` | Driver gợi ý khả năng phục hồi sau bước khôi phục, chẳng hạn lấy kết nối mới | Không cho phép tái sử dụng connection hỏng hoặc retry mù |
-| Socket timeout/connection reset | Lỗi mạng hoặc driver phát hiện ngắt kết nối | Có thể chưa biết server đã nhận/xử lý lệnh tới đâu |
+| SQLState starting with `08` | **Connection exception** error class per SQLState classification | Exact text and mapping can vary by driver |
+| `SQLTransientConnectionException` | Connection-related error that may be transient | Does not mean repeating the whole transaction is automatically safe |
+| `SQLNonTransientConnectionException` | Connection error where immediate retry is unlikely to fix it | Requires inspecting configuration and root cause |
+| `SQLRecoverableException` | Driver hints recovery may be possible after recovery steps, e.g., getting a new connection | Does not permit reusing the broken connection or blind retries |
+| Socket timeout / connection reset | Network error or driver detected disconnect | May not know how far the server processed the command |
 
-Thông điệp exception như *connection reset*, *broken pipe* hoặc *communications link failure* rất hữu ích cho log, nhưng không nên chỉ dựa vào so khớp chuỗi để điều phối nghiệp vụ. Ngoài `getSQLState()`, có thể kiểm tra `getNextException()` và nguyên nhân `getCause()` để giữ ngữ cảnh, vì driver có thể đóng gói nhiều lỗi.
+Exception messages like *connection reset*, *broken pipe*, or *communications link failure* are valuable in logs, but business control flow should not rely solely on string matching. Beyond `getSQLState()`, check `getNextException()` and `getCause()` to retain full context, as drivers can wrap multiple errors.
 
-**Quy tắc an toàn:** khi driver báo connection đã hỏng, không tiếp tục gửi SQL bằng cùng handle với hy vọng nó tự phục hồi. Hãy đóng handle (để pool thu hồi/loại bỏ theo chính sách) và, nếu hợp lệ, lấy một connection mới. Riêng môi trường pool có API vô hiệu hóa connection nên dùng đúng API đó để tránh đưa handle hỏng trở lại danh sách có thể cấp phát.
+**Safety rule:** once the driver reports a broken connection, do not keep sending SQL on the same handle hoping it recovers. Close the handle (so the pool reclaims/discards it per policy) and, if valid, acquire a new connection. Specifically, in pooled environments with a connection-invalidation API, use that API to avoid putting a broken handle back into the allocatable list.
 
-## 7. Timeout: đừng nhầm giữa giới hạn truy vấn và giới hạn mạng
+## 7. Timeouts: Do Not Confuse Query Limits with Network Limits
 
-JDBC có các mức timeout khác nhau, giải quyết các giai đoạn khác nhau của thao tác:
+JDBC has multiple timeout levels addressing different stages of an operation:
 
-| API/cơ chế | Đơn vị | Tác động chính |
+| API/Mechanism | Unit | Primary Effect |
 | --- | --- | --- |
-| `DriverManager.setLoginTimeout(seconds)` / cấu hình datasource | Giây | Giới hạn thời gian chờ khi thiết lập connection, tùy driver/triển khai |
-| `Statement.setQueryTimeout(seconds)` | Giây | Yêu cầu giới hạn thời gian thực thi statement |
-| `Connection.setNetworkTimeout(executor, milliseconds)` | Mili giây | Giới hạn thời gian chờ phản hồi liên quan giao tiếp mạng, theo hỗ trợ của driver |
-| Driver socket/connect timeout | Theo từng driver | Thiết lập tầng kết nối hoặc I/O của driver |
-| Pool acquisition timeout | Theo từng pool | Thời gian chờ lấy connection từ pool khi không có sẵn |
+| `DriverManager.setLoginTimeout(seconds)` / datasource config | Seconds | Wait limit when establishing a connection, depending on driver/implementation |
+| `Statement.setQueryTimeout(seconds)` | Seconds | Requests bounding statement execution time |
+| `Connection.setNetworkTimeout(executor, milliseconds)` | Milliseconds | Bounds wait time for network communication responses, per driver support |
+| Driver socket/connect timeout | Driver-specific | Configures the driver's connection or I/O layer |
+| Pool acquisition timeout | Pool-specific | Wait time to borrow a connection from the pool when none is available |
 
-Ví dụ giới hạn thời gian cho một câu truy vấn:
+Example bounding execution time for a query:
 
 ```java
 String sql = "SELECT id FROM app_user WHERE active = ?";
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setBoolean(1, true);
-    statement.setQueryTimeout(5); // Giây; driver có thể giới hạn hỗ trợ.
+    statement.setQueryTimeout(5); // Seconds; driver may limit support.
 
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
@@ -312,37 +312,37 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Với `setQueryTimeout(5)`, nếu driver hỗ trợ, nó yêu cầu giới hạn thời gian thực thi statement. Nếu timeout xảy ra, driver thường phát sinh `SQLTimeoutException`, nhưng cần xem trạng thái connection và transaction theo driver trước khi dùng tiếp.
+With `setQueryTimeout(5)`, if supported by the driver, it requests capping statement execution duration. If a timeout occurs, the driver usually throws `SQLTimeoutException`, though connection and transaction state must be checked per driver before continuing.
 
-`Connection.setNetworkTimeout(...)` có ý nghĩa khác: khi quá hạn network timeout, driver có thể **đánh dấu connection đóng và giải phóng tài nguyên**. Không nên xem đây chỉ là cách viết khác của query timeout. Các lựa chọn cần được cấu hình thống nhất với driver và pool; không nên tùy tiện thay đổi network timeout trên một connection mượn từ pool rồi trả về mà không hiểu cách pool khôi phục cấu hình.
+`Connection.setNetworkTimeout(...)` has a different effect: upon exceeding the network timeout, the driver may **mark the connection closed and release resources**. Do not treat it as just another way to write query timeout. Settings must be configured consistently with the driver and pool; do not arbitrarily change network timeout on a pooled connection and return it without knowing how the pool restores configuration.
 
-Giá trị timeout không loại bỏ được hoàn toàn sự không chắc chắn: một lệnh có thể đã được máy chủ xử lý trước khi client nhận ra mất kết nối.
+Timeout values never completely eliminate uncertainty: a command may already have been processed by the server before the client detects the lost connection.
 
-## 8. Giao dịch khi mất kết nối: vấn đề “đã commit hay chưa?”
+## 8. Transactions During Connection Loss: The "Did It Commit?" Problem
 
-Đây là hệ quả nghiêm trọng nhất của sự cố kết nối. Với một thao tác thay đổi dữ liệu, hãy phân biệt hai câu hỏi:
+This is the most serious consequence of connection failures. For any data-modifying operation, distinguish two questions:
 
-1. **Ứng dụng có nhận được phản hồi thành công không?**
-2. **Máy chủ đã thực sự lưu thay đổi/commit hay chưa?**
+1. **Did the application receive a success response?**
+2. **Did the server actually persist/commit the change?**
 
-Hai câu hỏi không luôn có cùng câu trả lời. Ví dụ:
+These two questions do not always share the same answer. Example:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Driver as JDBC Driver
     participant DB as Database
     App->>Driver: connection.commit()
     Driver->>DB: COMMIT
-    DB->>DB: Có thể hoàn tất COMMIT
-    Note over Driver,DB: Đường truyền mất trước khi client nhận ACK
+    DB->>DB: May complete COMMIT
+    Note over Driver,DB: Network drops before client receives ACK
     Driver--xApp: SQLException / timeout
-    Note over App: Không biết chắc COMMIT đã xảy ra hay chưa
+    Note over App: Uncertain whether COMMIT occurred or not
 ```
 
-Khi `connection.commit()` ném exception vì mất mạng, client **không thể suy ra chắc rằng transaction đã rollback**. Nếu máy chủ đã commit nhưng phản hồi bị mất, một lần retry `INSERT` hoặc trừ tiền có thể tạo tác động trùng lặp. Nếu chưa commit, không retry có thể khiến nghiệp vụ chưa hoàn thành.
+When `connection.commit()` throws an exception due to network loss, the client **cannot reliably deduce that the transaction rolled back**. If the server committed but the response was lost, retrying an `INSERT` or balance deduction can create duplicate side effects. If it did not commit, skipping recovery can leave business work unfinished.
 
-### Ví dụ: nguyên tắc xử lý transaction khi kết nối còn khỏe
+### Example: Transaction Handling Principles While Connection Is Healthy
 
 ```java
 import java.sql.Connection;
@@ -395,46 +395,46 @@ public final class InventoryService {
 }
 ```
 
-Ví dụ giả định bảng `inventory(product_id, stock)` và DB hỗ trợ transaction. Trong tình huống bình thường, lỗi trước commit dẫn đến cố gắng `rollback()`. Tuy nhiên, **nếu chính `commit()` gặp sự cố kết nối, lời gọi `rollback()` trong khối `catch` có thể cũng thất bại hoặc không chứng minh được transaction chưa commit**. `try-with-resources` vẫn giải phóng handle.
+The example assumes table `inventory(product_id, stock)` exists and the DB supports transactions. Under normal conditions, errors before commit lead to attempting `rollback()`. However, **if `commit()` itself suffers a connection failure, the `rollback()` call inside `catch` may also fail or fail to prove the transaction did not commit**. `try-with-resources` still releases the handle.
 
-Muốn hỗ trợ retry một nghiệp vụ có tác động ngoài, có thể sử dụng **mã định danh yêu cầu duy nhất (idempotency key)**, constraint `UNIQUE` hoặc bảng ghi nhận trạng thái xử lý được cập nhật cùng transaction. Khi lỗi khiến outcome không rõ, ứng dụng có thể tra cứu trạng thái bằng connection **mới** để xác định yêu cầu đã được ghi nhận chưa, thay vì tự động thực thi lại.
+To safely support retrying operations with side effects, use a **unique request identifier (idempotency key)**, `UNIQUE` constraints, or a processing-status table updated within the same transaction. When an error leaves the outcome uncertain, the application can query the status on a **new** connection to determine whether the request was recorded, rather than blindly re-executing it.
 
-Chẳng hạn, với một yêu cầu thanh toán `request_id = "pay-123"`, lưu `request_id` duy nhất cùng bản ghi thay đổi trong cùng transaction. Lần thử lại cần dựa trên trạng thái của `request_id`, không chỉ dựa trên việc client trước đó nhận `SQLException`. Các tác vụ `SELECT` không gây thay đổi trạng thái thường dễ retry hơn, nhưng vẫn cần cân nhắc tính nhất quán và phạm vi transaction.
+For instance, for a payment request `request_id = "pay-123"`, store the unique `request_id` alongside the change record in the same transaction. Retries should rely on the state of `request_id`, not merely on the previous client receiving `SQLException`. Read-only `SELECT` operations with no side effects are typically easier to retry, though consistency and transaction scope must still be considered.
 
-### Không dùng `abort()` để xác nhận rollback
+### Do Not Use `abort()` to Confirm Rollback
 
-Gọi `abort()` trong lúc mạng đã mất không đem lại bằng chứng rằng DB đã biết yêu cầu chấm dứt đúng thời điểm. Transaction manager và pool có thể có chính sách riêng; điều quan trọng là **không đồng nhất “client đã bỏ kết nối” với “server chưa ghi dữ liệu”**.
+Calling `abort()` when the network is already lost provides no proof that the DB received the termination request in time. Transaction managers and pools may have their own policies; the essential rule is **never equate "the client dropped the connection" with "the server did not write data"**.
 
-## 9. Phục hồi an toàn sau sự cố
+## 9. Safe Recovery After Failure
 
-Một chiến lược xử lý lỗi hợp lý thường gồm những bước sau:
+A sound error-handling strategy typically includes these steps:
 
-1. **Ghi nhận lỗi có đủ ngữ cảnh**: hoạt động đang thực hiện, `SQLState`, mã lỗi, thời gian và trạng thái transaction; tránh log mật khẩu, token và dữ liệu nhạy cảm.
-2. **Không tin cậy connection đã bị lỗi mạng**: đóng handle hoặc thông báo cho pool để hủy connection vật lý bị hỏng, theo API của pool.
-3. **Xác định loại thao tác**: truy vấn chỉ đọc, cập nhật đơn, hay giao dịch nhiều bước? Kết quả thao tác đã rõ hay chưa?
-4. **Kiểm tra điều kiện retry**: chỉ retry ở một ranh giới nghiệp vụ có thể thực hiện lại an toàn; dùng idempotency key hoặc kiểm tra trạng thái để xử lý outcome không rõ.
-5. **Lấy một connection mới**: nếu cần tiếp tục, yêu cầu pool/datasource cấp connection mới hợp lệ, rồi xây dựng lại statement và tham số.
-6. **Giới hạn số lần retry**: tránh vòng lặp vô hạn; dùng backoff có giới hạn để không làm quá tải cơ sở dữ liệu đang gặp sự cố.
+1. **Record errors with sufficient context**: operation being executed, `SQLState`, error code, timestamp, and transaction state; avoid logging passwords, tokens, and sensitive data.
+2. **Do not trust a connection that experienced a network error**: close the handle or notify the pool to destroy the broken physical connection, per pool API.
+3. **Classify the operation**: read-only query, single update, or multi-step transaction? Is the operation outcome known or ambiguous?
+4. **Verify retry eligibility**: retry only at a business boundary that can be safely re-executed; use idempotency keys or status checks to handle ambiguous outcomes.
+5. **Acquire a new connection**: if continuing, request a valid new connection from the pool/datasource, then rebuild statements and parameters.
+6. **Cap retry attempts**: avoid infinite loops; use bounded backoff so an already struggling database is not overloaded.
 
 ```mermaid
 flowchart TD
-    A[SQLException trong thao tác JDBC] --> B{Có dấu hiệu mất kết nối?}
-    B -->|Không| C[Xử lý theo lỗi SQL/nghiệp vụ]
-    B -->|Có| D[Đóng/vô hiệu hóa connection hỏng]
-    D --> E{Kết quả transaction đã rõ?}
-    E -->|Chưa rõ| F[Đối soát bằng idempotency key/trạng thái]
-    E -->|Rõ ràng| G{Thao tác có thể retry an toàn?}
+    A[SQLException in JDBC operation] --> B{Signs of connection loss?}
+    B -->|No| C[Handle as SQL/business error]
+    B -->|Yes| D[Close/invalidate broken connection]
+    D --> E{Is transaction outcome clear?}
+    E -->|Unclear| F[Reconcile via idempotency key/state]
+    E -->|Clear| G{Is operation safe to retry?}
     F --> G
-    G -->|Có, trong hạn mức| H[Backoff và lấy connection mới]
-    G -->|Không| I[Báo trạng thái cần xử lý/đối soát]
-    H --> J[Thực thi lại ở ranh giới nghiệp vụ]
+    G -->|Yes, within limit| H[Backoff and acquire new connection]
+    G -->|No| I[Report status needing handling/reconciliation]
+    H --> J[Re-execute at business boundary]
 ```
 
-**Không biến các lớp lỗi `SQLTransient...` thành lệnh retry vô điều kiện.** Một lỗi tạm thời của connection không tự bảo đảm thao tác đang thực thi là idempotent. Cũng không nên mở connection mới *bên trong một transaction cũ* và mong nó kế thừa trạng thái chưa commit.
+**Do not turn `SQLTransient...` error classes into unconditional retry commands.** A transient connection error does not guarantee the executing operation is idempotent. Nor should you open a new connection *inside an old transaction* expecting it to inherit uncommitted state.
 
-### Mã minh họa: đọc dữ liệu với phạm vi kết nối ngắn
+### Illustrative Code: Reading Data with a Short Connection Scope
 
-Ví dụ trả về một `Optional<String>` và để lớp trên quyết định retry khi nhận `SQLException`:
+Example returning an `Optional<String>` and letting an upper layer decide retries upon receiving `SQLException`:
 
 ```java
 import java.sql.Connection;
@@ -465,28 +465,28 @@ public final class CustomerRead {
 }
 ```
 
-Mã này chỉ quản lý một phạm vi JDBC ngắn: dù có `SQLException`, `try-with-resources` vẫn cố gắng đóng tài nguyên. Một lớp cao hơn có thể thực hiện retry có giới hạn cho **truy vấn đọc** khi xác nhận lỗi thuộc nhóm có thể phục hồi. Không gộp logic retry cho thao tác trừ tiền, nhập đơn hàng và truy vấn đọc vào cùng một nhánh xử lý.
+This code manages only a short JDBC scope: even upon `SQLException`, `try-with-resources` still attempts to close resources. A higher layer can perform bounded retries for **read queries** once confirmed the error belongs to a recoverable category. Never lump retry logic for balance deductions, order creation, and read queries into the same blind handler.
 
-## 10. Kiểm tra nhanh các tình huống điển hình
+## 10. Quick Check of Typical Scenarios
 
-| Tình huống | Nhận định đúng | Bước tiếp theo |
+| Scenario | Correct Assessment | Next Step |
 | --- | --- | --- |
-| Kết thúc một truy vấn `SELECT` bình thường | Gọi `close()`/để `try-with-resources` giải phóng tài nguyên | Trả về DTO đã ánh xạ |
-| `close()` được gọi trên handle từ pool | Handle thường được trả lại pool; không chắc socket vật lý đóng ngay | Không dùng lại handle đó |
-| Statement không phản hồi, connection cần chấm dứt khẩn cấp | Có thể cân nhắc `abort(executor)` khi phù hợp driver và pool | Kiểm tra trạng thái nghiệp vụ và loại bỏ kết nối |
-| `isClosed() == false` sau DB restart | Không chứng minh đường truyền còn tốt | Chấp nhận lỗi ở thao tác thực, kiểm tra/loại bỏ kết nối |
-| `isValid(2) == true` | Connection vượt qua kiểm tra hiện tại | Vẫn xử lý `SQLException` ở truy vấn tiếp theo |
-| `commit()` ném timeout hoặc connection error | Kết quả giao dịch có thể **không rõ** | Đối soát trạng thái, tránh ghi trùng khi retry |
-| `rollback()` cũng thất bại sau lỗi mạng | Không chứng minh rollback đã diễn ra | Loại bỏ connection; đối soát trước khi retry |
-| Nhiều kết nối idle bị cắt bởi proxy | Pool có thể cấp connection cũ không hợp lệ | Cấu hình health check, max lifetime/idle timeout phù hợp |
-| Muốn dừng một câu SQL quá lâu | Không mặc định cần abort connection | Dùng `setQueryTimeout`/`cancel` theo khả năng |
-| Có sự cố liên tục ở DB | Retry nhanh có thể tăng tải gây lỗi dây chuyền | Giới hạn retry, backoff và cơ chế bảo vệ tải |
+| Finishing a normal `SELECT` query | Call `close()`/let `try-with-resources` release resources | Return mapped DTOs |
+| `close()` called on a pooled handle | Handle is usually returned to pool; physical socket may stay open | Do not reuse that handle |
+| Statement unresponsive, connection needs urgent termination | May consider `abort(executor)` when supported by driver and pool | Check business state and evict connection |
+| `isClosed() == false` after DB restart | Does not prove the link is still healthy | Catch failure on actual operation, check/evict connection |
+| `isValid(2) == true` | Connection passed the current check | Still handle `SQLException` on subsequent queries |
+| `commit()` throws timeout or connection error | Transaction outcome may be **unknown** | Reconcile state, avoid duplicate writes on retry |
+| `rollback()` also fails after network error | Does not prove rollback happened | Discard connection; reconcile before retrying |
+| Many idle connections cut by proxy | Pool may hand out stale invalid connections | Configure appropriate health check, max lifetime/idle timeout |
+| Need to stop an overly long SQL statement | Does not automatically require aborting the connection | Use `setQueryTimeout`/`cancel` per support |
+| Persistent DB outage | Fast retries can amplify load and cause cascading failure | Bound retries, use backoff, and load-shedding protections |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài tập 1 – Vòng đời tài nguyên.** Viết một phương thức `List<String> listEmails(DataSource dataSource)` dùng `PreparedStatement` và `ResultSet`. Bảo đảm cả ba tài nguyên đều có phạm vi `try-with-resources`. Giải thích chuyện gì xảy ra nếu `ResultSet.next()` ném `SQLException`.
+**Exercise 1 – Resource Lifecycle.** Write a method `List<String> listEmails(DataSource dataSource)` using `PreparedStatement` and `ResultSet`. Ensure all three resources are scoped with `try-with-resources`. Explain what happens if `ResultSet.next()` throws `SQLException`.
 
-**Bài tập 2 – Phát hiện hiểu nhầm.** Một lập trình viên viết:
+**Exercise 2 – Spotting a Misconception.** A developer writes:
 
 ```java
 if (!connection.isClosed()) {
@@ -494,12 +494,12 @@ if (!connection.isClosed()) {
 }
 ```
 
-Hỏi: có trường hợp nào câu lệnh vẫn thất bại vì connection hỏng không? Vì sao? `isValid()` có thể giải quyết hoàn toàn khoảng thời gian giữa bước kiểm tra và bước sử dụng không?
+Question: are there cases where the statement still fails due to a broken connection? Why? Can `isValid()` completely eliminate the window between checking and using?
 
-**Bài tập 3 – Sự cố khi commit.** Một ứng dụng tạo đơn hàng rồi gọi `commit()`, nhưng nhận timeout trước phản hồi. Hãy mô tả hai khả năng phía server và thiết kế một cơ chế `request_id` duy nhất để tránh tạo trùng đơn hàng khi khách nhấn “Thử lại”.
+**Exercise 3 – Failure During Commit.** An application creates an order and calls `commit()`, but gets a timeout before receiving a response. Describe the two possibilities on the server side and design a unique `request_id` mechanism to avoid creating duplicate orders when the customer clicks "Retry".
 
-**Bài tập 4 – So sánh thao tác.** Trả lời khi nào ưu tiên `close()`, khi nào có thể cân nhắc `abort(Executor)`, khi nào không có lời gọi đóng nào từ phía ứng dụng nhưng vẫn gặp lỗi kết nối. Nêu thêm sự khác biệt của handle pool với connection vật lý.
+**Exercise 4 – Comparing Operations.** Explain when to prefer `close()`, when `abort(Executor)` might be considered, and when connection errors occur with no close call from the application. Also state the difference between a pooled handle and a physical connection.
 
-**Bài tập 5 – Điều tra lỗi.** Thiết kế log cho một lỗi JDBC gồm `SQLState`, `errorCode`, tên phương thức DAO, thời gian thực thi và trạng thái transaction. Đề xuất cách không ghi lộ thông tin xác thực và cách xác định lỗi do mạng, pool hay câu SQL.
+**Exercise 5 – Investigating Failures.** Design logging for a JDBC error including `SQLState`, `errorCode`, DAO method name, execution duration, and transaction state. Propose how to avoid leaking credentials and how to distinguish whether the fault came from the network, pool, or SQL statement.
 
-Điểm cần ghi nhớ: **`close()` là kết thúc sử dụng bình thường; `abort(Executor)` là yêu cầu chấm dứt kết nối khẩn cấp; mất kết nối ngoài ý muốn là sự cố có thể xảy ra bất kỳ lúc nào**. Mã JDBC tốt luôn quản lý tài nguyên theo phạm vi, hoàn tất giao dịch tường minh, phát hiện connection hỏng và chỉ phục hồi/retry khi đã xét đến tính đúng đắn của dữ liệu.
+Key point to remember: **`close()` is normal end of usage; `abort(Executor)` is an urgent termination request; unexpected connection loss is a failure that can happen at any time**. Good JDBC code scopes resources strictly, ends transactions explicitly, detects broken connections, and only recovers/retries after accounting for data correctness.

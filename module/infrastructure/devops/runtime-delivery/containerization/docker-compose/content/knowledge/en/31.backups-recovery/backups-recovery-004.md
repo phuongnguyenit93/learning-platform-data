@@ -1,95 +1,95 @@
-# Sao lưu cấu hình cần thiết mà không sao chép bí mật thiếu kiểm soát
+# Backing Up Essential Configuration Without Uncontrolled Copying of Secrets
 
-Trong chương **Sao lưu và phục hồi** của module **DEVOPS_DOCKER_COMPOSE**, một stack thường được mô tả bởi Compose files, service, network, volume, biến môi trường, healthcheck và secrets. Khi máy chủ hỏng, một bản phát hành cần rollback hoặc môi trường CI phải tái tạo, chúng ta không chỉ cần dữ liệu database: còn cần **đúng cấu hình và đầu vào triển khai**. Tuy nhiên, việc chép nguyên thư mục Compose lên kho backup có thể vô tình đem theo mật khẩu, API token, private key hoặc dữ liệu khách hàng.
+In the **Backups and Recovery** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a stack is typically described by Compose files, services, networks, volumes, environment variables, healthchecks, and secrets. When a host fails, a release needs a rollback, or a CI environment must be recreated, we do not just need database data: we also need **the right configuration and deployment inputs**. However, blindly copying the Compose directory into a backup repository can inadvertently carry along passwords, API tokens, private keys, or customer data.
 
-Bài này giải quyết hai mục tiêu phải cùng đạt:
+This lesson addresses two goals that must be achieved together:
 
-1. **Có khả năng phục hồi:** xác định và lưu đủ Compose base/override, runtime config, scripts, build inputs, version image, tham chiếu tài nguyên và runbook để tái tạo stack.
-2. **Giữ ranh giới bí mật:** không phát tán secret values khi sao lưu, xuất `docker compose config`, nén toàn bộ thư mục hoặc gửi CI artifacts. Secret được **khôi phục từ kho quản lý riêng hoặc xoay vòng có kiểm soát**.
+1. **Recoverability:** identify and preserve enough Compose base/override files, runtime configs, scripts, build inputs, image versions, resource references, and runbooks to recreate the stack.
+2. **Secret boundaries:** never leak secret values when taking backups, exporting `docker compose config`, archiving whole directories, or uploading CI artifacts. Secrets are **restored from a separate managed vault or rotated in a controlled manner**.
 
-Chúng ta sẽ thực hành trên stack **Python HTTP + Redis** có Compose `configs`, `secrets` file-backed, named volume, healthcheck, network và override cổng localhost. Bản sao cấu hình được tạo **theo allowlist**, kiểm tra danh sách và checksum, rồi phục hồi sang project khác. Bài cũng phân biệt rõ **backup cấu hình**, **backup dữ liệu** và **backup/khôi phục khóa bí mật**; ba công việc này không thể thay thế lẫn nhau.
+We will practice on a **Python HTTP + Redis** stack featuring Compose `configs`, file-backed `secrets`, a named volume, healthchecks, networks, and a localhost port override. The configuration copy is built **by allowlist**, checked via entry listing and checksums, and restored into a different project. The lesson also clearly distinguishes **configuration backups**, **data backups**, and **secret/key recovery**; these three tasks cannot substitute for one another.
 
-> **Giới hạn:** Đây là hướng dẫn học tập trên môi trường cô lập, không phải chỉ dẫn sao lưu trực tiếp database đang phục vụ người dùng. Không dùng token hoặc dữ liệu production trong lab. Với hệ thống thật, lưu trữ bản sao theo quy định bảo mật, bảo đảm backup/restore database nhất quán và diễn tập bằng dữ liệu được phép sử dụng.
+> **Limitation:** This is a learning guide in an isolated environment, not direct instructions for backing up a live user-facing database. Do not use production tokens or data in the lab. In real systems, store copies per security policy, ensure consistent database backup/restore, and drill using authorized data.
 
-## 1. Sao lưu đúng những gì, và tại sao?
+## 1. Exactly What to Back Up, and Why?
 
-Một Compose project có thể chạy tốt nhiều tháng nhưng không dựng lại được vì:
+A Compose project can run smoothly for months yet fail to rebuild because:
 
-- Thất lạc `compose.prod.yaml` hoặc không nhớ thứ tự `-f` đã dùng.
-- Chỉ lưu `compose.yaml` nhưng thiếu `Dockerfile`, dependency lockfile hoặc script migration.
-- Bỏ sót tệp Nginx, config JSON, healthcheck script hay config bind mount từ host.
-- Dùng image tag `latest` đã bị ghi đè, không biết digest của bản release từng được kiểm thử.
-- Không lưu tên project, external network, volume mapping và thông số host cần thiết.
-- Thiếu quyền registry để pull image hoặc quyền truy cập secret manager.
-- Thay hostname/port/credential nhưng chưa cập nhật tài liệu phục hồi.
-- Có bản nén nhưng chưa từng thử restore; tới lúc sự cố mới phát hiện file bị thiếu.
-- Backup bằng `tar -czf backup.tar.gz .`, vô tình thu cả secret và file database dump.
+- `compose.prod.yaml` is lost or no one remembers the `-f` ordering used.
+- Only `compose.yaml` was saved, missing the `Dockerfile`, dependency lockfiles, or migration scripts.
+- Nginx files, config JSON, healthcheck scripts, or host bind-mounted configs were missed.
+- A `latest` image tag was overwritten and nobody knows the tested release digest.
+- The project name, external networks, volume mappings, and required host parameters were not recorded.
+- Registry credentials to pull images or access to the secret manager are missing.
+- Hostnames/ports/credentials changed without updating recovery documentation.
+- An archive exists, yet restore was never tested; only during an incident is a missing file discovered.
+- Running `tar -czf backup.tar.gz .` accidentally swept in secrets and database dump files.
 
-**Backup cấu hình là bảo toàn các đầu vào để tạo lại mô hình**, không phải snapshot vô điều kiện mọi byte trong runtime. Nó phải đủ để **định nghĩa lại hệ thống** nhưng không mở quyền đọc credential cho tất cả những người được phép đọc cấu hình.
+**Configuration backup is preserving the inputs needed to rebuild the model**, not unconditionally snapshotting every byte at runtime. It must suffice to **redefine the system** without granting credential read access to everyone permitted to read configuration.
 
-### Ba dòng dữ liệu phải được bảo vệ riêng
+### Three Data Streams That Must Be Protected Separately
 
 ```mermaid
 flowchart TB
-    SRC["Git + Compose + configs không bí mật + manifest image digest"] --> C["Config bundle được review"]
-    S["Vault/KMS/secret manager: mật khẩu, token, keys"] --> K["Khôi phục/cấp mới secret theo quyền"]
-    D["DB/Redis/uploads: dữ liệu runtime"] --> B["Backup dữ liệu nhất quán"]
-    C --> R["Host/project phục hồi"]
+    SRC["Git + Compose + non-secret configs + image digest manifest"] --> C["Reviewed config bundle"]
+    S["Vault/KMS/secret manager: passwords, tokens, keys"] --> K["Restore/re-issue secrets per permissions"]
+    D["DB/Redis/uploads: runtime data"] --> B["Consistent data backup"]
+    C --> R["Recovery host/project"]
     K --> R
     B --> R
-    R --> V["config → start → health → kiểm tra nghiệp vụ và dữ liệu"]
+    R --> V["config → start → health → business and data checks"]
 ```
 
-Ngay cả khi cả ba loại backup được lưu trên cùng một nền tảng, **quyền đọc, mã hóa, retention, cách restore và người phê duyệt** nên được phân tách theo rủi ro. Không cho rằng một archive toàn bộ Docker data root là giải pháp an toàn hoặc nhất quán.
+Even when all three backup types are stored on the same platform, **read permissions, encryption, retention, restore methods, and approvers** should be segregated by risk. Never assume an archive of the entire Docker data root is a safe or consistent solution.
 
-## 2. Phân loại tài sản trước khi chọn file
+## 2. Classifying Assets Before Selecting Files
 
-| Nhóm | Ví dụ | Cách xử lý phù hợp |
+| Group | Examples | Appropriate Handling |
 |---|---|---|
-| **Cấu hình khai báo không bí mật** | `compose.yaml`, override, Dockerfile, scripts, Nginx config không credential, healthcheck, runbook | Version control; backup allowlist; review trước phát hành. |
-| **Tham số đầu vào không bí mật** | `APP_ENV`, `HOST_PORT`, feature flags, image repository đã được phép chia sẻ | Có thể lưu cùng cấu hình sau khi kiểm tra từng giá trị. |
-| **Secrets/identity** | DB password, registry token, webhook secret, TLS/SSH private key, encryption key, Docker CLI auth | Secret manager/vault/backup được mã hóa và kiểm soát quyền riêng; không sao chép vào bundle thông thường. |
-| **Dữ liệu runtime** | PostgreSQL data/WAL, Redis AOF/RDB, user uploads, file khách hàng, queue state | Backup/restore riêng bằng phương pháp nhất quán, đặt mục tiêu RPO/RTO. |
-| **Metadata phục hồi** | Git commit, image digest, Compose file order, project name, external dependencies, data backup ID, secret references | Lưu trong manifest/runbook nhưng vẫn phân loại thông tin nội bộ. |
+| **Declarative non-secret config** | `compose.yaml`, overrides, Dockerfiles, scripts, credential-free Nginx configs, healthchecks, runbooks | Version control; allowlisted backup; review before release. |
+| **Non-secret input parameters** | `APP_ENV`, `HOST_PORT`, feature flags, shareable image repositories | Can be stored with configuration after inspecting every value. |
+| **Secrets/identity** | DB passwords, registry tokens, webhook secrets, TLS/SSH private keys, encryption keys, Docker CLI auth | Secret manager/vault or separately encrypted, access-controlled backup; never copied into general bundles. |
+| **Runtime data** | PostgreSQL data/WAL, Redis AOF/RDB, user uploads, customer files, queue state | Back up/restore separately using consistent methods, with defined RPO/RTO targets. |
+| **Recovery metadata** | Git commits, image digests, Compose file order, project name, external dependencies, data backup IDs, secret references | Store in manifests/runbooks while still classifying internal infrastructure details. |
 
-**Không tin vào tên file.** `config.yaml` vẫn có thể chứa password; `app.json` có thể chứa private key; một file `.env` có thể trộn cổng không nhạy cảm với token nhạy cảm. Phải kiểm tra **nội dung**, không chỉ extension.
+**Do not trust filenames.** `config.yaml` can still hold a password; `app.json` can hold a private key; a `.env` file can mix harmless ports with sensitive tokens. You must inspect **contents**, not just extensions.
 
-### Tại sao volume không đồng nghĩa backup?
+### Why a Volume Is Not Equivalent to a Backup
 
-Named volume giúp dữ liệu tồn tại qua `docker compose down` thông thường hoặc recreate container, nhưng:
+Named volumes let data survive routine `docker compose down` or container recreation, but:
 
-- Volume ở cùng host có thể mất khi disk/host hỏng.
-- Migration lỗi có thể sửa sai dữ liệu trong volume.
-- `down --volumes` có thể xóa named volume của project.
-- Sao chép file database đang ghi không phối hợp có thể tạo bản sao không nhất quán.
-- Redis AOF có chính sách fsync và cửa sổ mất dữ liệu riêng, không bảo đảm mọi job hoặc giao dịch đã hoàn tất.
-- Image/container layer không thay cho bản sao dữ liệu khách hàng.
+- A volume on the same host can be lost if the disk or host fails.
+- A bad migration can corrupt data inside the volume.
+- `down --volumes` can delete project named volumes.
+- Uncoordinated copying of an actively writing database can produce an inconsistent copy.
+- Redis AOF has its own fsync policy and data-loss window, offering no guarantee for every job or transaction.
+- Image/container layers do not replace backups of customer data.
 
-Cấu hình trong Git và named volume trên host đều hữu ích, nhưng **mỗi loại chỉ bảo vệ một phần**. Với database thật cần snapshot hoặc backup ở mức ứng dụng cùng kiểm tra restore.
+Configuration in Git and named volumes on the host are both useful, yet **each protects only part of the system**. Real databases require snapshots or application-level backups along with restore verification.
 
-## 3. Những gì nên nằm trong configuration backup
+## 3. What Belongs in a Configuration Backup
 
-Một recovery bundle phù hợp có thể bao gồm:
+A suitable recovery bundle may include:
 
-1. **Compose models:** base, overrides theo môi trường, profiles, thứ tự `-f` và các tệp cấu hình được tham chiếu.
-2. **Build inputs:** Dockerfile, dependency manifests/lockfiles, scripts init/migration nếu việc rebuild thuộc kế hoạch DR.
-3. **Runtime configs:** file app JSON/TOML/YAML không bí mật, config reverse proxy, template cần thiết, script health/smoke.
-4. **Tham số nội suy an toàn:** file `--env-file` không chứa secret, các biến bắt buộc và nơi cấp.
-5. **Danh mục service:** tên service, network, port bind, volume mount, external resource và yêu cầu hệ điều hành/cgroup.
-6. **Release artifact:** registry, image digests, commit/source reference, platform, kết quả kiểm thử/provenance.
-7. **Secret references:** ID/tên secret trong vault, service nào cần, người sở hữu, bước khôi phục hoặc rotation; **không phải secret value**.
-8. **Data references:** DB backup ID, thời điểm, nơi lưu, phương pháp restore, schema compatibility, backup consistency.
-9. **Runbook:** thứ tự phục hồi, health checks, smoke tests, rollback, các bước kiểm tra bảo mật.
-10. **Chính sách bản sao:** quyền tải và sửa, mã hóa, retention, lịch diễn tập, audit.
+1. **Compose models:** base, environment overrides, profiles, `-f` ordering, and referenced configuration files.
+2. **Build inputs:** Dockerfiles, dependency manifests/lockfiles, init/migration scripts if rebuilding is part of the DR plan.
+3. **Runtime configs:** non-secret app JSON/TOML/YAML files, reverse proxy configs, required templates, health/smoke scripts.
+4. **Safe interpolation parameters:** non-secret `--env-file`s, required variables, and where they are supplied.
+5. **Service catalog:** service names, networks, port bindings, volume mounts, external resources, and OS/cgroup requirements.
+6. **Release artifacts:** registries, image digests, commit/source references, platforms, and test/provenance results.
+7. **Secret references:** secret IDs/names in the vault, which service needs them, owners, and restore/rotation steps; **never secret values**.
+8. **Data references:** DB backup IDs, timestamps, storage locations, restore methods, schema compatibility, and backup consistency.
+9. **Runbooks:** recovery order, healthchecks, smoke tests, rollback, and security verification steps.
+10. **Copy policies:** download/edit permissions, encryption, retention, drill schedule, and auditing.
 
-Nếu code/build artifact đã có trong Git và registry với bản sao được quản lý, không nhất thiết copy tất cả vào cùng file tar. Mục tiêu là **không phụ thuộc một nguồn duy nhất** có thể mất trong thảm họa, chứ không phải tạo bản sao không kiểm soát của mọi thứ.
+If code/build artifacts already reside in Git and a registry with managed redundancy, you do not strictly need to copy everything into one tar file. The goal is **avoiding a single point of failure** during a disaster, not making uncontrolled copies of everything.
 
-### File manifest không được trở thành nơi chứa secret
+### A Manifest Must Never Become a Secret Store
 
-Một mục ghi nhận secret an toàn có dạng:
+A safe secret entry looks like:
 
 ```yaml
-# Ví dụ metadata minh họa, không phải file cần tạo trong lab.
+# Illustrative metadata example, not a file to create in the lab.
 release:
   source_commit: approved-commit-id
   image_digest: verified-sha256-reference
@@ -108,13 +108,13 @@ data:
   consistency: verified-in-restore-drill
 ```
 
-Các chuỗi ở trên là placeholder, **không phải digest/secret thật**. Manifest vẫn có thể chứa thông tin hạ tầng nội bộ (tên registry, vault path, database hostname), nên cần phân quyền; chỉ là không phải nơi ghi password.
+The strings above are placeholders, **not real digests or secrets**. A manifest can still expose internal infrastructure details (registry names, vault paths, database hostnames), so enforce access controls; it simply must never store passwords.
 
-## 4. Các cách vô tình lộ bí mật khi backup
+## 4. Ways Secrets Are Accidentally Leaked During Backups
 
-### 4.1. Copy cả thư mục
+### 4.1. Copying the Whole Directory
 
-Xem cấu trúc ví dụ:
+Consider this example layout:
 
 ```text
 sample-stack/
@@ -130,60 +130,60 @@ sample-stack/
 └── .git/
 ```
 
-Lệnh dưới đây là **phản ví dụ**, không nên dùng để backup cấu hình một cách mù quáng:
+The command below is an **anti-pattern** and should never be used to blindly back up configuration:
 
 ```bash
 tar -czf stack-everything.tar.gz .
 ```
 
-Archive có thể chứa private key, mật khẩu, dữ liệu khách hàng và lịch sử Git. Khi upload artifact lên CI, object storage hoặc chia sẻ qua chat, người có quyền tải bản sao có thể nhận những quyền mà họ **không nên có**.
+The archive can include private keys, passwords, customer data, and Git history. Once uploaded to CI, object storage, or shared over chat, anyone authorized to download the copy gains access they **should never have**.
 
-### 4.2. Hiểu sai .gitignore
+### 4.2. Misunderstanding `.gitignore`
 
-`.gitignore` chỉ ảnh hưởng những file Git chưa theo dõi. Nó **không lọc file mà tar/cp sao chép**. Nếu file từng được commit, thêm rule ignore không tự xóa giá trị cũ khỏi Git history, clones, forks hay CI cache.
+`.gitignore` only affects untracked files in Git. It **does not filter files copied by `tar` or `cp`**. Furthermore, if a file was ever committed, adding an ignore rule does not erase old values from Git history, clones, forks, or CI caches.
 
-Dùng cả hai lớp:
+Use both layers:
 
-- `.gitignore` để giảm nguy cơ commit nhầm source secret mới.
-- **Allowlist riêng cho backup** và kiểm tra nội dung để tránh lấy file không được phê duyệt.
+- `.gitignore` to reduce the risk of accidentally committing new secret source files.
+- A **dedicated backup allowlist** plus content inspection to avoid capturing unapproved files.
 
-Khi phát hiện secret từng bị commit/lộ, phải xử lý **rotate/revoke, Git history/các bản sao và audit** theo chính sách, không chỉ xóa file trong working tree.
+When discovering a previously committed or exposed secret, perform **rotation/revocation, Git history/copy cleanup, and auditing** per policy—do not just delete the file from the working tree.
 
-### 4.3. Xuất docker compose config hoặc inspect
+### 4.3. Exporting `docker compose config` or `inspect`
 
-`docker compose config` cho mô hình cuối sau nội suy, rất có ích để debug. Nhưng trong dự án thật nó có thể in giá trị environment, labels, paths hoặc credential đã được đặt sai trong YAML. Tương tự `docker inspect` có thể cho thấy environment và metadata container.
+`docker compose config` outputs the final interpolated model, which is very useful for debugging. In real projects, however, it can print environment values, labels, paths, or credentials that were improperly placed in YAML. Similarly, `docker inspect` exposes container environment variables and metadata.
 
-Đừng mặc định:
+Do not assume:
 
 ```bash
 docker compose config > configuration-backup.yaml
 ```
 
-là một bản sao sạch. Nếu một người đã đặt `DB_PASSWORD` trực tiếp trong `environment`, lệnh trên có thể sao chép password ra file backup. **Backup đầu vào source đã review** cùng manifest cần thiết sẽ kiểm soát phạm vi tốt hơn.
+produces a clean copy. If someone placed `DB_PASSWORD` directly under `environment`, that command copies the password straight into the backup file. **Backing up reviewed source inputs** alongside the necessary manifest controls scope much better.
 
-### 4.4. Docker client config
+### 4.4. Docker Client Config
 
-Docker login có thể lưu hoặc tham chiếu auth tại `~/.docker/config.json` hoặc credential helper. Khi không có helper bảo vệ, thông tin auth có thể nằm ở dạng Base64 **không phải mã hóa bảo mật**. Không copy cả `~/.docker` vào bundle với lý do “sau này còn đăng nhập registry”.
+Docker login can store or reference auth in `~/.docker/config.json` or a credential helper. Without a protected credential helper, auth data may sit in Base64, which is **not secure encryption**. Never copy all of `~/.docker` into a bundle just “so we can log in to the registry later.”
 
-Thay vào đó, lưu **registry hostname/repository/digest** và quy trình cấp một token có quyền phù hợp từ CI/secret manager khi khôi phục.
+Instead, store **the registry hostname/repository/digest** and a procedure to issue a properly scoped token from CI/the secret manager during recovery.
 
-### 4.5. File env lẫn secret
+### 4.5. Env Files Mixed with Secrets
 
-`--env-file ./env/release.env` của CLI khác với `env_file` trong service:
+CLI `--env-file ./env/release.env` differs from `env_file` inside a service:
 
-| Cơ chế | Nơi sử dụng | Rủi ro khi backup |
+| Mechanism | Where Used | Risk During Backup |
 |---|---|---|
-| `--env-file` hoặc `.env` | Compose CLI nội suy `${VAR}` | Có thể chứa token dù chỉ định dùng port/image. |
-| `env_file:` dưới service | Cấp biến runtime cho container | Thường có credential hoặc endpoint riêng tư. |
-| `environment:` | Đặt runtime environment trong YAML | Secret value có thể bị lộ qua `config`/inspect/log. |
-| `configs:` từ file | Mount cấu hình cho service | **Không phải secret store**; phải review nội dung. |
-| `secrets:` từ file | Mount secret vào service được khai báo | File nguồn trên host vẫn cần bảo vệ, không copy vào bundle chung. |
+| `--env-file` or `.env` | Compose CLI interpolation `${VAR}` | Can contain tokens even if intended only for ports/images. |
+| `env_file:` under a service | Supplies runtime variables to containers | Commonly holds credentials or private endpoints. |
+| `environment:` | Sets runtime environment in YAML | Secret values can leak via `config`/inspect/logs. |
+| `configs:` from file | Mounts configuration into services | **Not a secret store**; contents must be reviewed. |
+| `secrets:` from file | Mounts secrets into declared services | Host source files still need protection; never copy into general bundles. |
 
-**Tên trường `configs` không chứng minh file không nhạy cảm**. Một app config chứa password vẫn cần xử lý như secret, dù được khai báo dưới `configs`.
+**The field name `configs` does not prove a file is non-sensitive.** An app config containing a password must still be treated as a secret, even if declared under `configs`.
 
-## 5. Allowlist: sao lưu có chọn lọc
+## 5. Allowlist: Selective Backups
 
-Một giải pháp đơn giản là tạo `backup-allowlist.txt` chứa **đúng những path được duyệt**:
+A straightforward solution is creating `backup-allowlist.txt` listing **only approved paths**:
 
 ```text
 compose.yaml
@@ -195,25 +195,25 @@ backup-allowlist.txt
 .gitignore
 ```
 
-Sau đó `tar -T backup-allowlist.txt` chỉ lấy những mục này. Đừng thêm `private/`, `.env` chứa credentials, thư mục dump dữ liệu, toàn bộ `.git` hoặc Docker data root.
+Then `tar -T backup-allowlist.txt` archives only those items. Do not add `private/`, `.env` containing credentials, data dump folders, the entire `.git` directory, or the Docker data root.
 
-**Allowlist không tự bảo đảm an toàn tuyệt đối.** Một file được phép vẫn có thể chứa secret vì người khác vừa thêm value vào. Symlink trong allowlist có thể trỏ tới nơi không mong muốn. Trước khi phát hành backup, cần review file, dùng secret scanning và kiểm tra đường dẫn/source theo quy định; không tin allowlist do một pull request không đáng tin cậy tự sửa.
+**An allowlist is not an absolute safety guarantee on its own.** An approved file could still contain a secret because someone recently added a value to it. A symlink inside the allowlist could point somewhere unintended. Before releasing a backup, review files, run secret scanning, and validate paths/sources per policy; never trust an allowlist modified by an untrusted pull request.
 
-### So sánh allowlist và denylist
+### Comparing Allowlists and Denylists
 
-| Chiến lược | Cách hoạt động | Rủi ro |
+| Strategy | How It Works | Risks |
 |---|---|---|
-| Denylist/exclude `private/`, `*.key` | Copy gần như mọi thứ, trừ mẫu bị cấm. | Một loại secret mới hoặc file đặt tên lạ vẫn được copy. |
-| Allowlist file cụ thể | Chỉ copy những gì đã được duyệt. | Có thể bỏ sót file cần restore, nên phải diễn tập phục hồi. |
-| Repo/tag versioned + recovery manifest | Truy xuất nguồn xác định và các tham chiếu runtime. | Phụ thuộc quyền/tính sẵn sàng của repo, registry, secret store. |
+| Denylist/exclude `private/`, `*.key` | Copies nearly everything except banned patterns. | A new secret type or unusually named file still gets copied. |
+| Explicit file allowlist | Copies only what was approved. | Can omit a file needed for restore, so recovery drills are mandatory. |
+| Versioned repo/tags + recovery manifest | Retrieves deterministic sources and runtime references. | Depends on availability and permissions of the repo, registry, and secret store. |
 
-Bản sao tốt thường kết hợp **allowlist + nguồn có version + manifest + restore drill**. Không chỉ chạy lệnh nén rồi tin rằng đã có phương án khôi phục.
+Strong backups combine **allowlists + versioned sources + manifests + restore drills**. Do not just run an archive command and assume you have a recovery plan.
 
-## 6. Lab: Python HTTP + Redis với config và secret tách biệt
+## 6. Lab: Python HTTP + Redis with Separated Configs and Secrets
 
-Lab minh họa một cấu hình **không nhạy cảm** được mount qua Compose `configs`, một file **admin token** được mount qua `secrets`, và Redis dùng named volume. Web chỉ publish cổng trên `127.0.0.1` thông qua override local. Một smoke test dùng profile `test` kiểm tra HTTP và Redis nhưng **không cần đọc secret**.
+This lab demonstrates a **non-sensitive** configuration mounted via Compose `configs`, an **admin token** file mounted via `secrets`, and Redis using a named volume. The web service publishes a port only on `127.0.0.1` via a local override. A smoke test using profile `test` checks HTTP and Redis **without needing access to the secret**.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 config-safe-lab/
@@ -227,16 +227,16 @@ config-safe-lab/
 ├── app/
 │   └── server.py
 ├── private/
-│   └── admin_token.txt       # KHÔNG nằm trong config bundle
+│   └── admin_token.txt       # NOT in the config bundle
 ├── backup-allowlist.txt
 └── .gitignore
 ```
 
-Tạo thư mục và file bằng editor. Các lệnh tạo archive bên dưới dành cho **Bash trên Linux/macOS với tar, grep, sha256sum và openssl**; nếu dùng Windows/PowerShell, cần áp dụng cú pháp tương đương. Python chỉ chạy trong container nên không cần cài Python trên host.
+Create directories and files using an editor. The archive commands below assume **Bash on Linux/macOS with `tar`, `grep`, `sha256sum`, and `openssl`**; on Windows/PowerShell, apply equivalent syntax. Python runs inside containers, so no host Python installation is required.
 
-### 6.2. Hai file cấu hình không bí mật
+### 6.2. Two Non-Secret Configuration Files
 
-Tạo `config/app.json`:
+Create `config/app.json`:
 
 ```json
 {
@@ -245,18 +245,18 @@ Tạo `config/app.json`:
 }
 ```
 
-Tạo `env/release.env`:
+Create `env/release.env`:
 
 ```dotenv
 APP_ENV=local
 HOST_PORT=8098
 ```
 
-File JSON chỉ chứa thông số demo; file env chỉ cung cấp nhãn môi trường và port. **Không thêm password/token vào hai file này** rồi vẫn coi chúng an toàn; mọi thay đổi đều cần được review.
+The JSON file holds only demo parameters; the env file supplies only the environment label and port. **Do not add passwords or tokens to these two files** and continue treating them as safe; every change must be reviewed.
 
-### 6.3. Sinh token demo riêng
+### 6.3. Generate a Separate Demo Token
 
-Ở gốc `config-safe-lab`:
+At the root of `config-safe-lab`:
 
 ```bash
 mkdir -p private
@@ -264,11 +264,11 @@ umask 077
 openssl rand -hex 32 > private/admin_token.txt
 ```
 
-Đây là token ngẫu nhiên **chỉ dùng thử nghiệm**, không được in ra terminal/log. `umask 077` đặt quyền tạo file hạn chế trên Unix thường gặp. Docker Desktop, file sharing hoặc rootless engine có thể ảnh hưởng quyền đọc file trong container; kiểm tra đúng quyền thay vì mở rộng toàn bộ quyền host.
+This is a random token **for testing only**; do not print it to the terminal or logs. `umask 077` sets restrictive file permissions on typical Unix hosts. Docker Desktop, file sharing, or rootless engines can affect file readability inside containers; inspect exact permissions rather than opening permissions host-wide.
 
-Trong production, nguồn bí mật nên là secret manager/vault phù hợp, có audit và rotation. Việc bài lab tự sinh token **không có nghĩa** ta có thể tự sinh lại khóa mã hóa gốc và đọc dữ liệu đã mã hóa bằng khóa cũ.
+In production, secrets should come from a proper secret manager/vault with auditing and rotation. Generating a token in the lab **does not mean** you can regenerate an original encryption key to read data encrypted with an older key.
 
-### 6.4. Viết Python app/server.py
+### 6.4. Write Python `app/server.py`
 
 ```python
 import hmac
@@ -381,16 +381,16 @@ if __name__ == "__main__":
     main()
 ```
 
-Code có bốn endpoint:
+The code exposes four endpoints:
 
-- `/health` kiểm tra kết nối Redis.
-- `/status` trả environment và nhãn cấu hình **không bí mật**.
-- `/counter` tăng key trong Redis, cho phép phân biệt dữ liệu runtime với config.
-- `/admin` chỉ trả dữ liệu demo nếu request có header token hợp lệ; nếu thiếu token trả 403.
+- `/health` tests Redis connectivity.
+- `/status` returns the environment and **non-secret** config label.
+- `/counter` increments a key in Redis, distinguishing runtime data from configuration.
+- `/admin` returns demo data only if the request carries a valid token header; otherwise returns 403.
 
-**Không mang HTTP server này vào production.** Nó chưa có TLS, rate limit, mô hình phân quyền người dùng, bảo vệ brute-force hoặc web server hardened. Secret chỉ được đọc từ file được mount; code không in giá trị. `hmac.compare_digest` chỉ xử lý phép so sánh chuỗi, không tự giải quyết những lớp bảo mật còn thiếu.
+**Do not put this HTTP server into production.** It lacks TLS, rate limiting, user authorization models, brute-force protection, and a hardened web server. Secrets are read from a mounted file and never printed. `hmac.compare_digest` only handles string comparison, not the missing security layers.
 
-### 6.5. File compose.yaml hoàn chỉnh
+### 6.5. Complete `compose.yaml` File
 
 ```yaml
 name: config-safe-lab
@@ -487,22 +487,22 @@ networks:
     internal: true
 ```
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Thành phần | Có đưa vào configuration bundle? | Vì sao |
+| Component | Included in Configuration Bundle? | Why |
 |---|---|---|
-| `compose.yaml` | **Có**, sau review. | Ghi mô hình service, network, healthcheck, mount và secret reference. |
-| `config/app.json` | **Có**, vì bài lab chỉ có giá trị không nhạy cảm. | Tái tạo cấu hình hoạt động của app. |
-| `env/release.env` | **Có**, sau review. | Dùng nội suy `APP_ENV` và `HOST_PORT`. |
-| `app/server.py` | **Có** trong lab. | Bind mount code vào container; thiếu nó web không chạy. |
-| `private/admin_token.txt` | **Không** trong bundle thông thường. | Đây là secret value; phải provision riêng. |
-| `redis_data` | **Không** trong config bundle. | Đây là dữ liệu runtime; cần backup dữ liệu riêng nếu cần giữ. |
+| `compose.yaml` | **Yes**, after review. | Defines services, networks, healthchecks, mounts, and secret references. |
+| `config/app.json` | **Yes**, because the lab contains only non-sensitive values. | Recreates application runtime configuration. |
+| `env/release.env` | **Yes**, after review. | Supplies interpolation for `APP_ENV` and `HOST_PORT`. |
+| `app/server.py` | **Yes** in the lab. | Bind-mounted code into the container; without it `web` cannot run. |
+| `private/admin_token.txt` | **No** in the general bundle. | It is a secret value; must be provisioned separately. |
+| `redis_data` | **No** in the config bundle. | It is runtime data; needs separate data backups if preservation is required. |
 
-Config `configs.app_settings` **không mã hóa JSON**. Secret `secrets.admin_token` được cấp cho service `web` và **không cấp cho smoke**. Redis AOF trong named volume hỗ trợ persistence theo cấu hình nhưng không phải backup khi host hỏng.
+`configs.app_settings` **does not encrypt the JSON**. `secrets.admin_token` is granted to `web` and **not granted to `smoke`**. Redis AOF in the named volume supports configured persistence, but is not a backup if the host fails.
 
-### 6.6. Chỉ publish web trên localhost khi thực hành
+### 6.6. Publish `web` Only on Localhost During Practice
 
-Tạo `overlays/local.yaml`:
+Create `overlays/local.yaml`:
 
 ```yaml
 services:
@@ -511,11 +511,11 @@ services:
       - "127.0.0.1:${HOST_PORT:-8098}:8000"
 ```
 
-Web không có `ports` trong base. Override local thêm mapping loopback của Docker host. Nếu dùng remote Docker Engine, `127.0.0.1` trong binding thuộc máy chạy Engine, không mặc định laptop của người dùng CLI.
+`web` defines no `ports` in base. The local override adds a Docker host loopback mapping. If using a remote Docker Engine, `127.0.0.1` in the binding refers to the machine running the Engine, not necessarily the CLI user's laptop.
 
-### 6.7. File backup-allowlist.txt và .gitignore
+### 6.7. `backup-allowlist.txt` and `.gitignore`
 
-Tạo `backup-allowlist.txt`:
+Create `backup-allowlist.txt`:
 
 ```text
 compose.yaml
@@ -527,7 +527,7 @@ backup-allowlist.txt
 .gitignore
 ```
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 private/
@@ -540,13 +540,13 @@ __pycache__/
 *.pyc
 ```
 
-**Không đưa `private/` vào allowlist.** File `.gitignore` được giữ trong archive để phục hồi cách làm việc với Git, nhưng nó không tác động tới file nào được `tar` chọn.
+**Do not add `private/` to the allowlist.** `.gitignore` is kept in the archive to restore Git workflow protections, but it does not control which files `tar` selects.
 
-## 7. Chạy lab và kiểm tra secret không được log
+## 7. Running the Lab and Verifying Secrets Are Not Logged
 
-### 7.1. Kiểm tra Compose trước khi start
+### 7.1. Check Compose Before Starting
 
-Từ thư mục `config-safe-lab`, sau khi tạo mọi file và token:
+From `config-safe-lab`, after creating all files and the token:
 
 ```bash
 docker compose version
@@ -564,9 +564,9 @@ docker compose --env-file ./env/release.env \
   ps --all
 ```
 
-Nếu báo thiếu file secret hoặc config, xử lý source/permission trước khi start. Không sửa bằng cách paste token vào `environment` hoặc log. File-backed Compose secret trên Docker Desktop/rootless có đặc tính quyền truy cập khác nhau tùy backend; cần bảo đảm web được quyền đọc mà không mở quyền cho mọi người trên host.
+If missing secret or config files are reported, fix the source/permissions before starting. Do not work around it by pasting tokens into `environment` or logs. File-backed Compose secrets on Docker Desktop/rootless have backend-dependent access behavior; ensure `web` can read the file without opening host permissions to everyone.
 
-### 7.2. Gọi API từ Docker host
+### 7.2. Call the API from the Docker Host
 
 ```bash
 curl -i http://127.0.0.1:8098/health
@@ -575,14 +575,14 @@ curl -i http://127.0.0.1:8098/counter
 curl -i http://127.0.0.1:8098/admin
 ```
 
-Khi web/Redis healthy:
+Once `web` and Redis are healthy:
 
-- `/health` trả 200 và `ready=true`.
-- `/status` có `environment=local` và `label=config-safe-lab-v1`.
-- `/counter` tăng số nguyên lưu trong Redis.
-- `/admin` không có token header, **trả 403**; đây là hành vi mong muốn.
+- `/health` returns 200 and `ready=true`.
+- `/status` returns `environment=local` and `label=config-safe-lab-v1`.
+- `/counter` increments an integer stored in Redis.
+- `/admin` without a token header **returns 403**; this is intended behavior.
 
-Để thử token **mà không in giá trị** hoặc đặt plaintext token vào `curl` command arguments, có thể chạy Python bên trong web container:
+To test the token **without printing its value** or passing the plaintext token in `curl` command arguments, run Python inside the `web` container:
 
 ```bash
 docker compose --env-file ./env/release.env \
@@ -590,9 +590,9 @@ docker compose --env-file ./env/release.env \
   exec -T web python -c 'import urllib.request; token=open("/run/secrets/admin_token").read().strip(); req=urllib.request.Request("http://127.0.0.1:8000/admin",headers={"X-Admin-Token":token}); print(urllib.request.urlopen(req,timeout=3).status)'
 ```
 
-Kết quả mong đợi là `200`, chỉ hiển thị HTTP status. **Không cấp quyền Docker exec lên container production cho người không được phép đọc secret**; chủ thể có quyền exec có thể truy cập nhiều dữ liệu của process/container.
+Expected output is `200`, showing only the HTTP status. **Never grant `docker exec` access on production containers to anyone unauthorized to read secrets**; principals with `exec` access can inspect process/container data extensively.
 
-### 7.3. Smoke test một lần
+### 7.3. One-Off Smoke Test
 
 ```bash
 docker compose --env-file ./env/release.env \
@@ -600,22 +600,22 @@ docker compose --env-file ./env/release.env \
   --profile test run --rm smoke
 ```
 
-Output dự kiến gồm ba dòng `SMOKE_OK`. Smoke chỉ gọi endpoint HTTP không cần token, không có secret mount. Một smoke pass **không** đồng nghĩa bài đã kiểm chứng backup, tính an toàn ứng dụng hoặc khả năng restore dữ liệu.
+Expected output includes three `SMOKE_OK` lines. `smoke` calls only HTTP endpoints requiring no token and has no secret mounted. Passing smoke **does not** prove backups, application security, or data restorability.
 
-## 8. Tạo bản sao allowlist thay vì nén toàn thư mục
+## 8. Creating an Allowlisted Copy Instead of Archiving the Whole Directory
 
-Tại root `config-safe-lab`, chạy:
+At the root of `config-safe-lab`, run:
 
 ```bash
 tar -czf ../config-snapshot-lab.tar.gz -T backup-allowlist.txt
 tar -tzf ../config-snapshot-lab.tar.gz
 ```
 
-Archive nằm ở thư mục cha, chứa các file được khai báo trong `backup-allowlist.txt`. Nếu thiếu tệp đầu vào, `tar` có thể báo lỗi; cần coi đó là **backup chưa đầy đủ**, không bỏ qua.
+The archive is placed in the parent directory and contains only files declared in `backup-allowlist.txt`. If an input file is missing, `tar` will error; treat that as an **incomplete backup**, never ignore it.
 
-**Điều kiện an toàn trước khi tạo archive thật:** kiểm tra tệp regular/symlink, quyền đọc, đường dẫn, nội dung, kích thước và sự phù hợp của allowlist. Nếu pull request không tin cậy có thể sửa `backup-allowlist.txt`, nó có thể cố tình thêm secrets vào archive; không dùng bản do PR tự ý thay làm backup có quyền production.
+**Safety prerequisites before creating a real archive:** inspect regular files vs. symlinks, read permissions, paths, contents, sizes, and allowlist integrity. If an untrusted pull request can modify `backup-allowlist.txt`, it could intentionally pull secrets into the archive; never run backups with production privileges from untrusted PR modifications.
 
-### 8.1. Kiểm tra danh sách entry cấm trong lab
+### 8.1. Check for Forbidden Entries in the Lab
 
 ```bash
 if tar -tzf ../config-snapshot-lab.tar.gz |
@@ -628,11 +628,11 @@ else
 fi
 ```
 
-Kết quả bình thường là `BACKUP_PATH_CHECK_PASS`. Lệnh chỉ kiểm tra **tên entry**, không chứng minh tệp `config/app.json` hoặc `compose.yaml` không có token hard-coded. Dự án thật phải dùng thêm **secret scanning nội dung** và review người có quyền; secret có thể nằm trong file tên rất bình thường.
+Normal output is `BACKUP_PATH_CHECK_PASS`. This command only checks **entry names**; it does not prove `config/app.json` or `compose.yaml` contains no hardcoded tokens. Real projects must add **content secret scanning** and authorized human review; secrets can hide inside harmlessly named files.
 
-Một `grep` trả exit code khác 0 vì không tìm thấy mẫu được xử lý có chủ đích trong nhánh `else`, nên không đồng nghĩa script bị lỗi backup.
+A non-zero exit code from `grep` because no pattern matched is handled intentionally by the `else` branch, so it does not indicate a backup script failure.
 
-### 8.2. Tạo checksum và xác minh
+### 8.2. Generate and Verify Checksums
 
 ```bash
 (
@@ -642,17 +642,17 @@ Một `grep` trả exit code khác 0 vì không tìm thấy mẫu được xử 
 )
 ```
 
-Checksum giúp kiểm tra file không bị thay đổi so với giá trị tham chiếu, **không mã hóa nội dung**. Nếu người tấn công sửa được **cả archive và checksum** ở cùng nơi lưu, họ cũng có thể tính checksum mới; cần dùng checksum từ nguồn đáng tin cậy, chữ ký/immutability hoặc kiểm soát quyền phù hợp với rủi ro.
+Checksums detect file changes relative to a reference value; they **do not encrypt contents**. If an attacker can alter **both the archive and the checksum** in the same storage location, they can compute a new checksum too; use trusted checksum sources, signatures/immutability, or access controls commensurate with risk.
 
-Không đăng archive lên public bucket/chat/email chỉ vì đã loại `private/`. Bản cấu hình có thể còn chứa hostname, đường dẫn nội bộ, tên registry hoặc các tham chiếu cần bảo vệ.
+Do not post the archive to a public bucket, chat, or email simply because `private/` was excluded. Configuration copies can still contain internal hostnames, paths, registry names, or references requiring protection.
 
-## 9. Restore drill: khôi phục vào project mới
+## 9. Restore Drill: Recover into a New Project
 
-Đọc được archive không có nghĩa sẽ dựng lại được stack. Cần **khôi phục trên host hoặc project cô lập**, dùng một secret mới của lab và quan sát dữ liệu Redis mới.
+Being able to read an archive does not guarantee the stack will come back up. You must **restore on an isolated host or project**, supply a fresh lab secret, and observe fresh Redis data.
 
-### 9.1. Kiểm tra trước khi giải nén
+### 9.1. Verify Before Extracting
 
-Từ root `config-safe-lab`:
+From the root of `config-safe-lab`:
 
 ```bash
 (
@@ -661,9 +661,9 @@ Từ root `config-safe-lab`:
 )
 ```
 
-Nếu archive lấy từ nguồn ngoài, phải kiểm tra **danh sách entry, đường dẫn traversal, symlinks và độ tin cậy chữ ký** trước khi giải nén. Bài này giả định archive được tạo từ allowlist do người học vừa review; không giải nén nguồn không tin cậy vào thư mục đang chứa dữ liệu quan trọng.
+If an archive comes from an external source, check **the entry list, path traversal, symlinks, and signature authenticity** before extracting. This lesson assumes the archive was built from an allowlist you just reviewed; never extract untrusted archives into directories holding important data.
 
-### 9.2. Giải nén tại thư mục mới
+### 9.2. Extract into a New Directory
 
 ```bash
 mkdir -p ../config-restore-lab
@@ -671,9 +671,9 @@ tar -xzf ../config-snapshot-lab.tar.gz -C ../config-restore-lab
 cd ../config-restore-lab
 ```
 
-Thư mục mới có `compose.yaml`, `overlays/local.yaml`, `env/release.env`, `config/app.json`, `app/server.py`, `backup-allowlist.txt` và `.gitignore`. Nó **không** có `private/admin_token.txt` hoặc dữ liệu từ Redis volume gốc.
+The new directory holds `compose.yaml`, `overlays/local.yaml`, `env/release.env`, `config/app.json`, `app/server.py`, `backup-allowlist.txt`, and `.gitignore`. It does **not** contain `private/admin_token.txt` or data from the original Redis volume.
 
-### 9.3. Cấp lại token riêng cho lab
+### 9.3. Provision a Separate Token for the Lab
 
 ```bash
 mkdir -p private
@@ -681,17 +681,17 @@ umask 077
 openssl rand -hex 32 > private/admin_token.txt
 ```
 
-Với lab này, token chỉ bảo vệ một endpoint demo, không dùng để mã hóa hoặc định danh dữ liệu tồn tại, nên có thể cấp mới. **Trong production**, không áp dụng máy móc:
+In this lab, the token only guards a demo endpoint and is not used to encrypt or identify existing data, so generating a new one works. **In production**, do not apply this mechanically:
 
-- Password database phải tương thích với tài khoản DB **đang tồn tại**; đổi file password không tự đổi account đã tạo.
-- API token tích hợp phải được đăng ký và rotate đúng phía đối tác/client.
-- Khóa mã hóa dữ liệu cũ có thể phải được **restore nguyên gốc từ key escrow/secret manager**.
-- Signing keys có thể phải giữ các phiên bản cũ trong thời hạn token/đối tượng ký còn hợp lệ.
-- Chứng chỉ TLS phải được cấp đúng identity/trust chain; quy trình có audit và người chịu trách nhiệm.
+- Database passwords must match **existing** DB accounts; changing a password file does not change already-created database accounts.
+- Integration API tokens must be registered and rotated properly with partners/clients.
+- Old data encryption keys may have to be **restored intact from key escrow / secret manager**.
+- Signing keys may require keeping older versions while previously signed tokens/objects remain valid.
+- TLS certificates must be issued with the proper identity/trust chain, under audited procedures and clear accountability.
 
-### 9.4. Tránh trùng project và host port
+### 9.4. Avoid Project and Host Port Collisions
 
-Project gốc thường đang publish `127.0.0.1:8098`. Trên Bash, thay port chỉ cho lệnh Compose và đặt project mới `config-restore-lab`:
+The original project is likely publishing `127.0.0.1:8098`. On Bash, override the port only for the Compose command and set a new project `config-restore-lab`:
 
 ```bash
 HOST_PORT=8099 docker compose \
@@ -707,9 +707,9 @@ HOST_PORT=8099 docker compose \
   up -d
 ```
 
-Biến môi trường gán trước lệnh có thể ưu tiên hơn `HOST_PORT=8098` trong file đầu vào của Compose. Trên PowerShell, cú pháp gán tạm khác Bash. Project name giúp tách container, network và named volume mặc định, nhưng **không namespace host ports** hay CPU/RAM.
+Environment variables assigned ahead of the command take precedence over `HOST_PORT=8098` in the Compose env file. On PowerShell, temporary assignment syntax differs from Bash. Project names isolate containers, networks, and default named volumes, yet **do not namespace host ports** or CPU/RAM.
 
-### 9.5. Kiểm tra hành vi sau restore
+### 9.5. Verify Behavior After Restore
 
 ```bash
 HOST_PORT=8099 docker compose \
@@ -724,16 +724,16 @@ curl -i http://127.0.0.1:8099/admin
 curl -i http://127.0.0.1:8099/counter
 ```
 
-Kỳ vọng:
+Expected:
 
-- `/status` vẫn có nhãn `config-safe-lab-v1` từ config đã phục hồi.
-- `/admin` không có token trả 403; có thể kiểm tra token mới bằng lệnh nội bộ ở mục 7.
-- Redis của project mới không tự có key từ volume gốc. Với volume mới hoàn toàn, lần `/counter` đầu tiên thường trả 1.
-- Nếu trước đó đã chạy project restore này, volume có thể đã có dữ liệu; không xóa volume chỉ để ép kết quả demo.
+- `/status` still shows label `config-safe-lab-v1` from the restored config.
+- `/admin` without a token returns 403; you can test the new token using the internal command from Section 7.
+- The new project's Redis does not automatically contain keys from the original volume. On a brand-new volume, the first `/counter` call typically returns 1.
+- If you previously ran this restore project, the volume may already hold data; do not delete volumes just to force a demo output.
 
-**Kết luận:** archive giúp tái tạo **cấu hình và code**, còn secret và dữ liệu runtime có chu trình phục hồi riêng. Chỉ khi đúng secret, image, schema và data được khôi phục, hệ thống mới có cơ hội đạt chức năng nghiệp vụ ban đầu.
+**Conclusion:** the archive restores **configuration and code**, whereas secrets and runtime data follow separate recovery lifecycles. Only once matching secrets, images, schemas, and data are restored can the system return to its original business functionality.
 
-### 9.6. Dọn riêng project phục hồi
+### 9.6. Clean Up Only the Restored Project
 
 ```bash
 HOST_PORT=8099 docker compose \
@@ -743,56 +743,56 @@ HOST_PORT=8099 docker compose \
   --profile test down
 ```
 
-`down` mặc định giữ named volume Redis. Khi cần xóa dữ liệu **thử nghiệm** sau khi được phép, cần xác minh project/volume và retention; không dùng `--volumes` trên project chứa dữ liệu quan trọng.
+`down` preserves the Redis named volume by default. When **test** data needs deletion after authorization, verify the project/volume and retention first; never pass `--volumes` on projects holding important data.
 
-## 10. Khôi phục secret: khi nào rotation, khi nào phải giữ khóa gốc?
+## 10. Secret Recovery: When to Rotate vs. When to Keep the Original Key?
 
-Loại bí mật quyết định khả năng phục hồi:
+The type of secret determines its recovery path:
 
-| Secret | Có thể cấp lại không? | Điều kiện |
+| Secret | Can It Be Re-Issued? | Conditions |
 |---|---|---|
-| Token API ngắn hạn | Thường có thể rotate/cấp mới | Thu hồi token cũ, cập nhật bên dùng token, audit. |
-| Password DB đã khởi tạo | Có thể đổi, nhưng không chỉ thay file | Phải thay credential account DB và đồng bộ các client. |
-| TLS private key/certificate | Có thể cấp mới theo PKI policy | Đúng hostname/identity, trust chain, triển khai và thu hồi phù hợp. |
-| SSH deploy key | Có thể cấp mới nếu quyền cho phép | Cập nhật authorized key/CI và xóa quyền khóa cũ. |
-| Encryption key dùng để giải mã dữ liệu đã lưu | **Không thể tùy ý tạo mới** để đọc dữ liệu cũ | Phải restore đúng key/version hoặc có kế hoạch re-encryption. |
-| Signing key kiểm chứng token cũ | Cần đánh giá thời hạn đối tượng đã ký | Có thể phải giữ key cũ theo key ID/rotation policy. |
-| Credential root của vault/secret store | Cần quy trình DR đặc biệt | Phân tách nhiệm vụ, backup/recovery material và audit. |
+| Short-lived API token | Usually rotatable/re-issuable | Revoke old token, update consumers, audit. |
+| Initialized DB password | Changeable, not merely by editing a file | Must alter DB account credentials and update all clients. |
+| TLS private key/certificate | Re-issuable per PKI policy | Valid hostname/identity, trust chain, deployment, and revocation as needed. |
+| SSH deploy key | Re-issuable if permitted | Update authorized keys/CI and remove old key permissions. |
+| Encryption key decrypting stored data | **Cannot arbitrarily regenerate** to read old data | Must restore exact key/version or run a re-encryption plan. |
+| Signing key verifying old tokens | Evaluate lifetime of signed objects | May need to keep old keys by key ID/rotation policy. |
+| Root credentials of vault/secret store | Requires specialized DR procedure | Separation of duties, backup/recovery material, and auditing. |
 
-Vì thế, “không copy secrets vào config bundle” **không có nghĩa bỏ backup secrets**. Hệ thống cần **một kế hoạch riêng** được bảo vệ mạnh hơn, để người có quyền phù hợp khôi phục đúng khóa hoặc thực hiện rotation.
+Therefore, “do not copy secrets into the config bundle” **does not mean skipping secret backups**. You need a **separate, stronger recovery plan** enabling authorized principals to restore exact keys or execute rotation.
 
-### Phân tách quyền tối thiểu
+### Least-Privilege Separation
 
-Người được phép đọc cấu hình để debug không nhất thiết cần:
+Someone permitted to read configuration for debugging does not automatically need:
 
-- Quyền truy xuất password DB production.
-- Quyền đọc encryption key hoặc signing key.
-- Quyền restore dữ liệu khách hàng.
-- Quyền push image registry production.
-- Quyền điều khiển Docker daemon trên host khác.
+- Access to production DB passwords.
+- Access to encryption or signing keys.
+- Permission to restore customer data.
+- Permission to push to the production image registry.
+- Control over Docker daemons on other hosts.
 
-Khi backup secret buộc phải tồn tại dưới dạng file mã hóa, **khóa giải mã không được nằm cạnh archive với cùng quyền đọc/ghi không kiểm soát**. Dùng key manager/escrow và chính sách kiểm toán, không tin rằng đổi extension `.enc` là đủ.
+When secret backups must exist as encrypted files, **decryption keys must never sit next to the archive with uncontrolled read/write access**. Use a key manager/escrow and auditing policies—never assume renaming an extension to `.enc` is sufficient.
 
-## 11. Phân biệt khôi phục cấu hình và khôi phục dữ liệu
+## 11. Distinguishing Configuration Recovery from Data Recovery
 
-| Sau khi chỉ restore config bundle | Có gì / còn thiếu gì |
+| After Restoring Only the Config Bundle | What Is Present / What Is Missing |
 |---|---|
-| Compose models, overrides, code, config JSON | Có thể tái tạo cấu trúc nếu source và path đúng. |
-| File secret đã được loại khỏi archive | **Thiếu**, cần provision riêng. |
-| Image runtime đúng phiên bản | Có thể cần pull từ registry; source backup không bảo đảm digest còn tồn tại. |
-| Redis named volume bản gốc | **Không có** trong project restore mới; cần data backup nếu muốn phục hồi giá trị cũ. |
-| PostgreSQL schema/data | Cần backup nhất quán, restore, migration tương thích với app version. |
-| DNS/TLS/firewall/external network | Có thể cần tài liệu và cấu hình hạ tầng độc lập. |
-| Host OS/Docker Engine/cgroup/storage | Phải chuẩn bị capacity, phiên bản và quyền tương thích. |
-| Quản lý secret/registry | Phụ thuộc vault, CI identity, repository và policy truy cập. |
+| Compose models, overrides, code, config JSON | Reconstructible if sources and paths are intact. |
+| Excluded secret files | **Missing**; must be provisioned separately. |
+| Exact runtime image version | May require registry pull; source backup does not prove the digest still exists. |
+| Original Redis named volume | **Absent** in the new restore project; requires data backup to recover old values. |
+| PostgreSQL schema/data | Requires consistent backup, restore, and app-compatible migrations. |
+| DNS/TLS/firewall/external networks | May require independent infrastructure docs and provisioning. |
+| Host OS/Docker Engine/cgroups/storage | Must provision compatible capacity, versions, and permissions. |
+| Secret/registry management | Depends on vault, CI identities, repositories, and access policies. |
 
-**RTO** là mục tiêu thời gian khôi phục dịch vụ; **RPO** là mức mất dữ liệu có thể chấp nhận sau phục hồi. Backup cấu hình đầy đủ có thể giảm thời gian dựng lại stack nhưng **không tự quyết định RPO của database**. Cần lịch backup dữ liệu, kiểm thử restore và bằng chứng thời điểm dữ liệu được bảo vệ.
+**RTO** is the service recovery time target; **RPO** is the acceptable data loss upon recovery. Complete configuration backups reduce the time to rebuild the stack, but **do not determine database RPO**. You still need data backup schedules, restore tests, and evidence of protected data timestamps.
 
-Không `tar` thư mục database đang mở mà không hiểu cơ chế nhất quán của database. PostgreSQL, MySQL và Redis có phương pháp backup/restore khác nhau; một volume mount được thấy trong Compose không phải bằng chứng rằng mọi record đã được flush và phục hồi được.
+Do not `tar` an open database directory without understanding the database's consistency model. PostgreSQL, MySQL, and Redis have different backup/restore mechanisms; seeing a volume mount in Compose is not proof that all records are flushed and recoverable.
 
-## 12. Image digests và khả năng tái tạo release
+## 12. Image Digests and Release Reproducibility
 
-Tệp `compose.yaml` có thể chứa:
+A `compose.yaml` file might contain:
 
 ```yaml
 services:
@@ -800,169 +800,169 @@ services:
     image: registry.example.com/team/web:latest
 ```
 
-Nhưng tag mutable có thể trỏ tới một image khác theo thời gian. Một bản config backup chứa `latest` có thể phục hồi **sai mã ứng dụng** dù YAML không đổi.
+However, a mutable tag can point to a different image over time. A config backup referencing `latest` can restore the **wrong application code** even though the YAML did not change.
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Build trên pipeline tin cậy từ commit được review.
-2. Test image, không chỉ test source ở một runtime khác.
-3. Publish image và lưu **digest thực tế**, platform và thông tin provenance.
-4. Bảo đảm registry có retention/immutability hoặc backup image artifact theo chính sách.
-5. Khi restore, pull image đúng digest rồi chạy smoke/integration tests.
-6. Đừng lưu registry token trong archive: lưu **quy trình cấp token** và quyền registry cần thiết.
+1. Build on a trusted pipeline from reviewed commits.
+2. Test the built image, not just source code in a different runtime.
+3. Publish the image and record the **actual digest**, platform, and provenance metadata.
+4. Ensure registry retention/immutability or back up image artifacts per policy.
+5. On restore, pull by exact digest and run smoke/integration tests.
+6. Never store registry tokens in the archive: document the **token issuance workflow** and required registry permissions.
 
-Nếu ứng dụng cần build lại từ source sau sự cố, backup phải bao gồm Dockerfile/lockfiles/build scripts hoặc tham chiếu repo có thể truy xuất. Không coi Docker build cache local là artifact phục hồi đáng tin cậy trên host mới.
+If the application must rebuild from source after an incident, the backup must include Dockerfiles, lockfiles, build scripts, or retrievable repo references. Never treat a local Docker build cache as a reliable recovery artifact on a new host.
 
-## 13. Kho lưu bản sao: mã hóa, quyền và integrity
+## 13. Backup Storage: Encryption, Permissions, and Integrity
 
-Một config bundle đã loại secret value vẫn có thể bộc lộ thông tin nội bộ: tên registry, service topology, IP, hostname, secret reference IDs, tệp reverse proxy. Vì vậy:
+A config bundle with secret values removed can still expose internal information: registry names, service topologies, IPs, hostnames, secret reference IDs, and reverse proxy files. Therefore:
 
-- Lưu trên storage có **ACL/least privilege** và audit.
-- Áp dụng mã hóa khi truyền/lưu phù hợp mức phân loại.
-- Đặt retention và cơ chế bảo vệ khỏi xóa/sửa trái phép theo yêu cầu.
-- Tách nguồn đáng tin cậy cho checksum/chữ ký khỏi nơi attacker có thể thay cả archive và metadata.
-- Dùng immutable backup hoặc khóa ghi phù hợp với khả năng ransomware/thao tác nhầm.
-- Đặt ít nhất một bản trong failure domain độc lập với host chính nếu cần chịu được mất host.
-- Ghi ownership, người phê duyệt và tần suất diễn tập restore.
+- Store on storage with **ACLs/least privilege** and auditing.
+- Encrypt in transit and at rest commensurate with classification.
+- Set retention and protection against unauthorized deletion/modification as required.
+- Separate trusted sources for checksums/signatures from locations where an attacker could alter both archive and metadata.
+- Use immutable backups or write locks where ransomware or operator error is in scope.
+- Place at least one copy in a failure domain independent of the primary host if host-loss survival is needed.
+- Document ownership, approvers, and restore drill cadence.
 
-Checksum `sha256sum` giúp phát hiện khác biệt bit **nếu giá trị tham chiếu đáng tin**; nó không thay authentication/chữ ký, không mã hóa secret và không chứng minh archive an toàn về nội dung.
+`sha256sum` detects bit differences **when the reference hash is trusted**; it does not replace authentication/signatures, encrypt secrets, or prove the archive's contents are safe.
 
-### Tránh CI artifact rò rỉ
+### Avoiding CI Artifact Leaks
 
-Nhiều CI providers có retention/quyền download artifact rộng hơn Git repo hoặc vault. Không mặc định upload backup lên artifact của mọi pull request. Một PR không tin cậy có thể sửa allowlist/script để đưa secrets vào archive, đặc biệt nguy hiểm trên runner có token production. Phải giữ secret write/read permissions, bảo vệ nhánh job backup và review file được đóng gói.
+Many CI providers allow broader artifact download retention/permissions than the Git repo or vault. Never automatically upload backups as artifacts on every pull request. An untrusted PR could modify the allowlist/script to pack secrets into the archive—especially dangerous on runners holding production tokens. Lock down secret read/write permissions, protect backup job branches, and review packaged files.
 
-## 14. Hướng dẫn kiểm tra và xử lý sai sót
+## 14. Verification and Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Archive có `private/admin_token.txt` | Allowlist sai, nén cả project hoặc path bị lợi dụng. | Không phát hành, điều tra nguồn, rotate secret nếu đã lộ. |
-| `.gitignore` bỏ qua secret nhưng tar vẫn copy | tar không dùng .gitignore. | Dùng allowlist và quét nội dung. |
-| Restore thiếu file `/run/secrets/admin_token` | Chưa provision secret sau giải nén. | Lấy qua secret manager/cấp lab token mới; không nhặt từ log. |
-| File `config/app.json` chứa token | File configs không tự là bí mật được mã hóa. | Phân loại lại, đưa secret vào kênh riêng và xử lý lộ. |
-| App trả 403 trên `/admin` | Header thiếu/sai token hoặc token đã rotate. | Kiểm tra auth flow có quyền, không in credential. |
-| Web healthy nhưng data Redis không giống nguồn | Config backup không chứa named volume. | Restore dữ liệu theo runbook riêng. |
-| Image pull thất bại | Thiếu registry access, tag/digest mất hoặc auth hết hạn. | Cấp quyền đúng từ vault/CI, kiểm tra artifact retention. |
-| `docker compose config` lộ secret trong log | Environment chứa value bí mật, CI dump config. | Thu hồi/rotate, xử lý log và dùng secret store. |
-| Git history còn secret đã xóa | File từng được track/commit. | Xử lý history/các bản sao và revoke/rotate. |
-| Checksum pass nhưng archive bị thay | Archive và checksum cùng bị chỉnh sửa. | Dùng chữ ký/manifest tin cậy, storage protection. |
-| Restore cùng host bị port conflict | Hai project publish cùng `127.0.0.1:8098`. | Dùng project mới và `HOST_PORT` khác. |
-| App start nhưng mount thiếu source | Allowlist bỏ sót file, path base sai, permission không phù hợp. | Kiểm tra Compose file order, mount source và quyền. |
-| DB password file mới không login được | Account DB cũ không tự đổi theo file mới. | Dùng recovery/rotation DB đúng quy trình. |
-| Dữ liệu mã hóa không giải được bằng key mới | Key gốc cần thiết nhưng không được phục hồi. | Key escrow/version/re-encryption plan. |
-| Dọn lab làm mất Redis data | Dùng `down --volumes` hoặc xóa nhầm project. | Dùng `down` mặc định; xác minh trước khi xóa volume. |
-| Backup tồn tại nhưng khôi phục thiếu service | Không diễn tập restore, manifest thiếu dependency. | Bổ sung allowlist/runbook qua review và thử restore lại. |
+| Archive includes `private/admin_token.txt` | Bad allowlist, whole-project tar, or abused path. | Do not distribute; trace source; rotate secret if exposed. |
+| `.gitignore` ignores secrets yet `tar` copied them | `tar` does not use `.gitignore`. | Use an allowlist and content scanning. |
+| Restore missing `/run/secrets/admin_token` | Secrets not provisioned after extraction. | Fetch via secret manager / issue new lab token; never scrape from logs. |
+| `config/app.json` contains a token | `configs` files are not encrypted secrets. | Reclassify, move secret to separate channel, handle exposure. |
+| App returns 403 on `/admin` | Missing/wrong token header or rotated token. | Check auth flow with authorization; never print credentials. |
+| Web healthy yet Redis data differs from source | Config backup excludes named volumes. | Restore data per separate data runbook. |
+| Image pull fails | Missing registry access, lost tag/digest, or expired auth. | Issue proper permissions from vault/CI; verify artifact retention. |
+| `docker compose config` leaks secrets in logs | Secrets placed in `environment`, CI dumped config. | Revoke/rotate, scrub logs, switch to secret store. |
+| Git history still has deleted secret | File was previously tracked/committed. | Clean history/copies and revoke/rotate. |
+| Checksum passes yet archive was tampered | Both archive and checksum were modified. | Use signatures/trusted manifests and storage protections. |
+| Same-host restore hits port conflict | Two projects publish `127.0.0.1:8098`. | Use a new project and different `HOST_PORT`. |
+| App starts yet mount misses source files | Allowlist omitted files, wrong base path, or permissions. | Check Compose file order, mount sources, and permissions. |
+| New DB password file fails to log in | Old DB account did not auto-update to match new file. | Run proper DB recovery/rotation workflow. |
+| Encrypted data unreadable with new key | Original key required and not recovered. | Key escrow/version/re-encryption plan. |
+| Lab cleanup lost Redis data | Used `down --volumes` or wrong project. | Use default `down`; verify before removing volumes. |
+| Backup exists yet restore misses a service | Never drilled restore; manifest missed dependencies. | Update allowlist/runbook via review and re-test restore. |
 
-### Trình tự xử lý khi restore không thành công
+### Sequence When a Restore Fails
 
-1. Xác minh nguồn archive và checksum/chữ ký từ nguồn tin cậy.
-2. Xem danh sách entry, kiểm tra đường dẫn và những file còn thiếu.
-3. Kiểm tra Docker context, Compose CLI, `-f`, `--env-file`, project name.
-4. Provision secrets theo quyền mà **không in value**, xác định loại secret có cần giữ gốc không.
-5. Pull đúng image/digest, chuẩn bị external networks/storage dependencies.
-6. Phục hồi dữ liệu DB/volume riêng, đối chiếu schema và version ứng dụng.
-7. Chạy `docker compose config --quiet`, `ps --all`, đọc log đã lọc dữ liệu nhạy cảm.
-8. Chạy health/smoke, đối chiếu nghiệp vụ và dữ liệu; chỉ mở traffic khi đạt tiêu chí.
-9. Ghi thiếu sót vào allowlist/manifest và diễn tập lại theo chính sách.
+1. Verify archive origin and checksum/signature from a trusted source.
+2. Inspect the entry list, checking paths and missing files.
+3. Check Docker context, Compose CLI, `-f`, `--env-file`, and project name.
+4. Provision secrets per permissions **without printing values**, identifying which secrets must retain original keys.
+5. Pull exact image/digest and prepare external networks/storage dependencies.
+6. Restore DB/volume data separately; verify schema and app version compatibility.
+7. Run `docker compose config --quiet`, `ps --all`, and read sanitized logs.
+8. Run health/smoke checks and verify business flows and data; reopen traffic only once gates pass.
+9. Document gaps in the allowlist/manifest and re-drill per policy.
 
-## 15. Runbook phục hồi thực tế phải có những bước nào?
+## 15. What Steps Belong in a Real Recovery Runbook?
 
 ```mermaid
 flowchart TD
-    I["Sự cố hoặc bài diễn tập được phê duyệt"] --> A["Lấy archive và xác minh nguồn/chữ ký/checksum"]
-    A --> P["Giải nén trong khu vực cô lập"]
-    P --> H["Chuẩn bị host/Engine, network, registry, storage"]
-    H --> S["Cấp/khôi phục secrets từ kho riêng"]
-    S --> D{"Có dữ liệu cần phục hồi?"}
-    D -->|"Có"| DB["Restore dữ liệu nhất quán + schema validation"]
-    D -->|"Không, chỉ lab"| E["Tạo volume dữ liệu mới"]
-    DB --> E2["Pull đúng digest / build từ nguồn tin cậy"]
+    I["Approved incident response or drill"] --> A["Fetch archive and verify source/signature/checksum"]
+    A --> P["Extract in isolated workspace"]
+    P --> H["Prepare host/Engine, networks, registry, storage"]
+    H --> S["Provision/restore secrets from separate vault"]
+    S --> D{"Data requires recovery?"}
+    D -->|"Yes"| DB["Consistent data restore + schema validation"]
+    D -->|"No, lab only"| E["Create fresh data volume"]
+    DB --> E2["Pull exact digest / build from trusted source"]
     E --> E2
-    E2 --> U["Start dependency, web/worker và chờ health"]
-    U --> T["Smoke/integration tests, kiểm tra quyền và dữ liệu"]
-    T --> G{"Đạt RTO/RPO và acceptance gates?"}
-    G -->|"Có"| O["Mở traffic, theo dõi, ghi audit"]
-    G -->|"Không"| R["Giữ cô lập, khắc phục/restore lại"]
+    E2 --> U["Start dependencies, web/workers, await health"]
+    U --> T["Smoke/integration tests, verify permissions and data"]
+    T --> G{"RTO/RPO and acceptance gates met?"}
+    G -->|"Yes"| O["Open traffic, monitor, record audit"]
+    G -->|"No"| R["Keep isolated, remediate/re-restore"]
 ```
 
-Bên cạnh các bước kỹ thuật cần ghi **người chịu trách nhiệm**, phương án go/no-go, kênh liên lạc, backup ID, khoảng thời gian phục hồi và cách thu bằng chứng. Không có một thứ tự startup/migration giống nhau cho mọi database: có trường hợp DB container phải tồn tại trước để nhận restore, trong khi app chỉ được start sau khi schema và dữ liệu đã sẵn sàng.
+Alongside technical steps, record **accountable owners**, go/no-go criteria, communication channels, backup IDs, recovery intervals, and evidence collection methods. No single startup/migration order fits every database: sometimes the DB container must come up first to accept a restore, while apps must wait until schemas and data are ready.
 
-### Kế hoạch backup khác kế hoạch restore
+### Backup Plans Differ from Restore Plans
 
-Một lịch chạy backup thành công không chứng minh nó **được restore đúng**. Cần định kỳ thử trên host/project khác:
+A green backup schedule does not prove it **restores accurately**. Periodically test on a different host/project:
 
-- Lấy được artifact trong điều kiện mất host chính.
-- Tìm được image digest và secret store theo quyền được phê duyệt.
-- Dựng đúng cổng/network/volume không ảnh hưởng production.
-- Phục hồi dữ liệu và đối chiếu số lượng/bất biến nghiệp vụ.
-- Chạy smoke test, migration compatibility và kiểm tra auth.
-- Đo thời gian khôi phục thực để đối chiếu RTO và dữ liệu còn giữ được để đối chiếu RPO.
+- Retrieve artifacts assuming the primary host is gone.
+- Obtain image digests and secret store access under approved permissions.
+- Stand up proper ports/networks/volumes without touching production.
+- Restore data and reconcile counts and business invariants.
+- Run smoke tests, migration compatibility checks, and auth tests.
+- Measure actual restore time against RTO and retained data against RPO.
 
-Không chạy thử backup/restore bằng các thao tác phá dữ liệu trên production chỉ để “chứng minh” quy trình.
+Never test backup/restore using destructive operations on production just to “prove” the procedure.
 
-## 16. Checklist sao lưu cấu hình an toàn
+## 16. Safe Configuration Backup Checklist
 
-| Câu hỏi | Điều phải đạt |
+| Question | Requirement |
 |---|---|
-| Có danh sách file cần backup không? | Allowlist tường minh, chỉ file đã review. |
-| Có đủ Compose base/override và thứ tự dùng không? | Manifest ghi đúng `-f` và profile. |
-| Build inputs có được bảo vệ không? | Source commit/Dockerfile/lockfile hoặc artifact digest có thể truy xuất. |
-| File env/config có chứa secret không? | Đã phân loại nội dung và secret scan. |
-| Có backup cả `private/`, `.env`, `~/.docker` hoặc DB dump không? | **Không** trong config bundle thường; mỗi loại có nơi và quyền bảo vệ riêng. |
-| Secret sẽ được cấp/khôi phục thế nào? | Secret manager/rotation/escrow và người chịu trách nhiệm. |
-| Khóa mã hóa cũ có còn dùng để giải mã không? | Có kế hoạch key version/escrow, không thay khóa ngẫu nhiên. |
-| Dữ liệu DB/Redis được backup ở đâu? | Bản sao nhất quán riêng, rõ thời điểm, RPO và cách restore. |
-| Có symlink/path traversal không? | Đã review source và archive entries. |
-| Archive có mã hóa/ACL/retention phù hợp không? | Có phân quyền, audit, nơi lưu tin cậy. |
-| Checksum/chữ ký có nguồn tin cậy không? | Không để attacker sửa cả backup và checksum mà không bị phát hiện. |
-| CI/PR có được phép tạo/tải backup không? | Nhánh tin cậy và quyền tối thiểu, không cấp production secret cho nguồn không tin cậy. |
-| Backup trên host khác có restore được không? | Đã diễn tập config + secrets + data + smoke trên môi trường cô lập. |
-| Nếu có dấu hiệu lộ secret, xử lý thế nào? | Dừng phân phối, điều tra, revoke/rotate và xử lý bản sao/log. |
+| Is there a list of files to back up? | Explicit allowlist containing only reviewed files. |
+| Are all Compose base/override files and ordering captured? | Manifest records exact `-f` flags and profiles. |
+| Are build inputs protected? | Source commit/Dockerfile/lockfiles or retrievable artifact digests. |
+| Do env/config files contain secrets? | Contents classified and scanned for secrets. |
+| Were `private/`, `.env`, `~/.docker`, or DB dumps included? | **No** in the general config bundle; each belongs in its own protected tier. |
+| How will secrets be provisioned/restored? | Secret manager/rotation/escrow with accountable owner. |
+| Can old encryption keys still decrypt historical data? | Key versioning/escrow plan; never randomly regenerate keys. |
+| Where are DB/Redis data backed up? | Separate consistent copy with explicit timestamp, RPO, and restore path. |
+| Are symlinks / path traversals checked? | Source and archive entries reviewed. |
+| Does the archive have proper encryption/ACL/retention? | Access controls, auditing, and trusted storage. |
+| Do checksums/signatures come from a trusted source? | Prevent attackers from undetectably altering both backup and checksum. |
+| Can CI/PRs create or download backups? | Trusted branches and least privilege; never expose prod secrets to untrusted PRs. |
+| Can the backup restore on another host? | Rehearsed config + secrets + data + smoke in an isolated environment. |
+| If a secret exposure is suspected, what is the response? | Halt distribution, investigate, revoke/rotate, and scrub copies/logs. |
 
-## 17. Bài tập và câu hỏi tự kiểm tra
+## 17. Exercises and Self-Check Questions
 
-**Bài 1 — Phân loại.** Với `compose.yaml`, `config/app.json`, `private/admin_token.txt`, `Dockerfile`, `dump.sql`, `release.env` và `~/.docker/config.json`, hãy phân nhóm và giải thích vì sao tên file không đủ để quyết định độ nhạy cảm.
+**Exercise 1 — Classification.** Given `compose.yaml`, `config/app.json`, `private/admin_token.txt`, `Dockerfile`, `dump.sql`, `release.env`, and `~/.docker/config.json`, classify them and explain why filenames alone cannot determine sensitivity.
 
-**Bài 2 — Nguy cơ tar.** Vì sao `tar -czf all.tar.gz .` thường không phù hợp để sao lưu cấu hình? `.gitignore` có lọc nội dung mà tar lấy không?
+**Exercise 2 — `tar` Risk.** Why is `tar -czf all.tar.gz .` usually inappropriate for backing up configuration? Does `.gitignore` filter what `tar` archives?
 
-**Bài 3 — Compose environment.** Phân biệt `--env-file`, service `env_file`, `environment`, `configs` và `secrets`. Khi nào một file “cấu hình” phải được xem là secret?
+**Exercise 3 — Compose Environments.** Distinguish `--env-file`, service `env_file`, `environment`, `configs`, and `secrets`. When must a “config” file be treated as a secret?
 
-**Bài 4 — Allowlist.** Viết `backup-allowlist.txt` đủ để dựng lại lab nhưng không chứa token/dữ liệu Redis. Tại sao vẫn cần quét nội dung của file được phép?
+**Exercise 4 — Allowlist.** Write a `backup-allowlist.txt` sufficient to rebuild the lab without containing tokens or Redis data. Why is content scanning still needed on allowlisted files?
 
-**Bài 5 — Secrets khi startup.** Nếu `private/admin_token.txt` thiếu hoặc rỗng, web sẽ xử lý thế nào? Vì sao không nên tự cấp token bằng cách in một chuỗi cố định lên log?
+**Exercise 5 — Startup Secrets.** If `private/admin_token.txt` is missing or empty, how does `web` behave? Why should you never auto-provision a token by printing a fixed string to logs?
 
-**Bài 6 — Test admin.** Khi gọi `/admin` không có header token, API trả gì? Có thể kiểm tra quyền mà không hiển thị plaintext token trong terminal bằng cách nào?
+**Exercise 6 — Testing `/admin`.** When calling `/admin` without a token header, what does the API return? How can you test authorization without printing the plaintext token in the terminal?
 
-**Bài 7 — Archive inspection.** `tar -tzf` cung cấp loại bằng chứng nào? Symlink và nội dung secret nằm trong file tên vô hại có thể vượt qua kiểm tra đường dẫn không?
+**Exercise 7 — Archive Inspection.** What evidence does `tar -tzf` provide? Can symlinks or secret contents inside harmlessly named files bypass path-only checks?
 
-**Bài 8 — Checksum.** `sha256sum -c` giải quyết việc gì? Nếu người khác sửa được cả archive và checksum, bạn sẽ thêm biện pháp nào?
+**Exercise 8 — Checksums.** What does `sha256sum -c` solve? If someone can modify both the archive and the checksum, what additional measure do you add?
 
-**Bài 9 — Restore isolation.** Vì sao dùng `-p config-restore-lab` và host port 8099 thay vì ghi đè project cũ đang chạy ở 8098?
+**Exercise 9 — Restore Isolation.** Why use `-p config-restore-lab` and host port `8099` instead of overwriting the old project running on `8098`?
 
-**Bài 10 — Data khác config.** Khi chỉ restore config bundle sang project mới, vì sao bộ đếm Redis không tự giữ giá trị cũ? Cần bổ sung backup nào để đáp ứng RPO?
+**Exercise 10 — Data vs. Config.** When restoring only the config bundle to a new project, why doesn't the Redis counter keep its old value? What backup must be added to meet RPO?
 
-**Bài 11 — Rotate token.** Vì sao token demo của lab có thể được tạo lại? Với token tích hợp production, cần phối hợp với những người/hệ thống nào?
+**Exercise 11 — Rotating Tokens.** Why can the lab's demo token be regenerated? For a production integration token, which people/systems must be coordinated?
 
-**Bài 12 — Encryption key.** Dữ liệu mã hóa bằng K1 có tự giải mã bằng K2 vừa tạo không? Vì sao cần escrow/key versions và kiểm tra restore?
+**Exercise 12 — Encryption Keys.** Will data encrypted with K1 automatically decrypt with a newly generated K2? Why are escrow/key versions and restore tests required?
 
-**Bài 13 — Git history.** Secret từng commit rồi bị xóa. Vì sao thêm `private/` vào `.gitignore` không đủ? Trình tự xử lý lộ thông tin là gì?
+**Exercise 13 — Git History.** A secret was committed and then deleted. Why is adding `private/` to `.gitignore` insufficient? What is the incident response sequence?
 
-**Bài 14 — CI artifacts.** Vì sao không nên cấp quyền đọc production secrets cho một job backup từ fork pull request? Nó có thể thay allowlist/script ra sao?
+**Exercise 14 — CI Artifacts.** Why shouldn't a backup job triggered from a fork pull request have read access to production secrets? How could it abuse the allowlist or script?
 
-**Bài 15 — Image digest.** `image: web:latest` có rủi ro gì khi phục hồi sau nhiều tháng? Bạn cần lưu những metadata nào của image đã test?
+**Exercise 15 — Image Digests.** What risk does `image: web:latest` carry when restoring months later? Which tested image metadata must you preserve?
 
-**Bài 16 — Phân quyền.** Người được phép download config bundle có cần đọc DB password hoặc database dump không? Đề xuất mô hình phân quyền ba luồng backup.
+**Exercise 16 — Segregation of Duties.** Should someone permitted to download the config bundle be able to read the DB password or database dump? Propose a three-stream permission model.
 
-**Bài 17 — Restore thiếu file.** Nếu host mới báo thiếu healthcheck script hoặc reverse proxy config, làm sao sửa allowlist theo review thay vì chép cả ổ đĩa cho nhanh?
+**Exercise 17 — Missing File on Restore.** If a new host reports a missing healthcheck script or reverse proxy config, how do you fix the allowlist under review instead of archiving the whole disk for speed?
 
-**Bài 18 — Runbook.** Viết trình tự kiểm tra nguồn archive, cấp secrets, restore database, pull digest, start service, chạy smoke và quyết định go/no-go.
+**Exercise 18 — Runbook.** Write an ordered sequence covering archive verification, secret provisioning, database restore, digest pull, service start, smoke tests, and go/no-go decision.
 
-**Bài 19 — Incident response.** Một config archive vô tình chứa registry token và được upload lên storage public. Hãy đề xuất bước khẩn cấp, thu hồi/rotate, audit và ngăn tái diễn.
+**Exercise 19 — Incident Response.** A config archive accidentally included a registry token and was uploaded to public storage. Propose emergency steps, revocation/rotation, auditing, and recurrence prevention.
 
-**Bài 20 — RTO/RPO.** Một team chỉ backup cấu hình sau mỗi release. Có thể suy ra RPO database = 0 không? Cần diễn tập gì để chứng minh khả năng phục hồi?
+**Exercise 20 — RTO/RPO.** A team backs up configuration only after each release. Can they deduce DB RPO = 0? What drills are needed to prove recoverability?
 
-### Dọn project lab
+### Clean Up the Lab Project
 
-Ở **thư mục gốc** `config-safe-lab`:
+From the `config-safe-lab` **root directory**:
 
 ```bash
 docker compose --env-file ./env/release.env \
@@ -970,17 +970,17 @@ docker compose --env-file ./env/release.env \
   --profile test down
 ```
 
-`down` mặc định dừng/xóa container và network của project nhưng **giữ named volume `redis_data`**. File `private/admin_token.txt` trên host vẫn còn; việc thu hồi/xóa token lab theo chính sách workspace là quyết định riêng.
+`down` stops/removes the project's containers and networks by default while **preserving named volume `redis_data`**. `private/admin_token.txt` remains on the host; revoking/deleting lab tokens per workspace policy is a separate decision.
 
-Không dùng `down --volumes` để “xóa secret” hoặc chữa lỗi sao lưu; cờ này có thể xóa Redis data. Với archive và checksum thử nghiệm đặt ở thư mục cha, chỉ xóa khi không còn cần dữ liệu/bằng chứng diễn tập và đã xác định đúng file.
+Never use `down --volumes` to “delete secrets” or work around backup mistakes; that flag can wipe Redis data. For test archives and checksums in the parent directory, delete them only once drill evidence is no longer needed and exact filenames are verified.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Backup cấu hình theo allowlist và nguồn versioned, không nén mù quáng cả project.** Giữ Compose files, runtime configs, build inputs và manifest cần thiết để tái tạo.
-- **Secrets không thuộc config bundle dùng chung.** Lưu tham chiếu và quy trình cấp lại/khôi phục từ secret manager; secret values, private keys và Docker auth có lớp bảo vệ riêng.
-- **`.gitignore` không lọc tar và không xóa lịch sử Git.** Kiểm tra cả path, nội dung, symlink, CI artifacts và log.
-- **`--env-file`, service `env_file`, `environment`, `configs` và `secrets` khác nhau.** File được gọi là “config” vẫn có thể chứa bí mật.
-- **Named volume không phải backup dữ liệu nhất quán.** Backup config có thể dựng lại service nhưng không tự trả lại Redis/PostgreSQL records hoặc đạt RPO.
-- **Không phải secret nào cũng được phép sinh lại.** Token có thể rotate với client; encryption key cũ có thể bắt buộc phải khôi phục nguyên vẹn để đọc dữ liệu.
-- **Checksum không mã hóa và không tự xác thực nguồn.** Dùng lưu trữ có quyền, tính toàn vẹn tin cậy, retention và diễn tập restore.
-- **Restore vào project/host cô lập** để chứng minh đủ cấu hình, secret provisioning, image/version, dữ liệu và health/smoke trước khi khôi phục môi trường thật.
+- **Back up configuration via an allowlist and versioned sources—never blindly compress the entire project.** Preserve Compose files, runtime configs, build inputs, and manifests needed to rebuild.
+- **Secrets do not belong in shared config bundles.** Store references and re-issuance/recovery procedures from a secret manager; secret values, private keys, and Docker auth require separate protection layers.
+- **`.gitignore` neither filters `tar` nor erases Git history.** Inspect paths, contents, symlinks, CI artifacts, and logs.
+- **`--env-file`, service `env_file`, `environment`, `configs`, and `secrets` are distinct.** A file labeled “config” can still contain secrets.
+- **Named volumes are not consistent data backups.** Config backups can recreate services, but do not automatically restore Redis/PostgreSQL records or satisfy RPO.
+- **Not every secret may be regenerated.** API tokens can be rotated with clients; old encryption keys may need to be restored intact to read historical data.
+- **Checksums neither encrypt nor authenticate provenance.** Use access-controlled storage, trusted integrity verification, retention, and restore drills.
+- **Restore into an isolated project/host** to prove configuration, secret provisioning, image/version, data, and health/smoke checks before touching real environments.

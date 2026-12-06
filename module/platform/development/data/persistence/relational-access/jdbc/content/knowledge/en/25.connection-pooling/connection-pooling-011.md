@@ -1,64 +1,64 @@
-# Phối hợp luồng ảo Java 21 với giới hạn kết nối thực tế trong JDBC
+# Coordinating Java 21 Virtual Threads With Practical JDBC Connection Limits
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Luồng ảo (virtual thread)** được chuẩn hóa trong **Java 21**, giúp viết mã đồng bộ theo phong cách mỗi tác vụ một luồng mà không cần dành một luồng hệ điều hành riêng cho mọi tác vụ đang chờ. Với ứng dụng truy cập cơ sở dữ liệu qua **JDBC**, đây là lợi thế khi nhiều yêu cầu phải chờ I/O. Tuy nhiên, một điều không đổi: **luồng ảo không tạo thêm kết nối vật lý mà database có thể phục vụ**.
+**Virtual threads** were standardized in **Java 21**, enabling synchronous thread-per-task code without dedicating a separate OS thread to every waiting task. For applications accessing databases via **JDBC**, this is an advantage when many requests wait on I/O. However, one thing remains unchanged: **virtual threads do not create extra physical connections that the database can serve**.
 
-Nếu một dịch vụ dùng `Executors.newVirtualThreadPerTaskExecutor()` để chạy hàng nghìn truy vấn cùng lúc, các tác vụ vẫn phải lấy `Connection` từ `DataSource`. Connection pool chỉ cho mượn số kết nối được cấu hình và DBMS còn có giới hạn session, bộ nhớ, CPU, khóa và tài nguyên riêng. Không có giới hạn đồng thời và cơ chế backpressure phù hợp, ứng dụng có thể chuyển vấn đề từ “thiếu thread” thành “hàng nghìn virtual thread chờ connection”, timeout và quá tải database.
+If a service uses `Executors.newVirtualThreadPerTaskExecutor()` to run thousands of queries concurrently, tasks still have to obtain a `Connection` from a `DataSource`. A connection pool only lends out the configured number of connections, and the DBMS still has its own session, memory, CPU, lock, and resource limits. Without appropriate concurrency limits and backpressure, an application can turn a “thread shortage” problem into “thousands of virtual threads waiting for connections,” timeouts, and database overload.
 
-Bài thuộc chương **Pool kết nối** giải thích cách phối hợp virtual threads của Java 21 với pool JDBC trong ứng dụng dùng `PreparedStatement`, `ResultSet`, CRUD và transaction.
+This lesson in the **Connection Pooling** chapter explains how to coordinate Java 21 virtual threads with JDBC pools in applications using `PreparedStatement`, `ResultSet`, CRUD, and transactions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số **virtual thread**, số **kết nối đang được mượn**, số **kết nối vật lý** và số **truy vấn database đang chạy**.
-- Ước lượng giới hạn pool theo ngân sách kết nối DBMS, số instance và thời gian giữ connection.
-- Dùng `Executors.newVirtualThreadPerTaskExecutor()` cùng cơ chế **giới hạn số tác vụ đang chờ/thực thi**, không sinh vô hạn truy vấn.
-- Mở, sử dụng và trả `Connection` trong đúng phạm vi, thay vì chia sẻ connection giữa các virtual thread.
-- Hiểu vai trò của timeout, hủy tác vụ, thread pinning, JFR và chỉ số của connection pool.
-- Lựa chọn giá trị cấu hình qua benchmark trên DBMS/driver thực tế thay vì mặc định “nhiều thread hơn là nhanh hơn”.
+- Distinguish the count of **virtual threads**, **borrowed connections**, **physical connections**, and **running database queries**.
+- Estimate pool limits from DBMS connection budgets, instance counts, and connection hold times.
+- Use `Executors.newVirtualThreadPerTaskExecutor()` alongside mechanisms that **limit waiting/executing tasks**, rather than spawning unbounded queries.
+- Open, use, and return `Connection` in the right scope, instead of sharing connections across virtual threads.
+- Understand the role of timeouts, task cancellation, thread pinning, JFR, and connection pool metrics.
+- Pick configuration values via benchmarks on the real DBMS/driver instead of assuming “more threads means faster.”
 
-## 1. Virtual thread không phải connection JDBC
+## 1. A Virtual Thread Is Not a JDBC Connection
 
-Hãy hình dung một API nhận 2.000 yêu cầu đồng thời, mỗi yêu cầu muốn thực hiện một truy vấn SQL. Với Java 21, ứng dụng có thể tạo 2.000 virtual thread với chi phí thấp hơn nhiều so với việc tạo 2.000 platform thread. Nhưng nếu pool chỉ có 12 connection vật lý:
+Imagine an API receiving 2,000 concurrent requests, each wanting to run a SQL query. With Java 21, the application can spawn 2,000 virtual threads at far lower cost than creating 2,000 platform threads. Yet if the pool only has 12 physical connections:
 
-- Tại một thời điểm, tối đa khoảng **12 tác vụ** có thể đang mượn connection từ **pool đó**.
-- Các tác vụ còn lại có thể **đợi trong cơ chế lấy connection** của pool, bị từ chối hoặc hết thời gian chờ.
-- Database **không** tự được tăng năng lực thực thi chỉ nhờ Java có thêm virtual thread.
-- Nếu một tác vụ giữ connection sau khi truy vấn xong để gọi HTTP, chờ người dùng hoặc xử lý dữ liệu lâu, nó vẫn chiếm một suất trong pool.
+- At any given moment, at most around **12 tasks** can be borrowing a connection from **that pool**.
+- Remaining tasks will **wait in the pool's connection acquisition mechanism**, be rejected, or time out.
+- The database **does not** automatically gain execution capacity just because Java has more virtual threads.
+- If a task holds its connection after querying to call HTTP, wait on users, or do slow data processing, it still occupies a slot in the pool.
 
 ```mermaid
 flowchart LR
-    A["2.000 yêu cầu / virtual threads"] --> B["Giới hạn tác vụ DB / backpressure"]
+    A["2,000 requests / virtual threads"] --> B["Limit DB tasks / backpressure"]
     B --> C["JDBC DataSource / connection pool"]
     C --> D1["Connection 1"]
     C --> D2["Connection 2"]
     C --> D3["... Connection 12"]
-    D1 --> E["DBMS: CPU, I/O, khóa, giới hạn session"]
+    D1 --> E["DBMS: CPU, I/O, locks, session limits"]
     D2 --> E
     D3 --> E
 ```
 
-**Quy tắc:** virtual thread là cách **điều phối công việc ở phía JVM**; connection là **tài nguyên hữu hạn phía JDBC/DBMS**. Hai lớp này phải được giới hạn và đo riêng.
+**Rule:** virtual threads are a way to **schedule work on the JVM side**; connections are **finite resources on the JDBC/DBMS side**. These two layers must be bounded and measured separately.
 
-### 1.1. Những con số dễ bị nhầm
+### 1.1. Quantities Easy to Confuse
 
-| Đại lượng | Ý nghĩa | Có tự tăng vì dùng virtual thread? |
+| Quantity | Meaning | Scales Automatically With Virtual Threads? |
 | --- | --- | --- |
-| **Virtual threads sống** | Số tác vụ Java đang chạy hoặc đang chờ | Có thể tăng rất lớn |
-| **Platform/carrier threads** | Luồng hệ điều hành thực thi virtual thread khi nó được gắn (*mounted*) | Không tăng theo tỉ lệ 1:1 với virtual threads |
-| **Pool maximum size** | Số connection mà pool cho phép duy trì/cấp trong pool đó | **Không** |
-| **Active/borrowed connections** | Số connection đã cho mượn nhưng chưa trả | Bị giới hạn bởi pool và tình trạng DB |
-| **Waiting connection requests** | Các yêu cầu `getConnection()` đang chờ pool | Có thể tăng nếu không giới hạn đầu vào |
-| **DB sessions / queries active** | Session và câu SQL đang được DBMS xử lý | Phụ thuộc DBMS, cấu hình và workload |
-| **Transactions đang mở** | Các phạm vi giao dịch chưa commit/rollback | Có thể tăng khi tác vụ giữ connection lâu |
+| **Live virtual threads** | Java tasks currently running or waiting | Can grow very large |
+| **Platform/carrier threads** | OS threads executing virtual threads while *mounted* | Does not scale 1:1 with virtual threads |
+| **Pool maximum size** | Connections the pool allows maintaining/issuing within that pool | **No** |
+| **Active/borrowed connections** | Connections currently lent out and not yet returned | Bounded by pool and DB state |
+| **Waiting connection requests** | `getConnection()` calls waiting on the pool | Can grow if input is unbounded |
+| **Active DB sessions / queries** | Sessions and SQL statements currently processed by the DBMS | Depends on DBMS, config, and workload |
+| **Open transactions** | Transaction scopes not yet committed/rolled back | Can grow when tasks hold connections long |
 
-Pool có thể duy trì idle connections, nên **số connection vật lý** không luôn bằng **số connection đang active**. Một connection cũng có thể thực thi nhiều câu SQL nối tiếp, và một transaction có thể trải qua nhiều statement. Không xem các chỉ số này là cùng một đại lượng.
+A pool can maintain idle connections, so **physical connection count** does not always equal **active connection count**. A single connection can also execute multiple sequential SQL statements, and a transaction can span multiple statements. Do not treat these metrics as the same quantity.
 
-## 2. Vì sao virtual thread vẫn hữu ích với JDBC?
+## 2. Why Are Virtual Threads Still Useful With JDBC?
 
-JDBC cung cấp API đồng bộ: `DataSource.getConnection()`, `PreparedStatement.executeQuery()`, `ResultSet.next()` hoặc `Connection.commit()` có thể chặn luồng gọi trong khi chờ. Virtual threads cho phép mô hình “mỗi request/mỗi công việc một luồng” đọc dễ hiểu mà có thể sử dụng tài nguyên thread hiệu quả hơn khi phần chờ **được runtime/driver hỗ trợ phù hợp**.
+JDBC provides synchronous APIs: `DataSource.getConnection()`, `PreparedStatement.executeQuery()`, `ResultSet.next()`, or `Connection.commit()` can block the calling thread while waiting. Virtual threads enable an easy-to-read “one thread per request/task” model that can use thread resources more efficiently when the waiting portion **is appropriately supported by the runtime/driver**.
 
-Ví dụ service đồng bộ:
+Synchronous service example:
 
 ```java
 public OrderSummary findOne(DataSource dataSource, long orderId)
@@ -71,7 +71,7 @@ public OrderSummary findOne(DataSource dataSource, long orderId)
 
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("Không tìm thấy đơn hàng");
+                throw new SQLException("Order not found");
             }
             return new OrderSummary(
                 rs.getLong("id"),
@@ -84,28 +84,28 @@ public OrderSummary findOne(DataSource dataSource, long orderId)
 public record OrderSummary(long id, String status) {}
 ```
 
-Đây là mảnh minh họa trong một lớp Java có các `import` JDBC và `DataSource` tương ứng. Nếu được gọi từ virtual thread, mã **vẫn dùng đúng các API JDBC chuẩn**, không cần biến SQL thành API bất đồng bộ.
+This is an illustrative snippet inside a Java class with the corresponding JDBC and `DataSource` imports. When invoked from a virtual thread, the code **still uses the exact standard JDBC APIs**, without needing to rewrite SQL into asynchronous APIs.
 
-Tuy vậy, không thể giả định **mọi hoạt động của mọi JDBC driver đều unmount virtual thread khi chờ**. Các đoạn mã native hoặc đồng bộ hóa theo cơ chế gây *pinning* có thể giữ carrier thread trong thời gian chặn. Mức lợi ích phải được đo trên đúng JDK, driver và DBMS.
+Still, you cannot assume **every operation of every JDBC driver unmounts virtual threads while waiting**. Native code or synchronization constructs causing *pinning* can hold carrier threads during blocking. Actual benefits must be measured on the exact JDK, driver, and DBMS.
 
-**Không phải tạo virtual thread để tăng tốc một truy vấn SQL đơn lẻ.** Lợi ích chính nằm ở khả năng xử lý nhiều tác vụ có thời gian chờ mà không sử dụng một platform thread riêng cho mỗi tác vụ, còn thời gian SQL vẫn phụ thuộc database và truy vấn.
+**You do not create virtual threads to speed up a single SQL query.** The main benefit lies in handling many tasks with wait time without dedicating an OS platform thread to each task, while SQL runtime still depends on the database and query.
 
-## 3. Không tăng pool lên hàng nghìn chỉ vì virtual threads nhẹ
+## 3. Do Not Grow Pools Into the Thousands Just Because Virtual Threads Are Cheap
 
-Một connection vật lý tới DBMS có chi phí riêng: session, bộ nhớ phía server, giao thức mạng, statement/cursor, transaction state và có thể cả tài nguyên cho thread/process của database. Tăng pool quá mức có thể:
+A physical connection to the DBMS has its own cost: session, server-side memory, network protocol, statements/cursors, transaction state, and potentially database thread/process resources. Over-growing a pool can:
 
-- Làm database chuyển ngữ cảnh và tranh chấp CPU/I/O nhiều hơn.
-- Tăng số transaction đồng thời, deadlock hoặc lock wait.
-- Dùng hết số connection server cho phép, ảnh hưởng các ứng dụng khác.
-- Tạo lượng truy vấn cùng lúc vượt khả năng xử lý, khiến p95/p99 latency xấu đi.
-- Gia tăng áp lực bộ nhớ phía ứng dụng và DBMS.
-- Làm lỗi lan rộng khi nhiều instance đồng loạt tăng kết nối hoặc retry.
+- Cause more DBMS context switching and CPU/I/O contention.
+- Increase concurrent transactions, deadlocks, or lock waits.
+- Exhaust allowed server connections, affecting other applications.
+- Submit more simultaneous queries than can be processed, degrading p95/p99 latency.
+- Increase memory pressure on both application and DBMS sides.
+- Cascade failures when multiple instances simultaneously ramp up connections or retries.
 
-### 3.1. Tính ngân sách kết nối theo toàn hệ thống
+### 3.1. Calculating the System-Wide Connection Budget
 
-Giả sử DBMS cho phép tối đa **80 connection**, nhưng bạn phải dự phòng **20 connection** cho quản trị, công cụ migration và các ứng dụng khác. Dịch vụ có **5 instance** chạy đồng thời.
+Suppose the DBMS allows at most **80 connections**, yet you must reserve **20 connections** for administration, migration tools, and other applications. The service runs **5 concurrent instances**.
 
-Giới hạn sơ bộ cho mỗi instance, nếu chia đều toàn bộ phần còn lại, là:
+A preliminary per-instance limit, if dividing all remaining capacity evenly, is:
 
 \[
 P_{\max,\text{instance}}
@@ -122,82 +122,82 @@ P_{\max,\text{instance}}
 \left\lfloor\frac{80-20}{5}\right\rfloor=12
 \]
 
-**12 chỉ là trần theo ngân sách kết nối của ví dụ, không phải kích thước pool tối ưu.** DBMS có thể đạt giới hạn CPU/I/O lâu trước khi đủ 80 sessions; nên benchmark và có thể chọn pool nhỏ hơn.
+**12 is only this example's connection-budget ceiling, not the optimal pool size.** The DBMS may hit CPU/I/O limits well before reaching 80 sessions; benchmark and consider choosing a smaller pool.
 
-Khi tính thật, cần cộng thêm:
+In real calculations, also include:
 
-- Replica/instance được scale tự động ở thời điểm **cao nhất**, không chỉ số đang chạy lúc khảo sát.
-- Các pool khác trong cùng ứng dụng (đọc/ghi, tenant riêng, batch job).
-- Connection được dùng cho background workers, migration, health checks hoặc ứng dụng khác.
-- Số connection dự phòng cho failover và dịch vụ quản trị.
-- Giới hạn của proxy hoặc database connection broker nếu kiến trúc có thành phần trung gian.
+- Replicas/instances during **peak** auto-scaling, not just the count running at inspection time.
+- Other pools in the same application (read/write, per-tenant, batch jobs).
+- Connections used by background workers, migrations, health checks, or other applications.
+- Connections reserved for failover and administrative services.
+- Limits of a proxy or database connection broker if architecture includes an intermediary tier.
 
-Một service có 5 replica, mỗi replica đặt pool `maximum=30`, có thể tạo **tối đa 150 connection** cho riêng nhóm đó, dù ứng dụng chỉ thấy “30” trong một tệp cấu hình.
+A service with 5 replicas, each setting pool `maximum=30`, can create **up to 150 connections** for that group alone, even though the application only sees “30” in one configuration file.
 
-### 3.2. Thời gian giữ connection ảnh hưởng nhu cầu pool
+### 3.2. Connection Hold Time Affects Pool Demand
 
-Một ước lượng ban đầu dùng định luật Little:
+An initial estimate uses Little's Law:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số connection **đang được mượn trung bình** cho workload xét đến.
-- `λ`: tốc độ các lần mượn connection (lượt/giây), không nhất thiết bằng số HTTP requests.
-- `W`: thời gian giữ một connection từ lúc mượn tới lúc trả (giây).
+- `L`: **average borrowed connections** for the workload under consideration.
+- `λ`: rate of connection borrows (borrows/second), not necessarily equal to HTTP requests.
+- `W`: time a connection is held from borrow to return (seconds).
 
-Ví dụ giả định dịch vụ phát sinh **120 lần mượn connection/giây**, thời gian giữ trung bình **60 ms**:
+As a hypothetical example, suppose a service generates **120 connection borrows/second** with an average hold time of **60 ms**:
 
 \[
 L \approx 120 \times 0.060 = 7.2
 \]
 
-Kết quả gợi ý nhu cầu **trung bình** khoảng 7,2 connection đang mượn. Nó **không** có nghĩa pool size 8 chắc chắn đủ cho đỉnh tải, cũng không phản ánh trực tiếp p95 latency, các burst, lock wait hoặc transaction dài. Hãy dùng số này để đặt giả thuyết, sau đó đo tải đại diện và chừa dự phòng trong ngân sách DBMS.
+The result suggests an **average** demand of about 7.2 borrowed connections. It does **not** mean a pool size of 8 is guaranteed enough for peak load, nor does it directly reflect p95 latency, bursts, lock waits, or long transactions. Use this number to form a hypothesis, then measure representative load and keep headroom inside the DBMS budget.
 
-**Cải thiện thời gian giữ connection thường có lợi hơn tăng pool vô hạn.** Ví dụ đừng giữ `Connection` trong lúc gọi dịch vụ HTTP bên ngoài hoặc chờ ghi một response lớn đến client.
+**Improving connection hold time is usually better than growing pools endlessly.** For example, do not hold a `Connection` while calling an external HTTP service or waiting to write a large response to a client.
 
-## 4. Giới hạn đồng thời ở hai tầng: tác vụ và connection
+## 4. Limiting Concurrency at Two Layers: Tasks and Connections
 
-Khi ứng dụng có virtual threads, nên phân biệt ít nhất hai giới hạn:
+When an application uses virtual threads, distinguish at least two limits:
 
-1. **Giới hạn tác vụ đang bay (*in-flight*)**: số công việc có thể đồng thời chờ/thực hiện phần truy cập DB.
-2. **Giới hạn connection vật lý**: cấu hình connection pool và giới hạn thực tế của DBMS.
+1. **In-flight task limit**: how many tasks can concurrently wait for or perform DB access.
+2. **Physical connection limit**: connection pool configuration and actual DBMS limits.
 
-Ví dụ `maxInFlight = 24` và pool size tối đa `12` nghĩa là nhiều nhất 24 tác vụ thuộc luồng công việc này đang chờ hoặc chạy, trong đó **nhiều nhất 12 tác vụ** mượn connection từ pool đó nếu không có tài nguyên khác chia sẻ. Các tác vụ còn lại chờ connection. Đây không phải lời khuyên rằng mọi hệ thống cần tỉ lệ 2:1; hãy đo connection acquisition wait và điều chỉnh.
+For instance, `maxInFlight = 24` and max pool size `12` means at most 24 tasks from this workflow are waiting or running, of which **at most 12 tasks** hold connections from that pool if no other resource shares it. The remaining tasks wait for connections. This is not advice that every system needs a 2:1 ratio; measure connection acquisition wait and tune accordingly.
 
 ```mermaid
 flowchart TD
-    A["Nguồn việc có thể rất lớn"] --> B{"Còn suất in-flight?"}
-    B -->|Có| C["Submit công việc vào virtual thread"]
-    B -->|Không| D["Chờ hoàn thành / từ chối / backpressure"]
+    A["Potentially huge work source"] --> B{"In-flight slot available?"}
+    B -->|Yes| C["Submit task onto virtual thread"]
+    B -->|No| D["Wait for completion / reject / backpressure"]
     C --> E["dataSource.getConnection()"]
-    E --> F{"Pool còn connection?"}
-    F -->|Có| G["PreparedStatement + ResultSet"]
-    F -->|Không| H["Chờ tối đa theo pool timeout"]
-    G --> I["Đóng Connection, giải phóng suất"]
+    E --> F{"Pool has connection?"}
+    F -->|Yes| G["PreparedStatement + ResultSet"]
+    F -->|No| H["Wait up to pool timeout"]
+    G --> I["Close Connection, release slot"]
     H --> I
     I --> B
 ```
 
-**Pool size không phải cơ chế giới hạn số request đầu vào.** Pool có thể bảo vệ database bằng cách giữ số connection dưới trần, nhưng hàng nghìn virtual threads vẫn có thể chờ trong pool queue và hết hạn đồng loạt. Hãy hạn chế số tác vụ đang chờ trước khi đưa chúng tới bước lấy connection, nhất là với batch hoặc event consumer có khả năng tạo việc rất nhanh.
+**Pool size is not an ingress request-limiting mechanism.** A pool can protect the database by keeping connection counts under a ceiling, yet thousands of virtual threads can still pile up in the pool queue and time out en masse. Limit waiting tasks before sending them to acquire connections, especially with batch jobs or event consumers that can generate work rapidly.
 
-### 4.1. Ba cách thực hiện backpressure
+### 4.1. Three Ways to Implement Backpressure
 
-| Cách | Nơi đặt | Lợi ích | Lưu ý |
+| Approach | Where Placed | Benefit | Notes |
 | --- | --- | --- | --- |
-| **Giới hạn công việc in-flight** | Trình điều phối batch, worker hoặc event consumer | Không tạo hàng nghìn tác vụ chờ DB | Cần xử lý hoàn thành, lỗi và hủy tác vụ |
-| **Semaphore bảo vệ đoạn DB** | Trước `getConnection()` trong service | Giới hạn cạnh tranh của một loại workload | Nếu mọi request vẫn tạo virtual thread trước semaphore, còn phải giới hạn hàng đợi request |
-| **Admission/rate limiting** | HTTP ingress, message consumer, job scheduler | Từ chối hoặc trì hoãn sớm khi quá tải | Trả tín hiệu retry hợp lý; không mất message |
+| **Bound in-flight tasks** | Batch orchestrator, worker, or event consumer | Avoids spawning thousands of tasks waiting on DB | Must handle completion, errors, and cancellation |
+| **Semaphore guarding DB section** | Before `getConnection()` in service | Limits contention for a specific workload class | If every request still spawns a virtual thread before the semaphore, request queues still need bounds |
+| **Admission/rate limiting** | HTTP ingress, message consumer, job scheduler | Rejects or defers early under overload | Return reasonable retry signals; do not lose messages |
 
-Các tầng giới hạn này bổ sung cho pool, **không thay thế** pool. Chỉ dùng semaphore cục bộ trong một instance cũng không áp đặt giới hạn toàn cụm khi có nhiều replica; ngân sách kết nối của cả hệ thống vẫn phải tính tổng.
+These limiting layers complement the pool; they **do not replace** the pool. Using a local semaphore in a single instance also does not enforce a cluster-wide limit across multiple replicas; system-wide connection budgets must still be summed.
 
-## 5. Ví dụ Java 21: virtual threads nhưng số tác vụ DB có giới hạn
+## 5. Java 21 Example: Virtual Threads With Bounded DB Tasks
 
-Đây là một ví dụ hoàn chỉnh về xử lý danh sách ID đơn hàng. Mỗi tác vụ lấy một `Connection` từ `DataSource`, truy vấn bằng `PreparedStatement`, đọc `ResultSet` và trả connection ngay sau đó.
+Here is a complete example processing a list of order IDs. Each task acquires a `Connection` from `DataSource`, queries with `PreparedStatement`, reads `ResultSet`, and returns the connection immediately afterward.
 
-Lớp điều phối dùng `Executors.newVirtualThreadPerTaskExecutor()`, **nhưng không submit vô hạn**. Nó chỉ cho phép tối đa `maxInFlight` công việc chưa được thu kết quả cùng lúc thông qua `ExecutorCompletionService`.
+The coordinator uses `Executors.newVirtualThreadPerTaskExecutor()`, **but does not submit unboundedly**. It permits at most `maxInFlight` uncollected tasks concurrently via `ExecutorCompletionService`.
 
 ```java
 import java.sql.Connection;
@@ -224,11 +224,11 @@ public final class VirtualThreadOrderReader {
 
         if (maxInFlight <= 0) {
             throw new IllegalArgumentException(
-                "maxInFlight phải là số nguyên dương"
+                "maxInFlight must be a positive integer"
             );
         }
 
-        // Java 21: mỗi công việc được submit có virtual thread riêng.
+        // Java 21: each submitted task gets its own virtual thread.
         try (ExecutorService executor =
                  Executors.newVirtualThreadPerTaskExecutor()) {
 
@@ -240,7 +240,7 @@ public final class VirtualThreadOrderReader {
                 for (Long boxedId : orderIds) {
                     long orderId = Objects.requireNonNull(boxedId);
 
-                    // Chặn nguồn nạp việc khi còn đủ tác vụ chưa thu.
+                    // Throttle producer when enough uncollected tasks are active.
                     if (inFlight == maxInFlight) {
                         consume(completed.take().get());
                         inFlight--;
@@ -256,8 +256,8 @@ public final class VirtualThreadOrderReader {
                 }
             } catch (InterruptedException | ExecutionException
                      | RuntimeException error) {
-                // Báo hủy tới các tác vụ còn chạy; JDBC có thể
-                // không dừng ngay khi bị interrupt.
+                // Signal cancellation to running tasks; JDBC may not
+                // stop immediately upon interrupt.
                 executor.shutdownNow();
                 throw error;
             }
@@ -276,13 +276,13 @@ public final class VirtualThreadOrderReader {
              PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setLong(1, orderId);
 
-            // Không phải mọi driver đều thực thi timeout y hệt nhau.
+            // Not all drivers enforce timeout identically.
             ps.setQueryTimeout(10);
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new SQLException(
-                        "Không tìm thấy đơn hàng id=" + orderId
+                        "Order not found id=" + orderId
                     );
                 }
                 return new OrderView(
@@ -294,59 +294,59 @@ public final class VirtualThreadOrderReader {
     }
 
     private static void consume(OrderView view) {
-        // Chỉ là đầu ra minh họa; hệ thống thật nên chuyển sang
-        // sink/handler đã được giới hạn tài nguyên.
+        // Illustrative output only; real systems should forward to
+        // a resource-bounded sink/handler.
         System.out.println(view.id() + ": " + view.status());
     }
 }
 ```
 
-Giả sử bảng `orders` đã tồn tại với cột `id` và `status`; `DataSource` là một **pool JDBC được cấu hình** trước bên ngoài ví dụ. `ExecutorCompletionService` trả kết quả theo **thứ tự hoàn thành**, không bảo đảm thứ tự ID đầu vào.
+Assume the `orders` table already exists with `id` and `status` columns; `DataSource` is a **preconfigured JDBC pool** outside the example. `ExecutorCompletionService` returns results in **completion order**, not guaranteed input ID order.
 
-### 5.1. Vì sao ví dụ không tạo một Future cho mọi hàng?
+### 5.1. Why Doesn't the Example Create One Future for Every Row?
 
-Một cách triển khai không an toàn là duyệt 1 triệu ID và gọi `executor.submit(...)` 1 triệu lần, rồi mới duyệt danh sách `Future`. Dù mỗi virtual thread tương đối nhẹ, bạn vẫn có thể tạo:
+An unsafe implementation iterates over 1 million IDs, calls `executor.submit(...)` 1 million times, and only afterward iterates the `Future` list. Even though each virtual thread is relatively lightweight, you would still create:
 
-- 1 triệu nhiệm vụ và đối tượng result/future cần theo dõi.
-- Rất nhiều luồng chờ `getConnection()`.
-- Áp lực heap, bộ nhớ stack của các virtual thread, log và timeout hàng loạt.
-- Hàng đợi lớn không có chính sách ưu tiên hoặc hủy rõ ràng.
+- 1 million tasks and result/future tracking objects.
+- Huge numbers of threads waiting on `getConnection()`.
+- Heap pressure, virtual thread stack memory, and mass timeouts/logs.
+- Huge queues with no clear priority or cancellation policy.
 
-Ví dụ dùng `maxInFlight` để hạn chế số công việc chưa hoàn tất được giữ ở một thời điểm. Khi đạt ngưỡng, trình điều phối **chờ một kết quả hoàn thành** rồi mới submit thêm. Điều đó cũng tránh tích lũy một danh sách `Future` theo toàn bộ kích thước nguồn.
+The example uses `maxInFlight` to cap unfinished tasks held at one time. On reaching the threshold, the coordinator **waits for one completed result** before submitting more. That also avoids accumulating a `Future` list proportional to the entire input source.
 
-**Giới hạn tác vụ chưa hoàn tất** không đồng nghĩa tối ưu số truy vấn song song. Giá trị nên được lựa chọn theo pool, loại truy vấn, tốc độ DB, thời gian giữ kết nối và mục tiêu p95.
+**Capping unfinished tasks** does not automatically optimize parallel query count. Pick the value based on pool size, query type, DB speed, connection hold time, and p95 targets.
 
-### 5.2. Tại sao dùng try-with-resources?
+### 5.2. Why Use try-with-resources?
 
-Mỗi tác vụ tự lấy connection:
+Each task acquires its own connection:
 
 ```text
 Virtual thread N
   -> dataSource.getConnection()
   -> prepareStatement(...)
   -> executeQuery()
-  -> đọc ResultSet / tạo DTO
+  -> read ResultSet / build DTO
   -> ResultSet.close()
   -> PreparedStatement.close()
-  -> Connection.close()  (thường trả về pool)
+  -> Connection.close()  (usually returns to pool)
 ```
 
-**Không** truyền cùng một đối tượng `Connection` cho nhiều virtual thread cùng gọi SQL. JDBC connection có trạng thái transaction, `autoCommit`, warning và tài nguyên statement; việc dùng đồng thời trên cùng connection không được mặc định là thread-safe. Pool cho phép nhiều tác vụ **mượn các connection riêng**, rồi trả về sau khi hoàn tất.
+**Do not** pass the same `Connection` object to multiple virtual threads running SQL concurrently. A JDBC connection holds transaction state, `autoCommit`, warnings, and statement resources; concurrent use on the same connection is not thread-safe by default. Pools let many tasks **borrow separate connections** and return them upon completion.
 
-Nếu một nghiệp vụ có nhiều câu SQL cần nguyên tử, **một tác vụ** sở hữu **một connection** và điều khiển `commit()/rollback()` trong cùng phạm vi. Không tách hai nửa của một transaction local sang hai virtual thread mỗi thread lấy một connection khác nhau rồi mong có cùng transaction.
+If a business operation has multiple SQL statements requiring atomicity, **one task** owns **one connection** and controls `commit()/rollback()` in the same scope. Never split two halves of a local transaction across two virtual threads that each borrow a separate connection and expect them to share the same transaction.
 
-### 5.3. Rủi ro và giới hạn của ví dụ
+### 5.3. Risks and Limitations of the Example
 
-- Lỗi SQL trong callable sẽ được `Future.get()` bao bằng `ExecutionException`. Tầng gọi cần xem `getCause()` để phân loại `SQLException`, không chỉ log thông điệp wrapper.
-- `shutdownNow()` gửi tín hiệu hủy/interrupt. Nó **không đảm bảo** query đang chạy trên DBMS đã bị hủy hay connection lập tức được trả về.
-- `ExecutorService.close()` trong Java 21 đợi executor hoàn tất theo ngữ nghĩa của nó. Nếu JDBC call bị kẹt và driver không xử lý cancellation, thời gian chờ vẫn có thể kéo dài. Cần timeout theo pool, query, network và deadline đầu-cuối của ứng dụng.
-- `setQueryTimeout(10)` có thể yêu cầu driver giới hạn **thực thi statement**, không phải toàn bộ thời gian chờ lấy connection. Hỗ trợ và độ chính xác phụ thuộc driver.
-- `consume(...)` ở ví dụ in ra stdout; hệ thống thật phải kiểm soát bộ nhớ và tốc độ của nơi nhận dữ liệu. Các tác vụ DB không nên giữ connection khi chờ sink chậm.
-- Những tác vụ đã commit DML **không tự bị đảo ngược** nếu một tác vụ khác thất bại. Ví dụ chỉ đọc; để ghi dữ liệu, phải quyết định transaction/chunk/idempotency riêng.
+- SQL errors inside the callable are wrapped in `ExecutionException` by `Future.get()`. Callers must inspect `getCause()` to classify `SQLException`, rather than just logging the wrapper message.
+- `shutdownNow()` sends cancellation/interrupt signals. It **does not guarantee** queries running on the DBMS are canceled or connections return immediately.
+- `ExecutorService.close()` in Java 21 waits for the executor to terminate per its semantics. If a JDBC call is stuck and the driver ignores interruption, waiting can still drag on. You need pool, query, network, and end-to-end application deadlines.
+- `setQueryTimeout(10)` may ask the driver to bound **statement execution**, not total connection wait time. Support and precision depend on the driver.
+- `consume(...)` in the example prints to stdout; real systems must bound memory and speed of the data sink. DB tasks must not hold connections while waiting on slow sinks.
+- Tasks that have already committed DML **are not automatically reverted** if another task fails. The example is read-only; for writes, decide transactions/chunks/idempotency separately.
 
-## 6. Dùng Semaphore khi mỗi HTTP request là một virtual thread
+## 6. Using a Semaphore When Each HTTP Request Is a Virtual Thread
 
-Trong ứng dụng Java 21, framework HTTP có thể đã tự tạo virtual thread cho mỗi request. Bạn không cần mở thêm executor cho từng request chỉ để gọi JDBC. Khi đó, có thể dùng một **Semaphore chia sẻ trong service** để giới hạn số tác vụ đi vào đoạn database.
+In Java 21 applications, the HTTP framework may already spawn a virtual thread per request. You do not need to open another executor inside each request just to call JDBC. Instead, you can use a **shared Semaphore in the service** to limit tasks entering the database section.
 
 ```java
 import java.sql.Connection;
@@ -364,7 +364,7 @@ public final class LimitedOrderLookup {
 
     public LimitedOrderLookup(DataSource dataSource, int maxDbOperations) {
         if (maxDbOperations <= 0) {
-            throw new IllegalArgumentException("maxDbOperations phải dương");
+            throw new IllegalArgumentException("maxDbOperations must be positive");
         }
         this.dataSource = java.util.Objects.requireNonNull(dataSource);
         this.dbSlots = new Semaphore(maxDbOperations);
@@ -373,10 +373,10 @@ public final class LimitedOrderLookup {
     public String findStatus(long orderId)
             throws SQLException, InterruptedException {
 
-        // Giới hạn chờ permit: không xếp hàng vô thời hạn.
+        // Limit permit wait: do not queue indefinitely.
         if (!dbSlots.tryAcquire(2, TimeUnit.SECONDS)) {
             throw new SQLTransientConnectionException(
-                "Dịch vụ DB đang quá tải; không lấy được suất xử lý"
+                "DB service overloaded; unable to acquire processing slot"
             );
         }
 
@@ -399,94 +399,94 @@ public final class LimitedOrderLookup {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `tryAcquire(timeout)` có cơ chế đợi hữu hạn. Khi hết hạn, ứng dụng **từ chối/trì hoãn** thao tác thay vì tiếp tục chờ không giới hạn.
-- Permit chỉ được giải phóng sau khi `Connection.close()` trong khối `try-with-resources` kết thúc.
-- Nếu bị interrupt **trong khi chờ semaphore**, `InterruptedException` được truyền lên; semaphore không bị mất permit vì việc lấy permit chưa thành công.
-- Semaphore chỉ kiểm soát **tầng ứng dụng này**; pool và DBMS vẫn là những giới hạn độc lập.
-- Nếu hàng trăm nghìn request vẫn được nhận và mỗi request có một virtual thread đang đợi semaphore, hệ thống vẫn có thể tích lũy tác vụ. Cần thêm **admission control** ở HTTP ingress hoặc hệ thống điều phối phía trước.
-- Chọn `maxDbOperations` không vượt ngân sách công việc DB của instance, có xét những service khác cùng dùng pool. Không tự coi nó là bản sao bắt buộc của `maximumPoolSize`.
+- `tryAcquire(timeout)` has a bounded wait. On expiration, the application **rejects/defers** the operation instead of waiting indefinitely.
+- The permit is released only after `Connection.close()` inside `try-with-resources` completes.
+- If interrupted **while waiting on the semaphore**, `InterruptedException` propagates; the semaphore loses no permits because acquisition never succeeded.
+- The semaphore only guards **this application layer**; the pool and DBMS remain independent limits.
+- If hundreds of thousands of requests are still accepted and each has a virtual thread waiting on the semaphore, the system can still accumulate tasks. Add **admission control** at HTTP ingress or upstream orchestration.
+- Choose `maxDbOperations` within the instance's DB work budget, accounting for other services sharing the pool. Do not automatically treat it as an obligatory copy of `maximumPoolSize`.
 
-Ví dụ trả `null` khi không tìm thấy hàng; API thật nên định nghĩa rõ cách chuyển thành HTTP 404 hoặc `Optional<String>`. `SQLTransientConnectionException` ở đây là loại lỗi ứng dụng chủ động dùng để báo quá tải; **không tự đảm bảo client được phép retry** nếu nghiệp vụ ghi có kết quả chưa xác định.
+The example returns `null` when no row is found; real APIs should define clearly how to map this to HTTP 404 or `Optional<String>`. `SQLTransientConnectionException` here is an error type the application proactively throws to signal overload; **it does not guarantee the client may retry** if a write operation has an indeterminate outcome.
 
-### Semaphore và pool có thể cùng tạo hàng đợi
+### Semaphores and Pools Can Both Form Queues
 
-Nếu semaphore cho phép 40 tác vụ vào đoạn DB nhưng pool chỉ có 10 connection, 30 tác vụ có thể chờ `getConnection()`. Vẫn có hai hàng đợi: ở semaphore và trong pool. Khi thấy `connection acquisition p95` tăng, hãy xem lại số permit, giới hạn request và thời gian giữ connection, không chỉ tăng timeout.
+If a semaphore allows 40 tasks into the DB section while the pool only has 10 connections, 30 tasks may still wait on `getConnection()`. Two queues still exist: at the semaphore and inside the pool. When `connection acquisition p95` climbs, revisit permit counts, request limits, and connection hold times rather than simply raising timeouts.
 
-## 7. Timeout và hủy tác vụ: cần nhiều lớp, không chỉ Future.cancel
+## 7. Timeouts and Cancellation: Multiple Layers Needed, Not Just Future.cancel
 
-Trong một request JDBC, thời gian có thể trôi ở nhiều giai đoạn:
+In a JDBC request, time can pass across multiple stages:
 
 ```mermaid
 flowchart LR
-    A["Chờ admission / semaphore"] --> B["Chờ lấy Connection từ pool"]
-    B --> C["Chờ DB xử lý SQL"]
-    C --> D["Đọc ResultSet / truyền dữ liệu"]
-    D --> E["Đóng tài nguyên / commit"]
+    A["Wait for admission / semaphore"] --> B["Wait for Connection from pool"]
+    B --> C["Wait for DB to process SQL"]
+    C --> D["Read ResultSet / transfer data"]
+    D --> E["Close resources / commit"]
 ```
 
-| Khoảng thời gian | Cơ chế có thể dùng | Lưu ý |
+| Interval | Available Mechanism | Notes |
 | --- | --- | --- |
-| Chờ semaphore | `tryAcquire(timeout, unit)` | Chủ động từ chối khi quá tải |
-| Chờ pool cấp connection | **Acquisition/connection timeout của pool** | Đây thường là cấu hình riêng của pool, không phải chung một thuộc tính JDBC |
-| Chạy statement | `Statement.setQueryTimeout(seconds)` | Phụ thuộc driver; không bao trùm mọi bước |
-| I/O mạng của driver | Socket/network timeout theo driver; một số API JDBC như `setNetworkTimeout(...)` | Hỗ trợ, đơn vị và hiệu lực khác nhau theo DBMS/driver |
-| Chờ `Future` | `future.get(timeout, unit)` | Timeout ở caller không chứng minh query phía DB đã dừng |
-| Tổng thời gian request | Deadline ở API/service và cơ chế huỷ phối hợp | Cần đồng bộ với timeout của các tầng trên |
+| Waiting on semaphore | `tryAcquire(timeout, unit)` | Proactively rejects under overload |
+| Waiting for pool connection | **Pool acquisition/connection timeout** | Usually a pool-specific config, not a uniform JDBC property |
+| Statement execution | `Statement.setQueryTimeout(seconds)` | Driver-dependent; does not cover all steps |
+| Driver network I/O | Driver socket/network timeouts; JDBC APIs like `setNetworkTimeout(...)` | Support, units, and effectiveness vary by DBMS/driver |
+| Waiting on `Future` | `future.get(timeout, unit)` | Caller timeout does not prove the DB-side query stopped |
+| Total request duration | API/service deadline and coordinated cancellation | Must align with upstream layer timeouts |
 
-Nếu virtual thread bị interrupt trong khi đợi pool hoặc đọc dữ liệu, hành vi của driver/pool có thể khác nhau. Một số thao tác có thể thoát sớm, một số không. `Statement.cancel()` có thể hỗ trợ ngắt truy vấn nhưng không đảm bảo cancellation tức thì ở mọi DBMS. Khi timeout xảy ra, vẫn cần đóng tài nguyên và đánh giá transaction còn hợp lệ không.
+If a virtual thread is interrupted while waiting on the pool or reading data, driver/pool behavior varies. Some operations exit early; others do not. `Statement.cancel()` can help interrupt a query, though instant cancellation is not guaranteed on every DBMS. When a timeout happens, you still must close resources and evaluate whether the transaction remains valid.
 
-Đặc biệt với lệnh **ghi** và `Connection.commit()`: nếu lỗi mạng xuất hiện đúng lúc commit, kết quả có thể **chưa xác định**. Không kết luận rằng interrupt hoặc timeout đồng nghĩa rollback thành công; cần idempotency và đối soát bằng mã yêu cầu ổn định.
+Especially for **write** commands and `Connection.commit()`: if a network error occurs right at commit, the outcome may be **indeterminate**. Do not conclude that an interrupt or timeout means rollback succeeded; require idempotency and reconciliation with a stable request ID.
 
-### 7.1. Không dùng timeout như cơ chế tăng thông lượng
+### 7.1. Do Not Use Timeouts as a Mechanism to Increase Throughput
 
-Tăng connection timeout từ 2 giây lên 60 giây có thể làm giảm lỗi tức thời nhưng cũng cho phép nhiều request giữ hàng đợi lâu hơn. Nếu pool liên tục bão hòa, cần đánh giá SQL chậm, transaction dài, thiếu index, DB CPU, nhu cầu scale và cấu hình pool, thay vì chỉ nới thời gian chờ.
+Raising connection timeout from 2 seconds to 60 seconds can lower immediate errors while letting more requests sit in queues longer. If the pool is consistently saturated, evaluate slow SQL, long transactions, missing indexes, DB CPU, scaling needs, and pool configuration instead of just extending wait times.
 
-## 8. Pinning của virtual thread và ảnh hưởng JDBC driver
+## 8. Virtual Thread Pinning and JDBC Driver Impact
 
-Trong Java 21, một virtual thread thường có thể **unmount** khỏi carrier khi gặp một số thao tác chặn được runtime hỗ trợ. Tuy vậy, nó có thể bị **pinned** khi chặn trong những bối cảnh nhất định, ví dụ đang ở trong khối/phương thức `synchronized` hoặc thao tác native/foreign theo cơ chế của Java 21.
+In Java 21, a virtual thread can normally **unmount** from its carrier when hitting supported blocking operations. However, it can become **pinned** when blocking in certain contexts, such as inside a `synchronized` block/method or native/foreign calls under Java 21 rules.
 
-Nếu driver hoặc thư viện xung quanh JDBC giữ monitor rồi chặn lâu khi giao tiếp database, virtual thread có thể giữ carrier thread, làm giảm lợi ích concurrency. Nhưng **không được khẳng định mọi JDBC driver đều pin virtual thread**. Cần quan sát.
+If a driver or library around JDBC holds a monitor and blocks for a long time while communicating with the database, the virtual thread can hold its carrier thread, reducing concurrency benefits. Still, **you must not claim every JDBC driver pins virtual threads**. Observe empirically.
 
-### 8.1. Phân biệt hai nguyên nhân chậm
+### 8.1. Distinguishing Two Causes of Slowness
 
-| Hiện tượng | Bằng chứng thường thấy | Hướng xử lý |
+| Symptom | Typical Evidence | Action Direction |
 | --- | --- | --- |
-| Nhiều virtual thread chờ pool | Active connections gần maximum, pending acquisition tăng, pool timeout | Tối ưu thời gian giữ connection, giới hạn in-flight, xem lại pool/DB budget |
-| Carrier bị pin khi thao tác JDBC chặn | JFR ghi `jdk.VirtualThreadPinned`, stack trace chỉ vị trí blocking/pinning | Kiểm tra driver/JDK, tránh giữ monitor bao quanh I/O dài, thử phiên bản phù hợp |
-| Database chậm thật | Query latency, lock wait, CPU/I/O phía DB tăng | Tối ưu SQL, index, transaction và schema |
-| Caller/sink chậm | Connection hold time lớn nhưng SQL execute time nhỏ | Tách phần xử lý chậm ra sau khi trả connection |
-| Vô hạn việc đang chờ | Virtual thread count/heap tăng, không nhất thiết pool active tăng | Bounded task submission và admission control |
+| Many virtual threads waiting on pool | Active connections near maximum, pending acquisition rising, pool timeouts | Optimize connection hold time, limit in-flight tasks, review pool/DB budget |
+| Carriers pinned during blocking JDBC ops | JFR records `jdk.VirtualThreadPinned`, stack trace points to blocking/pinning site | Check driver/JDK, avoid holding monitors across long I/O, test appropriate versions |
+| Database actually slow | DB-side query latency, lock waits, CPU/I/O rising | Optimize SQL, indexes, transactions, and schema |
+| Slow caller/sink | Long connection hold time yet small SQL execution time | Move slow processing after returning the connection |
+| Unbounded waiting work | Virtual thread count/heap climbing without pool active necessarily rising | Bounded task submission and admission control |
 
-### 8.2. Quan sát pinning trên Java 21
+### 8.2. Observing Pinning on Java 21
 
-Các phương án có ích:
+Helpful options:
 
-- **Java Flight Recorder (JFR)**: quan sát sự kiện `jdk.VirtualThreadPinned` cùng stack trace, so với khoảng thời gian DB I/O chậm. Sự kiện có ngưỡng ghi nhận nên **không có event không chứng minh hoàn toàn không có pinning**.
-- Trong môi trường thử nghiệm Java 21, có thể sử dụng tùy chọn `-Djdk.tracePinnedThreads=full` để in stack trace khi pinning phù hợp xảy ra. Đây là công cụ chẩn đoán, không nên bật vô điều kiện trong production vì có thể gây nhiễu log.
-- Đối chiếu với metrics pool: nếu số connection đang active bị giới hạn ở 8 nhưng hàng nghìn virtual thread chờ, đó trước tiên là vấn đề **admission/pool contention**; JFR mới giúp phân biệt thêm pinning.
-- So sánh cùng workload trên đúng **JDK 21, driver version, DBMS version**; tránh kết luận từ benchmark giả lập chỉ dùng `Thread.sleep()`.
+- **Java Flight Recorder (JFR)**: inspect `jdk.VirtualThreadPinned` events with stack traces alongside slow DB I/O windows. Events have a recording threshold, so **having no events does not completely prove zero pinning**.
+- In Java 21 test environments, `-Djdk.tracePinnedThreads=full` can print stack traces when eligible pinning occurs. This is a diagnostic flag and should not be enabled unconditionally in production due to potential log noise.
+- Cross-check with pool metrics: if active connections are capped at 8 while thousands of virtual threads wait, that is first an **admission/pool contention** issue; JFR then helps separate out pinning.
+- Compare the same workload on the exact **JDK 21, driver version, and DBMS version**; avoid drawing conclusions from synthetic benchmarks using only `Thread.sleep()`.
 
-Không nhất thiết phải “chuyển tất cả `synchronized` thành `ReentrantLock`”. Chỉ điều tra những đoạn monitor thật sự có blocking dài hoặc tạo pinning quan sát được; không thay cơ chế đồng bộ nếu không có bằng chứng và kiểm thử.
+You do not necessarily have to “convert every `synchronized` to `ReentrantLock`.” Only investigate monitors that genuinely exhibit long blocking or observable pinning; do not alter synchronization without evidence and testing.
 
-## 9. Transaction và quyền sở hữu Connection trong virtual threads
+## 9. Transactions and Connection Ownership in Virtual Threads
 
-Luồng ảo **không đổi quy tắc JDBC transaction**. Với local transaction, một phạm vi nghiệp vụ cần các SQL cùng tham gia **một `Connection`**. Vì vậy:
+Virtual threads **do not change JDBC transaction rules**. With local transactions, a business scope requiring atomic SQL statements must share **one `Connection`**. Therefore:
 
-- Một virtual thread xử lý một nghiệp vụ có thể mượn connection, gọi `setAutoCommit(false)`, thực hiện DML cần thiết, rồi `commit()` hoặc `rollback()` trước khi trả connection.
-- Không tách “trừ tiền” sang virtual thread A và “cộng tiền” sang virtual thread B nếu mỗi bên tự mượn connection, rồi giả định `rollback()` ở A sẽ hủy B.
-- Không đặt `Connection` vào biến toàn cục hoặc `ThreadLocal` mặc định cho mỗi virtual thread. Với số virtual thread lớn, việc giữ connection theo tuổi thọ thread có thể làm pool cạn và khó kiểm soát.
-- Không để service/repository tự đổi `autoCommit` hoặc commit một connection do tầng khác đang quản lý.
-- Với connection pool, `close()` thường là **trả logical connection về pool**, không phải đóng socket vật lý; phải kiểm tra chính sách reset, rollback transaction còn mở và trạng thái session của pool.
+- One virtual thread handling a business operation can borrow a connection, call `setAutoCommit(false)`, execute the required DML, and `commit()` or `rollback()` before returning the connection.
+- Do not split “debit” to virtual thread A and “credit” to virtual thread B if each borrows its own connection, assuming `rollback()` in A cancels B.
+- Do not store `Connection` in global variables or default `ThreadLocal`s per virtual thread. With huge virtual thread counts, holding connections for thread lifetimes can exhaust the pool and become hard to control.
+- Do not let a service/repository toggle `autoCommit` or commit a connection managed by another layer.
+- With connection pools, `close()` normally **returns the logical connection to the pool**, rather than closing the physical socket; check the pool's reset policy, open-transaction rollback, and session state handling.
 
-### 9.1. Ví dụ khung transaction ngắn
+### 9.1. Short Transaction Skeleton Example
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Các PreparedStatement của một nghiệp vụ dùng connection này.
+        // PreparedStatements for one business operation use this connection.
         updateFirstTable(connection);
         updateSecondTable(connection);
     } catch (SQLException | RuntimeException error) {
@@ -498,140 +498,140 @@ try (Connection connection = dataSource.getConnection()) {
         throw error;
     }
 
-    // Không coi lỗi ngay tại commit() là bằng chứng chắc chắn rollback.
+    // Do not treat an error right at commit() as guaranteed proof of rollback.
     connection.commit();
 }
 ```
 
-Đây là **mảnh minh họa** giả định `updateFirstTable` và `updateSecondTable` tồn tại, cùng ném `SQLException` khi cần. Ranh giới `catch` cố ý xử lý lỗi xảy ra **trước commit**, còn lỗi tại `commit()` cần đánh giá trạng thái chưa xác định. Thao tác cleanup/pool reset phải tuân theo contract của pool và driver.
+This is an **illustrative fragment** assuming `updateFirstTable` and `updateSecondTable` exist and throw `SQLException` when needed. The `catch` boundary intentionally handles errors occurring **before commit**, whereas errors at `commit()` require evaluating indeterminate state. Cleanup/pool reset must follow the pool and driver contract.
 
-**Không đặt `setAutoCommit(true)` vô điều kiện vào `finally`** khi transaction chưa biết đã kết thúc an toàn, vì đổi từ manual sang auto-commit có thể làm commit các thay đổi còn treo.
+**Do not place `setAutoCommit(true)` unconditionally in `finally`** when it is unknown whether the transaction ended safely, because switching from manual to auto-commit can commit pending changes.
 
-### 9.2. Đừng giữ connection khi làm việc không cần DB
+### 9.2. Do Not Hold Connections During Non-DB Work
 
-Mẫu bất lợi:
+Unfavorable pattern:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     OrderView order = loadOrder(connection, id);
-    remoteApiCall(order);       // Có thể mất vài giây.
-    expensiveFormatting(order); // Không cần DB.
+    remoteApiCall(order);       // May take several seconds.
+    expensiveFormatting(order); // Does not need the DB.
 }
 ```
 
-Nếu không có lý do giữ cùng transaction, hãy đọc dữ liệu thành DTO rồi đóng connection **trước** khi gọi API ngoài hoặc định dạng lớn. Với `ResultSet` streaming/LOB hoặc transaction cần tính nhất quán, phải đánh giá tradeoff: không thể đóng connection trước khi đọc xong, nên có thể cần xử lý bằng spool hoặc workflow khác.
+If there is no reason to stay inside the same transaction, read data into DTOs and close the connection **before** calling external APIs or performing heavy formatting. For `ResultSet` streaming/LOBs or transactions requiring consistency, weigh the trade-off: you cannot close the connection before reading finishes, so spooling or another workflow may be needed.
 
-Đồng thời, virtual threads không làm một lần gọi HTTP ngoài database tự tham gia transaction JDBC; nếu cần phối hợp nhiều hệ thống, dùng cơ chế outbox, idempotency hoặc bù trừ phù hợp.
+At the same time, virtual threads do not make external HTTP calls automatically participate in a JDBC transaction; when coordinating multiple systems, use outbox, idempotency, or appropriate compensation.
 
-## 10. Các chỉ số phải theo dõi khi chạy thực tế
+## 10. Metrics to Monitor in Production
 
-Thay vì đặt pool maximum dựa trên số CPU hay số virtual thread một cách máy móc, hãy đặt một tập đo lường:
+Instead of setting pool maximums mechanically from CPU counts or virtual thread counts, establish a measurement set:
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| **Pool active/idle/max** | Bao nhiêu connection đang mượn, còn dư hay đã chạm trần? |
-| **Pending/awaiting connection** | Có bao nhiêu tác vụ đang chờ pool? |
-| **Connection acquisition p50/p95/p99** | Mất bao lâu từ khi xin đến khi được cấp connection? |
-| **Connection usage/hold time** | Tác vụ giữ connection trong bao lâu, có giữ qua HTTP/CPU work không? |
-| **DB session count** | Toàn bộ replica và các dịch vụ khác có sắp vượt DB budget không? |
-| **Query latency, locks, deadlocks** | DBMS bị giới hạn bởi thực thi SQL hay tranh chấp dữ liệu? |
-| **Transaction duration và rollback rate** | Có transaction dài hoặc nhiều lần thử lại? |
-| **Virtual thread count và JFR pinning** | Việc tạo việc có kiểm soát và runtime có bị pinning không? |
-| **Heap/GC và pending tasks** | Việc chờ có tích lũy trong bộ nhớ không? |
-| **Request error/timeout/retry rates** | Người dùng có nhận lỗi và retry dồn dập khi pool bão hòa không? |
+| **Pool active/idle/max** | How many connections are borrowed, idle, or hitting the ceiling? |
+| **Pending/awaiting connection** | How many tasks are waiting on the pool? |
+| **Connection acquisition p50/p95/p99** | How long from requesting until receiving a connection? |
+| **Connection usage/hold time** | How long do tasks hold connections; are they held across HTTP/CPU work? |
+| **DB session count** | Are all replicas and other services approaching the DB budget? |
+| **Query latency, locks, deadlocks** | Is the DBMS limited by SQL execution or data contention? |
+| **Transaction duration and rollback rate** | Are there long transactions or frequent retries? |
+| **Virtual thread count and JFR pinning** | Is task creation bounded, and is the runtime hitting pinning? |
+| **Heap/GC and pending tasks** | Is queued work piling up in memory? |
+| **Request error/timeout/retry rates** | Are users receiving errors and storming retries when the pool saturates? |
 
-### 10.1. Phân biệt chờ pool và chờ database
+### 10.1. Distinguishing Pool Wait From Database Wait
 
-Giả sử p95 request tăng từ 80 ms lên 3 giây. Chỉ nhìn thời gian `executeQuery()` không đủ. Hãy đo riêng:
+Suppose request p95 climbs from 80 ms to 3 seconds. Looking solely at `executeQuery()` duration is insufficient. Measure separately:
 
 ```text
-Thời gian request
-  = chờ admission / queue
-  + chờ pool cấp Connection
-  + thực thi SQL và đọc ResultSet
-  + phần việc khác
-  + chi phí đóng tài nguyên/transaction
+Request duration
+  = admission / queue wait
+  + waiting for pool to grant Connection
+  + SQL execution and ResultSet reading
+  + other work
+  + resource/transaction closing cost
 ```
 
-Nếu `getConnection()` mất 2,5 giây nhưng truy vấn chỉ 20 ms, cần ưu tiên xem pool contention, connection leak hoặc thời gian giữ connection. Nếu `getConnection()` luôn nhanh nhưng SQL chậm, tăng pool có thể làm DBMS quá tải hơn.
+If `getConnection()` takes 2.5 seconds while the query is only 20 ms, prioritize checking pool contention, connection leaks, or connection hold times. If `getConnection()` is always fast while SQL is slow, increasing the pool can overload the DBMS further.
 
-**Connection leak** ở đây thường là một lời mượn không được trả, không nhất thiết là leak socket Java. Nhiều pool có công cụ phát hiện giữ connection quá lâu; đó là gợi ý điều tra, không phải bằng chứng tuyệt đối rằng code đã quên `close()`.
+A **connection leak** here is usually a borrow that is not returned, not necessarily a Java socket leak. Many pools have detection tools for long-held connections; treat them as investigation hints, not absolute proof that code omitted `close()`.
 
-## 11. Phương pháp benchmark và chọn cấu hình
+## 11. Benchmarking Methodology and Choosing Configuration
 
-Một phép thử hữu ích nên giữ ổn định DBMS/driver/JDK, schema, indexes, latency mạng và khối lượng truy vấn. Có thể khảo sát nhiều tổ hợp thay vì chọn một con số theo cảm tính:
+A useful experiment keeps the DBMS/driver/JDK, schema, indexes, network latency, and query volume steady. You can explore multiple combinations instead of picking a number by gut feeling:
 
-| Kịch bản giả định | Pool max/instance | In-flight DB tasks | Điều muốn đo |
+| Hypothetical Scenario | Pool Max/Instance | In-Flight DB Tasks | What to Measure |
 | --- | ---: | ---: | --- |
-| A | 8 | 8 | Baseline, ít chờ pool |
-| B | 8 | 24 | Tác động của hàng đợi và burst |
-| C | 12 | 12 | Pool lớn hơn có tăng throughput thật không? |
-| D | 12 | 36 | Pool wait, timeout và bộ nhớ khi nạp việc nhiều |
-| E | 16 | 16 | Có đụng DB connection budget hoặc lock contention không? |
+| A | 8 | 8 | Baseline, minimal pool wait |
+| B | 8 | 24 | Impact of queuing and bursts |
+| C | 12 | 12 | Does a larger pool actually raise throughput? |
+| D | 12 | 36 | Pool waits, timeouts, and memory under heavier task submission |
+| E | 16 | 16 | Does it hit DB connection budget or lock contention? |
 
-Các con số **chỉ là ứng viên thử nghiệm giả định**, phải loại trước mọi cấu hình vượt ngân sách kết nối toàn cụm. Có thể benchmark cả platform threads và virtual threads để hiểu lợi ích thread scheduling; kết quả truy vấn/cơ sở dữ liệu vẫn là yếu tố độc lập.
+These numbers are **only hypothetical test candidates**; discard any config exceeding the cluster-wide connection budget upfront. You can benchmark both platform threads and virtual threads to understand thread-scheduling benefits; query/database results remain an independent factor.
 
-### Các bước đo
+### Measurement Steps
 
-1. Xác nhận ngân sách tối đa của DBMS, số replica cao nhất, pool khác và connection cần dự phòng.
-2. Xác định API/workload đọc và ghi, thời gian giữ connection, kích thước `ResultSet` và tần suất transaction.
-3. Bắt đầu từ pool tương đối nhỏ trong ngân sách, đặt giới hạn in-flight phù hợp.
-4. Chạy warm-up, tăng tải từng mức và đo nhiều lần; không kết luận từ một lượt.
-5. Ghi throughput **đã hoàn tất**, p95/p99 response, thời gian chờ pool, CPU/lock của DBMS và lỗi.
-6. So sánh khi tăng pool: throughput có tăng tương ứng không, hay p95/lock wait chỉ xấu đi?
-7. Kiểm tra virtual-thread pinning bằng JFR nếu hiệu năng thấp bất thường.
-8. Chọn cấu hình có khoảng dự phòng cho burst và failover; thử lại khi scale số replica.
+1. Confirm the DBMS's maximum budget, peak replica count, other pools, and reserved connections.
+2. Identify read/write APIs/workloads, connection hold times, `ResultSet` sizes, and transaction frequencies.
+3. Start with a relatively small pool within budget and set an appropriate in-flight limit.
+4. Warm up, ramp load in steps, and measure across multiple runs; do not conclude from a single run.
+5. Record **completed** throughput, p95/p99 response times, pool wait times, DBMS CPU/locks, and errors.
+6. Compare as pool grows: does throughput scale proportionally, or do p95/lock waits merely worsen?
+7. Check virtual-thread pinning with JFR if performance is unexpectedly low.
+8. Pick a configuration with headroom for bursts and failover; retest when scaling replica counts.
 
-Ví dụ diễn giải: nếu pool từ 8 lên 16 nhưng throughput chỉ nhích nhẹ, trong khi CPU database và lock wait tăng gấp đôi, việc tiếp tục tăng pool **không phải** cách giải quyết. Ngược lại, nếu SQL nhẹ và pool chờ nhiều nhưng DBMS còn dư tài nguyên, tăng pool trong ngân sách có thể giúp.
+Example interpretation: if raising the pool from 8 to 16 barely nudges throughput while database CPU and lock waits double, continuing to grow the pool **is not** the solution. Conversely, if SQL is light and pool waits are high while the DBMS has spare capacity, increasing the pool within budget may help.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| “Virtual threads nhẹ nên đặt pool 1.000 connection.” | DBMS hết session/CPU/RAM, nhiều lock wait | Tính ngân sách connection và đo tải |
-| Submit mọi ID vào virtual-thread executor ngay lập tức | Hàng đợi/future/virtual threads tích lũy, pool timeout | Giới hạn in-flight và backpressure |
-| Chỉ tăng connection acquisition timeout | Che dấu quá tải, tăng tail latency | Đo pool wait/hold, giới hạn đầu vào |
-| Tạo một connection rồi chia cho hàng trăm virtual thread | Transaction và trạng thái connection bị tranh chấp | Một task sở hữu connection riêng, trả đúng lúc |
-| Gắn connection vào `ThreadLocal` của virtual thread | Khó trả kết nối, tiêu tốn pool theo tuổi thọ tác vụ | Try-with-resources và scope ngắn |
-| Giữ connection qua HTTP call chậm | Pool active bão hòa dù SQL nhanh | Tách phần ngoài DB ra sau khi đóng connection |
-| Coi `future.cancel(true)` là đã hủy SQL | Truy vấn có thể vẫn chạy, transaction chưa rõ | Driver cancel/timeout và cleanup, đối soát |
-| Cho mỗi virtual thread tự tăng pool size | Tổng kết nối vượt hạn mức toàn cluster | Quản lý cấu hình tập trung theo replica |
-| Không đo pinning nhưng kết luận JDBC luôn nonblocking | Có thể lãng phí carrier threads ở driver cụ thể | JFR, profiling theo phiên bản |
-| Đọc rất nhiều hàng/LOB khi giữ connection | Connection hold time dài và heap lớn | Streaming có kiểm soát, phân trang/spool |
-| Gọi `commit()` ở virtual thread riêng trên connection của task khác | Ranh giới giao dịch không rõ, concurrency sai | Một chủ sở hữu connection/transaction |
-| Retry vô hạn khi DB bận | Tạo retry storm và tăng tải | Bounded retry, backoff và admission |
-| Benchmark chỉ một instance | Không thấy giới hạn connection toàn cụm | Thử đủ replica, failover và workload khác |
+| “Virtual threads are cheap, so set pool to 1,000 connections.” | DBMS runs out of sessions/CPU/RAM, heavy lock waits | Budget connections and load-test |
+| Submitting every ID to a virtual-thread executor immediately | Queues/futures/virtual threads pile up, pool timeouts | Bound in-flight tasks and apply backpressure |
+| Increasing only connection acquisition timeout | Masks overload, inflates tail latency | Measure pool wait/hold, throttle input |
+| Creating one connection and sharing across hundreds of virtual threads | Transaction and connection state races | One task owns its own connection, returns promptly |
+| Binding a connection to a virtual thread's `ThreadLocal` | Hard to return connection, ties up pool for task lifetime | Try-with-resources and short scopes |
+| Holding connection across slow HTTP calls | Active pool saturates even with fast SQL | Move non-DB work after closing connection |
+| Treating `future.cancel(true)` as having canceled SQL | Query may still run, transaction indeterminate | Driver cancel/timeouts and cleanup, reconciliation |
+| Letting each virtual thread auto-grow pool size | Total connections exceed cluster-wide quota | Manage config centrally per replica |
+| Never measuring pinning yet assuming JDBC is always nonblocking | May waste carrier threads on specific drivers | JFR, profiling per version |
+| Reading huge row counts/LOBs while holding connection | Long connection hold time and large heap | Controlled streaming, pagination/spooling |
+| Calling `commit()` in a separate virtual thread on another task's connection | Unclear transaction boundaries, broken concurrency | Single connection/transaction owner |
+| Infinite retries when DB is busy | Causes retry storms and amplifies load | Bounded retries, backoff, and admission control |
+| Benchmarking only one instance | Misses cluster-wide connection limits | Test full replica count, failover, and mixed workloads |
 
-## 13. Bài luyện tập
+## 13. Practice Exercises
 
-**Bài 1 — Ngân sách pool.** DBMS có giới hạn 100 connection, cần để riêng 28 cho các dịch vụ khác/quản trị. Dịch vụ Java chạy tối đa 6 replica. Trần pool trên mỗi replica nếu chia đều là bao nhiêu?
+**Exercise 1 — Pool budget.** A DBMS has a 100-connection limit and must reserve 28 for other services/admin. A Java service runs at most 6 replicas. What is the per-replica pool ceiling if split evenly?
 
-*Đáp án:* `floor((100 - 28) / 6) = 12` connection/replica. Đây là **trần theo ngân sách kết nối**, chưa phải kích thước tối ưu.
+*Answer:* `floor((100 - 28) / 6) = 12` connections/replica. This is the **connection-budget ceiling**, not yet the optimal size.
 
-**Bài 2 — Số luồng ảo.** Một service có 5.000 virtual thread đang sống và pool max 16. Nó có thể đồng thời mượn 5.000 connection từ pool đó không?
+**Exercise 2 — Virtual thread count.** A service has 5,000 live virtual threads and a max pool of 16. Can it simultaneously borrow 5,000 connections from that pool?
 
-*Đáp án:* Không; số connection đang mượn từ pool bị giới hạn bởi cấu hình và trạng thái pool/DBMS. Nhiều virtual thread có thể đang chờ.
+*Answer:* No; borrowed connections from the pool are bounded by pool configuration and pool/DBMS state. Many virtual threads will wait.
 
-**Bài 3 — Little's Law.** Một instance tạo 80 lượt mượn connection/giây, thời gian giữ trung bình là 75 ms. Ước tính số connection mượn trung bình?
+**Exercise 3 — Little's Law.** One instance generates 80 connection borrows/second with an average hold time of 75 ms. Estimate average borrowed connections?
 
-*Đáp án:* `80 × 0,075 = 6`. Cần đo burst, p95/p99, DB CPU/locks để chọn pool max.
+*Answer:* `80 × 0.075 = 6`. Measure bursts, p95/p99, and DB CPU/locks to choose pool max.
 
-**Bài 4 — Bounded submission.** Tại sao sử dụng `newVirtualThreadPerTaskExecutor()` không có nghĩa nên submit 1 triệu việc truy vấn ngay?
+**Exercise 4 — Bounded submission.** Why does using `newVirtualThreadPerTaskExecutor()` not mean you should immediately submit 1 million query tasks?
 
-*Đáp án:* Số connection vật lý vẫn hữu hạn, còn task/future/virtual-thread state/queue vẫn dùng tài nguyên. Cần hạn chế in-flight, xử lý kết quả dần.
+*Answer:* Physical connections remain finite, and tasks/futures/virtual-thread state/queues still consume resources. Limit in-flight work and process results incrementally.
 
-**Bài 5 — Timeout.** Một virtual thread gọi `future.get(1, SECONDS)` và hết hạn. Có thể khẳng định SQL phía DBMS đã bị hủy chưa?
+**Exercise 5 — Timeouts.** A virtual thread calls `future.get(1, SECONDS)` and times out. Can you conclude the SQL on the DBMS side was canceled?
 
-*Đáp án:* Chưa. Timeout ở caller không bảo đảm lệnh JDBC hay transaction phía database đã dừng.
+*Answer:* No. Caller timeout does not guarantee the JDBC statement or database transaction stopped.
 
-**Bài 6 — Pinning.** p95 tăng mạnh, JFR xuất hiện nhiều `jdk.VirtualThreadPinned` với stack trong driver. Hướng điều tra tiếp theo?
+**Exercise 6 — Pinning.** p95 jumps sharply, and JFR shows many `jdk.VirtualThreadPinned` events with stacks inside the driver. Next investigation steps?
 
-*Gợi ý:* Xác định đoạn blocking dưới monitor/native, so sánh phiên bản JDK/driver, quan sát carrier utilization và pool wait; chỉ thay cơ chế đồng bộ khi có bằng chứng.
+*Hint:* Identify the blocking segment under a monitor/native call, compare JDK/driver versions, inspect carrier utilization and pool waits; only change synchronization mechanisms with evidence.
 
-**Bài 7 — Transaction.** Một nghiệp vụ gồm hai UPDATE cần cùng commit. Có nên chạy mỗi UPDATE trên một virtual thread riêng, mỗi thread tự gọi `getConnection()` rồi gọi `rollback()` ở một thread khi lỗi?
+**Exercise 7 — Transactions.** A business operation involves two UPDATEs that must commit together. Should each UPDATE run on its own virtual thread, each calling `getConnection()`, and then one thread call `rollback()` on failure?
 
-*Đáp án:* Không. Hai connection thường tạo hai local transaction riêng; một rollback không hủy transaction khác. Dùng cùng connection trong một phạm vi điều phối hoặc transaction manager thích hợp.
+*Answer:* No. Two connections typically create two separate local transactions; rolling back one does not cancel the other. Use the same connection within one coordinated scope or an appropriate transaction manager.
 
-## Kết luận
+## Conclusion
 
-**Luồng ảo Java 21 giúp tăng khả năng điều phối tác vụ chờ I/O, nhưng không làm database có thêm connection hay tăng năng lực thực thi SQL miễn phí.** Với JDBC, hãy giữ một ranh giới rõ: virtual thread sở hữu công việc; `DataSource`/pool cấp số connection hữu hạn; DBMS quyết định giới hạn vật lý và chi phí truy vấn. Tính pool max từ ngân sách toàn cụm, giới hạn số việc DB **in-flight**, dùng `try-with-resources` trả connection nhanh, đặt timeout và cơ chế từ chối khi quá tải, rồi theo dõi acquisition wait, hold time, DB CPU/lock và pinning trên Java 21. Khi các giới hạn và trách nhiệm này được quản lý riêng, virtual threads có thể giúp ứng dụng Java giữ phong cách JDBC đồng bộ đơn giản mà vẫn bảo vệ cơ sở dữ liệu trước tải đồng thời lớn.
+**Java 21 virtual threads improve scheduling of I/O-waiting tasks, but do not give the database extra connections or free SQL execution capacity.** With JDBC, maintain a clear boundary: virtual threads own tasks; `DataSource`/pools issue finite connections; the DBMS dictates physical limits and query costs. Compute pool max from the cluster-wide budget, bound **in-flight** DB work, return connections promptly with `try-with-resources`, enforce timeouts and overload rejection, and monitor acquisition waits, hold times, DB CPU/locks, and pinning on Java 21. When these limits and responsibilities are managed separately, virtual threads let Java applications keep a simple synchronous JDBC style while still protecting the database against heavy concurrent load.

@@ -1,22 +1,22 @@
-# Tránh giữ giao dịch cơ sở dữ liệu trong lúc chờ API ngoài
+# Avoiding Holding Database Transactions While Waiting on External APIs
 
-Một REST API thường vừa ghi dữ liệu nội bộ, vừa cần gọi hệ thống ngoài: cổng thanh toán, vận chuyển, xác minh danh tính, ERP hoặc dịch vụ gửi thông báo. Cách viết tưởng như thuận tiện là mở giao dịch cơ sở dữ liệu, cập nhật bản ghi, gọi API ngoài và cuối cùng mới `COMMIT`. Khi API ngoài chậm hoặc mất kết nối, giao dịch phải chờ một thao tác không thuộc quyền kiểm soát của database. Điều này làm giảm khả năng phục vụ, tăng tranh chấp khóa và khiến trạng thái nghiệp vụ khó khôi phục.
+A REST API often needs to write local data while also calling an external system: payment gateways, shipping carriers, identity verification, ERPs, or notification services. A deceptively convenient pattern is opening a database transaction, updating rows, calling the external API, and finally running `COMMIT`. When the external API lags or drops its connection, the database transaction is stuck waiting on an operation outside the database's control. This hurts throughput, increases lock contention, and leaves business state hard to recover.
 
-Trong chủ đề **Nhất quán nghiệp vụ** của module **INTEGRATION_API_REST**, bài học hướng dẫn cách đặt ranh giới giao dịch khi thiết kế REST API bằng Java/Spring: giữ transaction ngắn, công khai trạng thái xử lý, dùng idempotency và transactional outbox khi cần giao tiếp với hệ thống ngoài đáng tin cậy.
+In the **Business Consistency** topic of the **INTEGRATION_API_REST** module, this lesson teaches how to place transaction boundaries in Java/Spring REST APIs: keep transactions short, expose processing states, and use idempotency and transactional outboxes for reliable external communication.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện chỗ nào một `@Transactional` đang bao quanh lời gọi HTTP và phân tích ảnh hưởng đến kết nối, khóa, timeout, concurrency.
-2. Thiết kế luồng **ghi trạng thái ngắn → kết thúc transaction → gọi API ngoài → ghi kết quả trong transaction mới**.
-3. Giải thích vì sao hai transaction nội bộ vẫn **không** tạo ra một giao dịch ACID bao trùm hệ thống ngoài.
-4. Sử dụng **trạng thái trung gian, idempotency key, transactional outbox, retry và reconciliation** để xử lý lỗi hoặc kết quả chưa xác định.
-5. Áp dụng ranh giới transaction đúng cách với Spring `@Transactional` và kiểm thử trường hợp timeout, crash, retry, xử lý trùng.
+1. Spot where `@Transactional` wraps an HTTP call and analyze its impact on connections, locks, timeouts, and concurrency.
+2. Design a **short state write → end transaction → external API call → write outcome in a new transaction** flow.
+3. Explain why two local transactions still **do not** create an ACID transaction spanning an external system.
+4. Use **intermediate states, idempotency keys, transactional outboxes, retries, and reconciliation** to handle failures and indeterminate outcomes.
+5. Apply transaction boundaries properly with Spring `@Transactional` and test timeouts, crashes, retries, and duplicate suppression.
 
-## 2. Vấn đề: Một HTTP call kéo dài tuổi thọ transaction
+## 2. Problem: An HTTP Call Extends Transaction Lifetime
 
-Xét API thu tiền cho đơn hàng:
+Consider a payment-collection endpoint:
 
 ```http
 POST /orders/6b4e.../pay HTTP/1.1
@@ -27,7 +27,7 @@ Content-Type: application/json
 {"paymentMethodId":"pm-123"}
 ```
 
-Một cách triển khai có lỗi thiết kế:
+A flawed implementation:
 
 ```java
 @Service
@@ -43,26 +43,26 @@ public class PaymentService {
 
     @Transactional
     public PaymentReceipt pay(UUID orderId) {
-        Order order = orders.findByIdForUpdate(orderId); // khóa bản ghi
+        Order order = orders.findByIdForUpdate(orderId); // locks row
         order.setStatus(OrderStatus.PAYING);
 
-        // SAI: lời gọi mạng diễn ra trước COMMIT.
+        // WRONG: network call executes before COMMIT.
         PaymentReceipt receipt = paymentClient.charge(
                 order.getId(), order.getAmount());
 
         order.setPaymentReference(receipt.reference());
         order.setStatus(OrderStatus.PAID);
-        return receipt; // COMMIT sau khi method kết thúc
+        return receipt; // COMMIT happens after method exits
     }
 }
 ```
 
-Giả sử cổng thanh toán phản hồi sau 2,5 giây. Trong thời gian đó:
+Suppose the payment gateway takes 2.5 seconds to respond. During that time:
 
-- Giao dịch vẫn mở, bản ghi `orders` khóa bằng `SELECT ... FOR UPDATE` chưa được giải phóng.
-- Kết nối JDBC phục vụ transaction có thể bị chiếm giữ; các request khác phải chờ connection pool.
-- Các thao tác muốn cập nhật cùng đơn hàng có thể phải chờ khóa; thời gian chờ tích lũy tăng.
-- Khi request bị timeout hoặc luồng ứng dụng hủy, trạng thái phía cổng thanh toán có thể **đã thành công**, dù transaction nội bộ bị rollback.
+- The transaction stays open, and the `orders` row locked via `SELECT ... FOR UPDATE` remains unreleased.
+- The JDBC connection backing the transaction stays pinned; other requests wait on the connection pool.
+- Concurrent operations on the same order block on the lock, compounding tail wait times.
+- If the request times out or the app thread aborts, the payment gateway may **have succeeded** even though the local transaction rolls back.
 
 ```mermaid
 sequenceDiagram
@@ -71,57 +71,57 @@ sequenceDiagram
     participant DB as Database
     participant P as Payment API
     A->>DB: BEGIN; SELECT FOR UPDATE
-    DB-->>A: Bản ghi đã khóa
+    DB-->>A: Row locked
     A->>P: POST /charges
-    Note over A,DB: Transaction/khóa đang mở
-    P-->>A: Phản hồi sau 2,5 giây
+    Note over A,DB: Transaction and lock remain open
+    P-->>A: Responds after 2.5 seconds
     A->>DB: UPDATE; COMMIT
-    DB-->>A: Hoàn tất
+    DB-->>A: Completed
 ```
 
-Điểm cần phân biệt: **không phải mọi lệnh `SELECT` đều giữ row lock đến `COMMIT`**. Loại khóa và hành vi chặn phụ thuộc `SELECT FOR UPDATE`, thao tác `UPDATE`, isolation level và hệ quản trị dữ liệu. Tuy nhiên, chỉ riêng việc kéo dài transaction và giữ tài nguyên sau các thao tác SQL cũng đã có chi phí đáng kể. Một số driver/pool có thể lấy kết nối lười (lazy acquisition); không nên tuyên bố mọi transaction đều chiếm connection ngay từ thời điểm đi vào method. Trong ví dụ đã chạy SQL và khóa bản ghi, tài nguyên chắc chắn đã tham gia vào luồng chờ.
+An important distinction: **not every `SELECT` holds a row lock until `COMMIT`**. Lock types and blocking depend on `SELECT FOR UPDATE`, `UPDATE` operations, isolation level, and the database engine. Even so, keeping a transaction open and holding resources after SQL statements already incurs substantial overhead. Some drivers/pools acquire connections lazily, so you should not claim every transaction pins a connection the instant a method starts; in this example, SQL has already run and locked a row, so resources are actively tied up.
 
-### 2.1. Tác động đến throughput
+### 2.1. Impact on Throughput
 
-Giả sử connection pool có 40 kết nối, mỗi request giữ kết nối khoảng 2 giây vì chờ API ngoài. Giới hạn lý thuyết rất thô ở điều kiện bão hòa là khoảng:
+Suppose a connection pool has 40 connections and each request holds a connection for ~2 seconds waiting on an external API. A rough saturated upper bound is around:
 
 ```text
-40 kết nối / 2 giây = 20 transaction/giây
+40 connections / 2 seconds = 20 transactions/second
 ```
 
-Nếu công việc SQL thực tế chỉ tốn 30 ms và transaction kết thúc trước khi gọi API ngoài, trần này theo thời gian chiếm kết nối có thể cao hơn rất nhiều. Đây chỉ là minh họa định tính: throughput còn bị giới hạn bởi CPU, khóa, I/O, thời gian chờ khác, cấu hình pool và phân bố độ trễ. Nhưng sự khác biệt cho thấy vì sao giữ transaction xuyên qua I/O mạng dễ làm cả hệ thống nghẽn.
+If actual SQL work takes only 30 ms and the transaction closes before calling the external API, the connection-occupancy ceiling becomes orders of magnitude higher. This is only a qualitative illustration—throughput is also constrained by CPU, locks, I/O, other waits, pool tuning, and latency distributions—but the contrast explains why wrapping network I/O in transactions bottlenecks the whole service.
 
-### 2.2. Timeout và rollback không đảo ngược API ngoài
+### 2.2. Timeouts and Rollbacks Do Not Undo External APIs
 
-`@Transactional(timeout = 3)` không biến một lời gọi HTTP thành thao tác database có thể rollback. Cơ chế timeout của Spring, JDBC, transaction manager và HTTP client có hiệu lực khác nhau; cấu hình timeout transaction **không bảo đảm** cắt ngay một network call đang chặn. Kể cả khi transaction rollback, cổng thanh toán, hãng vận chuyển hoặc API gửi email vẫn có thể đã thực hiện hành động.
+`@Transactional(timeout = 3)` does not turn an HTTP call into a rollbackable database operation. Spring, JDBC, transaction manager, and HTTP client timeouts work differently; a transaction timeout **is not guaranteed** to interrupt a blocking network call immediately. Even when the transaction rolls back, the payment gateway, shipping carrier, or email API may already have completed its action.
 
-Ví dụ nguy hiểm:
+Dangerous failure chain:
 
 ```text
-Payment Provider ghi nhận charge thành công
+Payment Provider records charge successfully
     ↓
-Ứng dụng bị read timeout, tưởng là thất bại
+Application hits read timeout and assumes failure
     ↓
-DB rollback cập nhật trạng thái PAID
+DB rolls back update to PAID
     ↓
-Client retry POST; ứng dụng lại gọi charge
+Client retries POST; application calls charge again
     ↓
-Nguy cơ thu tiền hai lần
+Risk of double charging
 ```
 
-**ACID chỉ bảo vệ những thay đổi bên trong cùng tài nguyên giao dịch**. Cổng thanh toán được gọi qua HTTP thường không tham gia transaction của database. Việc tăng isolation level, thêm `REQUIRES_NEW` tùy tiện hay giữ khóa lâu hơn đều không biến hai hệ thống thành một giao dịch nguyên tử.
+**ACID protects only changes inside participating transactional resources.** Payment gateways called over HTTP do not join your database transaction. Raising isolation levels, adding `REQUIRES_NEW` arbitrarily, or holding locks longer cannot make two independent systems one atomic transaction.
 
-## 3. Đặt ranh giới giao dịch đúng chỗ
+## 3. Placing Transaction Boundaries in the Right Spot
 
-Nguyên tắc nền tảng:
+Core rule:
 
-> Giao dịch database chỉ bao quanh phần đọc/ghi dữ liệu cần nhất quán; không bao quanh thời gian chờ HTTP, RPC, message broker hay tác vụ chậm chưa rõ thời gian hoàn tất.
+> A database transaction should wrap only the reads and writes that must be mutually consistent; never wrap HTTP waits, RPCs, broker calls, or unbounded slow tasks.
 
-Một luồng tối thiểu có ba bước:
+A minimal three-step flow:
 
-1. **Transaction A (ngắn):** xác minh điều kiện và ghi trạng thái trung gian như `PAYMENT_PENDING`; commit.
-2. **Ngoài transaction:** gọi API thanh toán với timeout, mã yêu cầu ổn định và quy tắc idempotency.
-3. **Transaction B (ngắn):** ghi kết quả theo điều kiện trạng thái hiện tại; commit.
+1. **Transaction A (short):** validate preconditions and persist an intermediate state like `PAYMENT_PENDING`; commit.
+2. **Outside any transaction:** call the payment API with timeouts, a stable request key, and idempotency rules.
+3. **Transaction B (short):** record the outcome conditionally against current state; commit.
 
 ```mermaid
 sequenceDiagram
@@ -131,70 +131,70 @@ sequenceDiagram
     participant DB as Database
     participant P as Payment API
     C->>S: POST /pay
-    S->>DB: TX A: ghi PAYMENT_PENDING
+    S->>DB: TX A: write PAYMENT_PENDING
     DB-->>S: COMMIT
-    S->>P: POST /charges (không có DB TX)
-    P-->>S: Receipt hoặc lỗi/timeout
-    S->>DB: TX B: chuyển trạng thái có điều kiện
+    S->>P: POST /charges (no DB TX)
+    P-->>S: Receipt or error/timeout
+    S->>DB: TX B: conditional state transition
     DB-->>S: COMMIT
-    S-->>C: Kết quả/trạng thái
+    S-->>C: Result / status
 ```
 
-Luồng này tránh giữ khóa trong lúc chờ provider nhưng xuất hiện **khoảng trống giữa hai lần commit**: tiến trình có thể dừng ngay sau khi ghi `PAYMENT_PENDING`, trước khi gọi provider; hoặc dừng sau khi provider đã thu tiền nhưng trước khi ghi `PAID`. Vì vậy hai transaction ngắn chỉ giải quyết vấn đề tài nguyên; để đảm bảo khả năng hoàn tất nghiệp vụ, cần thêm cơ chế phục hồi.
+This avoids holding locks across provider waits, yet introduces a **gap between commits**: the process could die right after saving `PAYMENT_PENDING` before calling the provider, or die after the provider charged the card before saving `PAID`. Thus, two short transactions solve resource contention; ensuring business completion requires a recovery mechanism on top.
 
-### 3.1. Trạng thái trung gian là một phần của hợp đồng nghiệp vụ
+### 3.1. Intermediate States Are Part of the Business Contract
 
-Thiết kế ví dụ:
+Example design:
 
-| Trạng thái | Ý nghĩa | Hành động được phép |
+| Status | Meaning | Permitted Actions |
 |---|---|---|
-| `PAYMENT_PENDING` | Đơn đã được chấp nhận và đang chờ yêu cầu thanh toán được xử lý | Worker được quyền nhận việc; client có thể xem trạng thái |
-| `PAYMENT_PROCESSING` | Một worker đã nhận việc theo lease | Theo dõi lease; hạn chế phát nhiều charge song song |
-| `PAID` | Đã xác thực giao dịch được provider chấp nhận thành công | Cho phép giao hàng hoặc bước tiếp theo |
-| `PAYMENT_FAILED` | Provider xác nhận thất bại cuối cùng, không thu tiền | Trả lỗi nghiệp vụ, cho phép tạo thử thanh toán mới theo chính sách |
-| `PAYMENT_UNKNOWN` | Kết quả không thể xác định, ví dụ read timeout sau khi gửi request | Tra cứu/reconcile trước khi quyết định retry hoặc hoàn tiền |
-| `CANCELLED` | Đơn hủy theo quy tắc nghiệp vụ | Phải có xử lý cạnh tranh với charge đang xử lý |
+| `PAYMENT_PENDING` | Order accepted and awaiting payment processing | Workers may claim it; clients can inspect status |
+| `PAYMENT_PROCESSING` | A worker claimed execution under a lease | Track lease; limit parallel duplicate charges |
+| `PAID` | Verified provider acceptance of payment | Proceed to fulfillment or next step |
+| `PAYMENT_FAILED` | Provider confirmed terminal rejection without charging | Return business error; allow a new payment attempt per policy |
+| `PAYMENT_UNKNOWN` | Outcome indeterminate (e.g., read timeout post-send) | Look up/reconcile before deciding to retry or refund |
+| `CANCELLED` | Order cancelled per business rules | Must handle races with in-flight charges |
 
-Không tự động coi `timeout` là `PAYMENT_FAILED`. Timeout chỉ cho biết phía gọi chưa nhận được kết quả trong hạn định.
+Never automatically treat `timeout` as `PAYMENT_FAILED`. A timeout only means the caller did not receive an answer within its wait limit.
 
-### 3.2. Chọn đồng bộ hay bất đồng bộ
+### 3.2. Synchronous Call vs Asynchronous Outbox
 
-| Tiêu chí | Gọi ngoài giữa hai transaction ngắn | Transactional outbox + worker |
+| Criterion | External Call Between Two Short TXs | Transactional Outbox + Worker |
 |---|---|---|
-| Client cần biết kết quả tức thì | Có thể trả ngay nếu provider phản hồi kịp | Thường trả trạng thái đang xử lý |
-| Khả năng phục hồi khi ứng dụng crash | Phải bổ sung cơ chế tìm việc đang dang dở | Có event/work item bền vững trong DB để worker xử lý |
-| Độ phức tạp | Ban đầu ít thành phần hơn | Cần outbox, worker, claim/lease và giám sát |
-| Tính nhất quán | Vẫn nhất quán cuối cùng giữa DB và provider | Vẫn nhất quán cuối cùng; dễ điều phối retry/reconciliation |
-| Trường hợp phù hợp | Tra cứu read-only, tác vụ ít rủi ro, xử lý nhanh có fallback rõ | Thanh toán, vận chuyển, ERP, sự kiện quan trọng cần không mất việc |
+| Client needs immediate result | Can respond directly if provider responds fast enough | Usually returns in-progress status |
+| Crash recovery | Needs extra sweeper logic to find stranded tasks | Durable event/work row in DB for workers to pick up |
+| Complexity | Fewer moving parts initially | Requires outbox, worker, claim/lease, and monitoring |
+| Consistency | Still eventually consistent between DB and provider | Still eventually consistent; easier to coordinate retries/reconciliation |
+| Best suited for | Read-only lookups, low-risk tasks, fast calls with clear fallbacks | Payments, shipping, ERPs, critical events that cannot be dropped |
 
-Nếu một thao tác bên ngoài chỉ **đọc** dữ liệu, có thể lấy snapshot/ID trong transaction ngắn, commit, gọi REST bên ngoài rồi mở transaction mới để kiểm tra phiên bản trước khi cập nhật. Nếu thao tác bên ngoài tạo **hiệu ứng không thể tự rollback** (thu tiền, tạo vận đơn), nên có bản ghi ý định bền vững và quy trình đối soát.
+If an external call only **reads** data, fetch a snapshot/ID in a short transaction, commit, call the external REST API, and open a new transaction checking the version before updating. If the external call creates **non-rollbackable side effects** (charging money, creating shipments), persist durable intent and add reconciliation.
 
-## 4. Mẫu chuẩn cho công việc quan trọng: Transactional outbox
+## 4. Standard Pattern for Critical Work: Transactional Outbox
 
-Thay vì commit đơn hàng rồi cố gắng gửi ngay một HTTP request mà không có dấu vết, ghi **đơn hàng** và **ý định gọi API** vào cùng một transaction database. Worker đọc ý định đã commit, gọi provider ngoài transaction, rồi ghi trạng thái kết quả trong transaction ngắn khác.
+Instead of committing an order and firing an untracked HTTP request, persist both the **order** and the **intent to call the external API** inside one database transaction. A worker reads committed intents, calls the provider outside any transaction, and records the result in a separate short transaction.
 
 ```mermaid
 flowchart TD
-    A["POST /orders với Idempotency-Key"] --> B["TX 1: tạo Order PAYMENT_PENDING"]
-    B --> C["Cùng TX 1: ghi PaymentOutbox"]
+    A["POST /orders with Idempotency-Key"] --> B["TX 1: create Order PAYMENT_PENDING"]
+    B --> C["Same TX 1: write PaymentOutbox"]
     C --> D["COMMIT"]
     D --> E["HTTP 202 + Location"]
-    D --> F["Worker claim outbox bằng TX ngắn"]
-    F --> G["Gọi Payment Provider ngoài transaction"]
-    G --> H{"Kết quả?"}
-    H -->|"Thành công"| I["TX 2: PAID và hoàn tất outbox"]
-    H -->|"Từ chối chắc chắn"| J["TX 2: PAYMENT_FAILED"]
-    H -->|"Timeout hoặc không rõ"| K["TX 2: PAYMENT_UNKNOWN, lên lịch đối soát"]
+    D --> F["Worker claims outbox in short TX"]
+    F --> G["Call Payment Provider outside transaction"]
+    G --> H{"Outcome?"}
+    H -->|"Succeeded"| I["TX 2: PAID and complete outbox"]
+    H -->|"Definitively rejected"| J["TX 2: PAYMENT_FAILED"]
+    H -->|"Timeout or unknown"| K["TX 2: PAYMENT_UNKNOWN, schedule reconciliation"]
     I --> L["GET /orders/{id}: PAID"]
     J --> L
     K --> L
 ```
 
-Vì order và outbox được commit nguyên tử, sẽ không có order `PAYMENT_PENDING` đã commit mà thiếu hẳn thông tin công việc cần xử lý trong điều kiện thao tác ghi đúng. Tuy nhiên, worker có thể gửi HTTP lặp lại khi tiến trình crash, nên **outbox cung cấp khả năng gửi lại ít nhất một lần (at-least-once), không tự bảo đảm provider chỉ thực thi một lần**.
+Because order and outbox commit atomically, no committed `PAYMENT_PENDING` order lacks a tracked work item when writes follow the path properly. However, workers can resend HTTP requests on crashes, so **an outbox gives at-least-once dispatch, not automatic single execution at the provider**.
 
-### 4.1. Ví dụ thiết kế bảng
+### 4.1. Example Table Design
 
-Minh họa cho PostgreSQL:
+PostgreSQL illustration:
 
 ```sql
 CREATE TABLE orders (
@@ -229,13 +229,13 @@ CREATE INDEX idx_outbox_dispatch
     ON payment_outbox (status, next_attempt_at, created_at);
 ```
 
-Khóa duy nhất `(tenant_id, client_request_id)` chống tạo hai order khi client gửi lại cùng một lệnh. `request_hash` giúp từ chối reuse cùng khóa nhưng khác payload. Khóa duy nhất trên `payment_outbox(order_id)` phù hợp với ví dụ **mỗi đơn chỉ phát sinh một yêu cầu charge chính**. Nếu nghiệp vụ cho phép nhiều lần thanh toán độc lập, cần mô hình thêm `payment_attempt` với ID riêng và unique constraint phù hợp, không ép mọi attempt vào một outbox.
+Unique key `(tenant_id, client_request_id)` prevents duplicate orders when clients retry the same command. `request_hash` rejects reusing a key with a modified payload. A unique constraint on `payment_outbox(order_id)` fits when **each order triggers at most one primary charge**. If the domain allows multiple independent payment attempts, model a separate `payment_attempt` table with its own ID and unique constraints instead of forcing every attempt into one row.
 
-Nên lưu mã giao dịch, khóa idempotency và dữ liệu nhạy cảm theo chính sách bảo vệ dữ liệu; không đưa access token, PAN/CVV hoặc thông tin xác thực provider vào log hay outbox dưới dạng rõ.
+Protect transaction IDs, idempotency keys, and sensitive values under data-security policies; never put access tokens, PAN/CVVs, or provider credentials in plaintext logs or outbox tables.
 
-### 4.2. REST endpoint chấp nhận công việc
+### 4.2. REST Endpoint Accepting Work
 
-Ví dụ hợp đồng HTTP:
+Example HTTP contract:
 
 ```http
 POST /orders HTTP/1.1
@@ -245,7 +245,7 @@ Idempotency-Key: order-client-7b13
 {"amount":150000,"currency":"VND"}
 ```
 
-Server xác thực người dùng, chuẩn hóa dữ liệu, ràng buộc khóa với tenant/chủ thể gọi và payload. Trong cùng transaction, tạo order `PAYMENT_PENDING` và một outbox row. Khi commit thành công, API có thể phản hồi:
+The server authenticates the user, canonicalizes input, and binds the key to tenant, caller, and payload. Within one transaction, it inserts a `PAYMENT_PENDING` order and an outbox row. Once committed, the API responds:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -260,11 +260,11 @@ Retry-After: 2
 }
 ```
 
-`202 Accepted` biểu thị yêu cầu đã được tiếp nhận để xử lý tiếp, **không** khẳng định thanh toán thành công. `Location` trỏ đến tài nguyên trạng thái có thể tra cứu. `Retry-After: 2` ở đây chỉ là gợi ý chờ trước khi polling, cần có cơ sở vận hành và không bắt buộc cho mọi `202`. Với REST API quản lý resource, nếu order đã được tạo hoàn chỉnh và hợp đồng coi đó là kết quả chính, cũng có thể trả `201 Created` cùng trạng thái `PAYMENT_PENDING`; tài liệu API cần nhất quán về ý nghĩa response.
+`202 Accepted` signals the request was accepted for deferred processing, **not** that payment succeeded. `Location` points to a queryable status resource. `Retry-After: 2` merely hints at polling timing based on operational sizing and is not mandatory for every `202`. In resource-oriented APIs where creating the order itself is the primary outcome, returning `201 Created` with `PAYMENT_PENDING` status is also valid—keep documentation consistent.
 
-Lệnh gửi lại với cùng tenant + `Idempotency-Key` và payload giống nhau phải trả về cùng resource theo hợp đồng. Cùng khóa nhưng payload khác phải bị từ chối rõ ràng (chẳng hạn `409 Conflict`). Phải dùng unique constraint/atomic insert ở database để xử lý hai request đồng thời, thay vì chỉ `SELECT` kiểm tra khóa rồi mới `INSERT`.
+Retries with the same tenant + `Idempotency-Key` and identical payload return the same resource per contract. Same key with a different payload must be rejected cleanly (e.g., `409 Conflict`). Enforce uniqueness/atomic inserts in the database to handle concurrent retries rather than `SELECT`-then-`INSERT`.
 
-Client kiểm tra:
+Client checks progress:
 
 ```http
 GET /orders/8d74bf44-e4ad-4c71-97f8-6f0bbde72818 HTTP/1.1
@@ -282,13 +282,13 @@ Content-Type: application/json
 }
 ```
 
-GET phải kiểm tra **quyền truy cập theo owner/tenant**, không được cho phép đoán ID để đọc trạng thái thanh toán của người khác.
+GET must enforce **owner/tenant authorization**, never allowing callers to guess IDs to inspect another user's payment status.
 
-## 5. Spring: Tách thành phần quản lý transaction và thành phần gọi mạng
+## 5. Spring: Separating Transaction Managers from Network Callers
 
-### 5.1. Tạo ý định nghiệp vụ trong một transaction ngắn
+### 5.1. Creating Business Intent in a Short Transaction
 
-Ví dụ dưới đây tập trung vào ranh giới transaction. Các lớp repository và mapper là giao diện nghiệp vụ cần hiện thực bằng Spring Data JPA/JDBC; hàm `insertOrLoadEquivalent` phải thực thi nguyên tử theo unique constraint và kiểm tra `request_hash`.
+This example focuses on transaction boundaries. Repository and mapper types are domain interfaces implemented with Spring Data JPA/JDBC; `insertOrLoadEquivalent` must execute atomically using the unique constraint and verify `request_hash`.
 
 ```java
 @Service
@@ -304,12 +304,12 @@ public class OrderCommandService {
 
     @Transactional
     public UUID accept(CreateOrderCommand command) {
-        // Sử dụng UNIQUE (tenant_id, client_request_id);
-        // cùng khóa và payload khác => từ chối.
+        // Uses UNIQUE (tenant_id, client_request_id);
+        // same key with different payload => reject.
         InsertOutcome result = orders.insertOrLoadEquivalent(command);
 
         if (result.created()) {
-            // Ghi outbox trong CHÍNH transaction tạo order.
+            // Write outbox in the EXACT SAME transaction that creates the order.
             outbox.insertPending(
                     UUID.randomUUID(),
                     result.orderId());
@@ -319,11 +319,11 @@ public class OrderCommandService {
 }
 ```
 
-Trong ví dụ, `CreateOrderCommand` chứa tenant, client request key, số tiền và currency đã validate; `InsertOutcome` chứa `orderId` và cờ `created`. Không có HTTP call trong method có `@Transactional`.
+Here, `CreateOrderCommand` carries validated tenant, client request key, amount, and currency; `InsertOutcome` holds `orderId` and a `created` flag. Zero HTTP calls happen inside the `@Transactional` method.
 
-Lưu ý `@Transactional` trong Spring thông dụng hoạt động qua proxy. Nếu cùng một object gọi `this.markPaid()`, annotation trên method đó có thể **không kích hoạt transaction** do self-invocation. Vì vậy tách rõ `OrderCommandService`, `OutboxTxService` và worker thành những Spring bean khác nhau.
+Remember that standard Spring `@Transactional` operates via proxies. Calling `this.markPaid()` inside the same object can **fail to start a transaction** due to self-invocation. Separate `OrderCommandService`, `OutboxTxService`, and the worker into distinct Spring beans.
 
-### 5.2. Worker claim việc, gọi provider, cập nhật kết quả
+### 5.2. Worker Claims Work, Calls Provider, Updates Outcome
 
 ```java
 @Component
@@ -339,18 +339,18 @@ public class PaymentWorker {
 
     @Scheduled(fixedDelay = 500)
     public void runBatch() {
-        // claimBatch mở và commit transaction riêng, trả về danh sách job.
+        // claimBatch opens and commits its own transaction, returning claimed jobs.
         for (ClaimedPayment job : tx.claimBatch(1)) {
             try {
-                // KHÔNG có @Transactional trên runBatch hoặc charge().
-                // Dùng cùng một key cho mọi lần gửi lại của job này.
+                // NO @Transactional on runBatch or charge().
+                // Use the exact same key on every retry of this job.
                 PaymentReceipt receipt = paymentClient.charge(
                         job.orderId(),
                         job.id().toString());
 
-                tx.markPaid(job, receipt);  // transaction mới, ngắn
+                tx.markPaid(job, receipt);  // fresh, short transaction
             } catch (UnknownPaymentOutcomeException e) {
-                // Không tự kết luận thất bại sau read timeout.
+                // Never assume failure after a read timeout.
                 tx.scheduleReconciliation(job);
             } catch (TransientPaymentException e) {
                 tx.rescheduleWithBackoff(job);
@@ -362,9 +362,9 @@ public class PaymentWorker {
 }
 ```
 
-Các kiểu `ClaimedPayment` và exception trong ví dụ là kiểu miền minh họa. Worker phải được đăng ký scheduling (ví dụ `@EnableScheduling`). `ExternalPaymentClient` phải có timeout kết nối/đọc rõ ràng và ánh xạ đúng các lỗi HTTP/transport thành nhóm lỗi ở trên; một số API trả mã từ chối ở body dù HTTP `200`, cần đọc hợp đồng của provider.
+`ClaimedPayment` and the exceptions represent domain types. Enable scheduling on the application (e.g., `@EnableScheduling`). `ExternalPaymentClient` must configure explicit connect/read timeouts and classify HTTP/transport failures cleanly; some APIs return decline codes inside HTTP `200` bodies, so read the provider's contract carefully.
 
-`OutboxTxService` được tách thành Spring bean riêng:
+`OutboxTxService` lives in its own Spring bean:
 
 ```java
 @Service
@@ -385,20 +385,20 @@ public class OutboxTxService {
 
     @Transactional
     public void markPaid(ClaimedPayment job, PaymentReceipt receipt) {
-        // Kiểm tra lease_token để worker cũ không ghi đè worker mới.
+        // Verify lease_token so a stale worker never overwrites a newer one.
         if (!outbox.lockIfLeaseCurrent(job.id(), job.leaseToken())) {
             return;
         }
 
-        // UPDATE có điều kiện theo trạng thái nghiệp vụ.
+        // Conditional UPDATE on business status.
         boolean moved = orders.markPaidIfPending(
                 job.orderId(), receipt.reference());
 
         if (moved) {
             outbox.markCompleted(job.id(), job.leaseToken());
         } else {
-            // Ví dụ đơn đã CANCELLED: vẫn cần đối soát/hoàn tiền
-            // nếu phía provider đã charge thành công.
+            // E.g. order already CANCELLED: still needs reconciliation/refund
+            // because the provider already charged successfully.
             outbox.flagForReconciliation(job.id(), job.leaseToken());
         }
     }
@@ -425,13 +425,13 @@ public class OutboxTxService {
 }
 ```
 
-Các method repository phía trên là **hợp đồng minh họa**, không phải API tích hợp sẵn trong Spring Data: cần viết SQL/repository implementation và kiểm thử tính nguyên tử. Chẳng hạn `markPaidIfPending` sử dụng `UPDATE orders SET ... WHERE id = :id AND status IN ('PAYMENT_PENDING', 'PAYMENT_PROCESSING', 'PAYMENT_UNKNOWN')` và kiểm tra số dòng cập nhật; nếu status đã `PAID` với cùng reference thì xử lý idempotent, nếu trạng thái xung đột thì chuyển đối soát. Việc kiểm tra lease, đổi trạng thái order và đánh dấu outbox phải nằm trong cùng transaction.
+These repository methods are **illustrative contracts**, not built-in Spring Data methods: implement their SQL and verify atomicity. For example, `markPaidIfPending` runs `UPDATE orders SET ... WHERE id = :id AND status IN ('PAYMENT_PENDING', 'PAYMENT_PROCESSING', 'PAYMENT_UNKNOWN')` and inspects the updated row count; handle idempotently if already `PAID` with the same reference, or escalate to reconciliation on conflicting states. Lease verification, order update, and outbox completion must share one transaction.
 
-Mỗi lần gọi `paymentClient.charge(...)` diễn ra **sau khi** `tx.claimBatch(...)` đã commit, và **trước khi** `tx.markPaid(...)` bắt đầu transaction mới. Điều này mới bảo đảm không giữ transaction DB xuyên thời gian gọi HTTP. Đặt `@Transactional(propagation = REQUIRES_NEW)` ở method cập nhật không cứu được thiết kế nếu outer method vẫn giữ một transaction bao ngoài lời gọi provider; outer transaction có thể chỉ bị treo, cùng khóa và tài nguyên của nó chưa được commit.
+Notice every `paymentClient.charge(...)` executes **after** `tx.claimBatch(...)` commits and **before** `tx.markPaid(...)` opens a new transaction. That guarantees no DB transaction stays open during HTTP I/O. Putting `@Transactional(propagation = REQUIRES_NEW)` on the update method does not save a broken design if an outer `@Transactional` method wraps the provider call; that outer transaction still holds locks and connections while waiting.
 
-### 5.3. Claim song song không giữ row lock khi gọi HTTP
+### 5.3. Concurrent Claiming Without Holding Row Locks During HTTP
 
-Với PostgreSQL, có thể claim một batch bằng một câu SQL trong **transaction ngắn**:
+In PostgreSQL, claim work in a single SQL statement inside a **short transaction**:
 
 ```sql
 WITH selected AS (
@@ -455,60 +455,60 @@ WHERE p.id = selected.id
 RETURNING p.id, p.order_id, p.lease_token;
 ```
 
-Sau khi statement và transaction claim kết thúc, worker mới gọi HTTP. `SKIP LOCKED` giúp nhiều worker không đợi nhau trên cùng hàng đã khóa. `lease_until` giúp hệ thống lấy lại việc của worker đã crash, còn `lease_token` đóng vai trò **fencing token** ngăn worker đã mất quyền ghi kết quả vào outbox; trong trường hợp yêu cầu thứ tự nghiêm ngặt qua nhiều lần claim, có thể dùng generation tăng đơn điệu thay vì UUID.
+Only after the statement and claiming transaction commit does the worker call HTTP. `SKIP LOCKED` keeps workers from queuing behind locked rows. `lease_until` recovers jobs abandoned by crashed workers, while `lease_token` acts as a **fencing token** stopping a stalled worker from overwriting outbox state after losing ownership; when strict monotonic ordering across claims is required, use a monotonically increasing generation instead of a UUID.
 
-Ví dụ worker tuần tự chỉ claim một job mỗi lượt để tránh giữ lease của các job còn nằm chờ trong bộ nhớ. Khi mở rộng thành batch hoặc chạy song song, phải giới hạn concurrency, chọn lease đủ dài cho thời gian nằm trong hàng đợi nội bộ cộng timeout HTTP, hoặc gia hạn lease trong lúc xử lý. Nếu lease hết hạn trong khi lời gọi HTTP cũ vẫn đang chạy, hai worker có thể cùng gửi request. **Lease và fencing không chặn được tác động trùng tại provider**: cần gửi khóa idempotency cố định, ví dụ `payment_outbox.id`, ở mọi lần thử cùng ý định thanh toán.
+This sequential worker claims one job per cycle so additional jobs do not sit leased in memory waiting their turn. When scaling to batches or parallel execution, cap concurrency and set leases longer than local queue wait plus HTTP timeout, or renew leases while running. If a lease expires while an old HTTP call is still in flight, two workers can send concurrent requests. **Leases and fencing do not prevent duplicate execution at the provider**: always send a stable idempotency key, such as `payment_outbox.id`, across all attempts of the same payment intent.
 
-Trên database khác PostgreSQL, cú pháp, lock mode và mức hỗ trợ `SKIP LOCKED` có thể khác; cần dùng cơ chế claim tương đương của hệ quản trị đang vận hành.
+On databases other than PostgreSQL, syntax, lock modes, and `SKIP LOCKED` support vary; use your database's equivalent claiming pattern.
 
-## 6. Kết quả ngoài không xác định: Idempotency và reconciliation
+## 6. Indeterminate External Outcomes: Idempotency and Reconciliation
 
-Hãy tách ba loại kết quả:
+Separate three outcomes:
 
-- **Thành công chắc chắn:** provider trả charge ID và xác nhận thành công; cập nhật `PAID` có điều kiện.
-- **Thất bại chắc chắn:** provider từ chối vĩnh viễn theo hợp đồng, ví dụ thẻ bị từ chối và xác nhận không tạo charge; cập nhật `PAYMENT_FAILED`.
-- **Chưa xác định:** timeout, kết nối rớt sau khi gửi body, tiến trình chết trước khi đọc response, hoặc provider phản hồi trạng thái xử lý; chuyển `PAYMENT_UNKNOWN` và tra cứu/đối soát.
+- **Confirmed success:** provider returns a charge ID and confirms capture; conditionally update order to `PAID`.
+- **Confirmed failure:** provider permanently rejects per contract (e.g., card declined, guaranteed no charge); update to `PAYMENT_FAILED`.
+- **Unknown:** timeout, dropped connection after sending body, crash before reading response, or provider returns a pending state; move to `PAYMENT_UNKNOWN` and look up/reconcile.
 
-### 6.1. Hai cấp idempotency khác nhau
+### 6.1. Two Distinct Levels of Idempotency
 
-| Cấp | Khóa | Chống trùng gì? |
+| Level | Key | What It Deduplicates |
 |---|---|---|
-| Client → REST API của mình | `Idempotency-Key` gắn với tenant và payload hash | Hai lần `POST /orders` không tạo hai order/outbox |
-| Worker → Payment Provider | Khóa ổn định dựa trên payment intent hoặc outbox ID | Gửi lại sau crash/timeout không tạo hai charge nếu provider hỗ trợ đúng hợp đồng |
+| Client → Our REST API | `Idempotency-Key` bound to tenant and payload hash | Two `POST /orders` calls never create two orders/outboxes |
+| Worker → Payment Provider | Stable key derived from payment intent or outbox ID | Retries after crash/timeout never create two charges if provider honors contract |
 
-Không tạo một khóa ngẫu nhiên mới mỗi lần worker retry. Provider phải có hợp đồng về thời gian lưu khóa, payload khác khóa và cách trả kết quả cũ. Nếu provider **không có idempotency đáng tin cậy**, không được tự động retry charge sau kết quả không rõ; hãy ưu tiên API truy vấn trạng thái bằng mã nghiệp vụ, đối chiếu dữ liệu giao dịch hoặc quy trình xử lý thủ công trước khi gửi lại.
+Never generate a fresh random key on worker retries. Check the provider's contract for key TTL, payload mismatch handling, and replay semantics. If a provider **lacks reliable idempotency**, never automatically retry a charge after an indeterminate outcome; query transaction status by business reference, reconcile settlement data, or escalate manually first.
 
-### 6.2. Phục hồi sau crash ở từng thời điểm
+### 6.2. Crash Recovery at Every Point
 
-| Thời điểm crash | Trạng thái còn lại | Cách phục hồi |
+| Crash Point | Remaining State | Recovery Path |
 |---|---|---|
-| Trước `COMMIT` tạo order/outbox | Cả order và outbox cùng rollback | Client có thể gửi lại cùng request key |
-| Sau `COMMIT`, trước worker claim | Outbox `PENDING` | Worker sau lấy việc |
-| Sau claim, trước HTTP | Outbox `PROCESSING` có lease | Hết lease thì worker khác claim lại |
-| Provider đã charge, trước ghi DB `PAID` | DB vẫn pending/processing; provider có thể đã hoàn tất | Tra cứu theo provider key/idempotency; ghi lại kết quả có điều kiện |
-| Sau `PAID` nhưng trước phản hồi HTTP cho client | Order `PAID` đã commit | Client GET trạng thái hoặc retry cùng key, không tạo charge mới |
+| Before `COMMIT` of order + outbox | Both order and outbox rolled back | Client retries with the same request key |
+| After `COMMIT`, before worker claims | Outbox `PENDING` | Next worker picks up the job |
+| After claim, before HTTP call | Outbox `PROCESSING` with lease | Lease expires; another worker reclaims |
+| Provider charged, before DB `PAID` | DB still pending/processing; provider may have completed | Look up by provider key/idempotency; update state conditionally |
+| After `PAID`, before HTTP response to client | Order `PAID` committed | Client GETs status or retries same key; no second charge |
 
-Đây là **eventual consistency**: trong một khoảng thời gian, DB và provider có thể chưa cùng thể hiện một trạng thái cuối. Hệ thống phải có mục tiêu thời gian đối soát, công việc dọn trạng thái treo, retry có giới hạn và cảnh báo khi quá ngưỡng.
+This is **eventual consistency**: temporarily, DB and provider can disagree on final state. Define reconciliation target times, stale-job sweepers, bounded retries, and overdue alerts.
 
-### 6.3. Kiểm soát chuyển trạng thái cạnh tranh
+### 6.3. Controlling Concurrent State Transitions
 
-Giả sử người dùng hủy đơn đúng lúc worker thu tiền. Nếu transaction hủy ghi `CANCELLED`, còn provider đã charge thành công, thao tác cập nhật `PAID` có điều kiện có thể trả `0 rows updated`. Không thể xem đó là một "lỗi vô hại".
+Suppose a user cancels an order right as the worker collects payment. If cancellation commits `CANCELLED` while the provider successfully charged the card, the worker's conditional `PAID` update affects `0` rows. That cannot be dismissed as a "harmless no-op."
 
-Cần định nghĩa rõ quy tắc: khóa trạng thái hủy khi payment đang thực hiện, cho phép yêu cầu hủy chờ kết quả, hoặc thực hiện **compensating action** như hoàn tiền sau khi charge xác nhận thành công. Cơ chế so sánh phiên bản (`version`/optimistic locking) hay `UPDATE ... WHERE status = ...` ngăn mất cập nhật DB, nhưng **không tự rollback hành động tại provider**.
+Define explicit rules: block cancellation while payment is in flight, queue cancellation pending outcome, or run a **compensating action** such as refunding once the charge is confirmed. Optimistic `version` checks and `UPDATE ... WHERE status = ...` prevent lost DB updates, **but never undo provider-side charges**.
 
-Một tiến trình Saga/compensation có thể mô hình hóa các bước này. Hãy ghi mỗi bước có thể chạy lại an toàn, kèm lịch sử trạng thái và mã tham chiếu bên ngoài để phục vụ tra soát.
+A Saga/compensation workflow models these steps cleanly. Keep each step safely re-executable, recording state history and external references for investigation.
 
-## 7. Timeout, retry, rate limiting và chống bão thử lại
+## 7. Timeouts, Retries, Rate Limiting, and Preventing Retry Storms
 
-Bỏ transaction ra khỏi thời gian chờ API không có nghĩa có thể gọi vô hạn. Worker cần hạn mức:
+Moving external calls out of transactions does not allow unbounded waiting. Enforce limits on workers:
 
-- **HTTP connect/read/response timeout** rõ ràng, nhỏ hơn hoặc phù hợp lease/deadline xử lý.
-- **Số lần thử tối đa và exponential backoff kèm jitter** cho lỗi tạm thời có thể lặp lại an toàn.
-- **Retry budget và concurrency limit** theo provider/tenant để không làm cạn kết nối hoặc gây retry storm.
-- **Circuit breaker** và xử lý `429 Too Many Requests`, `503 Service Unavailable`, `Retry-After` theo hợp đồng provider.
-- **Dead-letter/reconciliation queue** hoặc cảnh báo khi hết hạn thử; không bỏ hàng outbox mà chưa có trạng thái nghiệp vụ cuối cùng.
+- Explicit **HTTP connect/read/response timeouts**, shorter than or aligned with lease/deadline bounds.
+- **Max attempts and exponential backoff with jitter** for safely repeatable transient errors.
+- **Retry budgets and concurrency limits** per provider/tenant to avoid exhausting connections or triggering retry storms.
+- **Circuit breakers** plus handling `429 Too Many Requests`, `503 Service Unavailable`, and `Retry-After` per provider contract.
+- **Dead-letter / reconciliation queues** and alerts once retries exhaust—never drop an outbox row without a resolved business state.
 
-Ví dụ provider trả:
+Example provider response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -518,74 +518,74 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ```
 
-Worker không nên thử lại ngay. Có thể ghi `next_attempt_at` trong transaction ngắn theo hướng dẫn của provider (sau khi parse đúng định dạng `Retry-After` và áp dụng chính sách giới hạn). Với provider không hỗ trợ idempotent charge, trường hợp đã gửi nhưng timeout vẫn phải đi vào nhánh đối soát trước khi phát lại, bất kể chính sách retry chung.
+The worker should not retry immediately. Update `next_attempt_at` in a short transaction honoring the provider's hint (after parsing `Retry-After` formats safely and applying maximum bounds). For providers without idempotent charges, timed-out requests must still enter reconciliation before resending, regardless of generic retry rules.
 
-Đặt bộ giới hạn retry đúng ở tầng sở hữu lời gọi. Nếu API Gateway, service nội bộ và worker cùng retry một thao tác, số lần gọi có thể nhân theo tích số attempts; việc này cần được cấu hình và đo riêng, không chỉ dựa vào số request HTTP gốc.
+Place retry limits at the owning layer. If an API Gateway, internal service, and worker each independently retry one operation, total attempts multiply across layers; configure and measure total amplification explicitly rather than tracking only incoming HTTP request counts.
 
-## 8. Các kỹ thuật dễ nhầm khi sửa lỗi
+## 8. Common Anti-Patterns When Fixing Long Transactions
 
-| Cách làm | Vì sao chưa đủ / sai | Lựa chọn thích hợp |
+| Approach | Why It Is Insufficient or Wrong | Appropriate Alternative |
 |---|---|---|
-| Tăng `@Transactional(timeout = 30)` | Transaction giữ tài nguyên lâu hơn, không khiến HTTP trở nên atomic | Đưa HTTP ra ngoài transaction; cấu hình timeout HTTP độc lập |
-| Đặt `REQUIRES_NEW` quanh lệnh save sau HTTP, trong khi outer method có `@Transactional` | Outer transaction vẫn có thể giữ khóa/tài nguyên | Bỏ outer transaction bao ngoài HTTP; tách bean điều phối và bean transaction |
-| Gửi HTTP trong `@TransactionalEventListener(AFTER_COMMIT)` | Callback sau commit không bền vững nếu process crash trước/lúc gửi | Outbox trong cùng transaction và worker có khả năng replay |
-| Chỉ dùng `@Async` để gọi API ngoài | Bất đồng bộ về luồng nhưng không tạo hàng việc bền vững; crash có thể mất task | Outbox/queue có lưu ý định, retry/ack |
-| Chỉ dùng message broker publish sau DB commit | Khoảng crash giữa commit DB và publish có thể làm mất event | Transactional outbox/CDC hoặc một giao thức dual-write được bảo đảm rõ ràng |
-| Rollback khi provider timeout | Không thể rollback charge bên ngoài | `PAYMENT_UNKNOWN`, idempotency và tra cứu trạng thái |
-| Chỉ dùng `SELECT FOR UPDATE` để chống gọi trùng | Khóa DB không bao trùm HTTP provider và dễ kéo dài transaction | Claim ngắn, lease/fencing và idempotency phía provider |
-| Bọc toàn bộ Saga trong một transaction DB | Giao dịch dài, mất mục tiêu phân tách trạng thái | Nhiều transaction ngắn với trạng thái và bù trừ |
+| Increasing `@Transactional(timeout = 30)` | Holds resources even longer; never makes HTTP atomic | Move HTTP outside transactions; set independent HTTP timeouts |
+| Adding `REQUIRES_NEW` around post-HTTP save inside an outer `@Transactional` | Outer transaction still pins locks/connections across HTTP | Remove outer transaction around HTTP; split coordinator and TX beans |
+| Calling HTTP inside `@TransactionalEventListener(AFTER_COMMIT)` | Post-commit callback is not durable if process crashes before/during send | Durable outbox written in the same TX + replayable worker |
+| Using `@Async` alone for external API calls | Asynchronous thread execution is not durable; crashes drop tasks | Durable outbox/queue with persisted intent, retries, and ACKs |
+| Publishing to message broker right after DB commit | Crash window between DB commit and publish drops events | Transactional outbox/CDC or an explicit dual-write protocol |
+| Rolling back on provider timeout | Cannot roll back an external charge | `PAYMENT_UNKNOWN`, idempotency, and status lookup |
+| Relying on `SELECT FOR UPDATE` to stop duplicate calls | DB locks do not span HTTP providers and stretch transactions | Short claims, leases/fencing, and provider-side idempotency |
+| Wrapping an entire Saga in one DB transaction | Long-lived transaction defeating state separation | Multiple short transactions with explicit states and compensation |
 
-Trường hợp "gửi email sau commit" đôi khi chấp nhận mất sự kiện nếu chỉ là thông báo không quan trọng, nhưng với yêu cầu bảo đảm giao nhận, dùng `AFTER_COMMIT` như một tín hiệu kích hoạt tối ưu thời gian chỉ nên là **phần bổ trợ**; outbox bền vững mới là cơ sở phục hồi.
+"Send email after commit" might tolerate occasional loss for low-priority notices, yet whenever delivery must be guaranteed, `AFTER_COMMIT` should only act as an optional **latency optimization trigger**—the durable outbox remains the source of recovery.
 
-## 9. Quan sát và vận hành
+## 9. Observability and Operations
 
-Đo đồng thời **sức khỏe transaction DB** và **tiến độ nghiệp vụ**:
+Measure both **DB transaction health** and **business progress**:
 
-| Nhóm metric | Gợi ý chỉ số |
+| Metric Group | Suggested Signals |
 |---|---|
-| Transaction/DB | Duration p95/p99, số transaction mở, lock-wait time, deadlock, số connection active/pending ở pool |
-| API ngoài | Latency p95/p99, status/exception, connect/read timeout, `429`/`503`, circuit breaker, concurrency |
-| Outbox | Số hàng `PENDING/PROCESSING/UNKNOWN`, tuổi hàng cũ nhất, claim rate, lease expired, retry attempts |
-| Nghiệp vụ | Đơn chưa hoàn tất quá SLO, thanh toán bị trùng được chặn, lệch trạng thái provider/DB, số ca cần reconciliation |
-| Tracing | Correlation ID, order ID nội bộ có kiểm soát, outbox/event ID, provider request reference, thời gian các span |
+| Transaction / DB | Duration p95/p99, open transaction count, lock-wait time, deadlocks, active/pending pool connections |
+| External API | Latency p95/p99, status/exception breakdown, connect/read timeouts, `429`/`503`, circuit breakers, concurrency |
+| Outbox | `PENDING`/`PROCESSING`/`UNKNOWN` counts, oldest row age, claim rate, expired leases, retry counts |
+| Business | Orders incomplete past SLO, blocked duplicate charges, DB/provider state drift, reconciliation backlog |
+| Tracing | Correlation ID, sanitized internal order ID, outbox/event ID, provider request reference, span timings |
 
-Span kết thúc transaction DB phải xuất hiện **trước** span gọi provider trong trace mong đợi. Nếu thấy khoảng transaction mở chồng lên 2 giây HTTP, cần kiểm tra annotation/service proxy, repository call, transaction interceptor và cơ chế chặn I/O thực tế.
+In expected traces, the DB transaction span must finish **before** the provider call span begins. If a transaction span overlaps a 2-second HTTP call, inspect proxy boundaries, annotations, repository calls, transaction interceptors, and blocking I/O.
 
-Không dùng token, thông tin thẻ hay khóa định danh có cardinality rất cao làm nhãn metric; tham chiếu nghiệp vụ nên nằm trong trace/log có kiểm soát truy cập và được che khi cần.
+Never attach tokens, card data, or unbounded-cardinality identifiers as metric labels; store investigative references in access-controlled, properly redacted traces and logs.
 
-Một runbook xử lý outbox bị kẹt nên trả lời được: job đang ở bước nào, lease của ai còn hạn, provider đã xử lý hay chưa, có thể retry an toàn không, khi nào cần chuyển đối soát thủ công, ai có quyền thực hiện refund/compensation.
+A runbook for stuck outbox rows should answer: which step is the job on, whose lease is active, has the provider already acted, is retrying safe, when to escalate to manual reconciliation, and who is authorized to issue refunds or compensations.
 
-## 10. Kiểm thử ranh giới transaction và nhất quán
+## 10. Testing Transaction Boundaries and Consistency
 
-### 10.1. Kiểm thử tài nguyên và concurrency
+### 10.1. Testing Resource Usage and Concurrency
 
-Thiết lập mock provider cố tình trả kết quả sau vài giây. Trong lúc mock đang chờ, mở một transaction khác ghi một bản ghi độc lập hoặc cập nhật đơn tương ứng theo policy. Đo lock wait và connections in-use trước/sau refactor:
+Configure a mock provider to delay responses for several seconds. While the mock waits, open another transaction writing an independent record or updating the same order per policy. Measure lock waits and active pool connections before and after refactoring:
 
-- Với thiết kế lỗi `@Transactional` bao HTTP, transaction có khả năng chặn cập nhật cùng đơn trong suốt thời gian provider chậm.
-- Với thiết kế tách transaction, hàng `PAYMENT_PENDING` được commit trước HTTP, worker không giữ DB transaction trong thời gian chờ. Quy tắc concurrency của trạng thái nghiệp vụ vẫn cần áp dụng.
-- Nếu test cần kiểm chứng ranh giới transaction, dùng database thực hoặc Testcontainers phù hợp; H2/in-memory có thể khác PostgreSQL về lock/isolation.
+- With the flawed `@Transactional`-wrapping-HTTP design, the transaction likely blocks updates to that order for the entire slow provider call.
+- With split transactions, `PAYMENT_PENDING` commits before the HTTP call, and the worker holds no DB transaction while waiting. Business state concurrency rules still apply.
+- When verifying transaction boundaries and locks, use a real database or production-matched Testcontainers; H2/in-memory engines differ from PostgreSQL on locking and isolation.
 
-### 10.2. Ma trận thử lỗi
+### 10.2. Fault-Injection Matrix
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Lỗi SQL khi ghi outbox trong Transaction A | Order cũng rollback; không xuất hiện order chờ thanh toán thiếu job |
-| Hai client gửi lại cùng key/payload đồng thời | Chỉ một order và một job; client cùng nhận một resource |
-| Client dùng cùng key nhưng đổi amount | Bị từ chối theo hợp đồng, không tạo charge mới |
-| Worker crash ngay sau claim | Lease hết hạn; job có thể được nhận lại |
-| Provider charge thành công nhưng ứng dụng mất response | Không tự kết luận FAILED; trạng thái được đối soát, không thu tiền lần hai |
-| Worker crash sau provider success trước DB update | Replay với cùng provider idempotency key; order cuối cùng PAID một lần |
-| Provider trả lỗi cuối cùng, không thu tiền | Order chuyển PAYMENT_FAILED và outbox kết thúc |
-| Worker cũ hoàn tất sau khi lease đã chuyển cho worker khác | Fencing ngăn ghi đè; provider vẫn bảo vệ bằng idempotency |
-| Hủy đơn đồng thời với thành công thanh toán | Không mất cập nhật; thực hiện reconciliation/compensation theo chính sách |
-| Provider `429` kèm `Retry-After` | Lập lịch chờ phù hợp, không tạo retry storm |
-| GET trạng thái thuộc tenant khác | Không tiết lộ dữ liệu, trả `403` hoặc `404` theo chính sách bảo mật |
+| SQL failure writing outbox in Transaction A | Order rolls back too; zero pending orders without jobs |
+| Two clients concurrently send same key + payload | One order and one job; both receive the same resource |
+| Client reuses key with changed amount | Rejected per contract; no new charge created |
+| Worker crashes right after claiming | Lease expires; another worker reclaims job |
+| Provider charges successfully, app loses response | Does not assume `FAILED`; reconciles state without double charging |
+| Worker crashes after provider success before DB update | Replays with same provider idempotency key; order ends `PAID` once |
+| Provider returns terminal decline without charging | Order becomes `PAYMENT_FAILED` and outbox completes |
+| Stale worker finishes after lease passed to another worker | Fencing blocks overwrite; provider idempotency still protects |
+| Order cancellation races with payment success | No lost update; reconciles/compensates per policy |
+| Provider returns `429` with `Retry-After` | Reschedules appropriately without causing a retry storm |
+| Cross-tenant status GET | Zero leaked data; returns `403` or `404` per security policy |
 
-Kiểm tra số lần **thực sự** provider nhận charge, không chỉ trạng thái trả về client. Nếu nhà cung cấp có sandbox hỗ trợ fault injection, mô phỏng "provider ghi thành công nhưng response timeout" đặc biệt quan trọng vì đây là trường hợp dễ gây thanh toán trùng.
+Count **actual charges executed at the provider**, not only client response codes. If a provider sandbox supports fault injection, testing "provider committed charge, response timed out" is especially critical since it is a leading cause of duplicate charges.
 
-### 10.3. Bài tập 1 — Nhận diện lỗi giao dịch dài
+### 10.3. Exercise 1 — Spot the Long Transaction Bug
 
-Xem đoạn code:
+Inspect this code:
 
 ```java
 @Transactional
@@ -597,29 +597,29 @@ public void ship(UUID orderId) {
 }
 ```
 
-Trả lời: khóa nào có thể bị giữ, điều gì xảy ra nếu `createLabel()` mất 8 giây, và tại sao rollback transaction không đảm bảo hãng vận chuyển hủy vận đơn? Hãy phác thảo hai transaction ngắn và trạng thái `LABEL_PENDING`, `LABEL_CREATED`, `LABEL_UNKNOWN`.
+Answer: which locks may be held, what happens if `createLabel()` takes 8 seconds, and why does rolling back the transaction not guarantee the carrier cancelled the shipment? Sketch two short transactions and states `LABEL_PENDING`, `LABEL_CREATED`, and `LABEL_UNKNOWN`.
 
-### 10.4. Bài tập 2 — Thiết kế REST + outbox
+### 10.4. Exercise 2 — Design REST + Outbox
 
-Thiết kế `POST /shipments` với idempotency key và `GET /shipments/{id}`. Viết schema tối thiểu cho shipment và outbox, định nghĩa response `202`, worker claim/lease, khóa duy nhất và cách xử lý khi hãng vận chuyển trả timeout sau khi đã tạo tracking number.
+Design `POST /shipments` with an idempotency key and `GET /shipments/{id}`. Write minimal schemas for `shipment` and `outbox`, define `202` responses, worker claiming/leases, unique keys, and handling when the carrier times out after generating a tracking number.
 
-*Tiêu chí tự đánh giá:* request lặp lại không tạo shipment mới, outbox được ghi cùng transaction, không có HTTP trong transaction, provider key ổn định, có trạng thái chưa xác định và API tra cứu/đối soát.
+*Self-assessment criteria:* repeated requests create no duplicate shipments, outbox commits in the same transaction, zero HTTP inside transactions, stable provider keys, explicit unknown state, and lookup/reconciliation endpoints.
 
-### 10.5. Bài tập 3 — Crash matrix
+### 10.5. Exercise 3 — Crash Matrix
 
-Giả sử worker có 5 bước: claim job → gọi provider → nhận kết quả → ghi local state → ack outbox. Tại mỗi ranh giới, giả lập process crash rồi khởi động lại. Chứng minh bằng test rằng hệ thống không mất công việc đã commit, không kết luận thất bại khi kết quả chưa rõ và cuối cùng đưa giao dịch về trạng thái đúng hoặc hàng chờ đối soát.
+Suppose a worker has five steps: claim job → call provider → receive result → persist local state → ACK outbox. Simulate a process crash and restart at every boundary. Prove via tests that no committed work is lost, indeterminate outcomes are never marked failed, and every transaction eventually reaches the right state or reconciliation queue.
 
-## 11. Checklist thiết kế trước khi triển khai
+## 11. Pre-Implementation Design Checklist
 
-- [ ] Mọi lời gọi HTTP/RPC ra hệ thống ngoài đều nằm ngoài transaction database đang mở.
-- [ ] Transaction chỉ bao quanh các lệnh DB cần nguyên tử; việc chờ network không giữ `SELECT FOR UPDATE`/connection vô ích.
-- [ ] Có trạng thái trung gian và điều kiện chuyển trạng thái hợp lệ cho các tình huống tranh chấp.
-- [ ] Công việc có rủi ro mất khi crash được ghi bền vững bằng outbox hoặc cơ chế tương đương.
-- [ ] Client request và provider call đều có chiến lược idempotency riêng; unique constraint được thực thi nguyên tử.
-- [ ] Phân biệt provider success, failure chắc chắn và outcome unknown; có đối soát và bù trừ.
-- [ ] Worker claim/lease có fencing, timeout, backoff, retry budget và giới hạn concurrency.
-- [ ] HTTP `202`/`201`, `Location` và endpoint trạng thái diễn đạt đúng mức bảo đảm thực tế.
-- [ ] Đã thử crash/retry/concurrency với số lần gọi provider được đếm và DB thực hoặc môi trường gần production.
-- [ ] Có metric về thời gian transaction, tuổi outbox, tình trạng không rõ kết quả và cảnh báo reconciliation backlog.
+- [ ] Every external HTTP/RPC call executes outside any open database transaction.
+- [ ] Transactions wrap only DB operations needing mutual atomicity; network waits never hold `SELECT FOR UPDATE` or connections.
+- [ ] Intermediate states and valid conditional transitions exist for concurrent races.
+- [ ] Work that could be lost on crash is durably persisted via an outbox or equivalent.
+- [ ] Both client requests and provider calls enforce dedicated idempotency strategies with atomic unique constraints.
+- [ ] Outcomes distinguish provider success, definitive rejection, and unknown, backed by reconciliation and compensation.
+- [ ] Worker claiming/leases enforce fencing, timeouts, backoff, retry budgets, and concurrency limits.
+- [ ] HTTP `202`/`201`, `Location`, and status endpoints communicate actual guarantees honestly.
+- [ ] Crash/retry/concurrency tests count real provider invocations against a real or production-like DB.
+- [ ] Metrics track transaction duration, outbox age, unknown counts, and reconciliation backlog alerts.
 
-**Điều cốt lõi:** Kết thúc transaction DB trước khi chờ API ngoài giúp giải phóng tài nguyên nhanh và giảm tranh chấp. Để không đánh đổi tính đúng đắn nghiệp vụ, cần **ghi ý định bền vững, sử dụng idempotency, xử lý trạng thái trung gian và đối soát kết quả chưa xác định**. Không có một `@Transactional` đơn lẻ nào biến hai hệ thống độc lập thành một thao tác nguyên tử.
+**Key takeaway:** Ending database transactions before waiting on external APIs frees resources quickly and cuts contention. To preserve business correctness at the same time, **persist intent durably, apply idempotency, track intermediate states, and reconcile indeterminate outcomes**. No single `@Transactional` annotation can merge two independent systems into one atomic operation.

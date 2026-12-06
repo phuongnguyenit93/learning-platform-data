@@ -1,167 +1,167 @@
-# Quản lý thời gian sống, thời gian nhàn rỗi và hoạt động giữ kết nối
+# Managing Maximum Lifetime, Idle Time, and Keepalive Activity
 
-## 1. Tại sao kết nối trong pool cần có vòng đời?
+## 1. Why Do Connections in a Pool Need a Lifecycle?
 
-Trong ứng dụng Java sử dụng **JDBC**, mở một kết nối vật lý tới cơ sở dữ liệu quan hệ thường tốn thời gian: kết nối mạng, xác thực, khởi tạo phiên và có thể thiết lập TLS. `Connection pooling` giữ lại các kết nối để tái sử dụng, thay vì tạo một kết nối vật lý mới cho mọi câu `SELECT`, `INSERT`, `UPDATE` hay transaction.
+In a Java application using **JDBC**, opening a physical connection to a relational database takes time: network connection, authentication, session initialization, and potentially TLS setup. `Connection pooling` retains connections for reuse instead of creating a new physical connection for every `SELECT`, `INSERT`, `UPDATE`, or transaction.
 
-Tuy vậy, **giữ một kết nối mãi mãi không phải mục tiêu của pool**. Kết nối có thể bị DBMS, proxy, firewall, bộ cân bằng tải hoặc hạ tầng mạng đóng sau một khoảng thời gian, ngay cả khi ứng dụng vẫn còn đối tượng đại diện cho nó. Ngoài ra, giữ quá nhiều kết nối nhàn rỗi sẽ chiếm tài nguyên của DBMS mà không phục vụ yêu cầu.
+However, **keeping a connection forever is not the goal of a pool**. A connection can be closed by the DBMS, proxy, firewall, load balancer, or network infrastructure after a period of time, even while the application still holds a proxy object representing it. Additionally, keeping too many idle connections occupies DBMS resources without serving requests.
 
-Một chính sách pool tốt cần điều chỉnh ít nhất ba yếu tố:
+A good pool policy must tune at least three factors:
 
-1. **Thời gian sống tối đa** (*maximum lifetime*): nên thay thế kết nối vật lý sau bao lâu kể từ khi được tạo?
-2. **Thời gian nhàn rỗi tối đa** (*idle timeout*): một kết nối đã trả về pool và không được dùng bao lâu thì nên đóng để thu nhỏ pool?
-3. **Hoạt động giữ kết nối** (*keepalive*): khi kết nối đang **nhàn rỗi trong pool**, có nên kiểm tra định kỳ để DBMS/proxy không đóng nó do im lặng quá lâu?
+1. **Maximum lifetime** (*maxLifetime*): how long after creation should a physical connection be replaced?
+2. **Maximum idle time** (*idleTimeout*): how long should a connection returned to the pool sit unused before being closed to shrink the pool?
+3. **Keepalive activity** (*keepalive*): while a connection is **idle in the pool**, should it be checked periodically so the DBMS/proxy does not close it due to prolonged silence?
 
-Đó là ba câu hỏi **khác nhau**. Cùng với kiểm tra tính hợp lệ, thời gian chờ mượn kết nối và giám sát, chúng quyết định pool vừa sẵn sàng phục vụ vừa không tiêu tốn tài nguyên vô ích.
+These are three **different** questions. Together with validity checks, borrow wait timeouts, and monitoring, they determine whether a pool stays ready to serve without wasting resources unnecessarily.
 
 ```mermaid
 flowchart TD
-    A["Pool tạo kết nối vật lý"] --> B["Idle: sẵn sàng cho mượn"]
-    B --> C{"Ứng dụng cần kết nối?"}
-    C -- Có --> D["Borrowed / Active"]
-    D --> E["Ứng dụng chạy JDBC"]
-    E --> F["Connection.close(): trả về pool"]
+    A["Pool creates physical connection"] --> B["Idle: ready to be borrowed"]
+    B --> C{"Application needs connection?"}
+    C -- Yes --> D["Borrowed / Active"]
+    D --> E["Application runs JDBC"]
+    E --> F["Connection.close(): return to pool"]
     F --> B
-    C -- Không --> G{"Đến thời điểm keepalive?"}
-    G -- Có --> H["Kiểm tra kết nối còn hoạt động"]
-    H -- Hợp lệ --> B
-    H -- Hỏng --> I["Đóng và thay thế nếu cần"]
-    G -- Không --> J{"Quá idle timeout hoặc hết max lifetime?"}
-    J -- Có --> I
-    J -- Không --> B
+    C -- No --> G{"Time for keepalive?"}
+    G -- Yes --> H["Check if connection is still active"]
+    H -- Valid --> B
+    H -- Broken --> I["Close and replace if needed"]
+    G -- No --> J{"Exceeded idle timeout or max lifetime?"}
+    J -- Yes --> I
+    J -- No --> B
 ```
 
-Sơ đồ là **mô hình khái niệm**: thứ tự kiểm tra, lịch dọn dẹp và chính sách thay thế thực tế tùy thư viện pool. Một số pool trì hoãn việc đóng kết nối quá hạn đến khi nó không còn được ứng dụng mượn.
+The diagram is a **conceptual model**: exact check ordering, cleanup schedules, and replacement policies depend on the pool library. Some pools defer closing expired connections until the application is no longer borrowing them.
 
-## 2. Phân biệt kết nối logic và kết nối vật lý
+## 2. Distinguishing Logical Connections and Physical Connections
 
-Trong JDBC, ứng dụng thường lấy `Connection` từ `DataSource`:
+In JDBC, applications commonly obtain a `Connection` from a `DataSource`:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Dùng PreparedStatement, ResultSet, transaction...
+    // Use PreparedStatement, ResultSet, transaction...
 }
 ```
 
-Với `DataSource` có pooling, giá trị trả về thường là **proxy/handle logic** bao quanh một kết nối vật lý đang được pool quản lý.
+With a pooled `DataSource`, the returned value is usually a **logical proxy/handle** wrapping a physical connection managed by the pool.
 
-| Thao tác | Ở tầng mã ứng dụng | Tại pool/DBMS |
+| Operation | At the Application Code Layer | At the Pool/DBMS |
 | --- | --- | --- |
-| `dataSource.getConnection()` | Nhận một handle để dùng JDBC | Pool cấp kết nối có sẵn, kiểm tra hoặc tạo mới |
-| `connection.close()` | Đóng handle đã mượn | Thường trả kết nối vật lý về pool, không đóng socket mỗi lần |
-| Hết `idleTimeout` | Ứng dụng không sở hữu handle nữa | Pool có thể đóng một kết nối vật lý dư thừa đang idle |
-| Hết `maxLifetime` | Không cần thay đổi cách viết `try-with-resources` | Pool cho kết nối vật lý “nghỉ hưu” đúng lúc an toàn |
-| `dataSource.close()` của pool (nếu có) | Kết thúc pool khi ứng dụng dừng | Đóng những kết nối vật lý do pool quản lý |
+| `dataSource.getConnection()` | Receives a handle to use JDBC | Pool issues an available connection, validates, or creates a new one |
+| `connection.close()` | Closes the borrowed handle | Usually returns the physical connection to the pool without closing the socket each time |
+| `idleTimeout` expires | Application no longer owns a handle | Pool may close an excess idle physical connection |
+| `maxLifetime` expires | No change needed to `try-with-resources` code | Pool safely retires the physical connection at the right moment |
+| Pool's `dataSource.close()` (if present) | Terminates the pool when application stops | Closes the physical connections managed by the pool |
 
-**Quy tắc đầu tiên:** luôn đóng **handle mượn** bằng `try-with-resources`. Một request quên gọi `Connection.close()` có thể giữ kết nối ở trạng thái *active*, khiến pool cạn kết nối. `idleTimeout` và keepalive thường **không thể thu hồi** một kết nối vẫn đang được mượn chỉ vì request đã không hoạt động.
+**First rule:** always close the **borrowed handle** with `try-with-resources`. A request that forgets `Connection.close()` keeps the connection in the *active* state, exhausting the pool. `idleTimeout` and keepalive generally **cannot reclaim** a connection that is still borrowed simply because the request has become inactive.
 
-Ngược lại, **không đóng cả `DataSource`/pool ở cuối từng request**. Pool là tài nguyên có vòng đời dài của ứng dụng; handle `Connection` có vòng đời ngắn theo nghiệp vụ.
+Conversely, **do not close the entire `DataSource`/pool at the end of each request**. A pool is a long-lived application resource; a `Connection` handle is short-lived per business operation.
 
-## 3. Ba đồng hồ thời gian hoàn toàn khác nhau
+## 3. Three Completely Different Clocks
 
-Giả sử pool tạo một kết nối vật lý tại thời điểm `t = 0`. Nó được cho mượn, trả lại, rồi nằm nhàn rỗi trong pool:
+Suppose a pool creates a physical connection at `t = 0`. It is borrowed, returned, and then sits idle in the pool:
 
 ```text
-Thời gian:        0m       3m          7m         11m       16m
+Time:             0m       3m          7m         11m       16m
                  |--------|-----------|----------|----------|
-Vòng đời vật lý:  +------------------------------------------> tuổi kết nối
-Trạng thái:       [  active ] [    idle    ] [ active ] [ idle ]
+Physical life:    +------------------------------------------> connection age
+State:            [  active ] [    idle    ] [ active ] [ idle ]
                                    ^                       ^
-                             có thể kiểm tra          có thể dọn
-                               keepalive                idle
+                             can perform               can evict
+                              keepalive                  idle
 
-maxLifetime: tính từ lúc tạo kết nối vật lý, không reset khi trả về pool.
-idleTimeout: tính theo khoảng thời gian kết nối nhàn rỗi trong pool.
-keepalive: hoạt động kiểm tra khi kết nối đủ điều kiện idle.
+maxLifetime: measured from physical connection creation, not reset on return to pool.
+idleTimeout: measured by how long the connection stays idle in the pool.
+keepalive: check activity while the connection is eligible in idle state.
 ```
 
-### 3.1. Thời gian sống tối đa — `maxLifetime`
+### 3.1. Maximum Lifetime — `maxLifetime`
 
-`maxLifetime` thường tính từ lúc **kết nối vật lý được tạo**, không tính từ lần cuối chạy câu SQL. Một kết nối liên tục được sử dụng và trả về vẫn già đi.
+`maxLifetime` is typically measured from when the **physical connection was created**, not from the last SQL statement. A connection that is continuously used and returned still ages.
 
-Mục tiêu là chủ động thay thế kết nối trước khi đạt giới hạn tuổi phiên do DBMS/proxy/hạ tầng áp đặt, hoặc trước khi các kết nối quá lâu dễ gặp vấn đề tài nguyên.
+The goal is to proactively replace connections before hitting session age limits enforced by the DBMS/proxy/infrastructure, or before overly old connections accumulate resource issues.
 
-Ví dụ: nếu một thành phần hạ tầng đóng kết nối vật lý sau **30 phút kể từ lúc tạo**, pool có thể đặt lifetime ở mức **25 phút** để có khoảng dự phòng. Các con số là **giả định minh họa**, không phải mặc định hay khuyến nghị phổ quát cho mọi hệ thống.
+Example: if an infrastructure component closes physical connections **30 minutes after creation**, the pool might set lifetime to **25 minutes** to leave a safety margin. These numbers are **illustrative assumptions**, not universal defaults or recommendations for all systems.
 
-Với **HikariCP**, `maxLifetime` là thời gian sống tối đa của kết nối trong pool; một kết nối **đang được ứng dụng sử dụng không bị HikariCP cưỡng bức đóng đúng mốc đó**. Việc nghỉ hưu được thực hiện khi kết nối có thể được thu hồi an toàn, thường sau khi được trả về pool. Vì thế `maxLifetime` không thể thay cho timeout của transaction chạy quá lâu.
+With **HikariCP**, `maxLifetime` is the maximum lifetime of a connection in the pool; a connection **currently in use by the application is not forcibly closed by HikariCP right at that mark**. Retirement happens when the connection can be safely reclaimed, usually after being returned to the pool. Thus `maxLifetime` cannot substitute for a timeout on overly long transactions.
 
-### 3.2. Thời gian nhàn rỗi — `idleTimeout`
+### 3.2. Idle Time — `idleTimeout`
 
-`idleTimeout` áp dụng cho kết nối **không được ứng dụng mượn** và đã không hoạt động trong pool một thời gian. Nó giúp giảm số kết nối vật lý khi tải hệ thống thấp.
+`idleTimeout` applies to connections **not borrowed by the application** that have been inactive in the pool for a while. It helps reduce physical connection counts when system load is low.
 
-Ví dụ: một dịch vụ có pool tối đa 8 kết nối, nhưng bình thường chỉ cần 2. Nếu đã tạo đủ 8 trong giờ cao điểm, pool có thể cho 6 kết nối dư nghỉ sau thời gian idle, giữ lại mức tối thiểu theo cấu hình.
+Example: a service has a max pool of 8 connections, though normally it only needs 2. If all 8 were created during peak hours, the pool can retire 6 excess connections after the idle period, keeping the configured minimum.
 
-Với **HikariCP**, `idleTimeout` có ý nghĩa khi `minimumIdle < maximumPoolSize`; pool không chủ động thu nhỏ xuống dưới `minimumIdle` chỉ vì timeout nhàn rỗi. Việc dọn idle không xảy ra chính xác tại từng mili giây: pool thường có lịch quét và mức lệch thời điểm.
+With **HikariCP**, `idleTimeout` takes effect when `minimumIdle < maximumPoolSize`; the pool does not proactively shrink below `minimumIdle` just due to idle timeout. Idle cleanup does not happen at exact millisecond precision: pools typically use a sweep schedule and allow timing variance.
 
-**Đừng nhầm idle timeout của pool với idle timeout của DBMS/proxy.** Pool idle timeout là lúc **pool muốn đóng** kết nối; DB/proxy idle timeout là lúc **bên ngoài có thể đóng** kết nối mà pool chưa biết.
+**Do not confuse pool idle timeout with DBMS/proxy idle timeout.** Pool idle timeout is when **the pool wants to close** a connection; DB/proxy idle timeout is when **an external component may close** a connection without the pool knowing yet.
 
-### 3.3. Hoạt động giữ kết nối — `keepalive`
+### 3.3. Keepalive Activity — `keepalive`
 
-Keepalive của pool thường là một thao tác nhẹ nhằm xác định kết nối nhàn rỗi vẫn còn sử dụng được. Một số pool thực hiện bằng `Connection.isValid(timeout)`, một số dùng truy vấn kiểm tra như `SELECT 1` theo cấu hình driver.
+Pool keepalive is usually a lightweight operation to verify an idle connection is still usable. Some pools use `Connection.isValid(timeout)`, while others run a test query like `SELECT 1` depending on driver configuration.
 
-Với **HikariCP**, keepalive được thực hiện trên kết nối **đang idle trong pool**, tạm lấy kết nối ra để kiểm tra rồi trả nó về; nó không phải công việc tự ý chèn vào transaction của ứng dụng đang mượn kết nối.
+With **HikariCP**, keepalive is performed on connections **sitting idle in the pool**, temporarily pulling the connection out to check and then returning it; it does not inject work into a transaction currently holding a borrowed connection.
 
-Ví dụ: firewall đóng một kết nối sau 4 phút không có lưu lượng. Nếu giữ kết nối nhàn rỗi lâu hơn 4 phút, pool có nguy cơ cấp lại một socket đã bị đóng. Một nhịp kiểm tra 2 phút có thể giúp phát hiện tình trạng hỏng sớm hơn hoặc tạo lưu lượng ngăn idle cutoff — **nếu** thành phần mạng đó tính hoạt động kiểm tra là lưu lượng hợp lệ. Cần đo và thử trên hạ tầng thật.
+Example: a firewall closes a connection after 4 minutes without traffic. If connections sit idle longer than 4 minutes, the pool risks handing out a socket that was already closed. A 2-minute check interval can help detect broken connections earlier or generate traffic preventing idle cutoff—**if** that network device counts the check activity as valid traffic. Measure and test on real infrastructure.
 
-**Keepalive không tăng tuổi thọ tối đa vô hạn.** Nếu DBMS buộc kết thúc phiên sau tổng thời gian 30 phút, nhịp keepalive mỗi 2 phút không vượt được giới hạn tuổi tuyệt đối đó. Do vậy cấu hình keepalive vẫn cần kết hợp với `maxLifetime` thích hợp.
+**Keepalive does not extend maximum lifetime indefinitely.** If the DBMS forcibly terminates sessions after 30 minutes total, a 2-minute keepalive will not bypass that absolute age limit. Therefore, keepalive configuration still needs to be paired with an appropriate `maxLifetime`.
 
-## 4. Các timeout cùng xuất hiện nhưng không cùng mục đích
+## 4. Timeouts That Appear Together Without Sharing the Same Purpose
 
-Đọc các tham số pool theo **sự kiện bắt đầu tính giờ** là cách nhanh nhất để tránh nhầm lẫn:
+Reading pool parameters by **the event that starts the clock** is the fastest way to avoid confusion:
 
-| Tham số (tên minh họa theo HikariCP) | Tính từ khi nào? | Nếu tới hạn thì điều gì xảy ra? |
+| Parameter (Illustrative HikariCP Names) | When Does It Start Counting? | What Happens When Reached? |
 | --- | --- | --- |
-| `maxLifetime` | Lúc tạo kết nối vật lý | Kết nối được lên kế hoạch thay thế theo cơ chế pool |
-| `idleTimeout` | Lúc kết nối ở trạng thái nhàn rỗi | Kết nối idle dư thừa có thể bị đóng |
-| `keepaliveTime` | Lịch kiểm tra kết nối đủ điều kiện idle | Pool kiểm tra kết nối và thay thế nếu phát hiện hỏng |
-| `connectionTimeout` | Lúc ứng dụng gọi `getConnection()` chờ pool cấp handle | Hết thời gian chờ sẽ báo lỗi mượn kết nối; không phải tuổi kết nối |
-| `validationTimeout` | Lúc pool thực hiện phép kiểm tra tính hợp lệ | Giới hạn thời gian kiểm tra theo cơ chế pool |
-| `Statement.setQueryTimeout(seconds)` | Lúc thực thi statement | Yêu cầu driver giới hạn thời gian chạy câu SQL; mức tuân thủ tùy driver |
-| `Connection.setNetworkTimeout(executor, ms)` | Thao tác mạng của JDBC connection | Giới hạn liên quan I/O mạng nếu driver hỗ trợ |
-| DBMS `statement_timeout`, `idle_in_transaction_session_timeout`, v.v. | Theo quy tắc riêng của DBMS | DBMS có thể hủy câu lệnh hoặc chấm dứt phiên/transaction |
+| `maxLifetime` | At physical connection creation | Connection is scheduled for replacement per pool mechanism |
+| `idleTimeout` | When connection enters idle state | Excess idle connections may be closed |
+| `keepaliveTime` | Check schedule for eligible idle connections | Pool checks connection and replaces if found broken |
+| `connectionTimeout` | When application calls `getConnection()` waiting for pool handle | Expiration throws a borrow error; not connection age |
+| `validationTimeout` | When pool runs a validity check | Bounds check duration per pool mechanism |
+| `Statement.setQueryTimeout(seconds)` | At statement execution | Requests driver to limit SQL runtime; compliance varies by driver |
+| `Connection.setNetworkTimeout(executor, ms)` | JDBC connection network I/O | Bounds network I/O if supported by driver |
+| DBMS `statement_timeout`, `idle_in_transaction_session_timeout`, etc. | Per DBMS-specific rules | DBMS may cancel statement or terminate session/transaction |
 
-**Không** đặt `connectionTimeout` thật lớn để chữa một câu `SELECT` chậm. `connectionTimeout` chỉ đo thời gian **đợi mượn connection**; câu SQL chạy sau đó có timeout và nguyên nhân chậm riêng.
+**Do not** set a huge `connectionTimeout` to fix a slow `SELECT`. `connectionTimeout` only measures time **waiting to borrow a connection**; the SQL statement running afterward has its own timeout and causes of slowness.
 
-Tương tự, `validationTimeout` không tương đương nhịp `keepaliveTime`: một tham số giới hạn **độ dài một phép kiểm tra**, tham số kia quyết định **khi nào thực hiện kiểm tra**.
+Similarly, `validationTimeout` is not equivalent to the `keepaliveTime` interval: one limits **the length of a single check**, while the other decides **when checks occur**.
 
-## 5. Mối liên hệ với timeout của DBMS và hạ tầng mạng
+## 5. Relationship With DBMS and Network Infrastructure Timeouts
 
-Một kết nối có thể bị kết thúc bởi các nguyên nhân bên ngoài:
+A connection can be terminated by external causes:
 
-- **DBMS:** timeout phiên nhàn rỗi, giới hạn thời gian sống kết nối, chính sách quản trị hoặc khởi động lại máy chủ.
-- **Proxy/pooler trước DBMS:** giới hạn phiên backend, phiên client hoặc thời gian im lặng trên một socket.
-- **Firewall/load balancer/NAT:** đóng kết nối TCP không hoạt động trong một khoảng thời gian.
-- **Mạng:** đứt tuyến, reset kết nối, mất phiên TLS hoặc lỗi I/O ngắn hạn.
-- **Ứng dụng:** giữ connection quá lâu, transaction không hoàn tất, không đóng tài nguyên hoặc pool bị shutdown.
+- **DBMS:** idle session timeout, connection lifetime limits, administrative policies, or server restarts.
+- **Proxy/pooler in front of DBMS:** backend session limits, client session limits, or socket silence timeouts.
+- **Firewall/load balancer/NAT:** closes inactive TCP connections after a period of time.
+- **Network:** route drops, connection resets, TLS session loss, or brief I/O errors.
+- **Application:** holding connections too long, unfinished transactions, failing to close resources, or pool shutdown.
 
-Một nguyên tắc cấu hình thường dùng là:
+A commonly used configuration principle is:
 
-> **Chủ động thay thế kết nối trước ngưỡng mà hạ tầng có thể đóng nó bất ngờ; dùng validation/keepalive ở nơi có lợi, nhưng không dựa vào chúng để che lỗi ứng dụng.**
+> **Proactively replace connections before the threshold where infrastructure might close them unexpectedly; use validation/keepalive where beneficial, but never rely on them to mask application bugs.**
 
-Ví dụ *giả định* các giới hạn đã được xác nhận:
+Example *assuming* limits have been verified:
 
-| Thành phần | Giới hạn quan sát được | Cấu hình gợi ý để bắt đầu kiểm thử |
+| Component | Observed Limit | Suggested Starting Config for Testing |
 | --- | --- | --- |
-| Proxy giới hạn tuổi phiên tuyệt đối | 30 phút | `maxLifetime` khoảng 25 phút |
-| Firewall đóng socket idle | 4 phút | `keepaliveTime` khoảng 2 phút, nếu thực sự cần giữ socket |
-| Ứng dụng muốn giảm kết nối dư sau cao điểm | 5 phút idle | `idleTimeout` khoảng 5 phút với `minimumIdle < maximumPoolSize` |
-| DBMS cho phép tối đa 80 phiên cho nhóm ứng dụng | 80 kết nối | Tính tổng pool của mọi instance, giữ ngân sách cho kết nối khác |
+| Proxy absolute session age limit | 30 minutes | `maxLifetime` around 25 minutes |
+| Firewall closes idle sockets | 4 minutes | `keepaliveTime` around 2 minutes, if keeping sockets open is truly needed |
+| Application wants to shrink excess connections after peak | 5 minutes idle | `idleTimeout` around 5 minutes with `minimumIdle < maximumPoolSize` |
+| DBMS allows max 80 sessions for app group | 80 connections | Sum pools across all instances, reserve budget for other connections |
 
-Các số trên **không tự động đúng** chỉ vì đặt vào cấu hình: phải đối chiếu với tính năng driver, proxy, giới hạn mạng, độ trễ validate và số phiên thực tế. Nếu không có ngưỡng idle của hạ tầng, **không nên bật keepalive thật dày chỉ “cho chắc”**.
+The numbers above **are not automatically right** just by putting them in config: verify against driver features, proxies, network limits, validation latency, and actual session counts. If there is no infrastructure idle cutoff, **do not enable frequent keepalive just “to be safe.”**
 
-### Keepalive JDBC và TCP keepalive khác nhau
+### JDBC Keepalive and TCP Keepalive Are Different
 
-TCP keepalive là cơ chế của hệ điều hành/socket để phát hiện kết nối bị hỏng hoặc duy trì lưu lượng ở tầng TCP. Keepalive của connection pool thường là **phép kiểm tra kết nối JDBC ở tầng ứng dụng/driver**. Cách hạ tầng đếm lưu lượng, thời gian bật và khả năng điều chỉnh của hai cơ chế có thể khác nhau.
+TCP keepalive is an OS/socket mechanism to detect broken connections or keep traffic alive at the TCP layer. Connection pool keepalive is usually a **JDBC connection check at the application/driver layer**. How infrastructure counts traffic, activation timings, and tunability of the two mechanisms can differ.
 
-Vì vậy, một lần `Connection.isValid(...)` thành công không đồng nghĩa TCP keepalive đã được cấu hình, và bật tùy chọn TCP keepalive không có nghĩa pool sẽ kiểm tra trạng thái kết nối theo lịch `keepaliveTime`.
+Thus, a successful `Connection.isValid(...)` check does not mean TCP keepalive is configured, and enabling TCP keepalive options does not mean the pool will check connection health on a `keepaliveTime` schedule.
 
-## 6. Ví dụ cấu hình HikariCP qua `DataSource`
+## 6. HikariCP Configuration Example Via `DataSource`
 
-**JDBC chuẩn không định nghĩa `maxLifetime`, `idleTimeout` hay `keepaliveTime` trên giao diện `DataSource`.** Đây là cấu hình của **thư viện connection pool**. Ví dụ sau dùng **HikariCP**, một triển khai pool được sử dụng rộng rãi với JDBC. Tên setter và chi tiết hành vi cần được xác minh theo phiên bản thư viện dùng trong dự án.
+**Standard JDBC does not define `maxLifetime`, `idleTimeout`, or `keepaliveTime` on the `DataSource` interface.** These are configurations of a **connection pool library**. The example below uses **HikariCP**, a widely used pool implementation for JDBC. Exact setter names and behavioral details must be verified against the library version used in your project.
 
-### 6.1. Khởi tạo pool một lần tại điểm bắt đầu ứng dụng
+### 6.1. Initialize the Pool Once at Application Startup
 
-Ví dụ Java 17+ sau dùng biến môi trường làm nguồn cấu hình. Các giá trị thời gian là **mili giây** theo API HikariCP. Chúng là cấu hình minh họa ứng với kịch bản ở mục 5, không phải giá trị mặc định:
+The Java 17+ example below uses environment variables as configuration input. Time values are in **milliseconds** per HikariCP API. They are illustrative values matching the scenario in section 5, not defaults:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -173,27 +173,27 @@ public final class JdbcPoolFactory {
     public static HikariDataSource create() {
         HikariConfig config = new HikariConfig();
 
-        // Đã cấu hình JDBC URL và credentials cho DBMS thực tế.
+        // Configured JDBC URL and credentials for a real DBMS.
         config.setJdbcUrl(requiredEnv("DB_JDBC_URL"));
         config.setUsername(requiredEnv("DB_USER"));
         config.setPassword(requiredEnv("DB_PASSWORD"));
         config.setPoolName("rental-db");
 
-        // 8 là giới hạn của một instance, không phải toàn cụm.
+        // 8 is the per-instance limit, not cluster-wide.
         config.setMaximumPoolSize(8);
         config.setMinimumIdle(2);
 
-        // Chờ mượn kết nối tối đa 3 giây; validate tối đa 1 giây.
+        // Wait up to 3s to borrow; validate up to 1s.
         config.setConnectionTimeout(3_000L);
         config.setValidationTimeout(1_000L);
 
-        // Các giá trị minh họa, tính bằng millisecond.
-        config.setIdleTimeout(5 * 60_000L);       // 5 phút
-        config.setKeepaliveTime(2 * 60_000L);      // 2 phút
-        config.setMaxLifetime(25 * 60_000L);      // 25 phút
+        // Illustrative values, in milliseconds.
+        config.setIdleTimeout(5 * 60_000L);       // 5 minutes
+        config.setKeepaliveTime(2 * 60_000L);      // 2 minutes
+        config.setMaxLifetime(25 * 60_000L);      // 25 minutes
 
-        // Với driver JDBC 4+ phù hợp, thường không cần tự cấu hình
-        // connectionTestQuery: pool có thể dùng Connection.isValid().
+        // With compliant JDBC 4+ drivers, manual connectionTestQuery
+        // is usually unnecessary: pool can use Connection.isValid().
         return new HikariDataSource(config);
     }
 
@@ -201,29 +201,29 @@ public final class JdbcPoolFactory {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu biến môi trường cấu hình: " + name);
+                    "Missing configuration environment variable: " + name);
         }
         return value;
     }
 }
 ```
 
-Trong kịch bản này:
+In this scenario:
 
-1. Pool có tối đa **8** kết nối vật lý đang được quản lý cho một ứng dụng instance.
-2. `minimumIdle=2` khiến pool cố gắng duy trì **2** kết nối idle theo chính sách của HikariCP, khi điều kiện cho phép.
-3. Khi tải giảm, các kết nối idle **dư mức tối thiểu** có thể bị thu hồi sau khoảng thời gian đặt bởi `idleTimeout`.
-4. Các kết nối idle còn được giữ có thể được kiểm tra qua `keepaliveTime`.
-5. Mỗi kết nối vật lý sẽ được thay thế theo `maxLifetime`, nhưng **không cưỡng ép cắt một kết nối đang được ứng dụng sử dụng** tại đúng mốc 25 phút.
-6. Khi tất cả kết nối được mượn và pool đã tới giới hạn, một lời gọi `getConnection()` có thể chờ tối đa thời gian tương ứng `connectionTimeout` rồi phát sinh `SQLException` nếu chưa có kết nối.
+1. The pool has at most **8** managed physical connections for one application instance.
+2. `minimumIdle=2` causes the pool to try maintaining **2** idle connections per HikariCP policy, when conditions permit.
+3. When load drops, idle connections **beyond the minimum** can be retired after the duration set by `idleTimeout`.
+4. Retained idle connections can be checked via `keepaliveTime`.
+5. Each physical connection is replaced per `maxLifetime`, yet **never forcibly cuts a connection currently in use by the application** right at the 25-minute mark.
+6. When all connections are borrowed and the pool is at capacity, a `getConnection()` call can wait up to `connectionTimeout` before throwing `SQLException` if none becomes available.
 
-Trong HikariCP, `keepaliveTime` phải **nhỏ hơn `maxLifetime`** để còn ý nghĩa. Tùy phiên bản, thư viện còn áp dụng các ngưỡng tối thiểu và quy tắc chuẩn hóa cấu hình; vì vậy cần xem log khởi tạo để phát hiện cấu hình bị điều chỉnh hoặc bị từ chối.
+In HikariCP, `keepaliveTime` must be **less than `maxLifetime`** to be meaningful. Depending on version, the library also enforces minimum thresholds and config normalization rules; inspect startup logs to spot adjusted or rejected settings.
 
-**Không lưu mật khẩu trong mã nguồn, không đưa chuỗi kết nối có bí mật vào log.** Với ứng dụng chạy trên server, pool cần được tạo một lần theo lifecycle và đóng khi ứng dụng shutdown; nếu dùng framework quản lý `DataSource`, hãy để framework sở hữu việc tạo/hủy pool.
+**Never store passwords in source code, and never log connection strings containing secrets.** In server applications, pools should be created once per lifecycle and closed on application shutdown; if a framework manages `DataSource`, let the framework own pool creation/destruction.
 
-### 6.2. Mượn kết nối ngắn hạn cho một thao tác JDBC
+### 6.2. Short-Term Connection Borrowing for a JDBC Operation
 
-Các repository chỉ cần phụ thuộc vào giao diện chuẩn `javax.sql.DataSource`, không nhất thiết biết chi tiết HikariCP:
+Repositories only need to depend on the standard `javax.sql.DataSource` interface, without knowing HikariCP details:
 
 ```java
 import java.sql.Connection;
@@ -249,7 +249,7 @@ public final class CustomerRepository {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, customerId);
-            ps.setQueryTimeout(5); // 5 GIÂY: giới hạn câu SQL, không phải pool.
+            ps.setQueryTimeout(5); // 5 SECONDS: SQL limit, not pool.
 
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getString("full_name") : null;
@@ -259,7 +259,7 @@ public final class CustomerRepository {
 }
 ```
 
-Đoạn SQL giả định đã có bảng `customers(customer_id, full_name)` trong DBMS. Có thể chuẩn bị dữ liệu thử đơn giản:
+The SQL assumes a `customers(customer_id, full_name)` table exists in the DBMS. You can prepare simple test data:
 
 ```sql
 CREATE TABLE customers (
@@ -271,10 +271,10 @@ INSERT INTO customers (customer_id, full_name)
 VALUES (1, 'Nguyễn An');
 ```
 
-Sử dụng pool do ứng dụng sở hữu:
+Using an application-owned pool:
 
 ```java
-// Minh họa chạy trong chương trình CLI; close pool ở cuối chương trình.
+// Illustrates running in a CLI program; close pool at program exit.
 try (com.zaxxer.hikari.HikariDataSource pool =
          JdbcPoolFactory.create()) {
     CustomerRepository repository = new CustomerRepository(pool);
@@ -282,194 +282,194 @@ try (com.zaxxer.hikari.HikariDataSource pool =
 }
 ```
 
-Trong một dịch vụ HTTP dài hạn, không dùng `try-with-resources` bao quanh `DataSource` cho **mỗi request** như đoạn CLI trên. Hãy inject cùng một pool dùng chung vào các repository; đóng pool **một lần** khi ứng dụng dừng. Ngược lại, `Connection` từ `getConnection()` vẫn phải được đóng sau mỗi nghiệp vụ.
+In a long-running HTTP service, do not wrap `DataSource` in `try-with-resources` for **every request** like the CLI snippet above. Inject the same shared pool into repositories; close the pool **once** when the application stops. Conversely, the `Connection` from `getConnection()` must still be closed after every business operation.
 
-## 7. Điều gì xảy ra khi pool phát hiện kết nối đã hỏng?
+## 7. What Happens When the Pool Detects a Broken Connection?
 
-Một pool thường có nhiều cơ hội kiểm tra:
+A pool usually has multiple opportunities to validate:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi DataSource.getConnection()"] --> B{"Có kết nối idle khả dụng?"}
-    B -- Không --> C["Chờ kết nối trả về hoặc tạo mới"]
-    C --> D{"Cấp được trước connectionTimeout?"}
-    D -- Không --> E["Báo SQLException chờ mượn kết nối"]
-    D -- Có --> F["Pool chọn kết nối"]
-    B -- Có --> F
-    F --> G{"Pool/driver cần validation?"}
-    G -- Có --> H{"Connection.isValid hoặc kiểm tra tương đương"}
-    H -- Hỏng --> I["Loại bỏ và tìm/tạo kết nối khác"]
+    A["Application calls DataSource.getConnection()"] --> B{"Idle connection available?"}
+    B -- No --> C["Wait for returned connection or create new"]
+    C --> D{"Granted before connectionTimeout?"}
+    D -- No --> E["Throw connection borrow SQLException"]
+    D -- Yes --> F["Pool selects connection"]
+    B -- Yes --> F
+    F --> G{"Pool/driver needs validation?"}
+    G -- Yes --> H{"Connection.isValid or equivalent check"}
+    H -- Broken --> I["Evict and find/create another connection"]
     I --> C
-    H -- Hợp lệ --> J["Cấp handle logic cho ứng dụng"]
-    G -- Không --> J
+    H -- Valid --> J["Issue logical handle to application"]
+    G -- No --> J
 ```
 
-Đây là mô hình chung, **không khẳng định mọi pool validate trước mỗi lần borrow**. Các triển khai thường tối ưu để không gọi mạng không cần thiết trên từng request; việc kiểm tra cũng có thể được thực hiện theo chu kỳ hoặc sau một khoảng idle nhất định.
+This is a general model; **do not assert every pool validates before every borrow**. Implementations often optimize to avoid unnecessary network calls on every request; checks may also run periodically or after a certain idle interval.
 
-Với driver JDBC 4 có triển khai tốt `Connection.isValid(int timeoutSeconds)`, đây thường là phương pháp kiểm tra ưu tiên. Nếu driver không hỗ trợ hoặc có hành vi đặc biệt, pool có thể cần truy vấn kiểm tra được cấu hình rõ ràng.
+With JDBC 4 drivers that properly implement `Connection.isValid(int timeoutSeconds)`, this is usually the preferred validation method. If a driver lacks support or has special behavior, the pool may need an explicitly configured test query.
 
-**Không mặc định thêm `SELECT 1` cho mọi yêu cầu nghiệp vụ.** Một truy vấn kiểm tra lặp dày có thể gây tải không cần thiết; hãy để pool quản lý validation và chỉ cấu hình query riêng khi driver/DBMS yêu cầu.
+**Do not automatically add `SELECT 1` to every business request.** Overly frequent validation queries can create unnecessary load; let the pool manage validation and only configure a custom query when the driver/DBMS requires it.
 
-Nếu pool phát hiện kết nối hỏng:
+If the pool detects a broken connection:
 
-- Kết nối vật lý đó bị loại bỏ, không nên tiếp tục cấp nó cho request mới.
-- Pool có thể tạo kết nối khác, nhưng việc này chịu giới hạn số kết nối, timeout và khả năng DBMS đang hoạt động.
-- Việc trả lỗi về `getConnection()` không đồng nghĩa tất cả SQL của một transaction trước đó đã rollback.
+- That physical connection is evicted and should not be handed to new requests.
+- The pool can create another connection, subject to connection limits, timeouts, and DBMS availability.
+- Returning an error from `getConnection()` does not mean all SQL from an earlier transaction was rolled back.
 
-Một kết nối **đã được mượn** vẫn có thể mất mạng giữa câu SQL hoặc đúng lúc `commit()`. Keepalive trên kết nối **idle** không thể ngăn mọi lỗi này. Ứng dụng cần xử lý `SQLException`, transaction rollback/commit không xác định và idempotency ở tầng nghiệp vụ.
+An **already borrowed** connection can still lose network connectivity mid-SQL or right at `commit()`. Keepalive on **idle** connections cannot prevent all such failures. The application needs to handle `SQLException`, indeterminate rollbacks/commits, and idempotency at the business layer.
 
-## 8. Keepalive không chữa được kết nối bị giữ quá lâu
+## 8. Keepalive Does Not Cure Connections Held Too Long
 
-Phân biệt hai trạng thái thường bị gọi nhầm là “idle”:
+Distinguish two states often mistakenly called “idle”:
 
-| Trạng thái | Ai đang sở hữu connection? | Keepalive của pool xử lý được? |
+| State | Who Owns the Connection? | Can Pool Keepalive Handle It? |
 | --- | --- | --- |
-| **Idle trong pool** | Không có request mượn | Có thể kiểm tra/giữ sống theo lịch của pool |
-| **Active nhưng không chạy SQL** | Request vẫn giữ handle, có thể đã mở transaction | Thông thường **không**; pool không chen thao tác vào connection đang mượn |
+| **Idle in pool** | No request borrowing it | Can be checked/kept alive on the pool's schedule |
+| **Active but not running SQL** | A request still holds the handle, possibly with an open transaction | Normally **no**; the pool does not inject operations into a borrowed connection |
 
-Ví dụ thiết kế sai:
+Flawed design example:
 
 ```java
 Connection c = dataSource.getConnection();
 c.setAutoCommit(false);
 
-// Chạy UPDATE...
-// Sau đó chờ HTTP 10 phút mà không commit/rollback/close.
-// Pool vẫn xem connection là ACTIVE, không phải idle.
+// Run UPDATE...
+// Then wait on HTTP for 10 minutes without commit/rollback/close.
+// The pool still views the connection as ACTIVE, not idle.
 ```
 
-Đây là một kết nối **đang được mượn và transaction có thể đang mở**, dù chương trình không thực thi SQL. DBMS có thể báo `idle in transaction`, giữ lock hoặc kích hoạt giới hạn timeout cho transaction nhàn rỗi. `idleTimeout` và keepalive của pool không giải quyết đúng vấn đề này.
+This is a **borrowed connection with a possibly open transaction**, even though the program is not executing SQL. The DBMS may report `idle in transaction`, hold locks, or trigger an idle-in-transaction timeout. Pool `idleTimeout` and keepalive do not solve this problem.
 
-Cách xử lý là giữ transaction ngắn, tách HTTP/email khỏi ranh giới transaction khi khả thi, đóng tài nguyên trong `finally` hoặc `try-with-resources`, và giám sát các transaction tồn tại lâu bất thường.
+The fix is keeping transactions short, moving HTTP/email outside transaction boundaries when feasible, closing resources in `finally` or `try-with-resources`, and monitoring unusually long-lived transactions.
 
-### Phát hiện connection leak
+### Detecting Connection Leaks
 
-Một số pool, trong đó có HikariCP, hỗ trợ cơ chế cảnh báo khi một connection **được mượn quá lâu** (ví dụ `leakDetectionThreshold`). Đây là **công cụ phát hiện**, không phải cam kết tự thu hồi một transaction đang xử lý hợp lệ.
+Some pools, including HikariCP, support warning when a connection is **borrowed too long** (e.g., `leakDetectionThreshold`). This is a **detection tool**, not a guarantee to automatically reclaim a validly processing transaction.
 
-Cần chọn ngưỡng lớn hơn phần lớn thời gian nghiệp vụ bình thường để hạn chế báo động giả. Khi thấy cảnh báo leak, kiểm tra stack trace thời điểm mượn, logic đóng `Connection` và các tình huống request bị treo; không mặc định tăng `maxLifetime` hoặc `idleTimeout` để che cảnh báo.
+Choose a threshold higher than most normal business operations to limit false positives. When a leak warning appears, inspect the borrow-time stack trace, `Connection` closing logic, and cases where requests hang; do not blindly increase `maxLifetime` or `idleTimeout` to silence warnings.
 
-## 9. Chọn số lượng kết nối trước khi tinh chỉnh thời gian
+## 9. Choose Connection Counts Before Tuning Timers
 
-Pool có thời gian sống hợp lý nhưng quá lớn vẫn có thể làm DBMS quá tải.
+A pool with reasonable lifetimes that is still too large can overload the DBMS.
 
-Giả sử một hệ thống chạy **6 instance**, mỗi instance cấu hình `maximumPoolSize=8`:
+Suppose a system runs **6 instances**, each configured with `maximumPoolSize=8`:
 
 ```text
-Tổng kết nối ứng dụng có thể chạm tới = 6 × 8 = 48.
+Total connections application can reach = 6 × 8 = 48.
 
-Chưa bao gồm:
-- phiên quản trị và migration;
-- background jobs hoặc service khác;
-- các pool dành cho DB replica;
-- kết nối do proxy/pooler và DBMS quản lý theo mô hình triển khai.
+Not yet including:
+- admin and migration sessions;
+- background jobs or other services;
+- pools for DB replicas;
+- connections managed by proxies/poolers and DBMS per deployment model.
 ```
 
-Không chọn `maximumPoolSize` dựa trên tổng số HTTP request đồng thời. Một request có thể không cần kết nối trong phần lớn thời gian, trong khi request chạy truy vấn lâu giữ một kết nối trong nhiều giây. Nên đo **số kết nối active thực sự, thời gian giữ kết nối, thời gian chờ mượn** và giới hạn năng lực DBMS.
+Do not choose `maximumPoolSize` based on total concurrent HTTP requests. One request may not need a connection for most of its lifetime, whereas a request running a slow query holds a connection for several seconds. Measure **actual active connections, connection hold time, borrow wait time**, and DBMS capacity limits.
 
-`minimumIdle` là lựa chọn giữa độ sẵn sàng và chi phí duy trì kết nối:
+`minimumIdle` is a trade-off between readiness and the cost of maintaining connections:
 
-- Mức quá thấp có thể làm phát sinh nhiều lượt tạo connection trong những đợt tải tăng đột ngột.
-- Mức quá cao trên nhiều instance sẽ giữ nhiều phiên nhàn rỗi, làm tăng chi phí DBMS và các lượt keepalive.
-- Với HikariCP, trong nhiều trường hợp có thể chọn pool cố định bằng cách không đặt `minimumIdle` khác `maximumPoolSize`, nhưng **không được coi một phương án là tối ưu cho mọi tải**.
+- Too low can trigger bursts of connection creation during sudden traffic spikes.
+- Too high across many instances keeps many idle sessions open, increasing DBMS overhead and keepalive traffic.
+- With HikariCP, in many cases a fixed-size pool can be chosen by not setting `minimumIdle` differently from `maximumPoolSize`, though **no single option should be treated as optimal for all workloads**.
 
-Khi đã có mức pool phù hợp, mới xét `idleTimeout` để thu hồi kết nối dư, `maxLifetime` để chủ động luân chuyển và `keepaliveTime` để duy trì những kết nối idle cần giữ.
+Once pool size is appropriate, consider `idleTimeout` to reclaim excess connections, `maxLifetime` to proactively rotate them, and `keepaliveTime` to maintain idle connections that must be kept.
 
-## 10. Giám sát để phân biệt thiếu kết nối và kết nối chết
+## 10. Monitoring to Distinguish Connection Shortage From Dead Connections
 
-Chỉ nhìn một lỗi `SQLException: connection is closed` không đủ để biết nên tăng lifetime, giảm keepalive hay mở rộng pool. Cần kết hợp dữ liệu ở nhiều tầng:
+Looking at a single `SQLException: connection is closed` error is insufficient to tell whether to increase lifetime, reduce keepalive, or expand the pool. Combine data across layers:
 
-| Chỉ số / tín hiệu | Câu hỏi nó trả lời | Hành động kiểm tra |
+| Metric / Signal | Question It Answers | Investigation Action |
 | --- | --- | --- |
-| **Active connections** | Có bao nhiêu kết nối đang được mượn? | Có request giữ lâu, transaction chưa đóng hay không? |
-| **Idle connections** | Bao nhiêu kết nối sẵn sàng trong pool? | Có quá nhiều phiên không cần thiết? |
-| **Pending threads / acquire wait** | Bao nhiêu request đang chờ `getConnection()`? | Pool có quá nhỏ hay SQL giữ connection quá lâu? |
-| **Connection acquisition timeout** | Người dùng không lấy được kết nối trong giới hạn? | Kiểm tra tải, kích thước pool, DBMS và leak |
-| **Connection creation / retirement** | Pool có đang tạo/đóng kết nối liên tục? | Lifetime/idle timeout có quá ngắn? |
-| **Validation failures** | Pool phát hiện kết nối đã chết khi idle hoặc checkout? | So với thời gian đóng phiên của DB/proxy |
-| **Keepalive checks** | Có nhiều lượt kiểm tra nhưng ít lỗi? | Đánh giá chi phí và sự cần thiết của nhịp keepalive |
-| **DBMS sessions / idle transactions** | DB đang chịu bao nhiêu phiên, có giao dịch treo? | Kiểm tra log SQL, lock và cách đóng Connection |
-| **Commit/network errors** | Lỗi xảy ra lúc nào trong transaction? | Phân biệt lỗi retryable với kết quả commit chưa rõ |
+| **Active connections** | How many connections are currently borrowed? | Are requests holding long, or are transactions unclosed? |
+| **Idle connections** | How many connections are ready in the pool? | Are too many unnecessary sessions kept? |
+| **Pending threads / acquire wait** | How many requests are waiting on `getConnection()`? | Is the pool too small or is SQL holding connections too long? |
+| **Connection acquisition timeout** | Are callers failing to get connections within deadline? | Check load, pool size, DBMS, and leaks |
+| **Connection creation / retirement** | Is the pool constantly creating/closing connections? | Are lifetime/idle timeouts too short? |
+| **Validation failures** | Is the pool finding dead connections while idle or on checkout? | Compare against DB/proxy session-close timeouts |
+| **Keepalive checks** | Are there many checks with few errors? | Assess overhead and necessity of the keepalive cadence |
+| **DBMS sessions / idle transactions** | How many sessions is the DB handling; are transactions hanging? | Check SQL logs, locks, and how Connections are closed |
+| **Commit/network errors** | When during the transaction did errors happen? | Distinguish retryable errors from indeterminate commit outcomes |
 
-Với HikariCP, các thống kê thường có thể tích hợp qua JMX hoặc hệ thống metrics. Cụ thể tên metric, cách bật và nhãn phụ thuộc phiên bản thư viện/framework; nên kiểm tra dashboard và log đang dùng thay vì sao chép cấu hình từ ví dụ khác.
+With HikariCP, statistics can typically be integrated via JMX or metrics systems. Exact metric names, how to enable them, and labels depend on library/framework version; inspect your active dashboards and logs rather than copying configs from unrelated examples.
 
-### Hai lỗi có triệu chứng giống nhau nhưng cách xử lý khác nhau
+### Two Failures With Similar Symptoms but Different Fixes
 
-**Trường hợp A: pool cạn kết nối.** Nhiều request chờ `getConnection()`; số active sát giới hạn, pending tăng. Nguyên nhân có thể là truy vấn chậm, lock contention, connection leak hoặc pool quá nhỏ. **Tăng `keepaliveTime` không sửa được vấn đề**, vì các kết nối đang ở trạng thái active.
+**Case A: pool exhaustion.** Many requests wait on `getConnection()`; active is near the limit, pending rises. Causes may be slow queries, lock contention, connection leaks, or an undersized pool. **Increasing `keepaliveTime` will not fix this**, because the connections are in the active state.
 
-**Trường hợp B: socket idle bị proxy đóng.** Số active thấp, nhưng request đầu tiên sau giai đoạn yên ắng gặp lỗi validation hoặc lỗi mạng. Cần kiểm tra timeout hạ tầng, validation và nhịp keepalive hoặc giảm vòng đời idle, **không mặc định tăng `maximumPoolSize`**.
+**Case B: idle sockets closed by proxy.** Active is low, yet the first request after a quiet period hits a validation error or network failure. Inspect infrastructure timeouts, validation, and keepalive cadence or shorten idle lifecycles—**do not blindly increase `maximumPoolSize`**.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Sai lầm | Hậu quả | Thay bằng |
+| Mistake | Consequence | Replace With |
 | --- | --- | --- |
-| `maxLifetime` dài hơn giới hạn tuổi phiên tuyệt đối của proxy | DB/proxy có thể đóng trước khi pool nghỉ hưu | Đặt lifetime ngắn hơn giới hạn đã xác minh, có khoảng dự phòng |
-| `idleTimeout` quá thấp trong hệ thống có tải tăng giảm nhanh | Đóng/tạo kết nối vật lý liên tục | Đo connection churn và chọn khoảng idle hợp lý |
-| `minimumIdle = maximumPoolSize` nhưng kỳ vọng pool tự thu nhỏ | Kết nối idle không giảm xuống dưới mức tối thiểu | Giảm minimumIdle khi thực sự cần elastic pool |
-| Keepalive quá dày trên hàng trăm kết nối | Tăng traffic và tải DBMS, có thể tạo nhịp đồng loạt | Dùng khi có idle cutoff thực tế; đo hiệu quả |
-| Keepalive dài hơn `maxLifetime` hoặc không phù hợp quy tắc thư viện | Không có ý nghĩa hoặc cấu hình bị điều chỉnh | Chọn thứ tự thời gian phù hợp, đọc log pool |
-| Đặt `maxLifetime` rất ngắn để “làm mới liên tục” | Tăng chi phí tạo connection và xác thực | Chỉ luân chuyển theo giới hạn hạ tầng/tải thực |
-| Dùng `connectionTimeout` như timeout câu SQL | Chẩn đoán sai lỗi chậm truy vấn | Dùng `setQueryTimeout` và theo dõi DBMS |
-| Không đóng `Connection` mượn | Pool cạn, request chờ hoặc timeout | `try-with-resources` và transaction scope rõ |
-| Nghĩ keepalive cứu transaction đang treo | Lock/transaction dài vẫn tồn tại | Giữ transaction ngắn, kiểm tra leak và timeout DBMS |
-| Đóng cả `HikariDataSource` trong từng request | Pool bị shutdown/tạo lại liên tục | Một pool theo lifecycle ứng dụng |
-| Chỉ kiểm thử khi có tải liên tục | Không phát hiện mất socket sau đêm nhàn rỗi | Thử sau khoảng không hoạt động dài hơn ngưỡng hạ tầng |
+| `maxLifetime` longer than proxy's absolute session age limit | DB/proxy can close connections before pool retires them | Set lifetime shorter than verified limit, with safety margin |
+| `idleTimeout` too low in bursty workloads | Continuously closing/recreating physical connections | Measure connection churn and pick a reasonable idle window |
+| `minimumIdle = maximumPoolSize` while expecting pool to shrink | Idle connections never drop below minimum | Lower minimumIdle when elastic pooling is actually needed |
+| Keepalive too frequent across hundreds of connections | Increases network traffic and DBMS load, potentially synchronized spikes | Use only when real idle cutoffs exist; measure effectiveness |
+| Keepalive longer than `maxLifetime` or violating library rules | Meaningless or config gets silently adjusted | Choose compatible time ordering, check pool startup logs |
+| Very short `maxLifetime` to “refresh constantly” | Raises connection creation and authentication overhead | Rotate only per real infrastructure/load bounds |
+| Using `connectionTimeout` as a SQL query timeout | Misdiagnoses slow query failures | Use `setQueryTimeout` and monitor DBMS |
+| Not closing borrowed `Connection` | Pool exhausts, requests wait or time out | `try-with-resources` and clear transaction scopes |
+| Expecting keepalive to rescue hanging transactions | Locks/long transactions persist | Keep transactions short, check leaks and DBMS timeouts |
+| Closing the whole `HikariDataSource` on every request | Pool constantly shuts down and recreates | One pool per application lifecycle |
+| Testing only under continuous load | Fails to catch socket drops after overnight idle | Test after idle periods longer than infrastructure cutoffs |
 
-## 12. Kiểm thử vòng đời và keepalive trên môi trường thực
+## 12. Testing Lifecycles and Keepalive in a Realistic Environment
 
-Môi trường test cần dùng **đúng driver JDBC, DBMS, pool và thành phần mạng** gần với production nhất. Các giá trị ở mục 6 chỉ có ý nghĩa khi kiểm chứng được bằng quan sát.
+The test environment must use **the exact JDBC driver, DBMS, pool, and network components** as close to production as possible. The values in section 6 are only meaningful when verified through observation.
 
-Một kế hoạch thử nghiệm hữu ích:
+A useful test plan:
 
-1. **Warm-up:** mượn rồi trả vài connection; xác nhận pool giữ tối đa số lượng đã cấu hình và `try-with-resources` trả handle về idle.
-2. **Mở rộng khi tải tăng:** chạy nhiều truy vấn đồng thời trong giới hạn an toàn; xác nhận số active, idle, pending và thời gian chờ mượn.
-3. **Thu nhỏ sau tải:** giảm tải, chờ quá `idleTimeout`; xem các kết nối idle **dư `minimumIdle`** có được nghỉ hưu không. Không đòi chính xác mili giây.
-4. **Luân chuyển theo tuổi:** quan sát kết nối vật lý được thay thế quanh ngưỡng `maxLifetime`; kiểm tra không cắt ngang transaction đang chạy và không tạo đỉnh connection churn.
-5. **Idle cutoff của hạ tầng:** để pool im lặng quá thời gian firewall/proxy có thể đóng; thử với và không có keepalive phù hợp để so sánh validation failure và request đầu tiên sau idle.
-6. **DBMS restart / proxy failover:** quan sát pool loại bỏ các connection hỏng, tạo kết nối mới và mức lỗi trả cho ứng dụng; không mong chờ pool che mọi lỗi.
-7. **Connection leak:** cố ý giữ một handle trong test với ngưỡng cảnh báo phù hợp; xác nhận có cảnh báo và sau khi đóng handle, pool phục hồi số idle.
-8. **Transaction treo:** mượn connection, bắt đầu transaction rồi ngừng thao tác; xác nhận pool không áp keepalive idle cho handle đang active và DBMS có cơ chế cảnh báo/timeout phù hợp.
-9. **Nhiều instance:** tính và đo tổng kết nối DBMS, không chỉ quan sát metric của một instance.
-10. **Commit đúng lúc lỗi mạng:** xác nhận chính sách ứng dụng biết trạng thái transaction có thể chưa rõ và không retry ghi dữ liệu một cách vô điều kiện.
+1. **Warm-up:** borrow and return a few connections; confirm the pool holds at most the configured max and `try-with-resources` returns handles to idle.
+2. **Scale-up under load:** run multiple concurrent queries within safe bounds; verify active, idle, pending, and borrow wait times.
+3. **Shrink after load:** reduce load, wait past `idleTimeout`; check whether idle connections **above `minimumIdle`** retire. Do not demand millisecond precision.
+4. **Age-based rotation:** observe physical connections being replaced around `maxLifetime`; verify active transactions are not severed mid-flight and no connection-churn spike occurs.
+5. **Infrastructure idle cutoff:** leave the pool quiet longer than firewall/proxy close thresholds; test with and without appropriate keepalive to compare validation failures and the first post-idle request.
+6. **DBMS restart / proxy failover:** observe the pool discarding broken connections, creating new ones, and error rates returned to the application; do not expect the pool to mask all errors.
+7. **Connection leak:** intentionally hold a handle in a test with an appropriate warning threshold; verify warnings appear and, after closing the handle, the pool restores idle counts.
+8. **Hung transaction:** borrow a connection, start a transaction, and stop operating; verify the pool does not run idle keepalive on an active handle and the DBMS has appropriate alerts/timeouts.
+9. **Multiple instances:** calculate and measure total DBMS connections, not just one instance's metrics.
+10. **Error right at commit:** verify application policy knows transaction status may be indeterminate and does not unconditionally retry data writes.
 
-### Bảng kịch bản kỳ vọng
+### Expected Outcomes Table
 
-| Thử nghiệm | Kết quả mong đợi | Nếu không đạt, kiểm tra gì? |
+| Test | Expected Result | If Failed, What to Check? |
 | --- | --- | --- |
-| Vừa trả handle bằng `close()` | Active giảm, idle tăng khi kết nối còn hợp lệ | Quên đóng `ResultSet`/`Statement`? Connection vẫn đang mượn? |
-| Nhàn rỗi lâu, số idle vượt `minimumIdle` | Pool có thể đóng phần dư theo lịch | `idleTimeout`, `minimumIdle`, lịch dọn idle |
-| Nhàn rỗi lâu, số idle ở `minimumIdle` | Có thể được giữ lại và kiểm tra keepalive | Nhịp keepalive, timeout mạng, log validation |
-| Đến `maxLifetime` khi connection active | Không bị pool cắt ngang ngay chỉ vì tuổi | Phân biệt reset do DBMS/proxy với nghỉ hưu bởi pool |
-| Tất cả connection đều được mượn | `getConnection()` chờ rồi timeout nếu không được cấp | Truy vấn chậm, lock, leak, kích thước pool |
-| DBMS đóng socket trong lúc request đang dùng | Có thể xuất hiện `SQLException` | Code JDBC phải xử lý lỗi/transaction, pool không bảo đảm cứu được |
+| Handle just returned via `close()` | Active decreases, idle increases when connection is valid | Forgot to close `ResultSet`/`Statement`? Connection still borrowed? |
+| Long idle, idle count exceeds `minimumIdle` | Pool can close excess on schedule | `idleTimeout`, `minimumIdle`, idle sweep schedule |
+| Long idle, idle count at `minimumIdle` | Can be retained and checked by keepalive | Keepalive cadence, network timeouts, validation logs |
+| Reached `maxLifetime` while connection active | Not cut off immediately by pool solely for age | Distinguish DBMS/proxy reset from pool retirement |
+| All connections are borrowed | `getConnection()` waits then times out if none granted | Slow queries, locks, leaks, pool size |
+| DBMS closes socket while request is using it | `SQLException` may occur | JDBC code must handle errors/transactions; pool cannot guarantee recovery |
 
-Không viết test dựa trên `Thread.sleep` rồi giả định chính xác thời điểm pool dọn kết nối. Sử dụng số liệu pool, đồng hồ có khoảng dung sai và log DBMS để xác nhận các trạng thái; các pool thường thực hiện công việc nền không đồng bộ.
+Do not write tests relying on `Thread.sleep` and assuming exact timestamps when the pool cleans up connections. Use pool metrics, clocks with tolerances, and DBMS logs to confirm states; pools typically run background tasks asynchronously.
 
-## 13. Khi nào không cần keepalive?
+## 13. When Is Keepalive Not Needed?
 
-Keepalive **không phải tính năng phải bật cho mọi pool**. Có những trường hợp giữ im lặng là lựa chọn hợp lý:
+Keepalive **is not a feature that must be turned on for every pool**. There are cases where staying quiet is a sensible choice:
 
-- Pool thường xuyên có tải, nên connection hiếm khi idle đủ lâu để gặp ngưỡng của firewall.
-- Pool được cấu hình thu nhỏ nhanh sau giờ cao điểm; việc đóng kết nối idle là mong muốn thay vì cố giữ mọi socket tồn tại.
-- DBMS/proxy không có giới hạn idle ngắn gây lỗi, và validation lúc mượn đã đáp ứng yêu cầu.
-- Giữ kết nối nhàn rỗi qua nhiều instance tốn nhiều phiên DBMS, trong khi tạo kết nối mới không gây độ trễ đáng kể.
+- The pool is consistently busy, so connections rarely sit idle long enough to hit firewall cutoffs.
+- The pool is configured to shrink quickly after peak hours; closing idle connections is desired rather than keeping every socket alive.
+- The DBMS/proxy has no short idle cutoff causing errors, and validation on borrow already meets requirements.
+- Keeping idle connections across many instances consumes many DBMS sessions, whereas creating new connections adds negligible latency.
 
-Nếu lỗi xảy ra chủ yếu **khi giữ một connection đang active quá lâu**, keepalive idle không giải quyết đúng nguyên nhân. Hãy điều tra transaction, timeout câu lệnh, mạng, số connection và logic release.
+If errors occur mainly **while holding an active connection too long**, idle keepalive does not fix the root cause. Investigate transactions, statement timeouts, networking, connection counts, and release logic.
 
-Quyết định nên dựa trên **lỗi đã quan sát được và số liệu giám sát**, không dựa vào quy tắc “keepalive càng thường xuyên thì càng an toàn”.
+Decisions should be based on **observed failures and monitoring data**, not on a rule of thumb that “more frequent keepalive is always safer.”
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-Trước khi đưa chính sách thời gian của connection pool vào vận hành:
+Before putting connection pool timing policies into production:
 
-1. **Xác định đơn vị và phạm vi:** thời gian trong thư viện pool tính bằng ms hay giây? `maxLifetime` tính từ tạo vật lý, `idleTimeout` tính khi idle, `keepaliveTime` là lịch kiểm tra.
-2. **Biết giới hạn hạ tầng:** DBMS, proxy, firewall, load balancer có idle cutoff hoặc tuổi phiên tuyệt đối không?
-3. **Đặt `maxLifetime` với khoảng dự phòng** so với giới hạn tuổi phiên đã xác minh; không dùng nó để cắt transaction chạy dài.
-4. **Đặt `minimumIdle`/`maximumPoolSize` theo tải thật**, tính tổng các instance và để chỗ cho thành phần khác.
-5. **Dùng `idleTimeout` khi muốn giảm kết nối dư**; không kỳ vọng pool thu nhỏ thấp hơn `minimumIdle`.
-6. **Chỉ dùng keepalive khi có lợi ích rõ ràng** và khoảng kiểm tra phù hợp với timeout idle; không nhầm với TCP keepalive.
-7. **Không nhầm `connectionTimeout` với `setQueryTimeout` hoặc timeout mạng**.
-8. **Đóng handle mượn đúng cách** bằng `try-with-resources`; giữ pool theo vòng đời ứng dụng, không tạo lại mỗi request.
-9. **Giám sát active/idle/pending, validation failure, churn, timeout và idle transaction** để phân biệt nguyên nhân.
-10. **Kiểm thử trên driver/DBMS/proxy thực tế**, nhất là giai đoạn sau idle dài, failover, tải cao và transaction đang hoạt động.
+1. **Verify units and scope:** does the pool library specify times in ms or seconds? `maxLifetime` counts from physical creation, `idleTimeout` counts while idle, `keepaliveTime` is a check schedule.
+2. **Know infrastructure limits:** do the DBMS, proxy, firewall, or load balancer enforce idle cutoffs or absolute session ages?
+3. **Set `maxLifetime` with safety margin** below verified session age limits; do not use it to cut off long-running transactions.
+4. **Set `minimumIdle`/`maximumPoolSize` per real load**, summing across instances and leaving room for other components.
+5. **Use `idleTimeout` when wanting to trim excess connections**; do not expect the pool to shrink below `minimumIdle`.
+6. **Use keepalive only when there is a clear benefit** and an interval compatible with idle timeouts; do not confuse with TCP keepalive.
+7. **Do not confuse `connectionTimeout` with `setQueryTimeout` or network timeouts**.
+8. **Close borrowed handles properly** via `try-with-resources`; scope pools to the application lifecycle, never recreate per request.
+9. **Monitor active/idle/pending, validation failures, churn, timeouts, and idle transactions** to distinguish root causes.
+10. **Test on real drivers/DBMS/proxies**, especially after prolonged idle periods, failover, high load, and active transactions.
 
-**Ghi nhớ:** Trong JDBC, `DataSource` có pooling giúp tái sử dụng kết nối vật lý, nhưng quản lý vòng đời kết nối là trách nhiệm của **pool và cấu hình hạ tầng**, không phải chỉ một lời gọi `getConnection()`. `maxLifetime` giới hạn tuổi kết nối, `idleTimeout` giảm kết nối nhàn rỗi dư và `keepaliveTime` kiểm tra những kết nối idle cần giữ. Hiểu đúng trạng thái active/idle, đóng handle kịp thời, chọn ngưỡng có căn cứ và kiểm chứng trên driver thật giúp pool bền vững mà không lãng phí tài nguyên cơ sở dữ liệu.
+**Key takeaway:** In JDBC, a pooled `DataSource` helps reuse physical connections, but managing connection lifecycles is the responsibility of **the pool and infrastructure configuration**, not just a `getConnection()` call. `maxLifetime` bounds connection age, `idleTimeout` trims excess idle connections, and `keepaliveTime` checks idle connections worth keeping. Understanding active/idle states, closing handles promptly, picking evidence-based thresholds, and testing against real drivers keep pools resilient without wasting database resources.

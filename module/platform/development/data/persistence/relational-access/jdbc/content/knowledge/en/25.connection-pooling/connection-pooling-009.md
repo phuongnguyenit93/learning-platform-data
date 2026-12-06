@@ -1,76 +1,76 @@
-# Phát hiện rò rỉ và kết nối bị giữ quá lâu trong JDBC connection pool
+# Detecting Leaks and Long-Held Connections in a JDBC Connection Pool
 
-Trong chương **Pool kết nối**, ứng dụng Java thường lấy `Connection` từ một `DataSource` có pool, thực hiện truy vấn thông qua `PreparedStatement`/`ResultSet` rồi gọi `close()`. Pool tái sử dụng kết nối vật lý để tránh chi phí liên tục mở kết nối mới tới cơ sở dữ liệu. Cơ chế này giúp tăng thông lượng, nhưng một kết nối **không được trả lại** hoặc **được giữ quá lâu** có thể khiến những request khác phải chờ, dù SQL của chúng hoàn toàn bình thường.
+In the **Connection Pooling** chapter, Java applications typically obtain a `Connection` from a pooled `DataSource`, run queries via `PreparedStatement`/`ResultSet`, and then call `close()`. The pool reuses physical connections to avoid repeatedly paying the cost of opening new connections to the database. This mechanism boosts throughput, yet a connection that **is not returned** or **is held too long** can force other requests to wait, even though their SQL is completely normal.
 
-Ví dụ, API tra cứu khách hàng mượn một connection, gọi `SELECT` và trả về kết quả. Nếu một nhánh xử lý lỗi quên đóng connection, số kết nối đang được mượn (*active/borrowed*) có thể tăng dần cho tới khi chạm giới hạn pool. Trường hợp khác, code **vẫn đóng** kết nối nhưng giữ nó trong lúc gọi HTTP API bên ngoài hoặc xuất báo cáo rất lâu: pool vẫn cạn vì mỗi request giữ tài nguyên quá lâu. Hai tình huống có triệu chứng gần giống nhau nhưng phải xử lý khác nhau.
+For example, a customer-lookup API borrows a connection, runs `SELECT`, and returns a result. If an error branch forgets to close the connection, the number of borrowed connections (*active/borrowed*) can climb steadily until hitting the pool limit. In another case, code **does close** the connection, but holds it during an external HTTP API call or a very slow report export: the pool still exhausts because each request occupies the resource for too long. The two situations share similar symptoms yet require different fixes.
 
-Bài này hướng dẫn nhận diện **connection leak** và **long-held connection**, đọc các chỉ số của pool, đo thời gian mượn/trả, dùng cảnh báo dò rò rỉ của nhà cung cấp khi có hỗ trợ, tìm nguyên nhân trong CRUD/transaction/batching và khắc phục bằng vòng đời JDBC đúng chuẩn. Các ví dụ chủ yếu dùng `DataSource`, `Connection` và `try-with-resources`; các đoạn dùng HikariCP được ghi rõ là **API của thư viện ngoài JDBC chuẩn**.
+This lesson explains how to identify **connection leaks** and **long-held connections**, read pool metrics, measure borrow/return times, use vendor leak-detection warnings when supported, find causes in CRUD/transactions/batching, and fix them with standard JDBC lifecycles. Examples primarily use `DataSource`, `Connection`, and `try-with-resources`; HikariCP snippets are explicitly noted as **library APIs outside standard JDBC**.
 
-## 1. Hiểu vòng đời kết nối khi có pool
+## 1. Understanding the Pooled Connection Lifecycle
 
-Luồng thông thường:
+Typical flow:
 
 ```text
 Request / Job
     |
     v
-DataSource.getConnection()  -----> Pool chọn kết nối còn dùng được
+DataSource.getConnection()  -----> Pool selects usable connection
     |                                     |
     v                                     v
-Connection được mượn                active tăng
+Connection borrowed                 active increases
     |
     +--> PreparedStatement.executeQuery/executeUpdate
     |          |
     |          +--> ResultSet / transaction / batch
     |
     v
-Connection.close()  -------------> Trả kết nối logic về pool
+Connection.close()  -------------> Returns logical connection to pool
                                          |
                                          v
-                                 active giảm; idle tăng
+                                 active decreases; idle increases
 ```
 
-Trong cấu hình pool thông dụng, `Connection` mà code nhận được là một **đại diện logic** (*proxy/wrapper*) của kết nối vật lý. Gọi `connection.close()` thường có nghĩa **trả quyền sử dụng về pool**, không nhất thiết đóng socket tới DB. Khi pool quyết định loại bỏ kết nối hỏng, hết tuổi thọ hoặc đang shutdown, nó mới có thể đóng kết nối vật lý. Hành vi cụ thể phụ thuộc triển khai pool.
+In common pool setups, the `Connection` received by code is a **logical representation** (*proxy/wrapper*) of a physical connection. Calling `connection.close()` usually means **returning usage rights to the pool**, not necessarily closing the DB socket. When the pool decides to discard a broken, expired, or shutting-down connection, it may then close the physical connection. Exact behavior depends on the pool implementation.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Leak thật:** ứng dụng mượn connection và không trả về trong các đường xử lý cần trả; ví dụ quên `close()` khi ném exception.
-- **Giữ quá lâu:** connection cuối cùng vẫn được trả, nhưng thời gian từ `getConnection()` thành công đến `close()` lớn bất thường, khiến các request khác phải chờ.
-- **Pool cạn kết nối:** trạng thái thiếu connection sẵn có; có thể do leak, truy vấn chậm, transaction/khóa DB, lưu lượng vượt công suất hoặc cấu hình pool. **Không thể kết luận leak chỉ từ lỗi timeout.**
-- **Kết nối vật lý lỗi:** DB đóng socket, mạng gián đoạn hoặc connection bị đánh dấu không dùng được. Đây không tự động là lỗi leak; pool phải kiểm tra và thay thế kết nối theo chính sách.
+- **True leak:** the application borrows a connection and fails to return it on paths where it should; e.g., forgetting `close()` when an exception is thrown.
+- **Long hold:** the connection is eventually returned, but the interval from successful `getConnection()` to `close()` is abnormally large, making other requests wait.
+- **Pool exhaustion:** a shortage of available connections; may stem from leaks, slow queries, transactions/DB locks, traffic exceeding capacity, or pool configuration. **You cannot conclude a leak solely from timeout errors.**
+- **Broken physical connection:** the DB closes the socket, the network drops, or the connection is marked unusable. This is not automatically a leak bug; the pool must validate and replace connections per policy.
 
-### Tại sao chỉ đóng `Statement`/`ResultSet` chưa đủ?
+### Why Closing `Statement`/`ResultSet` Alone Is Not Enough
 
-`ResultSet` gắn với `Statement`, còn statement thuộc `Connection`. Đóng các đối tượng con là cần thiết để giải phóng cursor và tài nguyên, nhưng **không thay thế việc trả `Connection` về pool**:
+`ResultSet` belongs to `Statement`, and statements belong to `Connection`. Closing child objects is necessary to free cursors and resources, but **does not replace returning `Connection` to the pool**:
 
 ```java
 Connection connection = dataSource.getConnection();
 PreparedStatement ps = connection.prepareStatement(
         "SELECT email FROM customer WHERE id = ?");
-// Nếu ở đây ném SQLException và không có finally/try-with-resources,
-// cả ps lẫn connection có thể không được đóng.
+// If SQLException is thrown here without finally/try-with-resources,
+// both ps and connection may remain unclosed.
 ```
 
-Thiết kế tốt nhất là mỗi nơi mượn kết nối cũng phải có quy tắc đóng rõ ràng, trừ khi kết nối được quản lý hoàn toàn bởi transaction manager ở tầng ngoài.
+The best design is for every place that borrows a connection to also have an explicit closing rule, unless the connection is managed entirely by an outer transaction manager.
 
-## 2. Triệu chứng và chỉ số cần theo dõi
+## 2. Symptoms and Metrics to Monitor
 
-Pool thường cung cấp một nhóm chỉ số tương đương nhau, dù tên metric khác theo thư viện và hệ thống quan sát:
+Pools generally expose an equivalent set of metrics, though metric names vary by library and observability system:
 
-| Chỉ số/tín hiệu | Ý nghĩa | Cách diễn giải thận trọng |
+| Metric/Signal | Meaning | Careful Interpretation |
 | --- | --- | --- |
-| **Active / in-use / borrowed** | Số connection đang được mượn | Luôn cao không tự chứng minh leak; có thể vì request dài hoặc nhu cầu lớn |
-| **Idle / available** | Số connection rảnh trong pool | Bằng 0 trong lúc tải tăng có thể bình thường nếu pool đang bận |
-| **Total / pool size** | Số connection pool đang quản lý | Thường gồm active và idle; có thể biến động theo chính sách tạo/loại |
-| **Pending / waiting threads** | Số yêu cầu đang chờ mượn kết nối | Kéo dài cùng active sát giới hạn là dấu hiệu nghẽn |
-| **Acquisition / borrow wait time** | Thời gian chờ `getConnection()` thành công | Tăng khi thiếu connection sẵn có hoặc khi pool gặp sự cố |
-| **Checkout / hold duration** | Thời gian giữa mượn và trả connection | Là tín hiệu trực tiếp để tìm connection bị giữ quá lâu |
-| **Acquisition timeout count** | Lượt chờ vượt giới hạn do pool cấu hình | Phải điều tra nguyên nhân thay vì chỉ tăng kích thước pool |
-| **DB sessions / long-running transactions** | Trạng thái phiên kết nối ở phía DB | Giúp phân biệt SQL chậm, đợi khóa và kết nối idle-in-transaction |
+| **Active / in-use / borrowed** | Connections currently borrowed | Constantly high does not automatically prove a leak; could be long requests or high demand |
+| **Idle / available** | Connections idle in the pool | Zero during load spikes can be normal if the pool is busy |
+| **Total / pool size** | Connections managed by the pool | Usually equals active plus idle; may fluctuate with creation/eviction policies |
+| **Pending / waiting threads** | Requests waiting to borrow a connection | Sustained waiting alongside active near max indicates contention |
+| **Acquisition / borrow wait time** | Wait time for `getConnection()` to succeed | Rises when available connections run low or the pool hits issues |
+| **Checkout / hold duration** | Time between borrowing and returning a connection | Direct signal for locating long-held connections |
+| **Acquisition timeout count** | Waits exceeding pool-configured limit | Must investigate root cause rather than just growing pool size |
+| **DB sessions / long-running transactions** | Connection session state on DB side | Helps distinguish slow SQL, lock waits, and idle-in-transaction connections |
 
-Không nên chỉ nhìn một ảnh chụp metric. Quan sát **xu hướng theo thời gian**, thời điểm lưu lượng tăng/giảm, phiên bản vừa deploy, số request đồng thời và các chỉ số DB tương ứng.
+Do not look at just a single metric snapshot. Watch **trends over time**, traffic rises/drops, recent deployments, concurrent request counts, and corresponding DB metrics.
 
-Một mô hình khả nghi:
+A suspicious pattern:
 
 ```text
 Active: 2 -> 4 -> 6 -> 8 -> 10 -> 10
@@ -78,43 +78,43 @@ Idle:   8 -> 6 -> 4 -> 2 ->  0 ->  0
 Waiters:0 -> 0 -> 0 -> 1 -> 5 -> 12
 ```
 
-Số liệu chỉ mang tính minh họa. **Giả thuyết** là pool đang không nhận đủ kết nối trả về; cần kiểm tra thời gian giữ và stack trace. Nếu active giảm về mức bình thường sau đợt xử lý dài, đó có thể là hiện tượng *long hold*, không phải leak tồn tại vĩnh viễn.
+Numbers are illustrative only. The **hypothesis** is that the pool is not getting enough connections returned; check hold times and stack traces. If active drops back to normal after a heavy processing burst, it may be a *long hold*, not a permanent leak.
 
-### Quan hệ giữa tải, thời gian giữ và số kết nối
+### Relationship Between Load, Hold Time, and Connection Count
 
-Với tải ổn định, nhu cầu connection đồng thời có xu hướng tăng khi **số công việc DB mỗi giây** hoặc **thời gian giữ một connection** tăng. Có thể dùng trực giác từ định luật Little:
+Under steady load, concurrent connection demand tends to grow when **DB work units per second** or **average hold time per connection** rises. You can use intuition from Little's Law:
 
 ```text
-Số connection trung bình đang bận
-    xấp xỉ
-Số công việc cần connection hoàn tất mỗi giây
-    nhân với
-Thời gian trung bình giữ connection (giây)
+Average busy connections
+    approximately
+DB work units completed per second
+    multiplied by
+Average connection hold time (seconds)
 ```
 
-Đây là cách lập luận định tính về công suất, không phải công thức đảm bảo đủ pool cho mọi tải. Khi có phân phối độ trễ dài, spike hoặc transaction chờ khóa, cần đo cả percentile cao và số yêu cầu chờ.
+This is qualitative reasoning about capacity, not a formula guaranteeing sufficient pool size for all loads. With long-tailed latency distributions, spikes, or lock-waiting transactions, measure high percentiles and waiting requests as well.
 
-## 3. Những nguyên nhân rò rỉ phổ biến trong code JDBC
+## 3. Common Leak Causes in JDBC Code
 
-### Không đóng trên mọi nhánh exception
+### Not Closing on All Exception Paths
 
 ```java
-// SAI: không có finally hoặc try-with-resources.
+// WRONG: no finally or try-with-resources.
 Connection connection = dataSource.getConnection();
 PreparedStatement ps = connection.prepareStatement(
         "UPDATE account SET status = ? WHERE id = ?");
 ps.setString(1, "ACTIVE");
 ps.setLong(2, accountId);
 ps.executeUpdate();
-connection.close(); // Bị bỏ qua nếu một bước phía trên ném lỗi.
+connection.close(); // Skipped if any step above throws an error.
 ```
 
-Ngược lại, dùng `try-with-resources` bảo đảm các tài nguyên khai báo sẽ được cố gắng đóng kể cả khi bind tham số hay thực thi SQL thất bại.
+Conversely, `try-with-resources` guarantees declared resources will be attempted to close even when parameter binding or SQL execution fails.
 
-### Trả `ResultSet`/`Stream` phụ thuộc vào connection ra khỏi phạm vi sở hữu
+### Returning a Connection-Dependent `ResultSet`/`Stream` Outside Ownership Scope
 
 ```java
-// THIẾT KẾ KHÔNG AN TOÀN: ai và khi nào đóng connection?
+// UNSAFE DESIGN: who closes the connection, and when?
 public ResultSet loadRows() throws SQLException {
     Connection c = dataSource.getConnection();
     PreparedStatement ps = c.prepareStatement("SELECT * FROM customer");
@@ -122,32 +122,32 @@ public ResultSet loadRows() throws SQLException {
 }
 ```
 
-Nếu bên gọi quên đóng toàn bộ chuỗi tài nguyên, connection sẽ bị giữ. Nếu repository đóng connection trước khi trả, `ResultSet` cũng không còn sử dụng an toàn. Hãy **đọc/ánh xạ kết quả bên trong phạm vi mở kết nối**, trả DTO hoặc tập dữ liệu ngoại tuyến phù hợp; với streaming, phải thiết kế API mà bên tiêu thụ quản lý vòng đời rõ ràng.
+If the caller forgets to close the entire resource chain, the connection stays held. If the repository closes the connection before returning, the `ResultSet` is no longer safely usable. Instead, **read/map results inside the open-connection scope**, returning DTOs or an appropriate disconnected dataset; for streaming, design an API where the consumer explicitly manages lifecycle.
 
-### Mượn connection trước khi làm việc không cần DB
+### Borrowing a Connection Before Non-DB Work
 
 ```java
-// SAI VỀ PHẠM VI GIỮ CONNECTION (dù có close cuối cùng).
+// WRONG HOLD SCOPE (even though close runs at the end).
 try (Connection connection = dataSource.getConnection()) {
-    callExternalPaymentApi();     // Có thể mất hàng giây hoặc timeout.
-    generateLargePdfDocument();   // Có thể tốn CPU/I/O.
-    persistPayment(connection);   // Chỉ bước này cần DB.
+    callExternalPaymentApi();     // May take seconds or time out.
+    generateLargePdfDocument();   // May consume heavy CPU/I/O.
+    persistPayment(connection);   // Only this step needs the DB.
 }
 ```
 
-Nếu các thao tác ngoài DB không cần cùng transaction, hãy làm trước/sau phạm vi mượn connection. Nếu nghiệp vụ phải phối hợp DB và hệ thống ngoài, cần thiết kế idempotency, outbox, saga hoặc quy trình nhất quán tương ứng; **không giải quyết bằng cách giữ connection qua một lời gọi mạng chậm**.
+If non-DB steps do not require the same transaction, execute them before/after the connection-borrow scope. If business logic must coordinate DB and external systems, design idempotency, outbox, saga, or appropriate consistency workflows; **never solve it by holding a connection across a slow network call**.
 
-### Transaction mở mà không kết thúc
+### Leaving a Transaction Open
 
-`setAutoCommit(false)` không tự `commit` hay `rollback`. Một transaction mở có thể giữ khóa, snapshot và connection; truy vấn tiếp theo có thể chờ khóa trong khi pool vẫn thấy connection đang được mượn. Ngay cả transaction chỉ đọc cũng có thể giữ tài nguyên DB nếu kéo dài.
+`setAutoCommit(false)` does not automatically `commit` or `rollback`. An open transaction can hold locks, snapshots, and the connection; subsequent queries may wait on locks while the pool still sees the connection as borrowed. Even read-only transactions can hold DB resources if prolonged.
 
-### Xử lý bất đồng bộ sai quyền sở hữu
+### Async Handling With Wrong Ownership
 
-Truyền một `Connection` cho task bất đồng bộ rồi đóng ở request gốc, hoặc ngược lại để callback giữ connection không thời hạn, đều dễ gây lỗi. Đa số ứng dụng JDBC nên **mượn và trả connection trong cùng đơn vị công việc đồng bộ**; chỉ truyền connection giữa các luồng nếu contract của provider và cơ chế quản lý transaction cho phép và đã kiểm chứng.
+Passing a `Connection` to an async task and closing it in the original request, or conversely letting a callback hold the connection indefinitely, easily causes bugs. Most JDBC applications should **borrow and return connections within the same synchronous unit of work**; only pass connections across threads if the provider's contract and transaction manager allow and verify it.
 
-## 4. Viết repository tự trả kết nối về pool
+## 4. Writing a Repository That Returns Connections to the Pool
 
-Ví dụ thao tác đọc một khách hàng qua `DataSource`:
+Example reading one customer via `DataSource`:
 
 ```java
 import java.sql.Connection;
@@ -182,20 +182,20 @@ public final class CustomerRepository {
 }
 ```
 
-Đường đi thành công, không tìm thấy hàng và ngoại lệ đều đi qua cơ chế đóng tài nguyên. `ResultSet` đóng trước `PreparedStatement`, sau cùng mới đến `Connection`. Với `DataSource` backed by pool, `close()` của connection logic trả kết nối cho pool khi trạng thái hợp lệ.
+Success paths, missing-row paths, and exception paths all pass through resource closing. `ResultSet` closes before `PreparedStatement`, and `Connection` closes last. With a pooled `DataSource`, logical connection `close()` returns the connection to the pool when state is valid.
 
-**Đừng coi `Connection.close()` là tùy chọn** chỉ vì đang dùng pool. Đó chính là tín hiệu để pool lấy lại kết nối.
+**Do not treat `Connection.close()` as optional** merely because a pool is used. That is the exact signal for the pool to reclaim the connection.
 
-Nếu repository nhận `Connection` từ caller (chẳng hạn trong một transaction nhiều bước), repository **không nên tự đóng connection của caller**. Khi đó tầng đã mượn/được giao quyền sở hữu connection phải đảm bảo một nơi kết thúc transaction và trả connection; trách nhiệm này cần thể hiện trong API và quy tắc code review.
+If a repository receives a `Connection` from a caller (such as in a multi-step transaction), the repository **should not close the caller's connection itself**. In that case, the layer that borrowed/owns the connection must guarantee one place ends the transaction and returns the connection; this responsibility should be reflected in APIs and code review rules.
 
-## 5. Đo thời gian chờ mượn và giữ kết nối
+## 5. Measuring Borrow Wait Time and Connection Hold Time
 
-Một kỹ thuật đơn giản là đo hai khoảng thời gian khác nhau:
+A simple technique is measuring two distinct intervals:
 
-1. **Acquisition time:** từ trước `dataSource.getConnection()` tới lúc nhận connection.
-2. **Hold time:** từ lúc nhận connection đến sau khi khối `try-with-resources` đã đóng/trả nó.
+1. **Acquisition time:** from before `dataSource.getConnection()` until receiving the connection.
+2. **Hold time:** from receiving the connection until after the `try-with-resources` block has closed/returned it.
 
-Dùng `System.nanoTime()` để đo **khoảng thời gian** thay vì lấy hiệu từ đồng hồ hệ thống `currentTimeMillis()`, vì đồng hồ lịch có thể bị chỉnh.
+Use `System.nanoTime()` to measure **elapsed time** instead of taking differences from system clock `currentTimeMillis()`, since wall clocks can jump.
 
 ```java
 import java.sql.Connection;
@@ -210,17 +210,17 @@ public static long countCustomers(DataSource dataSource) throws SQLException {
     Connection connection = dataSource.getConnection();
     long borrowedAt = System.nanoTime();
 
-    try (connection) { // Java 9+: connection là biến effectively final.
+    try (connection) { // Java 9+: connection is effectively final.
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT COUNT(*) FROM customer");
              ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("COUNT(*) không trả hàng nào");
+                throw new SQLException("COUNT(*) returned no rows");
             }
             return rs.getLong(1);
         }
     } finally {
-        long releasedAt = System.nanoTime(); // Đã chạy connection.close().
+        long releasedAt = System.nanoTime(); // connection.close() has run.
         long acquireMs = TimeUnit.NANOSECONDS.toMillis(
                 borrowedAt - acquisitionStarted);
         long holdMs = TimeUnit.NANOSECONDS.toMillis(
@@ -233,17 +233,17 @@ public static long countCustomers(DataSource dataSource) throws SQLException {
 }
 ```
 
-Đây là ví dụ đo cho **lời gọi `getConnection()` thành công**. Nếu `getConnection()` ném `SQLException` vì timeout, cần ghi nhận thời gian chờ ở một khối bắt lỗi quanh bước acquisition riêng. Trong production nên dùng metrics/logging có nhãn như `operation=customer-count`, thay vì dùng `System.out`.
+This example measures **successful `getConnection()` calls**. If `getConnection()` throws `SQLException` due to timeout, record wait time in a separate catch block around acquisition. In production, use labeled metrics/logging such as `operation=customer-count` rather than `System.out`.
 
-**Lưu ý độ chính xác:** thời gian `holdMs` bao gồm cả thời gian đóng/trả connection, còn `acquireMs` có thể gồm kiểm tra/tạo kết nối vật lý nếu pool cần bổ sung tài nguyên. Một khoảng hold dài không chứng minh SQL là nguyên nhân; hãy đo riêng **thời gian thực thi câu SQL**, thời gian chờ khóa và thời gian xử lý dữ liệu trong cùng scope.
+**Accuracy note:** `holdMs` includes closing/returning the connection, while `acquireMs` can include validating/creating a physical connection if the pool needed to replenish resources. A long hold duration does not prove SQL is the culprit; separately measure **SQL execution time**, lock wait time, and data processing time within the same scope.
 
-Đừng log nguyên câu SQL có giá trị người dùng hoặc thông tin định danh kết nối chứa credential. Chỉ log tên thao tác an toàn, thời gian, trạng thái thành công/thất bại, mã SQLState nếu có và correlation ID không nhạy cảm.
+Do not log raw SQL containing user values or connection identifiers containing credentials. Only log safe operation names, durations, success/failure states, SQLState codes if present, and non-sensitive correlation IDs.
 
-## 6. Dò rò rỉ bằng tính năng của pool: ví dụ HikariCP
+## 6. Detecting Leaks With Pool Features: HikariCP Example
 
-`DataSource` là API chuẩn JDBC, nhưng các khả năng theo dõi pool **không được chuẩn hóa trong `javax.sql.DataSource`**. HikariCP là một thư viện pool phổ biến, có cấu hình `leakDetectionThreshold`: nếu một connection được mượn lâu hơn ngưỡng, pool có thể ghi cảnh báo và stack trace của vị trí mượn.
+`DataSource` is the standard JDBC API, whereas pool monitoring capabilities **are not standardized in `javax.sql.DataSource`**. HikariCP is a popular pool library featuring `leakDetectionThreshold`: if a connection stays borrowed longer than the threshold, the pool can log a warning and the stack trace of the borrow site.
 
-Ví dụ cấu hình minh họa (phụ thuộc `com.zaxxer:HikariCP`):
+Illustrative configuration example (requires `com.zaxxer:HikariCP` dependency):
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -255,8 +255,8 @@ config.setUsername(System.getenv("DB_USER"));
 config.setPassword(System.getenv("DB_PASSWORD"));
 
 config.setMaximumPoolSize(10);
-config.setConnectionTimeout(3_000);       // mili giây, ví dụ.
-config.setLeakDetectionThreshold(10_000); // mili giây, ví dụ.
+config.setConnectionTimeout(3_000);       // milliseconds, example.
+config.setLeakDetectionThreshold(10_000); // milliseconds, example.
 
 try (HikariDataSource pool = new HikariDataSource(config)) {
     CustomerRepository repository = new CustomerRepository(pool);
@@ -264,16 +264,16 @@ try (HikariDataSource pool = new HikariDataSource(config)) {
 }
 ```
 
-**Giá trị cấu hình chỉ phục vụ minh họa**, không phải đề xuất cố định cho mọi hệ thống. Ngưỡng dò leak phải dài hơn thời gian giữ connection hợp lệ trong tải bình thường, và giới hạn pool phải được chọn từ đo đạc thực tế cùng công suất DB. Biến môi trường cũng cần được xác nhận tồn tại; hệ thống production nên dùng cơ chế quản lý bí mật phù hợp, không đưa mật khẩu ra log.
+**Configuration values are illustrative only**, not fixed recommendations for every system. The leak detection threshold must exceed legitimate connection hold times under normal load, and pool limits must be chosen from real measurements alongside DB capacity. Environment variables must also be checked for presence; production systems should use proper secret management and never print passwords to logs.
 
-### Cảnh báo “possible connection leak” không phải kết luận cuối
+### A “Possible Connection Leak” Warning Is Not a Final Verdict
 
-- Stack trace trong cảnh báo thường cho biết **nơi mượn connection**, không tự chỉ ra statement nào chậm hay nơi quên đóng.
-- Một báo cáo dài nhưng sau đó gọi `close()` có thể bị cảnh báo là *suspected leak*, dù thực tế không rò rỉ vĩnh viễn. Một số phiên bản pool có thể ghi thêm sự kiện connection được trả sau cảnh báo.
-- Khi không thấy cảnh báo, **không thể chứng minh hệ thống không có leak**. Cần xem ngưỡng, mức log, việc bật tính năng, đường chạy code và metrics.
-- Bật cảnh báo cho nhiều pool và nhiều instance có thể tạo log lớn; chỉ bật hoặc điều chỉnh ngưỡng theo kế hoạch chẩn đoán, không coi nó là cách sửa leak.
+- The stack trace in the warning usually points to **where the connection was borrowed**, without pinpointing which statement was slow or where `close()` was omitted.
+- A slow report that later calls `close()` may still trigger a *suspected leak* warning, even though it is not a permanent leak. Some pool versions also log an event when the connection is eventually returned after the warning.
+- Absence of warnings **does not prove the system has no leaks**. Check threshold values, log levels, whether the feature is enabled, code paths, and metrics.
+- Enabling warnings across many pools and instances can produce large log volume; enable or tune thresholds according to a diagnostic plan rather than treating it as a leak fix.
 
-HikariCP còn có `HikariPoolMXBean`, cung cấp các phép đo tại thời điểm đọc:
+HikariCP also provides `HikariPoolMXBean`, exposing point-in-time measurements:
 
 ```java
 import com.zaxxer.hikari.HikariPoolMXBean;
@@ -282,7 +282,7 @@ import com.zaxxer.hikari.HikariDataSource;
 public static void printPoolState(HikariDataSource pool) {
     HikariPoolMXBean state = pool.getHikariPoolMXBean();
     if (state == null) {
-        return; // Chưa có pool hoạt động hoặc chưa lấy được MXBean.
+        return; // Pool not active yet or MXBean unavailable.
     }
 
     System.out.printf(
@@ -294,35 +294,35 @@ public static void printPoolState(HikariDataSource pool) {
 }
 ```
 
-Những chỉ số tức thời có thể thay đổi ngay sau lời gọi getter; không nên dùng chúng để suy ra một snapshot nguyên tử tuyệt đối. Để quan sát dài hạn, tích hợp JMX/metrics (ví dụ bộ quan sát của ứng dụng) và lưu chuỗi thời gian.
+Instantaneous gauges can change right after getter calls; do not treat them as an absolutely atomic snapshot. For long-term observation, integrate JMX/metrics (such as the application's observability stack) and store time series.
 
-**Tính khả chuyển:** tên cấu hình, định nghĩa cảnh báo, phương thức MXBean và hỗ trợ metrics thuộc **HikariCP**, không áp dụng nguyên xi cho Apache Commons DBCP, c3p0 hay pool của application server. Với pool khác, đọc tài liệu tương ứng. Đừng ép kiểu một `DataSource` bất kỳ sang `HikariDataSource`.
+**Portability:** configuration names, warning definitions, MXBean methods, and metrics support belong to **HikariCP**, and do not apply verbatim to Apache Commons DBCP, c3p0, or application-server pools. For other pools, read their respective documentation. Do not cast an arbitrary `DataSource` to `HikariDataSource`.
 
-## 7. Rò rỉ và truy vấn chậm: phân biệt bằng bằng chứng
+## 7. Distinguishing Leaks From Slow Queries Using Evidence
 
-Khi active cao và waiter tăng, hãy hỏi:
+When active is high and waiters are rising, ask:
 
-| Tình huống | Quan sát bổ sung | Giả thuyết phù hợp |
+| Situation | Additional Observation | Appropriate Hypothesis |
 | --- | --- | --- |
-| Active tăng dần, không trở về mức thấp sau khi hết tải | Checkout stack lặp lại, request đã hoàn tất nhưng connection không trả | Có đường code quên `close()` |
-| Active cao trong thời gian tạo báo cáo, sau đó giảm | Hold time dài ở một số thao tác; không còn dư kết nối sau khi job xong | Giữ quá lâu nhưng không nhất thiết leak |
-| SQL time rất cao, DB có nhiều session chờ khóa | Stack thread chờ trong `executeQuery/executeUpdate` | Query/khóa DB khiến connection bận |
-| Nhiều thread chờ `getConnection()`, DB ít hoạt động | Pool không còn connection cấp mới; các connection đang được mượn ở đâu? | Leak, long hold hoặc pool giới hạn quá thấp |
-| Acquisition time cao nhưng active không sát giới hạn lâu dài | Pool/DB có thể đang tạo/kiểm tra connection chậm hoặc mạng lỗi | Không kết luận leak |
-| Log “connection leak detected” rồi có thông báo connection trả lại | Hold time vượt ngưỡng nhưng connection được trả | Cảnh báo chậm trả, không đủ kết luận leak thật |
+| Active rises steadily, never drops back after load ends | Repeated checkout stack, requests finished yet connections not returned | A code path forgot `close()` |
+| Active is high during report generation, then drops | Long hold times on some operations; no leftover connections after job ends | Long-held, not necessarily a leak |
+| SQL time is very high, DB has many sessions waiting on locks | Thread stacks waiting inside `executeQuery/executeUpdate` | Queries/DB locks keeping connections busy |
+| Many threads wait on `getConnection()`, DB activity is low | Pool has no more connections to issue; where are borrowed connections? | Leak, long hold, or overly low pool limit |
+| High acquisition time yet active is not near limit for long | Pool/DB may be creating/validating connections slowly or network failing | Do not conclude a leak |
+| Log “connection leak detected” followed by connection-returned notice | Hold time exceeded threshold, yet connection was returned | Slow-return warning, insufficient to prove a true leak |
 
-Ngoài metric pool, có thể sử dụng:
+Besides pool metrics, you can use:
 
-- **Thread dump / stack trace** để xem luồng đang chờ mượn connection, thực thi SQL, đợi khóa hay xử lý HTTP khi giữ connection.
-- **DB monitoring** để xem câu SQL đang chạy, khóa và phiên ở trạng thái idle-in-transaction (nếu DB cung cấp).
-- **Trace theo request** để đối chiếu thời điểm mượn/trả với HTTP endpoint, job, thời gian SQL và call ngoài DB.
-- **Log SQLState/vendor code** khi lỗi timeout/connection/transaction phát sinh, nhưng không cho rằng tất cả driver báo cùng mã.
+- **Thread dumps / stack traces** to see threads waiting on connection borrow, executing SQL, waiting on locks, or handling HTTP while holding a connection.
+- **DB monitoring** to inspect running SQL, locks, and sessions in idle-in-transaction state (if provided by the DB).
+- **Per-request tracing** to correlate borrow/return timestamps with HTTP endpoints, jobs, SQL durations, and non-DB calls.
+- **SQLState/vendor code logs** when timeout/connection/transaction errors occur, without assuming all drivers report identical codes.
 
-Nếu code có transaction kéo dài, hãy điều tra **ranh giới giao dịch trước** khi tăng số kết nối pool. Tăng pool size có thể chỉ che tạm thời leak và đẩy thêm áp lực lên giới hạn session của DB.
+If code has long-running transactions, investigate **transaction boundaries first** before increasing pool connection counts. Increasing pool size can temporarily mask leaks while putting extra pressure on DB session limits.
 
-## 8. Transaction: tránh connection ở trạng thái không rõ ràng
+## 8. Transactions: Avoiding Connections in Indeterminate State
 
-Một transaction CRUD gồm nhiều thao tác phải dùng **cùng một `Connection`** và kết thúc rõ ràng. Ví dụ chuyển tiền chỉ minh họa ranh giới connection:
+A CRUD transaction comprising multiple operations must use **the same `Connection`** and end explicitly. A money-transfer example solely illustrating connection boundaries:
 
 ```java
 import java.math.BigDecimal;
@@ -341,15 +341,15 @@ public final class TransferRepository {
     public void transfer(long from, long to, BigDecimal amount)
             throws SQLException {
         if (from == to || amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Thông tin chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer details");
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Mẫu tự sở hữu transaction này yêu cầu kết nối vừa lấy
-            // chưa tham gia transaction ngoài.
+            // This self-owned transaction pattern requires the borrowed
+            // connection not already be inside an outer transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu autoCommit=true khi bắt đầu");
+                        "Example requires autoCommit=true on entry");
             }
 
             connection.setAutoCommit(false);
@@ -367,7 +367,7 @@ public final class TransferRepository {
                     ps.setBigDecimal(3, amount);
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Nguồn không tồn tại hoặc số dư không đủ");
+                                "Source not found or insufficient balance");
                     }
                 }
 
@@ -378,7 +378,7 @@ public final class TransferRepository {
                     ps.setBigDecimal(1, amount);
                     ps.setLong(2, to);
                     if (ps.executeUpdate() != 1) {
-                        throw new SQLException("Đích không tồn tại");
+                        throw new SQLException("Destination not found");
                     }
                 }
 
@@ -398,97 +398,97 @@ public final class TransferRepository {
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                 }
-                // Không setAutoCommit(true) khi rollback thất bại:
-                // có thể gây commit ngoài ý muốn.
+                // Do not setAutoCommit(true) when rollback failed:
+                // it could cause an unintended commit.
             }
         }
     }
 }
 ```
 
-Ví dụ giả định có bảng `account(id, balance)` với số dư có kiểu SQL chính xác (`DECIMAL`), `amount` đã được chuẩn hóa theo số chữ số thập phân của nghiệp vụ và DB hỗ trợ transaction trên bảng đó. `PreparedStatement` của từng bước được đóng ngay, transaction được kết thúc trước khi trả connection.
+The example assumes an `account(id, balance)` table with an exact SQL numeric type (`DECIMAL`), `amount` normalized to business decimal precision, and a DB supporting transactions on that table. Each step's `PreparedStatement` is closed immediately, and the transaction ends before returning the connection.
 
-Ngay cả ở nhánh lỗi, `try-with-resources` sẽ cố đóng `Connection`. Nếu `rollback()` thất bại, connection có thể ở trạng thái không đáng tin cậy; **ứng dụng không được giả định pool đã reset an toàn mọi thuộc tính**. Tùy pool/driver, cần đánh dấu hoặc loại bỏ kết nối hỏng theo cơ chế nhà cung cấp và giám sát lỗi cleanup. Nếu `commit()` lỗi do mất kết nối, kết quả giao dịch cũng có thể không xác định; không tự retry một lệnh chuyển tiền khi thiếu idempotency.
+Even on error paths, `try-with-resources` attempts to close `Connection`. If `rollback()` fails, the connection may be in an untrustworthy state; **the application must not assume the pool safely reset all properties**. Depending on the pool/driver, mark or evict the broken connection using vendor mechanisms and monitor cleanup errors. If `commit()` fails due to connection loss, the transaction outcome may also be indeterminate; do not automatically retry a transfer command without idempotency.
 
-**Tách quyền sở hữu:** Khi dùng Spring/JTA hoặc transaction manager khác, repository không tự bật/tắt `autoCommit` và không tự `close()` connection đang do transaction manager quản lý. Hãy để tầng sở hữu transaction quyết định commit/rollback và trả về pool.
+**Separating ownership:** When using Spring/JTA or another transaction manager, repositories do not toggle `autoCommit` themselves or manually `close()` connections managed by the transaction manager. Let the transaction-owning layer decide commit/rollback and return to the pool.
 
-## 9. Các tác vụ thường khiến connection bị giữ lâu
+## 9. Workloads That Commonly Cause Long-Held Connections
 
-### Truy vấn đọc rất nhiều hàng hoặc BLOB/CLOB
+### Queries Reading Many Rows or BLOBs/CLOBs
 
-`ResultSet` dạng streaming có thể giảm mức nhớ Java nhưng giữ connection trong suốt quá trình đọc. Nếu kết quả được xử lý chậm, pool thấy connection active lâu. `ResultSet.getBinaryStream()` hoặc `getCharacterStream()` thường yêu cầu giữ tài nguyên JDBC còn mở cho đến khi đọc hết luồng. **Không trả một stream gắn với ResultSet ra ngoài mà không có hợp đồng đóng rõ ràng.**
+Streaming `ResultSet`s can reduce Java memory consumption while holding the connection throughout reading. If results are processed slowly, the pool sees the connection active for a long time. `ResultSet.getBinaryStream()` or `getCharacterStream()` usually requires keeping JDBC resources open until the stream is fully consumed. **Never return a stream bound to a ResultSet without an explicit closing contract.**
 
-Giải pháp tùy bài toán:
+Solutions depend on the problem:
 
-- Phân trang hoặc chia thành các đợt đọc nhỏ bằng SQL tham số hóa, mỗi đợt trả connection sớm.
-- Xử lý và ghi ra đích trong một phạm vi có timeout/giám sát phù hợp, nếu bắt buộc cần streaming trực tiếp.
-- Khi cần xử lý ngoại tuyến, ánh xạ ra DTO hoặc `CachedRowSet` cho tập dữ liệu **vừa phải** rồi đóng connection; lưu ý bản sao ngoại tuyến tốn heap.
-- Không tăng `fetchSize` hay thay chế độ cursor mù quáng: cách driver triển khai streaming, transaction và fetch size khác nhau.
+- Paginate or split into small read batches using parameterized SQL, returning the connection early after each batch.
+- Process and write to a destination within a scope having appropriate timeouts/monitoring, if direct streaming is mandatory.
+- When offline processing is needed, map to DTOs or `CachedRowSet` for **moderate** datasets and close the connection; note that offline copies consume heap.
+- Do not blindly increase `fetchSize` or toggle cursor modes: how drivers implement streaming, transactions, and fetch size varies.
 
-### Batch lớn, cập nhật nhiều bảng
+### Large Batches, Multi-Table Updates
 
-Một `executeBatch()` kéo dài có thể giữ connection và transaction lâu vì số lệnh, khóa, log DB hoặc network. Chia batch thành chunk có thể giảm thời gian giữ connection mỗi lượt, nhưng nếu mỗi chunk commit riêng thì nghiệp vụ **cho phép hoàn thành một phần**; cần thiết kế retry và idempotency phù hợp.
+A lengthy `executeBatch()` can hold a connection and transaction long due to statement count, locks, DB logging, or networking. Splitting batches into chunks can reduce per-turn connection hold time, though if each chunk commits separately the business logic must **tolerate partial completion**; design retries and idempotency accordingly.
 
-### Gọi mạng, sleep, xử lý CPU trong transaction
+### Network Calls, Sleeps, CPU Processing Inside Transactions
 
-Không làm việc không liên quan DB trong phạm vi transaction trừ khi thiết kế nhất quán đòi hỏi và đã xem xét timeout. Tránh giữ connection trong lúc chờ người dùng xác nhận, gọi API thanh toán hoặc đợi tác vụ nền. Khi cần phối hợp nhiều hệ thống, cân nhắc outbox hoặc một quy trình ứng dụng có trạng thái.
+Do not perform non-DB work inside a transaction scope unless consistency design requires it and timeouts have been evaluated. Avoid holding connections while waiting for user confirmation, calling payment APIs, or awaiting background tasks. When coordinating multiple systems, consider outbox or a stateful application workflow.
 
-### Vòng lặp truy vấn kiểu N+1
+### N+1 Query Loops
 
-Hàng loạt câu `SELECT` tuần tự trong cùng connection có thể khiến checkout kéo dài dù từng SQL nhanh. Điều tra số query mỗi request, cân nhắc `JOIN`, truy vấn theo tập ID hoặc batching phù hợp; bảo đảm kết quả đúng trước khi tối ưu.
+Dozens of sequential `SELECT` statements on the same connection can prolong checkout even when each SQL query is fast. Investigate query counts per request, consider `JOIN`s, ID-set queries, or suitable batching; ensure correctness before optimizing.
 
-## 10. Quy trình chẩn đoán có hệ thống
+## 10. Systematic Diagnostic Procedure
 
-Khi ứng dụng xuất hiện timeout lúc mượn connection, một trình tự hữu ích là:
+When timeouts appear while borrowing connections, a helpful sequence is:
 
-1. **Ghi nhận hiện tượng:** thời gian, endpoint/job, phiên bản deploy, số lượng request đang chạy, acquisition timeout và giới hạn pool.
-2. **Đọc chuỗi metric:** active, idle, total, waiting, acquisition duration và hold duration. So với đường cơ sở khi không có sự cố.
-3. **Phân nhóm truy vấn:** thao tác nào có hold time dài? SQL của chúng có chậm không? Có gọi mạng hay xử lý tệp bên trong phạm vi connection không?
-4. **Bật chẩn đoán đúng mức:** dùng cơ chế leak-detection của pool nếu có, lấy stack tại nơi mượn kết nối, tránh ngưỡng quá thấp gây nhiễu.
-5. **Đối chiếu DB:** xem session đang chạy SQL, đang chờ khóa, idle-in-transaction hay không; kiểm tra các transaction kéo dài.
-6. **Đọc code theo nhánh exception:** tất cả đường đi `return`, `throw`, cancellation, timeout và callback có trả connection không? Ai sở hữu connection khi repository được gọi từ transaction manager?
-7. **Tái hiện trong môi trường thử nghiệm:** tạo tải lặp lại có kiểm soát, ghi nhận active/waiters và xác nhận active giảm sau khi hết tải.
-8. **Sửa nguyên nhân:** thêm `try-with-resources`, thu hẹp thời gian giữ, kết thúc transaction, sửa SQL/khóa hoặc cấu hình công suất theo kết quả đo.
-9. **Kiểm tra hồi quy:** thử cả nhánh thành công, ngoại lệ, timeout, hủy tác vụ, rollback thất bại và tình huống DB tạm mất kết nối.
+1. **Record the symptoms:** timestamp, endpoint/job, deployed version, running request count, acquisition timeout, and pool limit.
+2. **Read metric series:** active, idle, total, waiting, acquisition duration, and hold duration. Compare against healthy baselines.
+3. **Group operations:** which operations have long hold times? Is their SQL slow? Are there network calls or file processing inside connection scope?
+4. **Enable diagnostics carefully:** use the pool's leak-detection mechanism if available, capture borrow-site stacks, avoid overly low noisy thresholds.
+5. **Cross-check the DB:** inspect sessions running SQL, waiting on locks, or idle-in-transaction; check long-running transactions.
+6. **Inspect code along exception paths:** do all `return`, `throw`, cancellation, timeout, and callback paths return the connection? Who owns the connection when repositories are called from a transaction manager?
+7. **Reproduce in test environment:** generate controlled repeated load, record active/waiters, and verify active drops after load stops.
+8. **Fix root cause:** add `try-with-resources`, narrow hold duration, finish transactions, fix SQL/locks, or size capacity per measured data.
+9. **Regression test:** test success paths, exceptions, timeouts, task cancellations, failed rollbacks, and temporary DB disconnect scenarios.
 
-Không chỉ tăng `maximumPoolSize` rồi coi sự cố đã hết. Nếu mỗi request không trả connection, pool lớn hơn chỉ kéo dài thời gian đến lúc cạn. Nếu nguyên nhân là DB không xử lý kịp, nhiều connection hơn có thể làm tăng cạnh tranh tài nguyên.
+Do not simply raise `maximumPoolSize` and assume the incident is over. If every request fails to return connections, a larger pool only delays exhaustion. If the cause is the DB failing to keep up, more connections can worsen resource contention.
 
-## 11. Bài kiểm thử rò rỉ và giữ kết nối quá lâu
+## 11. Tests for Leaks and Long-Held Connections
 
-Thực hành trên một pool thử nghiệm với giới hạn kết nối nhỏ, ví dụ tối đa **2** connection, không kết nối đến dữ liệu production:
+Practice on a test pool with a small connection limit, e.g., max **2** connections, never connecting to production data:
 
-1. **Đường bình thường:** gọi `CustomerRepository.findEmail(...)` nhiều lần. Quan sát active tăng khi xử lý rồi trở về mức thấp khi hoàn tất.
-2. **Nhánh lỗi:** cố tình dùng SQL sai hoặc tham số vi phạm ràng buộc và xác nhận sau exception connection vẫn được trả; không dựa vào việc request trả HTTP 500 để kết luận tài nguyên đã dọn dẹp.
-3. **Leak có kiểm soát:** trong một test riêng, mượn connection rồi cố tình không `close()` ngay; xác nhận waiter/acquisition timeout tăng khi hết connection. Sau đó test phải đóng **mọi connection đã mượn** trong `finally` để tránh để lại rò rỉ trong môi trường.
-4. **Long hold:** giữ một connection trong một phạm vi có kiểm soát rồi trả về sau ngưỡng chẩn đoán; so sánh stack cảnh báo với metric hold duration. Sau khi trả, active phải giảm. Test này cho thấy một cảnh báo leak **chưa đủ** để khẳng định rò rỉ thật.
-5. **Khóa DB:** mở transaction A cập nhật một hàng và chưa commit; transaction B thử cập nhật cùng hàng trong môi trường test. Quan sát B có thể chờ khóa và giữ connection, dù code đều dùng `try-with-resources`. Luôn đặt timeout và rollback các transaction.
-6. **Stream/BLOB:** đọc nội dung lớn qua `ResultSet.getBinaryStream()`, so thời gian giữ connection với cách đọc dữ liệu theo chunk hoặc sao chép hợp lệ ở tầng khác.
-7. **Hồi quy:** thực thi test đồng thời nhiều lần. Sau khi tất cả request/job hoàn thành, xác nhận pool không còn connection bị mượn vô lý và không còn waiter tồn tại kéo dài.
+1. **Happy path:** call `CustomerRepository.findEmail(...)` multiple times. Observe active rising during work and returning low on completion.
+2. **Error path:** intentionally use invalid SQL or constraint-violating parameters and verify after the exception that the connection is still returned; do not infer resource cleanup simply from the request returning HTTP 500.
+3. **Controlled leak:** in an isolated test, borrow a connection and intentionally skip `close()` temporarily; confirm waiter/acquisition timeouts rise when the pool runs out. Then the test must close **all borrowed connections** in `finally` to avoid leaving leaks in the test environment.
+4. **Long hold:** hold a connection in a controlled scope and return it after the diagnostic threshold; compare the warning stack with hold duration metrics. After return, active must drop. This test shows that a leak warning **is insufficient** to prove a real leak.
+5. **DB lock:** open transaction A updating a row without committing; have transaction B try updating the same row in the test environment. Observe B can wait on locks and hold its connection even though both pieces of code use `try-with-resources`. Always set timeouts and roll back transactions.
+6. **Stream/BLOB:** read large content via `ResultSet.getBinaryStream()`, compare connection hold time against chunked reading or safe copying at another layer.
+7. **Regression:** execute concurrent tests multiple times. After all requests/jobs finish, verify the pool has no inexplicably held connections and no lingering waiters.
 
-Đối với test nhiều luồng, dùng công cụ đồng bộ như `CountDownLatch` để điều khiển thời điểm mượn/trả thay vì chỉ dựa vào `Thread.sleep(...)`. Có timeout cho test để không treo CI khi có deadlock. Không giữ `Connection` xuyên các luồng chỉ để giảm số lần mượn; mỗi tác vụ nên có phạm vi sở hữu và đóng rõ ràng.
+For multithreaded tests, use synchronization tools like `CountDownLatch` to coordinate borrow/return timing instead of relying solely on `Thread.sleep(...)`. Add test timeouts so CI does not hang on deadlocks. Do not keep `Connection` across threads just to reduce borrow counts; each task should have an explicit ownership and closing scope.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao `Connection.close()` trong ứng dụng dùng pool thường không đóng socket DB ngay?
-- Active bằng giới hạn tối đa và idle bằng 0 có đủ để khẳng định connection leak không? Cần thêm dữ liệu nào?
-- Cảnh báo `leakDetectionThreshold` có chứng minh connection không bao giờ được trả không?
-- Tại sao một câu `SELECT` nhanh vẫn có thể khiến connection bị giữ lâu?
-- Vì sao chuyển việc gọi HTTP API ra ngoài `try (Connection ...)` thường giúp giảm nghẽn pool?
-- `Statement.close()` có thay thế được `Connection.close()` trong trách nhiệm trả kết nối không?
-- Khi `rollback()` thất bại, vì sao không nên tự ý bật `autoCommit(true)` để “reset” kết nối?
-- Trong hệ thống dùng transaction manager, lớp nào phải chịu trách nhiệm cuối cùng về `commit`, `rollback` và trả connection?
+- Why does `Connection.close()` in a pooled application usually not close the DB socket immediately?
+- Is active equal to the maximum limit and idle equal to 0 sufficient to confirm a connection leak? What additional data is needed?
+- Does a `leakDetectionThreshold` warning prove a connection was never returned?
+- Why can a fast `SELECT` query still cause a connection to be held for a long time?
+- Why does moving HTTP API calls outside `try (Connection ...)` usually reduce pool contention?
+- Can `Statement.close()` replace `Connection.close()` in the responsibility of returning a connection?
+- When `rollback()` fails, why shouldn't you automatically enable `autoCommit(true)` to “reset” the connection?
+- In a system using a transaction manager, which layer must bear final responsibility for `commit`, `rollback`, and returning the connection?
 
-## 12. Checklist vận hành
+## 12. Operational Checklist
 
-| Việc cần xác nhận | Mục tiêu |
+| Item to Confirm | Objective |
 | --- | --- |
-| Mọi `getConnection()` đều có chủ sở hữu và đường đóng | Không rò rỉ do bỏ sót nhánh lỗi |
-| `PreparedStatement`/`ResultSet` được đóng trong phạm vi hợp lệ | Không giữ cursor, stream hoặc tài nguyên JDBC quá lâu |
-| Transaction kết thúc rõ trước khi trả connection | Hạn chế khóa và trạng thái session kéo dài |
-| Không giữ connection qua I/O ngoài DB khi không cần | Rút ngắn thời gian mượn |
-| Có metric active/idle/waiters/acquisition/hold | Phân biệt leak, tải cao và SQL chậm |
-| Có công cụ dò leak đúng phiên bản pool | Tìm stack nơi mượn, không phán đoán chỉ từ ngưỡng |
-| Cấu hình giới hạn pool dựa trên tải và công suất DB | Tránh che leak bằng cách tăng pool vô hạn |
-| Test nhánh lỗi, cancellation và timeout | Xác minh tài nguyên được trả khi nghiệp vụ không thành công |
+| Every `getConnection()` has an owner and a closing path | No leaks from missed error branches |
+| `PreparedStatement`/`ResultSet` closed within valid scope | Do not hold cursors, streams, or JDBC resources too long |
+| Transactions end explicitly before returning connection | Limit prolonged locks and session state |
+| No holding connections across unnecessary non-DB I/O | Shorten borrow duration |
+| Metrics for active/idle/waiters/acquisition/hold exist | Distinguish leaks, high load, and slow SQL |
+| Leak-detection tooling matches pool version | Locate borrow stacks rather than guessing from thresholds |
+| Pool limits configured from load and DB capacity | Avoid masking leaks with unbounded pool growth |
+| Error, cancellation, and timeout paths tested | Verify resources return when business operations fail |
 
-**Ghi nhớ:** Trong JDBC có pool, `Connection.close()` thường có nghĩa **trả kết nối về pool**. **Leak thật** là không trả kết nối; **long hold** là có trả nhưng quá chậm. Cả hai có thể làm active sát giới hạn và gây timeout cho request khác. Hãy đo thời gian mượn/trả, quan sát active/idle/waiters, kết hợp dấu vết từ code và DB, dùng `try-with-resources` với quyền sở hữu rõ ràng, kết thúc transaction sớm và chỉ điều chỉnh cấu hình pool sau khi tìm được nguyên nhân.
+**Key takeaway:** In pooled JDBC, `Connection.close()` usually means **returning the connection to the pool**. A **true leak** is failing to return the connection; a **long hold** is returning it too slowly. Both can push active to its limit and cause timeouts for other requests. Measure borrow/return times, watch active/idle/waiters, combine traces from code and DB, use `try-with-resources` with clear ownership, end transactions early, and only tune pool configuration after finding the root cause.

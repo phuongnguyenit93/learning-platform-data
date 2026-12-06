@@ -1,96 +1,96 @@
-# Liveness probe và tác động của việc khởi động lại container
+# Liveness Probes and the Impact of Container Restarts
 
-Một tiến trình có thể **vẫn tồn tại nhưng đã không còn hoạt động hữu ích**: bị deadlock, kẹt trong vòng lặp, ngừng trả lời request hoặc không tiến triển được sau lỗi nội bộ. Kubernetes cung cấp **liveness probe** để kubelet trên node phát hiện tình huống container cần được khởi động lại. Khi probe thất bại đủ số lần quy định, kubelet yêu cầu dừng container; việc chạy lại tuân theo chính sách khởi động lại của Pod.
+A process may **still exist while no longer performing useful work**: deadlocked, stuck in an infinite loop, stopped answering requests, or unable to progress after an internal fault. Kubernetes provides a **liveness probe** so the kubelet on a node can detect when a container needs to be restarted. Once the probe fails the configured number of times, the kubelet requests stopping the container; whether it starts again follows the Pod's restart policy.
 
-Tuy vậy, restart không phải phép chữa mọi sự cố. Một liveness probe quá nhạy có thể liên tục giết ứng dụng trong lúc khởi động chậm hoặc đang chịu tải, làm giảm số Pod sẵn sàng, cắt request đang xử lý và khiến hệ thống rơi vào vòng lặp restart. Hiểu rõ **điều kiện nào nên được coi là “cần khởi động lại”**, **kubelet thực hiện điều gì** và **ứng dụng phải chuẩn bị ra sao** là nền tảng của vận hành an toàn.
+However, restarting is not a cure-all. An overly sensitive liveness probe can repeatedly kill an application during slow startup or heavy load, shrinking the pool of ready Pods, dropping in-flight requests, and trapping the system in a restart loop. Understanding **which conditions warrant a restart**, **what the kubelet executes**, and **how applications must prepare** is fundamental to safe operations.
 
-Trong chương **Sức khỏe và vòng đời** thuộc mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, bài này liên hệ probe với Pod, Deployment, Service, networking, scheduling, giám sát và xử lý sự cố workload trên cluster theo nguyên tắc **trạng thái mong muốn**.
+Within the **Health and Lifecycle** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, this lesson connects probes to Pods, Deployments, Services, networking, scheduling, monitoring, and cluster troubleshooting under the **desired state** principle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa `livenessProbe`, `readinessProbe` và `startupProbe`.
-- Cấu hình liveness bằng HTTP, TCP, exec hoặc gRPC theo khả năng của ứng dụng.
-- Giải thích cơ chế `failureThreshold`, `periodSeconds`, `timeoutSeconds` và ảnh hưởng của ngưỡng kiểm tra.
-- Phân tích hệ quả của restart đối với PID, bộ nhớ, kết nối, request, dữ liệu tạm và trạng thái Pod/Service.
-- Nhận diện liveness failure so với OOMKilled, lỗi khởi động, image pull và scheduling qua Events, logs, `restartCount`.
-- Thực hành quan sát một Pod khỏe và một Pod bị cấu hình liveness sai trong namespace thử nghiệm riêng.
+- Explain the differences among `livenessProbe`, `readinessProbe`, and `startupProbe`.
+- Configure liveness with HTTP, TCP, exec, or gRPC according to application capabilities.
+- Explain `failureThreshold`, `periodSeconds`, and `timeoutSeconds` mechanics and how thresholds affect behavior.
+- Analyze the consequences of a restart on PIDs, memory, connections, requests, ephemeral data, and Pod/Service status.
+- Distinguish liveness failures from OOMKilled, startup errors, image pulls, and scheduling via Events, logs, and `restartCount`.
+- Practice observing a healthy Pod alongside a Pod with a misconfigured liveness probe in a dedicated test namespace.
 
-## 1. Vì sao một container đang chạy vẫn có thể không khỏe?
+## 1. Why Can a Running Container Still Be Unhealthy?
 
-Trạng thái tiến trình và khả năng phục vụ là hai khái niệm khác nhau:
+Process liveness and serving ability are two different concepts:
 
-| Tình huống | Tiến trình còn chạy? | Có thể phục vụ hữu ích? | Liveness có phải lựa chọn đúng? |
+| Scenario | Process Still Running? | Able to Serve Usefully? | Is Liveness the Right Choice? |
 | --- | --- | --- | --- |
-| API xử lý request bình thường | Có | Có | Probe nên trả thành công |
-| API đang xử lý chậm do tăng tải, nhưng sẽ hồi phục | Có | Có thể chậm | Tránh cấu hình khiến restart hàng loạt |
-| Thread xử lý bị deadlock không thể tự phục hồi | Có | Không | Liveness thất bại có thể kích hoạt phục hồi |
-| Chưa kết nối được database trong vài giây | Có | Có thể tạm chưa Ready | Thường nên phản ánh ở readiness; tránh dùng liveness phụ thuộc trực tiếp database |
-| Ứng dụng đang khởi động, nạp cache/migration mất thời gian | Có | Chưa | Dùng startup probe hoặc khoảng đệm phù hợp |
-| Process chính đã thoát do lỗi | Không | Không | Kubelet phát hiện tiến trình thoát; không cần liveness để nhận biết |
-| Container thiếu memory và bị OOMKilled | Có trước khi bị kill | Không sau khi bị kill | Cần xử lý memory, không phải chỉ tăng ngưỡng liveness |
+| API processing requests normally | Yes | Yes | Probe should return success |
+| API responding slowly due to traffic spike, yet will recover | Yes | Possibly slow | Avoid thresholds that trigger cascading restarts |
+| Worker threads permanently deadlocked | Yes | No | Liveness failure can trigger recovery |
+| Unable to reach database for a few seconds | Yes | Temporarily unready | Should usually be reflected in readiness; avoid direct DB dependency in liveness |
+| App starting up, warming cache/migrations slowly | Yes | Not yet | Use a startup probe or suitable buffer |
+| Main process exited due to error | No | No | Kubelet detects process exit; liveness not needed to notice |
+| Container ran out of memory and was OOMKilled | Yes before kill | No after kill | Address memory usage/limits, not just liveness thresholds |
 
-**Liveness probe** trả lời câu hỏi hẹp: **“Container này có cần được khởi động lại để có cơ hội hồi phục hay không?”** Không nên biến nó thành phép kiểm tra toàn bộ hệ thống phụ thuộc.
+**A liveness probe** answers a narrow question: **"Does this container need to be restarted to have a chance to recover?"** Do not turn it into a check across every downstream dependency.
 
-Ví dụ, nếu liveness của mọi Pod thanh toán đều yêu cầu cơ sở dữ liệu trả lời, một lần lỗi database có thể khiến **toàn bộ Pod thanh toán bị restart đồng thời**. Các Pod mất cache, mất kết nối và cần khởi động lại, làm sự cố lan rộng. Khi ứng dụng có thể tự kết nối lại với database, readiness nên phản ánh tình trạng tạm không phục vụ, còn liveness nên tiếp tục báo tiến trình còn hoạt động.
+For instance, if liveness on every payment Pod requires a database response, one database hiccup can cause **every payment Pod to restart at once**. Pods lose local caches, drop connections, and restart together, amplifying the outage. When an app can reconnect on its own, readiness should reflect temporary unavailability while liveness continues reporting the process is alive.
 
-## 2. So sánh liveness, readiness và startup probe
+## 2. Comparing Liveness, Readiness, and Startup Probes
 
-Ba probe cùng do **kubelet** thực hiện trên node, nhưng kết quả dẫn tới hành động khác nhau.
+All three probes are executed on the node by the **kubelet**, yet their outcomes drive different actions.
 
-| Probe | Câu hỏi | Nếu liên tục thất bại | Tác động trực tiếp |
+| Probe | Question | On Consecutive Failures | Direct Impact |
 | --- | --- | --- | --- |
-| **Liveness** | Tiến trình có còn hoạt động đúng mức để tự tiếp tục không? | Kubelet khởi động lại container theo cơ chế và chính sách Pod | Có thể cắt request, mất state trong process, tăng `restartCount` |
-| **Readiness** | Container có thể nhận traffic ngay bây giờ không? | Container bị đánh dấu NotReady; với Service thông thường, endpoint không được chọn để phục vụ | Không tự yêu cầu restart container |
-| **Startup** | Ứng dụng đã hoàn thành giai đoạn khởi động chưa? | Kubelet khởi động lại container nếu vượt ngưỡng startup | Trong lúc startup chưa thành công, liveness và readiness chưa được thực thi như bình thường |
+| **Liveness** | Is the process healthy enough to keep running on its own? | Kubelet restarts the container per Pod policy and mechanisms | May cut requests, lose in-process state, increment `restartCount` |
+| **Readiness** | Can the container accept traffic right now? | Container marked NotReady; for normal Services, endpoint is excluded from serving | Does not by itself trigger container restart |
+| **Startup** | Has the application finished its startup phase? | Kubelet restarts the container if startup threshold is exceeded | While startup has not passed, liveness and readiness do not run normally |
 
-### 2.1. Các mốc trong vòng đời khởi chạy
+### 2.1. Milestones in the Startup Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Pod được gán node"] --> B["Kubelet khởi chạy container"]
-    B --> C{"Có startupProbe?"}
-    C -- "Có" --> D["Kiểm tra startup"]
-    D -- "Chưa thành công, còn ngưỡng" --> D
-    D -- "Thất bại quá ngưỡng" --> R["Dừng/restart container theo chính sách"]
-    D -- "Thành công" --> E["Cho phép liveness và readiness"]
-    C -- "Không" --> E
-    E --> F{"Liveness thành công?"}
-    F -- "Không, đủ failureThreshold" --> R
-    F -- "Có" --> G["Container tiếp tục chạy"]
-    G --> H{"Readiness thành công?"}
-    H -- "Có" --> I["Pod có thể Ready khi các điều kiện khác thỏa"]
-    H -- "Không" --> J["NotReady, không phải tự restart"]
+    A["Pod assigned to node"] --> B["Kubelet starts container"]
+    B --> C{"Has startupProbe?"}
+    C -- "Yes" --> D["Run startup check"]
+    D -- "Not yet passing, retries left" --> D
+    D -- "Failed past threshold" --> R["Stop/restart container per policy"]
+    D -- "Succeeded" --> E["Enable liveness and readiness"]
+    C -- "No" --> E
+    E --> F{"Liveness succeeded?"}
+    F -- "No, reached failureThreshold" --> R
+    F -- "Yes" --> G["Container continues running"]
+    G --> H{"Readiness succeeded?"}
+    H -- "Yes" --> I["Pod can become Ready when other conditions pass"]
+    H -- "No" --> J["NotReady, does not auto-restart"]
     I --> E
     J --> E
     R --> B
 ```
 
-Đây là sơ đồ khái niệm, không phải lịch thực thi đồng bộ: các probe có chu kỳ độc lập, còn việc đưa Pod vào endpoint của Service diễn ra qua các controller và dataplane. Thứ tự chính xác của các sự kiện có thể khác nhau.
+This is a conceptual diagram, not a synchronous execution schedule: probes run on independent periods, and admitting Pods to Service endpoints flows through controllers and the dataplane. Exact event ordering can vary.
 
-**Không có probe** không có nghĩa Kubernetes chắc chắn biết ứng dụng khỏe. Nếu container vẫn chạy và không có readiness probe, kubelet thường coi container Ready sau khi được khởi động thành công; khi đó Service có thể gửi traffic dù ứng dụng thực tế chưa xử lý được.
+**Having no probe** does not mean Kubernetes knows your app is healthy. If a container stays running without a readiness probe, the kubelet typically treats it as Ready right after starting; the Service can then send traffic even if the app cannot handle requests yet.
 
-### 2.2. Khi nào nên phối hợp cả ba?
+### 2.2. When Should You Combine All Three?
 
-Giả sử một API cần khoảng 90 giây để nạp mô hình/cấu hình, đôi lúc bị lỗi không thể tự sửa khi chạy lâu:
+Suppose an API needs ~90 seconds to load models/configuration and occasionally suffers unrecoverable hangs during long runs:
 
-1. **Startup probe** cho phép khởi động trong một khoảng thời gian thực tế, tránh liveness giết ứng dụng quá sớm.
-2. **Readiness probe** kiểm tra khả năng tiếp nhận request: khi Pod chưa Ready, Service thông thường không gửi request mới tới Pod đó.
-3. **Liveness probe** kiểm tra một dấu hiệu nhẹ và cục bộ của tiến trình bị kẹt, chỉ kích hoạt restart khi có khả năng restart giải quyết nguyên nhân.
+1. **Startup probe** grants a realistic startup budget so liveness does not kill the app prematurely.
+2. **Readiness probe** tests request readiness: while unready, standard Service routing withholds new requests.
+3. **Liveness probe** tests a lightweight, local indicator of process deadlock, triggering restarts only when restarting can resolve the issue.
 
-Một endpoint sức khỏe có thể dùng chung địa chỉ cho nhiều probe **chỉ khi ngữ nghĩa thực sự phù hợp**. Trong ứng dụng production, nhiều đội dùng đường kiểm tra riêng như `/health/live` và `/health/ready` để tránh liveness phụ thuộc những thứ chỉ readiness mới cần quan tâm.
+Multiple probes can share one health endpoint path **only when the semantics truly match**. In production apps, many teams separate paths such as `/health/live` and `/health/ready` so liveness never depends on things only readiness cares about.
 
-## 3. Kubelet thực hiện liveness bằng những cách nào?
+## 3. How Does the Kubelet Perform Liveness Checks?
 
-Kubernetes hỗ trợ các cơ chế phổ biến sau, được khai báo dưới `containers[].livenessProbe`:
+Kubernetes supports these common mechanisms under `containers[].livenessProbe`:
 
-| Cơ chế | Kubelet kiểm tra gì? | Phù hợp với | Lỗi thiết kế thường gặp |
+| Mechanism | What Does Kubelet Check? | Best Suited For | Common Design Mistakes |
 | --- | --- | --- | --- |
-| `httpGet` | Gửi HTTP request tới Pod IP, cổng/đường dẫn được cấu hình; trạng thái HTTP 2xx–3xx là thành công | Dịch vụ HTTP/HTTPS có endpoint nhẹ | Endpoint kiểm tra phụ thuộc database ngoài hoặc xác thực người dùng |
-| `tcpSocket` | Thử thiết lập kết nối TCP tới Pod IP và cổng | TCP server không có HTTP health endpoint | Port mở nhưng tiến trình vẫn kẹt ở logic ứng dụng |
-| `exec` | Chạy lệnh trong container; exit code 0 là thành công | Process nội bộ có lệnh kiểm tra nhanh | Lệnh phụ thuộc shell không có trong image hoặc tốn nhiều CPU |
-| `grpc` | Gọi giao thức gRPC Health Checking trên cổng số của Pod | gRPC server triển khai health service chuẩn | Nhầm với HTTP/2 thông thường hoặc endpoint gRPC không triển khai health service |
+| `httpGet` | Sends HTTP request to Pod IP, configured port/path; HTTP 2xx–3xx counts as success | HTTP/HTTPS services with lightweight endpoints | Endpoint checks external database or requires user auth |
+| `tcpSocket` | Attempts TCP connection to Pod IP and port | TCP servers without an HTTP health endpoint | Port stays open while app logic is deadlocked |
+| `exec` | Runs command inside container; exit code 0 means success | Internal processes with a fast local check command | Command relies on a shell missing from image or consumes high CPU |
+| `grpc` | Calls gRPC Health Checking protocol on numeric Pod port | gRPC servers implementing standard health service | Confused with plain HTTP/2 or gRPC server lacks health service |
 
-### 3.1. HTTP liveness
+### 3.1. HTTP Liveness
 
 ```yaml
 livenessProbe:
@@ -104,11 +104,11 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Kubelet kết nối tới Pod IP ở cổng 8080, gọi `/health/live` và đánh giá kết quả. HTTP 200 là thành công; 503 thường là thất bại. Các mã trong dải 300 cũng được tính là thành công cho HTTP probe theo quy tắc Kubernetes; nếu ứng dụng redirect đến trang đăng nhập, cần cân nhắc vì kết quả probe có thể không như ý định. HTTP probe **không đi qua Kubernetes Service** để chọn Pod khác.
+The kubelet connects to the Pod IP on port 8080, requests `/health/live`, and evaluates the response. HTTP 200 succeeds; 503 typically fails. Codes in the 3xx range also count as success for HTTP probes under Kubernetes rules; if the app redirects to a login page, probe results may not reflect your intent. HTTP probes **do not traverse a Kubernetes Service** to pick another Pod.
 
-Không nên tự động yêu cầu token người dùng cho endpoint `/health/live` nếu kubelet không có cách gửi yêu cầu phù hợp. Có thể thêm header tùy nhu cầu bằng `httpHeaders`, nhưng không đưa credential nhạy cảm vào manifest nếu có lựa chọn an toàn hơn. Endpoints liveness thường nên chỉ dùng cho quan sát trạng thái cục bộ.
+Avoid requiring end-user auth tokens on `/health/live` when the kubelet has no clean way to supply them. Custom headers can be added via `httpHeaders`, but avoid placing sensitive credentials in manifests if safer alternatives exist. Liveness endpoints should generally stay focused on local process state.
 
-### 3.2. TCP liveness
+### 3.2. TCP Liveness
 
 ```yaml
 livenessProbe:
@@ -119,9 +119,9 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Nếu kubelet mở được TCP connection, phép thử được coi thành công. Nhưng việc cổng đang `LISTEN` **không chứng minh ứng dụng xử lý được request hữu ích**. TCP probe phù hợp cho một số workload ít hỗ trợ health endpoint, nhưng cần biết giới hạn tín hiệu.
+If the kubelet opens a TCP connection, the check passes. Yet a port in `LISTEN` state **does not prove the application can process useful requests**. TCP probes fit workloads lacking HTTP health endpoints, provided you understand the signal's limits.
 
-### 3.3. Exec liveness
+### 3.3. Exec Liveness
 
 ```yaml
 livenessProbe:
@@ -134,9 +134,9 @@ livenessProbe:
   timeoutSeconds: 3
 ```
 
-Lệnh phải tồn tại bên trong container và trả exit code 0 khi thành công; exit code khác 0 là thất bại. Kubernetes không tự gọi shell để tách chuỗi lệnh; nếu viết `command: ["/bin/sh", "-c", "..."]` thì image phải có shell. Lệnh quá nặng, đọc dữ liệu lớn hoặc gọi dịch vụ ngoài có thể làm probe vừa tốn tài nguyên vừa tạo lỗi giả khi tải tăng.
+The binary must exist inside the container and exit 0 on success; non-zero exits fail. Kubernetes does not automatically wrap commands in a shell; if you specify `command: ["/bin/sh", "-c", "..."]`, the image must contain a shell. Heavy commands, large disk reads, or external service calls waste resources and cause false failures under load.
 
-### 3.4. gRPC liveness
+### 3.4. gRPC Liveness
 
 ```yaml
 livenessProbe:
@@ -147,22 +147,22 @@ livenessProbe:
   timeoutSeconds: 2
 ```
 
-Server phải triển khai **gRPC Health Checking Protocol**; việc có server gRPC thông thường không có nghĩa health probe hoạt động. Trường `service` là tên phân biệt phép kiểm tra nếu ứng dụng hỗ trợ, không phải URL path. gRPC probe dùng **cổng số**, không dùng tên cổng, và cơ chế tích hợp này không hỗ trợ khai báo hostname tùy ý hoặc tham số xác thực TLS theo cách của một client gRPC đầy đủ. Khi cần TLS hoặc cơ chế đặc biệt, cân nhắc kiến trúc health endpoint phù hợp và hỗ trợ thực tế của cluster.
+The server must implement the **gRPC Health Checking Protocol**; simply running a gRPC server does not make health probes work. `service` names the specific health check target if supported, not a URL path. gRPC probes require a **numeric port** rather than a named port, and built-in probes do not support custom hostnames or full gRPC client TLS auth parameters. Where TLS or special checks are needed, design the health endpoint and verify cluster support.
 
-## 4. Hiểu tham số thời gian và ngưỡng thất bại
+## 4. Understanding Timing Parameters and Failure Thresholds
 
-Một livenessProbe thường có các trường:
+A `livenessProbe` commonly includes:
 
-| Field | Giá trị mặc định thường gặp | Ý nghĩa |
+| Field | Typical Default | Meaning |
 | --- | --- | --- |
-| `initialDelaySeconds` | 0 | Thời gian chờ sau khi container bắt đầu trước lần liveness đầu tiên, trong trường hợp không có startup probe ngăn kiểm tra |
-| `periodSeconds` | 10 | Khoảng thời gian dự kiến giữa các lần kiểm tra |
-| `timeoutSeconds` | 1 | Thời gian tối đa cho một phép kiểm tra thành công |
-| `failureThreshold` | 3 | Số lần thất bại liên tiếp trước khi được coi là liveness failure |
-| `successThreshold` | 1 | Số lần thành công liên tiếp; **liveness và startup yêu cầu giá trị 1** |
-| `terminationGracePeriodSeconds` | Kế thừa từ Pod nếu không đặt ở probe | Thời gian grace khi kubelet yêu cầu dừng container vì probe thất bại (nếu được hỗ trợ) |
+| `initialDelaySeconds` | 0 | Wait time after container start before first liveness check, when no startup probe delays it |
+| `periodSeconds` | 10 | Scheduled interval between probe checks |
+| `timeoutSeconds` | 1 | Maximum duration for one probe attempt to succeed |
+| `failureThreshold` | 3 | Consecutive failures before declaring a liveness failure |
+| `successThreshold` | 1 | Consecutive successes required; **liveness and startup require value 1** |
+| `terminationGracePeriodSeconds` | Inherited from Pod if unset on probe | Grace period when kubelet stops the container due to probe failure (where supported) |
 
-Ví dụ:
+Example:
 
 ```yaml
 livenessProbe:
@@ -175,11 +175,11 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Giả sử container bắt đầu chạy tại `t=0`, các lần kiểm tra có thể diễn ra **xấp xỉ** từ `t=20s` và cách nhau `10s`. Nếu liên tục thất bại ở ba lần đầu, kubelet có thể quyết định restart khoảng `t=40s`, sau đó còn thời gian kết thúc container và cơ chế backoff. **Không coi công thức đó là lịch chính xác đến từng giây**: thời gian thực chịu ảnh hưởng probe duration, kubelet, độ trễ node và thứ tự xử lý.
+Suppose the container starts at `t=0`; checks may occur **roughly** starting at `t=20s` and every `10s` afterward. If the first three checks fail consecutively, the kubelet may decide to restart around `t=40s`, followed by container termination time and backoff. **Do not treat this math as an exact second-by-second schedule**: real timing depends on probe duration, kubelet loops, node latency, and scheduling order.
 
-### 4.1. Tính ngưỡng startup cho ứng dụng khởi động chậm
+### 4.1. Sizing Startup Budgets for Slow-Starting Apps
 
-Giả sử ứng dụng có thể cần tối đa gần 150 giây để tải dữ liệu ban đầu. Một cấu hình minh họa:
+Suppose an app can take up to nearly 150 seconds to load initial data. An illustrative config:
 
 ```yaml
 startupProbe:
@@ -205,30 +205,30 @@ readinessProbe:
   failureThreshold: 2
 ```
 
-Với `startupProbe`, thời gian chờ tối đa thường được **ước lượng** bằng `failureThreshold × periodSeconds = 36 × 5 = 180 giây` trước khi bị coi là khởi động thất bại liên tục. Cách ước tính hữu ích để đặt ngân sách thời gian; thời điểm restart thực tế không được cam kết tuyệt đối. Khi startup probe chưa thành công, liveness/readiness không bắt đầu kiểm tra như thông thường; sau khi startup thành công, liveness trở thành cơ chế theo dõi hoạt động lâu dài.
+With `startupProbe`, maximum startup wait is commonly **estimated** as `failureThreshold × periodSeconds = 36 × 5 = 180 seconds` before being deemed continuously failing. This estimate helps set a time budget, though exact restart moments are not strictly guaranteed. While the startup probe has not passed, liveness/readiness do not run normally; once startup passes, liveness takes over long-term monitoring.
 
-**Không nên chỉ tăng `initialDelaySeconds` thật lớn để giấu thời gian khởi động thay đổi thất thường.** Startup probe mô tả rõ ràng rằng tiến trình đang ở pha khởi động và có thể hoàn thành sớm, sau đó bàn giao cho liveness/readiness.
+**Do not simply set a huge `initialDelaySeconds` to hide erratic startup times.** A startup probe explicitly models the startup phase, completes early when ready, and hands off cleanly to liveness/readiness.
 
-### 4.2. Chọn ngưỡng từ số liệu thực tế
+### 4.2. Picking Thresholds From Real Measurements
 
-Cần đo:
+Measure:
 
-- Thời gian khởi động `p50/p95/p99` khi node có tải bình thường và cao.
-- Độ trễ health endpoint trong tình huống GC pause, I/O chậm hoặc CPU bị throttling.
-- Thời gian ứng dụng cần để tự hồi phục sau mất kết nối/tắc nghẽn tạm thời.
-- Mức độ nghiêm trọng của việc restart: ứng dụng mất cache, ngắt giao dịch hay chỉ khởi động lại một worker stateless.
+- Startup duration `p50/p95/p99` under normal and high node load.
+- Health endpoint latency during GC pauses, slow I/O, or CPU throttling.
+- Time the application needs to recover from temporary disconnects or congestion.
+- Blast radius of a restart: losing caches, dropping transactions, or restarting a stateless worker.
 
-Đặt `timeoutSeconds` quá thấp, `periodSeconds` quá ngắn hoặc `failureThreshold` quá nhỏ có thể khiến phép kiểm tra bị timeout trong tải cao, kích hoạt restart hàng loạt. Ngược lại, ngưỡng quá dài kéo dài thời gian phát hiện deadlock thật. Nên kiểm tra định lượng giữa **thời gian phát hiện lỗi** và **rủi ro restart nhầm**.
+Setting `timeoutSeconds` too low, `periodSeconds` too short, or `failureThreshold` too small can cause timeouts under high load and trigger mass restarts. Setting thresholds too high slows detection of genuine deadlocks. Balance **time to detect failures** against **risk of false restarts** quantitatively.
 
-## 5. Khi liveness thất bại, kubelet làm gì?
+## 5. What Does the Kubelet Do When Liveness Fails?
 
-Luồng chính:
+Main sequence:
 
-1. Kubelet chạy probe theo cấu hình và ghi nhận thành công/thất bại.
-2. Khi số lần thất bại liên tiếp đạt `failureThreshold`, kubelet coi container **không còn live** và yêu cầu chấm dứt container đó.
-3. Nếu có `preStop` và điều kiện phù hợp, kubelet chạy hook trong quy trình termination. Runtime gửi tín hiệu dừng tới tiến trình chính của container và chờ trong khoảng grace; nếu không dừng đúng hạn, tiến trình có thể bị buộc kết thúc.
-4. Kubelet có thể khởi chạy **container mới trong cùng Pod** tùy `restartPolicy`. Nếu thất bại lặp lại, kubelet tăng thời gian chờ giữa các lần thử theo cơ chế exponential backoff.
-5. Kubelet cập nhật `containerStatuses` và Events qua API server; người vận hành có thể thấy `restartCount` tăng và `Last State` của container.
+1. Kubelet runs the probe per configuration and records pass/fail.
+2. Once consecutive failures reach `failureThreshold`, the kubelet marks the container **not live** and requests its termination.
+3. If `preStop` is configured and applicable, the kubelet executes the hook during termination. The runtime sends a stop signal to the container's main process and waits for the grace period; if it does not exit in time, it may be force-killed.
+4. Kubelet may start a **new container in the same Pod** depending on `restartPolicy`. If failures repeat, the kubelet increases wait times via exponential backoff.
+5. Kubelet updates `containerStatuses` and Events via the API server; operators observe rising `restartCount` and container `Last State`.
 
 ```mermaid
 sequenceDiagram
@@ -237,73 +237,73 @@ sequenceDiagram
     participant CRI as Container runtime
     participant API as Kubernetes API
     K->>APP: Liveness probe
-    APP-->>K: Fail hoặc timeout
-    K->>APP: Probe lần tiếp theo
-    APP-->>K: Fail đủ ngưỡng
-    K->>CRI: Yêu cầu terminate container
+    APP-->>K: Fail or timeout
+    K->>APP: Next probe
+    APP-->>K: Fail past threshold
+    K->>CRI: Request container termination
     CRI-->>APP: Termination signal/grace period
-    CRI-->>K: Container cũ kết thúc
-    K->>CRI: Start container mới (nếu restartPolicy cho phép)
-    CRI-->>K: Trạng thái container mới
+    CRI-->>K: Old container exits
+    K->>CRI: Start new container (if restartPolicy permits)
+    CRI-->>K: New container status
     K->>API: Events / containerStatuses / restartCount
 ```
 
-Mũi tên là mô hình logic. Kubelet, runtime và network plugin thực hiện các thao tác nội bộ có thể khác theo cluster; không phải mọi restart đều hoàn thành ngay sau khi probe fail.
+Arrows depict the logical model. Internal operations across kubelet, runtime, and network plugins vary by cluster; not every restart completes instantaneously after a probe fails.
 
-### 5.1. Restart container không đồng nghĩa tạo Pod mới
+### 5.1. Restarting a Container Is Not Creating a New Pod
 
-Khi liveness làm restart một container:
+When liveness restarts a container:
 
-- **Đối tượng Pod có thể vẫn giữ tên, UID, namespace và node**, vì container được tạo lại trong Pod hiện có. `restartCount` trên container tăng.
-- **PID và bộ nhớ tiến trình cũ biến mất**. Kết nối TCP, request đang xử lý, cache trong process và mọi công việc chỉ tồn tại trong RAM có thể bị gián đoạn hoặc mất.
-- **Các container khác trong cùng Pod không nhất thiết bị restart** khi chỉ một container bị liveness failure. Tuy nhiên, sidecar và ứng dụng có thể chịu ảnh hưởng gián tiếp từ kết nối, file hoặc tài nguyên dùng chung.
-- **Volume gắn vào Pod** có hành vi khác writable layer của container: dữ liệu trên volume phù hợp có thể tồn tại sau một lần restart container. Không mặc định mọi file được ghi đều bền vững; `emptyDir` gắn với vòng đời Pod, còn PVC phụ thuộc backend và cấu hình lưu trữ.
-- **Pod IP thường được giữ khi chỉ container ứng dụng restart trong cùng sandbox**, nhưng không được lập trình dựa vào giả định đó; nếu Pod sandbox cũng được tái tạo hoặc Pod bị thay thế, IP có thể đổi.
+- **The Pod object usually keeps its name, UID, namespace, and node**, because the container is recreated inside the existing Pod. The container's `restartCount` increments.
+- **The old process PID and memory disappear.** Open TCP connections, in-flight requests, in-process caches, and RAM-only work can be dropped or lost.
+- **Other containers in the same Pod do not necessarily restart** when only one container fails liveness. However, sidecars and the app may feel indirect effects on shared connections, files, or resources.
+- **Pod-mounted volumes** behave differently from the container writable layer: data on appropriate volumes can survive a container restart. Do not assume all files are durable; `emptyDir` is bound to the Pod lifecycle, while PVCs depend on storage backends and settings.
+- **Pod IP usually stays the same when only an app container restarts inside the same sandbox**, yet never program against that assumption; if the Pod sandbox is recreated or the Pod is replaced, the IP can change.
 
-Khi **Pod bị xóa hoặc node mất**, controller như ReplicaSet/Deployment có thể tạo **Pod mới** với UID khác, có thể trên node khác. Đây là tình huống khác với container restart tại chỗ. Cần phân biệt khi phân tích dashboard và log.
+When a **Pod is deleted or a node fails**, controllers such as ReplicaSet/Deployment create a **new Pod** with a different UID, potentially on another node. That differs from an in-place container restart. Distinguish them when reading dashboards and logs.
 
-### 5.2. RestartPolicy và CrashLoopBackOff
+### 5.2. RestartPolicy and CrashLoopBackOff
 
-Pod có `restartPolicy` là `Always`, `OnFailure` hoặc `Never`. Với Pod chứa ứng dụng dài hạn do **Deployment** quản lý, template dùng `Always`; kubelet sẽ cố gắng chạy lại container bị dừng, bao gồm do liveness failure. Với Job/Pod khác, restart phụ thuộc chính sách và cách container kết thúc.
+A Pod's `restartPolicy` can be `Always`, `OnFailure`, or `Never`. Long-running Pods managed by **Deployments** use `Always`; the kubelet tries to restart stopped containers, including those killed by liveness failures. For Jobs or other Pods, restarts depend on the policy and how the container exited.
 
-`CrashLoopBackOff` **không phải một giá trị của `Pod.status.phase`**. Đây là lý do/trạng thái thường được cột `STATUS` của `kubectl get pods` hiển thị khi container bị khởi động lại nhiều lần và kubelet đang chờ trước lần thử tiếp theo. Phần `Last State` và Events mới giúp phân biệt nguyên nhân: liveness failure, process exit code khác 0, OOMKilled hay lỗi khác.
+`CrashLoopBackOff` is **not a value of `Pod.status.phase`**. It is a waiting reason/status typically shown in the `STATUS` column of `kubectl get pods` when a container keeps restarting and the kubelet waits before retrying. Inspect `Last State` and Events to identify the actual cause: liveness failure, non-zero exit code, OOMKilled, or something else.
 
-Đừng coi một Pod `Running` là không restart: Pod có thể đang chạy một container mới sau hàng chục lần restart. Hãy đọc **`RESTARTS`**, `restartCount`, Events và log lần trước.
+Do not assume a `Running` Pod has never restarted: it may be running a fresh container after dozens of restarts. Check **`RESTARTS`**, `restartCount`, Events, and previous logs.
 
-### 5.3. Vòng lặp restart ảnh hưởng Deployment và Service ra sao?
+### 5.3. How Restart Loops Affect Deployments and Services
 
-Giả sử Deployment có ba Pod và mỗi Pod nhận 1/3 lưu lượng. Khi một Pod bị liveness failure:
+Suppose a Deployment has three Pods, each taking 1/3 of traffic. When one Pod suffers a liveness failure:
 
-1. Container đó bị terminate và có thể tạm không sẵn sàng, làm giảm capacity thực tế.
-2. Readiness và điều kiện endpoint quyết định việc Service có tiếp tục chọn Pod hay không; quá trình cập nhật EndpointSlice/dataplane diễn ra bất đồng bộ.
-3. Request đang xử lý có thể thất bại; các client/gateway có thể phải retry nếu thao tác an toàn để retry.
-4. Container khởi chạy lại, phải khởi tạo dependency/cache, vượt startup probe nếu có và trở lại Ready trước khi nhận lưu lượng bình thường.
+1. That container terminates and becomes temporarily unavailable, reducing effective capacity.
+2. Readiness and endpoint conditions control whether the Service keeps selecting the Pod; EndpointSlice/dataplane updates happen asynchronously.
+3. In-flight requests may fail; clients/gateways may need to retry if operations are safe to retry.
+4. The container starts again, re-initializes dependencies/caches, passes startup if present, and returns to Ready before taking normal traffic.
 
-Nếu **mọi replica** cùng dùng liveness check phụ thuộc một dịch vụ bên ngoài đang lỗi, chúng có thể restart gần đồng thời. Điều này phá vỡ mục tiêu availability, kể cả khi Deployment vẫn giữ `replicas: 3`. Số replica được khai báo **không bảo đảm** số replica Ready.
+If **all replicas** share a liveness check tied to a failing external service, they can all restart around the same time. This breaks availability even when the Deployment maintains `replicas: 3`. Declared replicas **do not guarantee** Ready replicas.
 
-## 6. Thiết kế liveness endpoint đúng ngữ nghĩa
+## 6. Designing Semantically Sound Liveness Endpoints
 
-Liveness tốt cần **nhẹ, ổn định, cục bộ và phản ánh lỗi mà restart có thể khắc phục**.
+A good liveness endpoint is **fast, stable, local, and reflects failures that a restart can fix**.
 
-| Câu hỏi thiết kế | Gợi ý |
+| Design Question | Recommendation |
 | --- | --- |
-| Endpoint trả lời dựa trên gì? | Dựa trên heartbeat nội bộ, trạng thái event loop/worker hoặc chỉ báo deadlock được ứng dụng cập nhật |
-| Có gọi database/message broker ngoài Pod không? | Thường tránh: sự cố phụ thuộc bên ngoài dễ gây restart cả cụm; phản ánh khả năng nhận traffic ở readiness |
-| Khi server đang bận nhưng vẫn xử lý được? | Tránh trả fail vì vượt ngưỡng tải tạm thời; đo latency và điều chỉnh timeout |
-| Endpoint có tác dụng phụ không? | Nên idempotent, không tạo giao dịch hay ghi dữ liệu mỗi lần probe |
-| Có yêu cầu xác thực người dùng không? | Thiết kế truy cập cho kubelet theo chính sách bảo mật; tránh đưa Secret vào URL/log |
-| Hệ thống có lúc khởi động chậm không? | Kết hợp startup probe để tránh restart nhầm trước khi ứng dụng khởi động xong |
-| Ứng dụng xử lý dừng có an toàn không? | Hỗ trợ SIGTERM/graceful shutdown, kết thúc request/job, flush state cần thiết |
+| What should the response rely on? | Internal heartbeats, event-loop/worker progress, or deadlock indicators updated by the app |
+| Should it call external databases/brokers? | Generally avoid: external outages cause cluster-wide restarts; reflect traffic readiness in readiness instead |
+| What if the server is busy yet still processing? | Avoid failing due to temporary load spikes; measure latency and tune timeouts |
+| Can the endpoint have side effects? | Keep it idempotent; never create transactions or write data on each probe |
+| Should it require end-user authentication? | Design kubelet access per security policy; avoid putting Secrets in URLs/logs |
+| Can startup occasionally take longer? | Combine with a startup probe to avoid killing the app before initialization finishes |
+| Does the app shut down safely? | Handle SIGTERM/graceful shutdown, finish in-flight requests/jobs, flush needed state |
 
-**Ví dụ logic:** một HTTP server có watchdog nội bộ cập nhật timestamp mỗi khi vòng lặp công việc tiến triển. `/health/live` trả 200 khi tiến trình vẫn có tiến triển trong ngưỡng hợp lý; nếu worker chính deadlock kéo dài, trả 500 để kubelet restart. Trong khi đó `/health/ready` kiểm tra khả năng nhận request hiện tại, chẳng hạn trạng thái khởi tạo và khả năng phục vụ. Không nên gọi các dependency nặng ngay trong `/health/live`.
+**Logical example:** an HTTP server runs an internal watchdog updating a timestamp whenever the main work loop progresses. `/health/live` returns 200 while progress stays within bounds; if the main worker deadlocks for too long, it returns 500 so the kubelet restarts it. Meanwhile, `/health/ready` checks current ability to accept requests, such as initialization status and serving health. Heavy dependencies should stay out of `/health/live`.
 
-Liveness không thay thế giám sát chất lượng dịch vụ: **trả 200 chưa chứng minh latency tốt, dữ liệu đúng hoặc không có lỗi nghiệp vụ**. Cần bổ sung metric, log, trace, cảnh báo và kiểm thử end-to-end.
+Liveness does not replace service-quality monitoring: **returning 200 does not prove low latency, valid data, or zero business errors**. Pair it with metrics, logs, traces, alerts, and end-to-end tests.
 
-## 7. Thực hành: so sánh Pod khỏe và Pod restart vì liveness sai
+## 7. Hands-On Lab: Comparing a Healthy Pod and a Pod Restarting From Bad Liveness
 
-Thực hành trên cluster có `kubectl`, quyền tạo namespace/Pod trong môi trường học tập, và worker node có thể tải image nginx công khai. Không chạy ví dụ probe lỗi trên workload production. Bài tập chỉ tạo hai Pod độc lập trong namespace `liveness-lab`.
+Practice on a cluster with `kubectl`, permissions to create namespaces/Pods in a training environment, and worker nodes able to pull public nginx images. Never run broken probe examples against production workloads. This exercise creates two standalone Pods in namespace `liveness-lab`.
 
-### 7.1. Tạo namespace riêng
+### 7.1. Create an Isolated Namespace
 
 ```bash
 kubectl config current-context
@@ -312,9 +312,9 @@ kubectl create namespace liveness-lab
 kubectl auth can-i create pods -n liveness-lab
 ```
 
-Nếu `liveness-lab` đã tồn tại hoặc thuộc người khác, dùng tên namespace riêng được phép quản lý và thay nhất quán trong các lệnh bên dưới. Không xóa resource ngoài phạm vi bài tập.
+If `liveness-lab` already exists or belongs to someone else, pick your own authorized namespace name and substitute it consistently below. Do not delete resources outside the lab's scope.
 
-### 7.2. Tạo manifest `liveness-lab.yaml`
+### 7.2. Create Manifest `liveness-lab.yaml`
 
 ```yaml
 apiVersion: v1
@@ -398,61 +398,61 @@ spec:
         periodSeconds: 5
 ```
 
-Phần đầu truy cập đường `/` có sẵn của nginx mặc định, thường trả 200. Phần sau cố tình đặt `livenessProbe` tới đường không tồn tại để nginx mặc định trả 404, trong khi `readinessProbe` vẫn dùng `/`. **Đây là cấu hình lỗi có chủ đích chỉ dành cho namespace lab**.
+The first Pod hits `/`, which default nginx serves with 200. The second intentionally points `livenessProbe` at a non-existent path so default nginx returns 404, while `readinessProbe` still uses `/`. **This is an intentionally broken config for the lab namespace only**.
 
-Khi container `web-unhealthy` khởi động:
+When `web-unhealthy` starts:
 
-- Startup probe thường thành công qua `/`.
-- Readiness có thể báo thành công trong khoảng ngắn.
-- Liveness liên tiếp nhận 404 từ `/missing-liveness-endpoint`, đủ ba lần sẽ yêu cầu restart.
-- Nếu tiếp tục để chạy, container bị restart lặp lại, `restartCount` tăng và có thể xuất hiện `CrashLoopBackOff`.
+- Startup probe generally passes on `/`.
+- Readiness may briefly succeed.
+- Liveness hits `/missing-liveness-endpoint`, gets 404 three times in a row, and triggers a restart.
+- Left running, the container restarts repeatedly, `restartCount` climbs, and `CrashLoopBackOff` can appear.
 
-Lưu ý việc bị restart lặp lại **không chứng minh nginx thật sự hỏng**; đó là hệ quả của probe sai đường dẫn.
+Note that repeated restarts **do not prove nginx itself is broken**; they are the result of a bad probe path.
 
-### 7.3. Áp dụng và quan sát
+### 7.3. Apply and Observe
 
 ```bash
-# Kiểm tra schema/admission trên server mà không lưu
+# Validate schema/admission on the server without persisting
 kubectl -n liveness-lab apply --dry-run=server -f liveness-lab.yaml
 
-# Tạo hai Pod
+# Create both Pods
 kubectl -n liveness-lab apply -f liveness-lab.yaml
 
-# Xem khác biệt READY, STATUS và RESTARTS
+# Observe differences in READY, STATUS, and RESTARTS
 kubectl -n liveness-lab get pods -o wide
 
-# Theo dõi trạng thái liên tục; nhấn Ctrl+C để dừng
+# Watch status continuously; press Ctrl+C to stop
 kubectl -n liveness-lab get pods -w
 ```
 
-Không có một dòng output duy nhất được bảo đảm; thời gian pull image, scheduling, probe và backoff phụ thuộc môi trường. **Dấu hiệu cần tìm:** `web-healthy` có `RESTARTS` ổn định (thường 0), còn `web-unhealthy` tăng `RESTARTS` và Events ghi liveness failure.
+No single fixed line of output is guaranteed; image pull speed, scheduling, probe intervals, and backoff depend on the environment. **What to look for:** `web-healthy` stays at stable `RESTARTS` (usually 0), while `web-unhealthy` climbs in `RESTARTS` with Events recording liveness failures.
 
-### 7.4. Đọc bằng chứng về nguyên nhân restart
+### 7.4. Inspect Evidence for the Restart Cause
 
 ```bash
-# Xem Pod Events và trạng thái container
+# View Pod Events and container status
 kubectl -n liveness-lab describe pod web-unhealthy
 
-# Xem restartCount, trạng thái hiện tại và trạng thái kết thúc trước đó
+# Inspect restartCount, current state, and previous termination state
 kubectl -n liveness-lab get pod web-unhealthy \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{" restarts="}{.restartCount}{"\n"}{.state}{"\n"}{.lastState}{"\n"}{end}'
 
-# Xem sự kiện trong namespace theo thời gian
+# View namespace events sorted chronologically
 kubectl -n liveness-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# Xem log container hiện tại và log lần chạy trước khi có dữ liệu
+# Inspect current and previous container logs if available
 kubectl -n liveness-lab logs web-unhealthy -c nginx
 kubectl -n liveness-lab logs web-unhealthy -c nginx --previous
 ```
 
-Trong `describe pod`, tìm sự kiện tương tự `Liveness probe failed: HTTP probe failed with statuscode: 404` và `Container nginx failed liveness probe, will be restarted`. Câu chữ cụ thể thay đổi theo kubelet/phiên bản. `--previous` chỉ có dữ liệu nếu container đã từng restart và runtime còn giữ log.
+In `describe pod`, look for events resembling `Liveness probe failed: HTTP probe failed with statuscode: 404` and `Container nginx failed liveness probe, will be restarted`. Exact wording varies by kubelet version. `--previous` holds logs only if the container has already restarted and the runtime retains logs.
 
-Với nginx, log có thể có request tới đường kiểm tra trả 404; đừng chỉ nhìn exit code rồi đoán nguyên nhân. `Exit Code` có thể phản ánh cách runtime kết thúc container; cần kết hợp **Events và Last State** để kết luận.
+For nginx, logs may show requests to the probed path returning 404; never guess the cause from exit code alone. `Exit Code` reflects how the runtime terminated the container; combine **Events and Last State** to reach a conclusion.
 
-### 7.5. Sửa liveness và xác nhận không còn restart
+### 7.5. Fix Liveness and Confirm Restarts Stop
 
-**Pod hiện có không cho phép tự do cập nhật `livenessProbe` tại chỗ theo mọi kiểu thao tác**; với bài lab này, cách rõ ràng là sửa đường dẫn trong `liveness-lab.yaml` từ:
+**Existing Pods do not allow freely updating `livenessProbe` in place across all operations**; for this lab, the clear fix is updating the path in `liveness-lab.yaml` from:
 
 ```yaml
 livenessProbe:
@@ -461,7 +461,7 @@ livenessProbe:
     port: http
 ```
 
-thành:
+to:
 
 ```yaml
 livenessProbe:
@@ -470,7 +470,7 @@ livenessProbe:
     port: http
 ```
 
-Sau đó xóa **đúng Pod lỗi trong lab** và áp dụng lại manifest:
+Then delete **only the broken lab Pod** and reapply the manifest:
 
 ```bash
 kubectl -n liveness-lab delete pod web-unhealthy
@@ -478,44 +478,44 @@ kubectl -n liveness-lab apply -f liveness-lab.yaml
 kubectl -n liveness-lab get pods -w
 ```
 
-Với Pod mới, `restartCount` bắt đầu từ trạng thái mới; vì vậy **đừng diễn giải việc số đếm về 0 là Pod cũ đã hồi phục**. Trong hệ thống production thường triển khai qua **Deployment**, chỉnh `spec.template.spec.containers[].livenessProbe` và rollout có kiểm soát, thay vì xóa Pod thủ công.
+On the new Pod, `restartCount` starts fresh; therefore **do not interpret the counter returning to 0 as the old Pod recovering**. Production systems usually run via **Deployments**, where you edit `spec.template.spec.containers[].livenessProbe` and perform a controlled rollout instead of deleting Pods manually.
 
-### 7.6. Dọn dẹp
+### 7.6. Cleanup
 
 ```bash
 kubectl -n liveness-lab delete -f liveness-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **bạn đã tạo riêng** namespace đó cho bài tập và đã xác minh không có tài nguyên/dữ liệu khác:
+Delete the namespace only if **you created it specifically for this exercise** and verified no other resources/data exist there:
 
 ```bash
 kubectl delete namespace liveness-lab
 ```
 
-## 8. Ảnh hưởng của restart tới dữ liệu và tính sẵn sàng
+## 8. Impact of Restarts on Data and Availability
 
-Liveness failure là một thay đổi runtime, nhưng tác động có thể lan tới người dùng và thành phần khác.
+A liveness failure is a runtime change, yet its effects ripple out to users and other components.
 
-| Thành phần | Tác động của restart | Biện pháp thiết kế |
+| Component | Impact of Restart | Design Mitigation |
 | --- | --- | --- |
-| Request HTTP đang xử lý | Có thể bị cắt giữa chừng, trả lỗi/timeout | Graceful shutdown, readiness ngừng nhận request mới, timeout/retry hợp lý |
-| Kết nối TCP/WebSocket/gRPC dài hạn | Bị ngắt, client phải kết nối lại | Backoff reconnect, resume hoặc checkpoint nếu giao thức hỗ trợ |
-| Trạng thái trong RAM | Biến mất cùng tiến trình | Lưu trạng thái quan trọng ở hệ thống bền vững; thiết kế stateless khi phù hợp |
-| Job hoặc consumer queue | Có thể đang xử lý dở rồi bị dừng | Idempotency, ack sau khi xử lý thành công, retry và cơ chế tránh xử lý trùng |
-| Cache local | Mất dữ liệu cache trong process; tăng thời gian warm-up | Dự phòng capacity, startup/readiness phù hợp |
-| File thuộc writable layer container | Không được đảm bảo tồn tại khi container mới tạo | Dùng volume/PVC khi cần; lưu ý phạm vi vòng đời `emptyDir` |
-| Các Pod khác | Có thể tăng tải khi một Pod mất capacity | Nhiều replica, phân tán node, autoscaling/capacity và quan sát traffic |
-| Số liệu quan sát | `restartCount` tăng; thời gian uptime process về lại từ đầu | Theo dõi cả container ID, Pod UID, Events và lịch sử logs |
+| In-flight HTTP requests | May be severed mid-flight, returning errors/timeouts | Graceful shutdown, readiness withholding new requests, sensible timeouts/retries |
+| Long-lived TCP/WebSocket/gRPC connections | Dropped; clients must reconnect | Reconnect backoff, resume or checkpointing if protocol supports |
+| In-RAM state | Lost along with the process | Store critical state in durable systems; keep services stateless where appropriate |
+| Jobs or queue consumers | May be killed mid-processing | Idempotency, ack after durable completion, retries, deduplication |
+| Local caches | Process cache wiped; longer warm-up | Capacity headroom, tailored startup/readiness |
+| Files in container writable layer | Not preserved when a new container starts | Use volumes/PVCs when needed; understand `emptyDir` lifecycle |
+| Other Pods | Higher load when one Pod loses capacity | Multiple replicas, node distribution, autoscaling/capacity, traffic monitoring |
+| Observability metrics | `restartCount` rises; process uptime resets | Track container ID, Pod UID, Events, and historical logs |
 
-### 8.1. Graceful shutdown không đồng nghĩa bảo đảm không mất request
+### 8.1. Graceful Shutdown Does Not Guarantee Zero Dropped Requests
 
-Khi container bị chấm dứt, kubelet và runtime dùng quy trình termination của container với **grace period**. Ứng dụng nên bắt tín hiệu dừng, từ chối nhận công việc mới, hoàn tất công việc có thể hoàn tất và đóng kết nối phù hợp. Tuy nhiên:
+When a container terminates, the kubelet and runtime run container termination with a **grace period**. Apps should catch stop signals, refuse new work, finish in-flight work where possible, and close connections cleanly. However:
 
-- Nếu tiến trình không phản hồi tín hiệu dừng, khi hết grace period có thể bị buộc kết thúc.
-- Network endpoint và dataplane cần thời gian hội tụ; trong khoảng chuyển tiếp vẫn có thể tồn tại request tới Pod sắp dừng.
-- Một số tác vụ kéo dài hơn grace period sẽ bị gián đoạn; cần checkpoint hoặc cơ chế retry/idempotency.
+- If the process ignores stop signals, it can be force-killed when the grace period expires.
+- Network endpoints and dataplanes take time to converge; requests may still arrive at a stopping Pod during transition.
+- Tasks longer than the grace period get interrupted; use checkpoints or retry/idempotency mechanisms.
 
-Ví dụ một Pod template có thể đặt:
+For example, a Pod template may set:
 
 ```yaml
 spec:
@@ -531,105 +531,105 @@ spec:
         failureThreshold: 3
 ```
 
-Đây là **mảnh Pod spec** và image giả định. `terminationGracePeriodSeconds` đặt khoảng thời gian tối đa cho quy trình dừng bình thường ở mức Pod. Một số phiên bản hỗ trợ đặt grace period riêng cho probe, nhưng cần kiểm tra API/schema của cluster đích. Tăng grace period quá dài cũng có thể kéo dài thời gian phục hồi nếu tiến trình bị deadlock thực sự.
+This is a **Pod spec snippet** with a hypothetical image. `terminationGracePeriodSeconds` caps the Pod's normal termination window. Some versions support probe-specific grace periods; check your target cluster's API/schema. Setting grace periods too long can also slow recovery if a process is genuinely deadlocked.
 
-### 8.2. Liveness và rolling update
+### 8.2. Liveness and Rolling Updates
 
-Với Deployment, quá trình cập nhật image/Pod template cần Pod mới đạt Ready để rollout an toàn theo `maxSurge`, `maxUnavailable` và thiết lập liên quan. Nếu cấu hình liveness quá gắt:
+In Deployments, image/template updates require new Pods to reach Ready for safe rollouts respecting `maxSurge`, `maxUnavailable`, and related settings. If liveness is configured too aggressively:
 
-1. Pod mới khởi động rồi bị giết trước khi sẵn sàng.
-2. Deployment không có đủ replica Available như mong muốn.
-3. Rollout có thể chậm, chạm `progressDeadlineSeconds` hoặc báo `ProgressDeadlineExceeded`.
-4. Nếu người vận hành chỉ cố tăng replica mà không sửa probe, có thể tạo thêm nhiều container restart và tăng tải cluster.
+1. New Pods start and get killed before becoming ready.
+2. The Deployment falls short of desired Available replicas.
+3. Rollouts stall, hit `progressDeadlineSeconds`, or report `ProgressDeadlineExceeded`.
+4. Simply raising replica counts without fixing the probe creates even more restarting containers and extra cluster load.
 
-Kiểm tra các sự kiện ở mức **Deployment, ReplicaSet và Pod**, không chỉ nhìn `kubectl rollout status`.
+Inspect events at the **Deployment, ReplicaSet, and Pod** levels rather than watching `kubectl rollout status` alone.
 
-## 9. Phân biệt restart do liveness với nguyên nhân khác
+## 9. Distinguishing Liveness Restarts From Other Causes
 
-| Triệu chứng | Bằng chứng thường gặp | Nhận định hợp lý |
+| Symptom | Typical Evidence | Reasonable Conclusion |
 | --- | --- | --- |
-| Liveness endpoint trả 500/404/timeout liên tục | `Unhealthy`, `Killing` do liveness trong `kubectl describe pod` | Kiểm tra endpoint, port, ngưỡng, tải và logic health |
-| `CrashLoopBackOff` nhưng không có sự kiện liveness failure | `Last State: Terminated`, exit code khác 0, logs lỗi | Có thể process crash vì command/config/bug |
-| `Last State: OOMKilled` | Exit reason `OOMKilled`, memory limit/usage | Xem ứng dụng, memory limit/requests, memory leak |
-| `ImagePullBackOff` | Events pull image/registry/auth/TLS | Container chưa khởi chạy; liveness chưa phải nguyên nhân |
-| Pod `Pending` với `FailedScheduling` | Events tài nguyên/taint/affinity/volume | Scheduler chưa đặt Pod; chưa tới giai đoạn liveness |
-| Pod `Running` nhưng `READY 0/1` và không restart | Readiness failure, liveness vẫn thành công | Không phục vụ traffic; kiểm tra readiness/app dependency |
-| Restart tăng sau rollout | Pod mới có image/config/probe khác, thời gian startup thay đổi | Đối chiếu revision, startup duration và probe thresholds |
-| Nhiều Pod restart cùng thời điểm | Events có thể cùng timeout phụ thuộc chung hoặc cluster resource pressure | Tìm yếu tố chung; tránh coi mỗi Pod là một lỗi độc lập |
+| Liveness endpoint returns 500/404/timeout repeatedly | `Unhealthy`, `Killing` from liveness in `kubectl describe pod` | Check endpoint, port, thresholds, load, and health logic |
+| `CrashLoopBackOff` with no liveness failure events | `Last State: Terminated`, non-zero exit code, error logs | Process likely crashing from command/config/bug |
+| `Last State: OOMKilled` | Exit reason `OOMKilled`, memory limit/usage | Inspect app, memory limits/requests, memory leaks |
+| `ImagePullBackOff` | Image pull/registry/auth/TLS Events | Container hasn't started; liveness is not the cause |
+| Pod `Pending` with `FailedScheduling` | Resource/taint/affinity/volume Events | Scheduler hasn't placed Pod; hasn't reached liveness yet |
+| Pod `Running` yet `READY 0/1` without restarts | Readiness failing, liveness succeeding | Not serving traffic; check readiness/app dependencies |
+| Restarts spike after rollout | New Pods have changed image/config/probes or startup time | Compare revisions, startup duration, and probe thresholds |
+| Multiple Pods restart simultaneously | Events show shared dependency timeouts or cluster resource pressure | Look for common cause instead of treating each Pod independently |
 
-### 9.1. Bộ lệnh gỡ lỗi theo thứ tự
+### 9.1. Ordered Debugging Commands
 
 ```bash
-# Xác nhận cluster và namespace trước khi kiểm tra
+# Verify cluster and namespace before inspecting
 kubectl config current-context
 kubectl -n liveness-lab get pods -o wide
 
-# Đọc sự kiện cụ thể của một Pod
+# Read events for a specific Pod
 kubectl -n liveness-lab describe pod web-unhealthy
 kubectl -n liveness-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# Kiểm tra probe và status bằng JSONPath
+# Inspect probe config and status via JSONPath
 kubectl -n liveness-lab get pod web-unhealthy \
   -o jsonpath='{.spec.containers[0].livenessProbe}{"\n"}{.status.containerStatuses[0].restartCount}{"\n"}{.status.containerStatuses[0].lastState}{"\n"}'
 
-# Logs hiện tại và lần trước, nếu runtime còn giữ
+# Current and previous logs, if retained by runtime
 kubectl -n liveness-lab logs web-unhealthy -c nginx
 kubectl -n liveness-lab logs web-unhealthy -c nginx --previous
 ```
 
-Với Deployment thật, nên bổ sung:
+For real Deployments, add:
 
 ```bash
-# Thay <namespace> và <deployment-name> bằng giá trị thật
+# Replace <namespace> and <deployment-name> with actual values
 kubectl -n <namespace> describe deployment <deployment-name>
 kubectl -n <namespace> get replicasets
 kubectl -n <namespace> rollout status deployment/<deployment-name>
 ```
 
-Các tên trong dấu ngoặc nhọn là **placeholder**, không chạy nguyên văn trong shell. Để xem metric nếu cluster đã cài Metrics Server hoặc pipeline metric phù hợp:
+Angle-bracketed names are **placeholders**; do not run them literally in the shell. To view live metrics if Metrics Server or a compatible pipeline is present:
 
 ```bash
 kubectl -n liveness-lab top pod
 ```
 
-`kubectl top` chỉ cung cấp ảnh chụp mức sử dụng hiện tại, không thay dashboard lịch sử. Khi điều tra restart khó tái hiện, cần kết hợp metric thời gian, log ứng dụng, kubelet/CRI logs (nếu có quyền), hình ảnh manifest thực tế và sự kiện rollout.
+`kubectl top` gives only a point-in-time snapshot, not historical dashboards. When investigating intermittent restarts, combine time-series metrics, app logs, kubelet/CRI logs (if permitted), actual manifests, and rollout events.
 
-### 9.2. Ba tình huống chẩn đoán
+### 9.2. Three Diagnostic Scenarios
 
-**Tình huống A — Cứ khoảng vài chục giây container lại restart.** Events ghi HTTP liveness trả 404, nhưng ứng dụng trả 200 ở đường `/`. Nguyên nhân trực tiếp là **sai path probe**. Đổi path sang health endpoint thực tế, triển khai Pod mới và theo dõi `restartCount` cùng số Pod Ready.
+**Scenario A — Container restarts every few dozen seconds.** Events log HTTP liveness returning 404, yet the app serves 200 on `/`. Direct cause is **wrong probe path**. Update the path to the real health endpoint, roll out new Pods, and watch `restartCount` and Ready Pods.
 
-**Tình huống B — Sau sự cố database, mọi Pod API restart.** Nếu liveness gọi database và coi không kết nối được là “không sống”, cùng sự cố dependency gây nhiều lần restart. Khi ứng dụng có thể tự reconnect, chuyển kiểm tra dependency sang readiness hoặc cơ chế phục hồi phù hợp; giữ liveness tập trung vào tiến trình cục bộ. Sau đó thử mô phỏng mất database ở môi trường kiểm thử.
+**Scenario B — After a database glitch, every API Pod restarts.** If liveness queries the database and treats unreachable DB as "dead", one dependency blip causes cascading restarts. When the app can auto-reconnect, move dependency checks to readiness or proper recovery handling and keep liveness scoped to the local process. Then simulate DB loss in a test environment.
 
-**Tình huống C — Pod mới restart trước khi hoàn tất khởi động.** Startup bình thường mất 90–120 giây, liveness bắt đầu sau 10 giây và thất bại ba lần mỗi 10 giây. Pod bị restart trước khi có thể hoàn tất startup. Thêm startup probe với ngân sách đủ thời gian và đo lại startup thực tế; không giải quyết bằng cách tăng `replicas` đơn thuần.
+**Scenario C — New Pods restart before finishing startup.** Normal startup takes 90–120 seconds, while liveness begins after 10 seconds and fails three times every 10 seconds. Pods get restarted before finishing initialization. Add a startup probe with a sufficient budget and measure actual startup times; do not try fixing this by merely increasing `replicas`.
 
-## 10. Checklist vận hành trước khi bật liveness trong production
+## 10. Operational Checklist Before Enabling Liveness in Production
 
-1. **Xác định triệu chứng restart có thể sửa:** deadlock, tiến trình kẹt không tự hồi phục hoặc lỗi cục bộ cần restart.
-2. **Làm endpoint nhẹ và độc lập:** tránh I/O nặng, phụ thuộc trực tiếp database ngoài và điều kiện tải có thể hồi phục.
-3. **Phân biệt probe:** readiness điều khiển khả năng nhận traffic; startup bảo vệ giai đoạn khởi động; liveness quyết định restart.
-4. **Đo ngưỡng thực tế:** lấy số liệu startup và latency endpoint ở tải cao, cấu hình `periodSeconds`/`timeoutSeconds`/`failureThreshold` vừa đủ.
-5. **Chuẩn bị termination:** xử lý signal, request dở dang, job retry, idempotency, không chỉ tăng grace period theo cảm tính.
-6. **Dự phòng replica và capacity:** tính đến thời gian restart, warm-up và giới hạn node; probe failure có thể làm giảm số endpoint Ready đồng thời.
-7. **Kiểm tra rollout:** thử bản mới ở staging, theo dõi `restartCount`, readiness, rollout, HTTP error rate và latency.
-8. **Giới hạn quyền và dữ liệu nhạy cảm:** health endpoint không được tiết lộ credential hoặc trạng thái nội bộ quá chi tiết ra Internet; dùng mạng và policy phù hợp.
-9. **Ghi nhận sự kiện dài hạn:** metric restart và cảnh báo khi tăng bất thường; Events có thời gian lưu hạn chế, nên cần giải pháp quan sát lịch sử khi production yêu cầu.
-10. **Diễn tập lỗi thật:** mô phỏng tắc nghẽn, startup chậm và dependency outage trong môi trường an toàn để xác nhận probe tạo hành vi phục hồi đúng mong muốn.
+1. **Confirm restartable symptoms:** target deadlocks, unrecoverable hangs, or local faults that restarting fixes.
+2. **Keep endpoints lightweight and independent:** avoid heavy I/O, direct external database calls, and recoverable load conditions.
+3. **Separate probe roles:** readiness controls traffic intake; startup protects initialization; liveness triggers restarts.
+4. **Measure thresholds realistically:** collect startup durations and endpoint latency under high load to size `periodSeconds`/`timeoutSeconds`/`failureThreshold`.
+5. **Prepare termination handling:** handle stop signals, in-flight requests, job retries, and idempotency rather than guessing grace periods.
+6. **Provision replica and capacity headroom:** factor in restart time, warm-up, and node capacity; probe failures can drop Ready endpoints simultaneously.
+7. **Verify rollouts:** test releases in staging, watching `restartCount`, readiness, rollouts, HTTP error rates, and latency.
+8. **Restrict access and sensitive data:** health endpoints must never expose credentials or overly detailed internal state to the Internet; apply appropriate network policies.
+9. **Retain long-term telemetry:** track restart metrics and alert on abnormal spikes; Kubernetes Events expire quickly, so historical observability is needed for production.
+10. **Practice failure drills:** simulate congestion, slow startup, and dependency outages in safe environments to confirm probes recover workloads as intended.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một ứng dụng vẫn có process nhưng bị deadlock. Vì sao liveness có thể hữu ích? Khi nào restart lại làm tình hình xấu hơn?
-2. Readiness thất bại có tự restart container không? Kết quả ảnh hưởng thế nào đến Service?
-3. Startup probe giúp giải quyết vấn đề gì mà chỉ tăng số replica không thể xử lý?
-4. Với `periodSeconds: 5` và `failureThreshold: 4`, khoảng thời gian thất bại liên tục trước khi kubelet hành động được ước lượng thế nào? Có phải đồng hồ chính xác tuyệt đối không?
-5. HTTP liveness trả 404 liên tục nhưng request chính trả 200. Sự cố có thể nằm ở đâu?
-6. Container restart trong cùng Pod có bắt buộc tạo đối tượng Pod mới và UID mới không? Những loại trạng thái nào chắc chắn mất khi process kết thúc?
-7. Vì sao `CrashLoopBackOff` không đủ để kết luận nguyên nhân là liveness?
-8. Một Pod có `Last State: OOMKilled`. Việc tăng `failureThreshold` của liveness có giải quyết gốc rễ không?
-9. Vì sao kiểm tra database trong liveness của mọi replica có thể khiến toàn bộ Deployment mất availability cùng lúc?
-10. Làm cách nào phân biệt một lần khởi động lại container với một Pod mới được Deployment tạo sau khi Pod cũ bị xóa?
-11. Những rủi ro nào xảy ra với WebSocket hoặc consumer queue khi kubelet restart container?
+1. An app still has a live process but is deadlocked. Why can liveness help? When does restarting make things worse?
+2. Does a failing readiness probe automatically restart the container? How does it affect the Service?
+3. What problem does a startup probe solve that simply raising replica counts cannot?
+4. With `periodSeconds: 5` and `failureThreshold: 4`, how is the failure window before kubelet action estimated? Is it an exact wall-clock timer?
+5. HTTP liveness repeatedly gets 404 while main traffic gets 200. Where could the fault lie?
+6. Does an in-place container restart inside a Pod necessarily create a new Pod object and UID? What state is guaranteed lost when a process exits?
+7. Why is `CrashLoopBackOff` insufficient to blame liveness as the root cause?
+8. A Pod has `Last State: OOMKilled`. Does raising liveness `failureThreshold` fix the root issue?
+9. Why can checking a database inside liveness across all replicas take down an entire Deployment's availability at once?
+10. How do you distinguish a container restart from a new Pod created by a Deployment after an old Pod was deleted?
+11. What risks arise for WebSockets or queue consumers when the kubelet restarts a container?
 
-**Gợi ý:** (1) Restart có thể phá deadlock nhưng cũng có thể khuếch đại lỗi tạm thời. (2) Không; readiness tác động tới `Ready` và endpoint phục vụ traffic. (3) Chặn liveness/readiness trong giai đoạn khởi động chậm cho tới khi startup thành công. (4) Ước lượng khoảng `4 × 5 = 20 giây` cho ngân sách kiểm tra thất bại liên tiếp, còn thời gian thực phụ thuộc lần probe đầu và môi trường. (5) Sai path/port của probe hoặc endpoint không phù hợp. (6) Không; process/PID/RAM và kết nối sẽ mất, còn Pod có thể giữ UID. (7) CrashLoopBackOff chỉ nói có retry/backoff; xem Events, Last State và logs. (8) Không; phải điều tra memory. (9) Dependency chung thất bại kích hoạt restart hàng loạt. (10) So sánh Pod UID/container ID/restartCount và ownerReferences. (11) Mất kết nối, công việc chưa ack, cần reconnect/retry/idempotency.
+**Hints:** (1) Restarting can break deadlocks, yet can also amplify transient faults. (2) No; readiness affects `Ready` and serving endpoints. (3) Blocks liveness/readiness during slow startup until startup succeeds. (4) Estimated around `4 × 5 = 20 seconds` for consecutive failures; actual timing varies with first probe timing and environment. (5) Wrong probe path/port or mismatched endpoint. (6) No; process/PID/RAM and connections are lost while the Pod can keep its UID. (7) CrashLoopBackOff only indicates retries/backoff; check Events, Last State, and logs. (8) No; investigate memory. (9) Shared dependency failure triggers simultaneous restarts. (10) Compare Pod UID/container ID/restartCount and ownerReferences. (11) Dropped connections, unacknowledged work; requires reconnect/retry/idempotency.
 
-**Ghi nhớ:** **Liveness quyết định khi nào kubelet cần restart container, readiness quyết định khả năng nhận traffic, startup bảo vệ giai đoạn khởi động.** Liveness tốt phát hiện lỗi tiến trình **không thể tự hồi phục**, đặt ngưỡng dựa trên thực tế, và phối hợp với shutdown, retry, monitoring, Deployment rollout để duy trì trạng thái mong muốn mà không tạo thêm downtime.
+**Key takeaway:** **Liveness decides when the kubelet should restart a container, readiness decides traffic eligibility, and startup protects initialization.** Good liveness detects **unrecoverable** process failures, uses thresholds grounded in real data, and works together with shutdown, retries, monitoring, and Deployment rollouts to preserve desired state without causing extra downtime.

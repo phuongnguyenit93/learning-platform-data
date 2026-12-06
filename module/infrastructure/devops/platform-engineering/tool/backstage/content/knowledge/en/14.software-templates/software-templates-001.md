@@ -1,50 +1,50 @@
-# Vai trò của Software Templates trong quy trình tự phục vụ
+# The Role of Software Templates in Self-Service Workflows
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích Software Templates (Scaffolder) giúp biến quy trình khởi tạo phần mềm thành trải nghiệm tự phục vụ như thế nào.
-- Phân biệt Template entity trong Software Catalog với Scaffolder frontend, backend và các action.
-- Mô tả vòng đời từ khám phá template, nhập tham số, review, thực thi task đến publish repository và đăng ký Component.
-- Đọc cấu trúc template.yaml: metadata, spec.parameters, spec.steps và spec.output.
-- Thiết kế form theo JSON Schema, field picker, validation và bước nhập có điều kiện.
-- Kết hợp built-in actions, SCM integrations, secrets và custom actions.
-- Kiểm soát quyền, theo dõi task, xử lý lỗi, kiểm thử và quản trị template trong môi trường doanh nghiệp.
+- Explain how Software Templates (Scaffolder) turn software initialization workflows into a self-service experience.
+- Distinguish a Template entity in the Software Catalog from the Scaffolder frontend, backend, and actions.
+- Describe the lifecycle from template discovery, parameter entry, review, and task execution to repository publishing and Component registration.
+- Read the structure of `template.yaml`: `metadata`, `spec.parameters`, `spec.steps`, and `spec.output`.
+- Design forms with JSON Schema, field pickers, validation, and conditional input steps.
+- Combine built-in actions, SCM integrations, secrets, and custom actions.
+- Control permissions, monitor tasks, handle errors, test, and govern templates in an enterprise environment.
 
-## 1. Vì sao developer portal cần Software Templates?
+## 1. Why Does a Developer Portal Need Software Templates?
 
-Khi một nhóm phát triển tạo service mới, họ thường phải lặp lại nhiều công việc: tạo repository, dựng cấu trúc source code, thêm pipeline, thiết lập kiểm thử, cấu hình container, viết metadata Catalog, tạo tài liệu, khai báo owner và đăng ký hệ thống triển khai. Nếu mỗi nhóm tự làm theo cách riêng, chất lượng và mức độ tuân thủ sẽ khác nhau; nếu phải nhờ nhóm nền tảng thực hiện từng yêu cầu, thời gian chờ tăng và nhóm nền tảng trở thành nút thắt.
+When a development team creates a new service, they often have to repeat many tasks: creating a repository, setting up the source code structure, adding a pipeline, configuring tests, setting up containers, writing Catalog metadata, creating documentation, declaring an owner, and registering with deployment systems. If each team does this in their own way, quality and compliance levels will vary; if they have to ask the platform team to fulfill every request, wait times increase and the platform team becomes a bottleneck.
 
-**Software Templates** đưa quy trình khởi tạo đã được chuẩn hóa vào Backstage để lập trình viên tự thực hiện qua một biểu mẫu và một lần chạy có thể theo dõi. Thay vì đọc một tài liệu dài rồi tự ghép nhiều bước, người dùng chọn một mẫu phù hợp, cung cấp thông tin cần thiết và nhận kết quả như repository, pull request hoặc entity đã được đăng ký vào Catalog.
+**Software Templates** bring standardized initialization workflows into Backstage so developers can execute them independently through a form and a trackable run. Instead of reading a long document and manually piecing together multiple steps, users choose an appropriate template, provide the required information, and receive outputs such as a repository, pull request, or entity already registered in the Catalog.
 
-Trong module **DEVOPS_BACKSTAGE**, Software Templates là một phần quan trọng của trải nghiệm tự phục vụ cùng Software Catalog, metadata ownership và TechDocs. Một template tốt giúp nhóm nền tảng đóng gói cách làm đã được kiểm chứng thành quy trình có thể tái sử dụng, còn nhóm phát triển vẫn chủ động khởi tạo phần mềm theo nhu cầu.
+In the **DEVOPS_BACKSTAGE** module, Software Templates are a key part of the self-service experience alongside the Software Catalog, ownership metadata, and TechDocs. A good template enables the platform team to package proven practices into a reusable workflow, while development teams remain empowered to initialize software on demand.
 
-Các lợi ích chính:
+Key benefits:
 
-| Giá trị | Ý nghĩa trong quy trình |
+| Value | Significance in the Workflow |
 | --- | --- |
-| **Giảm thời gian khởi tạo** | Tạo repository và cấu trúc dự án theo một quy trình có sẵn |
-| **Chuẩn hóa** | Mọi service mới có sẵn metadata, kiểm thử, pipeline và tài liệu cơ bản |
-| **Tự phục vụ** | Lập trình viên có thể tạo tài nguyên mà không cần yêu cầu thủ công cho từng bước |
-| **Giảm sai sót** | Form kiểm tra dữ liệu đầu vào và action thực hiện các bước theo thứ tự |
-| **Governance by default** | Owner, lifecycle, repository policy, security defaults và TechDocs có thể được đưa vào skeleton |
-| **Khả năng truy vết** | Mỗi lần chạy là một task có trạng thái và log |
+| **Reduced initialization time** | Create repositories and project structures using a prebuilt workflow |
+| **Standardization** | Every new service comes with baseline metadata, tests, pipelines, and documentation |
+| **Self-service** | Developers can provision resources without manual requests for each step |
+| **Reduced errors** | Forms validate input data and actions execute steps in sequence |
+| **Governance by default** | Owner, lifecycle, repository policies, security defaults, and TechDocs can be embedded in the skeleton |
+| **Traceability** | Every run is a task with status and logs |
 
-Template không tự động làm cho một quy trình trở nên đúng. Nhóm nền tảng vẫn phải thiết kế skeleton, chọn action đáng tin cậy, kiểm soát credential, duy trì template và kiểm tra kết quả sau khi tạo.
+Templates do not automatically make a workflow correct. The platform team still must design the skeleton, choose reliable actions, manage credentials, maintain the template, and verify the generated output.
 
-## 2. Software Templates gồm những thành phần nào?
+## 2. What Components Make Up Software Templates?
 
-Software Templates thường được gọi là **Scaffolder**. Cần phân biệt bốn thành phần:
+Software Templates are commonly referred to as **Scaffolder**. Four components should be distinguished:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Template entity** | Bản mô tả quy trình, được lưu trong Software Catalog với kind Template |
-| **Scaffolder frontend** | Hiển thị danh sách template, form nhập liệu, trang review, trạng thái chạy và kết quả |
-| **Scaffolder backend** | Tạo task, quản lý workspace, thực thi các action và lưu trạng thái/log |
-| **Scaffolder action** | Một thao tác có tên và input/output schema, ví dụ fetch source, publish Git hoặc đăng ký Catalog entity |
+| **Template entity** | The workflow definition, stored in the Software Catalog with kind `Template` |
+| **Scaffolder frontend** | Displays the template list, input forms, review page, execution status, and results |
+| **Scaffolder backend** | Creates tasks, manages workspaces, executes actions, and stores status/logs |
+| **Scaffolder action** | A named operation with an input/output schema, such as fetching source, publishing to Git, or registering a Catalog entity |
 
-Một template không phải là một script shell đơn lẻ. Nó là một hợp đồng khai báo gồm metadata, input schema và chuỗi action. Backend chạy các action đã được cài đặt/đăng ký trong ứng dụng.
+A template is not a standalone shell script. It is a declarative contract consisting of metadata, an input schema, and a sequence of actions. The backend runs the actions installed/registered in the application.
 
 ~~~mermaid
 flowchart TD
@@ -62,13 +62,13 @@ flowchart TD
     Out --> Entity[Component in Catalog]
 ~~~
 
-Catalog lưu và phân phối định nghĩa template. Scaffolder backend thực thi định nghĩa đó. Việc một Template entity xuất hiện trong Catalog không có nghĩa task của nó đã chạy; và task chạy thành công cũng không tự đảm bảo mọi tài nguyên bên ngoài đã được cấu hình đúng nếu action chỉ hoàn thành một phần công việc.
+The Catalog stores and distributes template definitions. The Scaffolder backend executes those definitions. The appearance of a Template entity in the Catalog does not mean its task has run; and a successful task run does not automatically guarantee that all external resources are properly configured if an action only completes part of the work.
 
-## 3. Template là một entity trong Software Catalog
+## 3. A Template Is an Entity in the Software Catalog
 
-Template được lưu trong Catalog với kind **Template**. Tệp mô tả thường có tên **template.yaml** và dùng API version **scaffolder.backstage.io/v1beta3**.
+Templates are stored in the Catalog with kind **Template**. The descriptor file is usually named **template.yaml** and uses API version **scaffolder.backstage.io/v1beta3**.
 
-Ví dụ cấu trúc tối thiểu:
+Example minimal structure:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -76,7 +76,7 @@ kind: Template
 metadata:
   name: node-service
   title: Node.js Service
-  description: Tạo service Node.js theo tiêu chuẩn của tổ chức
+  description: Create a Node.js service following organizational standards
   tags:
     - nodejs
     - service
@@ -87,23 +87,23 @@ spec:
   steps: []
 ~~~
 
-Các trường quan trọng:
+Important fields:
 
-- **metadata.name:** định danh Template entity trong Catalog.
-- **metadata.title:** tên dễ đọc hiển thị cho người dùng.
-- **metadata.description:** giải thích template tạo ra gì và khi nào nên dùng.
-- **metadata.tags:** hỗ trợ tìm kiếm/phân loại template.
-- **spec.owner:** nhóm chịu trách nhiệm duy trì template.
-- **spec.type:** loại template, ví dụ service, website hoặc loại do tổ chức quy ước.
-- **spec.parameters:** các bước form và schema của dữ liệu đầu vào.
-- **spec.steps:** các action backend được thực thi.
-- **spec.output:** liên kết và thông tin hiển thị sau khi task hoàn tất.
+- **metadata.name:** identifier of the Template entity in the Catalog.
+- **metadata.title:** human-readable name displayed to users.
+- **metadata.description:** explains what the template creates and when to use it.
+- **metadata.tags:** supports searching/categorizing templates.
+- **spec.owner:** team responsible for maintaining the template.
+- **spec.type:** template type, such as `service`, `website`, or a type standardized by the organization.
+- **spec.parameters:** form steps and input data schemas.
+- **spec.steps:** backend actions to be executed.
+- **spec.output:** links and information displayed after the task completes.
 
-**spec.owner** rất quan trọng trong vận hành. Khi một template lỗi do skeleton cũ, action không còn tồn tại hoặc quy tắc publish thay đổi, người dùng cần biết nhóm nào chịu trách nhiệm cập nhật.
+**spec.owner** is critical in operations. When a template fails due to an outdated skeleton, a deprecated action, or changing publish rules, users need to know which team is responsible for updating it.
 
-### 3.1. Đưa template vào Catalog
+### 3.1. Adding Templates to the Catalog
 
-Có thể lưu template trong một repository tập trung và đăng ký template.yaml qua Catalog location:
+Templates can be stored in a centralized repository and `template.yaml` registered via a Catalog location:
 
 ~~~yaml
 catalog:
@@ -114,19 +114,19 @@ catalog:
         - allow: [Template]
 ~~~
 
-Rule **allow: [Template]** cho phép Catalog nhận entity Template từ location này. Nếu rule của tổ chức không cho phép kind Template, file vẫn có thể tồn tại trong Git nhưng không xuất hiện trong danh sách template của Scaffolder.
+The **allow: [Template]** rule permits the Catalog to ingest `Template` entities from this location. If the organization's rules do not allow kind `Template`, the file may exist in Git but will not appear in the Scaffolder template list.
 
-Một số cách đưa template vào Catalog:
+Ways to bring templates into the Catalog include:
 
-- Static location trong app-config.yaml.
-- Đăng ký location qua Catalog Import.
-- Discovery provider hoặc integration chuyên dụng để tìm template theo quy ước của tổ chức.
+- Static locations in `app-config.yaml`.
+- Registering a location via Catalog Import.
+- Discovery providers or dedicated integrations to find templates based on organizational conventions.
 
-Sau khi thêm hoặc sửa template ở location, Catalog cần refresh location để nạp phiên bản mới. Nếu UI vẫn hiển thị form cũ, hãy kiểm tra trạng thái refresh và processing của location.
+After adding or editing a template at a location, the Catalog must refresh the location to load the new version. If the UI still shows the old form, check the refresh and processing status of the location.
 
-### 3.2. Tách template definition và skeleton
+### 3.2. Separating the Template Definition and Skeleton
 
-Một cấu trúc repository thường gặp:
+A common repository structure:
 
 ~~~text
 platform-templates/
@@ -146,77 +146,77 @@ platform-templates/
             └── mkdocs.yml
 ~~~
 
-**template.yaml** mô tả form và hành động; **skeleton/** chứa các file sẽ được sao chép/render để tạo dự án. Tách hai phần giúp nhóm nền tảng cập nhật form và code mẫu có chủ đích, đồng thời review thay đổi trong Git.
+**template.yaml** describes the form and actions; **skeleton/** contains the files that will be copied/rendered to create the project. Separating the two parts helps the platform team intentionally update forms and sample code while reviewing changes in Git.
 
-## 4. Quy trình tự phục vụ từ góc nhìn người dùng
+## 4. The Self-Service Workflow from the User's Perspective
 
-Trải nghiệm cơ bản ở **/create** thường gồm các bước:
+The basic experience at **/create** typically consists of these steps:
 
-1. **Discover:** người dùng mở danh sách template, tìm theo tên/tag/loại và đọc mô tả.
-2. **Choose:** chọn template phù hợp với loại service hoặc use case.
-3. **Fill in:** nhập các tham số theo wizard, ví dụ tên service, owner, mô tả, repository, ngôn ngữ hoặc môi trường.
-4. **Review:** kiểm tra lại thông tin trước khi chạy.
-5. **Create:** frontend gửi yêu cầu tạo task tới Scaffolder backend.
-6. **Execute:** backend chạy các action theo thứ tự và hiển thị tiến độ/log.
-7. **Result:** trang hoàn tất cung cấp link tới repository, entity Catalog hoặc tài nguyên được tạo.
-8. **Operate:** nhóm phát triển tiếp tục làm việc trên repository và các công cụ DevOps đã được thiết lập.
+1. **Discover:** the user opens the template list, searches by name/tag/type, and reads descriptions.
+2. **Choose:** selects the template matching the service type or use case.
+3. **Fill in:** enters parameters in the wizard, such as service name, owner, description, repository, language, or environment.
+4. **Review:** double-checks the information before running.
+5. **Create:** the frontend sends a request to create a task to the Scaffolder backend.
+6. **Execute:** the backend runs actions sequentially and displays progress/logs.
+7. **Result:** the completion page provides links to the repository, Catalog entity, or created resources.
+8. **Operate:** the development team continues working on the repository and configured DevOps tools.
 
 ~~~mermaid
 flowchart LR
-    A[Chọn template] --> B[Nhập parameters]
+    A[Select template] --> B[Enter parameters]
     B --> C[Review]
-    C --> D{Xác nhận?}
-    D -->|Quay lại| B
-    D -->|Create| E[Tạo task]
-    E --> F[Chạy các actions]
+    C --> D{Confirm?}
+    D -->|Back| B
+    D -->|Create| E[Create task]
+    E --> F[Run actions]
     F --> G{Task status}
     G -->|Completed| H[Repository + Catalog links]
-    G -->|Failed| I[Xem log / sửa / chạy lại]
-    G -->|Cancelled| J[Kiểm tra side effects đã hoàn thành]
+    G -->|Failed| I[Inspect logs / fix / rerun]
+    G -->|Cancelled| J[Check completed side effects]
 ~~~
 
-Review page giúp phát hiện sai tên repository, owner hoặc cấu hình trước khi có side effect. Tuy nhiên, review không thay thế validation ở backend: request có thể được gửi trực tiếp qua API, nên backend vẫn phải xác thực input và quyền.
+The Review page helps catch mistakes in repository names, owners, or configurations before any side effects occur. However, review does not replace backend validation: requests can be sent directly via API, so the backend must still validate inputs and permissions.
 
-## 5. spec.parameters: thiết kế form có kiểm tra
+## 5. spec.parameters: Designing Validated Forms
 
-**spec.parameters** mô tả các trường người dùng nhập. Mỗi phần tử trong mảng là một bước của wizard và dùng JSON Schema để xác định kiểu dữ liệu, trường bắt buộc, enum, giới hạn và cấu trúc lồng nhau.
+**spec.parameters** defines the fields users fill in. Each element in the array is a wizard step and uses JSON Schema to define data types, required fields, enums, constraints, and nested structures.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
   parameters:
-    - title: Thông tin service
-      description: Khai báo danh tính và trách nhiệm của service
+    - title: Service information
+      description: Declare service identity and responsibility
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           minLength: 3
           maxLength: 40
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
-          description: Tên duy nhất, dùng chữ thường và dấu gạch ngang
+          description: Unique name using lowercase letters and hyphens
         description:
-          title: Mô tả
+          title: Description
           type: string
           maxLength: 200
         owner:
-          title: Nhóm sở hữu
+          title: Owning team
           type: string
           ui:field: OwnerPicker
           ui:options:
             catalogFilter:
               kind: Group
-    - title: Công nghệ và repository
+    - title: Technology and repository
       required:
         - language
         - repoUrl
       properties:
         language:
-          title: Ngôn ngữ
+          title: Language
           type: string
           enum:
             - TypeScript
@@ -231,43 +231,43 @@ spec:
               - github.com
 ~~~
 
-Ở đây, người dùng không phải tự gõ entity reference cho owner hoặc đoán định dạng repository URL. **OwnerPicker** cho phép chọn Group từ Catalog; **RepoUrlPicker** giúp chọn SCM host và repository location được hỗ trợ.
+Here, users do not need to manually type an entity reference for the owner or guess the repository URL format. **OwnerPicker** lets them pick a Group from the Catalog; **RepoUrlPicker** helps select supported SCM hosts and repository locations.
 
-### 5.1. Một bước form hay nhiều bước?
+### 5.1. Single-Step Form or Multi-Step Form?
 
-Có thể khai báo một object lớn trong một form hoặc nhiều phần tử trong parameters để chia wizard thành các bước.
+You can declare one large object in a single form or multiple items in `parameters` to split the wizard into steps.
 
-Nên tách form khi:
+Split the form when:
 
-- Có các nhóm thông tin khác nhau như service metadata, repository và deployment.
-- Người dùng cần hiểu mục đích từng phần trước khi nhập.
-- Một số trường chỉ cần xuất hiện khi chọn một tùy chọn cụ thể.
-- Form quá dài và khó review.
+- There are distinct groups of information such as service metadata, repository, and deployment.
+- Users need to understand the purpose of each section before entering data.
+- Certain fields only need to appear when a specific option is selected.
+- The form is too long and difficult to review.
 
-Không nên chia quá nhiều bước nhỏ khiến người dùng phải liên tục bấm Next/Back. Mỗi bước nên có một mục đích rõ ràng.
+Avoid breaking forms into too many tiny steps that force users to repeatedly click Next/Back. Each step should have a clear purpose.
 
-### 5.2. Dùng ui:field và ui:options
+### 5.2. Using ui:field and ui:options
 
-JSON Schema mô tả dữ liệu; các thuộc tính **ui:*** điều khiển cách form hiển thị.
+JSON Schema describes the data; **ui:*** properties control how the form is rendered.
 
-| Field extension | Công dụng |
+| Field extension | Purpose |
 | --- | --- |
-| **OwnerPicker** | Chọn User hoặc Group từ Catalog |
-| **RepoUrlPicker** | Chọn host, owner/project và repository |
-| **RepoBranchPicker** | Chọn branch từ repository |
-| **EntityPicker** | Chọn entity theo kind/filter |
-| **Secret** | Nhập giá trị nhạy cảm dưới dạng secret field |
+| **OwnerPicker** | Select a User or Group from the Catalog |
+| **RepoUrlPicker** | Select host, owner/project, and repository |
+| **RepoBranchPicker** | Select a branch from a repository |
+| **EntityPicker** | Select an entity by kind/filter |
+| **Secret** | Enter a sensitive value as a secret field |
 
-Field extension có thể được giới hạn bằng ui:options. Ví dụ RepoUrlPicker có thể dùng allowedHosts, allowedOwners và allowedRepos để giới hạn đích publish. Các host được cho phép cần tương ứng với SCM integrations đã cấu hình trong ứng dụng.
+Field extensions can be constrained using `ui:options`. For instance, `RepoUrlPicker` can use `allowedHosts`, `allowedOwners`, and `allowedRepos` to restrict publish targets. Allowed hosts must match the SCM integrations configured in the application.
 
-### 5.3. Hiển thị bước nhập có điều kiện
+### 5.3. Displaying Conditional Input Steps
 
-Khi người dùng chọn cloud provider, form có thể hiển thị phần cấu hình riêng cho provider đó:
+When a user selects a cloud provider, the form can show configuration specific to that provider:
 
 ~~~yaml
 spec:
   parameters:
-    - title: Chọn nền tảng
+    - title: Select platform
       required:
         - cloudProvider
       properties:
@@ -275,21 +275,21 @@ spec:
           type: string
           enum: [AWS, GCP, Azure]
 
-    - title: Cấu hình AWS
+    - title: AWS Configuration
       when: ${{ parameters.cloudProvider === 'AWS' }}
       properties:
         awsRegion:
           type: string
           title: AWS Region
 
-    - title: Cấu hình GCP
+    - title: GCP Configuration
       when: ${{ parameters.cloudProvider === 'GCP' }}
       properties:
         gcpProjectId:
           type: string
           title: GCP Project ID
 
-    - title: Cấu hình Azure
+    - title: Azure Configuration
       when: ${{ parameters.cloudProvider === 'Azure' }}
       properties:
         azureSubscriptionId:
@@ -297,41 +297,41 @@ spec:
           title: Azure Subscription ID
 ~~~
 
-**when** điều khiển việc hiển thị và validation của các parameter steps. Nó khác với **if** trong spec.steps: when quyết định người dùng nhìn thấy bước form nào; if quyết định backend có thực thi một action step hay không.
+**when** controls the visibility and validation of parameter steps. It differs from **if** in `spec.steps`: `when` determines which form step the user sees; `if` determines whether the backend executes an action step.
 
-Các trường dùng trong when cần được kiểm tra ở bước không điều kiện trước đó. Nếu trường quyết định nhánh chưa được validation, người dùng có thể bỏ qua một bước cấu hình mà backend cần.
+Fields used in `when` should be validated in an earlier unconditional step. If the branching field is not validated, users might skip a configuration step that the backend needs.
 
-### 5.4. Validation và trải nghiệm form
+### 5.4. Validation and Form Experience
 
-JSON Schema hỗ trợ các ràng buộc như:
+JSON Schema supports constraints such as:
 
-- **required:** bắt buộc nhập.
-- **type:** kiểu string, number, boolean, array hoặc object.
-- **enum:** danh sách giá trị được phép.
-- **minLength, maxLength, pattern:** giới hạn chuỗi.
-- **minimum, maximum:** giới hạn số.
-- **items:** schema cho từng phần tử mảng.
+- **required:** mandatory input.
+- **type:** `string`, `number`, `boolean`, `array`, or `object`.
+- **enum:** list of allowed values.
+- **minLength, maxLength, pattern:** string constraints.
+- **minimum, maximum:** numeric constraints.
+- **items:** schema for each array element.
 
-Validation giúp giảm lỗi do người dùng nhập, nhưng action vẫn cần kiểm tra điều kiện nghiệp vụ trước khi gọi hệ thống ngoài. Ví dụ, pattern có thể bảo đảm tên repository đúng cú pháp, nhưng không chứng minh repository đó chưa tồn tại hoặc người dùng có quyền tạo nó.
+Validation helps reduce user input errors, but actions still must check business conditions before calling external systems. For example, `pattern` can ensure a repository name has valid syntax, but it cannot prove the repository does not already exist or that the user has permission to create it.
 
-## 6. spec.steps: biến input thành một quy trình thực thi
+## 6. spec.steps: Turning Input into an Executable Workflow
 
-**spec.steps** là danh sách action chạy theo thứ tự trong Scaffolder backend. Mỗi step thường có:
+**spec.steps** is a list of actions run sequentially in the Scaffolder backend. Each step typically has:
 
-- **id:** định danh step duy nhất trong template.
-- **name:** tên hiển thị cho người dùng.
-- **action:** ID của action đã đăng ký trong backend.
-- **input:** dữ liệu truyền vào action.
-- **if:** điều kiện bỏ qua hoặc thực hiện step.
-- **each:** lặp một step trên danh sách phần tử.
+- **id:** unique step identifier within the template.
+- **name:** display name shown to the user.
+- **action:** ID of an action registered in the backend.
+- **input:** data passed into the action.
+- **if:** condition to skip or execute the step.
+- **each:** repeat a step over a list of items.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
   steps:
     - id: fetchBase
-      name: Lấy skeleton
+      name: Fetch skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -341,40 +341,40 @@ spec:
           owner: ${{ parameters.owner }}
 
     - id: publish
-      name: Tạo repository
+      name: Create repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
         description: ${{ parameters.description }}
 
     - id: register
-      name: Đăng ký Catalog
+      name: Register in Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
         catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Step đầu render skeleton vào task workspace. Step publish lấy các file đã render trong workspace để tạo repository. Step thứ ba dùng output của step publish để đăng ký Component. Việc nối output giúp template mô tả một quy trình có dữ liệu đi xuyên suốt, không cần người dùng sao chép URL thủ công giữa các màn hình.
+The first step renders the skeleton into the task workspace. The `publish` step takes the rendered files from the workspace to create the repository. The third step uses the `publish` step's output to register the Component. Chaining outputs lets a template describe an end-to-end data flow without requiring users to manually copy URLs across screens.
 
-### 6.1. Các context biểu thức thường dùng
+### 6.1. Common Expression Contexts
 
-Scaffolder dùng biểu thức **${{ ... }}** trong template:
+Scaffolder uses **${{ ... }}** expressions in templates:
 
-| Context | Mục đích | Ví dụ |
+| Context | Purpose | Example |
 | --- | --- | --- |
-| **parameters** | Giá trị người dùng nhập | ${{ parameters.name }} |
-| **steps** | Output từ action đã chạy | ${{ steps.publish.output.remoteUrl }} |
-| **secrets** | Secret được truyền cho task | ${{ secrets.apiToken }} |
-| **environment.parameters** | Giá trị mặc định do môi trường cấp | ${{ environment.parameters.region }} |
-| **environment.secrets** | Secret cấu hình tập trung ở backend | ${{ environment.secrets.GITHUB_TOKEN }} |
-| **each** | Giá trị hiện tại trong step có each | ${{ each.value }} |
+| **parameters** | Values entered by the user | `${{ parameters.name }}` |
+| **steps** | Output from an already executed action | `${{ steps.publish.output.remoteUrl }}` |
+| **secrets** | Secrets passed to the task | `${{ secrets.apiToken }}` |
+| **environment.parameters** | Default values provided by the environment | `${{ environment.parameters.region }}` |
+| **environment.secrets** | Centrally configured secrets on the backend | `${{ environment.secrets.GITHUB_TOKEN }}` |
+| **each** | Current value in a step using `each` | `${{ each.value }}` |
 
-Trong action fetch:template, dữ liệu đưa vào values được dùng để render file skeleton. Không phải mọi context đều có mặt ở mọi vị trí; hãy dùng đúng context mà action/template hỗ trợ.
+In the `fetch:template` action, data passed into `values` is used to render skeleton files. Not every context is available everywhere; use only the contexts supported by the action/template.
 
-### 6.2. Điều kiện thực thi và lặp step
+### 6.2. Conditional Execution and Repeating Steps
 
-Ví dụ chỉ chạy bước deploy khi người dùng chọn bật deployment:
+Example of running a deploy step only when the user enables deployment:
 
 ~~~yaml
 steps:
@@ -387,47 +387,47 @@ steps:
       environment: ${{ parameters.environment }}
 ~~~
 
-Với each, cùng một action có thể chạy cho nhiều phần tử:
+With `each`, the same action can run for multiple items:
 
 ~~~yaml
 steps:
   - id: createDocs
-    name: Tạo tài liệu cho từng module
+    name: Create documentation for each module
     each: ${{ parameters.modules }}
     action: acme:createModuleDocs
     input:
       moduleName: ${{ each.value }}
 ~~~
 
-Không dùng each để tạo một chuỗi side effect lớn mà không có kiểm soát. Hãy cân nhắc giới hạn số phần tử, khả năng retry và cách xử lý khi một phần tử thất bại.
+Do not use `each` to trigger a large chain of side effects without controls. Consider limiting the item count, retry behavior, and how to handle failure of a single item.
 
-### 6.3. Đặt tên step/action dễ tham chiếu
+### 6.3. Naming Steps and Actions for Easy Reference
 
-ID của step được dùng trong biểu thức output. Khi đặt tên step hoặc custom action được tham chiếu trong biểu thức, nên dùng camelCase. Dấu gạch ngang trong một step ID có thể bị parser hiểu như phép trừ khi dùng cú pháp dấu chấm; nếu cần giữ tên có dấu gạch ngang, dùng bracket notation, ví dụ **steps['my-step'].output.value**.
+A step's ID is used in output expressions. When naming a step or custom action referenced in expressions, use camelCase. A hyphen in a step ID may be interpreted by the parser as subtraction when using dot notation; if you need to keep hyphenated names, use bracket notation, such as **steps['my-step'].output.value**.
 
-## 7. Built-in actions và custom actions
+## 7. Built-in Actions and Custom Actions
 
-Scaffolder backend cung cấp các action cho những công việc phổ biến:
+The Scaffolder backend provides actions for common tasks:
 
-| Nhóm | Action thường gặp | Vai trò |
+| Group | Common Actions | Role |
 | --- | --- | --- |
-| Fetch | **fetch:template**, **fetch:plain** | Lấy skeleton, render biến hoặc sao chép file |
-| Publish SCM | **publish:github**, **publish:gitlab** và action tương ứng provider khác | Tạo repository hoặc publish nội dung |
-| Pull/Merge request | Action của SCM module | Mở pull request/merge request theo provider |
-| Catalog | **catalog:register** | Đăng ký entity mới vào Software Catalog |
-| Debug/utility | **debug:log** và các action tiện ích | Phục vụ kiểm tra hoặc tác vụ hỗ trợ |
-| Infrastructure/Cloud | Action từ module tích hợp hoặc plugin nội bộ | Tạo tài nguyên, gọi API cloud/CI/CD |
+| Fetch | **fetch:template**, **fetch:plain** | Fetch skeletons, render variables, or copy files |
+| Publish SCM | **publish:github**, **publish:gitlab**, and corresponding provider actions | Create repositories or publish content |
+| Pull/Merge request | SCM module actions | Open pull requests/merge requests per provider |
+| Catalog | **catalog:register** | Register a new entity into the Software Catalog |
+| Debug/utility | **debug:log** and utility actions | Support testing or helper operations |
+| Infrastructure/Cloud | Actions from integration modules or internal plugins | Provision resources, call cloud/CI/CD APIs |
 
-Một số SCM actions nằm trong các package module riêng như:
+Several SCM actions live in separate module packages such as:
 
 - GitHub: **@backstage/plugin-scaffolder-backend-module-github**.
 - GitLab: **@backstage/plugin-scaffolder-backend-module-gitlab**.
 - Azure DevOps: **@backstage/plugin-scaffolder-backend-module-azure**.
-- Bitbucket Cloud và Bitbucket Server: module tương ứng.
+- Bitbucket Cloud and Bitbucket Server: corresponding modules.
 
-Action module phải được cài vào backend và đăng ký khi khởi động. Chỉ viết action publish:github trong YAML chưa đủ nếu backend chưa cài/đăng ký action đó.
+Action modules must be installed in the backend and registered at startup. Simply writing `action: publish:github` in YAML is not enough if the backend has not installed/registered that action.
 
-Ví dụ đăng ký module GitHub trong New Backend System:
+Example registering the GitHub module in the New Backend System:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -440,44 +440,44 @@ backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.start();
 ~~~
 
-Module GitHub bổ sung các action SCM tương ứng vào Scaffolder backend. Các action của provider khác cần cài và đăng ký module riêng theo hướng dẫn của package.
+The GitHub module adds the corresponding SCM actions to the Scaffolder backend. Actions for other providers require installing and registering their respective modules according to package documentation.
 
-### 7.1. Khi nào cần custom action?
+### 7.1. When Is a Custom Action Needed?
 
-Tạo custom action khi quy trình cần:
+Create a custom action when the workflow needs to:
 
-- Gọi API nội bộ chưa có action tương ứng.
-- Tạo cấu hình trên nền tảng triển khai hoặc hệ thống quản trị.
-- Áp dụng logic chuẩn hóa đặc thù của tổ chức.
-- Tích hợp một bước kiểm tra chất lượng hoặc security gate.
-- Ghi nhận dữ liệu vào hệ thống khác sau khi repository được publish.
+- Call an internal API that has no existing action.
+- Create configurations on a deployment platform or management system.
+- Apply organization-specific standardization logic.
+- Integrate a quality check or security gate step.
+- Record data in another system after a repository is published.
 
-Custom action nên khai báo input/output schema, mô tả rõ side effect và xử lý lỗi có thể hiểu được. Không nên tạo một action tổng quát nhận shell command tùy ý từ template; cách đó biến template thành cơ chế thực thi mã không được kiểm soát.
+Custom actions should declare input/output schemas, clearly describe side effects, and handle errors understandably. Avoid building a generic action that accepts arbitrary shell commands from templates; doing so turns templates into an uncontrolled code execution mechanism.
 
-### 7.2. Action cần có tính idempotent
+### 7.2. Actions Should Be Idempotent
 
-Task có thể được retry hoặc phục hồi sau sự cố. Một action có thể đã hoàn tất side effect ở hệ thống ngoài nhưng chưa được ghi nhận là hoàn tất trong task. Khi chạy lại, action có thể được gọi lần nữa.
+Tasks may be retried or recovered after an incident. An action might have completed its side effect in an external system without being recorded as finished in the task. Upon rerun, the action can be invoked again.
 
-Vì vậy, custom action nên:
+Therefore, custom actions should:
 
-- Dùng idempotency key hoặc định danh tài nguyên ổn định.
-- Kiểm tra tài nguyên đã tồn tại trước khi tạo.
-- Phân biệt create/update/reconcile.
-- Không tạo duplicate repository, namespace hoặc deployment khi retry.
-- Ghi lại kết quả đủ để step tiếp theo tiếp tục an toàn.
+- Use an idempotency key or stable resource identifier.
+- Check whether the resource already exists before creating it.
+- Distinguish between create, update, and reconcile.
+- Avoid creating duplicate repositories, namespaces, or deployments on retry.
+- Record sufficient results so subsequent steps can proceed safely.
 
-## 8. Ví dụ end-to-end: tạo một backend service
+## 8. End-to-End Example: Creating a Backend Service
 
-Giả sử nhóm nền tảng cung cấp template tạo Node.js service với các yêu cầu:
+Suppose the platform team provides a template for creating a Node.js service with the following requirements:
 
-1. Người dùng nhập tên, mô tả và owner.
-2. Chọn GitHub repository.
-3. Backstage render skeleton.
-4. Tạo repository private.
-5. Đăng ký catalog-info.yaml vào Catalog.
-6. Trả link repository và entity Catalog.
+1. The user enters a name, description, and owner.
+2. Selects a GitHub repository.
+3. Backstage renders the skeleton.
+4. Creates a private repository.
+5. Registers `catalog-info.yaml` into the Catalog.
+6. Returns links to the repository and Catalog entity.
 
-### 8.1. Template definition
+### 8.1. Template Definition
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -485,7 +485,7 @@ kind: Template
 metadata:
   name: node-backend-service
   title: Node.js Backend Service
-  description: Tạo backend service theo tiêu chuẩn nền tảng
+  description: Create a backend service following platform standards
   tags:
     - nodejs
     - backend
@@ -564,11 +564,11 @@ spec:
         entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Ví dụ này cần backend đã đăng ký fetch:template, publish:github và catalog:register; GitHub integration cũng phải được cấu hình với quyền phù hợp. Tên action, input và output cần khớp phiên bản module đã cài.
+This example requires the backend to have registered `fetch:template`, `publish:github`, and `catalog:register`; the GitHub integration must also be configured with appropriate permissions. Action names, inputs, and outputs must match the installed module versions.
 
-### 8.2. Skeleton file
+### 8.2. Skeleton File
 
-Tệp skeleton/catalog-info.yaml:
+The `skeleton/catalog-info.yaml` file:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -582,27 +582,27 @@ spec:
   owner: ${{ values.owner }}
 ~~~
 
-Tệp này được render khi fetch:template chạy. Các giá trị parameters phải được chuyển vào input.values; trong skeleton, dùng context values.
+This file is rendered when `fetch:template` runs. Parameter values must be passed into `input.values`; inside the skeleton, use the `values` context.
 
-### 8.3. Kết quả người dùng nhận được
+### 8.3. Results the User Receives
 
-Sau khi task hoàn tất:
+After the task finishes:
 
-- Repository đã được tạo trên GitHub.
-- Các file skeleton đã được render theo input.
-- catalog-info.yaml chứa tên và owner đã chọn.
-- Catalog register action trả về entity reference.
-- Trang kết quả hiển thị link repository và link mở Component trong Catalog.
+- The repository has been created on GitHub.
+- Skeleton files have been rendered according to inputs.
+- `catalog-info.yaml` contains the chosen name and owner.
+- The Catalog register action returns the entity reference.
+- The results page displays links to the repository and to open the Component in the Catalog.
 
-Từ đó, người dùng tiếp tục làm việc trong repository mới. Pipeline, TechDocs hoặc plugin CI/CD có thể hoạt động theo cấu hình đã được đưa sẵn vào skeleton.
+From there, the user continues working in the new repository. Pipelines, TechDocs, or CI/CD plugins can operate based on the configurations prepackaged in the skeleton.
 
-## 9. Secrets, credential và quyền truy cập
+## 9. Secrets, Credentials, and Access Permissions
 
-Template có thể cần token để gọi SCM, registry, cloud hoặc hệ thống nội bộ. Không nên đưa secret vào các parameter thông thường hoặc ghi nó vào file được publish.
+Templates may need tokens to call SCMs, registries, clouds, or internal systems. Secrets should not be placed in ordinary parameters or written into published files.
 
-### 9.1. Secret do người dùng nhập
+### 9.1. User-Provided Secrets
 
-Có thể dùng field Secret:
+You can use the `Secret` field:
 
 ~~~yaml
 parameters:
@@ -622,11 +622,11 @@ steps:
       token: ${{ secrets.registryToken }}
 ~~~
 
-Secret được tham chiếu qua secrets.*, không phải parameters.*. Secret field giúp tránh hiển thị giá trị dưới dạng văn bản thường trên form; backend action mới là nơi sử dụng credential.
+Secrets are referenced via `secrets.*`, not `parameters.*`. A secret field prevents the value from being displayed as plaintext on the form; the backend action is where the credential is actually consumed.
 
-### 9.2. Secret cấu hình tập trung
+### 9.2. Centrally Configured Secrets
 
-Với credential dùng chung của service, có thể cấu hình scaffolder.defaultEnvironment:
+For shared service credentials, you can configure `scaffolder.defaultEnvironment`:
 
 ~~~yaml
 scaffolder:
@@ -639,7 +639,7 @@ scaffolder:
       REGISTRY_TOKEN: ${REGISTRY_TOKEN}
 ~~~
 
-Template đọc:
+The template reads them as:
 
 ~~~yaml
 steps:
@@ -650,47 +650,47 @@ steps:
       token: ${{ environment.secrets.REGISTRY_TOKEN }}
 ~~~
 
-Default parameters được tách khỏi input của người dùng để tránh xung đột tên. Default secrets chỉ có trong lúc action backend thực thi; chúng không xuất hiện trong frontend form. Backstage tự động che secret trong log theo cơ chế hỗ trợ, nhưng action vẫn phải tránh ghi token vào output, file hoặc thông báo lỗi.
+Default parameters are separated from user inputs to avoid naming collisions. Default secrets exist only during backend action execution; they do not appear in frontend forms. Backstage automatically masks secrets in logs via supported mechanisms, though actions must still avoid writing tokens into outputs, files, or error messages.
 
-### 9.3. Phân biệt service credential và user credential
+### 9.3. Distinguishing Service Credentials from User Credentials
 
-Một template có thể publish bằng credential của Backstage integration hoặc credential do người dùng đang đăng nhập cung cấp. Lựa chọn này ảnh hưởng tới audit và quyền sở hữu repository.
+A template can publish using the Backstage integration's credential or a credential provided by the logged-in user. This choice affects auditing and repository ownership.
 
-| Cách dùng | Đặc điểm | Khi phù hợp |
+| Approach | Characteristics | When Suitable |
 | --- | --- | --- |
-| **Integration/service credential** | Tác vụ chạy bằng quyền của service hoặc App installation | Nhóm nền tảng quản lý repository theo chính sách tập trung |
-| **User-provided SCM credential** | Tác vụ chạy bằng quyền người dùng đã đăng nhập | Tổ chức muốn repository được tạo theo quyền và danh tính cá nhân |
+| **Integration/service credential** | Tasks run with the service's or App installation's permissions | The platform team manages repositories under centralized policies |
+| **User-provided SCM credential** | Tasks run with the logged-in user's permissions | The organization wants repositories created under personal permissions and identity |
 
-Backstage hỗ trợ cấu hình **scaffolder.requireScmUserCredentials: true** để một số built-in SCM actions yêu cầu token do người dùng cung cấp. Tùy chọn này áp dụng cho các action được hỗ trợ; không tự động bao phủ mọi custom action hoặc mọi SCM reader.
+Backstage supports configuring **scaffolder.requireScmUserCredentials: true** so supported built-in SCM actions require a user-provided token. This option applies to supported actions; it does not automatically cover every custom action or every SCM reader.
 
-### 9.4. Không nhầm secret với permission
+### 9.4. Do Not Confuse Secrets with Permissions
 
-Có token không có nghĩa người dùng được phép chạy mọi template. Permission policy quyết định người dùng có thể tạo task, đọc template/parameter/step hoặc thực thi action nào. SCM/Cloud provider tiếp tục kiểm tra quyền của credential khi action gọi API bên ngoài.
+Having a token does not mean a user is allowed to run every template. Permission policies determine who can create tasks, read templates/parameters/steps, or execute actions. The SCM/cloud provider continues to enforce credential permissions when actions call external APIs.
 
-## 10. Bảo vệ template và action bằng Permission Framework
+## 10. Protecting Templates and Actions with the Permission Framework
 
-Scaffolder tích hợp với Backstage Permission Framework. Có thể kiểm soát nhiều cấp:
+Scaffolder integrates with the Backstage Permission Framework. Access can be controlled at multiple levels:
 
-| Permission scope | Điều cần kiểm soát |
+| Permission scope | What to Control |
 | --- | --- |
-| Task creation | Ai được phép khởi chạy template |
-| Task read/list | Ai được xem task, log và event của task |
-| Task cancel/retry | Ai được hủy hoặc chạy lại task |
-| Template parameter read | Ai được xem các trường input |
-| Template step read | Ai được xem các bước thực thi |
-| Action execute | Ai được gọi action cụ thể |
-| Template dry run | Ai được gửi inline template để thử nghiệm |
+| Task creation | Who is allowed to launch a template |
+| Task read/list | Who can view tasks, logs, and task events |
+| Task cancel/retry | Who can cancel or retry tasks |
+| Template parameter read | Who can view input fields |
+| Template step read | Who can view execution steps |
+| Action execute | Who can invoke specific actions |
+| Template dry run | Who can submit inline templates for testing |
 
-Có thể gắn tag vào parameter hoặc step:
+Tags can be attached to parameters or steps:
 
 ~~~yaml
 parameters:
-  - title: Thông tin chung
+  - title: General information
     properties:
       name:
         type: string
 
-  - title: Cấu hình nhạy cảm
+  - title: Sensitive configuration
     backstage:permissions:
       tags:
         - restricted
@@ -709,49 +709,49 @@ steps:
       account: ${{ parameters.productionAccount }}
 ~~~
 
-Policy có thể dùng templateParameterReadPermission và templateStepReadPermission để giới hạn nội dung mang tag restricted; dùng actionExecutePermission để giới hạn action nhạy cảm. Các permission cụ thể và helper condition có thể nằm trong API /alpha, vì vậy cần đối chiếu package version đang dùng.
+Policies can use `templateParameterReadPermission` and `templateStepReadPermission` to restrict content tagged with `restricted`, and use `actionExecutePermission` to restrict sensitive actions. Specific permissions and condition helpers may reside in `/alpha` APIs, so verify against the package version in use.
 
-Không chỉ kiểm soát việc người dùng thấy nút Create. Hãy giới hạn cả:
+Do not only control whether users see the Create button. Restrict all of the following:
 
-- Nguồn được phép đưa Template entity vào Catalog.
-- Người được xem template và các parameter/step nhạy cảm.
-- Người được tạo task, đọc log hoặc cancel/retry task.
-- Action nào được thực thi và input nào được phép truyền vào action.
-- Credential mà action sử dụng và tài nguyên bên ngoài nó có thể thay đổi.
+- Sources allowed to ingest Template entities into the Catalog.
+- Who can view templates and sensitive parameters/steps.
+- Who can create tasks, read logs, or cancel/retry tasks.
+- Which actions can execute and which inputs can be passed to them.
+- Which credentials actions use and which external resources they can modify.
 
-Template là một dạng workflow có khả năng tạo side effect. Chỉ nên nạp template từ nguồn được review và do nhóm có trách nhiệm sở hữu.
+A template is a workflow capable of producing side effects. Only load templates from reviewed sources owned by responsible teams.
 
-## 11. Theo dõi task, xử lý lỗi và retry
+## 11. Monitoring Tasks, Handling Errors, and Retries
 
-Mỗi lần chạy template tạo một task riêng với ID duy nhất. Frontend hiển thị trạng thái và log của từng step. Người dùng có thể mở Task List để xem các lần chạy trước.
+Each template run creates a separate task with a unique ID. The frontend displays the status and logs of each step. Users can open the Task List to view previous runs.
 
-Một task thường đi qua các trạng thái:
+A task typically transitions through these states:
 
-- **open:** task đã được tạo và chờ worker xử lý.
-- **processing:** worker đang thực thi.
-- **completed:** tất cả bước cần thiết hoàn tất.
-- **failed:** một bước thất bại và task dừng.
-- **cancelled:** task bị hủy.
+- **open:** the task has been created and is waiting for a worker to process it.
+- **processing:** a worker is executing the task.
+- **completed:** all required steps have finished.
+- **failed:** a step failed and the task stopped.
+- **cancelled:** the task was cancelled.
 
-Task events/logs giúp xác định action nào chạy thành công và action nào gây lỗi. Khi hủy task, Scaffolder gửi abort signal; các bước tiếp theo sẽ không chạy. Step hiện tại chỉ dừng ngay nếu action hỗ trợ hủy.
+Task events/logs help identify which actions succeeded and which caused errors. When cancelling a task, Scaffolder sends an abort signal; subsequent steps will not run. The current step stops immediately only if the action supports cancellation.
 
-### 11.1. Cách điều tra một task thất bại
+### 11.1. How to Investigate a Failed Task
 
-1. Mở task detail và xác định step cuối cùng chạy.
-2. Đọc input/output/log của action bị lỗi, che thông tin bí mật.
-3. Xác định lỗi đến từ template expression, input validation, backend action hay hệ thống ngoài.
-4. Kiểm tra side effect đã xảy ra chưa, ví dụ repository đã được tạo nhưng Catalog register thất bại.
-5. Sửa dữ liệu nguồn hoặc template/action rồi chạy lại theo quy trình.
+1. Open task details and identify the last step that ran.
+2. Read the failing action's input/output/logs while masking sensitive data.
+3. Determine whether the error came from a template expression, input validation, backend action, or external system.
+4. Check if side effects already occurred, e.g., the repository was created but Catalog registration failed.
+5. Fix the source data or template/action and rerun following the process.
 
-Không nên retry mù quáng khi chưa biết action trước đó đã tạo tài nguyên gì. Nếu publish repository thành công nhưng register entity thất bại, lần chạy lại có thể gặp lỗi repository đã tồn tại.
+Avoid retrying blindly without knowing what resources earlier actions already created. If publishing the repository succeeded but registering the entity failed, rerunning may fail because the repository already exists.
 
-### 11.2. Start Over và retry
+### 11.2. Start Over and Retry
 
-Trang Task List có thể cung cấp hành động Start Over. Nó tạo một task mới với tham số từ lần chạy cũ để người dùng xem lại và chỉnh sửa trước khi chạy. Đây không phải là rollback tự động các side effect đã xảy ra ở task cũ.
+The Task List page can provide a Start Over action. It creates a new task prefilled with parameters from the previous run so users can review and adjust before running. This is not an automatic rollback of side effects from the old task.
 
-Với task recovery, Scaffolder có thể khôi phục task đang chạy sau khi worker restart/crash nếu đã bật cấu hình. Khi bật recovery, các step đã hoàn tất có thể được bỏ qua và task tiếp tục từ step chưa hoàn tất. Vì action có thể chạy lại trong một số tình huống, custom action cần idempotent.
+With task recovery, Scaffolder can recover running tasks after a worker restart/crash if configured. When recovery is enabled, already completed steps can be skipped and the task resumes from incomplete steps. Because actions may execute again in certain scenarios, custom actions must be idempotent.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 scaffolder:
@@ -761,187 +761,187 @@ scaffolder:
       seconds: 30
 ~~~
 
-Task recovery và workspace serialization là hai cấu hình liên quan nhưng khác nhau. Nếu task cần giữ filesystem workspace qua lần restart, phải cấu hình workspace provider phù hợp; chỉ bật taskRecovery.enabled không tự động lưu workspace.
+Task recovery and workspace serialization are related but distinct configurations. If a task needs to preserve its filesystem workspace across restarts, an appropriate workspace provider must be configured; enabling `taskRecovery.enabled` alone does not automatically persist the workspace.
 
-## 12. Kiểm thử template trước khi đưa vào sử dụng
+## 12. Testing Templates Before Rollout
 
-Template là quy trình có thể tạo repository, thay đổi cấu hình và gọi hệ thống bên ngoài. Nên kiểm tra form và action trước khi công bố rộng rãi.
+Templates are workflows capable of creating repositories, modifying configurations, and calling external systems. Forms and actions should be tested before broad release.
 
 ### 12.1. Template Editor
 
-Scaffolder có Template Editor tại đường dẫn mặc định **/create/edit**. Công cụ hỗ trợ:
+Scaffolder includes a Template Editor at the default path **/create/edit**. This tool supports:
 
-- Nạp thư mục template local để chỉnh sửa và preview.
-- Thử form bằng dữ liệu mẫu hoặc template trong Catalog.
-- Xem các custom field extension đã cài.
-- Chạy dry-run và xem file kết quả cùng log của action.
+- Loading a local template directory to edit and preview.
+- Testing forms using sample data or templates in the Catalog.
+- Viewing installed custom field extensions.
+- Running a dry-run and inspecting resulting files alongside action logs.
 
-Các thay đổi trên form editor không tự lưu ngược vào template trong Catalog; cần cập nhật file nguồn sau khi thử nghiệm.
+Changes made in the form editor are not automatically saved back to the template in the Catalog; source files must be updated after testing.
 
-### 12.2. Kiểm tra theo lớp
+### 12.2. Layered Verification
 
-| Lớp | Kiểm tra |
+| Layer | Checks |
 | --- | --- |
-| Metadata | Template entity hợp lệ, có owner và mô tả rõ |
-| Parameters | Required, type, enum, pattern, conditional steps và field picker |
-| Rendering | File skeleton được render đúng, không còn placeholder ngoài ý muốn |
-| Actions | Action ID đã đăng ký, input/output đúng schema |
-| SCM | Host, owner, repository visibility và credential hợp lệ |
-| Catalog | catalog-info.yaml hợp lệ và register action trả entity ref |
-| Permissions | User phù hợp được phép chạy; user không phù hợp bị từ chối |
-| Failure path | Lỗi giữa chừng có log rõ và không tạo duplicate khi retry |
-| Secrets | Không xuất hiện trong frontend, output, repository hoặc log |
+| Metadata | Valid Template entity with owner and clear description |
+| Parameters | `required`, `type`, `enum`, `pattern`, conditional steps, and field pickers |
+| Rendering | Skeleton files render properly with no unintended placeholders remaining |
+| Actions | Action IDs are registered and inputs/outputs match schemas |
+| SCM | Host, owner, repository visibility, and credentials are valid |
+| Catalog | `catalog-info.yaml` is valid and the register action returns an entity ref |
+| Permissions | Authorized users can run; unauthorized users are denied |
+| Failure path | Mid-run failures produce clear logs and do not create duplicates on retry |
+| Secrets | Never appear in frontend, output, repository, or logs |
 
-### 12.3. Kiểm thử custom actions
+### 12.3. Testing Custom Actions
 
-Custom action nên có test cho:
+Custom actions should have tests for:
 
-- Input hợp lệ và input sai.
-- Credential thiếu/hết hạn hoặc không đủ quyền.
-- API ngoài trả lỗi, timeout hoặc rate limit.
-- Side effect thành công nhưng bước lưu kết quả thất bại.
-- Retry và gọi action nhiều lần.
-- Hủy task khi action đang chạy, nếu action hỗ trợ abort signal.
-- Output có đúng schema và không chứa secret.
+- Valid inputs and invalid inputs.
+- Missing/expired credentials or insufficient permissions.
+- External API errors, timeouts, or rate limits.
+- Side effects succeeding while result-saving fails.
+- Retries and repeated action invocations.
+- Task cancellation while the action is running, if the action supports abort signals.
+- Outputs conforming to schema and containing no secrets.
 
-## 13. Quản trị Software Templates trong doanh nghiệp
+## 13. Governing Software Templates in the Enterprise
 
-Khi số lượng template tăng, nhóm nền tảng cần quản lý chúng như sản phẩm nội bộ:
+As the number of templates grows, the platform team needs to manage them like internal products:
 
-### 13.1. Phân loại template
+### 13.1. Categorizing Templates
 
-- **Golden path:** quy trình khuyến nghị cho phần lớn service mới.
-- **Specialized path:** template cho workload đặc thù như worker, frontend, data pipeline hoặc event consumer.
-- **Migration/update template:** cập nhật cấu hình hoặc chuẩn chung cho repository hiện có.
-- **Operational template:** thực hiện một tác vụ vận hành có kiểm soát.
+- **Golden path:** recommended workflow for most new services.
+- **Specialized path:** templates for specific workloads such as workers, frontends, data pipelines, or event consumers.
+- **Migration/update template:** updates configurations or shared standards for existing repositories.
+- **Operational template:** performs a controlled operational task.
 
-spec.type và tags nên phản ánh đúng mục đích để người dùng tìm thấy mẫu phù hợp.
+`spec.type` and `tags` should accurately reflect the purpose so users can find the right template.
 
-### 13.2. Ownership và vòng đời
+### 13.2. Ownership and Lifecycle
 
-Mỗi template cần có owner rõ ràng, repository nguồn, cách báo lỗi và người chịu trách nhiệm nâng cấp. Khi chuẩn mới thay đổi, nhóm owner cần quyết định template nào được cập nhật, template nào giữ lại để tương thích và template nào ngừng cung cấp.
+Every template needs a clear owner, source repository, issue reporting channel, and maintainers responsible for upgrades. When new standards emerge, the owning team decides which templates get updated, which remain for compatibility, and which are retired.
 
-Không nên để template không còn người duy trì tiếp tục tạo ra service theo chuẩn cũ. Hãy mô tả trạng thái hỗ trợ và hướng dẫn người dùng chuyển sang template thay thế.
+Do not let unmaintained templates continue scaffolding services with outdated standards. Document support status and guide users to replacement templates.
 
-### 13.3. Theo dõi hiệu quả
+### 13.3. Tracking Effectiveness
 
-Có thể theo dõi:
+You can track:
 
-- Số lần mỗi template được chạy.
-- Tỷ lệ task completed/failed/cancelled.
-- Các step thường xuyên thất bại.
-- Thời gian từ lúc tạo task đến lúc hoàn tất.
-- Số repository/Component được tạo.
-- Tỷ lệ service mới có owner, TechDocs, CI và metadata đầy đủ.
-- Số lần người dùng cần hỗ trợ thủ công sau khi chạy template.
+- Execution counts per template.
+- Completed/failed/cancelled task rates.
+- Steps that frequently fail.
+- Time from task creation to completion.
+- Number of repositories/Components created.
+- Proportion of new services with complete owner, TechDocs, CI, and metadata.
+- Frequency of manual support needed after running a template.
 
-Scaffolder audit events có thể giúp ghi nhận thao tác lấy template, lấy danh sách action, tạo/list/get/cancel/retry task, stream log và thực thi task. Dữ liệu audit hỗ trợ điều tra và đo lường việc sử dụng; cần tuân theo chính sách lưu trữ và bảo vệ thông tin của tổ chức.
+Scaffolder audit events help record actions such as fetching templates, listing actions, creating/listing/getting/cancelling/retrying tasks, streaming logs, and executing tasks. Audit data aids investigations and usage measurement; follow organizational data retention and privacy policies.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| Template không xuất hiện ở /create | Location chưa được đăng ký/refresh hoặc Catalog rule không cho phép Template | Kiểm tra location, rule và processing status |
-| Template hiển thị phiên bản cũ | Location chưa refresh sau khi sửa file | Refresh location và kiểm tra entity mới |
-| Form không hiển thị field | Sai JSON Schema, properties, required hoặc custom field chưa đăng ký | Kiểm tra template schema và field extension |
-| Repo picker không có host | SCM integration chưa khai báo hoặc allowedHosts sai | So khớp integrations.* với ui:options |
-| Step không chạy | if false, action ID chưa đăng ký hoặc step trước thất bại | Kiểm tra task event và action registry |
-| Không đọc được parameter | Sai context hoặc field bị ẩn bởi when | Kiểm tra parameters, secrets, environment và điều kiện |
-| Publish thất bại | Token thiếu quyền, host sai hoặc repository đã tồn tại | Kiểm tra SCM integration/credential và trạng thái repository |
-| Catalog register thất bại | URL nội dung hoặc catalogInfoPath sai | Kiểm tra publish output và file metadata |
-| Task chạy lại tạo tài nguyên trùng | Action không idempotent | Kiểm tra tài nguyên đã tồn tại và thiết kế retry |
-| Secret xuất hiện trong log/file | Action ghi giá trị nhạy cảm ra output hoặc workspace | Sửa action, giảm log và xoay vòng secret nếu đã lộ |
-| Người dùng không xem được task | Permission task read/list hạn chế theo owner | Kiểm tra policy và task ownership |
+| Template does not appear at `/create` | Location not registered/refreshed or Catalog rule disallows `Template` | Check location, rules, and processing status |
+| Template shows outdated version | Location not refreshed after editing file | Refresh location and verify new entity |
+| Form does not display fields | Invalid JSON Schema, `properties`, `required`, or unregistered custom field | Check template schema and field extensions |
+| Repo picker has no hosts | SCM integration not configured or wrong `allowedHosts` | Match `integrations.*` with `ui:options` |
+| Step does not run | `if` evaluates to false, action ID unregistered, or previous step failed | Check task events and action registry |
+| Cannot read parameter | Wrong context or field hidden by `when` | Check `parameters`, `secrets`, `environment`, and conditions |
+| Publish failed | Token lacks permissions, wrong host, or repository already exists | Check SCM integration/credentials and repository state |
+| Catalog register failed | Wrong content URL or `catalogInfoPath` | Check publish output and metadata file |
+| Rerun creates duplicate resources | Action is not idempotent | Check existing resources and design retry logic |
+| Secret appears in logs/files | Action writes sensitive value to output or workspace | Fix action, reduce logging, and rotate exposed secret |
+| User cannot view task | `task read/list` permission restricted by owner | Check policies and task ownership |
 
-## 15. Quy trình xây dựng một golden path
+## 15. Workflow for Building a Golden Path
 
-Có thể dùng trình tự sau khi nhóm nền tảng xây dựng template mới:
+The platform team can follow this sequence when building a new template:
 
-1. **Chọn use case:** xác định loại service hoặc tài nguyên mà template sẽ tạo.
-2. **Xác định tiêu chuẩn:** thống nhất naming, owner, lifecycle, repository layout, CI, security và TechDocs.
-3. **Chuẩn bị skeleton:** tạo các file và cấu hình mẫu có thể tái sử dụng.
-4. **Thiết kế parameters:** chỉ hỏi người dùng thông tin thực sự cần quyết định; tự cấp giá trị mặc định cho cấu hình tổ chức.
-5. **Thiết kế steps:** chia action theo các bước có thể quan sát, retry và kiểm tra.
-6. **Chọn credential:** xác định tác vụ dùng integration/service identity hay user-provided credential.
-7. **Đặt permission:** giới hạn ai được dùng template, xem input nhạy cảm và chạy action có side effect.
-8. **Dry-run và kiểm thử:** thử form, file render, publish/register, lỗi và retry.
-9. **Đăng ký Catalog:** thêm location, kiểm tra owner và mô tả.
-10. **Theo dõi sau phát hành:** đo task success/failure, lấy phản hồi và cập nhật template theo chuẩn nền tảng.
+1. **Choose the use case:** identify the type of service or resource the template will create.
+2. **Define standards:** agree on naming, owner, lifecycle, repository layout, CI, security, and TechDocs.
+3. **Prepare the skeleton:** create reusable sample files and configurations.
+4. **Design parameters:** ask users only for decisions they actually need to make; provide organizational defaults automatically.
+5. **Design steps:** break actions into observable, retryable, and verifiable steps.
+6. **Choose credentials:** decide whether tasks use an integration/service identity or user-provided credentials.
+7. **Set permissions:** restrict who can use templates, view sensitive inputs, and run actions with side effects.
+8. **Dry-run and test:** test the form, rendered files, publish/register, failures, and retries.
+9. **Register in Catalog:** add the location and verify owner and description.
+10. **Monitor post-release:** measure task success/failure, gather feedback, and update the template according to platform standards.
 
-Golden path không phải là một template có thật nhiều bước. Nó là quy trình ngắn nhất vẫn tạo ra kết quả an toàn, có thể vận hành và phù hợp với chuẩn chung.
+A golden path is not a template with lots of steps. It is the shortest workflow that still produces a safe, operable result aligned with shared standards.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài tập A — Phân tích vòng đời tự phục vụ
+### Exercise A — Analyzing the Self-Service Lifecycle
 
-Một kỹ sư cần tạo orders-api. Portal có template Node.js service.
+An engineer needs to create `orders-api`. The portal has a Node.js service template.
 
-Yêu cầu:
+Requirements:
 
-1. Mô tả các bước người dùng trải qua từ /create đến trang kết quả.
-2. Phân biệt công việc của Catalog, Scaffolder frontend và Scaffolder backend.
-3. Xác định lúc nào repository được tạo và lúc nào Component xuất hiện trong Catalog.
-4. Nếu publish thành công nhưng register thất bại, cần điều tra ở đâu?
+1. Describe the steps the user goes through from `/create` to the results page.
+2. Distinguish the responsibilities of the Catalog, Scaffolder frontend, and Scaffolder backend.
+3. Identify when the repository is created and when the Component appears in the Catalog.
+4. If publish succeeds but register fails, where should you investigate?
 
-### Bài tập B — Thiết kế parameters và steps
+### Exercise B — Designing Parameters and Steps
 
-Thiết kế template tạo backend service với các input:
+Design a template to create a backend service with the following inputs:
 
-- Tên service và mô tả.
-- Owner là Group.
-- Ngôn ngữ: Java hoặc TypeScript.
+- Service name and description.
+- Owner as a Group.
+- Language: Java or TypeScript.
 - Repository URL.
-- Có triển khai staging hay không.
+- Whether to deploy to staging.
 
-Yêu cầu:
+Requirements:
 
-1. Viết spec.parameters với JSON Schema.
-2. Dùng OwnerPicker và RepoUrlPicker.
-3. Dùng when để chỉ hiển thị cấu hình bổ sung khi chọn Java.
-4. Dùng if để bỏ qua step deploy khi người dùng không chọn staging.
-5. Viết spec.steps gồm fetch, publish và register.
+1. Write `spec.parameters` using JSON Schema.
+2. Use `OwnerPicker` and `RepoUrlPicker`.
+3. Use `when` to show additional configuration only when Java is selected.
+4. Use `if` to skip the deploy step when the user does not choose staging.
+5. Write `spec.steps` including fetch, publish, and register.
 
-### Bài tập C — Quản lý secret và credential
+### Exercise C — Managing Secrets and Credentials
 
-Một template cần tạo repository và đẩy image lên registry nội bộ.
+A template needs to create a repository and push an image to an internal registry.
 
-Yêu cầu:
+Requirements:
 
-1. Phân biệt GitHub integration credential và registry secret.
-2. Chọn secret nào do người dùng nhập, secret nào nên cấu hình tập trung.
-3. Giải thích cách tham chiếu secrets.* và environment.secrets.*.
-4. Nêu các vị trí không được ghi secret.
-5. Đề xuất permission để chỉ nhóm Platform được chạy bước publish production.
+1. Distinguish GitHub integration credentials from registry secrets.
+2. Decide which secret should be user-entered and which should be centrally configured.
+3. Explain how to reference `secrets.*` and `environment.secrets.*`.
+4. List places where secrets must never be written.
+5. Propose permissions so only the Platform group can run the production publish step.
 
-### Bài tập D — Xử lý task thất bại
+### Exercise D — Handling Failed Tasks
 
-Một task đã tạo repository nhưng thất bại ở bước Catalog register. Người dùng chọn Start Over và task mới báo repository đã tồn tại.
+A task created a repository but failed at the Catalog register step. The user selected Start Over and the new task reported that the repository already exists.
 
-Yêu cầu:
+Requirements:
 
-1. Giải thích vì sao Start Over tạo một task mới nhưng không rollback repository cũ.
-2. Xác định output của bước publish có thể dùng để tiếp tục từ đâu.
-3. Đề xuất cách làm action publish/register idempotent.
-4. Nêu cách dùng task log để xác định side effect đã xảy ra.
+1. Explain why Start Over creates a new task without rolling back the old repository.
+2. Identify which output from the publish step can be used to continue from that point.
+3. Propose ways to make publish/register actions idempotent.
+4. Describe how to use task logs to determine which side effects occurred.
 
-### Bài tập E — Quản trị template
+### Exercise E — Template Governance
 
-Nhóm nền tảng có 20 template, trong đó 5 template không còn người sở hữu và 3 template thường xuyên thất bại khi publish.
+The platform team has 20 templates, of which 5 no longer have an owner and 3 frequently fail during publish.
 
-Yêu cầu:
+Requirements:
 
-1. Đề xuất metadata và ownership cần có cho mỗi template.
-2. Xác định số liệu cần theo dõi.
-3. Đề xuất quy trình deprecate hoặc thay thế template.
-4. Giải thích vai trò của audit events trong điều tra sự cố và đánh giá mức độ sử dụng.
+1. Propose required metadata and ownership for each template.
+2. Identify metrics that should be tracked.
+3. Propose a process to deprecate or replace templates.
+4. Explain the role of audit events in incident investigation and usage evaluation.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Software Templates biến quy trình tạo phần mềm thành một dịch vụ tự phục vụ có thể lặp lại. **Template entity** mô tả quy trình trong Catalog; **parameters** tạo form có kiểm tra; **steps/actions** thực hiện công việc ở backend; **task** ghi nhận tiến trình và kết quả; **output** đưa người dùng tới repository và tài nguyên vừa tạo.
+Software Templates turn software creation into a repeatable self-service offering. The **Template entity** defines the workflow in the Catalog; **parameters** generate validated forms; **steps/actions** perform the backend work; the **task** records progress and results; and **output** directs users to the newly created repository and resources.
 
-Giá trị của template nằm ở chuẩn hóa và khả năng vận hành lâu dài. Hãy thiết kế golden path với input tối thiểu, action có thể kiểm thử và retry an toàn, credential đúng phạm vi, permission rõ ràng, owner chịu trách nhiệm và task có log để điều tra. Khi được duy trì tốt, Software Templates giúp developer portal trở thành điểm khởi đầu thực sự cho công việc phát triển phần mềm.
+A template's value lies in standardization and long-term operability. Design golden paths with minimal inputs, testable and safely retryable actions, properly scoped credentials, clear permissions, accountable owners, and auditable task logs. When well maintained, Software Templates make the developer portal the true starting point for software development.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
 - [Software Templates Overview](https://backstage.io/docs/features/software-templates/)
 - [Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/)

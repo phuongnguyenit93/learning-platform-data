@@ -1,73 +1,73 @@
-# Thay thế phiên bản trên một host và nhận diện khoảng gián đoạn dịch vụ
+# Single-Host Version Replacement and Measuring Service Disruption
 
-Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, bài học này giải thích cách thay một phiên bản ứng dụng bằng phiên bản mới trên cùng một máy chủ và cách xác định khoảng thời gian dịch vụ không đáp ứng yêu cầu. Trên một host, giới hạn về cổng, CPU, RAM, storage và số instance khiến chiến lược thay thế ảnh hưởng trực tiếp đến downtime. Cần phân biệt thay container theo kiểu dừng trước rồi chạy mới với cách chạy song song hai phiên bản và chuyển traffic qua reverse proxy.
+In the chapter **Safe Application Deployment and Update Lifecycle**, this lesson explains how to replace an application version with a new version on the same host and how to measure the window during which the service fails to meet requests. On a single host, constraints on ports, CPU, RAM, storage, and instance counts directly link the replacement strategy to downtime. Distinguish stop-then-start container replacement from running two versions in parallel and shifting traffic through a reverse proxy.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi cập nhật trên một host, mục tiêu là kiểm soát thời điểm ngừng nhận traffic, giữ dữ liệu cần thiết, xác minh phiên bản mới và có đường quay lui rõ ràng.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, as well as distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. When updating on a single host, the objective is controlling when traffic intake stops, preserving required data, verifying the new version, and maintaining a clear rollback path.
 
-## 1. Thế nào là thay thế phiên bản trên một host?
+## 1. What is single-host version replacement?
 
-Thay thế phiên bản là đưa một image/configuration mới vào hoạt động trên host đang chạy phiên bản cũ. Quy trình thường bao gồm:
+Version replacement means bringing a new image/configuration online on a host currently running an older version. A typical workflow includes:
 
-1. Chuẩn bị image và cấu hình phiên bản mới.
-2. Kiểm tra tài nguyên, port, network, volume và dependency.
-3. Dừng hoặc rút phiên bản cũ khỏi traffic theo chiến lược đã chọn.
-4. Tạo và khởi động container mới.
-5. Chờ ứng dụng sẵn sàng, kiểm tra request và dependency.
-6. Chuyển traffic hoàn toàn sang phiên bản mới.
-7. Giữ khả năng rollback và chỉ dọn phiên bản cũ khi đã xác nhận ổn định.
+1. Prepare the new version's image and configuration.
+2. Check resources, ports, networks, volumes, and dependencies.
+3. Stop or drain traffic from the old version per the chosen strategy.
+4. Create and start the new container.
+5. Wait for readiness, verify requests, and check dependencies.
+6. Shift all traffic to the new version.
+7. Retain rollback capability and remove the old version only after stability is confirmed.
 
-Trên một host, các container dùng chung kernel và cạnh tranh tài nguyên của cùng máy. Chạy song song phiên bản cũ và mới có thể giảm khoảng gián đoạn, nhưng cần thêm RAM/CPU, port hoặc network routing riêng và dữ liệu phải tương thích với cả hai phiên bản.
+On a single host, containers share the kernel and compete for the same machine's resources. Running old and new versions in parallel can reduce disruption, but requires extra RAM/CPU, separate ports or network routing, and data compatibility across both versions.
 
-## 2. Nhận diện downtime bằng một mốc đo rõ ràng
+## 2. Measuring downtime with a clear metric
 
-Downtime của dịch vụ là khoảng thời gian mà một client đại diện không thể hoàn tất thao tác quan trọng theo hợp đồng dịch vụ. Container có thể đang `Up` nhưng API trả lỗi; ngược lại, container cũ đã dừng nhưng reverse proxy vẫn có thể phục vụ request qua phiên bản mới. Vì vậy, không dùng riêng trạng thái container để đo downtime.
+Service downtime is the interval during which a representative client cannot complete a critical operation under the service contract. A container may show `Up` while the API returns errors; conversely, the old container may stop while a reverse proxy continues serving requests via the new version. Therefore, never measure downtime using container state alone.
 
-Với một phép kiểm tra định kỳ, có thể định nghĩa:
+With a periodic probe, you can define:
 
-- `t_last_success`: thời điểm cuối cùng client nhận được response thành công từ phiên bản đang phục vụ.
-- `t_first_success`: thời điểm đầu tiên client nhận được response thành công ổn định từ phiên bản mới sau khi thay thế.
+- `t_last_success`: the last timestamp at which the client received a successful response from the active version.
+- `t_first_success`: the first timestamp at which the client received a sustained successful response from the new version after replacement.
 - `observed_gap = t_first_success - t_last_success`.
 
-Đây là khoảng gián đoạn quan sát được từ client. Nếu probe chạy mỗi 1 giây, độ chính xác của hai mốc bị giới hạn bởi chu kỳ kiểm tra và timeout. Nên đo từ nhiều góc nhìn: health/readiness endpoint, request nghiệp vụ tổng hợp, log reverse proxy và metric lỗi/latency.
+This is the client-observed disruption gap. If probes run every 1 second, precision for both timestamps is bounded by the check interval and timeout. Measure from multiple angles: health/readiness endpoints, synthetic business requests, reverse proxy logs, and error/latency metrics.
 
-### 2.1. Các khoảng thời gian tạo nên downtime
+### 2.1. Intervals that compose downtime
 
-Với quy trình stop-first, khoảng gián đoạn có thể gồm:
+With a stop-first workflow, the disruption gap typically consists of:
 
 ```text
 T_gap ≈ T_stop_old + T_create_start_new + T_ready_new + T_route
 ```
 
-Đây là mô hình ước lượng khi các bước diễn ra tuần tự và không có instance dự phòng. Trong thực tế, một số bước có thể được chuẩn bị trước hoặc chồng lấn; cần đo thay vì coi công thức là SLA cố định.
+This is an estimation model when steps execute sequentially without standby instances. In practice, some steps can be pre-staged or overlapped; measure rather than treating the formula as a fixed SLA.
 
-| Thành phần | Nội dung | Cách giảm thời gian |
+| Component | Contents | How to reduce duration |
 |---|---|---|
-| Dừng phiên bản cũ | Ngừng nhận request, drain và kết thúc process | Graceful shutdown, timeout phù hợp |
-| Tạo/khởi động phiên bản mới | Create container, mount, network và start process | Pull image trước, chuẩn bị config/volume, giảm startup work |
-| Chờ readiness | App warm-up, kết nối dependency, nạp dữ liệu | Tối ưu startup, health check đúng mục đích |
-| Chuyển traffic | Proxy/load balancer cập nhật upstream | Dùng routing switch nhanh, kiểm tra cấu hình trước |
-| Client recovery | Retry request an toàn sau lỗi tạm thời | Timeout, retry có backoff và idempotency |
+| Stopping old version | Stop accepting requests, drain, and exit process | Graceful shutdown, suitable timeout |
+| Creating/starting new version | Create container, mounts, network, and start process | Pre-pull image, pre-stage config/volumes, trim startup work |
+| Waiting for readiness | App warm-up, dependency connect, data load | Optimize startup, purpose-built health checks |
+| Shifting traffic | Proxy/load balancer updates upstream | Fast routing switch, pre-validate configuration |
+| Client recovery | Safe request retries after transient errors | Timeouts, backoff retries, and idempotency |
 
-### 2.2. Planned downtime và failed deployment
+### 2.2. Planned downtime and failed deployments
 
-Planned downtime là khoảng gián đoạn được dự kiến và thông báo trong kế hoạch bảo trì. Failed deployment là tình huống phiên bản mới không đạt readiness hoặc lỗi sau khi nhận traffic, buộc operator phải rollback/forward-fix. Cả hai đều ảnh hưởng availability nhưng cần được ghi nhận riêng để phân tích nguyên nhân.
+Planned downtime is an expected disruption scheduled and communicated during maintenance windows. A failed deployment occurs when the new version fails readiness or errors after receiving traffic, forcing operators to roll back or forward-fix. Both impact availability, yet must be logged separately for root-cause analysis.
 
-## 3. Stop-first: dừng phiên bản cũ rồi chạy phiên bản mới
+## 3. Stop-first: stop the old version then start the new one
 
-Đây là chiến lược đơn giản thường gặp khi một service trên host chỉ có một container và một host port cố định.
+This is a straightforward strategy often used when a single-host service has one container and one fixed host port.
 
 ```mermaid
 flowchart TD
-    OLD[Phiên bản cũ đang phục vụ]
-    DRAIN[Ngừng nhận request mới / drain]
-    STOP[Dừng và xóa container cũ]
-    NEW[Create và start container mới]
-    READY[Kiểm tra readiness]
-    ROUTE[Cho phép traffic]
+    OLD[Old version serving]
+    DRAIN[Stop accepting new requests / drain]
+    STOP[Stop and remove old container]
+    NEW[Create and start new container]
+    READY[Verify readiness]
+    ROUTE[Allow traffic]
     OLD --> DRAIN --> STOP --> NEW --> READY --> ROUTE
 ```
 
-Ví dụ Docker CLI:
+Docker CLI example:
 
 ```bash
 docker pull registry.example.com/orders-api:1.5.0
@@ -82,39 +82,39 @@ docker run -d \
   registry.example.com/orders-api:1.5.0
 ```
 
-Image được pull trước để không phải chờ tải trong lúc service đã dừng. Container cũ được dừng với grace period 30 giây; sau đó container mới được tạo với cùng port và volume. Lệnh này minh họa workflow, cần xác nhận volume và cấu hình cũ trước khi thực hiện trên hệ thống có dữ liệu.
+The image is pre-pulled so download time does not occur while the service is down. The old container stops with a 30-second grace period; then the new container starts using the same port and volume. This command sequence illustrates the workflow; verify volumes and prior configuration before running on stateful systems.
 
-### 3.1. Ưu điểm và giới hạn
+### 3.1. Advantages and limitations
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai và dễ hiểu.
-- Chỉ cần một host port cho service.
-- Không cần chạy đồng thời hai phiên bản ứng dụng.
-- Tiêu thụ ít tài nguyên hơn phương án blue-green.
+- Simple to implement and understand.
+- Requires only one host port for the service.
+- Does not require running two application versions simultaneously.
+- Consumes fewer resources than blue-green.
 
-Giới hạn:
+Limitations:
 
-- Có khoảng trống giữa lúc container cũ dừng và container mới sẵn sàng.
-- Request đang xử lý có thể bị lỗi nếu không drain hoặc client không retry.
-- Nếu image mới không start được, downtime kéo dài cho đến khi rollback xong.
-- Không thể kiểm tra phiên bản mới qua traffic thật trước khi dừng phiên bản cũ nếu không có endpoint/port riêng.
+- Creates an outage gap between stopping the old container and the new container becoming ready.
+- In-flight requests can fail without draining or client retries.
+- If the new image fails to start, downtime extends until rollback finishes.
+- Cannot validate the new version with live traffic before stopping the old version without a separate endpoint/port.
 
-Stop-first phù hợp với ứng dụng nội bộ chấp nhận maintenance window, workload ít traffic hoặc dịch vụ có client retry tốt. Nó không phải lựa chọn phù hợp khi yêu cầu availability cao và không có phương án dự phòng.
+Stop-first suits internal apps accepting maintenance windows, low-traffic workloads, or services with robust client retries. It is unsuitable when high availability is required without failover.
 
-## 4. Graceful shutdown và connection draining
+## 4. Graceful shutdown and connection draining
 
-Dừng container không nên đồng nghĩa kết thúc process ngay lập tức. Runtime gửi tín hiệu dừng (thường là SIGTERM) và chờ trong thời gian grace period trước khi buộc kết thúc process bằng SIGKILL nếu nó không thoát.
+Stopping a container should not mean killing the process instantaneously. The runtime sends a stop signal (usually SIGTERM) and waits for the grace period before sending SIGKILL if the process fails to exit.
 
-Ứng dụng nên xử lý shutdown theo trình tự:
+Applications should handle shutdown in sequence:
 
-1. Chuyển readiness sang not-ready hoặc deregister khỏi load balancer.
-2. Ngừng nhận request/message mới.
-3. Cho request đang xử lý hoàn tất trong giới hạn thời gian.
-4. Đóng connection pool, consumer và tài nguyên nền.
-5. Kết thúc process trước khi hết grace period.
+1. Flip readiness to not-ready or deregister from load balancers.
+2. Stop accepting new requests/messages.
+3. Let in-flight requests complete within a time limit.
+4. Close connection pools, consumers, and background resources.
+5. Exit the process before the grace period expires.
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -123,73 +123,73 @@ services:
     stop_grace_period: 30s
 ```
 
-`stop_grace_period` điều chỉnh thời gian Compose chờ container dừng trước khi buộc kết thúc. Giá trị cần lớn hơn thời gian drain hợp lý nhưng không quá dài khiến deploy bị treo khi process lỗi. Nếu ứng dụng không xử lý SIGTERM hoặc không có readiness signal, đặt grace period dài hơn không tự tạo ra graceful shutdown.
+`stop_grace_period` sets how long Compose waits for a container to stop before forcing termination. Set it longer than reasonable drain durations, yet short enough not to hang deployments on stuck processes. If an app ignores SIGTERM or lacks a readiness signal, lengthening the grace period does not create graceful shutdown by itself.
 
-### 4.1. Connection draining ở reverse proxy
+### 4.1. Connection draining at the reverse proxy
 
-Reverse proxy/load balancer có thể ngừng gửi request mới đến upstream cũ trong khi chờ các kết nối đang mở hoàn tất. Cần cấu hình timeout và keep-alive phù hợp. Với WebSocket, streaming hoặc request dài, cần có chính sách giới hạn thời gian và xử lý reconnect ở client.
+Reverse proxies/load balancers can stop routing new requests to the old upstream while waiting for open connections to complete. Configure timeouts and keep-alives appropriately. For WebSockets, streaming, or long-lived requests, enforce time caps and client reconnect handling.
 
-### 4.2. Worker và message consumer
+### 4.2. Workers and message consumers
 
-Worker cần dừng nhận message mới, hoàn tất hoặc trả lại message đang xử lý theo semantics của broker, rồi đóng consumer. Nếu process bị kill giữa lúc xử lý, cần bảo đảm retry không tạo tác dụng phụ trùng lặp; idempotency và acknowledgment strategy rất quan trọng.
+Workers must stop fetching new messages, finish or return active messages per broker semantics, and close consumers. If killed mid-flight, ensure retries do not create duplicate side effects; idempotency and acknowledgment strategies are critical.
 
-## 5. Port binding quyết định khả năng chạy song song
+## 5. Port bindings determine parallel execution capability
 
-Hai container có thể cùng lắng nghe cổng `8080` bên trong network namespace riêng. Nhưng nếu cả hai cùng publish một host IP/port/protocol, chúng sẽ xung đột.
+Two containers can both listen on port `8080` inside their own network namespaces. However, if both publish the same host IP/port/protocol, they conflict.
 
-Ví dụ phiên bản cũ:
+Old version example:
 
 ```bash
 docker run -d --name api-old -p 127.0.0.1:8080:8080 example/orders-api:1.4.0
 ```
 
-Phiên bản mới không thể đồng thời publish cùng binding `127.0.0.1:8080` trong lúc phiên bản cũ còn giữ nó. Có hai cách triển khai song song:
+The new version cannot simultaneously publish `127.0.0.1:8080` while the old version holds it. Two ways to run in parallel:
 
-- Dùng host port khác cho phiên bản mới, ví dụ `127.0.0.1:8081:8080`, rồi chuyển reverse proxy sang cổng mới.
-- Không publish port trực tiếp cho từng app container; đặt reverse proxy trên cùng user-defined network và chuyển upstream bằng service/container name.
+- Bind a different host port for the new version, such as `127.0.0.1:8081:8080`, then switch the reverse proxy to the new port.
+- Avoid publishing ports directly on app containers; place the reverse proxy on the same user-defined network and switch upstreams by service/container name.
 
-Ví dụ hai cổng:
+Two-port example:
 
 ```bash
 docker run -d --name api-blue -p 127.0.0.1:8080:8080 example/orders-api:1.4.0
 docker run -d --name api-green -p 127.0.0.1:8081:8080 example/orders-api:1.5.0
 ```
 
-Proxy có thể kiểm tra green qua cổng 8081 rồi đổi upstream từ 8080 sang 8081. Sau khi xác nhận traffic mới hoạt động, giữ blue trong khoảng rollback rồi mới dừng.
+The proxy can test green on port 8081 and then swap upstream from 8080 to 8081. After confirming new traffic succeeds, retain blue through the rollback window before stopping it.
 
-## 6. Blue-green trên một host
+## 6. Single-host blue-green
 
-Blue-green giữ phiên bản đang phục vụ (blue) và tạo phiên bản mới (green) song song trên cùng host. Reverse proxy hoặc một lớp routing khác quyết định phiên bản nhận traffic.
+Blue-green keeps the serving version (blue) running while spinning up the new version (green) alongside it on the same host. A reverse proxy or another routing layer chooses which version receives traffic.
 
 ```mermaid
 flowchart TD
     CLIENT[Client]
     PROXY[Reverse proxy]
-    BLUE[Blue: phiên bản hiện tại]
-    GREEN[Green: phiên bản mới]
+    BLUE[Blue: current version]
+    GREEN[Green: new version]
     CHECK[Health/readiness verification]
-    SWITCH[Chuyển upstream sang green]
+    SWITCH[Switch upstream to green]
     CLIENT --> PROXY
     PROXY --> BLUE
-    PROXY -. sau khi kiểm tra .-> GREEN
+    PROXY -. after verification .-> GREEN
     GREEN --> CHECK --> SWITCH
     SWITCH --> PROXY
 ```
 
-Các bước:
+Steps:
 
-1. Giữ blue tiếp tục phục vụ.
-2. Tạo green với image/config mới, port hoặc network endpoint riêng.
-3. Chạy health check và smoke test trực tiếp trên green.
-4. Kiểm tra kết nối dependency và khả năng tương thích dữ liệu.
-5. Chuyển proxy/load balancer sang green.
-6. Theo dõi lỗi, latency và business metrics.
-7. Nếu có lỗi, chuyển proxy về blue.
-8. Sau thời gian ổn định, dừng blue.
+1. Keep blue serving traffic.
+2. Create green with the new image/config on its own port or network endpoint.
+3. Run health checks and smoke tests directly against green.
+4. Verify dependency connectivity and data compatibility.
+5. Switch the proxy/load balancer to green.
+6. Monitor errors, latency, and business metrics.
+7. If issues occur, switch the proxy back to blue.
+8. After a stability period, stop blue.
 
-### 6.1. Ví dụ reverse proxy chuyển phiên bản
+### 6.1. Reverse proxy version-switching example
 
-Giả sử proxy trên host nhận traffic tại cổng 80; blue và green lắng nghe cổng nội bộ 8080 trong hai container riêng. Proxy có thể dùng hai upstream riêng:
+Suppose a host proxy listens on port 80, while blue and green listen internally on port 8080 in separate containers. The proxy can target separate upstreams:
 
 ```nginx
 upstream orders_api {
@@ -204,36 +204,36 @@ server {
 }
 ```
 
-Trong thời gian kiểm tra green, proxy có thể được cấu hình riêng để gọi cổng 8081. Sau khi green ready, cập nhật upstream sang `127.0.0.1:8081` và reload proxy theo cách hỗ trợ graceful reload. Cần kiểm tra cấu hình trước khi reload và xác minh proxy đã sử dụng upstream mới.
+While testing green, the proxy can target port 8081 separately. Once green is ready, update upstream to `127.0.0.1:8081` and trigger a graceful proxy reload. Validate syntax before reloading and confirm the proxy picked up the new upstream.
 
-Địa chỉ và cấu hình trên là ví dụ cho một host. Trong triển khai thực tế, có thể dùng Docker user-defined network để proxy truy cập service theo DNS thay vì publish từng app port ra host.
+These addresses and configs illustrate a single-host setup. In real deployments, use a Docker user-defined network so the proxy reaches services via DNS instead of publishing every app port on the host.
 
-### 6.2. Blue-green không miễn phí
+### 6.2. Blue-green is not free
 
-Trên một host, chạy đồng thời hai phiên bản tiêu thụ tài nguyên gần bằng tổng của cả hai. Nếu host chỉ đủ RAM cho một replica, green có thể bị OOM hoặc làm blue chậm đi trong lúc warm-up. Cần kiểm tra capacity trước khi chọn blue-green.
+On a single host, running two versions simultaneously consumes roughly the combined resources of both. If the host barely has RAM for one replica, green may trigger OOM or starve blue during warm-up. Check capacity before choosing blue-green.
 
-Blue-green cũng không tự bảo đảm rollback dữ liệu. Nếu green đã ghi schema hoặc dữ liệu không tương thích với blue, chuyển traffic lại blue có thể làm lỗi nặng hơn. Cần thiết kế migration tương thích ngược và quy tắc ghi dữ liệu trong giai đoạn song song.
+Blue-green also does not guarantee data rollback. If green writes schemas or data incompatible with blue, switching traffic back to blue can worsen failures. Design backward-compatible migrations and write rules for the coexistence window.
 
-## 7. Phân biệt downtime với thời gian kiểm tra phiên bản mới
+## 7. Distinguishing downtime from new-version verification time
 
-Blue-green có thể tạo thời gian chuẩn bị green trong khi blue vẫn phục vụ. Thời gian này không phải downtime nếu blue vẫn xử lý thành công request. Khoảng downtime quan sát được chủ yếu xuất hiện nếu proxy reload gây gián đoạn, upstream mới chưa ready khi switch hoặc kết nối đang mở bị đóng.
+Blue-green creates preparation time for green while blue keeps serving. That window is not downtime if blue handles requests cleanly. Observed downtime mainly arises if proxy reloads disrupt connections, the new upstream is unready at switch time, or open connections get dropped.
 
-| Giai đoạn | Blue nhận traffic? | Green nhận traffic? | Có tính là downtime? |
+| Phase | Blue receives traffic? | Green receives traffic? | Counts as downtime? |
 |---|---:|---:|---|
-| Build/pull image mới | Có | Không | Không, nếu blue vẫn khỏe |
-| Create/start green | Có | Chưa | Không, nếu blue tiếp tục phục vụ |
-| Kiểm tra green | Có | Chỉ probe/smoke test | Không, nếu blue tiếp tục phục vụ client |
-| Chuyển upstream | Có thể giảm dần | Bắt đầu nhận | Có thể có gap hoặc lỗi kết nối ngắn |
-| Green phục vụ ổn định | Không cần | Có | Không |
-| Dừng blue sau xác nhận | Không | Có | Không, nếu traffic đã chuyển hoàn toàn |
+| Build/pull new image | Yes | No | No, if blue stays healthy |
+| Create/start green | Yes | Not yet | No, if blue keeps serving |
+| Test green | Yes | Probes/smoke tests only | No, if blue keeps serving clients |
+| Switch upstream | May taper off | Starts receiving | Possible brief gap or connection errors |
+| Green serving steadily | No longer needed | Yes | No |
+| Stop blue after verification | No | Yes | No, once traffic shifted cleanly |
 
-Không nên báo “zero downtime” chỉ vì có hai container chạy song song. Cần đo request thành công từ client, kiểm tra connection draining và xem xét các loại traffic dài hạn.
+Never claim "zero downtime" solely because two containers run in parallel. Measure client request success, check connection draining, and account for long-lived traffic types.
 
-## 8. Cách đo khoảng gián đoạn
+## 8. How to measure the disruption window
 
-### 8.1. Synthetic request từ client
+### 8.1. Synthetic requests from a client
 
-Có thể chạy probe định kỳ từ một máy bên ngoài host hoặc từ một client đại diện:
+Run periodic probes from an external machine or representative client:
 
 ```bash
 while true; do
@@ -244,37 +244,37 @@ while true; do
 done
 ```
 
-Ghi lại thời điểm response cuối cùng thành công trước switch và thời điểm response đầu tiên thành công ổn định sau switch. Với probe một giây, số đo có sai số tối thiểu khoảng một chu kỳ cộng timeout; dùng tần suất cao hơn cần cân nhắc tải phát sinh.
+Record the timestamp of the last successful response before the switch and the first sustained successful response after the switch. With a 1-second probe, accuracy has at least one cycle plus timeout margin; higher frequencies require weighing probe load.
 
-### 8.2. Phân loại kết quả
+### 8.2. Classifying outcomes
 
-Không chỉ tính request timeout là downtime. Cần thống nhất mã nào được coi là thành công:
+Do not count only timeouts as downtime. Agree on which codes count as success:
 
-- HTTP 2xx thường là thành công với endpoint kiểm tra.
-- HTTP 3xx có thể là thành công hoặc lỗi tùy hợp đồng.
-- HTTP 4xx thường phản ánh request/client/auth issue, không nhất thiết outage dịch vụ.
-- HTTP 5xx thường là lỗi phục vụ từ ứng dụng/proxy.
-- TCP reset, DNS failure và timeout là lỗi kết nối.
+- HTTP 2xx normally represents success for check endpoints.
+- HTTP 3xx may be success or failure depending on contract.
+- HTTP 4xx usually indicates request/client/auth issues rather than service outage.
+- HTTP 5xx usually indicates server/proxy serving failure.
+- TCP resets, DNS failures, and timeouts are connection errors.
 
-Đối với API nghiệp vụ, dùng một request tổng hợp có dữ liệu kiểm thử và xác nhận kết quả đúng, không chỉ kiểm tra HTTP 200 từ một static endpoint.
+For business APIs, use a synthetic request with test data and verify response correctness rather than merely checking HTTP 200 on a static endpoint.
 
-### 8.3. Đo theo log và metric
+### 8.3. Measuring via logs and metrics
 
-Đối chiếu:
+Cross-reference:
 
-- Reverse proxy access/error log để xác định upstream nào nhận request và response status.
-- Application log để xem startup, readiness, dependency reconnect và shutdown.
-- Metric request rate, error rate, latency percentile và active connections.
+- Reverse proxy access/error logs showing which upstream served requests and status codes.
+- Application logs showing startup, readiness, dependency reconnects, and shutdown.
+- Request rate, error rate, latency percentiles, and active connection metrics.
 - Container event/start/stop timestamps.
-- Health check transition và thời điểm route switch.
+- Health check transitions and route switch timestamps.
 
-Đo từ client là nguồn quan sát quan trọng nhất cho trải nghiệm người dùng; log nội bộ giúp giải thích nguyên nhân và phân rã thời gian.
+Client-side measurement is the primary signal for user experience; internal logs explain root causes and break down phase durations.
 
-## 9. Compose trên một host: stop-first và blue-green
+## 9. Single-host Compose: stop-first and blue-green
 
-### 9.1. Stop-first với cùng service
+### 9.1. Stop-first with a single service
 
-Một Compose service đơn giản:
+A simple Compose service:
 
 ```yaml
 services:
@@ -291,7 +291,7 @@ volumes:
   orders-data:
 ```
 
-Sau khi cập nhật image/config:
+After updating image/config:
 
 ```bash
 docker compose config
@@ -300,11 +300,11 @@ docker compose up -d api
 docker compose ps
 ```
 
-Compose có thể dừng và recreate container cũ để áp dụng image/config mới. Với một replica và cùng host port, thường có khoảng trống giữa lúc container cũ dừng và container mới ready. Thời lượng phụ thuộc shutdown, startup và readiness.
+Compose stops and recreates the old container to apply the new image/config. With one replica and a shared host port, a gap occurs between old container stop and new container readiness. Duration depends on shutdown, startup, and readiness.
 
-### 9.2. Hai service blue/green trong cùng Compose project
+### 9.2. Two blue/green services in the same Compose project
 
-Để chạy song song, có thể khai báo hai service riêng và chỉ publish port qua proxy:
+To run in parallel, declare two separate services and publish ports only via the proxy:
 
 ```yaml
 services:
@@ -332,201 +332,201 @@ networks:
     driver: bridge
 ```
 
-Proxy truy cập `api-blue:8080` hoặc `api-green:8080` qua network nội bộ. Chỉ proxy publish cổng 80 ra host. Có thể khởi động green, kiểm tra endpoint nội bộ rồi cập nhật proxy upstream sang green.
+The proxy reaches `api-blue:8080` or `api-green:8080` on the internal network. Only the proxy publishes port 80 on the host. Start green, test internal endpoints, then update the proxy upstream to green.
 
-Trong Compose, service name có thể được Docker DNS phân giải trên network chung. Khi cấu hình proxy, cần kiểm tra cách proxy resolve DNS và reload upstream; một số proxy resolve tên upstream khi khởi động/reload chứ không liên tục. Sau khi switch, theo dõi request và giữ blue để rollback.
+In Compose, service names resolve via Docker DNS on the shared network. When configuring proxies, verify how the proxy resolves DNS and reloads upstreams; some proxies resolve upstream names only at startup/reload rather than continuously. After switching, monitor requests and retain blue for rollback.
 
-### 9.3. Hai Compose project riêng
+### 9.3. Two separate Compose projects
 
-Có thể dùng project name riêng như `orders-blue` và `orders-green`, cùng kết nối vào một external network do operator tạo. Cách này tách vòng đời project nhưng cần quản lý tên network, DNS alias, volume và resource rõ ràng. Không để hai project cùng ghi một database schema hoặc file state nếu ứng dụng chưa hỗ trợ chạy song song.
+You can use distinct project names such as `orders-blue` and `orders-green` attached to an operator-created external network. This separates project lifecycles, but requires clear management of network names, DNS aliases, volumes, and resources. Never allow two projects to write the same database schema or state files unless the app explicitly supports concurrent runs.
 
-## 10. Dữ liệu và migration trong thời gian hai phiên bản cùng tồn tại
+## 10. Data and migrations while two versions coexist
 
-Blue-green chỉ an toàn khi hai phiên bản có thể cùng tồn tại trong giới hạn dữ liệu và dependency.
+Blue-green is safe only when both versions can coexist within data and dependency constraints.
 
 ### 10.1. Database schema compatibility
 
-Nếu green yêu cầu schema mới, blue vẫn có thể đang chạy và ghi dữ liệu. Migration nên theo hướng expand/contract:
+If green requires a new schema, blue may still be running and writing data. Migrations should follow expand/contract:
 
-1. Thêm cột/bảng/index mới theo cách tương thích với code cũ.
-2. Deploy code có thể đọc/ghi theo schema mở rộng.
-3. Chuyển đổi dữ liệu hoặc backfill.
-4. Chuyển traffic sang phiên bản mới.
-5. Sau khi không còn code cũ, loại bỏ schema cũ ở release sau.
+1. Add new columns/tables/indexes compatibly with old code.
+2. Deploy code reading/writing the expanded schema.
+3. Convert or backfill data.
+4. Switch traffic to the new version.
+5. Drop old schema in a later release once no old code remains.
 
-Không xóa hoặc đổi nghĩa cột mà blue vẫn đang sử dụng. Không chạy hai migration job đồng thời nếu chưa có lock/idempotency.
+Never drop or redefine columns blue still uses. Never run two migration jobs concurrently without locks/idempotency.
 
-### 10.2. Shared volume và file state
+### 10.2. Shared volumes and file state
 
-Nếu blue và green mount cùng một named volume read-write, hai phiên bản có thể đồng thời sửa cùng file. Cần đánh giá locking, file format, atomic write và compatibility. Nếu không hỗ trợ multi-writer, chỉ một phiên bản được quyền ghi trong thời gian chuyển đổi.
+If blue and green mount the same named volume read-write, both versions can edit files simultaneously. Assess locking, file formats, atomic writes, and compatibility. Without multi-writer support, allow only one version to write during transition.
 
-### 10.3. Session và cache
+### 10.3. Sessions and caches
 
-Nếu session lưu trong memory của container, client chuyển từ blue sang green có thể mất session hoặc bị đăng xuất. Có thể dùng session store bên ngoài, token stateless hoặc sticky routing trong thời gian chuyển đổi. Cache key/schema cũng cần tương thích nếu hai phiên bản cùng sử dụng.
+If sessions live in container memory, clients switching from blue to green lose sessions or get logged out. Use external session stores, stateless tokens, or sticky routing during transition. Cache keys/schemas must also stay compatible if shared across versions.
 
-### 10.4. Message queue và scheduled jobs
+### 10.4. Message queues and scheduled jobs
 
-Hai phiên bản cùng chạy có thể tạo hai consumer hoặc hai scheduler thực hiện cùng công việc. Dùng consumer group, leader election, distributed lock hoặc cơ chế idempotency phù hợp. Với job chỉ được chạy một lần, tách worker rollout khỏi web traffic switch.
+Two running versions can spawn duplicate consumers or schedulers executing identical jobs. Use consumer groups, leader election, distributed locks, or idempotency. For singleton jobs, decouple worker rollouts from web traffic switches.
 
-## 11. Capacity và giới hạn của một host
+## 11. Single-host capacity and limits
 
-Chạy song song blue và green cần đủ tài nguyên cho cả hai cùng lúc:
+Running blue and green together requires capacity for both simultaneously:
 
-- RAM cho process, heap, native memory và page cache.
-- CPU cho startup/warm-up trong khi blue vẫn phục vụ.
-- Disk space cho image layers, writable layers, log và volume.
-- Network bandwidth cho pull image và đồng thời phục vụ traffic.
-- Host port hoặc network endpoint riêng cho từng phiên bản.
-- Connection pool/database capacity cho số instance tăng tạm thời.
+- RAM for processes, heaps, native memory, and page caches.
+- CPU for startup/warm-up while blue keeps serving.
+- Disk space for image layers, writable layers, logs, and volumes.
+- Network bandwidth for pulling images while serving traffic.
+- Separate host ports or network endpoints per version.
+- Connection pool/database capacity for temporarily doubled instances.
 
-Nếu host không đủ RAM, green có thể bị OOM hoặc làm latency của blue tăng. Nếu database chỉ chịu được một pool kết nối, hai phiên bản cùng chạy có thể vượt connection limit. Cần tính tổng tài nguyên của cả hai phiên bản và daemon/proxy trước rollout.
+If the host lacks RAM, green may OOM or spike blue's latency. If the database only supports one connection pool's worth of connections, two versions running together can hit connection limits. Budget total resources for both versions plus daemon/proxy before rolling out.
 
-Trên một host, blue-green giảm downtime nhưng không bảo vệ trước host failure. Nếu host mất điện, kernel panic hoặc storage hỏng, cả blue và green đều bị ảnh hưởng. High availability thực sự cần failure domain khác nhau, thường là nhiều host/zone.
+On a single host, blue-green reduces deployment downtime but does not protect against host failure. Power loss, kernel panic, or storage failure affects both blue and green. True high availability requires separate failure domains across multiple hosts/zones.
 
-## 12. Readiness, health check và chuyển traffic
+## 12. Readiness, health checks, and traffic switching
 
-Không chuyển traffic chỉ vì container mới ở trạng thái `Up`. Cần kiểm tra:
+Do not switch traffic merely because the new container is `Up`. Verify:
 
-- Process đã khởi động và không thoát.
-- Liveness cho biết ứng dụng còn tiến triển.
-- Readiness cho biết instance nhận request mới được.
-- Dependency bắt buộc có thể thực hiện thao tác cần thiết.
-- Smoke test qua đúng đường network/proxy.
-- Metric lỗi và latency trong ngưỡng chấp nhận.
+- The process started and stayed up.
+- Liveness shows internal progress.
+- Readiness shows the instance can take new requests.
+- Required dependencies perform needed operations.
+- Smoke tests pass through the actual network/proxy path.
+- Error rates and latency meet thresholds.
 
-Health check của Docker đánh dấu container healthy/unhealthy theo lệnh đã cấu hình, nhưng không tự quyết định proxy route. Operator hoặc orchestrator phải dùng tín hiệu readiness để điều khiển traffic. Không để probe readiness tạo tác động phụ như ghi dữ liệu thật hoặc gửi giao dịch.
+Docker health checks mark containers healthy/unhealthy per configured command, yet do not control proxy routes on their own. Operators or orchestrators must drive traffic using readiness signals. Never let readiness probes cause side effects such as writing real data or dispatching transactions.
 
-### 12.1. Canary trên một host
+### 12.1. Single-host canary
 
-Thay vì chuyển 100% traffic ngay, proxy có thể gửi một phần nhỏ request đến green nếu hỗ trợ weighted upstream. Theo dõi error rate, latency và business metric; tăng tỷ lệ khi ổn định. Canary cần kiểm soát session, dữ liệu và khả năng rollback.
+Instead of shifting 100% of traffic immediately, a proxy supporting weighted upstreams can route a small fraction of requests to green. Monitor error rates, latency, and business metrics, scaling up as stability holds. Canaries require managing sessions, data, and rollback paths.
 
-### 12.2. Chuyển traffic và connection draining
+### 12.2. Traffic switching and connection draining
 
-Sau khi đổi upstream, kết nối mới có thể đi đến green trong khi kết nối cũ vẫn tồn tại trên blue. Đợi connection draining hoàn tất trước khi dừng blue. Với WebSocket hoặc streaming, có thể cần timeout drain riêng hoặc yêu cầu client reconnect.
+After changing upstreams, new connections hit green while existing connections may persist on blue. Wait for connection draining to complete before stopping blue. For WebSockets or streaming, set separate drain timeouts or prompt client reconnects.
 
-## 13. Rollback và tiêu chí dừng phiên bản cũ
+## 13. Rollback and criteria for stopping the old version
 
-Không xóa blue ngay sau khi chuyển traffic. Giữ nó trong khoảng quan sát đủ để xác định lỗi phát sinh muộn, nhưng phải bảo đảm nó không tiếp tục nhận traffic ngoài dự kiến hoặc chạy worker/job gây tác động kép.
+Do not delete blue immediately after switching traffic. Retain it for an observation window long enough to catch delayed issues, while ensuring it receives no unintended traffic and runs no duplicate workers/jobs.
 
-Rollback có thể gồm:
+Rollback steps may include:
 
-1. Ngừng route traffic mới đến green.
-2. Chuyển upstream về blue.
-3. Xác nhận request thành công và latency trở lại mức bình thường.
-4. Xử lý request đang mở trên green theo chính sách drain.
-5. Kiểm tra dữ liệu đã được green ghi có tương thích với blue không.
-6. Dừng green sau khi bảo toàn log và thông tin điều tra.
+1. Stop routing new traffic to green.
+2. Switch upstream back to blue.
+3. Confirm request success and latency return to normal.
+4. Handle open requests on green per drain policy.
+5. Verify data written by green stays compatible with blue.
+6. Stop green after preserving logs and diagnostic details.
 
-Tiêu chí rollback cần được xác định trước, ví dụ:
+Define rollback triggers upfront, for example:
 
-- Readiness không đạt trong thời gian startup tối đa.
-- Tỷ lệ 5xx vượt ngưỡng trong một cửa sổ quan sát.
-- Latency p95/p99 vượt SLO.
-- Lỗi kết nối dependency hoặc database tăng đột biến.
-- Business check không đúng kết quả mong đợi.
+- Readiness fails to pass within max startup duration.
+- 5xx rate exceeds threshold over an observation window.
+- p95/p99 latency breaches SLO.
+- Dependency or database connection errors spike.
+- Business checks fail expected outputs.
 
-Nếu green đã thực hiện migration phá vỡ tương thích, rollback code đơn thuần có thể không an toàn. Cần backup, forward-fix hoặc kế hoạch restore dữ liệu được kiểm thử.
+If green executed a breaking migration, code rollback alone may be unsafe. Rely on tested backups, forward-fixes, or data restore plans.
 
-## 14. So sánh các chiến lược trên một host
+## 14. Comparing single-host strategies
 
-| Chiến lược | Cách hoạt động | Downtime dự kiến | Tài nguyên | Điều kiện quan trọng |
+| Strategy | How it works | Expected downtime | Resources | Key requirements |
 |---|---|---|---|---|
-| Stop-first | Dừng cũ rồi start mới cùng port | Có gap trong shutdown/startup/readiness | Thấp hơn | Chấp nhận maintenance window, client retry |
-| Start-first với port khác | Start mới trên port khác, kiểm tra rồi chuyển proxy | Có thể rất thấp; phụ thuộc proxy switch/drain | Cần chạy hai instance tạm thời | Có port/route riêng và proxy |
-| Blue-green | Hai phiên bản cùng chạy, chuyển toàn bộ traffic | Có thể không có gap đáng kể ở layer HTTP nếu routing/drain tốt | Cao hơn, gần hai instance | Data/session compatibility và đủ capacity |
-| Canary | Chuyển một phần traffic sang phiên bản mới rồi tăng dần | Thường tránh downtime nhưng có thể có lỗi một phần | Cao hơn trong giai đoạn overlap | Weighted routing và metric đủ tốt |
-| Restart tại chỗ | Restart cùng container/image/config | Có gap trong lúc process restart | Thấp | Không thay image hoặc create-time config |
+| Stop-first | Stop old then start new on same port | Gap spanning shutdown/startup/readiness | Lower | Acceptable maintenance window, client retries |
+| Start-first on different port | Start new on new port, verify, switch proxy | Very low; depends on proxy switch/drain | Two instances temporarily | Separate ports/routes and proxy |
+| Blue-green | Both versions run, switch all traffic | Potentially zero HTTP gap with clean routing/drain | Higher, ~2x instances | Data/session compatibility and spare capacity |
+| Canary | Shift partial traffic to new version, ramp up | Often avoids full outage; partial error exposure | Higher during overlap | Weighted routing and strong metrics |
+| In-place restart | Restart same container/image/config | Gap during process restart | Low | No image or create-time config changes |
 
-Không có một thời lượng downtime cố định cho từng chiến lược. Cần đo từ client và tính cả startup, readiness, proxy, connection draining, dependency và retry.
+No strategy has a fixed downtime number. Measure from the client side across startup, readiness, proxy, connection draining, dependencies, and retries.
 
-## 15. Thực hành: đo downtime stop-first và blue-green
+## 15. Lab: measuring stop-first and blue-green downtime
 
-Thực hiện trên máy lab, dùng ứng dụng thử nghiệm và không dùng database production.
+Run on a lab machine using test apps and never a production database.
 
-### 15.1. Chuẩn bị ứng dụng có endpoint nhận diện version
+### 15.1. Prepare an app with a version-identifying endpoint
 
-Ứng dụng thử nghiệm nên có endpoint trả về version, ví dụ:
+The test app should expose a version endpoint, such as:
 
 ```json
 {"service":"orders-api","version":"blue"}
 ```
 
-Phiên bản mới trả `green`. Có thể dùng hai image build từ cùng ứng dụng nhưng khác biến môi trường `APP_VERSION`, miễn endpoint chỉ phản ánh giá trị đã cấu hình lúc start.
+The new version returns `green`. You can build two images or pass different `APP_VERSION` env values as long as the endpoint reports the configured startup value.
 
-### 15.2. Đo stop-first
+### 15.2. Measure stop-first
 
-1. Chạy blue trên host port 18080.
-2. Từ client, gọi readiness mỗi giây và lưu timestamp/status.
-3. Pull image green trước.
-4. Dừng và recreate container trên cùng host port.
-5. Ghi thời điểm response cuối cùng thành công và response đầu tiên thành công ổn định.
-6. Tính khoảng gián đoạn quan sát được và ghi lại error/timeout.
+1. Run blue on host port 18080.
+2. From a client, poll readiness every second and log timestamp/status.
+3. Pre-pull the green image.
+4. Stop and recreate the container on the same host port.
+5. Record the timestamps of the last successful response and the first sustained successful response.
+6. Compute the observed gap and tally errors/timeouts.
 
-Không chỉ đo thời gian `docker compose up` trả về; lệnh có thể kết thúc trước khi ứng dụng sẵn sàng theo hợp đồng nghiệp vụ.
+Do not measure only how long `docker compose up` takes to return; the command often finishes before the app is ready under its business contract.
 
-### 15.3. Đo blue-green
+### 15.3. Measure blue-green
 
-1. Giữ blue phục vụ trên host port hoặc upstream hiện tại.
-2. Start green trên port khác hoặc network endpoint riêng.
-3. Kiểm tra green bằng readiness và smoke test trực tiếp.
-4. Chuyển reverse proxy sang green.
-5. Tiếp tục gửi synthetic request để đo lỗi/latency trong thời điểm switch.
-6. Giữ blue để có thể chuyển ngược nếu metric vượt ngưỡng.
-7. Sau thời gian ổn định, drain và dừng blue.
+1. Keep blue serving on the current host port or upstream.
+2. Start green on a separate port or internal network endpoint.
+3. Verify green with direct readiness checks and smoke tests.
+4. Switch the reverse proxy to green.
+5. Keep sending synthetic requests to measure errors/latency across the switch.
+6. Retain blue to switch back if metrics breach thresholds.
+7. After stability holds, drain and stop blue.
 
-So sánh `observed_gap`, số request lỗi, p95 latency và tài nguyên host giữa hai cách.
+Compare `observed_gap`, error counts, p95 latency, and host resource usage between both methods.
 
-### 15.4. Kiểm tra dữ liệu
+### 15.4. Verify data
 
-Nếu hai phiên bản dùng chung volume/database, xác minh cả hai có thể đọc dữ liệu trong giai đoạn overlap. Không để hai worker cùng xử lý một job nếu chưa có cơ chế tránh thực thi trùng.
+If both versions share a volume/database, confirm both can read data during overlap. Prevent two workers from processing identical jobs without deduplication.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Downtime dài hơn thời gian recreate | Chưa tính readiness, dependency startup hoặc proxy route | Đo đến request thành công đầu tiên, phân rã từng giai đoạn |
-| Container mới `Up` nhưng client vẫn lỗi | Ứng dụng chưa ready hoặc upstream chưa được cập nhật | Kiểm tra readiness và proxy config |
-| Không thể chạy blue và green cùng lúc | Hai container publish cùng host IP/port/protocol | Dùng port khác hoặc network nội bộ qua proxy |
-| Proxy chuyển sang green nhưng 502 | Green chưa ready, DNS/upstream sai hoặc port chưa listen | Probe green trực tiếp và xác minh proxy upstream |
-| Request đang xử lý bị reset khi stop blue | Không drain connection hoặc grace period quá ngắn | Chuyển readiness trước, drain và tăng timeout phù hợp |
-| Blue và green ghi dữ liệu xung đột | Schema/file format hoặc job behavior không tương thích | Expand/contract, single-writer, lock và idempotency |
-| Green làm host thiếu RAM | Không đủ capacity cho hai instance cùng chạy | Đo headroom, giới hạn resource hoặc chọn stop-first/host khác |
-| Rollback code nhưng lỗi database | Migration đã phá vỡ tương thích ngược | Backup, migration tương thích và forward-fix/restore plan |
-| Báo zero downtime nhưng người dùng vẫn lỗi | Chỉ kiểm tra container/proxy, không đo request nghiệp vụ | Dùng synthetic transaction và metric từ client |
-| Blue vẫn chạy job sau khi traffic đã chuyển | Worker/scheduler không được tách khỏi web traffic | Tắt scheduler cũ, leader election hoặc rollout worker riêng |
+| Downtime lasts longer than recreate time | Unaccounted readiness, dependency startup, or proxy routing | Measure to first successful business response and break down phases |
+| New container `Up` but clients still fail | App unready or upstream not updated | Check readiness and proxy config |
+| Cannot run blue and green together | Both publish same host IP/port/protocol | Use separate ports or internal network behind proxy |
+| Proxy switches to green then returns 502 | Green unready, wrong DNS/upstream, or port not listening | Probe green directly and check proxy upstream |
+| Active requests reset when stopping blue | No connection draining or overly short grace period | Flip readiness first, drain, and raise timeout appropriately |
+| Blue and green write conflicting data | Incompatible schema/file format or job behavior | Expand/contract, single-writer, locks, and idempotency |
+| Green causes host out-of-memory | Insufficient capacity for two concurrent instances | Measure headroom, limit resources, or use stop-first/another host |
+| Code rollback fails database queries | Migration broke backward compatibility | Backups, compatible migrations, and forward-fix/restore plans |
+| Reported zero downtime yet users hit errors | Checked only container/proxy, not business requests | Use synthetic transactions and client-side metrics |
+| Blue keeps running jobs after traffic switches | Workers/schedulers decoupled poorly from web traffic | Disable old schedulers, leader election, or separate worker rollouts |
 
-## 17. Checklist thay phiên bản trên một host
+## 17. Single-host version replacement checklist
 
-**Trước triển khai**
+**Pre-deployment**
 
-- Ghi nhận image digest, config version và phiên bản đang chạy.
-- Xác định downtime tối đa được chấp nhận.
-- Kiểm tra host port, network, volume và resource capacity.
-- Pull image mới trước nếu dùng stop-first.
-- Xác minh health/readiness endpoint và smoke test.
-- Backup dữ liệu và đánh giá schema compatibility.
-- Xác định rollback trigger và thời gian giữ phiên bản cũ.
+- Record current image digest, config version, and running version.
+- Define maximum acceptable downtime.
+- Check host ports, networks, volumes, and resource capacity.
+- Pre-pull new image if using stop-first.
+- Verify health/readiness endpoints and smoke tests.
+- Back up data and evaluate schema compatibility.
+- Define rollback triggers and retention time for the old version.
 
-**Trong triển khai**
+**During deployment**
 
-- Chuyển readiness/not-ready và drain nếu có proxy.
-- Dừng phiên bản cũ theo grace period hoặc giữ blue trong blue-green.
-- Start phiên bản mới trên port/endpoint riêng khi cần chạy song song.
-- Chờ readiness và kiểm tra dependency.
-- Chuyển traffic có kiểm soát.
-- Theo dõi error rate, latency, logs và resource usage.
+- Flip readiness/not-ready and drain if behind a proxy.
+- Stop old version honoring grace period, or retain blue in blue-green.
+- Start new version on separate port/endpoint when running in parallel.
+- Wait for readiness and verify dependencies.
+- Shift traffic under control.
+- Monitor error rates, latency, logs, and resource usage.
 
-**Sau triển khai**
+**Post-deployment**
 
-- Đo khoảng gián đoạn thực tế từ client.
-- Xác nhận request nghiệp vụ thành công.
-- Kiểm tra dữ liệu và background worker không chạy trùng.
-- Giữ image/config cũ cho rollback theo retention policy.
-- Chỉ dừng phiên bản cũ sau khi connection drain và thời gian quan sát hoàn tất.
-- Ghi nhận thời gian, lỗi, quyết định và kết quả rollout.
+- Measure actual client-observed disruption gap.
+- Confirm business requests succeed.
+- Verify data integrity and no duplicate background workers.
+- Retain old image/config for rollback per retention policy.
+- Stop old version only after connection draining and observation complete.
+- Record timestamps, errors, decisions, and rollout outcomes.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Trên một host, stop-first đơn giản nhưng thường tạo khoảng gián đoạn giữa lúc phiên bản cũ dừng và phiên bản mới sẵn sàng. Blue-green hoặc start-first qua port/network riêng cho phép chuẩn bị và kiểm tra phiên bản mới trong khi bản cũ tiếp tục phục vụ, sau đó chuyển traffic qua reverse proxy. Cách này có thể giảm downtime đáng kể nhưng cần thêm tài nguyên và bảo đảm dữ liệu, session, worker cùng dependency tương thích trong giai đoạn chạy song song.
+On a single host, stop-first is simple yet usually introduces a disruption window between stopping the old version and the new version reaching readiness. Blue-green or start-first via separate ports/networks lets you stage and verify the new version while the old version keeps serving, then shift traffic via a reverse proxy. This cuts downtime significantly, at the cost of extra resources and requiring data, session, worker, and dependency compatibility during coexistence.
 
-Downtime cần được đo từ góc nhìn client, dựa trên thời điểm request thành công cuối cùng trước thay thế và request thành công đầu tiên ổn định sau thay thế. Kết hợp graceful shutdown, readiness, connection draining, port routing, metric và rollback criteria giúp nhận diện chính xác khoảng gián đoạn và chọn chiến lược triển khai phù hợp với giới hạn của một host.
+Measure downtime from the client perspective using the last successful request before replacement and the first sustained successful request afterward. Combining graceful shutdown, readiness, connection draining, port routing, metrics, and rollback criteria accurately characterizes disruption and helps select the deployment strategy suited to single-host constraints.

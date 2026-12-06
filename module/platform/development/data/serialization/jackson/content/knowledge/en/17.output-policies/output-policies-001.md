@@ -1,49 +1,49 @@
-# Thiết kế mô hình JSON riêng cho từng trường hợp sử dụng
+# Designing Dedicated JSON Models for Each Use Case
 
-Một đối tượng Java trong hệ thống có thể phục vụ nhiều mục đích: lưu trong cơ sở dữ liệu, trả về REST API, gửi qua message broker, ghi audit log hoặc xuất thành tệp báo cáo. Những mục đích này thường cần các cấu trúc JSON khác nhau. Nếu dùng cùng một entity hoặc một DTO lớn cho tất cả trường hợp, ứng dụng dễ công bố dữ liệu nội bộ, tạo hợp đồng khó thay đổi và buộc các hệ thống tiêu thụ phụ thuộc vào chi tiết triển khai.
+A Java object in a system can serve multiple purposes: storing in a database, returning from a REST API, sending over a message broker, writing to an audit log, or exporting as a report file. These purposes often require different JSON structures. If the same entity or one large DTO is used for all cases, the application can easily expose internal data, create contracts that are hard to change, and force consuming systems to depend on implementation details.
 
-Với Jackson, có thể dùng annotation, serializer, filter và cấu hình mapper để thay đổi cách một lớp được tuần tự hóa. Tuy nhiên, nền tảng của một chính sách đầu ra tốt là **thiết kế kiểu dữ liệu JSON theo từng trường hợp sử dụng**. Mỗi API hoặc luồng tích hợp nên có một mô hình đầu ra thể hiện rõ dữ liệu được phép công bố, tên field, kiểu dữ liệu, null policy và quy tắc tương thích.
+With Jackson, annotations, serializers, filters, and mapper configurations can be used to change how a class is serialized. However, the foundation of a good output policy is **designing JSON data types per use case**. Each API or integration flow should have an output model that clearly expresses the allowed data to publish, field names, data types, null policies, and compatibility rules.
 
-Ví dụ, cùng một người dùng có thể cần các biểu diễn khác nhau:
+For example, the same user may require different representations:
 
-- Trang hồ sơ công khai chỉ cần tên hiển thị và ảnh đại diện.
-- Màn hình quản trị cần thêm trạng thái khóa và vai trò.
-- Sự kiện `UserCreated` cần mã người dùng, thời điểm và phiên bản schema.
-- Báo cáo xuất tệp cần các cột phẳng, ổn định.
-- Audit log cần mô tả hành động và trường đã thay đổi, nhưng không được ghi mật khẩu hoặc token.
+- A public profile page only needs the display name and avatar.
+- An admin screen also needs the lock status and roles.
+- A `UserCreated` event needs the user ID, timestamp, and schema version.
+- A report export file needs flat, stable columns.
+- An audit log needs to describe the action and changed fields, but must not record passwords or tokens.
 
-Jackson đảm nhiệm việc chuyển các mô hình đầu ra này thành JSON. Quyết định mô hình nào được dùng phải được đưa ra ở tầng ứng dụng, nơi hiểu mục đích và quyền truy cập của người gọi.
+Jackson handles converting these output models into JSON. The decision of which model is used must be made at the application layer, which understands the caller's intent and access permissions.
 
-## 1. Tách mô hình domain, persistence và JSON
+## 1. Separating Domain, Persistence, and JSON Models
 
-Ba mô hình thường có trách nhiệm khác nhau:
+The three models typically have different responsibilities:
 
-| Mô hình | Trách nhiệm | Ví dụ nội dung |
+| Model | Responsibility | Example Contents |
 |---|---|---|
-| Domain model | Biểu diễn trạng thái và quy tắc nghiệp vụ | `User`, trạng thái tài khoản, phương thức khóa/mở khóa. |
-| Persistence model/entity | Ánh xạ dữ liệu lưu trữ và quan hệ cơ sở dữ liệu | ID nội bộ, quan hệ JPA, cột hash, thời điểm tạo/cập nhật. |
-| JSON DTO/contract | Mô tả dữ liệu trao đổi với một client hoặc hệ thống cụ thể | `PublicUserResponse`, `AdminUserResponse`, `UserCreatedEvent`. |
+| Domain model | Represents business state and rules | `User`, account status, lock/unlock methods. |
+| Persistence model/entity | Maps stored data and database relationships | Internal IDs, JPA relationships, hash columns, created/updated timestamps. |
+| JSON DTO/contract | Describes data exchanged with a specific client or system | `PublicUserResponse`, `AdminUserResponse`, `UserCreatedEvent`. |
 
-Một entity có thể chứa thông tin mà client không được biết, quan hệ lazy, dữ liệu phục vụ kiểm toán hoặc thuộc tính chỉ có ý nghĩa trong cơ sở dữ liệu. Khi trả entity trực tiếp, Jackson có thể phát hiện getter và đưa các property đó vào JSON. Điều này khiến việc thêm getter hoặc field mới vô tình làm thay đổi API.
+An entity can contain information that the client must not know, lazy relationships, auditing data, or properties that only have meaning in the database. When returning an entity directly, Jackson can detect getters and include those properties in JSON. This causes adding a new getter or field to accidentally alter the API.
 
-Hãy xem JSON DTO là một hợp đồng độc lập. DTO chỉ chứa các field cần thiết cho trường hợp sử dụng tương ứng. Domain/entity có thể thay đổi nội bộ mà không nhất thiết làm thay đổi JSON.
+Treat a JSON DTO as an independent contract. A DTO should only contain the fields needed for its corresponding use case. The domain/entity can change internally without necessarily changing the JSON.
 
-## 2. Bắt đầu từ người nhận và mục đích sử dụng
+## 2. Starting from the Consumer and Purpose
 
-Trước khi tạo lớp DTO, hãy trả lời các câu hỏi thiết kế:
+Before creating a DTO class, answer these design questions:
 
-1. Ai nhận JSON: trình duyệt công khai, ứng dụng di động, quản trị viên, service nội bộ, message consumer hay hệ thống báo cáo?
-2. Người nhận cần thực hiện hành động hoặc quyết định nào với dữ liệu?
-3. Những field nào được phép công bố theo quyền của người nhận?
-4. Dữ liệu nào phải ổn định qua nhiều phiên bản triển khai?
-5. Field nào có thể thiếu, null, rỗng hoặc được bổ sung trong tương lai?
-6. Kiểu ngày giờ, số thập phân, enum và collection được biểu diễn theo quy ước nào?
+1. Who receives the JSON: a public browser, mobile app, administrator, internal service, message consumer, or reporting system?
+2. What action or decision does the recipient need to make with the data?
+3. Which fields are permitted to be published based on the recipient's permissions?
+4. Which data must remain stable across multiple deployment versions?
+5. Which fields may be missing, null, empty, or added in the future?
+6. What conventions represent dates/times, decimal numbers, enums, and collections?
 
-Không nên bắt đầu bằng cách sao chép toàn bộ field của entity rồi đánh dấu một số field là `@JsonIgnore`. Cách đó là denylist: field mới có thể bị lộ nếu người viết quên thêm vào danh sách loại trừ. Mô hình DTO theo allowlist chỉ khai báo các field được phép xuất, nên phạm vi công bố rõ ràng hơn.
+Do not start by copying all fields of an entity and marking some fields with `@JsonIgnore`. That approach is a denylist: new fields can be leaked if a developer forgets to add them to the exclusion list. An allowlist-based DTO model declares only the fields permitted for output, making the publication scope clearer.
 
-## 3. Một domain object, nhiều JSON DTO
+## 3. One Domain Object, Multiple JSON DTOs
 
-Giả sử domain model có thông tin tài khoản:
+Suppose the domain model holds account information:
 
 ```java
 import java.time.Instant;
@@ -90,9 +90,9 @@ public class User {
 }
 ```
 
-Không nên trả trực tiếp `User` cho mọi endpoint. Thay vào đó, tạo các kiểu đầu ra có mục đích riêng.
+Do not return `User` directly from every endpoint. Instead, create purpose-built output types.
 
-### 3.1. DTO cho hồ sơ công khai
+### 3.1. DTO for Public Profiles
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -115,7 +115,7 @@ public record PublicUserResponse(
 }
 ```
 
-JSON đầu ra có dạng:
+The output JSON looks like:
 
 ```json
 {
@@ -126,11 +126,11 @@ JSON đầu ra có dạng:
 }
 ```
 
-DTO này không có `passwordHash`, `internalNote`, `locked` hoặc `roles`. Các field đó không thể tự xuất hiện chỉ vì domain object có getter tương ứng.
+This DTO does not contain `passwordHash`, `internalNote`, `locked`, or `roles`. Those fields cannot appear automatically just because the domain object has corresponding getters.
 
-### 3.2. DTO cho màn hình quản trị
+### 3.2. DTO for Admin Screens
 
-Quản trị viên có thể cần thêm trạng thái và vai trò:
+Administrators may additionally need the status and roles:
 
 ```java
 import java.time.Instant;
@@ -157,11 +157,11 @@ public record AdminUserResponse(
 }
 ```
 
-Ngay cả DTO quản trị cũng không cần chứa password hash hoặc ghi chú nội bộ nếu màn hình không có nhu cầu đó. Quyền quản trị không có nghĩa mọi field trong domain đều được phép gửi.
+Even an admin DTO does not need to include the password hash or internal notes if the screen does not require them. Administrative privileges do not mean every field in the domain is allowed to be sent.
 
-### 3.3. DTO cho sự kiện tích hợp
+### 3.3. DTO for Integration Events
 
-Một message event cần hợp đồng ổn định và đủ thông tin để consumer xử lý độc lập:
+A message event needs a stable contract and enough information for consumers to process it independently:
 
 ```java
 import java.time.Instant;
@@ -185,7 +185,7 @@ public record UserCreatedEvent(
 }
 ```
 
-JSON event có thể được gửi đến message broker:
+The JSON event can be sent to a message broker:
 
 ```json
 {
@@ -197,11 +197,11 @@ JSON event có thể được gửi đến message broker:
 }
 ```
 
-Event là một hợp đồng tích hợp. Không nên dùng trực tiếp `AdminUserResponse` hoặc entity làm message chỉ vì chúng đang có sẵn các field tương tự. Consumer có vòng đời triển khai riêng và cần cấu trúc ổn định theo phiên bản.
+An event is an integration contract. Do not use `AdminUserResponse` or an entity directly as a message just because they happen to have similar fields. Consumers have their own deployment lifecycles and need version-stable structures.
 
-### 3.4. DTO cho báo cáo hoặc export
+### 3.4. DTO for Reports or Exports
 
-Một tệp CSV/JSON phục vụ báo cáo có thể cần cấu trúc phẳng và tên field ổn định:
+A CSV/JSON file for reporting may require a flat structure and stable field names:
 
 ```java
 public record UserExportRow(
@@ -214,11 +214,11 @@ public record UserExportRow(
 }
 ```
 
-Mô hình export nên phản ánh định dạng và quy tắc của báo cáo, ví dụ cách chuẩn hóa ngày, cách hiển thị trạng thái hoặc mã tham chiếu. Không nên tái sử dụng response REST nếu báo cáo có yêu cầu khác về thứ tự cột, giá trị mặc định hoặc phạm vi dữ liệu.
+The export model should reflect the report's format and rules, such as date normalization, status display, or reference codes. Do not reuse a REST response if the report has different requirements for column order, default values, or data scope.
 
-## 4. Đặt logic ánh xạ ở một nơi có chủ đích
+## 4. Placing Mapping Logic in One Intentional Location
 
-Việc chuyển domain object sang DTO nên được thực hiện bằng factory method, mapper class hoặc thư viện mapping đã được dự án lựa chọn. Với ứng dụng nhỏ, static factory trong DTO có thể đủ rõ ràng. Với nhiều trường hợp sử dụng, một mapper riêng giúp tập trung quy tắc.
+Converting domain objects to DTOs should be done using factory methods, mapper classes, or a mapping library chosen by the project. For small applications, a static factory in the DTO may be clear enough. With multiple use cases, a dedicated mapper helps centralize rules.
 
 ```java
 public final class UserResponseMapper {
@@ -247,13 +247,13 @@ public final class UserResponseMapper {
 }
 ```
 
-Mapper class làm rõ rằng hai biểu diễn được tạo có chủ đích. Khi logic ánh xạ phức tạp, có thể dùng MapStruct hoặc công cụ tương tự, nhưng cần giữ mapping allowlist và xem xét các field nhạy cảm trong code được sinh.
+A mapper class makes it explicit that the two representations are created intentionally. When mapping logic is complex, MapStruct or a similar tool can be used, but keep allowlist mapping and inspect sensitive fields in the generated code.
 
-Không đặt quyết định quyền truy cập chỉ trong mapper. Controller/service phải xác thực người gọi và kiểm tra quyền trước khi chọn DTO. Ví dụ, chỉ gọi `toAdmin()` sau khi service xác nhận người dùng có quyền quản trị.
+Do not put access control decisions solely inside the mapper. The controller/service must authenticate the caller and check permissions before selecting a DTO. For example, only call `toAdmin()` after the service confirms the user has administrative privileges.
 
-## 5. Chọn DTO theo use case ở tầng ứng dụng
+## 5. Selecting DTOs by Use Case at the Application Layer
 
-Controller nên trả đúng loại response mà endpoint công bố:
+The controller should return the exact response type that the endpoint publishes:
 
 ```java
 @RestController
@@ -273,7 +273,7 @@ public class UserController {
 }
 ```
 
-Endpoint quản trị nên có route, authorization và response type rõ ràng:
+An admin endpoint should have an explicit route, authorization, and response type:
 
 ```java
 @GetMapping("/admin/{id}")
@@ -284,11 +284,11 @@ public AdminUserResponse getAdminView(@PathVariable long id) {
 }
 ```
 
-Đây là ví dụ minh họa; trong ứng dụng thực tế có thể dùng method security như `@PreAuthorize` hoặc cơ chế phân quyền hiện hành. Điều quan trọng là quyền được kiểm tra trước khi dữ liệu nhạy cảm được đưa vào DTO.
+This is an illustrative example; in a real application, method security such as `@PreAuthorize` or the existing authorization mechanism can be used. The important thing is that permissions are checked before sensitive data is placed into a DTO.
 
-## 6. Request model và response model nên tách biệt
+## 6. Request Models and Response Models Should Be Separate
 
-JSON client gửi lên và JSON server trả về thường có quyền ghi/đọc khác nhau. Một request tạo tài khoản có thể nhận mật khẩu, trong khi response không bao giờ được gửi lại mật khẩu.
+The JSON a client sends in and the JSON a server returns often have different read/write permissions. An account creation request can accept a password, while the response must never send the password back.
 
 ```java
 public record CreateUserRequest(
@@ -307,17 +307,17 @@ public record UserCreatedResponse(
 }
 ```
 
-Service nhận `CreateUserRequest`, băm mật khẩu và tạo domain object. Controller trả `UserCreatedResponse`. Không dùng lại request object làm response chỉ vì nó có sẵn các field cần thiết.
+The service receives `CreateUserRequest`, hashes the password, and creates the domain object. The controller returns `UserCreatedResponse`. Do not reuse a request object as a response just because it already has the needed fields.
 
-Nếu có field chỉ nhận đầu vào nhưng không xuất ra, Jackson cung cấp `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)`. Tương tự, `READ_ONLY` có thể dùng cho field chỉ do server xuất. Những annotation này hữu ích trong một số hợp đồng hai chiều, nhưng request/response DTO riêng thường dễ hiểu và dễ kiểm soát hơn.
+If a field is input-only and should not be output, Jackson provides `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)`. Similarly, `READ_ONLY` can be used for fields only output by the server. These annotations are useful in some bidirectional contracts, but separate request/response DTOs are usually easier to understand and control.
 
-## 7. Chọn hình dạng JSON phù hợp
+## 7. Choosing the Right JSON Shape
 
-Một DTO không chỉ quyết định tên field mà còn quyết định cấu trúc lồng nhau, cách phân trang, collection, null và giá trị đặc biệt.
+A DTO determines not only field names, but also nesting structure, pagination, collections, nulls, and special values.
 
-### 7.1. Nested object hay cấu trúc phẳng
+### 7.1. Nested Objects vs. Flat Structures
 
-Nếu dữ liệu có ý nghĩa độc lập và được tái sử dụng, nested object có thể phản ánh quan hệ rõ ràng:
+If data has independent meaning and is reused, nested objects can clearly reflect relationships:
 
 ```json
 {
@@ -330,7 +330,7 @@ Nếu dữ liệu có ý nghĩa độc lập và được tái sử dụng, nest
 }
 ```
 
-Với báo cáo hoặc tích hợp yêu cầu cột phẳng, có thể chọn:
+For reports or integrations requiring flat columns, you can choose:
 
 ```json
 {
@@ -341,11 +341,11 @@ Với báo cáo hoặc tích hợp yêu cầu cột phẳng, có thể chọn:
 }
 ```
 
-Không có hình dạng đúng cho mọi tình huống. Hãy chọn theo cách consumer truy cập dữ liệu và mức độ ổn định cần thiết. Tránh lồng sâu không cần thiết hoặc trả toàn bộ graph entity chỉ vì Jackson có thể tuần tự hóa nó.
+There is no single right shape for every situation. Choose based on how consumers access the data and the required level of stability. Avoid unnecessary deep nesting or returning an entire entity graph just because Jackson can serialize it.
 
-### 7.2. Envelope và phân trang
+### 7.2. Envelopes and Pagination
 
-Danh sách lớn thường cần metadata phân trang:
+Large lists often need pagination metadata:
 
 ```java
 public record PageResponse<T>(
@@ -373,18 +373,18 @@ JSON:
 }
 ```
 
-Envelope giúp client hiểu dữ liệu và trạng thái phân trang. Nếu nhiều endpoint dùng chung một envelope và semantics giống nhau, có thể tái sử dụng generic DTO. Không nên dùng cùng envelope nếu một luồng có pagination cursor, một luồng khác có offset/page number hoặc metadata khác về ý nghĩa.
+An envelope helps clients understand the data and pagination state. If multiple endpoints share the same envelope and semantics, a generic DTO can be reused. Do not use the same envelope if one flow uses cursor pagination, another uses offset/page number, or the metadata differs in meaning.
 
-### 7.3. Null, field thiếu và collection rỗng
+### 7.3. Nulls, Missing Fields, and Empty Collections
 
-Hãy quyết định rõ:
+Decide explicitly:
 
-- Field luôn có mặt nhưng có thể là `null`.
-- Field null bị bỏ qua khi ghi.
-- Field không có dữ liệu được ghi thành array rỗng `[]`.
-- Field không áp dụng bị bỏ qua hoàn toàn.
+- A field is always present but may be `null`.
+- A null field is omitted when writing.
+- A field with no data is written as an empty array `[]`.
+- An inapplicable field is omitted completely.
 
-Jackson hỗ trợ `@JsonInclude` hoặc cấu hình inclusion ở mapper:
+Jackson supports `@JsonInclude` or mapper-level inclusion configuration:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -396,79 +396,79 @@ public record PublicProfileResponse(
 }
 ```
 
-`NON_NULL` bỏ qua field có giá trị null. Nó không biến null thành chuỗi rỗng hoặc collection rỗng. Client cần biết sự khác nhau giữa “không có thông tin”, “chưa đặt giá trị” và “danh sách hiện không có phần tử”. Đối với API cập nhật, sự khác biệt giữa field thiếu và field null có thể quyết định giữ nguyên hay xóa giá trị.
+`NON_NULL` omits fields with null values. It does not turn null into an empty string or empty collection. Clients need to know the difference between "no information", "value not set yet", and "list currently has no elements". For update APIs, the difference between a missing field and a null field can decide whether to preserve or clear a value.
 
-### 7.4. Kiểu số, ngày giờ và enum
+### 7.4. Numeric Types, Dates/Times, and Enums
 
-DTO nên dùng kiểu Java phù hợp với semantics của dữ liệu:
+DTOs should use Java types matching the data's semantics:
 
-- Tiền và số thập phân cần độ chính xác: `BigDecimal`, không chuyển qua `double`.
-- Thời điểm sự kiện: thường dùng `Instant` hoặc kiểu có offset theo hợp đồng.
-- Ngày trên lịch: `LocalDate`.
-- Trạng thái có tập giá trị cố định: enum, với quy ước JSON string ổn định.
+- Money and decimals requiring precision: `BigDecimal`, do not convert via `double`.
+- Event timestamps: typically `Instant` or an offset-based type per contract.
+- Calendar dates: `LocalDate`.
+- Statuses with a fixed set of values: enums, with a stable JSON string convention.
 
-Không để định dạng mặc định vô tình trở thành hợp đồng. Đăng ký module ngày giờ cần thiết, xác định format và timezone, và dùng `@JsonProperty` nếu tên field JSON phải khác tên Java. Khi thay đổi tên enum hoặc format, hãy xem đó là thay đổi hợp đồng có thể ảnh hưởng consumer.
+Do not let default formatting accidentally become the contract. Register the necessary date/time modules, define formats and timezones, and use `@JsonProperty` if the JSON field name must differ from the Java name. When changing an enum name or format, treat it as a contract change that can affect consumers.
 
-## 8. Dùng annotation Jackson ở đúng phạm vi
+## 8. Using Jackson Annotations at the Right Scope
 
-Annotation giúp diễn đạt quy tắc của một DTO, nhưng không nên dùng annotation để che giấu một mô hình đầu ra quá rộng.
+Annotations help express the rules of a DTO, but should not be used to hide an overly broad output model.
 
-| Annotation/cơ chế | Mục đích phù hợp |
+| Annotation/Mechanism | Appropriate Purpose |
 |---|---|
-| `@JsonProperty` | Đặt tên JSON hoặc chỉ định property rõ ràng. |
-| `@JsonPropertyOrder` | Ổn định thứ tự field khi định dạng đầu ra cần thứ tự dễ đọc hoặc snapshot. |
-| `@JsonInclude` | Chọn điều kiện đưa giá trị vào JSON, ví dụ bỏ qua null. |
-| `@JsonFormat` | Định dạng một property ngày giờ hoặc kiểu được hỗ trợ. |
-| `@JsonIgnore` | Loại một property cụ thể khỏi ánh xạ JSON. |
-| `@JsonProperty(access = ...)` | Quy định hướng đọc/ghi của property. |
-| `@JsonView` | Chọn nhóm property cho một số biểu diễn đã định nghĩa. |
-| `@JsonFilter` | Lọc property động theo filter được cấu hình. |
-| Mix-in annotation | Áp dụng annotation cho kiểu không thể sửa mã nguồn. |
+| `@JsonProperty` | Sets the JSON name or declares a property explicitly. |
+| `@JsonPropertyOrder` | Stabilizes field order when the output format needs readable ordering or snapshots. |
+| `@JsonInclude` | Selects conditions to include a value in JSON, such as omitting null. |
+| `@JsonFormat` | Formats a date/time property or supported type. |
+| `@JsonIgnore` | Excludes a specific property from JSON mapping. |
+| `@JsonProperty(access = ...)` | Specifies the read/write direction of a property. |
+| `@JsonView` | Selects property groups for defined representations. |
+| `@JsonFilter` | Filters properties dynamically based on a configured filter. |
+| Mix-in annotations | Applies annotations to types whose source code cannot be modified. |
 
-### 8.1. `@JsonView` không thay thế authorization
+### 8.1. `@JsonView` Does Not Replace Authorization
 
-Có thể dùng `@JsonView` để tạo nhiều góc nhìn từ cùng một lớp, ví dụ view cơ bản và view quản trị. Cách này giảm số DTO trong trường hợp các biểu diễn thực sự gần nhau. Tuy nhiên, nếu endpoint chọn nhầm view hoặc không kiểm tra quyền trước khi serialize, dữ liệu vẫn có thể bị lộ.
+`@JsonView` can be used to create multiple views from the same class, such as a basic view and an admin view. This reduces the number of DTOs when representations are genuinely close. However, if an endpoint selects the wrong view or fails to check permissions before serializing, data can still be leaked.
 
-View là cơ chế chọn property khi tuần tự hóa; nó không xác thực người dùng và không quyết định người dùng có quyền xem field hay không. Với dữ liệu nhạy cảm hoặc các hợp đồng khác biệt lớn, DTO riêng thường rõ ràng hơn.
+A view is a property selection mechanism during serialization; it does not authenticate users and does not decide whether a user is authorized to see a field. For sensitive data or substantially different contracts, separate DTOs are usually clearer.
 
-### 8.2. Filter động cần allowlist và kiểm soát quyền
+### 8.2. Dynamic Filters Need Allowlists and Access Control
 
-`@JsonFilter` hữu ích khi tập field được chọn động theo một yêu cầu hợp lệ. Tuy nhiên, nếu filter dựa trên danh sách denylist, field mới có thể bị xuất khi chưa được thêm vào danh sách loại trừ. Hãy dùng allowlist và xác thực quyền trước khi tạo filter. Không nhận tên field tùy ý từ client rồi dùng trực tiếp để quyết định dữ liệu được công bố.
+`@JsonFilter` is useful when the set of fields is selected dynamically based on a valid request. However, if a filter is based on a denylist, new fields can be output before they are added to the exclusion list. Use allowlists and verify permissions before creating the filter. Do not accept arbitrary field names from clients and use them directly to decide what data to publish.
 
-### 8.3. Custom serializer không nên chứa logic phân quyền
+### 8.3. Custom Serializers Should Not Contain Authorization Logic
 
-Serializer phù hợp để biểu diễn một kiểu giá trị theo định dạng đặc biệt, ví dụ tiền tệ hoặc value object. Không nên để serializer tự truy vấn người dùng hiện tại, gọi dịch vụ phân quyền hoặc quyết định một người có được xem dữ liệu hay không. Những quyết định đó thuộc tầng ứng dụng; serializer nên nhận một DTO đã được chuẩn bị đúng.
+Serializers are appropriate for representing a value type in a special format, such as currency or a value object. Do not let a serializer query the current user itself, call an authorization service, or decide whether someone is allowed to see data. Those decisions belong to the application layer; a serializer should receive an appropriately prepared DTO.
 
-## 9. Một mapper chung hay nhiều mapper?
+## 9. One Shared Mapper or Multiple Mappers?
 
-Phần lớn ứng dụng có thể dùng một `ObjectMapper` đã cấu hình chung cho các quy tắc nền tảng: module ngày giờ, naming strategy, serializer phổ biến và các feature chung. Những khác biệt về nội dung nên được thể hiện qua DTO.
+Most applications can use a single `ObjectMapper` configured globally for foundational rules: date/time modules, naming strategies, common serializers, and shared features. Differences in content should be expressed through DTOs.
 
-Nếu hai tích hợp có yêu cầu serialization thật sự khác nhau, ví dụ một bên cần format timestamp legacy còn một bên dùng ISO-8601, có thể tạo mapper riêng cho từng boundary. Mỗi mapper cần được cấu hình hoàn chỉnh trước khi dùng và không thay đổi cấu hình trong khi xử lý request.
+If two integrations have genuinely different serialization requirements—for example, one needs a legacy timestamp format while another uses ISO-8601—separate mappers can be created per boundary. Each mapper must be fully configured before use and not mutated while handling requests.
 
-Với khác biệt nhỏ ở một thao tác, `ObjectWriter` hoặc `ObjectReader` có thể tạo biến thể bất biến:
+For minor differences in a single operation, `ObjectWriter` or `ObjectReader` can create immutable variants:
 
 ```java
 ObjectWriter prettyWriter = mapper.writerWithDefaultPrettyPrinter();
 String prettyJson = prettyWriter.writeValueAsString(response);
 ```
 
-Không đổi `ObjectMapper` singleton theo từng request để chuyển giữa chính sách public/admin. Chọn DTO đúng và kiểm tra authorization trước; mapper chỉ thực hiện việc tuần tự hóa.
+Do not mutate a singleton `ObjectMapper` per request to switch between public/admin policies. Select the right DTO and check authorization first; the mapper only performs serialization.
 
-## 10. Thiết kế phiên bản và khả năng tương thích của JSON contract
+## 10. Designing Versioning and Compatibility for JSON Contracts
 
-JSON DTO được client hoặc service khác tiêu thụ sẽ trở thành hợp đồng. Thay đổi một field có thể ảnh hưởng tới code đã triển khai ở nơi khác.
+A JSON DTO consumed by clients or other services becomes a contract. Changing a field can affect code deployed elsewhere.
 
-Các nguyên tắc thường hữu ích:
+Commonly useful principles:
 
-- Thêm field tùy chọn thường dễ tương thích hơn xóa hoặc đổi tên field đang dùng.
-- Không đổi kiểu field, ví dụ từ number sang string, nếu chưa có kế hoạch chuyển đổi consumer.
-- Không đổi ý nghĩa của field trong khi giữ nguyên tên.
-- Giữ enum string ổn định; cần chiến lược cho giá trị mới mà consumer cũ chưa biết.
-- Xác định rõ null, missing và default value.
-- Với event, lưu schema version hoặc quản lý version bằng topic/subject/schema registry theo nền tảng tích hợp.
-- Tài liệu hóa format ngày giờ, timezone, precision số và quy tắc pagination.
+- Adding optional fields is usually more compatible than removing or renaming fields in use.
+- Do not change a field's type, such as from number to string, without a consumer migration plan.
+- Do not change a field's meaning while keeping the same name.
+- Keep enum strings stable; have a strategy for new values unknown to older consumers.
+- Define null, missing, and default values clearly.
+- For events, store the schema version or manage versions via topic/subject/schema registry according to the integration platform.
+- Document date/time formats, timezones, numeric precision, and pagination rules.
 
-Ví dụ event có phiên bản:
+Example versioned event:
 
 ```java
 public record UserCreatedEventV1(
@@ -481,13 +481,13 @@ public record UserCreatedEventV1(
 }
 ```
 
-Nếu phiên bản sau cần thêm nguồn tạo tài khoản, có thể bổ sung field tùy chọn hoặc phát hành một schema/event version mới tùy yêu cầu tương thích. Không nên đổi cấu trúc event cũ mà không kiểm tra consumer đang sử dụng.
+If a later version needs to add an account creation source, you can add an optional field or release a new schema/event version depending on compatibility requirements. Do not alter an existing event structure without checking active consumers.
 
-Đối với REST API, version có thể được quản lý bằng URL, header hoặc chính sách tương thích của tổ chức. Không phải mọi API đều cần version trong từng JSON object; điều quan trọng là cách version hóa phải nhất quán và được công bố.
+For REST APIs, versions can be managed via URL, headers, or the organization's compatibility policy. Not every API needs a version inside every JSON object; what matters is that versioning is consistent and published.
 
-## 11. DTO lỗi cũng là một hợp đồng đầu ra riêng
+## 11. Error DTOs Are Also a Separate Output Contract
 
-Không nên trả exception Java hoặc entity nội bộ thành JSON lỗi. Hãy định nghĩa một error response ổn định:
+Do not serialize Java exceptions or internal entities into error JSON. Define a stable error response:
 
 ```java
 import java.time.Instant;
@@ -503,7 +503,7 @@ public record ApiErrorResponse(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -517,21 +517,21 @@ Ví dụ:
 }
 ```
 
-Không đưa stack trace, SQL, đường dẫn nội bộ, secret, token hoặc nội dung exception không được lọc vào response. Log nội bộ có thể giữ thêm chi tiết phù hợp để điều tra. Error DTO giúp client xử lý lỗi bằng mã ổn định thay vì phân tích thông báo tự do.
+Do not include stack traces, SQL, internal paths, secrets, tokens, or unfiltered exception messages in the response. Internal logs can retain appropriate details for investigation. An error DTO lets clients handle errors using stable codes instead of parsing free-form messages.
 
-## 12. Bảo mật đầu ra: allowlist, authorization và dữ liệu nhạy cảm
+## 12. Output Security: Allowlists, Authorization, and Sensitive Data
 
-Thiết kế DTO riêng giúp giảm nguy cơ công bố nhầm field, nhưng vẫn cần kiểm soát ở tầng ứng dụng.
+Designing dedicated DTOs reduces the risk of accidentally publishing fields, but application-layer controls are still required.
 
-- Chỉ ánh xạ field cần thiết cho trường hợp sử dụng.
-- Kiểm tra quyền trước khi truy xuất hoặc đưa dữ liệu nhạy cảm vào DTO.
-- Không đưa password, password hash, API key, access token, refresh token hoặc secret vào response thông thường.
-- Không ghi dữ liệu nhạy cảm vào event, export hoặc audit log nếu không có yêu cầu và kiểm soát rõ ràng.
-- Xử lý dữ liệu cá nhân theo mục đích, phạm vi truy cập và thời hạn lưu trữ phù hợp.
-- Không dựa vào việc field đang là `private`, `transient` hoặc null để bảo vệ JSON.
-- Không dùng serializer để che giấu dữ liệu sau khi toàn bộ domain object đã được chọn làm response.
+- Only map fields necessary for the use case.
+- Check permissions before retrieving or placing sensitive data into a DTO.
+- Do not include passwords, password hashes, API keys, access tokens, refresh tokens, or secrets in normal responses.
+- Do not record sensitive data in events, exports, or audit logs without explicit requirements and controls.
+- Handle personal data according to appropriate purpose, access scope, and retention limits.
+- Do not rely on fields being `private`, `transient`, or null to protect JSON.
+- Do not use a serializer to mask data after an entire domain object has already been selected as the response.
 
-Ví dụ, một audit event nên mô tả thay đổi mà không ghi giá trị bí mật:
+For example, an audit event should describe a change without recording secret values:
 
 ```java
 public record UserSecurityAuditEvent(
@@ -545,11 +545,11 @@ public record UserSecurityAuditEvent(
 }
 ```
 
-Nếu người dùng đổi mật khẩu, `changedFields` có thể chứa `password`, nhưng event không chứa mật khẩu cũ, mật khẩu mới hoặc hash. Cách mô hình hóa này vẫn cung cấp thông tin kiểm toán cần thiết mà không sao chép secret vào log.
+If a user changes their password, `changedFields` can contain `password`, but the event does not contain the old password, new password, or hash. This modeling still provides the necessary audit information without copying secrets into logs.
 
-## 13. Kiểm thử hợp đồng JSON theo từng trường hợp sử dụng
+## 13. Testing JSON Contracts per Use Case
 
-Mỗi DTO đầu ra quan trọng nên có kiểm thử xác nhận field được công bố. Kiểm thử không chỉ xác nhận field cần có mà còn khẳng định field nhạy cảm không xuất hiện.
+Each important output DTO should have tests verifying the published fields. Tests should not only verify required fields are present, but also assert that sensitive fields do not appear.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -588,63 +588,63 @@ class PublicUserResponseTest {
 }
 ```
 
-Với hệ thống có nhiều client, nên kiểm thử schema hoặc snapshot theo hợp đồng. Snapshot test hữu ích để phát hiện thay đổi cấu trúc không chủ ý, nhưng cần cập nhật có chủ đích khi hợp đồng thay đổi. Ngoài kiểm thử serialization, cần kiểm thử authorization để chắc chắn endpoint không trả DTO quản trị cho người dùng không đủ quyền.
+For systems with multiple clients, schema or snapshot tests should match the contract. Snapshot tests are useful for catching unintended structural changes, but must be updated intentionally when contracts change. Beyond serialization tests, test authorization to ensure endpoints do not return admin DTOs to unauthorized users.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### 14.1. Trả trực tiếp entity JPA
+### 14.1. Returning JPA Entities Directly
 
-Entity có thể chứa getter cho field nội bộ, quan hệ lazy hoặc cấu trúc không phù hợp với API. Tuần tự hóa trực tiếp làm persistence model trở thành public contract. Hãy map sang DTO.
+Entities can contain getters for internal fields, lazy relationships, or structures unsuitable for APIs. Direct serialization turns the persistence model into a public contract. Map to DTOs instead.
 
-### 14.2. Một DTO khổng lồ cho mọi endpoint
+### 14.2. One Giant DTO for Every Endpoint
 
-DTO có hàng chục field nullable và nhiều cờ để bật/tắt field khiến hợp đồng khó hiểu. Hãy chia theo trường hợp sử dụng hoặc nhóm biểu diễn có ý nghĩa ổn định.
+A DTO with dozens of nullable fields and flags to toggle fields on/off makes the contract hard to understand. Split by use case or groups of representations with stable meanings.
 
-### 14.3. Dùng `Map<String, Object>` cho schema đã biết
+### 14.3. Using `Map<String, Object>` for a Known Schema
 
-Map linh hoạt nhưng mất kiểm tra kiểu ở compile time, dễ sai tên field và khó version hóa. Dùng DTO có kiểu khi cấu trúc đã biết; chỉ dùng map khi dữ liệu thực sự động.
+Maps are flexible but lose compile-time type checking, are prone to field name typos, and are hard to version. Use typed DTOs when the structure is known; only use maps when data is genuinely dynamic.
 
-### 14.4. Dựa vào `@JsonIgnore` như lớp bảo mật duy nhất
+### 14.4. Relying on `@JsonIgnore` as the Sole Security Layer
 
-Annotation có thể bị thay đổi, mix-in hoặc cấu hình khác ảnh hưởng. DTO allowlist cùng authorization rõ ràng tạo ranh giới an toàn hơn.
+Annotations can be altered or affected by mix-ins or other configurations. Allowlist DTOs combined with explicit authorization create a safer boundary.
 
-### 14.5. Chọn `@JsonView` theo tham số client mà không kiểm tra quyền
+### 14.5. Selecting `@JsonView` from Client Parameters Without Authorization
 
-View chỉ chọn property. Người gọi không được tự quyết định view có thể tiết lộ dữ liệu quản trị. Việc chọn view phải gắn với quyền đã xác thực.
+Views only select properties. Letting callers pick views unchecked can expose administrative data. View selection must be tied to verified permissions.
 
-### 14.6. Thay đổi mapper dùng chung trong lúc xử lý request
+### 14.6. Mutating a Shared Mapper During Request Processing
 
-Thay naming strategy, timezone hoặc feature theo từng request trên singleton có thể gây hành vi không nhất quán. Cấu hình mapper trước khi sử dụng; dùng DTO, `ObjectWriter` hoặc mapper riêng cho hợp đồng độc lập.
+Changing naming strategies, timezones, or features per request on a singleton can cause inconsistent behavior. Configure the mapper before use; use DTOs, `ObjectWriter`, or separate mappers for independent contracts.
 
-### 14.7. Tái sử dụng event DTO làm response DTO
+### 14.7. Reusing Event DTOs as Response DTOs
 
-Event và HTTP response có người nhận, vòng đời, yêu cầu tương thích và ngữ nghĩa khác nhau. Chỉ dùng chung một kiểu khi hai hợp đồng thực sự giống nhau và được quản lý cùng vòng đời; không tái sử dụng chỉ để giảm số lớp.
+Events and HTTP responses have different recipients, lifecycles, compatibility requirements, and semantics. Only share a type when two contracts are truly identical and share the same lifecycle; do not reuse solely to reduce class count.
 
-## 15. Quy trình thiết kế một JSON model mới
+## 15. Process for Designing a New JSON Model
 
-Khi thêm endpoint hoặc tích hợp mới, có thể đi theo trình tự sau:
+When adding a new endpoint or integration, you can follow this sequence:
 
-1. **Xác định consumer và mục đích:** ai đọc dữ liệu và họ cần làm gì?
-2. **Chốt allowlist:** liệt kê field được phép công bố và lý do cần từng field.
-3. **Chọn kiểu Java:** `BigDecimal` cho số thập phân chính xác, kiểu ngày giờ theo semantics, enum hoặc value object có hợp đồng rõ.
-4. **Thiết kế cấu trúc:** nested object, array, envelope, pagination và null policy.
-5. **Tạo DTO riêng:** đặt tên phản ánh use case, không dùng entity làm response.
-6. **Viết mapping:** chuyển domain data sang DTO sau khi kiểm tra quyền.
-7. **Cấu hình Jackson:** dùng naming, module, format và feature chung; tránh thay đổi mapper dùng chung theo request.
-8. **Tài liệu hóa version:** xác định quy tắc thêm/xóa/đổi field và enum.
-9. **Kiểm thử hợp đồng và quyền:** kiểm tra field có/không có, format và authorization.
+1. **Identify the consumer and purpose:** who reads the data and what do they need to do?
+2. **Finalize the allowlist:** list permitted fields and why each field is needed.
+3. **Choose Java types:** `BigDecimal` for exact decimals, date/time types matching semantics, enums, or value objects with clear contracts.
+4. **Design the structure:** nested objects, arrays, envelopes, pagination, and null policies.
+5. **Create a dedicated DTO:** name it to reflect the use case; do not use entities as responses.
+6. **Write the mapping:** convert domain data to the DTO after checking permissions.
+7. **Configure Jackson:** use shared naming, modules, formats, and features; avoid mutating shared mappers per request.
+8. **Document versioning:** define rules for adding/removing/changing fields and enums.
+9. **Test contracts and permissions:** verify field presence/absence, formats, and authorization.
 
-## 16. Chọn cách biểu diễn theo trường hợp sử dụng
+## 16. Choosing Representations by Use Case
 
-| Trường hợp | Mô hình nên cân nhắc | Lưu ý chính |
+| Case | Model to Consider | Key Notes |
 |---|---|---|
-| Hồ sơ công khai | `PublicUserResponse` | Chỉ chứa dữ liệu công khai, allowlist nhỏ. |
-| Màn hình quản trị | `AdminUserResponse` | Kiểm tra quyền trước khi tạo DTO; chỉ thêm field quản trị cần dùng. |
-| Request tạo/cập nhật | `CreateUserRequest`, `UpdateUserRequest` | Tách khỏi response; xác định rõ missing/null và validation. |
-| Message event | `UserCreatedEvent` | Schema ổn định, event ID, thời điểm, version và idempotency. |
-| Báo cáo/export | `UserExportRow` | Cấu trúc phẳng, tên cột và format cố định. |
-| Audit log | `UserSecurityAuditEvent` | Ghi hành động và field thay đổi; không ghi secret. |
-| Lỗi REST API | `ApiErrorResponse` | Mã lỗi ổn định, thông tin an toàn, không lộ stack trace. |
-| Dữ liệu thực sự động | `JsonNode` hoặc map có kiểm soát | Xác thực cấu trúc và giới hạn input; không dùng thay DTO khi schema đã biết. |
+| Public profile | `PublicUserResponse` | Contains only public data, small allowlist. |
+| Admin screen | `AdminUserResponse` | Check permissions before building DTO; only add needed admin fields. |
+| Create/update request | `CreateUserRequest`, `UpdateUserRequest` | Separate from response; define missing/null and validation clearly. |
+| Message event | `UserCreatedEvent` | Stable schema, event ID, timestamp, version, and idempotency. |
+| Report/export | `UserExportRow` | Flat structure, fixed column names and formats. |
+| Audit log | `UserSecurityAuditEvent` | Records action and changed fields; does not record secrets. |
+| REST API error | `ApiErrorResponse` | Stable error codes, safe information, no stack trace exposure. |
+| Truly dynamic data | `JsonNode` or controlled map | Validate structure and limit input; do not replace DTOs when schema is known. |
 
-Jackson cung cấp nhiều cách tùy chỉnh JSON, nhưng chính sách đầu ra bền vững bắt đầu từ việc chọn đúng mô hình dữ liệu cho đúng consumer. Domain model và entity phục vụ nghiệp vụ/lưu trữ; DTO công khai, DTO quản trị, request, event, export và audit có thể cần các hợp đồng riêng. Hãy ưu tiên allowlist, mapping có chủ đích và authorization ở tầng ứng dụng. Dùng annotation và serializer để thể hiện quy tắc định dạng, dùng mapper đã cấu hình ổn định, và kiểm thử JSON theo từng hợp đồng. Khi đó, thay đổi nội bộ của Java ít làm ảnh hưởng consumer, còn dữ liệu được công bố đúng mục đích và quyền truy cập.
+Jackson provides many ways to customize JSON, but a sustainable output policy begins with choosing the right data model for the right consumer. Domain models and entities serve business logic and persistence; public DTOs, admin DTOs, requests, events, exports, and audits may each need separate contracts. Prefer allowlists, intentional mapping, and application-layer authorization. Use annotations and serializers to express formatting rules, use stably configured mappers, and test JSON against each contract. That way, internal Java changes rarely affect consumers, while published data matches its intended purpose and access permissions.

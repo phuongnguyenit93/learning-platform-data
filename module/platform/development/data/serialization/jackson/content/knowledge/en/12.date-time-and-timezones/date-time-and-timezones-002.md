@@ -1,38 +1,38 @@
-# Biểu diễn `LocalDate`, `LocalTime` và `LocalDateTime` theo ngữ nghĩa
+# Representing `LocalDate`, `LocalTime`, and `LocalDateTime` Semantically
 
-Khi trao đổi ngày giờ qua JSON, điều quan trọng không chỉ là định dạng chuỗi mà còn là **ý nghĩa thời gian** mà giá trị đại diện. `LocalDate`, `LocalTime` và `LocalDateTime` thuộc Java Time API (`java.time`), nhưng không kiểu nào trong ba kiểu này chứa múi giờ hoặc UTC offset.
+When exchanging dates and times over JSON, what matters is not only the string format but also the **temporal meaning** the value represents. `LocalDate`, `LocalTime`, and `LocalDateTime` belong to the Java Time API (`java.time`), yet none of these three types contains a timezone or UTC offset.
 
-- `LocalDate` biểu diễn một ngày trên lịch, không có giờ.
-- `LocalTime` biểu diễn giờ trên đồng hồ, không có ngày.
-- `LocalDateTime` biểu diễn ngày và giờ trên lịch/đồng hồ, không xác định một thời điểm duy nhất trên dòng thời gian.
+- `LocalDate` represents a calendar date, with no time.
+- `LocalTime` represents a wall-clock time, with no date.
+- `LocalDateTime` represents a date and time on a calendar/clock, without identifying a single point on the timeline.
 
-Jackson có thể serialize và deserialize các kiểu này qua module Java Time. Tuy nhiên, Jackson không thể tự suy ra múi giờ mà dữ liệu không mang theo. Nếu ứng dụng coi một `LocalDateTime` là thời điểm toàn cầu rồi tự động gắn UTC hoặc múi giờ máy chủ, kết quả có thể lệch giờ so với ý nghĩa ban đầu.
+Jackson can serialize and deserialize these types through the Java Time module. However, Jackson cannot infer a timezone that the data does not carry. If an application treats a `LocalDateTime` as a global point in time and automatically attaches UTC or the server timezone, the result can be shifted away from its original meaning.
 
-Các ví dụ dưới đây dùng Jackson 2.x với `jackson-datatype-jsr310` và package `com.fasterxml.jackson`. Hãy giữ các module Jackson cùng một dòng version tương thích bằng BOM hoặc dependency management của dự án.
+The examples below use Jackson 2.x with `jackson-datatype-jsr310` and the `com.fasterxml.jackson` package. Keep Jackson modules on the same compatible version line using a BOM or your project's dependency management.
 
-## 1. Ba kiểu thời gian biểu diễn ba loại thông tin khác nhau
+## 1. Three Temporal Types Represent Three Different Kinds of Information
 
-| Kiểu Java | Thông tin chứa trong giá trị | Ví dụ ISO | Có xác định được một instant không? |
+| Java Type | Information Contained in Value | ISO Example | Does it identify an instant? |
 |---|---|---|---|
-| `LocalDate` | Năm, tháng, ngày | `2026-11-12` | Không |
-| `LocalTime` | Giờ, phút, giây, phần giây | `14:30:15.250` | Không |
-| `LocalDateTime` | Ngày và giờ trên đồng hồ địa phương | `2026-11-12T14:30:15.250` | Không |
+| `LocalDate` | Year, month, day | `2026-11-12` | No |
+| `LocalTime` | Hour, minute, second, fractional second | `14:30:15.250` | No |
+| `LocalDateTime` | Date and time on a local clock | `2026-11-12T14:30:15.250` | No |
 
-`LocalDateTime` không có chữ `Local` chỉ vì tên gọi. Nó thực sự là một cặp thông tin ngày và giờ không gắn với offset hay zone. Cùng một giá trị `2026-11-12T14:30` có thể tương ứng với những instant khác nhau tùy múi giờ được áp dụng.
+`LocalDateTime` does not have the word `Local` in its name just as a label. It is genuinely a pair of date and time values detached from any offset or zone. The same value `2026-11-12T14:30` can correspond to different instants depending on which timezone is applied.
 
-Các kiểu thường được dùng khi cần thêm thông tin múi giờ:
+Types commonly used when timezone information is also needed:
 
-| Kiểu Java | Ý nghĩa |
+| Java Type | Meaning |
 |---|---|
-| `Instant` | Một điểm trên dòng thời gian, thường biểu diễn theo UTC |
-| `OffsetDateTime` | Ngày giờ kèm UTC offset, ví dụ `+07:00` |
-| `ZonedDateTime` | Ngày giờ kèm `ZoneId`, ví dụ `Asia/Ho_Chi_Minh`, bao gồm quy tắc múi giờ |
+| `Instant` | A point on the timeline, typically represented in UTC |
+| `OffsetDateTime` | Date and time with a UTC offset, e.g., `+07:00` |
+| `ZonedDateTime` | Date and time with a `ZoneId`, e.g., `Asia/Ho_Chi_Minh`, including timezone rules |
 
-Chọn kiểu theo thông tin nghiệp vụ thực sự cần lưu. Một ngày sinh thường là `LocalDate`; giờ mở cửa hằng ngày có thể là `LocalTime`; thời điểm người dùng đặt lịch trong một múi giờ cụ thể thường cần `OffsetDateTime` hoặc `ZonedDateTime`; thời điểm sự kiện đã xảy ra thường phù hợp với `Instant`.
+Choose the type according to the business information that actually needs to be stored. A birth date is usually a `LocalDate`; daily opening hours can be a `LocalTime`; the time a user books an appointment in a specific timezone usually needs `OffsetDateTime` or `ZonedDateTime`; the time an event occurred is usually suited to `Instant`.
 
-## 2. Ý nghĩa của `LocalDate`
+## 2. Meaning of `LocalDate`
 
-`LocalDate` đại diện cho một ngày lịch, chẳng hạn ngày sinh, ngày phát hành hóa đơn hoặc ngày nghỉ. Nó không chứa thời gian trong ngày và không phụ thuộc múi giờ.
+`LocalDate` represents a calendar date, such as a birth date, invoice issue date, or holiday. It contains no time of day and is timezone-independent.
 
 ```java
 import java.time.LocalDate;
@@ -41,15 +41,15 @@ LocalDate birthday = LocalDate.of(1995, 4, 18);
 LocalDate invoiceDate = LocalDate.parse("2026-11-12");
 ```
 
-Biểu diễn ISO mặc định là `yyyy-MM-dd` theo quy ước ngày ISO. Ví dụ:
+The default ISO representation is `yyyy-MM-dd` according to ISO date conventions. For example:
 
 ```text
 2026-11-12
 ```
 
-Không nên chuyển ngày sinh thành `Instant` chỉ để ghi vào JSON nếu nghiệp vụ chỉ quan tâm ngày trên lịch. Khi đổi ngày lịch thành instant, ứng dụng buộc phải chọn một giờ và múi giờ; hai thông tin này không có trong `LocalDate` ban đầu.
+Do not convert a birth date into an `Instant` just to write it into JSON if business logic only cares about the calendar date. Converting a calendar date into an instant forces the application to pick a time and a timezone; neither piece of information exists in the original `LocalDate`.
 
-### 2.1. Ví dụ dùng `LocalDate` trong DTO
+### 2.1. Example Using `LocalDate` in a DTO
 
 ```java
 import java.time.LocalDate;
@@ -88,11 +88,11 @@ JSON:
 }
 ```
 
-Jackson đọc chuỗi ngày thành `LocalDate`. Không có giờ mặc định được thêm vào; giá trị vẫn chỉ là ngày `1995-04-18`.
+Jackson reads the date string into a `LocalDate`. No default time is added; the value remains strictly the date `1995-04-18`.
 
-## 3. Ý nghĩa của `LocalTime`
+## 3. Meaning of `LocalTime`
 
-`LocalTime` đại diện cho giờ trên đồng hồ, chẳng hạn giờ mở cửa, giờ bắt đầu ca làm hoặc thời điểm diễn ra một hoạt động lặp lại mỗi ngày.
+`LocalTime` represents a wall-clock time, such as opening hours, shift start time, or the time of a daily recurring activity.
 
 ```java
 import java.time.LocalTime;
@@ -101,16 +101,16 @@ LocalTime openingTime = LocalTime.of(8, 30);
 LocalTime meetingTime = LocalTime.parse("14:30:15");
 ```
 
-Biểu diễn ISO thường có dạng `HH:mm:ss`, có thể có phần giây thập phân:
+The ISO representation typically has the form `HH:mm:ss`, optionally with fractional seconds:
 
 ```text
 08:30:00
 14:30:15.250
 ```
 
-`LocalTime` không chứa ngày. Vì vậy, `08:30` không đủ để xác định một instant và cũng không cho biết đó là 08:30 ở Hà Nội, Tokyo hay New York.
+`LocalTime` contains no date. Therefore, `08:30` is not enough to identify an instant, nor does it indicate whether it is 08:30 in Hanoi, Tokyo, or New York.
 
-### 3.1. Ví dụ giờ mở cửa
+### 3.1. Opening Hours Example
 
 ```java
 public class StoreHours {
@@ -147,11 +147,11 @@ JSON:
 }
 ```
 
-Nếu cửa hàng hoạt động tại một địa điểm cụ thể, múi giờ thường thuộc cấu hình của địa điểm đó. Không cần nhúng múi giờ vào từng `LocalTime` nếu giờ mở cửa chỉ là giờ địa phương lặp lại theo lịch của cửa hàng. Khi cần tính instant của ngày cụ thể, kết hợp ngày, giờ và `ZoneId` ở bước nghiệp vụ.
+If the store operates at a specific location, the timezone usually belongs to that location's configuration. There is no need to embed a timezone into each `LocalTime` if opening hours are simply recurring local times on the store's schedule. When you need to compute an instant for a specific day, combine the date, time, and `ZoneId` in the business step.
 
-## 4. Ý nghĩa của `LocalDateTime`
+## 4. Meaning of `LocalDateTime`
 
-`LocalDateTime` kết hợp ngày và giờ nhưng vẫn không có UTC offset hoặc múi giờ:
+`LocalDateTime` combines a date and time, yet still has no UTC offset or timezone:
 
 ```java
 import java.time.LocalDateTime;
@@ -160,17 +160,17 @@ LocalDateTime appointment = LocalDateTime.of(2026, 11, 12, 14, 30);
 LocalDateTime parsed = LocalDateTime.parse("2026-11-12T14:30:00");
 ```
 
-Biểu diễn ISO thường có dạng:
+The ISO representation typically takes the form:
 
 ```text
 2026-11-12T14:30:00
 ```
 
-Ký tự `T` phân cách phần ngày và phần giờ. Giá trị này không nói rằng cuộc hẹn diễn ra tại UTC, UTC+7 hay bất kỳ zone nào khác.
+The `T` character separates the date part and the time part. This value does not state that the appointment takes place in UTC, UTC+7, or any other zone.
 
-### 4.1. Dùng `LocalDateTime` khi nghiệp vụ thực sự là ngày giờ địa phương
+### 4.1. Using `LocalDateTime` When Business Logic Is Truly Local Date and Time
 
-Ví dụ, một biểu mẫu nội bộ yêu cầu người dùng nhập “ngày 12 tháng 11 năm 2026 lúc 14:30” theo giờ địa phương của một địa điểm đã biết. Có thể nhận giá trị thành `LocalDateTime`:
+For example, an internal form asks a user to enter "November 12, 2026 at 14:30" in the local time of a known location. The value can be received as a `LocalDateTime`:
 
 ```json
 {
@@ -194,13 +194,13 @@ public class AppointmentRequest {
 }
 ```
 
-Nếu hệ thống cần thực hiện nhắc lịch trên toàn cầu, phải biết múi giờ của địa điểm/người dùng và chuyển đổi có chủ đích. Chỉ lưu `LocalDateTime` có thể chưa đủ để khôi phục instant chính xác sau này.
+If the system needs to send reminders globally, it must know the location's or user's timezone and convert intentionally. Storing only `LocalDateTime` may not be sufficient to recover the exact instant later.
 
-## 5. Cấu hình Jackson để xử lý Java Time
+## 5. Configuring Jackson to Handle Java Time
 
-Jackson Core/Databind không tự cung cấp toàn bộ hỗ trợ cho các kiểu `java.time` trong mọi cấu hình. Với Jackson 2.x, module cần dùng là `jackson-datatype-jsr310`.
+Jackson Core/Databind does not automatically provide full support for `java.time` types in all configurations. For Jackson 2.x, the required module is `jackson-datatype-jsr310`.
 
-Ví dụ dependency Gradle:
+Gradle dependency example:
 
 ```groovy
 dependencies {
@@ -210,9 +210,9 @@ dependencies {
 }
 ```
 
-Thay `<jackson-2-version>` bằng version 2.x mà dự án sử dụng. Nếu framework đã quản lý Jackson qua BOM, nên dùng cơ chế quản lý phiên bản đó để tránh các module lệch version.
+Replace `<jackson-2-version>` with the 2.x version used by your project. If a framework already manages Jackson via a BOM, use that version management mechanism to prevent modules from drifting out of sync.
 
-Đăng ký module:
+Register the module:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -224,18 +224,18 @@ mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Hai dòng cấu hình có mục đích khác nhau:
+The two configuration lines serve different purposes:
 
-- `registerModule(new JavaTimeModule())` đăng ký serializer/deserializer cho các kiểu Java Time.
-- `disable(WRITE_DATES_AS_TIMESTAMPS)` yêu cầu Jackson ghi ngày giờ theo dạng chuỗi thay vì dạng timestamp/array ở những kiểu có hỗ trợ dạng đó.
+- `registerModule(new JavaTimeModule())` registers serializers/deserializers for Java Time types.
+- `disable(WRITE_DATES_AS_TIMESTAMPS)` instructs Jackson to write dates and times as strings instead of timestamps/arrays for types that support them.
 
-Nên cấu hình mapper hoàn tất trước khi chia sẻ nó giữa các luồng xử lý. Không thay đổi cấu hình sau khi mapper đã được đưa vào sử dụng.
+Finish configuring the mapper before sharing it across processing threads. Do not modify configuration after the mapper has been put into use.
 
-Một số framework tự đăng ký Java Time module hoặc cấu hình Jackson sẵn. Hãy kiểm tra cấu hình hiện tại trước khi đăng ký trùng lặp hoặc tạo thêm mapper ngoài ý muốn.
+Some frameworks register the Java Time module or configure Jackson automatically. Check the existing configuration before registering duplicates or creating unintended extra mappers.
 
-## 6. Serialize ba kiểu thành chuỗi ISO
+## 6. Serializing the Three Types as ISO Strings
 
-Với cấu hình module và chuỗi ở phần trước:
+With the module and string configuration from the previous section:
 
 ```java
 LocalDate date = LocalDate.of(2026, 11, 12);
@@ -247,7 +247,7 @@ String timeJson = mapper.writeValueAsString(time);
 String dateTimeJson = mapper.writeValueAsString(dateTime);
 ```
 
-Các kết quả có dạng:
+The results look like:
 
 ```json
 "2026-11-12"
@@ -261,23 +261,23 @@ Các kết quả có dạng:
 "2026-11-12T14:30:15"
 ```
 
-Đây là ba JSON string riêng biệt. Khi là property của một DTO, các chuỗi này xuất hiện ở vị trí value của property tương ứng.
+These are three separate JSON strings. When they are properties of a DTO, these strings appear as the values of the corresponding properties.
 
-### 6.1. Tắt timestamp để tránh dạng array
+### 6.1. Disabling Timestamps to Avoid Array Output
 
-Trong Jackson 2.x, `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` có thể làm một số kiểu Java Time không có instant được ghi thành dạng array các thành phần thay vì chuỗi ISO. Ví dụ, ngày có thể được biểu diễn bằng các thành phần năm/tháng/ngày; ngày giờ có thể được biểu diễn bằng các thành phần ngày và giờ.
+In Jackson 2.x, `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` can cause some Java Time types without an instant to be written as arrays of components rather than ISO strings. For example, a date can be represented by year/month/day components; a date-time can be represented by date and time components.
 
-Dạng array không nhất thiết sai, nhưng thường khó đọc và dễ gây hiểu nhầm khi API mong đợi một chuỗi ngày giờ. Nếu hợp đồng yêu cầu ISO text, hãy tắt feature như sau:
+The array form is not necessarily wrong, but it is harder to read and prone to confusion when the API expects a date-time string. If the contract requires ISO text, disable the feature as follows:
 
 ```java
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Không nên dựa vào default của framework hoặc mapper được tạo ở nơi khác. Hãy xác nhận output thực tế và cấu hình tường minh theo hợp đồng API.
+Do not rely on framework defaults or a mapper created elsewhere. Verify the actual output and configure explicitly according to the API contract.
 
-## 7. Deserialize chuỗi ISO thành Java Time
+## 7. Deserializing ISO Strings into Java Time
 
-Khi module đã được đăng ký, Jackson có thể đọc các chuỗi ISO tương ứng:
+Once the module is registered, Jackson can read the corresponding ISO strings:
 
 ```java
 LocalDate date = mapper.readValue("\"2026-11-12\"", LocalDate.class);
@@ -288,25 +288,25 @@ LocalDateTime dateTime = mapper.readValue(
 );
 ```
 
-Kết quả giữ nguyên ngữ nghĩa của kiểu đích:
+The results preserve the semantics of the target types:
 
-- `LocalDate` không tự sinh giờ 00:00.
-- `LocalTime` không tự sinh ngày hôm nay.
-- `LocalDateTime` không tự gắn zone mặc định hoặc `Z` ở cuối.
+- `LocalDate` does not invent a `00:00` time.
+- `LocalTime` does not invent today's date.
+- `LocalDateTime` does not attach a default zone or a trailing `Z`.
 
-Nếu chuỗi chứa thông tin mà kiểu đích không thể biểu diễn, ví dụ `Z` hoặc `+07:00` cho một `LocalDateTime`, cần chọn kiểu có offset/zone hoặc định nghĩa rõ cách xử lý ở biên hệ thống. Đừng bỏ thông tin offset một cách vô thức.
+If a string contains information the target type cannot represent—such as `Z` or `+07:00` for a `LocalDateTime`—choose a type with offset/zone or clearly define how to handle it at the system boundary. Do not discard offset information unintentionally.
 
-## 8. Dùng các `DateTimeFormatter` ISO phù hợp
+## 8. Using the Appropriate ISO `DateTimeFormatter`
 
-Java Time API cung cấp formatter chuẩn cho các kiểu local:
+The Java Time API provides standard formatters for local types:
 
-| Formatter | Kiểu tương ứng | Dạng ví dụ |
+| Formatter | Corresponding Type | Example Output |
 |---|---|---|
 | `DateTimeFormatter.ISO_LOCAL_DATE` | `LocalDate` | `2026-11-12` |
 | `DateTimeFormatter.ISO_LOCAL_TIME` | `LocalTime` | `14:30:15.250` |
 | `DateTimeFormatter.ISO_LOCAL_DATE_TIME` | `LocalDateTime` | `2026-11-12T14:30:15.250` |
 
-Có thể dùng trực tiếp trong Java:
+They can be used directly in Java:
 
 ```java
 String dateText = date.format(DateTimeFormatter.ISO_LOCAL_DATE);
@@ -314,7 +314,7 @@ String timeText = time.format(DateTimeFormatter.ISO_LOCAL_TIME);
 String dateTimeText = dateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 ```
 
-Đọc lại:
+Parsing back:
 
 ```java
 LocalDate date = LocalDate.parse(dateText, DateTimeFormatter.ISO_LOCAL_DATE);
@@ -325,11 +325,11 @@ LocalDateTime dateTime = LocalDateTime.parse(
 );
 ```
 
-Với định dạng API riêng, có thể tạo formatter bằng `DateTimeFormatter.ofPattern(...)`. Formatter nên được dùng nhất quán cho cả chiều đọc và ghi. `DateTimeFormatter` là immutable và thread-safe, nên có thể tái sử dụng.
+For custom API formats, create a formatter via `DateTimeFormatter.ofPattern(...)`. Formatters should be used consistently for both reading and writing. `DateTimeFormatter` is immutable and thread-safe, so it can be reused.
 
-## 9. Quy định định dạng riêng bằng `@JsonFormat`
+## 9. Specifying Custom Formats with `@JsonFormat`
 
-Nếu API yêu cầu ngày theo dạng `dd/MM/yyyy` thay vì ISO, có thể khai báo pattern cho property:
+If an API requires a date formatted as `dd/MM/yyyy` instead of ISO, you can declare a pattern on the property:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -357,7 +357,7 @@ JSON:
 }
 ```
 
-Với `LocalTime` và `LocalDateTime`, có thể quy định pattern tương tự:
+For `LocalTime` and `LocalDateTime`, you can specify patterns similarly:
 
 ```java
 public class ShiftRequest {
@@ -368,17 +368,17 @@ public class ShiftRequest {
                 pattern = "dd/MM/uuuu HH:mm:ss")
     private LocalDateTime localStartsAt;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Pattern phải khớp chính xác hợp đồng. Ví dụ `MM` là tháng, còn `mm` là phút; `HH` là giờ theo hệ 24 giờ, còn `hh` là hệ 12 giờ và thường cần thông tin AM/PM. Dùng sai chữ hoa/thường có thể tạo ra dữ liệu sai hoặc lỗi parse.
+The pattern must match the contract exactly. For example, `MM` is month while `mm` is minute; `HH` is 24-hour clock while `hh` is 12-hour clock and typically requires AM/PM information. Wrong casing can produce incorrect data or parsing errors.
 
-`@JsonFormat` trên `LocalDateTime` chỉ định cách trình bày các thành phần local. Thuộc tính `timezone` không thể biến `LocalDateTime` thành một kiểu có zone; nếu cần offset hoặc zone trong JSON, hãy dùng kiểu Java có mang thông tin đó.
+`@JsonFormat` on `LocalDateTime` specifies how local components are presented. Its `timezone` attribute cannot turn `LocalDateTime` into a zoned type; if you need an offset or zone in JSON, use a Java type that carries that information.
 
-## 10. Không gắn `Z` hoặc offset vào `LocalDateTime` nếu không có ý nghĩa
+## 10. Do Not Attach `Z` or an Offset to `LocalDateTime` Without Meaning
 
-Các chuỗi sau mang ý nghĩa khác nhau:
+The following strings have different meanings:
 
 ```text
 2026-11-12T14:30:00
@@ -386,17 +386,17 @@ Các chuỗi sau mang ý nghĩa khác nhau:
 2026-11-12T14:30:00+07:00
 ```
 
-- Chuỗi đầu tiên là ngày giờ địa phương, không có offset.
-- Chuỗi thứ hai chỉ rõ thời điểm UTC.
-- Chuỗi thứ ba chỉ rõ thời điểm có offset UTC+7.
+- The first string is a local date and time, with no offset.
+- The second string explicitly indicates a UTC point in time.
+- The third string explicitly indicates a point in time with offset UTC+7.
 
-Không nên nối thêm `Z` vào chuỗi `LocalDateTime` chỉ để làm cho nó trông giống timestamp. `Z` là ký hiệu UTC, nghĩa là đã có một quy ước về instant. Nếu dữ liệu gốc không có thông tin đó, thêm `Z` sẽ tự tạo ra một ý nghĩa mới và có thể khiến hệ thống khác diễn giải sai.
+Do not append `Z` to a `LocalDateTime` string just to make it look like a timestamp. `Z` is the UTC marker, meaning an instant convention already applies. If the original data lacked that information, adding `Z` invents a new meaning and can cause other systems to misinterpret it.
 
-Tương tự, không nên dùng `LocalDateTime` để đọc chuỗi có offset rồi bỏ offset đi nếu offset quan trọng đối với nghiệp vụ. Hãy deserialize vào `OffsetDateTime` hoặc `Instant` theo hợp đồng.
+Similarly, do not use `LocalDateTime` to read a string with an offset and drop the offset if the offset matters to business logic. Deserialize into `OffsetDateTime` or `Instant` per the contract.
 
-## 11. Chuyển `LocalDateTime` thành instant cần `ZoneId`
+## 11. Converting `LocalDateTime` to an Instant Requires `ZoneId`
 
-Một `LocalDateTime` chỉ trở thành một instant khi được kết hợp với múi giờ. Ví dụ:
+A `LocalDateTime` only becomes an instant when combined with a timezone. For example:
 
 ```java
 import java.time.Instant;
@@ -409,9 +409,9 @@ ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 Instant instant = local.atZone(zone).toInstant();
 ```
 
-Múi giờ phải đến từ nghiệp vụ hoặc metadata đã biết, ví dụ zone của chi nhánh, lịch hẹn hoặc người dùng. Không nên mặc định lấy `ZoneId.systemDefault()` cho dữ liệu cần nhất quán giữa máy phát triển, server và môi trường triển khai.
+The timezone must come from business logic or known metadata, such as the branch's, appointment's, or user's zone. Do not default to `ZoneId.systemDefault()` for data that needs consistency across developer machines, servers, and deployment environments.
 
-Nếu cần gửi lại thời điểm đã xác định cho hệ thống khác, có thể ghi `Instant` hoặc `OffsetDateTime`:
+If you need to send the resolved point in time back to another system, you can write an `Instant` or `OffsetDateTime`:
 
 ```java
 import java.time.OffsetDateTime;
@@ -419,18 +419,18 @@ import java.time.OffsetDateTime;
 OffsetDateTime offsetDateTime = local.atZone(zone).toOffsetDateTime();
 ```
 
-JSON của `OffsetDateTime` có thể mang offset, ví dụ `2026-11-12T14:30:00+07:00`; JSON của `Instant` thường được biểu diễn theo UTC với `Z`. Đây là những kiểu phù hợp hơn khi hợp đồng cần một thời điểm cụ thể.
+The JSON of `OffsetDateTime` can carry the offset, e.g., `2026-11-12T14:30:00+07:00`; the JSON of `Instant` is typically represented in UTC with `Z`. These are more appropriate types when the contract needs a specific point in time.
 
-## 12. Giờ địa phương và quy tắc DST
+## 12. Local Time and DST Rules
 
-Với các múi giờ có áp dụng daylight saving time (DST), một `LocalDateTime` có thể rơi vào:
+In timezones that observe daylight saving time (DST), a `LocalDateTime` can fall into:
 
-- **Giờ không tồn tại:** đồng hồ nhảy tới phía trước, bỏ qua một khoảng giờ địa phương.
-- **Giờ xuất hiện hai lần:** đồng hồ lùi lại, một khoảng giờ địa phương xảy ra hai lần với hai offset khác nhau.
+- **A non-existent time:** the clock springs forward, skipping a local time interval.
+- **A repeated time:** the clock falls back, causing a local time interval to occur twice with two different offsets.
 
-Trong các trường hợp đó, `LocalDateTime` tự nó không đủ để xác định instant duy nhất. Khi gọi `local.atZone(zone)`, Java áp dụng quy tắc xử lý mặc định của `ZonedDateTime` cho khoảng giờ bị trùng hoặc bị thiếu. Nếu lịch hẹn, giao dịch hoặc lịch vận hành cần chính sách cụ thể, ứng dụng nên kiểm tra `ZoneRules` và yêu cầu người dùng/chính sách nghiệp vụ giải quyết trường hợp mơ hồ.
+In those cases, `LocalDateTime` alone is not enough to determine a unique instant. When calling `local.atZone(zone)`, Java applies `ZonedDateTime`'s default resolution rules for overlapped or missing intervals. If appointments, transactions, or operational schedules require a specific policy, the application should inspect `ZoneRules` and require the user or business policy to resolve the ambiguity.
 
-Ví dụ kiểm tra các offset hợp lệ tại một local date-time:
+Example checking valid offsets at a local date-time:
 
 ```java
 import java.time.LocalDateTime;
@@ -446,43 +446,43 @@ ZoneRules rules = zone.getRules();
 List<ZoneOffset> validOffsets = rules.getValidOffsets(local);
 
 if (validOffsets.isEmpty()) {
-    // Local time nằm trong khoảng bị bỏ qua khi chuyển DST.
+    // Local time falls inside the gap skipped during DST transition.
 } else if (validOffsets.size() > 1) {
-    // Local time xuất hiện hai lần; cần chọn offset theo chính sách.
+    // Local time occurs twice; an offset must be chosen per policy.
 } else {
-    // Có đúng một offset hợp lệ.
+    // Exactly one valid offset exists.
 }
 ```
 
-Không phải múi giờ nào cũng có DST. Ví dụ `Asia/Ho_Chi_Minh` hiện không áp dụng quy tắc DST theo lịch thông dụng, nhưng vẫn nên lưu zone ID nếu nghiệp vụ cần quy tắc địa phương dài hạn thay vì tự giả định offset cố định mãi mãi.
+Not every timezone has DST. For example, `Asia/Ho_Chi_Minh` does not currently observe DST in standard schedules, yet storing the zone ID is still good practice if business logic needs long-term local rules rather than assuming a permanently fixed offset.
 
-## 13. Phân biệt `LocalDateTime`, `OffsetDateTime` và `ZonedDateTime`
+## 13. Distinguishing `LocalDateTime`, `OffsetDateTime`, and `ZonedDateTime`
 
-| Kiểu | Ví dụ | Mang thông tin gì? | Khi nên dùng |
+| Type | Example | What information does it carry? | When to use |
 |---|---|---|---|
-| `LocalDateTime` | `2026-11-12T14:30:00` | Ngày và giờ địa phương, không zone/offset | Giờ trên lịch địa phương khi zone được quản lý riêng hoặc chưa cần xác định instant |
-| `OffsetDateTime` | `2026-11-12T14:30:00+07:00` | Ngày giờ và offset cụ thể | API cần biểu diễn một thời điểm với offset |
-| `ZonedDateTime` | Ngày giờ cùng `Asia/Ho_Chi_Minh` | Ngày giờ, zone ID và quy tắc múi giờ | Lịch địa phương cần tuân theo quy tắc của một vùng |
-| `Instant` | `2026-11-12T07:30:00Z` | Một thời điểm tuyệt đối | Audit, event timestamp, thời điểm tạo/cập nhật |
+| `LocalDateTime` | `2026-11-12T14:30:00` | Local date and time, no zone/offset | Wall-clock time when zone is managed separately or instant is not yet needed |
+| `OffsetDateTime` | `2026-11-12T14:30:00+07:00` | Date/time and specific offset | APIs needing to represent a point in time with an offset |
+| `ZonedDateTime` | Date/time with `Asia/Ho_Chi_Minh` | Date/time, zone ID, and timezone rules | Local schedules that must follow a region's rules |
+| `Instant` | `2026-11-12T07:30:00Z` | An absolute point in time | Audits, event timestamps, creation/update times |
 
-Một offset như `+07:00` không giống một `ZoneId` như `Asia/Ho_Chi_Minh`. Offset là độ lệch tại một thời điểm; zone ID đại diện cho bộ quy tắc có thể thay đổi theo lịch sử hoặc tương lai. Nếu cần tái hiện lịch địa phương qua nhiều năm, zone ID thường mang ý nghĩa đầy đủ hơn.
+An offset like `+07:00` is not the same as a `ZoneId` like `Asia/Ho_Chi_Minh`. An offset is the difference at one point in time; a zone ID represents a set of rules that can change historically or in the future. If you need to reproduce local schedules across multiple years, a zone ID generally carries fuller meaning.
 
-## 14. Những lỗi thường gặp khi xử lý Local date/time
+## 14. Common Mistakes When Handling Local Date/Time
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Jackson không hỗ trợ `LocalDate`/`LocalDateTime` | Thiếu `jackson-datatype-jsr310` hoặc chưa đăng ký `JavaTimeModule` | Thêm module đúng version và đăng ký vào mapper |
-| JSON ngày giờ thành array | `WRITE_DATES_AS_TIMESTAMPS` đang bật | Tắt feature nếu hợp đồng yêu cầu chuỗi |
-| Chuỗi có `Z` không đọc được vào `LocalDateTime` | Input có offset nhưng target không có offset | Dùng `OffsetDateTime`/`Instant` hoặc xử lý offset rõ ràng |
-| Giờ bị lệch sau khi chuyển sang timestamp | Tự gắn system default zone hoặc chuyển local time không có zone | Xác định `ZoneId` từ nghiệp vụ và chuyển đổi tường minh |
-| Ngày sinh lệch một ngày ở hệ thống khác | Biến `LocalDate` thành instant ở một zone rồi đọc ở zone khác | Giữ ngày sinh là `LocalDate` xuyên suốt hợp đồng |
-| Giờ lịch hẹn không xác định duy nhất | Local time rơi vào DST overlap/gap | Dùng zone rules và chính sách xử lý mơ hồ |
-| Pattern parse sai tháng/phút | Nhầm `MM` với `mm`, `HH` với `hh` | Kiểm tra pattern và test cả chiều đọc/ghi |
-| Dữ liệu thiếu phần giây bị từ chối | Pattern hoặc hợp đồng yêu cầu chính xác độ chính xác | Thống nhất độ chính xác và formatter; không tự cắt dữ liệu nếu không có quy tắc |
+| Jackson does not support `LocalDate`/`LocalDateTime` | Missing `jackson-datatype-jsr310` or `JavaTimeModule` not registered | Add the right module version and register it on the mapper |
+| Date-time JSON becomes an array | `WRITE_DATES_AS_TIMESTAMPS` is enabled | Disable the feature if the contract requires strings |
+| String with `Z` fails to read into `LocalDateTime` | Input has an offset but target has none | Use `OffsetDateTime`/`Instant` or handle the offset explicitly |
+| Hours shift after converting to timestamp | Attached system default zone or converted local time without zone | Determine `ZoneId` from business logic and convert explicitly |
+| Birth date shifts by one day in another system | Turned `LocalDate` into an instant in one zone and read in another | Keep birth dates as `LocalDate` across the entire contract |
+| Appointment time is not uniquely determined | Local time falls in a DST overlap/gap | Use zone rules and an ambiguity-handling policy |
+| Pattern parses month/minute wrongly | Confused `MM` with `mm`, `HH` with `hh` | Check the pattern and test both reading and writing |
+| Data missing fractional seconds is rejected | Pattern or contract requires exact precision | Agree on precision and formatter; do not silently truncate without rules |
 
-## 15. Kiểm thử biểu diễn và round-trip
+## 15. Testing Representation and Round-Trip
 
-Nên kiểm tra JSON output và việc đọc lại bằng cùng hợp đồng. Ví dụ với JUnit 5:
+You should test JSON output and reading it back under the same contract. Example with JUnit 5:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -524,29 +524,29 @@ class JavaTimeJsonTest {
 }
 ```
 
-Các test trên giả định formatter ISO mặc định của Java Time module và cấu hình chuỗi như đã nêu. Nếu API dùng pattern riêng, hãy kiểm tra chính xác chuỗi mong đợi. Ngoài round-trip, nên có test cho null, giá trị thiếu, phần giây thập phân và input có offset để bảo đảm ứng dụng không âm thầm bỏ thông tin.
+The tests above assume the Java Time module's default ISO formatters and the string configuration shown. If the API uses a custom pattern, verify the exact expected string. Beyond round-trips, include tests for null, missing values, fractional seconds, and inputs with offsets to ensure the application does not silently drop information.
 
-## 16. Quy tắc chọn kiểu và thiết kế JSON
+## 16. Rules for Choosing Types and Designing JSON
 
-| Nhu cầu nghiệp vụ | Kiểu Java nên cân nhắc | JSON thường dùng |
+| Business Requirement | Java Type to Consider | Common JSON |
 |---|---|---|
-| Ngày sinh, ngày hóa đơn, ngày nghỉ | `LocalDate` | `"2026-11-12"` |
-| Giờ mở cửa hoặc giờ lặp hằng ngày | `LocalTime` | `"08:30:00"` |
-| Ngày giờ địa phương chưa gắn zone | `LocalDateTime` | `"2026-11-12T14:30:00"` |
-| Thời điểm sự kiện tuyệt đối | `Instant` | `"2026-11-12T07:30:00Z"` |
-| Ngày giờ kèm offset đã biết | `OffsetDateTime` | `"2026-11-12T14:30:00+07:00"` |
-| Lịch gắn với quy tắc vùng | `ZonedDateTime` và zone ID | Ngày giờ cùng zone/offset theo hợp đồng |
+| Birth date, invoice date, holiday | `LocalDate` | `"2026-11-12"` |
+| Opening hours or daily recurring time | `LocalTime` | `"08:30:00"` |
+| Local date and time without an attached zone | `LocalDateTime` | `"2026-11-12T14:30:00"` |
+| Absolute event timestamp | `Instant` | `"2026-11-12T07:30:00Z"` |
+| Date and time with known offset | `OffsetDateTime` | `"2026-11-12T14:30:00+07:00"` |
+| Schedule tied to regional rules | `ZonedDateTime` and zone ID | Date/time with zone/offset per contract |
 
-Khi thiết kế API, nên quy định rõ:
+When designing an API, explicitly specify:
 
-- Chuỗi ngày/giờ dùng định dạng ISO hay pattern riêng.
-- Có cho phép phần giây thập phân không và độ chính xác tối đa là bao nhiêu.
-- Giá trị là ngày địa phương, giờ địa phương hay một instant.
-- Nếu là lịch địa phương, zone ID được lấy từ đâu và xử lý DST thế nào.
-- Nếu client gửi offset, server có giữ lại offset hay chuẩn hóa thành UTC.
+- Whether date/time strings use ISO format or a custom pattern.
+- Whether fractional seconds are allowed and the maximum precision.
+- Whether the value is a local date, local time, or an instant.
+- If it is a local schedule, where the zone ID comes from and how DST is handled.
+- If the client sends an offset, whether the server preserves the offset or normalizes to UTC.
 
-Không nên dùng một kiểu Java chỉ vì nó deserialize được chuỗi JSON. Hãy chọn kiểu phản ánh đúng dữ liệu nghiệp vụ để tránh làm mất thông tin hoặc tạo ra một thời điểm không có trong dữ liệu gốc.
+Do not pick a Java type merely because it can deserialize a JSON string. Choose the type that accurately reflects the business data to avoid losing information or inventing a point in time that did not exist in the original data.
 
-## 17. Kết luận
+## 17. Conclusion
 
-`LocalDate`, `LocalTime` và `LocalDateTime` lần lượt biểu diễn ngày, giờ và ngày giờ địa phương; cả ba đều không chứa múi giờ hoặc UTC offset. Với Jackson 2.x, đăng ký `JavaTimeModule` để xử lý chúng và tắt `WRITE_DATES_AS_TIMESTAMPS` nếu API yêu cầu chuỗi ISO. Dùng `@JsonFormat` khi hợp đồng cần pattern riêng, nhưng không coi pattern là cách bổ sung zone cho một kiểu local. Nếu cần xác định một instant, hãy kết hợp local date-time với `ZoneId` đã biết hoặc dùng `Instant`/`OffsetDateTime`/`ZonedDateTime` ngay từ đầu.
+`LocalDate`, `LocalTime`, and `LocalDateTime` represent a date, a time, and a local date-time respectively; none of the three contains a timezone or UTC offset. With Jackson 2.x, register `JavaTimeModule` to handle them and disable `WRITE_DATES_AS_TIMESTAMPS` if the API requires ISO strings. Use `@JsonFormat` when the contract needs a custom pattern, but do not treat a pattern as a way to add a zone to a local type. When you need to determine an instant, combine the local date-time with a known `ZoneId` or use `Instant`/`OffsetDateTime`/`ZonedDateTime` from the start.

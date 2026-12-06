@@ -1,55 +1,55 @@
-# Chọn chính sách redirect khi vào view-state
+# Choosing a Redirect Policy When Entering a `view-state`
 
-Spring Web Flow mô hình hóa hành trình web nhiều bước bằng flow, state, event, transition và subflow. Trong một flow, **view-state** là điểm dừng tại đó ứng dụng hiển thị một màn hình để người dùng đọc thông tin hoặc nhập dữ liệu. Khi flow đi vào view-state, Spring Web Flow có thể chuyển hướng trình duyệt đến URL của lần thực thi flow rồi mới hiển thị view. Thuộc tính **redirect** cho phép lựa chọn chính sách này.
+Spring Web Flow models multi-step web journeys with flows, states, events, transitions, and subflows. Inside a flow, a **view-state** is a pause point where the application displays a screen for the user to read information or enter data. When the flow enters a view-state, Spring Web Flow can redirect the browser to the flow execution URL before rendering the view. The **redirect** attribute lets you choose this policy.
 
-Chọn đúng chính sách redirect giúp ứng dụng xử lý form theo mô hình POST-Redirect-GET, hạn chế việc trình duyệt gửi lại dữ liệu khi refresh và giữ URL phù hợp với trạng thái hiện tại của flow. Tuy nhiên, redirect tạo thêm một HTTP request và làm thay đổi vòng đời của request hiện tại. Vì vậy, cần hiểu dữ liệu nào được giữ trong flow, dữ liệu nào chỉ tồn tại trong request và thao tác nào có thể bị thực hiện lặp.
+Choosing the right redirect policy helps the application handle forms using the POST-Redirect-GET pattern, reduces the risk of browsers re-submitting data on refresh, and keeps the URL aligned with the current flow state. However, redirecting adds an extra HTTP request and changes the lifecycle of the current request. Therefore, you must understand which data is preserved in the flow, which data exists only for a single request, and which operations could be repeated.
 
-## 1. View-state và thời điểm redirect
+## 1. `view-state` and Redirect Timing
 
-Một view-state thường có các thành phần:
+A view-state typically consists of:
 
-- **id**: định danh state trong flow.
-- **view**: tên view được hiển thị, chẳng hạn một JSP hoặc template được cấu hình cho ứng dụng.
-- **model**: đối tượng dữ liệu được bind với view khi state hỗ trợ nhập liệu.
-- **transition**: quy tắc chuyển sang state khác khi flow nhận được event.
-- **redirect**: chính sách chuyển hướng trình duyệt khi flow đi vào view-state.
+- **id**: identifies the state within the flow.
+- **view**: the view name to display, such as a JSP or template configured for the application.
+- **model**: the data object bound to the view when the state supports input.
+- **transition**: the rule for moving to another state when the flow receives an event.
+- **redirect**: the policy for redirecting the browser when the flow enters the view-state.
 
-Ví dụ, flow đặt chỗ có thể đi qua màn hình nhập thông tin, màn hình rà soát và màn hình hoàn tất. Mỗi view-state là một điểm dừng để người dùng tương tác. Khi người dùng gửi form, request mang event đến flow; transition quyết định state tiếp theo. Nếu state tiếp theo là một view-state, chính sách redirect của state đó quyết định cách view được trả về trình duyệt.
+For instance, a booking flow may pass through an input screen, a review screen, and a completion screen. Each view-state is a pause point for user interaction. When the user submits a form, the request delivers an event to the flow; transitions decide the next state. If the next state is a view-state, that state's redirect policy decides how the view is returned to the browser.
 
-Điều quan trọng là phân biệt hai việc:
+It is important to distinguish two things:
 
-1. **Transition** thay đổi trạng thái nghiệp vụ của flow, ví dụ từ nhập thông tin sang rà soát.
-2. **Redirect** thay đổi cách trình duyệt nhận view của state vừa được vào, bằng một phản hồi chuyển hướng và một request tiếp theo.
+1. **Transition** changes the business state of the flow, e.g., from input to review.
+2. **Redirect** changes how the browser receives the newly entered state's view, via a redirect response and a follow-up request.
 
-Redirect không tự tạo transition, không quyết định event nào hợp lệ và cũng không tạo một flow mới. Nó điều khiển vòng trao đổi HTTP khi flow tạm dừng tại view-state.
+Redirecting does not create transitions on its own, does not decide which events are valid, and does not start a new flow. It controls the HTTP exchange cycle when the flow pauses at a view-state.
 
-## 2. Hai chính sách redirect
+## 2. Two Redirect Policies
 
-Trong Spring Web Flow, thuộc tính **redirect** của view-state nhận giá trị boolean. Với cấu hình thông dụng, mặc định là **true** nếu không khai báo thuộc tính này. Dù vậy, nên ghi rõ giá trị trong những flow cần thể hiện chủ đích hoặc cần chuyển đổi giữa các phiên bản thư viện.
+In Spring Web Flow, a view-state's **redirect** attribute takes a boolean value. In common configurations, the default is **true** when this attribute is omitted. Even so, specifying it explicitly is helpful in flows that need clear intent or across library version migrations.
 
-| Chính sách | Hành vi | Tác động thường gặp |
+| Policy | Behavior | Typical impact |
 |---|---|---|
-| **redirect=\"true\"** | Spring Web Flow trả phản hồi redirect đến URL tiếp tục flow tại view-state hiện tại; trình duyệt gửi request mới để lấy view. | Hỗ trợ POST-Redirect-GET, URL phản ánh lần thực thi flow đang tạm dừng và refresh thường gửi lại GET. |
-| **redirect=\"false\"** | View được render trong request hiện tại mà không có bước redirect bổ sung. | Giảm một lượt request; nếu request hiện tại là POST, thao tác refresh có thể gửi lại POST. |
+| **redirect="true"** | Spring Web Flow returns a redirect response to the flow continuation URL at the current view-state; the browser sends a new request to fetch the view. | Supports POST-Redirect-GET, the URL reflects the paused flow execution, and refreshing usually re-sends GET. |
+| **redirect="false"** | The view renders inside the current request without an extra redirect step. | Saves one HTTP round-trip; if the current request is POST, refreshing can re-submit the POST. |
 
-Sơ đồ với redirect được bật:
+Diagram with redirect enabled:
 
 ~~~text
 Browser
   |
-  | POST: event + dữ liệu form
+  | POST: event + form data
   v
 Spring Web Flow
   |
-  | bind dữ liệu, validation, xử lý transition
+  | bind data, validate, process transition
   v
-View-state tiếp theo
+Next view-state
   |
   | HTTP redirect
   v
 Browser
   |
-  | GET: URL của flow execution
+  | GET: flow execution URL
   v
 Spring Web Flow
   |
@@ -58,20 +58,20 @@ Spring Web Flow
 HTML response
 ~~~
 
-Flow execution vẫn được tiếp tục trong cùng hành trình. Redirect không đồng nghĩa với việc xóa dữ liệu flow hoặc khởi tạo lại toàn bộ quy trình. URL được gửi cho trình duyệt chứa thông tin cần thiết để tiếp tục đúng lần thực thi flow.
+The flow execution continues within the same journey. Redirecting does not clear flow data or restart the whole process. The URL sent to the browser contains the information required to resume the exact same flow execution.
 
-## 3. Bật redirect để áp dụng POST-Redirect-GET
+## 3. Enabling Redirect to Apply POST-Redirect-GET
 
-POST-Redirect-GET (PRG) là cách tổ chức tương tác phổ biến cho form:
+POST-Redirect-GET (PRG) is a common interaction pattern for forms:
 
-1. Trình duyệt gửi dữ liệu bằng POST.
-2. Máy chủ xử lý dữ liệu và quyết định kết quả.
-3. Máy chủ trả redirect.
-4. Trình duyệt gửi GET đến URL được chỉ định để hiển thị kết quả.
+1. The browser submits data via POST.
+2. The server processes the data and determines the outcome.
+3. The server returns a redirect.
+4. The browser sends GET to the specified URL to display the result.
 
-Khi người dùng refresh trang kết quả, trình duyệt thường lặp lại GET thay vì gửi lại POST chứa dữ liệu form. Điều này giảm nguy cơ gửi lại form chỉ vì người dùng bấm refresh hoặc mở lại trang kết quả.
+When the user refreshes the result page, the browser normally repeats GET rather than re-submitting the POST containing form data. This lowers the risk of accidental duplicate submissions just from pressing refresh or reopening the result page.
 
-Ví dụ cấu hình một flow đặt chỗ:
+Example booking flow configuration:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -100,31 +100,31 @@ Ví dụ cấu hình một flow đặt chỗ:
 </flow>
 ~~~
 
-Ở đây, người dùng nhập dữ liệu tại **enterDetails**. Khi gửi event **submit**, flow xử lý dữ liệu và chuyển sang **reviewBooking**. View-state đích có **redirect=\"true\"**, vì vậy trình duyệt nhận redirect rồi gửi GET để hiển thị màn hình rà soát.
+Here, the user enters data in **enterDetails**. When submitting the **submit** event, the flow processes the input and transitions to **reviewBooking**. Because the target view-state has **redirect="true"**, the browser receives a redirect and then issues GET to render the review screen.
 
-Một form JSP có thể gửi event cho transition như sau:
+A JSP form can send the transition event as follows:
 
 ~~~jsp
 <form:form method="post" modelAttribute="booking">
-    <label for="customerName">Họ tên</label>
+    <label for="customerName">Full Name</label>
     <form:input id="customerName" path="customerName"/>
 
     <label for="email">Email</label>
     <form:input id="email" path="email"/>
 
-    <button type="submit" name="_eventId_submit">Tiếp tục</button>
+    <button type="submit" name="_eventId_submit">Next</button>
 </form:form>
 ~~~
 
-Tên event trong form phải khớp với giá trị **on** của transition. Spring Web Flow nhận event, thực hiện binding và validation theo cấu hình flow, sau đó mới chuyển state nếu dữ liệu hợp lệ. Redirect được quyết định tại view-state mà flow đi vào sau transition.
+The event name in the form must match the transition's **on** value. Spring Web Flow receives the event, performs binding and validation per flow configuration, and transitions only if the input is valid. Redirect behavior is decided by the view-state the flow enters after the transition.
 
-Trong các flow có nhiều form liên tiếp, bật redirect ở những view-state kết quả sau POST giúp hành vi điều hướng nhất quán. Có thể khai báo tường minh **redirect=\"true\"** ở từng view-state để người đọc nhận biết chính sách ngay trong định nghĩa flow.
+In flows with multiple consecutive forms, enabling redirect on post-POST result view-states keeps navigation consistent. You can explicitly declare **redirect="true"** on each view-state so readers see the policy right in the flow definition.
 
-## 4. Khi nào nên tắt redirect
+## 4. When Should You Disable Redirect?
 
-Có thể chọn **redirect=\"false\"** khi muốn render view ngay trong request hiện tại, chẳng hạn một màn hình chỉ đọc được hiển thị sau một request GET hoặc một tình huống nội bộ mà ứng dụng chủ động chấp nhận việc không có request redirect bổ sung.
+You can choose **redirect="false"** when you want to render the view within the current request, such as a read-only screen displayed after a GET request or an internal scenario where skipping the extra redirect request is intentionally acceptable.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="showSearchHelp"
@@ -134,25 +134,25 @@ Ví dụ:
 </view-state>
 ~~~
 
-Ví dụ này phù hợp khi màn hình trợ giúp chỉ được hiển thị từ một request GET và không thực hiện thao tác ghi dữ liệu. Nếu một view-state được vào sau khi xử lý POST, cần cân nhắc kỹ trước khi tắt redirect: khi refresh, trình duyệt có thể gửi lại request POST và làm lặp thao tác đã thực hiện.
+This example fits when the help screen is entered from a GET request and performs no write operations. If a view-state is entered after handling a POST, think carefully before disabling redirect: refreshing may cause the browser to re-send the POST request and repeat the executed action.
 
-Không nên tắt redirect chỉ để tiết kiệm một request khi transition vừa ghi dữ liệu, tạo đơn hàng, trừ tiền hoặc gửi thông báo. Trong các tình huống đó, PRG giúp điều hướng rõ ràng hơn. Nếu bắt buộc render trực tiếp sau POST, nghiệp vụ vẫn cần cơ chế chống thực hiện trùng như mã yêu cầu duy nhất, kiểm tra trạng thái hoặc xử lý idempotent.
+Do not disable redirect just to save one request when the transition just wrote data, created an order, charged money, or sent notifications. In those situations, PRG makes navigation cleaner. Even when direct rendering after POST is unavoidable, business logic still requires duplicate-prevention guards such as unique request keys, status checks, or idempotent handling.
 
-## 5. Dữ liệu và scope khi redirect
+## 5. Data and Scopes Across Redirects
 
-Redirect kết thúc request HTTP hiện tại và khiến trình duyệt gửi một request mới. Vì vậy, dữ liệu chỉ tồn tại trong request hiện tại không tự động xuất hiện trong request tiếp theo.
+A redirect ends the current HTTP request and causes the browser to send a new one. Consequently, data living only in the current request does not automatically appear in the next request.
 
-Spring Web Flow cung cấp các scope để quản lý dữ liệu theo vòng đời phù hợp:
+Spring Web Flow provides scopes to manage data with appropriate lifetimes:
 
-| Scope | Vòng đời và cách dùng |
+| Scope | Lifetime and usage |
 |---|---|
-| **request scope** | Chỉ tồn tại trong một HTTP request. Dùng cho dữ liệu tạm thời của lần xử lý hiện tại. Không dựa vào scope này để giữ dữ liệu qua redirect. |
-| **view scope** | Gắn với một view-state trong thời gian flow ở state đó. Phù hợp với dữ liệu phục vụ màn hình hiện tại. |
-| **flow scope** | Tồn tại trong suốt một flow execution. Phù hợp với dữ liệu nghiệp vụ cần dùng qua nhiều view-state, chẳng hạn đối tượng đặt chỗ. |
-| **conversation scope** | Có thể chia sẻ dữ liệu giữa flow cha và subflow trong cùng conversation theo cách cấu hình của ứng dụng. Dùng khi nhiều flow liên quan cần trao đổi dữ liệu. |
-| **session scope** | Tồn tại theo HTTP session của người dùng và có thể được chia sẻ giữa nhiều request hoặc flow. Chỉ lưu dữ liệu thực sự cần có phạm vi phiên. |
+| **request scope** | Lives only for one HTTP request. Used for temporary data during the current handling pass. Do not rely on it to survive a redirect. |
+| **view scope** | Tied to a view-state while the flow stays in that state. Suitable for data serving the current screen. |
+| **flow scope** | Lives throughout a single flow execution. Suitable for business data needed across multiple view-states, such as a booking object. |
+| **conversation scope** | Can share data between a parent flow and subflows in the same conversation depending on application configuration. Used when related flows exchange data. |
+| **session scope** | Lives with the user's HTTP session and can be shared across requests or flows. Store only data that truly needs session-wide visibility. |
 
-Ví dụ, đối tượng **booking** được giữ trong flow để người dùng có thể nhập dữ liệu ở một view-state và rà soát ở view-state tiếp theo. Không nên chỉ đặt dữ liệu này vào request attribute rồi kỳ vọng nó còn sau redirect.
+For instance, the **booking** object is retained in the flow so the user can enter data in one view-state and review it in the next. Do not put this data only into a request attribute and expect it to survive a redirect.
 
 ~~~xml
 <var name="booking" class="com.example.booking.Booking"/>
@@ -171,91 +171,91 @@ Ví dụ, đối tượng **booking** được giữ trong flow để người d
 </view-state>
 ~~~
 
-Biến được khai báo cho flow có vòng đời gắn với flow execution, do đó dữ liệu vẫn sẵn sàng khi trình duyệt gửi request tiếp theo để tiếp tục flow. Dữ liệu trong request scope thì không có bảo đảm tương tự.
+Variables declared for the flow have a lifetime tied to the flow execution, so data remains available when the browser sends the next request to resume the flow. Data in request scope has no such guarantee.
 
-Redirect cũng không tự động làm mất view scope hay flow scope. Spring Web Flow lưu trạng thái thực thi theo cơ chế flow execution của nó. Dữ liệu sẽ được giữ theo đúng vòng đời scope, miễn là ứng dụng tiếp tục đúng flow execution và không kết thúc hoặc khởi tạo lại flow.
+Redirecting does not automatically wipe view scope or flow scope either. Spring Web Flow persists execution state via its flow execution mechanism. Data stays intact according to its scope lifecycle as long as the application resumes the right flow execution rather than ending or restarting the flow.
 
-## 6. Redirect, binding và validation
+## 6. Redirect, Binding, and Validation
 
-Khi người dùng gửi form, Spring Web Flow thực hiện binding dữ liệu vào model và chạy validation theo cấu hình của flow. Nếu dữ liệu không hợp lệ, flow thường ở lại view-state để hiển thị lỗi và cho phép người dùng sửa.
+When a user submits a form, Spring Web Flow binds the data to the model and runs validation per the flow configuration. If the data is invalid, the flow usually stays in the view-state to display errors and let the user correct input.
 
-Một số nguyên tắc cần nhớ:
+Key principles to remember:
 
-- Đặt model ở scope có vòng đời phù hợp với flow; không phụ thuộc request attribute để lưu dữ liệu form qua các request.
-- Để validation chạy trước các thao tác nghiệp vụ quan trọng. Không chuyển sang state xác nhận nếu dữ liệu không hợp lệ.
-- Thông báo lỗi cần được hiển thị lại trên view tương ứng. Kiểm thử cả đường đi thành công lẫn đường đi validation thất bại.
-- Không giả định redirect sẽ tự giải quyết lỗi binding hoặc validation. Cần xác nhận hành vi thực tế của phiên bản Spring Web Flow, view-state và cấu hình binding đang dùng.
+- Place models in a scope whose lifetime matches the flow; never depend on request attributes to carry form data across requests.
+- Run validation before critical business actions. Never transition to a confirmation state with invalid data.
+- Ensure error messages render back on the matching view. Test both happy paths and validation-failure paths.
+- Never assume redirecting automatically solves binding or validation errors. Verify actual behavior for your Spring Web Flow version, view-state, and binding configuration.
 
-Ví dụ, nếu người dùng nhập email không hợp lệ, flow cần giữ người dùng ở màn hình nhập thông tin và hiển thị lỗi. Khi sửa dữ liệu và gửi lại, flow mới chuyển đến màn hình rà soát. Redirect là chính sách điều hướng HTTP; quy tắc validation vẫn do model, validator và cấu hình flow quyết định.
+For example, if the user enters an invalid email, the flow should keep them on the details screen and display errors. Only after fixing the input and re-submitting should the flow transition to the review screen. Redirecting is an HTTP navigation policy; validation rules remain governed by the model, validator, and flow configuration.
 
-## 7. Redirect và các thao tác có tác dụng phụ
+## 7. Redirect and Side-Effect Operations
 
-PRG làm giảm việc trình duyệt gửi lại POST khi refresh trang kết quả, nhưng không bảo đảm một thao tác nghiệp vụ chỉ được thực hiện đúng một lần. Một request có thể bị gửi lại do người dùng nhấn nút nhiều lần, mạng chập chờn, client retry hoặc một luồng xử lý bị gọi lặp.
+PRG reduces browser POST re-submissions when refreshing result pages, yet it does not guarantee a business operation runs only once. A request can still be re-sent by double-clicks, flaky networks, client retries, or repeated workflow calls.
 
-Các thao tác như tạo đơn hàng, giữ chỗ, trừ tiền, gửi email hoặc gọi dịch vụ bên ngoài cần được bảo vệ ở tầng nghiệp vụ:
+Operations such as creating orders, reserving inventory, charging payments, sending emails, or calling external services must be protected in the business layer:
 
-- Kiểm tra trạng thái hiện tại trước khi thực hiện thao tác.
-- Dùng mã giao dịch hoặc idempotency key để nhận diện yêu cầu lặp.
-- Lưu kết quả xử lý và trả lại kết quả cũ khi cùng một yêu cầu được gửi lại.
-- Chỉ thực hiện thao tác ghi tại transition hoặc action phù hợp, tránh đặt thao tác ghi không idempotent trong logic render view.
+- Check current state before executing the operation.
+- Use a transaction ID or idempotency key to detect duplicate requests.
+- Persist the processing outcome and return the previous result if the same request arrives again.
+- Perform writes only in appropriate transitions or actions; avoid non-idempotent writes in view-rendering logic.
 
-Đặc biệt, các action gắn với việc vào state hoặc render view cần được thiết kế cẩn thận. Việc hiển thị lại view có thể xảy ra khi người dùng quay lại, gửi lại event hoặc tiếp tục flow. Logic hiển thị nên an toàn khi được gọi lại; thao tác ghi dữ liệu cần có kiểm soát riêng.
+In particular, actions attached to entering states or rendering views must be designed carefully. Re-rendering a view can occur when the user navigates back, re-emits an event, or resumes a flow. Display logic should be safe when invoked repeatedly; write operations require dedicated safeguards.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### Nghĩ redirect sẽ tạo flow mới
+### Thinking Redirect Starts a New Flow
 
-Redirect khi vào view-state tiếp tục flow execution hiện tại. Nó không đồng nghĩa với việc bắt đầu một flow mới. Dữ liệu thuộc flow scope vẫn được quản lý theo flow execution đó.
+Redirecting on entering a view-state continues the current flow execution. It does not mean starting a new flow. Data in flow scope continues to be managed by that flow execution.
 
-### Nghĩ redirect thay thế transition
+### Thinking Redirect Replaces Transitions
 
-Redirect chỉ quyết định cách trình duyệt nhận view sau khi flow vào state. Transition vẫn chịu trách nhiệm xác định event và state đích. Một redirect không thể thay thế khai báo transition.
+Redirect only controls how the browser fetches the view after the flow enters a state. Transitions remain responsible for matching events and target states. A redirect cannot replace transition declarations.
 
-### Tắt redirect nhưng vẫn kỳ vọng refresh an toàn
+### Disabling Redirect While Still Expecting Safe Refreshes
 
-Nếu view được render trực tiếp từ POST, refresh có thể gửi lại POST. Hãy bật redirect cho màn hình kết quả sau thao tác ghi hoặc bảo vệ nghiệp vụ bằng xử lý idempotent.
+If a view is rendered directly from a POST, refreshing can re-send the POST. Enable redirect for result screens after write operations, or protect business logic with idempotent handling.
 
-### Lưu dữ liệu qua request attribute
+### Storing Data in Request Attributes
 
-Request mới sau redirect không tự mang theo request attribute của request trước. Dùng flow scope, view scope hoặc cơ chế lưu trữ phù hợp với vòng đời dữ liệu.
+The new request after a redirect does not carry over request attributes from the previous request. Use flow scope, view scope, or another storage mechanism matching the data's lifetime.
 
-### Cho rằng redirect ngăn mọi yêu cầu trùng lặp
+### Assuming Redirect Prevents All Duplicate Requests
 
-Redirect chỉ điều chỉnh chu trình điều hướng của trình duyệt. Nó không thay thế khóa nghiệp vụ, kiểm tra trạng thái hoặc idempotency ở backend.
+Redirect only adjusts the browser's navigation cycle. It does not replace business locks, state checks, or backend idempotency.
 
-### Nhầm redirect của view-state với điều hướng đến website bên ngoài
+### Confusing `view-state` Redirect with Redirecting to an External Website
 
-Thuộc tính **redirect** của view-state phục vụ việc tiếp tục flow tại view-state đó. Nếu nghiệp vụ cần đưa người dùng sang một website bên ngoài, cần dùng cơ chế điều hướng phù hợp với tích hợp đó; không coi redirect của view-state là một URL đích tùy ý.
+The **redirect** attribute on a view-state handles resuming the flow at that view-state. If business requirements call for sending the user to an external website, use the navigation mechanism designed for that integration; do not treat a view-state redirect as an arbitrary target URL.
 
-## 9. Kiểm thử chính sách redirect
+## 9. Testing the Redirect Policy
 
-Nên kiểm thử chính sách redirect ở cấp tích hợp, nơi có thể quan sát request, response và trạng thái flow thực tế. Một bộ kiểm thử cơ bản cần bao gồm:
+Test the redirect policy at the integration level, where real requests, responses, and flow states can be observed. A baseline test suite should cover:
 
-1. **Vào view-state với redirect bật.** Xác nhận phản hồi có trạng thái redirect và header Location trỏ đến URL tiếp tục flow.
-2. **Theo redirect.** Gửi GET đến URL trong Location và xác nhận view mong đợi được render.
-3. **Gửi form bằng POST.** Xác nhận event được nhận, binding và validation chạy, transition đưa flow đến state đích.
-4. **Refresh trang kết quả.** Xác nhận trình duyệt thực hiện GET và không lặp lại thao tác ghi chỉ vì refresh.
-5. **Kiểm thử redirect tắt.** Xác nhận view được render trong request hiện tại và đánh giá rõ hành vi khi refresh, đặc biệt nếu request ban đầu là POST.
-6. **Kiểm tra dữ liệu qua nhiều state.** Xác nhận dữ liệu flow scope vẫn có ở state tiếp theo và dữ liệu request scope không bị dùng nhầm như dữ liệu bền vững.
-7. **Kiểm tra validation thất bại.** Xác nhận người dùng vẫn thấy form và thông báo lỗi, không bị chuyển nhầm sang state thành công.
-8. **Kiểm tra gửi event lặp.** Xác nhận các thao tác nghiệp vụ không tạo kết quả trùng khi request bị gửi lại.
+1. **Enter view-state with redirect enabled.** Assert the response has a redirect status and a `Location` header pointing to the flow continuation URL.
+2. **Follow the redirect.** Send GET to the `Location` URL and assert the expected view renders.
+3. **Submit form via POST.** Assert the event is received, binding and validation run, and the transition moves the flow to the target state.
+4. **Refresh the result page.** Assert the browser performs a GET and does not repeat write operations on refresh.
+5. **Test with redirect disabled.** Assert the view renders within the current request and explicitly evaluate refresh behavior, especially if the initial request was POST.
+6. **Check data across multiple states.** Assert flow-scoped data survives into subsequent states and request-scoped data is not misused as persistent state.
+7. **Test validation failure.** Assert the user still sees the form and error messages without mistakenly moving to a success state.
+8. **Test duplicate event submission.** Assert business operations do not create duplicate records when a request is re-sent.
 
-Khi kiểm thử response redirect, không chỉ kiểm tra mã trạng thái. Cần theo Location đến request tiếp theo, vì lỗi có thể nằm ở URL flow execution, cấu hình mapping, view resolver hoặc dữ liệu không còn trong scope phù hợp.
+When testing redirect responses, do not assert only the status code. Follow the `Location` to the next request, because bugs can hide in the flow execution URL, mapping configuration, view resolver, or data missing from the right scope.
 
-## 10. Quy trình chọn chính sách cho một view-state
+## 10. Checklist for Choosing a Policy for a `view-state`
 
-Trước khi đặt giá trị redirect, hãy trả lời lần lượt các câu hỏi:
+Before setting `redirect`, answer these questions in order:
 
-1. View-state được vào sau một GET hay sau khi xử lý POST?
-2. Request vừa xử lý có thực hiện thao tác ghi hoặc tạo tác dụng phụ không?
-3. Người dùng có thể refresh, bookmark hoặc mở lại màn hình kết quả không?
-4. Dữ liệu cần hiển thị ở view tiếp theo đang nằm trong flow scope, view scope hay chỉ trong request?
-5. Có lý do thực tế nào cần render ngay trong request hiện tại không?
+1. Is the view-state entered after a GET or after processing a POST?
+2. Did the handled request perform writes or side effects?
+3. Might the user refresh, bookmark, or reopen the result screen?
+4. Does the data needed by the next view live in flow scope, view scope, or only the request?
+5. Is there a practical reason to render immediately within the current request?
 
-Nếu view-state là màn hình kết quả sau khi xử lý POST, thông thường nên dùng **redirect=\"true\"** để áp dụng PRG. Nếu view-state chỉ render một màn hình đọc sau GET, có thể cân nhắc **redirect=\"false\"** khi muốn tránh request bổ sung và đã hiểu rõ hành vi điều hướng. Với màn hình có thao tác ghi, hãy ưu tiên chính sách redirect rõ ràng và đồng thời bảo vệ nghiệp vụ khỏi request lặp.
+If the view-state is a result screen after handling a POST, normally use **redirect="true"** to apply PRG. If the view-state merely renders a read-only screen after a GET, you may consider **redirect="false"** when avoiding an extra round-trip and navigation behavior is well understood. For screens involving writes, prefer an explicit redirect policy while also guarding business logic against duplicate requests.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Thuộc tính **redirect** của view-state điều khiển cách Spring Web Flow trả view khi flow đi vào state. Bật redirect giúp hình thành POST-Redirect-GET và làm cho refresh trang kết quả thường gửi lại GET. Tắt redirect render view ngay trong request hiện tại và cần thận trọng nếu request đó là POST.
+The **redirect** attribute of a `view-state` controls how Spring Web Flow returns a view when entering that state. Enabling redirect establishes POST-Redirect-GET so refreshing a result page typically replays GET. Disabling redirect renders the view within the current request and requires care if that request was a POST.
 
-Redirect không thay thế transition, validation hay cơ chế chống giao dịch trùng. Khi thiết kế flow, hãy giữ dữ liệu ở scope phù hợp, để thao tác ghi có tính idempotent và kiểm thử toàn bộ chu trình từ event POST đến request GET tiếp theo. Nhờ vậy, hành trình nhiều bước tích hợp Spring MVC hoạt động ổn định khi người dùng điều hướng, refresh hoặc tiếp tục phiên flow.
+Redirect does not replace transitions, validation, or duplicate-transaction protection. When designing flows, keep data in the appropriate scope, make write operations idempotent, and test the entire cycle from POST event through the follow-up GET request. That way, multi-step journeys integrated with Spring MVC behave reliably as users navigate, refresh, or resume flow sessions.

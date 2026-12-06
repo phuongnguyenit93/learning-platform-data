@@ -1,12 +1,12 @@
-# Tạo mới, ghi đè, cập nhật và upsert có ý nghĩa khác nhau
+# Create, Replace, Update, and Upsert Have Different Meanings
 
-Khi một ứng dụng Java ghi dữ liệu vào NoSQL, các tên phương thức như `save`, `put`, `insert`, `update` hoặc `merge` có thể trông tương tự nhưng mang **hợp đồng nghiệp vụ khác nhau**. Cần xác định rõ: bản ghi đã tồn tại chưa, được phép thay thế những trường nào, điều gì xảy ra nếu bản ghi vắng mặt, và một lần gửi lại sau timeout có thể tạo tác dụng phụ hay không.
+When a Java application writes data to NoSQL, method names such as `save`, `put`, `insert`, `update`, or `merge` may look similar but carry **different business contracts**. It is necessary to define clearly: whether the record already exists, which fields are allowed to be replaced, what happens if the record is absent, and whether a retry after a timeout can produce side effects.
 
-Trong chương **Thao tác đọc ghi** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, bài này phân biệt bốn ý định chính: **tạo mới (create)**, **ghi đè/thay thế (replace)**, **cập nhật một phần (update)** và **upsert (tạo nếu chưa có, cập nhật nếu đã có)**. Các khái niệm được minh họa bằng MongoDB, Redis, Cassandra và Neo4j. Mục tiêu là giúp lập trình viên Java chọn driver và lệnh phù hợp, đồng thời hiểu các giới hạn về chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.
+In the **Read-Write Operations** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, this lesson distinguishes four main intents: **create**, **replace/overwrite**, **partial update**, and **upsert (create if absent, update if present)**. The concepts are illustrated using MongoDB, Redis, Cassandra, and Neo4j. The goal is to help Java developers choose the right driver and command, while understanding the limits regarding indexes, consistency, transactions, scalability, and error handling.
 
-## 1. Phân biệt bốn ý định trước khi chọn lệnh
+## 1. Distinguishing the Four Intents Before Choosing a Command
 
-Giả sử hệ thống lưu một hồ sơ:
+Suppose the system stores a profile:
 
 ```json
 {
@@ -18,41 +18,41 @@ Giả sử hệ thống lưu một hồ sơ:
 }
 ```
 
-Một request mang `{ "city": "Huế" }` có thể được hiểu theo nhiều cách. Bảng sau mô tả **ý nghĩa mong muốn ở tầng nghiệp vụ**, chưa mặc định tính năng cụ thể của một database:
+A request carrying `{ "city": "Huế" }` can be interpreted in multiple ways. The following table describes the **intended semantics at the business layer**, without assuming the specific behavior of a database:
 
-| Thao tác | Khi đối tượng chưa tồn tại | Khi đã tồn tại | Phạm vi thay đổi |
+| Operation | When the object does not exist | When it already exists | Scope of change |
 | --- | --- | --- | --- |
-| **Tạo mới (create / insert-only)** | Tạo đối tượng mới | Từ chối vì đã tồn tại hoặc trả kết quả có điều kiện rõ ràng | Toàn bộ dữ liệu ban đầu được tạo theo hợp đồng |
-| **Ghi đè (replace / overwrite)** | Thường báo không tìm thấy nếu thiết kế là *replace-existing*; có hệ cho phép tự tạo | Thay toàn bộ giá trị/tài liệu được chọn | Trường không có trong dữ liệu thay thế có thể bị **mất** |
-| **Cập nhật một phần (partial update / patch)** | Thường không làm gì hoặc báo không tìm thấy nếu không bật tạo tự động | Chỉ thay các trường hoặc phần được nêu | Trường không nhắc đến thường được giữ nguyên |
-| **Upsert** | **Tạo** từ dữ liệu và điều kiện được cung cấp | **Cập nhật hoặc thay thế** theo lệnh | Phụ thuộc lệnh upsert là kiểu replace hay update |
+| **Create (`create` / `insert-only`)** | Creates a new object | Rejects because it already exists or returns a clear conditional result | All initial data is created according to the contract |
+| **Replace (`replace` / `overwrite`)** | Usually reports not found if designed as *replace-existing*; some systems allow auto-creation | Replaces the entire selected value/document | Fields absent from the replacement data may be **lost** |
+| **Partial update (`partial update` / `patch`)** | Usually does nothing or reports not found if auto-creation is not enabled | Only changes the stated fields or parts | Unmentioned fields are usually preserved |
+| **Upsert** | **Creates** from the provided data and condition | **Updates or replaces** according to the command | Depends on whether the upsert command is replace-style or update-style |
 
-Ví dụ về ghi đè và cập nhật một phần:
+Example of replace and partial update:
 
 ```text
-Trước:  {name: "Lan", city: "Hà Nội", preferences: {theme: "dark"}}
+Before: {name: "Lan", city: "Hà Nội", preferences: {theme: "dark"}}
 
 REPLACE {name: "Lan", city: "Huế"}
-Sau:    {name: "Lan", city: "Huế"}                 // mất preferences
+After:  {name: "Lan", city: "Huế"}                 // preferences lost
 
 PATCH   {city: "Huế"}
-Sau:    {name: "Lan", city: "Huế", preferences: {theme: "dark"}}
+After:  {name: "Lan", city: "Huế", preferences: {theme: "dark"}}
 ```
 
-**Upsert không phải đồng nghĩa với ghi đè.** Nó mô tả hành vi khi *không tìm thấy đối tượng*: thay vì từ chối, hệ thống sẽ tạo mới. Một lệnh `UPDATE ... upsert=true` có thể chỉ thay vài trường, trong khi `REPLACE ... upsert=true` có thể thay cả tài liệu đã tồn tại.
+**Upsert is not synonymous with overwrite.** It describes the behavior when *the object is not found*: instead of rejecting, the system creates a new one. An `UPDATE ... upsert=true` command may only change a few fields, whereas `REPLACE ... upsert=true` may replace the entire existing document.
 
-### 1.1. Cần phân biệt thêm điều kiện ghi và tính idempotent
+### 1.1. Also Distinguish Write Conditions and Idempotency
 
-- **Điều kiện tồn tại:** chỉ ghi nếu đối tượng *chưa có* (`if absent`) hoặc *đã có* (`if present`).
-- **Điều kiện phiên bản:** chỉ ghi nếu `version` vẫn bằng giá trị đã đọc; giúp tránh hai luồng ghi đè lẫn nhau.
-- **Idempotent:** thực hiện cùng một thao tác nhiều lần cho cùng kết quả trạng thái mong muốn, ví dụ đặt `city = "Huế"`; khác với `counter += 1`, vốn có tác dụng tích lũy.
-- **Kết quả chưa xác định:** Java timeout sau khi gửi lệnh không cho biết chắc server đã ghi hay chưa. Ghi có vẻ idempotent ở trạng thái cuối vẫn có thể tạo sự kiện, thay TTL hoặc cập nhật timestamp lần nữa.
+- **Existence condition:** only write if the object *does not yet exist* (`if absent`) or *already exists* (`if present`).
+- **Version condition:** only write if `version` still equals the read value; helps prevent two threads from overwriting each other.
+- **Idempotent:** executing the same operation multiple times yields the same desired state result, for example setting `city = "Huế"`; unlike `counter += 1`, which has a cumulative effect.
+- **Indeterminate outcome:** a Java timeout after sending a command does not tell for certain whether the server wrote or not. A write that appears idempotent in its final state may still emit events, alter TTL, or update timestamps again.
 
-Do đó, thiết kế API phải mô tả cả **điều kiện áp dụng** và **kết quả khi điều kiện không thỏa**; tên phương thức Java một mình không đủ.
+Therefore, API design must describe both the **application condition** and the **result when the condition is not satisfied**; a Java method name alone is not enough.
 
-## 2. MongoDB: bốn hành vi có các primitive tương ứng
+## 2. MongoDB: Four Behaviors Have Corresponding Primitives
 
-MongoDB lưu tài liệu BSON, và một thao tác ghi trên **một tài liệu** có tính nguyên tử. Trường `_id` định danh duy nhất trong một collection; các ràng buộc duy nhất khác cần unique index phù hợp. Giả sử collection `users` lưu:
+MongoDB stores BSON documents, and a write operation on a **single document** is atomic. The `_id` field uniquely identifies a document within a collection; other uniqueness constraints require an appropriate unique index. Suppose the `users` collection stores:
 
 ```javascript
 {
@@ -64,7 +64,7 @@ MongoDB lưu tài liệu BSON, và một thao tác ghi trên **một tài liệu
 }
 ```
 
-### 2.1. `insertOne`: yêu cầu tạo mới
+### 2.1. `insertOne`: Create-Only Requirement
 
 ```javascript
 db.users.insertOne({
@@ -75,11 +75,11 @@ db.users.insertOne({
 });
 ```
 
-Nếu `_id: "u43"` đã có, một lần `insertOne` thông thường nhận lỗi **duplicate key**; nó không cập nhật tài liệu cũ. Với các khóa nghiệp vụ như email, phải đặt unique index nếu muốn database bảo đảm tính duy nhất theo trường đó; việc ứng dụng tự `find` rồi `insert` sẽ có nguy cơ race condition.
+If `_id: "u43"` already exists, a regular `insertOne` receives a **duplicate key** error; it does not update the old document. For business keys like email, a unique index must be defined if the database is expected to guarantee uniqueness on that field; having the application run `find` then `insert` introduces a race condition risk.
 
-Ứng dụng có thể dùng một **ID ổn định từ yêu cầu** để xử lý retry. Khi lần gửi đầu đã tạo thành công nhưng mất phản hồi, lần gửi lại có thể nhận duplicate key; cần đọc lại theo ID và kiểm tra dữ liệu/operation ID trước khi kết luận rằng một người khác tạo trùng.
+The application can use a **stable ID from the request** to handle retries. When the first attempt succeeded in creating the document but the response was lost, the retry may receive a duplicate key error; it must read back by ID and inspect the data/operation ID before concluding that someone else created a duplicate.
 
-### 2.2. `replaceOne`: thay thế tài liệu
+### 2.2. `replaceOne`: Replace the Document
 
 ```javascript
 db.users.replaceOne(
@@ -93,11 +93,11 @@ db.users.replaceOne(
 );
 ```
 
-Nếu tài liệu `u42` tồn tại, các trường ngoài `_id` cũ không có trong replacement, như `preferences`, sẽ bị loại bỏ. `_id` là trường bất biến của tài liệu đang tồn tại; replacement không được đổi `_id` sang giá trị khác. Nếu bộ lọc không khớp, mặc định `replaceOne` **không tạo** tài liệu mới. Có thể chỉ định `upsert: true` nếu thực sự muốn tạo khi chưa có.
+If document `u42` exists, old fields other than `_id` that are absent from the replacement, such as `preferences`, are removed. `_id` is an immutable field of an existing document; the replacement must not change `_id` to another value. If the filter does not match, `replaceOne` **does not create** a new document by default. You can specify `upsert: true` if you genuinely want creation when absent.
 
-Ghi đè phù hợp khi client sở hữu **toàn bộ biểu diễn** cần thay. Nếu client chỉ gửi một biểu mẫu có vài trường, dùng `replaceOne` dễ xóa nhầm dữ liệu thuộc luồng khác.
+Replacing is appropriate when the client owns the **entire representation** to be replaced. If the client only submits a form with a few fields, using `replaceOne` can easily delete data belonging to another flow by mistake.
 
-### 2.3. `updateOne` với toán tử: cập nhật một phần
+### 2.3. `updateOne` with Operators: Partial Update
 
 ```javascript
 db.users.updateOne(
@@ -109,11 +109,11 @@ db.users.updateOne(
 );
 ```
 
-`$set` đổi hoặc thêm một trường; `$unset` xóa trường. Các trường không nhắc đến như `preferences` vẫn tồn tại. **Đặt một trường thành `null` bằng `$set` khác với xóa trường bằng `$unset`**: truy vấn theo sự tồn tại của trường có thể cho kết quả khác nhau. Toán tử `$inc` tăng/giảm giá trị số trong cùng thao tác nguyên tử, nhưng `+$1` không an toàn để retry mù nếu không biết lệnh trước đã chạy chưa.
+`$set` changes or adds a field; `$unset` removes a field. Unmentioned fields such as `preferences` remain intact. **Setting a field to `null` with `$set` differs from deleting the field with `$unset`**: queries based on field existence may produce different results. The `$inc` operator increments/decrements a numeric value within the same atomic operation, but `+$1` is not safe for blind retries without knowing whether the previous command ran.
 
-Nếu dùng bộ lọc `{ _id: "u404" }` và tài liệu không tồn tại, `updateOne` mặc định có `matchedCount = 0`, **không tự tạo tài liệu**.
+If the filter `{ _id: "u404" }` is used and the document does not exist, `updateOne` returns `matchedCount = 0` by default and **does not auto-create the document**.
 
-### 2.4. `upsert: true`: tạo nếu chưa có
+### 2.4. `upsert: true`: Create If Absent
 
 ```javascript
 db.users.updateOne(
@@ -126,11 +126,11 @@ db.users.updateOne(
 );
 ```
 
-Nếu không có `_id: "u45"`, MongoDB tạo tài liệu mới dựa vào điều kiện bằng phù hợp và toán tử cập nhật; `$setOnInsert` chỉ được áp dụng khi xảy ra **insert** của upsert. Nếu đã có tài liệu, `$set` cập nhật các trường nêu ra, còn `createdBy` không bị sửa bởi `$setOnInsert`.
+If `_id: "u45"` does not exist, MongoDB creates a new document based on the matching equality criteria and the update operators; `$setOnInsert` is only applied when the **insert** branch of the upsert occurs. If the document already exists, `$set` updates the specified fields, while `createdBy` is not modified by `$setOnInsert`.
 
-Không suy từ tên *upsert* rằng một lệnh có thể an toàn với mọi race condition. Nếu hai client cùng upsert một khóa chưa có, unique index và điều kiện truy vấn ảnh hưởng đến việc một lượt được cập nhật, tạo mới hay nhận lỗi trùng khóa. Các trường hợp xung đột cần được xử lý rõ ở tầng Java.
+Do not infer from the name *upsert* that a command is safe against all race conditions. If two clients upsert a non-existent key simultaneously, unique indexes and query conditions affect whether one attempt updates, inserts, or receives a duplicate key error. Conflict cases must be handled explicitly at the Java layer.
 
-### 2.5. Ghi có điều kiện bằng phiên bản
+### 2.5. Conditional Write Using Version
 
 ```javascript
 db.users.updateOne(
@@ -142,20 +142,20 @@ db.users.updateOne(
 );
 ```
 
-Tại thời điểm thực thi, chỉ tài liệu có `version = 3` mới bị cập nhật. Nếu một luồng khác đã tăng phiên bản, `matchedCount = 0`. Đây là **optimistic concurrency control**, thích hợp khi thao tác cập nhật phải từ chối trạng thái cũ. **Không bật `upsert: true` một cách máy móc** cho bộ lọc gồm `_id` và `version`: khi phiên bản không khớp, MongoDB có thể cố insert một tài liệu với cùng `_id` và gặp duplicate key, thay vì trả về xung đột phiên bản theo cách mong đợi.
+At execution time, only the document with `version = 3` is updated. If another thread has already incremented the version, `matchedCount = 0`. This is **optimistic concurrency control**, suitable when an update operation must reject stale state. **Do not mechanically enable `upsert: true`** for a filter containing both `_id` and `version`: when the version mismatches, MongoDB may attempt to insert a document with the same `_id` and hit a duplicate key error instead of returning a version conflict as expected.
 
-## 3. Ví dụ MongoDB Java Driver: để hợp đồng hiện ngay ở mã
+## 3. MongoDB Java Driver Examples: Making the Contract Explicit in Code
 
-Giả sử `users` là `MongoCollection<Document>` của MongoDB Java Sync Driver, `_id` lưu kiểu `String`. Các kiểu thường dùng gồm `com.mongodb.client.MongoCollection`, `org.bson.Document`, `com.mongodb.client.model.Filters`, `Updates`, `UpdateOptions` và `com.mongodb.client.result.UpdateResult`.
+Suppose `users` is a `MongoCollection<Document>` from the MongoDB Java Sync Driver, with `_id` stored as `String`. Commonly used types include `com.mongodb.client.MongoCollection`, `org.bson.Document`, `com.mongodb.client.model.Filters`, `Updates`, `UpdateOptions`, and `com.mongodb.client.result.UpdateResult`.
 
 ```java
-// CREATE: tạo mới; duplicate _id là lỗi, không sửa bản ghi cũ.
+// CREATE: create new; duplicate _id is an error, does not modify the old record.
 users.insertOne(new Document("_id", "u43")
     .append("displayName", "Minh")
     .append("city", "Huế")
     .append("version", 1));
 
-// REPLACE: thay cả tài liệu, chỉ nếu đã tồn tại.
+// REPLACE: replace the entire document, only if it already exists.
 UpdateResult replaced = users.replaceOne(
     Filters.eq("_id", "u42"),
     new Document("_id", "u42")
@@ -164,13 +164,13 @@ UpdateResult replaced = users.replaceOne(
         .append("version", 4)
 );
 
-// PATCH: chỉ đổi thành phố, giữ nguyên các trường khác.
+// PATCH: only change the city, keep other fields intact.
 UpdateResult patched = users.updateOne(
     Filters.eq("_id", "u42"),
     Updates.set("city", "Huế")
 );
 
-// UPSERT: cập nhật trường đã chỉ định, hoặc tạo nếu chưa có.
+// UPSERT: update specified fields, or create if absent.
 UpdateResult upserted = users.updateOne(
     Filters.eq("_id", "u45"),
     Updates.combine(
@@ -181,16 +181,16 @@ UpdateResult upserted = users.updateOne(
 );
 ```
 
-Một `UpdateResult` cần được đọc **đúng ngữ nghĩa**:
+An `UpdateResult` must be interpreted **semantically**:
 
-| Giá trị | Cách hiểu |
+| Value | Interpretation |
 | --- | --- |
-| `getMatchedCount() == 0` khi không upsert | Không có tài liệu khớp bộ lọc; có thể thiếu ID hoặc điều kiện phiên bản không còn đúng. |
-| `getMatchedCount() == 1`, `getModifiedCount() == 0` | Tài liệu khớp nhưng nội dung có thể đã bằng giá trị đích; **không đồng nghĩa** lỗi. |
-| `getUpsertedId() != null` | Upsert đã thực hiện nhánh **insert** và trả về ID mới. |
-| Exception hoặc timeout | Chưa thể suy ra `matchedCount = 0` hay chưa có tác dụng ghi; có thể cần đối soát. |
+| `getMatchedCount() == 0` without upsert | No document matched the filter; the ID may be missing or the version condition is no longer true. |
+| `getMatchedCount() == 1`, `getModifiedCount() == 0` | The document matched, but the content may already equal the target values; **not synonymous** with an error. |
+| `getUpsertedId() != null` | The upsert executed the **insert** branch and returned the new ID. |
+| Exception or timeout | Cannot conclude `matchedCount = 0` or that no write effect occurred; reconciliation may be needed. |
 
-Để hạn chế race condition khi cập nhật đồng thời, phương thức nghiệp vụ nên mang điều kiện và kết quả rõ ràng:
+To reduce race conditions during concurrent updates, business methods should express explicit conditions and outcomes:
 
 ```java
 enum ChangeResult { APPLIED, STALE_OR_MISSING }
@@ -212,22 +212,22 @@ ChangeResult changeCityIfVersion(
 }
 ```
 
-Code minh họa **không** bắt exception từ driver rồi biến chúng thành `STALE_OR_MISSING`. Nếu nghiệp vụ cần phân biệt bản ghi không tồn tại và phiên bản sai, cần chính sách đọc/đối soát bổ sung. Trong hệ thống thực, kiểu `version` cần thống nhất, chẳng hạn `long`, và đảm bảo mọi đường ghi đều tuân theo quy ước tăng phiên bản.
+The illustrative code does **not** catch driver exceptions and turn them into `STALE_OR_MISSING`. If business logic needs to distinguish between a missing record and a wrong version, an additional read/reconciliation policy is needed. In a real system, the `version` type must be consistent, such as `long`, and every write path must follow the version-increment convention.
 
-## 4. Redis: `SET`, điều kiện tồn tại và cập nhật theo kiểu dữ liệu
+## 4. Redis: `SET`, Existence Conditions, and Type-Specific Updates
 
-Redis là key–value datastore, vì vậy ý nghĩa tạo/ghi đè/cập nhật phụ thuộc **kiểu dữ liệu của giá trị** và lệnh được gọi. Không có một lệnh `UPDATE document` chung cho mọi kiểu.
+Redis is a key–value datastore, so the meaning of create/replace/update depends on **the data type of the value** and the command invoked. There is no single generic `UPDATE document` command across all types.
 
-### 4.1. `SET`: mặc định tạo nếu chưa có, ghi đè nếu đã có
+### 4.1. `SET`: Creates If Absent and Overwrites If Present by Default
 
 ```redis
 SET profile:u42 "{\"displayName\":\"Lan\",\"city\":\"Hà Nội\"}"
 SET profile:u42 "{\"displayName\":\"Lan\",\"city\":\"Huế\"}"
 ```
 
-Lần thứ nhất tạo khóa nếu chưa có; lần thứ hai **thay toàn bộ giá trị chuỗi**. Đây là hành vi gần với **upsert bằng replace**. Nếu giá trị cũ là một Redis hash/list thay vì string, `SET` còn thay cả giá trị và kiểu dữ liệu tại khóa đó. Không nên dùng `SET` để chỉnh riêng `city` bên trong một chuỗi JSON khi không có cơ chế cập nhật trường tương ứng.
+The first call creates the key if absent; the second **replaces the entire string value**. This behavior is close to **upsert-by-replace**. If the old value was a Redis hash/list instead of a string, `SET` also replaces both the value and the data type at that key. Avoid using `SET` to edit just `city` inside a JSON string when there is no corresponding field-update mechanism.
 
-Điều kiện theo **sự tồn tại của khóa** có thể biểu đạt ngay trong lệnh:
+Conditions on **key existence** can be expressed directly in the command:
 
 ```redis
 SET profile:u43 "..." NX
@@ -235,14 +235,14 @@ SET profile:u42 "..." XX KEEPTTL
 SET request:op-99 accepted NX EX 900
 ```
 
-- `NX`: chỉ đặt khi khóa chưa tồn tại, gần với **create-if-absent**.
-- `XX`: chỉ đặt khi khóa đã tồn tại, gần với **replace-existing**.
-- `KEEPTTL`: giữ TTL đang có khi ghi giá trị mới. Theo hành vi mặc định của `SET`, một TTL đang có có thể bị xóa nếu lệnh ghi không dùng `KEEPTTL` hoặc tùy chọn hết hạn mới.
-- `EX 900`: đặt hạn 900 giây; thích hợp cho marker tạm thời, **không** tự bảo đảm tính duy nhất vĩnh viễn.
+- `NX`: only set if the key does not exist, close to **create-if-absent**.
+- `XX`: only set if the key already exists, close to **replace-existing**.
+- `KEEPTTL`: retain the existing TTL when writing the new value. Under `SET`'s default behavior, an existing TTL may be cleared if the write command omits `KEEPTTL` or a new expiration option.
+- `EX 900`: sets a 900-second expiration; suitable for temporary markers, **does not** by itself guarantee permanent uniqueness.
 
-Điều kiện `NX`/`XX` được kiểm tra nguyên tử cùng phép ghi của chính lệnh đó. Nhưng do Redis có TTL, eviction và các chế độ persistence/replication khác nhau, việc khóa hiện không tồn tại có thể có nghĩa nó **đã hết hạn**, không nhất thiết là chưa bao giờ được tạo.
+The `NX`/`XX` condition is checked atomically together with the write of that command itself. However, because Redis has TTLs, eviction, and varying persistence/replication modes, a key currently not existing may mean it **expired**, not necessarily that it was never created.
 
-### 4.2. `HSET` là cập nhật theo trường nhưng vẫn có hành vi upsert
+### 4.2. `HSET` Updates by Field but Still Has Upsert Behavior
 
 ```redis
 HSET user:u42 displayName "Lan" city "Hà Nội" theme "dark"
@@ -251,30 +251,30 @@ HDEL user:u42 theme
 HSETNX user:u42 createdBy "registration-service"
 ```
 
-`HSET` tạo hash nếu key chưa có, thêm field chưa có hoặc ghi đè giá trị của field đã có. Do đó, nó có nét tương tự **partial upsert theo field**. `HDEL` xóa riêng field; `HSETNX` chỉ thêm field khi field đó chưa tồn tại (và có thể tạo hash key nếu key chưa có). `HSET` không cung cấp điều kiện `version` toàn bộ hồ sơ theo cách một MongoDB `updateOne` có bộ lọc phiên bản làm được; nếu cần compare-and-set nhiều field, xem xét `WATCH`/`MULTI`/`EXEC` hoặc script thích hợp.
+`HSET` creates the hash if the key does not exist, adds missing fields, or overwrites existing field values. Hence, it resembles a **field-level partial upsert**. `HDEL` deletes individual fields; `HSETNX` adds a field only when that field does not yet exist (and can create the hash key if the key does not exist). `HSET` does not provide a whole-profile `version` condition the way a MongoDB `updateOne` with a version filter does; if multi-field compare-and-set is needed, consider `WATCH`/`MULTI`/`EXEC` or an appropriate script.
 
-Với Lettuce trong Java, khi đã có `StatefulRedisConnection<String,String> connection`:
+With Lettuce in Java, given an existing `StatefulRedisConnection<String,String> connection`:
 
 ```java
 RedisCommands<String, String> redis = connection.sync();
 
 String setReply = redis.set("profile:u42", "{\"city\":\"Huế\"}");
 Boolean isNewField = redis.hset("user:u42", "city", "Huế");
-// set() ghi đè toàn giá trị; hset() chỉ đổi field 'city' trong hash.
-// Với overload một field, Lettuce trả về liệu field vừa được tạo mới.
+// set() overwrites the entire value; hset() only changes the 'city' field in the hash.
+// For the single-field overload, Lettuce returns whether the field was newly created.
 ```
 
-**Lưu ý phiên bản:** API trả về và kiểu dữ liệu của các overload Lettuce phụ thuộc loại kết nối và phiên bản thư viện; ví dụ tập trung vào sự khác nhau về ngữ nghĩa, không đại diện đầy đủ cho xử lý ngoại lệ, timeout hay transaction.
+**Version note:** Return values and data types of Lettuce overloads depend on the connection type and library version; the example focuses on semantic differences and does not fully represent exception handling, timeouts, or transactions.
 
-### 4.3. Một lệnh nguyên tử không có nghĩa nhiều lệnh hợp thành giao dịch
+### 4.3. An Atomic Command Does Not Mean Multiple Commands Form a Transaction
 
-Giả sử vừa sửa `user:u42` vừa tăng `city:hue:userCount`. Nếu Java gửi hai lệnh độc lập, lệnh đầu có thể thành công và lệnh thứ hai timeout. Một chuỗi `GET` rồi `SET` cũng có race condition giữa các client. Với thao tác nhiều khóa, có thể dùng transaction/script khi phù hợp với ràng buộc của Redis; trong Redis Cluster còn cần kiểm tra hash slot của các khóa tham gia. Không nên mô tả một nhóm lệnh độc lập là một “upsert nguyên tử” chỉ vì mỗi lệnh đơn lẻ là nguyên tử.
+Suppose an operation both modifies `user:u42` and increments `city:hue:userCount`. If Java sends two independent commands, the first may succeed while the second times out. A sequence of `GET` followed by `SET` also has a race condition between clients. For multi-key operations, transactions/scripts may be used where appropriate within Redis constraints; in Redis Cluster, hash slots of the participating keys must also be checked. Do not describe a group of independent commands as an "atomic upsert" merely because each individual command is atomic.
 
-## 5. Cassandra: `INSERT` và `UPDATE` thường đều là upsert
+## 5. Cassandra: `INSERT` and `UPDATE` Are Usually Both Upserts
 
-Cassandra có cách hiểu khác với MongoDB và mô hình SQL quan hệ. Trong CQL, `INSERT` thông thường **không đòi hỏi hàng chưa tồn tại**, và `UPDATE` thông thường **không đòi hỏi hàng đã tồn tại**. Hai lệnh đều ghi giá trị của các cột được chỉ định theo khóa chính; điều này thường được gọi là **upsert semantics**.
+Cassandra differs from MongoDB and the relational SQL model. In CQL, a regular `INSERT` **does not require the row to be absent**, and a regular `UPDATE` **does not require the row to already exist**. Both commands write the values of the specified columns by primary key; this is commonly called **upsert semantics**.
 
-Ví dụ bảng theo khóa truy cập:
+Example table by access key:
 
 ```sql
 CREATE TABLE user_profile_by_id (
@@ -287,22 +287,22 @@ CREATE TABLE user_profile_by_id (
 );
 ```
 
-### 5.1. `INSERT` không mặc nhiên là create-only
+### 5.1. `INSERT` Is Not Implicitly Create-Only
 
 ```sql
 INSERT INTO user_profile_by_id
     (tenant_id, user_id, display_name, city, version)
 VALUES ('t1', 'u42', 'Lan', 'Hà Nội', 3);
 
--- Ghi lại cùng khóa chính, chỉ nêu display_name:
+-- Write again to the same primary key, specifying only display_name:
 INSERT INTO user_profile_by_id
     (tenant_id, user_id, display_name)
 VALUES ('t1', 'u42', 'Lan mới');
 ```
 
-Lệnh `INSERT` thứ hai ghi lại cột `display_name` của cùng khóa. Những cột không được nêu như `city` **không tự biến mất như một tài liệu MongoDB bị replace**; giá trị cột sau ghi còn phụ thuộc thời điểm ghi, xóa và reconciliation của Cassandra.
+The second `INSERT` overwrites the `display_name` column for the same key. Unspecified columns such as `city` **do not automatically disappear like a replaced MongoDB document**; column values after a write also depend on write timestamps, deletions, and Cassandra reconciliation.
 
-Nếu cần **chỉ tạo khi chưa có**, phải nêu điều kiện:
+If you need **create-only when absent**, you must specify the condition:
 
 ```sql
 INSERT INTO user_profile_by_id
@@ -311,9 +311,9 @@ VALUES ('t1', 'u43', 'Minh', 'Huế', 1)
 IF NOT EXISTS;
 ```
 
-Đây là thao tác điều kiện sử dụng *lightweight transaction* (LWT); phản hồi có cột `[applied]`. Điều kiện giúp không ghi đè một hàng đã tồn tại, nhưng LWT có chi phí đồng thuận cao hơn ghi thường; cần cân nhắc độ trễ và mức tranh chấp.
+This is a conditional operation using a *lightweight transaction* (LWT); the response includes the `[applied]` column. The condition prevents overwriting an existing row, but LWT incurs higher consensus cost than a regular write; latency and contention must be considered.
 
-### 5.2. `UPDATE` cũng có thể tạo hàng mới
+### 5.2. `UPDATE` Can Also Create a New Row
 
 ```sql
 UPDATE user_profile_by_id
@@ -321,7 +321,7 @@ SET city = 'Đà Nẵng'
 WHERE tenant_id = 't1' AND user_id = 'u99';
 ```
 
-Ngay cả khi `u99` chưa có hàng trước đó, `UPDATE` thông thường vẫn có thể tạo dữ liệu tại khóa được chỉ định. Vì thế **không dùng `UPDATE` không điều kiện để diễn đạt chắc chắn “chỉ sửa bản ghi cũ”**. Có thể thêm `IF EXISTS` khi yêu cầu là *update-existing*:
+Even if `u99` had no prior row, a regular `UPDATE` can still create data at the specified key. Therefore, **do not use an unconditional `UPDATE` to reliably express "modify existing record only"**. You can add `IF EXISTS` when the requirement is *update-existing*:
 
 ```sql
 UPDATE user_profile_by_id
@@ -330,7 +330,7 @@ WHERE tenant_id = 't1' AND user_id = 'u42'
 IF EXISTS;
 ```
 
-Nếu cần kiểm tra giá trị/phiên bản, dùng điều kiện CQL:
+If value/version checking is required, use a CQL condition:
 
 ```sql
 UPDATE user_profile_by_id
@@ -339,15 +339,15 @@ WHERE tenant_id = 't1' AND user_id = 'u42'
 IF version = 3;
 ```
 
-Đây là CAS/LWT; hai client cùng cố cập nhật `version = 3` không thể đều được xác nhận `[applied] = true` cho cùng dữ liệu điều kiện. Nếu một write bị timeout, kết quả vẫn có thể **chưa xác định** ở phía Java, cần đối soát trước khi gửi lại thao tác có tác dụng phụ.
+This is CAS/LWT; two clients concurrently attempting to update `version = 3` cannot both receive `[applied] = true` for the same conditional data. If a write times out, the outcome may still be **indeterminate** on the Java side, requiring reconciliation before retrying a side-effecting operation.
 
-### 5.3. Không coi Cassandra có phép replace document giống MongoDB
+### 5.3. Do Not Assume Cassandra Has MongoDB-Style Document Replace
 
-Cassandra lưu cột theo partition/clustering key, có cơ chế timestamp, TTL và tombstone; “ghi lại toàn bộ object Java” bằng các `INSERT`/`UPDATE` không mặc nhiên mang nghĩa xóa mọi cột cũ không có trong DTO. Việc đặt một cột thành `null` trong CQL có thể tạo **tombstone**, không đơn thuần là bỏ qua cột. Xóa nhiều cột và ghi lại có thể tốn chi phí lưu trữ/compaction; phải thiết kế theo mẫu truy cập và đọc/ghi mục tiêu.
+Cassandra stores columns by partition/clustering key with timestamps, TTLs, and tombstones; "rewriting the entire Java object" via `INSERT`/`UPDATE` does not automatically delete old columns absent from the DTO. Setting a column to `null` in CQL can create a **tombstone**, rather than simply omitting the column. Deleting many columns and rewriting can incur storage/compaction costs; design must follow access patterns and target read/write workloads.
 
-Một lỗi phổ biến là ánh xạ tên `repository.save(profile)` thành `UPDATE` rồi kỳ vọng nó sẽ báo “không tồn tại”. Với Cassandra, cần nói rõ có dùng điều kiện `IF EXISTS`/`IF NOT EXISTS` hoặc không. Đồng thời, tránh dùng LWT cho mọi thao tác thông thường nếu ứng dụng không cần ngữ nghĩa điều kiện.
+A common mistake is mapping `repository.save(profile)` to an `UPDATE` and expecting it to report "not found". With Cassandra, explicitly specify whether `IF EXISTS`/`IF NOT EXISTS` is used. At the same time, avoid using LWT for all ordinary operations if the application does not need conditional semantics.
 
-### 5.4. Ví dụ Cassandra Java Driver 4.x
+### 5.4. Cassandra Java Driver 4.x Example
 
 ```java
 PreparedStatement insertOnce = cqlSession.prepare("""
@@ -362,28 +362,28 @@ Row row = result.one();
 boolean created = row != null && row.getBoolean("[applied]");
 ```
 
-Ví dụ dùng Java text block và các kiểu của `com.datastax.oss.driver.api.core.cql` (`PreparedStatement`, `ResultSet`, `Row`). `created == false` là kết quả điều kiện đã được xử lý; exception do timeout hoặc mất kết nối phải xử lý riêng. Không suy rằng lần thử đầu chắc chắn không có hiệu lực chỉ vì Java chưa nhận kết quả.
+The example uses a Java text block and types from `com.datastax.oss.driver.api.core.cql` (`PreparedStatement`, `ResultSet`, `Row`). `created == false` is a handled conditional outcome; exceptions from timeouts or connection loss must be handled separately. Do not assume the first attempt had no effect just because Java did not receive the result.
 
-## 6. Neo4j: `CREATE`, `MATCH` + `SET`, `MERGE` và thay thuộc tính
+## 6. Neo4j: `CREATE`, `MATCH` + `SET`, `MERGE`, and Replacing Properties
 
-Trong graph database, cần phân biệt **tạo node/relationship** với **cập nhật thuộc tính của đối tượng đã tìm thấy**. Neo4j diễn đạt những điều này bằng Cypher.
+In a graph database, it is necessary to distinguish **creating nodes/relationships** from **updating properties of a found object**. Neo4j expresses these in Cypher.
 
-### 6.1. `CREATE`: tạo node mới
+### 6.1. `CREATE`: Create a New Node
 
 ```cypher
 CREATE (u:User {id: 'u42', displayName: 'Lan', city: 'Hà Nội'});
 ```
 
-`CREATE` tạo một node mới theo mẫu được nêu. Nếu không có unique constraint, chạy lại lệnh có thể tạo **nhiều node cùng `id` nghiệp vụ**. Muốn ID là duy nhất, tạo ràng buộc tương ứng:
+`CREATE` creates a new node matching the specified pattern. Without a unique constraint, re-running the command can create **multiple nodes with the same business `id`**. To enforce ID uniqueness, create the corresponding constraint:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
 FOR (u:User) REQUIRE u.id IS UNIQUE;
 ```
 
-Khi constraint đã tồn tại, tạo node khác cùng `User.id` sẽ bị từ chối thay vì tự động biến thành cập nhật.
+Once the constraint exists, creating another node with the same `User.id` is rejected rather than automatically turning into an update.
 
-### 6.2. `MATCH` + `SET`: cập nhật đối tượng đã tìm thấy
+### 6.2. `MATCH` + `SET`: Update a Found Object
 
 ```cypher
 MATCH (u:User {id: 'u42'})
@@ -391,7 +391,7 @@ SET u.city = 'Huế'
 RETURN u;
 ```
 
-Nếu không có node khớp, không có node nào được sửa hoặc tạo. Đây là kiểu **update-existing** dựa trên mẫu `MATCH`. Có hai cách đặt thuộc tính rất dễ nhầm:
+If no node matches, no node is modified or created. This is **update-existing** based on the `MATCH` pattern. There are two property-setting syntaxes that are very easy to confuse:
 
 ```cypher
 MATCH (u:User {id: 'u42'})
@@ -401,9 +401,9 @@ MATCH (u:User {id: 'u42'})
 SET u = {id: 'u42', displayName: 'Lan', city: 'Huế'};
 ```
 
-`SET u += map` **chỉ cập nhật/thêm các property được nêu**, giữ các property khác. `SET u = map` **thay toàn bộ tập property** của node, khiến property không có trong map cũ bị loại bỏ. Trong bản đồ property của Neo4j, gán một property thành `null` có thể xóa property đó. **Cả hai cách chỉ thay property, không có nghĩa xóa node, label hoặc relationship.**
+`SET u += map` **only updates/adds the specified properties**, preserving other properties. `SET u = map` **replaces the entire property set** of the node, removing old properties not present in the map. In Neo4j property maps, setting a property to `null` removes that property. **Both forms only change properties; neither deletes the node, labels, or relationships.**
 
-### 6.3. `MERGE`: tìm mẫu hoặc tạo mẫu nếu chưa có
+### 6.3. `MERGE`: Match a Pattern or Create It If Absent
 
 ```cypher
 MERGE (u:User {id: 'u45'})
@@ -412,9 +412,9 @@ SET u.displayName = 'Hà', u.city = 'Đà Nẵng'
 RETURN u;
 ```
 
-`MERGE` tìm node theo mẫu `{id: 'u45'}` và chỉ tạo khi không tìm thấy. `ON CREATE SET` chỉ chạy khi tạo mới; câu `SET` không điều kiện chạy cả trường hợp match hoặc create. Đây là một **upsert theo node pattern**. `MERGE` không mặc nhiên bảo đảm duy nhất về mặt nghiệp vụ dưới mọi truy cập đồng thời: cần constraint cho khóa định danh, thiết kế transaction/retry theo hợp đồng và kiểm tra lỗi vi phạm ràng buộc.
+`MERGE` searches for a node matching `{id: 'u45'}` and creates it only when not found. `ON CREATE SET` runs only on creation; the unconditional `SET` runs on both match and create. This is an **upsert by node pattern**. `MERGE` does not inherently guarantee business uniqueness under all concurrent accesses: a constraint on the identifier key, contract-aligned transaction/retry design, and constraint-violation error handling are required.
 
-Không nên `MERGE` một **mẫu đồ thị dài** có nhiều node chưa được ràng buộc chỉ để “upsert một quan hệ”. Khi toàn bộ mẫu không khớp, `MERGE` có thể tạo các thành phần mới ngoài ý muốn. Thường tìm hoặc `MERGE` các node theo ID riêng, rồi xử lý relationship giữa những node đã được xác định:
+Avoid `MERGE`ing a **long graph pattern** with multiple unconstrained nodes just to "upsert a relationship". When the entire pattern does not match, `MERGE` may create unintended new components. Usually, find or `MERGE` the nodes individually by ID, then handle the relationship between the identified nodes:
 
 ```cypher
 MATCH (a:User {id: $fromId}), (b:User {id: $toId})
@@ -423,9 +423,9 @@ ON CREATE SET r.since = datetime()
 RETURN r;
 ```
 
-Đối với quan hệ cần tính duy nhất khi truy cập đồng thời, cần xem xét thêm ràng buộc/chiến lược đảm bảo uniqueness phù hợp; một cú pháp `MERGE` riêng lẻ không phải cơ chế khử trùng toàn cục cho mọi trường hợp.
+For relationships requiring uniqueness under concurrent access, consider additional constraints/strategies to guarantee uniqueness; a standalone `MERGE` syntax is not a global deduplication mechanism for every case.
 
-### 6.4. Ví dụ Neo4j Java Driver
+### 6.4. Neo4j Java Driver Example
 
 ```java
 try (org.neo4j.driver.Session session = neo4jDriver.session()) {
@@ -443,88 +443,88 @@ try (org.neo4j.driver.Session session = neo4jDriver.session()) {
 }
 ```
 
-`executeWrite` dùng managed transaction và callback có thể được driver gọi lại khi retry lỗi tạm thời. Chỉ đặt thao tác Neo4j phù hợp với retry bên trong callback; không gọi thanh toán, gửi email hoặc phát sự kiện bên ngoài trong callback. `MERGE` cùng ID đã có có thể cập nhật lại `displayName`, `city`; việc tạo timestamp `createdAt` chỉ diễn ra khi có node mới.
+`executeWrite` uses a managed transaction, and the callback may be re-invoked by the driver when retrying transient errors. Only place retry-safe Neo4j operations inside the callback; do not call payment gateways, send emails, or publish external events inside the callback. `MERGE` with an existing ID can re-update `displayName` and `city`; setting `createdAt` happens only when a new node is created.
 
-## 7. So sánh cùng một yêu cầu trên bốn kho dữ liệu
+## 7. Comparing the Same Requirement Across Four Datastores
 
-Hãy xét nghiệp vụ “đăng ký người dùng `u42`”, “sửa thành phố” và “ghi lại toàn bộ hồ sơ”. Cách ánh xạ cần bám theo **ý định**, không dựa vào tên lệnh trông giống nhau:
+Consider the business operations "register user `u42`", "change city", and "rewrite the entire profile". The mapping should follow **intent**, not similar-looking command names:
 
-| Ý định | MongoDB | Redis | Cassandra | Neo4j |
+| Intent | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Chỉ tạo nếu chưa có | `insertOne` với unique `_id` | `SET ... NX` theo key, hoặc `HSETNX` theo field nếu phù hợp | `INSERT ... IF NOT EXISTS` (LWT) | `CREATE` với unique constraint trên ID, xử lý lỗi trùng |
-| Thay giá trị toàn phần | `replaceOne` không upsert | `SET` thay giá trị tại key; `XX` nếu chỉ thay key đã có | Không có phép replace row tương đương mặc định; phải nêu rõ xử lý cột cũ | `MATCH ... SET n = map` thay tập property, giữ node/cạnh |
-| Chỉ sửa trường | `updateOne` + `$set`/`$unset` | `HSET`/`HDEL` hoặc lệnh theo kiểu dữ liệu | `UPDATE` cột đã nêu; mặc định có thể tạo dữ liệu ở key mới | `MATCH ... SET n.field` hoặc `SET n += map` |
-| Tạo nếu thiếu, sửa nếu có | `updateOne`/`replaceOne` với `upsert:true` | `SET` mặc định; `HSET` theo field | `INSERT`/`UPDATE` thường đã có semantics upsert | `MERGE` theo mẫu rồi `SET` |
-| Điều kiện phiên bản | Filter phiên bản + update nguyên tử một tài liệu | `WATCH` hoặc script/transaction phù hợp | `UPDATE ... IF version = ?` (LWT) | Điều kiện trong transaction, dùng constraint/lock hoặc cách kiểm soát cạnh tranh phù hợp |
+| Create only if absent | `insertOne` with unique `_id` | `SET ... NX` by key, or `HSETNX` by field if appropriate | `INSERT ... IF NOT EXISTS` (LWT) | `CREATE` with unique constraint on ID, handle duplicate error |
+| Replace entire value | `replaceOne` without upsert | `SET` replaces value at key; `XX` if replacing existing key only | No default equivalent row replace; must specify old-column handling | `MATCH ... SET n = map` replaces property set, keeps node/edges |
+| Modify fields only | `updateOne` + `$set`/`$unset` | `HSET`/`HDEL` or type-specific command | `UPDATE` specified columns; by default can create data at a new key | `MATCH ... SET n.field` or `SET n += map` |
+| Create if missing, update if present | `updateOne`/`replaceOne` with `upsert:true` | Default `SET`; `HSET` by field | `INSERT`/`UPDATE` usually already have upsert semantics | `MERGE` by pattern then `SET` |
+| Version condition | Version filter + single-document atomic update | `WATCH` or appropriate script/transaction | `UPDATE ... IF version = ?` (LWT) | Condition inside transaction, using constraint/lock or suitable concurrency control |
 
-Đây là bảng so sánh **ngữ nghĩa cốt lõi**, không có nghĩa các thao tác đạt cùng độ bền, độ trễ hoặc khả năng chịu lỗi. Ví dụ: Redis `SET NX` với TTL có thể dùng để giữ marker tạm thời; Cassandra `IF NOT EXISTS` là LWT có chi phí cao hơn ghi thông thường; MongoDB `insertOne` cần unique index phù hợp; Neo4j `MERGE` cần kiểm soát ID và pattern để tránh tạo dữ liệu ngoài ý muốn.
+This is a comparison table of **core semantics**, which does not imply the operations achieve identical durability, latency, or fault tolerance. For instance: Redis `SET NX` with TTL can hold a temporary marker; Cassandra `IF NOT EXISTS` is an LWT with higher cost than a regular write; MongoDB `insertOne` requires an appropriate unique index; Neo4j `MERGE` requires ID and pattern control to avoid unintended data creation.
 
-## 8. Tính nhất quán, giao dịch và phân phối ảnh hưởng đến lựa chọn lệnh
+## 8. How Consistency, Transactions, and Distribution Affect Command Choice
 
-### 8.1. Nguyên tử của một đơn vị khác với nguyên tử của cả nghiệp vụ
+### 8.1. Atomicity of One Unit Differs from Atomicity of the Entire Business Flow
 
-Ví dụ nghiệp vụ “tạo đơn hàng, trừ tồn kho, ghi lịch sử và xóa cache” có thể liên quan nhiều tài liệu, key hoặc cả nhiều database. Một `insertOne`, `SET`, `UPDATE ... IF` hay `MERGE` thành công **không chứng minh** toàn bộ chuỗi thao tác đã thành công.
+For example, the business operation "create order, deduct inventory, write history, and invalidate cache" may involve multiple documents, keys, or even multiple databases. A successful `insertOne`, `SET`, `UPDATE ... IF`, or `MERGE` **does not prove** that the entire sequence of operations succeeded.
 
 ```mermaid
 flowchart TD
-    A[Nhận request có operationId ổn định] --> B{Ý định ghi là gì?}
-    B -->|Create-only| C[Kiểm tra uniqueness tại kho dữ liệu]
-    B -->|Replace/patch| D[Chọn phạm vi trường và điều kiện version]
-    B -->|Upsert| E[Xác định nhánh create và nhánh update]
-    C --> F[Thực thi một thao tác theo ranh giới nguyên tử]
+    A["Receive request with stable operationId"] --> B{"What is the write intent?"}
+    B -->|Create-only| C["Check uniqueness at the datastore"]
+    B -->|Replace/patch| D["Choose field scope and version condition"]
+    B -->|Upsert| E["Define create branch and update branch"]
+    C --> F["Execute one operation within atomic boundary"]
     D --> F
     E --> F
-    F --> G{Có phản hồi xác định?}
-    G -->|Thành công| H[Trả kết quả theo hợp đồng]
-    G -->|Không áp dụng| I[Trả conflict/not found theo ý định]
-    G -->|Timeout không rõ kết quả| J[Tra cứu operationId hoặc đối soát]
+    F --> G{"Deterministic response?"}
+    G -->|Success| H["Return result per contract"]
+    G -->|Not applied| I["Return conflict/not found per intent"]
+    G -->|Timeout with unknown outcome| J["Look up operationId or reconcile"]
 ```
 
-MongoDB có giao dịch nhiều tài liệu trong phạm vi triển khai được hỗ trợ; Neo4j có transaction cho graph; Redis có transaction/script với các bảo đảm và giới hạn tương ứng; Cassandra có mô hình ghi/điều kiện và batch riêng, **không nên xem `BATCH` là giao dịch quan hệ tổng quát**. Khi cập nhật xuyên các hệ quản trị, thường cần một nguồn chuẩn, outbox hoặc quy trình phối hợp có khả năng retry và sửa sai.
+MongoDB supports multi-document transactions within supported deployment topologies; Neo4j has graph transactions; Redis has transactions/scripts with their respective guarantees and limits; Cassandra has its own write/conditional model and batching, and **`BATCH` should not be treated as a general-purpose relational transaction**. When updating across database engines, a single source of truth, outbox, or retryable/compensating coordination workflow is typically needed.
 
-### 8.2. Khóa định danh và chỉ mục phải hỗ trợ điều kiện ghi
+### 8.2. Identifier Keys and Indexes Must Support Write Conditions
 
-`createIfAbsent(email)` chỉ có ý nghĩa nếu email được **chuẩn hóa theo quy tắc nghiệp vụ** và ràng buộc duy nhất trong phạm vi cần thiết (ví dụ `tenantId + normalizedEmail`). Nếu hai request cùng kiểm tra rồi chèn mà không có cơ chế duy nhất/điều kiện tại kho dữ liệu, cả hai có thể thấy “chưa có” và cùng ghi.
+`createIfAbsent(email)` is only meaningful if the email is **normalized per business rules** and constrained to be unique within the required scope (for example, `tenantId + normalizedEmail`). If two requests both check and then insert without a uniqueness/conditional mechanism at the datastore, both may see "absent" and both write.
 
-Với document database, index trên điều kiện tìm ảnh hưởng hiệu năng ghi cập nhật và upsert; nếu sharding, cần xét shard key để tránh truy vấn/ghi phân tán không cần thiết. Với Cassandra, khóa chính/partition key quyết định đơn vị và đường đi của LWT; một khóa nóng có thể gây tranh chấp và độ trễ cao. Với Redis, một hot key nhận liên tục các lần ghi có điều kiện trở thành điểm nóng; với Neo4j, `MERGE` trên pattern không chọn lọc hoặc graph fan-out lớn có thể gây nhiều công việc và khóa.
+For document databases, indexes on lookup conditions affect update and upsert write performance; when sharding, the shard key must be evaluated to avoid unnecessary scatter-gather queries/writes. For Cassandra, the primary/partition key determines the unit and routing of LWT; a hot key can cause contention and high latency. For Redis, a hot key receiving continuous conditional writes becomes a contention point; for Neo4j, `MERGE` on unselective patterns or high fan-out graphs can cause substantial work and locking.
 
-### 8.3. Tần suất ghi, TTL và mô hình dữ liệu
+### 8.3. Write Frequency, TTL, and Data Modeling
 
-Thao tác cập nhật một phần thường tiết kiệm truyền tải hơn thay toàn bộ document, nhưng cũng có chi phí duy trì index và xử lý tranh chấp. `replaceOne` với tài liệu lớn có thể làm tăng lượng dữ liệu ghi; `SET` một giá trị lớn có thể tăng băng thông và làm reset TTL; Cassandra xóa/ghi lại nhiều cột có thể tạo tombstone; `SET n = map` của Neo4j có thể vô tình bỏ các property do luồng khác quản lý.
+Partial updates usually save network transfer compared to replacing an entire document, though they still incur index-maintenance and contention costs. `replaceOne` on a large document can increase write volume; `SET` on a large value can increase bandwidth and reset TTL; deleting/rewriting many columns in Cassandra can generate tombstones; Neo4j's `SET n = map` can accidentally drop properties managed by another flow.
 
-Nên thiết kế phần dữ liệu nào **có cùng vòng đời và quyền sở hữu**, và chỉ cho API ghi thay thế những phần đó. Một DTO được dùng cho màn hình đọc không nhất thiết là biểu diễn an toàn để thực hiện ghi đè toàn bộ.
+You should design which data portions **share the same lifecycle and ownership**, and only allow write APIs to replace those portions. A DTO used for a read screen is not necessarily a safe representation for performing a full overwrite.
 
-## 9. Retry, idempotency và cách đọc kết quả sau gián đoạn
+## 9. Retries, Idempotency, and Reading Outcomes After an Interruption
 
-Với hệ thống phân tán, Java có thể mất kết nối **sau khi server đã áp dụng lệnh**. Lần gọi lại cần căn cứ vào *ý định* và *khả năng kiểm tra kết quả*.
+In distributed systems, Java can lose connection **after the server has already applied the command**. A retry must be based on *intent* and *outcome verifiability*.
 
-| Lệnh / trường hợp | Gửi lại sau timeout có vấn đề gì? | Thiết kế an toàn hơn |
+| Command / Case | What is the issue with retrying after timeout? | Safer design |
 | --- | --- | --- |
-| MongoDB `insertOne` cùng `_id` | Lần đầu có thể đã thành công, lần sau gặp duplicate key | Dùng ID/operation ID ổn định; đọc lại và so khớp ý định đã thực hiện. |
-| MongoDB `$set` cùng giá trị | Trạng thái một trường có thể giống nhau, nhưng phiên bản và sự kiện phụ có thể khác | Có điều kiện phiên bản hoặc operation ID khi nghiệp vụ yêu cầu. |
-| MongoDB `$inc` | Tăng hai lần nếu lần đầu đã ghi | Khử trùng thao tác trong cùng ranh giới nghiệp vụ. |
-| Redis `SET key value EX ...` | Ghi lại có thể đặt lại thời gian hết hạn, ghi đè dữ liệu mới | Chọn TTL và điều kiện `NX`/`XX`, kiểm tra version/token khi cần. |
-| Redis `INCR`/`LPUSH` | Ghi lại tạo tác dụng phụ lặp | Lưu operation ID và bảo đảm không áp dụng lại theo thiết kế. |
-| Cassandra `INSERT`/`UPDATE` không điều kiện | Ghi trùng giá trị có thể trông idempotent, nhưng timestamp, TTL và ghi cạnh tranh vẫn có tác động | Xác định idempotence thực của câu lệnh; dùng khóa và điều kiện LWT khi cần. |
-| Cassandra LWT `IF NOT EXISTS` | Lần sau `[applied]=false` dù lần đầu đã tạo thành công | Đọc lại theo khóa và xác thực chủ sở hữu/operation ID. |
-| Neo4j `CREATE` | Có thể tạo node/cạnh trùng nếu không có uniqueness | Constraint + `MERGE`/operation ID theo nhu cầu, retry đúng phạm vi transaction. |
-| Neo4j `MERGE` | Có thể khớp lại nhưng các side effect kèm theo vẫn lặp | Không đặt side effect ngoài DB trong callback managed transaction. |
+| MongoDB `insertOne` with same `_id` | First attempt may have succeeded; retry hits duplicate key | Use stable ID/operation ID; read back and match against executed intent. |
+| MongoDB `$set` with same value | Single field state may look identical, but version and side events may differ | Include version condition or operation ID when required by business logic. |
+| MongoDB `$inc` | Increments twice if first attempt already wrote | Deduplicate operations within the same business boundary. |
+| Redis `SET key value EX ...` | Rewriting may reset expiration time or overwrite newer data | Choose TTL and `NX`/`XX` conditions; check version/token when needed. |
+| Redis `INCR`/`LPUSH` | Rewriting produces duplicate side effects | Persist operation ID and ensure non-reapplication by design. |
+| Unconditional Cassandra `INSERT`/`UPDATE` | Writing identical values may look idempotent, but timestamps, TTLs, and concurrent writes still interact | Determine true statement idempotency; use keys and LWT conditions when needed. |
+| Cassandra LWT `IF NOT EXISTS` | Retry gets `[applied]=false` even though the first attempt succeeded | Read back by key and verify owner/operation ID. |
+| Neo4j `CREATE` | Can create duplicate nodes/edges if uniqueness is missing | Constraint + `MERGE`/operation ID as needed; retry within proper transaction scope. |
+| Neo4j `MERGE` | Can re-match, yet accompanying side effects still repeat | Do not place external side effects inside managed transaction callbacks. |
 
-**Idempotency key** là mã ổn định cho một thao tác nghiệp vụ, không được phát sinh mới sau mỗi lần retry. Đối với thao tác quan trọng, có thể lưu `operationId`, hash payload và kết quả trong nguồn bền vững với ràng buộc duy nhất. Nếu một ID được gửi lại với payload khác, nên trả lỗi xung đột thay vì âm thầm áp dụng ý định khác.
+An **idempotency key** is a stable identifier for a business operation and must not be regenerated on every retry. For critical operations, `operationId`, payload hash, and outcome can be stored in a durable store with a uniqueness constraint. If an ID is resent with a different payload, return a conflict error rather than silently applying a different intent.
 
-Cần phân biệt **kết quả đã xác định là không áp dụng** (ví dụ điều kiện `version` không khớp) với **kết quả chưa xác định vì timeout**. `matchedCount = 0`, `[applied] = false` hoặc `SET NX` không đặt được là các kết quả có ý nghĩa **khi đã nhận được phản hồi hợp lệ**. Nếu không nhận phản hồi, không được tự suy ra các kết quả đó.
+Distinguish a **confirmed non-applied outcome** (e.g., `version` condition mismatch) from an **indeterminate outcome due to timeout**. `matchedCount = 0`, `[applied] = false`, or `SET NX` failing to set are meaningful outcomes **only when a valid response was received**. If no response was received, do not assume those outcomes.
 
-## 10. Đặt tên API Java để thể hiện hợp đồng
+## 10. Naming Java APIs to Express the Contract
 
-Một interface mơ hồ như sau che đi nhiều rủi ro:
+An ambiguous interface like the following hides many risks:
 
 ```java
 interface GenericStore<T> {
-    void save(T item); // Tạo? Ghi đè? Patch? Upsert?
+    void save(T item); // Create? Overwrite? Patch? Upsert?
 }
 ```
 
-Có thể thiết kế giao diện theo **ý định nghiệp vụ**:
+The interface can be designed around **business intent**:
 
 ```java
 enum CreateDecision { CREATED, ALREADY_EXISTS }
@@ -544,42 +544,42 @@ interface UserProfileWriter {
 }
 ```
 
-Đây là **hợp đồng minh họa**, không phải giao diện chuẩn của mọi driver. Đối với `replaceIfVersion`, adapter phải bảo đảm không mất các trường thuộc quyền sở hữu luồng khác; với `upsertPreferences`, cần định nghĩa trường mặc định nếu tạo mới, cách merge patch và kết quả trả về. Những lỗi hạ tầng như timeout, không kết nối được hoặc kết quả ghi chưa rõ **không được đổi thành `ALREADY_EXISTS` hay `NOT_FOUND`** chỉ để giữ kiểu trả về đơn giản.
+This is an **illustrative contract**, not a standard interface across all drivers. For `replaceIfVersion`, the adapter must ensure fields owned by other flows are not lost; for `upsertPreferences`, default fields upon creation, patch-merge rules, and return values must be defined. Infrastructure failures such as timeouts, connection failures, or indeterminate write outcomes **must not be converted into `ALREADY_EXISTS` or `NOT_FOUND`** just to keep the return type simple.
 
-Trong REST API, có thể ánh xạ theo ý định:
+In a REST API, intents can be mapped as follows:
 
-| Nhu cầu | Ví dụ API | Phản hồi thường gặp |
+| Need | API Example | Typical Response |
 | --- | --- | --- |
-| Tạo mới | `POST /users` | `201 Created`; trả xung đột khi khóa duy nhất đã có theo chính sách. |
-| Thay toàn bộ biểu diễn của resource | `PUT /users/u42` | Thành công khi thay; việc **tạo khi vắng mặt** phải quy định rõ trong API. |
-| Cập nhật một phần | `PATCH /users/u42` | Chỉ cập nhật trường được phép; từ chối phiên bản cũ bằng `409` hoặc `412` tùy cơ chế precondition. |
-| Upsert | Một thao tác hoặc endpoint được định nghĩa rõ | Không thể suy từ tên HTTP method; cần quy định nhánh tạo và nhánh sửa. |
+| Create new | `POST /users` | `201 Created`; returns conflict when a unique key already exists per policy. |
+| Replace full resource representation | `PUT /users/u42` | Succeeds on replace; **creating when absent** must be explicitly specified in the API. |
+| Partial update | `PATCH /users/u42` | Only updates allowed fields; rejects stale versions with `409` or `412` depending on precondition mechanism. |
+| Upsert | A clearly defined operation or endpoint | Cannot be inferred solely from HTTP method name; both create and update branches must be specified. |
 
-HTTP method và lệnh database không ánh xạ 1–1. `PUT` có semantics idempotent đối với trạng thái resource theo HTTP, nhưng nếu server ngầm `INCR`, tạo event mới hoặc tự thay timestamp ở mỗi lần gửi, ứng dụng phải xem lại hợp đồng và side effect.
+HTTP methods and database commands do not map 1-to-1. `PUT` has idempotent semantics for resource state according to HTTP, but if the server implicitly runs `INCR`, emits a new event, or overwrites timestamps on every submission, the application must revisit its contract and side effects.
 
-## 11. Bài tập thực hành: tiến độ học tập
+## 11. Practice Exercise: Learning Progress
 
-Một nền tảng học tập Java lưu tiến độ người học. Mỗi bản ghi có khóa `(userId, lessonId)` và các trường `state`, `completedAt`, `attemptCount`, `version`. Các API cần hỗ trợ:
+A Java learning platform stores learner progress. Each record has key `(userId, lessonId)` and fields `state`, `completedAt`, `attemptCount`, `version`. Required APIs:
 
-1. **Tạo lần đầu:** Khi người học mở bài lần đầu, tạo `IN_PROGRESS` nếu chưa có tiến độ; tuyệt đối không đặt lại `COMPLETED` về `IN_PROGRESS`.
-2. **Cập nhật kết quả:** Chuyển `IN_PROGRESS` sang `COMPLETED` nếu `version` còn đúng, ghi `completedAt` và tăng version.
-3. **Ghi nhận lượt thử:** Tăng `attemptCount` mỗi lần nộp bài thực sự, nhưng một request gửi lại sau timeout không được tính hai lần.
-4. **Hiển thị:** Redis cache lưu tiến độ tóm tắt; khi cache miss phải lấy được dữ liệu từ nguồn chuẩn.
-5. **Khám phá quan hệ:** Neo4j lưu node `User` và `Lesson`; nếu cần quan hệ `COMPLETED`, cập nhật graph theo sự kiện và ngăn trùng theo thiết kế.
+1. **Initial creation:** When a learner opens a lesson for the first time, create `IN_PROGRESS` if no progress exists; never reset `COMPLETED` back to `IN_PROGRESS`.
+2. **Completion update:** Transition `IN_PROGRESS` to `COMPLETED` if `version` still matches, record `completedAt`, and increment version.
+3. **Attempt recording:** Increment `attemptCount` on each genuine submission, but a retry after a timeout must not count twice.
+4. **Display:** A Redis cache stores summary progress; on cache miss, data must be fetched from the authoritative source.
+5. **Relationship exploration:** Neo4j stores `User` and `Lesson` nodes; if a `COMPLETED` relationship is needed, update the graph from events and prevent duplicates by design.
 
-Hãy trả lời: thao tác nào là create-only, update-only hay upsert? `replace` toàn bộ có phù hợp không? Ở mỗi kho MongoDB, Redis, Cassandra và Neo4j, nên dùng primitive nào? Điều gì phải xảy ra khi lệnh ghi đã thành công nhưng phản hồi bị mất?
+Answer: Which operations are create-only, update-only, or upsert? Is full `replace` appropriate? For each store—MongoDB, Redis, Cassandra, and Neo4j—which primitive should be used? What must happen when a write succeeds but the response is lost?
 
-**Gợi ý đối chiếu:** Đối với tiến độ chuẩn trên MongoDB, dùng `_id` ổn định (hoặc unique index trên cặp khóa), `insertOne`/create-if-absent cho lần đầu, và `updateOne` có điều kiện `state`, `version` để đánh dấu hoàn thành. Với Cassandra, `INSERT` thường upsert nên cần `IF NOT EXISTS` nếu cấm ghi đè; `UPDATE ... IF version = ...` cho CAS có chi phí LWT. Với Redis, `SET` phù hợp cache tóm tắt nhưng cần TTL/invalidation, còn `INCR` không retry mù. Với Neo4j, dùng unique constraint trên ID node và `MERGE` quan hệ theo mẫu đã ràng buộc, bảo đảm event ID/version phù hợp nếu đồng bộ bất đồng bộ. Lượt thử cần **operation ID riêng và lưu dấu đã xử lý** để phân biệt yêu cầu mới với request gửi lại; chỉ tăng đếm một lần theo nghiệp vụ.
+**Reference guidance:** For authoritative progress in MongoDB, use a stable `_id` (or unique index on the key pair), `insertOne`/create-if-absent for initial opening, and `updateOne` with `state` and `version` conditions to mark completion. In Cassandra, `INSERT` normally upserts, so `IF NOT EXISTS` is needed if overwriting is forbidden; `UPDATE ... IF version = ...` provides CAS with LWT cost. In Redis, `SET` suits summary caching with TTL/invalidation, while `INCR` cannot be blindly retried. In Neo4j, use unique constraints on node IDs and `MERGE` the relationship on a constrained pattern, ensuring proper event ID/version handling if synced asynchronously. Attempts require a **distinct operation ID and persisted processed-marker** to distinguish new submissions from retries; increment the count only once per business attempt.
 
-## 12. Checklist trước khi triển khai thao tác ghi
+## 12. Checklist Before Implementing a Write Operation
 
-Trước khi triển khai một method Java gọi NoSQL driver, xác nhận những câu hỏi sau:
+Before implementing a Java method that invokes a NoSQL driver, confirm these questions:
 
-1. **Ý định:** Create-only, replace-existing, patch-existing hay upsert? Nếu bản ghi vắng mặt thì điều gì xảy ra?
-2. **Phạm vi:** Ghi cả object, một vài field, một Redis key, một hàng/partition hay một node/relationship? Trường không xuất hiện có bị xóa không?
-3. **Điều kiện:** ID nào là duy nhất? Có cần kiểm tra `version`, trạng thái cũ, quyền và điều kiện tồn tại ngay tại datastore không?
-4. **Phản hồi:** Phân biệt tạo mới, đã tồn tại, đã sửa, không thay đổi, thiếu bản ghi, conflict và lỗi hạ tầng như thế nào?
-5. **Retry:** Có idempotency key không? Điều gì xảy ra khi mất phản hồi sau khi server ghi? Làm sao tra cứu và đối soát?
-6. **Hệ thống:** Index, partition/shard key, transaction, TTL, consistency level và khả năng khôi phục sau failover có phù hợp với đường ghi không?
+1. **Intent:** Create-only, replace-existing, patch-existing, or upsert? What happens if the record is absent?
+2. **Scope:** Writing an entire object, a few fields, a Redis key, a row/partition, or a node/relationship? Will unmentioned fields be deleted?
+3. **Conditions:** Which IDs are unique? Do `version`, prior state, permissions, and existence conditions need to be checked right at the datastore?
+4. **Responses:** How to distinguish created, already exists, modified, unchanged, missing record, conflict, and infrastructure error?
+5. **Retries:** Is there an idempotency key? What happens when the response is lost after the server writes? How to look up and reconcile?
+6. **System:** Do indexes, partition/shard keys, transactions, TTL, consistency levels, and failover recovery fit the write path?
 
-**Quy tắc thực hành:** chọn lệnh theo **bảo đảm nghiệp vụ cần giữ**, không chọn theo tên lệnh quen thuộc. `insert` trong Cassandra có thể là upsert; `SET` trong Redis thường ghi đè; `replaceOne` trong MongoDB có thể xóa trường không được gửi; `MERGE` trong Neo4j khớp hoặc tạo mẫu đồ thị. Viết rõ những khác biệt này trong hợp đồng Java giúp tránh mất dữ liệu, cập nhật trùng, lỗi ghi đè và xử lý sai khi hệ thống bị gián đoạn.
+**Rule of practice:** choose commands by the **business guarantees to preserve**, not by familiar command names. `insert` in Cassandra can be an upsert; `SET` in Redis usually overwrites; `replaceOne` in MongoDB can drop unsent fields; `MERGE` in Neo4j matches or creates a graph pattern. Making these differences explicit in Java contracts helps prevent data loss, duplicate updates, overwrite bugs, and mishandling during system disruptions.

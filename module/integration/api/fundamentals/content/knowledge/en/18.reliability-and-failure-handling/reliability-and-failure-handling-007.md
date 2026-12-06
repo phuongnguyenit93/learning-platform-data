@@ -1,32 +1,32 @@
-# Circuit breaker, bulkhead và giới hạn đồng thời ở mức khái niệm
+# Circuit Breakers, Bulkheads, and Concurrency Limits Conceptually
 
-## 1. Khi một dịch vụ chậm làm cả hệ thống chậm theo
+## 1. When One Slow Service Slows Down the Entire System
 
-Một nền tảng thương mại điện tử dùng **Orders API** để xem đơn hàng. Trong quá trình xử lý, Orders API gọi thêm:
+An e-commerce platform uses **Orders API** to view orders. During processing, Orders API calls:
 
-- **Payment API** để tra cứu trạng thái thanh toán.
-- **Shipping API** để lấy dự kiến giao hàng.
-- **Notification API** để gửi thông báo về những thay đổi quan trọng.
+- **Payment API** to look up payment status.
+- **Shipping API** to fetch delivery estimates.
+- **Notification API** to send notifications about important updates.
 
-Giả sử Shipping API đột ngột mất kết nối hoặc phản hồi chậm từ 200 ms lên 15 giây. Mỗi request xem đơn giữ một worker, connection hoặc slot xử lý trong lúc chờ Shipping API. Khi nhiều request đến, số lời gọi đang chờ tăng nhanh, hàng đợi đầy và cuối cùng **Orders API cũng không phục vụ được những chức năng hoàn toàn không cần Shipping API**.
+Suppose Shipping API suddenly drops connections or slows from 200 ms to 15 seconds. Each order-view request holds a worker, connection, or processing slot while waiting on Shipping API. As requests arrive, waiting calls climb rapidly, queues fill up, and eventually **Orders API can no longer serve even functions that do not need Shipping API at all**.
 
-Sự cố ban đầu chỉ xảy ra tại một dependency, nhưng đã **lan truyền** (*cascading failure*) vì những tài nguyên dùng chung của Orders API bị chiếm hết. Ba cơ chế thường được cân nhắc để giảm rủi ro này:
+The initial fault occurred in just one dependency, yet it **propagated** (*cascading failure*) because shared resources in Orders API were exhausted. Three mechanisms are commonly considered to mitigate this risk:
 
-1. **Circuit breaker:** hạn chế tiếp tục gửi lời gọi tới dependency đang có dấu hiệu không hoạt động tốt; thử phục hồi có kiểm soát.
-2. **Bulkhead:** chia các nguồn lực hoặc miền tải thành những ngăn độc lập để một nhóm công việc không làm cạn kiệt toàn bộ hệ thống.
-3. **Giới hạn đồng thời (concurrency limit):** quy định tối đa bao nhiêu thao tác đang thực thi cùng lúc tại một ranh giới, thường kết hợp từ chối sớm hoặc chờ trong thời hạn ngắn.
+1. **Circuit breaker:** restricts continuing to send calls to a dependency showing signs of unhealthy operation; tests recovery in a controlled manner.
+2. **Bulkhead:** partitions resources or load domains into independent compartments so one group of work cannot exhaust the entire system.
+3. **Concurrency limit:** bounds the maximum number of operations executing simultaneously at a boundary, often combined with early rejection or short-bounded waiting.
 
-Trong chương **Độ tin cậy và hành vi khi có sự cố**, bài học xây dựng **mô hình tư duy** cho ba cơ chế, chỉ rõ chúng khác timeout, retry và rate limit thế nào, đồng thời liên hệ tới **hợp đồng HTTP của API**: phía gọi cần hiểu được phản hồi, thời gian chờ, kết quả chưa rõ và hành vi thử lại. Đây là phần của mô-đun `INTEGRATION_API_FUNDAMENTALS`, với mục tiêu thiết kế API như hợp đồng giao tiếp giữa các hệ thống và cân bằng độ tin cậy, hiệu năng, bảo mật và nhu cầu tích hợp.
+In the **Reliability and Failure Handling** chapter, this lesson builds a **mental model** for all three mechanisms, clarifies how they differ from timeouts, retries, and rate limits, and ties them into the **API's HTTP contract**: callers must understand responses, wait times, uncertain outcomes, and retry behaviors. This is part of the `INTEGRATION_API_FUNDAMENTALS` module, aiming to design APIs as communication contracts between systems while balancing reliability, performance, security, and integration needs.
 
-> **Điểm cần nhớ:** Circuit breaker chọn **có nên gọi dependency lúc này không**; bulkhead xác định **sự cố được phép chiếm bao nhiêu phần tài nguyên**; concurrency limit giới hạn **số công việc đồng thời**. Chúng có thể dùng cùng nhau nhưng không thay thế cho nhau.
+> **Key takeaway:** A circuit breaker decides **whether to call the dependency right now**; a bulkhead determines **how much of the resources a fault may consume**; a concurrency limit bounds **the number of simultaneous in-flight tasks**. They can work together, but none replaces the others.
 
-## 2. Ví dụ kiến trúc và ranh giới cần bảo vệ
+## 2. Example Architecture and Boundaries to Protect
 
-Giả sử một request tới `GET /v1/orders/ORD-5831` đi qua hệ thống:
+Suppose a request to `GET /v1/orders/ORD-5831` traverses the system:
 
 ```mermaid
 flowchart LR
-    C["Client / ứng dụng đối tác"] --> G["API Gateway"]
+    C["Client / partner app"] --> G["API Gateway"]
     G --> O["Orders API"]
     O --> D[("Orders DB")]
     O --> P["Payment API"]
@@ -34,246 +34,246 @@ flowchart LR
     O --> N["Notification API"]
 ```
 
-Orders API có thể vẫn đọc đơn từ database và trạng thái thanh toán bình thường khi Shipping API chậm. Tuy nhiên, nếu mọi lời gọi downstream dùng chung một pool không được giới hạn, thì một nhóm request chờ Shipping API có thể chiếm hết:
+Orders API can still read orders from the database and payment statuses normally while Shipping API is slow. However, if every downstream call shares one unbounded pool, a group of requests waiting on Shipping API can consume all:
 
-- Thread hoặc worker xử lý.
-- Connection tới dependency hoặc connection trong HTTP client pool.
-- Bộ nhớ dùng giữ payload và trạng thái request.
-- Slot trong executor, queue hoặc event-loop task.
-- Khả năng xử lý tổng thể trước hạn chót của client.
+- Processing threads or workers.
+- Connections to dependencies or connections in the HTTP client pool.
+- Memory holding payloads and request state.
+- Slots in executors, queues, or event-loop tasks.
+- Overall processing capacity before client deadlines expire.
 
-**Ranh giới cần thiết kế không chỉ là inbound API Gateway.** Orders API vừa là **provider** đối với client, vừa là **consumer** của Payment, Shipping và Notification. Mỗi vai trò có những giới hạn và trách nhiệm riêng.
+**The boundaries requiring design are not just the inbound API Gateway.** Orders API is both a **provider** to clients and a **consumer** of Payment, Shipping, and Notification. Each role carries distinct limits and responsibilities.
 
-### 2.1. Hai mục tiêu cần đo tách biệt
+### 2.1. Two Goals to Measure Separately
 
-| Mục tiêu | Câu hỏi |
+| Goal | Question |
 | --- | --- |
-| **Bảo vệ dependency đang sự cố** | Có cần ngừng gọi Shipping API trong thời gian nó liên tục timeout? |
-| **Bảo vệ caller và dịch vụ trung gian** | Có cho phép hàng nghìn request ở Orders API cùng chờ Shipping API không? |
+| **Protect the failing dependency** | Should we stop calling Shipping API while it repeatedly times out? |
+| **Protect the caller and intermediary service** | Should thousands of requests in Orders API be allowed to wait on Shipping API simultaneously? |
 
-Circuit breaker tập trung vào quyết định gọi dependency. Bulkhead và concurrency limit tập trung vào **cách quản lý tài nguyên của dịch vụ gọi**. Một circuit breaker có thể đã phát hiện lỗi, nhưng trước khi nó chuyển sang trạng thái mở, nhiều request đã bị giữ lại; vì vậy vẫn cần giới hạn đồng thời và timeout.
+A circuit breaker focuses on the decision to call the dependency. Bulkheads and concurrency limits focus on **how the calling service manages its own resources**. A circuit breaker may detect errors, yet before it trips open, many requests are already held up; thus concurrency limits and timeouts remain necessary.
 
-### 2.2. Một hợp đồng độ tin cậy phải nêu điều gì?
+### 2.2. What Must a Reliability Contract State?
 
-Khi dependency lỗi, Orders API có thể:
+When a dependency fails, Orders API can:
 
-- Trả **đơn hàng không có dự kiến giao hàng** nếu phần đó là thông tin tùy chọn và việc thiếu đã được mô tả rõ.
-- Trả `503 Service Unavailable` nếu Shipping API là dependency **bắt buộc** để tạo response hợp lệ.
-- Chuyển yêu cầu sang cơ chế xử lý bất đồng bộ, nhưng chỉ khi đã tiếp nhận bền vững và API có hợp đồng theo dõi trạng thái.
-- Từ chối sớm một số thao tác để giữ khả năng xử lý cho các chức năng khác.
+- Return **the order without a delivery estimate** if that portion is optional information and its absence is clearly described.
+- Return `503 Service Unavailable` if Shipping API is a **mandatory** dependency to produce a valid response.
+- Shift the request to asynchronous processing, only if durably accepted and the API has a status-tracking contract.
+- Reject certain operations early to preserve capacity for other functions.
 
-**Không được biến lỗi Shipping API thành `200 OK` với trường `deliveryEstimate = null` nếu client hiểu `null` là “chưa có lịch giao hàng” chứ không phải “không thể tra cứu”.** Khi dùng kết quả suy giảm (*degraded response*), cần biểu diễn rõ tình trạng dữ liệu.
+**Never turn a Shipping API failure into `200 OK` with `deliveryEstimate = null` if clients interpret `null` as "no delivery schedule set yet" rather than "unable to look up."** When using a *degraded response*, represent data availability explicitly.
 
-## 3. Circuit breaker: ngắt lời gọi tới dependency đang gặp sự cố
+## 3. Circuit Breaker: Cutting Calls to a Failing Dependency
 
-### 3.1. Tại sao cần một circuit breaker?
+### 3.1. Why Is a Circuit Breaker Needed?
 
-Giả sử trong một phút, 90% request từ Orders API tới Shipping API bị timeout. Nếu Orders API tiếp tục gửi đầy đủ các request, nó sẽ:
+Suppose over one minute, 90% of requests from Orders API to Shipping API time out. If Orders API keeps sending full traffic, it will:
 
-1. Tiêu thụ tài nguyên tại chính nó cho những lời gọi ít có cơ hội thành công.
-2. Tăng tải lên Shipping API vốn đang suy yếu.
-3. Kéo dài thời gian phản hồi của request cha.
-4. Khuếch đại sự cố nếu client tiếp tục retry.
+1. Spend its own resources on calls unlikely to succeed.
+2. Add load onto an already-struggling Shipping API.
+3. Lengthen response times for parent requests.
+4. Amplify the incident if clients keep retrying.
 
-**Circuit breaker** quan sát kết quả của một nhóm lời gọi phù hợp và, khi một chính sách ngưỡng cho thấy dependency không khỏe, **tạm ngừng cho phép những lời gọi thông thường đi qua**. Sau một khoảng thời gian, breaker có thể cho một số lời gọi thử đi qua để kiểm tra phục hồi.
+A **circuit breaker** observes outcomes of an eligible group of calls and, when a threshold policy indicates the dependency is unhealthy, **temporarily stops letting normal calls through**. After a cooldown, the breaker can allow a few test calls through to check recovery.
 
-Nó **không sửa** Shipping API, không thay thế timeout và cũng không bảo đảm service sẽ phục hồi sau một khoảng thời gian cố định. Nó là cơ chế **bảo vệ phía gọi và giảm áp lực lên dependency**.
+It **does not fix** Shipping API, replace timeouts, or guarantee the service will recover after a fixed interval. It is a mechanism to **protect the caller and relieve pressure on the dependency**.
 
-### 3.2. Ba trạng thái khái niệm
+### 3.2. Three Conceptual States
 
-| Trạng thái | Ý nghĩa | Xử lý một request mới |
+| State | Meaning | Handling a new request |
 | --- | --- | --- |
-| **Closed (đóng)** | Đường gọi đang được cho phép và kết quả được quan sát | Gọi dependency; ghi nhận thành công, lỗi và lời gọi chậm |
-| **Open (mở)** | Chính sách đánh giá đường gọi đang không đáng tin | **Fail fast** hoặc dùng fallback đã được cho phép; không gửi lời gọi thông thường |
-| **Half-open (nửa mở)** | Cho một số lời gọi thử để kiểm tra phục hồi | Chỉ cho số lượng probe giới hạn; dựa vào kết quả để quyết định đóng/mở lại |
+| **Closed** | Call path is permitted and outcomes are observed | Call dependency; record successes, failures, and slow calls |
+| **Open** | Policy judges the call path unreliable | **Fail fast** or use permitted fallback; send no normal calls |
+| **Half-open** | Allows a few trial calls to check recovery | Permit only bounded probes; decide to close or reopen based on results |
 
-Lưu ý tên trạng thái lấy theo hình ảnh của **cầu dao điện**: breaker “closed” nghĩa là **mạch đang nối**, request được đi qua. “Open” nghĩa là **mạch ngắt**, request bị chặn khỏi dependency. Không được hiểu closed là “đã chặn”.
+Note that state names follow an **electrical circuit breaker** analogy: a "closed" breaker means **the circuit is connected**, so requests pass through. "Open" means **the circuit is broken**, blocking requests from reaching the dependency. Never confuse "closed" with "blocked."
 
-### 3.3. Sơ đồ chuyển trạng thái
+### 3.3. State Transition Diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Ngưỡng lỗi/chậm đạt chính sách
-    Open --> HalfOpen: Hết thời gian chờ trước khi probe
-    HalfOpen --> Closed: Đủ probe thành công
-    HalfOpen --> Open: Probe lỗi hoặc vượt ngưỡng
+    Closed --> Open: Error/slowness threshold hit per policy
+    Open --> HalfOpen: Cooldown wait expires before probing
+    HalfOpen --> Closed: Enough probes succeed
+    HalfOpen --> Open: Probe fails or exceeds threshold
 ```
 
-Đây là **mô hình đơn giản**. Một thư viện thực tế có thể thêm trạng thái disabled, forced-open, metrics-only hoặc các chính sách khác. Không phải mọi implementation đều chuyển sau **một** probe hoặc dùng cùng tiêu chí chuyển trạng thái.
+This is a **simplified model**. Real libraries may add disabled, forced-open, metrics-only, or other policies. Not every implementation transitions after **one** probe or uses identical transition criteria.
 
-### 3.4. Một dòng thời gian minh họa
+### 3.4. An Illustrative Timeline
 
 ```text
-10:00:00  Closed: Shipping API đang đáp ứng bình thường.
-10:01:00  Nhiều request tới Shipping API chậm hoặc lỗi.
-10:01:10  Ngưỡng trong cửa sổ quan sát bị vượt; breaker chuyển Open.
-10:01:11  Request mới không gọi Shipping API; Orders API fail fast/degrade.
-10:01:40  Hết thời gian Open; breaker cho một số probe vào Half-open.
-10:01:41  Probe thành công theo tiêu chí của hệ thống.
-10:01:42  Breaker chuyển Closed và tăng dần lưu lượng như chính sách.
+10:00:00  Closed: Shipping API responds normally.
+10:01:00  Many requests to Shipping API slow down or fail.
+10:01:10  Threshold in observation window exceeded; breaker trips Open.
+10:01:11  New requests skip Shipping API; Orders API fails fast/degrades.
+10:01:40  Open duration expires; breaker admits a few probes in Half-open.
+10:01:41  Probes succeed per system criteria.
+10:01:42  Breaker switches Closed and ramps traffic per policy.
 ```
 
-Các mốc thời gian và quyết định trên **chỉ là ví dụ**, không phải một thuật toán tiêu chuẩn. Breaker có thể vẫn Open nếu probe tiếp tục thất bại; nó cũng có thể đóng trở lại quá sớm nếu chỉ dựa vào một phản hồi thành công ngẫu nhiên.
+The timestamps and decisions above are **examples only**, not a standardized algorithm. A breaker may stay Open if probes keep failing; it can also close prematurely if relying on a single lucky success.
 
-## 4. Chọn tín hiệu mở circuit breaker như thế nào?
+## 4. How to Choose Signals That Trip a Circuit Breaker?
 
-### 4.1. Không phải mọi HTTP status đều phản ánh lỗi của dependency
+### 4.1. Not Every HTTP Status Reflects a Dependency Failure
 
-| Kết quả lời gọi downstream | Thường nên cân nhắc cho breaker? | Giải thích |
+| Downstream call outcome | Usually count toward breaker? | Explanation |
 | --- | --- | --- |
-| Timeout tới Shipping API | **Có**, thường là tín hiệu lỗi/chậm | Dependency hoặc đường kết nối đang không đáp ứng đúng hạn |
-| Kết nối bị từ chối, reset hoặc lỗi DNS phù hợp | **Có**, tùy hạ tầng và phạm vi | Đường gọi không hoàn thành |
-| `500`, `502`, `503`, `504` từ downstream | **Thường có**, theo chính sách | Lỗi dịch vụ hoặc proxy có thể báo dependency suy yếu |
-| Phản hồi thành công nhưng rất chậm | **Có thể**, theo ngưỡng slow-call | Độ trễ lớn cũng gây cạn tài nguyên |
-| `400` do request gửi sai dữ liệu | **Thường không** | Client có thể đang gửi request không hợp lệ; mở breaker không sửa được |
-| `401`/`403` do credential hoặc quyền sai | **Thường không** | Cần sửa auth/config, không coi là dependency quá tải |
-| `404` vì một tài nguyên không tồn tại | **Thường không** | Có thể là kết quả nghiệp vụ hợp lệ |
-| `409` xung đột nghiệp vụ | **Thường không** | Không nhất thiết cho thấy service không khỏe |
-| `429` quá quota | **Cần chính sách riêng** | Có thể cần điều tiết, `Retry-After` và quota control; không đếm mù như server outage |
+| Timeout to Shipping API | **Yes**, usually failure/slowness signal | Dependency or network path is not responding in time |
+| Connection refused, reset, or relevant DNS error | **Yes**, depending on infra and scope | Call path could not complete |
+| `500`, `502`, `503`, `504` from downstream | **Usually yes**, per policy | Service or proxy errors may indicate a degraded dependency |
+| Successful response that is very slow | **Possibly**, per slow-call threshold | High latency also exhausts resources |
+| `400` due to invalid request payload | **Usually no** | Caller may be sending invalid requests; opening the breaker will not fix it |
+| `401`/`403` due to wrong credentials or permissions | **Usually no** | Fix auth/config rather than treating as dependency overload |
+| `404` because a resource does not exist | **Usually no** | May be a valid business outcome |
+| `409` business conflict | **Usually no** | Does not necessarily show the service is unhealthy |
+| `429` quota exceeded | **Needs dedicated policy** | May need throttling, `Retry-After`, and quota control; never count blindly as server outage |
 
-Không nên đếm mọi response không phải `2xx` là “downstream failure”. Ví dụ client liên tục gửi một `orderId` không tồn tại thì `404` có thể tăng 100%, nhưng **mở breaker sẽ chặn cả những request hợp lệ khác** mà không giải quyết nguyên nhân.
+Do not count every non-`2xx` response as a "downstream failure." For instance, if a client repeatedly sends a nonexistent `orderId`, `404`s could hit 100%, yet **opening the breaker would block all valid requests** without fixing the root cause.
 
-Ngược lại, nếu service trả `200` nhưng mất 30 giây, hệ thống vẫn có thể không đáp ứng mục tiêu độ trễ. Một số circuit breaker đo **slow-call rate** cùng với failure rate.
+Conversely, if a service returns `200` after 30 seconds, the system may still miss latency targets. Some circuit breakers measure **slow-call rate** alongside failure rate.
 
-### 4.2. Một chính sách ngưỡng minh họa
+### 4.2. An Illustrative Threshold Policy
 
-Giả sử breaker cho Shipping API dùng:
+Suppose the Shipping API breaker uses:
 
-- Cửa sổ quan sát **20 lời gọi gần nhất**.
-- Chỉ đánh giá tỷ lệ lỗi khi có **ít nhất 10 lời gọi** trong cửa sổ.
-- Mở khi tỷ lệ **lỗi đủ điều kiện** từ 50% trở lên.
-- Một lời gọi trên **2 giây** có thể được tính là chậm theo chính sách.
-- Giữ Open **30 giây** rồi thử tối đa **3 probe** ở Half-open.
-- Chỉ đóng trở lại nếu probe đạt điều kiện thành công đã công bố.
+- Sliding window of the **last 20 calls**.
+- Evaluate failure rate only when **at least 10 calls** are in the window.
+- Trip Open when **eligible failure rate** reaches 50% or more.
+- Calls over **2 seconds** may count as slow per policy.
+- Stay Open **30 seconds**, then test up to **3 probes** in Half-open.
+- Close again only if probes meet published success criteria.
 
-Tất cả các con số là **giả định để học cách suy luận**, không phải giá trị khuyến nghị mặc định cho production.
+All numbers are **hypothetical for learning reasoning**, not default production recommendations.
 
-Ví dụ, nếu trong 20 lời gọi có 12 timeout và 8 thành công, tỷ lệ lỗi là 60% và đạt điều kiện mở. Nếu mới có một request rồi timeout, chính sách **minimum 10 calls** ngăn hệ thống vội kết luận một dependency không khỏe từ mẫu quá nhỏ.
+For example, if 20 calls have 12 timeouts and 8 successes, failure rate is 60% and meets the open condition. If only one request has arrived and timed out, the **minimum 10 calls** rule stops the system from declaring a dependency unhealthy from too tiny a sample.
 
-### 4.3. Các sai lầm khi tính tỷ lệ lỗi
+### 4.3. Mistakes When Computing Failure Rates
 
-- Một endpoint hiếm khi được gọi có quá ít mẫu để kết luận ổn định.
-- Ngược lại, một endpoint rất bận có thể gây quá nhiều lỗi trước khi breaker ghi nhận ngưỡng.
-- Chỉ quan sát tỷ lệ thành công mà không xem độ trễ có thể bỏ sót nguy cơ hết connection/worker.
-- Gộp lỗi xác thực hoặc validation do client gây ra vào lỗi dependency làm méo tín hiệu.
-- Dùng một breaker duy nhất cho **mọi đối tác và mọi route** khiến lỗi của một dependency chặn các tác vụ không liên quan.
-- Để breaker đóng/mở liên tục (*flapping*) vì probe quá ít, thiếu khoảng ổn định hoặc không có chính sách tăng tải.
+- A rarely called endpoint has too few samples for stable conclusions.
+- Conversely, a very busy endpoint can produce many errors before the breaker registers the threshold.
+- Observing only success rate while ignoring latency misses connection/worker exhaustion risks.
+- Mixing client-caused auth or validation errors into dependency failures skews the signal.
+- Using a single breaker for **every partner and every route** lets one dependency's outage block unrelated tasks.
+- Letting the breaker flap open and closed (*flapping*) due to too few probes, lack of hysteresis, or missing ramp-up policies.
 
-Điều quan trọng là **định nghĩa đúng “call được bảo vệ” và “lỗi thuộc phạm vi breaker”**, rồi theo dõi trên tải thực tế.
+What matters is **accurately defining "protected call" and "in-scope breaker failure,"** then monitoring under realistic traffic.
 
-## 5. Half-open không có nghĩa cho toàn bộ traffic quay lại
+## 5. Half-Open Does Not Mean Letting All Traffic Back In
 
-Khi hết thời gian Open, dependency **chưa chắc đã phục hồi**. Nếu mọi request đang chờ đồng loạt đi qua, một Shipping API vừa khởi động lại có thể lập tức quá tải lần nữa.
+When the Open duration expires, the dependency **is not guaranteed to have recovered**. If all waiting requests rush through simultaneously, a freshly restarted Shipping API can immediately overload again.
 
-Vì vậy, Half-open thường:
+Therefore, Half-open usually:
 
-1. Cho **một số lượng nhỏ** probe qua breaker.
-2. Vẫn giới hạn concurrent calls của các probe.
-3. Có timeout và deadline rõ ràng cho từng probe.
-4. Quan sát đủ số lần thành công/thất bại phù hợp.
-5. Chỉ mở lại traffic bình thường khi tiêu chí phục hồi thỏa.
+1. Permits a **small number** of probes through the breaker.
+2. Bounds concurrent in-flight probes.
+3. Sets clear timeouts and deadlines on each probe.
+4. Observes enough successes/failures as criteria require.
+5. Reopens normal traffic only when recovery criteria pass.
 
-Một probe thành công không chứng minh mọi endpoint, tenant hoặc vùng của dependency đã khỏe. Nếu dependency có nhiều chức năng, cần cân nhắc **breaker theo nhóm endpoint/hành vi** thay vì dùng một quyết định rộng không có cơ sở.
+One successful probe does not prove every endpoint, tenant, or region of the dependency is healthy. If a dependency offers diverse functions, consider **breakers per endpoint/behavior group** rather than one sweeping ungrounded decision.
 
-### 5.1. Probe cũng phải là lời gọi an toàn
+### 5.1. Probes Must Also Be Safe Calls
 
-Không nên dùng **một request thanh toán mới** hay **tạo giao hàng mới** chỉ để kiểm tra dependency đã hồi phục. Nếu probe có tác dụng phụ, có thể tạo giao dịch không mong muốn. Một lời gọi **đọc/health check phù hợp** có thể được dùng khi nó thật sự phản ánh đường gọi được bảo vệ; nhưng một endpoint health trả `200` không bảo đảm thao tác nghiệp vụ quan trọng cũng thành công.
+Do not send a **new payment request** or **create a new shipment** just to test whether a dependency recovered. If a probe has side effects, it can create unwanted transactions. An appropriate **read/health check** can be used when it truly reflects the protected call path; however, a health endpoint returning `200` does not guarantee critical business operations will succeed.
 
-Nếu thư viện breaker tự dùng **request nghiệp vụ thực** làm probe, cần bảo đảm request đó vẫn được thực hiện với đầy đủ xác thực, phân quyền, idempotency và deadline bình thường.
+If the breaker library uses **real business requests** as probes, ensure those requests still execute with full authentication, authorization, idempotency, and normal deadlines.
 
-### 5.2. Có thể có nhiều breaker
+### 5.2. Multiple Breakers Are Allowed
 
-Ví dụ:
+Example:
 
 ```text
-breaker.shipping.quote       -> Shipping API: dự kiến thời gian/phí
-breaker.shipping.createLabel -> Shipping API: tạo nhãn có tác dụng phụ
-breaker.payments.lookup      -> Payment API: tra cứu trạng thái
+breaker.shipping.quote       -> Shipping API: time/cost estimates
+breaker.shipping.createLabel -> Shipping API: label creation with side effects
+breaker.payments.lookup      -> Payment API: status lookup
 ```
 
-Một lỗi ở đường tạo nhãn **không nhất thiết** phải chặn tra cứu thanh toán. Nhưng quá nhiều breaker rất nhỏ cũng làm tăng độ phức tạp, mẫu thống kê ít và khó quản lý cấu hình. Phạm vi nên theo **failure domain** và dependency thực tế.
+An outage on label creation **does not necessarily** require blocking payment lookups. Still, creating too many tiny breakers adds complexity, shrinks sample sizes, and complicates configuration. Scope breakers by **failure domain** and real dependencies.
 
-## 6. Bulkhead: không để một ngăn tài nguyên hỏng làm chìm tất cả
+## 6. Bulkhead: Do Not Let One Flooded Compartment Sink the Whole Ship
 
-Tên gọi *bulkhead* xuất phát từ **vách ngăn trên tàu**: khi một khoang bị ngập, các khoang khác vẫn có thể hoạt động. Trong phần mềm, bulkhead **cô lập tài nguyên và tải** giữa các nhóm công việc.
+The term *bulkhead* comes from **ship compartments**: when one compartment floods, other compartments stay operational. In software, a bulkhead **isolates resources and load** across work groups.
 
-Nếu Orders API có tổng 80 worker và mọi downstream call cạnh tranh trong một pool, 80 request chờ Shipping API có thể chiếm hết 80 worker. Khi dùng bulkhead, hệ thống có thể dành một phạm vi xử lý hạn chế cho các lời gọi Shipping API, giữ tài nguyên còn lại cho Payment và truy vấn đơn cơ bản.
+If Orders API has 80 total workers and all downstream calls compete in one pool, 80 requests waiting on Shipping API can tie up all 80 workers. With bulkheads, the system reserves bounded capacity for Shipping API calls, preserving remaining capacity for Payment and basic order queries.
 
-### 6.1. Sơ đồ trước và sau cô lập
+### 6.1. Before and After Isolation Diagrams
 
-**Không có bulkhead:**
+**Without bulkheads:**
 
 ```mermaid
 flowchart TD
-    A["Inbound orders requests"] --> B["Pool tài nguyên dùng chung"]
+    A["Inbound orders requests"] --> B["Shared resource pool"]
     B --> P["Payment calls"]
-    B --> S["Shipping calls chậm"]
+    B --> S["Slow Shipping calls"]
     B --> D["Database reads"]
-    S -.-> X["Nhiều slot bị giữ, chức năng khác thiếu slot"]
+    S -.-> X["Many slots held, other features starved"]
 ```
 
-**Có bulkhead theo nhóm dependency:**
+**With bulkheads per dependency group:**
 
 ```mermaid
 flowchart TD
-    A["Inbound orders requests"] --> R["Phân loại công việc"]
-    R --> P["Ngăn Payment: giới hạn riêng"]
-    R --> S["Ngăn Shipping: giới hạn riêng"]
-    R --> D["Ngăn đọc Orders DB: giới hạn riêng"]
-    S --> X["Shipping chậm: ngăn Shipping có thể bão hòa"]
-    P --> Y["Payment vẫn còn tài nguyên được bảo vệ"]
-    D --> Z["Đọc đơn cơ bản vẫn còn tài nguyên"]
+    A["Inbound orders requests"] --> R["Classify work"]
+    R --> P["Payment compartment: separate limit"]
+    R --> S["Shipping compartment: separate limit"]
+    R --> D["Orders DB read compartment: separate limit"]
+    S --> X["Shipping slow: Shipping compartment may saturate"]
+    P --> Y["Payment retains protected resources"]
+    D --> Z["Basic order reads retain resources"]
 ```
 
-Các hộp trên mô tả **ranh giới logic**, không bắt buộc mỗi nhóm phải có hệ điều hành process, thread pool hoặc server riêng. Có thể dùng semaphore, pool độc lập, executor riêng, giới hạn queue, instance tách biệt hoặc phối hợp nhiều lớp theo kiến trúc.
+The boxes depict **logical boundaries**; each group does not require a separate OS process, thread pool, or server. You can use semaphores, independent pools, dedicated executors, bounded queues, separate instances, or a multi-layer combination per architecture.
 
-### 6.2. Một số cách chia ngăn
+### 6.2. Ways to Partition Compartments
 
-| Cách phân chia | Mục tiêu | Điểm cần chú ý |
+| Partitioning axis | Goal | Caveats |
 | --- | --- | --- |
-| **Theo downstream dependency** | Shipping API chậm không chiếm hết tài nguyên Payment API | Cần xác định nhóm nào dùng chung tài nguyên thực sự |
-| **Theo loại tác vụ** | Request tương tác nhanh không bị job xuất dữ liệu lớn chặn | Có chính sách ưu tiên và giới hạn backlog riêng |
-| **Theo tenant/đối tác** | Một đối tác gửi tải cao không chiếm hết tài nguyên đối tác khác | Cân bằng công bằng, nhu cầu tenant lớn và số tenant |
-| **Theo endpoint/route** | Tạo nhãn nặng không chặn GET tra cứu đơn | Tránh tạo quá nhiều pool nhỏ ít được sử dụng |
-| **Theo tài nguyên vật lý** | Tách connection pool hoặc worker pool theo mức rủi ro | Cần tính tổng kết tới giới hạn máy/DB thực tế |
+| **By downstream dependency** | Slow Shipping API does not starve Payment API | Identify which groups truly share underlying resources |
+| **By task type** | Fast interactive requests not blocked by large export jobs | Define priority policies and separate backlog caps |
+| **By tenant/partner** | One high-volume partner does not starve others | Balance fairness, large tenant needs, and tenant count |
+| **By endpoint/route** | Heavy label creation does not block order lookup GETs | Avoid too many tiny underutilized pools |
+| **By physical resource** | Separate connection pools or worker pools by risk level | Sum limits against real machine/DB capacities |
 
-Không có một cách chia đúng cho mọi API. Nếu hai tác vụ vẫn chia sẻ một **database connection pool cực nhỏ** ở tầng sâu hơn, tách thread pool phía trên có thể **không thực sự ngăn lây lan sự cố**. Phải tìm được **tài nguyên bị tranh chấp**.
+There is no single partitioning scheme right for every API. If two tasks still share a **tiny database connection pool** underneath, separating upper-level thread pools may **fail to stop fault propagation**. You must find the **contended resource**.
 
-### 6.3. Bulkhead không phải sao chép vô hạn tài nguyên
+### 6.3. Bulkheads Do Not Infinitely Duplicate Resources
 
-Ví dụ dành 30 slot Shipping, 30 slot Payment, 20 slot cho database chỉ là cách minh họa. Nếu tổng mọi giới hạn vượt quá năng lực máy và DB, hệ thống vẫn quá tải. Nếu đặt giới hạn quá nhỏ, nhiều request có thể bị từ chối ngay cả khi các ngăn khác đang rảnh.
+Allocating 30 slots to Shipping, 30 to Payment, and 20 to the database is just an illustration. If the sum of all limits exceeds machine and DB capacity, the system still overloads. If limits are set too low, valid requests get rejected even while other compartments sit idle.
 
-Cần đánh giá **mức cô lập, sử dụng tài nguyên và hiệu năng tổng thể**. Một số hệ thống có thể cho ngăn dùng chung phần công suất dự phòng theo chính sách, nhưng vẫn phải giữ **giới hạn bảo vệ** khi một nhóm tăng tải đột ngột.
+Evaluate **isolation level, utilization, and overall throughput**. Some systems let compartments borrow spare headroom by policy while keeping **protective caps** during sudden spikes in one group.
 
-### 6.4. Bulkhead có thể bảo vệ nhiều failure domain
+### 6.4. Bulkheads Can Protect Multiple Failure Domains
 
-Ví dụ một ứng dụng có:
+Consider an app with:
 
-- Thao tác đọc danh sách đơn (ưu tiên độ trễ thấp).
-- Tạo nhãn vận chuyển (phụ thuộc Shipping API).
-- Xuất báo cáo CSV (dùng CPU/DB nhiều).
-- Gửi thông báo email (có thể xử lý bất đồng bộ).
+- Order list reads (low latency priority).
+- Shipping label creation (depends on Shipping API).
+- CSV report exports (CPU/DB heavy).
+- Email notifications (can run asynchronously).
 
-Tách mỗi nhóm theo tài nguyên phù hợp giúp sự cố xử lý CSV không làm hàng đợi giao dịch thanh toán tăng vô hạn. Khi chuyển nhiệm vụ sang queue, **queue cũng cần giới hạn và điều phối**, nếu không backlog chỉ chuyển từ RAM của server sang broker.
+Separating each group with suitable resources keeps CSV processing issues from piling up payment transactions. When offloading tasks to a queue, **the queue also needs limits and pacing**, otherwise backlog simply moves from server RAM to the broker.
 
-## 7. Giới hạn đồng thời: tối đa bao nhiêu lời gọi đang chạy?
+## 7. Concurrency Limits: Maximum Simultaneous In-Flight Calls
 
-**Concurrency limit** là trần số công việc *in flight* — đã được nhận vào vùng xử lý và chưa kết thúc — tại một thời điểm. Nó khác với **rate limit**, vốn giới hạn số lần bắt đầu request trong một khoảng thời gian.
+A **concurrency limit** caps *in-flight* work — admitted into the processing zone and not yet finished — at a given instant. It differs from a **rate limit**, which caps how many requests start within a time window.
 
-### 7.1. Một ví dụ cụ thể
+### 7.1. A Concrete Example
 
-Giả sử Orders API chỉ cho **tối đa 20 lời gọi Shipping API cùng lúc** trong một instance.
+Suppose Orders API allows **at most 20 concurrent Shipping API calls** per instance.
 
 ```text
-Tại thời điểm t:
-  15 request Shipping đang chờ -> nhận thêm tới 5 request.
-  20 request đang chờ -> ngăn đã đầy.
-  Request thứ 21 -> có thể chờ ngắn trong hàng đợi có giới hạn,
-                    hoặc bị từ chối sớm theo chính sách.
+At time t:
+  15 Shipping requests waiting -> admit up to 5 more.
+  20 requests waiting -> compartment is full.
+  21st request -> may wait briefly in a bounded queue,
+                  or be rejected early per policy.
 ```
 
-Một implementation có thể dùng semaphore/pool để cấp phép:
+An implementation might use a semaphore/pool for permits:
 
 ```text
 function callShippingWithLimit(request):
@@ -290,153 +290,153 @@ function callShippingWithLimit(request):
         release(permit)
 ```
 
-Đây là **mã giả**, không phải code production. Quan trọng:
+This is **pseudocode**, not production code. Critically:
 
-- Phải **trả permit** khi thành công, lỗi, timeout và cancellation; nếu không, hệ thống bị “rò slot”.
-- Nếu task không bị hủy thật ở downstream sau khi client ngừng chờ, cần xác định **slot được tính tới thời điểm nào**.
-- Nếu request có nhiều retry, **mỗi lần gọi downstream thực tế** vẫn tiêu thụ slot và thời gian.
-- Một giới hạn 20 **theo instance** không đồng nghĩa toàn cluster chỉ có 20 lời gọi; 10 instance có thể cho phép tới 200 nếu không có giới hạn toàn cục.
+- Always **release the permit** on success, error, timeout, and cancellation; otherwise the system suffers "slot leaks."
+- If downstream work is not truly aborted after the client stops waiting, define **until when the slot remains held**.
+- If a request retries multiple times, **each actual downstream call** still consumes a slot and time.
+- A limit of 20 **per instance** does not mean 20 across the whole cluster; 10 instances allow up to 200 without a global limit.
 
-### 7.2. Concurrency limit khác rate limit
+### 7.2. Concurrency Limits Differ from Rate Limits
 
-| Cơ chế | Đo cái gì? | Ví dụ | Bảo vệ chủ yếu |
+| Mechanism | What it measures | Example | Primary protection |
 | --- | --- | --- | --- |
-| **Rate limit** | Request bắt đầu trong một khoảng thời gian | 100 request/giây cho một API key | Quota, công bằng, chống burst theo thời gian |
-| **Concurrency limit** | Số request **đang xử lý cùng lúc** | Tối đa 20 lời gọi Shipping in flight | Worker, connection, RAM, khả năng downstream |
-| **Queue limit** | Số request đang **chờ nhận slot** | Tối đa 30 request chờ | Tránh hàng đợi vô hạn, deadline bị tiêu hao |
-| **Timeout/deadline** | Thời gian cho một tác vụ/lời gọi | 1,5 giây cho một lời gọi downstream | Giới hạn thời gian giữ tài nguyên |
-| **Circuit breaker** | Có nên mở đường tới dependency không? | Ngắt khi failure rate cao | Giảm lời gọi vô ích khi dependency suy yếu |
-| **Bulkhead** | Tải của một nhóm được chiếm phạm vi tài nguyên nào? | Shipping và Payment có ngăn riêng | Cô lập sự cố, giữ công suất cho nhóm khác |
+| **Rate limit** | Requests started per time interval | 100 requests/sec per API key | Quotas, fairness, temporal burst control |
+| **Concurrency limit** | Requests **processing simultaneously** | Max 20 in-flight Shipping calls | Workers, connections, RAM, downstream capacity |
+| **Queue limit** | Requests **waiting for a slot** | Max 30 queued requests | Prevents unbounded queues and deadline exhaustion |
+| **Timeout/deadline** | Duration for one task/call | 1.5 seconds per downstream call | Bounds resource hold duration |
+| **Circuit breaker** | Should the path to dependency stay open? | Trips when failure rate is high | Cuts futile calls to failing dependencies |
+| **Bulkhead** | How much resource scope a workload may take | Separate compartments for Shipping and Payment | Isolates faults, preserves capacity for other groups |
 
-Một client có thể gửi chỉ **20 request/giây**, thấp hơn rate limit 100 request/giây, nhưng nếu mỗi request chờ 5 giây, số lời gọi đồng thời vẫn có thể tăng cao. Vì vậy **rate limit không thay thế concurrency limit**.
+A client sending only **20 requests/second** — well under a 100 req/s rate limit — can still drive concurrency high if each request takes 5 seconds. Thus **rate limits do not replace concurrency limits**.
 
-### 7.3. Little's Law giúp hiểu mối quan hệ tải và độ trễ
+### 7.3. Little's Law Explains the Load–Latency Relationship
 
-Trong một hệ thống tương đối ổn định, có thể tham khảo định luật Little:
+In a relatively stable system, Little's Law applies as a reference:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số công việc trung bình đang ở trong hệ thống.
-- `\lambda` là tốc độ hoàn tất/đến trung bình phù hợp với hệ thống ổn định.
-- `W` là thời gian trung bình một công việc ở trong hệ thống.
+- `L` is the average number of tasks inside the system.
+- `\lambda` is the average completion/arrival rate in steady state.
+- `W` is the average time a task spends in the system.
 
-Giả sử có **80 lời gọi/giây** và thời gian xử lý trung bình **0,25 giây**, số lời gọi đồng thời trung bình ở phạm vi đang xét xấp xỉ:
+With **80 calls/second** and average processing time **0.25 seconds**, average concurrent calls in scope are roughly:
 
 \[
 L = 80 \times 0.25 = 20
 \]
 
-Nếu độ trễ tăng lên **2 giây** mà lưu lượng thực sự hoàn thành với cùng tốc độ và hệ thống vẫn đạt trạng thái ổn định, số công việc đồng thời trung bình có thể tới:
+If latency rises to **2 seconds** while throughput completes at the same rate in steady state, average concurrent tasks can reach:
 
 \[
 L = 80 \times 2 = 160
 \]
 
-Đây là **mô hình quan hệ**, không phải dự báo chắc chắn khi hệ thống đã quá tải. Khi đã có timeout, từ chối request, backlog hoặc throughput giảm, các giả định và đại lượng phải được đo lại. Nó giải thích vì sao **dependency chậm có thể làm tăng số request in flight ngay cả khi lượng request đến không tăng**.
+This is a **relational model**, not an exact prediction once a system is overloaded. Once timeouts, rejections, backlogs, or throughput drops occur, assumptions and metrics must be re-measured. It explains why **a slow dependency inflates in-flight requests even when incoming request rates stay flat**.
 
-### 7.4. Chọn giới hạn thấp quá hay cao quá đều có giá
+### 7.4. Setting Limits Too Low or Too High Both Have Costs
 
-- **Quá thấp:** nhiều request hợp lệ bị chặn hoặc phải chờ khi hệ thống vẫn còn công suất sử dụng được.
-- **Quá cao:** lỗi chậm có thể tiêu thụ quá nhiều connection, thread và bộ nhớ trước khi cơ chế bảo vệ phát huy tác dụng.
-- **Queue quá dài:** tỷ lệ bị từ chối có thể thấp nhưng latency cực cao, nhiều client đã timeout trước khi request được xử lý.
-- **Trần cố định không xét khác biệt:** một phép đọc cache và một lệnh mua nhãn có chi phí khác nhau; cùng một slot chưa phản ánh tải thực.
+- **Too low:** valid requests get blocked or delayed while spare capacity sits unused.
+- **Too high:** slowdowns consume excessive connections, threads, and memory before protections engage.
+- **Queue too long:** rejection rate looks low, yet latency skyrockets and clients time out before processing begins.
+- **Fixed ceiling ignoring operation cost:** a cache read and a label-purchase command have different costs; identical slots may misrepresent real load.
 
-Giới hạn phù hợp phải được **đo và điều chỉnh** theo tải, độ trễ, ngân sách tài nguyên và mức phục vụ, không có con số “20” hoặc “100” mặc định đúng cho mọi API.
+Appropriate limits must be **measured and tuned** to traffic, latency, resource budgets, and service levels; no single default like "20" or "100" fits every API.
 
-## 8. Backpressure và bounded queue: từ chối sớm tốt hơn đợi vô hạn
+## 8. Backpressure and Bounded Queues: Early Rejection Beats Infinite Waiting
 
-Giả sử ngăn Shipping có 20 slot, thêm 10 request đang chờ và 500 request mới tiếp tục đến. Nếu không có giới hạn queue, các request sẽ xếp hàng dài, tiêu thụ bộ nhớ và đến lượt khi client đã bỏ cuộc.
+Suppose the Shipping compartment has 20 slots, 10 queued requests, and 500 new requests arrive. Without queue limits, requests queue deeply, consume memory, and reach execution after clients have already left.
 
-**Backpressure** là cách buộc phía phát sinh công việc điều chỉnh tốc độ khi phía nhận không còn năng lực xử lý kịp. Các biểu hiện có thể gồm:
+**Backpressure** forces work producers to adjust pace when receivers lack capacity to keep up. Manifestations include:
 
-- Từ chối sớm request mới kèm lỗi overload rõ ràng.
-- Giảm số request được tiếp nhận/đẩy downstream.
-- Dừng đọc thêm dữ liệu hoặc giới hạn prefetch trong worker/stream.
-- Điều tiết phía client dựa trên quota, retry advice và thời gian chờ.
-- Chuyển việc phù hợp sang queue **có giới hạn**, có cách báo trạng thái được cam kết.
+- Rejecting new requests early with clear overload errors.
+- Reducing admitted requests / downstream dispatches.
+- Pausing reads or limiting prefetch in workers/streams.
+- Client-side throttling driven by quotas, retry advice, and wait times.
+- Offloading suitable work to **bounded queues** with contracted status reporting.
 
-### 8.1. Không phải cứ thêm queue là tăng độ tin cậy
+### 8.1. Adding Queues Does Not Automatically Increase Reliability
 
-Nếu một request có deadline tổng **3 giây**, đã chờ slot **2,8 giây** thì còn **0,2 giây** cho kết nối, xử lý và trả response. Đưa nó vào downstream có thể chỉ làm phí tài nguyên.
+If a request has a **3-second** total deadline and waited **2.8 seconds** for a slot, only **0.2 seconds** remain for connecting, processing, and returning the response. Sending it downstream likely wastes resources.
 
-Hệ thống nên xét **remaining deadline**, thời gian chờ queue và lợi ích thực tế của việc nhận thêm request. Một hàng đợi ngắn, có giới hạn và có thể từ chối sớm thường giúp giữ **độ trễ dự đoán được** hơn hàng đợi vô hạn.
+The system should check **remaining deadline**, queue wait time, and practical utility before admitting another request. A short, bounded queue with early rejection delivers far more **predictable latency** than an unbounded queue.
 
-### 8.2. Admission control và response chính xác
+### 8.2. Admission Control and Accurate Responses
 
-Admission control quyết định **request có được nhận vào vùng xử lý hay không** dựa trên năng lực và chính sách. Nếu không được nhận, response nên mô tả đúng bản chất:
+Admission control decides **whether a request enters the processing zone** based on capacity and policy. If rejected, the response should accurately reflect why:
 
-- Caller vượt quota theo chính sách của chính caller: có thể `429 Too Many Requests`.
-- Service không có khả năng phục vụ tạm thời do quá tải hệ thống hoặc dependency: có thể `503 Service Unavailable`.
-- Đã tiếp nhận bền vững để xử lý bất đồng bộ: `202 Accepted` có thể phù hợp **nếu có cam kết lưu job và cơ chế theo dõi**, không dùng chỉ để che việc service không có năng lực.
+- Caller exceeded its own policy quota: `429 Too Many Requests` may fit.
+- Service is temporarily unable to serve due to system or dependency overload: `503 Service Unavailable` may fit.
+- Durably accepted for asynchronous processing: `202 Accepted` may fit **only with durable job persistence and tracking**, never merely to hide lack of capacity.
 
-**Không trả `202` khi server thực ra chỉ bỏ request đi sau khi nhận**. Khi đã phát hành `202` cho một tác vụ, API cần có nghĩa vụ rõ ràng về trạng thái, thất bại cuối cùng, thời hạn lưu job và cách consumer kiểm tra.
+**Never return `202` when the server actually drops the request after intake.** Issuing `202` obligates the API to clearly define status tracking, terminal failures, job retention, and consumer polling.
 
-## 9. Timeout, retry và deadline phải phối hợp với ba cơ chế
+## 9. Timeouts, Retries, and Deadlines Must Coordinate with All Three Mechanisms
 
-### 9.1. Timeout giới hạn một lời gọi, deadline giới hạn cả hành trình
+### 9.1. Timeouts Bound One Call; Deadlines Bound the Whole Journey
 
-Giả sử client cho Orders API tối đa **3 giây** để trả kết quả. Orders API phải chia thời gian cho:
+Suppose a client gives Orders API at most **3 seconds** to reply. Orders API must budget time across:
 
 ```text
-Đọc order từ DB
-+ Tra cứu Payment
-+ (nếu cần) Tra cứu Shipping
-+ Xử lý kết quả/serialize
-+ Chuyển response qua mạng
+Read order from DB
++ Look up Payment
++ (if needed) Look up Shipping
++ Process results / serialize
++ Transmit response over network
 ```
 
-Không nên cấp riêng **3 giây cho mỗi dependency rồi thêm 3 giây cho mỗi lần retry**, vì tổng thời gian có thể vượt nhiều lần mục tiêu của request cha.
+Never grant **3 seconds per dependency plus 3 seconds per retry**, because total duration can multiply far beyond the parent request's goal.
 
-Một **deadline tổng** giúp các lời gọi con không được tiếp tục dùng tài nguyên khi kết quả không còn hữu ích. Timeout kết nối, timeout đọc và tổng deadline có thể khác nhau; phải hiểu chúng bảo vệ phần nào trong đường gọi.
+A **total deadline** stops child calls from wasting resources once results are no longer useful. Connect timeouts, read timeouts, and overall deadlines differ; know which part of the call path each protects.
 
-### 9.2. Retry không phải thuốc chữa mọi sự cố
+### 9.2. Retries Are Not a Cure-All
 
-Khi Shipping API lỗi tạm thời, thử lại có thể giúp nếu lỗi thoáng qua. Nhưng retry vô hạn dễ gây:
+When Shipping API fails transiently, retrying helps if the glitch is brief. Yet unbounded retries easily cause:
 
-- Thêm số request tới dependency đang suy yếu.
-- Nhiều request cùng chờ và chiếm hết bulkhead.
-- Tăng failure rate và khiến breaker mở lâu hơn.
-- Retry storm khi nhiều client cùng dùng một khoảng chờ giống nhau.
+- Extra requests hitting a struggling dependency.
+- More waiting requests filling up bulkheads.
+- Higher failure rates keeping breakers Open longer.
+- Retry storms when many clients share identical wait intervals.
 
-Retry nên có:
+Retries should include:
 
-1. **Giới hạn attempts hoặc retry budget.**
-2. **Deadline tổng**; không retry khi không còn đủ thời gian.
-3. **Backoff và jitter** để tránh gọi đồng loạt.
-4. **Phân loại lỗi**: không retry tự động lỗi validation/quyền như thể lỗi tạm thời.
-5. **Kiểm tra tính an toàn của thao tác**: GET khác POST tạo thanh toán hoặc nhãn vận chuyển.
-6. **Hạn chế retry ở nhiều tầng**: nếu gateway, SDK và service đều retry 3 lần, số lời gọi có thể bị nhân lên đáng kể.
+1. **Attempt caps or retry budgets.**
+2. **Overall deadlines**; never retry when insufficient time remains.
+3. **Backoff and jitter** to avoid synchronized spikes.
+4. **Error classification**: never auto-retry validation/auth errors as if transient.
+5. **Operation safety checks**: GET differs from POST creating payments or shipping labels.
+6. **Curbing multi-layer retries**: if gateway, SDK, and service each retry 3 times, call counts multiply dramatically.
 
-Ví dụ một request từ client đến Orders API, Orders API gọi Shipping API. Nếu cả client lẫn Orders API đều retry tối đa 3 lần không phối hợp, một ý định có thể dẫn tới **tới 9 lời gọi Shipping**, chưa kể lớp khác. Con số minh họa giả định mỗi tầng thực hiện đúng 3 attempts và không có cơ chế dừng sớm.
+For example, a client calls Orders API, which calls Shipping API. If both client and Orders API retry up to 3 times without coordination, one intent can trigger **up to 9 Shipping calls**, excluding other layers. This illustration assumes each layer runs all 3 attempts without early termination.
 
-### 9.3. Circuit breaker và retry ảnh hưởng nhau thế nào?
+### 9.3. How Do Circuit Breakers and Retries Interact?
 
-Một bố trí logic:
+A logical arrangement:
 
 ```mermaid
 flowchart TD
-    A["Orders request, có deadline"] --> B["Chọn chính sách retry"]
-    B --> C["Circuit breaker quyết định cho gọi?"]
-    C -->|Open| X["Fail fast / fallback theo hợp đồng"]
-    C -->|Closed hoặc probe Half-open| D["Lấy slot bulkhead / concurrency"]
-    D -->|Không có slot trong thời hạn| Y["Overload có kiểm soát"]
-    D -->|Được nhận| E["Gọi Shipping với timeout"]
-    E -->|Thành công| F["Trả kết quả"]
-    E -->|Lỗi| G{"Còn budget và retry an toàn?"}
-    G -->|Có| H["Backoff có jitter"]
+    A["Orders request, has deadline"] --> B["Select retry policy"]
+    B --> C["Circuit breaker permits call?"]
+    C -->|Open| X["Fail fast / fallback per contract"]
+    C -->|Closed or Half-open probe| D["Acquire bulkhead / concurrency slot"]
+    D -->|No slot within limit| Y["Controlled overload"]
+    D -->|Acquired| E["Call Shipping with timeout"]
+    E -->|Success| F["Return result"]
+    E -->|Failure| G{"Budget left and retry safe?"}
+    G -->|Yes| H["Backoff with jitter"]
     H --> C
-    G -->|Không| X
+    G -->|No| X
 ```
 
-Sơ đồ nhấn mạnh **mỗi retry phải chịu lại chính sách bảo vệ**. Thứ tự wrapper cụ thể có thể khác theo thư viện và cách định nghĩa breaker metrics: nếu retry nằm **bên trong** breaker, breaker có thể quan sát **kết quả cuối của cả chuỗi retry**; nếu nằm **ngoài**, nó có thể thấy từng attempt. Cần thiết kế và kiểm thử rõ **đơn vị lời gọi mà breaker đếm**.
+The diagram stresses that **every retry must pass through protective policies again**. Exact wrapper ordering varies by library and breaker metric definitions: if retry sits **inside** the breaker, the breaker observes the **final outcome of the whole retry chain**; if **outside**, it sees each attempt. Explicitly design and test **which call unit the breaker counts**.
 
-### 9.4. Retry của thao tác ghi phải tính đến kết quả chưa rõ
+### 9.4. Retrying Writes Must Account for Uncertain Outcomes
 
-Một request:
+A request:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -448,49 +448,49 @@ Idempotency-Key: create-shipment-ORD-5831-01
 {"orderId":"ORD-5831","carrierId":"CAR-17"}
 ```
 
-có thể đã được Shipping API ghi thành công trước khi đường truyền timeout. Circuit breaker, bulkhead hay concurrency limit **không tự biết thao tác POST đã commit hay chưa**. Nếu Orders API retry sau khi breaker đóng lại, cần **giữ nguyên idempotency key** cho cùng ý định nếu dependency có cam kết chống lặp, hoặc đối soát trạng thái trước khi gửi tiếp.
+may have succeeded in Shipping API before the connection timed out. Orders API sees a timeout and later the circuit breaker trips Open. Neither the circuit breaker, bulkhead, nor concurrency limit **automatically knows whether the POST committed**. If Orders API retries once the breaker closes, it must **preserve the same idempotency key** for the same intent if the dependency supports deduplication, or reconcile status before sending again.
 
-**Một circuit breaker Open chỉ ngăn lời gọi mới đi qua; nó không hủy hay rollback mọi lời gọi đã được chấp nhận trước đó.**
+**An Open circuit breaker only blocks new calls; it does not cancel or roll back calls already accepted beforehand.**
 
-## 10. Ba cơ chế kết hợp ra sao trong một tình huống thực?
+## 10. How Do the Three Mechanisms Combine in a Real Incident?
 
-### 10.1. Trước sự cố
+### 10.1. Before the Incident
 
-Orders API nhận 80 request/giây, trong đó 25 request/giây cần Shipping. Shipping đáp ứng nhanh; concurrency thực tế trong ngăn Shipping thấp hơn trần đã đặt. Circuit breaker ở trạng thái **Closed**.
+Orders API receives 80 requests/second, of which 25/second require Shipping. Shipping responds quickly; actual concurrency in the Shipping compartment stays below its ceiling. Circuit breaker is **Closed**.
 
-### 10.2. Trong sự cố
+### 10.2. During the Incident
 
-Shipping API chậm đáng kể và nhiều lời gọi timeout. Ban đầu các slot Shipping bị chiếm nhanh. Khi concurrency limit đạt trần:
+Shipping API slows sharply and many calls time out. Initially, Shipping slots fill rapidly. Once the concurrency limit hits its ceiling:
 
-- Những request khác cần Shipping có thể bị từ chối sớm hoặc đi vào queue ngắn có giới hạn.
-- Những phần không phụ thuộc Shipping **vẫn có khả năng hoạt động** nhờ bulkhead, nếu các tài nguyên còn lại được cô lập đúng.
-- Circuit breaker thu thập tín hiệu từ các lời gọi đã được phép đi qua, rồi có thể chuyển **Open** khi đạt ngưỡng.
+- Additional requests needing Shipping get rejected early or enter a short bounded queue.
+- Features not depending on Shipping **remain operational** thanks to the bulkhead, provided remaining resources are properly isolated.
+- The circuit breaker gathers signals from admitted calls and trips **Open** upon crossing its threshold.
 
-Một phần Orders API có thể tiếp tục xử lý yêu cầu chỉ đọc trạng thái đơn. Với request buộc phải có xác nhận Shipping trước khi hoàn tất, service có thể trả lỗi tạm thời có cấu trúc thay vì dựng kết quả “thành công” sai.
+Orders API can keep serving order-status read requests. For requests requiring Shipping confirmation before completion, the service returns a structured temporary error instead of fabricating a fake "success."
 
-### 10.3. Khi phục hồi
+### 10.3. During Recovery
 
-Sau thời gian Open, breaker thử một số **probe Half-open**. Concurrency limit vẫn bảo vệ số probe đang chạy; bulkhead bảo đảm những lời gọi thử chưa được dùng hết tài nguyên nhóm khác.
+After the Open window, the breaker allows a few **Half-open probes**. Concurrency limits still cap active probes; bulkheads ensure test calls do not exhaust other groups' resources.
 
-Khi Shipping hoạt động đủ ổn định, breaker có thể Closed. Nhưng nếu hàng chục nghìn client đang chờ cùng retry ngay lập tức, phụ thuộc có thể quá tải lần nữa. Vì vậy **backoff, jitter, giới hạn đồng thời và chính sách tăng lại lưu lượng** vẫn quan trọng sau khi breaker đóng.
+Once Shipping stabilizes, the breaker closes. Yet if tens of thousands of waiting clients all retry at once, the dependency can overload again. Thus **backoff, jitter, concurrency limits, and gradual traffic ramp-up** remain vital after the breaker closes.
 
-### 10.4. Bảng tổng hợp “ai làm gì?”
+### 10.4. Summary Table: "Who Does What?"
 
-| Sự kiện | Circuit breaker | Bulkhead | Concurrency limit |
+| Event | Circuit breaker | Bulkhead | Concurrency limit |
 | --- | --- | --- | --- |
-| Shipping API timeout liên tục | Có thể Open để giảm lời gọi mới | Ngăn Shipping không chiếm tài nguyên Payment | Chặn số request Shipping đang chờ tăng vô hạn |
-| Một tenant gửi quá nhiều báo cáo | Không phải cơ chế chính nếu báo cáo không lỗi dependency | Cô lập tài nguyên tenant/job | Giới hạn số report đang chạy |
-| Dependency phục hồi chậm | Half-open probe có kiểm soát | Các nhóm khác còn tài nguyên | Giới hạn số probe/lời gọi phục hồi |
-| Client gửi 1.000 request/giây nhưng service vẫn nhanh | Breaker có thể vẫn Closed | Tách nhóm tải nếu cần | Giới hạn in-flight, nhưng vẫn cần rate limit/quota |
-| Request POST đã commit nhưng response timeout | Không biết kết quả nghiệp vụ | Không biết kết quả nghiệp vụ | Không biết kết quả nghiệp vụ |
+| Shipping API repeatedly times out | Trips Open to cut new calls | Keeps Shipping from starving Payment | Stops waiting Shipping requests from growing unbounded |
+| One tenant submits too many reports | Not primary mechanism if reports do not fail a dependency | Isolates tenant/job resources | Caps simultaneously running reports |
+| Dependency recovers slowly | Controlled Half-open probes | Other groups keep their resources | Bounds probes/recovery calls |
+| Client sends 1,000 req/s while service stays fast | Breaker may stay Closed | Separates load groups if needed | Bounds in-flight, though rate limit/quota still needed |
+| POST committed yet response timed out | Does not know business outcome | Does not know business outcome | Does not know business outcome |
 
-Hàng cuối rất quan trọng: các cơ chế **khả dụng** không thay thế **tính lũy đẳng, đối soát và tính nhất quán** của dữ liệu.
+The last row is critical: **availability mechanisms** do not replace **data idempotency, reconciliation, and consistency**.
 
-## 11. Thiết kế fallback và graceful degradation không được che giấu lỗi
+## 11. Designing Fallbacks and Graceful Degradation Without Hiding Failures
 
-Khi Shipping API tạm không khả dụng, không phải lúc nào Orders API cũng phải từ chối toàn bộ request. Nếu khách hàng chỉ muốn xem danh sách sản phẩm đã đặt, dự kiến giao hàng có thể là dữ liệu phụ.
+When Shipping API is temporarily unavailable, Orders API does not always have to fail the entire request. If a customer only wants to see ordered items, delivery estimate may be secondary data.
 
-### 11.1. Ví dụ suy giảm được công bố rõ
+### 11.1. Explicitly Declared Degradation Example
 
 ```http
 HTTP/1.1 200 OK
@@ -510,21 +510,21 @@ Cache-Control: private, no-store
 }
 ```
 
-Hợp đồng ví dụ cho phép **trả dữ liệu đơn hàng chính xác** với một vùng thông tin phụ có trạng thái `UNAVAILABLE`. Trong một API khác, thông tin ước tính có thể là bắt buộc và phải thất bại toàn request. Điều quyết định là **ý nghĩa mà consumer đã được hứa**.
+The example contract permits **returning accurate core order data** with an explicit `UNAVAILABLE` state on secondary fields. In another API, the estimate might be mandatory and require failing the whole request. What decides is **the semantics promised to consumers**.
 
-Không điền bừa `estimatedDeliveryAt` bằng một mốc mặc định có vẻ hợp lệ: người dùng hoặc hệ thống downstream có thể lập kế hoạch vận chuyển dựa trên dữ liệu sai.
+Never populate `estimatedDeliveryAt` with a plausible-looking default timestamp: users or downstream systems might schedule logistics off fabricated data.
 
-### 11.2. Fallback về dữ liệu cache
+### 11.2. Falling Back to Cached Data
 
-Nếu dùng ước tính giao hàng được lưu từ trước, hãy công bố:
+If using previously cached delivery estimates, publish:
 
-- **Nguồn dữ liệu:** cache hay realtime.
-- **Thời điểm cập nhật:** ví dụ `asOf` theo RFC 3339.
-- **Giới hạn độ cũ:** cache còn dùng được trong điều kiện nào.
-- **Phạm vi quyền:** dữ liệu cache phải thuộc đúng đơn/tenant/người dùng hiện tại.
-- **Độ tin cậy nghiệp vụ:** có thể hiển thị tham khảo hay dùng để ra quyết định tự động?
+- **Data source:** cache vs. real-time.
+- **Update timestamp:** e.g., `asOf` per RFC 3339.
+- **Staleness bound:** under what conditions cache remains acceptable.
+- **Authorization scope:** cached data must belong to the current order/tenant/user.
+- **Business reliability:** reference display only, or safe for automated decisions?
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -536,32 +536,32 @@ Ví dụ:
 }
 ```
 
-**Không dùng dữ liệu cache cũ cho quyết định rủi ro cao** như xác nhận thanh toán, cấp quyền truy cập hay xác thực số dư chỉ vì dependency tạm chậm. Fallback phải phù hợp **ngữ nghĩa nghiệp vụ**, không chỉ làm dashboard “vẫn xanh”.
+**Never use stale cached data for high-risk decisions** such as confirming payments, granting access, or verifying balances just because a dependency is slow. Fallbacks must match **business semantics**, not just keep dashboards "green."
 
-### 11.3. Fallback không biến một lệnh ghi thành thành công giả
+### 11.3. Fallbacks Must Not Turn a Write into a Fake Success
 
-Nếu request `POST /v1/payments` cần thực hiện giao dịch thật, khi Payment API không khả dụng, server không thể trả `201 Payment Created` chỉ dựa trên một payload giả. Có thể từ chối `503` hoặc tiếp nhận xử lý sau bằng `202` **khi hệ thống thực sự có cơ chế hàng đợi bền vững, trạng thái và bảo đảm được công bố**.
+If `POST /v1/payments` must execute a real transaction when Payment API is down, the server cannot return `201 Payment Created` with a fabricated payload. Reject with `503` or accept for later processing with `202` **only when a durable queue, status tracking, and published guarantees exist**.
 
-Không đánh đồng “trang vẫn hiển thị” với “tác vụ nghiệp vụ hoàn tất”.
+Do not equate "the page rendered" with "the business operation succeeded."
 
-## 12. Từ cơ chế nội bộ tới HTTP error contract
+## 12. From Internal Mechanisms to HTTP Error Contracts
 
-Client bên ngoài thường **không cần biết breaker đang Open hay Half-open**, nhưng cần biết request thất bại vì điều kiện nào và nên làm gì tiếp.
+External clients usually **do not need to know whether a breaker is Open or Half-open**, but they need to know why the request failed and what to do next.
 
-### 12.1. Phân biệt 429, 503, 504 và 502
+### 12.1. Distinguishing 429, 503, 504, and 502
 
-| HTTP status | Tình huống thường phù hợp | Điều client không nên suy ra |
+| HTTP status | Typically appropriate situation | What clients must not infer |
 | --- | --- | --- |
-| `429 Too Many Requests` | Consumer vượt chính sách tốc độ/quota được công bố | Server chắc chắn hỏng |
-| `503 Service Unavailable` | Service tạm không phục vụ vì quá tải, bảo trì hoặc dependency bắt buộc không khả dụng | Lệnh ghi trước đó chắc chắn chưa thực hiện |
-| `504 Gateway Timeout` | Thành phần đóng vai trò gateway/proxy không nhận phản hồi upstream kịp | Upstream chắc chắn rollback |
-| `502 Bad Gateway` | Gateway/proxy nhận phản hồi không hợp lệ từ upstream theo ngữ nghĩa HTTP | Mọi lỗi business validation đều là 502 |
-| `500 Internal Server Error` | Server gặp điều kiện không mong đợi | Mọi 500 đều nên retry không giới hạn |
-| `202 Accepted` | Server đã tiếp nhận để xử lý sau theo hợp đồng | Kết quả nghiệp vụ đã thành công |
+| `429 Too Many Requests` | Consumer exceeded published rate/quota policy | Server is definitely broken |
+| `503 Service Unavailable` | Service temporarily unavailable due to overload, maintenance, or unavailable required dependency | Prior write commands definitely did not execute |
+| `504 Gateway Timeout` | Gateway/proxy component did not get timely upstream response | Upstream definitely rolled back |
+| `502 Bad Gateway` | Gateway/proxy received HTTP-invalid response from upstream | All business validation errors are 502 |
+| `500 Internal Server Error` | Server hit unexpected condition | All 500s should retry infinitely |
+| `202 Accepted` | Server accepted request for later processing per contract | Business outcome already succeeded |
 
-Một API backend có thể chọn `503` khi breaker mở và dependency bắt buộc không thể truy cập. Nếu chính server là gateway/proxy và upstream timeout, `504` có thể phù hợp. **Đừng bịa ra `429` chỉ vì một circuit breaker đang Open** nếu caller không vi phạm quota của mình.
+A backend API can choose `503` when its breaker is open and a required dependency is unreachable. If the server itself acts as a gateway/proxy and upstream times out, `504` can fit. **Never emit `429` just because a circuit breaker is Open** if the caller did not breach its own quota.
 
-### 12.2. Response lỗi tạm thời minh họa
+### 12.2. Illustrative Temporary Error Response
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -575,14 +575,14 @@ X-Request-Id: req-7731
   "title": "Service temporarily unavailable",
   "status": 503,
   "code": "DEPENDENCY_TEMPORARILY_UNAVAILABLE",
-  "detail": "Chức năng này tạm thời không thể hoàn tất. Hãy thử lại theo hướng dẫn.",
+  "detail": "This feature is temporarily unable to complete. Please retry per guidance.",
   "requestId": "req-7731"
 }
 ```
 
-Hợp đồng ví dụ dùng **Problem Details** với trường mở rộng `code` và `requestId`. `Retry-After: 10` là hướng dẫn **chờ một khoảng thời gian**, không phải chứng cứ chắc chắn dependency sẽ phục hồi sau đúng 10 giây hoặc retry một lệnh ghi là an toàn.
+The example contract uses **Problem Details** with extension fields `code` and `requestId`. `Retry-After: 10` advises **waiting a period**, not proof the dependency will recover in exactly 10 seconds or that retrying a write is safe.
 
-Không trả ra:
+Never return:
 
 ```json
 {
@@ -592,11 +592,11 @@ Không trả ra:
 }
 ```
 
-trong một response công khai chỉ để giúp debug. Có thể giữ những chi tiết vận hành ở logs/metrics có phân quyền.
+in a public response just to aid debugging. Keep operational internals in access-controlled logs/metrics.
 
-### 12.3. Khi concurrency limit từ chối sớm
+### 12.3. When Concurrency Limits Reject Early
 
-Nếu Orders API không còn slot trong ngăn Shipping, có thể trả `503` theo hợp đồng nếu đó là thiếu công suất tạm thời. Nếu tình huống là **quota riêng của client**, `429` có thể đúng. Một response nên có mã lỗi machine-readable để client phân biệt:
+If Orders API runs out of slots in the Shipping compartment, `503` fits per contract if it is temporary capacity exhaustion. If it is **the client's own quota**, `429` fits. Responses should include a machine-readable code so clients can differentiate:
 
 ```json
 {
@@ -604,235 +604,235 @@ Nếu Orders API không còn slot trong ngăn Shipping, có thể trả `503` th
   "title": "Service temporarily overloaded",
   "status": 503,
   "code": "CAPACITY_TEMPORARILY_EXCEEDED",
-  "detail": "Chưa thể phục vụ yêu cầu do giới hạn công suất tạm thời."
+  "detail": "Unable to serve request due to temporary capacity limits."
 }
 ```
 
-**Không bắt buộc provider công bố con số worker/slot thực tế**, vì đây là chi tiết triển khai có thể thay đổi. Hợp đồng nên nêu **ngữ nghĩa ổn định**: tạm thời không khả dụng, có thể retry theo điều kiện nào, có request ID và cách đối chiếu lệnh ghi.
+**Providers do not need to publish exact worker/slot counts**, as those are mutable implementation details. Contracts should state **stable semantics**: temporarily unavailable, under what conditions retries are allowed, request ID, and how to reconcile writes.
 
-## 13. An toàn dữ liệu khi fail fast, timeout và thử lại
+## 13. Data Safety During Fail-Fast, Timeouts, and Retries
 
-### 13.1. Circuit breaker không thực hiện rollback
+### 13.1. Circuit Breakers Do Not Perform Rollbacks
 
-Giả sử Orders API gửi yêu cầu **tạo nhãn vận chuyển**. Shipping API có thể đã mua nhãn xong nhưng response bị mất. Orders API quan sát timeout và sau đó circuit breaker chuyển Open.
+Suppose Orders API sends a **create shipping label** request. Shipping API may have purchased the label while the response was lost. Orders API sees a timeout and the circuit breaker trips Open.
 
-Hãy tách hai trạng thái:
+Separate the two sides:
 
-| Phía quan sát | Điều biết được |
+| Observer | What is known |
 | --- | --- |
-| **Orders API** | Lời gọi tới Shipping chưa trả kết quả đáng tin trong deadline |
-| **Shipping API** | Có thể đã commit việc mua nhãn hoặc chưa |
+| **Orders API** | Call to Shipping did not return a reliable result before deadline |
+| **Shipping API** | May or may not have committed purchasing the label |
 
-Breaker Open chỉ ảnh hưởng **những lời gọi tiếp theo** đi qua nó. Nó không bảo đảm xóa nhãn đã tạo, không thay thế **idempotency key**, và không làm hồi phục một transaction đã ở hệ thống khác.
+An Open breaker affects only **subsequent calls** passing through it. It does not delete already-created labels, replace **idempotency keys**, or restore a transaction already committed in another system.
 
-### 13.2. Phải giữ cùng ý định khi retry thao tác có tác dụng phụ
+### 13.2. Preserve the Same Intent When Retrying Side-Effecting Operations
 
-Nếu Shipping API công bố `Idempotency-Key` cho thao tác tạo nhãn, Orders API nên lưu một key ổn định cho **ý định mua nhãn cụ thể**, giữ cùng payload và key qua các lần thử lại được phép.
+If Shipping API publishes `Idempotency-Key` for label creation, Orders API should store a stable key for **that specific label-purchase intent**, keeping the same payload and key across allowed retries.
 
-Khi nhận `503` hoặc timeout mà kết quả chưa rõ, client có thể:
+On `503` or an unclear timeout outcome, the client can:
 
-1. Tra cứu operation/resource theo định danh nghiệp vụ nếu API hỗ trợ.
-2. Retry có kiểm soát với **cùng key** nếu downstream có bảo đảm chống lặp.
-3. Dừng và chuyển đối soát nếu không đủ thông tin an toàn.
+1. Look up the operation/resource by business identifier if the API supports it.
+2. Perform bounded retries with **the same key** if downstream guarantees deduplication.
+3. Stop and reconcile if safe information is lacking.
 
-**Sinh key mới để “thoát breaker” hoặc để thử lại thanh toán mơ hồ có thể tạo thêm giao dịch.** Một giới hạn concurrency và circuit breaker tốt vẫn cần được bổ sung bằng chiến lược nhất quán dữ liệu.
+**Generating a new key to "escape a breaker" or retry an ambiguous payment can create duplicate transactions.** Good concurrency limits and circuit breakers still require data consistency strategies alongside them.
 
-### 13.3. Không dùng fallback cho quyền truy cập
+### 13.3. Never Use Fallbacks for Access Control
 
-Nếu dependency chịu trách nhiệm phân quyền tenant không khả dụng, Orders API **không thể mặc định cho phép** chỉ vì “circuit breaker đang Open”. Một số dữ liệu public/cache có thể còn được phục vụ theo chính sách đã xác minh; nhưng với quyết định quyền nhạy cảm chưa đủ căn cứ, nguyên tắc an toàn là **không cấp quyền ngoài chính sách**.
+If the dependency responsible for tenant authorization is unavailable, Orders API **must not allow by default** merely because "the circuit breaker is Open." Some public/cached data may still be served under verified policies; yet for sensitive authorization checks lacking basis, the safe rule is **deny outside verified policy**.
 
-Bulkhead, timeout và fallback không thay thế authentication, object-level authorization hay việc bảo vệ dữ liệu cá nhân trong cache.
+Bulkheads, timeouts, and fallbacks do not replace authentication, object-level authorization, or protecting personal data in caches.
 
-## 14. Chọn phạm vi bảo vệ: theo route, dependency hay tenant?
+## 14. Choosing Protection Scope: Route, Dependency, or Tenant?
 
-### 14.1. Không đặt mọi thao tác trong một breaker duy nhất
+### 14.1. Never Put All Operations Behind One Single Breaker
 
-Ví dụ không phù hợp:
+Poor fit:
 
 ```text
-globalBreaker: mọi lời gọi Orders, Payments, Shipping đều dùng chung.
+globalBreaker: shared across all Orders, Payments, and Shipping calls.
 ```
 
-Shipping API lỗi có thể làm breaker Open và **chặn cả Payment API đang khỏe**, dù không cùng failure domain. Thay vào đó, có thể dùng breaker riêng cho những đường gọi thực sự có đặc tính lỗi tương đồng.
+A Shipping API failure can trip the breaker Open and **block a healthy Payment API**, even though they do not share a failure domain. Instead, use dedicated breakers for call paths with genuinely shared failure modes.
 
-### 14.2. Không tạo một pool quá nhỏ cho mọi tenant
+### 14.2. Avoid Creating Tiny Fixed Pools for Every Tenant
 
-Nếu một tenant rất nhỏ có lưu lượng đột biến, giới hạn riêng có thể bảo vệ tenant khác. Nhưng tách một thread pool cố định cho **mỗi tenant trong hàng chục nghìn tenant** có thể tốn tài nguyên và khó quản lý hơn lợi ích mang lại.
+If a small tenant spikes, dedicated limits can protect other tenants. However, dedicating a fixed thread pool for **each of tens of thousands of tenants** costs more in overhead and complexity than it saves.
 
-Một cách thiết kế là kết hợp:
+One design combines:
 
-- **Giới hạn toàn dịch vụ** để không vượt năng lực host/cluster.
-- **Giới hạn theo downstream** để tránh một dependency chiếm toàn bộ.
-- **Quota/concurrency per-tenant** ở nơi cần bảo đảm công bằng.
-- **Queue có giới hạn** và chính sách ưu tiên minh bạch.
+- **Service-wide limits** so host/cluster capacity is never exceeded.
+- **Per-downstream limits** so one dependency cannot consume everything.
+- **Per-tenant quotas/concurrency** where fairness must be guaranteed.
+- **Bounded queues** and transparent priority policies.
 
-Khi đặt nhiều tầng giới hạn, cần biết **tầng nào từ chối** để xử lý lỗi và metrics chính xác.
+When layering multiple limits, know **which layer rejected** for accurate error handling and metrics.
 
-### 14.3. Tính năng nền và tính năng quan trọng có mức ưu tiên khác
+### 14.3. Background and Critical Features Have Different Priorities
 
-Ví dụ Notifications có thể tạm chậm mà không làm `GET /orders` lỗi; nhưng Payment có thể là bắt buộc trước khi xác nhận đơn đã thanh toán. Không nên dùng một fallback giống nhau cho hai nhóm.
+For example, Notifications can slow down without breaking `GET /orders`, whereas Payment may be mandatory before confirming an order as paid. Never apply the same fallback to both groups.
 
-| Loại dependency | Ví dụ | Ứng xử khi tạm lỗi |
+| Dependency class | Example | Handling on temporary failure |
 | --- | --- | --- |
-| **Bắt buộc để đúng nghiệp vụ** | Kiểm tra thanh toán trước khi xác nhận hoàn tất | Từ chối/đợi hợp lệ/đối soát; không báo thành công giả |
-| **Tùy chọn, có thể suy giảm** | Dự kiến giao hàng trên trang xem đơn | Có thể trả `UNAVAILABLE` hoặc cache có `asOf` |
-| **Có thể bất đồng bộ** | Gửi email sau khi đơn được xác nhận | Ghi outbox/job bền vững; xử lý và retry sau |
-| **Chỉ dùng quan sát** | Analytics/telemetry | Không nên chặn request nghiệp vụ nếu phù hợp chính sách |
+| **Mandatory for business correctness** | Payment check before confirming completion | Reject/wait appropriately/reconcile; never fake success |
+| **Optional, degradable** | Delivery estimate on order view page | Return `UNAVAILABLE` or cache with `asOf` |
+| **Deferrable asynchronously** | Send email after order confirmation | Persist to durable outbox/job; process and retry later |
+| **Observability-only** | Analytics/telemetry | Should not block business requests if policy allows |
 
-Xác định phân loại dependency ngay từ thiết kế API giúp người dùng hiểu được điều gì được bảo đảm khi hệ thống gặp sự cố.
+Classifying dependencies during API design helps users understand what remains guaranteed during outages.
 
-## 15. Quan sát và điều chỉnh ba cơ chế
+## 15. Observing and Tuning the Three Mechanisms
 
-Không nên chỉ ghi “Circuit breaker bật = hệ thống đã an toàn”. Cần biết lượng request nào bị từ chối, thời gian chờ còn lại và tác động lên tỷ lệ thành công nghiệp vụ.
+Never stop at "Circuit breaker enabled = system is safe." You must track how many requests get rejected, remaining wait durations, and impact on business success rates.
 
-### 15.1. Các metrics có ích
+### 15.1. Useful Metrics
 
-| Nhóm | Tín hiệu nên đo | Ý nghĩa |
+| Group | Signal to measure | Meaning |
 | --- | --- | --- |
-| Circuit breaker | Closed/Open/Half-open theo dependency | Hiểu trạng thái và tần suất chuyển |
-| Circuit breaker | Lỗi được tính, slow calls, số sample | Kiểm tra ngưỡng dựa trên dữ liệu phù hợp |
-| Circuit breaker | Request bị fail-fast, probes thành công/thất bại | Đo tác động và khả năng phục hồi |
-| Bulkhead | Slot được sử dụng theo nhóm | Xác định ngăn đang bão hòa |
-| Bulkhead | Số request bị từ chối và nguyên nhân | Phát hiện phân bổ công suất thiếu hợp lý |
-| Concurrency | In-flight, giới hạn và số request chờ | Phát hiện cạn slot/hàng đợi |
-| Latency | p50/p95/p99 theo operation/dependency | Đo tail latency thay vì chỉ trung bình |
-| Timeout/retry | Retry count, backoff, deadline exceeded | Phát hiện retry amplification |
-| Nghiệp vụ | Tỷ lệ đơn xem thành công, nhãn được tạo, giao dịch đối soát | Đảm bảo hệ thống thật sự hữu ích |
-| Hạ tầng | CPU, memory, connection pool, thread pool | Kiểm tra giới hạn logic khớp tài nguyên thực |
+| Circuit breaker | Closed/Open/Half-open per dependency | Understand states and transition frequency |
+| Circuit breaker | Counted failures, slow calls, sample count | Verify thresholds use proper data |
+| Circuit breaker | Fail-fast rejections, probe successes/failures | Measure impact and recovery |
+| Bulkhead | Used slots per compartment | Spot saturating compartments |
+| Bulkhead | Rejected requests and reasons | Detect poorly balanced capacity allocation |
+| Concurrency | In-flight, limits, and queued counts | Spot slot/queue exhaustion |
+| Latency | p50/p95/p99 per operation/dependency | Measure tail latency instead of averages |
+| Timeout/retry | Retry count, backoff, deadline exceeded | Catch retry amplification |
+| Business | Order view success rate, labels created, reconciled transactions | Ensure the system stays genuinely useful |
+| Infrastructure | CPU, memory, connection pools, thread pools | Verify logical limits match real resources |
 
-**Không dùng nguyên ID tài nguyên, idempotency key hoặc URL chứa secret làm label metrics** vì có thể tạo số lượng series rất lớn và rò rỉ dữ liệu. Gắn nhãn theo tên dependency/operation đã chuẩn hóa, environment và nhóm trạng thái có kiểm soát.
+**Never use raw resource IDs, idempotency keys, or URLs containing secrets as metric labels**, as that causes cardinality explosion and data leaks. Label by normalized dependency/operation name, environment, and controlled status groups.
 
-### 15.2. Tín hiệu cần cảnh giác
+### 15.2. Warning Signs to Watch
 
-- Breaker luôn Open: dependency thực sự đang lỗi kéo dài hoặc ngưỡng/phân loại lỗi cấu hình sai.
-- Breaker luôn Closed dù request timeout nhiều: tín hiệu lỗi không được thu thập đúng hoặc phạm vi breaker quá rộng.
-- Breaker chuyển Open/Closed liên tục: probe/tuning thiếu ổn định, dependency phục hồi không bền.
-- Bulkhead thường xuyên đầy nhưng CPU còn rảnh: có thể giới hạn quá thấp hoặc đang chờ network/DB; cần phân tích trước khi tăng.
-- Queue ngày càng dài: **capacity mismatch**; thêm chỗ chờ có thể chỉ làm tăng timeout.
-- Tỷ lệ request 2xx vẫn cao nhưng `shippingEstimate.availability = UNAVAILABLE` liên tục: service đang suy giảm nhưng chỉ nhìn status HTTP sẽ bỏ sót.
-- Client retry ồ ạt sau `Retry-After`: thiếu jitter, tất cả cùng dùng một mốc chờ.
+- Breaker stays Open continuously: dependency truly has a prolonged outage or thresholds/error classification are misconfigured.
+- Breaker stays Closed despite heavy timeouts: failure signals are not being recorded properly or breaker scope is too diluted.
+- Breaker flaps Open/Closed repeatedly: unstable probe/tuning settings, dependency recovering inconsistently.
+- Bulkhead frequently full while CPU sits idle: limit may be too low or threads are blocked on network/DB; analyze before raising.
+- Queue keeps lengthening: **capacity mismatch**; adding queue space only increases timeouts.
+- 2xx rate stays high while `shippingEstimate.availability = UNAVAILABLE` spikes: service is degraded, yet looking only at HTTP statuses misses it.
+- Clients retry in bursts after `Retry-After`: missing jitter, everyone waits until the exact same second.
 
-### 15.3. Điều chỉnh bằng thử nghiệm có kiểm soát
+### 15.3. Tune Through Controlled Testing
 
-Tuning nên dựa trên:
+Tuning should rely on:
 
-1. Tải bình thường và tải đột biến.
-2. Phân phối latency của dependency.
-3. Công suất DB, connection pool, CPU và giới hạn downstream.
-4. Số lượng instance và phạm vi giới hạn (local/global).
-5. Mục tiêu độ trễ, error budget và mức ưu tiên nghiệp vụ.
-6. Hành vi khi tăng instance, dependency chết nửa chừng hoặc phục hồi.
+1. Normal load and burst load.
+2. Dependency latency distributions.
+3. DB capacity, connection pools, CPU, and downstream limits.
+4. Instance counts and limit scope (local vs. global).
+5. Latency targets, error budgets, and business priorities.
+6. Behavior during scaling, partial dependency failure, and recovery.
 
-Đừng lấy các con số trong bài này làm cấu hình mặc định cho production. Cần thử nghiệm trên môi trường có **fault injection và đo hậu điều kiện**.
+Never copy the numbers in this lesson as default production config. Test in environments with **fault injection and postcondition checks**.
 
-## 16. Lỗi triển khai điển hình
+## 16. Typical Implementation Mistakes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng timeout, không giới hạn in-flight | Nhiều lời gọi chậm vẫn chiếm tài nguyên tới trước timeout | Bounded concurrency/bulkhead |
-| Chỉ dùng rate limit | Latency tăng vẫn có thể tích lũy nhiều request in flight | Kết hợp concurrency limit |
-| Circuit breaker đếm tất cả 4xx là lỗi hạ tầng | Caller gửi request sai làm breaker Open | Phân loại lỗi theo hợp đồng |
-| Một breaker chung mọi dependency | Lỗi Shipping chặn Payment | Phân phạm vi theo failure domain |
-| Half-open cho mọi request vào một lúc | Dependency vừa phục hồi bị quá tải lại | Giới hạn probes, tăng tải có kiểm soát |
-| Bulkhead chia pool nhưng backend dùng một connection pool chung quá nhỏ | Sự cố vẫn lây lan ở tầng DB | Xác định đúng điểm tranh chấp thật |
-| Hàng đợi vô hạn | RAM tăng, latency cao, nhiều request quá deadline | Queue có giới hạn, admission control |
-| Quên trả permit sau lỗi/cancellation | Ngăn bị kẹt và từ chối vĩnh viễn | Cleanup/finally và xử lý task lifecycle |
-| Mỗi tầng đều retry không phối hợp | Số lời gọi downstream nhân lên | Retry budget, deadline và phân trách nhiệm |
-| Dùng `429` cho mọi lần breaker Open | Consumer hiểu sai lỗi quota | Chọn `503` khi phù hợp với overload/dependency |
-| Trả `200` với dữ liệu giả/`null` mơ hồ | Client ra quyết định sai | Fallback có nghĩa, đánh dấu `UNAVAILABLE`/`STALE` |
-| Trả `202` nhưng không có job bền vững | Client tin request được nhận, nhưng công việc mất | Chỉ `202` khi có hợp đồng operation và lưu bền vững |
-| Timeout của POST được xem là chưa commit | Retry tạo trùng | Idempotency/reconciliation |
-| Dùng fallback “allow all” khi authorization service lỗi | Rò rỉ/quyền truy cập trái phép | Fail closed theo chính sách nhạy cảm |
-| Không giới hạn số breaker/pool theo tenant | Cấu hình quá phức tạp và tốn tài nguyên | Phân ngăn theo nhu cầu thực tế |
+| Timeout only, no in-flight cap | Many slow calls still exhaust resources before timing out | Bounded concurrency/bulkhead |
+| Rate limit only | Rising latency still accumulates many in-flight requests | Combine with concurrency limit |
+| Breaker counts all 4xx as infra errors | Bad caller inputs trip the breaker Open | Classify errors per contract |
+| One shared breaker for all dependencies | Shipping fault blocks Payment | Scope by failure domain |
+| Half-open admits all requests at once | Recovering dependency immediately overloads again | Limit probes, ramp traffic gradually |
+| Bulkhead splits pools yet shares one tiny DB pool | Fault still cascades at the DB layer | Identify true contention point |
+| Unbounded queues | Memory grows, latency climbs, requests expire past deadline | Bounded queues, admission control |
+| Forgetting to release permit on error/cancel | Compartment locks up and rejects forever | Cleanup/finally and task lifecycle handling |
+| Every layer retries independently | Downstream call counts multiply | Retry budget, deadlines, clear ownership |
+| Returning `429` whenever breaker is Open | Consumers misread as quota violation | Choose `503` for overload/dependency issues |
+| Returning `200` with fake data/ambiguous `null` | Clients make wrong decisions | Meaningful fallbacks, `UNAVAILABLE`/`STALE` markers |
+| Returning `202` without durable job persistence | Client thinks work is queued, yet work is lost | `202` only with operation contract and durable write |
+| Treating POST timeout as uncommitted | Retries create duplicates | Idempotency/reconciliation |
+| Fallback "allow all" when auth service fails | Unauthorized access/data leaks | Fail closed on sensitive policies |
+| Unbounded per-tenant breakers/pools | Overly complex config and resource waste | Partition based on actual needs |
 
-## 17. Ma trận kiểm thử Circuit breaker, bulkhead và concurrency limit
+## 17. Testing Matrix for Circuit Breakers, Bulkheads, and Concurrency Limits
 
-Một bài kiểm thử tốt cần quan sát **request nào đi tới dependency, request nào bị từ chối, tài nguyên nào còn sẵn** và **các tác dụng phụ nghiệp vụ**, không chỉ status HTTP.
+A thorough test observes **which requests reach the dependency, which are rejected, which resources remain free**, and **business side effects**, not just HTTP statuses.
 
-| Mã | Kịch bản | Kỳ vọng |
+| Code | Scenario | Expected |
 | --- | --- | --- |
-| CB01 | Dependency khỏe, breaker Closed | Lời gọi đi qua, kết quả đúng |
-| CB02 | Lỗi đủ ngưỡng trong cửa sổ | Breaker chuyển Open theo chính sách |
-| CB03 | Chỉ có một lỗi, chưa đủ sample tối thiểu | Không mở breaker quá sớm |
-| CB04 | 400 do client gửi sai dữ liệu | Không đếm là lỗi hạ tầng nếu chính sách loại trừ |
-| CB05 | Dependency trả 200 nhưng rất chậm | Slow-call metric/threshold hoạt động nếu bật |
-| CB06 | Breaker Open, có request mới | Không gửi lời gọi thông thường tới dependency |
-| CB07 | Hết thời gian Open | Chỉ số probe được phép đi qua trong Half-open |
-| CB08 | Probe Half-open thất bại | Breaker trở Open theo chính sách |
-| CB09 | Đủ probe thành công | Breaker chuyển Closed, không bùng lưu lượng không kiểm soát |
-| CB10 | Breaker riêng Shipping Open | Các lời gọi Payment không bị chặn sai bởi breaker Shipping |
-| BH01 | Ngăn Shipping đầy vì timeout | Request chỉ dùng Payment/Orders DB vẫn có tài nguyên theo cam kết |
-| BH02 | Hệ thống có shared connection pool nhỏ | Kiểm thử cho thấy ngăn cách logic có bảo vệ được bottleneck thực |
-| BH03 | Tenant A tăng tải đột biến | Tenant B vẫn đạt mức tối thiểu nếu có chính sách cô lập |
-| CC01 | Đúng giới hạn 20 lời gọi đồng thời | Không vượt trần trong phạm vi được công bố |
-| CC02 | Request thứ 21 tới khi không có slot | Chờ ngắn hoặc fail fast theo chính sách |
-| CC03 | Lời gọi kết thúc thành công | Slot được trả |
-| CC04 | Lời gọi timeout, lỗi hoặc bị hủy | Slot được trả đúng lifecycle, không rò permit |
-| CC05 | Queue đạt trần | Không tiếp nhận vô hạn hoặc tiêu thụ RAM không giới hạn |
-| CC06 | Nhiều instance backend | Giới hạn local/global đúng phạm vi; không suy nhầm toàn cluster |
-| RT01 | Retry với backoff+jitter | Không đồng loạt dồn tải sau khi dependency phục hồi |
-| RT02 | Deadline request cha sắp hết | Không tạo downstream call còn vượt deadline |
-| RT03 | Gateway, SDK và service cùng có retry | Tổng số attempts có giới hạn và quan sát được |
-| RT04 | POST downstream đã commit nhưng response timeout | Không tạo hiệu ứng thứ hai do retry nếu hợp đồng chống lặp |
-| FB01 | Shipping estimate là optional và dependency lỗi | Response suy giảm có `availability` rõ, dữ liệu chính vẫn đúng |
-| FB02 | Payment là dependency bắt buộc để ghi | Không trả 2xx tạo giao dịch giả |
-| FB03 | Dùng dữ liệu cache cũ | Có `asOf`/quy tắc độ cũ và phân quyền |
-| FB04 | Service phân quyền tạm không khả dụng | Không mở quyền ngoài chính sách |
-| ER01 | Caller vượt quota riêng | 429/metadata theo hợp đồng |
-| ER02 | Service quá tải tạm thời | 503 hoặc status phù hợp, không giả kết quả rỗng |
-| ER03 | Có `Retry-After` | Client hiểu đúng thời gian, không coi đó là chứng cứ retry POST an toàn |
-| ER04 | Response `202` | Đã có operation/job bền vững và truy vấn trạng thái được |
+| CB01 | Healthy dependency, breaker Closed | Calls pass through, results accurate |
+| CB02 | Errors meet window threshold | Breaker trips Open per policy |
+| CB03 | Single error below minimum sample | Does not trip breaker prematurely |
+| CB04 | Client sends invalid input yielding 400 | Not counted as infra failure if excluded by policy |
+| CB05 | Dependency returns 200 very slowly | Slow-call metric/threshold triggers if enabled |
+| CB06 | Breaker Open, new request arrives | Normal calls not sent to dependency |
+| CB07 | Open duration expires | Only allowed probes pass in Half-open |
+| CB08 | Half-open probe fails | Breaker returns Open per policy |
+| CB09 | Enough probes succeed | Breaker closes without uncontrolled traffic burst |
+| CB10 | Shipping breaker Open | Payment calls not blocked by Shipping breaker |
+| BH01 | Shipping compartment full from timeouts | Payment/Orders DB requests still have promised capacity |
+| BH02 | System has small shared connection pool | Tests confirm logical compartments actually protect the real bottleneck |
+| BH03 | Tenant A spikes traffic | Tenant B retains minimum capacity per isolation policy |
+| CC01 | Exactly 20 concurrent calls | Never exceeds published cap within scope |
+| CC02 | 21st request arrives when full | Short wait or fail fast per policy |
+| CC03 | Call completes successfully | Slot released |
+| CC04 | Call times out, fails, or cancels | Slot released cleanly across lifecycle, no permit leak |
+| CC05 | Queue hits ceiling | Does not grow unboundedly or exhaust RAM |
+| CC06 | Multiple backend instances | Local/global limits match scope; no mistaken cluster-wide assumption |
+| RT01 | Retries with backoff+jitter | No synchronized spike when dependency recovers |
+| RT02 | Parent deadline nearly expired | Does not launch downstream call exceeding deadline |
+| RT03 | Gateway, SDK, and service all retry | Total attempts bounded and observable |
+| RT04 | Downstream POST committed before response timeout | No duplicate effect on retry when contract deduplicates |
+| FB01 | Optional shipping estimate dependency fails | Degraded response shows clear `availability`, core data remains accurate |
+| FB02 | Mandatory payment dependency fails on write | Does not return 2xx creating fake transaction |
+| FB03 | Using stale cached data | Includes `asOf`/staleness rules and authorization checks |
+| FB04 | Authorization service temporarily unavailable | Never grants access outside policy |
+| ER01 | Caller exceeds own quota | `429`/metadata per contract |
+| ER02 | Service temporarily overloaded | `503` or appropriate status, no fake empty result |
+| ER03 | `Retry-After` present | Client honors timing without assuming POST retry is safe |
+| ER04 | `202` response | Durable operation/job exists and status is queryable |
 
-### 17.1. Kịch bản Gherkin: Shipping API chậm nhưng Payment không bị nghẽn
+### 17.1. Gherkin Scenarios: Shipping API Slow Yet Payment Unblocked
 
 ```gherkin
-Feature: Giới hạn lan truyền sự cố downstream
+Feature: Limiting downstream fault propagation
 
-  Scenario: Circuit breaker mở khi Shipping gặp lỗi đủ ngưỡng
-    Given Shipping API liên tục timeout theo chính sách ngưỡng
-    And Orders API dùng circuit breaker riêng cho Shipping
-    When số lời gọi lỗi đạt ngưỡng và đủ mẫu quan sát
-    Then breaker Shipping chuyển Open
-    And lời gọi Shipping mới bị từ chối sớm theo hợp đồng
-    And không có lời gọi Shipping thông thường được gửi thêm qua breaker
+  Scenario: Circuit breaker opens when Shipping hits error threshold
+    Given Shipping API repeatedly times out per threshold policy
+    And Orders API uses a dedicated circuit breaker for Shipping
+    When failed calls reach the threshold with sufficient sample size
+    Then the Shipping breaker transitions to Open
+    And new Shipping calls are rejected early per contract
+    And no normal Shipping calls are sent through the breaker
 
-  Scenario: Ngăn Shipping bão hòa
-    Given ngăn Shipping đang dùng hết slot đồng thời
-    And ngăn Payment vẫn còn tài nguyên được bảo vệ
-    When request tra cứu Payment không cần Shipping đi vào
-    Then request Payment vẫn có thể được xử lý theo capacity của ngăn đó
-    And request Shipping vượt giới hạn bị chờ ngắn hoặc từ chối theo chính sách
+  Scenario: Shipping compartment saturates
+    Given the Shipping compartment is using all concurrent slots
+    And the Payment compartment retains protected resources
+    When a Payment lookup request not needing Shipping arrives
+    Then the Payment request is still processed within its compartment capacity
+    And excess Shipping requests wait briefly or reject per policy
 
-  Scenario: Dependency bắt đầu phục hồi
-    Given breaker Shipping đang Open
-    When hết thời gian chờ để thử phục hồi
-    Then chỉ một số probe giới hạn được đi qua Half-open
-    And breaker chỉ đóng khi kết quả probe đạt tiêu chí
+  Scenario: Dependency begins recovering
+    Given the Shipping breaker is Open
+    When the recovery cooldown expires
+    Then only bounded probes pass through Half-open
+    And the breaker closes only when probe outcomes meet criteria
 
-  Scenario: Retry thao tác có tác dụng phụ không tạo trùng
-    Given một request mua nhãn có thể đã commit ở Shipping API
-    And response ban đầu bị timeout
-    When Orders API thử lại theo hợp đồng idempotency
-    Then ý định mua nhãn dùng cùng idempotency key
-    And không có hai nhãn được tạo cho cùng ý định
+  Scenario: Retrying side-effecting operation creates no duplicate
+    Given a label-purchase request may have committed in Shipping API
+    And the initial response timed out
+    When Orders API retries per the idempotency contract
+    Then the purchase intent reuses the same idempotency key
+    And two labels are never created for the same intent
 ```
 
-### 17.2. Kiểm thử bằng fault injection
+### 17.2. Fault-Injection Testing
 
-Ngoài test đơn vị, có thể cố ý mô phỏng:
+Beyond unit tests, intentionally simulate:
 
-- Shipping API **trả chậm** nhưng không lỗi.
-- Shipping API **đóng kết nối**, trả 503 hoặc timeout có kiểm soát.
-- Sự cố chỉ xảy ra ở **một vùng/endpoint/tenant**, không phải mọi đường gọi.
-- Hàng đợi bị bão hòa hoặc một số task bị cancel khi đang giữ slot.
-- Dependency phục hồi từng phần, rồi lại lỗi khi traffic tăng.
-- Một lệnh POST **đã commit nhưng response mất**.
+- Shipping API **responding slowly** without errors.
+- Shipping API **dropping connections**, returning 503, or controlled timeouts.
+- Faults isolated to **one region/endpoint/tenant**, not all paths.
+- Saturated queues or tasks cancelled while holding slots.
+- Partial dependency recovery, followed by renewed failures under load.
+- A POST command **committed before response loss**.
 
-Mục đích là **đo được giới hạn lan truyền**, không chỉ kiểm tra “breaker đổi màu”. Cần xác nhận những đường khỏe vẫn hoạt động, dữ liệu không bị giả, side effect không bị tạo trùng và không có queue/slot nào bị kẹt.
+The goal is **measuring fault-propagation boundaries**, not just verifying "the breaker changed color." Confirm healthy paths stay responsive, no data is fabricated, no side effects duplicate, and no queues/slots deadlock.
 
-## 18. Bài tập tình huống: API tra cứu đơn hàng trong ngày khuyến mãi
+## 18. Scenario Exercise: Order Lookup API During a Sale Event
 
-Nền tảng nhận nhiều request:
+A platform receives heavy traffic:
 
 ```text
 GET  /v1/orders/ORD-5831
@@ -841,57 +841,57 @@ POST /v1/orders/ORD-5831/payments
 POST /v1/orders/ORD-5831/notifications
 ```
 
-Trong ngày khuyến mãi, Shipping API tăng latency từ 200 ms lên 4 giây; Payment API vẫn khỏe; Notification API đôi khi trả 503. Orders API có tổng giới hạn tài nguyên và đã có các endpoint dùng chung worker pool.
+During a flash sale, Shipping API latency jumps from 200 ms to 4 seconds; Payment API stays healthy; Notification API intermittently returns 503. Orders API has an overall resource limit and currently shares a worker pool across endpoints.
 
-**Yêu cầu phân tích:**
+**Analysis questions:**
 
-1. Nếu Orders API tiếp tục gửi mọi request tới Shipping API, sự cố có thể lan sang Payment bằng những tài nguyên nào?
-2. Chọn một vị trí hợp lý để đặt **circuit breaker cho Shipping API**; vì sao không dùng cùng breaker cho Payment?
-3. Đề xuất cách chia **bulkhead** cho Shipping, Payment và job Notification; điều gì vẫn có thể là bottleneck dùng chung?
-4. Nếu đặt concurrency limit là 20 cho Shipping, khi request thứ 21 tới sẽ làm gì? Khi nào nên chờ ngắn, khi nào fail fast?
-5. Sử dụng `L=\lambda W` để ước lượng số lời gọi đang xử lý nếu 50 calls/s và latency 0,2s, rồi nếu latency tăng thành 4s dưới giả định ổn định. Kết quả cho thấy rủi ro gì?
-6. Khi breaker Shipping Open, `GET /orders/{id}` có được trả `200` thiếu dự kiến giao hàng không? Cần công bố field nào để không gây hiểu nhầm?
-7. Nếu `POST /payments` đã thực hiện nhưng response timeout, circuit breaker và retry có tự bảo đảm không trừ tiền hai lần không?
-8. Khi Shipping API bắt đầu phục hồi, Half-open nên cho bao nhiêu probe và dựa vào dữ liệu nào để đóng? Cần kiểm chứng bằng thử nghiệm nào?
-9. Nếu Notification không khả dụng nhưng email chỉ là tác vụ phụ, khi nào có thể dùng outbox/queue và trả thành công cho thao tác đơn hàng chính?
-10. Nếu một đối tác vượt quota và Orders API hết công suất đồng thời là hai tình huống khác nhau, tại sao response 429 và 503 nên được phân biệt?
-11. Những metrics nào cho biết ngăn Shipping đã đầy, queue kéo dài và client đang retry quá nhiều?
-12. Với callback và dữ liệu cache, làm thế nào tránh trả dữ liệu của đơn/tenant khác khi dependency tạm lỗi?
+1. If Orders API keeps forwarding all requests to Shipping API, through which resources can the fault spill over to Payment?
+2. Pick a reasonable placement for the **Shipping API circuit breaker**; why not share one breaker with Payment?
+3. Propose **bulkhead** partitioning for Shipping, Payment, and Notification jobs; what might still remain a shared bottleneck?
+4. With a Shipping concurrency limit of 20, what happens when the 21st request arrives? When is a brief wait appropriate vs. failing fast?
+5. Using `L = \lambda W`, estimate in-flight calls at 50 calls/s and 0.2s latency, then at 4s latency assuming steady state. What risk does the result reveal?
+6. When the Shipping breaker is Open, can `GET /orders/{id}` return `200` without delivery estimate? Which fields must be declared to avoid confusion?
+7. If `POST /payments` executed yet the response timed out, do circuit breakers and retries alone prevent double-charging?
+8. As Shipping API starts recovering, how many probes should Half-open allow and what data decides closing? What tests verify this?
+9. If Notification is unavailable yet email is secondary, when can an outbox/queue be used while returning success for the primary order operation?
+10. Since partner quota exhaustion and Orders API capacity exhaustion are distinct cases, why separate `429` and `503` responses?
+11. Which metrics show the Shipping compartment is full, queues are backing up, and clients are retrying too aggressively?
+12. For callbacks and cached data, how do you avoid serving another order's or tenant's data during a temporary dependency outage?
 
-### 18.1. Gợi ý lời giải
+### 18.1. Suggested Solutions
 
-**Câu 1–4:** Nếu mọi lời gọi dùng pool chung, Shipping chậm giữ worker/connection và chặn Payment. Circuit breaker riêng theo Shipping giảm lời gọi vô ích; bulkhead chia tài nguyên; concurrency cap giới hạn số lời gọi Shipping in flight. Khi đầy, dùng queue có thời hạn hoặc fail fast theo SLA. Phải kiểm tra tài nguyên chung còn lại như DB pool hoặc CPU.
+**Q1–4:** With a shared pool, slow Shipping calls hold workers/connections and starve Payment. A dedicated breaker for Shipping cuts futile calls; bulkheads partition resources; concurrency caps bound in-flight Shipping calls. When full, use a bounded-wait queue or fail fast per SLA. Check remaining shared resources such as the DB pool or CPU.
 
-**Câu 5:** Với 50 calls/s và 0,2s, `L≈10`. Nếu vẫn xử lý hoàn tất 50 calls/s ở độ trễ 4s trong trạng thái ổn định, `L≈200`; đây là minh họa vì sao độ trễ tăng có thể làm bão hòa pool. Khi hệ thống quá tải thực, throughput và thời gian chờ sẽ thay đổi nên cần đo, không áp dụng cơ học.
+**Q5:** At 50 calls/s and 0.2s, `L ≈ 10`. If still completing 50 calls/s at 4s latency in steady state, `L ≈ 200`; this illustrates why higher latency saturates pools. Under real overload, throughput and wait times shift so measure directly rather than applying mechanically.
 
-**Câu 6–8:** Response suy giảm chỉ đúng khi hợp đồng cho phép. Một POST thanh toán mơ hồ phải dùng idempotency/reconciliation; breaker không rollback. Probe Half-open phải ít, có timeout, theo tiêu chí lỗi/chậm và công suất quan sát được; không có một con số probe mặc định đúng cho mọi tải.
+**Q6–8:** Degraded responses are valid only when the contract permits. Ambiguous payment POSTs require idempotency/reconciliation; breakers do not roll back. Half-open probes must be few, timed out, and judged by error/slowness thresholds and observed capacity; no single probe count fits every workload.
 
-**Câu 9–12:** Outbox/queue chỉ phù hợp khi đã ghi bền vững và có vận hành consumer đáng tin. `429` diễn đạt quota phía caller; `503` có thể diễn đạt thiếu năng lực service. Đo trạng thái breaker, in-flight, queue wait, fail-fast, retry, latency và kết quả nghiệp vụ. Cache, fallback và authorization phải cùng phạm vi tenant/đối tượng.
+**Q9–12:** Outbox/queues work only when durably persisted with reliable consumers. `429` signals caller quota; `503` signals lack of service capacity. Track breaker state, in-flight, queue wait, fail-fast counts, retries, latency, and business outcomes. Caches, fallbacks, and authorization must all enforce tenant and object boundaries.
 
-## 19. Checklist trước khi đưa cơ chế bảo vệ vào hợp đồng API
+## 19. Pre-Contract Checklist for Protective Mechanisms
 
-1. **Vẽ phụ thuộc và luồng request:** service nào gọi service nào, route nào bắt buộc/tùy chọn, dữ liệu nào có tác dụng phụ.
-2. **Xác định failure domain:** breaker theo dependency/operation phù hợp; không gộp mọi lỗi vào một breaker.
-3. **Phân loại kết quả:** timeout/5xx/slow-call khác validation, quyền và lỗi nghiệp vụ.
-4. **Thiết kế Closed/Open/Half-open:** cửa sổ, sample tối thiểu, ngưỡng, thời gian thử lại và số probe có giới hạn.
-5. **Cô lập tài nguyên thật:** chia bulkhead theo dependency/job/tenant với tài nguyên và quyền ưu tiên rõ.
-6. **Đặt concurrency limit:** nêu phạm vi instance/cluster, tài nguyên bị giới hạn và hành vi khi đầy.
-7. **Giới hạn queue:** không chờ vô hạn; xét deadline còn lại và admission control.
-8. **Phối hợp timeout/retry:** deadline xuyên suốt, backoff+jitter, retry budget, tránh nhân attempts giữa các tầng.
-9. **Phân biệt phương thức có tác dụng phụ:** timeout không chứng minh rollback; dùng idempotency và reconciliation khi cần.
-10. **Công bố fallback hợp lệ:** dữ liệu phụ có thể `UNAVAILABLE`/`STALE`, không giả thành công nghiệp vụ.
-11. **Giữ đúng HTTP semantics:** 429 cho quota, 503 cho tạm không phục vụ, 502/504 khi thực sự có vai trò gateway/upstream tương ứng, 202 khi đã chấp nhận xử lý theo hợp đồng.
-12. **Đừng coi `Retry-After` là bảo đảm phục hồi:** chỉ là lời khuyên về thời điểm; retry còn phải đúng ngữ nghĩa thao tác.
-13. **Không lộ thông tin nội bộ:** log/metrics có phân quyền, response có code ổn định và request ID, không lộ host/stack trace/credential.
-14. **Tôn trọng authorization khi suy giảm:** không dùng cache/ETag/fallback vượt quyền trên tenant/tài nguyên.
-15. **Kiểm thử tình huống xấu:** dependency chậm, down, hồi phục, probe fail, queue đầy, permit leak, nhiều instance, retry storm và POST response mất.
-16. **Đo hậu điều kiện:** không chỉ breaker state, còn latency client, tỷ lệ hoàn thành nghiệp vụ, tài nguyên còn lại và side effect bị trùng hay không.
-17. **Có quy trình vận hành:** cảnh báo, dashboard, cấu hình/tuning có owner, rollback và kế hoạch xử lý breaker bị kẹt hoặc quá nhạy.
+1. **Map dependencies and request flows:** who calls whom, which routes are mandatory/optional, which produce side effects.
+2. **Define failure domains:** scope breakers per dependency/operation; never lump everything into one breaker.
+3. **Classify outcomes:** separate timeouts/5xx/slow calls from validation, auth, and business errors.
+4. **Design Closed/Open/Half-open:** window, minimum samples, thresholds, cooldown, and bounded probes.
+5. **Isolate real resources:** partition bulkheads by dependency/job/tenant with clear resource and priority rules.
+6. **Set concurrency limits:** state instance vs. cluster scope, constrained resource, and full behavior.
+7. **Bound queues:** never wait infinitely; check remaining deadlines and admission control.
+8. **Coordinate timeouts/retries:** end-to-end deadlines, backoff+jitter, retry budgets, prevent multi-layer attempt multiplication.
+9. **Separate side-effecting methods:** timeouts do not prove rollback; apply idempotency and reconciliation when needed.
+10. **Publish valid fallbacks:** secondary data may be `UNAVAILABLE`/`STALE`; never fabricate business success.
+11. **Preserve HTTP semantics:** `429` for quotas, `503` for temporary unavailability, `502/504` when acting as gateway/proxy, `202` when durably accepted per contract.
+12. **Never treat `Retry-After` as a recovery guarantee:** it is timing advice only; retries still require operation-safe semantics.
+13. **Avoid leaking internals:** access-controlled logs/metrics, stable error codes and request IDs in responses, no hosts/stack traces/credentials.
+14. **Enforce authorization during degradation:** never let caches/ETags/fallbacks bypass tenant or resource permissions.
+15. **Test worst-case scenarios:** slow/down dependencies, recovery, failing probes, full queues, permit leaks, multi-instance, retry storms, lost POST responses.
+16. **Verify postconditions:** check not just breaker state, but client latency, business completion rate, remaining resources, and absence of duplicate side effects.
+17. **Maintain operational runbooks:** alerts, dashboards, owned tuning/config changes, rollbacks, and plans for stuck or overly sensitive breakers.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Circuit breaker**, **bulkhead** và **giới hạn đồng thời** là ba cách bảo vệ sự **sẵn sàng và ổn định** của API khi một dependency chậm, lỗi hoặc tải tăng bất thường. Circuit breaker giảm việc tiếp tục gọi một dependency đang suy yếu, thông qua các trạng thái **Closed–Open–Half-open**. Bulkhead cô lập phạm vi tài nguyên, giúp lỗi của một nhóm công việc không làm nghẽn toàn hệ thống. Concurrency limit chặn số công việc **đang xử lý** tăng không kiểm soát; nó khác với rate limit theo thời gian và cần phối hợp bounded queue, timeout và backpressure.
+**Circuit breakers**, **bulkheads**, and **concurrency limits** are three ways to protect API **availability and stability** when a dependency slows down, fails, or faces traffic spikes. Circuit breakers curb continuing to call a degrading dependency across **Closed–Open–Half-open** states. Bulkheads isolate resource pools so faults in one group do not stall the entire system. Concurrency limits cap **in-flight** work; they differ from time-window rate limits and work alongside bounded queues, timeouts, and backpressure.
 
-Ba cơ chế này chỉ thực sự hữu ích khi **được thiết kế cùng ngữ nghĩa API**. Client cần biết khi nào nhận `429` hay `503`, `Retry-After` nói lên điều gì, khi nào response được phép suy giảm và phải làm gì nếu một lệnh ghi timeout nhưng kết quả chưa rõ. Bên cung cấp cần bảo vệ quyền dữ liệu, side effect, giới hạn retry và hành vi phục hồi thay vì chỉ thêm một thư viện resilience vào code.
+These three mechanisms are truly effective only when **designed together with API semantics**. Clients need to know when to expect `429` vs. `503`, what `Retry-After` means, when responses may degrade, and what to do if a write times out with an uncertain outcome. Providers must protect data permissions, side effects, retry limits, and recovery behavior rather than merely dropping a resilience library into code.
 
-Khi đã xác định đúng dependency, ranh giới tài nguyên, hành vi lỗi và hợp đồng HTTP, các hệ thống tích hợp có thể **cô lập sự cố, từ chối sớm một cách có kiểm soát và phục hồi không khuếch đại tải**, đồng thời giữ tính đúng đắn của nghiệp vụ và khả năng tương thích giữa các bên.
+Once dependencies, resource boundaries, failure behaviors, and HTTP contracts are properly defined, integrated systems can **isolate faults, fail fast cleanly, and recover without load amplification**, while preserving business correctness and interoperability.

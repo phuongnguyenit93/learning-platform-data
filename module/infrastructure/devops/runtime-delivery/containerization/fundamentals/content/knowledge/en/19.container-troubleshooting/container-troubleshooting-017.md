@@ -1,154 +1,154 @@
-# Ghi lại giả thuyết, bằng chứng và cách tái hiện trước khi thay cấu hình
+# Recording Hypotheses, Evidence, and Reproduction Steps Before Changing Configuration
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, việc sửa lỗi bắt đầu bằng một hồ sơ sự cố đủ rõ để người khác hiểu điều gì đã xảy ra, vì sao nhóm nghi ngờ một nguyên nhân và cách kiểm chứng nhận định đó. Khi thay cấu hình ngay sau khi thấy một triệu chứng, ta có thể vô tình xóa mất bằng chứng, thay đổi nhiều biến cùng lúc hoặc làm lỗi biến mất mà không biết yếu tố nào đã tác động.
+In the **Common Container Troubleshooting** chapter, fixing an incident starts with an incident record clear enough for someone else to understand what happened, why the team suspects a cause, and how to test that claim. Changing configurations immediately after spotting a symptom risks destroying evidence, shifting multiple variables at once, or making the symptom vanish without knowing which change mattered.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, sự cố container có thể xuất phát từ image, command, runtime, namespaces, cgroups, network, volume, quyền file hoặc dependency bên ngoài. Một báo cáo tốt phải phân biệt dữ kiện quan sát được với suy luận, ghi lại image và cấu hình đúng tại thời điểm xảy ra, mô tả giả thuyết có thể kiểm chứng, rồi đưa ra cách tái hiện an toàn. Chỉ sau khi đã lưu bằng chứng và xác định thử nghiệm, nhóm mới thay đổi cấu hình trong phạm vi kiểm soát.
+Within **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, container incidents can originate in images, commands, runtimes, namespaces, cgroups, networking, volumes, file permissions, or external dependencies. A solid report separates observed facts from interpretations, records the exact image and configuration active at failure time, states a testable hypothesis, and defines a safe reproduction. Only after preserving evidence and defining an experiment should the team modify configuration in a controlled scope.
 
-## 1. Vì sao phải ghi nhận trước khi thay đổi?
+## 1. Why Document Before Making Changes?
 
-Một sự cố thường chỉ tồn tại trong một trạng thái nhất định: container có thể restart, image được cập nhật, volume bị thay thế, log bị rotate hoặc cấu hình được deploy lại. Mỗi hành động sửa chữa có thể làm trạng thái ban đầu biến mất.
+Incidents often exist only within a transient state: containers restart, images update, volumes get replaced, logs rotate, or configs redeploy. Every hasty fix can erase the original state.
 
-Ghi nhận trước giúp:
+Documenting first helps you:
 
-- Giữ lại trạng thái và dấu vết tại thời điểm lỗi.
-- Phân biệt nguyên nhân gốc với triệu chứng đi kèm.
-- Cho phép người khác kiểm tra lại kết luận.
-- Tránh thay nhiều tham số rồi không biết thay đổi nào có tác dụng.
-- Tạo điều kiện tái hiện trong môi trường an toàn.
-- So sánh trước và sau khi sửa.
-- Rút kinh nghiệm và ngăn sự cố tái diễn.
+- Preserve state and traces from the time of failure.
+- Separate root causes from downstream symptoms.
+- Enable peers to verify your conclusions.
+- Avoid changing many parameters at once and losing track of what worked.
+- Create safe reproduction conditions.
+- Compare before and after states objectively.
+- Learn lessons and prevent recurrence.
 
-Một câu như “container không chạy, tăng memory lên 2 GiB thì hết” chưa phải hồ sơ điều tra. Nó không cho biết container đã dùng bao nhiêu memory, có OOM event hay không, image nào được chạy, giới hạn cũ là bao nhiêu, tải tại thời điểm đó thế nào và vì sao 2 GiB là mức phù hợp.
+A note like "container wouldn't run, bumped memory to 2 GiB and it worked" is not an investigation record. It omits how much memory was used, whether an OOM event occurred, which image ran, what the prior limit was, what load existed, and why 2 GiB is appropriate.
 
-Một hồ sơ có thể kiểm chứng sẽ ghi rõ: container nào gặp lỗi, thời điểm nào, biểu hiện quan sát được, số liệu liên quan, giả thuyết, bằng chứng ủng hộ và phản bác, cách tái hiện, thay đổi đã thử và kết quả đo lại.
+A verifiable record states: which container failed, when, observed symptoms, relevant metrics, hypotheses, supporting and contradicting evidence, reproduction steps, tested changes, and re-measured results.
 
-## 2. Phân biệt sự kiện, quan sát, suy luận và giả thuyết
+## 2. Distinguishing Events, Observations, Interpretations, and Hypotheses
 
-Bốn khái niệm này cần được tách rõ.
+Keep these four concepts distinct:
 
-- **Sự kiện (event):** điều đã xảy ra và có dấu thời gian, chẳng hạn container chuyển sang Exited lúc 10:42:18.
-- **Quan sát (observation):** dữ liệu thu được từ công cụ hoặc hệ thống, chẳng hạn exit code là 137 và OOMKilled là true.
-- **Suy luận (interpretation):** ý nghĩa mà người điều tra rút ra từ dữ liệu, chẳng hạn tiến trình có khả năng bị kernel kết thúc do memory pressure.
-- **Giả thuyết (hypothesis):** một lời giải thích có thể kiểm chứng, chẳng hạn memory limit 256 MiB không đủ cho peak native memory của ứng dụng trong lúc khởi động.
+- **Event:** something that happened with a timestamp—e.g., container transitioned to `Exited` at `10:42:18`.
+- **Observation:** data gathered from a tool or system—e.g., exit code `137` and `OOMKilled` is `true`.
+- **Interpretation:** meaning inferred by the investigator from data—e.g., the process was likely killed by the kernel due to memory pressure.
+- **Hypothesis:** a testable explanation—e.g., a 256 MiB memory limit is insufficient for the application's native memory peak during startup.
 
-Ví dụ:
+Example:
 
-| Loại | Ghi nhận |
+| Type | Record |
 |---|---|
-| Sự kiện | API restart ba lần từ 10:40 đến 10:43 |
-| Quan sát | Hai lần thoát có exit code 137; lần gần nhất OOMKilled=true |
-| Suy luận | Có bằng chứng container bị kết thúc do OOM trong ít nhất hai lần |
-| Giả thuyết | Peak memory khi nạp cache vượt giới hạn cgroup 256 MiB |
-| Cách kiểm chứng | Thu thập memory.current, memory.events và tải khởi động trong môi trường tái hiện |
+| Event | API restarted three times between 10:40 and 10:43 |
+| Observation | Two exits had exit code `137`; latest had `OOMKilled=true` |
+| Interpretation | Evidence indicates container termination by OOM in at least two runs |
+| Hypothesis | Peak memory during cache warmup exceeds the 256 MiB cgroup limit |
+| Verification | Collect `memory.current`, `memory.events`, and startup load in reproduction |
 
-Không ghi suy luận thành sự thật. “Database chậm” có thể chỉ là giả thuyết khi dữ liệu hiện có mới cho thấy API timeout. Có thể nguyên nhân là DNS, network, connection pool, CPU throttling hoặc cấu hình timeout quá thấp.
+Never record interpretations as facts. "Database is slow" is only a hypothesis when current data only shows API timeouts. The cause could be DNS, networking, connection pools, CPU throttling, or overly tight timeout settings.
 
-### 2.1. Viết quan sát có thể kiểm chứng
+### 2.1. Writing Verifiable Observations
 
-Một quan sát tốt thường trả lời:
+A strong observation answers:
 
-- Thành phần nào được đo?
-- Công cụ hoặc nguồn dữ liệu nào cung cấp?
-- Giá trị và đơn vị là gì?
-- Thời điểm hoặc khoảng thời gian nào?
-- Môi trường nào?
-- Có giới hạn hoặc sai số nào?
+- Which component was measured?
+- Which tool or data source reported it?
+- What value and unit were observed?
+- At what timestamp or time range?
+- In which environment?
+- What limits or margins of error apply?
 
-Ví dụ chưa đủ rõ:
+Vague example:
 
 ~~~text
-CPU cao và app chậm.
+High CPU and app is slow.
 ~~~
 
-Ví dụ tốt hơn:
+Better example:
 
 ~~~text
-Trong khoảng 10:41:00-10:46:00 UTC+7, docker stats của container
-catalog-api ghi nhận CPU dao động 185%-205%. Cùng thời gian,
-p95 latency của endpoint /orders tăng từ 180 ms lên 1,4 s.
-Container ID và image digest được ghi trong hồ sơ triển khai.
+Between 10:41:00-10:46:00 UTC+7, docker stats on container
+catalog-api recorded CPU fluctuating between 185%-205%. During the
+same window, p95 latency on /orders rose from 180 ms to 1.4 s.
+Container ID and image digest are recorded in the deploy log.
 ~~~
 
-Ví dụ thứ hai cho biết metric, khoảng thời gian, đơn vị và mối tương quan. Nó vẫn chưa chứng minh CPU cao là nguyên nhân; cần thêm bằng chứng và thử nghiệm.
+The second example captures metrics, time window, units, and correlation. It still does not prove high CPU caused the slowness; further evidence and experiments are needed.
 
-### 2.2. Không trộn dữ liệu đo với nhận xét
+### 2.2. Never Mix Measured Data with Commentary
 
-Trong incident record, tách cột “bằng chứng” và “diễn giải”. Ví dụ:
+In an incident record, separate "Evidence" and "Tentative Interpretation" columns. Example:
 
-| Bằng chứng | Diễn giải tạm thời |
+| Evidence | Tentative Interpretation |
 |---|---|
-| DNS lookup từ API trả về IP của service database | DNS service name đang phân giải được tại thời điểm thử |
-| TCP connect tới database:5432 timeout | Đường kết nối hoặc service đích chưa phản hồi trong thời hạn |
-| Database log ghi recovery in progress | Database chưa hoàn tất recovery |
-| API restart sau 3 lần connect timeout | Ứng dụng có thể thoát khi dependency chưa sẵn sàng |
+| DNS lookup from API returns database service IP | Service-name DNS resolved at test time |
+| TCP connect to `database:5432` times out | Path or target service did not respond within timeout |
+| Database logs show `recovery in progress` | Database has not finished recovery yet |
+| API restarted after 3 connect timeouts | App may exit when dependencies are not ready |
 
-Cách ghi này giúp người đọc biết điều gì đã đo được và điều gì vẫn cần chứng minh.
+This tells readers what was measured versus what remains to be proven.
 
-## 3. Xác định phạm vi và tác động của sự cố
+## 3. Defining Incident Scope and Impact
 
-Trước khi tìm nguyên nhân, cần xác định chính xác phạm vi. Một lỗi chỉ ảnh hưởng một replica có thể khác với lỗi trên toàn bộ service hoặc toàn cluster.
+Before hunting for root causes, define the exact blast radius. A failure affecting one replica differs from one hitting an entire service or cluster.
 
-Ghi nhận:
+Record:
 
-- Service, project hoặc workload bị ảnh hưởng.
-- Container ID và tên container.
-- Host hoặc node đang chạy.
-- Environment: development, staging hay production.
-- Region, availability zone hoặc cluster nếu có.
-- Phiên bản ứng dụng và image digest.
-- Thời điểm bắt đầu, thời điểm phát hiện và thời điểm phục hồi.
-- Số replica bị ảnh hưởng và số replica còn hoạt động.
-- Chức năng người dùng bị ảnh hưởng.
-- Mức độ ảnh hưởng: request lỗi, latency tăng, dữ liệu chậm cập nhật hay downtime.
-- Có workload khác trên cùng host gặp triệu chứng tương tự không.
+- Affected service, project, or workload.
+- Container ID and container name.
+- Host or node running it.
+- Environment: development, staging, or production.
+- Region, availability zone, or cluster if applicable.
+- Application version and image digest.
+- Start time, detection time, and recovery time.
+- Number of impacted replicas vs. healthy replicas.
+- Impacted user functionality.
+- Severity: failed requests, higher latency, stale data, or downtime.
+- Whether other workloads on the same host exhibit similar symptoms.
 
-### 3.1. Phân biệt triệu chứng theo phạm vi
+### 3.1. Narrowing by Observed Scope
 
-| Phạm vi quan sát | Hướng điều tra ban đầu |
+| Observed Scope | Initial Investigation Direction |
 |---|---|
-| Một container | Command, process, local filesystem, resource limit hoặc instance-specific state |
-| Tất cả replica của một service | Image/config rollout, dependency chung, network policy hoặc secret |
-| Nhiều service trên cùng host | Host resource pressure, daemon, kernel, storage hoặc network |
-| Nhiều node trong cluster | Control plane, shared storage, DNS, registry hoặc hạ tầng chung |
-| Chỉ một vùng hoặc một nhóm người dùng | Routing, load balancer, zone dependency hoặc dữ liệu theo vùng |
+| Single container | Command, process, local filesystem, resource limit, or instance-specific state |
+| All replicas of one service | Image/config rollout, shared dependency, network policy, or secret |
+| Multiple services on one host | Host resource pressure, daemon, kernel, storage, or host networking |
+| Multiple nodes across a cluster | Control plane, shared storage, DNS, registry, or shared infrastructure |
+| Single region or user cohort | Routing, load balancer, zonal dependency, or regional data |
 
-Đây là hướng ưu tiên, không phải kết luận. Một lỗi ở dependency chung có thể chỉ biểu hiện trên một replica do tải hoặc timing khác nhau.
+These are starting priorities, not conclusions. A shared-dependency bug may appear on only one replica initially due to traffic skew or timing.
 
-### 3.2. Ghi rõ điều chưa biết
+### 3.2. Document Unknowns Explicitly
 
-Không cần chờ hiểu toàn bộ sự cố mới tạo hồ sơ. Hãy ghi rõ các khoảng trống:
+You do not need complete answers before starting the record. List gaps openly:
 
 ~~~text
-Đã xác nhận:
-- Chỉ replica api-2 restart.
-- Hai replica còn lại vẫn phục vụ request.
-- Image digest giống nhau trên cả ba replica.
+Confirmed:
+- Only replica api-2 is restarting.
+- The other two replicas continue serving requests.
+- Image digest is identical across all three replicas.
 
-Chưa xác nhận:
-- Host api-2 có memory pressure hay không.
-- Volume của api-2 có khác quyền sở hữu không.
-- Lỗi bắt đầu trước hay sau lần rotate secret gần nhất.
+Unconfirmed:
+- Whether host api-2 has memory pressure.
+- Whether api-2's volume has different ownership.
+- Whether errors began before or after the latest secret rotation.
 ~~~
 
-Danh sách chưa biết giúp nhóm chọn bước thu thập tiếp theo mà không biến suy đoán thành kết luận.
+Listing unknowns guides the next collection steps without turning guesses into facts.
 
-## 4. Ghi nhận định danh chính xác của container và image
+## 4. Recording Exact Container and Image Identifiers
 
-Tên container có thể được tái sử dụng. Tag image như latest có thể trỏ tới digest khác theo thời gian. Để tái hiện, cần nhận diện chính xác artifact và instance đã gặp lỗi.
+Container names can be reused. Mutable tags like `latest` can move to different digests over time. Reproduction requires identifying the exact artifact and instance that failed.
 
-Thu thập ít nhất:
+Collect at minimum:
 
-- Container ID đầy đủ.
-- Container name và Compose project/service nếu có.
-- Image reference và image ID.
-- Registry digest của image đã chạy.
+- Full container ID.
+- Container name and Compose project/service if applicable.
+- Image reference and image ID.
+- Registry digest of the running image.
 - Platform/architecture.
-- Creation time, StartedAt, FinishedAt.
-- Hostname hoặc node.
-- Docker Engine/runtime version nếu liên quan.
-- Restart count và exit code.
+- Creation time, `StartedAt`, `FinishedAt`.
+- Hostname or node.
+- Docker Engine/runtime version if relevant.
+- Restart count and exit code.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker ps -a --no-trunc
@@ -158,31 +158,31 @@ docker version
 docker info
 ~~~
 
-Để lấy một số trường ngắn:
+Extract compact fields:
 
 ~~~bash
 docker inspect --format 'ID={{.Id}} Name={{.Name}} Image={{.Image}} Status={{.State.Status}} Exit={{.State.ExitCode}}' api
 ~~~
 
-Lấy image ID của container:
+Get container's image ID:
 
 ~~~bash
 docker inspect --format '{{.Image}}' api
 ~~~
 
-Lấy metadata image:
+Get image metadata:
 
 ~~~bash
 docker image inspect --format 'ID={{.Id}} OS={{.Os}} Arch={{.Architecture}} User={{.Config.User}}' example/api:1.4.2
 ~~~
 
-Khi cần tái hiện chính xác, dùng digest bất biến nếu registry cung cấp. Không dựa vào tag có thể thay đổi mà không ghi lại digest tương ứng.
+For exact reproduction, use immutable digests where provided by the registry. Never rely solely on mutable tags without recording the resolved digest.
 
-### 4.1. Image digest và tag
+### 4.1. Image Digest vs. Tag
 
-Tag là nhãn dễ đọc, ví dụ example/api:1.4.2. Digest nhận diện nội dung image manifest hoặc index cụ thể. Nếu tag được đẩy lại, cùng một tag có thể trỏ tới nội dung khác.
+A tag is a readable label like `example/api:1.4.2`. A digest identifies the exact content of an image manifest or index. If a tag is re-pushed, the same tag points to different content.
 
-Ghi nhận cả hai:
+Record both:
 
 ~~~text
 Image reference: registry.example.com/catalog/api:1.4.2
@@ -190,181 +190,181 @@ Resolved digest: sha256:...
 Platform: linux/amd64
 ~~~
 
-Không điền digest giả vào hồ sơ. Nếu chưa lấy được, ghi “chưa thu thập” và chỉ rõ nguồn cần kiểm tra.
+Never fabricate placeholder digests in incident records. If not yet retrieved, mark `"not yet collected"` and state where to check.
 
-### 4.2. Container ID và service name
+### 4.2. Container ID vs. Service Name
 
-Trong Compose, service name có thể giữ nguyên qua nhiều lần recreate nhưng container ID thay đổi. Nếu so sánh logs hoặc metrics, phải xác định đúng instance và thời điểm.
+In Compose, the service name stays constant across recreations while the container ID changes. When comparing logs or metrics, track the exact instance and timestamp.
 
-Ghi service name để hiểu vai trò, container ID để phân biệt instance, image digest để xác định artifact.
+Record service name for role, container ID for instance, and image digest for artifact.
 
-## 5. Lưu cấu hình hiệu lực tại thời điểm xảy ra lỗi
+## 5. Saving Effective Configuration at Failure Time
 
-Dockerfile chỉ mô tả mặc định của image. Cấu hình container thực tế còn chịu ảnh hưởng của docker run, Compose, runtime override và môi trường triển khai.
+A Dockerfile describes only image defaults. Actual runtime container config reflects `docker run` flags, Compose merges, runtime overrides, and environment injection.
 
-Những nhóm cấu hình cần ghi:
+Configuration groups to record:
 
-- Entrypoint, Cmd, Path và Args.
-- Working directory và user.
-- Environment variable names và trạng thái có/không; không lưu secret dạng rõ.
-- CPU, memory, swap và PIDs limit.
-- Restart policy và health check.
-- Network mode, network membership và port mapping.
-- Mounts, volume source/destination và read-only flag.
-- Capability, security options và read-only root filesystem.
-- DNS, hostname và resolver configuration nếu liên quan.
+- `Entrypoint`, `Cmd`, `Path`, and `Args`.
+- Working directory and user.
+- Environment variable names and presence; never record plaintext secrets.
+- CPU, memory, swap, and PIDs limits.
+- Restart policy and health check.
+- Network mode, network membership, and port mappings.
+- Mounts, volume sources/destinations, and read-only flags.
+- Capabilities, security options, and read-only root filesystem.
+- DNS, hostname, and resolver settings if relevant.
 
-Dùng inspect:
+Use `inspect`:
 
 ~~~bash
 docker inspect api
 ~~~
 
-Có thể xuất một số trường cần thiết:
+Export selected fields:
 
 ~~~bash
 docker inspect --format 'Path={{.Path}} Args={{json .Args}} User={{.Config.User}} Workdir={{.Config.WorkingDir}} Restart={{.HostConfig.RestartPolicy.Name}} Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} PidsLimit={{.HostConfig.PidsLimit}}' api
 ~~~
 
-Không đưa toàn bộ inspect output vào ticket công khai nếu có thể chứa environment, mount path hoặc thông tin nhạy cảm. Chọn trường cần thiết và rà soát trước khi chia sẻ.
+Never paste full `inspect` dumps into public tickets if they may expose environment variables, mount paths, or sensitive details. Select needed fields and review before sharing.
 
-### 5.1. Cấu hình Compose đã resolve
+### 5.1. Resolved Compose Configuration
 
-Với Compose, có thể xem cấu hình đã hợp nhất và nội suy:
+With Compose, view the merged and interpolated configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này có thể hiển thị giá trị secret hoặc credential được nội suy. Chỉ lưu bản đã che dữ liệu nhạy cảm, hoặc trích đúng phần cấu hình cần thiết. Ghi phiên bản Compose và các file override được sử dụng.
+This command can print interpolated secrets or credentials. Store only redacted output or extract non-sensitive snippets. Record the Compose version and all override files applied.
 
-Cần phân biệt:
+Distinguish among:
 
-- File Compose nguồn.
-- Giá trị sau nội suy từ environment.
-- Cấu hình container thực tế đã tạo.
-- Giá trị ứng dụng thực sự đọc sau khi áp dụng precedence bên trong framework.
+- Source Compose files.
+- Values after environment interpolation.
+- Actual created container config.
+- Effective values read by the app after framework precedence rules.
 
-Nếu cần xác định điều gì thực sự có hiệu lực, kiểm tra cả container metadata và diagnostics an toàn từ ứng dụng.
+To verify what actually took effect, inspect both container metadata and safe app diagnostics.
 
-### 5.2. Lưu dấu vết cấu hình trước và sau deploy
+### 5.2. Recording Configuration Before and After Deploy
 
-Nếu sự cố bắt đầu ngay sau deploy, ghi lại:
+If an incident started right after deployment, record:
 
-- Image digest trước và sau.
-- Commit/source revision.
-- Thay đổi Dockerfile hoặc Compose.
-- Environment/config revision.
-- Secret version hoặc rotation timestamp, không ghi secret value.
-- Thay đổi resource limit.
-- Thay đổi network, volume hoặc policy.
-- Thời điểm rollout và thời điểm lỗi đầu tiên.
+- Before and after image digests.
+- Commit/source revisions.
+- Dockerfile or Compose diffs.
+- Environment/config revisions.
+- Secret version or rotation timestamp (never secret values).
+- Resource limit changes.
+- Network, volume, or policy changes.
+- Rollout timestamp and first error timestamp.
 
-Không chỉ ghi “vừa deploy”. Hãy xác định thay đổi nào diễn ra, thời gian nào và workload nào nhận thay đổi.
+Never write simply `"just deployed"`. State exactly what changed, when, and which workloads received it.
 
-## 6. Thu thập logs, events và timestamps
+## 6. Collecting Logs, Events, and Timestamps
 
-Logs thường cung cấp ngữ cảnh ứng dụng, còn events ghi nhận thay đổi trạng thái ở runtime. Hai nguồn này bổ sung cho nhau.
+Logs supply application context, while events capture runtime state transitions. Both complement each other.
 
-### 6.1. Container logs
+### 6.1. Container Logs
 
 ~~~bash
 docker logs --timestamps --tail 300 api
 docker logs --since 15m api
 ~~~
 
-Lưu ý:
+Notes:
 
-- Giữ timestamp.
-- Ghi rõ timezone.
-- Thu thập khoảng trước và sau thời điểm lỗi.
-- Lấy log của các lần restart liên quan.
-- Ghi logging driver và giới hạn retention.
-- Phân biệt log ứng dụng với log daemon.
-- Che token, password, session ID và dữ liệu cá nhân.
+- Preserve timestamps.
+- Specify timezone.
+- Collect windows before and after the failure.
+- Capture logs from prior restart attempts.
+- Note the logging driver and retention limits.
+- Distinguish application logs from daemon logs.
+- Mask tokens, passwords, session IDs, and personal data.
 
-Nếu ứng dụng ghi log vào file thay vì stdout/stderr, xác định đường dẫn và nơi lưu file. Đừng giả định docker logs chứa toàn bộ log của ứng dụng.
+If the app writes logs to files instead of `stdout`/`stderr`, note the log path and storage location. Never assume `docker logs` holds every log produced by the app.
 
-### 6.2. Docker events
+### 6.2. Docker Events
 
-Có thể xem events trong một khoảng thời gian:
+Query events over a time window:
 
 ~~~bash
 docker events --since 15m --until 0m
 ~~~
 
-Events có thể cho thấy container create, start, die, stop, kill, health_status hoặc các thay đổi liên quan. Event retention và chi tiết có thể phụ thuộc daemon/runtime; thu thập sớm khi sự cố đang diễn ra.
+Events trace container `create`, `start`, `die`, `stop`, `kill`, `health_status`, and related actions. Event retention and detail depend on daemon/runtime; collect early while the incident is fresh.
 
-Lọc theo container khi phù hợp:
+Filter by container where helpful:
 
 ~~~bash
 docker events --filter container=api --since 15m
 ~~~
 
-Nếu tên container có thể được tái sử dụng, ưu tiên xác định ID chính xác.
+Because container names can be reused, prefer exact container IDs.
 
-### 6.3. Đồng bộ thời gian
+### 6.3. Time Synchronization
 
-Khi ghép log từ nhiều nguồn, timestamp không đồng bộ có thể làm sai thứ tự sự kiện. Ghi:
+When merging logs from multiple sources, skewed clocks distort event ordering. Record:
 
-- Timezone hiển thị.
-- Nguồn timestamp.
-- Host/node phát sinh.
-- Độ lệch đồng hồ nếu đã biết.
-- Khoảng thời gian log được thu thập.
+- Displayed timezone.
+- Timestamp source.
+- Originating host/node.
+- Known clock skew.
+- Collection time range.
 
-Nếu một hệ thống ghi UTC và hệ thống khác ghi giờ địa phương, chuẩn hóa khi phân tích nhưng giữ lại timestamp gốc trong bằng chứng.
+If one system logs UTC and another logs local time, normalize for analysis while keeping raw timestamps in the evidence.
 
-### 6.4. Tạo timeline
+### 6.4. Building a Timeline
 
-Ví dụ:
+Example:
 
-| Thời điểm (UTC+7) | Nguồn | Sự kiện |
+| Time (UTC+7) | Source | Event |
 |---|---|---|
-| 10:00:00 | Deployment log | Bắt đầu rollout image mới |
-| 10:01:12 | Docker event | Container api-2 start |
-| 10:01:14 | Application log | Kết nối database timeout |
-| 10:01:16 | Docker event | Container api-2 die, exit 1 |
-| 10:01:20 | Runtime metadata | Restart count tăng |
-| 10:02:05 | Monitoring | Error rate của API tăng |
+| 10:00:00 | Deployment log | Started rollout of new image |
+| 10:01:12 | Docker event | Container `api-2` started |
+| 10:01:14 | Application log | Database connection timed out |
+| 10:01:16 | Docker event | Container `api-2` died, exit `1` |
+| 10:01:20 | Runtime metadata | Restart count incremented |
+| 10:02:05 | Monitoring | API error rate climbed |
 
-Timeline không chứng minh quan hệ nhân quả. Nó giúp sắp xếp các dấu vết và xác định giả thuyết nào đáng kiểm tra trước.
+A timeline does not prove causality; it aligns clues and prioritizes which hypotheses to test first.
 
-## 7. Thu thập metrics và resource state
+## 7. Collecting Metrics and Resource State
 
-Metrics giúp kiểm tra giả thuyết về CPU, memory, I/O, network hoặc số process. Một số liệu đơn lẻ thường không đủ; cần khoảng thời gian bao quanh sự cố.
+Metrics test hypotheses about CPU, memory, I/O, network, or task counts. Single points are rarely sufficient; gather a window around the incident.
 
-### 7.1. docker stats
+### 7.1. `docker stats`
 
 ~~~bash
 docker stats --no-stream api
 ~~~
 
-Nếu sự cố đã qua, có thể không còn lấy được usage tại thời điểm lỗi. Dùng hệ thống metrics có lưu lịch sử nếu đã được cấu hình. Không suy ra mức memory lúc OOM từ số đo sau khi container đã restart.
+If the failure already passed, live usage may no longer reflect failure conditions. Query historical monitoring metrics if configured. Never infer memory usage at OOM time from readings taken after a restart.
 
-### 7.2. Kiểm tra OOM và restart
+### 7.2. Checking OOM and Restarts
 
 ~~~bash
 docker inspect --format 'Exit={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' api
 ~~~
 
-Trên Linux cgroup v2, các file như memory.current, memory.max và memory.events giúp kiểm tra memory usage, limit và sự kiện OOM. Cần xác định đúng cgroup path và parent hierarchy.
+On Linux cgroup v2, `memory.current`, `memory.max`, and `memory.events` inspect usage, caps, and OOM events. Confirm the exact cgroup path and parent hierarchy.
 
-### 7.3. CPU và throttling
+### 7.3. CPU and Throttling
 
-CPU usage cao không tự chứng minh container thiếu CPU. Ghi thêm quota, weight, cpuset, throttling counter, latency và throughput. Với cgroup v2, cpu.stat và cpu.max có thể cung cấp bằng chứng bổ sung.
+High CPU% alone does not prove CPU starvation. Record quotas, weights, cpusets, throttling counters, latency, and throughput. On cgroup v2, `cpu.stat` and `cpu.max` provide additional evidence.
 
-### 7.4. Network và storage
+### 7.4. Network and Storage
 
-Nếu giả thuyết liên quan network, ghi RX/TX, connection errors, DNS result, timeout, retransmission hoặc metric của network plugin. Nếu liên quan storage, ghi block I/O, latency, queue depth, filesystem usage và volume driver metrics.
+For network hypotheses, record RX/TX, connection errors, DNS outputs, timeouts, retransmissions, or plugin metrics. For storage, record block I/O, latency, queue depth, filesystem usage, and volume driver metrics.
 
-Không dùng NET I/O thay cho latency hoặc BLOCK I/O thay cho dung lượng volume. Mỗi metric phải có tên, đơn vị, nguồn và khoảng lấy mẫu.
+Never substitute `NET I/O` for latency or `BLOCK I/O` for volume capacity. Every metric must include name, unit, source, and sampling interval.
 
-## 8. Kiểm tra network, mount và filesystem
+## 8. Checking Networks, Mounts, and Filesystems
 
-Container có thể gặp lỗi do cấu hình mount hoặc network khác với giả định của người vận hành.
+Containers often fail because live mounts or networks differ from operator assumptions.
 
-### 8.1. Network membership
+### 8.1. Network Membership
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' api
@@ -372,141 +372,141 @@ docker network ls
 docker network inspect app_backend
 ~~~
 
-Ghi network name, driver, subnet, alias, IP tại thời điểm quan sát và service nào cùng network. IP container có thể thay đổi khi recreate; không dùng IP cũ làm bằng chứng cho lần chạy mới.
+Record network name, driver, subnet, aliases, observed IPs, and co-located services. Container IPs change across recreations; never cite an old IP as proof for a new run.
 
-Nếu service name không phân giải được, lưu kết quả DNS từ đúng network và đúng container client.
+If a service name fails to resolve, capture DNS lookups from the exact client container and network.
 
-### 8.2. Mounts và volume
+### 8.2. Mounts and Volumes
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 docker volume inspect app-data
 ~~~
 
-Ghi source, destination, type, read/write mode và volume driver. Với bind mount, ghi filesystem/host path ở mức cần thiết; không đưa đường dẫn chứa thông tin nhạy cảm vào báo cáo không phù hợp.
+Record source, destination, type, read/write mode, and volume driver. For bind mounts, record filesystem/host paths carefully without exposing sensitive paths in inappropriate reports.
 
-Mount có thể che nội dung sẵn có trong image. Nếu executable hoặc config biến mất sau khi mount, cần ghi cả image path ban đầu và mount destination thực tế.
+Mounts can hide pre-existing image contents. If binaries or configs disappear after mounting, document both the original image path and the live mount destination.
 
-### 8.3. Permission và danh tính tiến trình
+### 8.3. Permissions and Process Identity
 
-Ghi UID/GID hiệu lực, owner/group/mode của đường dẫn cần đọc/ghi, supplementary groups và user namespace mapping nếu liên quan.
+Record effective UID/GID, owner/group/mode on target paths, supplementary groups, and user namespace mappings if relevant.
 
-Không chỉ ghi “permission denied”. Ghi chính xác process nào, thao tác nào, đường dẫn nào và quyền file tại thời điểm đó.
+Never write simply `"permission denied"`. Record which process, operation, path, and file permissions existed at that moment.
 
-### 8.4. Không thay đổi dữ liệu để thử trước khi sao lưu
+### 8.4. Do Not Mutate Data to Test Before Backing Up
 
-Không chown đệ quy, xóa file, sửa permission hoặc mount lại volume production chỉ để xem lỗi có biến mất. Trước khi thử, lưu metadata và xác định ảnh hưởng tới dữ liệu. Nếu cần kiểm chứng, dùng snapshot hoặc bản sao dữ liệu phù hợp trong môi trường cô lập.
+Never run recursive `chown`, delete files, alter permissions, or reattach production volumes just to see if errors vanish. Save metadata and assess data impact first. To verify, use snapshots or isolated copies.
 
-## 9. Xây dựng giả thuyết có thể kiểm chứng
+## 9. Formulating Testable Hypotheses
 
-Một giả thuyết tốt giải thích được triệu chứng và đưa ra dự đoán quan sát được. Nó phải có khả năng bị bác bỏ bằng một phép thử.
+A good hypothesis explains the symptom and yields observable predictions. It must be falsifiable through an experiment.
 
-Mẫu viết:
-
-~~~text
-Giả thuyết:
-Do [nguyên nhân cụ thể], thành phần [X] tạo ra [triệu chứng Y]
-trong điều kiện [điều kiện Z].
-
-Bằng chứng ủng hộ:
-- [Bằng chứng 1]
-- [Bằng chứng 2]
-
-Bằng chứng phản bác hoặc còn thiếu:
-- [Bằng chứng 3]
-- [Thông tin chưa thu thập]
-
-Dự đoán nếu giả thuyết đúng:
-- [Kết quả có thể quan sát khi tái hiện]
-
-Phép thử:
-- [Thao tác cụ thể, có kiểm soát]
-
-Tiêu chí bác bỏ:
-- [Điều kiện cho thấy giả thuyết không giải thích được lỗi]
-~~~
-
-Ví dụ:
+Template:
 
 ~~~text
-Giả thuyết H1:
-API thoát trong startup vì database chưa sẵn sàng và ứng dụng
-kết thúc sau lần kết nối đầu tiên thất bại.
+Hypothesis:
+Because of [specific cause], component [X] produces [symptom Y]
+under [condition Z].
 
-Bằng chứng ủng hộ:
-- Log API ghi connection timeout lúc 10:01:14.
-- Database health status chuyển healthy lúc 10:01:32.
-- Container API exit code 1 lúc 10:01:16.
+Supporting evidence:
+- [Evidence 1]
+- [Evidence 2]
 
-Bằng chứng còn thiếu:
-- Chưa xác nhận API có retry hay không.
-- Chưa tái hiện với cùng image digest và cấu hình.
+Contradicting or missing evidence:
+- [Evidence 3]
+- [Uncollected info]
 
-Dự đoán:
-Nếu database khởi động chậm hơn API, lỗi sẽ xuất hiện lặp lại.
-Nếu database đã healthy trước khi API start, lỗi có thể không xuất hiện.
+Prediction if true:
+- [Observable result during reproduction]
 
-Phép thử:
-Trong staging, khởi động database với delay có kiểm soát,
-giữ nguyên image và cấu hình API, thu thập logs/timestamps.
+Test:
+- [Specific, controlled action]
+
+Falsification criteria:
+- [Result proving this hypothesis cannot explain the failure]
 ~~~
 
-### 9.1. Tránh giả thuyết mơ hồ
+Example:
 
-Giả thuyết “Docker bị lỗi” không chỉ rõ cơ chế và khó kiểm chứng. Hãy thu hẹp:
+~~~text
+Hypothesis H1:
+API exits during startup because the database is not ready yet and the
+app terminates after its first failed connection.
 
-- “Container không resolve được hostname database trên network backend.”
-- “Runtime image thiếu dynamic loader mà binary yêu cầu.”
-- “UID 10001 không có quyền ghi vào volume được mount tại /var/lib/app.”
-- “Memory cgroup chạm memory.max trong giai đoạn nạp cache.”
-- “Compose command override truyền thiếu tham số bắt buộc.”
+Supporting evidence:
+- API log shows connection timeout at 10:01:14.
+- Database health turns healthy at 10:01:32.
+- API container exits with code 1 at 10:01:16.
 
-Mỗi giả thuyết nên gắn với một dự đoán cụ thể.
+Missing evidence:
+- Whether API implements retries is unconfirmed.
+- Not yet reproduced with identical image digest and config.
 
-### 9.2. Xếp hạng giả thuyết
+Prediction:
+If the database starts slower than the API, the failure recurs.
+If the database is healthy before API starts, the failure disappears.
 
-Có thể xếp theo:
+Test:
+In staging, start the database with a controlled delay while keeping
+API image and config identical, collecting logs and timestamps.
+~~~
 
-- Mức độ phù hợp với bằng chứng hiện có.
-- Tần suất hoặc tính hợp lý trong kiến trúc.
-- Khả năng kiểm chứng an toàn.
-- Chi phí và thời gian kiểm tra.
-- Tác động nếu giả thuyết đúng.
+### 9.1. Avoid Vague Hypotheses
 
-Không cần gán điểm số chính xác nếu dữ liệu không hỗ trợ. Có thể ghi “ưu tiên cao”, “cần thêm dữ liệu” hoặc “ít khả năng” kèm lý do.
+"Docker is broken" names no mechanism and cannot be tested. Narrow it down:
 
-### 9.3. Ghi cả bằng chứng phản bác
+- "The container cannot resolve hostname `database` on network `backend`."
+- "The runtime image lacks the dynamic loader required by the binary."
+- "UID `10001` lacks write permission on the volume mounted at `/var/lib/app`."
+- "Memory cgroup hits `memory.max` during cache warmup."
+- "Compose `command` override omits a mandatory argument."
 
-Nếu log cho thấy database đã healthy trước khi API start, giả thuyết “API start quá sớm” yếu đi. Nếu memory.current thấp và không có memory event, giả thuyết OOM cần được xem xét lại, dù vẫn cần kiểm tra host-level OOM hoặc dữ liệu đã bị reset sau restart.
+Tie every hypothesis to a concrete prediction.
 
-Chủ động tìm bằng chứng phản bác giúp tránh chỉ chọn dữ liệu phù hợp với nhận định ban đầu.
+### 9.2. Ranking Hypotheses
 
-## 10. Thiết kế cách tái hiện sự cố
+Rank by:
 
-Tái hiện là quá trình tạo lại điều kiện đủ gần để quan sát triệu chứng. Mục tiêu không phải sao chép mọi chi tiết production bằng mọi giá, mà là cô lập biến có khả năng gây lỗi và kiểm tra dự đoán.
+- Fit with existing evidence.
+- Frequency or architectural plausibility.
+- Safety of testing.
+- Cost and time to verify.
+- Impact if true.
 
-Một bản tái hiện nên ghi:
+Avoid assigning artificial numeric scores when evidence is thin. Use clear tags like `"high priority"`, `"needs data"`, or `"unlikely"` with brief rationale.
 
-- Image digest và platform.
-- Command, entrypoint, arguments.
-- Environment/config version đã che secret.
-- UID/GID và quyền filesystem.
+### 9.3. Record Contradicting Evidence Too
+
+If logs show the database turned healthy before the API started, the "API started too early" hypothesis weakens. If `memory.current` is low with zero memory events, revisit an OOM hypothesis (while still checking for host-level OOM or post-restart resets).
+
+Actively seeking disconfirming evidence prevents confirmation bias.
+
+## 10. Designing Incident Reproductions
+
+Reproduction recreates conditions close enough to observe the symptom. The goal is not cloning all of production at any cost, but isolating suspect variables and testing predictions.
+
+A reproduction record should state:
+
+- Image digest and platform.
+- Command, entrypoint, and arguments.
+- Redacted environment/config version.
+- UID/GID and filesystem permissions.
 - Resource limits.
-- Network topology và dependency.
-- Volume type, mount path và dữ liệu mẫu.
-- Phiên bản Docker/runtime/kernel nếu liên quan.
-- Tải đầu vào, concurrency và thời lượng.
-- Kết quả mong đợi và kết quả thực tế.
+- Network topology and dependencies.
+- Volume types, mount paths, and sample data.
+- Docker/runtime/kernel versions if relevant.
+- Input load, concurrency, and duration.
+- Expected vs. actual results.
 
-### 10.1. Tái hiện tối thiểu
+### 10.1. Minimal Reproduction
 
-Bắt đầu bằng một môi trường nhỏ nhất vẫn giữ được yếu tố nghi ngờ. Ví dụ nếu nghi ngờ command sai, không cần dựng toàn bộ hệ thống database và queue; chỉ cần cùng image, entrypoint, arguments và environment tối thiểu.
+Start with the smallest setup retaining the suspect factor. If you suspect a bad command, you do not need the entire database and queue—just the image, entrypoint, arguments, and minimal environment.
 
-Nếu nghi ngờ network, cần giữ network topology và DNS alias liên quan. Nếu nghi ngờ memory limit, giữ giới hạn và workload tạo ra peak memory tương tự.
+If you suspect networking, keep the relevant network topology and DNS aliases. If you suspect memory limits, keep the limit and workload producing comparable peak memory.
 
-### 10.2. Giữ nguyên baseline
+### 10.2. Preserve the Baseline
 
-Trước thử nghiệm, lưu một bản cấu hình baseline:
+Before testing, capture a baseline spec:
 
 ~~~text
 Image digest: sha256:...
@@ -519,132 +519,132 @@ Mount: app-data -> /var/lib/app (rw)
 Environment revision: config-2026-12-01.3
 ~~~
 
-Không ghi secret value. Ghi version hoặc reference có thể truy xuất theo quyền phù hợp.
+Never write secret values; record versions or authorized references.
 
-### 10.3. Dùng dữ liệu giả lập hoặc đã khử định danh
+### 10.3. Use Synthetic or Anonymized Data
 
-Không sao chép dữ liệu production nhạy cảm vào laptop hoặc môi trường debug không được phê duyệt. Tạo dataset tổng hợp hoặc bản sao đã khử định danh có cùng đặc tính cần tái hiện như kích thước, phân bố hoặc concurrency.
+Never copy sensitive production data onto laptops or unapproved debug environments. Construct synthetic datasets or scrubbed replicas matching key traits like size, distribution, or concurrency.
 
-Nếu cần dữ liệu thật để tái hiện, tuân theo quy trình truy cập, masking, retention và xóa dữ liệu của tổ chức.
+If real data is strictly necessary, follow organizational data-access, masking, retention, and deletion policies.
 
-### 10.4. Tách dependency khi cần
+### 10.4. Stub Dependencies When Appropriate
 
-Có thể dùng service giả lập hoặc stub để kiểm tra hành vi của client, nhưng phải ghi rõ khác biệt với dependency thật. Stub phù hợp để xác nhận timeout, retry hoặc xử lý response; nó không chứng minh database hoặc network production hoạt động giống hệt.
+You can use mocks or stubs to test client behavior, provided differences from real dependencies are documented. Stubs verify timeouts, retries, and response parsing; they do not prove a production database or network behaves identically.
 
-Khi cần tái hiện tương tác thực, dùng staging hoặc môi trường cô lập có dependency cùng phiên bản và cấu hình tương đương.
+When real interaction matters, reproduce in staging or an isolated environment running matching dependency versions and configs.
 
-## 11. Thử nghiệm từng biến một
+## 11. Testing One Variable at a Time
 
-Khi đã có baseline, thay đổi một yếu tố có chủ đích. Nếu thay cùng lúc memory limit, image, command và timeout, kết quả không thể cho biết yếu tố nào đã sửa lỗi.
+Starting from your baseline, alter one factor deliberately. Changing memory limit, image, command, and timeout simultaneously makes it impossible to tell which change resolved the error.
 
-Ví dụ bảng thử nghiệm:
+Example experiment log:
 
-| Lần thử | Thay đổi duy nhất | Kết quả quan sát | Kết luận tạm thời |
+| Trial | Single Variable Changed | Observed Result | Tentative Conclusion |
 |---|---|---|---|
-| T0 | Baseline | Lỗi tái hiện 3/3 lần | Điều kiện tái hiện ổn định |
-| T1 | Chỉ tăng memory limit | Lỗi không xuất hiện 3/3 lần | Hỗ trợ giả thuyết memory pressure, cần metrics xác nhận |
-| T2 | Trả memory limit về baseline, chỉ giảm cache warmup | Lỗi không xuất hiện 3/3 lần | Có thể peak memory trong warmup là yếu tố |
-| T3 | Giữ warmup cũ, tăng limit | Lỗi không xuất hiện | Cần thêm thử nghiệm để phân biệt tương tác |
+| T0 | Baseline | Error reproduces 3/3 runs | Stable reproduction |
+| T1 | Raised memory limit only | Error disappears 3/3 runs | Supports memory pressure; confirm with metrics |
+| T2 | Restored memory limit, disabled cache warmup only | Error disappears 3/3 runs | Warmup peak memory may be the trigger |
+| T3 | Kept old warmup, raised limit | Error disappears | Further tests needed to separate interaction |
 
-Bảng này chỉ minh họa. Kết quả “không còn lỗi” không tự chứng minh nguyên nhân nếu chưa đo metric liên quan và chưa loại trừ biến động ngẫu nhiên.
+Illustrative only. Seeing "no more errors" does not prove causality until relevant metrics are inspected and random variance is ruled out.
 
-### 11.1. Xác định tiêu chí thành công trước khi thử
+### 11.1. Define Success Criteria Before Testing
 
-Ví dụ:
+Examples:
 
-- Container phải ở trạng thái Running trong ít nhất 15 phút.
-- Health check chuyển healthy trong 60 giây.
-- Không có restart mới.
-- p95 latency dưới ngưỡng của service.
-- Không có OOM hoặc throttling kéo dài.
-- Request mẫu thành công.
-- Không có dữ liệu bị mất hoặc ghi trùng.
+- Container stays `Running` for at least 15 minutes.
+- Health check turns `healthy` within 60 seconds.
+- Zero new restarts.
+- p95 latency stays below the service SLO.
+- Zero OOMs or sustained throttling.
+- Sample requests succeed.
+- Zero data loss or duplicate writes.
 
-Tiêu chí phải phù hợp workload. Với job chạy một lần, trạng thái Exited (0) có thể là thành công; không đặt tiêu chí Running cho mọi loại container.
+Criteria must fit the workload. For a one-shot job, `Exited (0)` is success—never expect `Running` for every container type.
 
-### 11.2. Lặp lại thử nghiệm
+### 11.2. Repeat Experiments
 
-Một lần chạy thành công có thể do timing. Nếu sự cố không ổn định, lặp lại đủ số lần và giữ các điều kiện quan trọng tương tự. Ghi cả lần thất bại và lần thành công.
+A single clean run may reflect lucky timing. For intermittent bugs, repeat enough trials under steady conditions, recording both failures and passes.
 
-Không loại bỏ các lần chạy “không thuận lợi” khỏi báo cáo. Tần suất tái hiện là một phần của bằng chứng.
+Never omit "inconvenient" runs from reports. Reproduction frequency is vital evidence.
 
-### 11.3. Tránh nhiều người cùng thay đổi một môi trường
+### 11.3. Avoid Concurrent Edits by Multiple People
 
-Nếu nhiều người cùng deploy hoặc sửa cấu hình trong lúc điều tra, baseline không còn ổn định. Ghi rõ owner của môi trường thử nghiệm và khóa hoặc điều phối thay đổi theo quy trình nhóm.
+If multiple operators deploy or tweak settings during an investigation, the baseline shifts uncontrollably. Assign a clear environment owner and lock or coordinate changes.
 
-Trong production, phối hợp thay đổi theo incident commander hoặc người chịu trách nhiệm. Không chạy các thử nghiệm phá hoại hoặc thay resource limit tùy tiện trên workload đang phục vụ người dùng.
+In production, coordinate changes through the incident commander or service owner. Never run disruptive tests or random limit edits on live traffic.
 
-## 12. Ví dụ điều tra: container bị OOM trong startup
+## 12. Investigation Example: Container OOM During Startup
 
-Giả sử API restart khi nạp cache sau deploy.
+Suppose an API restarts while warming caches after a deploy.
 
-### 12.1. Quan sát ban đầu
+### 12.1. Initial Observations
 
 ~~~text
 Service: catalog-api
 Container: catalog-api-2
 Image: registry.example.com/catalog/api:2.8.1
-Symptom: container restart trong giai đoạn startup
+Symptom: container restarts during startup phase
 Exit code: 137
 OOMKilled: true
 Memory limit: 512 MiB
-Thời điểm: 09:15-09:17 UTC+7
+Time window: 09:15-09:17 UTC+7
 ~~~
 
-Các dữ liệu này cho thấy có OOM event được Docker ghi nhận. Chưa đủ để kết luận chính xác thành phần nào tiêu thụ memory.
+This confirms Docker recorded an OOM event, though it does not yet identify which component consumed the memory.
 
-### 12.2. Giả thuyết
+### 12.2. Hypotheses
 
 ~~~text
-H1: Startup cache warmup tạo peak memory vượt 512 MiB.
+H1: Startup cache warmup creates a memory peak exceeding 512 MiB.
 
-Dự đoán:
-- memory.events oom_kill tăng trong lúc warmup.
-- Memory usage tăng nhanh trước khi container die.
-- Khi tắt warmup trong staging, peak memory giảm và container không OOM.
+Predictions:
+- memory.events oom_kill increments during warmup.
+- Memory usage climbs steeply before container dies.
+- Disabling warmup in staging reduces peak memory and prevents OOM.
 
-H2: Host thiếu memory do workload khác.
+H2: Host ran out of memory due to sibling workloads.
 
-Dự đoán:
-- Host memory pressure tăng cùng thời điểm.
-- Có thể xuất hiện host-level OOM event.
-- Container khác trên cùng host cũng có dấu hiệu bị ảnh hưởng.
+Predictions:
+- Host memory pressure rises at the same time.
+- Host-level OOM events may appear.
+- Other containers on the same host show impact.
 ~~~
 
-### 12.3. Bằng chứng cần thu thập
+### 12.3. Evidence to Collect
 
-- docker inspect: OOMKilled, exit code, restart count, memory limit.
-- Metrics memory theo thời gian của container và host.
-- Cgroup memory.current, memory.max và memory.events nếu còn dữ liệu.
-- Log startup và thời điểm bắt đầu warmup.
-- Workload khác trên cùng host.
-- Image digest và config revision trước/sau deploy.
+- `docker inspect`: `OOMKilled`, exit code, restart count, memory limit.
+- Time-series container and host memory metrics.
+- Cgroup `memory.current`, `memory.max`, and `memory.events` if still present.
+- Startup logs and warmup start timestamp.
+- Sibling workloads on the same host.
+- Pre/post-deploy image digests and config revisions.
 
-Nếu container đã restart, bộ đếm cgroup của instance cũ có thể không còn. Cần lấy dữ liệu từ monitoring hoặc host logs đã lưu.
+If the container restarted, old cgroup counters may be gone; pull historical data from monitoring or host logs.
 
-### 12.4. Tái hiện
+### 12.4. Reproduction
 
-Trong staging:
+In staging:
 
-1. Dùng cùng image digest.
-2. Dùng cùng cấu hình memory limit.
-3. Dùng dataset tổng hợp có kích thước tương đương.
-4. Chạy warmup theo concurrency tương tự.
-5. Thu thập memory metrics và log.
-6. Lặp lại baseline để xác nhận lỗi.
-7. Thử tắt warmup hoặc giảm batch size như một biến riêng.
+1. Use the exact image digest.
+2. Apply the exact memory limit.
+3. Load a synthetic dataset of comparable size.
+4. Run warmup at matching concurrency.
+5. Capture memory metrics and logs.
+6. Repeat baseline runs to confirm the failure.
+7. Test toggling warmup or shrinking batch size as a single isolated variable.
 
-### 12.5. Đánh giá
+### 12.5. Evaluation
 
-Nếu baseline tái hiện OOM và phép thử chỉ thay warmup khiến peak memory giảm rõ rệt, giả thuyết được hỗ trợ. Nếu tăng memory limit làm lỗi biến mất nhưng không có số liệu memory, chưa thể phân biệt ứng dụng cần thêm RAM với workload có leak hoặc cache không giới hạn.
+If the baseline reproduces OOM and altering only warmup drops peak memory sharply, `H1` is supported. If raising the memory limit hides the crash without memory telemetry, you still cannot tell whether the app legitimately needs more RAM or has an unbounded leak/cache.
 
-Kết luận nên nêu mức độ tin cậy và bằng chứng còn thiếu, sau đó đề xuất thay đổi có kiểm soát cùng tiêu chí theo dõi.
+State confidence levels and remaining gaps, then propose controlled changes with monitoring criteria.
 
-## 13. Ví dụ điều tra: API thoát vì dependency chưa sẵn sàng
+## 13. Investigation Example: API Exits Because Dependency Is Unready
 
-Giả sử API khởi động cùng database bằng Compose. Một số lần API thoát với exit code 1.
+Suppose an API starts alongside a database via Compose and occasionally exits with code `1`.
 
-### 13.1. Bằng chứng ban đầu
+### 13.1. Initial Evidence
 
 ~~~text
 10:00:01 API container started
@@ -653,119 +653,119 @@ Giả sử API khởi động cùng database bằng Compose. Một số lần AP
 10:00:18 Database health status became healthy
 ~~~
 
-Điều này phù hợp với giả thuyết API kết nối quá sớm, nhưng vẫn cần kiểm tra DNS, port, credential và khả năng database nhận kết nối.
+This fits an early-connection hypothesis, yet you still must verify DNS, port, credentials, and database acceptance.
 
-### 13.2. Giả thuyết có thể kiểm chứng
+### 13.2. Testable Hypothesis
 
 ~~~text
-H1: API không retry khi database chưa ready.
+H1: API does not retry when database is unready.
 
-Dự đoán:
-- Khi database khởi động chậm, API thoát sau lần connect đầu.
-- Khi database healthy trước API start, API hoạt động.
-- Khi giữ nguyên startup order nhưng thêm retry có giới hạn, API vượt qua khoảng database chưa ready.
+Predictions:
+- When database starts slowly, API exits after first connect attempt.
+- When database is healthy before API starts, API runs cleanly.
+- Keeping startup order while adding bounded retries lets API survive startup delay.
 ~~~
 
-### 13.3. Tái hiện
+### 13.3. Reproduction
 
-- Dùng cùng Compose configuration và image digest.
-- Khởi động database với thời gian recovery có kiểm soát.
-- Thu thập database health, API logs và Docker events.
-- Chạy baseline không thay đổi.
-- Thử riêng health condition trong Compose.
-- Thử riêng retry policy trong ứng dụng.
-- So sánh số lần start thành công, thời gian ready và error rate.
+- Keep exact Compose config and image digest.
+- Start database with a controlled recovery delay.
+- Collect database health, API logs, and Docker events.
+- Run unchanged baseline.
+- Test Compose health condition alone.
+- Test application retry policy alone.
+- Compare startup success counts, time-to-ready, and error rates.
 
-### 13.4. Kết luận có giới hạn
+### 13.4. Bounded Conclusion
 
-Nếu health condition giải quyết lỗi startup trong thử nghiệm nhưng API vẫn thất bại khi database restart sau đó, cần retry/reconnect trong ứng dụng. depends_on không bảo đảm dependency luôn sẵn sàng trong toàn bộ vòng đời container.
+If the health condition fixes startup in tests yet the API still crashes when the database restarts later, the app needs runtime retry/reconnect logic. `depends_on` does not keep dependencies ready across the entire container lifecycle.
 
-## 14. Ví dụ điều tra: lỗi sau khi đổi base image
+## 14. Investigation Example: Failure After Switching Base Image
 
-Giả sử runtime image được chuyển từ Debian slim sang Alpine để giảm kích thước. Build thành công nhưng container thoát với lỗi dynamic library.
+Suppose a runtime image switched from Debian slim to Alpine to save space. Builds pass, yet the container exits with a dynamic library error.
 
-### 14.1. Giả thuyết
+### 14.1. Hypothesis
 
-Binary hoặc native dependency được build cho glibc, trong khi Alpine dùng musl libc; runtime không có loader hoặc ABI mà artifact yêu cầu.
+The binary or native dependency was compiled for `glibc`, whereas Alpine uses `musl` libc; the runtime lacks the required dynamic loader or ABI.
 
-### 14.2. Bằng chứng
+### 14.2. Evidence
 
-- Image digest trước và sau.
-- Base image tag/digest và architecture.
-- Logs có thông báo loader/library.
-- ELF interpreter của binary.
-- Danh sách shared library cần thiết.
-- Kết quả test trên runtime image cũ và mới.
+- Pre/post image digests.
+- Base image tags/digests and architectures.
+- Logs containing loader/library errors.
+- Binary's ELF interpreter.
+- Required shared libraries list.
+- Test results on old vs. new runtime images.
 
-### 14.3. Tái hiện
+### 14.3. Reproduction
 
-Giữ nguyên source, command, environment và workload. Chỉ thay base image trong thử nghiệm để so sánh. Dùng readelf hoặc công cụ phân tích ELF trong build/debug stage; không cần cài compiler vào runtime image.
+Keep source, command, environment, and workload constant; swap only the base image to compare. Inspect ELF binaries with `readelf` in a build/debug stage—no compiler is needed inside the runtime image.
 
-Nếu dùng lại base image tương thích và container chạy, giả thuyết được hỗ trợ. Nếu vẫn lỗi, tiếp tục kiểm tra file artifact, architecture và dependency khác.
+If reverting to a compatible base image makes the container run, the hypothesis is supported. If it still fails, check artifact integrity, architecture, and other dependencies.
 
-## 15. Quản lý bằng chứng và khả năng truy xuất
+## 15. Managing Evidence and Traceability
 
-Bằng chứng cần đủ để người khác truy cập và xác minh, nhưng không nên sao chép dữ liệu nhạy cảm vào nơi không phù hợp.
+Evidence must let peers verify findings without leaking sensitive data into inappropriate locations.
 
-Mỗi bằng chứng nên có:
+Every evidence item should include:
 
-- ID hoặc tên file.
-- Nguồn thu thập.
-- Thời điểm thu thập.
-- Container ID/image digest liên quan.
-- Khoảng thời gian dữ liệu bao phủ.
-- Người hoặc hệ thống thu thập.
-- Mức độ nhạy cảm và quyền truy cập.
-- Ghi chú về redaction hoặc biến đổi.
-- Hash nếu cần bảo đảm tính toàn vẹn của file.
+- ID or filename.
+- Collection source.
+- Collection timestamp.
+- Relevant container ID / image digest.
+- Covered time window.
+- Collector person or system.
+- Sensitivity level and access controls.
+- Notes on redaction or transformation.
+- File hash when integrity verification matters.
 
-Ví dụ:
+Example:
 
-| Evidence ID | Nguồn | Nội dung | Khoảng thời gian | Ghi chú |
+| Evidence ID | Source | Contents | Time Window | Notes |
 |---|---|---|---|---|
-| E-01 | Docker inspect | State, ExitCode, OOMKilled, image ID | 09:17 | Đã loại environment |
-| E-02 | Application logs | Startup và connection error | 09:14-09:18 | Đã che token |
-| E-03 | Metrics store | Memory usage và limit | 09:10-09:20 | Interval 15 giây |
-| E-04 | Deployment record | Image digest và config revision | 09:00 | Read-only export |
+| E-01 | `docker inspect` | `State`, `ExitCode`, `OOMKilled`, image ID | 09:17 | Environment stripped |
+| E-02 | Application logs | Startup and connection errors | 09:14-09:18 | Tokens masked |
+| E-03 | Metrics store | Memory usage and limits | 09:10-09:20 | 15s interval |
+| E-04 | Deployment record | Image digest and config revision | 09:00 | Read-only export |
 
-Không ghi “đã kiểm tra logs” mà không chỉ rõ log nào, thời gian nào và lưu ở đâu. Nếu bằng chứng không thể lưu, ghi lý do và người có thể truy xuất lại.
+Never write `"checked logs"` without stating which logs, what time window, and where they are stored. If evidence cannot be saved, note why and who can retrieve it.
 
-### 15.1. Giữ bản gốc và bản đã che dữ liệu
+### 15.1. Keeping Originals Separate from Redacted Copies
 
-Khi được phép lưu log gốc, đặt quyền truy cập phù hợp và giữ bản đã redaction để chia sẻ. Không sửa trực tiếp bằng chứng gốc. Ghi rõ trường nào đã được che hoặc chuẩn hóa.
+When authorized to store raw logs, enforce strict access controls and share redacted copies. Never mutate original evidence; document which fields were masked or normalized.
 
-### 15.2. Kiểm tra tính toàn vẹn khi cần
+### 15.2. Verifying Integrity When Needed
 
-Với file evidence quan trọng, có thể ghi SHA-256:
+For critical evidence files, record a SHA-256 hash:
 
 ~~~bash
 sha256sum incident-api-logs.txt
 ~~~
 
-Hash giúp xác nhận file không bị thay đổi sau khi thu thập. Nó không chứng minh nội dung ban đầu là đúng; nguồn và thời điểm thu thập vẫn phải được ghi.
+Hashing proves a file was not altered after collection, though you still must record collection source and timestamp.
 
-## 16. Mẫu incident record
+## 16. Incident Record Template
 
-Dưới đây là mẫu có thể dùng trong ticket hoặc tài liệu nội bộ. Điền dữ kiện đã xác minh; đánh dấu rõ phần còn thiếu.
+Use this template in tickets or internal docs. Fill verified facts and explicitly flag missing items.
 
 ~~~text
 INCIDENT ID:
-Tiêu đề:
-Người ghi nhận:
-Người điều phối:
-Trạng thái:
-Mức độ ảnh hưởng:
+Title:
+Recorded by:
+Incident owner:
+Status:
+Impact level:
 
-1. TÓM TẮT
+1. SUMMARY
 - Service/workload:
 - Environment/cluster/host:
-- Triệu chứng:
-- Người dùng/chức năng bị ảnh hưởng:
-- Thời điểm bắt đầu:
-- Thời điểm phát hiện:
-- Thời điểm phục hồi:
+- Symptom:
+- Affected users/features:
+- Start time:
+- Detection time:
+- Recovery time:
 
-2. ĐỊNH DANH RUNTIME
+2. RUNTIME IDENTITY
 - Container name:
 - Container ID:
 - Image reference:
@@ -775,7 +775,7 @@ Mức độ ảnh hưởng:
 - Source revision:
 - Config revision:
 
-3. TRẠNG THÁI VÀ LỆNH
+3. STATE AND COMMAND
 - Container state:
 - Exit code:
 - OOMKilled:
@@ -786,27 +786,27 @@ Mức độ ảnh hưởng:
 - User UID/GID:
 - Restart policy:
 
-4. CẤU HÌNH LIÊN QUAN
-- CPU/memory/PIDs limit:
-- Environment variable presence (không ghi secret):
+4. RELEVANT CONFIGURATION
+- CPU/memory/PIDs limits:
+- Environment variable presence (no secrets):
 - Network/mode/aliases:
 - Mounts/volumes:
 - Read-only/capabilities/security options:
-- Dependency và health status:
+- Dependencies and health status:
 
 5. TIMELINE
 - Timestamp:
 - Source:
 - Event/observation:
 
-6. BẰNG CHỨNG
+6. EVIDENCE
 - Evidence ID:
 - Source:
 - Time range:
 - File/link:
 - Redaction/integrity note:
 
-7. GIẢ THUYẾT
+7. HYPOTHESES
 - H1:
 - Evidence supporting H1:
 - Evidence against H1:
@@ -815,7 +815,7 @@ Mức độ ảnh hưởng:
 - Confidence:
 - Owner:
 
-8. TÁI HIỆN
+8. REPRODUCTION
 - Environment:
 - Image digest:
 - Config baseline:
@@ -825,7 +825,7 @@ Mức độ ảnh hưởng:
 - Actual result:
 - Reproduction frequency:
 
-9. THỬ NGHIỆM VÀ THAY ĐỔI
+9. EXPERIMENTS AND CHANGES
 - Trial ID:
 - Single variable changed:
 - Before:
@@ -834,7 +834,7 @@ Mức độ ảnh hưởng:
 - Rollback:
 - Approval/change reference:
 
-10. KẾT LUẬN
+10. CONCLUSION
 - Root cause / most likely cause:
 - Evidence:
 - Remaining uncertainty:
@@ -844,123 +844,123 @@ Mức độ ảnh hưởng:
 - Review date:
 ~~~
 
-Mẫu này có thể rút gọn với sự cố nhỏ. Không được bỏ các trường quan trọng như image identity, thời gian, bằng chứng, giả thuyết và kết quả tái hiện nếu chúng ảnh hưởng tới khả năng kiểm chứng.
+This template can be trimmed for minor issues, yet never drop essential fields like image identity, timestamps, evidence, hypotheses, and reproduction results if they affect verifiability.
 
-## 17. Mẫu nhật ký giả thuyết và thử nghiệm
+## 17. Hypothesis and Experiment Log Templates
 
-Một sự cố có thể có nhiều giả thuyết cạnh tranh. Dùng bảng riêng để theo dõi trạng thái từng giả thuyết:
+Incidents often involve competing hypotheses. Track each hypothesis's status in a dedicated table:
 
-| ID | Giả thuyết | Bằng chứng chính | Bằng chứng phản bác | Phép thử | Trạng thái |
+| ID | Hypothesis | Key Evidence | Contradicting Evidence | Test | Status |
 |---|---|---|---|---|---|
-| H1 | Memory limit quá thấp | OOMKilled, memory events | Chưa có memory time series | Tái hiện startup với cùng limit | Đang kiểm chứng |
-| H2 | Database chưa ready | Connection timeout trước healthy | Chưa thử retry | Delay database startup | Chưa thử |
-| H3 | Binary thiếu shared library | Loader error trong log | Chưa phân tích ELF | Kiểm tra runtime dependency | Ưu tiên cao |
+| H1 | Memory limit too low | `OOMKilled`, memory events | Missing memory time series | Reproduce startup at same limit | Testing |
+| H2 | Database not ready | Connect timeout before healthy | Retries not yet tested | Delay database startup | Not tested |
+| H3 | Binary missing shared library | Loader error in logs | ELF not yet analyzed | Check runtime dependencies | High priority |
 
-Trạng thái có thể là:
+Possible statuses:
 
-- Mới ghi nhận.
-- Chờ bằng chứng.
-- Đang kiểm chứng.
-- Được hỗ trợ.
-- Bị bác bỏ.
-- Chưa thể kết luận.
+- Newly logged.
+- Awaiting evidence.
+- Testing.
+- Supported.
+- Refuted.
+- Inconclusive.
 
-Không xóa giả thuyết bị bác bỏ. Ghi lại lý do bác bỏ để nhóm không lặp lại cùng một hướng điều tra mà thiếu dữ liệu mới.
+Never delete refuted hypotheses. Record why they were ruled out so teammates do not repeat the same dead-end path without new evidence.
 
-### 17.1. Ghi kết quả từng lần thử
+### 17.1. Recording Per-Trial Results
 
-| Trial | Baseline | Thay đổi duy nhất | Số lần chạy | Kết quả | Kết luận |
+| Trial | Baseline | Single Change | Runs | Result | Conclusion |
 |---|---|---|---:|---|---|
-| T0 | Config A | Không thay đổi | 3 | Lỗi 3/3 | Tái hiện được |
-| T1 | Config A | Memory limit 512 → 768 MiB | 3 | Không lỗi | Có liên quan, chưa đủ chứng minh |
-| T2 | Config A | Giảm batch size | 3 | Không lỗi | Cần so peak memory |
-| T3 | Config A | Thay base image | 3 | Lỗi loader | Phát hiện dependency không tương thích |
+| T0 | Config A | None | 3 | Failed 3/3 | Reproducible |
+| T1 | Config A | Memory limit 512 -> 768 MiB | 3 | Passed | Related, not yet conclusive |
+| T2 | Config A | Reduced batch size | 3 | Passed | Compare peak memory |
+| T3 | Config A | Swapped base image | 3 | Loader error | Found incompatible dependency |
 
-Mỗi lần thử cần lưu command, image digest, config revision và thời điểm. Nếu thay đổi nhiều yếu tố bắt buộc cùng lúc, ghi rõ vì sao và không tuyên bố đã cô lập được nguyên nhân riêng lẻ.
+Record exact command, image digest, config revision, and timestamp per trial. If two variables had to change together, state why and do not claim single-variable isolation.
 
-## 18. Quy tắc thay đổi cấu hình sau khi có bằng chứng
+## 18. Rules for Changing Configuration After Gathering Evidence
 
-Khi đã có giả thuyết ưu tiên và cách tái hiện, lập kế hoạch thay đổi:
+Once you have a top hypothesis and reproduction, write a change plan:
 
-1. Mục tiêu thay đổi và giả thuyết được kiểm chứng.
-2. Tham số hoặc file cấu hình cụ thể.
-3. Giá trị hiện tại và giá trị đề xuất.
-4. Phạm vi workload bị ảnh hưởng.
-5. Tác động tới tài nguyên, bảo mật và dữ liệu.
-6. Tiêu chí thành công.
-7. Cách rollback.
-8. Người chịu trách nhiệm và cửa sổ thay đổi.
-9. Metrics/logs cần theo dõi sau deploy.
+1. Goal of the change and hypothesis being verified.
+2. Specific parameter or config file.
+3. Current value and proposed value.
+4. Scope of affected workloads.
+5. Impact on resources, security, and data.
+6. Success criteria.
+7. Rollback procedure.
+8. Owner and change window.
+9. Metrics/logs to monitor post-deploy.
 
-### 18.1. Thay một biến trong mỗi thử nghiệm
+### 18.1. Change One Variable per Experiment
 
-Nếu nghi ngờ CPU quota, chỉ thay CPU quota trong thử nghiệm đầu. Giữ image, memory, command và workload không đổi. Nếu nghi ngờ image, giữ cấu hình runtime không đổi và thay image digest có chủ đích.
+If you suspect CPU quota, change only CPU quota in the first test while holding image, memory, command, and workload constant. If you suspect the image, hold runtime config constant and swap only the image digest deliberately.
 
-Trong thực tế, một thay đổi có thể kéo theo thay đổi phụ thuộc. Hãy ghi rõ các yếu tố bắt buộc đi cùng và giới hạn kết luận tương ứng.
+When a real change forces coupled adjustments, document those coupled factors and bound your conclusions accordingly.
 
-### 18.2. Ghi before/after
+### 18.2. Record Before/After Metrics
 
-Ví dụ:
+Example:
 
 ~~~text
-Tham số: memory limit
+Parameter: memory limit
 Before: 512 MiB
 After: 768 MiB
-Image digest: không đổi
-Config revision: không đổi
-Workload: dataset và concurrency giữ nguyên
-Kết quả:
+Image digest: unchanged
+Config revision: unchanged
+Workload: same dataset and concurrency
+Results:
 - Peak memory: 498 MiB -> 612 MiB
-- OOM event: 2 -> 0 trong 5 lần thử
+- OOM events: 2 -> 0 across 5 runs
 - p95 startup: 42 s -> 44 s
-Kết luận:
-Kết quả hỗ trợ giả thuyết memory limit không đủ trong workload này.
-Cần theo dõi production và kiểm tra xu hướng memory dài hạn.
+Conclusion:
+Results support the hypothesis that the memory limit was insufficient for
+this workload. Monitor production and check long-term memory trends.
 ~~~
 
-Đây là dữ liệu minh họa. Khi ghi sự cố thật, dùng số liệu đo được và đơn vị rõ ràng.
+Illustrative figures only. In real incidents, use measured numbers and clear units.
 
-### 18.3. Rollback có thể kiểm chứng
+### 18.3. Verifiable Rollback
 
-Rollback phải khôi phục được image/config revision đã biết. Ghi rõ:
+A rollback must restore a known image/config revision. Document:
 
-- Phiên bản trước đó.
-- Cách khôi phục.
-- Điều kiện kích hoạt rollback.
-- Dữ liệu có bị biến đổi không thể đảo ngược hay không.
-- Kiểm tra sau rollback.
+- Previous version.
+- Restoration steps.
+- Rollback triggers.
+- Whether any data underwent irreversible changes.
+- Post-rollback verification checks.
 
-Không chỉ ghi “rollback nếu lỗi”. Hãy xác định ai thực hiện, lệnh hoặc quy trình nào được dùng và tiêu chí nào xác nhận đã trở lại trạng thái ổn định.
+Never write simply `"rollback if broken"`. Name the operator, exact command/procedure, and criteria confirming stability returned.
 
-## 19. Những hành động có thể làm mất bằng chứng
+## 19. Actions That Can Destroy Evidence
 
-Trước khi thực hiện thao tác dưới đây, cân nhắc dữ liệu cần thu thập:
+Consider what evidence you still need before running:
 
-- docker rm hoặc docker compose down làm mất container metadata và đối tượng để inspect.
-- docker compose up với image/config mới có thể thay instance đang gặp lỗi.
-- Restart có thể reset process state và một số bộ đếm cgroup.
-- Xóa hoặc recreate volume có thể phá hủy dữ liệu cần điều tra.
-- Chown/chmod có thể làm thay đổi metadata quyền ban đầu.
-- Xóa log hoặc rotate thủ công có thể làm mất timeline.
-- Build lại cùng tag có thể khiến image tag không còn trỏ tới artifact cũ.
-- Thay secret có thể làm mất khả năng tái hiện credential state ban đầu.
+- `docker rm` or `docker compose down` removes container metadata and inspectable objects.
+- `docker compose up` with a new image/config replaces the failing instance.
+- Restarting resets process state and certain cgroup counters.
+- Deleting or recreating volumes destroys investigative data.
+- `chown`/`chmod` alters original permission metadata.
+- Deleting or manually rotating logs breaks timelines.
+- Rebuilding over the same tag moves the tag away from the failing artifact.
+- Rotating a secret prevents reproducing the initial credential state.
 
-Nếu cần khôi phục dịch vụ khẩn cấp, availability có thể được ưu tiên theo quy trình incident. Trong trường hợp đó, ghi lại bằng chứng tối thiểu trước hành động nếu có thể và nêu rõ dữ liệu nào không thu thập được vì yêu cầu phục hồi.
+During urgent service recovery, availability may take precedence per incident policy. Even then, capture minimal evidence beforehand if feasible and document which data could not be collected due to emergency recovery.
 
-## 20. Bảo vệ dữ liệu nhạy cảm trong hồ sơ sự cố
+## 20. Protecting Sensitive Data in Incident Records
 
-Incident record có thể chứa thông tin nội bộ, địa chỉ mạng, tên host, đường dẫn mount, token hoặc dữ liệu người dùng. Chỉ thu thập dữ liệu cần thiết và lưu trong hệ thống có quyền truy cập phù hợp.
+Incident records can contain internal topology, IP addresses, hostnames, mount paths, tokens, or user data. Collect only what is necessary and store it in access-controlled systems.
 
-Không đưa vào ticket phổ thông:
+Never paste into general tickets:
 
-- Password, API token, private key.
-- Toàn bộ environment có secret.
-- Nội dung file secret mount.
-- Connection string có credential.
-- Dữ liệu cá nhân hoặc payload người dùng không cần cho chẩn đoán.
-- Snapshot volume production không có phê duyệt.
+- Passwords, API tokens, private keys.
+- Full environments containing secrets.
+- Secret mount file contents.
+- Connection strings with credentials.
+- Personal data or user payloads unrelated to diagnosis.
+- Unapproved production volume snapshots.
 
-Có thể ghi secret reference, version hoặc trạng thái tồn tại thay cho giá trị:
+Record secret references, versions, or presence instead of plaintext values:
 
 ~~~text
 DATABASE_PASSWORD: injected=true
@@ -969,66 +969,66 @@ Secret version: v17
 Secret value: [REDACTED]
 ~~~
 
-Khi cần so sánh hai secret version, dùng metadata hoặc quy trình xác minh được phép. Không hash secret yếu để đưa vào ticket công khai vì hash có thể hỗ trợ dò đoán.
+To compare two secret versions, use metadata or authorized verification workflows. Never put weak hashes of secrets into public tickets, as hashes can assist guessing.
 
-## 21. Chia sẻ hồ sơ để người khác có thể tiếp tục điều tra
+## 21. Sharing Records for Seamless Handoffs
 
-Một hồ sơ có ích khi người tiếp nhận không cần hỏi lại những dữ kiện cơ bản.
+A record succeeds when the incoming engineer does not need to re-ask basic questions.
 
-Trước khi handoff, bảo đảm:
+Before handoff, verify:
 
-- Tiêu đề mô tả triệu chứng cụ thể.
-- Phạm vi và tác động được xác định.
-- Timeline có timezone và nguồn.
-- Container ID và image digest được ghi.
-- Logs/metrics có link hoặc evidence ID.
-- Giả thuyết có dự đoán và tiêu chí bác bỏ.
-- Cách tái hiện có các bước rõ ràng.
-- Kết quả từng thử nghiệm được ghi.
-- Trạng thái hiện tại và câu hỏi còn mở được nêu.
-- Có owner và bước tiếp theo.
+- Title states the concrete symptom.
+- Scope and impact are defined.
+- Timeline includes timezone and sources.
+- Container ID and image digest are recorded.
+- Logs/metrics include links or evidence IDs.
+- Hypotheses include predictions and falsification criteria.
+- Reproduction steps are explicit.
+- Trial results are logged.
+- Current state and open questions are clear.
+- Owner and next step are assigned.
 
-Ví dụ handoff:
+Handoff example:
 
 ~~~text
-Đã xác nhận:
-- API container thoát với exit 1.
-- Logs ghi database connection timeout.
-- Database health chuyển healthy sau API khoảng 16 giây.
+Confirmed:
+- API container exited with code 1.
+- Logs show database connection timeout.
+- Database turned healthy ~16 seconds after API started.
 
-Giả thuyết ưu tiên:
-- API không retry khi dependency chưa ready.
+Top hypothesis:
+- API does not retry when dependency is unready.
 
-Đã tái hiện:
-- 3/3 lần khi database startup delay 20 giây.
-- 0/3 lần khi database ready trước API.
+Reproduced:
+- 3/3 times with 20s database startup delay.
+- 0/3 times when database is healthy before API starts.
 
-Chưa thử:
-- Retry/backoff trong ứng dụng.
-- Database restart sau khi API đã healthy.
+Not yet tested:
+- Application-level retry/backoff.
+- Database restart after API is already healthy.
 
-Bước tiếp theo:
-- Kiểm tra retry behavior trong staging, giữ nguyên image digest.
+Next step:
+- Test retry behavior in staging using the exact same image digest.
 Owner: platform-on-call
 ~~~
 
-Handoff phải nêu rõ kết luận hiện tại là tạm thời hay đã xác nhận.
+Handoffs must clarify whether current conclusions are tentative or confirmed.
 
-## 22. Bài thực hành: lập hồ sơ sự cố container
+## 22. Hands-On Lab: Writing a Container Incident Record
 
-Bài lab mô phỏng container thoát do command sai, sau đó ghi lại bằng chứng, giả thuyết và cách tái hiện trước khi sửa.
+This lab simulates a container exiting due to an invalid command, recording evidence, hypotheses, and reproduction steps before fixing it.
 
-### 22.1. Tạo baseline có lỗi
+### 22.1. Create a Failing Baseline
 
 ~~~bash
 docker run --name incident-lab alpine:3.20 bash -c 'echo service started'
 ~~~
 
-Alpine có thể không có bash mặc định. Container có khả năng thoát với lỗi command not found.
+Alpine omits `bash` by default, so the container exits with command not found.
 
-Giữ lại container để điều tra; không dùng --rm.
+Keep the container for inspection; do not use `--rm`.
 
-### 22.2. Thu thập bằng chứng
+### 22.2. Collect Evidence
 
 ~~~bash
 docker ps -a --no-trunc --filter name=incident-lab
@@ -1037,101 +1037,101 @@ docker logs --timestamps incident-lab
 docker image inspect alpine:3.20
 ~~~
 
-Ghi thời điểm, image ID/digest nếu truy xuất được, command đã chạy, exit code và thông báo stderr. Ghi nhận rằng tag alpine:3.20 có thể thay đổi theo thời gian; với lab có thể pull một lần và lưu image ID đang dùng.
+Record timestamps, image ID/digest where available, executed command, exit code, and `stderr` message. Note that tag `alpine:3.20` can change over time; in a lab, pull once and record the exact image ID used.
 
-### 22.3. Viết giả thuyết
+### 22.3. Write a Hypothesis
 
 ~~~text
 H1:
-Container thoát vì command bash không tồn tại trong image.
+The container exited because the bash command does not exist in the image.
 
-Bằng chứng:
-- Logs báo executable bash không tìm thấy.
-- Image là Alpine base chưa cài bash.
+Evidence:
+- Logs report executable bash not found.
+- Image is an Alpine base without bash installed.
 
-Dự đoán:
-- /bin/sh có mặt và chạy được.
-- Thay command thành /bin/sh sẽ cho kết quả thành công.
+Prediction:
+- /bin/sh exists and works.
+- Changing the command to /bin/sh succeeds.
 
-Phép thử:
-- Giữ nguyên image và phần còn lại, chỉ thay executable bash bằng /bin/sh.
+Test:
+- Keep image and everything else constant; replace only executable bash with /bin/sh.
 ~~~
 
-### 22.4. Tái hiện với một thay đổi
+### 22.4. Reproduce with One Change
 
 ~~~bash
 docker run --name incident-lab-fixed alpine:3.20 /bin/sh -c 'echo service started'
 ~~~
 
-Container mới kết thúc với exit code 0 vì command echo hoàn tất. Với bài lab này, đây là kết quả mong đợi của command kiểm tra. Nếu mục tiêu là service chạy nền, cần dùng một tiến trình server foreground phù hợp.
+The new container exits with code `0` after `echo` finishes. In this lab, that is the expected outcome of the check command. For a long-running service, run an appropriate foreground server process instead.
 
-### 22.5. So sánh và ghi kết luận
+### 22.5. Compare and Conclude
 
-Ghi lại:
+Record:
 
-- Baseline thất bại với command bash.
-- Bằng chứng từ logs và inspect.
-- Thử nghiệm chỉ thay executable.
-- Kết quả với /bin/sh.
-- Giới hạn: lab chỉ xác nhận command shell; chưa kiểm tra startup của ứng dụng thực.
+- Baseline failed with `bash`.
+- Evidence from `logs` and `inspect`.
+- Experiment changing only the executable.
+- Result with `/bin/sh`.
+- Limitation: lab only verified the shell command, not real application startup.
 
-### 22.6. Dọn lab
+### 22.6. Clean Up the Lab
 
 ~~~bash
 docker rm incident-lab incident-lab-fixed
 ~~~
 
-Chỉ xóa đúng hai container lab đã tạo. Không xóa container hoặc volume khác trên host.
+Remove only the two lab containers created. Never delete other containers or volumes on the host.
 
-## 23. Những sai lầm thường gặp khi điều tra
+## 23. Common Investigation Mistakes
 
-**Sửa trước rồi mới đọc logs.** Trạng thái gốc có thể mất hoặc bị thay thế. Thu thập tối thiểu inspect, logs, image identity và timeline trước khi thay đổi nếu tình huống cho phép.
+**Fixing before reading logs.** Original state may be lost or overwritten. Gather at least `inspect`, `logs`, image identity, and timeline first whenever possible.
 
-**Gọi suy đoán là root cause.** Một metric tương quan chưa chứng minh quan hệ nhân quả. Viết giả thuyết và dự đoán cần kiểm tra.
+**Calling speculation a root cause.** Metric correlation does not prove causation. Formulate hypotheses and testable predictions.
 
-**Chỉ ghi tên image tag.** Tag có thể được cập nhật. Ghi image ID/digest và platform.
+**Recording only the image tag.** Tags move. Record image ID/digest and platform.
 
-**Chỉ ghi “container restart”.** Ghi container ID, exit code, OOMKilled, restart count và timestamps.
+**Writing only "container restarted".** Record container ID, exit code, `OOMKilled`, restart count, and timestamps.
 
-**Không ghi cấu hình hiệu lực.** Dockerfile có thể bị override bởi Compose hoặc runtime. Lưu Path/Args, user, mounts, limits và cấu hình liên quan.
+**Omitting effective configuration.** Compose or runtime flags can override Dockerfiles. Record `Path`/`Args`, user, mounts, limits, and active settings.
 
-**Thay nhiều biến cùng lúc.** Kết quả không thể quy về một nguyên nhân. Thiết kế thử nghiệm từng biến và ghi rõ ngoại lệ.
+**Changing multiple variables at once.** Results cannot be attributed to one cause. Design single-variable tests and note exceptions.
 
-**Tái hiện bằng môi trường khác biệt quá nhiều.** Một thử nghiệm không giữ image, resource limit hoặc dependency quan trọng có thể không đại diện cho production. Ghi rõ sai khác.
+**Reproducing in a wildly different environment.** Tests dropping the exact image, resource limits, or key dependencies may not reflect production. Note all differences.
 
-**Dùng dữ liệu production không kiểm soát.** Có thể lộ thông tin hoặc làm hỏng dữ liệu. Dùng dataset tổng hợp/đã khử định danh và môi trường cô lập.
+**Using production data recklessly.** Risks leaking secrets or corrupting state. Use synthetic/anonymized datasets in isolated environments.
 
-**Chỉ lưu kết quả thành công.** Các lần thất bại và tần suất tái hiện cũng là bằng chứng. Ghi toàn bộ lần thử.
+**Recording only passing runs.** Failures and reproduction rates are vital evidence. Log every trial.
 
-**Không ghi tiêu chí bác bỏ.** Giả thuyết trở thành nhận định khó kiểm chứng. Nêu rõ kết quả nào sẽ làm giả thuyết yếu đi hoặc bị bác bỏ.
+**Skipping falsification criteria.** Hypotheses turn into untestable claims. Define what result would weaken or refute the hypothesis.
 
-**Không lưu trạng thái trước thay đổi.** Không thể rollback hoặc so sánh. Lưu baseline và revision trước khi sửa.
+**Failing to snapshot pre-change state.** Prevents rollback and comparison. Save baseline and revisions first.
 
-**Chia sẻ nguyên output có secret.** Rà soát và redaction trước khi gửi ticket hoặc handoff.
+**Sharing raw output containing secrets.** Review and redact before posting to tickets or handoffs.
 
-## 24. Checklist trước khi thay cấu hình
+## 24. Checklist Before Changing Configuration
 
-- [ ] Đã xác định phạm vi, tác động và thời điểm sự cố.
-- [ ] Đã ghi container ID, image ID/digest, platform và host/node.
-- [ ] Đã lưu State, ExitCode, OOMKilled, RestartCount và timestamps.
-- [ ] Đã thu thập logs và Docker events trong khoảng thời gian liên quan.
-- [ ] Đã lưu command, Path, Args, Entrypoint, Cmd và WorkingDir.
-- [ ] Đã ghi user UID/GID, resource limits, network và mounts.
-- [ ] Đã lưu config revision và deployment timeline.
-- [ ] Đã tách observation khỏi interpretation.
-- [ ] Mỗi giả thuyết có bằng chứng ủng hộ và phản bác.
-- [ ] Mỗi giả thuyết có dự đoán và tiêu chí bác bỏ.
-- [ ] Đã xác định cách tái hiện an toàn và dữ liệu đầu vào.
-- [ ] Đã lưu baseline để so sánh.
-- [ ] Đã xác định biến duy nhất cần thay trong thử nghiệm.
-- [ ] Đã định nghĩa tiêu chí thành công và số lần lặp.
-- [ ] Đã có phương án rollback và người chịu trách nhiệm.
-- [ ] Đã che secret và dữ liệu nhạy cảm trong evidence.
-- [ ] Đã ghi những thông tin chưa thể thu thập và lý do.
-- [ ] Đã chuẩn bị timeline và handoff để người khác tiếp tục.
+- [ ] Defined incident scope, impact, and timestamps.
+- [ ] Recorded container ID, image ID/digest, platform, and host/node.
+- [ ] Saved `State`, `ExitCode`, `OOMKilled`, `RestartCount`, and timestamps.
+- [ ] Collected logs and Docker events over the relevant window.
+- [ ] Recorded effective command, `Path`, `Args`, `Entrypoint`, `Cmd`, and `WorkingDir`.
+- [ ] Recorded UID/GID, resource limits, networks, and mounts.
+- [ ] Saved config revisions and deployment timeline.
+- [ ] Separated observations from interpretations.
+- [ ] Backed each hypothesis with supporting and contradicting evidence.
+- [ ] Gave each hypothesis predictions and falsification criteria.
+- [ ] Defined a safe reproduction method and input dataset.
+- [ ] Saved baseline for comparison.
+- [ ] Isolated a single variable to change per experiment.
+- [ ] Defined success criteria and trial counts.
+- [ ] Documented rollback procedure and owner.
+- [ ] Redacted secrets and sensitive data from evidence.
+- [ ] Noted uncollected information and why.
+- [ ] Prepared timeline and handoff so peers can continue seamlessly.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Ghi lại giả thuyết, bằng chứng và cách tái hiện trước khi thay cấu hình giúp quá trình troubleshooting có thể kiểm chứng và có thể bàn giao. Bắt đầu bằng việc xác định đúng workload, container ID, image digest, trạng thái, logs, events, metrics và cấu hình hiệu lực. Tách sự kiện quan sát được khỏi suy luận, viết giả thuyết có dự đoán và tiêu chí bác bỏ, rồi tạo baseline đủ gần với điều kiện xảy ra lỗi.
+Recording hypotheses, evidence, and reproduction steps before modifying configuration makes troubleshooting verifiable and handoff-ready. Start by identifying the exact workload, container ID, image digest, state, logs, events, metrics, and effective configuration. Separate observed events from inferences, write hypotheses with concrete predictions and falsification criteria, and build a baseline faithful to the failing conditions.
 
-Trong môi trường tái hiện, thay một biến có chủ đích, lặp lại phép thử và ghi kết quả cả khi thành công lẫn thất bại. Trước thay đổi production, xác định phạm vi, tiêu chí thành công và rollback; bảo vệ secret và dữ liệu; giữ lại dấu vết trước khi restart, recreate hoặc sửa volume. Hồ sơ tốt giúp nhóm hiểu vì sao một thay đổi được thực hiện, bằng chứng nào hỗ trợ quyết định và cách xác nhận sự cố đã được khắc phục.
+In reproduction environments, change one variable intentionally, repeat trials, and log both successes and failures. Before touching production, define scope, success criteria, and rollback; protect secrets and data; and preserve forensic state before restarting, recreating, or modifying volumes. Strong records clarify why a change was made, which evidence backed it, and how recovery was confirmed.

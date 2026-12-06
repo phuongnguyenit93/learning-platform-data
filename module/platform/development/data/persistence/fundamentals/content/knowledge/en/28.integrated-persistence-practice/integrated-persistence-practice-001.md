@@ -1,59 +1,59 @@
-# So sánh dữ liệu mất khi dừng tiến trình với dữ liệu đã lưu bền vững
+# Comparing Data Lost on Process Shutdown vs. Durably Stored Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài thực hành, người học có thể:
+After completing this practice lab, learners can:
 
-1. Phân biệt dữ liệu nằm trong **heap của JVM**, dữ liệu **đã thực hiện câu lệnh ghi**, dữ liệu **đã COMMIT** và dữ liệu **được bảo vệ trước một loại sự cố cụ thể**.
-2. Thử nghiệm việc mất dữ liệu `HashMap` khi kết thúc JVM và xác minh dữ liệu đã commit trong PostgreSQL vẫn có thể đọc lại từ một JVM mới.
-3. Phân biệt dừng JVM bình thường, dừng đột ngột, đóng JDBC connection, crash PostgreSQL, mất storage và failover.
-4. Thực hiện `INSERT` trong transaction rồi `ROLLBACK`, xác nhận câu SQL thành công không đồng nghĩa ghi bền.
-5. Giải thích vai trò của PostgreSQL WAL, flush, `synchronous_commit`, replication và backup đối với durability, RPO và RTO.
-6. Xử lý trường hợp mất phản hồi `COMMIT` bằng idempotency key, đối soát và retry có kiểm soát.
-7. Thiết kế ma trận kiểm thử, bằng chứng quan sát và tiêu chí nghiệm thu để phân biệt cache miss với mất dữ liệu nguồn.
+1. Distinguish between data residing in the **JVM heap**, data whose **write statement has been executed**, data that has been **COMMITted**, and data **protected against a specific type of failure**.
+2. Experiment with losing `HashMap` data when the JVM exits and verify that committed data in PostgreSQL can still be read back from a new JVM.
+3. Distinguish between graceful JVM shutdown, abrupt termination, closing a JDBC connection, a PostgreSQL crash, storage loss, and failover.
+4. Execute an `INSERT` inside a transaction followed by `ROLLBACK`, confirming that a successful SQL statement does not equate to durable persistence.
+5. Explain the roles of PostgreSQL WAL, flush, `synchronous_commit`, replication, and backups in durability, RPO, and RTO.
+6. Handle lost `COMMIT` responses using an idempotency key, reconciliation, and controlled retries.
+7. Design a test matrix, observable evidence, and acceptance criteria to distinguish a cache miss from source data loss.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module giúp người học thiết kế ranh giới persistence trong Java, nắm mô hình dữ liệu, schema, truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Bài này kết nối các nội dung đó qua một câu hỏi:
+This lesson belongs to the **Integrated Persistence Practice** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module helps learners design persistence boundaries in Java and master data modeling, schemas, queries, indexes, transactions, isolation, concurrency control, connection errors, schema evolution, security, backups, and performance tuning. This lesson connects those topics around a single question:
 
-> Nếu ứng dụng in ra “đã lưu” rồi tiến trình bị dừng, bằng chứng nào cho biết dữ liệu còn tồn tại khi khởi động lại?
+> If an application logs “saved” and the process is then stopped, what evidence proves that the data still exists upon restart?
 
-Đáp án phụ thuộc **đã ghi ở đâu, transaction đã commit hay chưa, DB/storage nào còn sống và sự cố nào đang được kiểm tra**.
+The answer depends on **where it was written, whether the transaction committed, which DB/storage remains alive, and which failure scenario is being tested**.
 
-## 1. Không có một nghĩa duy nhất cho từ “dừng”
+## 1. There Is No Single Meaning of “Stop”
 
-| Kịch bản | Thành phần mất khả năng chạy | Điều có thể còn nguyên | Phép kiểm chứng |
+| Scenario | Component Losing Execution Capability | What May Remain Intact | Verification Test |
 | --- | --- | --- | --- |
-| Java thoát bình thường | JVM ứng dụng | PostgreSQL chạy độc lập | Khởi động JVM mới, đọc DB |
-| Java bị dừng đột ngột | JVM không chạy shutdown hooks bình thường | DB độc lập; hàng đã commit | Kiểm tra bằng connection mới |
-| Container Java bị hủy | Process và filesystem tạm của container | DB ở nơi khác hoặc volume bền | Xác định topology/storage |
-| JDBC session kết thúc trước COMMIT | Session DB và transaction chưa commit | Các transaction đã commit khác | Đọc bảng sau session close |
-| PostgreSQL process crash/restart | Tiến trình DB | WAL/storage nếu còn nguyên | DB recovery và đọc lại |
-| Mất điện DB host | RAM và cache dễ bay hơi | Dữ liệu được storage bảo vệ đúng | Fault model flush/storage |
-| Mất primary node/volume | Compute và/hoặc storage của primary | Replica/backup ở miền lỗi khác | Failover/restore drill |
-| Failover async standby | Primary thay đổi | Dữ liệu đã tới standby được promote | RPO và tiến độ WAL |
+| Java exits normally | Application JVM | Independently running PostgreSQL | Start a new JVM, read the DB |
+| Java stops abruptly | JVM does not run normal shutdown hooks | Independent DB; committed rows | Check using a new connection |
+| Java container is destroyed | Container process and ephemeral filesystem | DB elsewhere or on a persistent volume | Identify topology/storage |
+| JDBC session ends before COMMIT | DB session and uncommitted transaction | Other committed transactions | Query the table after session close |
+| PostgreSQL process crash/restart | DB process | WAL/storage if still intact | DB recovery and readback |
+| DB host power loss | Volatile RAM and caches | Data properly protected by storage | Flush/storage fault model |
+| Loss of primary node/volume | Primary compute and/or storage | Replica/backup in another failure domain | Failover/restore drill |
+| Async standby failover | Primary changes | Data that reached the promoted standby | RPO and WAL progress |
 
-**Kill ứng dụng Java không phải kill PostgreSQL.** Một database ở server riêng không tự mất bản ghi đã commit khi JVM gọi đến nó bị dừng. Ngược lại, nếu database lưu trên filesystem ephemeral bị xóa khi container bị thay thế, chưa thể hứa dữ liệu vẫn còn.
+**Killing a Java application is not killing PostgreSQL.** A database on a separate server does not automatically lose committed records when the JVM calling it stops. Conversely, if a database stores data on an ephemeral filesystem that gets deleted when its container is replaced, you cannot promise the data is still there.
 
-### 1.1. Bốn trạng thái khác nhau
+### 1.1. Four Distinct States
 
-- **In memory:** dữ liệu ở `Map`, object heap hoặc local cache; không mặc định có bản sao bền.
-- **Statement executed:** PostgreSQL đã thực thi một lệnh như `INSERT` hay `UPDATE`; transaction có thể chưa commit.
-- **Committed:** database đã chấp nhận transaction và gửi xác nhận theo giao thức/cấu hình; cần xét trường hợp ACK bị mất.
-- **Durable under fault model:** dữ liệu vẫn tồn tại khi xảy ra **một tập sự cố được định nghĩa**, chẳng hạn JVM crash, PostgreSQL process crash hay mất cả vùng.
+- **In memory:** data lives in a `Map`, heap object, or local cache; there is no durable copy by default.
+- **Statement executed:** PostgreSQL has executed a command such as `INSERT` or `UPDATE`; the transaction may not be committed yet.
+- **Committed:** the database has accepted the transaction and sent confirmation according to its protocol/configuration; the case of a lost ACK must be considered.
+- **Durable under fault model:** data survives when **a defined set of failures** occurs, such as a JVM crash, a PostgreSQL process crash, or an entire zone outage.
 
-Không diễn đạt “đã lưu bền vững” nếu chỉ có bằng chứng gọi `map.put` hoặc `executeUpdate` trong một transaction chưa commit.
+Do not phrase something as “durably saved” when the only evidence is calling `map.put` or `executeUpdate` inside an uncommitted transaction.
 
-## 2. Mô hình hai nơi lưu trữ
+## 2. Two-Storage Model
 
-Thực hành dùng cùng một khóa và giá trị trong hai nơi:
+This practice uses the same key and value in two places:
 
-- `HashMap<String,String>` giữ bản trong **heap của một JVM cụ thể**.
-- Bảng PostgreSQL giữ bản trong **database độc lập**, qua JDBC transaction.
+- `HashMap<String,String>` holds a copy in the **heap of a specific JVM**.
+- A PostgreSQL table holds a copy in an **independent database**, via a JDBC transaction.
 
 ~~~text
-                      Tiến trình Java P1
+                      Java Process P1
                   +------------------------+
 Request --------> | Heap Map               |
-                  | key -> value            |   mất khi P1 kết thúc
+                  | key -> value            |   lost when P1 exits
                   +-----------+------------+
                               |
                               | JDBC
@@ -61,48 +61,48 @@ Request --------> | Heap Map               |
                   +------------------------+
                   | PostgreSQL             |
                   | durability_lab.records |
-                  | transaction + WAL      |   nằm ngoài heap P1
+                  | transaction + WAL      |   outside P1's heap
                   +------------------------+
 
-                     Dừng P1, tạo P2
+                    Stop P1, start P2
 
                   +------------------------+
-                  | Tiến trình Java P2     |
-                  | Heap Map mới: rỗng     |
+                  | Java Process P2        |
+                  | New Heap Map: empty    |
                   +-----------+------------+
                               |
                               | JDBC
                               v
                   +------------------------+
                   | PostgreSQL             |
-                  | Records đã COMMIT      |
+                  | COMMITted records      |
                   +------------------------+
 ~~~
 
-**Giả định quan trọng:** PostgreSQL và data directory không bị dừng/xóa cùng JVM ứng dụng, data directory có storage bền theo thiết kế, database không bị reset giữa hai lượt, và không có một tác vụ khác xóa các hàng trong lúc thử.
+**Important assumptions:** PostgreSQL and its data directory are not stopped or deleted along with the application JVM, the data directory has durable storage by design, the database is not reset between the two runs, and no other task deletes the rows during the test.
 
-Không dùng thử nghiệm restart JVM này để kết luận về khả năng chịu mất ổ đĩa hoặc mất dữ liệu sau failover.
+Do not use this JVM restart experiment to draw conclusions about surviving disk loss or data loss after failover.
 
-## 3. Bảng dự đoán trước khi chạy
+## 3. Prediction Table Before Running
 
-| Tác vụ | Heap JVM đang chạy | DB nhìn từ connection khác | Sau restart JVM |
+| Operation | Running JVM Heap | DB Seen from Another Connection | After JVM Restart |
 | --- | --- | --- | --- |
-| Chỉ `map.put(k,v)` | Có k=v | Không có k | Heap mới rỗng; DB vẫn không có k |
-| `INSERT; COMMIT` thành công | Có thể lưu cache k=v | Có k=v | Heap mới rỗng; DB vẫn có k=v |
-| `INSERT` rồi `ROLLBACK` | Không nên xem là ghi thành công | Không có hàng commit từ transaction | Không có hàng đó |
-| `INSERT` rồi session đóng trước COMMIT | Có thể SQL đã chạy | Không còn hàng chưa commit khi session kết thúc | Không có hàng commit từ transaction |
-| COMMIT đã gửi, ACK mất | Java không chắc kết quả | Có thể có hoặc không có hàng | Đối soát theo key |
-| Mất DB storage | Không liên quan đến heap của JVM cũ | Phụ thuộc replica/backup | Cần đánh giá RPO/RTO |
+| `map.put(k,v)` only | Has k=v | Does not have k | New heap is empty; DB still does not have k |
+| Successful `INSERT; COMMIT` | May cache k=v | Has k=v | New heap is empty; DB still has k=v |
+| `INSERT` then `ROLLBACK` | Should not treat as successful write | No committed row from transaction | Row does not exist |
+| `INSERT` then session closes before COMMIT | SQL may have run | No uncommitted row remains after session ends | No committed row from transaction |
+| COMMIT sent, ACK lost | Java is unsure of outcome | Row may or may not exist | Reconcile by key |
+| Loss of DB storage | Unrelated to old JVM heap | Depends on replica/backup | Requires RPO/RTO evaluation |
 
-Đặt dự đoán trước giúp xác định bài test chứng minh điều gì, tránh việc chỉ xem một log “success” rồi diễn giải quá mức.
+Making predictions beforehand helps clarify what the test proves and avoids over-interpreting a single “success” log line.
 
-## 4. Chuẩn bị phòng lab an toàn
+## 4. Preparing a Safe Lab Environment
 
-Cần JDK 17, PostgreSQL trong môi trường thử nghiệm, PostgreSQL JDBC driver trên classpath, cùng một database thử nghiệm để nhiều JVM nối vào. Không sử dụng DB production hoặc dữ liệu khách hàng thật.
+You need JDK 17, PostgreSQL in a test environment, the PostgreSQL JDBC driver on the classpath, and a single test database to which multiple JVMs can connect. Do not use a production DB or real customer data.
 
-### 4.1. Giữ vòng đời Java và PostgreSQL độc lập
+### 4.1. Keep Java and PostgreSQL Lifecycles Independent
 
-Nếu dùng container, cách bố trí hợp lý:
+If using containers, a sensible layout is:
 
 ~~~text
 Container/Process A: Java application lab
@@ -110,23 +110,23 @@ Container/Service B: PostgreSQL lab
 Persistent volume:   PostgreSQL data directory
 ~~~
 
-Bài chính chỉ yêu cầu dừng **Java A**; không xóa container/volume B. Nếu không mount volume bền, việc thay thế database container có thể xóa dữ liệu do storage, tạo một bài kiểm thử **khác hẳn**.
+The main exercise only asks you to stop **Java A**; do not delete container/volume B. Without a persistent volume mounted, replacing the database container can erase data due to ephemeral storage, turning this into a **completely different** test.
 
-### 4.2. Cấu hình truy cập
+### 4.2. Access Configuration
 
-Chương trình Java đọc:
+The Java program reads:
 
 ~~~text
 LAB_JDBC_URL=jdbc:postgresql://localhost:5432/durability_lab
-LAB_DB_USER=<tài khoản chỉ dùng cho lab>
-LAB_DB_PASS=<secret của tài khoản lab>
+LAB_DB_USER=<lab-only account>
+LAB_DB_PASS=<lab account secret>
 ~~~
 
-Không đặt password trong source, Git hoặc argument command line. Giữ quyền database/schema vừa đủ cho thí nghiệm. Kiểm tra JDBC URL đúng database lab trước khi chạy DDL.
+Do not place passwords in source code, Git, or command-line arguments. Keep database/schema privileges just sufficient for the experiment. Verify the JDBC URL points to the lab database before running DDL.
 
-## 5. Tạo bảng thử nghiệm
+## 5. Creating the Test Table
 
-Thực thi trên **database lab độc lập được phép**:
+Execute on an **authorized, isolated lab database**:
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS durability_lab;
@@ -138,14 +138,14 @@ CREATE TABLE IF NOT EXISTS durability_lab.records (
 );
 ~~~
 
-Lược đồ cố ý đơn giản:
+The schema is intentionally simple:
 
-- `request_key` là định danh thao tác logic, ngăn hàng trùng khóa.
-- `payload` là nội dung cần so sánh giữa heap/DB.
-- `created_at` là thời điểm PostgreSQL gán default, **không phải timestamp COMMIT được đo chính xác**.
-- Chỉ với một bảng, có thể hiểu rõ sự khác biệt giữa `INSERT`, `ROLLBACK` và `COMMIT` trước khi làm ví dụ nhiều bảng.
+- `request_key` is the logical operation identifier, preventing duplicate-key rows.
+- `payload` is the content to compare between the heap and DB.
+- `created_at` is the timestamp PostgreSQL assigns by default, **not a precisely measured COMMIT timestamp**.
+- Using a single table lets you clearly understand the difference between `INSERT`, `ROLLBACK`, and `COMMIT` before moving to multi-table examples.
 
-Truy vấn quan sát độc lập:
+Independent observation queries:
 
 ~~~sql
 SELECT request_key, payload, created_at
@@ -156,11 +156,11 @@ SELECT COUNT(*) AS committed_rows
 FROM durability_lab.records;
 ~~~
 
-Nếu đã chạy lab trước đó, dùng key mới cho mỗi lượt; **không TRUNCATE một database đang được dùng chung**.
+If you ran the lab previously, use new keys for each run; **do not TRUNCATE a shared database**.
 
-## 6. Java 17: chương trình console ghi cả heap và database
+## 6. Java 17: Console Program Writing to Both Heap and Database
 
-Ví dụ này chạy một command loop trong **một JVM riêng**, giúp cùng một process nhận nhiều thao tác rồi được dừng. Dữ liệu trong Map chỉ sống trong process đó; dữ liệu PostgreSQL được đọc bằng connection mới.
+This example runs a command loop in a **separate JVM**, allowing the same process to receive multiple operations and then be stopped. Data in the Map lives only in that process; PostgreSQL data is read through a new connection.
 
 ~~~java
 import java.io.BufferedReader;
@@ -344,31 +344,31 @@ public final class DurableVsHeapLab {
 }
 ~~~
 
-### 6.1. Giới hạn cần hiểu
+### 6.1. Limitations to Understand
 
-- Chương trình là **đoạn lab**, không phải repository production. Chỉ chạy trên database/tiến trình test.
-- `Runtime.getRuntime().halt(9)` dừng ngay **JVM chứa chương trình lab**, bỏ qua shutdown hooks thông thường. Không gõ `crash` trong một server JVM có tác vụ khác hoặc hệ thống thật.
-- `HashMap` chỉ dùng trong command loop đơn luồng; nó không có bảo đảm chia sẻ dữ liệu giữa các JVM và không tự thread-safe.
-- Câu `HEAP.put` xảy ra sau `COMMIT` trả thành công, nhưng **không nguyên tử** với DB; process crash giữa hai bước có thể làm cache thiếu trong khi DB vẫn có dữ liệu.
-- Nếu COMMIT ném exception, chương trình phân loại `UNKNOWN`. Gọi rollback sau đó là best effort, **không thể đảo ngược commit đã thành công**.
-- `ON CONFLICT DO NOTHING` chống bản ghi trùng khóa, còn `readDb` và `Objects.equals` kiểm tra payload khác nhau không được chấp nhận như retry tương đương.
-- Test dùng primary PostgreSQL có thẩm quyền; đọc từ replica trễ có thể cho kết quả khác với trạng thái đã commit.
-- Chương trình không tự tạo bảng; chạy DDL phần 5 trước.
-- `show` mở một connection khác để đọc dữ liệu đã commit, giúp tránh ngộ nhận chỉ do cache/transaction hiện tại.
+- This program is a **lab snippet**, not a production repository. Only run it against a test database/process.
+- `Runtime.getRuntime().halt(9)` immediately halts **the JVM running the lab program**, bypassing normal shutdown hooks. Never type `crash` in a server JVM running other tasks or in a real system.
+- `HashMap` is only used inside the single-threaded command loop; it provides no cross-JVM data-sharing guarantees and is not thread-safe.
+- `HEAP.put` happens after `COMMIT` returns successfully, but it is **not atomic** with the DB; a process crash between those two steps can leave the cache missing an entry while the DB still has the data.
+- If `COMMIT` throws an exception, the program classifies the outcome as `UNKNOWN`. Calling rollback afterward is best effort and **cannot reverse an already-committed transaction**.
+- `ON CONFLICT DO NOTHING` prevents duplicate-key records, while `readDb` and `Objects.equals` verify that a different payload is not accepted as an equivalent retry.
+- The test uses the authoritative PostgreSQL primary; reading from a lagging replica may return results that differ from the committed state.
+- The program does not create the table itself; run the DDL in section 5 first.
+- `show` opens a separate connection to read committed data, avoiding false assumptions from the local cache or current transaction.
 
-### 6.2. Hướng dẫn chạy
+### 6.2. Running Instructions
 
-Biên dịch/chạy lớp Java 17 với PostgreSQL JDBC driver trên classpath của lab:
+Compile and run the Java 17 class with the PostgreSQL JDBC driver on your lab classpath:
 
 ~~~text
-java -cp "<classpath của .class và PostgreSQL JDBC driver>" DurableVsHeapLab
+java -cp "<classpath of .class and PostgreSQL JDBC driver>" DurableVsHeapLab
 ~~~
 
-Classpath, biến môi trường và cách khởi chạy thực tế tùy hệ điều hành/IDE. Giữ chương trình mở để gửi nhiều command; sau `exit` hoặc `crash`, khởi động **một JVM mới** kết nối đến **cùng PostgreSQL database**. Không cần dừng PostgreSQL cho ba thí nghiệm đầu.
+The actual classpath, environment variables, and launch method depend on your OS/IDE. Keep the program open to issue multiple commands; after `exit` or `crash`, start **a new JVM** connected to the **same PostgreSQL database**. You do not need to stop PostgreSQL for the first three experiments.
 
-## 7. Thí nghiệm A: chỉ lưu trong heap
+## 7. Experiment A: Storing Only in the Heap
 
-Trên JVM thứ nhất:
+In the first JVM:
 
 ~~~text
 lab> memory only-memory-001 alpha
@@ -379,7 +379,7 @@ HEAP=alpha
 DB=null
 ~~~
 
-Gõ `crash` trong tiến trình lab. Khởi động JVM mới, kết nối cùng DB:
+Type `crash` in the lab process. Start a new JVM connected to the same DB:
 
 ~~~text
 lab> show only-memory-001
@@ -387,13 +387,13 @@ HEAP=null
 DB=null
 ~~~
 
-**Kết luận:** dữ liệu `HashMap` chỉ nằm trong address space của JVM đầu tiên. `static final` không có nghĩa persistent; object/field mới được tạo trong JVM mới. Không có INSERT ở DB nên DB không chứa hàng.
+**Conclusion:** `HashMap` data resides only in the address space of the first JVM. `static final` does not mean persistent; new objects/fields are created in the new JVM. Because there was no `INSERT` into the DB, the DB contains no row.
 
-Nếu thử `exit` bình thường rồi mở JVM mới, Map cũng mất. Tuy nhiên, một ứng dụng thật có shutdown hook hoặc snapshot ra file có thể tạo kết quả khác; đó là **cơ chế lưu riêng** phải được kiểm chứng. Không dựa vào shutdown hooks để hứa an toàn trước crash đột ngột.
+If you try a normal `exit` and open a new JVM, the Map is also lost. However, a real application with a shutdown hook or file snapshot may produce a different outcome; that is a **separate persistence mechanism** that must be verified on its own. Do not rely on shutdown hooks to promise safety against abrupt crashes.
 
-## 8. Thí nghiệm B: COMMIT rồi mới dừng JVM
+## 8. Experiment B: COMMIT Before Stopping the JVM
 
-Trên JVM thứ nhất, dùng key chưa tồn tại:
+In the first JVM, using a nonexistent key:
 
 ~~~text
 lab> write durable-001 beta
@@ -404,7 +404,7 @@ HEAP=beta
 DB=beta
 ~~~
 
-Gõ `crash`; khởi động JVM thứ hai:
+Type `crash`; start the second JVM:
 
 ~~~text
 lab> show durable-001
@@ -412,7 +412,7 @@ HEAP=null
 DB=beta
 ~~~
 
-Đối chiếu qua một công cụ SQL độc lập:
+Cross-check via an independent SQL client:
 
 ~~~sql
 SELECT request_key, payload
@@ -420,24 +420,24 @@ FROM durability_lab.records
 WHERE request_key = 'durable-001';
 ~~~
 
-Điều được chứng minh là **restart JVM ứng dụng không tự xóa dữ liệu đã commit trong PostgreSQL độc lập**. Điều *chưa* được chứng minh: dữ liệu còn sau khi database process crash, storage bị mất, power loss hoặc failover sang replica.
+What has been proven is that **restarting the application JVM does not delete committed data in an independent PostgreSQL instance**. What has *not* been proven: that data survives a database process crash, storage loss, power loss, or failover to a replica.
 
-### 8.1. Phân biệt dữ liệu mất với cache chưa được nạp lại
+### 8.1. Distinguishing Lost Data from an Unpopulated Cache
 
-Sau restart, cache rỗng có thể làm API đọc từ Map báo “không có”, dù database có hàng. Đây là lỗi **đường đọc/caching**, không phải bằng chứng nguồn bền đã mất.
+After a restart, an empty cache can cause an API reading from the Map to report “not found” even though the database has the row. That is a **read-path/caching** bug, not evidence that the durable source was lost.
 
 ~~~text
 PostgreSQL: durable-001 -> beta
-Cache JVM mới: chưa nạp
-API chỉ đọc cache: kết quả sai nếu coi cache là source of truth
-API cache-aside: cache miss -> đọc PostgreSQL -> nạp lại
+New JVM cache: not yet populated
+Cache-only API: wrong result if cache is treated as source of truth
+Cache-aside API: cache miss -> read PostgreSQL -> repopulate
 ~~~
 
-Tái tạo cache cần chú ý stampede, TTL, invalidation race và quyền tenant, nhưng **cache không thay thế WAL/backup của nguồn dữ liệu**.
+Cache repopulation must account for stampedes, TTL, invalidation races, and tenant permissions, and **a cache never replaces the source of truth's WAL/backups**.
 
-## 9. Thí nghiệm C: INSERT đã chạy nhưng rollback
+## 9. Experiment C: INSERT Executed but Rolled Back
 
-Với key mới:
+With a new key:
 
 ~~~text
 lab> rollback rollback-001 gamma
@@ -449,7 +449,7 @@ HEAP=null
 DB=null
 ~~~
 
-Truy vấn riêng:
+Separate query:
 
 ~~~sql
 SELECT COUNT(*)
@@ -457,20 +457,20 @@ FROM durability_lab.records
 WHERE request_key = 'rollback-001';
 ~~~
 
-Kỳ vọng `0`, với giả định key mới và không có writer khác. `executeUpdate()` đã chạy thành công nhưng transaction được rollback nên không có hàng được commit.
+Expected result `0`, assuming a new key and no other writer. `executeUpdate()` ran successfully, but the transaction was rolled back so no row was committed.
 
-### 9.1. Bài học về `autoCommit`
+### 9.1. Lessons About `autoCommit`
 
-- `autoCommit=true`: một statement thành công có thể được tự commit; lỗi mạng sau statement ghi có thể tạo **kết quả chưa rõ** dù code không gọi `commit()`.
-- `autoCommit=false`: các statement trong transaction cần COMMIT; `executeUpdate()==1` không chứng minh giao dịch đã được ghi bền.
-- `rollback()` hủy phần chưa commit của transaction. Nếu COMMIT đã hoàn tất, rollback sau đó không xóa giao dịch vừa commit.
-- Không được chia một nghiệp vụ cần tính nguyên tử thành hai connection autocommit độc lập chỉ vì mỗi statement đều chạy nhanh.
+- `autoCommit=true`: a successful statement may be auto-committed; a network error after the write statement can create an **unknown outcome** even though code never called `commit()`.
+- `autoCommit=false`: statements inside a transaction require `COMMIT`; `executeUpdate() == 1` does not prove the transaction was durably persisted.
+- `rollback()` discards the uncommitted part of the transaction. Once `COMMIT` has completed, a subsequent rollback does not erase the committed transaction.
+- Do not split an operation requiring atomicity across two independent autocommit connections just because each statement runs quickly.
 
-Với nhiều bảng, cần đặt cập nhật stock, tạo order và outbox vào **cùng một transaction** để tránh trạng thái commit nửa chừng.
+With multiple tables, stock updates, order creation, and outbox writes must be placed in the **same transaction** to avoid partially committed states.
 
-## 10. Thí nghiệm D: đóng session trước COMMIT
+## 10. Experiment D: Closing the Session Before COMMIT
 
-Để phân biệt rollback với crash, ta có thể mở connection vật lý trực tiếp, INSERT rồi đóng trước COMMIT:
+To distinguish an explicit rollback from a session termination, you can open a direct physical connection, run an `INSERT`, and close it before `COMMIT`:
 
 ~~~java
 import java.sql.Connection;
@@ -499,9 +499,9 @@ public final class UncommittedSessionDemo {
                 p.setString(1, key);
                 p.setString(2, value);
                 p.executeUpdate();
-                // Cố ý không gọi c.commit().
+                // Intentionally omit c.commit().
             }
-            // Kết thúc JDBC physical session; uncommitted tx bị rollback.
+            // JDBC physical session ends; uncommitted tx is rolled back.
         }
     }
 
@@ -520,33 +520,33 @@ public final class UncommittedSessionDemo {
 }
 ~~~
 
-Sau khi gọi `insertWithoutCommit("no-commit-001","delta")` với key mới, kiểm tra `exists("no-commit-001") == false` từ connection khác.
+After calling `insertWithoutCommit("no-commit-001", "delta")` with a new key, verify `exists("no-commit-001") == false` from another connection.
 
-Những giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- `DriverManager.getConnection` ở đây tạo connection trực tiếp. Với HikariCP, `Connection.close()` thường trả handle về pool; phải kiểm tra pool có rollback/reset đúng không.
-- Nếu **mạng bị cắt** nhưng PostgreSQL chưa phát hiện connection chết, transaction có thể vẫn tồn tại tạm thời. “Java bị timeout” không chứng minh DB đã rollback ngay lập tức.
-- Trong chương trình thật, khi muốn hủy transaction, nên gọi `rollback()` rõ ràng; ví dụ cố ý đóng mà không commit để kiểm chứng session cleanup.
-- Thí nghiệm này khác với **mất phản hồi COMMIT** sau khi server đã commit.
+- `DriverManager.getConnection` here creates a direct connection. With HikariCP, `Connection.close()` usually returns the handle to the pool; you must verify that the pool properly rolls back/resets state.
+- If the **network drops** before PostgreSQL detects the dead connection, the transaction may remain open temporarily. “Java timed out” does not prove the DB has already rolled back immediately.
+- In real programs, when canceling a transaction, always call `rollback()` explicitly; this example intentionally closes without committing to verify session cleanup.
+- This experiment differs from a **lost COMMIT response** after the server has already committed.
 
-## 11. Mất phản hồi COMMIT không phải rollback chắc chắn
+## 11. A Lost COMMIT Response Is Not a Guaranteed Rollback
 
-Có hai lịch sử khác nhau nhưng cùng triệu chứng lỗi socket:
+Two different histories produce the exact same socket error symptom:
 
 ~~~text
-Lịch sử A                      Lịch sử B
-Java gửi COMMIT                Java gửi COMMIT
-COMMIT chưa đến DB             DB COMMIT thành công
-Connection hỏng                ACK bị mất trên đường về
-Java thấy SQLException         Java thấy SQLException
-DB không có row                DB có row
+History A                      History B
+Java sends COMMIT              Java sends COMMIT
+COMMIT never reaches DB        DB COMMITs successfully
+Connection breaks              ACK is lost on the return path
+Java sees SQLException         Java sees SQLException
+DB has no row                  DB has the row
 ~~~
 
-Ứng dụng chỉ biết rằng **không nhận được câu trả lời đáng tin từ kết nối cũ**. Không thể suy chắc A hay B chỉ từ exception.
+The application only knows that **it did not receive a reliable answer over the old connection**. It cannot determine A versus B from the exception alone.
 
-### 11.1. Fault injection ở ranh giới ứng dụng
+### 11.1. Fault Injection at the Application Boundary
 
-Một hook dành riêng cho integration test có thể gọi COMMIT thật rồi làm caller quan sát lỗi:
+A hook dedicated to integration tests can perform a real COMMIT and then cause the caller to observe a failure:
 
 ~~~java
 import java.sql.Connection;
@@ -569,164 +569,164 @@ public final class CommitFailureHook {
 }
 ~~~
 
-Đây là **mô phỏng kết quả quan sát của caller**, không phải mô phỏng TCP packet loss thật vì `c.commit()` đã trả thành công trong JVM trước khi hook ném lỗi.
+This **simulates what the caller observes**, not real TCP packet loss, because `c.commit()` already returned successfully in the JVM before the hook threw the exception.
 
-Kết quả cần kiểm:
+Checks to verify:
 
-1. Database có đúng một hàng đã commit theo request key.
-2. Caller báo trạng thái `UNKNOWN`, không tuyên bố rollback.
-3. Retry **cùng key và cùng payload** không ghi lại hai lần.
-4. Retry cùng key nhưng **khác payload** bị từ chối.
-5. Việc gọi `rollback()` sau lost ACK không được xem là hành động đảo ngược COMMIT trước đó.
+1. The database has exactly one committed row for the request key.
+2. The caller reports status `UNKNOWN`, without claiming a rollback.
+3. Retrying with **the same key and same payload** does not write twice.
+4. Retrying with the same key but a **different payload** is rejected.
+5. Calling `rollback()` after a lost ACK must not be treated as reversing the prior COMMIT.
 
-### 11.2. Đối soát trên nguồn có thẩm quyền
+### 11.2. Reconciling Against the Authoritative Source
 
 ~~~text
 COMMIT response unknown
         |
         v
-Mở connection mới tới primary/authority phù hợp
+Open a new connection to the appropriate primary/authority
         |
-        +-- Có row cùng key và payload
-        |       -> trả outcome đã lưu
+        +-- Row exists with same key and payload
+        |       -> return stored outcome
         |
-        +-- Có row cùng key, payload khác
-        |       -> conflict, không ghi trùng
+        +-- Row exists with same key, different payload
+        |       -> conflict, do not write duplicate
         |
-        +-- Không thấy row
-                -> chưa kết luận rollback chỉ vì thiếu row
-                -> cân nhắc transaction cũ, lag/failover
-                -> retry cùng key với UNIQUE và transaction
-                   theo deadline/reconciliation protocol
+        +-- No row found
+                -> do not conclude rollback solely from missing row
+                -> consider old transaction, lag/failover
+                -> retry same key with UNIQUE and transaction
+                   under deadline/reconciliation protocol
 ~~~
 
-Đọc replica đang trễ không phải cách đáng tin để quyết định một COMMIT vừa rồi có thất bại hay không. Nếu primary mới mất một commit đã ACK vì async failover, cần bằng chứng ngoài DB/đối tác theo kế hoạch RPO.
+Reading from a lagging replica is not a reliable way to decide whether a recent COMMIT failed. If a new primary lost an ACKed commit due to async failover, external/partner evidence is needed according to the RPO plan.
 
-## 12. PostgreSQL WAL: vì sao COMMIT có thể bền dù trang bảng chưa flush?
+## 12. PostgreSQL WAL: Why Can a COMMIT Be Durable Before Table Pages Flush?
 
-**WAL (Write-Ahead Log)** cho phép PostgreSQL ghi thông tin phục hồi trước khi những trang dữ liệu thay đổi được ghi tới storage. Trong cấu hình bền phù hợp, WAL commit record được flush theo chính sách trước khi COMMIT trả ACK.
+**WAL (Write-Ahead Log)** allows PostgreSQL to record recovery information before modified data pages are written to storage. Under an appropriate durability configuration, the WAL commit record is flushed according to policy before COMMIT returns an ACK.
 
 ~~~text
 Java transaction
       |
       v
-PostgreSQL thực hiện SQL trong transaction
+PostgreSQL executes SQL inside transaction
       |
       v
 WAL record / commit record
       |
       v
-Flush theo chính sách durability
+Flush per durability policy
       |
       v
 COMMIT ACK
       |
       v
-Data pages có thể tiếp tục được ghi sau đó
+Data pages may continue to be written afterward
 ~~~
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-- Bộ đệm Java/JDBC ≠ PostgreSQL shared buffers ≠ OS page cache ≠ storage không bay hơi.
-- COMMIT không bắt buộc mọi trang bảng đã được flush ngay khi trả ACK; WAL có thể dùng để redo trong crash recovery.
-- `fsync`, chất lượng storage flush, filesystem và thiết bị tác động đến durability sau power loss.
-- `synchronous_commit=on` thường chờ local WAL flush; khi có synchronous standby được cấu hình đúng còn có mức ACK standby tương ứng.
-- `synchronous_commit=off` có thể ACK trước khi WAL commit được flush cục bộ, mở cửa sổ mất commit gần crash.
-- Thí nghiệm dừng JVM **không** đo hoặc chứng minh những chi tiết storage này.
+- Java/JDBC buffers != PostgreSQL shared buffers != OS page cache != non-volatile storage.
+- COMMIT does not require every table data page to be flushed immediately when returning ACK; WAL can be used for redo during crash recovery.
+- `fsync`, storage flush integrity, filesystem, and hardware devices all affect durability after power loss.
+- `synchronous_commit=on` typically waits for local WAL flush; when synchronous standby is properly configured, it also waits for the corresponding standby ACK level.
+- `synchronous_commit=off` can ACK before the commit WAL record is flushed locally, opening a window for losing recent commits near a crash.
+- A JVM shutdown experiment does **not** measure or prove these storage details.
 
-**Không tắt `fsync`, xóa WAL hoặc đổi cấu hình durability trên production** để làm bài thử. Muốn kiểm tra power loss, phải dùng phòng lab có fault model an toàn và phù hợp.
+**Never disable `fsync`, delete WAL, or change durability settings in production** to run a test. Testing power loss requires a lab with a safe, appropriate fault model.
 
-## 13. Dừng Java, crash PostgreSQL và mất storage là ba bài khác nhau
+## 13. Stopping Java, Crashing PostgreSQL, and Losing Storage Are Three Different Tests
 
-### 13.1. Chỉ dừng Java
+### 13.1. Stopping Java Only
 
-- Heap P1 mất.
-- PostgreSQL vẫn còn process/data directory.
-- Hàng đã commit đọc được từ connection mới nếu DB vẫn hoạt động đúng.
-- Transaction chưa commit của session bị kết thúc sẽ rollback.
+- P1's heap is lost.
+- PostgreSQL process and data directory remain intact.
+- Committed rows are readable from a new connection if the DB continues operating normally.
+- Uncommitted transactions on the terminated session roll back.
 
-Đây là nội dung chính của bài.
+This is the primary focus of this lesson.
 
-### 13.2. Crash PostgreSQL process rồi restart
+### 13.2. PostgreSQL Process Crash and Restart
 
-Nếu storage và WAL bền vẫn còn, PostgreSQL có thể recovery transaction theo trạng thái commit được bảo vệ. Cần xem log recovery và đọc dữ liệu từ DB sau restart.
+If durable storage and WAL remain intact, PostgreSQL can recover transactions according to their protected commit status. Check recovery logs and read data from the DB after restart.
 
-Nhưng việc restart một container có persistent volume **không mô phỏng đầy đủ mất điện vật lý hoặc hỏng thiết bị**. Kết quả phải được báo với đúng phạm vi đã kiểm tra.
+However, restarting a container with a persistent volume **does not fully simulate physical power loss or hardware failure**. Results must be reported within the exact scope tested.
 
-### 13.3. Mất volume hoặc cả node primary
+### 13.3. Loss of Volume or Entire Primary Node
 
-Nếu không thể phục hồi data directory của primary, phải dùng replica hoặc backup ở failure domain khác. Một transaction đã commit cục bộ vẫn có thể bị mất nếu chưa được sao chép và primary storage không còn.
+If the primary data directory cannot be recovered, you must rely on a replica or backup in another failure domain. A locally committed transaction can still be lost if it was not yet replicated and primary storage is gone.
 
-**Tính bền vững phải được mô tả theo loại lỗi**, chẳng hạn “vượt qua crash một process khi volume còn nguyên” khác “vượt qua mất toàn vùng”.
+**Durability must be described relative to a failure class**, e.g., “survives a single-process crash with intact volume” differs from “survives a full-zone outage.”
 
-## 14. Async replication và RPO
+## 14. Async Replication and RPO
 
 ~~~text
 Java         PostgreSQL primary              Standby
  |                  |                            |
  |-- COMMIT ------->|                            |
- |                  | Flush WAL cục bộ           |
+ |                  | Flush WAL locally          |
  |<-- COMMIT OK ----|                            |
- |                  |--- WAL đang truyền ------>|
- |                  X primary bị mất             |
+ |                  |--- WAL in transit -------->|
+ |                  X primary lost               |
  |                                               |
- |                         Standby có thể thiếu commit
+ |                         Standby may be missing commit
 ~~~
 
-Khi PostgreSQL dùng replication bất đồng bộ, primary có thể trả COMMIT OK trước khi standby nhận/flush dữ liệu. Nếu primary mất, promote standby đang trễ có thể làm mất những commit **đã ACK**.
+When PostgreSQL uses asynchronous replication, the primary can return `COMMIT OK` before the standby receives or flushes the data. If the primary is lost, promoting a lagging standby can lose **already-ACKed commits**.
 
-Nếu dùng synchronous replication, có thể giảm rủi ro mất ACKed writes trong mô hình sự cố được hỗ trợ, đổi lại commit latency và availability khi không có standby cần thiết. Cần kiểm tra `synchronous_standby_names`, `synchronous_commit`, trạng thái standby, promote/fencing và failover policy.
+Synchronous replication reduces the risk of losing ACKed writes under the supported failure model, in exchange for commit latency and availability when required standbys are absent. You must check `synchronous_standby_names`, `synchronous_commit`, standby state, promotion/fencing, and failover policy.
 
-- **RPO:** mất dữ liệu tối đa có thể chấp nhận theo thời gian khi phục hồi.
-- **RTO:** thời gian tối đa có thể chấp nhận để đưa dịch vụ hoạt động lại.
-- **Retention:** giữ backup/WAL bao lâu.
-- **Replica lag:** bản sao chậm ra sao, chỉ là một tín hiệu chứ không phải chứng minh duy nhất về RPO.
+- **RPO:** maximum acceptable data loss measured in time upon recovery.
+- **RTO:** maximum acceptable time to restore service operation.
+- **Retention:** how long backups/WAL are kept.
+- **Replica lag:** how far behind a replica is—only one signal, not sole proof of RPO.
 
-Một bài thử Java restart không trả lời câu hỏi **có đạt RPO khi mất cả node database hay không**.
+A Java restart test does not answer whether **RPO is met if the entire database node is lost**.
 
-## 15. Backup/PITR và dữ liệu hỏng do lỗi logic
+## 15. Backup/PITR and Logical Data Corruption
 
-Replication không thay thế backup. Nếu ứng dụng chạy `DELETE` sai rồi transaction commit, replication có thể nhân bản lệnh xóa rất nhanh; cả primary và standby đều “nhất quán” nhưng dữ liệu nghiệp vụ không còn như mong muốn.
+Replication does not replace backups. If an application runs a bad `DELETE` and commits the transaction, replication can propagate the deletion very quickly; both primary and standby remain “consistent,” yet business data is no longer as desired.
 
-Với PostgreSQL, PITR cần một physical base backup hợp lệ, WAL liên tục, quyền truy cập/giải mã và quy trình restore được kiểm chứng. Một `pg_dump` logic độc lập không tự kết hợp tùy ý với WAL để PITR.
+For PostgreSQL, PITR requires a valid physical base backup, continuous WAL, access/decryption keys, and a tested restore procedure. A standalone logical `pg_dump` does not arbitrarily combine with WAL for PITR.
 
-Ví dụ:
+Example:
 
 ~~~text
 01:00 base backup
-13:59 WAL cuối đã bảo vệ ở kho ngoài vùng
-14:00 mất primary
+13:59 last WAL protected in off-zone storage
+14:00 primary lost
 
-Nếu chuỗi backup/WAL đầy đủ và restore được:
-  điểm có thể khôi phục hướng tới khoảng 13:59.
-Cửa sổ mất dữ liệu theo thời gian có thể khoảng 1 phút.
+If the backup/WAL chain is complete and restorable:
+  recoverable point approaches around 13:59.
+Time-based data-loss window may be about 1 minute.
 ~~~
 
-Đây là ví dụ lý thuyết. Để công bố RPO cần đo **mốc recoverable đã kiểm chứng**, không chỉ dựa vào timestamp file backup.
+This is a theoretical example. Claiming an RPO requires measuring a **verified recoverable point**, not merely relying on backup file timestamps.
 
-Khi lỗi logic bắt đầu từ 09:00 nhưng phát hiện lúc 14:00, PITR về trước 09:00 có thể bỏ gần 5 giờ thay đổi hợp lệ. Cần khôi phục chọn lọc/đối soát, không tự tuyên bố RPO 1 phút cho mọi dạng corruption.
+When logical corruption starts at 09:00 and is discovered at 14:00, PITR back to before 09:00 could discard nearly 5 hours of valid changes. Selective recovery/reconciliation is required; do not claim a 1-minute RPO for every form of corruption.
 
-## 16. Transaction nhiều bảng và outbox
+## 16. Multi-Table Transactions and Outbox
 
-Một nghiệp vụ “đặt hàng thành công” không chỉ là một hàng dữ liệu. Nó có thể cần:
+A “successful order placement” business action is not just a single row. It may require:
 
 ~~~text
 BEGIN
-  UPDATE inventory có điều kiện
-  INSERT order theo request_key duy nhất
+  conditional UPDATE inventory
+  INSERT order with unique request_key
   INSERT outbox_event
 COMMIT
         |
         v
-Worker gửi event qua message broker
+Worker sends event via message broker
         |
         v
-Consumer xử lý idempotent
+Idempotent consumer processing
 ~~~
 
-Nếu ba thay đổi DB cùng transaction, chúng commit hoặc rollback cùng nhau; nếu SQL thứ ba lỗi, không được commit riêng hai câu đầu.
+If all three DB changes share the same transaction, they commit or roll back together; if the third SQL statement fails, the first two must not be committed on their own.
 
-Ví dụ minh họa, **giả định bảng đã tồn tại**:
+Illustrative example, **assuming tables already exist**:
 
 ~~~sql
 BEGIN;
@@ -746,13 +746,13 @@ VALUES (42, 'checkout-001', 'OrderConfirmed');
 COMMIT;
 ~~~
 
-Ví dụ chưa kiểm tra `UPDATE` ảnh hưởng đúng một hàng nên **không dùng nguyên xi cho production**. Service thực phải kiểm tra số hàng cập nhật, ràng buộc tồn kho, khóa duy nhất và transaction boundary trước khi commit.
+This example does not check that `UPDATE` affected exactly one row, so **do not use it verbatim in production**. A real service must verify affected row counts, inventory constraints, unique keys, and transaction boundaries before committing.
 
-Outbox chỉ có ý nghĩa nếu lưu trong cùng transaction với nghiệp vụ. Nếu worker gửi event rồi crash trước khi đánh dấu hoàn tất, nó có thể gửi lại; consumer phải chống side effect trùng. Rollback PostgreSQL không tự rollback email, thanh toán hay request HTTP gửi ra ngoài.
+An outbox is only meaningful if persisted in the same transaction as the business operation. If the worker sends an event and crashes before marking it completed, it may resend; consumers must prevent duplicate side effects. A PostgreSQL rollback does not automatically roll back sent emails, payments, or outbound HTTP requests.
 
-## 17. Log in “thành công” không chứng minh COMMIT
+## 17. Logging “Success” Does Not Prove COMMIT
 
-Một trình tự Java có thể như sau:
+A Java sequence might look like:
 
 ~~~java
 logger.info("Start saving order");
@@ -762,9 +762,9 @@ connection.commit();
 logger.info("COMMIT acknowledged");
 ~~~
 
-Nếu JVM crash sau log “INSERT finished” nhưng trước COMMIT, transaction có thể rollback. Ngược lại, DB có thể đã commit nhưng JVM crash trước khi log “COMMIT acknowledged” được flush.
+If the JVM crashes after logging “INSERT finished” but before `COMMIT`, the transaction may roll back. Conversely, the DB may have committed while the JVM crashed before the “COMMIT acknowledged” log was flushed.
 
-Những điều không tương đương:
+Things that are not equivalent:
 
 ~~~text
 INSERT executed      !=  transaction committed
@@ -775,48 +775,48 @@ Cache entry missing  !=  database record missing
 DB restored          !=  external side effects undone
 ~~~
 
-Cần ghi nhận giai đoạn acquire/execute/commit/respond, request/correlation key, SQLSTATE và kết quả đối soát. Không log PII, secret hoặc payload khách hàng để chứng minh durability.
+Record the acquire/execute/commit/respond phases, request/correlation key, SQLSTATE, and reconciliation result. Do not log PII, secrets, or customer payloads to prove durability.
 
-## 18. Ma trận kiểm thử tổng hợp
+## 18. Integrated Test Matrix
 
-| ID | Kịch bản | Kết quả cần xác minh |
+| ID | Scenario | Result to Verify |
 | --- | --- | --- |
-| T01 | `memory k v` rồi crash JVM | Map mới rỗng, DB chưa có k |
-| T02 | `write k v` COMMIT OK rồi crash JVM | Map mới rỗng, DB vẫn có k=v |
-| T03 | `write k v` rồi exit bình thường | Map mới rỗng, DB còn k=v |
-| T04 | `rollback k v` | DB không có hàng commit của k |
-| T05 | INSERT trong transaction chưa COMMIT | Connection khác không thấy uncommitted row ở READ COMMITTED |
-| T06 | Đóng session trước COMMIT | Transaction chưa commit rollback khi session kết thúc |
-| T07 | COMMIT thành công, giả lập mất ACK | Caller unknown, DB có k, retry không thêm hàng |
-| T08 | Cùng key/cùng payload | Trả kết quả cũ, không ghi trùng |
-| T09 | Cùng key/payload khác | Conflict, dữ liệu cũ giữ nguyên |
-| T10 | Hai thread cùng key | UNIQUE không cho hai hàng trùng commit |
-| T11 | Crash sau COMMIT trước cache update | DB có dữ liệu, cache mới thiếu |
-| T12 | DB process restart, volume bền còn | Recovery theo WAL/config; xác minh dữ liệu |
-| T13 | Mất DB storage, chỉ còn standby async | Có thể thiếu commit chưa replicate |
-| T14 | Restore từ backup+WAL | Kiểm chứng mốc phục hồi thực |
-| T15 | DB còn dữ liệu, cache bị xóa | Cache miss phải fallback an toàn |
-| T16 | Crash sau DB commit trước publish | Outbox row còn nếu đã được commit |
-| T17 | HTTP response mất sau COMMIT | Client retry cùng key, không có side effect lặp |
-| T18 | Concurrent inventory với hai key khác | Transaction/conditional UPDATE giữ stock không âm |
+| T01 | `memory k v` then JVM crash | New Map is empty, DB does not have k |
+| T02 | `write k v` COMMIT OK then JVM crash | New Map is empty, DB still has k=v |
+| T03 | `write k v` then normal exit | New Map is empty, DB still has k=v |
+| T04 | `rollback k v` | DB has no committed row for k |
+| T05 | INSERT in uncommitted transaction | Another connection does not see uncommitted row at READ COMMITTED |
+| T06 | Close session before COMMIT | Uncommitted transaction rolls back when session ends |
+| T07 | COMMIT succeeds, simulate lost ACK | Caller unknown, DB has k, retry does not add a second row |
+| T08 | Same key/same payload | Returns old result, does not write duplicate |
+| T09 | Same key/different payload | Conflict, old data preserved |
+| T10 | Two threads same key | UNIQUE prevents two duplicate rows from committing |
+| T11 | Crash after COMMIT before cache update | DB has data, new cache lacks entry |
+| T12 | DB process restart, persistent volume intact | Recovery per WAL/config; verify data |
+| T13 | Loss of DB storage, only async standby left | May be missing unreplicated commits |
+| T14 | Restore from backup+WAL | Verify actual recovery point |
+| T15 | DB has data, cache cleared | Cache miss must safely fall back |
+| T16 | Crash after DB commit before publish | Outbox row persists if committed |
+| T17 | HTTP response lost after COMMIT | Client retries same key, no duplicate side effects |
+| T18 | Concurrent inventory with two different keys | Transaction/conditional UPDATE keeps stock non-negative |
 
-### 18.1. Định nghĩa một test đạt
+### 18.1. Definition of a Passing Test
 
-Một test phải có:
+A test must include:
 
-1. Trạng thái trước: key, payload, giá trị nguồn, version, session.
-2. Điểm dừng xác định: JVM exit/halt, rollback, session close, commit ACK loss hoặc DB failover.
-3. Nguồn đọc sau sự cố: **JVM mới và DB connection mới**; không chỉ một Map cũ.
-4. Assertion nghiệp vụ: có/không có hàng, số bản ghi, không có side effect trùng.
-5. Bằng chứng: SQLSTATE, query, thời điểm, trạng thái transaction.
-6. Giới hạn: đã kiểm chứng JVM crash hay DB power loss, không đánh đồng.
-7. Dọn dẹp: không để test ảnh hưởng môi trường khác.
+1. Initial state: key, payload, source values, version, session.
+2. Defined stop point: JVM exit/halt, rollback, session close, commit ACK loss, or DB failover.
+3. Post-failure read source: **new JVM and new DB connection**; not just an old Map.
+4. Business assertions: row presence/absence, record counts, no duplicate side effects.
+5. Evidence: SQLSTATE, queries, timestamps, transaction status.
+6. Scope: verified JVM crash vs. DB power loss—do not conflate them.
+7. Cleanup: prevent the test from affecting other environments.
 
-Một test crash process Java một lần **không thể chứng minh toàn bộ fault model của hệ phân tán**.
+A single Java process crash test **cannot prove the entire fault model of a distributed system**.
 
-## 19. Quan sát PostgreSQL và JVM
+## 19. Observing PostgreSQL and the JVM
 
-### 19.1. Session và transaction đang mở
+### 19.1. Open Sessions and Transactions
 
 ~~~sql
 SELECT pid,
@@ -829,9 +829,9 @@ WHERE datname = current_database()
 ORDER BY pid;
 ~~~
 
-`idle in transaction` nghĩa session còn giữ transaction mở, **không có nghĩa transaction đã commit**. Quyền quan sát có thể hạn chế thông tin session khác; không log raw query có PII.
+`idle in transaction` means the session still holds an open transaction—**not that the transaction has committed**. Observation privileges may restrict visibility into other sessions; do not log raw queries containing PII.
 
-### 19.2. Cấu hình liên quan durability
+### 19.2. Durability-Related Settings
 
 ~~~sql
 SELECT name, setting, unit, source, pending_restart
@@ -846,9 +846,9 @@ WHERE name IN (
 ORDER BY name;
 ~~~
 
-Chỉ quan sát, **không thay cấu hình durability trên production**. `synchronous_commit=on` ở session riêng không tự chứng minh có synchronous standby đang bảo vệ mọi commit.
+Observe only; **do not alter durability settings in production**. `synchronous_commit=on` in a single session does not prove a synchronous standby is protecting every commit.
 
-### 19.3. Replication và WAL archive
+### 19.3. Replication and WAL Archiving
 
 ~~~sql
 SELECT application_name,
@@ -871,100 +871,100 @@ SELECT archived_count,
 FROM pg_stat_archiver;
 ~~~
 
-Không suy trực tiếp số giây RPO từ chênh lệch LSN (đơn vị byte log). Archive có thống kê “success” cũng chưa chứng minh toàn chuỗi backup/WAL có thể restore.
+Do not directly infer RPO seconds from LSN differences (log byte units). Even an archive reporting “success” does not prove the entire backup/WAL chain can be restored.
 
-### 19.4. Metrics Java hữu ích
+### 19.4. Useful Java Metrics
 
-- JVM uptime và số restart.
-- Cache entry count, cache hit/miss và thời gian warm-up.
-- Pool active/idle/pending và acquisition timeout.
+- JVM uptime and restart count.
+- Cache entry count, cache hit/miss, and warm-up duration.
+- Pool active/idle/pending counts and acquisition timeout.
 - Transaction duration, rollback count, JDBC SQLSTATE.
-- Commit attempt/ACK/unknown outcome theo request key có phạm vi bảo mật.
-- Retry attempts, idempotency conflict và reconciliation backlog.
-- API p95/p99, business success rate và duplicate effects.
-- Replication lag, WAL archiver health và restore drill outcome.
+- Commit attempt/ACK/unknown outcome by security-scoped request key.
+- Retry attempts, idempotency conflicts, and reconciliation backlog.
+- API p95/p99, business success rate, and duplicate effects.
+- Replication lag, WAL archiver health, and restore drill outcomes.
 
-Không gắn raw request key, tên người dùng hoặc secret vào metrics label có cardinality cao.
+Do not attach raw request keys, usernames, or secrets to high-cardinality metric labels.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**“`static final` nghĩa là dữ liệu tồn tại qua restart.”** Nó chỉ mô tả field trong một JVM/classloader, không phải dữ liệu bền.
+**“`static final` means data survives restarts.”** It only describes a field within a single JVM/classloader, not durable data.
 
-**“Đã `map.put` là dữ liệu đã lưu.”** Map không tự viết ra DB/disk.
+**“Calling `map.put` means the data is saved.”** A Map does not automatically write to a DB or disk.
 
-**“`executeUpdate() == 1` chứng minh transaction commit.”** Với autocommit tắt, transaction còn có thể rollback.
+**“`executeUpdate() == 1` proves the transaction committed.”** With autocommit off, the transaction can still roll back.
 
-**“Log đã in ra success là đủ.”** Log trước COMMIT không bảo đảm thay đổi đã commit.
+**“A printed success log is enough.”** Logging before `COMMIT` does not guarantee changes were committed.
 
-**“COMMIT bắt buộc ghi mọi data page xuống disk ngay.”** PostgreSQL có thể dựa vào WAL bền để recovery.
+**“COMMIT forces all data pages to disk immediately.”** PostgreSQL can rely on durable WAL for recovery.
 
-**“Kill JVM giống power-off PostgreSQL.”** Khác process, storage và failure domain.
+**“Killing the JVM is like powering off PostgreSQL.”** Different processes, storage, and failure domains.
 
-**“Đóng pooled connection chắc chắn đóng session vật lý.”** Pool thường chỉ thu hồi logical handle.
+**“Closing a pooled connection definitely closes the physical session.”** Pools usually just reclaim the logical handle.
 
-**“SQLException ở COMMIT nghĩa là rollback.”** ACK có thể bị mất sau khi server đã commit.
+**“An SQLException on COMMIT means a rollback.”** The ACK may have been lost after the server already committed.
 
-**“Retry bằng key mới giúp yêu cầu thành công.”** Có thể tạo side effect trùng.
+**“Retrying with a new key makes the request succeed.”** It can create duplicate side effects.
 
-**“Có một standby nghĩa mọi commit đã ACK đều ở standby.”** Async replication có lag.
+**“Having a standby means every ACKed commit is on the standby.”** Async replication has lag.
 
-**“Replication thay thế backup.”** Lỗi logic có thể được nhân bản; PITR cần backup/WAL.
+**“Replication replaces backups.”** Logical errors get replicated too; PITR needs backups/WAL.
 
-**“Không có cache entry nghĩa dữ liệu nguồn đã mất.”** Cache có thể chưa warm hoặc bị evict.
+**“A missing cache entry means source data was lost.”** The cache may be cold or evicted.
 
-**“Có thể lấy kết quả trên JVM cũ để chứng minh restart.”** Phải tạo process mới.
+**“You can check results on the old JVM to prove restart survival.”** You must start a new process.
 
-**“Restart PostgreSQL thành công chứng minh dữ liệu sống qua mọi loại mất storage.”** Chỉ chứng minh đúng mô hình sự cố đã thử.
+**“A successful PostgreSQL restart proves data survives any storage loss.”** It only proves the specific failure model tested.
 
-**“Rollback DB hoàn tác được gửi email/thanh toán.”** Tác dụng phụ ngoài DB cần idempotency và đối soát.
+**“A DB rollback undoes sent emails or payments.”** External side effects require idempotency and reconciliation.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — dự đoán.** Chạy `memory k1 alpha`, `write k2 beta` rồi `crash`. Dự đoán `HEAP/DB` cho mỗi key trên JVM mới. Giải thích cơ chế.
+**Exercise 1 — Prediction.** Run `memory k1 alpha`, `write k2 beta`, then `crash`. Predict `HEAP/DB` for each key in the new JVM. Explain the mechanism.
 
-**Bài 2 — rollback.** INSERT với autocommit=false rồi rollback. Dùng connection mới kiểm tra; vì sao số hàng update thành công không đồng nghĩa đã commit?
+**Exercise 2 — Rollback.** INSERT with autocommit=false then roll back. Check with a new connection; why does a successful update row count not equate to committed?
 
-**Bài 3 — session.** So sánh đóng `DriverManager` connection và trả `HikariCP` pooled connection về pool trong lúc transaction chưa commit. Pool cần đảm bảo trạng thái nào?
+**Exercise 3 — Session.** Compare closing a `DriverManager` connection versus returning a `HikariCP` pooled connection while a transaction is uncommitted. What state must the pool guarantee?
 
-**Bài 4 — race.** Java cập nhật heap cache trước khi ghi DB, rồi DB INSERT lỗi. Hãy thiết kế lại thứ tự cập nhật và invalidation để không hiển thị dữ liệu chưa commit.
+**Exercise 4 — Race.** Java updates the heap cache before writing to the DB, then the DB INSERT fails. Redesign the update and invalidation order so uncommitted data is never exposed.
 
-**Bài 5 — mất ACK.** Dùng commit hook “commit thật rồi throw”. Viết assertion cho trạng thái `UNKNOWN`, tra cứu kết quả và retry cùng idempotency key.
+**Exercise 5 — Lost ACK.** Use the “commit for real then throw” commit hook. Write assertions for the `UNKNOWN` state, result lookup, and retry with the same idempotency key.
 
-**Bài 6 — WAL.** Giải thích tại sao PostgreSQL có thể phục hồi bằng WAL dù data pages chưa flush, và ảnh hưởng của `fsync`/`synchronous_commit`.
+**Exercise 6 — WAL.** Explain why PostgreSQL can recover via WAL even when data pages have not flushed, and the impact of `fsync`/`synchronous_commit`.
 
-**Bài 7 — failover.** Primary async đã ACK một commit, standby chưa nhận WAL. Khi primary mất, có thể xảy ra điều gì và RPO phụ thuộc yếu tố nào?
+**Exercise 7 — Failover.** An async primary ACKed a commit before the standby received the WAL. When the primary is lost, what can happen and what does RPO depend on?
 
-**Bài 8 — PITR.** Có base backup lúc 01:00 và WAL tới 13:59, sự cố lúc 14:00. Nêu mục tiêu restore, cách đo mốc hợp lệ và giới hạn của chỉ số thời gian.
+**Exercise 8 — PITR.** You have a base backup at 01:00 and WAL up to 13:59, with an outage at 14:00. State the restore target, how to measure the valid recovery point, and limitations of time-based metrics.
 
-**Bài 9 — outbox.** Thiết kế transaction tạo order, trừ stock và outbox; crash sau COMMIT trước publish. Định nghĩa quy trình reprocess mà không phát side effect hai lần.
+**Exercise 9 — Outbox.** Design a transaction creating an order, decrementing stock, and writing an outbox event; crash after COMMIT before publishing. Define a reprocessing flow that avoids issuing side effects twice.
 
-**Bài 10 — cache.** JVM mới có Map rỗng nhưng DB còn hàng. Thiết kế cache miss và chống cache stampede/stale repopulation.
+**Exercise 10 — Cache.** A new JVM starts with an empty Map while the DB still holds rows. Design cache-miss handling and guard against cache stampedes and stale repopulation.
 
-**Bài 11 — fault model.** Phân biệt JVM halt, DB process crash, mất volume, mất vùng và logical corruption. Mỗi loại cần bài kiểm thử nào?
+**Exercise 11 — Fault model.** Distinguish JVM halt, DB process crash, volume loss, zone loss, and logical corruption. What test does each require?
 
-**Bài 12 — integration test.** Viết JUnit 5/Testcontainers suite cho commit/rollback/lost ACK hook. Nêu điều kiện cô lập DB test và tránh dữ liệu production.
+**Exercise 12 — Integration test.** Write a JUnit 5/Testcontainers suite for commit/rollback/lost ACK hooks. Specify conditions for isolating the test DB and avoiding production data.
 
-**Bài 13 — multi-tenancy.** Mở rộng khóa thành `(tenant_id, request_key)`; xác minh cùng request key ở hai tenant không xung đột hoặc lộ dữ liệu.
+**Exercise 13 — Multi-tenancy.** Extend the key to `(tenant_id, request_key)`; verify the same request key across two tenants neither collides nor leaks data.
 
-**Bài 14 — runbook.** Sau restart, API trả danh sách trống. Kiểm tra theo thứ tự cache, JDBC URL, tenant context/RLS, replica lag, transaction rollback, rồi mới kết luận mất dữ liệu thực.
+**Exercise 14 — Runbook.** After a restart, the API returns an empty list. Check in order: cache, JDBC URL, tenant context/RLS, replica lag, transaction rollback, before concluding real data loss.
 
-## 22. Checklist nghiệm thu
+## 22. Acceptance Checklist
 
-- [ ] PostgreSQL lab chạy độc lập với JVM và có storage phù hợp.
-- [ ] Dữ liệu `memory` chỉ trong heap mất sau khi tạo JVM mới.
-- [ ] Dữ liệu `write` đã COMMIT tồn tại trong DB sau JVM restart.
-- [ ] Trạng thái DB được kiểm tra qua connection độc lập.
-- [ ] `rollback` không để lại hàng đã commit từ transaction đó.
-- [ ] Test trước COMMIT và test mất ACK COMMIT được tách riêng.
-- [ ] Retry giữ nguyên request key/payload và không ghi trùng.
-- [ ] Không nhầm cache miss với mất dữ liệu nguồn.
-- [ ] Nêu rõ giả định WAL/flush/storage/replication và fault model.
-- [ ] Không thao tác phá hoại trên production và không dùng dữ liệu thật.
-- [ ] Kết quả có timeline, kỳ vọng, quan sát, SQL/metrics và giới hạn.
-- [ ] Báo cáo có thể được người khác tái hiện trên một database lab sạch.
+- [ ] Lab PostgreSQL runs independently from the JVM with appropriate storage.
+- [ ] Heap-only `memory` data is lost after starting a new JVM.
+- [ ] `write` data that was COMMITted exists in the DB after JVM restart.
+- [ ] DB state is verified through an independent connection.
+- [ ] `rollback` leaves no committed rows from that transaction.
+- [ ] Pre-COMMIT tests and lost-COMMIT-ACK tests are separated.
+- [ ] Retries preserve the same request key/payload and do not write duplicates.
+- [ ] Cache misses are not mistaken for source data loss.
+- [ ] WAL/flush/storage/replication assumptions and the fault model are stated clearly.
+- [ ] No destructive operations on production and no real data used.
+- [ ] Results include timeline, expectations, observations, SQL/metrics, and limitations.
+- [ ] The report can be reproduced by someone else on a clean lab database.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dữ liệu chỉ nằm trong heap của JVM sẽ mất khi tiến trình kết thúc**, trừ khi ứng dụng có cơ chế ghi và nạp lại độc lập. **Dữ liệu đã được PostgreSQL commit theo chính sách độ bền phù hợp có thể tồn tại sau khi JVM ứng dụng dừng**, vì database không phụ thuộc vào vòng đời của heap Java. Tuy nhiên, SQL đã thực thi mà chưa COMMIT vẫn có thể rollback; còn lỗi mạng khi chờ COMMIT có thể làm kết quả **chưa xác định**.
+**Data residing solely in the JVM heap is lost when the process ends**, unless the application has an independent write and reload mechanism. **Data committed by PostgreSQL under an appropriate durability policy can survive after the application JVM stops**, because the database does not depend on the Java heap's lifecycle. However, executed SQL that has not been COMMITted can still roll back; and a network error while waiting for COMMIT can leave the outcome **unknown**.
 
-Để thiết kế persistence đáng tin, hãy so sánh bằng **JVM và connection mới**, xác nhận transaction boundary, quan sát source of truth thay vì cache, sử dụng idempotency khi retry và nói rõ **loại sự cố được bảo vệ**. Restart Java mới là phép thử đầu tiên; WAL, replication, backup/PITR, RPO và restore drill là những tầng đánh giá rộng hơn. **Chỉ tuyên bố đã lưu bền vững khi có bằng chứng về điểm commit và phạm vi bảo vệ dữ liệu.**
+To design reliable persistence, compare using a **new JVM and connection**, verify transaction boundaries, observe the source of truth rather than a cache, use idempotency on retries, and clearly state **which failure classes are covered**. Restarting Java is only the first test; WAL, replication, backup/PITR, RPO, and restore drills are broader layers of evaluation. **Only claim data is durably saved when you have evidence of the commit point and the scope of data protection.**

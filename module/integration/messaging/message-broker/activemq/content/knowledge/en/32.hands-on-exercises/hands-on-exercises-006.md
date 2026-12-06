@@ -1,152 +1,152 @@
-# Thực hành giới hạn lưu lượng khi consumer chậm và backlog tăng
+# Practicing Flow Control When Consumers Are Slow and Backlogs Grow
 
-> **Chương:** Bài tập tổng hợp  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Mục tiêu:** Dựng một queue thử nghiệm, tạo tải nhanh hơn năng lực xử lý, đo backlog, giới hạn consumer bằng token bucket, sau đó bật broker back-pressure để producer bị điều tiết khi address gần đầy. Lab dùng Artemis 2.40.0, Java 17 và Jakarta JMS; cuối bài đối chiếu ActiveMQ Classic.
+> **Chapter:** Hands-on Exercises  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS; hands-on Java producers/consumers, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Objective:** Set up a test queue, generate load faster than processing capacity, measure backlog, throttle the consumer with a token bucket, and then enable broker back-pressure so the producer is throttled when the address nears capacity. The lab uses Artemis 2.40.0, Java 17, and Jakarta JMS; the end of the exercise compares ActiveMQ Classic.
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Desired Outcomes
 
-Một dịch vụ nhận 40 message/giây nhưng downstream database chỉ xử lý ổn định 5 message/giây. Nếu để consumer chạy hết tốc độ, database có thể quá tải; nếu cố định consumer ở 5 message/giây, backlog tăng khi producer tiếp tục gửi 40 message/giây.
+A service receives 40 messages/second, while the downstream database can only sustain 5 messages/second. Allowing the consumer to run at full speed risks overloading the database; capping the consumer at 5 messages/second causes the backlog to grow while the producer continues sending 40 messages/second.
 
-Bài thực hành kiểm tra ba điều:
+This exercise verifies three behaviors:
 
-1. **Giới hạn tốc độ consumer:** ứng dụng chỉ nhận/xử lý tối đa một số message mỗi giây để bảo vệ downstream.
-2. **Giới hạn message đang giữ:** prefetch/client window nhỏ để message không bị dồn vào bộ nhớ client ngoài khả năng quan sát.
-3. **Back-pressure lên producer:** khi address chạm ngưỡng dung lượng, broker chặn send để producer tự giảm tốc; message không bị âm thầm bỏ.
+1. **Consumer rate limiting:** the application only receives/processes up to a configured number of messages per second to protect downstream systems.
+2. **Bounding buffered messages:** a small prefetch/client window prevents messages from accumulating invisibly in client memory.
+3. **Back-pressure on the producer:** when an address reaches its capacity threshold, the broker blocks sends so the producer slows down naturally; messages are not silently dropped.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Consumer có tốc độ mục tiêu 5 message/giây trong khi producer gửi nhanh hơn.
-- Queue depth và oldest-message age phản ánh backlog đang tăng hoặc giảm.
-- Khi đạt ngưỡng **max-size-bytes**, Artemis **BLOCK** làm send của producer chờ đến khi dung lượng được giải phóng.
-- Consumer lỗi xử lý rollback; broker redeliver và chuyển poison message tới DLQ theo policy.
-- Phân biệt được **throttle, prefetch, broker flow control, paging và slow-consumer notification**.
+- The consumer maintains a target rate of 5 messages/second while the producer sends faster.
+- Queue depth and oldest-message age reflect the growing or draining backlog.
+- Upon hitting **max-size-bytes**, Artemis **BLOCK** makes producer sends wait until capacity is freed.
+- Consumer processing failures roll back; the broker redelivers and moves poison messages to the DLQ per policy.
+- Distinguish **throttling, prefetch, broker flow control, paging, and slow-consumer notification**.
 
-Không đặt mục tiêu queue luôn bằng 0. Queue có thể có backlog có kiểm soát; điều quan trọng là backlog nằm trong capacity, age không vượt SLA và producer/consumer phản ứng đúng khi tải thay đổi.
+Do not set a goal that queues must always be 0. A queue may hold a controlled backlog; what matters is that the backlog stays within capacity, age stays within SLA, and producers/consumers react appropriately as load changes.
 
-## 2. Tính backlog trước khi chỉnh cấu hình
+## 2. Calculating Backlog Before Tuning Configuration
 
-Ký hiệu:
+Notation:
 
-- \(\lambda\): tốc độ message đến (arrival rate), message/giây.
-- \(\mu\): tốc độ consumer hoàn tất (service rate), message/giây.
-- \(B(t)\): số message chưa được xử lý tại thời điểm \(t\).
+- \(\lambda\): message arrival rate, in messages/second.
+- \(\mu\): consumer completion rate (service rate), in messages/second.
+- \(B(t)\): number of unprocessed messages at time \(t\).
 
-Khi producer và consumer chạy ổn định:
+When producer and consumer run steadily:
 
 \[
 \frac{dB}{dt} \approx \lambda - \mu
 \]
 
-Nếu \(\lambda > \mu\), backlog tăng. Nếu \(\lambda < \mu\), backlog giảm. Nếu hai tốc độ bằng nhau, hệ thống không có dư địa hấp thụ burst.
+If \(\lambda > \mu\), the backlog grows. If \(\lambda < \mu\), the backlog drains. If the two rates are equal, the system has no headroom to absorb bursts.
 
-Ví dụ producer gửi 40 message/giây, consumer xử lý 5 message/giây:
-
-\[
-\Delta B = 40 - 5 = 35 \text{ message/giây}
-\]
-
-Sau 10 phút, nếu không có giới hạn khác:
+For example, if the producer sends 40 messages/second and the consumer processes 5 messages/second:
 
 \[
-B \approx 35 \times 600 = 21.000 \text{ message}
+\Delta B = 40 - 5 = 35 \text{ messages/second}
 \]
 
-Khi producer dừng, consumer 5 message/giây cần:
+After 10 minutes, with no other limits:
 
 \[
-T_{\text{drain}} = \frac{21.000}{5} = 4.200 \text{ giây} = 70 \text{ phút}
+B \approx 35 \times 600 = 21{,}000 \text{ messages}
 \]
 
-Nếu producer tiếp tục gửi 40 message/giây, consumer 5 message/giây **không bao giờ drain được backlog**. Tăng consumer rate, giảm producer rate, bổ sung capacity downstream hoặc chấp nhận load shedding là những quyết định phải có chủ đích.
+Once the producer stops, a 5 messages/second consumer requires:
 
-### 2.1. Phân biệt backlog count và backlog age
+\[
+T_{\text{drain}} = \frac{21{,}000}{5} = 4{,}200 \text{ seconds} = 70 \text{ minutes}
+\]
 
-Hai queue có cùng 10.000 message nhưng mức độ rủi ro khác nhau:
+If the producer keeps sending 40 messages/second, a 5 messages/second consumer **can never drain the backlog**. Increasing consumer rate, reducing producer rate, adding downstream capacity, or accepting load shedding are deliberate architectural decisions.
 
-- Queue A nhận đều 100 message/giây và xử lý 100 message/giây: backlog có thể gần như không đổi.
-- Queue B có 10.000 message cũ từ 30 phút trước, consumer gần như không tiến triển: đây là dấu hiệu tắc nghẽn.
+### 2.1. Distinguishing Backlog Count from Backlog Age
 
-Theo dõi tối thiểu:
+Two queues both holding 10,000 messages can carry very different risk:
 
-| Chỉ số | Câu hỏi trả lời |
+- Queue A receives a steady 100 messages/second and processes 100 messages/second: backlog may remain nearly flat.
+- Queue B holds 10,000 messages sitting for 30 minutes with the consumer barely advancing: this signals congestion.
+
+Monitor at minimum:
+
+| Metric | Question Answered |
 |---|---|
-| Queue message count | Có bao nhiêu message đang chờ? |
-| Oldest message age | Message cũ nhất đã chờ bao lâu? |
-| Messages added/sec | Producer đang đưa vào bao nhiêu message/giây? |
-| Messages acknowledged/sec | Consumer hoàn tất bao nhiêu message/giây? |
-| Delivering count | Có bao nhiêu message đã dispatch nhưng chưa ACK? |
-| Consumer count | Có bao nhiêu consumer đang hoạt động? |
-| DLQ count | Có bao nhiêu message đã vượt retry policy? |
+| Queue message count | How many messages are waiting? |
+| Oldest message age | How long has the oldest message been waiting? |
+| Messages added/sec | How many messages/second is the producer adding? |
+| Messages acknowledged/sec | How many messages/second is the consumer completing? |
+| Delivering count | How many messages are dispatched but not yet ACKed? |
+| Consumer count | How many consumers are active? |
+| DLQ count | How many messages have exceeded the retry policy? |
 
-Queue depth giảm không nhất thiết có nghĩa business đã hoàn tất nếu message đang nằm trong trạng thái delivering/in-flight. Đối chiếu ACK rate và business commit rate.
+A drop in queue depth does not necessarily mean business work completed if messages are sitting in delivering/in-flight state. Cross-check ACK rate and business commit rate.
 
-## 3. Chọn đúng cơ chế điều tiết
+## 3. Choosing the Right Throttling Mechanism
 
-Các cơ chế sau giải quyết những điểm khác nhau; không thay thế lẫn nhau.
+The following mechanisms address different points in the pipeline; they do not replace one another.
 
-| Cơ chế | Giới hạn cái gì? | Nơi cấu hình | Tác dụng |
+| Mechanism | What It Limits | Where Configured | Effect |
 |---|---|---|---|
-| Application token bucket | Tốc độ consumer xử lý | Consumer application | Bảo vệ DB/API hoặc downstream |
-| Producer rate limiter | Tốc độ message được gửi | Producer application/gateway | Làm phẳng ingress trước khi broker nhận |
-| Consumer prefetch/window | Số/bytes message broker đẩy trước tới client | JMS client | Giới hạn in-flight và buffer phía client |
-| Artemis address BLOCK | Dung lượng address trước khi producer bị chặn | Broker address-settings | Back-pressure từ broker về producer |
-| Artemis PAGE | Dung lượng giữ trong memory trước khi page ra disk | Broker | Cho phép tiếp tục nhận tải nhưng dùng disk |
-| Slow-consumer detection | Phát hiện consumer thấp hơn ngưỡng | Broker monitoring | Notification/policy; không tự đặt tốc độ mong muốn |
-| Autoscaling | Số consumer instance | Platform/orchestrator | Tăng capacity nếu downstream cho phép |
+| Application token bucket | Consumer processing rate | Consumer application | Protects DB/API or downstream |
+| Producer rate limiter | Message send rate | Producer application/gateway | Smooths ingress before broker intake |
+| Consumer prefetch/window | Messages/bytes broker pushes ahead to client | JMS client | Bounds in-flight and client-side buffering |
+| Artemis address BLOCK | Address capacity before producer is blocked | Broker address-settings | Back-pressure from broker to producer |
+| Artemis PAGE | In-memory capacity before paging to disk | Broker | Continues accepting load using disk |
+| Slow-consumer detection | Detects consumers below a threshold | Broker monitoring | Notification/policy; does not enforce a target rate |
+| Autoscaling | Number of consumer instances | Platform/orchestrator | Increases capacity if downstream permits |
 
-### 3.1. Token bucket
+### 3.1. Token Bucket
 
-Token bucket nạp token với tốc độ \(r\) token/giây, giới hạn số token tích lũy ở capacity \(C\). Mỗi message cần một token. Khi không còn token, consumer chờ đến khi có token mới.
+A token bucket refills tokens at rate \(r\) tokens/second up to a maximum capacity \(C\). Each message requires one token. When no token is available, the consumer waits until a new token accrues.
 
-Với \(r=5\) message/giây và \(C=1\), consumer bắt đầu xử lý ngay một message rồi trung bình chờ khoảng 200 ms giữa các lần nhận tiếp theo. Capacity 1 giảm burst; capacity lớn hơn cho phép xử lý một burst ngắn nhưng vẫn giữ tốc độ trung bình dài hạn.
+With \(r=5\) messages/second and \(C=1\), the consumer processes one message immediately and then waits roughly 200 ms on average between subsequent receives. Capacity 1 suppresses bursts; a larger capacity allows short bursts while still preserving the long-term average rate.
 
-### 3.2. Prefetch không phải rate limit
+### 3.2. Prefetch Is Not Rate Limiting
 
-Prefetch/window điều khiển số message broker có thể giao trước cho client. Nó không đảm bảo consumer xử lý đúng 5 message/giây.
+Prefetch/window controls how many messages the broker can deliver ahead to a client. It does not ensure the consumer processes at exactly 5 messages/second.
 
-Nếu client nhận trước hàng trăm message rồi giữ trong memory, queue depth phía broker có thể thấp hơn số công việc thực sự chưa xử lý. Với consumer chậm, giảm prefetch/window giúp giảm lượng message in-flight, hạn chế buffer phía client và làm queue metrics phản ánh backlog rõ hơn.
+If a client receives hundreds of messages ahead and holds them in memory, broker-side queue depth understates the true unprocessed work. For slow consumers, lowering prefetch/window reduces in-flight messages, curbs client buffering, and makes queue metrics reflect the backlog accurately.
 
-Đổi lại, window quá nhỏ có thể tăng round-trip và giảm throughput tối đa. Trong lab, dùng window 0 để quan sát rõ; production nên benchmark một giá trị nhỏ phù hợp payload, latency và số consumer.
+Conversely, too small a window can increase round trips and cap peak throughput. In this lab, use window 0 for clear observation; production should benchmark a small value suited to payload size, latency, and consumer count.
 
-### 3.3. Broker back-pressure
+### 3.3. Broker Back-Pressure
 
-Artemis **address-full-policy=BLOCK** chặn producer khi address đạt ngưỡng **max-size-bytes**. Khi consumer ACK và broker giải phóng dung lượng, producer có thể tiếp tục gửi.
+Artemis **address-full-policy=BLOCK** blocks producers when an address reaches **max-size-bytes**. Once consumers ACK and the broker frees capacity, producers can resume sending.
 
-**PAGE** có semantics khác: broker ghi message ra page store để tiếp tục nhận tải. Nó bảo vệ memory nhưng **không giới hạn tốc độ ingress**; backlog vẫn có thể lớn lên trên disk. **DROP** loại message và **FAIL** từ chối send khi đầy; chỉ dùng khi business contract cho phép.
+**PAGE** has different semantics: the broker writes messages to the page store to keep accepting traffic. It protects memory, but **does not limit ingress rate**; the backlog can still grow on disk. **DROP** discards messages and **FAIL** rejects sends when full; only use those when permitted by the business contract.
 
-### 3.4. Slow-consumer detection không phải throttle
+### 3.4. Slow-Consumer Detection Is Not Throttling
 
-Artemis có thể kiểm tra tốc độ consumer và phát notification hoặc xử lý consumer bị coi là chậm. **NOTIFY** hỗ trợ quan sát; nó không tự giới hạn consumer ở 5 message/giây. Token bucket trong ứng dụng mới là cơ chế đặt rate mục tiêu trong bài lab này.
+Artemis can monitor consumer rates and emit notifications or act on consumers deemed slow. **NOTIFY** aids observability; it does not throttle a consumer to 5 messages/second. An application-side token bucket is what enforces the target rate in this lab.
 
-## 4. Kiến trúc lab
+## 4. Lab Architecture
 
 ~~~mermaid
 flowchart LR
-    P["Producer<br/>burst hoặc 20 msg/s"] --> A["Artemis address lab.slow<br/>ANYCAST queue"]
+    P["Producer<br/>burst or 20 msg/s"] --> A["Artemis address lab.slow<br/>ANYCAST queue"]
     A --> Q["Queue backlog"]
     Q --> C["Consumer<br/>token bucket 5 msg/s"]
-    C --> DB["Downstream giả lập<br/>50 ms/message"]
+    C --> DB["Simulated downstream<br/>50 ms/message"]
     A -. "max-size-bytes + BLOCK" .-> P
     A -. "slow consumer NOTIFY" .-> M["Management / metrics"]
-    C -. "rollback sau lỗi" .-> DLQ["DLQ sau max delivery attempts"]
+    C -. "rollback on failure" .-> DLQ["DLQ after max delivery attempts"]
 ~~~
 
-Thành phần:
+Components:
 
-- Broker Artemis 2.40.0, queue **lab.slow**.
-- Producer có hai mode: gửi burst và gửi liên tục.
-- Một consumer transacted, token bucket 5 message/giây, xử lý giả lập 50 ms/message.
-- Address policy có giới hạn dung lượng, BLOCK, slow-consumer notification và DLQ.
-- Metrics lấy từ Artemis management/console hoặc JMX/Prometheus integration đang dùng.
+- Artemis 2.40.0 broker, queue **lab.slow**.
+- Producer with two modes: burst send and continuous stream.
+- One transacted consumer, 5 messages/second token bucket, 50 ms/message simulated processing.
+- Address policy configured with size limit, BLOCK, slow-consumer notification, and DLQ.
+- Metrics collected from Artemis management/console or an active JMX/Prometheus integration.
 
-Bài lab chạy trên broker riêng. Không thử làm đầy address production hoặc cố tình làm chậm consumer đang phục vụ nghiệp vụ thật.
+Run the lab on a dedicated broker. Do not intentionally fill a production address or deliberately slow down consumers serving real traffic.
 
-## 5. Provision queue và policy trên Artemis
+## 5. Provisioning the Queue and Policy on Artemis
 
-Trong **broker.xml**, hợp nhất các fragment sau vào phần **core** hiện hữu. Nếu queue/address đã được provision bằng management API hoặc automation, tránh tạo trùng.
+In **broker.xml**, merge the following fragments into the existing **core** section. If queues/addresses are already provisioned via management API or automation, avoid duplicate definitions.
 
-### 5.1. ANYCAST address và queue
+### 5.1. ANYCAST Address and Queue
 
 ~~~xml
 <addresses>
@@ -164,9 +164,9 @@ Trong **broker.xml**, hợp nhất các fragment sau vào phần **core** hiện
 </addresses>
 ~~~
 
-ANYCAST phù hợp với queue worker pool: các consumer cạnh tranh trên cùng backlog, mỗi message được giao cho một consumer tại một thời điểm.
+ANYCAST fits a worker-pool queue: consumers compete on the same backlog, and each message is delivered to one consumer at a time.
 
-### 5.2. Giới hạn address và producer back-pressure
+### 5.2. Address Limits and Producer Back-Pressure
 
 ~~~xml
 <address-settings>
@@ -185,35 +185,35 @@ ANYCAST phù hợp với queue worker pool: các consumer cạnh tranh trên cù
 </address-settings>
 ~~~
 
-Giải thích:
+Explanation:
 
-- **max-size-bytes=1048576:** ngưỡng dung lượng address khoảng 1 MiB cho lab. Đây không phải quota chính xác theo kích thước payload; broker còn có message/reference overhead.
-- **address-full-policy=BLOCK:** producer chịu back-pressure khi address đầy. Producer send có thể chờ cho đến khi dung lượng được giải phóng.
-- **max-delivery-attempts=5:** sau số lần delivery tối đa theo policy, message lỗi được chuyển tới dead-letter address.
-- **redelivery-delay=1000:** đợi khoảng 1 giây trước redelivery.
-- **slow-consumer-check-period=5:** chu kỳ kiểm tra slow consumer, tính bằng giây.
-- **slow-consumer-threshold=8:** ngưỡng tốc độ consumer, tính bằng message/giây.
-- **slow-consumer-policy=NOTIFY:** phát notification để operator quan sát consumer chậm; không throttle consumer.
+- **max-size-bytes=1048576:** address size threshold of roughly 1 MiB for the lab. This is not an exact quota on payload bytes alone; the broker also accounts for message/reference overhead.
+- **address-full-policy=BLOCK:** producers experience back-pressure when the address is full. Producer sends may block until space is freed.
+- **max-delivery-attempts=5:** after the policy's maximum delivery attempts, failing messages move to the dead-letter address.
+- **redelivery-delay=1000:** wait roughly 1 second before redelivery.
+- **slow-consumer-check-period=5:** slow-consumer check interval, in seconds.
+- **slow-consumer-threshold=8:** consumer rate threshold, in messages/second.
+- **slow-consumer-policy=NOTIFY:** emits a notification for operators to observe slow consumers; does not throttle the consumer.
 
-Với consumer được giới hạn 5 message/giây, ngưỡng 8 có thể làm broker đánh dấu nó chậm theo policy/version đang dùng. Nếu không muốn notification trong bài đo rate, tăng threshold hoặc tạm bỏ phần slow-consumer settings. Đừng nhầm notification với lỗi xử lý.
+With a consumer capped at 5 messages/second, a threshold of 8 may cause the broker to flag it as slow depending on policy/version. If you prefer no notifications during rate measurements, raise the threshold or temporarily omit the slow-consumer settings. Do not confuse notifications with processing errors.
 
-### 5.3. Kiểm tra routing và policy
+### 5.3. Verifying Routing and Policy
 
-Sau khi restart/reload theo quy trình broker:
+After restarting/reloading per broker procedure:
 
-1. Xác nhận **lab.slow** là queue ANYCAST.
-2. Xác nhận queue được bind vào address **lab.slow**.
-3. Xác nhận address settings match đúng **lab.slow**.
-4. Xác nhận user lab có quyền send/consume và xem management metrics.
-5. Xác nhận DLQ tồn tại và có quyền browse.
+1. Confirm **lab.slow** is an ANYCAST queue.
+2. Confirm the queue is bound to address **lab.slow**.
+3. Confirm the address settings match **lab.slow**.
+4. Confirm the lab user has send/consume permissions and access to management metrics.
+5. Confirm the DLQ exists and can be browsed.
 
-Không bật auto-create rộng chỉ để bài lab chạy được; provision destination rõ ràng giúp tránh gõ sai tên và tạo queue ngoài ý muốn.
+Do not enable broad auto-creation merely to make the lab run; explicit destination provisioning prevents typos and unintended queue creation.
 
-## 6. Tạo project Java/Jakarta JMS
+## 6. Creating the Java/Jakarta JMS Project
 
-Dùng Java 17, Jakarta JMS 3.1 và Artemis Jakarta client 2.40.0.
+Use Java 17, Jakarta JMS 3.1, and Artemis Jakarta client 2.40.0.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 slow-consumer-lab/
@@ -265,9 +265,9 @@ slow-consumer-lab/
 </project>
 ~~~
 
-## 7. Viết producer và consumer có giới hạn tốc độ
+## 7. Writing the Producer and Rate-Limited Consumer
 
-Tạo file **src/main/java/lab/SlowConsumerLab.java**:
+Create **src/main/java/lab/SlowConsumerLab.java**:
 
 ~~~java
 package lab;
@@ -356,8 +356,8 @@ public final class SlowConsumerLab {
                 message.setLongProperty(
                         "publishedAt", System.currentTimeMillis());
 
-                // Không dùng một JMS transaction lớn cho toàn bộ stream:
-                // message đã gửi có thể được consumer xử lý ngay.
+                // Avoid one giant JMS transaction for the whole stream:
+                // sent messages can be processed by the consumer immediately.
                 producer.send(queue, message);
 
                 if (intervalMs > 0) {
@@ -396,8 +396,8 @@ public final class SlowConsumerLab {
                     QUEUE, messagesPerSecond);
 
             while (!Thread.currentThread().isInterrupted()) {
-                // Lấy permit trước receive để không chủ động giữ thêm
-                // message in-flight trong lúc đang chờ token.
+                // Acquire permit before receive so we do not hold extra
+                // in-flight messages while waiting for a token.
                 limiter.acquire();
 
                 Message message = consumer.receive(1000);
@@ -427,8 +427,8 @@ public final class SlowConsumerLab {
     }
 
     private static void process(Message message) throws Exception {
-        // Giả lập DB/API mất 50 ms. Rate limiter 5 msg/s sẽ chậm hơn
-        // năng lực giả lập này và là giới hạn chi phối.
+        // Simulate 50 ms DB/API work. A 5 msg/s rate limiter is slower than
+        // this simulated capacity and acts as the governing limit.
         Thread.sleep(50);
 
         if (message.propertyExists("forceFailure")
@@ -514,30 +514,30 @@ public final class SlowConsumerLab {
 }
 ~~~
 
-### 7.1. Cách token bucket hoạt động
+### 7.1. How the Token Bucket Works
 
-- **ratePerSecond=5:** tốc độ nạp 5 token/giây.
-- **capacity=1:** bucket chứa tối đa một token, hạn chế burst.
-- **acquire()** lấy một token trước khi gọi receive.
-- Nếu chưa có token, consumer ngủ đúng khoảng thời gian cần thiết rồi thử lại.
-- Khi xử lý thành công, consumer commit JMS transaction.
-- Khi xử lý lỗi, consumer rollback để broker redeliver theo policy.
+- **ratePerSecond=5:** refills 5 tokens/second.
+- **capacity=1:** bucket holds at most one token, preventing bursts.
+- **acquire()** obtains one token before calling receive.
+- If no token is available yet, the consumer sleeps for the exact duration needed and retries.
+- On processing success, the consumer commits the JMS transaction.
+- On processing failure, the consumer rolls back so the broker redelivers per policy.
 
-Limiter trong ví dụ là **per process**. Nếu chạy 4 consumer instance, mỗi instance 5 message/giây thì tổng rate có thể gần 20 message/giây. Muốn giới hạn toàn hệ thống ở 5 message/giây, cần chia quota theo replica hoặc dùng distributed rate limiter/quota service. Autoscaling cũng làm tổng rate thay đổi nếu không tính lại quota.
+The limiter in this example is **per process**. Running 4 consumer instances at 5 messages/second each yields a combined rate near 20 messages/second. To enforce a system-wide limit of 5 messages/second, divide the quota across replicas or use a distributed rate limiter/quota service. Autoscaling also alters total rate unless quotas are recalculated.
 
-### 7.2. Vì sao permit được lấy trước receive?
+### 7.2. Why Is the Permit Acquired Before Receive?
 
-Nếu nhận message trước rồi mới chờ token, consumer đã giữ delivery trong transaction/in-flight trong lúc chờ. Nhiều consumer có thể giữ nhiều message như vậy, khiến message không được worker khác xử lý và làm tăng delivering count.
+If a consumer receives a message first and waits for a token afterward, it holds the delivery in a transaction/in-flight while waiting. Multiple consumers can hold many messages like this, starving other workers and inflating delivering count.
 
-Lấy permit trước receive làm cho ứng dụng chỉ xin message khi có capacity xử lý. Kết hợp Artemis **consumerWindowSize=0** trong lab để giảm client-side buffering. Production có thể dùng window nhỏ thay vì 0 sau khi benchmark round-trip và throughput.
+Acquiring the permit before receive ensures the application only requests a message when it has processing capacity. Combine this with Artemis **consumerWindowSize=0** in the lab to minimize client-side buffering. Production may use a small non-zero window after benchmarking round trips and throughput.
 
-### 7.3. Ranh giới transaction
+### 7.3. Transaction Boundaries
 
-**context.commit()** xác nhận transaction JMS của session. Nó không tự commit transaction DB hoặc HTTP side effect. Nếu DB đã commit nhưng JMS commit chưa thành công, message có thể redeliver. Consumer production cần inbox/idempotency theo **eventId**, hoặc mô hình tích hợp transaction phù hợp; không dựa vào token bucket để chống duplicate.
+**context.commit()** commits the session's JMS transaction. It does not automatically commit DB transactions or HTTP side effects. If the DB has committed while the JMS commit has not yet succeeded, the message may redeliver. Production consumers require an inbox/idempotency check by **eventId**, or an appropriate transaction integration model; do not rely on a token bucket to prevent duplicates.
 
-## 8. Chạy lab và quan sát backlog
+## 8. Running the Lab and Observing Backlog
 
-### 8.1. Cấu hình môi trường
+### 8.1. Environment Configuration
 
 PowerShell:
 
@@ -549,122 +549,122 @@ $env:BROKER_PASSWORD = "LAB_ONLY_PASSWORD"
 mvn -q -DskipTests package
 ~~~
 
-Đảm bảo queue **lab.slow** và policy Artemis ở mục 5 đã được nạp.
+Ensure queue **lab.slow** and the Artemis policies from section 5 are loaded.
 
-### 8.2. Thử A — gửi burst rồi xử lý ở 5 message/giây
+### 8.2. Test A — Send a Burst and Process at 5 Messages/Second
 
-Terminal 1, gửi 200 message, mỗi body khoảng 2 KiB:
+Terminal 1, send 200 messages, each with a ~2 KiB body:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.SlowConsumerLab" "-Dexec.args=burst 200 2048"
 ~~~
 
-Terminal 2, bắt đầu consumer giới hạn 5 message/giây:
+Terminal 2, start the consumer limited to 5 messages/second:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.SlowConsumerLab" "-Dexec.args=consume 5"
 ~~~
 
-Quan sát:
+Observe:
 
-- Producer hoàn tất nhanh hơn consumer.
-- Queue message count ban đầu tăng gần 200 rồi giảm dần.
-- ACK rate của consumer gần 5 message/giây, thấp hơn năng lực giả lập 20 message/giây do sleep 50 ms.
-- Nếu không có producer mới, backlog drain trong khoảng 40 giây (200 / 5), cộng overhead khởi động/commit.
-- Oldest-message age tăng trong lúc chờ rồi giảm về 0 khi queue drain.
+- The producer completes much faster than the consumer.
+- Queue message count initially climbs near 200 and then declines steadily.
+- Consumer ACK rate stays near 5 messages/second, lower than the 20 messages/second simulated capacity from the 50 ms sleep.
+- With no new producer traffic, the backlog drains in roughly 40 seconds (200 / 5), plus startup/commit overhead.
+- Oldest-message age rises while queued and drops to 0 as the queue drains.
 
-Không dùng số liệu thời gian của một lần chạy làm benchmark. JVM warm-up, disk, broker load và scheduler đều ảnh hưởng kết quả.
+Do not use timings from a single run as a benchmark. JVM warm-up, disk, broker load, and scheduling all affect results.
 
-### 8.3. Thử B — ingress liên tục cao hơn consumer
+### 8.3. Test B — Continuous Ingress Higher Than Consumer Rate
 
-Dừng hoặc để consumer chạy, rồi mở Terminal 3:
+Stop or leave the consumer running, then open Terminal 3:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.SlowConsumerLab" "-Dexec.args=stream 600 1024 50"
 ~~~
 
-Producer gửi khoảng 20 message/giây trong 30 giây. Consumer xử lý 5 message/giây.
+The producer sends roughly 20 messages/second for 30 seconds. The consumer processes 5 messages/second.
 
-Ước lượng backlog tăng:
+Estimated backlog growth:
 
 \[
-(20 - 5) \times 30 = 450 \text{ message}
+(20 - 5) \times 30 = 450 \text{ messages}
 \]
 
-Nếu producer kết thúc, consumer cần khoảng 90 giây để xử lý 450 message. Nếu tiếp tục gửi 20 message/giây, backlog vẫn tăng khoảng 15 message/giây.
+Once the producer finishes, the consumer needs roughly 90 seconds to drain the 450 messages. If it keeps sending at 20 messages/second, the backlog continues growing at roughly 15 messages/second.
 
-Ghi lại queue depth mỗi 5 giây. Tính slope:
+Record queue depth every 5 seconds. Compute the slope:
 
 \[
 \text{backlog slope} =
 \frac{B(t_2)-B(t_1)}{t_2-t_1}
 \]
 
-Slope dương kéo dài cho thấy ingress đang lớn hơn service rate. Slope âm cho thấy consumer đang drain backlog.
+A sustained positive slope indicates ingress exceeds service rate. A negative slope indicates the consumer is draining the backlog.
 
-### 8.4. Thử C — quan sát broker BLOCK producer
+### 8.4. Test C — Observing Broker BLOCK on Producer
 
-Thử này mô phỏng address gần đầy. Trên broker lab, tạm hạ:
+This test simulates an address nearing capacity. On the lab broker, temporarily lower:
 
 ~~~xml
 <max-size-bytes>262144</max-size-bytes>
 <address-full-policy>BLOCK</address-full-policy>
 ~~~
 
-Dừng consumer, sau đó chạy producer burst với payload lớn hơn:
+Stop the consumer, then run a producer burst with a larger payload:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.SlowConsumerLab" "-Dexec.args=burst 200 4096"
 ~~~
 
-Producer có thể dừng tiến triển ở send khi address đầy. Đây là dấu hiệu back-pressure; vì producer không dùng một JMS transaction lớn, các message đã được broker nhận vẫn có thể được consumer đọc.
+The producer may stall on send when the address becomes full. This is back-pressure in action; because the producer does not wrap everything in one giant JMS transaction, messages already accepted by the broker can still be read by the consumer.
 
-Bây giờ khởi động consumer:
+Now start the consumer:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.SlowConsumerLab" "-Dexec.args=consume 5"
 ~~~
 
-Khi consumer ACK và broker giải phóng dung lượng, producer có thể tiếp tục gửi. Quan sát thời gian producer hoàn tất dài hơn và queue depth không vượt ngưỡng một cách không kiểm soát.
+As the consumer ACKs and the broker frees space, the producer can resume sending. Observe that the producer takes longer to finish and queue depth does not grow unboundedly.
 
-Kết thúc thử nghiệm, khôi phục **max-size-bytes** về giá trị phù hợp, ví dụ 1 MiB. Không để ngưỡng 256 KiB chỉ vì nó giúp lab dễ nhìn; production cần sizing theo peak traffic và outage window.
+At the end of the test, restore **max-size-bytes** to an appropriate value, such as 1 MiB. Do not leave a 256 KiB threshold in place merely because it is easy to trigger in a lab; production sizing must reflect peak traffic and outage windows.
 
-### 8.5. Thử D — so sánh PAGE và BLOCK
+### 8.5. Test D — Comparing PAGE and BLOCK
 
-Trên môi trường lab, thay policy lần lượt:
+In the lab environment, alternate the policy:
 
 ~~~xml
 <address-full-policy>PAGE</address-full-policy>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <address-full-policy>BLOCK</address-full-policy>
 ~~~
 
-Với PAGE, broker có thể page message ra disk để tiếp tục nhận producer traffic. Producer ít bị chặn hơn nhưng disk usage và backlog vẫn có thể tăng. Với BLOCK, producer bị chặn khi address đầy và chỉ tiếp tục khi consumer giải phóng capacity.
+With PAGE, the broker pages messages to disk so it can keep accepting producer traffic. Producers are blocked less, yet disk usage and backlog can still grow. With BLOCK, producers are blocked when the address is full and resume only when consumers free capacity.
 
-Không so sánh hai policy chỉ bằng producer send latency. Ghi thêm disk/page usage, queue depth, oldest age, producer blocked time và thời gian drain.
+Do not compare the two policies by producer send latency alone. Also record disk/page usage, queue depth, oldest age, producer blocked time, and drain time.
 
-## 9. Đo và diễn giải metrics
+## 9. Measuring and Interpreting Metrics
 
-Dùng Artemis management console, JMX hoặc metrics integration đang có để lấy chỉ số queue/address. Tên metric cụ thể có thể khác theo exporter/version; ánh xạ về các khái niệm sau:
+Use the Artemis management console, JMX, or your metrics integration to collect queue/address numbers. Exact metric names may vary by exporter/version; map them to the following concepts:
 
-| Metric | Đo ở đâu | Diễn giải |
+| Metric | Where Measured | Interpretation |
 |---|---|---|
-| messageCount | Queue | Message đang chờ |
-| deliveringCount | Queue | Message đã dispatch nhưng chưa ACK |
-| consumerCount | Queue | Số consumer đang đăng ký |
-| messagesAdded | Queue | Tổng message được thêm |
-| messagesAcknowledged | Queue | Tổng message đã ACK |
-| Address size/usage | Address | Dung lượng address và thời điểm chạm ngưỡng |
-| Page bytes / disk free | Broker/storage | Backlog đang chiếm bao nhiêu disk |
-| Producer blocked time | Client/app metric | Producer bị flow control bao lâu |
-| Oldest message age | App/management metric | Message cũ nhất chờ bao lâu |
-| Processing latency | Consumer | Thời gian xử lý business |
+| messageCount | Queue | Messages waiting |
+| deliveringCount | Queue | Messages dispatched but not yet ACKed |
+| consumerCount | Queue | Number of registered consumers |
+| messagesAdded | Queue | Total messages added |
+| messagesAcknowledged | Queue | Total messages ACKed |
+| Address size/usage | Address | Address capacity usage and when thresholds are hit |
+| Page bytes / disk free | Broker/storage | How much disk space the backlog occupies |
+| Producer blocked time | Client/app metric | How long the producer was stalled by flow control |
+| Oldest message age | App/management metric | How long the oldest message has been waiting |
+| Processing latency | Consumer | Business processing duration |
 
-Tốc độ trong một cửa sổ đo:
+Rates over a measurement window:
 
 \[
 \lambda \approx
@@ -676,90 +676,90 @@ Tốc độ trong một cửa sổ đo:
 \frac{\Delta messagesAcknowledged}{\Delta t}
 \]
 
-Nếu \(\lambda > \mu\), backlog sẽ tăng trừ khi có expiry, DLQ, purge hoặc cơ chế loại message khác. Vì vậy, khi thấy queue depth giảm, kiểm tra xem message được ACK hay bị chuyển DLQ/expiry.
+If \(\lambda > \mu\), the backlog grows unless messages expire, move to DLQ, get purged, or are otherwise removed. Therefore, when queue depth drops, verify whether messages were ACKed or moved to DLQ/expired.
 
-### 9.1. Phân biệt queue backlog và in-flight
+### 9.1. Distinguishing Queue Backlog from In-Flight
 
-Nếu messageCount giảm nhưng deliveringCount tăng, broker đã dispatch message ra consumer/client nhưng chúng chưa ACK. Đây không phải business completion.
+If messageCount drops while deliveringCount rises, the broker has dispatched messages to consumers/clients that have not yet ACKed them. This is not business completion.
 
-Với consumer window lớn, nhiều message có thể nằm trong client buffer. Để điều tra:
+With a large consumer window, many messages may sit in client buffers. To investigate:
 
-- Giảm window/prefetch tạm thời.
-- So sánh messageCount + deliveringCount.
-- Theo dõi ACK rate và business commit rate.
-- Kiểm tra consumer thread có đang block ở DB/API không.
+- Temporarily lower window/prefetch.
+- Compare messageCount + deliveringCount.
+- Track ACK rate and business commit rate.
+- Check whether consumer threads are blocked on DB/API calls.
 
-### 9.2. Cảnh báo theo slope và age
+### 9.2. Alerting on Slope and Age
 
-Rule cảnh báo có ích thường kết hợp:
+Useful alert rules typically combine:
 
-- Queue depth vượt ngưỡng trong một khoảng thời gian.
-- Backlog slope dương liên tục.
-- Oldest-message age vượt SLA.
-- ACK rate thấp hơn ingress rate.
-- Delivering count cao trong khi ACK rate thấp.
-- Disk/page usage tiến gần watermark.
-- Producer blocked time tăng kéo dài.
+- Queue depth exceeding a threshold for a sustained duration.
+- Sustained positive backlog slope.
+- Oldest-message age breaching SLA.
+- ACK rate lagging behind ingress rate.
+- High delivering count alongside low ACK rate.
+- Disk/page usage approaching watermark.
+- Rising, prolonged producer blocked time.
 
-Không chỉ cảnh báo khi queue depth vượt một con số cố định. Một queue xử lý 50.000 message/giây có thể có depth 10.000 bình thường; queue xử lý 2 message/giây với depth 1.000 có thể đã quá SLA.
+Do not alert merely because queue depth crosses a fixed number. A queue processing 50,000 messages/second may normally have a depth of 10,000; a queue processing 2 messages/second with a depth of 1,000 may already be breaching SLA.
 
-## 10. Tuning theo triệu chứng
+## 10. Tuning by Symptom
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Cause to Check | Action |
 |---|---|---|
-| Queue tăng đều, consumer ACK rate ổn định thấp | \(\lambda > \mu\) | Giảm producer rate, tăng capacity downstream hoặc thay đổi SLA |
-| Queue depth thấp nhưng delivering cao | Prefetch/window lớn hoặc handler giữ message | Giảm consumer window, kiểm tra transaction duration |
-| Producer send bị block | Address đầy, consumer không drain | Kiểm tra BLOCK, consumer health, disk/flow-control |
-| PAGE bytes tăng liên tục | Ingress lớn hơn egress | Giới hạn producer, tăng consumer capacity có kiểm soát, đặt disk watermark |
-| Consumer rate thấp hơn token limit | DB/API chậm hoặc processing time dài | Profiling downstream, tối ưu batch/query, không tăng token mù quáng |
-| Nhiều redelivery/DLQ | Handler lỗi, rollback hoặc poison message | Phân loại lỗi, retry/backoff, sửa payload/consumer |
-| Consumer tăng nhưng throughput không tăng | Downstream bottleneck, hot key hoặc lock contention | Kiểm tra DB pool, partition/group và concurrency |
-| Producer block quá lâu | Không còn consumer, queue đầy hoặc address policy sai | Alert, dừng ingress có kiểm soát, khôi phục consumer |
+| Queue grows steadily, consumer ACK rate stays steadily low | \(\lambda > \mu\) | Reduce producer rate, scale downstream capacity, or adjust SLA |
+| Low queue depth but high delivering count | Large prefetch/window or handlers holding messages | Lower consumer window, inspect transaction duration |
+| Producer sends blocked | Address full, consumer not draining | Check BLOCK, consumer health, disk/flow control |
+| PAGE bytes rising continuously | Ingress exceeds egress | Throttle producers, scale consumers safely, set disk watermarks |
+| Consumer rate below token limit | Slow DB/API or long processing time | Profile downstream, optimize queries/batching, do not blindly raise tokens |
+| Frequent redeliveries/DLQ | Failing handlers, rollbacks, or poison messages | Classify errors, tune retry/backoff, fix payload/consumer |
+| More consumers do not raise throughput | Downstream bottleneck, hot key, or lock contention | Check DB pool, partitions/groups, and concurrency |
+| Producers blocked too long | No consumers left, full queue, or misconfigured address policy | Alert, pause ingress safely, restore consumers |
 
-### 10.1. Chọn rate mục tiêu
+### 10.1. Choosing a Target Rate
 
-Không chọn rate chỉ dựa vào khả năng broker. Đo downstream:
+Do not pick a rate based only on broker capacity. Measure downstream limits:
 
-- Database transaction/giây ổn định.
-- API quota/rate limit.
-- Thread pool và connection pool.
-- p95/p99 latency khi tăng concurrency.
-- Error/timeout rate khi tải tăng.
+- Sustainable database transactions/second.
+- API quotas/rate limits.
+- Thread pools and connection pools.
+- p95/p99 latency as concurrency increases.
+- Error/timeout rates under increasing load.
 
-Nếu downstream ổn định ở 30 transaction/giây và có 3 consumer instance, có thể chia quota 10 message/giây mỗi instance làm điểm khởi đầu. Sau đó benchmark và điều chỉnh theo p95/p99 cùng backlog age.
+If downstream is stable at 30 transactions/second and there are 3 consumer instances, starting with a quota of 10 messages/second per instance is reasonable. Benchmark afterward and adjust using p95/p99 and backlog age.
 
-### 10.2. Rate limit theo tenant hoặc loại công việc
+### 10.2. Rate Limiting by Tenant or Workload Type
 
-Một token bucket toàn queue có thể để tenant tải lớn chiếm toàn bộ capacity. Nếu cần fairness, tách queue theo tenant/class hoặc dùng scheduler/quota riêng. Selector chỉ lọc message; nó không tự bảo đảm mỗi tenant có một phần capacity.
+A queue-wide token bucket can allow a heavy tenant to consume all capacity. If fairness is required, split queues by tenant/class or use a dedicated scheduler/quota. Selectors only filter messages; they do not guarantee each tenant a share of capacity.
 
-### 10.3. Autoscaling không được vượt downstream quota
+### 10.3. Autoscaling Must Not Exceed Downstream Quotas
 
-Nếu backlog tăng, autoscaler có thể tăng consumer replicas. Nhưng nếu mỗi replica có token bucket riêng, tổng rate tăng theo số replica. Cần:
+When backlogs grow, an autoscaler may add consumer replicas. If each replica runs its own token bucket, total rate scales with replica count. Set:
 
 \[
 r_{\text{instance}} =
 \frac{r_{\text{global}}}{N_{\text{replicas}}}
 \]
 
-hoặc dùng limiter phân tán để duy trì quota toàn cục. Khi scale down, bảo đảm consumer đóng session/rollback delivery đang xử lý đúng cách.
+or use a distributed limiter to maintain the global quota. When scaling down, ensure consumers close sessions and roll back in-progress deliveries cleanly.
 
-## 11. Đối chiếu ActiveMQ Classic
+## 11. Comparing with ActiveMQ Classic
 
-Bài lab Java dùng Artemis Jakarta client. Với Classic, ý tưởng token bucket ở application vẫn áp dụng, nhưng client/broker controls có tên và semantics khác.
+The Java lab uses the Artemis Jakarta client. With Classic, the application-level token bucket concept still applies, though client/broker controls have different names and semantics.
 
-### 11.1. Prefetch policy của Classic
+### 11.1. Classic Prefetch Policy
 
-Classic client có prefetch theo số message. Ví dụ đặt queue prefetch thấp trong broker URL:
+Classic clients configure prefetch by message count. For example, setting a low queue prefetch in the broker URL:
 
 ~~~text
 tcp://classic-broker:61616?jms.prefetchPolicy.queuePrefetch=1
 ~~~
 
-Giá trị 1 giúp consumer chỉ giữ rất ít message chưa xử lý phía client, phù hợp khi xử lý lâu hoặc cần phân phối công việc đều. Đây là prefetch count, không phải giới hạn message/giây. Tăng prefetch có thể cải thiện throughput khi network latency cao nhưng làm tăng in-flight và có thể giảm fairness.
+A value of 1 keeps very few unprocessed messages on the client, fitting slow processing or fair work distribution. This is a prefetch count, not a messages/second limit. Increasing prefetch can improve throughput under high network latency, but increases in-flight counts and can reduce fairness.
 
-### 11.2. Producer flow control của Classic
+### 11.2. Classic Producer Flow Control
 
-Mảnh policy minh họa trong activemq.xml:
+Illustrative policy snippet in activemq.xml:
 
 ~~~xml
 <destinationPolicy>
@@ -773,102 +773,102 @@ Mảnh policy minh họa trong activemq.xml:
 </destinationPolicy>
 ~~~
 
-producerFlowControl và memoryLimit điều tiết producer khi destination usage chạm giới hạn. Kết quả cụ thể phụ thuộc broker usage limits, store/temp usage và client send behavior. Kiểm tra systemUsage, destination policy và producer logs trên đúng Classic release.
+producerFlowControl and memoryLimit throttle producers when destination usage hits the limit. Exact behavior depends on broker usage limits, store/temp usage, and client send behavior. Verify systemUsage, destination policies, and producer logs on your exact Classic release.
 
-Classic queue prefetch và Artemis consumer window không cùng đơn vị: Classic thường tính theo **số message**, Artemis consumerWindowSize tính theo **byte**. Không chuyển nguyên giá trị số từ cấu hình này sang cấu hình kia.
+Classic queue prefetch and Artemis consumer window do not share the same unit: Classic typically counts **messages**, whereas Artemis consumerWindowSize counts **bytes**. Never copy a numeric setting directly from one to the other.
 
-## 12. Bài tập mở rộng
+## 12. Extended Exercises
 
-### Bài 1 — Tìm điểm cân bằng
+### Exercise 1 — Finding the Equilibrium Point
 
-Giữ producer 20 message/giây. Chạy consumer lần lượt ở 2, 5, 10 và 25 message/giây. Mỗi lượt ghi queue depth, oldest age, ACK rate và thời gian drain.
+Keep the producer at 20 messages/second. Run the consumer at 2, 5, 10, and 25 messages/second. For each run, record queue depth, oldest age, ACK rate, and drain time.
 
-**Câu hỏi:** mức nào làm backlog tăng, mức nào drain được và mức nào khiến downstream giả lập bắt đầu chậm?
+**Question:** which rates cause backlog growth, which drain it, and which cause the simulated downstream to fall behind?
 
-### Bài 2 — Burst capacity
+### Exercise 2 — Burst Capacity
 
-Giữ rate 5 message/giây nhưng thay token bucket capacity từ 1 lên 10 rồi 50.
+Keep the rate at 5 messages/second while changing token bucket capacity from 1 to 10 and then 50.
 
-**Câu hỏi:** tốc độ trung bình có đổi không? Burst ban đầu và queue latency p99 thay đổi ra sao?
+**Question:** does the average rate change? How do the initial burst and queue latency p99 change?
 
-### Bài 3 — Prefetch/window
+### Exercise 3 — Prefetch/Window
 
-Chạy consumer window 0, 10 KiB, 100 KiB và 1 MiB. Không thay token bucket.
+Run with consumer windows of 0, 10 KiB, 100 KiB, and 1 MiB without changing the token bucket.
 
-**Câu hỏi:** delivering count và queue message count thay đổi ra sao? Khi consumer dừng đột ngột, lượng message phải redeliver có khác không?
+**Question:** how do delivering count and queue message count change? If the consumer stops abruptly, does the number of messages requiring redelivery differ?
 
-### Bài 4 — Nhiều consumer instance
+### Exercise 4 — Multiple Consumer Instances
 
-Chạy 3 process, mỗi process giới hạn 5 message/giây.
+Run 3 processes, each capped at 5 messages/second.
 
-**Câu hỏi:** tổng ACK rate có thể đạt gần bao nhiêu? Nếu downstream chỉ cho phép 8 message/giây, cần phân phối quota thế nào?
+**Question:** roughly how high can the total ACK rate get? If downstream only allows 8 messages/second, how should the quota be distributed?
 
-### Bài 5 — Poison message
+### Exercise 5 — Poison Message
 
-Sửa producer để một message có property forceFailure=true; consumer rollback message đó.
+Modify the producer so one message carries property forceFailure=true; have the consumer roll back that message.
 
-**Câu hỏi:** JMSXDeliveryCount tăng ra sao? Khi vượt max-delivery-attempts, message đi đâu? Có cần tách DLQ theo tenant/event type không?
+**Question:** how does JMSXDeliveryCount increment? Once max-delivery-attempts is exceeded, where does the message go? Should DLQs be separated by tenant/event type?
 
-### Bài 6 — Producer BLOCK
+### Exercise 6 — Producer BLOCK
 
-Hạ max-size-bytes xuống 256 KiB, dừng consumer và gửi payload lớn. Sau khi producer bị block, bật consumer.
+Lower max-size-bytes to 256 KiB, stop the consumer, and send large payloads. Once the producer blocks, start the consumer.
 
-**Câu hỏi:** producer send tiếp tục lúc nào? BLOCK khác PAGE thế nào về disk usage và producer latency?
+**Question:** when does the producer resume sending? How does BLOCK differ from PAGE in disk usage and producer latency?
 
-## 13. Ma trận nghiệm thu
+## 13. Acceptance Matrix
 
-| ID | Kịch bản | PASS khi |
+| ID | Scenario | PASS Criteria |
 |---|---|---|
-| RATE-01 | Consumer token bucket 5 msg/s | ACK rate ổn định xấp xỉ mục tiêu sau warm-up |
-| RATE-02 | Capacity 1 so với capacity 20 | Burst behavior đúng với cấu hình bucket |
-| RATE-03 | Nhiều consumer instance | Tổng rate phản ánh tổng quota, không nhầm per-process với global |
-| BACKLOG-01 | Producer 20/s, consumer 5/s | Backlog slope xấp xỉ +15 msg/s trong cửa sổ ổn định |
-| BACKLOG-02 | Dừng producer | Backlog giảm và drain time gần B/μ |
-| PREFETCH-01 | Artemis window 0 | Delivering/client buffer được giới hạn; throughput trade-off được ghi |
-| PREFETCH-02 | Classic queue prefetch 1 | Consumer giữ ít message in-flight phía client |
-| FLOW-01 | Artemis address BLOCK | Producer send bị back-pressure khi address đầy và tiếp tục khi có capacity |
-| FLOW-02 | Artemis PAGE | Producer tiếp tục nhận tải trong khi page/disk usage tăng |
-| FLOW-03 | Classic producerFlowControl | Producer chịu flow control theo destination/system usage policy |
-| SLOW-01 | Consumer dưới slow-consumer threshold | Broker phát notification theo cấu hình; không coi đó là throttle |
-| DLQ-01 | Consumer rollback poison message | Redelivery tăng và message chuyển DLQ sau policy |
-| OBS-01 | Queue metrics | Có messageCount, deliveringCount, consumerCount, added/acknowledged rate |
-| OBS-02 | Backlog age | Alert phát hiện message cũ vượt SLA |
-| SAFE-01 | Consumer crash/restart | Message chưa commit được redeliver; business effect idempotent |
+| RATE-01 | Consumer token bucket 5 msg/s | ACK rate stabilizes near target after warm-up |
+| RATE-02 | Capacity 1 vs. capacity 20 | Burst behavior matches bucket configuration |
+| RATE-03 | Multiple consumer instances | Total rate reflects aggregate quota; per-process is not mistaken for global |
+| BACKLOG-01 | Producer 20/s, consumer 5/s | Backlog slope is roughly +15 msg/s in steady window |
+| BACKLOG-02 | Stop producer | Backlog declines and drain time is near B/μ |
+| PREFETCH-01 | Artemis window 0 | Delivering/client buffer is bounded; throughput trade-off documented |
+| PREFETCH-02 | Classic queue prefetch 1 | Consumer holds minimal in-flight messages client-side |
+| FLOW-01 | Artemis address BLOCK | Producer send encounters back-pressure when address is full and resumes when space frees |
+| FLOW-02 | Artemis PAGE | Producer keeps sending while page/disk usage increases |
+| FLOW-03 | Classic producerFlowControl | Producer experiences flow control per destination/system usage policy |
+| SLOW-01 | Consumer below slow-consumer threshold | Broker emits configured notification; not treated as a throttle |
+| DLQ-01 | Consumer rolls back poison message | Redeliveries increment and message moves to DLQ per policy |
+| OBS-01 | Queue metrics | Includes messageCount, deliveringCount, consumerCount, added/acknowledged rates |
+| OBS-02 | Backlog age | Alert detects old messages breaching SLA |
+| SAFE-01 | Consumer crash/restart | Uncommitted messages redeliver; business effects remain idempotent |
 
-PASS cần dựa trên số đo và event ID, không chỉ dựa trên việc chương trình không ném exception.
+PASS must be backed by measurements and event IDs, not merely the absence of exceptions.
 
-## 14. Lỗi thường gặp trong bài lab
+## 14. Common Mistakes in the Lab
 
-- **Đặt token bucket sau receive:** consumer đã giữ message trong khi chờ token; delivering count tăng dù business không tiến triển.
-- **Prefetch quá lớn:** client giữ nhiều message ngoài queue depth, che khuất backlog và giảm fairness.
-- **Dùng PAGE rồi nghĩ đã giới hạn backlog:** PAGE chỉ chuyển tải sang disk; disk vẫn có thể đầy.
-- **Dùng BLOCK mà không có alert:** producer có thể chờ lâu và request thread cạn.
-- **Tăng consumer replicas không tính global quota:** tổng rate vượt khả năng DB/API.
-- **Commit JMS trước business DB:** message biến mất khỏi queue dù business update chưa bền vững.
-- **Rollback mọi lỗi vô hạn:** poison message tạo redelivery storm; phải có max attempts, backoff và DLQ.
-- **Chỉ nhìn queue depth:** bỏ qua delivering count, ACK rate, oldest age và expiry/DLQ.
-- **Dùng consumer rate limit để xử lý producer burst không giới hạn:** backlog vẫn tăng; cần producer shaping hoặc broker back-pressure.
-- **Bật slow-consumer KILL để thay token bucket:** consumer bị ngắt, không được điều tiết theo rate nghiệp vụ.
+- **Placing the token bucket after receive:** the consumer holds messages while waiting for tokens; delivering count rises while business work stalls.
+- **Excessively large prefetch:** clients buffer many messages outside queue depth, masking backlog and hurting fairness.
+- **Enabling PAGE and assuming backlog is bounded:** PAGE merely moves load to disk; disk can still fill up.
+- **Using BLOCK without alerts:** producers can stall indefinitely and exhaust request threads.
+- **Scaling consumer replicas without recalculating global quota:** aggregate rate overwhelms DB/API.
+- **Committing JMS before the business DB:** messages vanish from the queue even though the business update was never persisted.
+- **Rolling back all errors infinitely:** poison messages trigger redelivery storms; enforce max attempts, backoff, and DLQ.
+- **Looking only at queue depth:** ignoring delivering count, ACK rate, oldest age, and expiry/DLQ.
+- **Using consumer rate limits to handle unbounded producer bursts:** backlog still grows; producer shaping or broker back-pressure is needed.
+- **Enabling slow-consumer KILL as a substitute for a token bucket:** consumers get disconnected instead of being paced to a business rate.
 
-## 15. Checklist vận hành sau bài thực hành
+## 15. Post-Exercise Operations Checklist
 
-- [ ] Đã đo ingress rate và ACK/business completion rate riêng.
-- [ ] Đã tính backlog growth và thời gian drain theo tải thực.
-- [ ] Token bucket có rate và burst capacity phù hợp downstream.
-- [ ] Đã xác định limiter là per-process hay global.
-- [ ] Consumer window/prefetch đủ nhỏ để kiểm soát in-flight.
-- [ ] Transaction chỉ commit sau khi xử lý thành công; DB side effect có idempotency.
-- [ ] Artemis max-size-bytes và address-full-policy có headroom rõ.
-- [ ] Đã phân biệt BLOCK, PAGE, DROP và FAIL.
-- [ ] Slow-consumer notification được dùng cho monitoring, không nhầm là rate limiter.
-- [ ] Có DLQ, max delivery attempts và redelivery delay.
-- [ ] Có dashboard queue depth, delivering, consumer count, ingress/ACK rate, oldest age, disk/page và producer blocked time.
-- [ ] Có alert theo backlog slope, age và storage watermark.
-- [ ] Có quy trình giảm ingress hoặc dừng producer khi downstream không phục hồi.
-- [ ] Đã thử burst, continuous load, consumer restart và producer back-pressure trên môi trường lab.
+- [ ] Measured ingress rate and ACK/business completion rate separately.
+- [ ] Calculated backlog growth and drain time under realistic load.
+- [ ] Token bucket has rate and burst capacity aligned with downstream limits.
+- [ ] Clarified whether the limiter is per-process or global.
+- [ ] Consumer window/prefetch is small enough to bound in-flight messages.
+- [ ] Transactions commit only after successful processing; DB side effects have idempotency.
+- [ ] Artemis max-size-bytes and address-full-policy include clear headroom.
+- [ ] Distinguished BLOCK, PAGE, DROP, and FAIL.
+- [ ] Slow-consumer notifications are used for monitoring, not mistaken for rate limiting.
+- [ ] Configured DLQ, max delivery attempts, and redelivery delay.
+- [ ] Dashboards track queue depth, delivering, consumer count, ingress/ACK rate, oldest age, disk/page, and producer blocked time.
+- [ ] Alerts exist for backlog slope, message age, and storage watermarks.
+- [ ] Procedure exists to throttle ingress or pause producers if downstream does not recover.
+- [ ] Tested burst, continuous load, consumer restart, and producer back-pressure in the lab environment.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi consumer chậm, queue backlog tăng theo chênh lệch giữa ingress rate và service rate. **Token bucket** đặt giới hạn tốc độ xử lý của ứng dụng; **prefetch/window** giới hạn message được giữ trước ở client; **Artemis BLOCK** truyền back-pressure về producer khi address đầy. **PAGE** bảo vệ memory bằng disk nhưng không làm backlog biến mất, còn slow-consumer NOTIFY là tín hiệu quan sát chứ không phải throttle.
+When consumers are slow, queue backlogs grow according to the gap between ingress rate and service rate. A **token bucket** caps application processing speed; **prefetch/window** bounds messages held ahead on the client; **Artemis BLOCK** propagates back-pressure to producers when an address fills up. **PAGE** protects memory using disk without making backlogs disappear, while slow-consumer NOTIFY is an observability signal rather than a throttle.
 
-Bài lab chứng minh được cả chiều consumer và producer: consumer xử lý ở tốc độ đã chọn, queue age/depth phản ánh tải chờ, producer bị chặn khi broker hết capacity và tiếp tục khi consumer giải phóng dung lượng. Trong production, kết hợp rate limit theo quota downstream, bounded in-flight, broker storage watermark, DLQ/idempotency và metrics theo backlog slope để hệ thống hấp thụ burst mà không làm quá tải dịch vụ phụ thuộc.
+This lab proves both the consumer and producer sides: the consumer processes at the chosen rate, queue age/depth reflect waiting load, the producer blocks when the broker runs out of capacity, and it resumes as the consumer frees space. In production, combine downstream-aligned rate limits, bounded in-flight counts, broker storage watermarks, DLQ/idempotency, and backlog-slope metrics so systems absorb bursts without overloading dependent services.

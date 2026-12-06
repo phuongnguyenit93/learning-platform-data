@@ -1,25 +1,25 @@
-# Sắp xếp nhiều trường và thứ tự ổn định
+# Multi-Field Sorting and Deterministic Ordering
 
-## 1. Vấn đề: cùng dữ liệu nhưng thứ tự trả về thay đổi
+## 1. The problem: same data, changing response order
 
-REST API thường cung cấp collection như **GET /v1/orders**, **GET /v1/products** hoặc **GET /v1/users**. Người dùng có thể muốn xem đơn hàng mới nhất, sản phẩm rẻ nhất hoặc nhân viên theo họ rồi đến tên. Khi collection có hàng nghìn bản ghi, API thường kết hợp **lọc, sắp xếp và phân trang** để trả một phần dữ liệu ở mỗi lần gọi.
+REST APIs frequently expose collections such as **GET /v1/orders**, **GET /v1/products**, or **GET /v1/users**. Users may want to view the newest orders, cheapest products, or employees ordered by last name then first name. When a collection has thousands of records, APIs combine **filtering, sorting, and pagination** to return a subset per call.
 
-Một API chỉ nói “sắp xếp theo ngày tạo giảm dần” vẫn chưa có thứ tự hoàn toàn xác định. Nhiều đơn hàng có thể được tạo cùng một mili giây; cơ sở dữ liệu được quyền trả các bản ghi có cùng giá trị ngày tạo theo thứ tự bất kỳ nếu câu truy vấn không có tiêu chí tiếp theo. Điều này dễ làm client thấy kết quả **đổi vị trí giữa các lần gọi**, xuất hiện **bản ghi trùng hoặc thiếu khi chuyển trang**, và khiến kiểm thử không ổn định.
+An API that merely states "sort by creation date descending" does not yet guarantee a fully deterministic order. Multiple orders can be created within the same millisecond; the database is free to return rows with identical timestamps in any order unless the query specifies a subsequent criterion. This causes clients to observe items **swapping positions between calls**, **duplicate or missing items when paging**, and flaky tests.
 
-Trong chương **Truy vấn tập hợp** của module **INTEGRATION_API_REST**, bài học này trình bày cách thiết kế **sắp xếp nhiều trường (multi-field sorting)** và **thứ tự ổn định (deterministic ordering)** như một phần của hợp đồng REST: từ query parameter, HTTP status, dữ liệu trả về đến Java/Spring, phân trang, cache, bảo mật, OpenAPI và kiểm thử.
+Within the **Collection Queries** chapter of the **INTEGRATION_API_REST** module, this lesson covers designing **multi-field sorting** and **deterministic ordering** as part of the REST contract: from query parameters, HTTP statuses, and response payloads to Java/Spring, pagination, caching, security, OpenAPI, and testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa ngữ nghĩa thứ tự ưu tiên giữa nhiều khóa sắp xếp và chiều ASC/DESC.
-2. Tạo thứ tự **toàn phần** bằng khóa phụ phá hòa (*tie-breaker*) duy nhất.
-3. Thiết kế tham số sort có giới hạn, có whitelist, trả lỗi dễ hiểu và không để lộ trường dữ liệu nhạy cảm.
-4. Phân biệt **thứ tự xác định trên một tập dữ liệu** với **tính nhất quán khi dữ liệu thay đổi giữa các trang**.
-5. Thiết kế offset pagination và keyset/cursor pagination có cùng tiêu chí sắp xếp.
-6. Xử lý NULL, collation, múi giờ, index và triển khai an toàn bằng Java/Spring Boot hoặc công nghệ tương đương.
+1. Define precedence semantics across multiple sort keys and ASC/DESC directions.
+2. Establish a **total order** using a unique *tie-breaker* key.
+3. Design bounded, allowlisted sort parameters that return helpful errors without exposing sensitive fields.
+4. Distinguish **deterministic order over a fixed dataset** from **consistency when data mutates across pages**.
+5. Design offset pagination and keyset/cursor pagination sharing the same sort criteria.
+6. Handle NULLs, collations, time zones, indexes, and safe implementation in Java/Spring Boot or equivalent stacks.
 
-## 2. Ví dụ xuyên suốt: truy vấn danh sách đơn hàng
+## 2. Running example: querying an orders list
 
-Giả sử hệ thống bán hàng cung cấp:
+Suppose a sales system exposes:
 
 ~~~http
 GET /v1/orders?status=PAID&sort=-createdAt,totalAmount&limit=20 HTTP/1.1
@@ -28,71 +28,71 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-API áp dụng ba điều kiện: chỉ trả đơn thuộc **tenant đã xác thực**, chỉ lấy **status = PAID**, và sắp xếp theo **createdAt giảm dần**, tiếp đến **totalAmount tăng dần**. Nếu hai đơn có cả ngày tạo và tổng tiền bằng nhau, hệ thống thêm **id tăng dần** để phá hòa.
+The API applies three rules: return only orders belonging to the **authenticated tenant**, keep only **status = PAID**, and sort by **createdAt descending**, then **totalAmount ascending**. If two orders match on both creation date and total amount, the system appends **id ascending** as a tie-breaker.
 
-Các bản ghi dưới đây là **dữ liệu giả định**; ID dùng ký hiệu ngắn cho dễ quan sát:
+The records below are **hypothetical data**; IDs use short notation for readability:
 
 | ID | createdAt (UTC) | totalAmount (VND) | status |
 |---|---|---:|---|
-| o-103 | 2026-11-18T10:00:00Z | 200.000 | PAID |
-| o-102 | 2026-11-18T10:00:00Z | 100.000 | PAID |
-| o-101 | 2026-11-18T10:00:00Z | 100.000 | PAID |
-| o-106 | 2026-11-18T09:59:00Z | 50.000 | PAID |
-| o-104 | 2026-11-18T09:59:00Z | 50.000 | PAID |
-| o-105 | 2026-11-18T09:58:00Z | 500.000 | PAID |
+| o-103 | 2026-11-18T10:00:00Z | 200,000 | PAID |
+| o-102 | 2026-11-18T10:00:00Z | 100,000 | PAID |
+| o-101 | 2026-11-18T10:00:00Z | 100,000 | PAID |
+| o-106 | 2026-11-18T09:59:00Z | 50,000 | PAID |
+| o-104 | 2026-11-18T09:59:00Z | 50,000 | PAID |
+| o-105 | 2026-11-18T09:58:00Z | 500,000 | PAID |
 
-Nếu áp dụng đúng thứ tự **createdAt DESC, totalAmount ASC, id ASC**, kết quả là:
+Applying **createdAt DESC, totalAmount ASC, id ASC** yields:
 
-| Vị trí | ID | Vì sao đứng ở vị trí này? |
+| Position | ID | Why is it in this position? |
 |---:|---|---|
-| 1 | **o-101** | Ngày mới nhất, tiền thấp nhất trong nhóm cùng ngày, ID nhỏ hơn o-102 |
-| 2 | **o-102** | Cùng ngày và tiền như o-101, nhưng ID lớn hơn |
-| 3 | **o-103** | Cùng ngày mới nhất, tiền cao hơn |
-| 4 | **o-104** | Ngày cũ hơn; tiền bằng o-106, ID nhỏ hơn |
-| 5 | **o-106** | Cùng ngày và tiền như o-104, ID lớn hơn |
-| 6 | **o-105** | Ngày cũ nhất |
+| 1 | **o-101** | Newest timestamp, lowest amount in that timestamp group, smaller ID than o-102 |
+| 2 | **o-102** | Same timestamp and amount as o-101, larger ID |
+| 3 | **o-103** | Same newest timestamp, higher amount |
+| 4 | **o-104** | Older timestamp; same amount as o-106, smaller ID |
+| 5 | **o-106** | Same timestamp and amount as o-104, larger ID |
+| 6 | **o-105** | Oldest timestamp |
 
-Đây là kết quả **so sánh từ trái qua phải**: chỉ nhìn khóa tiếp theo khi các khóa trước bằng nhau. Nó **không phải** là ba lượt sắp xếp độc lập mà mỗi lượt thay thế thứ tự của lượt trước.
+This is **left-to-right comparison**: the next key is inspected only when preceding keys are equal. It is **not** three independent sort passes where each pass overwrites the previous order.
 
-## 3. Hợp đồng REST cho nhiều khóa sắp xếp
+## 3. REST contract for multi-field sort keys
 
-### 3.1. Chọn một cú pháp rõ ràng
+### 3.1. Choosing one clear syntax
 
-Ví dụ bài học chọn **một query parameter sort**, các khóa cách nhau bởi dấu phẩy:
+This lesson's example selects **a single query parameter `sort`** with comma-separated keys:
 
 ~~~text
 GET /v1/orders?sort=-createdAt,totalAmount
 GET /v1/orders?sort=status,-createdAt
 GET /v1/orders?sort=totalAmount
-GET /v1/orders                         # mặc định: -createdAt
+GET /v1/orders                         # default: -createdAt
 ~~~
 
-Quy ước:
+Conventions:
 
-- **Dấu trừ đứng đầu** một tên trường có nghĩa **DESC**.
-- **Không có dấu trừ** nghĩa là **ASC**.
-- **Thứ tự trường trong chuỗi** là thứ tự ưu tiên; khóa đầu tiên quyết định chính, khóa thứ hai chỉ dùng khi khóa trước bằng nhau.
-- **Server luôn thêm id ASC** làm khóa phá hòa nếu client chưa được phép điều khiển khóa này.
-- **Khóa trùng**, tên không được hỗ trợ, phần tử rỗng hoặc quá nhiều trường đều bị từ chối với **400 Bad Request**.
+- A **leading minus sign** on a field name means **DESC**.
+- **No leading minus sign** means **ASC**.
+- **Field order in the string** defines precedence; the first key is primary, and the second applies only on ties in the first.
+- **The server always appends `id ASC`** as the tie-breaker if the client is not allowed to control it.
+- **Duplicate keys**, unsupported names, empty tokens, or too many fields are rejected with **400 Bad Request**.
 
-Như vậy, **sort=-createdAt,totalAmount** được chuẩn hóa thành **createdAt DESC, totalAmount ASC, id ASC**; trong ví dụ này client **không được gửi id trong sort**, vì đó là khóa kỹ thuật hệ thống thêm vào.
+Thus, **sort=-createdAt,totalAmount** normalizes to **createdAt DESC, totalAmount ASC, id ASC**; in this example clients **cannot send `id` in `sort`**, because it is a server-added technical tie-breaker.
 
-Một API khác có thể chọn **sort=createdAt:desc,totalAmount:asc** hoặc nhiều tham số sort lặp lại, nhưng không nên hỗ trợ nhiều cú pháp không thống nhất. Đặc biệt, đừng đổi ý nghĩa giữa **sort=a,b** và **sort=b,a** vì thứ tự khóa là một phần của hợp đồng.
+Another API might choose **sort=createdAt:desc,totalAmount:asc** or repeated `sort` parameters, yet should never mix inconsistent syntaxes. In particular, never swap the meaning between **sort=a,b** and **sort=b,a** since key order is part of the contract.
 
-### 3.2. Danh sách trường được phép
+### 3.2. Allowlisted fields
 
-| Trường công khai | Kiểu dữ liệu | Hướng được hỗ trợ | Quy tắc |
+| Public field | Data type | Supported directions | Rules |
 |---|---|---|---|
-| **createdAt** | Instant, không NULL | ASC/DESC | So sánh thời điểm UTC, cùng độ chính xác lưu ở DB |
-| **totalAmount** | Decimal, không NULL | ASC/DESC | So sánh số tiền, không so sánh chuỗi định dạng có dấu phân cách |
-| **status** | Enum, không NULL | ASC/DESC | Sắp theo mã ổn định hoặc thứ tự nghiệp vụ được công bố |
-| **id** | UUID hoặc ID duy nhất, không NULL | Server áp dụng ASC | Khóa cuối bảo đảm không hòa toàn bộ |
+| **createdAt** | Instant, non-NULL | ASC/DESC | Compare UTC instants at DB-stored precision |
+| **totalAmount** | Decimal, non-NULL | ASC/DESC | Numeric comparison, never formatted strings with thousand separators |
+| **status** | Enum, non-NULL | ASC/DESC | Sort by stable code or published business order |
+| **id** | UUID or unique ID, non-NULL | Server-enforced ASC | Final key ensuring no full-row ties |
 
-**createdAt** trong REST là tên trường công khai. Nó có thể ánh xạ đến cột **created_at** trong SQL hoặc thuộc tính **createdAt** trong JPA, nhưng **không cho client tùy ý truyền tên cột**, đường dẫn association hoặc biểu thức SQL.
+**createdAt** in REST is a public field name. It can map to column **created_at** in SQL or property **createdAt** in JPA, yet **clients must never pass arbitrary column names**, association paths, or SQL expressions.
 
-Một trường được phép **lọc** không nhất thiết được phép **sắp xếp**. Có thể cho filter theo customerId nhưng cấm sort theo customerEmail, token, số thẻ hoặc trường nội bộ, vì đó là thông tin nhạy cảm hoặc làm tăng chi phí truy vấn.
+A field permitted for **filtering** is not automatically permitted for **sorting**. You might allow filtering by `customerId` while forbidding sorting by `customerEmail`, tokens, card numbers, or internal fields, as those expose sensitive information or inflate query costs.
 
-### 3.3. Response mô tả thứ tự đã áp dụng
+### 3.3. Response describing the applied order
 
 ~~~http
 HTTP/1.1 200 OK
@@ -123,11 +123,11 @@ Cache-Control: no-store
 }
 ~~~
 
-**appliedSort** không phải field chuẩn bắt buộc của REST, mà là cách công bố thứ tự thực tế để frontend và bên tích hợp dễ kiểm tra. **nextCursor** là token opaque do server cấp; ví dụ trên chỉ minh họa cấu trúc, chưa phải một cursor hợp lệ. Tài liệu API phải nêu rõ sort mặc định, trường hợp không có dữ liệu, trường null, pagination và thời hạn cursor.
+**appliedSort** is not a mandatory REST standard field, but a convenient way to expose the effective ordering for frontend and integrator verification. **nextCursor** is an opaque server-issued token; the example illustrates structure only, not a valid token. API docs must specify default sorting, empty sets, null fields, pagination, and cursor lifetimes.
 
-### 3.4. Có nên tự động sửa tham số sai?
+### 3.4. Should invalid parameters be auto-corrected?
 
-Không nên lặng lẽ bỏ qua **sort=-craetedAt** (gõ sai) rồi trả thứ tự mặc định. Client có thể tưởng dữ liệu đã được sắp xếp theo yêu cầu, dẫn đến lỗi khó phát hiện.
+Do not silently ignore **sort=-craetedAt** (a typo) and fall back to the default order. Clients could assume data arrived in their requested order, leading to subtle bugs.
 
 ~~~http
 GET /v1/orders?sort=-craetedAt HTTP/1.1
@@ -140,19 +140,19 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/invalid-sort",
   "title": "Bad Request",
   "status": 400,
-  "detail": "Trường sắp xếp không được hỗ trợ.",
+  "detail": "Sort field is not supported.",
   "code": "INVALID_SORT",
   "allowedFields": ["createdAt", "totalAmount", "status"]
 }
 ~~~
 
-Danh sách **allowedFields** trong body phải chỉ chứa thông tin công khai được phép tiết lộ. Không đưa tên cột nội bộ, chuỗi SQL hoặc stack trace cho client.
+The **allowedFields** array in the body must contain only public fields permitted for disclosure. Never expose internal column names, SQL strings, or stack traces to clients.
 
-## 4. Vì sao chỉ ORDER BY một trường chưa đủ?
+## 4. Why ORDER BY on a single field is not enough
 
-Quan hệ cơ sở dữ liệu là một tập các hàng; **SQL không bảo đảm thứ tự hàng nếu thiếu ORDER BY**. Ngay cả khi có ORDER BY, các hàng có cùng giá trị ở toàn bộ biểu thức sắp xếp vẫn **chưa được định thứ tự** với nhau.
+Relational tables are sets of rows; **SQL makes no ordering guarantee without ORDER BY**. Even with ORDER BY, rows sharing identical values across all sort expressions remain **unordered relative to one another**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -161,11 +161,11 @@ WHERE tenant_id = :tenantId
 ORDER BY created_at DESC;
 ~~~
 
-Hai đơn cùng **created_at** có thể xuất hiện theo thứ tự khác nhau giữa các lần thực thi do cách truy cập index, parallel query, kế hoạch thực thi hoặc thay đổi dữ liệu. Việc “thử nhiều lần vẫn thấy giống nhau” không tạo nên bảo đảm hợp đồng.
+Two orders with the same **created_at** can appear in different orders across executions due to index access paths, parallel queries, execution plans, or data changes. Observing "it came back the same several times" does not create a contract guarantee.
 
-### 4.1. Thứ tự toàn phần bằng khóa duy nhất
+### 4.1. Total ordering via a unique key
 
-Khi sắp xếp nhiều trường, thêm một **khóa cuối cùng duy nhất**:
+When sorting across multiple fields, append a **unique final key**:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -177,48 +177,48 @@ ORDER BY
     id ASC;
 ~~~
 
-Với giả định **id duy nhất và không NULL**, mọi cặp hàng khác nhau đều phân biệt ở ít nhất một khóa. Do đó, trong **cùng snapshot dữ liệu**, kết quả có một thứ tự xác định.
+Assuming **id is unique and non-NULL**, every pair of distinct rows differs on at least one key. Thus, within **the same data snapshot**, the result has a deterministic order.
 
-**Không nhất thiết khóa cuối phải là ID toàn cục**: nếu query chỉ trả một tenant thì cặp **(tenant_id, local_order_number)** có thể đủ duy nhất khi tenant_id đã cố định. Nhưng khóa phá hòa phải **thực sự duy nhất trong tập kết quả**; không chọn status, updatedAt hoặc tên khách hàng vì chúng có thể trùng.
+**The final key does not have to be a globally unique ID**: if a query scopes to one tenant, `(tenant_id, local_order_number)` can be unique enough once `tenant_id` is fixed. However, the tie-breaker must be **genuinely unique across the result set**; do not pick `status`, `updatedAt`, or customer name because they can collide.
 
-### 4.2. Khóa phá hòa phải ổn định
+### 4.2. Tie-breaker keys must be stable
 
-Khóa cuối nên:
+The final key should be:
 
-- **Không đổi** trong vòng đời resource (ID bất biến là lựa chọn phổ biến).
-- **Duy nhất** trong phạm vi query.
-- Có **kiểu so sánh xác định** ở database (số, UUID, mã định danh được chuẩn hóa).
-- Có thể tham gia index và truy vấn cursor nếu cần.
-- Không chứa thông tin nhạy cảm không cần thiết; client có thể không thấy khóa thật, nhưng server vẫn dùng để phân trang.
+- **Immutable** throughout the resource's lifecycle (an immutable ID is the usual choice).
+- **Unique** within the query scope.
+- Of a **deterministic comparison type** in the database (numeric, UUID, normalized identifier).
+- Capable of participating in indexes and cursor queries when needed.
+- Free of unnecessary sensitive information; clients might not see the underlying key if internal, yet the server uses it for pagination.
 
-Nếu một trường sắp xếp chính thường xuyên thay đổi như **updatedAt**, thứ tự vẫn xác định ở **một thời điểm**, nhưng bản ghi có thể di chuyển sang vị trí khác khi cập nhật. Khóa phá hòa không làm dữ liệu trở thành snapshot cố định giữa các HTTP request.
+If a primary sort field changes frequently, like **updatedAt**, the order remains deterministic at **a single point in time**, yet records can jump positions upon updates. A tie-breaker does not freeze data into a fixed snapshot across HTTP requests.
 
-### 4.3. “Stable sort” có hai nghĩa dễ nhầm
+### 4.3. Two easily confused meanings of "stable sort"
 
-Trong thuật toán, **stable sorting algorithm** giữ thứ tự ban đầu của những phần tử có khóa bằng nhau. Nhưng trong SQL, **thứ tự ban đầu của các hàng không được bảo đảm** nếu không có ORDER BY tương ứng.
+In algorithms, a **stable sorting algorithm** preserves the original relative order of elements with equal keys. In SQL, however, **there is no guaranteed original row order** without an explicit ORDER BY.
 
-Trong thiết kế REST, “thứ tự ổn định” ở bài này nghĩa là **deterministic total ordering**: với cùng dữ liệu, cùng filter, cùng quy tắc so sánh và cùng khóa phá hòa, các hàng được xác định vị trí tương đối. Nó **không ngụ ý** dữ liệu giữa nhiều request luôn không đổi, cũng không đảm bảo offset pagination chống trùng khi có ghi đồng thời.
+In REST design, "stable ordering" in this lesson means **deterministic total ordering**: given identical data, filters, comparison rules, and tie-breaker, rows have uniquely determined relative positions. It **does not imply** data stays unchanged across requests, nor does it make offset pagination immune to duplicates under concurrent writes.
 
-## 5. Thứ tự nhiều trường là so sánh từ trái sang phải
+## 5. Multi-field order is left-to-right comparison
 
-Giả sử SQL:
+Suppose SQL specifies:
 
 ~~~sql
 ORDER BY status ASC, created_at DESC, total_amount ASC, id ASC
 ~~~
 
-Cách hiểu:
+Interpretation:
 
-1. So sánh **status** trước. Nếu hai đơn khác status, thứ tự do status quyết định; không xét các khóa sau.
-2. Nếu cùng status, so sánh **created_at** từ mới đến cũ.
-3. Nếu vẫn bằng nhau, so sánh **total_amount** từ thấp đến cao.
-4. Nếu tất cả vẫn bằng nhau, so sánh **id** từ nhỏ đến lớn.
+1. Compare **status** first. If two orders differ in status, status decides the order; later keys are ignored.
+2. If statuses match, compare **created_at** newest to oldest.
+3. If still equal, compare **total_amount** lowest to highest.
+4. If all prior keys match, compare **id** smallest to largest.
 
-Đây là **lexicographic ordering**. Một hàng có status được xếp trước luôn đứng trước hàng có status được xếp sau, dù ngày tạo hoặc tổng tiền ở hàng đó lớn hay nhỏ đến đâu.
+This is **lexicographic ordering**. A row with an earlier status always precedes a row with a later status, regardless of how large or small its creation date or total amount is.
 
-### 5.1. Nhiều trường không phải nhiều lượt sort riêng
+### 5.1. Multi-field sort is not separate sort passes
 
-Mã minh họa sau **không phải cách viết SQL**:
+The following pseudocode **is not equivalent to SQL**:
 
 ~~~text
 sortBy(status)
@@ -226,35 +226,35 @@ sortBy(createdAt DESC)
 sortBy(totalAmount)
 ~~~
 
-Nếu các lượt sort là **không ổn định** hoặc thứ tự áp dụng không đúng, kết quả sẽ khác ý định ban đầu. Trong cơ sở dữ liệu, hãy biểu diễn cùng lúc tất cả khóa bằng một **ORDER BY** theo đúng mức ưu tiên. Trong Java xử lý collection **sau khi đã phân trang**, việc sort lại còn làm sai thứ tự toàn bộ tập kết quả.
+If individual passes are **unstable** or applied in the wrong sequence, results diverge from intent. In a database, express all keys together in one **ORDER BY** in priority order. Re-sorting a collection in Java **after pagination** corrupts the global ordering of the full result set.
 
-### 5.2. Quy tắc cho giá trị bằng nhau
+### 5.2. Rules for ties
 
-Một query không có **id ASC** cuối có thể cho:
+A query omitting the final **id ASC** could yield:
 
 ~~~text
-Trang 1: o-101, o-102
-Trang 2: o-102, o-103
+Page 1: o-101, o-102
+Page 2: o-102, o-103
 ~~~
 
-nếu các hàng được DB trả lại theo thứ tự khác nhau giữa hai request và phạm vi cắt trang đi qua nhóm khóa bằng nhau. Thêm khóa cuối duy nhất loại bỏ dạng **mơ hồ do hòa khóa** trong cùng dữ liệu, nhưng nếu có hàng mới chèn vào đầu danh sách giữa hai request, offset vẫn có thể trùng như sẽ phân tích sau.
+if the DB returns tied rows in different orders across two requests and the page boundary cuts through a tied group. Appending a unique final key eliminates **tie-induced ambiguity** on unchanging data, though if new rows insert at the top of the list between requests, offset can still produce duplicates as analyzed next.
 
-## 6. NULL, chữ hoa/thường, dấu tiếng Việt và kiểu dữ liệu
+## 6. NULLs, case sensitivity, Vietnamese diacritics, and data types
 
-Một hợp đồng sắp xếp chưa đầy đủ nếu chỉ nói ASC/DESC. Đầu tiên cần xác định **giá trị có thể NULL không, quy tắc so sánh chuỗi là gì, cùng một trường có kiểu dữ liệu thống nhất không**.
+A sort contract is incomplete if it only states ASC/DESC. First establish **whether values can be NULL, what string comparison rules apply, and whether each field has a consistent data type**.
 
-### 6.1. Chọn vị trí cho NULL rõ ràng
+### 6.1. Choose NULL placement explicitly
 
-Ví dụ một collection nhân viên có **lastLoginAt** có thể NULL vì tài khoản chưa đăng nhập. Client muốn xem người đăng nhập gần đây nhất nhưng không muốn những người chưa đăng nhập đứng đầu.
+Suppose an employee collection has a nullable **lastLoginAt** because some accounts have never logged in. Clients want to see the most recent logins without having never-logged-in users appear first.
 
 ~~~text
 GET /v1/users?sort=-lastLoginAt
 
-Chính sách công bố:
+Published policy:
 lastLoginAt DESC, NULLS LAST, id ASC
 ~~~
 
-Vị trí của NULL trong ORDER BY có thể khác nhau giữa hệ quản trị database và chiều sắp xếp. Nếu hợp đồng yêu cầu **NULL luôn ở cuối** cho cả ASC và DESC, cần triển khai rõ ràng. Một cách diễn đạt SQL tương đối phổ biến:
+NULL placement in ORDER BY varies across database engines and sort directions. If the contract requires **NULLs always last** for both ASC and DESC, implement it explicitly. One fairly portable SQL expression:
 
 ~~~sql
 SELECT id, last_login_at
@@ -266,53 +266,53 @@ ORDER BY
   id ASC;
 ~~~
 
-Một số database hỗ trợ **NULLS FIRST/NULLS LAST** trực tiếp; một số không hỗ trợ hoặc có khác biệt khi dùng index. Cách dùng CASE làm thứ tự rõ ràng hơn về ngữ nghĩa nhưng có thể khiến optimizer không tận dụng được index sẵn có. Nếu cần hiệu năng lớn, cân nhắc index biểu thức/cột phát sinh theo cơ sở dữ liệu đang dùng.
+Some databases support **NULLS FIRST/NULLS LAST** directly; others do not or differ in index usage. Using `CASE` makes semantics unambiguous, though it can prevent the optimizer from using an existing plain index. For high throughput, consider expression indexes or generated columns supported by your database.
 
-**Quan trọng với cursor:** giá trị NULL không thể so sánh bằng toán tử lớn hơn/nhỏ hơn theo cách thông thường vì các phép so sánh với NULL không trả TRUE. Cần tạo **null rank** hoặc nhánh điều kiện rõ ràng khi tính vị trí trang kế tiếp. Không sao chép máy móc điều kiện cursor của trường NOT NULL cho trường nullable.
+**Crucial for cursors:** NULL values cannot be compared with standard greater-than/less-than operators because comparisons with NULL do not evaluate to TRUE. Compute a **null rank** or explicit predicate branches when finding the next page. Never copy a NOT NULL cursor predicate verbatim onto a nullable field.
 
-### 6.2. Collation quyết định thứ tự chuỗi
+### 6.2. Collation determines string order
 
-Hai tên sau có thể có kết quả khác nhau tùy locale và collation:
+These names can sort differently depending on locale and collation:
 
 ~~~text
 An, anh, Ánh, Bảo, Bình, Dũng, Đỗ
 ~~~
 
-Collation có thể phân biệt hoặc bỏ qua chữ hoa/thường, dấu, quy tắc so sánh Unicode, và có thể thay đổi theo cấu hình DB/OS hoặc phiên bản thư viện. Vì vậy:
+Collations may distinguish or ignore case, diacritics, and Unicode normalization rules, and can vary by DB/OS configuration or library version. Therefore:
 
-- Nếu endpoint hỗ trợ **sort=displayName**, công bố chính sách đủ rõ: nhạy hoặc không nhạy chữ hoa/dấu, locale (ví dụ tiếng Việt) nếu có yêu cầu.
-- Không giả định **ORDER BY display_name** tự động có kết quả giống chức năng so sánh chuỗi ở Java hoặc frontend.
-- Khi collation xem hai chuỗi là bằng nhau, vẫn cần **id** phá hòa.
-- Nếu thay collation, tính đến **phiên bản cursor, index và thứ tự client quan sát**; cursor cũ có thể không còn hợp lệ.
-- Tránh sắp xếp bằng giá trị hiển thị đã format (tiền có dấu chấm/phẩy, ngày địa phương) nếu dữ liệu gốc có kiểu số/thời gian.
+- If an endpoint supports **sort=displayName**, publish a clear policy: case/diacritic sensitivity and locale (e.g., Vietnamese) if required.
+- Do not assume **ORDER BY display_name** automatically matches string comparison in Java or the frontend.
+- Even when collation treats two strings as equal, **id** is still needed to break ties.
+- Changing collation affects **cursor versions, indexes, and client-observed order**; old cursors may become invalid.
+- Avoid sorting by formatted display strings (amounts with dots/commas, localized dates) when the underlying data is numeric or temporal.
 
-### 6.3. Thời gian và decimal
+### 6.3. Timestamps and decimals
 
-**createdAt** nên được lưu như thời điểm có nghĩa rõ (chẳng hạn Instant/UTC) và so sánh theo giá trị thời gian, không theo chuỗi ngày đã format để hiển thị. Nếu client muốn **ngày theo múi giờ địa phương**, đó là yêu cầu truy vấn khác: phải quy đổi khoảng thời gian và công bố zone, không đổi ngầm ý nghĩa của sort.
+**createdAt** should be stored as a well-defined instant (e.g., Instant/UTC) and compared chronologically, not as formatted display date strings. If clients want **dates in a local time zone**, that is a separate query requirement: convert date ranges and publish the zone rather than silently changing sort semantics.
 
-**totalAmount** cần kiểu decimal chính xác hoặc số nguyên đơn vị nhỏ nhất, không biến thành VARCHAR để sắp xếp. Nếu lưu chuỗi **"100"**, **"20"**, phép so sánh chuỗi có thể xếp "100" trước "20" dù số 100 lớn hơn 20. Đơn nhiều tiền tệ cần chính sách riêng: sắp xếp tổng tiền thô khác tiền đã quy đổi, và không thể so giá trị 100 USD với 100 VND nếu nghiệp vụ chưa định nghĩa quy đổi.
+**totalAmount** needs an exact decimal type or minor-unit integer, never a VARCHAR for sorting. Storing strings **"100"** and **"20"** causes lexicographic comparison to sort "100" before "20" even though 100 > 20. Multi-currency orders need an explicit policy: sorting raw amounts differs from sorting converted amounts, and comparing 100 USD with 100 VND is invalid unless conversion rules are defined.
 
-### 6.4. Thứ tự cho enum không nên dựa vào tình cờ
+### 6.4. Enum ordering should not rely on accident
 
-Với **status**, có ít nhất hai cách sắp xếp:
+For **status**, there are at least two ways to sort:
 
-| Cách | Ví dụ | Hệ quả |
+| Approach | Example | Consequence |
 |---|---|---|
-| Theo mã chữ | CANCELLED, PAID, PENDING | Dễ giải thích, nhưng đổi mã ảnh hưởng thứ tự |
-| Theo mức ưu tiên nghiệp vụ | PENDING, PAID, CANCELLED | Cần **statusRank** được định nghĩa, version và mapping rõ |
+| Alphabetical by code | CANCELLED, PAID, PENDING | Easy to explain, though renaming codes shifts order |
+| By business priority | PENDING, PAID, CANCELLED | Requires a defined, versioned, explicitly mapped **statusRank** |
 
-Nếu dùng thứ tự nghiệp vụ, backend có thể sắp theo biểu thức CASE hoặc cột rank riêng, nhưng API vẫn công bố tên sort là **status**. Không để thứ tự ordinal của enum Java tự trở thành hợp đồng công khai vì việc thêm enum mới hoặc đổi vị trí enum có thể làm thứ tự thay đổi.
+When using business priority, the backend can sort via a `CASE` expression or rank column while the API still publishes the sort name as **status**. Never let Java enum ordinal positions become an accidental public contract, because adding or reordering enum constants changes the sort order.
 
-## 7. Offset pagination: khóa phá hòa cần thiết nhưng chưa đủ
+## 7. Offset pagination: a tie-breaker is necessary but not sufficient
 
-Offset pagination phổ biến vì đơn giản:
+Offset pagination is popular for its simplicity:
 
 ~~~text
 GET /v1/orders?sort=-createdAt,totalAmount&limit=2&offset=0
 GET /v1/orders?sort=-createdAt,totalAmount&limit=2&offset=2
 ~~~
 
-SQL tương ứng:
+Corresponding SQL:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -322,53 +322,53 @@ ORDER BY created_at DESC, total_amount ASC, id ASC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-**Mỗi trang phải dùng cùng filter và ORDER BY đầy đủ**, nếu không ranh giới trang không có ý nghĩa. Khi tập dữ liệu không đổi, thêm id cuối giúp client đi qua trang 1, 2, 3 theo một thứ tự duy nhất.
+**Every page must use the exact same filters and full ORDER BY**, or page boundaries lose meaning. When the dataset is static, adding a trailing `id` lets clients traverse pages 1, 2, 3 in one unique order.
 
-### 7.1. Vẫn có thể trùng khi dữ liệu thay đổi
+### 7.1. Duplicates can still occur when data changes
 
-Giả sử collection được sắp từ mới đến cũ, page size = 2:
+Suppose a collection is sorted newest first, page size = 2:
 
 ~~~text
-Thời điểm T1: [o-10, o-09, o-08, o-07]
-Trang 1, offset 0: [o-10, o-09]
+Time T1: [o-10, o-09, o-08, o-07]
+Page 1, offset 0: [o-10, o-09]
 
-Sau đó có o-11 mới:
-Thời điểm T2: [o-11, o-10, o-09, o-08, o-07]
-Trang 2, offset 2: [o-09, o-08]
+Then new order o-11 arrives:
+Time T2: [o-11, o-10, o-09, o-08, o-07]
+Page 2, offset 2: [o-09, o-08]
 ~~~
 
-**o-09 xuất hiện hai lần**, dù mỗi câu SQL đều có khóa phá hòa duy nhất. Nguyên nhân là OFFSET đếm vị trí từ đầu tập dữ liệu **ở từng thời điểm**. Nếu một bản ghi bị xóa trước vị trí trang, client có thể **bỏ sót** bản ghi khác theo cơ chế tương tự.
+**o-09 appears twice**, even though every SQL query has a unique tie-breaker. The reason is that OFFSET counts positions from the start of the dataset **at each point in time**. If a row before the current page is deleted, the client can similarly **skip** another record.
 
-Vì vậy cần phân biệt:
+Therefore distinguish:
 
-1. **Deterministic order:** cùng tập bản ghi và cùng quy tắc so sánh → cùng vị trí tương đối.
-2. **Stable pagination across requests:** nhiều trang đọc ra một snapshot nhất quán hoặc có chiến lược con trỏ phù hợp khi có thay đổi.
+1. **Deterministic order:** same record set and comparison rules → same relative positions.
+2. **Stable pagination across requests:** multiple pages read a consistent snapshot or use an appropriate cursor strategy under mutations.
 
-Khóa id giải quyết vấn đề (1); **không tự giải quyết hoàn toàn vấn đề (2)**.
+The `id` key solves problem (1); it **does not fully solve problem (2)**.
 
-### 7.2. Chi phí offset lớn
+### 7.2. Cost of large offsets
 
-Với OFFSET = 500.000, database thường phải đi qua hoặc xử lý số lượng lớn hàng trước khi trả 20 hàng tiếp theo. Cách thực thi thực tế phụ thuộc index, bộ lọc và query planner, nhưng offset sâu thường ngày càng tốn CPU/I/O.
+At OFFSET = 500,000, the database often has to walk or process a huge number of rows before returning the next 20. Exact cost depends on indexes, filters, and the query planner, yet deep offsets tend to consume increasing CPU/I/O.
 
-Offset có thể phù hợp với:
+Offset fits well for:
 
-- Bảng quản trị dữ liệu nhỏ, ít thay đổi và cần nhảy tới trang số bất kỳ.
-- Báo cáo tĩnh hoặc dữ liệu có snapshot riêng.
-- Tập kết quả giới hạn có index tốt và offset tối đa được kiểm soát.
+- Admin tables with small datasets, rare changes, and random page-number jumps.
+- Static reports or snapshot-backed datasets.
+- Bounded result sets with good indexes and capped maximum offsets.
 
-Nên áp dụng **max limit, max offset/page**, index và metrics độ trễ; không dùng offset sâu vô hạn với collection cập nhật liên tục mà kỳ vọng không trùng/thiếu.
+Enforce **max limit, max offset/page**, indexes, and latency metrics; do not use unbounded deep offsets on continuously updated collections and expect zero duplicates or skips.
 
-## 8. Keyset/cursor pagination: tiếp tục sau một bộ khóa
+## 8. Keyset/cursor pagination: continuing after a sort-key tuple
 
-Thay vì ghi “bỏ qua N hàng”, **keyset pagination** lưu bộ giá trị sắp xếp của hàng cuối trang trước, rồi hỏi database: **những hàng đứng sau bộ khóa đó theo cùng thứ tự là gì?**
+Instead of saying "skip N rows", **keyset pagination** saves the sort-key values of the last row on the previous page, then asks the database: **which rows follow that tuple under the same order?**
 
-Ví dụ thứ tự cố định:
+Example fixed order:
 
 ~~~sql
 ORDER BY created_at DESC, total_amount ASC, id ASC
 ~~~
 
-Trang đầu:
+First page:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -379,7 +379,7 @@ ORDER BY created_at DESC, total_amount ASC, id ASC
 LIMIT :limitPlusOne;
 ~~~
 
-Với cursor cuối chứa **(createdAt = :lastCreatedAt, totalAmount = :lastTotalAmount, id = :lastId)**, trang tiếp theo:
+With a cursor carrying **(createdAt = :lastCreatedAt, totalAmount = :lastTotalAmount, id = :lastId)**, the next page is:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -402,34 +402,34 @@ ORDER BY created_at DESC, total_amount ASC, id ASC
 LIMIT :limitPlusOne;
 ~~~
 
-Lý do dùng các dấu khác nhau:
+Why different comparison signs?
 
-- **createdAt DESC:** những hàng đứng sau có createdAt **nhỏ hơn**, nên dùng dấu **<**.
-- Khi createdAt bằng nhau, **totalAmount ASC:** những hàng đứng sau có tiền **lớn hơn**, nên dùng dấu **>**.
-- Khi hai khóa trên bằng nhau, **id ASC:** hàng đứng sau có id **lớn hơn**, nên dùng dấu **>**.
+- **createdAt DESC:** following rows have **smaller** createdAt, so use **<**.
+- When createdAt ties, **totalAmount ASC:** following rows have **larger** amount, so use **>**.
+- When both prior keys tie, **id ASC:** following rows have **larger** id, so use **>**.
 
-Nếu đảo chiều một trường trong ORDER BY, **toán tử so sánh ở nhánh cursor tương ứng cũng phải đảo**. Không thể dùng một biểu thức WHERE cố định cho mọi cấu hình sort. Các trường trong ví dụ cursor đều **NOT NULL**; với trường nullable, áp dụng quy tắc null rank ở Mục 6.
+Flipping any field's direction in ORDER BY **must flip the comparison operator in the corresponding cursor branch**. A single fixed WHERE expression cannot serve arbitrary sort configurations. All fields in this cursor example are **NOT NULL**; for nullable fields, apply the null-rank rules from Section 6.
 
-### 8.1. Lấy limit + 1 để biết còn trang
+### 8.1. Fetching limit + 1 to detect more pages
 
-Nếu client yêu cầu **limit=20**, truy vấn **21 hàng**. Server trả tối đa 20, và chỉ tạo **nextCursor** khi có hàng thứ 21. Giá trị khóa trong nextCursor lấy từ **hàng thứ 20 đã thực sự trả**, không lấy hàng phụ thứ 21.
+If the client requests **limit=20**, query **21 rows**. Return at most 20, and generate **nextCursor** only when a 21st row exists. The key values inside `nextCursor` come from **the 20th row actually returned**, never from the extra 21st row.
 
-Quy trình:
+Flow:
 
 ~~~text
-Đọc và xác minh cursor (nếu có)
-  -> xác thực/ủy quyền tenant
-  -> áp cùng filter, sort và điều kiện "sau cursor"
-  -> query tối đa limit + 1 hàng
-  -> có hàng thừa? trả 20 và cursor của hàng 20
-  -> không có hàng thừa? trả tất cả và nextCursor = null
+Read and verify cursor (if present)
+  -> authenticate/authorize tenant
+  -> apply same filters, sort, and "after cursor" condition
+  -> query up to limit + 1 rows
+  -> extra row found? return 20 and cursor of row 20
+  -> no extra row? return all and nextCursor = null
 ~~~
 
-Đây là cách phổ biến, nhưng không phải duy nhất. Nếu client cần **trang trước**, phải thiết kế riêng cursor ngược, đảo điều kiện so sánh và đảo thứ tự lại trước khi trả response. Không nên tạo previousCursor chỉ bằng cách trừ offset của một cursor.
+This is common, though not the only way. If clients need **previous page**, design a dedicated backward cursor, invert comparison predicates, and reverse the result order before returning. Never build `previousCursor` merely by subtracting an offset from a cursor.
 
-### 8.2. Cursor là hợp đồng opaque
+### 8.2. Cursor as an opaque contract
 
-Một cursor có thể bao gồm:
+A cursor might encode:
 
 ~~~json
 {
@@ -450,40 +450,38 @@ Một cursor có thể bao gồm:
 }
 ~~~
 
-Ví dụ là **payload logic**, không phải token thực và không phải đề nghị trả JSON này cho client. Một triển khai có thể **mã hóa thành token ký HMAC** hoặc tham chiếu đến cursor lưu ở server:
+This example is the **logical payload prior to encoding**, not a recommendation to return raw JSON to clients. Public cursors should be opaque, HMAC-signed or server-side reference tokens, checked for version, expiration, sort, filters, and access scope before use. Never mistake Base64 for encryption or signing. Do not embed secret tokens or PII in unencrypted cursors.
 
-- Client nhận **opaque string**, không tự xây/sửa hoặc suy luận cấu trúc.
-- Server xác thực **chữ ký/toàn vẹn**, version, thời hạn, bộ lọc, thứ tự sắp xếp và **phạm vi tenant/quyền** ở lần gọi tiếp theo.
-- Chữ ký chỉ bảo vệ **toàn vẹn**, không bảo đảm **bí mật**. Nếu cursor mang thông tin nhạy cảm cần tránh để lộ, dùng mã hóa có xác thực hoặc token tra cứu phía server.
-- Nếu sort, filter, principal/scope hoặc dữ liệu hợp đồng đã khác, trả **400 với mã INVALID_CURSOR** hoặc lỗi được công bố; không lặng lẽ trả trang của scope khác.
-- Kể cả cursor hợp lệ, **mỗi request vẫn phải xác thực và phân quyền**. Cursor không phải vé truy cập vượt quyền hoặc credential.
+When a client alters filters while continuing with an old cursor, the API **rejects** it instead of splicing results from another query. Return a contract error such as `400 INVALID_CURSOR` so the client restarts the query.
 
-### 8.3. Keyset tốt hơn offset ở điểm nào?
+**Note on mutating data:** Keyset avoids deep-offset issues, yet does not guarantee an absolute snapshot when rows are inserted, deleted, or updated during traversal. If exporting an exact point-in-time set is required, use snapshots/transactions or dedicated export jobs.
 
-Giả sử trang 1 trả **[o-10, o-09]** theo thứ tự giảm dần và cursor lưu khóa của **o-09**. Một đơn mới **o-11** xuất hiện trước o-10; trang 2 dùng điều kiện **nhỏ hơn khóa o-09**, nên thường tiếp tục **[o-08, o-07]** thay vì lặp o-09.
+### 8.3. Where is keyset better than offset?
 
-Tuy nhiên, keyset không mặc định cung cấp **snapshot nhất quán qua nhiều request**:
+Suppose page 1 returns **[o-10, o-09]** in descending order and the cursor saves **o-09**'s keys. A new order **o-11** is inserted ahead of o-10; page 2 seeks **less than o-09's key**, so it normally continues with **[o-08, o-07]** instead of repeating o-09.
 
-- Nếu một hàng chưa trả bị sửa **sort key**, nó có thể di chuyển qua ranh giới cursor và bị bỏ qua hoặc xuất hiện theo hướng khác.
-- Nếu một hàng đã trả bị sửa sort key để nằm **phía sau cursor**, nó có thể xuất hiện lần nữa.
-- Nếu backfill tạo một hàng có sort key cũ nằm sau cursor, client có thể thấy nó ở trang sau dù nó chưa có ở T1.
-- Nếu hàng bị xóa giữa hai request, nó đương nhiên biến mất khỏi tập kết quả tiếp theo.
+However, keyset does not inherently provide a **consistent snapshot across requests**:
 
-Keyset chủ yếu giúp **duyệt tiếp theo khóa**, giảm chi phí offset sâu và giảm lệch do **chèn ở phía trước**. Nếu yêu cầu xuất ra **đúng một snapshot không thiếu, không trùng** (đối soát tài chính, export chính thức), phải thiết kế **snapshot/materialized result, version dữ liệu, transaction snapshot được duy trì hoặc watermark bất biến** phù hợp; không chỉ thêm cursor rồi gọi là “exactly once”.
+- If an unread row's **sort key** is modified, it can cross the cursor boundary and be skipped or appear out of order.
+- If an already-read row's sort key is updated to sit **after the cursor**, it can appear again.
+- If a backfill inserts a row with an old sort key lying after the cursor, the client can see it on a later page even though it did not exist at T1.
+- If a row is deleted between two requests, it naturally disappears from subsequent results.
 
-### 8.4. Khi nào cần snapshot?
+Keyset primarily supports **continuing after a key**, reducing deep-offset cost and avoiding shifts from **head insertions**. When the requirement is outputting an **exact non-missing, non-duplicated snapshot** (financial reconciliation, formal exports), design **snapshots/materialized results, data versioning, sustained transaction snapshots, or immutable watermarks**; do not add a cursor and call it "exactly once".
 
-| Nhu cầu | Phương án thường phù hợp | Điều cần nhớ |
+### 8.4. When is a snapshot needed?
+
+| Need | Typically suitable option | Things to remember |
 |---|---|---|
-| Danh sách đơn trong UI, cập nhật liên tục | Keyset/cursor với khóa ổn định | Kết quả là luồng dữ liệu theo thời điểm; cho phép nội dung mới ở đầu |
-| Bảng quản trị nhỏ có nút “Trang 4” | Offset/limit có tie-breaker | Dễ nhảy trang; có thể thay đổi vị trí khi dữ liệu biến động |
-| Export toàn bộ dữ liệu để đối soát | Job tạo snapshot hoặc kết quả xuất cố định | Cần mốc dữ liệu và kiểm toán, không dựa vào hàng loạt request UI |
-| Infinite scrolling danh mục sản phẩm | Cursor với filter/sort đã cố định | Nếu sort theo điểm số thay đổi thường xuyên, cần cân nhắc version/snapshot |
-| Danh sách theo thời điểm tạo bất biến | Cursor theo createdAt + id | Chèn trước ranh giới ít gây trùng hơn offset |
+| Live order list in UI, continuously updated | Keyset/cursor with stable keys | Results are a live stream; allows new items at the top |
+| Small admin table with "Page 4" button | Offset/limit with tie-breaker | Easy page jumping; positions can shift on mutations |
+| Full data export for reconciliation | Snapshot job or fixed export output | Needs a data cutoff and audit trail, not a sequence of UI requests |
+| Infinite scrolling product catalog | Cursor with fixed filter/sort | If sorting by frequently changing scores, consider versioning/snapshots |
+| Immutable creation-time listing | Cursor on createdAt + id | Head inserts cause fewer duplicates than offset |
 
-## 9. Tương tác giữa lọc, phân quyền và sắp xếp
+## 9. Interaction between filtering, authorization, and sorting
 
-**Thứ tự áp dụng về mặt logic:** xác định tập resource được phép xem, áp dụng filter hợp lệ, sắp xếp toàn bộ tập đó, rồi phân trang. Việc lọc theo tenant **sau khi lấy một trang** là lỗi cả về dữ liệu lẫn bảo mật.
+**Logical application order:** determine the set of authorized resources, apply valid filters, sort that entire set, then paginate. Filtering by tenant **after fetching a page** is wrong for both data correctness and security.
 
 ~~~sql
 SELECT id, created_at, total_amount, status
@@ -494,29 +492,29 @@ ORDER BY created_at DESC, total_amount ASC, id ASC
 LIMIT :limit;
 ~~~
 
-**authenticatedTenantId** phải lấy từ danh tính đã được xác minh, không được tin query param hoặc header tự do do client gửi. Nếu còn quyền theo owner/organization hoặc dữ liệu chia sẻ, biểu thức truy vấn phải bao gồm ranh giới nhìn thấy tương ứng.
+**authenticatedTenantId** must come from verified identity, never trusting client-sent query params or arbitrary headers. If owner/organization or shared-data rules also apply, the query expression must enforce the corresponding visibility boundaries.
 
-### 9.1. Bộ lọc thuộc danh tính cursor
+### 9.1. Filters belong to cursor identity
 
-Nếu trang 1 dùng **status=PAID**, trang 2 đổi thành **status=PENDING** nhưng tiếp tục gửi cursor của PAID, giá trị khóa cuối không còn ý nghĩa đối với cùng tập dữ liệu. Server nên buộc **filter + sort + phạm vi quyền** của cursor tương thích với request mới, hoặc đưa toàn bộ filter/sort vào token đã xác thực và chỉ nhận lại token đó theo hợp đồng.
+If page 1 uses **status=PAID** and page 2 switches to **status=PENDING** while keeping the PAID cursor, the last key no longer has meaning over the same dataset. The server should enforce that the cursor's **filter + sort + permission scope** matches the new request, or embed the full filter/sort inside an authenticated token accepted per contract.
 
-### 9.2. Sort không được là kênh suy luận thông tin
+### 9.2. Sorting must not be an inference side channel
 
-Ngay cả khi response không trả trường nhạy cảm, cho client sắp theo **salary**, **riskScore**, **internalPriority**, **lastViewedByAdmin** có thể làm lộ thứ tự tương đối hoặc ảnh hưởng thông tin suy luận. Quyền được đọc resource **không mặc nhiên** cho quyền sắp theo mọi trường của entity.
+Even when responses omit sensitive fields, letting clients sort by **salary**, **riskScore**, **internalPriority**, or **lastViewedByAdmin** leaks relative orderings and enables inference attacks. Permission to read a resource **does not implicitly** grant permission to sort by every entity attribute.
 
-Hãy có **whitelist riêng cho từng collection và vai trò**; nếu sort yêu cầu một trường mà principal không được phép dùng, từ chối theo hợp đồng. Đừng để lỗi nêu tên cột database bị cấm hoặc tạo chênh lệch response có thể dò bảng nội bộ.
+Maintain **separate allowlists per collection and role**; if a sort requests a field unavailable to the principal, reject per contract. Never let error messages name forbidden database columns or leak differences that let attackers probe internal schemas.
 
-### 9.3. Phân trang phải nhất quán về phạm vi
+### 9.3. Pagination must have consistent scope
 
-Ngoài câu query chính, count hoặc **hasMore** cũng phải được tính trên **cùng tập quyền và filter**. Trả tổng số đơn của toàn hệ thống trong response tenant-scoped là rò rỉ dữ liệu. Với cursor, không cần trả totalCount nếu truy vấn đếm quá đắt hoặc không có snapshot phù hợp.
+Besides the main query, counts or **hasMore** must be computed over the **same permission and filter set**. Returning the system-wide order count inside a tenant-scoped response is a data leak. With cursors, omit `totalCount` if counting is expensive or lacks a matching snapshot.
 
-## 10. SQL, index và hiệu năng của sắp xếp nhiều trường
+## 10. SQL, indexes, and performance of multi-field sorting
 
-Multi-field ORDER BY có thể khiến database phải **sort rất nhiều hàng** nếu không có index thích hợp. Điều kiện WHERE, chiều của từng trường, độ chọn lọc, NULL, collation và kiểu dữ liệu ảnh hưởng kế hoạch thực thi.
+Multi-field ORDER BY can force a database to **sort huge row counts** without an appropriate index. WHERE predicates, per-field sort directions, selectivity, NULLs, collations, and data types all affect execution plans.
 
-### 10.1. Index theo filter và sort chủ đạo
+### 10.1. Indexing for the dominant filter and sort
 
-Với truy vấn thường gặp:
+For a common query:
 
 ~~~sql
 SELECT id, created_at, total_amount, status
@@ -527,7 +525,7 @@ ORDER BY created_at DESC, total_amount ASC, id ASC
 LIMIT 21;
 ~~~
 
-Một index có thể cân nhắc trên hệ quản trị cho phép khai báo chiều:
+A candidate index on DBMSs supporting per-column direction syntax:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_created_amount_id
@@ -540,27 +538,27 @@ ON orders (
 );
 ~~~
 
-**Vì sao thứ tự cột này?** tenant_id và status dùng điều kiện bằng, tiếp theo là ba khóa ORDER BY. Khi index và planner hỗ trợ, DB có thể duyệt các bản ghi theo thứ tự cần thiết mà giảm nhu cầu sort riêng. Một index theo nhiều trường không tự động tối ưu **mọi hoán vị sắp xếp**; đổi từ createdAt DESC sang totalAmount ASC làm khóa ưu tiên có thể cần index khác.
+**Why this column order?** `tenant_id` and `status` use equality predicates, followed by the three ORDER BY keys. When index and planner cooperate, the DB can scan rows in desired order, avoiding a separate sort step. A multi-column index does not automatically optimize **every sort permutation**; switching primary sort from `createdAt DESC` to `totalAmount ASC` may need another index.
 
-Điểm cần đo khi triển khai:
+Metrics to measure during implementation:
 
-- **EXPLAIN/EXPLAIN ANALYZE** hoặc công cụ tương đương: query có index scan theo thứ tự hay tạo bước sort lớn?
-- Latency **p50/p95/p99** ở page đầu và trang sâu; có ảnh hưởng khi tenant lớn không?
-- Số hàng/byte đọc, memory cho sort, tình trạng spill ra disk, buffer cache và IO.
-- Chi phí **ghi và lưu trữ index**: thêm index giúp đọc nhưng tăng dung lượng, tốc độ cập nhật và bảo trì.
-- Thống kê dữ liệu, mức phân bố status và cardinality của tenant; cùng index có thể phù hợp tenant nhỏ nhưng không phù hợp tenant lớn.
+- **EXPLAIN/EXPLAIN ANALYZE** or equivalent: does the query perform an ordered index scan or a large sort step?
+- **p50/p95/p99** latency on first and deep pages; impact on large tenants?
+- Rows/bytes read, sort memory usage, disk spills, buffer cache hits, and I/O.
+- **Write and index storage overhead**: extra indexes speed reads while slowing writes and increasing storage/maintenance.
+- Data statistics, status distribution, and tenant cardinality; an index that works for small tenants may behave differently for giant ones.
 
-**Không thiết kế index bằng cách nhân mọi tổ hợp field/direction.** Với API mở hàng chục sort combination, số index rất lớn. Hãy phân tích sort thực sự phổ biến, giới hạn chiều/tổ hợp được hỗ trợ khi cần, và đánh đổi UX với chi phí.
+**Do not design indexes by multiplying every field/direction combination.** APIs exposing dozens of sort combinations would explode index counts. Analyze genuinely common sorts, restrict supported directions/combinations where needed, and balance UX against cost.
 
-### 10.2. Mixed directions và khả năng duyệt index
+### 10.2. Mixed directions and index scans
 
-Thứ tự **created_at DESC, total_amount ASC, id ASC** có chiều hỗn hợp. Một số database có thể duyệt index ngược cho trường hợp **đảo toàn bộ chiều**, nhưng không thể dựa vào khả năng đó để giả định mọi tổ hợp ASC/DESC đều dùng được index cũ. Cần kiểm tra thực tế theo từng DB/version.
+The order **created_at DESC, total_amount ASC, id ASC** has mixed directions. Some databases can scan an index backward when **all directions are inverted**, yet you cannot assume every ASC/DESC mix reuses an existing index. Test against your specific DB and version.
 
-Các trường hợp sort biểu thức như **LOWER(display_name)**, tính điểm xếp hạng hoặc CASE cho NULL/rank có thể cần index biểu thức/cột đã chuẩn hóa. Đừng xây query bằng **ORDER BY <chuỗi từ client>**; chỉ dùng những biểu thức cố định trong whitelist và parameter binding cho **giá trị dữ liệu**.
+Expression sorts like **LOWER(display_name)**, computed ranking scores, or `CASE` for NULLs/ranks may require expression indexes or precomputed columns. Never build queries via **ORDER BY <client string>**; use only allowlisted fixed expressions and bind parameters for **data values**.
 
-### 10.3. Tránh sort ngoài database sau khi đã limit
+### 10.3. Avoid sorting outside the database after LIMIT
 
-Sai về logic:
+Logically wrong:
 
 ~~~text
 rows = SELECT ... FROM orders LIMIT 20
@@ -568,27 +566,27 @@ sort rows by totalAmount and createdAt in Java
 return rows
 ~~~
 
-Hai mươi hàng được lấy ra **trước khi sắp xếp toàn tập**, nên có thể thiếu nhiều hàng đáng lẽ phải thuộc top 20. Đúng hơn là **WHERE → ORDER BY đầy đủ → LIMIT/cursor → map DTO**. Sắp xếp trong Java chỉ phù hợp nếu ứng dụng **đã có toàn bộ tập đủ nhỏ** trong memory và chủ động định nghĩa hành vi đó, không phải cách xử lý collection lớn theo trang.
+Those twenty rows were picked **before sorting the full set**, potentially missing many rows that belonged in the top 20. Instead use **WHERE → full ORDER BY → LIMIT/cursor → DTO mapping**. Sorting in Java is valid only when the application **already holds the entire small dataset** in memory and deliberately specifies that behavior—not for paginated large collections.
 
-### 10.4. Phân trang với join và bản ghi nhân đôi
+### 10.4. Pagination with joins and duplicated rows
 
-Ví dụ GET /orders có thể join sang order_items, làm một order xuất hiện nhiều dòng. Nếu LIMIT áp lên kết quả join, một order có 5 item có thể chiếm 5 vị trí và làm sai phân trang.
+For instance, `GET /orders` might join `order_items`, producing multiple rows per order. Applying LIMIT on the joined rows allows one 5-item order to consume 5 slots and break pagination.
 
-Giải pháp thường gặp:
+Common solutions:
 
-1. Phân trang trên **ID của resource gốc** theo thứ tự chuẩn với các điều kiện thích hợp.
-2. Lấy representation/order items của những ID được chọn bằng truy vấn thứ hai.
-3. Khôi phục đúng thứ tự ID đã chọn khi ghép DTO, không mặc định query thứ hai trả cùng thứ tự.
+1. Paginate on the **root resource ID** in deterministic order with appropriate predicates.
+2. Fetch representations/order items for those selected IDs in a second query.
+3. Restore the exact selected ID order when assembling DTOs, without assuming the second query returns the same order.
 
-Hoặc chọn chiến lược JOIN/fetch/CTE phù hợp với DB và ORM. Điều quan trọng là mỗi **resource trong collection phải tương ứng một phần tử**, và khóa sắp xếp phải có nghĩa nhất quán ở mức resource, không nhân số phần tử vì relation.
+Alternatively, use a JOIN/fetch/CTE strategy suited to your DB and ORM. What matters is that each **resource in the collection maps to one item**, and sort keys have consistent resource-level meaning without multiplying items due to relations.
 
-## 11. Java/Spring Boot: parse và whitelist sort một cách tường minh
+## 11. Java/Spring Boot: explicitly parsing and allowlisting sort
 
-Ví dụ dùng **Java 17+, Spring Boot 3, Spring Data JPA**. Mục tiêu là minh họa một hợp đồng cụ thể, không yêu cầu mọi hệ thống dùng đúng Java hay repository này.
+Examples use **Java 17+, Spring Boot 3, Spring Data JPA**. The goal is demonstrating one concrete contract, not mandating Java or this specific repository style everywhere.
 
-### 11.1. Parser chấp nhận đúng grammar công bố
+### 11.1. Parser accepting only the published grammar
 
-Đoạn sau tạo Sort từ chuỗi **-createdAt,totalAmount**, giới hạn ba khóa do client chọn và **luôn thêm id ASC**:
+The snippet below builds a `Sort` from **-createdAt,totalAmount**, limits clients to three keys, and **always appends `id ASC`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -614,7 +612,7 @@ public final class OrderSortParser {
             throw new InvalidSortException();
         }
 
-        // -1 giữ cả phần tử rỗng: "createdAt," phải bị từ chối.
+        // -1 keeps trailing empty elements: "createdAt," must be rejected.
         String[] tokens = value.split(",", -1);
         if (tokens.length > 3) {
             throw new InvalidSortException();
@@ -638,18 +636,18 @@ public final class OrderSortParser {
             ));
         }
 
-        // id không nằm trong whitelist client: không thể bị lặp.
+        // id is not in client allowlist: cannot be duplicated.
         orders.add(Sort.Order.asc("id"));
         return Sort.by(orders);
     }
 }
 ~~~
 
-**InvalidSortException** là exception ứng dụng cần khai báo và ánh xạ sang **400 Bad Request**. Parser cố ý từ chối tên có khoảng trắng, tên lạ, trùng khóa, dấu phẩy cuối và cú pháp pha trộn không được công bố. Cách parser đơn giản này dựa vào giả định **các cột được phép đều NOT NULL** và JPA mapping có tên property tương ứng.
+**InvalidSortException** is an application exception to declare and map to **400 Bad Request**. The parser intentionally rejects names with whitespace, unknown names, duplicate keys, trailing commas, and unpublished syntax variants. This simple parser assumes **all allowed columns are NOT NULL** and match the JPA property names.
 
-Không nên cho client truyền **id** rồi thêm id một lần nữa, vì có thể gây ORDER BY mâu thuẫn. Bài này chọn **id là khóa ẩn do server quyết định**; nếu dự án muốn cho client điều khiển id, phải thay parser để thêm khóa phá hòa **chỉ khi chưa có khóa duy nhất** và công bố rõ hướng.
+Do not let clients pass **id** and then append `id` again, which could produce conflicting ORDER BY clauses. This lesson keeps **id as a server-controlled hidden tie-breaker**; if a project lets clients control `id`, update the parser to append a tie-breaker **only when no unique key is already present** and publish its direction explicitly.
 
-### 11.2. Áp sort trong truy vấn thuộc tenant
+### 11.2. Applying sort in tenant-scoped queries
 
 ~~~java
 public interface OrderRepository
@@ -708,13 +706,13 @@ class OrderQueryController {
 }
 ~~~
 
-Các lớp **OrderEntity**, **OrderMapper**, **OrderPage**, **InvalidPaginationException**, **requireValidatedTenantId** và cấu hình bảo mật là thành phần giả định phải bổ sung. API demo này sử dụng **page index kiểu offset** qua Pageable, khác API cursor ở ví dụ đầu. Khi triển khai, chọn **một giao diện pagination công khai rõ ràng** hoặc cung cấp hai chế độ có quy tắc loại trừ; đừng để client gửi page và cursor mâu thuẫn.
+**OrderEntity**, **OrderMapper**, **OrderPage**, **InvalidPaginationException**, **requireValidatedTenantId**, and security configuration are assumed components to be supplied. This demo API uses **offset-based page index** via `Pageable`, unlike the cursor API in the opening example. In an implementation, choose **one clear public pagination interface** or offer two mutually exclusive modes; never let clients send conflicting `page` and `cursor` parameters.
 
-**Slice** thường phù hợp khi chỉ cần **hasNext** mà không cần count của toàn bộ tập, giảm nhu cầu truy vấn đếm so với Page trong nhiều cấu hình Spring Data. Nếu response cần totalElements/totalPages, dùng Page hoặc query đếm riêng theo cùng quyền/filter và cân nhắc chi phí.
+**Slice** works well when only **hasNext** is needed without a full count, avoiding count queries in many Spring Data configurations. If the response requires `totalElements`/`totalPages`, use `Page` or a separate count query under the same permissions/filters and account for its cost.
 
-### 11.3. Tầng bảo mật và xử lý lỗi
+### 11.3. Security layer and error handling
 
-Hàm **requireValidatedTenantId** chỉ là placeholder cho cơ chế định danh: token phải được xác thực chữ ký, issuer, audience, hạn dùng và claim tenant theo policy. Nếu claim thiếu/sai, hệ thống phải từ chối ở **tầng xác thực** hoặc trả lỗi có kiểm soát, không chọn tenant mặc định.
+`requireValidatedTenantId` is merely a placeholder for identity extraction: tokens must be verified for signature, issuer, audience, expiration, and tenant claims per policy. If claims are missing or invalid, reject at the **authentication layer** or return a controlled error rather than falling back to a default tenant.
 
 ~~~java
 @RestControllerAdvice
@@ -726,7 +724,7 @@ class QueryProblemHandler {
     ResponseEntity<ProblemDetail> badQuery(RuntimeException error) {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "Tham số truy vấn không hợp lệ."
+            "Invalid query parameters."
         );
         body.setType(URI.create(
             "https://api.example.com/problems/invalid-query"
@@ -738,34 +736,34 @@ class QueryProblemHandler {
 }
 ~~~
 
-Ở đây exception không làm lộ cú pháp SQL, entity private hay stack trace. Có thể thêm **code=INVALID_SORT** và danh sách sort fields công khai nếu có nhu cầu phục hồi lỗi phía client. Thiếu token hoặc token không hợp lệ thuộc **401** của Spring Security; thiếu quyền trên collection có thể là **403** hoặc 404 theo chính sách nhìn thấy parent.
+Here the exception reveals no SQL syntax, private entity names, or stack traces. You can add **code=INVALID_SORT** and the list of public sort fields if clients need automated error recovery. Missing or invalid tokens map to **401** via Spring Security; lacking collection permission maps to **403** or 404 depending on parent concealment policies.
 
-### 11.4. Vì sao không nhận trực tiếp Sort do client điều khiển?
+### 11.4. Why not accept client-controlled Sort directly?
 
-Spring Data hỗ trợ ánh xạ tham số sort vào **Pageable** rất tiện lợi, nhưng nếu ứng dụng để client tự gửi tên property/path không được giới hạn, họ có thể yêu cầu sắp theo field nội bộ, association không mong đợi hoặc làm query tốn tài nguyên. ORM có thể thực hiện validation riêng, nhưng **không thay thế whitelist ở cấp hợp đồng API**.
+Spring Data conveniently binds `sort` parameters directly into **Pageable**, yet allowing clients to submit arbitrary property/path names lets them sort on private fields, unexpected associations, or costly joins. ORMs may perform partial checks, yet **cannot replace an API-contract allowlist**.
 
-Parser whitelist giúp:
+An allowlisting parser ensures:
 
-- Cố định **tên trường công khai** và ánh xạ một chiều sang thuộc tính entity.
-- Giới hạn số khóa và chiều được phép.
-- Bảo đảm luôn có **id** phá hòa.
-- Ngăn API tình cờ làm lộ schema và truy vấn qua các quan hệ không được duyệt.
-- Cho phép version hóa hợp đồng nếu sau này thêm hoặc bỏ trường sắp xếp.
+- **Public field names** stay fixed and map one-way to entity attributes.
+- Maximum sort-key counts and allowed directions are enforced.
+- **id** is always present as a tie-breaker.
+- Accidental schema disclosure and unapproved relation traversal are prevented.
+- Contract versioning stays possible if sort fields are later added or retired.
 
-Nếu cần sắp theo computed field như **totalAmountConverted**, dùng mapping đã xét duyệt trong service/query; không ghép SQL từ chuỗi nhận trực tiếp.
+If sorting on a computed field like **totalAmountConverted**, use an approved service/query mapping; never build SQL by interpolating raw client strings.
 
-## 12. Triển khai keyset với tổ hợp sort cố định
+## 12. Implementing keyset pagination for fixed sort combinations
 
-Không phải mọi sort động được Spring Data.Pageable hỗ trợ đều chuyển sang cursor bằng một phép biến đổi đơn giản. Với keyset, cần tạo **predicate theo đúng bộ field và chiều**, xử lý NULL/collation, và index phù hợp.
+Not every dynamic sort supported by Spring Data `Pageable` translates trivially to a cursor. With keyset pagination, you must generate **predicates matching the exact fields and directions**, handle NULLs/collations, and maintain suitable indexes.
 
-Một chiến lược an toàn là **chỉ hỗ trợ một vài tổ hợp sort được công bố cho chế độ cursor**. Ví dụ API:
+A safe strategy is **supporting only a few published sort combinations for cursor mode**. API example:
 
 ~~~text
 GET /v1/orders?status=PAID&sort=-createdAt,totalAmount&limit=20
 GET /v1/orders?status=PAID&sort=-createdAt,totalAmount&limit=20&cursor=<opaque>
 ~~~
 
-Chế độ cursor chọn SQL cố định theo contract, dùng **bind parameters** cho giá trị:
+Cursor mode selects fixed SQL templates per contract using **bind parameters** for values:
 
 ~~~java
 @Repository
@@ -834,15 +832,15 @@ class OrderCursorRepository {
 }
 ~~~
 
-Ví dụ giả định **PostgreSQL hoặc DB hỗ trợ cú pháp LIMIT và các kiểu so sánh nêu trên**, với created_at, total_amount, id đều **NOT NULL**; CursorPosition có **Instant createdAt, BigDecimal totalAmount, UUID id**; OrderRow và mapper cần được định nghĩa. Trong triển khai thực tế phải kiểm chứng JDBC driver xử lý UTC, precision và UUID theo cách mong đợi.
+This example assumes **PostgreSQL or a DB supporting LIMIT syntax and the above comparisons**, with `created_at`, `total_amount`, and `id` all **NOT NULL**; `CursorPosition` holds **Instant createdAt, BigDecimal totalAmount, UUID id**; `OrderRow` and `mapper` must be defined. In real implementations, verify how the JDBC driver handles UTC, timestamp precision, and UUID ordering.
 
-**Không có nội dung cursor nào được đưa trực tiếp vào SQL template.** Tầng API cần giải mã/kiểm tra cursor từ token đã ký, đối chiếu tenant/status/sort/expiry, rồi truyền **các giá trị đã parse** cho repository. SQL template áp dụng một thứ tự **cố định**, nhờ vậy không tồn tại nhánh ORDER BY xây trực tiếp từ input.
+**No cursor content is ever interpolated into the SQL template.** The API layer decodes/verifies the signed cursor token, checks tenant/status/sort/expiry, and passes **parsed values** to the repository. The SQL template uses a **fixed** ordering, eliminating any dynamically constructed ORDER BY from user input.
 
-Nếu ứng dụng bắt buộc hỗ trợ mọi tổ hợp sort động, có thể xây **một biểu diễn sort có kiểu và whitelist** cùng bộ tạo predicate theo hướng ASC/DESC/NULL, hoặc dùng DSL như Criteria/QueryDSL. Cần test kỹ tính tương đương giữa ORDER BY và điều kiện “sau cursor” cho mỗi tổ hợp; không ghép thủ công tùy tiện.
+If an application genuinely must support all dynamic sort combinations, build a **typed, allowlisted sort representation** paired with a predicate generator handling ASC/DESC/NULL, or use a DSL like Criteria/QueryDSL. Thoroughly test equivalence between ORDER BY and the "after cursor" condition for every combination; never assemble them ad hoc.
 
-### 12.1. Trường nullable trong cursor
+### 12.1. Nullable fields in cursors
 
-Giả sử sắp theo **lastLoginAt DESC NULLS LAST, id ASC**. Với cursor đang ở một hàng **lastLoginAt khác NULL**, các hàng phía sau gồm:
+Suppose sorting by **lastLoginAt DESC NULLS LAST, id ASC**. When the cursor sits on a row with **non-NULL lastLoginAt**, subsequent rows satisfy:
 
 ~~~sql
 (
@@ -852,38 +850,38 @@ Giả sử sắp theo **lastLoginAt DESC NULLS LAST, id ASC**. Với cursor đan
 )
 ~~~
 
-Khi cursor đã ở một hàng **lastLoginAt NULL**, các hàng tiếp theo phải là:
+Once the cursor reaches a row with **lastLoginAt NULL**, subsequent rows must satisfy:
 
 ~~~sql
 last_login_at IS NULL AND id > :lastId
 ~~~
 
-Hai nhánh này chỉ đúng cho **DESC + NULLS LAST + id ASC**; nếu đảo chiều hoặc null policy, phải thay predicate. Đây là lý do nên **định nghĩa bộ sort được hỗ trợ có chủ đích** ở API cursor, thay vì mặc định mọi sort đều hoạt động.
+These two branches hold specifically for **DESC + NULLS LAST + id ASC**; changing direction or null policy requires rewriting the predicate. This is why cursor APIs should **intentionally define supported sort sets** rather than assuming every sort works automatically.
 
-## 13. Hợp đồng OpenAPI và mã trạng thái HTTP
+## 13. OpenAPI contract and HTTP status codes
 
-REST không bắt buộc API phải dùng tên query parameter **sort**, cú pháp dấu trừ hay hình thức response đặc biệt. Khi đã chọn, hãy ghi thành **hợp đồng công khai** để client và server thống nhất.
+REST does not mandate using the parameter name **sort**, minus-sign syntax, or a particular response envelope. Once chosen, publish it as a **public contract** so clients and servers agree.
 
-### 13.1. Mã trạng thái nên xử lý
+### 13.1. Status codes to handle
 
-| Tình huống | HTTP status gợi ý | Ý nghĩa |
+| Situation | Suggested HTTP status | Meaning |
 |---|---|---|
-| Sort/filter hợp lệ, có kết quả | **200 OK** | Trả danh sách và metadata phân trang |
-| Sort/filter hợp lệ, không có hàng nào | **200 OK** | Trả **items: []**, thường không phải 404 |
-| Sort field không nằm whitelist | **400 Bad Request** | Cú pháp/ngữ nghĩa tham số truy vấn không hợp lệ |
-| Sort trùng trường hoặc vượt số khóa tối đa | **400 Bad Request** | Từ chối thay vì tự bỏ bớt trường |
-| Cursor hỏng, quá hạn, không khớp sort/filter/scope | **400 Bad Request** theo hợp đồng này | Có mã lỗi như INVALID_CURSOR; không tự đọc sang tenant khác |
-| Limit/page vượt giới hạn | **400 Bad Request** | Giảm query quá tốn tài nguyên |
-| Endpoint cần token nhưng thiếu/sai token | **401 Unauthorized** | Có WWW-Authenticate challenge phù hợp |
-| Đã xác thực nhưng không được xem collection | **403 Forbidden** hoặc **404** theo chính sách | Không làm lộ resource cha nếu phải ẩn |
-| Người gọi bị giới hạn tần suất | **429 Too Many Requests** | Có thể kèm Retry-After |
-| Backend tìm kiếm/database tạm thời không phục vụ | **503 Service Unavailable** | Lỗi phía dịch vụ; không giả thành 400 |
+| Valid sort/filter with results | **200 OK** | Return list and pagination metadata |
+| Valid sort/filter with zero rows | **200 OK** | Return **items: []**, usually not 404 |
+| Sort field not in allowlist | **400 Bad Request** | Invalid query parameter syntax/semantics |
+| Duplicate sort field or exceeding max keys | **400 Bad Request** | Reject instead of silently dropping extra keys |
+| Corrupt/expired cursor or sort/filter/scope mismatch | **400 Bad Request** per this contract | Include code like INVALID_CURSOR; never read across tenants |
+| Limit/page exceeds bounds | **400 Bad Request** | Prevent overly costly queries |
+| Endpoint requires token, missing/invalid token | **401 Unauthorized** | Include appropriate WWW-Authenticate challenge |
+| Authenticated but unauthorized for collection | **403 Forbidden** or **404** per policy | Avoid leaking parent resource if concealed |
+| Caller rate limited | **429 Too Many Requests** | Optionally include Retry-After |
+| Search/database backend temporarily unavailable | **503 Service Unavailable** | Server-side failure; never disguise as 400 |
 
-**200 với items rỗng** là kết quả bình thường cho một collection đã biết mà bộ lọc không tìm thấy hàng. **404** phù hợp hơn nếu URI cha như /teams/{teamId}/members không có hoặc không được tiết lộ; cần phân biệt collection tồn tại nhưng **không có member** với **team không được truy cập**.
+**200 with empty items** is the normal outcome when a known collection has no rows matching a filter. **404** is more appropriate if a parent URI such as `/teams/{teamId}/members` does not exist or is concealed; distinguish an existing collection with **zero members** from an **inaccessible team**.
 
-### 13.2. OpenAPI 3.1 cho collection có cursor
+### 13.2. OpenAPI 3.1 for a cursor-paginated collection
 
-Ví dụ dưới đây mô tả biến thể **cursor** sử dụng tổ hợp sort được hỗ trợ **-createdAt,totalAmount**. Các ví dụ Java Pageable theo page và parser đa khóa ở phần trước minh họa **khả năng khác của cùng miền nghiệp vụ**. Nếu sản phẩm hỗ trợ cả cursor và offset, phải thống nhất rõ phương thức lựa chọn chế độ, tham số loại trừ nhau và các sort combination được hỗ trợ trước khi phát hành.
+The example below documents the **cursor** variant using the supported sort combination **-createdAt,totalAmount**. The earlier Java `Pageable` page-index and multi-key parser examples illustrate **other options in the same problem domain**. If a product supports both cursor and offset, clearly agree on mode selection, mutually exclusive parameters, and supported sort combinations before release.
 
 ~~~yaml
 openapi: 3.1.0
@@ -894,11 +892,11 @@ paths:
   /v1/orders:
     get:
       operationId: listOrders
-      summary: Danh sách đơn hàng thuộc phạm vi được phép xem
+      summary: List orders within authorized scope
       description: >
-        Biến thể cursor: sắp xếp theo createdAt DESC,
-        totalAmount ASC, id ASC (id được thêm ngầm).
-        Cursor gắn với filter, sort và phạm vi xác thực.
+        Cursor variant: sorted by createdAt DESC,
+        totalAmount ASC, id ASC (id appended implicitly).
+        Cursor is bound to filter, sort, and auth scope.
       security:
         - bearerAuth: []
       parameters:
@@ -913,8 +911,8 @@ paths:
           in: query
           required: false
           description: >
-            Chế độ cursor này hỗ trợ duy nhất -createdAt,totalAmount.
-            Một biến thể offset khác có thể hỗ trợ thêm tổ hợp.
+            This cursor mode supports only -createdAt,totalAmount.
+            An offset variant may support additional combinations.
           schema:
             type: string
             enum: ["-createdAt,totalAmount"]
@@ -930,13 +928,13 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: Opaque cursor nhận từ nextCursor của trang trước
+          description: Opaque cursor received from previous page's nextCursor
           schema:
             type: string
             maxLength: 2048
       responses:
         "200":
-          description: Trang đơn hàng đã sắp xếp
+          description: Sorted page of orders
           headers:
             Cache-Control:
               schema:
@@ -947,21 +945,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrderPage"
         "400":
-          description: Query, sort, limit hoặc cursor không hợp lệ
+          description: Invalid query, sort, limit, or cursor
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "401":
-          description: Không có thông tin xác thực hợp lệ
+          description: Missing or invalid authentication
           headers:
             WWW-Authenticate:
               schema:
                 type: string
         "403":
-          description: Principal không được liệt kê đơn
+          description: Principal not permitted to list orders
         "429":
-          description: Vượt giới hạn truy vấn
+          description: Query rate limit exceeded
 components:
   securitySchemes:
     bearerAuth:
@@ -980,7 +978,7 @@ components:
           format: date-time
         totalAmount:
           type: string
-          description: Decimal của số tiền trong đơn vị tiền quy định
+          description: Decimal amount in the defined currency unit
         status:
           type: string
     SortTerm:
@@ -1027,55 +1025,55 @@ components:
           type: string
 ~~~
 
-**Đừng sao chép nguyên schema của biến thể cursor rồi dùng cho tất cả tổ hợp sort** nếu backend chưa có predicate đúng cho từng tổ hợp. Một API production có thể triển khai cursor theo bộ sort giới hạn, offset cho một số sort khác, hoặc thiết kế builder tổng quát đã được test đầy đủ.
+**Do not copy the cursor variant schema for all sort combinations** unless the backend implements the exact seek predicate for every combination. A production API might support cursors on a restricted sort set, offset on others, or a thoroughly tested general builder.
 
-### 13.3. Cache và điều kiện GET
+### 13.3. Caching and conditional GET
 
-GET vẫn là phương thức **safe** về semantics dù có tham số sắp xếp; nó không được sửa dữ liệu chỉ để sắp xếp. Tuy nhiên, response của GET collection thường phụ thuộc **tenant, principal, filter, sort và cursor**, vì thế:
+GET remains **safe** semantically even with sort parameters; it must never mutate data just to sort. However, GET collection responses typically depend on **tenant, principal, filter, sort, and cursor**, so:
 
-- Với đơn hàng riêng tư, ví dụ sử dụng **Cache-Control: no-store** để tránh lưu response có dữ liệu nhạy cảm ở shared cache.
-- Với collection công khai, có thể cache theo **toàn bộ tập query parameter có ý nghĩa** (sort, filter, limit, cursor, locale), có TTL phù hợp; không dùng cùng cache key cho các sort khác nhau.
-- Nếu cache cho response phụ thuộc danh tính, phải bảo đảm phân tách principal/tenant và tuân thủ header; thường đơn giản hơn là không dùng shared cache cho loại dữ liệu này.
-- Nếu cung cấp **ETag cho collection**, validator phải phản ánh representation của **trang cụ thể**: filter, sort, dữ liệu hiện tại và phạm vi, chứ không chỉ timestamp chung của bảng.
-- **304 Not Modified** chỉ phù hợp nếu đã xác định đúng representation được phép xem và cache validator hợp lệ; không dùng phản hồi điều kiện làm đường vòng tiết lộ tài nguyên tenant khác.
+- For private orders, use e.g. **Cache-Control: no-store** to prevent storing sensitive responses in shared caches.
+- For public collections, cache by the **full set of meaningful query parameters** (sort, filter, limit, cursor, locale) with an appropriate TTL; never share cache keys across different sorts.
+- If caching identity-dependent responses, enforce principal/tenant isolation and header compliance; it is usually simpler not to use shared caches for such data.
+- If providing an **ETag for a collection**, the validator must reflect the **specific page representation**: filters, sort, current data, and scope, not merely a coarse table timestamp.
+- **304 Not Modified** is valid only after verifying the authorized representation and cache validator; never let conditional responses bypass tenant isolation.
 
-Lưu ý: **Cache-Control: no-store** là chính sách thận trọng cho dữ liệu riêng tư, không phải yêu cầu bắt buộc của mọi REST API. Nếu ứng dụng có lý do cache private cho từng người dùng, cần thiết kế rõ quyền truy cập, thời hạn và vô hiệu hóa khi quyền thay đổi.
+Note: **Cache-Control: no-store** is a conservative policy for private data, not a blanket mandate for every REST API. If an app has a reason for per-user private caching, explicitly design access control, lifetime, and invalidation on permission changes.
 
-## 14. Kiểm thử hợp đồng sort, phân trang và phân quyền
+## 14. Testing sort, pagination, and authorization contracts
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Test | Đầu vào / tình huống | Kỳ vọng |
+| Test | Input / scenario | Expected |
 |---|---|---|
-| S01 | Không truyền sort | Dùng mặc định **createdAt DESC, id ASC** |
-| S02 | sort=-createdAt,totalAmount | Đúng ưu tiên DESC, ASC và **id ASC** |
-| S03 | Nhiều hàng có cùng createdAt, totalAmount | Thứ tự id duy nhất, lặp lại truy vấn cho kết quả cùng thứ tự khi tập không đổi |
-| S04 | sort=status,-createdAt | Status là khóa chính; createdAt chỉ phá hòa trong cùng status |
-| S05 | sort=totalAmount | Tổng tiền sắp theo **số**, không theo chuỗi |
-| S06 | sort=unknownField | **400**, mã INVALID_SORT |
-| S07 | sort=-createdAt,createdAt | **400** vì trùng khóa dù khác chiều |
-| S08 | sort=createdAt, hoặc sort= | **400** vì token rỗng |
-| S09 | sort có biểu thức SQL hoặc nested path không cho phép | **400**, không thực thi biểu thức do client gửi |
-| S10 | Trường sort chứa NULL với NULLS LAST đã định nghĩa | NULL đứng cuối ở cả ASC và DESC; id phá hòa giữa NULL |
-| S11 | Sort theo tên có dấu/hoa thường | Đúng collation được công bố; có test trên DB thật |
-| P01 | Offset hai trang khi tập không đổi | Không trùng/thiếu; ghép đúng thứ tự toàn phần |
-| P02 | Chèn hàng ở đầu trước khi gọi offset trang sau | Test thể hiện **có thể trùng**; không tuyên bố offset loại bỏ lỗi này |
-| P03 | Keyset với nhiều hàng hòa khóa | Ghép hai trang đúng tất cả hàng trong tập bất biến, không trùng |
-| P04 | Cursor với sort/filter khác trang đầu | Từ chối INVALID_CURSOR |
-| P05 | Cursor của tenant A gửi bởi tenant B | Không trả dữ liệu tenant A |
-| P06 | Cursor bị sửa chữ ký/phiên bản, hết hạn | 400 theo hợp đồng, không fallback thành trang đầu |
-| P07 | limit = 0 hoặc vượt tối đa | 400; không chạy query vô hạn |
-| P08 | Dataset có bản ghi sửa sort key giữa hai trang | Chứng minh giới hạn snapshot; xác định hành vi sản phẩm |
-| A01 | Caller chưa xác thực | 401, challenge phù hợp |
-| A02 | Hai tenant cùng filter/sort/cursor tương tự | Mỗi tenant chỉ thấy hàng của mình |
-| A03 | Sort theo trường nhạy cảm bị cấm | Bị từ chối và không tiết lộ schema |
-| C01 | Public cache cho hai sort khác nhau | Không dùng nhầm cache entry; response đúng thứ tự |
+| S01 | No sort supplied | Uses default **createdAt DESC, id ASC** |
+| S02 | sort=-createdAt,totalAmount | Correct precedence DESC, ASC, and **id ASC** |
+| S03 | Multiple rows share createdAt and totalAmount | Unique id order; repeated queries yield identical order on static set |
+| S04 | sort=status,-createdAt | Status is primary key; createdAt breaks ties within status |
+| S05 | sort=totalAmount | Total amount sorts **numerically**, not lexicographically |
+| S06 | sort=unknownField | **400**, code INVALID_SORT |
+| S07 | sort=-createdAt,createdAt | **400** due to duplicate key despite differing direction |
+| S08 | sort=createdAt, or sort= | **400** due to empty token |
+| S09 | sort with SQL expression or disallowed nested path | **400**, never executes client expression |
+| S10 | Nullable sort field with defined NULLS LAST | NULLs appear last in both ASC and DESC; id breaks ties among NULLs |
+| S11 | Sort on accented/mixed-case names | Matches published collation; tested on real DB |
+| P01 | Two offset pages on static dataset | No duplicates/skips; combined pages match total order |
+| P02 | Head insertion before fetching next offset page | Test demonstrates **duplicates can occur**; do not claim offset prevents this |
+| P03 | Keyset with tied rows | Combining pages returns all rows in static set without duplicates |
+| P04 | Cursor with different sort/filter than first page | Rejected INVALID_CURSOR |
+| P05 | Tenant A's cursor sent by Tenant B | Never returns Tenant A's data |
+| P06 | Tampered signature/version or expired cursor | 400 per contract, no fallback to first page |
+| P07 | limit = 0 or above maximum | 400; never runs unbounded query |
+| P08 | Dataset with sort key edited between two pages | Demonstrates snapshot limitation; defines product behavior |
+| A01 | Unauthenticated caller | 401 with appropriate challenge |
+| A02 | Two tenants with identical filter/sort/cursor | Each tenant sees only its own rows |
+| A03 | Sort by forbidden sensitive field | Rejected without exposing schema |
+| C01 | Public cache for two different sorts | No cache-entry mix-up; responses match requested order |
 
-Không nên chỉ assert response có **20 item**. Bộ kiểm thử cần kiểm tra **thứ tự từng ID**, trường hòa, ranh giới giữa các trang, trạng thái HTTP, header cache và quyền với query tham số đã được chuẩn hóa.
+Do not merely assert a response contains **20 items**. Tests must verify **exact ID ordering**, tied fields, page boundaries, HTTP statuses, cache headers, and permissions using normalized query parameters.
 
-### 14.2. Unit test parser
+### 14.2. Parser unit tests
 
-Ví dụ JUnit 5 cho parser ở Mục 11:
+JUnit 5 example for the parser in Section 11:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1119,9 +1117,9 @@ class OrderSortParserTest {
 }
 ~~~
 
-Các test này chỉ kiểm tra **grammar và xây dựng Sort**, chưa chứng minh database trả hàng đúng. Nếu mapping JPA, collation hoặc index không phù hợp, parser vẫn có thể pass mà API sai thực tế.
+These tests verify **grammar and `Sort` construction** only; they do not prove the database returns rows in the right order. If JPA mappings, collations, or indexes are misaligned, parser tests can pass while the API fails in reality.
 
-### 14.3. Contract test với Spring MockMvc
+### 14.3. Contract tests with Spring MockMvc
 
 ~~~java
 @SpringBootTest
@@ -1155,27 +1153,27 @@ class OrderQueryApiTest {
 }
 ~~~
 
-Đây là **test minh họa**; class cần import JUnit, Spring Test, Spring Security Test và fixture. Test dùng jwt() giả lập principal nên **không kiểm chứng chữ ký/issuer/audience/expiry của token thật**. Phải có test bảo mật tích hợp riêng để bảo đảm tenant_id đến từ danh tính hợp lệ, không do client giả mạo.
+These are **illustrative tests**; the class requires JUnit, Spring Test, Spring Security Test imports, and fixtures. Using `jwt()` mocks the principal, so it **does not verify real token signatures, issuers, audiences, or expirations**. Separate security integration tests are required to ensure `tenant_id` comes from a valid identity that clients cannot forge.
 
-### 14.4. Integration test trên database thật
+### 14.4. Integration tests on a real database
 
-Để kiểm tra **SQL/JPA ORDER BY** và cursor, seed nhiều bản ghi có **cùng createdAt, cùng totalAmount**, sau đó:
+To test **SQL/JPA ORDER BY** and cursors, seed multiple records with **identical `createdAt` and `totalAmount`**, then:
 
-1. Thực hiện truy vấn theo các sort được hỗ trợ và xác minh **toàn bộ chuỗi ID**.
-2. Chạy lại trên cùng dữ liệu, xác minh kết quả không đổi.
-3. Lặp với page size = 1, 2, 3, 20 và các bộ khóa hòa nằm ngay tại ranh giới trang.
-4. Ghép tất cả trang **cursor** trong một tập dữ liệu bất biến, so sánh với kết quả query đầy đủ sử dụng đúng ORDER BY: mỗi ID xuất hiện **đúng một lần** và không thiếu ID.
-5. Với tập dữ liệu chứa NULL, chữ tiếng Việt và ngày có độ chính xác cao, kiểm tra trên **cùng hệ quản trị/collation** dự kiến chạy production; một DB test in-memory có thể cho kết quả khác.
-6. Dùng EXPLAIN để đo index, tăng số lượng hàng và quan sát latency/memory/IO; không chỉ test tính đúng ở 10 hàng.
-7. Kiểm tra quyền tenant khi query **page 2** và khi gửi lại cursor của người dùng khác.
+1. Query across every supported sort and verify the **complete sequence of IDs**.
+2. Re-run on the same data and verify the result order is unchanged.
+3. Repeat with page sizes 1, 2, 3, and 20, placing tied key groups right across page boundaries.
+4. Concatenate all **cursor** pages on an unchanging dataset and compare against a full query using the same ORDER BY: every ID appears **exactly once** with none missing.
+5. For datasets with NULLs, Vietnamese text, and high-precision timestamps, test on the **same DBMS and collation** planned for production; an in-memory test DB can behave differently.
+6. Run EXPLAIN to inspect index usage, scale up row counts, and observe latency/memory/I/O instead of testing correctness on 10 rows only.
+7. Verify tenant authorization on **page 2** and when submitting another user's cursor.
 
-Một **property-based test** cũng hữu ích: tạo ngẫu nhiên nhiều bản ghi có khả năng hòa khóa cao, so sánh thứ tự từ SQL với một comparator tham chiếu đã xác định; sau đó ghép các trang cursor để chứng minh điều kiện “sau cursor” đồng nhất với ORDER BY **khi tập dữ liệu giữ nguyên**.
+A **property-based test** is also effective: randomly generate rows with frequent key ties, compare SQL output against a deterministic reference comparator, and concatenate cursor pages to prove the "after cursor" predicate matches ORDER BY **when the dataset remains static**.
 
-## 15. Bài tập thiết kế và lời giải gợi ý
+## 15. Design exercises and suggested solutions
 
-### Bài tập A — Sắp xếp nhiều khóa
+### Exercise A — Multi-key sorting
 
-Cho một tập sản phẩm trong **cùng category** và **cùng tenant**, với ID là chuỗi được so sánh theo thứ tự chữ/số nhất quán:
+Given products in the **same category** and **same tenant**, where IDs sort consistently alphabetically/numerically:
 
 | ID | rating | price |
 |---|---:|---:|
@@ -1185,17 +1183,17 @@ Cho một tập sản phẩm trong **cùng category** và **cùng tenant**, vớ
 | p-01 | 4.9 | 250 |
 | p-05 | 4.8 | 200 |
 
-API nhận:
+The API receives:
 
 ~~~text
 GET /v1/products?sort=-rating,price&limit=3
 ~~~
 
-**Yêu cầu:** xác định thứ tự đầy đủ sau khi server thêm id ASC, ba ID trang đầu và bộ khóa của hàng cuối để tạo cursor.
+**Task:** determine the complete order after the server appends `id ASC`, the first page's three IDs, and the last row's key tuple for cursor creation.
 
-**Lời giải:**
+**Solution:**
 
-| Vị trí | ID | rating | price |
+| Position | ID | rating | price |
 |---:|---|---:|---:|
 | 1 | p-01 | 4.9 | 250 |
 | 2 | p-02 | 4.9 | 250 |
@@ -1203,19 +1201,19 @@ GET /v1/products?sort=-rating,price&limit=3
 | 4 | p-05 | 4.8 | 200 |
 | 5 | p-04 | 4.8 | 300 |
 
-Thứ tự là **rating DESC, price ASC, id ASC**. Trang đầu trả **p-01, p-02, p-03**, cursor sau trang đầu lưu **(rating=4.8, price=200, id=p-03)**, đồng thời gắn filter/sort/scope và bảo vệ token. Dùng chính **hàng thứ ba đã trả** làm ranh giới, không dùng p-05 là hàng thừa khi truy vấn limit + 1.
+The order is **rating DESC, price ASC, id ASC**. The first page returns **p-01, p-02, p-03**, and the cursor after page 1 stores **(rating=4.8, price=200, id=p-03)** along with filter/sort/scope and token protection. Use the **third returned row** as the boundary, not p-05 (the extra row fetched via `limit + 1`).
 
-### Bài tập B — Viết điều kiện keyset cho chiều hỗn hợp
+### Exercise B — Writing a keyset predicate for mixed directions
 
-Một API có:
+An API uses:
 
 ~~~sql
 ORDER BY rating DESC, price ASC, id ASC
 ~~~
 
-Cả ba trường đều **NOT NULL**. Cursor cuối của trang trước có **lastRating, lastPrice, lastId**. Hãy viết điều kiện SQL lấy các hàng ở phía sau.
+All three fields are **NOT NULL**. The previous page's final cursor carries **lastRating, lastPrice, lastId**. Write the SQL predicate to fetch subsequent rows.
 
-**Lời giải:**
+**Solution:**
 
 ~~~sql
 WHERE tenant_id = :tenantId
@@ -1236,103 +1234,103 @@ ORDER BY rating DESC, price ASC, id ASC
 LIMIT :limitPlusOne;
 ~~~
 
-**Giải thích:** rating giảm nên giá trị nhỏ hơn nằm sau; price tăng nên giá trị lớn hơn nằm sau; id tăng nên ID lớn hơn nằm sau nếu hai khóa trước bằng nhau. Bộ lọc category/tenant **phải giữ nguyên** giữa các trang. Nếu price có thể NULL, điều kiện cần thêm quy tắc null rank và không còn đúng nguyên xi.
+**Explanation:** rating is descending so smaller values come later; price is ascending so larger values come later; id is ascending so larger IDs come later when prior keys tie. Category/tenant filters **must remain identical** across pages. If `price` were nullable, the predicate would require null-rank rules and could not remain as shown.
 
-### Bài tập C — Hai trang bị trùng dù có id ASC
+### Exercise C — Duplicate pages despite `id ASC`
 
-Collection đang có thứ tự:
+A collection currently has order:
 
 ~~~text
 [o-09, o-08, o-07, o-06]
 ~~~
 
-Client gọi trang 1 với limit=2, offset=0 và nhận **o-09, o-08**. Sau đó, đơn mới **o-10** được thêm vào đầu danh sách. Client gọi offset=2.
+The client fetches page 1 with `limit=2, offset=0` and receives **o-09, o-08**. Afterward, a new order **o-10** is inserted at the top of the list. The client calls `offset=2`.
 
-**Câu hỏi:** trang 2 trả gì? id ASC làm khóa phụ có ngăn lỗi không? Nếu chuyển sang cursor thì khác gì?
+**Question:** what does page 2 return? Does having `id ASC` as a secondary key prevent the issue? How does switching to a cursor differ?
 
-**Lời giải:** tập mới là **[o-10, o-09, o-08, o-07, o-06]**, nên offset=2 trả **o-08, o-07**; o-08 bị lặp. Khóa phụ id chỉ làm thứ tự xác định trên **mỗi tập tại thời điểm truy vấn**, không giữ snapshot giữa hai request. Với cursor lưu bộ khóa của **o-08** và các sort key không thay đổi, trang kế tiếp dùng điều kiện “sau o-08”, thường trả **o-07, o-06**, không bị ảnh hưởng bởi o-10 mới ở đầu.
+**Solution:** the new set is **[o-10, o-09, o-08, o-07, o-06]**, so `offset=2` returns **o-08, o-07**; o-08 is duplicated. The `id` tie-breaker only makes ordering deterministic within **each query-time snapshot**, not across separate HTTP requests. With a cursor storing **o-08**'s keys and immutable sort keys, the next page seeks "after o-08" and typically returns **o-07, o-06**, unaffected by the new `o-10` at the front.
 
-### Bài tập D — NULLS LAST và cursor
+### Exercise D — NULLS LAST and cursors
 
-Một API xếp **lastLoginAt DESC NULLS LAST, id ASC**, và trang đầu kết thúc tại **user-15** có lastLoginAt NULL. Một user **user-16** cũng có lastLoginAt NULL.
+An API sorts **lastLoginAt DESC NULLS LAST, id ASC**, and page 1 ends at **user-15** whose `lastLoginAt` is NULL. Another user **user-16** also has NULL `lastLoginAt`.
 
-**Câu hỏi:** trang sau có được dùng **lastLoginAt < NULL** không? Điều kiện đúng là gì?
+**Question:** can the next page use **lastLoginAt < NULL**? What is the right predicate?
 
-**Lời giải:** phép so sánh với NULL thông thường không trả TRUE, nên **lastLoginAt < NULL** không tìm đúng các hàng. Khi cursor đã ở nhóm NULL, chỉ chọn các hàng **lastLoginAt IS NULL AND id > :lastId**; vì vậy user-16 nằm sau user-15 theo id ASC. Nếu cursor chưa ở nhóm NULL, phải xét cả **những ngày cũ hơn, các hàng NULL và tie-break ID**.
+**Solution:** standard comparisons with NULL do not return TRUE, so **lastLoginAt < NULL** will not match rows properly. Once the cursor is inside the NULL group, select only **lastLoginAt IS NULL AND id > :lastId**; thus user-16 follows user-15 under `id ASC`. When the cursor is not yet in the NULL group, it must include **older dates, NULL rows, and ID tie-breaking**.
 
-### Bài tập E — API nhiều tenant và whitelist
+### Exercise E — Multi-tenant API and allowlists
 
-Ứng dụng quản trị cho phép người dùng chọn:
+An admin app lets users call:
 
 ~~~text
 GET /v1/employees?sort=-performanceScore,salary
 ~~~
 
-Employee API trả id, displayName, department và status, nhưng không trả salary/performanceScore cho nhân viên thường. Một developer đề xuất chỉ bỏ hai trường này khỏi JSON rồi vẫn cho sort.
+The Employee API returns `id`, `displayName`, `department`, and `status`, omitting `salary`/`performanceScore` for regular employees. A developer proposes just excluding those two fields from JSON while still allowing sorting on them.
 
-**Câu hỏi:** có bảo mật không? Thiết kế chính sách nào phù hợp?
+**Question:** is that secure? What policy should be designed?
 
-**Lời giải:** vẫn có thể lộ **thứ tự tương đối theo salary/performanceScore** dù field không có trong body. Cần whitelist sort theo quyền truy cập, ví dụ nhân viên thường chỉ sort theo displayName/department/createdAt; nhà quản lý được phân quyền có thể xem và sort theo trường nhạy cảm trong phạm vi cho phép. Đồng thời lọc nhân viên theo tenant và ACL **trước khi sort/paginate**, giới hạn limit/offset và ngăn cursor dùng lại giữa principal khác.
+**Solution:** relative ordering by `salary`/`performanceScore` still leaks even when the fields are absent from the body. Allowlist sorting by role: regular employees may sort only by `displayName`/`department`/`createdAt`; authorized managers may view and sort by sensitive fields within their permitted scope. Always filter employees by tenant and ACL **before sorting/paginating**, cap limit/offset, and prevent cursors from being reused across different principals.
 
-### Bài tập F — Chọn pagination theo yêu cầu nghiệp vụ
+### Exercise F — Choosing pagination for business requirements
 
-Một API hiển thị bảng giao dịch realtime, còn một job cuối ngày xuất **toàn bộ giao dịch đúng một lần** để đối soát.
+An API renders a real-time transactions table, while an end-of-day job exports **every transaction exactly once** for reconciliation.
 
-**Câu hỏi:** có nên dùng một endpoint GET với offset cho cả hai?
+**Question:** should one GET endpoint with offset serve both?
 
-**Lời giải:** bảng UI có thể dùng **cursor theo khóa bất biến** hoặc offset nếu chấp nhận thay đổi vị trí; kết quả đọc theo nhiều thời điểm không cần là một snapshot duy nhất. Job đối soát nên tạo **snapshot/export job** theo một mốc dữ liệu rõ, có ID, trạng thái, kiểm tra đầy đủ số bản ghi và checksum khi cần. **Keyset pagination không tự bảo đảm snapshot tuyệt đối**, nhất là khi các khóa sort bị sửa hoặc có dữ liệu nhập trễ.
+**Solution:** the UI table can use a **cursor on immutable keys** or offset if shifting positions are acceptable; multi-request reads do not require a single frozen snapshot. The reconciliation job should run a **snapshot/export job** pinned to a clear data cutoff, with a job ID, status tracking, completeness counts, and checksums where needed. **Keyset pagination does not guarantee a strict snapshot**, especially if sort keys change or late-arriving records appear.
 
-## 16. Các phản mẫu và cách sửa
+## 16. Anti-patterns and fixes
 
-| Phản mẫu | Tác động | Cách sửa |
+| Anti-pattern | Impact | Fix |
 |---|---|---|
-| GET collection không có ORDER BY nhưng UI luôn giả định dữ liệu “mới nhất” | Thứ tự phụ thuộc kế hoạch truy vấn | Công bố sort mặc định và thực hiện ORDER BY |
-| ORDER BY created_at DESC dù nhiều hàng cùng thời điểm | Thứ tự giữa hàng hòa khóa không được đảm bảo | Thêm khóa duy nhất như id ASC |
-| Server bỏ qua field sort sai và trả 200 | Client không nhận ra lỗi | 400 với INVALID_SORT |
-| Nhận raw tên field/biểu thức SQL từ query | Truy vấn khó kiểm soát, có thể lộ schema hoặc tạo lỗ hổng khi ghép SQL | Whitelist và mapping field công khai |
-| Cho sort theo mọi thuộc tính entity | Lộ thứ tự theo dữ liệu nhạy cảm, query đắt | Whitelist theo collection/vai trò |
-| Dùng string để sort số tiền | "100" có thể đứng trước "20" | Kiểu decimal/numeric đúng |
-| Bỏ qua collation và NULL | Thứ tự khác nhau giữa môi trường | Công bố quy tắc; test DB production-like |
-| Sort trong Java **sau LIMIT** | Không chọn đúng top N của toàn tập | ORDER BY ở DB trước LIMIT |
-| OFFSET sâu không giới hạn | Query chậm, tải DB tăng | Giới hạn độ sâu hoặc dùng keyset |
-| Nghĩ thêm id cuối làm offset chịu được mọi insert/delete | Trùng/thiếu giữa các trang khi tập thay đổi | Cursor hoặc snapshot tùy yêu cầu |
-| Dùng cùng predicate cursor cho ASC và DESC | Bỏ sót/trùng hàng | Tạo điều kiện “sau cursor” theo từng chiều |
-| Dùng phép lớn hơn/nhỏ hơn với NULL trong cursor | Không lấy đúng nhóm NULL | Null rank hoặc nhánh NULL riêng |
-| Cursor chỉ mã hóa base64, không xác minh scope/chữ ký | Người dùng chỉnh bộ khóa hoặc truy xuất chéo tenant | Ký/mã hóa phù hợp, kiểm tra filter/sort/scope/expiry |
-| Cursor dùng lại khi bộ lọc đổi | Chuyển trang sai tập kết quả | Ràng buộc cursor với filter và policy |
-| Lọc quyền sau khi đã LIMIT | Trang thiếu dữ liệu, lộ số lượng ngoài scope | WHERE tenant/ACL trước ORDER BY/LIMIT |
-| JOIN one-to-many rồi LIMIT trên dòng join | Một resource xuất hiện nhiều lần, trang bị méo | Phân trang ID của resource gốc |
-| Tạo index cho mọi hoán vị sort | Tốn storage/ghi, khó vận hành | Chọn bộ sort phổ biến, đo bằng EXPLAIN |
-| Hứa cursor không bao giờ trùng/thiếu khi dữ liệu biến động | Hợp đồng quá mức thực tế | Nêu giới hạn keyset; snapshot khi cần |
-| CDN dùng cùng cache key cho mọi sort/tenant | Trả sai thứ tự hoặc lộ dữ liệu | Cache key đầy đủ, no-store với dữ liệu riêng tư |
+| GET collection without ORDER BY while UI assumes "newest" | Order depends on query plan | Publish default sort and enforce ORDER BY |
+| ORDER BY created_at DESC despite tied timestamps | Order among tied rows is unguaranteed | Append a unique key such as `id ASC` |
+| Server ignores bad sort field and returns 200 | Clients miss the error | Return 400 with `INVALID_SORT` |
+| Accepting raw field names or SQL expressions from query | Uncontrolled queries, schema exposure, or SQL injection | Allowlist and map public fields |
+| Allowing sort on every entity attribute | Leaks sensitive orderings, costly queries | Per-collection and per-role allowlists |
+| Sorting monetary amounts as strings | "100" can sort before "20" | Use proper decimal/numeric types |
+| Ignoring collation and NULLs | Ordering diverges across environments | Publish rules; test on production-like DB |
+| Sorting in Java **after LIMIT** | Fails to pick true global top N | Run ORDER BY in DB before LIMIT |
+| Unbounded deep OFFSET | Slow queries, rising DB load | Cap depth or switch to keyset |
+| Assuming trailing `id` makes offset immune to inserts/deletes | Duplicates/skips across pages when dataset mutates | Use cursor or snapshot depending on requirements |
+| Using same cursor predicate for ASC and DESC | Skipped/duplicated rows | Generate "after cursor" predicate matching each direction |
+| Using `<` / `>` against NULL in cursors | Misses NULL group | Use null rank or separate NULL branch |
+| Cursor is bare Base64 without scope/signature checks | Users tamper with keys or cross tenants | Sign/encrypt appropriately; verify filter/sort/scope/expiry |
+| Reusing cursor when filters change | Pages span mismatched datasets | Bind cursor to filter and policy |
+| Filtering permissions after LIMIT | Under-filled pages, leaks out-of-scope counts | Apply tenant/ACL WHERE before ORDER BY/LIMIT |
+| One-to-many JOIN then LIMIT on joined rows | Single resource repeats, skewing page size | Paginate root resource IDs first |
+| Creating indexes for every sort permutation | High storage/write overhead, hard to maintain | Pick common sorts, measure with EXPLAIN |
+| Promising zero duplicates/skips from keyset under mutations | Overpromises beyond reality | State keyset limits; use snapshots when required |
+| CDN sharing one cache key across all sorts/tenants | Wrong ordering or data leakage | Full cache keys; `no-store` for private data |
 
-## 17. Checklist trước khi công bố API
+## 17. Pre-release checklist
 
-- [ ] Đã xác định **sort mặc định** khi client không gửi tham số.
-- [ ] Cú pháp nhiều trường và ý nghĩa ASC/DESC được ghi trong tài liệu.
-- [ ] Có **khóa phá hòa duy nhất, ổn định** ở cuối mọi ORDER BY dùng để phân trang.
-- [ ] Whitelist trường, số khóa tối đa, chiều được hỗ trợ và lỗi **400** cho sort sai.
-- [ ] Không cho client điều khiển SQL expression, property path hoặc field nhạy cảm tùy ý.
-- [ ] Đã công bố cách sắp **NULL, chuỗi, collation, enum, số tiền và thời gian** khi chúng là sort key.
-- [ ] Filter/tenant/ACL được áp trước ORDER BY và LIMIT, trên cả query count nếu có.
-- [ ] Offset pagination được dùng với hiểu biết về **trùng/thiếu khi tập dữ liệu thay đổi**.
-- [ ] Nếu dùng keyset, điều kiện tiếp tục khớp **tất cả khóa và chiều** của ORDER BY.
-- [ ] Cursor có version, hạn dùng, bảo vệ toàn vẹn và ràng buộc với **sort/filter/principal hoặc scope**.
-- [ ] Cursor có thể chứa giá trị sort nhạy cảm đã được xử lý theo chính sách bảo mật; không coi chữ ký là mã hóa.
-- [ ] Nếu nghiệp vụ yêu cầu snapshot cố định, đã thiết kế **snapshot/export/watermark** thay vì chỉ dựa vào cursor.
-- [ ] Có limit/page/offset tối đa; index đã được đo với truy vấn và tải đại diện.
-- [ ] JOIN/aggregation không nhân đôi một resource trong collection phân trang.
-- [ ] Response trả mã **200 với items rỗng** cho collection hợp lệ nhưng không có kết quả.
-- [ ] Có OpenAPI cho filter/sort/pagination, schema lỗi và cách dùng nextCursor.
-- [ ] Có test tie-breaker, NULL/collation, nhiều trang, cursor bị sửa hoặc đổi scope, phân quyền và cache.
-- [ ] Quan sát p95/p99, index usage, số query tốn tài nguyên, rate limit và tỷ lệ invalid sort/cursor.
+- [ ] Defined **default sort** when clients omit the parameter.
+- [ ] Documented multi-field syntax and ASC/DESC semantics.
+- [ ] Added a **unique, immutable tie-breaker** at the end of every paginated ORDER BY.
+- [ ] Enforced field allowlists, max key count, allowed directions, and **400** on invalid sort.
+- [ ] Prevented clients from passing arbitrary SQL expressions, property paths, or sensitive fields.
+- [ ] Published sorting behavior for **NULLs, strings, collations, enums, money, and timestamps** whenever sortable.
+- [ ] Applied filter/tenant/ACL predicates before ORDER BY and LIMIT, including on count queries if present.
+- [ ] Used offset pagination with awareness of **duplicates/skips under dataset changes**.
+- [ ] Ensured keyset continuation predicates match **every key and direction** in ORDER BY.
+- [ ] Versioned cursors with expiration, integrity protection, and binding to **sort/filter/principal or scope**.
+- [ ] Handled potentially sensitive sort values in cursors per security policy; never treated signing as encryption.
+- [ ] Implemented **snapshots/exports/watermarks** instead of bare cursors if business rules demand a fixed snapshot.
+- [ ] Enforced max limit/page/offset; measured indexes with representative queries and load.
+- [ ] Prevented JOINs/aggregations from duplicating a single resource across paginated items.
+- [ ] Returned **200 with empty items** for valid collections matching zero rows.
+- [ ] Published OpenAPI specs for filter/sort/pagination, error schemas, and `nextCursor` usage.
+- [ ] Tested tie-breakers, NULLs/collations, multi-page traversal, tampered or cross-scope cursors, authorization, and caching.
+- [ ] Monitored p95/p99, index usage, expensive queries, rate limits, and invalid sort/cursor rates.
 
-### Tài liệu tiêu chuẩn tham khảo
+### Reference standards
 
-- **RFC 9110 — HTTP Semantics:** ngữ nghĩa GET và mã trạng thái HTTP. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)
-- **RFC 3986 — Uniform Resource Identifier:** cấu trúc URI/query component; cú pháp sort ở bài là **quy ước của API**. [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986)
-- **RFC 9457 — Problem Details for HTTP APIs:** body lỗi nhất quán theo **application/problem+json**. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
-- **OpenAPI Specification 3.1:** mô tả query parameter, schema, security và các response. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
-- **Tài liệu SQL và Spring Data của hệ thống đang triển khai:** kiểm tra semantics **NULL, collation, index, pageable, slice và cursor** theo database, driver và phiên bản cụ thể.
+- **RFC 9110 — HTTP Semantics:** GET semantics and HTTP status codes. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)
+- **RFC 3986 — Uniform Resource Identifier:** URI/query component syntax; the sort syntax here is an **API convention**. [RFC 3986](https://www.rfc-editor.org/rfc/rfc9110)
+- **RFC 9457 — Problem Details for HTTP APIs:** consistent error bodies via **application/problem+json**. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+- **OpenAPI Specification 3.1:** describing query parameters, schemas, security, and responses. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
+- **SQL and Spring Data documentation for your target stack:** verify **NULL, collation, index, pageable, slice, and cursor** semantics for your specific database, driver, and version.
 
-**Điểm cần ghi nhớ:** thứ tự ổn định của một REST collection đòi hỏi **ORDER BY đầy đủ và khóa phá hòa duy nhất**, chứ không chỉ ghi một trường sort trong URL. Khi dữ liệu thay đổi giữa các request, **deterministic sorting** và **pagination consistency** là hai bài toán riêng: offset, cursor và snapshot phục vụ những nhu cầu khác nhau. Hợp đồng tốt làm rõ cả hai, rồi bảo vệ chúng bằng whitelist, phân quyền, index, cache policy và kiểm thử.
+**Key takeaway:** deterministic ordering of a REST collection requires a **complete ORDER BY and a unique tie-breaker**, not merely putting one sort field in a URL. When data changes between requests, **deterministic sorting** and **pagination consistency** are two distinct problems: offset, cursor, and snapshot serve different needs. A strong contract makes both explicit, then guards them with allowlists, authorization, indexes, caching policies, and tests.

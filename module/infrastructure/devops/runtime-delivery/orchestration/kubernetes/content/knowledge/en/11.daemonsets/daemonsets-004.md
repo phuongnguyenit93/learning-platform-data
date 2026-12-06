@@ -1,52 +1,52 @@
-# Chiến lược RollingUpdate và OnDelete
+# RollingUpdate and OnDelete Strategies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, chúng ta tìm hiểu cách Kubernetes điều phối workload từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**. Ở chương **DaemonSet**, bài này tập trung vào quyết định quan trọng khi thay đổi một agent chạy trên nhiều node: **cập nhật tự động theo từng bước hay chỉ cập nhật Pod khi người vận hành cho phép xóa Pod cũ?**
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, we explore how Kubernetes orchestrates workloads from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling—while practicing deploying, updating, monitoring, and troubleshooting based on **desired state** and **safe operational** principles. In the **DaemonSet** chapter, this lesson focuses on a critical decision when changing an agent running across multiple nodes: **update automatically step by step, or update Pods only when the operator permits deleting old Pods?**
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích DaemonSet chọn **node đủ điều kiện** để duy trì Pod và phân biệt nó với Deployment/ReplicaSet.
-2. Nêu được cách hoạt động của `updateStrategy.type: RollingUpdate` và `OnDelete`, đặc biệt khi sửa `spec.template`.
-3. Hiểu `maxUnavailable`, `maxSurge`, `minReadySeconds` và tác động của chúng đến tính sẵn sàng của agent trên từng node.
-4. Thực hành cập nhật DaemonSet tự động rồi chuyển sang cập nhật thủ công; quan sát trạng thái `desiredNumberScheduled`, `updatedNumberScheduled` và `numberReady`.
-5. Đọc được tiến độ rollout, revision history, điều kiện Pod/Node, sự kiện scheduler/kubelet và xử lý bản cập nhật lỗi mà không làm gián đoạn toàn cluster.
+1. Explain how a DaemonSet selects **eligible nodes** to maintain Pods and distinguish it from Deployment/ReplicaSet.
+2. Describe how `updateStrategy.type: RollingUpdate` and `OnDelete` behave, especially when modifying `spec.template`.
+3. Understand `maxUnavailable`, `maxSurge`, `minReadySeconds`, and their impact on agent availability on each node.
+4. Practice updating a DaemonSet automatically and then switching to manual updates; observe `desiredNumberScheduled`, `updatedNumberScheduled`, and `numberReady`.
+5. Read rollout progress, revision history, Pod/Node conditions, scheduler/kubelet events, and handle broken updates without disrupting the entire cluster.
 
-> **Cảnh báo vận hành:** DaemonSet thường được dùng cho agent ghi log, giám sát, mạng, lưu trữ hoặc bảo mật. Một thay đổi sai có thể tác động tới **mọi node đủ điều kiện**, không chỉ một service. Các lệnh làm thay đổi DaemonSet bên dưới chỉ dùng trong **cluster lab được cấp quyền**, không chạy trên CNI, CSI, log agent hay system DaemonSet của production.
+> **Operational Warning:** DaemonSets are often used for logging, monitoring, networking, storage, or security agents. A bad change can affect **every eligible node**, not just a single service. The commands modifying DaemonSets below are strictly for an **authorized lab cluster**—never run them against production CNI, CSI, log agents, or system DaemonSets.
 
-## 1. DaemonSet làm nhiệm vụ gì?
+## 1. What Does a DaemonSet Do?
 
-**DaemonSet** là controller đảm bảo trên **mỗi node đủ điều kiện** có một Pod của workload tương ứng (ngoại trừ khoảng thời gian chuyển tiếp, ví dụ rollout có surge). Khi node phù hợp được thêm vào cluster, controller tạo Pod để chạy trên node đó; khi node rời cluster hoặc không còn phù hợp, controller điều chỉnh tập Pod theo trạng thái mong muốn.
+A **DaemonSet** is a controller that ensures **each eligible node** runs one Pod of the corresponding workload (excluding transient windows, such as rollouts with surge). When a matching node joins the cluster, the controller creates a Pod to run on that node; when a node leaves the cluster or is no longer eligible, the controller adjusts the Pod set to match the desired state.
 
-Các trường hợp sử dụng quen thuộc:
+Typical use cases:
 
-- Thu thập log hoặc metrics từ từng node.
-- Chạy agent quan sát host, bảo mật runtime hoặc kiểm tra tuân thủ.
-- Chạy một số thành phần networking, DNS/node cache hoặc storage node plugin.
-- Chạy một daemon nội bộ mà **mỗi node** cần có một instance.
+- Collecting logs or metrics from each node.
+- Running host observability, runtime security, or compliance-checking agents.
+- Running certain networking, DNS/node-cache, or storage node plugin components.
+- Running an internal daemon where **each node** needs one instance.
 
-DaemonSet **không sử dụng `spec.replicas`** để người vận hành chọn số Pod như Deployment. Số Pod mong muốn hình thành từ **tập node được chọn** qua label/affinity, taints/tolerations và các ràng buộc có liên quan.
+DaemonSet **does not use `spec.replicas`** for operators to pick a Pod count like a Deployment. The desired Pod count is derived from the **selected set of nodes** via labels/affinity, taints/tolerations, and related constraints.
 
 ```mermaid
 flowchart TB
-    DS["DaemonSet node-agent\nPod template và updateStrategy"]
-    N1["Node worker-a\nđủ điều kiện"]
-    N2["Node worker-b\nđủ điều kiện"]
-    N3["Node worker-c\nkhông phù hợp nodeSelector/taint"]
-    DS -->|"duy trì Pod"| P1["node-agent-... trên worker-a"]
-    DS -->|"duy trì Pod"| P2["node-agent-... trên worker-b"]
+    DS["DaemonSet node-agent\nPod template and updateStrategy"]
+    N1["Node worker-a\neligible"]
+    N2["Node worker-b\neligible"]
+    N3["Node worker-c\nineligible by nodeSelector/taint"]
+    DS -->|"maintains Pod"| P1["node-agent-... on worker-a"]
+    DS -->|"maintains Pod"| P2["node-agent-... on worker-b"]
     P1 --> N1
     P2 --> N2
-    DS -.->|"không tạo Pod"| N3
+    DS -.->|"does not create Pod"| N3
 ```
 
-### 1.1. “Mỗi node” không có nghĩa “mọi node bất kể điều kiện”
+### 1.1. “Every Node” Does Not Mean “Every Node Regardless of Conditions”
 
-Một DaemonSet có thể chỉ chọn Linux node bằng `nodeSelector`, yêu cầu phần cứng nhất định bằng node affinity hoặc không chạy trên node có taint mà Pod không toleration. DaemonSet Pods được Kubernetes tự thêm **một số toleration hệ thống** để hoạt động trong các tình huống node đặc biệt, nhưng không có nghĩa chúng tự vượt qua mọi taint tùy chỉnh.
+A DaemonSet can select only Linux nodes via `nodeSelector`, require specific hardware via node affinity, or avoid nodes carrying taints the Pod does not tolerate. DaemonSet Pods automatically receive **several system tolerations** from Kubernetes to operate in special node states, but that does not mean they automatically bypass every custom taint.
 
-Trong Kubernetes hiện đại, DaemonSet controller tạo Pod nhắm đến node đủ điều kiện và scheduler tham gia việc bind Pod đến node phù hợp. Các bước scheduling, admission, pull image, mount volume và readiness vẫn có thể thất bại.
+In modern Kubernetes, the DaemonSet controller creates Pods targeting eligible nodes and the scheduler participates in binding Pods to the right nodes. Scheduling, admission, image pulling, volume mounting, and readiness checks can still fail.
 
-**Đếm Pod trước rồi suy ra số node là cách dễ sai.** Hãy đối chiếu:
+**Counting Pods first and inferring node counts is error-prone.** Cross-check:
 
 ```bash
 kubectl get nodes -o wide
@@ -54,26 +54,26 @@ kubectl get daemonsets -A -o wide
 kubectl describe daemonset NAME -n NAMESPACE
 ```
 
-Quan sát node selectors, tolerations, số node đủ điều kiện và số Pod trên từng node. DaemonSet hệ thống ở `kube-system` chỉ nên được xem ở chế độ đọc khi đang học.
+Inspect node selectors, tolerations, eligible node count, and Pods per node. System DaemonSets in `kube-system` should only be viewed read-only while learning.
 
-## 2. Điều gì tạo ra một rollout mới?
+## 2. What Triggers a New Rollout?
 
-DaemonSet chứa `spec.template`, tức **Pod template** gồm metadata của Pod và cấu hình container. Khi template thay đổi, DaemonSet controller nhận thấy các Pod hiện có chưa khớp template mới. **Chiến lược cập nhật** quyết định controller xử lý những Pod cũ đó thế nào.
+A DaemonSet contains `spec.template`, i.e., the **Pod template** holding Pod metadata and container configuration. When the template changes, the DaemonSet controller detects that existing Pods no longer match the new template. The **update strategy** dictates how the controller handles those old Pods.
 
-Ví dụ thay đổi Pod template:
+Examples of Pod template changes:
 
-- Đổi container image/tag/digest.
-- Đổi biến môi trường, command/args, requests/limits hoặc probes.
-- Thêm/sửa annotation nằm trong `spec.template.metadata.annotations`.
-- Đổi mount/volume hoặc securityContext của Pod template.
+- Changing container image/tag/digest.
+- Changing environment variables, command/args, requests/limits, or probes.
+- Adding/editing an annotation inside `spec.template.metadata.annotations`.
+- Changing mounts/volumes or `securityContext` of the Pod template.
 
-Ví dụ **không** tự tạo rollout chỉ vì thay đổi đó:
+Examples that do **not** trigger a rollout on their own:
 
-- Chỉ sửa `metadata.labels` hoặc `metadata.annotations` trên **object DaemonSet**, không nằm trong Pod template.
-- Chỉ đổi tên hiển thị/ghi chú bên ngoài API, chẳng hạn sửa tài liệu runbook.
-- Thay `updateStrategy` nhưng không đổi template: điều này đổi **chính sách xử lý các Pod cần cập nhật**, chứ tự thân không tạo revision Pod template mới.
+- Editing only `metadata.labels` or `metadata.annotations` on the **DaemonSet object**, outside the Pod template.
+- Changing display notes/documentation outside the API, such as editing a runbook.
+- Changing `updateStrategy` without changing the template: this alters the **policy for handling Pods that need updating**, without itself creating a new Pod template revision.
 
-**Phân biệt hai vị trí metadata:**
+**Distinguishing the two metadata locations:**
 
 ```yaml
 apiVersion: apps/v1
@@ -81,7 +81,7 @@ kind: DaemonSet
 metadata:
   name: node-agent
   annotations:
-    example.com/change-ticket: "CHG-2001"  # Trên DaemonSet object
+    example.com/change-ticket: "CHG-2001"  # On the DaemonSet object
 spec:
   selector:
     matchLabels:
@@ -91,7 +91,7 @@ spec:
       labels:
         app: node-agent
       annotations:
-        example.com/agent-revision: "v2"    # Trên Pod template
+        example.com/agent-revision: "v2"    # On the Pod template
     spec:
       containers:
         - name: agent
@@ -99,24 +99,24 @@ spec:
           command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Đoạn trên chỉ là manifest tối giản minh họa vị trí trường; chưa có cấu hình vận hành đầy đủ. Sửa annotation trên **Pod template** làm thay đổi mẫu Pod và có thể kích hoạt rollout; sửa annotation ở `DaemonSet.metadata` thì không có tác dụng đó theo cơ chế mặc định.
+The snippet above is only a minimal manifest illustrating field locations; it lacks full operational settings. Editing an annotation on the **Pod template** modifies the template and can trigger a rollout; editing an annotation in `DaemonSet.metadata` does not do so by default.
 
-### 2.1. DaemonSet ghi nhận lịch sử thế nào?
+### 2.1. How Does a DaemonSet Track History?
 
-DaemonSet sử dụng các bản ghi **ControllerRevision** để duy trì lịch sử revision của template; nó **không tạo ReplicaSet** như Deployment. Có thể xem thông tin qua:
+DaemonSet uses **ControllerRevision** records to maintain template revision history; it **does not create ReplicaSets** like a Deployment. You can inspect this via:
 
 ```bash
 kubectl rollout history daemonset/node-agent -n daemonset-lab
 kubectl get controllerrevisions -n daemonset-lab
 ```
 
-Lịch sử phải thực sự tồn tại mới có thể quay lui. `revisionHistoryLimit` giới hạn số bản cũ còn được giữ theo chính sách controller; đừng coi ControllerRevision là backup cho ConfigMap/Secret, dữ liệu hay hạ tầng của node.
+History must actually exist to roll back. `revisionHistoryLimit` bounds how many old revisions are retained per controller policy; do not treat `ControllerRevision` as a backup for ConfigMaps/Secrets, data, or node infrastructure.
 
-## 3. RollingUpdate: controller thay Pod theo từng bước
+## 3. RollingUpdate: Controller Replaces Pods Step by Step
 
-`RollingUpdate` là **chiến lược mặc định** của DaemonSet. Khi Pod template thay đổi, DaemonSet controller tự động thay Pod cũ bằng Pod mới theo giới hạn sẵn sàng và, nếu cấu hình, giới hạn surge.
+`RollingUpdate` is the **default strategy** of a DaemonSet. When the Pod template changes, the DaemonSet controller automatically replaces old Pods with new Pods within availability limits and, if configured, surge limits.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spec:
@@ -128,45 +128,45 @@ spec:
   minReadySeconds: 5
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `maxUnavailable`: số **node/DaemonSet Pod cần thiết** tối đa được phép ở trạng thái không available trong quá trình rolling update. Có thể là số nguyên hoặc phần trăm; với phần trăm, Kubernetes làm tròn theo quy tắc controller.
-- `maxSurge`: số Pod DaemonSet **dư so với số node mong muốn** có thể được tạo trong quá trình cập nhật. Đặt lớn hơn 0 cho phép một số node tạm thời có **Pod cũ và Pod mới** cùng tồn tại.
-- `minReadySeconds`: Pod phải giữ `Ready` liên tục đủ thời gian này mới được tính `Available` trong các điều kiện liên quan.
+- `maxUnavailable`: maximum number of **desired nodes/DaemonSet Pods** permitted to be unavailable during the rolling update. Can be an integer or percentage; for percentages, Kubernetes rounds per controller rules.
+- `maxSurge`: number of DaemonSet Pods **above the desired node count** that may be created during an update. Setting this greater than 0 allows some nodes to temporarily run **both the old and new Pods**.
+- `minReadySeconds`: a Pod must stay continuously `Ready` for this duration before counting as `Available` under relevant conditions.
 
-Nếu không khai báo cụ thể, mặc định thường là `maxUnavailable: 1` và `maxSurge: 0`. Hai giá trị `maxUnavailable` và `maxSurge` **không được đồng thời bằng 0**; khi đều bằng 0, không có khả năng tiến hành thay thế Pod theo một trong hai hướng.
+If unspecified, defaults are typically `maxUnavailable: 1` and `maxSurge: 0`. `maxUnavailable` and `maxSurge` **cannot both be 0 simultaneously**; if both were 0, Pod replacement could not make progress in either direction.
 
-### 3.1. RollingUpdate với `maxSurge: 0`
+### 3.1. RollingUpdate with `maxSurge: 0`
 
-Khi không cho surge, để thay một Pod trên node, controller thường phải chấm dứt Pod cũ trước khi Pod mới có thể chạy trên node đó. Giới hạn `maxUnavailable` kiểm soát số node đang chịu khoảng gián đoạn trong lúc rollout.
+When surge is disallowed, to replace a Pod on a node, the controller must generally terminate the old Pod before the new Pod can run on that node. The `maxUnavailable` limit controls how many nodes undergo this disruption window during the rollout.
 
 ```text
-Ba node đủ điều kiện: worker-a, worker-b, worker-c
+Three eligible nodes: worker-a, worker-b, worker-c
 RollingUpdate: maxUnavailable=1, maxSurge=0
 
-Ban đầu:
+Initially:
 worker-a  agent v1 [Ready]
 worker-b  agent v1 [Ready]
 worker-c  agent v1 [Ready]
 
-Một khoảng chuyển tiếp:
-worker-a  agent v1 [xóa] -> agent v2 [Starting] -> [Ready]
+During transition:
+worker-a  agent v1 [deleted] -> agent v2 [Starting] -> [Ready]
 worker-b  agent v1 [Ready]
 worker-c  agent v1 [Ready]
 
-Tiếp theo:
+Next:
 worker-a  agent v2 [Ready]
-worker-b  agent v1 [xóa] -> agent v2 ...
+worker-b  agent v1 [deleted] -> agent v2 ...
 worker-c  agent v1 [Ready]
 ```
 
-Đây là **sơ đồ diễn giải**, không phải cam kết thứ tự tên node. Controller có thể chọn node theo cách riêng; thời gian scheduling, image pull và readiness khác nhau.
+This is an **illustrative diagram**, not a guarantee of node ordering. The controller can pick nodes in its own order; scheduling, image pull, and readiness times vary.
 
-Với agent quan trọng trên node, khoảng không có agent trong lúc thay Pod cũ bằng Pod mới có thể gây **mất giám sát tạm thời** hoặc giảm chức năng. Ví dụ nếu đó là một thành phần mạng thiết yếu, cần thiết kế kế hoạch cập nhật và phương án phục hồi riêng; không mặc định RollingUpdate đồng nghĩa zero downtime.
+For critical node agents, the gap without an agent while replacing the old Pod with the new one can cause **temporary monitoring loss** or degraded functionality. For example, if it is a vital network component, you need a dedicated update plan and recovery strategy; do not assume `RollingUpdate` automatically means zero downtime.
 
-### 3.2. RollingUpdate với `maxSurge` lớn hơn 0
+### 3.2. RollingUpdate with `maxSurge` Greater Than 0
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -177,27 +177,27 @@ spec:
       maxUnavailable: 0
 ```
 
-Với cấu hình phù hợp, controller có thể tạo **Pod mới** trên một node **trước khi** chấm dứt Pod cũ; khi Pod mới đủ điều kiện available, Pod cũ được dọn. Lợi ích là giảm khoảng trống agent trên node; chi phí là **tạm thời dùng tài nguyên của hai Pod trên cùng node**.
+With appropriate configuration, the controller can create the **new Pod** on a node **before** terminating the old Pod; once the new Pod is available, the old Pod is cleaned up. The benefit is reducing agent downtime gaps on nodes; the cost is **temporarily consuming resources for two Pods on the same node**.
 
 ```mermaid
 flowchart LR
-    A["Node: Pod agent v1 Ready"] --> B["Tạo agent v2 trên cùng node\nnếu đủ điều kiện"]
-    B --> C["Đợi agent v2 Ready / Available"]
-    C --> D["Kết thúc agent v1"]
-    D --> E["Chỉ còn agent v2"]
+    A["Node: Pod agent v1 Ready"] --> B["Create agent v2 on same node\nif eligible"]
+    B --> C["Wait for agent v2 Ready / Available"]
+    C --> D["Terminate agent v1"]
+    D --> E["Only agent v2 remains"]
 ```
 
-**Không bật surge một cách máy móc.** Nhiều daemon dùng `hostNetwork`, `hostPort`, socket hoặc file lock độc quyền, node-level mount, hoặc chỉ cho phép một tiến trình thao tác với một tài nguyên. Hai bản cùng chạy trên một node có thể:
+**Do not enable surge mechanically.** Many daemons use `hostNetwork`, `hostPort`, exclusive sockets or lock files, node-level mounts, or allow only one process to manage a resource. Two instances running on one node can:
 
-- Cạnh tranh cùng cổng hoặc endpoint.
-- Ghi chung file/socket và làm hỏng trạng thái.
-- Dùng vượt memory/CPU hoặc giới hạn attach/mount.
-- Xử lý một sự kiện hai lần, gây duplicate log, metric hoặc side effect.
-- Xung đột khi cùng quản lý iptables/eBPF, thiết bị, kernel module hay cấu hình host.
+- Compete for the same port or endpoint.
+- Write to the same file/socket and corrupt state.
+- Exceed memory/CPU or attach/mount limits.
+- Process the same event twice, causing duplicate logs, metrics, or side effects.
+- Conflict while managing iptables/eBPF, devices, kernel modules, or host configuration.
 
-`maxSurge` được hỗ trợ trong các phiên bản Kubernetes hiện đại; hãy xác nhận tính tương thích API server/kubelet và hành vi của ứng dụng trước khi sử dụng. Với các agent CNI/CSI đặc thù, cần theo runbook của nhà cung cấp; **có khả năng tạo Pod mới không chứng minh chạy song song an toàn**.
+`maxSurge` is supported in modern Kubernetes versions; verify API server/kubelet compatibility and application behavior before using it. For specialized CNI/CSI agents, follow the vendor's runbook; **being able to create a new Pod does not prove concurrent execution is safe**.
 
-### 3.3. Đọc trạng thái rollout RollingUpdate
+### 3.3. Reading RollingUpdate Rollout Status
 
 ```bash
 kubectl get daemonset node-agent -n daemonset-lab -o wide
@@ -206,11 +206,11 @@ kubectl rollout status daemonset/node-agent \
   -n daemonset-lab --timeout=180s
 ```
 
-Lệnh `rollout status` chờ DaemonSet đạt các điều kiện cập nhật theo trạng thái controller. Kết quả thành công **không phải** kiểm thử end-to-end cho agent: một Pod Ready có thể vẫn chưa đẩy log thành công, chưa thu đủ metrics hoặc chưa xử lý dữ liệu từ node theo yêu cầu.
+`rollout status` waits until the DaemonSet reaches updated conditions per controller status. A successful exit **is not** an end-to-end test for the agent: a Ready Pod might still fail to ship logs, fail to collect metrics, or fail to process required node data.
 
-## 4. OnDelete: thay Pod cũ chỉ khi chúng bị xóa
+## 4. OnDelete: Replace Old Pods Only When Deleted
 
-`OnDelete` là chiến lược để **không tự động thay các Pod hiện hữu chỉ vì Pod template đổi**:
+`OnDelete` is a strategy that **does not automatically replace existing Pods just because the Pod template changed**:
 
 ```yaml
 spec:
@@ -218,60 +218,60 @@ spec:
     type: OnDelete
 ```
 
-Khi người vận hành sửa image, env hoặc một trường khác trong `spec.template`:
+When an operator updates the image, env, or another field in `spec.template`:
 
-1. API server ghi nhận Pod template mới trong DaemonSet.
-2. DaemonSet controller **không tự động xóa những Pod cũ** chỉ để cập nhật template.
-3. Các Pod cũ tiếp tục chạy với cấu hình đã được tạo trước đó, nếu không có nguyên nhân khác khiến chúng bị thay thế.
-4. Khi **một Pod cũ bị xóa** (hoặc mất vì nguyên nhân khác), controller tạo Pod thay thế trên node đủ điều kiện theo **template mới nhất**.
-5. Khi node mới đủ điều kiện xuất hiện, Pod vừa được tạo trên node đó cũng dùng **template hiện tại**, không nhất thiết cùng phiên bản với các Pod cũ đang chạy.
+1. The API server records the new Pod template on the DaemonSet.
+2. The DaemonSet controller **does not automatically delete old Pods** merely to update the template.
+3. Existing Pods keep running with their previously created configuration unless something else causes them to be replaced.
+4. When **an old Pod is deleted** (or lost for another reason), the controller creates a replacement Pod on the eligible node using the **latest template**.
+5. When a new eligible node appears, the Pod created on that node also uses the **current template**, which may differ from older Pods still running.
 
-Vì thế, với OnDelete, trong thời gian chuyển đổi có thể tồn tại **nhiều phiên bản agent khác nhau theo node**. Đây vừa là khả năng kiểm soát thủ công, vừa là một rủi ro drift cần theo dõi.
+Therefore, with `OnDelete`, **multiple agent versions may exist across nodes** during transitions. This provides manual control while introducing version-drift risk that must be tracked.
 
-### 4.1. So sánh RollingUpdate và OnDelete
+### 4.1. Comparing RollingUpdate and OnDelete
 
-| Tiêu chí | RollingUpdate | OnDelete |
+| Criterion | RollingUpdate | OnDelete |
 | --- | --- | --- |
-| Khi `spec.template` thay đổi | Controller **tự động** thay Pod theo chính sách | Pod cũ **không tự được thay** chỉ vì template đổi |
-| Điều khiển tốc độ | `maxUnavailable`/`maxSurge` cùng readiness/availability | Người vận hành hoặc automation quyết định **xóa Pod nào, khi nào** |
-| Node mới xuất hiện | Pod theo template hiện tại | Pod theo template hiện tại |
-| Hỗ trợ cập nhật từng nhóm node | Gián tiếp qua node eligibility hoặc quy trình rollout | Có thể chủ động chọn Pod/node để xóa; phải có runbook rõ |
-| Rủi ro lớn | Lỗi Pod template lan đến nhiều node theo rollout | Hệ thống chạy lẫn version lâu dài; lỗi thao tác xóa nhầm Pod |
-| Kiểm tra hoàn tất | `rollout status` và số Pod updated/available | Cần kiểm tra từng node và chủ động thay hết Pod cũ |
-| Phù hợp hơn khi | Agent chịu được thay thế tự động, có readiness rõ và giới hạn gián đoạn | Agent nhạy cảm cần phê duyệt từng node hoặc quy trình maintenance có kiểm soát |
+| When `spec.template` changes | Controller **automatically** replaces Pods per policy | Old Pods are **not automatically replaced** solely because the template changed |
+| Pace control | `maxUnavailable`/`maxSurge` with readiness/availability | Operator or automation decides **which Pod to delete, and when** |
+| New node joins | Pod uses current template | Pod uses current template |
+| Updating node subsets | Indirectly via node eligibility or rollout workflow | Can selectively pick Pods/nodes to delete; requires a clear runbook |
+| Major risk | Broken Pod template spreads across many nodes during rollout | Mixed versions linger long term; mistakes deleting the wrong Pod |
+| Completion check | `rollout status` and updated/available Pod counts | Must verify every node and proactively replace all old Pods |
+| Best suited when | Agent tolerates automated replacement, has clear readiness, and tolerates bounded disruption | Sensitive agent requiring per-node approval or controlled maintenance windows |
 
-**OnDelete không phải `pause` của DaemonSet.** `kubectl rollout pause` là lệnh dành cho những controller hỗ trợ pause (điển hình Deployment), **không dùng như cách tạm dừng DaemonSet**. Khi chuyển DaemonSet sang OnDelete, thay đổi Pod template tiếp theo sẽ có hành vi OnDelete; việc này không quay ngược hay tự hủy những Pod đã được cập nhật trước đó.
+**OnDelete is not a DaemonSet `pause`.** `kubectl rollout pause` is for controllers supporting pause (typically Deployment), **not a way to pause a DaemonSet**. Switching a DaemonSet to `OnDelete` applies `OnDelete` behavior to future Pod template changes; it does not roll back or undo Pods already updated earlier.
 
-### 4.2. Điểm rất dễ sai khi quan sát OnDelete
+### 4.2. Common Pitfalls When Observing OnDelete
 
-`kubectl get daemonset` vẫn có thể báo `DESIRED`, `CURRENT` và `READY` đều đạt số node mong muốn dù **Pod trên một số node còn chạy template cũ**. Cần xem riêng `UPDATED`/`updatedNumberScheduled` và Pod spec thực tế.
+`kubectl get daemonset` can still report `DESIRED`, `CURRENT`, and `READY` all equal to the desired node count even while **Pods on some nodes still run the old template**. Check `UPDATED`/`updatedNumberScheduled` and actual Pod specs separately.
 
-Một lệnh `kubectl rollout status` cũng có thể **chờ mãi tới timeout** (theo `--timeout`) khi vẫn còn Pod cũ, vì OnDelete không tự thay chúng để đạt tiến độ. Timeout ở đây có thể là **hệ quả đúng của chiến lược thủ công**, không phải lỗi scheduler.
+A `kubectl rollout status` command can also **wait until timeout** (per `--timeout`) while old Pods remain, because `OnDelete` does not replace them automatically to make progress. A timeout here can be the **expected consequence of a manual strategy**, not a scheduler bug.
 
-Nếu bạn định dùng OnDelete để cập nhật đúng một nhóm node, cần bảng xác nhận:
+If you plan to use `OnDelete` to update a specific group of nodes, keep a verification table:
 
-- Node nào đã cập nhật phiên bản?
-- Node nào vẫn còn Pod cũ?
-- Trạng thái readiness và agent health có đạt không?
-- Đã có dấu hiệu lỗi ở log, network, metrics hay storage chưa?
-- Có đủ điều kiện chuyển sang node tiếp theo không?
+- Which nodes are already on the updated version?
+- Which nodes still have old Pods?
+- Do readiness and agent health meet criteria?
+- Are there any error signs in logs, networking, metrics, or storage?
+- Is it safe to proceed to the next node?
 
-## 5. Các field và chỉ số cần hiểu khi giám sát
+## 5. Fields and Metrics to Understand When Monitoring
 
-`DaemonSet.status` cung cấp một số counter để đọc cùng nhau:
+`DaemonSet.status` provides several counters to read together:
 
-| Field | Câu hỏi | Diễn giải |
+| Field | Question | Interpretation |
 | --- | --- | --- |
-| `desiredNumberScheduled` | Có bao nhiêu node được DaemonSet xác định là cần Pod? | Mục tiêu theo điều kiện node và selector |
-| `currentNumberScheduled` | Bao nhiêu node mong muốn đã có Pod của DaemonSet? | Không đồng nghĩa Pod đã Ready hoặc updated |
-| `updatedNumberScheduled` | Bao nhiêu node mong muốn có Pod theo Pod template hiện tại? | Quan trọng nhất khi dùng OnDelete và theo dõi rollout |
-| `numberReady` | Bao nhiêu node có DaemonSet Pod Ready? | Kiểm tra sức khỏe cơ bản, chưa chứng minh nghiệp vụ agent |
-| `numberAvailable` | Bao nhiêu Pod/node được tính available theo điều kiện sẵn sàng? | Có thể bị ảnh hưởng bởi `minReadySeconds` |
-| `numberUnavailable` | Bao nhiêu node mong muốn chưa có Pod available? | Liên quan ngân sách rollout và gián đoạn |
-| `numberMisscheduled` | Có Pod DaemonSet trên node không còn nằm trong tập mong muốn? | Có thể do label/taint/node eligibility thay đổi |
-| `observedGeneration` | Controller đã quan sát phiên bản spec nào? | Nếu thấp hơn `metadata.generation`, status có thể chưa phản ánh spec mới |
+| `desiredNumberScheduled` | How many nodes did the DaemonSet determine need a Pod? | Target per node conditions and selector |
+| `currentNumberScheduled` | How many desired nodes already have a DaemonSet Pod? | Does not imply Pods are Ready or updated |
+| `updatedNumberScheduled` | How many desired nodes have a Pod on the current Pod template? | Most important when using OnDelete and tracking rollouts |
+| `numberReady` | How many nodes have a Ready DaemonSet Pod? | Basic health check; does not prove agent business functionality |
+| `numberAvailable` | How many Pods/nodes count as available per readiness criteria? | Can be affected by `minReadySeconds` |
+| `numberUnavailable` | How many desired nodes do not yet have an available Pod? | Tied to rollout budget and disruption |
+| `numberMisscheduled` | Are there DaemonSet Pods on nodes no longer in the desired set? | May happen when labels/taints/node eligibility change |
+| `observedGeneration` | Which spec version has the controller observed? | If lower than `metadata.generation`, status may lag behind the new spec |
 
-Truy vấn trực tiếp:
+Direct queries:
 
 ```bash
 kubectl get daemonset node-agent -n daemonset-lab -o yaml
@@ -282,50 +282,50 @@ kubectl get daemonset node-agent -n daemonset-lab \
 kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 ```
 
-**Cẩn trọng với dữ liệu tức thời:** Status được cập nhật bất đồng bộ. Trong lúc chuyển chiến lược hoặc node bị thêm/xóa, các counter có thể tạm thời lệch khỏi điều bạn tính từ snapshot `kubectl get nodes`. Nếu `observedGeneration` chưa kịp, cần theo dõi thêm trước khi kết luận controller không hoạt động.
+**Be careful with instantaneous readings:** Status updates asynchronously. While switching strategies or adding/removing nodes, counters can temporarily diverge from what you calculate from a `kubectl get nodes` snapshot. If `observedGeneration` has not caught up, wait and re-check before concluding the controller is stuck.
 
-## 6. Lựa chọn thông số rollout theo rủi ro
+## 6. Choosing Rollout Parameters Based on Risk
 
-### 6.1. `maxUnavailable`: tốc độ đổi lấy mức độ gián đoạn
+### 6.1. `maxUnavailable`: Trading Speed for Disruption Level
 
-Giả sử DaemonSet có 20 node đủ điều kiện:
+Suppose a DaemonSet has 20 eligible nodes:
 
-- `maxUnavailable: 1`: thường giới hạn tối đa một node không available do quá trình rolling update tại một thời điểm; phù hợp cách triển khai thận trọng.
-- `maxUnavailable: "20%"`: ngân sách tương đương tối đa bốn node với ví dụ 20 node; rollout có thể nhanh hơn nhưng vùng ảnh hưởng lớn hơn nếu Pod mới lỗi.
-- `maxUnavailable: 0` và `maxSurge: 1`: ưu tiên có Pod mới available trước khi thay cũ, nhưng cần agent có thể chạy chồng lấn và đủ capacity.
+- `maxUnavailable: 1`: typically limits to at most one node unavailable due to rolling update at a time; suits cautious rollouts.
+- `maxUnavailable: "20%"`: budget corresponds to at most four nodes in this 20-node example; rollout can be faster, but the blast radius is larger if the new Pod fails.
+- `maxUnavailable: 0` and `maxSurge: 1`: prioritizes getting the new Pod available before replacing the old one, but requires an agent safe for overlap and sufficient node capacity.
 
-Với phần trăm, giá trị được làm tròn theo quy tắc Kubernetes. Phải xem số **node mong muốn thực tế** tại thời điểm rollout, vì nodeSelector/taints có thể làm tập node thay đổi.
+Percentages are rounded according to Kubernetes rules. Check the **actual desired node count** at rollout time, as `nodeSelector`/taints can alter the node set.
 
-Không nên chọn số lớn chỉ để đẩy nhanh upgrade hệ thống logging/security/CSI khi chưa đo ảnh hưởng. Mặt khác, `maxUnavailable: 1` trên cluster lớn có thể kéo dài rollout; phải cân bằng tiến độ bảo trì với độ tin cậy của dịch vụ và rủi ro lỗi đồng loạt.
+Do not pick a large number merely to speed up logging/security/CSI upgrades without measuring impact. Conversely, `maxUnavailable: 1` on large clusters can prolong rollouts; balance maintenance duration against service reliability and simultaneous-failure risk.
 
-### 6.2. `maxSurge`: giảm khoảng trống nhưng tăng chi phí
+### 6.2. `maxSurge`: Reducing Gaps at Higher Cost
 
-Surge hữu ích khi hai phiên bản agent **có thể chạy song song** mà không vi phạm ràng buộc tài nguyên hoặc cổng/socket. Ví dụ một exporter chỉ đọc thông số node có thể dễ chịu với surge hơn một daemon sở hữu độc quyền một thiết bị. Dù vậy, việc tạo thêm Pod vẫn có thể không thực hiện được nếu node đã sát memory/CPU limit hoặc quota namespace không cho phép.
+Surge helps when two agent versions **can run side by side** without violating resource, port, or socket constraints. For instance, a read-only node metrics exporter tolerates surge more easily than a daemon holding exclusive ownership of a device. Even then, creating an extra Pod can fail if nodes are near memory/CPU limits or namespace quotas disallow it.
 
-Nếu bật surge làm Pod mới `Pending`, **đừng lập tức xóa Pod cũ bằng force** để giải phóng chỗ, nhất là với CNI/CSI. Hãy đọc Events, requests/limits, host port và ràng buộc ứng dụng; điều chỉnh chiến lược theo runbook.
+If enabling surge leaves new Pods `Pending`, **do not immediately force-delete old Pods** to free up space, especially for CNI/CSI. Inspect Events, requests/limits, host ports, and application constraints; adjust the strategy per your runbook.
 
-### 6.3. `minReadySeconds` và readiness probe
+### 6.3. `minReadySeconds` and Readiness Probes
 
-Khi `minReadySeconds: 10`, Pod phải giữ Ready liên tục tối thiểu 10 giây mới được coi là available trong ngữ nghĩa của DaemonSet. Readiness probe cần kiểm tra điều kiện đủ ý nghĩa:
+When `minReadySeconds: 10`, a Pod must remain continuously Ready for at least 10 seconds before counting as available in DaemonSet semantics. The readiness probe should check a meaningful condition:
 
-- Với log collector: agent có đọc được đường dẫn nguồn và xử lý hàng đợi đúng không?
-- Với exporter: endpoint metrics có phản hồi đủ điều kiện không?
-- Với network agent: health endpoint có phản ánh dataplane cần thiết không?
+- For a log collector: can the agent read source paths and process its queue?
+- For an exporter: does the metrics endpoint respond adequately?
+- For a network agent: does the health endpoint reflect the required dataplane?
 
-Readiness không thể bảo đảm mọi chức năng node agent đều đúng. Một Pod trả mã HTTP 200 nhưng không còn đẩy log vẫn có thể trông “xanh”; cần dashboard, log và kiểm tra chuyên biệt.
+Readiness cannot guarantee every node agent function is healthy. A Pod returning HTTP 200 while no longer shipping logs can still look “green”; use dashboards, logs, and specialized checks.
 
-## 7. Lab A — RollingUpdate một DaemonSet không cần đặc quyền host
+## 7. Lab A — RollingUpdate a DaemonSet Without Host Privileges
 
-Lab dùng BusyBox chạy vòng lặp và in log kèm tên node. Nó **không mount hostPath**, không cần `privileged` và không tác động CNI/CSI hay file hệ thống. Mục đích là quan sát cơ chế controller, không phải xây dựng agent production.
+The lab runs BusyBox in a loop printing logs with the node name. It **does not mount hostPath**, requires no `privileged` mode, and touches neither CNI/CSI nor host filesystems. The goal is observing controller behavior, not building a production agent.
 
-### 7.1. Điều kiện thực hành
+### 7.1. Prerequisites
 
-- Cluster lab có ít nhất một Linux worker node chạy được Pod và pull được image `busybox:1.36`.
-- Đã cấu hình `kubectl` trỏ đúng context; có quyền tạo/xóa namespace và DaemonSet.
-- Node đủ resources; kiểm tra taints nếu Pod không được schedule. Nếu cluster chỉ có control-plane node với taint mặc định, DaemonSet minh họa có thể không có Pod eligible; không thêm toleration rộng chỉ để demo trên control plane.
-- Namespace `daemonset-lab` chỉ được tạo khi tên đó chưa dùng bởi người khác; không xóa namespace dùng chung.
+- A lab cluster with at least one Linux worker node able to run Pods and pull `busybox:1.36`.
+- `kubectl` configured for the right context; permissions to create/delete namespaces and DaemonSets.
+- Nodes with sufficient resources; inspect taints if Pods are not scheduled. If the cluster has only a control-plane node with default taints, the demo DaemonSet may have zero eligible Pods; do not add broad tolerations just to demo on the control plane.
+- Create namespace `daemonset-lab` only if that name is not already used by someone else; never delete shared namespaces.
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl config current-context
@@ -335,9 +335,9 @@ kubectl auth can-i create daemonsets.apps -n default
 kubectl create namespace daemonset-lab
 ```
 
-### 7.2. Viết manifest
+### 7.2. Write the Manifest
 
-Tạo file `daemonset-demo.yaml`:
+Create `daemonset-demo.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -399,15 +399,15 @@ spec:
               memory: "64Mi"
 ```
 
-Giải thích:
+Explanation:
 
-1. `nodeSelector` lọc Linux node; taints/tolerations và lịch biểu thực tế còn quyết định Pod có chạy được không.
-2. `maxUnavailable: 1`, `maxSurge: 0` cho một đợt cập nhật thận trọng, thay từng Pod mà không tạo hai Pod agent cùng lúc trên một node.
-3. `NODE_NAME` lấy từ **Downward API**, giúp log cho biết Pod đang chạy trên node nào mà không cần quyền truy cập Kubernetes API trong container.
-4. `readinessProbe` kiểm tra một marker local. Nó **chỉ phù hợp cho bài lab**, không phải kiểm tra sức khỏe thực của logging/network agent.
-5. Resources nhỏ giúp lab nhẹ, nhưng phải tính tổng số Pod theo số node eligible.
+1. `nodeSelector` filters for Linux nodes; taints/tolerations and actual scheduling still decide whether Pods can run.
+2. `maxUnavailable: 1`, `maxSurge: 0` perform a cautious update, replacing Pods one by one without running two agent Pods simultaneously on one node.
+3. `NODE_NAME` comes from the **Downward API**, letting logs identify which node the Pod runs on without granting Kubernetes API access inside the container.
+4. `readinessProbe` checks a local marker file. It is **only suitable for this lab**, not a real health check for logging/network agents.
+5. Small resource requests keep the lab lightweight, though total Pod usage still scales with eligible node count.
 
-### 7.3. Áp manifest và xác nhận mỗi node eligible có Pod
+### 7.3. Apply the Manifest and Verify Each Eligible Node Has a Pod
 
 ```bash
 kubectl apply -f daemonset-demo.yaml
@@ -420,20 +420,20 @@ kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 kubectl describe daemonset node-agent -n daemonset-lab
 ```
 
-Đối chiếu cột `NODE` của các Pod với các node đáp ứng điều kiện. Nếu DaemonSet có `DESIRED=0`, hãy kiểm tra nodeSelector, taints, worker nodes và node eligibility trước khi đánh giá lệnh rollout.
+Compare each Pod's `NODE` column against eligible nodes. If the DaemonSet shows `DESIRED=0`, inspect `nodeSelector`, taints, worker nodes, and node eligibility before judging the rollout command.
 
-Xem log của **một** Pod thực tế:
+View logs of **one** actual Pod:
 
 ```bash
 kubectl get pods -n daemonset-lab -l app=node-agent
 kubectl logs POD_NAME -n daemonset-lab -c agent --tail=20
 ```
 
-Thay `POD_NAME` bằng tên nhận được; log sẽ có `node=... agent heartbeat`. Đây chỉ là bằng chứng container đang chạy, không đo được một agent production có hoàn thành trách nhiệm hay không.
+Replace `POD_NAME` with an observed Pod name; logs will print `node=... agent heartbeat`. This only proves the container is running, not whether a production agent is fulfilling its duties.
 
-### 7.4. Kích hoạt RollingUpdate bằng thay đổi Pod template
+### 7.4. Trigger a RollingUpdate by Changing the Pod Template
 
-`kubectl set env` là cách đơn giản để sửa Pod template mà vẫn dùng cùng image:
+`kubectl set env` is a simple way to modify the Pod template while keeping the same image:
 
 ```bash
 kubectl set env daemonset/node-agent \
@@ -447,30 +447,30 @@ kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 kubectl rollout history daemonset/node-agent -n daemonset-lab
 ```
 
-Vì đang dùng `RollingUpdate`, controller dần thay Pod có template cũ bằng Pod có biến môi trường `AGENT_REVISION=v2`. Có thể mở terminal khác để theo dõi:
+Because `RollingUpdate` is active, the controller gradually replaces Pods running the old template with Pods having `AGENT_REVISION=v2`. You can open another terminal to watch:
 
 ```bash
 kubectl get pods -n daemonset-lab -l app=node-agent -w -o wide
 ```
 
-Ngắt watch bằng **Ctrl+C**. Nếu cluster chỉ có một worker node, việc thay Pod có thể diễn ra quá nhanh để quan sát nhiều bước; điều đó không thay đổi ý nghĩa của chiến lược.
+Stop watching with **Ctrl+C**. If the cluster has only one worker node, Pod replacement may finish too fast to observe multiple steps; that does not change the meaning of the strategy.
 
-Để kiểm tra version trong Pod template thực tế, thay `POD_NAME`:
+To inspect the version in an actual Pod template, replace `POD_NAME`:
 
 ```bash
 kubectl describe pod POD_NAME -n daemonset-lab
 kubectl get daemonset node-agent -n daemonset-lab -o yaml
 ```
 
-So `Environment`/`AGENT_REVISION` ở Pod với `spec.template.spec.containers` trong DaemonSet; xác nhận `updatedNumberScheduled` đã bằng `desiredNumberScheduled` sau rollout.
+Compare `Environment`/`AGENT_REVISION` on the Pod with `spec.template.spec.containers` in the DaemonSet; verify `updatedNumberScheduled` equals `desiredNumberScheduled` after rollout.
 
-## 8. Lab B — Chuyển sang OnDelete và cập nhật từng Pod
+## 8. Lab B — Switching to OnDelete and Updating Pods Individually
 
-Chỉ bắt đầu khi Lab A đã hoàn thành, agent hiện có ở phiên bản env `v2` và bạn đang làm việc trong namespace `daemonset-lab`.
+Start this only after completing Lab A, with the agent currently on env version `v2` and working inside namespace `daemonset-lab`.
 
-### 8.1. Đổi chiến lược, không xóa Pod
+### 8.1. Change Strategy Without Deleting Pods
 
-Chuyển DaemonSet sang `OnDelete`:
+Switch the DaemonSet to `OnDelete`:
 
 ```bash
 kubectl patch daemonset node-agent -n daemonset-lab \
@@ -481,11 +481,11 @@ kubectl get daemonset node-agent -n daemonset-lab \
   -o jsonpath='{.spec.updateStrategy.type}{"\n"}'
 ```
 
-Phần `rollingUpdate: null` trong merge patch giúp loại cấu hình riêng của RollingUpdate khi chuyển sang OnDelete. Với manifest YAML toàn phần, đơn giản khai báo `updateStrategy.type: OnDelete` và bỏ `rollingUpdate`.
+Setting `rollingUpdate: null` in the merge patch removes `RollingUpdate`-specific fields when switching to `OnDelete`. In a full YAML manifest, simply set `updateStrategy.type: OnDelete` and omit `rollingUpdate`.
 
-Khi mới đổi chiến lược mà **không** đổi template, các Pod đang chạy không cần thay chỉ vì thao tác đó.
+When only the strategy changes **without** modifying the template, running Pods do not need to be replaced solely for that action.
 
-### 8.2. Sửa Pod template khi OnDelete
+### 8.2. Edit the Pod Template Under OnDelete
 
 ```bash
 kubectl set env daemonset/node-agent \
@@ -498,39 +498,39 @@ kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 kubectl rollout history daemonset/node-agent -n daemonset-lab
 ```
 
-Kỳ vọng:
+Expected observations:
 
-- DaemonSet Pod template có `AGENT_REVISION=v3`.
-- **Pod hiện có vẫn sử dụng `AGENT_REVISION=v2`** vì OnDelete không tự thay chúng.
-- `updatedNumberScheduled` có thể **nhỏ hơn** `desiredNumberScheduled` cho đến khi các Pod cũ bị thay.
+- The DaemonSet Pod template has `AGENT_REVISION=v3`.
+- **Existing Pods still use `AGENT_REVISION=v2`** because `OnDelete` does not replace them automatically.
+- `updatedNumberScheduled` may be **less than** `desiredNumberScheduled` until old Pods are replaced.
 
-Nếu một Pod bị lỗi/mất đúng lúc này, controller có thể thay nó theo template `v3` mà **không cần thao tác xóa thủ công**. Do đó OnDelete không bảo đảm giữ nguyên 100% tập Pod cũ trước mọi loại sự cố.
+If a Pod crashes/is lost right now, the controller can recreate it with the `v3` template **without manual deletion**. Thus `OnDelete` does not guarantee preserving 100% of old Pods across all failure types.
 
-### 8.3. Cho phép cập nhật một node bằng cách xóa đúng Pod lab
+### 8.3. Authorize Updating One Node by Deleting Only the Lab Pod
 
-Liệt kê tên Pod và node trước:
+List Pod names and nodes first:
 
 ```bash
 kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 ```
 
-Chọn **một Pod do DaemonSet lab tạo**, ghi nhận node trong cột `NODE`, rồi mới thực hiện:
+Choose **one Pod created by the lab DaemonSet**, note its node in the `NODE` column, and then run:
 
 ```bash
-# CHỈ thực hiện với Pod của DaemonSet node-agent trong namespace lab
+# Run ONLY against the node-agent DaemonSet Pod in the lab namespace
 kubectl delete pod POD_NAME -n daemonset-lab --wait=true
 
 kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 kubectl describe daemonset node-agent -n daemonset-lab
 ```
 
-Controller tạo Pod thay thế trên node đủ điều kiện, với Pod template `v3`. Pod khác chưa bị xóa vẫn có thể chạy `v2`. **Không dùng `kubectl delete pods --all` hoặc selector rộng** để mô phỏng OnDelete trong cluster có thành phần hệ thống. Không force-delete Pod để “đẩy nhanh” controller khi node/network đang lỗi.
+The controller creates a replacement Pod on the eligible node using the `v3` Pod template. Other undeleted Pods may still be running `v2`. **Do not run `kubectl delete pods --all` or broad selectors** to simulate `OnDelete` in clusters with system components. Do not force-delete Pods to “hurry up” the controller when a node/network is failing.
 
-Kiểm tra Pod mới cùng node đã Ready và `AGENT_REVISION=v3` trước khi nghĩ đến việc tiếp tục. Khi cần cập nhật mọi node **bằng OnDelete**, quy trình maintenance nên chọn từng node theo danh sách, xóa Pod tương ứng, chờ bản mới sẵn sàng và kiểm tra health thực tế rồi mới chuyển tiếp.
+Verify the new Pod on that node is Ready with `AGENT_REVISION=v3` before considering proceeding. When updating all nodes **with OnDelete**, a maintenance procedure should go node by node from a list, delete the corresponding Pod, wait for the replacement to be ready, and verify actual health before moving on.
 
-### 8.4. Quay lại RollingUpdate để controller cập nhật các Pod còn cũ
+### 8.4. Switch Back to RollingUpdate to Update Remaining Old Pods
 
-Trong bài lab, thay vì xóa thủ công toàn bộ Pod còn lại, có thể chuyển lại chiến lược tự động:
+In the lab, instead of manually deleting every remaining Pod, you can switch back to the automated strategy:
 
 ```bash
 kubectl patch daemonset node-agent -n daemonset-lab \
@@ -544,15 +544,15 @@ kubectl get daemonset node-agent -n daemonset-lab -o wide
 kubectl get pods -n daemonset-lab -l app=node-agent -o wide
 ```
 
-Khi switch về RollingUpdate, controller sẽ xử lý những Pod chưa khớp template mới nhất theo ngân sách đã cấu hình. Nếu lab có một node và Pod đó đã được xóa/thay thủ công ở bước trước, lần này có thể **không còn Pod cũ** để cập nhật; đó là kết quả hợp lệ.
+Upon switching back to `RollingUpdate`, the controller processes Pods not matching the latest template within the configured budget. If the lab only had one node and its Pod was already manually replaced in the previous step, there may be **no old Pods left** to update; that is a valid outcome.
 
-**Không làm thao tác này với agent production** khi chưa kiểm tra tập node còn lại và mức độ an toàn của template mới. Chuyển sang RollingUpdate đồng nghĩa cho phép controller tự động tiếp tục trên các node chưa đổi.
+**Do not perform this on a production agent** without inspecting remaining nodes and verifying the safety of the new template. Switching to `RollingUpdate` authorizes the controller to proceed automatically across all unchanged nodes.
 
-## 9. Kiểm tra history, restart và rollback
+## 9. Checking History, Restart, and Rollback
 
-### 9.1. Rollout history và undo
+### 9.1. Rollout History and Undo
 
-DaemonSet hỗ trợ quan sát lịch sử rollout:
+DaemonSets support inspecting rollout history:
 
 ```bash
 kubectl rollout history daemonset/node-agent -n daemonset-lab
@@ -560,7 +560,7 @@ kubectl rollout history daemonset/node-agent \
   -n daemonset-lab --revision=2
 ```
 
-Revision `2` chỉ là **ví dụ**; cần đọc số revision thực tế trước khi truy vấn hay quay lui. Khi một Pod template mới gây lỗi, bạn có thể cân nhắc:
+Revision `2` is just an **example**; read actual revision numbers before querying or rolling back. When a new Pod template causes errors, you may consider:
 
 ```bash
 kubectl rollout undo daemonset/node-agent -n daemonset-lab
@@ -568,61 +568,61 @@ kubectl rollout status daemonset/node-agent \
   -n daemonset-lab --timeout=180s
 ```
 
-`rollout undo` hướng DaemonSet trở về **Pod template** của một revision trước, nếu revision đó vẫn được giữ. **Hành vi thay Pod sau undo vẫn chịu `updateStrategy` hiện tại**. Nếu DaemonSet đang ở `OnDelete`, việc đổi template về bản cũ **không tự buộc** tất cả Pod đang chạy bị thay; phải xác minh từng Pod hoặc chuyển chiến lược có chủ đích.
+`rollout undo` reverts the DaemonSet to the **Pod template** of a previous revision, if that revision is still retained. **Pod replacement behavior after undo still follows the current `updateStrategy`.** If the DaemonSet is set to `OnDelete`, reverting the template to an older version **does not automatically force** all running Pods to be replaced; you must verify each Pod or deliberately switch strategies.
 
-Rollback không khôi phục các tài nguyên nằm ngoài Pod template: ConfigMap, Secret, NetworkPolicy, Service, node configuration, dữ liệu lưu trữ hay hạ tầng CNI/CSI. Nếu có GitOps/Helm/controller khác, source of truth có thể áp lại template lỗi sau khi undo thủ công.
+Rollback does not restore resources outside the Pod template: ConfigMaps, Secrets, NetworkPolicies, Services, node configuration, stored data, or CNI/CSI infrastructure. If GitOps/Helm/another controller is managing it, the source of truth may re-apply the broken template after a manual undo.
 
-### 9.2. Rollout restart khác undo
+### 9.2. Rollout Restart vs. Undo
 
 ```bash
 kubectl rollout restart daemonset/node-agent -n daemonset-lab
 ```
 
-`restart` cập nhật Pod template (thường bằng annotation thời điểm restart) để kích hoạt một lần thay Pod theo chiến lược hiện tại. Nó **không** chọn image từ revision trước. Với `RollingUpdate`, các Pod được thay dần; với `OnDelete`, các Pod cũ không tự bị xóa chỉ vì template thay đổi.
+`restart` updates the Pod template (typically via a timestamp annotation) to trigger a Pod replacement under the current strategy. It does **not** select an image from an earlier revision. With `RollingUpdate`, Pods are replaced gradually; with `OnDelete`, old Pods are not deleted automatically just because the template changed.
 
-Không dùng `rollout restart` trên logging/CNI/CSI daemon chỉ để “thử xem lỗi có hết không”: tác động có thể trải rộng mọi node đủ điều kiện.
+Do not use `rollout restart` on logging/CNI/CSI daemons just to “see if the error goes away”: the impact can spread across every eligible node.
 
-## 10. Khi nào chọn RollingUpdate, OnDelete hoặc điều chỉnh node pool?
+## 10. When to Choose RollingUpdate, OnDelete, or Node Pool Adjustments?
 
-### 10.1. Agent có thể thay từng Pod an toàn
+### 10.1. Agents Safe for Per-Pod Replacement
 
-Một metrics exporter nhỏ, đọc-only, có readiness/telemetry rõ và không giữ khóa độc quyền có thể phù hợp `RollingUpdate` với `maxUnavailable` thấp. Nếu cho chạy chồng lấn và đủ capacity, cân nhắc `maxSurge`. Trước khi đưa lên production, thử lỗi image, restart và drain trên node lab.
+A small, read-only metrics exporter with clear readiness/telemetry and no exclusive locks fits `RollingUpdate` with low `maxUnavailable`. If overlap is supported and capacity is sufficient, consider `maxSurge`. Before going to production, test image errors, restarts, and drains on lab nodes.
 
-### 10.2. Agent chỉ được thay sau bước kiểm tra từng node
+### 10.2. Agents Replaced Only After Per-Node Verification
 
-Một daemon có tác động sâu đến host hoặc phục vụ thành phần nhạy cảm có thể cần `OnDelete` theo quy trình:
+A daemon with deep host impact or serving critical components may need `OnDelete` with a structured workflow:
 
-1. Chọn node đã được phê duyệt.
-2. Xác nhận redundancy và cửa sổ bảo trì.
-3. Xác định chính xác Pod trên node đó.
-4. Xóa Pod cũ theo cách kiểm soát được, chờ Pod thay thế.
-5. Kiểm tra agent functionality và sức khỏe node.
-6. Ghi nhận revision/node đã cập nhật rồi chuyển node kế tiếp.
+1. Select an approved node.
+2. Confirm redundancy and maintenance window.
+3. Identify the exact Pod on that node.
+4. Delete the old Pod in a controlled manner and wait for the replacement.
+5. Verify agent functionality and node health.
+6. Record the updated revision/node before moving to the next node.
 
-**OnDelete chỉ cung cấp cơ chế API**, không tự thực hiện kiểm thử, phê duyệt hoặc bảo vệ dữ liệu.
+**OnDelete only provides the API mechanism**; it does not perform testing, approvals, or data protection automatically.
 
-### 10.3. Cập nhật theo nhóm node
+### 10.3. Updating by Node Groups
 
-Với cluster lớn hoặc có topology nhiều vùng, có thể dùng node labels/node affinity, pool riêng hoặc nhiều DaemonSet với selector **không chồng lấn**, tùy kiến trúc và khả năng quản trị. Cần kiểm soát quyền sửa labels của node và tránh việc một node vô tình có **hai bản agent cùng chạy** hoặc không bản nào chạy.
+In large clusters or multi-zone topologies, you can use node labels/affinity, separate pools, or multiple DaemonSets with **non-overlapping** selectors, depending on architecture and governance. Control who can edit node labels and prevent a node from accidentally running **two copies of an agent** or none at all.
 
-Chỉ đổi `nodeSelector` có thể làm DaemonSet tạo/xóa Pod trên nhiều node, không phải cách canary “không ảnh hưởng gì”. Với CNI/CSI hoặc node agent nền tảng, phải dùng hướng dẫn triển khai nâng cấp do hệ thống đó cung cấp.
+Merely changing `nodeSelector` can cause a DaemonSet to create/delete Pods across many nodes—it is not a “zero-impact” canary mechanism. For CNI/CSI or foundational node agents, follow the upgrade instructions provided by that system.
 
-### 10.4. Bảng quyết định
+### 10.4. Decision Matrix
 
-| Tiêu chí | RollingUpdate | OnDelete |
+| Criterion | RollingUpdate | OnDelete |
 | --- | --- | --- |
-| Chấp nhận gián đoạn ngắn trên một số node | Có, với ngân sách kiểm soát | Có thể chủ động chọn node/bảo trì |
-| Cần controller tự hoàn tất rollout | Phù hợp | Không phù hợp nếu không có automation xóa Pod cũ |
-| Cần phê duyệt từng node | Cần giải pháp điều phối khác bổ sung | Phù hợp hơn |
-| Muốn giữ ổn định version trên tất cả node trong lúc cập nhật | Có thể đạt sau rollout; giai đoạn chuyển tiếp vẫn lẫn version | Có thể lẫn version kéo dài nếu quên cập nhật |
-| Có thể chạy hai agent cùng node | Có thể cân nhắc `maxSurge > 0` | Không phải tính năng mặc định của OnDelete |
-| Cần giới hạn blast radius khi agent lỗi | Chọn `maxUnavailable` thấp, monitor và rollback | Cập nhật chọn lọc từng node, monitor |
+| Tolerates brief disruption on a few nodes | Yes, within controlled budget | Can proactively pick nodes/maintenance windows |
+| Needs controller to auto-complete rollout | Suitable | Unsuitable without external automation deleting old Pods |
+| Needs per-node approval | Requires additional orchestration tooling | Better suited |
+| Wants uniform version across all nodes during updates | Achievable once rollout completes; transition still mixes versions | Mixed versions may persist if nodes are missed |
+| Can run two agents on the same node | May consider `maxSurge > 0` | Not a built-in feature of OnDelete |
+| Needs to limit blast radius if agent breaks | Choose low `maxUnavailable`, monitor, and roll back | Update selectively node by node, monitor |
 
-## 11. Chẩn đoán khi DaemonSet không hoàn tất rollout
+## 11. Diagnosing When a DaemonSet Rollout Does Not Complete
 
-### 11.1. Trình tự điều tra
+### 11.1. Investigation Order
 
-Ưu tiên thao tác **chỉ đọc**:
+Start with **read-only** commands:
 
 ```bash
 kubectl get daemonset node-agent -n daemonset-lab -o wide
@@ -634,7 +634,7 @@ kubectl get events -n daemonset-lab \
 kubectl get nodes --show-labels
 ```
 
-Nếu Pod đã xuất hiện, xem một Pod cụ thể:
+Once a Pod appears, inspect a specific Pod:
 
 ```bash
 kubectl describe pod POD_NAME -n daemonset-lab
@@ -642,90 +642,90 @@ kubectl logs POD_NAME -n daemonset-lab -c agent --tail=100
 kubectl get pod POD_NAME -n daemonset-lab -o yaml
 ```
 
-Khi điều tra production, không in Secret/token hoặc thông tin nhạy cảm vào hệ thống log công cộng. Việc xem `-o yaml` có thể làm lộ biến môi trường hoặc cấu hình không phù hợp nếu copy nguyên output ra kênh không bảo mật.
+When investigating production, do not print Secrets/tokens or sensitive details to public logs. Viewing `-o yaml` can expose environment variables or sensitive configs if pasted unredacted into insecure channels.
 
-### 11.2. Bảng triệu chứng
+### 11.2. Symptom Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Xác minh và hướng xử lý |
+| Symptom | Common Cause | Verification and Action |
 | --- | --- | --- |
-| `DESIRED=0` dù cluster có node | `nodeSelector`/node affinity không khớp, hoặc taint không được toleration | Kiểm tra node labels, taints, Pod template và điều kiện eligibility |
-| `DESIRED > CURRENT` | Pod chưa được tạo/bind, node không phù hợp hoặc admission lỗi | `describe daemonset`, Events, scheduler, quota và RBAC/admission |
-| Có Pod `Pending` | Thiếu resources, ràng buộc node/taint, image/volume hoặc hostPort | `describe pod`, `FailedScheduling`, CSI/CNI/port constraints |
-| RollingUpdate đứng ở một Pod | Pod mới chưa Ready/Available và `maxUnavailable` đã sử dụng hết | Kiểm tra readiness, startup, image pull và node health |
-| `ImagePullBackOff` trên nhiều node | Tag/digest sai, registry auth/mạng node | Xem image của template, Events, pull secret; sửa template rồi rollout lại |
-| `CrashLoopBackOff` sau upgrade | Command/env/config/permission/liveness lỗi | Xem logs `--previous`, container state, resources và probes |
-| `updatedNumberScheduled < desiredNumberScheduled`, Pod vẫn Ready | OnDelete còn Pod cũ hoặc RollingUpdate chưa xong | Đọc strategy, revision của từng Pod, không chỉ cột READY |
-| OnDelete đổi env nhưng Pod không đổi | Đúng hành vi OnDelete | Xóa có chọn lọc Pod lab hoặc lập kế hoạch node-by-node |
-| Rollout báo timeout | Pod chưa updated/available, readiness không đạt hoặc OnDelete chưa thay hết Pod | Đọc status, events, template, strategy và node eligibility |
-| Surge làm Pod mới Pending | Thiếu CPU/memory, hostPort/socket/volume không cho hai Pod chạy | Kiểm tra capacity và đặc tính agent, giảm surge nếu không an toàn |
-| Node mới không có agent | Node không được chọn, taint, image pull, admission hoặc scheduler | `get nodes --show-labels`, `describe node/pod/daemonset` |
-| Có Pod trên node không còn được chọn | Node labels/taints đổi, status chưa reconcile hoặc Pod cũ đang terminating | Xem `numberMisscheduled` và sự kiện controller |
+| `DESIRED=0` despite cluster having nodes | `nodeSelector`/node affinity mismatch, or untolerated taint | Inspect node labels, taints, Pod template, and eligibility rules |
+| `DESIRED > CURRENT` | Pod not created/bound yet, ineligible node, or admission error | `describe daemonset`, Events, scheduler, quota, and RBAC/admission |
+| Pod `Pending` | Insufficient resources, node/taint constraints, image/volume, or `hostPort` | `describe pod`, `FailedScheduling`, CSI/CNI/port constraints |
+| RollingUpdate stalled at one Pod | New Pod not Ready/Available and `maxUnavailable` budget exhausted | Inspect readiness, startup, image pull, and node health |
+| `ImagePullBackOff` on multiple nodes | Wrong tag/digest, registry auth, or node networking | Check template image, Events, pull secret; fix template and roll out again |
+| `CrashLoopBackOff` after upgrade | Bad command/env/config/permissions/liveness | Inspect `logs --previous`, container state, resources, and probes |
+| `updatedNumberScheduled < desiredNumberScheduled`, Pods still Ready | `OnDelete` has old Pods remaining, or `RollingUpdate` unfinished | Check strategy and each Pod's revision, not only the READY column |
+| Env changed under `OnDelete` but Pods unchanged | Expected `OnDelete` behavior | Selectively delete lab Pod or execute node-by-node plan |
+| Rollout times out | Pods not updated/available, failing readiness, or `OnDelete` waiting for old Pods | Read status, events, template, strategy, and node eligibility |
+| Surge causes new Pods to be `Pending` | Insufficient CPU/memory, or `hostPort`/socket/volume forbids two Pods | Inspect capacity and agent characteristics; disable/reduce surge if unsafe |
+| New node lacks agent | Node unselected, tainted, image pull, admission, or scheduler | `get nodes --show-labels`, `describe node/pod/daemonset` |
+| Pod present on an unselected node | Node labels/taints changed, status not reconciled yet, or old Pod terminating | Check `numberMisscheduled` and controller events |
 
-### 11.3. Rollout bị kẹt sau thay đổi chiến lược
+### 11.3. Rollout Stuck After Strategy Change
 
-Một kịch bản điển hình:
+A classic scenario:
 
-1. DaemonSet đang `RollingUpdate` và một số Pod đã sang version mới.
-2. Người vận hành chuyển thành `OnDelete` khi còn Pod cũ.
-3. Sau đó `kubectl rollout status` không hoàn thành vì `updatedNumberScheduled` vẫn thấp.
+1. DaemonSet was on `RollingUpdate` and some Pods moved to the new version.
+2. Operator switched to `OnDelete` while old Pods still existed.
+3. Thereafter `kubectl rollout status` hangs because `updatedNumberScheduled` remains low.
 
-Giải pháp không phải lập tức xóa toàn bộ Pod. Hãy xác định **version nào đang chạy trên node nào**, mức độ ổn định của agent mới, thời điểm bảo trì và mục đích chuyển chiến lược. Nếu muốn tự động thay tiếp, quyết định chuyển về RollingUpdate với ngân sách an toàn; nếu muốn kiểm thử chọn lọc, tiếp tục OnDelete theo danh sách node và health checks.
+The fix is not deleting all Pods immediately. Identify **which version is running on which node**, the stability of the new agent, maintenance windows, and why the strategy was changed. If you want automated completion, decide to switch back to `RollingUpdate` with a safe budget; if doing selective validation, continue `OnDelete` via the node checklist and health checks.
 
-### 11.4. Node drain và DaemonSet
+### 11.4. Node Drain and DaemonSet
 
-`kubectl drain` thường yêu cầu xử lý riêng Pod do DaemonSet quản lý. Tùy chọn `--ignore-daemonsets` cho phép thao tác drain bỏ qua các Pod DaemonSet không thể xóa trực tiếp qua quy trình drain thông thường; **nó không có nghĩa DaemonSet Pods đã được evict hoặc agent đã dừng**.
+`kubectl drain` usually requires special handling for DaemonSet-managed Pods. The `--ignore-daemonsets` option lets drain skip DaemonSet Pods that cannot be deleted via standard drain eviction; **it does not mean DaemonSet Pods were evicted or the agent stopped**.
 
-Do đó đừng dùng drain như một cách thay tất cả Pod của DaemonSet để kích hoạt OnDelete. Việc bảo trì node, CNI/CSI driver, Pod eviction, system service và khả năng agent chạy trên node cordoned cần được điều phối theo runbook hạ tầng.
+Therefore, do not use drain as a shortcut to replace all DaemonSet Pods to trigger `OnDelete`. Node maintenance, CNI/CSI drivers, Pod eviction, system services, and agent execution on cordoned nodes must follow infrastructure runbooks.
 
-## 12. An toàn triển khai và khôi phục sau sự cố
+## 12. Deployment Safety and Incident Recovery
 
-Một bản cập nhật DaemonSet ảnh hưởng trực tiếp hạ tầng chạy ứng dụng. Trước khi thao tác trên môi trường quan trọng:
+A DaemonSet update directly affects the infrastructure running applications. Before modifying critical environments:
 
-1. **Xác định agent và blast radius.** Nếu là log collector, rủi ro có thể là mất telemetry; nếu là CNI/CSI, rủi ro có thể là mất mạng/mount volume trên nhiều node.
-2. **Chốt source of truth.** Kiểm tra template hiện hành, Git/Helm/Operator, image digest, registry, Secret/ConfigMap và revision muốn lên.
-3. **Kiểm tra điều kiện node.** Danh sách node eligible, taints/labels, OS/arch, resource capacity và sự phân bố vùng.
-4. **Kiểm tra khả năng chạy chồng lấn.** Chỉ bật surge khi agent không tranh cổng/socket/lock và không ảnh hưởng thiết bị.
-5. **Chọn chiến lược rõ ràng.** RollingUpdate với ngân sách nhỏ hoặc OnDelete từng node; có kế hoạch xử lý Pod kẹt và timeout hữu hạn.
-6. **Thiết kế tín hiệu health hữu ích.** Readiness của Pod, tính năng agent, node metrics, log shipping/CSI/CNI metrics và cảnh báo SLO.
-7. **Giảm quyền.** Nếu agent cần hostPath/privileged/hostNetwork, review thật kỹ quyền và Pod Security Admission. Bài lab này không cần bất kỳ đặc quyền host nào.
-8. **Giám sát trong và sau rollout.** `updatedNumberScheduled`, `numberReady`, `numberAvailable`, Events, tỉ lệ lỗi ứng dụng và tính sẵn sàng hạ tầng.
-9. **Khôi phục có chủ đích.** Dùng rollback về template còn lịch sử hoặc áp manifest đã kiểm chứng; khôi phục ConfigMap/Secret/nền tảng phụ thuộc riêng nếu lỗi không nằm trong template.
-10. **Đồng bộ thay đổi.** GitOps/Helm có thể ghi đè `kubectl set env`/`undo` thủ công. Sau incident, cập nhật nguồn khai báo trạng thái mong muốn để tránh lỗi tái phát.
+1. **Identify the agent and blast radius.** For a log collector, risk may be telemetry loss; for CNI/CSI, risk may be loss of networking/volume mounts across many nodes.
+2. **Confirm source of truth.** Inspect current template, Git/Helm/Operator, image digest, registry, Secrets/ConfigMaps, and target revision.
+3. **Check node conditions.** List eligible nodes, taints/labels, OS/arch, resource capacity, and zone distribution.
+4. **Verify overlap safety.** Enable surge only if the agent has no port/socket/lock contention and does not interfere with devices.
+5. **Choose an explicit strategy.** `RollingUpdate` with a small budget or per-node `OnDelete`; have a plan for stuck Pods and finite timeouts.
+6. **Design useful health signals.** Pod readiness, agent functionality, node metrics, log shipping/CSI/CNI metrics, and SLO alerts.
+7. **Minimize privileges.** If the agent requires `hostPath`/`privileged`/`hostNetwork`, carefully review privileges and Pod Security Admission. This lab requires no host privileges at all.
+8. **Monitor during and after rollout.** `updatedNumberScheduled`, `numberReady`, `numberAvailable`, Events, application error rates, and infrastructure availability.
+9. **Recover deliberately.** Roll back to a retained template revision or apply a verified manifest; restore ConfigMaps/Secrets/underlying dependencies separately if the fault lies outside the template.
+10. **Synchronize changes.** GitOps/Helm can overwrite manual `kubectl set env`/`undo`. After an incident, update the desired-state source to prevent regressions.
 
-**Không coi DaemonSet rollout complete là bằng chứng cluster an toàn.** CNI/CSI hoặc security agent có thể trả readiness mà vẫn sai hành vi thực tế. Cần bài test chuyên môn phù hợp loại agent: network connectivity, volume attach/mount, metrics scrape, log ingestion và kiểm tra trên nhiều loại node.
+**Do not treat DaemonSet rollout completion as proof the cluster is healthy.** CNI/CSI or security agents can report ready while still misbehaving functionally. Run domain-appropriate tests for the agent type: network connectivity, volume attach/mount, metrics scraping, log ingestion, and checks across node types.
 
-## 13. Dọn lab đúng phạm vi
+## 13. Cleaning Up Within Lab Scope
 
-Sau khi đã hoàn thành thực hành và xác nhận namespace `daemonset-lab` **do bạn tạo riêng**, có thể xóa DaemonSet rồi namespace:
+After completing the exercises and confirming namespace `daemonset-lab` **was created exclusively by you**, you can delete the DaemonSet and then the namespace:
 
 ```bash
 kubectl delete daemonset node-agent -n daemonset-lab
 kubectl delete namespace daemonset-lab
 ```
 
-Nếu namespace được dùng chung, **không xóa namespace**; chỉ dọn đúng DaemonSet lab sau khi được phép. Lệnh xóa namespace xóa toàn bộ các tài nguyên namespaced bên trong, có thể ảnh hưởng PVC, Secret hoặc workload khác. Đừng dùng selector rộng hoặc tên gần giống DaemonSet hệ thống để dọn tài nguyên.
+If the namespace is shared, **do not delete the namespace**; clean up only the lab DaemonSet when authorized. Deleting a namespace deletes all namespaced resources inside it, potentially impacting PVCs, Secrets, or other workloads. Do not use broad selectors or names resembling system DaemonSets during cleanup.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao DaemonSet không có `spec.replicas` như Deployment nhưng vẫn có `desiredNumberScheduled`?
-2. Khi sửa `DaemonSet.metadata.annotations` mà không sửa `spec.template`, có chắc DaemonSet tạo Pod mới không?
-3. `RollingUpdate` mặc định giải quyết việc thay Pod trên node như thế nào?
-4. `maxUnavailable: 1` và `maxSurge: 0` khác gì `maxUnavailable: 0` và `maxSurge: 1`?
-5. Vì sao surge có thể gây lỗi với agent sử dụng `hostPort` hoặc socket độc quyền trên host?
-6. Khi chuyển DaemonSet sang `OnDelete` rồi sửa image, các Pod cũ có tự được thay không?
-7. Nếu DaemonSet dùng OnDelete, node mới gia nhập sẽ dùng template cũ hay template hiện tại?
-8. Tại sao `READY=DESIRED` không đồng nghĩa mọi node đang chạy revision mới?
-9. Vì sao `kubectl rollout status` có thể timeout khi OnDelete mà scheduler và kubelet vẫn hoạt động bình thường?
-10. `kubectl rollout restart` và `kubectl rollout undo` khác nhau thế nào?
-11. Nếu DaemonSet OnDelete được undo về template cũ, các Pod đang chạy có tự quay về version cũ hết không?
-12. Khi DaemonSet network agent update lỗi trên nhiều node, vì sao không nên force-delete hàng loạt Pod?
-13. `kubectl drain --ignore-daemonsets` có xóa/evict Pod của DaemonSet không?
-14. Những kiểm tra ngoài `Pod Ready` nào có ý nghĩa đối với logging, CSI hoặc CNI agent?
+1. Why does a DaemonSet lack `spec.replicas` like a Deployment yet still have `desiredNumberScheduled`?
+2. If you edit `DaemonSet.metadata.annotations` without editing `spec.template`, will the DaemonSet definitely create new Pods?
+3. How does default `RollingUpdate` handle replacing Pods across nodes?
+4. How do `maxUnavailable: 1` and `maxSurge: 0` differ from `maxUnavailable: 0` and `maxSurge: 1`?
+5. Why can surge cause errors for agents using `hostPort` or an exclusive socket on the host?
+6. When switching a DaemonSet to `OnDelete` and then changing the image, are old Pods replaced automatically?
+7. If a DaemonSet uses `OnDelete`, will a newly joined node use the old template or the current template?
+8. Why does `READY=DESIRED` not imply all nodes are running the new revision?
+9. Why can `kubectl rollout status` time out under `OnDelete` even when the scheduler and kubelet are working normally?
+10. How do `kubectl rollout restart` and `kubectl rollout undo` differ?
+11. If an `OnDelete` DaemonSet is undone back to an old template, do all running Pods automatically revert to the old version?
+12. When a network agent DaemonSet update fails across multiple nodes, why should you avoid force-deleting Pods in bulk?
+13. Does `kubectl drain --ignore-daemonsets` delete/evict DaemonSet Pods?
+14. What checks beyond `Pod Ready` are meaningful for logging, CSI, or CNI agents?
 
-**Gợi ý:** (1) số Pod phụ thuộc node eligible; (2) không, phải đổi Pod template; (3) controller tự thay từng bước theo ngân sách; (4) cấu hình thứ hai có thể tạo Pod mới trước khi dừng Pod cũ nhưng dùng thêm tài nguyên; (5) hai instance có thể xung đột; (6) không; (7) template hiện tại; (8) Pod cũ vẫn có thể Ready; (9) chưa chủ động xóa Pod cũ nên updated chưa đạt; (10) restart yêu cầu tạo lại Pod bằng template mới được thay annotation, undo khôi phục template revision cũ; (11) không, OnDelete cần Pod được thay; (12) có thể làm mất chức năng hạ tầng; (13) không; (14) kiểm thử log shipping, network connectivity, attach/mount volume và chỉ số chuyên biệt.
+**Hints:** (1) Pod count depends on eligible nodes; (2) no, the Pod template must change; (3) the controller replaces Pods step by step within budget; (4) the second configuration can create the new Pod before stopping the old Pod, but uses extra resources; (5) two instances can collide; (6) no; (7) current template; (8) old Pods can still be Ready; (9) old Pods have not been deleted proactively, so updated count has not converged; (10) restart triggers Pod recreation using the template updated with an annotation, whereas undo restores an earlier revision's template; (11) no, `OnDelete` requires Pods to be replaced; (12) it can wipe out infrastructure functionality; (13) no; (14) testing log shipping, network connectivity, volume attach/mount, and specialized metrics.
 
-## Tổng kết
+## Summary
 
-DaemonSet đặt một Pod lên **mỗi node đủ điều kiện** theo chính sách lựa chọn node, không dựa trên số replica cố định. Khi Pod template thay đổi, **`RollingUpdate`** tự thay Pod theo ngân sách `maxUnavailable`/`maxSurge`, còn **`OnDelete`** để Pod cũ chạy tiếp và chỉ sử dụng template mới khi những Pod đó bị xóa hoặc cần tạo lại. Vì vậy, lựa chọn chiến lược là lựa chọn về **tốc độ, quyền kiểm soát, tính sẵn sàng và blast radius**.
+A DaemonSet places one Pod on **each eligible node** per node-selection policies, not a fixed replica count. When the Pod template changes, **`RollingUpdate`** automatically replaces Pods within `maxUnavailable`/`maxSurge` budgets, whereas **`OnDelete`** leaves old Pods running and uses the new template only when those Pods are deleted or recreated. Thus, choosing a strategy is a trade-off among **speed, control, availability, and blast radius**.
 
-Khi vận hành an toàn, cần đọc đồng thời `desiredNumberScheduled`, `updatedNumberScheduled`, `numberReady`, `numberAvailable`, Pod/Node Events và sức khỏe thật của agent; đừng suy ra việc cập nhật hoàn tất chỉ từ số Pod Ready. `maxSurge` không phù hợp với mọi daemon, `OnDelete` có thể để hệ thống chạy lẫn phiên bản, và rollback chỉ khôi phục Pod template chứ không bảo đảm khôi phục hạ tầng phụ thuộc. Chọn chiến lược dựa trên rủi ro của **agent đang chạy trên từng node**, thử trong lab và đồng bộ lại nguồn trạng thái mong muốn sau mỗi thay đổi.
+For safe operations, monitor `desiredNumberScheduled`, `updatedNumberScheduled`, `numberReady`, `numberAvailable`, Pod/Node Events, and real agent health together; never infer update completion solely from Ready Pod counts. `maxSurge` does not suit every daemon, `OnDelete` can leave mixed versions running, and rollback only restores the Pod template rather than guaranteeing recovery of underlying infrastructure. Select strategies based on the risk profile of the **agent running on each node**, validate in a lab, and resync your desired-state source after every change.

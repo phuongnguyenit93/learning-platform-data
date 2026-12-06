@@ -1,79 +1,79 @@
-# Kiểm tra yêu cầu tương thích của collection và module khi nâng cấp Ansible
+# Checking collection and module compatibility requirements during Ansible upgrades
 
-Một playbook chạy được hôm nay chưa chắc chạy được khi nhóm nâng phiên bản `ansible-core`, thay Execution Environment (EE) hoặc cập nhật collection từ Galaxy. Một collection có thể được tải và hiển thị trong `ansible-galaxy collection list`, nhưng module của nó đã đổi tên tham số, cần phiên bản Python mới hơn, không còn hỗ trợ thiết bị cũ hoặc phụ thuộc một SDK chưa được đóng gói vào môi trường chạy.
+A playbook that works today is not guaranteed to work when the team upgrades `ansible-core`, swaps an Execution Environment (EE), or updates collections from Galaxy. A collection may download cleanly and appear in `ansible-galaxy collection list`, yet its module may have renamed a parameter, require a newer Python version, drop support for older devices, or depend on an SDK not packaged into the runtime environment.
 
-Khi vận hành nhiều máy bằng Ansible, **nâng cấp thành công không chỉ có nghĩa là lệnh cài đặt trả mã thoát 0**. Cần xác minh từ khâu nhận diện plugin, đọc API, nạp mã, kết nối, áp dụng trạng thái cho tới kết quả thực tế và khả năng chạy lại an toàn.
+When managing multiple hosts with Ansible, **a successful upgrade does not merely mean the install command returns exit code 0**. Verification is needed from plugin discovery, API inspection, code loading, connectivity, and state application through to actual results and safe re-execution.
 
-Bài học thuộc chương **Nâng cấp** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nó nối tiếp các kỹ năng inventory, playbook, module, biến Jinja2, roles, collections, Vault, kiểm tra thay đổi trước khi chạy và tự động hóa nhất quán trên nhiều host. Trọng tâm cụ thể là **kiểm tra các yêu cầu tương thích của collection và module trước, trong và sau khi nâng cấp**.
+This lesson belongs to the **Upgrades** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It builds on skills in inventory, playbooks, modules, Jinja2 variables, roles, collections, Vault, pre-run change checking, and consistent multi-host automation. The specific focus is **checking collection and module compatibility requirements before, during, and after an upgrade**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các lớp tương thích giữa `ansible-core`, collection, plugin/module, Python, SDK, hệ điều hành và API đích.
-- Đọc vai trò của metadata `requires_ansible`, tài liệu module, plugin redirects, phiên bản và các cảnh báo deprecation.
-- Dùng `ansible --version`, `ansible-galaxy collection list`, `ansible-doc`, `ansible-config` và `--syntax-check` để xác định **phiên bản thực đang chạy**.
-- Phân biệt lỗi *không tìm được module*, *không tương thích tham số*, *thiếu dependency Python* và *không hỗ trợ nền tảng đích*.
-- Thiết kế manifest phiên bản, EE, ma trận kiểm thử, canary, cách đánh giá hành vi thay đổi và quy trình khôi phục khi upgrade lỗi.
-- Xây dựng bài lab đọc-only trên `localhost` để xác minh khả năng nạp module trước khi tác động máy thật.
+- Identify the compatibility layers between `ansible-core`, collections, plugins/modules, Python, SDKs, operating systems, and target APIs.
+- Understand the role of `requires_ansible` metadata, module docs, plugin redirects, versioning, and deprecation warnings.
+- Use `ansible --version`, `ansible-galaxy collection list`, `ansible-doc`, `ansible-config`, and `--syntax-check` to determine the **exact running versions**.
+- Distinguish errors such as *module not found*, *parameter incompatibility*, *missing Python dependency*, and *unsupported target platform*.
+- Design version manifests, EEs, test matrices, canaries, behavioral evaluation methods, and recovery workflows when upgrades fail.
+- Build a read-only lab on `localhost` to verify module loading before touching real machines.
 
-## 1. “Tương thích” có nhiều tầng
+## 1. "Compatibility" has multiple layers
 
-Giả sử role dùng `community.general.ini_file` để cấu hình một tệp INI và dùng `ansible.builtin.service` để khởi chạy ứng dụng. Sau khi nâng cấp collection hoặc EE, có ít nhất sáu tầng cần xác nhận:
+Suppose a role uses `community.general.ini_file` to configure an INI file and `ansible.builtin.service` to start an application. After upgrading a collection or EE, at least six layers must be confirmed:
 
-| Tầng | Câu hỏi | Lỗi điển hình |
+| Layer | Question | Typical error |
 | --- | --- | --- |
-| **1. Phân giải tên** | FQCN của module có tồn tại trong collection hiện tại? | `couldn't resolve module/action` |
-| **2. `ansible-core` ↔ collection** | Collection có công bố hỗ trợ phiên bản `ansible-core` đang chạy? | Cảnh báo `requires_ansible`, plugin không nạp được |
-| **3. API module** | Tên, kiểu, giá trị của tham số và giá trị trả về còn giống trước? | `unsupported parameters`, kiểu dữ liệu không hợp lệ |
-| **4. Runtime dependencies** | Python, SDK và thư viện có ở đúng nơi plugin/module thực thi? | `Failed to import required Python library` |
-| **5. Nền tảng đích** | Module còn hỗ trợ OS, package manager, network OS/API hoặc cloud service đang quản lý? | Lệnh sai nền tảng, OS/API không được hỗ trợ |
-| **6. Hành vi vận hành** | Check mode, idempotency, diff, handler, rollback và tác động thực tế có đúng không? | Playbook “xanh” nhưng thay đổi bất ngờ |
+| **1. Name resolution** | Does the module FQCN exist in the current collection? | `couldn't resolve module/action` |
+| **2. `ansible-core` ↔ collection** | Does the collection declare support for the running `ansible-core` version? | `requires_ansible` warning, plugin fails to load |
+| **3. Module API** | Are parameter names, types, values, and return values unchanged? | `unsupported parameters`, invalid data type |
+| **4. Runtime dependencies** | Are Python, SDKs, and libraries present where the plugin/module executes? | `Failed to import required Python library` |
+| **5. Target platform** | Does the module still support the managed OS, package manager, network OS/API, or cloud service? | Wrong platform command, unsupported OS/API |
+| **6. Operational behavior** | Are check mode, idempotency, diff, handlers, rollback, and actual effects still right? | Playbook turns "green" yet causes unexpected changes |
 
-Nói cách khác, tương thích ở tầng 1–4 là **điều kiện kỹ thuật để chạy được**, còn tầng 5–6 quyết định **có nên đưa nâng cấp vào production**.
+In other words, compatibility at layers 1–4 is the **technical prerequisite to run**, whereas layers 5–6 determine **whether the upgrade should go to production**.
 
 ```mermaid
 flowchart TD
-    A["Bản ansible-core và EE dự kiến"] --> B["Collection + metadata hỗ trợ"]
-    B --> C["Plugin/FQCN và API module"]
+    A["Planned ansible-core and EE"] --> B["Collection + support metadata"]
+    B --> C["Plugin/FQCN and module API"]
     C --> D["Python, SDK, runtime dependencies"]
-    D --> E["Inventory, OS/API và quyền trên đích"]
-    E --> F["Converge, idempotence và verify"]
-    F --> G{"Tất cả tiêu chí đạt?"}
-    G -->|Không| X["Giữ bản cũ, điều tra nguyên nhân"]
-    G -->|Có| H["Canary rồi triển khai theo đợt"]
+    D --> E["Inventory, OS/API, and target permissions"]
+    E --> F["Converge, idempotence, and verify"]
+    F --> G{"All criteria met?"}
+    G -->|No| X["Keep old version, investigate root cause"]
+    G -->|Yes| H["Canary then phased rollout"]
 ```
 
-**Quy tắc:** không dùng kết quả `ansible-galaxy collection install` để thay thế kiểm tra bằng `ansible-doc` và bài thử thật trên môi trường đại diện.
+**Rule:** never substitute `ansible-galaxy collection install` output for verification via `ansible-doc` and real testing in a representative environment.
 
-## 2. Phân biệt ba thành phần thường bị gộp làm một
+## 2. Distinguishing three components often lumped together
 
 ### 2.1. `ansible-core`
 
-`ansible-core` cung cấp trình thực thi Ansible, CLI như `ansible-playbook`, một tập module/plugin `ansible.builtin`, cơ chế inventory, kết nối và xử lý playbook. Việc nâng `ansible-core` có thể thay đổi:
+`ansible-core` provides the Ansible execution engine, CLI tools like `ansible-playbook`, a set of `ansible.builtin` modules/plugins, inventory mechanisms, connections, and playbook processing. Upgrading `ansible-core` can change:
 
-- Phiên bản Python được hỗ trợ ở **controller/Execution Environment**.
-- Khả năng làm việc với Python trên **managed node**.
-- Cách xử lý Jinja2, biến, warnings, plugin loader hoặc các option.
-- Các API nền tảng mà collection bên ngoài dựa vào.
+- Supported Python versions on the **controller/Execution Environment**.
+- Compatibility with Python on **managed nodes**.
+- Jinja2, variable, warning, plugin loader, or option handling.
+- Underlying APIs relied upon by external collections.
 
-Do đó, nâng core là thay đổi có phạm vi rộng hơn nâng một module riêng lẻ.
+Therefore, upgrading core has a broader scope than upgrading a single module.
 
-### 2.2. Gói `ansible` và Ansible collections
+### 2.2. The `ansible` package and Ansible collections
 
-Trong môi trường Python, gói cộng đồng `ansible` là một cách phân phối `ansible-core` cùng tập collections được chọn. Ngược lại, cài riêng `ansible-core` không có nghĩa mọi module trong `community.general`, `amazon.aws`, `cisco.ios` hoặc `ansible.posix` đã hiện diện.
+In Python environments, the community `ansible` package is a way of distributing `ansible-core` alongside a curated set of collections. Conversely, installing `ansible-core` alone does not mean modules in `community.general`, `amazon.aws`, `cisco.ios`, or `ansible.posix` are present.
 
-Một playbook dùng:
+A playbook using:
 
 ```yaml
-- name: Đảm bảo một thư mục tồn tại
+- name: Ensure a directory exists
   ansible.builtin.file:
     path: /opt/example-app
     state: directory
 ```
 
-thường không cần collection ngoài cho module `file`. Nhưng task:
+typically does not require an external collection for the `file` module. However, the task:
 
 ```yaml
-- name: Ghi tham số INI
+- name: Write INI parameter
   community.general.ini_file:
     path: /etc/example-app/app.ini
     section: main
@@ -81,124 +81,124 @@ thường không cần collection ngoài cho module `file`. Nhưng task:
     value: "true"
 ```
 
-cần collection `community.general` tương thích được cài và tìm thấy. Hai module có vòng đời phân phối và yêu cầu phụ thuộc khác nhau.
+needs a compatible `community.general` collection installed and discoverable. The two modules have different distribution lifecycles and dependency requirements.
 
 ### 2.3. Execution Environment
 
-Trong AWX/Automation Controller hoặc pipeline chạy container, **EE image** có thể quyết định phiên bản `ansible-core`, collections, Python libraries và hệ điều hành controller. Việc một developer vừa cài collection mới trên laptop **không làm thay đổi EE đã phát hành**.
+In AWX/Automation Controller or container-based pipelines, the **EE image** can determine the `ansible-core` version, collections, Python libraries, and controller OS. A developer installing a new collection on a laptop **does not change a published EE**.
 
-Vì thế, một upgrade production thường bao gồm *một tổ hợp phiên bản*, không phải chỉ số phiên bản duy nhất:
+Consequently, a production upgrade typically involves *a combination of versions*, not just a single version number:
 
 ```text
 Controller / EE image digest
-  ├── Python runtime trên controller
+  ├── Python runtime on controller
   ├── ansible-core
   ├── community.general / amazon.aws / cisco.ios / ...
   ├── boto3, botocore, jmespath, requests, ...
-  └── các plugin và dependency khác
+  └── other plugins and dependencies
 
 Managed nodes
   ├── Ubuntu / Debian / RHEL / Windows / network OS / ...
-  └── Python hoặc API tại nơi module thực thi
+  └── Python or API where the module executes
 ```
 
-## 3. Đọc `requires_ansible`: điều kiện cần, chưa phải toàn bộ hợp đồng
+## 3. Reading `requires_ansible`: a necessary condition, not the full contract
 
-Nhiều Ansible collections công bố yêu cầu phiên bản core trong metadata `meta/runtime.yml` bằng khóa **`requires_ansible`**. Ví dụ cấu trúc minh họa:
+Many Ansible collections publish core version requirements in `meta/runtime.yml` using the **`requires_ansible`** key. Illustrative structure:
 
 ```yaml
 ---
 requires_ansible: ">=2.16.0"
 ```
 
-Ý nghĩa: maintainer collection công bố phạm vi core được hỗ trợ theo cú pháp giới hạn phiên bản tương ứng. **Giá trị trên chỉ là ví dụ định dạng**, không phải yêu cầu của một collection cụ thể. Một collection có thể công bố khoảng phiên bản khác hoặc cập nhật chính sách hỗ trợ theo từng release.
+Meaning: the collection maintainer declares the supported core version range using corresponding version-constraint syntax. **The value above is only a format example**, not the requirement of a specific collection. A collection may publish a different version range or update its support policy per release.
 
-### Quy trình đọc yêu cầu
+### Procedure for checking requirements
 
-1. Xác định tên và **phiên bản collection đang dùng**, không chỉ tên trong repository.
-2. Xem metadata `requires_ansible` của đúng bản release, release notes và tài liệu hỗ trợ.
-3. So sánh với `ansible-core` thực tế trong CLI/EE.
-4. Kiểm tra cả những giới hạn khác: Python, operating system, SDK, cloud API/network OS.
-5. Chạy bài thử đối với các module thực tế mà role đang gọi.
+1. Identify the name and **exact collection version in use**, not merely the name in the repository.
+2. Check the `requires_ansible` metadata, release notes, and support documentation for that exact release.
+3. Compare against the actual `ansible-core` in the CLI/EE.
+4. Check other constraints as well: Python, operating system, SDK, cloud API/network OS.
+5. Run tests for the actual modules the role invokes.
 
-Một số bản Ansible có thể hiển thị cảnh báo khi collection tuyên bố không hỗ trợ phiên bản core đang chạy. **Không coi việc cài đặt vẫn hoàn tất hoặc playbook không in warning là bằng chứng tương thích tuyệt đối**. Quy tắc kiểm tra metadata và mức độ cưỡng chế có thể khác theo phiên bản và cấu hình; phải đối chiếu tài liệu của bộ công cụ đang sử dụng.
+Some Ansible versions may print a warning when a collection declares it does not support the running core version. **Do not treat a completed installation or a playbook printing no warnings as absolute proof of compatibility.** Metadata check rules and enforcement levels can vary by version and configuration; cross-check the documentation of the toolchain you are using.
 
-### Phân biệt khai báo hỗ trợ và kiểm chứng thực tế
+### Distinguishing declared support from real verification
 
-| Bằng chứng | Kết luận được | Chưa kết luận được |
+| Evidence | Can conclude | Cannot yet conclude |
 | --- | --- | --- |
-| `requires_ansible` khớp | Bộ đôi core/collection nằm trong dải maintainer công bố | Mọi module sẽ đúng trên mọi managed OS |
-| `ansible-galaxy collection list` thấy version | Môi trường đang kiểm tra có collection tại một search root | Plugin đã nạp được hoặc đúng EE của job |
-| `ansible-doc` mở được FQCN | Plugin được loader tìm và đọc tài liệu trong môi trường hiện tại | Task sẽ thành công khi kết nối API/host |
-| `--syntax-check` qua | Playbook parse được các phần kiểm tra tĩnh liên quan | Service/ứng dụng chạy và idempotent |
-| Molecule/test integration qua | Những scenario và nền tảng được kiểm tra đã đáp ứng kỳ vọng | Tất cả loại host hoặc các nhánh chưa thử đều an toàn |
-| Canary đạt | Có bằng chứng runtime trên phạm vi canary | Rollout toàn cụm không còn rủi ro |
+| `requires_ansible` matches | Core/collection pair falls within maintainer-declared range | Every module works correctly on every managed OS |
+| `ansible-galaxy collection list` shows version | Inspected environment has the collection in a search root | Plugin loads properly or matches job's EE |
+| `ansible-doc` opens FQCN | Loader finds and reads documentation in current environment | Task will succeed when connecting to API/host |
+| `--syntax-check` passes | Playbook parses the checked static sections | Service/app runs and is idempotent |
+| Molecule/integration tests pass | Tested scenarios and platforms meet expectations | All host types or untested branches are safe |
+| Canary succeeds | Runtime evidence within canary scope | Full-cluster rollout carries no remaining risk |
 
-## 4. Chụp lại hiện trạng trước khi thay phiên bản
+## 4. Capturing current state before changing versions
 
-Để so sánh trước/sau upgrade, đầu tiên cần xác định **cái gì đang thực thi**, không dựa vào trí nhớ “máy này đã cài Ansible 2.x”.
+To compare before/after an upgrade, first determine **what is actually executing**, instead of relying on memory like "this machine has Ansible 2.x".
 
-### 4.1. Bộ lệnh khảo sát
+### 4.1. Inspection command set
 
 ```bash
-# Chạy trong chính terminal/runner/EE cần đánh giá
+# Run in the exact terminal/runner/EE being evaluated
 ansible --version
 ansible-playbook --version
 ansible-galaxy --version
 
-# Đọc các cấu hình đã thay đổi so với mặc định
+# Read settings changed from defaults
 ansible-config dump --only-changed
 
-# Liệt kê những collection mà môi trường này phát hiện
+# List collections detected by this environment
 ansible-galaxy collection list
 
-# Xem tài liệu đúng FQCN và đúng loại plugin
+# View documentation for exact FQCN and plugin type
 ansible-doc -t module ansible.builtin.copy
 ansible-doc -t module community.general.ini_file
 ```
 
-Cần lưu **phiên bản, nguồn cài đặt, Python executable, config file, collections path và image digest** vào báo cáo thay đổi. Một bản `ansible-playbook` có thể nằm trong virtual environment khác với bản `ansible-galaxy` mà người vận hành vừa dùng để cài collection.
+Save the **versions, installation sources, Python executable, config file, collections path, and image digest** into the change record. `ansible-playbook` could reside in a different virtual environment from the `ansible-galaxy` command an operator just used to install a collection.
 
-Nếu muốn kiểm tra một search root riêng:
+If you want to inspect a specific search root:
 
 ```bash
 ansible-galaxy collection list -p ./.ansible/collections
 ```
 
-Kết quả từ `-p` chỉ chứng minh các collection có trong root đó; phải xác nhận **`ansible-playbook` thực sự dùng cùng root** qua cấu hình và môi trường.
+Results from `-p` only prove collections exist in that root; confirm that **`ansible-playbook` actually uses that same root** through configuration and environment.
 
-### 4.2. Nên ghi gì trong “baseline compatibility record”?
+### 4.2. What to record in a "baseline compatibility record"?
 
-| Thành phần | Giá trị cần ghi |
+| Component | Value to record |
 | --- | --- |
-| Nguồn playbook/role | Git commit SHA đã duyệt |
-| Python runtime của controller | Version và executable trong EE/venv |
-| Ansible | `ansible-core` version và đường dẫn |
+| Playbook/role source | Approved Git commit SHA |
+| Controller Python runtime | Version and executable inside EE/venv |
+| Ansible | `ansible-core` version and path |
 | Collections | Namespace, collection name, pinned version |
-| EE | Image registry và immutable digest |
-| Python dependencies | SDK/libs và versions dùng bởi plugin |
-| Managed targets | OS/version, Python trên host, network OS/API |
-| Playbook interface | Module FQCN + tham số/trạng thái sử dụng |
-| Kết quả hiện tại | Syntax, check, converge, idempotence, verify |
-| Quản trị | Owner, môi trường, thời điểm thử, kết quả |
+| EE | Image registry and immutable digest |
+| Python dependencies | SDKs/libs and versions used by plugins |
+| Managed targets | OS/version, host Python, network OS/API |
+| Playbook interface | Module FQCN + parameters/states used |
+| Current results | Syntax, check, converge, idempotence, verify |
+| Governance | Owner, environment, test timestamp, outcome |
 
-Mục đích là có điểm đối chiếu khi upgrade thay đổi hành vi: “đã chạy hôm qua” không phải bằng chứng đủ khi không biết hôm qua dùng EE nào.
+The goal is a reference point when an upgrade alters behavior: "it worked yesterday" is insufficient evidence if you do not know which EE ran yesterday.
 
-## 5. Module API: kiểm tra tham số chứ không chỉ tên
+## 5. Module API: check parameters, not just names
 
-Sau khi thay collection, module có thể giữ nguyên FQCN nhưng **thay đổi hợp đồng API**, ví dụ:
+After replacing a collection, a module may keep the same FQCN while **changing its API contract**, for example:
 
-- Một option bị đổi tên, bỏ alias cũ hoặc bị deprecate.
-- Giá trị mặc định thay đổi, làm task chưa khai báo đầy đủ có hành vi khác.
-- Kiểu dữ liệu của option hoặc các giá trị `choices` thay đổi.
-- `state` có thêm/bớt giá trị hoặc thay đổi cách xử lý resource.
-- Dạng trả về `register` có trường khác, làm task sau đọc sai.
-- Cách module báo `changed`, xử lý check mode/diff mode và lỗi API thay đổi.
+- An option is renamed, drops an old alias, or is deprecated.
+- A default value changes, altering behavior for tasks that did not specify it explicitly.
+- Option data types or `choices` values change.
+- `state` adds/removes values or changes how resources are handled.
+- The `register` return structure has different fields, breaking downstream tasks.
+- How the module reports `changed`, handles check mode/diff mode, and reports API errors changes.
 
-Ví dụ playbook:
+Playbook example:
 
 ```yaml
-- name: Ghi mục cấu hình INI
+- name: Write INI configuration entry
   community.general.ini_file:
     path: /tmp/app.ini
     section: app
@@ -208,168 +208,168 @@ Ví dụ playbook:
   register: ini_change
 ```
 
-Trước nâng cấp, cần tra **bản module thực sự sẽ dùng**:
+Before upgrading, look up the **exact module version that will be used**:
 
 ```bash
 ansible-doc -t module community.general.ini_file
 
-# Tóm tắt options nếu bản ansible-doc hỗ trợ
+# Option summary if supported by this ansible-doc version
 ansible-doc -t module -s community.general.ini_file
 ```
 
-Đối chiếu tên `path`, `section`, `option`, `value`, `mode`, hành vi khi mục đã tồn tại và kết quả `ini_change.changed`. Tên module vẫn được nhận diện **không có nghĩa task dùng tham số hợp lệ** với version mới.
+Cross-check `path`, `section`, `option`, `value`, `mode`, behavior when the entry already exists, and `ini_change.changed`. A recognized module name **does not mean the task's parameters are valid** in the new version.
 
-### Phân biệt cảnh báo deprecation và module bị xóa
+### Distinguishing deprecation warnings from removed modules
 
-| Quan sát | Diễn giải | Hướng xử lý |
+| Observation | Interpretation | Action |
 | --- | --- | --- |
-| Deprecated option warning | Cú pháp cũ có thể còn chạy nhưng sẽ bị bỏ về sau | Sửa option, kiểm thử trên cả version hiện tại và version mới |
-| Plugin redirect/alias | Loader có thể điều hướng tên cũ sang tên mới | Cập nhật FQCN chuẩn theo tài liệu release |
-| `couldn't resolve module/action` | Loader không tìm thấy plugin theo tên hiện tại | Kiểm tra FQCN, collection, search path, redirects |
-| `Unsupported parameters` | Đã nhận module nhưng API không nhận tham số | Đọc `ansible-doc` đúng version, sửa playbook |
-| Chạy được nhưng output khác | API hoặc hành vi runtime đổi | Kiểm tra release notes, assertions, idempotence |
+| Deprecated option warning | Old syntax still runs but will be removed later | Update option, test on both current and new versions |
+| Plugin redirect/alias | Loader may route old name to new name | Update to canonical FQCN per release docs |
+| `couldn't resolve module/action` | Loader cannot find plugin under current name | Check FQCN, collection, search path, redirects |
+| `Unsupported parameters` | Module found but API rejects parameter | Read `ansible-doc` for exact version, update playbook |
+| Runs yet output differs | API or runtime behavior changed | Check release notes, assertions, idempotence |
 
-Trong metadata collection, các định tuyến/redirect/plugin metadata có thể được khai báo qua `plugin_routing` trong `meta/runtime.yml`. Không nên dựa vào một redirect cũ sẽ tồn tại vĩnh viễn: nếu release mới loại bỏ redirect, mã dùng tên cũ có thể thất bại.
+In collection metadata, routing/redirect/plugin metadata may be declared via `plugin_routing` in `meta/runtime.yml`. Do not rely on an old redirect remaining forever: if a new release removes the redirect, code using the old name can fail.
 
-### FQCN giúp gì khi upgrade?
+### How does FQCN help during upgrades?
 
-Một task ghi `community.general.ini_file` cho thấy rõ module phụ thuộc collection `community.general`. Nếu chỉ dùng short name `ini_file`, người review còn phải biết **ngữ cảnh tìm kiếm collections** mới xác định được module nào sẽ được nạp.
+A task written as `community.general.ini_file` clearly shows the module depends on the `community.general` collection. Using only the short name `ini_file` forces reviewers to know the **collection search context** to determine which module gets loaded.
 
-Sử dụng FQCN là khuyến nghị để giảm mơ hồ, nhưng **không tự xác minh provenance hoặc tính tương thích của mã**. Vẫn phải pin và kiểm tra collection thật sự được tải.
+Using FQCNs is recommended to reduce ambiguity, though **it does not by itself verify provenance or code compatibility**. You must still pin and verify the actual collection loaded.
 
-## 6. Python và SDK: kiểm tra đúng nơi module thực thi
+## 6. Python and SDKs: check where the module actually executes
 
-Đây là nguyên nhân thường gặp khi upgrade core/collection và các plugins bỗng báo lỗi import.
+This is a common failure point when upgrading core/collections and plugins suddenly raise import errors.
 
-### 6.1. Controller/EE và managed host là hai môi trường khác nhau
+### 6.1. Controller/EE and managed host are two distinct environments
 
-| Thành phần | Nơi thường cần dependency | Ví dụ |
+| Component | Where dependency is typically needed | Example |
 | --- | --- | --- |
-| Lookup/filter/action plugin | Controller hoặc EE | Filter cần thư viện Python ngoài core |
-| Module Linux thực thi qua SSH | Managed host | Python/interpreter và library dùng bởi module trên host |
-| Module cloud được delegate tới localhost | Controller/EE | AWS SDK như `boto3`, `botocore` |
+| Lookup/filter/action plugin | Controller or EE | Filter requiring a Python library outside core |
+| Linux module running over SSH | Managed host | Python/interpreter and libraries used by the module on host |
+| Cloud module delegated to localhost | Controller/EE | AWS SDKs such as `boto3`, `botocore` |
 | Network connection/plugin | Controller/EE | `ansible.netcommon`, SDK/network transport |
-| Một module/action đặc thù | Theo tài liệu module | Có thể phối hợp cả controller và managed node |
+| Specialized module/action | Per module documentation | May involve both controller and managed node |
 
-**Không cài SDK vào tất cả máy chỉ để chữa một lỗi import.** Hãy đọc thông báo lỗi và xác nhận nơi module/plugin thật sự chạy.
+**Do not install SDKs on every machine just to silence an import error.** Read the error message and confirm where the module/plugin actually runs.
 
-Ví dụ tác vụ cloud chỉ đọc, thực thi ở controller:
+Read-only cloud task executing on the controller:
 
 ```yaml
 ---
-- name: Truy vấn tài nguyên cloud bằng module đã kiểm thử
+- name: Query cloud resources with tested module
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Lấy thông tin EC2 theo quyền cloud read-only
+    - name: Fetch EC2 info using read-only cloud permissions
       amazon.aws.ec2_instance_info:
         region: ap-southeast-1
       register: ec2_info
       no_log: true
 ```
 
-Đoạn này **không phải lab có thể chạy khi chưa chuẩn bị**: nó cần collection `amazon.aws`, SDK phù hợp trong Python thực thi module, danh tính AWS có quyền đọc và cấu hình vùng/địa chỉ mạng. Trong production, nên giới hạn filter và quyền IAM; không dùng API quản trị cloud để kiểm chứng một thay đổi Ansible nếu quyền đó không cần thiết.
+This snippet **is not a ready-to-run lab without preparation**: it requires the `amazon.aws` collection, a suitable SDK in the Python running the module, an AWS identity with read permissions, and region/network configuration. In production, restrict filters and IAM permissions; never use cloud admin APIs to verify an Ansible change if those privileges are unnecessary.
 
-### 6.2. Python controller khi nâng `ansible-core`
+### 6.2. Controller Python when upgrading `ansible-core`
 
-Các bản `ansible-core` có thể thay đổi dải Python mà **controller** hỗ trợ. Khi build EE mới, hãy xác nhận cả hai ràng buộc:
+`ansible-core` releases can change the Python range supported by the **controller**. When building a new EE, verify both constraints:
 
 ```text
-Python của EE/controller
+Python of EE/controller
           ↓
-ansible-core tương thích
+Compatible ansible-core
           ↓
-collection hỗ trợ bản core đó
+Collection supporting that core version
           ↓
-Python libraries mà collection cần
+Python libraries required by the collection
 ```
 
-Nếu collection chỉ hỗ trợ một phạm vi core khác, việc nâng Python đơn lẻ không giải quyết được lỗi; cần chọn **tổ hợp phiên bản** tương thích.
+If a collection only supports a different core range, upgrading Python alone will not fix the error; choose a **compatible version combination**.
 
-### 6.3. Python trên managed node
+### 6.3. Python on managed nodes
 
-Khi role quản lý Debian, RHEL, Ubuntu hoặc máy Linux cũ, Ansible có thể cần chạy module trên Python của **host đích**. Nâng core/collection có thể làm một phiên bản Python cũ không còn phù hợp.
+When roles manage Debian, RHEL, Ubuntu, or older Linux machines, Ansible may need to run modules on the **target host's** Python. Upgrading core/collections can make an older Python version incompatible.
 
 ```yaml
-- name: Kiểm tra Python trên managed host Linux
+- name: Check Python on Linux managed hosts
   hosts: lab_linux
   gather_facts: true
   tasks:
-    - name: Ghi nhận interpreter đang sử dụng
+    - name: Record interpreter in use
       ansible.builtin.debug:
         msg: >-
-          {{ inventory_hostname }} dùng
+          {{ inventory_hostname }} uses
           {{ ansible_facts['python']['executable'] }}
 ```
 
-Playbook trên cần quyền kết nối tới máy lab và Python đủ để thu thập facts. Nó không sửa host nhưng output có thể chứa đường dẫn nội bộ. Có thể dùng `ansible_python_interpreter` để trỏ tới interpreter phù hợp, **nhưng không dùng override như cách che việc OS/Python không được core hỗ trợ**; phải kiểm tra lifecycle của máy đích.
+The playbook above requires connectivity to lab machines and enough Python to gather facts. It does not modify hosts, though output may contain internal paths. `ansible_python_interpreter` can point to an appropriate interpreter, **but do not use an override to mask an OS/Python unsupported by core**; check the target machine's lifecycle.
 
-### 6.4. Phân tích lỗi qua tầng
+### 6.4. Analyzing errors by layer
 
 ```text
 ERROR! couldn't resolve module/action 'amazon.aws.ec2_instance_info'
 ```
 
-Tập trung vào collection, FQCN và search path.
+Focus on collections, FQCN, and search path.
 
 ```text
 Failed to import the required Python library (boto3 or botocore)
 ```
 
-Tập trung vào **Python runtime tại nơi module thực thi** và package tương ứng.
+Focus on the **Python runtime where the module executes** and the corresponding package.
 
 ```text
 Unsupported parameters for (...) module
 ```
 
-Tập trung vào **hợp đồng tham số của module version hiện tại**.
+Focus on the **parameter contract of the current module version**.
 
 ```text
 UNREACHABLE! ...
 ```
 
-Tập trung vào inventory, connection, credential và network. Đây không mặc nhiên là lỗi collection, dù upgrade có thể đã làm thay đổi transport plugin hoặc mặc định kết nối.
+Focus on inventory, connection, credentials, and network. This is not automatically a collection bug, though an upgrade may have changed transport plugins or connection defaults.
 
-## 7. Kiểm tra yêu cầu của nền tảng và API đích
+## 7. Checking target platform and API requirements
 
-Một collection hỗ trợ `ansible-core` mới không nhất thiết hỗ trợ mọi phiên bản:
+A collection that supports a new `ansible-core` does not necessarily support every version of:
 
-- Ubuntu/Debian/RHEL/Windows và package manager đi kèm.
-- Cisco IOS, Junos, firewall OS hoặc API network device.
-- Kubernetes API và tài nguyên đang dùng.
-- AWS/Azure/GCP API, SDK và chính sách xác thực.
-- Hệ điều hành trong container, systemd hoặc môi trường không có Python.
+- Ubuntu/Debian/RHEL/Windows and their accompanying package managers.
+- Cisco IOS, Junos, firewall OS, or network device APIs.
+- Kubernetes APIs and resources in use.
+- AWS/Azure/GCP APIs, SDKs, and authentication policies.
+- Container OSes, systemd, or Python-less environments.
 
-Ví dụ: `cisco.ios.ios_interfaces` không tự hoạt động trên Junos chỉ vì cả hai là thiết bị mạng. Cần đúng network OS, collection và connection plugin. Hoặc một module quản lý package trên Linux có thể đổi backend khi distro đổi phiên bản, khiến tên gói hoặc tham số không còn phù hợp.
+For example, `cisco.ios.ios_interfaces` will not automatically work on Junos merely because both are network devices. You need the right network OS, collection, and connection plugin. Similarly, a Linux package management module may switch backends across distro versions, making package names or parameters incompatible.
 
-### Ma trận tương thích mẫu
+### Sample compatibility matrix
 
-| Nhóm đích | OS/API và Python cần kiểm tra | Môi trường chạy Ansible | Thử nghiệm bắt buộc |
+| Target group | OS/API and Python to check | Ansible runtime environment | Mandatory tests |
 | --- | --- | --- | --- |
-| Ubuntu web servers | Ubuntu LTS được hỗ trợ, Python, apt, systemd | EE có core + collection của role | Package, template, service, idempotence |
-| RHEL-based app servers | RHEL/Rocky được hỗ trợ, Python, DNF | Core + module cần thiết | Package names, service name, SELinux |
-| Windows servers | Windows/PowerShell, WinRM hoặc PSRP | `ansible.windows`, connection plugins | Credential, module Windows, reboot behavior |
-| Cisco IOS switches | IOS/IOS XE và thiết bị tương thích | `cisco.ios`, `ansible.netcommon`, `network_cli` | Show/read-only trước, change canary và management reachability |
-| Cloud API automation | API, IAM, Python SDK | Collection cloud + SDK trong EE | Read-only API, check/diff, thay đổi trên resource lab |
-| Kubernetes workload | K8s API, client library | Collection k8s + client tương thích | Apply trên namespace test, readiness, rollback |
+| Ubuntu web servers | Supported Ubuntu LTS, Python, apt, systemd | EE with core + role collections | Packages, templates, services, idempotence |
+| RHEL-based app servers | Supported RHEL/Rocky, Python, DNF | Core + required modules | Package names, service names, SELinux |
+| Windows servers | Windows/PowerShell, WinRM or PSRP | `ansible.windows`, connection plugins | Credentials, Windows modules, reboot behavior |
+| Cisco IOS switches | IOS/IOS XE and compatible devices | `cisco.ios`, `ansible.netcommon`, `network_cli` | Show/read-only first, canary change, management reachability |
+| Cloud API automation | API, IAM, Python SDK | Cloud collection + SDK in EE | Read-only API, check/diff, changes on lab resources |
+| Kubernetes workloads | K8s API, client library | k8s collection + compatible client | Apply in test namespace, readiness, rollback |
 
-Mỗi ô phải được điền bằng **phiên bản cụ thể của tổ chức**, không chỉ tên nền tảng. Ví dụ “Ubuntu LTS” không đủ nếu một role hỗ trợ 22.04 nhưng chưa kiểm thử 24.04.
+Each cell must be filled with the **organization's specific versions**, not just platform names. For instance, "Ubuntu LTS" is insufficient if a role supports 22.04 but has not been tested on 24.04.
 
-## 8. Tạo dependency manifest có thể tái lập
+## 8. Creating a reproducible dependency manifest
 
-Nâng cấp thiếu kiểm soát thường bắt đầu từ:
+Uncontrolled upgrades often start with:
 
 ```bash
-# Không phải quy trình production có thể tái lập
+# Not a reproducible production process
 ansible-galaxy collection install community.general
 ```
 
-Lệnh không chỉ định version có thể chọn bản khác ở các thời điểm khác nhau, tùy nguồn và trạng thái môi trường. Cách phù hợp là **ghi rõ collections và versions** cùng quy trình review.
+A command without a version may pick different releases at different times depending on sources and environment state. The proper approach is **specifying collections and versions** alongside a review workflow.
 
 ### 8.1. `collections/requirements.yml`
 
-Ví dụ cấu trúc manifest:
+Example manifest structure:
 
 ```yaml
 ---
@@ -380,9 +380,9 @@ collections:
     version: "1.6.2"
 ```
 
-Đây là **các version minh họa cách pin**, không phải đề xuất về bản mới nhất hay ma trận tương thích được xác minh. Trước khi sử dụng, phải kiểm tra các release đó còn tồn tại ở nguồn của tổ chức, được phép dùng và phù hợp với `ansible-core` mục tiêu.
+These are **illustrative versions showing pinning syntax**, not recommendations for the latest release or a verified compatibility matrix. Before use, verify those releases still exist in your organization's sources, are approved, and match the target `ansible-core`.
 
-Lệnh cài vào root riêng của project:
+Command to install into a project-specific root:
 
 ```bash
 ansible-galaxy collection install \
@@ -392,41 +392,41 @@ ansible-galaxy collection install \
 ansible-galaxy collection list -p ./.ansible/collections
 ```
 
-Đường dẫn collection search root cần trỏ tới **thư mục cha chứa `ansible_collections`**. Nếu cài vào `.ansible/collections`, bảo đảm `ansible.cfg` hoặc `ANSIBLE_COLLECTIONS_PATH` được cấu hình để `ansible-playbook` nhìn thấy chính root đó. Chỉ cài và list trong một root không chứng minh job CI/EE đang dùng nó.
+The collection search root path must point to the **parent directory containing `ansible_collections`**. If installing into `.ansible/collections`, ensure `ansible.cfg` or `ANSIBLE_COLLECTIONS_PATH` is configured so `ansible-playbook` sees that exact root. Installing and listing in one root alone does not prove CI/EE jobs use it.
 
-### 8.2. Pin cả runtime và EE
+### 8.2. Pin both runtime and EE
 
-Đối với dự án chạy AWX/Controller, nên ghi nhận:
+For projects running AWX/Controller, record:
 
 ```text
 release manifest:
-  source_commit: <commit đã review>
-  execution_environment: <image>@sha256:<digest đã kiểm thử>
-  ansible_core: <version đã kiểm thử>
-  collections: <tập version đã kiểm thử>
-  python_libraries: <các version cần thiết>
-  targets: <OS/API matrix đã kiểm thử>
+  source_commit: <reviewed commit>
+  execution_environment: <image>@sha256:<tested digest>
+  ansible_core: <tested version>
+  collections: <tested version set>
+  python_libraries: <required versions>
+  targets: <tested OS/API matrix>
 ```
 
-Cấu trúc trên là **danh mục kiểm soát**, không phải cú pháp mặc định của Ansible. Cách thực thi có thể dùng EE build pipeline, Python requirement constraints, manifest artifact và registry của tổ chức. Nên lưu digest/khóa phiên bản để tránh image tag `latest` thay đổi trong lúc triển khai.
+The structure above is a **control checklist**, not default Ansible syntax. Enforcement can use an EE build pipeline, Python requirement constraints, manifest artifacts, and an organizational registry. Save digests/pinned versions to prevent mutable `latest` image tags from changing during deployment.
 
-### 8.3. Pin version chưa phải bảo vệ supply chain hoàn chỉnh
+### 8.3. Version pinning alone is not complete supply chain protection
 
-FQCN và exact version giúp giảm thay đổi không chủ đích, nhưng vẫn cần:
+FQCNs and exact versions reduce unintended drift, yet you still need to:
 
-- Chỉ tải từ nguồn registry/repository được phép.
-- Kiểm tra tính toàn vẹn artifact và provenance theo chính sách.
-- Review thay đổi dependency và release notes.
-- Giới hạn quyền cập nhật Execution Environment và plugin search path.
-- Không chạy code chưa được review trong job được cấp secrets production.
+- Download only from authorized registries/repositories.
+- Verify artifact integrity and provenance per policy.
+- Review dependency changes and release notes.
+- Restrict permissions to update Execution Environments and plugin search paths.
+- Never run unreviewed code in jobs granted production secrets.
 
-Một collection là **mã thực thi**; nâng cấp nó cần quy trình bảo mật tương tự thay đổi role/playbook.
+A collection is **executable code**; upgrading it requires security governance similar to role/playbook changes.
 
-## 9. Lab: kiểm tra collection và module an toàn trên localhost
+## 9. Lab: safely testing collections and modules on localhost
 
-Lab này xác nhận **phiên Ansible thấy module, module nhận đúng tham số và hành vi file idempotent**. Nó không yêu cầu SSH, nâng quyền hoặc tài nguyên cloud.
+This lab confirms **Ansible sees the module, the module accepts the parameters, and file behavior is idempotent**. It requires no SSH, privilege escalation, or cloud resources.
 
-### 9.1. Chuẩn bị cấu trúc
+### 9.1. Prepare structure
 
 ```text
 upgrade-compat-lab/
@@ -435,7 +435,7 @@ upgrade-compat-lab/
 ├── collections/
 │   └── requirements.yml
 ├── compat.yml
-└── .compat-output/       # Chỉ được tạo khi chạy playbook
+└── .compat-output/       # Created only when running the playbook
 ```
 
 **`inventory.ini`**
@@ -462,13 +462,13 @@ collections:
     version: "10.0.0"
 ```
 
-Version minh họa phải được thay bằng bản đã kiểm thử với core đang dùng, nếu môi trường của bạn không tương thích.
+The illustrative version must be replaced with one tested against your active core if incompatible in your environment.
 
-### 9.2. Playbook thực hành `compat.yml`
+### 9.2. Practice playbook `compat.yml`
 
 ```yaml
 ---
-- name: Kiểm tra module ngoài core trên localhost
+- name: Test external-to-core module on localhost
   hosts: compat_lab
   gather_facts: false
   connection: local
@@ -478,13 +478,13 @@ Version minh họa phải được thay bằng bản đã kiểm thử với cor
     test_file: "{{ test_dir }}/app.ini"
 
   tasks:
-    - name: Tạo thư mục chỉ chứa artifact lab
+    - name: Create directory containing lab artifacts only
       ansible.builtin.file:
         path: "{{ test_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Ghi key INI bằng module của community.general
+    - name: Write INI key using community.general module
       community.general.ini_file:
         path: "{{ test_file }}"
         section: app
@@ -493,292 +493,292 @@ Version minh họa phải được thay bằng bản đã kiểm thử với cor
         mode: "0600"
       register: compat_result
 
-    - name: Kiểm tra file được tạo và quyền truy cập
+    - name: Check created file and permissions
       ansible.builtin.stat:
         path: "{{ test_file }}"
       register: result_stat
 
-    - name: Xác nhận trạng thái mong muốn
+    - name: Confirm desired state
       ansible.builtin.assert:
         that:
           - result_stat.stat.exists
           - result_stat.stat.isreg
           - result_stat.stat.mode == '0600'
-        fail_msg: "Module không tạo tệp đúng hợp đồng lab."
+        fail_msg: "Module did not create file per lab contract."
 
-    - name: Ghi trạng thái changed của module
+    - name: Record module changed status
       ansible.builtin.debug:
         msg: "ini_file.changed={{ compat_result.changed }}"
 ```
 
-Playbook chỉ ghi `.compat-output/app.ini` trong thư mục bài lab. Nó không truy cập những máy khác. Với môi trường kiểm thử, dùng một workspace riêng và dữ liệu giả; không đặt thư mục lab trên vùng chia sẻ chứa secrets.
+The playbook writes only `.compat-output/app.ini` inside the lab directory. It does not touch any other machines. For testing environments, use an isolated workspace and dummy data; never place the lab directory on a shared area holding secrets.
 
-### 9.3. Chạy theo thứ tự
+### 9.3. Run in sequence
 
-Trong thư mục `upgrade-compat-lab`:
+Inside `upgrade-compat-lab`:
 
 ```bash
-# Khảo sát bản Ansible và config đang nạp
+# Inspect loaded Ansible and config
 ansible --version
 ansible-config dump --only-changed
 
-# Cài collection được pin vào root của lab
+# Install pinned collection into the lab root
 ansible-galaxy collection install \
   -r collections/requirements.yml \
   -p ./.ansible/collections
 
-# Xác nhận version/module và API của bản vừa cài
+# Confirm version/module and API of the installed release
 ansible-galaxy collection list -p ./.ansible/collections
 ansible-doc -t module community.general.ini_file
 
-# Kiểm tra playbook và host scope
+# Check playbook and host scope
 ansible-playbook -i inventory.ini compat.yml --syntax-check
 ansible-playbook -i inventory.ini compat.yml --list-hosts
 
-# Thử thật nhưng chỉ trên localhost lab
+# Actual run on lab localhost only
 ansible-playbook -i inventory.ini compat.yml
 ansible-playbook -i inventory.ini compat.yml
 ```
 
-Lần đầu có thể ghi `changed: true` ở task tạo tệp/INI. Lần hai, nếu trạng thái đã đúng và module giữ được idempotency với đầu vào này, task ghi INI **dự kiến** báo `changed: false`. Kết quả cụ thể cần kiểm tra ở output thật; đừng khẳng định mọi phiên bản sẽ giống nhau chỉ vì tên module không đổi.
+The first run may report `changed: true` on the file/INI creation tasks. On the second run, if state is already correct and the module preserves idempotency for these inputs, the INI task is **expected** to report `changed: false`. Check actual output; do not assert every version behaves identically merely because the module name is unchanged.
 
-### 9.4. Lab chứng minh gì?
+### 9.4. What does the lab prove?
 
-| Kiểm tra | Bằng chứng | Giới hạn |
+| Check | Evidence | Limitation |
 | --- | --- | --- |
-| `ansible-galaxy collection list` | Collection có trong root lab | Không chứng minh module API phù hợp |
-| `ansible-doc` | Plugin được nhận diện, tài liệu options truy cập được | Không thay kiểm thử runtime |
-| `--syntax-check` | Playbook parse được | Chưa ghi/đọc file thật |
-| Chạy lần đầu | Module hoạt động trên localhost lab | Chưa chứng minh kết quả trên production |
-| Chạy lần hai | Quan sát khả năng idempotent ở một cấu hình | Chưa đại diện cho mọi option/module |
+| `ansible-galaxy collection list` | Collection exists in lab root | Does not prove module API fits |
+| `ansible-doc` | Plugin recognized, options docs accessible | Does not replace runtime testing |
+| `--syntax-check` | Playbook parses | Does not read/write real files |
+| First run | Module works on lab localhost | Does not prove production outcome |
+| Second run | Observes idempotency for one config | Does not represent all options/modules |
 
-Nếu mục tiêu nâng cấp là module `cisco.ios` hoặc `amazon.aws`, lab này chỉ chứng minh **nguyên tắc kiểm tra**; cần thêm scenario tương ứng trên thiết bị/cloud test và dependency đặc thù.
+If the upgrade target is `cisco.ios` or `amazon.aws` modules, this lab only demonstrates the **verification principle**; you need matching scenarios on test devices/cloud and specific dependencies.
 
-## 10. Ma trận kiểm thử khi nâng cấp
+## 10. Test matrix for upgrades
 
-Một phiên bản mới cần được thử với đủ các kết hợp mà hệ thống **cam kết hỗ trợ**. Tuy nhiên, không cần test mọi tổ hợp có thể tưởng tượng; hãy chọn matrix theo thực tế inventory, role và mức độ rủi ro.
+A new version must be tested against all combinations the system **commits to supporting**. However, you do not need to test every imaginable permutation; select the matrix based on actual inventory, roles, and risk level.
 
-### 10.1. Ví dụ ma trận theo vai trò
+### 10.1. Example role-based matrix
 
-| Role/workload | Core cũ + collection cũ | Core mới + collection cũ | Core mới + collection mới |
+| Role/workload | Old core + old collection | New core + old collection | New core + new collection |
 | --- | --- | --- | --- |
-| `baseline_linux` trên Ubuntu | Baseline đã hoạt động | Kiểm tra compatibility core | Kiểm tra tổng thể + runtime |
-| `baseline_linux` trên RHEL | Baseline đã hoạt động | Kiểm tra interpreter/DNF | Kiểm tra package/SELinux |
-| `network_backup` trên IOS | Baseline đọc-only | Kiểm tra connection plugins | Kiểm tra lệnh, facts và backup |
-| `cloud_inventory` trên AWS | Baseline discovery | Kiểm tra EE/Python SDK | Kiểm tra plugin filters/grouping |
+| `baseline_linux` on Ubuntu | Working baseline | Check core compatibility | Full + runtime check |
+| `baseline_linux` on RHEL | Working baseline | Check interpreter/DNF | Check packages/SELinux |
+| `network_backup` on IOS | Read-only baseline | Check connection plugins | Check commands, facts, and backup |
+| `cloud_inventory` on AWS | Discovery baseline | Check EE/Python SDK | Check plugin filters/grouping |
 
-Đây là một *ma trận thiết kế*, không phải các tổ hợp đều được khẳng định tương thích. Nếu core mới + collection cũ **không nằm trong phạm vi `requires_ansible` công bố**, không nên ép chạy để “kiểm tra may rủi” trên production; chọn các bản mục tiêu hợp lệ hoặc thử trong môi trường cô lập nhằm đánh giá kế hoạch chuyển đổi.
+This is a *design matrix*; not every combination is guaranteed compatible. If new core + old collection **falls outside declared `requires_ansible`**, do not force it to "test your luck" in production; choose valid target versions or test in an isolated environment to plan the transition.
 
-### 10.2. Các loại kiểm thử và giới hạn
+### 10.2. Test types and limitations
 
-| Công cụ/phương pháp | Phát hiện tốt | Không đủ để kết luận |
+| Tool/method | Good at detecting | Insufficient to conclude |
 | --- | --- | --- |
-| `ansible-doc` | FQCN, tham số, tài liệu, module resolution | Nền tảng đích và API hoạt động |
-| `ansible-playbook --syntax-check` | Cú pháp YAML/playbook, một số lỗi resolution | Runtime đầy đủ, dynamic includes, trạng thái thực |
-| `ansible-lint` | Quy ước, FQCN, anti-pattern và một số lỗi tĩnh | Tương thích OS/API hoặc secret leakage ở runtime |
-| `--check --diff` | Dự báo thay đổi ở module hỗ trợ | Mọi task đều mô phỏng được, không lộ secret |
-| Molecule | Converge, idempotence, verify trên platform test | Các môi trường ngoài matrix được bảo đảm |
-| `ansible-test sanity` | Kiểm tra code/plugin theo chuẩn dành cho tác giả collection | Tác động vận hành khi chạy qua inventory thật |
-| Integration test staging | Module + runtime + OS/API tương ứng | Production topology, lưu lượng và dữ liệu thật |
-| Canary | Tác động trên phạm vi nhỏ của môi trường thực | Toàn bộ cụm hoặc mọi nhánh ít gặp an toàn |
+| `ansible-doc` | FQCN, parameters, docs, module resolution | Target platform and live API behavior |
+| `ansible-playbook --syntax-check` | YAML/playbook syntax, some resolution errors | Full runtime, dynamic includes, real state |
+| `ansible-lint` | Conventions, FQCN, anti-patterns, some static errors | OS/API compatibility or runtime secret leakage |
+| `--check --diff` | Predicts changes on supported modules | Every task can be simulated, no secret exposure |
+| Molecule | Converge, idempotence, verify on test platforms | Environments outside matrix are guaranteed |
+| `ansible-test sanity` | Code/plugin checks per collection author standards | Operational impact when run over real inventory |
+| Staging integration tests | Module + matching runtime + OS/API | Production topology, traffic, and real data |
+| Canary | Impact on a small slice of real environment | Whole cluster or rare branches are safe |
 
-Đối với **tác giả collection**, `ansible-test` có thể cung cấp các kiểm tra sanity/unit/integration phù hợp. Đối với **người tiêu thụ collection bên thứ ba**, thông thường ưu tiên test role/playbook đang gọi module trên đúng phiên bản EE và nền tảng, không mặc định phải chạy toàn bộ test suite nội bộ của maintainer.
+For **collection authors**, `ansible-test` provides suitable sanity/unit/integration checks. For **third-party collection consumers**, testing the roles/playbooks invoking the modules against the exact EE and target platforms is usually preferred over running the maintainer's internal test suite.
 
-### 10.3. Chạy kiểm thử song song nhiều môi trường CI
+### 10.3. Running parallel CI test environments
 
-Khi có hai ứng viên core/collection, CI có thể build hai môi trường **cô lập**, rồi chạy chung các scenario:
+When evaluating core/collection candidates, CI can build two **isolated** environments and run shared scenarios:
 
 ```text
 CI matrix:
-  env A: EE hiện tại, core và collections đã pin
-  env B: EE ứng viên, core và collections mục tiêu
+  env A: current EE, pinned core and collections
+  env B: candidate EE, target core and collections
 
-Mỗi env:
+Each env:
   1. ansible --version / collection list
-  2. ansible-doc các FQCN đang dùng
+  2. ansible-doc on used FQCNs
   3. lint + syntax
-  4. Molecule hoặc integration trên test host
-  5. kiểm tra idempotence, assertions, logs
+  4. Molecule or integration on test hosts
+  5. check idempotence, assertions, logs
 ```
 
-Không chia sẻ chung thư mục Python packages hoặc mutable collection directory giữa hai test job, vì việc cài vào cùng root có thể khiến kết quả phụ thuộc thứ tự chạy.
+Do not share Python package directories or mutable collection directories between test jobs, as installing into the same root can make results depend on execution order.
 
-## 11. Khi nâng nhiều thứ cùng lúc: tránh đánh mất nguyên nhân
+## 11. When upgrading multiple things at once: avoid losing the root cause
 
-Nếu thay đồng thời:
+If you simultaneously change:
 
 - `ansible-core`,
-- tất cả collections lên bản mới nhất,
+- all collections to latest,
 - Python runtime,
 - EE base image,
-- OS của managed hosts,
+- managed host OS,
 
-thì khi một playbook lỗi sẽ rất khó xác định nguyên nhân. Một kế hoạch dễ chẩn đoán hơn là **thử những bước thay đổi được kiểm soát**, miễn các kết hợp trung gian nằm trong phạm vi hỗ trợ.
+then when a playbook fails it becomes very hard to pinpoint the cause. A more diagnosable plan **tests controlled change increments**, provided intermediate combinations remain within supported ranges.
 
-### Mẫu quy trình có kiểm soát
+### Controlled workflow model
 
-1. **Baseline:** chạy test với EE và versions hiện tại, ghi nhận output.
-2. **Đánh giá metadata:** chọn phiên bản core và collection có dải hỗ trợ giao nhau; kiểm tra Python và SDK.
-3. **Kiểm thử từng biến số trong môi trường cô lập:** đổi core hoặc collection theo thứ tự phù hợp ma trận support.
-4. **Kiểm thử tổ hợp mục tiêu:** build EE hoàn chỉnh, chạy lint, syntax, Molecule và integration.
-5. **Canary:** thử trên một host/nhóm có khả năng quan sát và phục hồi.
-6. **Triển khai theo batch:** theo dõi health, `changed`, failures và metrics trước khi chuyển batch.
-7. **Đóng thay đổi:** lưu versions, digest, bằng chứng và tài liệu rollback.
+1. **Baseline:** run tests with current EE and versions; record output.
+2. **Metadata evaluation:** pick core and collection versions with overlapping support ranges; check Python and SDKs.
+3. **Test individual variables in isolation:** change core or collections in an order consistent with the support matrix.
+4. **Test target combination:** build complete EE, run lint, syntax, Molecule, and integration.
+5. **Canary:** test on a host/group with observability and recovery.
+6. **Batch rollout:** monitor health, `changed`, failures, and metrics before advancing batches.
+7. **Close change:** save versions, digest, evidence, and rollback docs.
 
-Một số nâng cấp bắt buộc thay nhiều thành phần cùng lúc vì bộ cũ/mới **không có cặp tương thích trung gian**. Trong trường hợp đó, vẫn dùng các EE cô lập và thử toàn bộ candidate trước khi áp dụng, thay vì buộc production chạy một tổ hợp không được hỗ trợ.
+Some upgrades force changing multiple components together because old/new sets **have no compatible intermediate pair**. In that case, still use isolated EEs and test the full candidate before applying, rather than forcing production onto an unsupported combination.
 
 ```mermaid
 flowchart TD
-    A["Baseline với EE hiện tại"] --> B["Đọc release notes và requires_ansible"]
-    B --> C{"Có tổ hợp core/collection hợp lệ?"}
-    C -->|Không| D["Đổi kế hoạch hoặc chọn bản tương thích khác"]
-    C -->|Có| E["Build EE ứng viên được pin"]
+    A["Baseline with current EE"] --> B["Read release notes and requires_ansible"]
+    B --> C{"Valid core/collection combination?"}
+    C -->|No| D["Adjust plan or pick another compatible version"]
+    C -->|Yes| E["Build pinned candidate EE"]
     E --> F["Static checks + Molecule + integration"]
-    F --> G{"Qua tất cả quality gates?"}
-    G -->|Không| H["Giữ EE cũ, điều tra và sửa"]
-    G -->|Có| I["Canary với host đại diện"]
-    I --> J{"Health/idempotence/API đạt?"}
-    J -->|Không| H
-    J -->|Có| K["Rollout theo batch + audit"]
+    F --> G{"All quality gates passed?"}
+    G -->|No| H["Keep old EE, investigate and fix"]
+    G -->|Yes| I["Canary on representative hosts"]
+    I --> J{"Health/idempotence/API acceptable?"}
+    J -->|No| H
+    J -->|Yes| K["Batch rollout + audit"]
 ```
 
-## 12. Lỗi nâng cấp phổ biến và hướng điều tra
+## 12. Common upgrade errors and investigation steps
 
-| Triệu chứng | Khả năng gây lỗi | Cách xác minh |
+| Symptom | Potential cause | How to verify |
 | --- | --- | --- |
-| `couldn't resolve module/action` | FQCN sai, collection thiếu, sai search path, plugin bị xóa | `ansible-doc`, `collection list`, effective config |
-| `requires_ansible` warning | Collection công bố dải core khác bản đang chạy | Metadata bản release và `ansible --version` |
-| `Unsupported parameters` | Thay đổi module API, redirect sang plugin khác | `ansible-doc` đúng version, release notes |
-| `Failed to import boto3/botocore` | Python SDK thiếu trong nơi thực thi | Kiểm tra EE/interpreter và dependency manifest |
-| Module không chạy trên Ubuntu/RHEL cũ | Interpreter hoặc package manager không còn tương thích | OS version/Python thực, matrix platform |
-| Network task lỗi sau upgrade | Network collection hoặc connection plugin thay đổi | `ansible_network_os`, EE, protocol và thiết bị lab |
-| Cloud dynamic inventory rỗng | Filter/API/IAM/plugin/SDK có thể thay đổi | `ansible-inventory`, sync log, vùng và quyền |
-| `--syntax-check` qua nhưng runtime fail | Thiếu dependency, phiên bản API hoặc auth/host | Chạy test trên môi trường đúng và xét traceback |
-| Idempotence fail lần hai | Thay đổi handling/default/changed reporting | Molecule, diff và trạng thái thực |
-| AWX job lỗi, laptop chạy được | EE image, project revision hoặc path khác | Kiểm tra Job Template, digest, manifest EE |
-| Kết quả `register` bị đổi | Collection/module trả các trường khác | Đối chiếu output không nhạy cảm từ bản cũ/mới |
-| Một batch production lỗi sau canary | Distro/role/topology khác hoặc feature ít gặp | Dừng batch, đối chiếu compatibility matrix |
+| `couldn't resolve module/action` | Wrong FQCN, missing collection, wrong search path, removed plugin | `ansible-doc`, `collection list`, effective config |
+| `requires_ansible` warning | Collection declares a different core range than running version | Release metadata and `ansible --version` |
+| `Unsupported parameters` | Module API change, redirected to another plugin | `ansible-doc` for exact version, release notes |
+| `Failed to import boto3/botocore` | Missing Python SDK where module runs | Inspect EE/interpreter and dependency manifest |
+| Module fails on older Ubuntu/RHEL | Interpreter or package manager no longer compatible | Actual OS version/Python, platform matrix |
+| Network task fails after upgrade | Network collection or connection plugin changed | `ansible_network_os`, EE, protocol, and lab device |
+| Cloud dynamic inventory empty | Filter/API/IAM/plugin/SDK may have changed | `ansible-inventory`, sync logs, region, and permissions |
+| `--syntax-check` passes yet runtime fails | Missing dependency, API version, or auth/host issue | Run test in right environment and read traceback |
+| Idempotence fails on second run | Handling/default/`changed` reporting changed | Molecule, diff, and actual state |
+| AWX job fails, laptop passes | Different EE image, project revision, or paths | Check Job Template, digest, EE manifest |
+| `register` output changed | Collection/module returns different fields | Compare non-sensitive output between old/new |
+| Production batch fails after canary | Different distro/role/topology or rare feature | Stop batch, compare compatibility matrix |
 
-### Một lỗi có thể có nhiều lớp
+### One error can have multiple layers
 
-Ví dụ `community.general.ini_file` không được tìm thấy sau khi nâng EE. Có thể do:
+For example, `community.general.ini_file` is not found after upgrading an EE. It might be because:
 
-1. `community.general` không nằm trong image mới.
-2. Collection đã được bundle nhưng search path trong job khác.
-3. Module bị đổi/loại bỏ ở version mới.
-4. Job thực sự chạy image digest cũ, không phải image vừa build.
+1. `community.general` is absent from the new image.
+2. Collection was bundled, yet the job's search path differs.
+3. Module was renamed/removed in the new version.
+4. Job actually ran the old image digest, not the newly built one.
 
-Điều tra **tên, phiên bản, nơi cài và nơi chạy** trước khi kết luận chỉ cần thêm một dòng `ansible-galaxy collection install`.
+Investigate **name, version, install location, and execution location** before assuming you just need another `ansible-galaxy collection install` line.
 
-## 13. Nâng cấp trong AWX/Automation Controller
+## 13. Upgrading in AWX/Automation Controller
 
-AWX/Controller tách biệt **Project**, **Inventory**, **Credentials**, **Job Template** và **Execution Environment**. Một job production có thể tải playbook mới nhưng vẫn chạy với EE cũ; ngược lại, EE mới có thể chứa module khác với bản mà playbook đã kiểm thử.
+AWX/Controller separates **Project**, **Inventory**, **Credentials**, **Job Template**, and **Execution Environment**. A production job might pull a new playbook yet still run with an old EE; conversely, a new EE might contain a different module than the playbook was tested against.
 
-### Các bước xác minh
+### Verification steps
 
-1. Ghi lại **Project revision** và source repository đã được duyệt.
-2. Xác định Job Template sử dụng **EE image/digest** nào; không chỉ xem tên hiển thị.
-3. So sánh EE ứng viên và EE hiện tại: core, Python, collections, SDK và `ansible.cfg`.
-4. Đối với Inventory Source động, kiểm tra **EE dùng để sync inventory**, vì nó có thể khác EE chạy Job Template.
-5. Kiểm tra khả năng phân giải FQCN và plugin trong chính EE ứng viên.
-6. Chạy Job Template lab/staging với cùng cấu hình credentials type nhưng quyền hạn thấp hơn.
-7. Bật approval/khóa deployment khi nâng các jobs sản xuất; có rollback sang EE digest trước đó.
-8. Giám sát job history và health trên host, không chỉ trạng thái `successful`.
+1. Record the approved **Project revision** and source repository.
+2. Identify which **EE image/digest** the Job Template uses; do not check only the display name.
+3. Compare candidate EE vs current EE: core, Python, collections, SDKs, and `ansible.cfg`.
+4. For dynamic Inventory Sources, inspect the **EE used to sync inventory**, as it may differ from the Job Template EE.
+5. Verify FQCN and plugin resolution inside the candidate EE itself.
+6. Run lab/staging Job Templates with the same credential types but lower privileges.
+7. Enable approvals/deployment locks when upgrading production jobs; keep rollback to the previous EE digest ready.
+8. Monitor job history and host health, not only `successful` status.
 
-Không nên sửa bằng cách cài trực tiếp Python package hoặc collection vào container EE đang chạy. Khi job mới dùng container khác, thay đổi tạm đó có thể biến mất. Hãy **cập nhật manifest, build lại EE, thử nghiệm rồi phát hành image bất biến**.
+Never fix issues by installing Python packages or collections directly into a running EE container. When a new job launches another container, temporary edits vanish. **Update the manifest, rebuild the EE, test, and publish an immutable image.**
 
-### Hai nguồn lỗi với inventory động
+### Two error sources with dynamic inventory
 
-| Tình huống | Nơi kiểm tra |
+| Situation | Where to check |
 | --- | --- |
-| `amazon.aws.aws_ec2` không được nhận diện lúc Inventory Source Sync | Source EE có collection `amazon.aws`? Inventory plugin có được hỗ trợ bởi core version đó? |
-| Inventory Source Sync thành công nhưng playbook dùng `amazon.aws.ec2_instance_info` lỗi import | Job EE hoặc Python nơi module chạy có `boto3` và SDK cần thiết không? |
+| `amazon.aws.aws_ec2` unrecognized during Inventory Source Sync | Does the Source EE have `amazon.aws`? Is the inventory plugin supported by that core version? |
+| Inventory Source Sync succeeds yet playbook using `amazon.aws.ec2_instance_info` fails import | Does the Job EE or Python where the module runs have `boto3` and required SDKs? |
 
-Không suy rằng *một* job thành công chứng minh tất cả EE liên quan cùng tương thích.
+Do not assume *one* succeeding job proves all related EEs are compatible.
 
-## 14. Bảo mật trong quá trình thử nghiệm nâng cấp
+## 14. Security during upgrade testing
 
-Quá trình chẩn đoán thường đòi log chi tiết và hiển thị version. Tuy nhiên:
+Diagnostics often require detailed logs and version displays. However:
 
-- Không in toàn bộ environment của runner; có thể chứa token/Vault password.
-- Không chia sẻ private SSH key, cloud credentials hoặc tệp state để “kiểm tra dependency”.
-- Không chạy PR chưa review với secrets production chỉ để xem syntax có qua không.
-- Không sử dụng một collection mới không rõ nguồn trong EE giữ prod credentials.
-- Không bật `--diff` vô điều kiện cho task render file chứa secret; dùng `diff: false`, `no_log: true` khi cần.
-- Không tắt host-key checking hoặc nới IAM để che lỗi runtime sau nâng cấp.
-- Không tiếp tục rollout nếu số host trong inventory thay đổi bất thường sau khi nâng plugin dynamic inventory.
+- Never print the entire runner environment; it may hold tokens/Vault passwords.
+- Never share private SSH keys, cloud credentials, or state files just to "check dependencies".
+- Never run unreviewed PRs with production secrets merely to see if syntax passes.
+- Never use an unvetted new collection inside an EE holding prod credentials.
+- Never enable `--diff` unconditionally for tasks rendering files containing secrets; use `diff: false`, `no_log: true` as needed.
+- Never disable host-key checking or widen IAM permissions to mask post-upgrade runtime errors.
+- Never continue rollout if inventory host counts change unexpectedly after upgrading a dynamic inventory plugin.
 
-### Phân biệt Vault và tính tương thích
+### Distinguishing Vault from compatibility
 
-Ansible Vault mã hóa dữ liệu **lúc lưu trữ**. Sau khi nâng core hoặc collection, lỗi giải mã có thể liên quan vault ID, secret nguồn hoặc cách job cấp credential; không phải cứ thay collection là có thể giải quyết. Cũng không nên giải mã toàn bộ `group_vars` ra plaintext để một plugin mới “đọc được”. Điều tra đúng lớp: version/credential/variable loader/role API, đồng thời giữ bí mật trong giới hạn quyền được phép.
+Ansible Vault encrypts data **at rest**. After upgrading core or a collection, decryption errors may relate to Vault IDs, secret sources, or how the job supplies credentials; swapping collections does not necessarily fix them. Nor should you decrypt all `group_vars` into plaintext so a new plugin can "read them". Investigate the right layer—version/credential/variable loader/role API—while keeping secrets within authorized bounds.
 
-## 15. Checklist nâng cấp có thể tái sử dụng
+## 15. Reusable upgrade checklist
 
-| Giai đoạn | Câu hỏi bắt buộc | Tiêu chí qua |
+| Phase | Mandatory question | Pass criterion |
 | --- | --- | --- |
-| Khảo sát | Đã chụp core, Python, collections, EE và host matrix? | Baseline rõ và tái tạo được |
-| Đánh giá metadata | `requires_ansible`, release notes và phiên bản API có phù hợp? | Không có tổ hợp ngoài support policy |
-| Kiểm tra dependency | SDK/library nằm đúng nơi plugin chạy? | Import/module runtime hoạt động |
-| Kiểm tra tên | FQCN/roles/plugin redirects có hợp lệ? | `ansible-doc` nhận diện plugin |
-| Parse | Playbook/role có syntax và option hợp lệ? | `--syntax-check`, lint đạt |
-| Chạy thử | Trạng thái mong muốn và idempotence có đúng? | Test lab/Molecule đạt |
-| Môi trường | OS/API/thiết bị nằm trong matrix được hỗ trợ? | Test đại diện từng lớp |
-| Canary | Host và service còn healthy? | Readiness/version/metrics đạt |
-| Rollout | Có khóa triển khai, giới hạn batch, giám sát? | Không phát hiện lỗi vượt ngưỡng |
-| Khôi phục | EE cũ, manifest cũ và runbook còn sẵn? | Có đường dừng/đảo thay đổi hợp lệ |
-| Audit | Ghi nhận versions, actor, scope và kết quả? | Có bằng chứng không chứa secret |
+| Survey | Captured core, Python, collections, EE, and host matrix? | Clear, reproducible baseline |
+| Metadata review | Do `requires_ansible`, release notes, and API versions align? | No combinations outside support policy |
+| Dependency check | Are SDKs/libraries where plugins actually run? | Imports/module runtime work |
+| Name check | Are FQCNs/roles/plugin redirects valid? | `ansible-doc` recognizes plugins |
+| Parse | Are playbooks/roles syntactically and option-valid? | `--syntax-check`, lint pass |
+| Trial run | Are desired state and idempotence right? | Lab/Molecule tests pass |
+| Environment | Are OS/API/devices within supported matrix? | Representative tests per tier |
+| Canary | Are hosts and services healthy? | Readiness/version/metrics pass |
+| Rollout | Are deploy locks, batch limits, monitoring in place? | No errors above threshold |
+| Recovery | Are old EE, old manifest, and runbook ready? | Valid stop/revert path exists |
+| Audit | Recorded versions, actor, scope, and results? | Secret-free evidence archived |
 
-## 16. Bài tập tình huống
+## 16. Case-study exercises
 
-**Tình huống 1 — `requires_ansible`.** Collection mới có metadata yêu cầu một phiên bản `ansible-core` cao hơn bản EE hiện tại. Nhưng lệnh `ansible-galaxy collection install` vẫn chạy xong. Có nên triển khai không?
+**Scenario 1 — `requires_ansible`.** A new collection has metadata requiring a higher `ansible-core` version than the current EE. Yet `ansible-galaxy collection install` finishes cleanly. Should you deploy?
 
-> **Đáp án gợi ý:** Chưa. Cài đặt thành công không chứng minh collection nằm trong dải core được hỗ trợ. Phải chọn tổ hợp version phù hợp, build EE tương ứng và chạy test trước khi triển khai.
+> **Suggested answer:** Not yet. A successful install does not prove the collection falls within the supported core range. Select a compatible version combination, build the corresponding EE, and run tests before deploying.
 
-**Tình huống 2 — Module còn tên nhưng đổi option.** `ansible-doc` nhận được FQCN, `--syntax-check` hoặc runtime báo `Unsupported parameters`. Hãy xác định lớp lỗi.
+**Scenario 2 — Module keeps name but changes option.** `ansible-doc` resolves the FQCN, yet `--syntax-check` or runtime reports `Unsupported parameters`. Identify the error layer.
 
-> **Đáp án gợi ý:** Lỗi thuộc **API module**, không phải collection discovery thuần túy. Đọc options/release notes của đúng version, sửa task hoặc pin version tương thích.
+> **Suggested answer:** The error belongs to the **module API**, not pure collection discovery. Read options/release notes for that exact version, update the task, or pin a compatible version.
 
-**Tình huống 3 — Thiếu SDK.** `amazon.aws.ec2_instance_info` được loader tìm thấy nhưng lúc chạy báo thiếu `boto3`. Cần cài thư viện ở đâu?
+**Scenario 3 — Missing SDK.** `amazon.aws.ec2_instance_info` is found by the loader yet fails at runtime missing `boto3`. Where should the library be installed?
 
-> **Đáp án gợi ý:** Ở **môi trường Python nơi module thực sự chạy**. Nếu task delegate tới localhost trong EE, dependency cần nằm ở EE, không phải tự động trên EC2 target.
+> **Suggested answer:** In the **Python environment where the module actually executes**. If the task delegates to localhost inside the EE, the dependency must be in the EE, not automatically on the target EC2 instance.
 
-**Tình huống 4 — Laptop khác AWX.** Developer nâng collection trên laptop rồi thông báo “đã kiểm tra, mọi thứ ổn”; AWX Job Template vẫn dùng một EE cũ. Kết luận được gì?
+**Scenario 4 — Laptop differs from AWX.** A developer upgrades a collection on a laptop and reports "tested, everything is fine"; the AWX Job Template still uses an old EE. What can be concluded?
 
-> **Đáp án gợi ý:** Chỉ có bằng chứng từ laptop. Cần kiểm tra Project revision, image digest EE, collection versions/SDK và test trong đúng EE của job.
+> **Suggested answer:** There is only evidence from the laptop. Check the Project revision, EE image digest, collection versions/SDKs, and test inside the job's actual EE.
 
-**Tình huống 5 — Bản core mới không nhận Python cũ.** Một nhóm host chạy Python rất cũ, trước đây được Ansible hỗ trợ. Sau nâng core, module remote lỗi. Có nên chỉ cài `boto3` lên controller?
+**Scenario 5 — New core drops old Python.** A host group runs a very old Python previously supported by Ansible. After upgrading core, remote modules fail. Should you just install `boto3` on the controller?
 
-> **Đáp án gợi ý:** Không. Đây có thể là vấn đề Python trên **managed node**; cần xác nhận dải Python mà core mới hỗ trợ, interpreter thực và kế hoạch nâng OS/Python hoặc giữ bộ công cụ tương thích.
+> **Suggested answer:** No. This may be a Python issue on the **managed node**; confirm the Python range supported by the new core, the actual interpreter, and plan OS/Python upgrades or keep a compatible toolchain.
 
-**Tình huống 6 — FQCN đổi.** Một module từng được gọi bằng short name, sau nâng cấp loader chọn module ở collection khác. Nên làm gì?
+**Scenario 6 — FQCN changed.** A module used to be called by short name; after upgrading, the loader picks a module from another collection. What should you do?
 
-> **Đáp án gợi ý:** Viết FQCN được phê duyệt, pin collection và kiểm tra plugin search path, sau đó thử lại API/semantics. Không dựa vào short name mơ hồ khi nâng cấp.
+> **Suggested answer:** Write the approved FQCN, pin the collection, inspect plugin search paths, then retest API/semantics. Avoid ambiguous short names during upgrades.
 
-**Tình huống 7 — Idempotency.** Task nâng cấp cài đặt chạy thành công nhưng lần thứ hai vẫn báo `changed` và restart service, dù cấu hình không đổi. Có thể coi upgrade đã đạt chưa?
+**Scenario 7 — Idempotency.** After upgrading, the install task succeeds yet reports `changed` and restarts the service on the second run even though config did not change. Is the upgrade acceptable?
 
-> **Đáp án gợi ý:** Chưa đạt tiêu chí idempotency mong muốn. Cần điều tra handler, `changed_when`, default hoặc hành vi module mới, đo tác động thực và điều chỉnh/test.
+> **Suggested answer:** It does not yet meet expected idempotency criteria. Investigate handlers, `changed_when`, defaults, or new module behavior, measure actual impact, and adjust/test.
 
-**Tình huống 8 — Inventory cloud.** Sau khi nâng `amazon.aws`, Inventory Source trả 0 host, trong khi AWS vẫn có 30 VM đang chạy. Có nên tự động tiếp tục triển khai trên inventory cũ?
+**Scenario 8 — Cloud inventory.** After upgrading `amazon.aws`, Inventory Source returns 0 hosts while AWS still has 30 running VMs. Should deployment proceed automatically on the old inventory?
 
-> **Đáp án gợi ý:** Không. Xác minh plugin, filter, credential, IAM, region, EE và trạng thái sync. Số lượng host bất thường phải là điều kiện chặn deploy.
+> **Suggested answer:** No. Verify the plugin, filters, credentials, IAM, region, EE, and sync status. Abnormal host counts must block deployment.
 
-**Tình huống 9 — Thay tất cả trong một lượt.** Nhóm nâng core, tất cả collections, Python của EE và OS cùng lúc. Khi CI fail, khó biết nguyên nhân. Đề xuất quy trình nào?
+**Scenario 9 — Changing everything at once.** The team upgrades core, all collections, EE Python, and OSes together. When CI fails, the root cause is unclear. What workflow do you propose?
 
-> **Đáp án gợi ý:** Thu thập baseline; đối chiếu support constraints; xây dựng và thử các tổ hợp được hỗ trợ trong môi trường cô lập; triển khai ứng viên tổng thể qua canary rồi batch. Không buộc chạy tổ hợp trung gian ngoài phạm vi hỗ trợ trên production.
+> **Suggested answer:** Capture a baseline; verify support constraints; build and test supported combinations in isolation; deploy the complete candidate via canary then batches. Do not force unsupported intermediate combinations into production.
 
-**Tình huống 10 — Rollback EE.** Một upgrade chỉ thay EE và collection, không thay DB schema hoặc format dữ liệu. Có thể rollback bằng cách đổi lại EE digest trước không?
+**Scenario 10 — EE rollback.** An upgrade only changed the EE and collections without altering DB schemas or data formats. Can you roll back by switching back to the previous EE digest?
 
-> **Đáp án gợi ý:** Có thể là bước khôi phục khả thi, nhưng **phải xác minh** các thay đổi đã được playbook mới áp dụng lên host có tương thích với EE/role cũ không. Đổi EE không tự đảo mọi file/config/service hoặc thay đổi không thể đảo.
+> **Suggested answer:** It can be a viable recovery step, but **you must verify** whether changes already applied by the new playbook to hosts are compatible with the old EE/role. Swapping the EE does not automatically revert files/configs/services or irreversible changes.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-1. **Tương thích là một chuỗi:** `ansible-core` → collection → module/plugin API → Python/SDK → OS/API đích → trạng thái vận hành.
-2. **Metadata `requires_ansible` là tín hiệu quan trọng nhưng chưa đủ.** Cần đọc release notes và kiểm thử những module thực tế đang dùng.
-3. **Đọc phiên bản từ đúng môi trường chạy:** laptop, venv, CI runner và AWX EE có thể khác nhau.
-4. **`ansible-doc` kiểm tra phân giải tên/API; test runtime kiểm tra hành vi.** Không dùng một phép kiểm thay tất cả.
-5. **Pin collections, Python dependencies và EE** để nâng cấp có thể tái tạo, so sánh và khôi phục.
-6. **Kiểm tra đúng nơi Python/library được sử dụng.** Nạp plugin ở controller/EE khác với chạy module trên managed host.
-7. **Nâng cấp theo matrix và canary**; ưu tiên giữ nguyên tác động cuối cùng, idempotency, health và quyền bảo mật.
-8. **Rollback công cụ không tự rollback dữ liệu hay cấu hình đã thay đổi.** Chuẩn bị runbook khôi phục phù hợp trước khi đưa nâng cấp lên production.
+1. **Compatibility is a chain:** `ansible-core` → collection → module/plugin API → Python/SDK → target OS/API → operational state.
+2. **`requires_ansible` metadata is an important signal but insufficient alone.** Read release notes and test the modules actually in use.
+3. **Inspect versions from the actual execution environment:** laptops, venvs, CI runners, and AWX EEs can all differ.
+4. **`ansible-doc` checks name/API resolution; runtime tests check behavior.** Never let one check substitute for all.
+5. **Pin collections, Python dependencies, and EEs** so upgrades are reproducible, comparable, and recoverable.
+6. **Verify Python/libraries where they are actually used.** Loading plugins in the controller/EE differs from running modules on managed hosts.
+7. **Upgrade via matrices and canaries**; prioritize preserving final state, idempotency, health, and security boundaries.
+8. **Tooling rollback does not automatically roll back altered data or configs.** Prepare an appropriate recovery runbook before pushing upgrades to production.
 
-Tài liệu tham khảo: [Ansible — Collection installation](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible — Collection metadata structure](https://docs.ansible.com/ansible/latest/dev_guide/developing_collections_structure.html), [Ansible — ansible-doc CLI](https://docs.ansible.com/ansible/latest/cli/ansible-doc.html), [Ansible — Python 3 Support](https://docs.ansible.com/ansible/latest/reference_appendices/python_3_support.html), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible — Interpreter discovery](https://docs.ansible.com/ansible/latest/reference_appendices/interpreter_discovery.html).
+References: [Ansible — Collection installation](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible — Collection metadata structure](https://docs.ansible.com/ansible/latest/dev_guide/developing_collections_structure.html), [Ansible — ansible-doc CLI](https://docs.ansible.com/ansible/latest/cli/ansible-doc.html), [Ansible — Python 3 Support](https://docs.ansible.com/ansible/latest/reference_appendices/python_3_support.html), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible — Interpreter discovery](https://docs.ansible.com/projects/ansible/latest/reference_appendices/interpreter_discovery.html).

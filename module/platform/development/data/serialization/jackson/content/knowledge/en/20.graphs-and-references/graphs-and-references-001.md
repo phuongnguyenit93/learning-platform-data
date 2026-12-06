@@ -1,16 +1,16 @@
-# Phân biệt dữ liệu dạng cây và đồ thị đối tượng có chu trình
+# Distinguishing Tree Data from Object Graphs with Cycles
 
-JSON được tổ chức theo cấu trúc lồng nhau: object chứa property, array chứa phần tử, mỗi value lại có thể là object hoặc array khác. Cấu trúc này tạo thành một **cây dữ liệu**. Trong Java, các object có thể tham chiếu lẫn nhau, nhiều object có thể cùng trỏ đến một instance, và một object có thể tham chiếu ngược về object đã tạo ra nó. Vì vậy, mô hình Java có thể là một **đồ thị đối tượng**, kể cả đồ thị có chu trình.
+JSON is organized in a nested structure: objects contain properties, arrays contain elements, and each value can in turn be another object or array. This structure forms a **data tree**. In Java, objects can reference one another, multiple objects can point to the same instance, and an object can reference back to the object that created it. Therefore, a Java model can be an **object graph**, including graphs with cycles.
 
-Sự khác biệt này rất quan trọng khi dùng Jackson. Object graph có thể chứa vòng tham chiếu mà JSON lồng nhau thông thường không biểu diễn trực tiếp được. Nếu serialize graph có chu trình mà không có chiến lược xử lý, Jackson có thể lặp đệ quy, báo lỗi hoặc tràn stack. Ngược lại, nếu graph có nhiều tham chiếu cùng đến một object, JSON mặc định có thể ghi nội dung object đó nhiều lần và khi đọc lại tạo ra các instance riêng.
+This difference is critical when using Jackson. An object graph may contain reference cycles that ordinary nested JSON cannot directly represent. If you serialize a graph with cycles without a handling strategy, Jackson may recurse repeatedly, throw an error, or overflow the stack. Conversely, if a graph has multiple references pointing to the same object, default JSON may write that object's content multiple times and create separate instances when read back.
 
-Để xử lý đúng, cần hiểu cấu trúc cây của JSON, cấu trúc tham chiếu của Java, rồi chọn cách biểu diễn phù hợp: chuyển graph thành DTO dạng cây, bỏ qua một chiều tham chiếu, dùng cặp managed/back reference, hoặc dùng object identity để giữ quan hệ tham chiếu.
+To handle this properly, you need to understand JSON's tree structure, Java's reference structure, and then choose an appropriate representation: convert the graph into a tree-shaped DTO, ignore one reference direction, use a managed/back reference pair, or use object identity to preserve reference relationships.
 
-## 1. Dữ liệu dạng cây là gì?
+## 1. What is tree data?
 
-Một cây dữ liệu có một node gốc. Các node con được nối từ node cha xuống dưới. Trong cây thông thường, mỗi node (trừ root) có một node cha và không có đường đi nào quay ngược về node đã đi qua.
+A data tree has one root node. Child nodes are connected downward from parent nodes. In a typical tree, each node (except the root) has one parent node, and there is no path leading back to an already-visited node.
 
-JSON object và array có thể lồng nhau:
+JSON objects and arrays can be nested:
 
 ~~~json
 {
@@ -32,7 +32,7 @@ JSON object và array có thể lồng nhau:
 }
 ~~~
 
-Có thể hình dung cấu trúc:
+You can visualize the structure:
 
 ~~~mermaid
 flowchart TD
@@ -49,54 +49,54 @@ flowchart TD
     E1 --> Q1[quantity]
 ~~~
 
-Đặc điểm của biểu diễn này:
+Characteristics of this representation:
 
-- Có một điểm bắt đầu là root.
-- Mỗi property hoặc phần tử nằm bên trong một object/array cha.
-- Dữ liệu được đi từ root xuống các nhánh con.
-- Không có cú pháp JSON chuẩn để một value nói rằng nó chính là object đã xuất hiện ở một vị trí khác.
-- Không có cú pháp JSON chuẩn để một node trỏ ngược lên cha của nó.
+- There is a single starting point: the root.
+- Every property or element resides inside a parent object/array.
+- Data flows downward from the root to child branches.
+- There is no standard JSON syntax for a value to declare that it is the same object appearing at another location.
+- There is no standard JSON syntax for a node to point back up to its parent.
 
-Một JSON document có thể lặp lại cùng nội dung ở nhiều nơi, nhưng mỗi lần xuất hiện vẫn là một value riêng trong document. JSON thuần không lưu khái niệm "hai vị trí này cùng tham chiếu đến một instance Java".
+A JSON document can repeat the same content in multiple places, but each occurrence is still a separate value in the document. Plain JSON does not store the concept that "these two locations reference the exact same Java instance."
 
-## 2. Đồ thị đối tượng Java là gì?
+## 2. What is a Java object graph?
 
-Trong Java, biến object lưu tham chiếu đến instance. Một instance có thể được nhiều object khác tham chiếu; một object cũng có thể giữ tham chiếu đến object khác. Khi biểu diễn các instance là node và các field tham chiếu là cạnh, ta có một đồ thị đối tượng (object graph).
+In Java, an object variable stores a reference to an instance. One instance can be referenced by multiple other objects; an object can also hold references to other objects. When representing instances as nodes and reference fields as edges, we have an object graph.
 
-Đồ thị có thể có:
-- Một object cha tham chiếu đến nhiều object con.
-- Một object con giữ tham chiếu ngược về object cha.
-- Hai object cùng tham chiếu đến một object thứ ba.
-- Các object tham chiếu vòng quanh thành chu trình.
-- Nhiều đường khác nhau dẫn đến cùng một instance.
+A graph can have:
+- A parent object referencing multiple child objects.
+- A child object holding a back reference to its parent object.
+- Two objects referencing the same third object.
+- Objects referencing one another in a loop to form a cycle.
+- Multiple different paths leading to the same instance.
 
-### 2.1. Tham chiếu một chiều
+### 2.1. Unidirectional reference
 
-Ví dụ Order tham chiếu đến Customer:
+For example, `Order` referencing `Customer`:
 
 ~~~java
 public class Order {
     private String id;
     private Customer customer;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public class Customer {
     private String name;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-Quan hệ Java:
+Java relationship:
 
 ~~~mermaid
 flowchart LR
     O[Order] --> C[Customer]
 ~~~
 
-Đây là quan hệ một chiều, không tạo chu trình. Jackson có thể serialize thành JSON lồng nhau một cách tự nhiên:
+This is a unidirectional relationship and does not create a cycle. Jackson can serialize it into nested JSON naturally:
 
 ~~~json
 {
@@ -107,27 +107,27 @@ flowchart LR
 }
 ~~~
 
-### 2.2. Tham chiếu hai chiều tạo chu trình
+### 2.2. Bidirectional reference creating a cycle
 
-Trong mô hình quan hệ cha-con, object cha thường giữ danh sách con, còn mỗi object con lại giữ tham chiếu về cha:
+In a parent-child relationship model, the parent object often holds a list of children, while each child object holds a reference back to the parent:
 
 ~~~java
 public class Department {
     private String name;
     private List<Employee> employees;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public class Employee {
     private String name;
     private Department department;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-Khi gắn quan hệ:
+When wiring the relationship:
 
 ~~~java
 Department department = new Department();
@@ -140,7 +140,7 @@ employee.setDepartment(department);
 department.setEmployees(List.of(employee));
 ~~~
 
-Đồ thị lúc này có chu trình:
+The graph now has a cycle:
 
 ~~~mermaid
 flowchart LR
@@ -148,15 +148,15 @@ flowchart LR
     E -->|department| D
 ~~~
 
-Nếu Jackson serialize Department, nó đi đến employees, rồi đến department của Employee, rồi lại đến employees của Department. Quá trình có thể lặp lại liên tục vì mỗi object lại dẫn về object đã đi qua.
+If Jackson serializes `Department`, it traverses to `employees`, then to `Employee`'s `department`, and then back to `Department`'s `employees`. The process can repeat indefinitely because each object leads back to an already-visited object.
 
-Đây là khác biệt căn bản giữa object graph và cây JSON: graph có cạnh quay về node cũ; JSON lồng nhau không có tham chiếu đối tượng như vậy.
+This is the fundamental difference between an object graph and a JSON tree: a graph has edges pointing back to previously visited nodes; nested JSON has no such object references.
 
-## 3. Chia sẻ cùng một instance cũng khác với lặp lại dữ liệu
+## 3. Sharing the same instance is also different from duplicating data
 
-Không phải chỉ chu trình mới tạo ra khác biệt. Một đồ thị có thể không có chu trình nhưng vẫn có nhiều cạnh cùng trỏ đến một instance.
+It is not only cycles that create differences. A graph may have no cycles yet still have multiple edges pointing to the same instance.
 
-Ví dụ hai địa chỉ dùng chung một object Address:
+For example, two addresses sharing a single `Address` object:
 
 ~~~java
 Address address = new Address("12 Nguyen Hue", "HCMC");
@@ -166,7 +166,7 @@ customer.setBillingAddress(address);
 customer.setShippingAddress(address);
 ~~~
 
-Đồ thị Java:
+Java graph:
 
 ~~~mermaid
 flowchart TD
@@ -176,9 +176,9 @@ flowchart TD
     S --> A
 ~~~
 
-billingAddress và shippingAddress là hai property nhưng cùng tham chiếu đến một instance Address.
+`billingAddress` and `shippingAddress` are two properties, but both reference the same `Address` instance.
 
-Nếu serialize theo JSON lồng nhau mặc định, kết quả thường có dạng:
+If serialized using default nested JSON, the result typically looks like:
 
 ~~~json
 {
@@ -193,9 +193,9 @@ Nếu serialize theo JSON lồng nhau mặc định, kết quả thường có d
 }
 ~~~
 
-Nội dung Address được ghi hai lần. JSON không thể hiện rằng hai nhánh vốn cùng trỏ đến một instance.
+The `Address` content is written twice. JSON does not indicate that the two branches originally pointed to a single instance.
 
-Khi deserialize JSON trên thành Customer, Jackson thường tạo hai object Address độc lập. Dữ liệu có thể bằng nhau, nhưng quan hệ identity đã mất:
+When deserializing the JSON above into `Customer`, Jackson typically creates two independent `Address` objects. The data may be equal, but the identity relationship is lost:
 
 ~~~java
 assertEquals(
@@ -203,39 +203,39 @@ assertEquals(
         customer.getShippingAddress()
 );
 
-// Không đúng nếu không có cơ chế object identity:
+// Fails without an object identity mechanism:
 assertSame(
         customer.getBillingAddress(),
         customer.getShippingAddress()
 );
 ~~~
 
-assertEquals có thể đúng nếu Address triển khai equals theo giá trị. assertSame chỉ đúng khi hai property trỏ đến đúng cùng một instance.
+`assertEquals` may pass if `Address` implements value-based `equals`. `assertSame` passes only when both properties point to the exact same instance.
 
-Cần phân biệt:
+You need to distinguish:
 
-- **Value equality**: hai object có dữ liệu tương đương.
-- **Object identity**: hai tham chiếu cùng trỏ đến một instance.
-- **Graph topology**: cách các instance liên kết với nhau.
+- **Value equality**: two objects have equivalent data.
+- **Object identity**: two references point to the exact same instance.
+- **Graph topology**: how instances are linked together.
 
-JSON lồng nhau mặc định chủ yếu bảo toàn giá trị, không bảo toàn identity và toàn bộ topology của Java object graph.
+Default nested JSON primarily preserves values, not the identity and full topology of a Java object graph.
 
-## 4. Vì sao Jackson có thể gặp lỗi khi serialize chu trình?
+## 4. Why can Jackson fail when serializing cycles?
 
-Jackson Databind thường duyệt property của object để tạo JSON. Khi gặp property chứa object khác, serializer tiếp tục serialize object đó. Nếu object con lại tham chiếu đến object ban đầu, serializer có thể quay về node đã đi qua.
+Jackson Databind typically traverses an object's properties to produce JSON. When encountering a property containing another object, the serializer continues serializing that object. If the child object references the original object, the serializer can return to an already-visited node.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class Node {
     private String name;
     private Node next;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Tạo chu trình tự tham chiếu:
+Creating a self-referencing cycle:
 
 ~~~java
 Node node = new Node();
@@ -245,16 +245,16 @@ node.setNext(node);
 String json = mapper.writeValueAsString(node);
 ~~~
 
-Đồ thị là:
+The graph is:
 
 ~~~mermaid
 flowchart LR
     A[Node A] -->|next| A
 ~~~
 
-Nếu không có cấu hình identity hoặc cách loại bỏ tham chiếu vòng, Jackson không thể biểu diễn chu trình này bằng JSON lồng nhau thông thường. Tùy hình dạng chu trình, serializer/cấu hình và phiên bản, nó có thể phát hiện self-reference trực tiếp rồi ném JsonMappingException, hoặc tiếp tục đệ quy với chu trình gián tiếp cho đến khi gặp lỗi/tràn stack.
+Without an identity configuration or a way to remove circular references, Jackson cannot represent this cycle with ordinary nested JSON. Depending on the cycle's shape, serializer/configuration, and version, it may detect a direct self-reference and throw `JsonMappingException`, or continue recursing on indirect cycles until hitting an error or stack overflow.
 
-Một chu trình gián tiếp:
+An indirect cycle:
 
 ~~~java
 Node first = new Node();
@@ -267,7 +267,7 @@ first.setNext(second);
 second.setNext(first);
 ~~~
 
-Quan hệ:
+Relationship:
 
 ~~~mermaid
 flowchart LR
@@ -275,13 +275,13 @@ flowchart LR
     B --> A
 ~~~
 
-Không nên dựa vào việc Jackson sẽ tự tìm ra cách cắt vòng. Ứng dụng phải quyết định biểu diễn JSON cho graph đó.
+You should not rely on Jackson automatically figuring out how to break the cycle. The application must decide the JSON representation for that graph.
 
-## 5. Cách 1: Chuyển object graph thành DTO dạng cây
+## 5. Approach 1: Convert the object graph into a tree-shaped DTO
 
-Đối với REST API hoặc message trao đổi giữa các hệ thống, cách dễ kiểm soát thường là thiết kế DTO chỉ chứa dữ liệu client cần. DTO không nhất thiết sao chép toàn bộ quan hệ hai chiều của entity.
+For REST APIs or messages exchanged between systems, the easiest-to-control approach is usually designing a DTO that contains only the data the client needs. A DTO does not need to replicate all bidirectional relationships of an entity.
 
-Ví dụ entity/domain có quan hệ hai chiều:
+For example, an entity/domain model with a bidirectional relationship:
 
 ~~~java
 public class Department {
@@ -297,7 +297,7 @@ public class Employee {
 }
 ~~~
 
-DTO có thể biểu diễn theo một chiều:
+The DTO can represent it unidirectionally:
 
 ~~~java
 public record DepartmentResponse(
@@ -314,7 +314,7 @@ public record EmployeeSummary(
 }
 ~~~
 
-Mapper thủ công:
+Manual mapper:
 
 ~~~java
 DepartmentResponse toResponse(Department department) {
@@ -334,7 +334,7 @@ DepartmentResponse toResponse(Department department) {
 }
 ~~~
 
-JSON kết quả:
+Resulting JSON:
 
 ~~~json
 {
@@ -349,25 +349,25 @@ JSON kết quả:
 }
 ~~~
 
-DTO không chứa lại Department trong từng EmployeeSummary, nên cấu trúc đầu ra là cây và không có chu trình.
+The DTO does not include `Department` again inside each `EmployeeSummary`, so the output structure is a tree without cycles.
 
-Ưu điểm:
-- Hợp đồng JSON rõ ràng, không phụ thuộc toàn bộ entity graph.
-- Tránh serialize nhầm các quan hệ nội bộ.
-- Kiểm soát được độ sâu và kích thước response.
-- Dễ versioning API.
-- Không cần đưa mọi quan hệ database ra ngoài.
+Advantages:
+- Clear JSON contract, decoupled from the entire entity graph.
+- Avoids accidentally serializing internal relationships.
+- Controls response depth and size.
+- Easier API versioning.
+- Avoids exposing every database relationship externally.
 
-Đây thường là lựa chọn tốt khi JSON là hợp đồng API công khai. Nếu client cần tải department từ employee, có thể trả departmentId hoặc endpoint tham chiếu riêng thay vì nhúng lại toàn bộ object cha.
+This is usually the best option when JSON is a public API contract. If the client needs to load the department from an employee, you can return `departmentId` or a separate reference endpoint instead of embedding the entire parent object again.
 
-## 6. Cách 2: @JsonManagedReference và @JsonBackReference
+## 6. Approach 2: @JsonManagedReference and @JsonBackReference
 
-Jackson cung cấp cặp annotation để xử lý quan hệ cha-con hai chiều theo một hướng serialize.
+Jackson provides an annotation pair to handle bidirectional parent-child relationships in a single serialization direction.
 
-- @JsonManagedReference: đánh dấu phía forward/parent reference được serialize bình thường.
-- @JsonBackReference: đánh dấu phía back reference về parent, không serialize theo chiều ngược lại; khi deserialize, Jackson có thể gắn lại tham chiếu ngược.
+- `@JsonManagedReference`: marks the forward/parent reference side, which is serialized normally.
+- `@JsonBackReference`: marks the back reference side to the parent, which is omitted during serialization; during deserialization, Jackson can reattach the back reference.
 
-### 6.1. Khai báo phía cha và phía con
+### 6.1. Declaring the parent side and child side
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonBackReference;
@@ -430,15 +430,15 @@ public class Employee {
 }
 ~~~
 
-### 6.2. Kết quả serialization
+### 6.2. Serialization result
 
-Khi serialize Department:
+When serializing `Department`:
 
 ~~~java
 String json = mapper.writeValueAsString(department);
 ~~~
 
-JSON chỉ đi theo chiều Department -> employees:
+JSON only follows the `Department -> employees` direction:
 
 ~~~json
 {
@@ -454,11 +454,11 @@ JSON chỉ đi theo chiều Department -> employees:
 }
 ~~~
 
-Property department trong Employee bị bỏ qua ở chiều serialize, nên không còn vòng lặp.
+The `department` property in `Employee` is omitted on the serialization side, eliminating the loop.
 
-### 6.3. Kết quả deserialization
+### 6.3. Deserialization result
 
-Khi đọc JSON vào Department:
+When reading the JSON into `Department`:
 
 ~~~java
 Department restored = mapper.readValue(json, Department.class);
@@ -468,19 +468,19 @@ Employee employee = restored.getEmployees().get(0);
 assertSame(restored, employee.getDepartment());
 ~~~
 
-Jackson có thể gắn back reference của Employee về đúng Department đang được tạo. Nhờ vậy, object graph Java có thể khôi phục quan hệ hai chiều dù JSON chỉ biểu diễn một chiều.
+Jackson can bind `Employee`'s back reference to the exact `Department` being created. Thus, the Java object graph can restore the bidirectional relationship even though the JSON represents only one direction.
 
-### 6.4. Giới hạn của managed/back reference
+### 6.4. Limitations of managed/back references
 
-Cặp annotation này phù hợp với quan hệ cha-con có một chiều forward và một chiều back rõ ràng. Nó không phải giải pháp tổng quát cho mọi đồ thị:
+This annotation pair fits parent-child relationships that have one clear forward direction and one back direction. It is not a general solution for all graphs:
 
-- Một back reference phải tương ứng với managed reference phù hợp.
-- Nếu có nhiều quan hệ cha-con trong cùng class, dùng tên value để đặt các cặp reference riêng.
-- Back reference là chiều bị bỏ qua trong JSON; client không nhận lại đầy đủ cả hai hướng.
-- Không phù hợp khi một node có nhiều parent độc lập hoặc graph có nhiều đường liên kết tùy ý.
-- Không thay thế một định dạng graph có object identity rõ ràng.
+- A back reference must correspond to a matching managed reference.
+- If there are multiple parent-child relationships in the same class, use the `value` name to define separate reference pairs.
+- The back reference is the direction omitted from JSON; clients do not receive both directions explicitly.
+- Not suitable when a node has multiple independent parents or a graph has arbitrary linking paths.
+- Does not replace a graph format with explicit object identity.
 
-Nếu có nhiều cặp quan hệ:
+If there are multiple relationship pairs:
 
 ~~~java
 @JsonManagedReference("department-employees")
@@ -490,11 +490,11 @@ private List<Employee> employees;
 private Department department;
 ~~~
 
-Tên cặp giúp Jackson phân biệt các quan hệ khác nhau.
+Pair names help Jackson distinguish different relationships.
 
-## 7. Cách 3: @JsonIgnore trên tham chiếu ngược
+## 7. Approach 3: @JsonIgnore on the back reference
 
-Nếu chỉ cần ngăn serialize một property gây vòng lặp và không cần Jackson tự gắn lại back reference khi deserialize, có thể dùng @JsonIgnore.
+If you only need to prevent serialization of a property that causes a loop and do not need Jackson to automatically reattach the back reference during deserialization, you can use `@JsonIgnore`.
 
 ~~~java
 public class Employee {
@@ -504,28 +504,28 @@ public class Employee {
     @JsonIgnore
     private Department department;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Khi serialize Department, property department của Employee bị bỏ qua. JSON có cấu trúc một chiều tương tự managed/back reference.
+When serializing `Department`, `Employee`'s `department` property is ignored. The JSON has a unidirectional structure similar to managed/back reference.
 
-Khác biệt quan trọng:
-- @JsonIgnore loại property khỏi quá trình Jackson xử lý theo cấu hình annotation.
-- @JsonBackReference là một phần của cặp quan hệ; Jackson hiểu cách gắn lại tham chiếu ngược khi deserialize.
-- @JsonIgnore đơn giản hơn nếu back link chỉ là dữ liệu nội bộ và không cần khôi phục tự động.
+Key differences:
+- `@JsonIgnore` excludes the property from Jackson processing according to annotation configuration.
+- `@JsonBackReference` is part of a relationship pair; Jackson knows how to reattach the back reference during deserialization.
+- `@JsonIgnore` is simpler if the back link is purely internal data and does not require automatic restoration.
 
-Hãy chọn theo yêu cầu đọc lại. Nếu cần khôi phục quan hệ cha-con khi deserialize, managed/back reference thường diễn đạt ý định tốt hơn.
+Choose based on read-back requirements. If you need to restore the parent-child relationship on deserialization, managed/back references usually express the intent better.
 
-## 8. Cách 4: @JsonIdentityInfo để biểu diễn object identity
+## 8. Approach 4: @JsonIdentityInfo to represent object identity
 
-Nếu client cần giữ quan hệ tham chiếu giữa các object, chỉ cắt một chiều có thể làm mất thông tin. Khi đó có thể dùng object identity.
+If clients need to preserve reference relationships between objects, cutting one direction may lose information. In that case, object identity can be used.
 
-@JsonIdentityInfo yêu cầu Jackson nhận diện object bằng một ID. Khi một object đã xuất hiện trong JSON, các lần tham chiếu tiếp theo có thể được biểu diễn bằng ID thay vì serialize lại toàn bộ object.
+`@JsonIdentityInfo` instructs Jackson to identify objects using an ID. Once an object has appeared in the JSON, subsequent references can be represented by the ID instead of re-serializing the entire object.
 
-### 8.1. Dùng ID có sẵn trong model
+### 8.1. Using an existing ID in the model
 
-Ví dụ graph Node:
+Example `GraphNode` graph:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
@@ -561,7 +561,7 @@ public class GraphNode {
 }
 ~~~
 
-Tạo chu trình:
+Creating a cycle:
 
 ~~~java
 GraphNode a = new GraphNode();
@@ -574,7 +574,7 @@ a.setNeighbors(new ArrayList<>(List.of(b)));
 b.setNeighbors(new ArrayList<>(List.of(a)));
 ~~~
 
-Quan hệ:
+Relationship:
 
 ~~~mermaid
 flowchart LR
@@ -588,7 +588,7 @@ Serialize:
 String json = mapper.writeValueAsString(a);
 ~~~
 
-Một dạng JSON minh họa:
+An illustrative JSON form:
 
 ~~~json
 {
@@ -604,25 +604,25 @@ Một dạng JSON minh họa:
 }
 ~~~
 
-Object A được ghi đầy đủ ở lần xuất hiện đầu. Khi B tham chiếu lại A, Jackson có thể ghi ID "A" thay vì mở rộng A lần nữa. Nhờ vậy, chu trình được biểu diễn bằng tham chiếu ID.
+Object `A` is written in full on its first appearance. When `B` references `A` back, Jackson can write the ID `"A"` instead of expanding `A` again. Thus, the cycle is represented via an ID reference.
 
-Hình thức JSON cụ thể phụ thuộc vị trí object được gặp lần đầu và cấu hình identity. Điểm cốt lõi là một object được nhận diện bằng ID ổn định, còn các lần tham chiếu sau dùng ID đó.
+The exact JSON format depends on where the object is first encountered and the identity configuration. The core idea is that an object is identified by a stable ID, and subsequent references use that ID.
 
-### 8.2. Dùng PropertyGenerator
+### 8.2. Using PropertyGenerator
 
-ObjectIdGenerators.PropertyGenerator dùng một property có sẵn trong class làm object ID. Ví dụ property id ở trên.
+`ObjectIdGenerators.PropertyGenerator` uses an existing property in the class as the object ID, such as the `id` property above.
 
-Điều kiện quan trọng:
-- ID phải có giá trị khi serialize.
-- ID phải duy nhất trong phạm vi identity mà Jackson quản lý.
-- ID phải ổn định và không thay đổi trong lúc serialize.
-- Các object cùng scope không được có ID trùng nếu cần phân biệt identity.
+Important conditions:
+- The ID must have a value at serialization time.
+- The ID must be unique within the identity scope managed by Jackson.
+- The ID must be stable and not change during serialization.
+- Objects in the same scope must not share duplicate IDs if identity needs to be distinguished.
 
-Nếu hai object khác nhau cùng có id "A", Jackson không thể dùng ID đó để phân biệt chính xác chúng.
+If two different objects both have id `"A"`, Jackson cannot use that ID to distinguish them accurately.
 
-### 8.3. Dùng sequence ID do Jackson tạo
+### 8.3. Using sequence IDs generated by Jackson
 
-Nếu model không có ID tự nhiên, có thể dùng generator tạo ID trong quá trình serialize:
+If the model does not have a natural ID, you can use a generator that creates IDs during serialization:
 
 ~~~java
 @JsonIdentityInfo(
@@ -630,17 +630,17 @@ Nếu model không có ID tự nhiên, có thể dùng generator tạo ID trong 
         property = "@id"
 )
 public class GraphNode {
-    // Các field và method.
+    // Fields and methods.
 }
 ~~~
 
-Jackson sinh ID theo chuỗi số cho các object trong lần xử lý phù hợp. JSON có thể chứa property identity do serializer tạo ra và các tham chiếu sau dùng ID tương ứng.
+Jackson generates sequential numeric IDs for objects within the corresponding processing pass. The JSON can contain the serializer-generated identity property, and subsequent references use the corresponding ID.
 
-Cách này hữu ích cho payload tạm thời không cần ID nghiệp vụ. Nếu JSON được lưu lâu dài hoặc trao đổi giữa nhiều hệ thống, ID nghiệp vụ ổn định thường dễ hiểu và dễ kiểm soát hơn ID được sinh theo thứ tự serialize.
+This approach is useful for temporary payloads that do not need business IDs. If the JSON is stored long-term or exchanged across multiple systems, a stable business ID is usually easier to understand and control than an ID generated by serialization order.
 
-### 8.4. Deserialize để khôi phục cùng instance
+### 8.4. Deserializing to restore the same instance
 
-Khi JSON có identity ID và tham chiếu đến ID đã được khai báo, Jackson có thể liên kết các tham chiếu về cùng một object:
+When JSON contains identity IDs and references to declared IDs, Jackson can link those references back to the same object:
 
 ~~~java
 GraphNode restored = mapper.readValue(json, GraphNode.class);
@@ -651,13 +651,13 @@ GraphNode referenceToA = restoredB.getNeighbors().get(0);
 assertSame(restored, referenceToA);
 ~~~
 
-Điểm khác biệt so với JSON lồng nhau mặc định là topology của graph và identity của object có thể được khôi phục, không chỉ giá trị field.
+The difference compared to default nested JSON is that graph topology and object identity can be restored, not just field values.
 
-Cần bảo đảm các ID và tham chiếu trong payload tuân theo quy tắc identity mà Jackson hỗ trợ. Tham chiếu không có object ID tương ứng có thể gây lỗi unresolved object id khi deserialize.
+Make sure IDs and references in the payload adhere to the identity rules supported by Jackson. A reference without a corresponding object ID can cause an unresolved object ID error during deserialization.
 
 ### 8.5. @JsonIdentityReference(alwaysAsId = true)
 
-Có thể yêu cầu một property luôn serialize object dưới dạng ID thay vì mở rộng object tại property đó:
+You can require a property to always serialize an object as an ID rather than expanding the object at that property:
 
 ~~~java
 public class OrderReference {
@@ -665,32 +665,32 @@ public class OrderReference {
     @JsonIdentityReference(alwaysAsId = true)
     private GraphNode node;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Cách này cần đi cùng cơ chế object identity phù hợp trên kiểu được tham chiếu. Nó hữu ích khi một property chỉ cần liên kết đến object đã được định danh.
+This approach requires an appropriate object identity mechanism on the referenced type. It is useful when a property only needs to link to an already-identified object.
 
-Hãy phân biệt:
-- @JsonIdentityInfo xác định cách object được gán/nhận diện ID.
-- @JsonIdentityReference điều khiển cách một tham chiếu được biểu diễn.
-- @JsonManagedReference/@JsonBackReference cắt một chiều quan hệ cha-con.
+Distinguish between:
+- `@JsonIdentityInfo`: defines how an object is assigned/identified by an ID.
+- `@JsonIdentityReference`: controls how a reference is represented.
+- `@JsonManagedReference`/`@JsonBackReference`: cuts one direction of a parent-child relationship.
 
-## 9. So sánh các chiến lược xử lý chu trình
+## 9. Comparing cycle-handling strategies
 
-| Chiến lược | JSON biểu diễn | Khôi phục graph | Phù hợp với |
+| Strategy | JSON representation | Graph restoration | Suitable for |
 |---|---|---|---|
-| DTO dạng cây | Chỉ chứa dữ liệu cần thiết theo một chiều | Tự xây dựng quan hệ nếu cần | REST API, response ổn định |
-| @JsonManagedReference / @JsonBackReference | Ghi chiều forward, bỏ chiều back | Có thể gắn lại back reference | Quan hệ cha-con hai chiều |
-| @JsonIgnore | Bỏ property được đánh dấu | Không tự khôi phục property bị bỏ qua | Tham chiếu nội bộ không cần xuất/nhập |
-| @JsonIdentityInfo | Object đầy đủ lần đầu, lần sau tham chiếu ID | Có thể khôi phục cùng instance | Graph có shared reference hoặc chu trình |
-| Custom serializer/deserializer | Theo schema do ứng dụng thiết kế | Theo logic custom | Định dạng đặc thù hoặc tích hợp phức tạp |
+| Tree-shaped DTO | Contains only needed data in one direction | Rebuild relationships manually if needed | REST APIs, stable responses |
+| `@JsonManagedReference` / `@JsonBackReference` | Writes forward direction, omits back direction | Can reattach back reference | Bidirectional parent-child relationships |
+| `@JsonIgnore` | Omits annotated property | Does not automatically restore ignored property | Internal references not needed for input/output |
+| `@JsonIdentityInfo` | Full object first time, ID reference afterward | Can restore the same instance | Graphs with shared references or cycles |
+| Custom serializer/deserializer | Follows application-designed schema | Follows custom logic | Specialized formats or complex integrations |
 
-Không có lựa chọn tốt nhất cho mọi trường hợp. Nếu API chỉ cần dữ liệu hiển thị, DTO dạng cây thường dễ bảo trì. Nếu cần quan hệ cha-con hai chiều trong Java, managed/back reference có thể đủ. Nếu cần giữ identity và liên kết graph, object identity phù hợp hơn.
+There is no single best choice for all cases. If an API only needs display data, a tree-shaped DTO is usually easy to maintain. If you need a bidirectional parent-child relationship in Java, managed/back references may suffice. If you need to preserve identity and graph links, object identity is more suitable.
 
-## 10. Jackson Tree Model và object graph Java
+## 10. Jackson Tree Model and Java object graphs
 
-Jackson Tree Model biểu diễn JSON bằng các node như ObjectNode, ArrayNode, TextNode và NumericNode. Khi đọc một JSON document hợp lệ bằng readTree(), kết quả có cấu trúc lồng nhau tương ứng với cây JSON.
+Jackson Tree Model represents JSON using nodes such as `ObjectNode`, `ArrayNode`, `TextNode`, and `NumericNode`. When reading a valid JSON document with `readTree()`, the result has a nested structure corresponding to the JSON tree.
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -698,30 +698,30 @@ JsonNode customer = root.path("customer");
 JsonNode name = customer.path("name");
 ~~~
 
-JsonNode tree không tự mang identity của object Java nguồn. Nếu hai property trong Java cùng trỏ đến một Address instance, khi serialize thành JSON thông thường, dữ liệu Address có thể được ghi ở hai nhánh. Khi đọc lại tree, hai nhánh là hai vị trí dữ liệu độc lập.
+A `JsonNode` tree does not inherently carry the identity of the source Java objects. If two properties in Java point to the same `Address` instance, when serialized to standard JSON, the `Address` data may be written in two branches. When reading the tree back, the two branches are two independent data locations.
 
-Tương tự, JSON không có cú pháp chuẩn để node con trỏ ngược về node cha. Nếu cần biểu diễn tham chiếu, phải dùng một quy ước như ID hoặc một định dạng graph cụ thể.
+Similarly, JSON has no standard syntax for a child node to point back to its parent node. If you need to represent references, you must use a convention such as an ID or a specific graph format.
 
-Streaming API cũng không tự bảo toàn object graph. JsonParser đọc token tuần tự; JsonGenerator ghi token tuần tự. Việc giữ hay khôi phục identity vẫn là trách nhiệm của schema và logic data binding.
+The Streaming API also does not automatically preserve Java object graphs. `JsonParser` reads tokens sequentially; `JsonGenerator` writes tokens sequentially. Preserving or restoring identity remains the responsibility of the schema and data-binding logic.
 
-## 11. Cẩn thận khi dùng entity làm response JSON
+## 11. Be careful when using entities as JSON responses
 
-Một nguyên nhân phổ biến của vòng tham chiếu là serialize trực tiếp entity có quan hệ hai chiều, chẳng hạn mô hình ORM:
+A common cause of circular references is directly serializing entities with bidirectional relationships, such as ORM models:
 
-- Department có collection employees.
-- Employee có field department.
-- Jackson đi từ Department sang Employee rồi quay lại Department.
+- `Department` has an `employees` collection.
+- `Employee` has a `department` field.
+- Jackson traverses from `Department` to `Employee` and back to `Department`.
 
-Ngay cả khi tránh được vòng lặp, serialize toàn bộ entity graph có thể gây:
-- Response quá sâu hoặc quá lớn.
-- Lộ property nội bộ không dành cho client.
-- Truy cập lazy relationship ngoài dự kiến.
-- Nhiều truy vấn database trong lúc serialize.
-- Hợp đồng API thay đổi khi quan hệ entity thay đổi.
+Even if loops are avoided, serializing an entire entity graph can cause:
+- Overly deep or overly large responses.
+- Exposure of internal properties not meant for clients.
+- Unexpected lazy relationship access.
+- Many database queries during serialization.
+- API contract changes whenever entity relationships change.
 
-Một cách thiết kế thường dễ kiểm soát hơn là ánh xạ entity sang DTO trong service/application layer. DTO chỉ chứa dữ liệu cần trả về, có thể dùng ID thay cho object cha hoặc object liên quan.
+An easier-to-control design approach is mapping entities to DTOs in the service/application layer. The DTO contains only the data to return and can use an ID in place of a parent or related object.
 
-Ví dụ EmployeeResponse:
+Example `EmployeeResponse`:
 
 ~~~java
 public record EmployeeResponse(
@@ -733,27 +733,27 @@ public record EmployeeResponse(
 }
 ~~~
 
-DTO này cho phép client biết nhân viên thuộc department nào mà không cần nhúng toàn bộ Department và danh sách Employee một lần nữa.
+This DTO lets the client know which department the employee belongs to without embedding the entire `Department` and its `Employee` list again.
 
-## 12. Chu trình còn ảnh hưởng đến equals, hashCode và toString
+## 12. Cycles also affect equals, hashCode, and toString
 
-Vòng tham chiếu không chỉ gây vấn đề khi serialize JSON. Nếu các class dùng equals(), hashCode() hoặc toString() tự động duyệt tất cả field, quan hệ hai chiều có thể gây đệ quy.
+Circular references do not only cause issues during JSON serialization. If classes use `equals()`, `hashCode()`, or `toString()` that automatically traverse all fields, bidirectional relationships can cause recursion.
 
-Ví dụ:
-- Department.equals() so sánh employees.
-- Employee.equals() so sánh department.
-- Department.equals() lại so sánh employees.
-- Quá trình lặp lại.
+For example:
+- `Department.equals()` compares `employees`.
+- `Employee.equals()` compares `department`.
+- `Department.equals()` compares `employees` again.
+- The process repeats.
 
-Một số công cụ sinh code như Lombok @Data tạo equals, hashCode và toString dựa trên field. Khi model có quan hệ hai chiều, cần loại trừ các quan hệ gây chu trình hoặc triển khai phương thức theo identity/business key phù hợp.
+Some code-generation tools like Lombok `@Data` generate `equals`, `hashCode`, and `toString` based on fields. When a model has bidirectional relationships, you need to exclude cycle-causing relationships or implement methods based on an appropriate identity/business key.
 
-Đây là vấn đề của object model Java, độc lập với Jackson. Dùng @JsonIgnore có thể giải quyết serialization nhưng không tự sửa equals/hashCode/toString.
+This is a Java object model concern, independent of Jackson. Using `@JsonIgnore` can solve serialization, but it does not automatically fix `equals`/`hashCode`/`toString`.
 
-## 13. Kiểm thử dữ liệu dạng cây và graph identity
+## 13. Testing tree data and graph identity
 
-Nên kiểm thử cả cấu trúc JSON và topology của object sau khi deserialize.
+You should test both the JSON structure and the object topology after deserialization.
 
-### 13.1. Kiểm thử managed/back reference
+### 13.1. Testing managed/back reference
 
 ~~~java
 @Test
@@ -771,11 +771,11 @@ void serializesParentChildWithoutBackCycle() throws Exception {
 }
 ~~~
 
-Test xác nhận:
-- JSON không chứa property back reference.
-- Jackson có thể gắn employee về đúng department khi đọc lại.
+The test verifies:
+- JSON does not contain the back reference property.
+- Jackson can reattach `employee` to the right `department` when read back.
 
-### 13.2. Kiểm thử object identity
+### 13.2. Testing object identity
 
 ~~~java
 @Test
@@ -799,9 +799,9 @@ void restoresCyclicGraphUsingObjectIdentity() throws Exception {
 }
 ~~~
 
-Test này xác nhận graph có chu trình được khôi phục với cùng object identity.
+This test verifies that a cyclic graph is restored with the same object identity.
 
-### 13.3. Kiểm thử shared reference
+### 13.3. Testing shared reference
 
 ~~~java
 @Test
@@ -822,42 +822,42 @@ void restoresSharedAddressIdentity() throws Exception {
 }
 ~~~
 
-Test chỉ có thể đạt nếu Address được cấu hình object identity phù hợp và JSON chứa tham chiếu ID thay cho việc lặp lại hai object độc lập.
+This test can only pass if `Address` is configured with appropriate object identity and the JSON contains an ID reference instead of repeating two independent objects.
 
-## 14. Cách chọn mô hình phù hợp cho từng nhu cầu
+## 14. How to choose the right model for each need
 
-Trước khi serialize một object graph, hãy trả lời:
+Before serializing an object graph, answer these questions:
 
-1. JSON có cần chứa mọi quan hệ của object Java không?
-2. Client có cần biết object nào cùng là một instance hay chỉ cần dữ liệu bằng nhau?
-3. Có quan hệ tham chiếu ngược tạo chu trình không?
-4. Một node có thể được nhiều node khác tham chiếu không?
-5. Cần khôi phục object graph khi deserialize hay chỉ cần tạo DTO mới?
-6. ID của object có ổn định và duy nhất không?
-7. Có thể thay object cha bằng một ID hoặc summary để tạo JSON dạng cây không?
-8. Dữ liệu có phải entity nội bộ với lazy relationship hoặc field nhạy cảm không?
+1. Does the JSON need to contain every relationship of the Java object?
+2. Does the client need to know which objects are the same instance, or only need equal data?
+3. Are there back references creating cycles?
+4. Can one node be referenced by multiple other nodes?
+5. Do you need to restore the object graph on deserialization, or just create a new DTO?
+6. Is the object's ID stable and unique?
+7. Can the parent object be replaced by an ID or summary to produce tree-shaped JSON?
+8. Is the data an internal entity with lazy relationships or sensitive fields?
 
-Gợi ý lựa chọn:
+Selection suggestions:
 
-- API response thông thường: DTO dạng cây, giới hạn rõ dữ liệu cần gửi.
-- Quan hệ cha-con hai chiều trong một object model: @JsonManagedReference và @JsonBackReference.
-- Back reference chỉ là chi tiết nội bộ: @JsonIgnore.
-- Graph có shared references hoặc chu trình và cần giữ identity: @JsonIdentityInfo.
-- Định dạng đặc thù hoặc quy tắc liên kết phức tạp: custom serializer/deserializer hoặc schema graph riêng.
+- Typical API responses: tree-shaped DTOs, clearly limiting the data to send.
+- Bidirectional parent-child relationships within an object model: `@JsonManagedReference` and `@JsonBackReference`.
+- Back reference is purely an internal detail: `@JsonIgnore`.
+- Graph with shared references or cycles needing identity preservation: `@JsonIdentityInfo`.
+- Specialized formats or complex linking rules: custom serializer/deserializer or dedicated graph schema.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- JSON object/array tạo thành cấu trúc dữ liệu dạng cây; JSON thuần không có tham chiếu object hoặc chu trình.
-- Java object graph có thể có nhiều tham chiếu đến cùng một instance và có thể chứa chu trình.
-- Jackson serialize object graph thành JSON lồng nhau; nếu không có chiến lược xử lý, chu trình có thể dẫn đến lỗi hoặc đệ quy vô hạn.
-- Shared reference thường bị ghi lặp thành các nhánh JSON riêng khi không bật object identity.
-- Khi deserialize JSON lặp dữ liệu, các nhánh thường trở thành các instance riêng; value equality không đồng nghĩa object identity.
-- DTO dạng cây là lựa chọn dễ kiểm soát cho API.
-- @JsonManagedReference/@JsonBackReference phù hợp với quan hệ cha-con hai chiều.
-- @JsonIgnore loại bỏ một property khỏi quá trình mapping nhưng không tự khôi phục back reference.
-- @JsonIdentityInfo cho phép biểu diễn object bằng ID và tham chiếu lại object đã nhận diện.
-- Tree Model và Streaming API không tự bảo toàn identity của graph Java.
-- Chu trình còn có thể ảnh hưởng equals, hashCode và toString.
-- Luôn kiểm thử cả JSON output lẫn quan hệ object sau khi deserialize nếu identity quan trọng.
+- JSON objects/arrays form a tree data structure; plain JSON has no object references or cycles.
+- Java object graphs can have multiple references to the same instance and can contain cycles.
+- Jackson serializes object graphs into nested JSON; without a handling strategy, cycles can lead to errors or infinite recursion.
+- Shared references are usually written redundantly as separate JSON branches when object identity is not enabled.
+- When deserializing JSON with duplicated data, branches usually become separate instances; value equality does not imply object identity.
+- Tree-shaped DTOs are an easily controllable choice for APIs.
+- `@JsonManagedReference`/`@JsonBackReference` suit bidirectional parent-child relationships.
+- `@JsonIgnore` removes a property from mapping but does not automatically restore back references.
+- `@JsonIdentityInfo` allows representing objects by ID and referencing already-identified objects.
+- Tree Model and Streaming API do not automatically preserve Java graph identity.
+- Cycles can also affect `equals`, `hashCode`, and `toString`.
+- Always test both JSON output and object relationships after deserialization if identity matters.
 
-Phân biệt dữ liệu dạng cây và đồ thị đối tượng có chu trình giúp lựa chọn đúng cách biểu diễn khi dùng Jackson. JSON lồng nhau phù hợp với dữ liệu dạng cây; Java có thể chứa graph phong phú hơn với shared reference và chu trình. Ứng dụng cần quyết định có chuyển graph thành DTO dạng cây, cắt một chiều tham chiếu, hay đưa object ID vào JSON để bảo toàn topology. Khi lựa chọn rõ ràng, serialization và deserialization sẽ có hành vi dự đoán được và hợp đồng JSON dễ duy trì hơn.
+Distinguishing tree data from cyclic object graphs helps you choose the right representation when using Jackson. Nested JSON fits tree data; Java can contain richer graphs with shared references and cycles. Applications must decide whether to convert the graph into a tree-shaped DTO, cut one reference direction, or put object IDs into JSON to preserve topology. With clear choices, serialization and deserialization behave predictably, and JSON contracts are easier to maintain.

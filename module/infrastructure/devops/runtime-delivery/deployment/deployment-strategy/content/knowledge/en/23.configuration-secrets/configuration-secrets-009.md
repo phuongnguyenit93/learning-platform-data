@@ -1,46 +1,46 @@
-# Ngăn đưa bí mật vào log triển khai, artifact hoặc cờ định tuyến
+# Preventing Secrets from Entering Deployment Logs, Artifacts, or Routing Flags
 
-**Chương: Cấu hình và bí mật**
+**Chapter: Configuration and Secrets**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Trong quá trình triển khai Recreate, Rolling Update, Blue-Green hoặc Canary trên Kubernetes/cloud, pipeline phải truyền cấu hình, xác thực registry, truy cập cloud, kết nối database, gọi API và điều khiển traffic. Các giá trị nhạy cảm có thể đi qua nhiều công cụ và lớp trung gian: CI runner, shell, build system, container image, Helm, GitOps controller, Kubernetes API, log collector, tracing backend và hệ thống feature flag.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` service. During Recreate, Rolling Update, Blue-Green, or Canary deployments on Kubernetes/cloud platforms, pipelines must pass configuration, authenticate to registries, access cloud APIs, connect to databases, call APIs, and control traffic. Sensitive values can pass through many tools and intermediate layers: CI runners, shells, build systems, container images, Helm, GitOps controllers, the Kubernetes API, log collectors, tracing backends, and feature flag systems.
 
-Một bí mật bị lộ trong log hoặc artifact thường tồn tại lâu hơn lần triển khai gây ra nó. Log có thể được sao chép sang nhiều nơi; image có thể được cache hoặc mirror; release bundle có thể được tải xuống; route config có thể được lưu trong Git hoặc lịch sử triển khai. Vì vậy, cần thiết kế secret flow từ lúc cấp phát đến lúc thu hồi, giới hạn nơi bí mật được giải mã, và kiểm tra mọi đầu ra có thể lưu trữ.
+A secret leaked in logs or artifacts often outlives the deployment that caused it. Logs can be replicated across systems; images can be cached or mirrored; release bundles can be downloaded; route configs can be saved in Git or deployment history. Therefore, design the secret flow from issuance through revocation, restrict where secrets are decrypted, and inspect every storable output.
 
-Nguyên tắc cốt lõi: **log, artifact và routing/feature flag là dữ liệu vận hành có thể được nhiều hệ thống và người dùng đọc; chúng không phải nơi lưu bí mật.** Chỉ truyền secret đến thành phần thực sự cần sử dụng, trong thời gian ngắn nhất, với quyền tối thiểu và khả năng thu hồi.
+Core principle: **logs, artifacts, and routing/feature flags are operational data readable by many systems and users; they are not secret stores.** Pass secrets only to components that genuinely need them, for the shortest duration, with least privilege and revocability.
 
-## 1. Nhận diện bí mật và nơi có thể rò rỉ
+## 1. Identifying secrets and where they can leak
 
-Bí mật là dữ liệu mà người không được phép biết có thể dùng để truy cập, giả mạo, giải mã hoặc thực hiện hành động thay mặt hệ thống.
+Secrets are data that, if known by unauthorized parties, can be used to access systems, impersonate identities, decrypt data, or perform actions on the system's behalf.
 
-| Nhóm | Ví dụ | Rủi ro nếu lộ |
+| Category | Examples | Risk if exposed |
 |---|---|---|
-| Authentication credential | Password, API key, access token, refresh token | Truy cập trái phép vào service hoặc tài khoản |
-| Signing/encryption key | Private key, JWT signing key, KMS data key | Giả mạo token hoặc giải mã dữ liệu |
-| Database credential | Username/password, connection string có mật khẩu | Đọc, sửa hoặc xóa dữ liệu |
-| Cloud credential | Access key, service account key, kubeconfig | Chiếm quyền tài nguyên cloud/cluster |
-| Registry credential | Token đăng nhập container registry | Tải hoặc đẩy image trái phép |
-| TLS material | Private key, client certificate và private key | Giả mạo endpoint hoặc giải mã kết nối trong một số tình huống |
-| Webhook/integration secret | Signing secret, webhook token | Giả mạo callback hoặc gọi tích hợp |
-| Recovery material | Backup encryption key, recovery code | Truy cập bản sao dữ liệu hoặc khôi phục trái phép |
+| Authentication credential | Passwords, API keys, access tokens, refresh tokens | Unauthorized access to services or accounts |
+| Signing/encryption key | Private keys, JWT signing keys, KMS data keys | Forging tokens or decrypting data |
+| Database credential | Username/password, connection strings with passwords | Reading, modifying, or deleting data |
+| Cloud credential | Access keys, service account keys, kubeconfig | Compromising cloud/cluster resources |
+| Registry credential | Container registry login tokens | Unauthorized image pulls or pushes |
+| TLS material | Private keys, client certificates and private keys | Impersonating endpoints or decrypting connections in certain scenarios |
+| Webhook/integration secret | Signing secrets, webhook tokens | Forging callbacks or triggering integrations |
+| Recovery material | Backup encryption keys, recovery codes | Accessing data backups or unauthorized recovery |
 
-Không phải mọi cấu hình đều là bí mật. Hostname, port, timeout, replica count và route weight thường là cấu hình thông thường. Tuy nhiên, connection string có thể chứa password; URL có thể chứa token; route rule có thể chứa thông tin định danh nhạy cảm. Phân loại theo nội dung thực tế, không theo tên file.
+Not all configuration is secret. Hostnames, ports, timeouts, replica counts, and route weights are usually ordinary configuration. However, connection strings can contain passwords; URLs can contain tokens; route rules can contain sensitive identifiers. Classify by actual content, not by filename.
 
-Các bề mặt rò rỉ phổ biến:
+Common leak surfaces:
 
-- CI/CD console output và command trace.
-- Shell history, process arguments và environment dump.
-- Build log, test report, crash dump và debug bundle.
-- Docker build context, image layer và build cache.
-- Helm values, rendered manifest, release history và GitOps diff.
-- Kubernetes Secret, ConfigMap, annotation và event.
-- Application log, access log, audit log và distributed trace.
-- Feature flag, routing rule, request header, URL query và cookie.
-- Artifact repository, SBOM, provenance, package registry và backup.
-- Ticket, chat, screenshot hoặc file đính kèm được tạo trong lúc xử lý sự cố.
+- CI/CD console output and command traces.
+- Shell history, process arguments, and environment dumps.
+- Build logs, test reports, crash dumps, and debug bundles.
+- Docker build contexts, image layers, and build caches.
+- Helm values, rendered manifests, release history, and GitOps diffs.
+- Kubernetes Secrets, ConfigMaps, annotations, and events.
+- Application logs, access logs, audit logs, and distributed traces.
+- Feature flags, routing rules, request headers, URL queries, and cookies.
+- Artifact repositories, SBOMs, provenance, package registries, and backups.
+- Tickets, chats, screenshots, or attachments created during incident handling.
 
-## 2. Mô hình secret lifecycle trong delivery pipeline
+## 2. Secret lifecycle model in the delivery pipeline
 
-Secret cần có vòng đời rõ ràng: tạo/cấp phát, phân phối, sử dụng, luân chuyển và thu hồi.
+Secrets need a clear lifecycle: creation/provisioning, distribution, usage, rotation, and revocation.
 
 ~~~mermaid
 flowchart LR
@@ -53,42 +53,42 @@ flowchart LR
     G["Logs / traces / artifacts"] -.->|"Must exclude secret values"| H["Redaction and scanning"]
 ~~~
 
-Một thiết kế tốt có các đặc điểm:
+A sound design exhibits these traits:
 
-- Secret có owner, mục đích, scope và expiration/rotation policy.
-- CI runner dùng identity ngắn hạn thay vì static cloud key nếu nền tảng hỗ trợ.
-- Build stage chỉ nhận secret khi thật sự cần; không ghi vào image layer hoặc cache.
-- Deployment artifact chỉ chứa tham chiếu đến secret, không chứa plaintext.
-- Workload lấy secret bằng workload identity hoặc cơ chế runtime injection được kiểm soát.
-- Application chỉ đọc secret cần cho chức năng của nó.
-- Logs/traces chỉ ghi metadata đã allowlist, không ghi credential hoặc payload nhạy cảm.
-- Secret có thể rotate/revoke độc lập với image release.
-- Mọi lần truy cập secret được audit ở mức phù hợp.
+- Secrets have an owner, purpose, scope, and expiration/rotation policy.
+- CI runners use short-lived identities instead of static cloud keys where supported.
+- Build stages receive secrets only when truly needed; never write them into image layers or caches.
+- Deployment artifacts contain only secret references, never plaintext.
+- Workloads retrieve secrets via workload identity or controlled runtime injection.
+- Applications read only the secrets required for their function.
+- Logs/traces record only allowlisted metadata, never credentials or sensitive payloads.
+- Secrets can rotate/revoke independently of image releases.
+- All secret accesses are audited at an appropriate level.
 
-Không nên chuyển secret qua tất cả các tầng chỉ vì pipeline có thể truy cập nó. Build job không cần database production credential nếu chỉ biên dịch source code.
+Do not pass secrets through every layer simply because the pipeline can access them. A build job compiling source code does not need production database credentials.
 
-## 3. Không coi CI/CD masking là ranh giới bảo mật
+## 3. Do not treat CI/CD masking as a security boundary
 
-CI platform thường hỗ trợ secret store và masking để che một số giá trị trong console output. Đây là lớp giảm rủi ro, không phải bảo đảm bí mật không thể lộ.
+CI platforms often provide secret stores and masking to obscure certain values in console output. This is a risk-reduction layer, not a guarantee that secrets cannot leak.
 
-Masking có thể không hoạt động khi:
+Masking can fail when:
 
-- Giá trị bị encode, escape, chia nhỏ hoặc biến đổi.
-- Tool in một phần secret hoặc một cấu trúc chứa secret.
-- Log được tạo ở tool phụ hoặc container con.
-- Secret chưa được đăng ký với masking system.
-- Giá trị xuất hiện trong multiline output.
-- Secret được ghi vào artifact/report thay vì console.
-- Một lệnh debug in toàn bộ environment hoặc request headers.
+- Values are encoded, escaped, split, or transformed.
+- A tool prints part of a secret or a structure containing a secret.
+- Logs are produced by a helper tool or child container.
+- The secret was not registered with the masking system.
+- Values appear across multiline output.
+- Secrets are written to artifacts/reports rather than console output.
+- A debug command dumps the entire environment or request headers.
 
-Vì vậy, quy tắc đầu tiên là không in secret. Masking là defense-in-depth cho trường hợp vô tình, không phải lý do để cho phép debug output chứa credential.
+Thus, the first rule is never printing secrets. Masking is defense-in-depth for accidents, not justification for permitting debug output with credentials.
 
-## 4. Ngăn secret lộ trong CI logs và shell
+## 4. Preventing secret exposure in CI logs and shells
 
-Các lệnh debug tiện lợi thường gây rò rỉ:
+Convenient debug commands frequently cause leaks:
 
 ~~~bash
-# Không dùng trong job có secret
+# Do not use in jobs holding secrets
 set -x
 env
 printenv
@@ -97,100 +97,100 @@ curl -v -H "Authorization: Bearer $API_TOKEN" "$API_URL"
 docker login -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
 ~~~
 
-Các trường hợp trên có thể ghi giá trị vào console, shell trace, process list hoặc log của tool. Không dùng shell tracing quanh đoạn xử lý secret. Không đưa credential vào command-line argument nếu tool hỗ trợ stdin, file descriptor hoặc secret file an toàn hơn; command line có thể xuất hiện trong process inspection hoặc diagnostic log.
+These can write values into console logs, shell traces, process lists, or tool logs. Never enable shell tracing around secret-handling blocks. Avoid passing credentials via command-line arguments when a tool supports stdin, file descriptors, or secure secret files; command lines can appear in process inspection or diagnostic logs.
 
-Cách làm an toàn hơn:
+Safer practices:
 
-- Lấy secret từ CI secret store hoặc secret manager khi job thực sự cần.
-- Tắt shell tracing cho đoạn xử lý nhạy cảm.
-- Dùng cơ chế đăng nhập bằng stdin hoặc credential helper thay vì truyền password qua argument.
-- Không chạy env, printenv, set, cat trên file bí mật hoặc dump request object.
-- Không in response body/header từ API xác thực.
-- Không dùng curl verbose hoặc debug HTTP ở đường đi có Authorization/Cookie.
-- Hạn chế quyền đọc log của runner; dùng runner ephemeral và xóa workspace sau job.
-- Tránh chia sẻ cùng một runner giữa job không tin cậy và job có production secret.
-- Dùng short-lived token với audience/scope hạn chế và tự hết hạn.
-- Xóa file tạm có chứa secret trong bước cleanup; ưu tiên runner ephemeral và tmpfs khi phù hợp.
+- Retrieve secrets from the CI secret store or secret manager only when a job actually needs them.
+- Disable shell tracing for sensitive sections.
+- Use stdin login mechanisms or credential helpers instead of passing passwords as arguments.
+- Never run `env`, `printenv`, `set`, `cat` on secret files, or dump request objects.
+- Do not print response bodies/headers from authentication APIs.
+- Do not use `curl` verbose or HTTP debug along paths carrying `Authorization`/`Cookie`.
+- Restrict log read permissions on runners; use ephemeral runners and wipe workspaces after jobs.
+- Avoid sharing the same runner between untrusted jobs and jobs holding production secrets.
+- Use short-lived tokens with restricted audience/scope and automatic expiration.
+- Delete temporary files containing secrets in cleanup steps; prefer ephemeral runners and `tmpfs` where appropriate.
 
-Ví dụ đăng nhập registry bằng stdin:
+Example registry login via stdin:
 
 ~~~bash
 printf '%s' "$REGISTRY_PASSWORD" |
   docker login registry.example.com     --username "$REGISTRY_USER"     --password-stdin
 ~~~
 
-Ví dụ này tránh đưa password vào tham số -p và không chủ động in giá trị. Vẫn phải bảo đảm shell không bật xtrace, không bật debug logging ở wrapper và không lưu environment vào artifact.
+This example avoids passing the password in `-p` and avoids actively printing the value. Still ensure the shell does not have `xtrace` enabled, wrappers have no debug logging turned on, and environments are not saved into artifacts.
 
-### 4.1. Không đưa secret vào URL
+### 4.1. Never put secrets in URLs
 
-Tránh:
+Avoid:
 
 ~~~text
 https://deploy.example.com/release?token=SECRET_VALUE
 https://api.example.com/v1?api_key=SECRET_VALUE
 ~~~
 
-URL có thể xuất hiện trong access log, browser history, proxy log, tracing span, monitoring và referrer. Dùng header Authorization hoặc cơ chế identity phù hợp, đồng thời cấu hình log không ghi header nhạy cảm. Với webhook, ưu tiên signature header và timestamp chống replay thay vì token trong query string.
+URLs can appear in access logs, browser history, proxy logs, tracing spans, monitoring, and referrers. Use the `Authorization` header or proper identity mechanisms, while configuring logs to exclude sensitive headers. For webhooks, prefer signature headers and replay-resistant timestamps instead of query string tokens.
 
-### 4.2. Tránh secret trong exception và test output
+### 4.2. Avoid secrets in exceptions and test output
 
-Test framework có thể in toàn bộ request, environment hoặc object khi assertion thất bại. Thiết kế test helper để redaction trước khi serialize. Không đưa secret thật vào fixture; dùng credential sandbox có quyền hạn tối thiểu và có thể thu hồi.
+Test frameworks can print full requests, environments, or objects on assertion failures. Design test helpers to redact before serializing. Never put real secrets into fixtures; use revocable sandbox credentials with minimal permissions.
 
-## 5. Dùng workload identity và credential ngắn hạn
+## 5. Using workload identity and short-lived credentials
 
-Static access key trong CI variables có thể tồn tại nhiều tháng, được sao chép giữa môi trường và khó xác định nơi đang sử dụng.
+Static access keys in CI variables can persist for months, get copied across environments, and become hard to track.
 
-Nếu nền tảng hỗ trợ, dùng federation/OIDC hoặc workload identity:
+Where supported by the platform, use federation/OIDC or workload identity:
 
-1. Runner nhận identity token có audience xác định.
-2. Cloud IAM xác minh issuer, subject, repository/environment và policy.
-3. IAM cấp credential tạm thời với thời hạn ngắn.
-4. Credential chỉ có quyền cần cho job.
-5. Token hết hạn sau job; có thể revoke trust policy khi cần.
+1. The runner receives an identity token with a specific audience.
+2. Cloud IAM verifies the issuer, subject, repository/environment, and policy.
+3. IAM issues temporary credentials with a short lifetime.
+4. Credentials carry only the permissions needed for the job.
+5. Tokens expire after the job; trust policies can be revoked when needed.
 
-Giới hạn trust theo repository, branch/tag, environment, workflow và audience. Không cấp quyền production cho mọi branch hoặc pull request từ fork.
+Restrict trust by repository, branch/tag, environment, workflow, and audience. Never grant production access to arbitrary branches or pull requests from forks.
 
-Ở Kubernetes, workload identity cho Pod có thể cho phép application truy cập cloud secret manager mà không cần mount static cloud service account key. Tắt tự động mount service account token nếu Pod không cần Kubernetes API; nếu cần, giới hạn RBAC và audience/token lifetime phù hợp.
+In Kubernetes, Pod workload identity lets applications access a cloud secret manager without mounting static cloud service account keys. Disable auto-mounting service account tokens if a Pod does not need the Kubernetes API; if needed, restrict RBAC and appropriate audience/token lifetimes.
 
-## 6. Lưu trữ secret trong secret manager
+## 6. Storing secrets in a secret manager
 
-Secret manager/KMS cung cấp nơi quản lý giá trị nhạy cảm với access policy, audit và rotation.
+A secret manager/KMS provides storage for sensitive values with access policies, auditing, and rotation.
 
-Các yêu cầu nên có:
+Recommended requirements:
 
-- Phân tách secret theo environment, service và purpose.
-- Least privilege ở cấp secret/path/secret version.
-- Audit access, denied access và rotation events.
-- Versioning và trạng thái current/previous.
-- Rotation có overlap để consumer đổi credential an toàn.
-- Expiration hoặc kiểm tra credential không được dùng quá lâu.
-- Backup/recovery cho key management theo policy.
-- Phân tách quyền quản trị secret với quyền deploy application.
-- Không cấp quyền list/read toàn bộ vault cho một workload chỉ cần một secret.
+- Isolate secrets by environment, service, and purpose.
+- Enforce least privilege at the secret/path/secret-version level.
+- Audit accesses, denied accesses, and rotation events.
+- Versioning and current/previous states.
+- Rotation with overlap so consumers swap credentials safely.
+- Expiration or checks for overly aged unused credentials.
+- Key management backup/recovery per policy.
+- Separate secret administration permissions from application deployment permissions.
+- Never grant read/list across an entire vault to a workload needing only one secret.
 
-Không dùng cùng một password giữa dev, staging và production. Nếu staging bị lộ, production không nên bị ảnh hưởng.
+Never reuse the same password across dev, staging, and production. If staging is compromised, production must not be affected.
 
-## 7. Kubernetes Secret: Base64 không phải encryption
+## 7. Kubernetes Secret: Base64 is not encryption
 
-Kubernetes Secret object biểu diễn các giá trị data bằng Base64 trong YAML/JSON. Base64 chỉ là encoding, không bảo vệ bí mật. Nếu Secret được lưu trong etcd, cần cấu hình encryption at rest và bảo vệ quyền truy cập API/etcd.
+Kubernetes Secret objects represent data values in Base64 within YAML/JSON. Base64 is merely encoding, not secret protection. When Secrets are stored in etcd, configure encryption at rest and protect API/etcd access permissions.
 
-Các biện pháp:
+Safeguards:
 
-- Bật encryption at rest cho Secret trong etcd, ưu tiên envelope encryption với KMS phù hợp.
-- RBAC chỉ cho ServiceAccount/namespace cần thiết đọc đúng Secret.
-- Hạn chế quyền get, list, watch trên secrets; quyền list có thể lộ nhiều secret cùng namespace.
-- Không mount mọi Secret vào mọi container.
-- Không đưa Secret vào ConfigMap, annotation, label hoặc manifest Git dạng plaintext.
-- Giới hạn quyền exec/debug vào Pod vì người có quyền exec có thể đọc file/env của process.
-- Dùng network policy và workload identity cho truy cập secret manager.
-- Audit việc đọc và sửa Secret.
-- Không dùng kubectl get secret -o yaml trong log hoặc chia sẻ output.
+- Enable encryption at rest for Secrets in etcd, preferring envelope encryption with an appropriate KMS.
+- RBAC allows only required ServiceAccounts/namespaces to read specific Secrets.
+- Restrict `get`, `list`, and `watch` on secrets; `list` permission can expose multiple secrets in the same namespace.
+- Do not mount every Secret into every container.
+- Never place Secrets into ConfigMaps, annotations, labels, or plaintext Git manifests.
+- Restrict exec/debug access into Pods because users with exec permissions can read process files/env.
+- Use network policies and workload identity for secret manager access.
+- Audit reads and modifications of Secrets.
+- Never run `kubectl get secret -o yaml` into logs or share its output.
 
-Nếu dùng GitOps, chỉ commit reference hoặc manifest mã hóa bằng công cụ được quản lý key phù hợp. Không log rendered plaintext manifest hoặc diff đã giải mã.
+With GitOps, commit only references or manifests encrypted with properly key-managed tools. Never log rendered plaintext manifests or decrypted diffs.
 
-### 7.1. Tham chiếu Secret từ Pod
+### 7.1. Referencing Secrets from Pods
 
-Ví dụ Deployment chỉ tham chiếu Secret đã được provision trước:
+Example Deployment referencing only a pre-provisioned Secret:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -222,26 +222,26 @@ spec:
             defaultMode: 0400
 ~~~
 
-Manifest không chứa password; nó chỉ tham chiếu object Secret. Application đọc đúng file cần thiết từ volume. Cần bảo đảm UID/GID của process có thể đọc file và các container khác không được mount volume đó.
+The manifest contains no passwords; it only references the Secret object. The application reads the needed files from the volume. Ensure the process UID/GID can read the file and other containers cannot mount that volume.
 
-Secret volume được cập nhật theo cơ chế projection của Kubernetes, nhưng ứng dụng phải đọc lại file để nhận phiên bản mới. Mount qua subPath không nhận cập nhật tự động như volume projection thông thường. Nếu dùng environment variable, giá trị không tự đổi trong process đang chạy; thường cần restart Pod sau rotation.
+Secret volumes update via Kubernetes projection, yet the application must re-read the file to get the new version. Mounting via `subPath` does not receive automatic updates like normal volume projection. When using environment variables, values do not auto-change in running processes; Pods usually need restarting after rotation.
 
-### 7.2. Secret qua environment variable hay file mount?
+### 7.2. Secrets via environment variables vs. file mounts
 
-| Cách | Ưu điểm | Rủi ro/giới hạn |
+| Approach | Advantages | Risks / limitations |
 |---|---|---|
-| Environment variable | Dễ tích hợp với ứng dụng cũ | Có thể lộ qua process inspection, crash dump, debug endpoint hoặc env dump; không tự cập nhật khi rotate |
-| Read-only secret volume | Tránh đặt giá trị trong manifest và process environment | Cần quản lý file permission, reload và volume projection |
-| Secret manager SDK | Truy cập theo identity và có thể lấy version mới | Application phải quản lý cache, retry, timeout và audit |
-| CSI/external secret integration | Tách secret lifecycle khỏi image | Phụ thuộc controller/provider và cấu hình quyền |
+| Environment variables | Easy integration with legacy apps | Can leak via process inspection, crash dumps, debug endpoints, or env dumps; do not auto-update on rotation |
+| Read-only secret volume | Keeps values out of manifests and process environments | Requires managing file permissions, reloads, and volume projection |
+| Secret manager SDK | Identity-based access and ability to fetch new versions | Application must manage caching, retries, timeouts, and auditing |
+| CSI/external secret integration | Decouples secret lifecycle from images | Depends on controller/provider and permission configuration |
 
-Chọn cách phù hợp với runtime và threat model. Không có phương thức nào an toàn nếu application tự log giá trị sau khi đọc.
+Choose based on runtime and threat model. No method is safe if the application logs the value after reading it.
 
-## 8. Dùng External Secret hoặc CSI để chỉ lưu reference trong manifest
+## 8. Using External Secrets or CSI to store only references in manifests
 
-Một mô hình thường dùng là External Secrets Operator hoặc Secrets Store CSI Driver. Manifest chứa tên secret/path và mapping key; controller/driver lấy giá trị từ secret manager theo identity được cấp.
+A common pattern is External Secrets Operator or Secrets Store CSI Driver. Manifests hold the secret name/path and key mappings; the controller/driver fetches values from the secret manager using its granted identity.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~yaml
 apiVersion: external-secrets.io/v1beta1
@@ -266,13 +266,13 @@ spec:
         property: password
 ~~~
 
-Đây là ví dụ theo External Secrets Operator; API version và CRD phải khớp phiên bản đã cài trong cluster. Manifest chứa reference và key name, không chứa secret value. Bảo vệ cả quyền đọc ExternalSecret, Secret đích, controller identity và log của controller.
+This example follows External Secrets Operator; API versions and CRDs must match what is installed in the cluster. The manifest contains references and key names, not secret values. Protect read permissions on the ExternalSecret, target Secret, controller identity, and controller logs.
 
-## 9. Không bake secret vào container image hoặc build artifact
+## 9. Never bake secrets into container images or build artifacts
 
-Một lỗi nghiêm trọng là đưa credential vào Dockerfile, build argument hoặc environment của image.
+A severe mistake is placing credentials into Dockerfiles, build arguments, or image environments.
 
-Không làm:
+Do not do this:
 
 ~~~dockerfile
 ARG API_TOKEN
@@ -281,9 +281,9 @@ COPY .env /app/.env
 RUN echo "$API_TOKEN" > /app/token.txt
 ~~~
 
-Các giá trị có thể được lưu trong image metadata, build history, layer, cache hoặc file system. Xóa file ở layer sau không xóa dữ liệu khỏi layer trước. Multi-stage build có thể giảm bề mặt nhưng không cứu được secret đã được đưa vào layer/cache có thể truy cập.
+Values can persist in image metadata, build history, layers, caches, or the filesystem. Deleting a file in a later layer does not remove data from earlier layers. Multi-stage builds reduce exposure surface, yet cannot save secrets left in accessible layers/caches.
 
-Không truyền secret qua ARG/ENV để build. Nếu build thật sự cần tải dependency riêng tư, dùng BuildKit secret mount:
+Never pass secrets through `ARG`/`ENV` for builds. If the build truly must fetch private dependencies, use BuildKit secret mounts:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1.7
@@ -291,13 +291,13 @@ FROM alpine:3.20 AS build
 RUN --mount=type=secret,id=repo_token ./fetch-private-dependency.sh --token-file /run/secrets/repo_token
 ~~~
 
-Secret mount không tự động bảo đảm an toàn nếu script in token, ghi nó vào file, cache hoặc command output. Script phải dùng token trong memory/đầu vào được bảo vệ và không log giá trị.
+A secret mount does not automatically guarantee safety if the script prints the token, writes it to a file, cache, or command output. Scripts must consume tokens in memory/protected inputs without logging values.
 
-Truyền secret cho build bằng cơ chế secret mount của builder, không đưa giá trị vào build context hoặc command-line argument. Bật kiểm soát truy cập cho build cache; cache cũng có thể chứa dữ liệu nhạy cảm nếu build script ghi nhầm.
+Pass build secrets using the builder's secret mount mechanism, never putting values into the build context or command-line arguments. Enforce access controls on build caches; caches can also hold sensitive data if a build script writes mistakenly.
 
-### 9.1. Giới hạn build context
+### 9.1. Restricting the build context
 
-Dùng .dockerignore để loại file không cần thiết:
+Use `.dockerignore` to exclude unnecessary files:
 
 ~~~text
 .git
@@ -311,35 +311,35 @@ credentials/
 *.tfstate
 ~~~
 
-Danh sách này là ví dụ, cần điều chỉnh theo repository. .dockerignore giảm nguy cơ gửi file nhạy cảm vào build context nhưng không thay thế secret scanning và review Dockerfile.
+This list is an example and should be tailored to the repository. `.dockerignore` reduces the chance of sending sensitive files into the build context, but does not replace secret scanning and Dockerfile reviews.
 
-### 9.2. Kiểm tra artifact sau build
+### 9.2. Inspecting artifacts post-build
 
-Trước khi publish image/package:
+Before publishing an image/package:
 
-- Quét filesystem và các image layer.
-- Kiểm tra image history, metadata và labels.
-- Kiểm tra package archive, test report và generated config.
-- Kiểm tra build cache theo quyền truy cập.
-- Quét secret pattern và entropy bất thường.
-- Xác nhận artifact không chứa .env, kubeconfig, private key hoặc token.
-- Kiểm tra SBOM/provenance không chứa secret trong metadata hoặc command parameters.
+- Scan the filesystem and image layers.
+- Inspect image history, metadata, and labels.
+- Check package archives, test reports, and generated configs.
+- Audit build caches under access controls.
+- Scan for secret patterns and abnormal entropy.
+- Confirm artifacts contain no `.env`, `kubeconfig`, private keys, or tokens.
+- Verify SBOM/provenance contain no secrets in metadata or command parameters.
 
-SBOM và provenance là tài liệu minh bạch chuỗi cung ứng; chúng không phải secret store. Chỉ đưa package/version, digest, build identity và thông tin cần cho truy xuất.
+SBOMs and provenance are supply-chain transparency documents; they are not secret stores. Include only packages/versions, digests, build identities, and traceability metadata.
 
-## 10. Không đưa secret vào Helm values hoặc rendered manifest
+## 10. Never put secrets into Helm values or rendered manifests
 
-Helm values thường được lưu trong repository, CI log, release metadata hoặc được xem qua lệnh debug. Không truyền password/API token qua values.yaml, --set, --set-string hoặc rendered manifest.
+Helm values are often stored in repositories, CI logs, release metadata, or viewed with debug commands. Never pass passwords/API tokens via `values.yaml`, `--set`, `--set-string`, or rendered manifests.
 
-Tránh:
+Avoid:
 
 ~~~bash
 helm upgrade --install catalog-api ./chart   --set database.password="$DB_PASSWORD"   --debug
 ~~~
 
-Giá trị có thể xuất hiện trong command log, shell trace, process arguments, Helm release record hoặc debug output. Không giả định --hide-secret hoặc masking sẽ bảo vệ mọi output; kiểm tra behavior của đúng phiên bản Helm và plugin.
+Values can appear in command logs, shell traces, process arguments, Helm release records, or debug output. Do not assume `--hide-secret` or masking protects all output; verify the behavior of your exact Helm version and plugins.
 
-Dùng reference:
+Use references:
 
 ~~~yaml
 database:
@@ -348,37 +348,37 @@ database:
   passwordKey: password
 ~~~
 
-Chart chỉ lưu tên Secret và tên key. Không log rendered manifest chứa dữ liệu đã được inject. Nếu cần lưu encrypted secret manifest, dùng công cụ mã hóa có KMS/key ownership rõ ràng và chỉ giải mã trong môi trường có quyền.
+The chart stores only Secret names and key names. Do not log rendered manifests containing injected data. If encrypted secret manifests must be stored, use an encryption tool with clear KMS/key ownership and decrypt only in authorized environments.
 
-## 11. Ngăn secret rò rỉ qua log ứng dụng, access log và audit log
+## 11. Preventing secret leaks in application logs, access logs, and audit logs
 
-Ngay cả khi pipeline không in secret, application có thể ghi lại credential khi xử lý request hoặc lỗi.
+Even if the pipeline never prints secrets, the application can record credentials when handling requests or errors.
 
-Các nguồn thường bị log nhầm:
+Commonly leaked items:
 
-- Authorization, Proxy-Authorization, Cookie, Set-Cookie.
-- Query parameter như token, key, password, signature.
-- Request/response body chứa thông tin xác thực.
-- Database connection string.
-- Exception message chứa URL hoặc header.
-- Environment/config dump.
-- SQL statement có literal credential hoặc dữ liệu cá nhân.
-- Webhook payload/signature.
-- Debug object chứa toàn bộ request context.
+- `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`.
+- Query parameters such as `token`, `key`, `password`, `signature`.
+- Request/response bodies containing authentication data.
+- Database connection strings.
+- Exception messages containing URLs or headers.
+- Environment/config dumps.
+- SQL statements with literal credentials or personal data.
+- Webhook payloads/signatures.
+- Debug objects dumping full request contexts.
 
-Thiết kế logging theo allowlist:
+Design allowlist-based logging:
 
-- Chỉ ghi field đã xác định là an toàn.
-- Redact header nhạy cảm trước khi log hoặc export trace.
-- Loại query parameter nhạy cảm khỏi URL được ghi.
-- Không log request body mặc định; dùng schema-specific field allowlist nếu cần.
-- Redact exception trước khi serialize.
-- Không ghi token vào span attribute, baggage hoặc metric label.
-- Dùng request ID/trace ID để liên kết sự kiện thay vì ghi credential.
-- Giới hạn quyền đọc log, thời gian retention và khả năng export.
-- Test redaction với giá trị giả lập trước khi release.
+- Log only fields explicitly deemed safe.
+- Redact sensitive headers before logging or exporting traces.
+- Strip sensitive query parameters from logged URLs.
+- Do not log request bodies by default; use schema-specific field allowlists if needed.
+- Redact exceptions before serialization.
+- Do not record tokens in span attributes, baggage, or metric labels.
+- Use request IDs/trace IDs to correlate events instead of logging credentials.
+- Restrict log read access, retention periods, and export capabilities.
+- Test redaction with mock values before release.
 
-Ví dụ log an toàn:
+Safe log example:
 
 ~~~json
 {
@@ -393,49 +393,49 @@ Ví dụ log an toàn:
 }
 ~~~
 
-Tốt hơn nữa là không tạo field authorization trong log nếu không cần. Redaction nên diễn ra trước khi dữ liệu rời process, không chờ đến dashboard mới che.
+Even better is omitting the `authorization` field from logs when unneeded. Redaction should occur before data leaves the process, not wait until reaching the dashboard.
 
-## 12. Tracing, baggage và metrics cũng là nơi có thể lộ bí mật
+## 12. Tracing, baggage, and metrics can also leak secrets
 
-Distributed tracing thường truyền metadata qua nhiều service. Nếu đưa access token, cookie, email hoặc raw user identifier vào span attribute/baggage, dữ liệu có thể được sao chép qua collector và tracing backend.
+Distributed tracing propagates metadata across services. Putting access tokens, cookies, emails, or raw user identifiers into span attributes/baggage causes data to replicate across collectors and tracing backends.
 
-Quy tắc:
+Rules:
 
-- Không ghi Authorization/Cookie vào span.
-- Không đưa password, API key hoặc private key vào baggage.
-- Chỉ truyền correlation ID hoặc cohort ID đã được phê duyệt.
-- Không dùng secret/token làm metric label.
-- Không dùng raw URL chứa query token làm span name.
-- Đặt allowlist attribute và giới hạn kích thước.
-- Kiểm tra auto-instrumentation có tự thu thập header/body không.
-- Redact ở SDK/collector trước khi export.
-- Giới hạn quyền truy cập trace và retention.
+- Never record `Authorization`/`Cookie` in spans.
+- Never put passwords, API keys, or private keys in baggage.
+- Propagate only approved correlation IDs or cohort IDs.
+- Never use secrets/tokens as metric labels.
+- Never use raw URLs containing query tokens as span names.
+- Enforce attribute allowlists and size limits.
+- Check whether auto-instrumentation captures headers/bodies automatically.
+- Redact at the SDK/collector before export.
+- Restrict trace access permissions and retention.
 
-Metric label có cardinality cao cũng có thể làm lộ dữ liệu nếu chứa user ID, email hoặc token. Chỉ dùng dimension có giới hạn như route template, region, release và bounded cohort.
+High-cardinality metric labels can also leak data if they include user IDs, emails, or tokens. Use only bounded dimensions such as route templates, regions, releases, and bounded cohorts.
 
-## 13. Routing rule và feature flag không phải secret store
+## 13. Routing rules and feature flags are not secret stores
 
-Cờ định tuyến và feature flag quyết định request/job nào đi đến version hoặc behavior nào. Chúng thường được lưu trong config repository, database, control plane hoặc dashboard có nhiều người truy cập.
+Routing flags and feature flags determine which version or behavior handles a request/job. They are often stored in config repositories, databases, control planes, or widely accessible dashboards.
 
-Không lưu trong flag hoặc route config:
+Never store in flags or route configs:
 
-- API key, password, access/refresh token.
-- Private signing key hoặc certificate private key.
-- Webhook secret.
-- Connection string có credential.
-- Secret dùng để xác thực giữa service.
-- URL query chứa token hoặc credential.
+- API keys, passwords, access/refresh tokens.
+- Private signing keys or certificate private keys.
+- Webhook secrets.
+- Connection strings with credentials.
+- Secrets used for service-to-service authentication.
+- URL queries containing tokens or credentials.
 
-Flag nên chứa dữ liệu điều khiển có thể công khai trong phạm vi vận hành:
+Flags should hold operationally publishable control data:
 
-- Enable/disable một tính năng.
-- Canary weight hoặc rollout phase.
-- Region/route allowlist.
-- Cohort identifier đã được chuẩn hóa hoặc pseudonym hóa.
-- Release/version selector.
-- Kill switch và thời điểm hết hạn.
+- Enabling/disabling a feature.
+- Canary weights or rollout phases.
+- Region/route allowlists.
+- Normalized or pseudonymized cohort identifiers.
+- Release/version selectors.
+- Kill switches and expiration timestamps.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 routing:
@@ -450,147 +450,147 @@ routing:
     cohort: internal-test
 ~~~
 
-Ví dụ này chỉ chứa routing metadata. Nếu route cần credential để gọi upstream, cấu hình route nên tham chiếu đến identity/secret riêng của proxy hoặc workload; không nhúng token vào rule.
+This example contains only routing metadata. If a route needs a credential to call upstream, route config should reference the proxy's or workload's dedicated identity/secret; never embed tokens in rules.
 
-### 13.1. Không dùng secret làm routing key
+### 13.1. Never use secrets as routing keys
 
-Không route dựa trên bearer token, API key hoặc cookie chứa credential. Giá trị này có thể bị log ở proxy, cache key, trace, analytics và audit trail.
+Never route based on bearer tokens, API keys, or cookies containing credentials. Such values can be logged in proxies, cache keys, traces, analytics, and audit trails.
 
-Dùng thuộc tính được thiết kế cho targeting:
+Use attributes designed for targeting:
 
-- Header không nhạy cảm do gateway xác thực và chuẩn hóa.
-- Cohort ID ngẫu nhiên hoặc pseudonymous.
-- Tenant tier đã giới hạn cardinality.
-- Region hoặc release channel.
-- Stable hash trên identifier đã được phê duyệt, nếu cần phân phối nhất quán.
+- Non-sensitive headers validated and normalized by the gateway.
+- Random or pseudonymous cohort IDs.
+- Bounded-cardinality tenant tiers.
+- Regions or release channels.
+- Stable hashes over approved identifiers, when consistent bucketing is needed.
 
-Không đưa PII hoặc raw user ID vào feature flag nếu không cần. Tôn trọng consent, retention và access policy.
+Do not place PII or raw user IDs into feature flags unnecessarily. Respect consent, retention, and access policies.
 
-### 13.2. Bảo vệ flag administration
+### 13.2. Protecting flag administration
 
-Feature flag có thể không chứa secret nhưng quyền thay đổi nó có thể ảnh hưởng production traffic. Áp dụng RBAC, approval cho flag rủi ro cao, audit log và expiry cho temporary flag. Tách quyền sửa routing weight khỏi quyền đọc secret manager.
+Feature flags may not contain secrets, yet permission to change them impacts production traffic. Apply RBAC, approvals for high-risk flags, audit logs, and expirations for temporary flags. Separate permissions to edit routing weights from permissions to read the secret manager.
 
-Một flag rollback nhanh không thay thế rotation/revocation của credential bị lộ. Nếu token đã bị lộ, phải thu hồi token ở nơi phát hành; tắt route hoặc flag chỉ là biện pháp giảm exposure tạm thời.
+A quick flag rollback does not replace rotating/revoking an exposed credential. If a token leaked, revoke the token at the issuing authority; turning off a route or flag only temporarily reduces exposure.
 
-## 14. Bảo vệ manifest, config và GitOps
+## 14. Protecting manifests, config, and GitOps
 
-GitOps repository nên chứa declarative configuration và secret references. Cần ngăn plaintext secret xuất hiện trong:
+GitOps repositories should store declarative configuration and secret references. Prevent plaintext secrets from appearing in:
 
-- Deployment/StatefulSet manifest.
-- ConfigMap.
-- Helm values và chart defaults.
-- Kustomize patch/overlay.
-- Argo CD/Flux diff hoặc rendered output.
-- CI generated manifest.
-- Release bundle và backup của repository.
+- Deployment/StatefulSet manifests.
+- ConfigMaps.
+- Helm values and chart defaults.
+- Kustomize patches/overlays.
+- Argo CD/Flux diffs or rendered output.
+- CI-generated manifests.
+- Release bundles and repository backups.
 
-Biện pháp:
+Safeguards:
 
-- Dùng secret manager hoặc encrypted secret workflow đã được phê duyệt.
-- Không commit .env, private key hoặc kubeconfig.
-- Bật secret scanning pre-commit và server-side.
-- Bảo vệ branch, review và signed commit theo policy.
-- Giới hạn quyền xem CI logs và deployment artifacts.
-- Tắt debug output có thể hiển thị decrypted values.
-- Kiểm tra generated manifests trước khi apply.
-- Không gửi manifest có Secret plaintext vào ticket/chat.
+- Use a secret manager or an approved encrypted secret workflow.
+- Never commit `.env`, private keys, or `kubeconfig`.
+- Enable pre-commit and server-side secret scanning.
+- Enforce branch protection, reviews, and signed commits per policy.
+- Restrict access to CI logs and deployment artifacts.
+- Disable debug output that might print decrypted values.
+- Inspect generated manifests before applying.
+- Never send manifests with plaintext Secrets into tickets/chats.
 
-.gitignore chỉ ngăn một số file chưa được track; nó không xóa secret đã commit. Secret đã commit cần được coi là đã lộ cho mọi người có thể đọc repository trong thời gian đó.
+`.gitignore` only ignores untracked files; it does not remove already-committed secrets. Any committed secret must be treated as exposed to everyone who could read the repository during that window.
 
-## 15. Secret scanning và policy enforcement trong CI
+## 15. Secret scanning and policy enforcement in CI
 
-Secret scanning cần chạy ở nhiều điểm:
+Secret scanning must run at multiple stages:
 
-| Điểm kiểm tra | Nội dung |
+| Checkpoint | What is checked |
 |---|---|
-| Developer/pre-commit | Phát hiện key/token trước khi commit |
-| Pull request | Quét diff và file mới |
-| Repository history | Phát hiện secret cũ đã từng commit |
-| Build context | Kiểm tra file được gửi vào builder |
-| Image/package | Quét layer, metadata và archive |
-| Rendered manifest | Tìm plaintext trong output deployment |
-| Logs/reports | Kiểm tra output và test artifact |
-| Runtime | Phát hiện secret access bất thường và policy violation |
+| Developer/pre-commit | Detects keys/tokens before committing |
+| Pull request | Scans diffs and new files |
+| Repository history | Finds historical secrets ever committed |
+| Build context | Checks files sent into the builder |
+| Image/package | Scans layers, metadata, and archives |
+| Rendered manifest | Searches deployment output for plaintext |
+| Logs/reports | Checks outputs and test artifacts |
+| Runtime | Detects anomalous secret access and policy violations |
 
-Các scanner có thể phát hiện pattern đã biết hoặc entropy cao, nhưng không bảo đảm tìm được mọi secret. Secret tùy biến, token đã encode hoặc credential bị chia nhỏ có thể lọt qua. Kết hợp scanner với allowlist có lý do, policy-as-code và review.
+Scanners detect known patterns or high entropy, yet cannot guarantee catching every secret. Custom secrets, encoded tokens, or split credentials can slip through. Pair scanners with justified allowlists, policy-as-code, and reviews.
 
-Một pipeline nên:
+A pipeline should:
 
-1. Chạy secret scan trước build.
-2. Chặn merge/publish khi có finding mức nghiêm trọng chưa được xử lý.
-3. Quét image/artifact sau build.
-4. Quét rendered manifests trước deploy.
-5. Kiểm tra logs và test reports.
-6. Ghi finding ID, file/path và loại secret đã phát hiện, nhưng không ghi giá trị secret vào report.
-7. Chỉ cho phép exception có owner, expiry và justification.
+1. Run secret scans before building.
+2. Block merges/publishes on unresolved critical findings.
+3. Scan images/artifacts post-build.
+4. Scan rendered manifests pre-deploy.
+5. Inspect logs and test reports.
+6. Record finding IDs, file/paths, and detected secret types without logging secret values in reports.
+7. Allow exceptions only with an owner, expiry, and justification.
 
-Không dùng regex scanner làm lý do để lưu secret vào artifact. Kết quả scan sạch chỉ là một bằng chứng kiểm soát, không thay thế thiết kế secret flow an toàn.
+Never use regex scanners as an excuse to store secrets in artifacts. A clean scan is just one control signal, not a replacement for secure secret flow design.
 
-## 16. Rotation, revocation và rollout không gián đoạn
+## 16. Rotation, revocation, and zero-downtime rollout
 
-Secret rotation là thay credential bằng phiên bản mới và loại bỏ credential cũ. Quá trình này phải phối hợp với rollout vì nhiều Pod/region có thể đang chạy song song.
+Secret rotation replaces a credential with a new version and removes the old credential. This process must align with rollouts because multiple Pods/regions may run in parallel.
 
-Một chu trình an toàn thường gồm:
+A safe cycle typically includes:
 
-1. Tạo credential mới với quyền phù hợp.
-2. Cho phép cả credential cũ và mới cùng hợp lệ trong một cửa sổ ngắn nếu hệ thống đích hỗ trợ.
-3. Cập nhật secret manager version hoặc external secret reference.
-4. Làm application reload/restart theo cơ chế đã thiết kế.
-5. Xác minh mọi Pod/region đã dùng credential mới.
-6. Kiểm tra request thành công và không còn authentication failure.
-7. Thu hồi credential cũ.
-8. Kiểm tra audit log và xác nhận credential cũ không còn được dùng.
+1. Create the new credential with appropriate permissions.
+2. Allow both old and new credentials to stay valid for a short window if the target system supports it.
+3. Update the secret manager version or external secret reference.
+4. Trigger application reload/restart via the designed mechanism.
+5. Verify all Pods/regions use the new credential.
+6. Verify requests succeed and authentication failures are absent.
+7. Revoke the old credential.
+8. Inspect audit logs and confirm the old credential is no longer used.
 
-Với Kubernetes Secret qua environment variable, Pod thường cần restart để nhận giá trị mới. Secret volume có thể được cập nhật theo cơ chế projection, nhưng application phải đọc lại file; subPath không nhận cập nhật tự động như projected volume thông thường. Kiểm thử behavior trước khi áp dụng production.
+With Kubernetes Secrets via environment variables, Pods usually require restarts to pick up new values. Secret volumes can update via projection, yet applications must re-read files; `subPath` does not auto-update like regular projected volumes. Test behavior before applying in production.
 
-Nếu phát hiện secret đã lộ:
+If a secret is discovered leaked:
 
-- Revoke/rotate ngay credential có thể bị khai thác.
-- Xác định scope, owner, quyền và thời điểm lộ.
-- Kiểm tra access/audit log để tìm dấu hiệu sử dụng.
-- Xóa hoặc hạn chế artifact/log/repository access theo incident policy.
-- Tìm bản sao trong image, cache, registry, CI artifact, backup và ticket.
-- Phát hành lại workload nếu cần để loại secret khỏi runtime.
-- Không chỉ xóa dòng log hoặc rewrite Git history rồi coi sự cố đã kết thúc.
-- Ghi nhận incident và đánh giá ảnh hưởng dữ liệu.
+- Immediately revoke/rotate potentially exploitable credentials.
+- Determine scope, owner, permissions, and exposure window.
+- Inspect access/audit logs for signs of use.
+- Remove or restrict access to affected artifacts/logs/repositories per incident policy.
+- Hunt for copies across images, caches, registries, CI artifacts, backups, and tickets.
+- Redeploy workloads if needed to purge the secret from runtime.
+- Never just delete log lines or rewrite Git history and consider the incident closed.
+- Document the incident and assess data impact.
 
-Xóa secret khỏi Git history hoặc image tag không thu hồi credential đã bị sao chép. Rotation/revocation là bước kiểm soát quan trọng nhất.
+Removing a secret from Git history or an image tag does not revoke a copied credential. Rotation/revocation is the most important control.
 
-## 17. Secret trong log triển khai: quy tắc vận hành
+## 17. Secrets in deployment logs: operational rules
 
-Trước khi chạy deploy job:
+Before running a deploy job:
 
-- Xác định chính xác secret nào job cần.
-- Dùng identity ngắn hạn và scope nhỏ.
-- Tắt shell tracing ở đoạn nhạy cảm.
-- Không bật debug/verbose của tool có thể in headers, values hoặc rendered manifests.
-- Không dump environment hoặc toàn bộ config.
-- Không truyền secret qua URL hoặc argument.
-- Không lưu secret vào generated artifact.
-- Xác nhận log redaction hoạt động với test value.
-- Hạn chế ai có thể xem log và artifact.
-- Đặt retention theo nhu cầu vận hành.
+- Identify the exact secrets the job needs.
+- Use short-lived identities with minimal scopes.
+- Disable shell tracing around sensitive steps.
+- Never enable tool debug/verbose flags that may print headers, values, or rendered manifests.
+- Never dump environments or entire configs.
+- Never pass secrets via URLs or arguments.
+- Never save secrets into generated artifacts.
+- Confirm log redaction works using test values.
+- Restrict who can view logs and artifacts.
+- Set retention according to operational needs.
 
-Trong lúc chạy:
+During execution:
 
-- Chỉ log tên secret reference/version, không log giá trị.
-- Không log token hoặc credential đã decode.
-- Không echo response của secret manager.
-- Không đưa secret vào exception message.
-- Không ghi secret vào output variable của pipeline trừ khi cơ chế được thiết kế để bảo vệ giá trị.
-- Không tải log debug lên chat/ticket nếu chưa kiểm tra redaction.
+- Log only secret reference names/versions, never values.
+- Never log decoded tokens or credentials.
+- Never echo secret manager responses.
+- Never include secrets in exception messages.
+- Never write secrets to pipeline output variables unless the mechanism is explicitly designed to protect values.
+- Never upload debug logs to chats/tickets before verifying redaction.
 
-Sau khi chạy:
+After execution:
 
-- Kiểm tra log và artifact bằng scanner.
-- Kiểm tra registry và build cache.
-- Kiểm tra release history/rendered manifest.
-- Thu hồi credential tạm nếu không tự hết hạn.
-- Ghi audit record của lần truy cập.
+- Scan logs and artifacts.
+- Check registries and build caches.
+- Check release history/rendered manifests.
+- Revoke temporary credentials if they do not auto-expire.
+- Record an audit entry for the access.
 
-## 18. Ví dụ pipeline an toàn ở mức khái niệm
+## 18. Conceptual secure pipeline example
 
-Một workflow nên tách build và deploy:
+A workflow should separate build and deploy:
 
 ~~~text
 Build job:
@@ -613,9 +613,9 @@ Deploy job:
   revoke temporary credentials / end session
 ~~~
 
-Build job không cần production database password. Deploy job thường cũng không cần đọc giá trị database password; nó chỉ cần quyền cập nhật manifest hoặc secret reference. Application runtime mới là thành phần cần credential để kết nối database.
+The build job does not need production database passwords. The deploy job usually does not need to read database password values either; it only needs permission to update manifests or secret references. The application runtime is what actually needs the credential to connect to the database.
 
-### 18.1. Ví dụ application runtime đọc secret file
+### 18.1. Example application runtime reading a secret file
 
 Pseudocode:
 
@@ -631,149 +631,149 @@ def create_database_pool():
     return build_pool(password=password)
 ~~~
 
-Đây là ví dụ minh họa. Không log biến password, object connection string hoặc exception chứa credential. Trong production, cần xử lý permission, reload/rotation, file replacement và pool recreation an toàn.
+This is an illustrative example. Never log the password variable, connection string object, or exceptions containing credentials. In production, handle permissions, reload/rotation, file replacement, and safe pool recreation properly.
 
-## 19. Runbook ngăn và xử lý secret leak
+## 19. Runbook for preventing and handling secret leaks
 
-**Bước 1 – Phân loại dữ liệu**
+**Step 1 – Classify data**
 
-- Liệt kê secret, config thường và routing metadata.
-- Xác định owner, environment, scope và expiration.
-- Xác định thành phần nào thực sự cần secret.
+- List secrets, ordinary configs, and routing metadata.
+- Identify owners, environments, scopes, and expirations.
+- Identify which components genuinely need each secret.
 
-**Bước 2 – Lập bản đồ đường đi**
+**Step 2 – Map data paths**
 
-- CI runner và shell.
-- Build context, image layer và cache.
-- Helm/GitOps/rendered manifest.
-- Kubernetes Secret và runtime volume.
-- Application logs, traces và audit.
-- Feature flag, routing config và release artifact.
+- CI runners and shells.
+- Build contexts, image layers, and caches.
+- Helm/GitOps/rendered manifests.
+- Kubernetes Secrets and runtime volumes.
+- Application logs, traces, and audits.
+- Feature flags, routing configs, and release artifacts.
 
-**Bước 3 – Đóng các đường rò rỉ**
+**Step 3 – Close leak paths**
 
-- Chuyển secret vào secret manager.
-- Dùng workload identity/short-lived credentials.
-- Bỏ secret khỏi build arguments, image và manifest.
-- Cấu hình redaction allowlist cho log/trace.
-- Xóa secret khỏi route/flag và thay bằng reference phù hợp.
-- Bật scanner ở source, artifact và deployment stages.
+- Move secrets into a secret manager.
+- Use workload identity/short-lived credentials.
+- Strip secrets from build arguments, images, and manifests.
+- Configure redaction allowlists for logs/traces.
+- Remove secrets from routes/flags and replace with appropriate references.
+- Enable scanners across source, artifact, and deployment stages.
 
-**Bước 4 – Kiểm chứng trước deploy**
+**Step 4 – Pre-deploy verification**
 
-- Quét source, image và rendered manifest.
-- Kiểm tra CI logs với secret test value.
-- Kiểm tra artifact không có file/key nhạy cảm.
-- Kiểm tra RBAC và workload identity.
-- Kiểm tra rotation/reload behavior.
-- Xác nhận route/flag chỉ có metadata cần thiết.
+- Scan source, images, and rendered manifests.
+- Test CI logs with mock secret test values.
+- Verify artifacts contain no sensitive files/keys.
+- Check RBAC and workload identity.
+- Test rotation/reload behavior.
+- Confirm routes/flags hold only necessary metadata.
 
-**Bước 5 – Nếu phát hiện leak**
+**Step 5 – If a leak is detected**
 
-- Revoke/rotate credential.
-- Pause rollout nếu credential mới chưa được phân phối an toàn.
-- Xác định nơi có thể đã lưu bản sao.
-- Kiểm tra audit access và hoạt động bất thường.
-- Hạn chế quyền truy cập log/artifact/repository liên quan.
-- Redeploy workload và xác minh credential mới.
-- Ghi incident, scope và hành động khắc phục.
+- Revoke/rotate the credential.
+- Pause rollouts if the new credential has not been safely distributed.
+- Identify places where copies may exist.
+- Inspect audit accesses and anomalous activity.
+- Restrict access to related logs/artifacts/repositories.
+- Redeploy workloads and verify the new credential.
+- Record the incident, scope, and corrective actions.
 
-**Bước 6 – Xác minh sau xử lý**
+**Step 6 – Post-remediation verification**
 
-- Scanner không còn finding chưa xử lý trong artifact hiện tại.
-- Credential cũ bị revoke.
-- Runtime đang dùng secret version mới.
-- Log/trace không ghi secret trong test case.
-- Route/flag không chứa credential.
-- Access policy và audit hoạt động đúng.
-- Các region/Pod đã hội tụ.
+- Scanners show zero unresolved findings in current artifacts.
+- Old credential is revoked.
+- Runtime uses the new secret version.
+- Logs/traces record no secrets in test cases.
+- Routes/flags contain no credentials.
+- Access policies and auditing work properly.
+- Regions/Pods have converged.
 
-## 20. Bài thực hành: kiểm tra secret flow trong một lần triển khai
+## 20. Practical exercise: auditing secret flow in a deployment
 
-Thực hiện trong repository và cluster lab/staging bằng credential giả có thể thu hồi. Không đưa production secret vào bài thực hành.
+Perform in a lab/staging repository and cluster using revocable mock credentials. Never introduce production secrets into the exercise.
 
-**Bước 1 – Tạo secret test**
+**Step 1 – Create a test secret**
 
-- Tạo một token sandbox với quyền tối thiểu.
-- Lưu trong secret manager hoặc secret store của lab.
-- Ghi lại secret reference và version, không ghi giá trị token vào phiếu.
+- Create a sandbox token with least privilege.
+- Store it in the lab's secret manager or secret store.
+- Record the secret reference and version without writing the token value into the form.
 
-**Bước 2 – Kiểm tra CI logs**
+**Step 2 – Check CI logs**
 
-- Chạy job build/deploy thử nghiệm.
-- Kiểm tra shell tracing, environment dump và tool verbosity.
-- Dùng test value để xác nhận masking/redaction.
-- Xác minh log chỉ có secret reference hoặc trạng thái, không có giá trị.
+- Run a test build/deploy job.
+- Check shell tracing, environment dumps, and tool verbosity.
+- Use a test value to confirm masking/redaction.
+- Verify logs contain only secret references or status, never values.
 
-**Bước 3 – Kiểm tra image/artifact**
+**Step 3 – Check images/artifacts**
 
-- Quét build context và image layers.
-- Kiểm tra Dockerfile, build args, ENV và COPY.
-- Kiểm tra archive, test report, SBOM và provenance.
-- Xác nhận secret test không xuất hiện trong artifact/cache.
+- Scan build contexts and image layers.
+- Inspect Dockerfiles, build args, `ENV`, and `COPY`.
+- Inspect archives, test reports, SBOMs, and provenance.
+- Confirm the test secret does not appear in artifacts/caches.
 
-**Bước 4 – Kiểm tra Kubernetes manifest**
+**Step 4 – Check Kubernetes manifests**
 
-- Render chart hoặc manifest.
-- Tìm password/token/private key trong output.
-- Xác minh Deployment chỉ tham chiếu Secret.
-- Kiểm tra RBAC và quyền đọc Secret.
-- Kiểm tra Secret volume read-only và file permission.
+- Render the chart or manifests.
+- Search output for passwords/tokens/private keys.
+- Confirm Deployments only reference Secrets.
+- Check RBAC and Secret read permissions.
+- Check Secret volume read-only settings and file permissions.
 
-**Bước 5 – Kiểm tra log và tracing**
+**Step 5 – Check logs and tracing**
 
-- Gửi request thử nghiệm có Authorization header và query marker giả.
-- Tạo lỗi có kiểm soát.
-- Kiểm tra application log, access log, trace và exception.
-- Xác minh giá trị nhạy cảm đã bị loại bỏ trước khi export.
+- Send test requests with mock `Authorization` headers and query markers.
+- Trigger a controlled error.
+- Inspect application logs, access logs, traces, and exceptions.
+- Confirm sensitive values were stripped before export.
 
-**Bước 6 – Kiểm tra routing và feature flag**
+**Step 6 – Check routing and feature flags**
 
-- Tạo Canary flag có weight và cohort test.
-- Kiểm tra route config không có token/password.
-- Xác minh targeting không dùng bearer token hoặc raw PII.
-- Kiểm tra audit và RBAC của flag administration.
+- Create a Canary flag with weights and a test cohort.
+- Confirm route configs contain no tokens/passwords.
+- Verify targeting does not use bearer tokens or raw PII.
+- Check auditing and RBAC of flag administration.
 
-**Bước 7 – Rotation và revoke**
+**Step 7 – Rotation and revocation**
 
-- Tạo secret version mới.
-- Cập nhật runtime và xác nhận application sử dụng version mới.
-- Revoke token cũ.
-- Xác minh request mới thành công và credential cũ bị từ chối.
-- Kiểm tra không có restart storm hoặc gián đoạn ngoài dự kiến.
+- Create a new secret version.
+- Update the runtime and confirm the application uses the new version.
+- Revoke the old token.
+- Confirm new requests succeed and the old credential is rejected.
+- Verify no restart storms or unexpected disruptions occur.
 
-### Phiếu ghi nhận
+### Verification record
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Secret inventory | Loại, owner, environment và secret reference |
-| Identity | Workload identity, scope và thời hạn credential |
-| CI logs | Shell tracing, masking và redaction result |
-| Build | Build context, args, layers và cache scan |
+| Secret inventory | Type, owner, environment, and secret reference |
+| Identity | Workload identity, scope, and credential lifetime |
+| CI logs | Shell tracing, masking, and redaction results |
+| Build | Build context, args, layers, and cache scan |
 | Artifact | Image/package/SBOM/provenance scan |
-| Manifest | Helm values, rendered output và Secret reference |
-| Runtime | Secret volume/env, permission và reload behavior |
-| Logs/traces | Header/body/query redaction và exception safety |
-| Routing/flags | Weight, cohort, route metadata và admin RBAC |
-| Rotation | Version mới, credential cũ revoked và runtime verification |
-| Kết luận | Pass / Fail / Inconclusive và rủi ro còn lại |
+| Manifest | Helm values, rendered output, and Secret references |
+| Runtime | Secret volume/env, permissions, and reload behavior |
+| Logs/traces | Header/body/query redaction and exception safety |
+| Routing/flags | Weights, cohorts, route metadata, and admin RBAC |
+| Rotation | New version, old credential revoked, and runtime verification |
+| Conclusion | Pass / Fail / Inconclusive and remaining risks |
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion criteria
 
-Một quy trình triển khai ngăn bí mật rò rỉ tốt khi nhóm vận hành chứng minh được:
+A deployment pipeline prevents secret leaks effectively when operations can prove:
 
-- Secret được phân loại, có owner, purpose, scope và rotation policy.
-- CI/CD dùng secret manager và credential ngắn hạn khi có thể.
-- Shell trace, command arguments, environment dump và debug output không làm lộ secret.
-- Build context, Dockerfile, image layer, cache và package không chứa credential.
-- Helm values và rendered manifests chỉ lưu secret reference.
-- Kubernetes Secret được bảo vệ bằng encryption at rest, RBAC và audit phù hợp.
-- Runtime chỉ nhận secret cần thiết qua file mount, secret manager hoặc cơ chế được bảo vệ.
-- Application logs, access logs, traces, baggage và metrics không chứa credential.
-- Routing rule và feature flag chỉ chứa control metadata, không chứa secret hoặc token dùng làm routing key.
-- Secret scanning được thực hiện ở source, build, artifact và deployment stages.
-- Rotation có thể diễn ra trong rollout mà không gây gián đoạn ngoài dự kiến.
-- Khi leak, credential được revoke/rotate và các bản sao tiềm ẩn được điều tra.
-- Có evidence, owner, audit record và runbook cho cả prevention lẫn response.
+- Secrets are classified with owners, purposes, scopes, and rotation policies.
+- CI/CD uses a secret manager and short-lived credentials whenever possible.
+- Shell traces, command arguments, environment dumps, and debug outputs do not expose secrets.
+- Build contexts, Dockerfiles, image layers, caches, and packages contain no credentials.
+- Helm values and rendered manifests store only secret references.
+- Kubernetes Secrets are protected by encryption at rest, RBAC, and appropriate auditing.
+- Runtime receives only needed secrets via file mounts, a secret manager, or protected mechanisms.
+- Application logs, access logs, traces, baggage, and metrics contain no credentials.
+- Routing rules and feature flags hold only control metadata, never secrets or tokens used as routing keys.
+- Secret scanning runs across source, build, artifact, and deployment stages.
+- Rotation can proceed during rollouts without unexpected downtime.
+- When leaks happen, credentials are revoked/rotated and potential copies are investigated.
+- Evidence, owners, audit records, and runbooks exist for both prevention and response.
 
-Bí mật phải được quản lý như một tài nguyên có vòng đời và quyền truy cập riêng. Log dùng để quan sát, artifact dùng để phân phối phần mềm, còn routing/feature flag dùng để điều khiển hành vi và traffic. Khi các lớp này chỉ giữ metadata cần thiết và application lấy credential từ nguồn được kiểm soát tại runtime, nhóm có thể triển khai, chuyển traffic và rollback mà không phát tán bí mật theo mỗi bản phát hành.
+Secrets must be managed as resources with dedicated lifecycles and access controls. Logs exist for observability, artifacts exist for software distribution, and routing/feature flags exist to control behavior and traffic. When these layers hold only necessary metadata and applications fetch credentials from controlled sources at runtime, teams can deploy, shift traffic, and roll back without spreading secrets across every release.

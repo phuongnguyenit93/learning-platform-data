@@ -1,157 +1,157 @@
-# Di chuyển máy chủ hoặc blob store bằng quy trình được hỗ trợ
+# Moving Servers or Blob Stores Using Supported Procedures
 
-> **Chương:** Nâng cấp và di chuyển  
+> **Chapter:** Upgrades and Migration  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Lập kế hoạch chuyển Sonatype Nexus Repository sang máy chủ/hạ tầng mới hoặc di chuyển nội dung giữa các blob store; chọn đúng phương pháp theo database, repository type, storage backend và phiên bản; bảo đảm database, blob, Node ID, cấu hình, quyền truy cập và endpoint consumer nhất quán sau cutover.
+> **Scope:** Planning the migration of Sonatype Nexus Repository to a new server/infrastructure or moving content between blob stores; choosing the right method based on database, repository type, storage backend, and version; ensuring database, blobs, Node ID, configurations, permissions, and consumer endpoints remain consistent after cutover.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt migration máy chủ, di chuyển data directory, di chuyển blob store và đổi blob store của repository.
-2. Inventory Nexus instance, database, repository, blob store, Node ID và dependency hạ tầng.
-3. Chọn chiến lược migration phù hợp cho H2/PostgreSQL, file/S3/object storage và deployment đơn node/HA.
-4. Di chuyển file blob store sang vị trí mới bằng quy trình được hỗ trợ.
-5. Dùng task Admin - Change repository blob store khi đủ điều kiện.
-6. Hiểu giới hạn version, database và repository format của task migration.
-7. Sử dụng vendor tools khi chuyển lượng dữ liệu lớn sang object storage.
-8. Di chuyển Nexus sang máy chủ mới nhưng giữ đúng data directory, database, blob content và Node ID.
-9. Thực hiện delta sync, freeze write, cutover và rollback có kiểm soát.
-10. Kiểm tra repository, artifact digest, metrics, logs và pipeline sau migration.
+1. Distinguish server migration, data directory relocation, blob store migration, and changing a repository's blob store.
+2. Inventory the Nexus instance, database, repositories, blob stores, Node ID, and infrastructure dependencies.
+3. Choose the appropriate migration strategy for H2/PostgreSQL, file/S3/object storage, and single-node/HA deployments.
+4. Move a file blob store to a new location using supported procedures.
+5. Use the `Admin - Change repository blob store` task when eligible.
+6. Understand version, database, and repository format limits of migration tasks.
+7. Use vendor tools when migrating large datasets to object storage.
+8. Move Nexus to a new server while preserving the exact data directory, database, blob content, and Node ID.
+9. Perform delta sync, write freezes, cutover, and controlled rollback.
+10. Verify repositories, artifact digests, metrics, logs, and pipelines after migration.
 
-**Nguyên tắc:** migration là chuyển một hệ thống có nhiều phần liên kết. Database giữ metadata và tham chiếu đến blob; blob store giữ artifact bytes; data directory giữ cấu hình và Node ID. Di chuyển một phần rồi khởi động Nexus có thể khiến artifact thiếu, reference mồ côi hoặc instance nhận identity sai. Backup toàn bộ backup set trước khi bắt đầu và chỉ cutover khi đã kiểm tra được tính nhất quán. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
+**Core Principle:** Migration means moving a system with tightly coupled components. The database holds metadata and references to blobs; blob stores hold artifact bytes; the data directory holds configuration and the Node ID. Moving only part of the system and starting Nexus can leave missing artifacts, orphaned references, or an instance assuming the wrong identity. Back up the entire backup set before starting and cut over only after verifying consistency. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
 
-## 2. Phân biệt các loại migration
+## 2. Distinguishing Types of Migration
 
-Từ “move Nexus” có thể mô tả nhiều thay đổi khác nhau. Xác định mục tiêu trước khi chọn task.
+The phrase "move Nexus" can describe very different changes. Identify the exact goal before selecting a task.
 
-| Loại thay đổi | Nội dung di chuyển | Cơ chế thường dùng |
+| Change Type | What Moves | Typical Mechanism |
 |---|---|---|
-| Máy chủ cũ sang máy chủ mới | Application, database connection, data/config, blob storage và Node ID | Backup/restore, redeploy cùng version, cutover endpoint |
-| File blob store sang volume mới | Blob files sang path/storage filesystem mới | New blob store + blob store group/task hoặc quy trình shared storage |
-| Repository sang blob store khác | Component của repository từ source blob store sang destination | Admin - Change repository blob store |
-| Blob store group đổi member | Blobs từ group member được rút ra hoặc thay thế | Admin - Remove a member from a blob store group |
-| File storage sang S3/cloud | Objects/blobs sang cloud object storage | Vendor migration tools và quy trình cập nhật cấu hình được Sonatype hỗ trợ |
-| On-prem sang resilient/HA | Database, blob storage rồi kiến trúc node/load balancer | Migration theo từng giai đoạn |
+| Old server to new server | Application, database connection, data/config, blob storage, and Node ID | Backup/restore, redeploy same version, endpoint cutover |
+| File blob store to new volume | Blob files to new path/storage filesystem | New blob store + blob store group/task or shared storage procedure |
+| Repository to another blob store | Repository components from source blob store to destination | Admin - Change repository blob store |
+| Blob store group member change | Blobs from a group member drained or replaced | Admin - Remove a member from a blob store group |
+| File storage to S3/cloud | Objects/blobs to cloud object storage | Vendor migration tools and Sonatype-supported config update procedure |
+| On-prem to resilient/HA | Database, blob storage, then node/load balancer architecture | Phased migration |
 
-Không đổi đường dẫn của blob store hiện có bằng cách sửa chuỗi path rồi hy vọng Nexus tự tìm dữ liệu. Theo tài liệu Sonatype, path của blob store không thể thay trực tiếp sau khi tạo; tạo blob store mới tại đích và dùng quy trình chuyển dữ liệu được hỗ trợ. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
+Do not change an existing blob store's path by editing the path string and hoping Nexus discovers the data. Per Sonatype documentation, a blob store's path cannot be altered directly after creation; create a new blob store at the destination and use a supported data migration procedure. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
 
-## 3. Inventory trước migration
+## 3. Pre-Migration Inventory
 
-Tạo inventory để biết những gì cần di chuyển và quan hệ giữa chúng.
+Create an inventory to know what must move and the relationships between components.
 
-### 3.1. Nexus instance
+### 3.1. Nexus Instance
 
-Ghi lại:
-- Nexus Repository version/build và edition/license.
-- Java/runtime, OS, container image hoặc installation package.
-- Application directory và data directory.
+Record:
+- Nexus Repository version/build and edition/license.
+- Java/runtime, OS, container image, or installation package.
+- Application directory and data directory.
 - Database type/version/endpoint/schema.
-- Node ID và keystore/truststore.
-- HTTP/HTTPS connector, base URL, reverse proxy và load balancer.
-- HA/single-node topology, node names và health checks.
-- Scheduled tasks, cleanup policies và maintenance windows.
-- TLS certificates, DNS, firewall, proxy egress và outbound dependencies.
+- Node ID and keystores/truststores.
+- HTTP/HTTPS connectors, base URL, reverse proxy, and load balancer.
+- HA/single-node topology, node names, and health checks.
+- Scheduled tasks, cleanup policies, and maintenance windows.
+- TLS certificates, DNS, firewall, egress proxy, and outbound dependencies.
 
-### 3.2. Repository và blob store mapping
+### 3.2. Repository and Blob Store Mapping
 
-Tạo bảng cho từng repository:
+Build a table for every repository:
 
-| Repository | Format/type | Blob store hiện tại | Consumer/endpoint | Migration action |
+| Repository | Format/Type | Current Blob Store | Consumers/Endpoints | Migration Action |
 |---|---|---|---|---|
-| maven-releases | Maven hosted | file-default | CI publish / build resolve | Move repository blobs |
-| maven-public | Maven group | N/A hoặc group metadata mapping | Developer/CI | Xác minh group semantics |
-| npm-proxy | npm proxy | file-cache | CI resolve | Xem task/version support |
-| docker-hosted | Docker hosted | s3-docker | CI push/runtime pull | Kiểm tra manifest/layer |
-| raw-archive | Raw hosted | file-archive | Release download | Move và digest verify |
+| `maven-releases` | Maven hosted | `file-default` | CI publish / build resolve | Move repository blobs |
+| `maven-public` | Maven group | N/A or group metadata mapping | Developers/CI | Verify group semantics |
+| `npm-proxy` | npm proxy | `file-cache` | CI resolve | Check task/version support |
+| `docker-hosted` | Docker hosted | `s3-docker` | CI push/runtime pull | Check manifests/layers |
+| `raw-archive` | Raw hosted | `file-archive` | Release downloads | Move and verify digests |
 
-Giá trị trong bảng là ví dụ. Lấy tên và mapping thực tế từ Nexus UI/API và cấu hình hiện hành. Group repository có thể có metadata/asset liên quan group riêng, còn các member repositories giữ nội dung của chúng; không giả định di chuyển group sẽ tự di chuyển toàn bộ members.
+Values in the table are examples. Pull actual names and mappings from the Nexus UI/API and active configuration. Group repositories may hold group-specific metadata/assets while member repositories hold their own content; do not assume moving a group automatically moves all members.
 
-### 3.3. Dung lượng và hiệu năng
+### 3.3. Capacity and Performance
 
-Thu thập:
-- Tổng dung lượng và số lượng blob.
-- Tăng trưởng/ngày hoặc tuần.
-- Số lượng component/assets theo repository/format.
-- Storage tier, IOPS, throughput và latency.
-- Network bandwidth giữa source và destination.
-- S3/object request cost, replication lag và transfer cost.
-- Thời gian copy toàn bộ và thời gian delta sync.
-- Capacity đích cộng headroom cho temporary duplicate data.
-- Database backup size và thời gian restore.
+Gather:
+- Total size and blob count.
+- Daily or weekly growth.
+- Component/asset counts by repository/format.
+- Storage tier, IOPS, throughput, and latency.
+- Network bandwidth between source and destination.
+- S3/object request costs, replication lag, and transfer costs.
+- Full copy duration and delta sync duration.
+- Destination capacity plus headroom for temporary duplicate data.
+- Database backup size and restore duration.
 
-Ước tính thời gian copy:
+Estimate copy duration:
 
 ```text
-Thời gian tối thiểu xấp xỉ = dữ liệu cần copy / throughput hữu dụng
+Approximate minimum time = data to copy / effective throughput
 ```
 
-Ví dụ: 4 TB ở tốc độ hữu dụng 100 MB/s có thời gian lý thuyết khoảng 11,1 giờ, chưa tính listing, checksum, retry, API/database work, throttling và delta sync. Dùng benchmark trên môi trường tương tự thay vì lấy băng thông danh nghĩa của network.
+For example: 4 TB at an effective throughput of 100 MB/s has a theoretical minimum of roughly 11.1 hours, excluding listing, checksumming, retries, API/database work, throttling, and delta sync. Benchmark in a similar environment rather than using nominal network bandwidth.
 
-## 4. Chọn phương pháp theo kiến trúc
+## 4. Choosing a Method Based on Architecture
 
-### 4.1. Khi nào dùng backup/restore máy chủ?
+### 4.1. When to Use Server Backup/Restore
 
-Dùng backup/restore khi:
-- Chuyển toàn bộ Nexus sang host/VM/container mới.
-- Thay OS hoặc installation path.
-- Chuyển environment/cloud region.
-- Cần giữ database và repository state nguyên vẹn.
+Use backup/restore when:
+- Moving the entire Nexus to a new host/VM/container.
+- Changing OS or installation paths.
+- Moving environments/cloud regions.
+- Needing to preserve database and repository state intact.
 
-Backup set phải bao gồm database và blob store tương ứng, Node ID và file system configuration cần thiết. Backup database và repository data ở thời điểm gần nhau. Nếu dùng file blob store mặc định trong data directory, tránh backup dữ liệu blobs hai lần khi đã backup riêng. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
+The backup set must include the database and corresponding blob stores, Node ID, and required file system configuration. Back up the database and repository data at close timestamps. If using the default file blob store inside the data directory, avoid backing up blob data twice when backing it up separately. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
 
-### 4.2. Khi nào dùng Admin - Change repository blob store?
+### 4.2. When to Use `Admin - Change repository blob store`
 
-Dùng task này khi muốn chuyển nội dung của một repository từ blob store source sang blob store đích mà không cần đổi toàn bộ máy chủ.
+Use this task when moving a repository's content from a source blob store to a destination blob store without migrating the entire server.
 
-Task:
-- Copy component từ blob store này sang blob store khác.
-- Repository vẫn phục vụ artifact trong quá trình migrate.
-- New components được ghi vào destination trong khi dữ liệu cũ được copy theo batch.
-- Chạy trong background và có thể mất nhiều thời gian.
+The task:
+- Copies components from one blob store to another.
+- Keeps the repository serving artifacts during migration.
+- Writes new components to the destination while copying older data in batches.
+- Runs in the background and can take a long time.
 
-Task chỉ khả dụng trong licensed Nexus Repository entitlements. Sonatype khuyến nghị Nexus 3.58.0 trở lên; các phiên bản cũ hơn có nguy cơ data loss. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
+This task is only available in licensed Nexus Repository entitlements. Sonatype recommends Nexus 3.58.0 or later; older versions carry data loss risks. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
 
-### 4.3. Khi nào dùng blob store group?
+### 4.3. When to Use a Blob Store Group
 
-Dùng group khi cần chuyển một file blob store sang path mới theo quy trình thêm member mới và rút member cũ:
-- Backup blob store.
-- Tạo blob store mới tại location đích.
-- Đưa blob store hiện tại vào group.
-- Đặt fill policy phù hợp.
-- Thêm blob store mới làm member.
-- Dùng task Remove a member from a blob store group để chuyển nội dung và loại member cũ.
+Use a group when relocating a file blob store to a new path via adding a new member and draining the old member:
+- Back up the blob store.
+- Create a new blob store at the destination location.
+- Add the existing blob store to a group.
+- Set an appropriate fill policy.
+- Add the new blob store as a member.
+- Use the `Remove a member from a blob store group` task to move content and remove the old member.
 
-Chọn fill policy và thứ tự member đúng theo tài liệu. Task removal ghi blobs trong member được rút về group, rồi xóa blobs khỏi member đó. Kiểm tra capacity và backup trước khi thực hiện. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html) [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html)
+Choose the fill policy and member ordering properly per documentation. The removal task writes blobs from the removed member back to the group, then deletes them from that member. Verify capacity and take backups beforehand. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html) [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html)
 
-## 5. Di chuyển file blob store sang location mới
+## 5. Moving a File Blob Store to a New Location
 
-### 5.1. Quy trình shared storage được tài liệu Sonatype mô tả
+### 5.1. Shared Storage Procedure Described in Sonatype Documentation
 
-Khi chuyển blob store sang shared network location trong deployment hỗ trợ:
-1. Backup blob store.
-2. Tạo/chuẩn bị location mới trống và kiểm tra mount/permission.
-3. Chỉ trong đúng quy trình Migrating to Shared Blob Storage được hỗ trợ, cập nhật đường dẫn blob store trong UI đến location mới; không áp dụng bước này cho migration thông thường.
-4. Đặt Nexus vào read-only mode trong thời gian chuyển.
-5. Dùng công cụ copy như rsync hoặc công cụ vendor để chuyển blobs.
-6. Xác minh dữ liệu và quyền tại location đích.
-7. Tắt read-only mode và xác nhận service hoạt động.
+When moving a blob store to a shared network location in a supported deployment:
+1. Back up the blob store.
+2. Create/prepare an empty new location and check mounts/permissions.
+3. Only within the supported Migrating to Shared Blob Storage procedure, update the blob store path in the UI to the new location; do not apply this step for general migrations.
+4. Put Nexus into read-only mode during the transfer.
+5. Use a copy tool like `rsync` or a vendor tool to transfer blobs.
+6. Verify data and permissions at the destination location.
+7. Disable read-only mode and confirm the service operates properly.
 
-Tài liệu Migrating to Shared Blob Storage yêu cầu location đích phải trống khi đổi location của blob store hiện có; bật read-only trong lúc di chuyển để tránh database corruption. Tính năng này chỉ available trong Nexus Repository Pro và có yêu cầu shared network storage cho HA. Đây là quy trình riêng được tài liệu hóa; không được suy rộng thành quyền sửa path tùy ý cho mọi blob store. Với migration thông thường, tạo blob store mới và sử dụng blob store group hoặc task migration được hỗ trợ. Xác minh đúng UI/version trước khi thao tác. [Sonatype — Migrating to Shared Blob Storage](https://help.sonatype.com/en/migrating-to-shared-blob-storage.html)
+The Migrating to Shared Blob Storage documentation requires the destination location to be empty when changing an existing blob store's location, and enabling read-only mode during relocation to prevent database corruption. This capability is only available in Nexus Repository Pro and requires shared network storage for HA. It is a specific documented procedure; do not generalize it into arbitrary path editing for every blob store. For standard migrations, create a new blob store and use a blob store group or supported migration task. Verify exact UI/version before acting. [Sonatype — Migrating to Shared Blob Storage](https://help.sonatype.com/en/migrating-to-shared-blob-storage.html)
 
-### 5.2. Kiểm tra filesystem
+### 5.2. Filesystem Checks
 
-Trước khi copy:
-- Nexus process có user/group owner nào?
-- UID/GID trên source và destination có tương thích?
-- Có đủ free space, inode và quota?
-- Mount options, filesystem consistency và durability phù hợp?
-- File permissions, symlinks và metadata có được giữ?
-- Network filesystem có latency/performance phù hợp cho Nexus?
-- Backup tool có copy file đang thay đổi không?
-- Destination có thực sự trống hay còn file ẩn/old backup?
+Before copying:
+- Which user/group owns the Nexus process?
+- Are UID/GID aligned on source and destination?
+- Are free space, inodes, and quotas sufficient?
+- Are mount options, filesystem consistency, and durability appropriate?
+- Are file permissions, symlinks, and metadata preserved?
+- Does the network filesystem have latency/performance suitable for Nexus?
+- Does the copy tool handle files changing in flight?
+- Is the destination truly empty or are hidden files/old backups present?
 
-Ví dụ copy file store với rsync trong maintenance window:
+Example file store copy using `rsync` within a maintenance window:
 
 ```bash
 rsync -aH --numeric-ids --info=progress2 \
@@ -159,310 +159,310 @@ rsync -aH --numeric-ids --info=progress2 \
   /mnt/nexus-blobs-destination/
 ```
 
-Đây chỉ là ví dụ tham khảo; tùy filesystem và platform, cần kiểm tra ACL, xattrs, hard links, sparse files và ownership. Dùng trailing slash đúng để copy contents của directory. Không chạy lệnh xóa source ngay sau copy; giữ nguyên source cho tới khi destination được xác minh và rollback window kết thúc.
+This is a reference example only; depending on filesystem and platform, check ACLs, xattrs, hard links, sparse files, and ownership. Use trailing slashes carefully to copy directory contents. Do not delete the source immediately after copying; retain the source until the destination is verified and the rollback window closes.
 
-### 5.3. Xác minh copy
+### 5.3. Verifying the Copy
 
-Kiểm tra:
-- Tổng số files/objects và tổng bytes.
-- Các blob path đại diện ở mọi repository.
-- File size và checksum/hash theo khả năng tooling.
-- Ownership/permissions và read/write access của Nexus service user.
-- Không có lỗi copy, permission denied hoặc file bị bỏ qua.
-- Nexus logs không báo missing blob sau khi cutover.
-- Artifact download trả bytes/digest đúng.
+Check:
+- Total file/object counts and total bytes.
+- Representative blob paths across all repositories.
+- File sizes and checksums/hashes per tool capabilities.
+- Ownership/permissions and read/write access by the Nexus service user.
+- Zero copy errors, permission denied messages, or skipped files.
+- No missing-blob errors in Nexus logs after cutover.
+- Artifact downloads return exact bytes/digests.
 
-Count và tổng dung lượng bằng nhau chưa đủ chứng minh mọi file đúng; dùng checksum sampling hoặc full checksum verification theo yêu cầu RPO/data integrity và chi phí.
+Matching counts and total bytes alone are not enough to prove every file is intact; use checksum sampling or full checksum verification based on RPO/data integrity requirements and cost.
 
-## 6. Di chuyển repository sang blob store khác bằng task
+## 6. Moving a Repository to Another Blob Store via Task
 
-### 6.1. Điều kiện và giới hạn version
+### 6.1. Eligibility and Version Limits
 
-Theo tài liệu Sonatype cho Admin - Change repository blob store:
-- Task thuộc licensed Nexus Repository entitlements.
-- Nên nâng cấp lên Nexus 3.58.0 trở lên trước khi dùng; phiên bản cũ có known risk data loss.
-- Task không còn khả dụng cho OrientDB từ 3.45.0.
-- Task bị disabled trong một số phiên bản 3.45 đến 3.58.0.
-- Hỗ trợ proxy repository được thêm từ 3.61.0.
-- Hỗ trợ group repository được thêm từ 3.65.0 và yêu cầu PostgreSQL.
-- Repository và target blob store phải phù hợp với cấu hình task; blob store group không được dùng làm destination trực tiếp.
+Per Sonatype documentation for `Admin - Change repository blob store`:
+- Task requires licensed Nexus Repository entitlements.
+- Upgrade to Nexus 3.58.0 or later before using; older versions have known data loss risks.
+- Task is unavailable for OrientDB from 3.45.0 onward.
+- Task was disabled in certain versions between 3.45 and 3.58.0.
+- Proxy repository support was added in 3.61.0.
+- Group repository support was added in 3.65.0 and requires PostgreSQL.
+- Repository and target blob store must meet task configuration rules; a blob store group cannot be used directly as the destination.
 
-Xác nhận release note, API/UI và support matrix của đúng instance. Không áp dụng task này cho OrientDB hoặc version nằm trong khoảng bị disabled chỉ vì menu/task name xuất hiện ở tài liệu mới. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
+Verify the release notes, API/UI, and support matrix of your exact instance. Do not apply this task to OrientDB or versions in the disabled range simply because the menu/task name appears in newer docs. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
 
-### 6.2. Quy trình cấu hình
+### 6.2. Configuration Procedure
 
-1. Backup database và blob store source.
-2. Tạo blob store destination với capacity, permissions và encryption phù hợp.
-3. Kiểm tra destination chưa chứa dữ liệu xung đột.
-4. Vào Settings → Tasks.
-5. Tạo task loại Admin - Change repository blob store.
-6. Chọn repository cần chuyển.
-7. Chọn Target Blob Store.
-8. Cấu hình schedule và notification theo change plan.
-9. Xem lại source repository, destination, version/database compatibility.
-10. Chạy task trong cửa sổ đã chọn và theo dõi task logs.
+1. Back up the database and source blob store.
+2. Create the destination blob store with appropriate capacity, permissions, and encryption.
+3. Confirm the destination has no conflicting data.
+4. Go to Settings → Tasks.
+5. Create a task of type `Admin - Change repository blob store`.
+6. Select the repository to move.
+7. Select the Target Blob Store.
+8. Configure schedule and notifications per the change plan.
+9. Review source repository, destination, and version/database compatibility.
+10. Run the task during the chosen window and monitor task logs.
 
-Khi task bắt đầu:
-- Nexus đổi cấu hình repository để write mới đi vào destination.
-- Existing components được copy theo batch từ source sang destination.
-- Nội dung vẫn có thể được phục vụ trong quá trình migration theo behavior task.
-- Field destination được clear sau khi bắt đầu để tránh cấu hình lại nhầm; đây không có nghĩa destination đã rỗng hoặc task thất bại.
-- Có thể stop/restart task theo hướng dẫn mà không thay target đã chọn.
+Once the task starts:
+- Nexus updates repository configuration so new writes go to the destination.
+- Existing components are copied in batches from source to destination.
+- Content continues to be served during migration per task behavior.
+- The destination field clears after starting to prevent accidental reconfiguration; this does not mean the destination is empty or the task failed.
+- You can stop/restart the task per guidance without altering the chosen target.
 
-Các trạng thái/field cụ thể phụ thuộc version và UI. Đọc task log và tài liệu instance trước khi can thiệp.
+Exact statuses/fields vary by version and UI. Read task logs and instance documentation before intervening.
 
-### 6.3. Group repository có semantics riêng
+### 6.3. Group Repositories Have Special Semantics
 
-Khi dùng task trên group repository, task chỉ chuyển metadata assets liên quan trực tiếp tới group repository content ID; không chuyển hoặc ảnh hưởng dữ liệu trong member repositories. Sử dụng task cho group repository yêu cầu PostgreSQL.
+When run on a group repository, the task moves only metadata assets tied directly to the group repository's content ID; it does not move or affect data inside member repositories. Using the task on group repositories requires PostgreSQL.
 
-Nếu mục tiêu là chuyển artifact thực tế của các member, phải migration từng member repository hoặc dùng phương pháp đúng cho cấu trúc blob store. Không kết luận rằng di chuyển group đồng nghĩa đã di chuyển tất cả hosted/proxy member data. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
+If the goal is moving the actual artifacts of members, migrate each member repository or use an appropriate method for the blob store layout. Do not conclude that moving a group moves all hosted/proxy member data. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html)
 
-### 6.4. Theo dõi task
+### 6.4. Monitoring the Task
 
-Ghi lại:
-- Task ID/name và start/end time.
-- Source repository và source blob store.
+Record:
+- Task ID/name and start/end times.
+- Source repository and source blob store.
 - Destination blob store.
-- Component/asset count trước và sau.
-- Task progress/log, exception và retry.
-- Read/write behavior và latency trong migration.
+- Component/asset counts before and after.
+- Task progress/logs, exceptions, and retries.
+- Read/write behavior and latency during migration.
 - Disk/network/database load.
-- Thời điểm task hoàn tất.
+- Task completion timestamp.
 
-Task có thể kéo dài đáng kể. Lập capacity và performance plan trước, nhất là khi migration nhiều terabyte hoặc nhiều repository cùng lúc. Sonatype có công bố performance testing; kết quả phụ thuộc storage type và môi trường, không xem benchmark mẫu là cam kết throughput. [Sonatype — Change Repository Blob Store Performance Testing](https://help.sonatype.com/en/change-repository-blob-store-task-performance-testing.html)
+Tasks can take considerable time. Plan capacity and performance ahead, especially when migrating multiple terabytes or multiple repositories concurrently. Sonatype publishes performance testing; results depend on storage type and environment, so do not treat sample benchmarks as guaranteed throughput. [Sonatype — Change Repository Blob Store Performance Testing](https://help.sonatype.com/en/change-repository-blob-store-task-performance-testing.html)
 
-## 7. Di chuyển blob store sang cloud object storage
+## 7. Migrating a Blob Store to Cloud Object Storage
 
-### 7.1. Dùng vendor migration tools
+### 7.1. Using Vendor Migration Tools
 
-Với dữ liệu lớn, Sonatype khuyến nghị dùng công cụ của cloud vendor để copy nhanh và tiết kiệm chi phí hơn. Quy trình chuyển file/object sang S3, Azure hoặc Google Cloud Storage phụ thuộc provider và loại deployment.
+For large datasets, Sonatype recommends cloud vendor tools for faster, more cost-effective copying. The process for moving files/objects to S3, Azure, or Google Cloud Storage depends on the provider and deployment type.
 
-Chỉ áp dụng procedure cloud-specific khi Nexus instance chạy trong cùng cloud environment với destination cloud blob store. Không trỏ Nexus on-premises tới cloud object blob store trong production theo ví dụ migration này. Backup blob store trước mọi thao tác. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
+Apply cloud-specific procedures only when the Nexus instance runs in the same cloud environment as the destination cloud blob store. Do not point an on-premises Nexus to a cloud object blob store in production using these migration examples. Back up the blob store before any operation. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
 
-Ví dụ công cụ có thể dùng theo provider:
-- AWS DataSync cho file/object data transfer.
-- Công cụ migration/transfer của Azure Storage.
-- Công cụ transfer phù hợp của Google Cloud Storage.
+Examples of provider tools:
+- AWS DataSync for file/object data transfer.
+- Azure Storage migration/transfer tools.
+- Appropriate Google Cloud Storage transfer tools.
 
-Chọn tool theo source type, destination, region, network, encryption, metadata preservation và vendor guidance. Với nhiều terabyte, làm việc với cloud vendor để dự báo thời gian, chi phí request/egress và throttling.
+Select tools based on source type, destination, region, network, encryption, metadata preservation, and vendor guidance. For multi-terabyte datasets, work with the cloud vendor to forecast duration, request/egress costs, and throttling.
 
-### 7.2. Phương án copy online và final sync
+### 7.2. Online Copy and Final Sync Approach
 
-Một cách triển khai vendor migration được Sonatype mô tả:
-1. Tạo blob store cloud mới trong Nexus.
-2. Dùng vendor tool copy dữ liệu source sang destination khi Nexus vẫn chạy để giảm downtime.
-3. Dừng Nexus khi copy bulk đã hoàn tất.
-4. Đồng bộ các thay đổi cuối cùng khi server dừng.
-5. Cập nhật cấu hình database theo đúng procedure cloud migration của Sonatype.
-6. Khởi động Nexus và xác minh repository mapping, readback và metrics.
+One vendor migration approach described by Sonatype:
+1. Create the new cloud blob store in Nexus.
+2. Use the vendor tool to copy source data to the destination while Nexus remains running to minimize downtime.
+3. Stop Nexus once bulk copying finishes.
+4. Sync final deltas while the server is stopped.
+5. Update database configuration following Sonatype's exact cloud migration procedure.
+6. Start Nexus and verify repository mappings, readback, and metrics.
 
-Lưu ý: một số cloud migration procedure của Sonatype có bước SQL update cho blob store configuration. Đây là thao tác database trực tiếp, chỉ thực hiện đúng script, version, thứ tự và điều kiện trong tài liệu chính thức hoặc theo chỉ dẫn Sonatype Support. Không tự viết lại, biến đổi tên bảng/field hoặc thử SQL trên production theo phỏng đoán. Giữ backup database và blob store trước bước này. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
+Note: some Sonatype cloud migration procedures include a SQL update step for blob store configuration. This is a direct database operation—execute only the exact script, version, sequence, and conditions specified in official documentation or under Sonatype Support direction. Never rewrite, alter table/field names, or test guessed SQL on production. Keep database and blob store backups prior to this step. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html)
 
-### 7.3. S3 và object storage checks
+### 7.3. S3 and Object Storage Checks
 
-Trước cutover:
-- Bucket/prefix và region đúng.
-- Versioning và replication theo DR policy.
-- IAM policy cấp quyền tối thiểu cho Nexus runtime và migration role.
-- KMS key/encryption context được restore ở destination.
-- Network endpoint, DNS, private endpoint và TLS hoạt động.
-- Object count/bytes, checksum hoặc inventory tương ứng.
-- Replication lag về mức chấp nhận được.
-- Lifecycle policy không xóa object mà Nexus còn tham chiếu.
-- Backup account/DR identity có thể đọc object.
+Before cutover:
+- Correct bucket/prefix and region.
+- Versioning and replication aligned with DR policy.
+- IAM policies granting least-privilege permissions to the Nexus runtime and migration role.
+- KMS keys/encryption context restored at the destination.
+- Network endpoints, DNS, private endpoints, and TLS operational.
+- Object counts/bytes, checksums, or inventories aligned.
+- Replication lag within acceptable limits.
+- Lifecycle policies do not expire objects still referenced by Nexus.
+- Backup account/DR identities can read objects.
 
-Không bật lifecycle expiration trên prefix đang chứa live Nexus blob khi chưa hiểu reference và backup/restore semantics.
+Do not enable lifecycle expiration on a prefix holding live Nexus blobs without understanding reference and backup/restore semantics.
 
-## 8. Di chuyển toàn bộ Nexus sang máy chủ mới
+## 8. Moving the Entire Nexus Instance to a New Server
 
-### 8.1. Chiến lược migration
+### 8.1. Migration Strategies
 
-Hai chiến lược cơ bản:
+Two basic strategies:
 
-| Cách | Mô tả | Khi phù hợp |
+| Approach | Description | Best Fit |
 |---|---|---|
-| Cold migration | Dừng Nexus, backup/copy database và blobs, restore host mới, chuyển traffic | Tập dữ liệu vừa phải, downtime chấp nhận được |
-| Staged/online migration | Pre-copy storage/database theo cơ chế hỗ trợ, final sync/freeze, cutover | Data lớn, cần giảm downtime, có orchestration tốt |
+| Cold migration | Stop Nexus, back up/copy DB and blobs, restore on new host, switch traffic | Moderate datasets where downtime is acceptable |
+| Staged/online migration | Pre-copy storage/DB via supported mechanisms, final sync/freeze, cut over | Large data requiring minimal downtime with solid orchestration |
 
-Database và blob stores phải dùng cùng recovery point. Nếu PostgreSQL và object storage có snapshot/replication riêng, phải xác định consistency guarantee và final sync. Không chỉ clone VM rồi đổi IP nếu database/blob/config đang ở dịch vụ external hoặc path riêng.
+Database and blob stores must share the same recovery point. If PostgreSQL and object storage have separate snapshot/replication mechanisms, verify consistency guarantees and final sync. Do not merely clone a VM and change its IP if the database/blobs/configs live on external services or separate paths.
 
-### 8.2. Chuẩn bị máy chủ mới
+### 8.2. Preparing the New Server
 
-- Cài cùng Nexus version/build đã inventory.
-- Chuẩn bị Java/runtime/OS/container theo support matrix.
-- Chuẩn bị data directory và quyền filesystem.
-- Kết nối database đã restore hoặc database endpoint mới.
-- Mount blob store/object store đúng path/credentials.
-- Khôi phục Node ID vào data directory/keystores/node trước khi start.
-- Cài certificate/truststore và license/entitlement.
-- Cấu hình proxy, firewall, outbound DNS và connector.
-- Chuẩn bị hostname hoặc reverse proxy cutover.
-- Đặt maintenance/traffic isolation để không có hai Nexus cùng ghi vào một database/blob store ngoài kiến trúc được hỗ trợ.
+- Install the exact same Nexus version/build inventoried.
+- Prepare Java/runtime/OS/containers per the support matrix.
+- Prepare the data directory and filesystem permissions.
+- Connect the restored database or new database endpoint.
+- Mount blob stores/object stores with accurate paths/credentials.
+- Restore the Node ID into `data directory/keystores/node` before starting.
+- Install certificates/truststores and licenses/entitlements.
+- Configure proxies, firewalls, outbound DNS, and connectors.
+- Prepare hostname or reverse proxy cutover.
+- Enforce maintenance/traffic isolation so two Nexus instances never write to the same database/blob store outside a supported architecture.
 
-Node ID backup nằm trong data directory ở keystores/node. Sonatype yêu cầu restore đúng files vào cùng location trước khi khởi động để blob metrics size/count và Nexus Firewall reports tiếp tục hoạt động. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
+Node ID backups live in the data directory at `keystores/node`. Sonatype requires restoring these exact files to the same location before startup so blob metrics (size/count) and Nexus Firewall reports continue working. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html)
 
-### 8.3. Cutover checklist
+### 8.3. Cutover Checklist
 
-1. Thông báo maintenance window và ngăn pipeline publish mới.
-2. Dừng Nexus source khi tới final consistency point.
-3. Hoàn tất final database/blob sync hoặc chọn backup set cùng recovery point.
-4. Restore database và all corresponding blob stores ở destination.
+1. Announce the maintenance window and block new pipeline publishes.
+2. Stop the source Nexus at the final consistency point.
+3. Complete final database/blob sync or choose a backup set from the same recovery point.
+4. Restore the database and all corresponding blob stores at the destination.
 5. Restore data/config/Node ID.
-6. Kiểm tra database connectivity và filesystem/object permissions.
-7. Khởi động Nexus trên host mới trong network cô lập.
-8. Xem startup log, database migration message, task state và health endpoint.
-9. Kiểm tra repository list, Blob Store mapping và representative artifacts.
-10. Chạy read canary và write canary trong test hosted.
-11. Kiểm tra TLS, authentication, authorization và proxy upstream.
-12. Chuyển DNS/load balancer/consumer endpoint.
-13. Theo dõi traffic, errors, metrics và pipeline.
-14. Chỉ giải phóng host cũ theo retention/rollback plan đã duyệt.
+6. Verify database connectivity and filesystem/object permissions.
+7. Start Nexus on the new host on an isolated network.
+8. Inspect startup logs, database migration messages, task states, and health endpoints.
+9. Verify repository lists, Blob Store mappings, and representative artifacts.
+10. Run a read canary and a write canary in a test hosted repo.
+11. Verify TLS, authentication, authorization, and upstream proxies.
+12. Switch DNS/load balancer/consumer endpoints.
+13. Monitor traffic, errors, metrics, and pipelines.
+14. Decommission the old host only per the approved retention/rollback plan.
 
-Không để hai instance độc lập cùng dùng chung database/data path nếu không phải deployment topology được Sonatype hỗ trợ. Đặc biệt không cho source instance tiếp tục ghi trong khi destination đã cutover và nhận publish.
+Never allow two independent instances to share the same database/data path unless using a Sonatype-supported deployment topology. Especially never allow the source instance to keep accepting writes after the destination has cut over and started receiving publishes.
 
-## 9. Rollback plan
+## 9. Rollback Plan
 
-Trước migration, định nghĩa điều kiện rollback:
-- Nexus mới không start hoặc database migration không hoàn tất.
+Before migration, define rollback triggers:
+- New Nexus fails to start or database migration fails to complete.
 - Artifact digest mismatch.
-- Repository mapping sai hoặc blob missing.
-- Read/write canary fail.
-- Authentication/TLS/proxy integration không hoạt động.
-- Error rate/latency vượt ngưỡng rollback.
-- Database/blob store consistency không xác nhận được.
+- Wrong repository mapping or missing blobs.
+- Read/write canary failure.
+- Broken authentication/TLS/proxy integrations.
+- Error rate/latency exceeding rollback thresholds.
+- Unconfirmed database/blob store consistency.
 
-### 9.1. Rollback trước khi nhận write trên host mới
+### 9.1. Rollback Before the New Host Receives Writes
 
-Nếu host mới chưa nhận publish:
-1. Giữ nguyên source host và backup set.
-2. Dừng/isolated host mới.
-3. Khôi phục traffic về source theo plan.
-4. Xác nhận source vẫn ở recovery point nhất quán.
-5. Điều tra lỗi trên host mới.
+If the new host has not received publishes:
+1. Keep the source host and backup set intact.
+2. Stop/isolate the new host.
+3. Route traffic back to the source per plan.
+4. Confirm the source remains at a consistent recovery point.
+5. Investigate failures on the new host.
 
-### 9.2. Rollback sau khi host mới đã nhận write
+### 9.2. Rollback After the New Host Has Received Writes
 
-Phức tạp hơn:
-- Không đơn giản chuyển DNS về source vì source database/blob có thể cũ hơn.
-- Dừng ghi mới và inventory publish phát sinh trên host mới.
-- Chọn recovery point và đồng bộ dữ liệu mới bằng quy trình hỗ trợ.
-- Không copy database cũ đè lên database mới mà không có reconciliation.
-- Nếu không bảo đảm consistency, giữ traffic ở một phía, khôi phục bằng backup và republish artifact bị thiếu từ nguồn chuẩn.
+More complex:
+- Do not simply flip DNS back to the source because the source database/blobs will be stale.
+- Halt new writes and inventory publishes created on the new host.
+- Select a recovery point and sync new data using a supported procedure.
+- Never overwrite the new database with the old database without reconciliation.
+- If consistency cannot be guaranteed, keep traffic on one side, recover from backup, and republish missing artifacts from authoritative sources.
 
-Rollback phải được thử trong rehearsal trước production. Host cũ chỉ là rollback target khi data state của nó vẫn phù hợp với những write đã xảy ra.
+Rollback must be practiced during rehearsal before production. The old host is a valid rollback target only while its data state remains consistent with occurred writes.
 
-## 10. Verify sau migration
+## 10. Post-Migration Verification
 
-### 10.1. Database và repository
+### 10.1. Database and Repositories
 
-- Nexus version/build và database connection đúng.
-- Repository configuration, type, format và blob store mapping đầy đủ.
-- User/role/realm, content selector và anonymous policy đúng.
-- Scheduled tasks, cleanup policies và capabilities đúng.
-- Browse/search index và format metadata hoạt động.
-- Không có lỗi database/blob reference trong logs.
+- Nexus version/build and database connections accurate.
+- Repository configurations, types, formats, and blob store mappings complete.
+- Users/roles/realms, content selectors, and anonymous policies accurate.
+- Scheduled tasks, cleanup policies, and capabilities intact.
+- Browse/search indexes and format metadata operational.
+- No database/blob reference errors in logs.
 
-Nếu migration database hoặc version yêu cầu post-migration tasks, chờ chúng hoàn tất trước khi upgrade tiếp hoặc tuyên bố hệ thống ổn định. Sonatype cảnh báo không restart trong lúc post-migration tasks đang chạy vì có thể làm hỏng browse/search index. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html)
+If database migration or version changes require post-migration tasks, wait for them to finish before further upgrades or declaring stability. Sonatype warns against restarting while post-migration tasks run, as it can corrupt browse/search indexes. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html)
 
-### 10.2. Artifact integrity
+### 10.2. Artifact Integrity
 
-Kiểm tra đại diện theo format:
-- Maven: POM, main JAR, classifier và checksum.
-- npm: package metadata, tarball/integrity.
-- Docker/OCI: manifest, config, layer và digest.
-- Helm: chart metadata/archive hoặc OCI artifact.
-- Raw: file path, size và SHA-256.
-- Proxy: cached artifact và một cold-cache fetch an toàn.
+Perform representative checks by format:
+- Maven: POM, main JAR, classifiers, and checksums.
+- npm: package metadata, tarballs/integrity.
+- Docker/OCI: manifests, configs, layers, and digests.
+- Helm: chart metadata/archives or OCI artifacts.
+- Raw: file paths, sizes, and SHA-256.
+- Proxy: cached artifacts and a safe cold-cache fetch.
 
-So digest với release manifest hoặc backup inventory. Một response HTTP 200 không chứng minh bytes đúng.
+Compare digests against release manifests or backup inventories. An HTTP 200 response does not prove byte integrity.
 
-### 10.3. Pipeline và observability
+### 10.3. Pipelines and Observability
 
-- Developer/CI consumer resolve từ URL mong muốn.
-- Publisher chỉ ghi đúng hosted repository.
-- Docker login/pull/push và connector port hoạt động.
-- TLS cert chain/hostname hợp lệ.
-- Proxy egress đến upstream thành công.
-- Prometheus scrape và status endpoint hoạt động.
-- Logs được forward; audit events xuất hiện.
-- Backup schedule trỏ tới storage mới.
-- Restore/runbook và on-call ownership được cập nhật.
+- Developer/CI consumers resolve from intended URLs.
+- Publishers write only to designated hosted repositories.
+- Docker login/pull/push and connector ports work.
+- TLS cert chains/hostnames valid.
+- Proxy egress to upstream succeeds.
+- Prometheus scrapes and status endpoints work.
+- Logs are forwarded; audit events appear.
+- Backup schedules target the new storage.
+- Restore/runbooks and on-call ownership updated.
 
-## 11. Những khác biệt và giới hạn cần nhớ
+## 11. Key Differences and Limitations to Remember
 
-| Tình huống | Hướng dẫn/giới hạn |
+| Situation | Guidance / Limit |
 |---|---|
-| Đổi path của blob store đã tạo | Không sửa path cũ tùy tiện; tạo blob store mới và dùng supported migration |
-| Change repository blob store | Licensed feature; khuyến nghị 3.58+ |
-| OrientDB | Task change repository blob store không khả dụng từ 3.45 |
-| Nexus 3.45–3.58 | Task bị disabled ở khoảng version được tài liệu nêu |
-| Proxy repository | Hỗ trợ task từ 3.61 |
-| Group repository | Hỗ trợ task từ 3.65, cần PostgreSQL; chỉ chuyển metadata trực tiếp của group, không chuyển member data |
-| Blob store group | Dùng task remove member để move data ra khỏi member bị loại |
-| Cloud object storage | Áp dụng cloud procedure đúng deployment environment; không dùng ví dụ on-prem sang cloud như production pattern |
-| HA/shared storage | Cần shared location accessible bởi tất cả nodes; entitlement/kiến trúc cần xác minh |
-| Node ID | Restore đúng ID trước start |
-| SQL config updates | Chỉ dùng script chính thức đúng version/Support; không tự suy đoán |
+| Changing path of an existing blob store | Do not edit the old path arbitrarily; create a new blob store and use a supported migration |
+| Change repository blob store | Licensed feature; 3.58+ recommended |
+| OrientDB | Change repository blob store task unavailable from 3.45 onward |
+| Nexus 3.45–3.58 | Task disabled in documented version range |
+| Proxy repositories | Task supported from 3.61 onward |
+| Group repositories | Task supported from 3.65 onward, requires PostgreSQL; moves only direct group metadata, not member data |
+| Blob store group | Use remove-member task to evacuate data from a removed member |
+| Cloud object storage | Apply cloud procedures suited to the deployment environment; do not use on-prem-to-cloud examples as production patterns |
+| HA/shared storage | Needs shared location accessible by all nodes; verify entitlement/architecture |
+| Node ID | Restore exact ID prior to startup |
+| SQL config updates | Use only official version-specific scripts/Support; never guess |
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Nexus không thấy artifact sau move | Database mapping hoặc blob destination sai | Kiểm tra repository mapping, task log và blob path |
-| Task Change repository blob store không có trong UI | Edition/version/database không hỗ trợ | Kiểm tra entitlement, OrientDB, phiên bản 3.58/3.61/3.65 |
-| Task move fail giữa chừng | Storage/network/DB error hoặc destination permission | Task log, disk/I/O, DB và retry guidance |
-| Destination blob store không được ghi | Task chưa bắt đầu hoặc config/target sai | Task state, repository config và write canary |
-| Task báo complete nhưng download lỗi | Một số blob thiếu hoặc mapping sai | Search, asset metadata, log và checksum |
-| Group move không chuyển hosted member data | Semantics chỉ tác động metadata group | Move từng member repository theo kế hoạch |
-| Copy file store sai owner | UID/GID/ACL không được giữ | Kiểm tra service account, ACL/xattrs và permissions |
-| S3 object bị AccessDenied | IAM/KMS/bucket policy không đúng | Test bằng Nexus runtime identity |
-| S3 replication chậm | Replication lag hoặc versioning/config sai | Bucket metrics, object versions và final sync |
-| Nexus mới không start | DB URL, secret, filesystem, Node ID hoặc version mismatch | Startup log, config và database connectivity |
-| Metrics blob size/count sai | Node ID không được restore | Khôi phục Node ID đúng path và kiểm tra |
-| Pipeline vẫn dùng host cũ | DNS/cache/config hard-coded | Search endpoint trong client/CI, DNS TTL và proxy |
-| Rollback host cũ có artifact thiếu | Host mới đã nhận writes sau cutover | Inventory writes và đồng bộ bằng supported recovery |
-| Post-migration task đang chạy quá lâu | Index/build tasks hoặc volume data lớn | Task logs, CPU/DB và không restart giữa chừng |
+| Nexus cannot see artifacts after move | Wrong database mapping or blob destination | Check repository mapping, task logs, and blob paths |
+| Change repository blob store task missing in UI | Edition/version/database unsupported | Check entitlement, OrientDB, versions 3.58/3.61/3.65 |
+| Move task fails mid-way | Storage/network/DB error or destination permissions | Task logs, disk/I/O, DB, and retry guidance |
+| Destination blob store not receiving writes | Task never started or wrong config/target | Task state, repository config, and write canary |
+| Task reports complete but downloads fail | Missing blobs or wrong mappings | Search, asset metadata, logs, and checksums |
+| Moving group did not move hosted member data | Semantics only apply to group metadata | Move each member repository individually per plan |
+| File store copy has wrong owner | UID/GID/ACLs not preserved | Check service account, ACLs/xattrs, and permissions |
+| S3 objects return AccessDenied | Incorrect IAM/KMS/bucket policy | Test using the Nexus runtime identity |
+| Slow S3 replication | Replication lag or wrong versioning/config | Bucket metrics, object versions, and final sync |
+| New Nexus fails to start | DB URL, secret, filesystem, Node ID, or version mismatch | Startup logs, config, and database connectivity |
+| Wrong blob size/count metrics | Node ID not restored | Restore Node ID to exact path and re-check |
+| Pipelines still hit old host | Hard-coded DNS/caches/configs | Search endpoints in clients/CI, DNS TTL, and proxies |
+| Old host rollback missing artifacts | New host accepted writes post-cutover | Inventory writes and sync via supported recovery |
+| Post-migration task runs too long | Index/build tasks or large data volume | Task logs, CPU/DB, and do not restart mid-process |
 
-Không dùng SQL/filesystem trực tiếp để xóa blob, đổi database reference hoặc sửa metadata ngoài procedure Sonatype được hỗ trợ. Một thao tác thủ công tưởng như sửa đường dẫn có thể khiến cả repository không truy cập được.
+Never use SQL/filesystem manipulation directly to delete blobs, rewrite database references, or patch metadata outside Sonatype-supported procedures. An ad-hoc manual path tweak can render an entire repository inaccessible.
 
-## 13. Lab: di chuyển một repository sang blob store mới
+## 13. Lab: Moving a Repository to a New Blob Store
 
-**Bối cảnh:** Nexus lab có Maven hosted repository dùng file blob store. Cần chuyển repository sang blob store mới, sau đó xác minh và rollback trong lab.
+**Context:** A lab Nexus has a Maven hosted repository using a file blob store. Move the repository to a new blob store, then verify and rehearse rollback in the lab.
 
-### Phần A — kiểm tra điều kiện
+### Part A — Prerequisite Checks
 
-1. Ghi Nexus version, edition và database type.
-2. Xác minh task Change repository blob store có được hỗ trợ.
-3. Backup database và blob store source.
-4. Ghi repository-to-blob-store mapping.
-5. Ghi component count, asset count và digest mẫu.
-6. Tạo blob store đích trống và kiểm tra permissions/capacity.
-7. Lập change/rollback plan.
+1. Record Nexus version, edition, and database type.
+2. Verify the `Change repository blob store` task is supported.
+3. Back up the database and source blob store.
+4. Record the repository-to-blob-store mapping.
+5. Record component counts, asset counts, and sample digests.
+6. Create an empty destination blob store and verify permissions/capacity.
+7. Draft the change/rollback plan.
 
-### Phần B — task migration
+### Part B — Task Migration
 
-1. Vào Settings → Tasks.
-2. Tạo Admin - Change repository blob store.
-3. Chọn repository lab.
-4. Chọn blob store destination.
-5. Review source/target và schedule.
-6. Chạy task.
-7. Theo dõi task log, write location và migration progress.
-8. Khi hoàn tất, xác nhận repository mapping trỏ về đích.
-9. Search component và download asset mẫu.
-10. So checksum/digest và read/write canary.
+1. Go to Settings → Tasks.
+2. Create `Admin - Change repository blob store`.
+3. Select the lab repository.
+4. Select the destination blob store.
+5. Review source/target and schedule.
+6. Run the task.
+7. Monitor task logs, write location, and migration progress.
+8. Once finished, confirm the repository mapping points to the destination.
+9. Search components and download sample assets.
+10. Compare checksums/digests and run a read/write canary.
 
-### Phần C — chuyển máy chủ
+### Part C — Server Migration
 
-1. Restore backup set vào một host lab mới.
-2. Restore database, blob store, data configuration và Node ID.
-3. Khởi động với traffic cô lập.
-4. Verify repositories, TLS, authentication và logs.
-5. Kiểm tra pipeline consumer bằng hostname test.
-6. Thực hiện cutover giả lập.
-7. Diễn tập rollback trước khi host mới nhận write production.
+1. Restore the backup set onto a new lab host.
+2. Restore the database, blob store, data configuration, and Node ID.
+3. Start with traffic isolated.
+4. Verify repositories, TLS, authentication, and logs.
+5. Test consumer pipelines using a test hostname.
+6. Execute a simulated cutover.
+7. Rehearse rollback before the new host accepts production writes.
 
-### Bảng kết quả lab
+### Lab Results Sheet
 
 ```text
 Nexus version / edition: _________________________________
@@ -485,36 +485,36 @@ Recovery owner / change record: ___________________________
 Issues / follow-up: _______________________________________
 ```
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Di chuyển máy chủ khác đổi blob store của một repository thế nào?
-2. Vì sao database và blob store phải được backup cùng recovery point?
-3. Vì sao không thể sửa path blob store hiện có rồi chỉ restart Nexus?
-4. Admin - Change repository blob store task làm gì?
-5. Vì sao Sonatype khuyến nghị Nexus 3.58.0 trở lên cho task này?
-6. Task hỗ trợ OrientDB không? Vì sao cần kiểm tra database type?
-7. Proxy và group support được thêm từ những version nào?
-8. Khi move group repository, nội dung member repositories có được chuyển không?
-9. Khi nào nên dùng blob store group và Remove a member task?
-10. Destination storage cần điều kiện gì trước khi copy?
-11. Vì sao phải read-only/freeze write trong shared-storage move?
-12. Tại sao cloud migration cần final sync sau khi stop Nexus?
-13. Vì sao SQL configuration update chỉ được chạy theo procedure chính thức?
-14. Node ID ảnh hưởng tới báo cáo/metrics nào?
-15. Những bước nào phải hoàn tất trước DNS/load balancer cutover?
-16. Vì sao rollback sau khi host mới nhận write phức tạp?
-17. Cần so digest nào để xác minh artifact đã di chuyển?
-18. Những kiểm tra nào cần chạy sau migration ngoài việc mở được UI?
+1. How does moving a server differ from changing a single repository's blob store?
+2. Why must the database and blob stores be backed up at the same recovery point?
+3. Why can't you edit an existing blob store's path and simply restart Nexus?
+4. What does the `Admin - Change repository blob store` task do?
+5. Why does Sonatype recommend Nexus 3.58.0 or later for this task?
+6. Does the task support OrientDB? Why must you check database type?
+7. In which versions were proxy and group support added?
+8. When moving a group repository, is member repository content moved?
+9. When should you use a blob store group and the `Remove a member` task?
+10. What conditions must destination storage meet before copying?
+11. Why must read-only/write-freeze be enabled during a shared-storage move?
+12. Why does cloud migration need a final sync after stopping Nexus?
+13. Why must SQL configuration updates be run only under official procedures?
+14. Which reports/metrics are affected by Node ID?
+15. Which steps must complete prior to DNS/load balancer cutover?
+16. Why is rollback complicated once the new host has accepted writes?
+17. Which digests should be compared to verify migrated artifacts?
+18. What checks must run post-migration beyond verifying UI access?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-1. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html) — di chuyển blob store, blob store group và vendor migration tools.
-2. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html) — task chuyển repository, supported database/version/format và rollback.
-3. [Sonatype — Change Repository Blob Store Performance Testing](https://help.sonatype.com/en/change-repository-blob-store-task-performance-testing.html) — các yếu tố performance và giới hạn thử nghiệm.
-4. [Sonatype — Migrating to Shared Blob Storage](https://help.sonatype.com/en/migrating-to-shared-blob-storage.html) — chuyển path sang shared network location và read-only window.
-5. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — Remove a member from a blob store group và các task migration.
-6. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — database, blob store, data directory và Node ID.
-7. [Sonatype — Migrating to a Resilient Deployment](https://help.sonatype.com/en/migrating-to-a-resilient-deployment.html) — migration theo phase sang PostgreSQL/blob storage/HA.
-8. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html) — database migration và post-migration tasks.
+1. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html) — moving blob stores, blob store groups, and vendor migration tools.
+2. [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html) — repository relocation task, supported databases/versions/formats, and rollback.
+3. [Sonatype — Change Repository Blob Store Performance Testing](https://help.sonatype.com/en/change-repository-blob-store-task-performance-testing.html) — performance factors and testing limits.
+4. [Sonatype — Migrating to Shared Blob Storage](https://help.sonatype.com/en/migrating-to-shared-blob-storage.html) — moving paths to shared network locations and read-only windows.
+5. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — `Remove a member from a blob store group` and migration tasks.
+6. [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html) — database, blob store, data directory, and Node ID.
+7. [Sonatype — Migrating to a Resilient Deployment](https://help.sonatype.com/en/migrating-to-a-resilient-deployment.html) — phased migration to PostgreSQL/blob storage/HA.
+8. [Sonatype — Migrating to a New Database](https://help.sonatype.com/en/migrating-to-a-new-database.html) — database migration and post-migration tasks.
 
-> **Tiêu chí hoàn thành:** migration được chọn đúng theo loại thay đổi, database, version và storage backend; backup database/blob/config/Node ID có thể restore; destination được kiểm tra capacity/permissions; cutover có freeze/final sync và rollback; task/log được theo dõi; repository mapping, artifact digest, client pipeline, TLS, metrics và logs đều được xác minh sau khi chuyển.
+> **Completion Criteria:** the migration method matches the change type, database, version, and storage backend; database/blob/config/Node ID backups are restorable; destination capacity/permissions are verified; cutover includes freeze/final sync and rollback; tasks/logs are monitored; repository mappings, artifact digests, client pipelines, TLS, metrics, and logs are all verified after moving.

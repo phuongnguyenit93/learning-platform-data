@@ -1,43 +1,43 @@
-# Refresh tại view-state và tác động của chính sách redirect trong Spring Web Flow
+# Refresh at a view-state and the impact of redirect policies in Spring Web Flow
 
-Trong quy trình đặt hàng nhiều bước, người dùng nhập thông tin liên hệ, chuyển sang trang xem lại rồi nhấn **Refresh (F5)**. Trang có bị khởi tạo lại không? Trình duyệt có gửi lại biểu mẫu hay không? Nếu vừa bấm **Xác nhận**, Refresh có tạo thêm đơn hàng không? Để trả lời chính xác, cần nhìn đồng thời **view-state**, **flow execution key**, phương thức HTTP, lịch sử trình duyệt và **chính sách redirect** của Spring Web Flow.
+In a multi-step checkout workflow, the user enters contact information, moves to the review page, and then clicks **Refresh (F5)**. Is the page reinitialized? Does the browser resubmit the form? If the user just clicked **Confirm**, does Refresh create an additional order? To answer accurately, you need to examine **view-state**, **flow execution key**, HTTP method, browser history, and Spring Web Flow's **redirect policy** together.
 
-Bài học thuộc chương **Lịch sử trình duyệt** của module `SPRING_WEB_FLOW`. Web Flow quản lý các hành trình nhiều bước qua state, event, transition và subflow trong tích hợp Spring MVC. Trình duyệt lại quản lý URL, lịch sử và các lần tải lại trang. Hai vòng đời này giao nhau tại request/response HTTP; cách Web Flow redirect quyết định request nào được browser lặp lại khi người dùng Refresh.
+This lesson belongs to the **Browser History** chapter of the `SPRING_WEB_FLOW` module. Web Flow manages multi-step journeys through states, events, transitions, and subflows in Spring MVC integration. Meanwhile, the browser manages URLs, history, and page reloads. These two lifecycles intersect at HTTP request/response; how Web Flow redirects determines which request the browser repeats when the user clicks Refresh.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Refresh**, **launch execution**, **resume execution** và **transition**.
-- Giải thích mẫu **Post/Redirect/Get (PRG)** và tại sao nó hạn chế việc gửi lại POST.
-- Phân tích tác động của redirect tới URL, thông báo validation, lịch sử Back/Forward và view-state.
-- Đặt logic đúng chỗ trong `on-start`, `on-entry`, `on-render` và transition action.
-- Xử lý Refresh sau xác nhận, key hết hạn, hai tab và request lặp bằng kiểm tra nghiệp vụ phù hợp.
-- Kiểm thử bằng Network của trình duyệt và các test ở tầng Web Flow, MVC, service.
+- Distinguish **Refresh**, **launch execution**, **resume execution**, and **transition**.
+- Explain the **Post/Redirect/Get (PRG)** pattern and why it limits POST resubmissions.
+- Analyze the impact of redirects on URLs, validation messages, Back/Forward history, and view-states.
+- Place logic in the right places across `on-start`, `on-entry`, `on-render`, and transition actions.
+- Handle Refresh after confirmation, expired keys, two tabs, and duplicate requests with appropriate business checks.
+- Test using the browser's Network panel and tests at the Web Flow, MVC, and service layers.
 
-## 1. Refresh là request HTTP, không phải event của flow
+## 1. Refresh is an HTTP request, not a flow event
 
-Khi flow đã vào `view-state`, Web Flow thường **tạm dừng execution** để chờ thao tác người dùng. Một event như `next`, `back`, `cancel` hoặc `confirm` có thể khiến execution resume và thực hiện transition. **Refresh không tự động phát bất kỳ event nghiệp vụ nào**; nó yêu cầu browser tải lại tài nguyên đang hiển thị.
+Once a flow has entered a `view-state`, Web Flow typically **pauses execution** to wait for user interaction. An event such as `next`, `back`, `cancel`, or `confirm` can cause execution to resume and execute a transition. **Refresh does not automatically emit any business event**; it asks the browser to reload the currently displayed resource.
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 | --- | --- | --- |
-| Refresh/Reload | Trình duyệt tải lại một mục lịch sử, bằng request phù hợp với trang hiện tại | F5 ở trang `review` |
-| Launch | Bắt đầu một lần chạy mới của flow definition | Mở `/checkout?cartId=42` |
-| Resume | Khôi phục execution theo key và tiếp tục xử lý request | POST kèm `execution` và `_eventId_next` |
-| Transition | Quy tắc chuyển state khi nhận event/điều kiện | `contact → review` |
-| Redirect | Server trả response yêu cầu browser thực hiện request tới URL khác | POST → redirect → GET |
+| Refresh/Reload | The browser reloads a history entry using the request appropriate for the current page | F5 on the `review` page |
+| Launch | Starts a new run of a flow definition | Opening `/checkout?cartId=42` |
+| Resume | Restores an execution by key and continues processing the request | POST with `execution` and `_eventId_next` |
+| Transition | Rule for changing state upon receiving an event/condition | `contact → review` |
+| Redirect | Server returns a response instructing the browser to make a request to another URL | POST → redirect → GET |
 
-Để xác định tác động của Refresh, hãy hỏi: URL trên thanh địa chỉ có phải URL **launch** hay **execution**? Trang hiện tại được trả từ GET hay từ một POST render trực tiếp? Response cuối cùng có redirect không? Key/snapshot ở URL còn hợp lệ không?
+To determine the impact of Refresh, ask: Is the URL in the address bar a **launch** URL or an **execution** URL? Was the current page returned from a GET or rendered directly from a POST? Did the last response redirect? Is the key/snapshot in the URL still valid?
 
-Một execution URL điển hình có dạng:
+A typical execution URL looks like:
 
 ```http
 GET /checkout?execution=e1s1
 ```
 
-`e1s1` là **giá trị minh họa**, không phải định dạng bất biến. Tên tham số, cách tạo execution key và khả năng khôi phục snapshot phụ thuộc URL handler và execution repository. Không tự tạo, chỉnh sửa hoặc tái sử dụng key dựa trên giả định về định dạng.
+`e1s1` is an **illustrative value**, not an invariant format. The parameter name, how the execution key is generated, and snapshot restoration capability depend on the URL handler and execution repository. Do not manually construct, edit, or reuse keys based on assumptions about their format.
 
-## 2. POST trực tiếp trả HTML khác POST/Redirect/GET thế nào?
+## 2. How does a POST directly returning HTML differ from POST/Redirect/Get?
 
-Giả sử người dùng ở state `contact`, nhập người nhận rồi bấm nút **Tiếp tục**:
+Suppose the user is in the `contact` state, enters the recipient, and clicks **Continue**:
 
 ```http
 POST /checkout?execution=e1s1
@@ -46,39 +46,39 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&recipient=Lan
 ```
 
-Nếu server xử lý transition rồi trả **HTML của trang review ngay trong response POST**, Refresh có thể khiến browser hỏi có gửi lại thông tin biểu mẫu hay không. Khi người dùng đồng ý, browser phát lại request POST cũ. Tình trạng state, key hoặc dữ liệu đã thay đổi nên kết quả có thể là một transition không hợp lệ, một snapshot cũ, một lỗi, hoặc hành động nghiệp vụ bị gọi lại.
+If the server processes the transition and returns the **HTML of the review page directly in the POST response**, Refresh may cause the browser to ask whether to resubmit the form data. When the user agrees, the browser replays the old POST request. Since the state, key, or data has changed, the result can be an invalid transition, an old snapshot, an error, or the business action being called again.
 
-Với **Post/Redirect/Get (PRG)**, sau khi POST được xử lý và flow tạm dừng ở view-state, server trả redirect tới URL hiển thị execution. Trình duyệt GET URL đó và coi GET là request của trang đang mở; F5 sau đó chủ yếu tải lại GET:
+With **Post/Redirect/Get (PRG)**, after the POST is processed and the flow pauses at a view-state, the server returns a redirect to the URL displaying the execution. The browser GETs that URL and treats the GET as the request for the open page; a subsequent F5 primarily reloads the GET:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant A as FlowHandlerAdapter
     participant F as Flow execution
-    U->>B: Nhấn Tiếp tục
+    U->>B: Click Continue
     B->>A: POST execution URL + _eventId=next
     A->>F: Resume, bind/validate, transition
-    F-->>A: Tạm dừng tại view-state review
-    A-->>B: 302/303 Redirect tới execution URL mới
-    B->>A: GET execution URL sau redirect
+    F-->>A: Pause at view-state review
+    A-->>B: 302/303 Redirect to new execution URL
+    B->>A: GET execution URL after redirect
     A-->>B: 200 HTML review
     U->>B: Refresh
-    B->>A: GET lại URL hiện tại
-    A-->>B: HTML view phù hợp
+    B->>A: GET current URL again
+    A-->>B: Appropriate HTML view
 ```
 
-Ở đây `302/303` minh họa các mã redirect thường gặp; không cam kết một mã cụ thể cho mọi phiên bản/cấu hình. Khi kiểm thử cần quan sát trình duyệt **thực sự gửi GET sau redirect hay không**.
+Here `302/303` illustrates common redirect status codes; it does not guarantee a specific code for every version/configuration. When testing, observe whether the browser **actually sends a GET after the redirect**.
 
-### Đối chiếu hai chuỗi request
+### Comparing the two request sequences
 
 ```text
-Không redirect:
+Without redirect:
   POST /checkout?execution=...  _eventId=next
   200 HTML review
-  F5 → browser có thể hỏi gửi lại POST
+  F5 → browser may prompt to resubmit POST
 
-Có PRG:
+With PRG:
   POST /checkout?execution=...  _eventId=next
   302/303 Location: /checkout?execution=...
   GET /checkout?execution=...
@@ -86,30 +86,30 @@ Có PRG:
   F5 → GET /checkout?execution=...
 ```
 
-**PRG chỉ giảm việc browser phát lại POST do Refresh sau điều hướng thành công.** Nó không chặn tuyệt đối hai lần bấm nút, hai POST đồng thời hoặc một client chủ động gửi lại request. Những hành động như đặt hàng, thu tiền cần idempotency và transaction ở service.
+**PRG only reduces the browser replaying a POST on Refresh after a successful navigation.** It does not strictly prevent double-clicking a button, two concurrent POSTs, or a client intentionally resending a request. Actions such as placing an order or charging payment require idempotency and transactions in the service.
 
-## 3. Các trường hợp Refresh thường gặp
+## 3. Common Refresh scenarios
 
-| Trạng thái trước Refresh | Request hoặc hành vi có thể xuất hiện | Điều cần kiểm tra |
+| State before Refresh | Request or behavior that may occur | What to check |
 | --- | --- | --- |
-| Browser đang ở URL launch `/checkout?cartId=42` | GET mới có thể launch một execution khác | `on-start` có chạy lại không, dữ liệu mới tạo có trùng không |
-| Browser đang ở URL GET chứa execution key còn hợp lệ | GET tới execution URL | Web Flow có thể khôi phục/hiển thị view; không cần event `next` |
-| Trang view là response HTML trực tiếp của POST | Browser có thể yêu cầu resubmit POST | Binding/event có bị lặp hoặc báo lỗi không |
-| Browser đã đi qua redirect rồi GET | Refresh thường tải lại GET | Không tự gửi lại event POST trước |
-| POST validation thất bại, vẫn cùng view-state | Tùy chính sách: render trực tiếp hoặc redirect | Message lỗi và giá trị form có còn không |
-| Execution key hoặc snapshot trong lịch sử đã hết hạn | Không khôi phục được trạng thái cũ | Có đường bắt đầu lại/khôi phục draft hợp lý |
-| Trang được cập nhật qua AJAX/fragment | JavaScript và adapter có thể dùng đường xử lý khác | Không mặc định có PRG/full-page redirect |
+| Browser is at launch URL `/checkout?cartId=42` | A new GET may launch another execution | Does `on-start` run again, and does newly created data duplicate? |
+| Browser is at a GET URL containing a valid execution key | GET to the execution URL | Web Flow can restore/display the view; no `next` event needed |
+| The view page is a direct HTML response from a POST | Browser may ask to resubmit POST | Is binding/event repeated or does it report an error? |
+| Browser already went through redirect then GET | Refresh usually reloads GET | Does not automatically resend the previous POST event |
+| POST validation failed, staying in the same view-state | Depends on policy: render directly or redirect | Are error messages and form values still preserved? |
+| Execution key or snapshot in history has expired | Cannot restore old state | Is there a sensible path to restart or recover draft? |
+| Page updated via AJAX/fragment | JavaScript and adapter may use a different processing path | Do not assume PRG/full-page redirect |
 
-Hai kết luận quan trọng:
+Two important conclusions:
 
-1. **Refresh không đồng nghĩa quay lại state cũ.** State machine không hiểu F5 là event `back`.
-2. **Refresh cũng không bảo đảm view hoàn toàn giữ nguyên.** Hook render, truy vấn mới, cache, snapshot hoặc session hết hạn có thể khiến nội dung khác.
+1. **Refresh does not mean returning to an old state.** The state machine does not interpret F5 as a `back` event.
+2. **Refresh also does not guarantee the view stays completely unchanged.** Render hooks, fresh queries, caches, snapshots, or session expiration can cause the content to differ.
 
-Nếu người dùng mở URL launch ban đầu thêm lần nữa thay vì Refresh GET của URL execution, đó có thể là **execution mới**. Nên đặt logic đọc/khởi tạo an toàn trong `on-start`, tránh tạo đơn chính thức chỉ vì URL được mở.
+If the user opens the initial launch URL again instead of Refreshing the GET of the execution URL, that may be a **new execution**. Place safe read/initialization logic in `on-start`, avoiding creating an official order just because the URL is opened.
 
-## 4. Flow minh họa: chỉnh thông tin và xem lại đơn hàng
+## 4. Illustrative flow: editing information and reviewing an order
 
-Flow `checkout` nhận `cartId`, cho người dùng nhập liên hệ tại `contact`, xem lại tại `review`, rồi phát event `confirm` để gọi service tạo đơn.
+The `checkout` flow receives `cartId`, lets the user enter contact info in `contact`, review in `review`, and then emit the `confirm` event to invoke the order-creation service.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -151,39 +151,39 @@ Flow `checkout` nhận `cartId`, cho người dùng nhập liên hệ tại `con
 </flow>
 ```
 
-`CheckoutForm` và các phương thức `requireAccessibleCart`, `preview`, `placeOrder` **do ứng dụng tự xây dựng**. Ví dụ này cần bổ sung bean, view, validation và exception handling cho môi trường thực tế. `placeOrder` được thiết kế để trả outcome `success`/`rejected` tương ứng với transition; service phải kiểm tra quyền, giá và tình trạng giỏ hàng tại thời điểm chốt.
+`CheckoutForm` and the methods `requireAccessibleCart`, `preview`, and `placeOrder` **are custom-built by the application**. This example needs beans, views, validation, and exception handling added for a production environment. `placeOrder` is designed to return `success`/`rejected` outcomes corresponding to transitions; the service must verify permissions, prices, and cart status at the time of finalization.
 
-Form JSP gửi event về URL execution của chính lượt chạy:
+The JSP form sends events to the execution URL of the current run:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="recipient">Người nhận</label>
+    <label for="recipient">Recipient</label>
     <input id="recipient" name="recipient"
            value="${checkoutForm.recipient}" />
     <button type="submit" name="_eventId_next" value="1">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel" value="1">
-        Hủy
+        Cancel
     </button>
 </form>
 ```
 
-Nếu dùng Spring Security, POST còn phải gửi CSRF token thích hợp. Phải escape dữ liệu hiển thị ở view; ví dụ trên minh họa event, không thay thế template rendering an toàn.
+If using Spring Security, the POST must also send an appropriate CSRF token. Displayed data in the view must be escaped; the example above illustrates events and does not replace safe template rendering.
 
-### Trình tự khi nhấn Tiếp tục rồi Refresh
+### Sequence when clicking Continue then Refresh
 
-1. Trình duyệt POST `_eventId_next=1` và `recipient` tới `flowExecutionUrl`.
-2. Web Flow khôi phục execution, bind/validate `checkoutForm` theo cấu hình `view-state`.
-3. Nếu hợp lệ, transition `next` dẫn đến state `review`; `on-entry` ở `review` tính bản xem trước.
-4. Nếu chính sách áp dụng redirect sau khi flow tạm dừng, server trả redirect và browser GET trang `review`.
-5. Refresh tại `review` gửi GET mới; **không mặc nhiên phát `confirm`** và không tự gọi `placeOrder`.
+1. The browser POSTs `_eventId_next=1` and `recipient` to `flowExecutionUrl`.
+2. Web Flow restores the execution and binds/validates `checkoutForm` per the `view-state` configuration.
+3. If valid, the `next` transition leads to the `review` state; `on-entry` in `review` computes the preview.
+4. If the policy applies a redirect after the flow pauses, the server returns a redirect and the browser GETs the `review` page.
+5. Refreshing at `review` sends a new GET; it **does not implicitly emit `confirm`** and does not automatically call `placeOrder`.
 
-URL sau redirect có thể mang khóa execution/snapshot đã cập nhật. Không giả định key trước và sau redirect giống nhau; luôn dùng URL do Web Flow trả về.
+The URL after redirect may carry an updated execution/snapshot key. Do not assume the key before and after redirect are identical; always use the URL returned by Web Flow.
 
-## 5. Chính sách redirect ở tầng tích hợp Spring MVC
+## 5. Redirect policy at the Spring MVC integration layer
 
-Trong Web Flow tích hợp Spring MVC, `FlowHandlerAdapter` kết nối request với `FlowExecutor` và tham gia xử lý việc redirect tới view. Ở các phiên bản Spring Web Flow 2.x có hỗ trợ `redirectOnPause`, có thể cấu hình redirect khi execution tạm dừng, ví dụ:
+In Spring MVC-integrated Web Flow, `FlowHandlerAdapter` connects requests to `FlowExecutor` and participates in handling redirects to views. In Spring Web Flow 2.x versions that support `redirectOnPause`, you can configure redirecting when an execution pauses, for example:
 
 ```xml
 <bean id="flowHandlerAdapter"
@@ -193,35 +193,35 @@ Trong Web Flow tích hợp Spring MVC, `FlowHandlerAdapter` kết nối request 
 </bean>
 ```
 
-Đây là ví dụ cho cấu hình bean phù hợp với API phiên bản tương ứng. Cần kiểm tra tài liệu của **đúng phiên bản Web Flow** và cấu hình adapter thực tế trước khi áp dụng; tên thuộc tính, giá trị mặc định hoặc cách xử lý một số trường hợp có thể khác nhau.
+This is an example for bean configuration matching the corresponding version's API. You must check the documentation for your **exact Web Flow version** and actual adapter configuration before applying; property names, default values, or handling of certain cases may differ.
 
-Việc bật redirect khi flow tạm dừng **không có nghĩa mọi request sẽ luôn redirect**. Cần phân biệt:
+Enabling redirect when a flow pauses **does not mean every request will always redirect**. Distinguish:
 
-| Request | Điều thường cần xem xét |
+| Request | What typically needs to be checked |
 | --- | --- |
-| Launch flow và vào start view-state | Cấu hình có redirect tới URL execution để browser Refresh đúng lượt chạy không |
-| POST hợp lệ chuyển sang view-state khác | Có thực hiện PRG để browser không Refresh bằng POST cũ không |
-| POST thất bại do binding/validation, giữ nguyên view-state | Có render trực tiếp để giữ thông báo lỗi hay redirect trong cùng state không |
-| Request chỉ render lại view hiện tại | Có cần redirect hoặc đã là GET phù hợp |
-| Request AJAX/partial render | Có đi theo cùng chính sách như full-page flow không |
+| Launch flow and enter start view-state | Whether the configuration redirects to the execution URL so the browser Refreshes the current run properly |
+| Valid POST transitioning to another view-state | Whether PRG is performed so the browser does not Refresh with the old POST |
+| POST failing due to binding/validation, staying in same view-state | Whether it renders directly to keep error messages or redirects within the same state |
+| Request only re-rendering the current view | Whether a redirect is needed or it is already an appropriate GET |
+| AJAX/partial render request | Whether it follows the same policy as full-page flows |
 
-Một số cấu hình hỗ trợ điều chỉnh **redirect khi vẫn ở cùng view-state** riêng với việc redirect sau transition sang state mới. Trong trường hợp validation lỗi, render trực tiếp response POST có thể giữ message context dễ hơn; nếu redirect sang GET, cần bảo đảm thông báo lỗi và giá trị người dùng nhập vẫn được bảo toàn đúng cách.
+Some configurations support tuning **redirect while remaining in the same view-state** separately from redirecting after transitioning to a new state. When validation fails, rendering the POST response directly can preserve the message context more easily; if redirecting to GET, ensure error messages and user-entered values are properly preserved.
 
-**Hậu quả thực tế:** một luồng có PRG cho chuyển bước thành công vẫn có thể hiển thị cảnh báo resubmit khi Refresh **sau submit sai dữ liệu**. Đây là tình huống phải kiểm thử riêng; không nên coi nó là lỗi của transition `next` nếu flow đang cố ý ở cùng view-state.
+**Practical consequence:** a flow with PRG for successful step transitions can still display a resubmit warning on Refresh **after submitting invalid data**. This is a scenario that must be tested separately; it should not be treated as a bug in the `next` transition if the flow is intentionally staying in the same view-state.
 
-## 6. `on-start`, `on-entry`, `on-render` có chạy lại khi Refresh?
+## 6. Do `on-start`, `on-entry`, and `on-render` re-run on Refresh?
 
-Refresh không phải một lifecycle hook riêng của Spring Web Flow. Hook nào chạy phụ thuộc việc request tạo flow mới, vào state mới hay chỉ render lại view.
+Refresh is not a dedicated lifecycle hook of Spring Web Flow. Which hooks run depends on whether the request creates a new flow, enters a new state, or merely re-renders the view.
 
-| Hook hoặc action | Khi nào chạy | Cần lưu ý với Refresh |
+| Hook or action | When it runs | What to note regarding Refresh |
 | --- | --- | --- |
-| `<on-start>` | Khi một flow session mới bắt đầu | Không tự chạy khi resume execution; có thể chạy nếu người dùng Refresh URL launch tạo flow mới |
-| `<on-entry>` | Khi flow thực sự đi vào state | Không mặc nhiên chạy chỉ vì render lại cùng view; chạy nếu có re-entry |
-| `<on-render>` | Khi view-state được render theo lifecycle | Có thể chạy lại trong nhiều lần render, kể cả khi còn ở cùng state |
-| Action của `<transition>` | Khi event chọn transition tương ứng | Không tự chạy khi refresh GET; có thể bị gọi lại nếu POST event được gửi lại |
-| Action trong `action-state` | Khi state machine đi vào action-state | Cẩn thận với các thao tác ghi khi event bị phát lặp |
+| `<on-start>` | When a new flow session begins | Does not automatically run when resuming an execution; may run if the user Refreshes a launch URL creating a new flow |
+| `<on-entry>` | When the flow actually enters a state | Does not implicitly run merely from re-rendering the same view; runs if there is re-entry |
+| `<on-render>` | When a view-state is rendered per lifecycle | Can run again across multiple renders, even while remaining in the same state |
+| `<transition>` action | When an event selects the corresponding transition | Does not automatically run on a GET refresh; can be invoked again if the POST event is resent |
+| Action in `action-state` | When the state machine enters the action-state | Be careful with write operations when events are emitted repeatedly |
 
-Ví dụ, nếu bản xem trước đơn hàng phải cập nhật mỗi khi view `review` được render, có thể đặt một action **chỉ đọc** trong `on-render`:
+For example, if the order preview must refresh every time the `review` view is rendered, you can place a **read-only** action inside `on-render`:
 
 ```xml
 <view-state id="review" view="checkout/review">
@@ -234,115 +234,115 @@ Ví dụ, nếu bản xem trước đơn hàng phải cập nhật mỗi khi vie
 </view-state>
 ```
 
-Đây là **phương án thay thế** cho `on-entry` trong ví dụ trước nếu muốn tính bản xem trước mỗi lần render; không cần gọi cùng một service ở cả hai hook. `preview` phải có khả năng gọi lặp an toàn. Nếu nó phụ thuộc giá/tồn kho, kiểm tra lại lần cuối ở service xác nhận.
+This is an **alternative** to `on-entry` in the previous example if you want to compute the preview on every render; there is no need to call the same service in both hooks. `preview` must be safe to call repeatedly. If it depends on price/inventory, recheck one final time in the confirmation service.
 
-**Không đặt** thu tiền, gửi email hoàn tất hoặc tạo đơn chính thức trong `on-render`. Refresh và validation error có thể khiến view render nhiều lần. Cũng tránh reset form trong `on-entry` nếu cho phép người dùng quay lại sửa dữ liệu: một lần vào lại state có thể làm mất những gì họ đã nhập.
+**Do not place** payment charging, completion email sending, or official order creation inside `on-render`. Refreshes and validation errors can cause a view to render multiple times. Also avoid resetting the form in `on-entry` if users are allowed to go back and edit data: re-entering the state could wipe out what they entered.
 
-### Khi submit sai dữ liệu
+### When submitting invalid data
 
-1. User POST `_eventId_next` nhưng trường bắt buộc bị thiếu.
-2. Binding hoặc validation ngăn việc đi tiếp; execution giữ view-state `contact`.
-3. Hệ thống render lỗi trực tiếp hoặc redirect về view theo chính sách.
-4. Nếu trang hiện tại gắn với POST trực tiếp, Refresh có thể hỏi gửi lại POST; nếu qua PRG, browser thường gửi GET.
+1. User POSTs `_eventId_next` but a required field is missing.
+2. Binding or validation blocks moving forward; the execution stays in the `contact` view-state.
+3. The system renders errors directly or redirects to the view depending on policy.
+4. If the current page is tied directly to a POST, Refresh may ask to resend POST; if via PRG, the browser usually sends GET.
 
-Thiết kế cần bảo đảm lỗi validation hiển thị đúng, dữ liệu đã nhập còn phù hợp, và **database chưa có thay đổi nghiệp vụ**. Nếu thay đổi chính sách redirect trong cùng state, phải kiểm tra lại cơ chế lưu/hiển thị messages và form field, không chỉ kiểm tra status HTTP.
+The design must ensure validation errors display properly, entered data remains intact appropriately, and **the database has no business changes yet**. If changing the same-state redirect policy, reverify the mechanism for preserving/displaying messages and form fields, not just the HTTP status.
 
-## 7. Redirect và lịch sử Back/Forward
+## 7. Redirects and Back/Forward history
 
-Browser history chứa các mục URL/trang mà browser biết. Execution repository của Web Flow lại lưu hoặc khôi phục các trạng thái/snapshot mà server cho phép. **Hai lịch sử này không giống nhau**.
+Browser history contains the URL/page entries known to the browser. Web Flow's execution repository stores or restores the states/snapshots permitted by the server. **These two histories are not the same.**
 
-| Thao tác | Đơn vị quyết định | Có đảm bảo thực hiện event `back`? |
+| Action | Deciding component | Guaranteed to execute the `back` event? |
 | --- | --- | --- |
-| Nút **Quay lại** trong ứng dụng gửi `_eventId=back` | Web Flow xử lý state/transition | Có, nếu transition hợp lệ và execution còn hoạt động |
-| Nút **Back** của browser | Lịch sử URL/cache của browser | Không |
-| Nút **Forward** của browser | Lịch sử URL/cache của browser | Không |
-| Refresh ở URL GET | Browser GET lại hoặc áp dụng cache | Không |
+| In-app **Back** button sending `_eventId=back` | Web Flow processes state/transition | Yes, if the transition is valid and execution is still active |
+| Browser **Back** button | Browser's URL/cache history | No |
+| Browser **Forward** button | Browser's URL/cache history | No |
+| Refresh on a GET URL | Browser re-GETs or applies cache | No |
 
-Ví dụ người dùng xem `contact → review`, sau đó bấm Back của browser. Tùy redirect, cache và chính sách snapshot, browser có thể hiển thị trang `contact` cũ, khôi phục một snapshot, hoặc gửi request tới URL đã hết hiệu lực. Việc thấy lại form cũ **không bảo đảm** server đang ở state cũ theo đúng nhánh nghiệp vụ.
+For example, a user views `contact → review`, then clicks browser Back. Depending on redirects, cache, and snapshot policy, the browser may display the old `contact` page, restore a snapshot, or send a request to an expired URL. Seeing the old form again **does not guarantee** the server is in the old state along the expected business branch.
 
-Những điều cần tính đến:
+Things to account for:
 
-- Snapshot cũ có thể bị loại bỏ do giới hạn bộ nhớ, thời gian tồn tại hoặc chính sách lịch sử.
-- URL cũ ở browser không chứng minh execution key hiện tại còn hợp lệ.
-- Browser có thể dùng cache để hiển thị trang cũ mà chưa gửi request tới server.
-- Một POST từ trang cũ có thể dùng dữ liệu/phiên bản đã lỗi thời.
-- Redirect có thể thêm/thay đổi các mục trong lịch sử; cần đo bằng browser thực tế.
+- Old snapshots may be evicted due to memory limits, time-to-live, or history policies.
+- An old URL in the browser does not prove the current execution key is still valid.
+- The browser may use cache to display an old page without sending a request to the server.
+- A POST from an old page may use outdated data/versions.
+- Redirects can add/modify entries in history; measure with a real browser.
 
-Với quy trình thanh toán hoặc cập nhật dữ liệu, service phải kiểm tra quyền, trạng thái nghiệp vụ và version mới nhất khi commit. Hạn chế lịch sử execution giúp điều khiển khả năng quay lại nhưng **không thay thế** kiểm tra dữ liệu và chống thao tác trùng.
+For payment or data-update workflows, the service must verify permissions, business status, and the latest version upon commit. Limiting execution history helps control backward navigation but **does not replace** data validation and duplicate-operation prevention.
 
-## 8. Refresh sau bước xác nhận và nguy cơ ghi trùng
+## 8. Refresh after confirmation and the risk of duplicate writes
 
-Giả sử user từ `review` bấm `confirm`, flow vào `placingOrder` và service ghi đơn hàng. Việc kết thúc execution không đồng nghĩa trang hoàn tất luôn có một URL GET bền vững. Kết quả Refresh phụ thuộc cách ứng dụng điều hướng sau `end-state`:
+Suppose the user clicks `confirm` from `review`, the flow enters `placingOrder`, and the service writes the order. Ending the execution does not mean the completion page automatically has a durable GET URL. Refresh outcomes depend on how the application navigates after `end-state`:
 
-- Nếu redirect tới trang đọc dữ liệu đã commit, ví dụ `GET /orders/123`, Refresh tải lại trạng thái đơn và không cần execution đã kết thúc.
-- Nếu trang cuối vẫn dựa vào URL của execution đã kết thúc, key đó có thể không khôi phục được khi tải lại.
-- Nếu hai POST `confirm` đến gần đồng thời trước khi redirect, riêng PRG không bảo đảm service chỉ ghi một lần.
+- If redirecting to a page that reads committed data, e.g. `GET /orders/123`, Refresh reloads the order status and does not need the finished execution.
+- If the final page still relies on the URL of the finished execution, that key may not be restorable on reload.
+- If two `confirm` POSTs arrive nearly concurrently before the redirect, PRG alone does not guarantee the service writes only once.
 
-Một thiết kế nghiệp vụ an toàn:
+A safe business design:
 
 ```mermaid
 flowchart TD
-    A["POST confirm + execution key"] --> B["Service xác thực quyền, dữ liệu hiện tại"]
-    B --> C{"Yêu cầu đã được ghi nhận?"}
-    C -->|Rồi| D["Trả lại ID đơn đã tạo"]
-    C -->|Chưa| E["Transaction ghi đơn + khóa chống trùng"]
+    A["POST confirm + execution key"] --> B["Service verifies permissions, current data"]
+    B --> C{"Request already recorded?"}
+    C -->|Yes| D["Return created order ID"]
+    C -->|No| E["Transaction writes order + anti-duplicate lock"]
     E --> D
-    D --> F["Redirect tới GET /orders/{id}"]
-    F --> G["Trang xác nhận từ dữ liệu đã commit"]
+    D --> F["Redirect to GET /orders/{id}"]
+    F --> G["Confirmation page from committed data"]
     G --> H["Refresh → GET /orders/{id}"]
 ```
 
-Đây là kiến trúc minh họa: redirect tới `/orders/{id}` cần được ứng dụng cấu hình phù hợp và **không phải hành vi tự động của mọi end-state**. Service phải có cơ chế idempotency thực sự, ví dụ định danh yêu cầu duy nhất và ràng buộc unique trong database, bảo vệ cả các request đồng thời.
+This is an illustrative architecture: redirecting to `/orders/{id}` must be configured appropriately by the application and is **not an automatic behavior of every end-state**. The service must have a genuine idempotency mechanism, such as a unique request identifier and a database unique constraint, protecting even concurrent requests.
 
-Không chỉ vô hiệu hóa nút Xác nhận trên trình duyệt rồi coi là đủ an toàn: client có thể gửi lại request, mạng có thể retry hoặc người dùng có thể mở nhiều tab.
+Do not merely disable the Confirm button in the browser and consider that safe enough: clients can resend requests, networks can retry, or users can open multiple tabs.
 
-## 9. Execution hết hạn, nhiều tab và bảo mật
+## 9. Expired executions, multiple tabs, and security
 
-Người dùng có thể mở hai tab và launch hai execution độc lập: `flowScope` của từng flow nên giữ dữ liệu riêng. Nhưng nếu họ sao chép **cùng URL có execution key** sang tab khác, hai tab có thể cùng thao tác trên một execution hoặc các snapshot liên quan.
+A user can open two tabs and launch two independent executions: each flow's `flowScope` should hold separate data. However, if they copy **the same URL with an execution key** to another tab, two tabs may operate on the same execution or related snapshots.
 
-| Tình huống | Hậu quả có thể xảy ra | Cách xử lý |
+| Scenario | Possible consequence | How to handle |
 | --- | --- | --- |
-| Refresh tab A sau khi tab B đổi state với cùng key | URL hoặc snapshot của A đã cũ | Xử lý trạng thái không hợp lệ/khôi phục theo chính sách repository |
-| Refresh URL launch nhiều lần | Nhiều execution mới | Tránh side effect không thể đảo ngược trong `on-start` |
-| Refresh URL execution sau timeout | Key không còn khả dụng | Hướng user bắt đầu lại hoặc khôi phục draft có lưu riêng |
-| Browser Back tới form cũ rồi submit | Event/dữ liệu không còn khớp trạng thái | Kiểm tra transition, quyền, version và điều kiện nghiệp vụ |
-| Gửi `confirm` hai lần | Hai request gần đồng thời | Idempotency tại service và database |
-| Refresh trang dữ liệu riêng tư | Browser cache hoặc URL có thể lưu nội dung | HTTPS, cache-control và phân quyền phù hợp |
+| Refresh tab A after tab B changed state with same key | A's URL or snapshot is stale | Handle invalid state/restore per repository policy |
+| Refresh launch URL multiple times | Multiple new executions | Avoid irreversible side effects in `on-start` |
+| Refresh execution URL after timeout | Key is no longer available | Guide user to restart or recover a separately saved draft |
+| Browser Back to old form then submit | Event/data no longer matches state | Verify transition, permissions, version, and business conditions |
+| Submit `confirm` twice | Two near-concurrent requests | Idempotency at service and database |
+| Refresh private data page | Browser cache or URL may store content | HTTPS, cache-control, and proper authorization |
 
-Execution key phục vụ định tuyến/khôi phục lượt chạy, **không phải chứng chỉ phân quyền**. Service vẫn phải xác định người dùng có quyền xem/cập nhật đơn hàng. Với POST, bảo vệ CSRF theo cấu hình Spring Security; redirect không tự thay thế CSRF. Không đặt credential, token nhạy cảm hoặc toàn bộ dữ liệu form vào query string.
+The execution key serves to route/restore a run, **not as an authorization credential**. The service must still determine whether the user has permission to view/update the order. For POSTs, protect against CSRF according to Spring Security configuration; redirects do not automatically replace CSRF. Do not put credentials, sensitive tokens, or full form data into query strings.
 
-## 10. Kiểm thử chính sách redirect và Refresh
+## 10. Testing redirect policies and Refresh
 
-Kiểm thử UI chỉ xác nhận trang đã xuất hiện là chưa đủ. Cần kiểm tra **chuỗi HTTP request/response, status, Location, method, URL execution, state và thay đổi database**.
+UI tests that only verify a page appeared are not enough. You must inspect **the HTTP request/response sequence, status, Location, method, execution URL, state, and database changes**.
 
-| Ca kiểm thử | Cách thực hiện | Kỳ vọng |
+| Test case | How to execute | Expectation |
 | --- | --- | --- |
-| Launch và Refresh | Mở URL khởi chạy, quan sát redirect/URL, F5 | Hiểu rõ có tạo execution mới hay đang reload execution hiện tại |
-| POST hợp lệ chuyển state | POST `next` từ `contact` | Với PRG: redirect rồi GET `review`; model giữ dữ liệu đã bind |
-| Refresh sau PRG | F5 tại `review` | Browser gửi GET, không tự phát `next` hay `confirm` |
-| POST form sai cùng state | Gửi `recipient` thiếu/sai | Hiển thị lỗi; không chuyển state và không ghi dữ liệu |
-| Refresh sau lỗi validation | F5 ở form lỗi | Hành vi GET/POST đúng chính sách; thông báo và dữ liệu form được bảo toàn |
-| Nút Back của ứng dụng | Phát `_eventId=back` | Transition được xử lý theo state machine |
-| Back/Forward của browser | Dùng lịch sử browser | Không giả định tương đương transition; xử lý key/snapshot cũ |
-| Refresh sau xác nhận | Hoàn tất đơn rồi tải lại | Không tạo thêm đơn, trang kết quả dựa trên dữ liệu đã commit |
-| Double submit | Hai POST `confirm` gần nhau | Service xử lý một lần hoặc trả kết quả idempotent |
-| Hai tab khác execution | Launch hai flow | Form và state độc lập |
-| Hai tab cùng key | Sao chép URL execution | Hành vi cạnh tranh và snapshot được xử lý rõ ràng |
-| Execution hết hạn | F5 ở URL cũ | Thông báo/đường bắt đầu lại; không ghi sai nghiệp vụ |
-| AJAX/fragment | Gửi event bất đồng bộ | Không suy diễn PRG đầy đủ nếu stack xử lý khác |
+| Launch and Refresh | Open launch URL, observe redirect/URL, F5 | Clearly understand whether a new execution is created or the current one is reloaded |
+| Valid POST changing state | POST `next` from `contact` | With PRG: redirect then GET `review`; model retains bound data |
+| Refresh after PRG | F5 at `review` | Browser sends GET, does not automatically emit `next` or `confirm` |
+| Invalid form POST same state | Submit missing/invalid `recipient` | Displays error; does not change state and does not write data |
+| Refresh after validation error | F5 on form with errors | GET/POST behavior matches policy; messages and form data are preserved |
+| In-app Back button | Emit `_eventId=back` | Transition is handled per state machine |
+| Browser Back/Forward | Use browser history | Do not assume equivalence to transition; handle old keys/snapshots |
+| Refresh after confirmation | Complete order then reload | Does not create an extra order; result page reads committed data |
+| Double submit | Two close `confirm` POSTs | Service processes once or returns idempotent result |
+| Two tabs different executions | Launch two flows | Forms and states are independent |
+| Two tabs same key | Copy execution URL | Concurrency and snapshot behavior handled clearly |
+| Expired execution | F5 on old URL | Notification/restart path; no erroneous business writes |
+| AJAX/fragment | Send asynchronous event | Do not infer full PRG if stack handling differs |
 
-### Kiểm tra trực tiếp trong Developer Tools
+### Inspecting directly in Developer Tools
 
-1. Mở **Network**, bật **Preserve log** để thấy chuỗi redirect.
-2. Từ URL launch, ghi nhận request, status code, `Location` và URL cuối cùng.
-3. Submit `next`, xác nhận đó là POST; quan sát response có redirect và GET theo sau hay trả HTML trực tiếp.
-4. Nhấn F5, xem request mới là GET hay POST và URL có execution key hợp lệ không.
-5. Thử form sai, Back của ứng dụng, Back của browser, hai tab và session hết hạn.
-6. Đếm số lần service tạo đơn được gọi và kiểm tra database để chứng minh không có ghi trùng.
+1. Open **Network**, enable **Preserve log** to see the redirect sequence.
+2. From the launch URL, record the request, status code, `Location`, and final URL.
+3. Submit `next`, confirm it is a POST; observe whether the response redirects with a following GET or returns HTML directly.
+4. Press F5, check whether the new request is GET or POST and whether the URL has a valid execution key.
+5. Test invalid forms, in-app Back, browser Back, two tabs, and expired sessions.
+6. Count how many times the order-creation service is called and inspect the database to prove there are no duplicate writes.
 
-Để tự động hóa, kết hợp flow test cho state/scope, Spring MVC integration test cho status/`Location`/method và service/database test cho transaction/idempotency. Test Web Flow không mô phỏng redirect của browser thì **chưa đủ** để kết luận F5 sẽ gửi GET trong mọi tình huống.
+To automate, combine flow tests for states/scopes, Spring MVC integration tests for status/`Location`/method, and service/database tests for transactions/idempotency. Web Flow tests that do not simulate browser redirects are **not sufficient** to conclude F5 will send GET in every situation.
 
-Ví dụ chuỗi mong muốn khi PRG được bật:
+Example desired sequence when PRG is enabled:
 
 ```text
 POST /checkout?execution=...  _eventId=next
@@ -353,30 +353,30 @@ GET /checkout?execution=...  [Refresh]
 200 OK (review)
 ```
 
-Chuỗi này chỉ minh họa, không bảo đảm mã status hay execution key không đổi. Nếu thực tế khác, hãy kiểm tra cấu hình adapter, validation, flow URL handler, repository và các lớp bảo mật/redirect của ứng dụng.
+This sequence is illustrative only and does not guarantee unchanging status codes or execution keys. If actual behavior differs, check the adapter configuration, validation, flow URL handler, repository, and the application's security/redirect layers.
 
-## 11. Bài tập thực hành: đặt lịch nhiều bước
+## 11. Practice exercise: multi-step appointment scheduling
 
-Tạo flow `appointment` gồm `chooseSlot → enterContact → review → placeBooking → completed`:
+Create an `appointment` flow consisting of `chooseSlot → enterContact → review → placeBooking → completed`:
 
-1. Khai báo model giữ khung giờ và thông tin liên hệ qua nhiều view-state.
-2. Cho form POST event `next` qua `flowExecutionUrl` và bật chính sách redirect phù hợp với phiên bản Web Flow.
-3. Quan sát POST → redirect → GET bằng Network; sau đó Refresh ở `review` và xác minh không gọi service đặt lịch.
-4. Tạo một lỗi validation để vẫn ở `enterContact`, ghi nhận trường hợp render trực tiếp so với redirect và việc hiển thị thông báo lỗi.
-5. So sánh event `back` của ứng dụng với nút Back của browser; ghi nhận URL, state và dữ liệu form.
-6. Thử Refresh URL launch và URL có execution key hết hạn; trình bày cách hướng user bắt đầu lại.
-7. Bấm `confirm` hai lần, mở hai tab cùng execution và hai execution độc lập; bảo đảm service chống đặt lịch trùng.
-8. Sau khi hoàn tất, điều hướng đến URL đọc kết quả đã lưu để Refresh GET không yêu cầu khôi phục execution cũ.
+1. Declare a model holding the time slot and contact info across multiple view-states.
+2. Have the form POST the `next` event via `flowExecutionUrl` and enable a redirect policy matching your Web Flow version.
+3. Observe POST → redirect → GET via Network; then Refresh at `review` and verify the booking service is not called.
+4. Trigger a validation error to remain in `enterContact`, noting direct render versus redirect and error message display.
+5. Compare the in-app `back` event with browser Back; record URL, state, and form data.
+6. Try Refreshing the launch URL and a URL with an expired execution key; describe how to guide the user to restart.
+7. Click `confirm` twice, open two tabs with the same execution and two independent executions; ensure the service prevents duplicate bookings.
+8. After completion, navigate to a URL reading the persisted result so a GET Refresh does not require restoring the old execution.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao F5 ở view-state không tự phát event `next`?
-- POST trả thẳng HTML khác POST/Redirect/GET thế nào khi browser Refresh?
-- Khi validation lỗi nhưng giữ nguyên view-state, vì sao vẫn có thể xuất hiện cảnh báo gửi lại form?
-- `on-render` có thể chạy lặp ở trường hợp nào? Vì sao không đặt logic thanh toán ở đây?
-- Tại sao nút Back của browser không tương đương transition `on="back"`?
-- PRG có ngăn hai POST xác nhận đồng thời không? Nếu không, trách nhiệm thuộc tầng nào?
+- Why doesn't F5 on a view-state automatically emit the `next` event?
+- How does a POST returning HTML directly differ from POST/Redirect/GET when the browser Refreshes?
+- When validation fails while remaining in the same view-state, why can a form resubmission warning still appear?
+- In what cases can `on-render` run repeatedly? Why shouldn't payment logic be placed here?
+- Why is the browser's Back button not equivalent to the `on="back"` transition?
+- Does PRG prevent two concurrent confirmation POSTs? If not, which layer owns that responsibility?
 
-## Ghi nhớ
+## Key takeaways
 
-**Refresh** là hành vi tải lại của trình duyệt, còn **transition** là thay đổi state của Web Flow khi xử lý event. Redirect theo mẫu **Post/Redirect/Get** thường khiến Refresh sau một POST thành công tải lại GET thay vì gửi lại POST. Nhưng URL launch, validation lỗi ở cùng view-state, Back/Forward, key hết hạn và AJAX có thể có hành vi khác. Chính sách redirect cần được kiểm thử trên đúng cấu hình Web Flow; dữ liệu và giao dịch quan trọng vẫn phải được bảo vệ bằng validation, phân quyền, transaction và idempotency. Lịch sử của browser và snapshot của flow execution có liên quan qua URL nhưng không phải một cơ chế duy nhất.
+**Refresh** is a browser reload behavior, whereas a **transition** is a Web Flow state change when handling an event. Redirecting per the **Post/Redirect/Get** pattern typically causes Refresh after a successful POST to reload a GET instead of resending the POST. However, launch URLs, validation errors in the same view-state, Back/Forward, expired keys, and AJAX can behave differently. Redirect policies must be tested against the exact Web Flow configuration; critical data and transactions must still be protected with validation, authorization, transactions, and idempotency. Browser history and flow execution snapshots are related via URLs, but they are not a single unified mechanism.

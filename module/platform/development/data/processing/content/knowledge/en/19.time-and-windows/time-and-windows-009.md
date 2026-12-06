@@ -1,145 +1,145 @@
-# Ảnh hưởng của phân vùng không phát sinh dữ liệu
+# Impact of Idle Partitions on Progress
 
-> **Chương:** Thời gian và cửa sổ  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Time and Windows  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-Một pipeline nhận đơn hàng từ hai phân vùng (`partition-0` và `partition-1`), tổng hợp doanh thu theo cửa sổ 5 phút dựa trên **thời điểm sự kiện** (*event time*). `partition-0` liên tục gửi dữ liệu mới, nhưng `partition-1` không có giao dịch nào trong một giờ. Dù `partition-0` đã xử lý sự kiện của 10:30, báo cáo cửa sổ 10:00–10:05 vẫn không xuất hiện. Nguyên nhân có thể là **watermark toàn pipeline bị giữ lại bởi phân vùng không phát sinh dữ liệu**.
+A pipeline consumes orders from two partitions (`partition-0` and `partition-1`), aggregating revenue in 5-minute windows by **event time**. `partition-0` continuously sends new data, whereas `partition-1` sees no transactions for an hour. Even though `partition-0` has already processed events at 10:30, the 10:00–10:05 window report never appears. The cause can be **the pipeline-wide watermark being held back by the idle partition**.
 
-Đây không phải lỗi tính tổng và cũng không nhất thiết là lỗi mạng. Trong nhiều hệ xử lý phân tán, watermark ở điểm hợp nhất được xác định từ **tiến độ nhỏ nhất** của các đầu vào còn đang được xem là hoạt động. Nếu một đầu vào ngừng cung cấp watermark, nó có thể khiến cả pipeline không đủ điều kiện đóng các cửa sổ tiếp theo. Nếu ngược lại, hệ thống vội đánh dấu phân vùng đó là *idle*, watermark có thể tiến lên nhưng một sự kiện cũ xuất hiện trở lại sẽ bị xem là đến muộn và có thể không còn state để xử lý.
+This is not an arithmetic bug nor necessarily a network outage. In many distributed processing engines, the watermark at a merge point is determined by the **minimum progress** across inputs still considered active. If one input stops advancing its watermark, it can keep the entire pipeline from closing subsequent windows. Conversely, if the system hastily marks that partition *idle*, the watermark jumps forward, yet any older event appearing later gets classified as late and may find its state already purged.
 
-**Thông điệp trọng tâm:** “không có sự kiện mới” không có nghĩa “mọi sự kiện cũ đều đã đến”. Việc phát hiện phân vùng nhàn rỗi, loại nó khỏi phép tính watermark và đưa nó trở lại khi có dữ liệu phải tuân thủ **một hợp đồng về thời gian, nguồn, trạng thái, dữ liệu đến muộn và khả năng khôi phục**.
+**Core message:** "no new events" does not mean "all old events have arrived." Detecting idle partitions, excluding them from watermark calculation, and re-admitting them when data resumes must adhere to **a contract covering time, sources, state, late data, and recoverability**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao một phân vùng im lặng có thể khiến **watermark hợp nhất** đứng yên dù các phân vùng khác đã tiến xa về event time.
-2. Phân biệt event time, processing time, ingestion time, watermark, trạng thái idle, kết thúc nguồn (*end-of-input*) và partition bị chậm do backpressure.
-3. Tính watermark hợp nhất từ các input đang hoạt động, nêu điều kiện của phép lấy giá trị nhỏ nhất và lý do không cho watermark đã công bố đi lùi.
-4. Thiết kế chiến lược idle detection bằng thời gian quan sát thực, heartbeat/metadata nguồn và tín hiệu khôi phục.
-5. Phân tích khi nào có thể đóng cửa sổ, công bố aggregate, dọn keyed/window state và tiếp nhận sự kiện muộn sau khi một partition hoạt động trở lại.
-6. Viết mô phỏng Java 17 về hai partition, idle, resume, watermark không giảm và quyết định xử lý cửa sổ dạng `[startInclusive, endExclusive)`.
-7. Nhận biết các giới hạn của batch, streaming phân tán, rebalance, checkpoint, TTL, retry, key skew, độ trễ và tính nhất quán đầu ra.
+1. Explain why a silent partition can freeze the **merged watermark** even when other partitions have progressed far ahead in event time.
+2. Distinguish event time, processing time, ingestion time, watermarks, idle status, end-of-input, and partitions stalled by backpressure.
+3. Compute the merged watermark from active inputs, state the conditions for taking the minimum, and explain why published watermarks must not move backward.
+4. Design idle-detection strategies using actual observation time, source heartbeats/metadata, and recovery signals.
+5. Analyze when windows can close, aggregates publish, keyed/window state clean up, and late events be accepted after a partition resumes activity.
+6. Write a Java 17 simulation covering two partitions, idleness, resumption, non-decreasing watermarks, and `[startInclusive, endExclusive)` window decisions.
+7. Recognize limits in batch, distributed streaming, rebalancing, checkpoints, TTL, retries, key skew, latency, and output consistency.
 
-## 2. Nhắc lại các loại thời gian trong pipeline
+## 2. Reviewing Time Types in a Pipeline
 
-Một sự kiện thường có ít nhất hai mốc thời gian:
+An event typically carries at least two timestamps:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Event time** | Giao dịch xảy ra lúc 10:02:30Z | Dùng để gán bản ghi vào cửa sổ theo lúc phát sinh |
-| **Ingestion time** | Broker nhận event lúc 10:03:10Z | Dùng để đo chậm trễ đường nhận và quan sát nguồn |
-| **Processing time** | Worker xử lý lúc 10:07:00Z | Bị ảnh hưởng bởi backlog, retry, CPU, mạng |
-| **Watermark** | Tiến độ event time tại một input là 10:03Z | Một tín hiệu/ước lượng rằng dữ liệu có timestamp trước mốc tương ứng nhìn chung đã tiến qua |
-| **Window boundary** | `[10:00Z,10:05Z)` | Quy tắc phân nhóm; không đổi theo giờ xử lý |
-| **Allowed lateness** | Cho phép cập nhật kết quả muộn trong một khoảng được cấu hình | Ảnh hưởng thời điểm dọn state và cách xuất correction |
+| **Event time** | Transaction occurred at 10:02:30Z | Assigns record to a window by occurrence time |
+| **Ingestion time** | Broker received event at 10:03:10Z | Measures transport delay and source observation |
+| **Processing time** | Worker processed at 10:07:00Z | Affected by backlog, retries, CPU, network |
+| **Watermark** | Event-time progress at an input is 10:03Z | Signal/estimate that data before that point has generally passed |
+| **Window boundary** | `[10:00Z,10:05Z)` | Grouping rule; invariant to processing clock |
+| **Allowed lateness** | Permits late result updates for a configured span | Governs state cleanup timing and correction emissions |
 
-Ví dụ một `Sale` có `eventTime=10:02Z` nhưng `processedAt=10:10Z` vẫn thuộc cửa sổ 10:00–10:05 nếu bài toán báo cáo theo event time. Đổi sang processing time vì nó được xử lý muộn sẽ làm sai ngày/cửa sổ nghiệp vụ.
+For example, a `Sale` with `eventTime=10:02Z` and `processedAt=10:10Z` still belongs to the 10:00–10:05 window if reporting uses event time. Switching to processing time simply because it processed late breaks the business date/window.
 
-### Watermark không phải “đồng hồ của máy”
+### A Watermark Is Not the "Machine Wall Clock"
 
-Trong nhiều mô hình, watermark là một **mốc tiến độ** do source/operator phát ra. Nó có thể được tính từ timestamp sự kiện đã quan sát kết hợp khoảng dung sai ngoài thứ tự, hoặc lấy trực tiếp từ nguồn có khả năng theo dõi tiến độ.
+In many models, a watermark is a **progress milestone** emitted by a source/operator. It may be derived from observed event timestamps plus out-of-order tolerance, or obtained directly from a progress-tracking source.
 
-Watermark không được chứng minh chỉ bằng `Instant.now()`. Một partition không có sự kiện mới trong 30 phút có thể còn event cũ trong queue, hoặc upstream đang phục hồi; do đó thời gian xử lý hiện tại không chứng minh tiến độ event time.
+A watermark cannot be established from `Instant.now()` alone. A partition silent for 30 minutes may still have old events in a queue or an upstream recovering; thus current processing time proves nothing about event-time progress.
 
-Cũng không nên hiểu watermark như cam kết tuyệt đối rằng **không bao giờ có** sự kiện cũ hơn watermark. Nhiều hệ thống chấp nhận sự kiện muộn, với chính sách drop, side output, upsert hoặc retraction. Watermark chủ yếu điều phối tiến độ phát kết quả và vòng đời state theo một giả định về độ trễ nguồn.
+Nor should watermarks be treated as absolute promises that **no** older event will ever arrive. Many systems accept late events via drop, side-output, upsert, or retraction policies. Watermarks primarily coordinate output emission progress and state lifecycles under source latency assumptions.
 
-## 3. Vì sao một partition idle có thể chặn toàn bộ cửa sổ?
+## 3. Why Can One Idle Partition Stall Every Window?
 
-Giả sử hai phân vùng cùng gửi vào một operator có cửa sổ 5 phút.
+Suppose two partitions feed into a 5-minute window operator:
 
-| Nguồn | Watermark cục bộ | Tình trạng |
+| Source | Local watermark | Status |
 | --- | --- | --- |
-| `partition-0` | 10:15:00Z | Đang hoạt động |
-| `partition-1` | 10:03:00Z | Không phát thêm event/watermark |
+| `partition-0` | 10:15:00Z | Active |
+| `partition-1` | 10:03:00Z | Emitting no new events/watermarks |
 
-Nếu operator yêu cầu tiến độ từ **cả hai** input và sử dụng watermark nhỏ nhất:
+If the operator requires progress from **both** inputs and takes the minimum watermark:
 
 \[
 W_{\mathrm{global}}=\min(W_{p0},W_{p1})
 =\min(10{:}15,10{:}03)=10{:}03.
 \]
 
-Cửa sổ `[10:00,10:05)` cần một tín hiệu tiến độ tương ứng **đã qua ranh giới kết thúc 10:05** theo quy ước được dùng. Với watermark toàn cục mới đến 10:03, cửa sổ chưa được đóng dù một phía đã tiến tới 10:15.
+Window `[10:00,10:05)` needs a progress signal indicating **past the 10:05 end boundary** under the active convention. With global watermark stuck at 10:03, the window cannot close even though one side reached 10:15.
 
-Sự khác biệt giữa watermark theo nguồn và watermark hợp nhất rất quan trọng:
+Distinguishing per-source watermarks from the merged watermark is crucial:
 
 ```mermaid
 flowchart LR
     P0["partition-0\nwatermark 10:15"] --> M["Merge: min watermark\n10:03"]
-    P1["partition-1\nwatermark 10:03\nkhông có dữ liệu mới"] --> M
-    M --> W["Window [10:00,10:05)\nchưa đủ điều kiện phát"]
+    P1["partition-1\nwatermark 10:03\nno new data"] --> M
+    M --> W["Window [10:00,10:05)\nnot yet eligible to emit"]
 ```
 
-Nếu `partition-1` được **xác định hợp lệ là idle** và hệ thống loại nó khỏi phép lấy `min`, watermark của các input hoạt động chỉ còn 10:15. Cửa sổ này có thể được kích hoạt theo policy.
+If `partition-1` is **validly determined idle** and excluded from `min`, the active inputs' watermark becomes 10:15. The window becomes eligible to fire under policy.
 
-**Điều kiện ngầm cần công bố:** mô hình lấy `min` ở đây áp dụng cho điểm hợp nhất theo tiến độ event time của các input có watermark riêng và được xem là active. Framework thực tế có thể dùng chiến lược propagation, alignment, watermark generator và trigger khác nhau. Không tự kết luận mọi engine đều có đúng API hoặc ranh giới kích hoạt như mô phỏng.
+**Implicit condition to state:** the `min` model here applies to an event-time merge point across inputs maintaining individual watermarks while considered active. Real frameworks vary in propagation, alignment, watermark generation, and triggering. Never assume every engine shares exact APIs or firing boundaries with a simulation.
 
-### Phân biệt quy ước mốc watermark
+### Distinguishing Watermark Boundary Conventions
 
-Để minh họa chính xác trong bài, dùng **watermark dạng cận dưới loại trừ cho timestamp của các sự kiện tương lai** (*exclusive event-time frontier*): khi công bố `W`, hệ thống dự kiến sẽ không còn event mới với `eventTime < W`. Một cửa sổ `[a,b)` có thể phát kết quả on-time khi `W >= b`.
+For precision in this lesson, we use an **exclusive event-time frontier watermark** for future event timestamps: upon publishing `W`, the system expects no more new events with `eventTime < W`. A window `[a,b)` is eligible to emit on-time when `W >= b`.
 
-Một số engine dùng watermark với nghĩa “các event có timestamp `<= W` được xem là đã đi qua” và kích hoạt ở `end-1 ms` hoặc một ngưỡng tương ứng với độ phân giải timestamp. Hai quy ước tương đương về ý tưởng nhưng không được đổi dấu `<`/`<=` một cách tùy tiện. **Khi triển khai phải theo đúng semantics và độ chính xác timestamp của engine đang dùng.**
+Some engines define watermarks as "events with timestamp `<= W` are deemed passed" and trigger at `end-1 ms` or a threshold matching timestamp precision. The two conventions are conceptually equivalent, yet you must not flip `<`/`<=` casually. **Implement strictly according to your engine's semantics and timestamp precision.**
 
-## 4. “Không phát sinh dữ liệu” có thể là nhiều tình huống khác nhau
+## 4. "No Data Emitted" Can Mean Several Different Things
 
-Đừng đánh đồng mọi phân vùng yên lặng là idle an toàn.
+Do not equate every silent partition with safe idleness.
 
-| Tình huống | Điều quan sát được | Nguy cơ nếu đánh dấu idle sai |
+| Situation | What is observed | Risk if falsely marked idle |
 | --- | --- | --- |
-| **Idle thật theo nguồn** | Partition có ít/không có giao dịch; nguồn vẫn khỏe và báo không còn dữ liệu trong đợt hiện tại | Nếu điều kiện tin cậy, có thể loại khỏi min; vẫn cần policy cho dữ liệu xuất hiện lại |
-| **Đầu vào tạm im lặng** | Không nhận event trong một khoảng thời gian | Có thể có sự kiện trễ; idle timeout chỉ là heuristic |
-| **Consumer bị backpressure** | Downstream chậm, hàng đợi còn dữ liệu cũ | Đánh dấu idle có thể làm watermark tiến sai khi event đang chờ |
-| **Network partition / lỗi kết nối** | Không thấy message/heartbeat | Không biết dữ liệu mới có tồn tại ở nguồn hay không |
-| **Source bị pause theo điều phối** | Chủ động ngừng poll | Không có event mới ở worker nhưng vẫn còn backlog tại broker |
-| **Partition chưa được gán/khởi tạo** | Chưa phát watermark lần đầu | Không tự suy ra đã đến cuối lịch sử |
-| **Rebalance/mất quyền sở hữu** | Partition chuyển sang worker khác | Sai đồng bộ epoch có thể làm lệch watermark và state |
-| **Partition đã kết thúc hữu hạn** | End-of-input có xác nhận của nguồn | Có thể xử lý bằng tín hiệu hoàn tất riêng, không phải timeout idle |
+| **True source idleness** | Partition has little/no traffic; source is healthy and reports no pending data | If condition is reliable, can exclude from min; still needs resume policy |
+| **Temporarily quiet input** | No events received for an interval | Late events may still arrive; idle timeout is just a heuristic |
+| **Consumer under backpressure** | Downstream is slow, old data sits in queues | Marking idle advances watermark wrongly while events wait |
+| **Network partition / connection error** | Neither messages nor heartbeats arrive | Unknown whether new data exists at source |
+| **Source paused by orchestration** | Polling intentionally stopped | No new worker events, yet backlog remains in broker |
+| **Unassigned / initializing partition** | Has not emitted its first watermark | Never assume it has caught up to history's frontier |
+| **Rebalance / lost ownership** | Partition moves to another worker | Epoch desync can skew watermarks and state |
+| **Finite partition ended** | Source-confirmed end-of-input | Handle via dedicated completion signal, not idle timeout |
 
-Một số framework có cơ chế mark idle ở cấp source split/partition. Hãy sử dụng cơ chế chính thức của engine/source trước khi tự tạo timer. Mục tiêu không phải “cho watermark tiến nhanh bằng mọi giá” mà là **tiến lên khi có đủ cơ sở và xử lý được hậu quả của việc loại một input khỏi tập active**.
+Some frameworks support idleness detection at the source-split/partition level. Prefer the engine/source's built-in mechanism before inventing ad-hoc timers. The goal is not "push the watermark forward at all costs," but **advance when justified and handle the consequences of dropping an input from the active set**.
 
-## 5. Active, idle và finished là ba trạng thái khác nhau
+## 5. Active, Idle, and Finished Are Three Distinct States
 
-Một mô hình trạng thái tối thiểu:
+A minimal state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: gán nguồn / đăng ký
-    ACTIVE --> IDLE: đủ điều kiện xác định idle
-    IDLE --> ACTIVE: nhận lại event hoặc tín hiệu tiến độ
-    ACTIVE --> FINISHED: end-of-input được xác nhận
-    IDLE --> FINISHED: nguồn kết thúc
-    FINISHED --> [*]: hoàn tất vòng đời
+    [*] --> ACTIVE: assign source / register
+    ACTIVE --> IDLE: idle criteria satisfied
+    IDLE --> ACTIVE: receive event or progress signal
+    ACTIVE --> FINISHED: end-of-input confirmed
+    IDLE --> FINISHED: source ended
+    FINISHED --> [*]: lifecycle complete
 ```
 
-- **ACTIVE:** input được xét trong phép tính tiến độ hợp nhất. Nếu chưa có watermark, hệ thống phải có chính sách giữ/cấp tiến độ khởi tạo thay vì tự giả định mốc rất lớn.
-- **IDLE:** input tạm thời không tham gia vào phép lấy `min` theo policy; checkpoint vẫn cần biết trạng thái và tiến độ đã ghi nhận.
-- **FINISHED:** input đã kết thúc trong một nguồn hữu hạn theo giao thức nguồn. Hệ thống có thể biết sẽ không có event mới từ input ấy trong snapshot/version đó.
+- **ACTIVE:** input participates in merged progress calculation. If it lacks a watermark yet, the system must define an initialization/hold policy rather than assuming a huge timestamp.
+- **IDLE:** input is temporarily excluded from `min` per policy; checkpoints must still retain its state and last recorded progress.
+- **FINISHED:** input ended in a finite source per source protocol. The system knows no new events will arrive from it within that snapshot/version.
 
-Với **tất cả input đều idle**, không nên tự động phát watermark “vô hạn” chỉ vì tập active rỗng: không có bằng chứng rằng các stream đã kết thúc vĩnh viễn. Một pipeline có thể giữ watermark cuối cùng hoặc chờ một tín hiệu xử lý đặc biệt, tùy engine.
+When **all inputs are idle**, never automatically emit an "infinite" watermark just because the active set is empty: there is no proof the streams ended permanently. A pipeline may hold the last watermark or wait for a special control signal depending on the engine.
 
-Ngược lại, khi **mọi input đã FINISHED** và tất cả dữ liệu hữu hạn đã được xử lý/đối soát, có thể có cơ chế kết thúc để flush các cửa sổ còn lại. End-of-input được xác nhận khác hoàn toàn việc không nhìn thấy sự kiện trong 60 giây.
+Conversely, once **all inputs are FINISHED** and all finite data has been processed/reconciled, a completion hook can flush remaining windows. Confirmed end-of-input is completely different from seeing no events for 60 seconds.
 
-### Trường hợp partition mới được tạo
+### When a New Partition Is Created
 
-Nếu source tăng từ hai lên ba partition, partition mới có thể chưa có watermark. Mặc nhiên coi nó đã bắt kịp 10:30 là không có căn cứ. Cần nguồn hoặc engine thiết lập tiến độ ban đầu, trạng thái active/idle và các mốc ownership theo đúng giao thức, rồi mới tham gia tổng hợp watermark.
+If a source scales from two to three partitions, the new partition may not yet have a watermark. Assuming it already caught up to 10:30 is baseless. The source or engine must establish its initial progress, active/idle status, and ownership before it participates in watermark aggregation.
 
-## 6. Java 17: mô phỏng watermark hợp nhất, idle và resume
+## 6. Java 17: Simulating Merged Watermarks, Idleness, and Resumption
 
-Ví dụ tạo coordinator cho hai partition. Mỗi partition có watermark cục bộ và trạng thái active/idle. Coordinator chỉ công bố tiến độ mới nếu có các input **active đã có watermark**. Nó không giảm watermark từng công bố, kể cả khi một partition vừa idle hoạt động trở lại với tiến độ cũ.
+The example builds a coordinator for two partitions. Each partition has a local watermark and active/idle flags. The coordinator publishes new progress only when **active inputs have watermarks**. It never decreases a previously published watermark, even when a formerly idle partition resumes with an old event.
 
-**Đây là mô hình giáo dục**, không phải một engine streaming có checkpoint và watermark generator đầy đủ. Watermark được truyền **tường minh** để phân biệt tín hiệu tiến độ với timestamp của từng event.
+**This is a pedagogical model**, not a full streaming engine with checkpoints and watermark generators. Watermarks are supplied **explicitly** to separate progress signals from individual event timestamps.
 
-Quy ước trong ví dụ:
+Conventions in the example:
 
-- `watermark` là **exclusive frontier**: event với `eventTime < watermark` được coi là muộn so với tiến độ đã công bố.
-- Cửa sổ `[startInclusive,endExclusive)` được phép kích hoạt khi `publishedWatermark >= endExclusive`.
-- Các partition active chưa có watermark ngăn coordinator tiến tới mốc mới.
-- Partition idle bị loại khỏi phép lấy `min`; tất cả idle thì **giữ mốc đã công bố**, không suy ra `Instant.MAX`.
-- Khi partition idle hoạt động lại, sự kiện cũ được phân loại là muộn nếu đứng trước watermark đã phát; local watermark không được tự giảm.
-- Không dùng thay đổi trạng thái idle như bằng chứng đã ghi kết quả vào sink; state và commit cần cơ chế riêng.
+- `watermark` is an **exclusive frontier**: events with `eventTime < watermark` are considered late relative to published progress.
+- Window `[startInclusive,endExclusive)` is eligible to fire when `publishedWatermark >= endExclusive`.
+- Active partitions without a watermark block the coordinator from advancing.
+- Idle partitions are excluded from `min`; if all are idle, **hold the published watermark**, never infer `Instant.MAX`.
+- When an idle partition resumes, old events are classified late if preceding the published watermark; local watermarks do not drop automatically.
+- Never use idle transitions as proof that sink outputs committed; state and commits need dedicated mechanisms.
 
-Lưu vào `IdlePartitionWatermarkDemo.java`; chương trình độc lập cho Java 17+:
+Save as `IdlePartitionWatermarkDemo.java`; standalone for Java 17+:
 
 ```java
 import java.time.Duration;
@@ -151,9 +151,9 @@ import java.util.Optional;
 
 public class IdlePartitionWatermarkDemo {
     static final class PartitionProgress {
-        Instant watermark;      // null = chưa có tiến độ
-        boolean idle;           // mặc định active
-        boolean finished;       // end-of-input đã được xác nhận
+        Instant watermark;      // null = no progress yet
+        boolean idle;           // active by default
+        boolean finished;       // end-of-input confirmed
     }
 
     static final class Coordinator {
@@ -206,8 +206,8 @@ public class IdlePartitionWatermarkDemo {
             recompute();
         }
 
-        // Event xuất hiện sau idle: đánh giá lateness dựa trên
-        // watermark ĐÃ CÔNG BỐ trước khi xử lý sự kiện.
+        // Event arrives after idle: assess lateness against
+        // PUBLISHED watermark before handling the event.
         boolean resumeWithEvent(
             String partition, Instant eventTime
         ) {
@@ -220,7 +220,7 @@ public class IdlePartitionWatermarkDemo {
             boolean late = publishedWatermark != null
                 && eventTime.isBefore(publishedWatermark);
             state.idle = false;
-            // Không giảm watermark cục bộ chỉ vì event cũ.
+            // Do not lower local watermark just for an old event.
             recompute();
             return late;
         }
@@ -242,8 +242,8 @@ public class IdlePartitionWatermarkDemo {
                 }
                 hasActive = true;
                 if (state.watermark == null) {
-                    // Một input active chưa có tiến độ:
-                    // không thể tính min an toàn.
+                    // An active input has no progress yet:
+                    // cannot safely compute min.
                     return;
                 }
                 if (minimum == null ||
@@ -252,11 +252,11 @@ public class IdlePartitionWatermarkDemo {
                 }
             }
 
-            // Không có input active: giữ nguyên watermark.
-            // Phát tín hiệu end-of-input riêng nếu cần.
+            // No active inputs: keep current watermark.
+            // Emit separate end-of-input signal if needed.
             if (!hasActive) return;
 
-            // Watermark hợp nhất đã công bố không đi lùi.
+            // Merged published watermark never moves backward.
             if (publishedWatermark == null ||
                     minimum.isAfter(publishedWatermark)) {
                 publishedWatermark = minimum;
@@ -302,13 +302,13 @@ public class IdlePartitionWatermarkDemo {
 
         Instant windowEnd = t("10:05");
 
-        // p0 phát tiến độ nhưng p1 vẫn ACTIVE chưa có WM:
-        // không được tự giả định p1 đã bắt kịp.
+        // p0 advances while p1 is still ACTIVE with no WM:
+        // never assume p1 has caught up.
         coordinator.updateWatermark("p0", t("10:15"));
         check(coordinator.watermark().isEmpty(),
             "Unknown active input must block progress");
 
-        // p1 chỉ tiến tới 10:03, kéo min xuống 10:03.
+        // p1 advances only to 10:03, pulling min down to 10:03.
         coordinator.updateWatermark("p1", t("10:03"));
         check(coordinator.watermark().orElseThrow()
                 .equals(t("10:03")),
@@ -316,7 +316,7 @@ public class IdlePartitionWatermarkDemo {
         check(!coordinator.windowCanFire(windowEnd),
             "10:00-10:05 should not fire yet");
 
-        // Policy xác định p1 idle; chỉ p0 còn active.
+        // Policy marks p1 idle; only p0 remains active.
         coordinator.markIdle("p1");
         check(coordinator.watermark().orElseThrow()
                 .equals(t("10:15")),
@@ -326,7 +326,7 @@ public class IdlePartitionWatermarkDemo {
         check(coordinator.idleCount() == 1,
             "Expected one idle partition");
 
-        // Cả hai idle KHÔNG có nghĩa source đã kết thúc.
+        // Both idle DOES NOT mean source ended.
         coordinator.markIdle("p0");
         check(coordinator.activeCount() == 0,
             "Both inputs should be idle");
@@ -334,8 +334,8 @@ public class IdlePartitionWatermarkDemo {
                 .equals(t("10:15")),
             "All idle must not imply end-of-input");
 
-        // p1 quay lại bằng event cũ: event đến muộn
-        // so với watermark hợp nhất đã phát 10:15.
+        // p1 resumes with an old event: late relative to
+        // published merged watermark 10:15.
         boolean late = coordinator.resumeWithEvent(
             "p1", t("10:02"));
         check(late, "Resumed old event must be late");
@@ -343,15 +343,15 @@ public class IdlePartitionWatermarkDemo {
                 .equals(t("10:15")),
             "Global watermark must never move backward");
 
-        // Khi p1 phát tiến độ mới 10:20, các cửa sổ tiếp
-        // tục có thể tiến, dù p0 vẫn idle.
+        // When p1 emits new progress 10:20, subsequent windows
+        // can keep advancing even while p0 remains idle.
         coordinator.updateWatermark("p1", t("10:20"));
         check(coordinator.watermark().orElseThrow()
                 .equals(t("10:20")),
             "Active partition should advance watermark");
 
-        // Ngày tạm dừng không tự tạo Duration 24h;
-        // ở đây 15 phút chỉ là khoảng hai watermark.
+        // Silence does not create a 24h Duration;
+        // 15 minutes here is simply the span between two watermarks.
         check(Duration.between(t("10:05"), t("10:20"))
                 .equals(Duration.ofMinutes(15)),
             "Unexpected interval");
@@ -368,7 +368,7 @@ public class IdlePartitionWatermarkDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Before idle: 10:03
@@ -379,125 +379,125 @@ Resumed event 10:02 is late: true
 After p1 catches up: 10:20
 ```
 
-### Giải thích mô hình trong ví dụ
+### Explaining the Model in the Example
 
-1. **Input active chưa có watermark ngăn tiến độ hợp nhất:** sau khi p0 gửi 10:15, p1 vẫn active nhưng chưa biết tiến độ; coordinator không được tự phát 10:15.
-2. **Lấy min các input active:** khi p1 gửi 10:03, global chỉ là 10:03 nên cửa sổ kết thúc 10:05 chưa đủ điều kiện kích hoạt.
-3. **Idle loại input khỏi min:** khi p1 idle, global có thể tiến tới watermark 10:15 của p0; cửa sổ 10:00–10:05 có thể phát.
-4. **Tất cả idle không phải end-of-input:** sau khi cả p0 và p1 idle, global giữ 10:15. Một system thực có thể có thêm processing-time trigger/heartbeat, nhưng không phát event-time “vô hạn” chỉ vì im lặng.
-5. **Resume và sự kiện cũ:** p1 gửi event 10:02 sau khi global 10:15 đã phát. Event ấy là late theo cận đã công bố; không thể đảo watermark về 10:02 để “mở lại quá khứ” một cách tự động.
-6. **Cập nhật watermark cục bộ:** khi p1 gửi 10:20, nó có thể tiếp tục đóng góp tiến độ. Trên một pipeline thực, timestamp và watermark do source cung cấp có thể khác; chính sách window/late phải được định nghĩa riêng.
-7. **Quyền sở hữu:** `Coordinator` là object mutable phục vụ ví dụ tuần tự. Với nhiều callback đồng thời, các lời gọi cập nhật `HashMap` và `publishedWatermark` phải được điều phối trên một owner thread hoặc bảo vệ theo concurrency contract. `ConcurrentHashMap` đơn lẻ không giải quyết atomicity của toàn bộ phép tính min/checkpoint.
-8. **Tín hiệu finished:** ví dụ có hàm `markFinished` để nêu sự khác biệt với idle, nhưng không tự phát watermark cuối nguồn. Engine thực thường có protocol hữu hạn/end-of-input, cần được dùng thay cho “tự cộng một mốc vô cực”.
+1. **Active inputs without watermarks block merged progress:** after p0 sends 10:15, p1 is active with unknown progress; the coordinator must not emit 10:15.
+2. **Take min over active inputs:** once p1 sends 10:03, global stays at 10:03 so the window ending 10:05 cannot fire yet.
+3. **Idle excludes input from min:** once p1 is idle, global advances to p0's 10:15; window 10:00–10:05 becomes eligible to fire.
+4. **All idle is not end-of-input:** once both p0 and p1 are idle, global holds 10:15. Real systems may add processing-time triggers/heartbeats, yet never emit "infinite" event time just due to silence.
+5. **Resumption and old events:** p1 sends 10:02 after global 10:15 was published. That event is late relative to the published frontier; you cannot revert the watermark to 10:02 to "reopen the past" automatically.
+6. **Local watermark updates:** when p1 emits 10:20, it resumes contributing progress. In a real pipeline, source timestamps and watermarks can diverge; window/late policies must be defined separately.
+7. **Ownership:** `Coordinator` is a mutable object for a sequential demo. Under concurrent callbacks, updates to `HashMap` and `publishedWatermark` must run on a single owner thread or be synchronized under a concurrency contract. `ConcurrentHashMap` alone does not make the whole min/checkpoint computation atomic.
+8. **Finished signal:** the example includes `markFinished` to contrast with idle, without inventing an end-of-source watermark. Real engines have finite/end-of-input protocols that should be used instead of adding an arbitrary "infinity" timestamp.
 
-**Giới hạn quan trọng:** mô hình phân loại event muộn tại thời điểm nhận, nhưng không lưu state cửa sổ, không điều chỉnh kết quả đã công bố và không có watermark alignment, checkpoint hay source ownership. Đây là phần minh họa cơ chế tiến độ; những yêu cầu ấy phải được thiết kế tại pipeline hoàn chỉnh.
+**Critical limitation:** the model classifies late events on arrival, yet stores no window state, emits no revisions, and lacks watermark alignment, checkpoints, or source ownership. It demonstrates progress mechanics; the full requirements must be built into the complete pipeline.
 
-## 7. Idle detection dùng đồng hồ nào?
+## 7. Which Clock Does Idle Detection Use?
 
-Để biết “phân vùng đã im lặng bao lâu”, cơ chế thường quan sát **processing time/monotonic clock**: thời gian tính từ lần gần nhất nhận tín hiệu nguồn hoặc sự kiện có ý nghĩa. Nếu quá ngưỡng `idleTimeout`, nó có thể đánh dấu partition là idle.
+To measure "how long has a partition been silent," detectors usually watch **processing time / a monotonic clock**: elapsed time since the last meaningful source signal or event. Past `idleTimeout`, it may mark the partition idle.
 
-Tuy nhiên, **đồng hồ dùng để phát hiện im lặng không phải watermark**. Một timeout 30 giây không chứng minh event-time đã tiến thêm 30 giây.
+However, **the clock detecting silence is not a watermark**. A 30-second timeout does not prove event time advanced by 30 seconds.
 
-### 7.1. Chọn tín hiệu hoạt động
+### 7.1. Choosing Activity Signals
 
-Các cách quan sát:
+Observation approaches:
 
-| Tín hiệu | Ưu điểm | Giới hạn |
+| Signal | Pros | Limitations |
 | --- | --- | --- |
-| Lần cuối nhận **event** tại source | Đơn giản, gần nghĩa “không phát sinh dữ liệu” | Không phân biệt nguồn thực sự rỗng với mạng/consumer chậm |
-| Heartbeat nguồn có **tiến độ được chứng thực** | Có thể phân biệt nguồn còn sống và khoảng dữ liệu | Cần source hỗ trợ semantics và đồng bộ checkpoint |
-| Broker end-offset/consumer lag | Cho biết partition còn backlog hay không | Lag không phản ánh luôn tiến độ event time hoặc in-flight downstream |
-| Probe/poll không có bản ghi, theo API broker | Tín hiệu gần source hơn lần cuối downstream nhận | Không khẳng định vĩnh viễn không có sự kiện cũ |
-| Tiến độ operator/queue in-flight | Phân biệt source idle với downstream nghẽn | Cần metric và ranh giới ownership rõ |
-| Timeout do framework hỗ trợ | Đồng bộ với source split/watermark implementation | Chính sách, độ trễ và hành vi resume phụ thuộc engine |
+| Last **event** received at source | Simple, close to "no new data" | Cannot tell truly empty source from slow network/consumer |
+| Source heartbeat with **attested progress** | Separates live silent sources from data gaps | Needs source semantic support and checkpoint alignment |
+| Broker end-offset / consumer lag | Shows whether partition still has backlog | Lag does not show event-time progress or downstream in-flight items |
+| Empty poll/probe per broker API | Closer to source than downstream arrival | Still does not guarantee no old events arrive later |
+| Operator/in-flight queue progress | Separates source idle from downstream stall | Needs clear metrics and ownership boundaries |
+| Framework-provided idle timeout | Synchronized with source split/watermark implementation | Policy, lag, and resume behavior depend on engine |
 
-Nếu một operator downstream chỉ quan sát “không có callback trong 30 giây” trong lúc upstream bị backpressure, đánh dấu idle có thể **sai nguy hiểm**: dữ liệu cũ đã tồn tại nhưng đang chờ CPU/network. Nên đặt cơ chế idleness ở nơi có đủ thông tin về nguồn và trạng thái hàng đợi.
+If a downstream operator only sees "no callback for 30 seconds" while upstream is backpressured, marking idle is **dangerously wrong**: old data already exists and is simply waiting on CPU/network. Place idleness detection where source and queue states are directly visible.
 
-### 7.2. Đánh đổi của timeout
+### 7.2. Timeout Trade-Offs
 
-**Timeout ngắn:**
+**Short timeout:**
 
-- Cửa sổ có thể phát kết quả sớm hơn.
-- Dễ đánh dấu nhầm khi nguồn ít dữ liệu nhưng vẫn có event cũ đến sau.
-- Tăng số late events và correction/retraction nếu partition hoạt động lại.
+- Windows emit results sooner.
+- Easily misclassifies sparse sources that still receive old events later.
+- Increases late events and corrections/retractions when partitions resume.
 
-**Timeout dài:**
+**Long timeout:**
 
-- Giảm khả năng tự loại phân vùng hoạt động ngắt quãng quá sớm.
-- Nhưng tăng thời gian watermark bị giữ, độ trễ báo cáo và thời gian giữ window state.
-- Tăng áp lực checkpoint, memory và late-event backlog ở các phân vùng khác.
+- Avoids prematurely excluding intermittently active partitions.
+- Increases watermark stall duration, report latency, and window state retention.
+- Raises checkpoint, memory, and late-backlog pressure across other partitions.
 
-Không có một timeout cố định tốt cho mọi hệ thống. Cần đo phân bố **inter-arrival time**, độ trễ nguồn, watermark lag, producer pause, lịch tải, network và SLA công bố kết quả. Chọn ngưỡng là **quyết định vận hành kèm chính sách late data**, không chỉ là “tối ưu tốc độ”.
+No universal timeout suits every system. Measure **inter-arrival time** distributions, source lag, watermark lag, producer pauses, traffic schedules, networking, and publication SLAs. Choosing a threshold is an **operational decision paired with a late-data policy**, not just "tuning for speed."
 
-### 7.3. Phân vùng ít traffic
+### 7.3. Low-Traffic Partitions
 
-Một khu vực ít đơn hàng có thể chỉ phát một event mỗi vài giờ, trong khi khu vực khác phát hàng nghìn event/giây. Nếu mỗi khu vực là một partition nguồn, watermark thấp của khu vực ít traffic có thể giữ cả report chung.
+A low-volume region might emit one order every few hours while another region emits thousands per second. If each region is a source partition, the low-traffic region's low watermark can stall the whole shared report.
 
-Những hướng xử lý:
+Mitigations:
 
-- Dùng phát hiện idleness theo partition/source split.
-- Tách pipeline/aggregate theo nhóm nguồn khi nghiệp vụ cho phép.
-- Cho source phát watermark/heartbeat hợp lệ khi không có dữ liệu, nếu source thực sự chứng minh được tiến độ.
-- Chọn allowed lateness và sink correction phù hợp với độ trễ của khu vực ít traffic.
-- Tránh quy tắc “không có event 5 phút nghĩa là đã hết ngày” nếu điều đó không được nguồn bảo đảm.
+- Enable partition/split-level idleness detection.
+- Split pipelines/aggregates by source tier if business rules allow.
+- Let sources emit valid watermarks/heartbeats when idle if sources can genuinely prove progress.
+- Size allowed lateness and sink corrections to fit the low-traffic region's delay.
+- Avoid rules like "no events for 5 minutes means end-of-day" unless guaranteed by the source.
 
-## 8. Khi một partition hoạt động trở lại, chuyện gì xảy ra?
+## 8. When a Partition Resumes, What Happens?
 
-Giả sử:
+Suppose:
 
 ```text
-p0: watermark 10:15, đang hoạt động
-p1: watermark 10:03, được đánh dấu idle
-Global watermark sau bỏ p1: 10:15
+p0: watermark 10:15, active
+p1: watermark 10:03, marked idle
+Global watermark excluding p1: 10:15
 
-Sau đó p1 gửi event có eventTime 10:02.
+Later p1 sends an event with eventTime 10:02.
 ```
 
-Event mới này đã ở **trước global watermark được công bố**. Không thể làm watermark đã phát “lùi về 10:02” vì nhiều operator downstream có thể đã đóng, phát và dọn trạng thái của cửa sổ tương ứng.
+This event sits **behind the already-published global watermark**. You cannot pull the published watermark "back to 10:02" because downstream operators may already have closed, emitted, and purged state for that window.
 
-### 8.1. Những chính sách thường dùng cho sự kiện muộn
+### 8.1. Common Late-Event Policies
 
-| Chính sách | Khi nào hợp lý | Hệ quả |
+| Policy | When sensible | Consequence |
 | --- | --- | --- |
-| **Drop và đo metric** | Sự kiện quá muộn, dữ liệu có thể bỏ theo hợp đồng | Kết quả không bao gồm event; cần `late_dropped_count` |
-| **Side output / quarantine** | Cần kiểm tra hoặc xử lý lại ngoài luồng chính | Giữ lineage, reason, source offset và event time |
-| **Allowed lateness + cập nhật kết quả** | Window state còn giữ, sink hỗ trợ cập nhật | Có thể phát bản `UPSERT`/version mới |
-| **Retraction/delta** | Đã aggregate và cần trừ/cộng phần đóng góp | Cần lưu bản đóng góp cũ và bảo đảm idempotent |
-| **Backfill/recompute** | Dữ liệu muộn vượt retention nhưng bắt buộc chính xác | Chạy lại phạm vi lịch sử với source/ref/rule version đã chốt |
+| **Drop and meter** | Event is overdue and contract allows dropping | Result excludes event; track `late_dropped_count` |
+| **Side output / quarantine** | Needs inspection or out-of-band reprocessing | Preserve lineage, reason, source offset, and event time |
+| **Allowed lateness + update** | Window state still retained, sink supports updates | Emits new `UPSERT`/version |
+| **Retraction/delta** | Already aggregated and must add/subtract delta | Must retain prior contribution and ensure idempotency |
+| **Backfill/recompute** | Late past retention yet accuracy is mandatory | Re-run historical range with pinned source/ref/rule versions |
 
-Một sự kiện muộn **không tự đồng nghĩa dữ liệu hỏng**. Nó có thể là bản giao dịch hợp lệ đến sau vì nguồn thưa sự kiện, broker retry hoặc idleness heuristic quá ngắn. Cần gắn nguyên nhân và chính sách, không “sửa” eventTime thành processingTime.
+A late event **does not automatically mean corrupt data**. It can be a valid transaction arriving late due to sparse traffic, broker retries, or an aggressive idleness timeout. Attach a reason code and policy rather than "fixing" `eventTime` to `processingTime`.
 
-### 8.2. Watermark không lùi, state có thể cập nhật nếu còn
+### 8.2. Watermark Doesn't Regress; State Updates Only If Retained
 
-Với cửa sổ `[10:00,10:05)` đã phát kết quả lúc global đạt 10:15, một event có eventTime 10:02 muốn được cộng phải thỏa **chính sách late update và retention** của engine. Nếu state đã bị xóa, không thể tự cập nhật bằng cách gọi `groupingBy` trên một event đơn lẻ và mong hệ thống nhớ tổng cũ.
+For window `[10:00,10:05)` emitted at global 10:15, accepting a `10:02` event requires satisfying the engine's **late-update and retention policies**. Once state is deleted, you cannot magically update it by calling `groupingBy` on one lone event expecting the system to remember the prior total.
 
-Nếu nghiệp vụ cho phép cập nhật, cần xuất kết quả có **khóa cửa sổ** và version/upsert semantics:
+When business rules allow updates, emit outputs with a **window key** and version/upsert semantics:
 
 ```text
 key=(region=HCM, windowStart=10:00)
-version=1 amountTotal=100   # output đầu
+version=1 amountTotal=100   # initial output
 version=2 amountTotal=120   # late correction
 ```
 
-Consumer phải biết bản version 2 thay thế bản 1, không cộng `100 + 120` thành 220. Nếu dùng delta, phải bảo đảm delta `+20` được ghi đúng một lần.
+Consumers must know version 2 supersedes version 1 instead of summing `100 + 120 = 220`. When emitting deltas, ensure `+20` applies exactly once.
 
-### 8.3. Local watermark của partition phục hồi
+### 8.3. Local Watermark of a Resumed Partition
 
-Một partition vừa active lại có thể giữ local watermark cũ hoặc được khởi tạo theo protocol của nguồn/framework. Global watermark đã công bố **không thể giảm**. Nếu local watermark của partition thấp hơn global, việc tính min thô có thể cho một ứng viên thấp, nhưng operator phải giữ tính đơn điệu của watermark đã công bố.
+A newly resumed partition may retain its old local watermark or re-initialize per source/framework protocol. Published global watermark **must not decrease**. Even if the partition's low local watermark yields a lower raw `min`, the operator must uphold published monotonicity.
 
-Điều này không cho phép bỏ qua mọi event cũ mà không thống kê. Những event đến muộn phải được xử lý/quarantine/drop theo policy đã chọn; về lâu dài partition cần phát tiến độ mới để không tiếp tục cản global watermark.
+This does not permit ignoring old events without tracking them. Late events must follow the chosen handle/quarantine/drop policy; over time, the partition must emit fresh progress so it stops pinning the global watermark.
 
-## 9. Watermark, cửa sổ 5 phút và ranh giới thời gian
+## 9. Watermarks, 5-Minute Windows, and Time Boundaries
 
-Một cửa sổ tumbling 5 phút theo event time có dạng:
+A 5-minute event-time tumbling window takes the form:
 
 \[
-I_k = [t_0 + 5k\text{ phút},\ t_0 + 5(k+1)\text{ phút}).
+I_k = [t_0 + 5k\text{ minutes},\ t_0 + 5(k+1)\text{ minutes}).
 \]
 
-Một event đúng `10:05:00.000Z` thuộc cửa sổ `[10:05,10:10)`, không thuộc `[10:00,10:05)`. Không dùng điều kiện `<= endExclusive` vì có thể đếm đôi tại ranh giới.
+An event at exact `10:05:00.000Z` belongs to `[10:05,10:10)`, not `[10:00,10:05)`. Never use `<= endExclusive` or you double-count boundaries.
 
-Trong Java 17, có thể xác định cửa sổ dựa trên số giây Unix:
+In Java 17, compute window starts using Unix seconds:
 
 ```java
 import java.time.Instant;
@@ -510,324 +510,324 @@ static Instant windowStart(Instant eventTime) {
 }
 ```
 
-`Math.floorDiv` giúp xử lý đúng cả timestamp trước epoch khi chia lùi về ranh giới cửa sổ. Cửa sổ có `endExclusive = windowStart.plusSeconds(300)`. Điều này tạo cửa sổ **độ dài cố định 300 giây**, không phải ngày lịch theo múi giờ.
+`Math.floorDiv` properly rounds pre-epoch timestamps down to window boundaries. The window has `endExclusive = windowStart.plusSeconds(300)`. This produces **fixed 300-second windows**, not calendar days in a timezone.
 
-### Không gắn trực tiếp mốc idle detection vào cửa sổ
+### Never Tie Idle-Detection Intervals Directly to Window Size
 
-Một partition im lặng 10 phút theo **processing time** không có nghĩa mọi sự kiện của **10 phút event time** đã đến. Không được lấy `lastEventTime.plusMinutes(10)` làm watermark tự động nếu không có bằng chứng nguồn và mô hình out-of-orderness.
+A partition quiet for 10 **processing-time** minutes does not mean all events across **10 event-time minutes** have arrived. Never auto-advance watermarks via `lastEventTime.plusMinutes(10)` without source proof and an out-of-order model.
 
-Nếu báo cáo cần **ngày địa phương**, ranh giới phải dùng `LocalDate` và `ZoneId` phù hợp; ngày chuyển DST có thể khác 24 giờ thực. Sự im lặng của partition không thay đổi mốc bắt đầu/kết thúc ngày nghiệp vụ, chỉ ảnh hưởng thời điểm operator được phép phát kết quả.
+If reports require **local calendar days**, define boundaries with `LocalDate` and `ZoneId`; DST transition days differ from 24 hours. Partition silence never alters business-day start/end boundaries—it affects only when operators may emit results.
 
-## 10. Idle và đóng cửa sổ: độ trễ khác với tính đúng
+## 10. Idleness and Closing Windows: Latency vs. Correctness
 
-Khi bỏ một input idle khỏi min, watermark có thể nhảy từ 10:03 lên 10:15. Tác động có thể gồm:
+Excluding an idle input from `min` can jump the watermark from 10:03 to 10:15. Effects include:
 
-1. Những cửa sổ đã đủ điều kiện nhận watermark mới được kích hoạt.
-2. Downstream phát các bản aggregate on-time.
-3. Timer theo event time đến hạn được gọi.
-4. State đã hết **retention** có thể được dọn theo policy.
-5. Late events phát sinh khi partition quay lại có thể bị drop hoặc phải correction.
+1. Windows newly satisfied by the watermark trigger.
+2. Downstream emits on-time aggregates.
+3. Due event-time timers fire.
+4. State past **retention** gets purged per policy.
+5. Late events arriving when the partition resumes get dropped or require corrections.
 
-Không nên đánh giá giải pháp chỉ bằng việc “latency giảm từ 12 phút xuống 0”. Cần đo cả:
+Never evaluate a solution solely by "latency dropped from 12 minutes to 0." Also measure:
 
-- Tỷ lệ event đến sau watermark.
-- Số correction/retraction.
-- Tỷ lệ dữ liệu bị drop vì hết allowed lateness.
-- Độ đầy đủ/doanh thu của kết quả cuối.
-- Dung lượng state và checkpoint.
-- Khả năng replay giống nhau với rule/source version.
+- Share of events arriving behind the watermark.
+- Correction/retraction count.
+- Share of data dropped past allowed lateness.
+- Completeness/revenue accuracy of final outputs.
+- State and checkpoint sizes.
+- Determinism when replaying with pinned rule/source versions.
 
-### Event-time trigger không nhất thiết đồng nghĩa đóng vĩnh viễn
+### Event-Time Triggers Do Not Always Mean Permanent Closure
 
-Một cửa sổ có thể phát kết quả đầu khi watermark đi qua ranh giới, nhưng vẫn giữ state để nhận late events trong một khoảng cho phép. Vì vậy cần phân biệt:
+A window may emit an initial result when the watermark crosses its boundary yet keep state open for late arrivals during a grace period. Thus separate:
 
-- **On-time firing:** phát kết quả ban đầu.
-- **Late update:** cập nhật kết quả đã phát nếu policy/retention còn cho phép.
-- **State cleanup:** xóa state khi không còn trách nhiệm nhận/sửa theo hợp đồng.
+- **On-time firing:** emitting the initial result.
+- **Late update:** updating emitted results while policy/retention permits.
+- **State cleanup:** purging state when no longer obligated to accept/revise under contract.
 
-Một số framework có trigger/cleanup riêng; không thể suy ra việc watermark đi qua cửa sổ luôn lập tức xóa mọi state. Ngược lại, nếu cấu hình mặc định không cho lateness, event trở lại sau idle có thể bị loại ngay.
+Frameworks configure triggers and cleanup independently; never assume passing window end immediately purges all state. Conversely, if defaults grant zero allowed lateness, events resuming after idleness are immediately dropped.
 
-## 11. Keyed state, TTL và số cửa sổ còn sống
+## 11. Keyed State, TTL, and Surviving Windows
 
-Giả sử có `K` khóa nhóm (khu vực, loại sản phẩm hoặc khách hàng) và `W` cửa sổ còn giữ. Số accumulator thực có thể gần với số cặp `(key, window)` đã phát sinh, ký hiệu `Q`:
+Suppose there are `K` grouping keys (regions, product categories, or customers) and `W` retained windows. Actual accumulators roughly match active `(key, window)` pairs, denoted `Q`:
 
 \[
 0 \le Q \le K \times W.
 \]
 
-Nếu watermark bị kẹt vì một partition không có dữ liệu mới, nhiều cửa sổ có thể không đóng và không hết retention. Với nguồn liên tục, số cặp state `Q` và dung lượng checkpoint có thể tiếp tục tăng, dù logic mỗi event là `O(1)` hoặc `O(\log K)` trung bình.
+When a watermark stalls on an idle partition, many windows fail to close and expire. In a continuous stream, `Q` and checkpoint sizes keep climbing even if per-event updates run in `O(1)` or `O(\log K)` amortized time.
 
-**Idle detection đúng** có thể giúp watermark tiến, kích hoạt cleanup và giảm state. Nhưng **idle detection sai** có thể dọn state quá sớm, làm mất khả năng sửa kết quả muộn. Đây là một đánh đổi giữa độ trễ, tài nguyên và tính đầy đủ dữ liệu.
+**Proper idle detection** unblocks watermarks, triggers cleanup, and shrinks state. **Faulty idle detection** evicts state too soon, losing the ability to apply late updates. This trades off latency, resources, and completeness.
 
-### TTL theo processing time khác TTL theo event time
+### Processing-Time TTL Differs from Event-Time Retention
 
-TTL của state store có thể dựa trên processing time, trong khi cửa sổ và watermark dùng event time. Nếu TTL chỉ là 5 phút thực tế kể từ lần cập nhật, một cửa sổ vẫn cần cho late event có thể bị xóa trước khi policy cho phép.
+A state store's TTL may track processing time while windows and watermarks track event time. A 5-minute wall-clock TTL since last update can expire a window before event-time policy closes it for late events.
 
-Một quy tắc thiết kế:
+Design sequence:
 
-1. Định nghĩa lúc nào một window có thể phát.
-2. Định nghĩa còn nhận late event đến khi nào.
-3. Chọn cleanup/TTL bảo toàn ít nhất những thông tin cần để sửa/dedup theo policy.
-4. Định nghĩa correction sau cleanup: quarantine/backfill hay từ chối.
-5. Kiểm chứng restart/checkpoint không làm TTL thay đổi bất ngờ.
+1. Define when a window may emit.
+2. Define until when late events are accepted.
+3. Pick cleanup/TTL preserving at least the state needed for edits/dedup per policy.
+4. Define post-cleanup handling: quarantine/backfill vs. reject.
+5. Verify restarts/checkpoints do not unexpectedly alter TTLs.
 
-Không giả định “idle đã bật = có thể xóa toàn bộ state của partition”; keyed/window state có thể được chia sẻ theo khóa qua nhiều partition và cần checkpoint nhất quán.
+Never assume "idleness triggered = purge all partition state"; keyed/window state can span multiple partitions by key and requires consistent checkpointing.
 
-## 12. Phân biệt idle với backpressure và partition bị lỗi
+## 12. Distinguishing Idleness from Backpressure and Broken Partitions
 
-Một phân vùng có thể “không phát dữ liệu mới tới operator” vì:
+A partition can "emit no new data to an operator" because:
 
-- Broker còn backlog nhưng consumer không poll được do giới hạn in-flight.
-- Consumer vẫn poll nhưng worker chưa hoàn tất parse/join.
-- Sink quá chậm, upstream bị backpressure.
-- Partition đang rebalance, mất quyền sở hữu hoặc bị pause.
-- Lỗi mạng khiến không nhận được cả heartbeat lẫn event.
+- The broker holds backlog while the consumer stops polling due to in-flight limits.
+- The consumer polls yet workers stall in parsing/joins.
+- A slow sink backpressures upstream.
+- The partition is rebalancing, lost ownership, or paused.
+- Network errors drop both heartbeats and events.
 
-Nếu dùng duy nhất bộ đếm `secondsSinceLastEvent`, tất cả trường hợp trên trông giống nhau. Tuy nhiên một số trường hợp **đang có event cũ chờ xử lý**, nên loại watermark của input ấy có thể làm downstream phát và dọn cửa sổ trước khi event cũ được tiêu thụ.
+With only a `secondsSinceLastEvent` counter, all of these look identical. Yet several of them **have older events already sitting in flight**, so dropping that input's watermark makes downstream emit and purge windows before queued events arrive.
 
-### Cách kiểm tra trước khi đánh dấu idle
+### Checks Before Marking Idle
 
-| Quan sát | Câu hỏi cần trả lời |
+| Observation | Question to answer |
 | --- | --- |
-| `source_lag` | Broker còn bản ghi chưa fetch không? |
-| `fetched_vs_processed` | Có nhiều event ở buffer/in-flight chưa xử lý không? |
-| `last_poll_time` | Consumer có thực sự đang poll nguồn không? |
-| `last_heartbeat_time` | Nguồn/owner còn sống không? |
-| `checkpoint_age` | Tiến độ state/sink có đang bị kẹt không? |
-| `backpressure_ratio` | Có stage chậm làm tắc đầu vào không? |
-| `last_watermark_change` | Local watermark có tiến hay đứng yên? |
-| `owner_epoch` | Có rebalance, worker cũ hay owner mới không? |
+| `source_lag` | Does the broker still have unfetched records? |
+| `fetched_vs_processed` | Are events buffered/in-flight awaiting processing? |
+| `last_poll_time` | Is the consumer actively polling the source? |
+| `last_heartbeat_time` | Is the source/owner alive? |
+| `checkpoint_age` | Is state/sink progress wedged? |
+| `backpressure_ratio` | Is a slow stage choking ingress? |
+| `last_watermark_change` | Is the local watermark advancing or frozen? |
+| `owner_epoch` | Is a rebalance, stale worker, or new owner active? |
 
-Không phải tất cả metric đều có sẵn ở mọi engine; ý chính là **đừng dùng absence of downstream events làm bằng chứng duy nhất**. Khi nghi ngờ sự cố hạ tầng, có thể ưu tiên không tiến watermark để bảo toàn tính đầy đủ, hoặc cho tiến theo policy có chấp nhận correction; lựa chọn nào cũng phải được ghi rõ.
+Not every metric is available in every engine; the point is **never use absence of downstream callbacks as sole proof**. When infrastructure trouble is suspected, holding the watermark protects completeness, whereas advancing under policy requires accepting corrections; whichever you choose, document it explicitly.
 
-### Idle do broker rỗng khác idle do consumer rỗng
+### Empty Broker Partition vs. Empty Consumer
 
-Một broker partition không có bản ghi mới tại thời điểm poll là quan sát về **nguồn hiện tại**, vẫn không đảm bảo event xảy ra trong quá khứ sẽ không được gửi muộn từ producer. Một consumer không nhận bản ghi vì nó bị pause/đứng hàng đợi chỉ là quan sát về **quá trình đọc**, càng không đủ để suy event time.
+A broker partition having no new records at poll time observes **the current source**, yet still doesn't prove producers won't send past-dated events late. A consumer receiving no records because it is paused or queued observes **reading mechanics**, proving even less about event time.
 
-## 13. End-of-input của batch khác idle trong streaming
+## 13. Batch End-of-Input Differs from Streaming Idleness
 
-Với batch hữu hạn, sau khi một partition đã đọc đủ file/chunk theo manifest, kiểm chứng số lượng và hoàn tất mọi tác động, nó có thể báo **finished**. Engine có thể dùng tín hiệu cuối nguồn để flush các cửa sổ còn lại.
+In finite batch, once a partition finishes reading all files/chunks in its manifest, verifies counts, and completes effects, it can signal **finished**. The engine uses end-of-source signals to flush remaining windows.
 
-Với streaming liên tục, source có thể không có dữ liệu nhiều giờ rồi lại có. Nó không “finished”; chỉ có thể được đánh dấu idle tạm thời theo policy.
+In continuous streaming, a source may stay quiet for hours and then resume. It is not "finished"; it is only marked temporarily idle under policy.
 
-| Tiêu chí | Idle tạm thời | End-of-input được xác nhận |
+| Criterion | Temporary idleness | Confirmed end-of-input |
 | --- | --- | --- |
-| Bản chất | Không có tiến độ mới trong khoảng quan sát hoặc tín hiệu idle | Nguồn hữu hạn đã kết thúc tại snapshot/version |
-| Có thể nhận event mới? | Có | Không, trong phạm vi snapshot kết thúc |
-| Có nên suy watermark vô hạn? | Không | Chỉ theo giao thức kết thúc và điều kiện hoàn tất phù hợp |
-| Có thể hoạt động trở lại? | Có, cần kiểm tra lateness | Không trong cùng phạm vi đã hoàn tất |
-| Ảnh hưởng state | Có thể giúp đóng window nhưng cần giữ lateness | Có thể flush cuối nguồn và cleanup theo policy |
-| Dùng trong backfill | Có thể, nhưng không thay tín hiệu kết thúc file | Cần dựa trên manifest/EOF/checkpoint đáng tin |
+| Nature | No new progress in observation window or idle signal | Finite source exhausted at snapshot/version |
+| Can new events arrive? | Yes | No, within the finished snapshot scope |
+| Should watermark go to infinity? | No | Only per completion protocol and finalization checks |
+| Can it resume? | Yes; requires lateness checks | No within the completed scope |
+| Impact on state | Allows windows to fire, yet keep lateness | Can flush end-of-source and clean up per policy |
+| Use in backfill | Possible, but never replaces EOF signals | Must rely on trustworthy manifests/EOF/checkpoints |
 
-Một bài toán batch có 100 partition, trong đó 10 partition không chứa dòng nào, vẫn có thể hoàn thành. Nếu engine biết chính thức các partition rỗng đã kết thúc, chúng **không cần giữ watermark mãi mãi**. Nhưng chỉ đọc được 0 dòng vì lỗi quyền truy cập hoặc mất kết nối không phải bằng chứng partition rỗng.
+A batch job with 100 partitions where 10 partitions contain zero rows can still complete. Once the engine formally knows empty partitions are finished, they **don't hold watermarks forever**. However, reading 0 rows due to permission errors or disconnects is not proof of an empty partition.
 
-## 14. Phân tán: source split, watermark hợp nhất và rebalance
+## 14. Distributed Processing: Source Splits, Merged Watermarks, and Rebalance
 
-Trong hệ thống nhiều worker, một worker có thể đọc nhiều partition nguồn. Mỗi partition có thể có local watermark và idle state, rồi watermark được tổng hợp ở cấp worker và tiếp tục hợp nhất downstream.
+In multi-worker setups, one worker can read multiple source partitions. Each partition tracks a local watermark and idle status, merged at worker level and merged again downstream.
 
-Sơ đồ minh họa:
+Illustration:
 
 ```mermaid
 flowchart TD
-    A["Source split p0\nwatermark 10:15"] --> W0["Worker-0\nwatermark theo input active"]
+    A["Source split p0\nwatermark 10:15"] --> W0["Worker-0\nwatermark from active inputs"]
     B["Source split p1\nidle"] --> W0
-    C["Source split p2\nwatermark 10:12"] --> W1["Worker-1\nwatermark theo input active"]
+    C["Source split p2\nwatermark 10:12"] --> W1["Worker-1\nwatermark from active inputs"]
     W0 --> M["Downstream merge\nwatermark min(10:15,10:12)=10:12"]
     W1 --> M
     M --> D["Event-time windows / timers"]
 ```
 
-Nếu một partition idle không được đánh dấu ở **cấp source split** mà chỉ được quan sát sau khi đã gộp toàn bộ worker, có thể khó xác định input nào đang chặn. Framework có thể hỗ trợ idleness và watermark alignment ở các tầng khác nhau; cần đặt cấu hình ở đúng chỗ.
+If idleness is observed only after worker-level merging rather than at **source-split level**, identifying which input is blocking becomes hard. Frameworks support idleness and watermark alignment at specific layers; configure them at the right boundary.
 
-### Rebalance và việc input trở lại
+### Rebalancing and Resuming Inputs
 
-Khi partition p1 chuyển từ worker A sang worker B:
+When partition p1 moves from worker A to worker B:
 
-1. Worker A dừng/nhường quyền theo owner epoch.
-2. Chốt checkpoint/source progress và state theo protocol.
-3. Worker B khôi phục tiến độ đã xác nhận, local watermark/idleness phù hợp.
-4. Nếu B đọc lại event cũ hơn global watermark downstream, event phải theo late policy, không tự mở lại toàn bộ lịch sử.
-5. Worker cũ không được phát checkpoint hoặc tác động sink sau khi đã mất quyền sở hữu nếu giao thức cần fencing.
+1. Worker A stops/relinquishes ownership by owner epoch.
+2. Checkpoints/source progress and state commit per protocol.
+3. Worker B restores confirmed progress, local watermark, and idleness properly.
+4. If B reads events older than downstream's global watermark, they obey late policy instead of reopening history.
+5. Stale worker A must not commit checkpoints or sink writes after losing ownership where fencing is required.
 
-**Không suy rằng watermark của worker mới bằng processing time hiện tại.** Nếu source chỉ có timestamp cũ, việc gán watermark ngay bằng “now” có thể biến hàng loạt bản ghi hợp lệ thành late.
+**Never equate a new worker's watermark with current processing time.** If the source holds older timestamps, initializing watermark to "now" turns valid records into late records en masse.
 
-### Watermark alignment khác idle detection
+### Watermark Alignment Differs from Idle Detection
 
-- **Idle detection:** loại input tạm im lặng khỏi việc chặn watermark hợp nhất.
-- **Watermark alignment:** điều phối các input quá nhanh/quá chậm để hạn chế chênh lệch tiến độ và lượng buffer/state, tùy hỗ trợ của engine.
+- **Idle detection:** excludes temporarily quiet inputs from holding back the merged watermark.
+- **Watermark alignment:** throttles fast inputs relative to slow ones to bound skew and buffer/state size, if supported by the engine.
 
-Hai cơ chế giải quyết các vấn đề khác nhau. Một phân vùng không phát sinh dữ liệu có thể cần idle detection; một phân vùng phát rất nhiều event nhưng bị chậm lại có thể cần quan sát lag/alignment, không nhất thiết phải đánh dấu idle.
+The two solve opposite problems. An empty partition needs idle detection; a high-volume partition lagging behind needs lag inspection or alignment, not false idleness.
 
-## 15. Khi có nhiều nguồn join, input idle còn ảnh hưởng tính đúng của join
+## 15. In Multi-Input Joins, Idle Inputs Also Affect Join Correctness
 
-Không chỉ cửa sổ tổng hợp chịu ảnh hưởng. Một phép **interval join**, **temporal join** hoặc **two-stream join** thường cần tiến độ watermark từ cả hai phía để biết thời điểm có thể kết thúc giữ state ứng viên.
+Window aggregations are not alone. **Interval joins**, **temporal joins**, and **two-stream joins** typically need watermarks from both sides to know when candidate state can expire.
 
-Ví dụ:
+Example:
 
 ```text
-Orders stream (event time):   đã tiến tới 10:30
-Payments stream (event time): chỉ tiến tới 10:03, im lặng
-Join window:                  chờ payment tương ứng
+Orders stream (event time):   progressed to 10:30
+Payments stream (event time): stuck at 10:03, silent
+Join window:                  waiting for matching payment
 ```
 
-Nếu `Payments` thực sự idle, hệ thống có thể kích hoạt timeout/cleanup theo policy. Nhưng nếu payment của order 10:10 đến rất muộn sau khi phía payment bị loại khỏi watermark, phép join có thể không còn state để ghép.
+If `Payments` goes idle, timeouts/cleanups can fire per policy. Yet if a payment for a 10:10 order arrives very late after `Payments` was dropped from watermarks, join state may already be gone.
 
-Do đó, với nhiều input cần thống nhất:
+For multi-input joins, agree on:
 
-- Mỗi input phát watermark theo ngữ nghĩa gì?
-- Điều kiện nào cho phép loại một input idle?
-- State của join sống bao lâu khi một phía im lặng?
-- Late matches được drop, quarantine hay phát correction?
-- Output của left/outer join có thể đã phát “unmatched” rồi được cập nhật khi match đến muộn hay không?
-- Reference version theo event time có được giữ để replay đúng không?
+- What watermark semantics each input emits.
+- Conditions allowing an idle input to be excluded.
+- How long join state survives when one side goes silent.
+- Whether late matches drop, quarantine, or emit corrections.
+- Whether `LEFT/OUTER JOIN` emits "unmatched" early and revises it if a late match arrives.
+- Whether event-time reference versions are retained for accurate replays.
 
-**Tăng tiến độ watermark bằng cách bỏ input không có dữ liệu mới có thể làm tăng độ trễ sửa kết quả**, chứ không chỉ tăng tốc hiển thị.
+**Advancing watermarks by dropping silent inputs can increase result-correction latency**, not just speed up initial displays.
 
-## 16. Tài nguyên, độ phức tạp và điểm nghẽn
+## 16. Resources, Complexity, and Bottlenecks
 
-Gọi:
+Let:
 
-- `P` là số partition nguồn.
-- `A` là số partition đang active.
-- `I = P - A` là số partition idle hoặc finished theo trạng thái, cần phân biệt từng loại.
-- `N` là số sự kiện đến trong một khoảng đo.
-- `K` là số key nhóm còn hoạt động.
-- `Q` là số cặp `(key, window)` đang giữ state.
-- `L` là độ lệch watermark giữa các partition.
-- `C` là số cửa sổ cần phát/cleanup sau một lần watermark nhảy lớn.
+- `P`: source partition count.
+- `A`: active partition count.
+- `I = P - A`: idle or finished partitions (track separately).
+- `N`: events arriving in a measurement interval.
+- `K`: active grouping keys.
+- `Q`: `(key, window)` pairs holding state.
+- `L`: watermark skew across partitions.
+- `C`: windows fired/cleaned up after a large watermark jump.
 
-Với coordinator đơn giản quét mọi partition mỗi khi có cập nhật, chi phí tính lại min là `O(P)` mỗi cập nhật. Nếu có `U` lần cập nhật, tổng phần này là `O(UP)`. Khi P lớn, có thể cần cây/heap/index hoặc thuật toán tăng dần phù hợp để giảm chi phí, đồng thời quản lý việc input đổi active/idle. Ví dụ Java 17 phía trên ưu tiên tính dễ hiểu, không tối ưu cho hàng trăm nghìn partition.
+A simple coordinator scanning every partition on each update costs `O(P)` per update, or `O(UP)` across `U` updates. For huge `P`, heaps/trees or incremental structures reduce overhead while handling active/idle transitions. The Java 17 snippet above prioritizes clarity over scaling to hundreds of thousands of partitions.
 
-State của phép tổng hợp có thể theo số cặp `Q`:
+Aggregation state scales with `Q`:
 
 \[
 S_{\mathrm{state}} \approx O(Q)
 \]
 
-khi mỗi cặp chỉ giữ accumulator kích thước bị chặn, chưa tính dedup state, buffers, reference index và checkpoint. Nếu watermark đứng lâu, `Q` có thể tăng theo event mới và số cửa sổ chưa được dọn.
+when each pair holds a bounded accumulator, excluding dedup state, buffers, reference indexes, and checkpoints. If a watermark stalls, `Q` grows with new events and uncleaned windows.
 
-Khi một input được mark idle và global watermark nhảy xa, có thể có **nhiều timer cùng đến hạn**. Điều này tạo burst CPU, I/O và sink writes:
+When an input becomes idle and the global watermark leaps forward, **many timers come due at once**, causing bursts in CPU, I/O, and sink writes:
 
-- Phát hàng loạt window results.
-- Cleanup một lượng lớn keyed state.
-- Ghi checkpoint lớn.
-- Tạo nhiều upsert/retraction nếu late events xuất hiện sau đó.
+- Emitting batches of window results.
+- Purging large amounts of keyed state.
+- Writing large checkpoints.
+- Generating many upserts/retractions if late events appear afterward.
 
-Vì vậy metric cần quan sát cả **đỉnh** khi watermark tiến nhanh, không chỉ trạng thái khi bị kẹt. Backpressure có thể xuất hiện chính lúc vừa “giải phóng” watermark.
+Monitor **peak spikes** when watermarks unstick, not only steady-state behavior while stuck. Backpressure often strikes right when a watermark finally jumps forward.
 
-### Không nhầm cải thiện latency với tiết kiệm tổng tài nguyên
+### Do Not Confuse Latency Reduction with Resource Savings
 
-Idle detection đúng có thể giảm số cửa sổ chờ và memory state. Nhưng nếu source thường xuyên active/idle, quá nhiều late corrections và writes có thể làm tổng I/O tăng. Đánh giá giải pháp bằng cả throughput, lateness rate, correction rate, peak state và sink costs.
+Proper idle detection shrinks pending windows and memory. Yet if a source flaps between active and idle frequently, repeated late corrections and sink writes raise total I/O. Evaluate throughput, lateness rate, correction rate, peak state, and sink costs together.
 
-## 17. Metric quan trọng và cảnh báo
+## 17. Key Metrics and Alerts
 
-| Metric | Dùng để trả lời |
+| Metric | Question answered |
 | --- | --- |
-| `partition_idle_count` | Bao nhiêu split đang được đánh dấu idle? |
-| `partition_active_count` | Bao nhiêu split đang tham gia tính watermark? |
-| `partition_last_event_age` | Bao lâu từ lần cuối source nhận event có ý nghĩa? |
-| `partition_last_watermark_age` | Watermark cục bộ đứng yên bao lâu? |
-| `watermark_global` | Tiến độ event time đã công bố của pipeline? |
-| `watermark_lag_seconds` | Chênh lệch giữa tiến độ mong muốn và watermark thực? Nêu rõ mốc so sánh |
-| `watermark_skew_seconds` | Các input active lệch tiến độ bao nhiêu? |
-| `blocking_partition_count` | Bao nhiêu partition đang quyết định giá trị min? |
-| `late_event_count` | Có bao nhiêu event đến sau tiến độ đã công bố? |
-| `late_dropped_count` | Có bao nhiêu event bị loại vì quá hạn? |
-| `late_correction_count` | Bao nhiêu bản upsert/retraction phát do late event? |
-| `active_window_count`, `state_bytes` | Bao nhiêu window/state còn giữ? |
-| `event_time_timer_backlog` | Có nhiều timer chờ watermark không? |
-| `watermark_jump_seconds` | Watermark tiến đột ngột bao xa sau idle? |
-| `source_backlog` / `consumer_lag` | Có sự kiện đang chờ ở nguồn không? |
-| `in_flight_count` / `backpressure_ratio` | Có phải consumer xử lý chậm thay vì nguồn rỗng? |
-| `checkpoint_duration` / `checkpoint_age` | State và tiến độ có đang khôi phục/ghi bền đúng không? |
-| `partition_owner_epoch` | Có rebalance hoặc worker cũ tiếp tục phát tiến độ không? |
+| `partition_idle_count` | How many splits are currently marked idle? |
+| `partition_active_count` | How many splits participate in watermark calculation? |
+| `partition_last_event_age` | How long since source received a meaningful event? |
+| `partition_last_watermark_age` | How long has local watermark stayed frozen? |
+| `watermark_global` | Published event-time progress of the pipeline |
+| `watermark_lag_seconds` | Gap between target progress and actual watermark? Specify reference |
+| `watermark_skew_seconds` | How far apart are active inputs' progress? |
+| `blocking_partition_count` | How many partitions determine the minimum? |
+| `late_event_count` | Events arriving behind published progress |
+| `late_dropped_count` | Events dropped past deadline |
+| `late_correction_count` | Upserts/retractions emitted due to late events |
+| `active_window_count`, `state_bytes` | Retained windows and state footprint |
+| `event_time_timer_backlog` | Timers queued waiting on watermarks |
+| `watermark_jump_seconds` | How far watermark jumped after idleness |
+| `source_backlog` / `consumer_lag` | Events waiting at source |
+| `in_flight_count` / `backpressure_ratio` | Is consumer stalled rather than source empty? |
+| `checkpoint_duration` / `checkpoint_age` | Are state and progress persisting reliably? |
+| `partition_owner_epoch` | Rebalances or stale workers emitting progress |
 
-Một số nhãn như partition ID có thể rất nhiều giá trị; dashboard cần cân bằng mức chi tiết và cardinality metric. Không dùng từng `eventId` làm nhãn metric; với sự kiện cá nhân hoặc thanh toán, log và side output phải theo quyền truy cập/retention phù hợp.
+Labels like partition ID can have high cardinality; dashboards must balance granularity against metric cardinality. Never attach `eventId` as a metric label; for personal or payment events, logs and side outputs must enforce proper access control and retention.
 
-### Mẫu kịch bản cảnh báo
+### Alert Playbooks
 
-- **Watermark toàn cục đứng nhưng input vẫn có throughput:** tìm partition active có watermark nhỏ nhất, so sánh backlog và idle state.
-- **Idle count tăng đột ngột:** kiểm tra nguồn có thật sự rỗng hay mạng/broker đang lỗi.
-- **Late-dropped tăng sau thay timeout:** nghi ngờ đánh dấu idle quá sớm hoặc consumer phục hồi với dữ liệu cũ.
-- **State bytes tăng cùng watermark lag:** cửa sổ có thể đang bị giữ do một input chậm.
-- **Watermark jump lớn và sink latency tăng:** timer/emit/cleanup burst sau khi loại input idle.
-- **Resume sau rebalance làm global watermark muốn lùi:** cần kiểm tra local watermark/owner state, không hạ mốc đã công bố.
+- **Global watermark frozen while inputs still have throughput:** find the active partition with the lowest watermark; compare backlog and idle status.
+- **Idle count spikes suddenly:** check whether sources are genuinely empty or networks/brokers failed.
+- **Late-dropped spikes after changing timeout:** suspect premature idle detection or a consumer recovering old data.
+- **State bytes climb alongside watermark lag:** windows are accumulating behind a slow input.
+- **Huge watermark jump and sink latency spike:** timer/emit/cleanup burst upon excluding an idle input.
+- **Post-rebalance resume tries to lower global watermark:** inspect local watermark/owner state; keep published frontier monotonic.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi không có event là end-of-input | Đóng window và xóa state quá sớm | Phân biệt idle tạm với finished được nguồn xác nhận |
-| Lấy min từ cả partition đã idle | Watermark đứng mãi vì nguồn thưa dữ liệu | Sử dụng cơ chế idleness đúng của framework |
-| Loại partition chỉ vì downstream không có callback | Backpressure bị nhầm idle | Quan sát source lag, queue và in-flight |
-| Cho watermark đi lùi khi partition resume | Mâu thuẫn với timer/window đã phát | Giữ monotonic published watermark, xử lý late event |
-| Dùng `Instant.now()` làm watermark khi im lặng | Đánh rơi event có event time cũ | Watermark dựa trên tiến độ nguồn và policy |
-| Mark tất cả idle rồi phát `Instant.MAX` | Flush vĩnh viễn khi nguồn còn có thể sống lại | Giữ watermark cũ; chỉ dùng end-of-input thật |
-| Không ghi nhận late event sau idle | Mất dấu doanh thu chưa được tính | Metric, side output, correction/backfill |
-| Xóa state ngay khi window on-time fire | Không thể sửa kết quả trong allowed lateness | Retention phù hợp policy |
-| Kết hợp output version bằng phép cộng | Double count kết quả sửa | Upsert hoặc retraction/delta idempotent |
-| Dùng TTL theo processing time thay retention event time | State bị dọn trước khi late data đến | Phối hợp TTL, watermark, retry và correction |
-| Chia report theo processing time khi partition hồi phục | Event rơi vào ngày/cửa sổ sai | Giữ `Instant` và window theo event time |
-| Quên checkpoint watermark/idleness/source cursor | Replay khác tiến độ, không giải trình được | Snapshot state và source progress nhất quán |
-| Dùng local offset làm global order | Sai khi nhiều partition có offset độc lập | Quản lý per-partition progress và hợp nhất theo event-time frontier |
-| Timeout quá ngắn để giảm latency | Tăng late drop và correction | Đo inter-arrival/lag, điều chỉnh SLA có kiểm chứng |
-| Timeout quá dài | Watermark kẹt, RAM và trễ tăng | Dùng idle detection có cơ sở nguồn |
-| Giả định engine nào cũng dùng một dấu `>= end` | Sai ở ranh giới window | Xem watermark và timestamp precision semantics của engine |
+| Treating no events as end-of-input | Closes windows and purges state early | Separate temporary idleness from source-confirmed finished |
+| Taking min including already-idle partitions | Watermark stalls indefinitely on sparse sources | Use proper framework idleness handling |
+| Marking idle merely because downstream has no callbacks | Backpressure mistaken for idleness | Check source lag, queues, and in-flight work |
+| Letting watermark regress when partition resumes | Contradicts already-fired timers/windows | Keep published watermark monotonic; route late events |
+| Using `Instant.now()` as watermark during silence | Drops valid events with older event times | Base watermarks on source progress and policy |
+| Marking all idle and emitting `Instant.MAX` | Permanently flushes when sources may still resume | Hold last watermark; reserve infinity for true EOF |
+| Failing to track late events after idleness | Unaccounted missing revenue | Metrics, side outputs, corrections/backfills |
+| Purging state immediately on on-time window fire | Cannot revise results within allowed lateness | Retention aligned to policy |
+| Summing output versions | Double-counts revised figures | Upsert or idempotent retraction/deltas |
+| Using processing-time TTL instead of event-time retention | State evicted before late data arrives | Align TTL, watermarks, retries, and corrections |
+| Partitioning reports by processing time on recovery | Events land in wrong dates/windows | Keep `Instant` and event-time windowing |
+| Forgetting to checkpoint watermark/idleness/cursors | Non-reproducible progress on replay | Snapshot state and source progress consistently |
+| Treating local offsets as global order | Breaks across partitions with independent offsets | Track per-partition progress and merge event-time frontier |
+| Setting timeout too short just to cut latency | Raises late drops and corrections | Measure inter-arrival/lag; tune with verified SLAs |
+| Setting timeout too long | Stuck watermarks, rising RAM and latency | Use source-backed idle detection |
+| Assuming every engine uses exact `>= end` | Boundary mismatches | Verify engine watermark and precision semantics |
 
-## 19. Kiểm thử theo tình huống và bất biến
+## 19. Scenario Testing and Invariants
 
-Một bộ test tốt cần kiểm tra không chỉ trường hợp bình thường mà cả **input hoàn toàn rỗng, backpressure, idle sai, late event và checkpoint recovery**.
+A thorough test suite checks not only happy paths, but **completely empty inputs, backpressure, false idleness, late events, and checkpoint recovery**.
 
-| Ca kiểm thử | Thiết lập | Kết quả kỳ vọng |
+| Test case | Setup | Expected outcome |
 | --- | --- | --- |
-| Hai partition cùng tiến | p0=10:15, p1=10:12 | Global theo min = 10:12 |
-| Một partition chưa có WM | p0=10:15, p1 active chưa khởi tạo | Chưa tiến theo p0 một cách vô điều kiện |
-| Một partition idle | p0=10:15, p1 idle tại 10:03 | Global có thể đạt 10:15 |
-| Tất cả idle | Cả hai không có event nhưng còn có thể resume | Không tự coi source finished |
-| End-of-input thật | Manifest/EOF đã xác nhận | Flush cuối nguồn theo framework policy |
-| Resume bằng event cũ | Global 10:15, event p1=10:02 | Phân loại late, không lùi global WM |
-| Resume bằng event mới | Event p1 hợp lệ và local tiến dần | Global tiến theo active inputs |
-| Backpressure nhưng còn backlog | Downstream im lặng, source có 1.000 queued | Không vội coi toàn bộ nguồn là idle an toàn |
-| Chênh lệch watermark lớn | p0=11:00, p1=10:00 | Global bị giới hạn hoặc idle policy có hiệu lực |
-| Late event còn retention | Cửa sổ đã phát, state còn | Update/retraction đúng một lần |
-| Late event quá retention | State đã dọn | Drop/quarantine/backfill theo policy |
-| Corrected event đổi nhóm | HCM → HN, event time không đổi | Trừ contribution cũ, cộng mới |
-| New partition | Partition mới chưa phát WM | Khởi tạo progress đúng, không suy bằng now |
-| Rebalance | p1 đổi worker | Owner epoch và watermark/state nhất quán |
-| Checkpoint/replay | Restore local/global watermark và keyed state | Không hạ global đã công bố hoặc double count |
-| Idle timeout biên | Event ngay trước/sau ngưỡng | Hành vi theo quy tắc đo thời gian/heartbeat |
-| Cửa sổ đúng ranh giới | Event timestamp đúng 10:05 | Thuộc `[10:05,10:10)`, không `[10:00,10:05)` |
-| All-idle lâu dài | 1 giờ không event | Không vô hạn state/timeout mà không giám sát |
-| Watermark jump | p1 idle làm global nhảy 12 phút | Timer/emit/cleanup đúng, có metric burst |
-| Processing-time lag | Event 10:02 xử lý 10:30 | Đúng event-time window; late policy rõ |
+| Two advancing partitions | p0=10:15, p1=10:12 | Global = min = 10:12 |
+| One partition lacks WM | p0=10:15, p1 active uninitialized | Does not jump to p0 unconditionally |
+| One idle partition | p0=10:15, p1 idle at 10:03 | Global reaches 10:15 |
+| All idle | Both have no events yet can resume | Does not mark source finished |
+| True end-of-input | Manifest/EOF confirmed | Flushes end-of-source per framework policy |
+| Resume with old event | Global 10:15, p1 event=10:02 | Classified late; global WM does not regress |
+| Resume with new event | Valid p1 event advances local WM | Global advances per active inputs |
+| Backpressure with backlog | Downstream quiet, source has 1,000 queued | Does not treat source as safely idle |
+| Large watermark skew | p0=11:00, p1=10:00 | Global bounded or idle policy governs |
+| Late event within retention | Window emitted, state retained | Updates/retracts exactly once |
+| Late event past retention | State evicted | Drop/quarantine/backfill per policy |
+| Corrected event changes group | HCM → HN, event time unchanged | Subtract old contribution, add new |
+| New partition | Uninitialized partition added | Initializes progress properly, never uses `now` |
+| Rebalance | p1 moves worker | Owner epoch and watermark/state stay consistent |
+| Checkpoint/replay | Restore local/global WM and keyed state | Does not lower published global or double-count |
+| Idle timeout edge | Event just before/after threshold | Matches elapsed-time/heartbeat rules |
+| Exact window edge | Event timestamp exact 10:05 | Enters `[10:05,10:10)`, not `[10:00,10:05)` |
+| Long all-idle period | 1 hour with no events | Bounded state/timers with monitoring |
+| Watermark jump | p1 idle jumps global 12 minutes | Timers/emissions/cleanups accurate, burst metered |
+| Processing-time lag | Event 10:02 processed at 10:30 | Correct event-time window; explicit late policy |
 
-### Bất biến 1 — Watermark đã phát không giảm
+### Invariant 1 — Published Watermark Never Decreases
 
-Với hai lần công bố liên tiếp:
+For any two consecutive publications:
 
 \[
 W_{\text{published},t+1}\ge W_{\text{published},t}.
 \]
 
-Một input resume với local watermark thấp không được khiến downstream nhận watermark mới nhỏ hơn đã công bố. Late event được xử lý theo chính sách chứ không âm thầm chỉnh toàn bộ lịch đã đóng.
+An input resuming with a low local watermark must never cause downstream to receive a smaller watermark than already published. Late events obey policy rather than silently rewriting closed history.
 
-### Bất biến 2 — Min của tập active khi có đủ tiến độ
+### Invariant 2 — Min of Active Set Once All Have Progress
 
-Khi mọi input active đã có watermark, ứng viên:
+When every active input has a watermark, candidate progress is:
 
 \[
 W_{\text{candidate}}=\min_{p\in \mathrm{ACTIVE}} W_p.
 \]
 
-Giá trị công bố mới phải tôn trọng tính đơn điệu và giao thức cụ thể của engine. Nếu một input active chưa có watermark, không được tự coi nó có tiến độ bằng input nhanh nhất. Nếu tập active rỗng, không tự suy ra watermark vô hạn.
+New published progress respects monotonicity and engine protocols. An active input lacking a watermark must never be assumed caught up to the fastest input. An empty active set must never imply an infinite watermark.
 
-### Bất biến 3 — Event window không đổi khi arrival time đổi
+### Invariant 3 — Event Window Is Invariant to Arrival Time
 
-Với cùng `eventTime` và window definition, sự kiện có cùng window key ngay cả khi được xử lý sau timeout idle. **Việc nó có còn được chấp nhận/cập nhật kết quả hay không** là câu hỏi khác, do watermark/late policy quyết định.
+For the same `eventTime` and window definition, an event retains the same window key even when processed after an idle timeout. **Whether it is still accepted or can update results** is a separate question governed by watermarks and late policy.
 
-### Bất biến 4 — Đối chiếu đầu vào với xử lý late
+### Invariant 4 — Input vs. Late-Handling Reconciliation
 
-Nếu một khoảng input có `N` logical event và mỗi event đã được đưa đến một quyết định cuối không chồng lấp:
+If an input range has `N` logical events and each reaches a disjoint final decision:
 
 \[
 N = N_{\mathrm{onTimeAccepted}}
@@ -837,11 +837,11 @@ N = N_{\mathrm{onTimeAccepted}}
 + N_{\mathrm{otherExplicit}}.
 \]
 
-Cần phân biệt các record chưa xử lý/in-flight; với job đang chạy, không cộng chúng thành failed. Cũng cần phân biệt số message đọc lại và số event ID nghiệp vụ duy nhất.
+Separate still-unprocessed/in-flight records; in a running job, never count in-flight items as failed. Also separate redelivered messages from unique business event IDs.
 
-### Bất biến 5 — Tổng tiền sau correction
+### Invariant 5 — Monetary Totals After Corrections
 
-Khi mỗi sale có một đóng góp cuối hợp lệ và sink theo upsert hoặc delta chính xác:
+When each sale has one final valid contribution and the sink applies upserts or exact deltas:
 
 \[
 \sum_{\text{window,key}}\mathrm{amountFinal}
@@ -849,45 +849,44 @@ Khi mỗi sale có một đóng góp cuối hợp lệ và sink theo upsert ho�
 \sum_{\text{accepted logical sale}}\mathrm{amount}.
 \]
 
-Nếu sự kiện bị loại vì quá late theo policy, vế phải chỉ gồm các sale **được chấp nhận theo cùng policy**, hoặc cần một đối soát riêng cho phần bị loại. Không dùng tổng tiền chỉ của on-time events rồi so với output đã nhận late corrections mà không đồng nhất tập đóng góp.
+If overdue events are dropped per policy, the right-hand side includes only sales **accepted under that same policy**, or requires a separate reconciliation for dropped records. Never compare an on-time-only sum against an output containing late corrections without matching scopes.
 
-### Bất biến 6 — Chỉ source hữu hạn đã kết thúc mới flush theo EOF
+### Invariant 6 — Only Finished Finite Sources Flush on EOF
 
-Một partition không phát event trong một khoảng thời gian dài không đủ chứng minh nó đã finished. End-of-input phải do hợp đồng nguồn/manifest/connector chứng thực; restart có thể tạo dòng mới trong streaming không giới hạn.
+A partition silent for a long time does not prove it is finished. End-of-input must be attested by the source contract/manifest/connector; restarts in unbounded streaming can resume delivering records.
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercise
 
-Một nền tảng thương mại điện tử có bốn partition Kafka-like, mỗi partition được gán cho một worker trong một consumer group. Dữ liệu gồm `tenantId`, `eventId`, `revision`, `region`, `amount`, `eventTime`, `partitionId` và `offset`. Cửa sổ doanh thu là **tumbling 5 phút theo event time**, còn sink hỗ trợ upsert theo `(region, windowStart, ruleVersion)`.
+An e-commerce platform has four Kafka-like partitions, each assigned to a worker in a consumer group. Records contain `tenantId`, `eventId`, `revision`, `region`, `amount`, `eventTime`, `partitionId`, and `offset`. Revenue uses **5-minute event-time tumbling windows**, and the sink supports upserts by `(region, windowStart, ruleVersion)`.
 
-Trong 15 phút hoạt động:
+During 15 minutes of operation:
 
-- `p0` nhận giao dịch liên tục, local watermark tiến tới 10:30.
-- `p1` chỉ có giao dịch cuối lúc 10:04, local watermark dừng ở 10:03.
-- `p2` xử lý chậm vì DB lookup, đã fetch tới offset 900 nhưng còn 200 record trong queue, local watermark 10:12.
-- `p3` không có event trong snapshot nguồn hữu hạn; connector có tín hiệu end-of-input chính thức.
-- Lúc 10:20 processing time, operator chưa phát xong nhiều cửa sổ 10:05–10:15; hệ thống cần báo cáo sớm nhưng không được âm thầm mất doanh thu.
-- Khi đánh dấu p1 idle, sau đó nó gửi event cũ có event time 10:02 và revision hợp lệ cho một giao dịch đã được ghi.
+- `p0` receives continuous transactions; local watermark reaches 10:30.
+- `p1`'s last transaction occurred at 10:04; local watermark sits at 10:03.
+- `p2` is slow on DB lookups, fetched up to offset 900 with 200 records still queued, local watermark 10:12.
+- `p3` has zero events in a finite source snapshot; the connector provides an official end-of-input signal.
+- At 10:20 processing time, operators haven't emitted several 10:05–10:15 windows; the business needs timely reports without silently losing revenue.
+- After `p1` is marked idle, it later emits an old event at `10:02` plus a valid revision for an already-recorded transaction.
 
-Yêu cầu:
+Requirements:
 
-1. Tính watermark hợp nhất khi p0/p1/p2 đều active, p3 finished; giải thích tại sao p1 có thể chặn cửa sổ dù p0 đã đến 10:30.
-2. Chọn một chính sách idle detection cho p1 (nguồn thưa sự kiện) và nêu các tín hiệu cần xác minh trước khi loại nó khỏi min.
-3. Giải thích vì sao **không** được đánh dấu p2 idle chỉ dựa vào downstream im lặng khi còn 200 record in-flight.
-4. Khi p1 idle, xác định watermark ứng viên từ p0/p2. Cửa sổ 10:05–10:10 có đủ điều kiện firing theo quy ước exclusive frontier không?
-5. Khi p1 quay lại với event 10:02, phân biệt điều kiện **late so với published watermark** và khả năng **late update** nếu window state còn giữ.
-6. Thiết kế chính sách allowed lateness, TTL và correction/retraction để số tiền của giao dịch revision mới được phản ánh đúng một lần.
-7. Mô tả hành vi khi **tất cả p0/p1/p2 idle** nhưng source chưa finished; có được tự phát “end-of-stream” không? Vì sao?
-8. Thiết kế trạng thái partition gồm `ACTIVE/IDLE/FINISHED`, local watermark, checkpoint, owner epoch và last-event activity; vẽ state machine chuyển đổi.
-9. Nêu cách khôi phục watermark/keyed state khi p1 rebalance sang worker mới, tránh watermark giảm và tránh worker cũ phát kết quả muộn.
-10. Thiết kế metric/cảnh báo cho stuck global watermark, idle count, queued records, late drop, correction, window state bytes, checkpoint duration và watermark jump.
-11. Viết ít nhất mười test cho p1 idle, p2 backpressure, all idle, finished, resume cũ/mới, cutoff của cửa sổ, rebalance, recovery và correction.
-12. Đề xuất thử nghiệm A/B với hai `idleTimeout` khác nhau; nêu cách so sánh report latency, late correction rate, dropped revenue, state footprint và consistency, thay vì chỉ nhìn thời gian phát cửa sổ đầu tiên.
+1. Compute the merged watermark while `p0`/`p1`/`p2` are active and `p3` is finished; explain why `p1` blocks windows despite `p0` reaching 10:30.
+2. Design an idle-detection policy for `p1` (sparse source) and list signals to verify before excluding it from `min`.
+3. Explain why `p2` must **not** be marked idle merely from downstream silence while 200 records sit in flight.
+4. Once `p1` is idle, determine the candidate watermark from `p0`/`p2`. Is `[10:05,10:10)` eligible to fire under exclusive-frontier rules?
+5. When `p1` resumes with `10:02`, distinguish being **late relative to the published watermark** from eligibility for **late updates** if window state remains.
+6. Design allowed lateness, TTL, and correction/retraction so the revised transaction's amount reflects exactly once.
+7. Describe behavior when **all of `p0`/`p1`/`p2` go idle** while the source is not finished; can "end-of-stream" emit automatically? Why or why not?
+8. Design partition state covering `ACTIVE/IDLE/FINISHED`, local watermark, checkpoints, owner epoch, and last-event activity; draw the state transition machine.
+9. Explain restoring watermarks/keyed state when `p1` rebalances to a new worker without watermark regression or stale writes from the old worker.
+10. Design metrics/alerts for stuck global watermarks, idle counts, queued records, late drops, corrections, window state bytes, checkpoint duration, and watermark jumps.
+11. Write at least ten tests covering `p1` idle, `p2` backpressure, all idle, finished, old/new resumption, window boundaries, rebalance, recovery, and corrections.
+12. Propose an A/B experiment comparing two `idleTimeout` settings; specify how to evaluate report latency, late correction rate, dropped revenue, state footprint, and consistency instead of looking only at first-window emission time.
 
-**Tiêu chí hoàn thành:** reviewer có thể trả lời **input nào đang quyết định watermark hợp nhất, vì sao được phép/không được phép loại nó khỏi phép lấy min, điều gì xảy ra với event cũ khi input quay lại và kết quả/state nào còn có thể sửa sau khi watermark tiến**.
+**Completion criteria:** a reviewer can explain **which input governs the merged watermark, why it may or may not be excluded from `min`, what happens to old events when it resumes, and which results/state remain editable once the watermark advances**.
 
-## Ghi nhớ
+## Takeaway
 
-**Một phân vùng không phát sinh dữ liệu có thể giữ toàn bộ watermark của pipeline đứng yên nếu nó vẫn được coi là active.** Trong một hệ thống hợp nhất watermark bằng `min`, mark idle hợp lệ giúp watermark và cửa sổ tiến tiếp, nhưng không có nghĩa dữ liệu từ phân vùng đó đã vĩnh viễn kết thúc. Khi nguồn hoạt động lại, event có timestamp cũ có thể trở thành late; watermark đã công bố không được đi lùi.
+**An idle partition can freeze an entire pipeline's watermark as long as it stays active.** In `min`-based watermark merging, valid idle marking unblocks watermarks and windows, yet never proves that partition's data has ended permanently. When traffic resumes, old timestamps become late; published watermarks must never move backward.
 
-Trong DATA_PROCESSING, hãy phân biệt **idle thật, nguồn bị chậm, backpressure, rebalance và end-of-input**; cấu hình idleness ở đúng lớp nguồn/framework; theo dõi event-time lag, state size, late events và correction. Giữ nguyên cửa sổ theo event time, bảo toàn checkpoint/keyed state và chọn chính sách xử lý dữ liệu muộn rõ ràng để tăng tốc công bố kết quả **mà vẫn có thể giải thích, đối soát và khôi phục chính xác**.
-
+In DATA_PROCESSING, distinguish **true idleness, slow sources, backpressure, rebalancing, and end-of-input**; place idleness detection at the right source/framework layer; and monitor event-time lag, state size, late events, and corrections. Keep event-time windows intact, preserve checkpoints/keyed state, and specify clear late-data policies to accelerate publication **while keeping outputs explainable, reconcilable, and accurately recoverable**.

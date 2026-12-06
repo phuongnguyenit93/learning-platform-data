@@ -1,60 +1,60 @@
-# Quản lý `ExecutorService` và vòng đời nhóm luồng
+# Managing `ExecutorService` and Thread Pool Lifecycles
 
-Khi xử lý hàng nghìn bản ghi, đọc nhiều tệp hoặc gọi đồng thời các dịch vụ để làm giàu dữ liệu, một chương trình Java thường cần thực hiện nhiều công việc bất đồng bộ. `ExecutorService` giúp **tách việc gửi tác vụ khỏi việc tạo và quản lý luồng**, đồng thời cung cấp cơ chế chờ kết quả, hủy tác vụ và đóng nhóm luồng (thread pool) có kiểm soát.
+When processing thousands of records, reading multiple files, or calling external services concurrently to enrich data, a Java program often needs to execute many asynchronous tasks. `ExecutorService` **decouples task submission from thread creation and management**, while providing mechanisms to wait for results, cancel tasks, and shut down the thread pool cleanly.
 
-Trong pipeline xử lý dữ liệu, quản lý vòng đời đặc biệt quan trọng: dừng nhận dữ liệu mới nhưng vẫn hoàn tất lô đang chạy, tránh bỏ sót kết quả, không để luồng tồn tại sau khi dịch vụ dừng, và tránh tạo quá nhiều tác vụ khiến bộ nhớ hoặc hệ thống phía sau bị quá tải.
+In data processing pipelines, lifecycle management is especially critical: stop accepting new data while finishing in-flight batches, avoid losing results, prevent lingering threads after service shutdown, and avoid queuing too many tasks that could exhaust memory or overload downstream systems.
 
-## 1. Hiểu vai trò của `ExecutorService`
+## 1. Understanding the Role of `ExecutorService`
 
-`ExecutorService` là giao diện mở rộng `Executor` trong `java.util.concurrent`. Thay vì tạo `new Thread(...)` cho mỗi công việc, ta gửi `Runnable` hoặc `Callable<T>` tới executor. Tùy cách cấu hình, executor phân phối công việc lên một số luồng, xếp hàng khi bận và quản lý vòng đời của các luồng đó.
+`ExecutorService` is an interface extending `Executor` in `java.util.concurrent`. Instead of creating `new Thread(...)` for every piece of work, you submit `Runnable` or `Callable<T>` tasks to the executor. Depending on its configuration, the executor distributes work across a set of threads, queues tasks when busy, and manages the lifecycle of those threads.
 
-| Thành phần | Vai trò | Điểm cần nhớ |
+| Component | Role | Key Point |
 | --- | --- | --- |
-| `Runnable` | Tác vụ không trả về kết quả | Phù hợp ghi log, gửi sự kiện, cập nhật trạng thái. |
-| `Callable<T>` | Tác vụ trả về giá trị và có thể ném ngoại lệ | Phù hợp đọc, biến đổi hoặc tính toán một phần dữ liệu. |
-| `execute(Runnable)` | Gửi tác vụ nhưng không nhận `Future` | Ngoại lệ không được truyền về luồng gửi tác vụ. |
-| `submit(...)` | Gửi tác vụ và nhận `Future` | Có thể lấy kết quả, phát hiện lỗi hoặc yêu cầu hủy. |
-| `Future<T>` | Đại diện cho kết quả của một tác vụ | `get()` chờ; `cancel(true)` **yêu cầu** ngắt nếu tác vụ đang chạy. |
-| `ExecutorService` | Quản lý việc chạy tác vụ và vòng đời executor | Phải được đóng khi không còn sử dụng. |
+| `Runnable` | Task that returns no result | Suitable for logging, emitting events, updating status. |
+| `Callable<T>` | Task that returns a value and may throw an exception | Suitable for reading, transforming, or computing a partition of data. |
+| `execute(Runnable)` | Submits a task without returning a `Future` | Exceptions are not propagated back to the submitting thread. |
+| `submit(...)` | Submits a task and returns a `Future` | Allows retrieving results, detecting errors, or requesting cancellation. |
+| `Future<T>` | Represents the result of a submitted task | `get()` waits; `cancel(true)` **requests** interruption if the task is running. |
+| `ExecutorService` | Manages task execution and executor lifecycle | Must be closed/shut down when no longer needed. |
 
-Ví dụ, pipeline có thể gửi mỗi tệp đầu vào thành một `Callable<List<Record>>`, nhận kết quả qua `Future`, rồi hợp nhất các bản ghi. Số luồng thực thi và số tác vụ đang xếp hàng cần được kiểm soát riêng với tổng số bản ghi đầu vào.
+For example, a pipeline might submit each input file as a `Callable<List<Record>>`, collect results via `Future`, and merge the records. Both the number of worker threads and the number of queued tasks must be controlled separately from the total input record count.
 
-> **Bất đồng bộ không đồng nghĩa với xử lý phân tán.** `ExecutorService` chạy các tác vụ trong cùng một tiến trình JVM. Nó không tự cung cấp hàng đợi bền vững, cơ chế khôi phục sau khi JVM chết hay bảo đảm xử lý đúng một lần.
+> **Asynchronous does not mean distributed.** `ExecutorService` executes tasks within a single JVM process. It does not by itself provide durable queues, crash recovery after JVM termination, or exactly-once processing guarantees.
 
-## 2. Vòng đời: nhận việc, ngừng nhận việc và kết thúc
+## 2. Lifecycle: Accepting Work, Stopping Intake, and Terminating
 
-Một executor thông thường trải qua các trạng thái khái niệm sau:
+A typical executor transitions through the following conceptual states:
 
 ```mermaid
 flowchart TD
-    A[RUNNING<br/>Nhận và thực thi tác vụ] -->|shutdown()| B[SHUTDOWN<br/>Không nhận tác vụ mới]
-    A -->|shutdownNow()| C[STOP<br/>Cố gắng ngắt tác vụ đang chạy]
+    A[RUNNING<br/>Accepts and executes tasks] -->|shutdown()| B[SHUTDOWN<br/>No new tasks accepted]
+    A -->|shutdownNow()| C[STOP<br/>Attempts to interrupt running tasks]
     B -->|shutdownNow()| C
-    B -->|Tác vụ đã nhận hoàn thành| D[TERMINATED]
-    C -->|Các luồng thực sự kết thúc| D
+    B -->|Accepted tasks finish| D[TERMINATED]
+    C -->|Threads actually exit| D
 ```
 
-`RUNNING`, `SHUTDOWN`, `STOP` và `TERMINATED` mô tả vòng đời quen thuộc của `ThreadPoolExecutor`; các cách triển khai `ExecutorService` khác có thể quản lý nội bộ khác nhau, nhưng vẫn tuân theo hợp đồng đóng và kiểm tra trạng thái của giao diện.
+`RUNNING`, `SHUTDOWN`, `STOP`, and `TERMINATED` describe the familiar lifecycle of `ThreadPoolExecutor`; other `ExecutorService` implementations may manage internals differently, while still adhering to the interface's shutdown and state-inspection contract.
 
-| Phương thức | Tác động | Có đợi mọi tác vụ xong không? |
+| Method | Effect | Does it wait for all tasks to finish? |
 | --- | --- | --- |
-| `shutdown()` | Ngừng nhận tác vụ mới; tác vụ đã nhận, kể cả đang chờ trong hàng đợi, vẫn được xử lý theo chính sách executor. | **Không**: trả về ngay. |
-| `shutdownNow()` | Cố gắng ngắt tác vụ đang chạy, ngừng xử lý tác vụ chưa bắt đầu và trả về danh sách những `Runnable` còn chờ. | **Không**; việc ngắt không bảo đảm tác vụ dừng. |
-| `awaitTermination(timeout, unit)` | Chờ executor kết thúc sau khi đã có yêu cầu đóng. | **Có giới hạn thời gian**; trả về `true` nếu đã kết thúc, `false` nếu hết hạn. |
-| `isShutdown()` | Cho biết executor đã nhận yêu cầu đóng. | Không có nghĩa mọi tác vụ đã xong. |
-| `isTerminated()` | Cho biết mọi tác vụ đã thực sự kết thúc sau khi đóng. | Là kiểm tra trạng thái, không chờ. |
+| `shutdown()` | Stops accepting new tasks; already accepted tasks, including queued ones, continue to execute per executor policy. | **No**: returns immediately. |
+| `shutdownNow()` | Attempts to interrupt running tasks, stops processing queued tasks, and returns a list of awaiting `Runnable` tasks. | **No**; interruption does not guarantee tasks stop. |
+| `awaitTermination(timeout, unit)` | Waits for the executor to terminate after a shutdown request has been issued. | **Time-bounded**; returns `true` if terminated, `false` on timeout. |
+| `isShutdown()` | Indicates the executor has received a shutdown request. | Does not mean all tasks are finished. |
+| `isTerminated()` | Indicates all tasks have actually completed after shutdown. | A state check, does not wait. |
 
-Ba tình huống dễ nhầm:
+Three common misconceptions:
 
-1. Gọi `shutdown()` xong **không có nghĩa** các phép ghi cơ sở dữ liệu, biến đổi hay tổng hợp đã hoàn tất.
-2. Gọi `awaitTermination()` trên executor vẫn đang nhận việc thường chỉ chờ đến khi hết hạn; cần chủ động gọi `shutdown()` hoặc `shutdownNow()` trước.
-3. `shutdownNow()` dùng cơ chế ngắt (interrupt) theo nỗ lực tốt nhất. Tác vụ không hợp tác với tín hiệu ngắt, hoặc đang gọi một API không phản hồi với interrupt, có thể tiếp tục chạy.
+1. Calling `shutdown()` **does not mean** database writes, transformations, or aggregations have finished.
+2. Calling `awaitTermination()` on an executor still accepting work usually just waits until the timeout expires; you must call `shutdown()` or `shutdownNow()` first.
+3. `shutdownNow()` uses best-effort interruption. Tasks that do not cooperate with interrupt signals, or are blocked in APIs unresponsive to interrupts, may keep running.
 
-Sau khi `shutdown()` hoặc `shutdownNow()`, việc gửi tác vụ mới không còn được chấp nhận theo hợp đồng của `ExecutorService`. Với chính sách từ chối mặc định, chương trình nhận `RejectedExecutionException`; chính sách tùy chỉnh có thể xử lý khác.
+After `shutdown()` or `shutdownNow()`, submitting new tasks is rejected according to the `ExecutorService` contract. Under the default rejection policy, the caller receives `RejectedExecutionException`; custom policies may handle it differently.
 
-## 3. Ví dụ hoàn chỉnh: gửi tác vụ, lấy kết quả và đóng an toàn
+## 3. Complete Example: Submitting Tasks, Collecting Results, and Safe Shutdown
 
-Ví dụ sau mô phỏng bước chuẩn hóa dữ liệu từ ba dòng đầu vào. Mã dùng API phổ biến có từ Java 8, chạy được trên Java 17 trở lên.
+The following example simulates normalizing data from three input lines. The code uses standard APIs available since Java 8 and runs on Java 17 and above.
 
 ```java
 import java.util.ArrayList;
@@ -73,20 +73,20 @@ public class ExecutorLifecycleDemo {
     }
 
     static void stopPool(ExecutorService pool) {
-        pool.shutdown(); // Ngừng nhận việc; cho phép việc đã nhận hoàn thành.
+        pool.shutdown(); // Stop accepting new work; allow accepted work to finish.
 
         try {
             if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                // Quá hạn: yêu cầu ngắt và thu hồi tác vụ chưa khởi chạy.
+                // Timed out: request interrupt and retrieve unstarted tasks.
                 List<Runnable> pending = pool.shutdownNow();
-                System.err.println("Tác vụ chưa bắt đầu: " + pending.size());
+                System.err.println("Unstarted tasks: " + pending.size());
 
                 if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                    System.err.println("Pool vẫn chưa kết thúc; cần kiểm tra tác vụ bị kẹt");
+                    System.err.println("Pool still did not terminate; inspect stuck tasks");
                 }
             }
         } catch (InterruptedException e) {
-            // Luồng điều phối bị ngắt: yêu cầu dừng và phục hồi cờ interrupt.
+            // Coordinator thread interrupted: request stop and restore interrupt flag.
             pool.shutdownNow();
             Thread.currentThread().interrupt();
         }
@@ -105,21 +105,21 @@ public class ExecutorLifecycleDemo {
                 try {
                     System.out.println(future.get());
                 } catch (ExecutionException e) {
-                    System.err.println("Chuẩn hóa thất bại: " + e.getCause());
+                    System.err.println("Normalization failed: " + e.getCause());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
                 }
             }
         } finally {
-            // Có lỗi trong bước gửi/lấy kết quả vẫn phải giải phóng pool.
+            // Release the pool even if errors occur during submission or collection.
             stopPool(pool);
         }
     }
 }
 ```
 
-Kết quả dự kiến (với đầu vào ở ví dụ):
+Expected output (with the example input):
 
 ```text
 HA NOI
@@ -127,31 +127,31 @@ HUE
 DA NANG
 ```
 
-Điểm cần rút ra từ ví dụ:
+Key takeaways from the example:
 
-- `submit()` trả về ngay một `Future`; `future.get()` mới chờ để lấy kết quả hoặc nhận lỗi của tác vụ.
-- `Future.get()` ném `ExecutionException` khi tác vụ thất bại; nguyên nhân gốc nằm ở `getCause()`. `CancellationException` có thể xuất hiện nếu tương lai bị hủy.
-- `finally` bảo đảm yêu cầu đóng executor ngay cả khi khối xử lý gặp lỗi. Thời gian chờ cần được thiết kế theo yêu cầu dừng dịch vụ thực tế.
-- Sau lần chờ đầu hết hạn, các tác vụ chưa chạy do `shutdownNow()` trả về cần được đối soát nếu nghiệp vụ yêu cầu không mất dữ liệu.
+- `submit()` returns a `Future` immediately; `future.get()` waits to retrieve the result or task exception.
+- `Future.get()` throws `ExecutionException` when the task fails; the root cause is in `getCause()`. `CancellationException` may be thrown if the future was cancelled.
+- `finally` ensures the executor is shut down even when the processing block fails. Wait timeouts should be designed around actual service shutdown requirements.
+- After the initial wait expires, unstarted tasks returned by `shutdownNow()` must be reconciled if business rules prohibit data loss.
 
-Nếu ứng dụng dùng Java 21 trở lên, `ExecutorService` triển khai `AutoCloseable` và có thể viết `try (ExecutorService pool = ...) { ... }`. `close()` yêu cầu đóng có trật tự và chờ executor kết thúc; nó **không thay thế** chính sách timeout và xử lý tác vụ bị kẹt khi hệ thống cần thời hạn dừng rõ ràng.
+On Java 21 and above, `ExecutorService` implements `AutoCloseable`, allowing `try (ExecutorService pool = ...) { ... }`. `close()` initiates an orderly shutdown and waits for the executor to terminate; it **does not replace** timeout policies and stuck-task handling when a system requires strict shutdown deadlines.
 
-## 4. Lựa chọn loại executor theo công việc
+## 4. Choosing an Executor Type by Workload
 
-| Cách tạo | Phù hợp với | Cần lưu ý |
+| Factory Method | Suitable For | Caveats |
 | --- | --- | --- |
-| `Executors.newFixedThreadPool(n)` | Giới hạn số luồng làm việc đồng thời, nhất là tác vụ CPU. | Hàng đợi mặc định không giới hạn dung lượng thực tế; producer quá nhanh có thể gây áp lực bộ nhớ. |
-| `Executors.newSingleThreadExecutor()` | Cần xử lý tuần tự một luồng theo thứ tự gửi. | Hàng đợi có thể tăng nếu tốc độ gửi lớn hơn tốc độ xử lý. |
-| `Executors.newCachedThreadPool()` | Tác vụ ngắn, không đều, khối lượng đã được kiểm soát từ ngoài. | Có thể tạo rất nhiều luồng khi lượng yêu cầu tăng đột biến. |
-| `Executors.newScheduledThreadPool(n)` | Chạy công việc sau một khoảng trễ hoặc định kỳ. | Cần tránh chạy chồng lịch hoặc tác vụ định kỳ kéo dài ngoài dự kiến. |
-| `Executors.newWorkStealingPool(n)` | Chia công việc tính toán thành nhiều tác vụ độc lập. | Dùng cơ chế work stealing; không dựa vào thứ tự thực thi. |
-| `Executors.newVirtualThreadPerTaskExecutor()` (Java 21+) | Nhiều thao tác chờ I/O, chẳng hạn gọi HTTP hoặc JDBC. | Tạo virtual thread cho mỗi tác vụ; vẫn phải giới hạn mức tải lên DB/API và các tài nguyên phía sau. |
+| `Executors.newFixedThreadPool(n)` | Bounding concurrent worker threads, especially for CPU tasks. | Default queue has practically unbounded capacity; a fast producer can cause memory pressure. |
+| `Executors.newSingleThreadExecutor()` | Sequential single-threaded processing in submission order. | Queue can grow if submission rate exceeds processing rate. |
+| `Executors.newCachedThreadPool()` | Short, bursty tasks where volume is already controlled externally. | Can create a very large number of threads during request spikes. |
+| `Executors.newScheduledThreadPool(n)` | Running tasks after a delay or periodically. | Avoid overlapping schedules or periodic tasks running longer than expected. |
+| `Executors.newWorkStealingPool(n)` | Splitting compute work into many independent tasks. | Uses work-stealing; do not rely on execution order. |
+| `Executors.newVirtualThreadPerTaskExecutor()` (Java 21+) | High-concurrency I/O waiting, such as HTTP or JDBC calls. | Creates a virtual thread per task; still must limit load on DBs/APIs and downstream resources. |
 
-**Chọn theo loại tải:** Tác vụ tính toán CPU nặng thường bắt đầu với mức song song gần số lõi khả dụng, rồi đo thực tế. Tác vụ chờ I/O có thể cần mức đồng thời cao hơn, nhưng phải dựa trên giới hạn kết nối, độ trễ, quota API và bộ nhớ. Virtual thread giúp giảm chi phí giữ nhiều luồng đang chờ, không làm một phép tính CPU tự chạy nhanh hơn.
+**Choosing by load profile:** Heavy CPU computation typically starts with parallelism near available core count, tuned with real measurements. I/O-waiting workloads may need higher concurrency, but must respect connection limits, latency, API quotas, and memory. Virtual threads reduce the overhead of holding many waiting threads; they do not make a single CPU calculation run faster.
 
-## 5. Kiểm soát hàng đợi và quá tải bằng `ThreadPoolExecutor`
+## 5. Controlling Queues and Overload with `ThreadPoolExecutor`
 
-Một sai lầm phổ biến trong xử lý dữ liệu là giới hạn *số luồng* nhưng gửi toàn bộ hàng triệu bản ghi vào executor. Với `newFixedThreadPool`, số luồng được giới hạn nhưng hàng đợi mặc định có thể tiếp tục tăng. Để ràng buộc tổng số công việc tồn đọng, sử dụng hàng đợi có dung lượng cố định và một chính sách xử lý khi đầy.
+A common mistake in data processing is bounding *thread count* while submitting millions of records directly into an executor. With `newFixedThreadPool`, threads are bounded, yet the default queue can keep growing. To bound total backlog, use a bounded-capacity queue and a rejection policy for when it fills.
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -161,42 +161,42 @@ import java.util.concurrent.TimeUnit;
 ThreadPoolExecutor pool = new ThreadPoolExecutor(
     2,                       // corePoolSize
     4,                       // maximumPoolSize
-    30, TimeUnit.SECONDS,    // Thời gian sống của luồng dư
+    30, TimeUnit.SECONDS,    // Keep-alive time for excess threads
     new ArrayBlockingQueue<>(100),
     new ThreadPoolExecutor.CallerRunsPolicy()
 );
 
 try {
-    for (String record : records) { // records: nguồn dữ liệu của ứng dụng
+    for (String record : records) { // records: application data source
         pool.execute(() -> process(record));
     }
 } finally {
-    stopPool(pool); // Hàm đóng pool đã định nghĩa ở ví dụ trên.
+    stopPool(pool); // Pool shutdown helper defined in the earlier example.
 }
 ```
 
-Ở đây, executor giữ tối đa 100 tác vụ **đang chờ trong hàng đợi**, còn các tác vụ đang chạy nằm ngoài hàng đợi. Khi tất cả luồng bận và hàng đợi đầy, pool có thể mở rộng từ 2 lên tối đa 4 luồng; sau đó `CallerRunsPolicy` thường buộc **luồng gửi tác vụ tự thực thi** công việc mới. Việc gửi dữ liệu vì thế chậm lại và hình thành backpressure đơn giản. Với các ứng dụng không được phép để luồng tiếp nhận yêu cầu bị chặn, có thể chọn `AbortPolicy` (ném `RejectedExecutionException`) và chủ động trả lỗi hoặc lên lịch thử lại.
+Here, the executor holds at most 100 **queued tasks**, while actively running tasks are outside the queue. When all threads are busy and the queue is full, the pool can expand from 2 up to 4 threads; beyond that, `CallerRunsPolicy` forces the **submitting thread itself to execute** the new task. Data submission slows down accordingly, forming simple backpressure. For applications where request-receiving threads must never block, choose `AbortPolicy` (which throws `RejectedExecutionException`) and explicitly return an error or schedule a retry.
 
-`CallerRunsPolicy` sẽ **bỏ qua tác vụ khi executor đã shutdown**. Do đó phải có quy trình ngừng producer trước khi đóng pool, không dùng chính sách này như một cam kết rằng mọi tác vụ chắc chắn được nhận.
+`CallerRunsPolicy` **silently discards tasks once the executor has shut down**. Therefore, you must stop producers before shutting down the pool rather than treating this policy as a guarantee that every task will be accepted.
 
-Giới hạn hàng đợi cũng không thay thế giới hạn dữ liệu trong từng tác vụ. Một tác vụ giữ toàn bộ tệp nhiều GB vẫn có thể làm cạn bộ nhớ dù hàng đợi nhỏ; nên chia thành batch phù hợp, giới hạn lượng bản ghi trong bộ nhớ và tránh tạo lượng lớn `Future` chưa được thu gom.
+Bounding the queue also does not replace bounding data inside each task. A single task holding an entire multi-GB file can exhaust memory even with a small queue; split work into appropriate batches, bound in-memory records, and avoid accumulating huge numbers of uncollected `Future` objects.
 
-## 6. Xử lý lỗi, hủy tác vụ và tín hiệu ngắt
+## 6. Error Handling, Cancellation, and Interrupt Signals
 
-Tác vụ bất đồng bộ có ba kết cục quan trọng: hoàn tất thành công, thất bại bởi ngoại lệ hoặc bị hủy. `Future.isDone()` trả về `true` cho **cả ba** kết cục; không thể dùng một mình nó để kết luận thành công.
+An asynchronous task has three primary outcomes: normal completion, failure via exception, or cancellation. `Future.isDone()` returns `true` for **all three**; it cannot be used alone to conclude success.
 
-Với `submit()`, ngoại lệ của `Callable`/`Runnable` được giữ trong `Future`: phải gọi `get()` hoặc có cơ chế ghi nhận lỗi riêng. Nếu bỏ quên `Future`, chương trình có thể không nhìn thấy lỗi tác vụ. Với `execute()`, ngoại lệ không được trả về qua `Future`; cần cấu hình quan sát lỗi phù hợp cho loại executor đang dùng.
+With `submit()`, exceptions from `Callable`/`Runnable` are captured inside the `Future`: you must call `get()` or configure dedicated error reporting. Ignoring the returned `Future` can hide task failures silently. With `execute()`, exceptions are not returned via a `Future`; configure appropriate uncaught-exception observability for your executor type.
 
-`Future.cancel(true)` yêu cầu hủy và có thể ngắt luồng đang chạy. Muốn tác vụ phản ứng với `shutdownNow()` hay `cancel(true)`, mã thực thi phải hợp tác với interrupt:
+`Future.cancel(true)` requests cancellation and can interrupt the running thread. For tasks to respond to `shutdownNow()` or `cancel(true)`, execution code must cooperate with interrupts:
 
 ```java
 Runnable worker = () -> {
     while (!Thread.currentThread().isInterrupted()) {
         try {
-            // Mô phỏng chờ thêm một phần dữ liệu từ nguồn đầu vào.
+            // Simulate waiting for another chunk of input data.
             TimeUnit.MILLISECONDS.sleep(200);
         } catch (InterruptedException e) {
-            // sleep() xóa cờ interrupt khi ném ngoại lệ: khôi phục rồi thoát.
+            // sleep() clears the interrupt flag when throwing: restore and exit.
             Thread.currentThread().interrupt();
             return;
         }
@@ -204,13 +204,13 @@ Runnable worker = () -> {
 };
 ```
 
-Với phép tính CPU dài, hãy kiểm tra `Thread.currentThread().isInterrupted()` tại những điểm hợp lý; với I/O, cần hiểu rõ API bên dưới có hỗ trợ hủy, timeout hoặc đóng kết nối hay không. Không nuốt `InterruptedException` rồi tiếp tục vòng lặp vô hạn. Cũng không dùng `Thread.stop()` để cưỡng bức dừng tác vụ.
+For long CPU computations, check `Thread.currentThread().isInterrupted()` at sensible checkpoints; for I/O, understand whether the underlying API supports cancellation, timeouts, or connection closing. Never swallow `InterruptedException` and continue an infinite loop. Also never use `Thread.stop()` to forcibly terminate tasks.
 
-Khi một phần pipeline thất bại, cần xác định rõ chính sách: bỏ qua bản ghi hỏng có ghi nhận, thử lại với giới hạn, hủy cả lô, hay chuyển bản ghi vào hàng đợi lỗi. `shutdownNow()` không hoàn tác những thao tác đã ghi xuống DB hay gửi ra ngoài; nếu cần chạy lại, thiết kế tác vụ idempotent hoặc có checkpoint/đối soát để giảm nguy cơ xử lý trùng hay mất dữ liệu.
+When part of a pipeline fails, define the policy clearly: skip corrupted records with logging, retry with bounds, fail the whole batch, or route records to a dead-letter queue. `shutdownNow()` does not roll back database writes or external calls already performed; if tasks may be re-run, make them idempotent or use checkpoints/reconciliation to reduce duplicate or lost data risk.
 
-## 7. Thu kết quả và tránh chặn pipeline vô ích
+## 7. Collecting Results Without Unnecessary Pipeline Blocking
 
-Trong ví dụ ban đầu, duyệt `Future` theo thứ tự gửi khiến luồng điều phối có thể phải chờ một tác vụ chậm, dù nhiều tác vụ phía sau đã hoàn thành. Khi kết quả độc lập và không cần giữ thứ tự, `ExecutorCompletionService` cho phép lấy kết quả **theo thứ tự hoàn thành**:
+In the initial example, iterating over `Future` objects in submission order forces the coordinator thread to wait on a slow task even when later tasks have already finished. When results are independent and order does not need to be preserved on receipt, `ExecutorCompletionService` allows retrieving results **in completion order**:
 
 ```java
 ExecutorCompletionService<String> completed =
@@ -221,38 +221,38 @@ for (String record : records) {
 }
 
 for (int i = 0; i < records.size(); i++) {
-    Future<String> finished = completed.take(); // Chờ một tác vụ hoàn thành.
-    String result = finished.get();               // Có thể ném ExecutionException.
+    Future<String> finished = completed.take(); // Wait for any completed task.
+    String result = finished.get();               // May throw ExecutionException.
     consume(result);
 }
 ```
 
-Đoạn minh họa giả định `pool` đang chạy, `records` có kích thước xác định và caller xử lý `InterruptedException`/`ExecutionException` cũng như đóng pool ở tầng bao ngoài. Khi số tác vụ rất lớn, cần giới hạn số tác vụ đang gửi và đang chờ kết quả; `CompletionService` tự nó không đặt giới hạn hàng đợi. Nếu đầu ra cần giữ đúng thứ tự, gắn chỉ số/ID với bản ghi và sắp xếp hoặc ghép lại trước khi ghi kết quả.
+This illustration assumes `pool` is running, `records` has a known size, and the caller handles `InterruptedException`/`ExecutionException` as well as shutting down the pool in an outer layer. When task volume is very large, limit how many tasks are submitted and awaiting completion; `CompletionService` itself does not bound its queue. If output must preserve order, attach an index or ID to each record and sort or reassemble before writing output.
 
-## 8. Quy trình dừng dịch vụ xử lý dữ liệu
+## 8. Shutdown Procedure for Data Processing Services
 
-Trong một dịch vụ có producer, worker và nơi ghi kết quả, thứ tự dừng quan trọng không kém cách tạo thread pool:
+In a service with producers, workers, and result writers, shutdown order matters as much as pool creation:
 
-1. **Ngừng nhận dữ liệu mới** từ API, timer hoặc nguồn streaming; đánh dấu dịch vụ đang dừng để producer không gửi thêm tác vụ.
-2. **Kết thúc công việc đang gửi dở** và yêu cầu `shutdown()` đối với executor sở hữu bởi dịch vụ đó.
-3. **Chờ có giới hạn** với `awaitTermination()`; đồng thời quan sát số tác vụ đang chạy, độ dài hàng đợi và thời gian xử lý.
-4. **Xử lý quá hạn**: yêu cầu `shutdownNow()` nếu chính sách cho phép, ghi nhận tác vụ chưa khởi chạy và các công việc có thể đã thực hiện một phần.
-5. **Đối soát kết quả**: xác nhận các batch đã commit/checkpoint, lưu công việc cần thử lại rồi mới đóng các tài nguyên liên quan (kết nối, file, client) khi chúng không còn được worker sử dụng.
+1. **Stop accepting new data** from APIs, timers, or streaming sources; mark the service as draining so producers stop submitting tasks.
+2. **Finish in-flight submissions** and call `shutdown()` on the executor owned by that service.
+3. **Wait with a timeout** using `awaitTermination()`, while monitoring active tasks, queue depth, and processing time.
+4. **Handle expiration**: call `shutdownNow()` if policy permits, recording unstarted tasks and potentially partially executed work.
+5. **Reconcile results**: confirm committed/checkpointed batches, persist retryable work, and only then close shared resources (connections, files, clients) once workers are no longer using them.
 
-Đối với chương trình chạy lâu dài, không tạo và đóng executor cho từng bản ghi; thường tạo một executor cho phạm vi có chủ sở hữu rõ ràng (dịch vụ, job hoặc batch) rồi đóng đúng khi phạm vi đó kết thúc. Nếu executor được chia sẻ giữa nhiều thành phần, chỉ thành phần sở hữu vòng đời mới được phép shutdown.
+For long-running applications, do not create and shut down an executor per record; create one per well-defined ownership scope (service, job, or batch) and close it when that scope ends. If an executor is shared across components, only the lifecycle owner should call shutdown.
 
-Các dấu hiệu nên theo dõi trong vận hành gồm số tác vụ gửi vào/hoàn thành/thất bại/bị từ chối, thời gian nằm trong hàng đợi, thời gian chạy, số luồng đang hoạt động và trạng thái shutdown. `ThreadPoolExecutor.getActiveCount()` hay `getQueue().size()` chỉ là số đo gần đúng tại thời điểm lấy mẫu, nên kết hợp với các bộ đếm ứng dụng và log chứa ID của batch/tác vụ.
+Operational signals to monitor include tasks submitted/completed/failed/rejected, queue wait time, execution duration, active thread count, and shutdown state. `ThreadPoolExecutor.getActiveCount()` or `getQueue().size()` are approximate snapshots at sampling time, so combine them with application counters and logs tagged with batch/task IDs.
 
-## 9. Những lỗi thường gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo executor rồi không gọi `shutdown()`/`close()` | Luồng còn sống, tiến trình khó kết thúc hoặc rò rỉ tài nguyên | Định nghĩa rõ chủ sở hữu và đóng trong `finally` hoặc lúc dừng dịch vụ. |
-| Cho rằng `shutdown()` đồng nghĩa đã xong việc | Mất dữ liệu chưa được ghi xong | Chờ `awaitTermination()`, lấy kết quả và đối soát các batch. |
-| Dùng pool cố định nhưng gửi tác vụ không giới hạn | Hàng đợi phình to, tốn bộ nhớ | Dùng queue có giới hạn, batch, backpressure và giám sát. |
-| Bỏ qua `Future.get()` | Lỗi trong tác vụ `submit()` bị bỏ sót | Thu kết quả hoặc xử lý lỗi qua cơ chế quan sát được. |
-| Nuốt `InterruptedException` | Shutdown kéo dài hoặc không kết thúc | Khôi phục cờ interrupt, thoát tác vụ hoặc truyền tín hiệu lên caller. |
-| Dùng `shutdownNow()` như một lệnh dừng tuyệt đối | Tác vụ vẫn có thể chạy, tác dụng phụ không được rollback | Thiết kế tác vụ có khả năng hủy, timeout và checkpoint. |
-| Đóng pool dùng chung từ một tác vụ con | Các thành phần khác bị từ chối gửi việc | Tập trung quyền sở hữu và quản lý vòng đời ở tầng ứng dụng. |
+| Creating an executor without calling `shutdown()`/`close()` | Live threads remain, preventing process exit or leaking resources | Define clear ownership and shut down in `finally` or on service stop. |
+| Assuming `shutdown()` means all work is finished | Unwritten data gets lost | Call `awaitTermination()`, collect results, and reconcile batches. |
+| Using a fixed pool with unbounded task submission | Queue grows indefinitely, exhausting memory | Use bounded queues, batching, backpressure, and monitoring. |
+| Ignoring `Future.get()` | Exceptions in `submit()` tasks go unnoticed | Collect results or report failures through observable mechanisms. |
+| Swallowing `InterruptedException` | Shutdown hangs or takes too long | Restore the interrupt flag, exit the task, or propagate to caller. |
+| Treating `shutdownNow()` as an immediate hard stop | Tasks may still run; side effects are not rolled back | Design cancellable tasks, timeouts, and checkpoints. |
+| Shutting down a shared pool from a child task | Other components have new submissions rejected | Centralize pool ownership and lifecycle management at the application layer. |
 
-**Ghi nhớ:** Để một pipeline Java bất đồng bộ hoạt động ổn định, cần đồng thời quản lý *bao nhiêu tác vụ được nhận*, *bao nhiêu tác vụ chạy hoặc xếp hàng*, *lỗi và kết quả được thu thập ra sao*, và *khi nào executor thực sự kết thúc*. `ExecutorService` cung cấp các công cụ cho việc đó; chính sách backpressure, hủy, retry và đối soát phải được thiết kế theo yêu cầu dữ liệu của ứng dụng.
+**Key takeaway:** for an asynchronous Java pipeline to run reliably, you must simultaneously manage *how many tasks are accepted*, *how many run or sit in queues*, *how errors and results are collected*, and *when the executor truly terminates*. `ExecutorService` provides the primitives for this; backpressure, cancellation, retry, and reconciliation policies must be tailored to your application's data requirements.

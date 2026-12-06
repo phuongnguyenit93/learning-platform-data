@@ -1,109 +1,109 @@
-# flush, close và dừng ứng dụng có kiểm soát
+# flush, close, and Controlled Application Shutdown
 
-Kafka Producer gửi record theo cơ chế bất đồng bộ. Sau khi ứng dụng gọi `send()`, record có thể vẫn nằm trong accumulator hoặc đang chờ broker xác nhận. Vì vậy, khi cần kết thúc một tác vụ, đóng service hoặc dừng JVM, ứng dụng phải có quy trình hoàn tất các lần gửi đang chờ và giải phóng tài nguyên producer.
+Kafka Producers send records asynchronously. After an application calls `send()`, a record may still reside in the accumulator or await broker acknowledgement. Therefore, when finishing a job, stopping a service, or shutting down a JVM, the application must follow a procedure to complete pending sends and release producer resources.
 
-Ba thao tác thường được nhắc cùng nhau là `flush()`, `close()` và shutdown có kiểm soát, nhưng chúng có vai trò khác nhau:
+Three operations often mentioned together are `flush()`, `close()`, and controlled shutdown, each serving a distinct role:
 
-- `flush()` tạo một điểm chờ: đẩy các record đã gửi trước thời điểm gọi ra khỏi buffer và chờ kết quả gửi hoàn tất.
-- `close()` kết thúc vòng đời producer: ngừng nhận gửi mới, chờ các request đang xử lý theo timeout và giải phóng thread, socket, buffer cùng tài nguyên liên quan.
-- Shutdown có kiểm soát điều phối toàn bộ ứng dụng: ngừng nhận công việc mới, hoàn tất hoặc dừng worker, xử lý giao dịch/offset nếu có, rồi mới đóng producer và các thành phần phụ thuộc.
+- `flush()` creates a synchronization barrier: it pushes records sent prior to the call out of the buffer and waits for their send outcomes to complete.
+- `close()` ends the producer lifecycle: it stops accepting new sends, waits for in-flight requests within a timeout, and releases threads, sockets, buffers, and associated resources.
+- Controlled shutdown coordinates the entire application: it stops accepting new work, completes or drains workers, settles transactions/offsets if any, and only then closes the producer and dependent components.
 
-Hiểu đúng các bước này giúp tránh mất record còn trong buffer, tránh đóng producer khi worker vẫn đang gọi `send()`, và tránh giữ JVM sống quá lâu vì một thao tác gửi bị treo.
+Understanding these steps prevents losing buffered records, closing the producer while workers are still calling `send()`, and keeping the JVM alive indefinitely due to a hung send operation.
 
-## 1. Vì sao cần flush và close?
+## 1. Why are flush and close needed?
 
-`KafkaProducer.send()` thường trả về nhanh sau khi record được đưa vào buffer. Một thread nền của producer gom record theo partition, tạo batch, nén và gửi Produce request tới broker. Kết quả gửi được trả về qua `Future<RecordMetadata>` hoặc callback.
+`KafkaProducer.send()` usually returns quickly after placing the record into a buffer. A background producer thread groups records by partition, builds batches, compresses them, and sends Produce requests to brokers. Results are delivered via `Future<RecordMetadata>` or callbacks.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi send(record)"] --> B["Record vào producer accumulator"]
-    B --> C["Batch theo partition"]
-    C --> D["Sender gửi Produce request"]
-    D --> E["Broker xử lý và phản hồi"]
-    E --> F["Future / callback hoàn tất"]
-    G["flush()"] -.->|Đẩy batch đang chờ và đợi kết quả| C
-    H["close()"] -.->|Kết thúc producer sau khi xử lý pending send| D
+    A["Application calls send(record)"] --> B["Record enters producer accumulator"]
+    B --> C["Batched by partition"]
+    C --> D["Sender transmits Produce request"]
+    D --> E["Broker processes and responds"]
+    E --> F["Future / callback completes"]
+    G["flush()"] -.->|Push pending batches and wait for results| C
+    H["close()"] -.->|Terminate producer after handling pending sends| D
 ```
 
-Nếu ứng dụng kết thúc ngay sau `send()` mà không chờ producer hoàn tất, record có thể chưa được gửi hoặc chưa nhận được kết quả xác nhận. Khi producer bị đóng cưỡng bức hoặc JVM kết thúc đột ngột, các record còn trong buffer có thể không được giao tới broker.
+If an application terminates immediately after `send()` without waiting for the producer to finish, records may not yet have been transmitted or acknowledged. When a producer is forcefully closed or the JVM terminates abruptly, buffered records may never be delivered to brokers.
 
-Producer hiện đại có cơ chế buffer và thread gửi riêng, nên ứng dụng không cần `flush()` sau từng record. Thông thường, hãy để producer batching tự nhiên trong lúc service chạy và chỉ tạo điểm flush khi thật sự cần một ranh giới hoàn tất.
+Modern producers maintain dedicated buffers and sender threads, so applications do not need to call `flush()` after every record. Normally, allow the producer to batch naturally while the service runs and introduce flush points only when a completion boundary is genuinely required.
 
-## 2. `flush()` hoạt động như thế nào?
+## 2. How does `flush()` work?
 
-`flush()` làm cho các record đang được buffer tại thời điểm gọi có thể được gửi ngay, kể cả khi `linger.ms` chưa hết, rồi chặn thread gọi cho đến khi các lần gửi đã được gửi trước thời điểm flush hoàn tất. Các callback tương ứng cũng được gọi trước khi `flush()` trả về.
+`flush()` makes records currently buffered at call time eligible for immediate sending—even if `linger.ms` has not expired—and blocks the calling thread until all sends submitted before `flush()` have completed. Corresponding callbacks are also invoked before `flush()` returns.
 
-Ví dụ:
+Example:
 
 ```java
 try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
     producer.send(new ProducerRecord<>("orders", "order-1", "CREATED"));
     producer.send(new ProducerRecord<>("orders", "order-2", "CONFIRMED"));
 
-    // Chờ các record đã gửi ở trên hoàn tất.
+    // Wait for the records sent above to complete.
     producer.flush();
 
-    // Producer vẫn mở và có thể tiếp tục nhận send() mới.
+    // The producer remains open and can still accept new send() calls.
     producer.send(new ProducerRecord<>("orders", "order-3", "SHIPPED"));
 }
 ```
 
-Sau `flush()`, producer vẫn hoạt động bình thường. Ứng dụng có thể tiếp tục gửi record mới. `flush()` không đóng socket, không dừng sender thread và không giải phóng producer.
+After `flush()`, the producer continues operating normally, and the application can keep sending new records. `flush()` does not close sockets, stop the sender thread, or dispose of the producer.
 
-### Những gì flush bảo đảm và không bảo đảm
+### What flush guarantees and does not guarantee
 
-- Flush chờ các record đã gửi trước khi gọi hoàn tất ở phía producer, bao gồm thành công hoặc lỗi gửi.
-- Flush có thể làm batch chưa đầy được gửi sớm, vì vậy nó ảnh hưởng đến hiệu quả batching và throughput.
-- Flush không trả về danh sách kết quả từng record. Hãy kiểm tra callback hoặc `Future` để biết record cụ thể gửi thành công hay thất bại.
-- Flush không tự tăng mức durability. Kết quả xác nhận vẫn phụ thuộc `acks`, replication factor, ISR và `min.insync.replicas`.
-- Flush không đồng nghĩa broker đã gọi `fsync` cho từng record. Kafka dựa nhiều vào page cache của hệ điều hành và cơ chế replication; flush ở client chỉ là thao tác vòng đời gửi của producer.
-- Flush không tự commit một Kafka transaction. Với producer transactional, ứng dụng vẫn phải gọi `commitTransaction()` hoặc `abortTransaction()` theo kết quả nghiệp vụ.
+- Flush waits for records sent prior to the call to complete on the producer side, whether they succeed or fail.
+- Flush may cause partially filled batches to be sent early, impacting batching efficiency and throughput.
+- Flush does not return a list of per-record outcomes. Inspect callbacks or `Future` instances to learn whether specific records succeeded or failed.
+- Flush does not increase durability on its own. Acknowledgement guarantees still depend on `acks`, replication factor, ISR, and `min.insync.replicas`.
+- Flush does not mean the broker called `fsync` for each record. Kafka relies heavily on OS page cache and replication; client-side flush is purely a producer send-lifecycle barrier.
+- Flush does not commit a Kafka transaction. With transactional producers, the application must still explicitly call `commitTransaction()` or `abortTransaction()` according to business outcomes.
 
-`flush()` thường phù hợp khi ứng dụng cần một barrier rõ ràng, chẳng hạn sau khi gửi một batch công việc và trước khi thực hiện bước tiếp theo. Không nên gọi flush sau mỗi record vì sẽ phá batching, làm tăng số request nhỏ và giảm throughput.
+`flush()` is generally appropriate when an application needs a clear barrier, such as after submitting a batch of work and before proceeding to the next step. Avoid calling flush after every record, as doing so breaks batching, increases small requests, and hurts throughput.
 
-### Lỗi gửi phải được quan sát qua callback hoặc Future
+### Send errors must be observed via callback or Future
 
-`flush()` chờ cho các lần gửi hoàn tất nhưng không biến mọi lỗi bất đồng bộ thành một exception tổng hợp để ứng dụng xử lý. Hãy ghi nhận lỗi trong callback hoặc chờ `Future` khi cần kết quả từng record.
+`flush()` waits for sends to finish, but does not convert asynchronous errors into a single aggregated exception for the application to catch. Record errors in callbacks or check `Future` instances when per-record results are needed.
 
 ```java
 producer.send(record, (metadata, exception) -> {
     if (exception != null) {
-        logger.error("Không gửi được event", exception);
+        logger.error("Could not send event", exception);
         return;
     }
 
-    logger.debug("Đã ghi topic={}, partition={}, offset={}",
+    logger.debug("Wrote topic={}, partition={}, offset={}",
             metadata.topic(), metadata.partition(), metadata.offset());
 });
 
 producer.flush();
 ```
 
-Lỗi có thể xảy ra ngay trong lúc gọi `send()` (ví dụ lỗi serialization hoặc producer đã đóng), hoặc xảy ra bất đồng bộ sau đó (ví dụ timeout, broker unavailable). Cần xử lý cả exception đồng bộ tại nơi gọi và exception truyền vào callback/Future.
+Errors can occur immediately during `send()` (e.g., serialization errors or a closed producer) or asynchronously afterward (e.g., timeouts or broker unavailability). Handle both synchronous exceptions at the call site and exceptions delivered to callbacks/Futures.
 
-## 3. `close()` kết thúc vòng đời KafkaProducer
+## 3. `close()` ends the KafkaProducer lifecycle
 
-`close()` giải phóng tài nguyên của producer. Producer sẽ hoàn tất các request đang chờ trong giới hạn thời gian đóng, dừng sender thread và đóng các tài nguyên mạng/buffer mà nó sở hữu. Sau khi đóng, không được tiếp tục gọi `send()` hoặc sử dụng producer như một client đang hoạt động.
+`close()` releases producer resources. The producer completes in-flight requests within the close timeout, stops the sender thread, and closes network/buffer resources it owns. After closing, you must not call `send()` or treat the producer as an active client.
 
-Hai cách đóng thường dùng:
+Two common ways to close:
 
 ```java
 producer.close();
 ```
 
-Hoặc chỉ định deadline:
+Or specifying a deadline:
 
 ```java
 producer.close(Duration.ofSeconds(20));
 ```
 
-`close()` không truyền timeout sẽ chờ các lần gửi đang chờ hoàn tất theo semantics của API. `close(Duration)` giới hạn thời gian chờ; nếu hết thời gian mà producer chưa hoàn tất mọi request, producer có thể bị đóng cưỡng bức và các lần gửi còn pending có thể thất bại. Chọn timeout dựa trên SLA shutdown và thời gian gửi thực tế, không đặt một giá trị quá ngắn khiến mọi lần bảo trì đều làm rơi dữ liệu đang chờ.
+`close()` without a timeout waits for pending sends to complete per API semantics. `close(Duration)` bounds the wait time; if the timeout expires before all requests finish, the producer can force-close and fail remaining pending sends. Choose the timeout based on shutdown SLAs and realistic send times; do not set a timeout so short that routine maintenance drops pending data.
 
-Sau khi gọi `close()`, producer không còn dùng được. Hãy quản lý producer như một tài nguyên có vòng đời rõ ràng và chỉ có một thành phần chịu trách nhiệm đóng nó.
+Once `close()` has been called, the producer is no longer usable. Manage the producer as a resource with a clear lifecycle and assign a single component responsibility for closing it.
 
-## 4. Dùng try-with-resources cho ứng dụng Java ngắn hạn
+## 4. Using try-with-resources for short-lived Java applications
 
-Với chương trình chạy một lần, batch job hoặc command-line producer, `try-with-resources` là cách đơn giản để đảm bảo `close()` được gọi ngay cả khi xử lý phát sinh exception.
+For one-shot programs, batch jobs, or command-line producers, `try-with-resources` is a simple way to ensure `close()` runs even when exceptions occur.
 
 ```java
 Properties props = new Properties();
@@ -127,47 +127,47 @@ try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
         });
     }
 
-    // Tùy chọn: tạo barrier tường minh trước khi chạy bước tiếp theo.
+    // Optional: create an explicit barrier before running subsequent steps.
     producer.flush();
 }
-// Khi rời khỏi khối try, close() được gọi tự động.
+// Upon exiting the try block, close() is invoked automatically.
 ```
 
-Trong ví dụ, `flush()` là tùy chọn nếu mục đích duy nhất là đóng producer ngay sau vòng lặp, vì `close()` cũng chờ xử lý các lần gửi đang chờ. Flush tường minh có ích khi cần biết toàn bộ callback đã hoàn tất trước khi chạy thêm logic trong cùng khối try.
+In this example, `flush()` is optional if the sole goal is to close the producer immediately after the loop, since `close()` also waits for pending sends. An explicit flush helps when you need all callbacks to complete before running additional logic inside the same `try` block.
 
-Nếu một record gửi thất bại, callback ghi nhận lỗi nhưng chương trình ví dụ vẫn tiếp tục. Batch job thực tế cần tổng hợp lỗi và quyết định exit code, retry hoặc chuyển record lỗi sang nơi lưu trữ phù hợp. Không nên chỉ log lỗi rồi báo job thành công nếu yêu cầu nghiệp vụ đòi hỏi mọi record phải được giao.
+If a record fails to send, the callback logs the error while the example program continues. Production batch jobs must aggregate errors and decide the exit code, retry strategy, or durable persistence for failed records. Do not merely log errors and report job success when business requirements demand every record be delivered.
 
-## 5. Dừng service dài hạn theo trình tự
+## 5. Stopping long-running services in order
 
-Một service chạy liên tục có thể nhận công việc từ HTTP, scheduler, queue nội bộ hoặc consumer. Khi nhận tín hiệu dừng, không nên đóng producer ngay lập tức nếu worker vẫn có thể gọi `send()`.
+A continuously running service may receive work from HTTP endpoints, schedulers, internal queues, or consumers. Upon receiving a stop signal, do not close the producer immediately if workers might still call `send()`.
 
-Trình tự shutdown thường dùng:
+Typical shutdown sequence:
 
-1. **Ngừng nhận công việc mới:** tắt readiness hoặc ngừng nhận request/schedule mới.
-2. **Dừng phát sinh công việc:** yêu cầu worker ngừng lấy task mới và hoàn tất task đang xử lý trong deadline.
-3. **Chờ các lần send đang chờ:** chờ Future/callback hoặc gọi `flush()` sau khi mọi worker đã ngừng gửi.
-4. **Hoàn tất giao dịch:** nếu dùng Kafka transaction, commit hoặc abort transaction một cách tường minh; nếu consume-transform-produce, phối hợp output và offset theo thiết kế.
-5. **Đóng producer:** gọi `close(Duration)` với timeout phù hợp.
-6. **Đóng các tài nguyên còn lại:** consumer, executor, connection pool và các thành phần ứng dụng theo đúng dependency order.
+1. **Stop accepting new work:** disable readiness or stop accepting new HTTP requests/scheduled triggers.
+2. **Stop generating new tasks:** instruct workers to stop pulling new tasks and finish active tasks within a deadline.
+3. **Wait for pending sends:** await Futures/callbacks or call `flush()` once all workers have stopped sending.
+4. **Finalize transactions:** if using Kafka transactions, explicitly commit or abort open transactions; for consume-transform-produce, coordinate outputs and offsets as designed.
+5. **Close the producer:** call `close(Duration)` with an appropriate timeout.
+6. **Close remaining resources:** consumers, executors, connection pools, and application components in dependency order.
 
 ```mermaid
 flowchart TD
-    A["Nhận SIGTERM / yêu cầu shutdown"] --> B["Ngừng nhận request mới"]
-    B --> C["Ngừng nhận task mới"]
-    C --> D["Chờ worker xử lý xong"]
-    D --> E["Hoàn tất send / transaction / offset"]
-    E --> F["Đóng KafkaProducer với deadline"]
-    F --> G["Đóng các tài nguyên còn lại"]
-    G --> H["JVM kết thúc"]
+    A["Receive SIGTERM / shutdown request"] --> B["Stop accepting new requests"]
+    B --> C["Stop taking new tasks"]
+    C --> D["Wait for workers to finish"]
+    D --> E["Finalize sends / transactions / offsets"]
+    E --> F["Close KafkaProducer with deadline"]
+    F --> G["Close remaining resources"]
+    G --> H["JVM exits"]
 ```
 
-Nếu worker không dừng trước deadline, cần có chính sách rõ ràng: chờ thêm trong giới hạn, đánh dấu task chưa hoàn tất để xử lý lại ở lần chạy sau, hoặc kết thúc cưỡng bức và chấp nhận rủi ro record pending. Không để một thread vô hạn giữ JVM sống hoặc đóng producer trong khi thread khác vẫn gửi dữ liệu.
+If workers do not stop before the deadline, define a clear policy: wait slightly longer within bounds, mark unfinished tasks for later recovery, or terminate forcefully while accounting for pending record risk. Never let an unbounded thread keep the JVM alive indefinitely, nor close the producer out from under threads still sending data.
 
-## 6. Dùng shutdown hook trong Java
+## 6. Using shutdown hooks in Java
 
-JVM shutdown hook hữu ích để phản ứng với tín hiệu kết thúc bình thường như SIGTERM hoặc lệnh dừng tiến trình. Hook chạy trong giai đoạn shutdown, vì vậy nên làm ít việc, có timeout và không phụ thuộc vào một thao tác có thể chờ vô hạn.
+JVM shutdown hooks are useful for reacting to normal termination signals such as SIGTERM or process stop commands. Hooks execute during shutdown, so they should do minimal work, enforce timeouts, and avoid operations that could hang indefinitely.
 
-Ví dụ service có một worker chạy nền và queue nội bộ:
+Example service with a background worker and internal queue:
 
 ```java
 AtomicBoolean accepting = new AtomicBoolean(true);
@@ -199,49 +199,49 @@ Thread worker = new Thread(() -> {
 worker.start();
 
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-    // Ngừng nhận task mới; worker tiếp tục drain queue hiện có.
+    // Stop accepting new tasks; worker drains the existing queue.
     accepting.set(false);
 
     boolean stopped = false;
     try {
         stopped = workerStopped.await(15, TimeUnit.SECONDS);
         if (!stopped) {
-            logger.warn("Publisher worker chưa dừng trong shutdown deadline");
+            logger.warn("Publisher worker did not stop within shutdown deadline");
         }
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
     }
 
     if (stopped) {
-        // Chỉ đóng producer sau khi worker đã ngừng sử dụng nó.
+        // Only close the producer after the worker has stopped using it.
         producer.close(Duration.ofSeconds(20));
     } else {
-        // Ghi nhận shutdown không hoàn tất; không đóng producer dưới worker đang chạy.
-        logger.error("Publisher worker chưa dừng; shutdown không thể hoàn tất an toàn");
+        // Record incomplete shutdown; do not close producer under a running worker.
+        logger.error("Publisher worker did not stop; shutdown could not complete safely");
     }
 }, "kafka-shutdown"));
 ```
 
-Đây là ví dụ khung để minh họa thứ tự lifecycle. Service thực tế cần ngừng nguồn tạo task trước khi đặt `accepting=false`, giới hạn thời gian drain queue và xác định cách xử lý queue còn lại khi hết deadline. Đoạn mã không interrupt worker khi hết thời gian chờ, vì việc đó có thể bỏ qua queue chưa xử lý; producer chỉ được đóng sau khi worker đã dừng. Nếu worker vẫn hoạt động, shutdown được ghi nhận là không hoàn tất và process manager có thể phải kết thúc tiến trình khi hết grace period. Hãy ghi nhận task chưa hoàn tất và áp dụng chính sách retry/replay phù hợp.
+This is a skeletal example illustrating lifecycle ordering. Production services must stop upstream task sources before setting `accepting=false`, bound queue drain time, and define how remaining queued items are handled if the deadline expires. The snippet avoids interrupting the worker upon timeout because doing so might discard queued items; the producer is closed only after the worker exits. If the worker remains active, shutdown is logged as incomplete and the process manager may terminate the process once the grace period ends. Persist unfinished tasks and apply an appropriate retry/replay policy.
 
-Shutdown hook không chạy trong mọi tình huống: `Runtime.halt()`, process bị kill cưỡng bức, máy mất điện hoặc container bị kết thúc ngay lập tức có thể bỏ qua hook. Vì vậy, durability phải dựa vào acknowledgement, replication và thiết kế retry; không được xem shutdown hook là cơ chế bảo đảm dữ liệu.
+Shutdown hooks do not run in every scenario: `Runtime.halt()`, forced process kills, power loss, or immediate container termination can bypass hooks. Durability must therefore rely on acknowledgements, replication, and retry design; never treat a shutdown hook as a data guarantee mechanism.
 
-## 7. Giữ callback ngắn và tách khỏi điều phối shutdown
+## 7. Keeping callbacks short and decoupled from shutdown coordination
 
-Callback của producer thường được thực thi trên I/O thread gửi request. Callback nên ngắn và không chặn để sender tiếp tục xử lý các batch và callback khác. Không đặt logic điều phối vòng đời ứng dụng trong callback hoặc dựa vào callback để chờ toàn bộ producer đóng.
+Producer callbacks typically execute on the I/O thread dispatching requests. Callbacks should be brief and non-blocking so the sender can keep processing other batches and callbacks. Do not place application lifecycle orchestration inside a callback or rely on callbacks to wait for the entire producer to close.
 
-Nên giới hạn callback ở các việc như:
+Limit callbacks to actions such as:
 
-- Ghi metric thành công/thất bại.
-- Ghi log có kiểm soát.
-- Đưa lỗi vào queue để một worker riêng xử lý.
-- Hoàn thành một future/promise hoặc phát tín hiệu cho lifecycle coordinator.
+- Recording success/failure metrics.
+- Controlled logging.
+- Enqueueing errors onto a queue for a dedicated worker to process.
+- Completing a future/promise or signaling a lifecycle coordinator.
 
-Callback có thể phát tín hiệu cho lifecycle coordinator hoặc đưa lỗi vào queue. Việc dừng worker, flush và close nên được điều phối từ thread quản lý vòng đời ứng dụng sau khi nguồn công việc mới đã dừng.
+A callback can notify a lifecycle coordinator or push errors to a queue. Stopping workers, flushing, and closing should be orchestrated from the application's lifecycle management thread after new work sources have stopped.
 
-## 8. Producer transaction và shutdown
+## 8. Producer transactions and shutdown
 
-Với producer transactional, `flush()` chỉ chờ các lần gửi hoàn tất; nó không quyết định transaction được commit hay abort. Ứng dụng phải quản lý transaction state tường minh:
+For transactional producers, `flush()` only waits for sends to finish; it does not decide whether a transaction commits or aborts. The application must manage transaction state explicitly:
 
 ```java
 producer.initTransactions();
@@ -249,7 +249,7 @@ producer.initTransactions();
 try {
     producer.beginTransaction();
     producer.send(new ProducerRecord<>("orders", "order-42", "CONFIRMED"));
-    // Các output/offset liên quan được gửi trong cùng transaction.
+    // Related outputs/offsets are sent within the same transaction.
     producer.commitTransaction();
 } catch (Exception e) {
     producer.abortTransaction();
@@ -257,15 +257,15 @@ try {
 }
 ```
 
-Khi shutdown, không bắt đầu transaction mới sau khi ứng dụng đã ngừng nhận công việc. Với transaction đang mở, hãy áp dụng chính sách commit nếu toàn bộ nghiệp vụ hoàn tất hoặc abort nếu chưa hoàn tất. Đừng chỉ gọi `flush()` rồi giả định dữ liệu transactional đã visible với consumer `read_committed`.
+During shutdown, do not start new transactions once the application has stopped accepting work. For any open transaction, enforce a clear policy: commit if all business operations completed, or abort if incomplete. Do not merely call `flush()` and assume transactional data is visible to `read_committed` consumers.
 
-Trong mô hình consume-transform-produce, nếu cần atomicity giữa output records và offset input, dùng `sendOffsetsToTransaction()` trong cùng transaction theo API và group metadata tương ứng. Việc commit offset consumer độc lập rồi mới đóng producer có thể tạo khoảng trống hoặc duplicate tùy thứ tự lỗi.
+In a consume-transform-produce pipeline, when atomicity between output records and input offsets is required, use `sendOffsetsToTransaction()` within the same transaction using the appropriate API and group metadata. Committing consumer offsets independently before closing the producer can introduce gaps or duplicates depending on failure ordering.
 
-## 9. Tích hợp với Spring Kafka
+## 9. Integration with Spring Kafka
 
-Trong ứng dụng Spring, thường dùng `KafkaTemplate` thay vì tự tạo `KafkaProducer` trong từng service. `KafkaTemplate` gửi bất đồng bộ và trả về `CompletableFuture<SendResult<K, V>>` ở các phiên bản Spring Kafka hiện đại.
+In Spring applications, `KafkaTemplate` is typically used instead of instantiating `KafkaProducer` inside individual services. `KafkaTemplate` sends asynchronously and returns `CompletableFuture<SendResult<K, V>>` in modern Spring Kafka versions.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -283,82 +283,82 @@ public class OrderPublisher {
 }
 ```
 
-Ứng dụng có thể đợi `CompletableFuture` khi nghiệp vụ cần biết kết quả gửi, hoặc gắn callback để ghi nhận lỗi. `KafkaTemplate.flush()` có thể dùng khi cần flush producer được template quản lý; không nên gọi sau từng message vì làm giảm batching.
+The application can wait on `CompletableFuture` when business logic needs the send result, or attach a callback to record errors. `KafkaTemplate.flush()` can be used when the template-managed producer must be flushed; avoid calling it after every message so batching stays intact.
 
-Vòng đời producer trong Spring thường được quản lý bởi `ProducerFactory` và Spring ApplicationContext. Khi context dừng, bean lifecycle sẽ hủy factory và đóng các producer mà factory quản lý. Do đó:
+Producer lifecycle in Spring is normally managed by `ProducerFactory` and the Spring `ApplicationContext`. When the context stops, bean lifecycle destruction tears down the factory and closes producers managed by the factory. Therefore:
 
-- Không tự đóng producer nội bộ lấy ra từ `KafkaTemplate` trong từng service.
-- Để Spring quản lý shutdown của `ProducerFactory` theo lifecycle bean.
-- Nếu ứng dụng có worker riêng, hãy dừng worker trước khi context đóng producer factory.
-- Nếu cấu hình producer gắn theo thread, cần giải phóng producer thread-bound theo API của `ProducerFactory` tương ứng.
-- Dùng cơ chế graceful shutdown của framework/container để dành đủ thời gian cho request đang xử lý và callback gửi.
+- Do not manually close the underlying producer obtained from `KafkaTemplate` inside individual services.
+- Let Spring manage `ProducerFactory` shutdown via bean lifecycle.
+- If the application runs custom workers, stop those workers before the context closes the producer factory.
+- If producers are configured as thread-bound, release thread-bound producers using the corresponding `ProducerFactory` API.
+- Enable framework/container graceful shutdown so active requests and send callbacks have enough time to finish.
 
-Tên API và lifecycle chi tiết có thể thay đổi theo phiên bản Spring Kafka. Kiểm tra phiên bản dependency của dự án trước khi áp dụng ví dụ hoặc cấu hình cụ thể.
+Exact API names and lifecycle details may vary across Spring Kafka versions. Verify your project's dependency version before applying specific examples or settings.
 
-## 10. Timeout và các nguyên nhân khiến shutdown kéo dài
+## 10. Timeouts and causes of prolonged shutdown
 
-Shutdown có thể chậm vì producer đang chờ:
+Shutdown can slow down when the producer is waiting on:
 
-- Metadata cho topic/partition chưa có hoặc broker chưa sẵn sàng.
-- Buffer đầy khiến thread gọi `send()` chờ giải phóng memory đến `max.block.ms`.
-- Broker xử lý Produce request chậm hoặc request timeout.
-- `acks=all` phải chờ replication/ISR.
-- Callback của ứng dụng chạy lâu hoặc bị block.
-- Transaction chưa được commit/abort.
-- Worker vẫn tiếp tục tạo record trong lúc shutdown.
+- Missing topic/partition metadata or unavailable brokers.
+- Full buffers causing threads calling `send()` to wait for memory up to `max.block.ms`.
+- Slow broker Produce request processing or request timeouts.
+- `acks=all` waiting on replication/ISR.
+- Slow or blocking application callbacks.
+- Uncommitted/unaborted transactions.
+- Workers continuing to produce records during shutdown.
 
-Các cấu hình có liên quan:
+Relevant settings:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| `max.block.ms` | Thời gian tối đa một số thao tác như `send()` chờ metadata hoặc buffer allocation |
-| `request.timeout.ms` | Thời gian client chờ broker phản hồi một request |
-| `delivery.timeout.ms` | Tổng thời gian producer cho phép giao một record, gồm batching và retry |
-| `retries` / `retry.backoff.ms` | Chính sách thử gửi lại khi gặp lỗi retriable |
-| `linger.ms` | Thời gian gom batch trước khi gửi khi batch chưa đầy |
-| `acks` | Điều kiện broker xác nhận Produce request |
+| `max.block.ms` | Maximum time operations like `send()` wait for metadata or buffer allocation |
+| `request.timeout.ms` | Time the client waits for a broker response to a single request |
+| `delivery.timeout.ms` | Total time the producer allows for delivering a record, including batching and retries |
+| `retries` / `retry.backoff.ms` | Retry policy when encountering retriable errors |
+| `linger.ms` | Time spent accumulating batches before sending when batches are not full |
+| `acks` | Condition for broker acknowledgement of Produce requests |
 
-Không cần đặt tất cả timeout bằng nhau. `delivery.timeout.ms` phải phù hợp với `request.timeout.ms`, `linger.ms` và retry budget theo ràng buộc của phiên bản Kafka client. Shutdown timeout của ứng dụng/container nên lớn hơn khoảng thời gian dành cho worker drain và producer close, có thêm biên cho log/cleanup.
+Not all timeouts need to be equal. `delivery.timeout.ms` must fit `request.timeout.ms`, `linger.ms`, and the retry budget per the Kafka client version's constraints. The application/container shutdown timeout should exceed the time budgeted for worker draining plus producer close, with extra margin for logging/cleanup.
 
-Ví dụ, nếu service được cấp 45 giây để dừng, có thể dành 15 giây để ngừng nhận và drain worker, 20 giây cho producer close, phần còn lại cho cleanup. Đây chỉ là cách phân bổ minh họa; phải đo thời gian thực tế và đồng bộ với `terminationGracePeriodSeconds` của Kubernetes hoặc timeout của process manager.
+For example, if a service has 45 seconds to shut down, you might allocate 15 seconds to stop intake and drain workers, 20 seconds to close the producer, and the remainder to cleanup. This is only an illustrative split; measure actual times and align with Kubernetes `terminationGracePeriodSeconds` or your process manager's timeout.
 
-## 11. Kiểm tra producer đã dừng an toàn
+## 11. Verifying safe producer shutdown
 
-Sau khi triển khai graceful shutdown, cần xác minh bằng quan sát và thử nghiệm:
+After implementing graceful shutdown, verify via observation and testing:
 
-1. Gửi một lượng record có thể đếm được, sau đó yêu cầu service dừng bình thường.
-2. Xác nhận service ngừng nhận task mới trước khi producer đóng.
-3. Đếm callback thành công, lỗi gửi và task còn pending tại thời điểm shutdown.
-4. Đọc lại topic bằng consumer độc lập để đối chiếu số record và key/event ID.
-5. Lặp lại thử nghiệm khi broker tạm unavailable hoặc ISR giảm để xem retry và close timeout.
-6. Gửi SIGTERM rồi so sánh với SIGKILL; xác nhận ứng dụng có cảnh báo khi không thể shutdown graceful.
-7. Theo dõi shutdown duration, producer error rate, request latency, retry rate và buffer pool wait.
+1. Send a countable batch of records, then trigger a normal service stop.
+2. Confirm the service stops accepting new tasks before the producer closes.
+3. Count successful callbacks, send failures, and tasks still pending at shutdown.
+4. Read the topic with an independent consumer to reconcile record counts and key/event IDs.
+5. Repeat the test while a broker is temporarily unavailable or ISR drops to observe retries and close timeouts.
+6. Send SIGTERM and compare with SIGKILL; confirm the application logs warnings when graceful shutdown cannot complete.
+7. Monitor shutdown duration, producer error rate, request latency, retry rate, and buffer pool wait time.
 
-Nếu cần đảm bảo không bỏ sót nghiệp vụ, hãy dùng event ID duy nhất và đối soát nguồn công việc với record đã xác nhận. Producer callback thành công không thay thế việc kiểm tra nghiệp vụ đầu-cuối nếu hệ thống còn database hoặc dịch vụ ngoài Kafka.
+When zero missed business operations are required, use unique event IDs and reconcile work sources against acknowledged records. A successful producer callback does not replace end-to-end business checks when external databases or services are also involved.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-- **“Gọi `send()` xong là record đã nằm trên broker.”** `send()` thường chỉ đưa record vào buffer; kết quả đến sau qua callback/Future.
-- **“`flush()` đóng producer.”** Flush chỉ chờ các lần gửi đã được đưa vào producer hoàn tất; producer vẫn dùng tiếp được.
-- **“`close()` chỉ giải phóng socket.”** Close còn chờ xử lý các request đang pending theo timeout và kết thúc các thread/tài nguyên producer.
-- **“Flush bảo đảm broker đã fsync.”** Flush là barrier phía client, không phải lệnh fsync cho từng record trên broker.
-- **“Close luôn giao thành công mọi record.”** Close có timeout có thể force close và làm các record pending thất bại.
-- **“Flush báo lỗi tổng hợp nếu một record gửi thất bại.”** Hãy quan sát callback/Future để biết kết quả từng record.
-- **“Shutdown hook bảo đảm chạy khi JVM kết thúc.”** Hook có thể không chạy khi process bị kill cưỡng bức hoặc máy mất điện.
-- **“Có thể đóng producer trước khi worker dừng.”** Worker còn gọi `send()` sau close sẽ gặp lỗi và có thể làm mất công việc đang xử lý.
-- **“Flush tương đương commit transaction.”** Transaction phải được commit hoặc abort tường minh.
+- **"Once `send()` returns, the record is on the broker."** `send()` usually only places the record into a buffer; results arrive later via callback/Future.
+- **"`flush()` closes the producer."** Flush only waits for previously submitted sends to complete; the producer remains usable.
+- **"`close()` only closes sockets."** Close also waits for pending requests within the timeout and shuts down producer threads and resources.
+- **"Flush guarantees the broker called fsync."** Flush is a client-side barrier, not a per-record fsync command on the broker.
+- **"Close always delivers every record successfully."** Close has a timeout and can force-close, causing pending records to fail.
+- **"Flush throws an aggregated error if one record fails."** Observe callbacks/Futures to know each record's outcome.
+- **"Shutdown hooks always run when the JVM exits."** Hooks can be skipped on forced process kills or power loss.
+- **"You can close the producer before workers stop."** Workers calling `send()` after close will encounter errors and risk losing in-flight work.
+- **"Flush equals committing a transaction."** Transactions must be explicitly committed or aborted.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Producer được tạo một lần theo vòng đời service/job và được tái sử dụng.
-- [ ] Mọi lỗi gửi được ghi nhận qua callback/Future; không chỉ dựa vào `flush()`.
-- [ ] `flush()` chỉ dùng ở ranh giới cần chờ, không gọi sau từng record.
-- [ ] `close(Duration)` có timeout phù hợp với SLA shutdown.
-- [ ] Worker ngừng nhận task mới và hoàn tất/drain task trước khi producer đóng.
-- [ ] Callback của producer ngắn; lifecycle coordinator chịu trách nhiệm flush/close sau khi worker dừng.
-- [ ] Transaction được commit/abort tường minh trước khi kết thúc producer.
-- [ ] Shutdown hook hoặc lifecycle framework có timeout và xử lý trường hợp worker không dừng.
-- [ ] Spring `ProducerFactory` được để framework quản lý; không đóng producer nội bộ từ service.
-- [ ] Đã thử SIGTERM, broker unavailable, timeout và đối soát record sau shutdown.
+- [ ] Producer is created once per service/job lifecycle and reused.
+- [ ] All send errors are captured via callbacks/Futures; never rely solely on `flush()`.
+- [ ] `flush()` is used only at required wait boundaries, not after every record.
+- [ ] `close(Duration)` uses a timeout aligned with the shutdown SLA.
+- [ ] Workers stop accepting new tasks and finish/drain existing tasks before closing the producer.
+- [ ] Producer callbacks are short; a lifecycle coordinator handles flush/close after workers stop.
+- [ ] Transactions are explicitly committed/aborted before closing the producer.
+- [ ] Shutdown hooks or framework lifecycles enforce timeouts and handle workers that fail to stop.
+- [ ] Spring's `ProducerFactory` is left to framework management; never close internal producers from services.
+- [ ] Tested against SIGTERM, broker unavailability, timeouts, and post-shutdown record reconciliation.
 
-`flush()` là điểm chờ hoàn tất các lần gửi đã được producer nhận; `close()` kết thúc tài nguyên producer; graceful shutdown phối hợp toàn bộ worker và transaction của ứng dụng. Khi ngừng nhận việc mới trước, chờ worker hoàn tất, kiểm tra kết quả gửi rồi đóng producer trong một deadline rõ ràng, service có thể dừng dự đoán được và giảm nguy cơ mất record đang chờ.
+`flush()` is a barrier waiting for sends already accepted by the producer to finish; `close()` releases producer resources; graceful shutdown coordinates all application workers and transactions. By stopping new intake first, waiting for workers to complete, verifying send outcomes, and closing the producer within a clear deadline, services can stop predictably and reduce the risk of losing pending records.

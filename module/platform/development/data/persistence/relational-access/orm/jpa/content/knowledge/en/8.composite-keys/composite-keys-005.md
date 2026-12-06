@@ -1,19 +1,19 @@
-# Yêu cầu tương ứng giữa lớp khóa và thuộc tính entity trong JPA
+# Matching Requirements Between Key Classes and Entity Attributes in JPA
 
-Khi một bảng có **khóa chính ghép** (*composite primary key*), danh tính của mỗi hàng được xác định bởi **nhiều cột cùng nhau**. Ví dụ trong hệ thống bán hàng, một dòng đơn hàng có thể được xác định bởi `order_id` và `line_number`: số thứ tự dòng chỉ có ý nghĩa trong phạm vi một đơn hàng, còn cặp hai giá trị mới xác định duy nhất một dòng.
+When a table has a **composite primary key**, each row's identity is determined by **multiple columns together**. For example, in an order management system, an order line can be identified by `order_id` and `line_number`: the line sequence number is only meaningful within a single order, whereas the pair of values uniquely identifies a line.
 
-Trong **Jakarta Persistence (JPA)**, khóa ghép được biểu diễn bằng một **lớp khóa** (*primary key class*). Lớp này phải tương ứng với định danh mà entity ánh xạ. Nếu tên, kiểu dữ liệu hoặc cách khai báo giữa hai phía không khớp, JPA provider có thể không khởi tạo được mapping, không tạo được identity đúng, hoặc xảy ra lỗi khi tìm và cập nhật entity.
+In **Jakarta Persistence (JPA)**, a composite key is represented by a **primary key class**. This class must match the identity mapped by the entity. If names, data types, or declarations between the two sides fail to align, the JPA provider may fail to initialize mappings, fail to construct proper identity, or throw errors when finding and updating entities.
 
-JPA có hai cách chính để mô hình hóa khóa ghép:
+JPA has two main ways to model composite keys:
 
-- **`@IdClass`**: các thành phần khóa vẫn xuất hiện trực tiếp dưới dạng những thuộc tính `@Id` trên entity. Lớp khóa riêng phải **khớp từng tên và kiểu** của các thành phần khóa tương ứng.
-- **`@EmbeddedId`**: entity chứa một thuộc tính đại diện cho **toàn bộ khóa ghép**. Lớp khóa dùng `@Embeddable` và các trường bên trong nó tương ứng với những cột khóa; có thể kết hợp `@MapsId` để gắn khóa với quan hệ đến entity khác.
+- **`@IdClass`**: the key components still appear directly as `@Id` attributes on the entity. The separate key class must **match each name and type** of the corresponding key components.
+- **`@EmbeddedId`**: the entity holds one attribute representing the **entire composite key**. The key class uses `@Embeddable` and its internal fields correspond to the key columns; it can be combined with `@MapsId` to bind keys to relationships with other entities.
 
-Phần quan trọng nhất của bài học là hiểu từ “**tương ứng**”: cần tương ứng theo **thuộc tính Java**, **kiểu Java**, **cấu trúc khóa** và **ánh xạ cột**, chứ không đơn thuần là hai lớp có số lượng field bằng nhau.
+The most important part of this lesson is understanding the word "**match**": matching applies to **Java properties**, **Java types**, **key structure**, and **column mappings**, not merely two classes having the same number of fields.
 
-## 1. Bắt đầu từ khóa chính ghép ở database
+## 1. Starting from the Composite Primary Key in the Database
 
-Giả sử bảng `order_lines`:
+Suppose we have table `order_lines`:
 
 ```sql
 CREATE TABLE order_lines (
@@ -26,7 +26,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các hàng minh họa:
+Sample rows:
 
 | order_id | line_number | product_code | quantity |
 | ---: | ---: | --- | ---: |
@@ -34,9 +34,9 @@ Các hàng minh họa:
 | 1001 | 2 | MOUSE | 1 |
 | 1002 | 1 | MONITOR | 3 |
 
-`line_number = 1` xuất hiện ở hai đơn hàng khác nhau mà không vi phạm khóa chính. Ngược lại, thêm dòng khác có cả `order_id = 1001` và `line_number = 1` sẽ bị constraint `PRIMARY KEY` từ chối.
+`line_number = 1` appears in two different orders without violating the primary key. Conversely, inserting another row with both `order_id = 1001` and `line_number = 1` will be rejected by the `PRIMARY KEY` constraint.
 
-Về mặt mô hình, định danh không phải chỉ là một `Long`:
+Model-wise, identity is not just a single `Long`:
 
 ```text
 OrderLine identity
@@ -45,48 +45,48 @@ OrderLine identity
     |
     +-- lineNumber : Integer
 
-Khóa hợp lệ = cặp (orderId, lineNumber)
-Ví dụ:       (1001, 1) khác (1002, 1)
+Valid key = pair (orderId, lineNumber)
+Example:    (1001, 1) differs from (1002, 1)
 ```
 
-JPA cần một giá trị định danh chứa **đủ cả hai thành phần** để `EntityManager.find()`, persistence context và quan hệ định danh hoạt động nhất quán.
+JPA needs an identifier value containing **both components** so `EntityManager.find()`, the persistence context, and identity relationships operate consistently.
 
-## 2. Quy tắc nền tảng của lớp khóa ghép
+## 2. Foundational Rules for Composite Key Classes
 
-Dù chọn `@IdClass` hay `@EmbeddedId`, một lớp khóa JPA thông thường cần đáp ứng những yêu cầu quan trọng:
+Whether you choose `@IdClass` or `@EmbeddedId`, a standard JPA key class must satisfy several key requirements:
 
-1. Là một kiểu Java thích hợp để biểu diễn định danh ghép; nên khai báo **`public`** để sử dụng thuận tiện giữa các lớp.
-2. Có **constructor không tham số** với khả năng truy cập theo hợp đồng JPA; cách portable và dễ hiểu là khai báo `public` constructor không tham số.
-3. **Implements `java.io.Serializable`** theo yêu cầu của lớp khóa chính.
-4. Triển khai `equals()` và `hashCode()` dựa trên **tất cả thành phần khóa**, để các giá trị định danh bằng nhau được so sánh nhất quán.
-5. Kiểu của từng thành phần phải phù hợp với ánh xạ định danh của entity và kiểu dữ liệu database.
-6. Giá trị khóa đã dùng để định danh một entity nên **ổn định**, tránh tự ý sửa các thành phần khóa sau khi entity đã được lưu và quản lý.
+1. Be an appropriate Java type for representing a composite identifier; declare it **`public`** for convenient access across classes.
+2. Have a **no-arg constructor** with visibility matching the JPA contract; declaring a `public` no-arg constructor is portable and straightforward.
+3. **Implement `java.io.Serializable`** as required for primary key classes.
+4. Implement `equals()` and `hashCode()` using **all key components**, so equal identifier values compare consistently.
+5. Each component's type must match the entity's identity mapping and the database data type.
+6. Key values used to identify an entity should remain **stable**; avoid arbitrarily mutating key components after an entity is saved and managed.
 
-Với entity cần tính di động giữa các JPA provider, việc giữ lớp khóa đơn giản, không phụ thuộc vào bean/service, và dùng các kiểu giá trị thông dụng như `Long`, `Integer` hoặc `String` thường là thiết kế an toàn.
+For entities requiring portability across JPA providers, keeping the key class simple, free of bean/service dependencies, and backed by common value types such as `Long`, `Integer`, or `String` is a safe design.
 
-### 2.1. Vì sao equals() và hashCode() rất quan trọng?
+### 2.1. Why Are equals() and hashCode() Critical?
 
-Hai instance lớp khóa có cùng `orderId` và `lineNumber` phải được coi là **cùng giá trị định danh**:
+Two key class instances with the same `orderId` and `lineNumber` must be treated as **the same identifier value**:
 
 ```java
 OrderLineId first = new OrderLineId(1001L, 1);
 OrderLineId second = new OrderLineId(1001L, 1);
 
-System.out.println(first == second);      // false: hai object khác nhau
-System.out.println(first.equals(second)); // true: cùng giá trị khóa
+System.out.println(first == second);      // false: two distinct objects
+System.out.println(first.equals(second)); // true: same key value
 ```
 
-Nếu lớp khóa chỉ giữ `equals()` và `hashCode()` mặc định từ `Object`, các bản sao có cùng dữ liệu thường bị coi là khác nhau. Điều đó vi phạm yêu cầu về **value equality** của primary key class và ảnh hưởng đến cách ứng dụng xử lý định danh, tập hợp `HashSet`, `HashMap` và cơ chế nhận diện identity của provider.
+If the key class retains the default `equals()` and `hashCode()` from `Object`, copies carrying identical data are treated as distinct. That violates the **value equality** requirement for primary key classes and disrupts how the application handles identifiers, `HashSet`, `HashMap`, and the provider's identity resolution.
 
-`hashCode()` phải nhất quán với `equals()`: hai khóa bằng nhau phải có cùng hash code. Khóa chính ghép chỉ sử dụng `orderId` để so sánh mà bỏ qua `lineNumber` cũng là lỗi, vì nhiều dòng của một đơn hàng có cùng `orderId`.
+`hashCode()` must stay consistent with `equals()`: two equal keys must produce the same hash code. A composite primary key that compares only `orderId` while ignoring `lineNumber` is also broken, because multiple lines of one order share the same `orderId`.
 
-## 3. @IdClass: lớp khóa phải khớp với các thuộc tính @Id của entity
+## 3. @IdClass: The Key Class Must Match the Entity's @Id Attributes
 
-Đây là cách thể hiện rõ nhất quy tắc “lớp khóa và thuộc tính entity phải tương ứng”.
+This most clearly illustrates the rule that "the key class and entity attributes must correspond."
 
-Với `@IdClass(OrderLineId.class)`, entity khai báo **từng thành phần khóa** bằng `@Id`. Lớp `OrderLineId` chứa những thành phần có **cùng tên và kiểu Java** tương ứng.
+With `@IdClass(OrderLineId.class)`, the entity declares **each key component** using `@Id`. `OrderLineId` contains components with the **exact same Java names and types**.
 
-### 3.1. Lớp khóa OrderLineId
+### 3.1. The OrderLineId Key Class
 
 ```java
 package com.example.orders;
@@ -101,7 +101,7 @@ public class OrderLineId implements Serializable {
     private Integer lineNumber;
 
     public OrderLineId() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public OrderLineId(Long orderId, Integer lineNumber) {
@@ -136,9 +136,9 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-`OrderLineId` là một **lớp giá trị khóa**, không phải entity độc lập. Nó không cần `@Entity` và không có bảng riêng. Trong cách dùng `@IdClass` này, lớp khóa cũng **không bắt buộc có `@Embeddable`**. Vai trò của nó là gom các giá trị của những thuộc tính `@Id` đã được khai báo trực tiếp trên entity.
+`OrderLineId` is a **key value class**, not a standalone entity. It needs no `@Entity` and has no separate table. In this `@IdClass` pattern, the key class also **does not require `@Embeddable`**. Its role is to aggregate the values of the `@Id` attributes declared directly on the entity.
 
-### 3.2. Entity có các @Id tương ứng
+### 3.2. Entity with Matching @Id Attributes
 
 ```java
 package com.example.orders;
@@ -199,16 +199,16 @@ public class OrderLine {
 }
 ```
 
-Ở hai lớp này, các thành phần định danh tương ứng như sau:
+Across these two classes, the identity components correspond as follows:
 
-| Thuộc tính khóa trong entity | Thành phần lớp `OrderLineId` | Kiểu Java | Cột database |
+| Key Attribute in Entity | Component in `OrderLineId` | Java Type | Database Column |
 | --- | --- | --- | --- |
-| `OrderLine.orderId` có `@Id` | `OrderLineId.orderId` | `Long` | `order_id` |
-| `OrderLine.lineNumber` có `@Id` | `OrderLineId.lineNumber` | `Integer` | `line_number` |
+| `OrderLine.orderId` with `@Id` | `OrderLineId.orderId` | `Long` | `order_id` |
+| `OrderLine.lineNumber` with `@Id` | `OrderLineId.lineNumber` | `Integer` | `line_number` |
 
-Tương ứng **theo tên Java** là `orderId ↔ orderId` và `lineNumber ↔ lineNumber`. Các tên cột `order_id`, `line_number` được xác định bằng `@Column`, nên **không buộc phải trùng với tên field Java**.
+The correspondence **by Java name** is `orderId ↔ orderId` and `lineNumber ↔ lineNumber`. Column names `order_id` and `line_number` are specified by `@Column`, so **they do not have to match the Java field names**.
 
-Ví dụ một key hợp lệ:
+Example of a valid key lookup:
 
 ```java
 OrderLineId key = new OrderLineId(1001L, 2);
@@ -220,49 +220,49 @@ if (line != null) {
 }
 ```
 
-`find()` nhận **instance `OrderLineId`**, không nhận riêng `1001L` hoặc `2`, vì khóa chính của `OrderLine` là cặp hai giá trị.
+`find()` accepts an **`OrderLineId` instance**, not `1001L` or `2` separately, because `OrderLine`'s primary key is the pair of values.
 
-### 3.3. Những yêu cầu tương ứng cụ thể khi dùng @IdClass
+### 3.3. Specific Correspondence Rules for @IdClass
 
-Với khóa cơ bản như `Long` hoặc `Integer`, cần kiểm tra các cặp sau:
+For basic key types like `Long` or `Integer`, verify these pairs:
 
-- **Số thành phần khóa**: mọi thành phần `@Id` của entity phải được biểu diễn trong lớp khóa; lớp khóa cũng không được đưa thêm thành phần không tương ứng.
-- **Tên**: `orderId` của entity tương ứng `orderId` trong lớp khóa, kể cả khi cột SQL tên `order_id`.
-- **Kiểu Java**: `Long` tương ứng `Long`; không tự ý đổi lớp khóa thành `String` dù database có thể chuyển đổi chuỗi thành số.
-- **Access type**: nếu entity dùng field access, metadata ánh xạ nằm trên field; nếu dùng property access, JPA sử dụng getter/setter. Cách biểu diễn lớp khóa phải tuân thủ quy tắc của kiểu truy cập tương ứng.
-- **Identity equality**: `equals()` và `hashCode()` sử dụng cả hai thành phần, với semantics tương thích giá trị khóa database.
+- **Number of key components**: every `@Id` component of the entity must be represented in the key class; the key class must not introduce extra unmatched components.
+- **Name**: `orderId` on the entity corresponds to `orderId` in the key class, even when the SQL column is named `order_id`.
+- **Java type**: `Long` corresponds to `Long`; do not change the key class field to `String` even if the database can convert strings to numbers.
+- **Access type**: if the entity uses field access, mapping metadata resides on fields; if it uses property access, JPA uses getters/setters. The key class representation must follow the rules of the active access type.
+- **Identity equality**: `equals()` and `hashCode()` use both components, with semantics compatible with database key values.
 
-Ví dụ không hợp lệ do **không khớp tên**:
+Invalid example due to **name mismatch**:
 
 ```java
-// Trong OrderLine:
+// In OrderLine:
 @Id
 private Long orderId;
 
-// Trong lớp khóa — sai tên:
+// In the key class — wrong name:
 private Long orderID;
 ```
 
-`orderID` và `orderId` là hai tên Java khác nhau. `@Column(name = "order_id")` trên entity không sửa được sai lệch đó.
+`orderID` and `orderId` are two different Java names. `@Column(name = "order_id")` on the entity does not fix that mismatch.
 
-Ví dụ không hợp lệ do **không khớp kiểu**:
+Invalid example due to **type mismatch**:
 
 ```java
-// Trong OrderLine:
+// In OrderLine:
 @Id
 private Integer lineNumber;
 
-// Trong OrderLineId — sai kiểu:
+// In OrderLineId — wrong type:
 private String lineNumber;
 ```
 
-Dù giá trị `"2"` có thể chuyển thành số 2 bằng Java, quy tắc matching yêu cầu kiểu đúng theo mapping của các thành phần khóa.
+Even though `"2"` can be parsed to 2 in Java, matching rules require exact types aligned with the mapped key components.
 
-## 4. @EmbeddedId: tương ứng qua một thuộc tính khóa nhúng
+## 4. @EmbeddedId: Correspondence Through an Embedded Key Attribute
 
-`@EmbeddedId` biểu diễn khóa ghép bằng một thuộc tính của entity có kiểu là lớp `@Embeddable`. Khác với `@IdClass`, các field `orderId` và `lineNumber` **nằm trong object khóa**, thay vì phải khai báo thành hai field `@Id` độc lập trên entity.
+`@EmbeddedId` represents a composite key using one entity attribute typed as an `@Embeddable` class. Unlike `@IdClass`, `orderId` and `lineNumber` **live inside the key object**, rather than being declared as two independent `@Id` fields on the entity.
 
-### 4.1. Định nghĩa lớp khóa nhúng
+### 4.1. Defining the Embedded Key Class
 
 ```java
 package com.example.orders;
@@ -317,7 +317,7 @@ public class OrderLineKey implements Serializable {
 }
 ```
 
-### 4.2. Entity sử dụng @EmbeddedId
+### 4.2. Entity Using @EmbeddedId
 
 ```java
 package com.example.orders;
@@ -365,9 +365,9 @@ public class OrderLine {
 }
 ```
 
-**Đây là phương án mapping thay thế cho ví dụ `@IdClass`**, không phải hai phiên bản `OrderLine` được đưa vào cùng persistence unit đồng thời.
+**This is an alternative mapping to the `@IdClass` example**, not two versions of `OrderLine` to register in the same persistence unit simultaneously.
 
-Tương ứng lúc này được biểu diễn:
+The correspondence is now expressed as:
 
 ```text
 OrderLine
@@ -381,7 +381,7 @@ OrderLine
   quantity    : int       --> order_lines.quantity
 ```
 
-Entity **không cần** khai báo thêm:
+The entity **does not need** to also declare:
 
 ```java
 @Id
@@ -391,9 +391,9 @@ private Long orderId;
 private Integer lineNumber;
 ```
 
-vì các thành phần khóa đã nằm trong thuộc tính `@EmbeddedId`. Việc trộn `@EmbeddedId` với những `@Id` độc lập trong cùng entity thường là mapping không đúng cho mô hình định danh này.
+because the key components already reside inside the `@EmbeddedId` attribute. Mixing `@EmbeddedId` with standalone `@Id` fields in the same entity is normally an invalid mapping for this identity model.
 
-### 4.3. Tạo, lưu và tìm entity với EmbeddedId
+### 4.3. Creating, Persisting, and Finding an Entity with EmbeddedId
 
 ```java
 OrderLineKey key = new OrderLineKey(1001L, 2);
@@ -401,14 +401,14 @@ OrderLine line = new OrderLine(key, "MOUSE", 1);
 
 entityManager.persist(line);
 
-// Sau đó, trong ngữ cảnh EntityManager phù hợp:
+// Later, within an appropriate EntityManager context:
 OrderLine found = entityManager.find(
     OrderLine.class,
     new OrderLineKey(1001L, 2)
 );
 ```
 
-Nếu cần truy vấn theo một thành phần khóa bằng JPQL:
+To query by a single key component with JPQL:
 
 ```java
 List<OrderLine> lines = entityManager.createQuery(
@@ -421,33 +421,33 @@ List<OrderLine> lines = entityManager.createQuery(
     .getResultList();
 ```
 
-Với `@IdClass`, đường dẫn JPQL tương ứng sẽ là `l.orderId` và `l.lineNumber`, vì hai thuộc tính khóa nằm trực tiếp trên entity.
+With `@IdClass`, the corresponding JPQL paths would be `l.orderId` and `l.lineNumber`, because the two key attributes sit directly on the entity.
 
-## 5. Bảng đối chiếu @IdClass và @EmbeddedId
+## 5. Comparison Table: @IdClass and @EmbeddedId
 
-| Nội dung | `@IdClass` | `@EmbeddedId` |
+| Aspect | `@IdClass` | `@EmbeddedId` |
 | --- | --- | --- |
-| Khai báo trên entity | `@IdClass(Key.class)` ở lớp, `@Id` trên từng thành phần khóa. | `@EmbeddedId` trên một thuộc tính kiểu lớp khóa. |
-| Vị trí các thành phần khóa | Trực tiếp trên entity và có bản tương ứng trong lớp khóa. | Bên trong object khóa nhúng. |
-| Yêu cầu tên/kiểu | **Tên và kiểu** của các thành phần lớp khóa phải khớp thuộc tính `@Id` tương ứng, trừ quy tắc đặc biệt cho association. | Entity có thuộc tính `@EmbeddedId` đúng kiểu lớp khóa; các thuộc tính trong `@Embeddable` ánh xạ tới cột khóa. |
-| Lớp khóa | Không nhất thiết cần `@Embeddable`. | Phải được khai báo kiểu nhúng bằng `@Embeddable`. |
-| Tên cột | Thường khai báo bằng `@Column` trên các field `@Id` của entity. | Thường khai báo bằng `@Column` trong lớp khóa hoặc `@AttributeOverride` ở nơi nhúng. |
-| Đường dẫn JPQL | `l.orderId`, `l.lineNumber`. | `l.id.orderId`, `l.id.lineNumber`. |
-| `EntityManager.find()` | Nhận instance của lớp `@IdClass`. | Nhận instance của lớp `@Embeddable` được dùng làm `@EmbeddedId`. |
-| Quan hệ là thành phần khóa | Có quy tắc khớp kiểu đặc biệt khi `@Id` đặt trên association. | Thường phối hợp các giá trị khóa cơ bản với `@MapsId` trên association. |
+| Declaration on entity | `@IdClass(Key.class)` on the class, `@Id` on each key component. | `@EmbeddedId` on a single attribute typed as the key class. |
+| Location of key components | Directly on the entity with corresponding fields in the key class. | Inside the embedded key object. |
+| Name/type requirements | **Names and types** of key class components must match the corresponding `@Id` attributes, except for the association special rule. | Entity has an `@EmbeddedId` attribute of the key class type; attributes inside `@Embeddable` map to key columns. |
+| Key class | Does not require `@Embeddable`. | Must be declared as an embeddable type using `@Embeddable`. |
+| Column names | Typically declared with `@Column` on the entity's `@Id` fields. | Typically declared with `@Column` in the key class or `@AttributeOverride` at the embed site. |
+| JPQL path | `l.orderId`, `l.lineNumber`. | `l.id.orderId`, `l.id.lineNumber`. |
+| `EntityManager.find()` | Accepts an instance of the `@IdClass`. | Accepts an instance of the `@Embeddable` class used as `@EmbeddedId`. |
+| Association as key component | Has special type-matching rules when `@Id` is placed on an association. | Usually pairs basic key values with `@MapsId` on the association. |
 
-Cả hai mô hình đều có thể đại diện **cùng một primary key trong database**. Chọn một mô hình dựa trên cách domain truy cập định danh và cấu trúc quan hệ, rồi sử dụng nhất quán trong entity.
+Both models can represent **the exact same primary key in the database**. Choose one based on how your domain accesses identity and structures relationships, and apply it consistently across the entity.
 
-## 6. Điểm đặc biệt: khóa ghép chứa quan hệ đến entity khác
+## 6. Special Case: Composite Key Containing an Association to Another Entity
 
-Quy tắc “tên và kiểu hoàn toàn giống nhau” của `@IdClass` có một trường hợp cần hiểu cẩn thận: **thành phần khóa trên entity là quan hệ `@ManyToOne` hoặc `@OneToOne`**.
+The "exact same name and type" rule for `@IdClass` has one case requiring careful attention: **a key component on the entity is a `@ManyToOne` or `@OneToOne` association**.
 
-Giả sử bảng đăng ký khóa học `enrollments` được định danh bằng cặp:
+Suppose the course enrollment table `enrollments` is identified by the pair:
 
-- `student_id` trỏ đến sinh viên.
-- `course_id` trỏ đến khóa học.
+- `student_id` pointing to the student.
+- `course_id` pointing to the course.
 
-Mỗi sinh viên chỉ được đăng ký một lần trong mỗi khóa học.
+Each student may enroll at most once per course.
 
 ```sql
 CREATE TABLE students (
@@ -468,9 +468,9 @@ CREATE TABLE enrollments (
 );
 ```
 
-### 6.1. Các entity được tham chiếu
+### 6.1. Referenced Entities
 
-Hai entity được minh họa với khóa chính đơn kiểu `Long`, đã có dữ liệu được tạo trước:
+Both entities are illustrated with a single `Long` primary key, assuming records already exist:
 
 ```java
 import jakarta.persistence.Column;
@@ -520,11 +520,11 @@ public class Course {
 }
 ```
 
-Lược bỏ các constructor phục vụ tạo sinh viên và khóa học để tập trung vào ánh xạ quan hệ và định danh của `Enrollment`.
+Constructors for creating students and courses are omitted to keep focus on relationship mapping and `Enrollment` identity.
 
-### 6.2. @IdClass khi @Id đặt trên @ManyToOne
+### 6.2. @IdClass When @Id Is Placed on @ManyToOne
 
-Entity `Enrollment` có thể trực tiếp dùng hai association làm thành phần khóa:
+The `Enrollment` entity can directly use both associations as key components:
 
 ```java
 import java.time.LocalDate;
@@ -568,7 +568,7 @@ public class Enrollment {
 }
 ```
 
-**Lớp khóa không dùng `Student` và `Course` làm kiểu của hai field**. Vì `Student` và `Course` có định danh cơ bản `Long`, lớp `EnrollmentPk` phải dùng kiểu ID tương ứng:
+**The key class does not use `Student` and `Course` as the types of its two fields.** Because `Student` and `Course` have basic `Long` identifiers, `EnrollmentPk` must use the corresponding ID types:
 
 ```java
 import java.io.Serializable;
@@ -607,29 +607,29 @@ public class EnrollmentPk implements Serializable {
 }
 ```
 
-Bảng tương ứng:
+Correspondence table:
 
-| Thành phần `@Id` trên Enrollment | Kiểu trên entity | Trường trong EnrollmentPk | Kiểu trong lớp khóa |
+| `@Id` Component on Enrollment | Type on Entity | Field in EnrollmentPk | Type in Key Class |
 | --- | --- | --- | --- |
-| `student` | `Student` (`@ManyToOne`) | `student` | `Long`, kiểu khóa chính của `Student` |
-| `course` | `Course` (`@ManyToOne`) | `course` | `Long`, kiểu khóa chính của `Course` |
+| `student` | `Student` (`@ManyToOne`) | `student` | `Long`, the primary key type of `Student` |
+| `course` | `Course` (`@ManyToOne`) | `course` | `Long`, the primary key type of `Course` |
 
-**Tên vẫn phải khớp**: `student ↔ student`, `course ↔ course`. Nhưng **kiểu của thành phần lớp khóa là kiểu định danh của entity được tham chiếu**, không phải kiểu entity tham chiếu.
+**Names must still match**: `student ↔ student`, `course ↔ course`. However, **the type of the key class component is the identifier type of the referenced entity**, not the referenced entity type itself.
 
-Đây là quy tắc đặc thù cho **derived identity** trong JPA. Nếu entity được tham chiếu có khóa ghép, thành phần tương ứng trong lớp khóa của entity phụ thuộc sẽ dùng **kiểu lớp khóa chính** của entity được tham chiếu theo quy tắc JPA, thay vì `Long`.
+This is a specific rule for **derived identity** in JPA. If the referenced entity itself has a composite key, the corresponding component in the dependent entity's key class uses the **primary key class type** of the referenced entity per JPA rules, rather than `Long`.
 
-Ví dụ tìm bản ghi:
+Lookup example:
 
 ```java
 EnrollmentPk key = new EnrollmentPk(10L, 501L);
 Enrollment enrollment = entityManager.find(Enrollment.class, key);
 ```
 
-Không nên thay tên `student` thành `studentId` trong `EnrollmentPk` khi thuộc tính `@Id` trên entity vẫn được đặt tên `student`; hai tên sẽ không tương ứng.
+Do not rename `student` to `studentId` in `EnrollmentPk` while the `@Id` attribute on the entity is still named `student`; the names will no longer correspond.
 
-### 6.3. Phương án thay thế: @EmbeddedId kết hợp @MapsId
+### 6.3. Alternative: @EmbeddedId Combined with @MapsId
 
-Vẫn với bảng `enrollments`, có thể dùng khóa nhúng chứa hai khóa ngoại dạng scalar:
+Still using the `enrollments` table, you can use an embedded key holding two scalar foreign keys:
 
 ```java
 import java.io.Serializable;
@@ -682,7 +682,7 @@ public class EnrollmentId implements Serializable {
 }
 ```
 
-Entity tương ứng:
+Corresponding entity:
 
 ```java
 import java.time.LocalDate;
@@ -733,36 +733,36 @@ public class Enrollment {
 }
 ```
 
-**Đây là phương án `Enrollment` thay thế cho cách `@IdClass` ở mục trước**, không đặt cả hai class `Enrollment` vào cùng package/persistence unit trong một dự án.
+**This is an alternative `Enrollment` design to the `@IdClass` version in the previous subsection**; do not place both `Enrollment` classes in the same package/persistence unit in one project.
 
-Ý nghĩa của `@MapsId`:
+Meaning of `@MapsId`:
 
-- `@MapsId("studentId")` nói rằng association `student` cung cấp định danh cho **thành phần `studentId`** trong `EnrollmentId`.
-- `@MapsId("courseId")` nói rằng association `course` cung cấp định danh cho **thành phần `courseId`**.
-- `@JoinColumn(name = "student_id")` và `@JoinColumn(name = "course_id")` xác định cột khóa ngoại.
-- `EnrollmentId` là lớp khóa gồm hai giá trị scalar; nó **không cần chứa tham chiếu `Student` hoặc `Course`**.
+- `@MapsId("studentId")` states that the `student` association supplies the identifier for **the `studentId` component** in `EnrollmentId`.
+- `@MapsId("courseId")` states that the `course` association supplies the identifier for **the `courseId` component**.
+- `@JoinColumn(name = "student_id")` and `@JoinColumn(name = "course_id")` specify the foreign key columns.
+- `EnrollmentId` is a key class of two scalar values; it **does not need references to `Student` or `Course`**.
 
-Ở ví dụ constructor, giả định `Student` và `Course` đã tồn tại và có ID hợp lệ. Nếu ID của parent chưa được cấp, không nên đọc `getId()` rồi giả định ngay có giá trị để tạo khóa; cần thiết kế quy trình persist/flush và ranh giới transaction thích hợp.
+The constructor example assumes `Student` and `Course` already exist and have valid IDs. If a parent's ID has not yet been assigned, do not read `getId()` assuming a value already exists to build the key; design an appropriate persist/flush flow and transaction boundary.
 
-Đối chiếu tên trong hai cách:
+Comparing naming in the two approaches:
 
-| Mô hình | Tên thuộc tính trên entity | Tên thành phần lớp khóa |
+| Model | Attribute Names on Entity | Component Names in Key Class |
 | --- | --- | --- |
-| `@IdClass` với association `@Id` | `student`, `course` | `student`, `course` (kiểu `Long` theo ID của parent) |
-| `@EmbeddedId` + `@MapsId` | `id`; association `student`, `course` | `id.studentId`, `id.courseId`; chuỗi trong `@MapsId` khớp tên **bên trong embedded key** |
+| `@IdClass` with `@Id` associations | `student`, `course` | `student`, `course` (type `Long` matching parent ID) |
+| `@EmbeddedId` + `@MapsId` | `id`; associations `student`, `course` | `id.studentId`, `id.courseId`; string in `@MapsId` matches property **inside the embedded key** |
 
-Hai cách dùng tên khác nhau vì **quy tắc ánh xạ khác nhau**. Không thể lấy một lớp khóa viết cho `@IdClass` rồi đổi annotation thành `@EmbeddedId` mà không thiết kế lại cấu trúc entity và các tên thuộc tính liên quan.
+The two approaches use different names because their **mapping rules differ**. You cannot take a key class written for `@IdClass`, swap the annotation to `@EmbeddedId`, and expect it to work without redesigning the entity structure and related property names.
 
-## 7. Field access và property access ảnh hưởng quy tắc tương ứng
+## 7. Field Access and Property Access Affect Correspondence Rules
 
-JPA có hai cách truy cập trạng thái:
+JPA has two ways to access state:
 
-- **Field access**: JPA đọc field trực tiếp; annotation như `@Id` nằm trên field.
-- **Property access**: JPA dùng JavaBean getter/setter; annotation như `@Id` nằm trên getter.
+- **Field access**: JPA reads fields directly; annotations such as `@Id` sit on fields.
+- **Property access**: JPA uses JavaBean getters/setters; annotations such as `@Id` sit on getters.
 
-Khi sử dụng `@IdClass`, tên thành phần khóa cần tương ứng với **thuộc tính persistent mà JPA nhận biết**. Với property access, tên property phát sinh từ getter: `getOrderId()` tương ứng property `orderId`, không phải `getOrderId`.
+When using `@IdClass`, key component names must correspond to the **persistent properties recognized by JPA**. With property access, the property name is derived from the getter: `getOrderId()` corresponds to property `orderId`, not `getOrderId`.
 
-Ví dụ property access tường minh:
+Explicit property access example:
 
 ```java
 import jakarta.persistence.Access;
@@ -801,13 +801,13 @@ public class OrderLine {
 }
 ```
 
-Lớp `OrderLineId` vẫn cần các thành phần `orderId` kiểu `Long` và `lineNumber` kiểu `Integer`. Trong property access, đừng tùy ý đặt `@Id` vào backing field rồi kỳ vọng provider vẫn sử dụng nó nếu chưa có `@Access` thích hợp.
+`OrderLineId` still needs components `orderId` of type `Long` and `lineNumber` of type `Integer`. Under property access, do not place `@Id` arbitrarily on a backing field expecting the provider to use it without appropriate `@Access` configuration.
 
-Với `@EmbeddedId`, access type của lớp `@Embeddable` được xác định theo quy tắc truy cập JPA của nơi nhúng, trừ khi cấu hình `@Access` rõ ràng. Vì vậy, hãy tổ chức `@Column`, `@AttributeOverride` và các annotation tại vị trí mà JPA thực sự sử dụng.
+With `@EmbeddedId`, the access type of the `@Embeddable` class follows JPA's access rules at the embed site unless `@Access` is configured explicitly. Therefore, place `@Column`, `@AttributeOverride`, and annotations where JPA actually inspects them.
 
-## 8. Tên thuộc tính Java không nhất thiết trùng tên cột SQL
+## 8. Java Property Names Need Not Match SQL Column Names
 
-Quy tắc tương ứng của `@IdClass` yêu cầu tên Java tương ứng, nhưng tên cột database có thể được đặt khác:
+`@IdClass` correspondence requires Java names to match, while database column names can differ:
 
 ```java
 // Entity
@@ -817,53 +817,53 @@ private Integer lineNumber;
 ```
 
 ```java
-// Lớp OrderLineId
+// OrderLineId class
 private Integer lineNumber;
 ```
 
-Đây vẫn là cặp tên hợp lệ vì **cả hai thuộc tính Java đều tên `lineNumber`**. Cột database `line_no` được quyết định bởi mapping.
+This remains a valid pair because **both Java properties are named `lineNumber`**. The database column `line_no` is determined by the mapping.
 
-Ngược lại, nếu lớp khóa dùng `lineNo` chỉ vì database đặt cột `line_no`:
+Conversely, if the key class uses `lineNo` solely because the database column is `line_no`:
 
 ```java
-// Sai với @IdClass nếu entity vẫn dùng lineNumber:
+// Wrong with @IdClass if the entity still uses lineNumber:
 private Integer lineNo;
 ```
 
-thì quy tắc tên không còn khớp.
+then the naming rule no longer matches.
 
-Với `@EmbeddedId`, tên field trong lớp `@Embeddable` đóng vai trò các đường dẫn thuộc tính như `id.lineNumber`. Có thể dùng `@Column(name = ...)` trong key class hoặc `@AttributeOverride` tại vị trí nhúng nếu cần điều chỉnh cột mà không đổi cấu trúc Java.
+With `@EmbeddedId`, field names inside `@Embeddable` form property paths like `id.lineNumber`. You can use `@Column(name = ...)` in the key class or `@AttributeOverride` at the embed site to adjust columns without changing Java structure.
 
-## 9. Sai lệch kiểu và các trường hợp dễ gây nhầm
+## 9. Type Mismatches and Easily Confused Cases
 
-### 9.1. Long không tự động tương ứng String
+### 9.1. Long Does Not Automatically Match String
 
 ```java
 // Entity:
 @Id
 private Long orderId;
 
-// IdClass không khớp:
+// Mismatched IdClass:
 private String orderId;
 ```
 
-Chuyển đổi `String` sang `Long` ở service layer không thay thế được hợp đồng mapping. Kiểu của thành phần trong `@IdClass` phải phù hợp với persistent ID attribute tương ứng.
+Converting `String` to `Long` in the service layer does not replace the mapping contract. The component type in `@IdClass` must match the corresponding persistent ID attribute.
 
-### 9.2. Không đưa thêm field không thuộc khóa vào IdClass
+### 9.2. Do Not Add Non-Key Fields to IdClass
 
 ```java
-// Entity có @Id trên orderId và lineNumber.
-// Lớp khóa sai:
+// Entity has @Id on orderId and lineNumber.
+// Wrong key class:
 public class OrderLineId implements Serializable {
     private Long orderId;
     private Integer lineNumber;
-    private String productCode; // Không phải thành phần khóa.
+    private String productCode; // Not a key component.
 }
 ```
 
-`productCode` là dữ liệu nghiệp vụ của dòng hàng, nhưng không nằm trong constraint `PRIMARY KEY (order_id, line_number)`. Nó không được thêm vào lớp khóa `@IdClass` như thành phần identity. Nếu thay đổi `productCode` không làm thay đổi danh tính một hàng, nó không thuộc khóa.
+`productCode` is business data of the order line, not part of `PRIMARY KEY (order_id, line_number)`. It must not be added to `@IdClass` as an identity component. If changing `productCode` does not change row identity, it does not belong in the key.
 
-### 9.3. Không bỏ sót thành phần khóa
+### 9.3. Do Not Omit Key Components
 
 ```java
 // Entity:
@@ -873,71 +873,71 @@ private Long orderId;
 @Id
 private Integer lineNumber;
 
-// IdClass sai: thiếu lineNumber.
+// Wrong IdClass: missing lineNumber.
 public class OrderLineId implements Serializable {
     private Long orderId;
 }
 ```
 
-Chỉ có `orderId` sẽ không phân biệt được hai dòng 1 và 2 của cùng đơn hàng. Lớp khóa phải mô tả đầy đủ identity.
+`orderId` alone cannot distinguish lines 1 and 2 of the same order. The key class must describe the complete identity.
 
-### 9.4. Đừng đưa một entity association vào lớp khóa cơ bản
+### 9.4. Do Not Put an Entity Association Inside a Basic Key Class
 
-Với `@IdClass`, nếu `@Id` đặt trên `Student student` có `@ManyToOne`, lớp khóa dùng `Long student` khi `Student` có ID kiểu `Long`. Một lớp khóa chứa `Student student` không phải cách portable để thể hiện quy tắc derived identity cho association này.
+With `@IdClass`, if `@Id` is placed on `Student student` annotated with `@ManyToOne`, the key class uses `Long student` when `Student` has a `Long` ID. A key class holding `Student student` is not a portable way to express derived identity rules for this association.
 
-Nếu muốn một mô hình có hai foreign key scalar tên `studentId` và `courseId`, có thể chọn `@EmbeddedId` + `@MapsId` như ví dụ trước, hoặc tổ chức mapping khác theo hợp đồng JPA.
+If you want a model with two scalar foreign keys named `studentId` and `courseId`, choose `@EmbeddedId` + `@MapsId` as in the earlier example, or organize the mapping according to the JPA contract.
 
-### 9.5. Không trộn khóa ghép với sinh @GeneratedValue một cách tùy tiện
+### 9.5. Do Not Arbitrarily Mix Composite Keys with @GeneratedValue
 
-`@GeneratedValue` được dùng phổ biến cho **khóa chính đơn**. JPA không cung cấp một quy tắc di động tổng quát cho việc tự động sinh một thành phần bất kỳ của khóa ghép trong mọi provider.
+`@GeneratedValue` is commonly used for **single primary keys**. JPA does not define a general portable rule for auto-generating an arbitrary component of a composite key across all providers.
 
-Trong `OrderLine(orderId, lineNumber)`, `lineNumber` thường được nghiệp vụ xác định trong phạm vi đơn hàng; `orderId` có thể lấy từ đơn hàng đã tồn tại. Không nên thêm `@GeneratedValue(strategy = AUTO)` vào một thành phần `@Id` của khóa ghép rồi giả định mọi provider/database sẽ xử lý giống nhau.
+In `OrderLine(orderId, lineNumber)`, `lineNumber` is usually determined by business logic within the order; `orderId` comes from an existing order. Do not place `@GeneratedValue(strategy = AUTO)` on one `@Id` component of a composite key assuming every provider and database handles it identically.
 
-Nếu cần một ID tự sinh độc lập cho từng dòng, có thể cân nhắc **khóa thay thế** (*surrogate key*) và đặt ràng buộc `UNIQUE(order_id, line_number)` cho cặp nghiệp vụ. Đây là một thiết kế khác, cần cân nhắc mục tiêu định danh của domain.
+If each line needs an independent auto-generated ID, consider a **surrogate key** and add a `UNIQUE(order_id, line_number)` constraint for the business pair. That is a different design, and should be evaluated against the domain's identity goals.
 
-## 10. Lớp khóa và tính ổn định sau khi persist
+## 10. Key Classes and Stability After Persist
 
-Giá trị định danh không nên thay đổi khi entity đã được quản lý hoặc đã được lưu.
+Identifier values should not change once an entity is managed or saved.
 
-Giả sử:
+Suppose:
 
 ```java
 OrderLineId id = new OrderLineId(1001L, 1);
 OrderLine line = entityManager.find(OrderLine.class, id);
 ```
 
-Nếu entity tồn tại, nó được nhận diện bằng cặp `(1001, 1)`. Đổi `lineNumber` thành 2 trong một entity đã managed không tương đương cập nhật một thuộc tính bình thường: nó **thay đổi danh tính**. JPA không bảo đảm hỗ trợ việc ứng dụng thay đổi khóa chính của một entity đang tồn tại.
+If the entity exists, it is identified by the pair `(1001, 1)`. Changing `lineNumber` to 2 on a managed entity is not equivalent to a normal attribute update: it **changes identity**. JPA does not guarantee support for applications modifying the primary key of an existing entity.
 
-Cách thiết kế thường là:
+Standard design practices:
 
-- Giữ các thành phần khóa ổn định sau khi tạo entity.
-- Không dùng giá trị thường xuyên biến đổi (ví dụ tên hiển thị) làm thành phần khóa chỉ vì lúc đầu có vẻ duy nhất.
-- Nếu thực sự cần đổi định danh của một hàng, cân nhắc thao tác xóa/tạo lại hoặc một quy trình migration nghiệp vụ được thiết kế riêng, với các ràng buộc khóa ngoại liên quan.
-- Đối với value object khóa, tránh setter công khai khi không cần. Constructor không tham số dành cho JPA vẫn có thể tồn tại, nhưng mã nghiệp vụ nên tạo khóa đầy đủ bằng constructor có tham số hoặc factory method.
+- Keep key components stable after creating the entity.
+- Do not use frequently changing values (such as display names) as key components just because they initially appear unique.
+- If a row's identity truly must change, consider a delete/recreate operation or a dedicated business migration workflow considering foreign key constraints.
+- For key value objects, avoid public setters when unnecessary. The no-arg constructor for JPA can still exist, while business code constructs full keys via parameterized constructors or factory methods.
 
-`equals()` và `hashCode()` của lớp khóa phải dựa trên các giá trị định danh. Nếu thay đổi thành phần sau khi đã đưa khóa vào `HashMap` hoặc `HashSet`, cách tìm lại entry có thể gặp vấn đề vì hash code thay đổi. Đó là một lý do khác để coi lớp khóa như **value object ổn định**.
+`equals()` and `hashCode()` of the key class must rely on the identifying values. Mutating components after placing a key in a `HashMap` or `HashSet` can break lookups because the hash code changes. That is another reason to treat the key class as a **stable value object**.
 
-## 11. Tương ứng giữa khóa Java và constraint của database
+## 11. Correspondence Between Java Keys and Database Constraints
 
-Khi JPA mapping khai báo khóa ghép, database vẫn cần constraint tương ứng.
+When JPA mappings declare a composite key, the database still needs matching constraints.
 
-Ví dụ `@IdClass` hoặc `@EmbeddedId` ở trên đều muốn:
+Both the `@IdClass` and `@EmbeddedId` examples above assume:
 
 ```sql
 PRIMARY KEY (order_id, line_number)
 ```
 
-Nếu bảng database chỉ có:
+If the database table only defines:
 
 ```sql
 PRIMARY KEY (order_id)
 ```
 
-thì dữ liệu có nhiều dòng của cùng một đơn hàng sẽ bị constraint từ chối, dù lớp khóa Java chứa cả hai trường.
+then multiple lines for the same order will be rejected by the constraint, even though the Java key class contains both fields.
 
-Ngược lại, nếu database không hề có primary key hoặc unique constraint, nhiều hàng có thể trùng cặp ID do các writer bên ngoài ghi vào, khiến giả định danh tính của JPA bị phá vỡ.
+Conversely, if the database has no primary key or unique constraint at all, external writers could insert rows with duplicate ID pairs, breaking JPA's identity assumptions.
 
-Cần giữ nhất quán cả ba lớp:
+Keep all three layers aligned:
 
 ```text
 Java entity
@@ -954,45 +954,45 @@ Database table
    PRIMARY KEY (order_id, line_number)
 ```
 
-Với quan hệ `Enrollment`, ngoài primary key ghép, database cũng cần các foreign key phù hợp tới `students(id)` và `courses(id)`. `@MapsId` hoặc `@JoinColumn` biểu diễn quan hệ trong JPA; ràng buộc database giúp dữ liệu luôn tham chiếu đúng khi có những nguồn ghi ngoài JPA.
+For `Enrollment`, beyond the composite primary key, the database also needs proper foreign keys to `students(id)` and `courses(id)`. `@MapsId` or `@JoinColumn` expresses the relationship in JPA; database constraints ensure referential integrity across all write paths, including those outside JPA.
 
-## 12. Lỗi thường gặp khi cấu hình lớp khóa
+## 12. Common Key Class Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều chỉnh |
+| Symptom | Possible Cause | Correction |
 | --- | --- | --- |
-| Provider báo lỗi về `@IdClass` khi khởi động. | Thiếu thành phần trong lớp khóa, tên hoặc kiểu Java không khớp. | Đối chiếu từng thuộc tính `@Id` với trường/property tương ứng của lớp khóa. |
-| Provider không nhận biết primary key của entity. | Quên `@Id`, sai access type hoặc trộn mapping `@EmbeddedId`/`@Id`. | Chọn một mô hình khóa và đặt annotation ở điểm truy cập phù hợp. |
-| `find()` không tìm được entity dù biết một phần ID. | Chỉ truyền một giá trị hoặc tạo key thiếu một thành phần. | Tạo key class với **đầy đủ các giá trị khóa**. |
-| Có hai key cùng dữ liệu nhưng `equals()` trả false. | Lớp khóa thiếu hoặc viết sai `equals()`/`hashCode()`. | So sánh tất cả thành phần định danh, không dựa trên identity tham chiếu. |
-| Khóa chứa `@ManyToOne` báo kiểu không tương ứng. | IdClass dùng loại association object thay vì loại khóa của entity tham chiếu. | Dùng tên association nhưng kiểu PK của entity tham chiếu theo quy tắc derived identity. |
-| `@MapsId("student")` không hoạt động khi embedded key đặt tên `studentId`. | Chuỗi `@MapsId` không khớp tên thuộc tính trong embedded key. | Sửa thành `@MapsId("studentId")`. |
-| Persist association phụ thuộc không có ID hợp lệ. | Parent entity chưa được persist/cấp ID; logic khởi tạo composite ID quá sớm. | Xác định trước vòng đời parent và cách tạo derived identity trong transaction. |
-| SQL insert/update vi phạm constraint. | Mapping Java và schema database khác nhau hoặc dữ liệu khóa trùng. | Kiểm tra tên cột, khóa chính/khóa ngoại, dữ liệu thực tế và migration. |
-| JPA hoạt động khác sau đổi provider. | Dùng cơ chế không portable cho sinh một phần khóa hoặc relationship trong key. | Dùng `@IdClass`/`@EmbeddedId`/`@MapsId` theo quy tắc JPA được hỗ trợ. |
+| Provider fails at startup complaining about `@IdClass`. | Missing component in key class, or mismatched Java name or type. | Compare each `@Id` attribute against the corresponding key class field/property. |
+| Provider fails to recognize the entity's primary key. | Missing `@Id`, wrong access type, or mixed `@EmbeddedId`/`@Id` mappings. | Pick one key model and place annotations on the active access target. |
+| `find()` fails to locate entity despite knowing part of the ID. | Passed a single value or constructed a key missing a component. | Construct the key class with **all key values**. |
+| Two keys with identical data return false from `equals()`. | Key class lacks `equals()`/`hashCode()` or implements them incorrectly. | Compare all identity components rather than relying on reference identity. |
+| Key containing `@ManyToOne` reports type mismatch. | IdClass uses the association object type instead of the referenced entity's key type. | Keep the association name but use the referenced entity's PK type per derived identity rules. |
+| `@MapsId("student")` fails when embedded key defines `studentId`. | `@MapsId` string does not match the property name inside the embedded key. | Change to `@MapsId("studentId")`. |
+| Persisting dependent association fails without a valid ID. | Parent entity has not been persisted/assigned an ID; composite ID constructed too early. | Establish parent lifecycle and derived identity creation within the transaction. |
+| SQL insert/update violates constraints. | Java mapping and database schema disagree, or key data collides. | Inspect column names, primary/foreign keys, actual data, and migrations. |
+| JPA behaves differently after switching providers. | Used non-portable mechanisms for partial key generation or relationships inside keys. | Use `@IdClass`/`@EmbeddedId`/`@MapsId` following standard JPA rules. |
 
-## 13. Thực hành: chọn đúng mapping theo mô hình
+## 13. Practice: Choosing the Right Mapping for the Model
 
-### Tình huống A — Hai thành phần khóa là giá trị đơn
+### Scenario A — Two Key Components Are Scalar Values
 
-Bảng `order_lines` có `order_id` và `line_number`, cả hai là giá trị khóa scalar. Có thể dùng:
+Table `order_lines` has `order_id` and `line_number`, both scalar key values. You can use:
 
-- `@IdClass` nếu muốn truy cập trực tiếp `line.orderId` và `line.lineNumber`.
-- `@EmbeddedId` nếu muốn truyền một đối tượng `OrderLineKey` như value object đầy đủ.
+- `@IdClass` if you want direct access to `line.orderId` and `line.lineNumber`.
+- `@EmbeddedId` if you want to pass an `OrderLineKey` object as a complete value object.
 
-Dù chọn cách nào, cột `order_id` phải được định nghĩa đúng kiểu với `Long` và `line_number` phù hợp `Integer` ở Java, đồng thời constraint database phải bao phủ cả hai cột.
+Either way, `order_id` must align with `Long` and `line_number` with `Integer` in Java, and database constraints must cover both columns.
 
-### Tình huống B — Khóa phụ thuộc định danh của parent entity
+### Scenario B — Key Depends on Parent Entity Identity
 
-Bảng `enrollments` được nhận diện bởi `(student_id, course_id)`:
+Table `enrollments` is identified by `(student_id, course_id)`:
 
-- Với `@IdClass` và `@Id @ManyToOne Student student`, lớp khóa sử dụng trường `student` kiểu **`Long`** nếu `Student` có primary key kiểu `Long`.
-- Với `@EmbeddedId`, lớp khóa có thể chứa `studentId` và `courseId` kiểu `Long`; dùng `@MapsId("studentId")`, `@MapsId("courseId")` trên các association.
+- With `@IdClass` and `@Id @ManyToOne Student student`, the key class uses field `student` of type **`Long`** if `Student` has a `Long` primary key.
+- With `@EmbeddedId`, the key class can hold `studentId` and `courseId` of type `Long`, using `@MapsId("studentId")` and `@MapsId("courseId")` on the associations.
 
-Điểm cốt lõi: **sự tương ứng có thể nhìn khác nhau giữa hai cách ánh xạ, nhưng vẫn phải mô tả cùng primary key của hàng database**.
+Core point: **correspondence looks different between the two mappings, yet both must describe the same database row primary key**.
 
-### Tình huống C — Khóa ghép đang thay đổi thường xuyên
+### Scenario C — Composite Key Changing Frequently
 
-Nếu `lineNumber` cần đổi do sắp xếp lại các dòng đơn hàng, việc dùng nó làm thành phần khóa chính có thể khiến identity không ổn định và các quan hệ tham chiếu phức tạp. Một lựa chọn là:
+If `lineNumber` changes when reordering order lines, using it as a primary key component makes identity unstable and referencing relationships complex. One option is:
 
 ```sql
 CREATE TABLE order_lines (
@@ -1006,48 +1006,48 @@ CREATE TABLE order_lines (
 );
 ```
 
-Ở đây JPA có thể dùng `@Id @GeneratedValue` cho `id` và vẫn giữ ràng buộc nghiệp vụ trên cặp `(order_id, line_number)`. Đây **không còn là khóa chính ghép** theo mô hình ban đầu, nhưng có thể phù hợp hơn nếu vị trí dòng thường xuyên thay đổi.
+Here JPA can use `@Id @GeneratedValue` for `id` while preserving the business constraint on `(order_id, line_number)`. This is **no longer a composite primary key** under the initial model, yet may fit better when line positions change often.
 
-Không có lựa chọn chung cho mọi ứng dụng; hãy phân biệt rõ **danh tính lâu dài** của entity với một **ràng buộc nghiệp vụ duy nhất**.
+There is no single universal choice; clearly separate **long-term entity identity** from a **unique business constraint**.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Với `@IdClass`, vì sao entity `orderId` và lớp khóa `orderID` không tương ứng?**
+**1. With `@IdClass`, why do entity `orderId` and key class `orderID` not match?**
 
-Vì tên Java phân biệt chữ hoa/thường. Tên thành phần lớp khóa phải khớp tên thuộc tính định danh trên entity. Tên SQL có thể độc lập thông qua `@Column`.
+Because Java identifiers are case-sensitive. Key class component names must match the entity's identity attribute names. SQL names can vary independently via `@Column`.
 
-**2. Nếu entity có hai thuộc tính `@Id` kiểu `Long` và `Integer`, lớp khóa có thể đổi cả hai thành `String` không?**
+**2. If an entity has two `@Id` attributes of type `Long` and `Integer`, can the key class change both to `String`?**
 
-Không theo quy tắc matching của các thuộc tính khóa scalar. Lớp khóa phải biểu diễn kiểu phù hợp với từng `@Id`.
+Not under scalar key attribute matching rules. The key class must declare types matching each `@Id`.
 
-**3. `@IdClass` có bắt buộc lớp khóa mang `@Embeddable` không?**
+**3. Does `@IdClass` require the key class to carry `@Embeddable`?**
 
-Không. `@IdClass` tham chiếu một lớp khóa chính riêng; lớp khóa đó cần đáp ứng hợp đồng primary key class, trong đó có `Serializable`, constructor không tham số và `equals()`/`hashCode()`.
+No. `@IdClass` references a separate primary key class; that class must fulfill the primary key class contract, including `Serializable`, a no-arg constructor, and `equals()`/`hashCode()`.
 
-**4. Entity sử dụng `@EmbeddedId private OrderLineKey id;` có cần thêm `@Id private Long orderId;` không?**
+**4. Does an entity using `@EmbeddedId private OrderLineKey id;` also need `@Id private Long orderId;`?**
 
-Không. `orderId` là thành phần bên trong `OrderLineKey`. Thêm `@Id` độc lập sẽ trộn hai mô hình định danh.
+No. `orderId` is already a component inside `OrderLineKey`. Adding a standalone `@Id` mixes two identity models.
 
-**5. Với `@Id @ManyToOne Student student` và `Student.id` kiểu `Long`, thành phần tên `student` trong IdClass có kiểu gì?**
+**5. With `@Id @ManyToOne Student student` and `Student.id` of type `Long`, what type is the `student` component in the IdClass?**
 
-Thông thường là `Long`, tức kiểu định danh cơ bản của `Student`. Tên là `student` để khớp tên association trên entity.
+Normally `Long`, the basic identifier type of `Student`. Its name is `student` to match the association attribute on the entity.
 
-**6. Với embedded key có `studentId`, giá trị trong `@MapsId(...)` nên là gì?**
+**6. With an embedded key containing `studentId`, what should the argument to `@MapsId(...)` be?**
 
-`@MapsId("studentId")`, vì chuỗi tham số trỏ đến **tên thuộc tính bên trong embedded key**, không nhất thiết là tên association.
+`@MapsId("studentId")`, because the string argument points to the **property name inside the embedded key**, not necessarily the association name.
 
-**7. Có nên tự cập nhật `lineNumber` của entity đã persist nếu đó là một phần khóa chính?**
+**7. Should you update `lineNumber` on an already-persisted entity if it is part of the primary key?**
 
-Không nên. Khóa chính nên ổn định; việc sửa định danh của một entity đã được quản lý không được JPA bảo đảm hỗ trợ như sửa dữ liệu thường.
+No. Primary keys should remain stable; mutating the identifier of a managed entity is not guaranteed by JPA to behave like an ordinary data update.
 
-**8. Có thể bỏ ràng buộc `PRIMARY KEY` ở database vì JPA đã dùng `@EmbeddedId` không?**
+**8. Can you omit the `PRIMARY KEY` constraint in the database because JPA already uses `@EmbeddedId`?**
 
-Không nên. Mapping JPA mô tả định danh ở tầng object; constraint database vẫn cần bảo vệ tính duy nhất và tính toàn vẹn của bảng, kể cả với những nguồn ghi khác.
+No. JPA mappings describe identity at the object layer; database constraints are still required to protect table uniqueness and integrity, including against external writers.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-**Yêu cầu tương ứng giữa lớp khóa và thuộc tính entity là nền tảng của khóa ghép JPA.** Với `@IdClass`, các thành phần lớp khóa phải tương ứng với những thuộc tính `@Id` của entity về **tên và kiểu**, trừ quy tắc đặc biệt khi một thành phần `@Id` là association: lúc đó lớp khóa dùng **kiểu định danh của entity được tham chiếu**.
+**Correspondence between key classes and entity attributes is the foundation of JPA composite keys.** With `@IdClass`, key class components must match the entity's `@Id` attributes in **both name and type**, except for the special rule when an `@Id` component is an association: in that case, the key class uses the **identifier type of the referenced entity**.
 
-Với `@EmbeddedId`, entity có một thuộc tính khóa nhúng, còn các thành phần khóa nằm trong `@Embeddable`. Khi khóa phụ thuộc quan hệ, `@MapsId` gắn association với tên thành phần nằm trong embedded key.
+With `@EmbeddedId`, the entity holds one embedded key attribute while the key components live inside the `@Embeddable`. When a key depends on an association, `@MapsId` binds the association to the component name inside the embedded key.
 
-Trong cả hai mô hình, lớp khóa cần có constructor không tham số, triển khai `Serializable`, `equals()` và `hashCode()` nhất quán; thành phần khóa nên ổn định sau khi entity được lưu. Quan trọng nhất, **Java mapping phải mô tả đúng bộ cột mà database dùng làm primary key**. Khi kiểm tra đủ ba lớp — entity, key class và constraint SQL — việc lưu, tìm, so sánh và liên kết entity có khóa ghép sẽ rõ ràng và đáng tin cậy hơn.
+In both models, the key class needs a no-arg constructor, `Serializable`, and consistent `equals()` and `hashCode()`; key components must stay stable once the entity is persisted. Above all, **Java mappings must match the exact set of columns the database uses as its primary key**. Checking all three layers—entity, key class, and SQL constraints—makes saving, finding, comparing, and associating composite-key entities clear and reliable.

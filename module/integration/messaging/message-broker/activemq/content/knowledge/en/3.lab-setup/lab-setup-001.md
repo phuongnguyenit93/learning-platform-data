@@ -1,19 +1,19 @@
-# Chuẩn bị JDK, Gradle, Docker và công cụ gửi nhận thông điệp
+# Preparing JDK, Gradle, Docker, and Messaging Send/Receive Tools
 
-> **Chương:** Môi trường thực hành  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis; thực hành giao tiếp bất đồng bộ bằng queue, topic và JMS trên Java.  
-> **Kết quả mong đợi:** Máy phát triển chạy được broker trong Docker, gửi/nhận message bằng công cụ dòng lệnh, biên dịch và chạy một ứng dụng Java dùng Gradle, đọc được message trên console và biết cách xử lý những lỗi cài đặt phổ biến.
+> **Chapter:** Lab Setup  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis; hands-on asynchronous communication using queues, topics, and JMS in Java.  
+> **Expected outcome:** The development machine can run a broker in Docker, send/receive messages via command-line tools, compile and run a Java application using Gradle, read messages on the console, and troubleshoot common setup errors.
 
-## 1. Bài lab sẽ xây dựng những gì?
+## 1. What Will This Lab Build?
 
-Trong tích hợp bất đồng bộ, **producer** gửi message đến **message broker**, còn **consumer** nhận message và xử lý độc lập. Bài này chuẩn bị bộ công cụ để những bài thực hành tiếp theo có thể tập trung vào JMS, acknowledgment, transaction, redelivery, dead-letter queue (DLQ), bảo mật và vận hành, thay vì vướng cấu hình máy.
+In asynchronous integration, a **producer** sends messages to a **message broker**, while a **consumer** receives and processes messages independently. This guide prepares the toolset so that subsequent labs can focus on JMS, acknowledgment, transactions, redelivery, dead-letter queues (DLQ), security, and operations instead of getting stuck on machine configuration.
 
 ```mermaid
 flowchart LR
-    subgraph Host["Máy phát triển"]
-        J["Ứng dụng Java 17<br/>Gradle + JMS client"]
+    subgraph Host["Development machine"]
+        J["Java 17 application<br/>Gradle + JMS client"]
         CLI["Terminal / Artemis CLI"]
-        WEB["Trình duyệt<br/>Web console"]
+        WEB["Browser<br/>Web console"]
     end
     subgraph Docker["Docker container"]
         B[("ActiveMQ Artemis<br/>Broker")]
@@ -27,48 +27,48 @@ flowchart LR
     WEB -->|"HTTP 8161"| B
 ```
 
-Trong sơ đồ, **61616** là cổng kết nối messaging, còn **8161** là cổng giao diện quản trị của cấu hình lab. Các cổng này khác mục đích: mở được web console không có nghĩa ứng dụng Java đã kết nối được đến broker.
+In the diagram, **61616** is the messaging connection port, while **8161** is the management console port for the lab configuration. These ports serve different purposes: being able to open the web console does not mean the Java application can connect to the broker.
 
-Ta chọn **Artemis** làm broker chính để minh họa ứng dụng Java với `jakarta.jms`. Cuối bài có cách khởi chạy **ActiveMQ Classic** riêng để so sánh và bảng lựa chọn JMS client tương ứng. Hai broker có kiến trúc và cấu hình khác nhau; cần tránh suy luận rằng đổi container là tự động tương thích toàn bộ mã nguồn.
+We choose **Artemis** as the primary broker to demonstrate the Java application with `jakarta.jms`. At the end of this guide, there are instructions to start **ActiveMQ Classic** separately for comparison, along with a table for selecting the corresponding JMS client. The two brokers have different architectures and configurations; avoid assuming that swapping containers will automatically keep all source code compatible.
 
-### 1.1 Yêu cầu tối thiểu và cách tổ chức
+### 1.1 Minimum Requirements and Organization
 
-| Công cụ | Mục đích | Cách kiểm tra |
+| Tool | Purpose | How to verify |
 |---|---|---|
-| JDK 17 | Biên dịch và chạy ứng dụng Java. | `java -version`, `javac -version` |
-| Gradle 8.x | Tải thư viện JMS, biên dịch và chạy ứng dụng lab. | `gradle --version` hoặc Gradle Wrapper |
-| Docker Engine / Docker Desktop | Chạy broker độc lập với máy phát triển. | `docker version`, `docker info` |
-| Docker Compose plugin (khuyến nghị) | Khởi động cấu hình lab lặp lại dễ dàng. | `docker compose version` |
-| Terminal | Chạy lệnh cài đặt, Docker, Gradle và CLI. | PowerShell hoặc Bash/Zsh |
-| Trình duyệt | Kiểm tra broker qua web console. | Truy cập `http://localhost:8161/console` |
+| JDK 17 | Compile and run Java applications. | `java -version`, `javac -version` |
+| Gradle 8.x | Download JMS libraries, compile, and run the lab application. | `gradle --version` or Gradle Wrapper |
+| Docker Engine / Docker Desktop | Run the broker isolated from the development machine. | `docker version`, `docker info` |
+| Docker Compose plugin (recommended) | Easily start the repeatable lab configuration. | `docker compose version` |
+| Terminal | Run installation, Docker, Gradle, and CLI commands. | PowerShell or Bash/Zsh |
+| Browser | Inspect the broker via the web console. | Access `http://localhost:8161/console` |
 
-Đề xuất dùng **JDK 17 LTS** và Gradle **8.10.2** cho ví dụ trong bài; đây là bộ phiên bản minh họa để giữ hướng dẫn nhất quán, không phải yêu cầu rằng mọi dự án ActiveMQ phải dùng đúng các bản này. Nếu sử dụng Gradle Wrapper của dự án thực, ưu tiên phiên bản đã được dự án chốt. Bộ nhớ máy nên có đủ chỗ cho Docker và JVM; cần ít nhất vài GB RAM trống khi đồng thời chạy IDE, broker và ứng dụng thử nghiệm.
+We recommend using **JDK 17 LTS** and Gradle **8.10.2** for the examples in this guide; this is an illustrative version set to keep the instructions consistent, not a requirement that every ActiveMQ project must use these exact versions. If using a real project's Gradle Wrapper, prefer the version pinned by the project. Your machine should have enough memory for both Docker and the JVM; at least a few GB of free RAM are needed when running an IDE, broker, and test application simultaneously.
 
-Để không phụ thuộc hệ điều hành, bài phân biệt:
+To remain OS-independent, this guide distinguishes:
 
-- **Windows:** chạy lệnh trong **PowerShell**, dùng `gradlew.bat`.
-- **Linux/macOS:** chạy trong **Bash/Zsh**, dùng `./gradlew`.
-- **Docker:** cú pháp `docker ...` gần như giống nhau trên ba nền tảng.
+- **Windows:** run commands in **PowerShell**, using `gradlew.bat`.
+- **Linux/macOS:** run commands in **Bash/Zsh**, using `./gradlew`.
+- **Docker:** the `docker ...` syntax is virtually identical across all three platforms.
 
-## 2. Cài JDK và xác minh môi trường Java
+## 2. Installing the JDK and Verifying the Java Environment
 
-**JDK (Java Development Kit)** chứa `javac` để biên dịch và `java` để chạy chương trình. Chỉ cài JRE là chưa đủ nếu cần biên dịch mã nguồn.
+The **JDK (Java Development Kit)** includes `javac` for compiling and `java` for running programs. Installing only the JRE is not enough if you need to compile source code.
 
-### 2.1 Cài JDK 17
+### 2.1 Installing JDK 17
 
-Chọn một bản phân phối JDK 17 được duy trì, ví dụ **Eclipse Temurin**, Microsoft Build of OpenJDK hoặc gói OpenJDK của hệ điều hành. Có thể tải bộ cài tại [Eclipse Adoptium](https://adoptium.net/) rồi làm theo hướng dẫn cho Windows/macOS/Linux.
+Choose a maintained JDK 17 distribution, such as **Eclipse Temurin**, Microsoft Build of OpenJDK, or your OS OpenJDK package. You can download the installer from [Eclipse Adoptium](https://adoptium.net/) and follow the instructions for Windows/macOS/Linux.
 
-- Trên **Windows**, cài JDK và bảo đảm terminal mới nhận được `java` và `javac` qua `PATH`. Nếu IDE hoặc Gradle không tự nhận, cấu hình `JAVA_HOME` trỏ tới **thư mục gốc JDK**, không trỏ tới `bin`.
-- Trên **macOS/Linux**, dùng bộ cài phù hợp hoặc package manager; sau đó đặt `JAVA_HOME` nếu môi trường có nhiều JDK. Không giả định đường dẫn cài đặt giống nhau trên mọi máy.
+- On **Windows**, install the JDK and ensure a new terminal recognizes `java` and `javac` via `PATH`. If your IDE or Gradle does not detect it automatically, configure `JAVA_HOME` to point to the **JDK root directory**, not to `bin`.
+- On **macOS/Linux**, use the appropriate installer or package manager; then set `JAVA_HOME` if the environment has multiple JDKs. Do not assume the installation path is identical across all machines.
 
-Mở **terminal mới** để tránh giữ biến môi trường cũ, rồi chạy:
+Open a **new terminal** to avoid retaining stale environment variables, then run:
 
 ```bash
 java -version
 javac -version
 ```
 
-Kết quả hợp lệ khi hai lệnh đều thành công và hiển thị phiên bản chính là **17**. Trên PowerShell có thể kiểm tra thêm:
+The result is valid when both commands succeed and display major version **17**. On PowerShell, you can inspect further:
 
 ```powershell
 $env:JAVA_HOME
@@ -76,7 +76,7 @@ Get-Command java
 Get-Command javac
 ```
 
-Trên Bash/Zsh:
+On Bash/Zsh:
 
 ```bash
 echo "$JAVA_HOME"
@@ -84,47 +84,47 @@ command -v java
 command -v javac
 ```
 
-Nếu `java` và `javac` báo phiên bản khác nhau, máy có thể đang ưu tiên hai JDK khác nhau trong `PATH`. Cần sửa `JAVA_HOME`/`PATH` trước khi chuyển sang Gradle. Dòng `JAVA_HOME` in trống chưa chắc là lỗi nếu Gradle và `javac` vẫn chọn đúng JDK; trong dự án có nhiều JDK, nên cấu hình rõ.
+If `java` and `javac` report different versions, your machine may be prioritizing two different JDKs in `PATH`. Fix `JAVA_HOME`/`PATH` before moving on to Gradle. An empty `JAVA_HOME` line is not necessarily an error if Gradle and `javac` still select the right JDK; in projects with multiple JDKs, configure it explicitly.
 
-## 3. Chuẩn bị Gradle và Gradle Wrapper
+## 3. Preparing Gradle and the Gradle Wrapper
 
-**Gradle** quản lý dependency, biên dịch, chạy test và đóng gói ứng dụng. **Gradle Wrapper** (`gradlew` / `gradlew.bat` và các file cấu hình đi kèm) khóa phiên bản Gradle cho từng dự án để các máy xây dựng đồng nhất.
+**Gradle** manages dependencies, compiles code, runs tests, and packages applications. The **Gradle Wrapper** (`gradlew` / `gradlew.bat` and its accompanying configuration files) locks the Gradle version per project so builds are consistent across machines.
 
-### 3.1 Kiểm tra Gradle
+### 3.1 Checking Gradle
 
-Nếu chưa có Gradle, cài phiên bản tương thích JDK 17 theo [hướng dẫn chính thức](https://gradle.org/install/). Kiểm tra:
+If Gradle is not installed yet, install a version compatible with JDK 17 following the [official guide](https://gradle.org/install/). Check:
 
 ```bash
 gradle --version
 ```
 
-Trong kết quả, chú ý **Gradle version** và **JVM** đang chạy Gradle. Máy cần kết nối mạng trong lần đầu Gradle tải distribution và thư viện.
+In the output, pay attention to the **Gradle version** and the **JVM** running Gradle. Your machine needs network connectivity the first time Gradle downloads the distribution and libraries.
 
-Đối với một dự án mới, sau khi có Gradle cài sẵn, tạo Gradle Wrapper:
+For a new project, once Gradle is installed, generate the Gradle Wrapper:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Lệnh trên cần chạy **tại thư mục dự án Gradle đã có `settings.gradle` và `build.gradle`**. Wrapper sinh `gradlew`, `gradlew.bat` cùng các file trong `gradle/wrapper/`; hãy giữ chúng trong version control khi làm dự án thực.
+This command must be run **inside the Gradle project directory that already contains `settings.gradle` and `build.gradle`**. The wrapper generates `gradlew`, `gradlew.bat`, and files under `gradle/wrapper/`; keep them in version control in real projects.
 
-Từ đó dùng lệnh theo hệ điều hành:
+From there, use the command matching your OS:
 
-| Công việc | Windows PowerShell | Linux/macOS |
+| Task | Windows PowerShell | Linux/macOS |
 |---|---|---|
-| Xem phiên bản | `.\gradlew.bat --version` | `./gradlew --version` |
-| Biên dịch | `.\gradlew.bat classes` | `./gradlew classes` |
-| Chạy ứng dụng | `.\gradlew.bat run --args="produce queue"` | `./gradlew run --args="produce queue"` |
+| Check version | `.\gradlew.bat --version` | `./gradlew --version` |
+| Compile | `.\gradlew.bat classes` | `./gradlew classes` |
+| Run application | `.\gradlew.bat run --args="produce queue"` | `./gradlew run --args="produce queue"` |
 
-Ở Linux/macOS, nếu `./gradlew` không có quyền thực thi, chạy `chmod +x gradlew` một lần tại thư mục dự án. Có thể dùng lệnh `gradle` thay wrapper để thử nhanh, nhưng wrapper thích hợp hơn khi chia sẻ hướng dẫn và mã nguồn.
+On Linux/macOS, if `./gradlew` lacks execute permission, run `chmod +x gradlew` once in the project directory. You can use the `gradle` command instead of the wrapper for quick tests, but the wrapper is preferable when sharing guides and source code.
 
-## 4. Cài Docker và kiểm tra daemon
+## 4. Installing Docker and Checking the Daemon
 
-Docker giúp chạy broker và xóa môi trường thử nghiệm mà không cần cài broker trực tiếp lên hệ điều hành. Trên Windows/macOS, dùng Docker Desktop; trên Linux có thể dùng Docker Engine cùng Compose plugin. Với Windows, Docker Desktop thường dùng **WSL 2 backend**; bảo đảm WSL/virtualization đã được bật theo hướng dẫn hệ thống.
+Docker lets you run the broker and tear down the test environment without installing the broker directly onto your OS. On Windows/macOS, use Docker Desktop; on Linux, you can use Docker Engine with the Compose plugin. On Windows, Docker Desktop typically uses the **WSL 2 backend**; make sure WSL/virtualization is enabled according to your system instructions.
 
-Tài liệu tham khảo: [Docker Engine](https://docs.docker.com/engine/) và [Docker Desktop](https://docs.docker.com/desktop/).
+Reference documentation: [Docker Engine](https://docs.docker.com/engine/) and [Docker Desktop](https://docs.docker.com/desktop/).
 
-Chạy các lệnh:
+Run the following commands:
 
 ```bash
 docker --version
@@ -133,69 +133,69 @@ docker info
 docker compose version
 ```
 
-`docker --version` chỉ cho biết **Docker CLI** đã cài; `docker info` và phần **Server** trong `docker version` mới xác nhận daemon Docker đang hoạt động. Nếu terminal trả `Cannot connect to the Docker daemon`, hãy khởi động Docker Desktop/service trước khi tải image.
+`docker --version` only shows that the **Docker CLI** is installed; `docker info` and the **Server** section in `docker version` confirm that the Docker daemon is actually running. If the terminal returns `Cannot connect to the Docker daemon`, start Docker Desktop/service before pulling images.
 
-**Lưu ý môi trường doanh nghiệp:** mạng có proxy hoặc registry mirror có thể yêu cầu cấu hình Docker mới tải image và Gradle dependency được. Không bỏ qua chính sách xác thực proxy và registry của tổ chức.
+**Enterprise environment note:** networks with proxies or registry mirrors may require Docker configuration before images and Gradle dependencies can be downloaded. Do not bypass your organization's proxy and registry authentication policies.
 
-## 5. Khởi động ActiveMQ Artemis bằng Docker
+## 5. Starting ActiveMQ Artemis with Docker
 
-Để tránh lộ broker trên các giao diện mạng khác, ví dụ ánh xạ cổng vào **`127.0.0.1`**. Ta tạo tài khoản lab riêng, chỉ sử dụng trên máy phát triển:
+To avoid exposing the broker on other network interfaces, this example binds ports to **`127.0.0.1`**. We create a dedicated lab account for use only on the development machine:
 
-| Tham số | Giá trị lab |
+| Parameter | Lab value |
 |---|---|
 | Docker container | `amq-artemis-lab` |
-| Broker trong container | TCP `61616` |
-| Web console trong container | HTTP `8161` |
-| Cổng máy phát triển | `127.0.0.1:61616`, `127.0.0.1:8161` |
-| User lab | `labuser` |
-| Password lab | `labpass123` |
+| Broker inside container | TCP `61616` |
+| Web console inside container | HTTP `8161` |
+| Development machine ports | `127.0.0.1:61616`, `127.0.0.1:8161` |
+| Lab user | `labuser` |
+| Lab password | `labpass123` |
 
-Mật khẩu trên **chỉ để minh họa ở máy cá nhân**, không phải cấu hình an toàn cho môi trường production.
+The password above is **only for local machine demonstration**, not a secure configuration for production environments.
 
-### 5.1 Chạy nhanh bằng `docker run`
+### 5.1 Quick Run with `docker run`
 
-Tạo volume để lưu instance và dữ liệu broker qua các lần **xóa/tạo lại container** nếu tương thích với image đang sử dụng:
+Create a volume to persist the broker instance and data across **container delete/recreate** cycles if compatible with the image being used:
 
 ```bash
 docker volume create amq-artemis-lab-data
 ```
 
-Chạy container:
+Run the container:
 
 ```bash
 docker run -d --name amq-artemis-lab -p 127.0.0.1:61616:61616 -p 127.0.0.1:8161:8161 -e ARTEMIS_USER=labuser -e ARTEMIS_PASSWORD=labpass123 -v amq-artemis-lab-data:/var/lib/artemis-instance apache/activemq-artemis:latest-alpine
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `-d`: chạy nền;
-- `--name`: đặt tên ổn định cho lệnh kiểm tra/log;
-- `-p host:container`: xuất cổng TCP messaging và HTTP console ra máy phát triển;
-- `-e`: cấp tài khoản ban đầu khi image khởi tạo broker;
-- `-v`: gắn named volume để dữ liệu không phụ thuộc filesystem tạm của container.
+- `-d`: run in the background;
+- `--name`: assign a stable name for inspection/log commands;
+- `-p host:container`: publish the TCP messaging port and HTTP console port to the development machine;
+- `-e`: supply the initial credentials when the image initializes the broker;
+- `-v`: mount a named volume so data does not depend on the container's temporary filesystem.
 
-`latest-alpine` giúp bắt đầu nhanh nhưng **không cố định phiên bản**; kết quả có thể thay đổi theo thời gian. Khi tái lập kết quả cho đội nhóm, thay bằng một tag/digest Artemis đã kiểm chứng với image và JMS client dự án đang dùng. Không thay đổi image hoặc xóa volume của lab đang chứa dữ liệu cần giữ mà chưa backup.
+`latest-alpine` helps you get started quickly, but it **does not pin a version**; results may change over time. When reproducing results for a team, replace it with a specific Artemis tag/digest verified with the image and JMS client your project uses. Do not change the image or delete a lab volume containing data you need to keep without backing it up first.
 
-Kiểm tra container và log:
+Inspect the container and logs:
 
 ```bash
 docker ps --filter name=amq-artemis-lab
 docker logs --tail 100 amq-artemis-lab
 ```
 
-Trong log, tìm dấu hiệu broker đã khởi động và các acceptor/listener. Đợi quá trình bootstrap hoàn tất trước khi thực hiện gửi/nhận; `docker ps` có container trạng thái **Up** chưa bảo đảm broker đã sẵn sàng nhận kết nối.
+In the logs, look for signs that the broker has started along with its acceptors/listeners. Wait for the bootstrap process to complete before sending/receiving; `docker ps` showing the container as **Up** does not guarantee the broker is ready to accept connections.
 
-Truy cập:
+Access:
 
-- **Web console Artemis:** `http://localhost:8161/console`
-- **Kết nối Java/CLI từ máy phát triển:** `tcp://localhost:61616`
-- **Tài khoản lab:** `labuser` / `labpass123`
+- **Artemis web console:** `http://localhost:8161/console`
+- **Java/CLI connection from development machine:** `tcp://localhost:61616`
+- **Lab credentials:** `labuser` / `labpass123`
 
-Trang console Artemis thường dùng giao diện quản trị **Hawtio**. Nếu đường dẫn giao diện thay đổi theo phiên bản image, xem log và hướng dẫn của chính image đang chạy. Đối với một máy dùng Docker từ xa, `localhost` trong ví dụ phải thay bằng địa chỉ Docker host có thể truy cập và cấu hình bảo mật tương ứng.
+The Artemis console typically uses the **Hawtio** management UI. If the UI path changes depending on the image version, check the logs and documentation for the specific image you are running. For a remote Docker host, `localhost` in the examples must be replaced with the reachable Docker host address and corresponding security configuration.
 
-### 5.2 Tùy chọn cấu hình lặp lại bằng Compose
+### 5.2 Repeatable Configuration Option with Compose
 
-Nếu nhóm dùng Docker Compose, đặt nội dung dưới đây trong **`compose.yaml` tại thư mục lab của nhóm**:
+If your team uses Docker Compose, place the following content in **`compose.yaml` in your team's lab directory**:
 
 ```yaml
 services:
@@ -215,55 +215,55 @@ volumes:
   artemis-data:
 ```
 
-Chạy `docker compose up -d`, theo dõi bằng `docker compose logs -f artemis` và dừng bằng `docker compose down`. **Chọn một trong hai cách `docker run` hoặc Compose**, bởi cả hai ví dụ dùng cùng tên container/cổng. Volume Compose có thể có tên khác volume `docker run` do Compose thêm tiền tố tên project.
+Run `docker compose up -d`, follow logs with `docker compose logs -f artemis`, and stop with `docker compose down`. **Choose one of either `docker run` or Compose**, since both examples use the same container name and ports. The Compose volume may have a different name than the `docker run` volume because Compose prepends the project name.
 
-## 6. Công cụ gửi/nhận message không cần viết Java
+## 6. Tools to Send/Receive Messages Without Writing Java
 
-Sau khi broker lên, có thể gửi/nhận vài message bằng **Artemis CLI** bên trong container. Đây là cách smoke test kết nối và queue trước khi kiểm tra Gradle.
+Once the broker is up, you can send/receive a few messages using the **Artemis CLI** inside the container. This is a way to smoke-test connectivity and queues before testing Gradle.
 
-### 6.1 Tạo message bằng Artemis CLI
+### 6.1 Producing Messages with the Artemis CLI
 
-Chạy từ terminal **của máy phát triển**; `docker exec` thực thi CLI **bên trong container**:
+Run from the **development machine's terminal**; `docker exec` executes the CLI **inside the container**:
 
 ```bash
 docker exec amq-artemis-lab /var/lib/artemis-instance/bin/artemis producer --url tcp://localhost:61616 --user labuser --password labpass123 --destination queue://lab.cli.orders --message-count 3
 ```
 
-Sau đó nhận ba message:
+Then receive the three messages:
 
 ```bash
 docker exec amq-artemis-lab /var/lib/artemis-instance/bin/artemis consumer --url tcp://localhost:61616 --user labuser --password labpass123 --destination queue://lab.cli.orders --message-count 3
 ```
 
-Với cấu hình Artemis mặc định cho phép **auto-create address/queue**, `lab.cli.orders` được tạo khi truy cập. Nếu chính sách broker tắt tự tạo, phải tạo address/queue trước bằng giao diện quản trị hoặc CLI admin. Một số tag image có thể tổ chức khác đường dẫn executable; nếu CLI không tồn tại ở đường dẫn trên, kiểm tra tài liệu image cụ thể. `--message-count` là số message công cụ sẽ gửi hoặc chờ nhận, không phải số message còn trong queue.
+With Artemis's default configuration allowing **auto-create address/queue**, `lab.cli.orders` is created on access. If broker policy disables auto-creation, you must create the address/queue beforehand via the management UI or admin CLI. Some image tags may organize the executable path differently; if the CLI does not exist at the path above, check the documentation for your specific image. `--message-count` is the number of messages the tool will send or wait to receive, not the number of messages remaining in the queue.
 
-**Kiểm tra bằng console:** mở mục Addresses/Queues hoặc màn hình quản lý thích hợp, tìm `lab.cli.orders`, quan sát số message có sẵn trước/sau lệnh consumer. Tên menu console có thể khác theo phiên bản Artemis.
+**Verify via console:** open the Addresses/Queues section or the appropriate management screen, find `lab.cli.orders`, and observe the available message count before/after the consumer command. Console menu names may vary by Artemis version.
 
-### 6.2 Kiểm thử đường đi khi lỗi kết nối
+### 6.2 Testing the Path When Connections Fail
 
-Trong PowerShell, kiểm tra cổng:
+In PowerShell, check the ports:
 
 ```powershell
 Test-NetConnection 127.0.0.1 -Port 61616
 Test-NetConnection 127.0.0.1 -Port 8161
 ```
 
-Trên Linux/macOS có thể dùng `nc -vz 127.0.0.1 61616` và `nc -vz 127.0.0.1 8161` nếu đã cài `netcat`. Thành công ở kiểm tra TCP chỉ chứng minh có một listener trên cổng; còn phải kiểm tra giao thức, user/password và quyền gửi nhận.
+On Linux/macOS, you can use `nc -vz 127.0.0.1 61616` and `nc -vz 127.0.0.1 8161` if `netcat` is installed. Success on a TCP check only proves there is a listener on the port; you still need to check the protocol, username/password, and send/receive permissions.
 
-## 7. Tạo dự án Gradle gửi/nhận JMS bằng Java
+## 7. Creating a Gradle Project to Send/Receive JMS in Java
 
-Ta xây dựng ứng dụng command-line nhỏ với hai lệnh **`produce`** và **`consume`**, mỗi lệnh hỗ trợ **`queue`** hoặc **`topic`**. Mẫu này dùng **Jakarta Messaging (`jakarta.jms`)** và client **Artemis Jakarta**; không dùng chung dependency `javax.jms` của ActiveMQ Classic 5.x.
+We will build a small command-line application with two commands, **`produce`** and **`consume`**, each supporting **`queue`** or **`topic`**. This sample uses **Jakarta Messaging (`jakarta.jms`)** and the **Artemis Jakarta** client; do not mix it with the `javax.jms` dependency of ActiveMQ Classic 5.x.
 
-### 7.1 Cấu trúc dự án
+### 7.1 Project Structure
 
 ```text
 activemq-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                # Được tạo bằng gradle wrapper
-├── gradlew.bat            # Được tạo bằng gradle wrapper
+├── gradlew                # Generated by gradle wrapper
+├── gradlew.bat            # Generated by gradle wrapper
 ├── gradle/
-│   └── wrapper/           # Được tạo bằng gradle wrapper
+│   └── wrapper/           # Generated by gradle wrapper
 └── src/
     └── main/
         └── java/
@@ -271,7 +271,7 @@ activemq-lab/
                 └── MessagingLab.java
 ```
 
-Tạo thư mục, file nguồn và cấu hình bằng IDE/editor bất kỳ. Không tự tạo file `gradlew` rỗng; phải chạy lệnh `gradle wrapper` sau khi có cấu hình Gradle.
+Create the directories, source file, and configuration files using any IDE/editor. Do not manually create an empty `gradlew` file; you must run `gradle wrapper` after the Gradle configuration is in place.
 
 **`settings.gradle`:**
 
@@ -308,7 +308,7 @@ application {
 }
 ```
 
-**Giải thích dependency:** `jakarta.jms-api` cung cấp các interface chuẩn; `artemis-jakarta-client` cung cấp implementation kết nối Artemis; `slf4j-simple` cho ví dụ logging tối thiểu. Phiên bản client là mốc của **ví dụ**, khi nâng broker cần kiểm tra bảng tương thích và advisory bảo mật của bản phát hành hiện dùng. Gradle sẽ tải các thư viện lúc build lần đầu.
+**Dependency explanation:** `jakarta.jms-api` provides the standard interfaces; `artemis-jakarta-client` provides the Artemis connection implementation; `slf4j-simple` provides minimal logging for the example. The client version is an **example** baseline; when upgrading the broker, check the compatibility matrix and security advisories for the release in use. Gradle will download the libraries during the first build.
 
 **`src/main/java/lab/MessagingLab.java`:**
 
@@ -392,11 +392,11 @@ public final class MessagingLab {
 }
 ```
 
-Với Java 17, biểu thức `instanceof` trong ví dụ dùng kiểu truyền thống để thuận tiện đọc code. **`JMSContext`** là đối tượng quản lý kết nối và session theo JMS 2.x/Jakarta Messaging, có thể đóng bằng `try-with-resources`. **`createQueue`** và **`createTopic`** tạo đối tượng destination phía client; việc broker có tự tạo đích vật lý hay không phụ thuộc chính sách Artemis.
+With Java 17, the `instanceof` expression in the example uses the traditional form for readability. **`JMSContext`** is the object managing the connection and session in JMS 2.x/Jakarta Messaging and can be closed with `try-with-resources`. **`createQueue`** and **`createTopic`** create client-side destination objects; whether the broker auto-creates the physical destination depends on Artemis policy.
 
-### 7.2 Khai báo kết nối qua biến môi trường
+### 7.2 Declaring Connection Settings via Environment Variables
 
-Có thể chạy demo ngay với ba giá trị mặc định trên máy cá nhân. Để tập thói quen cấu hình ngoài mã nguồn, hãy khai báo chúng trong terminal:
+You can run the demo immediately with the three default values on a personal machine. To practice externalizing configuration outside source code, declare them in your terminal:
 
 **Windows PowerShell:**
 
@@ -414,11 +414,11 @@ export BROKER_USER="labuser"
 export BROKER_PASSWORD="labpass123"
 ```
 
-Các biến môi trường chỉ được kế thừa từ **terminal đang chạy Gradle**. Nếu mở cửa sổ mới, phải đặt lại hoặc cấu hình trong công cụ chạy của IDE. Trong dự án thực, bỏ password mặc định khỏi mã nguồn, dùng secret manager hoặc cơ chế inject secret được cấp phép.
+Environment variables are only inherited from the **terminal running Gradle**. If you open a new window, you must set them again or configure them in your IDE's run configuration. In real projects, remove default passwords from source code and use a secret manager or an approved secret injection mechanism.
 
-### 7.3 Biên dịch và thử với queue
+### 7.3 Compiling and Testing with a Queue
 
-Sau khi tạo `settings.gradle`, `build.gradle` và file Java, đứng tại thư mục `activemq-lab` rồi chạy `gradle wrapper --gradle-version 8.10.2` một lần.
+After creating `settings.gradle`, `build.gradle`, and the Java file, navigate to `activemq-lab` and run `gradle wrapper --gradle-version 8.10.2` once.
 
 **Windows PowerShell:**
 
@@ -436,7 +436,7 @@ Sau khi tạo `settings.gradle`, `build.gradle` và file Java, đứng tại th�
 ./gradlew run --args="consume queue"
 ```
 
-Kết quả mẫu (ID phát sinh ngẫu nhiên nên thay đổi mỗi lần):
+Sample output (the ID is randomly generated and changes on every run):
 
 ```text
 SENT to queue: OrderCreated: ORD-101 (eventId=...)
@@ -445,153 +445,153 @@ RECEIVED: OrderCreated: ORD-101
 eventId=...
 ```
 
-Với **queue**, message gửi trước khi consumer chạy vẫn có thể được nhận sau đó khi broker giữ message theo cấu hình. Chạy `consume queue` lần nữa mà không gửi message mới, ứng dụng thường hiển thị `No message available.` sau tối đa 15 giây. Nếu queue đã có message từ lần thử trước, kết quả nhận có thể khác; dùng tên queue mới hoặc xóa đúng queue lab trong console để làm lại thí nghiệm.
+With a **queue**, messages sent before the consumer starts can still be received afterward while the broker retains them per configuration. Running `consume queue` again without sending a new message will typically display `No message available.` after up to 15 seconds. If the queue already has messages from a previous run, the received output may differ; use a new queue name or delete that specific lab queue in the console to redo the experiment.
 
-### 7.4 Thử với topic: thứ tự thao tác khác queue
+### 7.4 Testing with a Topic: Different Execution Order from a Queue
 
-**Topic** minh họa phát sự kiện cho subscriber. Vì ví dụ dùng **non-durable consumer**, hãy mở **hai terminal** tại thư mục dự án:
+A **topic** demonstrates broadcasting events to subscribers. Because the example uses a **non-durable consumer**, open **two terminals** in the project directory:
 
-1. **Terminal A:** chạy `run --args="consume topic"` và đợi dòng `Waiting up to 15 seconds on topic`.
-2. **Terminal B:** trong lúc terminal A còn chờ, chạy `run --args="produce topic"`.
-3. Quan sát terminal A hiển thị `RECEIVED`. Nếu subscriber đã timeout, chạy lại consumer trước khi gửi.
+1. **Terminal A:** run `run --args="consume topic"` and wait for `Waiting up to 15 seconds on topic`.
+2. **Terminal B:** while terminal A is still waiting, run `run --args="produce topic"`.
+3. Observe terminal A displaying `RECEIVED`. If the subscriber has timed out, restart the consumer before sending.
 
-Lệnh tương ứng trên Windows:
+Corresponding commands on Windows:
 
 ```powershell
 # Terminal A
 .\gradlew.bat run --args="consume topic"
 
-# Terminal B (mở terminal khác)
+# Terminal B (open another terminal)
 .\gradlew.bat run --args="produce topic"
 ```
 
-Trên Linux/macOS, thay `.\gradlew.bat` bằng `./gradlew`.
+On Linux/macOS, replace `.\gradlew.bat` with `./gradlew`.
 
-Trong mô hình publish/subscribe, **mỗi subscription đang hoạt động** có thể nhận bản sao sự kiện. Nếu chạy hai consumer topic độc lập đồng thời, cả hai có thể nhận sự kiện cùng phát ra; nếu chạy hai competing consumers trên **cùng queue**, mỗi message thường do một consumer nhận. Durable subscription cần thêm client ID/định danh subscription và cấu hình lưu giữ, không nằm trong ví dụ nhận ngắn hạn này.
+In the publish/subscribe model, **each active subscription** can receive a copy of the event. If you run two independent topic consumers simultaneously, both can receive the published event; if you run two competing consumers on the **same queue**, each message is typically received by one consumer. Durable subscriptions require an additional client ID/subscription identifier and retention configuration, which are outside the scope of this short-lived receive example.
 
-**Chú ý thời gian biên dịch:** lần đầu Gradle tải dependency có thể lâu hơn cửa sổ nhận 15 giây. Hãy chạy `classes` ở cả hai terminal nếu cần hoặc phát lại message ngay khi subscriber đã thực sự chờ.
+**Note on compilation time:** the first time Gradle downloads dependencies, it may take longer than the 15-second receive window. Run `classes` in both terminals if needed, or publish the message again as soon as the subscriber is actually waiting.
 
-## 8. So sánh môi trường ActiveMQ Classic
+## 8. Comparing the ActiveMQ Classic Environment
 
-ActiveMQ **Classic** và **Artemis** đều có queue, topic và JMS, nhưng dùng **client và cấu hình riêng**. Bài lab chính dùng Artemis; có thể chạy Classic trong một container khác bằng **cổng máy phát triển 61617 và 8162** để tránh xung đột:
+ActiveMQ **Classic** and **Artemis** both support queues, topics, and JMS, but they use **different clients and configurations**. The main lab uses Artemis; you can run Classic in a separate container using **development machine ports 61617 and 8162** to avoid conflicts:
 
 ```bash
 docker run -d --name amq-classic-lab -p 127.0.0.1:61617:61616 -p 127.0.0.1:8162:8161 apache/activemq-classic:latest
 ```
 
-Kiểm tra log:
+Check the logs:
 
 ```bash
 docker logs --tail 100 amq-classic-lab
 ```
 
-Truy cập console Classic thường theo đường dẫn `http://localhost:8162/admin`. Địa chỉ TCP của Classic **từ máy phát triển** là `tcp://localhost:61617`. Thông tin đăng nhập và cách mở web console phụ thuộc tag/configuration của image; không mặc định lấy user/password Artemis để đăng nhập Classic. Nếu chỉ cần Artemis, không cần khởi chạy container Classic.
+Access to the Classic console is typically at `http://localhost:8162/admin`. Classic's TCP address **from the development machine** is `tcp://localhost:61617`. Credentials and how the web console is exposed depend on the image tag/configuration; do not assume Artemis credentials work to log into Classic. If you only need Artemis, there is no need to start the Classic container.
 
-### 8.1 Chọn client Java đúng broker và API namespace
+### 8.1 Choosing the Right Java Client for the Broker and API Namespace
 
-| Môi trường | Dependency minh họa | Namespace import |
+| Environment | Example dependency | Import namespace |
 |---|---|---|
-| ActiveMQ Artemis với Jakarta Messaging | `org.apache.activemq:artemis-jakarta-client:2.37.0` | `jakarta.jms.*` |
-| ActiveMQ Classic 5.x với JMS truyền thống | `org.apache.activemq:activemq-client:5.18.3` | `javax.jms.*` |
+| ActiveMQ Artemis with Jakarta Messaging | `org.apache.activemq:artemis-jakarta-client:2.37.0` | `jakarta.jms.*` |
+| ActiveMQ Classic 5.x with traditional JMS | `org.apache.activemq:activemq-client:5.18.3` | `javax.jms.*` |
 
-Ví dụ Java ở phần 7 dùng **Artemis Jakarta client** và không cam kết kết nối tương thích với broker Classic chỉ bằng thay URL. Nếu muốn thử ứng dụng với Classic, tạo cấu hình client Classic thích hợp, điều chỉnh import, `ConnectionFactory`, địa chỉ và thông tin đăng nhập; xác minh tương thích giao thức và phiên bản trước khi chạy. Cũng không nên kết luận rằng mọi phiên bản Classic đều chỉ hỗ trợ `javax.jms`: hãy kiểm tra bản Classic/client cụ thể và cách các biến thể client Jakarta được phân phối.
+The Java example in section 7 uses the **Artemis Jakarta client** and does not guarantee compatibility with a Classic broker simply by changing the URL. If you want to test the application with Classic, configure the appropriate Classic client, adjust imports, `ConnectionFactory`, address, and credentials; verify protocol and version compatibility before running. Also do not assume that every Classic version only supports `javax.jms`: check the specific Classic/client version and how Jakarta client variants are distributed.
 
-### 8.2 Vì sao cần hiểu address/queue trong Artemis?
+### 8.2 Why Understand Addresses and Queues in Artemis?
 
-Ở lớp JMS, ta gọi `Queue` và `Topic`. Bên trong Artemis, broker định tuyến message đến **address** rồi phân phối tới các **queue** được gắn với address:
+At the JMS layer, we use `Queue` and `Topic`. Inside Artemis, the broker routes messages to an **address** and then delivers them to **queues** bound to that address:
 
-- **ANYCAST:** thường tương ứng kiểu queue; message đến một queue phù hợp theo cấu hình routing.
-- **MULTICAST:** tương ứng kiểu pub/sub; message có thể đến nhiều queue subscription.
+- **ANYCAST:** typically corresponds to queue semantics; a message goes to one matching queue according to routing configuration.
+- **MULTICAST:** corresponds to pub/sub semantics; a message can go to multiple subscription queues.
 
-Khái niệm này quan trọng khi bạn kiểm tra console: tên address và queue đôi khi trùng nhau nhưng **không phải một thực thể**. Không nên tự suy luận rằng tạo một JMS Topic sẽ luôn tự tạo durable queue cho mọi consumer trong tương lai.
+This concept matters when inspecting the console: address and queue names sometimes match, yet they are **not the same entity**. Do not assume that creating a JMS Topic will always automatically create durable queues for every future consumer.
 
-## 9. Bài kiểm thử nhỏ về acknowledgment và độ bền
+## 9. A Small Test on Acknowledgment and Durability
 
-Mục tiêu của bài setup là **xác minh môi trường**, chưa triển khai nghiệp vụ xử lý giao dịch phức tạp. Tuy vậy, cần nắm ba khác biệt:
+The goal of the setup lab is **environment verification**, not implementing complex transactional business logic. Still, you should understand three distinctions:
 
-| Khái niệm | Ý nghĩa đối với lab |
+| Concept | Meaning for the lab |
 |---|---|
-| Persistent delivery | Producer yêu cầu broker lưu message bền vững; khả năng tồn tại sau restart còn phụ thuộc volume, storage và cấu hình broker. |
-| Acknowledgment | Consumer xác nhận message đã được nhận theo ngữ nghĩa JMS; `AUTO_ACKNOWLEDGE` của demo là chế độ đơn giản. |
-| Redelivery / DLQ | Nếu xử lý thất bại, broker/client có thể giao lại, rồi chuyển message sang dead-letter address/queue khi vượt chính sách. |
+| Persistent delivery | The producer asks the broker to persist the message durably; survival across restarts also depends on volumes, storage, and broker configuration. |
+| Acknowledgment | The consumer confirms the message was received under JMS semantics; the demo's `AUTO_ACKNOWLEDGE` is a simple mode. |
+| Redelivery / DLQ | If processing fails, the broker/client can redeliver, then move the message to a dead-letter address/queue once policy limits are exceeded. |
 
-Thử nghiệm có kiểm soát với queue:
+Controlled experiment with a queue:
 
-1. Chạy `produce queue` **một lần** nhưng chưa chạy consumer.
-2. Xem queue `lab.orders` trong console, kiểm tra số message pending.
-3. Khởi động lại **cùng container** bằng `docker restart amq-artemis-lab`, đợi broker sẵn sàng.
-4. Chạy `consume queue`, quan sát message được nhận nếu cấu hình lưu trữ/persistence hoạt động như mong đợi.
-5. Xem queue sau khi nhận để kiểm tra message pending giảm.
+1. Run `produce queue` **once** without running the consumer yet.
+2. View the `lab.orders` queue in the console and check the pending message count.
+3. Restart the **same container** with `docker restart amq-artemis-lab` and wait for the broker to become ready.
+4. Run `consume queue` and observe that the message is received if storage/persistence configuration behaves as expected.
+5. Inspect the queue after receiving to verify the pending message count decreased.
 
-Đây là phép thử **khởi động lại có kiểm soát**, không chứng minh hệ thống sẽ không bao giờ mất message khi mất điện, hỏng volume hoặc crash đúng thời điểm ghi đĩa. **Không dùng `docker rm -v` hoặc xóa volume trước phép thử**, vì làm vậy có thể xóa dữ liệu cần kiểm tra.
+This is a **controlled restart** test; it does not prove the system will never lose messages upon power loss, volume corruption, or a crash at the exact moment of disk write. **Do not run `docker rm -v` or delete the volume before the test**, as doing so can delete the data you intend to verify.
 
-Với `AUTO_ACKNOWLEDGE`, demo minh họa gửi/nhận đơn giản; để đạt xử lý nghiệp vụ tin cậy cần thực hành **transacted session**, retry/redelivery, idempotency và DLQ ở các bài tiếp theo. Không diễn giải log `RECEIVED` thành bảo đảm đã commit một giao dịch database độc lập.
+With `AUTO_ACKNOWLEDGE`, the demo illustrates simple send/receive; for reliable business processing, you will practice **transacted sessions**, retry/redelivery, idempotency, and DLQs in subsequent labs. Do not interpret a `RECEIVED` log line as a guarantee that an independent database transaction has committed.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra và xử lý |
+| Symptom | Common cause | How to check and fix |
 |---|---|---|
-| `java` hoặc `javac` không được nhận diện | JDK chưa cài hoặc `PATH` sai | Mở terminal mới, kiểm tra JDK 17/`JAVA_HOME` và đường dẫn executable. |
-| `gradle wrapper` không chạy | Gradle bootstrap chưa cài, gọi lệnh sai thư mục | Chạy trong thư mục có `build.gradle`/`settings.gradle`; cài Gradle tương thích. |
-| Gradle tải dependency thất bại | DNS, proxy, repository hoặc chứng chỉ TLS | Kiểm tra mạng, `mavenCentral()`, cấu hình proxy công ty và thông báo lỗi cụ thể. |
-| `docker info` không kết nối | Daemon chưa chạy, Docker Desktop/WSL lỗi hoặc permission | Khởi động service/desktop; kiểm tra context và quyền truy cập Docker socket. |
-| `port is already allocated` | Port 61616/8161 đang do tiến trình/container khác chiếm | Xem `docker ps`; đổi **host port** và sửa `BROKER_URL` tương ứng. |
-| Console truy cập được nhưng Java báo `connection refused` | Sai host/port TCP, broker chưa ready, mapping sai | Xem `docker ps`, `docker logs`, kiểm tra 61616; đừng dùng port HTTP 8161 cho JMS. |
-| `JMSSecurityException` hoặc authorization error | Sai user/password hoặc không đủ quyền gửi/nhận | Kiểm tra biến môi trường, config auth/role trên broker, tên destination và log. |
-| Consumer queue chờ hết 15 giây | Queue không có message, gửi nhầm queue hoặc consumer đã lấy | Gửi lại, đối chiếu tên `lab.orders` và số lượng message trong console. |
-| Consumer topic không nhận | Subscriber chạy sau producer, timeout hoặc chọn nhầm topic | Khởi động subscriber trước, chạy `produce topic` khi subscriber còn kết nối. |
-| Docker CLI `artemis` không tồn tại | Image thay đổi đường dẫn hoặc đang dùng Classic | Kiểm tra loại image/tag, đường dẫn CLI và hướng dẫn của image đang chạy. |
-| Message đã xử lý nhưng xuất hiện lại | Acknowledgment, rollback hoặc reconnect/redelivery | Theo dõi `JMSRedelivered`, delivery count và xây dựng xử lý idempotent. |
+| `java` or `javac` is not recognized | JDK not installed or incorrect `PATH` | Open a new terminal, check JDK 17/`JAVA_HOME`, and executable paths. |
+| `gradle wrapper` does not run | Bootstrap Gradle not installed, or command run in wrong directory | Run inside the directory containing `build.gradle`/`settings.gradle`; install a compatible Gradle version. |
+| Gradle fails to download dependencies | DNS, proxy, repository, or TLS certificates | Check network, `mavenCentral()`, corporate proxy configuration, and the specific error message. |
+| `docker info` cannot connect | Daemon not running, Docker Desktop/WSL error, or permissions | Start the service/desktop; check Docker context and socket access permissions. |
+| `port is already allocated` | Port 61616/8161 is occupied by another process/container | Check `docker ps`; change the **host port** and update `BROKER_URL` accordingly. |
+| Console is reachable but Java reports `connection refused` | Wrong TCP host/port, broker not ready, or wrong mapping | Check `docker ps`, `docker logs`, verify 61616; do not use HTTP port 8161 for JMS. |
+| `JMSSecurityException` or authorization error | Wrong username/password or insufficient send/receive permissions | Check environment variables, broker auth/role config, destination name, and logs. |
+| Queue consumer times out after 15 seconds | Queue has no messages, sent to wrong queue, or already consumed | Resend, verify `lab.orders` name and message count in the console. |
+| Topic consumer receives nothing | Subscriber started after producer, timed out, or wrong topic | Start the subscriber first, then run `produce topic` while it is still connected. |
+| Docker CLI `artemis` not found | Image changed path or using Classic | Check image/tag type, CLI path, and documentation for the running image. |
+| Processed message reappears | Missing acknowledgment, rollback, or reconnect/redelivery | Monitor `JMSRedelivered`, delivery count, and implement idempotent processing. |
 
-### 10.1 Phân biệt địa chỉ từ host và từ container
+### 10.1 Distinguishing Addresses from the Host vs. from a Container
 
-Đây là lỗi thường gặp khi chuyển ứng dụng Java vào Docker:
+This is a common mistake when moving a Java application into Docker:
 
-- **Ứng dụng chạy trên máy phát triển:** `tcp://localhost:61616` trỏ tới cổng đã publish của broker.
-- **CLI chạy bằng `docker exec` bên trong chính container Artemis:** `tcp://localhost:61616` trỏ tới broker trong container đó.
-- **Ứng dụng chạy trong container khác trên cùng Docker network:** `localhost` trỏ tới **container ứng dụng**, không phải broker. Khi dùng Compose, kết nối bằng tên service, ví dụ `tcp://artemis:61616`, miễn hai container thuộc cùng network và broker đang lắng nghe địa chỉ phù hợp.
+- **Application running on the development machine:** `tcp://localhost:61616` points to the broker's published port.
+- **CLI running via `docker exec` inside the Artemis container itself:** `tcp://localhost:61616` points to the broker inside that container.
+- **Application running in another container on the same Docker network:** `localhost` points to the **application container**, not the broker. When using Compose, connect using the service name, e.g. `tcp://artemis:61616`, provided both containers are on the same network and the broker is listening on an appropriate address.
 
-Để hạn chế lỗi bảo mật, cổng messaging và console trong lab được publish về `127.0.0.1`. Với hệ thống thật cần cấu hình **TLS**, xác thực, phân quyền theo address/queue, quản lý secret và giới hạn kết nối mạng; không mở `61616` hoặc `8161` rộng rãi ra Internet.
+To reduce security exposure, the messaging and console ports in the lab are published to `127.0.0.1`. For real systems, configure **TLS**, authentication, address/queue authorization, secret management, and network access restrictions; never expose `61616` or `8161` openly to the Internet.
 
-## 11. Dọn dẹp và khôi phục môi trường
+## 11. Cleaning Up and Restoring the Environment
 
-Khi chỉ muốn tạm dừng lab, giữ lại container và volume:
+When you only want to pause the lab while keeping the container and volume:
 
 ```bash
 docker stop amq-artemis-lab
 docker start amq-artemis-lab
 ```
 
-Khi kết thúc lab sử dụng `docker run` và **không còn cần container**, có thể xóa container:
+When you finish a lab using `docker run` and **no longer need the container**, you can remove it:
 
 ```bash
 docker rm -f amq-artemis-lab
 ```
 
-Lệnh này **không tự xóa named volume** `amq-artemis-lab-data`. Chỉ khi chắc chắn dữ liệu lab không còn cần thiết mới xóa volume bằng `docker volume rm amq-artemis-lab-data`; hành động xóa volume không thể khôi phục dữ liệu nếu không có bản sao lưu.
+This command **does not automatically delete the named volume** `amq-artemis-lab-data`. Only when you are certain the lab data is no longer needed should you delete the volume with `docker volume rm amq-artemis-lab-data`; deleting a volume cannot be undone without a backup.
 
-Nếu đã chạy Classic tùy chọn, có thể dừng và xóa riêng container lab Classic bằng `docker rm -f amq-classic-lab`. Với Compose, dùng `docker compose down` để dừng và xóa container của project; tránh thêm `-v` khi muốn giữ dữ liệu volume.
+If you ran the optional Classic broker, you can stop and remove the Classic lab container separately with `docker rm -f amq-classic-lab`. With Compose, use `docker compose down` to stop and remove the project's containers; avoid adding `-v` when you want to preserve volume data.
 
-## 12. Checklist nghiệm thu môi trường
+## 12. Environment Acceptance Checklist
 
-Đánh dấu các tiêu chí sau trước khi chuyển sang bài JMS producer/consumer nâng cao:
+Check off the following criteria before moving on to advanced JMS producer/consumer labs:
 
-- [ ] `java -version` và `javac -version` cho thấy JDK 17 khả dụng.
-- [ ] Gradle/Wrapper chạy đúng JDK, `classes` biên dịch thành công.
-- [ ] Docker daemon sẵn sàng và container Artemis khởi động không lỗi nghiêm trọng.
-- [ ] Web console truy cập được qua `http://localhost:8161/console` với tài khoản lab.
-- [ ] Artemis CLI gửi ba message rồi consumer CLI nhận đủ ba message trong queue lab.
-- [ ] Java `produce queue` / `consume queue` hoạt động theo thứ tự.
-- [ ] Java `consume topic` trước `produce topic` nhận được sự kiện khi subscription còn hoạt động.
-- [ ] Phân biệt rõ broker URL của ứng dụng chạy trên host và ứng dụng chạy trong container khác.
-- [ ] Hiểu rằng authentication, authorization, TLS, persistence, acknowledgment và retry/DLQ là các cấu hình cần kiểm chứng thêm khi đưa vào hệ thống thật.
+- [ ] `java -version` and `javac -version` show JDK 17 is available.
+- [ ] Gradle/Wrapper runs on the right JDK, and `classes` compiles successfully.
+- [ ] Docker daemon is ready and the Artemis container starts without critical errors.
+- [ ] Web console is accessible at `http://localhost:8161/console` using the lab credentials.
+- [ ] Artemis CLI sends three messages and the CLI consumer receives all three from the lab queue.
+- [ ] Java `produce queue` / `consume queue` work in order.
+- [ ] Java `consume topic` started before `produce topic` receives the event while the subscription is active.
+- [ ] Clear distinction between the broker URL for an application running on the host versus inside another container.
+- [ ] Understanding that authentication, authorization, TLS, persistence, acknowledgment, and retry/DLQ are configurations that require further verification before production use.
 
-### Bài tập mở rộng
+### Extension Exercises
 
-1. Chạy **hai consumer queue** ở hai terminal rồi gửi lần lượt năm message; quan sát worker nào nhận từng message và giải thích vì sao không nên kỳ vọng phân phối luân phiên tuyệt đối.
-2. Chạy **hai consumer topic** đồng thời rồi gửi một message; so sánh với hàng đợi và xác định điều kiện để một subscriber nhận được bản sao.
-3. Dừng consumer trong một phút, gửi vài message queue rồi khởi động lại consumer; so sánh với trường hợp topic non-durable.
-4. Đổi cổng host của Artemis từ 61616 sang 61618, cập nhật `BROKER_URL`, rồi kiểm tra đường kết nối. Chỉ thay mapping container khi đã dừng/xóa container lab cũ đúng cách.
-5. Trong console, tìm address và queue được tạo bởi các ví dụ. Giải thích vì sao Artemis có thể biểu diễn một JMS topic bằng một multicast address với nhiều subscription queue.
+1. Run **two queue consumers** in two terminals and send five messages sequentially; observe which worker receives each message and explain why strict round-robin distribution should not be assumed.
+2. Run **two topic consumers** simultaneously and send one message; compare with a queue and identify the condition for a subscriber to receive a copy.
+3. Stop a consumer for one minute, send a few queue messages, then restart the consumer; compare this with the non-durable topic case.
+4. Change Artemis's host port from 61616 to 61618, update `BROKER_URL`, and verify the connection path. Only change container port mappings after properly stopping/removing the old lab container.
+5. In the console, find the addresses and queues created by the examples. Explain why Artemis can represent a JMS topic as a multicast address with multiple subscription queues.
 
-**Tổng kết:** JDK cung cấp môi trường Java; Gradle/Wrapper bảo đảm build nhất quán; Docker khởi chạy ActiveMQ broker tách biệt; Artemis CLI, web console và ứng dụng Jakarta JMS giúp xác minh từng lớp từ mạng, xác thực đến queue/topic. Khi ba phép thử **CLI gửi/nhận**, **Java queue** và **Java topic** hoạt động, bạn đã có môi trường nền để nghiên cứu acknowledgment, transaction, redelivery, DLQ và vận hành broker đáng tin cậy.
+**Summary:** The JDK provides the Java environment; Gradle/Wrapper ensures consistent builds; Docker launches an isolated ActiveMQ broker; and the Artemis CLI, web console, and Jakarta JMS application verify each layer from networking and authentication to queues/topics. Once the three tests—**CLI send/receive**, **Java queue**, and **Java topic**—work, you have the baseline environment to study acknowledgment, transactions, redelivery, DLQs, and reliable broker operations.

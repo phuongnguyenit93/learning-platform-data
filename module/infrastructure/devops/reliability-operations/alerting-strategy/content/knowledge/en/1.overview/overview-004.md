@@ -1,106 +1,106 @@
-# Luồng từ tín hiệu đến phát hiện, thông báo và hành động
+# The Flow from Signal to Detection, Notification, and Action
 
-Trong vận hành dịch vụ, một cảnh báo chỉ có giá trị khi nó giúp người chịu trách nhiệm nhận ra một vấn đề có ý nghĩa, hiểu mức độ ảnh hưởng và bắt đầu hành động phù hợp. Một biểu đồ vượt ngưỡng hoặc một thông báo được gửi thành công chưa đủ để chứng minh hệ thống cảnh báo đang hoạt động tốt. Cần có một luồng hoàn chỉnh từ dữ liệu quan sát được đến quyết định xử lý, rồi xác nhận rằng dịch vụ đã phục hồi.
+In service operations, an alert is only valuable when it helps the responsible person recognize a meaningful issue, understand its impact, and begin the right action. A chart crossing a threshold or a successfully delivered notification is not enough to prove an alerting system works well. There must be a complete flow from observable data to remediation decisions, and finally confirmation that the service has recovered.
 
-Trong phạm vi **DEVOPS_ALERTING_STRATEGY**, luồng này được thiết kế dựa trên sức khỏe dịch vụ, SLO và tác động tới người dùng. Các ngưỡng phát hiện cần phản ánh mức độ khẩn cấp; grouping, deduplication và inhibition giúp giảm nhiễu; routing đưa thông báo đến đúng đội trực; runbook hướng dẫn hành động; kiểm thử đầu cuối xác nhận tín hiệu thực sự đến được người có trách nhiệm.
+Within **DEVOPS_ALERTING_STRATEGY**, this flow is designed around service health, SLOs, and user impact. Detection thresholds should reflect urgency; grouping, deduplication, and inhibition reduce noise; routing delivers notifications to the right on-call team; runbooks guide action; and end-to-end testing verifies signals actually reach accountable responders.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Một luồng cảnh báo vận hành thường có các chặng sau:
+An operational alerting flow typically consists of the following stages:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng và hạ tầng] --> B[Metrics, logs, traces, synthetic checks]
-    B --> C[Chuẩn hóa tín hiệu và nhãn]
-    C --> D[Rule và đánh giá SLI/SLO]
-    D --> E{Điều kiện cảnh báo?}
-    E -- Chưa --> F[Tiếp tục quan sát]
+    A[Applications and infrastructure] --> B[Metrics, logs, traces, synthetic checks]
+    B --> C[Normalize signals and labels]
+    C --> D[Rules and SLI/SLO evaluation]
+    D --> E{Alert condition met?}
+    E -- Not yet --> F[Continue observing]
     F --> D
-    E -- Có --> G[Pending rồi Firing]
+    E -- Yes --> G[Pending then Firing]
     G --> H[Deduplicate, group, inhibit, silence]
-    H --> I[Routing theo dịch vụ, đội và mức độ]
-    I --> J[Pager, ticket hoặc kênh thông tin]
-    J --> K[Người trực xác nhận và phân loại]
-    K --> L[Runbook và hành động khắc phục]
-    L --> M[Kiểm tra phục hồi và đóng sự cố]
-    M --> N[Đánh giá, điều chỉnh rule và runbook]
+    H --> I[Route by service, team, and severity]
+    I --> J[Pager, ticket, or info channel]
+    J --> K[On-call acknowledges and triages]
+    K --> L[Runbook and remediation actions]
+    L --> M[Verify recovery and close incident]
+    M --> N[Review, tune rules and runbooks]
     N --> D
 ```
 
-Mỗi chặng có một câu hỏi cần trả lời:
+Each stage has a question to answer:
 
-| Chặng | Câu hỏi vận hành | Kết quả cần có |
+| Stage | Operational question | Expected outcome |
 |---|---|---|
-| Thu thập tín hiệu | Dịch vụ đang hoạt động ra sao? | Dữ liệu đủ mới, đúng nhãn và có thể truy nguyên |
-| Phát hiện | Điều gì cho thấy người dùng hoặc SLO đang bị ảnh hưởng? | Điều kiện cảnh báo có ý nghĩa, có thời gian xác nhận |
-| Xử lý cảnh báo | Nhiều tín hiệu có cùng một nguyên nhân không? | Sự kiện được gom, loại trùng hoặc ức chế hợp lý |
-| Định tuyến | Ai có trách nhiệm xử lý và cần phản hồi nhanh đến mức nào? | Thông báo đến đúng đội và đúng kênh |
-| Hành động | Người trực cần làm gì tiếp theo? | Runbook, người nhận trách nhiệm và tiêu chí phục hồi rõ ràng |
-| Phản hồi | Cảnh báo có giúp xử lý nhanh hơn không? | Dữ liệu để cải thiện ngưỡng, routing và quy trình |
+| Signal collection | How is the service performing? | Data is fresh enough, accurately labeled, and traceable |
+| Detection | What shows users or SLOs are being affected? | Meaningful alert condition with confirmation duration |
+| Alert processing | Do multiple signals share the same root cause? | Events grouped, deduplicated, or inhibited appropriately |
+| Routing | Who owns handling this and how fast must they respond? | Notification reaches the right team and channel |
+| Action | What does on-call need to do next? | Clear runbook, owner, and recovery criteria |
+| Feedback | Did the alert help resolve the issue faster? | Data to improve thresholds, routing, and processes |
 
-Luồng cần hoạt động cả khi sự cố xảy ra ngoài giờ làm việc. Vì vậy, việc gửi thông báo phải có người nhận, cơ chế xác nhận, đường escalation khi không có phản hồi và cách kiểm tra rằng chính hệ thống cảnh báo vẫn khỏe mạnh.
+The flow must also work when incidents happen outside business hours. Therefore, notification delivery needs recipients, acknowledgement mechanisms, escalation paths when there is no response, and checks verifying that the alerting system itself remains healthy.
 
-## 2. Thu thập và chọn tín hiệu có ý nghĩa
+## 2. Collecting and Selecting Meaningful Signals
 
-Tín hiệu là dữ liệu quan sát được từ ứng dụng, nền tảng và trải nghiệm người dùng. Các loại dữ liệu thường bổ trợ cho nhau:
+Signals are observable data from applications, platforms, and user experience. Different data types complement one another:
 
-| Loại tín hiệu | Dùng để làm gì | Ví dụ |
+| Signal type | What it is used for | Example |
 |---|---|---|
-| Metrics | Phát hiện xu hướng và điều kiện định lượng | Tỷ lệ lỗi HTTP, độ trễ p95, số request, mức sử dụng CPU |
-| Logs | Giải thích sự kiện cụ thể và lỗi phát sinh | Exception, mã lỗi, thông tin một lần xử lý thất bại |
-| Traces | Tìm đoạn xử lý gây chậm hoặc lỗi trong một request | Span gọi cơ sở dữ liệu mất nhiều thời gian |
-| Synthetic checks | Kiểm tra luồng quan trọng từ góc nhìn bên ngoài | Đăng nhập hoặc tạo đơn hàng thử nghiệm thất bại |
-| Sự kiện thay đổi | Đặt tín hiệu vào ngữ cảnh vận hành | Triển khai phiên bản mới, thay đổi cấu hình, mở rộng cụm |
+| Metrics | Detecting trends and quantitative conditions | HTTP error rate, p95 latency, request count, CPU utilization |
+| Logs | Explaining specific events and errors raised | Exceptions, error codes, details of a failed execution |
+| Traces | Pinpointing the slow or failing step inside a request | A database call span taking excessive time |
+| Synthetic checks | Verifying critical flows from an external perspective | Test login or order creation failing |
+| Change events | Placing signals in operational context | New version deployment, config change, cluster scaling |
 
-Metrics thường phù hợp để kích hoạt cảnh báo vì có thể tổng hợp, tính tỷ lệ và đánh giá theo cửa sổ thời gian. Logs và traces thường giúp người trực điều tra sau khi cảnh báo đã kích hoạt. Synthetic checks hữu ích khi metrics nội bộ vẫn bình thường nhưng người dùng không thể hoàn thành một hành trình quan trọng.
+Metrics are usually well-suited for triggering alerts because they can be aggregated, computed as rates, and evaluated over time windows. Logs and traces usually help responders investigate after an alert has fired. Synthetic checks are useful when internal metrics look normal yet users cannot complete a critical journey.
 
-Nên bắt đầu từ các tín hiệu phản ánh trải nghiệm người dùng. Với dịch vụ HTTP, nhóm chỉ số RED gồm **Rate** (lưu lượng), **Errors** (lỗi) và **Duration** (thời gian xử lý) giúp nhận ra dịch vụ có đang phục vụ request hay không, request có thất bại hay không và người dùng phải chờ bao lâu. Với tài nguyên, nhóm USE gồm **Utilization** (mức sử dụng), **Saturation** (mức tranh chấp hoặc hàng đợi) và **Errors** (lỗi) giúp phát hiện nguy cơ năng lực.
+Start from signals reflecting user experience. For HTTP services, the RED metrics—**Rate** (traffic), **Errors**, and **Duration** (processing time)—help determine whether the service is serving requests, whether requests are failing, and how long users wait. For resources, the USE metrics—**Utilization**, **Saturation** (contention or queuing), and **Errors**—help spot capacity risks.
 
-Không nên biến mọi chỉ số tài nguyên thành cảnh báo khẩn cấp. CPU cao trong thời gian ngắn có thể không gây ảnh hưởng; tỷ lệ lỗi tăng hoặc độ trễ vượt SLO mới là bằng chứng trực tiếp hơn về tác động. Chỉ số tài nguyên vẫn quan trọng để phát hiện sớm nguy cơ cạn năng lực, nhưng mức độ và kênh xử lý cần phù hợp với thời gian còn lại trước khi người dùng bị ảnh hưởng.
+Do not turn every resource metric into an urgent alert. Briefly high CPU may cause no impact; rising error rates or latency exceeding SLOs is more direct evidence of impact. Resource metrics remain important for early warning of capacity exhaustion, but severity and handling channel must match the time remaining before users are impacted.
 
-### Chất lượng dữ liệu đầu vào
+### Input Data Quality
 
-Trước khi viết rule, cần xác nhận:
+Before writing rules, verify that:
 
-- Dữ liệu được thu thập liên tục và có timestamp hợp lệ.
-- Nhãn `service`, `environment`, `cluster` và `team` nhất quán giữa các nguồn liên quan.
-- Các metric dạng bộ đếm được tính tốc độ bằng cửa sổ đủ dài để tránh nhiễu do ít mẫu.
-- Phân biệt rõ giá trị bằng không với dữ liệu bị thiếu. Không có mẫu không đồng nghĩa với dịch vụ khỏe mạnh.
-- Nhãn không chứa các giá trị có cardinality quá cao như request ID, user ID hoặc URL tùy biến.
-- Có tín hiệu giám sát chính pipeline thu thập, đánh giá rule và gửi cảnh báo.
+- Data is collected continuously with valid timestamps.
+- `service`, `environment`, `cluster`, and `team` labels are consistent across related sources.
+- Counter metrics are converted to rates using windows long enough to avoid low-sample noise.
+- Zero values are clearly distinguished from missing data. No samples does not mean a healthy service.
+- Labels do not contain high-cardinality values like request IDs, user IDs, or arbitrary URLs.
+- Signals monitor the collection, rule evaluation, and alert delivery pipeline itself.
 
-Nếu telemetry ngừng cập nhật, rule có thể không phát hiện được sự cố. Do đó cần một cảnh báo riêng cho scrape target mất kết nối, heartbeat bị mất hoặc dữ liệu quá cũ. Đây là lớp bảo vệ để tránh trạng thái “không có cảnh báo” bị hiểu nhầm là “không có vấn đề”.
+If telemetry stops updating, rules may fail to detect incidents. Therefore, set up separate alerts for disconnected scrape targets, lost heartbeats, or stale data. This acts as a safeguard against mistaking "no alerts" for "no problems."
 
-## 3. Phát hiện vấn đề bằng ngưỡng, thời gian và SLO
+## 3. Detecting Problems with Thresholds, Time, and SLOs
 
-Rule cảnh báo biến tín hiệu thành một điều kiện có thể đánh giá tự động. Một rule tốt trả lời được: điều kiện nào đang xảy ra, ảnh hưởng đến dịch vụ nào, cần phản hồi trong bao lâu và ai sở hữu việc xử lý.
+Alert rules turn signals into automatically evaluated conditions. A good rule answers: what condition is occurring, which service is affected, how quickly must someone respond, and who owns resolving it?
 
-### Chọn cách đặt ngưỡng
+### Choosing How to Set Thresholds
 
-Không có một kiểu ngưỡng phù hợp cho mọi chỉ số. Có thể phối hợp các cách sau:
+No single thresholding approach fits every metric. You can combine the following:
 
-| Cách đặt ngưỡng | Phù hợp khi | Điểm cần chú ý |
+| Thresholding approach | Fits best when | Things to watch |
 |---|---|---|
-| Ngưỡng cố định | Có giới hạn kỹ thuật hoặc cam kết rõ ràng | Tránh chọn một con số tùy tiện không gắn với tác động |
-| Ngưỡng theo baseline | Tải có tính mùa vụ hoặc thay đổi theo giờ | Cần đủ dữ liệu lịch sử và kiểm soát thay đổi hành vi |
-| Ngưỡng theo SLO/error budget | Muốn phát hiện tốc độ suy giảm độ tin cậy | Phải xác định đúng SLI, mục tiêu và cửa sổ đánh giá |
-| Ngưỡng dự báo | Muốn cảnh báo trước khi cạn dung lượng hoặc năng lực | Dự báo cần được kiểm chứng và thường phù hợp với ticket hơn page |
+| Static threshold | Clear technical limits or explicit commitments exist | Avoid picking arbitrary numbers untied to impact |
+| Baseline threshold | Load is seasonal or varies by time of day | Requires sufficient historical data and control over behavior shifts |
+| SLO/error budget threshold | Detecting the rate of reliability degradation | Must properly define the SLI, target, and evaluation window |
+| Predictive threshold | Warning before exhausting storage or capacity | Forecasts must be validated and usually fit tickets better than pages |
 
-Với ngưỡng cố định, có thể dùng CPU, dung lượng đĩa hoặc độ dài hàng đợi. Với dịch vụ hướng người dùng, nên ưu tiên tỷ lệ lỗi, độ trễ và tỷ lệ hoàn thành hành trình. Một ngưỡng chỉ nên kích hoạt page khi người trực có thể thực hiện hành động kịp thời để giảm tác động.
+Static thresholds work for CPU, disk capacity, or queue depth. For user-facing services, prioritize error rates, latency, and journey completion rates. A threshold should only trigger a page when on-call can take timely action to reduce impact.
 
-### Gắn cảnh báo với SLO và error budget
+### Tying Alerts to SLOs and Error Budgets
 
-SLI là phép đo chất lượng dịch vụ, chẳng hạn tỷ lệ request thành công hoặc tỷ lệ request hoàn tất dưới một mức độ trễ. SLO là mục tiêu đặt cho SLI trong một cửa sổ thời gian. Error budget là phần sai lệch cho phép trước khi dịch vụ không còn đáp ứng mục tiêu.
+An SLI measures service quality, such as the proportion of successful requests or requests completing under a latency threshold. An SLO is the target set for an SLI over a time window. The error budget is the allowed deviation before the service fails to meet its target.
 
-Ví dụ, SLO có tỷ lệ request thành công **99,9% trong 30 ngày** cho phép tỷ lệ lỗi tối đa 0,1% trong cửa sổ đó. Nếu tỷ lệ lỗi thực tế cao gấp nhiều lần mức cho phép, error budget sẽ bị tiêu thụ nhanh. Burn rate biểu thị tốc độ tiêu thụ error budget so với tốc độ tương ứng khi vừa chạm SLO:
+For example, an SLO of **99.9% successful requests over 30 days** permits a maximum error rate of 0.1% across that window. If the actual error rate is many times higher than allowed, the error budget burns down quickly. Burn rate expresses how fast the error budget is being consumed relative to the rate that just hits the SLO:
 
 \[
-\text{burn rate} = \frac{\text{tỷ lệ lỗi quan sát được}}{1 - \text{SLO mục tiêu}}
+\text{burn rate} = \frac{\text{observed error rate}}{1 - \text{target SLO}}
 \]
 
-Với SLO 99,9%, tỷ lệ lỗi 1,44% tương ứng burn rate 14,4. Một cửa sổ ngắn giúp phát hiện sự cố mới xảy ra; một cửa sổ dài xác nhận vấn đề không chỉ là một đợt nhiễu thoáng qua. Kết hợp nhiều cửa sổ giúp giảm cảnh báo giả mà vẫn phát hiện được sự suy giảm nghiêm trọng.
+With a 99.9% SLO, an error rate of 1.44% equals a burn rate of 14.4. A short window catches newly started incidents; a long window confirms the problem is not just a passing blip. Combining multiple windows cuts false alerts while still catching serious degradation.
 
-Ví dụ minh họa rule Prometheus cho tỷ lệ lỗi HTTP 5xx trên một dịch vụ:
+Illustrative Prometheus rule example for HTTP 5xx error rate on a service:
 
 ```yaml
 groups:
@@ -118,90 +118,90 @@ groups:
           severity: page
           team: checkout
         annotations:
-          summary: "Tỷ lệ lỗi 5xx cao trên {{ $labels.service }}"
-          description: "Tỷ lệ lỗi 5xx vượt 5% liên tục trong 5 phút."
+          summary: "High 5xx error rate on {{ $labels.service }}"
+          description: "5xx error rate exceeded 5% continuously for 5 minutes."
           runbook_url: "https://runbooks.example/services/http-errors"
 ```
 
-Đây là ví dụ về cấu trúc, không phải ngưỡng mặc định cho mọi hệ thống. Tên metric, label, mức 5%, thời gian `for` và đội sở hữu phải được thay bằng dữ liệu cùng cam kết thực tế của dịch vụ. Trong hệ thống có lưu lượng rất thấp, cần chọn cách xử lý mẫu số nhỏ và cửa sổ dài phù hợp để một vài request lỗi không tạo ra page không cần thiết.
+This is a structural example, not a default threshold for every system. Metric names, labels, the 5% level, the `for` duration, and owning team must be replaced with each service's actual data and commitments. In very low-traffic systems, choose appropriate ways to handle small denominators and longer windows so a few failed requests do not trigger unnecessary pages.
 
-### Tránh rule chập chờn và cảnh báo thiếu ngữ cảnh
+### Avoiding Flapping Rules and Context-Free Alerts
 
-Thời gian `for` yêu cầu điều kiện tồn tại liên tục trước khi chuyển sang firing. Có thể dùng hysteresis hoặc hai ngưỡng riêng cho lúc kích hoạt và lúc hồi phục để tránh trạng thái bật tắt liên tục. Tuy nhiên, thời gian chờ không được dài đến mức làm chậm phản ứng với một sự cố nghiêm trọng.
+The `for` duration requires the condition to persist continuously before transitioning to firing. Hysteresis or separate trigger and recovery thresholds can be used to prevent rapid toggling on and off. However, the wait duration must not be so long that it delays response to a severe incident.
 
-Một rule có thể được xem là sẵn sàng khi có đủ:
+A rule can be considered ready when it includes:
 
-- Điều kiện kích hoạt đo được và có đơn vị hoặc tỷ lệ rõ ràng.
-- Cửa sổ đánh giá, thời gian xác nhận và điều kiện hồi phục.
-- Phạm vi dịch vụ, môi trường và đội sở hữu.
-- Mức độ nghiêm trọng gắn với tác động và thời gian cần phản hồi.
-- Mô tả dễ hiểu, liên kết dashboard và runbook.
-- Kiểm tra tình huống dữ liệu thiếu, lưu lượng thấp và metric không tồn tại.
+- A measurable trigger condition with explicit units or ratios.
+- Evaluation window, confirmation duration, and recovery criteria.
+- Service scope, environment, and owning team.
+- Severity aligned with impact and required response time.
+- Clear description, dashboard link, and runbook link.
+- Checks for missing data, low traffic, and absent metrics.
 
-## 4. Vòng đời của một cảnh báo
+## 4. Lifecycle of an Alert
 
-Trong các hệ thống rule phổ biến, cảnh báo thường đi qua các trạng thái:
+In common rule-based systems, an alert typically moves through these states:
 
-1. **Inactive:** điều kiện chưa đúng.
-2. **Pending:** điều kiện đúng nhưng chưa đủ thời gian xác nhận, ví dụ chưa hết `for: 5m`.
-3. **Firing:** điều kiện đã được xác nhận và sự kiện cần được xử lý.
-4. **Resolved:** điều kiện không còn đúng và sự kiện được đánh dấu đã hồi phục.
+1. **Inactive:** the condition is not true.
+2. **Pending:** the condition is true, but has not met the confirmation duration, such as `for: 5m`.
+3. **Firing:** the condition is confirmed and the event requires handling.
+4. **Resolved:** the condition is no longer true and the event is marked as recovered.
 
-Trạng thái firing biểu thị điều kiện đã xảy ra; nó không tự chứng minh nguyên nhân hoặc mức độ ảnh hưởng. Người trực cần đối chiếu dashboard, logs, traces và các thay đổi gần đây để xác định phạm vi sự cố. Khi điều kiện trở lại bình thường, hệ thống gửi trạng thái resolved để người trực và các kênh nhận biết sự kiện đã kết thúc.
+The firing state indicates the condition occurred; it does not by itself prove the root cause or blast radius. On-call needs to cross-reference dashboards, logs, traces, and recent changes to determine the incident scope. When the condition returns to normal, the system sends a resolved state so responders and channels know the event has ended.
 
-Vòng đời cảnh báo cũng cần phân biệt với vòng đời sự cố. Một sự cố có thể tạo ra nhiều alert, và một alert có thể được resolve trong khi sự cố tổng thể vẫn đang được điều tra. Vì vậy, quy trình vận hành cần có nơi ghi nhận incident, người chỉ huy hoặc người chịu trách nhiệm, cập nhật tình hình và quyết định đóng sự cố.
+The alert lifecycle must also be separated from the incident lifecycle. One incident can generate multiple alerts, and an alert might resolve while the overall incident is still under investigation. Therefore, operational processes need a place to log incidents, an incident commander or owner, status updates, and a decision to close the incident.
 
-## 5. Giảm nhiễu trước khi gửi thông báo
+## 5. Reducing Noise Before Sending Notifications
 
-Một sự cố có thể tạo ra hàng chục alert: dịch vụ phụ thuộc không phản hồi, request tăng độ trễ, hàng đợi đầy và nhiều instance cùng báo lỗi. Nếu gửi từng alert riêng lẻ, người trực phải xử lý một lượng lớn thông báo trùng nhau trong lúc áp lực cao.
+One incident can produce dozens of alerts: a dependency stops responding, request latency climbs, queues fill up, and multiple instances report errors simultaneously. Sending every alert individually forces on-call to wade through huge volumes of duplicate messages under high pressure.
 
 ### Deduplication
 
-Deduplication nhận diện các lần gửi lặp lại của cùng một alert dựa trên tập nhãn nhận dạng. Nó ngăn một sự kiện đang firing tạo ra nhiều thông báo giống nhau mỗi khi hệ thống đánh giá rule hoặc gửi lại payload. Khóa nhận dạng phải giữ các chiều phân biệt cần thiết, chẳng hạn `alertname`, `service`, `environment` và `cluster`; không nên đưa nhãn biến động theo từng request vào khóa.
+Deduplication identifies repeated deliveries of the same alert based on a set of identifying labels. It prevents an actively firing event from generating identical notifications every time the system evaluates rules or resends payloads. Identifying keys must retain necessary distinguishing dimensions, such as `alertname`, `service`, `environment`, and `cluster`; do not include per-request varying labels in the key.
 
 ### Grouping
 
-Grouping gom các alert liên quan thành một thông báo. Có thể nhóm theo `alertname`, `service`, `cluster` hoặc một tổ hợp phù hợp với cách đội trực điều tra. Ví dụ, khi nhiều instance của cùng dịch vụ cùng lỗi, một nhóm theo dịch vụ và cluster giúp người trực nhìn thấy phạm vi chung thay vì nhận một tin cho mỗi instance.
+Grouping combines related alerts into one notification. You can group by `alertname`, `service`, `cluster`, or a combination matching how the on-call team investigates. For example, when many instances of the same service fail together, grouping by service and cluster gives responders the overall scope instead of sending one message per instance.
 
-Các tham số thường gặp:
+Common parameters include:
 
-- `group_wait`: đợi một khoảng ngắn trước khi gửi thông báo đầu tiên để các alert cùng sự cố có thời gian xuất hiện và được gom chung.
-- `group_interval`: khoảng chờ trước khi gửi cập nhật cho một nhóm đã tồn tại khi có thay đổi mới.
-- `repeat_interval`: khoảng thời gian trước khi nhắc lại một nhóm vẫn chưa được giải quyết.
+- `group_wait`: waits briefly before sending the first notification so alerts from the same incident have time to arrive and be grouped together.
+- `group_interval`: wait time before sending updates to an existing group when changes occur.
+- `repeat_interval`: interval before re-notifying for a group that remains unresolved.
 
-Đặt `group_wait` quá dài có thể trì hoãn page quan trọng; đặt `repeat_interval` quá ngắn có thể làm người trực bị nhắc liên tục. Cần chọn theo mức độ khẩn cấp và quy trình xác nhận của đội.
+Setting `group_wait` too long can delay critical pages; setting `repeat_interval` too short can nag on-call constantly. Choose values based on urgency and the team's acknowledgement workflow.
 
 ### Inhibition
 
-Inhibition tạm ngăn một alert đích gửi thông báo khi một alert nguồn có mức độ cao hơn đang firing và các nhãn được chỉ định khớp nhau. Ví dụ, khi `ServiceDown` đã báo dịch vụ ngừng hoạt động, có thể ức chế các cảnh báo độ trễ và tỷ lệ lỗi của chính dịch vụ đó. Alert chi tiết vẫn có thể được giữ trong giao diện để phục vụ điều tra; inhibition chủ yếu giảm thông báo trùng lặp.
+Inhibition temporarily prevents a target alert from sending notifications while a higher-severity source alert is firing and specified labels match. For example, when `ServiceDown` already reports a service is down, latency and error-rate alerts for that same service can be inhibited. Detailed alerts can still remain visible in the UI for investigation; inhibition primarily cuts duplicate notifications.
 
-Điều kiện `equal` phải chứa các nhãn xác định đúng cùng phạm vi, chẳng hạn `cluster` và `service`. Nếu thiếu nhãn hoặc dùng tập nhãn quá rộng, một sự cố ở dịch vụ này có thể vô tình ức chế cảnh báo của dịch vụ khác. Cần kiểm thử cả trường hợp khớp và không khớp.
+The `equal` condition must include labels defining the exact same scope, such as `cluster` and `service`. If labels are missing or too broad, an incident in one service can accidentally inhibit alerts for another service. Test both matching and non-matching cases.
 
 ### Silence
 
-Silence là khoảng tạm ngừng thông báo theo một tập matcher, thường dùng trong bảo trì có kế hoạch hoặc khi đội trực đang xử lý một sự kiện đã biết. Silence cần có người tạo, lý do, thời điểm hết hạn và phạm vi hẹp. Không nên dùng silence kéo dài để che một rule gây nhiễu; cần sửa điều kiện hoặc routing tại nguồn.
+A silence temporarily mutes notifications matching a set of matchers, typically used during planned maintenance or when on-call is already handling a known event. Silences require an author, reason, expiration timestamp, and narrow scope. Do not use long-lived silences to hide a noisy rule; fix the condition or routing at the source.
 
-## 6. Định tuyến đến đúng người và đúng mức độ
+## 6. Routing to the Right People and Right Severity
 
-Routing quyết định alert đi đến đội, người trực và kênh nào. Các nhãn định tuyến nên được chuẩn hóa ngay từ rule, tối thiểu gồm:
+Routing decides which team, responder, and channel receive an alert. Routing labels should be standardized right in the rule, minimally including:
 
-| Nhãn | Ý nghĩa | Ví dụ |
+| Label | Meaning | Example |
 |---|---|---|
-| `service` | Dịch vụ bị ảnh hưởng | `checkout-api` |
-| `team` | Đội chịu trách nhiệm | `checkout` |
-| `environment` | Môi trường | `production` |
-| `severity` | Mức độ và cách phản hồi | `page`, `ticket`, `info` |
-| `cluster` | Phạm vi hạ tầng | `prod-ap-southeast-1` |
+| `service` | Affected service | `checkout-api` |
+| `team` | Responsible team | `checkout` |
+| `environment` | Environment | `production` |
+| `severity` | Urgency and response mode | `page`, `ticket`, `info` |
+| `cluster` | Infrastructure scope | `prod-ap-southeast-1` |
 
-Một quy ước mức độ đơn giản có thể là:
+A simple severity convention could be:
 
-- **page:** tác động người dùng đang diễn ra hoặc nguy cơ nghiêm trọng cần người trực phản hồi ngay. Gửi qua kênh đánh thức như pager/on-call.
-- **ticket:** vấn đề cần xử lý có kế hoạch, chưa cần đánh thức người trực ngay. Tạo ticket cho đội sở hữu với thời hạn rõ ràng.
-- **info:** sự kiện phục vụ theo dõi hoặc cung cấp ngữ cảnh, không yêu cầu hành động tức thời.
+- **page:** active user impact or severe risk requiring immediate on-call response. Delivered via wake-up channels like pager/on-call.
+- **ticket:** issue needing planned handling without waking on-call immediately. Creates a ticket for the owning team with a clear SLA.
+- **info:** event for tracking or context requiring no immediate action.
 
-Tên severity không tự xác định chính sách. Mỗi đội cần định nghĩa tiêu chí tác động, thời gian phản hồi, giờ trực và cách escalation tương ứng. Không nên đặt `page` chỉ vì một metric vượt ngưỡng nếu chưa có hành động cụ thể mà người trực cần thực hiện.
+Severity names do not define policy on their own. Each team must define impact criteria, response times, on-call hours, and corresponding escalation paths. Do not set `page` merely because a metric crossed a threshold if there is no concrete action on-call needs to take.
 
-Ví dụ cấu hình Alertmanager rút gọn:
+Abbreviated Alertmanager configuration example:
 
 ```yaml
 route:
@@ -226,110 +226,110 @@ inhibit_rules:
     equal: [service, environment, cluster]
 ```
 
-Cấu hình trên minh họa cách phân nhóm, định tuyến theo severity và ức chế cảnh báo chi tiết khi dịch vụ đã down. Tên receiver phải được khai báo trong cấu hình tích hợp tương ứng; cần bảo đảm route mặc định có người hoặc hệ thống nhận và mọi alert production đều có nhãn định tuyến hợp lệ. Với cấu hình thực tế, cần kiểm tra thứ tự route, matcher, quyền sở hữu và hành vi khi thiếu nhãn.
+The configuration above illustrates grouping, routing by severity, and inhibiting detailed alerts when the service is already down. Receiver names must be declared in the corresponding integration config; ensure the default route has a receiving person or system and every production alert carries valid routing labels. In real configurations, verify route ordering, matchers, ownership, and behavior when labels are missing.
 
-Kênh gửi cũng cần phù hợp với mục đích. Pager hoặc cuộc gọi dùng cho page; hệ thống ticket dùng cho công việc cần theo dõi; chat có thể cung cấp ngữ cảnh hoặc phối hợp nhưng không nên là kênh duy nhất cho cảnh báo cần đánh thức người trực nếu không có cơ chế xác nhận và escalation đáng tin cậy.
+Delivery channels should also match the purpose. Pagers or phone calls serve pages; ticketing systems serve tracked work; chat can provide context or coordination, but should not be the sole channel for alerts needing to wake up on-call without reliable acknowledgement and escalation mechanisms.
 
-## 7. Từ thông báo đến hành động: runbook và trách nhiệm
+## 7. From Notification to Action: Runbooks and Ownership
 
-Thông báo cần giúp người nhận trả lời nhanh bốn câu hỏi: chuyện gì đang xảy ra, dịch vụ nào bị ảnh hưởng, mức độ khẩn cấp ra sao và bước tiếp theo là gì. Một alert có nội dung hữu ích thường có:
+Notifications need to help recipients quickly answer four questions: what is happening, which service is affected, how urgent is it, and what is the next step? A useful alert typically includes:
 
-- Tên ngắn mô tả triệu chứng, không khẳng định nguyên nhân khi chưa có bằng chứng.
-- `service`, `environment`, `cluster` và `team` để xác định phạm vi, chủ sở hữu.
-- Severity và thời điểm bắt đầu; nếu có, thêm mức độ hoặc xu hướng tác động.
-- Liên kết dashboard, truy vấn liên quan, logs/traces và runbook.
-- Tiêu chí xác nhận phục hồi và hướng escalation khi bước đầu không hiệu quả.
+- Short name describing the symptom without asserting a root cause before evidence exists.
+- `service`, `environment`, `cluster`, and `team` to identify scope and owner.
+- Severity and start time; if available, impact level or trend.
+- Links to dashboards, relevant queries, logs/traces, and the runbook.
+- Recovery verification criteria and escalation path if initial steps do not work.
 
-Runbook nên được viết như một hướng dẫn thao tác cho người đang trực, kể cả người chưa quen dịch vụ. Một cấu trúc thực dụng gồm:
+A runbook should be written as an operational guide for the on-call engineer, including someone unfamiliar with the service. A practical structure includes:
 
-1. **Mục tiêu và tác động:** triệu chứng nào kích hoạt runbook, người dùng hoặc luồng nghiệp vụ nào có thể bị ảnh hưởng.
-2. **Xác nhận:** dashboard và truy vấn cần xem để phân biệt sự cố thật, lỗi telemetry hoặc cảnh báo giả.
-3. **Chẩn đoán:** các nguyên nhân thường gặp và cách thu thập bằng chứng an toàn.
-4. **Giảm thiểu:** hành động được phép, điều kiện áp dụng, người cần phối hợp và cách quay lui.
-5. **Xác minh:** chỉ số hoặc hành trình người dùng nào phải trở lại bình thường, trong bao lâu.
-6. **Escalation:** đội hoặc vai trò tiếp theo khi không thể khôi phục trong thời gian mục tiêu.
-7. **Đóng và ghi nhận:** cập nhật incident, thời điểm phục hồi, nguyên nhân đã xác nhận và việc cần làm tiếp.
+1. **Purpose and impact:** which symptom triggers the runbook, and which users or business flows may be affected.
+2. **Verification:** dashboards and queries to check to distinguish a real incident from telemetry bugs or false alerts.
+3. **Diagnosis:** common causes and how to gather evidence safely.
+4. **Mitigation:** authorized actions, preconditions, people to coordinate with, and rollback steps.
+5. **Verification of recovery:** which metrics or user journeys must return to normal and for how long.
+6. **Escalation:** next team or role when unable to restore within target time.
+7. **Closure and documentation:** updating the incident, recovery time, confirmed root cause, and follow-up tasks.
 
-Ví dụ, với cảnh báo tỷ lệ lỗi 5xx tăng trên `checkout-api`, người trực có thể xác nhận tỷ lệ lỗi và lưu lượng trên dashboard, so sánh thời điểm triển khai gần nhất, kiểm tra trace để tìm dependency lỗi, rồi thực hiện rollback hoặc chuyển lưu lượng theo quy trình đã được phê duyệt. Sau hành động, người trực kiểm tra tỷ lệ lỗi, độ trễ và một giao dịch checkout thử nghiệm. Chỉ đóng sự cố khi các tín hiệu phục hồi ổn định và tác động đến người dùng đã chấm dứt.
+For example, on an alert for rising 5xx errors on `checkout-api`, on-call can verify error rate and traffic on the dashboard, compare against recent deployment times, inspect traces to locate a failing dependency, then execute an approved rollback or traffic shift. Afterward, the responder verifies error rate, latency, and a test checkout transaction. Close the incident only once recovery signals stabilize and user impact has ended.
 
-Runbook không nên yêu cầu thao tác phá hủy hoặc thay đổi production mà không nêu điều kiện, quyền hạn và phương án quay lui. Nếu cần quyền quản trị hoặc quyết định của một vai trò khác, runbook phải chỉ rõ cách gọi người đó.
+Runbooks should not instruct destructive actions or production changes without stating preconditions, permissions, and rollback options. If administrative privileges or decisions from another role are required, the runbook must clearly specify how to reach that person.
 
-## 8. Kiểm thử toàn bộ đường truyền cảnh báo
+## 8. Testing the Entire Alerting Pipeline
 
-Một rule có thể đúng về mặt cú pháp nhưng vẫn thất bại trong vận hành: metric không được thu thập, nhãn không khớp route, receiver bị cấu hình sai, lịch trực không có người nhận hoặc liên kết runbook đã hỏng. Vì vậy, kiểm thử phải đi từ tín hiệu đến người nhận và hành động.
+A syntactically valid rule can still fail in production: metrics aren't collected, labels don't match routes, receivers are misconfigured, on-call schedules have no active responder, or runbook links are broken. Testing must therefore run from signal to recipient and action.
 
-### Các lớp kiểm thử
+### Testing Layers
 
-| Lớp | Cách kiểm tra | Điều cần xác nhận |
+| Layer | How to test | What to verify |
 |---|---|---|
-| Dữ liệu | Tạo hoặc phát lại metric/log mẫu | Tín hiệu có đúng nhãn, đúng đơn vị và đủ mới |
-| Rule | Dùng dữ liệu kiểm thử hoặc công cụ kiểm tra rule | Điều kiện kích hoạt, `for`, nhãn và annotation đúng |
-| Grouping/dedup | Phát nhiều alert cùng nhóm và alert trùng | Một thông báo có đủ thành viên, không gửi lặp vô ích |
-| Inhibition/silence | Tạo cặp alert nguồn/đích và matcher kiểm thử | Chỉ alert đúng phạm vi bị ức chế hoặc silence |
-| Routing | Gửi alert với từng severity, team và environment | Đúng receiver, đúng kênh và có fallback |
-| Giao nhận | Gửi thông báo thử đến hệ thống nhận | Có thể nhận, xác nhận, escalation và resolve |
-| Hành động | Diễn tập theo runbook | Người trực tìm được hướng xử lý và tiêu chí phục hồi |
+| Data | Generate or replay sample metrics/logs | Signals carry right labels, units, and freshness |
+| Rules | Use test data or rule validation tools | Trigger condition, `for` duration, labels, and annotations are right |
+| Grouping/dedup | Emit multiple alerts in the same group and duplicate alerts | One notification contains all members; no wasteful repeats |
+| Inhibition/silence | Trigger source/target alert pairs and test matchers | Only properly scoped alerts are inhibited or silenced |
+| Routing | Send alerts with each severity, team, and environment | Right receiver, channel, and fallback |
+| Delivery | Send test notifications to receiving systems | Receipt, acknowledgement, escalation, and resolve work |
+| Action | Drill following the runbook | Responders find handling steps and recovery criteria |
 
-Nên có một alert kiểm tra đường truyền định kỳ, gửi đến một receiver thử nghiệm và được xác nhận tự động hoặc bởi người phụ trách. Cảnh báo watchdog giúp phát hiện trường hợp hệ thống đánh giá rule hoặc gửi thông báo bị ngừng. Cần giám sát cả lỗi gửi, độ trễ từ lúc firing đến lúc receiver nhận được và các alert bị bỏ do thiếu nhãn.
+Run a periodic pipeline-check alert sent to a test receiver and verified automatically or by an owner. A watchdog alert detects when rule evaluation or notification delivery stops working. Monitor delivery errors, delay from firing to receiver receipt, and alerts dropped due to missing labels.
 
-### Kịch bản diễn tập đầu cuối
+### End-to-End Drill Scenario
 
-Với một dịch vụ production có SLO 99,9%, có thể diễn tập tình huống tỷ lệ lỗi tăng:
+For a production service with a 99.9% SLO, you can drill a rising error-rate scenario:
 
-1. Phát dữ liệu thử nghiệm làm tỷ lệ lỗi vượt điều kiện đã định nghĩa trong khoảng thời gian xác nhận.
-2. Xác nhận rule chuyển từ pending sang firing và gắn đúng `service`, `team`, `environment`, `severity`.
-3. Phát thêm alert liên quan để kiểm tra grouping; phát lại cùng alert để kiểm tra dedup.
-4. Kích hoạt alert nguồn và đích để xác nhận inhibition chỉ áp dụng trong cùng service, environment và cluster.
-5. Kiểm tra page đến đúng lịch trực; xác nhận người trực có thể mở dashboard và runbook.
-6. Thực hiện các bước diễn tập đã được duyệt, sau đó đưa dữ liệu về bình thường.
-7. Xác nhận alert resolved, trạng thái incident được cập nhật và không còn thông báo lặp ngoài chính sách.
-8. Ghi lại thời gian phát hiện, giao nhận, xác nhận, hành động và phục hồi; tạo việc sửa nếu có bước thất bại.
+1. Emit test data causing error rate to exceed the defined condition over the confirmation duration.
+2. Confirm the rule transitions from pending to firing and attaches `service`, `team`, `environment`, and `severity` properly.
+3. Emit additional related alerts to verify grouping; re-emit the same alert to verify dedup.
+4. Trigger source and target alerts to confirm inhibition only applies within the same service, environment, and cluster.
+5. Verify the page reaches the right on-call schedule; confirm responders can open the dashboard and runbook.
+6. Execute approved drill steps, then return data to normal.
+7. Confirm the alert resolves, incident status updates, and no extra notifications repeat outside policy.
+8. Record time to detect, deliver, acknowledge, act, and recover; file fixes if any step fails.
 
-Không nên tạo tải hoặc lỗi trên production để thử cảnh báo nếu chưa có kế hoạch, giới hạn tác động và người chịu trách nhiệm. Có thể dùng môi trường staging, metric giả lập hoặc cơ chế test receiver để kiểm tra các bước không cần gây ảnh hưởng thật.
+Do not generate load or errors in production to test alerts without a plan, blast-radius limits, and an accountable owner. Use staging environments, synthetic metrics, or test-receiver mechanisms to verify steps without causing real impact.
 
-## 9. Đo chất lượng của hệ thống cảnh báo
+## 9. Measuring the Quality of the Alerting System
 
-Số lượng alert được tạo không phải thước đo chất lượng. Cần đo xem cảnh báo có đúng, có đến đúng người và có giúp giảm thời gian xử lý hay không.
+The number of alerts fired is not a quality metric. Measure whether alerts are accurate, reach the right people, and help reduce resolution time.
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| Alert-to-page delay | Thời gian từ khi điều kiện đủ tiêu chuẩn đến khi page được gửi | Phát hiện chậm ở rule hoặc pipeline |
-| Delivery success rate | Tỷ lệ thông báo được receiver chấp nhận | Tìm lỗi tích hợp hoặc cấu hình |
-| Acknowledgement time | Thời gian từ lúc gửi page đến khi người trực xác nhận | Đánh giá routing và lịch trực |
-| MTTD | Thời gian trung bình để phát hiện sự cố | Đánh giá khả năng phát hiện |
-| MTTA | Thời gian trung bình đến khi có người tiếp nhận | Đánh giá khả năng phản hồi |
-| MTTR | Thời gian trung bình để phục hồi dịch vụ | Theo dõi kết quả vận hành cùng các yếu tố liên quan |
-| Actionable alert ratio | Tỷ lệ alert dẫn đến một hành động hoặc quyết định hợp lệ | Tìm rule gây nhiễu hoặc thiếu ngữ cảnh |
-| Repeat/noise rate | Tần suất thông báo lặp, false positive hoặc alert không có chủ sở hữu | Ưu tiên cải thiện grouping, ngưỡng và routing |
+| Alert-to-page delay | Time from condition qualification to page delivery | Spot delays in rules or pipeline |
+| Delivery success rate | Proportion of notifications accepted by receivers | Find integration or configuration errors |
+| Acknowledgement time | Time from page sent to on-call acknowledgement | Evaluate routing and on-call schedules |
+| MTTD | Mean time to detect an incident | Evaluate detection capability |
+| MTTA | Mean time until someone takes ownership | Evaluate responsiveness |
+| MTTR | Mean time to restore service | Track operational outcomes alongside related factors |
+| Actionable alert ratio | Proportion of alerts leading to a valid action or decision | Spot noisy or context-poor rules |
+| Repeat/noise rate | Frequency of repeated notifications, false positives, or unowned alerts | Prioritize improving grouping, thresholds, and routing |
 
-Các chỉ số thời gian cần có định nghĩa mốc bắt đầu và kết thúc thống nhất. Ví dụ, MTTD có thể tính từ lúc sự cố bắt đầu đến khi hệ thống phát hiện; acknowledgement time tính từ lúc page được gửi đến khi người trực xác nhận. Không nên so sánh số liệu giữa các đội nếu cách đo khác nhau.
+Time metrics need consistent start and end definitions. For instance, MTTD can be measured from incident start to system detection; acknowledgement time from page delivery to on-call acknowledgement. Do not compare numbers across teams if measurement definitions differ.
 
-Sau mỗi sự cố hoặc đợt diễn tập, hãy xem lại alert nào thực sự giúp quyết định, alert nào đến muộn, alert nào bị ức chế sai, người trực thiếu thông tin gì và runbook có bước nào không còn đúng. Từ đó điều chỉnh ngưỡng, nhãn, grouping, inhibition, lịch trực và nội dung hướng dẫn. Cảnh báo không còn hành động hữu ích nên được sửa hoặc loại bỏ có kiểm soát.
+After every incident or drill, review which alerts actually aided decisions, which arrived late, which were wrongly inhibited, what information on-call lacked, and which runbook steps were outdated. Use that to adjust thresholds, labels, grouping, inhibition, on-call schedules, and documentation. Alerts that no longer drive useful actions should be fixed or retired in a controlled manner.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Page trên mọi ngưỡng tài nguyên | Người trực bị đánh thức bởi tín hiệu không có tác động tức thời | Gắn mức độ với SLO, tác động và hành động cần thiết |
-| Chỉ kiểm tra một cửa sổ rất ngắn | Dễ phát sinh cảnh báo giả do spike | Kết hợp thời gian xác nhận và cửa sổ dài hơn |
-| Bỏ qua dữ liệu thiếu | Pipeline hỏng có thể tạo cảm giác hệ thống bình thường | Có alert cho scrape, heartbeat và dữ liệu stale |
-| Group theo nhãn quá chi tiết | Một sự cố tạo ra quá nhiều nhóm | Chọn nhãn phản ánh cách đội trực xử lý |
-| Inhibit theo nhãn quá rộng | Cảnh báo của dịch vụ khác bị ức chế nhầm | Chỉ định rõ service, environment và cluster trong `equal` |
-| Silence không có hạn hoặc lý do | Sự cố thật bị che trong thời gian dài | Yêu cầu lý do, chủ sở hữu và thời điểm hết hạn |
-| Route dựa trên severity nhưng thiếu team | Alert đến một kênh chung không ai sở hữu | Chuẩn hóa nhãn owner và kiểm tra fallback |
-| Thông báo không có runbook | Người trực mất thời gian tìm bước xử lý | Bổ sung hướng dẫn xác nhận, giảm thiểu và phục hồi |
-| Chỉ kiểm thử rule, không kiểm thử receiver | Rule firing nhưng người trực không nhận được | Diễn tập toàn bộ đường truyền định kỳ |
+| Paging on every resource threshold | Responders woken up by signals with no immediate impact | Tie severity to SLOs, impact, and required action |
+| Checking only a very short window | Easy to produce false alerts from spikes | Combine confirmation duration and longer windows |
+| Ignoring missing data | Broken pipelines can make systems appear healthy | Add alerts for scrape failures, heartbeats, and stale data |
+| Grouping by overly granular labels | One incident spawns too many groups | Pick labels matching how the on-call team handles issues |
+| Inhibiting on overly broad labels | Alerts for other services get wrongly suppressed | Explicitly specify service, environment, and cluster in `equal` |
+| Silences without expiration or reason | Real incidents get hidden for long periods | Require reason, owner, and expiration timestamp |
+| Routing by severity without team | Alerts land in a shared channel owned by no one | Standardize owner labels and test fallbacks |
+| Notifications without runbooks | Responders waste time figuring out remediation steps | Add guidance for verification, mitigation, and recovery |
+| Testing only rules, not receivers | Rules fire, yet on-call never receives them | Drill the entire pipeline periodically |
 
-## 11. Nguyên tắc hoàn thiện một luồng cảnh báo
+## 11. Principles for Completing an Alerting Flow
 
-Trước khi đưa một cảnh báo vào vận hành, đội sở hữu nên có thể trả lời rõ:
+Before putting an alert into operations, the owning team should be able to clearly answer:
 
-1. Tín hiệu nào chứng minh dịch vụ hoặc trải nghiệm người dùng đang có vấn đề?
-2. Điều kiện, cửa sổ thời gian và tiêu chí hồi phục đã được xác định như thế nào?
-3. Mức độ cảnh báo có tương ứng với tác động và thời gian cần phản hồi không?
-4. Alert được nhận diện, gom nhóm, loại trùng và ức chế trong phạm vi nào?
-5. Đội nào nhận cảnh báo, qua kênh nào và ai tiếp nhận khi người trực chính không phản hồi?
-6. Người nhận có đủ dashboard, ngữ cảnh và runbook để hành động không?
-7. Đã kiểm thử từ dữ liệu đầu vào đến thông báo, xác nhận, hành động và trạng thái resolved chưa?
+1. Which signal proves the service or user experience is having a problem?
+2. How are the condition, time window, and recovery criteria defined?
+3. Does the alert severity match the impact and required response time?
+4. Within what scope are alerts identified, grouped, deduplicated, and inhibited?
+5. Which team receives the alert, via which channel, and who takes over if primary on-call does not respond?
+6. Does the recipient have enough dashboards, context, and runbooks to take action?
+7. Has the flow been tested from input data to notification, acknowledgement, action, and resolved state?
 
-Một luồng tốt đưa đúng tín hiệu đến đúng người vào đúng thời điểm, kèm đủ thông tin để bắt đầu xử lý. Khi kết hợp SLO với ngưỡng phù hợp, giảm nhiễu có kiểm soát, định tuyến theo quyền sở hữu và runbook đã được diễn tập, hệ thống cảnh báo trở thành một phần đáng tin cậy của vận hành dịch vụ thay vì chỉ là nguồn phát thông báo.
+A good flow delivers the right signal to the right person at the right time, with enough information to begin handling it. By combining SLOs with well-calibrated thresholds, controlled noise reduction, ownership-based routing, and drilled runbooks, an alerting system becomes a reliable pillar of service operations rather than merely a source of notifications.

@@ -1,21 +1,21 @@
-# Tải thực thể theo định danh và lấy tham chiếu trì hoãn
+# Loading Entities by Identifier and Getting Deferred References
 
-Trong JPA/Hibernate, hai thao tác dưới đây đều bắt đầu bằng **kiểu thực thể** và **giá trị khóa chính**, nhưng chúng không có cùng mục đích:
+In JPA/Hibernate, the two operations below both start with an **entity type** and a **primary key value**, yet they do not serve the same purpose:
 
 ~~~java
 Customer customer = em.find(Customer.class, 42L);
 Customer reference = em.getReference(Customer.class, 42L);
 ~~~
 
-`find()` được dùng khi ứng dụng cần **tìm thực thể theo định danh**, và nhận `null` nếu không tồn tại. `getReference()` được dùng khi ứng dụng cần **một tham chiếu đến thực thể mang định danh đó**, chưa chắc cần đọc ngay các cột của hàng SQL. Hibernate thường có thể trả về proxy chưa khởi tạo, trì hoãn việc tải dữ liệu cho đến khi truy cập trạng thái.
+`find()` is used when the application needs to **look up an entity by identifier**, receiving `null` if it does not exist. `getReference()` is used when the application needs **a reference to an entity carrying that identifier**, without necessarily needing to read the SQL row's columns right away. Hibernate can typically return an uninitialized proxy, deferring data loading until state is accessed.
 
-Điều quan trọng nhất trong chương **Vòng đời thực thể** là: **một đối tượng đang được Hibernate quản lý không nhất thiết đã được tải đầy đủ**, và **nhận được một reference không chứng minh hàng dữ liệu thực sự tồn tại**. Hiểu hai nguyên tắc này sẽ giúp tránh những lỗi phổ biến về lazy initialization, transaction, kiểm tra tồn tại và hiệu năng N+1.
+The most important principle in the **Entity Lifecycle** chapter is: **an object currently managed by Hibernate is not necessarily fully loaded**, and **obtaining a reference does not prove the data row actually exists**. Understanding these two principles helps avoid common mistakes involving lazy initialization, transactions, existence checks, and N+1 performance issues.
 
-Bài học sử dụng Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM và cú pháp SQL PostgreSQL cho ví dụ. Với dự án dùng namespace `javax.persistence.*` hoặc phiên bản Hibernate cũ, tên API có thể khác, nhưng mô hình nhận diện entity và persistence context vẫn là nền tảng.
+This lesson uses Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM, and PostgreSQL SQL syntax for examples. For projects using the `javax.persistence.*` namespace or older Hibernate versions, API names may differ, but the entity-identity and persistence-context model remains foundational.
 
-## 1. Định danh, thực thể và persistence context
+## 1. Identifier, Entity, and Persistence Context
 
-Một entity có định danh để Hibernate nhận biết nó đại diện cho hàng nào trong cơ sở dữ liệu:
+An entity has an identifier so Hibernate knows which row in the database it represents:
 
 ~~~java
 @Entity
@@ -40,14 +40,14 @@ public class Customer {
 }
 ~~~
 
-Giả sử bảng `customers` chứa:
+Suppose the `customers` table contains:
 
 | id | display_name |
 | ---: | --- |
 | 42 | Nguyễn An |
 | 43 | Trần Bình |
 
-Một lần gọi `find(Customer.class, 42L)` muốn lấy thực thể gắn với hàng `id = 42`. Trong `EntityManager` hiện tại, Hibernate sử dụng **persistence context** như một bản đồ nhận diện:
+A call to `find(Customer.class, 42L)` seeks the entity bound to row `id = 42`. Within the current `EntityManager`, Hibernate uses the **persistence context** as an identity map:
 
 ~~~text
 Entity identity                    Managed Java instance
@@ -55,24 +55,24 @@ Entity identity                    Managed Java instance
 (Customer, 43)       ───────────► Customer object / reference B
 ~~~
 
-Trong cùng một persistence context, Hibernate/JPA giữ tính đồng nhất của managed entity: cùng kiểu entity và cùng định danh không tạo ra hai đối tượng managed độc lập cho cùng hàng. Đây là **first-level cache** và mô hình identity map của persistence context.
+Within the same persistence context, Hibernate/JPA maintains identity of managed entities: the same entity type and identifier do not produce two independent managed objects for the same row. This is the **first-level cache** and identity map model of the persistence context.
 
-Chẳng hạn:
+For instance:
 
 ~~~java
 Customer first = em.find(Customer.class, 42L);
 Customer second = em.find(Customer.class, 42L);
 
-System.out.println(first == second); // true nếu entity tồn tại
+System.out.println(first == second); // true if the entity exists
 ~~~
 
-Lần gọi thứ hai thường không cần query SQL mới vì context đã biết entity.
+The second call generally does not need a new SQL query because the context already knows the entity.
 
-Nhưng persistence context có thể biết **identity** trước khi biết **toàn bộ trạng thái**. Đó chính là điểm xuất phát của reference trì hoãn.
+However, the persistence context can know the **identity** before knowing the **full state**. That is the starting point for deferred references.
 
-## 2. Mô hình ví dụ xuyên suốt
+## 2. Running Domain Model
 
-Ta có quan hệ một khách hàng có nhiều đơn hàng; mỗi đơn hàng tham chiếu một khách hàng.
+We have a relationship where one customer has many orders; each order references one customer.
 
 ~~~sql
 CREATE TABLE customers (
@@ -88,7 +88,7 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Định nghĩa entity:
+Entity definitions:
 
 **`Customer.java`**
 
@@ -198,33 +198,33 @@ public class PurchaseOrder {
 }
 ~~~
 
-Cột `purchase_orders.customer_id` là khóa ngoại, còn field `PurchaseOrder.customer` là tham chiếu tới một entity. Hibernate dựa vào metadata `@ManyToOne` và `@JoinColumn` để chuyển một object reference thành giá trị khóa ngoại khi ghi.
+Column `purchase_orders.customer_id` is a foreign key, while field `PurchaseOrder.customer` is a reference to an entity. Hibernate relies on `@ManyToOne` and `@JoinColumn` metadata to convert an object reference into a foreign key value on write.
 
-`FetchType.LAZY` yêu cầu nạp association theo hướng trì hoãn. Điều này có liên quan tới proxy nhưng **không đồng nghĩa** mọi lời gọi `getReference` hoặc getter association luôn không phát SQL.
+`FetchType.LAZY` requests deferred loading of the association. This relates to proxies, yet it **does not imply** that every `getReference` call or association getter always avoids issuing SQL.
 
-## 3. `EntityManager.find()`: lấy entity theo khóa chính
+## 3. `EntityManager.find()`: Fetching an Entity by Primary Key
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~java
 Customer customer = em.find(Customer.class, 42L);
 ~~~
 
-Khi tìm thấy entity, `find` trả về một instance được quản lý bởi context hiện tại. Nếu không tìm thấy, trả về `null`.
+When the entity is found, `find` returns an instance managed by the current context. If not found, it returns `null`.
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
 
 if (customer == null) {
     throw new IllegalArgumentException(
-        "Không tìm thấy khách hàng có ID: " + customerId
+        "Customer not found with ID: " + customerId
     );
 }
 
 System.out.println(customer.getDisplayName());
 ~~~
 
-Trong tình huống context chưa có entity và cache không đáp ứng, Hibernate có thể sinh:
+When the context does not yet hold the entity and the cache cannot satisfy it, Hibernate can generate:
 
 ~~~sql
 SELECT id, display_name, email
@@ -232,27 +232,27 @@ FROM customers
 WHERE id = 42;
 ~~~
 
-**Không khẳng định mỗi `find` đều tương ứng một `SELECT`.** Nếu entity đã được tải trong persistence context, `find` có thể trả ngay instance cũ. Nếu second-level cache được bật và có dữ liệu hợp lệ, Hibernate cũng có thể tải từ cache.
+**Do not assert that every `find` corresponds to one `SELECT`.** If the entity is already loaded in the persistence context, `find` can return the existing instance immediately. If the second-level cache is enabled and contains valid data, Hibernate can also load from the cache.
 
-### Khi cần dùng `find`
+### When to Use `find`
 
-`find` thích hợp khi ứng dụng phải:
+`find` is suitable when the application must:
 
-- Hiển thị tên hoặc thuộc tính khác của khách hàng.
-- Kiểm tra khách hàng tồn tại và xử lý nhánh không tồn tại.
-- Kiểm tra trạng thái nghiệp vụ như hoạt động/tạm khóa.
-- Sửa thuộc tính của một entity cụ thể.
-- Lấy một managed entity đã được xác định trước khi thực hiện logic phức tạp.
+- Display the customer's name or other properties.
+- Check whether the customer exists and handle the not-found branch.
+- Inspect business state such as active/suspended.
+- Modify properties of a specific entity.
+- Obtain a resolved managed entity before executing complex logic.
 
-Tuy nhiên, **find không tự tải toàn bộ object graph**. Nếu `Customer` có collection đơn hàng `@OneToMany(fetch=LAZY)`, collection đó vẫn có thể chưa được tải sau khi tìm khách hàng.
+However, **`find` does not automatically load the entire object graph**. If `Customer` has a `@OneToMany(fetch=LAZY)` collection of orders, that collection can still remain unloaded after finding the customer.
 
-### Tìm theo ID khác tìm theo khóa nghiệp vụ
+### Finding by ID vs. Finding by Business Key
 
 ~~~java
 em.find(Customer.class, 42L);
 ~~~
 
-tìm bằng `@Id`. Nếu muốn tìm bằng email:
+searches by `@Id`. If you want to search by email:
 
 ~~~java
 List<Customer> customers = em.createQuery(
@@ -263,17 +263,17 @@ List<Customer> customers = em.createQuery(
     .getResultList();
 ~~~
 
-Không thể dùng `find(Customer.class, "an@example.test")` trừ khi `email` thật sự là ID của entity, điều không đúng trong ví dụ.
+You cannot use `find(Customer.class, "an@example.test")` unless `email` is actually the entity's `@Id`, which is not the case in this example.
 
-## 4. `EntityManager.getReference()`: lấy tham chiếu nhưng chưa nhất thiết tải dữ liệu
+## 4. `EntityManager.getReference()`: Getting a Reference Without Necessarily Loading Data
 
-Cú pháp:
+Syntax:
 
 ~~~java
 Customer ref = em.getReference(Customer.class, 42L);
 ~~~
 
-Trong cấu hình Hibernate thông dụng, nếu entity chưa có trong persistence context, provider có thể tạo **proxy chưa khởi tạo** cho `Customer` có ID `42`. Proxy biết cách yêu cầu Hibernate nạp trạng thái khi cần.
+In standard Hibernate configurations, if the entity is not yet in the persistence context, the provider can create an **uninitialized proxy** for `Customer` with ID `42`. The proxy knows how to ask Hibernate to load state when needed.
 
 ~~~text
 em.getReference(Customer.class, 42L)
@@ -281,165 +281,165 @@ em.getReference(Customer.class, 42L)
           v
    Customer reference
      id = 42
-     displayName = chưa nạp
-     email = chưa nạp
+     displayName = not loaded
+     email = not loaded
           |
           | getDisplayName()
           v
-    Khởi tạo reference
+    Initialize reference
           |
           v
  SELECT FROM customers WHERE id = 42
           |
           v
- Trả về "Nguyễn An" nếu tìm thấy
+ Return "Nguyễn An" if found
 ~~~
 
-Nhờ vậy, nếu ứng dụng chỉ cần ID của khách hàng để ghi khóa ngoại, nó có thể **tránh đọc những cột không sử dụng**.
+Thus, if the application only needs the customer's ID to write a foreign key, it can **avoid reading unused columns**.
 
-**Nhưng JPA không cam kết `getReference` luôn không truy cập database.** Provider có thể kiểm tra sự tồn tại ngay tại `getReference` hoặc cần tải sớm vì cấu hình/mapping cụ thể. Hibernate cũng có thể trả instance đã managed nếu context đang có nó.
+**However, JPA does not promise that `getReference` never accesses the database.** A provider may check existence right at `getReference` or need to load eagerly due to specific configuration/mapping. Hibernate can also return an already-managed instance if the context currently holds it.
 
-### Không dùng reference để kiểm tra tồn tại
+### Do Not Use a Reference to Check Existence
 
 ~~~java
 Customer ref = em.getReference(Customer.class, 999999L);
 ~~~
 
-Lời gọi trên **có thể trả về object** dù hàng `id = 999999` không tồn tại. Lỗi có thể chỉ xuất hiện khi:
+The call above **can return an object** even if row `id = 999999` does not exist. The error may only appear when:
 
-- Một getter cần trạng thái khiến proxy phải khởi tạo.
-- Hibernate phát SQL cần trạng thái đó.
-- Một thao tác insert/update dùng FK không hợp lệ bị database từ chối.
-- Hoặc ngay tại `getReference` nếu provider chọn kiểm tra tồn tại sớm.
+- A getter requiring state triggers proxy initialization.
+- Hibernate emits SQL needing that state.
+- An insert/update operation using an invalid FK is rejected by the database.
+- Or right at `getReference` if the provider chooses to check existence eagerly.
 
-Vì vậy, điều kiện `ref != null` không chứng minh khách hàng có thật. `getReference` là yêu cầu **tham chiếu identity**, không phải **existence check**.
+Therefore, `ref != null` does not prove the customer actually exists. `getReference` is a request for an **identity reference**, not an **existence check**.
 
-## 5. So sánh `find` và `getReference`
+## 5. Comparing `find` and `getReference`
 
-| Khía cạnh | `find(Customer.class,id)` | `getReference(Customer.class,id)` |
+| Aspect | `find(Customer.class,id)` | `getReference(Customer.class,id)` |
 | --- | --- | --- |
-| Ý định | Tìm entity theo định danh và truy cập trạng thái | Lấy tham chiếu đến entity có ID đã biết |
-| Khi không tồn tại | Thường trả `null` | Có thể trả proxy và báo lỗi khi dùng; có thể báo lỗi ngay |
-| Truy vấn SQL lúc gọi | Có thể cần SQL; có thể được đáp ứng từ context/cache | Thường có thể tránh SQL khi tạo proxy; không bảo đảm |
-| Trạng thái trả về | Entity managed nếu tồn tại | Reference do context quản lý; có thể chưa initialized |
-| Khi đọc field khác ID | Trạng thái cơ bản thường đã có | Có thể kích hoạt khởi tạo proxy |
-| Dùng để xác thực tồn tại | Phù hợp theo mapping và quyền truy cập | **Không phù hợp** |
-| Dùng để gán FK mà không đọc thuộc tính | Hợp lệ nhưng có thể dư query | Thường hữu ích |
-| Khả năng phát lỗi sau khi session đóng | Lazy association chưa tải vẫn có thể lỗi | Proxy chưa initialized đặc biệt dễ gặp lỗi |
-| Gắn transaction lock | Có các overload với lock mode | Reference không tự mang DB lock |
+| Intent | Look up entity by identifier and access state | Obtain a reference to an entity with a known ID |
+| When missing | Typically returns `null` | May return proxy and fail when used; may fail immediately |
+| SQL query at call time | May require SQL; can be served from context/cache | Usually can avoid SQL when creating a proxy; not guaranteed |
+| Returned state | Managed entity if present | Context-managed reference; may be uninitialized |
+| Reading non-ID fields | Basic state is usually already present | May trigger proxy initialization |
+| Checking existence | Suitable per mapping and access rights | **Not suitable** |
+| Setting FK without reading attributes | Valid but may incur extra query | Usually useful |
+| Error likelihood after session closes | Unloaded lazy associations can still fail | Uninitialized proxy is especially prone to errors |
+| Transaction locking | Has overloads accepting lock mode | Reference does not inherently hold a DB lock |
 
-Trong một persistence context đã có `Customer id=42`, cả hai phương thức có thể dùng cùng managed instance, nên không thể suy luận số SQL chỉ từ tên API.
+Within a persistence context that already has `Customer id=42`, both methods can use the same managed instance, so you cannot deduce SQL query counts solely from the API name.
 
-## 6. Proxy Hibernate hoạt động ra sao?
+## 6. How Hibernate Proxies Work
 
-Một **entity proxy** là đại diện có khả năng trì hoãn việc truy cập trạng thái. Hibernate có thể dùng subclass proxy, interceptor và cơ chế bytecode enhancement tùy kiểu entity/cấu hình.
+An **entity proxy** is a representative capable of deferring state access. Hibernate can use subclass proxies, interceptors, and bytecode enhancement mechanisms depending on entity type and configuration.
 
-Ví dụ:
+Example:
 
 ~~~java
 Customer ref = em.getReference(Customer.class, 42L);
 ~~~
 
-Khi reference chưa khởi tạo:
+When the reference is uninitialized:
 
-- Hibernate biết identifier `42` và entity mapping cần thiết.
-- Các cột cơ bản như `display_name` chưa chắc đã được đọc.
-- Object có thể được theo dõi trong persistence context.
-- Khi truy cập thuộc tính cần dữ liệu, Hibernate có thể nạp entity từ context/cache/database.
-- Nếu hàng không còn tồn tại, việc khởi tạo có thể thất bại.
+- Hibernate knows the identifier `42` and the required entity mapping.
+- Basic columns such as `display_name` have not necessarily been read yet.
+- The object can be tracked in the persistence context.
+- When accessing a property requiring data, Hibernate can load the entity from context/cache/database.
+- If the row no longer exists, initialization can fail.
 
-### Truy cập ID có khiến proxy khởi tạo?
+### Does Accessing the ID Initialize the Proxy?
 
-Trong trường hợp Hibernate proxy phổ biến, getter đơn giản của ID thường có thể trả giá trị mà không cần `SELECT`:
+In common Hibernate proxy setups, a simple ID getter can typically return the value without a `SELECT`:
 
 ~~~java
 Long id = ref.getId();
 ~~~
 
-Nhưng hành vi chính xác còn tùy cách ánh xạ identifier, field/property access, proxy, composite ID, bytecode enhancement và các phương thức tự định nghĩa. Đừng biến đây thành giả định tuyệt đối cho mọi entity. Nếu ứng dụng đã có `customerId` và chỉ cần giá trị khóa để ghi log, nó có thể dùng chính biến ID thay vì gọi getter của proxy.
+However, exact behavior depends on identifier mapping, field/property access, proxy type, composite IDs, bytecode enhancement, and custom methods. Do not turn this into an absolute assumption for every entity. If the application already has `customerId` and only needs the key value for logging, it can use the ID variable directly instead of calling the proxy's getter.
 
-### `getClass()` không luôn là `Customer.class`
+### `getClass()` Is Not Always `Customer.class`
 
-Với proxy subclass:
+With a subclass proxy:
 
 ~~~java
 ref.getClass() == Customer.class
 ~~~
 
-có thể là `false` dù reference đại diện `Customer`. Hibernate có API để xác định kiểu thực thể, nhưng việc xác định class thực tế có thể khởi tạo proxy trong một số cấu hình. Tránh dùng so sánh class runtime thô như quy tắc nhận diện nghiệp vụ khi có proxy hoặc inheritance.
+can evaluate to `false` even though the reference represents `Customer`. Hibernate has APIs to determine the underlying entity class, though resolving the actual class can initialize the proxy in some configurations. Avoid using raw runtime class equality as business identification logic when proxies or inheritance are involved.
 
-### Proxy không phải Customer “rỗng”
+### A Proxy Is Not an "Empty" Customer
 
-Reference chưa khởi tạo không có nghĩa customer thật sự có `displayName = null`. Các cột chưa được đọc, và getter có thể nạp chúng. Nếu hàng thiếu, Hibernate báo lỗi thay vì coi proxy là một entity mới có giá trị mặc định.
+An uninitialized reference does not mean the customer actually has `displayName = null`. The columns have simply not been read yet, and calling the getter can load them. If the row is missing, Hibernate throws an error instead of treating the proxy as a new entity with default values.
 
-## 7. Phân biệt managed, initialized và detached
+## 7. Distinguishing Managed, Initialized, and Detached
 
-Hai chiều trạng thái cần tách riêng.
+Two state dimensions must be kept separate.
 
-**Vòng đời JPA:**
+**JPA Lifecycle:**
 
 ~~~text
 new/transient --persist--> managed --detach/clear/close--> detached
 managed --remove--> removed
 ~~~
 
-**Trạng thái tải dữ liệu:**
+**Data Loading State:**
 
 ~~~text
-Reference/proxy chưa initialized --truy cập thuộc tính--> initialized
+Uninitialized reference/proxy --property access--> initialized
 ~~~
 
-Một proxy có thể đồng thời là:
+A proxy can simultaneously be:
 
-- **Managed** vì còn gắn với persistence context.
-- **Chưa initialized** vì chưa cần đọc các thuộc tính.
+- **Managed** because it is still attached to a persistence context.
+- **Uninitialized** because its properties have not needed to be read yet.
 
-Ngược lại, một entity đã tải đầy đủ có thể trở thành **detached** khi đóng context. “Managed” và “đã có dữ liệu” không phải hai từ đồng nghĩa.
+Conversely, a fully loaded entity can become **detached** when the context closes. "Managed" and "already has data" are not synonyms.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["getReference(Customer, 42)"] --> B["Reference thuộc context"]
-    B --> C{"Cần field khác ID?"}
-    C -- "Không" --> D["Chưa nhất thiết phát SELECT"]
-    C -- "Có" --> E{"Context còn khả năng tải?"}
-    E -- "Có" --> F["Dùng context/cache hoặc SQL SELECT"]
-    F --> G{"Hàng tồn tại và truy cập được?"}
-    G -- "Có" --> H["Reference initialized"]
-    G -- "Không" --> I["EntityNotFound / persistence error"]
-    E -- "Không" --> J["Có thể LazyInitializationException"]
+    A["getReference(Customer, 42)"] --> B["Reference belongs to context"]
+    B --> C{"Need fields other than ID?"}
+    C -- "No" --> D["Does not necessarily emit SELECT"]
+    C -- "Yes" --> E{"Context still able to load?"}
+    E -- "Yes" --> F["Use context/cache or SQL SELECT"]
+    F --> G{"Row exists and accessible?"}
+    G -- "Yes" --> H["Reference initialized"]
+    G -- "No" --> I["EntityNotFound / persistence error"]
+    E -- "No" --> J["Possible LazyInitializationException"]
 ~~~
 
-Một reference bị detach khi context đóng vẫn là Java object; nhưng nếu chưa initialized và cần SQL để đọc, nó không thể tự truy vấn database như thể context cũ vẫn còn hoạt động.
+A reference detached when the context closes is still a Java object; however, if it is uninitialized and needs SQL to read data, it cannot query the database on its own as if the old context were still active.
 
-## 8. Khi ID không tồn tại: `null` và ngoại lệ xuất hiện ở thời điểm khác nhau
+## 8. When the ID Does Not Exist: `null` vs. Exceptions at Different Times
 
-Với `find`:
+With `find`:
 
 ~~~java
 Customer customer = em.find(Customer.class, 999999L);
 
 if (customer == null) {
-    // Không có entity tương ứng theo điều kiện/mapping hiện hành.
+    // No corresponding entity under current conditions/mapping.
 }
 ~~~
 
-Với `getReference`:
+With `getReference`:
 
 ~~~java
 Customer ref =
     em.getReference(Customer.class, 999999L);
 
-// ref có thể chưa phát hiện ID thiếu.
+// ref may not have detected the missing ID yet.
 
 String name = ref.getDisplayName();
-// Có thể ném EntityNotFoundException khi cần tải.
+// Can throw EntityNotFoundException when loading is needed.
 ~~~
 
-JPA cho phép provider ném `EntityNotFoundException` ngay tại `getReference` nếu kiểm tra sớm, hoặc khi truy cập trạng thái. Hibernate native cũng có thể có các exception riêng được bọc lại tùy API.
+JPA permits providers to throw `EntityNotFoundException` right at `getReference` if checked eagerly, or upon accessing state. Native Hibernate may also have specific exceptions wrapped depending on the API.
 
-Nếu reference được gán vào khóa ngoại và không bị dereference:
+If the reference is assigned as a foreign key and never dereferenced:
 
 ~~~java
 Customer ref =
@@ -451,15 +451,15 @@ PurchaseOrder order =
 em.persist(order);
 ~~~
 
-Khi phát `INSERT`, database có thể từ chối `customer_id=999999` do FK. Khi đó có thể gặp ngoại lệ ràng buộc database, không nhất thiết là `EntityNotFoundException`.
+When issuing `INSERT`, the database can reject `customer_id=999999` due to FK. In that case, you may encounter a database constraint exception rather than necessarily `EntityNotFoundException`.
 
-**Quy tắc:** Không dùng `try/catch` quanh `getReference` để triển khai `existsById`. Không nuốt tất cả `PersistenceException` rồi kết luận entity không tồn tại; chúng cũng có thể biểu thị lỗi mạng, SQL, mapping hoặc quyền.
+**Rule:** Do not use `try/catch` around `getReference` to implement `existsById`. Do not swallow all `PersistenceException` instances and conclude the entity does not exist; they can also represent network, SQL, mapping, or permission errors.
 
-## 9. Tạo đơn hàng: khi nào `getReference` tiết kiệm SQL?
+## 9. Creating an Order: When `getReference` Saves SQL
 
-Giả sử đã có `customerId = 42L` và nghiệp vụ **không cần đọc** tên hay email khách hàng khi lưu đơn.
+Suppose we already have `customerId = 42L` and the business logic **does not need to read** the customer's name or email when saving the order.
 
-Cách A, dùng `find`:
+Approach A, using `find`:
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
@@ -467,7 +467,7 @@ PurchaseOrder order = new PurchaseOrder("ORD-001", customer);
 em.persist(order);
 ~~~
 
-Nếu entity chưa nằm trong context/cache, SQL minh họa có thể là:
+If the entity is not yet in the context/cache, illustrative SQL could be:
 
 ~~~sql
 SELECT id, display_name, email
@@ -478,7 +478,7 @@ INSERT INTO purchase_orders (order_code, customer_id)
 VALUES ('ORD-001', 42);
 ~~~
 
-Cách B, dùng `getReference`:
+Approach B, using `getReference`:
 
 ~~~java
 Customer customerRef =
@@ -490,30 +490,30 @@ PurchaseOrder order =
 em.persist(order);
 ~~~
 
-Trong trường hợp Hibernate có thể dùng proxy, SQL có thể chỉ cần:
+In cases where Hibernate can use a proxy, SQL might only need:
 
 ~~~sql
 INSERT INTO purchase_orders (order_code, customer_id)
 VALUES ('ORD-002', 42);
 ~~~
 
-Hibernate biết `42` để ghi FK, không cần materialize `Customer` chỉ để lấy lại ID đã biết.
+Hibernate knows `42` to write the FK without needing to materialize `Customer` just to retrieve an already-known ID.
 
-Đây là **SQL minh họa**, không phải cam kết số lượng lệnh. Generator, flush, cascades, entity listeners, caches, cách provider giải quyết proxy và cấu hình khác có thể khiến SQL thực tế thay đổi.
+This is **illustrative SQL**, not a guarantee of statement count. Generators, flushes, cascades, entity listeners, caches, how the provider resolves proxies, and other settings can change the actual SQL.
 
-### Reference không bỏ qua quy tắc nghiệp vụ
+### Reference Does Not Bypass Business Rules
 
-Nếu phải xác minh khách hàng đang hoạt động, thuộc đúng tenant, có quyền tạo đơn hoặc không bị khóa, thì việc đọc dữ liệu/kiểm tra quyền là **điều kiện nghiệp vụ thật**.
+If you must verify that the customer is active, belongs to the right tenant, has permission to place orders, or is not suspended, reading data/checking authorization is a **real business condition**.
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
 
 if (customer == null) {
-    throw new IllegalArgumentException("Khách hàng không tồn tại");
+    throw new IllegalArgumentException("Customer does not exist");
 }
 
 if (!authorization.canCreateOrderFor(customer)) {
-    throw new SecurityException("Không có quyền tạo đơn");
+    throw new SecurityException("Not authorized to create order");
 }
 
 PurchaseOrder order =
@@ -522,11 +522,11 @@ PurchaseOrder order =
 em.persist(order);
 ~~~
 
-Trong ví dụ, `authorization` đại diện cho thành phần kiểm tra quyền của ứng dụng, không phải API có sẵn của JPA. Không nên dùng `getReference` để lách xác thực tồn tại hoặc bảo mật chỉ vì có thể giảm một query.
+In this example, `authorization` represents an application authorization component, not a built-in JPA API. Do not use `getReference` to bypass existence validation or security checks just because it might save one query.
 
-## 10. Ví dụ transaction hoàn chỉnh
+## 10. Complete Transaction Example
 
-Trong ứng dụng Java SE dùng resource-local transaction:
+In a Java SE application using resource-local transactions:
 
 ~~~java
 package com.example.shop.service;
@@ -551,7 +551,7 @@ public class OrderWriter {
         try {
             tx.begin();
 
-            // Chỉ khi customerId đã được kiểm tra ở tầng thích hợp.
+            // Only when customerId has already been verified at the appropriate layer.
             Customer customerRef =
                 em.getReference(Customer.class, customerId);
 
@@ -574,57 +574,57 @@ public class OrderWriter {
 }
 ~~~
 
-Ví dụ giả định `emf` đã được cấu hình đúng, bảng và FK tồn tại, đồng thời ID khách hàng đã được kiểm tra theo yêu cầu nghiệp vụ.
+This example assumes `emf` is properly configured, tables and FKs exist, and the customer ID has already been validated according to business requirements.
 
-Đặc điểm đáng chú ý:
+Notable points:
 
-1. `getReference` chỉ giúp tạo tham chiếu entity đã có identity.
-2. `em.persist(order)` quản lý **đơn hàng mới**; nó không tự tạo khách hàng.
-3. Khi dùng `GenerationType.IDENTITY`, Hibernate có thể cần insert để lấy ID của `PurchaseOrder`.
-4. FK xác nhận `customer_id` tham chiếu hàng hợp lệ tại thời điểm ràng buộc được database kiểm tra.
-5. Transaction thất bại phải rollback và đóng context; không tiếp tục dùng context đang lỗi.
-6. `tx.commit()` xác nhận thay đổi; `flush` trước đó vẫn có thể rollback.
+1. `getReference` only helps create a reference to an entity with an existing identity.
+2. `em.persist(order)` manages **the new order**; it does not auto-create the customer.
+3. When using `GenerationType.IDENTITY`, Hibernate may need to insert to obtain the `PurchaseOrder` ID.
+4. The FK verifies `customer_id` references a valid row when constraints are checked by the database.
+5. A failed transaction must roll back and close the context; do not continue using a faulty context.
+6. `tx.commit()` confirms changes; a prior `flush` can still roll back.
 
-Với Spring, thông thường service khai báo `@Transactional` và repository/JPA được framework quản lý. Không nên tự gọi `em.getTransaction().begin()` bên trong một transaction JTA/Spring đã được quản lý.
+With Spring, services typically declare `@Transactional` and repository/JPA lifecycle is framework-managed. Do not manually call `em.getTransaction().begin()` inside an already-managed JTA/Spring transaction.
 
-## 11. Đang managed thì `find` và `getReference` dùng chung identity
+## 11. When Managed, `find` and `getReference` Share Identity
 
-Trong cùng persistence context:
+Within the same persistence context:
 
 ~~~java
 Customer a = em.find(Customer.class, 42L);
 Customer b = em.find(Customer.class, 42L);
 
-System.out.println(a == b); // true nếu cùng entity đã tìm thấy
+System.out.println(a == b); // true if the same entity was found
 ~~~
 
-Nếu gọi:
+If you call:
 
 ~~~java
 Customer ref = em.getReference(Customer.class, 42L);
 Customer loaded = em.find(Customer.class, 42L);
 ~~~
 
-Hibernate vẫn duy trì một identity trong context. `find` có thể khởi tạo proxy hoặc sử dụng instance đã được quản lý theo cơ chế của provider. Không nên suy luận có hai entity khác nhau chỉ bởi biến Java khác tên hoặc phương thức khác nhau.
+Hibernate still maintains a single identity within the context. `find` may initialize the proxy or use the already-managed instance according to provider mechanics. Do not infer there are two different entities just because of different Java variable names or different method calls.
 
-Ngược lại, hai `EntityManager` khác nhau có thể nạp hai instance Java khác nhau đại diện cùng hàng:
+Conversely, two different `EntityManager` instances can load two distinct Java instances representing the same row:
 
 ~~~java
 Customer first = em1.find(Customer.class, 42L);
 Customer second = em2.find(Customer.class, 42L);
 
-System.out.println(first == second); // Thường false
+System.out.println(first == second); // Typically false
 ~~~
 
-Đây là hai persistence context khác nhau; identity map chỉ bảo toàn đồng nhất **bên trong từng context**.
+These are two separate persistence contexts; the identity map preserves identity **only within each individual context**.
 
-### `find` đôi khi không phản ánh SQL vừa được chạy ngoài ORM
+### `find` Sometimes Does Not Reflect SQL Just Executed Outside the ORM
 
-Nếu entity đã managed, `find` thường trả chính object trong context. Nếu một job khác sửa database, object hiện tại không tự được cập nhật. Khi cần trạng thái mới, dùng `refresh`, context mới hoặc chính sách nhất quán/khóa phù hợp. `getReference` cũng không tự làm dữ liệu “mới hơn” trong một context đang giữ state cũ.
+If an entity is already managed, `find` typically returns the exact object in the context. If another job modifies the database, the current object is not automatically updated. When fresh state is needed, use `refresh`, a new context, or an appropriate consistency/locking policy. `getReference` also does not automatically make data "fresher" in a context holding stale state.
 
-## 12. Hibernate Session API tương đương
+## 12. Equivalent Hibernate Session APIs
 
-Nếu dùng Hibernate native:
+When using native Hibernate:
 
 ~~~java
 import org.hibernate.Session;
@@ -640,9 +640,9 @@ try {
 }
 ~~~
 
-Trong cách dùng thông thường, `session.find` và `session.get` tìm entity theo ID (có thể trả `null`). `session.getReference` yêu cầu reference có khả năng tải trì hoãn.
+In typical usage, `session.find` and `session.get` look up an entity by ID (may return `null`). `session.getReference` requests a potentially lazy-loading reference.
 
-Hibernate còn cung cấp API:
+Hibernate also provides:
 
 ~~~java
 Customer loaded =
@@ -652,27 +652,27 @@ Customer reference =
     session.byId(Customer.class).getReference(42L);
 ~~~
 
-Dạng `byId` cho phép lựa chọn một số tùy chọn load theo ID của Hibernate. Khi ứng dụng cần tính di động giữa provider, ưu tiên API `EntityManager`.
+The `byId` style allows selecting several Hibernate ID-loading options. When an application requires portability across providers, prefer the `EntityManager` API.
 
-Có những tài liệu Hibernate cũ sử dụng:
+Older Hibernate documentation may use:
 
 ~~~java
 session.load(Customer.class, 42L);
 ~~~
 
-Một số overload `Session.load` đã thay đổi/deprecated ở các phiên bản mới. Khi viết ứng dụng hiện đại, ưu tiên `Session.getReference` hoặc `session.byId(...).getReference(...)` theo phiên bản Hibernate được dùng; không sao chép API cũ chỉ vì nó có tên “load”.
+Some `Session.load` overloads have been changed/deprecated in newer versions. When writing modern applications, prefer `Session.getReference` or `session.byId(...).getReference(...)` per your Hibernate version; do not copy legacy APIs solely because they are named "load".
 
-| Mục tiêu | Jakarta Persistence | Hibernate native |
+| Goal | Jakarta Persistence | Native Hibernate |
 | --- | --- | --- |
-| Tải entity theo ID | `EntityManager.find` | `Session.find`, `Session.get`, `byId.load` |
-| Lấy reference | `EntityManager.getReference` | `Session.getReference`, `byId.getReference` |
-| Kiểm tra object managed | `em.contains` | `session.contains` |
-| Quan sát lazy state | `PersistenceUnitUtil.isLoaded` | `Hibernate.isInitialized` |
-| Yêu cầu init proxy/collection | Truy cập dữ liệu trong context hoặc fetch plan | `Hibernate.initialize` khi session hợp lệ |
+| Load entity by ID | `EntityManager.find` | `Session.find`, `Session.get`, `byId.load` |
+| Get reference | `EntityManager.getReference` | `Session.getReference`, `byId.getReference` |
+| Check if object is managed | `em.contains` | `session.contains` |
+| Observe lazy state | `PersistenceUnitUtil.isLoaded` | `Hibernate.isInitialized` |
+| Request proxy/collection init | Access data in context or fetch plan | `Hibernate.initialize` while session is valid |
 
-## 13. Spring Data JPA: `findById` và `getReferenceById`
+## 13. Spring Data JPA: `findById` and `getReferenceById`
 
-Nếu repository khai báo:
+If a repository is declared as:
 
 ~~~java
 public interface CustomerRepository
@@ -680,7 +680,7 @@ public interface CustomerRepository
 }
 ~~~
 
-ta có:
+we have:
 
 ~~~java
 Optional<Customer> found =
@@ -690,11 +690,11 @@ Customer reference =
     customerRepository.getReferenceById(42L);
 ~~~
 
-- `findById` mang ý nghĩa tìm kiếm và trả `Optional` để xử lý không tồn tại.
-- `getReferenceById` dựa trên JPA `getReference`, có thể trả tham chiếu chưa tải.
-- Không nên mặc định `getReferenceById` đã xác nhận ID có thật.
+- `findById` has lookup semantics and returns `Optional` to handle absence.
+- `getReferenceById` builds on JPA `getReference` and can return an unloaded reference.
+- Do not assume `getReferenceById` has verified that the ID actually exists.
 
-Ví dụ Spring service gán FK:
+Example Spring service setting an FK:
 
 ~~~java
 @Service
@@ -712,20 +712,20 @@ public class OrderService {
 
     @Transactional
     public PurchaseOrder create(String code, Long customerId) {
-        // ID và quyền đã được kiểm tra ở tầng phù hợp.
+        // ID and permissions have already been checked at the appropriate layer.
         Customer ref = customers.getReferenceById(customerId);
         return orders.save(new PurchaseOrder(code, ref));
     }
 }
 ~~~
 
-Đoạn trên giả định `PurchaseOrderRepository` kế thừa `JpaRepository<PurchaseOrder, Long>` và có các import Spring phù hợp. Trong API thực tế, thường trả về DTO/ID thay vì trả entity trực tiếp cho client.
+The snippet above assumes `PurchaseOrderRepository` extends `JpaRepository<PurchaseOrder, Long>` with appropriate Spring imports. In real APIs, DTOs/IDs are typically returned instead of exposing entities directly to clients.
 
-Trong Spring Data JPA cũ có thể gặp `getOne` hoặc `getById`, nhưng `getReferenceById` là tên rõ mục đích hơn trong các phiên bản hiện đại.
+In older Spring Data JPA versions you may see `getOne` or `getById`, but `getReferenceById` has a clearer name indicating intent in modern versions.
 
-## 14. Quan sát reference đã initialized chưa
+## 14. Observing Whether a Reference Is Initialized
 
-Hibernate có:
+Hibernate provides:
 
 ~~~java
 import org.hibernate.Hibernate;
@@ -739,27 +739,27 @@ Hibernate.initialize(ref);
 boolean after = Hibernate.isInitialized(ref);
 ~~~
 
-`Hibernate.isInitialized(ref)` giúp quan sát trạng thái của proxy/collection. `Hibernate.initialize(ref)` yêu cầu tải dữ liệu nếu chưa có và session còn đủ khả năng phục vụ.
+`Hibernate.isInitialized(ref)` lets you observe the state of a proxy/collection. `Hibernate.initialize(ref)` requests loading data if not yet loaded and if the session is still capable of serving it.
 
-Trong trường hợp proxy trì hoãn thông dụng:
+In a typical deferred-proxy scenario, the result may be:
 
 ~~~text
 before = false
 after  = true
 ~~~
 
-Nhưng nếu entity đã có trong context hoặc provider không dùng proxy chưa initialized, `before` có thể đã là `true`.
+However, if the entity was already in the context or the provider did not use an uninitialized proxy, `before` might already be `true`.
 
-### `initialize` có giới hạn
+### Limitations of `initialize`
 
-- Có thể phát SQL hoặc dùng cache.
-- Có thể ném ngoại lệ khi hàng thiếu.
-- Có thể ném `LazyInitializationException` nếu session đã đóng.
-- Khởi tạo entity proxy **không bảo đảm toàn bộ lazy collections bên trong đã tải**.
+- Can emit SQL or hit cache.
+- Can throw an exception when the row is missing.
+- Can throw `LazyInitializationException` if the session is already closed.
+- Initializing an entity proxy **does not guarantee all inner lazy collections are loaded**.
 
-Ví dụ nếu `Customer` có field `orders` lazy, `Hibernate.initialize(customer)` chưa chắc khởi tạo `customer.getOrders()`. Muốn toàn bộ dữ liệu cần thiết để trả API, hãy thiết kế fetch plan/projection phù hợp.
+For example, if `Customer` has a lazy `orders` field, `Hibernate.initialize(customer)` will not necessarily initialize `customer.getOrders()`. To ensure all required data is available for an API response, design an appropriate fetch plan/projection.
 
-### API chuẩn JPA để quan sát loaded state
+### Standard JPA API to Observe Loaded State
 
 ~~~java
 import jakarta.persistence.PersistenceUnitUtil;
@@ -770,11 +770,11 @@ boolean entityLoaded = util.isLoaded(ref);
 boolean emailLoaded = util.isLoaded(ref, "email");
 ~~~
 
-`isLoaded` chỉ trả về đánh giá trạng thái đã tải theo provider, không phải lệnh tự khởi tạo. Đây là lựa chọn khi không muốn phụ thuộc API riêng Hibernate để kiểm tra.
+`isLoaded` only returns the provider's assessment of loaded state; it does not trigger initialization. This is the option when you do not want to depend on Hibernate-specific APIs for checking.
 
-## 15. Khi context đóng: `LazyInitializationException`
+## 15. When the Context Closes: `LazyInitializationException`
 
-Xem đoạn:
+Consider:
 
 ~~~java
 Customer reference;
@@ -789,11 +789,11 @@ try {
 String name = reference.getDisplayName();
 ~~~
 
-Nếu `reference` chưa initialized, Hibernate có thể ném `LazyInitializationException`: không còn session thích hợp để nạp trạng thái. Object Java vẫn tồn tại nhưng đã **detached** khỏi context vừa đóng.
+If `reference` is uninitialized, Hibernate can throw `LazyInitializationException`: there is no longer an appropriate session to load the state. The Java object still exists, yet it is **detached** from the closed context.
 
-Nguyên tắc quan trọng: **đóng session không tự động tải những field chưa đọc**.
+Important rule: **closing a session does not automatically load unread fields.**
 
-### Cách phù hợp: chuyển sang DTO khi context còn mở
+### Appropriate Pattern: Convert to DTO While Context Is Open
 
 ~~~java
 public record CustomerSummary(
@@ -804,14 +804,14 @@ public record CustomerSummary(
 }
 ~~~
 
-Trong service có transaction:
+In a transactional service:
 
 ~~~java
 @Transactional(readOnly = true)
 public CustomerSummary readSummary(Long id) {
     Customer c = customerRepository.findById(id)
         .orElseThrow(() -> new NoSuchElementException(
-            "Không tìm thấy khách hàng " + id
+            "Customer not found " + id
         ));
 
     return new CustomerSummary(
@@ -822,11 +822,11 @@ public CustomerSummary readSummary(Long id) {
 }
 ~~~
 
-Ví dụ dùng Spring và giả định import `NoSuchElementException` cùng các annotation/repository cần thiết. DTO không có proxy nên phù hợp để trả qua HTTP hoặc qua ranh giới process.
+This example uses Spring and assumes `NoSuchElementException` and the necessary annotations/repository imports. DTOs carry no proxies, making them suitable to return over HTTP or across process boundaries.
 
-### Truy vấn projection trực tiếp
+### Querying a Projection Directly
 
-Nếu chỉ cần một số cột, JPA constructor expression:
+If only certain columns are needed, use a JPA constructor expression:
 
 ~~~java
 List<CustomerSummary> result = em.createQuery(
@@ -839,39 +839,39 @@ List<CustomerSummary> result = em.createQuery(
 .getResultList();
 ~~~
 
-Đường dẫn class trong JPQL cần khớp đúng package thực của DTO. Dùng projection khi không cần entity managed và không muốn nạp những trường/association ngoài nhu cầu.
+The class path in JPQL must match the exact package of the DTO. Use projections when you do not need a managed entity and want to avoid loading unneeded fields/associations.
 
-## 16. `@ManyToOne(fetch = LAZY)` cũng dựa vào reference
+## 16. `@ManyToOne(fetch = LAZY)` Also Relies on References
 
-Khi tải đơn hàng:
+When loading an order:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 Customer customer = order.getCustomer();
 ~~~
 
-Hibernate biết `customer_id` nhờ hàng đơn. Nó có thể đại diện `Customer` bằng reference chưa initialized và chỉ tải khách hàng khi gọi:
+Hibernate knows `customer_id` from the order row. It can represent `Customer` with an uninitialized reference and only load the customer when calling:
 
 ~~~java
 String name = customer.getDisplayName();
 ~~~
 
-Tuy nhiên, không phải mọi association đều có cùng default:
+However, not all associations have the same default:
 
-| Quan hệ JPA | Fetch mặc định |
+| JPA Relationship | Default Fetch |
 | --- | --- |
 | `@ManyToOne` | `EAGER` |
 | `@OneToOne` | `EAGER` |
 | `@OneToMany` | `LAZY` |
 | `@ManyToMany` | `LAZY` |
 
-Vì thế cần khai báo `@ManyToOne(fetch = FetchType.LAZY)` nếu muốn gợi ý nạp trì hoãn. Với một số cấu trúc `@OneToOne`, tính lazy còn phụ thuộc cách mapping và bytecode enhancement; chỉ thêm `LAZY` không nhất thiết làm mọi trường hợp tránh query.
+Therefore, you must declare `@ManyToOne(fetch = FetchType.LAZY)` if you want to hint deferred loading. For some `@OneToOne` structures, laziness also depends on mapping and bytecode enhancement; merely adding `LAZY` does not necessarily avoid queries in all cases.
 
-**Lazy association** mô tả chiến lược tải liên kết của entity. **`getReference` tường minh** bắt đầu từ class và ID mà ứng dụng đã biết; chúng có thể dùng chung cơ chế reference nhưng khác điểm khởi đầu.
+**Lazy associations** describe an entity's relationship-loading strategy. **Explicit `getReference`** starts from a class and ID the application already knows; they can share the same reference mechanism while starting from different points.
 
-## 17. Gán lại FK bằng reference
+## 17. Reassigning an FK with a Reference
 
-Giả sử nghiệp vụ cho phép chuyển một đơn hàng sang khách hàng khác:
+Suppose business logic allows transferring an order to a different customer:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -882,29 +882,29 @@ Customer newCustomer =
 order.changeCustomer(newCustomer);
 ~~~
 
-Trong transaction, Hibernate có thể dùng ID của reference để cập nhật `purchase_orders.customer_id` mà không cần nạp mọi thuộc tính của khách hàng mới.
+Within a transaction, Hibernate can use the reference's ID to update `purchase_orders.customer_id` without loading every property of the new customer.
 
-Nhưng việc chuyển khách hàng có thể chịu các quy tắc: đơn đã thanh toán không được chuyển, quyền người dùng, hóa đơn đã phát hành, v.v. Các kiểm tra đó phải được thực thi trong service phù hợp. Reference chỉ giúp biểu diễn association theo ID.
+However, transferring a customer may be subject to rules: paid orders cannot be transferred, user permissions, issued invoices, etc. Those checks must be enforced in the appropriate service. A reference only helps represent the association by ID.
 
-Không sửa trực tiếp ID của một Customer managed để “đổi khách hàng”; cần thay **tham chiếu entity ở field `PurchaseOrder.customer`**. ID của entity phải ổn định trong suốt vòng đời persistent.
+Do not directly mutate the ID of a managed `Customer` to "switch customers"; you must replace **the entity reference on the `PurchaseOrder.customer` field**. An entity's ID must remain stable throughout its persistent lifecycle.
 
-## 18. Transaction, khóa và cạnh tranh đồng thời
+## 18. Transactions, Locks, and Concurrency
 
-`getReference` không giữ khóa database và không bảo đảm hàng còn tồn tại tới cuối transaction.
+`getReference` does not hold a database lock and does not guarantee the row still exists at the end of the transaction.
 
-Một tình huống:
+A scenario:
 
 ~~~text
 Transaction A: getReference(Customer, 42)
                     |
-Transaction B: xóa hoặc sửa Customer 42 rồi COMMIT
+Transaction B: delete or update Customer 42 then COMMIT
                     |
 Transaction A: reference.getDisplayName()
 ~~~
 
-Nếu hệ thống cho phép B thay đổi hàng, A có thể đọc dữ liệu khác dự kiến hoặc phát hiện hàng đã biến mất. Hành vi cụ thể phụ thuộc isolation level, FK và transaction thực tế.
+If the system allows B to modify the row, A may read unexpected data or discover the row has vanished. Exact behavior depends on isolation level, FK, and the actual transaction.
 
-Ngay cả `find` cũng không tự đặt khóa mạnh để giữ hàng bất biến. Nếu cần locking:
+Even `find` does not automatically place a strong lock to keep the row immutable. If locking is needed:
 
 ~~~java
 Customer customer = em.find(
@@ -914,25 +914,25 @@ Customer customer = em.find(
 );
 ~~~
 
-Cần import `jakarta.persistence.LockModeType`, transaction còn hoạt động và database hỗ trợ cơ chế khóa. Lời gọi có thể phát SQL để lấy khóa; đây là mục đích khác với tạo reference.
+Requires importing `jakarta.persistence.LockModeType`, an active transaction, and database support for locking. This call can emit SQL to acquire a lock; this is a different goal from creating a reference.
 
-Nếu cần phát hiện xung đột khi cập nhật entity, dùng `@Version` với optimistic locking theo mô hình JPA. `getReference` tự nó không phải API concurrency control.
+If you need to detect conflicts when updating an entity, use `@Version` with optimistic locking per the JPA model. `getReference` itself is not a concurrency control API.
 
-### Kiểm tra tồn tại rồi thao tác vẫn có race condition
+### Checking Existence Then Acting Still Has a Race Condition
 
 ~~~java
 Customer customer = em.find(Customer.class, 42L);
 
 if (customer != null) {
-    // Transaction khác có thể xóa hàng sau lúc kiểm tra.
+    // Another transaction could delete the row after this check.
 }
 ~~~
 
-Vì vậy **ràng buộc FK/transaction và thiết kế concurrency** vẫn rất quan trọng. `find` giúp biết trạng thái tại thời điểm đọc, nhưng không tự bảo đảm tồn tại vĩnh viễn.
+Thus **FK/transaction constraints and concurrency design** remain critical. `find` tells you the state at read time, but does not guarantee eternal existence.
 
-## 19. `find` với entity graph khi cần association
+## 19. `find` with Entity Graphs When Associations Are Needed
 
-Thay vì tải một entity rồi truy cập nhiều reference lazy ngoài dự kiến, JPA hỗ trợ fetch plan rõ ràng. Ví dụ yêu cầu tải `PurchaseOrder` cùng khách hàng:
+Instead of loading an entity and then accessing multiple lazy references unexpectedly, JPA supports explicit fetch plans. For example, requesting `PurchaseOrder` together with its customer:
 
 ~~~java
 import jakarta.persistence.EntityGraph;
@@ -953,13 +953,13 @@ PurchaseOrder order = em.find(
 );
 ~~~
 
-`fetchgraph` chỉ định các thuộc tính cần eager fetch trong ngữ cảnh thao tác; provider có thể dùng JOIN hoặc query khác. `loadgraph` có ngữ nghĩa kết hợp fetch mặc định khác `fetchgraph`.
+`fetchgraph` specifies attributes to eagerly fetch in the context of the operation; the provider may use a JOIN or another query. `loadgraph` has different default-fetch combination semantics than `fetchgraph`.
 
-Fetch graph hữu ích khi ứng dụng biết dữ liệu nào cần dùng. Nó không xác thực quyền hoặc thay đổi identity của entity.
+Fetch graphs are useful when the application knows what data it needs. They do not verify permissions or change entity identity.
 
-## 20. N+1: reference có thể trì hoãn query, không loại bỏ nhu cầu đọc
+## 20. N+1: References Can Defer Queries, Not Eliminate Read Needs
 
-Một ví dụ:
+An example:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -972,11 +972,11 @@ for (PurchaseOrder o : orders) {
 }
 ~~~
 
-Truy vấn ban đầu lấy danh sách đơn. Mỗi lần đọc `getDisplayName()` có thể khởi tạo tham chiếu khách hàng riêng bằng SQL bổ sung. Nếu có nhiều khách hàng khác nhau, chương trình có nguy cơ **N+1**.
+The initial query fetches the list of orders. Each call to `getDisplayName()` can initialize a separate customer reference with an additional SQL query. With many distinct customers, the program risks an **N+1** problem.
 
-Hibernate có thể giảm số query nhờ persistence context, cache hoặc batch fetching; không nhất thiết đúng một SELECT cho mỗi đơn. Nhưng vấn đề là **lazy access phát query không dự kiến khi lặp**.
+Hibernate can reduce query counts through the persistence context, caches, or batch fetching; it is not strictly one SELECT per order. Still, the issue is **lazy access firing unexpected queries inside loops**.
 
-Nếu trang cần customer name cho mọi đơn, có thể chủ động fetch:
+If a page needs the customer name for every order, you can proactively fetch it:
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -986,15 +986,15 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ~~~
 
-Với `@ManyToOne`, fetch join thường không nhân số hàng như khi join một collection nhiều phần tử, nhưng vẫn cần cân nhắc lọc, pagination, lock và index.
+With `@ManyToOne`, a fetch join usually does not multiply row counts the way joining a multi-element collection does, though filtering, pagination, locks, and indexes still need consideration.
 
-**Không dùng `getReference` để hứa hẹn chữa N+1**. Nó tiết kiệm query khi chỉ cần identity; nếu cuối cùng phải đọc trạng thái của hàng trăm reference, các query lazy có thể xuất hiện.
+**Do not use `getReference` to promise solving N+1.** It saves queries when only identity is needed; if you eventually must read state from hundreds of references, lazy queries can still appear.
 
-## 21. Reference, `equals` và serialization
+## 21. References, `equals`, and Serialization
 
-Proxy có thể khiến những phương thức tưởng “rẻ” phát truy vấn hoặc lỗi.
+Proxies can cause seemingly "cheap" methods to emit queries or fail.
 
-Một `toString()` gồm toàn bộ thuộc tính:
+A `toString()` including all attributes:
 
 ~~~java
 @Override
@@ -1003,20 +1003,20 @@ public String toString() {
 }
 ~~~
 
-có thể kích hoạt việc đọc trạng thái nếu được gọi trên reference chưa initialized. Nếu context đã đóng, logging đơn giản cũng có thể gặp lỗi.
+can trigger state loading if called on an uninitialized reference. If the context is already closed, even simple logging can throw an error.
 
-Tương tự:
+Similarly:
 
-- `equals`/`hashCode` dựa trên association có thể gây truy vấn và đệ quy.
-- `HashSet` có thể lỗi khi hash của entity thay đổi do ID mới được sinh.
-- Serialize trực tiếp entity thành JSON có thể tự gọi getter và tải lazy association ở tầng web.
-- Lombok `@Data` sinh các phương thức dựa trên nhiều field có thể không phù hợp với entity có quan hệ hai chiều và proxy.
+- `equals`/`hashCode` based on associations can trigger queries and recursion.
+- `HashSet` can break when an entity's hash changes after a new ID is generated.
+- Serializing an entity directly to JSON can call getters and load lazy associations at the web layer.
+- Lombok `@Data` generates methods based on many fields, which may be unsuitable for entities with bidirectional relationships and proxies.
 
-Nên định nghĩa equality nhất quán theo identity/business key thực sự ổn định, tránh đưa toàn bộ object graph vào `toString` và dùng DTO cho API. Không coi reference chưa khởi tạo là một object truyền dữ liệu độc lập với persistence context.
+Define equality consistently based on a truly stable identity/business key, avoid putting the entire object graph into `toString`, and use DTOs for APIs. Do not treat an uninitialized reference as a data-transfer object independent of the persistence context.
 
-## 22. Reference và trạng thái detached/merge
+## 22. References and Detached/Merge States
 
-Sau khi đóng context:
+After closing the context:
 
 ~~~java
 Customer detachedReference;
@@ -1030,9 +1030,9 @@ try {
 }
 ~~~
 
-`detachedReference` không còn managed trong context cũ. Nếu chưa initialized, việc truy cập field cần tải có thể thất bại.
+`detachedReference` is no longer managed in the old context. If uninitialized, accessing fields that require loading can fail.
 
-Trong context mới, khi chỉ cần ID để tạo quan hệ, thường đơn giản hơn lấy lại reference:
+In a new context, when only the ID is needed to form a relationship, it is usually simpler to re-obtain a reference:
 
 ~~~java
 EntityManager em2 = emf.createEntityManager();
@@ -1041,81 +1041,81 @@ try {
     Customer managedReference =
         em2.getReference(Customer.class, 42L);
 
-    // Thực hiện thao tác trong context/transaction mới.
+    // Perform operations in the new context/transaction.
 } finally {
     em2.close();
 }
 ~~~
 
-Nếu có entity detached chứa trạng thái đã sửa cần hợp nhất, dùng `merge`:
+If you have a detached entity containing modified state that needs merging, use `merge`:
 
 ~~~java
 Customer managedCopy = em.merge(detachedCustomer);
 ~~~
 
-`merge` trả về managed instance tương ứng; nó không biến object detached ban đầu thành managed. `getReference` và `merge` không thay thế cho nhau: cái thứ nhất cung cấp tham chiếu identity, cái thứ hai hợp nhất trạng thái detached.
+`merge` returns a corresponding managed instance; it does not make the original detached object managed. `getReference` and `merge` are not substitutes for one another: the first provides an identity reference, the second merges detached state.
 
-Không sửa `@Id` của reference để trỏ sang hàng khác. Muốn một entity liên kết với customer mới, lấy reference mới rồi thay association trên entity sở hữu quan hệ.
+Do not modify the `@Id` of a reference to point to a different row. To link an entity to a new customer, obtain a new reference and update the association on the owning entity.
 
-## 23. Dùng reference để xóa entity có luôn tránh SELECT?
+## 23. Does Using a Reference to Delete an Entity Always Avoid SELECT?
 
-Đoạn mã thường gặp:
+Commonly seen snippet:
 
 ~~~java
 Customer ref = em.getReference(Customer.class, id);
 em.remove(ref);
 ~~~
 
-Trong một số mapping, Hibernate có thể dựa trên identity để xóa mà không nạp toàn bộ trạng thái trước. Tuy nhiên **không được bảo đảm**:
+In some mappings, Hibernate can rely on identity to delete without loading full state first. However, **this is not guaranteed**:
 
-- Cascade, orphan removal hoặc entity listener có thể cần tải dữ liệu.
-- `@Version`, soft delete và các quy tắc đặc thù có thể thay đổi SQL.
-- Provider có thể chọn khởi tạo entity để xử lý remove.
-- Nếu ID không tồn tại, thời điểm báo lỗi phụ thuộc mapping và provider.
+- Cascades, orphan removal, or entity listeners may need to load data.
+- `@Version`, soft delete, and specific rules can alter the SQL.
+- The provider may choose to initialize the entity to handle removal.
+- If the ID does not exist, when the error surfaces depends on mapping and provider.
 
-Ngoài ra còn có FK `purchase_orders.customer_id`: không thể xóa khách hàng có đơn tồn tại nếu ràng buộc không cho phép. Không cố tối ưu một `SELECT` trước khi xác định đúng quy tắc xóa và hậu quả dữ liệu.
+Additionally, there is the `purchase_orders.customer_id` FK: you cannot delete a customer with existing orders if the constraint forbids it. Do not try to optimize away a `SELECT` before establishing the right deletion rules and data consequences.
 
-## 24. Ánh xạ kế thừa và kiểu proxy thực tế
+## 24. Inheritance Mappings and Actual Proxy Types
 
-Với entity kế thừa:
+With entity inheritance:
 
 ~~~java
 ContentItem ref =
     em.getReference(ContentItem.class, id);
 ~~~
 
-Nếu `ContentItem` là lớp cha của các subtype được phân biệt bằng discriminator, Hibernate có thể chưa biết subtype thực sự khi reference còn chưa tải. Proxy được tạo dựa trên kiểu yêu cầu có thể chưa phù hợp để ép trực tiếp sang mọi subtype.
+If `ContentItem` is a parent class of subtypes distinguished by a discriminator, Hibernate may not yet know the actual subtype while the reference is unloaded. The proxy created based on the requested type may not be suitable for directly casting to every subtype.
 
-Nếu cần một `ArticleContent` cụ thể:
+If you need a specific `ArticleContent`:
 
 ~~~java
 ArticleContent article =
     em.find(ArticleContent.class, id);
 ~~~
 
-Truy vấn và metadata sẽ xác định entity có đúng subtype đó hay không. Không tự ép kiểu một root reference chỉ vì ứng dụng nghĩ ID “chắc” thuộc subtype nào.
+The query and metadata will determine whether the entity is actually that subtype. Do not blindly cast a root reference just because the application thinks the ID "must" belong to a certain subtype.
 
-Để kiểm tra kiểu trong JPQL, có thể dùng `TYPE` hoặc `TREAT` theo JPA. Đó là truy vấn dữ liệu/metadata đúng mục đích, không phải biến reference thành instance kiểu mới.
+To inspect types in JPQL, you can use `TYPE` or `TREAT` per JPA. That queries data/metadata for its intended purpose, rather than turning a reference into a new type instance.
 
-## 25. Quan sát SQL thực tế thay vì suy đoán
+## 25. Observe Actual SQL Instead of Guessing
 
-Trong môi trường phát triển, có thể bật SQL logging. Với Spring Boot và Hibernate 6:
+In development, you can enable SQL logging. With Spring Boot and Hibernate 6:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Với Hibernate native:
+With native Hibernate:
 
 ~~~properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ~~~
 
-Cần thận trọng khi log bind parameter vì có thể chứa PII hoặc dữ liệu nhạy cảm. Không bật TRACE trên production khi chưa có chính sách bảo vệ log.
+Be careful when logging bind parameters because they can contain PII or sensitive data. Do not enable TRACE in production without a log protection policy.
 
-Thí nghiệm:
+Experiment:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1138,7 +1138,7 @@ try {
 }
 ~~~
 
-Trong cấu hình proxy trì hoãn phổ biến, kết quả có thể là:
+In a common deferred-proxy configuration, the output can be:
 
 ~~~text
 Before = false
@@ -1146,94 +1146,94 @@ Name = Nguyễn An
 After = true
 ~~~
 
-Và `SELECT customers` có thể xuất hiện khi đọc `displayName`, không phải khi lấy reference. Nếu `Before = true`, có thể entity đã được tải, provider đã khởi tạo sớm hoặc mapping dùng cơ chế khác; không nên coi đó là lỗi của API.
+And `SELECT customers` may appear when reading `displayName`, not when obtaining the reference. If `Before = true`, the entity might already have been loaded, the provider might have initialized eagerly, or the mapping uses a different mechanism; do not treat that as an API bug.
 
-## 26. Những lỗi thường gặp
+## 26. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `getReference` trả object nhưng không có hàng SQL | Provider chưa kiểm tra tồn tại | Không dùng reference làm existence check |
-| `EntityNotFoundException` khi gọi getter | Reference không materialize được hàng | Kiểm tra ID, dữ liệu, filter và transaction |
-| `LazyInitializationException` sau khi đóng session | Proxy/association chưa initialized | Tải trong context phù hợp hoặc trả DTO |
-| Thêm đơn báo lỗi FK dù lấy được reference | Customer ID không tồn tại | Kiểm tra đầu vào; bảo vệ FK |
-| Lặp danh sách và phát hàng trăm SELECT | Lazy references khởi tạo từng lượt | Fetch join, batch fetch hoặc projection |
-| `find` không phát SQL như dự đoán | Entity đã managed hoặc cache hit | Hiểu first-level/second-level cache |
-| `getClass() == Customer.class` sai | Runtime object có thể là proxy subclass | Không dùng so sánh class thô làm logic entity |
-| JSON serialization chạy query bất ngờ | Serializer gọi getter trên proxy | Mapping DTO và fetch rõ ràng |
-| `getReference` không tự khóa hàng | Không có lock mode | Dùng API locking khi nghiệp vụ cần |
-| Entity đã managed nhưng field mới trên DB không hiện | Persistence context giữ trạng thái cũ | Refresh/context mới và chiến lược concurrency |
-| `getReference + remove` vẫn phát SELECT | Mapping cần cascade/state/version | Không giả định xóa chỉ bằng ID luôn 0 SELECT |
-| Mang proxy qua thread/request khác bị lỗi | Proxy detached, không còn session | Truyền ID/DTO và nạp trong context mới |
+| `getReference` returns object even with no SQL row | Provider has not checked existence yet | Do not use reference as an existence check |
+| `EntityNotFoundException` on getter call | Reference could not materialize the row | Check ID, data, filters, and transaction |
+| `LazyInitializationException` after closing session | Proxy/association uninitialized | Load in appropriate context or return DTO |
+| Adding order throws FK error despite getting reference | Customer ID does not exist | Validate input; protect with FK |
+| Iterating list fires hundreds of SELECTs | Lazy references initialize one by one | Fetch join, batch fetch, or projection |
+| `find` does not emit SQL as expected | Entity already managed or cache hit | Understand first-level/second-level cache |
+| `getClass() == Customer.class` is false | Runtime object may be a proxy subclass | Do not use raw class comparison for entity logic |
+| JSON serialization runs unexpected queries | Serializer invokes getters on proxies | Map to DTOs and fetch explicitly |
+| `getReference` does not automatically lock row | No lock mode specified | Use locking APIs when business requires it |
+| Managed entity misses new DB fields | Persistence context holds stale state | Refresh/new context and concurrency strategy |
+| `getReference + remove` still emits SELECT | Mapping needs cascade/state/version | Do not assume delete-by-ID is always 0 SELECTs |
+| Carrying proxy across threads/requests fails | Proxy detached, no session left | Pass ID/DTO and load in new context |
 
-## 27. Bài tập tình huống
+## 27. Scenario Exercises
 
-**Bài 1 — Đọc tên khách hàng.** UI cần `displayName` của `Customer id=42`. Nên dùng `find` hay `getReference`?
+**Exercise 1 — Reading customer name.** The UI needs `displayName` of `Customer id=42`. Should you use `find` or `getReference`?
 
-**Đáp án:** `find` diễn đạt mục tiêu rõ hơn và cho phép xử lý `null`. `getReference` rồi đọc `displayName` thường vẫn phải nạp dữ liệu, chỉ làm lỗi vắng mặt xuất hiện muộn.
+**Answer:** `find` expresses intent more clearly and allows handling `null`. Calling `getReference` and then reading `displayName` usually still has to load the data, only delaying a missing-entity error.
 
-**Bài 2 — Gán FK theo ID đã xác thực.** Service đã biết `customerId=42` và chỉ lưu đơn mới, không cần bất kỳ field customer nào.
+**Exercise 2 — Setting FK by validated ID.** The service already knows `customerId=42` and only saves a new order, needing no customer fields.
 
-**Đáp án:** Có thể dùng `getReference(Customer.class,42L)` để gắn association, nhờ đó tránh một SELECT dư thừa trong cấu hình Hibernate proxy thông dụng. FK vẫn bảo vệ tính toàn vẹn.
+**Answer:** You can use `getReference(Customer.class, 42L)` to attach the association, thereby avoiding an unnecessary SELECT in typical Hibernate proxy configurations. The FK still guards integrity.
 
-**Bài 3 — Reference cho hàng không tồn tại.** `em.getReference(Customer.class,999999L)` không ném ngoại lệ ngay. Có nghĩa `Customer 999999` tồn tại?
+**Exercise 3 — Reference for a non-existent row.** `em.getReference(Customer.class, 999999L)` does not throw immediately. Does that mean `Customer 999999` exists?
 
-**Đáp án:** Không. Reference có thể được tạo mà không xác thực hàng. Khi nạp trạng thái hoặc insert FK, lỗi mới có thể xuất hiện.
+**Answer:** No. A reference can be created without validating the row. Errors may appear only when loading state or inserting the FK.
 
-**Bài 4 — Reference sau `em.close()`.** Một reference chưa initialized được đưa ra khỏi transaction rồi gọi getter.
+**Exercise 4 — Reference after `em.close()`.** An uninitialized reference is taken outside the transaction and a getter is called.
 
-**Đáp án:** Có thể gặp `LazyInitializationException`. Tải dữ liệu trước khi đóng context hoặc truyền DTO/ID thay vì proxy.
+**Answer:** May encounter `LazyInitializationException`. Load data before closing the context or pass a DTO/ID instead of a proxy.
 
-**Bài 5 — Hai lần `find` trong một context.** `Customer a = em.find(...42L)` và `b = em.find(...42L)` trả về gì?
+**Exercise 5 — Two `find` calls in one context.** What do `Customer a = em.find(...42L)` and `b = em.find(...42L)` return?
 
-**Đáp án:** Với entity tồn tại, trong cùng persistence context `a == b` theo quy tắc managed entity identity.
+**Answer:** For an existing entity, within the same persistence context `a == b` per managed entity identity rules.
 
-**Bài 6 — 100 đơn hàng cần hiển thị tên khách hàng.** Dùng `getReference` cho mỗi ID có loại N+1 không?
+**Exercise 6 — 100 orders need to display customer names.** Does using `getReference` for each ID eliminate N+1?
 
-**Đáp án:** Không. Mỗi lần đọc tên có thể khởi tạo reference và gây query bổ sung. Nên dùng fetch join, batch fetching hoặc projection theo nhu cầu.
+**Answer:** No. Each name read can initialize the reference and cause an extra query. Use fetch join, batch fetching, or projection as needed.
 
-**Bài 7 — Kiểm tra proxy có nạp chưa.** Có thể dùng getter `getDisplayName()` để xem nó đã loaded hay chưa mà không thay trạng thái không?
+**Exercise 7 — Checking whether a proxy is loaded.** Can you call `getDisplayName()` to see if it is loaded without changing state?
 
-**Đáp án:** Không, getter có thể tự kích hoạt tải. Dùng `Hibernate.isInitialized` hoặc `PersistenceUnitUtil.isLoaded`.
+**Answer:** No, the getter itself can trigger loading. Use `Hibernate.isInitialized` or `PersistenceUnitUtil.isLoaded`.
 
-**Bài 8 — Client truyền ID khách hàng khác.** Có được phép tạo đơn cho ID đó chỉ vì `getReference` thành công không?
+**Exercise 8 — Client passes another customer's ID.** Is it permissible to create an order for that ID just because `getReference` succeeded?
 
-**Đáp án:** Không. Phải kiểm tra quyền và quy tắc nghiệp vụ tương ứng; reference không xác minh authorization.
+**Answer:** No. You must check corresponding permissions and business rules; a reference does not verify authorization.
 
-**Bài 9 — Xóa entity qua reference.** Có thể khẳng định `em.remove(em.getReference(...))` luôn là một SQL `DELETE` không?
+**Exercise 9 — Deleting an entity via reference.** Can you assert `em.remove(em.getReference(...))` is always a single SQL `DELETE`?
 
-**Đáp án:** Không. Cascade, version, listener, FK và cách provider xử lý có thể yêu cầu thêm query hoặc làm thao tác thất bại.
+**Answer:** No. Cascades, version, listeners, FKs, and provider handling may require additional queries or cause the operation to fail.
 
-**Bài 10 — Parent entity inheritance.** `getReference(BaseContent.class,id)` có luôn biết subtype cụ thể mà không đọc discriminator không?
+**Exercise 10 — Parent entity inheritance.** Does `getReference(BaseContent.class, id)` always know the concrete subtype without reading the discriminator?
 
-**Đáp án:** Không. Với các chiến lược kế thừa, provider có thể phải đọc thêm metadata/dữ liệu để xác định subtype thực tế.
+**Answer:** No. Depending on inheritance strategies, the provider may need to read additional metadata/data to determine the actual subtype.
 
-## 28. Bảng chọn API
+## 28. API Selection Table
 
-| Nhiệm vụ | Khởi đầu phù hợp | Lý do |
+| Task | Suitable Starting Point | Reason |
 | --- | --- | --- |
-| Tìm entity, xử lý không tồn tại | `find` hoặc `findById` | Nhận kết quả có/không rõ ràng |
-| Cần đọc trạng thái hiện tại | `find` hoặc query/projection | Lấy dữ liệu thay vì chỉ identity |
-| Chỉ cần ID để gán FK | `getReference` hoặc `getReferenceById` | Có thể tránh đọc thừa |
-| Muốn kiểm tra quyền theo dữ liệu | Query/validation nghiệp vụ | Reference không xác thực quyền |
-| Cần lock row | `find` với LockMode/API lock | Reference không tự lock |
-| Cần entity cùng association | Fetch graph/fetch join | Chủ động xác định dữ liệu cần nạp |
-| Cần dữ liệu sau khi context đóng | DTO/projection | Không phụ thuộc lazy proxy |
-| Cần xóa theo ID | Xem mapping và remove/reference thích hợp | Không bảo đảm chỉ có một SQL |
-| Cần chỉ nhìn trạng thái lazy | `isLoaded` hoặc `isInitialized` | Không tự kích hoạt nạp field |
-| Lặp trên nhiều association | Batch/fetch plan/projection | Tránh N+1 |
+| Look up entity, handle absence | `find` or `findById` | Gives clear presence/absence result |
+| Need to read current state | `find` or query/projection | Retrieves data rather than just identity |
+| Need only ID to assign FK | `getReference` or `getReferenceById` | Can avoid unnecessary reads |
+| Want data-based authorization checks | Business query/validation | Reference does not validate authorization |
+| Need to lock row | `find` with LockMode/lock API | Reference does not lock on its own |
+| Need entity with associations | Fetch graph/fetch join | Explicitly defines data to load |
+| Need data after context closes | DTO/projection | Independent of lazy proxies |
+| Need to delete by ID | Check mapping and appropriate remove/reference | Does not guarantee a single SQL statement |
+| Only inspect lazy state | `isLoaded` or `isInitialized` | Does not auto-trigger field loading |
+| Loop over many associations | Batch/fetch plan/projection | Avoids N+1 |
 
-## 29. Tổng kết
+## 29. Summary
 
-**`find` và `getReference` là hai lựa chọn khác nhau trong quá trình làm việc với entity identity.**
+**`find` and `getReference` are two distinct options when working with entity identity.**
 
-- **`find`** tìm entity theo khóa chính và cho kết quả `null` khi không có hàng tương ứng.
-- **`getReference`** cung cấp tham chiếu entity và thường cho phép Hibernate trì hoãn truy vấn trạng thái.
-- **Lấy được reference không xác thực tồn tại, quyền truy cập hoặc transaction safety.**
-- **Managed không đồng nghĩa initialized.** Proxy có thể thuộc persistence context nhưng chưa tải các cột.
-- **Sau khi session/context đóng**, getter cần lazy load có thể phát sinh `LazyInitializationException`.
-- **Gán FK bằng reference** là tình huống tối ưu phổ biến nếu nghiệp vụ đã xác minh ID và không cần đọc dữ liệu liên quan.
-- **Khi thực sự cần dữ liệu**, hãy dùng `find`, entity graph, fetch join hoặc projection thay vì cố tránh mọi query.
-- **Hiệu năng phải đo trên truy vấn thật** với cache, mapping, transaction và kích thước kết quả, không suy từ tên API.
-- **Spring Data JPA và Hibernate Session** cung cấp các API tương đương, nhưng cần phân biệt “tải” với “lấy tham chiếu”.
+- **`find`** looks up an entity by primary key and returns `null` when no matching row exists.
+- **`getReference`** provides an entity reference and usually lets Hibernate defer querying state.
+- **Obtaining a reference does not verify existence, access rights, or transaction safety.**
+- **Managed does not equate to initialized.** A proxy can belong to the persistence context without having loaded its columns yet.
+- **After the session/context closes**, getters requiring lazy loading can raise `LazyInitializationException`.
+- **Assigning an FK with a reference** is a common optimization when business logic has already verified the ID and does not need related data.
+- **When data is genuinely needed**, use `find`, entity graphs, fetch joins, or projections rather than trying to avoid every query.
+- **Performance must be measured on real queries** with caches, mappings, transactions, and result sizes, not guessed from API names.
+- **Spring Data JPA and Hibernate Session** provide equivalent APIs, yet you must distinguish "loading" from "getting a reference".
 
-Hiểu rõ thời điểm Hibernate nhận biết identity, thời điểm nó nạp trạng thái và thời điểm persistence context kết thúc giúp viết code JPA/Hibernate vừa đúng vòng đời entity, vừa giảm truy vấn thừa mà không đánh đổi tính toàn vẹn hay quyền truy cập.
+Clearly understanding when Hibernate recognizes identity, when it loads state, and when the persistence context ends helps you write JPA/Hibernate code that respects the entity lifecycle and reduces unnecessary queries without trading away integrity or authorization.

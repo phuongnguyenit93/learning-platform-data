@@ -1,17 +1,17 @@
-# Quản lý phiên bản tương thích bằng dependency management của Spring Boot
+# Managing Compatible Versions with Spring Boot Dependency Management
 
-Một ứng dụng RSocket dùng Spring Boot thường có nhiều thư viện phối hợp: Spring Boot, Spring Framework, Spring Messaging, Reactor, RSocket Java và transport như Reactor Netty. Các thư viện này có quan hệ phụ thuộc và được phát triển theo những nhịp phát hành khác nhau. Nếu tự chọn phiên bản cho từng dependency, dự án có thể vô tình ghép các thành phần không tương thích.
+An RSocket application built with Spring Boot typically involves multiple cooperating libraries: Spring Boot, Spring Framework, Spring Messaging, Reactor, RSocket Java, and a transport such as Reactor Netty. These libraries depend on one another and follow different release cadences. Choosing versions manually for each dependency can accidentally combine incompatible components.
 
-Spring Boot giải quyết phần lớn công việc này bằng dependency management. Mỗi phiên bản Spring Boot đi kèm một bộ phiên bản dependency đã được kiểm tra cùng nhau, được công bố qua BOM (Bill of Materials) <code>spring-boot-dependencies</code>. Khi dùng Spring Boot parent hoặc import BOM đúng cách, ta khai báo các starter mà không cần gắn phiên bản riêng cho từng thư viện.
+Spring Boot addresses most of this work through dependency management. Each Spring Boot release ships with a curated set of dependency versions tested together, published via the <code>spring-boot-dependencies</code> BOM (Bill of Materials). When using the Spring Boot parent or importing the BOM properly, you declare starters without specifying individual library versions.
 
-Với RSocket, cách làm này giúp Spring Boot, Spring Messaging, Reactor và các dependency RSocket do BOM quản lý đi cùng một bộ phiên bản nhất quán. Nhờ vậy, nhóm phát triển tập trung vào route, payload, stream và cấu hình transport thay vì tự giải quyết xung đột phiên bản ở từng lần build.
+For RSocket, this approach ensures Spring Boot, Spring Messaging, Reactor, and the BOM-managed RSocket dependencies share a consistent version set. As a result, development teams can focus on routes, payloads, streams, and transport configuration rather than resolving version conflicts on every build.
 
-## 1. Vì sao cần quản lý phiên bản tập trung?
+## 1. Why Is Centralized Version Management Needed?
 
-Một ứng dụng RSocket có thể có cây dependency như sau:
+An RSocket application can have a dependency tree like this:
 
 ~~~text
-Ứng dụng Spring Boot
+Spring Boot Application
        |
        +-- spring-boot-starter-rsocket
        |       |
@@ -32,29 +32,29 @@ Một ứng dụng RSocket có thể có cây dependency như sau:
                +-- Spring Test
 ~~~
 
-Các nhánh có thể cùng phụ thuộc vào một thư viện. Ví dụ, starter RSocket và WebFlux đều cần Reactor. Nếu một dependency trực tiếp khai báo phiên bản Reactor khác với phiên bản mà Spring Boot quản lý, Maven hoặc Gradle có thể chọn phiên bản không phù hợp với các thư viện Spring còn lại.
+Branches can depend on the same library. For example, both the RSocket and WebFlux starters require Reactor. If a direct dependency declares a Reactor version different from the one managed by Spring Boot, Maven or Gradle may resolve a version incompatible with the remaining Spring libraries.
 
-Một số rủi ro khi quản lý phiên bản thủ công:
+Some risks of manual version management:
 
-- Lệch phiên bản giữa Spring Boot và Spring Framework.
-- Reactor Core không tương thích với các module Reactor hoặc Spring đang dùng.
-- RSocket Java khác phiên bản mà tích hợp Spring đã được kiểm thử.
-- Netty hoặc các thư viện transport bị kéo lên phiên bản không tương thích.
-- Build chạy được nhưng lỗi xuất hiện khi khởi động context, tạo connection hoặc xử lý payload.
+- Version skew between Spring Boot and Spring Framework.
+- Reactor Core incompatible with the Reactor or Spring modules in use.
+- RSocket Java differing from the version against which Spring integration was tested.
+- Netty or transport libraries being pulled to an incompatible version.
+- The build succeeds, but failures appear when starting the context, establishing connections, or processing payloads.
 
-Dependency management cung cấp một nguồn phiên bản thống nhất. Dự án chỉ cần chọn phiên bản Spring Boot phù hợp, sau đó để BOM quản lý các dependency nằm trong danh mục của release đó.
+Dependency management provides a single source of truth for versions. The project only needs to select an appropriate Spring Boot version and let the BOM govern all dependencies listed in that release's catalog.
 
-## 2. BOM của Spring Boot là gì?
+## 2. What Is the Spring Boot BOM?
 
-BOM là một POM đặc biệt chứa các khai báo <code>dependencyManagement</code>. Nó xác định phiên bản mặc định cho các thư viện mà một nền tảng sử dụng. BOM không tự thêm tất cả dependency vào ứng dụng; nó chỉ cung cấp phiên bản khi dependency được khai báo.
+A BOM is a special POM containing <code>dependencyManagement</code> declarations. It defines default versions for the libraries used by a platform. A BOM does not automatically add every dependency to the application; it only supplies a version when a dependency is declared.
 
-Spring Boot công bố BOM:
+Spring Boot publishes the BOM:
 
 <code>org.springframework.boot:spring-boot-dependencies</code>
 
-BOM này quản lý phiên bản của các thư viện trong hệ sinh thái Spring Boot, gồm các thành phần Spring, Reactor và những thư viện bên thứ ba mà release tương ứng có đưa vào dependency management. Danh sách cụ thể có thể thay đổi theo phiên bản Spring Boot.
+This BOM manages library versions across the Spring Boot ecosystem, including Spring components, Reactor, and third-party libraries included in that release's dependency management. The exact list may vary by Spring Boot version.
 
-Ví dụ, khi dự án khai báo:
+For example, when a project declares:
 
 ~~~xml
 <dependency>
@@ -63,21 +63,21 @@ Ví dụ, khi dự án khai báo:
 </dependency>
 ~~~
 
-Maven lấy phiên bản starter từ dependency management đang có hiệu lực. Các dependency bắc cầu của starter cũng được giải quyết theo cây phiên bản mà BOM cung cấp, nếu chúng nằm trong danh mục được quản lý.
+Maven resolves the starter version from the active dependency management. Transitive dependencies of the starter are likewise resolved according to the BOM's version graph, provided they are listed in the managed catalog.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- BOM quản lý phiên bản; nó không tự đưa dependency vào classpath.
-- Starter là dependency thực tế mà ứng dụng khai báo.
-- Phiên bản của starter và dependency bắc cầu được chọn theo BOM đang có hiệu lực.
-- BOM chỉ quản lý những dependency được liệt kê trong BOM đó.
-- Mỗi release Spring Boot có BOM tương ứng; không nên lấy BOM của một release rồi ghép tùy ý với starter hoặc plugin từ release khác.
+- A BOM manages versions; it does not add dependencies to the classpath on its own.
+- A starter is the actual dependency declared by the application.
+- Versions of starters and transitive dependencies are selected from the active BOM.
+- A BOM only manages dependencies explicitly listed in that BOM.
+- Each Spring Boot release has a corresponding BOM; do not take the BOM from one release and mix it arbitrarily with starters or plugins from another release.
 
-## 3. Dùng Spring Boot parent trong Maven
+## 3. Using the Spring Boot Parent in Maven
 
-Cách đơn giản nhất với Maven là kế thừa từ <code>spring-boot-starter-parent</code>. Parent này đã nhập BOM <code>spring-boot-dependencies</code> và cung cấp cấu hình mặc định cho build Maven, chẳng hạn quản lý phiên bản plugin, encoding và cấu hình compiler.
+The simplest approach in Maven is to inherit from <code>spring-boot-starter-parent</code>. This parent already imports the <code>spring-boot-dependencies</code> BOM and provides default Maven build configuration, such as plugin version management, encoding, and compiler settings.
 
-Ví dụ POM:
+Example POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -125,13 +125,13 @@ Ví dụ POM:
 </project>
 ~~~
 
-Phiên bản <code>3.5.0</code> trong ví dụ chỉ minh họa cách khai báo. Khi tạo dự án, hãy chọn một phiên bản Spring Boot đã được tổ chức chuẩn hóa và tương thích với phiên bản Java của môi trường triển khai. Giữ nguyên phiên bản đó trong parent và các plugin liên quan.
+The <code>3.5.0</code> version in the example merely illustrates the declaration format. When creating a project, choose a Spring Boot version standardized by your organization and compatible with the target Java runtime. Keep that same version consistent across the parent and related plugins.
 
-Ở phần dependencies, không cần khai báo version cho <code>spring-boot-starter-rsocket</code> hoặc <code>spring-boot-starter-test</code>. Maven lấy phiên bản đã được parent quản lý. Nếu tự thêm version cho từng starter, dự án có thể vô tình ghi đè lựa chọn của BOM.
+In the dependencies section, there is no need to specify a version for <code>spring-boot-starter-rsocket</code> or <code>spring-boot-starter-test</code>. Maven uses the version managed by the parent. Adding versions manually to individual starters can unintentionally override the BOM's selection.
 
-### Khi dự án đã có parent riêng
+### When the Project Already Has Its Own Parent
 
-Maven chỉ cho phép một parent trực tiếp. Nếu công ty đã có parent POM riêng, dự án không thể đồng thời kế thừa <code>spring-boot-starter-parent</code>. Khi đó, có thể import BOM của Spring Boot trong <code>dependencyManagement</code>.
+Maven allows only one direct parent. If your organization already maintains a corporate parent POM, the project cannot simultaneously inherit from <code>spring-boot-starter-parent</code>. Instead, you can import the Spring Boot BOM inside <code>dependencyManagement</code>.
 
 ~~~xml
 <properties>
@@ -159,15 +159,15 @@ Maven chỉ cho phép một parent trực tiếp. Nếu công ty đã có parent
 </dependencies>
 ~~~
 
-Trong ví dụ rút gọn này, giá trị ở property và BOM version cần được giữ đồng nhất khi dự án thay đổi release. Khi import BOM theo cách này, dependency versions được quản lý nhưng các cấu hình plugin mặc định từ <code>spring-boot-starter-parent</code> không tự được kế thừa. Vì vậy, dự án cần tự cấu hình phiên bản và execution của <code>spring-boot-maven-plugin</code>, compiler plugin và các plugin build khác theo chuẩn của tổ chức.
+In this abbreviated example, the property value and BOM version must stay synchronized whenever the project changes releases. Importing the BOM this way manages dependency versions, but default plugin configurations from <code>spring-boot-starter-parent</code> are not automatically inherited. Therefore, the project must explicitly configure the version and executions of <code>spring-boot-maven-plugin</code>, the compiler plugin, and other build plugins according to organizational standards.
 
-Không cần import BOM thêm lần nữa nếu đã kế thừa từ Spring Boot parent. Chọn một cơ chế quản lý dependency rõ ràng để tránh cấu hình trùng lặp khó đọc.
+There is no need to import the BOM again if you already inherit from the Spring Boot parent. Choose one clear dependency management mechanism to avoid redundant, hard-to-read configuration.
 
-## 4. Dùng Spring Boot dependency management với Gradle
+## 4. Using Spring Boot Dependency Management with Gradle
 
-Gradle có thể quản lý phiên bản bằng plugin <code>io.spring.dependency-management</code> hoặc BOM thông qua native platform support. Spring Boot Gradle Plugin được thiết kế để phối hợp với dependency management của Spring Boot.
+Gradle can manage versions using the <code>io.spring.dependency-management</code> plugin or the BOM via native platform support. The Spring Boot Gradle Plugin is designed to integrate with Spring Boot's dependency management.
 
-Ví dụ dùng plugin:
+Example using the plugin:
 
 ~~~groovy
 plugins {
@@ -191,11 +191,11 @@ dependencies {
 }
 ~~~
 
-Các version trong phần plugins là ví dụ minh họa. Thay chúng bằng phiên bản plugin được dự án lựa chọn. Plugin dependency management tích hợp BOM Spring Boot để các dependency starter không cần ghi version riêng.
+The versions in the plugins block are illustrative examples. Replace them with the plugin versions chosen by your project. The dependency management plugin integrates the Spring Boot BOM so starter dependencies do not need explicit versions.
 
-### Dùng Gradle native platform
+### Using Gradle Native Platform
 
-Gradle có sẵn cơ chế platform để nhập BOM:
+Gradle has a built-in platform mechanism for importing a BOM:
 
 ~~~groovy
 plugins {
@@ -213,9 +213,9 @@ dependencies {
 }
 ~~~
 
-Thay <code>&lt;boot-version&gt;</code> bằng cùng một phiên bản Spring Boot đã chọn cho plugin. Native platform dùng cơ chế dependency constraints của Gradle. Nếu chọn cách này, hãy cấu hình build nhất quán và tránh nhập BOM nhiều lần bằng cả plugin dependency management lẫn platform trừ khi có lý do cụ thể.
+Replace <code>&lt;boot-version&gt;</code> with the same Spring Boot version chosen for the plugin. Native platform uses Gradle's dependency constraints mechanism. If you choose this approach, configure the build consistently and avoid importing the BOM twice through both the dependency management plugin and platform unless there is a specific reason.
 
-Với Gradle Kotlin DSL, cú pháp tương ứng:
+With Gradle Kotlin DSL, the corresponding syntax is:
 
 ~~~kotlin
 plugins {
@@ -232,53 +232,53 @@ dependencies {
 }
 ~~~
 
-## 5. Các dependency thường dùng trong dịch vụ RSocket
+## 5. Commonly Used Dependencies in RSocket Services
 
-Một dịch vụ RSocket Spring Boot thường bắt đầu với starter RSocket. Có thể bổ sung WebFlux, Actuator hoặc thư viện kiểm thử theo nhu cầu thực tế.
+A Spring Boot RSocket service typically starts with the RSocket starter. You can add WebFlux, Actuator, or testing libraries based on practical requirements.
 
-| Dependency | Mục đích |
+| Dependency | Purpose |
 | --- | --- |
-| <code>spring-boot-starter-rsocket</code> | Tích hợp RSocket với Spring Messaging và cấu hình Spring Boot. |
-| <code>spring-boot-starter-webflux</code> | Dùng WebFlux và Reactor cho HTTP reactive hoặc các thành phần reactive liên quan. |
-| <code>spring-boot-starter-actuator</code> | Cung cấp endpoint và metric vận hành nếu ứng dụng cần. |
-| <code>spring-boot-starter-test</code> | Công cụ kiểm thử Spring Boot, JUnit và assertion. |
-| <code>reactor-test</code> | Kiểm thử Publisher bằng StepVerifier; phiên bản cần được quản lý đồng bộ với Reactor. |
+| <code>spring-boot-starter-rsocket</code> | Integrates RSocket with Spring Messaging and Spring Boot configuration. |
+| <code>spring-boot-starter-webflux</code> | Provides WebFlux and Reactor for reactive HTTP or related reactive components. |
+| <code>spring-boot-starter-actuator</code> | Exposes operational endpoints and metrics if needed by the application. |
+| <code>spring-boot-starter-test</code> | Spring Boot testing tools, JUnit, and assertion libraries. |
+| <code>reactor-test</code> | Tests Publishers using StepVerifier; its version must stay aligned with Reactor. |
 
-Không phải ứng dụng nào cũng cần khai báo trực tiếp tất cả các thư viện trên. Hãy thêm starter theo chức năng đang dùng. Trước khi thêm <code>rsocket-core</code>, <code>reactor-core</code> hoặc Netty trực tiếp, kiểm tra xem starter đã cung cấp chúng qua dependency bắc cầu hay chưa.
+Not every application needs to declare all of the libraries above directly. Add starters according to the features in use. Before adding <code>rsocket-core</code>, <code>reactor-core</code>, or Netty directly, check whether the starter already brings them in as transitive dependencies.
 
-Nếu cần gọi API cấp thấp của RSocket Java mà starter không đưa dependency cần thiết vào compile classpath, hãy khai báo dependency trực tiếp nhưng vẫn để BOM quản lý version nếu BOM của release đó có quản lý artifact. Không nên chọn một version RSocket Java độc lập chỉ vì đó là bản mới nhất trên Maven Central.
+If you need to invoke low-level RSocket Java APIs and the starter does not put the required dependency on the compile classpath, declare the dependency directly while letting the BOM manage its version if that release's BOM manages the artifact. Do not pick an arbitrary RSocket Java version simply because it is the latest on Maven Central.
 
-## 6. Dependency management giúp tương thích những lớp nào?
+## 6. Which Compatibility Layers Does Dependency Management Cover?
 
-Trong một ứng dụng RSocket, cần xem xét nhiều lớp tương thích:
+In an RSocket application, multiple compatibility layers must be considered:
 
-| Lớp | Thành phần | Điều cần giữ đồng bộ |
+| Layer | Components | What to Keep Aligned |
 | --- | --- | --- |
-| Nền tảng ứng dụng | Spring Boot | Chọn một release line và dùng nhất quán cho plugin, parent và BOM. |
-| Framework | Spring Framework, Spring Messaging | Dùng phiên bản mà release Spring Boot đã quản lý. |
-| Reactive | Reactor Core, Reactor Test, Reactor Netty | Tránh trộn các release train Reactor không tương thích. |
-| Giao thức | RSocket Java | Dùng phiên bản được Boot BOM quản lý hoặc override có chủ đích. |
-| Transport | Netty và thư viện liên quan | Tránh ép một module Netty đơn lẻ lệch khỏi bộ phiên bản được quản lý. |
-| Build | Maven/Gradle plugin | Quản lý plugin riêng; BOM dependency không tự quản lý mọi plugin build. |
+| Application platform | Spring Boot | Pick one release line and use it consistently across plugins, parent, and BOM. |
+| Framework | Spring Framework, Spring Messaging | Use the versions managed by the Spring Boot release. |
+| Reactive | Reactor Core, Reactor Test, Reactor Netty | Avoid mixing incompatible Reactor release trains. |
+| Protocol | RSocket Java | Use the version managed by the Boot BOM or override deliberately. |
+| Transport | Netty and related libraries | Avoid forcing a single Netty module off the managed version set. |
+| Build | Maven/Gradle plugins | Manage plugins separately; the dependency BOM does not automatically manage all build plugins. |
 
-BOM Spring Boot giúp chọn các phiên bản đã được kiểm tra cùng nhau, nhưng không bảo đảm mọi thư viện bên ngoài BOM đều tương thích. Nếu dự án thêm một SDK, serializer hoặc thư viện transport bên thứ ba, cần kiểm tra yêu cầu phiên bản của chính thư viện đó.
+The Spring Boot BOM helps select versions tested together, but it does not guarantee compatibility for third-party libraries outside the BOM. If a project adds a third-party SDK, serializer, or transport library, check the version requirements of that library itself.
 
-## 7. Không tự ý override phiên bản dependency
+## 7. Do Not Override Dependency Versions Arbitrarily
 
-Đôi khi dự án cần nâng một thư viện do bản vá bảo mật, lỗi đã biết hoặc yêu cầu tích hợp. Việc override có thể cần thiết, nhưng nên là quyết định có chủ đích.
+Occasionally a project must upgrade a library due to a security patch, a known bug, or an integration requirement. Overriding can be necessary, but it should be a deliberate decision.
 
-Trước khi override:
+Before overriding:
 
-1. Xác định dependency nào đang được BOM quản lý và phiên bản thực tế trong cây dependency.
-2. Đọc ghi chú phát hành của Spring Boot, Spring Framework, Reactor hoặc RSocket Java liên quan.
-3. Kiểm tra thư viện được nâng có yêu cầu phiên bản tối thiểu của các thành phần khác hay không.
-4. Chỉ override phạm vi cần thiết, không nâng hàng loạt dependency bắc cầu theo cảm tính.
-5. Chạy kiểm thử khởi động ứng dụng, kết nối TCP/WebSocket và các interaction model được dùng.
-6. Ghi lại lý do override và kế hoạch bỏ override khi Spring Boot release mới đã tích hợp bản vá.
+1. Identify which dependency is managed by the BOM and its actual resolved version in the dependency tree.
+2. Read the relevant release notes for Spring Boot, Spring Framework, Reactor, or RSocket Java.
+3. Check whether the upgraded library imposes minimum version requirements on other components.
+4. Override only the necessary scope; do not bump transitive dependencies indiscriminately.
+5. Run tests covering application startup, TCP/WebSocket connections, and the interaction models in use.
+6. Document the reason for the override and a plan to remove it once a newer Spring Boot release incorporates the fix.
 
-Với Maven, có thể khai báo version cụ thể trong dependency management của dự án để ghi đè phiên bản do BOM nhập vào:
+In Maven, you can declare a specific version in your project's dependency management to override the version imported by the BOM:
 
-Một fragment Maven có thể tham chiếu property đã được dự án phê duyệt:
+A Maven fragment can reference a project-approved property:
 
 ~~~xml
 <dependencyManagement>
@@ -292,13 +292,13 @@ Một fragment Maven có thể tham chiếu property đã được dự án phê
 </dependencyManagement>
 ~~~
 
-Property <code>approved.reactor.version</code> phải được khai báo với một phiên bản thực tế đã được phê duyệt và kiểm chứng tương thích với Spring Boot release đang chạy. Khi dùng Gradle native platform, có thể dùng constraint hoặc dependency version được tổ chức phê duyệt, nhưng cần tránh tạo nhiều nguồn version cạnh tranh.
+The <code>approved.reactor.version</code> property must be declared with an actual version that has been approved and verified as compatible with the running Spring Boot release. When using Gradle native platform, you can use an organization-approved constraint or dependency version, while avoiding multiple competing version sources.
 
-Không nên ghi version trực tiếp cho starter chỉ để cố sửa một dependency bắc cầu. Starter version và phiên bản của thư viện con là hai cấp khác nhau. Hãy xác định chính xác artifact gây xung đột trước khi thay đổi.
+Do not set a version directly on a starter just to work around a transitive dependency issue. A starter version and a child library version are at two different levels. Identify the exact conflicting artifact before making changes.
 
-## 8. Cấu hình RSocket sau khi dependency đã được quản lý
+## 8. Configuring RSocket After Dependencies Are Managed
 
-Khi dependency đã được chọn từ BOM, Spring Boot có thể cấu hình RSocket server bằng properties. Ví dụ server TCP:
+Once dependencies are resolved from the BOM, Spring Boot can configure the RSocket server using properties. Example TCP server:
 
 ~~~yaml
 spring:
@@ -308,7 +308,7 @@ spring:
       port: 7000
 ~~~
 
-Một controller có thể khai báo route:
+A controller can declare a route:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -325,108 +325,108 @@ public class TelemetryController {
 }
 ~~~
 
-Các class <code>TelemetryEvent</code>, <code>TelemetryRequest</code> và <code>telemetryService</code> là thành phần nghiệp vụ của ứng dụng. Spring Messaging ánh xạ route tới method; Reactor biểu diễn luồng phản hồi; RSocket đảm nhận truyền message và điều tiết demand.
+The <code>TelemetryEvent</code>, <code>TelemetryRequest</code>, and <code>telemetryService</code> types are application domain components. Spring Messaging maps the route to the method; Reactor represents the response stream; RSocket handles message transport and demand regulation.
 
-Nếu dùng WebSocket, cấu hình transport và endpoint mapping theo yêu cầu client/server của ứng dụng. Dependency management không tự chọn TCP hay WebSocket; nó chỉ giúp các thư viện dùng để triển khai transport có phiên bản nhất quán.
+If using WebSocket, configure the transport and endpoint mapping according to the application's client/server requirements. Dependency management does not automatically pick TCP or WebSocket; it only ensures that the libraries implementing the transport have consistent versions.
 
-## 9. Kiểm tra cây dependency sau khi build
+## 9. Inspecting the Dependency Tree After Building
 
-Không nên chỉ nhìn file POM hoặc build.gradle rồi kết luận phiên bản thực tế. Hãy kiểm tra dependency graph mà Maven hoặc Gradle đã giải quyết.
+Do not rely solely on reading the POM or build.gradle to assume the resolved versions. Inspect the actual dependency graph resolved by Maven or Gradle.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Để lọc các nhóm thư viện liên quan tới RSocket:
+To filter library groups related to RSocket:
 
 ~~~bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework,org.springframework.boot,io.projectreactor,io.rsocket,io.netty
 ~~~
 
-Đầu ra cho biết dependency nào kéo một thư viện vào, phiên bản nào được chọn và có phiên bản nào bị bỏ do conflict resolution. Với Maven, có thể dùng thêm <code>help:effective-pom</code> để kiểm tra cấu hình parent và dependency management sau khi kế thừa/import BOM.
+The output shows which dependency pulls in each library, which version is selected, and whether any version was omitted due to conflict resolution. In Maven, you can also run <code>help:effective-pom</code> to inspect the parent and dependency management configuration after inheritance/BOM import.
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem vì sao một dependency có phiên bản cụ thể:
+To see why a specific dependency resolved to a particular version:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency reactor-core --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency rsocket-core --configuration runtimeClasspath
 ~~~
 
-Hãy xác nhận:
+Confirm that:
 
-- Chỉ có release line Spring Boot mà dự án đã chọn.
-- Spring Framework và Spring Messaging nằm trong bộ phiên bản do Boot quản lý.
-- Reactor Core và Reactor Netty không bị ép sang phiên bản ngoài kế hoạch.
-- RSocket Java và transport dependency không có xung đột không giải thích được.
-- Test runtime không dùng phiên bản Reactor khác với ứng dụng nếu không có chủ đích.
+- Only the Spring Boot release line selected by the project is present.
+- Spring Framework and Spring Messaging belong to the Boot-managed version set.
+- Reactor Core and Reactor Netty have not been forced onto unintended versions.
+- RSocket Java and transport dependencies have no unexplained conflicts.
+- The test runtime does not use a different Reactor version than the main application unless intentional.
 
-Nếu dependency tree hiển thị nhiều version, điều đó không luôn có nghĩa build sai; Maven và Gradle có cơ chế chọn version. Tuy nhiên, cần hiểu lý do chọn version và xác nhận các module liên quan tương thích với nhau.
+If the dependency tree displays multiple versions, that does not always mean the build is broken; Maven and Gradle apply version selection rules. However, you should understand why a version was chosen and verify that related modules are mutually compatible.
 
-## 10. Kiểm thử tương thích sau khi nâng Spring Boot
+## 10. Compatibility Testing After Upgrading Spring Boot
 
-Nâng Spring Boot có thể kéo theo thay đổi phiên bản Spring Framework, Reactor, RSocket Java, Netty và các thư viện khác. Một build thành công mới chỉ xác nhận compile và resolve dependency; chưa chứng minh session RSocket hoạt động đúng khi runtime.
+Upgrading Spring Boot can change the versions of Spring Framework, Reactor, RSocket Java, Netty, and other libraries. A passing build only verifies compilation and dependency resolution; it does not prove that RSocket sessions work properly at runtime.
 
-Với dịch vụ RSocket, nên kiểm tra tối thiểu:
+For an RSocket service, verify at minimum:
 
-1. Ứng dụng Spring Boot khởi động và server bind đúng transport, port hoặc WebSocket path.
-2. Client tạo được session và hoàn tất SETUP.
-3. Request-response gọi được route và giải mã payload đúng.
-4. Fire-and-forget được gửi theo hợp đồng ứng dụng.
-5. Request-stream và request-channel phát dữ liệu đúng, có backpressure và cancellation.
-6. Metadata được mã hóa/giải mã theo MIME type đã thống nhất.
-7. Lỗi ứng dụng và lỗi transport được truyền tới client đúng cách.
-8. Reconnect hoặc Resume hoạt động theo cấu hình mà ứng dụng hỗ trợ.
+1. The Spring Boot application starts and the server binds to the expected transport, port, or WebSocket path.
+2. The client establishes a session and completes SETUP.
+3. Request-response invokes routes and decodes payloads properly.
+4. Fire-and-forget sends messages according to the application contract.
+5. Request-stream and request-channel emit data properly, with backpressure and cancellation.
+6. Metadata is encoded and decoded using the agreed MIME types.
+7. Application errors and transport errors propagate to the client properly.
+8. Reconnect or Resume works according to the configuration supported by the application.
 
-Có thể dùng <code>StepVerifier</code> từ <code>reactor-test</code> để kiểm tra Publisher, đồng thời dùng integration test với RSocket client/server để xác nhận mapping và transport thực tế.
+You can use <code>StepVerifier</code> from <code>reactor-test</code> to test Publishers, alongside integration tests with an RSocket client/server to verify actual mappings and transport.
 
-## 11. Những lỗi quản lý phiên bản thường gặp
+## 11. Common Version Management Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Starter RSocket bị lỗi resolve version | Không có Boot parent hoặc BOM trong dependency management. | Kế thừa parent hoặc import BOM đúng cách. |
-| Maven build được nhưng plugin đóng gói không chạy đúng | Chỉ import BOM mà chưa quản lý phiên bản plugin. | Khai báo plugin version và cấu hình build riêng. |
-| Spring Framework bị lệch so với Boot | Ghi version trực tiếp cho module Spring. | Bỏ override và dùng version từ Boot BOM nếu không có yêu cầu đặc biệt. |
-| Reactor runtime có lỗi khó đoán | Reactor Core hoặc Netty bị ép sang version khác. | Kiểm tra dependency tree và đồng bộ release train. |
-| RSocket API không tồn tại ở compile time | Khai báo starter nhưng thiếu dependency trực tiếp cho API cấp thấp cần dùng. | Thêm artifact cần thiết và để BOM quản lý version nếu có. |
-| Gradle resolve ra version ngoài dự kiến | Có constraint, platform hoặc dependency khác ưu tiên version. | Dùng dependencyInsight để tìm nguồn version. |
-| Nâng Boot nhưng integration test thất bại | Thay đổi API hoặc hành vi giữa các release. | Đọc release notes và kiểm thử transport, route, payload, metadata. |
-| Nhiều module dùng các Boot BOM khác nhau | Version catalog hoặc parent/module cấu hình không thống nhất. | Chuẩn hóa một Boot release line cho cùng ứng dụng. |
+| RSocket starter fails to resolve version | Missing Boot parent or BOM in dependency management. | Inherit from parent or import the BOM properly. |
+| Maven build succeeds but packaging plugin fails to run properly | BOM imported without managing plugin versions. | Declare the plugin version and explicit build configuration. |
+| Spring Framework version drifts from Boot | Explicit version specified on a Spring module. | Remove the override and use the Boot BOM version unless specifically required. |
+| Unpredictable Reactor runtime errors | Reactor Core or Netty forced to a different version. | Inspect the dependency tree and align the release train. |
+| RSocket API missing at compile time | Starter declared without direct dependency for needed low-level API. | Add the required artifact and let the BOM manage its version if present. |
+| Gradle resolves an unexpected version | A constraint, platform, or another dependency prefers a different version. | Use dependencyInsight to trace the version source. |
+| Boot upgrade passes build but integration tests fail | API or behavioral changes between releases. | Read release notes and test transport, routes, payloads, and metadata. |
+| Multiple modules use different Boot BOMs | Inconsistent version catalog or parent/module configuration. | Standardize on a single Boot release line across the application. |
 
-## 12. Quy trình chuẩn khi tạo hoặc nâng cấp dự án RSocket
+## 12. Standard Workflow When Creating or Upgrading an RSocket Project
 
-Một quy trình thực tế có thể áp dụng:
+A practical workflow to follow:
 
-1. Chọn release Spring Boot tương thích với Java runtime và chính sách hỗ trợ của tổ chức.
-2. Chọn một cách quản lý dependency: Spring Boot parent, import BOM hoặc Gradle dependency management/native platform.
-3. Khai báo starter RSocket và chỉ thêm các starter cần thiết.
-4. Không gắn version riêng cho dependency do BOM quản lý.
-5. Build và kiểm tra cây dependency thực tế.
-6. Chỉ override khi có lý do kỹ thuật rõ ràng và đã kiểm thử tương thích.
-7. Chạy integration test cho transport, SETUP, route, interaction model, metadata và xử lý lỗi.
-8. Ghi lại phiên bản Spring Boot và mọi override để lần nâng cấp sau có thể kiểm tra.
+1. Select a Spring Boot release compatible with your Java runtime and organizational support policy.
+2. Choose one dependency management approach: Spring Boot parent, BOM import, or Gradle dependency management/native platform.
+3. Declare the RSocket starter and add only the starters needed.
+4. Do not pin explicit versions for BOM-managed dependencies.
+5. Build and inspect the actual resolved dependency tree.
+6. Override only when there is a clear technical reason and compatibility has been tested.
+7. Run integration tests covering transport, SETUP, routes, interaction models, metadata, and error handling.
+8. Document the Spring Boot version and any overrides so future upgrades can audit them.
 
-Quản lý phiên bản tập trung không loại bỏ nhu cầu kiểm thử. Nó tạo một baseline nhất quán để việc kiểm thử và nâng cấp có thể dự đoán được hơn.
+Centralized version management does not eliminate the need for testing. It establishes a consistent baseline that makes testing and upgrades far more predictable.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Spring Boot BOM <code>spring-boot-dependencies</code> quản lý phiên bản cho các dependency được liệt kê trong release tương ứng.
-- Maven có thể dùng <code>spring-boot-starter-parent</code> hoặc import BOM nếu dự án đã có parent riêng.
-- Gradle có thể dùng dependency management plugin hoặc native platform để áp dụng BOM.
-- Starter RSocket nên dùng phiên bản do Spring Boot quản lý; tránh tự đặt version cho từng dependency bắc cầu.
-- BOM quản lý dependency, không tự quản lý tất cả Maven/Gradle build plugin.
-- Chỉ override Spring Framework, Reactor, RSocket Java hoặc Netty sau khi xác minh yêu cầu tương thích và có kiểm thử.
-- Dùng <code>mvn dependency:tree</code>, <code>help:effective-pom</code>, Gradle <code>dependencies</code> và <code>dependencyInsight</code> để xác minh phiên bản thực tế.
-- Sau khi nâng Spring Boot, kiểm thử runtime RSocket: transport, SETUP, route, payload, metadata, backpressure, cancellation và lỗi.
+- The Spring Boot BOM <code>spring-boot-dependencies</code> manages versions for the dependencies listed in the corresponding release.
+- Maven can use <code>spring-boot-starter-parent</code> or import the BOM when a project already has a custom parent.
+- Gradle can use the dependency management plugin or native platform support to apply the BOM.
+- The RSocket starter should use the version managed by Spring Boot; avoid manually setting versions on transitive dependencies.
+- A BOM manages dependencies, not automatically all Maven/Gradle build plugins.
+- Only override Spring Framework, Reactor, RSocket Java, or Netty after verifying compatibility requirements and running tests.
+- Use <code>mvn dependency:tree</code>, <code>help:effective-pom</code>, Gradle <code>dependencies</code>, and <code>dependencyInsight</code> to verify actual versions.
+- After upgrading Spring Boot, test RSocket runtime behavior: transport, SETUP, routes, payloads, metadata, backpressure, cancellation, and errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Managing Dependencies](https://docs.spring.io/spring-boot/reference/using/build-systems.html#using.build-systems.dependency-management)
 - [Spring Boot Maven Plugin](https://docs.spring.io/spring-boot/maven-plugin/)

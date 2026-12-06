@@ -1,92 +1,92 @@
-# Theo dõi số phần tử được phép phát và trường hợp nhu cầu lớn
+# Tracking Permitted Item Counts and Handling Large Demand
 
-Trong RSocket, consumer không chỉ nhận dữ liệu thụ động. Nó cấp cho phía phát một lượng **credit** biểu thị số payload mà phía phát được phép gửi trên một stream. Cơ chế này dựa trên demand của Reactive Streams và giúp producer biết khi nào cần chờ yêu cầu bổ sung thay vì liên tục đẩy dữ liệu vào một consumer chưa sẵn sàng.
+In RSocket, a consumer does not merely receive data passively. It grants the sender an amount of **credit** representing how many payloads the sender is allowed to transmit on a stream. This mechanism builds on Reactive Streams demand and tells the producer when to wait for replenishment instead of continuously pushing data to an unready consumer.
 
-Để điều tiết đúng, cần theo dõi lượng credit đã cấp, số payload đã phát và phần nhu cầu còn lại. Cũng cần hiểu trường hợp nhu cầu lớn: Reactive Streams cho phép biểu diễn nhu cầu không giới hạn bằng Long.MAX_VALUE, nhưng trường Initial Request N và REQUEST_N của RSocket chỉ có độ rộng 31 bit. Hai tầng có ngữ nghĩa liên quan nhưng không dùng cùng cách biểu diễn số lớn.
+To throttle accurately, you must track granted credit, emitted payloads, and remaining demand. You must also understand the large-demand edge case: Reactive Streams allows representing unbounded demand with Long.MAX_VALUE, whereas RSocket's Initial Request N and REQUEST_N fields are only 31 bits wide. The two layers share related semantics but do not represent large numbers the same way.
 
-## 1. Demand là số phần tử được phép phát
+## 1. Demand Is the Number of Items Permitted for Emission
 
-Demand là số phần tử mà subscriber sẵn sàng nhận từ publisher. Với Reactive Streams, subscriber gọi Subscription.request(n) để cấp thêm nhu cầu. Giá trị n là số phần tử bổ sung, không phải tổng số phần tử từ đầu stream và cũng không phải tốc độ theo giây.
+Demand is the number of items a subscriber is ready to receive from a publisher. In Reactive Streams, the subscriber calls Subscription.request(n) to grant additional demand. The value n is the number of additional items, not a cumulative count from stream start and not a rate per second.
 
-Ví dụ:
+Example:
 
 ~~~java
 subscription.request(3);
 subscription.request(2);
 ~~~
 
-Hai lần gọi trên cộng dồn thành 5 phần tử được phép phát. Nếu publisher đã phát 2 phần tử, nó còn 3 credit chưa sử dụng. Khi subscriber gọi request(4), tổng credit còn lại tăng thêm 4, thành 7.
+These two calls accumulate to 5 permitted items. If the publisher has emitted 2 items, it has 3 unused credits remaining. When the subscriber calls request(4), remaining credit increases by 4, to 7.
 
-Với request-stream RSocket, requester cấp initial request N trong frame REQUEST_STREAM. Sau đó, requester gửi frame REQUEST_N để cấp thêm credit. Responder chỉ được phát số payload nằm trong credit đã nhận.
+With RSocket request-stream, the requester grants initial request N in the REQUEST_STREAM frame. Afterward, the requester sends REQUEST_N frames to grant additional credit. The responder may only emit payloads within the received credit.
 
-### Demand không phải là tốc độ
+### Demand Is Not a Rate
 
-request(100) cho phép publisher phát thêm tối đa 100 phần tử. Nó không có nghĩa là phát 100 phần tử mỗi giây. Producer có thể phát nhanh hết 100 credit nếu nguồn dữ liệu sẵn sàng; hoặc phát chậm hơn tùy tốc độ xử lý, lịch thực thi và nguồn dữ liệu.
+request(100) allows the publisher to emit up to 100 additional items. It does not mean emitting 100 items per second. The producer can exhaust all 100 credits rapidly if the data source is ready, or emit more slowly depending on processing speed, scheduling, and data availability.
 
-Nếu cần giới hạn tốc độ theo thời gian, chẳng hạn 100 sự kiện/giây, phải dùng rate limiter hoặc cơ chế lấy mẫu/điều tiết theo thời gian. Demand kiểm soát số lượng phần tử được phép chuyển tiếp, không trực tiếp kiểm soát nhịp phát.
+If time-based rate limiting is needed—such as 100 events/second—you must use a rate limiter or time-based sampling/throttling mechanism. Demand controls how many items may be forwarded, not directly the emission cadence.
 
-## 2. Theo dõi credit còn lại
+## 2. Tracking Remaining Credit
 
-Có thể mô hình hóa nhu cầu của một hướng stream bằng ba giá trị:
+You can model demand in one stream direction using three values:
 
-- **Granted:** tổng số credit đã được cấp.
-- **Emitted:** số payload đã được phát để tiêu thụ credit.
-- **Outstanding:** số payload còn được phép phát nhưng chưa sử dụng.
+- **Granted:** total credit granted.
+- **Emitted:** payloads emitted, consuming credit.
+- **Outstanding:** payloads still permitted to be emitted but not yet used.
 
-Với nhu cầu hữu hạn:
+For finite demand:
 
 \[
 Outstanding = Granted - Emitted
 \]
 
-Ví dụ, requester cấp initial request N = 4. Responder phát 3 payload thì còn 1 credit. Requester gửi REQUEST_N = 2, tổng credit được cấp là 6; sau 3 payload đã phát, còn 3 credit.
+For example, a requester grants initial request N = 4. The responder emits 3 payloads, leaving 1 credit. The requester sends REQUEST_N = 2, bringing total granted credit to 6; with 3 payloads already emitted, 3 credits remain.
 
-| Sự kiện | Credit được cấp thêm | Payload đã phát | Credit còn lại |
+| Event | Additional credit granted | Payloads emitted | Remaining credit |
 |---|---:|---:|---:|
 | REQUEST_STREAM initial N = 4 | 4 | 0 | 4 |
-| Responder gửi PAYLOAD | 0 | 1 | 3 |
-| Responder gửi PAYLOAD | 0 | 1 | 2 |
-| Responder gửi PAYLOAD | 0 | 1 | 1 |
+| Responder sends PAYLOAD | 0 | 1 | 3 |
+| Responder sends PAYLOAD | 0 | 1 | 2 |
+| Responder sends PAYLOAD | 0 | 1 | 1 |
 | REQUEST_N N = 2 | 2 | 0 | 3 |
-| Responder gửi PAYLOAD | 0 | 1 | 2 |
+| Responder sends PAYLOAD | 0 | 1 | 2 |
 
-Credit là cộng dồn và không thể thu hồi sau khi đã cấp. Nếu requester cấp thêm 100 credit rồi nhận ra consumer đang chậm, nó không thể gửi một lệnh để rút lại 100 credit đã cấp. Vì vậy, nên chọn kích thước lô hợp lý và chỉ cấp thêm khi consumer có khả năng xử lý.
+Credit is cumulative and cannot be revoked once granted. If a requester grants 100 more credits and then discovers the consumer is slow, it cannot send a command to claw back those 100 granted credits. Therefore, choose reasonable batch sizes and only grant more when the consumer has processing headroom.
 
-### Sơ đồ vòng đời credit
+### Credit Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Requester cấp initial N] --> B[Responder nhận credit]
-    B --> C{Còn credit không?}
-    C -->|Có| D[Phát một PAYLOAD]
-    D --> E[Trừ một credit]
+    A[Requester grants initial N] --> B[Responder receives credit]
+    B --> C{Any credit left?}
+    C -->|Yes| D[Emit one PAYLOAD]
+    D --> E[Deduct one credit]
     E --> C
-    C -->|Không| F[Chờ REQUEST_N tiếp theo]
-    F --> G[Requester cấp thêm N]
+    C -->|No| F[Wait for next REQUEST_N]
+    F --> G[Requester grants more N]
     G --> B
 ~~~
 
-Mỗi payload phát đi tiêu thụ một credit trong hướng stream tương ứng. Khi không còn credit, responder phải đợi REQUEST_N tiếp theo trước khi phát payload khác. Các frame điều khiển như ERROR không phải là payload dữ liệu thông thường và không nên được tính như một phần tử onNext.
+Each emitted payload consumes one credit in the corresponding stream direction. When no credit remains, the responder must wait for the next REQUEST_N before emitting another payload. Control frames such as ERROR are not regular data payloads and should not be counted as an onNext item.
 
-## 3. Quy tắc request(n) trong Reactive Streams
+## 3. Rules for request(n) in Reactive Streams
 
-Reactive Streams quy định:
+Reactive Streams specifies:
 
-- n phải lớn hơn 0.
-- Nhu cầu từ nhiều lần request được cộng dồn.
-- Publisher không được phát nhiều onNext hơn tổng demand đã được yêu cầu.
-- Subscriber có thể gọi request thêm trong khi stream đang hoạt động.
-- Khi demand đã được đáp ứng hết, publisher phải chờ demand mới trước khi phát onNext tiếp theo.
+- n must be greater than 0.
+- Demand from multiple requests accumulates.
+- A Publisher must not emit more onNext signals than total requested demand.
+- A Subscriber may call request again while the stream is active.
+- When demand is exhausted, the Publisher must wait for new demand before emitting the next onNext.
 
-Gọi request(0) hoặc request số âm là vi phạm hợp đồng. Publisher tuân thủ Reactive Streams phải báo lỗi cho subscription theo quy tắc tương ứng, thường là IllegalArgumentException.
+Calling request(0) or a negative request violates the contract. A Reactive Streams-compliant Publisher must signal an error to the subscription per the specification, typically IllegalArgumentException.
 
-### Cộng dồn mà không tràn số
+### Accumulating Without Overflow
 
-Nếu cộng nhu cầu bằng kiểu số nguyên có giới hạn mà không kiểm tra overflow, phép cộng có thể quay vòng thành số âm. Khi đó publisher có thể tính sai credit và phát quá số lượng được phép.
+If demand is summed using a bounded integer type without checking for overflow, addition can wrap around to a negative number. The publisher could then miscalculate credit and emit more than allowed.
 
-Reactive Streams sử dụng Long.MAX_VALUE làm giá trị đặc biệt biểu thị nhu cầu không giới hạn. Khi phép cộng nhu cầu hữu hạn vượt giới hạn long, việc cộng dồn phải bão hòa ở Long.MAX_VALUE thay vì quay vòng.
+Reactive Streams uses Long.MAX_VALUE as a special sentinel representing unbounded demand. When finite demand additions exceed the long limit, accumulation must saturate at Long.MAX_VALUE rather than wrapping around.
 
-Ví dụ minh họa bộ đếm demand ở tầng ứng dụng:
+Example illustrating an application-layer demand counter:
 
 ~~~java
 final class DemandCounter {
@@ -123,75 +123,75 @@ final class DemandCounter {
 }
 ~~~
 
-Đây là mô hình minh họa cách cộng dồn có kiểm tra và tiêu thụ credit. Publisher thực tế còn phải bảo đảm tuần tự hóa tín hiệu, xử lý concurrency và tuân thủ toàn bộ Reactive Streams Specification; không nên thay Subscription của thư viện bằng bộ đếm tự viết.
+This is an illustrative model of overflow-checked accumulation and credit consumption. A real Publisher must also guarantee signal serialization, handle concurrency, and comply with the full Reactive Streams Specification; do not replace a library's Subscription with a hand-rolled counter.
 
-## 4. Nhu cầu không giới hạn và Long.MAX_VALUE
+## 4. Unbounded Demand and Long.MAX_VALUE
 
-Trong Reactive Streams, subscriber có thể gọi:
+In Reactive Streams, a subscriber can call:
 
 ~~~java
 subscription.request(Long.MAX_VALUE);
 ~~~
 
-Long.MAX_VALUE là giá trị đặc biệt mang nghĩa **unbounded demand**: publisher không cần tiếp tục theo dõi một giới hạn hữu hạn cho số phần tử được phát. Đây không phải lời yêu cầu phát ngay một số lượng khổng lồ trong một lần; publisher vẫn phát theo khả năng của nguồn và lịch thực thi.
+Long.MAX_VALUE is a special value meaning **unbounded demand**: the publisher no longer needs to track a finite cap on emitted items. This is not a command to emit a massive number of items at once; the publisher still emits according to its source capability and execution schedule.
 
-Một số API tiện ích có thể yêu cầu unbounded demand khi subscribe, ví dụ các cách subscribe đơn giản không kiểm soát demand thủ công. Điều này thuận tiện cho luồng nhỏ hoặc consumer luôn sẵn sàng, nhưng làm giảm khả năng điều tiết nếu producer có thể phát nhanh.
+Some convenience APIs request unbounded demand on subscribe, such as simple subscribe overloads without manual demand control. This is convenient for small streams or always-ready consumers, but weakens throttling if the producer can emit rapidly.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Unbounded demand:** subscriber không đặt giới hạn số phần tử ở tầng Reactive Streams.
-- **Producer phát không giới hạn ngay lập tức:** không được suy ra từ unbounded demand; tốc độ còn phụ thuộc publisher và nguồn.
-- **Buffer không giới hạn:** là chính sách lưu trữ riêng, không tự động đồng nghĩa với unbounded demand.
-- **Không giới hạn tài nguyên:** hoàn toàn không được bảo đảm. Payload lớn, concurrency cao và queue nội bộ vẫn có thể làm cạn bộ nhớ.
+- **Unbounded demand:** the subscriber places no item-count cap at the Reactive Streams layer.
+- **Immediate unbounded emission by producer:** does not follow from unbounded demand; speed still depends on the publisher and source.
+- **Unbounded buffer:** a separate storage policy, not automatically implied by unbounded demand.
+- **Unbounded resources:** completely unguaranteed. Large payloads, high concurrency, and internal queues can still exhaust memory.
 
-Unbounded demand tiện lợi nhưng nên được dùng có chủ đích. Với stream dài hạn hoặc producer có tốc độ cao, yêu cầu theo lô thường giúp kiểm soát backlog tốt hơn.
+Unbounded demand is convenient but should be used deliberately. For long-lived streams or high-rate producers, batched requests generally control backlog better.
 
-## 5. Giới hạn biểu diễn demand trong giao thức RSocket
+## 5. Demand Representation Limits in the RSocket Protocol
 
-Một điểm quan trọng khi chuyển từ Reactive Streams sang RSocket là cách mã hóa số lượng credit.
+An important detail when bridging Reactive Streams to RSocket is how credit counts are encoded.
 
-Trong RSocket Protocol:
+In the RSocket Protocol:
 
-- Initial Request N trong frame REQUEST_STREAM là số nguyên unsigned 31-bit.
-- Request N trong frame REQUEST_N cũng là số nguyên unsigned 31-bit.
-- Giá trị của hai trường này phải lớn hơn 0.
-- Giá trị lớn nhất của một trường là \(2^{31}-1\), tức 2.147.483.647.
+- Initial Request N in the REQUEST_STREAM frame is a 31-bit unsigned integer.
+- Request N in the REQUEST_N frame is also a 31-bit unsigned integer.
+- Both fields must have values greater than 0.
+- The maximum value of each field is \(2^{31}-1\), or 2,147,483,647.
 
-Reactive Streams có thể biểu diễn demand đến \(2^{63}-1\) và dùng Long.MAX_VALUE làm sentinel cho unbounded demand. RSocket dùng trường 4 byte cho Request N, nên không có chỗ để mã hóa sentinel 64-bit đó. Không được giả định rằng gửi Long.MAX_VALUE ở tầng ứng dụng sẽ được truyền nguyên dạng thành một REQUEST_N duy nhất.
+Reactive Streams can represent demand up to \(2^{63}-1\) and uses Long.MAX_VALUE as an unbounded-demand sentinel. RSocket uses a 4-byte field for Request N, so there is no room to encode that 64-bit sentinel. Do not assume that issuing Long.MAX_VALUE at the application layer will be transmitted verbatim as a single REQUEST_N.
 
-Nếu ứng dụng hoặc adapter cần biểu diễn lượng demand lớn, implementation phải chuyển đổi sang các increment hợp lệ theo trường giao thức và quản lý credit tương ứng. Cách ánh xạ cụ thể phụ thuộc driver RSocket và phiên bản thư viện; hãy kiểm tra hành vi của implementation đang dùng thay vì dựa vào giả định rằng mọi driver xử lý unbounded demand giống nhau.
+If an application or adapter needs to represent large demand, the implementation must convert it into valid increments matching the protocol field and manage credit accordingly. Exact mapping behavior depends on the RSocket driver and library version; check your implementation's behavior rather than assuming every driver handles unbounded demand identically.
 
-### Một REQUEST_N lớn không phải một lệnh phát tức thì
+### A Large REQUEST_N Is Not an Immediate Emission Command
 
-Giả sử requester gửi REQUEST_N với giá trị 10.000. Điều đó cấp quyền phát tối đa thêm 10.000 payload trong stream. Nó không yêu cầu responder phải tạo ngay 10.000 payload, cũng không bảo đảm consumer xử lý xong chúng ngay.
+Suppose a requester sends REQUEST_N with a value of 10,000. That grants permission to emit up to 10,000 more payloads on the stream. It does not require the responder to immediately generate 10,000 payloads, nor does it guarantee the consumer will finish processing them immediately.
 
-Tuy nhiên, responder có thể sử dụng toàn bộ credit đã cấp mà không phải chờ thêm yêu cầu. Nếu requester cấp một lượng quá lớn, khoảng đệm giữa tốc độ phát và tốc độ xử lý có thể tăng. Vì credit đã cấp không thể thu hồi, việc cấp quá nhiều làm giảm khả năng điều tiết trong khoảng thời gian đó.
+However, the responder may consume all granted credit without waiting for more requests. If a requester grants too large an amount, the slack between emission speed and processing speed can grow. Because granted credit cannot be revoked, over-granting reduces throttling ability during that window.
 
-## 6. Vì sao không nên cấp demand quá lớn?
+## 6. Why Avoid Granting Overly Large Demand?
 
-Cấp một lô lớn giúp giảm số lần gửi REQUEST_N và giảm độ trễ do phải chờ cấp credit mới. Nhưng nó cũng làm producer có thể phát nhiều phần tử hơn trước khi consumer có cơ hội điều chỉnh.
+Granting large batches reduces the frequency of REQUEST_N frames and lowers latency from waiting for new credit. However, it also allows the producer to emit many more items before the consumer can adjust.
 
-| Cấp ít credit | Cấp rất nhiều credit |
+| Small credit grants | Very large credit grants |
 |---|---|
-| Kiểm soát backlog tốt hơn | Producer có thể phát burst lớn |
-| Consumer có cơ hội điều chỉnh thường xuyên | Ít lần phải gửi REQUEST_N hơn |
-| Có thể tăng số lần trao đổi điều khiển | Giảm overhead của các lần cấp credit |
-| Có thể làm producer chờ thường xuyên | Có thể tăng queue và bộ nhớ nếu consumer chậm |
+| Better backlog control | Producer can emit large bursts |
+| Consumer can adjust frequently | Fewer REQUEST_N frames needed |
+| May increase control frame exchanges | Lower credit-granting overhead |
+| May cause producer to wait often | Can increase queues and memory if consumer is slow |
 
-Kích thước lô nên dựa trên:
+Batch size should be based on:
 
-- Tốc độ xử lý ổn định của consumer.
-- Số phần tử consumer có thể giữ đồng thời.
-- Kích thước trung bình và kích thước tối đa của payload.
-- Độ trễ mạng và chi phí gửi frame điều khiển.
-- Số stream đang chia sẻ cùng kết nối.
-- Mức độ quan trọng của từng phần tử và khả năng xử lý lại.
+- Steady-state consumer processing rate.
+- Number of items the consumer can hold concurrently.
+- Average and maximum payload size.
+- Network latency and cost of sending control frames.
+- Number of streams sharing the same connection.
+- Importance of individual items and reprocessing capability.
 
-Một lô 1.000 phần tử có thể nhỏ với payload vài byte nhưng rất lớn nếu mỗi payload chứa nhiều megabyte. Demand đếm phần tử, không đếm byte. Vì thế cần giới hạn kích thước payload riêng với giới hạn số lượng.
+A batch of 1,000 items may be small for payloads of a few bytes, yet huge if each payload carries several megabytes. Demand counts items, not bytes. Therefore, bound payload size separately from item count.
 
-## 7. Chọn kích thước lô bằng Reactor
+## 7. Choosing Batch Sizes with Reactor
 
-Trong Reactor, operator limitRate có thể chia demand downstream thành những lô nhỏ hơn khi truyền upstream.
+In Reactor, the limitRate operator splits downstream demand into smaller batches when propagating upstream.
 
 ~~~java
 Flux<Quote> quotes = requester
@@ -201,9 +201,9 @@ Flux<Quote> quotes = requester
     .limitRate(64);
 ~~~
 
-Ví dụ này giới hạn các đợt request upstream ở mức phù hợp với cấu hình operator. Nó giúp downstream không chuyển một yêu cầu rất lớn thành một lần cấp demand lớn duy nhất.
+This example limits upstream request batches to a size matching the operator configuration. It prevents downstream from turning a very large request into a single massive demand grant.
 
-Có thể kết hợp với xử lý tuần tự hoặc concurrency giới hạn:
+It can be combined with sequential processing or bounded concurrency:
 
 ~~~java
 Flux<Receipt> receipts = requester
@@ -213,51 +213,51 @@ Flux<Receipt> receipts = requester
     .concatMap(event -> receiptService.persist(event), 16);
 ~~~
 
-concatMap giữ thứ tự xử lý bằng cách chờ tác vụ con hiện tại hoàn tất trước khi chuyển sang tác vụ tiếp theo. Prefetch điều khiển lượng phần tử được lấy trước để chờ. Nếu nghiệp vụ cho phép xử lý song song, có thể dùng flatMap với concurrency và prefetch được giới hạn.
+concatMap preserves processing order by waiting for the current inner task to finish before moving to the next. Prefetch controls how many items are pre-requested to wait. If business logic permits parallel processing, flatMap with bounded concurrency and prefetch can be used.
 
-limitRate không phải rate limiter theo thời gian và không trực tiếp đặt kích thước buffer cho mọi tầng. Hãy kiểm tra thêm queue do scheduler, flatMap, database client và transport tạo ra.
+limitRate is not a time-based rate limiter and does not directly set buffer sizes across all layers. Inspect queues introduced by schedulers, flatMap, database clients, and the transport as well.
 
-## 8. Theo dõi nhu cầu trong request-channel
+## 8. Tracking Demand in Request-Channel
 
-Request-channel có dữ liệu đi theo cả hai hướng. Mỗi bên vừa có thể phát payload vừa nhận payload từ peer. Vì vậy, cần theo dõi nhu cầu độc lập cho từng hướng:
+Request-channel has data flowing in both directions. Each side can both emit payloads and receive payloads from the peer. Therefore, demand must be tracked independently per direction:
 
-- Requester gửi REQUEST_CHANNEL với initial request N để chỉ định số response payload ban đầu nó sẵn sàng nhận.
-- Responder phải cấp REQUEST_N cho requester để cho phép requester gửi các payload tiếp theo.
-- Requester và responder có thể gửi REQUEST_N bổ sung khi consumer ở hướng tương ứng cần thêm dữ liệu.
-- COMPLETE ở một phía kết thúc hướng gửi của phía đó; hướng kia có thể vẫn tiếp tục.
+- The requester sends REQUEST_CHANNEL with initial request N to specify how many initial response payloads it is ready to receive.
+- The responder must grant REQUEST_N to the requester to permit the requester to send subsequent payloads.
+- Both requester and responder can send additional REQUEST_N frames when the consumer in the respective direction needs more data.
+- COMPLETE on one side closes that side's sending direction; the other direction can still continue.
 
-Không nên dùng một bộ đếm demand chung cho cả hai hướng. Mỗi hướng có consumer, producer và credit riêng. Khi debug, hãy ghi rõ Stream ID, peer gửi REQUEST_N, số credit cấp thêm và số payload được phát theo hướng đó.
+Do not share a single demand counter across both directions. Each direction has its own consumer, producer, and credit. When debugging, log the Stream ID, the peer sending REQUEST_N, the credit granted, and the payloads emitted in that direction.
 
-## 9. Phân biệt request-n với LEASE
+## 9. Distinguishing request-n from LEASE
 
-RSocket còn có cơ chế LEASE, nhưng mục đích khác với REQUEST_N:
+RSocket also has a LEASE mechanism, though its purpose differs from REQUEST_N:
 
-| Cơ chế | Kiểm soát điều gì? | Phạm vi |
+| Mechanism | What does it control? | Scope |
 |---|---|---|
-| REQUEST_N | Số payload mà peer được phép phát | Một hướng của một stream |
-| LEASE | Số request mới mà requester được phép khởi tạo trong một khoảng thời gian | Các request trên kết nối theo lease được cấp |
+| REQUEST_N | Number of payloads a peer is permitted to emit | One direction of a single stream |
+| LEASE | Number of new requests a requester is permitted to initiate within a time window | Requests on the connection under the granted lease |
 
-REQUEST_N điều tiết các phần tử trong một tương tác đang hoạt động. LEASE điều tiết việc bắt đầu request mới theo số lượng và thời hạn. Một stream có nhiều payload không tiêu thụ một lease riêng cho từng payload; nó tiêu thụ credit theo request-n.
+REQUEST_N regulates items within an active interaction. LEASE regulates starting new requests by count and time limit. A stream with many payloads does not consume a separate lease per payload; it consumes credit via request-n.
 
-Hai cơ chế có thể bổ sung cho nhau: LEASE kiểm soát số tương tác mới, còn request-n kiểm soát số phần tử trong stream.
+The two mechanisms can complement each other: LEASE controls the number of new interactions, while request-n controls item counts within a stream.
 
-## 10. Đo lường và kiểm thử demand lớn
+## 10. Measuring and Testing Large Demand
 
-Để biết kích thước demand có phù hợp hay không, nên theo dõi:
+To determine whether demand sizes are appropriate, monitor:
 
-- Initial Request N và các giá trị REQUEST_N được gửi.
-- Tổng credit đã cấp và số payload đã phát.
-- Credit còn lại hoặc số lần producer phải chờ demand mới, nếu implementation cung cấp số liệu này.
-- Throughput producer/consumer và độ trễ xử lý.
-- Queue depth, buffer overflow và kích thước payload.
-- Số stream đồng thời và mức sử dụng bộ nhớ.
-- Số lần hủy stream và lỗi do vi phạm giao thức.
+- Initial Request N and sent REQUEST_N values.
+- Total granted credit and emitted payloads.
+- Remaining credit or how often the producer waits for new demand, if exposed by the implementation.
+- Producer/consumer throughput and processing latency.
+- Queue depth, buffer overflow, and payload size.
+- Concurrent stream count and memory usage.
+- Stream cancellations and protocol-violation errors.
 
-Không phải mọi RSocket driver đều công khai bộ đếm outstanding credit cho ứng dụng. Nếu không có metric trực tiếp, có thể instrument ở tầng publisher hoặc thu thập trace frame trong môi trường kiểm thử.
+Not every RSocket driver exposes outstanding credit counters to applications. Without direct metrics, you can instrument at the publisher layer or capture frame traces in a test environment.
 
-### Kiểm thử demand theo từng lô
+### Testing Demand in Batches
 
-StepVerifier cho phép kiểm tra publisher với demand ban đầu bằng 0:
+StepVerifier allows testing a publisher starting with zero initial demand:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 5), 0)
@@ -270,37 +270,36 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verify();
 ~~~
 
-Bài kiểm thử xác nhận publisher không phát trước khi được yêu cầu, phát hai phần tử sau request(2), rồi phát thêm một phần tử sau request(1). Đây là kiểm thử Reactive Streams ở tầng publisher; cần thêm kiểm thử tích hợp để xác nhận REQUEST_N được mã hóa và xử lý đúng qua RSocket transport.
+This test verifies the publisher does not emit before being requested, emits two items after request(2), and emits one more item after request(1). This is a Reactive Streams test at the publisher layer; integration tests are also needed to verify REQUEST_N encoding and handling over the RSocket transport.
 
-### Các trường hợp biên nên kiểm tra
+### Edge Cases to Test
 
-1. request(1) và nhiều lần request nhỏ được cộng dồn đúng.
-2. request(0) và request số âm bị từ chối theo hợp đồng Reactive Streams.
-3. Nhu cầu tăng gần Long.MAX_VALUE không làm bộ đếm bị tràn số.
-4. Unbounded demand ở tầng Reactive Streams không bị giả định là một giá trị sentinel có thể mã hóa trực tiếp vào REQUEST_N.
-5. Initial Request N và REQUEST_N không vượt giới hạn trường unsigned 31-bit của protocol.
-6. Producer dừng phát khi hết credit và tiếp tục khi nhận REQUEST_N mới.
-7. Consumer hủy stream khi vẫn còn credit chưa sử dụng.
-8. Payload lớn không làm bộ nhớ tăng ngoài giới hạn dù số credit còn nhiều.
+1. request(1) and multiple small requests accumulate accurately.
+2. request(0) and negative requests are rejected per the Reactive Streams contract.
+3. Demand growing near Long.MAX_VALUE does not overflow the counter.
+4. Unbounded demand at the Reactive Streams layer is not assumed to be a sentinel encodable directly into REQUEST_N.
+5. Initial Request N and REQUEST_N do not exceed the protocol's 31-bit unsigned field limit.
+6. The producer stops emitting when out of credit and resumes upon receiving a new REQUEST_N.
+7. The consumer cancels the stream while unused credit remains.
+8. Large payloads do not cause unbounded memory growth even when credit remains high.
 
-## 11. Quy trình chọn và cấp demand
+## 11. Workflow for Choosing and Granting Demand
 
-Có thể áp dụng quy trình sau khi thiết kế request-stream:
+You can apply the following workflow when designing request-streams:
 
-1. **Đo consumer:** xác định thông lượng xử lý ổn định và số phần tử có thể giữ đồng thời.
-2. **Đặt kích thước lô ban đầu:** chọn initial request N vừa đủ để producer bắt đầu làm việc.
-3. **Cấp thêm theo tiến độ:** gửi REQUEST_N khi consumer xử lý gần hết lượng credit hiện tại.
-4. **Giới hạn tài nguyên:** kết hợp giới hạn payload bytes, buffer, concurrency và số stream.
-5. **Xử lý nhu cầu lớn:** tránh unbounded demand nếu không cần; xác minh cách driver ánh xạ demand lớn sang các trường 31-bit.
-6. **Đo và điều chỉnh:** quan sát throughput, queue, latency và thời gian producer phải chờ credit.
+1. **Measure the consumer:** determine steady-state processing throughput and how many items can be held concurrently.
+2. **Set initial batch size:** choose an initial request N large enough for the producer to begin work.
+3. **Replenish by progress:** send REQUEST_N as the consumer nears exhausting current credit.
+4. **Bound resources:** combine limits on payload bytes, buffers, concurrency, and stream count.
+5. **Handle large demand:** avoid unbounded demand unless needed; verify how the driver maps large demand to 31-bit fields.
+6. **Measure and tune:** observe throughput, queues, latency, and producer wait time for credit.
 
-Nếu consumer xử lý nhanh và payload nhỏ, có thể tăng kích thước lô để giảm overhead. Nếu payload lớn hoặc consumer chậm, nên giảm lô và cấp thêm theo tiến độ. Vì credit không thể thu hồi, quyết định cấp demand cần dựa trên khả năng tiêu thụ thực tế.
+If the consumer is fast and payloads are small, batch sizes can be increased to reduce overhead. If payloads are large or the consumer is slow, reduce batch sizes and replenish incrementally. Because credit cannot be revoked, demand-granting decisions must be grounded in actual consumption capacity.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Demand biểu thị số payload consumer cho phép producer phát. Credit được cộng dồn và mỗi payload phát đi tiêu thụ một credit. Khi credit đã dùng hết, producer phải chờ REQUEST_N tiếp theo. Cơ chế này giúp kiểm soát luồng dữ liệu theo từng stream và tránh gửi vượt quá khả năng tiếp nhận đã công bố.
+Demand expresses the number of payloads a consumer permits a producer to emit. Credit accumulates and each emitted payload consumes one credit. When credit is exhausted, the producer must wait for the next REQUEST_N. This mechanism controls data flow per stream and avoids sending beyond advertised reception capacity.
 
-Khi xử lý nhu cầu lớn, cần phân biệt Reactive Streams với biểu diễn trên dây của RSocket. Reactive Streams dùng Long.MAX_VALUE làm sentinel cho unbounded demand; RSocket dùng trường unsigned 31-bit cho Initial Request N và REQUEST_N, nên không thể mã hóa sentinel đó nguyên dạng. Hãy chọn lô demand vừa đủ, theo dõi credit và backlog, đồng thời giới hạn byte, buffer và concurrency để stream realtime duy trì thông lượng mà không làm consumer quá tải.
+When handling large demand, distinguish Reactive Streams from RSocket's wire representation. Reactive Streams uses Long.MAX_VALUE as an unbounded-demand sentinel; RSocket uses 31-bit unsigned fields for Initial Request N and REQUEST_N, so that sentinel cannot be encoded verbatim. Choose moderate demand batches, track credit and backlogs, and bound bytes, buffers, and concurrency so realtime streams sustain throughput without overwhelming consumers.
 
-Tài liệu tham khảo: [RSocket Protocol – Flow Control](https://rsocket.io/about/protocol/) và [RSocket FAQ – Request-N Flow Control](https://rsocket.io/about/faq/).
-
+References: [RSocket Protocol – Flow Control](https://rsocket.io/about/protocol/) and [RSocket FAQ – Request-N Flow Control](https://rsocket.io/about/faq/).

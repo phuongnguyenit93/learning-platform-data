@@ -1,50 +1,50 @@
-# Phát lại bằng group mới và cách bảo vệ consumer đang hoạt động
+# Replaying with a New Group and Protecting Active Consumers
 
-Kafka lưu tiến độ đọc theo consumer group, topic và partition. Vì vậy, một ứng dụng có thể đọc cùng một topic bằng nhiều group độc lập: consumer production tiếp tục xử lý theo offset của nó, trong khi một consumer replay dùng group ID khác để đọc lại dữ liệu từ đầu hoặc từ một mốc đã chọn.
+Kafka stores reading progress by consumer group, topic, and partition. Therefore, an application can read the same topic using multiple independent groups: the production consumer continues processing from its own offsets, while a replay consumer uses a different group ID to re-read data from the beginning or from a chosen mark.
 
-Cách này phù hợp khi cần dựng lại read model, tái tạo dữ liệu phân tích, kiểm tra logic xử lý mới hoặc chạy backfill. Điểm quan trọng là tạo một group riêng cho lần replay và kiểm soát tác động của nó lên downstream. Không dùng chung group ID với consumer đang chạy nếu mục tiêu là đọc lại độc lập.
+This approach fits when you need to rebuild a read model, regenerate analytics data, validate new processing logic, or run a backfill. The key point is creating a dedicated group for the replay run and controlling its impact on downstream systems. Do not share a group ID with active consumers when the goal is an independent re-read.
 
-## 1. Offset được lưu riêng theo consumer group
+## 1. Offsets Are Stored Separately per Consumer Group
 
-Kafka không lưu một offset duy nhất cho topic. Tiến độ đọc được lưu theo tổ hợp:
+Kafka does not store a single offset for a topic. Reading progress is stored by the combination:
 
 `(group.id, topic, partition)`
 
-Ví dụ topic `orders` có ba partition và hai consumer group:
+For example, topic `orders` has three partitions and two consumer groups:
 
 | Group | orders-0 | orders-1 | orders-2 |
 |---|---:|---:|---:|
 | `orders-service` | 1200 | 980 | 1500 |
 | `orders-replay-run-01` | 0 | 0 | 0 |
 
-Hai group đọc cùng các partition nhưng có offset độc lập. Consumer replay có thể bắt đầu từ dữ liệu cũ trong khi consumer production tiếp tục từ checkpoint của nó.
+Both groups read the same partitions but maintain independent offsets. The replay consumer can start from older data while the production consumer continues from its checkpoint.
 
 ~~~mermaid
 flowchart TB
     T["Topic: orders<br/>Partition 0, 1, 2"]
     T --> P["Consumer group: orders-service"]
     T --> R["Consumer group: orders-replay-run-01"]
-    P --> PO["Offsets production<br/>1200 / 980 / 1500"]
-    R --> RO["Offsets replay<br/>earliest retained offsets"]
+    P --> PO["Production offsets<br/>1200 / 980 / 1500"]
+    R --> RO["Replay offsets<br/>earliest retained offsets"]
     PO --> DB["Production database"]
     RO --> RE["Replay target / staging"]
 ~~~
 
-Offset của group được lưu trong topic nội bộ `__consumer_offsets`. Việc một group commit offset không ghi đè offset của group khác.
+Group offsets are stored in the internal topic `__consumer_offsets`. Committing offsets in one group does not overwrite offsets of another group.
 
-Điều này cho phép chạy replay độc lập, nhưng cũng có nghĩa cả hai group có thể cùng thực hiện side effect lên một hệ thống bên ngoài. Tính độc lập về offset không tự động tạo ra tính độc lập về database, API hoặc dữ liệu nghiệp vụ.
+This allows running replays independently, but it also means both groups can execute side effects against an external system simultaneously. Offset independence does not automatically create database, API, or business data independence.
 
-## 2. Vì sao nên dùng group ID mới để replay?
+## 2. Why Use a New Group ID for Replay?
 
-Giả sử consumer production đang dùng:
+Suppose the production consumer is using:
 
 ~~~properties
 group.id=orders-service
 ~~~
 
-Nếu tạo consumer replay cũng dùng `orders-service`, Kafka xem nó là một thành viên khác của cùng group. Các consumer sẽ chia nhau partition theo assignment. Replay consumer có thể nhận một phần partition, làm consumer production mất assignment hoặc gây rebalance. Nó không tạo ra một luồng đọc độc lập.
+If you create a replay consumer that also uses `orders-service`, Kafka treats it as another member of the same group. The consumers will divide partitions via assignment. The replay consumer could take over some partitions, causing production consumers to lose assignments or triggering rebalances. It does not create an independent read stream.
 
-Thay vào đó, dùng group riêng:
+Instead, use a dedicated group:
 
 ~~~properties
 group.id=orders-replay-run-01
@@ -52,65 +52,65 @@ auto.offset.reset=earliest
 enable.auto.commit=false
 ~~~
 
-Khi group mới chưa có committed offset, `auto.offset.reset=earliest` yêu cầu consumer bắt đầu từ offset sớm nhất còn được giữ của mỗi partition. Consumer production tiếp tục dùng offset của `orders-service`.
+Since the new group has no committed offsets yet, `auto.offset.reset=earliest` directs the consumer to start from the earliest retained offset of each partition. The production consumer continues using the offsets of `orders-service`.
 
-| Lựa chọn | Hành vi | Phù hợp khi |
+| Choice | Behavior | Appropriate When |
 |---|---|---|
-| Cùng group ID production | Chia partition và offset với consumer production | Scale thêm consumer xử lý cùng workload |
-| Group ID mới | Có checkpoint riêng, đọc độc lập | Replay, backfill, dựng lại read model |
-| Reset offset của group cũ | Thay đổi checkpoint của group đó | Chủ động tua lại một group đã dừng và được phép thay đổi |
+| Same production group ID | Shares partitions and offsets with production consumers | Scaling out consumers to handle the same workload |
+| New group ID | Has its own checkpoint, reads independently | Replay, backfill, rebuilding read models |
+| Resetting old group's offsets | Changes the checkpoint of that group | Intentionally rewinding a stopped group that is allowed to change |
 
-Nếu mục tiêu là phát lại mà không làm gián đoạn consumer đang hoạt động, group ID mới là lựa chọn rõ ràng nhất.
+If the goal is replaying without disrupting active consumers, a new group ID is the clearest choice.
 
-## 3. auto.offset.reset=earliest không phải lệnh reset offset
+## 3. auto.offset.reset=earliest Is Not an Offset Reset Command
 
-`auto.offset.reset` chỉ được áp dụng khi group không có committed offset hợp lệ cho partition, hoặc offset đã lưu không còn nằm trong phạm vi log hiện tại.
+`auto.offset.reset` is only applied when a group has no valid committed offset for a partition, or the saved offset is no longer within the current log range.
 
-Các giá trị thường dùng:
+Common values:
 
-| Giá trị | Hành vi khi không có offset hợp lệ |
+| Value | Behavior when no valid offset exists |
 |---|---|
-| `earliest` | Bắt đầu từ offset sớm nhất hiện còn trong log |
-| `latest` | Bắt đầu từ cuối log tại thời điểm xác định vị trí đọc |
-| `none` | Ném lỗi nếu không tìm thấy offset hợp lệ |
+| `earliest` | Start from the earliest offset currently remaining in the log |
+| `latest` | Start from the end of the log at the time the read position is resolved |
+| `none` | Throw an error if no valid offset is found |
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Group mới chưa có offset: `earliest` bắt đầu từ dữ liệu cũ nhất còn lưu.
-- Group đã có offset hợp lệ: consumer tiếp tục từ offset đó; `earliest` không tua group về đầu.
-- Group có offset cũ đã bị retention xóa: offset có thể out of range; chính sách reset được áp dụng.
-- `earliest` không có nghĩa luôn bắt đầu từ offset 0. Nếu dữ liệu cũ đã bị xóa, consumer chỉ có thể đọc từ log start offset hiện tại.
+- New group without offsets: `earliest` starts from the oldest retained data.
+- Group with existing valid offsets: the consumer resumes from those offsets; `earliest` does not rewind the group to the beginning.
+- Group with old offsets deleted by retention: offsets may be out of range; the reset policy applies.
+- `earliest` does not guarantee starting at offset 0. If older data was deleted, the consumer can only read from the current log start offset.
 
-Vì vậy, mỗi lần replay độc lập nên có một group ID riêng. Nếu muốn một replay job có thể restart và tiếp tục từ checkpoint, hãy giữ nguyên group ID của job đó qua các lần khởi động lại. Nếu tạo ID mới mỗi lần restart, consumer sẽ lại không có offset và có thể đọc lại toàn bộ dữ liệu.
+Therefore, each independent replay should have its own group ID. If you want a replay job to be restartable and resume from its checkpoint, keep the same group ID for that job across restarts. If you generate a new ID on every restart, the consumer will have no offsets again and may re-read all data.
 
-## 4. Quy trình replay bằng group mới
+## 4. Workflow for Replay with a New Group
 
-Một quy trình an toàn có thể triển khai như sau:
+A safe workflow can be implemented as follows:
 
-1. Xác định topic, partition và khoảng dữ liệu cần phát lại.
-2. Tạo group ID riêng cho lần replay, ví dụ `orders-replay-2026-11-20-run-01`.
-3. Cấu hình `auto.offset.reset=earliest` nếu muốn đọc từ dữ liệu sớm nhất còn giữ.
-4. Tắt auto commit và chỉ commit sau khi batch đã xử lý thành công.
-5. Gửi kết quả replay vào database/index/topic đích được kiểm soát.
-6. Theo dõi consumer lag, tốc độ đọc, broker load và tải downstream.
-7. Xác minh kết quả bằng event ID, số record, partition/offset và quy tắc nghiệp vụ.
-8. Dừng replay khi đạt mục tiêu; giữ lại group ID nếu cần tiếp tục job sau này.
+1. Identify the topic, partitions, and data range to replay.
+2. Create a dedicated group ID for the replay run, e.g., `orders-replay-2026-11-20-run-01`.
+3. Configure `auto.offset.reset=earliest` if you want to read from the earliest retained data.
+4. Disable auto commit and commit only after a batch has been processed successfully.
+5. Direct replay output to a controlled target database/index/topic.
+6. Monitor consumer lag, read rate, broker load, and downstream load.
+7. Verify results using event IDs, record counts, partitions/offsets, and business rules.
+8. Stop the replay when the goal is met; keep the group ID if the job may need to resume later.
 
-### 4.1. Xác định phạm vi dữ liệu
+### 4.1. Defining the Data Scope
 
-Trước khi chạy replay, cần trả lời:
+Before running replay, answer:
 
-- Replay toàn bộ dữ liệu còn được giữ hay chỉ một khoảng thời gian?
-- Có cần đọc các event mới phát sinh trong lúc replay không?
-- Consumer có cần giữ thứ tự theo key không?
-- Replay có được phép cập nhật lại dữ liệu production không?
-- Có cần một môi trường staging hoặc một bảng đích riêng không?
+- Should we replay all retained data or only a specific time window?
+- Should new events produced during the replay also be read?
+- Does the consumer need to preserve ordering by key?
+- Is the replay allowed to update production data again?
+- Do we need a staging environment or a separate target table?
 
-Nếu chỉ cần tái tạo dữ liệu đến một mốc cố định, hãy xác định end offset cho từng partition tại thời điểm bắt đầu. Consumer cần dừng khi đã xử lý đến ranh giới đó. Nếu chỉ dùng `earliest` mà không có cutoff, consumer sẽ tiếp tục đọc các event mới được ghi trong lúc replay và có thể đuổi theo luồng live.
+If you only need to reconstruct data up to a fixed mark, capture the end offset for each partition at startup. The consumer must stop once it has processed up to that boundary. If you simply use `earliest` without a cutoff, the consumer will keep reading new events written during the replay and may catch up to the live stream.
 
-### 4.2. Replay toàn bộ dữ liệu còn giữ
+### 4.2. Replaying All Retained Data
 
-Với group mới và `auto.offset.reset=earliest`, consumer đọc từ log start offset của mỗi partition. Sau khi xử lý và commit, group lưu tiến độ riêng. Nếu process khởi động lại với cùng group ID, nó tiếp tục từ committed offset.
+With a new group and `auto.offset.reset=earliest`, the consumer reads from each partition's log start offset. After processing and committing, the group persists its own progress. If the process restarts with the same group ID, it resumes from its committed offsets.
 
 ~~~mermaid
 sequenceDiagram
@@ -121,19 +121,19 @@ sequenceDiagram
 
     App->>Coord: Join group orders-replay-run-01
     App->>Coord: OffsetFetch
-    Coord-->>App: Chưa có committed offset
-    App->>Broker: Fetch từ earliest retained offset
+    Coord-->>App: No committed offset yet
+    App->>Broker: Fetch from earliest retained offset
     Broker-->>App: Record batches
-    App->>Target: Xử lý event
-    App->>Coord: OffsetCommit sau khi xử lý thành công
+    App->>Target: Process events
+    App->>Coord: OffsetCommit after successful processing
     Coord-->>App: Commit result
 ~~~
 
-Replay toàn bộ có thể kéo dài tùy retention, số partition, tốc độ downstream và cấu hình consumer. Không nên tăng tốc độ đọc đến mức làm ảnh hưởng consumer production hoặc hệ thống database dùng chung.
+A full replay can take time depending on retention, partition count, downstream speed, and consumer settings. Do not increase read speed to the point of impacting production consumers or shared databases.
 
-## 5. Ví dụ Java: consumer replay độc lập
+## 5. Java Example: Independent Replay Consumer
 
-Ví dụ dưới đây dùng group ID riêng, đọc từ dữ liệu sớm nhất còn giữ và commit thủ công sau khi xử lý batch.
+The example below uses a separate group ID, reads from the earliest retained data, and commits manually after processing a batch.
 
 ~~~java
 import java.time.Duration;
@@ -202,7 +202,7 @@ public class OrdersReplayConsumer {
                     );
                 }
 
-                // Commit chỉ sau khi toàn bộ batch đã xử lý thành công.
+                // Commit only after the entire batch has processed successfully.
                 consumer.commitSync();
             }
         }
@@ -214,45 +214,45 @@ public class OrdersReplayConsumer {
             String topic,
             int partition,
             long offset) {
-        // Ghi vào replay target hoặc thực hiện xử lý idempotent.
+        // Write to replay target or perform idempotent processing.
     }
 }
 ~~~
 
-Ví dụ này chạy liên tục và sẽ tiếp tục đọc các event mới khi đã bắt kịp log. Nếu cần replay có giới hạn, hãy bổ sung cutoff theo end offset hoặc timestamp và thoát vòng lặp khi đã xử lý xong phạm vi.
+This example runs continuously and will keep reading new events once it catches up to the log. If a bounded replay is needed, add a cutoff by end offset or timestamp and exit the loop once the range is complete.
 
-Nếu một record trong batch lỗi, ví dụ không nên commit toàn batch. Các record đã xử lý thành công có thể được đọc lại khi batch được phát lại; vì vậy thao tác ghi đích cần idempotent.
+If a record in the batch fails, the example should not commit the entire batch. Successfully processed records may be re-read when the batch is reprocessed; therefore, target writes must be idempotent.
 
-## 6. Replay đến một mốc cố định thay vì theo kịp luồng live
+## 6. Replaying to a Fixed Point Instead of Catching Up to Live
 
-Một lần replay có thể cần tái tạo trạng thái tại một thời điểm xác định, không muốn đọc các event mới phát sinh sau khi bắt đầu. Khi đó, cần tạo snapshot ranh giới theo từng partition.
+A replay run may need to reconstruct state at a specific point in time without reading new events produced after it started. In that case, capture a snapshot boundary per partition.
 
-Cách làm ở mức thiết kế:
+Design approach:
 
-1. Sau khi consumer nhận assignment, gọi `endOffsets(partitions)` để ghi nhận end offset của từng partition.
-2. Xử lý các record có offset nhỏ hơn end offset đã ghi nhận.
-3. Không xử lý record có offset bằng hoặc lớn hơn ranh giới của partition đó.
-4. Theo dõi `position(partition)` cho từng partition.
-5. Khi tất cả partition đã đạt ranh giới, commit offset cuối cùng đã xử lý và kết thúc job.
+1. After the consumer receives its assignment, call `endOffsets(partitions)` to record the end offset of each partition.
+2. Process records whose offset is less than the recorded end offset.
+3. Do not process records with offsets greater than or equal to that partition's boundary.
+4. Track `position(partition)` for each partition.
+5. Once all partitions reach their boundaries, commit the last processed offsets and terminate the job.
 
-End offset là ranh giới exclusive: nếu end offset là 500, record có offset nhỏ hơn 500 thuộc phạm vi snapshot. Record offset 500 trở đi được ghi sau ranh giới và không thuộc lần replay đó.
+End offset is an exclusive boundary: if the end offset is 500, records with offsets less than 500 belong to the snapshot scope. Records at offset 500 and beyond were written after the boundary and do not belong to that replay run.
 
-Khi dùng `read_committed`, cần hiểu end offset và last stable offset theo isolation level; transaction đang mở có thể làm dữ liệu chưa hiển thị cho consumer. Nên ghi lại ranh giới và isolation level cùng metadata của replay run để có thể tái hiện kết quả.
+When using `read_committed`, understand end offset and last stable offset under the isolation level; open transactions may prevent data from being visible to the consumer. Record the boundaries and isolation level alongside the replay run's metadata so results are reproducible.
 
-Nếu muốn replay theo thời gian, dùng `offsetsForTimes()` để tìm offset đầu tiên có timestamp lớn hơn hoặc bằng mốc yêu cầu cho từng partition. API có thể trả `null` nếu partition không có record phù hợp; khi đó phải quyết định rõ dùng end offset hay log start offset theo mục tiêu nghiệp vụ.
+If you want to replay by time, use `offsetsForTimes()` to find the first offset whose timestamp is greater than or equal to the requested mark per partition. The API may return `null` if a partition has no matching record; in that case, decide explicitly whether to use end offset or log start offset per business goals.
 
-## 7. Replay theo timestamp hoặc offset cụ thể
+## 7. Replaying from a Specific Timestamp or Offset
 
-Ngoài việc đọc từ đầu, consumer có thể seek đến một vị trí đã chọn. Các API Java thường dùng:
+Beyond reading from the beginning, a consumer can seek to a chosen position. Common Java APIs:
 
-- `beginningOffsets(partitions)`: lấy offset đầu tiên còn được giữ.
-- `endOffsets(partitions)`: lấy end offset của partition.
-- `offsetsForTimes(timestampMap)`: tìm offset theo timestamp.
-- `seek(partition, offset)`: đặt vị trí đọc cho partition đã được assign.
+- `beginningOffsets(partitions)`: gets the first retained offset.
+- `endOffsets(partitions)`: gets the partition's end offset.
+- `offsetsForTimes(timestampMap)`: looks up offsets by timestamp.
+- `seek(partition, offset)`: sets the read position for an assigned partition.
 
-Các API `seek` cần được gọi sau khi consumer đã có assignment cho partition. Nếu dùng `subscribe()`, hãy đợi assignment hoàn tất trong poll loop hoặc dùng callback phù hợp trước khi seek.
+`seek` APIs must be called after the consumer has assignments for those partitions. When using `subscribe()`, wait for assignment completion in the poll loop or use the appropriate callback before seeking.
 
-Ví dụ khái niệm tìm offset theo timestamp:
+Conceptual example of finding offsets by timestamp:
 
 ~~~java
 Map<TopicPartition, Long> timestamps = new HashMap<>();
@@ -270,115 +270,115 @@ for (var entry : positions.entrySet()) {
     if (result != null) {
         consumer.seek(entry.getKey(), result.offset());
     } else {
-        // Không có record từ timestamp yêu cầu:
-        // quyết định dùng end offset hoặc policy khác.
+        // No records from the requested timestamp onward:
+        // decide whether to use end offset or another policy.
     }
 }
 ~~~
 
-Đoạn code giả định consumer đã có assignment và các import `Map`, `HashMap`, `TopicPartition`, `OffsetAndTimestamp` đã được khai báo. Nếu cần một lần replay độc lập, hãy dùng group ID mới hoặc một group replay riêng có checkpoint được quản lý.
+This snippet assumes the consumer already has assignments and `Map`, `HashMap`, `TopicPartition`, and `OffsetAndTimestamp` are imported. For an independent replay run, use a new group ID or a dedicated replay group with managed checkpoints.
 
-Không nhầm timestamp trong record với thời điểm nghiệp vụ tuyệt đối. Kafka timestamp có thể là CreateTime do producer đặt hoặc LogAppendTime do broker gán, tùy cấu hình topic/broker. Nếu nghiệp vụ cần lọc theo `occurredAt` trong payload, có thể phải đọc thêm và lọc trong ứng dụng.
+Do not confuse a record's timestamp with absolute business time. A Kafka timestamp may be `CreateTime` set by the producer or `LogAppendTime` assigned by the broker, depending on topic/broker configuration. If business logic requires filtering by `occurredAt` inside the payload, you may need to read further back and filter within the application.
 
-## 8. Bảo vệ consumer production đang hoạt động
+## 8. Protecting Active Production Consumers
 
-Tạo group mới giữ offset production độc lập, nhưng replay vẫn dùng tài nguyên chung. Để tránh gây ảnh hưởng:
+Creating a new group keeps production offsets independent, yet the replay still shares infrastructure resources. To avoid impact:
 
-### 8.1. Không dùng chung group ID
+### 8.1. Never Share the Group ID
 
-Group replay phải có tên khác production. Ví dụ:
+The replay group must have a different name from production. Example:
 
 ~~~properties
-# Consumer đang phục vụ production
+# Consumer serving production
 group.id=orders-service
 
-# Consumer replay
+# Replay consumer
 group.id=orders-replay-run-01
 ~~~
 
-Không reset offset của `orders-service` khi consumer production còn hoạt động. Việc reset offset một group đang chạy có thể xung đột với các consumer đang commit, gây assignment/offset khó dự đoán hoặc làm ứng dụng đọc lại/bỏ qua dữ liệu.
+Do not reset offsets of `orders-service` while production consumers are active. Resetting offsets of a running group can conflict with consumers actively committing, causing unpredictable assignments/offsets or causing the application to re-read or skip data.
 
-### 8.2. Tách đích ghi của replay
+### 8.2. Isolate the Replay Write Target
 
-Nếu replay gọi lại cùng logic cập nhật production database, nó có thể ghi đè trạng thái mới bằng event cũ hoặc kích hoạt side effect lần nữa.
+If replay runs the exact same logic that updates the production database, it can overwrite newer state with old events or trigger side effects again.
 
-Các lựa chọn an toàn:
+Safe options:
 
-- Ghi vào schema/database staging riêng.
-- Dựng read model mới rồi chuyển traffic sau khi xác minh.
-- Dùng event ID và upsert/idempotency key.
-- Tách các lệnh gửi email, thanh toán, thông báo hoặc side effect bên ngoài khỏi replay.
-- Nếu bắt buộc ghi production, dùng quy tắc version/sequence để ngăn event cũ ghi đè trạng thái mới.
+- Write to a separate staging schema/database.
+- Build a new read model and switch traffic after verification.
+- Use event IDs and upserts/idempotency keys.
+- Decouple sending emails, payments, notifications, or external side effects from replay.
+- If writing to production is unavoidable, use version/sequence rules to prevent old events from overwriting newer state.
 
-Replay dữ liệu lịch sử và phát lại side effect là hai hoạt động khác nhau. Không nên mặc định chạy lại handler production sẽ an toàn.
+Replaying historical data and re-executing side effects are two different activities. Never assume running production handlers again is safe by default.
 
-### 8.3. Giới hạn tốc độ replay
+### 8.3. Rate-Limit the Replay
 
-Replay consumer có thể đọc nhanh hơn consumer production vì nó không phải phục vụ request trực tiếp. Tuy nhiên, tốc độ cao có thể làm tăng:
+A replay consumer can read faster than a production consumer because it does not have to wait for live requests. However, high speed can spike:
 
-- Broker network throughput và disk I/O.
-- Fetch request và CPU của broker.
-- Consumer lag của các workload khác nếu tài nguyên dùng chung bị bão hòa.
-- Connection pool, CPU, lock và I/O của database.
-- Tải của downstream API hoặc hệ thống search.
+- Broker network throughput and disk I/O.
+- Broker fetch requests and CPU.
+- Consumer lag of other workloads if shared resources become saturated.
+- Database connection pools, CPU, locks, and I/O.
+- Load on downstream APIs or search systems.
 
-Dùng `max.poll.records`, `fetch.max.bytes`, `max.partition.fetch.bytes`, số consumer và giới hạn tốc độ ở tầng ứng dụng để kiểm soát. Có thể pause partition hoặc giảm concurrency nếu downstream bắt đầu quá tải.
+Use `max.poll.records`, `fetch.max.bytes`, `max.partition.fetch.bytes`, consumer count, and application-level rate limiting to stay in control. You can pause partitions or reduce concurrency if downstream begins overloading.
 
-Không tăng số consumer replay vượt số partition với kỳ vọng một partition được xử lý song song bởi nhiều consumer trong cùng group.
+Do not increase the number of replay consumers beyond the partition count expecting a single partition to be processed in parallel by multiple consumers in the same group.
 
-## 9. Retention và compaction giới hạn khả năng replay
+## 9. Retention and Compaction Limit Replay Capability
 
-Replay chỉ có thể đọc dữ liệu còn tồn tại trong topic. Offset 0 có thể đã bị xóa bởi retention; `earliest` có nghĩa offset sớm nhất còn lại chứ không phải toàn bộ lịch sử từng được ghi.
+Replay can only read data still present in the topic. Offset 0 may have been deleted by retention; `earliest` means the earliest surviving offset, not the entire history ever written.
 
-Hai chính sách cleanup phổ biến:
+Common cleanup policies:
 
-| cleanup.policy | Dữ liệu có thể replay |
+| cleanup.policy | Replayable Data |
 |---|---|
-| `delete` | Các segment còn nằm trong retention theo thời gian/dung lượng |
-| `compact` | Chủ yếu giữ giá trị mới nhất theo key sau compaction; không bảo đảm toàn bộ lịch sử event |
-| `compact,delete` | Kết hợp compaction và retention; lịch sử có thể bị loại bỏ theo cả hai cơ chế |
+| `delete` | Segments still within time/size retention |
+| `compact` | Primarily keeps the latest value per key after compaction; does not guarantee full event history |
+| `compact,delete` | Combines compaction and retention; history can be removed by both mechanisms |
 
-Với topic compacted, record cũ của cùng key có thể bị loại sau compaction. Tombstone cũng có thể bị xóa sau thời gian giữ tombstone. Vì vậy, compacted topic thường phù hợp tái tạo trạng thái mới nhất theo key, không phải replay toàn bộ event history.
+With compacted topics, older records for the same key may be removed after compaction. Tombstones can also be deleted after the tombstone retention period. Therefore, compacted topics are generally suited for reconstructing the latest state per key, not replaying full event history.
 
-Trước khi chạy backfill dài, hãy kiểm tra:
+Before running a long backfill, check:
 
-- `retention.ms` và `retention.bytes`.
+- `retention.ms` and `retention.bytes`.
 - `cleanup.policy`.
-- Log start offset của từng partition.
-- Số record thực sự còn lại.
-- Topic có dùng compaction và tombstone hay không.
+- Log start offset of each partition.
+- Number of records actually remaining.
+- Whether the topic uses compaction and tombstones.
 
-Replication factor không thay thế retention hoặc backup. Nếu event đã bị xóa khỏi mọi replica theo retention, tạo group mới cũng không thể khôi phục chúng.
+Replication factor does not replace retention or backups. If events have been deleted from all replicas due to retention, creating a new group cannot recover them.
 
-## 10. Commit offset và khả năng chạy lại
+## 10. Offsets Commit and Restartability
 
-Với replay, nên tắt auto commit và commit sau khi xử lý thành công. Điều này làm rõ ranh giới giữa dữ liệu đã xử lý và dữ liệu còn phải làm lại.
+For replay, disable auto commit and commit after successful processing. This establishes a clear boundary between processed data and work that must be re-run.
 
-| Thời điểm commit | Hệ quả |
+| Commit Timing | Consequence |
 |---|---|
-| Trước xử lý | Có nguy cơ bỏ qua event nếu process chết sau commit |
-| Sau xử lý thành công | Có thể xử lý lặp nếu chết trước commit |
-| Sau khi ghi đích có idempotency | Có thể retry an toàn hơn vì ghi lặp không tạo side effect mới |
-| Không commit trong suốt job | Restart có thể đọc lại từ checkpoint cũ và làm lại nhiều dữ liệu |
+| Before processing | Risk of skipping events if process crashes after commit |
+| After successful processing | Possible duplicate processing if crashing before commit |
+| After idempotent target write | Safer retries because duplicate writes create no new side effects |
+| Never committing during the job | Restart may re-read from old checkpoint and redo extensive work |
 
-Với database target, một cách phổ biến là ghi event ID vào bảng có unique constraint cùng với cập nhật read model trong một database transaction. Nếu event ID đã tồn tại, xử lý lần nữa có thể được bỏ qua hoặc trả về kết quả đã có.
+With a database target, a common pattern is inserting the event ID into a table with a unique constraint alongside updating the read model within a single database transaction. If the event ID already exists, re-processing can be skipped or return the existing result.
 
-Nếu output của replay là một topic Kafka khác và cần atomicity giữa consume và produce, có thể xem xét Kafka transaction. Nếu output là database hoặc API, Kafka transaction không tự bao trùm hệ thống bên ngoài.
+If the replay output is another Kafka topic and atomicity between consume and produce is required, consider Kafka transactions. If the output is a database or API, Kafka transactions do not automatically span external systems.
 
-## 11. Theo dõi replay và xác minh kết quả
+## 11. Monitoring Replay and Verifying Results
 
-Một replay run nên có metadata để truy vết:
+A replay run should track metadata for traceability:
 
-- Replay run ID và group ID.
-- Topic và danh sách partition.
-- Start offset/end offset hoặc timestamp range.
+- Replay run ID and group ID.
+- Topic and list of partitions.
+- Start/end offsets or timestamp range.
 - Isolation level.
-- Thời điểm bắt đầu/kết thúc.
-- Phiên bản ứng dụng và schema.
-- Số record đọc, thành công, lỗi, duplicate và bỏ qua.
-- Checkpoint cuối cùng theo từng partition.
+- Start/end times.
+- Application and schema versions.
+- Counts of records read, succeeded, failed, deduplicated, and skipped.
+- Final checkpoints per partition.
 
-Các lệnh kiểm tra group:
+Group inspection commands:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -394,9 +394,9 @@ kafka-consumer-groups.sh \
   --group orders-replay-run-01
 ~~~
 
-Hai lệnh cho phép đối chiếu committed offset và lag của production group với replay group. Khi replay mới bắt đầu, group có thể chưa xuất hiện trong danh sách cho đến khi consumer tham gia hoặc commit offset.
+Both commands allow comparing committed offsets and lag between the production group and the replay group. When a replay just starts, the group may not appear in listings until consumers join or commit offsets.
 
-Có thể kiểm tra topic và partition:
+You can inspect topics and partitions:
 
 ~~~bash
 kafka-topics.sh \
@@ -405,13 +405,13 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Sau khi replay, xác minh bằng số event ID duy nhất, tổng record theo partition, phạm vi offset đã xử lý và các quy tắc nghiệp vụ. Chỉ nhìn thấy consumer lag bằng 0 không đủ chứng minh read model đã được dựng đúng.
+After replay, verify using unique event ID counts, record totals per partition, processed offset ranges, and business rules. Simply seeing consumer lag drop to 0 is insufficient proof that the read model was built accurately.
 
-## 12. Khi nào cần reset offset của group hiện có?
+## 12. When Should You Reset Offsets of an Existing Group?
 
-Replay bằng group mới không yêu cầu reset offset. Nhưng đôi khi cần tua lại một consumer group đã dừng và tiếp tục dùng chính group đó. Khi đó có thể dùng công cụ `kafka-consumer-groups.sh --reset-offsets`.
+Replaying with a new group does not require resetting offsets. However, sometimes you need to rewind a stopped consumer group and keep using that same group. In that case, you can use `kafka-consumer-groups.sh --reset-offsets`.
 
-Ví dụ minh họa reset một group đã dừng về earliest:
+Example illustrating resetting a stopped group to earliest:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -423,7 +423,7 @@ kafka-consumer-groups.sh \
   --dry-run
 ~~~
 
-Sau khi xem kết quả và xác nhận phạm vi, mới thực hiện:
+Only after reviewing the output and confirming scope, execute:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -435,38 +435,38 @@ kafka-consumer-groups.sh \
   --execute
 ~~~
 
-Các lệnh reset offset thường yêu cầu consumer group không có member đang hoạt động. Hãy kiểm tra cú pháp của phiên bản CLI và xác minh group đã dừng trước khi execute. Không chạy reset lên group production đang hoạt động để phục vụ một replay thử nghiệm.
+Offset reset commands normally require the consumer group to have no active members. Check the CLI syntax for your version and confirm the group is stopped before executing. Never run a reset on an active production group for a test replay.
 
-Các lựa chọn reset khác tùy phiên bản gồm `--to-offset`, `--to-datetime`, `--by-duration`, `--shift-by` hoặc `--to-latest`. Luôn dùng `--dry-run` trước và kiểm tra offset mục tiêu theo từng partition.
+Other reset options depending on version include `--to-offset`, `--to-datetime`, `--by-duration`, `--shift-by`, or `--to-latest`. Always run `--dry-run` first and inspect target offsets per partition.
 
-## 13. Lỗi thường gặp khi replay bằng group mới
+## 13. Common Errors When Replaying with a New Group
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Replay bắt đầu gần cuối topic | `auto.offset.reset=latest` hoặc group đã có offset hợp lệ | Dùng group ID mới và `earliest` |
-| Replay không đọc từ offset 0 | Retention đã xóa dữ liệu cũ | Kiểm tra log start offset và retention |
-| Consumer production bị rebalance khi replay bắt đầu | Replay dùng nhầm group ID production | Dùng group ID riêng |
-| Replay xử lý event mới mãi không kết thúc | Không đặt end offset/timestamp cutoff | Chụp ranh giới theo từng partition |
-| Database có dữ liệu trùng | Replay gọi lại side effect, thiếu idempotency | Dùng event ID, unique constraint hoặc target riêng |
-| Read model bị lùi trạng thái | Event cũ ghi đè state mới | Dùng version/sequence hoặc dựng read model riêng |
-| Replay làm production chậm | Tăng tải broker và downstream | Giới hạn tốc độ, concurrency và batch |
-| Không tìm thấy event cần replay | Compaction/retention đã loại record | Kiểm tra cleanup policy và archive/backup |
-| Reset offset không thực hiện được | Group còn member hoạt động hoặc sai CLI syntax | Dừng group, dry-run và dùng đúng phiên bản tool |
+| Replay starts near the end of the topic | `auto.offset.reset=latest` or group already had valid offsets | Use a new group ID and `earliest` |
+| Replay does not read from offset 0 | Retention deleted older data | Check log start offset and retention |
+| Production consumers rebalance when replay starts | Replay accidentally used the production group ID | Use a separate group ID |
+| Replay keeps processing new events endlessly | No end offset/timestamp cutoff configured | Capture boundaries per partition |
+| Database contains duplicate data | Replay re-triggered side effects without idempotency | Use event IDs, unique constraints, or a separate target |
+| Read model regresses to old state | Old events overwrote newer state | Use versions/sequences or build a separate read model |
+| Replay slows down production | Increased load on brokers and downstream | Rate-limit throughput, concurrency, and batch sizes |
+| Cannot find needed events to replay | Compaction/retention removed records | Check cleanup policy and archives/backups |
+| Offset reset fails to run | Group still has active members or wrong CLI syntax | Stop group, dry-run, and use matching tool version |
 
-## 14. Checklist replay an toàn
+## 14. Safe Replay Checklist
 
-- [ ] Đã xác định topic, partition và phạm vi dữ liệu cần phát lại.
-- [ ] Replay dùng group ID riêng với production.
-- [ ] `auto.offset.reset=earliest` được dùng khi group replay chưa có offset hợp lệ.
-- [ ] Group ID được giữ ổn định nếu cần resume cùng một replay job.
-- [ ] Đã kiểm tra retention, cleanup policy và log start offset.
-- [ ] Đã quyết định replay toàn bộ dữ liệu còn giữ hay snapshot đến end offset/timestamp.
-- [ ] Auto commit được tắt nếu cần kiểm soát checkpoint sau xử lý.
-- [ ] Side effect được tách hoặc bảo vệ bằng event ID/idempotency.
-- [ ] Đã đánh giá tác động lên broker và downstream.
-- [ ] Có giới hạn tốc độ, concurrency và batch.
-- [ ] Đã theo dõi offset/lag của cả production group và replay group.
-- [ ] Đã xác minh kết quả bằng event ID, offset và quy tắc nghiệp vụ.
-- [ ] Không reset offset của consumer production đang hoạt động.
+- [ ] Topic, partitions, and data scope to replay are clearly defined.
+- [ ] Replay uses a group ID separate from production.
+- [ ] `auto.offset.reset=earliest` is configured when the replay group has no valid offsets yet.
+- [ ] Group ID is kept stable if the same replay job needs to resume.
+- [ ] Retention, cleanup policy, and log start offsets have been checked.
+- [ ] Decision made between replaying all retained data vs. snapshotting up to an end offset/timestamp.
+- [ ] Auto commit is disabled when post-processing checkpoint control is needed.
+- [ ] Side effects are isolated or protected by event IDs/idempotency.
+- [ ] Impact on brokers and downstream has been evaluated.
+- [ ] Rate, concurrency, and batch limits are in place.
+- [ ] Offsets/lag of both production and replay groups are monitored.
+- [ ] Results verified via event IDs, offsets, and business rules.
+- [ ] Production group offsets are never reset while active.
 
-Phát lại bằng group mới tận dụng việc Kafka lưu offset độc lập cho từng consumer group. Group replay có thể đọc dữ liệu cũ mà không thay đổi checkpoint của production group. Để replay an toàn, cần chọn đúng phạm vi dữ liệu, hiểu giới hạn retention/compaction, giữ group ID ổn định khi cần resume và kiểm soát side effect cùng tải downstream. Group ID mới bảo vệ tiến độ đọc của consumer đang hoạt động; tính an toàn của dữ liệu đích vẫn phụ thuộc vào idempotency và quy trình xác minh của ứng dụng.
+Replaying with a new group leverages Kafka's independent offset storage per consumer group. The replay group can read older data without changing the production group's checkpoints. To replay safely, choose the right data scope, understand retention/compaction limits, keep group IDs stable when resuming is required, and control side effects and downstream load. A new group ID protects the read progress of active consumers; safety of target data still depends on application idempotency and verification procedures.

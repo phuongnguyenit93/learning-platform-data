@@ -1,28 +1,28 @@
-# Affordance và cách mô tả thao tác có thể thực hiện
+# Affordances and Describing Executable Operations
 
-## 1. Từ một liên kết đến một khả năng hành động
+## 1. From a Link to an Actionable Capability
 
-Trong REST API, client thường cần biết không chỉ **tài nguyên hiện có ở đâu**, mà còn **với trạng thái hiện tại, nó có thể làm gì tiếp theo**. Một đơn hàng đang ở trạng thái nháp có thể cho phép sửa ghi chú, gửi xác nhận hoặc hủy; đơn đã giao thì những hành động này có thể không còn hợp lệ.
+In a REST API, clients often need to know not only **where a resource lives**, but also **given its current state, what they can do next**. A draft order may allow editing a note, submitting for confirmation, or cancelling; once shipped, those actions may no longer be valid.
 
-Nếu client phải hard-code mọi URL và tự suy đoán hành động từ các chuỗi như `status = "DRAFT"`, giao diện dễ sai khi nghiệp vụ thay đổi. **Hypermedia** cung cấp một cách khác: response của server mang liên kết và mô tả thao tác liên quan để client có thể **khám phá bước tiếp theo từ biểu diễn hiện tại**.
+If clients must hardcode every URL and guess actions from strings like `status = "DRAFT"`, interfaces break easily whenever business rules evolve. **Hypermedia** offers another path: server responses carry links and descriptions of relevant operations so clients can **discover the next step from the current representation**.
 
-**Affordance** trong ngữ cảnh API là thông tin cho biết một tương tác có thể được thực hiện với tài nguyên: gọi đến đâu, bằng phương thức HTTP nào, gửi nội dung gì, và trong tình huống nào hành động có ý nghĩa. Khái niệm xuất phát từ cách một đối tượng “gợi ra” những việc có thể thực hiện; áp dụng vào API, affordance giúp biến representation từ một gói dữ liệu thụ động thành một phần của **hợp đồng điều khiển tương tác**.
+An **affordance** in an API context is information indicating an interaction that can be performed on a resource: where to call, with which HTTP method, what content to send, and when the action makes sense. The concept stems from how an object "affords" possible uses; applied to APIs, affordances turn a representation from a passive data packet into part of an **interaction-control contract**.
 
-Bài học thuộc chương **Hypermedia** của học phần `INTEGRATION_API_REST`. Người học kết hợp thiết kế resource, URI, phương thức và mã trạng thái HTTP với hợp đồng dữ liệu, xác thực/phân quyền, idempotency, OpenAPI, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Hypermedia** chapter of the `INTEGRATION_API_REST` module. Learners combine resource, URI, HTTP method, and status design with data contracts, authentication/authorization, idempotency, OpenAPI, error handling, and testing using Java/Spring or equivalent technologies.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **link**, **link relation**, **affordance**, **action/form** và **workflow/state transition**.
-2. Thiết kế response cho biết thao tác hợp lệ theo **trạng thái tài nguyên và quyền của người gọi**.
-3. Mô tả hành động bằng mục đích, URI, HTTP method, media type, trường nhập, điều kiện và cách xử lý response.
-4. Biết khả năng và giới hạn của **HAL**, **Siren**, HTTP headers, OpenAPI và các profile/hợp đồng mở rộng.
-5. Thiết kế client khám phá liên kết và hành động thay vì ghép URL hoặc parse câu chữ.
-6. Hiểu vì sao affordance chỉ là **gợi ý theo thời điểm**, không thay thế kiểm tra quyền và trạng thái trên server.
-7. Xây dựng, tài liệu hóa và kiểm thử ví dụ REST API có hypermedia bằng Java/Spring.
+1. Distinguish **link**, **link relation**, **affordance**, **action/form**, and **workflow/state transition**.
+2. Design responses indicating valid operations according to **resource state and caller permissions**.
+3. Describe actions via purpose, URI, HTTP method, media type, input fields, preconditions, and response handling.
+4. Understand the capabilities and limits of **HAL**, **Siren**, HTTP headers, OpenAPI, and profile/extension contracts.
+5. Design clients that discover links and actions rather than concatenating URLs or parsing display text.
+6. Understand why affordances are **point-in-time hints**, never replacements for server-side permission and state checks.
+7. Build, document, and test hypermedia REST API examples using Java/Spring.
 
-## 2. Affordance khác gì một URL thông thường?
+## 2. How Does an Affordance Differ from an Ordinary URL?
 
-Xét một API trả đơn hàng:
+Consider an API returning an order:
 
 ```json
 {
@@ -32,7 +32,7 @@ Xét một API trả đơn hàng:
 }
 ```
 
-Một client biết trước URL `PATCH /orders/ord-42` có thể thử thay đổi đơn. Nhưng nếu thao tác chỉ được chấp nhận khi trạng thái là `DRAFT`, client phải tự biết quy tắc và tự nối đường dẫn. Thêm một liên kết sẽ cải thiện khả năng tìm tài nguyên:
+A client knowing `PATCH /orders/ord-42` ahead of time can try modifying the order. Yet if that operation is allowed only when status is `DRAFT`, the client has to know the rule and assemble the path itself. Adding links improves resource discovery:
 
 ```json
 {
@@ -45,23 +45,23 @@ Một client biết trước URL `PATCH /orders/ord-42` có thể thử thay đ�
 }
 ```
 
-Đây là kiểu biểu diễn gần với **HAL**: có liên kết tới chính tài nguyên và collection. Tuy nhiên, chỉ nhìn `href`, client **chưa biết có thể gửi PATCH hay POST, payload theo media type nào và field nào được phép thay**. Một *action affordance* giàu thông tin hơn cần mô tả cả cách tương tác.
+This is a **HAL**-like representation: it links to the resource itself and its collection. However, looking only at `href`, the client **does not know whether to send PATCH or POST, which media type to use, or which fields may change**. A richer *action affordance* describes how to interact.
 
-| Thành phần | Trả lời câu hỏi nào? | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| URI | Tài nguyên/đích tương tác được định vị ở đâu? | `/orders/ord-42` |
-| Link | Từ tài nguyên này, có thể đi tới tài nguyên nào? | `self`, `collection`, `next` |
-| Link relation (`rel`) | Quan hệ/ngữ nghĩa của liên kết là gì? | `self`, `next`, URI relation riêng cho “cancellation request” |
-| Affordance | Có thể thực hiện kiểu tương tác nào? | Đổi ghi chú khi đơn đang nháp |
-| Action/form | Gửi tương tác đó như thế nào? | `PATCH`, `application/merge-patch+json`, field `note` |
-| State transition | Kết quả nghiệp vụ hợp lệ của hành động là gì? | `DRAFT → SUBMITTED` |
-| HTTP precondition | Cần bảo vệ điều kiện phiên bản ra sao? | `If-Match` với ETag mạnh |
+| URI | Where is the resource/interaction target located? | `/orders/ord-42` |
+| Link | From this resource, which resources can be reached? | `self`, `collection`, `next` |
+| Link relation (`rel`) | What is the relationship/semantics of the link? | `self`, `next`, custom relation URI for "cancellation request" |
+| Affordance | What kind of interaction can be performed? | Edit note while the order is a draft |
+| Action/form | How is that interaction submitted? | `PATCH`, `application/merge-patch+json`, field `note` |
+| State transition | What is the valid business outcome of the action? | `DRAFT → SUBMITTED` |
+| HTTP precondition | How should version preconditions be protected? | `If-Match` with strong ETag |
 
-**Một liên kết đơn giản không tự động mô tả trọn vẹn một hành động.** Một số hypermedia format mô tả links nhưng không chuẩn hóa forms/actions; một số định dạng khác có cấu trúc riêng cho method, media type và fields.
+**A plain link does not automatically describe a complete action.** Some hypermedia formats express links without standardizing forms/actions; others provide dedicated structures for methods, media types, and fields.
 
-## 3. Link relation là ngữ nghĩa, không phải tên biến tùy ý
+## 3. Link Relations Are Semantics, Not Arbitrary Variable Names
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -75,46 +75,46 @@ Ví dụ:
 }
 ```
 
-Client không nên xử lý mọi liên kết theo vị trí thứ nhất/thứ hai trong object. Nó cần đọc **relation type**. Với các relation đã được đăng ký, có thể dùng tên ngắn như `self` hoặc `next`. Với quan hệ nghiệp vụ riêng, dùng một **URI relation ổn định** để tránh trùng nghĩa, ví dụ:
+Clients should not process links by first/second position in the object. They need to inspect **relation types**. For registered relations, short names like `self` or `next` apply. For custom domain relations, use a **stable relation URI** to avoid naming collisions, such as:
 
 ```text
 https://api.example.test/rels/request-cancellation
 ```
 
-URI relation trên chỉ là ví dụ do API định nghĩa; **không phải relation được IANA đăng ký**. Tài liệu liên kết nên giải thích nghĩa, trạng thái có thể xuất hiện, cách tương tác và những media type được hỗ trợ. Client hiểu relation do server công bố có thể thay đổi URI đích mà không cần thay logic.
+The relation URI above is an API-defined example; **it is not an IANA-registered relation**. Link documentation should explain its meaning, states where it appears, interaction mechanics, and supported media types. Clients relying on server-published relations let the server change target URIs without client logic changes.
 
-### Điều không nên làm
+### What Not to Do
 
 ```javascript
-// Phản mẫu: client tự ghép URL từ ID và biết trước từng route.
+// Anti-pattern: client builds URLs from IDs and knows every route ahead of time.
 const cancelUrl = "/orders/" + order.id + "/cancel";
 await fetch(cancelUrl, {method: "POST"});
 ```
 
-Cách này gắn client với cấu trúc đường dẫn cụ thể và dễ sai khi API đổi route, tách service hoặc thêm endpoint quy trình. Thay vào đó, client có thể dùng relation hoặc tên action có nghĩa để tìm `href`. **Không có nghĩa mọi API bắt buộc dùng hypermedia**; đây là lựa chọn kiến trúc cần được đưa vào hợp đồng và kiểm thử.
+This couples the client to specific path layouts and breaks easily when the API changes routes, splits services, or adds workflow endpoints. Instead, the client can look up `href` via a meaningful relation or action name. **That does not mean every API must use hypermedia**; it is an architectural choice requiring contracts and tests.
 
-## 4. Affordance nên mô tả những gì?
+## 4. What Should an Affordance Describe?
 
-Tùy định dạng, thông tin của một hành động có thể gồm:
+Depending on format, action metadata may cover:
 
-| Thành phần | Mô tả | Ví dụ thao tác sửa ghi chú |
+| Component | Description | Example: Edit Note Operation |
 | --- | --- | --- |
-| **Tên/mục đích** | Định danh ổn định để client nhận ra hành động | `update-note` |
-| **Đích** | URL theo representation hiện tại | `/orders/ord-42` |
-| **HTTP method** | Cách thực hiện theo hợp đồng HTTP | `PATCH` |
-| **Request media type** | Cách serialize request body | `application/merge-patch+json` |
-| **Input model / fields** | Các giá trị client được gửi, kiểu và ràng buộc | `note: string, maxLength: 200` |
-| **Điều kiện** | Trạng thái, quyền, phiên bản hoặc yêu cầu khác | Đơn còn `DRAFT`; gửi `If-Match` |
-| **Kết quả** | Status thành công, tài nguyên đích, quan hệ mới | `204`; GET lại `self` |
-| **Lỗi dự kiến** | Conflict, validation, precondition, permission | `409`, `412`, `422`, `403` |
+| **Name/purpose** | Stable identifier for clients to recognize the action | `update-note` |
+| **Target** | URL per current representation | `/orders/ord-42` |
+| **HTTP method** | Execution method per HTTP contract | `PATCH` |
+| **Request media type** | How to serialize the request body | `application/merge-patch+json` |
+| **Input model / fields** | Allowed values, types, and constraints | `note: string, maxLength: 200` |
+| **Preconditions** | State, permissions, version, or other prerequisites | Order still `DRAFT`; send `If-Match` |
+| **Outcome** | Success status, target resource, new relations | `204`; re-GET `self` |
+| **Expected errors** | Conflict, validation, precondition, permission | `409`, `412`, `422`, `403` |
 
-Không một thuộc tính riêng lẻ nào, kể cả `method`, đủ diễn tả hết. Ví dụ `POST /orders/ord-42/cancellation-requests` có thể là lệnh **tạo yêu cầu hủy** chứ không phải bảo đảm đơn đã được hủy ngay; status `202 Accepted` hoặc `201 Created` tùy mô hình, và client cần theo dõi resource yêu cầu hủy.
+No single attribute—not even `method`—captures everything. For example, `POST /orders/ord-42/cancellation-requests` may mean **creating a cancellation request**, not guaranteeing immediate order cancellation; status `202 Accepted` or `201 Created` depends on the model, and clients must monitor the cancellation-request resource.
 
-Các field “bắt buộc”, “độ dài”, “enum” có thể được mô tả bằng schema/metadata. Nhưng **quy tắc nghiệp vụ động** như “chỉ hủy được trong 15 phút sau khi xác nhận” thường không thể biểu đạt đầy đủ bằng một JSON Schema tĩnh. Lúc này representation giúp khám phá hành động, còn server vẫn thực thi điều kiện cuối cùng.
+"Required," "length," and "enum" field rules can be described via schemas/metadata. However, **dynamic business rules** like "cancellable only within 15 minutes of confirmation" usually cannot be fully expressed in static JSON Schema. In those cases, representations enable action discovery while the server enforces final rules.
 
-## 5. Ví dụ xuyên suốt: vòng đời một đơn hàng
+## 5. End-to-End Example: Order Lifecycle
 
-Giả sử Order API có mô hình trạng thái đơn giản:
+Assume the Order API has a simplified state model:
 
 ```mermaid
 stateDiagram-v2
@@ -129,41 +129,41 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Sơ đồ là **giả định bài học**, không phải mô hình chuẩn của mọi đơn hàng. Thanh toán và hoàn tiền có thể cần các trạng thái khác, saga và quyền hủy cụ thể. Ở đây mục đích là quan sát cách **affordances thay đổi theo trạng thái**.
+This diagram is a **lesson assumption**, not a universal model for every order system. Payments and refunds may require additional states, sagas, and specific cancellation policies. Here the goal is observing how **affordances evolve with state**.
 
-### Ma trận thao tác được công bố
+### Published Operation Matrix
 
-| Trạng thái đơn | Người gọi có quyền | Hành động được quảng bá | Điều kiện bổ sung |
+| Order Status | Authorized Caller | Advertised Actions | Additional Conditions |
 | --- | --- | --- | --- |
-| `DRAFT` | Chủ đơn | `update-note`, `submit-order`, `request-cancellation` | Phiên bản hiện tại, validation |
-| `SUBMITTED` | Chủ đơn | Xem trạng thái, có thể `request-cancellation` | Cửa sổ hủy còn mở, tác vụ chưa hoàn tất |
-| `CONFIRMED` | Chủ đơn | Xem đơn; có thể yêu cầu hủy nếu chính sách cho phép | Thời gian, loại hàng, trạng thái giao/thu tiền |
-| `CANCELLING` | Chủ đơn | Theo dõi yêu cầu hủy | Không hủy lặp |
-| `CANCELLED` | Chủ đơn | Xem đơn, liên hệ hỗ trợ nếu cần | Không quảng bá hủy nữa |
-| Bất kỳ | Người không có quyền xem | Không trả representation bí mật | Kiểm tra xác thực/phân quyền trước response |
+| `DRAFT` | Order owner | `update-note`, `submit-order`, `request-cancellation` | Current version, validation |
+| `SUBMITTED` | Order owner | View status, optionally `request-cancellation` | Cancellation window open, task incomplete |
+| `CONFIRMED` | Order owner | View order; request cancellation if policy permits | Timeframe, item type, shipping/payment state |
+| `CANCELLING` | Order owner | Track cancellation request | No duplicate cancellations |
+| `CANCELLED` | Order owner | View order, contact support if needed | Cancellation no longer advertised |
+| Any | Caller lacking read access | Do not return confidential representation | Verify auth/authz before responding |
 
-Trong mô hình đơn giản, ta sẽ tập trung vào `DRAFT` và `CANCELLED`. Client **không cần tự tạo một bảng trạng thái đầy đủ** để quyết định có hiển thị nút “Hủy” hay không nếu nó có thể lấy affordance thực tế từ response.
+In our simplified model, we focus on `DRAFT` and `CANCELLED`. Clients **do not need to replicate a full state table** to decide whether to show a "Cancel" button if they obtain active affordances from responses.
 
-### Client nhìn thấy gì ở mỗi trạng thái?
+### What Does the Client See in Each State?
 
 ```mermaid
 flowchart LR
-    GET["GET /orders/{id}"] --> AUTH{"Có thể xem?"}
-    AUTH -- "Không" --> DENY["401/403/404 theo chính sách"]
-    AUTH -- "Có" --> STATE{"Trạng thái và policy"}
+    GET["GET /orders/{id}"] --> AUTH{"Can view?"}
+    AUTH -- "No" --> DENY["401/403/404 per policy"]
+    AUTH -- "Yes" --> STATE{"State and policy"}
     STATE -- "DRAFT" --> D["self + update-note + submit + cancel"]
-    STATE -- "CONFIRMED" --> F["self + cancel nếu còn điều kiện"]
-    STATE -- "CANCELLED" --> C["self; không còn cancel"]
-    D --> UI["Client dựng hành động từ representation"]
+    STATE -- "CONFIRMED" --> F["self + cancel if still eligible"]
+    STATE -- "CANCELLED" --> C["self; cancel omitted"]
+    D --> UI["Client renders actions from representation"]
     F --> UI
     C --> UI
 ```
 
-Sơ đồ gợi ý luồng ở tầng server. Trong thực tế, **một người có quyền đọc chưa chắc có quyền thao tác**. Chính sách có thể khác nhau giữa tài khoản cá nhân, quản trị viên, đại lý hoặc vai trò vận hành.
+The diagram sketches server-side flow. In practice, **read permission does not imply action permission**. Policies often differ across personal accounts, administrators, agents, and operations roles.
 
-## 6. HAL: liên kết dễ dùng nhưng không tự mô tả form
+## 6. HAL: Convenient Links, But Not Self-Describing Forms
 
-**HAL** (*Hypertext Application Language*) biểu diễn tài nguyên và liên kết, thường với `application/hal+json`. Ví dụ đơn hàng ở trạng thái `DRAFT`:
+**HAL** (*Hypertext Application Language*) expresses resources and links, commonly with `application/hal+json`. Example `DRAFT` order:
 
 ```http
 GET /orders/ord-42 HTTP/1.1
@@ -177,7 +177,7 @@ ETag: "ord-42-v7"
 {
   "id": "ord-42",
   "status": "DRAFT",
-  "note": "Giao buổi sáng",
+  "note": "Morning delivery",
   "_links": {
     "self": {"href": "/orders/ord-42"},
     "collection": {"href": "/orders"},
@@ -188,21 +188,21 @@ ETag: "ord-42-v7"
 }
 ```
 
-Ví dụ này cho phép client **tìm đích theo relation**. Tuy nhiên, cấu trúc HAL chuẩn **không có mô hình action/form tổng quát định nghĩa method, body type và input fields**. Liên kết `request-cancellation` không tự chứng minh client phải GET hay POST. Nếu client biết từ tài liệu relation rằng thao tác tương ứng với `POST`, đó là **quy ước/hợp đồng bên ngoài HAL**.
+This lets the client **locate targets by relation**. However, standard HAL **lacks a general action/form model defining method, body type, and input fields**. The `request-cancellation` link alone does not prove the client should GET or POST. Knowing from relation documentation that it uses `POST` relies on an **external convention/contract outside HAL**.
 
-Các lựa chọn khi cần mô tả sâu hơn:
+Options when deeper action metadata is needed:
 
-1. Dùng HAL cho navigation và **tài liệu relation/contract** (ví dụ OpenAPI) cho hành động.
-2. Dùng một **hypermedia type có actions/forms**, chẳng hạn Siren, phù hợp client dự kiến.
-3. Mở rộng representation bằng trường riêng `actions` theo profile được tài liệu hóa; lúc đó không coi cấu trúc mở rộng là tính năng mặc định của HAL.
+1. Use HAL for navigation and **relation contracts/documentation** (e.g., OpenAPI) for action details.
+2. Use a **hypermedia type with actions/forms**, such as Siren, when supported by expected clients.
+3. Extend the representation with a custom `actions` field under a documented profile; do not claim that custom extension is a built-in HAL feature.
 
-Không gọi một response bất kỳ có trường `_links` là “đã hỗ trợ trọn vẹn HATEOAS”. Giá trị của hypermedia nằm ở **quan hệ và cách client điều hướng theo hợp đồng**.
+Never label an arbitrary response containing `_links` as "full HATEOAS support." Hypermedia's value lies in **relations and contract-driven client navigation**.
 
-## 7. Siren: mô tả links và actions trong cùng representation
+## 7. Siren: Describing Links and Actions Together
 
-**Siren** là một định dạng hypermedia dựa trên JSON, có media type thường gặp `application/vnd.siren+json`, dùng `entities`, `links`, `properties` và `actions`. Một action có thể mô tả `name`, `href`, `method`, `type` cùng các `fields` của biểu mẫu.
+**Siren** is a JSON-based hypermedia format (commonly `application/vnd.siren+json`) using `entities`, `links`, `properties`, and `actions`. An action can describe `name`, `href`, `method`, `type`, and form `fields`.
 
-Ví dụ đơn hàng `DRAFT` với một hành động sửa ghi chú và một hành động gửi yêu cầu hủy:
+Example `DRAFT` order with an edit-note action and a cancellation-request action:
 
 ```http
 HTTP/1.1 200 OK
@@ -215,7 +215,7 @@ Cache-Control: private, no-store
   "properties": {
     "id": "ord-42",
     "status": "DRAFT",
-    "note": "Giao buổi sáng"
+    "note": "Morning delivery"
   },
   "links": [
     {"rel": ["self"], "href": "/orders/ord-42"},
@@ -224,17 +224,17 @@ Cache-Control: private, no-store
   "actions": [
     {
       "name": "update-note",
-      "title": "Sửa ghi chú",
+      "title": "Edit note",
       "method": "PATCH",
       "href": "/orders/ord-42",
       "type": "application/merge-patch+json",
       "fields": [
-        {"name": "note", "type": "text", "value": "Giao buổi sáng"}
+        {"name": "note", "type": "text", "value": "Morning delivery"}
       ]
     },
     {
       "name": "request-cancellation",
-      "title": "Yêu cầu hủy đơn",
+      "title": "Request order cancellation",
       "method": "POST",
       "href": "/orders/ord-42/cancellation-requests",
       "type": "application/x-www-form-urlencoded",
@@ -246,19 +246,19 @@ Cache-Control: private, no-store
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `links` định vị tài nguyên liên quan; `actions` mô tả khả năng tương tác.
-- `name` là khóa chương trình để nhận ra loại hành động; `title` là nhãn hiển thị có thể dịch.
-- `method` và `type` cho biết phương thức và media type của request.
-- `fields` gợi ý dữ liệu form. Với `application/x-www-form-urlencoded`, client có thể biểu diễn `reason=...`; với `application/merge-patch+json`, cách xây JSON object và ngữ nghĩa `null` phải theo hợp đồng media type/endpoint.
-- Siren fields **không tự thay thế một JSON Schema hoàn chỉnh**, đặc biệt cho nested objects, ràng buộc chéo trường, preconditions hoặc định dạng payload phức tạp.
+- `links` locate related resources; `actions` describe interaction capabilities.
+- `name` is the programmatic key identifying the action type; `title` is a localizable display label.
+- `method` and `type` specify the HTTP method and request media type.
+- `fields` hint at form inputs. For `application/x-www-form-urlencoded`, clients encode `reason=...`; for `application/merge-patch+json`, JSON object construction and `null` semantics must follow the media type/endpoint contract.
+- Siren fields **do not replace a full JSON Schema**, particularly for nested objects, cross-field constraints, preconditions, or complex payload formats.
 
-Các hành động được mô tả theo **khả năng tại thời điểm GET**, không phải một lời bảo đảm rằng POST/PATCH kế tiếp chắc chắn thành công. Trạng thái hoặc quyền có thể đổi sau khi response được gửi.
+Described actions reflect **capabilities at GET time**, not a guarantee that the next POST/PATCH will succeed. State or permissions may change after the response is sent.
 
-### Khi đơn đã hủy
+### When the Order Is Cancelled
 
-Server có thể trả:
+The server may return:
 
 ```json
 {
@@ -266,7 +266,7 @@ Server có thể trả:
   "properties": {
     "id": "ord-42",
     "status": "CANCELLED",
-    "note": "Giao buổi sáng"
+    "note": "Morning delivery"
   },
   "links": [
     {"rel": ["self"], "href": "/orders/ord-42"},
@@ -276,26 +276,26 @@ Server có thể trả:
 }
 ```
 
-Client không hiển thị nút “Sửa ghi chú” hay “Yêu cầu hủy” vì không còn affordance tương ứng. Tuy vậy client vẫn cần biết cách xử lý khi server từ chối hành động đã từng được công bố, bởi response GET có thể cũ.
+The client hides "Edit note" and "Request cancellation" because those affordances are absent. Still, clients must handle server rejections for previously advertised actions because GET responses can become stale.
 
-## 8. Link và form không thay thế HTTP semantics
+## 8. Links and Forms Do Not Replace HTTP Semantics
 
-Hypermedia giúp client **khám phá** khả năng, nhưng cách thực hiện vẫn phải tuân thủ HTTP:
+Hypermedia helps clients **discover** capabilities, yet execution must still honor HTTP:
 
-| Hành động | HTTP method thường phù hợp | Status thành công ví dụ | Cần chú ý |
+| Action | Typical HTTP Method | Example Success Status | Notes |
 | --- | --- | --- | --- |
-| Xem đơn hàng | `GET` | `200 OK` | GET an toàn về ngữ nghĩa; không tạo side effect nghiệp vụ |
-| Xem trang tiếp | `GET` theo link `next` | `200 OK` | Cursor cần giữ filter/authorization |
-| Sửa một số trường | `PATCH` | `200` hoặc `204` | Có media type patch, xử lý nguyên tử, ETag |
-| Thay biểu diễn toàn bộ khi hợp đồng cho phép | `PUT` | `200` hoặc `204` | Tính idempotent của PUT và precondition |
-| Tạo yêu cầu hủy như resource con | `POST` | `201` hoặc `202` tùy đã tạo hay đang xử lý | Chống gửi trùng và mô tả follow-up resource |
-| Xóa resource khi thật sự là thao tác xóa | `DELETE` | `200` hoặc `204` | Không dùng DELETE nếu “hủy đơn” có vòng đời/đối soát riêng |
+| View order | `GET` | `200 OK` | GET is safe semantically; causes no business side effects |
+| View next page | `GET` via `next` link | `200 OK` | Cursor must preserve filters/authorization |
+| Edit subset of fields | `PATCH` | `200` or `204` | Explicit patch media type, atomic handling, ETag |
+| Replace whole representation when permitted | `PUT` | `200` or `204` | PUT idempotency and preconditions |
+| Create cancellation request as child resource | `POST` | `201` or `202` depending on created vs. processing | Prevent duplicates and document follow-up resource |
+| Delete resource when genuinely deleting | `DELETE` | `200` or `204` | Do not use DELETE if "cancel order" has its own lifecycle/audit |
 
-Với hành động yêu cầu hủy, thiết kế tài nguyên con `/orders/{id}/cancellation-requests` cho phép đặt trọng tâm vào **resource yêu cầu hủy** thay vì coi mọi thao tác nghiệp vụ là RPC. Không phải mọi nghiệp vụ đều cần URI dạng này: chọn mô hình phản ánh đúng vòng đời và hợp đồng.
+For cancellation requests, modeling a child resource `/orders/{id}/cancellation-requests` centers on the **cancellation-request resource** instead of turning every business action into RPC. Not every workflow needs this URI pattern; choose models reflecting actual lifecycles and contracts.
 
-### HTTP headers cũng cung cấp một phần thông tin khả năng
+### HTTP Headers Also Convey Partial Capability Information
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -305,13 +305,13 @@ ETag: "ord-42-v7"
 Link: </orders>; rel="collection"
 ```
 
-`Allow` thường xuất hiện trong response `405 Method Not Allowed` và cũng có thể được cung cấp trong các phản hồi khác; nó mô tả phương thức hỗ trợ với tài nguyên theo ngữ nghĩa HTTP. `Accept-Patch` công bố các patch-document media type được hỗ trợ. `Link` mang relation. **Những header này không mặc nhiên diễn đạt đầy đủ quy tắc quyền, trạng thái nghiệp vụ và schema biểu mẫu**.
+`Allow` commonly appears on `405 Method Not Allowed` responses and may appear elsewhere; it lists methods supported on the resource per HTTP semantics. `Accept-Patch` advertises supported patch-document media types. `Link` carries relations. **These headers do not inherently express complete permission rules, business states, or form schemas**.
 
-Lưu ý `OPTIONS` không phải là “API liệt kê mọi action động theo người dùng” theo một chuẩn bắt buộc. Một API có thể trả thông tin bổ sung trong OPTIONS, nhưng client chỉ nên phụ thuộc vào điều đó khi hợp đồng quy định.
+Note that `OPTIONS` is not a universally standardized "API listing every dynamic per-user action." An API may return extra metadata in OPTIONS, but clients should depend on it only when specified in the contract.
 
-## 9. Affordance có điều kiện và trạng thái thay đổi theo thời gian
+## 9. Conditional Affordances and State Changing Over Time
 
-Giả sử client GET đơn ở thời điểm `T1` và nhận action `request-cancellation`. Đến thời điểm `T2`, kho đã bắt đầu giao hàng; theo quy tắc nghiệp vụ, đơn không còn đủ điều kiện hủy.
+Suppose a client GETs an order at `T1` and receives the `request-cancellation` action. By `T2`, the warehouse begins shipping; per business rules, the order is no longer eligible to cancel.
 
 ```mermaid
 sequenceDiagram
@@ -319,57 +319,57 @@ sequenceDiagram
     participant A as Order API
     participant D as Database
     C->>A: GET /orders/ord-42
-    A->>D: Đọc trạng thái + quyền
+    A->>D: Read state + permissions
     D-->>A: DRAFT, version=7
-    A-->>C: 200 Siren; action cancel, ETag v7
-    Note over A,D: Thao tác khác chuyển đơn thành SUBMITTED, version=8
-    C->>A: POST cancellation-requests (tham chiếu bản cũ)
-    A->>D: Kiểm tra quyền + trạng thái hiện tại
-    D-->>A: Không còn điều kiện hủy
-    A-->>C: 409 Conflict hoặc 412 nếu If-Match cũ
-    C->>A: GET lại đơn
-    A-->>C: Representation mới, action đã thay đổi
+    A-->>C: 200 Siren; cancel action, ETag v7
+    Note over A,D: Another operation transitions order to SUBMITTED, version=8
+    C->>A: POST cancellation-requests (referencing stale state)
+    A->>D: Check permissions + current state
+    D-->>A: No longer eligible for cancellation
+    A-->>C: 409 Conflict or 412 if stale If-Match
+    C->>A: Re-GET order
+    A-->>C: New representation, updated actions
 ```
 
-Đây là một dạng *time-of-check/time-of-use* (TOCTOU): quyền và điều kiện được đánh giá ở lần GET **không thay thế kiểm tra lúc ghi**.
+This is a *time-of-check/time-of-use* (TOCTOU) scenario: permissions and conditions evaluated during GET **do not replace checks at write time**.
 
-Thiết kế cần hai lớp:
+Designs require two layers:
 
-1. **Lớp trình bày affordance:** chỉ quảng bá những action dự kiến khả dụng tại thời điểm biểu diễn, giúp UX không đưa ra thao tác vô nghĩa.
-2. **Lớp thực thi:** kiểm tra xác thực, phân quyền tài nguyên, chuyển trạng thái, đồng thời, invariant và input tại thời điểm xử lý thao tác.
+1. **Affordance presentation layer:** advertise only actions expected to be valid when generating the representation, avoiding useless UI prompts.
+2. **Execution layer:** enforce authentication, resource authorization, state transitions, concurrency, invariants, and input validation when executing the operation.
 
-Nếu có rủi ro mất cập nhật, client dùng ETag mạnh của representation trong `If-Match`, và server kiểm tra điều kiện tại điểm ghi. Khi `If-Match` không khớp, dùng **412 Precondition Failed**; xung đột với trạng thái nghiệp vụ không dựa trên precondition có thể dùng **409 Conflict**. Không dùng “action đã được hiển thị” làm lý do bỏ qua validation.
+When lost updates are a risk, clients send the representation's strong ETag in `If-Match`, and servers check it at write time. Use **412 Precondition Failed** when `If-Match` mismatches; use **409 Conflict** for business-state conflicts unrelated to HTTP preconditions. Never skip validation because "the action was advertised."
 
-## 10. Affordance và xác thực/phân quyền
+## 10. Affordances and Authentication/Authorization
 
-Affordance **không phải giấy phép bảo mật**. Một API không nên quảng bá chức năng nguy hiểm cho người không có quyền, nhưng dù một action bị ẩn, caller vẫn có thể tự gửi HTTP request đến URI. Server phải kiểm tra quyền ở **mọi request**.
+Affordances are **not security clearances**. An API should not advertise dangerous operations to unauthorized users, yet even if an action is hidden, callers can still send raw HTTP requests to the URI. The server must enforce permissions on **every request**.
 
-| Tình huống | Representation nên làm gì? | Endpoint thực thi phải làm gì? |
+| Scenario | What Should the Representation Do? | What Must the Execution Endpoint Do? |
 | --- | --- | --- |
-| Khách không được xem đơn | Không tiết lộ nội dung bí mật | Trả `401`, `403` hoặc `404` phù hợp chính sách |
-| Chủ đơn xem DRAFT | Cho thấy action hợp lệ với chủ đơn | Kiểm tra quyền sửa, trạng thái và ETag khi PATCH |
-| Nhân viên chỉ được xem | Không đưa action ghi trong biểu diễn dành cho vai trò đó | Từ chối PATCH/POST trái quyền |
-| Quyền bị thu hồi sau GET | Action cũ có thể còn trong cache client | Phải từ chối ở lần ghi tiếp theo |
-| Không có quyền biết thuộc tính nhạy cảm | Không quảng bá trường/field nhạy cảm | Không để validation/error message làm lộ dữ liệu |
+| Guest unauthorized to view order | Do not reveal confidential content | Return `401`, `403`, or `404` per policy |
+| Owner viewing DRAFT | Show actions valid for owner | Verify edit permission, state, and ETag on PATCH |
+| Read-only staff | Omit write actions in this role's representation | Reject unauthorized PATCH/POST |
+| Permission revoked after GET | Stale action may remain in client cache | Reject on the next write request |
+| Unauthorized to view sensitive fields | Do not advertise sensitive fields/forms | Ensure validation/error messages do not leak data |
 
-Các yếu tố cần chú ý khi trả hypermedia:
+Security considerations when emitting hypermedia:
 
-- **Tenant isolation:** sinh action trên resource mà caller được phép truy cập và thực hiện.
-- **CORS, CSRF và browser credentials:** hành động thay đổi trạng thái phải tuân thủ chính sách chống CSRF nếu dùng cookie-based session, không vì có hypermedia mà bỏ qua.
-- **Cache:** representation chứa affordance theo quyền hoặc trạng thái riêng cần điều khiển cache thích hợp, tránh share giữa người dùng. `Cache-Control: private` hoặc `no-store` là lựa chọn cần cân nhắc theo loại dữ liệu.
-- **SSRF/open redirect trong client:** nếu client máy chủ tự động theo liên kết do API khác cung cấp, cần ràng buộc nguồn đáng tin, scheme và host cho phép; không coi mọi `href` là an toàn.
-- **Input validation:** action metadata là hướng dẫn, dữ liệu người dùng vẫn phải được validate ở server.
+- **Tenant isolation:** generate actions only on resources the caller is permitted to view and act upon.
+- **CORS, CSRF, and browser credentials:** state-changing actions must still enforce CSRF defenses with cookie-based sessions; hypermedia does not exempt you.
+- **Caching:** representations with permission- or state-dependent affordances need proper cache controls to avoid cross-user leaks. `Cache-Control: private` or `no-store` should be considered per data sensitivity.
+- **SSRF/open redirect in clients:** if a server-side client follows links emitted by another API, restrict trusted sources, schemes, and allowed hosts; never treat arbitrary `href` values as safe.
+- **Input validation:** action metadata guides clients; user input must still be validated server-side.
 
-Một client thường chỉ cần hiển thị action được công bố nhưng phải chuẩn bị UX cho lỗi vì quyền/trạng thái đã thay đổi. Nút “Hủy” biến mất sau refresh là hành vi bình thường của hệ thống có trạng thái động.
+A client normally renders advertised actions while preparing UX for errors if permissions or state changed. Having the "Cancel" button disappear upon refresh is normal behavior in stateful systems.
 
-## 11. Thiết kế client theo relation/action thay vì hard-code route
+## 11. Designing Clients Around Relations/Actions Instead of Hardcoded Routes
 
-Một client hypermedia nên dùng **định danh ngữ nghĩa ổn định** để chọn hành động.
+A hypermedia client should use **stable semantic identifiers** to pick actions.
 
-### Phản mẫu: suy diễn từ trạng thái rồi tự ghép URL
+### Anti-Pattern: Inferring from Status and Building URLs
 
 ```typescript
-// Dễ vỡ khi server đổi route hoặc thêm business rule mới.
+// Fragile when server changes routes or adds new business rules.
 if (order.status === "DRAFT") {
   await fetch("/orders/" + order.id + "/cancel", {
     method: "POST"
@@ -377,7 +377,7 @@ if (order.status === "DRAFT") {
 }
 ```
 
-### Cách tiếp cận theo action
+### Action-Driven Approach
 
 ```typescript
 type SirenAction = {
@@ -405,8 +405,8 @@ function findAction(
 const cancel = findAction(orderRepresentation, "request-cancellation");
 if (cancel) {
   showCancelButton(async (reason: string) => {
-    // Địa chỉ, method, content type đến từ affordance.
-    // Chỉ theo href đáng tin cậy và phù hợp chính sách cùng nguồn.
+    // Target, method, and content type come from the affordance.
+    // Only follow trusted hrefs satisfying same-origin policy.
     const target = new URL(cancel.href, apiBaseUrl);
     assertAllowedApiUrl(target);
 
@@ -424,58 +424,58 @@ if (cancel) {
 }
 ```
 
-Đây là **pseudocode TypeScript** với `orderRepresentation`, `apiBaseUrl`, `showCancelButton`, `assertAllowedApiUrl` và `handleResponse` được định nghĩa bởi dự án. Ví dụ này chỉ hợp lệ cho action form-urlencoded của bài. Một client thực phải giới hạn HTTP method có thể thực thi, kiểm tra scheme/host, xử lý CSRF/token, timeout, lỗi HTTP, idempotency key và precondition header theo hợp đồng. **Không tự động gửi mọi action tìm được**: client cần một quyết định/ý định thực sự của người dùng hoặc workflow được ủy quyền.
+This is **TypeScript pseudocode** where `orderRepresentation`, `apiBaseUrl`, `showCancelButton`, `assertAllowedApiUrl`, and `handleResponse` are project-defined. It applies specifically to the form-urlencoded action in this lesson. Production clients must restrict allowed HTTP methods, verify schemes/hosts, handle CSRF/tokens, timeouts, HTTP errors, idempotency keys, and precondition headers per contract. **Never automatically invoke every discovered action**: clients need explicit user intent or an authorized workflow trigger.
 
-Client có thể dựa vào:
+Clients can rely on:
 
-- `rel` để điều hướng, ví dụ `self` hoặc `next`.
-- `action.name` để nhận diện ý nghĩa thao tác theo format đã chọn.
-- `method`, `href`, `type` để dựng request.
-- Schema/profile đã công bố để validate input và dựng form.
-- HTTP status, Problem Details và liên kết kết quả để quyết định bước tiếp theo.
+- `rel` for navigation, such as `self` or `next`.
+- `action.name` to identify operation semantics within the chosen format.
+- `method`, `href`, `type` to build requests.
+- Published schemas/profiles to validate inputs and build forms.
+- HTTP statuses, Problem Details, and resulting links to determine next steps.
 
-Nếu action chưa biết xuất hiện, client không nên crash. Nếu action quen thuộc biến mất, client nên ẩn/vô hiệu nút và chấp nhận trạng thái hiện tại của server.
+When an unknown action appears, clients should not crash. When a known action disappears, clients should hide/disable the button and accept the server's current state.
 
-## 12. Media type, schema và ý nghĩa của dữ liệu nhập
+## 12. Media Types, Schemas, and Input Semantics
 
-Affordance có thể mô tả một trường `note` kiểu text, nhưng một API dùng JSON cần thêm hợp đồng:
+An affordance may declare a text `note` field, yet a JSON API needs an explicit contract:
 
 ```http
 PATCH /orders/ord-42 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "ord-42-v7"
 
-{"note":"Giao sau 17 giờ"}
+{"note":"Deliver after 5 PM"}
 ```
 
-Ở đây `application/merge-patch+json` xác định **ngữ nghĩa của nội dung PATCH**: các member object được merge và `null` có thể có nghĩa xóa thuộc tính. Nếu client dùng `application/json` thuần hoặc gửi form-urlencoded do tự suy đoán, server có thể trả **415 Unsupported Media Type**.
+Here `application/merge-patch+json` defines **PATCH content semantics**: object members are merged, and `null` can signify deleting a property. If a client guesses `application/json` or `form-urlencoded`, the server may respond with **415 Unsupported Media Type**.
 
-Một mô tả action đủ dùng cho ứng dụng phức tạp thường cần:
+A complete action specification for complex applications typically needs:
 
-1. **Media type chính xác**, không chỉ “JSON”.
-2. **Schema của request** (JSON Schema/OpenAPI schema hoặc tài liệu profile) cho kiểu và giới hạn.
-3. **Semantics của operation**: thay thế, thêm, xóa, gửi yêu cầu, xác nhận, v.v.
-4. **HTTP conditions** như `If-Match`, `Idempotency-Key` nếu hợp đồng yêu cầu.
-5. **Outcome**: 200/201/202/204, URL theo dõi, lỗi validation/conflict.
+1. **Exact media type**, not merely "JSON."
+2. **Request schema** (JSON Schema/OpenAPI schema or profile documentation) for types and constraints.
+3. **Operation semantics**: replace, append, delete, submit request, confirm, etc.
+4. **HTTP conditions** such as `If-Match` or `Idempotency-Key` if required by the contract.
+5. **Outcomes**: 200/201/202/204, tracking URLs, validation/conflict errors.
 
-Một mô tả field form đơn giản không đủ cho nested objects hay mối quan hệ chéo trường. Có thể dùng link tới schema hoặc profile của media type. Nhưng **OpenAPI không tự đưa action vào mỗi response**; nó mô tả tập operations tiềm năng ở mức hợp đồng tĩnh.
+Simple form-field lists cannot express nested objects or cross-field rules. Link to schemas or media type profiles where needed. Remember that **OpenAPI does not inject actions into runtime responses**; it documents potential operations at the static contract level.
 
-## 13. OpenAPI và hypermedia bổ sung cho nhau
+## 13. OpenAPI and Hypermedia Complement Each Other
 
-Một nhầm lẫn thường gặp: “Đã có OpenAPI liệt kê endpoints, nên hypermedia không còn giá trị” hoặc “Có hypermedia thì không cần tài liệu hợp đồng”.
+Two common misconceptions: "We have OpenAPI listing endpoints, so hypermedia adds no value" or "With hypermedia, we need no contract documentation."
 
-| Khía cạnh | OpenAPI | Hypermedia trong response |
+| Aspect | OpenAPI | Hypermedia in Responses |
 | --- | --- | --- |
-| Mục đích chính | Hợp đồng API tĩnh: paths, methods, parameters, schemas, responses | Khám phá liên kết và hành động **trong ngữ cảnh tài nguyên hiện tại** |
-| Tính động theo trạng thái/role | Có thể mô tả điều kiện bằng text/schema, nhưng không tự chọn action runtime | Server có thể chọn action được quảng bá theo trạng thái, role, chính sách |
-| Định dạng input | Rất mạnh với schema, required fields, examples | Tùy định dạng; action fields có thể đơn giản, dùng thêm schema |
-| Khởi tạo SDK | Thuận tiện cho code generation và kiểm thử hợp đồng | Client có thể học bước tiếp theo từ response |
-| Khả năng đổi URI | Client thường được tạo theo paths nếu không có lớp discovery | Relation/action có thể giữ ổn định khi URI đích thay đổi |
-| Kiểm soát quyền | Mô tả security schemes | Trình bày affordances theo quyền tại lúc GET; không thay enforcement |
+| Primary purpose | Static API contract: paths, methods, parameters, schemas, responses | Discovering links and actions **in the current resource context** |
+| Dynamic state/role behavior | Can note conditions in text/schema, cannot select runtime actions | Server selects advertised actions per state, role, and policy |
+| Input format | Very strong with schemas, required fields, examples | Format-dependent; action fields can be simple, paired with schemas |
+| SDK generation | Convenient for code generation and contract tests | Clients learn next steps from responses |
+| URI evolution | Generated clients tie to paths unless wrapped in discovery | Relations/actions stay stable when target URIs change |
+| Access control | Documents security schemes | Presents affordances per permissions at GET time; does not replace enforcement |
 
-Một hệ thống thực tế có thể dùng **cả hai**: OpenAPI để mô tả resource, method, schema và lỗi; hypermedia để chọn những hành động **đang hữu ích** ở trạng thái hiện tại.
+Real systems can use **both**: OpenAPI to specify resources, methods, schemas, and errors; hypermedia to surface actions **currently meaningful** in the resource's state.
 
-### Đoạn OpenAPI minh họa
+### Illustrative OpenAPI Snippet
 
 ```yaml
 openapi: 3.0.3
@@ -485,7 +485,7 @@ info:
 paths:
   /orders/{id}:
     get:
-      summary: Trả biểu diễn đơn có affordances
+      summary: Return order representation with affordances
       parameters:
         - in: path
           name: id
@@ -493,10 +493,10 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Đơn và các hành động hiện có
+          description: Order and currently available actions
           headers:
             ETag:
-              description: Entity tag dùng cho cập nhật có điều kiện
+              description: Entity tag for conditional updates
               schema: { type: string }
           content:
             application/vnd.siren+json:
@@ -504,7 +504,7 @@ paths:
                 $ref: '#/components/schemas/SirenOrder'
   /orders/{id}/cancellation-requests:
     post:
-      summary: Tạo yêu cầu hủy nếu vẫn đủ điều kiện
+      summary: Create cancellation request if still eligible
       parameters:
         - in: path
           name: id
@@ -523,14 +523,14 @@ paths:
                   minLength: 1
                   maxLength: 200
       responses:
-        '201': { description: Đã tạo resource yêu cầu hủy }
-        '409': { description: Đơn không còn đủ điều kiện hủy }
-        '403': { description: Không có quyền yêu cầu hủy }
+        '201': { description: Cancellation request resource created }
+        '409': { description: Order no longer eligible for cancellation }
+        '403': { description: Not authorized to request cancellation }
 components:
   schemas:
     SirenOrder:
       type: object
-      description: Biểu diễn Siren rút gọn của Orders API
+      description: Simplified Siren representation of the Orders API
       properties:
         class:
           type: array
@@ -544,16 +544,16 @@ components:
           items: { type: object }
 ```
 
-Đây là **schema rút gọn để làm rõ mối liên hệ**, không phải schema đầy đủ của Siren và chưa mô tả toàn bộ response/Problem Details. Trong sản phẩm thật phải định nghĩa schema chi tiết, auth, idempotency, yêu cầu phiên bản và các lỗi liên quan. `actions` là danh sách động, nên OpenAPI không cam kết action nào luôn xuất hiện trong response.
+This is a **simplified schema to illustrate relationships**, not a full Siren schema, and omits full responses/Problem Details. Production APIs must define detailed schemas, auth, idempotency, version preconditions, and error contracts. `actions` is dynamic, so OpenAPI does not guarantee a given action always appears in every response.
 
-## 14. Thiết kế Java/Spring: sinh actions từ trạng thái và quyền
+## 14. Java/Spring Design: Generating Actions from State and Permissions
 
-Một cách triển khai là dựng representation Siren ở tầng API dựa trên **snapshot nghiệp vụ và policy**. Không nên lấy logic “đơn nào có nút Hủy” làm điều kiện viết tay riêng trong mỗi client.
+One implementation pattern builds Siren representations at the API layer using **domain snapshots and policy rules**. Avoid duplicating "which orders get a Cancel button" as hand-coded conditions across every client.
 
-### 14.1. Model biểu diễn rút gọn
+### 14.1. Simplified Representation Model
 
 ```java
-// Spring Boot 3 / Java 17+, ví dụ rút gọn imports.
+// Spring Boot 3 / Java 17+, imports omitted for brevity.
 record SirenLink(List<String> rel, String href) {}
 
 record SirenField(String name, String type, Object value) {}
@@ -583,9 +583,9 @@ record OrderSnapshot(
 }
 ```
 
-`SirenOrder` là subset của Siren dùng trong ví dụ. `@JsonProperty("class")` giúp phát ra tên thuộc tính Siren mong muốn thay vì `classes`. Trong API có nhiều entity, links và schemas, cần mô hình hóa đầy đủ theo định dạng đã chọn hoặc dùng thư viện được kiểm chứng.
+`SirenOrder` is a Siren subset used in this example. `@JsonProperty("class")` outputs the expected Siren `class` key instead of `classes`. In APIs with multiple entities, links, and schemas, model the chosen format completely or use a vetted library.
 
-### 14.2. Controller phát biểu diễn có action động
+### 14.2. Controller Emitting Dynamic Actions
 
 ```java
 @RestController
@@ -603,7 +603,7 @@ class OrderRepresentationController {
     @GetMapping(path = "/{id}", produces = "application/vnd.siren+json")
     ResponseEntity<SirenOrder> get(
             @PathVariable UUID id, Authentication authentication) {
-        // Query phải áp dụng quyền truy cập theo user + tenant.
+        // Query must enforce access rights by user + tenant.
         OrderSnapshot order = orders.findAuthorized(id, authentication);
         String base = "/orders/" + order.id();
 
@@ -612,7 +612,7 @@ class OrderRepresentationController {
         if ("DRAFT".equals(order.status())
                 && policy.canEditNote(authentication, order)) {
             actions.add(new SirenAction(
-                "update-note", "Sửa ghi chú", "PATCH",
+                "update-note", "Edit note", "PATCH",
                 base, "application/merge-patch+json",
                 List.of(new SirenField("note", "text", order.note()))
             ));
@@ -620,7 +620,7 @@ class OrderRepresentationController {
 
         if (policy.canRequestCancellation(authentication, order)) {
             actions.add(new SirenAction(
-                "request-cancellation", "Yêu cầu hủy đơn", "POST",
+                "request-cancellation", "Request cancellation", "POST",
                 base + "/cancellation-requests",
                 "application/x-www-form-urlencoded",
                 List.of(new SirenField("reason", "text", null))
@@ -646,9 +646,9 @@ class OrderRepresentationController {
 }
 ```
 
-Các kiểu `OrderQueryService` và `OrderPolicy` là abstraction của dự án. Controller **không tự suy quyền từ client** mà gọi service/policy. `OrderSnapshot.etag()` chỉ là mô hình ví dụ; production phải bảo đảm entity tag mạnh và version phản ánh mọi thay đổi của representation được bảo vệ. Nếu representation thay đổi theo quyền/locale mà vẫn phát cùng strong ETag, cần xem lại cách sinh validator cho từng variant.
+`OrderQueryService` and `OrderPolicy` are project abstractions. The controller **never infers permissions from the client**, delegating instead to services/policies. `OrderSnapshot.etag()` is illustrative; production systems must ensure strong entity tags and versions capture every change to protected representations. If representations vary by permissions or locale while emitting the same strong ETag, revisit validator generation per variant.
 
-### 14.3. Endpoint vẫn kiểm tra lại khi thực thi
+### 14.3. Endpoints Still Re-Verify on Execution
 
 ```java
 @RestController
@@ -669,8 +669,8 @@ class OrderCommandController {
             @RequestHeader("If-Match") String ifMatch,
             @RequestBody JsonNode patch,
             Authentication authentication) {
-        // Kiểm tra schema, allowlist field, quyền, trạng thái,
-        // version và transaction trong service.
+        // Validate schema, field allowlist, permissions, state,
+        // version, and transaction inside the service.
         String newEtag = commands.updateNote(
             id, ifMatch, patch, authentication);
         return ResponseEntity.noContent().eTag(newEtag).build();
@@ -691,27 +691,27 @@ class OrderCommandController {
 }
 ```
 
-Mã ví dụ minh họa **hợp đồng đường đi và cách phân tách trách nhiệm**, không phải ứng dụng độc lập đã biên dịch. Các method service, security, validation, authorization, transaction, policy, outbox, xử lý lỗi và idempotency cần triển khai thực tế. Nếu yêu cầu hủy được xử lý bất đồng bộ và chưa tạo xong resource theo hợp đồng, phản hồi có thể là `202 Accepted` với URL theo dõi thay vì tự động trả `201`.
+This sample illustrates **routing contracts and separation of responsibilities**, not a standalone compilable application. Service methods, security, validation, authorization, transactions, policies, outbox, error handling, and idempotency all require full implementation. If cancellation requests are processed asynchronously without creating the resource immediately per contract, return `202 Accepted` with a tracking URL instead of automatically returning `201`.
 
-Quan trọng: phần `get()` chỉ tạo hành động dự kiến có thể dùng; `updateNote()` và `requestCancellation()` vẫn phải **kiểm tra cùng các quy tắc tại thời điểm ghi**. Có một endpoint quảng bá action mà quên triển khai kiểm tra server là lỗ hổng thiết kế.
+Crucially: `get()` only builds actions expected to be available; `updateNote()` and `requestCancellation()` must **enforce the same rules at write time**. Advertising an action while omitting server-side enforcement is a design flaw.
 
-## 15. Thông báo lỗi, ETag, idempotency và kết quả tiếp theo
+## 15. Errors, ETags, Idempotency, and Follow-Up Outcomes
 
-Một affordance hữu ích cần dẫn client tới **hành động có thể tiếp tục được sau lỗi**. Hãy mô tả các trường hợp sau:
+A helpful affordance guides the client to **recoverable steps after an error**. Document these cases:
 
-| Tình huống | HTTP status thường phù hợp | Client nên làm gì? |
+| Scenario | Typical HTTP Status | What Should the Client Do? |
 | --- | --- | --- |
-| Media type action không được hỗ trợ | `415 Unsupported Media Type` | Dùng `type` được công bố theo hợp đồng |
-| Body action sai cú pháp | `400 Bad Request` | Sửa biểu diễn request |
-| Giá trị field không hợp lệ | `422 Unprocessable Content` theo chính sách | Hiển thị lỗi theo field, không đoán từ `detail` |
-| Cập nhật với ETag cũ | `412 Precondition Failed` | GET lại và lấy affordance/ETag mới |
-| Action hết hiệu lực vì trạng thái đã thay đổi | `409 Conflict` | GET lại resource, cập nhật giao diện |
-| Người gọi thiếu quyền | `401` hoặc `403` theo nguyên nhân | Đăng nhập/hiển thị không có quyền |
-| Tạo yêu cầu hủy thành công | `201 Created` | Theo `Location` tới cancellation request |
-| Nhận tác vụ bất đồng bộ | `202 Accepted` | Theo link tới trạng thái xử lý |
-| Lỗi hệ thống tạm thời | `503 Service Unavailable` khi phù hợp | Retry có giới hạn, tùy độ an toàn thao tác |
+| Action media type unsupported | `415 Unsupported Media Type` | Send the published `type` per contract |
+| Malformed action request body | `400 Bad Request` | Fix request representation |
+| Invalid field values | `422 Unprocessable Content` per policy | Display field errors without parsing `detail` prose |
+| Update with stale ETag | `412 Precondition Failed` | Re-GET and retrieve fresh affordances/ETag |
+| Action invalidated by state change | `409 Conflict` | Re-GET resource and update UI |
+| Caller lacks permissions | `401` or `403` depending on cause | Authenticate or show unauthorized state |
+| Cancellation request created | `201 Created` | Follow `Location` to cancellation request |
+| Asynchronous task accepted | `202 Accepted` | Follow link to processing status |
+| Transient system failure | `503 Service Unavailable` when appropriate | Bounded retry depending on operation safety |
 
-Một ví dụ Problem Details:
+Problem Details example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -720,37 +720,37 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/order/cancellation-unavailable",
-  "title": "Không thể yêu cầu hủy ở trạng thái hiện tại",
+  "title": "Cannot request cancellation in current state",
   "status": 409,
-  "detail": "Đơn hàng đã chuyển trạng thái. Hãy tải lại trước khi tiếp tục.",
+  "detail": "The order has changed state. Reload before continuing.",
   "instance": "/orders/ord-42/cancellation-requests",
   "code": "order.cancellation_unavailable"
 }
 ```
 
-`code` là extension của API theo RFC 9457. Client nên phân nhánh theo `type` hoặc mã ổn định được công bố, không parse câu chữ. Trong trường hợp status thay đổi giữa GET và action, cách phục hồi bình thường là **GET lại resource để nhận affordances mới**, không phải gửi POST lặp vô hạn.
+`code` is an API extension under RFC 9457. Clients should branch on `type` or published stable codes, not parse prose messages. When status changes between GET and action execution, normal recovery is **re-GETting the resource for fresh affordances**, not retrying POST indefinitely.
 
-### Idempotency cho action không an toàn
+### Idempotency for Unsafe Actions
 
-HTTP `POST` tạo yêu cầu hủy hoặc `PATCH` có thể gây thay đổi trạng thái. Nếu client timeout sau khi gửi, nó **không biết chắc server đã commit chưa**. Với thao tác mà gửi lặp có thể tạo hai yêu cầu/thu phí hai lần, cân nhắc:
+HTTP `POST` creating a cancellation request or `PATCH` can mutate state. If a client times out after sending, it **cannot be sure whether the server committed**. For operations where duplicates could create two requests or double charges, consider:
 
-- `Idempotency-Key` có phạm vi theo caller, endpoint và payload theo hợp đồng.
-- Ràng buộc duy nhất ở tầng dữ liệu, ví dụ chỉ một yêu cầu hủy đang hoạt động cho một đơn.
-- Endpoint theo dõi trạng thái resource đã tạo.
-- Retry có backoff và giới hạn; không tự gửi lại y hệt nếu chưa bảo đảm an toàn.
+- `Idempotency-Key` scoped by caller, endpoint, and payload per contract.
+- Database unique constraints, such as at most one active cancellation request per order.
+- A status-tracking endpoint for the created resource.
+- Bounded retries with backoff; never replay blindly without safety guarantees.
 
-Việc action có mặt trong response **không tạo tính idempotent**. HTTP method, semantics của thao tác và cơ chế chống trùng vẫn phải được thiết kế riêng.
+Presence of an action in a response **does not confer idempotency**. HTTP methods, operation semantics, and deduplication mechanisms must be designed explicitly.
 
-## 16. Affordance trên collection và phân trang
+## 16. Affordances on Collections and Pagination
 
-Hypermedia không chỉ áp dụng cho một resource. Một collection có thể công bố:
+Hypermedia applies to collections as well as single resources. A collection can advertise:
 
-- `self`: URI của collection hiện tại.
-- `next`, `prev`: tiếp tục đọc các trang khi còn kết quả.
-- `item` hoặc entity links: đường đến phần tử cụ thể.
-- `create-order`: hành động tạo resource mới khi caller đủ quyền.
+- `self`: URI of the current collection page.
+- `next`, `prev`: continue paging when results remain.
+- `item` or entity links: paths to individual elements.
+- `create-order`: action to create a new resource when authorized.
 
-Ví dụ HAL-like cho danh sách:
+HAL-like list example:
 
 ```json
 {
@@ -765,58 +765,58 @@ Ví dụ HAL-like cho danh sách:
 }
 ```
 
-Relation `next` cho phép client **theo đường dẫn do server trả**, không tự cộng `offset` hay cấu tạo cursor. `next` có thể biến mất khi hết trang. Một client không nên coi `next` tồn tại là bảo đảm số liệu đứng yên; nhất quán khi duyệt tập hợp là hợp đồng riêng (live, anchor, snapshot nếu được hỗ trợ).
+The `next` relation lets clients **follow the server-returned path** rather than incrementing `offset` or building cursors. `next` disappears at the final page. Clients should not assume `next` guarantees frozen data; list consistency during traversal is a separate contract (live, anchored, or snapshot if supported).
 
-Hành động tạo đơn thuộc **collection** có thể được biểu diễn bằng Siren action hoặc format khác. Trong HAL thuần, link tới collection chưa đủ để mô tả POST payload. Hãy đặt affordance ở đúng representation mà client đang tương tác thay vì nhét toàn bộ catalog hành động của hệ thống vào một object không liên quan.
+An order-creation action belonging to a **collection** can be expressed with a Siren action or another format. In plain HAL, a collection link alone does not describe the POST payload. Place affordances on the exact representation the client interacts with instead of stuffing the entire system's action catalog into an unrelated object.
 
-## 17. Phát hiện và mô tả affordance khi API thay đổi phiên bản
+## 17. Evolving and Advertising Affordances Across API Versions
 
-Một lý do quan trọng để dùng hypermedia là giảm phụ thuộc vào đường dẫn cụ thể. Tuy nhiên, **định danh ngữ nghĩa** cũng là hợp đồng:
+A key reason to use hypermedia is reducing dependence on specific paths. Still, **semantic identifiers** are also contracts:
 
-1. Giữ `rel` và `action.name` ổn định khi ý nghĩa thao tác không đổi.
-2. Có thể đổi `href` bên dưới cùng một relation, miễn hành vi theo relation vẫn tương thích.
-3. Nếu action không còn áp dụng, **không công bố** nó trong representation hiện tại; client cần fallback khi action vắng mặt.
-4. Nếu thêm action mới, client cũ nên bỏ qua một cách an toàn khi không hiểu.
-5. Nếu đổi media type, method, input semantics hoặc outcome, cần đánh giá đó có phải breaking change cho client theo affordance hay không.
-6. Nếu thay đổi nghĩa của một action, cân nhắc relation/name mới hoặc phiên bản hợp đồng thay vì lặng lẽ tái sử dụng.
-7. Định nghĩa **entry point** giúp client khám phá tài nguyên gốc; một client không thể tự phát hiện hệ thống từ hư vô nếu chưa biết cách bắt đầu.
+1. Keep `rel` and `action.name` stable when operation meaning is unchanged.
+2. You can change `href` behind the same relation as long as behavior stays compatible.
+3. When an action no longer applies, **omit** it from the current representation; clients handle missing actions gracefully.
+4. When adding new actions, older clients should safely ignore unrecognized ones.
+5. When changing media type, method, input semantics, or outcomes, assess whether it breaks affordance-driven clients.
+6. When changing an action's meaning, consider a new relation/name or contract version rather than silently repurposing the old one.
+7. Define an **entry point** so clients can discover root resources; clients cannot discover a system out of thin air without a starting point.
 
-Client hypermedia không đồng nghĩa “không cần viết code khi quy trình nghiệp vụ thay đổi”. Nó vẫn phải hiểu các relation/action và ý nghĩa thao tác. Giá trị là giảm coupling không cần thiết vào chi tiết URI và cách lựa chọn hành động theo trạng thái.
+Hypermedia clients do not mean "zero code changes when business workflows change." Clients still need to understand relations/actions and operation semantics. The payoff is eliminating needless coupling to URI layouts and state-based action selection rules.
 
-### Chọn định dạng theo nhu cầu
+### Choosing a Format by Need
 
-| Nhu cầu | Lựa chọn khả dĩ | Cần lưu ý |
+| Need | Viable Options | Considerations |
 | --- | --- | --- |
-| Chủ yếu điều hướng resource, phân trang | HAL, JSON:API links hoặc HTTP Link | Links không tự chỉ phương thức và form |
-| Cần actions/forms ngay trong representation | Siren hoặc một media type/profile có mô hình action | Client phải hiểu định dạng và action semantics |
-| Mô tả schema, validation, SDK và mock | OpenAPI/JSON Schema | Bổ sung, không thay thế affordance runtime |
-| Muốn dùng HTTP headers cho thao tác | `Allow`, `Accept-Patch`, `Link`, `ETag` | Không thể hiện đủ business policy động |
-| Cần hành động phụ thuộc quyền và trạng thái | Server sinh affordance theo policy | Phải kiểm tra lại khi thực thi |
+| Primarily resource navigation and pagination | HAL, JSON:API links, or HTTP Link | Links do not specify methods or forms |
+| In-representation actions/forms | Siren or an action-capable media type/profile | Clients must understand format and action semantics |
+| Schemas, validation, SDKs, and mocks | OpenAPI/JSON Schema | Complementary; does not replace runtime affordances |
+| HTTP headers for capabilities | `Allow`, `Accept-Patch`, `Link`, `ETag` | Insufficient for dynamic business policies |
+| State- and permission-dependent actions | Server builds affordances from policy | Must re-check at execution time |
 
-## 18. Kiểm thử để chứng minh affordance đáng tin cậy
+## 18. Testing to Prove Affordances Are Reliable
 
-Kiểm thử hypermedia **không chỉ assert có `_links` hoặc `actions`**. Cần kiểm tra sự tương ứng giữa metadata hành động, hợp đồng HTTP và hành vi server.
+Testing hypermedia **is more than asserting `_links` or `actions` exists**. You must verify alignment across action metadata, HTTP contracts, and server behavior.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Representation mong đợi | Kiểm thử thực thi |
+| Scenario | Expected Representation | Execution Verification |
 | --- | --- | --- |
-| Đơn `DRAFT`, chủ đơn | `update-note` và `request-cancellation` có mặt | PATCH/POST hợp lệ thành công theo hợp đồng |
-| Đơn `CANCELLED` | Không có action sửa/hủy | Gửi request thủ công vẫn bị từ chối |
-| Người chỉ có quyền đọc | Có link xem; không có action ghi | PATCH/POST trái quyền trả 403/404 theo chính sách |
-| Trạng thái đổi sau GET | Affordance cũ có thể đã stale | Action cũ bị 409/412; GET lại cập nhật action |
-| ETag cũ | Representation vẫn có thể cache ở client | Server trả 412, không mất cập nhật |
-| Content-Type sai | Action công bố media type hợp lệ | Request media type khác bị 415 |
-| Form thiếu field hoặc giá trị sai | Có mô tả input | Server trả 400/422 phù hợp; không commit |
-| Client gặp action mới chưa biết | Representation có action bổ sung | Client không crash, bỏ qua action lạ |
-| URI action thay đổi nhưng tên/quan hệ không đổi | `href` mới trong response | Client vẫn gọi được qua affordance |
-| Resource của tenant khác | Không có dữ liệu/affordance trái quyền | Không truy cập chéo tenant |
-| GET trả body lỗi do gateway | Không có affordance hợp lệ | Client fallback theo HTTP status |
+| `DRAFT` order, owner | `update-note` and `request-cancellation` present | Valid PATCH/POST succeeds per contract |
+| `CANCELLED` order | No edit/cancel actions | Manual request still rejected |
+| Read-only user | Read links present; no write actions | Unauthorized PATCH/POST returns 403/404 per policy |
+| State changed after GET | Old affordances may be stale | Stale action returns 409/412; re-GET refreshes actions |
+| Stale ETag | Representation may be cached on client | Server returns 412, preventing lost updates |
+| Wrong Content-Type | Action advertises valid media type | Requests with another media type return 415 |
+| Missing or invalid form fields | Input description present | Server returns 400/422; no commit |
+| Client encounters unknown new action | Representation includes extra action | Client does not crash, ignores unknown action |
+| Action URI changes, name/rel unchanged | New `href` in response | Client continues invoking via affordance |
+| Another tenant's resource | No unauthorized data or affordances | Cross-tenant access prevented |
+| GET returns gateway error body | No valid affordances | Client falls back per HTTP status |
 
-### Mẫu MockMvc test cho Siren
+### Sample MockMvc Test for Siren
 
 ```java
-// Phác thảo JUnit/MockMvc, fixture và security identity do dự án cấp.
+// JUnit/MockMvc sketch; fixtures and security identities provided by project.
 @Test
 void draftOrderAdvertisesUpdateAndCancelActions() throws Exception {
     UUID orderId = seedOrder("DRAFT");
@@ -841,130 +841,130 @@ void cancelledOrderDoesNotAdvertiseCancellation() throws Exception {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.actions").isEmpty());
 
-    // Nhưng server vẫn phải từ chối POST thủ công:
+    // Yet the server must still reject manual POSTs:
     mockMvc.perform(post("/orders/{id}/cancellation-requests", orderId)
             .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-            .param("reason", "Đổi ý")
+            .param("reason", "Changed mind")
             .with(user("owner")))
         .andExpect(status().isConflict());
 }
 ```
 
-Ví dụ trên là **mã minh họa**, với `seedOrder`, security fixture và cấu hình MockMvc giả định. Tùy phiên bản JsonPath matcher, biểu thức filter có thể được thay bằng cách parse body rồi tìm action theo `name`. Điều quan trọng trong test là **kiểm tra cả presence/absence lẫn hành vi server**, không khóa cứng thứ tự phần tử trong mảng `actions`.
+This is **illustrative code**, assuming `seedOrder`, security fixtures, and MockMvc setup. Depending on JsonPath matcher versions, filter expressions can be replaced by parsing the body and looking up actions by `name`. What matters is testing **both presence/absence and actual server enforcement**, without locking down `actions` array ordering.
 
-### Contract test cho method và media type
+### Contract Tests for Methods and Media Types
 
-Với mỗi action được công bố, có thể kiểm tra:
+For every advertised action, verify:
 
-1. `href` nằm trong phạm vi cho phép, được resolve hợp lệ.
-2. `method` nằm trong tập được client hỗ trợ.
-3. `type` phù hợp endpoint, đặc biệt khi sử dụng PATCH hoặc form.
-4. `fields` phù hợp schema nhập, tên và kiểu không mâu thuẫn.
-5. Gửi dữ liệu hợp lệ tới action với danh tính đủ quyền tạo outcome dự kiến.
-6. Gửi dữ liệu sai và ETag cũ gây lỗi chính xác, không có side effect bất hợp lệ.
+1. `href` falls within allowed scope and resolves validly.
+2. `method` is within the client-supported set.
+3. `type` matches the endpoint, especially for PATCH and forms.
+4. `fields` match input schemas without conflicting names or types.
+5. Submitting valid data with an authorized identity yields the expected outcome.
+6. Submitting invalid data or stale ETags fails accurately without unintended side effects.
 
-Một response có action “Hủy” trông đẹp nhưng POST luôn trả 405 là lỗi hợp đồng. Tương tự, nếu endpoint thực tế chỉ nhận JSON mà action ghi `application/x-www-form-urlencoded`, client khám phá được URI nhưng không thể sử dụng đúng.
+A response advertising a neat "Cancel" action whose POST always returns 405 is a contract bug. Likewise, if the endpoint accepts only JSON while the action advertises `application/x-www-form-urlencoded`, clients discover the URI yet fail when using it.
 
-## 19. Những phản mẫu thường gặp
+## 19. Common Anti-Patterns
 
-1. **Coi mọi URL là affordance hoàn chỉnh:** thiếu method, relation hoặc schema cho thao tác.
-2. **Dùng câu chữ làm định danh:** client tìm `title = "Hủy đơn"`; sẽ hỏng khi dịch ngôn ngữ. Hãy dùng `name`/`rel` ổn định.
-3. **Hard-code URI bằng ID trong client:** không tận dụng link/action được server công bố.
-4. **Quảng bá action không phù hợp với trạng thái:** client hiển thị hành động chắc chắn bị từ chối.
-5. **Tin action trong GET là cấp quyền vĩnh viễn:** quên kiểm tra lại tại endpoint ghi.
-6. **Nhúng toàn bộ business rule vào client:** khi server đổi chính sách, UI cũ hành động sai.
-7. **Tạo một trường `actions` tùy ý nhưng gọi là Siren/HAL chuẩn:** đánh đồng extension riêng với định dạng đã công bố.
-8. **Không mô tả input hoặc media type:** client biết có thể thao tác nhưng không biết gửi gì.
-9. **Chỉ dùng OPTIONS để quyết định mọi action động:** `Allow` không thay authorization/policy theo trạng thái.
-10. **Không xử lý stale representation:** client coi action cũ luôn thực hiện được; không biết nhận 409/412 rồi GET lại.
-11. **Trả GET có action nhạy cảm vào shared cache:** người dùng khác có thể thấy giao diện hoặc dữ liệu không thuộc quyền.
-12. **Tự động theo mọi link từ dữ liệu không tin cậy:** tạo nguy cơ SSRF, gửi credential sai nơi hoặc kích hoạt side effect không mong muốn.
-13. **Cho rằng hypermedia thay OpenAPI:** bỏ hợp đồng schema, lỗi và điều kiện version.
-14. **Chỉ kiểm thử mảng `actions` không rỗng:** bỏ sót lỗi method/type/permission thực tế.
+1. **Treating every URL as a complete affordance:** missing method, relation, or operation schema.
+2. **Using UI labels as identifiers:** client checks `title = "Cancel order"`; breaks on localization. Use stable `name`/`rel`.
+3. **Hardcoding URIs from IDs in clients:** fails to leverage server-published links/actions.
+4. **Advertising actions incompatible with state:** client displays actions guaranteed to be rejected.
+5. **Treating actions in GET as permanent authorization:** forgetting to re-verify on write endpoints.
+6. **Embedding all business rules in clients:** when server policies change, older UIs act wrongly.
+7. **Inventing a custom `actions` field and calling it standard Siren/HAL:** conflating custom extensions with published standards.
+8. **Omitting input or media type descriptions:** clients know they can act, not what to send.
+9. **Using OPTIONS alone to determine all dynamic actions:** `Allow` cannot replace state-driven authorization/policies.
+10. **Ignoring stale representations:** clients assume old actions always work and fail to handle 409/412 + re-GET.
+11. **Putting GET responses with sensitive actions in shared caches:** other users see unauthorized UI or data.
+12. **Blindly following all links from untrusted data:** introduces SSRF risks, token leaks, or unintended side effects.
+13. **Claiming hypermedia replaces OpenAPI:** drops schema, error, and versioning contracts.
+14. **Testing only that `actions` is non-empty:** misses actual method/type/permission bugs.
 
-## 20. Bài thực hành: thiết kế affordance cho dịch vụ quản lý đơn
+## 20. Practice Exercise: Designing Affordances for an Order Management Service
 
-Một công ty bán hàng có `GET /orders/{id}`, `PATCH /orders/{id}` và `POST /orders/{id}/cancellation-requests`. API phục vụ mobile, web và hệ thống hỗ trợ khách hàng. Mỗi client được biết URI gốc `/orders`, còn các đường đi tiếp theo cần được khám phá qua representation.
+A retail company exposes `GET /orders/{id}`, `PATCH /orders/{id}`, and `POST /orders/{id}/cancellation-requests`. The API serves mobile, web, and customer-support systems. Each client knows the root URI `/orders`, while subsequent paths must be discovered through representations.
 
-### Yêu cầu nghiệp vụ
+### Business Requirements
 
-- Đơn `DRAFT`: chủ đơn có thể sửa ghi chú và gửi yêu cầu hủy.
-- Đơn `SUBMITTED`: chủ đơn chỉ có thể yêu cầu hủy nếu chưa được xử lý giao hàng.
-- Đơn `CONFIRMED`: có thể gửi yêu cầu hủy nếu còn trong thời hạn cho phép.
-- Đơn `CANCELLED`: không còn action sửa/hủy.
-- Nhân viên chỉ có quyền đọc không được thấy action ghi, dù có thể xem đơn.
-- Server kiểm tra quyền và trạng thái **một lần nữa** khi thực hiện action.
-- Khi cập nhật có điều kiện, client gửi `If-Match` để phát hiện bản ghi đã đổi.
+- `DRAFT` orders: owner can edit notes and request cancellation.
+- `SUBMITTED` orders: owner can request cancellation only if shipping has not started.
+- `CONFIRMED` orders: can request cancellation if within the allowed time window.
+- `CANCELLED` orders: no edit/cancel actions remain.
+- Read-only staff must not see write actions, even though they can view orders.
+- The server re-checks permissions and state **again** when executing actions.
+- For conditional updates, clients send `If-Match` to detect concurrent edits.
 
-### Nhiệm vụ A — Thiết kế relation và action names
+### Task A — Design Relation and Action Names
 
-Lập một danh mục gồm các relation `self`, `collection`, `next`, `request-cancellation` và các action `update-note`, `request-cancellation`. Với relation nghiệp vụ riêng, sử dụng URI ổn định và ghi tài liệu. Không dùng nhãn tiếng Việt để client nhận diện.
+Create a catalog covering relations `self`, `collection`, `next`, `request-cancellation`, and actions `update-note`, `request-cancellation`. For custom business relations, use stable documented URIs. Never use localized display labels for client identification.
 
-### Nhiệm vụ B — Viết hai representation
+### Task B — Write Two Representations
 
-Viết Siren cho:
+Write Siren representations for:
 
-1. Đơn `DRAFT` của chủ đơn: có link xem và hai actions.
-2. Đơn `CANCELLED` của chủ đơn: có link xem, `actions` rỗng.
+1. Owner's `DRAFT` order: view links and both actions.
+2. Owner's `CANCELLED` order: view links, empty `actions`.
 
-Mô tả `href`, `method`, `type`, các `fields` và ETag. Giải thích vì sao link `self` tồn tại cả hai trạng thái trong khi action thay đổi.
+Specify `href`, `method`, `type`, `fields`, and ETag. Explain why `self` stays present in both states while actions change.
 
-### Nhiệm vụ C — Chuyển từ HAL sang mô tả thao tác
+### Task C — Moving from HAL to Operation Descriptions
 
-Bạn đang có một HAL response chỉ có `_links.self` và `_links.collection`. Hãy đề xuất hai phương án: giữ HAL và bổ sung tài liệu relation/OpenAPI, hoặc chọn Siren để mô tả actions. Nêu chi phí phát triển, độ phức tạp SDK và lợi ích khám phá.
+You currently have a HAL response containing only `_links.self` and `_links.collection`. Propose two approaches: keeping HAL with relation/OpenAPI documentation, or adopting Siren to describe actions. Compare engineering cost, SDK complexity, and discoverability benefits.
 
-### Nhiệm vụ D — Tạo client không hard-code URL
+### Task D — Build a Client Without Hardcoded URLs
 
-Client phải:
+The client must:
 
-- Tìm action theo `name`, không so khớp `title`.
-- Dùng `href` được cung cấp, kiểm tra nguồn đáng tin.
-- Dùng method và media type đã công bố.
-- Khi không có action, ẩn/vô hiệu nút.
-- Khi nhận `409`/`412`, GET lại và hiển thị action mới.
-- Không tự động thực thi action khi mới nhận representation.
+- Look up actions by `name`, never matching `title`.
+- Use provided `href` values and verify trusted sources.
+- Use published methods and media types.
+- Hide/disable buttons when actions are absent.
+- Re-GET and render updated actions upon receiving `409`/`412`.
+- Never auto-execute actions upon receiving a representation.
 
-### Nhiệm vụ E — Triển khai và kiểm thử
+### Task E — Implement and Test
 
-Tạo Java/Spring controller sinh actions theo state/policy; endpoint thực thi vẫn kiểm tra quyền. Viết test kiểm tra action theo status, role, ETag cũ, media type sai, field sai, URI đổi nhưng `name` giữ ổn định và client vẫn hoạt động.
+Build a Java/Spring controller emitting actions from state/policy while execution endpoints still enforce permissions. Write tests covering actions by status, role, stale ETag, wrong media type, invalid fields, and changing URIs while keeping `name` stable so the client keeps working.
 
-### Gợi ý đáp án thiết kế
+### Design Solution Hints
 
-| Trạng thái/role | Link nên có | Action nên có | Server phải kiểm tra khi thực thi |
+| State / Role | Expected Links | Expected Actions | Server Must Check on Execution |
 | --- | --- | --- | --- |
-| `DRAFT` / chủ đơn | `self`, `collection` | `update-note`, `request-cancellation` | Quyền, trạng thái, version, input |
-| `SUBMITTED` / chủ đơn, còn hủy được | `self`, `collection` | `request-cancellation` | Trạng thái mới nhất, cửa sổ hủy |
-| `CONFIRMED` / chủ đơn, hết hạn hủy | `self`, `collection` | Không có cancel | Trạng thái, deadline, quyền |
-| `CANCELLED` / chủ đơn | `self`, `collection` | Không có | Từ chối mọi attempt hủy tiếp |
-| Bất kỳ / nhân viên chỉ đọc | `self` nếu đủ quyền đọc | Không có action ghi | Kiểm tra quyền ghi độc lập |
+| `DRAFT` / owner | `self`, `collection` | `update-note`, `request-cancellation` | Permissions, state, version, input |
+| `SUBMITTED` / owner, still cancellable | `self`, `collection` | `request-cancellation` | Latest state, cancellation window |
+| `CONFIRMED` / owner, window expired | `self`, `collection` | No cancel action | State, deadline, permissions |
+| `CANCELLED` / owner | `self`, `collection` | None | Reject all further cancellation attempts |
+| Any / read-only staff | `self` if authorized to read | No write actions | Enforce write permissions independently |
 
-### Thang đánh giá (100 điểm)
+### Grading Rubric (100 Points)
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 | --- | ---: |
-| Hiểu đúng affordance, rel, action và state | 20 |
-| Thiết kế representation và media type hợp lệ | 20 |
-| Khám phá thay cho hard-code, UX graceful fallback | 15 |
-| Phân quyền, trạng thái và concurrency an toàn | 20 |
-| Java/Spring, OpenAPI, kiểm thử hợp đồng | 15 |
-| Bảo mật, versioning và đánh đổi | 10 |
+| Accurate grasp of affordance, rel, action, and state | 20 |
+| Valid representation and media type design | 20 |
+| Discovery over hardcoding, graceful fallback UX | 15 |
+| Safe authorization, state checks, and concurrency | 20 |
+| Java/Spring, OpenAPI, and contract tests | 15 |
+| Security, versioning, and trade-offs | 10 |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Một response có `{"href":"/orders/42"}` đã đủ mô tả cách hủy đơn chưa? Vì sao?
-2. `rel` giải thích điều gì khác với `href`?
-3. Trong Siren, `action.name` và `action.title` nên được client sử dụng khác nhau như thế nào?
-4. Vì sao HAL phù hợp để biểu diễn links nhưng không tự chứa form model đầy đủ?
-5. Những thông tin nào phải có để client gửi một PATCH đúng media type và đúng phiên bản?
-6. Nếu một action được công bố lúc GET nhưng biến mất do trạng thái đã đổi, endpoint nên xử lý thế nào?
-7. Tại sao có action trong response không cho phép bỏ kiểm tra authorization ở POST/PATCH?
-8. Lý do nào khiến server không nên quảng bá action ghi trong representation của người chỉ có quyền đọc?
-9. Có thể thay URI của một action mà không thay `name`/relation không? Điều kiện nào làm việc đó tương thích?
-10. Vì sao client cần hỗ trợ action mới chưa biết và action cũ bị loại bỏ?
-11. `Allow`, `Accept-Patch` và `Link` header mô tả được gì, chưa mô tả được gì?
-12. OpenAPI và hypermedia khác nhau ở mức tĩnh và động ra sao?
-13. Nếu action trả `202 Accepted`, client phải tìm trạng thái của quy trình bằng cách nào?
-14. Vì sao cache representation có affordance theo quyền cần được giới hạn?
-15. Test nào chứng minh action `request-cancellation` vừa được mô tả đúng vừa không thể bị lợi dụng khi trạng thái đã hết điều kiện?
+1. Is `{"href":"/orders/42"}` enough to describe how to cancel an order? Why or why not?
+2. What does `rel` explain that `href` does not?
+3. In Siren, how should clients use `action.name` differently from `action.title`?
+4. Why is HAL well suited for expressing links yet lacks a complete built-in form model?
+5. What details are needed for a client to send a PATCH with the right media type and version?
+6. If an action was advertised on GET but vanishes due to a state transition, how should the endpoint respond?
+7. Why does having an action in a response never justify skipping authorization on POST/PATCH?
+8. Why should the server omit write actions from representations served to read-only users?
+9. Can an action's URI change without changing `name`/relation? Under what conditions is that compatible?
+10. Why must clients tolerate unknown new actions and removed old actions?
+11. What do `Allow`, `Accept-Patch`, and `Link` headers describe, and what do they leave unspecified?
+12. How do OpenAPI and hypermedia differ in static vs. dynamic guarantees?
+13. If an action returns `202 Accepted`, how should the client track the workflow's status?
+14. Why must caching of representations with permission-dependent affordances be restricted?
+15. Which test proves the `request-cancellation` action is both accurately advertised and impossible to abuse once ineligible?
 
-**Điểm cần ghi nhớ:** affordance biến hypermedia từ danh sách URL thành **hướng dẫn tương tác có ngữ nghĩa**. Server mô tả quan hệ, hành động, phương thức, media type và đầu vào phù hợp với trạng thái tài nguyên; client khám phá rồi thực hiện theo hợp đồng, thay vì đoán route hoặc phân tích câu chữ. Nhưng affordance chỉ phản ánh khả năng **ở thời điểm response được tạo**: endpoint vẫn phải kiểm tra quyền, trạng thái, phiên bản và bất biến nghiệp vụ tại thời điểm thực thi. Hypermedia và OpenAPI có thể bổ sung cho nhau để API vừa tự khám phá được, vừa có hợp đồng dữ liệu rõ ràng.
+**Key takeaway:** affordances elevate hypermedia from mere URL lists into **semantically meaningful interaction guides**. Servers describe relations, actions, methods, media types, and inputs fitting the resource's state; clients discover and invoke them per contract instead of guessing routes or parsing UI text. Yet affordances reflect capability **only when the response was generated**: endpoints must still enforce permissions, state, versions, and business invariants at execution time. Hypermedia and OpenAPI complement each other so APIs remain both discoverable and backed by explicit data contracts.

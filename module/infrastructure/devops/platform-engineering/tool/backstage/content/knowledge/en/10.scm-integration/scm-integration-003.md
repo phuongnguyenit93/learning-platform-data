@@ -1,58 +1,58 @@
-# Phân biệt SCM integration credential và auth provider đăng nhập
+# Distinguishing SCM integration credentials and sign-in auth providers
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cấu hình **SCM integration** trong `integrations.*` với cấu hình **authentication provider** trong `auth.providers.*`.
-- Giải thích credential của dịch vụ dùng để Backstage đọc/ghi repository khác với credential đại diện cho người dùng đang đăng nhập.
-- Xác định khi nào cần GitHub/GitLab integration token, GitHub App, OAuth provider hoặc `ScmAuthApi`.
-- Cấu hình đúng các luồng đọc Catalog metadata, import repository, publish Software Template và đăng nhập vào Backstage.
-- Chẩn đoán lỗi theo đúng lớp: host mapping, token/permission của SCM, OAuth callback, sign-in resolver và user identity.
-- Thiết kế quyền tối thiểu, quản lý secret và quy trình xoay vòng credential cho developer portal.
+- Distinguish **SCM integration** configuration in `integrations.*` from **authentication provider** configuration in `auth.providers.*`.
+- Explain how service credentials used by Backstage to read/write repositories differ from credentials representing the signed-in user.
+- Identify when a GitHub/GitLab integration token, GitHub App, OAuth provider, or `ScmAuthApi` is needed.
+- Properly configure flows for reading Catalog metadata, importing repositories, publishing Software Templates, and signing into Backstage.
+- Diagnose errors by layer: host mapping, SCM tokens/permissions, OAuth callbacks, sign-in resolvers, and user identities.
+- Design least-privilege access, secret management, and credential rotation workflows for a developer portal.
 
-## 1. Vì sao hai loại credential thường bị nhầm?
+## 1. Why are the two credential types often confused?
 
-Backstage có thể kết nối tới GitHub, GitLab, Bitbucket hoặc Azure DevOps để đọc mã nguồn, lấy tệp metadata, tạo repository mới, mở pull request hoặc hiển thị thông tin repository. Đồng thời, Backstage cũng có thể cho phép lập trình viên đăng nhập bằng chính tài khoản GitHub hoặc một nhà cung cấp danh tính khác.
+Backstage can connect to GitHub, GitLab, Bitbucket, or Azure DevOps to read source code, fetch metadata files, create new repositories, open pull requests, or display repository details. At the same time, Backstage can let developers sign in using their GitHub account or another identity provider.
 
-Hai nhu cầu này có thể cùng dùng một hệ sinh thái SCM, nhưng chúng giải quyết hai câu hỏi khác nhau:
+Both needs may share the same SCM ecosystem, yet they answer two different questions:
 
-- **SCM integration:** Backstage cần credential nào để một plugin hoặc backend service truy cập một repository/organization trên hệ thống SCM?
-- **Auth provider đăng nhập:** Người đang truy cập portal là ai, và Backstage sẽ ánh xạ danh tính bên ngoài đó thành User identity nào trong Backstage?
+- **SCM integration:** Which credential does Backstage need for a plugin or backend service to access a repository/organization on the SCM system?
+- **Sign-in auth provider:** Who is accessing the portal, and which Backstage User identity should Backstage map that external identity to?
 
-Ví dụ, portal đọc `catalog-info.yaml` từ một repository private. Backend cần credential có quyền đọc repository. Khi một kỹ sư mở portal, họ lại cần đăng nhập bằng tài khoản tổ chức và được ánh xạ thành `user:default/alex`. Token đọc repository không tự chứng minh người dùng là Alex; OAuth login của Alex cũng không tự cấp quyền cho mọi tác vụ backend đọc hoặc ghi repository.
+For example, the portal reads `catalog-info.yaml` from a private repository. The backend needs a credential with repository read permissions. When an engineer opens the portal, they sign in with their organizational account and get mapped to `user:default/alex`. A repository-reading token does not prove the user is Alex; Alex's OAuth login does not automatically grant permission for every backend task to read or write repositories.
 
-**Cần phân biệt mục đích sử dụng, danh tính mà credential đại diện và nơi credential được tiêu thụ.** Một số cấu hình có thể dùng chung nền tảng hoặc cùng một ứng dụng OAuth/GitHub App, nhưng không vì thế mà hai luồng trở thành một.
+**You must distinguish the intended purpose, the identity a credential represents, and where it is consumed.** Some configurations may share the same platform or the same OAuth/GitHub App, but that does not merge the two flows into one.
 
-## 2. Ba lớp truy cập cần nhận diện
+## 2. Three access layers to recognize
 
-Trong một Backstage portal có tích hợp SCM, thường gặp ba lớp:
+In a Backstage portal with SCM integration, three layers commonly appear:
 
-| Lớp | Credential đại diện cho ai? | Mục đích | Nơi cấu hình/tiêu thụ điển hình |
+| Layer | Who does the credential represent? | Purpose | Typical config/consumption site |
 | --- | --- | --- | --- |
-| **Backend SCM integration credential** | Backstage service hoặc GitHub App installation | Đọc nội dung, discovery, publish hoặc thao tác SCM theo quyền đã cấp | `integrations.*`, backend integration/connection services |
-| **Auth provider credential** | Ứng dụng Backstage khi thực hiện OAuth/OIDC flow với nhà cung cấp | Xác thực người dùng hoặc xin quyền truy cập tài nguyên bên thứ ba | `auth.providers.*`, Auth backend |
-| **User-delegated SCM credential** | Người dùng đang đăng nhập | Thực hiện một số thao tác SCM thay mặt người dùng | `ScmAuthApi`, OAuth API và các plugin frontend như Repository Picker |
+| **Backend SCM integration credential** | Backstage service or GitHub App installation | Reads content, runs discovery, publishes, or performs SCM operations per granted permissions | `integrations.*`, backend integration/connection services |
+| **Auth provider credential** | Backstage application performing an OAuth/OIDC flow with a provider | Authenticates users or requests third-party resource access | `auth.providers.*`, Auth backend |
+| **User-delegated SCM credential** | The currently signed-in user | Performs certain SCM operations on behalf of the user | `ScmAuthApi`, OAuth APIs, and frontend plugins like Repository Picker |
 
-Một Backstage identity token lại là một loại token khác: nó xác định danh tính và ownership claims của người dùng **bên trong Backstage**. Không nên nhầm token này với access token dùng để gọi GitHub/GitLab.
+A Backstage identity token is yet another type of token: it asserts the user's identity and ownership claims **inside Backstage**. Do not confuse this token with an access token used to call GitHub/GitLab.
 
 ~~~mermaid
 flowchart TD
-    Dev[Developer] -->|Đăng nhập OAuth| Auth[Backstage Auth Provider]
+    Dev[Developer] -->|OAuth sign-in| Auth[Backstage Auth Provider]
     Auth -->|Sign-in resolver| Identity[Backstage User Identity]
     Identity --> Portal[Backstage Portal]
     Portal -->|Backend service credential| SCM[GitHub / GitLab / Bitbucket]
-    Portal -->|User-delegated credential qua ScmAuthApi| SCM
+    Portal -->|User-delegated credential via ScmAuthApi| SCM
     Integration[SCM Integration Config] -->|Token / App installation| SCM
 ~~~
 
-Sơ đồ thể hiện các luồng khái niệm. Một số plugin chỉ dùng credential backend; một số giao diện có thể yêu cầu quyền được ủy quyền từ người dùng; một provider OAuth có thể hỗ trợ cả sign-in và access delegation nếu được cấu hình phù hợp.
+The diagram illustrates the conceptual flows. Some plugins only use backend credentials; some UI components may request user-delegated permissions; a single OAuth provider can support both sign-in and access delegation if properly configured.
 
-## 3. SCM integration: credential để Backstage đọc hoặc ghi dữ liệu SCM
+## 3. SCM integration: credentials for Backstage to read or write SCM data
 
-SCM integrations được khai báo ở cấp gốc của `app-config.yaml`, dưới khóa `integrations`. Các package Backstage và plugin có thể dùng chúng để đọc hoặc xuất bản dữ liệu qua nhà cung cấp bên ngoài.
+SCM integrations are declared at the root level of `app-config.yaml`, under the `integrations` key. Backstage packages and plugins can use them to read or publish data through external providers.
 
-Ví dụ GitHub public hoặc private:
+Public or private GitHub example:
 
 ~~~yaml
 integrations:
@@ -61,9 +61,9 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Đây là cấu hình cho **GitHub integration**, không phải cấu hình đăng nhập người dùng. Token được cấp cho backend để các thành phần có hỗ trợ GitHub integration sử dụng khi truy cập host phù hợp.
+This is a **GitHub integration** configuration, not a user sign-in configuration. The token is supplied to the backend so components supporting GitHub integration can use it when accessing matching hosts.
 
-Với GitHub Enterprise:
+For GitHub Enterprise:
 
 ~~~yaml
 integrations:
@@ -74,32 +74,32 @@ integrations:
       token: ${GHE_TOKEN}
 ~~~
 
-Các trường `host`, `apiBaseUrl`, `rawBaseUrl` và `token` giúp Backstage nhận diện SCM host và cách truy cập API/raw content. Cần dùng URL chính xác theo cấu hình GitHub Enterprise của tổ chức.
+The `host`, `apiBaseUrl`, `rawBaseUrl`, and `token` fields help Backstage identify the SCM host and access API/raw content. Use exact URLs matching your organization's GitHub Enterprise setup.
 
-### 3.1. Integration credential được dùng ở đâu?
+### 3.1. Where are integration credentials used?
 
-Các ví dụ sử dụng phổ biến:
+Common usages:
 
-- **Catalog URL reader:** đọc `catalog-info.yaml` hoặc tệp descriptor từ repository private.
-- **Catalog discovery/import:** tìm repository, lấy metadata và đăng ký entity theo quy trình import.
-- **TechDocs:** đọc nội dung tài liệu từ SCM trong pipeline build hoặc publishing, tùy cấu hình.
-- **Software Templates / Scaffolder:** tạo repository, đẩy nội dung khởi tạo, tạo pull request hoặc cấu hình repository theo action được dùng.
-- **Plugin SCM/DevOps khác:** đọc commit, branch, pull request hoặc metadata repository nếu plugin tích hợp với provider đó.
+- **Catalog URL reader:** reads `catalog-info.yaml` or descriptor files from private repositories.
+- **Catalog discovery/import:** discovers repositories, fetches metadata, and registers entities through the import workflow.
+- **TechDocs:** reads documentation content from SCM during build or publishing pipelines, depending on configuration.
+- **Software Templates / Scaffolder:** creates repositories, pushes starter content, creates pull requests, or configures repositories per the actions used.
+- **Other SCM/DevOps plugins:** read commits, branches, pull requests, or repository metadata if the plugin integrates with that provider.
 
-Không phải mọi plugin đều tự động sử dụng mọi loại integration. Cần kiểm tra tài liệu và cơ chế credential mà plugin cụ thể hỗ trợ.
+Not every plugin automatically uses every integration type. Check the documentation and credential mechanism supported by each specific plugin.
 
-### 3.2. Chọn token hay GitHub App?
+### 3.2. Choosing a token or GitHub App?
 
-Với GitHub, Backstage hỗ trợ Personal Access Token (PAT) và GitHub App cho backend integration.
+For GitHub, Backstage supports Personal Access Tokens (PATs) and GitHub Apps for backend integration.
 
-| Cách xác thực | Đặc điểm | Khi phù hợp |
+| Authentication method | Characteristics | When appropriate |
 | --- | --- | --- |
-| PAT | Thiết lập nhanh, quyền phụ thuộc tài khoản/token và scope được cấp | Thử nghiệm hoặc một tích hợp nhỏ có phạm vi kiểm soát |
-| GitHub App | Có installation, permission theo repository/organization, token cài đặt có vòng đời riêng | Tích hợp production cần quyền rõ ràng, quản lý theo tổ chức và giới hạn phạm vi |
+| PAT | Quick to set up; permissions depend on account/token and granted scopes | Testing or a small, tightly scoped integration |
+| GitHub App | Has installations, per-repository/organization permissions, and installation tokens with separate lifecycles | Production integrations needing clear permissions, org-level management, and tight scoping |
 
-GitHub App thường phù hợp hơn cho tích hợp backend quy mô tổ chức vì quyền có thể được giới hạn theo installation và repository. Backstage dùng thông tin App để lấy installation token; App credential tĩnh không phải installation token dùng trực tiếp cho mọi API call.
+A GitHub App is generally better suited for organization-scale backend integrations because permissions can be scoped per installation and repository. Backstage uses App credentials to obtain installation tokens; static App credentials are not installation tokens used directly for every API call.
 
-Ví dụ cấu hình App credential qua tệp include:
+Example configuring App credentials via an include file:
 
 ~~~yaml
 integrations:
@@ -109,24 +109,24 @@ integrations:
         - $include: ./secrets/github-app-credentials.yaml
 ~~~
 
-Tệp được include chứa dữ liệu nhạy cảm và không được commit vào version control. Có thể dùng secret manager hoặc biến môi trường để cấp các trường cần thiết. Không ghi private key, client secret hoặc token thật vào ví dụ, tài liệu hoặc log.
+The included file contains sensitive data and must not be committed to version control. You can use a secret manager or environment variables to supply the required fields. Never place private keys, client secrets, or real tokens in examples, documentation, or logs.
 
-### 3.3. Phạm vi quyền của integration
+### 3.3. Integration permission scope
 
-Token cần đúng quyền cho tác vụ, không nên cấp quyền rộng chỉ để “cho chắc”.
+Tokens must have the right permissions for the task rather than broad permissions "just in case."
 
-Ví dụ:
+For example:
 
-- Đọc Component metadata từ repository private cần quyền đọc repository tương ứng.
-- Đọc Users/Groups hoặc dữ liệu organization cần quyền đọc tổ chức phù hợp.
-- Publish template có thể cần quyền ghi repository; nếu template tạo GitHub Actions workflow, có thể cần thêm quyền liên quan tới workflow.
-- Tạo pull request hoặc cập nhật repository phải được cấp quyền ghi tương ứng.
+- Reading Component metadata from private repositories requires the corresponding repository read permission.
+- Reading Users/Groups or organization data requires appropriate organization read permission.
+- Template publishing may require repository write permission; if a template creates GitHub Actions workflows, workflow-related permissions may also be needed.
+- Creating pull requests or updating repositories must be granted the corresponding write permissions.
 
-Scope/permission chính xác phụ thuộc loại token, loại GitHub App/PAT, provider và action được sử dụng. Hãy dùng tài liệu của provider để xác định quyền tối thiểu.
+Exact scopes/permissions depend on token type, GitHub App/PAT type, provider, and actions used. Consult provider documentation to determine least-privilege permissions.
 
-## 4. Auth provider: xác thực người dùng và tạo Backstage identity
+## 4. Auth provider: authenticating users and creating a Backstage identity
 
-Authentication provider được khai báo dưới `auth.providers`. Với GitHub:
+Authentication providers are declared under `auth.providers`. For GitHub:
 
 ~~~yaml
 auth:
@@ -141,16 +141,16 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Đây là cấu hình cho **GitHub authentication provider**. `clientId` và `clientSecret` được dùng trong OAuth flow; callback URL phải khớp cấu hình của ứng dụng OAuth/GitHub App tại phía GitHub. Giá trị `environment` chọn block cấu hình tương ứng.
+This is a **GitHub authentication provider** configuration. `clientId` and `clientSecret` are used in the OAuth flow; the callback URL must match the OAuth/GitHub App configuration on GitHub. The `environment` value selects the matching configuration block.
 
-Khi người dùng đăng nhập, luồng khái quát:
+When a user signs in, the high-level flow is:
 
-1. Frontend hiển thị lựa chọn đăng nhập GitHub.
-2. Auth backend khởi tạo OAuth flow và chuyển người dùng tới GitHub.
-3. GitHub xác thực người dùng, sau đó chuyển kết quả về callback của Backstage.
-4. Auth provider xác minh phản hồi và trả profile/identity bên ngoài.
-5. **Sign-in resolver** ánh xạ danh tính bên ngoài thành User identity trong Backstage.
-6. Auth backend phát Backstage token; frontend sử dụng token đó khi gọi API Backstage.
+1. Frontend displays the GitHub sign-in option.
+2. Auth backend initiates the OAuth flow and redirects the user to GitHub.
+3. GitHub authenticates the user and redirects the result back to Backstage's callback.
+4. Auth provider verifies the response and returns the external profile/identity.
+5. **Sign-in resolver** maps the external identity to a User identity in Backstage.
+6. Auth backend issues a Backstage token; the frontend uses that token when calling Backstage APIs.
 
 ~~~mermaid
 sequenceDiagram
@@ -159,24 +159,24 @@ sequenceDiagram
     participant A as Auth Backend
     participant G as GitHub
     participant C as Software Catalog
-    U->>F: Chọn Sign in with GitHub
-    F->>A: Bắt đầu OAuth flow
+    U->>F: Select Sign in with GitHub
+    F->>A: Start OAuth flow
     A->>G: Authorization request
-    G->>U: Xác thực / đồng ý quyền
-    U->>G: Hoàn tất
+    G->>U: Authenticate / consent
+    U->>G: Complete
     G->>A: OAuth callback
-    A->>A: Xác minh profile
-    A->>C: Resolver tìm User (nếu dùng Catalog)
+    A->>A: Verify profile
+    A->>C: Resolver looks up User (if using Catalog)
     C-->>A: User entity / ownership
     A-->>F: Backstage identity token
-    F-->>U: Hiển thị portal
+    F-->>U: Render portal
 ~~~
 
-### 4.1. Sign-in resolver không phải SCM integration
+### 4.1. A sign-in resolver is not an SCM integration
 
-Resolver quyết định danh tính bên ngoài tương ứng với user nào trong Backstage. Ví dụ, resolver có thể dùng GitHub user ID để tìm User entity có annotation tương ứng, hoặc dùng một thuộc tính profile phù hợp theo chính sách tổ chức.
+A resolver determines which Backstage user corresponds to an external identity. For example, a resolver may use the GitHub user ID to find a User entity with a matching annotation, or use a suitable profile attribute per organizational policy.
 
-Với resolver `userIdMatchingUserEntityAnnotation`, User entity cần có annotation `github.com/user-id` chứa GitHub user ID ổn định. Ví dụ minh họa:
+With the `userIdMatchingUserEntityAnnotation` resolver, the User entity needs the `github.com/user-id` annotation containing the stable GitHub user ID. Illustrative example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -192,39 +192,39 @@ spec:
     - team-platform
 ~~~
 
-Giá trị `1234567` chỉ là ví dụ; cần lấy ID thật từ GitHub và bảo đảm annotation được quản lý từ nguồn dữ liệu tổ chức đáng tin cậy.
+`1234567` is an example value; use the real ID from GitHub and ensure annotations are managed from a trusted organizational data source.
 
-Backstage identity thường gồm:
+A Backstage identity typically consists of:
 
-- **User entity reference:** định danh người dùng trong Catalog, ví dụ `user:default/alex`.
-- **Ownership references:** các entity mà người dùng được xem là sở hữu, ví dụ chính User và các Group họ thuộc về.
+- **User entity reference:** identifies the user in the Catalog, such as `user:default/alex`.
+- **Ownership references:** entities the user is considered to own, such as the User itself and the Groups they belong to.
 
-Backstage token xác định người dùng trong hệ sinh thái Backstage. Nó không phải token GitHub dùng để clone repository hoặc gọi GitHub REST API.
+A Backstage token identifies the user within the Backstage ecosystem. It is not a GitHub token for cloning repositories or calling the GitHub REST API.
 
-Với GitHub, resolver dựa trên immutable user ID thường an toàn hơn việc chỉ ghép username có thể thay đổi. Nếu dùng email, phải bảo đảm email được provider xác minh hoặc đến từ nguồn tổ chức đáng tin cậy; chỉ tìm được một User entity có email giống nhau chưa đủ để chứng minh người đăng nhập sở hữu email đó.
+For GitHub, resolvers based on immutable user IDs are generally safer than matching mutable usernames alone. If using email, ensure the email is verified by the provider or sourced from a trusted organizational directory; simply finding a User entity with the same email is insufficient to prove the signing-in user owns that email.
 
-### 4.2. Auth provider có thể dùng cho access delegation mà không dùng sign-in
+### 4.2. An auth provider can be used for access delegation without sign-in
 
-Đây là điểm dễ nhầm: auth provider trong Backstage phục vụ hai mục đích:
+This is a common source of confusion: auth providers in Backstage serve two purposes:
 
-1. **Sign-in và xác định danh tính người dùng.**
-2. **Access delegation:** lấy quyền truy cập tài nguyên bên thứ ba thay mặt người dùng.
+1. **Sign-in and user identity resolution.**
+2. **Access delegation:** obtaining permission to access third-party resources on behalf of the user.
 
-Theo mặc định, auth provider được cấu hình cho access delegation. Muốn dùng nó để đăng nhập, phải bật sign-in và cấu hình resolver. Vì vậy, sự hiện diện của `auth.providers.github` không tự động có nghĩa GitHub đang là phương thức đăng nhập của portal.
+By default, an auth provider is configured for access delegation. To use it for sign-in, you must enable sign-in and configure a resolver. Therefore, the presence of `auth.providers.github` does not automatically mean GitHub is the portal's login method.
 
-Một provider có thể được dùng để cấp quyền truy cập tới GitHub khi người dùng chọn repository, trong khi phương thức đăng nhập chính của Backstage lại là Azure, Okta hoặc một IdP khác.
+A provider can be used to grant access to GitHub when users select repositories, while Backstage's primary login method is Azure, Okta, or another IdP.
 
-## 5. `ScmAuthApi`: cầu nối giữa user auth và thao tác SCM
+## 5. `ScmAuthApi`: the bridge between user auth and SCM operations
 
-Ngoài backend integration credential, một số luồng frontend cần thực hiện thao tác SCM theo quyền của người dùng hiện tại. Ví dụ:
+Beyond backend integration credentials, some frontend flows must perform SCM operations under the current user's permissions. For example:
 
-- Repository Picker trong Scaffolder cần liệt kê repository mà người dùng có thể truy cập.
-- Catalog Import cho phép người dùng duyệt và chọn repository để import.
-- Một plugin frontend cần lấy credential phù hợp cho SCM URL cụ thể.
+- Repository Picker in Scaffolder needs to list repositories the user can access.
+- Catalog Import lets users browse and select repositories to import.
+- A frontend plugin needs to fetch credentials suitable for a specific SCM URL.
 
-Backstage cung cấp `ScmAuthApi` để yêu cầu credential SCM theo resource đang được truy cập. API này trừu tượng hóa khác biệt giữa GitHub, GitLab, Azure DevOps, Bitbucket Cloud và Bitbucket Server.
+Backstage provides `ScmAuthApi` to request SCM credentials based on the resource being accessed. This API abstracts differences across GitHub, GitLab, Azure DevOps, Bitbucket Cloud, and Bitbucket Server.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~ts
 const credentials = await scmAuthApi.getCredentials({
@@ -232,47 +232,47 @@ const credentials = await scmAuthApi.getCredentials({
 });
 ~~~
 
-Đây là minh họa cách yêu cầu credential cho một SCM URL. Có thể bổ sung `additionalScope.repoWrite` khi tác vụ cần quyền ghi repository; chỉ yêu cầu scope ghi khi thực sự cần. API cũng có các tùy chọn cho trường hợp đăng nhập tùy chọn hoặc mở popup OAuth trực tiếp.
+This illustrates how to request credentials for an SCM URL. You can pass `additionalScope.repoWrite` when an operation requires repository write access; only request write scopes when genuinely needed. The API also provides options for optional sign-in or opening an OAuth popup directly.
 
-### 5.1. `ScmAuthApi` dựa vào auth provider nào?
+### 5.1. Which auth providers does `ScmAuthApi` rely on?
 
-Một implementation của `ScmAuthApi` kết hợp OAuth APIs để lấy credential cho từng SCM. Ví dụ, có thể cấu hình GitHub OAuth API cho GitHub public và một API khác cho GitHub Enterprise host.
+An implementation of `ScmAuthApi` combines OAuth APIs to fetch credentials for each SCM. For instance, you can configure the GitHub OAuth API for public GitHub and another API for a GitHub Enterprise host.
 
-Ở New Frontend System, cấu hình mặc định có thể được đăng ký tự động cho các SCM provider phổ biến. Với ứng dụng legacy hoặc ứng dụng cần giới hạn/custom provider, có thể phải đăng ký `ScmAuthApi` factory tường minh. Hãy kiểm tra tài liệu theo frontend system và phiên bản Backstage của dự án.
+In the New Frontend System, default configurations may be registered automatically for common SCM providers. For legacy apps or apps needing to restrict/customize providers, you may need to register the `ScmAuthApi` factory explicitly. Check the documentation for your project's frontend system and Backstage version.
 
-Điều quan trọng:
+Key distinctions:
 
-- `integrations.github.token` là credential backend integration.
-- `auth.providers.github` cấu hình OAuth provider.
-- `ScmAuthApi` dùng auth API để lấy credential SCM theo user/resource khi plugin yêu cầu.
+- `integrations.github.token` is a backend integration credential.
+- `auth.providers.github` configures the OAuth provider.
+- `ScmAuthApi` uses auth APIs to obtain user/resource-scoped SCM credentials when requested by plugins.
 
-Ba khái niệm có thể phối hợp nhưng không thay thế cho nhau.
+The three concepts work together but do not replace each other.
 
-### 5.2. Khi nào dùng backend integration, khi nào dùng user delegation?
+### 5.2. When to use backend integration vs. user delegation?
 
-| Nhu cầu | Hướng credential thường phù hợp | Lý do |
+| Requirement | Typically suitable credential approach | Reason |
 | --- | --- | --- |
-| Backend đọc `catalog-info.yaml` từ repository đã cấu hình | SCM integration | Tác vụ nền cần quyền của service |
-| Backend discovery repository trong organization | SCM integration hoặc provider chuyên dụng | Tác vụ đồng bộ do Backstage service thực hiện |
-| Người dùng chọn repository trong Repository Picker | `ScmAuthApi` và auth provider | Danh sách repository có thể phụ thuộc quyền của người dùng |
-| Scaffolder tạo repository bằng integration account | SCM integration credential | Tác vụ tạo được thực hiện bằng danh tính service |
-| Scaffolder tạo/publish thay mặt người dùng | User-delegated credential nếu action hỗ trợ | Quyền thao tác gắn với tài khoản người dùng |
-| Người dùng đăng nhập vào Backstage | Auth provider + sign-in resolver | Cần tạo Backstage identity |
+| Backend reads `catalog-info.yaml` from configured repositories | SCM integration | Background task requires service permissions |
+| Backend discovers repositories in an organization | SCM integration or dedicated provider | Sync task executed by Backstage service |
+| User selects a repository in Repository Picker | `ScmAuthApi` and auth provider | Repository list may depend on user's permissions |
+| Scaffolder creates repositories using an integration account | SCM integration credential | Creation task runs under service identity |
+| Scaffolder creates/publishes on behalf of the user | User-delegated credential if supported by action | Operation permissions tied to user account |
+| User signs into Backstage | Auth provider + sign-in resolver | Needs to issue a Backstage identity |
 
-Không phải mọi action Scaffolder đều tự động dùng cùng một nguồn credential. Một số action dùng integration credentials; một số luồng dùng token được cấp qua `ScmAuthApi`; một số plugin có thể hỗ trợ nhiều cách. Hãy đọc yêu cầu credential của action cụ thể.
+Not all Scaffolder actions automatically use the same credential source. Some actions use integration credentials; some flows use tokens granted via `ScmAuthApi`; some plugins support multiple modes. Read the credential requirements of each specific action.
 
-## 6. Đặt hai cấu hình cạnh nhau để không nhầm
+## 6. Placing both configs side by side to avoid confusion
 
-Một ứng dụng có thể có cả hai block:
+An application can contain both blocks:
 
 ~~~yaml
-# Credential backend để đọc/ghi dữ liệu SCM
+# Backend credential for reading/writing SCM data
 integrations:
   github:
     - host: github.com
       token: ${GITHUB_INTEGRATION_TOKEN}
 
-# OAuth provider để xác thực người dùng
+# OAuth provider for authenticating users
 auth:
   environment: production
   providers:
@@ -285,78 +285,78 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Hai nhóm biến môi trường được đặt tên khác nhau có chủ đích:
+The two groups of environment variables are named differently on purpose:
 
-- `GITHUB_INTEGRATION_TOKEN` đại diện credential mà backend dùng để truy cập GitHub theo cấu hình integration.
-- `AUTH_GITHUB_CLIENT_ID` và `AUTH_GITHUB_CLIENT_SECRET` định danh OAuth client dùng trong auth flow.
+- `GITHUB_INTEGRATION_TOKEN` represents the credential the backend uses to access GitHub via the integration config.
+- `AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET` identify the OAuth client used in the auth flow.
 
-Trong production, hãy cấp các secret này qua secret manager hoặc hệ thống quản lý secret của nền tảng triển khai. Không commit giá trị thật vào Git, không đưa token backend vào frontend config và không in chúng ra log.
+In production, supply these secrets through a secret manager or your deployment platform's secret system. Never commit real values to Git, never expose backend tokens in frontend config, and never print them to logs.
 
-### 6.1. Dùng GitHub App cho integration
+### 6.1. Using a GitHub App for integration
 
-GitHub App integration có thể được cấu hình riêng với App ID, Client ID, Client Secret, private key và các thông tin liên quan. Backstage dùng thông tin đó để lấy installation token phù hợp. Cấu hình App integration không thay thế sign-in resolver.
+A GitHub App integration can be configured separately with App ID, Client ID, Client Secret, private key, and related details. Backstage uses that information to obtain appropriate installation tokens. An App integration configuration does not replace a sign-in resolver.
 
-Một GitHub App cũng có thể được dùng trong cấu hình auth provider theo hướng dẫn của GitHub provider, nhưng phải phân biệt:
+A GitHub App can also be used in an auth provider configuration per the GitHub provider guide, but you must distinguish:
 
-- App callback và OAuth flow phục vụ người dùng đăng nhập.
-- App installation và repository permissions phục vụ backend integration.
+- App callbacks and OAuth flows serve user sign-in.
+- App installations and repository permissions serve backend integrations.
 
-Các quyền, callback URL và vòng đời token của hai luồng có mục đích khác nhau. Đừng sao chép một block cấu hình rồi giả định nó tự đáp ứng cả hai.
+Permissions, callback URLs, and token lifecycles for the two flows serve different purposes. Never copy one config block and assume it automatically satisfies both.
 
-## 7. Ma trận chọn đúng credential theo tác vụ
+## 7. Matrix for selecting the right credential by task
 
-| Tác vụ | `integrations.*` | `auth.providers.*` | `ScmAuthApi` |
+| Task | `integrations.*` | `auth.providers.*` | `ScmAuthApi` |
 | --- | --- | --- | --- |
-| Đọc repository private trong backend | Thường cần | Không tự thay thế integration | Không nhất thiết |
-| Đăng nhập portal bằng GitHub | Không | Cần | Không |
-| Tạo Backstage User identity | Không | Cần provider + resolver | Không |
-| Đọc repository theo quyền của người dùng trong UI | Có thể không đủ | Cần provider hỗ trợ delegation | Thường là lớp API dùng để lấy credential |
-| Catalog import chọn repository | Backend integration cho đọc/import; UI có thể cần user delegation | Có thể cần provider delegation | Có thể được plugin sử dụng |
-| Publish template bằng service credential | Thường cần | Không nhất thiết | Không nhất thiết |
-| Publish template thay mặt người dùng | Tùy action | Cần provider hỗ trợ access delegation | Có thể được dùng |
+| Read private repositories in backend | Typically required | Does not replace integration | Not necessarily |
+| Sign into portal with GitHub | No | Required | No |
+| Issue Backstage User identity | No | Requires provider + resolver | No |
+| Read repositories under user permissions in UI | May not suffice | Requires provider supporting delegation | Usually the API layer used to obtain credentials |
+| Catalog import selecting repositories | Backend integration for read/import; UI may need user delegation | May need provider delegation | May be used by the plugin |
+| Publish template using service credential | Typically required | Not necessarily | Not necessarily |
+| Publish template on behalf of user | Depends on action | Requires provider supporting access delegation | May be used |
 
-Đây là ma trận định hướng, không phải hợp đồng cứng cho mọi plugin. Cần kiểm tra action, provider và phiên bản cụ thể.
+This is a directional guide rather than a rigid contract for every plugin. Verify specific actions, providers, and versions.
 
-## 8. Quy trình cấu hình tích hợp SCM và đăng nhập
+## 8. Procedure for configuring SCM integration and sign-in
 
-### Bước 1 — Liệt kê tác vụ SCM
+### Step 1 — List SCM tasks
 
-Viết rõ portal cần làm gì: đọc metadata, tìm repository, hiển thị branch/pull request, tạo repository, đẩy mã nguồn, tạo pull request hay đọc trạng thái CI. Tác vụ nào chạy nền, tác vụ nào cần quyền người dùng?
+Clearly list what the portal needs to do: read metadata, discover repositories, display branches/pull requests, create repositories, push code, create pull requests, or read CI status. Which tasks run in the background, and which require user permissions?
 
-### Bước 2 — Chọn SCM integration
+### Step 2 — Choose the SCM integration
 
-Khai báo host và thông tin endpoint cho GitHub/GitLab/Bitbucket/Azure DevOps trong `integrations.*`. Chọn PAT, GitHub App hoặc cơ chế credential được provider hỗ trợ. Xác định phạm vi organization/repository và permission tối thiểu.
+Declare hosts and endpoints for GitHub/GitLab/Bitbucket/Azure DevOps under `integrations.*`. Select PAT, GitHub App, or a credential mechanism supported by the provider. Define organization/repository scopes and minimum permissions.
 
-### Bước 3 — Cấu hình auth provider
+### Step 3 — Configure the auth provider
 
-Chọn IdP hoặc provider dùng để xác thực người dùng. Khai báo `auth.providers.<provider>.<environment>`, callback URL và client credential theo tài liệu provider. Nếu dùng provider cho sign-in, cấu hình sign-in resolver để ánh xạ identity ngoài thành User identity trong Backstage.
+Select the IdP or provider for authenticating users. Declare `auth.providers.<provider>.<environment>`, callback URLs, and client credentials per provider docs. If using the provider for sign-in, configure sign-in resolvers to map external identities to Backstage User identities.
 
-### Bước 4 — Cấu hình user-delegated SCM access nếu cần
+### Step 4 — Configure user-delegated SCM access if needed
 
-Nếu Repository Picker hoặc plugin cần truy cập SCM theo quyền người dùng, kiểm tra `ScmAuthApi` và provider API tương ứng. Đảm bảo frontend có provider API, auth backend đã đăng ký provider và scope đủ cho tác vụ.
+If Repository Picker or plugins need SCM access under user permissions, verify `ScmAuthApi` and the corresponding provider APIs. Ensure the frontend has the provider API, the auth backend has registered the provider, and scopes suffice for the tasks.
 
-### Bước 5 — Kiểm tra cấu hình và quyền
+### Step 5 — Validate configuration and permissions
 
-- Chạy `yarn backstage-cli config:check --strict`.
-- Xác nhận host trong URL khớp cấu hình integration.
-- Kiểm tra quyền đọc/ghi thực tế trên repository thử nghiệm.
-- Kiểm tra OAuth callback, scope và resolver.
-- Kiểm tra user được ánh xạ tới đúng Catalog entity và ownership claims.
-- Thử tác vụ bằng tài khoản người dùng có quyền thấp nhất cần thiết.
+- Run `yarn backstage-cli config:check --strict`.
+- Confirm URL hosts match integration configuration.
+- Test actual read/write permissions on a test repository.
+- Verify OAuth callbacks, scopes, and resolvers.
+- Verify users map to the right Catalog entities and ownership claims.
+- Test operations with a user account holding the lowest necessary permissions.
 
-### Bước 6 — Vận hành và xoay vòng credential
+### Step 6 — Operate and rotate credentials
 
-Theo dõi hạn PAT, GitHub App key, OAuth client secret và quyền cài đặt. Có người chịu trách nhiệm, quy trình thay thế secret, kiểm tra sau xoay vòng và thu hồi credential cũ. Không để token tồn tại vô thời hạn hoặc dùng chung một token cá nhân của nhân viên đã nghỉ việc.
+Monitor expirations for PATs, GitHub App keys, OAuth client secrets, and installation permissions. Assign owners, define secret replacement workflows, verify post-rotation health, and revoke old credentials. Never leave tokens valid indefinitely or rely on a shared personal token belonging to a departed employee.
 
-## 9. Ví dụ end-to-end: đọc Catalog metadata và cho người dùng đăng nhập
+## 9. End-to-end example: reading Catalog metadata and enabling user sign-in
 
-Giả sử công ty Acme có GitHub Enterprise tại `ghe.acme.example`. Portal cần:
+Suppose Acme Corp runs GitHub Enterprise at `ghe.acme.example`. The portal needs to:
 
-1. Đọc `catalog-info.yaml` từ repository private.
-2. Cho kỹ sư đăng nhập bằng GitHub Enterprise.
-3. Khi tạo dự án, cho phép chọn repository mà kỹ sư có quyền truy cập.
+1. Read `catalog-info.yaml` from private repositories.
+2. Let engineers sign in using GitHub Enterprise.
+3. When creating projects, allow choosing repositories the engineer has access to.
 
-### 9.1. SCM integration cho backend
+### 9.1. SCM integration for backend
 
 ~~~yaml
 integrations:
@@ -367,9 +367,9 @@ integrations:
       token: ${GHE_BACKSTAGE_READ_TOKEN}
 ~~~
 
-Credential này được cấp quyền đọc repository cần import. Nếu Scaffolder cần ghi bằng service identity, hãy dùng credential/installation có quyền ghi được giới hạn riêng theo nhu cầu.
+This credential is granted read permissions for repositories to be imported. If Scaffolder needs to write under a service identity, use a credential/installation with write permissions scoped separately as needed.
 
-### 9.2. Auth provider cho đăng nhập
+### 9.2. Auth provider for sign-in
 
 ~~~yaml
 auth:
@@ -385,67 +385,67 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Callback URL trong cấu hình ứng dụng OAuth/GitHub App phải trỏ tới auth backend tương ứng. Cấu hình resolver cần khớp annotation định danh GitHub user trên User entity trong Catalog. Tên trường và resolver cụ thể phải được đối chiếu với tài liệu GitHub provider đang dùng.
+The callback URL in the OAuth/GitHub App configuration must point to the corresponding auth backend. The resolver config must match the GitHub user-identifying annotation on User entities in the Catalog. Verify exact field names and resolvers against the GitHub provider docs in use.
 
 ### 9.3. User-delegated repository selection
 
-Repository Picker cần credential của người dùng hiện tại. Frontend cần `ScmAuthApi` được cấu hình với GitHub Enterprise auth API tương ứng với host `ghe.acme.example`. Auth backend cần provider phù hợp và scope đủ để đọc danh sách repository mà người dùng được phép xem.
+Repository Picker requires the current user's credential. The frontend needs `ScmAuthApi` configured with the GitHub Enterprise auth API matching host `ghe.acme.example`. The auth backend needs the corresponding provider and sufficient scopes to list repositories the user is permitted to see.
 
-Nếu chỉ cấu hình `integrations.github.token`, Repository Picker không tự động biết tài khoản người dùng nào đang chọn repository. Nếu chỉ cấu hình OAuth sign-in, backend Catalog URL reader cũng không tự động có quyền đọc mọi repository private. Cần cấu hình đúng cả luồng mà tác vụ thực tế sử dụng.
+If only `integrations.github.token` is configured, Repository Picker will not automatically know which user account is selecting repositories. If only OAuth sign-in is configured, the backend Catalog URL reader does not automatically gain read access to every private repository. You must properly configure every flow actually used by your tasks.
 
-## 10. Chẩn đoán lỗi theo triệu chứng
+## 10. Troubleshooting by symptom
 
-| Triệu chứng | Lớp cần kiểm tra trước | Câu hỏi điều tra |
+| Symptom | Layer to check first | Investigation questions |
 | --- | --- | --- |
-| Catalog không đọc được file từ repository private | `integrations.*` | Host có khớp URL? Token/App có quyền đọc repo? URL raw/API đúng? |
-| Catalog discovery không tìm thấy repository | Integration/discovery provider | Token có quyền organization? Provider có lọc org/repo? Host mapping đúng? |
-| Người dùng không đăng nhập được | `auth.providers.*` và auth backend | Callback, client ID/secret, provider module và `signIn` config có đúng? |
-| Đăng nhập thành công nhưng không resolve identity | Sign-in resolver và Catalog User | User entity có tồn tại? Annotation/user ID có khớp? Resolver có dùng đúng thuộc tính? |
-| Repository Picker không liệt kê repo | `ScmAuthApi` và user delegation | Frontend API factory/provider có host phù hợp? OAuth scope có đủ? |
-| Scaffolder tạo repository thất bại | Credential của action cụ thể | Action dùng integration token hay user token? Có quyền tạo repo/branch/workflow? |
-| Đọc được repo public nhưng không đọc được repo private | Integration credential | Token có được gắn đúng host? Permission có bao phủ repository? |
-| GitHub API rate limit hoặc 403 | Token/App permissions | Token hết hạn? App đã được cài vào org/repo? Permission và quota có phù hợp? |
-| GitHub Enterprise không kết nối được | Host/API/raw URL | `host`, `apiBaseUrl`, `rawBaseUrl`, TLS và DNS có đúng? |
+| Catalog cannot read file from private repo | `integrations.*` | Does host match URL? Does Token/App have repo read access? Are raw/API URLs accurate? |
+| Catalog discovery finds no repositories | Integration/discovery provider | Does token have org permissions? Is provider filtering org/repo? Is host mapping right? |
+| Users cannot sign in | `auth.providers.*` and auth backend | Are callback, client ID/secret, provider module, and `signIn` config correct? |
+| Login succeeds but fails to resolve identity | Sign-in resolver and Catalog User | Does User entity exist? Do annotation/user ID match? Does resolver check the right attribute? |
+| Repository Picker lists no repos | `ScmAuthApi` and user delegation | Does frontend API factory/provider match host? Are OAuth scopes sufficient? |
+| Scaffolder fails to create repository | Specific action's credentials | Does action use integration token or user token? Does it have repo/branch/workflow create rights? |
+| Reads public repos but fails on private repos | Integration credential | Is token attached to the right host? Do permissions cover the repository? |
+| GitHub API rate limit or 403 | Token/App permissions | Is token expired? Is App installed on org/repo? Are permissions and quotas appropriate? |
+| Cannot connect to GitHub Enterprise | Host/API/raw URLs | Are `host`, `apiBaseUrl`, `rawBaseUrl`, TLS, and DNS accurate? |
 
-Không nên sửa `auth.providers` khi lỗi thực tế là backend không có quyền đọc repository. Tương tự, tăng quyền cho integration token không sửa được lỗi callback hoặc resolver của đăng nhập.
+Do not modify `auth.providers` when the actual error is the backend lacking permission to read a repository. Likewise, increasing integration token permissions will not fix login callback or resolver failures.
 
-## 11. Bảo mật và quản trị credential
+## 11. Security and credential governance
 
-SCM integration credential có thể có quyền đọc hoặc ghi nhiều repository. Nếu bị lộ, tác động có thể lớn hơn một tài khoản người dùng thông thường. Auth client secret cũng là bí mật quan trọng vì có thể ảnh hưởng tới OAuth flow.
+SCM integration credentials may carry read or write permissions across many repositories. If leaked, the blast radius can exceed that of a normal user account. Auth client secrets are also critical secrets because they can affect the OAuth flow.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. **Tách credential theo mục đích:** đọc Catalog, publish template và đăng nhập không nhất thiết dùng cùng một secret.
-2. **Least privilege:** chỉ cấp quyền cho organization/repository và thao tác cần thiết.
-3. **Dùng GitHub App khi phù hợp:** ưu tiên installation và permission theo repository cho backend automation.
-4. **Lưu secret ngoài repository:** dùng secret manager, môi trường triển khai hoặc file mount được bảo vệ.
-5. **Không đưa secret ra frontend:** frontend chỉ nhận cấu hình được đánh dấu frontend-visible; không công khai PAT, private key hoặc client secret.
-6. **Xoay vòng và thu hồi:** đặt lịch hết hạn, giám sát credential sắp hết hạn và thu hồi ngay credential bị lộ.
-7. **Kiểm tra resolver cẩn thận:** resolver là một phần của quyết định ai được phép đăng nhập và họ mang identity/ownership nào.
-8. **Tránh nhiều resolver không cần thiết:** cấu hình nhiều resolver cho cùng provider có thể làm tăng nguy cơ ánh xạ sai tài khoản hoặc account hijacking.
-9. **Không nhầm authentication với authorization:** đăng nhập thành công không tự động cấp quyền publish, deploy hay đọc mọi repository.
+1. **Separate credentials by purpose:** reading the Catalog, publishing templates, and signing in do not need to share the same secret.
+2. **Least privilege:** grant access only for needed organizations/repositories and operations.
+3. **Use GitHub Apps where appropriate:** prefer repository-level installations and permissions for backend automation.
+4. **Store secrets outside repositories:** use a secret manager, runtime environment, or protected mounted files.
+5. **Never expose secrets to the frontend:** the frontend only receives configurations marked frontend-visible; never expose PATs, private keys, or client secrets.
+6. **Rotate and revoke:** enforce expiration schedules, monitor expiring credentials, and revoke compromised credentials immediately.
+7. **Review resolvers carefully:** resolvers help decide who can sign in and which identity/ownership they assume.
+8. **Avoid unnecessary multiple resolvers:** configuring multiple resolvers for the same provider can increase account mismatch or account hijacking risks.
+9. **Do not confuse authentication with authorization:** successful sign-in does not automatically grant permission to publish, deploy, or read every repository.
 
-Backstage Auth bảo vệ các API và identity theo cấu hình của backend. Quyền thực tế tới SCM vẫn do provider SCM quyết định dựa trên credential, installation và permission tương ứng.
+Backstage Auth protects APIs and identities according to backend configuration. Actual access to the SCM is still governed by the SCM provider based on the corresponding credentials, installations, and permissions.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| `integrations.github.token` là token đăng nhập GitHub của người dùng | Đây là credential của backend integration |
-| Có `auth.providers.github` là portal tự động cho phép GitHub sign-in | Muốn sign-in phải cấu hình frontend sign-in page và sign-in resolver |
-| OAuth login thành công thì Catalog backend đọc được mọi repo private | Backend cần integration credential hoặc cơ chế credential được action hỗ trợ |
-| Backstage identity token có thể dùng trực tiếp gọi GitHub API | Đây là token nhận diện người dùng trong Backstage, không phải SCM access token |
-| `ScmAuthApi` và `ScmIntegrationsApi` là một API | Một API lấy credential theo SCM resource; API còn lại cung cấp thông tin tích hợp/host và cấu hình provider |
-| Tất cả Scaffolder action đều dùng cùng một token | Nguồn credential phụ thuộc action và cách cấu hình |
-| Dùng chung một PAT cho mọi plugin sẽ dễ vận hành hơn | Làm tăng blast radius và khó truy vết quyền |
-| Có User entity trong Catalog nghĩa là người đó có quyền GitHub | Catalog identity và SCM permission là hai hệ thống quyền khác nhau |
-| Đổi OAuth client secret sẽ tự đổi token integration | Hai luồng có vòng đời credential khác nhau; phải xoay đúng secret |
+| `integrations.github.token` is the user's GitHub login token | It is a backend integration credential |
+| Having `auth.providers.github` automatically enables GitHub sign-in on the portal | Sign-in requires configuring the frontend sign-in page and sign-in resolvers |
+| Successful OAuth login lets the Catalog backend read every private repo | The backend needs an integration credential or an action-supported credential mechanism |
+| A Backstage identity token can directly call the GitHub API | It identifies users inside Backstage, not an SCM access token |
+| `ScmAuthApi` and `ScmIntegrationsApi` are the same API | One obtains credentials per SCM resource; the other provides integration/host info and provider configs |
+| All Scaffolder actions use the same token | Credential source depends on the action and how it is configured |
+| Sharing one PAT across all plugins is easier to operate | It increases the blast radius and complicates permission auditing |
+| Having a User entity in the Catalog means that person has GitHub permissions | Catalog identity and SCM permissions are two separate authorization systems |
+| Rotating the OAuth client secret automatically updates integration tokens | The two flows have separate credential lifecycles; rotate the right secret |
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài tập A — Phân loại credential
+### Exercise A — Classify credentials
 
-Một Backstage portal có các biến:
+A Backstage portal has these variables:
 
 ~~~text
 GITHUB_INTEGRATION_TOKEN
@@ -454,53 +454,53 @@ AUTH_GITHUB_CLIENT_SECRET
 GHE_APP_PRIVATE_KEY
 ~~~
 
-Yêu cầu:
+Tasks:
 
-1. Phân loại biến nào thuộc SCM integration, biến nào thuộc OAuth/auth provider.
-2. Giải thích vì sao GitHub App private key không phải Backstage user identity token.
-3. Nêu biến nào có thể được dùng để lấy repository content từ backend.
-4. Nêu vì sao không nên đưa bất kỳ token/private key nào vào frontend bundle.
+1. Classify which variables belong to SCM integration and which belong to the OAuth/auth provider.
+2. Explain why a GitHub App private key is not a Backstage user identity token.
+3. State which variables can be used to fetch repository content from the backend.
+4. Explain why no token or private key should ever be included in frontend bundles.
 
-### Bài tập B — Chẩn đoán lỗi Catalog import
+### Exercise B — Diagnose a Catalog import failure
 
-Người dùng đăng nhập Backstage bằng Azure AD. Họ mở Catalog Import, nhập URL một GitHub private repository nhưng không tải được `catalog-info.yaml`.
+A user signs into Backstage using Azure AD. They open Catalog Import, enter a private GitHub repository URL, and fail to load `catalog-info.yaml`.
 
-Yêu cầu:
+Tasks:
 
-1. Vì sao không nên bắt đầu bằng cách thay đổi Azure AD sign-in resolver?
-2. Kiểm tra `integrations.github` những trường nào?
-3. Nếu UI cần duyệt repository theo quyền của người dùng, cần kiểm tra thêm API nào?
-4. Phân biệt credential dùng để backend đọc URL với credential mà Repository Picker yêu cầu.
+1. Why should you not start troubleshooting by changing the Azure AD sign-in resolver?
+2. Which fields under `integrations.github` should be checked?
+3. If the UI needs to browse repositories under the user's permissions, which additional API must be checked?
+4. Distinguish the credential used by the backend to read the URL from the credential requested by Repository Picker.
 
-### Bài tập C — Thiết kế sign-in resolver
+### Exercise C — Design a sign-in resolver
 
-Tổ chức dùng GitHub Enterprise để đăng nhập. Catalog có User entity và annotation chứa GitHub user ID.
+An organization uses GitHub Enterprise for sign-in. The Catalog contains User entities with annotations holding GitHub user IDs.
 
-Yêu cầu:
+Tasks:
 
-1. Mô tả OAuth callback và vai trò của auth backend.
-2. Chọn resolver phù hợp dựa trên immutable user ID.
-3. Giải thích Backstage identity token chứa thông tin gì.
-4. Nêu rủi ro nếu chỉ ghép email chưa xác minh để tìm User entity.
+1. Describe the OAuth callback and the role of the auth backend.
+2. Select an appropriate resolver based on an immutable user ID.
+3. Explain what information a Backstage identity token contains.
+4. State the risk of matching unverified email addresses alone to look up User entities.
 
-### Bài tập D — Phân quyền publish template
+### Exercise D — Scope permissions for template publishing
 
-Software Template tạo repository và workflow. Nhóm nền tảng cân nhắc dùng integration PAT hoặc token người dùng.
+A Software Template creates repositories and workflows. The platform team considers using an integration PAT or user tokens.
 
-Yêu cầu:
+Tasks:
 
-1. Xác định action nào cần quyền đọc, quyền tạo repository và quyền ghi workflow.
-2. So sánh service credential với user-delegated credential.
-3. Đề xuất cách dùng GitHub App và giới hạn repository installation.
-4. Nêu cách xoay vòng credential mà không làm gián đoạn các template đang hoạt động.
+1. Identify which actions need read permission, repository creation permission, and workflow write permission.
+2. Compare service credentials with user-delegated credentials.
+3. Propose how to use a GitHub App and restrict repository installations.
+4. Outline how to rotate credentials without disrupting active templates.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-`integrations.*` mô tả cách Backstage kết nối với SCM để đọc hoặc xuất bản dữ liệu; `auth.providers.*` mô tả cách Backstage thực hiện OAuth/OIDC với một nhà cung cấp danh tính hoặc xin quyền truy cập bên thứ ba. Khi dùng provider cho đăng nhập, cần cấu hình sign-in resolver để tạo Backstage user identity. Khi plugin cần credential SCM theo quyền người dùng, `ScmAuthApi` là lớp trừu tượng hóa phù hợp.
+`integrations.*` describes how Backstage connects to SCMs to read or publish data; `auth.providers.*` describes how Backstage performs OAuth/OIDC with an identity provider or requests third-party access. When using a provider for sign-in, configure a sign-in resolver to issue Backstage user identities. When plugins require user-scoped SCM credentials, `ScmAuthApi` is the proper abstraction layer.
 
-Trước khi xử lý lỗi, hãy xác định **tác vụ đang thất bại, credential đại diện cho ai và thành phần nào tiêu thụ credential đó**. Phân tách đúng các luồng giúp Catalog đọc repository ổn định, Software Templates publish an toàn và người dùng đăng nhập với identity/ownership chính xác.
+Before troubleshooting failures, identify **which task is failing, who the credential represents, and which component consumes that credential**. Properly separating flows keeps Catalog repository reads reliable, Software Templates publishing securely, and users signing in with accurate identities and ownership.
 
-## Tài liệu chính thức để đối chiếu
+## Official reference documentation
 
 - [Integrations Overview](https://backstage.io/docs/integrations/)
 - [GitHub Locations and Integration Configuration](https://backstage.io/docs/integrations/github/locations/)

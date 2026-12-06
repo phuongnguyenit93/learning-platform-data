@@ -1,21 +1,21 @@
-# Ánh xạ trực tiếp kết quả bằng biểu thức khởi tạo DTO trong JPQL
+# Direct Result Mapping with DTO Constructor Expressions in JPQL
 
-## 1. Vấn đề: truy vấn chỉ cần vài trường nhưng ứng dụng lại tải cả entity
+## 1. Problem: Queries Need Only a Few Fields, Yet the Application Loads Whole Entities
 
-Trong Jakarta Persistence (JPA), câu truy vấn **select p from Product p** thường trả về các entity Product được quản lý trong **persistence context**. Tuy nhiên, nhiều màn hình và API chỉ cần một tập nhỏ các cột: ID, mã sản phẩm, tên, tên danh mục, giá hoặc một số thống kê.
+In Jakarta Persistence (JPA), the query **select p from Product p** typically returns Product entities managed in the **persistence context**. However, many screens and APIs need only a small set of columns: ID, SKU, name, category name, price, or a few statistics.
 
-Ví dụ danh sách sản phẩm chỉ hiển thị:
+For example, a product listing showing only:
 
 ~~~text
 +------+----------+------------------+----------------+-----------+
-| ID   | SKU      | Tên              | Danh mục       | Giá       |
+| ID   | SKU      | Name             | Category       | Price     |
 +------+----------+------------------+----------------+-----------+
-| 101  | KB-001   | Bàn phím cơ      | Phụ kiện       | 890000.00 |
-| 102  | MS-002   | Chuột không dây  | Phụ kiện       | 320000.00 |
+| 101  | KB-001   | Mechanical Key   | Accessories    | 890000.00 |
+| 102  | MS-002   | Wireless Mouse   | Accessories    | 320000.00 |
 +------+----------+------------------+----------------+-----------+
 ~~~
 
-Nếu dùng:
+If you use:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -24,9 +24,9 @@ List<Product> products = em.createQuery(
 ).getResultList();
 ~~~
 
-ứng dụng có thể phải materialize Product như một entity, quản lý identity, theo dõi trạng thái và có khả năng kích hoạt tải thêm các association khi đọc danh mục. Để trả API, service thường lại chuyển Product sang DTO.
+the application may have to materialize Product as an entity, manage identity, track state, and potentially trigger additional association loads when reading the category. To return the API response, the service often converts Product into a DTO anyway.
 
-JPA có một cách khác: **JPQL constructor expression**, hay **biểu thức khởi tạo DTO trực tiếp**:
+JPA offers another approach: **JPQL constructor expressions**, or **direct DTO constructor expressions**:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -40,15 +40,15 @@ from Product p
 left join p.category c
 ~~~
 
-Provider đọc những biểu thức trong danh sách SELECT, sau đó gọi **constructor phù hợp** của ProductRow để tạo object kết quả. Không cần tự lấy từng phần tử của Object[] rồi ép kiểu.
+The provider evaluates the expressions in the SELECT list and calls the **matching constructor** of ProductRow to instantiate each result object. There is no need to extract every `Object[]` element manually and cast it.
 
-> Trọng tâm của bài: dùng **SELECT NEW** trong JPQL để ánh xạ trực tiếp kết quả truy vấn thành DTO, hiểu chính xác chữ ký constructor, cách dùng JOIN, tập hợp, GROUP BY, phân trang và giới hạn của phép projection này.
+> Core focus of this lesson: use **SELECT NEW** in JPQL to map query results directly into DTOs, accurately understand constructor signatures, JOINs, collections, `GROUP BY`, pagination, and the limits of this projection technique.
 
-## 2. DTO là gì và vì sao dùng trong truy vấn?
+## 2. What Is a DTO and Why Use It in Queries?
 
-**Data Transfer Object (DTO)** là object mô tả dữ liệu cần chuyển giữa các tầng hoặc trả về cho một use case. DTO **không cần** được khai báo @Entity và thông thường không có quan hệ quản lý vòng đời với persistence context.
+A **Data Transfer Object (DTO)** is an object describing data transferred between layers or returned for a specific use case. A DTO **does not need** `@Entity` and normally has no lifecycle management relationship with the persistence context.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.catalog.dto;
@@ -64,21 +64,21 @@ public record ProductRow(
 ) {}
 ~~~
 
-Đây là một **Java record** (Java 16+). Record có constructor nhận các component theo đúng thứ tự đã khai báo, cùng accessor như id(), sku() và name(). Với Java cũ, có thể dùng một class thông thường với constructor tương ứng.
+This is a **Java record** (Java 16+). A record provides a constructor accepting its components in the exact declared order, along with accessors like `id()`, `sku()`, and `name()`. In older Java versions, a regular class with a matching constructor can be used.
 
-DTO có thể đem lại lợi ích:
+DTOs can provide clear benefits:
 
-- **Chọn đúng dữ liệu:** tránh mang theo những cột/association không dùng trong danh sách.
-- **Hợp đồng API rõ:** không phơi toàn bộ thuộc tính và quan hệ nội bộ của entity.
-- **Không cần dirty checking cho bản thân DTO:** DTO chỉ là object Java, không phải managed entity.
-- **Giảm mã ánh xạ cơ học:** JPQL dựng DTO trực tiếp thay vì trả Object[] rồi gọi new thủ công.
-- **Dễ tối ưu theo màn hình:** mỗi truy vấn có thể chọn phép JOIN, filter và aggregate phù hợp.
+- **Select exact data:** avoid dragging unused columns and associations into list queries.
+- **Clear API contract:** avoid exposing all internal attributes and relationships of an entity.
+- **No dirty checking for the DTO itself:** the DTO is just a Java object, not a managed entity.
+- **Less boilerplate mapping code:** JPQL builds DTOs directly instead of returning `Object[]` and calling `new` manually.
+- **Easy screen-specific optimization:** each query can pick the exact JOINs, filters, and aggregates it needs.
 
-DTO không phải giải pháp tự động cho mọi vấn đề hiệu năng. Nếu SELECT vẫn chứa nhiều cột, JOIN sai, trả hàng triệu kết quả hoặc query thiếu index, constructor expression không giúp hệ thống nhanh một cách thần kỳ.
+DTOs are not an automatic cure for every performance problem. If the SELECT still pulls many columns, joins improperly, returns millions of rows, or lacks indexes, a constructor expression will not magically make the system fast.
 
-## 3. Mô hình entity làm ví dụ
+## 3. Example Entity Model
 
-Ta dùng Product thuộc một Category; Category có thể có nhiều Product.
+We use `Product` belonging to a `Category`; a `Category` can have many `Product`s.
 
 ~~~text
 Category                           Product
@@ -190,23 +190,23 @@ public enum ProductStatus {
 }
 ~~~
 
-Các class Java trên giả định đã có constructor/factory phục vụ việc tạo dữ liệu test và cấu hình EntityManagerFactory tương ứng. Ví dụ truy vấn chỉ phụ thuộc vào **các thuộc tính được ánh xạ**, không đòi hỏi getter cho mọi field trong DTO.
+The Java classes above assume appropriate constructors/factories exist for test data setup along with matching `EntityManagerFactory` configuration. Query examples depend only on **mapped attributes**, not on getters for every DTO field.
 
-## 4. Cú pháp SELECT NEW trong JPQL
+## 4. SELECT NEW Syntax in JPQL
 
-Cú pháp thường gặp:
+Common syntax:
 
 ~~~jpql
-select new ten.package.DayDuCuaDTO(
-    bieuThuc1,
-    bieuThuc2,
-    bieuThuc3
+select new full.package.NameOfDTO(
+    expression1,
+    expression2,
+    expression3
 )
-from TenEntity alias
-where dieuKien
+from EntityName alias
+where condition
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 String jpql = """
@@ -229,39 +229,39 @@ List<ProductRow> rows = em.createQuery(
  .getResultList();
 ~~~
 
-Đoạn Java dùng text block (Java 15+). Nếu ứng dụng dùng Java cũ hơn, nối chuỗi JPQL hoặc dùng String thông thường. Các import tương ứng: **com.example.catalog.dto.ProductRow**, **com.example.catalog.model.ProductStatus**, **jakarta.persistence.EntityManager** và các lớp Java Collection.
+The Java code uses a text block (Java 15+). If targeting older Java versions, concatenate JPQL strings or use standard strings. Corresponding imports: **com.example.catalog.dto.ProductRow**, **com.example.catalog.model.ProductStatus**, **jakarta.persistence.EntityManager**, and Java collection classes.
 
-### 4.1. Dùng tên entity và thuộc tính Java, không dùng tên bảng/cột SQL
+### 4.1. Use Entity Names and Java Attributes, Not SQL Table/Column Names
 
-Trong JPQL:
+In JPQL:
 
 ~~~jpql
 from Product p
 left join p.category c
 ~~~
 
-**Product** là tên entity của JPA, **category** là thuộc tính ánh xạ của Product, **name** là thuộc tính Java của Category. Không viết SQL như:
+**Product** is the JPA entity name, **category** is the mapped attribute of `Product`, and **name** is the Java attribute of `Category`. Do not write SQL such as:
 
 ~~~sql
--- Đây là SQL, không phải JPQL:
+-- This is SQL, not JPQL:
 FROM products p LEFT JOIN categories c ON p.category_id = c.id
 ~~~
 
-JPQL để provider chuyển đường dẫn quan hệ thành JOIN theo mapping; SQL native dùng tên bảng/cột thật.
+JPQL delegates turning relationship paths into JOINs according to mappings; native SQL uses physical table and column names.
 
-### 4.2. Tên class DTO phải xác định được
+### 4.2. The DTO Class Name Must Be Resolvable
 
-Trong constructor expression JPA chuẩn, nên dùng **tên class được định danh đầy đủ bằng package**:
+In standard JPA constructor expressions, use the **fully qualified class name including package**:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(...)
 ~~~
 
-Không nên trông chờ một alias ngắn như **new ProductRow(...)** được mọi provider tự hiểu qua import Java. Chuỗi JPQL không kế thừa import của class chứa nó. Một số framework/provider có thể hỗ trợ cú pháp mở rộng hoặc rewrite query, nhưng ví dụ portable nên dùng fully qualified class name.
+Do not expect a short name like **new ProductRow(...)** to be resolved automatically by every provider from Java imports. A JPQL string does not inherit the imports of the Java class containing it. Some frameworks/providers support extensions or query rewriting, but portable examples should use the fully qualified class name.
 
-### 4.3. Thứ tự và kiểu của tham số phải khớp constructor
+### 4.3. Argument Order and Types Must Match the Constructor
 
-DTO mẫu:
+Sample DTO:
 
 ~~~java
 public record ProductRow(
@@ -273,25 +273,25 @@ public record ProductRow(
 ) {}
 ~~~
 
-Danh sách SELECT tương ứng:
+Corresponding SELECT list:
 
 ~~~jpql
 new com.example.catalog.dto.ProductRow(
     p.id,       -- Long
     p.sku,      -- String
     p.name,     -- String
-    c.name,     -- String hoặc null
+    c.name,     -- String or null
     p.price     -- BigDecimal
 )
 ~~~
 
-Nếu đảo c.name và p.price, provider không tìm được constructor có kiểu phù hợp ở vị trí thứ tư/thứ năm. Nếu đổi **Long id** thành **Integer id** nhưng mapping entity vẫn là Long, provider cũng có thể báo lỗi khởi tạo.
+If you swap `c.name` and `p.price`, the provider cannot find a constructor matching the fourth and fifth parameter types. If you change **Long id** to **Integer id** while the entity mapping remains `Long`, the provider can likewise raise an instantiation error.
 
-Với các kiểu giống nhau ở nhiều vị trí, query có thể chạy nhưng trả giá trị bị **đảo cột theo ngữ nghĩa**. Ví dụ cả sku và name đều String, đảo vị trí có thể không ném exception nhưng DTO nhận sai trường. Vì vậy constructor expression phải được viết và bảo trì đồng bộ với chữ ký DTO.
+When multiple positions share the same type, the query may still run while returning **semantically swapped columns**. For example, both `sku` and `name` are `String`; swapping their order might not throw an exception, yet the DTO receives values in the wrong fields. Therefore, constructor expressions must be written and maintained in lockstep with the DTO signature.
 
-### 4.4. Constructor phải truy cập được
+### 4.4. The Constructor Must Be Accessible
 
-Với class DTO thông thường, nên khai báo **public class** cùng **public constructor** tương ứng. Ví dụ:
+For ordinary DTO classes, declare a **public class** with a matching **public constructor**. For example:
 
 ~~~java
 package com.example.catalog.dto;
@@ -328,13 +328,13 @@ public final class ProductRow {
 }
 ~~~
 
-Đây là **phương án thay thế record**, không khai báo đồng thời hai class cùng tên/package trong cùng project. Một Java record phù hợp cũng có canonical constructor public khi record public.
+This is an **alternative to the record**, not meant to declare two classes with the same name and package in the same project. A proper Java record also generates a public canonical constructor when the record itself is public.
 
-Một số module Java dùng JPMS; khi đó cần đảm bảo package DTO có khả năng được provider truy cập theo cấu hình modules. Việc provider cố dùng reflection có thể bị giới hạn bởi module boundaries, đặc biệt nếu dùng constructor hoặc class không public.
+Some Java modules use JPMS; in that setup, ensure the DTO package is accessible to the provider under module configuration. Provider reflection can be blocked by module boundaries, especially when using non-public classes or constructors.
 
-## 5. So sánh SELECT NEW với Object[] và Tuple
+## 5. Comparing SELECT NEW with Object[] and Tuple
 
-### 5.1. Cách thủ công với Object[]
+### 5.1. Manual Approach with Object[]
 
 ~~~java
 List<Object[]> result = em.createQuery(
@@ -355,9 +355,9 @@ for (Object[] row : result) {
 }
 ~~~
 
-Cách này có nhiều phép ép kiểu và index vị trí. Khi SELECT thêm hoặc đổi cột, mã ánh xạ dễ bị sai. Nếu nhiều query dùng các cấu trúc khác nhau, việc duy trì index thủ công còn khó hơn.
+This approach involves many casts and positional indexes. Whenever the SELECT adds or reorders columns, the mapping code easily breaks. Across many queries with varying shapes, maintaining positional indexes manually becomes even harder.
 
-### 5.2. Cách dùng Tuple
+### 5.2. Approach with Tuple
 
 ~~~java
 List<Tuple> result = em.createQuery(
@@ -373,9 +373,9 @@ for (Tuple row : result) {
 }
 ~~~
 
-**Tuple** hỗ trợ đọc kết quả theo alias và kiểu, thuận tiện cho những query động. Nhưng service vẫn cần tạo DTO nếu API muốn trả object có kiểu rõ.
+**Tuple** lets you read results by alias and type, which is convenient for dynamic queries. However, the service still needs to construct DTOs if the API wants strongly typed objects.
 
-### 5.3. Cách dùng SELECT NEW
+### 5.3. Approach with SELECT NEW
 
 ~~~java
 List<ProductRow> rows = em.createQuery(
@@ -386,23 +386,23 @@ List<ProductRow> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Không cần Object[] hoặc Tuple trung gian **ở mã ứng dụng**. Provider vẫn thực hiện ánh xạ result set và dựng DTO bên trong.
+No intermediate `Object[]` or `Tuple` is needed **in application code**. The provider still maps the result set and instantiates the DTO internally.
 
-| Đặc điểm | Entity result | Object[] | Tuple | Constructor DTO |
+| Characteristic | Entity result | Object[] | Tuple | Constructor DTO |
 |---|---|---|---|---|
-| Kiểu kết quả | Entity JPA | Object[] | Tuple | DTO/class/record |
-| Entity được managed | Có, nếu select entity | Không đối với scalar arrays | Không đối với scalar Tuple | Không đối với chính DTO |
-| Chỉ chọn vài cột | Không nếu select entity đầy đủ | Có | Có | Có |
-| Ánh xạ theo vị trí | Không cần ở service | Có | Có thể đọc bằng alias | Constructor dùng thứ tự |
-| Mã ép kiểu trong service | Thường không | Nhiều | Ít hơn | Ít |
-| Phù hợp API response | Cần cân nhắc data exposure | Thường phải map | Thường phải map | Thường phù hợp |
-| Thay đổi query và constructor | Không áp dụng | Sửa index thủ công | Sửa alias/mapping | Sửa chữ ký và danh sách SELECT |
+| Result type | JPA Entity | `Object[]` | `Tuple` | DTO/class/record |
+| Entity is managed | Yes, if selecting entity | No for scalar arrays | No for scalar `Tuple` | No for the DTO itself |
+| Select only a few columns | No if selecting full entity | Yes | Yes | Yes |
+| Positional mapping | Not needed in service | Yes | Can read by alias | Constructor uses order |
+| Cast code in service | Usually none | Heavy | Less | Minimal |
+| Fit for API response | Must watch data exposure | Usually requires mapping | Usually requires mapping | Usually fits well |
+| Changing query and constructor | Not applicable | Fix indexes manually | Fix aliases/mapping | Update signature and SELECT list |
 
-**SELECT NEW không làm DTO trở thành entity.** Trừ trường hợp DTO được chính bạn khai báo @Entity và dùng làm entity result theo mapping khác, một class DTO thông thường chỉ là object Java sau query.
+**SELECT NEW does not make the DTO an entity.** Unless you explicitly annotate the DTO as `@Entity` and use it as an entity result in another mapping, a plain DTO class is just a Java object returned from the query.
 
-## 6. JOIN trực tiếp để lấy thông tin từ quan hệ
+## 6. Direct JOINs to Fetch Related Information
 
-Khi DTO cần tên category, JPQL có thể JOIN qua association:
+When a DTO needs the category name, JPQL can JOIN across the association:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -413,7 +413,7 @@ left join p.category c
 where p.status = :status
 ~~~
 
-### 6.1. INNER JOIN và LEFT JOIN khác nhau
+### 6.1. INNER JOIN vs. LEFT JOIN Differ
 
 **INNER JOIN**:
 
@@ -421,7 +421,7 @@ where p.status = :status
 from Product p join p.category c
 ~~~
 
-chỉ trả Product có Category tương ứng thỏa JOIN. Nếu Product.category là optional và null, Product đó bị loại khỏi kết quả.
+returns only Products with a matching Category satisfying the JOIN. If `Product.category` is optional and null, that Product is excluded from results.
 
 **LEFT JOIN**:
 
@@ -429,9 +429,9 @@ chỉ trả Product có Category tương ứng thỏa JOIN. Nếu Product.catego
 from Product p left join p.category c
 ~~~
 
-giữ cả Product không có Category; lúc đó **c.name** trong projection nhận **null**.
+retains Products without a Category; in that case, **c.name** in the projection receives **null**.
 
-Với DTO:
+With the DTO:
 
 ~~~java
 public record ProductRow(
@@ -443,26 +443,26 @@ public record ProductRow(
 ) {}
 ~~~
 
-categoryName là **String có thể null**. Nếu constructor yêu cầu một giá trị không-null hoặc biến đổi categoryName bằng một lời gọi không kiểm tra null, query có thể ném exception khi gặp Product không có Category.
+`categoryName` is a **nullable String**. If the constructor enforces non-null or calls methods on `categoryName` without checking for null, the query will throw an exception on any Product lacking a Category.
 
-### 6.2. Trường hợp cần giá trị thay thế với COALESCE
+### 6.2. Providing Fallback Values with COALESCE
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
     p.id,
     p.sku,
     p.name,
-    coalesce(c.name, 'Chưa phân loại'),
+    coalesce(c.name, 'Uncategorized'),
     p.price
 )
 from Product p left join p.category c
 ~~~
 
-Hàm **COALESCE** trả biểu thức khác null đầu tiên, giúp DTO nhận một chuỗi mặc định khi Category không tồn tại. Đây là một yêu cầu về hợp đồng giao diện; không tự làm thay đổi Product.category trong database.
+The **COALESCE** function returns the first non-null expression, giving the DTO a default string when Category is absent. This satisfies a UI/API contract without altering `Product.category` in the database.
 
-### 6.3. Không đặt filter LEFT JOIN sai chỗ
+### 6.3. Do Not Misplace LEFT JOIN Filters
 
-Ví dụ:
+Example:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -472,27 +472,27 @@ from Product p left join p.category c
 where c.name = :categoryName
 ~~~
 
-Điều kiện **c.name = :categoryName** loại các hàng không có category, khiến kết quả **tương tự INNER JOIN** đối với điều kiện đó. Nếu muốn giữ sản phẩm chưa phân loại, cần thiết kế predicate có chủ đích:
+The condition **c.name = :categoryName** drops rows without a category, making the result **behave like an INNER JOIN** for that predicate. If uncategorized products must still be preserved, design the predicate deliberately:
 
 ~~~jpql
 where c.name = :categoryName or c is null
 ~~~
 
-Trên một số mô hình/query, có thể dùng điều kiện ON ở JOIN hoặc cấu trúc WHERE khác; cần hiểu ngữ nghĩa WHERE sau LEFT JOIN, không giả định LEFT JOIN luôn giữ tất cả hàng bất kể WHERE.
+Depending on the model/query, an `ON` condition on the JOIN or another `WHERE` structure may be used; understand `WHERE` semantics after a `LEFT JOIN` rather than assuming `LEFT JOIN` always preserves all rows regardless of `WHERE`.
 
-### 6.4. Tránh implicit inner join không mong muốn
+### 6.4. Avoid Unintended Implicit Inner Joins
 
-JPQL đường dẫn:
+The JPQL path:
 
 ~~~jpql
 select p.category.name from Product p
 ~~~
 
-có thể dẫn tới **implicit inner join** theo ngữ nghĩa điều hướng single-valued association. Nếu Product.category optional và muốn cả product không có category, dùng **left join p.category c** và chọn **c.name** một cách tường minh.
+can trigger an **implicit inner join** according to single-valued association navigation semantics. If `Product.category` is optional and you want products without categories too, use **left join p.category c** and select **c.name** explicitly.
 
-## 7. WHERE, tham số và ORDER BY với constructor DTO
+## 7. WHERE, Parameters, and ORDER BY with Constructor DTOs
 
-Ví dụ một truy vấn danh sách sản phẩm theo giá:
+Example query listing products by price range:
 
 ~~~java
 String jpql =
@@ -511,45 +511,45 @@ List<ProductRow> rows = em.createQuery(
  .getResultList();
 ~~~
 
-**Lưu ý:** tham số là **giá trị**, không phải tên thuộc tính, tên bảng hoặc hướng ORDER BY tùy ý. Khi xây dựng API tìm kiếm động, không nối thẳng tên cột hoặc chuỗi sort do client gửi vào JPQL mà chưa kiểm soát. Nên dùng whitelist các trường và hướng sắp xếp hợp lệ hoặc Criteria API nếu câu query động phức tạp.
+**Note:** parameters represent **values**, not arbitrary property names, table names, or `ORDER BY` directions. When building dynamic search APIs, never concatenate client-supplied column names or sort strings directly into JPQL without strict control. Use an allowlist of valid fields and sort directions, or use the Criteria API for complex dynamic queries.
 
-### 7.1. Dùng named parameters
+### 7.1. Use Named Parameters
 
 ~~~jpql
 where p.sku = :sku
 ~~~
 
-và:
+and:
 
 ~~~java
 .setParameter("sku", requestedSku)
 ~~~
 
-giúp truyền dữ liệu một cách có kiểu và không cần tự escape chuỗi bằng cách nối literal. Nhưng điều đó không thay thế việc validate độ dài, phạm vi giá hoặc quyền truy cập.
+pass typed data safely without manually escaping strings in concatenated literals. However, this does not replace validating string length, value ranges, or authorization.
 
-### 7.2. Thứ tự ổn định khi phân trang
+### 7.2. Deterministic Ordering When Paginating
 
-Nếu chỉ:
+If you write only:
 
 ~~~jpql
 order by p.price
 ~~~
 
-hai sản phẩm có cùng price không có thứ tự xác định giữa nhau. Khi dùng phân trang, thêm khóa phụ ổn định:
+two products sharing the same price have no deterministic relative order. When paginating, add a stable tie-breaker:
 
 ~~~jpql
 order by p.price asc, p.id asc
 ~~~
 
-nhằm giảm khả năng sản phẩm xuất hiện lặp hoặc bị bỏ sót do thứ tự không ổn định. Nếu dữ liệu bị ghi đồng thời giữa các lần gọi API, phân trang OFFSET vẫn có thể bị dịch chuyển; có thể cân nhắc keyset pagination và cơ chế snapshot/consistency tùy yêu cầu.
+to reduce the chance of products repeating or being skipped due to non-deterministic ordering. If data is modified concurrently between API calls, OFFSET pagination can still drift; consider keyset pagination and appropriate snapshot/consistency guarantees when needed.
 
-## 8. Biểu thức tính toán trong constructor
+## 8. Computed Expressions Inside Constructors
 
-Constructor expression không bị giới hạn ở việc chọn field nguyên bản. Có thể truyền các biểu thức scalar phù hợp với JPQL và kiểu constructor.
+Constructor expressions are not restricted to selecting raw fields. You can pass scalar expressions compatible with JPQL and the constructor's parameter types.
 
 ### 8.1. CASE WHEN
 
-Ví dụ DTO hiển thị mức giá:
+Example DTO displaying price tiers:
 
 ~~~java
 package com.example.catalog.dto;
@@ -576,7 +576,7 @@ select new com.example.catalog.dto.ProductPriceLabel(
 from Product p
 ~~~
 
-Cách truyền tham số:
+Passing parameters:
 
 ~~~java
 List<ProductPriceLabel> rows = em.createQuery(
@@ -586,9 +586,9 @@ List<ProductPriceLabel> rows = em.createQuery(
  .getResultList();
 ~~~
 
-CASE trả String ở mọi nhánh, phù hợp trường **String priceLevel**. Nếu các nhánh CASE trả kiểu khác nhau, provider/DB có thể không tìm được kiểu kết quả thống nhất.
+`CASE` returns `String` across all branches, matching **String priceLevel**. If `CASE` branches return incompatible types, the provider or database may fail to determine a unified result type.
 
-### 8.2. CONCAT, LOWER và các hàm chuỗi
+### 8.2. CONCAT, LOWER, and String Functions
 
 ~~~java
 public record ProductSearchRow(
@@ -605,11 +605,11 @@ select new com.example.catalog.dto.ProductSearchRow(
 from Product p
 ~~~
 
-Lưu ý: các hàm JPQL được hỗ trợ tùy phiên bản Jakarta Persistence, và một số hàm phụ thuộc dialect khi dịch sang SQL. Với hàm riêng DBMS, có thể dùng FUNCTION('function_name', ...) nếu provider/dialect hỗ trợ và kiểu kết quả được xác định đúng. **Tính di động không tuyệt đối** nếu query dựa trên extension.
+Note: supported JPQL functions depend on the Jakarta Persistence version, and some functions vary by SQL dialect when translated. For DBMS-specific functions, `FUNCTION('function_name', ...)` can be used if supported by the provider/dialect and its return type is properly resolved. **Portability is not absolute** when queries rely on extensions.
 
-### 8.3. Biểu thức số
+### 8.3. Numeric Expressions
 
-Giả sử Product có **price** BigDecimal và **discountPercent** BigDecimal; có thể tính giá dự kiến qua các phép toán:
+Suppose `Product` has a `BigDecimal` `price` and a `BigDecimal` `discountPercent`; an estimated discounted price can be computed via arithmetic:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductDiscountRow(
@@ -621,32 +621,32 @@ select new com.example.catalog.dto.ProductDiscountRow(
 from Product p
 ~~~
 
-Đây là biểu thức minh họa nếu trường discountPercent thực sự tồn tại và có kiểu phù hợp trong entity. Khi làm việc với BigDecimal, cần kiểm tra **kiểu trả về, phép chia và precision/scale của DBMS**. Một phép tính tiền tệ có quy tắc rounding nghiệp vụ nên được kiểm thử rõ ràng; đừng mặc định mọi DB sẽ làm tròn giống BigDecimal trong Java.
+This is an illustrative expression assuming `discountPercent` exists on the entity with a suitable type. When working with `BigDecimal`, check the **DBMS return type, division rules, and precision/scale**. Monetary calculations with specific rounding rules should be tested explicitly; do not assume every database rounds identically to Java `BigDecimal`.
 
-## 9. Kiểu dữ liệu và constructor resolution
+## 9. Data Types and Constructor Resolution
 
-Chữ ký constructor là phần quan trọng nhất của SELECT NEW. JPA phải xác định được **số đối số, thứ tự, kiểu và khả năng gọi constructor**.
+The constructor signature is the most critical piece of `SELECT NEW`. JPA must resolve **argument count, order, types, and constructor accessibility**.
 
-| Biểu thức JPQL | Kiểu Java thường gặp | Lưu ý |
+| JPQL Expression | Typical Java Type | Notes |
 |---|---|---|
-| **p.id** khi @Id Long | Long | Không tự thay bằng Integer |
-| **p.sku**, **p.name** | String | Nullability tùy cột/JOIN |
-| **p.price** khi BigDecimal | BigDecimal | Phù hợp tiền tệ hơn Double |
-| **p.status** là enum | ProductStatus | Không phải String nếu chưa chuyển đổi |
-| **count(p)** | Long | Không dùng int/Integer tùy tiện |
-| **sum(x)** trên số nguyên | Long theo quy tắc JPQL | Có thể null nếu nhóm không có giá trị |
-| **sum(x)** trên Double/Float | Double | Kiểu theo đặc tả |
-| **sum(x)** trên BigDecimal | BigDecimal | Tránh ép BigDecimal sang Long |
-| **avg(x)** | Double | Kể cả khi đầu vào là kiểu số nguyên |
-| **max(x)**, **min(x)** | Kiểu so sánh của biểu thức | Tùy property được aggregate |
-| **coalesce(c.name, 'N/A')** | String | Khớp constructor String |
-| **case ... then 'A' else 'B' end** | String | Các nhánh phải tương thích |
+| **p.id** when `@Id Long` | `Long` | Do not substitute `Integer` |
+| **p.sku**, **p.name** | `String` | Nullability depends on column/JOIN |
+| **p.price** when `BigDecimal` | `BigDecimal` | Better for currency than `Double` |
+| **p.status** as enum | `ProductStatus` | Not `String` unless explicitly converted |
+| **count(p)** | `Long` | Do not arbitrarily use `int`/`Integer` |
+| **sum(x)** on integers | `Long` per JPQL rules | Can be null if a group has no values |
+| **sum(x)** on `Double`/`Float` | `Double` | Per specification |
+| **sum(x)** on `BigDecimal` | `BigDecimal` | Avoid casting `BigDecimal` to `Long` |
+| **avg(x)** | `Double` | Even when the input is an integer type |
+| **max(x)**, **min(x)** | Comparable type of expression | Depends on the aggregated property |
+| **coalesce(c.name, 'N/A')** | `String` | Matches `String` parameter |
+| **case ... then 'A' else 'B' end** | `String` | Branches must be compatible |
 
-Theo ngữ nghĩa JPQL, **COUNT** trả Long; **AVG** trả Double; **SUM** có quy tắc kiểu dựa trên kiểu số của biểu thức đầu vào (Long đối với số nguyên không BigInteger, BigInteger với BigInteger, BigDecimal với BigDecimal, Double với kiểu dấu phẩy động). Tham số của constructor DTO nên phản ánh **kiểu Java trả về của biểu thức JPQL**, không chỉ kiểu cột SQL nhìn bằng mắt.
+Under JPQL semantics, **COUNT** returns `Long`; **AVG** returns `Double`; **SUM** follows type rules based on the input numeric type (`Long` for non-`BigInteger` integers, `BigInteger` for `BigInteger`, `BigDecimal` for `BigDecimal`, `Double` for floating-point types). DTO constructor parameters should match **the Java return type of the JPQL expression**, not merely the SQL column type at a glance.
 
-### 9.1. Wrapper hay primitive?
+### 9.1. Wrapper or Primitive?
 
-Giả sử Category là optional. Nếu SELECT lấy:
+Suppose `Category` is optional. If SELECT projects:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductCategoryInfo(
@@ -655,17 +655,17 @@ select new com.example.catalog.dto.ProductCategoryInfo(
 from Product p left join p.category c
 ~~~
 
-với DTO:
+with DTO:
 
 ~~~java
 public record ProductCategoryInfo(Long productId, Long categoryId) {}
 ~~~
 
-categoryId có thể null, nên dùng **Long**. Nếu constructor nhận **long** primitive ở vị trí này, provider không thể truyền null vào primitive mà không có lỗi hoặc hành vi không mong muốn.
+`categoryId` can be null, so use **Long**. If the constructor takes primitive **long** in this position, the provider cannot pass null into a primitive without throwing an error or exhibiting undefined behavior.
 
-Với phép tổng hợp SUM có thể trả null khi không có giá trị tương ứng, DTO cũng nên dùng wrapper/BigDecimal thay vì primitive trừ khi query đã đảm bảo giá trị không null.
+For `SUM`, which can return null when no matching rows exist, DTOs should likewise use wrappers/`BigDecimal` rather than primitives unless the query guarantees non-null values.
 
-### 9.2. Enum không tự trở thành chuỗi
+### 9.2. Enums Do Not Automatically Become Strings
 
 ~~~java
 public record ProductStatusRow(Long id, ProductStatus status) {}
@@ -678,32 +678,32 @@ select new com.example.catalog.dto.ProductStatusRow(
 from Product p
 ~~~
 
-**@Enumerated(EnumType.STRING)** chỉ hướng dẫn cách lưu enum xuống DB; trong JPQL type của p.status vẫn là **ProductStatus**, không mặc nhiên là String. Nếu muốn response String, DTO có thể giữ enum rồi chuyển trong API mapper hoặc dùng biểu thức trả chuỗi có chủ đích.
+**`@Enumerated(EnumType.STRING)`** only controls how the enum is persisted to the database; in JPQL, `p.status` still has type **ProductStatus**, not `String`. If an API response needs a `String`, the DTO can hold the enum and convert it in an API mapper, or use an explicit string expression.
 
-### 9.3. Constructor overload
+### 9.3. Constructor Overloading
 
-Một class có nhiều constructor:
+A class with multiple constructors:
 
 ~~~java
 public ProductRow(Long id, String name) { ... }
 public ProductRow(Long id, String name, BigDecimal price) { ... }
 ~~~
 
-có thể dùng nhiều loại projection tùy SELECT NEW. Nhưng các overload khác nhau chỉ ở kiểu wrapper/primitive hoặc thứ tự String giống nhau dễ gây lỗi khó hiểu. Khi DTO có những hình dạng dữ liệu rất khác, thường nên tạo **những DTO có tên phản ánh use case** thay vì nhiều constructor dễ bị gọi nhầm.
+can serve multiple projections via `SELECT NEW`. However, overloads differing only in wrapper vs. primitive types or identical `String` parameter counts easily lead to confusing errors. When DTOs carry noticeably different data shapes, prefer creating **use-case-named DTOs** instead of multiple constructors that can be mis-invoked.
 
-### 9.4. Record và public canonical constructor
+### 9.4. Records and Public Canonical Constructors
 
 ~~~java
 public record CategoryCount(String categoryName, Long count) {}
 ~~~
 
-Record tạo canonical constructor tương ứng các component. Constructor expression có thể gọi constructor đó nếu provider/JPA runtime hỗ trợ loại class Java trên classpath. **Record không cần @Entity, getter kiểu JavaBean hay constructor không tham số** để dùng làm DTO projection.
+A record generates a canonical constructor matching its components. Constructor expressions can invoke that constructor as long as the provider/JPA runtime supports Java records on the classpath. **Records do not need `@Entity`, JavaBean getters, or a no-arg constructor** to be used as DTO projections.
 
-Trong JPA entity, constructor không tham số có ý nghĩa riêng; đừng áp dụng nhầm yêu cầu constructor entity sang DTO record.
+In JPA entities, no-arg constructors serve a distinct entity-instantiation purpose; do not confuse entity requirements with DTO record requirements.
 
-## 10. Constructor DTO kết hợp COUNT và GROUP BY
+## 10. Constructor DTOs with COUNT and GROUP BY
 
-Một trong những ứng dụng quan trọng của SELECT NEW là **báo cáo thống kê**. Ví dụ cần số sản phẩm thuộc từng danh mục:
+One of the flagship uses of `SELECT NEW` is **analytical reporting**. For example, counting products per category:
 
 ~~~java
 package com.example.catalog.dto;
@@ -729,7 +729,7 @@ group by c.id, c.name
 order by c.name asc
 ~~~
 
-Nếu Category có collection products được ánh xạ bằng @OneToMany, có thể thay bằng:
+If `Category` maps a `products` collection via `@OneToMany`, you can write instead:
 
 ~~~jpql
 select new com.example.catalog.dto.CategoryProductCount(
@@ -740,23 +740,23 @@ group by c.id, c.name
 order by c.name asc
 ~~~
 
-**Hai câu trên là hai biến thể cho hai khả năng mapping.** Entity Category ở đầu bài chưa khai báo products collection nên ví dụ đầu dùng phép entity join với điều kiện ON khi provider/JPA version hỗ trợ; ví dụ thứ hai yêu cầu thêm một mapping @OneToMany(mappedBy="category") trong Category. Để tối đa khả năng tương thích với những phiên bản/provider không hỗ trợ unrelated entity joins đầy đủ, có thể dùng association join khi mapping tồn tại.
+**These two queries represent two variants for two mapping possibilities.** The `Category` entity earlier omitted a `products` collection, so the first example uses an entity join with an `ON` condition where supported by the provider/JPA version; the second requires adding `@OneToMany(mappedBy="category")` on `Category`. For maximum compatibility with versions/providers that have incomplete unrelated-entity-join support, use association joins when the mapping exists.
 
-### 10.1. Vì sao dùng LEFT JOIN?
+### 10.1. Why Use LEFT JOIN?
 
-**LEFT JOIN** giữ Category chưa có Product, nên những danh mục không có sản phẩm vẫn xuất hiện. Khi dùng **count(p)**, các hàng mà p null **không được đếm**, do đó category trống có count bằng **0**.
+**LEFT JOIN** retains Categories without Products so empty categories still appear. With **count(p)**, rows where `p` is null **are not counted**, yielding **0** for empty categories.
 
-Nếu dùng:
+If you write:
 
 ~~~jpql
 count(c)
 ~~~
 
-trên LEFT JOIN, mỗi Category không có Product vẫn có một hàng Category nên có thể được đếm là 1. Đối với số lượng sản phẩm, cần đếm **p**, không chỉ đếm **c**.
+over a `LEFT JOIN`, each Category with no Products still produces one `Category` row and gets counted as 1. To count products, count **p**, not **c**.
 
-### 10.2. GROUP BY phải chứa biểu thức phi tổng hợp cần thiết
+### 10.2. GROUP BY Must Include Required Non-Aggregate Expressions
 
-Trong truy vấn:
+In the query:
 
 ~~~jpql
 select new com.example.catalog.dto.CategoryProductCount(
@@ -766,11 +766,11 @@ select new com.example.catalog.dto.CategoryProductCount(
 group by c.id, c.name
 ~~~
 
-**c.id** và **c.name** là các biểu thức không aggregate, nên được đưa vào GROUP BY theo cách portable. Một số DB cho phép rút gọn GROUP BY dựa trên phụ thuộc hàm của primary key, nhưng không nên mặc định JPQL và mọi provider đều chấp nhận chỉ **group by c.id** nếu SELECT còn c.name.
+**c.id** and **c.name** are non-aggregated expressions, so including both in `GROUP BY` is the portable approach. Some databases allow shortening `GROUP BY` via primary-key functional dependency, but do not assume JPQL and every provider allow **group by c.id** alone when `SELECT` also contains `c.name`.
 
-### 10.3. COUNT trả Long
+### 10.3. COUNT Returns Long
 
-Không khai báo:
+Do not declare:
 
 ~~~java
 public record CategoryProductCount(
@@ -780,11 +780,11 @@ public record CategoryProductCount(
 ) {}
 ~~~
 
-nếu JPQL truyền **count(p)**. Loại kết quả COUNT là **Long**, nên constructor nhận Long. Nếu cần số nhỏ trong UI, có thể chuyển về int sau khi kiểm tra overflow, nhưng không đổi tùy tiện kiểu constructor.
+if JPQL passes **count(p)**. The return type of `COUNT` is **Long**, so the constructor must accept `Long`. If the UI needs a smaller integer type, convert safely with overflow checking afterward rather than altering the constructor type arbitrarily.
 
-### 10.4. HAVING trong báo cáo
+### 10.4. HAVING in Reports
 
-Ví dụ chỉ lấy những Category có ít nhất 5 sản phẩm:
+For instance, returning only Categories with at least 5 products:
 
 ~~~jpql
 select new com.example.catalog.dto.CategoryProductCount(
@@ -796,11 +796,11 @@ having count(p) >= :minimumProducts
 order by count(p) desc, c.id asc
 ~~~
 
-**HAVING** lọc các nhóm sau aggregate; **WHERE** lọc từng hàng trước khi GROUP BY. Điều này ảnh hưởng trực tiếp số lượng được đếm.
+**HAVING** filters groups after aggregation; **WHERE** filters individual rows prior to `GROUP BY`. That difference directly affects the resulting counts.
 
-## 11. Báo cáo có SUM, AVG, MIN, MAX
+## 11. Reports with SUM, AVG, MIN, MAX
 
-Giả sử một module đơn hàng có:
+Suppose an orders module has:
 
 ~~~text
 Customer
@@ -820,9 +820,9 @@ OrderLine
   order: PurchaseOrder
 ~~~
 
-**lineAmount** được xem là số tiền của một dòng đã tính theo nghiệp vụ, tránh phụ thuộc cách nhân số lượng × đơn giá trong JPQL cho ví dụ đầu tiên.
+**lineAmount** is treated as the pre-computed business line total to avoid relying on `quantity * unitPrice` multiplication in this first example.
 
-DTO thống kê một đơn hàng:
+Order summary DTO:
 
 ~~~java
 package com.example.orders.dto;
@@ -855,7 +855,7 @@ group by o.id, o.orderNumber, c.name
 order by o.id desc
 ~~~
 
-Và Java:
+And Java:
 
 ~~~java
 List<OrderSalesSummary> summaries = em.createQuery(
@@ -864,18 +864,18 @@ List<OrderSalesSummary> summaries = em.createQuery(
  .getResultList();
 ~~~
 
-Giải thích:
+Explanation:
 
-- **join o.customer c** lấy tên khách hàng. Nếu đơn hàng có thể thiếu Customer mà vẫn phải xuất hiện, cân nhắc LEFT JOIN.
-- **left join o.lines l** giữ các Order chưa có dòng.
-- **count(l)** đếm số dòng thực tế, trả Long.
-- **sum(l.lineAmount)** tổng số tiền, trả BigDecimal khi field tương ứng BigDecimal.
-- **coalesce(sum(...), :zero)** thay tổng null bằng BigDecimal.ZERO cho đơn không có dòng.
-- **group by** xác định một nhóm trên mỗi đơn hàng và customerName.
+- **join o.customer c** fetches the customer name. If an order can lack a Customer yet must still appear, consider `LEFT JOIN`.
+- **left join o.lines l** preserves Orders with zero lines.
+- **count(l)** counts actual order lines, returning `Long`.
+- **sum(l.lineAmount)** totals the amounts, returning `BigDecimal` when the field is `BigDecimal`.
+- **coalesce(sum(...), :zero)** turns null sums into `BigDecimal.ZERO` for empty orders.
+- **group by** produces one group per order and customer name.
 
-### 11.1. COUNT và SUM có thể bị nhân đôi do JOIN khác
+### 11.1. COUNT and SUM Can Multiply Due to Additional JOINs
 
-Giả sử một PurchaseOrder có 3 OrderLine và 2 Coupon; query JOIN đồng thời:
+Suppose a `PurchaseOrder` has 3 `OrderLine`s and 2 `Coupon`s; joining both simultaneously:
 
 ~~~jpql
 from PurchaseOrder o
@@ -883,19 +883,19 @@ left join o.lines l
 left join o.coupons c
 ~~~
 
-nếu cả hai association đều là to-many, kết quả SQL có thể có **3 × 2 = 6 hàng** cho một Order. Lúc đó **count(l) = 6** và **sum(l.lineAmount)** có thể bị nhân đôi.
+since both associations are to-many, SQL produces **3 × 2 = 6 rows** for a single Order. Then **count(l) = 6** and **sum(l.lineAmount)** is doubled.
 
-Đây không phải lỗi của DTO constructor; vấn đề nằm ở **cardinality của JOIN** trước khi GROUP BY.
+This is not a DTO constructor flaw; the root cause is **JOIN cardinality** prior to `GROUP BY`.
 
-Các hướng xử lý:
+Fixes:
 
-- Chỉ JOIN những association thật sự cần.
-- Tách thống kê lines và coupons thành các query riêng hoặc truy vấn đã aggregate.
-- Sử dụng count(distinct l.id) khi chỉ cần số dòng duy nhất và ngữ nghĩa phù hợp.
-- Với SUM, **sum(distinct l.lineAmount)** thường **không tương đương** tổng theo từng dòng vì hai dòng hợp lệ có thể cùng amount; không được dùng như cách sửa nhân bản hàng một cách máy móc.
-- Có thể dùng native SQL/subquery/CTE hoặc summary table trong trường hợp báo cáo phức tạp, sau khi cân nhắc khả năng di động.
+- Only JOIN associations that are truly required.
+- Separate line and coupon aggregations into distinct queries or pre-aggregated queries.
+- Use `count(distinct l.id)` when counting distinct lines makes semantic sense.
+- For `SUM`, **sum(distinct l.lineAmount)** is usually **not equivalent** to summing all lines because two valid lines can share the same amount; never use it mechanically as a fix for row multiplication.
+- Consider native SQL/subqueries/CTEs or summary tables for complex reporting after weighing portability.
 
-### 11.2. AVG trả Double
+### 11.2. AVG Returns Double
 
 DTO:
 
@@ -918,24 +918,24 @@ left join c.products p
 group by c.id
 ~~~
 
-**AVG** trong JPQL có kiểu Double. Đối với báo cáo tiền tệ cần precision chặt chẽ, nên cân nhắc tính tỷ lệ/average bằng BigDecimal sau khi lấy SUM và COUNT hoặc dùng phương án SQL thích hợp có kiểm soát rounding.
+**AVG** in JPQL has type `Double`. For monetary reports needing strict precision, consider computing the average in `BigDecimal` after retrieving `SUM` and `COUNT`, or use appropriate SQL with controlled rounding.
 
-Nếu nhóm có 0 Product, AVG có thể null, nên DTO nhận **Double** wrapper thay vì **double** primitive.
+If a group contains 0 Products, `AVG` can return null, so the DTO accepts **Double** wrapper instead of primitive **double**.
 
-### 11.3. Kết quả tổng hợp không phải entity
+### 11.3. Aggregate Results Are Not Entities
 
-Một OrderSalesSummary không phải entity PurchaseOrder hay OrderLine. Sửa:
+An `OrderSalesSummary` is neither a `PurchaseOrder` nor an `OrderLine` entity. Doing:
 
 ~~~java
 OrderSalesSummary row = summaries.get(0);
-// row là record bất biến; không phải managed entity.
+// row is an immutable record; it is not a managed entity.
 ~~~
 
-không làm ORM tự update bảng PurchaseOrder. Nếu API cần cho phép sửa trạng thái đơn hàng, ứng dụng phải **load managed entity theo ID**, xác thực quyền/phiên bản rồi thực hiện thao tác nghiệp vụ trong transaction.
+will never make the ORM update `PurchaseOrder`. If an API needs to modify order status, the application must **load the managed entity by ID**, verify permissions/version, and run domain logic inside a transaction.
 
-## 12. DISTINCT khi truy vấn đi qua quan hệ một-nhiều
+## 12. DISTINCT When Querying Across One-to-Many Relationships
 
-Với một Product có nhiều tags:
+Given a Product with multiple tags:
 
 ~~~text
 Product #101
@@ -952,9 +952,9 @@ from Product p join p.tags t
 where t.name like :pattern
 ~~~
 
-Nếu nhiều Tag cùng thỏa pattern, cùng Product có thể xuất hiện **nhiều lần** trong danh sách DTO, vì JOIN tạo một hàng cho mỗi cặp Product–Tag phù hợp.
+If multiple Tags match the pattern, the same Product appears **multiple times** in the DTO list because the JOIN generates one row per matching Product–Tag pair.
 
-### 12.1. SELECT DISTINCT trên scalar DTO
+### 12.1. SELECT DISTINCT on Scalar DTOs
 
 ~~~jpql
 select distinct new com.example.catalog.dto.ProductSimpleRow(
@@ -964,13 +964,13 @@ from Product p join p.tags t
 where t.name like :pattern
 ~~~
 
-**DISTINCT** yêu cầu loại bỏ các kết quả trùng theo ngữ nghĩa truy vấn. Cách provider xử lý khi select constructor expression có thể liên quan SQL DISTINCT hoặc lọc kết quả; quan sát SQL thực tế nếu hiệu năng quan trọng.
+**DISTINCT** asks to eliminate duplicate results per query semantics. How the provider handles `DISTINCT` with constructor expressions may involve SQL `DISTINCT` or result deduplication; inspect actual generated SQL when performance matters.
 
-**Quan trọng:** Không nên suy đoán rằng DISTINCT của constructor expression sẽ luôn dùng **DTO.equals()** như HashSet trong Java. Ngữ nghĩa DISTINCT phụ thuộc tập biểu thức được chọn và cách JPQL/provider thực thi. Hai DTO khác giá trị ở bất kỳ cột projection nào có thể tiếp tục là hai kết quả khác nhau.
+**Important:** Do not assume `DISTINCT` on a constructor expression always uses **`DTO.equals()`** like a Java `HashSet`. `DISTINCT` semantics depend on the selected projection expressions and how JPQL/the provider executes them. Two DTOs differing in any projected column remain distinct results.
 
-### 12.2. Giảm JOIN bằng EXISTS khi chỉ cần lọc
+### 12.2. Avoid the JOIN Using EXISTS When Only Filtering
 
-Nếu không cần lấy dữ liệu Tag trong DTO mà chỉ muốn tìm Product có Tag phù hợp, có thể dùng EXISTS:
+If you do not need Tag fields in the DTO and only want Products having a matching Tag, use `EXISTS`:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -984,15 +984,15 @@ where exists (
 )
 ~~~
 
-Nếu có mapping p.tags, **EXISTS** thể hiện điều kiện “tồn tại ít nhất một Tag” mà không mở rộng mỗi Product thành nhiều hàng trong SELECT ngoài. Provider dịch sang SQL tương ứng tùy dialect. Kỹ thuật này thường giúp tránh phải DISTINCT trên nhiều hàng do JOIN chỉ để lọc.
+When `p.tags` is mapped, **EXISTS** expresses "at least one matching Tag exists" without multiplying each Product into multiple outer rows. The provider translates it to SQL per dialect. This technique commonly avoids needing `DISTINCT` over rows expanded solely for filtering.
 
-### 12.3. DISTINCT không sửa dữ liệu trùng tại database
+### 12.3. DISTINCT Does Not Fix Duplicate Database Links
 
-Nếu join table có những liên kết trùng thực sự và vi phạm business invariant, DISTINCT chỉ thay hình dạng kết quả truy vấn. Để ngăn dữ liệu sai cần **UNIQUE constraint/PRIMARY KEY** phù hợp trên bảng quan hệ, không dựa vào DISTINCT DTO.
+If a join table contains duplicate links violating business invariants, `DISTINCT` only hides duplicates in the query output. Prevent bad data with proper **UNIQUE constraints / PRIMARY KEYs** on the join table rather than relying on DTO `DISTINCT`.
 
-## 13. DTO không tự chứa một List con bằng một constructor expression
+## 13. A Single Constructor Expression Does Not Populate a Nested List
 
-Một nhu cầu phổ biến là:
+A frequent requirement is:
 
 ~~~java
 public record OrderDetail(
@@ -1002,13 +1002,13 @@ public record OrderDetail(
 ) {}
 ~~~
 
-Liệu một câu JPQL constructor expression chuẩn có tự gom mọi line thành List<OrderLineRow> và truyền vào constructor OrderDetail?
+Can a single standard JPQL constructor expression automatically group all lines into `List<OrderLineRow>` and pass it to `OrderDetail`'s constructor?
 
-**Thông thường là không.** JPQL SELECT NEW tạo một object DTO từ **một hàng kết quả projection**. Nó không phải một ngôn ngữ gom nhóm object graph lồng nhau thành collection Java tùy ý.
+**Normally, no.** JPQL `SELECT NEW` constructs one DTO object from **one projection row**. It is not a nested object-graph grouping language that turns arbitrary rows into nested Java collections.
 
-### 13.1. Vì sao JOIN không tự tạo collection?
+### 13.1. Why Doesn't JOIN Build a Collection Automatically?
 
-Giả sử query:
+Suppose the query is:
 
 ~~~jpql
 select new com.example.orders.dto.OrderLineFlatRow(
@@ -1019,7 +1019,7 @@ where o.id = :orderId
 order by l.id
 ~~~
 
-Một đơn hàng có 3 dòng sẽ tạo **3 OrderLineFlatRow** dạng phẳng, cùng orderId nhưng khác lineId:
+An order with 3 lines produces **3 flat `OrderLineFlatRow` instances**, sharing `orderId` with different `lineId`s:
 
 ~~~text
 OrderLineFlatRow(100, "PO-1", 501, "KB-01", 1)
@@ -1027,11 +1027,11 @@ OrderLineFlatRow(100, "PO-1", 502, "MS-01", 2)
 OrderLineFlatRow(100, "PO-1", 503, "PAD-03", 1)
 ~~~
 
-Provider **không tự gom ba object đó thành một OrderDetail chứa List** chỉ vì constructor của OrderDetail có một trường List.
+The provider **will not automatically group those three objects into one `OrderDetail` containing a `List`** merely because `OrderDetail`'s constructor has a `List` parameter.
 
-### 13.2. Giải pháp A: hai query rồi ghép DTO trong Java
+### 13.2. Solution A: Two Queries Combined in Java
 
-Đầu tiên lấy header:
+First define header, line, and detail DTOs:
 
 ~~~java
 public record OrderHeaderRow(Long id, String number) {}
@@ -1043,7 +1043,7 @@ public record OrderDetail(
 ) {}
 ~~~
 
-Truy vấn header:
+Query the header:
 
 ~~~java
 OrderHeaderRow header = em.createQuery(
@@ -1055,7 +1055,7 @@ OrderHeaderRow header = em.createQuery(
  .getSingleResult();
 ~~~
 
-Truy vấn children:
+Query the children:
 
 ~~~java
 List<OrderLineRow> lines = em.createQuery(
@@ -1073,11 +1073,11 @@ OrderDetail detail = new OrderDetail(
 );
 ~~~
 
-Đây là cách đơn giản khi truy vấn **một đơn hàng chi tiết**. Cả header và lines đều được chọn theo projection. Với dữ liệu cần consistency giữa hai query, chạy trong transaction với isolation phù hợp; nếu không, transaction khác có thể chỉnh lines giữa hai lần SELECT.
+This is simple when fetching **one order detail**. Both header and lines use clean projections. If consistency between the two queries matters, execute them inside a transaction with suitable isolation; otherwise another transaction could modify lines between the two SELECTs.
 
-### 13.3. Giải pháp B: truy vấn phẳng và gom theo ID
+### 13.3. Solution B: Flat Query and Group by ID
 
-Nếu lấy nhiều đơn hàng, có thể tạo Flat DTO rồi group trong service:
+When fetching multiple orders, create a Flat DTO and group in the service:
 
 ~~~java
 public record OrderLineFlatRow(
@@ -1089,9 +1089,9 @@ public record OrderLineFlatRow(
 ) {}
 ~~~
 
-Với LEFT JOIN, một Order không có line có thể tạo hàng trong đó **lineId, sku, quantity đều null**. Do đó DTO dùng Integer wrapper cho quantity, thay vì int.
+With `LEFT JOIN`, an Order with zero lines yields a row where **`lineId`, `sku`, and `quantity` are all null**. Hence the DTO uses `Integer` wrapper for `quantity` rather than `int`.
 
-Mã ánh xạ:
+Mapping code:
 
 ~~~java
 Map<Long, List<OrderLineRow>> linesByOrder = new LinkedHashMap<>();
@@ -1120,23 +1120,23 @@ for (Map.Entry<Long, String> entry : numberByOrder.entrySet()) {
 }
 ~~~
 
-Ví dụ giả định **rows** là List<OrderLineFlatRow> đã được truy vấn và các DTO được khai báo trong package phù hợp. Phương án này cần chú ý số hàng JOIN có thể tăng mạnh nếu trả quá nhiều orders hoặc JOIN nhiều collections.
+This example assumes `rows` is a fetched `List<OrderLineFlatRow>` and the DTOs are declared in the appropriate package. Watch out for row counts growing rapidly if returning too many orders or joining multiple collections.
 
-### 13.4. Phân trang cha trước, tải con sau
+### 13.4. Paginate Parents First, Fetch Children Afterward
 
-Đối với danh sách nhiều orders, không nên phân trang trực tiếp trên những **hàng order × lines** rồi mới group; một page 20 hàng JOIN không tương đương 20 Order.
+For large lists of orders, never paginate directly over **order × line rows** and group afterward; a page of 20 JOIN rows does not equal 20 Orders.
 
-Hướng thường dùng:
+Typical flow:
 
-1. **Query 1:** lấy 20 OrderHeaderRow hoặc ID của 20 Order dựa trên điều kiện và sort ổn định.
-2. **Query 2:** lấy OrderLineRow cho các orderId thuộc page bằng điều kiện IN :orderIds.
-3. **Ghép DTO** theo thứ tự của page đầu.
+1. **Query 1:** fetch 20 `OrderHeaderRow`s or IDs of 20 Orders using filtering and deterministic sorting.
+2. **Query 2:** fetch `OrderLineRow`s for those page `orderId`s using `IN :orderIds`.
+3. **Assemble DTOs** preserving the order from page 1.
 
-Đây là pattern **page parents, then batch-fetch children**. Nó tránh N+1 query và giữ ngữ nghĩa “20 đơn hàng mỗi trang”. Nếu yêu cầu tổng số đơn, còn có count query riêng.
+This is the **page parents, then batch-fetch children** pattern. It avoids N+1 queries and preserves "20 orders per page" semantics. If total order count is needed, run a separate count query.
 
-## 14. Phân trang DTO với setFirstResult/setMaxResults
+## 14. DTO Pagination with setFirstResult/setMaxResults
 
-Constructor expression hoạt động với **TypedQuery**, nên có thể dùng phân trang chuẩn JPA:
+Constructor expressions return **TypedQuery**, so standard JPA pagination works directly:
 
 ~~~java
 int pageNumber = 2;
@@ -1155,11 +1155,11 @@ List<ProductRow> page = em.createQuery(
  .getResultList();
 ~~~
 
-**setFirstResult()** nhận vị trí bắt đầu từ 0, **setMaxResults()** đặt số hàng tối đa của kết quả. Kiểm tra pageNumber, pageSize, overflow và giới hạn page size từ API thay vì tin tưởng input.
+**setFirstResult()** takes a 0-based start offset, and **setMaxResults()** caps the maximum rows returned. Always validate `pageNumber`, `pageSize`, integer overflow, and maximum page size bounds from API inputs rather than trusting client input blindly.
 
-### 14.1. Count query là một query khác
+### 14.1. Count Queries Are Separate Queries
 
-Nếu API cần **totalElements**:
+If the API needs **totalElements**:
 
 ~~~java
 Long total = em.createQuery(
@@ -1169,15 +1169,15 @@ Long total = em.createQuery(
  .getSingleResult();
 ~~~
 
-Count query cần cùng logic filter với query dữ liệu. Nếu query dữ liệu join một association để lọc và tạo nhiều hàng cho mỗi Product, count query có thể cần **count(distinct p.id)** hoặc EXISTS để phản ánh **số Product**, không phải số hàng join.
+The count query must share the same filter logic as the data query. If the data query joins a to-many association for filtering and multiplies rows per Product, the count query may need **count(distinct p.id)** or `EXISTS` so it counts **Products**, not joined rows.
 
-### 14.2. DTO không tự giải quyết page drift
+### 14.2. DTOs Do Not Prevent Page Drift
 
-Nếu một sản phẩm mới được thêm vào đầu danh sách giữa page 1 và page 2, OFFSET có thể khiến một kết quả bị lặp hoặc bỏ sót. Sort key ổn định giúp trật tự rõ, nhưng không chặn thay đổi dữ liệu theo thời gian. Với dữ liệu biến động lớn, **keyset pagination** hoặc snapshot/transaction isolation phù hợp có thể tốt hơn.
+If a new product is inserted near the start of the list between page 1 and page 2, OFFSET pagination can still duplicate or skip items. Deterministic sort keys stabilize ordering, not concurrent mutations. For rapidly changing datasets, **keyset pagination** or suitable snapshot/transaction isolation may be preferable.
 
-### 14.3. Không dùng FETCH JOIN collection với DTO tùy tiện
+### 14.3. Do Not Arbitrarily Combine Collection FETCH JOIN with DTOs
 
-Một câu query kiểu:
+A query like:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -1187,13 +1187,13 @@ from Product p
 join fetch p.tags
 ~~~
 
-không phải cách portable để tải collection vào một DTO. **FETCH JOIN** dùng để điều khiển việc tải association của entity chủ sở hữu được chọn; khi chỉ SELECT NEW DTO mà không chọn owning entity như entity result, provider có thể báo lỗi hoặc query không có semantics mong muốn.
+is not a portable way to load a collection into a DTO. **FETCH JOIN** controls association loading for selected owning entities; when projecting solely `SELECT NEW DTO` without selecting the owning entity as an entity result, providers may fail or exhibit unexpected semantics.
 
-Nếu DTO chỉ cần giá trị scalar từ Tag, hãy dùng **JOIN thường** và chọn những field cần thiết. Nếu cần toàn bộ danh sách tags cho mỗi Product, dùng truy vấn phẳng/two-query grouping theo mục 13, hoặc một chiến lược truy vấn được thiết kế có chủ đích.
+If the DTO needs scalar values from Tag, use a **regular JOIN** and select the needed fields. If you need the full tag list per Product, use flat rows or the two-query grouping pattern from Section 13, or another deliberate query strategy.
 
-## 15. DTO và persistence context: ai được quản lý?
+## 15. DTOs and the Persistence Context: What Is Managed?
 
-Xét:
+Consider:
 
 ~~~java
 List<ProductRow> rows = em.createQuery(
@@ -1204,16 +1204,16 @@ List<ProductRow> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Mỗi ProductRow là một object được khởi tạo theo constructor. **Bản thân DTO không phải managed entity**, không tham gia dirty checking và không được JPA tự cập nhật xuống database khi chỉnh field trong một class DTO mutable.
+Each `ProductRow` is instantiated via its constructor. **The DTO itself is not a managed entity**, does not participate in dirty checking, and is not automatically flushed to the database even if fields on a mutable DTO class are modified.
 
-### 15.1. Không thể dùng em.remove(dto) như entity
+### 15.1. You Cannot Call em.remove(dto) Like an Entity
 
 ~~~java
 ProductRow row = rows.get(0);
-// em.remove(row);  // Không đúng: ProductRow không phải JPA entity.
+// em.remove(row);  // Invalid: ProductRow is not a JPA entity.
 ~~~
 
-Nếu muốn xóa Product:
+To delete the Product:
 
 ~~~java
 Product managed = em.find(Product.class, row.id());
@@ -1222,11 +1222,11 @@ if (managed != null) {
 }
 ~~~
 
-Thao tác nghiệp vụ thật còn cần kiểm tra authorization, quyền xóa và constraint FK trong transaction. Dùng ID từ DTO để **xác định** entity cần sửa, không dùng DTO như một object managed.
+Real business workflows must also verify authorization, deletion rules, and FK constraints within a transaction. Use the DTO's ID to **identify** the entity to modify, not as a managed object itself.
 
-### 15.2. SELECT NEW vẫn có thể nhận entity làm đối số
+### 15.2. SELECT NEW Can Still Receive an Entity Argument
 
-JPA cho phép constructor expression chứa **identification variable** hoặc biểu thức dẫn đến entity trong một số trường hợp hợp lệ:
+JPA permits constructor expressions containing an **identification variable** or path evaluating to an entity in valid cases:
 
 ~~~java
 public record ProductWithCategory(
@@ -1242,26 +1242,26 @@ select new com.example.catalog.dto.ProductWithCategory(
 from Product p join p.category c
 ~~~
 
-Trong trường hợp đó, **DTO bên ngoài không managed**, nhưng **Category được truyền vào** có thể là entity managed theo query và persistence context. Như vậy:
+In that case, **the outer DTO is unmanaged**, yet **the passed Category** can still be a managed entity bound to the persistence context. As a result:
 
-- Truy vấn có thể khiến provider materialize Category entity đầy đủ.
-- DTO có thể giữ tham chiếu tới entity và kéo theo lazy association khi serialize JSON.
-- Sửa Category managed qua reference đó có thể được dirty checking.
-- Lợi thế “chỉ tải scalar và không mang entity” có thể bị mất.
+- The query may force the provider to materialize full `Category` entities.
+- The DTO holds an entity reference that can trigger lazy associations during JSON serialization.
+- Mutating that managed `Category` via the reference can trigger dirty checking.
+- The "load scalars only without entity overhead" benefit can be lost.
 
-Nếu mục đích là tạo API response nhẹ, thường nên truyền **c.id, c.name** vào một CategorySummary DTO thay vì đưa thẳng Category entity vào DTO.
+If your goal is a lightweight API response, pass **c.id, c.name** into a `CategorySummary` DTO instead of embedding a `Category` entity inside the DTO.
 
-### 15.3. DTO không tự có caching của entity
+### 15.3. DTOs Do Not Inherit Entity Caching Automatically
 
-Các entity result có thể gắn với identity map/persistence context, first-level cache và cơ chế second-level cache của provider. DTO constructor expression **không tự trở thành một managed entity được cache theo khóa chính**.
+Entity results integrate with the identity map/persistence context, first-level cache, and provider second-level cache. DTO constructor expressions **do not become primary-key-cached managed entities**.
 
-Nếu bạn chạy cùng DTO query nhiều lần, provider vẫn có thể gửi SQL mỗi lần, trừ khi có query cache/provider-specific caching đã cấu hình hoặc tầng cache riêng. Không nên giả định “dùng DTO là được Hibernate cache tất cả”.
+If you run the same DTO query repeatedly, the provider may execute SQL every time unless query caching or an application cache layer is configured. Never assume "using a DTO means Hibernate caches everything automatically".
 
-Ngược lại, DTO cũng không phải gánh đầy đủ dirty checking của entity được materialize, tạo lợi thế khi đọc danh sách lớn. Cân bằng giữa chi phí query, materialization và cache theo workload thực tế.
+Conversely, DTOs avoid full dirty-checking overhead for materialized entities, offering an advantage when reading large lists. Balance query cost, materialization, and caching based on actual workload.
 
-## 16. DTO, N+1 và LazyInitializationException
+## 16. DTOs, N+1, and LazyInitializationException
 
-Một cách phổ biến gây N+1:
+A common source of N+1 queries:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -1282,9 +1282,9 @@ List<ProductRow> rows = products.stream()
     .toList();
 ~~~
 
-Với **@ManyToOne(fetch=LAZY)**, đọc **category.getName()** có thể kích hoạt thêm SELECT cho những Category chưa được tải. Trong một transaction, chuyện này có thể tạo nhiều round-trip; ngoài transaction, có thể gặp LazyInitializationException với provider như Hibernate.
+With **`@ManyToOne(fetch=LAZY)`**, reading **`category.getName()`** can trigger extra `SELECT` statements for unloaded Categories. Inside a transaction this causes extra round-trips; outside a transaction it can throw `LazyInitializationException` on providers like Hibernate.
 
-Một constructor DTO query dùng:
+A constructor DTO query using:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -1293,15 +1293,15 @@ select new com.example.catalog.dto.ProductRow(
 from Product p left join p.category c
 ~~~
 
-cho provider đủ thông tin để lấy **c.name** trực tiếp trong SQL JOIN tương ứng. Service không cần đi qua Product.category ở Java để lập DTO. Đây là lợi ích thường thấy của query projection.
+gives the provider everything needed to fetch **c.name** directly via the SQL `JOIN`. The service never traverses `Product.category` in Java to build the DTO. This is a classic benefit of query projections.
 
-### 16.1. Không có nghĩa mọi DTO query luôn chỉ một SQL
+### 16.1. DTO Queries Do Not Guarantee a Single SQL Statement in All Cases
 
-Nếu DTO query gọi hàm vendor-specific, chứa entity reference, hoặc ứng dụng lấy thêm dữ liệu trong vòng lặp sau khi query, có thể vẫn phát thêm SQL. Hãy quan sát SQL log/tracing thực tế. Chỉ SELECT NEW không phải lời cam kết chống N+1 cho mọi workflow.
+If a DTO query invokes vendor functions, passes entity references, or application code fetches extra associations in a post-query loop, additional SQL statements can still execute. Inspect real SQL logs/tracing. `SELECT NEW` alone is not a blanket guarantee against N+1 across every workflow.
 
-### 16.2. Nếu API cần dữ liệu nhiều cấp
+### 16.2. When an API Needs Multi-Level Data
 
-Ví dụ ProductRow cần:
+For example, `ProductRow` needs:
 
 ~~~text
 product
@@ -1309,7 +1309,7 @@ product
   supplier.address.city
 ~~~
 
-JPQL có thể JOIN nhiều single-valued associations và chọn scalar:
+JPQL can JOIN across multiple single-valued associations and select scalars:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductDetailRow(
@@ -1325,48 +1325,48 @@ left join s.address a
 left join a.city city
 ~~~
 
-Ví dụ trên giả định **Product.supplier**, **Supplier.address** và **Address.city** là những thuộc tính được mapping phù hợp. Nếu Address là embeddable hoặc thành phần không phải association entity, cách điều hướng có thể khác và JOIN không phải lúc nào cũng hợp lệ. Cần xem mapping trước khi dùng JOIN.
+This example assumes **Product.supplier**, **Supplier.address**, and **Address.city** are appropriately mapped attributes. If `Address` is an embeddable or non-entity component, path navigation differs and JOIN is not always valid. Check mappings before joining.
 
-Một câu query với nhiều JOIN không tự nhiên tốt hơn nhiều query nhỏ: lượng dữ liệu và cardinality quyết định chi phí. Tuy nhiên projection scalar thường tránh việc serializer tự điều hướng toàn bộ đồ thị khi trả API.
+A single query with many JOINs is not automatically faster than multiple small queries: data volume and cardinality govern cost. However, scalar projections prevent serializers from traversing an entire object graph when producing API output.
 
-## 17. Hiệu năng: DTO có lợi ở đâu, không có lợi ở đâu?
+## 17. Performance: Where DTOs Help and Where They Do Not
 
-### 17.1. Những chi phí có thể tiết kiệm
+### 17.1. Costs That Can Be Saved
 
-Khi chỉ cần vài cột, DTO constructor có thể giảm:
+When only a few columns are needed, DTO constructors can reduce:
 
-- Byte truyền qua JDBC và mạng nếu SELECT ít cột hơn.
-- Chi phí materialize entity đầy đủ và identity resolution.
-- Bộ nhớ persistence context cho một trang danh sách.
-- Dirty checking đối với những entity không được tạo ra.
-- Các lần lazy loading phát sinh do map entity sang DTO không đúng fetch plan.
+- Bytes transferred over JDBC and the network by selecting fewer columns.
+- Full entity materialization and identity resolution cost.
+- Persistence context memory footprint for paginated lists.
+- Dirty checking overhead on entities that are never instantiated.
+- Accidental lazy loading triggered while mapping entities to DTOs without a matching fetch plan.
 
-Đặc biệt, các trang báo cáo chỉ đọc với số lượng lớn hàng thường hưởng lợi từ projection hơn việc tải entity rồi bỏ phần lớn field.
+In particular, read-only reporting screens over many rows typically benefit more from projections than loading entities only to discard most fields.
 
-### 17.2. Những chi phí DTO không tự loại bỏ
+### 17.2. Costs DTOs Do Not Eliminate Automatically
 
-- Scan bảng lớn do thiếu index.
-- JOIN to-many làm nhân số hàng.
-- Sort/aggregate trên lượng dữ liệu lớn.
-- OFFSET pagination sâu.
-- Tính toán SQL tốn CPU.
-- Đọc toàn bộ 1 triệu DTO vào một List cùng lúc.
-- Cache miss, connection contention hoặc isolation/lock chờ.
+- Large table scans due to missing indexes.
+- Row multiplication from to-many JOINs.
+- Sorting or aggregating huge datasets.
+- Deep `OFFSET` pagination.
+- CPU-heavy SQL expressions.
+- Loading 1 million DTOs into a single `List` at once.
+- Cache misses, connection contention, or lock/isolation waits.
 
-Đừng so sánh truy vấn DTO chỉ chọn 5 cột với truy vấn entity có FETCH JOIN 3 collection rồi kết luận **constructor expression tự nhiên nhanh hơn mọi entity query**. Phải so sánh những truy vấn phục vụ cùng một use case với cùng lượng thông tin cần thiết.
+Do not compare a 5-column DTO query against an entity query with 3 collection `FETCH JOIN`s and conclude **constructor expressions are inherently faster than every entity query**. Compare queries serving the same use case with the same required data.
 
-### 17.3. Khi entity result phù hợp hơn
+### 17.3. When Entity Results Are Better Suited
 
-Nếu nghiệp vụ cần:
+If the business flow requires:
 
-- Thay đổi entity có transaction và dirty checking.
-- Cascade/orphan removal của aggregate.
-- Xử lý domain behavior trên managed entity.
-- Tái sử dụng entity đã có trong persistence context.
+- Updating entities with transactions and dirty checking.
+- Aggregate cascade/orphan removal.
+- Executing domain behavior on managed entities.
+- Reusing entities already loaded in the persistence context.
 
-thì **load entity** là lựa chọn phù hợp hơn trả DTO rồi cố cập nhật DTO. DTO là công cụ cho **read model/transport**, không phải thay thế toàn bộ vai trò của entity trong persistence.
+then **loading entities** is a better choice than returning DTOs and trying to patch updates backward. DTOs serve **read models and transport**, not a wholesale replacement for entities in persistence.
 
-### 17.4. Index và predicate quan trọng hơn cú pháp new
+### 17.4. Indexes and Predicates Matter More Than the new Syntax
 
 ~~~jpql
 where p.status = :status
@@ -1374,17 +1374,17 @@ and p.price between :min and :max
 order by p.price, p.id
 ~~~
 
-Trên database, có thể cần index phù hợp với status, price và ID, tùy phân bố dữ liệu. Một DTO projection không giúp tránh full scan nếu filter không tận dụng được index và table quá lớn. Cần xem SQL được sinh và **EXPLAIN/EXPLAIN ANALYZE** trên DBMS thực.
+On the database, indexes tailored to `status`, `price`, and `id` may be needed depending on data distribution. A DTO projection will not avoid full table scans if predicates cannot use indexes on a large table. Always examine generated SQL and **`EXPLAIN`/`EXPLAIN ANALYZE`** on the real DBMS.
 
-### 17.5. Quản lý transaction cho DTO query
+### 17.5. Transaction Management for DTO Queries
 
-DTO chỉ đọc thường được lập trong một **read-only transaction** hoặc một scope EntityManager hợp lệ. DTO scalar đã được tạo xong có thể dùng ngoài transaction mà không phụ thuộc lazy proxy của entity, miễn không chứa entity references hoặc object lazy bên trong.
+Read-only DTOs are typically queried within a **read-only transaction** or valid `EntityManager` scope. Once constructed, scalar DTOs can be used outside transactions without depending on lazy entity proxies, provided they hold no entity references or lazy objects inside.
 
-Nhưng nếu API cần **hai query** (header và lines), có thể phải dùng transaction/snapshot phù hợp để bảo đảm kết quả nhất quán. Read-only transaction là cấu hình framework/runtime, **không tự là một dạng isolation tuyệt đối hay snapshot cho mọi DBMS**.
+However, if an API requires **two queries** (header and lines), choose an appropriate transaction/snapshot isolation level to keep results consistent. A read-only transaction hint is a framework/runtime setting, **not automatically strict snapshot isolation across every DBMS**.
 
-## 18. Các khác biệt cần biết với native SQL
+## 18. Differences to Know vs. Native SQL
 
-**SELECT NEW là cú pháp của JPQL**, không phải cú pháp SQL tiêu chuẩn:
+**`SELECT NEW` is JPQL syntax**, not standard SQL syntax:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -1393,9 +1393,9 @@ select new com.example.catalog.dto.ProductRow(
 from Product p left join p.category c
 ~~~
 
-Không gửi nguyên câu này tới JDBC bằng **createNativeQuery()** hoặc chạy trong console SQL của database. SQL không hiểu toán tử **new com.example...** và không biết các tên thuộc tính Java như p.category.
+Do not pass this verbatim to **`createNativeQuery()`** or run it in a database SQL console. SQL engines do not understand **`new com.example...`** or Java property paths like `p.category`.
 
-### 18.1. createNativeQuery() cần cách map riêng
+### 18.1. createNativeQuery() Requires Its Own Mapping
 
 Native SQL:
 
@@ -1410,17 +1410,17 @@ FROM products p
 LEFT JOIN categories c ON c.id = p.category_id
 ~~~
 
-Nếu dùng:
+If you call:
 
 ~~~java
 List<?> rows = em.createNativeQuery(sql).getResultList();
 ~~~
 
-kết quả mặc định cho nhiều cột thường là các mảng giá trị SQL/Java theo provider/JDBC. Nó **không tự nhận dạng** ProductRow chỉ vì class DTO tồn tại.
+the default result for multi-column queries is usually arrays of SQL/Java values per provider/JDBC. It **does not automatically detect** `ProductRow` just because the DTO class exists.
 
-### 18.2. @SqlResultSetMapping và @ConstructorResult
+### 18.2. @SqlResultSetMapping and @ConstructorResult
 
-JPA cung cấp cách ánh xạ constructor cho **native SQL result set**:
+JPA provides constructor mapping for **native SQL result sets**:
 
 ~~~java
 @SqlResultSetMapping(
@@ -1438,13 +1438,13 @@ JPA cung cấp cách ánh xạ constructor cho **native SQL result set**:
 )
 @Entity
 public class Product {
-    // Các trường mapping như phần đầu bài.
+    // Mapped fields as shown earlier.
 }
 ~~~
 
-Các annotation cần import từ **jakarta.persistence**, còn **BigDecimal** từ java.math. Đoạn này chỉ minh họa bổ sung annotation result-set mapping vào một entity hiện có; không tạo một entity Product khác cùng tên trong ứng dụng.
+These annotations come from **jakarta.persistence**, and **BigDecimal** comes from `java.math`. This snippet only illustrates adding result-set mapping annotations to an existing entity; do not create a duplicate `Product` entity with the same name in your application.
 
-Khi chạy:
+When executing:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -1462,25 +1462,25 @@ List<ProductRow> rows = em.createNativeQuery(
 ).getResultList();
 ~~~
 
-thì @ConstructorResult hướng dẫn provider khởi tạo DTO từ các column aliases theo thứ tự đã khai báo.
+`@ConstructorResult` instructs the provider to instantiate the DTO from column aliases in the declared order.
 
-### 18.3. Điểm khác biệt giữa hai kỹ thuật
+### 18.3. Key Differences Between the Two Techniques
 
-| Đặc điểm | JPQL SELECT NEW | Native @ConstructorResult |
+| Feature | JPQL `SELECT NEW` | Native `@ConstructorResult` |
 |---|---|---|
-| Ngôn ngữ truy vấn | JPQL entity/attribute paths | SQL theo DBMS |
-| Cú pháp tạo DTO | new FullyQualifiedDto(...) trong SELECT | @SqlResultSetMapping + @ConstructorResult |
-| Tên bảng/cột | Tên entity và property | Tên bảng/cột SQL |
-| Column alias | Không bắt buộc cho mỗi constructor argument | Cần khớp @ColumnResult |
-| Tính portable | Tương đối cao nếu dùng JPQL chuẩn | SQL và hàm DB có thể đặc thù |
-| Truy vấn phức tạp CTE/window | Khả năng phụ thuộc JPQL version/provider | Thường linh hoạt hơn với DBMS |
-| Lỗi mapping phổ biến | Constructor/type mismatch | Sai alias, JDBC type, column order |
+| Query language | JPQL entity/attribute paths | DBMS SQL |
+| DTO instantiation syntax | `new FullyQualifiedDto(...)` in SELECT | `@SqlResultSetMapping` + `@ConstructorResult` |
+| Table/column names | Entity and property names | SQL table/column names |
+| Column aliases | Not required per constructor argument | Must match `@ColumnResult` |
+| Portability | Relatively high with standard JPQL | SQL and DB functions can be vendor-specific |
+| Complex CTEs/window queries | Depends on JPQL version/provider support | Usually more flexible per DBMS |
+| Common mapping errors | Constructor/type mismatch | Wrong alias, JDBC type, or column order |
 
-**Không đồng nhất SELECT NEW với @SqlResultSetMapping.** Cả hai có thể tạo DTO nhưng xuất phát từ hai loại query khác nhau.
+**Do not conflate `SELECT NEW` with `@SqlResultSetMapping`.** Both can construct DTOs, yet they belong to two different query APIs.
 
-## 19. Criteria API và constructor projection
+## 19. Criteria API and Constructor Projections
 
-Khi câu query có filter động, Criteria API có thể dựng constructor expression mà không phải tự nối nhiều đoạn JPQL:
+When queries have dynamic filters, the Criteria API can construct a constructor expression without concatenating JPQL fragments:
 
 ~~~java
 import jakarta.persistence.TypedQuery;
@@ -1520,24 +1520,24 @@ TypedQuery<ProductRow> query = em.createQuery(cq);
 List<ProductRow> rows = query.getResultList();
 ~~~
 
-**cb.construct(ProductRow.class, ...)** là ý tưởng tương đương JPQL SELECT NEW, dùng các **Selection<?>** trong Criteria API làm đối số. Tên property dạng String ở ví dụ có thể thay bằng static metamodel nếu dự án có sinh **Product_**, **Category_**, giúp compiler kiểm tra tốt hơn khi refactor.
+**`cb.construct(ProductRow.class, ...)`** is the Criteria equivalent of JPQL `SELECT NEW`, accepting Criteria **`Selection<?>`** arguments. String property names shown here can be replaced with the static metamodel (`Product_`, `Category_`) if generated in your project for compile-time refactoring safety.
 
-### 19.1. Khi nào Criteria API hợp lý?
+### 19.1. When Does Criteria API Make Sense?
 
-- Bộ lọc có nhiều nhánh optional và phải kết hợp động.
-- Muốn tái sử dụng predicates.
-- Có static metamodel giúp giảm lỗi typo property.
-- Cần dựng query bằng API thay vì phép ghép chuỗi.
+- Filters have many optional branches combined dynamically.
+- Predicates need to be reused across queries.
+- Static metamodel helps prevent property typos.
+- Queries must be assembled programmatically instead of string concatenation.
 
-Với query cố định và dễ đọc, **JPQL SELECT NEW thường ngắn hơn**. Không bắt buộc chuyển mọi constructor expression sang Criteria chỉ để giảm vài literal.
+For static, readable queries, **JPQL `SELECT NEW` is usually shorter**. There is no requirement to convert every constructor expression to Criteria just to avoid a few literals.
 
-### 19.2. Constructor mismatch vẫn có thể xảy ra
+### 19.2. Constructor Mismatches Can Still Happen
 
-Criteria API không tự sửa chữ ký DTO. Nếu **cb.construct()** cung cấp sai số lượng, thứ tự hoặc kiểu Selection, provider vẫn có thể báo lỗi tại thời điểm tạo/thực thi query. Static metamodel hỗ trợ type checking ở property path nhưng **không thay thế việc đảm bảo constructor phù hợp**.
+The Criteria API does not magically fix DTO signatures. If **`cb.construct()`** passes the wrong number, order, or `Selection` types, the provider can still raise errors when building or running the query. The static metamodel validates property path types, yet **does not replace ensuring constructor compatibility**.
 
-## 20. Spring Data JPA và DTO projection
+## 20. Spring Data JPA and DTO Projections
 
-Trong ứng dụng Spring Data JPA, có thể định nghĩa repository query bằng @Query:
+In Spring Data JPA applications, repository queries can be declared with `@Query`:
 
 ~~~java
 package com.example.catalog.repository;
@@ -1571,11 +1571,11 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data JPA cung cấp nhiều cơ chế projection khác như **interface-based projection**, class-based projection theo convention và dynamic projection. Tuy nhiên, **khi viết JPQL SELECT NEW rõ ràng**, việc tạo DTO vẫn theo constructor expression của JPA.
+Spring Data JPA also provides other projection mechanisms such as **interface-based projections**, convention-based class projections, and dynamic projections. Still, **when writing explicit JPQL `SELECT NEW`**, DTO creation follows JPA's standard constructor expression mechanism.
 
-### 20.1. Interface projection không giống SELECT NEW
+### 20.1. Interface Projections Are Not SELECT NEW
 
-Một interface:
+An interface:
 
 ~~~java
 public interface ProductNameView {
@@ -1584,11 +1584,11 @@ public interface ProductNameView {
 }
 ~~~
 
-có thể được Spring Data ánh xạ bằng cơ chế proxy/projection riêng. Đây **không phải** class được JPA gọi constructor theo cú pháp SELECT NEW.
+is mapped by Spring Data using its own proxy/projection machinery. It is **not** a class whose constructor JPA invokes via `SELECT NEW`.
 
-### 20.2. Repository Pageable và count query
+### 20.2. Repository Pageable and Count Queries
 
-Với Spring Data:
+With Spring Data:
 
 ~~~java
 @Query(
@@ -1610,17 +1610,17 @@ Page<ProductRow> findPage(
 );
 ~~~
 
-Đoạn này giả định import **org.springframework.data.domain.Page**, **Pageable** và các class repository/model thích hợp. Nếu query dữ liệu JOIN để lọc to-many, **countQuery** phải phản ánh đúng số root thực tế, có thể cần DISTINCT hoặc EXISTS. Một count query sai khiến totalElements và totalPages sai dù content của DTO được tạo đúng.
+This snippet assumes imports for **org.springframework.data.domain.Page**, **Pageable**, and the corresponding repository/model classes. If the data query uses a to-many JOIN filter, **countQuery** must reflect the true root count, potentially requiring `DISTINCT` or `EXISTS`. An inaccurate count query corrupts `totalElements` and `totalPages` even when DTO rows are accurate.
 
-### 20.3. Không dựa vào query rewrite tùy framework
+### 20.3. Do Not Rely Arbitrarily on Framework Query Rewriting
 
-Một số phiên bản Spring Data có thể rewrite những dạng query để tạo DTO projection theo return type. Đây là tính năng framework, không phải cú pháp bắt buộc của JPQL. Nếu muốn hiểu rõ SQL và constructor, dùng **SELECT NEW** tường minh cùng test tích hợp phù hợp. Luôn kiểm tra khả năng hỗ trợ theo version Spring Data và JPA provider đang sử dụng.
+Some Spring Data versions can rewrite query forms into DTO projections based on return type. That is a framework feature, not standard required JPQL syntax. If you want full clarity over SQL and constructor invocation, write explicit **`SELECT NEW`** backed by integration tests. Always verify support for your exact Spring Data and JPA provider versions.
 
-## 21. Lỗi thường gặp và cách xác định nguyên nhân
+## 21. Common Errors and How to Diagnose Them
 
-### 21.1. Không tìm được constructor phù hợp
+### 21.1. Unable to Resolve a Matching Constructor
 
-Thông báo provider có thể là:
+Provider messages often look like:
 
 ~~~text
 Could not resolve constructor for class ...
@@ -1628,22 +1628,22 @@ Missing constructor for type ...
 Cannot instantiate class ...
 ~~~
 
-Các nguyên nhân:
+Causes:
 
-1. Sai số lượng tham số.
-2. Sai thứ tự tham số.
-3. Sai kiểu Java (Long vs Integer, BigDecimal vs Double, enum vs String).
-4. Constructor thiếu public hoặc class DTO không truy cập được.
-5. DTO thay đổi nhưng chuỗi JPQL chưa được cập nhật.
-6. Null được truyền vào tham số primitive.
+1. Wrong number of arguments.
+2. Wrong argument order.
+3. Wrong Java types (`Long` vs. `Integer`, `BigDecimal` vs. `Double`, enum vs. `String`).
+4. Missing `public` visibility on the constructor or inaccessible DTO class.
+5. DTO changed without updating the JPQL string.
+6. Null passed into a primitive parameter.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ProductCount(String name, Integer count) {}
 ~~~
 
-nhưng query:
+with query:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductCount(
@@ -1653,15 +1653,15 @@ from Product p
 group by p.name
 ~~~
 
-**COUNT trả Long**, nên sửa component thành **Long count**.
+**`COUNT` returns `Long`**, so change the component to **`Long count`**.
 
-### 21.2. Class DTO không được tìm thấy
+### 21.2. DTO Class Not Found
 
 ~~~jpql
 select new ProductRow(p.id, p.name) from Product p
 ~~~
 
-Nếu provider báo không tìm được ProductRow, hãy dùng **fully qualified name**:
+If the provider reports it cannot locate `ProductRow`, use the **fully qualified name**:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -1670,9 +1670,9 @@ select new com.example.catalog.dto.ProductSimpleRow(
 from Product p
 ~~~
 
-Đồng thời đảm bảo class có trên runtime classpath/module path và package đúng. Nếu đổi tên package trong Java nhưng quên sửa JPQL literal, query không còn hợp lệ.
+Also ensure the class is on the runtime classpath/module path in the right package. If you rename a Java package and forget to update the JPQL literal, the query breaks.
 
-### 21.3. Sai tên property
+### 21.3. Wrong Property Name
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -1681,9 +1681,9 @@ select new com.example.catalog.dto.ProductSimpleRow(
 from Product p
 ~~~
 
-Nếu entity chỉ có **id** và **name**, query sai vì dùng tên cột SQL. Dùng **p.id, p.name** trong JPQL. Tên cột dưới @Column(name="...") không đổi tên property Java.
+If the entity defines only **id** and **name**, this fails because SQL column names were used. Use **`p.id, p.name`** in JPQL. `@Column(name="...")` does not rename the Java property.
 
-### 21.4. Dùng join c.name nhưng không khai báo c
+### 21.4. Referencing c.name Without Declaring Alias c
 
 ~~~jpql
 select new com.example.catalog.dto.ProductRow(
@@ -1692,29 +1692,29 @@ select new com.example.catalog.dto.ProductRow(
 from Product p
 ~~~
 
-Alias **c** chưa được khai báo. Cần thêm:
+Alias **c** is undeclared. Add:
 
 ~~~jpql
 left join p.category c
 ~~~
 
-vào FROM/JOIN của query. Alias phải có trong scope phù hợp.
+to the query's `FROM`/`JOIN` clause so the alias is in scope.
 
-### 21.5. Không có kết quả do INNER JOIN
+### 21.5. Missing Rows Due to INNER JOIN
 
-Product có category=null nhưng query dùng:
+A Product has `category = null`, yet the query uses:
 
 ~~~jpql
 from Product p join p.category c
 ~~~
 
-Product đó bị loại khỏi kết quả. Nếu muốn giữ Product chưa có danh mục, dùng **left join**, xử lý **c.name** null hoặc COALESCE.
+That Product is filtered out. To keep uncategorized Products, use **left join** and handle null **c.name** or apply `COALESCE`.
 
-### 21.6. Bị lặp DTO do JOIN to-many
+### 21.6. Duplicate DTOs from To-Many JOINs
 
-Query chọn Product ID/name nhưng JOIN tags tạo nhiều hàng. Nếu chỉ cần lọc theo Tag, dùng EXISTS hoặc SELECT DISTINCT phù hợp; nếu cần nhiều Tag trong response, dùng projection phẳng rồi group ở Java hoặc hai query.
+Selecting Product ID/name while joining `tags` yields multiple rows. When only filtering by Tag, use `EXISTS` or appropriate `SELECT DISTINCT`; when multiple Tags are needed in the response, project flat rows and group in Java or run two queries.
 
-### 21.7. Lỗi aggregate và GROUP BY
+### 21.7. Aggregate Without GROUP BY
 
 ~~~jpql
 select new com.example.catalog.dto.CategoryProductCount(
@@ -1723,35 +1723,35 @@ select new com.example.catalog.dto.CategoryProductCount(
 from Category c join c.products p
 ~~~
 
-thiếu GROUP BY khi chọn các trường phi tổng hợp, nên có thể bị lỗi query/SQL. Thêm **group by c.id, c.name** để tạo một kết quả mỗi Category.
+lacks `GROUP BY` alongside non-aggregated columns and will fail query/SQL validation. Add **group by c.id, c.name** to produce one row per Category.
 
-### 21.8. Sai số liệu vì nhiều to-many JOIN
+### 21.8. Inflated Totals from Multiple To-Many JOINs
 
-Nếu query đồng thời JOIN lines và discounts/coupons, số hàng bị nhân. **sum(distinct amount)** không khắc phục được tổng khi nhiều dòng thật sự có số tiền giống nhau. Phải thay hình dạng query hoặc aggregate theo từng association trước khi JOIN.
+Joining `lines` and `discounts`/`coupons` simultaneously multiplies rows. **`sum(distinct amount)`** cannot fix totals when multiple valid lines legitimately share identical amounts. Change the query shape or pre-aggregate each association separately.
 
-### 21.9. DTO có List nhưng provider không tự gom con
+### 21.9. DTO Has a List, Yet Provider Does Not Group Children
 
-JPQL constructor tạo **một DTO theo mỗi hàng projection**, không tự tạo List<OrderLineDTO> khi một Order có nhiều lines. Dùng two-query approach hoặc flat rows + grouping để kiểm soát collection.
+A JPQL constructor creates **one DTO per projection row**, not a nested `List<OrderLineDTO>` when one Order has many lines. Use the two-query approach or flat rows + grouping to construct collections intentionally.
 
-### 21.10. Fetch join không phù hợp với SELECT NEW
+### 21.10. Fetch Join Does Not Fit SELECT NEW
 
-Đừng thêm **join fetch** chỉ để tránh N+1 trong một constructor query chọn scalar DTO. Fetch join dành cho entity result owner được tải; query DTO nên JOIN thường và chọn field cần thiết.
+Do not add **join fetch** hoping to avoid N+1 inside a constructor query selecting scalar DTOs. Fetch joins belong to entity queries loading an owning entity; DTO queries should use regular JOINs and project the needed fields.
 
-### 21.11. DTO chứa entity, lại gặp LazyInitializationException
+### 21.11. DTO Holds an Entity and Triggers LazyInitializationException
 
-Nếu DTO nhận **Category** nguyên entity và API serialize các getter của Category sau khi transaction đóng, lazy association vẫn có thể bị truy cập. Muốn DTO độc lập với persistence context, truyền các **scalar** hoặc DTO con thuần giá trị thay vì giữ entity.
+If a DTO takes the whole **Category** entity and API serialization calls getters on `Category` after the transaction closes, lazy associations can still fail. To keep DTOs detached from the persistence context, pass **scalars** or pure value child DTOs rather than entities.
 
-### 21.12. Sửa DTO rồi dữ liệu không thay đổi
+### 21.12. Mutating a DTO Does Not Persist Changes
 
-DTO không phải managed entity. Thay giá trị của DTO mutable không được JPA dirty checking. Muốn cập nhật DB, load managed entity và thực hiện domain operation hoặc chạy DML có kiểm soát.
+DTOs are not managed entities. Modifying fields on a mutable DTO is ignored by JPA dirty checking. To update the DB, load the managed entity and call domain methods or run controlled DML.
 
-### 21.13. Thay đổi constructor làm query cũ lỗi
+### 21.13. Changing a Constructor Breaks Existing Queries
 
-Một record được thêm component **currency** sẽ đổi canonical constructor. Những JPQL SELECT NEW cũ chỉ truyền 5 tham số sẽ không còn khớp nếu không có overload được hỗ trợ. Khi sửa DTO dùng chung, cần cập nhật các query gọi constructor hoặc tạo DTO phiên bản mới cho use case.
+Adding a **currency** component to a record alters its canonical constructor. Existing `SELECT NEW` queries passing 5 arguments stop matching unless a supported overload exists. When modifying shared DTOs, update calling queries or introduce a new use-case DTO.
 
-### 21.14. Alias bên trong constructor expression
+### 21.14. Aliases Inside Constructor Expressions
 
-Không viết:
+Do not write:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -1761,7 +1761,7 @@ select new com.example.catalog.dto.ProductSimpleRow(
 from Product p
 ~~~
 
-theo kỳ vọng một constructor expression JPQL chuẩn nhận alias sau mỗi argument. Constructor xác định tham số theo vị trí; các alias bên trong argument list không phải cú pháp JPQL portable. Viết:
+assuming standard JPQL constructor expressions accept aliases after each argument. Constructors bind arguments by position; aliases inside the argument list are not portable JPQL syntax. Write:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSimpleRow(
@@ -1770,27 +1770,27 @@ select new com.example.catalog.dto.ProductSimpleRow(
 from Product p
 ~~~
 
-Nếu muốn truy cập theo alias, dùng **Tuple** bên ngoài constructor thay vì gắn alias vào các constructor arguments.
+If alias-based lookup is needed, use **Tuple** outside a constructor instead of attaching aliases inside constructor arguments.
 
-### 21.15. Khác kiểu số do phép toán trong DB
+### 21.15. Numeric Type Mismatch from DB Aggregations
 
-Nếu field **quantity** là Integer và SUM(quantity) trả Long, một record constructor **Integer totalQuantity** không khớp. Nếu field **price** là BigDecimal mà AVG(price) trả Double, record **BigDecimal averagePrice** có thể không khớp. Cần dựa vào **kiểu trả của biểu thức JPQL**, không chỉ kiểu cột gốc.
+If `quantity` is `Integer` and `SUM(quantity)` returns `Long`, a record parameter **`Integer totalQuantity`** will not match. If `price` is `BigDecimal` while `AVG(price)` returns `Double`, **`BigDecimal averagePrice`** may fail to match. Always inspect the **return type of the JPQL expression**, not just the underlying column type.
 
-### 21.16. Truy vấn native SQL dùng SELECT NEW
+### 21.16. Using SELECT NEW in Native SQL
 
-Cú pháp **new com.example.Dto(...)** chỉ có ý nghĩa trong JPQL/HQL thích hợp, không phải SQL database. Dùng JPQL createQuery hoặc native @SqlResultSetMapping/@ConstructorResult, không lẫn hai API.
+The syntax **`new com.example.Dto(...)`** belongs to JPQL/HQL, not database SQL. Use JPQL `createQuery()` or native `@SqlResultSetMapping`/`@ConstructorResult`—never mix the two APIs.
 
-### 21.17. Grouping DTO trả sai tổng và total count
+### 21.17. Wrong Count Query Behind Paged DTOs
 
-Một API trả Page<ProductRow> nhưng count query đếm hàng Tag JOIN thay vì Product. Result page có thể đúng nhưng **totalElements** bị phóng đại. Cần xác định đơn vị phân trang là Product, Tag hay hàng quan hệ, rồi viết count query khớp.
+An API returns `Page<ProductRow>`, yet the count query counts Tag JOIN rows instead of Products. Page contents may look fine while **`totalElements`** is inflated. Decide whether pagination counts Products, Tags, or relation rows and write the count query to match.
 
-## 22. Kiểm thử projection theo hợp đồng dữ liệu
+## 22. Testing Projections Against the Data Contract
 
-Một test tích hợp có thể dùng JUnit 5 trong môi trường JPA đã cấu hình. Mục tiêu là xác nhận **shape và giá trị** của DTO, không chỉ “query không ném exception”.
+Integration tests using JUnit 5 in a configured JPA environment should verify **both the shape and values** of DTOs, not merely that "no exception was thrown".
 
-### 22.1. Test một sản phẩm có category
+### 22.1. Testing a Product with a Category
 
-Giả sử fixture đã có Product với ID xác định, Category và giá tương ứng:
+Assuming fixture data with a known Product ID, Category, and price:
 
 ~~~java
 @Test
@@ -1805,18 +1805,18 @@ void productRowContainsExpectedFields() {
      .getSingleResult();
 
     assertEquals("KB-001", row.sku());
-    assertEquals("Bàn phím cơ", row.name());
-    assertEquals("Phụ kiện", row.categoryName());
+    assertEquals("Mechanical Keyboard", row.name());
+    assertEquals("Accessories", row.categoryName());
     assertEquals(0, new BigDecimal("890000.00")
         .compareTo(row.price()));
 }
 ~~~
 
-Test giả định import JUnit Assertions, **BigDecimal** và **ProductRow**; fixture phải được chuẩn bị trong schema/test transaction. So sánh BigDecimal bằng compareTo() khi chỉ quan tâm giá trị số, vì equals() còn xét scale.
+The test assumes JUnit Assertions, **`BigDecimal`**, and **`ProductRow`** imports, with fixtures prepared inside the schema/test transaction. Compare `BigDecimal` using `compareTo()` when checking numeric equality, since `equals()` also compares scale.
 
-### 22.2. Test null từ LEFT JOIN
+### 22.2. Testing Null from LEFT JOIN
 
-Tạo Product không có Category:
+Insert a Product without a Category:
 
 ~~~java
 ProductRow row = em.createQuery(
@@ -1831,11 +1831,11 @@ ProductRow row = em.createQuery(
 assertNull(row.categoryName());
 ~~~
 
-Nếu code dùng COALESCE trong SELECT, hãy kiểm tra giá trị mặc định thay vì null.
+If the query uses `COALESCE` in `SELECT`, assert the default fallback string instead of null.
 
-### 22.3. Test aggregate và Category rỗng
+### 22.3. Testing Aggregates and Empty Categories
 
-Chuẩn bị một Category chưa có Product. Chạy query:
+Prepare a Category with no Products. Execute:
 
 ~~~jpql
 select new com.example.catalog.dto.CategoryProductCount(
@@ -1845,9 +1845,9 @@ from Category c left join c.products p
 group by c.id, c.name
 ~~~
 
-Kết quả Category trống phải có **productCount = 0L**. Nếu dùng INNER JOIN, Category trống sẽ không có hàng kết quả; test nên phát hiện điều đó khi requirement đòi giữ tất cả danh mục.
+The empty Category must return **`productCount = 0L`**. If `INNER JOIN` were used by mistake, the empty Category would have no row at all; tests should catch this when requirements expect all categories.
 
-### 22.4. Test DTO không phải managed
+### 22.4. Testing That DTOs Are Unmanaged
 
 ~~~java
 ProductRow row = em.createQuery(
@@ -1863,13 +1863,13 @@ assertFalse(
 );
 ~~~
 
-Vì ProductRow không phải @Entity, **EntityManager.contains(row)** có thể ném **IllegalArgumentException** với non-entity object thay vì trả false. Do đó test trên xác nhận class DTO **không có @Entity**; không dùng contains(nonEntity) như một assertion bắt buộc để chứng minh không managed.
+Because `ProductRow` is not `@Entity`, **`EntityManager.contains(row)`** may throw **`IllegalArgumentException`** for non-entity objects instead of returning `false`. Therefore, this test checks that the DTO class **is not annotated with `@Entity`**; avoid relying on `contains(nonEntity)` as an assertion for unmanaged status.
 
-Nếu cần kiểm tra thực tế việc sửa DTO không ghi DB, dùng một DTO mutable có setter, sửa nó, commit và load Product bằng EntityManager mới để xác nhận Product không đổi. Với record, bất biến của record đã ngăn chỉnh component trực tiếp.
+If you need to verify practically that editing a DTO does not write to the DB, mutate a mutable DTO via setter, commit, and reload `Product` in a fresh `EntityManager` to confirm `Product` is unchanged. With records, immutability prevents direct component mutation altogether.
 
-### 22.5. Test pagination và order ổn định
+### 22.5. Testing Pagination and Stable Ordering
 
-Chuẩn bị nhiều Product có cùng price nhưng khác ID:
+Insert multiple Products sharing the same price with different IDs:
 
 ~~~java
 List<ProductRow> page = em.createQuery(
@@ -1883,17 +1883,17 @@ List<ProductRow> page = em.createQuery(
  .getResultList();
 ~~~
 
-Kiểm tra số phần tử tối đa và thứ tự price/id. Với dataset có đủ hàng, test có thể xác nhận ID không bị lặp giữa các page khi không có concurrent writes.
+Verify maximum page size and `price`/`id` ordering. With enough fixture rows, tests can confirm IDs never duplicate across pages when there are no concurrent writes.
 
-### 22.6. Test với DBMS/provider giống production
+### 22.6. Testing on a Production-Like DBMS/Provider
 
-H2 hoặc một in-memory DB có thể không phản ánh chính xác type conversion, collation, JOIN behavior, precision/scale và lỗi constructor của DB production. Với những query aggregate hoặc native function phức tạp, cần test trên DBMS/dialect/provider thực tế hoặc test container phù hợp.
+H2 or another in-memory DB may not mirror production DBMS type conversions, collations, JOIN behavior, precision/scale, or constructor resolution errors accurately. For complex aggregates or native functions, test against the real DBMS/dialect/provider or suitable test containers.
 
-**Không nên đo hiệu năng từ JUnit chỉ có vài hàng fixture.** Kiểm chứng giá trị DTO và đo plan/latency là hai mục tiêu khác nhau.
+**Do not benchmark performance from JUnit tests containing a handful of fixture rows.** Verifying DTO contracts and measuring query plans/latency are separate concerns.
 
-## 23. Thiết kế DTO theo use case thay vì một DTO cho mọi màn hình
+## 23. Design Use-Case DTOs Instead of One DTO for Every Screen
 
-Một anti-pattern thường gặp là tạo một class **ProductDTO** với hàng chục field rồi dùng nó cho trang danh sách, trang chi tiết, màn hình tìm kiếm và xuất báo cáo:
+A common anti-pattern is creating one **ProductDTO** with dozens of fields and reusing it for lists, details, search results, and report exports:
 
 ~~~text
 ProductDTO
@@ -1901,9 +1901,9 @@ ProductDTO
   stock, warehouse, tags, reviews, createdAt, updatedAt, ...
 ~~~
 
-Khi mỗi query chỉ có một phần field, đội phát triển có thể tạo nhiều constructor gần giống, truyền rất nhiều null, hoặc thêm cột không cần thiết để khớp constructor chung.
+When each query needs only a subset of fields, teams end up adding near-duplicate constructors, passing nulls everywhere, or fetching extra columns just to satisfy a shared constructor.
 
-Thay vào đó, có thể tách theo mục đích:
+Instead, split DTOs by purpose:
 
 ~~~java
 public record ProductListRow(
@@ -1926,30 +1926,30 @@ public record ProductPriceStats(
 ) {}
 ~~~
 
-Mỗi DTO có:
+Each DTO has:
 
-- **Tên phản ánh nội dung** và mục đích hiển thị.
-- **Constructor rõ ràng** với số tham số vừa phải.
-- **Kiểu đúng** cho giá trị nullable và aggregate.
-- **Thứ tự tham số** có thể kiểm soát.
-- **Không chứa entity managed** nếu muốn kết quả thuần read model.
+- **A name reflecting its contents** and presentation purpose.
+- **A clear constructor** with a manageable argument count.
+- **Accurate types** for nullable values and aggregates.
+- **Controlled parameter ordering**.
+- **No managed entities** when a pure read model is desired.
 
-Với nhiều DTO, có thể cần bảo trì nhiều query nhưng đổi lại tránh một hợp đồng “khổng lồ” dễ làm các màn hình phụ thuộc lẫn nhau. Không nhất thiết tách DTO cho từng SELECT nếu nhiều use case thật sự chia sẻ cùng một cấu trúc ổn định.
+More DTOs mean maintaining more query definitions, in exchange for avoiding a "god DTO" that couples screens together. There is no need to split DTOs for every single query when multiple use cases genuinely share one stable contract.
 
-### 23.1. Quy tắc null của DTO
+### 23.1. DTO Nullability Rules
 
-Nếu trường có thể null do LEFT JOIN hoặc aggregate, hãy quyết định rõ:
+When a field can be null due to `LEFT JOIN` or aggregation, decide explicitly:
 
-1. API cho phép null?
-2. Dùng COALESCE để có giá trị mặc định?
-3. Bỏ trường khỏi DTO?
-4. Trả một trạng thái bổ sung thể hiện “chưa có dữ liệu”?
+1. Does the API permit null?
+2. Should `COALESCE` provide a fallback value?
+3. Should the field be omitted from the DTO?
+4. Should an additional status indicate "no data yet"?
 
-Đừng che dấu việc Category bị thiếu bằng chuỗi rỗng nếu client cần phân biệt **chưa phân loại** với **tên danh mục rỗng**. Cũng đừng dùng 0 để thay cho “không có dữ liệu thống kê” khi nghiệp vụ cần giữ ý nghĩa khác nhau.
+Do not mask a missing Category with an empty string if clients distinguish **uncategorized** from **empty category name**. Likewise, never use `0` to stand in for "no statistical data" when business logic differentiates them.
 
-### 23.2. Yêu cầu bảo mật không tự được SELECT NEW xử lý
+### 23.2. Security Requirements Are Not Automatically Handled by SELECT NEW
 
-Một DTO chỉ chọn vài cột có thể giúp giảm data exposure, nhưng **không tự áp dụng authorization**:
+Selecting only a few columns in a DTO reduces accidental data exposure, yet **does not enforce authorization by itself**:
 
 ~~~jpql
 select new com.example.orders.dto.OrderHeaderRow(
@@ -1959,11 +1959,11 @@ from PurchaseOrder o
 where o.tenant.id = :tenantId
 ~~~
 
-Nếu ứng dụng đa tenant, phải ràng buộc query với tenant hoặc quyền người dùng theo chính sách thực tế. Không để client tự chọn tenantId của người khác mà không kiểm tra. Một constructor expression tạo DTO rất gọn vẫn có thể làm lộ thông tin nếu **WHERE predicate** thiếu điều kiện phân quyền.
+In multi-tenant applications, constrain queries by tenant or user permissions per policy. Never let clients supply another tenant's `tenantId` unchecked. Even a minimal constructor projection leaks data if the **`WHERE` predicate** omits authorization filters.
 
-### 23.3. Entity projection để cập nhật và DTO projection để đọc
+### 23.3. Entity Projections for Writes and DTO Projections for Reads
 
-Một pattern hữu ích trong codebase:
+A practical codebase pattern:
 
 ~~~text
 GET /products:
@@ -1976,30 +1976,30 @@ POST /products/{id}/rename:
   -> transaction commit
 ~~~
 
-Cách này tránh dùng DTO như entity và giúp service nhận trách nhiệm cho thay đổi dữ liệu. Không nhất thiết mọi ứng dụng phải theo kiến trúc CQRS đầy đủ, nhưng **phân biệt read projection và write model** là hữu ích ngay cả trong CRUD đơn giản.
+This keeps DTOs separate from entity mutation and leaves the service in charge of writes. Not every app needs full CQRS, yet **separating read projections from write models** helps even in straightforward CRUD services.
 
-## 24. Quy trình viết một constructor expression mới
+## 24. Step-by-Step Workflow for Writing a New Constructor Expression
 
-Khi có một yêu cầu danh sách hoặc báo cáo, có thể làm theo các bước sau:
+When handed a new list or reporting requirement, follow these steps:
 
-1. **Xác định một hàng kết quả đại diện cho gì:** Product, Order, Category, hay một nhóm aggregate?
-2. **Liệt kê trường thực sự cần:** ID, tên, thuộc tính JOIN, số lượng và tổng.
-3. **Xác định kiểu Java của từng biểu thức:** đọc entity mapping và quy tắc COUNT/SUM/AVG.
-4. **Xác định nullability:** nhất là LEFT JOIN, aggregate nhóm rỗng và CASE/COALESCE.
-5. **Viết DTO trước:** record hoặc class immutable với constructor đúng thứ tự.
-6. **Viết SELECT NEW với full package name:** truyền chính xác các biểu thức cho constructor.
-7. **Thêm JOIN có chủ đích:** hiểu inner vs left, tránh JOIN to-many không cần.
-8. **Kiểm tra số hàng:** một entity có xuất hiện nhiều lần vì JOIN không, có cần EXISTS/DISTINCT/GROUP BY?
-9. **Thêm WHERE và ORDER BY:** dùng bound parameters và thứ tự ổn định.
-10. **Nếu cần phân trang:** viết count query có cùng filter và đúng đơn vị đếm.
-11. **Nếu cần collection DTO:** chọn two-query hoặc flat/group, không mong constructor tự gom.
-12. **Chạy test và quan sát SQL khi triển khai:** xác nhận kết quả, null, kiểu và kế hoạch truy vấn trên provider thực.
+1. **Define what one result row represents:** a Product, an Order, a Category, or an aggregate group?
+2. **List the exact fields needed:** ID, name, joined attributes, counts, and sums.
+3. **Determine the Java type of each expression:** check entity mappings and `COUNT`/`SUM`/`AVG` rules.
+4. **Determine nullability:** especially for `LEFT JOIN`s, empty aggregate groups, and `CASE`/`COALESCE`.
+5. **Write the DTO first:** an immutable record or class with parameters in exact order.
+6. **Write `SELECT NEW` with the full package name:** pass the expressions matching the constructor.
+7. **Add JOINs deliberately:** understand inner vs. left joins and avoid unnecessary to-many JOINs.
+8. **Check row multiplicity:** can an entity repeat due to a JOIN, and do you need `EXISTS`/`DISTINCT`/`GROUP BY`?
+9. **Add `WHERE` and `ORDER BY`:** use bound parameters and deterministic sort keys.
+10. **If paginating:** write a matching count query with the same filters and right counting unit.
+11. **If nested DTO collections are required:** pick two queries or flat rows + grouping—do not expect constructors to aggregate lists automatically.
+12. **Run tests and inspect SQL:** verify outputs, nulls, types, and query plans on the real provider.
 
-### 24.1. Ví dụ từ yêu cầu đến DTO
+### 24.1. Walkthrough from Requirement to DTO
 
-Yêu cầu: “Hiển thị danh sách sản phẩm đang hoạt động, kèm tên danh mục nếu có, giá, sắp theo tên.”
+Requirement: "Display active products with their category name if present, and price, sorted by name."
 
-**Bước A — DTO:**
+**Step A — DTO:**
 
 ~~~java
 package com.example.catalog.dto;
@@ -2014,7 +2014,7 @@ public record ProductListRow(
 ) {}
 ~~~
 
-**Bước B — query:**
+**Step B — Query:**
 
 ~~~jpql
 select new com.example.catalog.dto.ProductListRow(
@@ -2029,7 +2029,7 @@ where p.status = :active
 order by p.name asc, p.id asc
 ~~~
 
-**Bước C — thực thi:**
+**Step C — Execution:**
 
 ~~~java
 List<ProductListRow> rows = em.createQuery(
@@ -2039,15 +2039,15 @@ List<ProductListRow> rows = em.createQuery(
  .getResultList();
 ~~~
 
-**Bước D — diễn giải:** một row tương ứng một Product vì JOIN tới category là quan hệ nhiều-một. Category có thể null nhưng Product vẫn xuất hiện nhờ LEFT JOIN. Constructor nhận đúng **Long, String, String, BigDecimal**.
+**Step D — Interpretation:** one row corresponds to one Product because joining `category` is many-to-one. Category can be null while the Product still appears thanks to `LEFT JOIN`. The constructor receives exact **`Long, String, String, BigDecimal`** arguments.
 
-Đây là một ví dụ DTO projection phù hợp: đơn giản, không chứa entity references, không cần collection, chỉ tải dữ liệu dành cho màn hình.
+This is a clean DTO projection use case: concise, free of entity references, no nested collections needed, loading strictly screen-specific data.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-### Bài 1: Chuyển Object[] sang constructor expression
+### Exercise 1: Converting Object[] to a Constructor Expression
 
-Cho:
+Given:
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -2056,9 +2056,9 @@ List<Object[]> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Hãy định nghĩa DTO **ProductBrief(Long id, String name, BigDecimal price)** và viết lại JPQL để trả List<ProductBrief>.
+Define DTO **`ProductBrief(Long id, String name, BigDecimal price)`** and rewrite the JPQL to return `List<ProductBrief>`.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~java
 public record ProductBrief(Long id, String name, BigDecimal price) {}
@@ -2071,9 +2071,9 @@ select new com.example.catalog.dto.ProductBrief(
 from Product p
 ~~~
 
-Khi chạy, truyền **ProductBrief.class** cho EntityManager.createQuery() để được TypedQuery.
+When executing, pass **`ProductBrief.class`** to `EntityManager.createQuery()` to obtain a `TypedQuery`.
 
-### Bài 2: Sai thứ tự và kiểu constructor
+### Exercise 2: Wrong Constructor Order and Types
 
 DTO:
 
@@ -2094,13 +2094,13 @@ select new com.example.catalog.dto.ProductRow2(
 from Product p
 ~~~
 
-**Câu hỏi:** Query có khớp constructor không?
+**Question:** Does the query match the constructor?
 
-**Đáp án:** Không. Constructor yêu cầu Long, String, BigDecimal nhưng query cung cấp String, BigDecimal, Long. Phải đảo đối số thành **p.id, p.name, p.price**.
+**Answer:** No. The constructor expects `Long, String, BigDecimal`, whereas the query passes `String, BigDecimal, Long`. Reorder the arguments to **`p.id, p.name, p.price`**.
 
-### Bài 3: Category optional
+### Exercise 3: Optional Category
 
-Product.category cho phép null. Query hiện tại:
+`Product.category` allows nulls. Current query:
 
 ~~~jpql
 select new com.example.catalog.dto.ProductSearchHit(
@@ -2109,13 +2109,13 @@ select new com.example.catalog.dto.ProductSearchHit(
 from Product p join p.category c
 ~~~
 
-**Yêu cầu:** giữ cả Product chưa phân loại.
+**Requirement:** keep uncategorized Products as well.
 
-**Gợi ý:** Đổi thành **left join p.category c**. Để categoryName null, hoặc dùng **coalesce(c.name, 'Chưa phân loại')** nếu đúng yêu cầu API.
+**Hint:** Switch to **`left join p.category c`**. Leave `categoryName` null, or use **`coalesce(c.name, 'Uncategorized')`** if required by the API contract.
 
-### Bài 4: COUNT với DTO
+### Exercise 4: COUNT with a DTO
 
-DTO được khai báo:
+Declared DTO:
 
 ~~~java
 public record StatusCount(ProductStatus status, int count) {}
@@ -2131,25 +2131,25 @@ from Product p
 group by p.status
 ~~~
 
-**Câu hỏi:** Chữ ký DTO có vấn đề không?
+**Question:** Is there an issue with the DTO signature?
 
-**Đáp án:** COUNT trả **Long**, nên nên dùng **Long count**, không phải int. Khi muốn int, chuyển có kiểm soát sau projection và xử lý overflow.
+**Answer:** `COUNT` returns **`Long`**, so use **`Long count`**, not `int`. If `int` is needed later, convert carefully after projection with overflow checks.
 
-### Bài 5: Danh mục không có sản phẩm
+### Exercise 5: Categories Without Products
 
-Một Category chưa có Product. Báo cáo cần trả Category đó với productCount=0.
+A Category has no Products yet. The report must still return that Category with `productCount = 0`.
 
-**Yêu cầu:** chọn INNER JOIN hay LEFT JOIN? Dùng count(c) hay count(p)?
+**Requirement:** choose `INNER JOIN` or `LEFT JOIN`? Use `count(c)` or `count(p)`?
 
-**Đáp án:** **LEFT JOIN** để giữ Category trống; **count(p)** để kết quả bằng 0 cho nhóm không có Product.
+**Answer:** **`LEFT JOIN`** to retain empty Categories; **`count(p)`** so groups without Products yield `0`.
 
-### Bài 6: Tổng tiền đơn hàng
+### Exercise 6: Order Total Amount
 
-Có PurchaseOrder.lines và OrderLine.lineAmount: BigDecimal.
+Given `PurchaseOrder.lines` and `OrderLine.lineAmount`: `BigDecimal`.
 
-**Yêu cầu:** tạo OrderAmountRow(Long orderId, BigDecimal amount), lấy cả đơn chưa có dòng với amount=0.
+**Requirement:** build `OrderAmountRow(Long orderId, BigDecimal amount)`, including orders with zero lines as `amount = 0`.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~jpql
 select new com.example.orders.dto.OrderAmountRow(
@@ -2161,27 +2161,27 @@ left join o.lines l
 group by o.id
 ~~~
 
-Đặt **:zero = BigDecimal.ZERO**, kiểm tra DTO nhận BigDecimal.
+Bind **`:zero = BigDecimal.ZERO`** and confirm the DTO parameter is `BigDecimal`.
 
-### Bài 7: JOIN tags tạo DTO trùng
+### Exercise 7: Tag JOIN Producing Duplicate DTOs
 
-Một Product có ba Tag đều thỏa tìm kiếm. Query ProductSimpleRow JOIN p.tags và trả ba hàng có cùng productId.
+A Product has three Tags all matching the search. The `ProductSimpleRow` query joins `p.tags` and returns three rows with the same `productId`.
 
-**Câu hỏi:** Sửa như thế nào nếu chỉ muốn một Product?
+**Question:** How should this be fixed if only one row per Product is desired?
 
-**Gợi ý:** Có thể dùng **SELECT DISTINCT NEW** nếu các projection values tương ứng, hoặc dùng **WHERE EXISTS** để lọc Product mà không nhân hàng SELECT ngoài. Đừng tạo một HashSet DTO rồi mặc định coi đó là giải pháp tối ưu SQL.
+**Hint:** Use **`SELECT DISTINCT NEW`** if projection values match, or **`WHERE EXISTS`** to filter Products without multiplying outer SELECT rows. Do not rely on collecting into a `HashSet` of DTOs and treat that as SQL optimization.
 
-### Bài 8: Nhiều JOIN làm SUM sai
+### Exercise 8: Multiple JOINs Corrupting SUM
 
-Order có 3 lines, 2 coupons. Query JOIN cả hai rồi SUM(lineAmount) và thấy tổng tăng gấp đôi.
+An Order has 3 lines and 2 coupons. A query joins both and runs `SUM(lineAmount)`, seeing the total double.
 
-**Câu hỏi:** Dùng sum(distinct lineAmount) có chắc đúng?
+**Question:** Is `sum(distinct lineAmount)` reliably correct?
 
-**Đáp án:** Không. Hai line có cùng lineAmount hợp lệ sẽ bị DISTINCT gộp thành một giá trị, làm tổng sai. Cần tách aggregate, thiết kế query/CTE phù hợp hoặc xử lý hai tập dữ liệu độc lập trước khi ghép.
+**Answer:** No. Two distinct lines legitimately having identical `lineAmount` would be collapsed by `DISTINCT`, corrupting the sum. Split the aggregations, redesign with appropriate queries/CTEs, or compute the two sets independently before combining.
 
-### Bài 9: Nested DTO
+### Exercise 9: Nested DTOs
 
-Bạn muốn:
+You want:
 
 ~~~java
 public record OrderDetail(
@@ -2190,27 +2190,27 @@ public record OrderDetail(
 ) {}
 ~~~
 
-**Câu hỏi:** Một JPQL SELECT NEW với JOIN o.lines có tự tạo List<OrderLineRow> không?
+**Question:** Will a single JPQL `SELECT NEW` joining `o.lines` populate `List<OrderLineRow>` automatically?
 
-**Đáp án:** Không theo cách thông thường của JPQL constructor expression. Nó tạo DTO theo hàng projection. Dùng hai query hoặc flat DTO rồi nhóm theo orderId.
+**Answer:** Not via standard JPQL constructor expressions. It instantiates one DTO per projection row. Use two queries or flat DTO rows grouped by `orderId`.
 
-### Bài 10: Pagination theo Order
+### Exercise 10: Paginating by Order
 
-Một truy vấn JOIN Order với lines trả 1000 hàng, nhưng bạn muốn 20 Order mỗi page. Nếu gọi setMaxResults(20) trên query phẳng, có đúng 20 Order không?
+A query joining `Order` with `lines` returns 1,000 rows, yet you want 20 Orders per page. If you call `setMaxResults(20)` on the flat query, do you reliably get 20 Orders?
 
-**Đáp án:** Không chắc. Một Order có nhiều lines chiếm nhiều hàng JOIN. Nên phân trang IDs/headers của 20 Order trước, sau đó tải lines của những Order đó trong một query khác.
+**Answer:** Not guaranteed. An Order with multiple lines occupies multiple JOIN rows. Paginate the 20 Order IDs/headers first, then fetch lines for those Orders in another query.
 
-### Bài 11: DTO không được managed
+### Exercise 11: Unmanaged DTOs
 
-Một ProductRow mutable có setPrice(). Lập trình viên gọi setPrice(100) rồi commit transaction, mong products.price đổi.
+A mutable `ProductRow` has `setPrice()`. A developer calls `setPrice(100)` and commits the transaction expecting `products.price` to update.
 
-**Câu hỏi:** Có xảy ra dirty checking không?
+**Question:** Does dirty checking happen?
 
-**Đáp án:** Không cho chính DTO. Nó không phải entity được quản lý. Muốn sửa dữ liệu phải load Product managed theo ID và gọi method nghiệp vụ trong transaction.
+**Answer:** Not on the DTO itself—it is not a managed entity. To update data, load the managed `Product` by ID and invoke domain methods inside a transaction.
 
-### Bài 12: Native SQL
+### Exercise 12: Native SQL
 
-Một query được viết:
+Query written as:
 
 ~~~sql
 SELECT new com.example.catalog.dto.ProductBrief(
@@ -2219,29 +2219,29 @@ SELECT new com.example.catalog.dto.ProductBrief(
 FROM products p
 ~~~
 
-**Câu hỏi:** Có chạy bằng createNativeQuery() được không?
+**Question:** Can this run via `createNativeQuery()`?
 
-**Đáp án:** Không. SELECT NEW là JPQL, không phải cú pháp SQL. Dùng **createQuery()** với tên entity và thuộc tính Java, hoặc dùng native SQL + @SqlResultSetMapping/@ConstructorResult nếu cần SQL riêng DB.
+**Answer:** No. `SELECT NEW` is JPQL, not SQL syntax. Use **`createQuery()`** with entity and Java property names, or use native SQL plus `@SqlResultSetMapping`/`@ConstructorResult` when DB-specific SQL is needed.
 
-### Bài 13: DTO chứa Category entity
+### Exercise 13: DTO Holding a Category Entity
 
 ~~~java
 public record ProductWithCategory(Long id, Category category) {}
 ~~~
 
-**Câu hỏi:** ProductWithCategory có hoàn toàn độc lập với persistence context không?
+**Question:** Is `ProductWithCategory` completely independent of the persistence context?
 
-**Gợi ý:** DTO bên ngoài không managed, nhưng Category reference bên trong có thể là managed entity và vẫn có lazy associations. Nếu yêu cầu response độc lập, nên chọn categoryId/categoryName scalar hoặc DTO con.
+**Hint:** The outer DTO is unmanaged, yet the inner `Category` reference can be a managed entity still carrying lazy associations. If a context-independent response is required, project scalar `categoryId`/`categoryName` or a child DTO instead.
 
-### Bài 14: CASE WHEN
+### Exercise 14: CASE WHEN
 
-Ứng dụng cần mức giá **PREMIUM**, **STANDARD**, **BUDGET** tùy price.
+An application needs price tiers **`PREMIUM`**, **`STANDARD`**, **`BUDGET`** based on `price`.
 
-**Yêu cầu:** trả ProductPriceLabel(Long id, String name, String priceLevel) từ một query.
+**Requirement:** return `ProductPriceLabel(Long id, String name, String priceLevel)` from one query.
 
-**Gợi ý:** Dùng **CASE WHEN** trong danh sách SELECT NEW với ba nhánh String, truyền thresholds dưới dạng parameters thay vì hardcode giá trong Java string.
+**Hint:** Use **`CASE WHEN`** inside `SELECT NEW` with three `String` branches, passing thresholds as bound parameters rather than hardcoding amounts in Java strings.
 
-### Bài 15: Null vào primitive
+### Exercise 15: Null Passed to a Primitive
 
 DTO:
 
@@ -2249,60 +2249,60 @@ DTO:
 public record ProductCategoryInfo(Long id, long categoryId) {}
 ~~~
 
-Query LEFT JOIN Category có thể cho c.id null.
+A `LEFT JOIN Category` query can yield null `c.id`.
 
-**Câu hỏi:** Cách sửa?
+**Question:** How to fix?
 
-**Đáp án:** Dùng **Long categoryId** nếu null là giá trị hợp lệ. Không ép null vào primitive long.
+**Answer:** Use **`Long categoryId`** when null is valid. Never try to bind null into primitive `long`.
 
-### Bài 16: Spring Data projection
+### Exercise 16: Spring Data Projections
 
-Một repository dùng **@Query** và return **Page<ProductRow>**. Data query có JOIN p.tags để lọc tagName, count query chỉ dùng **count(p)** với JOIN tương ứng.
+A repository uses **`@Query`** returning **`Page<ProductRow>`**. The data query joins `p.tags` to filter by `tagName`, while the count query uses **`count(p)`** with the same JOIN.
 
-**Câu hỏi:** Vì sao totalElements có thể sai?
+**Question:** Why can `totalElements` be inflated?
 
-**Gợi ý:** JOIN to-many có thể đếm một Product nhiều lần. Xác định đơn vị phân trang, cân nhắc **count(distinct p.id)** hoặc EXISTS trong count query theo ngữ nghĩa filter.
+**Hint:** A to-many JOIN can count the same Product multiple times. Clarify the pagination unit and consider **`count(distinct p.id)`** or `EXISTS` in the count query matching filter semantics.
 
-### Bài 17: Dữ liệu khách hàng và quyền truy cập
+### Exercise 17: Customer Data and Access Control
 
-Một DTO chỉ có orderId và orderNumber, nhưng JPQL không lọc tenant/user và trả đơn hàng của mọi khách.
+A DTO projects only `orderId` and `orderNumber`, yet the JPQL omits tenant/user filtering and returns orders across all customers.
 
-**Câu hỏi:** DTO có tự bảo vệ quyền truy cập không?
+**Question:** Does the DTO protect access control automatically?
 
-**Đáp án:** Không. Constructor expression không thay thế authorization. Query phải áp dụng điều kiện truy cập hợp lệ, tenant isolation và những field được phép trả.
+**Answer:** No. Constructor expressions do not replace authorization. Queries must enforce valid access predicates, tenant isolation, and permitted fields.
 
-## 26. Bảng tham chiếu nhanh
+## 26. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Chỉ cần vài trường của một entity | SELECT NEW DTO scalar |
-| Cần thuộc tính của nhiều-một optional | LEFT JOIN, xử lý null |
-| Cần đảm bảo chỉ những entity có association | INNER JOIN hoặc WHERE EXISTS |
-| Cần số lượng mỗi nhóm | SELECT NEW với COUNT, GROUP BY, Long |
-| Cần tổng tiền | SUM trên BigDecimal, xem null và cardinality JOIN |
-| Cần giá trị trung bình | AVG trả Double theo ngữ nghĩa JPQL |
-| Cần phân loại hiển thị theo điều kiện | CASE WHEN trong constructor expression |
-| Cần chuỗi mặc định | COALESCE khi phù hợp contract |
-| JOIN to-many làm lặp DTO | DISTINCT/EXISTS hoặc đổi cấu trúc query |
-| Cần List con trong DTO | Hai query hoặc flat rows rồi grouping |
-| Cần phân trang root có children | Phân trang root IDs/headers trước, tải children sau |
-| Cần cập nhật database | Load entity managed thay vì sửa DTO |
-| Cần SQL riêng DB | Native SQL với ConstructorResult hoặc mapping phù hợp |
-| Có nhiều filter động | Criteria API với cb.construct hoặc JPQL xây dựng an toàn |
-| Dùng Spring Data JPA | @Query SELECT NEW hoặc projection framework phù hợp |
-| DTO constructor báo lỗi | Kiểm tra FQCN, số lượng, thứ tự, kiểu, nullability |
-| Query chậm | Xem SQL/EXPLAIN, cardinality, index, sort và pagination |
-| Cần dữ liệu an toàn theo người dùng | Thêm authorization/tenant predicates |
+| Only a few fields from one entity | `SELECT NEW` scalar DTO |
+| Optional many-to-one attributes | `LEFT JOIN`, handle null |
+| Require entities to have an association | `INNER JOIN` or `WHERE EXISTS` |
+| Counts per group | `SELECT NEW` with `COUNT`, `GROUP BY`, `Long` |
+| Total monetary amount | `SUM` on `BigDecimal`, check nulls and JOIN cardinality |
+| Average value | `AVG` returns `Double` under JPQL semantics |
+| Conditional display classification | `CASE WHEN` inside constructor expression |
+| Default string fallback | `COALESCE` when matching API contract |
+| To-many JOIN duplicates DTOs | `DISTINCT`/`EXISTS` or restructure query |
+| Nested child `List` in DTO | Two queries or flat rows then grouping |
+| Paginate parents with children | Paginate parent IDs/headers first, batch-fetch children |
+| Update database state | Load managed entity instead of mutating DTO |
+| DB-specific SQL | Native SQL with `ConstructorResult` or matching mapping |
+| Many dynamic filters | Criteria API with `cb.construct` or safe dynamic JPQL |
+| Using Spring Data JPA | `@Query SELECT NEW` or appropriate framework projection |
+| DTO constructor errors | Check FQCN, argument count, order, types, nullability |
+| Slow query | Inspect SQL/`EXPLAIN`, cardinality, indexes, sort, pagination |
+| Per-user data safety | Add authorization/tenant predicates |
 
-## 27. Tổng kết
+## 27. Summary
 
-**JPQL constructor expression** cho phép viết **SELECT NEW tên.package.DTO(...)** để JPA provider tạo object kết quả theo constructor từ các biểu thức được chọn. Đây là kỹ thuật trực tiếp, rõ ràng và hữu ích cho **read model, trang danh sách, báo cáo và REST API** khi không cần tải toàn bộ entity managed.
+**JPQL constructor expressions** allow writing **`SELECT NEW package.name.DTO(...)`** so the JPA provider instantiates result objects via their constructor from the projected expressions. This is a direct, explicit, and practical technique for **read models, list screens, reports, and REST APIs** when loading full managed entities is unnecessary.
 
-Muốn dùng hiệu quả, hãy đảm bảo bốn điều:
+To use it effectively, ensure four things:
 
-1. **Chữ ký constructor khớp tuyệt đối** số lượng, vị trí, kiểu Java và nullability của các biểu thức JPQL. Đặc biệt COUNT trả Long, AVG trả Double và LEFT JOIN có thể trả null.
-2. **Một hàng projection tương ứng một DTO.** JOIN to-many có thể tạo nhiều hàng; SELECT NEW không tự gom các children thành List lồng nhau. Cần GROUP BY, EXISTS, DISTINCT, hoặc quá trình ghép DTO có chủ đích tùy yêu cầu.
-3. **DTO không tự được JPA quản lý.** Nó phù hợp để đọc và truyền dữ liệu; thao tác ghi vẫn cần entity managed, transaction và validation/authorization phù hợp.
-4. **Hiệu năng đến từ hình dạng truy vấn thực tế.** Chọn ít cột, JOIN đúng cardinality, filter và index tốt, phân trang đúng đơn vị. Constructor expression là một công cụ biểu diễn kết quả, không thay thế việc thiết kế SQL/JPQL.
+1. **Constructor signatures match strictly** in parameter count, position, Java types, and nullability for every JPQL expression. Specifically, `COUNT` returns `Long`, `AVG` returns `Double`, and `LEFT JOIN` can produce nulls.
+2. **One projection row yields one DTO.** To-many JOINs multiply rows; `SELECT NEW` does not automatically assemble nested `List`s of children. Use `GROUP BY`, `EXISTS`, `DISTINCT`, or explicit DTO grouping as required.
+3. **DTOs are not managed by JPA.** They fit reading and transporting data; writes still require managed entities, transactions, and proper validation/authorization.
+4. **Performance comes from actual query shape.** Project fewer columns, join at the right cardinality, filter with good indexes, and paginate the proper unit. Constructor expressions shape query output—they do not replace thoughtful SQL/JPQL design.
 
-Khi hệ thống cần kết quả gọn, typed và ít phụ thuộc vào persistence context, **SELECT NEW DTO** là một lựa chọn quan trọng trong bộ công cụ JPQL nâng cao. Hãy sử dụng nó theo đúng **use case**, kiểm tra chữ ký constructor và hiểu rõ dữ liệu nào thực sự được trả về trước khi tối ưu hoặc đưa ra API công khai.
+When a system needs lean, strongly typed results with minimal persistence context coupling, **`SELECT NEW DTO`** is an essential tool in the advanced JPQL toolkit. Match it to the **use case**, verify constructor signatures, and inspect what data actually comes back before optimizing further or exposing it in public APIs.

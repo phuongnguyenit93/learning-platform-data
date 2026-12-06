@@ -1,25 +1,25 @@
-# Nhập tài nguyên nằm trong module hoặc có count, for_each
+# Importing Resources Inside Modules or Using count and for_each
 
-## 1. Vì sao cần nhập tài nguyên theo đúng địa chỉ?
+## 1. Why must resources be imported at their exact address?
 
-Trong nhiều môi trường, tài nguyên cloud đã tồn tại trước khi nhóm bắt đầu quản lý bằng Terraform. Khi đưa chúng vào một module hoặc chuyển cấu hình từ resource đơn lẻ sang `count`/`for_each`, Terraform cần biết chính xác resource instance nào trong cấu hình đại diện cho đối tượng đang tồn tại.
+In many environments, cloud resources already exist before a team adopts Terraform management. When placing them into a module or refactoring configurations from standalone resources to `count`/`for_each`, Terraform needs to know precisely which resource instance in the configuration represents the existing object.
 
-Terraform nhận diện mỗi instance bằng một resource address. Khi resource nằm trong module, address bao gồm đường dẫn module. Khi resource hoặc module dùng `count`, address có chỉ số; khi dùng `for_each`, address có khóa. Nếu nhập sai address, Terraform có thể ghi nhận đối tượng vào sai instance và lần plan tiếp theo đề xuất cập nhật, thay thế hoặc xóa tài nguyên ngoài ý muốn.
+Terraform identifies each instance by a resource address. When a resource is inside a module, the address includes the module path. When a resource or module uses `count`, the address includes an index; when using `for_each`, the address includes a key. If you import to the wrong address, Terraform may record the object under the wrong instance and subsequent plans will propose updating, replacing, or deleting resources unexpectedly.
 
-Mục tiêu của import là gắn một đối tượng thực tế vào đúng resource instance trong state. Import không tự tạo cấu hình HCL, không tự chuyển tài nguyên sang kiến trúc mới và không chứng minh cấu hình hiện tại khớp với đối tượng. Sau khi nhập, cần chạy plan để kiểm tra sự khác biệt giữa cấu hình, state và tài nguyên thật.
+The goal of import is to bind an actual object to the right resource instance in state. Import does not automatically create HCL configuration, does not migrate resources to a new architecture, and does not prove the current configuration matches the object. After importing, run plan to check discrepancies between configuration, state, and real resources.
 
-## 2. Hai cách nhập tài nguyên: import block và CLI
+## 2. Two ways to import resources: import blocks and CLI
 
-Terraform hỗ trợ hai cách thường dùng:
+Terraform supports two common methods:
 
-| Cách | Đặc điểm | Khi phù hợp |
+| Method | Characteristics | When appropriate |
 | --- | --- | --- |
-| `import` block | Khai báo địa chỉ và ID trong HCL; có thể review qua `terraform plan` rồi `apply` | Nhiều tài nguyên, cần quy trình khai báo, review và audit rõ ràng |
-| `terraform import` CLI | Nhập trực tiếp một resource instance vào state bằng lệnh | Thao tác thủ công có kiểm soát hoặc quy trình migration nhỏ |
+| `import` block | Declares address and ID in HCL; reviewable via `terraform plan` then `apply` | Multiple resources, requiring declarative, reviewable, and auditable workflows |
+| `terraform import` CLI | Imports a single resource instance directly into state via command | Controlled manual operations or small migration workflows |
 
-Import block được hỗ trợ từ Terraform 1.5.0. `for_each` trong import block được hỗ trợ từ Terraform 1.7.0. Lệnh CLI `terraform import` có từ các phiên bản Terraform trước đó và vẫn hữu ích cho thao tác đơn lẻ.
+Import blocks are supported from Terraform 1.5.0. `for_each` in import blocks is supported from Terraform 1.7.0. The `terraform import` CLI command has existed in earlier Terraform versions and remains useful for single operations.
 
-Ví dụ import block:
+Import block example:
 
 ```hcl
 import {
@@ -28,17 +28,17 @@ import {
 }
 ```
 
-Ví dụ CLI:
+CLI example:
 
 ```bash
 terraform import aws_instance.app i-0123456789abcdef0
 ```
 
-Trong cả hai trường hợp, `aws_instance.app` phải là địa chỉ của resource đã được khai báo trong cấu hình. ID phải theo định dạng import mà provider yêu cầu cho resource type đó.
+In both cases, `aws_instance.app` must be the address of a resource declared in configuration. The ID must follow the import format required by the provider for that resource type.
 
-## 3. Cấu hình resource trước khi import
+## 3. Configuring the resource before importing
 
-Trước khi nhập, cần có resource block mô tả loại tài nguyên muốn quản lý. Ví dụ:
+Before importing, you need a resource block describing the type of resource to manage. Example:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -51,37 +51,37 @@ resource "aws_instance" "app" {
 }
 ```
 
-Sau đó mới khai báo import tương ứng. Với import block, có thể đặt block trong root module và trỏ tới resource ở root hoặc module con. Resource block đích phải tồn tại trong cấu hình được Terraform nạp.
+Only then should you declare the corresponding import. With an import block, you can place the block in the root module and point to a resource in the root or a child module. The target resource block must exist in the configuration loaded by Terraform.
 
-Với CLI import, Terraform không tự sinh cấu hình HCL. Nếu chỉ nhập vào state mà không có resource block tương ứng, lần plan tiếp theo có thể đề xuất tạo hoặc xóa đối tượng theo cấu hình hiện có. Hãy chuẩn bị cấu hình phù hợp trước, sau đó import và review plan.
+With CLI import, Terraform does not automatically generate HCL configuration. If you import into state without a corresponding resource block, the next plan may propose creating or deleting objects per the existing configuration. Prepare an appropriate configuration first, then import and review the plan.
 
-Không dùng `data` source thay cho managed resource nếu mục tiêu là Terraform quản lý vòng đời tài nguyên. Data source chỉ đọc thông tin; import gắn đối tượng vào một resource instance được quản lý.
+Do not use a `data` source instead of a managed resource if the goal is for Terraform to manage the resource lifecycle. Data sources only read information; import binds an object to a managed resource instance.
 
-## 4. Hiểu cấu trúc resource address trong module
+## 4. Understanding resource address structure in modules
 
-Một resource address trong module có dạng tổng quát:
+A resource address inside a module has the general form:
 
 ```text
 module.<module_call>.<resource_type>.<resource_name>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 module.network.aws_vpc.main
 ```
 
-Địa chỉ này chỉ đến resource `aws_vpc.main` bên trong module call `network`. Nếu module có module con, mỗi cấp được thêm vào đường dẫn:
+This address points to the `aws_vpc.main` resource inside the `network` module call. If a module contains nested child modules, each level is added to the path:
 
 ```text
 module.network.module.subnets.aws_subnet.private
 ```
 
-Đường dẫn address dựa trên tên module call trong root/module cha, không dựa trên tên thư mục chứa module source. Nếu module call được đổi tên, address state cũng thay đổi.
+The address path is based on the module call name in the root/parent module, not on the directory name containing the module source. If the module call is renamed, the state address changes as well.
 
-## 5. Nhập resource nằm trong module con
+## 5. Importing resources inside a child module
 
-Giả sử root module gọi một module mạng:
+Suppose the root module calls a network module:
 
 ```hcl
 module "network" {
@@ -92,7 +92,7 @@ module "network" {
 }
 ```
 
-Trong `modules/network/main.tf`, resource được khai báo:
+In `modules/network/main.tf`, the resource is declared:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -104,13 +104,13 @@ resource "aws_vpc" "main" {
 }
 ```
 
-Địa chỉ đầy đủ của resource là:
+The full resource address is:
 
 ```text
 module.network.aws_vpc.main
 ```
 
-Import block được khai báo trong root module, kể cả khi resource đích nằm trong module con. Root module có thể nhập tài nguyên hiện hữu bằng import block:
+Import blocks are declared in the root module configuration, even when the target resource resides inside a child module. The root module can import the existing resource with an import block:
 
 ```hcl
 import {
@@ -119,17 +119,17 @@ import {
 }
 ```
 
-Hoặc dùng CLI:
+Or using the CLI:
 
 ```bash
 terraform import module.network.aws_vpc.main vpc-0123456789abcdef0
 ```
 
-Import block nằm trong cấu hình root module, còn `to` trỏ đến resource được khai báo bên trong module. Nếu module source chưa khai báo resource đích, cần điều chỉnh module hoặc chọn module có resource phù hợp trước khi import.
+The import block lives in the root module configuration, while `to` points to the resource declared inside the module. If the module source does not yet declare the target resource, adjust the module or choose a module with the appropriate resource before importing.
 
-## 6. Địa chỉ khi module call có count
+## 6. Addresses when a module call uses count
 
-Nếu module call sử dụng `count`, mỗi module instance có chỉ số ngay sau tên module:
+If a module call uses `count`, each module instance has an index immediately after the module name:
 
 ```hcl
 module "network" {
@@ -141,7 +141,7 @@ module "network" {
 }
 ```
 
-Giả sử cần nhập VPC vào module instance thứ hai, địa chỉ là:
+Suppose you need to import a VPC into the second module instance; the address is:
 
 ```text
 module.network[1].aws_vpc.main
@@ -162,19 +162,19 @@ CLI:
 terraform import 'module.network[1].aws_vpc.main' vpc-0123456789abcdef0
 ```
 
-Chỉ số module bắt đầu từ `0`. Địa chỉ `[1]` tương ứng với module instance thứ hai. Giá trị `count` phải tạo ra instance ở chỉ số đó trong cấu hình hiện tại; không thể nhập vào một chỉ số không tồn tại.
+Module indices start at `0`. Address `[1]` corresponds to the second module instance. The `count` value must produce an instance at that index in the current configuration; you cannot import into a non-existent index.
 
-Nếu module bên trong cũng có resource dùng `count`, địa chỉ có cả hai chỉ số:
+If the resource inside the module also uses `count`, the address includes both indices:
 
 ```text
 module.network[1].aws_subnet.private[0]
 ```
 
-Chỉ số đầu tiên chọn module instance; chỉ số cuối chọn resource instance bên trong module.
+The first index selects the module instance; the last index selects the resource instance inside the module.
 
-## 7. Địa chỉ khi module call có for_each
+## 7. Addresses when a module call uses for_each
 
-Khi module call dùng `for_each`, địa chỉ module chứa khóa map/set:
+When a module call uses `for_each`, the module address contains the map/set key:
 
 ```hcl
 module "network" {
@@ -186,7 +186,7 @@ module "network" {
 }
 ```
 
-Nếu module instance có khóa `prod`, resource VPC bên trong có địa chỉ:
+If a module instance has key `prod`, the VPC resource inside has the address:
 
 ```text
 module.network["prod"].aws_vpc.main
@@ -207,11 +207,11 @@ CLI:
 terraform import 'module.network["prod"].aws_vpc.main' vpc-0123456789abcdef0
 ```
 
-Khóa phải tồn tại trong tập khóa của `for_each` ở cấu hình hiện tại. Nếu đổi khóa `prod` thành `production`, địa chỉ state thay đổi; cần đánh giá migration address riêng thay vì xem đó là cùng một chuỗi tùy ý.
+The key must exist in the `for_each` key set in the current configuration. If key `prod` is renamed to `production`, the state address changes; treat it as an address migration rather than an arbitrary string change.
 
-## 8. Nhập resource có count
+## 8. Importing resources with count
 
-Khi resource block dùng `count`, mỗi instance được nhận diện bằng chỉ số:
+When a resource block uses `count`, each instance is identified by an index:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -226,7 +226,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu cần nhập máy chủ thứ nhất, địa chỉ là `aws_instance.app[0]`. Import block:
+To import the first server, the address is `aws_instance.app[0]`. Import block:
 
 ```hcl
 import {
@@ -241,13 +241,13 @@ CLI:
 terraform import 'aws_instance.app[0]' i-0123456789abcdef0
 ```
 
-Với resource nằm trong module, thêm module path vào trước resource address. Ví dụ `module.compute.aws_instance.app[0]`.
+For a resource inside a module, prepend the module path to the resource address, for example `module.compute.aws_instance.app[0]`.
 
-`count` tạo dãy instance liên tục từ `0` đến `count - 1`. Nếu danh sách có thể chèn, xóa hoặc sắp xếp lại phần tử, chỉ số có thể đại diện cho một đối tượng khác ở lần plan sau. Hãy bảo đảm thứ tự dữ liệu khớp với các instance cần nhập và đánh giá việc dùng `for_each` với khóa ổn định nếu mỗi đối tượng có danh tính riêng.
+`count` creates a contiguous sequence of instances from `0` to `count - 1`. If items can be inserted, deleted, or reordered in the list, an index can end up representing a different object on a subsequent plan. Ensure data ordering matches the instances to import and evaluate using `for_each` with stable keys when each object has its own identity.
 
-## 9. Nhập resource có for_each
+## 9. Importing resources with for_each
 
-Với `for_each`, mỗi instance được nhận diện bằng khóa map hoặc phần tử set:
+With `for_each`, each instance is identified by a map key or set element:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -262,7 +262,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu khóa là `web`, địa chỉ resource là:
+If the key is `web`, the resource address is:
 
 ```text
 aws_instance.app["web"]
@@ -283,19 +283,19 @@ CLI:
 terraform import 'aws_instance.app["web"]' i-0123456789abcdef0
 ```
 
-Với resource nằm trong module for_each, địa chỉ có cả module key và resource key:
+For a resource inside a `for_each` module, the address contains both the module key and the resource key:
 
 ```text
 module.network["prod"].aws_subnet.private["app"]
 ```
 
-Khóa `prod` chọn module instance; khóa `app` chọn resource instance bên trong module. Cả hai khóa phải có trong cấu hình.
+Key `prod` selects the module instance; key `app` selects the resource instance inside the module. Both keys must exist in the configuration.
 
-## 10. Dùng for_each trong import block để nhập nhiều instance
+## 10. Using for_each in import blocks to import multiple instances
 
-Từ Terraform 1.7.0, import block hỗ trợ `for_each`. Cách này giúp mô tả nhiều lần nhập bằng một block thay vì viết lặp từng block.
+Starting in Terraform 1.7.0, import blocks support `for_each`. This lets you describe multiple imports with a single block instead of writing repetitive individual blocks.
 
-Ví dụ biến đầu vào và resource:
+Example input variable and resource:
 
 ```hcl
 variable "instances" {
@@ -317,7 +317,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Import block dùng cùng tập khóa:
+Import block using the same key set:
 
 ```hcl
 import {
@@ -328,7 +328,7 @@ import {
 }
 ```
 
-Ví dụ `terraform.tfvars`:
+Example `terraform.tfvars`:
 
 ```hcl
 instances = {
@@ -343,13 +343,13 @@ instances = {
 }
 ```
 
-Terraform tạo một lần import cho mỗi khóa đã biết trong `var.instances`. Các khóa và giá trị cần thiết để tính `for_each`, địa chỉ đích và ID phải xác định được trong giai đoạn plan. Không dùng danh sách hoặc map được tạo ra từ thuộc tính chỉ biết sau apply cho việc xác định các địa chỉ import.
+Terraform creates one import per known key in `var.instances`. Keys and values needed to evaluate `for_each`, the target address, and the ID must be known during the plan phase. Do not use lists or maps derived from attributes known only after apply to determine import addresses.
 
-Không nên đưa credential hoặc secret vào map import. ID tài nguyên thường là định danh cần thiết, nhưng vẫn cần xem xét chính sách dữ liệu và quyền truy cập của tệp biến.
+Do not place credentials or secrets inside import maps. Resource IDs are usually necessary identifiers, yet you should still review data policies and variable file access permissions.
 
-## 11. Kết hợp module for_each với import for_each
+## 11. Combining module for_each with import for_each
 
-Giả sử root module tạo nhiều module instance theo môi trường, mỗi module chứa một VPC:
+Suppose the root module creates multiple module instances by environment, each containing a VPC:
 
 ```hcl
 variable "networks" {
@@ -368,7 +368,7 @@ module "network" {
 }
 ```
 
-Có thể nhập VPC cho từng module instance bằng:
+You can import the VPC for each module instance with:
 
 ```hcl
 import {
@@ -379,26 +379,26 @@ import {
 }
 ```
 
-Ở đây `each.key` chọn module instance, còn resource đích là `aws_vpc.main` bên trong module đó. Nếu resource bên trong module cũng có `for_each`, địa chỉ cần thêm khóa resource tương ứng, ví dụ:
+Here `each.key` selects the module instance, while the target resource is `aws_vpc.main` inside that module. If the resource inside the module also uses `for_each`, the address needs the corresponding resource key, for example:
 
 ```text
 module.network["prod"].aws_subnet.private["application"]
 ```
 
-Hãy phân biệt khóa dùng để chọn module instance với khóa dùng để chọn resource instance. Nhầm vị trí hai khóa sẽ khiến Terraform trỏ đến address không tồn tại hoặc không đúng đối tượng cần nhập.
+Distinguish the key used to select the module instance from the key used to select the resource instance. Swapping the two keys causes Terraform to point to a non-existent address or the wrong target object.
 
-## 12. Kết hợp count ở module và resource
+## 12. Combining count on both module and resource
 
-Địa chỉ có thể chứa nhiều chỉ số khi module call và resource đều dùng `count`:
+An address can contain multiple indices when both the module call and resource use `count`:
 
 ```text
 module.network[0].aws_subnet.private[1]
 ```
 
-Trong địa chỉ này:
+In this address:
 
-- `module.network[0]` chọn module instance đầu tiên.
-- `aws_subnet.private[1]` chọn subnet instance thứ hai bên trong module đó.
+- `module.network[0]` selects the first module instance.
+- `aws_subnet.private[1]` selects the second subnet instance inside that module.
 
 Import block:
 
@@ -409,130 +409,130 @@ import {
 }
 ```
 
-Trước khi nhập, kiểm tra cả hai cấp `count` đều tạo ra index tương ứng. Nếu module hoặc resource có count bằng `0`, địa chỉ instance không tồn tại và không thể dùng làm đích import.
+Before importing, verify both `count` levels produce the corresponding indices. If either the module or resource has a count of `0`, the instance address does not exist and cannot be used as an import target.
 
-## 13. Bảng tra cứu vị trí index và key
+## 13. Index and key placement reference table
 
-| Cấu hình | Resource address | Thành phần được chọn |
+| Configuration | Resource address | Selected component |
 | --- | --- | --- |
-| Resource đơn trong root | `aws_vpc.main` | Resource instance duy nhất |
-| Resource count | `aws_vpc.main[0]` | Instance theo chỉ số |
-| Resource for_each | `aws_vpc.main["prod"]` | Instance theo khóa |
-| Resource trong module | `module.network.aws_vpc.main` | Resource trong module call |
-| Module count | `module.network[0].aws_vpc.main` | Module instance theo chỉ số |
-| Module for_each | `module.network["prod"].aws_vpc.main` | Module instance theo khóa |
-| Module và resource cùng count | `module.network[0].aws_subnet.private[1]` | Chỉ số ở cả hai cấp |
-| Module và resource cùng for_each | `module.network["prod"].aws_subnet.private["app"]` | Khóa ở cả hai cấp |
+| Single resource in root | `aws_vpc.main` | Single resource instance |
+| Resource `count` | `aws_vpc.main[0]` | Instance by index |
+| Resource `for_each` | `aws_vpc.main["prod"]` | Instance by key |
+| Resource in module | `module.network.aws_vpc.main` | Resource in module call |
+| Module `count` | `module.network[0].aws_vpc.main` | Module instance by index |
+| Module `for_each` | `module.network["prod"].aws_vpc.main` | Module instance by key |
+| Both module and resource `count` | `module.network[0].aws_subnet.private[1]` | Indices at both levels |
+| Both module and resource `for_each` | `module.network["prod"].aws_subnet.private["app"]` | Keys at both levels |
 
-Địa chỉ đầy đủ là yếu tố quyết định Terraform ghi đối tượng vào đâu trong state. Trước khi import, hãy kiểm tra địa chỉ bằng cấu hình và cách Terraform hiển thị resource hiện tại.
+The full address determines where Terraform writes the object in state. Before importing, verify the address against configuration and how Terraform displays existing resources.
 
-## 14. Dùng terraform import CLI cho địa chỉ có index/key
+## 14. Using terraform import CLI for indexed/keyed addresses
 
-Lệnh CLI có dạng:
+The CLI command has the form:
 
 ```bash
 terraform import ADDRESS ID
 ```
 
-Ví dụ import resource có `for_each` trong module:
+Example importing a `for_each` resource inside a module:
 
 ```bash
 terraform import 'module.network["prod"].aws_subnet.private["app"]' subnet-0123456789abcdef0
 ```
 
-Dùng dấu nháy đơn bao quanh address trong Bash để shell không diễn giải dấu ngoặc vuông hoặc dấu ngoặc kép bên trong. Với PowerShell, cũng có thể dùng chuỗi nháy đơn để truyền nguyên địa chỉ tới Terraform.
+Use single quotes around the address in Bash so the shell does not interpret square brackets or inner double quotes. In PowerShell, single-quoted strings can also be used to pass the address intact to Terraform.
 
-CLI import cập nhật state trực tiếp và không tạo một saved plan để review trước như quy trình import block. Vì vậy, trước khi chạy cần:
+CLI import updates state directly and does not produce a saved plan for prior review like the import block workflow. Therefore, before running:
 
-- Xác nhận đúng backend và workspace.
-- Sao lưu state theo chính sách.
-- Bảo đảm resource block và instance đích tồn tại.
-- Kiểm tra ID theo tài liệu import của provider.
-- Bảo đảm không có tiến trình Terraform khác đang thao tác cùng state.
-- Dùng state locking của backend và quyền truy cập tối thiểu.
+- Confirm the exact backend and workspace.
+- Back up state per policy.
+- Ensure the target resource block and instance exist.
+- Check the ID against the provider's import documentation.
+- Ensure no other Terraform process is operating on the same state.
+- Use backend state locking and least-privilege access.
 
-Sau khi CLI import hoàn tất, dùng `terraform state show` và `terraform plan` để xác minh.
+After CLI import completes, use `terraform state show` and `terraform plan` to verify.
 
-## 15. Chọn đúng import ID theo provider
+## 15. Choosing the right import ID per provider
 
-Import ID không có một định dạng chung cho mọi resource. Provider định nghĩa cách nhận diện từng resource type. Ví dụ:
+Import IDs do not share one universal format across all resources. The provider defines how each resource type is identified. For example:
 
-- Một số resource dùng ID ngắn do cloud cấp như `vpc-...`, `subnet-...` hoặc `i-...`.
-- Một số resource dùng tên, ARN hoặc đường dẫn đầy đủ.
-- Một số resource dùng chuỗi ghép nhiều thành phần như `project/region/name`.
-- Một số resource cần ID kết hợp hoặc định dạng đặc biệt.
+- Some resources use short cloud-assigned IDs such as `vpc-...`, `subnet-...`, or `i-...`.
+- Some resources use names, ARNs, or full paths.
+- Some resources use multi-part composite strings such as `project/region/name`.
+- Some resources require combined IDs or special formats.
 
-Không suy đoán ID từ tên resource hoặc console URL. Tra cứu tài liệu import của đúng provider và đúng resource type. Cũng cần xác minh provider configuration đang trỏ đến đúng account/project/region chứa tài nguyên.
+Do not guess an ID from the resource name or console URL. Look up the import documentation for the exact provider and resource type. Also verify the provider configuration points to the exact account/project/region containing the resource.
 
-Nếu ID hợp lệ về cú pháp nhưng trỏ đến đối tượng ở account khác, provider có thể không tìm thấy hoặc nhập nhầm đối tượng nếu credential có phạm vi rộng. Xác minh môi trường và cloud identity trước khi import.
+If an ID is syntactically valid yet points to an object in another account, the provider may fail to find it or import the wrong object if credentials have broad scope. Verify the environment and cloud identity before importing.
 
-## 16. Kiểm tra sau khi import
+## 16. Checking after import
 
-Sau import block, quy trình thông thường là:
+After an import block run, the typical workflow is:
 
 ```bash
 terraform plan -out=tfplan
 terraform show tfplan
 ```
 
-Review plan để xác định resource vừa nhập đã khớp với cấu hình hay chưa. Nếu plan không còn thay đổi ngoài dự kiến, có thể tiếp tục theo quy trình review/apply của nhóm. Nếu plan đề xuất update, replacement hoặc destroy, cần hiểu nguyên nhân trước khi apply.
+Review the plan to determine whether the newly imported resource matches the configuration. If the plan has no unexpected changes, proceed with your team's review/apply workflow. If the plan proposes updates, replacements, or destroys, understand the cause before applying.
 
-Với CLI import, kiểm tra state:
+For CLI import, inspect state:
 
 ```bash
 terraform state list
 terraform state show 'module.network["prod"].aws_subnet.private["app"]'
 ```
 
-`terraform state show` giúp xem thuộc tính được provider đọc về và lưu trong state. Đối chiếu với HCL để bổ sung hoặc sửa cấu hình cho khớp trạng thái mong muốn. Không chỉnh state thủ công chỉ để làm plan biến mất.
+`terraform state show` lets you view attributes read by the provider and stored in state. Compare against HCL to add or adjust configuration to match the desired state. Do not edit state manually just to make the plan disappear.
 
-Import không có nghĩa resource đã được kiểm tra đầy đủ về bảo mật, chi phí hoặc dependency. Hãy review các thuộc tính quan trọng như CIDR, encryption, IAM, tags, lifecycle và các tài nguyên phụ thuộc.
+Import does not mean the resource has been fully checked for security, cost, or dependencies. Review critical attributes such as CIDR, encryption, IAM, tags, lifecycle, and dependent resources.
 
-## 17. Phân biệt import với moved và state mv
+## 17. Distinguishing import from moved and state mv
 
-Import và di chuyển địa chỉ state là hai thao tác khác nhau:
+Import and moving state addresses are two different operations:
 
-| Thao tác | Mục đích | Đối tượng nguồn |
+| Operation | Purpose | Source object |
 | --- | --- | --- |
-| `import` | Đưa tài nguyên đang tồn tại ngoài state vào một resource address | Tài nguyên thực tế trên provider |
-| `moved` block | Chuyển một resource address cũ sang address mới trong cùng state | Resource đã được quản lý trong state |
-| `terraform state mv` | Di chuyển địa chỉ state bằng lệnh quản trị | Resource instance đã có trong state |
+| `import` | Bring an existing resource outside state into a resource address | Actual resource on the provider |
+| `moved` block | Transition an old resource address to a new address in the same state | Resource already managed in state |
+| `terraform state mv` | Move a state address via an administrative command | Resource instance already in state |
 
-Nếu tài nguyên đã được Terraform quản lý ở address cũ và chỉ cần chuyển vào module hoặc đổi khóa, hãy xem xét `moved` block hoặc `terraform state mv`. Không import lại cùng một đối tượng vào address mới khi nó vẫn đang được quản lý ở address cũ.
+If a resource is already managed by Terraform at an old address and simply needs to move into a module or change keys, consider a `moved` block or `terraform state mv`. Do not re-import the same object into a new address while it is still managed at the old address.
 
-Mỗi remote object nên được quản lý bởi đúng một resource address trong state phù hợp. Ghi cùng một đối tượng vào nhiều address có thể làm hai resource block cùng tác động đến một tài nguyên, dẫn đến hành vi cập nhật hoặc xóa khó dự đoán.
+Each remote object should be managed by exactly one resource address in the appropriate state. Recording the same object at multiple addresses can cause two resource blocks to act on one resource, resulting in unpredictable updates or deletions.
 
-## 18. Các lỗi thường gặp
+## 18. Common errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Thiếu `module.` trong address | Resource thực tế nằm trong module con | Dùng address đầy đủ từ root module |
-| Đặt index sai cấp | Nhầm module count với resource count | Đọc address từ ngoài vào trong và xác định từng instance |
-| Dùng key không tồn tại | Khóa không có trong map/set `for_each` | Kiểm tra tập khóa và giữ khóa ổn định |
-| Import vào count index không tồn tại | `count` hiện tại không tạo instance đó | Sửa cấu hình/index trước hoặc chọn thiết kế phù hợp |
-| Dùng ID sai định dạng | Mỗi provider/resource có quy tắc import riêng | Tra tài liệu import của resource type |
-| Không có resource block đích | Import chỉ gắn vào resource address được cấu hình | Viết cấu hình trước khi import |
-| Nghĩ import tự sinh HCL | Import chủ yếu cập nhật state | Tự viết/hoàn thiện resource block và review plan |
-| Dùng import cho resource đã ở address khác | Cùng object bị quản lý ở hai địa chỉ | Dùng moved block hoặc state mv để chuyển address |
-| Chạy CLI import trên state đang được dùng | Có thể xung đột thao tác hoặc cập nhật state đồng thời | Điều phối, backup và dùng locking |
-| Apply ngay sau import mà không đọc plan | Cấu hình có thể không khớp tài nguyên hiện hữu | Review update/replacement/destroy trước |
+| Missing `module.` in address | Resource actually resides in a child module | Use the full address from the root module |
+| Index placed at wrong level | Confusing module count with resource count | Read the address from outer to inner and identify each instance |
+| Using non-existent key | Key missing from the `for_each` map/set | Verify the key set and keep keys stable |
+| Importing into non-existent count index | Current `count` does not create that instance | Fix config/index first or choose a suitable design |
+| Using wrong ID format | Each provider/resource has its own import rules | Look up the resource type's import docs |
+| Missing target resource block | Import only binds to a configured resource address | Write the configuration before importing |
+| Assuming import generates HCL | Import primarily updates state | Write/finalize the resource block and review the plan |
+| Using import for a resource already at another address | Same object managed at two addresses | Use a `moved` block or `state mv` to transition the address |
+| Running CLI import on an active state | May conflict with operations or concurrent state updates | Coordinate, back up, and use locking |
+| Applying right after import without reading the plan | Config may mismatch existing resource | Review updates/replacements/destroys first |
 
-## 19. Quy trình nhập tài nguyên an toàn
+## 19. Safe resource import workflow
 
-1. Xác định resource hiện hữu, provider, account/project, region và import ID.
-2. Xác định module path, module instance và resource instance đích.
-3. Kiểm tra `count` index hoặc `for_each` key có tồn tại trong cấu hình.
-4. Viết resource block và các input cần thiết để mô tả tài nguyên mong muốn.
-5. Xác nhận backend, workspace, state locking và tạo backup phù hợp.
-6. Chọn import block để review qua plan/apply hoặc CLI import cho thao tác đơn lẻ có kiểm soát.
-7. Với import block, chạy plan và kiểm tra địa chỉ/ID; với CLI, kiểm tra kết quả bằng state show.
-8. Review plan sau import để tìm thuộc tính lệch, replacement, destroy và tác động phụ thuộc.
-9. Chỉnh HCL hoặc migration address nếu cần, rồi chạy plan lại.
-10. Chỉ apply các thay đổi tiếp theo sau khi đã được review và phê duyệt.
-11. Ghi lại resource address, ID, môi trường, commit và bằng chứng import trong ticket/audit trail.
+1. Identify the existing resource, provider, account/project, region, and import ID.
+2. Identify the target module path, module instance, and resource instance.
+3. Verify the `count` index or `for_each` key exists in the configuration.
+4. Write the resource block and necessary inputs to describe the desired resource.
+5. Confirm backend, workspace, state locking, and create an appropriate backup.
+6. Choose import blocks to review via plan/apply, or CLI import for controlled single operations.
+7. With import blocks, run plan and inspect addresses/IDs; with CLI, inspect results using `state show`.
+8. Review the post-import plan for mismatched attributes, replacements, destroys, and dependency impacts.
+9. Adjust HCL or address migrations if needed, then re-run plan.
+10. Apply subsequent changes only after review and approval.
+11. Record the resource address, ID, environment, commit, and import evidence in a ticket/audit trail.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Nhập tài nguyên nằm trong module hoặc được tạo bằng `count`/`for_each` đòi hỏi xác định đúng resource address ở từng cấp. Module call có index hoặc key ngay sau tên module; resource instance có index hoặc key sau tên resource. Khi cả hai cấp đều dùng `count` hoặc `for_each`, address chứa đủ các thành phần tương ứng.
+Importing resources inside modules or created with `count`/`for_each` requires determining the exact resource address at each level. Module calls place their index or key right after the module name; resource instances place their index or key after the resource name. When both levels use `count` or `for_each`, the address includes all corresponding components.
 
-Import block giúp khai báo việc nhập trong HCL và review qua plan/apply; `terraform import` CLI cập nhật state trực tiếp. Cả hai đều cần resource block và import ID đúng theo provider. Với nhiều instance, import block `for_each` từ Terraform 1.7.0 giúp ánh xạ các khóa rõ ràng. Sau khi nhập, luôn kiểm tra state và plan, phân biệt import với moved/state mv, giữ backup và bảo đảm mỗi đối tượng thực tế chỉ được quản lý bởi một resource address. Cách làm này giúp đưa hạ tầng hiện hữu vào Terraform mà vẫn kiểm soát được state và vòng đời tài nguyên.
+Import blocks declare imports in HCL and allow review via plan/apply; the `terraform import` CLI updates state directly. Both require a resource block and an exact import ID per the provider. For multiple instances, `for_each` import blocks from Terraform 1.7.0 map keys clearly. After importing, always verify state and plan, distinguish import from `moved`/`state mv`, keep backups, and ensure each real object is managed by only one resource address. This approach brings existing infrastructure into Terraform while maintaining control over state and resource lifecycles.
